@@ -1,146 +1,146 @@
-# Kiểm thử export, correction và deletion
+# Testing export, correction, and deletion
 
-> **Chương:** Kiểm thử và xác minh  
-> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, thông báo minh bạch, thực hiện quyền chủ thể dữ liệu; triển khai Privacy by Design trong chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Testing and Verification  
+> **Module:** `SECURITY_DATA_PROTECTION_PRIVACY` — protecting privacy throughout the entire personal data lifecycle: purpose specification, collection reduction, transparency notices, exercising data subject rights; implementing Privacy by Design in sharing, retention, deletion, and privacy impact assessments.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **export** (trích xuất/cung cấp dữ liệu), **correction** (đính chính) và **deletion** (xóa) với những quyền hoặc quy trình pháp lý có liên quan.
-2. Xây dựng **ma trận kiểm thử từ yêu cầu của cá nhân đến mọi nơi dữ liệu tồn tại**, gồm service nghiệp vụ, cache, chỉ mục tìm kiếm, log, data warehouse, bản sao và nhà cung cấp.
-3. Viết các ca kiểm thử về **xác minh người yêu cầu, phân quyền theo chủ thể, phạm vi dữ liệu, tính toàn vẹn và bảo mật kênh cung cấp**.
-4. Kiểm tra việc đính chính **không bị dữ liệu cũ ghi đè** qua event, batch, đồng bộ và replay.
-5. Kiểm tra việc xóa hoặc hạn chế xử lý trong các trường hợp **thành công, lỗi một phần, mất mạng, retry, backup/restore và ngoại lệ lưu giữ có căn cứ**.
-6. Xác minh kết quả bằng **bằng chứng có cấu trúc và số liệu kiểm tra**, thay vì chỉ dựa vào HTTP `200` hoặc thông báo “thành công” trên giao diện.
-7. Liên hệ kiểm thử với Privacy by Design, giới hạn mục đích, thời hạn lưu, quyền cá nhân, quản lý bên xử lý và đánh giá tác động quyền riêng tư.
+1. Distinguish **export** (data extraction/provision), **correction** (rectification), and **deletion** (erasure) from related legal rights or workflows.
+2. Build a **test matrix from an individual's request to every place data resides**, including business services, caches, search indexes, logs, data warehouses, replicas, and vendors.
+3. Write test cases for **requester verification, subject-scoped authorization, data scope, integrity, and delivery channel security**.
+4. Verify that corrections **are not overwritten by stale data** via events, batches, sync, and replays.
+5. Test deletion or processing restriction across **success, partial failure, network loss, retries, backup/restore, and justified retention exceptions**.
+6. Verify outcomes using **structured evidence and verification metrics**, rather than relying solely on HTTP `200` or a UI "success" toast.
+7. Connect testing to Privacy by Design, purpose limitation, retention limits, individual rights, processor governance, and privacy impact assessments.
 
-## 2. Từ yêu cầu quyền riêng tư tới tiêu chí kỹ thuật
+## 2. From privacy requirements to technical criteria
 
-Một chủ thể dữ liệu có thể yêu cầu biết dữ liệu nào đang được xử lý, nhận bản sao, sửa thông tin sai hoặc xóa dữ liệu thuộc phạm vi được phép. Trong kỹ thuật sản phẩm, thường có ba nhóm luồng cần kiểm thử:
+A data subject may request to know what data is processed, receive a copy, correct inaccurate information, or delete data within permitted scope. In product engineering, there are typically three flow groups to test:
 
-| Luồng | Câu hỏi chính | Kết quả cần xác minh |
+| Flow | Core question | Outcomes to verify |
 |---|---|---|
-| **Export** | “Có thể nhận đúng dữ liệu thuộc phạm vi yêu cầu theo cách an toàn không?” | File/API phản ánh phạm vi và phiên bản dữ liệu đúng, không lộ người khác; tải về có bảo vệ và thời hạn |
-| **Correction** | “Thông tin sai đã được cập nhật ở những nơi cần cập nhật chưa?” | Nguồn chuẩn đúng; bản sao phù hợp được sửa/ghi đè có kiểm soát; không phục hồi giá trị cũ |
-| **Deletion** | “Những dữ liệu phải xóa đã được xóa hoặc không còn sử dụng đúng quy định chưa?” | Bản gốc, bản sao và bên nhận được xử lý trong phạm vi nghĩa vụ; ngoại lệ và dữ liệu chưa xử lý được ghi nhận |
+| **Export** | "Can the right in-scope data be received securely?" | File/API reflects accurate scope and version without leaking others; download is protected and time-limited |
+| **Correction** | "Has inaccurate information been updated everywhere required?" | System of record is accurate; relevant replicas update/overwrite controllably; stale values do not return |
+| **Deletion** | "Has data requiring deletion been erased or stopped from use as required?" | Originals, copies, and recipients handled within obligations; exceptions and pending items recorded |
 
-Cần phân biệt các thuật ngữ pháp lý:
+Legal terms must be distinguished:
 
-- **Quyền truy cập và nhận bản sao dữ liệu** không nhất thiết giống **quyền chuyển dữ liệu (*data portability*)**. Loại dữ liệu phải cung cấp, định dạng, điều kiện và người nhận có thể khác tùy quy định.
-- **Đính chính dữ liệu** không phải luôn được phép “ghi đè mọi sự kiện lịch sử”. Một số bản ghi bắt buộc giữ nguyên lịch sử và ghi nhận thông tin sửa đổi.
-- **Xóa dữ liệu** không nhất thiết là quyền vô điều kiện đối với mọi hồ sơ. Có thể tồn tại nghĩa vụ lưu giữ hoặc các ngoại lệ hợp lệ; phải phân loại, giới hạn mục đích và bảo vệ phần tiếp tục lưu.
-- **Đăng xuất, gỡ ứng dụng hoặc xóa local cache** không tương đương yêu cầu xóa dữ liệu khỏi backend và bên xử lý.
+- **Right of access and receiving a data copy** is not necessarily identical to **right to data portability**. Required data categories, formats, conditions, and recipients may vary by regulation.
+- **Data correction** does not always permit "overwriting every historical event." Certain records must preserve history while recording amending details.
+- **Data deletion** is not necessarily an unconditional right for every record. Retention obligations or valid exceptions may exist; retained parts must be classified, purpose-restricted, and protected.
+- **Logging out, uninstalling an app, or clearing local cache** is not equivalent to requesting data deletion from backends and processors.
 
-**Không sử dụng một danh sách thời hạn, định dạng hay ngoại lệ duy nhất cho mọi quốc gia.** Khi thiết kế kiểm thử, hãy lấy điều kiện, thời hạn phản hồi, chủ thể áp dụng và phạm vi nghĩa vụ từ pháp luật, chính sách và hợp đồng có hiệu lực đối với từng hoạt động.
+**Do not apply a single list of deadlines, formats, or exceptions across all countries.** When designing tests, derive conditions, response deadlines, applicable subjects, and obligation scopes from laws, policies, and contracts governing each operation.
 
-## 3. Nguyên tắc: kiểm thử kết quả toàn vòng đời
+## 3. Principle: test full-lifecycle outcomes
 
-Một API có thể trả `200 OK` dù công việc thực tế vẫn đang chạy hoặc một service không xóa được dữ liệu. Một màn hình có thể hiển thị số điện thoại mới trong khi email thông báo vẫn lấy số cũ từ cache. Một bản export có thể chứa dữ liệu người khác do phân quyền theo đối tượng sai.
+An API can return `200 OK` even though the actual job is still running or one service failed to delete data. A screen can show the new phone number while notification emails still pull the old number from cache. An export file can contain someone else's data due to flawed object authorization.
 
-Vì vậy, không nên viết chỉ một test như sau:
+Therefore, never write only a test like this:
 
 ```python
-# Anti-pattern: kiểm tra trạng thái HTTP không đủ.
+# Anti-pattern: checking HTTP status alone is insufficient.
 response = client.delete("/privacy/subjects/test-user-1")
 assert response.status_code == 200
 ```
 
-Test này chưa chứng minh:
+This test does not prove:
 
-- Ai gửi yêu cầu và có quyền với chủ thể đó không?
-- Yêu cầu đã được phân loại, phê duyệt và xử lý đúng phạm vi chưa?
-- DB gốc, bản sao, event, file, search index và đối tác đã nhận thay đổi chưa?
-- Có lỗi một phần, retry hoặc dữ liệu bị tạo lại từ sự kiện cũ không?
-- Phần nào bị giữ theo căn cứ, và phần nào phải bị chặn sử dụng tiếp?
-- Những bằng chứng nào cho biết kết quả thật, vào thời điểm nào?
+- Who submitted the request and whether they hold authority for that subject?
+- Whether the request was classified, approved, and scoped properly?
+- Whether the source DB, replicas, events, files, search indexes, and partners received the change?
+- Whether partial errors, retries, or old-event replays recreated data?
+- Which parts were retained on a valid basis, and which parts must be blocked from further use?
+- What evidence proves the actual result and at what timestamp?
 
-**Mục tiêu kiểm thử:** từ một hành động có thẩm quyền, xác minh trạng thái mong đợi **tại mọi điểm có dữ liệu**, kể cả giới hạn hợp lệ và việc không tái xuất hiện.
+**Testing goal:** starting from an authorized action, verify the expected state **at every data location**, including valid limits and non-resurrection.
 
-## 4. Điều kiện đầu vào: bản đồ dữ liệu và quyền sở hữu
+## 4. Prerequisites: data map and ownership
 
-Trước khi viết test, cần kiểm kê nơi dữ liệu có thể đi qua.
+Before writing tests, inventory every place data can traverse.
 
-| Vị trí | Ví dụ | Export | Correction | Deletion |
+| Location | Examples | Export | Correction | Deletion |
 |---|---|---|---|---|
-| **Nguồn chuẩn** (*system of record*) | Account, CRM, Order, Support | Trích xuất theo phạm vi được phép | Sửa hoặc ghi chú sửa có kiểm soát | Xóa/hạn chế/giữ có căn cứ |
-| **Service tiêu thụ / read model** | Shipping profile, cache hỗ trợ | Thường qua nguồn tổng hợp hoặc phạm vi được duyệt | Nhận sự kiện cập nhật | Xóa/ẩn/hạn chế theo chính sách |
-| **Data lake / warehouse / BI** | Events, phân khúc khách hàng, báo cáo | Chỉ nguồn được xác định thuộc phạm vi | Cập nhật dữ liệu nhận dạng khi cần | Xóa, giảm chi tiết hoặc đánh giá ẩn danh thực chất |
-| **Search index / cache** | Search customer, profile cache, CDN | Không nhất thiết là nguồn export độc lập | Invalidate/reindex | Xóa key/doc, ngăn sinh lại |
-| **File / object storage** | Ảnh, bản hợp đồng, tài liệu đính kèm | Phát hành bản sao an toàn | Thay phiên bản/cập nhật metadata | Xóa object và phiên bản trong phạm vi có thể/được yêu cầu |
-| **Log / audit trail** | Audit truy cập, log an ninh | Phải đánh giá loại log có thuộc phạm vi cung cấp không | Không sửa bằng cách hủy tính toàn vẹn chứng cứ | Retention/ngoại lệ phù hợp, giảm định danh khi có thể |
-| **Message broker / DLQ** | Event hồ sơ, retry queue | Không phát cả payload nội bộ mặc định | Chặn replay bản cũ ghi đè | Chặn replay “hồi sinh” dữ liệu |
-| **Đối tác xử lý** | Hệ thống email, analytics, hỗ trợ, fulfillment | Theo vai trò và nghĩa vụ | Phối hợp thông báo/cập nhật khi cần | Phối hợp xóa/hạn chế và thu kết quả |
-| **Backup / snapshot** | Backup DB, bản lưu định kỳ | Không dùng làm đường export thông thường | Kế hoạch restore không ghi đè trạng thái mới | Lịch hủy, cô lập và chống phục hồi dữ liệu không phù hợp |
+| **System of record** | Account, CRM, Order, Support | Extract per permitted scope | Controlled update or amending note | Delete/restrict/retain with basis |
+| **Consuming services / read models** | Shipping profile, support cache | Usually via aggregator or approved scope | Receive update events | Delete/hide/restrict per policy |
+| **Data lake / warehouse / BI** | Events, customer segments, reports | Only sources defined in scope | Update identifying data when needed | Delete, reduce granularity, or evaluate true anonymization |
+| **Search index / cache** | Customer search, profile cache, CDN | Not necessarily an independent export source | Invalidate/reindex | Delete keys/docs; prevent regeneration |
+| **File / object storage** | Images, contracts, attachments | Issue secure copy | Replace version/update metadata | Delete objects and versions within feasible/required scope |
+| **Logs / audit trail** | Access audits, security logs | Assess whether log types fall in disclosure scope | Never edit in ways destroying evidence integrity | Appropriate retention/exceptions; de-identify where possible |
+| **Message broker / DLQ** | Profile events, retry queues | Do not emit full internal payloads by default | Block stale replays from overwriting | Block replays from "resurrecting" data |
+| **Processors / partners** | Email, analytics, support, fulfillment | Per roles and obligations | Coordinate notice/updates when needed | Coordinate deletion/restriction and collect results |
+| **Backups / snapshots** | DB backups, periodic archives | Not used as ordinary export path | Restore plan avoids overwriting newer state | Purge schedule, isolation, and anti-resurrection controls |
 
-**Data lineage** cần cho biết dữ liệu đi từ nguồn nào, biến đổi ở đâu, sao chép tới đâu, ai phụ trách và thời hạn nào áp dụng. Nếu không có bản đồ, test thường chỉ xác minh nơi đội lập trình biết, bỏ sót nơi thực tế có dữ liệu.
+**Data lineage** must show where data originates, where it transforms, where it is copied, who owns it, and what retention applies. Without a map, tests usually check only where developers expect data to be, missing where it actually lives.
 
-### 4.1. Ma trận phạm vi xử lý
+### 4.1. Processing scope matrix
 
-Với mỗi trường hoặc loại dữ liệu, ghi:
+For each field or data category, document:
 
-- **Data category:** email, số điện thoại, địa chỉ, ảnh, ghi chú, thông tin thanh toán, dữ liệu nhạy cảm.
-- **Source owner:** service giữ nguồn chuẩn và cách xác minh chủ thể.
-- **Derived copies:** cache, event, chỉ mục, mô hình phân tích và bên xử lý.
-- **Purpose / legal basis:** mục đích và điều kiện được xử lý; ngoại lệ khi quyền được thực hiện.
-- **Action contract:** export/correction/deletion áp dụng ra sao cho từng nơi.
-- **Consistency model:** đồng bộ tức thời hay bất đồng bộ, có mốc hoàn tất và retry không.
-- **Evidence:** lệnh truy vấn, xác nhận đối tác, sự kiện audit đã tối thiểu hóa hoặc trạng thái job.
-- **Owner và SLA:** ai xử lý thất bại, thời hạn nội bộ và mốc cần đánh giá lại.
+- **Data category:** email, phone number, address, photos, notes, payment info, sensitive data.
+- **Source owner:** service holding the system of record and how the subject is verified.
+- **Derived copies:** caches, events, indexes, analytics models, and processors.
+- **Purpose / legal basis:** processing purpose and conditions; exceptions when rights are exercised.
+- **Action contract:** how export/correction/deletion applies at each location.
+- **Consistency model:** synchronous or asynchronous, completion milestones, and retries.
+- **Evidence:** query results, partner confirmations, minimized audit events, or job status.
+- **Owner and SLA:** who handles failures, internal deadlines, and re-evaluation milestones.
 
-Để tránh ghi chi tiết dữ liệu cá nhân vào tài liệu kiểm thử, nên dùng tên trường, schema, tham chiếu không chứa bí mật và fixture giả.
+To avoid recording personal data details in test documentation, use field names, schemas, secret-free references, and synthetic fixtures.
 
-## 5. Bắt đầu bằng mô hình trạng thái yêu cầu
+## 5. Start with a request state model
 
-Luồng xuất, sửa và xóa có thể yêu cầu xác minh danh tính, xét ngoại lệ, phê duyệt hoặc xử lý bất đồng bộ. Test cần biết trạng thái **có ý nghĩa** chứ không chỉ các mã HTTP.
+Export, correction, and deletion flows may require identity verification, exception review, approvals, or asynchronous execution. Tests need **meaningful** states rather than bare HTTP codes.
 
-Một mô hình tham khảo:
+A reference model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Received
     Received --> IdentityVerification
-    IdentityVerification --> Rejected: Không xác minh được / không đủ thẩm quyền
-    IdentityVerification --> Scoped: Đủ điều kiện tiếp nhận
-    Scoped --> InProgress: Xác định phạm vi & căn cứ
-    InProgress --> PartiallyCompleted: Có service hoặc đối tác chưa phản hồi
-    PartiallyCompleted --> InProgress: Retry / xử lý ngoại lệ
-    InProgress --> Completed: Mọi tác vụ trong phạm vi đã xác minh
-    InProgress --> ExceptionRecorded: Có phần được giữ theo căn cứ
-    ExceptionRecorded --> Completed: Đã ghi nhận và phản hồi kết quả phù hợp
-    Received --> Cancelled: Hủy yêu cầu khi được phép
+    IdentityVerification --> Rejected: Unverified / insufficient authority
+    IdentityVerification --> Scoped: Eligible for intake
+    Scoped --> InProgress: Scope & basis determined
+    InProgress --> PartiallyCompleted: Service or partner unresponsive
+    PartiallyCompleted --> InProgress: Retry / exception handling
+    InProgress --> Completed: All in-scope tasks verified
+    InProgress --> ExceptionRecorded: Portion retained with basis
+    ExceptionRecorded --> Completed: Appropriate result recorded and communicated
+    Received --> Cancelled: Request cancelled where permitted
     Rejected --> [*]
     Cancelled --> [*]
     Completed --> [*]
 ```
 
-**Lưu ý:** đây là ví dụ nội bộ, không phải danh mục trạng thái pháp lý bắt buộc. Một yêu cầu có thể cần báo người dùng về phần đã xử lý, phần còn được giữ và lý do ở mức phù hợp; không nên gộp mọi trường hợp vào “success”.
+**Note:** this is an internal example, not a mandatory statutory state list. A request may need to inform the user about what was handled, what remains retained, and why at an appropriate level; never collapse every outcome into "success."
 
-### 5.1. Invariant xuyên suốt
+### 5.1. End-to-end invariants
 
-Bất kể yêu cầu thuộc loại nào:
+Regardless of request type:
 
-1. Người gửi được **xác minh theo mức rủi ro** và có thẩm quyền với đúng chủ thể.
-2. Không cho truy cập/sửa/xóa dữ liệu người khác bằng cách đổi ID trong URL hoặc body.
-3. Mục đích, phạm vi và các ngoại lệ xử lý được xác định và ghi lại có kiểm soát.
-4. Có `requestId` và idempotency key phù hợp để xử lý retry, tránh nhân đôi export hoặc làm mất dấu vết.
-5. Audit ghi được diễn tiến, quyết định và kết quả mà **không sao chép payload cá nhân**.
-6. Dữ liệu xuất hoặc bằng chứng chỉ được cung cấp cho người được phép, không lộ qua link công khai, log hoặc thông báo.
-7. Hệ thống không công bố “hoàn thành” khi còn công việc bắt buộc chưa xác minh.
+1. Requesters are **verified commensurate with risk** and hold authority for the right subject.
+2. Nobody can access/edit/delete another person's data by swapping IDs in URLs or bodies.
+3. Purpose, scope, and processing exceptions are determined and controllably recorded.
+4. `requestId` and proper idempotency keys handle retries without duplicating exports or losing traces.
+5. Audits record progress, decisions, and outcomes **without copying personal payloads**.
+6. Exported data or evidence is delivered only to authorized persons, never exposed via public links, logs, or notifications.
+7. The system never declares "completed" while mandatory tasks remain unverified.
 
-## 6. Kiểm thử export: đúng người, đúng dữ liệu, đúng phạm vi
+## 6. Testing export: right person, right data, right scope
 
-Export thường kết hợp các thao tác: xác minh chủ thể → tập hợp dữ liệu từ các service → chuẩn hóa → lọc/chỉnh sửa nội dung → đóng gói → cấp quyền tải → hết hạn và dọn file.
+Exports typically combine: verify subject → gather data across services → normalize → filter/redact content → package → grant download access → expire and clean up files.
 
-### 6.1. Phân biệt ba lớp kiểm tra
+### 6.1. Distinguishing three verification layers
 
-**Lớp 1 — Quyền yêu cầu và phạm vi:** người yêu cầu có thẩm quyền? Những dữ liệu nào thuộc phạm vi, bao gồm thông tin gắn với tài khoản, dữ liệu phát sinh và các giới hạn áp dụng?
+**Layer 1 — Request authority and scope:** does the requester have authority? Which data falls in scope, including account-linked details, derived data, and applicable limits?
 
-**Lớp 2 — Tính đúng và khả năng sử dụng:** dữ liệu đủ/chính xác trong phạm vi, đúng phiên bản, không trùng bản ghi, không mất trường cần thiết, có đơn vị thời gian/định dạng rõ ràng?
+**Layer 2 — Accuracy and usability:** is data complete/accurate within scope, right version, duplicate-free, missing no required fields, with clear timezones/formats?
 
-**Lớp 3 — An toàn phân phối:** file được lưu, truyền, tải và hết hạn an toàn? Link có phạm vi riêng, cần xác thực hoặc được ký ngắn hạn theo thiết kế? Có thể tải chéo chủ thể hoặc suy đoán URL không?
+**Layer 3 — Delivery security:** are files stored, transmitted, downloaded, and expired securely? Are links individually scoped, auth-gated, or short-lived signed per design? Can another subject download across tenants or guess URLs?
 
-### 6.2. Hợp đồng export mẫu
+### 6.2. Sample export contract
 
 ```http
 POST /v1/privacy/requests
@@ -154,7 +154,7 @@ Idempotency-Key: demo-export-req-0001
 }
 ```
 
-Phản hồi minh họa:
+Illustrative response:
 
 ```json
 {
@@ -165,7 +165,7 @@ Phản hồi minh họa:
 }
 ```
 
-Sau khi xử lý, người có quyền có thể nhận một **tham chiếu tải** được bảo vệ:
+After processing, an authorized user may receive a protected **download reference**:
 
 ```json
 {
@@ -179,72 +179,72 @@ Sau khi xử lý, người có quyền có thể nhận một **tham chiếu t�
 }
 ```
 
-`downloadReference` là tham chiếu minh họa, không phải URL công khai thực tế. Endpoint lấy file phải **kiểm tra lại danh tính và thẩm quyền** hoặc dùng cơ chế download token có hạn, phạm vi rõ và bảo vệ khi rò rỉ theo thiết kế.
+`downloadReference` is an illustrative reference, not an actual public URL. The file-retrieval endpoint must **re-verify identity and authority** or use time-limited, strictly scoped download tokens protected against leakage per design.
 
-### 6.3. Ma trận ca kiểm thử export
+### 6.3. Export test case matrix
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected outcome |
 |---|---|
-| Chủ thể A yêu cầu dữ liệu của chính A | Export chứa đúng các mục thuộc phạm vi được quyết định |
-| A thay `subjectId` thành B | Bị từ chối; không tạo job, file hoặc lộ sự tồn tại của B trái chính sách |
-| Nhân viên hỗ trợ không có quyền export | Bị từ chối ngay cả khi có quyền đọc hồ sơ trong UI |
-| Dữ liệu phân tán ở Account, Order, Support | Bản xuất có các nhóm dữ liệu thuộc phạm vi, không bỏ sót service |
-| Một service tạm lỗi | Job ở trạng thái chưa hoàn tất/partial; không phát file thiếu mà ghi “đầy đủ” |
-| Bản ghi thay đổi trong lúc export | Áp dụng chính sách snapshot hoặc “as-of” nhất quán; ghi rõ mốc dữ liệu |
-| Có dữ liệu của người thứ ba trong hội thoại/ticket | Xử lý đúng quy tắc cung cấp và bảo vệ quyền bên khác |
-| Dữ liệu chứa Unicode, ký tự xuống dòng, số 0 đầu, múi giờ | Định dạng bảo toàn ngữ nghĩa; không sửa sai, cắt mất dữ liệu |
-| Export ra JSON/CSV/ZIP | Kiểm tra encoding, schema, file name, ký tự đặc biệt và khả năng đọc |
-| Tên file hoặc dữ liệu có `../`, ký tự điều khiển | Không tạo path traversal hoặc trích xuất ngoài thư mục dự kiến |
-| Nội dung CSV bắt đầu bằng `=`, `+`, `-` hoặc `@` | Chống CSV formula injection nếu file có thể mở bằng bảng tính |
-| URL tải đã hết hạn hoặc người dùng đổi mật khẩu/thu hồi quyền | Hành vi theo chính sách bảo mật; không có link dùng lại ngoài phạm vi |
-| Nhiều yêu cầu xuất đồng thời | Không bị trộn file hoặc metadata giữa hai người |
-| Export bị xóa sau hạn lưu | Không còn truy cập file qua endpoint/object store trong phạm vi kiểm soát |
-| Audit và thông báo | Không chứa raw payload, token tải hoặc dữ liệu nhạy cảm trong kênh không được bảo vệ |
+| Subject A requests A's own data | Export contains exact items within decided scope |
+| A changes `subjectId` to B | Rejected; creates no job, file, or disclosure of B's existence contrary to policy |
+| Support staff without export rights | Denied even if able to read profiles in UI |
+| Data spans Account, Order, Support | Export includes in-scope data groups without omitting services |
+| One service temporarily fails | Job stays incomplete/partial; never releases an incomplete file labeled "complete" |
+| Record updates during export | Applies consistent snapshot or "as-of" policy; records data timestamp |
+| Third-party data inside conversations/tickets | Handled per disclosure rules protecting others' rights |
+| Data has Unicode, newlines, leading zeros, timezones | Formatting preserves semantics; no corruption or truncation |
+| Export to JSON/CSV/ZIP | Verify encoding, schema, filenames, special characters, and readability |
+| Filenames or values contain `../` or control chars | No path traversal or extraction outside intended directory |
+| CSV values starting with `=`, `+`, `-`, or `@` | Defend against CSV formula injection if opened in spreadsheets |
+| Download URL expires or password/permission revoked | Follows security policy; no out-of-scope link reuse |
+| Concurrent export requests | No mixing of files or metadata between users |
+| Export removed past retention | File unreachable via endpoints/object store within controlled scope |
+| Audits and notifications | No raw payloads, download tokens, or sensitive data in unprotected channels |
 
-**Đủ dữ liệu không đồng nghĩa “xuất mọi bản ghi nội bộ”.** Phạm vi quyền truy cập/bản sao và quyền chuyển dữ liệu có thể khác nhau. Test phải dùng **quy tắc phạm vi được phê duyệt**, không tự suy rằng mọi audit log, khóa bí mật, thông tin bên thứ ba hoặc suy luận nội bộ đều phải xuất.
+**Complete data does not mean "dumping every internal record."** Access/copy rights and portability rights can differ in scope. Tests must apply **approved scoping rules**, never assuming all audit logs, secret keys, third-party info, or internal inferences must be exported.
 
-### 6.4. Đối chiếu file với nguồn dữ liệu
+### 6.4. Reconciling file against source data
 
-Tạo fixture có ba nhóm bản ghi:
+Create fixtures with three record groups:
 
-- A có 2 đơn hàng và 1 yêu cầu hỗ trợ.
-- B có 1 đơn hàng với ID khác.
-- Một yêu cầu hỗ trợ của A có nội dung đề cập B, cần xử lý theo quy tắc dữ liệu người thứ ba.
+- A has 2 orders and 1 support ticket.
+- B has 1 order with a different ID.
+- One of A's support tickets mentions B, governed by third-party data rules.
 
-Sau khi export A:
+After exporting A:
 
-1. Kiểm tra có đúng **2 đơn + 1 ticket** được phép và đủ các trường theo contract.
-2. Kiểm tra **không có dữ liệu riêng của B** ở phần liên kết sai.
-3. Kiểm tra thứ tự, ngày giờ, đơn vị tiền tệ, ký tự tiếng Việt và trường tùy chọn.
-4. Kiểm tra file thật được tải với quyền A, không chỉ JSON trạng thái job.
-5. Xóa file xuất theo retention và xác minh không thể tải lại.
+1. Verify **2 orders + 1 ticket** permitted and all contract fields match.
+2. Verify **none of B's private data** leaks via wrong joins.
+3. Verify ordering, timestamps, currency units, Vietnamese/Unicode characters, and optional fields.
+4. Download the actual file as A—not merely checking the job status JSON.
+5. Delete the export per retention and verify it can no longer be downloaded.
 
-Khi quyền yêu cầu cho phép xuất một phần dữ liệu, kiểm tra rằng việc loại bỏ phần không được phép **không làm méo ý nghĩa** của phần còn lại.
+When partial export is required, verify stripping disallowed parts **does not distort the meaning** of the remaining data.
 
-## 7. Kiểm thử bảo mật khi tạo và tải file export
+## 7. Testing security during export generation and download
 
-Export có thể biến một kho dữ liệu được phân quyền chặt thành một file dễ chia sẻ. Vì vậy, cần kiểm thử:
+Exports can turn a tightly authorized datastore into a trivially shareable file. Therefore, test:
 
-- **Authentication:** endpoint tạo/tải phải từ chối người chưa đăng nhập hoặc phiên đã bị thu hồi.
-- **Authorization theo đối tượng:** không thể thay `requestId` hoặc `artifactId` để lấy file người khác (**BOLA/IDOR**).
-- **Least privilege:** worker tổng hợp dữ liệu chỉ được đọc các nguồn cần thiết và ghi vào kho file đã chỉ định.
-- **Transport và storage:** truyền qua TLS; lưu tạm và file xuất được mã hóa khi thích hợp; quyền object store không public.
-- **Link lifetime:** download token hoặc presigned URL có TTL ngắn, phạm vi object rõ, xử lý download sau thu hồi phù hợp với kiến trúc.
-- **Filename và content disposition:** không đưa email, số giấy tờ vào tên file hoặc URL; chống injection/đường dẫn nguy hiểm.
-- **CSV/Excel injection:** phòng trường hợp giá trị người dùng bị diễn giải như công thức khi mở bảng tính; không thay đổi nội dung gốc trong bản JSON được kiểm soát nếu không cần.
-- **Archive safety:** file ZIP không có entry vượt thư mục, symlink nguy hiểm hoặc tên trùng bất thường; áp dụng kiểm soát kích thước.
-- **Retention:** dọn file export, phần upload tạm, cache, thumbnail và version không còn cần.
-- **Logging:** không log toàn bộ file hoặc đường link có quyền tải; hạn chế thông tin trong email thông báo.
+- **Authentication:** creation/download endpoints must reject unauthenticated callers or revoked sessions.
+- **Object-level authorization:** changing `requestId` or `artifactId` cannot retrieve another user's file (**BOLA/IDOR**).
+- **Least privilege:** aggregation workers can only read required sources and write to the designated file store.
+- **Transport and storage:** transmitted over TLS; temporary storage and export files encrypted where appropriate; object store ACLs are private.
+- **Link lifetime:** download tokens or presigned URLs have short TTLs, exact object scoping, and post-revocation handling matching architecture.
+- **Filenames and Content-Disposition:** never put emails or ID numbers in filenames or URLs; prevent header/path injection.
+- **CSV/Excel injection:** protect against user values interpreted as spreadsheet formulas without needlessly altering raw values in controlled JSON exports.
+- **Archive safety:** ZIP archives contain no path-traversal entries, dangerous symlinks, or colliding names; enforce size limits.
+- **Retention:** purge export files, temporary uploads, caches, thumbnails, and unneeded versions.
+- **Logging:** never log full files or authorized download links; minimize information in notification emails.
 
-Nếu file được gửi qua email, cần đánh giá rủi ro **gửi nhầm người nhận và lưu lâu trong hệ thống thư**, thay vì mặc định email là kênh an toàn cho mọi loại dữ liệu.
+If files are sent via email, assess risks of **misdirected recipients and long-term mail retention**, rather than assuming email is secure for every data category.
 
-## 8. Kiểm thử correction: sửa đúng nhưng không phá lịch sử hợp lệ
+## 8. Testing correction: fixing accurately without breaking valid history
 
-**Correction (đính chính)** nhằm bảo đảm dữ liệu đang dùng được cập nhật hoặc bổ sung khi không chính xác theo phạm vi và điều kiện áp dụng. Một hệ thống phân tán thường có **nguồn chuẩn**, bản sao đọc, cache, công cụ tìm kiếm, hệ thống phân tích và đối tác.
+**Correction (rectification)** ensures active data is updated or supplemented when inaccurate within applicable scope and conditions. Distributed systems commonly have a **system of record**, read replicas, caches, search engines, analytics systems, and partners.
 
-### 8.1. Ví dụ yêu cầu đính chính
+### 8.1. Example correction request
 
-Người dùng A muốn sửa số điện thoại liên hệ từ giá trị thử cũ sang giá trị thử mới:
+User A updates their contact phone number from an old test value to a new test value:
 
 ```http
 PATCH /v1/account/contact
@@ -257,7 +257,7 @@ If-Match: "profile-v7"
 }
 ```
 
-Các giá trị ở đây là dữ liệu giả cho môi trường kiểm thử. Phản hồi đúng có thể cung cấp phiên bản mới:
+Values here are fake test-environment data. A proper response returns the new version:
 
 ```json
 {
@@ -268,39 +268,39 @@ Các giá trị ở đây là dữ liệu giả cho môi trường kiểm thử.
 }
 ```
 
-`If-Match` được minh họa cho **kiểm soát cạnh tranh**. Nếu profile đã được người khác chỉnh từ version 7 lên 8, server có thể từ chối cập nhật cũ với `412 Precondition Failed` hoặc mã lỗi phù hợp, thay vì ghi đè dữ liệu mới.
+`If-Match` illustrates **concurrency control**. If the profile was already updated from version 7 to 8, the server can reject the stale update with `412 Precondition Failed` or an appropriate error rather than overwriting newer data.
 
-### 8.2. Những lớp cần xác minh
+### 8.2. Layers to verify
 
-| Nơi hoặc hành vi | Điều cần kiểm tra |
+| Location or behavior | What to check |
 |---|---|
-| Validation đầu vào | Kiểu, định dạng, độ dài, giá trị hợp lệ, không chấp nhận script hoặc field không được phép |
-| Thẩm quyền | Người A không đổi số điện thoại của B; nhân viên cần quyền nghiệp vụ tương ứng |
-| Source of truth | Trạng thái và version mới được lưu đúng; không mất trường khác |
-| API/read model | API hiển thị giá trị mới, không trả cache cũ vô hạn |
-| Search / cache / UI | Invalidate hoặc cập nhật đúng account và đúng thời hạn |
-| Event / message | Event chứa version hoặc dữ kiện để consumer chống cập nhật out-of-order |
-| Downstream processors | Những bên nhận đang dùng dữ liệu được cập nhật/thông báo khi quy định và nhiệm vụ yêu cầu |
-| Log / audit | Ghi thời điểm, ai/luồng nào sửa, field nào và kết quả; không log giá trị nhạy cảm toàn văn nếu không cần |
-| Hệ thống lịch sử | Không tự xóa hoặc viết lại chứng từ bắt buộc giữ nguyên; áp dụng bổ sung/đính chính theo quy trình |
-| Dữ liệu phái sinh | Xem liệu quyết định, báo cáo hoặc suy luận dựa trên dữ liệu sai có cần xem xét lại không |
+| Input validation | Types, formats, length, valid values; reject scripts or disallowed fields |
+| Authority | A cannot alter B's phone; staff require matching operational permissions |
+| Source of truth | New state and version persisted accurately; unrelated fields preserved |
+| API/read model | API returns new value, not stale cache indefinitely |
+| Search / cache / UI | Correct account invalidated/updated within expected window |
+| Events / messages | Events carry version or metadata so consumers block out-of-order updates |
+| Downstream processors | Active recipients are updated/notified where rules and tasks require |
+| Logs / audits | Record timestamp, actor/flow, modified field, and outcome; omit full sensitive values where unneeded |
+| Historical systems | Do not erase or rewrite mandatory immutable records; apply amendments per workflow |
+| Derived data | Assess whether decisions, reports, or inferences based on wrong data need review |
 
-### 8.3. Tránh hồi sinh giá trị cũ
+### 8.3. Preventing stale value resurrection
 
-Kịch bản lỗi thường gặp:
+Common bug scenario:
 
-1. Profile A được sửa từ version 7 thành version 8.
-2. Event `ContactChanged(v8)` được xử lý.
-3. Worker retry một event cũ `ContactChanged(v7)`.
-4. Search index hoặc CRM ghi lại số cũ, dẫn đến correction thất bại một phần.
+1. Profile A is updated from version 7 to version 8.
+2. Event `ContactChanged(v8)` is processed.
+3. A worker retries an older event `ContactChanged(v7)`.
+4. Search index or CRM writes back the old phone number, causing partial correction failure.
 
-Cần test consumer từ chối event cũ:
+Test that consumers reject stale events:
 
 ```python
-# Pseudocode: tài liệu minh họa, không phải triển khai đầy đủ.
+# Pseudocode: illustrative material, not a full implementation.
 def apply_contact_update(current, incoming):
     if incoming.version <= current.version:
-        return current  # Bỏ bản trùng hoặc out-of-order
+        return current  # Ignore duplicate or out-of-order updates
 
     return current.with_updates(
         phone=incoming.phone,
@@ -308,69 +308,69 @@ def apply_contact_update(current, incoming):
     )
 ```
 
-**Điều kiện triển khai thật:** version cần được tạo từ nguồn tin cậy, có thứ tự phù hợp phạm vi thực thể. Thao tác kiểm tra và ghi phải **nguyên tử**, chẳng hạn transaction hoặc compare-and-swap; nếu tách hai bước, race vẫn có thể ghi đè giá trị mới. Cần kiểm tra thêm duplicate delivery, retry, consumer restart và backfill.
+**Real-world implementation conditions:** versions must come from a trusted source ordered per entity scope. Checking and writing must be **atomic**, such as a transaction or compare-and-swap; splitting them into two steps leaves a race condition that can still overwrite newer values. Also test duplicate deliveries, retries, consumer restarts, and backfills.
 
-### 8.4. Không nhầm correction với overwrite tùy tiện
+### 8.4. Do not confuse correction with arbitrary overwriting
 
-Ví dụ địa chỉ giao hàng đã sử dụng trong một hóa đơn hoặc giao dịch hoàn tất có thể phải được giữ đúng **giá trị tại thời điểm phát sinh** vì ý nghĩa chứng từ. Đính chính địa chỉ hiện tại của tài khoản không nhất thiết sửa hồi tố mọi hóa đơn.
+For example, a shipping address used on a completed invoice or transaction may need to retain its **value at the time of occurrence** for evidentiary validity. Updating an account's current address should not necessarily rewrite all past invoices retroactively.
 
-Test cần phân loại:
+Tests must distinguish:
 
-- **Current state:** thông tin đúng để sử dụng trong các tác vụ mới.
-- **Historical fact:** trạng thái từng được ghi tại thời điểm giao dịch, có thể cần giữ nguyên và gắn giải thích/sửa bổ sung.
-- **Derived copy:** thông tin được nhân bản để tra cứu và phải được cập nhật nếu tiếp tục dùng như dữ liệu hiện hành.
-- **Incorrect inference:** giá trị suy luận/đánh giá sai có thể cần xem xét ảnh hưởng và cách điều chỉnh, không chỉ sửa trường gốc.
+- **Current state:** accurate info for new operations.
+- **Historical fact:** state recorded at transaction time, potentially requiring preservation with an explanatory note/amendment.
+- **Derived copy:** replicated lookup data that must be updated if still used as current data.
+- **Incorrect inference:** flawed predictions/assessments that may need impact review and adjustment rather than merely editing source fields.
 
-Quyết định thực tế phải theo mục đích, quy định, quyền và trách nhiệm của bên xử lý, chứ không phụ thuộc tên bảng.
+Actual decisions follow purpose, regulations, rights, and processor responsibilities—not table names.
 
-## 9. Kiểm thử deletion: không chỉ xóa một hàng trong database
+## 9. Testing deletion: more than deleting one database row
 
-Deletion là luồng khó vì dữ liệu dễ tồn tại tại nhiều nơi. Kết quả yêu cầu có thể gồm: **xóa**, **vô danh hóa có kiểm chứng**, **giới hạn xử lý**, hoặc **giữ phần có căn cứ** theo quy định và phạm vi yêu cầu.
+Deletion is difficult because data spreads across many places. Request outcomes may include **erasure**, **verifiable anonymization**, **processing restriction**, or **justified partial retention** per regulations and request scope.
 
-### 9.1. Quy trình điều phối xóa
+### 9.1. Deletion orchestration flow
 
 ```mermaid
 flowchart TD
-    A["Tiếp nhận yêu cầu xóa"] --> B["Xác minh người yêu cầu & phạm vi"]
-    B --> C{"Có căn cứ giữ một phần?"}
-    C -- "Có" --> D["Tách dữ liệu cần giữ, giới hạn mục đích và quyền"]
-    C -- "Không" --> E["Xác định bản ghi và các bản sao phải xử lý"]
+    A["Intake deletion request"] --> B["Verify requester & scope"]
+    B --> C{"Basis for partial retention?"}
+    C -- "Yes" --> D["Segregate retained data; restrict purpose & access"]
+    C -- "No" --> E["Identify records & copies to process"]
     D --> E
-    E --> F["Ra lệnh có request ID cho nguồn, cache, index, analytics, đối tác"]
-    F --> G["Thu kết quả, retry idempotent và xử lý lỗi một phần"]
-    G --> H{"Đã xác minh mọi tác vụ trong phạm vi?"}
-    H -- "Chưa" --> I["Pending/Partial/Exception, tiếp tục xử lý"]
+    E --> F["Issue request-ID commands to source, cache, index, analytics, partners"]
+    F --> G["Collect results, idempotent retries, handle partial errors"]
+    G --> H{"All in-scope tasks verified?"}
+    H -- "No" --> I["Pending/Partial/Exception; continue processing"]
     I --> G
-    H -- "Rồi" --> J["Ghi chứng cứ tối thiểu và thông báo kết quả phù hợp"]
-    J --> K["Kiểm tra restore/replay không hồi sinh dữ liệu"]
+    H -- "Yes" --> J["Record minimal evidence and communicate outcome"]
+    J --> K["Verify restore/replay does not resurrect data"]
 ```
 
-**Không nên coi “đã bắn event DeleteRequested” là hoàn tất.** Một consumer có thể offline, gửi vào DLQ, hoặc có bản sao nằm ngoài event bus.
+**Never treat "emitted `DeleteRequested` event" as completion.** A consumer might be offline, dead-lettered, or copies may sit outside the event bus.
 
-### 9.2. Các trường hợp phải kiểm thử
+### 9.2. Mandatory test cases
 
-| Tình huống | Kết quả đúng cần xác minh |
+| Scenario | Correct outcome to verify |
 |---|---|
-| Xóa tài khoản có dữ liệu ở nhiều service | Mỗi nơi giữ dữ liệu có nhiệm vụ, trạng thái và kết quả phù hợp |
-| Request bị gửi lặp lại | Idempotent; không tạo trạng thái không nhất quán hoặc xóa nhầm |
-| Service tạm mất mạng | Trạng thái partial/pending rõ; retry có giới hạn và owner |
-| Consumer xử lý chậm | Không báo completed sớm; có đối soát sau thời hạn dự kiến |
-| Search index còn tài liệu | Index được xóa hoặc vô hiệu khi hoàn thành; không còn hiển thị kết quả cũ |
-| Cache/CDN còn dữ liệu | Invalidate/xóa cache trong phạm vi được kiểm soát |
-| Event cũ được replay sau xóa | Không tái tạo thông tin đã xóa mà không có căn cứ |
-| Backup được restore | Có quy trình áp lại tombstone/trạng thái hiện hành trước khi phục vụ |
-| Dữ liệu giữ theo nghĩa vụ | Không xóa trái nghĩa vụ; phần giữ bị giới hạn sử dụng/đọc và ghi lý do đúng |
-| Dữ liệu dùng trong phân tích | Xem khả năng liên kết, xóa hoặc biến đổi theo phạm vi áp dụng; không giả định “đã ẩn danh” chỉ vì đã hash ID |
-| Đối tác chưa phản hồi | Không tuyên bố kết quả hoàn tất ở bên nhận; theo dõi xác nhận/ngoại lệ |
-| Xóa nhầm đối tượng | Cơ chế định danh bảo đảm không nhầm người/tài khoản/tenant; test sự cố collision |
-| Người dùng yêu cầu tiếp tục sử dụng dịch vụ | Quy trình xác định dữ liệu bắt buộc cho dịch vụ và nghĩa vụ; thông báo hệ quả phù hợp |
-| Log hoặc backup không thể xóa ngay | Retention, quyền truy cập, kế hoạch xử lý và ngoại lệ được ghi; không cam kết quá mức |
+| Delete account spanning multiple services | Every store holds clear tasks, status, and matching outcomes |
+| Duplicate request submitted | Idempotent; causes no inconsistent state or wrong deletions |
+| Service temporarily unreachable | Explicit partial/pending state; bounded retries with owner |
+| Slow consumer | Never reports completed prematurely; post-window reconciliation exists |
+| Search index still holds document | Index deleted or invalidated at completion; old results stop appearing |
+| Cache/CDN still holds data | Cache invalidated/purged within controlled scope |
+| Old event replayed post-deletion | Deleted info is not recreated without basis |
+| Backup restored | Workflow reapplies tombstones/current state before serving |
+| Data retained under obligation | Not unlawfully erased; retained slice access/use restricted with documented reason |
+| Data used in analytics | Evaluate linkability, erasure, or transformation in scope; never assume "anonymized" just from hashed IDs |
+| Partner unresponsive | Do not claim partner completion; track confirmations/exceptions |
+| Wrong target deleted | Identifiers prevent cross-person/account/tenant collisions; test collision cases |
+| User wants to keep using service | Workflow separates service-essential/obligatory data; communicates consequences accurately |
+| Logs or backups cannot erase immediately | Retention, access rights, handling plan, and exceptions documented; no overpromising |
 
-### 9.3. Idempotency, tombstone và ordering
+### 9.3. Idempotency, tombstones, and ordering
 
-Một bản ghi có thể quay lại sau xóa do event đến trễ, snapshot cũ hoặc job đồng bộ chạy lại. Có thể dùng **tombstone** hay registry trạng thái xóa có version để chặn tạo lại.
+Records can return post-deletion due to late events, old snapshots, or recurring sync jobs. A **tombstone** or versioned deletion state registry can block recreation.
 
-Ví dụ sự kiện minh họa:
+Illustrative event example:
 
 ```json
 {
@@ -383,121 +383,121 @@ Ví dụ sự kiện minh họa:
 }
 ```
 
-Đây là **định danh nội bộ giả**; trong hệ thống thật, reference và yêu cầu xóa vẫn có thể là dữ liệu cá nhân. Giới hạn người đọc event và retention. Nếu không thể giữ tombstone dưới dạng nhận dạng lâu dài vì mục đích kết thúc, cần chọn cơ chế đối chiếu hạn chế, thời hạn phù hợp và thiết kế restore an toàn.
+This is a **fake internal identifier**; in real systems, references and deletion requests themselves can still be personal data. Restrict event readers and retention. If identifying tombstones cannot be kept long-term after the purpose ends, choose limited reconciliation mechanisms, proper TTLs, and safe restore designs.
 
-Các invariant:
+Invariants:
 
-- Handler xóa **idempotent** với cùng `requestId`.
-- Sau khi đã xác nhận thế hệ xóa mới hơn, event tạo/cập nhật cũ không được làm sống lại dữ liệu.
-- Mỗi consumer ghi kết quả có thể kiểm chứng, không chỉ xác nhận đã nhận thông điệp.
-- Nếu có ngoại lệ, dữ liệu được giữ chỉ phục vụ **mục đích còn được phép**, không tiếp tục qua marketing/analytics tùy tiện.
-- Trạng thái toàn hệ thống chỉ “completed” khi đáp ứng tiêu chí đã phê duyệt; nếu chưa đạt phải hiện partial hoặc exception.
+- Deletion handlers are **idempotent** for the same `requestId`.
+- Once a newer deletion generation is confirmed, stale create/update events must not revive data.
+- Each consumer logs verifiable completion outcomes, not just message receipt.
+- Where exceptions apply, retained data serves **only remaining permitted purposes**, never flowing arbitrarily to marketing/analytics.
+- Overall system status becomes "completed" only when approved criteria are met; otherwise report partial or exception.
 
-### 9.4. Xóa logic, xóa vật lý và crypto-erasure
+### 9.4. Logical deletion, physical deletion, and crypto-erasure
 
-- **Soft delete** đặt cờ ẩn khỏi giao diện. Đây **không tự động là xóa dữ liệu**: database vẫn chứa bản ghi và người có quyền khác có thể đọc.
-- **Hard delete** loại bản ghi khỏi hệ thống lưu chính, nhưng có thể còn index, cache, WAL, bản sao, backup, log và export.
-- **Crypto-erasure** hủy khóa giải mã để dữ liệu được mã hóa không còn truy cập được bằng khóa đó. Hiệu quả phụ thuộc việc **mọi bản còn lại đều được mã hóa** và không còn bản khóa hoặc plaintext khác.
-- **Anonymization** cần đánh giá khả năng nhận dạng lại trong bối cảnh nguồn dữ liệu và người nhận; đổi email sang hash hoặc giữ ID ổn định thường vẫn có thể liên kết với cá nhân.
+- **Soft delete** sets a flag hiding rows from the UI. This is **not automatically data erasure**: the database still holds the record and other privileged actors can read it.
+- **Hard delete** removes rows from primary storage, yet copies may survive in indexes, caches, WALs, replicas, backups, logs, and exports.
+- **Crypto-erasure** destroys decryption keys so encrypted data becomes inaccessible under those keys. Effectiveness depends on **all remaining copies being encrypted** with no surviving keys or plaintext copies.
+- **Anonymization** requires assessing re-identification risk across data sources and recipients; hashing emails or keeping stable IDs often remains linkable to individuals.
 
-Test phải diễn đạt **chính xác điều được chứng minh**. Không tuyên bố “đã xóa vĩnh viễn từng byte trên mọi thiết bị lưu trữ” chỉ vì truy vấn SQL trả 0 hàng.
+Tests must state **precisely what was proven**. Never declare "permanently wiped every byte from all storage media" merely because a SQL query returned 0 rows.
 
-## 10. Backup, restore và bản sao không truy cập trực tiếp
+## 10. Backups, restores, and non-directly-accessible copies
 
-Backup phục vụ tính sẵn sàng và khôi phục; nó cũng là nguồn rủi ro vì có thể chứa trạng thái dữ liệu **trước** khi correction/deletion.
+Backups serve availability and recovery; they are also a risk source because they preserve data states **prior to** correction or deletion.
 
-### 10.1. Bốn bài test tối thiểu
+### 10.1. Four minimum tests
 
-1. **Export sau restore:** hệ thống không xuất lại hồ sơ đã được xử lý xóa nếu restore dữ liệu cũ.
-2. **Correction sau restore:** nguồn chuẩn và read model không quay về phiên bản dữ liệu sai, hoặc phải được tái đồng bộ trước khi mở truy cập.
-3. **Deletion sau restore:** áp dụng lại trạng thái xóa/tombstone hay cơ chế tương đương trước khi phục vụ; không để người dùng thấy bản ghi hồi sinh.
-4. **Hết thời hạn backup:** backup và bản snapshot bị loại theo lịch chính sách; quyền truy cập và khả năng giải mã được kiểm soát.
+1. **Export after restore:** the system does not re-export erased profiles after restoring older data.
+2. **Correction after restore:** source of truth and read models do not revert to inaccurate values, or are resynced before opening access.
+3. **Deletion after restore:** reapply deletion/tombstone states or equivalent mechanisms before serving; never expose resurrected records to users.
+4. **Backup expiration:** backups and snapshots expire per policy schedule; access rights and decryption capabilities are governed.
 
-Nếu hạ tầng không cho phép xóa riêng từng bản ghi khỏi bản backup bất biến, cần **quy trình bảo vệ bản sao** và chính sách vòng đời/restore đáp ứng nghĩa vụ áp dụng; không được thay thế bằng lời hứa không có khả năng chứng minh.
+If infrastructure cannot selectively delete individual records from immutable backups, implement **copy-protection procedures** and lifecycle/restore policies fulfilling applicable obligations—never substituting unverifiable promises.
 
-### 10.2. Kịch bản phục hồi mô phỏng
+### 10.2. Simulated recovery scenario
 
 ```text
 Given:
-  backup B chứa profile A version 7 và một account C chưa xóa
-  hệ thống đang có profile A version 8 (đã correction)
-  request xóa account C đã hoàn tất theo phạm vi
+  backup B contains profile A version 7 and an undeleted account C
+  the live system holds profile A version 8 (corrected)
+  deletion request for account C completed in scope
 
 When:
-  khôi phục B vào môi trường kiểm thử cô lập
+  restore B into an isolated test environment
 
 Then:
-  trước khi mở phục vụ, đồng bộ trạng thái hiện hành
-  A phải đạt version 8 (không quay về version 7)
-  C không được sống lại trái chính sách
-  test xác minh cả API, search index, cache và worker
-  audit ghi được bước phục hồi nhưng không ghi raw profile
+  before serving traffic, synchronize current state
+  A must reach version 8 (never revert to version 7)
+  C must not resurrect contrary to policy
+  tests verify API, search index, cache, and workers
+  audit logs the restore step without recording raw profiles
 ```
 
-Không chạy thử khôi phục bằng dữ liệu khách hàng thật trong môi trường không được phê duyệt; ưu tiên fixture và snapshot tổng hợp.
+Never test restores using real customer data in unapproved environments; prefer synthetic fixtures and snapshots.
 
-## 11. Kiểm thử phân quyền và xác minh danh tính
+## 11. Testing authorization and identity verification
 
-Ba thao tác có độ nhạy cao: export có thể làm lộ dữ liệu hàng loạt, correction có thể làm sai hồ sơ và deletion có thể làm gián đoạn dịch vụ hoặc mất chứng cứ.
+All three operations are high-sensitivity: export can bulk-leak data, correction can corrupt records, and deletion can disrupt service or destroy evidence.
 
-### 11.1. Identity assurance theo rủi ro
+### 11.1. Risk-based identity assurance
 
-Các test nên xem xét:
+Tests should examine:
 
-- Người đang đăng nhập có thực sự đại diện cho chủ thể yêu cầu không?
-- Có cần **xác minh bổ sung** khi dữ liệu nhạy cảm hoặc truy xuất toàn bộ hồ sơ không?
-- Người đại diện hợp pháp, người giám hộ hoặc tổ chức được ủy quyền được chứng minh thẩm quyền như thế nào?
-- Kênh tiếp nhận có tiết lộ sự tồn tại tài khoản của người khác qua lỗi hoặc thời gian phản hồi không?
-- Quy trình xác minh có **thu thêm giấy tờ nhạy cảm không cần thiết** không? Bản mới thu sẽ được bảo vệ, giới hạn lưu và xóa thế nào?
-- Nếu credential bị chiếm hoặc phiên vừa thay đổi thông tin xác thực, có chính sách chống lạm dụng export không?
+- Does the logged-in user genuinely represent the requesting subject?
+- Is **step-up verification** required for sensitive data or full-profile exports?
+- How is authority verified for legal representatives, guardians, or authorized organizations?
+- Does the intake channel reveal others' account existence via errors or timing?
+- Does the verification flow **collect unnecessary sensitive ID documents**? How are newly collected proofs protected, retention-limited, and erased?
+- If credentials were compromised or recently changed, are anti-abuse controls guarding exports?
 
-**Không nên biến xác minh thành rào cản quá mức với việc thực hiện quyền.** Chọn phương pháp tương xứng rủi ro và quy định, tận dụng trạng thái xác thực đáng tin khi phù hợp; lưu tối thiểu chứng cứ đã xác minh.
+**Do not turn verification into an undue barrier to exercising rights.** Choose methods proportionate to risk and regulation, leveraging trusted authenticated sessions when suitable while storing minimal verification evidence.
 
-### 11.2. Cross-tenant và BOLA/IDOR
+### 11.2. Cross-tenant and BOLA/IDOR
 
-Thử A truy cập resource của B thông qua:
+Test A attempting to access B's resources by:
 
-- Thay `subjectId` trong body.
-- Thay `requestId` và `artifactId` trên đường tải.
-- Đổi token ở giữa quá trình export.
-- Gửi request có `tenantId` khác trong URL/header.
-- Dùng tài khoản nhân viên quyền thấp để sửa/xóa hồ sơ ngoài phạm vi.
-- Đoán object key hoặc đường dẫn file export đã tạo.
+- Modifying `subjectId` in the body.
+- Modifying `requestId` and `artifactId` on download paths.
+- Swapping tokens mid-export.
+- Sending requests with another `tenantId` in URL/headers.
+- Using low-privilege staff accounts to edit/delete out-of-scope records.
+- Guessing object keys or generated export paths.
 
-Kỳ vọng: API và worker đều kiểm tra quyền **trong ngữ cảnh tin cậy**, không chỉ kiểm tra ở giao diện. Nhận `202 Accepted` không được làm job có quyền cao tiếp tục xử lý cho đối tượng khác.
+Expectation: both APIs and workers check permissions **in a trusted context**, not just in the UI. Returning `202 Accepted` must never let a privileged background job operate on another person's object.
 
-## 12. Kiểm thử hệ thống bất đồng bộ và lỗi một phần
+## 12. Testing asynchronous systems and partial failures
 
-Các luồng dữ liệu thực tế hiếm khi nằm trong một transaction duy nhất. Để test có ý nghĩa, cần chủ động gây lỗi trong môi trường thử.
+Real data flows rarely sit inside a single transaction. For meaningful tests, actively inject faults in test environments.
 
-### 12.1. Kịch bản lỗi có kiểm soát
+### 12.1. Controlled fault scenarios
 
-| Điểm lỗi | Phương pháp thử | Bất biến phải giữ |
+| Fault point | Test method | Invariant to preserve |
 |---|---|---|
-| Worker export ngừng giữa chừng | Kill worker trước khi đóng gói | Không phát file thiếu được coi là hoàn tất |
-| Đối tác correction trả lỗi | Stub timeout hoặc 5xx | Có trạng thái pending và đường retry/escalation |
-| Event deletion gửi trùng | Phát lại cùng `eventId` | Idempotent, không xóa nhầm bản ghi khác |
-| Event update đến sai thứ tự | Gửi version 8 trước version 7 | Không ghi đè dữ liệu mới bằng bản cũ |
-| Cache invalidation thất bại | Tắt cache adapter tạm thời | Không xác nhận completed khi điều kiện kiểm chứng bắt buộc chưa đạt |
-| Search index chậm | Delay index consumer | Đối soát hậu điều kiện, không đánh đồng dữ liệu trễ với dữ liệu không tồn tại |
-| Đối tác không phản hồi deletion | Stub pending quá hạn nội bộ | Theo dõi owner và trạng thái rõ, không “success giả” |
-| Job xử lý đã xóa bị replay | Phát lại log cũ | Không tái tạo dữ liệu của chủ thể đã xóa |
-| Người dùng đổi quyền giữa job | Thu hồi phiên/ủy quyền | Luồng cấp file và xử lý theo chính sách đã định; không lộ dữ liệu |
-| Hai request correction đồng thời | Race trên cùng field | Version/precondition hoặc quy tắc giải quyết xung đột đúng |
+| Export worker crashes mid-run | Kill worker before packaging | Never release an incomplete file marked completed |
+| Partner fails correction | Stub timeout or 5xx | Enters pending status with retry/escalation path |
+| Duplicate deletion event | Replay same `eventId` | Idempotent; deletes no unintended records |
+| Out-of-order update event | Deliver version 8 before version 7 | Never overwrite newer data with older data |
+| Cache invalidation fails | Temporarily disable cache adapter | Never mark completed while required verification fails |
+| Search index lags | Delay index consumer | Reconcile postconditions; do not mistake lag for non-existence |
+| Partner silent on deletion | Stub pending past internal deadline | Track owner and explicit state; no "fake success" |
+| Deleted-entity job replayed | Replay old logs | Never recreate deleted subject's data |
+| Permissions change mid-job | Revoke session/grant | File issuance and processing obey defined policy; no leaks |
+| Concurrent correction requests | Race on same field | Versioning/preconditions or proper conflict resolution |
 
-### 12.2. Eventual consistency: kiểm tra “cuối cùng sẽ đúng” nhưng có hạn
+### 12.2. Eventual consistency: bounded "eventually right" checks
 
-Một service có thể cập nhật dữ liệu sau vài giây hoặc phút. Test không nên `sleep(30)` rồi tin rằng đã xong, vì có thể vừa chậm không ổn định vừa không giải thích lỗi.
+A service may propagate updates after seconds or minutes. Tests should not `sleep(30)` and assume completion—this is both flaky and uninformative on failure.
 
-Thay vào đó:
+Instead:
 
-1. Xác định **mốc hoàn tất kỹ thuật** cho từng service và thời gian tối đa theo thỏa thuận nội bộ.
-2. Poll hậu điều kiện theo khoảng hợp lý, có timeout hữu hạn.
-3. Nếu timeout, trả test failure kèm **service, request ID, trạng thái và thời điểm**, không in dữ liệu cá nhân.
-4. Kiểm tra job orchestration không đánh dấu completed trước các hậu điều kiện bắt buộc.
-5. Theo dõi SLA pháp lý/đối tác riêng, không nhầm với độ trễ vài giây của pipeline.
+1. Define **technical completion milestones** per service and maximum internal agreement windows.
+2. Poll postconditions at sensible intervals with a bounded timeout.
+3. On timeout, fail with **service, request ID, status, and timestamp**, never printing personal data.
+4. Verify job orchestration never marks completed before mandatory postconditions hold.
+5. Track legal/partner SLAs separately without confusing them with multi-second pipeline latency.
 
-Ví dụ helper test dạng Python:
+Example Python test helper:
 
 ```python
 import time
@@ -513,41 +513,41 @@ def assert_eventually(predicate, *, timeout_s=10, interval_s=0.2):
     raise AssertionError("Expected postcondition was not reached")
 ```
 
-Đây là helper test minh họa. Trong test thật, predicate phải kiểm tra trạng thái bằng API đáng tin, có quyền thử nghiệm và dữ liệu giả; tránh poll hệ thống sản xuất hay lộ payload trong lỗi.
+This is an illustrative test helper. In real tests, predicates must query state through trusted APIs using test privileges and synthetic data—avoid polling production or leaking payloads in errors.
 
-## 13. Viết integration test với fixture tổng hợp
+## 13. Writing integration tests with synthetic fixtures
 
-### 13.1. Bộ fixture tối thiểu
+### 13.1. Minimal fixture set
 
-Xây dữ liệu thử **hoàn toàn giả**, có ranh giới tenant và nhiều bản sao:
+Build **purely synthetic** test data with tenant boundaries and multiple copies:
 
-| Subject | Tenant | Account | Orders | Support | Cache/index | Bên nhận |
+| Subject | Tenant | Account | Orders | Support | Cache/index | Recipient |
 |---|---|---|---|---|---|---|
-| A | T1 | Email/số liên hệ giả A | Hai đơn giả | Một ticket có thông tin của A | Bản đọc A | Đối tác thử số 1 |
-| B | T1 | Email/số liên hệ giả B | Một đơn giả | Một ticket của B | Bản đọc B | Không |
-| C | T2 | Hồ sơ giả C | Một đơn giả | Không | Bản đọc C | Đối tác thử số 2 |
+| A | T1 | Fake email/contact A | Two fake orders | One ticket containing A's info | Read model A | Test partner 1 |
+| B | T1 | Fake email/contact B | One fake order | One ticket of B | Read model B | None |
+| C | T2 | Fake profile C | One fake order | None | Read model C | Test partner 2 |
 
-Những tính chất cần cố ý đưa vào fixture:
+Properties to intentionally seed into fixtures:
 
-- Trùng họ tên nhưng khác `subjectId` để phát hiện **xóa nhầm do khớp tên/email**.
-- Field null, chuỗi Unicode, email có dấu `+`, chuỗi chứa dấu phẩy/dấu nháy, thời gian khác múi giờ.
-- Dữ liệu phải giữ theo ngoại lệ và dữ liệu phải xóa trong cùng một tài khoản.
-- Một bản sao ở cache/index, một event trong DLQ và một file trong object storage.
-- Một phiên bản correction mới và một event cũ đến muộn.
-- Một đối tác phản hồi thành công, một đối tác trả lỗi.
-- Một tài khoản thuộc tenant khác để kiểm tra **không thao tác chéo người**.
+- Identical full names with distinct `subjectId`s to catch **wrong-person deletion from name/email collisions**.
+- Null fields, Unicode strings, `+` emails, comma/quote strings, different timezones.
+- Exception-retained records alongside deletable records within the same account.
+- One copy in cache/index, one event in DLQ, and one file in object storage.
+- One newer correction version and one late-arriving stale event.
+- One succeeding partner and one erroring partner.
+- An account in another tenant to test **no cross-subject actions**.
 
-**Tuyệt đối không dùng dữ liệu khách hàng thật làm fixture chia sẻ hoặc snapshot test công khai.** Nếu cần thử trên dữ liệu có nguồn gốc sản xuất, phải qua quy trình phê duyệt riêng, xử lý giảm nhận dạng và kiểm soát môi trường, không giả định xóa tên là đủ.
+**Never use real customer data as shared fixtures or public test snapshots.** If testing with production-origin data is ever required, it must go through separate approval, de-identification, and environmental controls—never assuming dropping names is enough.
 
-### 13.2. Ví dụ pytest minh họa về export
+### 13.2. Illustrative pytest export example
 
-Giả sử môi trường thử cung cấp các fixture `privacy_api`, `tokens` và `fixture_state`; đây là interface minh họa, không phải thư viện tự có.
+Assume the test environment provides `privacy_api`, `tokens`, and `fixture_state` fixtures; these are illustrative interfaces, not built-in libraries.
 
 ```python
 def test_export_cannot_be_downloaded_by_another_subject(
     privacy_api, tokens, fixture_state
 ):
-    # Chỉ sử dụng subject giả trong môi trường thử.
+    # Use only synthetic subjects in the test environment.
     request_id = privacy_api.request_export(
         token=tokens["A"],
         scope=["account", "orders"],
@@ -575,9 +575,9 @@ def test_export_cannot_be_downloaded_by_another_subject(
     )
 ```
 
-Test cần được bổ sung trường hợp tenant khác, JWT hết hạn, job còn pending, file đã hết hạn, không có scope export, file export chứa nội dung bên thứ ba và artefact lưu quá retention.
+Extend tests for different tenants, expired JWTs, pending jobs, expired files, missing export scope, exports containing third-party content, and artifacts kept past retention.
 
-### 13.3. Ví dụ pytest về correction, cache và event cũ
+### 13.3. Pytest example for correction, cache, and stale events
 
 ```python
 def test_correction_is_not_overwritten_by_old_event(
@@ -597,7 +597,7 @@ def test_correction_is_not_overwritten_by_old_event(
         timeout_s=15,
     )
 
-    # Tái phát sự kiện giả lập cũ để thử chống replay/out-of-order.
+    # Replay simulated old event to test anti-replay/out-of-order handling.
     events.publish_old_contact_event(
         account_id=account_id,
         version=old_version,
@@ -611,9 +611,9 @@ def test_correction_is_not_overwritten_by_old_event(
     assert search.get_phone(account_id) == "+84-000-111-222"
 ```
 
-Trong triển khai thật, cần kiểm tra **version và dữ liệu đúng sau khi consumer đã xử lý sự kiện cũ**, không chỉ kiểm tra tức thời trước khi event đến. Có thể chờ consumer offset hoặc xác nhận đã tiêu thụ event để tránh false pass.
+In real implementations, verify **version and data right after the consumer has processed the stale event**, rather than checking immediately before arrival. Waiting on consumer offsets or consumption confirmation avoids false passes.
 
-### 13.4. Ví dụ pytest về deletion và idempotency
+### 13.4. Pytest example for deletion and idempotency
 
 ```python
 def test_deletion_is_idempotent_across_retries(
@@ -635,33 +635,33 @@ def test_deletion_is_idempotent_across_retries(
         first.request_id, timeout_s=30
     )
 
-    # Các truy vấn sau phải có quyền kiểm thử phù hợp
-    # và chỉ kiểm tra dữ liệu thuộc phạm vi phải xóa.
+    # Subsequent queries require proper test privileges
+    # and check only data within deletion scope.
     assert not stores.account.has_active_personal_data(subject_id)
     assert not stores.search.has_personal_document(subject_id)
     assert not stores.cache.has_subject_profile(subject_id)
 
-    # B vẫn phải còn nguyên.
+    # B must remain intact.
     assert stores.account.has_active_personal_data(
         fixture_state["B"]["id"]
     )
 ```
 
-**Điểm giới hạn của ví dụ:** test cần biết rõ phạm vi đã xác định, kể cả ngoại lệ lưu giữ hợp lệ. Không nên khẳng định “không còn mọi loại dữ liệu cá nhân” nếu có chứng từ hoặc audit được giữ có căn cứ. Test thực tế phải đối soát tất cả service/đối tác và kiểm thử khôi phục/replay riêng.
+**Limitations of the example:** tests must reflect the exact defined scope, including valid retention holds. Never assert "zero personal data of any type remains" if records or audits are retained on a valid basis. Real tests must reconcile all services/partners and separately test restore/replay.
 
-## 14. Kiểm tra bằng chứng và tránh tạo bản sao dữ liệu mới
+## 14. Verifying evidence without creating new data copies
 
-Một bài test “đủ bằng chứng” có thể trả lời:
+An "evidence-backed" test can answer:
 
-- Yêu cầu nào, ai đã xác minh và ai chịu trách nhiệm?
-- Đã quyết định phạm vi dữ liệu và ngoại lệ nào?
-- Service nào được yêu cầu, kết quả gì và lúc nào?
-- Phần export nào đã được tạo, ai được tải, link đã hết hạn và file đã được dọn chưa?
-- Correction đã cập nhật phiên bản nào và có bị ghi đè ngược không?
-- Deletion đã được đối soát ở những kho nào và đối tác nào còn chờ?
-- Có test nào được chạy lại sau lỗi, cập nhật schema hoặc restore không?
+- Which request, who verified it, and who is accountable?
+- What data scope and exceptions were decided?
+- Which services were called, with what result, and when?
+- Which export was generated, who could download it, whether links expired, and whether files were purged?
+- Which version did correction update, and was it overwritten backward?
+- Which stores reconciled deletion, and which partners remain pending?
+- Were tests re-run after errors, schema updates, or restores?
 
-Một bản audit trạng thái minh họa:
+Illustrative status audit record:
 
 ```json
 {
@@ -682,200 +682,200 @@ Một bản audit trạng thái minh họa:
 }
 ```
 
-Đây là dữ liệu giả. Trong ứng dụng thật, `subjectReference` và lịch sử yêu cầu có thể là dữ liệu cá nhân và phải có giới hạn truy cập, thời hạn lưu và mục đích thích hợp.
+This is synthetic data. In real applications, `subjectReference` and request history can be personal data requiring access controls, retention limits, and appropriate purpose.
 
-### 14.1. Không ghi bằng chứng bằng screenshot chứa dữ liệu thật
+### 14.1. Never capture evidence via screenshots containing real data
 
-Tránh:
+Avoid:
 
-- Chụp màn hình đầy đủ thông tin sức khỏe, tài chính hoặc chứng từ thật để đính kèm ticket QA.
-- Gắn file export chứa dữ liệu cá nhân vào hệ thống lỗi có nhiều người truy cập.
-- Ghi access token, URL tải hoặc chuỗi JSON nhạy cảm vào CI log.
-- Lưu database dump production trong pipeline kiểm thử.
-- Dùng hash email không có bảo vệ và kết luận “đã ẩn danh”.
+- Full screenshots of real health, financial, or identity records attached to QA tickets.
+- Attaching personal-data export files to widely accessible bug trackers.
+- Printing access tokens, download URLs, or sensitive JSON strings into CI logs.
+- Storing production database dumps inside test pipelines.
+- Using unprotected email hashes and claiming "anonymized."
 
-Thay vào đó, dùng ID giả, kết quả `PASS/FAIL`, thống kê số bản ghi, checksum/hàm băm có đánh giá phù hợp, log truy xuất có quyền và đường dẫn tới kho bằng chứng hạn chế. **Checksum của nội dung có miền nhỏ cũng có thể bị đối chiếu**, nên không công bố tùy tiện.
+Instead, use synthetic IDs, `PASS/FAIL` outcomes, record counts, properly evaluated hashes/checksums, access-restricted logs, and links to restricted evidence stores. **Checksums of low-entropy domains can still be reversed by matching**, so never publish them carelessly.
 
-## 15. Phân định “hoàn tất”, “đang xử lý” và “ngoại lệ”
+## 15. Distinguishing "completed," "in progress," and "exception"
 
-Một lỗi sản phẩm thường gặp là cứ nhận yêu cầu thành công thì hiển thị:
+A common product bug is displaying right upon intake:
 
-> “Dữ liệu của bạn đã được xóa hoàn toàn.”
+> "Your data has been completely deleted."
 
-Thông báo này có thể không đúng khi một dịch vụ đang chờ, có chứng từ được giữ hoặc bản sao lưu có thời hạn riêng.
+This message can be false when a service is pending, invoices are retained, or backups follow a separate lifecycle.
 
-Cần test ngữ nghĩa phản hồi:
+Test response semantics:
 
-| Trạng thái thực tế | Thông điệp phù hợp hơn | Điều nên kiểm thử |
+| Actual state | More accurate message | What to test |
 |---|---|---|
-| Đã tiếp nhận, chưa chạy | “Đã nhận yêu cầu; đang xác minh/xử lý” | Không hứa kết quả hoàn tất |
-| Export đang tổng hợp | “Đang chuẩn bị bản dữ liệu” | Không cấp file thiếu hoặc chưa được bảo vệ |
-| Correction nguồn đã sửa, bản sao đang đồng bộ | “Đang cập nhật trên các hệ thống liên quan” nếu cần | Quyết định thời điểm nào được xác nhận hoàn thành |
-| Deletion còn service chưa phản hồi | “Một phần đang chờ hoàn tất” | Có owner, retry, theo dõi và thời hạn phù hợp |
-| Có dữ liệu giữ theo căn cứ | “Một số dữ liệu được giữ theo điều kiện áp dụng” | Giải thích phù hợp, không tiết lộ bí mật người khác |
-| Các tác vụ trong phạm vi đã hoàn tất | “Đã xử lý yêu cầu theo phạm vi được xác nhận” | Có bằng chứng đối soát đầy đủ và kết quả đúng |
+| Received, not yet run | "Request received; verifying/processing" | Never promise completed outcome |
+| Export aggregating | "Preparing your data package" | Never serve incomplete or unprotected files |
+| Source corrected, replicas syncing | "Updating across connected systems" if needed | Define when completion may be confirmed |
+| Deletion awaiting unresponsive service | "Partially pending completion" | Owner, retries, tracking, and deadline exist |
+| Portion retained on valid basis | "Some data is retained under applicable conditions" | Clear explanation without exposing others' secrets |
+| In-scope tasks finished | "Request processed for confirmed scope" | Full reconciliation evidence and accurate result |
 
-**Độ minh bạch là một thuộc tính có thể kiểm thử.** Người dùng cần hiểu điều đã được làm và phần còn lại trong phạm vi hợp lệ; đây là cơ sở quản lý quyền chủ thể và niềm tin.
+**Transparency is a testable property.** Users must understand what was done and what remains within valid scope; this underpins rights management and trust.
 
-## 16. Những chỉ số hữu ích cho kiểm thử và vận hành
+## 16. Useful metrics for testing and operations
 
-| Chỉ số | Điều phản ánh | Rủi ro khi hiểu sai |
+| Metric | What it reflects | Risk if misinterpreted |
 |---|---|---|
-| Tỷ lệ luồng có kiểm thử E2E | Mức bao phủ export/correction/deletion | Test pass không bảo đảm toàn bộ hệ thống nếu inventory thiếu |
-| Tỷ lệ service/processor có contract | Khả năng thực hiện yêu cầu qua nhiều nơi | Có contract nhưng không kiểm tra thực tế vẫn có thể lỗi |
-| Thời gian đến trạng thái hoàn tất | Hiệu suất và khả năng đáp ứng | Không thay thời hạn pháp lý áp dụng |
-| Số yêu cầu partial/exception | Chỗ còn vướng trong xử lý | Ngoại lệ có căn cứ không nhất thiết là lỗi |
-| Tỷ lệ callback/event cũ bị chặn | Hiệu quả chống replay và hồi sinh dữ liệu | Tín hiệu cao có thể do pipeline lỗi cần sửa |
-| Số file export còn sau TTL | Rủi ro tồn lưu dữ liệu sau khi cung cấp | Cần kiểm kê bản sao, cache, object version |
-| Tỷ lệ correction đồng bộ đúng | Tính chính xác trên các read model | Kiểm tra tại một endpoint không đủ |
-| Độ bao phủ backup/restore tests | Khả năng bảo vệ trạng thái sau khôi phục | Không nên dùng production dump thiếu kiểm soát |
-| Số lỗi BOLA/IDOR ở quyền export/xóa/sửa | Bảo vệ quyền theo đối tượng | Phải kiểm tra cả worker và đường tải file |
-| Độ đầy đủ của audit, owner và phản hồi đối tác | Tính kiểm chứng của quy trình | Audit quá chi tiết có thể tạo rủi ro riêng tư mới |
+| % of flows with E2E tests | Export/correction/deletion coverage | Passing tests miss blind spots if inventory is incomplete |
+| % of services/processors with contracts | Cross-system execution readiness | Having a contract without behavioral testing can still fail |
+| Time to terminal state | Performance and responsiveness | Does not replace applicable statutory deadlines |
+| Partial/exception request count | Friction points in execution | Valid exceptions are not necessarily defects |
+| Blocked stale callbacks/events rate | Anti-replay and non-resurrection effectiveness | High rates may signal pipeline bugs needing fixes |
+| Export files surviving past TTL | Post-delivery retention exposure | Must inspect copies, caches, object versions |
+| Correction sync accuracy rate | Read-model consistency | Checking one endpoint is insufficient |
+| Backup/restore test coverage | Post-recovery state protection | Must not use uncontrolled production dumps |
+| BOLA/IDOR bugs in export/delete/edit | Object-level authorization | Must check workers and file-download paths too |
+| Audit, owner, and partner response completeness | Workflow verifiability | Overly detailed audits can create new privacy risks |
 
-Chỉ số phải phục vụ **quản lý rủi ro đối với cá nhân**, không chỉ tối ưu tốc độ xử lý ticket. Một export nhanh nhưng lộ người khác là thất bại nghiêm trọng; deletion “nhanh” nhưng chưa kiểm tra bản sao cũng không đáng tin.
+Metrics must serve **risk management for individuals**, not merely ticket throughput speed. A fast export leaking someone else's data is a critical failure; a "fast" deletion skipping copy checks is untrustworthy.
 
-## 17. Tích hợp test vào SDLC và quản lý thay đổi
+## 17. Integrating tests into the SDLC and change management
 
-Đưa các bài test vào quy trình xây dựng/phát hành:
+Embed tests into build/release workflows:
 
-1. **Thiết kế:** xác định mục đích, căn cứ, phạm vi quyền, data inventory, luồng và owner; tham gia DPIA/PIA khi cần.
-2. **Contract review:** mọi API, event, schema hoặc SDK mới phải trả lời sẽ ảnh hưởng export/correction/deletion thế nào.
-3. **Unit tests:** validation, idempotency, kiểm tra version, rule chọn bản ghi, mapping dữ liệu.
-4. **Integration tests:** API ↔ source of truth ↔ cache/search/event/đối tác giả lập, kiểm tra quyền theo đối tượng.
-5. **End-to-end tests:** từ yêu cầu được xác minh tới kết quả thực và audit; có failure injection.
-6. **Restore/replay tests:** bảo đảm dữ liệu đã sửa/xóa không bị ghi ngược từ nguồn cũ.
-7. **Release gate:** test quan trọng PASS, điểm mù được đánh giá, tác động tới người dùng được phê duyệt.
-8. **Vận hành:** giám sát trạng thái partial, thời hạn, bên xử lý và định kỳ thử lại trên dữ liệu giả.
+1. **Design:** define purposes, bases, rights scope, data inventory, flows, and owners; join DPIA/PIA when needed.
+2. **Contract review:** every new API, event, schema, or SDK must answer how it affects export/correction/deletion.
+3. **Unit tests:** validation, idempotency, version checks, record selection rules, data mappings.
+4. **Integration tests:** API ↔ system of record ↔ cache/search/events/mock partners, checking object authorization.
+5. **End-to-end tests:** verified intake through actual outcomes and audits; include failure injection.
+6. **Restore/replay tests:** verify corrected/erased data is not overwritten from old sources.
+7. **Release gate:** critical tests PASS, blind spots evaluated, user impact approved.
+8. **Operations:** monitor partial states, deadlines, processors, and periodically re-test on synthetic data.
 
-### 17.1. Điều gì kích hoạt kiểm thử lại?
+### 17.1. What triggers re-testing?
 
-- Thêm bảng/cột chứa PII, loại dữ liệu hoặc dữ liệu suy luận mới.
-- Thêm service, topic, DLQ, read model, index hoặc nhà cung cấp.
-- Đổi cách định danh user, tenant, business reference.
-- Thay phiên bản API export hoặc format dữ liệu.
-- Đổi retention, kiến trúc backup hoặc cơ chế xóa.
-- Bổ sung quyền cho nhóm nhân viên hoặc kênh tiếp nhận yêu cầu.
-- Bắt đầu một mục đích xử lý mới, thay đổi chính sách, nghĩa vụ hoặc đánh giá DPIA.
-- Xảy ra sự cố export sai người, correction hồi sinh dữ liệu cũ hoặc deletion không hoàn tất.
+- Adding PII tables/columns, data types, or new inferred attributes.
+- Adding services, topics, DLQs, read models, indexes, or vendors.
+- Changing user, tenant, or business reference identifiers.
+- Changing export API versions or data formats.
+- Changing retention, backup architecture, or deletion mechanisms.
+- Granting staff groups new permissions or adding intake channels.
+- Starting a new processing purpose, changing policies, obligations, or DPIA reviews.
+- Incidents involving wrong-person exports, correction reverting to stale values, or incomplete deletions.
 
-**Không chỉ test “happy path” khi thêm tính năng.** Một thay đổi trong hệ thống phân tích không dùng trực tiếp API quyền chủ thể vẫn có thể tạo một bản sao mới cần xuất/sửa/xóa hoặc có ngoại lệ được quản lý.
+**Do not test only the "happy path" when adding features.** A change in an analytics system that never touches the rights API directly can still create a new copy requiring export/correction/deletion or managed exceptions.
 
-## 18. Tình huống tích hợp: ứng dụng thương mại điện tử
+## 18. Integrated scenario: e-commerce application
 
-**Bối cảnh:** người dùng A có tài khoản, hai đơn hàng, một yêu cầu hỗ trợ và lựa chọn marketing. Dữ liệu tồn tại ở Account, Order, Support, Search và nhà cung cấp email. Một số hóa đơn có nghĩa vụ lưu giữ riêng.
+**Context:** User A has an account, two orders, one support ticket, and marketing preferences. Data lives in Account, Order, Support, Search, and an email provider. Certain invoices carry separate retention obligations.
 
-### 18.1. Yêu cầu export
+### 18.1. Export request
 
-A yêu cầu bản sao dữ liệu thuộc phạm vi được phép. Nhóm kiểm thử:
+A requests a copy of data within permitted scope. The test team:
 
-- Xác minh token của A không dùng để xuất dữ liệu B.
-- Tạo file gồm Account/Order/Support được phép; thông tin của người thứ ba được xử lý đúng.
-- Kiểm tra JSON/CSV có tiếng Việt và dữ liệu ngày giờ đúng.
-- Kiểm tra file chỉ tải với quyền A, link hết hạn, không còn file sau TTL.
-- Gây lỗi Support để bảo đảm hệ thống không phát file thiếu với nhãn `completed`.
+- Verifies A's token cannot export B's data.
+- Generates a package with permitted Account/Order/Support items; third-party info handled properly.
+- Checks JSON/CSV for Unicode/Vietnamese characters and accurate timestamps.
+- Checks the file downloads only with A's authority, links expire, and files disappear after TTL.
+- Injects a Support outage to ensure the system does not ship a partial file labeled `completed`.
 
-### 18.2. Yêu cầu correction
+### 18.2. Correction request
 
-A sửa email liên hệ. Nhóm kiểm thử:
+A updates their contact email. The test team:
 
-- Nguồn chuẩn nhận email mới sau xác minh phù hợp.
-- Search, notification và hệ thống email dùng giá trị mới theo mục đích, không gửi tin mới tới địa chỉ cũ khi không còn phù hợp.
-- Event `AccountUpdated(v7)` đến sau `AccountUpdated(v8)` không ghi đè dữ liệu.
-- Hóa đơn cũ, nếu phải giữ theo nghĩa vụ, được xử lý theo quy trình sửa chứng từ đúng thay vì tự viết lại lịch sử.
-- Audit ghi kết quả mà không phơi bày email đầy đủ không cần thiết.
+- System of record persists the new email after appropriate verification.
+- Search, notification, and email systems use the new value per purpose, stopping sends to the old address where inappropriate.
+- Event `AccountUpdated(v7)` arriving after `AccountUpdated(v8)` does not overwrite data.
+- Past invoices requiring retention follow proper document-amendment workflows rather than silently rewriting history.
+- Audits record outcomes without needlessly exposing the full email.
 
-### 18.3. Yêu cầu deletion
+### 18.3. Deletion request
 
-A gửi yêu cầu xóa, nhưng vẫn có chứng từ giao dịch phải giữ theo căn cứ áp dụng. Nhóm kiểm thử:
+A submits a deletion request while still having transaction records subject to mandatory retention. The test team:
 
-- Account, hồ sơ hỗ trợ và bản sao không còn mục đích được xóa hoặc hạn chế xử lý đúng phạm vi.
-- Search, cache, analytics và bên xử lý nhận được tác vụ thích hợp; đối soát kết quả.
-- Bản chứng từ còn phải giữ được tách quyền và mục đích, không còn dùng để marketing.
-- Thử một consumer offline, sau đó retry, để đảm bảo trạng thái partial không bị che giấu.
-- Restore một bản backup cũ trong môi trường cô lập; trạng thái deletion không bị mất.
-- Báo kết quả rõ phần đã xử lý và phần còn giữ theo căn cứ, không tuyên bố xóa tuyệt đối sai thực tế.
+- Account, support profiles, and copies lacking ongoing purpose are deleted or processing-restricted per scope.
+- Search, cache, analytics, and processors receive appropriate tasks; outcomes reconciled.
+- Retained invoice records are permission- and purpose-isolated, no longer usable for marketing.
+- Simulates an offline consumer, then retries, ensuring partial state is never masked.
+- Restores an older backup in an isolated environment; deletion state is not lost.
+- Communicates clearly what was processed vs. retained on a valid basis, without falsely claiming total erasure.
 
-**Bài học:** cùng một người có thể cần **nhận bản sao, sửa thông tin và xóa** ở những thời điểm khác nhau. Test phải bảo đảm thay đổi được thực thi **theo đúng quyền, mục đích và vòng đời**, không biến một thao tác quyền riêng tư thành sự cố mới.
+**Lesson:** the same person may need **to receive copies, fix info, and delete data** at different times. Tests must ensure changes execute **with the right permissions, purpose, and lifecycle**, never turning a privacy-rights operation into a new incident.
 
-## 19. Những ngộ nhận thường gặp
+## 19. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “API export trả 200 là đủ.” | Phải kiểm tra file thật, phạm vi, phân quyền, tính đúng, link tải và dọn file. |
-| “Export toàn bộ database là đầy đủ nhất.” | Có thể lộ người khác, bí mật nội bộ, dữ liệu ngoài phạm vi và bản sao không cần thiết. |
-| “Có JSON thì chắc chắn đáp ứng quyền portability.” | Định dạng, loại dữ liệu, điều kiện và quyền khác nhau theo quy định; phải xác định đúng phạm vi. |
-| “Sửa profile ở DB chính là xong correction.” | Cache, search, event, read model và đối tác có thể còn giá trị cũ. |
-| “Đã gửi event correction thì mọi nơi đã cập nhật.” | Cần xác minh consumer, lỗi, version, replay và đối soát trạng thái. |
-| “Soft delete là xóa dữ liệu vĩnh viễn.” | Cờ ẩn không xóa bản ghi ở kho nguồn, backup, index và bản xuất. |
-| “Xóa ở Account là xóa toàn hệ thống.” | Có nhiều bản sao và người nhận, phải quản lý data lineage. |
-| “Retry event deletion không có vấn đề gì.” | Nếu không idempotent và kiểm tra đối tượng, có thể xóa nhầm hoặc hồi sinh dữ liệu. |
-| “Bản backup không thể xóa lẻ nên khỏi kiểm tra.” | Phải kiểm tra retention, quyền, restore và chống hồi sinh dữ liệu. |
-| “Xóa dữ liệu đồng nghĩa xóa chứng từ có nghĩa vụ giữ.” | Cần xác định ngoại lệ/căn cứ giữ hợp lệ và hạn chế xử lý phù hợp. |
-| “Test bằng dữ liệu khách hàng thật mới chính xác.” | Fixture tổng hợp và mô phỏng đủ nhiều lỗi thường an toàn hơn; dữ liệu thật cần phê duyệt riêng. |
-| “Chỉ cần log toàn bộ dữ liệu để làm chứng cứ.” | Việc này tạo thêm kho PII, token và rủi ro tiết lộ. |
-| “Một lần test PASS sẽ đúng mãi.” | Thêm service, SDK, schema, mục đích hoặc đổi retention có thể tạo lỗ hổng mới. |
+| "Export API returning 200 is enough." | Must verify actual file, scope, permissions, accuracy, download links, and file cleanup. |
+| "Dumping the entire database is most complete." | Can leak others, internal secrets, out-of-scope data, and unneeded copies. |
+| "Having JSON definitely satisfies portability." | Formats, eligible data, conditions, and rights vary by law; define exact scope. |
+| "Updating profile in primary DB finishes correction." | Caches, search, events, read models, and partners may still hold stale values. |
+| "Sending a correction event means everywhere updated." | Must verify consumers, failures, versions, replays, and state reconciliation. |
+| "Soft delete means permanent erasure." | Hiding flags leave records in source stores, backups, indexes, and exports. |
+| "Deleting in Account deletes across the system." | Multiple copies and recipients exist; manage data lineage. |
+| "Retrying deletion events is harmless." | Without idempotency and target checks, it can delete wrong records or revive data. |
+| "Backups cannot be selectively deleted so skip testing." | Must verify retention, access, restore, and anti-resurrection controls. |
+| "Deleting data means deleting mandatory accounting records." | Identify valid retention exceptions and restrict processing appropriately. |
+| "Testing with real customer data is most accurate." | Synthetic fixtures and fault simulation are safer; real data needs separate approval. |
+| "Just log all data as proof." | Creates new PII/token stores and disclosure risks. |
+| "One passing test holds forever." | Adding services, SDKs, schemas, purposes, or changing retention introduces new gaps. |
 
-## 20. Checklist triển khai
+## 20. Implementation checklist
 
-- [ ] Phân biệt rõ export/copy, portability, correction và deletion theo phạm vi và nghĩa vụ áp dụng.
-- [ ] Có data inventory cập nhật: service nguồn, bản sao, đối tác, log, backup, cache, index, data warehouse.
-- [ ] Các yêu cầu được xác minh danh tính và thẩm quyền tương xứng rủi ro, không thu thêm dữ liệu nhạy cảm vô ích.
-- [ ] Có kiểm thử BOLA/IDOR, cross-tenant và quyền tải file export.
-- [ ] Export đủ dữ liệu trong phạm vi, không lộ người thứ ba, có định dạng/encoding hợp lệ, có bảo vệ link và TTL.
-- [ ] Không phát file export thiếu hoặc sai phiên bản dưới trạng thái “completed”.
-- [ ] Correction áp dụng đúng nguồn chuẩn, kiểm tra version/concurrency và đồng bộ bản sao phù hợp.
-- [ ] Có test event out-of-order, duplicate, retry và restore để không hồi sinh dữ liệu cũ.
-- [ ] Deletion phân loại bản ghi phải xóa, được giữ có căn cứ và cần hạn chế xử lý.
-- [ ] Có điều phối deletion với trạng thái từng service/đối tác, owner, retry và bằng chứng hoàn tất.
-- [ ] Search index, cache, file, object versions, analytics, log và bản sao được xử lý theo phạm vi.
-- [ ] Backup/restore được thử bằng fixture tổng hợp; không phục vụ lại dữ liệu đã sửa/xóa sai quy trình.
-- [ ] Audit không chứa credential, full payload hoặc file export; có phân quyền và thời hạn giữ rõ.
-- [ ] Test kiểm tra trạng thái partial/failure/exception và thông báo người dùng đúng thực tế.
-- [ ] Có test tự động trong CI, đối soát vận hành, failure injection và điều kiện kiểm thử lại khi thêm luồng dữ liệu.
-- [ ] Đã xem xét tác động Privacy by Design, thông báo minh bạch, quyền chủ thể, bên xử lý, lưu giữ và DPIA/PIA nếu rủi ro yêu cầu.
+- [ ] Clearly distinguish export/copy, portability, correction, and deletion by applicable scope and obligations.
+- [ ] Up-to-date data inventory exists: source services, replicas, partners, logs, backups, caches, indexes, data warehouses.
+- [ ] Requests verify identity and authority proportionate to risk without collecting needless sensitive data.
+- [ ] Tested BOLA/IDOR, cross-tenant isolation, and export download authorization.
+- [ ] Exports contain full in-scope data, leak no third parties, use valid encoding/formats, and enforce link security and TTLs.
+- [ ] Incomplete or wrong-version export files are never released as "completed."
+- [ ] Corrections update the system of record, enforce version/concurrency checks, and sync relevant copies.
+- [ ] Tested out-of-order, duplicate, retry, and restore events so stale data never resurrects.
+- [ ] Deletion classifies records to erase, retain with valid basis, and processing-restrict.
+- [ ] Deletion orchestration tracks per-service/partner status, owners, retries, and completion evidence.
+- [ ] Search indexes, caches, files, object versions, analytics, logs, and copies handled within scope.
+- [ ] Backup/restore tested with synthetic fixtures; never serves improperly deleted/edited data.
+- [ ] Audits omit credentials, full payloads, and export files; access rights and retention defined.
+- [ ] Tests verify partial/failure/exception states and accurate user messaging.
+- [ ] Automated CI tests, operational reconciliation, failure injection, and re-test triggers exist for new flows.
+- [ ] Considered impacts on Privacy by Design, transparency notices, subject rights, processors, retention, and DPIA/PIA where risk requires.
 
-## 21. Tự kiểm tra
+## 21. Self-check
 
-**Câu 1.** Một API export trả `200 OK` và file ZIP tải được. Có thể kết luận bài test thành công không?
+**Question 1.** An export API returns `200 OK` and a downloadable ZIP. Can the test be marked successful?
 
-**Gợi ý:** Chưa. Cần kiểm tra quyền người tải, dữ liệu bên trong, phạm vi người thứ ba, định dạng, an toàn link, TTL, các service bị thiếu và các file tạm.
+**Hint:** Not yet. Inspect downloader authorization, contents, third-party scope, formatting, link security, TTL, missing services, and temporary files.
 
-**Câu 2.** A có thể thay `requestId` để tải file export của B. Đây là lỗi gì và nên thử ở đâu?
+**Question 2.** A swaps `requestId` to download B's export file. What defect is this and where must it be tested?
 
-**Gợi ý:** Lỗi kiểm tra quyền theo đối tượng (BOLA/IDOR). Phải thử API tải, metadata, object store và worker cấp file, không chỉ giao diện.
+**Hint:** Object-level authorization flaw (BOLA/IDOR). Test download APIs, metadata, object stores, and file-issuing workers—not just UI.
 
-**Câu 3.** Profile đã sửa đúng ở database nhưng search index vẫn hiển thị số điện thoại cũ. Correction đã hoàn tất chưa?
+**Question 3.** Profile updated properly in the database, yet the search index still displays the old phone number. Is correction complete?
 
-**Gợi ý:** Phải đối chiếu contract và thời hạn nhất quán. Nếu index còn được sử dụng như dữ liệu hiện hành và cần đồng bộ, chưa thể xác nhận hoàn tất theo phạm vi đó.
+**Hint:** Compare against contract and consistency window. If the index is still queried as active data requiring sync, completion cannot yet be confirmed for that scope.
 
-**Câu 4.** Event version 9 đến trước version 8. Điều gì có thể xảy ra và nên bảo vệ thế nào?
+**Question 4.** Event version 9 arrives before version 8. What can go wrong and how should you protect against it?
 
-**Gợi ý:** Consumer có thể ghi ngược dữ liệu cũ. Kiểm tra version đáng tin, cập nhật nguyên tử, idempotency và kiểm thử out-of-order/replay.
+**Hint:** Consumers might overwrite newer data with stale data. Enforce trusted versioning, atomic updates, idempotency, and test out-of-order/replay handling.
 
-**Câu 5.** User yêu cầu xóa; bản ghi chính đã bị xóa nhưng backup tháng trước vẫn chứa dữ liệu. Có thể tuyên bố “xóa vĩnh viễn khỏi mọi nơi” không?
+**Question 5.** User requests deletion; primary record is gone, yet last month's backup still holds the data. Can you claim "permanently deleted everywhere"?
 
-**Gợi ý:** Không. Cần xác định nghĩa vụ/khả năng xóa backup, lịch lưu, bảo vệ backup và kiểm thử restore không hồi sinh dữ liệu trái chính sách.
+**Hint:** No. Clarify backup deletion obligations/capabilities, retention schedules, backup protections, and test restores against non-policy resurrection.
 
-**Câu 6.** Một hóa đơn phải giữ theo nghĩa vụ áp dụng, nhưng hồ sơ marketing của người đó phải xóa. Quy trình đúng là gì?
+**Question 6.** An invoice must be kept under applicable obligations, while the person's marketing profile must be deleted. What is the right flow?
 
-**Gợi ý:** Phân loại theo căn cứ/mục đích: giữ phần có nghĩa vụ trong phạm vi tối thiểu, giới hạn dùng sai mục đích; xử lý xóa dữ liệu marketing và phản hồi minh bạch.
+**Hint:** Classify by basis/purpose: retain the obligatory portion minimally with restricted secondary use; delete marketing data and communicate transparently.
 
-**Câu 7.** Hai yêu cầu deletion gửi cùng `Idempotency-Key` tạo hai job xóa khác nhau. Vì sao đáng lo?
+**Question 7.** Two deletion requests with the same `Idempotency-Key` spawn two distinct deletion jobs. Why is this concerning?
 
-**Gợi ý:** Khó đối soát, tăng khả năng race hoặc xóa nhầm, không chứng minh idempotency. Thiết kế cần xử lý trùng an toàn và đưa về một kết quả có thể kiểm chứng theo phạm vi.
+**Hint:** Harder reconciliation, higher risk of races or wrong deletions, fails idempotency. Design safe duplicate handling converging on one verifiable in-scope result.
 
-**Câu 8.** Một worker correction trả về thành công nhưng đối tác email chưa xác nhận cập nhật. Hệ thống có nên báo “đã sửa trên mọi hệ thống” không?
+**Question 8.** A correction worker returns success while the email partner has not confirmed the update. Should the system report "updated across all systems"?
 
-**Gợi ý:** Không nếu kết quả của đối tác thuộc phạm vi phải cập nhật. Cần trạng thái pending/partial, retry/escalation và thông báo đúng mức.
+**Hint:** Not if partner outcome lies in required update scope. Use pending/partial states, retry/escalation, and accurate communication.
 
-**Câu 9.** Test dùng email thật và file export khách hàng trong CI log để dễ kiểm tra. Hậu quả là gì?
+**Question 9.** Tests log real emails and customer export files in CI logs for easy inspection. What is the consequence?
 
-**Gợi ý:** Tạo bản sao dữ liệu cá nhân ngoài mục đích, mở rộng người có quyền xem, tăng nguy cơ rò rỉ. Nên dùng fixture giả và bằng chứng tối thiểu.
+**Hint:** Creates out-of-purpose personal data copies, widens reader access, and raises breach risk. Use synthetic fixtures and minimal evidence.
 
-**Câu 10.** Vì sao phải test lại khi thêm data warehouse mới dù API quyền chủ thể không thay đổi?
+**Question 10.** Why re-test when adding a new data warehouse even if the subject-rights API did not change?
 
-**Gợi ý:** Warehouse là một bản sao mới có thể thuộc phạm vi export/correction/deletion hoặc có ngoại lệ cần quản lý; test cũ không bao phủ luồng mới.
+**Hint:** The warehouse is a new copy potentially falling under export/correction/deletion scope or managed exceptions; older tests do not cover the new flow.
 
-### Ghi nhớ cốt lõi
+### Core takeaways
 
-**Kiểm thử export, correction và deletion** không dừng ở việc kiểm tra endpoint trả trạng thái thành công. Cần chứng minh **đúng người, đúng phạm vi, đúng mục đích, đúng dữ liệu và đúng vòng đời** qua mọi service, bản sao và bên xử lý. Export phải đầy đủ trong phạm vi nhưng bảo vệ người khác; correction phải lan truyền chính xác và chống dữ liệu cũ ghi đè; deletion phải quản lý ngoại lệ, retry, backup và nguy cơ hồi sinh dữ liệu. Bằng chứng cần đủ để kiểm chứng, nhưng **không được trở thành kho dữ liệu cá nhân mới**. Đó là cách biến quyền của chủ thể dữ liệu và Privacy by Design thành những điều kiện có thể thử nghiệm, giám sát và cải tiến.
+**Testing export, correction, and deletion** goes beyond checking that endpoints return success statuses. You must prove **the right person, right scope, right purpose, right data, and right lifecycle** across every service, replica, and processor. Exports must be complete within scope yet protect others; corrections must propagate accurately and resist stale overwrites; deletions must govern exceptions, retries, backups, and data resurrection risks. Evidence must suffice for verification **without becoming a new personal data store**. That is how data subject rights and Privacy by Design become testable, monitorable, and continuously improvable engineering conditions.

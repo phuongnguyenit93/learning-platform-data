@@ -1,112 +1,112 @@
-# Service account scope
+# Service Account Scope
 
-## 1. Scope của service account là phạm vi nào?
+## 1. What Scope Does a Service Account Cover?
 
-Một service account là danh tính kỹ thuật được workload sử dụng để xác thực và truy cập tài nguyên. Ví dụ, một job tổng hợp báo cáo cần đọc dữ liệu hóa đơn mà không phụ thuộc tài khoản cá nhân của nhân viên vận hành.
+A service account is a technical identity used by a workload to authenticate and access resources. For example, a report aggregation job needs to read invoice data without depending on an operator's personal account.
 
-**Service account scope** trong thiết kế IAM là phạm vi mà danh tính kỹ thuật đó được phép hoạt động: phục vụ workload nào, ở môi trường nào, thực hiện hành động nào trên tài nguyên nào và trong điều kiện nào. Phạm vi này hình thành từ các policy và cơ chế sử dụng danh tính; không nhất thiết tồn tại dưới dạng một thuộc tính duy nhất có tên `scope` trên đối tượng service account.
+**Service account scope** in IAM design is the boundary within which that technical identity is permitted to operate: which workload it serves, in which environment, which actions it performs on which resources, and under what conditions. This scope emerges from policies and identity-usage mechanisms; it does not necessarily exist as a single attribute named `scope` on the service account object.
 
-Một yêu cầu rõ ràng có thể là:
+A clear requirement might be:
 
-> Job báo cáo hóa đơn production được đọc các tệp đầu vào trong vùng dữ liệu dành riêng cho hóa đơn; không được sửa dữ liệu nguồn, đọc báo cáo nhân sự hoặc thay đổi policy IAM.
+> The production invoice reporting job is permitted to read input files in the dedicated invoice data area; it must not modify source data, read HR reports, or alter IAM policies.
 
-Ngược lại, mô tả “service account của hệ thống báo cáo” chưa đủ để xác định ranh giới quyền. Nó cho biết mục đích nhưng chưa chỉ ra tài nguyên, hành động hay chủ thể có thể sử dụng tài khoản.
+Conversely, a description like "service account for the reporting system" is insufficient to define permission boundaries. It states the purpose without specifying resources, actions, or entities allowed to use the account.
 
-Trong thực tế, từ scope dễ bị dùng cho nhiều khái niệm khác nhau:
+In practice, the word scope is easily applied to several different concepts:
 
-| Khía cạnh | Câu hỏi cần trả lời | Điều không được suy diễn |
+| Aspect | Question to answer | What must not be assumed |
 | --- | --- | --- |
-| Phạm vi định danh | Tài khoản được tạo trong tenant, project, domain hoặc namespace nào? | Nơi tạo tự động giới hạn toàn bộ quyền truy cập |
-| Phạm vi sử dụng | Workload hoặc principal nào được sử dụng danh tính này? | Biết tên tài khoản đồng nghĩa có quyền dùng nó |
-| Phạm vi tài nguyên | Danh tính truy cập được tài nguyên nào? | Chỉ tài nguyên cùng nơi tạo tài khoản mới có thể được truy cập |
-| Phạm vi hành động | Danh tính được đọc, ghi, xóa hay quản trị gì? | Role có tên phù hợp chắc chắn chỉ chứa đúng quyền cần thiết |
-| Phạm vi credential | Token hoặc phiên hiện tại được dùng ở đâu, cho mục đích gì và bao lâu? | Một token hẹp chứng minh toàn bộ service account luôn có quyền hẹp |
+| Identity scope | Which tenant, project, domain, or namespace is the account created in? | The creation location automatically limits all access permissions |
+| Usage scope | Which workload or principal is allowed to use this identity? | Knowing the account name equals permission to use it |
+| Resource scope | Which resources can the identity access? | Only resources in the account's creation location can be accessed |
+| Action scope | What can the identity read, write, delete, or administer? | A well-named role definitely contains only the required permissions |
+| Credential scope | Where, for what purpose, and for how long can the current token or session be used? | A narrow token proves the entire service account always has narrow permissions |
 
-Mục tiêu của bài là xác định được các ranh giới này và tránh cấp quyền rộng hơn nhiệm vụ của workload.
+The goal of this lesson is to define these boundaries and avoid granting broader permissions than the workload's mission requires.
 
-## 2. Nơi tạo danh tính không phải toàn bộ ranh giới truy cập
+## 2. Where an Identity Is Created Is Not the Entire Access Boundary
 
-Một nền tảng có thể đặt service account trong một project hoặc namespace để tổ chức, định danh và quản lý vòng đời. Nhưng quyền truy cập còn do các policy liên quan quyết định.
+A platform may place a service account inside a project or namespace for organization, naming, and lifecycle management. However, access permissions are still governed by associated policies.
 
-Ví dụ, `sa-report-prod` được tạo trong project báo cáo nhưng có thể được cấp quyền đọc dữ liệu ở project tài chính nếu nền tảng và chính sách tổ chức cho phép. Chiều ngược lại, việc nằm trong project báo cáo không tự chứng minh nó có quyền đọc mọi tài nguyên của project đó.
+For example, `sa-report-prod` is created in the reporting project but can be granted read permissions on data in the finance project if the platform and organizational policy permit. Conversely, residing in the reporting project does not prove it has permission to read every resource in that project.
 
-Tương tự, một danh tính thuộc namespace cụ thể có thể được cấp quyền trên tài nguyên bên ngoài namespace hoặc ngoài hệ thống điều phối thông qua binding phù hợp. Muốn biết phạm vi thực tế, cần xem policy và quan hệ tin cậy thay vì chỉ nhìn tên hoặc nơi tạo tài khoản.
+Similarly, an identity belonging to a specific namespace may be granted permissions on resources outside the namespace or outside the orchestration system through appropriate bindings. To determine the actual scope, one must examine policies and trust relationships rather than looking only at the account name or creation location.
 
-Quyền cũng có thể đến từ nhiều nguồn: binding trực tiếp, membership của nhóm, policy ở tài nguyên, quyền kế thừa từ cấp cha hoặc một phiên sử dụng danh tính khác. Không nên kết luận tài khoản đã có quyền tối thiểu chỉ vì binding trực tiếp của nó trông có vẻ hẹp.
+Permissions can also come from multiple sources: direct bindings, group memberships, resource policies, inheritance from parent scopes, or a session assuming another identity. One should not conclude an account has least privilege simply because its direct bindings look narrow.
 
-Thứ tự đánh giá allow, deny, điều kiện và giới hạn phiên tùy thuộc nền tảng. Không có một phép cộng hay phép giao đơn giản có thể áp dụng nguyên xi cho mọi hệ thống IAM. Cần kiểm tra cơ chế tính quyền hiệu lực của hệ thống đang sử dụng.
+Evaluation order for allow, deny, conditions, and session limits depends on the platform. There is no single simple union or intersection formula that applies verbatim to every IAM system. You must verify the effective permission calculation mechanism of the system in use.
 
-## 3. Tách quyền của service account và quyền sử dụng service account
+## 3. Separating Service Account Permissions and Permissions to Use the Service Account
 
-Service account có thể xuất hiện ở cả hai phía của quan hệ phân quyền:
+A service account can appear on both sides of an authorization relationship:
 
-- Nó là **principal** được phép truy cập dữ liệu hoặc API.
-- Nó có thể là **đối tượng cần bảo vệ**, khi người hoặc workload khác yêu cầu sử dụng, tạo credential hay thay đổi cấu hình của nó.
+- It is a **principal** permitted to access data or APIs.
+- It can be a **protected target** when other humans or workloads request to use it, create credentials for it, or change its configuration.
 
-Ví dụ, `sa-report-prod` có quyền đọc kho dữ liệu hóa đơn. Một pipeline được quyền triển khai job chạy dưới danh tính đó. Người kiểm soát pipeline vì vậy có thể có một đường gián tiếp tới dữ liệu, dù tài khoản cá nhân của họ không có quyền đọc trực tiếp.
+For example, `sa-report-prod` has permission to read the invoice data store. A pipeline has permission to deploy jobs running under that identity. Anyone controlling the pipeline may therefore have an indirect path to the data, even if their personal account lacks direct read permission.
 
 ```mermaid
 flowchart LR
-    U[Người hoặc nhóm triển khai] -->|Sửa và phát hành mã| W[Job báo cáo]
-    W -->|Được phép chạy dưới danh tính| S[sa-report-prod]
-    S -->|Đọc dữ liệu đã được cấp| D[Dữ liệu hóa đơn]
-    C[Principal được phép tạo credential] -->|Nhận credential theo policy| S
+    U[Deployer person or team] -->|Modifies and releases code| W[Reporting job]
+    W -->|Allowed to run under identity| S[sa-report-prod]
+    S -->|Reads granted data| D[Invoice data]
+    C[Principal allowed to create credentials] -->|Obtains credentials per policy| S
 ```
 
-Sơ đồ thể hiện các đường sử dụng quyền cần được quản trị; nó không có nghĩa mọi quyền sửa job đều tự động cấp quyền nhận token trên mọi nền tảng. Khả năng thực tế phụ thuộc cơ chế triển khai, danh tính chạy và các kiểm soát bổ sung.
+The diagram illustrates permission usage paths that require governance; it does not mean every job-modification permission automatically grants token retrieval across every platform. Actual capability depends on the deployment mechanism, runtime identity, and additional controls.
 
-Một ví dụ cụ thể từ Google Cloud là nguy cơ leo thang quyền qua impersonation, tạo khóa hoặc thay đổi tài nguyên đang gắn service account có quyền cao. Bài học chung là phải kiểm soát cả việc sử dụng danh tính lẫn quyền của danh tính đó. [Google Cloud: Best practices for using service accounts securely](https://docs.cloud.google.com/iam/docs/best-practices-service-accounts)
+A concrete example from Google Cloud is the risk of privilege escalation via impersonation, key creation, or modifying resources attached to a high-privilege service account. The general takeaway is to control both the use of the identity and the permissions held by that identity. [Google Cloud: Best practices for using service accounts securely](https://docs.cloud.google.com/iam/docs/best-practices-service-accounts)
 
-Các quyền sau cần được đánh giá riêng, không gộp tất cả dưới một nhãn “quản lý service account”:
+The following capabilities must be evaluated separately rather than lumped together under a single "manage service account" label:
 
-| Khả năng | Tác động đến phạm vi quyền |
+| Capability | Impact on permission scope |
 | --- | --- |
-| Sử dụng service account cho một workload | Cho phép workload chạy với quyền đã cấp cho danh tính |
-| Nhận credential hoặc impersonate | Có thể cho phép principal thực hiện hành động dưới danh tính đích |
-| Tạo hoặc xuất khóa | Có thể tạo một đường sử dụng danh tính bên ngoài môi trường chạy dự kiến |
-| Sửa policy của service account | Có thể thay đổi chủ thể được phép sử dụng hoặc quản trị danh tính |
-| Sửa policy tài nguyên đích | Có thể mở rộng quyền mà danh tính được hưởng |
-| Sửa mã chạy dưới service account | Có thể thay đổi hành vi sử dụng các quyền hiện có |
+| Using a service account for a workload | Allows the workload to run with the permissions granted to the identity |
+| Obtaining credentials or impersonating | May allow a principal to perform actions under the target identity |
+| Creating or exporting keys | May create a path to use the identity outside the intended runtime environment |
+| Modifying the service account's policy | May change which entities are allowed to use or administer the identity |
+| Modifying target resource policies | May expand the permissions enjoyed by the identity |
+| Modifying code running under the service account | May alter behavior that exercises existing permissions |
 
-Tên quyền, cách tách quyền và tác động cụ thể phải được đối chiếu với nền tảng. Không mặc định rằng mọi người quản lý metadata đều có tất cả khả năng trong bảng, hoặc rằng quyền quản lý hoàn toàn không liên quan đến truy cập dữ liệu.
+Permission names, granularity, and concrete effects must be verified against the platform. Do not assume that everyone managing metadata holds all capabilities in the table, or that management permissions are completely unrelated to data access.
 
-## 4. Thu hẹp đồng thời tài nguyên và hành động
+## 4. Narrowing Both Resources and Actions Together
 
-Để giới hạn service account, trước hết hãy mô tả công việc bằng cặp **hành động trên tài nguyên**, rồi bổ sung điều kiện cần thiết.
+To constrain a service account, first describe the job in terms of **action-on-resource** pairs, then add necessary conditions.
 
-Giả sử job `invoice-report` thực hiện ba bước nghiệp vụ:
+Suppose the `invoice-report` job performs three business steps:
 
-1. Đọc tệp hóa đơn đầu vào của một kỳ báo cáo.
-2. Tính toán trong bộ nhớ hoặc vùng tạm của job.
-3. Ghi kết quả sang vùng báo cáo đã xác định.
+1. Read input invoice files for a reporting period.
+2. Compute in memory or in the job's temporary area.
+3. Write results to the designated reporting area.
 
-Thiết kế quyền cần phân biệt vùng đầu vào và đầu ra:
+Permission design must distinguish between input and output areas:
 
-| Tài nguyên | Quyền cần thiết | Quyền không thuộc nhiệm vụ |
+| Resource | Required permissions | Out-of-scope permissions |
 | --- | --- | --- |
-| Dữ liệu hóa đơn đầu vào | Đọc đối tượng cần xử lý; liệt kê nếu cách truy xuất yêu cầu | Ghi đè, xóa hoặc thay đổi policy |
-| Vùng kết quả báo cáo | Tạo kết quả theo thiết kế xuất báo cáo | Quản trị toàn kho lưu trữ hoặc đọc dữ liệu phòng ban khác |
-| Hệ thống ghi log | Gửi log của ứng dụng theo cơ chế được hỗ trợ | Xóa log kiểm toán hoặc tắt thu thập log |
-| Cấu hình IAM | Không cần quyền thay đổi cho luồng nghiệp vụ này | Tự cấp role, tạo khóa cho danh tính khác |
+| Input invoice data | Read objects to process; list if the retrieval pattern requires it | Overwrite, delete, or alter policy |
+| Report output area | Create results per the export design | Administer the entire repository or read other departments' data |
+| Logging system | Emit application logs via supported mechanisms | Delete audit logs or disable log collection |
+| IAM configuration | No modification permissions needed for this business flow | Self-grant roles, create keys for other identities |
 
-Quyền liệt kê cần được xem xét riêng. Một tài khoản chỉ cần đọc một đối tượng đã biết tên có thể không cần liệt kê toàn bộ kho. Ngược lại, một thư viện cần khám phá tệp đầu vào có thể thực sự cần quyền liệt kê ở phạm vi phù hợp. Không thêm quyền chỉ vì tiện, nhưng cũng không bỏ qua phụ thuộc thật sự của thao tác.
+List permission needs separate scrutiny. An account that only needs to read a known object name might not need to list the entire repository. Conversely, a library that discovers input files might genuinely need list permission within an appropriate scope. Do not add permissions purely for convenience, yet do not overlook real operational dependencies.
 
-“Chỉ đọc” vẫn có thể là quyền rất rộng nếu áp dụng cho toàn bộ dữ liệu nhạy cảm. Scope hẹp phải xét cả số lượng tài nguyên, loại dữ liệu và tác động khi bị lộ, không chỉ xét việc tài khoản có được ghi hay không.
+"Read-only" can still be a very broad permission if applied to all sensitive data. A narrow scope must consider the volume of resources, data classification, and exposure impact—not merely whether the account can write.
 
-### Khi hệ thống không hỗ trợ giới hạn đủ nhỏ
+### When the system does not support fine enough granularity
 
-Không phải dịch vụ nào cũng hỗ trợ policy tới từng hàng, đường dẫn hoặc prefix. Một chuỗi như `invoices/*` trong tài liệu thiết kế không tự tạo ra ranh giới nếu API đích không thực thi điều kiện tương ứng.
+Not every service supports policies down to individual rows, paths, or prefixes. A string like `invoices/*` in a design document does not create an actual boundary if the target API does not enforce that condition.
 
-Khi cần cô lập mà cơ chế policy không đủ chi tiết, có thể phải tách kho dữ liệu, tách tài nguyên, dùng API trung gian thực thi quyền hoặc chọn mô hình dữ liệu khác. Không nên dùng quy ước đặt tên làm bằng chứng rằng truy cập đã bị giới hạn.
+When isolation is needed and policy mechanisms are not granular enough, it may be necessary to separate data stores, separate resources, place an authorization-enforcing intermediary API in front, or choose another data model. Naming conventions should not be treated as proof that access has been restricted.
 
-## 5. Ví dụ policy ở mức ý tưởng
+## 5. Conceptual Policy Example
 
-Ví dụ dưới đây mô tả một **tác vụ chỉ đọc dữ liệu đầu vào** của hệ thống báo cáo. Đây là pseudoconfiguration để thể hiện ý định, không phải schema hoặc tập quyền có thể triển khai trực tiếp trên một sản phẩm.
+The example below describes a **read-only input data task** of the reporting system. This is pseudoconfiguration to express intent, not a schema or permission set directly deployable on a product.
 
 ```yaml
-# Pseudoconfiguration: đối chiếu lại với cơ chế IAM của nền tảng.
+# Pseudoconfiguration: verify against the platform's IAM mechanism.
 serviceAccount: sa-invoice-reader-prod
-purpose: Đọc dữ liệu hóa đơn đầu vào cho job báo cáo
+purpose: Read input invoice data for the reporting job
 
 useBinding:
   allowedWorkload: runtime/prod/invoice-report
@@ -123,109 +123,109 @@ credentialConstraints:
   maximumLifetimeSeconds: 900
 ```
 
-`object.read`, resource pattern và các trường ràng buộc đều là ký hiệu minh họa. Cần xác minh dịch vụ đích hỗ trợ giới hạn tới phạm vi tài nguyên mong muốn, bên cấp credential thực thi audience và thời hạn tương ứng, và workload thực tế có đúng danh tính đã khai báo.
+`object.read`, the resource pattern, and the constraint fields are illustrative symbols. You must verify that the target service supports restricting down to the desired resource scope, that the credential issuer enforces the corresponding audience and lifetime, and that the actual workload carries the declared identity.
 
-Policy này thể hiện hai quyết định khác nhau: workload nào được sử dụng service account và service account được đọc tài nguyên nào. Phần thời hạn giới hạn một credential, không thay thế binding trên dữ liệu.
+This policy expresses two distinct decisions: which workload may use the service account, and which resources the service account may read. The lifetime section bounds a single credential; it does not replace data bindings.
 
-Việc ví dụ chỉ liệt kê một allow không chứng minh đã có một deny tuyệt đối đối với mọi hành động khác. Nếu service account còn nhận một role rộng từ nơi khác, quyền hiệu lực có thể vượt quá ý định trong ví dụ. Cần xem toàn bộ các nguồn cấp quyền áp dụng.
+Because the example lists only one allow, it does not prove an absolute deny exists against every other action. If the service account also receives a broad role elsewhere, effective permissions can exceed the intent in this example. All applicable permission sources must be examined.
 
-Nếu job còn cần ghi báo cáo, phải cấp đúng quyền ghi lên đúng vùng đầu ra theo thiết kế; không sửa scope đầu vào thành quyền quản trị toàn bộ kho để giải quyết nhu cầu đó.
+If the job also needs to write reports, the exact write permission on the proper output area must be granted as designed; do not turn the input scope into repository-wide admin permissions to solve that need.
 
-## 6. OAuth scope, audience và thời hạn không thay thế IAM policy
+## 6. OAuth Scopes, Audience, and Lifetime Do Not Replace IAM Policies
 
-Trong OAuth 2.0, tham số `scope` diễn đạt phạm vi truy cập mà client yêu cầu hoặc authorization server cấp cho token. Các giá trị scope do authorization server định nghĩa và có phân biệt chữ hoa, chữ thường. Không nên tự suy nghĩa từ tên scope mà bỏ qua hợp đồng của API. [RFC 6749, mục 3.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.3)
+In OAuth 2.0, the `scope` parameter expresses the access scope requested by the client or granted by the authorization server to a token. Scope values are defined by the authorization server and are case-sensitive. One should not guess meaning from scope names while ignoring the API contract. [RFC 6749, Section 3.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.3)
 
-Trong bài này cần phân biệt:
+In this lesson, distinguish among:
 
-- **Quyền IAM của service account:** danh tính có thể được cho phép làm gì theo policy tại hệ thống đích.
-- **Scope hoặc giới hạn phiên:** một credential cụ thể có thể bị giới hạn thêm về loại thao tác.
-- **Audience:** bên nhận dự kiến của token theo loại token và cơ chế xác thực đang dùng.
-- **Thời hạn:** khoảng thời gian credential còn được chấp nhận theo quy tắc của hệ thống.
+- **IAM permissions of the service account:** what the identity is allowed to do per policies at the target system.
+- **Scope or session restrictions:** a specific credential can be further restricted in operation types.
+- **Audience:** the intended recipient of the token based on the token type and authentication mechanism in use.
+- **Lifetime:** how long the credential remains accepted per system rules.
 
-Ví dụ, token sống 15 phút nhưng mang quyền xóa toàn bộ dữ liệu vẫn có thể gây thiệt hại lớn trong 15 phút đó. Token đúng audience cũng không chứng minh danh tính chỉ được đọc một thư mục. Mỗi cơ chế giải quyết một phần khác nhau của yêu cầu truy cập.
+For instance, a token valid for 15 minutes that carries permission to delete all data can still cause major damage within those 15 minutes. A token with the right audience also does not prove the identity can only read a single directory. Each mechanism addresses a different part of the access requirement.
 
-Một token có scope đọc không tự cấp quyền đọc tài nguyên nếu API còn yêu cầu quyền IAM mà principal chưa có. Ngược lại, nếu service account được cấp quyền rộng và bên sử dụng có thể nhận credential khác rộng hơn, việc một ứng dụng hiện đang xin scope hẹp chưa đủ bảo đảm service account đã được giới hạn.
+A token with a read scope does not automatically grant permission to read a resource if the API also requires an IAM permission the principal lacks. Conversely, if a service account holds broad permissions and a consumer can obtain a broader token, the fact that an application currently requests a narrow scope does not guarantee the service account itself is constrained.
 
-Mối quan hệ cụ thể giữa scope, role, resource policy và phiên phải theo cơ chế của sản phẩm. Một số hệ thống không dùng OAuth scope cho service account; không nên ép mọi nền tảng vào cùng một mô hình.
+The exact relationship among scopes, roles, resource policies, and sessions must follow the product's mechanics. Some systems do not use OAuth scopes for service accounts; every platform should not be forced into the same model.
 
-## 7. Chọn ranh giới theo workload và môi trường
+## 7. Choosing Boundaries by Workload and Environment
 
-Một service account dùng chung cho nhiều chức năng phải tích lũy quyền của tất cả chức năng đó. Khi một workload bị xâm nhập, các workload còn lại có thể bị ảnh hưởng qua quyền dùng chung.
+A single service account shared across multiple functions accumulates the permissions of all those functions. When one workload is compromised, the remaining workloads may be affected through the shared permissions.
 
-Giả sử hệ thống có ba nhiệm vụ:
+Suppose the system has three tasks:
 
-| Workload | Danh tính minh họa | Phạm vi chính |
+| Workload | Illustrative identity | Primary scope |
 | --- | --- | --- |
-| Đọc dữ liệu đầu vào production | `sa-invoice-reader-prod` | Đọc dữ liệu hóa đơn đầu vào |
-| Xuất báo cáo production | `sa-report-writer-prod` | Ghi kết quả vào vùng báo cáo |
-| Triển khai ứng dụng | `sa-invoice-deployer-prod` | Cập nhật đúng ứng dụng theo quy trình triển khai |
+| Read production input data | `sa-invoice-reader-prod` | Read input invoice data |
+| Export production reports | `sa-report-writer-prod` | Write results to the report area |
+| Deploy application | `sa-invoice-deployer-prod` | Update the target application per deployment workflow |
 
-Tách danh tính theo nhiệm vụ có ý nghĩa khi những nhiệm vụ đó có ranh giới thực thi và phân quyền riêng. Nếu cùng một tiến trình có thể tùy ý sử dụng cả ba credential, việc tạo ba tên tài khoản tự nó không tạo ra sự cô lập mong muốn.
+Separating identities by task is meaningful when those tasks have separate execution and authorization boundaries. If the same process can freely use all three credentials, creating three account names alone does not achieve the desired isolation.
 
-Môi trường development, staging và production thường có mức rủi ro và quyền quản trị khác nhau. Dùng một service account có cả quyền development và production khiến việc xâm nhập môi trường ít được bảo vệ hơn trở thành một đường tới production.
+Development, staging, and production environments typically carry different risk levels and administrative permissions. Using one service account with both development and production permissions turns a compromise in a less-protected environment into a path toward production.
 
-Tuy nhiên, không cần mặc định tạo một service account cho từng instance ngắn hạn. Nhiều replica của cùng một workload có cùng mục đích và ranh giới tin cậy có thể dùng chung một danh tính logic, trong khi log giữ thông tin instance hoặc phiên để truy vết. Tiêu chí tách là khác biệt về nhiệm vụ, quyền và mức tin cậy, không chỉ là số tiến trình.
+However, it is unnecessary to automatically create a service account per ephemeral instance. Multiple replicas of the same workload sharing the same purpose and trust boundary can share a logical identity, while logs retain instance or session information for traceability. The criterion for separation is differences in task, permissions, and trust level—not simply process count.
 
-Tên tài khoản nên giúp con người nhận diện mục đích và môi trường, nhưng tên chỉ hỗ trợ quản trị. Tên chứa `prod` không ngăn được workload development sử dụng tài khoản nếu policy vẫn cho phép.
+Account names should help humans recognize purpose and environment, yet names only aid governance. A name containing `prod` will not prevent a development workload from using the account if policy still permits it.
 
-## 8. Kiểm tra các đường mở rộng quyền gián tiếp
+## 8. Checking Indirect Permission-Expansion Paths
 
-Một service account có thể chỉ mang role đọc dữ liệu nhưng vẫn có phạm vi ảnh hưởng lớn nếu được phép tạo credential cho tài khoản mạnh hơn. Vì vậy, kiểm tra scope cần xét những hành động làm xuất hiện thêm quyền, không chỉ danh sách API dữ liệu đang dùng.
+A service account may hold only a data-reader role yet still carry major impact if permitted to create credentials for a stronger account. Therefore, scope checks must examine actions that yield additional permissions, not just the list of data APIs currently called.
 
-Các câu hỏi cần trả lời gồm:
+Questions to answer include:
 
-- Tài khoản có thể sử dụng hoặc impersonate danh tính khác không?
-- Tài khoản có thể thay đổi policy, group membership hoặc cấu hình tin cậy không?
-- Tài khoản có thể tạo khóa hay credential cho danh tính có quyền cao hơn không?
-- Tài khoản có thể sửa mã hoặc cấu hình của workload chạy dưới danh tính mạnh hơn không?
-- Tài khoản có thể đọc secret chứa credential của hệ thống khác không?
+- Can the account use or impersonate other identities?
+- Can the account modify policies, group memberships, or trust configurations?
+- Can the account create keys or credentials for a higher-privilege identity?
+- Can the account modify code or configuration of a workload running under a stronger identity?
+- Can the account read secrets containing credentials for other systems?
 
-Ví dụ, quyền đọc đúng một secret vẫn rất nhạy cảm nếu secret đó chứa khóa quản trị cơ sở dữ liệu. Phạm vi API “đọc một đối tượng” không phản ánh đầy đủ phạm vi quyền có thể đạt được từ nội dung của đối tượng đó.
+For example, permission to read a single secret is still highly sensitive if that secret holds database administrator keys. An API scope of "read one object" does not reflect the full permission scope reachable from that object's contents.
 
-Tương tự, một tài khoản triển khai không nhất thiết có quyền đọc dữ liệu trực tiếp, nhưng nếu được phép triển khai mã tùy ý vào dịch vụ có quyền đọc dữ liệu thì cần đánh giá đường gián tiếp này. Quy trình phê duyệt mã, bảo vệ pipeline và giới hạn danh tính runtime là một phần của thiết kế scope.
+Similarly, a deployment account may not hold direct data-read permissions, yet if permitted to deploy arbitrary code into a service that can read data, this indirect path must be evaluated. Code approval workflows, pipeline protections, and runtime identity constraints are all part of scope design.
 
-## 9. Kiểm chứng phạm vi bằng yêu cầu được phép và bị từ chối
+## 9. Verifying Scope with Both Allowed and Denied Requests
 
-Một yêu cầu thành công chỉ chứng minh luồng nghiệp vụ chạy được. Muốn đánh giá ranh giới, cần xác định cả những hành động gần với nhiệm vụ nhưng phải thất bại.
+A successful request only proves the business flow works. To evaluate boundaries, you must also identify actions close to the task that must fail.
 
-Với `sa-invoice-reader-prod` trong ví dụ chỉ đọc:
+For `sa-invoice-reader-prod` in the read-only example:
 
-| Yêu cầu | Kết quả dự kiến | Ranh giới được kiểm chứng |
+| Request | Expected outcome | Boundary verified |
 | --- | --- | --- |
-| Đọc đối tượng hóa đơn đầu vào đã được cấp | Thành công | Quyền cần cho nghiệp vụ |
-| Ghi đè hoặc xóa dữ liệu đầu vào | Bị từ chối | Hành động |
-| Đọc dữ liệu nhân sự | Bị từ chối | Tài nguyên và miền dữ liệu |
-| Workload development xin sử dụng danh tính production | Bị từ chối | Chủ thể sử dụng và môi trường |
-| Tạo credential cho tài khoản quản trị | Bị từ chối | Đường mở rộng quyền |
-| Dùng token tại bên nhận không phù hợp | Bị từ chối theo hợp đồng token | Audience |
-| Dùng credential sau khi hết hạn | Bị từ chối | Vòng đời credential |
+| Read a granted input invoice object | Succeeds | Permissions needed for business work |
+| Overwrite or delete input data | Denied | Actions |
+| Read HR data | Denied | Resources and data domain |
+| Development workload requests production identity | Denied | Allowed caller and environment |
+| Create credentials for an administrative account | Denied | Permission-expansion path |
+| Use token at an unintended recipient | Denied per token contract | Audience |
+| Use credential after expiration | Denied | Credential lifecycle |
 
-Kết quả từ chối cần đến từ kiểm soát đang đánh giá. Ví dụ, lỗi mạng không chứng minh policy tài nguyên đúng; không tìm thấy đối tượng cũng chưa chứng minh tài khoản không có quyền đọc nó. Cần xem principal thực tế, tài nguyên được yêu cầu và lý do đánh giá quyền nếu nền tảng cung cấp.
+Denials must stem from the control under evaluation. For instance, a network error does not prove the resource policy is right; object-not-found does not prove the account lacks read permission on it. You must examine the effective principal, requested resource, and authorization evaluation reason if the platform provides it.
 
-Khi một thao tác cần thiết bị từ chối, hãy xác định quyền thiếu và dependency thực tế rồi sửa đúng binding. Cấp role quản trị để làm cho lỗi biến mất thường khiến phạm vi vượt xa nhu cầu ban đầu.
+When a required operation is denied, identify the missing permission and actual dependency, then fix the exact binding. Granting an administrative role to make the error disappear typically pushes scope far beyond initial intent.
 
-## 10. Duy trì scope trong vòng đời service account
+## 10. Maintaining Scope Across the Service Account Lifecycle
 
-Phạm vi quyền có thể mở rộng dần khi hệ thống thêm tính năng, chuyển dữ liệu hoặc thay đổi pipeline. Vì vậy, scope cần được quản trị như một quyết định có chủ sở hữu, không chỉ là cấu hình lúc tạo tài khoản.
+Permission scope can gradually expand as a system adds features, moves data, or alters pipelines. Therefore, scope must be governed as an owned decision, not just an account-creation configuration.
 
-Thông tin quản trị nên cho biết mục đích, nhóm chịu trách nhiệm, workload sử dụng, môi trường, các quyền chính và lý do tồn tại. Đây là thông tin phục vụ vòng đời; không cần đưa mọi thông tin đó vào token hoặc log truy cập.
+Governance records should indicate purpose, accountable team, consuming workload, environment, key permissions, and rationale. This information supports lifecycle management; none of it needs to be stuffed into tokens or access logs.
 
-Khi thay đổi quyền:
+When modifying permissions:
 
-1. Đối chiếu hành động mới với nhiệm vụ của workload và ranh giới tài nguyên.
-2. Xác định việc bổ sung quyền có làm thay đổi mức tin cậy hoặc tạo đường sử dụng danh tính khác không.
-3. Kiểm tra quyền kế thừa và các binding khác để tránh tưởng rằng một thay đổi cục bộ đã thu hẹp toàn bộ quyền.
-4. Xác minh luồng được phép và những yêu cầu ngoài phạm vi quan trọng.
-5. Ghi nhận thay đổi và theo dõi truy cập sau triển khai.
+1. Reconcile new actions against workload mission and resource boundaries.
+2. Determine whether adding permissions changes trust levels or creates a path to use another identity.
+3. Check inherited permissions and other bindings to avoid assuming a local change narrowed all permissions.
+4. Verify allowed flows and critical out-of-scope requests.
+5. Record the change and monitor access after deployment.
 
-Khi giảm quyền hoặc ngừng workload, cần xem cả binding tài nguyên, binding sử dụng danh tính, khóa dài hạn và phiên đang tồn tại. Xóa một khóa không nhất thiết chặn workload dùng cơ chế nhận credential khác. Xóa một binding cấp credential mới cũng không mặc nhiên làm mọi token đã cấp mất hiệu lực ngay.
+When reducing permissions or retiring a workload, review resource bindings, identity usage bindings, long-lived keys, and active sessions. Deleting a key does not necessarily block a workload using another credential retrieval mechanism. Deleting a new-credential issuance binding does not automatically invalidate all already-issued tokens immediately.
 
-Thời điểm thay đổi policy có hiệu lực, khả năng thu hồi token và cách kiểm tra quyền của phiên hiện có tùy nền tảng. Kế hoạch thu hồi cần phù hợp với cơ chế thực tế thay vì suy luận từ một thao tác xóa duy nhất.
+When policy changes take effect, whether tokens can be revoked, and how existing sessions check permissions all depend on the platform. Revocation plans must align with real mechanics rather than extrapolating from a single delete operation.
 
-## 11. Cách diễn đạt một scope có thể kiểm tra được
+## 11. How to Articulate a Testable Scope
 
-Thay cho câu “tài khoản dành cho báo cáo, quyền chỉ đọc”, hãy mô tả:
+Instead of saying "reporting account, read-only permissions," state:
 
-> `sa-invoice-reader-prod` phục vụ job đọc đầu vào của báo cáo hóa đơn production. Chỉ runtime đã được phê duyệt được sử dụng danh tính. Tài khoản đọc đúng vùng dữ liệu hóa đơn đầu vào, không có quyền sửa dữ liệu, quản trị policy hoặc nhận credential của danh tính khác. Credential được cấp cho bên nhận xác định với thời hạn theo chính sách vận hành. Các quyền kế thừa và đường sử dụng danh tính phải được tính vào việc xác minh phạm vi.
+> `sa-invoice-reader-prod` serves the production invoice report input-reading job. Only approved runtimes may use this identity. The account reads solely the input invoice data area and holds no permission to modify data, administer policies, or obtain credentials of other identities. Credentials are issued for the designated audience with a lifetime governed by operational policy. Inherited permissions and identity-usage paths must be included in scope verification.
 
-Mô tả này nối được workload, chủ thể được sử dụng tài khoản, hành động, tài nguyên và vòng đời credential. Đó là cơ sở để chuyển yêu cầu nghiệp vụ thành policy cụ thể và kiểm tra rằng quyền tối thiểu đang được thực thi.
+This description links the workload, allowed identity users, actions, resources, and credential lifecycle. It forms the basis for translating business requirements into concrete policies and verifying that least privilege is enforced.

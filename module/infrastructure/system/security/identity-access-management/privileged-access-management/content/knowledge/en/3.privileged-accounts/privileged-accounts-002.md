@@ -1,269 +1,269 @@
 # Named admin account
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Tài khoản đặc quyền**, named admin account là **tài khoản quản trị được cấp riêng cho một cá nhân xác định**, thay vì để nhiều người cùng sử dụng một tài khoản quản trị chung.
+In the **Privileged Accounts** chapter, a named admin account is **an administrative account assigned individually to a specific person**, rather than having multiple people use a shared administrative account.
 
-Trong phạm vi **Privileged Access Management (PAM)**, việc gắn tài khoản với cá nhân là điểm khởi đầu để kiểm kê quyền, giới hạn đặc quyền, kiểm soát credential, giám sát phiên và giữ bằng chứng phục vụ kiểm toán, ứng phó sự cố. Tên tài khoản có chứa tên người dùng chưa đủ để đạt những mục tiêu đó.
+Within **Privileged Access Management (PAM)**, binding accounts to individuals is the starting point for permission inventory, privilege restriction, credential control, session monitoring, and retaining evidence for audits and incident response. Merely having a username inside the account name is not enough to achieve those goals.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt tài khoản quản trị cá nhân với tài khoản thường, tài khoản dùng chung và tài khoản dịch vụ.
-- Giải thích những lợi ích và giới hạn của việc gắn tài khoản với một người.
-- Thiết kế vòng đời tài khoản, quyền và credential theo least privilege, JIT/JEA.
-- Xác định bằng chứng cần để liên kết một yêu cầu quản trị với người dùng và hành động ở hệ thống đích.
-- Xử lý việc chuyển vị trí, nghỉ việc hoặc nghi tài khoản bị chiếm quyền mà không chỉ dựa vào đổi mật khẩu.
+- Distinguish personal administrative accounts from regular accounts, shared accounts, and service accounts.
+- Explain the benefits and limitations of binding an account to a single person.
+- Design account, permission, and credential lifecycles according to least privilege and JIT/JEA.
+- Identify the evidence needed to link an administrative request to a user and actions on target systems.
+- Handle role transfers, offboarding, or suspected account compromise without relying solely on password changes.
 
-## 1. Điều gì làm một tài khoản trở thành named admin account?
+## 1. What makes an account a named admin account?
 
-Một named admin account cần có ít nhất ba đặc điểm:
+A named admin account needs at least three characteristics:
 
-1. **Có người được cấp sử dụng rõ ràng:** tại một thời điểm, tài khoản được giao cho một cá nhân xác định.
-2. **Có khả năng quản trị:** tài khoản có quyền hoặc có đường nhận quyền thực hiện những thao tác quản trị trong phạm vi được giao.
-3. **Có liên kết danh tính được quản lý:** tổ chức có thể đối chiếu tài khoản với hồ sơ cá nhân, người bảo trợ và vòng đời truy cập.
+1. **A clearly assigned user:** at any given time, the account is assigned to a specific individual.
+2. **Administrative capability:** the account holds permissions or a path to receive permissions to perform administrative operations within the assigned scope.
+3. **Managed identity linkage:** the organization can correlate the account with a personnel record, sponsor, and access lifecycle.
 
-Ví dụ, một kỹ sư có thể được cấp hai tài khoản:
+For example, an engineer may be issued two accounts:
 
-| Tài khoản minh họa | Mục đích | Quyền dự kiến |
+| Illustrative account | Purpose | Expected permissions |
 | --- | --- | --- |
-| `engineer-a` | Công việc hằng ngày | Thư điện tử, tài liệu và công cụ thông thường |
-| `engineer-a-admin` | Công việc quản trị được giao | Chỉ các khả năng quản trị phù hợp, có thể được cấp theo thời hạn |
+| `engineer-a` | Daily work | Email, documents, and regular tools |
+| `engineer-a-admin` | Assigned administrative tasks | Only appropriate administrative capabilities, potentially granted for a limited duration |
 
-Hậu tố `-admin` chỉ giúp nhận diện mục đích. Một tài khoản mang tên cá nhân nhưng được cả nhóm biết mật khẩu vẫn đang bị sử dụng như tài khoản chung. Ngược lại, tên hiển thị không nhất thiết chứa họ tên thật nếu hệ thống có định danh ổn định và ánh xạ cá nhân đáng tin cậy.
+The `-admin` suffix only helps identify purpose. An account bearing an individual's name whose password is known by the entire team is still being used as a shared account. Conversely, a display name does not necessarily have to contain a full real name if the system maintains a stable identifier and reliable individual mapping.
 
-Tài khoản quản trị cá nhân cũng không nhất thiết có quyền mạnh thường trực. Nó có thể tồn tại lâu dài nhưng chỉ nhận vai trò quản trị khi có nhiệm vụ và đáp ứng điều kiện cấp quyền.
+A personal administrative account also does not necessarily carry standing high privileges. It can exist long-term while receiving administrative roles only when a task exists and granting conditions are met.
 
-## 2. Phân biệt với các loại tài khoản khác
+## 2. Distinguishing from other account types
 
-| Loại tài khoản | Chủ thể hoặc cách sử dụng | Điểm phân biệt |
+| Account type | Subject or usage pattern | Key distinction |
 | --- | --- | --- |
-| Tài khoản thường của cá nhân | Một người làm công việc hằng ngày | Không mặc định cần quyền quản trị |
-| Named admin account | Một cá nhân thực hiện nhiệm vụ quản trị | Có liên kết cá nhân và mục đích quản trị rõ ràng |
-| Tài khoản quản trị dùng chung | Nhiều người cùng sử dụng một principal kỹ thuật | Cần cơ chế bổ sung để liên kết từng lượt dùng với người thực tế |
-| Tài khoản tích hợp sẵn | Tài khoản do hệ thống tạo cho quản trị ban đầu hoặc chức năng đặc biệt | Cách quản lý phụ thuộc nền tảng; không mặc nhiên là tài khoản cá nhân |
-| Tài khoản dịch vụ hoặc workload | Phần mềm thực thi công việc tự động | Cần chủ sở hữu nhưng không được đồng nhất với một người đang đăng nhập |
-| Tài khoản khẩn cấp | Sử dụng trong điều kiện khôi phục hoặc sự cố xác định | Có quy trình truy cập, cảnh báo và xem xét riêng; có thể là cá nhân hoặc kỹ thuật tùy thiết kế |
+| Individual regular account | One person performing daily work | Does not require administrative permissions by default |
+| Named admin account | One individual performing administrative tasks | Has clear individual linkage and administrative purpose |
+| Shared admin account | Multiple people using one technical principal | Requires additional mechanisms to link each usage to the actual person |
+| Built-in account | System-created account for initial administration or special functions | Management depends on platform; not inherently an individual account |
+| Service or workload account | Software executing automated jobs | Requires an owner, but must not be equated with a human logging in |
+| Emergency account | Used under defined recovery or incident conditions | Has separate access procedures, alerts, and review; may be personal or technical depending on design |
 
-Các loại trên có thể giao nhau theo mục đích, nhưng không nên đánh đồng. Một tài khoản quản trị cá nhân không nên trở thành credential chạy dịch vụ chỉ vì người đó đang phụ trách ứng dụng.
+These categories may overlap by purpose, but they should not be conflated. A personal administrative account should not become the credential running a service simply because that person currently oversees the application.
 
-Nếu job tự động dùng tài khoản của một DBA hoặc kỹ sư, khi người đó chuyển vị trí việc thu hồi sẽ dễ làm gián đoạn job. Đồng thời, log mang tên người không còn phân biệt được hành động cá nhân với hành động tự động.
+If an automated job uses a DBA's or engineer's account, revoking it when that person transfers roles will easily disrupt the job. At the same time, logs bearing a person's name can no longer distinguish human actions from automated actions.
 
-## 3. Lợi ích chính: quản trị quyền và quy trách nhiệm theo cá nhân
+## 3. Main benefits: per-person permission governance and accountability
 
-### 3.1. Có thể cấp và thu hồi độc lập
+### 3.1. Can be granted and revoked independently
 
-Khi mỗi người có tài khoản riêng, có thể thay đổi quyền của một người mà không cần phát lại cùng một credential cho cả nhóm.
+When each person has their own account, one person's permissions can be changed without reissuing the same credential to the whole team.
 
-Ví dụ:
+Example:
 
-- Người A chỉ quản trị ứng dụng A.
-- Người B chỉ quản trị môi trường thử nghiệm.
-- Người C được cấp quyền production trong một nhiệm vụ đã xác định.
+- Person A administers only application A.
+- Person B administers only the test environment.
+- Person C is granted production permissions for a defined task.
 
-Mỗi người có phạm vi và thời hạn riêng. Việc một người hết nhu cầu không cần kéo dài quyền cho họ chỉ để tránh ảnh hưởng những người khác.
+Each person has a separate scope and duration. When one person's need ends, there is no need to prolong their access just to avoid impacting others.
 
-### 3.2. Hỗ trợ liên kết hành động với danh tính
+### 3.2. Supports linking actions to identities
 
-Log ở hệ thống đích có thể ghi principal riêng của người thực hiện. Khi được đối chiếu với xác thực, yêu cầu quyền và phiên, bằng chứng này giúp điều tra rõ hơn so với một tài khoản chung không có ánh xạ.
+Logs on target systems can record the individual principal of the actor. When correlated with authentication, access requests, and sessions, this evidence aids investigation more clearly than an unmapped shared account.
 
-Tuy nhiên:
+However:
 
-> Log mang tên một người chứng minh hệ thống ghi nhận tài khoản đó; tự nó chưa chứng minh người đó trực tiếp thực hiện mọi hành động.
+> Logs bearing a person's name prove the system recorded that account; by themselves they do not prove that person directly performed every action.
 
-Credential bị đánh cắp, phiên bị chiếm, máy quản trị bị xâm nhập hoặc việc chia sẻ tài khoản đều có thể làm sai lệch suy luận về chủ thể thực tế.
+Stolen credentials, hijacked sessions, compromised administrative workstations, or account sharing can all distort inferences about the actual actor.
 
-### 3.3. Hỗ trợ rà soát nhu cầu quyền
+### 3.3. Supports periodic permission reviews
 
-Có thể yêu cầu người quản lý hoặc chủ sở hữu tài nguyên xác nhận:
+Managers or resource owners can be asked to confirm:
 
-- Người này còn làm nhiệm vụ quản trị không?
-- Quyền trên từng môi trường có còn cần thiết không?
-- Có nhiệm vụ nào chỉ cần quyền tạm thời không?
-- Có quyền kế thừa hoặc đường tự cấp quyền nào chưa được xem xét không?
+- Does this person still perform administrative duties?
+- Are permissions in each environment still necessary?
+- Are there tasks that only require temporary permissions?
+- Are there inherited permissions or self-elevation paths that have not been reviewed?
 
-Việc tài khoản đã tồn tại lâu không phải bằng chứng rằng quyền hiện tại vẫn phù hợp.
+The fact that an account has existed for a long time is not evidence that its current permissions remain appropriate.
 
-## 4. Những giới hạn cần hiểu ngay từ đầu
+## 4. Limitations to understand from the outset
 
-### 4.1. Có tên riêng không làm quyền trở nên tối thiểu
+### 4.1. Having an individual name does not make permissions minimal
 
-Một tài khoản cá nhân giữ quyền quản trị toàn tổ chức vẫn có phạm vi tác động lớn. Nếu bị chiếm quyền, người tấn công có thể sử dụng tập khả năng đó trong giới hạn hệ thống cho phép.
+An individual account holding organization-wide administrative permissions still has a huge blast radius. If compromised, an attacker can exercise that full set of capabilities within whatever limits the system permits.
 
-Cần kiểm tra quyền thực tế, không chỉ kiểm tra rằng “mỗi người đã có tài khoản riêng”.
+Effective permissions must be checked, not just checking that "everyone has their own account".
 
-### 4.2. Có tài khoản riêng không ngăn được chia sẻ
+### 4.2. Having separate accounts does not prevent sharing
 
-Người dùng có thể chia sẻ mật khẩu, khóa, token hoặc một phiên đang mở. Các bản sao credential có thể xuất hiện trong công cụ quản trị, file kết nối hoặc ghi chú.
+Users can share passwords, keys, tokens, or an open session. Copies of credentials can appear in admin tools, connection files, or notes.
 
-Cơ chế xác thực, quản lý bí mật, bảo vệ thiết bị và phát hiện sử dụng bất thường phải hỗ trợ nguyên tắc không chia sẻ. Quy định trên giấy không đủ.
+Authentication mechanisms, secret management, device protection, and anomalous usage detection must enforce the non-sharing principle. Written policy alone is not enough.
 
-### 4.3. Tách hai tài khoản chưa chắc tách được mọi đường chiếm quyền
+### 4.3. Separating two accounts does not necessarily isolate all compromise paths
 
-Nếu tài khoản thường có thể tự đặt lại credential quản trị, quản lý mọi yếu tố xác thực của tài khoản quản trị hoặc điều khiển thiết bị đang giữ phiên quản trị, việc tách tài khoản có thể không đạt mức cô lập mong muốn.
+If a regular account can self-reset administrative credentials, manage all authentication factors of the administrative account, or control the device holding an administrative session, account separation may fail to achieve the desired isolation.
 
-Cần xem các phụ thuộc:
+Dependencies must be examined:
 
-- Nhà cung cấp danh tính và cơ chế khôi phục.
-- Thiết bị, trình duyệt và nơi lưu phiên.
-- Người hoặc nhóm được quyền hỗ trợ đặt lại tài khoản.
-- Quyền thay đổi chính sách cấp quyền quản trị.
-- Credential và khóa được đồng bộ hoặc sao lưu ở đâu.
+- Identity provider and recovery mechanisms.
+- Devices, browsers, and where sessions are stored.
+- People or groups authorized to assist with account resets.
+- Permissions to modify administrative authorization policies.
+- Where credentials and keys are synchronized or backed up.
 
-Mức tách biệt cần được thiết kế theo rủi ro, không suy ra chỉ từ việc có hai tên đăng nhập.
+The degree of separation must be designed based on risk, not inferred merely from having two login names.
 
-## 5. Thiết kế danh tính và quy tắc đặt tên
+## 5. Identity design and naming conventions
 
-### 5.1. Dùng định danh ổn định để ánh xạ
+### 5.1. Use stable identifiers for mapping
 
-Tên đăng nhập và tên hiển thị có thể thay đổi. Vì vậy, nên có một định danh cá nhân ổn định trong hệ thống quản lý danh tính và liên kết tới các tài khoản quản trị tương ứng.
+Usernames and display names can change. Therefore, there should be a stable personal identifier in the identity management system linked to corresponding administrative accounts.
 
-Một bản ghi quản lý có thể gồm:
+A management record may include:
 
-| Trường thông tin | Mục đích |
+| Information field | Purpose |
 | --- | --- |
-| Định danh cá nhân ổn định | Đối chiếu với đúng người qua các lần đổi tên hoặc thay bộ phận |
-| Định danh tài khoản quản trị | Xác định principal cụ thể ở hệ thống quản lý hoặc hệ thống đích |
-| Mục đích | Nêu công việc quản trị được giao |
-| Người quản lý hoặc người bảo trợ | Xác nhận quan hệ công việc và điều kiện duy trì truy cập |
-| Chủ sở hữu quyền hoặc tài nguyên | Xác nhận phạm vi quyền phù hợp |
-| Trạng thái và ngày xem xét | Theo dõi vòng đời, thời hạn và ngoại lệ |
-| Nguồn bằng chứng | Chỉ ra nơi liên kết yêu cầu, xác thực, phiên và audit |
+| Stable personal identifier | Correlate to the right person across renames or department transfers |
+| Administrative account identifier | Identify the specific principal in the management or target system |
+| Purpose | State the assigned administrative work |
+| Manager or sponsor | Confirm employment relationship and conditions to retain access |
+| Permission or resource owner | Confirm appropriate permission scope |
+| Status and review date | Track lifecycle, expiration, and exceptions |
+| Evidence sources | Point to where requests, authentication, sessions, and audits are linked |
 
-Không ghi mật khẩu, token hay khóa riêng vào bản kiểm kê.
+Do not record passwords, tokens, or private keys in the inventory.
 
-### 5.2. Không tái sử dụng tài khoản của người cũ cho người mới
+### 5.2. Do not reuse a departed person's account for a new person
 
-Đổi tên tài khoản cũ rồi giao cho người khác làm cho một principal có nhiều người sử dụng qua thời gian và gây khó khăn khi đọc lịch sử.
+Renaming an old account and handing it to someone else causes one principal to be used by multiple people over time and creates difficulty when reading history.
 
-Nên cấp tài khoản phù hợp cho người mới, xử lý tài khoản cũ theo vòng đời và giữ ánh xạ lịch sử cần thiết. Nếu hệ thống có hạn chế buộc phải xử lý ngoại lệ, phải lưu rõ thời điểm và chủ thể được giao, đồng thời bảo vệ bằng chứng cũ.
+Issue an appropriate account for the new person, process the old account through its lifecycle, and preserve necessary historical mappings. If system limitations force an exception, explicitly record the assignment timestamp and assignee, while protecting prior evidence.
 
-### 5.3. Tên gọi chỉ là công cụ hỗ trợ
+### 5.3. Naming is only a supporting tool
 
-Quy tắc tên có thể giúp nhận diện tài khoản quản trị, môi trường hoặc phạm vi phụ trách. Tuy nhiên:
+Naming conventions can help identify administrative accounts, environments, or areas of responsibility. However:
 
-- Không coi hậu tố tên là cơ chế phân quyền.
-- Không dùng tên tài khoản thay cho định danh ổn định trong mọi phép đối chiếu.
-- Không đưa thông tin cá nhân không cần thiết vào tên.
-- Không giả định tên giống nhau ở hai hệ thống có nghĩa là cùng một danh tính.
+- Do not treat a naming suffix as an authorization mechanism.
+- Do not use account names instead of stable identifiers in every reconciliation check.
+- Do not put unnecessary personal information into the name.
+- Do not assume identical names across two systems represent the same identity.
 
-## 6. Cấp quyền theo least privilege, JIT và JEA
+## 6. Granting permissions under least privilege, JIT, and JEA
 
-### 6.1. Bắt đầu từ nhiệm vụ
+### 6.1. Start from the task
 
-Thay yêu cầu “cấp admin production” bằng yêu cầu cụ thể:
+Replace the request "grant production admin" with a concrete request:
 
-> Người vận hành cần khởi động lại dịch vụ ứng dụng A trên production để xử lý sự cố đã xác định, trong phạm vi thời gian được chấp nhận.
+> The operator needs to restart application A's service on production to resolve an identified incident, within an acceptable time window.
 
-Từ đó đánh giá:
+From there, evaluate:
 
-- Tài nguyên nào cần truy cập?
-- Hành động nào cần thực hiện?
-- Có cần đọc dữ liệu nhạy cảm không?
-- Có cần cấp quyền cho người khác không?
-- Có thể hoàn thành công việc bằng một role hoặc giao diện hẹp hơn không?
+- Which resources need access?
+- Which actions need to be performed?
+- Is reading sensitive data required?
+- Is granting permissions to others required?
+- Can the job be completed using a narrower role or interface?
 
-Least privilege phải xét cả quyền trực tiếp, quyền kế thừa và khả năng sửa thành phần chạy với quyền mạnh hơn.
+Least privilege must consider direct permissions, inherited permissions, and the ability to modify components running with higher privileges.
 
-### 6.2. JIT giới hạn thời gian có quyền
+### 6.2. JIT limits how long permissions are held
 
-Just-in-Time có thể cho phép tài khoản quản trị cá nhân nhận vai trò khi có nhiệm vụ, rồi thu hồi sau thời hạn hoặc khi công việc kết thúc.
+Just-in-Time can allow a personal administrative account to receive a role when a task exists, then revoke it after a duration or when the work finishes.
 
-Cần phân biệt:
+Distinguish between:
 
-- Tài khoản tồn tại bao lâu.
-- Điều kiện được phép yêu cầu quyền tồn tại bao lâu.
-- Quyền đã cấp có hiệu lực bao lâu.
-- Credential và phiên từ quyền đó còn dùng được bao lâu.
+- How long the account exists.
+- How long eligibility to request permissions exists.
+- How long granted permissions remain effective.
+- How long credentials and sessions derived from that grant remain usable.
 
-Một tài khoản tồn tại lâu nhưng không có quyền mạnh ngoài nhiệm vụ khác với một tài khoản giữ quyền mạnh thường trực.
+An account that exists long-term but holds no strong permissions outside tasks differs from an account holding standing strong permissions.
 
-Nếu người dùng luôn có thể tự nhận lại vai trò quản trị rộng mà không có điều kiện phù hợp, thời hạn ngắn của từng lần cấp chưa chắc làm giảm đáng kể khả năng sử dụng quyền.
+If a user can always self-activate a broad administrative role without adequate conditions, a short duration per grant may not meaningfully reduce permission usability.
 
-### 6.3. JEA giới hạn tập hành động
+### 6.3. JEA limits the action set
 
-Just Enough Administration là nguyên tắc giới hạn khả năng quản trị vào đúng nhu cầu. Cơ chế có thể là role hẹp, policy API, công cụ quản trị giới hạn hoặc tác vụ được ràng buộc theo hệ thống.
+Just Enough Administration is the principle of restricting administrative capability to exact need. Mechanisms may include narrow roles, API policies, restricted admin tools, or system-constrained tasks.
 
-Cho phép khởi động lại một dịch vụ khác với cho quyền quản trị toàn máy. Tuy nhiên, một công cụ được gọi là “chỉ bảo trì” vẫn có thể tạo đường thực thi rộng nếu nó cho phép nhập lệnh tùy ý hoặc sửa mã chạy bằng quyền cao.
+Allowing a single service restart differs from granting full-host administrative permissions. However, a tool labeled "maintenance only" can still create a broad execution path if it accepts arbitrary commands or allows editing code that runs with high privileges.
 
-Cần kiểm tra khả năng thực tế của tập hành động được cho phép. Không giả định mọi nền tảng đều có tính năng JEA cùng tên hoặc cùng cách thực thi.
+The practical capabilities of the allowed action set must be tested. Do not assume all platforms provide a feature with the same JEA name or the same enforcement behavior.
 
-### 6.4. Kiểm soát quyền cấp lại và quyền tồn tại sau nhiệm vụ
+### 6.4. Controlling delegation and persistent permissions after the task
 
-Trong thời gian nhận quyền, tài khoản có thể tạo thêm tài khoản, khóa, token, quan hệ tin cậy hoặc tác vụ nếu role cho phép.
+While holding permissions, an account might create additional accounts, keys, tokens, trust relationships, or tasks if the role allows it.
 
-Việc thu hồi role ban đầu không tự xóa những thay đổi đó. Với các nhiệm vụ có quyền cấp tiếp, cần giới hạn, giám sát và xem xét các thay đổi phát sinh phù hợp.
+Revoking the initial role does not automatically remove those changes. For tasks involving permissions to grant further access, limit, monitor, and review resulting changes appropriately.
 
-## 7. Bảo vệ credential và đường truy cập
+## 7. Protecting credentials and access paths
 
-### 7.1. Xác thực phù hợp cho hoạt động quản trị
+### 7.1. Authentication appropriate for administrative activity
 
-Luồng quản trị của con người nên sử dụng xác thực mạnh tương xứng với rủi ro. Khi nền tảng hỗ trợ, có thể lựa chọn phương thức giảm nguy cơ lộ hoặc bị đánh cắp thông tin xác thực qua giả mạo.
+Human administrative flows should use strong authentication commensurate with risk. Where the platform supports it, choose methods that reduce the risk of credential exposure or theft via phishing/spoofing.
 
-Cần xem toàn bộ đường xác thực:
+Examine the entire authentication path:
 
-- Đăng nhập nhà cung cấp danh tính.
-- Kích hoạt hoặc yêu cầu vai trò quản trị.
-- Mở kết nối đến hệ thống đích.
-- Khôi phục tài khoản và thay yếu tố xác thực.
-- Sử dụng đường khẩn cấp hoặc công cụ cũ.
+- Signing into the identity provider.
+- Activating or requesting the administrative role.
+- Opening the connection to the target system.
+- Recovering the account and replacing authentication factors.
+- Using emergency paths or legacy tools.
 
-Một luồng thông thường được bảo vệ tốt vẫn có thể bị làm yếu bởi đường khôi phục hoặc đường đăng nhập trực tiếp dùng credential khác.
+A well-protected normal flow can still be weakened by a recovery path or a direct login path using another credential.
 
-### 7.2. Vault và phân phối bí mật
+### 7.2. Vault and secret distribution
 
-Nếu hệ thống đích yêu cầu mật khẩu hoặc khóa dài hạn, vault có thể hỗ trợ lưu trữ, kiểm soát truy xuất, luân chuyển và giữ bằng chứng sử dụng.
+If the target system requires a long-lived password or key, a vault can support storage, access control, rotation, and retaining usage evidence.
 
-Cần làm rõ:
+Clarify:
 
-- Người dùng có được thấy credential hay công cụ dùng credential thay họ?
-- Ai có quyền lấy, sửa hoặc thay chính sách quản lý bí mật?
-- Credential có thể được dùng trực tiếp ngoài PAM không?
-- Sau khi lấy, bản sao tồn tại ở đâu?
-- Khi nghi bị lộ, thu hồi những gì và kiểm tra kết quả bằng cách nào?
+- Does the user see the credential, or does a tool use the credential on their behalf?
+- Who has permission to retrieve, modify, or change secret management policies?
+- Can the credential be used directly outside PAM?
+- After retrieval, where do copies reside?
+- When compromise is suspected, what gets revoked and how is the result verified?
 
-Named admin account không bắt buộc phải dùng một loại vault hoặc phương pháp xác thực duy nhất. Thiết kế phải phù hợp với hệ thống đích và các đường truy cập thực tế.
+A named admin account is not forced to use a single vault type or authentication method. The design must match the target system and actual access paths.
 
-### 7.3. Luân chuyển và thu hồi
+### 7.3. Rotation and revocation
 
-Đổi mật khẩu định kỳ không thay thế xử lý khẩn cấp khi có dấu hiệu lộ credential.
+Periodic password changes do not replace emergency handling when signs of credential exposure appear.
 
-Một tài khoản có thể đồng thời có mật khẩu, khóa, token, chứng thư hoặc phiên hoạt động. Cần quản lý từng loại theo khả năng của hệ thống. Đổi một credential không mặc nhiên thu hồi tất cả các phương tiện khác.
+One account may simultaneously hold passwords, keys, tokens, certificates, or active sessions. Each type must be managed according to system capabilities. Changing one credential does not automatically revoke all other authentication means.
 
-Nếu một named admin account đang được job tự động sử dụng, cần nhận diện và tách phụ thuộc đó trước khi coi luân chuyển là một việc chỉ ảnh hưởng cá nhân. Tác vụ tự động nên có danh tính và quyền riêng phù hợp.
+If a named admin account is being used by an automated job, identify and separate that dependency before treating rotation as something affecting only an individual. Automated tasks should have their own appropriate identity and permissions.
 
-### 7.4. Bảo vệ ngữ cảnh quản trị
+### 7.4. Protecting the administrative context
 
-Hoạt động quản trị cần được thực hiện từ thiết bị và công cụ đáp ứng yêu cầu kiểm soát phù hợp. Những hoạt động như đọc thư, duyệt nội dung không tin cậy hoặc chạy mã chưa được chấp nhận có thể tăng nguy cơ đối với phiên quản trị nếu dùng chung ngữ cảnh.
+Administrative activity should be performed from devices and tools meeting appropriate control requirements. Activities like reading email, browsing untrusted content, or running unapproved code can increase risk to administrative sessions if sharing the same context.
 
-Mức tách biệt có thể gồm tài khoản, hồ sơ công cụ, phiên hoặc thiết bị chuyên dụng theo rủi ro. Chỉ tách cửa sổ đăng nhập không bảo đảm cô lập nếu cùng một môi trường đã bị chiếm quyền.
+Separation levels may include separate accounts, tool profiles, sessions, or dedicated devices depending on risk. Merely opening a separate login window does not guarantee isolation if the same underlying environment is already compromised.
 
-## 8. Luồng sử dụng một named admin account
+## 8. Usage flow of a named admin account
 
-Ví dụ sau mô tả một nhiệm vụ giả định: kỹ sư A cần khởi động lại dịch vụ ứng dụng A.
+The following example describes a hypothetical task: engineer A needs to restart application A's service.
 
 ```text
-Danh tính cá nhân được xác thực
+Personal identity authenticated
               |
               v
-Yêu cầu quyền cho nhiệm vụ và tài nguyên xác định
+Request permissions for specific task and resource
               |
               v
-Kiểm tra điều kiện và quyết định cấp quyền
+Condition check and access grant decision
               |
               v
-Tài khoản quản trị cá nhân nhận tập quyền có giới hạn
+Personal admin account receives limited permission set
               |
               v
-Mở phiên và thực hiện hành động được phép
+Open session and perform permitted action
               |
               v
-Kết thúc công việc, xử lý phiên và thu hồi quyền
+Complete work, handle session, and revoke permissions
               |
               v
-Liên kết bằng chứng và xem xét ngoại lệ
+Correlate evidence and review exceptions
 ```
 
-Một mô tả yêu cầu có thể như sau. Đây là **ví dụ ở mức ý định, không phải cấu hình triển khai cho sản phẩm cụ thể**:
+A request description might look like this. This is an **intent-level example, not a deployment configuration for a specific product**:
 
 ```yaml
 access_request:
@@ -290,156 +290,156 @@ evidence:
     - action-result
 ```
 
-Khi thực hiện, cần xác minh hệ thống thực sự áp dụng phạm vi đó. Việc một form ghi “khởi động lại dịch vụ” không giới hạn được người dùng nếu role được cấp vẫn cho phép quản trị mọi tài nguyên.
+During implementation, verify that the system actually enforces that scope. Having a form state "restart service" does not restrict the user if the granted role still permits administering all resources.
 
-## 9. Giám sát phiên và xây dựng bằng chứng quy trách nhiệm
+## 9. Session monitoring and building accountability evidence
 
-Một chuỗi bằng chứng hữu ích cần liên kết:
+A useful evidence chain must link:
 
-| Giai đoạn | Nội dung cần xác định |
+| Stage | Content to establish |
 | --- | --- |
-| Nhận diện | Người được cấp sử dụng và định danh cá nhân ổn định |
-| Yêu cầu | Nhiệm vụ, lý do, phạm vi, thời gian và quyết định |
-| Xác thực | Chủ thể đã xác thực, phương thức và ngữ cảnh phù hợp |
-| Cấp quyền | Tài khoản quản trị, role, tài nguyên, thời hạn |
-| Sử dụng | Phiên, hành động, đối tượng, kết quả và thay đổi |
-| Kết thúc | Thu hồi quyền, xử lý phiên, ngoại lệ hoặc sự cố |
+| Identification | Assigned user and stable personal identifier |
+| Request | Task, justification, scope, duration, and decision |
+| Authentication | Authenticated subject, method, and appropriate context |
+| Authorization | Administrative account, role, resource, duration |
+| Usage | Session, actions, targets, results, and changes |
+| Termination | Permission revocation, session handling, exceptions, or incidents |
 
-### Khi hệ thống đích có tài khoản cá nhân
+### When the target system has individual accounts
 
-Audit nên ghi principal riêng, nhưng vẫn cần đối chiếu với yêu cầu quyền và phiên. Điều này giúp phân biệt thao tác được phép với sử dụng quyền ngoài nhiệm vụ.
+Audits should record the individual principal, yet still cross-check against access requests and sessions. This helps distinguish authorized operations from using permissions outside the task.
 
-### Khi hệ thống đích chỉ hỗ trợ tài khoản kỹ thuật chung
+### When the target system only supports shared technical accounts
 
-Có thể dùng danh tính cá nhân ở phía PAM hoặc gateway rồi ánh xạ từng phiên đến tài khoản đích. Khi đó, giá trị quy trách nhiệm phụ thuộc vào:
+Personal identities can be used on the PAM or gateway side and each session mapped to the target account. In that case, accountability value depends on:
 
-- Độ tin cậy của ánh xạ người dùng với phiên.
-- Khả năng ngăn hoặc phát hiện đường truy cập trực tiếp ngoài luồng.
-- Chất lượng audit tại hệ thống đích.
-- Việc bảo vệ log và định danh liên kết.
+- Reliability of mapping the user to the session.
+- Ability to prevent or detect direct out-of-band access paths.
+- Audit quality at the target system.
+- Protection of logs and correlation identifiers.
 
-Không nên gọi tài khoản đích chung là tài khoản cá nhân chỉ vì người dùng đăng nhập vào PAM bằng tài khoản riêng. Hai lớp danh tính phải được mô tả chính xác.
+A shared target account should not be called a personal account simply because users log into PAM with individual accounts. Both identity layers must be described accurately.
 
-### Giới hạn của bản ghi phiên
+### Limitations of session recording
 
-Ghi hình có thể hỗ trợ xem xét một phiên tương tác, nhưng không nhất thiết ghi đầy đủ API, kết nối nền hoặc công cụ khác. Cần lựa chọn nguồn audit phù hợp với giao thức và hệ thống.
+Video/session recording can assist review of an interactive session, but does not necessarily capture APIs, background connections, or other tools completely. Choose audit sources appropriate to the protocol and system.
 
-Bản ghi có thể chứa dữ liệu nhạy cảm. Cần giới hạn quyền xem, bảo vệ khỏi sửa hoặc xóa trái phép và tránh ghi credential đầy đủ. Nhãn người dùng do client tự khai không nên được coi là bằng chứng xác thực độc lập nếu có thể bị giả mạo.
+Recordings may contain sensitive data. Restrict viewing permissions, protect against unauthorized modification or deletion, and avoid capturing full credentials. User labels self-reported by clients should not be treated as independent authentication evidence if they can be spoofed.
 
-## 10. Vòng đời: cấp mới, chuyển vị trí và nghỉ việc
+## 10. Lifecycle: provisioning, role transfer, and offboarding
 
-### 10.1. Cấp mới
+### 10.1. Provisioning
 
-Một quy trình có thể gồm:
+A workflow may include:
 
-1. Xác minh người được cấp và quan hệ công việc.
-2. Xác nhận nhiệm vụ quản trị, tài nguyên và người chịu trách nhiệm quyền.
-3. Tạo hoặc liên kết tài khoản theo quy tắc định danh.
-4. Cấu hình xác thực, khôi phục và luồng truy cập.
-5. Cấp tập quyền tối thiểu hoặc điều kiện nhận quyền theo nhiệm vụ.
-6. Ghi nguồn audit và cách thu hồi.
-7. Xác nhận tài khoản hoạt động đúng trong phạm vi được giao.
+1. Verify the assignee and employment relationship.
+2. Confirm administrative task, resources, and permission owner.
+3. Create or link the account according to naming/identification rules.
+4. Configure authentication, recovery, and access flows.
+5. Grant minimal permissions or task-based eligibility conditions.
+6. Record audit sources and revocation mechanisms.
+7. Confirm the account functions properly within the assigned scope.
 
-Việc tạo tài khoản và cấp quyền là hai quyết định cần được phân biệt. Có tài khoản không có nghĩa mặc định được mọi quyền quản trị.
+Creating an account and granting permissions are two decisions that must be distinguished. Having an account does not mean receiving all administrative permissions by default.
 
-### 10.2. Chuyển vị trí
+### 10.2. Role transfer
 
-Khi một người đổi đội hoặc trách nhiệm, cần xem lại quyền cũ trước khi bổ sung quyền mới.
+When a person changes teams or responsibilities, review old permissions before adding new ones.
 
-Rủi ro phổ biến là cộng dồn: người dùng giữ quyền từ nhiều vai trò trước đây vì mỗi lần chuyển chỉ thêm quyền. Cần kiểm tra nhóm, quyền kế thừa, tài khoản cục bộ và điều kiện nhận quyền, không chỉ một role nổi bật.
+A common risk is privilege creep: a user accumulates permissions from multiple previous roles because each transfer only adds permissions. Check groups, inherited permissions, local accounts, and activation eligibility—not just one prominent role.
 
-### 10.3. Nhà thầu hoặc nhân sự có thời hạn
+### 10.3. Contractors or fixed-term personnel
 
-Cần có người bảo trợ, mục đích và ngày kết thúc hoặc xem xét. Việc gia hạn phải gắn với nhu cầu còn tồn tại, tránh để tài khoản duy trì vô thời hạn vì hợp đồng từng được mở.
+Require a sponsor, purpose, and end or review date. Renewals must tie to ongoing need, avoiding keeping accounts active indefinitely simply because a contract was once opened.
 
-### 10.4. Nghỉ việc hoặc hết nhu cầu
+### 10.4. Offboarding or end of need
 
-Quy trình thu hồi cần xem cả:
+Revocation procedures must also check:
 
-- Tài khoản trung tâm và tài khoản đích không được đồng bộ.
-- Nhóm, role và quyền đủ điều kiện kích hoạt.
-- Credential, token, khóa và chứng thư liên quan.
-- Phiên đang mở và kết nối từ công cụ quản trị.
-- Quyền quản lý bí mật, chính sách và quan hệ tin cậy.
-- Tác vụ hoặc tài nguyên đang phụ thuộc vào tài khoản.
-- Ánh xạ lịch sử cần giữ để phục vụ điều tra.
+- Central accounts and unsynchronized target accounts.
+- Groups, roles, and activation-eligible permissions.
+- Related credentials, tokens, keys, and certificates.
+- Open sessions and connections from administrative tools.
+- Secret management permissions, policies, and trust relationships.
+- Tasks or resources dependent on the account.
+- Historical mappings needed for investigations.
 
-Vô hiệu hóa tài khoản trung tâm có thể không tự xử lý mọi credential hoặc phiên ở hệ thống khác. Cần xác nhận theo từng đường truy cập thực tế.
+Disabling a central account may not automatically handle every credential or session on other systems. Verification must follow each actual access path.
 
-## 11. Hết hạn quyền không luôn đồng nghĩa hết phiên
+## 11. Permission expiration does not always mean session expiration
 
-Một người nhận quyền trong một khoảng thời gian giới hạn có thể đã mở phiên, nhận token hoặc lấy credential trước khi hết hạn.
+Someone granted permissions for a limited time window may have opened a session, obtained a token, or retrieved a credential before expiration.
 
-Khi thiết kế thu hồi, phải trả lời:
+When designing revocation, answer:
 
-1. Có chặn được yêu cầu quyền mới không?
-2. Credential đã phát hành còn hiệu lực không?
-3. Phiên ở đích có tiếp tục thực hiện thao tác không?
-4. Vai trò đã thu hồi được hệ thống đích đánh giá vào lúc nào?
-5. Có thay đổi quyền, tài khoản hoặc credential mới được tạo trong nhiệm vụ không?
+1. Can new permission requests be blocked?
+2. Are already-issued credentials still valid?
+3. Can sessions at the target continue executing operations?
+4. When does the target system evaluate the revoked role?
+5. Were new permissions, accounts, or credentials created during the task?
 
-Hành vi phụ thuộc nền tảng. Không giả định rằng xóa bản ghi yêu cầu trong PAM, đổi mật khẩu hoặc thu hồi role sẽ kết thúc mọi hoạt động hiện có.
+Behavior is platform-dependent. Do not assume deleting a request record in PAM, changing a password, or revoking a role will terminate all existing activity.
 
-Xử lý phiên cũng cần xét tác động vận hành. Ngắt một phiên có thể ảnh hưởng giao dịch hoặc tác vụ đang chạy. Quy trình cần có cách xử lý phù hợp với rủi ro và mức khẩn cấp, thay vì chỉ có một trạng thái “đã thu hồi” ở phía quản lý.
+Session handling must also consider operational impact. Terminating a session can disrupt running transactions or tasks. Procedures need handling suited to risk and urgency, rather than only showing a "revoked" state on the management side.
 
-## 12. Khi nghi tài khoản quản trị cá nhân bị chiếm quyền
+## 12. When a personal administrative account is suspected compromised
 
-Giả sử audit ghi nhận `engineer-a-admin` sửa chính sách ngoài nhiệm vụ được chấp nhận.
+Suppose audit logs record `engineer-a-admin` modifying a policy outside an approved task.
 
-Một hướng xử lý:
+A handling direction:
 
-1. **Đối chiếu bằng chứng.** Kiểm tra yêu cầu quyền, sự kiện xác thực, ngữ cảnh nguồn, phiên và hành động.
-2. **Giới hạn truy cập tiếp.** Chặn hoặc thu hẹp đường nhận quyền, kết nối và principal liên quan theo mức độ sự cố.
-3. **Xử lý credential và phiên.** Thu hồi từng loại phù hợp; kiểm tra các phiên đã tồn tại.
-4. **Kiểm tra thay đổi phát sinh.** Tìm quyền, tài khoản, token, khóa hoặc cấu hình được tạo hay sửa trong phạm vi nghi vấn.
-5. **Xem xét ngữ cảnh bị chiếm.** Thiết bị, nhà cung cấp danh tính, cơ chế khôi phục hoặc công cụ quản trị có thể liên quan.
-6. **Bảo toàn bằng chứng và phục hồi.** Giữ dữ liệu cần thiết, sửa nguyên nhân và khôi phục quyền phù hợp từ ngữ cảnh được tin cậy.
+1. **Correlate evidence.** Check access requests, authentication events, source context, sessions, and actions.
+2. **Restrict further access.** Block or narrow authorization paths, connections, and related principals according to incident severity.
+3. **Handle credentials and sessions.** Revoke each type appropriately; inspect existing sessions.
+4. **Check resulting changes.** Look for permissions, accounts, tokens, keys, or configurations created or modified within the suspected window.
+5. **Examine the compromised context.** Devices, identity providers, recovery mechanisms, or admin tools may be involved.
+6. **Preserve evidence and recover.** Retain required data, fix root causes, and restore appropriate permissions from a trusted context.
 
-Không nên kết luận ngay rằng người được cấp tài khoản cố ý thực hiện hành vi. Tên tài khoản là một điểm liên kết điều tra, cần được đối chiếu với các nguồn khác.
+Do not immediately conclude the assigned person intentionally performed the action. The account name is one investigative link that must be corroborated with other sources.
 
-Đổi mật khẩu rồi mở lại quyền trong khi thiết bị hoặc phiên vẫn bị chiếm có thể làm credential mới tiếp tục bị lạm dụng.
+Changing the password and reopening permissions while the device or session remains compromised can allow the new credential to continue being abused.
 
-## 13. Tình huống tự đánh giá
+## 13. Self-assessment scenario
 
-Một đội đã thay tài khoản quản trị chung bằng bốn tài khoản có tên riêng. Tuy nhiên:
+A team replaced a shared administrative account with four individually named accounts. However:
 
-- Cả bốn tài khoản đều có quyền quản trị toàn bộ production thường trực.
-- Credential được lưu trong một mục vault mà cả nhóm có thể lấy.
-- Một job triển khai dùng tài khoản của trưởng nhóm.
-- Người dùng có thể kết nối trực tiếp ngoài gateway.
-- Log chỉ được giữ ở máy chủ mà các tài khoản này cũng quản trị.
-- Nhóm cho rằng đã hoàn tất PAM vì mỗi tài khoản mang tên một người.
+- All four accounts hold standing full-production administrative permissions.
+- Credentials are stored in a vault entry that the entire team can retrieve.
+- A deployment job uses the team lead's account.
+- Users can connect directly outside the gateway.
+- Logs are kept only on the server that these same accounts also administer.
+- The team believes they have completed PAM because each account bears a person's name.
 
-### Phân tích
+### Analysis
 
-**Cá nhân hóa mới ở mức tên gọi:** credential dùng chung qua vault làm suy yếu giả định một người sử dụng một tài khoản.
+**Individualization only at the naming level:** shared credentials via the vault undermine the assumption of one person using one account.
 
-**Phạm vi và thời gian chưa được giới hạn:** mọi người giữ quyền rộng thường trực dù nhiệm vụ có thể khác nhau.
+**Unbounded scope and duration:** everyone holds standing broad permissions even though tasks may differ.
 
-**Trộn con người và tự động hóa:** hành động của job có thể bị hiểu là hành động của trưởng nhóm; thu hồi tài khoản cá nhân còn ảnh hưởng triển khai.
+**Mixing humans and automation:** job actions may be interpreted as the team lead's actions; revoking the personal account also disrupts deployments.
 
-**Đường truy cập không đầy đủ:** gateway không bảo đảm quan sát mọi hoạt động nếu vẫn có thể dùng cùng credential đi trực tiếp.
+**Incomplete access paths:** the gateway does not ensure visibility into all activity if the same credentials can still be used directly.
 
-**Bằng chứng dễ bị tác động:** quyền quản trị hệ thống đích có thể ảnh hưởng log cục bộ, tùy cấu hình bảo vệ.
+**Evidence easily tampered with:** target system administrative permissions may affect local logs depending on protection configuration.
 
-### Hướng cải thiện
+### Improvement direction
 
-- Ràng buộc tài khoản và phương tiện xác thực với từng cá nhân theo thiết kế phù hợp.
-- Tách danh tính cho job triển khai.
-- Thu hẹp quyền theo nhiệm vụ, ứng dụng và môi trường.
-- Áp dụng quyền có thời hạn khi phù hợp, kèm cách xử lý phiên.
-- Kiểm soát các đường truy cập trực tiếp và ngoại lệ.
-- Liên kết yêu cầu, xác thực, principal, phiên và audit.
-- Bảo vệ bằng chứng trong miền quản trị phù hợp, có quyền truy cập được kiểm soát.
-- Rà soát vòng đời và cách thu hồi khi người dùng chuyển vị trí hoặc hết nhu cầu.
+- Bind accounts and authentication factors to each individual per appropriate design.
+- Separate an identity for the deployment job.
+- Narrow permissions by task, application, and environment.
+- Apply time-bound permissions where appropriate, accompanied by session handling.
+- Control direct access paths and exceptions.
+- Correlate requests, authentication, principals, sessions, and audits.
+- Protect evidence within an appropriate administrative domain with controlled access.
+- Review lifecycle and revocation procedures when users transfer roles or leave.
 
-Không cần tạo thêm nhiều tên tài khoản nếu các tài khoản mới vẫn chia sẻ credential, quyền và đường sử dụng như cũ. Cần sửa chính các ranh giới kiểm soát.
+There is no need to create more account names if the new accounts still share credentials, permissions, and usage paths as before. The control boundaries themselves must be fixed.
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key takeaways
 
-- Named admin account là tài khoản quản trị gắn với một cá nhân xác định, có liên kết danh tính và vòng đời được quản lý.
-- Tài khoản riêng hỗ trợ cấp quyền, thu hồi và điều tra theo cá nhân; không tự bảo đảm least privilege hay chứng minh ai đã trực tiếp thao tác.
-- Phải tách mục đích công việc thường, quản trị và tự động hóa; đồng thời đánh giá các phụ thuộc xác thực, khôi phục và thiết bị.
-- JIT giới hạn thời gian, JEA giới hạn hành động, vault và luân chuyển quản lý credential; các cơ chế cần được kiểm tra trong hệ thống đích.
-- Quyền, credential và phiên có vòng đời khác nhau. Thu hồi cần xử lý đúng từng lớp và kiểm tra quyền phát sinh.
-- Bằng chứng cần trả lời rõ: **người nào, tài khoản quản trị nào, quyền gì, trên tài nguyên nào, vì nhiệm vụ gì, đã làm gì và kết thúc quyền ra sao**.
+- A named admin account is an administrative account bound to a specific individual, with managed identity linkage and lifecycle.
+- Individual accounts support per-person provisioning, revocation, and investigation; they do not automatically guarantee least privilege or prove who directly operated the keyboard.
+- Regular work, administration, and automation purposes must be separated; also evaluate authentication, recovery, and device dependencies.
+- JIT limits duration, JEA limits actions, and vaulting/rotation manage credentials; mechanisms must be verified inside target systems.
+- Permissions, credentials, and sessions have different lifecycles. Revocation must handle each layer properly and check resulting permissions.
+- Evidence must clearly answer: **which person, which admin account, what permissions, on which resources, for which task, what was done, and how permissions ended**.

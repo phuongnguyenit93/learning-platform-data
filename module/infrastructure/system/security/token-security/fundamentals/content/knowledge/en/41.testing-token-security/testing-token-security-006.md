@@ -1,52 +1,52 @@
-# Test missing scope: Kiểm thử access token thiếu quyền
+# Testing Missing Scope: Verifying Access Tokens with Insufficient Permissions
 
-## 1. Mục tiêu của bài kiểm thử
+## 1. Purpose of the Test
 
-Một access token có thể hợp lệ về chữ ký, issuer và thời hạn nhưng vẫn không đủ quyền để thực hiện một thao tác. Ví dụ, token cho phép đọc đơn hàng không mặc nhiên cho phép hủy đơn hàng. **Test missing scope** kiểm tra resource server có từ chối đúng yêu cầu khi token không chứa scope cần thiết, đồng thời vẫn cho phép các yêu cầu có đủ quyền.
+An access token can be valid in terms of signature, issuer, and expiration yet still lack sufficient permission to perform an operation. For instance, a token allowing someone to read orders does not implicitly allow cancelling orders. **Testing missing scope** verifies that the resource server properly rejects requests when a token lacks the required scope while still allowing requests that hold sufficient permissions.
 
-Trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, bài kiểm thử này nối các bước xác thực token với phân quyền ở API. Người học cần hiểu token được phát hành cho ai, bởi issuer nào, dùng ở audience nào, còn hiệu lực hay không, chứa scope gì và dịch vụ đích ánh xạ scope đó thành quyền thực thi ra sao. Phạm vi bài gồm JWT và opaque token, access token, OAuth 2.0/OIDC, API resource server và các tình huống token exchange có scope bị giới hạn.
+Within the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, this test bridges token authentication with API authorization. Learners need to understand who a token was issued for, by which issuer, for which audience, whether it is still valid, which scopes it contains, and how the target service maps those scopes into executable permissions. The scope of this lesson covers JWTs and opaque tokens, access tokens, OAuth 2.0/OIDC, resource server APIs, and token exchange scenarios where scopes are narrowed.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt token không hợp lệ với token hợp lệ nhưng thiếu quyền.
-- Xác định scope bắt buộc cho từng endpoint và HTTP method.
-- Viết kiểm thử cho token thiếu scope, sai scope, đủ scope và scope bị giảm khi exchange.
-- Kiểm tra cả HTTP status, response header theo hợp đồng API và việc không thực thi nghiệp vụ khi bị từ chối.
-- Chọn đúng lớp kiểm thử để kiểm tra ánh xạ claim, xác minh token và quyết định phân quyền.
+- Distinguish invalid tokens from valid tokens lacking permissions.
+- Identify the required scopes for each endpoint and HTTP method.
+- Write tests for tokens with missing scopes, wrong scopes, sufficient scopes, and narrowed scopes after exchange.
+- Verify HTTP status codes, response headers per API contract, and absence of business execution upon rejection.
+- Choose the right testing layer to verify claim mapping, token validation, and authorization decisions.
 
-## 2. Scope nằm ở đâu trong quyết định bảo mật?
+## 2. Where Does Scope Fit in Security Decisions?
 
-Scope mô tả phạm vi quyền mà authorization server cấp cho client/token trong một ngữ cảnh. Resource server sử dụng chính sách của mình để quyết định một scope có cho phép thao tác cụ thể hay không. Ví dụ:
+Scope describes the extent of access granted by the authorization server to a client/token in a given context. The resource server applies its own policy to decide whether a scope permits a specific operation. For example:
 
-| API | Scope yêu cầu | Hành động được phép |
+| API | Required Scope | Permitted Action |
 | --- | --- | --- |
-| **GET /orders/{id}** | **orders.read** | Đọc đơn hàng |
-| **GET /orders** | **orders.read** | Liệt kê đơn hàng trong phạm vi dữ liệu được phép |
-| **POST /orders** | **orders.write** | Tạo đơn hàng |
-| **POST /orders/{id}/cancel** | **orders.cancel** | Hủy đơn hàng |
-| **GET /admin/audit** | **audit.read** | Đọc dữ liệu audit dành cho vai trò được cấp quyền |
+| **GET /orders/{id}** | **orders.read** | Read an order |
+| **GET /orders** | **orders.read** | List orders within allowed data boundaries |
+| **POST /orders** | **orders.write** | Create an order |
+| **POST /orders/{id}/cancel** | **orders.cancel** | Cancel an order |
+| **GET /admin/audit** | **audit.read** | Read audit data restricted to authorized roles |
 
-Tên scope chỉ là một phần của chính sách. Có **orders.read** không có nghĩa người dùng được đọc mọi đơn hàng: API còn có thể kiểm tra tenant, chủ sở hữu bản ghi, trạng thái nghiệp vụ hoặc thuộc tính khác. Scope cũng không tự động đồng nghĩa với role của người dùng. Role thường mô tả tư cách trong hệ thống; scope thường giới hạn quyền mà một client/token được cấp cho resource hoặc use case.
+A scope name is only part of the policy. Having **orders.read** does not mean a user may read every order: the API may also check tenant, record owner, business state, or other attributes. Scope is also not automatically synonymous with user role. Roles usually describe standing within the system; scopes usually bound the permissions granted to a client/token for a resource or use case.
 
-Một token có thể mang các claim khác nhau tùy issuer và loại token:
+A token may carry different claims depending on the issuer and token type:
 
-- JWT access token thường mang thông tin scope trong claim **scope** (chuỗi các giá trị phân tách bằng dấu cách) hoặc một claim như **scp** theo quy ước của nhà cung cấp.
-- Opaque access token không cho resource server tự đọc claim từ token; server thường kiểm tra qua introspection hoặc cơ chế tra cứu đáng tin cậy khác. Phản hồi introspection có thể cung cấp **active**, **scope**, **client_id**, **sub**, **aud**, **exp** và các metadata tùy hỗ trợ.
-- ID token phục vụ thông tin xác thực người dùng cho client OIDC; không dùng ID token thay access token để gọi resource API.
+- JWT access tokens commonly carry scope information in the **scope** claim (a space-delimited string) or a claim like **scp** depending on provider conventions.
+- Opaque access tokens do not let the resource server read claims directly from the token; the server typically checks via introspection or another trusted lookup mechanism. Introspection responses may return **active**, **scope**, **client_id**, **sub**, **aud**, **exp**, and optional metadata depending on support.
+- ID tokens carry user authentication info for OIDC clients; never use an ID token instead of an access token to call resource APIs.
 
-Không giả định mọi JWT đều dùng cùng tên claim hoặc mọi authorization server đều biểu diễn scope giống nhau. Resource server phải cấu hình rõ cách chuyển dữ liệu đã xác minh thành authority/permission nội bộ.
+Do not assume every JWT uses the same claim name or every authorization server represents scopes identically. The resource server must explicitly configure how verified data is converted into internal authorities/permissions.
 
-### 2.1 Phân biệt xác thực và phân quyền
+### 2.1 Distinguishing Authentication and Authorization
 
-| Tình huống | Câu hỏi | Kết quả HTTP thường dùng |
+| Scenario | Question | Typical HTTP Result |
 | --- | --- | --- |
-| Không gửi access token | Request đã được xác thực chưa? | **401 Unauthorized** |
-| Token sai chữ ký, hết hạn, sai issuer hoặc không dùng được | Token có hợp lệ cho resource server không? | **401 Unauthorized** |
-| Token hợp lệ nhưng thiếu scope cần thiết | Chủ thể đã xác thực có quyền làm việc này không? | **403 Forbidden** |
-| Token đủ scope nhưng không sở hữu tài nguyên | Chính sách truy cập dữ liệu có cho phép không? | **403 Forbidden** hoặc **404 Not Found** theo chính sách che giấu tài nguyên |
-| Token hợp lệ và đủ scope, các điều kiện khác đều đạt | Có được thực hiện thao tác không? | Status thành công theo hợp đồng endpoint |
+| No access token sent | Has the request been authenticated? | **401 Unauthorized** |
+| Token has bad signature, is expired, wrong issuer, or unusable | Is the token valid for the resource server? | **401 Unauthorized** |
+| Valid token lacking required scope | Does the authenticated principal have permission to do this? | **403 Forbidden** |
+| Sufficient scope, but principal does not own the resource | Does the data access policy allow it? | **403 Forbidden** or **404 Not Found** per resource-hiding policy |
+| Valid token, sufficient scope, all other conditions satisfied | Is the operation allowed to proceed? | Success status per endpoint contract |
 
-Với Bearer token, RFC 6750 mô tả lỗi **invalid_token** và **insufficient_scope**. Khi token hợp lệ nhưng không đủ quyền, resource server thường trả **403** và có thể cung cấp header:
+For Bearer tokens, RFC 6750 defines the **invalid_token** and **insufficient_scope** errors. When a token is valid yet lacks permission, the resource server usually returns **403** and may include the header:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -56,67 +56,67 @@ Content-Type: application/json
 {"error":"insufficient_scope"}
 ~~~
 
-Header và body thực tế phụ thuộc giao thức, framework và hợp đồng API. Không nên trả thông tin policy nội bộ, danh sách quyền quản trị hoặc dữ liệu nhạy cảm chỉ để giải thích vì sao request bị từ chối. Nếu API cố ý che giấu sự tồn tại của tài nguyên bằng **404**, kiểm thử phải xác nhận đúng chính sách đã công bố.
+Actual headers and bodies depend on the protocol, framework, and API contract. Avoid returning internal policy details, lists of administrative permissions, or sensitive data just to explain why a request was denied. If the API intentionally conceals resource existence using **404**, tests must verify that exact declared policy.
 
-Điểm cần nhớ: **401 thường nói rằng request chưa có thông tin xác thực hợp lệ; 403 thường nói rằng danh tính đã được xác thực nhưng không đủ quyền.** Đừng dùng một token hết hạn để kiểm tra missing scope vì khi đó request có thể bị dừng ở bước xác thực trước khi policy scope được đánh giá.
+Key point to remember: **401 usually states that the request lacks valid authentication credentials; 403 usually states that the identity was authenticated but lacks sufficient permissions.** Never use an expired token to test missing scope, because the request will stop at authentication before scope policy is even evaluated.
 
-## 3. Xác định hợp đồng scope trước khi viết test
+## 3. Define the Scope Contract Before Writing Tests
 
-Trước tiên, lập bảng quyền cho từng endpoint. Ghi rõ scope nào là bắt buộc, scope có kết hợp theo AND hay OR, có scope thay thế hay không và các điều kiện dữ liệu nào được áp dụng thêm.
+First, build a permission table per endpoint. Clearly document which scopes are required, whether scopes combine via AND or OR, whether alternative scopes exist, and what additional data conditions apply.
 
-Ví dụ, API có chính sách:
+For example, suppose an API enforces:
 
-- **GET /reports**: yêu cầu **reports.read**.
-- **POST /reports**: yêu cầu **reports.write**.
-- **POST /reports/{id}/publish**: yêu cầu đồng thời **reports.write** và **reports.publish**.
-- **GET /profile**: chấp nhận một trong hai scope **profile.read** hoặc **profile.admin**.
+- **GET /reports**: requires **reports.read**.
+- **POST /reports**: requires **reports.write**.
+- **POST /reports/{id}/publish**: requires both **reports.write** and **reports.publish**.
+- **GET /profile**: accepts either **profile.read** or **profile.admin**.
 
-Với hai scope cần đồng thời, token chỉ có một trong hai phải bị từ chối. Với hai scope thay thế, chỉ cần một scope được chấp nhận theo đúng policy. Đây là điểm dễ bị kiểm thử sai nếu người viết test chỉ nhìn tên scope mà không đọc hợp đồng phân quyền.
+When two scopes are required simultaneously, a token holding only one must be rejected. When two scopes are alternatives, holding either one is accepted per policy. This is an easy place for tests to get wrong if the test author only looks at scope names without reading the authorization contract.
 
-| Quy tắc | Token | Kết quả mong đợi |
+| Rule | Token | Expected Result |
 | --- | --- | --- |
-| Bắt buộc một scope | Có **reports.read** | Cho qua bước kiểm tra scope |
-| Bắt buộc một scope | Chỉ có **reports.write** | Từ chối |
-| Bắt buộc cả hai scope | Có **reports.write** và **reports.publish** | Cho qua bước kiểm tra scope |
-| Bắt buộc cả hai scope | Chỉ có **reports.write** | Từ chối |
-| Chấp nhận một trong hai | Có **profile.read** | Cho qua bước kiểm tra scope |
-| Chấp nhận một trong hai | Có **profile.admin** | Cho qua bước kiểm tra scope |
-| Chấp nhận một trong hai | Chỉ có **reports.read** | Từ chối |
+| Requires one scope | Has **reports.read** | Passes scope check |
+| Requires one scope | Only has **reports.write** | Rejected |
+| Requires both scopes | Has **reports.write** and **reports.publish** | Passes scope check |
+| Requires both scopes | Only has **reports.write** | Rejected |
+| Accepts either scope | Has **profile.read** | Passes scope check |
+| Accepts either scope | Has **profile.admin** | Passes scope check |
+| Accepts either scope | Only has **reports.read** | Rejected |
 
-"Cho qua bước kiểm tra scope" chưa đồng nghĩa request chắc chắn thành công. Các kiểm tra tenant, ownership, trạng thái tài nguyên, rate limit và quy tắc nghiệp vụ vẫn phải chạy.
+"Passing the scope check" does not automatically mean the request succeeds. Checks for tenant, ownership, resource state, rate limits, and business rules must still run.
 
-## 4. Ma trận kiểm thử missing scope
+## 4. Missing Scope Test Matrix
 
-Một bộ test cân bằng phải có trường hợp âm và trường hợp dương. Test âm chứng minh quyền thiếu bị từ chối; test dương chứng minh endpoint không bị khóa nhầm và mapping scope hoạt động đúng.
+A balanced test suite needs both negative and positive cases. Negative tests prove missing permissions are rejected; positive tests prove the endpoint is not mistakenly locked out and scope mapping works properly.
 
-| ID | Token/request | Kết quả mong đợi | Điều cần xác minh |
+| ID | Token/Request | Expected Result | What to Verify |
 | --- | --- | --- | --- |
-| MS-01 | Không có token | **401** | Authentication bắt buộc |
-| MS-02 | Token hết hạn hoặc chữ ký sai | **401** | Lỗi xác thực được phân loại đúng, không nhầm missing scope |
-| MS-03 | Token hợp lệ, không có scope | **403** | Thiếu quyền bắt buộc |
-| MS-04 | Token hợp lệ, chỉ có scope khác | **403** | Không cấp quyền theo scope gần giống |
-| MS-05 | Token có đúng scope cần thiết | Cho qua authorization | Kiểm thử dương, nghiệp vụ trả kết quả theo fixture |
-| MS-06 | Token có scope cần thiết và scope thừa | Cho qua nếu policy cho phép | Scope thừa không làm mất quyền hợp lệ |
-| MS-07 | Policy yêu cầu A và B, token chỉ có A | **403** | Quy tắc AND được áp dụng |
-| MS-08 | Policy chấp nhận A hoặc B, token có B | Cho qua authorization | Quy tắc OR được áp dụng |
-| MS-09 | Token đúng scope nhưng sai audience | **401** hoặc lỗi xác thực theo hợp đồng | Scope không bù được audience sai |
-| MS-10 | Token đúng scope nhưng subject không sở hữu tài nguyên | **403/404** theo policy | Scope không bỏ qua kiểm tra ownership |
-| MS-11 | Token exchange chỉ được cấp scope hẹp hơn yêu cầu | API đích từ chối thao tác cần scope đã bị loại | **requested_scopes** và **granted_scopes** được phân biệt |
-| MS-12 | Scope claim có định dạng không hợp lệ | Từ chối theo policy | Không tự suy diễn quyền từ dữ liệu lỗi |
+| MS-01 | No token | **401** | Authentication is mandatory |
+| MS-02 | Expired token or invalid signature | **401** | Authentication failure classified properly, not confused with missing scope |
+| MS-03 | Valid token, no scopes | **403** | Missing required permission |
+| MS-04 | Valid token, only other scopes | **403** | Permissions not granted from similar-looking scopes |
+| MS-05 | Token with exact required scope | Passes authorization | Positive test; business logic returns fixture result |
+| MS-06 | Token with required scope plus extra scopes | Passes if policy allows | Extra scopes do not break valid permissions |
+| MS-07 | Policy requires A and B, token has only A | **403** | AND rule is enforced |
+| MS-08 | Policy accepts A or B, token has B | Passes authorization | OR rule is enforced |
+| MS-09 | Token with right scope but wrong audience | **401** or auth failure per contract | Scope does not compensate for wrong audience |
+| MS-10 | Token with right scope, subject does not own resource | **403/404** per policy | Scope does not bypass ownership checks |
+| MS-11 | Token exchange yields narrower scopes than requested | Target API rejects operations needing dropped scope | **requested_scopes** and **granted_scopes** are distinguished |
+| MS-12 | Scope claim has invalid format | Reject per policy | Do not infer permissions from malformed data |
 
-Với mỗi trường hợp bị từ chối, xác minh thêm:
+For every rejected case, also verify:
 
-1. Controller/service nghiệp vụ không thực hiện thay đổi dữ liệu.
-2. Không trả dữ liệu nhạy cảm trong response.
-3. Audit/security event có thể ghi nhận decision và reason code an toàn theo thiết kế hệ thống.
-4. Response không tiết lộ token, chữ ký, secret hoặc toàn bộ claim riêng tư.
-5. Nếu API cam kết **WWW-Authenticate**, header có error phù hợp; nếu không cam kết thì không tạo assertion không có trong hợp đồng.
+1. Business controllers/services perform no data mutations.
+2. Sensitive data is not returned in the response.
+3. Audit/security events record the decision and safe reason code per system design.
+4. Response does not leak tokens, signatures, secrets, or full private claims.
+5. If the API commits to **WWW-Authenticate**, the header carries the proper error; if it does not commit to it, avoid asserting things outside the contract.
 
-## 5. Ví dụ request để kiểm thử API
+## 5. Request Examples for API Testing
 
-Giả sử endpoint **POST /orders/ORD-100/cancel** yêu cầu **orders.cancel**. Các giá trị token dưới đây chỉ là placeholder; không dùng token production trong test hoặc tài liệu.
+Suppose endpoint **POST /orders/ORD-100/cancel** requires **orders.cancel**. The token values below are placeholders only; never use production tokens in tests or documentation.
 
-**Case A — Token không có scope bắt buộc**
+**Case A — Token lacks the required scope**
 
 ~~~http
 POST /orders/ORD-100/cancel HTTP/1.1
@@ -127,9 +127,9 @@ Content-Type: application/json
 {"reason":"duplicate"}
 ~~~
 
-Kỳ vọng: request bị từ chối theo hợp đồng (**403** với Bearer **insufficient_scope** khi áp dụng RFC 6750); đơn hàng vẫn giữ nguyên trạng thái.
+Expectation: request is rejected per contract (**403** with Bearer **insufficient_scope** when applying RFC 6750); order state remains unchanged.
 
-**Case B — Token chỉ có scope đọc**
+**Case B — Token has only read scope**
 
 ~~~http
 POST /orders/ORD-100/cancel HTTP/1.1
@@ -140,9 +140,9 @@ Content-Type: application/json
 {"reason":"duplicate"}
 ~~~
 
-Kỳ vọng: bị từ chối. **orders.read** không được tự động nâng thành **orders.cancel**.
+Expectation: rejected. **orders.read** must never be implicitly promoted to **orders.cancel**.
 
-**Case C — Token có đúng scope**
+**Case C — Token has the exact scope**
 
 ~~~http
 POST /orders/ORD-100/cancel HTTP/1.1
@@ -153,17 +153,17 @@ Content-Type: application/json
 {"reason":"duplicate"}
 ~~~
 
-Kỳ vọng: qua kiểm tra scope; kết quả cuối phụ thuộc token còn hiệu lực, audience đúng, subject có quyền với đơn hàng và quy tắc trạng thái đơn hàng.
+Expectation: passes scope check; final outcome depends on token still being valid, matching audience, subject having access to the order, and order-state rules.
 
-Khi dùng **curl**, không bật chế độ verbose hoặc lưu header chứa token vào log dùng chung. Lấy token từ fixture test hoặc môi trường thử nghiệm có kiểm soát; không dán bearer token thật vào issue, chat, CI output hay ảnh chụp màn hình.
+When using **curl**, do not enable verbose mode or save headers containing tokens into shared logs. Obtain tokens from test fixtures or controlled test environments; never paste real bearer tokens into issues, chats, CI output, or screenshots.
 
-## 6. Kiểm thử theo từng lớp
+## 6. Layer-by-Layer Testing
 
-### 6.1 Unit test cho policy
+### 6.1 Unit Tests for Policy
 
-Unit test cô lập hàm quyết định quyền để xác minh logic AND/OR, ánh xạ scope và các trường hợp biên. Đầu vào nên là tập authority đã chuẩn hóa từ thành phần xác thực, không phải chuỗi JWT chưa kiểm tra.
+Unit tests isolate the authorization decision function to verify AND/OR logic, scope mapping, and edge cases. Inputs should be normalized authority sets from the authentication component, not unverified JWT strings.
 
-Ví dụ logic minh họa:
+Illustrative logic example:
 
 ~~~java
 import java.util.Set;
@@ -202,11 +202,11 @@ class OrderPolicyTest {
 }
 ~~~
 
-Unit test này chỉ xác minh policy thuần. Nó không kiểm tra HTTP status, JWT signature, issuer, audience, expiry hoặc introspection.
+This unit test checks only pure policy logic. It does not check HTTP status, JWT signature, issuer, audience, expiry, or introspection.
 
-### 6.2 HTTP integration test với Spring Security
+### 6.2 HTTP Integration Tests with Spring Security
 
-Với Spring Security Resource Server, một endpoint có thể yêu cầu authority **SCOPE_orders.cancel**. Đoạn cấu hình minh họa:
+With Spring Security Resource Server, an endpoint can require the authority **SCOPE_orders.cancel**. Illustrative configuration:
 
 ~~~java
 http
@@ -220,7 +220,7 @@ http
     .oauth2ResourceServer(oauth2 -> oauth2.jwt());
 ~~~
 
-Ví dụ MockMvc kiểm tra authorization layer:
+Example MockMvc test checking the authorization layer:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -256,137 +256,137 @@ class OrderAuthorizationTest {
 }
 ~~~
 
-Đây là ví dụ cần điều chỉnh theo controller, security configuration và status thực tế của ứng dụng. **jwt()** trong Spring Security Test tạo authentication giả cho request; nó **không kiểm tra chữ ký JWT, issuer, audience hay expiry như decoder production**. Test này phù hợp để xác minh quyền ở HTTP layer. Cần có test riêng cho JWT decoder và claim-to-authority converter.
+This example must be adapted to the application's actual controllers, security configuration, and status codes. **jwt()** in Spring Security Test constructs a mock authentication for the request; it **does not verify JWT signature, issuer, audience, or expiry like the production decoder**. This test is suitable for verifying permissions at the HTTP layer. Separate tests are required for the JWT decoder and claim-to-authority converter.
 
-Nếu endpoint trả **202**, **204** hoặc status nghiệp vụ khác, thay assertion cho đúng hợp đồng. Test cho phép cũng cần fixture và mock service phù hợp để chứng minh request đã đi qua policy, không phải do test vô tình bỏ qua security filter chain.
+If the endpoint returns **202**, **204**, or another business status, update the assertion to match the contract. Positive tests also need proper fixtures and mocked services to prove the request passed through the policy rather than accidentally bypassing the security filter chain.
 
-### 6.3 Kiểm thử ánh xạ claim JWT
+### 6.3 Testing JWT Claim Mapping
 
-Với JWT access token, kiểm tra ít nhất:
+For JWT access tokens, verify at minimum:
 
-- Chữ ký được xác minh bằng key tin cậy và thuật toán được cho phép.
-- **iss** khớp issuer tin cậy.
-- **aud** chứa resource server đang nhận token.
-- **exp** còn hiệu lực; kiểm tra **nbf** nếu có.
-- Claim scope được đọc theo đúng định dạng mà issuer cam kết.
-- Converter chỉ tạo authority từ token đã xác minh; không dùng dữ liệu từ JWT tự chế chưa qua decoder.
+- Signature is verified using a trusted key and allowed algorithm.
+- **iss** matches a trusted issuer.
+- **aud** contains the resource server receiving the token.
+- **exp** is still valid; check **nbf** if present.
+- The scope claim is parsed according to the exact format committed by the issuer.
+- The converter builds authorities only from verified tokens; never use data from unverified synthetic JWTs bypassing the decoder.
 
-Một lỗi thường gặp là authorization policy đòi **SCOPE_orders.cancel** nhưng converter lại đọc **scp** trong khi issuer phát claim **scope**, hoặc ngược lại. Khi đó token có quyền nhưng API vẫn từ chối. Hãy kiểm thử converter bằng các JWT fixture có chữ ký test hợp lệ và claim đúng schema, đồng thời có fixture claim thiếu, sai kiểu hoặc sai issuer/audience. Không vô hiệu hóa kiểm tra chữ ký trong integration test chỉ để test chạy nhanh.
+A common bug occurs when the authorization policy requires **SCOPE_orders.cancel**, yet the converter reads **scp** while the issuer emits **scope** (or vice versa). In that case, a permitted token is still denied by the API. Test the converter using JWT fixtures with valid test signatures and schema-compliant claims, alongside fixtures with missing claims, wrong types, or wrong issuer/audience. Do not disable signature checks in integration tests merely to speed up test runs.
 
-### 6.4 Kiểm thử opaque token và introspection
+### 6.4 Testing Opaque Tokens and Introspection
 
-Với opaque token, resource server không tự parse JWT claims. Kiểm thử cần xác minh tương tác introspection và quyết định cuối:
+For opaque tokens, the resource server does not parse JWT claims itself. Tests must verify the introspection interaction and final decision:
 
-| Phản hồi introspection giả lập | Kỳ vọng |
+| Mocked Introspection Response | Expectation |
 | --- | --- |
-| **active: true**, scope có **orders.cancel**, audience hợp lệ | Qua bước scope |
-| **active: true**, chỉ có **orders.read** | Bị từ chối thiếu scope |
-| **active: false** | Không xác thực được token, thường là **401** |
-| Introspection timeout/5xx | Xử lý theo fail-closed/fail-open policy đã phê duyệt; mặc định an toàn cho API nhạy cảm là không cấp quyền khi không xác minh được |
-| **active: true**, thiếu hoặc sai audience | Từ chối theo validation policy |
+| **active: true**, scope includes **orders.cancel**, valid audience | Passes scope check |
+| **active: true**, only **orders.read** | Rejected for missing scope |
+| **active: false** | Unauthenticated token, typically **401** |
+| Introspection timeout/5xx | Handle per approved fail-closed/fail-open policy; safe default for sensitive APIs is denying access when verification fails |
+| **active: true**, missing or wrong audience | Reject per validation policy |
 
-Nếu resource server cache introspection response, cần test cả TTL và invalidation. Token bị thu hồi có thể vẫn được chấp nhận trong thời gian cache nếu hệ thống không có cơ chế cập nhật; đây là một rủi ro vòng đời token, không phải lỗi riêng của phép so sánh scope.
+If the resource server caches introspection responses, test both TTL and invalidation. A revoked token could continue being accepted during the cache window if the system lacks an update mechanism; this is a token lifecycle risk, not solely a scope-comparison bug.
 
-### 6.5 Kiểm thử end-to-end qua Authorization Server
+### 6.5 End-to-End Testing Through the Authorization Server
 
-Kiểm thử end-to-end dùng client/test user có quyền khác nhau để lấy token thật từ authorization server thử nghiệm. Xác nhận:
+End-to-end tests use test clients/users with varying privileges to obtain real tokens from a test authorization server. Confirm:
 
-1. Client chỉ yêu cầu những scope được phép.
-2. Authorization server trả đúng scope đã cấp; không mặc định **granted = requested**.
-3. Resource server xác minh token và ánh xạ scope theo hợp đồng.
-4. API từ chối thao tác vượt scope và cho phép thao tác nằm trong scope.
-5. Token hết hạn/thu hồi được xử lý đúng theo thiết kế cache/introspection.
+1. Client requests only permitted scopes.
+2. Authorization server returns the granted scopes; never assume **granted = requested**.
+3. Resource server validates the token and maps scopes per contract.
+4. API rejects out-of-scope operations and allows in-scope operations.
+5. Expired/revoked tokens are handled per caching/introspection design.
 
-Đây là lớp kiểm thử giúp bắt lỗi cấu hình giữa issuer và resource server. Nó chậm hơn unit/integration test, nên nên chạy có chọn lọc trong pipeline hoặc bộ kiểm thử bảo mật chuyên biệt.
+This layer catches configuration mismatches between issuer and resource server. It is slower than unit/integration tests, so run it selectively in pipelines or dedicated security test suites.
 
-## 7. Kiểm thử scope khi dùng token exchange
+## 7. Testing Scope in Token Exchange
 
-Trong OAuth 2.0 Token Exchange, token mới có thể được cấp với phạm vi quyền hẹp hơn token nguồn hoặc scope client yêu cầu. Test phải phân biệt:
+In OAuth 2.0 Token Exchange, a newly issued token may carry a narrower set of permissions than the source token or the scopes requested by the client. Tests must distinguish:
 
-- **requested_scopes**: scope client yêu cầu.
-- **granted_scopes**: scope authorization server thực sự cấp.
-- Scope resource server kiểm tra trên token mới.
+- **requested_scopes**: scopes requested by the client.
+- **granted_scopes**: scopes actually granted by the authorization server.
+- Scopes checked by the target resource server on the new token.
 
-Ví dụ: **orders-api** yêu cầu đổi token để gọi **inventory-api**, với **inventory.read inventory.adjust**. Policy chỉ cho phép **inventory.read**. Nếu authorization server cấp token chỉ có **inventory.read**, API điều chỉnh tồn kho phải từ chối.
+For example: **orders-api** requests a token exchange to call **inventory-api** with **inventory.read inventory.adjust**. Policy permits only **inventory.read**. If the authorization server issues a token containing only **inventory.read**, the inventory adjustment API must reject the call.
 
-| Bước | Dữ liệu kiểm thử | Kết quả |
+| Step | Test Data | Result |
 | --- | --- | --- |
-| Token exchange request | **inventory.read inventory.adjust** | Ghi nhận scope yêu cầu |
-| Policy STS | Chỉ cho phép **inventory.read** | Không cấp quyền điều chỉnh |
-| Exchange response/token | **inventory.read** | Token mới có scope đã cấp |
-| **GET /inventory** | Dùng token mới | Cho qua scope check |
-| **POST /inventory/adjust** | Dùng cùng token mới | Từ chối thiếu **inventory.adjust** |
+| Token exchange request | **inventory.read inventory.adjust** | Records requested scopes |
+| STS policy | Allows only **inventory.read** | Does not grant adjustment permission |
+| Exchange response/token | **inventory.read** | New token carries granted scopes |
+| **GET /inventory** | Uses new token | Passes scope check |
+| **POST /inventory/adjust** | Uses same new token | Rejected for missing **inventory.adjust** |
 
-Không dùng token nguồn để suy ra token mới có cùng scope. Kiểm tra claims/metadata của token mới hoặc introspection tương ứng, đúng issuer và audience đích. Nếu authorization server từ chối exchange, kiểm tra response OAuth error và audit decision; không tiếp tục gọi resource API bằng token cũ như một fallback ngoài policy.
+Do not infer from the source token that the new token holds identical scopes. Inspect claims/metadata of the new token or corresponding introspection response, verifying issuer and target audience. If the authorization server rejects the exchange, inspect the OAuth error response and audit decision; never fall back to calling the target resource API with the old token outside policy.
 
-## 8. Kiểm tra side effect và dữ liệu trả về
+## 8. Checking Side Effects and Response Data
 
-Chỉ kiểm tra **403** là chưa đủ đối với endpoint thay đổi dữ liệu. Một lỗi có thể xảy ra khi controller thực hiện side effect trước khi kiểm tra quyền hoặc exception handler biến lỗi thành response khác. Với mỗi case thiếu scope, nên xác minh:
+Checking only **403** is insufficient for state-changing endpoints. A bug can happen if a controller triggers side effects before checking permissions or an exception handler translates errors into another response. For every missing-scope case, verify:
 
-- Database record không đổi trạng thái.
-- Không phát message/event nghiệp vụ.
-- Không gọi dịch vụ downstream có đặc quyền.
-- Không tạo file, thanh toán, tác vụ nền hoặc notification.
-- Response không chứa dữ liệu của tài nguyên bị cấm truy cập.
+- Database record state does not change.
+- No business messages/events are published.
+- No privileged downstream services are called.
+- No files, payments, background jobs, or notifications are created.
+- Response does not contain data belonging to the forbidden resource.
 
-Ví dụ test hủy đơn hàng cần kiểm tra trạng thái vẫn là **PENDING**, service **cancelOrder** không được gọi và không có event **OrderCancelled** được publish khi token thiếu scope. Dùng spy/mock ở test phù hợp hoặc đọc lại trạng thái trong integration test với database test.
+For example, an order-cancellation test should confirm the order status remains **PENDING**, **cancelOrder** is not invoked, and no **OrderCancelled** event is published when the token lacks scope. Use spies/mocks where appropriate or re-read state in an integration test backed by a test database.
 
-Không nên chỉ kiểm tra số lần gọi controller: controller có thể được gọi trước khi security filter từ chối hoặc policy được đánh giá ở method security. Chọn điểm quan sát đúng với kiến trúc thực tế.
+Do not count only controller invocations: a controller might be entered before method security rejects the call, or security filters might reject beforehand. Pick observation points matching the actual architecture.
 
-## 9. Các lỗi kiểm thử thường gặp
+## 9. Common Testing Pitfalls
 
-| Lỗi | Vì sao nguy hiểm | Cách sửa |
+| Pitfall | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| Dùng token hết hạn để test missing scope | Test dừng ở authentication, không đi tới authorization | Dùng token hợp lệ nhưng thiếu scope |
-| Chỉ test **403**, không test token đủ scope | API có thể từ chối tất cả request | Bổ sung positive control |
-| Mock trực tiếp authority và kết luận JWT mapping đúng | Bỏ qua claim converter/decoder | Test converter và JWT validation riêng |
-| Giả định mọi issuer đều dùng claim **scope** | Token hợp lệ có thể bị ánh xạ sai | Khóa hợp đồng issuer/claim mapping |
-| Chỉ test scope, bỏ qua audience | Token dành cho API khác có thể bị chấp nhận | Thêm case audience sai |
-| Dùng chuỗi gần giống như **orders.cancelled** | Có thể phát hiện lỗi so khớp prefix/substring | Test exact authority, không dùng contains trên chuỗi chưa tokenize |
-| Không test AND/OR | Chính sách nhiều scope dễ bị triển khai sai | Viết case thiếu từng scope và case đủ tập quyền |
-| Không kiểm tra side effect | Dữ liệu có thể bị thay đổi dù response là lỗi | Kiểm tra database, event và downstream call |
-| Dùng token production trong CI | Có nguy cơ lộ credential và khó tái lập | Dùng issuer/test key và fixture riêng |
-| Bỏ qua cache introspection | Token thu hồi vẫn có thể được chấp nhận | Test TTL, cache miss, timeout và invalidation |
-| Cho phép request khi introspection lỗi mà không có policy | Có thể biến lỗi hạ tầng thành cấp quyền | Quy định rõ fail behavior; không cấp quyền khi chưa xác minh trong luồng nhạy cảm |
+| Using an expired token to test missing scope | Test stops at authentication and never reaches authorization | Use a valid token lacking the required scope |
+| Testing only **403** without testing sufficient scope | API might reject every request | Add a positive control |
+| Mocking authorities directly and concluding JWT mapping works | Skips claim converter/decoder | Test converter and JWT validation separately |
+| Assuming every issuer uses the **scope** claim | Valid tokens may map incorrectly | Lock down the issuer/claim mapping contract |
+| Testing only scope while skipping audience | Tokens meant for other APIs may be accepted | Add wrong-audience test cases |
+| Using similar strings like **orders.cancelled** | May expose prefix/substring matching bugs | Test exact authorities; never use contains on untokenized strings |
+| Not testing AND/OR | Multi-scope policies are easily misimplemented | Write cases missing each individual scope and cases holding the full set |
+| Skipping side-effect checks | Data may still be modified despite an error response | Check database, events, and downstream calls |
+| Using production tokens in CI | Risks credential exposure and hurts reproducibility | Use dedicated test issuer/keys and fixtures |
+| Ignoring introspection cache | Revoked tokens can still be accepted | Test TTL, cache misses, timeouts, and invalidation |
+| Allowing requests on introspection error without policy | Turns infrastructure errors into access grants | Define fail behavior explicitly; never grant access when unverified in sensitive flows |
 
-## 10. Ví dụ kế hoạch kiểm thử cho một endpoint
+## 10. Example Endpoint Test Plan
 
-Giả sử **POST /payments/{id}/refund** yêu cầu **payments.refund**. Kế hoạch tối thiểu:
+Assume **POST /payments/{id}/refund** requires **payments.refund**. Minimal plan:
 
-| Test | Authentication | Scope | Audience | Ownership | Kỳ vọng |
+| Test | Authentication | Scope | Audience | Ownership | Expectation |
 | --- | --- | --- | --- | --- | --- |
-| Refund success | Hợp lệ | Có **payments.refund** | **payments-api** | Chủ sở hữu hợp lệ | Cho phép theo business rule |
-| Missing scope | Hợp lệ | Chỉ **payments.read** | **payments-api** | Hợp lệ | **403**, không refund |
-| No scope | Hợp lệ | Không có | **payments-api** | Hợp lệ | **403**, không refund |
-| Expired token | Không hợp lệ | Có **payments.refund** | **payments-api** | Hợp lệ | **401**, không refund |
-| Wrong audience | Chữ ký hợp lệ | Có **payments.refund** | **orders-api** | Hợp lệ | Từ chối xác thực/audience |
-| Wrong owner | Hợp lệ | Có **payments.refund** | **payments-api** | Không hợp lệ | **403** hoặc **404**, không refund |
-| Introspection unavailable | Không thể xác minh | Không kết luận | Chưa xác minh | Hợp lệ | Theo policy; không cấp quyền khi chưa xác minh |
+| Refund success | Valid | Has **payments.refund** | **payments-api** | Valid owner | Allowed per business rules |
+| Missing scope | Valid | Only **payments.read** | **payments-api** | Valid | **403**, no refund |
+| No scope | Valid | None | **payments-api** | Valid | **403**, no refund |
+| Expired token | Invalid | Has **payments.refund** | **payments-api** | Valid | **401**, no refund |
+| Wrong audience | Valid signature | Has **payments.refund** | **orders-api** | Valid | Rejected at authentication/audience |
+| Wrong owner | Valid | Has **payments.refund** | **payments-api** | Invalid | **403** or **404**, no refund |
+| Introspection unavailable | Unverifiable | Undetermined | Unverified | Valid | Per policy; do not grant access while unverified |
 
-Khi test fail, báo cáo nên nêu endpoint/method, loại token fixture, scope expected/actual, issuer/audience fixture, status/header thực tế, side effect đã quan sát và correlation ID. Không đính kèm raw token hoặc secret.
+When a test fails, reports should state the endpoint/method, fixture token type, expected/actual scopes, fixture issuer/audience, actual status/headers, observed side effects, and correlation ID. Never attach raw tokens or secrets.
 
-## 11. Checklist hoàn tất
+## 11. Completion Checklist
 
-- [ ] Đã xác định scope bắt buộc cho từng endpoint và HTTP method.
-- [ ] Đã mô tả rõ scope kết hợp AND/OR và scope thay thế.
-- [ ] Có test token hợp lệ nhưng không có scope.
-- [ ] Có test token chỉ mang scope khác hoặc gần giống.
-- [ ] Có positive control với scope chính xác.
-- [ ] Phân biệt **401 invalid_token** với **403 insufficient_scope** theo hợp đồng API.
-- [ ] Kiểm tra audience, issuer, expiry và chữ ký ở lớp phù hợp.
-- [ ] Kiểm tra mapping claim JWT hoặc introspection của opaque token.
-- [ ] Kiểm tra scope được cấp sau token exchange, không suy ra từ token nguồn.
-- [ ] Xác minh request bị từ chối không tạo side effect hoặc gọi downstream đặc quyền.
-- [ ] Không dùng token/secret production trong test, log hoặc CI artifact.
-- [ ] Đã kiểm thử cache, timeout và lỗi introspection nếu hệ thống dùng opaque token.
+- [ ] Required scopes are defined per endpoint and HTTP method.
+- [ ] AND/OR combinations and alternative scopes are clearly specified.
+- [ ] Tests cover valid tokens carrying no scopes.
+- [ ] Tests cover tokens holding only different or similar-looking scopes.
+- [ ] Positive controls exist with exact scopes.
+- [ ] **401 invalid_token** and **403 insufficient_scope** are distinguished per API contract.
+- [ ] Audience, issuer, expiry, and signature are checked at the proper layer.
+- [ ] JWT claim mapping or opaque token introspection is tested.
+- [ ] Granted scopes are verified after token exchange rather than inferred from source tokens.
+- [ ] Rejected requests are confirmed to produce no side effects or privileged downstream calls.
+- [ ] No production tokens/secrets appear in tests, logs, or CI artifacts.
+- [ ] Introspection cache, timeouts, and errors are tested if the system uses opaque tokens.
 
-## Tài liệu tham khảo
+## References
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** định nghĩa scope trong request/response OAuth.
-- **RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage:** cách sử dụng Bearer token và lỗi **invalid_token**, **insufficient_scope**.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** endpoint introspection và metadata như **active**/**scope**.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** trao đổi token và phạm vi quyền của token được cấp.
-- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** profile JWT access token và các claim liên quan.
-- **Spring Security Reference — OAuth 2.0 Resource Server / Testing:** cấu hình resource server và hỗ trợ test JWT authentication trong MockMvc.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** defines scopes in OAuth requests/responses.
+- **RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage:** Bearer token usage and **invalid_token**, **insufficient_scope** errors.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** introspection endpoint and metadata such as **active**/**scope**.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** token exchange and scope bounds of issued tokens.
+- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** JWT access token profile and related claims.
+- **Spring Security Reference — OAuth 2.0 Resource Server / Testing:** configuring resource servers and testing JWT authentication in MockMvc.
 
-Một bài kiểm thử missing scope đáng tin cậy chứng minh được cả hai phía: token thiếu quyền bị từ chối trước khi nghiệp vụ tạo side effect, còn token có đúng quyền vẫn đi qua authorization khi các điều kiện khác hợp lệ. Điều đó giúp phát hiện lỗi cấu hình scope, sai ánh xạ claim và nguy cơ cấp quyền vượt quá phạm vi dự định.
+A reliable missing-scope test proves both sides: tokens lacking permission are rejected before business logic causes side effects, while tokens holding the exact permissions pass authorization when other conditions are valid. This catches scope misconfigurations, broken claim mappings, and risks of granting permissions beyond intended boundaries.

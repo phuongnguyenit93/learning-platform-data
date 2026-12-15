@@ -1,112 +1,112 @@
-# Độ dài tối thiểu của mật khẩu và passphrase
+# Minimum length of passwords and passphrases
 
-## 1. Vì sao cần quy định độ dài tối thiểu?
+## 1. Why specify a minimum length?
 
-Khi một hệ thống cho người dùng đặt mật khẩu, **độ dài tối thiểu** (*minimum password length*) là số ký tự ít nhất mà hệ thống chấp nhận cho mật khẩu mới. Quy định này giúp loại bỏ những mật khẩu quá ngắn, vốn dễ bị dò đoán, đồng thời tạo điều kiện để người dùng chọn **passphrase**: một cụm từ hoặc nhiều từ được ghép thành bí mật đăng nhập.
+When a system lets users set a password, the **minimum password length** is the fewest characters the system accepts for a new password. This rule eliminates overly short passwords that are easy to guess, while enabling users to choose a **passphrase**: a phrase or multiple words combined into a login secret.
 
-Độ dài là một phần của chính sách mật khẩu, không phải thước đo duy nhất về độ an toàn. Hai mật khẩu dài bằng nhau có thể rất khác về khả năng chống dò đoán. Ví dụ, chuỗi `aaaaaaaaaaaaaaa` có 15 ký tự nhưng cực kỳ dễ dự đoán; một passphrase ghép từ các từ **chọn ngẫu nhiên và độc lập** có thể khó đoán hơn nhiều.
+Length is one part of a password policy, not the sole measure of security. Two passwords of equal length can differ vastly in resistance to guessing. For example, `aaaaaaaaaaaaaaa` has 15 characters yet is extremely predictable; a passphrase built from **randomly and independently chosen** words can be much harder to guess.
 
-Trong module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**, mục tiêu cuối cùng là lưu và xác minh mật khẩu an toàn trước các cuộc tấn công dò đoán ngoại tuyến. Độ dài tối thiểu thuộc về **chất lượng bí mật do người dùng chọn**; còn **password hashing** (Argon2id, scrypt, bcrypt hoặc PBKDF2), salt và tham số chi phí giúp tăng giá mỗi lần thử đoán khi dữ liệu xác thực bị lộ. Chỉ một trong hai phía là chưa đủ.
+In the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module, the ultimate goal is storing and verifying passwords securely against offline cracking attacks. Minimum length belongs to the **quality of the user-chosen secret**; meanwhile, **password hashing** (Argon2id, scrypt, bcrypt, or PBKDF2), salts, and cost parameters raise the price of each guess if authentication data is leaked. Either side alone is insufficient.
 
-> **Ý chính:** Đặt ngưỡng độ dài đủ cao, cho phép mật khẩu/passphrase dài, từ chối những mật khẩu đã biết là yếu và dùng password hashing chuyên dụng. Không bắt người dùng thêm chữ hoa, số hoặc ký tự đặc biệt chỉ để vượt qua một quy tắc hình thức.
+> **Key takeaway:** Set a sufficiently high length threshold, allow long passwords/passphrases, reject known weak passwords, and use dedicated password hashing. Do not force users to add uppercase letters, digits, or special characters merely to satisfy a superficial rule.
 
-## 2. Độ dài giúp chống những kiểu tấn công nào?
+## 2. Which attack types does length help defend against?
 
-### Dò đoán trực tuyến và ngoại tuyến
+### Online and offline guessing
 
-| Tình huống | Kẻ tấn công làm gì? | Độ dài tối thiểu giúp gì? | Phòng vệ đi kèm |
+| Scenario | What does the attacker do? | How does minimum length help? | Accompanying defenses |
 | --- | --- | --- | --- |
-| **Đoán trực tuyến** (*online guessing*) | Thử mật khẩu qua biểu mẫu hoặc API đăng nhập | Loại bỏ các lựa chọn quá ngắn và phổ biến trong khâu tạo mật khẩu | Giới hạn tốc độ, phát hiện bất thường, MFA, thông báo lỗi an toàn |
-| **Dò ngoại tuyến** (*offline cracking*) | Có được bản sao password hash và thử các mật khẩu trên máy của họ | Tăng phạm vi ứng viên phải xem xét **nếu mật khẩu được chọn đủ khó đoán** | Salt riêng từng bản ghi; Argon2id/scrypt/bcrypt/PBKDF2 với chi phí phù hợp |
-| **Credential stuffing** | Thử mật khẩu/tài khoản lấy từ một vụ rò rỉ khác | Độ dài một mình có tác dụng hạn chế vì mật khẩu đã bị lộ | Chặn mật khẩu đã lộ, khuyến khích mật khẩu riêng cho từng dịch vụ, MFA |
-| **Dò bằng từ điển** | Thử mật khẩu phổ biến, lời bài hát, tên người, mẫu quen thuộc | Độ dài chỉ hiệu quả nếu không chọn chuỗi dài nhưng dễ đoán | So khớp danh sách mật khẩu phổ biến/bị lộ, hướng dẫn chọn passphrase ngẫu nhiên |
+| **Online guessing** | Tries passwords via a login form or API | Eliminates overly short and common choices during password creation | Rate limiting, anomaly detection, MFA, safe error messages |
+| **Offline cracking** | Obtains a copy of password hashes and tests passwords on their own hardware | Expands the candidate space **if the password is chosen unpredictably enough** | Unique salt per record; Argon2id/scrypt/bcrypt/PBKDF2 with appropriate cost |
+| **Credential stuffing** | Tries password/account pairs taken from another breach | Length alone has limited effect because the password is already leaked | Block leaked passwords, encourage unique passwords per service, MFA |
+| **Dictionary guessing** | Tries common passwords, song lyrics, names, familiar patterns | Length is effective only if users do not pick long yet predictable strings | Match against common/breached password lists, guide users toward random passphrases |
 
-Đối với tấn công ngoại tuyến, máy chủ không thể dùng rate limit để hạn chế phép thử trên phần cứng của kẻ tấn công. Lúc này, độ khó đoán của mật khẩu và chi phí password hashing là hai yếu tố quyết định.
+For offline attacks, the server cannot use rate limiting to restrict attempts on the attacker's hardware. At that point, password unpredictability and password hashing cost are the two decisive factors.
 
-### Độ dài và không gian tìm kiếm
+### Length and search space
 
-Giả sử mỗi ký tự được chọn **đều, độc lập** từ một bảng ký tự có `N` phần tử. Với chuỗi dài `L` ký tự, số khả năng lý thuyết là:
+Assume each character is selected **uniformly and independently** from a character set of `N` elements. For a string of `L` characters, the theoretical number of possibilities is:
 
 \[
-  S=N^L, \qquad H=L\log_2(N)\text{ bit}
+  S=N^L, \qquad H=L\log_2(N)\text{ bits}
 \]
 
-Trong đó `H` là entropy lý thuyết. Ví dụ với một chuỗi **được sinh ngẫu nhiên thực sự** từ 26 chữ cái thường:
+Where `H` is the theoretical entropy. For example, with a **truly randomly generated** string from 26 lowercase letters:
 
-| Độ dài | Số khả năng `26^L` | Entropy lý thuyết |
+| Length | Possibilities `26^L` | Theoretical entropy |
 | --- | --- | --- |
-| 8 ký tự | Xấp xỉ `2,09 × 10^11` | 37,6 bit |
-| 12 ký tự | Xấp xỉ `9,54 × 10^16` | 56,4 bit |
-| 16 ký tự | Xấp xỉ `4,36 × 10^22` | 75,2 bit |
+| 8 characters | Approximately `2.09 × 10^11` | 37.6 bits |
+| 12 characters | Approximately `9.54 × 10^16` | 56.4 bits |
+| 16 characters | Approximately `4.36 × 10^22` | 75.2 bits |
 
-**Giả định ngẫu nhiên là bắt buộc để các con số trên có ý nghĩa.** Mật khẩu do con người tự nghĩ thường không được chọn độc lập, đều nhau; tên riêng, năm sinh, từ quen thuộc, mẫu bàn phím hoặc các biến thể như thêm `!2026` khiến không gian đoán thực tế nhỏ hơn nhiều. Không nên dùng công thức này để gán “số bit an toàn” chính xác cho mật khẩu tự chọn.
+**The randomness assumption is mandatory for these numbers to hold meaning.** Passwords invented by humans are typically not chosen independently and uniformly; names, birth years, familiar words, keyboard patterns, or variants like appending `!2026` make the practical guessing space much smaller. Do not use this formula to assign an exact "security bit count" to self-chosen passwords.
 
-## 3. Chọn độ dài tối thiểu bao nhiêu?
+## 3. What minimum length should you choose?
 
-Không tồn tại một con số phù hợp cho mọi môi trường. Mốc thực hành quan trọng từ **NIST SP 800-63B** (hướng dẫn dành cho bộ xác minh trong hệ thống định danh số) là:
+No single number fits every environment. An important practical baseline from **NIST SP 800-63B** (guidance for verifiers in digital identity systems) is:
 
-| Cách dùng mật khẩu | Ngưỡng tối thiểu tham khảo | Điều kiện áp dụng |
+| Password usage | Reference minimum threshold | Applicable condition |
 | --- | ---: | --- |
-| Mật khẩu là **yếu tố xác thực duy nhất** | **15 ký tự** | Người dùng có thể hoàn tất đăng nhập chỉ bằng mật khẩu |
-| Mật khẩu luôn là **một yếu tố trong xác thực đa yếu tố** | **8 ký tự** | Hệ thống thực sự yêu cầu yếu tố thứ hai ở mọi đường đăng nhập liên quan |
-| Độ dài tối đa mà hệ thống nên hỗ trợ | **Ít nhất 64 ký tự** | Không hạn chế người dùng chọn passphrase dài chỉ vì thiết kế giao diện hoặc lưu trữ |
+| Password is the **sole authentication factor** | **15 characters** | Users can complete login using only a password |
+| Password is always **one factor in multi-factor authentication** | **8 characters** | The system strictly requires a second factor across every relevant login path |
+| Maximum length the system should support | **At least 64 characters** | Do not restrict users from choosing long passphrases due to UI or storage design |
 
-Đây là mốc tham khảo cho **bộ xác minh mật khẩu** theo bối cảnh áp dụng, không phải lý do để tự động hạ mức tối thiểu từ 15 xuống 8 chỉ vì tài khoản “đã bật MFA”. Nếu có một đường đăng nhập, khôi phục hoặc đăng nhập dự phòng cho phép dùng mật khẩu đơn lẻ, hệ thống vẫn phải xem xét rủi ro của đường đó. Chính sách nội bộ, yêu cầu pháp lý hoặc mức rủi ro của ứng dụng có thể đặt ngưỡng cao hơn.
+This is a reference baseline for **password verifiers** based on deployment context, not a reason to automatically drop the minimum from 15 to 8 simply because an account "has MFA enabled." If there is a login, recovery, or fallback path allowing a standalone password, the system must still account for that path's risk. Internal policy, regulatory requirements, or application risk levels may set higher thresholds.
 
-Ví dụ một dịch vụ thông thường không yêu cầu MFA khi đăng nhập nên cân nhắc **tối thiểu 15 ký tự cho mật khẩu mới**. Dù ngưỡng này giúp tránh nhiều mật khẩu ngắn, hệ thống vẫn cần từ chối các mật khẩu phổ biến, đã lộ hoặc quá dễ đoán.
+For example, a typical service that does not require MFA at login should consider a **15-character minimum for new passwords**. Even though this threshold rules out many short passwords, the system still needs to reject common, breached, or overly predictable passwords.
 
-### Đừng đặt trần quá ngắn
+### Do not set the ceiling too low
 
-Mật khẩu dài và passphrase cần có chỗ để được nhập, truyền, xử lý và lưu hash. Một trường chỉ cho phép 16 hoặc 20 ký tự có thể buộc người dùng chọn mật khẩu kém thuận tiện hoặc loại bỏ passphrase vốn có khả năng chống đoán tốt.
+Long passwords and passphrases need room to be entered, transmitted, processed, and hashed. A field allowing only 16 or 20 characters can force users into less convenient passwords or exclude passphrases with strong guessing resistance.
 
-Hãy chấp nhận tối thiểu 64 ký tự và có thể nhiều hơn, với giới hạn kỹ thuật rộng nhưng hữu hạn để ngăn gửi dữ liệu đầu vào khổng lồ gây tiêu tốn tài nguyên. Ví dụ, một ứng dụng có thể chọn trần 256 **ký tự Unicode sau chuẩn hóa** nếu đã kiểm thử đường xử lý. Giới hạn này là ví dụ thiết kế, **không phải yêu cầu chung từ NIST**.
+Accept at least 64 characters and preferably more, with a broad yet finite technical limit to prevent huge inputs from exhausting resources. For instance, an application might choose a ceiling of 256 **Unicode characters after normalization** once the processing pipeline has been tested. This limit is an implementation example, **not a universal NIST requirement**.
 
-Trần ở giao diện, API, proxy, thư viện hash và cơ sở dữ liệu phải nhất quán. Không được cắt mật khẩu thừa ký tự một cách âm thầm.
+Ceilings across the UI, API, proxies, hashing library, and database must be consistent. Never silently truncate excess characters from a password.
 
-## 4. Password và passphrase: dài hơn có luôn tốt hơn?
+## 4. Passwords and passphrases: is longer always better?
 
-**Password** có thể là chuỗi ký tự ngắn hoặc dài, với chữ cái, chữ số, khoảng trắng và dấu câu. **Passphrase** thường là nhiều từ được ghép lại thành một chuỗi dễ nhớ hơn; nó vẫn là **một mật khẩu** từ góc nhìn xác thực và password hashing.
+A **password** can be a short or long character string with letters, digits, spaces, and punctuation. A **passphrase** is typically multiple words combined into a more memorable string; it remains **a password** from the perspective of authentication and password hashing.
 
-| Kiểu bí mật | Ví dụ chỉ để giải thích | Nhận xét |
+| Secret type | Illustrative example only | Notes |
 | --- | --- | --- |
-| Mẫu ngắn, quen thuộc | `Minh123!` | Dễ có mặt trong từ điển đoán; cũng có thể không đạt ngưỡng độ dài |
-| Chuỗi dài nhưng có quy luật | `PasswordPassword2026!` | Dài nhưng vẫn dự đoán được từ những mẫu phổ biến |
-| Câu nổi tiếng, lời bài hát | Một câu trích dẫn phổ biến | Có thể dài nhưng vẫn có thể được đưa vào từ điển và quy tắc biến thể |
-| Các từ được chọn ngẫu nhiên, độc lập | `den-buom-mua-dao-rung` | Có tiềm năng mạnh hơn nếu từng từ được sinh ngẫu nhiên từ danh sách đủ lớn; ví dụ này không dùng làm mật khẩu thật |
-| Chuỗi từ trình quản lý mật khẩu | Chuỗi ngẫu nhiên do công cụ tạo | Phù hợp khi không cần tự ghi nhớ và không bị giới hạn bất hợp lý |
+| Short, familiar pattern | `Minh123!` | Likely present in guessing dictionaries; may also fail length thresholds |
+| Long but patterned string | `PasswordPassword2026!` | Long yet still predictable from common templates |
+| Famous quote, song lyrics | A popular quotation | May be long yet can still appear in dictionaries and mangling rules |
+| Randomly, independently chosen words | `den-buom-mua-dao-rung` | Potentially stronger if each word is randomly drawn from a large enough list; do not use this example as a real password |
+| Password manager string | Randomly generated tool output | Suitable when memorization is unnecessary and no unreasonable limits apply |
 
-Một cách tạo passphrase là lấy các từ **ngẫu nhiên độc lập** từ một danh sách đủ lớn, thay vì tự nghĩ ra một câu có ý nghĩa. Nếu danh sách gồm `W` từ, mỗi từ được chọn đều và độc lập, thì với `k` từ:
+One way to create a passphrase is to draw **independent random** words from a sufficiently large word list, rather than inventing a meaningful sentence. If the list contains `W` words and each word is chosen uniformly and independently, then for `k` words:
 
 \[
-  H=k\log_2(W)\text{ bit}
+  H=k\log_2(W)\text{ bits}
 \]
 
-Ví dụ về **mô hình**, không phải cam kết an toàn cho mọi danh sách: với `W = 7.776` từ, 4 từ ngẫu nhiên mang khoảng **51,7 bit**, còn 5 từ khoảng **64,6 bit** entropy lý thuyết. Thực tế còn phụ thuộc vào chất lượng bộ sinh ngẫu nhiên, cách chọn từ và việc danh sách có thực sự được dùng như giả định hay không.
+**Model** example, not a security guarantee for every list: with `W = 7,776` words, 4 random words provide about **51.7 bits**, and 5 words about **64.6 bits** of theoretical entropy. Real-world strength also depends on random generator quality, word selection method, and whether the list is actually used as assumed.
 
-Khoảng trắng và dấu gạch nối có thể giúp dễ đọc passphrase. Chúng là phần của mật khẩu nếu người dùng đã nhập; không tự động xóa, rút gọn hoặc thay thế khi lưu hay xác minh.
+Spaces and hyphens can make passphrases easier to read. They are part of the password if the user entered them; do not automatically strip, collapse, or replace them when storing or verifying.
 
-## 5. Đếm “ký tự” như thế nào để không làm sai mật khẩu?
+## 5. How to count "characters" without corrupting passwords?
 
-Với mật khẩu chỉ gồm ASCII, độ dài ký tự và số byte trùng nhau. Với tiếng Việt và Unicode, **ký tự người dùng nhìn thấy**, **Unicode code point** và **byte UTF-8** có thể khác nhau.
+For ASCII-only passwords, character length and byte count match. With Vietnamese and Unicode, **user-perceived characters**, **Unicode code points**, and **UTF-8 bytes** can differ.
 
-| Đơn vị | Diễn giải | Vì sao quan trọng? |
+| Unit | Explanation | Why it matters |
 | --- | --- | --- |
-| **Unicode code point** | Mỗi điểm mã Unicode trong chuỗi | Có thể dùng làm đơn vị đếm nhất quán cho ngưỡng chính sách; Python `len(str)` đếm code point |
-| **Grapheme cluster** | Một ký tự mà người dùng thường nhìn như một đơn vị | Một chữ có dấu tổ hợp hoặc một emoji ghép có thể chứa nhiều code point |
-| **Byte UTF-8** | Dung lượng sau khi mã hóa chuỗi | Quyết định kích thước đầu vào ở một số thư viện, đặc biệt các giới hạn theo byte của bcrypt |
-| **Đơn vị UTF-16** | Biểu diễn chuỗi trong một số runtime hoặc giao diện | JavaScript `.length` đếm UTF-16 code unit, nên có thể khác số code point |
+| **Unicode code point** | Each Unicode code value in a string | Can serve as a consistent counting unit for policy thresholds; Python `len(str)` counts code points |
+| **Grapheme cluster** | A character a user normally perceives as a single unit | A letter with a combining accent or a compound emoji may contain multiple code points |
+| **UTF-8 byte** | Size after encoding the string | Determines input size in some libraries, especially bcrypt's byte limits |
+| **UTF-16 unit** | String representation in some runtimes or UIs | JavaScript `.length` counts UTF-16 code units, which can differ from code point count |
 
-Ví dụ, chữ `é` có thể được biểu diễn bằng một code point dựng sẵn (`U+00E9`) hoặc hai code point (`e` và dấu sắc kết hợp `U+0301`). Hai cách có thể nhìn giống hệt nhau nhưng cho chuỗi byte khác nhau. Emoji kết hợp nhiều người hoặc ký hiệu cũng có thể gồm nhiều code point, dù người dùng nhìn thấy một hình.
+For example, the letter `é` can be represented by one precomposed code point (`U+00E9`) or two code points (`e` and combining acute accent `U+0301`). Both can look identical while producing different byte sequences. Composite emojis combining multiple people or symbols can also span multiple code points even though users see one glyph.
 
-Để tránh lỗi nhập/xác minh, chính sách cần xác định một cách xử lý Unicode nhất quán; **chuẩn hóa NFC** trước khi kiểm tra độ dài và hash là một lựa chọn phổ biến phù hợp với hướng dẫn NIST cho Unicode. Khi kiểm tra theo code point, phải đếm sau cùng phép chuẩn hóa đó ở cả bước **tạo mật khẩu, đổi mật khẩu, đặt lại và đăng nhập**.
+To avoid input/verification errors, the policy must define consistent Unicode handling; **NFC normalization** before checking length and hashing is a common choice aligned with NIST Unicode guidance. When checking by code point, count after that exact normalization during **password creation, change, reset, and login**.
 
-Ví dụ Python:
+Python example:
 
 ```python
 import unicodedata
 
 composed = "\u00e9"       # é: 1 code point
-decomposed = "e\u0301"    # e + dấu sắc: 2 code point
+decomposed = "e\u0301"    # e + combining acute accent: 2 code points
 
 assert len(composed) == 1
 assert len(decomposed) == 2
@@ -114,38 +114,38 @@ assert unicodedata.normalize("NFC", decomposed) == composed
 
 text = unicodedata.normalize("NFC", decomposed)
 code_points = len(text)           # 1
-utf8_bytes = len(text.encode("utf-8"))  # 2 byte
+utf8_bytes = len(text.encode("utf-8"))  # 2 bytes
 ```
 
-**Tránh các biến đổi gây bất ngờ:**
+**Avoid surprising transformations:**
 
-- Không tự `strip()` khoảng trắng đầu/cuối, xóa dấu, chuyển toàn bộ sang chữ thường hoặc thay nhiều khoảng trắng bằng một khoảng trắng. Những thao tác này có thể làm hai mật khẩu khác nhau trở thành một hoặc khiến người dùng không đăng nhập được.
-- Nếu quyết định dùng Unicode normalization, phải thống nhất phiên bản và cách xử lý giữa các dịch vụ; khi thay đổi quy tắc trên hệ thống cũ, cần kế hoạch tương thích để không làm hash đã lưu trở nên không xác minh được.
-- Không tin duy nhất vào bộ đếm ký tự phía trình duyệt. API máy chủ phải tự kiểm tra, và bộ đếm giao diện phải phù hợp để tránh thông báo mâu thuẫn.
-- Không đánh đồng giới hạn **72 byte** của nhiều triển khai bcrypt với **72 ký tự**. Một passphrase chứa tiếng Việt hoặc emoji có thể chạm ngưỡng byte sớm hơn dự kiến. Phải hiểu hành vi thư viện (cắt, từ chối hoặc xử lý đặc biệt); tốt nhất chọn thuật toán và giao diện không âm thầm mất dữ liệu.
+- Do not automatically `strip()` leading/trailing spaces, remove diacritics, lowercase the whole string, or collapse multiple spaces into one. These operations can merge two distinct passwords into one or lock users out.
+- If choosing to use Unicode normalization, standardize the version and handling across services; when changing rules on an existing system, plan compatibility so stored hashes do not become unverifiable.
+- Do not rely solely on browser-side character counters. The server API must validate on its own, and UI counters should match to avoid contradictory messages.
+- Do not equate the **72-byte** limit of many bcrypt implementations with **72 characters**. A passphrase with Vietnamese text or emoji can hit the byte limit sooner than expected. Understand library behavior (truncate, reject, or handle specially); preferably pick an algorithm and interface that never silently lose data.
 
-## 6. Độ dài tối thiểu không thay thế kiểm tra mật khẩu yếu
+## 6. Minimum length does not replace weak-password checks
 
-Hãy xét một chuỗi dài `123456789012345`: nó đạt 15 ký tự nhưng gồm mẫu số dễ dự đoán. Một attacker thường sẽ thử các mật khẩu đã rò rỉ, mẫu bàn phím, câu nói quen thuộc, biến thể theo tên dịch vụ và năm hiện tại trước khi thử tất cả tổ hợp ngẫu nhiên.
+Consider the long string `123456789012345`: it reaches 15 characters yet follows a predictable digit pattern. An attacker will typically try breached passwords, keyboard walks, familiar phrases, and variants based on the service name and current year before brute-forcing all random combinations.
 
-Do đó, hệ thống nên:
+Therefore, the system should:
 
-1. **Kiểm tra độ dài** theo chính sách đã chọn.
-2. **So sánh với danh sách mật khẩu bị lộ, phổ biến và dễ dự đoán**, gồm các biến thể gắn với tên ứng dụng hoặc tên người dùng khi phù hợp. Nguồn danh sách phải được cập nhật và xử lý bảo vệ dữ liệu người dùng.
-3. **Cho phép paste và trình quản lý mật khẩu** để người dùng có thể dùng bí mật dài, riêng biệt cho từng dịch vụ.
-4. **Không yêu cầu công thức hình thức** như “ít nhất một chữ hoa, một chữ thường, một số và một dấu đặc biệt” nếu nó khiến người dùng đặt mật khẩu theo các mẫu dự đoán được.
-5. **Không buộc đổi mật khẩu định kỳ vô cớ**. Việc thay mật khẩu nên có lý do như có bằng chứng bị lộ, rủi ro cao hoặc yêu cầu hệ thống cụ thể.
+1. **Check length** against the chosen policy.
+2. **Compare against lists of breached, common, and predictable passwords**, including variants tied to the application name or username where appropriate. List sources must be kept current and handled in a way that protects user data.
+3. **Allow pasting and password managers** so users can adopt long, unique secrets for every service.
+4. **Avoid formulaic composition rules** like "at least one uppercase, one lowercase, one digit, and one symbol" if they push users into predictable templates.
+5. **Avoid arbitrary periodic rotation**. Password changes should have a concrete trigger such as evidence of exposure, high risk, or specific system requirements.
 
-Điểm cần phân biệt: danh sách chặn (*blocklist*) và password hashing giải quyết hai câu hỏi khác nhau. Blocklist cố ngăn người dùng **chọn bí mật dễ đoán**; password hashing làm một lần kiểm tra ứng viên trên dữ liệu hash bị lộ **tốn tài nguyên**.
+Key distinction: a *blocklist* and password hashing solve two different problems. A blocklist seeks to stop users from **choosing easily guessable secrets**; password hashing makes each candidate check against leaked hashes **resource-intensive**.
 
-## 7. Ví dụ triển khai kiểm tra độ dài và lưu hash
+## 7. Implementation example for length validation and hash storage
 
-Ví dụ Python dưới đây minh họa chính sách tham khảo: 15 ký tự nếu chỉ xác thực bằng mật khẩu, 8 ký tự nếu **MFA được bảo đảm ở tất cả đường xác thực tương ứng**, và tối đa 256 code point sau chuẩn hóa NFC. Ứng dụng dùng Argon2id qua thư viện `argon2-cffi`, tự sinh salt cho mỗi hash.
+The Python example below illustrates a reference policy: 15 characters for password-only authentication, 8 characters if **MFA is guaranteed across all corresponding authentication paths**, and up to 256 code points after NFC normalization. The app uses Argon2id via `argon2-cffi`, generating a unique salt per hash.
 
-Đây là ví dụ học tập. Tập `BLOCKED_EXAMPLES` rất nhỏ để minh họa cách kiểm tra; trong sản phẩm phải dùng dữ liệu chặn đầy đủ, cập nhật và bảo vệ quyền riêng tư.
+This is an educational example. `BLOCKED_EXAMPLES` is tiny to demonstrate checking logic; production systems must use comprehensive, updated breach datasets in a privacy-preserving way.
 
 ```python
-# Cài đặt: pip install argon2-cffi
+# Install: pip install argon2-cffi
 import unicodedata
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -158,11 +158,11 @@ BLOCKED_EXAMPLES = {
     "password", "passwordpassword2026!", "123456789012345",
 }
 
-hasher = PasswordHasher()  # Benchmark và chọn cost cho hạ tầng thực tế.
+hasher = PasswordHasher()  # Benchmark and choose costs for real infrastructure.
 
 
 def normalize_password(password: str) -> str:
-    # Không strip khoảng trắng, không đổi chữ hoa/thường.
+    # Do not strip spaces, do not alter letter case.
     return unicodedata.normalize("NFC", password)
 
 
@@ -171,13 +171,13 @@ def validate_new_password(raw_password: str, *, mfa_enforced: bool) -> str:
     minimum = MIN_WITH_MFA if mfa_enforced else MIN_SINGLE_FACTOR
 
     if len(password) < minimum:
-        raise ValueError(f"Mật khẩu cần ít nhất {minimum} ký tự.")
+        raise ValueError(f"Password must be at least {minimum} characters.")
     if len(password) > MAX_CODE_POINTS:
-        raise ValueError(f"Mật khẩu được phép tối đa {MAX_CODE_POINTS} ký tự.")
+        raise ValueError(f"Password may be at most {MAX_CODE_POINTS} characters.")
 
-    # Chỉ là ví dụ tối thiểu: thay bằng kiểm tra danh sách bị lộ thực tế.
+    # Minimal example only: replace with real breached-list checking.
     if password.casefold() in BLOCKED_EXAMPLES:
-        raise ValueError("Hãy chọn mật khẩu khó đoán hơn.")
+        raise ValueError("Please choose a harder-to-guess password.")
     return password
 
 
@@ -185,12 +185,12 @@ def create_password_hash(raw_password: str, *, mfa_enforced: bool) -> str:
     password = validate_new_password(
         raw_password, mfa_enforced=mfa_enforced
     )
-    return hasher.hash(password)  # Salt ngẫu nhiên mới ở mỗi lần hash.
+    return hasher.hash(password)  # Fresh random salt on every hash.
 
 
 def verify_existing_password(raw_password: str, stored_hash: str) -> bool:
-    # Không áp chính sách độ dài mới lên mật khẩu đã lưu:
-    # các tài khoản cũ có thể cần lộ trình nâng cấp riêng.
+    # Do not apply the new length policy to stored passwords:
+    # legacy accounts may need a separate upgrade path.
     password = normalize_password(raw_password)
     try:
         return hasher.verify(stored_hash, password)
@@ -198,126 +198,126 @@ def verify_existing_password(raw_password: str, stored_hash: str) -> bool:
         return False
 ```
 
-Một số điểm cần làm rõ trong triển khai thực:
+Several points to clarify for production deployment:
 
-- `mfa_enforced` là kết quả **quyết định bảo mật ở máy chủ**, không phải cờ do trình duyệt tự gửi. Nếu có cách đăng nhập không bắt MFA, dùng chính sách dành cho đăng nhập một yếu tố.
-- Cùng hàm `validate_new_password()` nên được dùng trong **đăng ký, đổi và đặt lại mật khẩu**; tránh mỗi endpoint có ngưỡng riêng.
-- `verify_existing_password()` không kiểm tra độ dài tối thiểu mới vì một mật khẩu cũ hợp lệ có thể chưa đạt chính sách mới. Cần lộ trình nâng cấp hợp lý, thay vì vô tình khóa người dùng sau khi triển khai.
-- Dữ liệu mật khẩu phải được bảo vệ trong quá trình truyền qua TLS, không ghi vào log; sau khi hash, chỉ lưu kết quả do thư viện trả về. Khi đổi mật khẩu, tạo salt mới và cập nhật hash theo giao dịch an toàn.
-- Các mặc định của `PasswordHasher()` có thể thay đổi theo phiên bản thư viện; cần quản lý cấu hình, đo độ trễ/bộ nhớ và quyết định khi nào rehash sau xác minh thành công.
-- Nếu hệ thống đang có hash từ trước được tạo với quy tắc xử lý Unicode khác, **không tự ý thay** quy tắc xác minh của chúng. Lưu metadata hoặc duy trì đường xác minh tương thích, rồi di chuyển an toàn.
+- `mfa_enforced` is the result of a **server-side security determination**, not a browser-supplied flag. If any login path does not enforce MFA, apply the single-factor policy.
+- The same `validate_new_password()` function should be used across **registration, password change, and password reset**; avoid giving each endpoint its own threshold.
+- `verify_existing_password()` does not enforce the new minimum length because a valid legacy password might not satisfy the updated policy. Provide a sensible upgrade path instead of accidentally locking users out upon rollout.
+- Password data must be protected in transit via TLS and never logged; after hashing, store only the library output. When changing a password, generate a fresh salt and update the hash atomically.
+- Defaults of `PasswordHasher()` can change across library versions; manage configuration explicitly, measure latency/memory, and decide when to rehash after successful verification.
+- If the system holds pre-existing hashes created under different Unicode rules, **do not arbitrarily alter** their verification logic. Store metadata or maintain a compatible verification path, then migrate safely.
 
-## 8. Thiết kế biểu mẫu để người dùng thực sự chọn được mật khẩu dài
+## 8. Designing forms so users actually choose long passwords
 
-Chính sách đúng có thể thất bại nếu giao diện khiến người dùng không nhập được mật khẩu phù hợp.
+The right policy can fail if the interface prevents users from entering suitable passwords.
 
-| Thiết kế không phù hợp | Thiết kế nên dùng |
+| Poor design | Recommended design |
 | --- | --- |
-| Chỉ chấp nhận tối đa 20 ký tự | Hỗ trợ passphrase dài (ít nhất 64 ký tự) |
-| Cấm khoảng trắng hoặc dấu tiếng Việt vô lý | Cho phép ký tự in được, khoảng trắng và Unicode trong phạm vi được hỗ trợ |
-| Ngăn paste vào ô mật khẩu | Cho phép paste, autofill và dùng trình quản lý mật khẩu |
-| Bắt buộc đổi sau mỗi 30 ngày dù không có dấu hiệu rủi ro | Yêu cầu đổi khi có bằng chứng lộ bí mật hoặc lý do rõ ràng |
-| Bắt dùng chữ hoa, số, ký tự đặc biệt theo mẫu cố định | Hướng dẫn độ dài, tránh mật khẩu bị lộ và khuyến khích bí mật riêng biệt |
-| Hiển thị “Quá yếu” mà không giải thích | Thông báo rõ ngưỡng tối thiểu, lý do bị từ chối và cách cải thiện |
-| Cắt bỏ ký tự vượt trần mà không báo | Từ chối với thông báo rõ ràng hoặc tăng giới hạn hệ thống |
+| Accepting at most 20 characters | Support long passphrases (at least 64 characters) |
+| Arbitrarily banning spaces or Vietnamese diacritics | Allow printable characters, spaces, and Unicode within supported bounds |
+| Blocking paste in the password field | Allow paste, autofill, and password managers |
+| Forcing rotation every 30 days without risk signals | Require changes on evidence of compromise or clear justification |
+| Requiring uppercase, digits, symbols in a fixed pattern | Guide toward length, avoid breached passwords, encourage unique secrets |
+| Showing "Too weak" without explanation | Clearly communicate minimum threshold, rejection reason, and how to improve |
+| Silently truncating excess characters | Reject with a clear message or raise system limits |
 
-Thông điệp biểu mẫu tham khảo: **“Sử dụng ít nhất 15 ký tự; bạn có thể dùng nhiều từ tạo thành một passphrase. Đừng dùng mật khẩu phổ biến hoặc mật khẩu đã sử dụng ở dịch vụ khác.”**
+Reference form helper text: **"Use at least 15 characters; you can combine multiple words into a passphrase. Avoid common passwords or passwords used on other services."**
 
-Nên có nút hiện/ẩn mật khẩu, hỗ trợ dán từ trình quản lý mật khẩu, và phản hồi độ dài khi nhập mà không gửi mật khẩu tới hệ thống phân tích. Thước đo “mật khẩu mạnh” cần tránh tạo cảm giác an toàn sai: chuỗi đạt ngưỡng chiều dài chưa chắc chống được từ điển.
+Provide a show/hide password toggle, support pasting from password managers, and give length feedback as the user types without sending the password to analytics. Avoid letting "strength meters" create a false sense of security: a string meeting the length threshold is not necessarily dictionary-resistant.
 
-## 9. Kiểm thử và các tình huống biên
+## 9. Testing and edge cases
 
-Một bộ kiểm tra chức năng cần bao phủ các trường hợp sau:
+A functional test suite should cover the following cases:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Mật khẩu 14 code point, đăng nhập chỉ bằng mật khẩu, ngưỡng 15 | Từ chối với thông báo tối thiểu 15 |
-| Mật khẩu 15 code point nhưng trùng mật khẩu phổ biến | Từ chối do blocklist |
-| Mật khẩu 15 code point và không nằm trong blocklist | Có thể vượt qua **hai** bước kiểm tra đó; chưa có nghĩa chắc chắn an toàn trong mọi trường hợp |
-| Passphrase chứa nhiều khoảng trắng hợp lệ | Giữ nguyên khoảng trắng khi lưu hash và xác minh |
-| Chuỗi Unicode dựng sẵn và chuỗi dấu tổ hợp tương đương NFC | Có cách chuẩn hóa và đếm nhất quán trên đăng ký/đăng nhập |
-| Chuỗi chứa emoji nhiều code point | Giao diện và máy chủ đếm nhất quán theo chính sách |
-| Mật khẩu dài vượt 72 byte trên hệ thống bcrypt cũ | Không được âm thầm cắt; phải phát hiện/giải quyết hành vi thư viện |
-| Tạo mật khẩu hợp lệ trong lúc MFA bật, sau đó tắt MFA | Đánh giá lại yêu cầu của đường đăng nhập một yếu tố; không tự hạ mức bảo vệ |
-| Tài khoản có hash cũ tạo theo quy tắc độ dài trước đây | Có đường xác minh và kế hoạch nâng cấp, không tự khóa tài khoản |
-| Đầu vào rất dài hoặc nhiều yêu cầu đồng thời | Có giới hạn tài nguyên hợp lý, tránh gây quá tải bộ băm |
+| 14-code-point password, password-only login, threshold 15 | Rejected with a minimum-15 message |
+| 15-code-point password matching a common password | Rejected due to blocklist |
+| 15-code-point password not in the blocklist | Passes those **two** checks; does not automatically guarantee security in all cases |
+| Valid passphrase containing multiple spaces | Spaces preserved when hashing and verifying |
+| Precomposed Unicode string and NFC-equivalent decomposed string | Normalized and counted consistently across registration/login |
+| String with multi-code-point emoji | UI and server count consistently per policy |
+| Password exceeding 72 bytes on a legacy bcrypt system | Must not silently truncate; library behavior detected and handled |
+| Password created validly while MFA was on, then MFA disabled | Re-evaluate single-factor login requirements; do not silently lower protection |
+| Account with legacy hash created under prior length rules | Has verification path and upgrade plan; account not accidentally locked out |
+| Very long input or many concurrent requests | Reasonable resource limits applied to avoid overloading the hasher |
 
-Các kiểm tra trên quan trọng vì lỗi về ký tự Unicode hoặc xử lý input có thể biến một chính sách đúng về mặt lý thuyết thành trải nghiệm lỗi hoặc lỗ hổng xác thực.
+These tests matter because bugs in Unicode characters or input handling can turn a theoretically sound policy into a broken user experience or an authentication flaw.
 
-## 10. Độ dài kết hợp với salt, cost và các lớp phòng vệ
+## 10. Combining length with salt, cost, and other defenses
 
-Để chống mất an toàn mật khẩu, hãy nhìn toàn bộ chuỗi:
+To defend against password compromise, look at the full chain:
 
 ```mermaid
 flowchart TD
-    A["Người dùng chọn password hoặc passphrase"] --> C["Chuẩn hóa Unicode nhất quán"]
-    C --> B["Kiểm tra độ dài + blocklist"]
-    B -->|"Đạt"| D["Argon2id/scrypt/bcrypt/PBKDF2<br/>salt ngẫu nhiên + tham số chi phí"]
-    D --> E["Lưu hash, salt và tham số<br/>không lưu mật khẩu gốc"]
-    F["Người dùng đăng nhập"] --> G["Chuẩn hóa đầu vào + giới hạn tốc độ"]
-    G --> H["Xác minh hash bằng thư viện"]
+    A["User chooses password or passphrase"] --> C["Consistent Unicode normalization"]
+    C --> B["Length check + blocklist"]
+    B -->|"Passes"| D["Argon2id/scrypt/bcrypt/PBKDF2<br/>random salt + cost parameters"]
+    D --> E["Store hash, salt, and parameters<br/>do not store plaintext password"]
+    F["User logs in"] --> G["Normalize input + rate limiting"]
+    G --> H["Verify hash using library"]
     E --> H
-    H -->|"Khớp"| I["MFA + giám sát rủi ro"]
-    I --> J["Cấp phiên an toàn nếu đủ điều kiện"]
+    H -->|"Matches"| I["MFA + risk monitoring"]
+    I --> J["Issue secure session if eligible"]
 ```
 
-Quy tắc chuẩn hóa được áp dụng **trước khi kiểm tra độ dài và blocklist**, và cũng được áp dụng khi xác minh. Không được dùng hai cách diễn giải đầu vào khác nhau giữa bước kiểm tra và bước hash.
+Normalization rules are applied **before checking length and blocklists**, and also during verification. Never use two different input interpretations between validation and hashing.
 
-Một hệ thống có thể chọn Argon2id vì khả năng điều chỉnh chi phí theo **bộ nhớ, thời gian và độ song song**. Với scrypt, chi phí bộ nhớ cũng là đặc tính quan trọng; bcrypt có tham số cost và ràng buộc đầu vào theo byte; PBKDF2 dựa trên số vòng lặp và biến thể HMAC. Các tham số phải được benchmark trên hạ tầng thực và nâng cấp theo thời gian.
+A system may choose Argon2id for its ability to tune cost across **memory, time, and parallelism**. With scrypt, memory cost is likewise an important property; bcrypt has a cost parameter and byte-based input constraints; PBKDF2 relies on iteration count and HMAC variant. Parameters must be benchmarked on real infrastructure and upgraded over time.
 
-Salt ngẫu nhiên, riêng cho mỗi hash ngăn khả năng tái sử dụng các bảng tính trước (như rainbow table) trên nhiều tài khoản. Nhưng salt **không biến mật khẩu yếu thành mật khẩu mạnh**. Ngược lại, một passphrase đủ dài không có nghĩa hệ thống được phép lưu `SHA256(password)` hoặc dùng mã hóa có thể giải ngược thay vì password hashing.
+A unique random salt per hash prevents reusing precomputed tables (like rainbow tables) across multiple accounts. However, salt **does not turn a weak password into a strong one**. Conversely, a long enough passphrase does not mean the system is allowed to store `SHA256(password)` or use reversible encryption instead of password hashing.
 
-Khi chi phí băm tăng, không nên xác minh một mật khẩu bằng cách **băm lại với salt mới rồi so trực tiếp hai chuỗi hash**. Hãy dùng API `verify` của thư viện với salt và tham số đã lưu; nếu cấu hình cũ cần nâng cấp, chỉ rehash sau khi xác minh thành công.
+When hashing costs increase, do not verify a password by **re-hashing with a new salt and directly comparing two hash strings**. Use the library's `verify` API with the stored salt and parameters; if the old configuration needs an upgrade, rehash only after verification succeeds.
 
-## 11. Triển khai chính sách mới cho hệ thống đang hoạt động
+## 11. Rolling out a new policy on a live system
 
-Giả sử hệ thống cũ chỉ yêu cầu 8 ký tự và nay muốn nâng lên 15 ký tự cho đăng nhập một yếu tố. Việc đổi chính sách cần tránh khiến người dùng hiện tại bị mất quyền truy cập:
+Suppose a legacy system required only 8 characters and now wants to raise the requirement to 15 characters for single-factor login. Policy changes should avoid locking existing users out:
 
-1. **Áp dụng ngưỡng mới** cho lần đăng ký, đổi mật khẩu và đặt lại mật khẩu tiếp theo.
-2. **Giữ đường xác minh tương thích** cho mật khẩu hiện tại nếu không có sự cố bảo mật bắt buộc thu hồi; không kiểm tra lại độ dài mới khi đăng nhập bằng hash cũ.
-3. **Thông báo rõ chính sách** và cho người dùng thời gian chọn passphrase mới; ưu tiên hỗ trợ password manager.
-4. **Rà soát thuật toán lưu hash**: nếu đang dùng MD5/SHA-1/SHA-256 trực tiếp, phải có kế hoạch nâng cấp sang Argon2id/scrypt/bcrypt/PBKDF2. Việc đổi ngưỡng độ dài không sửa được hash yếu đã lưu.
-5. **Theo dõi tín hiệu vận hành** như lỗi đăng ký, lỗi đổi mật khẩu, yêu cầu khôi phục, và độ trễ xác minh; không thu thập hoặc log mật khẩu để đo độ dài thực tế.
-6. Nếu có **bằng chứng mật khẩu hoặc hash đã lộ**, áp dụng quy trình thu hồi/đặt lại tương ứng. Đừng nhầm nâng ngưỡng độ dài với vô hiệu hóa bí mật đã bị đánh cắp.
+1. **Enforce the new threshold** on subsequent registrations, password changes, and password resets.
+2. **Maintain a compatible verification path** for existing passwords unless a security incident requires revocation; do not re-check the new minimum length when logging in with a legacy hash.
+3. **Clearly communicate the policy** and give users time to choose new passphrases; prioritize password manager support.
+4. **Audit hash storage algorithms:** if currently using raw MD5/SHA-1/SHA-256 directly, plan an upgrade to Argon2id/scrypt/bcrypt/PBKDF2. Changing the length threshold does not fix weak stored hashes.
+5. **Monitor operational signals** such as registration errors, password change failures, recovery requests, and verification latency; do not collect or log passwords to measure actual lengths.
+6. If there is **evidence that passwords or hashes were leaked**, run the appropriate revocation/reset procedure. Do not confuse raising the length threshold with invalidating stolen secrets.
 
-Riêng với bcrypt cũ, kiểm tra kỹ giới hạn 72 byte trước khi mở rộng chính sách cho passphrase Unicode dài; không để phía giao diện hiển thị “chấp nhận” trong khi thư viện băm chỉ xử lý một phần chuỗi.
+Specifically for legacy bcrypt, thoroughly verify the 72-byte limit before expanding policies to long Unicode passphrases; do not let the UI display "accepted" while the hashing library only processes part of the string.
 
-## 12. Các hiểu nhầm thường gặp
+## 12. Common misconceptions
 
-**“15 ký tự luôn an toàn hơn 12 ký tự.”** Không tuyệt đối. Mật khẩu 15 ký tự rất dễ đoán có thể yếu hơn chuỗi 12 ký tự sinh ngẫu nhiên. Mốc tối thiểu là hàng rào chống các lựa chọn quá ngắn, không phải bảo đảm mức entropy.
+**"15 characters is always safer than 12 characters."** Not unconditionally. A highly predictable 15-character password can be weaker than a randomly generated 12-character string. Minimum thresholds act as a barrier against overly short choices, not a guarantee of entropy.
 
-**“Passphrase dài có thể lấy từ câu thơ nổi tiếng.”** Không nên. Câu nổi tiếng có thể nằm trong từ điển đoán; các từ nên được chọn ngẫu nhiên, độc lập khi dùng phương pháp passphrase nhiều từ.
+**"A long passphrase can be taken from a famous poem."** Not recommended. Famous quotes can appear in guessing dictionaries; words should be chosen randomly and independently when using the multi-word passphrase approach.
 
-**“Nếu bắt chữ hoa, số và dấu đặc biệt thì có thể bỏ qua độ dài.”** Sai. Công thức thành phần dễ dẫn tới mẫu `Tên+Năm+!`. Ưu tiên độ dài và blocklist; việc bắt nhiều loại ký tự không thay thế được bí mật khó đoán.
+**"If uppercase, digits, and symbols are required, length can be ignored."** False. Composition formulas easily lead to `Name+Year+!` patterns. Prioritize length and blocklists; requiring multiple character classes does not replace an unpredictable secret.
 
-**“MFA bật rồi thì mọi tài khoản chỉ cần 8 ký tự.”** Không nhất thiết. Phải xét MFA có được thực thi trên mọi đường xác thực hay không và yêu cầu rủi ro cụ thể; hệ thống có thể chọn ngưỡng cao hơn.
+**"Once MFA is enabled, every account only needs 8 characters."** Not necessarily. You must verify whether MFA is enforced on every authentication path and assess specific risk requirements; systems may choose a higher threshold.
 
-**“64 ký tự là số tối đa bắt buộc.”** Sai. Hướng dẫn nói hệ thống nên **hỗ trợ ít nhất** mức độ dài này; ứng dụng có thể hỗ trợ nhiều hơn với giới hạn tài nguyên hợp lý.
+**"64 characters is a mandatory maximum limit."** False. Guidance states systems should **support at least** this length; applications can support more with reasonable resource limits.
 
-**“72 byte bcrypt nghĩa là 72 chữ cái tiếng Việt.”** Sai. Byte UTF-8 và số ký tự có thể khác nhau; không chấp nhận việc cắt thầm lặng.
+**"72 bytes of bcrypt means 72 Vietnamese characters."** False. UTF-8 byte length and character count can differ; silent truncation is unacceptable.
 
-**“Có salt và Argon2id thì mật khẩu `123456789012345` đã đủ tốt.”** Sai. Kẻ tấn công vẫn có thể đoán chuỗi quá phổ biến; salt và chi phí băm chỉ thay đổi chi phí mỗi lần thử.
+**"With a salt and Argon2id, `123456789012345` is good enough."** False. Attackers can still guess overly common strings; salt and hashing cost only change the expense of each attempt.
 
-## 13. Checklist chính sách độ dài tối thiểu
+## 13. Minimum length policy checklist
 
-- [ ] Xác định đường đăng nhập một yếu tố hay đa yếu tố được bắt buộc; chọn ngưỡng phù hợp (tham khảo 15/8 ký tự của NIST).
-- [ ] Chấp nhận password và passphrase dài, ít nhất 64 ký tự; không cắt âm thầm.
-- [ ] Thống nhất chuẩn hóa Unicode và cách đếm ký tự giữa giao diện, API, đăng ký và đăng nhập.
-- [ ] Kiểm tra blocklist mật khẩu phổ biến, bị lộ hoặc dễ đoán; không dựa hoàn toàn vào độ dài.
-- [ ] Hỗ trợ paste, autofill, password manager và khoảng trắng/ký tự Unicode khi môi trường hỗ trợ.
-- [ ] Không bắt quy tắc chữ hoa/số/dấu đặc biệt chỉ để tăng “độ phức tạp” hình thức.
-- [ ] Dùng password hashing chuyên dụng với salt ngẫu nhiên và tham số chi phí được đo đạc.
-- [ ] Kiểm tra giới hạn **byte** của thư viện hashing, đặc biệt với bcrypt và passphrase Unicode.
-- [ ] Có kế hoạch giữ tương thích và nâng cấp mật khẩu/hash cũ khi đổi chính sách.
-- [ ] Bảo vệ đăng nhập trực tuyến bằng rate limit, MFA và giám sát bất thường.
+- [ ] Determine whether login paths are single-factor or enforced multi-factor; choose appropriate thresholds (NIST 15/8-character reference).
+- [ ] Accept long passwords and passphrases, at least 64 characters; never silently truncate.
+- [ ] Standardize Unicode normalization and character counting across UI, API, registration, and login.
+- [ ] Check blocklists for common, breached, or predictable passwords; do not rely solely on length.
+- [ ] Support paste, autofill, password managers, and spaces/Unicode where supported by the environment.
+- [ ] Avoid enforcing uppercase/digit/symbol rules purely for superficial "complexity."
+- [ ] Use dedicated password hashing with random salts and benchmarked cost parameters.
+- [ ] Check the **byte** limits of the hashing library, especially with bcrypt and Unicode passphrases.
+- [ ] Plan compatibility and upgrades for legacy passwords/hashes when updating policy.
+- [ ] Protect online login with rate limiting, MFA, and anomaly monitoring.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. **Vì sao `aaaaaaaaaaaaaaa` chưa phải mật khẩu mạnh dù có 15 ký tự?** Vì nó rất dễ đoán; độ dài không đồng nghĩa với độ ngẫu nhiên hay entropy.
-2. **Vì sao cần để hệ thống chấp nhận ít nhất 64 ký tự?** Để không loại bỏ password/passphrase dài và các bí mật do trình quản lý mật khẩu sinh ra.
-3. **Mốc 8 ký tự trong bối cảnh MFA có nên tự áp dụng nếu người dùng có thể tắt MFA?** Không; phải xem xét tất cả đường đăng nhập và yêu cầu bảo vệ thực tế.
-4. **Một chữ có dấu tiếng Việt có luôn bằng một byte UTF-8 không?** Không. Code point, grapheme cluster và byte là các đơn vị khác nhau.
-5. **Vì sao chặn mật khẩu bị lộ vẫn cần thiết khi đã đặt tối thiểu 15 ký tự?** Vì nhiều mật khẩu dài vẫn nằm trong từ điển đoán hoặc từng xuất hiện trong dữ liệu rò rỉ.
-6. **Nâng ngưỡng tối thiểu từ 8 lên 15 có tự nâng mức an toàn của hash đã lưu không?** Không. Hash cũ và mật khẩu cũ vẫn cần được đánh giá, nâng cấp theo quy trình; độ dài mới chỉ kiểm soát lựa chọn mật khẩu ở các lần tạo/thay đổi.
+1. **Why isn't `aaaaaaaaaaaaaaa` a strong password despite having 15 characters?** Because it is highly predictable; length is not synonymous with randomness or entropy.
+2. **Why must the system accept at least 64 characters?** To avoid excluding long passwords/passphrases and secrets generated by password managers.
+3. **Should the 8-character MFA threshold automatically apply if users can disable MFA?** No; all login paths and actual protection requirements must be evaluated.
+4. **Is a Vietnamese character with diacritics always one UTF-8 byte?** No. Code points, grapheme clusters, and bytes are different units.
+5. **Why is blocking breached passwords still necessary when a 15-character minimum is set?** Because many long passwords still appear in guessing dictionaries or past data breaches.
+6. **Does raising the minimum threshold from 8 to 15 automatically improve the security of already stored hashes?** No. Legacy hashes and passwords still need evaluation and planned upgrades; the new length only governs newly created or changed passwords.
 
-**Ghi nhớ:** Độ dài tối thiểu là một **hàng rào chất lượng đầu vào** cho password và passphrase. Nó phát huy tác dụng khi hệ thống cho phép bí mật dài, dùng blocklist để ngăn lựa chọn dễ đoán, xử lý Unicode nhất quán và lưu mật khẩu bằng thuật toán chuyên dụng với salt cùng chi phí tính toán phù hợp.
+**Remember:** Minimum length is an **input quality barrier** for passwords and passphrases. It works best when the system allows long secrets, uses blocklists to reject predictable choices, handles Unicode consistently, and stores passwords with a dedicated algorithm using salts and appropriate computational cost.

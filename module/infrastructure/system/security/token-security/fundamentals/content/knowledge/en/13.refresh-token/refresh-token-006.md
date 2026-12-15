@@ -1,83 +1,83 @@
-# Refresh token lưu phía client
+# Client-Side Refresh Token Storage
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao **refresh token (RT)** là credential nhạy cảm và việc lưu RT ở phía client phải được quyết định theo **loại client và mô hình đe dọa**, không theo sự tiện lợi của một API lưu trữ.
-- Phân biệt rủi ro ở **confidential client**, **Backend-for-Frontend (BFF)**, **SPA thuần trình duyệt**, **mobile**, **desktop/CLI** và thiết bị phân tán.
-- Hiểu những giới hạn của **memory, localStorage, sessionStorage, IndexedDB, cookie HttpOnly, Keychain, Android Keystore** và kho bí mật phía backend.
-- Thiết kế xử lý **refresh token rotation**, ghi token mới nhất quán, truy cập đồng thời, nhiều tab, lỗi mạng và phát hiện token tái sử dụng.
-- Biết cách giảm thiệt hại nếu RT bị đánh cắp qua **TLS, bảo vệ khóa, sender-constraining, giới hạn quyền, hết hạn, revocation và giám sát**.
-- Lập checklist triển khai để không đưa refresh token vào Resource Server, URL, log, crash report, backup hoặc mã nguồn.
+- Explain why a **refresh token (RT)** is a sensitive credential and why storing RTs client-side must be decided based on **client type and threat model**, not the convenience of a storage API.
+- Distinguish risks across **confidential clients**, **Backend-for-Frontend (BFF)**, **pure browser SPAs**, **mobile**, **desktop/CLI**, and distributed devices.
+- Understand the limitations of **memory, localStorage, sessionStorage, IndexedDB, HttpOnly cookies, Keychain, Android Keystore**, and backend secret stores.
+- Design handling for **refresh token rotation**, consistent persistence of new tokens, concurrent access, multiple tabs, network failures, and token reuse detection.
+- Know how to reduce damage if an RT is stolen via **TLS, key protection, sender-constraining, permission limits, expiration, revocation, and monitoring**.
+- Build an implementation checklist to keep refresh tokens out of Resource Servers, URLs, logs, crash reports, backups, or source code.
 
-## 1. Vì sao lưu refresh token là một quyết định bảo mật quan trọng?
+## 1. Why is storing refresh tokens a critical security decision?
 
-Trong OAuth 2.0, **access token (AT)** dùng để client gọi Resource Server. **Refresh token (RT)** được client gửi đến **token endpoint** của Authorization Server (AS) nhằm xin access token mới khi điều kiện còn hợp lệ.
+In OAuth 2.0, an **access token (AT)** is used by the client to call a Resource Server. A **refresh token (RT)** is sent by the client to the Authorization Server's (AS) **token endpoint** to request a new access token while conditions remain valid.
 
-Hãy hình dung ứng dụng đã đăng nhập:
+Imagine a logged-in application:
 
 ~~~text
-Access token:   hạn sử dụng ngắn, audience = orders-api, scope = orders:read
-Refresh token:  có thể cho phép xin access token mới theo quyền được ủy quyền
+Access token:   short lifetime, audience = orders-api, scope = orders:read
+Refresh token:  can allow requesting new access tokens within authorized permissions
 ~~~
 
-Nếu access token bị lộ, kẻ tấn công có thể thử sử dụng AT trong khoảng thời gian nó còn được chấp nhận. Nếu refresh token bị lộ, kẻ tấn công có thể **thử duy trì khả năng xin AT mới** qua nhiều vòng refresh, tùy hạn sử dụng, ràng buộc client, rotation và chính sách của AS.
+If an access token leaks, an attacker can try using the AT during the window it remains accepted. If a refresh token leaks, an attacker can **try sustaining the ability to obtain new ATs** across multiple refresh rounds, depending on lifetime, client binding, rotation, and AS policy.
 
-Điều này không có nghĩa RT luôn có quyền rộng hơn AT. Refresh token thường gắn với **client, grant, sự ủy quyền, scope và trạng thái phiên**; AS phải áp dụng các giới hạn này khi cấp token mới. Vấn đề là RT có thể duy trì quyền truy cập **trong một khoảng thời gian dài hơn**, nên nơi lưu RT là điểm kiểm soát quan trọng.
+This does not mean an RT always has broader permissions than an AT. Refresh tokens are typically bound to **client, grant, authorization, scope, and session state**; the AS must enforce these limits when issuing new tokens. The issue is that an RT can maintain access **over a longer duration**, making where the RT is stored a critical control point.
 
-**Nguyên tắc:** Refresh token là một **bí mật có giá trị cao**. Không lưu nó ở phía client chỉ vì client có thể gọi API lưu trữ dễ dàng; hãy đánh giá **ai có thể đọc, sao chép, dùng lại hoặc đồng bộ token đó**.
+**Principle:** A refresh token is a **high-value secret**. Do not store it on the client simply because the client can easily call a storage API; evaluate **who can read, copy, reuse, or synchronize that token**.
 
-## 2. Phân biệt refresh token với các credential khác
+## 2. Distinguishing refresh tokens from other credentials
 
-| Loại dữ liệu | Dùng ở đâu? | Nếu bị lộ, rủi ro chính là gì? | Cách xử lý điển hình |
+| Data type | Where is it used? | If exposed, what is the primary risk? | Typical handling |
 | --- | --- | --- | --- |
-| **Access token** | Resource Server được chỉ định bởi audience. | Bị sử dụng để thử gọi API trong phạm vi token còn được chấp nhận. | Hạn ngắn, scope/audience hẹp, bảo vệ khi lưu và truyền, thu hồi khi cần. |
-| **Refresh token** | Token endpoint của Authorization Server. | Bị dùng để thử xin AT mới hoặc chiếm quyền duy trì phiên. | Lưu nghiêm ngặt, ràng buộc client, rotation hoặc sender-constraining, revocation. |
-| **ID token (OIDC)** | Client/relying party xác minh thông tin xác thực. | Lộ thông tin danh tính hoặc bị nhầm mục đích trong một triển khai sai. | Xác minh đúng OIDC; không dùng làm AT hoặc RT. |
-| **Session cookie của BFF** | Trình duyệt ↔ backend cùng ứng dụng. | Bị lợi dụng để hành động trong phiên hoặc tấn công CSRF/session hijack. | Secure, HttpOnly, SameSite theo policy; chống CSRF/XSS; quản lý phiên phía server. |
-| **Client secret/private key** | Xác thực confidential client tại AS. | Client bị giả mạo hoặc mất khả năng giữ bí mật. | Secret manager, khóa/phân quyền hẹp, rotation, không nhúng trong public client. |
+| **Access token** | Resource Server designated by audience. | Used to attempt API calls within the token's accepted scope. | Short lifetime, narrow scope/audience, protect in storage and transit, revoke when needed. |
+| **Refresh token** | Token endpoint of the Authorization Server. | Used to attempt requesting new ATs or hijacking session continuity. | Strict storage, client binding, rotation or sender-constraining, revocation. |
+| **ID token (OIDC)** | Client/relying party verifying authentication details. | Exposes identity info or misused in a flawed implementation. | Proper OIDC verification; never use as AT or RT. |
+| **BFF session cookie** | Browser ↔ same application backend. | Abused to act within the session or via CSRF/session hijacking. | Secure, HttpOnly, SameSite per policy; CSRF/XSS defenses; server-side session management. |
+| **Client secret/private key** | Confidential client authentication at the AS. | Client impersonation or loss of confidentiality. | Secret manager, narrow keys/permissions, rotation, never embed in public clients. |
 
-**RT không phải credential dành cho Resource Server.** Đưa RT vào HTTP Authorization header khi gọi Orders API là sai luồng OAuth; RT chỉ nên đến token endpoint đáng tin của AS (hoặc thành phần nội bộ chịu trách nhiệm quản lý token theo thiết kế tin cậy).
+**An RT is not a credential for Resource Servers.** Putting an RT into the HTTP Authorization header when calling the Orders API violates the OAuth flow; an RT should only go to the trusted AS token endpoint (or the internal component responsible for token management under a trusted design).
 
-## 3. Bắt đầu từ mô hình đe dọa thay vì tên kho lưu trữ
+## 3. Start from the threat model rather than a storage API name
 
-Trước khi chọn nơi lưu refresh token, cần trả lời:
+Before choosing where to store refresh tokens, answer:
 
-1. **Ai điều khiển thiết bị và tiến trình?** Backend do tổ chức quản lý, máy nhân viên, trình duyệt người dùng hay thiết bị đối tác?
-2. **Ai có thể chạy mã trong cùng ngữ cảnh?** Script độc hại qua XSS, extension, thư viện bên thứ ba, malware hoặc người dùng có quyền root?
-3. **RT tồn tại ở đâu và bao lâu?** RAM, storage bền vững, cookie, database, backup, log, snapshot, hệ thống đồng bộ?
-4. **RT được dùng bởi những bên nào?** Một backend, một tab, nhiều tab, nhiều worker hoặc nhiều thiết bị?
-5. **AS có biện pháp nào?** Rotation, sender-constraining, expiry tuyệt đối, inactivity timeout, theo dõi token family, revocation?
-6. **Yêu cầu trải nghiệm đăng nhập?** Ứng dụng cần duy trì phiên qua restart, offline, đổi thiết bị hay chỉ khi cửa sổ còn mở?
-7. **Nếu RT bị sao chép, mức thiệt hại là gì?** Đọc báo cáo, chỉnh đơn hàng, thanh toán, quản trị tenant?
+1. **Who controls the device and process?** Organization-managed backend, employee laptop, user's browser, or partner device?
+2. **Who can execute code in the same context?** Malicious scripts via XSS, extensions, third-party libraries, malware, or a rooted user?
+3. **Where and for how long does the RT exist?** RAM, persistent storage, cookies, databases, backups, logs, snapshots, synchronization systems?
+4. **Which parties use the RT?** One backend, one tab, multiple tabs, multiple workers, or multiple devices?
+5. **What measures does the AS enforce?** Rotation, sender-constraining, absolute expiry, inactivity timeout, token family tracking, revocation?
+6. **What are the login UX requirements?** Must the app persist sessions across restarts, offline periods, device changes, or only while the window stays open?
+7. **If the RT is copied, what is the blast radius?** Reading reports, modifying orders, payments, tenant administration?
 
-Từ đó mới chọn thiết kế. Không có một câu trả lời đơn giản như **“luôn lưu localStorage”** hoặc **“cookie HttpOnly luôn an toàn tuyệt đối”** phù hợp mọi loại client.
+From there, select the design. There is no simple one-size-fits-all answer like **"always store in localStorage"** or **"HttpOnly cookies are always completely safe"** across every client type.
 
-### Hai chiều rủi ro phải tách riêng
+### Two distinct risk dimensions to separate
 
-- **Token extraction:** Kẻ tấn công lấy được **giá trị RT** để mang sang nơi khác. Biện pháp như lưu trong kho bảo mật phần cứng, không cho JavaScript đọc cookie hoặc sender-constraining có thể giảm rủi ro.
-- **Session abuse:** Kẻ tấn công không cần trích xuất RT nhưng có thể điều khiển ứng dụng hoặc gửi yêu cầu bằng phiên đang đăng nhập, ví dụ XSS kích hoạt thao tác khi script chạy trong origin hợp lệ.
+- **Token extraction:** An attacker obtains the **RT value** to take elsewhere. Measures such as hardware-backed secure storage, preventing JavaScript from reading cookies, or sender-constraining reduce this risk.
+- **Session abuse:** An attacker does not need to extract the RT, yet can control the app or send requests using the logged-in session—for example, XSS triggering actions while executing within the legitimate origin.
 
-Một cơ chế có thể chống **trích xuất RT** tốt mà vẫn cần phòng **lạm dụng phiên**. HttpOnly cookie và hardware-backed key không thay thế kiểm soát XSS, CSRF hay permission.
+A mechanism may defend well against **RT extraction** while still requiring protection against **session abuse**. HttpOnly cookies and hardware-backed keys do not replace XSS, CSRF, or authorization controls.
 
-## 4. Bảng quyết định nơi lưu theo loại client
+## 4. Storage decision table by client type
 
-| Kiến trúc client | Ai giữ RT? | Phương án thường được cân nhắc | Giới hạn/rủi ro cần xử lý |
+| Client architecture | Who holds the RT? | Commonly considered options | Limitations/risks to address |
 | --- | --- | --- | --- |
-| **Backend confidential client** | Backend do tổ chức quản lý. | Kho dữ liệu/secret được bảo vệ, mã hóa tại rest, truy cập theo service identity. | Rò rỉ DB/log/backup, nhầm tenant hoặc session, đồng thời refresh. |
-| **Web với BFF** | Backend/BFF; trình duyệt giữ **session cookie**, không giữ RT thô. | RT chỉ trong server-side session/token store; cookie phiên Secure/HttpOnly. | XSS vẫn có thể kích hoạt hành động, CSRF, mất phiên, token store bị lộ. |
-| **SPA thuần trình duyệt** | JavaScript/runtime của browser nếu AS cấp RT. | Ưu tiên giảm tồn tại và phạm vi; cân nhắc BFF; với SPA thuần phải có biện pháp theo profile/AS. | XSS có thể đọc hoặc lạm dụng RT; Web Storage không là secret vault. |
-| **Ứng dụng mobile** | Thiết bị người dùng. | Keychain/Keystore và giải pháp bảo vệ credential theo nền tảng. | Root/jailbreak, malware, backup, accessibility/debug, khóa không chống mọi tấn công runtime. |
-| **Desktop/CLI** | Máy người dùng. | OS credential store/keyring khi có, hạn quyền file, mã hóa ở rest tùy threat model. | File cấu hình, shell history, nhiều user/tiến trình, đồng bộ máy. |
-| **Thiết bị IoT/edge** | Thiết bị tại hiện trường. | Secure element/TPM hoặc kho khóa phần cứng khi có, hạn phiên và cơ chế cấp lại. | Thiết bị bị chiếm, firmware/flash extraction, mất thiết bị, offline kéo dài. |
-| **Service-to-service client credentials** | Thường không có RT. | Dùng credential của confidential client để xin access token khi cần. | Không tạo thêm RT không cần thiết, quản lý client secret/key an toàn. |
+| **Backend confidential client** | Organization-managed backend. | Protected data/secret store, encryption at rest, access by service identity. | DB/log/backup leaks, tenant or session mix-ups, concurrent refreshes. |
+| **Web with BFF** | Backend/BFF; browser holds a **session cookie**, not the raw RT. | RT strictly in server-side session/token store; Secure/HttpOnly session cookie. | XSS can still trigger actions, CSRF, session loss, token store exposure. |
+| **Pure in-browser SPA** | Browser JavaScript/runtime if the AS issues an RT. | Prefer minimizing lifetime and scope; consider BFF; pure SPAs need profile/AS-aligned protections. | XSS can read or abuse RT; Web Storage is not a secret vault. |
+| **Mobile app** | User's device. | Keychain/Keystore and platform credential protections. | Root/jailbreak, malware, backups, accessibility/debugging; keys do not stop all runtime attacks. |
+| **Desktop/CLI** | User's machine. | OS credential store/keyring when available, restricted file permissions, encryption at rest per threat model. | Config files, shell history, multiple users/processes, machine syncing. |
+| **IoT/edge device** | Field device. | Secure element/TPM or hardware keystore when available, session limits, and re-provisioning. | Device capture, firmware/flash extraction, device loss, prolonged offline use. |
+| **Service-to-service client credentials** | Usually no RT. | Use confidential client credentials to request access tokens when needed. | Avoid creating unnecessary RTs; manage client secrets/keys safely. |
 
-**Phương án thường an toàn hơn cho web:** Khi ứng dụng có thể dùng **BFF** phù hợp, browser không cần giữ access/refresh token OAuth thô; backend quản lý token và trình duyệt dùng phiên ứng dụng. Nhưng BFF không miễn trừ các yêu cầu bảo vệ phiên và backend.
+**Generally safer web option:** When the application can reasonably adopt a **BFF**, the browser never needs to hold raw OAuth access or refresh tokens; the backend manages tokens and the browser uses an app session. However, a BFF does not exempt the system from session and backend protection requirements.
 
-## 5. Web với Backend-for-Frontend: giữ RT ngoài JavaScript
+## 5. Web with Backend-for-Frontend: keeping RTs out of JavaScript
 
-Trong kiến trúc **BFF**, OAuth client có thể là một backend confidential client. Browser không trực tiếp quản lý RT.
+In a **BFF** architecture, the OAuth client can be a backend confidential client. The browser does not directly manage the RT.
 
 ~~~mermaid
 sequenceDiagram
@@ -86,213 +86,213 @@ sequenceDiagram
     participant AS as Authorization Server
     participant API as Resource Server
 
-    B->>F: HTTPS đăng nhập
-    F->>AS: Luồng ủy quyền OIDC/OAuth phù hợp
+    B->>F: HTTPS login
+    F->>AS: Appropriate OIDC/OAuth authorization flow
     AS-->>F: Authorization code
-    F->>AS: HTTPS POST /token với code, PKCE/client auth
-    AS-->>F: AT + RT nếu được cấp
-    F->>F: Lưu RT tại server theo phiên
-    F-->>B: Cookie phiên Secure, HttpOnly, SameSite
-    B->>F: HTTPS request với cookie phiên
-    F->>API: HTTPS request dùng access token của phiên
-    API-->>F: Kết quả
-    F-->>B: Dữ liệu được phép xem
-    Note over F,AS: Khi AT hết hạn, BFF dùng RT gọi token endpoint
+    F->>AS: HTTPS POST /token with code, PKCE/client auth
+    AS-->>F: AT + RT if issued
+    F->>F: Store RT server-side bound to session
+    F-->>B: Secure, HttpOnly, SameSite session cookie
+    B->>F: HTTPS request with session cookie
+    F->>API: HTTPS request using session's access token
+    API-->>F: Result
+    F-->>B: Authorized data
+    Note over F,AS: When AT expires, BFF uses RT to call token endpoint
 ~~~
 
-Điều đáng chú ý:
+Key points:
 
-- Browser giữ **cookie phiên ứng dụng**, không giữ RT trực tiếp trong JavaScript hoặc localStorage.
-- Backend giữ liên kết **session → user/client/tenant → token set** và dùng RT ở phía server.
-- Khi refresh thành công, backend cập nhật RT mới theo quy trình rotation/atomicity.
-- Browser không được tự đặt user ID hoặc token handle để truy cập token set của phiên khác.
-- BFF vẫn phải kiểm quyền ở API/Resource Server; một session hợp lệ không tự cấp mọi permission.
+- The browser holds an **application session cookie**, not the RT directly in JavaScript or localStorage.
+- The backend maintains the mapping **session → user/client/tenant → token set** and uses the RT server-side.
+- Upon a successful refresh, the backend updates the new RT following rotation/atomicity procedures.
+- The browser must never be allowed to supply a user ID or token handle to access another session's token set.
+- The BFF must still rely on API/Resource Server authorization checks; a valid session does not automatically grant every permission.
 
-### Cookie phiên nên có những thuộc tính gì?
+### What attributes should the session cookie have?
 
-Ví dụ header minh họa:
+Illustrative header example:
 
 ~~~http
 Set-Cookie: __Host-session=EXAMPLE_OPAQUE_SESSION_ID; Path=/; Secure; HttpOnly; SameSite=Lax
 Cache-Control: no-store
 ~~~
 
-**Các thuộc tính cookie có vai trò khác nhau:**
+**Cookie attributes play different roles:**
 
-- **Secure**: giới hạn gửi cookie trong điều kiện kênh bảo vệ phù hợp, không dùng để cấp quyền.
-- **HttpOnly**: ngăn JavaScript đọc giá trị cookie bằng các API thông thường của trình duyệt.
-- **SameSite**: giảm một số luồng gửi cookie xuyên site, có các chế độ Strict/Lax/None tùy nghiệp vụ.
-- **__Host- prefix**: khi được trình duyệt hỗ trợ, áp các yêu cầu như Secure, Path=/ và không có Domain, giúp thu hẹp phạm vi cookie.
-- **Path và Domain**: điều khiển nơi cookie được gửi; cần tránh chia sẻ không cần thiết.
+- **Secure**: restricts cookie transmission to appropriately protected channels; not an authorization grant.
+- **HttpOnly**: prevents JavaScript from reading the cookie value via standard browser APIs.
+- **SameSite**: mitigates some cross-site cookie transmission flows, with Strict/Lax/None modes depending on business needs.
+- **__Host- prefix**: when supported by the browser, enforces requirements such as Secure, Path=/, and no Domain attribute, narrowing cookie scope.
+- **Path and Domain**: control where the cookie is sent; avoid unnecessary sharing.
 
-Ví dụ **SameSite=Lax** không phải giá trị bắt buộc cho mọi BFF. Cần lựa chọn theo luồng đăng nhập, môi trường cross-site và chính sách CSRF; những cookie cần SameSite=None phải đáp ứng các yêu cầu browser tương ứng, bao gồm Secure.
+The example **SameSite=Lax** is not mandatory for every BFF. It must be selected based on login flows, cross-site environments, and CSRF policies; cookies requiring SameSite=None must satisfy corresponding browser requirements, including Secure.
 
-### HttpOnly không tự giải quyết XSS và CSRF
+### HttpOnly does not solve XSS and CSRF by itself
 
-HttpOnly có thể ngăn script đọc thẳng **giá trị cookie**, nhưng **XSS trong cùng origin** vẫn có thể gửi các request được trình duyệt gắn cookie và đọc phản hồi mà script có quyền đọc. **CSRF** cũng cần được xem xét với các request dùng cookie, nhất là hành động thay đổi trạng thái.
+HttpOnly can stop scripts from reading the **raw cookie value**, yet **same-origin XSS** can still send requests to which the browser attaches the cookie and read responses accessible to the script. **CSRF** must also be addressed for cookie-authenticated requests, especially state-changing operations.
 
-BFF nên có:
+A BFF should include:
 
-- Phòng XSS bằng encode output, tránh HTML injection, CSP và kiểm thư viện bên thứ ba.
-- CSRF protection cho thao tác thay đổi trạng thái, kết hợp SameSite, Origin/Referer checks và token CSRF hoặc cơ chế tương ứng.
-- Quản lý session ID chống fixation/hijacking, timeout và logout server-side.
-- Không trả RT/AT thô về browser qua endpoint debug hoặc response không cần thiết.
-- Kiểm policy tại backend và Resource Server đối với mọi hành động.
+- XSS prevention via context-appropriate output encoding, avoiding HTML injection, CSP, and third-party library controls.
+- CSRF protection for state-changing operations, combining SameSite, Origin/Referer checks, and CSRF tokens or equivalent mechanisms.
+- Session ID management against fixation/hijacking, timeouts, and server-side logout.
+- Never returning raw RT/AT to browsers via debug endpoints or unnecessary responses.
+- Backend and Resource Server policy checks for every action.
 
-**BFF giảm khả năng browser trích xuất OAuth RT; nó không biến frontend thành môi trường tin cậy tuyệt đối.**
+**BFF reduces the browser's ability to extract OAuth RTs; it does not turn the frontend into an unconditionally trusted environment.**
 
-## 6. SPA thuần trình duyệt: localStorage, sessionStorage, IndexedDB hay memory?
+## 6. Pure in-browser SPA: localStorage, sessionStorage, IndexedDB, or memory?
 
-Với **Single-Page Application (SPA)** không có backend giữ token, JavaScript chạy trong origin có thể cần dùng access token, và trong một số kiến trúc AS cũng cấp refresh token cho SPA.
+For a **Single-Page Application (SPA)** without a backend holding tokens, JavaScript running in the origin may need to use access tokens, and in some architectures the AS also issues a refresh token to the SPA.
 
-Lựa chọn lưu trữ mang những đánh đổi sau:
+Storage options carry these tradeoffs:
 
-| Nơi lưu | Tồn tại | Điều đáng chú ý về bảo mật |
+| Storage location | Persistence | Security considerations |
 | --- | --- | --- |
-| **Biến trong memory của JS runtime** | Thường mất khi reload/đóng ngữ cảnh. | Giảm lưu bền vững nhưng script cùng ngữ cảnh bị XSS vẫn có thể khai thác hoặc gọi logic đang giữ token. |
-| **sessionStorage** | Thường gắn với ngữ cảnh tab; phụ thuộc hành vi trình duyệt. | JavaScript cùng origin có thể đọc; không phải secret store chống XSS. |
-| **localStorage** | Tồn tại qua nhiều lần mở trình duyệt đến khi bị xóa. | JavaScript cùng origin đọc được, nên RT có thể bị trích xuất khi XSS xảy ra. |
-| **IndexedDB** | Lưu bền vững, hỗ trợ dữ liệu có cấu trúc. | Script được thực thi trong origin có thể truy cập qua API và gây trích xuất/lạm dụng. |
-| **Cookie HttpOnly** | Browser tự gửi cookie theo scope/các thuộc tính. | JS không đọc trực tiếp; dùng cho mô hình token hay phiên cần cân nhắc CSRF, backend, CORS và giao thức. |
+| **Variable in JS runtime memory** | Typically lost on reload/context close. | Reduces persistent storage, yet same-context XSS scripts can still exploit or invoke code holding the token. |
+| **sessionStorage** | Usually bound to the tab context; depends on browser behavior. | Same-origin JavaScript can read it; not an XSS-proof secret store. |
+| **localStorage** | Persists across browser restarts until cleared. | Same-origin JavaScript can read it, so an RT can be extracted if XSS occurs. |
+| **IndexedDB** | Persistent storage supporting structured data. | Scripts executing in the origin can access it via API and cause extraction/abuse. |
+| **HttpOnly Cookie** | Browser sends cookie automatically per scope/attributes. | Not directly readable by JS; using it for tokens or sessions requires addressing CSRF, backend, CORS, and protocol details. |
 
-**Không có Web Storage API nào biến một RT bearer thành bí mật tuyệt đối trước XSS chạy cùng origin.**
+**No Web Storage API turns a bearer RT into an absolute secret against same-origin XSS.**
 
-### Vì sao localStorage thường không phải lựa chọn tốt cho RT?
+### Why is localStorage usually a poor choice for RTs?
 
-RT trong localStorage có thể sống qua nhiều lần mở app, khiến một lần XSS trong origin có cơ hội trích xuất credential dài hạn. Đặc biệt, kẻ tấn công có thể gửi RT ra ngoài và sử dụng nó từ máy khác nếu RT không được sender-constrained và chưa bị rotation/thu hồi làm mất hiệu lực.
+An RT in localStorage can survive across multiple app opens, giving a single XSS in the origin an opportunity to extract a long-lived credential. In particular, an attacker can exfiltrate the RT and use it from another machine if the RT is not sender-constrained and has not been invalidated by rotation/revocation.
 
-Đặt AT trong localStorage cũng có rủi ro tương tự; nhưng RT có khả năng xin token mới nên thường đáng quan tâm hơn về vòng đời.
+Putting ATs in localStorage carries similar risks; however, an RT's ability to obtain new tokens usually makes its lifecycle a greater concern.
 
-### Memory có “an toàn khỏi XSS” không?
+### Is memory "safe from XSS"?
 
-Không. Memory hạn chế việc token **tồn tại bền vững** trong storage, nhưng mã độc đang chạy cùng ngữ cảnh có thể:
+No. Memory prevents tokens from **persisting durably** in storage, yet malicious code running in the same context can:
 
-- Gọi những hàm của ứng dụng có quyền dùng RT.
-- Hook/intercept fetch hoặc token response nếu có quyền thực thi.
-- Kích hoạt API hành động bằng access token còn hiệu lực.
-- Tác động luồng refresh trong phiên hiện tại.
+- Invoke application functions authorized to use the RT.
+- Hook/intercept fetch or token responses if execution rights exist.
+- Trigger API actions using the currently valid access token.
+- Interfere with the refresh flow during the current session.
 
-Một cấu trúc lưu token trong closure hoặc worker có thể **giảm một số đường đọc trực tiếp**, nhưng không đảm bảo bảo vệ trước toàn bộ XSS hay mã độc cùng origin. Cần threat model cụ thể thay vì coi đó là “kho tuyệt đối an toàn”.
+Storing tokens inside a closure or worker can **reduce some direct read paths**, yet does not guarantee protection against all XSS or same-origin malware. A specific threat model is required rather than treating it as an "unconditionally safe vault."
 
-### Có nên mã hóa refresh token trước khi bỏ vào localStorage?
+### Should a refresh token be encrypted before storing in localStorage?
 
-Chỉ có ý nghĩa nếu **khóa giải mã được bảo vệ độc lập** khỏi đối thủ cần chống. Nếu cả ciphertext lẫn khóa (hoặc logic có thể dùng khóa) đều nằm trong JavaScript của cùng origin, XSS có thể tìm cách gọi logic giải mã hay sử dụng RT.
+Only meaningful if the **decryption key is independently protected** from the adversary being defended against. If both ciphertext and key (or logic able to use the key) reside in the same origin's JavaScript, XSS can find ways to call the decryption logic or use the RT.
 
-**Mã hóa token bằng khóa hardcode trong frontend** không giải quyết vấn đề trích xuất bởi XSS. WebCrypto hoặc non-extractable key có thể hỗ trợ những kiến trúc ràng buộc khóa nhất định, nhưng không biến toàn bộ JavaScript context bị xâm nhập thành tin cậy.
+**Encrypting a token with a key hardcoded in the frontend** does not solve extraction by XSS. WebCrypto or non-extractable keys can support certain key-binding architectures, yet do not turn a compromised JavaScript context into a trusted one.
 
-### Lựa chọn thực tế
+### Practical options
 
-Khi có thể, cân nhắc BFF để giữ RT ngoài browser. Nếu kiến trúc bắt buộc là SPA thuần và AS quyết định cấp RT, cần đánh giá ít nhất:
+Whenever possible, consider a BFF to keep RTs out of the browser. If the architecture must be a pure SPA and the AS decides to issue an RT, evaluate at minimum:
 
-- RT rotation hoặc sender-constraining theo yêu cầu của OAuth 2.0 Security BCP.
-- Thời hạn tuyệt đối và inactivity timeout, phạm vi ủy quyền và audience.
-- Nơi lưu giảm tối đa khả năng trích xuất/tồn tại không cần thiết.
-- XSS/CSP/kiểm supply-chain, cô lập origin và giảm script bên thứ ba.
-- Cơ chế phối hợp refresh giữa tab và phát hiện/làm sạch khi logout.
-- Phương án không cấp RT và chạy lại luồng authorization nếu phù hợp trải nghiệm và khả năng AS.
+- RT rotation or sender-constraining as required by the OAuth 2.0 Security BCP.
+- Absolute lifetime and inactivity timeout, authorization scope, and audience.
+- Storage minimizing unnecessary extraction/persistence.
+- XSS/CSP/supply-chain controls, origin isolation, and reducing third-party scripts.
+- Cross-tab refresh synchronization and logout detection/cleanup.
+- The option of not issuing an RT and re-running the authorization flow if UX and AS capabilities suit it.
 
-**Không nên cấp RT cho mọi SPA mặc định** khi chưa đánh giá rủi ro và lợi ích.
+**Do not issue RTs to every SPA by default** without weighing risks and benefits.
 
-## 7. Mobile: Keychain và Android Keystore giải quyết phần nào?
+## 7. Mobile: how much do Keychain and Android Keystore solve?
 
-Một ứng dụng mobile là **public client**: người dùng hoặc kẻ tấn công sở hữu thiết bị có thể phân tích binary và môi trường chạy. Secret nhúng trong app không phải bằng chứng confidential client.
+A mobile app is a **public client**: a user or attacker holding the device can inspect the binary and runtime environment. A secret embedded in the app is not proof of a confidential client.
 
 ### iOS/iPadOS: Keychain
 
-**Keychain** cung cấp cơ chế lưu credential do hệ điều hành quản lý. Khi lưu RT, ứng dụng cần chọn access-control/accessibility phù hợp với rủi ro và trải nghiệm, ví dụ hạn chế khả năng truy cập khi thiết bị khóa, quyết định dữ liệu có được sao lưu/đồng bộ hay không theo thuộc tính nền tảng.
+**Keychain** provides an OS-managed credential storage mechanism. When storing an RT, the app must select access-control/accessibility attributes suited to risk and UX—for instance, restricting access while the device is locked and deciding whether data is backed up/synced per platform attributes.
 
-Không phải mọi Keychain item đều tự gắn với Secure Enclave, và không phải mọi ứng dụng dùng Keychain đều có khả năng chống thiết bị đã bị jailbreak/chiếm quyền. Cần phân biệt **lưu một chuỗi RT** với **giữ khóa riêng không thể xuất để chứng minh sở hữu token**.
+Not every Keychain item is automatically tied to the Secure Enclave, and not every app using Keychain can withstand a jailbroken/compromised device. Distinguish **storing an RT string** from **holding a non-exportable private key to prove token possession**.
 
-### Android: Keystore và lưu dữ liệu được bảo vệ
+### Android: Keystore and protected data storage
 
-**Android Keystore** hỗ trợ quản lý khóa mã hóa với các thuộc tính bảo vệ của nền tảng, có thể có hardware-backed security theo thiết bị. Một thiết kế thường dùng khóa được quản lý bởi Keystore để bảo vệ dữ liệu RT được lưu ở vị trí thích hợp, với kiểm soát truy cập/app sandbox và chính sách backup rõ ràng.
+**Android Keystore** supports cryptographic key management with platform protection properties, potentially hardware-backed depending on the device. A common pattern uses a Keystore-managed key to protect RT data stored in an appropriate location, with app-sandbox access controls and an explicit backup policy.
 
-**Keystore không mặc nhiên là nơi lưu trực tiếp mọi chuỗi RT**; nó chủ yếu hỗ trợ quản lý khóa và hoạt động mật mã. Cần chọn thư viện/cách lưu dữ liệu được hỗ trợ, tránh tự viết crypto tùy tiện.
+**Keystore is not by default a direct storage container for arbitrary RT strings**; it primarily manages keys and cryptographic operations. Choose supported libraries/storage mechanisms and avoid rolling ad-hoc cryptography.
 
-### Nguyên tắc chung cho mobile
+### General mobile principles
 
-1. Dùng **Authorization Code + PKCE** với trình duyệt hệ thống, tránh thu thập mật khẩu trong webview tùy tiện.
-2. Chỉ cấp RT khi cần duy trì phiên và AS cho phép.
-3. Lưu RT trong cơ chế credential bảo vệ của OS, không trong preference/file/log dạng rõ.
-4. Giới hạn backup/cloud sync theo chính sách; RT có thể là credential gắn với một thiết bị/khóa và không nên bị copy sang thiết bị khác.
-5. Khi app logout hoặc tài khoản bị vô hiệu, xóa RT local và yêu cầu thu hồi tại AS khi khả thi.
-6. Khi dùng sender-constrained token, bảo vệ private key tương ứng và xử lý mất/đổi khóa.
-7. Không giả định Keychain/Keystore ngăn mọi mã độc chạy với quyền hoặc ngữ cảnh tương đương ứng dụng.
+1. Use **Authorization Code + PKCE** with the system browser; avoid capturing passwords in arbitrary webviews.
+2. Issue an RT only when session persistence is needed and permitted by the AS.
+3. Store RTs in OS-protected credential mechanisms, never in plaintext preferences/files/logs.
+4. Restrict backup/cloud sync per policy; an RT may be a device/key-bound credential that must not be copied to another device.
+5. On app logout or account disablement, delete the local RT and request AS revocation when feasible.
+6. When using sender-constrained tokens, protect the corresponding private key and handle key loss/rotation.
+7. Do not assume Keychain/Keystore stops malware running with equivalent app permissions or context.
 
-## 8. Desktop, CLI và thiết bị hạn chế tài nguyên
+## 8. Desktop, CLI, and resource-constrained devices
 
-### 8.1 Ứng dụng desktop
+### 8.1 Desktop applications
 
-Desktop app thường là public client, dù phần mềm được cài trên máy doanh nghiệp. Nơi lưu RT có thể là:
+Desktop apps are typically public clients, even when installed on corporate machines. RT storage options include:
 
-- Windows Credential Manager/DPAPI theo thiết kế hệ điều hành.
+- Windows Credential Manager/DPAPI per OS design.
 - macOS Keychain.
-- Secret Service/keyring phù hợp trên Linux khi khả dụng.
-- Một kho file được mã hóa với khóa tách biệt, nếu hệ điều hành và mô hình đe dọa cho phép.
+- Appropriate Linux Secret Service/keyring when available.
+- An encrypted file store with a separate key, if OS and threat model permit.
 
-Không nên mặc định **file .json hoặc .env trong thư mục home** là secret vault. Cần xét permission file, full-disk encryption, backup, EDR, malware, nhiều user và việc một process khác có thể đọc dữ liệu.
+Do not assume a **`.json` or `.env` file in the home directory** is a secret vault. Consider file permissions, full-disk encryption, backups, EDR, malware, multiple users, and whether other processes can read the data.
 
-### 8.2 CLI và developer tool
+### 8.2 CLIs and developer tools
 
-CLI dùng OAuth để đăng nhập vào dịch vụ thường phải lưu phiên qua nhiều lần chạy. Nếu không có OS keyring, việc yêu cầu người dùng đăng nhập lại hoặc dùng credential ngắn hạn có thể an toàn hơn lưu RT dạng rõ.
+CLIs using OAuth to log into services often must persist sessions across runs. Without an OS keyring, asking the user to log in again or using short-lived credentials may be safer than storing plaintext RTs.
 
-Những rủi ro đặc trưng:
+Characteristic risks:
 
-- In RT ra terminal hoặc file debug; token đi vào terminal scrollback/log.
-- Truyền RT dưới dạng **tham số dòng lệnh** có thể xuất hiện trong shell history hoặc thông tin process trên một số hệ thống.
-- Đặt RT trong biến môi trường rồi vô tình in toàn bộ environment trong crash report hoặc build log.
-- Copy file cấu hình chứa RT vào container image, git repository hoặc artifact CI.
-- Dùng chung RT của tài khoản cá nhân cho script chạy CI/CD.
+- Printing the RT to the terminal or debug files; the token enters terminal scrollback/logs.
+- Passing the RT as a **command-line argument**, which can appear in shell history or process listings on some systems.
+- Placing the RT in an environment variable and accidentally dumping the full environment in crash reports or build logs.
+- Copying configuration files containing RTs into container images, git repositories, or CI artifacts.
+- Sharing a personal account's RT for CI/CD scripts.
 
-Với CI/CD hoặc automation máy–máy, nên ưu tiên cơ chế credential dành cho workload/client và token ngắn hạn phù hợp; không lưu RT phiên cá nhân chỉ để script tiện chạy.
+For CI/CD or machine-to-machine automation, prefer workload/client credentials and appropriate short-lived tokens; never store a personal session RT merely for script convenience.
 
 ### 8.3 IoT/edge/offline
 
-Thiết bị phân tán có thể khó bảo vệ khóa, không có màn hình đăng nhập hoặc bị mất kết nối dài ngày. Cần quyết định **có nên cấp RT không**, giới hạn hạn tuyệt đối/inactivity và quy trình thay thế thiết bị.
+Distributed devices may struggle to protect keys, lack login screens, or stay disconnected for days. Decide **whether to issue an RT at all**, bound absolute/inactivity lifetimes, and define device replacement procedures.
 
-Nếu có secure element/TPM, có thể giữ khóa sender-constraining ở phần cứng; vẫn cần bảo vệ firmware, cập nhật bảo mật, chứng chỉ và khả năng vô hiệu thiết bị khi mất.
+If a secure element/TPM is available, sender-constraining keys can reside in hardware; firmware, security updates, certificates, and stolen-device invalidation still require protection.
 
-Một thiết bị offline không thể tự chứng minh với AS rằng RT vẫn chưa bị thu hồi; khả năng refresh chỉ được quyết định khi kết nối lại và AS áp trạng thái hiện hành.
+An offline device cannot prove to the AS on its own that an RT has not been revoked; refresh eligibility is determined only upon reconnection when the AS applies current state.
 
-## 9. Backend confidential client: lưu RT như một bí mật phía server
+## 9. Backend confidential client: storing RTs as server-side secrets
 
-Ở confidential client, backend có thể xác thực client tại AS bằng credential phù hợp (client secret, private_key_jwt, mTLS). RT được lưu phía server và không cần xuất hiện ở frontend.
+In a confidential client, the backend can authenticate to the AS using appropriate credentials (client secret, `private_key_jwt`, mTLS). The RT is stored server-side and never needs to reach the frontend.
 
-### Mô hình lưu và ràng buộc phiên
+### Storage and session-binding model
 
 ~~~text
 SessionTokenRecord
-    session_id              // định danh phiên nội bộ
-    principal_id            // user nội bộ đã xác minh
-    issuer                  // AS phát hành
-    client_id               // client được cấp RT
-    tenant_context          // nếu policy cần
-    encrypted_refresh_token // ciphertext được bảo vệ
-    token_family_id         // khi dùng rotation, metadata riêng
-    generation              // phiên bản dùng cho optimistic locking
+    session_id              // internal session identifier
+    principal_id            // verified internal user
+    issuer                  // issuing AS
+    client_id               // client issued the RT
+    tenant_context          // if required by policy
+    encrypted_refresh_token // protected ciphertext
+    token_family_id         // when using rotation, separate metadata
+    generation              // version used for optimistic locking
     access_token_expiry
     absolute_session_expiry
     last_used_at
     status                  // ACTIVE / REVOKED / EXPIRED
 ~~~
 
-Đây là cấu trúc minh họa, **không phải schema chuẩn OAuth**. Không cần lưu mọi trường nếu hệ thống không dùng đến; cũng không được dùng một token family ID tự đoán để thay xác minh grant ở AS.
+This is an illustrative structure, **not a standard OAuth schema**. Unused fields do not need to be stored, and a guessable token family ID must never substitute for AS grant verification.
 
-Yêu cầu thiết kế:
+Design requirements:
 
-- **Bảo vệ dữ liệu ở rest** bằng giải pháp phù hợp như envelope encryption với KMS/key manager, hoặc kho bí mật có phân quyền chặt.
-- **Bảo vệ khóa riêng**: key mã hóa không hardcode cạnh dữ liệu token, không chia sẻ cho mọi service.
-- **Hạn quyền đọc:** Chỉ service/quy trình chịu trách nhiệm refresh được đọc RT cần thiết; tránh cho hệ thống reporting hoặc worker không liên quan quyền đọc.
-- **Ràng buộc đúng phiên/user/client/issuer:** Không lấy RT của phiên A để refresh cho phiên B hoặc gửi tới token endpoint của issuer khác.
-- **Bảo vệ backup, snapshot, replica và log:** Mã hóa DB không đủ nếu bản backup chứa bản rõ token/khóa hoặc audit log đã ghi RT.
-- **Xóa khi hết hiệu lực:** Có retention và quy trình xóa credential phù hợp với revocation/logout và nhu cầu audit.
-- **Chống truy cập chéo tenant:** Bảng token store chứa RT nhạy cảm; mapping theo tenant/user phải kiểm quyền truy cập ở phía server.
+- **Protect data at rest** with an appropriate solution such as envelope encryption using KMS/key manager, or a tightly access-controlled secret store.
+- **Protect keys separately**: encryption keys must not be hardcoded beside token data or shared across every service.
+- **Restrict read permissions:** Only the service/workflow responsible for refreshing should read required RTs; avoid granting read access to reporting systems or unrelated workers.
+- **Bind accurately to session/user/client/issuer:** Never use session A's RT to refresh session B or send it to another issuer's token endpoint.
+- **Protect backups, snapshots, replicas, and logs:** DB encryption is insufficient if backups hold plaintext tokens/keys or audit logs recorded the RT.
+- **Delete upon expiration:** Have retention and deletion procedures aligned with revocation/logout and audit needs.
+- **Prevent cross-tenant access:** Token store tables contain sensitive RTs; tenant/user mappings must enforce server-side authorization checks.
 
-**Mã hóa ở rest không thay access control.** Nếu một service bị chiếm quyền có cả RT ciphertext lẫn quyền gọi KMS giải mã, attacker vẫn có thể lấy RT. Cần giảm blast radius, giám sát và khả năng thu hồi.
+**Encryption at rest does not replace access control.** If a compromised service has both RT ciphertext and KMS decryption access, an attacker can still obtain the RT. Minimize blast radius, monitor, and maintain revocation capability.
 
-## 10. Refresh token rotation và yêu cầu lưu phiên bản mới
+## 10. Refresh token rotation and persisting the new version
 
-**Refresh token rotation** là mô hình trong đó AS cấp RT mới khi client dùng RT hiện tại để refresh, đồng thời vô hiệu RT cũ theo quy tắc của AS.
+**Refresh token rotation** is a model where the AS issues a new RT when the client uses the current RT to refresh, while invalidating the old RT per AS rules.
 
 ~~~mermaid
 sequenceDiagram
@@ -300,52 +300,52 @@ sequenceDiagram
     participant S as Secure token store
     participant AS as Authorization Server
 
-    C->>S: Đọc RT thế hệ 1
+    C->>S: Read generation-1 RT
     S-->>C: RT-1
     C->>AS: POST /token grant_type=refresh_token, RT-1
-    AS->>AS: Xác minh RT-1, client, policy
+    AS->>AS: Verify RT-1, client, policy
     AS-->>C: AT-2 + RT-2
-    C->>S: Ghi RT-2 thay RT-1 và cập nhật generation
-    S-->>C: Commit thành công
-    Note over C,S: Những lần refresh sau chỉ dùng RT-2
+    C->>S: Write RT-2 replacing RT-1 and update generation
+    S-->>C: Commit succeeded
+    Note over C,S: Subsequent refreshes use only RT-2
 ~~~
 
-Các điểm cần lưu ý:
+Points to note:
 
-- **RT-1 sau khi được đổi không nên được dùng lại** nếu AS đã vô hiệu nó.
-- Client phải lưu **RT-2** trước khi xóa trạng thái cần thiết để những request sau không tiếp tục dùng RT-1.
-- Nếu kết quả refresh trả thêm scope hoặc thời hạn khác dự đoán, client phải xử lý **quyền thực sự được cấp**.
-- Token endpoint phải được gọi qua TLS, có client authentication/binding khi profile yêu cầu.
-- Ghi RT mới phải được bảo vệ khỏi crash, race condition và ghi đè bởi request cũ.
+- **RT-1 must not be reused after being exchanged** if the AS has invalidated it.
+- The client must persist **RT-2** before clearing state needed so subsequent requests do not keep using RT-1.
+- If the refresh result returns narrower scopes or a different lifetime than expected, the client must handle the **actually granted permissions**.
+- The token endpoint must be called over TLS, with client authentication/binding when required by profile.
+- Writing the new RT must be protected against crashes, race conditions, and overwrites by stale requests.
 
-### Reuse detection và token family
+### Reuse detection and token families
 
-AS có thể liên kết các RT trong một **token family** để nhận biết một RT đã bị dùng lại sau rotation. Reuse có thể là dấu hiệu bị đánh cắp; nhiều triển khai phản ứng bằng cách vô hiệu family/phiên liên quan và yêu cầu xác thực lại.
+The AS can link RTs in a **token family** to recognize when an RT is reused after rotation. Reuse may indicate theft; many implementations respond by invalidating the related family/session and requiring re-authentication.
 
-Nhưng **reuse không tự chứng minh có tấn công**. Hai tab cùng refresh, một request retry sau lỗi mạng, hoặc client chưa lưu RT-2 có thể gây reuse do lỗi ứng dụng. Cần thiết kế để giảm race và có policy xử lý sự cố theo rủi ro.
+However, **reuse does not automatically prove an attack**. Two tabs refreshing simultaneously, a request retry after a network error, or a client failing to persist RT-2 can trigger reuse from an application bug. Design to minimize races and maintain risk-based incident policies.
 
-**Không tự viết logic cho client rằng “nếu RT-1 bị từ chối thì vẫn thử liên tục đến khi thành công”**: hành vi đó có thể làm tăng mức nghi ngờ tấn công, gây khóa phiên hoặc lặp lỗi.
+**Never write client logic saying "if RT-1 is rejected, keep retrying until it succeeds"**: such behavior can elevate attack suspicion, trigger session lockouts, or loop errors.
 
-## 11. Concurrent refresh: bài toán nhiều request và nhiều tab
+## 11. Concurrent refreshes: the multi-request and multi-tab problem
 
-Đây là lỗi phổ biến dù đã chọn kho lưu RT khá tốt.
+This is a common bug even when a solid RT store is chosen.
 
-Giả sử access token hết hạn và ba request API cùng lúc nhận 401:
+Suppose the access token expires and three API requests simultaneously receive 401:
 
 ~~~text
-Request A -> refresh dùng RT-1
-Request B -> refresh dùng RT-1
-Request C -> refresh dùng RT-1
+Request A -> refreshes using RT-1
+Request B -> refreshes using RT-1
+Request C -> refreshes using RT-1
 
-AS nhận A trước -> phát RT-2, vô hiệu RT-1
-AS nhận B/C sau -> RT-1 không còn hợp lệ, có thể kích hoạt reuse detection
+AS receives A first -> issues RT-2, invalidates RT-1
+AS receives B/C next -> RT-1 is no longer valid, potentially triggering reuse detection
 ~~~
 
 ### Single-flight refresh
 
-**Single-flight** là nguyên tắc: trong một vùng quản lý phiên, nếu đã có một tác vụ refresh đang chạy, những request khác **chờ cùng kết quả** thay vì gửi nhiều yêu cầu dùng chung RT.
+**Single-flight** is the principle that within a session-management scope, if a refresh operation is already running, other requests **wait on the same result** instead of sending multiple requests sharing the RT.
 
-Mã giả của một client manager:
+Pseudocode for a client manager:
 
 ~~~text
 function getValidAccessToken(session):
@@ -355,7 +355,7 @@ function getValidAccessToken(session):
     return singleFlight.forKey(session.id, async function():
         latest = tokenStore.load(session.id)
 
-        // Double-check sau khi vào vùng được đồng bộ:
+        // Double-check after entering synchronized section:
         if latest.accessTokenIsUsableWithSafetyMargin():
             return latest.accessToken
 
@@ -376,70 +376,70 @@ function getValidAccessToken(session):
     )
 ~~~
 
-Mã giả **không phải triển khai production**. Nó cần bổ sung xử lý cancellation, timeout, lỗi mạng, rate limiting, client authentication, kết quả token endpoint và bảo vệ secret trong memory.
+This pseudocode **is not a production implementation**. It must add cancellation handling, timeouts, network errors, rate limiting, client authentication, token endpoint result validation, and in-memory secret protection.
 
-### Trên một process chưa đủ
+### Single-process locking is not enough
 
-Một **mutex trong memory** chỉ đồng bộ những request trong process đó. Với BFF có nhiều instance hoặc SPA nhiều tab, vẫn có thể xảy ra refresh cùng RT từ nhiều nơi.
+An **in-memory mutex** only synchronizes requests within that process. In a multi-instance BFF or a multi-tab SPA, refreshes using the same RT can still happen from multiple places.
 
-Các phương án tùy kiến trúc:
+Options by architecture:
 
-- **Backend nhiều instance:** khóa phân tán, optimistic concurrency qua database generation hoặc một dịch vụ quản lý token tập trung. Phải xử lý tình huống RT đã được AS rotate nhưng DB commit thất bại.
-- **SPA nhiều tab:** cơ chế phối hợp tab như BroadcastChannel hoặc lock API được browser hỗ trợ có thể giảm request trùng, nhưng không biến storage thành an toàn khỏi XSS. Các tab phải nhận được thông tin phiên bản token mới nhất theo chính sách.
-- **Mobile nhiều worker:** một token manager/service duy nhất điều phối refresh và cập nhật Keychain/Keystore-protected storage.
-- **Desktop nhiều tiến trình:** file lock, IPC hoặc một credential broker nếu có, không cho các process tự refresh cùng RT mà thiếu đồng bộ.
+- **Multi-instance backend:** distributed locks, optimistic concurrency via database generation, or a centralized token management service. Must handle the case where the AS rotated the RT but the DB commit failed.
+- **Multi-tab SPA:** tab-coordination mechanisms like BroadcastChannel or browser-supported lock APIs can reduce duplicate requests, though they do not make storage safe from XSS. Tabs must receive the latest token version per policy.
+- **Multi-worker mobile:** a single token manager/service coordinates refreshes and updates Keychain/Keystore-protected storage.
+- **Multi-process desktop:** file locks, IPC, or a credential broker if available; never let processes refresh the same RT independently without synchronization.
 
-### Lỗi khó: AS đã đổi RT nhưng response bị mất
+### Hard failure: AS rotated the RT, yet the response was lost
 
 ~~~text
-1. Client gửi RT-1.
-2. AS nhận và xử lý thành công, phát RT-2, vô hiệu RT-1.
-3. Kết nối đứt trước khi client nhận RT-2.
-4. Client chỉ còn RT-1.
-5. Retry RT-1 có thể bị xem là reuse.
+1. Client sends RT-1.
+2. AS receives and processes successfully, issues RT-2, invalidates RT-1.
+3. Connection drops before client receives RT-2.
+4. Client holds only RT-1.
+5. Retrying RT-1 may be treated as reuse.
 ~~~
 
-Client **không thể bảo đảm tự khôi phục RT-2** nếu không nhận được giá trị đó. Không nên tự tạo một RT mới hoặc sửa chữ ký. Hành vi phục hồi phụ thuộc hợp đồng và chính sách AS: có thể phải yêu cầu đăng nhập/ủy quyền lại. Nếu nhà cung cấp có cơ chế xử lý retry an toàn được tài liệu hóa, mới áp dụng đúng hợp đồng đó.
+The client **cannot reliably recover RT-2 on its own** without receiving that value. Do not fabricate a new RT or tamper with signatures. Recovery behavior depends on the AS contract and policy: re-login/re-authorization may be required. Only if the provider has a documented safe retry mechanism should that exact contract be applied.
 
-**Atomic local write giải quyết tính nhất quán khi nhận được RT mới; nó không giải quyết được mọi lỗi mất response giữa hai hệ thống.**
+**Atomic local writes solve consistency once the new RT is received; they do not solve every lost-response failure between two systems.**
 
-## 12. Phân biệt làm mới access token với refresh token rotation
+## 12. Distinguishing access token refresh from refresh token rotation
 
-Một số luồng cấp token cần tách:
+Separate these token-issuance concepts:
 
-- **Access token refresh:** dùng RT hợp lệ để xin AT mới.
-- **Refresh token rotation:** việc AS cũng cấp **RT mới** và vô hiệu RT cũ.
-- **Refresh token reuse detection:** kiểm tra RT cũ được sử dụng lại sau rotation hoặc vi phạm chính sách.
-- **Refresh token revocation:** vô hiệu RT theo yêu cầu người dùng, client, quản trị viên hoặc AS.
-- **Session expiration:** kết thúc phiên do timeout, inactivity hoặc chính sách đăng nhập.
+- **Access token refresh:** using a valid RT to request a new AT.
+- **Refresh token rotation:** the AS also issuing a **new RT** and invalidating the old RT.
+- **Refresh token reuse detection:** checking whether an old RT was reused after rotation or policy violation.
+- **Refresh token revocation:** invalidating an RT upon user, client, administrator, or AS action.
+- **Session expiration:** ending a session due to timeout, inactivity, or login policy.
 
-Không phải mọi lần xin AT mới đều bắt buộc trả RT mới theo mọi profile. Nếu AS không trả RT mới ở một phản hồi mà hợp đồng cho phép giữ RT cũ, client phải xử lý đúng. Không tự xóa RT còn hợp lệ chỉ vì response thiếu trường refresh_token, nhưng cũng **không giữ RT cũ nếu AS báo nó đã rotate/vô hiệu**. Hành vi cuối cùng phải theo AS đã đăng ký.
+Not every request for a new AT is required to return a new RT under every profile. If the AS does not return a new RT in a response where the contract keeps the old RT, the client must handle that properly. Do not automatically delete a still-valid RT just because the response lacks a `refresh_token` field, yet **do not keep the old RT if the AS indicates it was rotated/invalidated**. Final behavior must follow the registered AS contract.
 
-Ngoài ra, một AT mới được cấp sau refresh **không chứng minh** người dùng vừa đăng nhập hoặc vừa thực hiện MFA. Nếu giao dịch yêu cầu xác thực gần đây, phải kiểm **auth_time/max_age** theo OIDC hoặc policy step-up phù hợp.
+Furthermore, a new AT issued after a refresh **does not prove** the user just logged in or completed MFA. If a transaction requires recent authentication, check **`auth_time`/`max_age`** per OIDC or an appropriate step-up policy.
 
-## 13. Sender-constraining: giảm rủi ro bản sao RT được dùng ở nơi khác
+## 13. Sender-constraining: reducing the risk of a copied RT being used elsewhere
 
-**Bearer RT** có nguy cơ bị sao chép và dùng bởi bên khác nếu AS không có lớp binding thích hợp. OAuth 2.0 Security Best Current Practice (RFC 9700) yêu cầu với **public clients**, refresh token phải được bảo vệ bằng một trong hai hướng: **sender-constrained refresh token** hoặc **refresh token rotation**.
+A **bearer RT** carries the risk of being copied and used by another party unless the AS enforces an appropriate binding layer. OAuth 2.0 Security Best Current Practice (RFC 9700) requires that for **public clients**, refresh tokens be protected by one of two approaches: **sender-constrained refresh tokens** or **refresh token rotation**.
 
-### Sender-constrained RT có ý nghĩa gì?
+### What does a sender-constrained RT mean?
 
-AS ràng buộc RT với một khóa/chứng chỉ hoặc phương thức proof của client. Khi RT được gửi tới token endpoint, bên gửi phải chứng minh đang sở hữu credential ràng buộc phù hợp. Chỉ có **chuỗi RT** không đủ để đổi token nếu AS thực thi binding đúng.
+The AS binds the RT to a client key/certificate or proof method. When the RT is sent to the token endpoint, the sender must prove possession of the bound credential. Simply having the **RT string** is insufficient to exchange tokens when the AS enforces binding properly.
 
-Một số mô hình liên quan:
+Related models:
 
-| Cơ chế | Ý tưởng | Giới hạn |
+| Mechanism | Idea | Limitations |
 | --- | --- | --- |
-| **DPoP** | Proof của khóa bất đối xứng gắn với request/token theo profile. | Khóa cần được bảo vệ; script độc hại có thể tận dụng khóa nếu chạy trong ngữ cảnh client. |
-| **mTLS binding** | Sử dụng khóa/chứng chỉ của client trong TLS và kiểm binding. | Phù hợp nhiều backend/workload; quản lý chứng chỉ và kết nối có chi phí. |
-| **Refresh token rotation** | RT cũ hết hiệu lực khi RT mới được cấp; AS có thể nhận biết reuse. | Không bảo đảm chống lộ lần đầu; race/retry gây phức tạp và cần AS hỗ trợ. |
+| **DPoP** | Asymmetric key proof bound to request/token per profile. | Key must be protected; malicious scripts can still leverage the key if executing within the client context. |
+| **mTLS binding** | Uses client key/certificate in TLS and verifies binding. | Suited to many backends/workloads; certificate and connection management add overhead. |
+| **Refresh token rotation** | Old RT becomes invalid when new RT is issued; AS can detect reuse. | Does not guarantee stopping first-use exposure; races/retries add complexity and require AS support. |
 
-Với DPoP/mTLS, cần kiểm **ràng buộc ở token endpoint** theo giao thức; chỉ thêm một header hoặc bật TLS thường không đủ. Với client bị chiếm quyền hoàn toàn, attacker vẫn có thể lợi dụng môi trường hợp lệ để yêu cầu refresh dù không trích xuất được khóa.
+With DPoP/mTLS, **binding must be verified at the token endpoint** per protocol; merely adding a header or enabling standard TLS is insufficient. When a client is completely compromised, an attacker can still abuse the legitimate environment to request refreshes even without extracting the key.
 
-**Sender-constraining không làm scope rộng trở thành an toàn.** RT và những AT cấp từ nó cần scope/audience hẹp và chính sách phù hợp.
+**Sender-constraining does not make broad scopes safe.** The RT and the ATs issued from it still need narrow scopes/audiences and proper policies.
 
-## 14. Một request refresh an toàn gửi gì và đi đâu?
+## 14. What does a secure refresh request send and where does it go?
 
-Ví dụ client gửi refresh token tới **token endpoint**:
+Example of a client sending a refresh token to the **token endpoint**:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -449,9 +449,9 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=EXAMPLE_REFRESH_TOKEN&client_id=dashboard-public
 ~~~
 
-Đây là **request minh họa**: phải truyền qua **HTTPS**, và nếu profile/client đăng ký yêu cầu DPoP, mTLS hoặc xác thực client thì phải thêm/cấu hình đúng bằng chứng tương ứng. Không dùng chuỗi giả này như credential thực.
+This is an **illustrative request**: it must travel over **HTTPS**, and if the profile/client registration requires DPoP, mTLS, or client authentication, the corresponding proof must be attached/configured properly. Never use this dummy string as a real credential.
 
-Một phản hồi thành công có thể là:
+A successful response may be:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -468,181 +468,181 @@ Pragma: no-cache
 }
 ~~~
 
-Trong ví dụ này AS thực hiện rotation. **900 giây** chỉ là giá trị minh họa cho AT, không phải thời hạn RT hay giá trị mặc định khuyến nghị.
+In this example the AS performs rotation. **900 seconds** is only an illustrative value for the AT, not the RT's lifetime or a recommended default.
 
-Trên client:
+On the client:
 
-1. Chỉ gửi RT tới token endpoint **đã xác minh thuộc issuer tin cậy**.
-2. Không cho thư viện HTTP tự chuyển request chứa RT sang HTTP hoặc host khác khi redirect.
-3. Không log body request, Authorization header/client assertion hoặc response có token.
-4. Xác thực client theo loại client và cấu hình AS; **client_id của public client không phải bí mật**.
-5. Cập nhật AT/RT **theo response thực tế**, không giả định phạm vi hoặc RT có luôn thay đổi.
-6. Xử lý lỗi như **invalid_grant** theo chính sách: RT có thể hết hạn, bị thu hồi, đã dùng lại hoặc không đúng client.
-7. Khi lỗi, không gửi RT tới Orders API hoặc thử dùng RT thay AT.
+1. Send the RT only to a token endpoint **verified to belong to a trusted issuer**.
+2. Do not allow the HTTP library to automatically follow redirects of an RT-bearing request to HTTP or another host.
+3. Do not log request bodies, Authorization headers/client assertions, or responses containing tokens.
+4. Authenticate the client per client type and AS configuration; a **public client's `client_id` is not a secret**.
+5. Update AT/RT **according to the actual response**, never assuming scope or that the RT always changes.
+6. Handle errors like **`invalid_grant`** per policy: the RT may be expired, revoked, reused, or for the wrong client.
+7. On failure, never send the RT to the Orders API or try using the RT in place of an AT.
 
-## 15. XSS, CSRF, CORS và SameSite ảnh hưởng tới RT ra sao?
+## 15. How do XSS, CSRF, CORS, and SameSite affect RTs?
 
-Những khái niệm này thường bị trộn lẫn.
+These concepts are frequently conflated.
 
-### XSS: mã độc chạy trong origin của ứng dụng
+### XSS: malicious code executing within the application's origin
 
-Nếu một script độc hại chạy với quyền của SPA:
+If a malicious script runs with the SPA's privileges:
 
-- Nó có thể đọc RT ở storage mà JavaScript cùng origin truy cập được.
-- Nó có thể gọi những hàm đang giữ token trong memory hoặc kích hoạt refresh.
-- Nó có thể gửi request nghiệp vụ bằng phiên hợp lệ dù không nhìn thấy cookie HttpOnly.
+- It can read RTs from storage accessible to same-origin JavaScript.
+- It can invoke functions holding tokens in memory or trigger refreshes.
+- It can send business requests using the valid session even when it cannot see HttpOnly cookies.
 
-Biện pháp nền tảng: encode output đúng ngữ cảnh, chống injection/DOM XSS, Content Security Policy, quản trị dependency và script bên thứ ba, hạn quyền của các API nhạy cảm.
+Foundational defenses: context-aware output encoding, preventing injection/DOM XSS, Content Security Policy, managing dependencies and third-party scripts, and least-privilege APIs.
 
-### CSRF: trình duyệt tự gửi cookie trong yêu cầu ngoài ý muốn
+### CSRF: the browser automatically attaches cookies in unintended requests
 
-Với mô hình **BFF session cookie**, browser có thể gửi cookie tự động theo thuộc tính cookie và ngữ cảnh request. Vì vậy endpoint thay đổi trạng thái cần kiểm **CSRF** phù hợp (SameSite, kiểm Origin/Referer, CSRF token hoặc cơ chế theo thiết kế).
+With the **BFF session cookie** model, the browser may send cookies automatically depending on cookie attributes and request context. Therefore, state-changing endpoints need appropriate **CSRF** checks (SameSite, Origin/Referer validation, CSRF tokens, or design-specific mechanisms).
 
-**HttpOnly chống đọc cookie bằng JS, không tự chống mọi CSRF.**
+**HttpOnly prevents JS from reading cookies; it does not automatically prevent all CSRF.**
 
-### CORS: quy tắc đọc phản hồi giữa các origin
+### CORS: rules for reading responses across origins
 
-CORS kiểm soát khả năng JavaScript ở một origin đọc response từ origin khác theo chính sách browser. **CORS không phải cơ chế xác thực client hay chứng minh chủ sở hữu RT**.
+CORS governs whether JavaScript on one origin may read responses from another origin under browser policy. **CORS is not a client authentication mechanism or proof of RT ownership.**
 
-Token endpoint chỉ nên mở CORS theo kiến trúc public client mà AS hỗ trợ, không bật wildcard với credential một cách tùy tiện. Một backend không chịu ràng buộc browser CORS giống SPA, nên không thể dùng CORS làm lớp bảo vệ duy nhất trước việc RT bị sử dụng sai.
+The token endpoint should enable CORS only as needed for AS-supported public client architectures, never blindly enabling wildcards with credentials. A backend is not constrained by browser CORS like an SPA, so CORS can never serve as the sole defense against RT misuse.
 
-### SameSite: ảnh hưởng việc cookie được gửi xuyên site
+### SameSite: affects cross-site cookie transmission
 
-SameSite có thể giảm một số kiểu CSRF nhưng không thay anti-CSRF token/Origin validation trong mọi trường hợp. Các luồng OIDC, domain, iframe, cross-origin và cookie partitioning có thể cần đánh giá riêng; không chọn SameSite=Strict/Lax/None chỉ vì một ví dụ trên Internet.
+SameSite can reduce some CSRF vectors, yet does not replace anti-CSRF tokens/Origin validation in all scenarios. OIDC flows, domains, iframes, cross-origin calls, and cookie partitioning require dedicated analysis; never pick SameSite=Strict/Lax/None merely from an online snippet.
 
-## 16. Backup, log và crash report: nơi RT bị quên
+## 16. Backups, logs, and crash reports: where RTs are forgotten
 
-Một nơi lưu RT có vẻ an toàn nhưng credential có thể bị sao chép sang môi trường khác:
+An RT storage location may look secure, yet credentials can still be copied into other environments:
 
-| Đường rò rỉ | Ví dụ | Cách kiểm soát |
+| Leak vector | Example | Control |
 | --- | --- | --- |
-| **Application log** | Log toàn bộ token response sau refresh. | Redact fields access_token, refresh_token, client_secret, assertion. |
-| **Gateway/proxy log** | Ghi POST body của token endpoint. | Không log body nhạy cảm; phân quyền và retention log. |
-| **Crash report/analytics** | Tự thu thập toàn bộ preferences hoặc network trace. | Lọc dữ liệu trước khi gửi; test crash reporting. |
-| **Backup/snapshot** | RT nằm trong SQLite/preferences/database backup. | Mã hóa và hạn quyền backup; loại trừ dữ liệu phiên khi phù hợp. |
-| **Clipboard/screenshot** | Debug UI hiện token để nhân viên copy. | Không hiển thị/cho copy RT trong sản phẩm. |
-| **Git/CI artifact** | File credentials bị commit hoặc bundle vào image. | Secret scanning, ignore rules, credential cho CI riêng và rotation. |
-| **Browser extension/devtools** | Môi trường browser bị mở rộng quyền theo extension hoặc mã độc. | Giảm token trong JS, threat model browser, BFF nếu phù hợp. |
-| **Shared workstation** | Một user khác đọc file token trên máy dùng chung. | OS credential store, phân quyền tài khoản và logout đúng. |
+| **Application logs** | Logging the entire token response after refresh. | Redact `access_token`, `refresh_token`, `client_secret`, and assertion fields. |
+| **Gateway/proxy logs** | Recording POST bodies of the token endpoint. | Do not log sensitive bodies; restrict log access and retention. |
+| **Crash reports/analytics** | Automatically capturing all preferences or network traces. | Scrub data before sending; test crash reporting. |
+| **Backups/snapshots** | RT inside SQLite/preferences/database backups. | Encrypt and restrict backup access; exclude session data where appropriate. |
+| **Clipboard/screenshots** | Debug UI displaying tokens for staff to copy. | Never display/allow copying RTs in production. |
+| **Git/CI artifacts** | Credential files committed or bundled into images. | Secret scanning, ignore rules, separate CI credentials, and rotation. |
+| **Browser extensions/devtools** | Browser environment privileged via extensions or malware. | Minimize tokens in JS, browser threat modeling, BFF where appropriate. |
+| **Shared workstations** | Another user reading token files on a shared machine. | OS credential stores, account permissions, and proper logout. |
 
-Một RT được lưu ở Keychain hoặc secret manager vẫn có thể bị lộ nếu **ứng dụng lấy RT ra rồi in nó vào debug log**. Bảo vệ phải xuyên suốt đường đi **tạo → truyền → lưu → sử dụng → xoay vòng → xóa**.
+An RT stored in Keychain or a secret manager still leaks if the **app retrieves the RT and prints it to a debug log**. Protection must span the entire path **generation → transit → storage → usage → rotation → deletion**.
 
-## 17. Logout, thu hồi và xóa local không phải cùng một việc
+## 17. Logout, revocation, and local deletion are not the same thing
 
-Khi người dùng chọn **Đăng xuất**, thường cần hai hành động khác nhau:
+When a user selects **Log out**, two distinct actions are usually needed:
 
-1. **Xóa hoặc vô hiệu trạng thái client/local session**, để ứng dụng không tiếp tục dùng RT/AT đã lưu.
-2. **Yêu cầu AS thu hồi RT hoặc phiên/sự ủy quyền** khi giao thức và chính sách cho phép, để bản sao đã bị lấy không thể tiếp tục đổi AT mới.
+1. **Clear or invalidate local client/session state**, so the application stops using stored RTs/ATs.
+2. **Ask the AS to revoke the RT or session/grant** when protocol and policy allow, so any previously captured copy cannot keep exchanging for new ATs.
 
-Ví dụ trạng thái:
+State example:
 
 ~~~text
-T0: RT-3 được lưu trên thiết bị.
-T1: Một bản sao RT-3 đã bị lấy (nếu không sender-constrained).
-T2: App xóa RT-3 local khi logout.
-T3: Kẻ tấn công thử dùng bản sao RT-3 ở nơi khác.
+T0: RT-3 is stored on the device.
+T1: A copy of RT-3 was captured (if not sender-constrained).
+T2: App deletes local RT-3 on logout.
+T3: Attacker tries using the copied RT-3 elsewhere.
 ~~~
 
-Nếu chỉ làm T2, bản sao có thể vẫn được AS chấp nhận nếu RT chưa bị thu hồi và không có binding/ngăn chặn khác. Vì vậy cần thiết kế revocation server-side hoặc cơ chế quản lý phiên tương ứng.
+Doing only T2 leaves the copy potentially acceptable to the AS if the RT was not revoked and no other binding/block exists. Therefore, server-side revocation or corresponding session management must be designed.
 
-### Revocation không tự làm mọi AT hết hiệu lực ngay
+### Revocation does not immediately invalidate all ATs
 
-OAuth 2.0 token revocation (RFC 7009) cho phép client yêu cầu thu hồi token. Tuy nhiên, **access token JWT đã phát hành** có thể còn được RS chấp nhận tới exp nếu RS chỉ xác minh offline và không kiểm trạng thái thu hồi. Khi nghiệp vụ cần khóa ngay, hãy dùng cơ chế trạng thái/denylist/introspection hoặc policy động với độ trễ được đo.
+OAuth 2.0 token revocation (RFC 7009) lets clients request token revocation. However, **already-issued JWT access tokens** may still be accepted by RSes until `exp` if the RS only verifies offline and checks no revocation state. When immediate cutoff is required by business policy, use state/denylist/introspection or dynamic policies with measured latency.
 
-### Khi người dùng mất thiết bị
+### When a user loses a device
 
-Ứng dụng cần có khả năng:
+The app should support:
 
-- Thu hồi RT và phiên **theo thiết bị** nếu hệ thống có phân biệt phiên/thiết bị.
-- Vô hiệu khóa sender-binding liên quan khi cần.
-- Yêu cầu đăng nhập lại hoặc step-up cho thiết bị mới.
-- Thông báo/ghi nhận sự kiện bảo mật và phát hiện refresh bất thường.
-- Tránh thu hồi nhầm mọi thiết bị nếu mục tiêu chỉ là một phiên, trừ khi risk policy yêu cầu.
+- Revoking RTs and sessions **per device** if the system distinguishes sessions/devices.
+- Invalidating associated sender-binding keys when needed.
+- Requiring re-login or step-up for new devices.
+- Notifying/recording security events and detecting anomalous refreshes.
+- Avoiding accidentally revoking all devices when the goal is one session, unless risk policy requires it.
 
-**Kết thúc local session**, **thu hồi RT**, **thu hồi AT**, **đăng xuất khỏi IdP** và **xóa SSO cookie** có thể là những hành động khác nhau; phải xác định rõ sản phẩm đang hứa thực hiện điều nào.
+**Ending the local session**, **revoking the RT**, **revoking the AT**, **logging out of the IdP**, and **clearing the SSO cookie** can all be separate actions; clearly specify what the product promises to perform.
 
-## 18. Các giới hạn thời gian của refresh token
+## 18. Time boundaries of refresh tokens
 
-Refresh token thường sống lâu hơn access token, nhưng **không có một TTL chuẩn bắt buộc cho mọi sản phẩm**. AS nên có chính sách theo client và rủi ro:
+Refresh tokens generally live longer than access tokens, yet **there is no single mandatory TTL across all products**. The AS should enforce policies per client and risk:
 
-- **Absolute lifetime:** giới hạn cuối cùng của sự ủy quyền/RT hoặc token family.
-- **Inactivity timeout:** tự hết hiệu lực sau khoảng không dùng để refresh.
-- **Session/revocation lifetime:** bị vô hiệu khi logout, khóa tài khoản, rút sự ủy quyền hoặc chính sách an ninh thay đổi.
-- **Scope/audience grant:** refresh không được mở rộng quyền vượt sự ủy quyền gốc.
-- **Client binding:** RT chỉ dùng với client đã được cấp; public client được bảo vệ theo rotation/sender-constraining.
-- **Risk events:** mật khẩu đổi, thiết bị mất, reuse detection, đăng nhập bất thường có thể dẫn tới thu hồi hoặc yêu cầu xác thực lại.
+- **Absolute lifetime:** final limit of the authorization/RT or token family.
+- **Inactivity timeout:** automatically expires after a period without refresh activity.
+- **Session/revocation lifetime:** invalidated upon logout, account lock, authorization withdrawal, or security policy changes.
+- **Scope/audience grant:** refresh must not expand permissions beyond the original authorization.
+- **Client binding:** RT usable only with the issued client; public clients protected via rotation/sender-constraining.
+- **Risk events:** password change, lost device, reuse detection, or anomalous login may trigger revocation or re-authentication.
 
-Một quy tắc cần hiểu đúng: **rotation không nên âm thầm kéo dài vô hạn thời hạn cuối** nếu chính sách tuyệt đối yêu cầu giới hạn tối đa. AS phải quản lý deadline/phiên độc lập với việc phát RT mới.
+A rule to get right: **rotation should not silently extend the final deadline indefinitely** if absolute policy requires a maximum cap. The AS must manage deadlines/sessions independently of issuing new RTs.
 
-Refresh token cũng có thể không phải JWT nên client **không nên tự giải mã để đoán exp**. AS quyết định hiệu lực RT; nếu có metadata về expires_in/expiry theo extension cụ thể thì cần đọc đúng hợp đồng, không áp quy tắc access token JWT lên RT opaque.
+A refresh token may also not be a JWT, so the client **must not decode it to guess `exp`**. The AS determines RT validity; if metadata on `expires_in`/expiry is provided per a specific extension, read the contract properly rather than applying JWT access token rules to opaque RTs.
 
-## 19. Cách xử lý lỗi không tạo thêm rủi ro
+## 19. Handling errors without introducing extra risk
 
-Một số lỗi ở token endpoint phổ biến:
+Common token endpoint errors:
 
-| Tình huống | Hành vi client an toàn |
+| Situation | Safe client behavior |
 | --- | --- |
-| **invalid_grant** | RT/code không hợp lệ, hết hạn, bị thu hồi hoặc vi phạm ràng buộc; xóa trạng thái không dùng được và khởi động lại authorization khi cần. |
-| **invalid_client** | Kiểm cấu hình/auth của confidential client, không retry vô hạn với credential sai. |
-| **Timeout trước khi biết response** | Xem xét khả năng RT đã được AS rotate; không retry mù cùng RT không giới hạn. |
-| **AT bị API trả 401 vì hết hạn** | Nếu policy cho phép, thử refresh có kiểm soát; retry request tối đa theo quy tắc rõ. |
-| **AT bị API trả 401 vì issuer/audience sai** | Refresh đơn thuần thường không chữa lỗi cấu hình; phải kiểm nguyên nhân. |
-| **AT bị API trả 403** | Thiếu scope/permission; không tự xin quyền cao hơn hoặc refresh vô hạn để vượt policy. |
-| **RT mới lưu thất bại** | Không xem việc refresh đã hoàn tất an toàn; áp quy tắc phục hồi hoặc buộc đăng nhập lại. |
-| **Reuse được AS phát hiện** | Xử lý như sự kiện an ninh hoặc lỗi đồng bộ theo mức độ; không cố né việc khóa phiên. |
+| **invalid_grant** | Invalid, expired, revoked, or binding-violating RT/code; clear unusable state and restart authorization when needed. |
+| **invalid_client** | Check confidential client config/auth; do not retry infinitely with wrong credentials. |
+| **Timeout before response arrives** | Account for the possibility that the AS rotated the RT; do not blindly retry the same RT indefinitely. |
+| **AT returns 401 from API due to expiry** | If policy permits, attempt controlled refresh; cap request retries by clear rules. |
+| **AT returns 401 due to wrong issuer/audience** | Simply refreshing usually will not fix misconfiguration; inspect root cause. |
+| **AT returns 403** | Insufficient scope/permission; do not self-request higher privileges or loop refreshes to bypass policy. |
+| **Saving new RT fails** | Do not treat refresh as safely completed; apply recovery rules or force re-login. |
+| **AS detects reuse** | Handle as a security event or synchronization bug per severity; do not try to evade session lockout. |
 
-**Không nên dùng refresh token cho mọi lỗi API**. Phân biệt hết hạn với sai audience, token giả, lỗi mạng, thiếu scope và policy từ chối.
+**Do not use refresh tokens in response to every API error.** Distinguish expiration from wrong audience, forged tokens, network failures, insufficient scope, and policy denials.
 
-### Tránh refresh loop
+### Avoiding refresh loops
 
-Một bug phổ biến:
+A common bug:
 
 ~~~text
-API trả 401
+API returns 401
   -> refresh AT
   -> retry API
-  -> vẫn 401
-  -> refresh tiếp
-  -> retry vô hạn
+  -> still 401
+  -> refresh again
+  -> infinite retry loop
 ~~~
 
-Giới hạn **một refresh attempt cho một vòng xử lý lỗi hợp lệ** và có backoff/circuit breaker khi AS lỗi. Đối với tác vụ gửi dữ liệu hoặc thanh toán, retry API cũng cần kiểm **idempotency** để không tạo giao dịch trùng.
+Limit to **one refresh attempt per valid error-handling cycle** and apply backoff/circuit breakers when the AS fails. For data-mutating or payment operations, API retries must also verify **idempotency** to avoid duplicate transactions.
 
-## 20. Kịch bản tổng hợp: cùng một ứng dụng, ba phương án lưu RT
+## 20. Comprehensive scenario: one app, three RT storage options
 
-Một ứng dụng nhân viên gọi Orders API và muốn giữ phiên qua ngày làm việc.
+An employee application calls the Orders API and wants to maintain sessions across a workday.
 
-### Phương án A: SPA lưu RT trong localStorage
+### Option A: SPA stores RT in localStorage
 
 ~~~text
 Browser
     localStorage: refresh_token = RT-1
-    JavaScript: lấy RT và POST /token
-    API: gọi bằng AT
+    JavaScript: reads RT and POSTs /token
+    API: calls with AT
 ~~~
 
-**Ưu điểm:** đơn giản về mặt phát triển, trạng thái tồn tại sau reload.
+**Pros:** simple to develop, state survives reloads.
 
-**Rủi ro:** script độc hại trong origin có thể đọc RT từ localStorage; RT có thể tồn tại lâu ngoài nhu cầu; nhiều tab có thể race rotation; cần bảo vệ CORS/PKCE/RT theo hợp đồng AS. Không nên mặc định chọn A chỉ vì dễ triển khai.
+**Risks:** malicious scripts in the origin can read the RT from localStorage; RTs can persist longer than necessary; multiple tabs can race rotation; requires CORS/PKCE/RT protections per AS contract. Never default to Option A solely for implementation ease.
 
-### Phương án B: SPA giữ token trong memory
+### Option B: SPA keeps tokens in memory
 
 ~~~text
 Browser
-    Memory: access token / refresh token nếu được cấp
-    Reload: mất trạng thái runtime
-    Auth flow: có thể cần lấy phiên mới
+    Memory: access token / refresh token if issued
+    Reload: runtime state lost
+    Auth flow: may need to re-acquire session
 ~~~
 
-**Ưu điểm:** giảm lưu bền vững và một số đường trích xuất từ storage.
+**Pros:** reduces persistent storage and some storage-extraction paths.
 
-**Giới hạn:** XSS trong runtime vẫn có thể gọi logic có quyền; reload làm mất RT; không tự giải quyết nguy cơ đa tab hoặc tính liên tục phiên. Cần đánh giá thật kỹ nhu cầu duy trì phiên.
+**Limitations:** XSS in runtime can still call privileged logic; reloads lose the RT; does not inherently solve multi-tab risk or session continuity. Session-persistence needs must be carefully evaluated.
 
-### Phương án C: BFF giữ RT phía server
+### Option C: BFF keeps RT server-side
 
 ~~~text
 Browser
-    Cookie phiên: __Host-session=opaque-id; Secure; HttpOnly
+    Session cookie: __Host-session=opaque-id; Secure; HttpOnly
           |
           | HTTPS
           v
@@ -654,86 +654,86 @@ BFF
 Authorization Server / Resource Server
 ~~~
 
-**Ưu điểm:** browser không cần được cấp quyền đọc RT; backend có thể quản lý khóa, audit, concurrency và revocation tập trung.
+**Pros:** browser does not need read access to the RT; backend can centralize key management, auditing, concurrency, and revocation.
 
-**Giới hạn:** phải vận hành BFF/token store, tránh session fixation, CSRF/XSS và rò rỉ token tại backend. Không được coi HttpOnly là điều kiện đủ để chống lạm dụng phiên.
+**Limitations:** must operate the BFF/token store and guard against session fixation, CSRF/XSS, and backend token leaks. Never treat HttpOnly as sufficient by itself against session abuse.
 
-Nếu ứng dụng có backend đủ tin cậy và kiến trúc cho phép, **C thường đáng cân nhắc mạnh nhất** để giảm tiếp xúc của RT với JavaScript. Tuy nhiên, quyết định cuối cùng còn phụ thuộc khả năng triển khai, privacy, SLA, môi trường và chính sách AS.
+If the application has a sufficiently trusted backend and architecture allows, **C is usually the strongest candidate** to reduce RT exposure to JavaScript. However, final choices depend on deployment feasibility, privacy, SLAs, environment, and AS policy.
 
-## 21. Bài tập tình huống
+## 21. Scenario exercises
 
-**Tình huống 1 — localStorage và XSS**
+**Scenario 1 — localStorage and XSS**
 
-Một SPA lưu RT trong localStorage và tự nhận “RT đã được mã hóa”, nhưng khóa giải mã được hardcode trong bundle JavaScript.
+An SPA stores an RT in localStorage and claims "the RT is encrypted," yet the decryption key is hardcoded in the JavaScript bundle.
 
-**Phân tích:** Mã độc chạy trong origin có thể tìm hoặc gọi logic dùng khóa; việc mã hóa không tạo ranh giới bí mật mới. Cần xem xét chuyển RT ra BFF hoặc hạn tồn tại/rotation/sender-constraining theo mô hình SPA, cùng phòng XSS.
+**Analysis:** Malware executing in the origin can locate or invoke the key-using logic; encryption creates no new secret boundary. Consider moving the RT to a BFF or limiting lifetime/applying rotation/sender-constraining per SPA model, alongside XSS defenses.
 
-**Tình huống 2 — cookie HttpOnly**
+**Scenario 2 — HttpOnly cookie**
 
-Một BFF dùng cookie HttpOnly/Secure, nhưng endpoint chuyển tiền không kiểm CSRF và frontend có DOM XSS.
+A BFF uses HttpOnly/Secure cookies, yet the funds-transfer endpoint lacks CSRF checks and the frontend has DOM XSS.
 
-**Phân tích:** RT không bị đọc trực tiếp từ JS là lợi ích, song script độc hại vẫn có thể dùng phiên gửi lệnh và CSRF có thể tác động theo ngữ cảnh. Bảo vệ session và API authorization vẫn là yêu cầu riêng.
+**Analysis:** Keeping JS from reading the RT directly is beneficial, yet malicious scripts can still issue commands using the session and CSRF can act within context. Session protection and API authorization remain separate requirements.
 
-**Tình huống 3 — refresh token rotation đồng thời**
+**Scenario 3 — concurrent refresh token rotation**
 
-Hai tab cùng dùng RT-8 và gửi refresh đúng lúc. AS cấp RT-9 cho tab đầu rồi từ chối tab sau.
+Two tabs both hold RT-8 and send refreshes simultaneously. The AS issues RT-9 to the first tab and rejects the second tab.
 
-**Phân tích:** Cần phối hợp refresh, cập nhật RT mới nhất một cách nhất quán, tránh request đồng thời và xử lý reuse theo policy. Không thể chỉ tăng thời hạn RT để khắc phục.
+**Analysis:** Must coordinate refreshes, update the latest RT consistently, prevent concurrent requests, and handle reuse per policy. Simply increasing RT lifetime will not fix this.
 
-**Tình huống 4 — mất response refresh**
+**Scenario 4 — lost refresh response**
 
-AS đã đổi RT-2 thành RT-3, nhưng kết nối đứt trước khi client nhận RT-3.
+The AS rotated RT-2 into RT-3, yet the connection dropped before the client received RT-3.
 
-**Phân tích:** Client không thể tự phục hồi RT-3. Retry RT-2 có thể kích hoạt reuse detection; chính sách phục hồi phải theo AS và có thể cần đăng nhập lại.
+**Analysis:** The client cannot recover RT-3 by itself. Retrying RT-2 may trigger reuse detection; recovery policy must follow the AS and may require re-login.
 
-**Tình huống 5 — mobile backup**
+**Scenario 5 — mobile backup**
 
-Ứng dụng lưu RT trong một file được mã hóa bằng khóa riêng của thiết bị nhưng backup tự động đưa ciphertext sang thiết bị mới, nơi khóa cũ không tồn tại.
+An app stores the RT in a file encrypted with a device-specific key, yet automatic backup copies the ciphertext to a new device lacking the old key.
 
-**Phân tích:** Token không nhất thiết đọc được trên thiết bị mới, nhưng restore có thể lỗi; cần chính sách backup/restore rõ ràng và quy trình đăng nhập lại. Nếu backup mang cả khóa bảo vệ hoặc RT dạng rõ, rủi ro cao hơn.
+**Analysis:** The token is not necessarily readable on the new device, yet restore may fail; clear backup/restore policies and re-login handling are needed. If backups carry the protection key or plaintext RT, risk is much higher.
 
-**Tình huống 6 — logout chỉ xóa local**
+**Scenario 6 — logout deletes only locally**
 
-Người dùng nhấn logout, ứng dụng xóa RT local nhưng không thu hồi RT tại AS. Một bản sao RT đã bị lấy từ trước.
+A user clicks logout; the app deletes the local RT without revoking it at the AS. A copy of the RT had already been captured earlier.
 
-**Phân tích:** Bản sao có thể vẫn dùng được nếu không có binding và RT còn hợp lệ. Cần thu hồi server-side/phiên phù hợp, đồng thời hiểu rằng AT đang lưu hành có vòng đời riêng.
+**Analysis:** The copy may still remain usable if unbound and still valid. Server-side/session revocation is required, while recognizing that circulating ATs have their own lifecycles.
 
-**Tình huống 7 — client credentials**
+**Scenario 7 — client credentials**
 
-Một batch worker có credential confidential client và vẫn được team yêu cầu lưu RT trong file để “đỡ phải xin token”.
+A batch worker has confidential client credentials yet the team asks to store an RT in a file to "avoid requesting tokens."
 
-**Phân tích:** Với client_credentials, AS thường không cấp refresh token và theo RFC 6749 refresh token **SHOULD NOT** được đưa vào phản hồi. Worker có thể xin AT mới bằng client authentication khi cần; đừng tạo thêm credential lâu hạn không có lý do.
+**Analysis:** With `client_credentials`, the AS typically does not issue refresh tokens and per RFC 6749 refresh tokens **SHOULD NOT** be included in the response. The worker can request new ATs via client authentication when needed; avoid creating unnecessary long-lived credentials.
 
-## 22. Checklist triển khai lưu refresh token phía client
+## 22. Client-side refresh token storage implementation checklist
 
-Trước khi đưa một client OAuth/OIDC vào production:
+Before taking an OAuth/OIDC client to production:
 
-1. **Sự cần thiết:** AS có cần cấp RT cho loại client này không? Có thể dùng BFF hoặc đăng nhập/ủy quyền lại mà vẫn đáp ứng trải nghiệm không?
-2. **Mục đích:** RT chỉ được gửi tới token endpoint đáng tin, không dùng làm AT hoặc ID token.
-3. **Kiểu client:** Đã phân biệt confidential, public SPA, mobile, desktop, service-to-service và quy tắc client authentication chưa?
-4. **Nơi lưu:** Có chọn kho phù hợp threat model và bảo đảm RT không nằm trong log/URL/file cấu hình công khai không?
-5. **Browser:** Đã phân tích XSS, CSRF, cookie, memory và Web Storage; không tự coi localStorage/IndexedDB là secret vault?
-6. **Mobile/desktop:** Đã chọn Keychain/Keystore/OS keyring thích hợp, chính sách backup và thiết bị root/jailbreak/compromise chưa?
-7. **Server storage:** Có access control, mã hóa dữ liệu ở rest, bảo vệ khóa, retention, backup và mapping phiên/client/tenant an toàn không?
-8. **TLS:** Mọi yêu cầu refresh dùng HTTPS với certificate/hostname validation và token endpoint đã xác minh, không tự redirect sang HTTP/host khác?
-9. **Rotation:** Nếu AS trả RT mới, client có cập nhật an toàn, không dùng RT cũ và có phát hiện lỗi lưu không?
-10. **Concurrency:** Có single-flight, xử lý nhiều tab/process/instance và tránh retry RT cũ mù quáng không?
-11. **Sender-constraining:** Với public client, RT được bảo vệ theo rotation hoặc sender-constraining theo RFC 9700; khóa/proof được xử lý đúng profile?
-12. **Vòng đời:** Có absolute/inactivity timeout, giới hạn scope/audience, khóa tài khoản, revocation và giám sát được không?
-13. **Logout/thiết bị mất:** Có quy trình xóa local và thu hồi server-side khi phù hợp, không hứa sai về AT đã cấp?
-14. **API authorization:** AT mới sau refresh vẫn được RS kiểm issuer, audience, exp, scope và permission theo tài nguyên?
-15. **Kiểm thử:** Đã thử XSS/storage extraction, token trong log, concurrent refresh, response mất, invalid_grant, logout, restore backup và reuse detection?
-16. **Audit/privacy:** Chỉ ghi metadata cần thiết về phiên, không ghi RT, AT, client secret hoặc DPoP private key vào telemetry.
+1. **Necessity:** Does the AS need to issue an RT for this client type? Can a BFF or re-login/re-authorization meet UX needs?
+2. **Purpose:** RT is sent only to a trusted token endpoint, never used as an AT or ID token.
+3. **Client type:** Are confidential, public SPA, mobile, desktop, and service-to-service types and client authentication rules properly separated?
+4. **Storage:** Is the store chosen per threat model and ensured RTs never appear in logs/URLs/public config files?
+5. **Browser:** Were XSS, CSRF, cookies, memory, and Web Storage analyzed; is localStorage/IndexedDB never treated as a secret vault?
+6. **Mobile/desktop:** Are appropriate Keychain/Keystore/OS keyrings, backup policies, and rooted/jailbroken/compromised device risks addressed?
+7. **Server storage:** Are access control, encryption at rest, key protection, retention, backups, and secure session/client/tenant mappings in place?
+8. **TLS:** Do all refresh requests use HTTPS with certificate/hostname validation and a verified token endpoint, never redirecting to HTTP or another host?
+9. **Rotation:** When the AS returns a new RT, does the client update safely, stop using the old RT, and detect persistence failures?
+10. **Concurrency:** Are single-flight, multi-tab/process/instance handling, and avoiding blind retries of old RTs implemented?
+11. **Sender-constraining:** For public clients, are RTs protected via rotation or sender-constraining per RFC 9700, with keys/proofs handled per profile?
+12. **Lifecycle:** Are absolute/inactivity timeouts, scope/audience limits, account locks, revocation, and monitoring active?
+13. **Logout/lost device:** Are local deletion and server-side revocation procedures implemented when appropriate, without misrepresenting already-issued ATs?
+14. **API authorization:** Are new ATs after refresh still checked by RSes for issuer, audience, `exp`, scope, and per-resource permissions?
+15. **Testing:** Have XSS/storage extraction, tokens in logs, concurrent refreshes, lost responses, `invalid_grant`, logout, backup restore, and reuse detection been tested?
+16. **Audit/privacy:** Log only necessary session metadata; never put RTs, ATs, client secrets, or DPoP private keys into telemetry.
 
-## Kết luận
+## Conclusion
 
-**Refresh token lưu phía client** là một quyết định về **ranh giới tin cậy và vòng đời credential**. Không có kho lưu nào an toàn tuyệt đối trước mọi kiểu tấn công: localStorage/IndexedDB dễ bị truy cập bởi script cùng origin; memory giảm lưu bền vững nhưng vẫn chịu rủi ro khi runtime bị chiếm; HttpOnly cookie giúp giảm khả năng đọc trực tiếp nhưng vẫn đòi hỏi CSRF/XSS defense; Keychain/Keystore bảo vệ credential theo nền tảng nhưng không khắc phục thiết bị bị chiếm quyền hoàn toàn.
+**Client-side refresh token storage** is a decision about **trust boundaries and credential lifecycles**. No storage mechanism is completely immune to every attack: localStorage/IndexedDB are easily accessed by same-origin scripts; memory reduces persistence yet remains vulnerable when runtime is compromised; HttpOnly cookies reduce direct reading yet still require CSRF/XSS defenses; Keychain/Keystore provide platform credential protection yet cannot overcome full device compromise.
 
-Với web app có thể triển khai **BFF**, giữ RT tại backend và cho browser dùng session cookie được bảo vệ thường là phương án đáng cân nhắc để giảm phơi nhiễm RT. Với public client trực tiếp giữ RT, cần bảo vệ theo **OAuth 2.0 Security BCP**, đặc biệt **rotation hoặc sender-constraining**, cùng TLS, giới hạn phạm vi, hết hạn, thu hồi và xử lý đồng thời.
+For web apps able to deploy a **BFF**, keeping RTs on the backend and letting browsers use protected session cookies is generally a strong approach to reduce RT exposure. For public clients holding RTs directly, apply **OAuth 2.0 Security BCP** protections—especially **rotation or sender-constraining**—alongside TLS, scope limits, expiration, revocation, and concurrency control.
 
-Điểm kiểm tra quan trọng nhất không phải “RT được lưu ở API nào”, mà là **ai có thể sao chép hoặc sử dụng RT, client có thể an toàn thay nó sau rotation không, và hệ thống sẽ thu hồi/khôi phục như thế nào khi credential bị lộ hoặc phiên kết thúc**.
+The most important check is not "which API stores the RT," but **who can copy or use the RT, whether the client can safely replace it after rotation, and how the system will revoke/recover when credentials leak or sessions end**.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 6749 — The OAuth 2.0 Authorization Framework, Section 1.5: Refresh Token](https://www.rfc-editor.org/rfc/rfc6749#section-1.5)
 - [RFC 6749 — Section 6: Refreshing an Access Token](https://www.rfc-editor.org/rfc/rfc6749#section-6)

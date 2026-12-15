@@ -1,45 +1,45 @@
-# Role mining trong RBAC: khai phá vai trò từ quyền truy cập và kiểm chứng theo vòng đời danh tính
+# Role Mining in RBAC: Discovering Roles from Access Data and Validating Across the Identity Lifecycle
 
-**Role mining (khai phá vai trò)** là quá trình phân tích dữ liệu **người dùng–tài khoản–quyền truy cập (user/account–entitlement)**, kết hợp thông tin tổ chức và nghiệp vụ, để **đề xuất những vai trò (role) có thể tái sử dụng** trong mô hình **Role-Based Access Control (RBAC)**. Thay vì cấp riêng từng quyền cho hàng nghìn tài khoản, tổ chức tìm những tập quyền thường đi cùng nhau, xác định nhiệm vụ mà chúng phục vụ, rồi xây dựng **vai trò có tên, owner, phạm vi và quy tắc cấp/thu hồi** rõ ràng.
+**Role mining** is the process of analyzing **user/account–entitlement** access data alongside organizational and business context to **propose reusable roles** in a **Role-Based Access Control (RBAC)** model. Rather than granting individual permissions to thousands of accounts, organizations identify permission sets that regularly appear together, clarify the duties they serve, and build **roles with clear names, owners, scopes, and grant/revocation rules**.
 
-Role mining thường xuất hiện khi hệ thống đã có nhiều **direct grant**, nhóm được tạo tùy tiện, quyền cũ sau khi nhân viên đổi bộ phận hoặc tài khoản chưa được gắn với vai trò nghiệp vụ. Nó giúp **đơn giản hóa quản trị**, nhưng **không phải phép biến dữ liệu hiện trạng thành chính sách đúng một cách tự động**. Nếu quyền đầu vào đã sai, thuật toán có thể học đúng một *mẫu sai* rồi biến quyền thừa thành “role chuẩn”.
+Role mining commonly arises when systems accumulate many **direct grants**, ad-hoc groups, lingering permissions after department transfers, or accounts unmapped to business roles. It helps **simplify governance**, yet **is not a magic button turning current-state data into valid policy**. If input permissions are already wrong, algorithms can learn an *erroneous pattern* and turn excess access into a "standard role."
 
-Bài học thuộc chương **RBAC** của mô-đun **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, tập trung quản lý danh tính theo **Joiner–Mover–Leaver (JML)**: xác minh người mới, tạo tài khoản và cấp quyền, điều chỉnh khi thay vai trò, rồi rà soát và thu hồi khi kết thúc nhiệm vụ. **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ và kiểm toán** cung cấp dữ liệu và điểm thực thi để triển khai các vai trò được kiểm chứng, ngăn **quyền truy cập tồn dư**.
+This lesson belongs to the **RBAC** chapter of the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, focusing on identity lifecycle management under **Joiner–Mover–Leaver (JML)**: verifying new hires, creating accounts and granting access, adjusting access on role changes, and reviewing/revoking when engagements end. **IdP, SSO, SCIM, RBAC/ABAC, service accounts, and auditing** provide the data and enforcement points to deploy verified roles and stop **residual access**.
 
-**Thông điệp trung tâm:** **Role mining sinh ra *ứng viên vai trò*, không tự động phê duyệt vai trò.** Vai trò chỉ nên được sử dụng khi có ý nghĩa nghiệp vụ, quyền tối thiểu, ranh giới tài nguyên rõ, owner chịu trách nhiệm, kiểm tra xung đột nhiệm vụ và cơ chế vận hành xuyên suốt JML.
+**Core message:** **Role mining produces *candidate roles*, not automatically approved roles.** Roles should only be adopted when they carry business meaning, least privilege, clear resource boundaries, accountable owners, Separation of Duties checks, and operational lifecycle controls across JML.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích mục đích, dữ liệu đầu vào và sản phẩm đầu ra của **role mining** trong một chương trình RBAC.
-2. Phân biệt **role mining, role engineering, access review, entitlement cleanup và role certification**.
-3. Chuẩn hóa dữ liệu **identity–account–entitlement**, lập ma trận user–permission và xác định **quyền hiệu dụng**.
-4. So sánh tiếp cận **bottom-up, top-down và hybrid**, cùng ưu nhược điểm của từng cách.
-5. Thực hiện ví dụ khai phá tập quyền lặp lại, đánh giá **coverage, overgrant, exception, role count và role overlap**.
-6. Nhận diện rủi ro **role explosion, privilege creep, SoD conflict, quyền đặc quyền, tenant leakage và vai trò sinh từ dữ liệu sai**.
-7. Chuyển ứng viên thành **business role/technical role** có owner, policy và quy trình phê duyệt.
-8. Thiết kế triển khai qua **IAM/IGA, IdP, directory, SCIM/API và authorization tại ứng dụng**.
-9. Liên hệ **Joiner, Mover, Leaver, service account, token/session và audit** với việc duy trì role catalog.
+1. Explain the purpose, inputs, and outputs of **role mining** in an RBAC program.
+2. Distinguish **role mining, role engineering, access review, entitlement cleanup, and role certification**.
+3. Normalize **identity–account–entitlement** data, build a user–permission matrix, and determine **effective access**.
+4. Compare **bottom-up, top-down, and hybrid** approaches, including pros and cons of each.
+5. Work through an example discovering recurring permission bundles and evaluating **coverage, overgrant, exceptions, role count, and role overlap**.
+6. Recognize risks of **role explosion, privilege creep, SoD conflicts, privileged access, tenant leakage, and roles mined from dirty data**.
+7. Convert candidates into **business roles/technical roles** with owners, policies, and approval workflows.
+8. Design rollouts across **IAM/IGA, IdP, directory, SCIM/APIs, and application authorization**.
+9. Connect **Joiner, Mover, Leaver, service accounts, tokens/sessions, and auditing** to maintaining the role catalog.
 
-## 2. Vì sao doanh nghiệp cần role mining?
+## 2. Why Do Enterprises Need Role Mining?
 
-Giả sử tổ chức có 700 nhân viên và 30 ứng dụng. Qua nhiều năm, quyền được cấp theo ticket, nhóm, role cục bộ và thao tác trực tiếp. Hai người cùng nhiệm vụ có thể có quyền gần giống nhau, nhưng cách gán khác nhau; người đã chuyển phòng ban còn giữ group cũ; nhà thầu hết dự án vẫn có quyền chia sẻ.
+Suppose an organization has 700 employees and 30 applications. Over years, permissions were granted via tickets, groups, local roles, and direct edits. Two people with identical duties might have similar permissions granted completely differently; someone who switched departments kept old groups; contractors past project end still hold shared access.
 
-Nếu mỗi lần Joiner đều **sao chép quyền của nhân viên cũ**, sai lệch sẽ tích lũy. Nếu Mover chỉ cộng thêm quyền mới, role cũ không được thu hồi. Khi Leaver, IAM có thể không biết quyền thuộc ứng dụng nào để xử lý.
+If every Joiner simply **copies a predecessor's permissions**, errors accumulate. If Mover only appends new roles, old roles go unrevoked. On Leaver, IAM may not even know which applications hold access.
 
-**Role mining** giúp đặt câu hỏi:
+**Role mining** asks:
 
-- Những **quyền nào thực sự thường cùng xuất hiện** trong cùng nhiệm vụ?
-- Các tập quyền đó có **lý do nghiệp vụ và chủ sở hữu** không?
-- Có thể tạo **vai trò chung và phần quyền bổ sung có kiểm soát** thay vì quá nhiều role riêng lẻ không?
-- Ai nên nhận vai trò và **trong bao lâu**?
-- Quyền nào là **ngoại lệ**, sai lệch, quá đặc quyền hoặc đã hết hiệu lực?
-- Khi nhân viên đổi vị trí, **vai trò nào phải bị gỡ** thay vì được giữ theo thói quen?
+- Which **permissions actually co-occur** within the same duties?
+- Do those permission sets have **a business rationale and accountable owner**?
+- Can we build **shared baseline roles plus controlled additive access** instead of countless bespoke roles?
+- Who should receive each role and **for how long**?
+- Which permissions are **exceptions**, anomalies, overly privileged, or expired?
+- When staff change positions, **which roles must be removed** rather than kept out of habit?
 
-### 2.1. Vai trò RBAC là gì?
+### 2.1. What Is an RBAC Role?
 
-Trong RBAC, một **role** đại diện tập permission gắn với nhiệm vụ hoặc chức năng. Người dùng được **gán role**; role được **gán permission**. Tùy mô hình, session có thể kích hoạt một tập role hợp lệ và có thể có **role hierarchy** cùng ràng buộc phân tách nhiệm vụ.
+In RBAC, a **role** represents a collection of permissions bound to a duty or function. Users are **assigned roles**; roles are **assigned permissions**. Depending on the model, sessions may activate permitted role subsets, and **role hierarchies** plus separation-of-duties constraints may apply.
 
 ~~~text
 Subject / User
@@ -53,335 +53,335 @@ Role: sales_representative
     +---- lead.update
     +---- quote.create
 
-Quyền thực tế còn bị giới hạn bởi:
+Actual access is further constrained by:
   account/engagement status, tenant, project,
-  resource ownership, SoD, session và ABAC policy.
+  resource ownership, SoD, session, and ABAC policy.
 ~~~
 
-**Đếm role chưa đủ để khẳng định an toàn.** Một role chứa `production.admin` có phạm vi quá rộng có thể dễ quản trị nhưng gây rủi ro lớn hơn nhiều role hạn quyền.
+**Counting roles is insufficient to prove security.** A broad role containing `production.admin` may look tidy on paper yet pose far greater risk than multiple narrowly scoped roles.
 
-## 3. Phân biệt role mining và những hoạt động gần kề
+## 3. Distinguishing Role Mining from Adjacent Activities
 
-| Hoạt động | Trọng tâm | Sản phẩm |
+| Activity | Focus | Output |
 |---|---|---|
-| **Role mining** | Khám phá mẫu quyền/người dùng từ dữ liệu và ngữ cảnh | Các **candidate roles** và gợi ý phân nhóm |
-| **Role engineering** | Thiết kế role dựa trên nhiệm vụ, quy trình và kiểm soát | Role có ý nghĩa nghiệp vụ, policy và cấu trúc chuẩn |
-| **Role certification** | Người có thẩm quyền xác nhận role còn đúng/đủ | Phê duyệt, điều chỉnh hoặc loại bỏ role |
-| **Access review** | Rà soát quyền đang có của subject/tài nguyên | Keep/revoke/escalate và bằng chứng |
-| **Entitlement cleanup** | Loại grant không hợp lệ, trùng, hết hạn hoặc quá rộng | Tập quyền sạch hơn và ít ngoại lệ hơn |
-| **Role assignment** | Gán role đã duyệt cho subject đủ điều kiện | User–role binding có thời hạn và căn cứ |
-| **Role lifecycle management** | Tạo, đổi, hợp nhất, phiên bản hóa, ngừng role | Danh mục vai trò được quản trị lâu dài |
+| **Role mining** | Discovering user/permission patterns from data and context | **Candidate roles** and grouping suggestions |
+| **Role engineering** | Designing roles from duties, workflows, and controls | Business-meaningful roles, policies, and standard structure |
+| **Role certification** | Authoritative owners confirming roles remain accurate/sufficient | Approval, adjustment, or retirement of roles |
+| **Access review** | Reviewing current access held by subjects/resources | Keep/revoke/escalate decisions and evidence |
+| **Entitlement cleanup** | Removing invalid, duplicate, expired, or overly broad grants | Cleaner permission set with fewer exceptions |
+| **Role assignment** | Assigning approved roles to eligible subjects | Time-bound, justified user–role bindings |
+| **Role lifecycle management** | Creating, modifying, merging, versioning, retiring roles | Long-term governed role catalog |
 
-**Role mining không thay thế access review.** Nếu một nhóm người đều đang giữ quyền export tài chính không đúng, dữ liệu mining có thể cho thấy nhóm quyền rất phổ biến. Nhiệm vụ của review và business owner là **xác minh có được phép hay không**.
+**Role mining does not replace access reviews.** If a group of people improperly holds financial export rights, mining data will simply show that bundle is very common. It is the job of reviews and business owners to **verify whether it is authorized**.
 
-**Role mining cũng không phải toàn bộ role engineering.** Khai phá bottom-up cung cấp bằng chứng hiện trạng; thiết kế top-down cung cấp **nghĩa vụ, công việc và giới hạn đáng ra phải có**. Hai chiều thường cần kết hợp.
+**Role mining is also not the entirety of role engineering.** Bottom-up discovery supplies current-state evidence; top-down design supplies **obligations, duties, and intended boundaries**. Both directions usually must combine.
 
-## 4. Định nghĩa dữ liệu: User, Account, Role, Permission và Entitlement
+## 4. Data Definitions: User, Account, Role, Permission, and Entitlement
 
-Một bài toán mining cần **mô hình dữ liệu nhất quán** trước khi chọn thuật toán.
+A mining exercise needs a **consistent data model** before choosing an algorithm.
 
-| Khái niệm | Ví dụ | Điểm cần chú ý |
+| Concept | Example | Things to Watch |
 |---|---|---|
-| **Canonical identity** | `personId=P-2048` | Một người có thể có nhiều account |
-| **Application account** | `crmUserId=CRM-908` | ID do ứng dụng quản lý, cần mapping |
-| **Permission** | `invoice.read` | Hành động logic trên loại tài nguyên |
-| **Entitlement/grant** | `invoice.read@tenant=A` | Quyền được cấp có **scope và nguồn** |
-| **Role** | `finance_reader` | Tập permission có policy |
-| **User-role assignment** | P-2048 → finance_reader | Có thể có tenant, thời hạn, căn cứ |
-| **Role-permission assignment** | finance_reader → invoice.read | Cần giới hạn bởi policy tài nguyên |
-| **Direct grant** | P-2048 → invoice.export | Có thể nằm ngoài role |
-| **Subject attributes** | department, project, location, status | Có nguồn có thẩm quyền và độ mới |
-| **Grant provenance** | Request, manager, role, ticket, JIT | Giải thích vì sao quyền tồn tại |
+| **Canonical identity** | `personId=P-2048` | One person can hold multiple accounts |
+| **Application account** | `crmUserId=CRM-908` | App-managed ID requiring mapping |
+| **Permission** | `invoice.read` | Logical action on a resource type |
+| **Entitlement/grant** | `invoice.read@tenant=A` | Granted access with **scope and source** |
+| **Role** | `finance_reader` | Permission set governed by policy |
+| **User-role assignment** | P-2048 → finance_reader | May include tenant, duration, basis |
+| **Role-permission assignment** | finance_reader → invoice.read | Needs resource-policy limits |
+| **Direct grant** | P-2048 → invoice.export | Can exist outside roles |
+| **Subject attributes** | department, project, location, status | Need authoritative source and freshness |
+| **Grant provenance** | Request, manager, role, ticket, JIT | Explains why access exists |
 
-### 4.1. Ma trận User–Permission (UP)
+### 4.1. User–Permission (UP) Matrix
 
-Cho:
+Given:
 
-- `U` là tập subject hợp lệ để phân tích.
-- `P` là tập permission hoặc entitlement đã chuẩn hóa.
-- `E ⊆ U × P` là quan hệ **quyền quan sát được** trong snapshot.
+- `U`: set of valid subjects in analysis scope.
+- `P`: set of normalized permissions or entitlements.
+- `E ⊆ U × P`: relation of **observed permissions** in the snapshot.
 
-Ma trận nhị phân có:
+Binary matrix:
 
 ~~~text
-M[u, p] = 1 nếu subject u có entitlement p
-M[u, p] = 0 nếu không quan sát thấy entitlement p
+M[u, p] = 1 if subject u holds entitlement p
+M[u, p] = 0 if entitlement p is not observed
 ~~~
 
-**Cẩn trọng:** `M[u,p]=1` nghĩa là *đang có quyền theo dữ liệu đã thu thập*, **không có nghĩa được cấp đúng**. `M[u,p]=0` có thể do thiếu connector, dữ liệu chưa đồng bộ hoặc grant nằm ở hệ thống khác. Tổ chức cần tách **unknown** khỏi **không có quyền** khi độ phủ dữ liệu chưa đầy đủ.
+**Caution:** `M[u,p]=1` means *observed in collected data*, **not properly authorized**. `M[u,p]=0` may stem from missing connectors, unsynced data, or grants residing elsewhere. Organizations must separate **unknown** from **no access** when data coverage is incomplete.
 
-### 4.2. Quyền hiệu dụng không luôn bằng quyền được gán trực tiếp
+### 4.2. Effective Access Does Not Always Equal Direct Grants
 
-Quyền có thể đến từ:
+Access can originate from:
 
-- Nhóm directory/IdP và **nhóm lồng nhau**.
-- Role ứng dụng, role phân cấp và policy resource.
-- Direct ACL/share tới account hoặc subject.
-- Quyền đặc quyền tạm thời qua PAM/JIT.
-- Token, API key, local session hoặc khả năng được cấp ngoài IAM.
-- Điều kiện ABAC và quan hệ với dữ liệu cụ thể.
+- Directory/IdP groups and **nested groups**.
+- Application roles, hierarchical roles, and resource policies.
+- Direct ACLs/shares to accounts or subjects.
+- Temporary privileged rights via PAM/JIT.
+- Tokens, API keys, local sessions, or grants issued outside IAM.
+- ABAC conditions and object-specific relationships.
 
-Do đó cần phân biệt:
+Therefore distinguish:
 
 ~~~text
-Assigned entitlements: các grant đã cấu hình
-Effective access: khả năng thực tế mà PEP/ứng dụng cho phép
+Assigned entitlements: configured grants
+Effective access: actual capability allowed by PEP/application
 
-Hai giá trị không nhất thiết bằng nhau:
-  - group lồng nhau có thể mở thêm quyền
-  - policy deny có thể chặn grant đã gán
-  - token/cache cũ có thể giữ quyền sau khi gỡ group
+The two do not necessarily match:
+  - nested groups can add permissions
+  - deny policies can block assigned grants
+  - stale tokens/caches can keep access after group removal
 ~~~
 
-Mining thường bắt đầu từ **assigned/effective entitlements** tùy mục tiêu, nhưng phải ghi rõ loại dữ liệu. **Không tự coi token còn hạn, log có hành động thành công hay một role name là toàn bộ bằng chứng quyền hiệu dụng**.
+Mining typically begins from **assigned/effective entitlements** depending on goals, yet must document which data type is used. **Never treat an unexpired token, a successful action log, or a role name alone as total proof of effective access.**
 
-## 5. Nguồn dữ liệu cho role mining
+## 5. Data Sources for Role Mining
 
-| Nguồn | Dữ liệu quan trọng | Giới hạn thường gặp |
+| Source | Key Data | Common Limitations |
 |---|---|---|
-| **HR** | Person ID, bộ phận, vị trí, manager, trạng thái | Không bao phủ đầy đủ contractor/workload |
-| **VMS/hợp đồng** | Engagement, sponsor, ngày hiệu lực/hết hạn | Có thể thiếu account ngoài luồng |
-| **IAM/IGA** | Identity mapping, request, approval, nhóm và role | Quyền cấp trực tiếp ở đích có thể không có |
-| **Directory/IdP** | User, group, nested group, trạng thái account | Nhóm không chắc biểu đạt permission nghiệp vụ |
-| **SCIM/provisioning logs** | User/group được tạo/cập nhật ở đích | Lệnh thành công chưa bảo đảm ứng dụng áp đủ quyền |
-| **Ứng dụng/API** | Local role, ACL, resource policy, direct grant | Mapping và tên quyền khác nhau |
-| **Cloud/PAM/secret manager** | Privileged role, service principal, key, owner | Cần phân biệt người và workload |
-| **Access logs** | Dấu vết thao tác thực tế và bất thường | Không dùng ≠ không cần; không có log ≠ không có quyền |
-| **Service catalog/CMDB** | App/workload owner, môi trường, phụ thuộc | Metadata có thể lỗi thời |
-| **Audit/access review** | Kết luận giữ/thu hồi, ngoại lệ và lý do | Kết quả review cũng có thể cũ hoặc thiếu bằng chứng |
+| **HR** | Person ID, department, position, manager, status | Often lacks full coverage of contractors/workloads |
+| **VMS/contracts** | Engagement, sponsor, effective/expiration dates | May miss out-of-band accounts |
+| **IAM/IGA** | Identity mappings, requests, approvals, groups, and roles | May omit direct in-app grants |
+| **Directory/IdP** | Users, groups, nested groups, account status | Groups may not express business permissions |
+| **SCIM/provisioning logs** | Users/groups created/updated at targets | Command success does not ensure app applied full rights |
+| **Applications/APIs** | Local roles, ACLs, resource policies, direct grants | Mappings and permission names differ |
+| **Cloud/PAM/secret manager** | Privileged roles, service principals, keys, owners | Must separate humans and workloads |
+| **Access logs** | Actual operations and anomalies | Unused ≠ unneeded; no logs ≠ no access |
+| **Service catalog/CMDB** | App/workload owners, environments, dependencies | Metadata can go stale |
+| **Audit/access reviews** | Keep/revoke decisions, exceptions, justifications | Past reviews may also be stale or lack evidence |
 
-### 5.1. Cửa sổ thời gian là quyết định thiết kế
+### 5.1. The Time Window Is a Design Decision
 
-Role mining dựa trên một snapshot ngày cuối tháng có thể bao gồm:
+Role mining based on a single month-end snapshot can capture:
 
-- Nhân viên vừa chuyển bộ phận **chưa kịp thu hồi quyền cũ**.
-- Contractor sắp hết hạn; một tuần sau không còn hợp lệ.
-- Quyền admin được cấp tạm cho sự cố rồi quên gỡ.
-- Những quyền chỉ xuất hiện trong đợt đóng sổ cuối quý.
+- Employees who just transferred departments **before old rights were revoked**.
+- Contractors nearing expiry who become invalid a week later.
+- Admin rights granted temporarily for an incident and forgotten.
+- Access appearing solely during quarter-end close.
 
-Nên ghi **`snapshotAt`, `effectiveAt`, trạng thái JML, khoảng thời gian lấy log và mức độ hoàn thiện dữ liệu**. Tách **quyền thường trực**, **quyền tạm thời**, **quyền khẩn cấp** và **các exception**; tránh lấy dữ liệu của Leaver làm khuôn mẫu cho Joiner mới.
+Record **`snapshotAt`, `effectiveAt`, JML status, log collection window, and data completeness**. Separate **standing access**, **temporary access**, **emergency access**, and **exceptions**; avoid using Leaver data as the template for new Joiners.
 
-## 6. Chuẩn hóa dữ liệu trước khi khai phá
+## 6. Normalizing Data Before Mining
 
-Một quy trình chuẩn hóa có thể gồm:
+A normalization pipeline can include:
 
-1. **Đối chiếu identity:** Map account đích về canonical person/workload, đúng tenant.
-2. **Xác định eligibility:** Lọc hoặc đánh dấu subject chưa active, Leaver, contractor hết hạn, account mồ côi.
-3. **Chuẩn hóa permission:** Dùng tên logic, application ID, action và scope rõ ràng.
-4. **Giải quyết quyền kế thừa:** Xác định nhóm lồng nhau, role hierarchy và grant trực tiếp theo khả năng.
-5. **Phân loại mức rủi ro:** Read, write, export, approve, admin, production, secret access.
-6. **Phân biệt scope:** Tenant, dự án, khu vực, môi trường, dữ liệu nhạy cảm.
-7. **Ghi nguồn và thời gian:** Grant provenance, người duyệt, TTL và phiên bản policy.
-8. **Đánh dấu unknown:** Quyền chưa đọc được, connector lỗi, app chưa kiểm kê.
-9. **Giảm dữ liệu:** Chỉ dùng thuộc tính cá nhân cần thiết, bảo vệ tập dữ liệu mining.
-10. **Xác nhận độ phủ:** Không bắt đầu triển khai role khi ma trận còn thiếu hệ thống trọng yếu.
+1. **Correlate identities:** Map target accounts to canonical persons/workloads in the right tenant.
+2. **Determine eligibility:** Filter or flag unactivated subjects, Leavers, expired contractors, and orphan accounts.
+3. **Normalize permissions:** Use clear logical names, application IDs, actions, and scopes.
+4. **Resolve inherited access:** Expand nested groups, role hierarchies, and direct grants where possible.
+5. **Classify risk levels:** Read, write, export, approve, admin, production, secret access.
+6. **Distinguish scopes:** Tenant, project, region, environment, sensitive data.
+7. **Record provenance and timing:** Grant provenance, approver, TTL, and policy version.
+8. **Flag unknown:** Unreadable access, broken connectors, uninventoried apps.
+9. **Minimize data:** Use only needed personal attributes and protect the mining dataset.
+10. **Confirm coverage:** Do not roll out roles while critical systems are missing from the matrix.
 
-### 6.1. Ví dụ chuẩn hóa tên quyền
+### 6.1. Permission Normalization Example
 
 ~~~text
-Nguồn:
+Sources:
   CRM role:   "CanViewLead"
   API claim:  "leads_read"
   Group name: "APP_CRM_LEAD_VIEW"
   Local ACL:  "read:/leads"
 
-Permission logic có thể đề xuất:
+Proposed logical permission:
   app=CRM
   action=lead.read
   resourceType=lead
-  tenantScope=được xác minh riêng
+  tenantScope=verified separately
 
-Không tự hợp nhất nếu ý nghĩa thực tế khác nhau:
-  API leads_read có thể bao gồm toàn tenant,
-  còn local ACL chỉ có một project.
+Do not merge blindly if actual semantics differ:
+  API leads_read may span the whole tenant,
+  whereas local ACL covers only one project.
 ~~~
 
-**Điều kiện quan trọng:** Hai entitlement có tên gần giống nhau không chắc có cùng hiệu lực; ngược lại, cùng một tên role giữa hai hệ thống có thể mang quyền rất khác. Mapping phải được **application owner xác nhận**.
+**Critical condition:** Two similarly named entitlements do not necessarily carry identical effect; conversely, identical role names across two systems may grant very different permissions. Mappings must be **confirmed by application owners**.
 
-### 6.2. Không gộp con người và service account
+### 6.2. Do Not Mix Humans and Service Accounts
 
-Một service account có thể dùng quyền đọc hóa đơn giống Finance nhưng **không phải nhân viên Finance**. Nếu mining chung, thuật toán có thể đề xuất cấp role người dùng cho workload hoặc ngược lại. Nên phân nhóm theo **loại subject** trước, rồi quản lý role/workload entitlement có owner và thời hạn riêng.
+A service account might use invoice-reading rights like Finance staff, yet **is not a Finance employee**. Mining them together can prompt algorithms to recommend human roles for workloads or vice versa. Segment by **subject kind** first, then govern workload entitlements with separate owners and durations.
 
-## 7. Quy trình Role mining từ dữ liệu đến role được duyệt
+## 7. Role Mining Workflow: From Data to Approved Roles
 
 ~~~mermaid
 flowchart TD
-    A["HR / VMS / IAM / IdP / app<br/>Snapshot entitlement"] --> B["Liên kết identity-account<br/>chuẩn hóa permission + scope"]
-    B --> C["Lọc Leaver, exception,<br/>privileged/JIT và dữ liệu lỗi"]
-    C --> D["Tạo ma trận User–Permission<br/>và bối cảnh nghiệp vụ"]
-    D --> E["Khai phá candidate roles<br/>bottom-up / top-down / hybrid"]
-    E --> F["Chấm điểm coverage,<br/>overgrant, SoD, risk, complexity"]
-    F --> G{"Business/application owner<br/>xác nhận nhiệm vụ và quyền?"}
-    G -->|Không| H["Chỉnh/split/merge hoặc<br/>loại candidate"]
+    A["HR / VMS / IAM / IdP / app<br/>Entitlement snapshot"] --> B["Correlate identity-account<br/>normalize permissions + scope"]
+    B --> C["Filter Leavers, exceptions,<br/>privileged/JIT, and dirty data"]
+    C --> D["Build User–Permission matrix<br/>and business context"]
+    D --> E["Mine candidate roles<br/>bottom-up / top-down / hybrid"]
+    E --> F["Score coverage, overgrant,<br/>SoD, risk, complexity"]
+    F --> G{"Business/application owner<br/>confirms duty and permissions?"}
+    G -->|No| H["Edit/split/merge or<br/>reject candidate"]
     H --> E
-    G -->|Có| I["Kiểm SoD + least privilege<br/>định nghĩa owner, TTL, policy"]
-    I --> J["Pilot có kiểm soát<br/>mapping, cấp và thu hồi"]
-    J --> K{"Readback effective access<br/>và JML test đạt?"}
-    K -->|Không| H
-    K -->|Có| L["Publish role catalog<br/>đo drift và re-certification"]
+    G -->|Yes| I["Check SoD + least privilege<br/>define owner, TTL, policy"]
+    I --> J["Controlled pilot<br/>mapping, grant, and revoke"]
+    J --> K{"Readback effective access<br/>and JML tests pass?"}
+    K -->|No| H
+    K -->|Yes| L["Publish role catalog<br/>track drift and recertification"]
 ~~~
 
-**Đây là pipeline có con người trong vòng kiểm soát**, không phải một thuật toán tự động cấp quyền. Candidate role nên có **dấu vết dữ liệu tạo ra nó**, kết luận phê duyệt và thời gian hiệu lực; role bị từ chối cần ghi lý do để các vòng mining sau không tiếp tục đề xuất sai.
+**This is a human-in-the-loop governance pipeline**, not an auto-provisioning algorithm. Candidate roles should retain **provenance back to generating data**, approval outcomes, and validity periods; rejected candidates should record reasons so subsequent mining cycles do not repeat bad suggestions.
 
-### 7.1. Đầu ra nên có gì?
+### 7.1. What Should Outputs Contain?
 
-Mỗi ứng viên có thể chứa:
+Each candidate can include:
 
-- `candidateRoleId` và tên tạm.
-- Mục đích/nghiệp vụ nghi vấn, nhóm user mẫu.
-- Danh sách permission, hệ thống, tenant/resource scope.
-- Số subject có tập quyền đó và **support**, mức biến thiên.
-- Tỷ lệ bao phủ và số entitlement phải xử lý như ngoại lệ.
-- Permission nhạy cảm, SoD conflict và các cờ rủi ro.
-- Dữ liệu thời điểm, nguồn, khoảng nhìn và chất lượng mapping.
-- Người được đề xuất làm **business owner** và **technical owner**.
-- Trạng thái: `PROPOSED` → `REVIEWED` → `APPROVED` hoặc `REJECTED`.
-- Bằng chứng thử nghiệm và quyết định cuối.
+- `candidateRoleId` and provisional name.
+- Suspected business purpose and sample user group.
+- List of permissions, systems, and tenant/resource scopes.
+- Subject count holding that set, **support**, and variance.
+- Coverage rate and entitlements handled as exceptions.
+- Sensitive permissions, SoD conflicts, and risk flags.
+- Timestamp, sources, observation window, and mapping quality.
+- Proposed **business owner** and **technical owner**.
+- Lifecycle status: `PROPOSED` → `REVIEWED` → `APPROVED` or `REJECTED`.
+- Test evidence and final decision.
 
-## 8. Ba phương pháp: bottom-up, top-down và hybrid
+## 8. Three Approaches: Bottom-Up, Top-Down, and Hybrid
 
-### 8.1. Bottom-up mining
+### 8.1. Bottom-Up Mining
 
-**Bottom-up** khởi đầu từ dữ liệu quyền thực tế. Thuật toán tìm các tập permission thường xuất hiện cùng nhau, người dùng có mẫu tương tự hoặc cấu trúc permission có thể gom thành role.
+**Bottom-up** starts from actual access data. Algorithms find permission sets appearing together frequently, users sharing similar patterns, or permission structures bundleable into roles.
 
-**Điểm mạnh:**
+**Strengths:**
 
-- Khám phá các pattern tồn tại nhưng chưa được tài liệu hóa.
-- Tìm các entitlement lặp lại có thể gom vào role chung.
-- Hỗ trợ hệ thống legacy có nhiều direct grants.
+- Discovers existing undocumented patterns.
+- Identifies recurring entitlements consolidatable into shared roles.
+- Helps legacy systems burdened with direct grants.
 
-**Giới hạn:**
+**Limitations:**
 
-- **Có thể hợp thức hóa quyền thừa/đã lỗi thời**.
-- Không thể từ thống kê suy ra đầy đủ nhiệm vụ và SoD.
-- Bị ảnh hưởng bởi dữ liệu thiếu, nhóm quá rộng hoặc quyền admin hiếm.
-- Kết quả có thể tạo ra **role khó giải thích với quản lý nghiệp vụ**.
+- **Can legitimize excess/stale permissions.**
+- Cannot deduce duties and SoD from statistics alone.
+- Sensitive to incomplete data, oversized groups, or rare admin privileges.
+- Outputs may yield **roles difficult for business managers to interpret**.
 
-### 8.2. Top-down role engineering
+### 8.2. Top-Down Role Engineering
 
-**Top-down** bắt đầu từ sơ đồ tổ chức, chức năng công việc, quy trình và trách nhiệm. Ví dụ một vai trò `invoice_reviewer` được thiết kế từ quy trình đối chiếu hóa đơn, không phải vì mọi người đang cùng có quyền.
+**Top-down** starts from org structures, job functions, workflows, and responsibilities. For example, `invoice_reviewer` is designed from the invoice-reconciliation workflow, not merely because everyone currently holds those rights.
 
-**Điểm mạnh:** Có ý nghĩa nghiệp vụ, dễ đặt owner, ràng buộc SoD và lifecycle. **Giới hạn:** Bỏ sót thực tế ứng dụng legacy và quyền phát sinh ngoài quy trình nếu chỉ phỏng vấn.
+**Strengths:** Business-meaningful, straightforward ownership, SoD constraints, and lifecycle rules. **Limitations:** Misses legacy app realities and out-of-band permissions if relying solely on interviews.
 
-### 8.3. Hybrid mining
+### 8.3. Hybrid Mining
 
-**Hybrid** kết hợp:
+**Hybrid** combines both:
 
-1. Định nghĩa **nhóm nhiệm vụ và policy đáng ra phải có** theo top-down.
-2. Dùng mining bottom-up để tìm quyền đang được thực thi/cấp.
-3. So sánh **quyền quan sát được** với **quyền mong muốn**.
-4. Review từng khoảng chênh lệch: cần cấp, cần thu hồi, ngoại lệ hợp lệ hay lỗi dữ liệu.
-5. Chuyển kết quả đã duyệt thành role và quy trình JML.
+1. Define **duties and policies that ought to exist** top-down.
+2. Use bottom-up mining to see what is currently granted/enforced.
+3. Compare **observed permissions** against **desired permissions**.
+4. Review every gap: needed grants, needed revocations, valid exceptions, or data errors.
+5. Turn approved outcomes into roles and JML workflows.
 
-| Tiêu chí | Bottom-up | Top-down | Hybrid |
+| Criterion | Bottom-Up | Top-Down | Hybrid |
 |---|---|---|---|
-| Điểm khởi đầu | Quyền hiện trạng | Nhiệm vụ và quy trình | Cả hai |
-| Tìm direct grant bị quên | Có ích | Có thể bỏ sót | Có ích |
-| Giải thích nghiệp vụ | Cần review thêm | Thường rõ hơn | Có thể vừa rõ vừa sát thực tế |
-| Nguy cơ học quyền sai | Cao nếu dữ liệu chưa sạch | Thấp hơn nhưng vẫn có sai sót thiết kế | Kiểm soát được bằng đối chiếu |
-| Thời gian chuẩn bị | Tốn công thu thập/chuẩn hóa | Tốn công nghiệp vụ/owner | Tốn cả hai, đổi lại khả năng xác minh |
-| Phù hợp | Khám phá hệ thống legacy | Thiết kế hệ thống mới | Cải tổ RBAC doanh nghiệp |
+| Starting point | Current access data | Duties and workflows | Both |
+| Finding forgotten direct grants | Useful | May miss | Useful |
+| Business explainability | Needs extra review | Usually clearer | Can be both clear and realistic |
+| Risk of learning bad access | High if data is dirty | Lower, though design errors occur | Controlled via comparison |
+| Prep effort | Heavy collection/normalization | Heavy business/owner workshops | Requires both, rewarded by verifiability |
+| Best fit | Exploring legacy systems | Designing new systems | Enterprise RBAC overhaul |
 
-**Trong môi trường JML**, hybrid thường là lựa chọn đáng cân nhắc vì cần vừa nhận diện **quyền còn sót sau Mover/Leaver**, vừa xây bộ role đúng cho **Joiner tương lai**.
+**In JML environments**, hybrid is often a strong choice because you must both identify **leftover access after Mover/Leaver** and construct clean roles for **future Joiners**.
 
-## 9. Ví dụ cụ thể: khai phá role từ ma trận quyền
+## 9. Concrete Example: Mining Roles from a Permission Matrix
 
-Xét bảy subject **đang active** đã được phân loại là con người. Một tập permission mẫu:
+Consider seven **active** subjects classified as humans. Sample permissions:
 
-| Mã | Permission | Ý nghĩa |
+| Code | Permission | Meaning |
 |---|---|---|
-| **L** | `lead.read` | Xem khách hàng tiềm năng |
-| **U** | `lead.update` | Cập nhật lead |
-| **Q** | `quote.create` | Tạo báo giá |
-| **A** | `quote.approve` | Phê duyệt báo giá |
-| **I** | `invoice.read` | Đọc hóa đơn |
-| **E** | `invoice.export` | Xuất dữ liệu hóa đơn |
+| **L** | `lead.read` | View sales leads |
+| **U** | `lead.update` | Update leads |
+| **Q** | `quote.create` | Create quotes |
+| **A** | `quote.approve` | Approve quotes |
+| **I** | `invoice.read` | Read invoices |
+| **E** | `invoice.export` | Export invoice data |
 
-Ma trận snapshot:
+Snapshot matrix:
 
-| Subject | Bộ phận | L | U | Q | A | I | E |
+| Subject | Department | L | U | Q | A | I | E |
 |---|---|---:|---:|---:|---:|---:|---:|
-| An | Sales – Bắc | 1 | 1 | 1 | 0 | 0 | 0 |
-| Bình | Sales – Bắc | 1 | 1 | 1 | 0 | 0 | 0 |
-| Chi | Sales – Nam | 1 | 1 | 1 | 0 | 0 | 0 |
-| Dũng | Sales manager – Bắc | 1 | 1 | 1 | 1 | 0 | 0 |
-| Hà | Finance | 0 | 0 | 0 | 0 | 1 | 1 |
+| An | Sales – North | 1 | 1 | 1 | 0 | 0 | 0 |
+| Binh | Sales – North | 1 | 1 | 1 | 0 | 0 | 0 |
+| Chi | Sales – South | 1 | 1 | 1 | 0 | 0 | 0 |
+| Dung | Sales manager – North | 1 | 1 | 1 | 1 | 0 | 0 |
+| Ha | Finance | 0 | 0 | 0 | 0 | 1 | 1 |
 | Lan | Finance | 0 | 0 | 0 | 0 | 1 | 1 |
 | Minh | Finance trainee | 0 | 0 | 0 | 0 | 1 | 0 |
 
-### 9.1. Nhìn ra các mẫu quyền
+### 9.1. Identifying Permission Patterns
 
-- Quyền **L + U + Q** cùng xuất hiện ở **4 người**. Có thể đề xuất `sales_representative`.
-- Quyền **I** xuất hiện ở **3 người**. Có thể tạo `finance_reader` làm nền.
-- Quyền **E** xuất hiện ở **2 người** trong nhóm có I. Có thể là **role bổ sung** hoặc quyền nhạy cảm theo approval riêng.
-- Quyền **A** chỉ xuất hiện ở Dũng. Không nên tự cấp `quote.approve` cho cả nhóm Sales chỉ vì cùng có L/U/Q.
+- **L + U + Q** co-occur across **4 people**. Propose `sales_representative`.
+- **I** appears across **3 people**. Create `finance_reader` as a baseline.
+- **E** appears for **2 people** among those holding I. This can be an **add-on role** or separately approved sensitive permission.
+- **A** appears only for Dung. Do not auto-grant `quote.approve` to all Sales just because they share L/U/Q.
 
-Các candidate:
+Candidates:
 
-| Candidate | Permission | Có thể cấp cho | Cần xem lại |
+| Candidate | Permissions | Eligible Holders | Needs Review |
 |---|---|---|---|
-| `sales_representative` | L, U, Q | An, Bình, Chi, Dũng | Quyền lead theo vùng và tenant |
-| `sales_quote_approver` | A | Dũng nếu được phê duyệt | SoD giữa tạo và phê duyệt chính mình |
-| `finance_reader` | I | Hà, Lan, Minh | Dữ liệu hóa đơn trong phạm vi nào |
-| `finance_exporter` | E | Hà, Lan nếu được phê duyệt | Quyền export nhạy cảm, giám sát, TTL |
+| `sales_representative` | L, U, Q | An, Binh, Chi, Dung | Lead access by region and tenant |
+| `sales_quote_approver` | A | Dung if approved | SoD between creating and self-approving |
+| `finance_reader` | I | Ha, Lan, Minh | Which invoice scope is permitted |
+| `finance_exporter` | E | Ha, Lan if approved | Sensitive export right, monitoring, TTL |
 
-**Đây là gợi ý, chưa phải chính sách được duyệt.** Application owner cần xác nhận liệu Dũng vừa tạo vừa phê duyệt báo giá có vi phạm SoD không. Có thể tổ chức cho người quản lý có cả hai khả năng nhưng **cấm phê duyệt báo giá do chính họ tạo** bằng kiểm tra quan hệ tại tài nguyên. Nếu SoD đòi tách vai trò tuyệt đối, cần chỉnh role/assignment.
+**These are suggestions, not approved policies.** Application owners must confirm whether Dung both creating and approving quotes violates SoD. An organization may let managers hold both capabilities while **forbidding self-approval of their own quotes** via resource-relationship checks. If SoD demands strict separation, adjust roles/assignments.
 
-### 9.2. Đừng biến scope vùng thành role riêng vô hạn
+### 9.2. Do Not Turn Regional Scope into Infinite Roles
 
-An/Bình thuộc Bắc, Chi thuộc Nam. Nếu các thao tác giống nhau nhưng tài nguyên khác vùng, có thể kết hợp:
+An/Binh are in North; Chi is in South. If operations match while resources differ by region, combine:
 
 ~~~text
 Role (RBAC): sales_representative
   Permissions: lead.read, lead.update, quote.create
 
 Subject attributes (ABAC):
-  allowedRegionIds: ["north"] hoặc ["south"]
+  allowedRegionIds: ["north"] or ["south"]
 
 Policy:
-  Cho phép lead.read nếu
-  subject có role sales_representative
-  VÀ lead.region thuộc subject.allowedRegionIds
-  VÀ subject/engagement/tenant đang hợp lệ.
+  Permit lead.read if
+  subject has role sales_representative
+  AND lead.region in subject.allowedRegionIds
+  AND subject/engagement/tenant are valid.
 ~~~
 
-Điều này tránh tạo tràn lan `sales_representative_north`, `sales_representative_south`… nếu **phạm vi tài nguyên** phù hợp hơn với ABAC. Nhưng với yêu cầu quản trị khác nhau rõ rệt theo vùng, role phân phạm vi vẫn có thể hợp lý. Cần quyết định theo nghiệp vụ và độ phức tạp thật.
+This avoids spawning `sales_representative_north`, `sales_representative_south`, etc., when **resource scope** fits ABAC better. Where governance requirements differ sharply by region, scoped roles can still make sense. Decide based on business need and real complexity.
 
-### 9.3. Quyền I và E có nên gom thành một role?
+### 9.3. Should I and E Merge into One Role?
 
-Nếu mọi người đủ điều kiện export luôn có quyền đọc, ta có thể chọn:
+If everyone eligible to export always holds read access, options include:
 
-- **Role nền `finance_reader={I}`** và **role bổ sung `finance_exporter={E}`**; ưu điểm là kiểm soát chặt hoạt động export.
-- Hoặc role `finance_analyst={I,E}` cùng role `finance_reader={I}`; ưu điểm là ít assignment trong một số ngữ cảnh, nhưng có nguy cơ chồng chéo quyền.
+- **Base role `finance_reader={I}`** plus **add-on role `finance_exporter={E}`**, enabling tight control over exports.
+- Or `finance_analyst={I,E}` alongside `finance_reader={I}`, reducing assignments in some contexts yet risking permission overlap.
 
-**Không có đáp án duy nhất từ ma trận 0/1.** Quyết định dựa vào cách tổ chức phê duyệt export, tính nhạy cảm dữ liệu, SoD, tần suất sử dụng và chi phí vận hành.
+**There is no single answer from a 0/1 matrix.** Base the choice on export approval workflows, data sensitivity, SoD, usage frequency, and operational overhead.
 
-## 10. Mô hình toán học khái niệm cho Role mining
+## 10. Conceptual Mathematical Model for Role Mining
 
-Gọi:
+Let:
 
-- `U`: tập user/subject được phân tích.
-- `P`: tập permission đã chuẩn hóa.
-- `R`: tập candidate roles.
-- `UA ⊆ U × R`: quan hệ gán user–role.
-- `PA ⊆ R × P`: quan hệ gán role–permission.
+- `U`: set of analyzed users/subjects.
+- `P`: set of normalized permissions.
+- `R`: set of candidate roles.
+- `UA ⊆ U × R`: user–role assignment relation.
+- `PA ⊆ R × P`: role–permission assignment relation.
 
-Quyền do role suy ra:
+Permissions implied by roles:
 
 ~~~text
 E_role = {
-  (u,p) | tồn tại r:
-    (u,r) thuộc UA
-    AND (r,p) thuộc PA
+  (u,p) | exists r:
+    (u,r) in UA
+    AND (r,p) in PA
 }
 
-E_observed = tập user-permission quan sát từ nguồn
-E_desired  = tập quyền đã được nghiệp vụ/pháp chế/chính sách chấp nhận
+E_observed = observed user-permission pairs from sources
+E_desired  = permission pairs accepted by business/legal/policy
 ~~~
 
-Nếu chỉ dùng snapshot, thuật toán cố làm cho `E_role` gần `E_observed`. Nhưng mục tiêu bảo mật là **đưa quyền thực tế về gần `E_desired`**, sau khi đã xác minh nguồn và nghiệp vụ.
+Using only a snapshot, algorithms try to fit `E_role` close to `E_observed`. Yet the security goal is **bringing actual access close to `E_desired`**, after validating sources and business rules.
 
-### 10.1. Những sai lệch cần theo dõi
+### 10.1. Discrepancies to Track
 
 ~~~text
 ObservedCoverage:
@@ -397,89 +397,89 @@ UnmodelledObservedGrants:
   E_observed - E_role
 ~~~
 
-**Cảnh báo:** Nếu lấy `E_observed` làm “đúng tuyệt đối”, mọi quyền sai đang tồn tại có thể được tính là coverage tốt. Nên đo **overgrant so với tập đã xác minh `E_desired`**, không chỉ so với dữ liệu hiện trạng.
+**Warning:** Treating `E_observed` as "absolute truth" counts existing over-privileged access as good coverage. Measure **overgrant against verified `E_desired`**, not merely against raw current data.
 
-### 10.2. Hàm mục tiêu cân bằng
+### 10.2. Balanced Objective Function
 
-Một cách tư duy:
+One way to frame it:
 
 ~~~text
 Minimize:
-   w1 × số overgrant rủi ro
- + w2 × số permission cần nhưng chưa được mô hình hóa
- + w3 × chi phí quản trị role/assignment
- + w4 × mức chồng chéo và sự phức tạp
- + w5 × số SoD conflicts
- + w6 × chi phí ngoại lệ có thời hạn
+   w1 × risky overgrant count
+ + w2 × needed yet unmodeled permissions
+ + w3 × role/assignment governance cost
+ + w4 × overlap and complexity
+ + w5 × SoD conflicts
+ + w6 × time-bound exception cost
 
 Subject to:
    business-approved permissions,
-   tenant/resource boundary,
+   tenant/resource boundaries,
    SoD constraints,
    JML eligibility,
    privileged-access policy.
 ~~~
 
-Các trọng số `w1..w6` là **tham số quyết định quản trị**, không có giá trị mặc định chung. **Rủi ro overgrant thường cần ưu tiên cao hơn việc giảm số lượng role**, nhưng mức cụ thể do tổ chức xác nhận.
+Weights `w1..w6` are **governance parameters** with no universal default. **Overgrant risk generally outweighs minimizing role count**, though exact tradeoffs belong to the organization.
 
-### 10.3. Role support và similarity
+### 10.3. Role Support and Similarity
 
-- **Support** của một tập quyền: số lượng/tỷ lệ subject có tập quyền đó trong nhóm được xét.
-- **Jaccard similarity** giữa hai tập quyền A và B: `|A ∩ B| / |A ∪ B|` khi mẫu số khác 0.
-- **Entropy/variation** hay độ đồng nhất của một nhóm: có thể hỗ trợ chọn candidate, nhưng không thay thế business validation.
+- **Support** of a permission set: count/proportion of subjects holding that set within the group.
+- **Jaccard similarity** between permission sets A and B: `|A ∩ B| / |A ∪ B|` for non-zero denominator.
+- **Entropy/variation** or group homogeneity: can guide candidate selection, yet never replaces business validation.
 
-Ví dụ:
+Example:
 
 ~~~text
-Permissions An  = {L, U, Q}
-Permissions Bình = {L, U, Q}
-Jaccard         = 3 / 3 = 1.0
+Permissions An   = {L, U, Q}
+Permissions Binh = {L, U, Q}
+Jaccard          = 3 / 3 = 1.0
 
-Permissions Dũng = {L, U, Q, A}
-Jaccard(An,Dũng) = 3 / 4 = 0.75
+Permissions Dung = {L, U, Q, A}
+Jaccard(An,Dung) = 3 / 4 = 0.75
 ~~~
 
-Dù similarity cao, **không được kéo A vào role Sales cơ bản** vì A là quyền phê duyệt có rủi ro SoD.
+Despite high similarity, **never pull A into the baseline Sales role** because A is an approval permission carrying SoD risk.
 
-## 11. Các kỹ thuật mining thường dùng
+## 11. Common Mining Techniques
 
-| Kỹ thuật | Ý tưởng | Điều cần kiểm soát |
+| Technique | Idea | What to Control |
 |---|---|---|
-| **Frequent itemset mining** | Tìm tập permission xuất hiện cùng nhau đủ thường xuyên | Support cao không có nghĩa quyền hợp lệ |
-| **Clustering** | Nhóm user theo tập quyền tương tự | Cần giải thích nghiệp vụ và ngoại lệ |
-| **Formal Concept Analysis (FCA)** | Tìm cấu trúc giữa tập subject và tập thuộc tính/quyền | Có thể sinh rất nhiều concept/role |
-| **Matrix factorization/Boolean matrix decomposition** | Xấp xỉ ma trận UP bằng user–role và role–permission | Giảm sai lệch toán học không bảo đảm least privilege |
-| **Graph/community detection** | Tìm cụm trong đồ thị user–permission–app | Cần xử lý quyền đặc biệt và liên kết gián tiếp |
-| **Rule/attribute-assisted mining** | Kết hợp job code, department, location, project | Thuộc tính phải chính xác, tránh suy quyền từ dữ liệu lỗi |
-| **Risk-weighted mining** | Phạt mạnh quyền nhạy cảm/SoD/overgrant | Trọng số và quyết định rủi ro cần chủ sở hữu |
+| **Frequent itemset mining** | Finds permission sets co-occurring often enough | High support does not prove validity |
+| **Clustering** | Groups users by similar permission sets | Needs business explainability and exception handling |
+| **Formal Concept Analysis (FCA)** | Finds lattices between subject sets and attribute/permission sets | Can generate very large numbers of concepts/roles |
+| **Matrix factorization/Boolean matrix decomposition** | Approximates UP matrix with user–role and role–permission | Mathematical fit does not guarantee least privilege |
+| **Graph/community detection** | Finds clusters in user–permission–app graphs | Must handle special rights and indirect links |
+| **Rule/attribute-assisted mining** | Incorporates job code, department, location, project | Attributes must be accurate to avoid bad inference |
+| **Risk-weighted mining** | Heavily penalizes sensitive/SoD/overgrant combinations | Risk weights and choices need owners |
 
-**Không bắt buộc dùng AI/ML.** Với một hệ thống nhỏ, phân tích ma trận và workshop với owner có thể hiệu quả hơn mô hình phức tạp. Với hệ thống lớn, thuật toán giúp giảm công sức khám phá nhưng **vai trò sau cùng vẫn phải được giải thích và phê duyệt**.
+**AI/ML is not mandatory.** For small systems, matrix inspection and owner workshops can beat complex models. For large systems, algorithms reduce discovery effort, yet **final roles must still be explainable and approved**.
 
-### 11.1. Lựa chọn ngưỡng support
+### 11.1. Choosing Support Thresholds
 
-Support thấp có thể tạo hàng nghìn role hiếm; support quá cao có thể bỏ qua vai trò chuyên môn cần thiết. Ngưỡng nên được đánh giá theo:
+Low support creates thousands of rare roles; overly high support misses genuine specialized roles. Evaluate thresholds by:
 
-- Quy mô nhóm nghiệp vụ và số subject.
-- Độ hiếm nhưng thiết yếu của nhiệm vụ.
-- Quyền nhạy cảm như admin, export, approve.
-- Sự khác biệt tenant/site/environment.
-- Chi phí review và vận hành.
-- Mức độ sạch và đầy đủ của dữ liệu.
+- Business group size and subject count.
+- Rarity yet criticality of duties.
+- Sensitive rights like admin, export, approve.
+- Tenant/site/environment differences.
+- Review and operational costs.
+- Data cleanliness and completeness.
 
-**Không có con số tối ưu chung** như “tối thiểu ba người mới được phép có role”. Role chuyên trách có thể chỉ có một người nhưng vẫn cần được quản trị chính thức; role quá rộng cho hàng trăm người cũng có thể không hợp lệ.
+**There is no universal magic threshold** like "at least three users required for a role." A specialized role may legitimately have one holder while still needing formal governance; an overly broad role held by hundreds can still be invalid.
 
-## 12. Mã giả khai phá candidate roles từ mẫu quyền
+## 12. Pseudocode Discovering Candidate Roles from Access Patterns
 
-Ví dụ dưới đây cố ý chỉ **đề xuất**, không ghi lại quyền ở hệ thống thật. Nó sử dụng nhóm business context đã được xác nhận để không trộn account người dùng với workload.
+The example below intentionally only **proposes** candidates without modifying live permissions. It uses confirmed business contexts to avoid mixing human and workload accounts.
 
 ~~~python
-# Pseudocode phục vụ bài học, không phải engine role mining production.
+# Educational pseudocode, not a production role-mining engine.
 from collections import Counter
 from itertools import combinations
 
 def suggest_permission_bundles(subjects, min_support=2, max_bundle_size=3):
     """
-    subjects: danh sách bản ghi sau chuẩn hóa:
+    subjects: list of normalized records:
       {
         "subjectId": "...",
         "kind": "HUMAN",
@@ -487,7 +487,7 @@ def suggest_permission_bundles(subjects, min_support=2, max_bundle_size=3):
         "active": True,
         "permissions": {"lead.read", "quote.create", ...}
       }
-    Trả về ứng viên để người có thẩm quyền thẩm định.
+    Returns candidates for review by authorized owners.
     """
     grouped = {}
 
@@ -508,7 +508,7 @@ def suggest_permission_bundles(subjects, min_support=2, max_bundle_size=3):
         for s in members:
             rights = sorted(s["permissions"])
 
-            # Chỉ xét tập nhỏ để minh họa; mining thật cần tối ưu.
+            # Limit subset size for illustration; real mining requires optimization.
             for size in range(1, min(max_bundle_size, len(rights)) + 1):
                 for bundle in combinations(rights, size):
                     counts[bundle] += 1
@@ -525,172 +525,172 @@ def suggest_permission_bundles(subjects, min_support=2, max_bundle_size=3):
     return candidates
 
 
-# Không có dòng nào ở đây tự assign role hoặc cấp quyền.
-# Ứng viên phải qua normalization, SoD, least privilege,
-# business approval, scope validation và pilot/readback.
+# Nothing here assigns roles or grants permissions automatically.
+# Candidates must pass normalization, SoD, least privilege,
+# business approval, scope validation, and pilot/readback.
 ~~~
 
-**Giới hạn:** Cách liệt kê tổ hợp tăng rất nhanh khi quyền nhiều. Đoạn mã không giải quyết trọng số rủi ro, nested groups, hierarchy, exception, SoD, tenant scope hay đánh giá độ tin cậy của nguồn. Trong thực tế cần thuật toán phù hợp dữ liệu và **đường phê duyệt kiểm soát thay đổi**.
+**Limitations:** Enumerating combinations scales rapidly with permission counts. This snippet omits risk weights, nested groups, hierarchies, exceptions, SoD, tenant scopes, and source reliability. Real implementations need scalable algorithms and **change-controlled approval pipelines**.
 
-### 12.1. Những điều không nên tự động hóa trực tiếp
+### 12.1. What Should Never Be Automated Directly
 
-- Không tự gán role mới cho tất cả người có quyền giống nhau.
-- Không tự xóa quyền hiếm chỉ vì support thấp.
-- Không tự tạo role admin từ cụm nhiều user admin.
-- Không chuyển quyền đặc quyền tạm thời thành quyền thường trực.
-- Không tự mở rộng tenant hoặc dữ liệu từ region A sang region B.
-- Không gán role người dùng cho service account trùng permission.
-- Không coi thiếu bản ghi là `0` khi connector đang lỗi.
+- Do not auto-assign new roles to everyone holding similar permissions.
+- Do not auto-delete rare permissions merely for low support.
+- Do not auto-create admin roles from clusters of admin users.
+- Do not convert temporary privileges into standing roles.
+- Do not auto-expand tenants or data from region A to region B.
+- Do not assign human roles to service accounts with matching permissions.
+- Do not treat missing records as `0` when a connector is broken.
 
-## 13. Đánh giá chất lượng candidate role
+## 13. Evaluating Candidate Role Quality
 
-Một ứng viên nên được đánh giá từ **nhiều chiều**, không chỉ mức coverage.
+A candidate should be scored across **multiple dimensions**, not coverage alone.
 
-| Tiêu chí | Câu hỏi | Phép đo/bằng chứng |
+| Criterion | Question | Metric / Evidence |
 |---|---|---|
-| **Business meaning** | Role có một nhiệm vụ xác định không? | Tên role, owner, quy trình, mô tả trách nhiệm |
-| **Least privilege** | Có quyền nào thừa so với nhiệm vụ? | Overgrant review, app owner certification |
-| **Coverage** | Role mô hình hóa được bao nhiêu quyền hợp lệ? | Tỷ lệ entitlement được xác minh |
-| **Exceptions** | Bao nhiêu user cần grant ngoài role? | Direct grant có căn cứ, TTL |
-| **SoD compliance** | Role có chứa quyền xung đột? | Ma trận SoD, test workflow |
-| **Risk concentration** | Role có admin/export/secret access? | Nhãn rủi ro, yêu cầu PAM/JIT |
-| **Understandability** | Người quản lý có biết khi nào dùng role? | Định nghĩa đầu vào, ví dụ nhiệm vụ |
-| **Stability** | Role có thay đổi liên tục theo từng snapshot? | Role drift, thời gian hiệu lực |
-| **Assignment complexity** | Bao nhiêu role/user, hierarchy và inheritance? | Số role, số binding, số overlap |
-| **Tenant/project scoping** | Role có vô tình mở rộng phạm vi tài nguyên? | ABAC/RS tests theo tenant/resource |
-| **JML readiness** | Có điều kiện tự cấp/thu hồi theo lifecycle? | Joiner/Mover/Leaver test cases |
-| **Auditability** | Có biết ai duyệt, vì sao, ở đâu? | Provenance, policy version, readback |
+| **Business meaning** | Does the role match a defined duty? | Role name, owner, workflow, responsibility description |
+| **Least privilege** | Are any rights excessive for the duty? | Overgrant review, app owner certification |
+| **Coverage** | How many valid entitlements does it model? | Share of verified entitlements covered |
+| **Exceptions** | How many users need grants outside the role? | Justified direct grants, TTL |
+| **SoD compliance** | Does the role hold conflicting permissions? | SoD matrix, workflow tests |
+| **Risk concentration** | Does it hold admin/export/secret rights? | Risk labels, PAM/JIT requirements |
+| **Understandability** | Do managers know when to use the role? | Eligibility definitions, task examples |
+| **Stability** | Does the role shift wildly across snapshots? | Role drift, validity durations |
+| **Assignment complexity** | How many roles/user, hierarchies, inheritance? | Role count, bindings, overlap |
+| **Tenant/project scoping** | Does the role accidentally widen resource scope? | ABAC/RS tests by tenant/resource |
+| **JML readiness** | Are there clear conditions to grant/revoke across lifecycle? | Joiner/Mover/Leaver test cases |
+| **Auditability** | Can we tell who approved, why, and where? | Provenance, policy version, readback |
 
-### 13.1. Role explosion
+### 13.1. Role Explosion
 
-**Role explosion** là hiện tượng số role tăng nhanh do mỗi biến thể nhỏ tạo một role mới: `sales_read_north`, `sales_read_south`, `sales_read_north_temporary`, rồi thêm tenant, dự án và thời hạn.
+**Role explosion** occurs when role counts surge because every minor variant spawns a new role: `sales_read_north`, `sales_read_south`, `sales_read_north_temporary`, plus tenants, projects, and durations.
 
-Giảm role explosion bằng cách:
+Reduce role explosion by:
 
-- Giữ **role nghiệp vụ** cho nhóm nhiệm vụ ổn định.
-- Dùng **ABAC/resource scope** cho biến số như region/project khi phù hợp.
-- Dùng **time-bound entitlement/JIT** cho quyền ngắn hạn.
-- Gộp role thực sự trùng nghĩa và tách role chứa quyền không cùng mục đích.
-- Không tạo role chỉ để biểu diễn một ngoại lệ tạm thời.
-- Rà soát **role không còn được gán, ít sử dụng nhưng vẫn có trách nhiệm**, và hierarchy không cần thiết.
+- Keeping **business roles** for stable job duties.
+- Using **ABAC/resource scope** for variables like region/project when appropriate.
+- Using **time-bound entitlements/JIT** for short-lived access.
+- Merging genuinely redundant roles and splitting roles mixing unrelated purposes.
+- Never creating a role merely to represent one temporary exception.
+- Reviewing **unassigned, rarely used yet still accountable roles**, and unnecessary hierarchies.
 
-**Đừng đánh đổi an toàn để giảm số role bằng mọi giá.** Một role “all_employees_all_apps” có thể giảm số cấu hình nhưng là thiết kế quyền quá rộng.
+**Never sacrifice security just to minimize role count.** One `all_employees_all_apps` role cuts configuration counts yet creates massively over-privileged access.
 
-### 13.2. Role overlap và role hierarchy
+### 13.2. Role Overlap and Role Hierarchy
 
-Hai role có thể cùng chứa một permission. Việc chồng chéo không tự sai, nhưng có thể gây khó giải thích khi gỡ một role **mà permission vẫn còn do role khác**.
+Two roles may share a permission. Overlap is not automatically wrong, yet can complicate explanations when revoking one role **leaves the permission intact via another role**.
 
-Cần biết **nguồn cấp quyền (grant provenance)**. Khi Mover, gỡ role cũ nhưng API vẫn cho phép do một role khác hoặc direct grant, kết quả thu hồi phải được xét theo **quyền hiệu dụng**, không chỉ số role đã bị gỡ.
+Track **grant provenance**. On Mover, if removing an old role leaves an API permitting access via another role or direct grant, revocation success must be judged by **effective access**, not the number of roles removed.
 
-## 14. Separation of Duties (SoD) trong role mining
+## 14. Separation of Duties (SoD) in Role Mining
 
-**Separation of Duties (SoD)** là nguyên tắc tách những quyền có thể xung đột để giảm gian lận và sai sót. Role mining dễ tạo vai trò nguy hiểm nếu các quyền xung đột thường xuất hiện cùng nhau trong hệ thống cũ.
+**Separation of Duties (SoD)** separates conflicting rights to reduce fraud and errors. Role mining easily creates dangerous roles when conflicting rights frequently co-occur in legacy systems.
 
-Ví dụ:
+Example:
 
 ~~~text
 expense.create
 expense.approve
 
 Risk:
-  Một người vừa tạo vừa phê duyệt
-  cùng một expense có thể vi phạm quy trình kiểm soát.
+  One person creating and approving
+  the same expense can violate control workflows.
 ~~~
 
-### 14.1. Static và Dynamic SoD
+### 14.1. Static and Dynamic SoD
 
-- **Static SoD:** Không cho cùng một subject được gán đồng thời hai role xung đột, tùy policy.
-- **Dynamic SoD:** Có thể có nhiều role nhưng **không được kích hoạt hoặc sử dụng kết hợp** trong một phiên/hành động/quy trình cụ thể.
+- **Static SoD:** Forbids assigning two conflicting roles to the same subject simultaneously, per policy.
+- **Dynamic SoD:** Permits holding multiple roles yet **forbids activating or using them together** in a specific session/action/workflow.
 
-Ví dụ quản lý có quyền tạo và phê duyệt báo giá nhưng **không được duyệt báo giá do chính họ tạo**. Đây là ràng buộc theo **quan hệ giữa subject và resource**; có thể cần ABAC/transactional authorization chứ không chỉ tách role.
+For instance, a manager can create and approve quotes yet **must not approve quotes they created**. This is a **subject–resource relationship constraint**, often needing ABAC/transactional authorization rather than role splitting alone.
 
-### 14.2. Ma trận SoD minh họa
+### 14.2. Illustrative SoD Matrix
 
-| Permission A | Permission B | Rủi ro | Kiểm soát |
+| Permission A | Permission B | Risk | Control |
 |---|---|---|---|
-| `invoice.create` | `invoice.approve` | Tạo và tự phê duyệt giao dịch | Static/dynamic SoD theo quy trình |
-| `user.create` | `access.certify` | Người cấp tài khoản tự xác nhận quyền | Phân tách người tạo và người duyệt |
-| `vendor.create` | `payment.release` | Tạo nhà cung cấp và phát hành thanh toán | Phê duyệt độc lập, workflow checks |
-| `security.log.modify` | `security.event.review` | Thay đổi và tự kiểm tra dấu vết | Hạn quyền, bảo toàn log, review độc lập |
+| `invoice.create` | `invoice.approve` | Creating and self-approving transactions | Workflow-based static/dynamic SoD |
+| `user.create` | `access.certify` | Account creator self-certifies access | Separate creator and reviewer |
+| `vendor.create` | `payment.release` | Creating vendors and releasing payouts | Independent approval, workflow checks |
+| `security.log.modify` | `security.event.review` | Altering and self-auditing trails | Restrict privileges, log integrity, independent review |
 
-Các xung đột trên chỉ là **mẫu cần thẩm định**. Chính sách SoD thực tế phải dựa trên rủi ro, quy trình, thẩm quyền và đặc thù nghiệp vụ. Thuật toán không được tự giả định mọi cặp đều bị cấm ở mọi tổ chức.
+These conflicts are **samples requiring validation**. Real SoD policies depend on risk, processes, authority, and business specifics. Algorithms must never assume every pair is universally forbidden across all organizations.
 
-## 15. Business role, technical role và entitlement package
+## 15. Business Roles, Technical Roles, and Entitlement Packages
 
-Một số tổ chức quản lý **hai lớp**:
+Some organizations govern **two layers**:
 
-- **Business role:** “Nhân viên kinh doanh”, “Kiểm toán viên nội bộ”, “Người duyệt hóa đơn” – dùng cho request và phê duyệt theo nhiệm vụ.
-- **Technical/application role:** Tập group, application role hoặc permission mà hệ thống thực sự cấp.
-- **Entitlement package/access package:** Gói quyền phục vụ một nhiệm vụ hoặc thời hạn, có thể gồm nhiều ứng dụng và yêu cầu review.
+- **Business role:** "Sales Representative," "Internal Auditor," "Invoice Approver"—used for task-oriented requests and approvals.
+- **Technical/application role:** Groups, application roles, or permissions actually provisioned in systems.
+- **Entitlement package/access package:** A bundle for a duty or period, spanning multiple apps and requiring reviews.
 
-Ví dụ:
+Example:
 
 ~~~text
 Business role: Sales Representative
   ├─ IdP group: sales-users
   ├─ CRM role: lead-editor
   ├─ Quote app role: quote-creator
-  └─ ABAC scope: project/region thuộc assignment hợp lệ
+  └─ ABAC scope: project/region per valid assignment
 
-Quyền đặc biệt:
-  quote.approve -> role bổ sung, kiểm SoD và phê duyệt riêng
+Special access:
+  quote.approve -> separate add-on role, SoD check, and individual approval
 ~~~
 
-Một role nghiệp vụ **không cần trùng một-nhất với một group IdP**. Có thể ánh xạ sang nhiều target, nhưng phải có **quy tắc provisioning/deprovisioning nhất quán**. Mỗi target cần owner và bằng chứng rằng những quyền mong muốn đã thực sự được áp.
+A business role **need not map one-to-one with a single IdP group**. It can map across multiple targets, provided **consistent provisioning/deprovisioning rules** exist. Every target needs an owner and evidence that intended access actually applied.
 
-### 15.1. Ai là owner của role?
+### 15.1. Who Owns a Role?
 
-| Trách nhiệm | Chủ thể thường phù hợp |
+| Responsibility | Typically Suitable Party |
 |---|---|
-| Định nghĩa nhiệm vụ và ai đủ điều kiện | Business owner/manager có thẩm quyền |
-| Kiểm tra permission thực tế | Application owner |
-| Chính sách truy cập, SoD, least privilege | Security/IAM governance |
-| Mapping nhóm/role, provisioning và sync | IAM/IGA/platform team |
-| Tính chính xác trạng thái nhân sự/hợp đồng | HR/VMS owner |
-| Phê duyệt ngoại lệ hoặc rủi ro | Người có thẩm quyền theo policy |
+| Defining duties and eligibility | Authorized business owner/manager |
+| Verifying actual permissions | Application owner |
+| Access policies, SoD, least privilege | Security/IAM governance |
+| Group/role mappings, provisioning, sync | IAM/IGA/platform team |
+| Accuracy of HR/contract status | HR/VMS owner |
+| Approving exceptions or risks | Policy-authorized approver |
 
-**Role phải có người chịu trách nhiệm thực sự.** Nếu business owner rời tổ chức hoặc ứng dụng đổi chủ, role cần được **chuyển ownership**; không chỉ giữ một tên trong catalog rồi coi đã được quản trị.
+**Roles need real accountable owners.** If a business owner leaves or an application changes hands, **transfer role ownership** rather than leaving a name in the catalog and calling it governed.
 
-## 16. Phê duyệt vai trò trước khi đưa vào sản xuất
+## 16. Approving Roles Before Production Rollout
 
-Một **candidate role** chỉ nên chuyển thành role được dùng khi:
+A **candidate role** should become an active role only when:
 
-1. **Nhiệm vụ rõ:** Người nghiệp vụ hiểu ai cần role và lý do.
-2. **Permission được kiểm chứng:** App owner xác nhận danh sách quyền, semantics và scope.
-3. **Least privilege:** Quyền rộng/nhạy cảm được loại hoặc bảo vệ bổ sung.
-4. **SoD:** Có đánh giá và biện pháp cho các quyền xung đột.
-5. **JML policy:** Xác định điều kiện Joiner, Mover, Leaver và ngoại lệ.
-6. **Provisioning mapping:** Biết chính xác role áp vào hệ thống đích qua IdP/SCIM/API hoặc thủ công.
-7. **Thu hồi được:** Có thể gỡ role/permission, session/token và direct grants nếu cần.
-8. **Kiểm thử:** Pilot ở scope hạn chế, test allow/deny, readback và rollback.
-9. **Owner/expiry:** Có owner, lịch certification và version policy.
-10. **Audit:** Có hồ sơ dữ liệu đầu vào, phê duyệt, ngày hiệu lực và thay đổi.
+1. **Clear duty:** Business stakeholders understand who needs it and why.
+2. **Verified permissions:** App owners confirm permissions, semantics, and scope.
+3. **Least privilege:** Broad/sensitive permissions are removed or extra-protected.
+4. **SoD:** Conflicting permissions are assessed and mitigated.
+5. **JML policy:** Joiner, Mover, Leaver, and exception conditions are defined.
+6. **Provisioning mapping:** Exact target delivery via IdP/SCIM/API or manual steps is known.
+7. **Revocable:** Roles/permissions, sessions/tokens, and direct grants can be stripped when needed.
+8. **Tested:** Piloted in limited scope with allow/deny, readback, and rollback tests.
+9. **Owner/expiry:** Has an owner, certification schedule, and policy version.
+10. **Audited:** Records input data, approvals, effective dates, and changes.
 
-### 16.1. Quy tắc tạo role gợi ý
+### 16.1. Suggested Role Creation Specification
 
 ~~~text
 Candidate:
   roleId: finance_exporter
-  businessPurpose: Xuất hóa đơn cho báo cáo đã duyệt
+  businessPurpose: Export invoices for approved reporting
   permissions: [invoice.export]
   requiredBaseRole: finance_reader
-  scope: tenant/project được phân công
+  scope: assigned tenant/project
   assignment:
     - Finance manager approval
-    - Security review khi dữ liệu nhạy cảm
-    - Time limit theo nhu cầu công việc
+    - Security review for sensitive data
+    - Time limit per job need
   exclusions:
-    - Account không có engagement hợp lệ
-    - Subject đang bị đình chỉ / Leaver
+    - Accounts lacking valid engagement
+    - Suspended / Leaver subjects
   owner: Finance Data Owner
   status: PROPOSED -> REVIEWED -> APPROVED
 ~~~
 
-Đây là **mẫu chính sách**, không phải cấu hình chuẩn của một sản phẩm IAM. Giá trị owner, thời hạn và phê duyệt phải được định nghĩa theo tổ chức.
+This is a **policy template**, not a standard configuration for a specific IAM tool. Owners, durations, and approvals must be organization-defined.
 
-## 17. Triển khai qua IdP, directory, SCIM và ứng dụng
+## 17. Deploying Across IdP, Directory, SCIM, and Applications
 
-Role mining không trực tiếp tạo ra quyền thực tế. Sau phê duyệt, phải triển khai mapping và xác minh trên từng target.
+Role mining does not directly create live access. Post-approval, deploy mappings and verify per target.
 
 ~~~mermaid
 sequenceDiagram
@@ -702,42 +702,42 @@ sequenceDiagram
     participant A as Application / API
     participant V as Verification / Audit
 
-    B->>G: Phê duyệt role, policy, owner, scope
-    G->>G: Tính user-role assignment hợp lệ
-    G->>D: Cập nhật group / attribute khi dùng
-    D-->>G: Trạng thái áp dụng
-    G->>S: Provision/deprovision entitlement
-    S->>A: Ghi account / role / group
-    A-->>S: Kết quả thao tác
-    G->>V: Yêu cầu readback và kiểm quyền
-    V->>D: Đối soát IdP/directory state
-    V->>A: Đọc role, ACL, effective access
-    A-->>V: Trạng thái thực tế
-    V-->>B: Kết quả, exception và audit trail
+    B->>G: Approve role, policy, owner, scope
+    G->>G: Compute valid user-role assignments
+    G->>D: Update groups / attributes where used
+    D-->>G: Applied status
+    G->>S: Provision/deprovision entitlements
+    S->>A: Write account / role / group
+    A-->>S: Operation result
+    G->>V: Request readback and access verification
+    V->>D: Reconcile IdP/directory state
+    V->>A: Read roles, ACLs, effective access
+    A-->>V: Actual state
+    V-->>B: Results, exceptions, and audit trail
 ~~~
 
-### 17.1. SSO không có nghĩa quyền tự đồng bộ
+### 17.1. SSO Does Not Mean Permissions Auto-Sync
 
-**SSO** giúp ứng dụng xác thực người dùng từ IdP, nhưng không nhất thiết tạo account hay gán mọi role trong app. Có thể cần **SCIM/API** hoặc cơ chế application-specific để provision.
+**SSO** lets apps authenticate users via the IdP, yet does not necessarily create accounts or assign all in-app roles. **SCIM/APIs** or application-specific mechanisms may be required for provisioning.
 
-SCIM có thể cập nhật group/member khi ứng dụng hỗ trợ, nhưng **không thể tự suy ra mọi local ACL, token hoặc quyền đặc biệt đều được thu hồi**. Cần kiểm tra hành vi connector và ứng dụng.
+SCIM can update groups/members where apps support it, yet **never assume all local ACLs, tokens, or special privileges are automatically revoked**. Inspect connector and application behavior.
 
-### 17.2. Khi role thay đổi trong lúc phiên đang hoạt động
+### 17.2. When Roles Change During Active Sessions
 
-Sau khi gỡ `finance_exporter` khỏi subject, token JWT/cookie hoặc session ở ứng dụng có thể vẫn chứa claim cũ. Thiết kế cần chính sách cho:
+After removing `finance_exporter` from a subject, JWTs/cookies or app sessions may retain old claims. Designs need policies for:
 
-- Thời hạn token và phiên.
-- Refresh/reauthentication khi đổi quyền.
+- Token and session lifetimes.
+- Refresh/reauthentication upon permission changes.
 - Role/entitlement cache invalidation.
-- Introspection hoặc kiểm tra state hiện hành với quyền nhạy cảm.
-- Readback permission thực tế tại API.
-- Audit thời điểm **quyền thực sự mất hiệu lực**, không chỉ khi gửi lệnh.
+- Introspection or live state checks for sensitive rights.
+- Actual permission readback at the API.
+- Auditing when **access actually ceased**, not merely when the command was sent.
 
-## 18. Role mining trong Joiner: không sao chép nguyên quyền người cũ
+## 18. Role Mining in Joiner: Never Copy a Predecessor's Access Verbatim
 
-Khi nhân viên mới gia nhập, tổ chức muốn cấp **quyền đủ để bắt đầu công việc** mà không phải phê duyệt từng quyền nhỏ.
+When new employees join, organizations want to grant **sufficient access to start work** without approving every granular permission separately.
 
-**Role mining hỗ trợ** bằng cách cung cấp **role catalog đã được duyệt** cho chức danh/nhiệm vụ phù hợp.
+**Role mining helps** by supplying an **approved role catalog** aligned to job titles/duties.
 
 ~~~text
 Joiner event:
@@ -747,317 +747,317 @@ Joiner event:
   tenant=company-vn
   region=south
 
-Role assignment sau kiểm tra:
+Role assignment after checks:
   sales_representative
   resource scope: region=south
 
-Không tự cấp:
+Never auto-grant:
   quote.approve
   CRM global admin
-  export mọi dữ liệu
+  export all data
 ~~~
 
-### Chuỗi kiểm tra cần thiết
+### Required Verification Chain
 
-1. HR/VMS xác minh engagement và mốc hiệu lực.
-2. IAM liên kết canonical identity với account.
-3. Role catalog xác định role theo **nhiệm vụ, bộ phận và approval**, không chỉ theo job title nếu chức danh không đủ chính xác.
-4. IdP/SCIM/API áp role/entitlement đến target.
-5. Ứng dụng/RBAC/ABAC kiểm quyền trong phạm vi region/project đúng.
-6. Readback account, nhóm và quyền hiệu dụng trước khi kết luận sẵn sàng.
-7. Có quy trình sửa sai và xử lý ngoại lệ nếu nhiệm vụ thực tế khác khuôn mẫu.
+1. HR/VMS verifies engagement and effective date.
+2. IAM links canonical identity to accounts.
+3. Role catalog selects roles by **duty, department, and approvals**, not job title alone if imprecise.
+4. IdP/SCIM/API pushes roles/entitlements to targets.
+5. Application RBAC/ABAC restricts access to the right region/project.
+6. Read back account, groups, and effective permissions before declaring ready.
+7. Maintain remediation and exception processes when real duties diverge from templates.
 
-**Không cấp quyền bằng cách clone account của người tiền nhiệm.** Người cũ có thể có quyền lịch sử, quyền admin khẩn cấp hoặc exception không được chuyển cho Joiner mới.
+**Do not grant access by cloning a predecessor's account.** Former holders may carry historical permissions, emergency admin rights, or exceptions that must not transfer to new Joiners.
 
-## 19. Role mining trong Mover: ngăn tích lũy quyền
+## 19. Role Mining in Mover: Preventing Privilege Accumulation
 
-Mover xảy ra khi subject chuyển phòng ban, dự án, site, vị trí hoặc nhiệm vụ. **Role catalog** nên cho phép tính lại tập role mong muốn thay vì chỉ cộng thêm.
+Mover happens when a subject changes department, project, site, position, or duty. A **role catalog** should enable recomputing desired role sets rather than only appending.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước Mover:
+Before Mover:
   sales_representative@project-A
-  finance_reader@project-A   (ngoại lệ đã duyệt)
+  finance_reader@project-A   (approved exception)
 
-Sau Mover sang Finance/project-B:
+After Mover to Finance/project-B:
   finance_reader@project-B
-  finance_exporter@project-B (nếu được duyệt riêng)
+  finance_exporter@project-B (if separately approved)
 
-Cần xử lý:
-  - Thu hồi role/project-A không còn căn cứ.
-  - Kiểm tra ngoại lệ cũ có phải hết hạn không.
-  - Cấp quyền B đúng scope.
-  - Xử lý token/cache chứa role A.
-  - Đối soát direct grant và quyền kế thừa.
+Must handle:
+  - Revoke unjustified role/project-A access.
+  - Check whether old exception expired.
+  - Grant B access with right scope.
+  - Address tokens/caches holding A roles.
+  - Reconcile direct grants and inherited rights.
 ~~~
 
-### 19.1. Công thức thay đổi
+### 19.1. Change Formula
 
 ~~~text
-DesiredAssignments = role được phép theo nhiệm vụ hiện tại
-CurrentAssignments = role đang gán thực tế
+DesiredAssignments = roles permitted for current duties
+CurrentAssignments = roles actually assigned
 
 Assign   = DesiredAssignments - CurrentAssignments
 Unassign = CurrentAssignments - DesiredAssignments
 ~~~
 
-Nhưng **gỡ role không bảo đảm quyền mất** nếu permission vẫn tồn tại qua role khác hoặc ACL trực tiếp. Cần phân tích **grant provenance và effective access**.
+Yet **removing a role does not guarantee permissions disappear** if rights remain via another role or direct ACL. Analyze **grant provenance and effective access**.
 
-### 19.2. Một người có nhiều engagement
+### 19.2. One Person with Multiple Engagements
 
-Một nhân viên vừa làm dự án A vừa tham gia B có thể được phép giữ quyền A sau khi thay vai trò chính. Không tự xóa mọi grant A nếu còn engagement hợp lệ, cũng không giữ tất cả vì “account vẫn active”. Role assignment cần thể hiện **nguồn cấp, phạm vi và thời gian hiệu lực của từng nhiệm vụ**.
+An employee working on both Project A and Project B may validly retain Project A access after a primary role shift. Do not wipe all A grants if a valid engagement persists, nor retain everything just because "the account is active." Role assignments must reflect **grant source, scope, and validity period per duty**.
 
-## 20. Role mining trong Leaver: quyền phải được thu hồi thực sự
+## 20. Role Mining in Leaver: Permissions Must Genuinely Be Revoked
 
-Role mining hỗ trợ Leaver bằng cách tập trung hóa **đường cấp quyền** và làm rõ role/entitlement cần gỡ. Tuy nhiên, khi một subject rời tổ chức, không thể chỉ xóa user–role assignment ở IGA rồi kết luận tài khoản đã mất mọi quyền.
+Role mining aids Leaver by centralizing **grant paths** and clarifying which roles/entitlements must go. Still, when a subject leaves, you cannot simply delete user–role rows in IGA and assume the account lost all access.
 
-Quy trình cần:
+Workflow requirements:
 
-1. Xác nhận biến cố Leaver từ nguồn HR/VMS có thẩm quyền.
-2. Xác định đúng canonical subject, engagement và account ở từng target.
-3. Hủy gán role/entitlement hết căn cứ, bao gồm nhóm, app role, direct grants.
-4. Vô hiệu hóa account theo chính sách nếu không còn engagement hợp lệ.
-5. Xử lý **phiên SSO, session ứng dụng, refresh/access token, PAT/API key** khi cần.
-6. Kiểm tra nested group, resource policy, privilege tạm thời/PAM.
-7. Readback trạng thái quyền tại IdP, SCIM target, app/API.
-8. Ghi kết quả, lỗi đồng bộ, owner và hạn xử lý; không đánh dấu hoàn tất khi thiếu bằng chứng.
+1. Confirm the Leaver event from an authoritative HR/VMS source.
+2. Identify exact canonical subject, engagements, and target accounts.
+3. Deassign unjustified roles/entitlements, including groups, app roles, and direct grants.
+4. Disable accounts per policy if no valid engagements remain.
+5. Handle **SSO sessions, app sessions, refresh/access tokens, PATs/API keys** as required.
+6. Inspect nested groups, resource policies, and temporary/PAM privileges.
+7. Read back permission state at the IdP, SCIM targets, and apps/APIs.
+8. Record results, sync errors, owners, and SLAs; never mark complete without evidence.
 
-**Role catalog không tự xử lý quyền nằm ngoài role.** Việc role mining phát hiện direct grants, ownerless accounts và các ngoại lệ là đầu vào quan trọng cho quy trình deprovisioning.
+**A role catalog does not automatically govern rights outside roles.** Role mining's discovery of direct grants, ownerless accounts, and exceptions is vital input into deprovisioning.
 
-### 20.1. Leaver của một engagement khác Leaver toàn tổ chức
+### 20.1. Single-Engagement Leaver vs. Enterprise-Wide Leaver
 
-Nếu contractor hết dự án A nhưng còn hợp đồng B:
+If a contractor finishes Project A while retaining Contract B:
 
-- Thu hồi role và grant có căn cứ từ A.
-- Giữ role B đã được xác minh và còn hiệu lực.
-- Không tự vô hiệu hóa toàn bộ account nếu B vẫn cần account và policy cho phép.
-- Không giữ privilege của A chỉ vì subject còn login được qua B.
+- Revoke roles and grants grounded in A.
+- Keep verified, still-valid B roles.
+- Do not disable the entire account if B needs it and policy permits.
+- Never leave A privileges active merely because the subject can still log in for B.
 
-## 21. Service account, role đặc quyền và break-glass có nên đưa vào mining?
+## 21. Should Service Accounts, Privileged Roles, and Break-Glass Be Mined?
 
-### 21.1. Service account cần luồng riêng
+### 21.1. Service Accounts Need a Separate Track
 
-Một workload có thể dùng permission giống người dùng (ví dụ `invoice.read`), nhưng mục đích và lifecycle khác:
+A workload may use permissions similar to humans (e.g., `invoice.read`), yet its purpose and lifecycle differ:
 
-| Loại | Đặc trưng | Cách mining/role engineering |
+| Category | Characteristics | Role Mining / Engineering Approach |
 |---|---|---|
-| **Human user** | Engagement, manager, MFA, JML | Mining theo nhiệm vụ/nghiệp vụ |
-| **Service account** | Workload ID, service owner, credential | Mining riêng theo workload/function |
-| **PAM/JIT privileged role** | Quyền nhạy cảm, time-bound, approval | Tách khỏi role thường trực, theo policy đặc quyền |
-| **Break-glass account** | Dùng trong tình huống khẩn cấp, ít hoạt động | Quản trị bằng policy đặc biệt, không suy từ tần suất sử dụng |
-| **Shared/legacy account** | Khó quy trách nhiệm actor | Điều tra, phân loại rủi ro, kế hoạch thay thế/kiểm soát |
+| **Human user** | Engagement, manager, MFA, JML | Mine by business duties |
+| **Service account** | Workload ID, service owner, credentials | Mine separately by workload/function |
+| **PAM/JIT privileged role** | Sensitive rights, time-bound, approved | Separate from standing roles under privileged policy |
+| **Break-glass account** | Emergency use, low activity | Govern via dedicated policy; never infer from usage frequency |
+| **Shared/legacy account** | Hard to attribute actor | Investigate, classify risk, plan replacement/controls |
 
-**Không đưa tài khoản máy vào cùng cụm với nhân viên** rồi cấp role `finance_user` cho service account chỉ vì quyền trùng. Workload nên có owner kỹ thuật, scope/audience, môi trường, credential rotation và đánh giá dependency.
+**Never cluster machine accounts with employees** and assign `finance_user` to a service account merely because permissions overlap. Workloads need technical owners, scopes/audiences, environments, credential rotation, and dependency reviews.
 
-### 21.2. Quyền ít dùng có thể vẫn quan trọng
+### 21.2. Rarely Used Rights Can Still Be Critical
 
-Break-glass có thể không bao giờ được sử dụng trong suốt một năm. Quyền khẩn cấp là **policy riêng**, không nên bị xóa dựa trên “usage = 0” hoặc biến thành role phổ biến vì có nhiều account dự phòng.
+Break-glass accounts might never be used for an entire year. Emergency access is governed by **separate policy**, and should never be deleted solely for "usage = 0" or turned into a common role due to multiple backup accounts.
 
-### 21.3. Service owner rời tổ chức
+### 21.3. When a Service Owner Leaves
 
-Một service account có thể còn cần cho production dù người tạo đã Leaver. Cần xác nhận workload, **chuyển owner có thẩm quyền**, rà soát secret từng bị người cũ biết, rotate/revoke khi cần và hạn chế quyền. Không vô hiệu hóa bừa tài khoản máy gây gián đoạn dịch vụ.
+A service account may still be essential for production even after its creator leaves. Confirm the workload, **transfer authoritative ownership**, inspect secrets known to the leaver, rotate/revoke as needed, and narrow permissions. Never blindly disable machine accounts and cause outages.
 
-## 22. Kiểm thử role trước khi phát hành
+## 22. Testing Roles Before Release
 
-Một role được chấp nhận cần **test cả quyền được phép và quyền phải bị từ chối**.
+An accepted role needs **testing for both allowed permissions and denied permissions**.
 
-| Trường hợp kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 |---|---|
-| Joiner Sales Nam đọc lead Nam | PERMIT nếu mọi điều kiện hợp lệ |
-| Joiner Sales Nam đọc lead Bắc | DENY nếu không có grant khác |
-| Sales thường phê duyệt báo giá | DENY nếu không có vai trò/ủy quyền approve |
-| Manager phê duyệt giao dịch do chính họ tạo | DENY nếu SoD quy định |
-| Finance reader xem hóa đơn trong scope | PERMIT |
-| Finance reader export dữ liệu | DENY nếu không có quyền export |
-| Account contractor hết hạn nhưng còn session | DENY theo chính sách thu hồi |
-| Subject đã Mover giữ token role cũ | Không được giữ quyền trái policy sau thời hạn thu hồi |
-| Workload client gọi API ngoài audience | DENY |
-| Role mất dữ liệu thuộc tính quan trọng | Không tự động PERMIT |
-| User ở tenant A truy cập resource B | DENY khi không có quyền xuyên tenant được duyệt |
-| Direct grant còn sau khi gỡ role | Phát hiện và xử lý trước khi xác nhận đã thu hồi |
+| South Sales Joiner reads South lead | PERMIT if all conditions hold |
+| South Sales Joiner reads North lead | DENY absent another grant |
+| Regular Sales approves quote | DENY without approve role/delegation |
+| Manager approves own created transaction | DENY if forbidden by SoD |
+| Finance reader views in-scope invoice | PERMIT |
+| Finance reader exports data | DENY without export permission |
+| Expired contractor account with live session | DENY per revocation policy |
+| Moved subject keeps old-role token | Must not retain out-of-policy access past revocation window |
+| Workload client calls out-of-audience API | DENY |
+| Role loses key attribute data | Never auto-PERMIT |
+| Tenant A user accesses Tenant B resource | DENY absent approved cross-tenant access |
+| Direct grant lingers after role removal | Detected and remediated before marking revoked |
 
-### 22.1. Pilot và rollback
+### 22.1. Pilot and Rollback
 
-- Chọn **nhóm nhỏ có nghiệp vụ đại diện**, có owner phê duyệt.
-- Chạy **shadow evaluation** nếu nền tảng hỗ trợ: tính quyết định mới nhưng chưa thực thi.
-- So sánh kết quả policy mới với nhu cầu đã duyệt, không chỉ so với quyền cũ.
-- Thử Joiner/ Mover/ Leaver bằng identity kiểm thử an toàn.
-- Xác nhận triển khai group/role qua IdP/SCIM/ứng dụng và readback.
-- Có phương án rollback **không tái cấp quyền đã bị thu hồi do Leaver hoặc sự cố**.
-- Ghi version và change ID để điều tra.
+- Select a **small representative business group** with owner approval.
+- Run **shadow evaluation** if supported: compute new decisions without enforcing yet.
+- Compare new policy decisions against approved needs, not merely old access.
+- Test Joiner/Mover/Leaver with safe test identities.
+- Verify group/role rollout across IdP/SCIM/apps with readback.
+- Prepare a rollback plan that **never re-grants access revoked for Leavers or incidents**.
+- Record version and change ID for investigation.
 
-**Rollback một role phải có điều kiện an toàn.** Không dùng snapshot quyền cũ chưa làm sạch để khôi phục quyền cho mọi user sau lỗi triển khai.
+**Role rollback must carry safety conditions.** Never restore a raw legacy snapshot to everyone after a deployment issue.
 
-## 23. Đo lường chất lượng Role mining và role catalog
+## 23. Measuring Role Mining and Role Catalog Quality
 
-| Chỉ số | Định nghĩa gợi ý | Bẫy cần tránh |
+| Metric | Suggested Definition | Pitfall to Avoid |
 |---|---|---|
-| **Reviewed coverage** | Tỷ lệ entitlement được biểu diễn bằng role đã duyệt trong phạm vi đã kiểm kê | Coverage cao có thể che overgrant |
-| **Overgrant findings** | Quyền không có căn cứ so với desired state | Chưa xác minh source-of-truth thì khó kết luận |
-| **Role count / growth** | Số role và tốc độ tăng | Số role thấp không tự bằng an toàn |
-| **Role assignment density** | Role trung bình mỗi subject | Không tối ưu thuần số lượng |
-| **Role overlap** | Tỷ lệ permission trùng giữa role | Chồng chéo đôi khi là thiết kế hợp lệ |
-| **Direct-grant exception rate** | Tỷ lệ grant ngoài role catalog | Phải phân biệt JIT hợp lệ và quyền tồn dư |
-| **SoD violation count** | Vi phạm chính sách phân tách nhiệm vụ | Tính cả xung đột ở role lẫn tại resource |
-| **Certification coverage** | Role có owner và review còn hiệu lực | Owner ký duyệt không thay kiểm tra thực tế |
-| **JML provisioning convergence** | Thời gian từ event đến role/quyền mong muốn ở target | Không dùng thời điểm gửi lệnh làm thời điểm hoàn tất |
-| **Leaver residual access** | Quyền/phiên/token còn trái chính sách sau Leaver | Gỡ nhóm không bảo đảm gỡ hết quyền |
-| **Role drift** | Role thay đổi không có phê duyệt hoặc lệch catalog | Phát hiện grant trực tiếp và đổi mapping |
-| **Rework/exception aging** | Candidate hoặc exception chưa được giải quyết bao lâu | Không nên giữ ngoại lệ vô thời hạn |
-| **Unowned roles** | Role không có owner chịu trách nhiệm | Metadata owner có thể đã lỗi thời |
-| **Privilege concentration** | Quyền nhạy cảm tập trung trong role nào | Không đánh giá chỉ bằng số user được gán |
+| **Reviewed coverage** | Share of inventoried entitlements modeled by approved roles | High coverage can mask overgrants |
+| **Overgrant findings** | Unjustified rights vs. desired state | Hard to conclude without verified source-of-truth |
+| **Role count / growth** | Total roles and growth rate | Low role count does not equal security |
+| **Role assignment density** | Average roles per subject | Do not optimize purely on count |
+| **Role overlap** | Share of shared permissions across roles | Some overlap is valid design |
+| **Direct-grant exception rate** | Share of grants outside role catalog | Must separate valid JIT from residual access |
+| **SoD violation count** | Separation of duties breaches | Count both role-level and resource-level conflicts |
+| **Certification coverage** | Roles with valid owners and current reviews | Owner sign-off does not replace real checks |
+| **JML provisioning convergence** | Time from event to desired target access | Never use command-sent time as completion |
+| **Leaver residual access** | Out-of-policy access/sessions/tokens post-Leaver | Removing groups does not prove full revocation |
+| **Role drift** | Unapproved role edits or catalog divergence | Detect direct grants and mapping edits |
+| **Rework/exception aging** | How long candidates or exceptions stay open | Never retain exceptions indefinitely |
+| **Unowned roles** | Roles lacking accountable owners | Owner metadata can be stale |
+| **Privilege concentration** | Which roles concentrate sensitive permissions | Do not assess solely by assignee count |
 
-### 23.1. Cách đọc coverage cho đúng
+### 23.1. Reading Coverage Correctly
 
-Ví dụ có 100 entitlement cần thiết sau review; role đã duyệt mô hình hóa 90, nhưng lại dự kiến cấp thêm 15 entitlement không có căn cứ. **Coverage 90% không chứng minh thành công**; 15 quyền thừa phải được sửa trước. Nên trình bày **coverage, overgrant, ngoại lệ, SoD và độ mới quyền** cùng nhau.
+Suppose 100 entitlements are needed after review; approved roles model 90, yet also propose granting 15 unjustified entitlements. **90% coverage does not prove success**; the 15 excess grants must be fixed first. Present **coverage, overgrant, exceptions, SoD, and freshness** together.
 
-### 23.2. Không có ngưỡng cố định áp cho mọi tổ chức
+### 23.2. No Fixed Threshold Fits Every Organization
 
-Tỷ lệ role mining thành công phụ thuộc cấu trúc công việc, số app, chất lượng dữ liệu, rủi ro và nghĩa vụ kiểm soát. Không có một số **support, role/user hoặc SLA** chung cho mọi ngành. Mục tiêu phải được business owner, IAM governance và security thống nhất.
+Healthy role-mining metrics depend on job structure, app count, data quality, risk, and compliance obligations. No universal **support, roles/user, or SLA** number applies across all industries. Targets must be agreed upon by business owners, IAM governance, and security.
 
-## 24. Tình huống thực hành 1: role quá rộng từ dữ liệu lịch sử
+## 24. Practical Scenario 1: Overly Broad Role from Historical Data
 
-**Bối cảnh:** Thuật toán phát hiện 18/20 nhân viên Finance có `invoice.read` và `invoice.export`. Nó đề xuất `finance_basic={invoice.read,invoice.export}` cho mọi Joiner Finance.
+**Context:** The algorithm sees 18 of 20 Finance staff holding `invoice.read` and `invoice.export`, and proposes `finance_basic={invoice.read,invoice.export}` for all Finance Joiners.
 
-**Vấn đề:** Trong số 18 người, nhiều người được cấp export từ trước khi chính sách mới yêu cầu phê duyệt riêng. Hai người không có export là nhân viên mới đã theo đúng chính sách.
+**Problem:** Of those 18, many received export before a new policy required separate approval. The two without export are recent hires following the new policy.
 
-**Cách xử lý:**
+**Resolution:**
 
-1. Xác minh phiên bản chính sách **hiện hành** và phân loại export là quyền nhạy cảm.
-2. Business owner xác nhận nhiệm vụ nào cần export, ai phê duyệt.
-3. Không đưa export vào role cơ bản chỉ vì tần suất 90%.
-4. Thiết kế `finance_reader` và quyền export bổ sung có review/TTL phù hợp.
-5. Thu hồi export không có căn cứ từ các account cũ, kiểm tra token/session.
-6. Chạy lại mining sau cleanup; ghi lý do ứng viên ban đầu bị loại.
+1. Verify the **current** policy version and classify export as sensitive.
+2. Business owner confirms which duties truly need export and who approves it.
+3. Never bake export into the baseline role merely because frequency is 90%.
+4. Design `finance_reader` plus separate export access with appropriate review/TTL.
+5. Revoke unjustified export from legacy accounts and check tokens/sessions.
+6. Re-run mining after cleanup; record why the initial candidate was rejected.
 
-**Bài học:** **Frequency không tạo ra legitimacy**. Thuật toán có thể tìm mẫu rất rõ của một sai lệch lịch sử.
+**Lesson:** **Frequency does not create legitimacy.** Algorithms can surface crystal-clear patterns of historical drift.
 
-## 25. Tình huống thực hành 2: Mover và quyền được cấp từ nhiều nguồn
+## 25. Practical Scenario 2: Mover and Multi-Source Access
 
-**Bối cảnh:** Mai chuyển từ Sales sang Finance. IAM gỡ role `sales_representative`, nhưng Mai vẫn có direct ACL `lead.export@north` do một quản trị viên cấp thủ công hai năm trước.
+**Context:** Mai moves from Sales to Finance. IAM removes `sales_representative`, yet Mai retains a direct ACL `lead.export@north` granted manually by an admin two years ago.
 
-**Vì sao role mining liên quan?**
+**Why Does Role Mining Matter Here?**
 
-- Ma trận entitlement cho thấy direct grant không được mô hình hóa.
-- Nếu mining chỉ dựa group IdP, nó có thể bỏ sót quyền này.
-- Khi Mover, role removal thành công nhưng **effective access vẫn còn**.
+- The entitlement matrix reveals an unmodeled direct grant.
+- Relying solely on IdP groups during mining would miss this access.
+- On Mover, role removal succeeds while **effective access persists**.
 
-**Cách xử lý:**
+**Resolution:**
 
-1. Map account ứng dụng của Mai với canonical identity.
-2. Thu thập đầy đủ role, group, direct ACL và quyền token hiện tại.
-3. Xác định grant `lead.export@north` có nguồn phê duyệt còn hiệu lực không.
-4. Nếu không còn căn cứ, thu hồi grant trực tiếp và xử lý cache/token liên quan.
-5. Readback kết quả tại API.
-6. Sửa quy trình request/certification để quyền ngoài role được ghi và có expiry.
+1. Map Mai's app account to her canonical identity.
+2. Collect full current roles, groups, direct ACLs, and token claims.
+3. Check whether `lead.export@north` has a valid active approval source.
+4. If unjustified, revoke the direct grant and address related caches/tokens.
+5. Read back results at the API.
+6. Fix request/certification flows so out-of-role grants are recorded and expire.
 
-**Bài học:** Role mining không chỉ phát hiện candidate role; nó còn phơi bày **ngoại lệ và direct grant** cần quản trị.
+**Lesson:** Role mining does more than propose candidate roles; it exposes **exceptions and direct grants** needing governance.
 
-## 26. Tình huống thực hành 3: service account bị đưa vào role người dùng
+## 26. Practical Scenario 3: Service Account Grouped into a Human Role
 
-**Bối cảnh:** Pipeline dữ liệu `svc_finance_reconcile` có `invoice.read` và `report.export`. Thuật toán clustering ghép nó vào nhóm nhân viên Finance, đề xuất cấp `finance_analyst` cho workload và mọi người thuộc nhóm tương tự.
+**Context:** Data pipeline `svc_finance_reconcile` holds `invoice.read` and `report.export`. Clustering groups it with Finance staff and recommends assigning `finance_analyst` to the workload and similar staff.
 
-**Rủi ro:**
+**Risks:**
 
-- Service account có thể bị cấp thêm khả năng không phục vụ workload.
-- Một role người dùng có thể nhận quyền service cần đặc quyền máy.
-- Khác biệt owner, credential, phạm vi dữ liệu và thời hạn bị bỏ qua.
+- The service account could receive extra rights irrelevant to its workload.
+- A human role could gain machine-oriented privileged capabilities.
+- Differences in ownership, credentials, data scope, and duration get ignored.
 
-**Thiết kế đúng:**
+**Proper Design:**
 
-- Phân loại **subject kind** trước khi mining.
-- Dùng **workload identity** có owner kỹ thuật, audience, scope và quyền tối thiểu.
-- Xác minh service account có cần `report.export` hay đã quá quyền.
-- Quản lý credential, rotation, thay owner khi Leaver và log riêng.
-- Không dùng email/tên người tạo service account làm canonical workload identity.
+- Classify **subject kind** prior to mining.
+- Use a **workload identity** with technical owner, audience, scope, and minimum permissions.
+- Check whether the service account truly needs `report.export` or is over-privileged.
+- Govern credentials, rotation, owner transfer on Leaver, and separate logging.
+- Never use the creator's email/name as the canonical workload identity.
 
-## 27. Tình huống thực hành 4: role theo vùng làm rò dữ liệu
+## 27. Practical Scenario 4: Regional Roles Causing Data Leakage
 
-**Bối cảnh:** Ba nhân viên Sales có cùng ba permission L/U/Q, nhưng hai người phụ trách miền Bắc, một người miền Nam. Ứng dụng dùng role `sales_representative` mà không kiểm vùng của lead.
+**Context:** Three Sales reps share L/U/Q permissions, yet two cover North and one covers South. The application checks only `sales_representative` without checking the lead's region.
 
-**Sai lầm:** Role mining đúng về tập hành động nhưng **thiếu resource scope**. Sau triển khai, tất cả có thể sửa lead toàn quốc nếu API không kiểm thuộc tính.
+**Mistake:** Role mining got the action set right yet **lacked resource scope**. Post-rollout, anyone can edit leads nationwide if the API skips attribute checks.
 
-**Cách xử lý:**
+**Resolution:**
 
-1. Giữ candidate role cho các **action** chung sau khi được duyệt.
-2. Bổ sung ABAC hoặc resource scoping tại API theo `allowedRegionIds` đáng tin.
-3. Kiểm tra tenant/project, không nhận vùng chỉ từ query string của client.
-4. Thử cả **PERMIT** ở vùng được phép và **DENY** ở vùng không được phép.
-5. Khi Mover địa điểm hoặc đổi khách hàng, cập nhật thuộc tính và kiểm token/cache cũ.
+1. Keep the candidate role for shared **actions** once approved.
+2. Add ABAC or resource scoping in the API using trusted `allowedRegionIds`.
+3. Enforce tenant/project checks; never trust region solely from client query strings.
+4. Test both **PERMIT** in allowed regions and **DENY** in disallowed regions.
+5. When moving locations or changing clients, update attributes and check stale tokens/caches.
 
-**Bài học:** Role mining của permission names không thay thế **authorization theo tài nguyên và ngữ cảnh**.
+**Lesson:** Mining permission names does not replace **resource- and context-aware authorization**.
 
-## 28. Checklist thực hành Role mining trong IAM
+## 28. Role Mining Practice Checklist in IAM
 
-- [ ] **Mục tiêu:** Nêu rõ muốn giảm direct grant, chuẩn hóa Joiner role, xử lý drift hay thiết kế lại RBAC?
-- [ ] **Nguồn dữ liệu:** HR/VMS, IAM, IdP/directory, SCIM, ứng dụng, PAM và direct ACL đã được kiểm kê?
-- [ ] **Mapping:** User/account/workload được liên kết bằng ID đáng tin, đúng tenant?
-- [ ] **Chất lượng dữ liệu:** Có snapshot time, scope, entitlement semantics và đánh dấu missing/unknown?
-- [ ] **Lifecycle filter:** Leaver, contractor hết hạn, Mover chưa hội tụ và account mồ côi đã được phân loại?
-- [ ] **Loại chủ thể:** Human, workload, privileged và break-glass không bị gom sai?
-- [ ] **Quyền hiệu dụng:** Có xét nhóm lồng nhau, resource policy, direct grant và trạng thái ứng dụng?
-- [ ] **Approach:** Đã cân nhắc bottom-up/top-down/hybrid, ưu tiên khả năng giải thích và business validation?
-- [ ] **Candidate roles:** Có support, permission list, scope, nguồn dữ liệu và risk flags?
-- [ ] **Least privilege:** Không mặc định quyền phổ biến là quyền hợp lệ; overgrant được kiểm chứng?
-- [ ] **SoD:** Create/approve, cấp/review và các cặp xung đột đã được đánh giá?
-- [ ] **Role explosion:** Đã xét RBAC + ABAC, TTL và JIT thay vì tạo role cho mọi biến thể?
-- [ ] **Business ownership:** Role có owner chấp nhận trách nhiệm, tên và mục đích rõ?
-- [ ] **Approval:** App owner, security/IAM và business owner đã xác nhận theo policy?
-- [ ] **Provisioning:** Role mapping qua IdP/SCIM/API cụ thể, có kiểm lỗi và retry an toàn?
-- [ ] **Joiner:** Không clone quyền cũ; cấp role đúng nhiệm vụ, đúng mốc và scope?
-- [ ] **Mover:** Thêm quyền mới, gỡ role/grant cũ, kiểm token/session và nhiều engagement?
-- [ ] **Leaver:** Gỡ entitlement toàn phạm vi, khóa account và xử lý token/phiên theo chính sách?
-- [ ] **Workload:** Service account có owner, credential/secret lifecycle và role riêng?
-- [ ] **Pilot/readback:** Kiểm ALLOW/DENY tại API/target, cả tenant và resource ngoài scope?
-- [ ] **Audit:** Có candidate origin, policy version, quyết định, người duyệt, thời điểm và ngoại lệ?
-- [ ] **Governance:** Có lịch certification, phát hiện role drift, đổi owner, deprecation và rollback an toàn?
-- [ ] **Metrics:** Theo dõi coverage **cùng** overgrant, SoD, direct grant và JML convergence?
+- [ ] **Objective:** Clearly state whether targeting direct-grant reduction, Joiner standardization, drift cleanup, or RBAC redesign?
+- [ ] **Data sources:** Are HR/VMS, IAM, IdP/directory, SCIM, apps, PAM, and direct ACLs inventoried?
+- [ ] **Mapping:** Are users/accounts/workloads correlated via trusted IDs in the right tenant?
+- [ ] **Data quality:** Are snapshot times, scopes, entitlement semantics, and missing/unknown markers recorded?
+- [ ] **Lifecycle filter:** Are Leavers, expired contractors, unconverged Movers, and orphan accounts separated?
+- [ ] **Subject kind:** Are humans, workloads, privileged accounts, and break-glass kept distinct?
+- [ ] **Effective access:** Are nested groups, resource policies, direct grants, and app states accounted for?
+- [ ] **Approach:** Have bottom-up/top-down/hybrid been weighed, prioritizing explainability and business validation?
+- [ ] **Candidate roles:** Do they show support, permission list, scope, sources, and risk flags?
+- [ ] **Least privilege:** Is common access never assumed valid by default; are overgrants checked?
+- [ ] **SoD:** Have create/approve, grant/review, and conflicting pairs been evaluated?
+- [ ] **Role explosion:** Were RBAC + ABAC, TTLs, and JIT considered instead of roles for every variant?
+- [ ] **Business ownership:** Do roles have accountable owners, clear names, and defined purposes?
+- [ ] **Approval:** Have app owners, security/IAM, and business owners confirmed per policy?
+- [ ] **Provisioning:** Are role mappings defined for IdP/SCIM/APIs with error handling and safe retries?
+- [ ] **Joiner:** No cloning legacy access; grant duty-fit roles at the right milestone and scope?
+- [ ] **Mover:** Grant new access, revoke old roles/grants, check tokens/sessions and multiple engagements?
+- [ ] **Leaver:** Revoke full-scope entitlements, lock accounts, and handle tokens/sessions per policy?
+- [ ] **Workloads:** Do service accounts have owners, credential/secret lifecycles, and dedicated roles?
+- [ ] **Pilot/readback:** Test ALLOW/DENY at APIs/targets, including out-of-scope tenants and resources?
+- [ ] **Audit:** Track candidate origin, policy version, decision, approver, timestamps, and exceptions?
+- [ ] **Governance:** Maintain certification schedules, drift detection, owner transfers, deprecation, and safe rollbacks?
+- [ ] **Metrics:** Track coverage **alongside** overgrants, SoD, direct grants, and JML convergence?
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-**Câu 1:** Role mining phát hiện 95% nhân viên Marketing có quyền xuất toàn bộ dữ liệu khách hàng. Có nên đưa quyền này vào role mặc định?
+**Question 1:** Role mining finds 95% of Marketing staff hold full customer-data export access. Should this go into the default role?
 
-**Gợi ý:** Không dựa riêng tần suất. Phải xác nhận nhu cầu nghiệp vụ, quyền tối thiểu, chính sách dữ liệu và nguồn grant; đây có thể là privilege creep lịch sử.
+**Hint:** Never decide on frequency alone. Confirm business need, least privilege, data policy, and grant provenance; this could be historical privilege creep.
 
-**Câu 2:** Hai nhân viên cùng job title nhưng một người ở tenant A, người còn lại ở tenant B. Tập permission names giống nhau. Có thể cấp role chung không?
+**Question 2:** Two employees share a job title, one in tenant A and one in tenant B, with identical permission names. Can they share a role?
 
-**Gợi ý:** Có thể dùng role action chung **nếu** policy resource/ABAC ràng buộc tenant đúng; tuyệt đối không cấp quyền xuyên tenant chỉ vì tên role trùng.
+**Hint:** A common action role can work **if** resource/ABAC policies strictly bind tenants; never grant cross-tenant access just because role names match.
 
-**Câu 3:** Mover đã gỡ nhóm cũ khỏi IdP. Có thể khẳng định quyền cũ đã hết không?
+**Question 3:** A Mover had their old IdP group removed. Can we confirm old access is gone?
 
-**Gợi ý:** Chưa. Phải kiểm app role, direct ACL, token/session và quyền hiệu dụng tại target.
+**Hint:** Not yet. Verify app roles, direct ACLs, tokens/sessions, and effective access at the target.
 
-**Câu 4:** Một quyền break-glass không xuất hiện trong log 12 tháng. Mining nên tự xóa?
+**Question 4:** A break-glass privilege shows zero log entries over 12 months. Should mining delete it?
 
-**Gợi ý:** Không. Quyền khẩn cấp có policy và owner riêng, cần kiểm tra khả năng sử dụng hợp lệ và controls, không dựa duy nhất vào usage.
+**Hint:** No. Emergency access has its own policy and owner; verify usability and controls rather than deleting solely by usage.
 
-**Câu 5:** Vì sao không được đưa service account vào cùng cụm mining với nhân viên Finance?
+**Question 5:** Why must service accounts not be clustered with Finance employees during mining?
 
-**Gợi ý:** Workload có chủ thể, owner, credential, phạm vi và lifecycle khác người dùng; trộn dữ liệu dễ tạo role cấp sai.
+**Hint:** Workloads have different subjects, owners, credentials, scopes, and lifecycles than humans; mixing data produces mis-assigned roles.
 
-**Câu 6:** Hai role khác nhau đều cấp `invoice.read`. Gỡ một role có bảo đảm mất quyền đọc không?
+**Question 6:** Two different roles both grant `invoice.read`. Does removing one guarantee losing read access?
 
-**Gợi ý:** Không. Còn role/direct grant khác có thể duy trì quyền; cần đối soát quyền hiệu dụng.
+**Hint:** No. Another role or direct grant may preserve access; reconcile effective access.
 
-**Câu 7:** Nếu chỉ tối ưu cho số role ít nhất, rủi ro nào xuất hiện?
+**Question 7:** What risks emerge when optimizing solely for the fewest roles?
 
-**Gợi ý:** Role quá rộng, lẫn nhiệm vụ và SoD, role không giải thích được, overgrant hoặc truy cập nhiều tenant.
+**Hint:** Overly broad roles, mixed duties and SoD violations, unexplainable roles, overgrants, or cross-tenant exposure.
 
-**Câu 8:** Role mining có thay thế được role approval và certification không?
+**Question 8:** Can role mining replace role approval and certification?
 
-**Gợi ý:** Không. Nó đề xuất ứng viên; chủ nghiệp vụ, app owner và security phải kiểm tra tính hợp lệ, quyền tối thiểu và vòng đời.
+**Hint:** No. It suggests candidates; business owners, app owners, and security must validate legitimacy, least privilege, and lifecycle rules.
 
-**Câu 9:** Dữ liệu connector thiếu một ứng dụng quan trọng, phép đo coverage vẫn rất cao. Có thể triển khai ngay?
+**Question 9:** Connector data misses a critical application, yet coverage metrics look high. Can rollout proceed?
 
-**Gợi ý:** Chưa đủ. Phải công bố độ phủ dữ liệu và đánh dấu unknown, hoàn thiện inventory hoặc khoanh phạm vi được kiểm chứng trước khi triển khai.
+**Hint:** Not yet. Disclose data coverage and flag unknown items; complete inventory or bound verified scope prior to deployment.
 
-**Câu 10:** Một role có permission tạo và phê duyệt hóa đơn. Khi nào cần tách hoặc đặt điều kiện?
+**Question 10:** A single role contains both invoice creation and approval permissions. When should it be split or constrained?
 
-**Gợi ý:** Kiểm SoD, quy trình nghiệp vụ và tài nguyên cụ thể; có thể yêu cầu tách vai trò hoặc dynamic SoD cấm phê duyệt giao dịch tự tạo.
+**Hint:** Check SoD, business workflows, and specific resources; split roles or enforce dynamic SoD prohibiting self-approval of created transactions.
 
-## 30. Kết luận và nguyên tắc cần nhớ
+## 30. Conclusion and Key Principles to Remember
 
-**Role mining là công cụ biến dữ liệu phân quyền rời rạc thành các *ứng viên role có thể kiểm chứng*.** Nó giúp tổ chức nhận ra mẫu quyền lặp lại, bất thường, direct grant và cơ hội đơn giản hóa RBAC. Nhưng **quyền đã tồn tại không đồng nghĩa quyền đúng**; kết quả mining phải qua **phê duyệt nghiệp vụ, least privilege, SoD, tenant/resource scoping và kiểm chứng quyền thực tế**.
+**Role mining turns fragmented authorization data into *verifiable role candidates*.** It helps organizations spot recurring access patterns, anomalies, direct grants, and RBAC simplification opportunities. Yet **existing access does not equal rightful access**; mining outputs must pass **business approval, least privilege, SoD, tenant/resource scoping, and actual access verification**.
 
-Để role mining tạo giá trị bền vững, hãy gắn nó với **vòng đời Identity and Access Management**: **Joiner** nhận role đã duyệt, **Mover** được tính lại tập role và gỡ quyền cũ, **Leaver** bị thu hồi account/quyền/phiên/token theo chính sách. **IdP/SSO, SCIM, RBAC kết hợp ABAC, quản lý service account, readback và kiểm toán** bảo đảm role catalog không chỉ đẹp trên giấy mà có thể **cấp đúng quyền, phát hiện sai lệch và hạn chế quyền truy cập tồn dư** trong hệ thống thực.
+For lasting value, anchor role mining to the **Identity and Access Management lifecycle**: **Joiners** receive approved roles, **Movers** have roles recomputed and old access stripped, and **Leavers** have accounts/access/sessions/tokens revoked per policy. **IdP/SSO, SCIM, RBAC combined with ABAC, service account governance, readback, and auditing** ensure the role catalog is not just tidy on paper, but genuinely **grants right access, detects drift, and limits residual access** in real systems.

@@ -1,372 +1,372 @@
 # Authorized keys review
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Một public key nằm trong `authorized_keys` không chỉ là dữ liệu cấu hình. Nếu SSH server chấp nhận dòng đó, người giữ private key tương ứng có thể đăng nhập vào một tài khoản trên máy đích, với các giới hạn do dòng key và cấu hình server quyết định. Tài khoản đó có thể chạy ứng dụng, đọc dữ liệu nhạy cảm, dùng `sudo`, điều khiển agent hoặc chuyển tiếp kết nối đến hệ thống khác.
+A public key sitting in `authorized_keys` is not merely configuration data. If the SSH server accepts that line, whoever holds the matching private key can log into an account on the target host, under restrictions determined by the key line and server configuration. That account might run applications, read sensitive data, invoke `sudo`, control agents, or forward connections to other systems.
 
-Trong quản lý truy cập đặc quyền — Privileged Access Management, hay PAM — authorized keys review là quá trình xác định **key nào đang cấp quyền cho ai, trên tài khoản nào, từ nguồn nào, với phạm vi gì và còn được phép tồn tại hay không**. Kết quả phải dẫn đến một quyết định có chủ sở hữu và bằng chứng, thay vì chỉ tạo danh sách fingerprint.
+In Privileged Access Management (PAM), an authorized keys review is the process of determining **which keys currently grant access to whom, on which account, from which source, with what scope, and whether they remain permitted to exist**. Outcomes must lead to decisions with accountable owners and evidence, rather than merely producing a fingerprint list.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định các nguồn mà OpenSSH thực sự dùng để cấp quyền public key.
-- Đọc một dòng authorized key, phân biệt danh tính mật mã với comment và tùy chọn hạn chế.
-- Đối chiếu key với owner, mục đích, mức đặc quyền, phê duyệt và vòng đời credential.
-- Nhận diện key mồ côi, key dùng chung, quyền quá rộng và sai lệch giữa cấu hình quản lý với trạng thái thực tế.
-- Thu hồi quyền theo quy trình có kiểm thử, tránh khóa đường quản trị hoặc làm gián đoạn service.
-- Lưu bằng chứng đủ để phục vụ kiểm toán và ứng phó sự cố.
+- Identify the sources OpenSSH actually uses to authorize public keys.
+- Read an authorized key line, distinguishing cryptographic identity from comments and restrictive options.
+- Reconcile keys against owners, purposes, privilege levels, approvals, and credential lifecycles.
+- Spot orphaned keys, shared keys, overly broad privileges, and drift between managed configuration and actual state.
+- Revoke privileges via tested workflows without locking out management paths or disrupting services.
+- Retain evidence sufficient for auditing and incident response.
 
-Bài tập trung vào quyền SSH phía server. Việc bảo vệ private key, vận hành SSH certificate authority và luân chuyển key là các hoạt động liên quan, nhưng mỗi hoạt động có tiêu chí riêng. Hoàn thành review một file không đồng nghĩa đã kiểm tra toàn bộ đường truy cập SSH.
+This lesson focuses on server-side SSH authorization. Protecting private keys, operating an SSH certificate authority, and rotating keys are related activities, each with its own criteria. Completing a review of one file does not mean every SSH access path has been checked.
 
-## 2. Mô hình tư duy: key, tài khoản và quyền là ba đối tượng khác nhau
+## 2. Mental model: key, account, and privilege are three distinct objects
 
-Giả sử máy chủ `app-prod-01` có tài khoản `deploy`. Trong file authorized keys có một key với fingerprint `SHA256:KEY_A`. Điều đó không tự chứng minh key thuộc về đội triển khai, dù comment ghi `deployment-team`.
+Suppose server `app-prod-01` has a `deploy` account. Inside the authorized keys file is a key with fingerprint `SHA256:KEY_A`. That alone does not prove the key belongs to the deployment team, even if the comment says `deployment-team`.
 
-Cần nối các quan hệ sau:
+Connect the following relationships:
 
 ```text
-Owner có trách nhiệm
+Accountable owner
         |
         v
 Credential: public key / fingerprint
         |
         v
-Nguồn cấp quyền SSH trên một máy
+SSH authorization source on a host
         |
         v
-Tài khoản hệ điều hành
+Operating system account
         |
         v
-Quyền thực tế: file, service, sudo, container, mạng
+Actual privileges: files, services, sudo, containers, network
 ```
 
-Một người có thể sở hữu nhiều key. Một key có thể được cài trên nhiều host hoặc nhiều tài khoản. Một tài khoản dịch vụ có thể chấp nhận key của nhiều người. Vì vậy, đơn vị review không nên chỉ là “một key”, mà là một **quan hệ cấp quyền**:
+One person may own multiple keys. One key may be installed across multiple hosts or multiple accounts. One service account may accept keys from multiple people. Therefore, the unit of review should not be merely “a key”, but a **grant relationship**:
 
 ```text
-(host, tài khoản đích, nguồn cấp quyền, fingerprint, điều kiện sử dụng)
+(host, target account, authorization source, fingerprint, usage conditions)
 ```
 
-Ví dụ, cùng một fingerprint xuất hiện ở hai nơi:
+For example, the same fingerprint appears in two places:
 
-| Quan hệ cấp quyền | Quyền phát sinh | Quyết định có thể khác nhau |
+| Grant relationship | Resulting privilege | Decision may differ |
 | --- | --- | --- |
-| `lab-01 / student` | Thử nghiệm trong lab | Có thể được giữ theo chính sách lab |
-| `prod-db-01 / root` | Quản trị trực tiếp cơ sở dữ liệu production | Cần kiểm soát chặt hoặc thay đường truy cập |
+| `lab-01 / student` | Lab experimentation | May be retained per lab policy |
+| `prod-db-01 / root` | Direct administration of production database | Needs strict controls or path replacement |
 
-Dùng fingerprint để nhận diện vật liệu public key. Dùng hồ sơ cấp phát và bằng chứng kiểm soát credential để xác định owner. Dùng cấu hình hệ thống để xác định quyền thực tế. Không thay thế ba loại bằng chứng này bằng comment trong file.
+Use fingerprints to identify public key material. Use provisioning records and credential custody evidence to identify owners. Use system configuration to determine actual privileges. Never substitute file comments for these three forms of evidence.
 
-## 3. Xác định đúng nguồn cấp quyền trước khi đọc key
+## 3. Identify actual authorization sources before reading keys
 
-### 3.1. Không giả định chỉ có một file mặc định
+### 3.1. Do not assume only one default file exists
 
-Đường dẫn quen thuộc là `~/.ssh/authorized_keys`, nhưng server có thể:
+The familiar path is `~/.ssh/authorized_keys`, yet a server can:
 
-- Khai báo nhiều đường dẫn trong `AuthorizedKeysFile`.
-- Dùng đường dẫn tập trung, ví dụ `/etc/ssh/authorized_keys/%u`.
-- Có cấu hình khác nhau qua `Include` và `Match`.
-- Lấy key từ chương trình khai báo bởi `AuthorizedKeysCommand`.
-- Chấp nhận user certificate thông qua `TrustedUserCAKeys`.
-- Dùng dòng có tùy chọn `cert-authority` trong authorized keys để tin cậy một CA cho tài khoản.
-- Hạn chế certificate principal qua `AuthorizedPrincipalsFile`, `AuthorizedPrincipalsCommand` hoặc tùy chọn liên quan trên dòng CA.
+- Declare multiple paths in `AuthorizedKeysFile`.
+- Use centralized paths such as `/etc/ssh/authorized_keys/%u`.
+- Vary configurations via `Include` and `Match`.
+- Fetch keys from a program specified by `AuthorizedKeysCommand`.
+- Accept user certificates via `TrustedUserCAKeys`.
+- Use lines with the `cert-authority` option inside authorized keys to trust a CA for an account.
+- Restrict certificate principals via `AuthorizedPrincipalsFile`, `AuthorizedPrincipalsCommand`, or related options on a CA line.
 
-Các cơ chế này không nhất thiết đồng thời hoạt động trên mọi máy. Người review cần xác định cơ chế hiện hành và phiên bản OpenSSH thực tế của hệ thống.
+These mechanisms are not necessarily all active simultaneously on every machine. Reviewers must identify the active mechanism and actual OpenSSH version on the system.
 
-Ví dụ, nếu key đến từ một lệnh tra cứu thư mục danh tính, xóa key trong file local không chặn được nguồn tra cứu đó. Nếu người dùng còn có certificate hợp lệ từ một CA được tin cậy, việc gỡ public key thông thường cũng chưa đóng hết quyền của họ.
+For example, if keys come from an identity directory lookup command, deleting a key in a local file does not block that lookup source. If a user also holds a valid certificate from a trusted CA, removing a raw public key still does not close all their access.
 
-### 3.2. Kiểm tra cấu hình có hiệu lực
+### 3.2. Inspect effective configuration
 
-Trong môi trường Linux có OpenSSH, có thể dùng lệnh kiểm tra cấu hình. Các lệnh dưới đây là ví dụ; cần dùng đúng binary, đúng file cấu hình và đúng dịch vụ SSH đang vận hành.
+In Linux environments running OpenSSH, configuration inspection commands can be used. The commands below are examples; use the exact binary, configuration file, and running SSH service.
 
 ```bash
-# Kiểm tra cú pháp cấu hình của sshd.
+# Check sshd configuration syntax.
 sudo /usr/sbin/sshd -t
 
-# Hiển thị cấu hình sau khi áp dụng điều kiện kết nối minh họa.
+# Display effective configuration for illustrative connection conditions.
 sudo /usr/sbin/sshd -T -C user=deploy,host=review-client.example,addr=192.0.2.25
 ```
 
-Với `-C`, `user` là tài khoản đăng nhập, `addr` là địa chỉ client theo ngữ cảnh server xử lý, còn `host` là hostname của client dùng cho điều kiện cấu hình. Không điền hostname máy đích vào `host` chỉ vì đang kiểm tra máy đó. Nếu chính sách có `Match LocalAddress`, `LocalPort` hoặc các điều kiện khác, phải cung cấp ngữ cảnh tương ứng và kiểm tra các trường hợp thực sự có thể xảy ra.
+With `-C`, `user` is the login account, `addr` is the client address from the server's perspective, and `host` is the client hostname used for configuration conditions. Do not put the target host's hostname into `host` simply because you are inspecting that host. If policies use `Match LocalAddress`, `LocalPort`, or other conditions, supply matching context and test realistic scenarios.
 
-Nếu daemon dùng file khác mặc định, thêm `-f` với đúng file đó. Nếu có nhiều SSH daemon, container hoặc cổng quản trị riêng, kiểm tra từng instance trong phạm vi.
+If the daemon uses a non-default file, add `-f` with that exact file. If multiple SSH daemons, containers, or dedicated management ports exist, inspect each instance in scope.
 
-Một lần chạy `sshd -T` không chứng minh mọi tài khoản, nguồn mạng và đường kết nối đều có cấu hình giống nhau. Đặc biệt, cần xét các điều kiện `Match` có thể làm thay đổi nơi lấy key hoặc chính sách đăng nhập.
+A single `sshd -T` run does not prove all accounts, network sources, and connection paths share the same configuration. In particular, examine `Match` conditions that can alter key sources or login policies.
 
-Nhóm chỉ thị cần ghi nhận gồm:
+Directives to record include:
 
-| Nhóm | Ví dụ cần xem | Câu hỏi review |
+| Group | Examples to inspect | Review questions |
 | --- | --- | --- |
-| Nguồn public key | `AuthorizedKeysFile`, `AuthorizedKeysCommand`, `AuthorizedKeysCommandUser` | Key được cung cấp từ đâu và ai kiểm soát nguồn đó? |
-| Certificate | `TrustedUserCAKeys`, `AuthorizedPrincipalsFile`, `AuthorizedPrincipalsCommand` | CA và principal nào mở thêm đường truy cập? |
-| Xác thực | `PubkeyAuthentication`, `AuthenticationMethods`, `PermitRootLogin` | Key đủ để đăng nhập hay còn điều kiện khác? |
-| Giới hạn phiên | `ForceCommand`, `PermitTTY`, `AllowTcpForwarding`, `AllowAgentForwarding` | Sau xác thực, phiên được làm gì? |
-| Bảo vệ đường dẫn | `StrictModes` và quyền sở hữu file, thư mục | Có ai ngoài chủ thể được phép có thể thay đổi quyền đăng nhập? |
-| Thu hồi, thuật toán | `RevokedKeys`, `PubkeyAcceptedAlgorithms` | Credential bị thu hồi và thuật toán bị cấm được xử lý ra sao? |
+| Public key sources | `AuthorizedKeysFile`, `AuthorizedKeysCommand`, `AuthorizedKeysCommandUser` | Where are keys supplied from and who controls that source? |
+| Certificates | `TrustedUserCAKeys`, `AuthorizedPrincipalsFile`, `AuthorizedPrincipalsCommand` | Which CAs and principals open additional paths? |
+| Authentication | `PubkeyAuthentication`, `AuthenticationMethods`, `PermitRootLogin` | Is a key sufficient to log in or are other conditions required? |
+| Session restrictions | `ForceCommand`, `PermitTTY`, `AllowTcpForwarding`, `AllowAgentForwarding` | After authentication, what can the session do? |
+| Path protection | `StrictModes` and file/directory ownership & permissions | Can anyone besides authorized parties alter login rights? |
+| Revocation, algorithms | `RevokedKeys`, `PubkeyAcceptedAlgorithms` | How are revoked credentials and banned algorithms handled? |
 
-Cấu hình xác thực nhiều bước cũng cần đọc đúng. Ví dụ, một key hợp lệ có thể mới hoàn thành một yếu tố trong `AuthenticationMethods`. Ngược lại, không được tự cho rằng mọi đăng nhập public key đều đã có MFA.
+Multi-factor authentication settings must also be read carefully. For example, a valid key may satisfy only one factor in `AuthenticationMethods`. Conversely, never assume every public key login implies MFA.
 
-## 4. Đọc một dòng authorized key
+## 4. Reading an authorized key line
 
-### 4.1. Cấu trúc cơ bản
+### 4.1. Basic structure
 
-Một dòng thường có dạng:
+A line typically takes the form:
 
 ```text
 [options] key-type base64-public-key [comment]
 ```
 
-Ví dụ hình thức:
+Illustrative examples:
 
 ```text
 ssh-ed25519 <BASE64_PUBLIC_KEY> alice@managed-laptop
 from="192.0.2.0/24",restrict ssh-ed25519 <BASE64_PUBLIC_KEY> ci-runner-17
 ```
 
-Các chuỗi `<BASE64_PUBLIC_KEY>` là placeholder để giải thích cấu trúc, không phải key có thể cài vào hệ thống.
+`<BASE64_PUBLIC_KEY>` strings are placeholders to explain structure, not keys installable on systems.
 
-Một dòng có thể có nhiều option phân cách bằng dấu phẩy. Giá trị option có thể được đặt trong dấu nháy và chứa dấu cách. Vì vậy, tách dòng đơn giản bằng khoảng trắng rồi lấy “cột 1 là key type, cột 2 là key” sẽ sai với nhiều dòng hợp lệ.
+A line can contain multiple comma-separated options. Option values may be quoted and contain spaces. Therefore, naively splitting lines on whitespace and taking “column 1 is key type, column 2 is key” breaks on many valid lines.
 
-Ví dụ:
+Example:
 
 ```text
 command="/usr/local/libexec/backup-receiver --target daily",restrict ssh-ed25519 <BASE64_PUBLIC_KEY> backup
 ```
 
-Ở đây, phần trước key type có cả dấu cách bên trong giá trị `command`. Công cụ kiểm kê phải hiểu cú pháp authorized keys, hoặc dùng công cụ chuyên dụng để trích thông tin cần thiết.
+Here, the portion before the key type includes spaces inside the `command` value. Inventory tools must understand authorized keys syntax or use dedicated tools to extract required fields.
 
-### 4.2. Fingerprint không phải comment
+### 4.2. Fingerprints are not comments
 
-Fingerprint là dấu vân tay tính từ public key. Với cùng vật liệu key, đổi comment không làm thay đổi fingerprint; nhưng fingerprint cũng không mang theo toàn bộ chính sách của dòng key.
+A fingerprint is a digest computed from the public key. For identical key material, changing comments does not change the fingerprint; yet the fingerprint does not carry the line's full policy either.
 
-Các tình huống cần phân biệt:
+Cases to distinguish:
 
-- Hai dòng cùng fingerprint nhưng comment khác nhau vẫn có thể là cùng một credential.
-- Hai dòng cùng fingerprint nhưng option khác nhau có thể cấp các phạm vi truy cập khác nhau.
-- Hai key có cùng comment nhưng fingerprint khác nhau là hai credential khác nhau.
-- Comment ghi tên người đã nghỉ việc có thể là dấu hiệu đáng điều tra, nhưng chưa đủ kết luận key thuộc người đó.
-- Comment ghi `vault-managed` không chứng minh private key đang được vault quản lý.
+- Two lines with the same fingerprint but different comments may still be the same credential.
+- Two lines with the same fingerprint but different options can grant different access scopes.
+- Two keys with the same comment yet different fingerprints are two distinct credentials.
+- A comment naming a departed employee is a signal worth investigating, yet insufficient alone to prove ownership.
+- A comment stating `vault-managed` does not prove the private key is actually managed by a vault.
 
-Dùng một định dạng fingerprint thống nhất, thường là SHA-256, trong báo cáo và hệ thống kiểm kê để tránh đối chiếu nhầm giữa các cách biểu diễn.
+Use one consistent fingerprint format, typically SHA-256, across reports and inventories to avoid mismatches across representations.
 
-### 4.3. Các option quan trọng với PAM
+### 4.3. Important options for PAM
 
-| Option | Ý nghĩa cần hiểu khi review | Giới hạn hoặc bẫy thường gặp |
+| Option | Meaning during review | Common limits or traps |
 | --- | --- | --- |
-| `from="..."` | Giới hạn nguồn được phép sử dụng key | Cần khớp nguồn server nhìn thấy; bastion, proxy hoặc NAT có thể làm nhiều client dùng chung một nguồn |
-| `command="..."` | Ép chạy một command cho key | Wrapper vẫn có thể có lỗi; không tự động vô hiệu mọi forwarding hoặc mọi khả năng thoát khỏi lệnh |
-| `restrict` | Bật một nhóm giới hạn như không PTY, không forwarding, không agent/X11 forwarding và không chạy user rc | Không tự cấm shell hoặc command thông thường; cần đánh giá cùng forced command và các option cho phép lại |
-| `no-port-forwarding` | Cấm TCP forwarding cho key | Không phải firewall tổng quát; process có quyền chạy trên host vẫn có thể tự mở kết nối |
-| `permitopen="host:port"` | Giới hạn đích mở qua local forwarding | Không nên diễn giải thành giới hạn toàn bộ kết nối mạng của tài khoản |
-| `permitlisten="host:port"` | Giới hạn địa chỉ/cổng lắng nghe cho remote forwarding | Cần đọc cùng cấu hình server và phiên bản hỗ trợ |
-| `no-agent-forwarding` | Không cho chuyển tiếp SSH agent | Không thay cho bảo vệ private key hoặc kiểm soát quyền chạy lệnh |
-| `no-pty` | Không cấp pseudo-terminal | Không đồng nghĩa không chạy được lệnh hoặc không truy cập được dữ liệu |
-| `expiry-time="..."` | Đặt thời điểm hết hạn theo cú pháp OpenSSH hỗ trợ | Cần xác nhận phiên bản, múi giờ/cách biểu diễn và đồng hồ; không tự chấm dứt phiên đã mở |
-| `cert-authority` | Tin cậy key này như một CA cho xác thực certificate | Đây là quyền tin cậy nhiều credential được CA ký, không chỉ một key người dùng |
-| `principals="..."` | Giới hạn principal khi dùng dòng CA tương ứng | Principal được ký và cơ chế ánh xạ tài khoản vẫn cần review |
-| `environment="..."` | Yêu cầu thiết lập biến môi trường | Chỉ có hiệu lực theo chính sách server cho phép; biến môi trường có thể ảnh hưởng chương trình được chạy |
+| `from="..."` | Restricts sources permitted to use the key | Must match source seen by server; bastions, proxies, or NAT can make multiple clients share one source |
+| `command="..."` | Forces running one command for the key | Wrappers may have bugs; does not automatically disable all forwarding or escape paths |
+| `restrict` | Enables a bundle of restrictions such as no PTY, no forwarding, no agent/X11 forwarding, and no user rc | Does not automatically forbid shells or normal commands; evaluate alongside forced commands and re-enabling options |
+| `no-port-forwarding` | Disables TCP forwarding for the key | Not a general firewall; processes permitted on host can still open outbound connections |
+| `permitopen="host:port"` | Restricts targets opened via local forwarding | Should not be interpreted as restricting all network connections of the account |
+| `permitlisten="host:port"` | Restricts listen addresses/ports for remote forwarding | Must be read alongside server configuration and supported version |
+| `no-agent-forwarding` | Disables SSH agent forwarding | Does not substitute for private key protection or command execution controls |
+| `no-pty` | Does not allocate a pseudo-terminal | Does not mean commands cannot run or data cannot be accessed |
+| `expiry-time="..."` | Sets expiration per OpenSSH-supported syntax | Must verify version, time zone/representation, and clocks; does not terminate already-open sessions |
+| `cert-authority` | Trusts this key as a CA for certificate authentication | This trusts many CA-signed credentials, not just one user key |
+| `principals="..."` | Restricts principals when using corresponding CA line | Signed principals and account mapping mechanisms still need review |
+| `environment="..."` | Requests setting environment variables | Effective only where server policy permits; environment variables can affect executed programs |
 
-Không đánh giá một option độc lập. Quyền cuối cùng phụ thuộc tổ hợp dòng key, cấu hình server, loại credential và quyền của tài khoản đích.
+Never evaluate an option in isolation. Effective privilege depends on the combination of the key line, server configuration, credential type, and target account permissions.
 
-Ví dụ `restrict,pty` không giống `restrict` đứng một mình trên phiên bản hỗ trợ việc cho phép lại PTY. Một reviewer chỉ tìm chuỗi `restrict` rồi gắn nhãn “an toàn” có thể bỏ sót quyền được mở lại.
+For instance, `restrict,pty` differs from standalone `restrict` on versions supporting re-enabling PTY. A reviewer searching only for the string `restrict` and labeling it “safe” can miss re-enabled capabilities.
 
-### 4.4. Cùng key xuất hiện nhiều lần có thể làm suy yếu giới hạn
+### 4.4. The same key appearing multiple times can weaken restrictions
 
-Giả sử một nguồn cấp quyền có hai dòng:
+Suppose an authorization source contains two lines:
 
 ```text
 from="192.0.2.20",restrict,command="/usr/local/libexec/deploy-wrapper" ssh-ed25519 <SAME_KEY> deploy-approved
 ssh-ed25519 <SAME_KEY> old-migration
 ```
 
-Không được coi dòng thứ nhất là chính sách chắc chắn áp dụng cho mọi lần dùng key. Dòng thứ hai có thể tạo một cách chấp nhận cùng credential với điều kiện rộng hơn. Cần kiểm tra hành vi thực tế của server với toàn bộ các nguồn và dòng phù hợp, rồi loại bỏ quan hệ cấp quyền dư thừa.
+You must not assume the first line always governs every use of the key. The second line can create another way to accept the same credential under broader conditions. Check actual server behavior across all matching sources and lines, then remove redundant grant entries.
 
-Nguyên tắc review là: **không dựa vào một bản ghi hạn chế để bỏ qua một bản ghi khác cấp quyền rộng**.
+Review principle: **never rely on a restrictive entry to overlook another entry granting broad access**.
 
-## 5. Những bằng chứng phải thu thập
+## 5. Evidence that must be collected
 
-### 5.1. Hồ sơ tối thiểu của một quan hệ cấp quyền
+### 5.1. Minimum record for a grant relationship
 
-| Trường | Nội dung minh họa |
+| Field | Illustrative content |
 | --- | --- |
-| Host và môi trường | `app-prod-01 / production` |
-| Tài khoản đích | `deploy`, tài khoản dịch vụ |
-| Nguồn cấp quyền | `/etc/ssh/authorized_keys/deploy`, do configuration management quản lý |
-| Credential | Fingerprint SHA-256, loại key, độ dài nếu áp dụng |
-| Phạm vi | Các option trên dòng key, forced command và giới hạn server có liên quan |
-| Owner | Nhóm chịu trách nhiệm, người phê duyệt và đầu mối vận hành |
-| Mục đích | Triển khai ứng dụng A từ runner được quản lý |
-| Quyền tài khoản | File/service có thể tác động, quyền sudo hoặc quyền tương đương |
-| Vòng đời | Ngày cấp, lần review, hạn sử dụng theo chính sách, kế hoạch rotate |
-| Bằng chứng sử dụng | Sự kiện xác thực liên quan, phạm vi log và thời gian bao phủ |
-| Quyết định | Giữ, thu hẹp, thay thế, thu hồi hoặc cần điều tra |
-| Thực thi | Ticket thay đổi, kết quả kiểm thử và readback sau thay đổi |
+| Host and environment | `app-prod-01 / production` |
+| Target account | `deploy`, service account |
+| Authorization source | `/etc/ssh/authorized_keys/deploy`, managed by configuration management |
+| Credential | SHA-256 fingerprint, key type, length if applicable |
+| Scope | Options on the key line, forced command, and relevant server limits |
+| Owner | Accountable team, approver, and operational contact |
+| Purpose | Deploy application A from managed runner |
+| Account privileges | Files/services accessible, sudo or equivalent privileges |
+| Lifecycle | Grant date, last review, policy expiration, rotation plan |
+| Usage evidence | Relevant authentication events, log scope, and coverage window |
+| Decision | Keep, narrow, replace, revoke, or investigate |
+| Execution | Change ticket, test results, and post-change readback |
 
-Có thể bổ sung định danh máy bất biến, định danh credential trong vault và phiên bản chính sách. Khi host được tái tạo thường xuyên, chỉ dùng hostname có thể trộn dữ liệu của nhiều instance.
+Immutable host identifiers, vault credential identifiers, and policy versions can be added. When hosts are rebuilt frequently, hostname alone can mix data from multiple instances.
 
-### 5.2. Trạng thái sử dụng không phải là lý do duy nhất để giữ key
+### 5.2. Usage status is not the sole reason to keep a key
 
-Log cho thấy một key được dùng hôm qua chỉ chứng minh có một sự kiện sử dụng theo khả năng quan sát hiện có. Nó không chứng minh quyền đó được phê duyệt, người dùng còn hợp lệ hoặc mức quyền phù hợp.
+Logs showing a key was used yesterday only prove an observed usage event under current visibility. They do not prove the privilege is approved, the user remains valid, or the privilege level fits.
 
-Tương tự, không tìm thấy log không tự chứng minh key chưa từng dùng. Có thể do:
+Likewise, finding no logs does not automatically prove a key was never used. Reasons may include:
 
-- Log rotation làm mất lịch sử cần kiểm tra.
-- Cấu hình logging chưa ghi fingerprint ở mức thông tin đang thu thập.
-- Log nằm trên hệ thống tập trung khác hoặc một SSH daemon khác.
-- Chỉ thu log host đích, chưa nối với bastion hoặc hệ thống cấp quyền.
-- Key phục vụ một tác vụ ít chạy nhưng vẫn có phụ thuộc thực tế.
+- Log rotation removed the history needing inspection.
+- Logging configuration does not record fingerprints at the collected verbosity level.
+- Logs reside on a different central system or a different SSH daemon.
+- Only target host logs were collected without correlating bastion or issuance systems.
+- The key serves an infrequently executed task that still has real operational dependencies.
 
-Báo cáo nên ghi `không quan sát thấy trong cửa sổ 30 ngày, log bao phủ 26/30 ngày` thay vì ghi chắc chắn `không dùng 30 ngày` khi thiếu dữ liệu.
+Reports should state `not observed in 30-day window, logs cover 26/30 days` rather than definitively stating `unused for 30 days` when data is incomplete.
 
-### 5.3. Không suy tuổi key từ mtime
+### 5.3. Do not infer key age from mtime
 
-Thời gian sửa file authorized keys có thể thay đổi khi configuration management triển khai lại, chỉnh comment hoặc đồng bộ file. Mtime của file không phải thời điểm tạo từng key, cũng không phải thời điểm private key được cấp.
+Modification time of an authorized keys file changes whenever configuration management redeploys, edits comments, or syncs files. File mtime is neither when individual keys were created nor when private keys were provisioned.
 
-Nếu không có dữ liệu cấp phát, đánh dấu `ngày cấp chưa xác định`, mở việc bổ sung bằng chứng và áp dụng chính sách xử lý credential thiếu hồ sơ. Không tạo ngày giả từ mtime để làm báo cáo trông đầy đủ.
+If provisioning records are missing, mark `provision_date_unknown`, open a task to supplement evidence, and apply policies for undocumented credentials. Never fabricate dates from mtime to make reports look complete.
 
-## 6. Quy trình review từ đầu đến cuối
+## 6. End-to-end review workflow
 
-### Bước 1 — Chốt phạm vi và tiêu chí
+### Step 1 — Finalize scope and criteria
 
-Xác định nhóm host, tài khoản, môi trường, nguồn cấp quyền và thời điểm chụp dữ liệu. Ưu tiên tài khoản có khả năng:
+Define host groups, accounts, environments, authorization sources, and snapshot timestamp. Prioritize accounts capable of:
 
-- Đăng nhập root hoặc trở thành root.
-- Thay đổi cấu hình sản xuất, secrets, agent hoặc service quan trọng.
-- Quản trị hypervisor, container runtime, CI/CD runner hoặc thành phần IAM/PAM.
-- Dùng forwarding để tiếp cận vùng mạng khác.
-- Cấp hoặc sửa quyền SSH cho người khác.
+- Logging in as root or escalating to root.
+- Modifying production configs, secrets, agents, or critical services.
+- Administering hypervisors, container runtimes, CI/CD runners, or IAM/PAM components.
+- Using forwarding to reach other network zones.
+- Granting or modifying SSH access for others.
 
-Ghi rõ tiêu chí quyết định từ chính sách của tổ chức. Ví dụ: key không có owner phải được điều tra trong thời hạn cụ thể; quyền production cần phê duyệt hợp lệ; ngoại lệ phải có ngày hết hạn. Các mốc này là quyết định quản trị, không phải giá trị mặc định do OpenSSH cung cấp.
+Document decision criteria from organizational policy. For example: ownerless keys must be investigated within a set deadline; production rights need valid approvals; exceptions require expiration dates. These thresholds are governance decisions, not defaults supplied by OpenSSH.
 
-### Bước 2 — Chụp trạng thái thực tế và nguồn quản lý
+### Step 2 — Capture actual state and management sources
 
-Thu thập cấu hình hiệu lực, vị trí key, fingerprint, option và metadata đường dẫn. Đối chiếu với trạng thái mong muốn trong công cụ quản lý cấu hình hoặc kho dữ liệu cấp quyền đã được phép truy cập.
+Collect effective configurations, key locations, fingerprints, options, and path metadata. Compare against desired state in configuration management or authorized privilege stores.
 
-Phân biệt:
+Distinguish:
 
 ```text
-Trạng thái mong muốn: cấu hình đã được duyệt trong nguồn quản lý
-Trạng thái thực tế: cấu hình/file mà sshd trên host đang dùng
+Desired state: approved configuration in management source
+Actual state: configuration/files actually used by sshd on host
 ```
 
-Sai lệch giữa hai bên có thể cho thấy thay đổi thủ công, triển khai chưa đồng bộ hoặc một nguồn cấp quyền chưa được quản lý. Nếu chỉ kiểm tra nguồn quản lý, có thể bỏ sót key được chèn trực tiếp trên host.
+Discrepancies between the two can indicate manual edits, out-of-sync deployments, or unmanaged authorization sources. Inspecting only management sources can miss keys injected directly on hosts.
 
-Chụp dữ liệu có dấu thời gian và định danh host. Nếu hệ thống thay đổi liên tục, nêu rõ review dựa trên snapshot nào; không trình bày kết quả snapshot như một cam kết giám sát liên tục.
+Capture data with timestamps and host identifiers. For continuously changing systems, state clearly which snapshot the review covers; never present snapshot results as a continuous monitoring guarantee.
 
-### Bước 3 — Chuẩn hóa key và đường cấp quyền
+### Step 3 — Normalize keys and authorization paths
 
-Tạo một bản ghi cho mỗi quan hệ cấp quyền. Gom các dòng trùng fingerprint để phân tích, nhưng giữ nguyên thông tin host, tài khoản, nguồn và option của từng dòng.
+Create one record per grant relationship. Group rows with matching fingerprints for analysis while preserving each line's host, account, source, and options.
 
-Các trường hợp phải tách rõ:
+Clearly separate:
 
-- Public key cá nhân.
-- Public key của workload/service.
-- CA key trong nguồn tin cậy certificate.
-- Dòng trùng credential với phạm vi khác nhau.
-- Dòng không hợp lệ hoặc công cụ không phân tích được.
+- Individual public keys.
+- Workload/service public keys.
+- CA keys in certificate trust sources.
+- Duplicate credentials with differing scopes.
+- Invalid lines or lines tools fail to parse.
 
-Dòng không phân tích được là finding cần xử lý, không nên âm thầm bỏ qua. Việc parser tự viết không đọc được một dòng cũng chưa chứng minh sshd từ chối dòng đó.
+Unparseable lines are findings requiring investigation, never silently ignored. A custom parser failing on a line also does not prove `sshd` rejects that line.
 
-### Bước 4 — Đối chiếu owner, phê duyệt và phụ thuộc
+### Step 4 — Reconcile owners, approvals, and dependencies
 
-Với từng bản ghi, trả lời:
+For each record, answer:
 
-1. Ai chịu trách nhiệm credential này?
-2. Ai hoặc workload nào thực sự có quyền dùng private key?
-3. Quyền trên tài khoản đích được cấp để làm gì?
-4. Phê duyệt còn hiệu lực và đúng môi trường không?
-5. Có thể đạt mục đích bằng quyền hẹp hơn hoặc thời hạn ngắn hơn không?
-6. Quy trình rotate và thu hồi có bao phủ tất cả nơi cài key không?
-7. Nếu gỡ hôm nay, tác vụ nào có thể bị gián đoạn?
+1. Who is accountable for this credential?
+2. Which person or workload actually has access to the private key?
+3. What is access to the target account granted to do?
+4. Is approval still valid and for the right environment?
+5. Can the purpose be achieved with narrower rights or shorter lifetime?
+6. Do rotation and revocation workflows cover every place the key is installed?
+7. If removed today, which tasks could be disrupted?
 
-Không gửi private key để “chứng minh owner”. Có thể đối chiếu với registry cấp phát, public key đã đăng ký, hồ sơ quản lý thiết bị hoặc bằng chứng kiểm soát key được thiết kế an toàn. Không yêu cầu ký một nội dung tùy ý nếu chưa hiểu mục đích và cách dùng chữ ký đó.
+Never ask for private keys to “prove ownership”. Reconcile against provisioning registries, registered public keys, device management records, or securely designed proof-of-possession checks. Never ask someone to sign arbitrary content without understanding the signature's purpose and usage.
 
-Đối với key dùng chung, owner của nhóm chỉ là đầu mối chịu trách nhiệm. Nó không khôi phục được khả năng quy trách nhiệm cho từng người đã dùng cùng private key.
+For shared keys, a team owner is only an accountable contact. It does not restore individual attribution for who used the shared private key.
 
-### Bước 5 — Đánh giá quyền thực tế và rủi ro
+### Step 5 — Evaluate actual privileges and risk
 
-Một key vào tài khoản `backup` có thể nguy hiểm hơn tên tài khoản gợi ý nếu tài khoản được sudo không giới hạn hoặc sửa được script chạy bởi root.
+A key into a `backup` account can be far more dangerous than the account name implies if that account has unrestricted sudo or can edit scripts run by root.
 
-Cần xem ít nhất:
+Inspect at least:
 
-- Quyền hệ điều hành và quyền trên dữ liệu nhạy cảm.
-- Quyền sửa service unit, cron, script, plugin hoặc thư mục được tiến trình đặc quyền nạp.
-- Quyền sudo, nhóm quản trị hoặc khả năng quản lý container.
-- Khả năng tự sửa nguồn authorized keys.
-- Các giới hạn command, forwarding, nguồn mạng và thời gian.
-- Cách phiên được ghi nhận trong bastion/PAM và khả năng liên kết đến actor.
+- OS permissions and access to sensitive data.
+- Permissions to modify service units, cron jobs, scripts, plugins, or directories loaded by privileged processes.
+- Sudo privileges, admin groups, or container management access.
+- Ability to modify its own authorized keys source.
+- Command, forwarding, network source, and time restrictions.
+- How sessions are logged at bastion/PAM and linked to actors.
 
-Tài khoản dịch vụ có thể cần không có terminal tương tác, nhưng `no-pty` một mình chưa đáp ứng điều đó. Một key có forced command vẫn cần đánh giá wrapper, đối số, biến môi trường, file mà wrapper đọc và quyền ghi của tài khoản.
+Service accounts may need no interactive terminal, yet `no-pty` alone does not achieve that. A key with a forced command still requires evaluating the wrapper, arguments, environment variables, files read by the wrapper, and account write permissions.
 
-### Bước 6 — Ra quyết định và thực thi theo thay đổi được kiểm soát
+### Step 6 — Decide and execute via controlled change
 
-Mỗi bản ghi cần một quyết định cụ thể:
+Every record needs a concrete decision:
 
-| Quyết định | Khi áp dụng | Bằng chứng đóng việc |
+| Decision | When applied | Closure evidence |
 | --- | --- | --- |
-| Giữ | Có owner, nhu cầu hợp lệ và phạm vi phù hợp | Phê duyệt review và kỳ review tiếp theo |
-| Thu hẹp | Nhu cầu còn nhưng quyền rộng | Option/chính sách mới và kiểm thử luồng được phép, bị cấm |
-| Thay thế | Key dùng chung, mô hình cấp phát không đáp ứng chính sách | Credential mới hoặc cơ chế certificate/JIT đã hoạt động |
-| Thu hồi | Hết nhu cầu, hết hiệu lực hoặc có nguy cơ | Đã gỡ khỏi mọi nguồn liên quan và kiểm thử từ chối xác thực mới |
-| Điều tra | Thiếu owner, provenance hoặc có hành vi bất thường | Ticket có người xử lý, thời hạn và kiểm soát tạm thời |
+| Keep | Valid owner, legitimate need, appropriate scope | Review approval and next review date |
+| Narrow | Need remains yet rights are too broad | New options/policy and permitted/denied flow tests |
+| Replace | Shared key or provisioning model fails policy | New credential or working cert/JIT mechanism |
+| Revoke | Need ended, expired, or risky | Removed from all relevant sources and new auth rejected in tests |
+| Investigate | Missing owner, provenance, or anomalous behavior | Assigned ticket, deadline, and interim controls |
 
-Không dùng trạng thái “đã liên hệ owner” thay cho quyết định cuối cùng. Một review có thể có các finding chưa đóng, nhưng báo cáo phải chỉ rõ chúng vẫn còn mở.
+Never use “contacted owner” in place of a final decision. A review may leave open findings, yet reports must clearly mark them still open.
 
-### Bước 7 — Xác minh và lưu bằng chứng
+### Step 7 — Verify and retain evidence
 
-Sau thay đổi, đọc lại nguồn quản lý và file/cấu hình có hiệu lực trên host. Kiểm tra lần xác thực mới qua đúng đường kết nối đã review.
+After changes, read back management sources and effective files/configuration on hosts. Test fresh authentication over the exact reviewed connection path.
 
-Cần phân biệt:
+Distinguish:
 
-- Public key còn được server chấp nhận hay không.
-- Phiên mới còn thực hiện được hành động bị cấm hay không.
-- Phiên cũ hoặc kết nối multiplex đã mở còn tồn tại hay không.
-- Tự động hóa hợp lệ đã khôi phục hoạt động hay chưa.
+- Whether the public key is still accepted by the server.
+- Whether new sessions can still perform disallowed actions.
+- Whether old sessions or open multiplexed connections still exist.
+- Whether legitimate automation has resumed operation.
 
-Kết quả kiểm thử và quyết định đóng finding cần liên kết với ticket, thời gian và người thực hiện. Không chỉ ghi `done`.
+Test results and finding closures must link to tickets, timestamps, and operators. Never write merely `done`.
 
-## 7. Thu thập bằng chứng trên một host Linux
+## 7. Collecting evidence on a Linux host
 
-Các lệnh dưới đây minh họa thao tác kiểm tra trong môi trường được ủy quyền. Chúng không phải script quét tự động toàn bộ hạ tầng. Chọn tài khoản và đường dẫn từ cấu hình hiệu lực đã xác định.
+The commands below illustrate inspection steps in an authorized environment. They are not an automated infrastructure-wide scanning script. Choose accounts and paths derived from determined effective configurations.
 
-### 7.1. Xác định tài khoản và đường dẫn
+### 7.1. Identify account and paths
 
 ```bash
 getent passwd deploy
 
-# Dùng đường dẫn thật thu được từ cấu hình và hồ sơ tài khoản.
+# Use actual paths obtained from configuration and account records.
 sudo stat /home/deploy /home/deploy/.ssh /home/deploy/.ssh/authorized_keys
 
-# Trên hệ thống có namei, xem quyền của từng thành phần đường dẫn.
+# On systems with namei, inspect permissions along each path component.
 sudo namei -l /home/deploy/.ssh/authorized_keys
 ```
 
-Không suy home directory bằng cách ghép `/home/` với username. Tài khoản hệ thống có thể có home ở nơi khác; môi trường directory service cũng có thể ánh xạ khác.
+Never guess home directories by concatenating `/home/` with a username. System accounts can have homes elsewhere; directory service environments can map differently.
 
-Với `AuthorizedKeysFile`, đường dẫn tương đối được diễn giải theo home của người dùng. Các token được hỗ trợ phải được giải đúng theo cấu hình và phiên bản. Không bỏ sót đường dẫn thứ hai chỉ vì đường dẫn đầu tiên trông đúng.
+With `AuthorizedKeysFile`, relative paths are interpreted relative to the user's home. Supported tokens must be resolved according to configuration and version. Do not miss a second path merely because the first path looks right.
 
-### 7.2. Trích fingerprint
+### 7.2. Extract fingerprints
 
 ```bash
 sudo ssh-keygen -lf /home/deploy/.ssh/authorized_keys -E sha256
 ```
 
-Lệnh giúp nhận diện fingerprint của các key mà công cụ đọc được. Giữ cả output lỗi và đối chiếu với các dòng cấu hình để phát hiện entry chưa phân tích được. Không lấy danh sách fingerprint làm bản sao hoàn chỉnh của chính sách: output fingerprint không thay thế việc xem option và nguồn cấp quyền.
+This command identifies fingerprints of keys readable by the tool. Retain error output as well and compare against configuration lines to spot unparsed entries. Never treat a fingerprint list as a full copy of policy: fingerprint output does not replace inspecting options and authorization sources.
 
-Nếu file chứa CA trust hoặc certificate, cần ghi nhận loại bản ghi và phân tích đúng vai trò. Một CA fingerprint không tương đương một credential cá nhân.
+If a file contains CA trust entries or certificates, record entry type and analyze roles accurately. A CA fingerprint is not equivalent to an individual credential.
 
-### 7.3. Kiểm tra quyền sửa file
+### 7.3. Check file modification permissions
 
-Với bố trí thông thường do người dùng quản lý, `.ssh` có mode `0700` và `authorized_keys` có mode `0600` là các giá trị phổ biến. Tuy nhiên, không nên áp một lệnh chmod/chown hàng loạt chỉ dựa trên ví dụ này.
+In typical user-managed layouts, `.ssh` mode `0700` and `authorized_keys` mode `0600` are common values. However, do not apply bulk `chmod`/`chown` commands solely based on this example.
 
-File tập trung do root quản lý có thể có mô hình quyền khác, miễn đáp ứng yêu cầu đọc của sshd trong ngữ cảnh thực tế và không cho chủ thể không được phép sửa. Cần kiểm tra owner, group, ACL, symlink, thư mục cha và cơ chế quản lý file.
+Centralized files managed by root may use a different permission model, provided `sshd` can read them in actual context and unauthorized subjects cannot modify them. Inspect owner, group, ACLs, symlinks, parent directories, and file management mechanisms.
 
-`StrictModes` hỗ trợ kiểm tra quyền sở hữu và mode liên quan trước khi chấp nhận đăng nhập, nhưng không chứng minh owner của key còn hợp lệ. Mode `0600` bảo vệ khả năng sửa/đọc file theo chính sách hệ điều hành; nó không giới hạn quyền mà key cấp sau xác thực.
+`StrictModes` enforces related ownership and mode checks before accepting login, yet does not prove the key owner remains valid. Mode `0600` protects file read/write access per OS policy; it does not limit privileges granted after authentication.
 
-Nếu tài khoản có thể sửa chính authorized keys của mình, một phiên SSH đã được cấp quyền rộng có thể cài thêm key để duy trì truy cập. Với tài khoản đặc quyền, cân nhắc nguồn key tập trung do một vai trò quản trị tách biệt kiểm soát.
+If an account can edit its own authorized keys, a broadly privileged SSH session can add another key to persist access. For privileged accounts, consider centralized key sources controlled by a separated administrative role.
 
-### 7.4. Liên kết với log
+### 7.4. Correlate with logs
 
-Tìm sự kiện xác thực theo user, host, thời gian, nguồn kết nối và fingerprint nếu log cung cấp. Tên service systemd và vị trí log khác nhau giữa các hệ thống; không giả định mọi máy đều có cùng một file log.
+Search authentication events by user, host, timestamp, connection source, and fingerprint where logged. Systemd service names and log paths vary across systems; never assume every machine uses the exact same log file.
 
-Một bản ghi phân tích có thể biểu diễn như sau:
+An analysis record can be represented as:
 
 ```text
 host: app-prod-01
@@ -379,231 +379,231 @@ coverage: 31 days, no known collection gaps
 correlation: CI job identity available in deployment audit system
 ```
 
-Số sự kiện SSH không nhất thiết bằng số deployment, số command hoặc số người dùng. Kết nối được dùng lại có thể phục vụ nhiều tác vụ. Muốn quy trách nhiệm đến actor, cần liên kết với hệ thống PAM/bastion, CI/CD hoặc cơ chế danh tính workload phù hợp.
+SSH event counts do not necessarily equal deployment counts, command counts, or user counts. Reused connections can serve multiple tasks. To attribute actions to an actor, correlate with PAM/bastion, CI/CD, or appropriate workload identity mechanisms.
 
-## 8. Forced command và các giới hạn cần kiểm thử
+## 8. Forced commands and restrictions requiring testing
 
-Một chính sách có thể muốn key của runner chỉ được triển khai đúng một ứng dụng:
+A policy might intend for a runner key to deploy only one application:
 
 ```text
 from="192.0.2.20",restrict,command="/usr/local/libexec/deploy-approved-app" ssh-ed25519 <RUNNER_PUBLIC_KEY> ci/app-a/prod
 ```
 
-Đây là ví dụ thiết kế, chưa phải cấu hình sẵn dùng. Trước khi chấp nhận, cần xác minh:
+This is a design example, not ready-to-use configuration. Before accepting, verify:
 
-- Runner kết nối từ đúng địa chỉ mà server nhìn thấy.
-- Wrapper do vai trò tin cậy quản lý và tài khoản đích không sửa được.
-- Wrapper không chuyển `SSH_ORIGINAL_COMMAND` vào `eval` hoặc shell không kiểm soát.
-- Nếu wrapper có nhận đầu vào, nó phân tích và cho phép đúng tập hành động cần thiết.
-- Đường dẫn binary, cấu hình và các file phụ thuộc không bị tài khoản đích thay thế.
-- Không có dòng khác hoặc nguồn cấp quyền khác chấp nhận cùng key với quyền rộng.
-- Hoạt động hợp lệ vẫn chạy được khi không có PTY và forwarding.
-- Audit liên kết được phiên SSH với job/actor và kết quả triển khai.
+- The runner connects from the exact address seen by the server.
+- The wrapper is managed by a trusted role and unwritable by the target account.
+- The wrapper does not pass `SSH_ORIGINAL_COMMAND` to `eval` or an uncontrolled shell.
+- If the wrapper accepts input, it parses and allows strictly the required action set.
+- Binary paths, configs, and dependent files cannot be replaced by the target account.
+- No other line or authorization source accepts the same key with broader rights.
+- Legitimate operations still run without PTY and forwarding.
+- Audits link SSH sessions with job/actor and deployment outcomes.
 
-`SSH_ORIGINAL_COMMAND` là đầu vào từ phía client, không phải quyết định phê duyệt đáng tin. Một wrapper ghi log chuỗi đó rồi thực thi nguyên văn không tạo ra giới hạn meaningful cho command.
+`SSH_ORIGINAL_COMMAND` is client-supplied input, not a trusted approval decision. A wrapper that logs that string and then executes it verbatim creates no meaningful command restriction.
 
-Ma trận kiểm thử có thể gồm:
+A test matrix may include:
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expectation |
 | --- | --- |
-| Runner hợp lệ thực hiện deployment đã định nghĩa | Thành công, có audit |
-| Dùng key từ nguồn ngoài phạm vi | Bị từ chối xác thực cho dòng này; đồng thời kiểm tra không có nguồn khác cho phép |
-| Yêu cầu shell hoặc command tùy ý | Không có shell tùy ý; wrapper chỉ làm hành động được thiết kế |
-| Yêu cầu local/remote forwarding | Không thiết lập được forwarding trái chính sách |
-| Yêu cầu PTY hoặc agent forwarding | Bị từ chối theo giới hạn áp dụng |
-| Tài khoản đích thử sửa wrapper hoặc nguồn cấp key tập trung | Không sửa được |
-| Đường hợp lệ sau rotate credential | Hoạt động bằng credential mới, credential cũ không xác thực mới được |
+| Authorized runner executes defined deployment | Succeeds, with audit trail |
+| Key used from out-of-scope source | Authentication rejected for this line; also verify no other source permits it |
+| Requests shell or arbitrary command | No arbitrary shell; wrapper executes only designed action |
+| Requests local/remote forwarding | Out-of-policy forwarding cannot be established |
+| Requests PTY or agent forwarding | Rejected per applied restrictions |
+| Target account attempts to edit wrapper or central key source | Cannot modify |
+| Valid path after credential rotation | Works with new credential; old credential cannot open new auth |
 
-Không diễn giải “client trả exit code khác 0” thành bằng chứng đầy đủ cho mọi giới hạn. Cần xem hành vi server, log xác thực và kết quả hành động cụ thể.
+Do not interpret “client returned non-zero exit code” as full proof of all restrictions. Inspect server behavior, authentication logs, and actual action outcomes.
 
-## 9. Thu hồi key an toàn và xử lý phiên còn sống
+## 9. Safe key revocation and handling live sessions
 
-### 9.1. Chuẩn bị trước thay đổi
+### 9.1. Preparation before changes
 
-Trước khi thu hồi key dùng trong production:
+Before revoking keys used in production:
 
-1. Xác định đầy đủ nơi cài key và nguồn nào có thể cài lại.
-2. Xác nhận credential hoặc đường quản trị thay thế đã được kiểm thử.
-3. Xác nhận các job/service phụ thuộc đã chuyển đổi nếu đây là thay đổi có kế hoạch.
-4. Ghi ticket, phạm vi, người thực hiện và tiêu chí thành công.
-5. Có phương án truy cập khẩn cấp phù hợp; không duy trì một key mồ côi chỉ để làm “dự phòng”.
+1. Fully identify where the key is installed and which sources might reinstall it.
+2. Confirm replacement credentials or alternative admin paths are tested.
+3. Confirm dependent jobs/services have cut over if this is a planned change.
+4. Record ticket, scope, assignee, and success criteria.
+5. Maintain proper emergency access procedures; never keep an orphaned key around merely as a “backup”.
 
-Nếu key nghi bị lộ, ưu tiên xử lý theo quy trình sự cố. Lịch thay đổi thông thường không được dùng làm lý do trì hoãn việc chặn một đường truy cập nguy hiểm đã được xác nhận. Hành động cụ thể phải nằm trong thẩm quyền ứng phó của tổ chức.
+If a key is suspected compromised, prioritize handling via incident procedures. Routine change calendars must not be used to delay blocking a confirmed dangerous access path. Concrete actions must remain within the organization's response authority.
 
-### 9.2. Thay đổi đúng nguồn
+### 9.2. Modify the authoritative source
 
-Nếu file do configuration management quản lý, sửa nguồn chuẩn và triển khai có kiểm soát. Chỉ sửa trên host có thể khiến key quay lại ở lần đồng bộ sau.
+If files are managed by configuration management, fix the authoritative source and deploy in a controlled manner. Editing only on the host can cause the key to return on the next sync.
 
-Nếu key đến từ `AuthorizedKeysCommand`, cập nhật nguồn dữ liệu thực sự cấp key. Nếu credential là certificate, cần xử lý trust, principal, thời hạn hoặc cơ chế thu hồi tương ứng; không coi việc gỡ một public key thông thường là đủ.
+If keys come from `AuthorizedKeysCommand`, update the underlying data source actually providing keys. If the credential is a certificate, handle trust, principals, validity, or corresponding revocation mechanisms; removing a plain public key entry is insufficient.
 
-Với nghi ngờ credential bị lộ, rà soát cùng fingerprint trên những tài khoản và host khác trong phạm vi ứng phó. Cũng cần xét attacker có thể đã thêm credential mới hoặc sửa cấu hình trong thời gian truy cập.
+For suspected credential compromise, scan for the same fingerprint on other accounts and hosts within response scope. Also assess whether an attacker could have added new credentials or altered configurations while having access.
 
-### 9.3. Không mặc định phải restart SSH daemon
+### 9.3. Do not assume an SSH daemon restart is required
 
-Với nguồn file authorized keys thông thường, nội dung được dùng khi xác thực mới; thay file không đồng nghĩa phải restart toàn bộ sshd. Nếu thay cấu hình daemon, thực hiện kiểm tra cú pháp và reload theo cơ chế của hệ thống, đồng thời giữ đường truy cập quản trị đã được kiểm chứng.
+With standard authorized keys files, contents are read on new authentication attempts; editing the file does not require restarting all of `sshd`. If modifying daemon configuration, validate syntax and reload per system mechanism while maintaining a verified administrative access path.
 
-Nguồn key động có thể có cache ở dịch vụ hoặc lớp trung gian. Cần hiểu thời gian có hiệu lực và kiểm thử xác thực mới sau thay đổi thay vì suy luận từ thao tác cập nhật dữ liệu.
+Dynamic key sources may have caches in services or intermediate layers. Understand propagation times and test fresh authentication after changes rather than assuming from the update action.
 
-### 9.4. Xác thực mới khác phiên cũ
+### 9.4. New authentication differs from old sessions
 
-Gỡ key ngăn việc xác thực mới qua entry đã gỡ, nhưng không tự kết thúc một phiên SSH đã mở. Kết nối ControlMaster còn sống có thể tạo thêm channel mà không thực hiện lại public-key authentication.
+Removing a key stops new authentications via the removed entry, yet does not automatically close an already-open SSH session. Live ControlMaster connections can spawn new channels without repeating public-key authentication.
 
-Ví dụ kiểm thử trong môi trường cho phép, với đúng credential cũ:
+Test example in an authorized environment using the exact old credential:
 
 ```bash
 ssh -F /dev/null -S none   -o ControlMaster=no   -o ControlPath=none   -o IdentitiesOnly=yes   -o IdentityAgent=none   -o PreferredAuthentications=publickey   -o PasswordAuthentication=no   -o KbdInteractiveAuthentication=no   -o BatchMode=yes   -i /secure-review-path/old_key   deploy@app-prod-01 true
 ```
 
-Nếu môi trường cần jump host, port riêng hoặc cấu hình định tuyến khác, phải bổ sung tường minh đường kết nối thực tế; ví dụ trên không tự có các cấu hình đó. Luôn giữ kiểm tra host key theo chính sách. Không tắt kiểm tra danh tính server để làm phép thử thuận tiện hơn.
+If the environment requires a jump host, custom port, or different routing config, explicitly supply the real connection path; the example above does not include those settings. Always preserve host key verification per policy. Never disable server identity checking to make tests easier.
 
-Cần kiểm soát cả certificate đi kèm và mọi identity bổ sung mà client có thể cung cấp. Xem log/debug thích hợp để xác nhận credential thực sự được thử. Nếu client chưa kết nối đến đúng server do lỗi mạng, kết quả thất bại chưa chứng minh key đã bị từ chối.
+Control both accompanying certificates and any extra identities the client might offer. Inspect appropriate logs/debug output to confirm the credential was actually tested. If the client failed to reach the right server due to network errors, failure does not prove the key was rejected.
 
-Chỉ dùng credential được phép sử dụng trong bài kiểm thử. Nếu không có private key cũ, không yêu cầu sao chép nó để lấy bằng chứng; dùng quy trình xác minh khác với dữ liệu hiệu lực, log server hoặc chủ thể đang kiểm soát credential theo thẩm quyền.
+Use only credentials authorized for use in tests. If you do not possess the old private key, never request copying it solely for test evidence; use other verification methods with effective data, server logs, or authorized credential holders.
 
-Trong sự cố, có thể cần kết thúc phiên, thu hồi credential khác, kiểm tra persistence và điều tra tác động. Đó là các quyết định riêng ngoài thao tác xóa dòng authorized key.
+In incidents, closing sessions, revoking other credentials, checking for persistence, and investigating impact may be needed. Those are separate decisions beyond deleting an authorized key line.
 
-## 10. Các phát hiện thường gặp và cách xử lý
+## 10. Common findings and remediation approaches
 
-### 10.1. Key của người đã rời tổ chức
+### 10.1. Key belonging to a departed employee
 
-**Dấu hiệu:** hồ sơ key gắn với người đã offboard; entry còn trên tài khoản quản trị hoặc service.
+**Signs:** key record links to an offboarded person; entry remains on admin or service accounts.
 
-**Kiểm tra:** đối chiếu fingerprint và lịch sử cấp phát, không chỉ comment. Xác định người khác có đang dùng chung private key không và quyền còn tồn tại trên các host khác không.
+**Checks:** reconcile fingerprint and issuance history, not just comments. Determine if others share the private key and whether access remains on other hosts.
 
-**Xử lý:** thu hồi quan hệ cấp quyền không còn hợp lệ; nếu key đã được chia sẻ, thay credential cho các luồng hợp lệ. Xem xét khoảng trống trong quy trình offboarding và bằng chứng sử dụng sau thời điểm kết thúc quyền.
+**Remediation:** revoke invalid grant relationships; if the key was shared, replace credentials for legitimate flows. Examine gaps in offboarding workflows and usage events occurring after access termination.
 
-### 10.2. Một key cá nhân dùng trên nhiều tài khoản đặc quyền
+### 10.2. One personal key used across multiple privileged accounts
 
-**Dấu hiệu:** cùng fingerprint xuất hiện ở `root`, `deploy`, `backup` trên nhiều vùng môi trường.
+**Signs:** identical fingerprint appears under `root`, `deploy`, and `backup` across multiple environments.
 
-**Rủi ro:** lộ một private key mở nhiều đường truy cập; khó tách người dùng, workload và mục đích.
+**Risk:** compromising one private key opens numerous access paths; hard to separate users, workloads, and purposes.
 
-**Xử lý:** tách credential theo chủ thể và phạm vi, giảm quyền trực tiếp, áp dụng thời hạn/JIT hoặc certificate khi phù hợp. Tránh coi một lần rotate là đã xử lý xong mô hình cấp quyền rộng.
+**Remediation:** separate credentials by subject and scope, reduce direct privileges, and adopt time limits/JIT or certificates where appropriate. Avoid treating one rotation as fixing an overly broad authorization model.
 
-### 10.3. Key không có owner nhưng có sử dụng gần đây
+### 10.3. Ownerless key with recent usage
 
-**Dấu hiệu:** log có xác thực thành công; registry không có chủ sở hữu.
+**Signs:** logs show successful authentication; registry lacks an owner.
 
-**Rủi ro:** đường truy cập hoạt động nhưng không có người chịu trách nhiệm.
+**Risk:** active access path with no accountable party.
 
-**Xử lý:** điều tra qua nguồn mạng, job và lịch sử cấp phát; thiết lập kiểm soát tạm thời theo mức rủi ro. Đặt thời hạn xử lý rõ ràng. Hoạt động gần đây không phải phê duyệt ngầm.
+**Remediation:** investigate via network sources, jobs, and provisioning history; apply interim controls based on risk. Set a clear remediation deadline. Recent activity is not implicit approval.
 
-### 10.4. Key bị giới hạn ở một dòng nhưng mở ở dòng khác
+### 10.4. Key restricted on one line yet open on another
 
-**Dấu hiệu:** fingerprint trùng, option không đồng nhất.
+**Signs:** duplicate fingerprints, inconsistent options.
 
-**Rủi ro:** reviewer nhìn dòng có `restrict` và bỏ sót đường rộng.
+**Risk:** reviewers look at the line with `restrict` and miss the broad path.
 
-**Xử lý:** phân tích mọi quan hệ cấp quyền của credential, kiểm thử các ngữ cảnh kết nối và chuẩn hóa chính sách tại nguồn quản lý. Không tự động giữ “dòng đầu tiên” rồi xóa phần còn lại nếu chưa đánh giá phụ thuộc.
+**Remediation:** analyze all grant relationships of the credential, test connection contexts, and standardize policy at management sources. Never automatically keep “the first line” and delete the rest without assessing dependencies.
 
-### 10.5. Authorized keys đúng nhưng quyền tài khoản quá rộng
+### 10.5. Authorized keys look clean yet account privileges are too broad
 
-**Dấu hiệu:** key có owner và hạn dùng, nhưng tài khoản sửa được script root hoặc quản lý container runtime.
+**Signs:** key has owner and expiration, yet the account can edit root scripts or manage container runtimes.
 
-**Rủi ro:** phạm vi quyền thực tế vượt mục đích được duyệt.
+**Risk:** effective privilege scope exceeds approved purpose.
 
-**Xử lý:** thu hẹp quyền hệ điều hành và đường thực thi, tách tài khoản hoặc dùng wrapper/command hạn chế được kiểm thử. Review key phải nối với least privilege của tài khoản đích.
+**Remediation:** narrow OS permissions and execution paths, separate accounts, or use tested restricted wrappers/commands. Key reviews must tie to least privilege on target accounts.
 
-### 10.6. Key được thêm lại sau khi thu hồi
+### 10.6. Key re-added after revocation
 
-**Dấu hiệu:** snapshot sau đồng bộ lại có fingerprint đã gỡ.
+**Signs:** subsequent snapshots after sync contain the removed fingerprint again.
 
-**Nguyên nhân có thể:** sửa sai nguồn, nhiều pipeline quản lý, cache chưa hết hiệu lực hoặc actor có quyền ghi file tự thêm lại.
+**Possible causes:** edited wrong source, multiple management pipelines, unexpired caches, or an actor with file write access re-adding it.
 
-**Xử lý:** xác định nguồn thực thi, sửa quyền quản lý và truy dấu thay đổi. Một lần readback ngay sau xóa chưa đủ nếu đã biết có nguồn tự động tái tạo.
+**Remediation:** identify the enforcing source, fix management permissions, and trace changes. An immediate post-deletion readback is insufficient when automated regeneration sources are known to exist.
 
-## 11. Tình huống thực hành
+## 11. Practical scenario
 
-Đội vận hành review tài khoản `deploy` trên 12 host production. Chính sách yêu cầu deployment đi qua runner được quản lý và mỗi credential có owner.
+Operations reviews the `deploy` account across 12 production hosts. Policy requires deployments to run via managed runners and each credential to have an owner.
 
-Bản kiểm kê có bốn nhóm:
+The inventory shows four groups:
 
-| Nhóm | Bằng chứng | Phân tích ban đầu |
+| Group | Evidence | Initial analysis |
 | --- | --- | --- |
-| A | Key runner có owner, forced command; cùng key còn một dòng không option trên 2 host | Nhu cầu hợp lệ nhưng quyền không đồng nhất |
-| B | Key mang comment tên nhân viên đã nghỉ; chưa đối chiếu registry | Cần xác minh danh tính credential và quy trình offboarding |
-| C | Key backup không có owner; log thấy dùng mỗi tuần | Phụ thuộc hoạt động nhưng thiếu trách nhiệm quản trị |
-| D | CA được tin cậy cho tài khoản; file principals có nhóm vận hành rộng | Có đường certificate ngoài các public key trực tiếp |
+| A | Runner key has owner and forced command; same key also has an optionless line on 2 hosts | Legitimate need yet inconsistent privileges |
+| B | Key has comment with departed employee's name; not yet reconciled in registry | Need to verify credential identity and offboarding process |
+| C | Backup key has no owner; logs show weekly usage | Operational dependency yet missing governance accountability |
+| D | Trusted CA configured for account; principals file includes broad ops group | Certificate path exists beyond direct public keys |
 
-Một cách xử lý phù hợp:
+An appropriate handling plan:
 
-1. Với A, xác định nguồn tạo dòng rộng, thu hẹp sau kiểm thử deployment và các hành vi bị cấm; kiểm tra cả 12 host.
-2. Với B, đối chiếu fingerprint và hồ sơ cấp phát, rồi thu hồi nếu quyền thực sự hết hiệu lực. Kiểm tra sự kiện sử dụng sau ngày offboarding.
-3. Với C, tìm workload và owner qua log, scheduler cùng hồ sơ hạ tầng. Đặt thời hạn xác minh và kế hoạch thay credential nếu là key dùng chung; không bỏ qua vì job đang chạy.
-4. Với D, review principal, quyền cấp certificate, thời hạn và thu hồi. Không đánh dấu tài khoản hoàn tất chỉ vì các dòng public key trực tiếp đã sạch.
+1. For A, identify what created the broad lines, narrow them after testing deployment and disallowed actions; check all 12 hosts.
+2. For B, reconcile fingerprint and provisioning records, then revoke if access truly expired. Check for usage events after offboarding date.
+3. For C, locate the workload and owner via logs, schedulers, and infrastructure records. Set a verification deadline and credential replacement plan if shared; do not ignore just because a job is running.
+4. For D, review principals, certificate issuance rights, validity windows, and revocation. Do not mark the account complete simply because direct public key lines are clean.
 
-Kết quả không chỉ là bốn nhãn “giữ/xóa”. Báo cáo cần số quan hệ cấp quyền bị ảnh hưởng, thay đổi đã triển khai, kiểm thử, các finding còn mở và người chịu trách nhiệm.
+Outputs are not just four “keep/delete” labels. Reports need counts of affected grant relationships, deployed changes, tests, open findings, and accountable owners.
 
-## 12. Bằng chứng kiểm toán và chỉ số theo dõi
+## 12. Audit evidence and tracking metrics
 
-Một bộ bằng chứng nên đủ để người khác tái dựng quyết định:
+An evidence package should let someone else reconstruct decisions:
 
-- Phạm vi host/tài khoản/nguồn cấp quyền và thời gian snapshot.
-- Fingerprint, loại credential, option và cấu hình hiệu lực có liên quan.
-- Owner, mục đích, phê duyệt, ngoại lệ và thời hạn.
-- Cửa sổ log, mức bao phủ và các giới hạn quan sát.
-- Quyết định review cùng lý do cụ thể.
-- Ticket thay đổi, trạng thái thực thi và kiểm thử.
-- Finding chưa đóng, người xử lý và ngày đến hạn.
+- Scope of hosts/accounts/authorization sources and snapshot timestamp.
+- Fingerprints, credential types, options, and relevant effective configuration.
+- Owners, purposes, approvals, exceptions, and expirations.
+- Log window, coverage level, and observation limitations.
+- Review decisions with concrete rationales.
+- Change tickets, execution status, and test outcomes.
+- Open findings, assignees, and due dates.
 
-Public key không phải private key, nhưng comment, hostname, account và sơ đồ quyền vẫn có thể là dữ liệu nhạy cảm. Lưu bằng chứng trong hệ thống có kiểm soát truy cập và thời gian lưu phù hợp; không đưa private key, passphrase hoặc dữ liệu phiên không cần thiết vào báo cáo.
+Public keys are not private keys, yet comments, hostnames, accounts, and privilege maps can still be sensitive data. Store evidence in access-controlled systems with appropriate retention; never put private keys, passphrases, or unnecessary session contents into reports.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Ý nghĩa | Điều cần tránh |
+| Metric | Meaning | Pitfall to avoid |
 | --- | --- | --- |
-| Tỷ lệ quan hệ cấp quyền có owner xác minh | Chất lượng kiểm kê và trách nhiệm | Tính comment như bằng chứng owner |
-| Tỷ lệ quyền đặc quyền đã review đúng hạn | Mức bao phủ kiểm soát | Chỉ đếm số file đã mở |
-| Số key mồ côi hoặc key dùng chung | Rủi ro thiếu quy trách nhiệm | Gộp mọi bản ghi cùng fingerprint rồi mất phạm vi |
-| Thời gian từ quyết định thu hồi đến chặn xác thực mới | Hiệu quả thực thi | Đo từ lúc tạo ticket và giả định đã áp dụng |
-| Tỷ lệ drift tái diễn | Chất lượng nguồn quản lý | Chỉ sửa host mà không xử lý nguồn |
-| Finding còn mở quá hạn | Rủi ro chưa được xử lý | Gọi finding là hoàn tất khi mới gửi mail hỏi owner |
+| Ratio of grants with verified owner | Inventory quality and accountability | Counting comments as owner evidence |
+| Ratio of privileged rights reviewed on time | Control coverage | Counting only number of files opened |
+| Count of orphaned or shared keys | Lack-of-accountability risk | Merging all matching-fingerprint records and losing scope |
+| Time from revocation decision to blocking new auth | Enforcement effectiveness | Measuring from ticket creation and assuming applied |
+| Recurring drift rate | Quality of management sources | Fixing hosts without fixing sources |
+| Overdue open findings | Unaddressed risk | Marking findings complete upon sending an email to owner |
 
-Mẫu số cần được định nghĩa. “100% key được review” có thể thiếu ý nghĩa nếu chỉ tính file mặc định, bỏ qua key động hoặc trust certificate.
+Denominators must be defined. “100% of keys reviewed” means little if counting only default files while skipping dynamic keys or certificate trust.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-### Bài tập 1 — Đọc phạm vi
+### Exercise 1 — Reading scope
 
-Một key có `restrict`, không có `command`, đăng nhập vào tài khoản được phép chạy nhiều chương trình. Có thể kết luận key chỉ chạy một tác vụ cố định không?
+A key has `restrict`, no `command`, and logs into an account permitted to run many programs. Can you conclude the key only performs one fixed task?
 
-**Gợi ý đáp án:** Không. `restrict` giới hạn một nhóm tính năng SSH nhưng không tự biến tài khoản thành một API chỉ thực hiện một tác vụ. Cần xét command, quyền tài khoản và khả năng thực thi thực tế.
+**Suggested answer:** No. `restrict` limits a set of SSH features yet does not turn an account into a single-task API. Inspect commands, account permissions, and actual execution capabilities.
 
-### Bài tập 2 — Đối chiếu danh tính
+### Exercise 2 — Reconciling identities
 
-Hai dòng có comment khác nhau nhưng cùng fingerprint; một dòng có `from`, dòng còn lại không có. Đơn vị review nên là một hay hai bản ghi?
+Two lines have different comments yet the same fingerprint; one line has `from`, the other does not. Should the review unit be one record or two?
 
-**Gợi ý đáp án:** Giữ hai quan hệ cấp quyền để phân tích phạm vi, đồng thời liên kết chúng với cùng credential. Không lấy dòng hạn chế làm đại diện cho mọi lần dùng key.
+**Suggested answer:** Keep two grant relationships to analyze scope while linking them to the same credential. Never take the restricted line as representative of every key use.
 
-### Bài tập 3 — Thu hồi chưa đủ
+### Exercise 3 — Incomplete revocation
 
-Sau khi xóa key local, user vẫn đăng nhập được. Nêu các giả thuyết cần kiểm tra trước khi kết luận OpenSSH bỏ qua thay đổi.
+After deleting a local key, a user can still log in. List hypotheses to check before concluding OpenSSH ignored the change.
 
-**Gợi ý đáp án:** Có file authorized keys khác, nguồn key động, certificate còn hợp lệ, key khác được agent/client cung cấp, cấu hình daemon khác, key bị đồng bộ trở lại hoặc kết nối cũ được multiplex. Kiểm tra đúng host và đúng đường kết nối nữa.
+**Suggested answer:** Another authorized keys file, dynamic key source, valid certificate, another key offered by agent/client, different daemon configuration, key synced back, or an old multiplexed connection. Also check the exact host and connection path.
 
-### Bài tập 4 — Bằng chứng sử dụng
+### Exercise 4 — Usage evidence
 
-Không có sự kiện fingerprint trong 90 ngày, nhưng log chỉ lưu 14 ngày và thiếu dữ liệu của bastion. Có đủ cơ sở ghi “key không dùng 90 ngày” không?
+No fingerprint events appeared in 90 days, yet logs retain only 14 days and lack bastion data. Is there enough basis to record “key unused for 90 days”?
 
-**Gợi ý đáp án:** Không. Phải ghi mức bao phủ thực tế và phần chưa xác định. Quyết định thu hồi cần bổ sung dữ liệu hoặc tuân theo chính sách xử lý credential thiếu bằng chứng.
+**Suggested answer:** No. State actual coverage and unknown gaps. Revocation decisions need additional data or adherence to policies for credentials lacking evidence.
 
-### Bài tập 5 — Owner không đồng nghĩa người sử dụng
+### Exercise 5 — Owner does not equal user
 
-Một key thuộc nhóm platform được sáu người cùng giữ private key. Registry có owner hợp lệ. Vấn đề PAM nào vẫn tồn tại?
+A key belonging to the platform team has its private key held by six people. The registry lists a valid owner. What PAM problem still remains?
 
-**Gợi ý đáp án:** Thiếu định danh actor riêng, khó quy trách nhiệm, khó thu hồi riêng một người và phạm vi lộ key rộng. Cần chuyển sang credential cá nhân/workload riêng hoặc cơ chế cấp quyền có danh tính và thời hạn phù hợp.
+**Suggested answer:** Lack of individual actor identity, weak accountability, inability to revoke a single person, and wide key-compromise blast radius. Migrate to dedicated individual/workload credentials or an appropriately identified, time-bounded authorization mechanism.
 
-## 14. Tiêu chí hoàn tất một đợt review
+## 14. Completion criteria for a review cycle
 
-Một đợt authorized keys review có thể được coi là hoàn tất về phạm vi đã xác định khi:
+An authorized keys review can be considered complete for its defined scope when:
 
-- Đã xác định các nguồn cấp quyền hiệu lực, bao gồm ngoại lệ và đường certificate liên quan.
-- Mỗi quan hệ cấp quyền có owner hoặc finding xử lý rõ ràng.
-- Đã đánh giá quyền tài khoản và giới hạn SSH theo nhu cầu được phê duyệt.
-- Quyết định giữ, thu hẹp, thay thế hoặc thu hồi có lý do và bằng chứng.
-- Thay đổi được đọc lại ở nguồn quản lý và trên hệ thống đích.
-- Kiểm thử phân biệt xác thực mới, phiên cũ và hành động sau xác thực.
-- Finding còn mở được nêu đúng trạng thái với người xử lý và thời hạn.
-- Bằng chứng đủ để kiểm toán viên hiểu phạm vi, phương pháp và giới hạn kết luận.
+- Effective authorization sources, including exceptions and related certificate paths, have been identified.
+- Every grant relationship has an owner or an explicit remediation finding.
+- Account permissions and SSH restrictions have been evaluated against approved need.
+- Decisions to keep, narrow, replace, or revoke have rationales and evidence.
+- Changes are read back from management sources and target systems.
+- Tests distinguish new authentications, old sessions, and post-authentication actions.
+- Open findings reflect accurate status with assignees and deadlines.
+- Evidence allows auditors to understand scope, methodology, and conclusion limits.
 
-Authorized keys review có giá trị khi biến một tập public key thành một bức tranh quyền truy cập có trách nhiệm, có thời hạn và có khả năng thu hồi. Mục tiêu của PAM là kiểm soát đường đi từ credential đến đặc quyền, bao gồm cả cách quyền được cấp, được sử dụng, được giám sát và được chấm dứt.
+An authorized keys review is valuable when it turns a set of public keys into an accountable, time-bounded, and revocable access map. PAM's goal is controlling the path from credential to privilege—including how access is granted, used, monitored, and terminated.

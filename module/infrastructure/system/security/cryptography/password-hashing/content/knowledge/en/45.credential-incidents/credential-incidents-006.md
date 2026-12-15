@@ -1,53 +1,53 @@
-# Điều tra log xác thực
+# Investigating authentication logs
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể đọc và liên kết các sự kiện xác thực để điều tra sự cố credential. Bạn sẽ nhận diện dấu hiệu brute force, password spraying, credential stuffing và đăng nhập bất thường; phân biệt các tín hiệu có thể quan sát trong luồng đăng nhập với nguy cơ dò mật khẩu ngoại tuyến sau khi cơ sở dữ liệu hash bị lộ; đồng thời biết cách bảo toàn bằng chứng và xử lý sự cố mà không làm lộ thêm thông tin xác thực.
+After this lesson, you will be able to read and correlate authentication events to investigate credential incidents. You will recognize signs of brute force, password spraying, credential stuffing, and anomalous logins; distinguish signals observable in login flows from offline password guessing risks after a hash database exposure; and know how to preserve evidence and handle incidents without exposing additional credentials.
 
-## 1. Log xác thực giúp trả lời điều gì?
+## 1. What do authentication logs help answer?
 
-Log xác thực ghi lại những gì hệ thống đã quan sát trong quá trình kiểm tra danh tính: yêu cầu đăng nhập đến từ đâu, nhắm tới tài khoản nào, phương thức xác thực nào được dùng, kết quả ra sao và các bước tiếp theo như MFA, tạo phiên hay đặt lại mật khẩu. Khi được ghi nhất quán và có thể liên kết bằng request ID hoặc trace ID, log giúp dựng lại dòng thời gian và xác định phạm vi ảnh hưởng.
+Authentication logs record what the system observed during identity verification: where a login request came from, which account it targeted, which authentication method was used, what the outcome was, and subsequent steps such as MFA, session creation, or password resets. When logged consistently and correlated via request ID or trace ID, logs help reconstruct timelines and determine impact scope.
 
-Log có giới hạn. Một loạt lần đăng nhập thất bại có thể cho thấy hành vi dò đoán, nhưng không chứng minh mật khẩu đã bị lộ. Một lần đăng nhập thành công cũng không tự chứng minh chủ tài khoản là người thực hiện. Quan trọng hơn, dò mật khẩu ngoại tuyến thường diễn ra trên bản sao hash mà kẻ tấn công đã lấy được; hoạt động tính toán đó không tạo ra request đăng nhập trên hệ thống của bạn. Điều tra sự cố credential cần kết hợp log xác thực với audit log của cơ sở dữ liệu, kho lưu trữ, backup, hệ thống quản trị và dịch vụ quản lý bí mật.
+Logs have limitations. A series of failed logins may indicate guessing behavior, but does not prove the password was exposed. Nor does a successful login by itself prove the legitimate account owner performed it. More importantly, offline password guessing typically happens against a copy of hashes an attacker already obtained; that computation generates no login requests on your system. Investigating credential incidents requires combining authentication logs with audit logs from databases, storage, backups, administration systems, and secret management services.
 
-Password hashing bảo vệ mật khẩu đã lưu bằng cách biến mật khẩu thành giá trị kiểm tra một chiều có salt và chi phí tính toán. Argon2id, bcrypt, scrypt và PBKDF2 là các lựa chọn dành cho password hashing; chúng không phải cơ chế mã hóa để giải mã lấy lại mật khẩu. Log vận hành có thể ghi tên thuật toán và mã chính sách hash để điều tra cấu hình, nhưng tuyệt đối không cần ghi mật khẩu, salt hay digest. Nếu log chứa bản hash, log đã trở thành một bản sao dữ liệu có thể bị dùng để dò mật khẩu ngoại tuyến.
+Password hashing protects stored passwords by transforming them into salted, computationally expensive one-way verification values. Argon2id, bcrypt, scrypt, and PBKDF2 are options designed for password hashing; they are not encryption mechanisms for decrypting passwords back. Operational logs may record the algorithm name and hash policy ID to investigate configurations, but must never record passwords, salts, or digests. If logs contain hashes, the logs themselves become a copy of data usable for offline password guessing.
 
-## 2. Phân biệt các kiểu tấn công qua dấu hiệu
+## 2. Distinguishing attack types by signals
 
-Các kiểu tấn công có thể tạo ra những mẫu sự kiện khác nhau. Bảng dưới đây mô tả tín hiệu thường gặp, không phải quy tắc kết luận tuyệt đối.
+Different attack types can produce distinct event patterns. The table below describes common indicators, not absolute diagnostic rules.
 
-| Kiểu tấn công | Mẫu thường thấy trong log | Điều cần kiểm tra |
+| Attack type | Common pattern in logs | What to check |
 |---|---|---|
-| Brute force | Nhiều lần thử mật khẩu vào một hoặc một số ít tài khoản, thường từ cùng nguồn | Tần suất theo nguồn và tài khoản, kết quả xác minh, rate limit và khóa tạm thời |
-| Password spraying | Một nguồn thử một vài mật khẩu phổ biến trên nhiều tài khoản | Số tài khoản phân biệt theo nguồn trong một cửa sổ thời gian; phân bố lỗi theo tài khoản |
-| Credential stuffing | Nhiều cặp tên tài khoản/mật khẩu đã bị lộ được thử trên dịch vụ; có thể phân tán qua nhiều IP | Nhiều tài khoản bị thử, thiết bị hoặc mạng phân tán, đăng nhập thành công bất thường, dấu hiệu bot |
-| Dò mật khẩu ngoại tuyến | Kẻ tấn công lấy bản sao hash rồi thử đoán trên hạ tầng riêng | Audit truy cập DB, backup, export, quyền quản trị, truy cập kho bí mật; log đăng nhập không thể quan sát trực tiếp việc đoán |
-| Chiếm quyền phiên | Request dùng cookie hoặc token của phiên đã xác thực từ thiết bị/vị trí bất thường | Sự kiện tạo phiên, refresh token, thay đổi thiết bị, thu hồi phiên và các thao tác nhạy cảm sau đăng nhập |
+| Brute force | Many password attempts against one or a few accounts, often from the same source | Frequency per source and account, verification outcomes, rate limits, and temporary lockouts |
+| Password spraying | One source tries a few common passwords across many accounts | Distinct accounts per source within a time window; failure distribution across accounts |
+| Credential stuffing | Many leaked username/password pairs tested against the service; often distributed across many IPs | Many targeted accounts, distributed devices or networks, anomalous successful logins, bot indicators |
+| Offline password guessing | Attacker steals a copy of hashes and guesses on their own infrastructure | DB, backup, export, admin privilege, and secret store access audits; login logs cannot directly observe offline guessing |
+| Session hijacking | Requests using cookies or tokens of an authenticated session from unusual devices/locations | Session creation events, refresh tokens, device changes, session revocations, and sensitive post-login actions |
 
-**Brute force** thường tập trung nhiều lần thử vào một tài khoản hoặc nhóm nhỏ. **Password spraying** phân tán số lần thử trên nhiều tài khoản để tránh ngưỡng giới hạn theo từng tài khoản. **Credential stuffing** dùng danh sách thông tin đăng nhập bị lộ từ nơi khác; kẻ tấn công có thể thử nhiều tài khoản với một vài mật khẩu đã biết. Các hành vi có thể kết hợp, và botnet hoặc proxy khiến một nguồn IP đơn lẻ không đủ để nhận diện.
+**Brute force** typically concentrates many attempts on a single account or small group. **Password spraying** spreads attempts across many accounts to evade per-account lockout thresholds. **Credential stuffing** uses credential lists leaked elsewhere; attackers may test many accounts with a few known passwords. Techniques can overlap, and botnets or proxies make a single source IP insufficient for identification.
 
-Một lần đăng nhập từ quốc gia hoặc thiết bị mới chỉ là tín hiệu cần xác minh. Người dùng có thể đi du lịch, đổi mạng hoặc cài lại thiết bị. Hãy kết hợp vị trí gần đúng, lịch sử thiết bị, MFA, hành vi sau đăng nhập và các sự kiện thay đổi thông tin bảo mật trước khi kết luận.
+A login from a new country or device is only a signal to verify. Users may travel, switch networks, or reinstall devices. Combine approximate location, device history, MFA, post-login behavior, and security setting change events before drawing conclusions.
 
-## 3. Thiết kế sự kiện log đủ để điều tra
+## 3. Designing log events sufficient for investigation
 
-Một sự kiện xác thực nên có cấu trúc ổn định, dùng timestamp UTC và các trường có ý nghĩa rõ ràng. Ví dụ schema:
+An authentication event should have a stable structure using UTC timestamps and clear fields. Example schema:
 
-| Trường | Mục đích | Lưu ý |
+| Field | Purpose | Notes |
 |---|---|---|
-| `timestamp` | Sắp xếp sự kiện theo thời gian | Dùng UTC; đồng bộ đồng hồ giữa các máy |
-| `event` | Tên sự kiện | Ví dụ `auth.password.verify`, `auth.mfa.challenge`, `auth.session.created` |
-| `outcome` | Kết quả tổng quát | `success`, `failure`, `denied`, `error` |
-| `reason` | Lý do nội bộ đã chuẩn hóa | Ví dụ `invalid_password`, `rate_limited`, `account_disabled`; không trả chi tiết nhạy cảm cho client |
-| `request_id`, `trace_id` | Liên kết các bước trong cùng request | Sinh ID không chứa dữ liệu người dùng |
-| `subject_ref` | Liên kết sự kiện của cùng tài khoản | Dùng mã nội bộ hoặc định danh giả danh có kiểm soát; không đưa email vào nhãn metrics |
-| `source_ip` | Điều tra nguồn request | Hạn chế quyền truy cập và thời gian lưu theo chính sách |
-| `client_context` | Hỗ trợ nhận diện client | Chỉ giữ trường cần thiết; tránh lưu toàn bộ header tùy ý |
-| `auth_method`, `mfa_result` | Biết phương thức và kết quả xác thực | Không ghi OTP, mã dự phòng hoặc nội dung challenge |
-| `hash_scheme`, `hash_policy` | Biết cấu hình hash được dùng khi xác minh | Chỉ ghi tên thuật toán và mã chính sách; không ghi chuỗi hash, salt hoặc digest |
-| `verify_duration_ms` | Đo chi phí xác minh | Dùng để phát hiện thay đổi độ trễ và áp lực tài nguyên |
-| `session_ref` | Liên kết sự kiện vòng đời phiên | Dùng ID tham chiếu không thể dùng làm bearer token |
+| `timestamp` | Order events chronologically | Use UTC; synchronize clocks across hosts |
+| `event` | Event name | E.g. `auth.password.verify`, `auth.mfa.challenge`, `auth.session.created` |
+| `outcome` | High-level result | `success`, `failure`, `denied`, `error` |
+| `reason` | Standardized internal reason | E.g. `invalid_password`, `rate_limited`, `account_disabled`; do not return sensitive details to clients |
+| `request_id`, `trace_id` | Link steps within the same request | Generate IDs containing no user data |
+| `subject_ref` | Link events for the same account | Use an internal ID or controlled pseudonymous identifier; never put emails in metric labels |
+| `source_ip` | Investigate request origin | Restrict access and retention per policy |
+| `client_context` | Help identify client | Keep only required fields; avoid storing arbitrary full headers |
+| `auth_method`, `mfa_result` | Identify method and verification outcome | Never log OTPs, backup codes, or challenge contents |
+| `hash_scheme`, `hash_policy` | Identify hash configuration used during verification | Log only algorithm name and policy code; never hash strings, salts, or digests |
+| `verify_duration_ms` | Measure verification cost | Used to detect latency changes and resource pressure |
+| `session_ref` | Link session lifecycle events | Use a reference ID that cannot serve as a bearer token |
 
-Ví dụ một sự kiện thất bại đã được chuẩn hóa:
+Example of a standardized failure event:
 
 ~~~json
 {
@@ -68,32 +68,32 @@ Ví dụ một sự kiện thất bại đã được chuẩn hóa:
 }
 ~~~
 
-Các giá trị trên chỉ là dữ liệu minh họa. `subject_ref` cần được tạo theo một quy trình nhất quán để điều tra có thể liên kết nhiều sự kiện của cùng tài khoản. Nếu dùng HMAC để giả danh định danh tài khoản, khóa HMAC phải được quản lý riêng, có quyền truy cập hạn chế và có kế hoạch xoay vòng. Không dùng hash không khóa của email hoặc username làm mã giả danh vì dữ liệu đầu vào có thể dễ đoán.
+The values above are illustrative. `subject_ref` must be generated consistently so investigations can correlate events for the same account. If using HMAC to pseudonymize account identifiers, the HMAC key must be managed separately with restricted access and a rotation plan. Never use unkeyed hashes of emails or usernames as pseudonyms because inputs can be easily guessed.
 
-Ghi nhận sự kiện ở những ranh giới quan trọng: bắt đầu và kết thúc xác minh mật khẩu, kết quả MFA, tạo hoặc thu hồi phiên, thay đổi mật khẩu, yêu cầu và hoàn tất reset, thay đổi email hoặc số điện thoại khôi phục, thay đổi yếu tố MFA, khóa hoặc mở khóa tài khoản. Không nhất thiết ghi mọi bước nội bộ nếu chúng không giúp điều tra; điều quan trọng là có thể dựng được trình tự và kết quả cuối cùng.
+Log events at key boundaries: start and end of password verification, MFA outcomes, session creation or revocation, password changes, reset requests and completions, recovery email or phone changes, MFA factor changes, and account lock/unlock events. You do not need to log every internal step if it does not aid investigation; what matters is reconstructing the sequence and final outcome.
 
-## 4. Những dữ liệu tuyệt đối không đưa vào log
+## 4. Data that must never enter logs
 
-Log thường được gửi đến nhiều hệ thống: collector, SIEM, kho phân tích, dashboard, bản export và bản sao lưu. Mỗi bản sao làm tăng phạm vi người có thể truy cập dữ liệu. Vì vậy, hãy thiết kế từ đầu để log không trở thành nơi lưu bí mật.
+Logs are often shipped to multiple systems: collectors, SIEMs, analytics stores, dashboards, exports, and backups. Every copy expands who can access the data. Design from the start so logs never become a secret store.
 
-Không ghi:
+Never log:
 
-- Mật khẩu người dùng, kể cả khi xác minh thất bại.
-- Chuỗi hash mật khẩu, salt, pepper hoặc khóa mã hóa.
-- Access token, refresh token, session cookie, API key, authorization header hay mã khôi phục.
-- OTP, mã dự phòng MFA, nội dung câu trả lời bảo mật hoặc liên kết reset còn hiệu lực.
-- Toàn bộ request body có thể chứa thông tin xác thực.
-- Thông tin cá nhân không cần thiết cho mục đích điều tra.
+- User passwords, even when verification fails.
+- Password hash strings, salts, peppers, or encryption keys.
+- Access tokens, refresh tokens, session cookies, API keys, authorization headers, or recovery codes.
+- OTPs, MFA backup codes, security question answers, or active reset links.
+- Full request bodies that might contain credentials.
+- Personal information unnecessary for investigation.
 
-Không ghi bí mật rồi dựa vào bước che dữ liệu ở dashboard. Dữ liệu có thể đã được lưu trong log gốc hoặc bản sao trước khi che. Hãy chỉ phát ra các trường đã cho phép. Nếu cần xem request body khi xử lý lỗi, phải dùng cơ chế debug có kiểm soát, che dữ liệu trước khi lưu và có thời hạn rất ngắn; mặc định không thu thập trường xác thực.
+Do not log secrets and rely on dashboard masking afterward. Data may already reside in raw logs or copies prior to masking. Emit only allowlisted fields. If inspecting request bodies during debugging is necessary, use controlled debugging that masks data before storage with a very short retention; collect no authentication fields by default.
 
-Chuẩn hóa và làm sạch giá trị do client cung cấp để ngăn log injection, chẳng hạn ký tự xuống dòng làm giả một bản ghi khác. Giới hạn độ dài trường, kiểm tra kiểu dữ liệu và loại bỏ trường tùy ý. Không dùng email, username, IP, session ID hoặc request ID làm nhãn metric có cardinality cao; metrics nên dùng nhãn có tập giá trị nhỏ như thuật toán, chính sách, phương thức và kết quả.
+Normalize and sanitize client-supplied values to prevent log injection, such as newline characters forging another log record. Enforce field length limits, validate data types, and strip arbitrary fields. Never use emails, usernames, IPs, session IDs, or request IDs as high-cardinality metric labels; metrics should use small-cardinality labels such as algorithm, policy, method, and outcome.
 
-## 5. Tìm mẫu bất thường bằng cách tương quan
+## 5. Finding anomalous patterns through correlation
 
-Đừng điều tra từng dòng log một cách rời rạc. Hãy tổng hợp theo nhiều chiều và đối chiếu với đường cơ sở của dịch vụ. Các truy vấn sau là ví dụ SQL tổng quát; tên bảng, hàm thời gian và cú pháp có thể cần điều chỉnh theo hệ thống log.
+Do not inspect isolated log lines one by one. Aggregate across multiple dimensions and compare against service baselines. The following queries are generic SQL examples; table names, time functions, and syntax must be adapted to your logging system.
 
-**Một nguồn thử nhiều tài khoản trong 10 phút** — tín hiệu có thể phù hợp với password spraying hoặc credential stuffing:
+**One source testing many accounts within 10 minutes** — a signal potentially matching password spraying or credential stuffing:
 
 ~~~sql
 SELECT
@@ -110,7 +110,7 @@ HAVING COUNT(*) >= 30
 ORDER BY attempts DESC;
 ~~~
 
-**Một tài khoản bị thử từ nhiều nguồn** — có thể là tấn công phân tán hoặc người dùng đổi mạng liên tục:
+**One account tested from many sources** — potentially a distributed attack or a user switching networks repeatedly:
 
 ~~~sql
 SELECT
@@ -127,89 +127,89 @@ HAVING COUNT(*) >= 10
 ORDER BY attempts DESC;
 ~~~
 
-Các ngưỡng 30, 10, 15 phút trong ví dụ chỉ nhằm minh họa cách nhóm dữ liệu. Không coi chúng là ngưỡng an toàn phổ quát. Hãy hiệu chỉnh theo lưu lượng bình thường, quy mô người dùng, mô hình mạng, giờ cao điểm và mức độ rủi ro. Một IP NAT của doanh nghiệp có thể đại diện cho nhiều người dùng hợp lệ; một cuộc tấn công phân tán có thể không vượt ngưỡng của bất kỳ IP riêng lẻ nào.
+The thresholds of 30, 10, and 15 minutes in these examples merely illustrate how to group data. Do not treat them as universal safe thresholds. Tune according to normal traffic, user scale, network topology, peak hours, and risk levels. A corporate NAT IP may represent many legitimate users; a distributed attack may stay below any single-IP threshold.
 
-**Đăng nhập thành công sau chuỗi thất bại** cần được xem xét cùng MFA và sự kiện sau đăng nhập. Một truy vấn điều tra có thể lấy các lần xác minh thành công, rồi tìm số lần thất bại gần trước đó của cùng `subject_ref` trong một cửa sổ thời gian. Khi thấy mẫu này, kiểm tra thêm thiết bị, IP, kết quả MFA, tạo phiên, thay đổi mật khẩu, thêm yếu tố MFA và các thao tác nhạy cảm. Đăng nhập thành công sau nhiều lần thất bại có thể là chủ tài khoản nhớ đúng mật khẩu sau vài lần gõ sai; chỉ nên nâng mức nghi ngờ khi có thêm tín hiệu.
+**Successful login after a failure streak** must be examined alongside MFA and post-login events. An investigative query can fetch successful verifications and check the count of preceding failures for the same `subject_ref` within a time window. When this pattern appears, check device, IP, MFA outcome, session creation, password changes, MFA factor additions, and sensitive actions. A successful login after several failures can simply be the account owner recalling the right password after typos; raise suspicion only when corroborated by additional signals.
 
-Cần quan sát cả tỷ lệ và số lượng tuyệt đối. Ví dụ, tỷ lệ thất bại tăng từ 1% lên 5% có thể là bất thường, nhưng nếu chỉ có vài request thì tác động khác hẳn hàng nghìn lần thử mỗi phút. Đặt cảnh báo theo baseline và theo cửa sổ thời gian; tách traffic production khỏi kiểm thử, health check và hoạt động của đội hỗ trợ.
+Observe both rates and absolute counts. For example, a failure rate rising from 1% to 5% might look unusual, yet if there are only a handful of requests the impact differs vastly from thousands of attempts per minute. Alert against baselines and time windows; separate production traffic from testing, health checks, and support team activity.
 
-## 6. Liên kết log xác thực với vòng đời credential
+## 6. Correlating authentication logs with the credential lifecycle
 
-Một lần xác minh mật khẩu chỉ là một bước trong chuỗi sự kiện. Khi điều tra, hãy dựng timeline theo `subject_ref`, `request_id`, `trace_id` và `session_ref`:
+Password verification is only one step in a chain of events. During investigation, reconstruct a timeline by `subject_ref`, `request_id`, `trace_id`, and `session_ref`:
 
-1. Request đăng nhập được tiếp nhận.
-2. Xác minh mật khẩu thành công hoặc thất bại, cùng `hash_policy` đã dùng.
-3. MFA được yêu cầu, hoàn tất, thất bại hoặc bị bỏ qua theo chính sách.
-4. Phiên được tạo, refresh, thu hồi hoặc bị từ chối.
-5. Có hay không thay đổi mật khẩu, email khôi phục, số điện thoại hoặc yếu tố MFA.
-6. Có hay không hoạt động nhạy cảm sau đăng nhập như tải dữ liệu, tạo API key, thay đổi quyền hoặc thêm thiết bị tin cậy.
+1. Login request received.
+2. Password verification succeeds or fails, along with `hash_policy` used.
+3. MFA is challenged, completed, failed, or bypassed per policy.
+4. Session is created, refreshed, revoked, or denied.
+5. Whether password, recovery email, phone number, or MFA factors changed.
+6. Whether sensitive post-login actions occurred, such as data downloads, API key creation, permission changes, or adding trusted devices.
 
-Nếu một tài khoản có đăng nhập thành công từ client lạ, sau đó thêm yếu tố MFA mới và thu hồi yếu tố cũ, đây là chuỗi cần ưu tiên điều tra. Nếu tài khoản chỉ có vài lần thất bại rồi đăng nhập thành công từ thiết bị quen thuộc, kết quả có thể là người dùng nhập sai. Kết luận cần dựa trên toàn bộ chuỗi và bằng chứng bổ sung.
+If an account logs in successfully from an unfamiliar client, then adds a new MFA factor and revokes the old factor, that sequence requires priority investigation. If an account only shows a few failures followed by a successful login from a familiar device, the cause may be user typos. Conclusions must rest on the full sequence and corroborating evidence.
 
-Khi thấy `hash_policy` thay đổi trong log, kiểm tra registry chính sách để biết thuật toán, biến thể và tham số tương ứng. Một mã chính sách như `pwd-v3` phải ánh xạ đến cấu hình bất biến. Thay đổi chính sách có thể làm thời gian xác minh tăng; cần đối chiếu `verify_duration_ms`, CPU và bộ nhớ để phân biệt hoạt động bình thường sau rollout với hành vi gây quá tải.
+When `hash_policy` changes in logs, consult the policy registry to identify the corresponding algorithm, variant, and parameters. A policy code like `pwd-v3` must map to an immutable configuration. Policy changes can increase verification duration; correlate `verify_duration_ms`, CPU, and memory to distinguish normal post-rollout behavior from overload attacks.
 
-Nếu có nhiều lỗi parse hash hoặc hash không thuộc định dạng được hỗ trợ, điều tra khả năng dữ liệu bị hỏng, triển khai sai, migration chưa hoàn tất hoặc có thao tác trái phép lên bảng credential. Đây không tự động là bằng chứng mật khẩu bị dò. So sánh với thời điểm phát hành, lịch sử migration, audit DB và các thay đổi quyền truy cập.
+If many hash parsing errors or unsupported hash formats appear, investigate possible data corruption, misdeployment, incomplete migrations, or unauthorized edits to the credentials table. This is not automatically proof of password guessing. Compare against release timestamps, migration history, DB audits, and access permission changes.
 
-## 7. Điều tra nghi vấn lộ hash và dò đoán ngoại tuyến
+## 7. Investigating suspected hash exposure and offline guessing
 
-Khi có dấu hiệu bảng credential bị truy cập hoặc export trái phép, mở một nhánh điều tra riêng. Xác định dữ liệu nào có thể đã bị đọc, thời điểm, tài khoản hoặc dịch vụ thực hiện, phạm vi bản sao và liệu kẻ tấn công có thể lấy được cả thành phần bí mật bổ sung hay không.
+When signs indicate unauthorized access or export of the credentials table, open a separate investigation track. Determine what data may have been read, when, which account or service performed it, the scope of copies, and whether the attacker could also have obtained supplementary secrets.
 
-Kiểm tra các nguồn bằng chứng:
+Check evidence sources:
 
-- Audit log của cơ sở dữ liệu: truy vấn đọc hàng loạt, export, dump, truy cập ngoài giờ hoặc từ danh tính lạ.
-- Audit của backup, snapshot, object storage, data warehouse và công cụ hỗ trợ vận hành.
-- Lịch sử cấp quyền, tài khoản dịch vụ, kết nối quản trị và thay đổi cấu hình mạng.
-- Secret manager hoặc HSM: truy cập pepper, khóa mã hóa hay bí mật liên quan.
-- Log của pipeline, máy chủ ứng dụng và công cụ triển khai có thể đã nhận bản sao dữ liệu.
+- Database audit logs: bulk reads, exports, dumps, off-hours access, or unfamiliar identities.
+- Audits for backups, snapshots, object storage, data warehouses, and operational support tools.
+- Privilege grant history, service accounts, administrative connections, and network configuration changes.
+- Secret manager or HSM: accesses to peppers, encryption keys, or related secrets.
+- Pipeline, application server, and deployment tool logs that may have received copies of data.
 
-Salt thường được lưu cùng hash và không cần giữ bí mật; tác dụng của salt là làm cho mỗi mật khẩu có đầu vào băm riêng, ngăn việc dùng trước bảng tra cứu chung. Pepper là bí mật bổ sung nếu hệ thống có triển khai, thường được giữ ngoài cơ sở dữ liệu. Pepper không thay thế salt hoặc password hashing có chi phí cao. Nếu pepper bị lộ cùng database, giả định rằng lớp bảo vệ bổ sung này đã mất hiệu lực.
+Salts are typically stored alongside hashes and do not need to remain secret; a salt's purpose is giving each password a unique hashing input, preventing reuse of common precomputed lookup tables. A pepper is an optional supplementary secret, typically kept outside the database. Peppers do not replace salts or high-cost password hashing. If the pepper was exposed alongside the database, assume that supplementary protection layer is compromised.
 
-Nếu hash bị sao chép, kẻ tấn công có thể thử đoán mật khẩu ngoại tuyến mà không tạo thêm sự kiện trên dịch vụ đăng nhập. Khả năng chống chịu phụ thuộc thuật toán, tham số, độ dài và tính khó đoán của mật khẩu, cũng như việc salt có duy nhất hay không. Argon2id thường là lựa chọn ưu tiên khi có thể triển khai; bcrypt, scrypt hoặc PBKDF2 có thể vẫn xuất hiện trong hệ thống cũ và cần được đánh giá theo tham số cụ thể. Chỉ nhìn tên thuật toán là chưa đủ để kết luận mức độ an toàn.
+If hashes were copied, attackers can guess passwords offline without generating additional events on the login service. Resistance depends on the algorithm, parameters, password length and unpredictability, and salt uniqueness. Argon2id is typically preferred where deployable; bcrypt, scrypt, or PBKDF2 may still exist in legacy systems and must be evaluated by their specific parameters. Looking solely at the algorithm name is insufficient to conclude security posture.
 
-Rehash on login giúp nâng cấp bản ghi khi người dùng đăng nhập đúng, nhưng không làm mất bản sao hash mà kẻ tấn công đã lấy trước đó. Nếu mật khẩu gốc đã bị đoán từ bản sao đó, việc ứng dụng lưu hash mới không đổi được mật khẩu của người dùng. Với sự cố lộ hash, cần đánh giá yêu cầu đổi mật khẩu, thu hồi phiên và reset credential theo phạm vi ảnh hưởng; đồng thời điều tra nguyên nhân truy cập dữ liệu. Không chờ inventory tự chuyển đổi hết mới xử lý tài khoản có nguy cơ bị chiếm quyền.
+Rehash-on-login upgrades records when users log in validly, but does not erase hash copies the attacker already stole. If the original password was guessed from that stolen copy, saving a new hash does not change the user's password. For hash exposure incidents, evaluate password reset requirements, session revocations, and credential resets per impact scope while investigating the root cause of data access. Do not wait for full inventory migration before addressing accounts at risk of takeover.
 
-## 8. Quy trình xử lý sự cố credential
+## 8. Credential incident handling workflow
 
-Khi cảnh báo xuất hiện, thực hiện các bước theo thứ tự để giảm tác động và giữ lại bằng chứng.
+When an alert fires, follow ordered steps to minimize impact and preserve evidence.
 
-**Xác minh cảnh báo.** Kiểm tra nguồn phát hiện, thời gian, môi trường, độ tin cậy của trường log và baseline. Loại trừ kiểm thử đã được phê duyệt, lỗi cấu hình hoặc sự kiện trùng lặp. Không xóa log hoặc thay đổi dữ liệu gốc trong lúc xác minh.
+**Verify the alert.** Check detection source, timing, environment, log field reliability, and baseline. Rule out approved tests, misconfigurations, or duplicate events. Never delete logs or alter original data during verification.
 
-**Xác định phạm vi.** Nhóm sự kiện theo tài khoản, nguồn, thiết bị, phương thức xác thực và khoảng thời gian. Tìm các lần đăng nhập thành công đáng ngờ, phiên còn hiệu lực, thay đổi yếu tố khôi phục và hành động nhạy cảm. Phân biệt nghi vấn tấn công trực tuyến với nghi vấn truy cập trái phép vào kho hash.
+**Determine scope.** Group events by account, source, device, authentication method, and time window. Locate suspicious successful logins, active sessions, recovery factor changes, and sensitive actions. Distinguish suspected online attacks from suspected unauthorized access to the hash store.
 
-**Bảo toàn bằng chứng.** Lưu bản trích xuất log liên quan cùng metadata về nguồn, thời điểm lấy và người thực hiện. Giữ bản gốc bất biến hoặc dùng kho log có kiểm soát truy cập, audit và cơ chế phát hiện sửa đổi. Đồng bộ thời gian, ghi lại truy vấn và phạm vi lọc để người khác có thể tái lập kết quả. Chỉ chia sẻ phần dữ liệu tối thiểu cần thiết.
+**Preserve evidence.** Save relevant log extracts with metadata on source, extraction time, and extractor. Keep originals immutable or use log stores with access controls, auditing, and tamper detection. Synchronize timestamps, document queries and filter scopes so others can reproduce findings. Share only the minimum necessary data.
 
-**Khoanh vùng.** Tùy mức độ và bằng chứng, áp dụng rate limit, chặn nguồn rõ ràng độc hại, step-up MFA, tạm dừng thao tác nhạy cảm hoặc yêu cầu xác minh bổ sung. Với tài khoản có dấu hiệu bị chiếm quyền, thu hồi các phiên và refresh token, reset mật khẩu qua quy trình an toàn, kiểm tra và khôi phục yếu tố MFA. Tránh khóa hàng loạt tài khoản chỉ dựa trên số lần thất bại vì kẻ tấn công có thể lợi dụng để gây từ chối dịch vụ.
+**Contain.** Depending on severity and evidence, apply rate limiting, block clearly malicious sources, enforce step-up MFA, pause sensitive actions, or require additional verification. For accounts showing signs of takeover, revoke sessions and refresh tokens, reset passwords via secure procedures, and audit and restore MFA factors. Avoid mass account lockouts based solely on failure counts, as attackers can abuse lockouts to cause denial of service.
 
-**Loại bỏ nguyên nhân và khôi phục.** Vá điểm truy cập dữ liệu, thu hồi quyền hoặc khóa bị lộ, sửa cấu hình log, tăng bảo vệ kho backup và xác minh lại đường đi của dữ liệu credential. Nếu phát hiện lộ pepper hoặc bí mật liên quan, thực hiện quy trình xoay vòng khóa phù hợp và đánh giá tài khoản bị ảnh hưởng. Thử nghiệm khôi phục và xác minh trước khi gỡ biện pháp khẩn cấp.
+**Eradicate and recover.** Patch the data access vector, revoke exposed permissions or keys, fix log configurations, strengthen backup protections, and re-verify credential data flows. If pepper or related secret exposure is discovered, execute the appropriate key rotation workflow and assess affected accounts. Test recovery and verification before lifting emergency controls.
 
-**Theo dõi sau sự cố.** Duy trì cảnh báo tăng cường cho tài khoản, nguồn và chính sách bị ảnh hưởng. Theo dõi đăng nhập thành công bất thường, reset, thêm MFA, phát hành token và các lần thử lại. Ghi lại nguyên nhân gốc, khoảng thời gian phơi nhiễm, dữ liệu bị ảnh hưởng, hành động xử lý và điểm cần cải thiện.
+**Post-incident monitoring.** Maintain heightened alerts for affected accounts, sources, and policies. Watch for anomalous successful logins, resets, MFA additions, token issuance, and retry attempts. Document root cause, exposure window, affected data, remediation actions, and improvement items.
 
-## 9. Tình huống thực hành: nhiều lần thất bại rồi có đăng nhập thành công
+## 9. Practice scenario: many failures followed by a successful login
 
-Giả sử SIEM phát hiện trong 12 phút có 420 lần xác minh thất bại trên 85 tài khoản từ nhiều IP. Sau đó, ba tài khoản có đăng nhập thành công. Một trong ba tài khoản thêm thiết bị tin cậy mới và tạo API key.
+Suppose the SIEM detects 420 failed verifications across 85 accounts from multiple IPs within 12 minutes. Afterward, three accounts show successful logins. One of the three accounts adds a new trusted device and creates an API key.
 
-Không nên kết luận chỉ từ con số 420. Hãy kiểm tra:
+Do not draw conclusions from the number 420 alone. Check:
 
-1. Các IP có thuộc một ASN, proxy hoặc dải mạng liên quan không? Có user agent, dấu hiệu tự động hóa hoặc nhịp request giống nhau không?
-2. Mỗi IP thử một tài khoản hay nhiều tài khoản? Mỗi tài khoản bị thử từ bao nhiêu IP? Mẫu nào phù hợp với spraying hoặc stuffing?
-3. Ba lần thành công có dùng mật khẩu đúng, MFA có hoàn tất không, thiết bị có từng được thấy trước đó không?
-4. Sau đăng nhập, tài khoản có đổi mật khẩu, thêm MFA, tạo API key, tải dữ liệu hoặc thay đổi quyền không?
-5. Có bằng chứng từ nguồn khác cho thấy danh sách credential đã bị lộ hoặc có truy cập trái phép vào kho hash không?
+1. Do the IPs belong to a related ASN, proxy, or network range? Are there shared user agents, automation signs, or uniform request cadences?
+2. Did each IP target one account or many accounts? From how many IPs was each account targeted? Does the pattern match spraying or stuffing?
+3. Did the three successful logins use the right password, complete MFA, and come from previously seen devices?
+4. After logging in, did the accounts change passwords, add MFA, create API keys, download data, or alter permissions?
+5. Is there evidence from other sources of leaked credential lists or unauthorized access to the hash store?
 
-Nếu một tài khoản tạo API key từ thiết bị lạ ngay sau chuỗi đăng nhập đáng ngờ, ưu tiên thu hồi phiên và API key, xác minh chủ tài khoản qua kênh tin cậy, reset mật khẩu và kiểm tra hoạt động sử dụng key. Mở rộng điều tra sang hai tài khoản còn lại và các tài khoản có cùng mẫu thử. Nếu chỉ thấy thất bại mà không có đăng nhập thành công hoặc hoạt động tiếp theo, tiếp tục theo dõi và điều chỉnh biện pháp giới hạn theo mức rủi ro.
+If an account creates an API key from an unfamiliar device right after a suspicious login sequence, prioritize revoking sessions and the API key, verifying the account owner via a trusted channel, resetting the password, and auditing key usage. Expand the investigation to the other two accounts and accounts matching the same probing pattern. If only failures appear with no successful logins or subsequent activity, continue monitoring and tune rate-limiting controls per risk level.
 
-Hãy ghi kết luận dựa trên bằng chứng: điều gì đã được xác nhận, điều gì mới là giả thuyết, dữ liệu nào còn thiếu và hành động nào đã thực hiện. Điều này giúp đội ứng phó tránh nhầm một cảnh báo thống kê với sự cố đã được chứng minh.
+Document conclusions based on evidence: what is confirmed, what remains a hypothesis, what data is missing, and what actions were taken. This prevents response teams from mistaking a statistical alert for a proven compromise.
 
-## 10. Checklist điều tra
+## 10. Investigation checklist
 
-- [ ] Log có timestamp UTC, event name, outcome, reason và request/trace ID nhất quán.
-- [ ] Có thể liên kết sự kiện theo tài khoản giả danh, nguồn, thiết bị và vòng đời phiên.
-- [ ] Log chỉ ghi thuật toán và mã hash policy khi cần; không chứa mật khẩu, hash, salt, pepper, token hoặc OTP.
-- [ ] Có baseline và truy vấn theo cả nguồn lẫn tài khoản để phát hiện brute force, spraying và stuffing.
-- [ ] Đã kiểm tra MFA, tạo/thu hồi phiên, reset mật khẩu và thao tác nhạy cảm sau đăng nhập.
-- [ ] Nếu nghi lộ hash, đã kiểm tra audit DB, backup, export, storage và secret manager.
-- [ ] Bằng chứng được lưu giữ có kiểm soát, có nguồn gốc và có thể tái lập.
-- [ ] Biện pháp khoanh vùng tương xứng, tránh khóa hàng loạt gây từ chối dịch vụ.
-- [ ] Có kế hoạch phục hồi, theo dõi sau sự cố và ghi lại nguyên nhân gốc.
+- [ ] Logs include UTC timestamps, event names, outcomes, reasons, and consistent request/trace IDs.
+- [ ] Events can be correlated by pseudonymous account, source, device, and session lifecycle.
+- [ ] Logs record only algorithm and hash policy ID when needed; never passwords, hashes, salts, peppers, tokens, or OTPs.
+- [ ] Baselines and queries exist by both source and account to detect brute force, spraying, and stuffing.
+- [ ] MFA, session creation/revocation, password resets, and sensitive post-login actions have been audited.
+- [ ] If hash exposure is suspected, DB, backup, export, storage, and secret manager audits have been inspected.
+- [ ] Evidence is preserved under access control, with provenance and reproducibility.
+- [ ] Containment measures are proportionate, avoiding mass lockouts causing denial of service.
+- [ ] Recovery plans, post-incident monitoring, and root cause documentation are in place.
 
-Điều tra log xác thực hiệu quả cần kết hợp mẫu đăng nhập, kết quả MFA, vòng đời phiên và audit truy cập dữ liệu. Log giúp xác định những gì hệ thống đã quan sát; khi nghi ngờ hash bị lấy cắp, phải kiểm tra cả nơi lưu trữ và các bản sao vì dò đoán ngoại tuyến có thể diễn ra hoàn toàn bên ngoài dịch vụ xác thực.
+Effective authentication log investigation combines login patterns, MFA outcomes, session lifecycles, and data access audits. Logs reveal what the system observed; when hash theft is suspected, storage locations and copies must also be inspected because offline guessing can occur entirely outside the authentication service.

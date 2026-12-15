@@ -1,24 +1,24 @@
-# URL scheme validation — kiểm soát giao thức và đích URL theo ngữ cảnh CSS, HTML và ứng dụng
+# URL Scheme Validation — Controlling Protocols and URL Destinations Across CSS, HTML, and Application Contexts
 
-> **Chương:** CSS và URL  
-> **Bài học:** URL scheme validation  
-> **Phạm vi:** Application Security — Injection Prevention
+> **Chapter:** CSS and URLs  
+> **Lesson:** URL scheme validation  
+> **Scope:** Application Security — Injection Prevention
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **URL scheme** là gì, tại sao `https:`, `javascript:`, `data:`, `blob:`, `file:`, `mailto:` và các scheme tùy biến có ý nghĩa rất khác nhau ở từng sink.
-2. Xác định ranh giới **source → parse → validate → use** khi URL đến từ request, query string, QR code, HTML/CSS, database, email, webhook hoặc kết quả AI.
-3. Xây dựng **allowlist scheme có chủ đích**, kết hợp kiểm tra `origin`, `hostname`, `port`, `username/password`, path và mục đích sử dụng.
-4. Biết cách dùng **URL parser chuẩn** thay vì regex/prefix kiểm tra thô; nhận diện canonicalization, percent encoding, scheme-relative URL, backslash, IDN và sai khác parser.
-5. Viết hàm kiểm tra URL cho **liên kết HTML, điều hướng JavaScript, ảnh, iframe, CSS `url()`, form, HTTP redirect** và yêu cầu mạng phía server.
-6. Phân biệt **URL scheme validation** với HTML escaping, CSS escaping, open redirect prevention, SSRF prevention, CSP, Trusted Types và authorization.
-7. Tạo ma trận kiểm thử gồm trường hợp hợp lệ, scheme bị cấm, host giả mạo, URL tương đối, redirect nhiều bước, dữ liệu qua nhiều lần decode và URL bị lưu rồi dùng lại.
+1. Explain what a **URL scheme** is and why `https:`, `javascript:`, `data:`, `blob:`, `file:`, `mailto:`, and custom schemes carry very different meanings at different sinks.
+2. Identify the **source → parse → validate → use** boundary when URLs originate from requests, query strings, QR codes, HTML/CSS, databases, emails, webhooks, or AI outputs.
+3. Build an **intentional scheme allowlist**, combined with checks on `origin`, `hostname`, `port`, `username/password`, path, and intended purpose.
+4. Use **standard URL parsers** instead of naive regex/prefix checks; recognize canonicalization, percent encoding, scheme-relative URLs, backslashes, IDN, and parser discrepancies.
+5. Write URL validation functions for **HTML links, JavaScript navigation, images, iframes, CSS `url()`, forms, HTTP redirects**, and server-side network requests.
+6. Distinguish **URL scheme validation** from HTML escaping, CSS escaping, open redirect prevention, SSRF prevention, CSP, Trusted Types, and authorization.
+7. Build a test matrix covering valid cases, disallowed schemes, spoofed hosts, relative URLs, multi-step redirects, multi-decoded data, and stored-then-reused URLs.
 
-## 1. URL scheme là gì?
+## 1. What Is a URL Scheme?
 
-Một URL tuyệt đối thường có dạng:
+An absolute URL typically has the form:
 
 ```text
 scheme://authority/path?query#fragment
@@ -28,9 +28,9 @@ https://docs.example.test:443/guide?id=42#intro
 scheme        authority             path query fragment
 ```
 
-**Scheme** (giao thức/định danh lược đồ URI) là phần **đứng trước dấu hai chấm đầu tiên** trong một URL tuyệt đối. Nó cho trình duyệt hoặc ứng dụng biết nên giải thích phần còn lại theo một cơ chế nào.
+The **scheme** (protocol/URI scheme identifier) is the part **before the first colon** in an absolute URL. It tells the browser or application which mechanism should interpret the remainder.
 
-Ví dụ:
+Examples:
 
 ```text
 https://docs.example.test/guide
@@ -42,31 +42,31 @@ javascript:some-expression
 file:///etc/example.conf
 ```
 
-Các chuỗi trên đều có thể là URL/URI theo một nghĩa nhất định, nhưng **không cùng mức tin cậy, không cùng hành vi**.
+All of the strings above may be URLs/URIs in some sense, yet they do **not share the same trust level or behavior**.
 
-Một ứng dụng chỉ cần mở tài liệu web không có lý do để chấp nhận đồng thời `javascript:`, `file:`, `data:` và mọi custom scheme. Vì vậy, **URL scheme validation** là kiểm tra một URL **có thuộc những scheme được phép tại sink cụ thể không**, trước khi cho nó được sử dụng.
+An application that only needs to open web documents has no reason to accept `javascript:`, `file:`, `data:`, and arbitrary custom schemes all at once. Therefore, **URL scheme validation** checks whether a URL **belongs to the schemes permitted at a specific sink** before allowing it to be used.
 
-### URL hợp lệ cú pháp không đồng nghĩa URL được phép
+### Syntactically Valid URL Does Not Equal Permitted URL
 
-Một parser có thể phân tích `javascript:...` thành một URL có scheme hợp lệ. Nhưng cú pháp hợp lệ **không có nghĩa** URL phù hợp với chính sách liên kết tài liệu. Ngược lại, `mailto:` có thể là lựa chọn có chủ đích cho nút “Gửi email”, nhưng không thích hợp làm `img.src` hoặc URL yêu cầu HTTP của backend.
+A parser may parse `javascript:...` into a URL with a valid scheme. Yet valid syntax **does not mean** the URL fits a document-linking policy. Conversely, `mailto:` may be an intentional choice for a "Send email" button, yet inappropriate as `img.src` or a backend HTTP request URL.
 
-**Quyết định bảo mật là quyết định theo nghiệp vụ và sink**, không phải một câu hỏi “chuỗi này có giống URL không?”.
+**Security decisions are business- and sink-specific decisions**, not the question "does this string look like a URL?".
 
-## 2. URL scheme liên quan gì đến injection?
+## 2. How Do URL Schemes Relate to Injection?
 
-Trong an toàn ứng dụng, dữ liệu không tin cậy trở nên nguy hiểm khi được đưa vào một **interpreter/sink** hiểu nó như cú pháp hay hành vi.
+In application security, untrusted data becomes dangerous when passed to an **interpreter/sink** that treats it as syntax or behavior.
 
-Ví dụ:
+Example:
 
 ```javascript
-// KHÔNG NÊN: client chọn nguyên đích và scheme của liên kết.
+// DISCOURAGED: client picks the entire destination and scheme of a link.
 const raw = new URLSearchParams(location.search).get("next");
 document.querySelector("#continue").href = raw ?? "";
 ```
 
-Với một liên kết, browser có thể xử lý scheme bằng các hành vi điều hướng, kích hoạt ứng dụng ngoài hoặc trong một số ngữ cảnh tạo nguy cơ script execution. Với `window.location`, tác động phụ thuộc cơ chế điều hướng. Với `fetch` phía server, còn là **SSRF hoặc truy cập tài nguyên nội bộ**.
+For a link, the browser may handle the scheme via navigation, launching external applications, or in certain contexts creating script execution risk. With `window.location`, impact depends on the navigation mechanism. With server-side `fetch`, it can also mean **SSRF or internal resource access**.
 
-Một URL cũng có thể đi qua **CSS parser**:
+A URL can also pass through a **CSS parser**:
 
 ```css
 .avatar {
@@ -74,126 +74,126 @@ Một URL cũng có thể đi qua **CSS parser**:
 }
 ```
 
-Khi ứng dụng cho người dùng tự quyết định nội dung `url(...)` hoặc một stylesheet lớn, họ có thể điều khiển nơi browser tải tài nguyên, ảnh hưởng quyền riêng tư, nội dung UI hoặc rò rỉ dữ liệu trong một số thiết kế. Các lối khai thác khác nhau theo browser và chính sách; **không khẳng định mọi CSS URL đều chạy JavaScript**.
+When an application lets users determine the contents of `url(...)` or a large stylesheet, they can control where the browser fetches resources, affecting privacy, UI content, or data leakage in some designs. Exploitation paths vary by browser and policy; **do not claim every CSS URL executes JavaScript**.
 
-### Ba dạng tác động cần phân biệt
+### Three Impact Categories to Distinguish
 
-| Tác động | Ví dụ bề mặt | Câu hỏi bảo mật |
+| Impact | Example surface | Security question |
 | --- | --- | --- |
-| **XSS / code execution trong browser** | Một số URL được dùng tại navigation/HTML/JS sinks | Scheme có thể chuyển dữ liệu thành script hoặc active content không? |
-| **Open redirect / phishing** | Redirect `Location`, `window.location`, link | Đích có thuộc tập người dùng mong đợi không? |
-| **SSRF / truy cập tài nguyên ngoài quyền** | Server-side HTTP client, image proxy, PDF converter | URL cuối cùng và địa chỉ mạng sau resolve/redirect có được phép không? |
+| **XSS / code execution in browser** | Certain URLs used at navigation/HTML/JS sinks | Can the scheme turn data into script or active content? |
+| **Open redirect / phishing** | `Location` redirect, `window.location`, link | Is the destination within the user-expected set? |
+| **SSRF / unauthorized resource access** | Server-side HTTP client, image proxy, PDF converter | Are the final URL and network address after resolution/redirects allowed? |
 
-Cùng một allowlist `["http:", "https:"]` **có thể loại bỏ một số scheme nguy hiểm**, nhưng **không đủ** để ngăn chuyển hướng tới host lạ hoặc SSRF tới địa chỉ nội bộ.
+The same `["http:", "https:"]` allowlist **can eliminate some dangerous schemes**, yet it is **insufficient** to stop redirects to untrusted hosts or SSRF against internal addresses.
 
-## 3. Mô hình bảo mật: parse, validate, then use
+## 3. Security Model: Parse, Validate, Then Use
 
 ```mermaid
 flowchart TD
-    A[URL từ HTTP/DB/API/CSS/AI] --> B[Kiểm tra kiểu/kích thước/ký tự điều khiển]
-    B --> C[URL parser theo môi trường dùng]
-    C --> D{Scheme thuộc allowlist của sink?}
-    D -->|Không| X[Từ chối an toàn]
-    D -->|Có| E{Origin/host/port/credentials hợp lệ?}
-    E -->|Không| X
-    E -->|Có| F{Path/resource/redirect hợp đồng?}
-    F -->|Không| X
-    F -->|Có| G[Use canonical URL đã duyệt]
-    G --> H[AuthZ/CSP/egress/monitoring tương ứng]
+    A[URL from HTTP/DB/API/CSS/AI] --> B[Check type/size/control characters]
+    B --> C[Environment-appropriate URL parser]
+    C --> D{Is scheme in sink allowlist?}
+    D -->|No| X[Reject safely]
+    D -->|Yes| E{Are origin/host/port/credentials valid?}
+    E -->|No| X
+    E -->|Yes| F{Do path/resource/redirect match contract?}
+    F -->|No| X
+    F -->|Yes| G[Use approved canonical URL]
+    G --> H[Corresponding AuthZ/CSP/egress/monitoring]
 ```
 
-Một quy trình tốt:
+A sound workflow:
 
-1. **Xác định sink:** liên kết, hình ảnh, iframe, CSS resource, HTTP redirect hay server fetch.
-2. **Định nghĩa tập URL được phép:** scheme, authority, port, path, mục tiêu network và loại dữ liệu.
-3. **Giới hạn input:** kiểu dữ liệu, độ dài, khoảng trắng và ký tự điều khiển theo hợp đồng.
-4. **Parse bằng API URL của môi trường:** không dùng `split(":")`, `startsWith` hoặc regex URL tự viết thay parser.
-5. **Kiểm tra dữ liệu đã parse:** `protocol`, `origin`, `hostname`, `port`, userinfo, path và những trường liên quan.
-6. **Sử dụng chính giá trị đã kiểm tra:** tránh kiểm tra một chuỗi rồi gán/điều hướng bằng một chuỗi khác.
-7. **Áp dụng kiểm soát tầng tiếp theo:** authorization, network ACL, redirect policy, quota, CSP, logs và browser tests.
+1. **Identify the sink:** link, image, iframe, CSS resource, HTTP redirect, or server fetch.
+2. **Define the permitted URL set:** scheme, authority, port, path, network targets, and data type.
+3. **Constrain input:** data type, length, whitespace, and control characters per contract.
+4. **Parse with the environment's URL API:** never use `split(":")`, `startsWith`, or homegrown URL regexes instead of a parser.
+5. **Inspect parsed fields:** `protocol`, `origin`, `hostname`, `port`, userinfo, path, and relevant fields.
+6. **Use the exact validated value:** avoid validating one string and assigning/navigating with another.
+7. **Apply downstream controls:** authorization, network ACLs, redirect policies, quotas, CSP, logs, and browser tests.
 
-**Không thể có một allowlist đúng cho mọi sink.** Ví dụ, `mailto:` có thể là scheme được phép cho nút liên lạc nhưng không phải cho một backend HTTP client.
+**No single allowlist fits every sink.** For instance, `mailto:` may be permitted for a contact button, but not for a backend HTTP client.
 
-## 4. Sơ đồ các URL sinks thường gặp
+## 4. Map of Common URL Sinks
 
-| Sink | Ví dụ | Chính sách thường phù hợp |
+| Sink | Example | Typically appropriate policy |
 | --- | --- | --- |
-| HTML anchor | `a.href`, `<a href>` | HTTP(S) theo origin/host; `mailto:`/`tel:` chỉ khi feature cần |
-| JS navigation | `location.assign`, `window.open` | Thường same-origin path hoặc redirect key đã duyệt |
-| Image | `img.src`, `picture/source.srcset` | HTTP(S) từ CDN đã duyệt hoặc asset key |
-| Iframe/document | `iframe.src`, `iframe.srcdoc` | Trusted origin + sandbox/permission; source HTML theo policy |
-| Form | `form.action`, `formAction` | Action endpoint đã xác định, thường same-origin |
+| HTML anchor | `a.href`, `<a href>` | HTTP(S) by origin/host; `mailto:`/`tel:` only when needed by feature |
+| JS navigation | `location.assign`, `window.open` | Usually same-origin path or approved redirect key |
+| Image | `img.src`, `picture/source.srcset` | HTTP(S) from approved CDN or asset key |
+| Iframe/document | `iframe.src`, `iframe.srcdoc` | Trusted origin + sandbox/permissions; HTML source per policy |
+| Form | `form.action`, `formAction` | Defined action endpoint, typically same-origin |
 | CSS resource | `url()`, `@import`, font `src` | Static asset map, CSS policy, trusted host |
-| Fetch/XHR trong browser | `fetch`, `XMLHttpRequest` | Endpoint được phép, CORS/CSRF/credentials policy |
-| Server HTTP client | HTTP client/image proxy/URL preview | Scheme + host + IP/network egress + redirect + DNS |
-| HTTP redirect | Header `Location` hoặc framework redirect | Route nội bộ hoặc trusted allowlist |
-| Embedded/custom scheme | `mailto:`, `tel:`, app links | Chỉ chức năng tương ứng; validate dữ liệu riêng |
+| Browser Fetch/XHR | `fetch`, `XMLHttpRequest` | Permitted endpoints, CORS/CSRF/credentials policy |
+| Server HTTP client | HTTP client/image proxy/URL preview | Scheme + host + IP/network egress + redirects + DNS |
+| HTTP redirect | `Location` header or framework redirect | Internal route or trusted allowlist |
+| Embedded/custom scheme | `mailto:`, `tel:`, app links | Specific feature only; validate data separately |
 
-**Bảng không khẳng định mọi sink đều thực thi code.** Mỗi sink có logic, browser restrictions và hậu quả khác nhau. Một URL hợp lệ cho `a.href` không mặc nhiên hợp lệ để backend fetch hoặc đưa vào CSS.
+**This table does not claim every sink executes code.** Each sink has distinct logic, browser restrictions, and consequences. A URL valid for `a.href` is not automatically valid for backend fetching or embedding in CSS.
 
-## 5. Các scheme thường gặp: chính sách không thể dùng chung
+## 5. Common Schemes: No One-Size-Fits-All Policy
 
-| Scheme | Ý nghĩa chính | Hướng tiếp cận |
+| Scheme | Primary meaning | Approach |
 | --- | --- | --- |
-| `https:` | Web/resource qua TLS | Thường là lựa chọn ưu tiên; vẫn kiểm tra đích |
-| `http:` | Web/resource không mã hóa ở transport | Chỉ cho khi nghiệp vụ/thiết lập cho phép; có thể cấm ở production |
-| `javascript:` | Cơ chế URL mang biểu thức script trong một số ngữ cảnh điều hướng | Không chấp nhận từ untrusted input ở URL sinks |
-| `data:` | Nội dung nhúng trực tiếp trong URL | Mặc định không cho; cân nhắc policy riêng cho media rất giới hạn |
-| `blob:` | Object URL do môi trường tạo, gắn với tài nguyên Blob | Không nhận raw blob URL tùy ý; quản lý lifecycle và origin |
-| `file:` | Truy cập tài nguyên file, phụ thuộc platform/browser | Không dùng làm URL do client chọn; đặc biệt nguy hiểm ở server-side file read |
-| `mailto:` | Mở ứng dụng email | Chỉ dùng cho liên hệ; validate địa chỉ, header và chiều dài |
-| `tel:` / `sms:` | Liên lạc qua thiết bị/ứng dụng | Chỉ dùng khi có tính năng gọi/nhắn tin |
-| `ftp:` | Truy cập FTP | Thường không cần; không cho mặc định |
-| `ws:` / `wss:` | WebSocket | Chính sách riêng cho WebSocket endpoint, không coi là HTTP link |
-| `about:` | Tài nguyên đặc biệt của browser | Không cho từ raw link do user điều khiển |
-| Custom scheme | `myapp:`, `intent:`, deep links | Chính sách riêng; có thể mở ứng dụng ngoài |
+| `https:` | Web/resource over TLS | Generally preferred; still check destination |
+| `http:` | Unencrypted transport web/resource | Allow only if business/setup requires; often forbid in production |
+| `javascript:` | URL mechanism carrying script expressions in some navigation contexts | Reject from untrusted input at URL sinks |
+| `data:` | Content embedded directly inside the URL | Deny by default; consider separate policy for tightly bounded media |
+| `blob:` | Runtime-created object URL tied to a Blob resource | Do not accept arbitrary raw blob URLs; manage lifecycle and origin |
+| `file:` | File resource access, platform/browser dependent | Never allow client-chosen URLs; especially dangerous for server-side file reads |
+| `mailto:` | Opens email client | Use only for contact links; validate address, headers, and length |
+| `tel:` / `sms:` | Device/app communication | Allow only when calling/messaging feature exists |
+| `ftp:` | FTP access | Usually unneeded; deny by default |
+| `ws:` / `wss:` | WebSocket | Dedicated WebSocket endpoint policy, do not treat as HTTP link |
+| `about:` | Special browser resource | Disallow in raw user-controlled links |
+| Custom schemes | `myapp:`, `intent:`, deep links | Dedicated policy; can launch external apps |
 
-### Không có “một scheme xấu trong mọi hoàn cảnh”
+### There Is No "Always Bad Scheme in Every Context"
 
-`data:` có ứng dụng hợp lệ như tài nguyên media được ứng dụng **tự sinh**; `blob:` thường hữu ích để tải file được tạo trên client; `mailto:` hỗ trợ chức năng liên hệ. Điểm bảo mật là **không trao quyền dùng scheme đó cho mọi input, tại mọi sink**.
+`data:` has valid uses such as application-**generated** media resources; `blob:` is useful for downloading client-generated files; `mailto:` supports contact functionality. The security principle is **not granting every input access to those schemes at every sink**.
 
-Ngược lại, một URL `https:` vẫn có thể trỏ tới trang phishing, một host nội bộ hoặc endpoint không thuộc hợp đồng. **Scheme allowlist là điều kiện cần nhưng có thể không đủ.**
+Conversely, an `https:` URL can still point to a phishing page, an internal host, or an out-of-contract endpoint. **A scheme allowlist is a necessary condition, yet often insufficient on its own.**
 
-## 6. Vì sao blacklist ký tự hoặc prefix là sai mô hình?
+## 6. Why Character or Prefix Blocklists Are the Wrong Model
 
-Các cách dễ mắc:
+Common mistakes:
 
 ```javascript
-// KHÔNG AN TOÀN: chỉ chặn chuỗi chứa literal này.
+// UNSAFE: only blocks strings containing this literal.
 if (!rawUrl.includes("javascript:")) {
   link.href = rawUrl;
 }
 ```
 
 ```javascript
-// KHÔNG ĐỦ: bắt đầu bằng chữ https chưa xác nhận protocol/host.
+// INSUFFICIENT: starting with "https" does not verify protocol/host.
 if (rawUrl.startsWith("https")) {
   link.href = rawUrl;
 }
 ```
 
 ```javascript
-// KHÔNG ĐỦ: prefix host có thể không phải authority thật.
+// INSUFFICIENT: host prefix may not be the actual authority.
 if (rawUrl.startsWith("https://docs.example.test")) {
   link.href = rawUrl;
 }
 ```
 
-Nguyên nhân:
+Reasons:
 
-- URL parser có quy tắc canonicalization; chuỗi đầu vào có thể chứa khoảng trắng/ký tự điều khiển hoặc cách biểu diễn khác nhau.
-- `https://docs.example.test.evil.test` không phải host `docs.example.test`.
-- Authority có thể chứa **userinfo** và ký tự `@`; text trước `@` không phải hostname.
-- Host và scheme có thể không phân biệt chữ hoa/thường theo chuẩn tương ứng.
-- URL tương đối, scheme-relative và backslash được các parser xử lý theo quy tắc riêng.
-- Một URL hợp lệ có thể bị **redirect** sang đích khác.
-- URL sau kiểm tra có thể được decode hay chuyển sang parser khác.
+- URL parsers have canonicalization rules; input strings can contain whitespace/control characters or alternative representations.
+- `https://docs.example.test.evil.test` is not the host `docs.example.test`.
+- An authority can contain **userinfo** and `@`; text before `@` is not the hostname.
+- Hosts and schemes can be case-insensitive per relevant standards.
+- Relative URLs, scheme-relative URLs, and backslashes follow parser-specific rules.
+- A valid URL can **redirect** to another destination.
+- A URL may be decoded or handed to a different parser after validation.
 
-**Không dùng blacklist vài từ hoặc dấu câu thay chính sách.** Hãy parse URL, xem các trường đã parse, rồi quyết định với một tập allowlist rõ ràng.
+**Do not replace a policy with a blocklist of a few words or punctuation characters.** Parse the URL, inspect the parsed fields, and decide using an explicit allowlist.
 
-## 7. WHATWG URL parser trong trình duyệt và Node.js
+## 7. WHATWG URL Parser in Browsers and Node.js
 
-Trình duyệt hiện đại và môi trường Node.js hỗ trợ API `URL` theo mô hình WHATWG URL:
+Modern browsers and Node.js support the `URL` API following the WHATWG URL model:
 
 ```javascript
 const u = new URL(
@@ -207,9 +207,9 @@ console.log(u.pathname);  // "/guide"
 console.log(u.search);    // "?lang=vi"
 ```
 
-Nó giúp phân tách `scheme`, `host`, `port`, `path`, `query`, `fragment` theo quy tắc URL thực tế, thay vì tự viết regex.
+It separates `scheme`, `host`, `port`, `path`, `query`, and `fragment` according to real URL rules instead of handwritten regexes.
 
-### URL tuyệt đối so với URL tương đối
+### Absolute vs. Relative URLs
 
 ```javascript
 const absolute = new URL("https://docs.example.test/guide");
@@ -220,53 +220,53 @@ const protocolRelative = new URL(
 );
 ```
 
-Kết quả:
+Results:
 
-- `absolute` có scheme/host rõ ràng.
-- `relative` sử dụng base và có thể trở thành URL same-origin.
-- `protocolRelative` thừa hưởng scheme từ base nhưng **chọn host khác**.
+- `absolute` has an explicit scheme/host.
+- `relative` uses the base and can become a same-origin URL.
+- `protocolRelative` inherits the scheme from the base yet **chooses a different host**.
 
-Vì thế, không được cho rằng mọi chuỗi “bắt đầu bằng dấu `/`” đều là path nội bộ. Chuỗi bắt đầu bằng `//` là **network-path reference**, có thể trỏ tới host khác.
+Therefore, never assume every string "starting with `/`" is an internal path. A string starting with `//` is a **network-path reference** that can point to a different host.
 
-### Quy tắc đầu tiên: định nghĩa base có chủ đích
+### First Rule: Define the Base Intentionally
 
-`new URL(raw, base)` là tiện ích tốt khi cho phép relative URL, nhưng **không tự giới hạn same-origin**. Phải kiểm tra `origin` sau khi parse.
+`new URL(raw, base)` is helpful when allowing relative URLs, yet **does not automatically enforce same-origin**. You must check `origin` after parsing.
 
-Nếu chức năng chỉ cho URL tuyệt đối, **không truyền base** rồi yêu cầu parser chấp nhận URL có scheme hợp lệ.
+If the feature only allows absolute URLs, **do not pass a base**, requiring the parser to accept only URLs with a valid scheme.
 
-## 8. Ví dụ JS: chỉ cho HTTP(S) same-origin
+## 8. JS Example: HTTP(S) Same-Origin Only
 
-Đây là một utility dành cho **điều hướng trong cùng origin**:
+This utility is for **same-origin navigation**:
 
 ```javascript
 function parseSameOriginWebUrl(raw, currentOrigin) {
   if (typeof raw !== "string" || raw.length < 1 || raw.length > 2048) {
-    throw new TypeError("URL không hợp lệ");
+    throw new TypeError("Invalid URL");
   }
   if (raw !== raw.trim() || /[\u0000-\u001F\u007F]/.test(raw)) {
-    throw new TypeError("Khoảng trắng biên/ký tự điều khiển không hợp lệ");
+    throw new TypeError("Invalid boundary whitespace or control characters");
   }
 
   const base = new URL(currentOrigin);
   if (!["http:", "https:"].includes(base.protocol)) {
-    throw new TypeError("Base origin không phải HTTP(S)");
+    throw new TypeError("Base origin is not HTTP(S)");
   }
 
   let u;
   try {
     u = new URL(raw, base.origin);
   } catch {
-    throw new TypeError("Không thể phân tích URL");
+    throw new TypeError("Unable to parse URL");
   }
 
   if (!["http:", "https:"].includes(u.protocol)) {
-    throw new TypeError("Scheme không được phép");
+    throw new TypeError("Scheme not allowed");
   }
   if (u.origin !== base.origin) {
-    throw new TypeError("Chỉ cho phép cùng origin");
+    throw new TypeError("Only same-origin allowed");
   }
   if (u.username || u.password) {
-    throw new TypeError("URL không được có thông tin đăng nhập");
+    throw new TypeError("URL must not contain credentials");
   }
   return u;
 }
@@ -274,29 +274,29 @@ function parseSameOriginWebUrl(raw, currentOrigin) {
 function setAccountLink(anchor, raw) {
   const url = parseSameOriginWebUrl(raw, window.location.origin);
   anchor.href = url.href;
-  anchor.textContent = "Xem tài khoản";
+  anchor.textContent = "View account";
 }
 ```
 
-Ưu điểm:
+Advantages:
 
-1. Input phải là string, có giới hạn độ dài.
-2. Từ chối khoảng trắng ở đầu/cuối và ký tự điều khiển để tránh nhiều cách hiểu đầu vào.
-3. Parser xử lý URL và canonicalization.
-4. `protocol` chỉ là HTTP(S); `javascript:`, `data:`, `file:` bị từ chối.
-5. `origin` phải khớp chính xác, gồm scheme, host và port hiệu lực.
-6. Từ chối userinfo.
-7. Gán **`url.href` đã kiểm tra**, không dùng lại raw string.
+1. Input must be a string within length bounds.
+2. Rejects leading/trailing whitespace and control characters to avoid ambiguous interpretations.
+3. The parser handles URL parsing and canonicalization.
+4. `protocol` is strictly HTTP(S); `javascript:`, `data:`, `file:` are rejected.
+5. `origin` must match exactly, covering scheme, host, and effective port.
+6. Userinfo is rejected.
+7. Assigns the **validated `url.href`**, not the raw string.
 
-**Giới hạn:** Hàm cho phép **mọi path cùng origin**. Nếu API chỉ cho trang `/account` hoặc `/docs`, còn cần **route allowlist/resource-ID mapping**. Không dùng một so sánh prefix path đơn giản để xác thực file hoặc object access, vì backend routing, percent encoding và path normalization có thể khác. Authorization vẫn phải ở server.
+**Limitation:** This function permits **any path on the same origin**. If an API only permits `/account` or `/docs`, you also need a **route allowlist/resource-ID mapping**. Never rely on a simple path-prefix check to authorize file or object access, because backend routing, percent encoding, and path normalization can differ. Authorization must remain on the server.
 
-### Cùng host không có nghĩa cùng origin
+### Same Host Does Not Mean Same Origin
 
-`https://app.example.test` và `http://app.example.test` có cùng hostname nhưng **khác origin**. Tương tự, một port khác tạo origin khác. `origin` là lựa chọn thích hợp cho bài toán same-origin; so sánh `hostname` đơn lẻ không đủ.
+`https://app.example.test` and `http://app.example.test` share a hostname yet have **different origins**. Likewise, a different port produces a different origin. `origin` is the right comparison for same-origin policies; comparing `hostname` alone is insufficient.
 
-## 9. Ví dụ JS: allowlist HTTPS tới host đã phê duyệt
+## 9. JS Example: HTTPS Allowlist to Approved Hosts
 
-Nếu chức năng chỉ cho link tài liệu từ một vài host, hãy định nghĩa allowlist:
+If a feature only permits documentation links from a few hosts, define an allowlist:
 
 ```javascript
 const ALLOWED_DOC_HOSTS = new Set([
@@ -308,24 +308,24 @@ function parseApprovedDocsLink(raw) {
   if (typeof raw !== "string" || !raw ||
       raw.length > 2048 || raw !== raw.trim() ||
       /[\u0000-\u001F\u007F]/.test(raw)) {
-    throw new TypeError("URL không hợp lệ");
+    throw new TypeError("Invalid URL");
   }
 
   let u;
   try {
-    u = new URL(raw); // Bắt buộc URL tuyệt đối.
+    u = new URL(raw); // Require absolute URL.
   } catch {
-    throw new TypeError("URL tuyệt đối không hợp lệ");
+    throw new TypeError("Invalid absolute URL");
   }
 
   if (u.protocol !== "https:") {
-    throw new TypeError("Chỉ chấp nhận HTTPS");
+    throw new TypeError("Only HTTPS accepted");
   }
   if (!ALLOWED_DOC_HOSTS.has(u.hostname)) {
-    throw new TypeError("Host không được duyệt");
+    throw new TypeError("Host not approved");
   }
   if (u.username || u.password || u.port !== "") {
-    throw new TypeError("Credentials/port không hợp lệ");
+    throw new TypeError("Invalid credentials or port");
   }
   return u;
 }
@@ -335,90 +335,90 @@ function setApprovedDocLink(anchor, raw) {
   anchor.href = u.href;
   anchor.target = "_blank";
   anchor.rel = "noopener noreferrer";
-  anchor.textContent = "Mở tài liệu";
+  anchor.textContent = "Open documentation";
 }
 ```
 
-Ví dụ sử dụng **HTTPS trên default port**; với WHATWG `URL`, port 443 mặc định thường được canonicalize thành `u.port === ""`. Nếu deployment cho phép port khác, cần ghi rõ danh sách cổng được phép, không chỉ dùng `hostname`.
+The example requires **HTTPS on the default port**; in WHATWG `URL`, default port 443 is typically canonicalized to `u.port === ""`. If a deployment allows other ports, explicitly list permitted ports rather than checking `hostname` alone.
 
-### Hostname chính xác khác suffix matching
+### Exact Hostname vs. Suffix Matching
 
-`docs.example.test.attacker.test` không nằm trong tập trên. Nếu nghiệp vụ cho **một số subdomain**, cần quyết định domain boundary rõ, chẳng hạn chỉ host chính xác hoặc quy tắc hậu tố **có dấu chấm phân cách** và thuộc quyền quản trị của tổ chức.
+`docs.example.test.attacker.test` is not in the set above. If the business allows **certain subdomains**, define a clear domain boundary—such as exact hosts or a **dot-separated** suffix rule for domains under the organization's governance.
 
-Không cho phép mọi subdomain nếu người dùng khác có thể tự tạo subdomain hoặc lưu nội dung script trên đó. **Allowlist host có ý nghĩa khi trust boundary của các host thực sự tương ứng với quyền trong ứng dụng.**
+Do not allow arbitrary subdomains if other users can register subdomains or host scripts on them. **A host allowlist is meaningful when the trust boundary of those hosts aligns with application privileges.**
 
-## 10. `mailto:` và `tel:` — chỉ cho đúng chức năng
+## 10. `mailto:` and `tel:` — Allow Only for Specific Features
 
-Một nút “Liên hệ hỗ trợ” có thể dùng `mailto:`; một nút “Gọi điện” có thể dùng `tel:`. Nhưng không nên mở chúng trong **mọi** trường `link` theo một allowlist rộng không phân biệt mục đích.
+A "Contact support" button may use `mailto:`; a "Call" button may use `tel:`. Yet they should not be opened across **all** `link` fields under a broad, purpose-blind allowlist.
 
-Ví dụ **ưu tiên dựng URI từ dữ liệu đã kiểm tra**, thay vì nhận nguyên `mailto:...`:
+Example **preferring constructing the URI from validated data**, rather than accepting raw `mailto:...`:
 
 ```javascript
 function setSupportEmailLink(anchor, email) {
   if (typeof email !== "string" ||
       email.length < 3 || email.length > 254 ||
       /[\r\n\u0000]/.test(email)) {
-    throw new TypeError("Email không hợp lệ");
+    throw new TypeError("Invalid email");
   }
 
-  // Ví dụ chỉ chấp nhận một hộp thư cấu hình sẵn.
+  // Example accepts only a preconfigured mailbox.
   const APPROVED = new Set(["support@example.test"]);
   if (!APPROVED.has(email.toLowerCase())) {
-    throw new TypeError("Email không được duyệt");
+    throw new TypeError("Email not approved");
   }
 
   anchor.href = "mailto:" + email;
-  anchor.textContent = "Liên hệ hỗ trợ";
+  anchor.textContent = "Contact support";
 }
 ```
 
-Khi cho phép nhiều email người dùng, cần dùng **thư viện xác thực địa chỉ email phù hợp** và kiểm soát những phần có thể trở thành mailto header/query (`subject`, `body`, người nhận bổ sung). Việc chỉ kiểm tra chuỗi có dấu `@` không đủ cho chính sách email hoàn chỉnh.
+When permitting arbitrary user email addresses, use a **proper email address validation library** and control parts that can become mailto headers/queries (`subject`, `body`, additional recipients). Checking merely for an `@` sign is insufficient for a complete email policy.
 
-Với điện thoại:
+For phone numbers:
 
 ```javascript
 function setSupportPhoneLink(anchor) {
-  // Số do ứng dụng xác định; không lấy nguyên URI từ client.
+  // Number defined by the application; do not accept raw URI from client.
   anchor.href = "tel:+84900000000";
-  anchor.textContent = "Gọi hỗ trợ";
+  anchor.textContent = "Call support";
 }
 ```
 
-Nếu nghiệp vụ nhận số từ user, áp chính sách định dạng điện thoại và chức năng `tel:` riêng; không mặc định chấp nhận các custom scheme, `sms:` hoặc mọi ký tự.
+If business logic takes numbers from users, enforce phone formatting and dedicated `tel:` feature policies; do not implicitly accept custom schemes, `sms:`, or arbitrary characters.
 
-## 11. `javascript:`, `data:` và active content
+## 11. `javascript:`, `data:`, and Active Content
 
 ### `javascript:`
 
-Trong một số ngữ cảnh điều hướng, browser có thể diễn giải `javascript:` như một biểu thức script. Vì vậy nó **không thuộc allowlist** của liên kết hoặc redirect nhận dữ liệu không tin cậy.
+In certain navigation contexts, browsers can interpret `javascript:` as a script expression. Therefore, it **does not belong in the allowlist** for links or redirects accepting untrusted data.
 
 ```javascript
-// KHÔNG NÊN nhận raw URL bất kỳ cho một liên kết.
+// DISCOURAGED: accepting an arbitrary raw URL for a link.
 link.href = userProvidedUrl;
 ```
 
-Việc thay bằng `link.textContent = userProvidedUrl` chỉ giải quyết hiển thị văn bản; nếu vẫn gán raw URL vào `href` thì cần kiểm tra policy riêng.
+Replacing with `link.textContent = userProvidedUrl` only addresses text display; if the raw URL is still assigned to `href`, a dedicated policy check is still required.
 
 ### `data:`
 
-`data:` mang nội dung nhúng trong URL. Đích dùng, MIME type, browser restrictions và context quyết định rủi ro. Một số loại media có trường hợp sử dụng hợp lệ, nhưng **không nên cho mọi raw `data:` URL vào `href`, `iframe.src` hoặc CSS**.
+`data:` carries embedded content inside the URL. Target use, MIME type, browser restrictions, and context determine risk. Some media types have valid use cases, yet **arbitrary raw `data:` URLs should not be allowed in `href`, `iframe.src`, or CSS**.
 
-Nếu ứng dụng cần hiển thị ảnh nhỏ do hệ thống tạo, ưu tiên:
+If the application needs to display small system-generated images, prefer:
 
-- Ảnh từ CDN/asset server đã duyệt.
-- Blob do ứng dụng tạo từ bytes đã kiểm tra MIME/size.
-- Policy riêng cho loại ảnh, kích thước và cách render; không đồng nhất “data URL” với “ảnh an toàn”.
+- Images from an approved CDN/asset server.
+- Blobs generated by the app from MIME- and size-checked bytes.
+- Dedicated policies for image type, size, and rendering; do not equate "data URL" with "safe image".
 
-**Không khẳng định mọi `data:` đều tạo XSS**: browser có các cơ chế origin và hạn chế điều hướng khác nhau. Chính sách phòng vệ vẫn là không chấp nhận scheme ngoài nhu cầu.
+**Do not assert that every `data:` causes XSS**: browsers enforce varying origin mechanics and navigation restrictions. The defensive policy remains disallowing unneeded schemes.
 
-## 12. `blob:` — object URL cần quản lý nguồn và vòng đời
+## 12. `blob:` — Object URLs Require Origin and Lifecycle Management
 
-`blob:` thường được tạo bởi `URL.createObjectURL` trên một `Blob` hoặc `MediaSource`. Nó không phải một URL web HTTP(S) thông thường.
+`blob:` is typically created by `URL.createObjectURL` on a `Blob` or `MediaSource`. It is not a standard HTTP(S) web URL.
 
-Ví dụ ứng dụng tạo một file text tải xuống:
+Example where the app creates a downloadable text file:
 
 ```javascript
-const blob = new Blob(["Báo cáo mẫu"], {
+const blob = new Blob(["Sample report"], {
   type: "text/plain;charset=utf-8"
 });
 const objectUrl = URL.createObjectURL(blob);
@@ -426,29 +426,29 @@ const objectUrl = URL.createObjectURL(blob);
 const a = document.createElement("a");
 a.href = objectUrl;
 a.download = "report.txt";
-a.textContent = "Tải báo cáo";
+a.textContent = "Download report";
 
-// Chỉ dùng objectUrl do chính luồng được duyệt tạo.
+// Only use an objectUrl created by an approved flow.
 document.querySelector("#downloads").append(a);
 
-// Khi không còn cần dùng URL này:
+// When this URL is no longer needed:
 // URL.revokeObjectURL(objectUrl);
 ```
 
-Các lưu ý:
+Notes:
 
-1. Không chấp nhận raw `blob:` từ request như một URL tài nguyên bất kỳ.
-2. Không suy một blob URL thuộc đúng principal chỉ bằng cách xem prefix string.
-3. Kiểm tra loại dữ liệu, size và mục đích tạo `Blob`.
-4. Quản lý lifecycle: gọi `revokeObjectURL` khi tài nguyên thực sự không còn cần, **không hủy ngay trước khi người dùng tải**.
-5. Khi dùng blob làm tài liệu HTML, iframe hoặc download, cần xét MIME/filename/origin/sandbox và nội dung active.
-6. Một object URL do app tạo vẫn có thể chứa dữ liệu ngoài quyền nếu backend đã trả sai.
+1. Do not accept raw `blob:` from requests as an arbitrary resource URL.
+2. Do not infer a blob URL belongs to the right principal just by inspecting its prefix string.
+3. Check data type, size, and purpose when creating a `Blob`.
+4. Manage lifecycle: call `revokeObjectURL` when the resource is genuinely no longer needed, **never revoking before the user downloads it**.
+5. When using blobs as HTML documents, iframes, or downloads, check MIME/filename/origin/sandbox and active content.
+6. An app-created object URL can still contain unauthorized data if the backend returned the wrong data.
 
-**Scheme policy nên gắn với cách sinh URL**, không chỉ với chuỗi `blob:`.
+**Scheme policies should tie to how URLs are generated**, not merely the `blob:` string.
 
-## 13. Link nội bộ: route builder tốt hơn raw URL validator
+## 13. Internal Links: Route Builders Are Better Than Raw URL Validators
 
-Nếu nút UI chỉ cần mở báo cáo theo ID, hợp đồng tốt hơn là:
+If a UI button only needs to open a report by ID, a better contract is:
 
 ```json
 {
@@ -456,46 +456,46 @@ Nếu nút UI chỉ cần mở báo cáo theo ID, hợp đồng tốt hơn là:
 }
 ```
 
-Ứng dụng xây link theo route:
+The application builds the link from the route:
 
 ```javascript
 function makeReportHref(reportId) {
   if (typeof reportId !== "string" ||
       !/^report-[0-9]{1,8}$/.test(reportId)) {
-    throw new TypeError("Report ID không hợp lệ");
+    throw new TypeError("Invalid report ID");
   }
 
-  // Chỉ nội suy path segment sau khi kiểm tra ID.
+  // Interpolate path segment only after validating the ID.
   return "/reports/" + encodeURIComponent(reportId);
 }
 
 anchor.href = makeReportHref("report-481");
 ```
 
-Điều này loại bỏ khả năng user chọn scheme, origin hoặc một host bất kỳ. Dù vậy, **API GET /reports/:id** vẫn phải kiểm tra authorization trên tài nguyên.
+This eliminates the user's ability to choose a scheme, origin, or arbitrary host. Even so, the **API `GET /reports/:id`** must still check authorization on the resource.
 
-**Không dùng `encodeURIComponent` như một “scheme validator”.** Nó mã hóa một thành phần của URL, không xác nhận URI hoàn chỉnh được phép đi đến đâu. Khi đã có resource ID, route builder có tập lựa chọn hẹp hơn và dễ review hơn rất nhiều.
+**Do not use `encodeURIComponent` as a "scheme validator".** It encodes a URL component, not verifying where a full URI is allowed to go. When a resource ID is already available, a route builder has a much narrower option set and is far easier to review.
 
-## 14. `img.src`, `video.src` và media URL
+## 14. `img.src`, `video.src`, and Media URLs
 
-Media URLs thường được đưa vào DOM bằng:
+Media URLs are typically inserted into the DOM with:
 
 ```javascript
 image.src = userAvatarUrl;
 video.src = mediaUrl;
 ```
 
-Mục tiêu bảo vệ thường là:
+Protection goals usually are:
 
-- Chỉ tải tài nguyên từ **CDN / trusted origin**.
-- Không phát sinh request tới host theo dõi hoặc ngoài chính sách.
-- Không tải tài nguyên cực lớn, định dạng hoặc loại file không phù hợp.
-- Không dùng media URL như một đường truy cập dữ liệu ngoài tenant.
-- Không mở một browser document/iframe với cùng URL mà không kiểm tra lại sink.
+- Load resources only from a **CDN / trusted origin**.
+- Avoid generating requests to tracking or out-of-policy hosts.
+- Avoid loading oversized files or inappropriate formats/file types.
+- Avoid using media URLs as an access path to cross-tenant data.
+- Avoid opening a browser document/iframe with the same URL without re-validating for that sink.
 
-Một URL `https:` chưa chắc là ảnh hợp lệ. **Scheme validation không xác thực MIME/byte content**. Khi ảnh được proxy qua server, cần thêm SSRF/egress/size/content-type checks ở backend.
+An `https:` URL is not guaranteed to be a valid image. **Scheme validation does not validate MIME/byte content**. When images are proxied through the server, backend SSRF/egress/size/content-type checks are also required.
 
-### Chọn asset key
+### Selecting an Asset Key
 
 ```javascript
 const AVATARS = new Map([
@@ -505,61 +505,61 @@ const AVATARS = new Map([
 
 function setAvatar(img, key) {
   if (!AVATARS.has(key)) {
-    throw new TypeError("Avatar không được duyệt");
+    throw new TypeError("Avatar not approved");
   }
   img.src = AVATARS.get(key);
-  img.alt = "Ảnh đại diện";
+  img.alt = "Avatar";
 }
 ```
 
-Mapping phía server/client đáng tin thường giảm nhu cầu phải validate một URL tự do.
+Trusted server/client mapping often eliminates the need to validate free-form URLs.
 
-### `srcset` và nhiều URL trong một attribute
+### `srcset` and Multiple URLs in One Attribute
 
-`srcset` không phải một URL đơn mà là **danh sách candidate image sources với mô tả độ rộng/mật độ**. Không dùng:
+`srcset` is not a single URL, but a **list of candidate image sources with width/density descriptors**. Do not use:
 
 ```javascript
-// KHÔNG AN TOÀN nếu rawSrcset là dữ liệu do client xây.
+// UNSAFE if rawSrcset is client-constructed data.
 img.srcset = rawSrcset;
 ```
 
-Nếu business cần responsive images, hãy tạo **từng candidate** từ asset URLs đã được duyệt rồi dựng `srcset` theo cấu trúc do ứng dụng sở hữu. Đừng tách raw `srcset` bằng dấu phẩy một cách máy móc và coi mỗi token như URL, vì ngữ pháp media URL và data URL có thể phức tạp.
+If business logic needs responsive images, construct **each candidate** from approved asset URLs and assemble `srcset` in an application-owned structure. Do not naively split raw `srcset` by commas assuming each token is a URL, because media URL and data URL grammars can be complex.
 
-## 15. `iframe.src`, `form.action` và các sink nhạy cảm hơn link
+## 15. `iframe.src`, `form.action`, and Sinks More Sensitive Than Links
 
 ### Iframe
 
-`iframe.src` có thể nạp tài liệu bên ngoài vào một vùng được nhúng. Với tài liệu do user cung cấp, phải xem xét:
+`iframe.src` can load an external document into an embedded region. For user-supplied documents, evaluate:
 
-- Scheme và origin nào được phép.
-- `sandbox` permissions cần thiết.
-- `allow` policy cho các tính năng trình duyệt.
-- Cơ chế postMessage, origin checks.
-- Cấp quyền cookies/session và tài nguyên của ứng dụng.
-- Cross-origin isolation khi cần.
+- Which schemes and origins are permitted.
+- Required `sandbox` permissions.
+- `allow` policy for browser features.
+- `postMessage` mechanisms and origin checks.
+- Access to application cookies/sessions and resources.
+- Cross-origin isolation where needed.
 
-**Một iframe cùng origin không mặc nhiên an toàn hơn** nếu nội dung iframe do user viết có thể chạy script. Với tính năng preview HTML không tin cậy, thường nên dùng origin tách biệt và sandbox theo nhu cầu, không chỉ kiểm tra HTTPS.
+**A same-origin iframe is not inherently safer** if user-authored iframe content can run scripts. For untrusted HTML previews, use a separate origin and appropriate sandboxing rather than only checking HTTPS.
 
-### Form action
+### Form Action
 
-`form.action` hoặc thuộc tính `formaction` của submit button quyết định nơi gửi dữ liệu biểu mẫu. Không cho client tự chọn endpoint:
+`form.action` or a submit button's `formaction` attribute decides where form data is submitted. Do not let clients pick the endpoint:
 
 ```javascript
-// KHÔNG NÊN:
+// DISCOURAGED:
 form.action = urlFromMessage;
 ```
 
-Nếu form chỉ nộp báo cáo, đặt action bằng route cố định hoặc map operation key sang URL được duyệt. **Scheme/origin validation không thay CSRF protection, authorization và chính sách xử lý dữ liệu nhạy cảm**.
+If a form only submits a report, set `action` to a fixed route or map an operation key to an approved URL. **Scheme/origin validation does not replace CSRF protection, authorization, and sensitive-data handling policies.**
 
-### Document/base URL
+### Document/Base URL
 
-Nếu attacker có thể chèn `<base href=...>` vào document, việc giải quyết URL tương đối có thể bị thay đổi. HTML sanitizer cần chính sách tag phù hợp; CSP `base-uri` có thể hạn chế giá trị base được phép.
+If an attacker can inject `<base href=...>`, relative URL resolution can be altered. HTML sanitizers need an appropriate tag policy; CSP `base-uri` can restrict permitted base values.
 
-Khi parse URL cho navigation, dùng **base đáng tin** như `window.location.origin` nếu muốn same-origin, không vô tình phụ thuộc `document.baseURI` có thể chịu ảnh hưởng từ markup.
+When parsing navigation URLs, pass a **trusted base** like `window.location.origin` when same-origin is intended, rather than accidentally relying on `document.baseURI`, which markup could influence.
 
-## 16. CSS `url()`: URL đi qua CSS parser trước khi tải tài nguyên
+## 16. CSS `url()`: URLs Pass Through the CSS Parser Before Resource Loading
 
-CSS có nhiều nơi sử dụng `url()`:
+CSS uses `url()` in multiple places:
 
 ```css
 .profile {
@@ -576,20 +576,20 @@ CSS có nhiều nơi sử dụng `url()`:
 }
 ```
 
-Một số tính năng cũng dùng `@import` hoặc CSS property có resource references khác. Vì vậy, nếu CSS được xây từ input tùy ý:
+Some features also use `@import` or other CSS properties with resource references. Therefore, if CSS is built from arbitrary input:
 
 ```javascript
-// KHÔNG NÊN nếu rawUrl có thể chứa CSS syntax.
+// DISCOURAGED if rawUrl can contain CSS syntax.
 el.style.cssText = "background-image: url(" + rawUrl + ")";
 ```
 
-thì vấn đề không chỉ là scheme URL: **raw value còn đang được đưa vào ngữ pháp CSS**. Chỉ kiểm tra chuỗi bắt đầu bằng `https` không xử lý vấn đề quoting/delimiters và các thành phần CSS khác.
+the issue is not solely the URL scheme: **the raw value is also being fed into CSS grammar**. Checking only that the string starts with `https` does not address quoting/delimiters and other CSS constructs.
 
-**Không nên mô tả CSS `url(javascript:...)` như một cách thực thi JS phổ quát ở trình duyệt hiện đại.** Trọng tâm thực tế là tải tài nguyên ngoài chính sách, CSS injection, rò thông tin theo bối cảnh, tác động UI và các đường browser/legacy đặc thù. HTML/JS sinks vẫn phải được bảo vệ riêng.
+**Do not describe CSS `url(javascript:...)` as a universal JS execution vector in modern browsers.** The practical focus is out-of-policy resource loading, CSS injection, contextual data leaks, UI impact, and browser/legacy-specific paths. HTML/JS sinks must still be protected separately.
 
-## 17. Chọn class hoặc asset map thay cho raw CSS URL
+## 17. Choosing Classes or Asset Maps Instead of Raw CSS URLs
 
-Nếu UI chỉ có vài theme hoặc background:
+If the UI only has a few themes or backgrounds:
 
 ```javascript
 const CLASS_BY_THEME = new Map([
@@ -600,12 +600,12 @@ const CLASS_BY_THEME = new Map([
 
 function applyTheme(element, theme) {
   const allowedClass = CLASS_BY_THEME.get(theme);
-  if (!allowedClass) throw new TypeError("Theme không hợp lệ");
+  if (!allowedClass) throw new TypeError("Invalid theme");
   element.className = allowedClass;
 }
 ```
 
-Stylesheet do developer định nghĩa:
+Developer-defined stylesheet:
 
 ```css
 .theme-default { background-image: url("/assets/bg/default.png"); }
@@ -613,17 +613,17 @@ Stylesheet do developer định nghĩa:
 .theme-dark { background-image: url("/assets/bg/dark.png"); }
 ```
 
-Nếu cần chọn một asset ảnh từ tập lớn, map `assetId` sang URL do backend quản lý và gán **CSSOM property** bằng cấu trúc do ứng dụng tạo, không nhận nguyên `cssText` hoặc stylesheet. Nên cân nhắc cấp **CSS class** cho những trường hợp đơn giản.
+If picking an image asset from a large set, map `assetId` to a backend-managed URL and assign the **CSSOM property** via an app-constructed structure, without accepting raw `cssText` or stylesheets. Prefer **CSS classes** for simple cases.
 
-### `CSS.escape` không phải URL validation
+### `CSS.escape` Is Not URL Validation
 
-`CSS.escape` hữu ích khi cần escape một định danh dùng trong CSS selector, ví dụ một ID chứa ký tự đặc biệt. Nó **không có mục đích kiểm tra URL scheme/host**, và không thể thay sanitizer CSS hay URL parser.
+`CSS.escape` helps escape an identifier used in a CSS selector, such as an ID containing special characters. It is **not meant to validate URL schemes/hosts**, and cannot replace CSS sanitizers or URL parsers.
 
-Tương tự, `encodeURIComponent` là mã hóa thành phần URL, còn HTML escaping xử lý ký tự trong markup. **Không tráo các kỹ thuật theo ngữ cảnh.**
+Similarly, `encodeURIComponent` encodes a URL component, whereas HTML escaping handles characters in markup. **Do not swap techniques across contexts.**
 
-## 18. CSS `@import`, fonts, SVG và external resources
+## 18. CSS `@import`, Fonts, SVG, and External Resources
 
-Một stylesheet có thể tham chiếu tài nguyên khác:
+A stylesheet can reference other resources:
 
 ```css
 @import url("https://styles.example.test/base.css");
@@ -634,26 +634,26 @@ Một stylesheet có thể tham chiếu tài nguyên khác:
 }
 ```
 
-Khi user điều khiển raw CSS hoặc những resource URLs này, cần xét:
+When users control raw CSS or these resource URLs, consider:
 
-- Browser sẽ tải request tới origin nào?
-- Nội dung CSS được import có thể tiếp tục tham chiếu các URL khác không?
-- Có CSP `style-src`, `font-src`, `img-src` và chính sách mạng phù hợp không?
-- Tài nguyên có phụ thuộc credential/cookie hay referrer không?
-- Có nguy cơ tracking, lộ dữ liệu từ URL/query hoặc làm thay giao diện một cách lừa đảo không?
-- SVG được dùng như image hay document? Hai ngữ cảnh có khả năng/giới hạn khác nhau.
-- Có cho URL CSS dẫn đến CSS source ở host khác không? Nếu có, ai có thể sửa nội dung tại host đó?
+- To which origins will the browser send requests?
+- Can imported CSS content in turn reference further URLs?
+- Are appropriate CSP `style-src`, `font-src`, `img-src`, and network policies in place?
+- Do resources depend on credentials/cookies or referrer?
+- Is there risk of tracking, leaking data via URLs/queries, or deceptively altering the UI?
+- Is SVG used as an image or as a document? The two contexts have different capabilities and restrictions.
+- Are CSS URLs allowed to point to CSS source on external hosts? If so, who can modify content on those hosts?
 
-**CSP là lớp phòng vệ bổ sung**; nó không tự xác minh URL có đúng tài nguyên nghiệp vụ. Một asset URL vẫn cần allowlist theo chức năng hoặc map từ asset ID.
+**CSP is a complementary defense layer**; it does not verify whether a URL matches the intended business resource. An asset URL still needs a feature-specific allowlist or mapping from an asset ID.
 
-Nếu ứng dụng chỉ cho người dùng thay ảnh nền, đừng trao cho họ quyền `@import` toàn stylesheet. Hãy tách **tùy chọn dữ liệu** khỏi **cú pháp CSS được diễn giải**.
+If the application only lets users change a background image, do not grant them `@import` over entire stylesheets. Separate **data choices** from **interpreted CSS syntax**.
 
-## 19. HTML URL attributes, SVG links và DOM sinks
+## 19. HTML URL Attributes, SVG Links, and DOM Sinks
 
-Các thuộc tính chứa URL không chỉ có `href` của thẻ `a`:
+URL-bearing attributes go beyond `a`'s `href`:
 
 ```html
-<a href="...">Mở</a>
+<a href="...">Open</a>
 <img src="..." alt="...">
 <iframe src="..."></iframe>
 <form action="..."></form>
@@ -661,32 +661,32 @@ Các thuộc tính chứa URL không chỉ có `href` của thẻ `a`:
 <source srcset="...">
 ```
 
-SVG cũng có thể chứa các attribute liên kết hoặc tham chiếu tài nguyên như `href` trong những phần tử có ngữ nghĩa riêng. Khi sanitizing rich HTML/SVG:
+SVG can also contain linking or resource-referencing attributes like `href` in elements with distinct semantics. When sanitizing rich HTML/SVG:
 
-1. Không cho mọi attribute chỉ vì value có vẻ là URL.
-2. Đặt policy theo **tag + attribute + loại URL**.
-3. Không mặc định bật SVG/MathML nếu tính năng chỉ cần HTML cơ bản.
-4. Kiểm tra URL schemes và namespaces phù hợp.
-5. Không thêm raw attributes sau khi sanitize.
-6. Test cả parser/mutation behavior trên browser mục tiêu.
+1. Do not allow arbitrary attributes merely because their values look like URLs.
+2. Define policies by **tag + attribute + URL type**.
+3. Do not enable SVG/MathML by default if the feature only needs basic HTML.
+4. Check URL schemes and namespaces appropriately.
+5. Do not add raw attributes after sanitization.
+6. Test parser/mutation behavior on target browsers.
 
-Một HTML sanitizer có thể giúp loại bỏ nhiều URL nguy hiểm, nhưng **business-specific host allowlist** và quyền điều hướng vẫn cần được quản lý rõ ràng.
+An HTML sanitizer can eliminate many dangerous URLs, yet **business-specific host allowlists** and navigation permissions still must be explicitly managed.
 
-## 20. Redirect: URL scheme validation khác open redirect prevention
+## 20. Redirects: URL Scheme Validation Differs from Open Redirect Prevention
 
-HTTP redirect thường trả header `Location` với URL hoặc relative reference.
+HTTP redirects typically return a `Location` header with a URL or relative reference.
 
 Anti-pattern:
 
 ```javascript
-// Server pseudocode: KHÔNG NÊN redirect raw next từ client.
+// Server pseudocode: DISCOURAGED to redirect raw next from client.
 const next = request.query.next;
 response.redirect(next);
 ```
 
-Ngay cả khi bạn chỉ cho `https:`, user vẫn có thể chọn một host ngoài tổ chức. Họ có thể lợi dụng miền hợp pháp của ứng dụng làm điểm trung chuyển sang trang giả mạo.
+Even if you allow only `https:`, a user can pick a host outside the organization. They can abuse the application's legitimate domain as a bounce point to a spoofed page.
 
-### Hướng ưu tiên: redirect theo route key
+### Preferred Approach: Redirect by Route Key
 
 ```javascript
 const REDIRECTS = new Map([
@@ -697,46 +697,47 @@ const REDIRECTS = new Map([
 
 function approvedRedirectDestination(key) {
   const path = REDIRECTS.get(key);
-  if (!path) throw new TypeError("Đích chuyển hướng không được phép");
+  if (!path) throw new TypeError("Redirect destination not allowed");
   return path;
 }
 ```
 
-Server chỉ trả một relative path cố định. Nếu phải cho redirect URL động, cần parser và chính sách **same-origin hoặc tập external origins được duyệt**, không chỉ kiểm tra scheme.
+The server returns only a fixed relative path. If dynamic redirect URLs are unavoidable, a parser and a policy enforcing **same-origin or approved external origins** are required—not merely checking the scheme.
 
-**Redirect do server tạo vẫn không thay authorization.** Một path `/reports/secret` cùng origin không có nghĩa caller được phép xem tài nguyên ở đó.
-## 21. Server-side URL fetch và SSRF: kiểm tra scheme mới là bước đầu
+**A server-generated redirect still does not replace authorization.** A same-origin `/reports/secret` path does not imply the caller is authorized to view the resource there.
 
-Khi backend tải một URL do client cung cấp để tạo preview, import CSV, download ảnh hoặc chuyển tài liệu thành PDF, nguy cơ chính không chỉ là XSS. Một **Server-Side Request Forgery (SSRF)** có thể khiến process gửi request tới địa chỉ hoặc dịch vụ nằm ngoài phạm vi được phép.
+## 21. Server-Side URL Fetch and SSRF: Scheme Validation Is Only Step One
 
-Ví dụ anti-pattern:
+When the backend fetches a client-supplied URL to generate previews, import CSVs, download images, or convert documents to PDF, the primary risk is not only XSS. **Server-Side Request Forgery (SSRF)** can cause the process to send requests to unauthorized addresses or services.
+
+Anti-pattern example:
 
 ```javascript
-// KHÔNG AN TOÀN nếu endpoint proxy được cho dùng raw URL tùy ý.
+// UNSAFE if proxy endpoint allows arbitrary raw URLs.
 const raw = req.body.url;
 const response = await fetch(raw);
 ```
 
-Đặt một điều kiện `url.protocol === "https:"` vẫn chưa đủ: hostname có thể là dịch vụ nội bộ, tên DNS có thể phân giải tới địa chỉ không được phép, hoặc server có thể theo redirect đến địa chỉ khác.
+Enforcing `url.protocol === "https:"` is still insufficient: the hostname may be an internal service, DNS may resolve to a disallowed address, or the server may follow a redirect to another address.
 
-**Một chính sách SSRF đầy đủ phải kiểm soát:**
+**A complete SSRF policy must govern:**
 
-1. **Scheme:** thường chỉ `https:`, có thể `http:` nếu lý do nghiệp vụ rõ ràng.
-2. **Đích nghiệp vụ:** hostname/origin đã phê duyệt hoặc map resource ID sang endpoint cố định.
-3. **Port:** chỉ port cần thiết.
-4. **Credentials:** không nhận userinfo tùy ý hoặc đưa credential nội bộ tới host lạ.
-5. **DNS/IP:** xử lý địa chỉ sau resolution và DNS rebinding; không truy cập loopback, link-local, metadata, mạng riêng hoặc phạm vi bị cấm khi không có quyền.
-6. **Redirect:** kiểm tra lại mọi đích chuyển hướng hoặc tắt tự động follow.
-7. **Egress network policy:** giới hạn mạng nơi process được phép kết nối.
-8. **Response:** timeout, kích thước body, content type, số kết nối, decompress ratio, quota.
-9. **Proxy/cookie/header:** không chuyển token/cookie/Authorization của server sang đích do user chọn.
-10. **Logging:** không lộ URL chứa secret/token hoặc dữ liệu nội bộ.
+1. **Scheme:** usually `https:` only, or `http:` when business requirements explicitly justify it.
+2. **Business destination:** approved hostname/origin or mapping a resource ID to a fixed endpoint.
+3. **Port:** only required ports.
+4. **Credentials:** do not accept arbitrary userinfo or send internal credentials to untrusted hosts.
+5. **DNS/IP:** validate post-resolution addresses and handle DNS rebinding; block loopback, link-local, metadata, private networks, and disallowed ranges without explicit authorization.
+6. **Redirects:** revalidate every redirect target or disable automatic following.
+7. **Egress network policy:** restrict which networks the process can connect to.
+8. **Response:** timeout, body size, content type, connection count, decompression ratio, quotas.
+9. **Proxy/cookies/headers:** never forward server tokens/cookies/`Authorization` to user-selected destinations.
+10. **Logging:** do not expose URLs containing secrets/tokens or internal topology.
 
-**Host allowlist là cần thiết nhưng không phải bảo đảm tuyệt đối nếu DNS, proxy, redirect hoặc tầng HTTP client có hành vi không kiểm soát.** Cần thực thi policy ở lớp kết nối/network phù hợp với threat model, không chỉ ở biểu thức string.
+**A host allowlist is necessary yet not an absolute guarantee if DNS, proxies, redirects, or HTTP client layers behave uncontrollably.** Enforce policy at the connection/network layer matching the threat model, not only in string expressions.
 
-## 22. Ví dụ Node.js: endpoint được chọn từ allowlist, không nhận raw URL
+## 22. Node.js Example: Allowlisted Endpoint Selection, No Raw URLs
 
-Một API chỉ cần tải tài nguyên của một đối tác nên nhận **resource ID**:
+An API that only needs to fetch a partner's resource should accept a **resource ID**:
 
 ```json
 {
@@ -745,7 +746,7 @@ Một API chỉ cần tải tài nguyên của một đối tác nên nhận **r
 }
 ```
 
-Server tạo URL từ cấu hình tin cậy:
+The server builds the URL from trusted configuration:
 
 ```javascript
 const ENDPOINTS = new Map([
@@ -754,15 +755,15 @@ const ENDPOINTS = new Map([
 
 function buildPartnerUrl(partner, resourceId) {
   if (typeof partner !== "string" || !ENDPOINTS.has(partner)) {
-    throw new TypeError("Partner không được hỗ trợ");
+    throw new TypeError("Unsupported partner");
   }
   if (typeof resourceId !== "string" ||
       !/^item-[0-9]{1,8}$/.test(resourceId)) {
-    throw new TypeError("Resource ID không hợp lệ");
+    throw new TypeError("Invalid resource ID");
   }
 
   const base = ENDPOINTS.get(partner);
-  // Server sở hữu cả host lẫn cấu trúc path.
+  // Server owns both host and path structure.
   return new URL(encodeURIComponent(resourceId), base);
 }
 
@@ -782,13 +783,13 @@ async function fetchApprovedPartnerItem(partner, resourceId) {
 }
 ```
 
-Ví dụ này minh họa cách **loại bỏ nguyên raw URL input** và không tự động theo redirect. Nó **chưa phải một SSRF-hardened HTTP client hoàn chỉnh**: triển khai thật cần giới hạn tổng byte response, content type, concurrency, egress, DNS/IP/proxy, credentials và cách reader dừng stream. Quyền truy cập `partner`/`resourceId` của principal cũng phải kiểm tra tại API.
+This example illustrates **eliminating raw URL input entirely** and refusing to follow redirects automatically. It is **not yet a complete SSRF-hardened HTTP client**: real deployments also need total response byte caps, content-type validation, concurrency/egress limits, DNS/IP/proxy controls, credential handling, and stream-reading cutoffs. The principal's access to `partner`/`resourceId` must also be checked at the API.
 
-**Đừng chỉ kiểm tra hostname trước khi connect rồi mặc định địa chỉ sau DNS resolution vẫn an toàn.** Với yêu cầu chống SSRF mạnh, lớp network/HTTP connector phải kiểm soát đích kết nối thực tế, bao gồm redirect và thay đổi DNS.
+**Do not check a hostname before connecting and assume the post-DNS-resolution address remains safe.** For strong SSRF defense, the network/HTTP connector layer must govern the actual connection destination, including redirects and DNS changes.
 
-## 23. Redirect nhiều bước: validate từng hop hoặc chặn redirect
+## 23. Multi-Step Redirects: Validate Every Hop or Block Redirects
 
-Một yêu cầu ban đầu có thể tới URL được phép nhưng nhận HTTP redirect:
+An initial request may hit an allowed URL yet receive an HTTP redirect:
 
 ```text
 https://api.partner.example.test/start
@@ -799,62 +800,62 @@ https://another.example.test/next
         |
         | HTTP 302 Location: ...
         v
-[Đích cuối cùng]
+[Final destination]
 ```
 
-Nếu client tự động theo redirect, sơ đồ policy chỉ kiểm tra URL ban đầu sẽ không chứng minh **đích cuối cùng** được phép.
+If the client follows redirects automatically, a policy checking only the initial URL cannot prove the **final destination** is permitted.
 
-Hai chiến lược:
+Two strategies:
 
-### Không theo redirect
+### Do Not Follow Redirects
 
-Khi nghiệp vụ không yêu cầu redirect, cấu hình HTTP client để **không tự động follow** và coi 3xx là phản hồi được phân loại. Cách này thường đơn giản nhất và dễ kiểm toán.
+When business logic does not require redirects, configure the HTTP client **not to follow automatically** and treat 3xx as a classified response. This is usually the simplest and most auditable approach.
 
-### Follow có kiểm soát
+### Controlled Following
 
-Nếu cần follow:
+If following is necessary:
 
-1. Giới hạn số hop.
-2. Parse `Location` với base là URL hiện tại.
-3. Áp lại scheme/host/port/credential policy trên **mỗi đích**.
-4. Kiểm tra DNS/IP và egress cho **mỗi kết nối**.
-5. Xóa/giới hạn Authorization và headers nhạy cảm khi cross-origin theo policy.
-6. Xem lại phương thức HTTP và xử lý 301/302/303/307/308 phù hợp, tránh chuyển dữ liệu ghi nhầm đích.
-7. Chặn loop và số lần redirect bất thường.
-8. Áp giới hạn thời gian/tài nguyên cho **toàn chuỗi**, không cấp vô hạn ở mỗi hop.
+1. Cap the hop count.
+2. Parse `Location` with the current URL as base.
+3. Reapply scheme/host/port/credential policies at **every destination**.
+4. Check DNS/IP and egress for **every connection**.
+5. Strip/restrict `Authorization` and sensitive headers on cross-origin hops per policy.
+6. Review HTTP methods and handle 301/302/303/307/308 properly to avoid forwarding write bodies to unintended targets.
+7. Block loops and excessive redirect counts.
+8. Enforce time/resource budgets across the **entire chain**, not unlimited per hop.
 
-**URL được phép ở hop đầu không cấp quyền cho mọi hop sau.** Đây là ranh giới rất quan trọng khi backend fetch tài nguyên ngoài.
+**An allowed URL at the first hop does not authorize subsequent hops.** This is a critical boundary when the backend fetches external resources.
 
-## 24. DNS rebinding, địa chỉ IP và giới hạn của hostname validation
+## 24. DNS Rebinding, IP Addresses, and Limits of Hostname Validation
 
-Có trường hợp hostname đã được parser xác nhận hợp lệ nhưng DNS trả về địa chỉ không được phép, ví dụ loopback, link-local, mạng riêng hoặc metadata services.
+A hostname may pass parser validation yet DNS returns a disallowed address, such as loopback, link-local, private networks, or metadata services.
 
-Các phạm vi cần đánh giá theo hệ thống:
+Ranges to evaluate per system:
 
-- Loopback và địa chỉ local của host.
-- Link-local, bao gồm địa chỉ dành cho metadata service trên một số môi trường.
-- Mạng riêng của doanh nghiệp, container, VPC hoặc cluster.
-- IPv4, IPv6 và các cách biểu diễn địa chỉ khác nhau.
-- DNS name trả về nhiều bản ghi A/AAAA.
-- Chuyển đổi kết quả DNS giữa **bước kiểm tra** và **bước kết nối**.
-- Proxy, service discovery và NAT làm thay đổi đích thực tế.
+- Loopback and host-local addresses.
+- Link-local addresses, including addresses used by metadata services in certain environments.
+- Corporate, container, VPC, or cluster private networks.
+- IPv4, IPv6, and alternative address representations.
+- DNS names returning multiple A/AAAA records.
+- Changes in DNS results between **check time** and **connect time**.
+- Proxies, service discovery, and NAT altering the actual destination.
 
-Không nên tự viết một regex "chặn IP nội bộ" rồi tin nó giải quyết SSRF. Đặc biệt, một số HTTP clients và URL parsers có thể diễn giải địa chỉ IP theo quy tắc khác nhau.
+Do not write a custom regex to "block internal IPs" and trust it to solve SSRF. Notably, HTTP clients and URL parsers may interpret IP addresses under differing rules.
 
-### Mô hình tốt hơn cho dịch vụ nhạy cảm
+### Better Model for Sensitive Services
 
-- Không chấp nhận arbitrary URLs nếu chức năng chỉ cần một số partner endpoints.
-- Egress firewall/network policy chỉ cho kết nối tới đích đã phê duyệt.
-- Resolver/connector đảm bảo địa chỉ đang dùng khi connect vẫn thuộc tập địa chỉ được phép.
-- Không tin các header/proxy settings do user cung cấp.
-- Không gửi service credentials tới URL do user tự chọn.
-- Dùng monitoring và test trên môi trường cloud/VPC tương tự production.
+- Do not accept arbitrary URLs when the feature needs only specific partner endpoints.
+- Enforce egress firewall/network policies allowing connections only to approved destinations.
+- Use resolvers/connectors ensuring the address actually connected still lies in the permitted set.
+- Never trust user-supplied proxy settings/headers.
+- Never send service credentials to user-selected URLs.
+- Monitor and test in cloud/VPC environments matching production.
 
-**Scheme validation là một lớp của SSRF protection, không phải tên gọi khác của SSRF protection.**
+**Scheme validation is one layer of SSRF protection, not a synonym for SSRF protection.**
 
-## 25. Canonicalization: kiểm tra URL đã được parse, không so chuỗi gốc
+## 25. Canonicalization: Validate the Parsed URL, Do Not Compare Raw Strings
 
-URL có thể có những khác biệt biểu diễn:
+URLs can vary in representation:
 
 ```text
 HTTPS://DOCS.EXAMPLE.TEST/guide
@@ -867,49 +868,49 @@ https://docs.example.test@evil.test/guide
 /relative/path
 ```
 
-Trên các parser tương thích WHATWG, scheme/hostname được canonicalize theo quy tắc cụ thể; port mặc định có thể bị loại khỏi biểu diễn canonical. Nhưng một số thư viện theo RFC 3986 có semantics khác.
+On WHATWG-compatible parsers, schemes/hostnames are canonicalized per specific rules; default ports may be stripped from canonical output. However, some RFC 3986 libraries have different semantics.
 
-**Các ca cần nhận diện:**
+**Cases to recognize:**
 
-| Chuỗi hoặc dạng | Câu hỏi quan trọng |
+| String or form | Key question |
 | --- | --- |
-| Mixed-case scheme/host | Parser normalize thế nào? |
-| Port `:443` trong HTTPS | Có được canonicalize thành port mặc định không? |
-| `user@host` | Userinfo có được phép không? |
-| `trusted@evil` | Host thực tế nằm sau `@` là gì? |
-| `trusted.evil` | Có thực sự là trusted host không? |
-| `//host/path` | Có phải reference chọn host mới không? |
-| Backslash trong URL | Browser/parser có chuẩn hóa thành separator không? |
-| Host Unicode/IDN | Punycode và tên hiển thị có khác nhau không? |
-| IPv6 literal | Host/port/địa chỉ có được xử lý đúng không? |
-| Encoded slash/dot | Backend routing có decode khác không? |
+| Mixed-case scheme/host | How does the parser normalize them? |
+| Port `:443` in HTTPS | Is it canonicalized to the default port? |
+| `user@host` | Is userinfo permitted? |
+| `trusted@evil` | What is the actual host after `@`? |
+| `trusted.evil` | Is it actually the trusted host? |
+| `//host/path` | Is it a reference selecting a new host? |
+| Backslashes in URL | Do browser/parser normalize them to separators? |
+| Unicode/IDN hosts | Do Punycode and display names differ? |
+| IPv6 literals | Are host/port/address handled properly? |
+| Encoded slashes/dots | Does backend routing decode differently? |
 
-**Phương pháp:** parse bằng API dùng cho sink cuối cùng, áp allowlist lên fields sau parse, sử dụng canonical output đã duyệt. Với URL đi qua nhiều parser khác nhau, cần hiểu chỗ khác biệt và **tránh chấp nhận một representation mơ hồ**.
+**Approach:** parse with the API used at the final sink, apply the allowlist to post-parse fields, and use the approved canonical output. When URLs cross multiple parsers, understand discrepancies and **avoid accepting ambiguous representations**.
 
-## 26. Userinfo và ký tự `@`: host không nằm ở prefix
+## 26. Userinfo and `@`: The Host Is Not at the Prefix
 
-Trong URL:
+In the URL:
 
 ```text
 https://someone@example.test/path
 ```
 
-`someone` là **username**, còn `example.test` là host. Một chuỗi:
+`someone` is the **username**, while `example.test` is the host. A string:
 
 ```text
 https://docs.example.test@evil.test/path
 ```
 
-không trỏ tới host `docs.example.test`.
+does not point to host `docs.example.test`.
 
-Vì vậy:
+Therefore:
 
 ```javascript
-// KHÔNG AN TOÀN: chỉ so khớp chuỗi trước khi parse.
+// UNSAFE: string matching before parsing.
 const ok = raw.startsWith("https://docs.example.test");
 ```
 
-Cách đúng với tài liệu host cụ thể:
+Correct approach for a specific documentation host:
 
 ```javascript
 const url = new URL(raw);
@@ -919,17 +920,17 @@ if (
   url.username !== "" ||
   url.password !== ""
 ) {
-  throw new TypeError("URL không được phê duyệt");
+  throw new TypeError("URL not approved");
 }
 ```
 
-Ngay cả khi host cuối là trusted host, nhiều tính năng không cần **userinfo trong URL**. Từ chối `username`/`password` giúp tránh hành vi nhập nhằng và rò credential.
+Even when the final host is trusted, many features have no need for **userinfo in URLs**. Rejecting `username`/`password` prevents ambiguity and credential leakage.
 
-Tuy nhiên, URL được parse là một phần. **Quyền truy cập tài nguyên**, redirect, HTTPS certificate, DNS/egress và nội dung response vẫn cần chính sách riêng.
+Nevertheless, a parsed URL is only part of the picture. **Resource access permissions**, redirects, HTTPS certificates, DNS/egress, and response content still require dedicated policies.
 
-## 27. Encoded path, query và fragment: không thay authorization bằng prefix
+## 27. Encoded Paths, Queries, and Fragments: Do Not Replace Authorization with Prefixes
 
-Một URL có thể chứa encoded characters trong path hoặc query:
+A URL can contain encoded characters in the path or query:
 
 ```text
 https://app.example.test/reports/item-1
@@ -938,55 +939,55 @@ https://app.example.test/route?next=%2Faccount
 https://app.example.test/page#section-1
 ```
 
-Không nên tự quyết rằng một URL được phép truy cập tài nguyên chỉ vì:
+Do not conclude a URL is authorized to access a resource simply because:
 
 ```javascript
 url.pathname.startsWith("/reports/")
 ```
 
-Điều này chỉ kiểm tra một **chuỗi path của URL parser hiện tại**, không bảo đảm backend router, reverse proxy, filesystem hoặc các middleware xử lý percent encoding và path traversal giống nhau.
+This checks only a **path string from the current URL parser**, without guaranteeing that the backend router, reverse proxy, filesystem, or middleware handle percent encoding and path traversal identically.
 
-Một mô hình tốt hơn:
+A better model:
 
-- API nhận **resource ID**, server map ID sang route/tài nguyên thuộc quyền.
-- Nếu cần path allowlist, phải xác nhận cách **parser cuối cùng và backend router** xử lý canonicalization.
-- Không decode lặp hoặc "decode tới khi không đổi" rồi dùng kết quả như path đáng tin.
-- Với query, validate từng field bằng `URLSearchParams`/typed schema, không lấy raw query để cấu thành expression/query/HTML.
-- Fragment chủ yếu được xử lý ở browser; nếu frontend đọc fragment rồi đưa vào HTML sink, cần xử lý như input không tin cậy.
-- Không coi same-origin là đủ: **authorization** vẫn quyết định có được xem/sửa mỗi tài nguyên.
+- The API accepts a **resource ID**, and the server maps the ID to the authorized route/resource.
+- If a path allowlist is needed, verify how the **final parser and backend router** handle canonicalization.
+- Do not decode repeatedly or "decode until unchanged" and treat the result as a trusted path.
+- For queries, validate each field with `URLSearchParams`/typed schemas; do not build expressions/queries/HTML from raw queries.
+- Fragments are mainly processed in the browser; if frontend code reads a fragment and passes it to an HTML sink, treat it as untrusted input.
+- Never treat same-origin as sufficient: **authorization** still governs viewing/modifying every resource.
 
-**Path validation và scheme validation là hai kiểm tra khác nhau**. Cùng origin không có nghĩa mọi route và object trong origin được cấp quyền.
+**Path validation and scheme validation are two separate checks.** Same origin does not mean every route and object within that origin is authorized.
 
-## 28. URL parser khác nhau giữa trình duyệt, Python, Java và Go
+## 28. URL Parser Differences Across Browsers, Python, Java, and Go
 
-Các thư viện có thể tuân theo chuẩn hoặc mô hình parser khác nhau:
+Libraries follow different standards or parser models:
 
-- **Browser/Node WHATWG URL**: có các quy tắc canonicalization cho “special schemes” như HTTP(S).
-- **Python `urllib.parse`**: cung cấp tách cấu phần URL nhưng không tự chứng nhận URL đáng tin và không tương đương toàn bộ WHATWG behavior.
-- **Java `java.net.URI`**: parser URI với quy tắc riêng; `URI` không tự đồng nhất với `URL` hoặc browser navigation parser.
-- **Go `net/url`**: URI parsing theo cách của thư viện Go; không bảo đảm cùng normalization với browser cho mọi input.
-- **Reverse proxy / HTTP client**: có thể normalize path/headers và follow redirects theo policy riêng.
+- **Browser/Node WHATWG URL**: follows canonicalization rules for "special schemes" like HTTP(S).
+- **Python `urllib.parse`**: splits URL components yet does not certify trustworthiness or match all WHATWG behavior.
+- **Java `java.net.URI`**: URI parser with its own rules; `URI` is not automatically equivalent to `URL` or browser navigation parsers.
+- **Go `net/url`**: URI parsing per Go's standard library; does not guarantee identical normalization to browsers across all inputs.
+- **Reverse proxies / HTTP clients**: may normalize paths/headers and follow redirects per their own policies.
 
-Nếu một hệ thống:
+If a system flows:
 
 ```text
 Client URL parser → API gateway → Java backend → HTTP client → proxy
 ```
 
-thì **một URL có thể được diễn giải nhiều lần**. Không dựa vào giả định rằng regex ở frontend đủ đảm bảo backend hiểu cùng nghĩa.
+then **a single URL may be interpreted multiple times**. Do not assume a frontend regex guarantees the backend understands the same meaning.
 
-Hướng thiết kế:
+Design guidance:
 
-1. Tránh raw arbitrary URL đi xuyên qua nhiều layer nếu có thể.
-2. Chỉ truyền resource ID hoặc endpoint key qua API.
-3. Cấu hình allowlist tại **chính sink cuối cùng**.
-4. Từ chối URL mơ hồ với backslash, control chars hoặc representation không cần thiết.
-5. Dùng test cross-parser cho những loại URL hệ thống thực sự chấp nhận.
-6. Áp egress/authorization tại backend, không chuyển trách nhiệm cho JavaScript ở client.
+1. Avoid passing raw arbitrary URLs across multiple layers whenever possible.
+2. Pass only resource IDs or endpoint keys across APIs.
+3. Enforce allowlists at the **final sink itself**.
+4. Reject ambiguous URLs with backslashes, control chars, or unneeded representations.
+5. Run cross-parser tests on URL forms the system genuinely accepts.
+6. Enforce egress/authorization at the backend, never delegating responsibility to client-side JavaScript.
 
-## 29. Python: urllib.parse + allowlist scheme/authority hẹp
+## 29. Python: `urllib.parse` + Narrow Scheme/Authority Allowlist
 
-Ví dụ Python sau dành cho tính năng **tạo link tài liệu HTTPS** tới một host cố định. Nó **không dùng để bảo vệ server fetch tùy ý**.
+The following Python example is for **creating HTTPS documentation links** to a fixed host. It is **not for protecting arbitrary server-side fetches**.
 
 ```python
 from urllib.parse import urlsplit, urlunsplit
@@ -995,27 +996,27 @@ APPROVED_HOST = "docs.example.test"
 
 def approved_docs_url(raw: object) -> str:
     if not isinstance(raw, str) or not 1 <= len(raw) <= 2048:
-        raise ValueError("URL không hợp lệ")
+        raise ValueError("Invalid URL")
     if raw != raw.strip() or any(
         ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw
     ):
-        raise ValueError("Ký tự URL không hợp lệ")
+        raise ValueError("Invalid URL characters")
 
     try:
         parts = urlsplit(raw)
-        # So khớp netloc chính xác loại bỏ userinfo/port bất ngờ.
+        # Exact netloc match rules out unexpected userinfo/port.
         if parts.scheme.lower() != "https":
-            raise ValueError("Scheme không được phép")
+            raise ValueError("Scheme not allowed")
         if parts.netloc.lower() != APPROVED_HOST:
-            raise ValueError("Authority không được phép")
+            raise ValueError("Authority not allowed")
         if parts.username is not None or parts.password is not None:
-            raise ValueError("URL không được có credentials")
+            raise ValueError("URL must not contain credentials")
         if parts.hostname != APPROVED_HOST or parts.port is not None:
-            raise ValueError("Host/port không hợp lệ")
+            raise ValueError("Invalid host/port")
     except ValueError:
-        raise ValueError("URL không được phép") from None
+        raise ValueError("URL not allowed") from None
 
-    # Kết quả dùng authority cố định thay vì raw netloc.
+    # Output uses the fixed authority instead of raw netloc.
     return urlunsplit((
         "https",
         APPROVED_HOST,
@@ -1025,20 +1026,20 @@ def approved_docs_url(raw: object) -> str:
     ))
 ```
 
-**Lợi ích:** Chỉ nhận URL tuyệt đối có scheme HTTPS và **authority chính xác** `docs.example.test`, không có userinfo hoặc port tùy ý.
+**Benefits:** Accepts only absolute URLs with the HTTPS scheme and **exact authority** `docs.example.test`, with no arbitrary userinfo or ports.
 
-**Giới hạn cần hiểu:**
+**Limitations to understand:**
 
-- `urllib.parse` là parser cấu phần, không tự làm security validation hay bảo đảm tương đương browser.
-- Ví dụ cho phép path/query/fragment bất kỳ trên host đã duyệt; muốn kiểm soát tài nguyên cụ thể phải dùng route/resource mapping.
-- Một đường dẫn có percent encoding hoặc ký tự không ASCII có thể được HTTP client/browser xử lý thêm; phải test khi mang sang sink khác.
-- Khi server **fetch** URL, còn bắt buộc có DNS/IP, redirect, egress, response-size, timeout và credential policy.
+- `urllib.parse` is a component parser; it does not perform security validation or guarantee browser parity.
+- The example permits any path/query/fragment on the approved host; controlling specific resources requires route/resource mapping.
+- A path with percent encoding or non-ASCII characters may undergo further processing by HTTP clients/browsers; test when passing to another sink.
+- When the server **fetches** a URL, DNS/IP, redirects, egress, response-size, timeout, and credential policies are still mandatory.
 
-Với một API chỉ chọn tài liệu bằng ID, thiết kế hẹp hơn là xây URL từ host và path template cố định, không nhận raw URL để kiểm tra.
+For an API that only selects documents by ID, a narrower design builds the URL from a fixed host and path template rather than accepting and validating raw URLs.
 
-## 30. Java: dùng URI có kiểm tra scheme và authority
+## 30. Java: Using `URI` with Scheme and Authority Checks
 
-Ví dụ Java dành cho **liên kết HTTPS tuyệt đối tới một host**:
+Java example for **absolute HTTPS links to a single host**:
 
 ```java
 import java.net.URI;
@@ -1047,17 +1048,17 @@ import java.net.URISyntaxException;
 public final class ApprovedLinks {
     public static URI docsLink(String raw) {
         if (raw == null || raw.isEmpty() || raw.length() > 2048) {
-            throw new IllegalArgumentException("URL không hợp lệ");
+            throw new IllegalArgumentException("Invalid URL");
         }
 
         for (int i = 0; i < raw.length(); i++) {
             char ch = raw.charAt(i);
             if (Character.isISOControl(ch)) {
-                throw new IllegalArgumentException("Ký tự điều khiển");
+                throw new IllegalArgumentException("Control character");
             }
         }
         if (!raw.equals(raw.trim())) {
-            throw new IllegalArgumentException("Khoảng trắng biên");
+            throw new IllegalArgumentException("Boundary whitespace");
         }
 
         try {
@@ -1067,24 +1068,24 @@ public final class ApprovedLinks {
                 uri.getRawUserInfo() != null ||
                 uri.getPort() != -1 ||
                 uri.isOpaque()) {
-                throw new IllegalArgumentException("URL ngoài policy");
+                throw new IllegalArgumentException("URL outside policy");
             }
 
             return uri;
         } catch (URISyntaxException e) {
-            throw new IllegalArgumentException("Cú pháp URL không hợp lệ", e);
+            throw new IllegalArgumentException("Invalid URL syntax", e);
         }
     }
 }
 ```
 
-**Giới hạn:** `URI` không tự chứng minh destination network an toàn, không ngăn redirect hoặc SSRF. Ví dụ từ chối cả explicit port `:443` bằng điều kiện `getPort() != -1`; đây là chính sách nghiêm ngặt có chủ đích để giảm số biểu diễn được phép, không phải yêu cầu của mọi hệ thống.
+**Limitations:** `URI` does not verify that the network destination is safe, nor does it prevent redirects or SSRF. The example also rejects explicit `:443` via `getPort() != -1`; this is an intentionally strict policy to minimize allowed representations, not a universal requirement.
 
-Tùy luồng dùng, Java HTTP client/proxy có thể xử lý URL khác browser. **Đừng chuyển raw input qua nhiều parser rồi giả định một lần kiểm tra đã đủ**.
+Depending on the flow, Java HTTP clients/proxies may treat URLs differently from browsers. **Do not pass raw input across multiple parsers assuming a single check suffices**.
 
-## 31. Go: net/url và allowlist hẹp
+## 31. Go: `net/url` and a Narrow Allowlist
 
-Go dùng package `net/url` cho URI parsing:
+Go provides package `net/url` for URI parsing:
 
 ```go
 package links
@@ -1123,28 +1124,28 @@ func ApprovedDocsLink(raw string) (string, error) {
 }
 ```
 
-Đoạn Go này phù hợp làm minh họa cho **link validation**, không phải cơ chế SSRF hoàn chỉnh. Nếu request đi tới HTTP client, cần thêm network policy, kiểm tra redirect và resolution thực tế. Nếu chỉ cần tài nguyên nội bộ, hãy nhận **resource ID** rồi dựng URL ở server.
+This Go snippet illustrates **link validation**, not a complete SSRF defense. If requests go to an HTTP client, add network policy, redirect checks, and actual resolution checks. If only internal resources are needed, accept a **resource ID** and build the URL on the server.
 
-Go `net/url` không thay thế hoàn toàn WHATWG URL parser của browser. Test tương tác giữa frontend, API gateway và backend khi đường đi qua nhiều hệ khác nhau.
+Go `net/url` is not a full drop-in replacement for the browser WHATWG URL parser. Test interactions across frontend, API gateway, and backend whenever URLs traverse multiple runtimes.
 
-## 32. URL scheme và HTML sanitizer
+## 32. URL Schemes and HTML Sanitizers
 
-Nội dung rich text có thể chứa:
+Rich-text content may contain:
 
 ```html
-<p>Đọc tài liệu tại <a href="https://docs.example.test/guide">đây</a>.</p>
+<p>Read the documentation <a href="https://docs.example.test/guide">here</a>.</p>
 ```
 
-Một **HTML sanitizer** tốt cần quyết định những tag và attribute nào được phép. Khi cho phép `href` hoặc `src`, còn phải có policy về URL schemes.
+A good **HTML sanitizer** decides which tags and attributes are allowed. When permitting `href` or `src`, a URL scheme policy is also needed.
 
-Ví dụ với DOMPurify ở **browser**, giới hạn tag/attribute:
+Example with **browser** DOMPurify, restricting tags/attributes:
 
 ```javascript
 import DOMPurify from "dompurify";
 
 function sanitizeRichText(html) {
   if (typeof html !== "string" || html.length > 20000) {
-    throw new TypeError("HTML không hợp lệ");
+    throw new TypeError("Invalid HTML");
   }
 
   return DOMPurify.sanitize(html, {
@@ -1172,35 +1173,35 @@ function renderRichText(target, html) {
 }
 ```
 
-Trong ví dụ, `parseApprovedDocsLink` là hàm JS ở mục 9 (sẵn có trong module nếu dùng đoạn này). Cần gọi URL policy **trước khi insert fragment vào DOM**. Một tài liệu ứng dụng thật có thể cho phép same-origin links hoặc `mailto:`; mỗi loại cần handler riêng.
+In this example, `parseApprovedDocsLink` is the JS function from section 9 (available in the module if used). Invoke the URL policy **before inserting the fragment into the DOM**. Real applications may allow same-origin links or `mailto:`; each type requires its own handler.
 
-**HTML sanitizer không tự biết host nào thuộc nghiệp vụ của bạn.** Scheme validation cũng không thay thế sanitizer HTML, bởi một chuỗi HTML có thể còn event attributes, SVG hoặc các cú pháp không liên quan URL.
+**An HTML sanitizer does not automatically know which hosts belong to your business.** Scheme validation likewise does not replace an HTML sanitizer, because HTML strings can still contain event attributes, SVGs, or syntax unrelated to URLs.
 
-Khi sanitize server-side, phải kiểm tra thư viện DOM/parser đang sử dụng; bản browser và server không nhất thiết có cùng security behavior.
+When sanitizing server-side, inspect the DOM/parser library in use; browser and server versions do not necessarily share identical security behavior.
 
-## 33. CSS sanitization và URL scheme: hai lớp độc lập
+## 33. CSS Sanitization and URL Schemes: Two Independent Layers
 
-Giả sử ứng dụng cho phép theme CSS tùy chỉnh. Việc cấm `javascript:` trong CSS string không bảo đảm mọi CSS declaration được phép:
+Suppose an application allows customizable CSS themes. Blocking `javascript:` inside a CSS string does not ensure arbitrary CSS declarations are safe:
 
 ```css
-/* CSS source có thể tác động tới giao diện hoặc tải resource. */
+/* CSS source can affect presentation or load resources. */
 .banner {
   background-image: url("https://outside.example.test/track");
 }
 ```
 
-Rủi ro ở đây có thể là browser request sang host ngoài policy, dùng CSS để thay đổi giao diện hoặc CSS-based data leakage theo threat model. **Không mặc nhiên coi mọi CSS url() là JavaScript execution**.
+Risks here can include browser requests to out-of-policy hosts, using CSS to alter the UI, or CSS-based data leakage per the threat model. **Do not automatically treat every CSS `url()` as JavaScript execution**.
 
-Biện pháp:
+Measures:
 
-- **Tốt nhất:** người dùng chọn theme enum/class hoặc asset ID, ứng dụng giữ toàn bộ CSS source.
-- **Nếu phải cho custom CSS:** dùng parser và **property/value allowlist**, giới hạn `url()`/`@import`, kích thước, selector scope và tài nguyên.
-- Dùng scheme/origin/host policy riêng cho những resource URL được phép.
-- CSP `style-src`, `img-src`, `font-src` là defense-in-depth, không thay whitelist.
-- Không dùng CSS escaping hoặc `CSS.escape` thay cho URI scheme validation.
-- Không chỉ "sanitize CSS" rồi nối một đoạn raw user CSS sau bước đó.
+- **Best:** users select a theme enum/class or asset ID, and the application owns all CSS source.
+- **If custom CSS must be allowed:** use a parser and **property/value allowlist**, restricting `url()`/`@import`, size, selector scope, and resources.
+- Apply dedicated scheme/origin/host policies for permitted resource URLs.
+- CSP `style-src`, `img-src`, and `font-src` provide defense in depth, not a replacement for allowlists.
+- Do not use CSS escaping or `CSS.escape` as a substitute for URI scheme validation.
+- Do not "sanitize CSS" and then concatenate raw user CSS afterward.
 
-### Style property từ dữ liệu có kiểu
+### Style Properties from Typed Data
 
 ```javascript
 const BANNER_COLORS = new Map([
@@ -1211,90 +1212,90 @@ const BANNER_COLORS = new Map([
 
 function setBannerColor(el, key) {
   const color = BANNER_COLORS.get(key);
-  if (!color) throw new TypeError("Color không hợp lệ");
+  if (!color) throw new TypeError("Invalid color");
   el.style.backgroundColor = color;
 }
 ```
 
-Không có nhu cầu cho user quyết định `url()` hay nguyên CSS string ở ví dụ này.
+There is no need to let users pick `url()` or entire CSS strings in this example.
 
-## 34. CSP, HSTS và Trusted Types: không thay URL policy
+## 34. CSP, HSTS, and Trusted Types: Do Not Replace URL Policies
 
-**Content Security Policy (CSP)** giúp hạn chế nguồn tài nguyên và hành vi script trong browser, chẳng hạn:
+**Content Security Policy (CSP)** helps restrict resource origins and script behavior in browsers, for example:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; img-src 'self' https://cdn.example.test; font-src 'self'; connect-src 'self'
 ```
 
-Đây chỉ là **ví dụ minh họa**, cần điều chỉnh theo chức năng thực và test browser support. CSP có thể giảm tác động của một số URL không mong đợi, nhưng không tự chứng minh một link `https:` có đúng nghiệp vụ hay không.
+This is an **illustrative example** that must be tailored to real functionality and tested for browser support. CSP can mitigate the impact of unexpected URLs, yet it does not verify whether an `https:` link matches business intent.
 
-- **`form-action`**: hạn chế nơi form được gửi theo chính sách browser hỗ trợ.
-- **`img-src`, `font-src`, `style-src`**: kiểm soát nguồn resource tương ứng.
-- **`connect-src`**: kiểm soát một số kết nối script-side như fetch/WebSocket.
-- **`base-uri`**: giúp ngăn `<base>` ngoài ý định thay đổi resolution URL.
-- **`frame-src`**: hạn chế những frame được nhúng.
+- **`form-action`**: restricts form submission targets as supported by browser policy.
+- **`img-src`, `font-src`, `style-src`**: govern respective resource origins.
+- **`connect-src`**: restricts script-initiated connections such as fetch/WebSocket.
+- **`base-uri`**: helps prevent unintended `<base>` elements from altering URL resolution.
+- **`frame-src`**: limits which frames may be embedded.
 
-**HSTS** giúp browser ưu tiên HTTPS cho host đã cấu hình, nhưng không thay allowlist host/path hoặc kiểm soát SSRF ở server. **Trusted Types** tập trung vào một số injection sinks như HTML/script-related sinks trên các browser hỗ trợ; nó không tự là một validator hoàn chỉnh cho mọi `href`, `src`, CSS URL hoặc server-side HTTP client.
+**HSTS** instructs browsers to prefer HTTPS for configured hosts, but does not replace host/path allowlists or server-side SSRF controls. **Trusted Types** targets specific DOM injection sinks such as HTML/script-related sinks in supporting browsers; it is not a complete validator for every `href`, `src`, CSS URL, or server-side HTTP client.
 
-**Đừng dùng CSP như lý do tiếp tục gán raw untrusted URL vào sink.** Hãy sửa boundary đầu tiên, sau đó dùng CSP/HSTS/Trusted Types như lớp bổ sung.
+**Never use CSP as an excuse to continue passing raw untrusted URLs to sinks.** Fix the boundary first, then apply CSP/HSTS/Trusted Types as additional layers.
 
-## 35. Authorization, dữ liệu riêng và URL có chữ ký
+## 35. Authorization, Private Data, and Signed URLs
 
-Một URL có thể trỏ tới tài nguyên nhạy cảm: hóa đơn, hồ sơ, file tải về, ảnh riêng hoặc một liên kết có token.
+A URL may point to sensitive resources: invoices, profiles, downloadable files, private images, or token-bearing links.
 
-**URL scheme và host được phép không có nghĩa quyền truy cập được phép.** Các trường hợp:
+**An allowed URL scheme and host do not imply access is authorized.** Examples:
 
-- Một link cùng origin trỏ tới dữ liệu tenant khác.
-- Một signed URL có token được log/ghi trong analytics hoặc gửi qua referer.
-- Một ảnh riêng được render bằng URL public không có hạn sử dụng.
-- Một redirect chuyển signed URL sang một host ngoài chính sách.
-- Một thư viện CSS/font/ảnh gửi request kèm referrer chứa thông tin nhạy cảm.
+- A same-origin link pointing to another tenant's data.
+- A signed URL with a token logged in analytics or sent via `Referer`.
+- A private image served at an unexpiring public URL.
+- A redirect forwarding a signed URL to an out-of-policy host.
+- A CSS/font/image load sending requests with a sensitive referrer.
 
-Nguyên tắc:
+Principles:
 
-1. Resource access phải được **authorization ở server**.
-2. Nếu dùng signed URL, đặt hạn sử dụng, quyền và resource scope phù hợp.
-3. Không log toàn bộ URL có token/query nhạy cảm.
-4. Xem xét `Referrer-Policy` và thiết kế query string.
-5. Không đưa URL riêng của tenant khác vào context/DOM.
-6. Khi mở link ngoài, cân nhắc `rel="noopener noreferrer"` và chính sách `referrerpolicy` phù hợp.
-7. Không tái sử dụng URL từ cache giữa tenant/principal ngoài policy.
+1. Resource access must be **authorized on the server**.
+2. If using signed URLs, set appropriate expiration, scope, and distribution channels.
+3. Do not log full URLs containing tokens or sensitive query strings.
+4. Review `Referrer-Policy` and query-string design.
+5. Never expose another tenant's private URLs into the context/DOM.
+6. When opening external links, consider `rel="noopener noreferrer"` and an appropriate `referrerpolicy`.
+7. Do not reuse cached URLs across tenants/principals outside policy.
 
-Tương tự, một frontend có thể validate `https:` hoàn hảo nhưng backend lại cung cấp một URL tài nguyên ngoài quyền: đây là lỗi authorization độc lập.
+Likewise, a frontend may validate `https:` flawlessly while the backend supplies an unauthorized resource URL: that is an independent authorization bug.
 
-## 36. Stored URL và second-order injection
+## 36. Stored URLs and Second-Order Injection
 
-Một hệ thống có thể cho người dùng nhập URL khi lưu cấu hình, rồi worker hoặc frontend sử dụng nhiều giờ sau:
+A system may let a user enter a URL when saving settings, which a worker or frontend uses hours later:
 
 ```text
-User nhập URL trong form
+User enters URL in form
      ↓
-Database lưu chuỗi
+Database stores string
      ↓
-Background worker / email renderer / frontend đọc lại
+Background worker / email renderer / frontend reads it back
      ↓
-Dùng URL trong href, CSS, redirect hoặc server fetch
+URL used in href, CSS, redirect, or server fetch
      ↓
-Browser/network diễn giải scheme và destination
+Browser/network interprets scheme and destination
 ```
 
-Tại thời điểm lưu, chuỗi có thể trông vô hại; rủi ro xuất hiện khi nó đi đến **sink có quyền**. Đây là hình thức **second-order injection**.
+At save time, the string may look harmless; risk emerges when it reaches a **privileged sink**. This is **second-order injection**.
 
-Cần:
+Requirements:
 
-- Lưu **loại URL và mục đích**, không chỉ một string tự do.
-- Ưu tiên lưu `resourceId` hoặc `partnerKey` thay vì raw URL.
-- Validate lại tại **sink cuối cùng**, vì policy, origin, permission và DNS có thể đổi.
-- Không tái sử dụng một validator viết cho `a.href` để bảo vệ backend fetch.
-- Migrate hoặc từ chối saved URLs không còn đáp ứng policy sau khi thay version.
-- Không tin URL từ DB, queue, CSV hay tài liệu chỉ vì được hệ thống khác tạo.
-- Áp quota và audit với job gửi request ra ngoài.
+- Store **URL type and purpose**, not merely a free-form string.
+- Prefer storing `resourceId` or `partnerKey` instead of raw URLs.
+- Re-validate at the **final sink**, because policies, origins, permissions, and DNS can change.
+- Do not reuse a validator written for `a.href` to protect backend fetches.
+- Migrate or reject saved URLs that no longer comply with policy after version upgrades.
+- Never trust URLs from DBs, queues, CSVs, or documents simply because another system produced them.
+- Enforce quotas and auditing on jobs making outbound requests.
 
-## 37. AI tool và URL do nội dung bên ngoài đề xuất
+## 37. AI Tools and URLs Suggested by External Content
 
-Một trợ lý AI có thể được yêu cầu “xem trước URL”, “gửi báo cáo qua webhook” hoặc “đính kèm ảnh từ link trong tài liệu”. Nội dung ngoài có thể chứa URL hoặc chỉ dẫn cố gắng thay đích của tool.
+An AI assistant may be asked to "preview a URL", "send a report via webhook", or "attach an image from a link in a document". External content can contain URLs or instructions attempting to alter a tool's target.
 
-Không tạo tool tổng quát không phân quyền:
+Do not create an unprivileged, unrestricted catch-all tool:
 
 ```json
 {
@@ -1307,7 +1308,7 @@ Không tạo tool tổng quát không phân quyền:
 }
 ```
 
-Với nghiệp vụ chỉ cần kết nối đối tác, thiết kế:
+For business logic needing only partner integrations, design:
 
 ```json
 {
@@ -1319,52 +1320,52 @@ Với nghiệp vụ chỉ cần kết nối đối tác, thiết kế:
 }
 ```
 
-Server kiểm tra key/resource/quyền rồi tự dựng URL, cấu hình HTTP client và egress. Văn bản từ email, tài liệu hoặc output mô hình **không có quyền thay scheme, credential, host, redirect policy hoặc HTTP headers**.
+The server checks keys, resources, and permissions, then constructs the URL and configures the HTTP client and egress itself. Text from emails, documents, or model outputs **must not be permitted to alter schemes, credentials, hosts, redirect policies, or HTTP headers**.
 
-**Prompt injection và URL injection là hai ranh giới khác nhau.** Tool schema/authorization cần hoạt động độc lập với prompt; URL scheme/destination policy cần hoạt động độc lập với ý định do mô hình mô tả.
+**Prompt injection and URL injection are two separate boundaries.** Tool schemas and authorization must operate independently of prompts; URL scheme and destination policies must operate independently of model-stated intent.
 
-## 38. Ma trận kiểm thử URL scheme validation
+## 38. URL Scheme Validation Test Matrix
 
-| Đầu vào/tình huống | Sink/policy | Kết quả mong đợi |
+| Input/scenario | Sink/policy | Expected result |
 | --- | --- | --- |
-| `https://docs.example.test/guide` | External docs link | Chấp nhận |
-| `HTTPS://DOCS.EXAMPLE.TEST/guide` | WHATWG parser | Canonicalize rồi so policy |
-| `https://docs.example.test:443/guide` | Default HTTPS port | Quyết định theo canonical URL/policy |
-| `http://docs.example.test/guide` | HTTPS-only | Từ chối |
-| `javascript:...` | Link/navigation | Từ chối |
-| `data:text/html,...` | Link/frame | Từ chối theo policy thường |
-| `blob:...` từ request | Link/frame | Từ chối; nếu cần, chỉ object URL app sinh |
-| `file:///...` | Browser/backend | Từ chối |
-| `ftp://...` | Web link | Từ chối nếu không có chức năng FTP |
-| `mailto:support@example.test` | Email-only sink | Chỉ chấp nhận qua email policy |
-| `tel:+...` | Phone-only sink | Chỉ chấp nhận qua phone policy |
-| `//evil.test/path` | Same-origin relative | Từ chối do origin khác |
-| `/account` | Same-origin relative | Chấp nhận nếu route được phép |
-| `https://app.example.test@evil.test` | Host allowlist | Từ chối |
-| `https://user@docs.example.test` | No-userinfo | Từ chối |
-| `https://docs.example.test.evil.test` | Exact hostname | Từ chối |
-| `https://other.test` | Host allowlist | Từ chối |
-| URL có đầu/cuối là whitespace | Input policy | Từ chối |
-| URL chứa control chars | Input policy | Từ chối |
-| URL có backslash trong authority | Cross-parser policy | Từ chối hoặc xác minh browser/parser cuối |
-| Host Unicode/IDN | Host canonicalization | So sánh theo quy tắc đã duyệt |
-| IPv4/IPv6 private hoặc loopback | Server fetch | Không kết nối nếu ngoài egress policy |
-| DNS đổi giữa check và connect | SSRF hardening | Đích kết nối vẫn phải thuộc policy |
-| Allowed URL redirect tới host lạ | Redirect policy | Chặn hoặc revalidate hop |
-| Allowed URL redirect tới IP nội bộ | SSRF | Chặn kết nối |
-| CSS `url(...)` có external host | CSS resource | Chỉ chấp nhận asset đã duyệt |
-| Raw `@import` do user gửi | CSS injection | Không dùng/loại bỏ |
-| `srcset` nhiều candidate | Image URL policy | Xác thực từng candidate theo grammar |
-| `form.action` tùy ý | Form action | Route/action cố định |
-| Saved URL trong DB | Second-order | Validate lại khi dùng |
-| Signed URL ngoài tenant | Authorization | Không cung cấp/truy cập |
-| AI đề xuất URL lạ | Tool policy | Không được tự đổi đích/hành vi |
+| `https://docs.example.test/guide` | External docs link | Accepted |
+| `HTTPS://DOCS.EXAMPLE.TEST/guide` | WHATWG parser | Canonicalized then checked against policy |
+| `https://docs.example.test:443/guide` | Default HTTPS port | Decided per canonical URL/policy |
+| `http://docs.example.test/guide` | HTTPS-only | Rejected |
+| `javascript:...` | Link/navigation | Rejected |
+| `data:text/html,...` | Link/frame | Rejected under typical policy |
+| `blob:...` from request | Link/frame | Rejected; if needed, only app-generated object URLs |
+| `file:///...` | Browser/backend | Rejected |
+| `ftp://...` | Web link | Rejected unless FTP feature exists |
+| `mailto:support@example.test` | Email-only sink | Accepted only via email policy |
+| `tel:+...` | Phone-only sink | Accepted only via phone policy |
+| `//evil.test/path` | Same-origin relative | Rejected due to different origin |
+| `/account` | Same-origin relative | Accepted if route is permitted |
+| `https://app.example.test@evil.test` | Host allowlist | Rejected |
+| `https://user@docs.example.test` | No-userinfo | Rejected |
+| `https://docs.example.test.evil.test` | Exact hostname | Rejected |
+| `https://other.test` | Host allowlist | Rejected |
+| URL with leading/trailing whitespace | Input policy | Rejected |
+| URL with control chars | Input policy | Rejected |
+| URL with backslash in authority | Cross-parser policy | Rejected or verified against final browser/parser |
+| Unicode/IDN host | Host canonicalization | Compared per approved rules |
+| Private or loopback IPv4/IPv6 | Server fetch | Blocked outside egress policy |
+| DNS changes between check and connect | SSRF hardening | Connected target must still match policy |
+| Allowed URL redirects to external host | Redirect policy | Blocked or hop-revalidated |
+| Allowed URL redirects to internal IP | SSRF | Connection blocked |
+| CSS `url(...)` with external host | CSS resource | Accept only approved assets |
+| User-submitted raw `@import` | CSS injection | Disallowed/stripped |
+| Multi-candidate `srcset` | Image URL policy | Validate each candidate per grammar |
+| Arbitrary `form.action` | Form action | Fixed route/action |
+| Saved URL in DB | Second-order | Re-validated on use |
+| Cross-tenant signed URL | Authorization | Not issued or accessible |
+| Unusual AI-suggested URL | Tool policy | Cannot alter target/behavior |
 
-Các kiểm thử cần chạy trên **đúng ngữ cảnh**. Một test với `a.href` không chứng minh server fetch cùng URL sẽ an toàn trước SSRF.
+Tests must run in the **right context**. A test on `a.href` does not prove a server fetch of the same URL is safe against SSRF.
 
-## 39. Unit test JS: chỉ chấp nhận đúng protocol và origin
+## 39. JS Unit Tests: Accept Only the Right Protocol and Origin
 
-Với `parseSameOriginWebUrl` và `parseApprovedDocsLink` đã định nghĩa:
+Given `parseSameOriginWebUrl` and `parseApprovedDocsLink`:
 
 ```javascript
 import { describe, it, expect } from "vitest";
@@ -1372,12 +1373,12 @@ import { describe, it, expect } from "vitest";
 describe("same-origin URL policy", () => {
   const origin = "https://app.example.test";
 
-  it("cho phép relative path trên cùng origin", () => {
+  it("allows relative path on the same origin", () => {
     const u = parseSameOriginWebUrl("/account", origin);
     expect(u.href).toBe("https://app.example.test/account");
   });
 
-  it("cho phép URL tuyệt đối cùng origin", () => {
+  it("allows absolute URL on the same origin", () => {
     const u = parseSameOriginWebUrl(
       "https://app.example.test/reports", origin
     );
@@ -1394,13 +1395,13 @@ describe("same-origin URL policy", () => {
     "http://app.example.test/",
     " https://app.example.test/",
     "https://app.example.test/\nnext"
-  ])("từ chối URL ngoài chính sách: %s", (candidate) => {
+  ])("rejects out-of-policy URL: %s", (candidate) => {
     expect(() => parseSameOriginWebUrl(candidate, origin)).toThrow();
   });
 });
 
 describe("approved docs URL policy", () => {
-  it("cho phép đúng host HTTPS", () => {
+  it("allows exact HTTPS host", () => {
     expect(
       parseApprovedDocsLink("https://docs.example.test/guide").hostname
     ).toBe("docs.example.test");
@@ -1414,17 +1415,17 @@ describe("approved docs URL policy", () => {
     "https://user@docs.example.test/",
     "ftp://docs.example.test/",
     "/relative"
-  ])("từ chối link không thuộc allowlist: %s", (candidate) => {
+  ])("rejects non-allowlisted link: %s", (candidate) => {
     expect(() => parseApprovedDocsLink(candidate)).toThrow();
   });
 });
 ```
 
-Các test tập trung vào **điều kiện parser và allowlist**. Khi có URL được biểu diễn dưới những dạng đặc biệt, bổ sung regression theo browser/runtime thực tế. Nếu cho phép port riêng, `mailto:` hay relative URL ở một sink khác, dùng **bộ test riêng cho sink đó**, không nới hàm chung.
+These tests focus on **parser conditions and allowlists**. When unusual URL forms appear, add regression cases against real browsers/runtimes. If another sink permits custom ports, `mailto:`, or relative URLs, use a **dedicated test suite for that sink** rather than loosening the shared helper.
 
-## 40. Kiểm thử Python và API redirect
+## 40. Python Tests and Redirect APIs
 
-Ví dụ với `approved_docs_url` ở mục 29:
+Example for `approved_docs_url` from section 29:
 
 ```python
 import pytest
@@ -1452,33 +1453,33 @@ def test_approved_docs_link():
     )
 ```
 
-Trong ví dụ Python này, explicit `:443` bị từ chối do policy `netloc` phải đúng chính xác. Hàm JS WHATWG ở mục 9 có thể normalize default port và chấp nhận URL tương ứng. **Đó là khác biệt chủ ý của hai policy minh họa**; khi một URL đi qua cả frontend và backend, phải xác định **hợp đồng chung** (ví dụ chỉ dùng resource keys hoặc dạng canonical do backend phát hành), không giả định hai parser sẽ cho kết quả giống nhau.
+In this Python example, explicit `:443` is rejected because the policy requires an exact `netloc`. The JS WHATWG function in section 9 may normalize the default port and accept it. **That is an intentional difference between the two illustrative policies**; when a URL traverses both frontend and backend, establish a **shared contract** (such as resource keys or backend-issued canonical forms) instead of assuming two parsers agree.
 
-### Integration test cho redirect và SSRF
+### Integration Tests for Redirects and SSRF
 
-Trong môi trường kiểm thử được cấp quyền, tạo fake partner server và fake redirect endpoint:
+In an authorized test environment, set up a fake partner server and fake redirect endpoint:
 
-1. URL ban đầu thuộc host allowlist.
-2. Server trả 302 sang host không được phép.
-3. HTTP client cấu hình `redirect: "error"` hoặc redirect handler có chính sách sẽ **không gửi request** tới host lạ.
-4. Redirect loop vượt số hop bị dừng.
-5. Response quá lớn hoặc chậm bị dừng theo quota.
-6. Logs không ghi raw credential/secret URL.
-7. Egress policy chặn kết nối tới mạng không được phép.
+1. Initial URL belongs to the host allowlist.
+2. Server returns 302 to an unapproved host.
+3. An HTTP client configured with `redirect: "error"` or a policy-enforcing redirect handler **never sends a request** to the external host.
+4. Redirect loops exceeding the hop limit terminate.
+5. Oversized or slow responses terminate per quota.
+6. Logs never record raw credentials/secret URLs.
+7. Egress policy blocks connections to unauthorized networks.
 
-Không cần truy cập metadata service thật hoặc host riêng tư thật để kiểm thử. Dùng fixture server/network nội bộ dành riêng cho test.
+There is no need to hit real metadata services or real private hosts during testing. Use isolated local fixture servers/networks built specifically for tests.
 
-## 41. Kiểm thử trình duyệt với Playwright
+## 41. Browser Testing with Playwright
 
-Một kiểm thử browser xác nhận **UI chỉ tạo liên kết theo policy**:
+A browser test confirms the **UI creates links strictly according to policy**:
 
 ```javascript
 import { test, expect } from "@playwright/test";
 
-test("liên kết tài liệu chỉ trỏ tới host được duyệt", async ({ page }) => {
+test("documentation link points only to approved host", async ({ page }) => {
   await page.goto("/docs-demo");
 
-  // Giả định UI có input #linkInput và button #applyLink.
+  // Assumes UI has #linkInput input and #applyLink button.
   await page.locator("#linkInput").fill(
     "https://docs.example.test/guide"
   );
@@ -1490,7 +1491,7 @@ test("liên kết tài liệu chỉ trỏ tới host được duyệt", async ({
   );
 });
 
-test("URL ngoài allowlist không được gán vào link", async ({ page }) => {
+test("out-of-allowlist URL is not assigned to link", async ({ page }) => {
   await page.goto("/docs-demo");
 
   await page.locator("#linkInput").fill(
@@ -1505,64 +1506,64 @@ test("URL ngoài allowlist không được gán vào link", async ({ page }) => 
 });
 ```
 
-Đây là **test minh họa**, giả định ứng dụng có route và selectors tương ứng. Nên còn assert UI hiển thị lỗi phù hợp và không điều hướng ra khỏi ứng dụng. Không cần click vào host không được phê duyệt hoặc truy cập website ngoài trong test.
+This is an **illustrative test**, assuming corresponding routes and selectors exist. You should also assert the UI displays an appropriate error and does not navigate away from the app. Tests never need to click unapproved hosts or access external websites.
 
-Đối với browser CSP, kiểm tra `Content-Security-Policy` header thực và hành vi ở browser mục tiêu. Đừng dựa duy nhất vào DOM test giả lập để kết luận CSP hoặc URL navigation đã được cưỡng chế đúng.
+For browser CSP, verify the actual `Content-Security-Policy` header and behavior in target browsers. Do not rely solely on mocked DOM tests to conclude CSP or URL navigation is properly enforced.
 
-## 42. Những ngộ nhận cần tránh
+## 42. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| "URL parser chấp nhận nên URL an toàn." | Parse hợp lệ khác permission và destination policy. |
-| "Chỉ cần HTTPS là chống XSS và SSRF." | Host/port/path/redirect/DNS/IP/quyền vẫn cần kiểm tra. |
-| "Chặn `javascript:` bằng `includes` là đủ." | Cần parser, scheme allowlist và chính sách sink. |
-| "Một chuỗi bắt đầu bằng `/` chắc chắn same-origin." | `//host` có thể chỉ sang host mới. |
-| "Host bắt đầu bằng `docs.example.test` là trusted." | Có thể là domain giả hoặc userinfo. |
-| "`https://trusted@evil` có host trusted." | Host thực tế sau `@` là evil. |
-| "Gọi `encodeURIComponent` đã validate scheme." | Nó chỉ encode một thành phần URL. |
-| "HTML escaping sẽ chặn `javascript:` trong href." | URL scheme validation là lớp riêng. |
-| "`CSS.escape` sửa URL trong CSS." | `CSS.escape` dành cho selector identifiers. |
-| "Mọi CSS `url()` với `javascript:` đều chạy JS trên browser hiện đại." | Hành vi phụ thuộc engine/sink; không được suy rộng. |
-| "`data:` và `blob:` luôn phải bị cấm trong mọi ứng dụng." | Có use case hợp lệ, nhưng cần policy và nguồn tạo riêng. |
-| "Cùng origin là cùng quyền truy cập mọi resource." | Authorization theo object/tenant vẫn bắt buộc. |
-| "Host allowlist đủ chống SSRF." | Còn DNS/IP/egress/redirect/credential/response controls. |
-| "Validate URL đầu tiên là đủ cho redirect chain." | Mỗi hop cần policy hoặc chặn redirect. |
-| "Frontend validate URL nên backend không cần." | Backend là sink độc lập, có quyền/network khác. |
-| "Python/Java/Go parse URL giống browser." | Các parser/normalization có khác biệt. |
-| "CSP làm raw URL ở mọi sink an toàn." | CSP defense-in-depth, không thay allowlist. |
-| "Một URL từ DB đáng tin hơn URL từ request." | Stored URL có thể là second-order injection. |
-| "Signed URL có HTTPS nên có thể log toàn bộ." | Query có thể chứa bearer token hoặc dữ liệu riêng. |
-| "Một HTML sanitizer là đủ cho mọi href, src, CSS." | Còn chính sách tag, scheme, host và mục tiêu nghiệp vụ. |
-| "Chỉ cần regex chung cho URL." | URL parsing phức tạp, phải có policy theo sink. |
+| "URL parser accepted it, so the URL is safe." | Valid syntax differs from permissions and destination policy. |
+| "HTTPS alone stops XSS and SSRF." | Host/port/path/redirects/DNS/IP/permissions still require checks. |
+| "Blocking `javascript:` via `includes` suffices." | Requires a parser, scheme allowlist, and sink-specific policy. |
+| "A string starting with `/` is surely same-origin." | `//host` can designate a new host. |
+| "A host starting with `docs.example.test` is trusted." | Can be a lookalike domain or userinfo. |
+| "`https://trusted@evil` has a trusted host." | The actual host after `@` is `evil`. |
+| "Calling `encodeURIComponent` validates the scheme." | It only encodes a single URL component. |
+| "HTML escaping blocks `javascript:` in `href`." | URL scheme validation is a separate layer. |
+| "`CSS.escape` fixes URLs in CSS." | `CSS.escape` is for selector identifiers. |
+| "Every CSS `url()` with `javascript:` executes JS in modern browsers." | Behavior depends on engine/sink; do not overgeneralize. |
+| "`data:` and `blob:` must always be banned in every app." | Valid use cases exist, but require dedicated policies and provenance. |
+| "Same origin means equal access to every resource." | Object/tenant authorization remains mandatory. |
+| "A host allowlist stops SSRF." | DNS/IP/egress/redirect/credential/response controls are also needed. |
+| "Validating the first URL suffices for a redirect chain." | Every hop needs policy enforcement or redirects must be blocked. |
+| "Frontend validated the URL, so backend doesn't need to." | Backend is an independent sink with different privileges/network access. |
+| "Python/Java/Go parse URLs just like browsers." | Parsers and normalization differ. |
+| "CSP makes raw URLs safe at any sink." | CSP is defense in depth, not an allowlist replacement. |
+| "A URL from the DB is more trusted than one from a request." | Stored URLs can cause second-order injection. |
+| "Signed URLs use HTTPS so they can be logged in full." | Queries can hold bearer tokens or private data. |
+| "One HTML sanitizer covers all `href`, `src`, and CSS." | Tag, scheme, host, and business policies are still needed. |
+| "One generic URL regex is enough." | URL parsing is complex; policy must be per-sink. |
 
-## 43. Tình huống tổng hợp: ứng dụng hiển thị tài liệu, ảnh và webhook
+## 43. Comprehensive Scenario: App Displaying Docs, Images, and Webhooks
 
-Một ứng dụng đa tenant có các tính năng:
+A multi-tenant application has these features:
 
-- Mở hướng dẫn sản phẩm ở host tài liệu.
-- Hiển thị ảnh đại diện từ CDN.
-- Cho người dùng chọn theme CSS.
-- Xuất báo cáo và tải file bằng signed URL.
-- Kết nối webhook với một số đối tác.
-- Tạo link “Quay lại” sau đăng nhập.
+- Open product guides on a documentation host.
+- Display avatars from a CDN.
+- Let users choose a CSS theme.
+- Export reports and download files via signed URLs.
+- Connect webhooks to several partners.
+- Create a "Go back" link after login.
 
-### Thiết kế an toàn theo chức năng
+### Safe Design by Feature
 
-1. **Docs link:** Chỉ HTTPS tới `docs.example.test` hoặc `help.example.test`, không userinfo/port khác.
-2. **Avatar:** Client gửi asset ID, backend trả URL CDN từ bộ nhớ/metadata đã kiểm tra quyền; frontend không nhận arbitrary image URL.
-3. **Theme:** Enum `default/sea/dark` map sang CSS classes; không cho raw `@import` hoặc `url()`.
-4. **Tải báo cáo:** Server xác minh report và tenant, cấp signed URL ngắn hạn hoặc truyền file qua API được phân quyền.
-5. **Webhook:** Nếu chỉ tích hợp các nhà cung cấp cố định, dùng partner key; nếu cho URL tùy chỉnh, phải có SSRF hardening mạnh gồm DNS/IP/redirect/egress.
-6. **Post-login redirect:** Dùng route key hoặc same-origin policy, không cho phép arbitrary HTTPS URL.
-7. **HTML rich text:** Sanitizer loại bỏ tag/attribute không phép; mọi link được duyệt scheme và host theo policy.
-8. **Browser:** CSP/Trusted Types, referrer policy và iframe sandbox được cấu hình theo nhu cầu, không thay server checks.
-9. **Jobs:** Worker validate lại saved URLs trước khi dùng.
-10. **Testing:** Browser, frontend unit, backend URL policy và integration network/redirect đều có ca riêng.
+1. **Docs link:** HTTPS only to `docs.example.test` or `help.example.test`, no userinfo/non-default ports.
+2. **Avatar:** Client sends an asset ID, backend returns a CDN URL from permission-checked metadata; frontend does not accept arbitrary image URLs.
+3. **Theme:** Enum `default/sea/dark` maps to CSS classes; disallow raw `@import` or `url()`.
+4. **Report download:** Server verifies report and tenant, issues short-lived signed URLs or streams files via an authorized API.
+5. **Webhook:** If integrating fixed providers, use a partner key; if custom URLs are permitted, apply strong SSRF hardening including DNS/IP/redirects/egress.
+6. **Post-login redirect:** Use route keys or same-origin policy, disallowing arbitrary HTTPS URLs.
+7. **HTML rich text:** Sanitizer strips disallowed tags/attributes; all links undergo scheme and host verification per policy.
+8. **Browser:** CSP/Trusted Types, referrer policy, and iframe sandboxes are configured as needed without replacing server checks.
+9. **Jobs:** Workers re-validate saved URLs before using them.
+10. **Testing:** Browser, frontend unit, backend URL policy, and network/redirect integration tests each have dedicated cases.
 
 ```mermaid
 flowchart LR
     A[Request / saved URL / AI output] --> B[Typed schema + AuthZ]
-    B --> C{URL dùng để làm gì?}
+    B --> C{What is the URL used for?}
     C -->|Docs link| D[HTTPS + host allowlist]
     C -->|Avatar| E[Asset ID → CDN URL]
     C -->|Theme| F[Enum → CSS class]
@@ -1576,45 +1577,43 @@ flowchart LR
     I --> J[Browser / HTTP client / audit]
 ```
 
-**Không dùng một flag chung `isSafeUrl` cho mọi loại dữ liệu.** URL tài liệu được phép mở trên browser có thể không được phép fetch từ server; ảnh CDN không phải form action; CSS theme không nên chứa raw stylesheet source.
+**Never use a single generic `isSafeUrl` flag for all data types.** A documentation URL allowed to open in a browser may not be safe to fetch from a server; a CDN image is not a form action; a CSS theme should not contain raw stylesheet source.
 
-## 44. Checklist review URL scheme validation
+## 44. URL Scheme Validation Review Checklist
 
-- [ ] Đã xác định URL đến từ request, query/hash, postMessage, DB, queue, CMS, API, webhook hay AI tool?
-- [ ] Sink thật là `href`, `src`, `srcset`, CSS `url()`, iframe, form, browser navigation, HTTP redirect hay server fetch?
-- [ ] Mỗi sink có **scheme allowlist riêng**, không chỉ blacklist `javascript:`?
-- [ ] Nếu chỉ cần resource ID/route key, có thể loại bỏ raw URL input không?
-- [ ] URL được parse bằng API chuẩn của chính môi trường sẽ dùng nó?
-- [ ] Có kiểm tra kiểu, độ dài, leading/trailing whitespace và control characters?
-- [ ] Scheme đã parse có thuộc allowlist, có phân biệt HTTP/HTTPS theo policy?
-- [ ] Origin/hostname/port có được so chính xác, không chỉ dùng `startsWith`?
-- [ ] Có chặn userinfo/credentials ngoài nhu cầu?
-- [ ] Có xét URL relative, scheme-relative, backslash, IDN, IPv6 và canonicalization?
-- [ ] Có hiểu sự khác biệt parser giữa browser, backend, proxy và HTTP client?
-- [ ] Path/query/fragment có được kiểm tra theo nghiệp vụ, không dùng string prefix thay authorization?
-- [ ] Đã dùng chính canonical URL được duyệt ở sink, tránh kiểm tra một giá trị rồi dùng giá trị khác?
-- [ ] `mailto:`/`tel:`/`data:`/`blob:` có chính sách theo tính năng thay vì mở chung?
-- [ ] Ảnh, iframe, form và CSS có URL policy theo ngữ nghĩa riêng?
-- [ ] `srcset` và stylesheet imports có được kiểm soát như những cấu trúc nhiều URL?
-- [ ] CSS user customization có thể chuyển thành enum/class hoặc asset ID không?
-- [ ] Rich HTML sanitizer có policy tag/attr/scheme, và có thêm host allowlist khi cần?
-- [ ] Có tránh raw URL/HTML/CSS concatenation sau bước validation/sanitize?
-- [ ] Browser có CSP phù hợp và các ranh giới khác như iframe sandbox, referrer policy?
-- [ ] HTTP redirect có chặn open redirect, route key và xác nhận target?
-- [ ] Backend fetch có DNS/IP/egress/redirect/credential/response-size/timeout controls?
-- [ ] Mỗi redirect hop có được revalidate hoặc auto-follow bị tắt?
-- [ ] Dữ liệu object/tenant và signed URLs có được authorization, scope, TTL và che trong log?
-- [ ] Saved URLs từ DB/queue có được validate lại ở lúc sử dụng?
-- [ ] AI tool không cho prompt/content ngoài tự chọn URL, headers hoặc quyền service?
-- [ ] Có unit tests theo sink, integration tests bằng browser và HTTP test server, regression khi upgrade parsers?
-- [ ] Error response/log/APM không lộ raw URLs có token, credentials hoặc network topology?
+- [ ] Identified whether URLs originate from requests, queries/hashes, `postMessage`, DBs, queues, CMS, APIs, webhooks, or AI tools?
+- [ ] Identified the actual sink: `href`, `src`, `srcset`, CSS `url()`, iframe, form, browser navigation, HTTP redirect, or server fetch?
+- [ ] Does every sink have a **dedicated scheme allowlist**, rather than merely blacklisting `javascript:`?
+- [ ] If only a resource ID or route key is needed, can raw URL input be eliminated?
+- [ ] Is the URL parsed using the standard API of the exact runtime that will consume it?
+- [ ] Are type, length, leading/trailing whitespace, and control characters checked?
+- [ ] Is the parsed scheme in the allowlist, distinguishing HTTP vs. HTTPS per policy?
+- [ ] Are origin/hostname/port matched precisely rather than using `startsWith`?
+- [ ] Is unneeded userinfo/credentials rejected?
+- [ ] Are relative, scheme-relative, backslashes, IDN, IPv6, and canonicalization accounted for?
+- [ ] Are parser differences understood across browsers, backends, proxies, and HTTP clients?
+- [ ] Are paths/queries/fragments validated per business rules rather than using string prefixes for authorization?
+- [ ] Is the approved canonical URL itself passed to the sink, avoiding checking one value and using another?
+- [ ] Do `mailto:`/`tel:`/`data:`/`blob:` have feature-specific policies instead of blanket allowances?
+- [ ] Do images, iframes, forms, and CSS have semantically tailored URL policies?
+- [ ] Are `srcset` and stylesheet imports controlled as multi-URL constructs?
+- [ ] Can CSS user customization be expressed as enums/classes or asset IDs?
+- [ ] Does the rich HTML sanitizer enforce tag/attr/scheme policies plus host allowlists where needed?
+- [ ] Is raw URL/HTML/CSS concatenation avoided after validation/sanitization?
+- [ ] Does the browser enforce appropriate CSP and boundaries like iframe sandbox and referrer policy?
+- [ ] Do HTTP redirects prevent open redirects via route keys and target verification?
+- [ ] Do backend fetches enforce DNS/IP/egress/redirect/credential/response-size/timeout controls?
+- [ ] Is every redirect hop revalidated or auto-following disabled?
+- [ ] Are object/tenant data and signed URLs covered by authorization, scopes, TTLs, and log redaction?
+- [ ] Are saved URLs from DBs/queues re-validated at time of use?
+- [ ] Do AI tools prevent external prompts/content from choosing URLs, headers, or service privileges?
+- [ ] Are there per-sink unit tests, browser and HTTP test-server integration tests, and regression tests when upgrading parsers?
+- [ ] Do error responses, logs, and APM avoid leaking raw URLs containing tokens, credentials, or network topology?
 
-## 45. Ghi nhớ
+## 45. Takeaways
 
-**URL scheme validation** là kiểm tra **loại URL được phép sử dụng ở một sink cụ thể**, bằng cách parse URL rồi áp dụng allowlist cho scheme và các thành phần cần thiết như **origin, hostname, port, credentials, path và đích nghiệp vụ**. Chỉ dùng `https:` không đủ để bảo vệ mọi luồng; `javascript:`, `data:`, `blob:`, `file:`, `mailto:` và custom schemes phải được xử lý theo **mục đích rõ ràng**.
+**URL scheme validation** verifies **which kinds of URLs may be used at a specific sink**, by parsing the URL and applying allowlists to the scheme and necessary components such as **origin, hostname, port, credentials, path, and business destination**. Allowing `https:` alone does not protect every flow; `javascript:`, `data:`, `blob:`, `file:`, `mailto:`, and custom schemes must be handled according to **explicit purpose**.
 
-Đối với liên kết và navigation, ưu tiên **route/resource ID** hoặc URL parser với policy same-origin/approved hosts. Đối với CSS, ưu tiên **class/asset allowlist**, không dùng raw `url()`/`@import` từ user. Đối với backend fetch, cần **SSRF hardening**, gồm DNS/IP/egress, redirect và resource limits. **HTML escaping, CSS escaping, CSP, HSTS, Trusted Types và sanitizer là các lớp khác, không thay thế nhau**.
+For links and navigation, prefer **route/resource IDs** or a URL parser with a same-origin/approved-hosts policy. For CSS, prefer **class/asset allowlists**, avoiding user-supplied raw `url()`/`@import`. For backend fetches, apply **SSRF hardening** covering DNS/IP/egress, redirects, and resource limits. **HTML escaping, CSS escaping, CSP, HSTS, Trusted Types, and sanitizers are distinct layers and do not substitute for one another.**
 
-**Bất biến quan trọng:** Người dùng chỉ được yêu cầu **một hành động hoặc tài nguyên được phép**; họ không được tự quyết định **giao thức, host, tài nguyên nội bộ, nơi điều hướng hay quyền mạng** mà trình duyệt và server sẽ sử dụng.
-
-
+**Core invariant:** Users may only request **an authorized action or resource**; they must not dictate the **protocol, host, internal resource, navigation target, or network privileges** exercised by the browser and server.

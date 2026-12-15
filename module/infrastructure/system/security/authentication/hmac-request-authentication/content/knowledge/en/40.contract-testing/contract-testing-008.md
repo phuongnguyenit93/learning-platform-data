@@ -1,39 +1,39 @@
-# Cross-language fixture: bộ dữ liệu kiểm thử hợp đồng HMAC giữa nhiều ngôn ngữ
+# Cross-language fixture: HMAC contract test data across multiple languages
 
-## 1. Vì sao HMAC cần cross-language fixture?
+## 1. Why does HMAC need cross-language fixtures?
 
-Trong xác thực HTTP request bằng **HMAC với shared secret**, client ký một **canonical request** và server tự dựng lại cùng chuỗi byte để kiểm tra chữ ký. Một bên có thể viết bằng Java/Spring Security, bên còn lại dùng Python, Node.js, Go hoặc một SDK khác. Các bên đều có thể dùng đúng HMAC-SHA256 nhưng vẫn tạo ra chữ ký khác nhau vì sai khác nhỏ trong cách chuẩn hóa URI, header, body hoặc mã hóa chuỗi.
+In HTTP request authentication using **HMAC with a shared secret**, the client signs a **canonical request** and the server reconstructs the exact same byte sequence to verify the signature. One side may be written in Java/Spring Security while the other uses Python, Node.js, Go, or another SDK. Both sides may implement HMAC-SHA256 accurately yet produce different signatures due to subtle discrepancies in URI normalization, headers, body handling, or string encoding.
 
-**Cross-language fixture** là tập đầu vào và kết quả chuẩn đã được cố định (*golden vectors*) để nhiều implementation đối chiếu với nhau. Nó trả lời câu hỏi: **Với cùng secret, method, raw request target, headers, body và hợp đồng canonicalization, liệu mọi ngôn ngữ có tạo đúng cùng một dãy byte và chữ ký?**
+A **cross-language fixture** is a set of standardized inputs and fixed expected outputs (*golden vectors*) enabling multiple implementations to cross-check one another. It answers the question: **Given the same secret, method, raw request target, headers, body, and canonicalization contract, do all languages produce the exact same byte sequence and signature?**
 
-Bài thuộc chương **Contract testing** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Phạm vi xuyên suốt là xác thực request bằng HMAC, bao gồm method, URI, header, body, timestamp/nonce chống replay, key rotation và đường đi qua proxy/gateway. HMAC chứng minh tính toàn vẹn của phần dữ liệu đã ký và quyền sở hữu secret theo mô hình tin cậy của hệ thống; **phân quyền** vẫn là bước kiểm tra riêng sau xác thực.
+This lesson belongs to the **Contract testing** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The overarching scope is HTTP request authentication with HMAC, covering method, URI, headers, body, timestamp/nonce anti-replay, key rotation, and proxy/gateway traversal. HMAC proves the integrity of signed data and possession of the secret under the system's trust model; **authorization** remains a separate verification step after authentication.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Định nghĩa fixture độc lập ngôn ngữ với **byte đầu vào**, **canonical bytes**, body hash và chữ ký kỳ vọng.
-2. Kiểm tra cùng một golden vector bằng Java, Python và Node.js mà không phụ thuộc cách biểu diễn chuỗi nội bộ của từng runtime.
-3. Xây các biến thể positive/negative để bắt sai khác ở header, URI, body, timestamp, nonce và secret/key version.
-4. Kết hợp test thuần mật mã với test HTTP end-to-end qua gateway và bộ lọc xác thực.
-5. Phát hiện fixture bị cập nhật tùy tiện hoặc hai implementation cùng dùng một quy tắc sai.
+1. Define language-neutral fixtures specifying **input bytes**, **canonical bytes**, body hash, and expected signature.
+2. Verify the same golden vector across Java, Python, and Node.js without depending on each runtime's internal string representation.
+3. Build positive/negative variants to catch discrepancies in headers, URIs, bodies, timestamps, nonces, and secret/key versions.
+4. Combine pure cryptographic tests with end-to-end HTTP tests through gateways and authentication filters.
+5. Detect arbitrarily updated fixtures or two implementations sharing the same buggy rule.
 
-## 2. Cố định hợp đồng ký trước khi tạo fixture
+## 2. Freezing the signing contract before creating fixtures
 
-**HMAC-SHA256 chỉ nhận byte, không hiểu HTTP.** Vì vậy bản thân thuật toán HMAC không quyết định cách lấy `request URI`, chuẩn hóa header hay băm JSON. Các quy tắc sau là **hợp đồng `HMAC-V1` minh họa cho bài học**, không phải một tiêu chuẩn áp dụng chung cho mọi API. Khi làm dự án thật, fixture phải phản ánh chính xác hợp đồng đã được client và server thống nhất.
+**HMAC-SHA256 operates only on bytes; it does not understand HTTP.** Consequently, the HMAC algorithm itself does not dictate how to extract `request URI`, normalize headers, or hash JSON. The following rules form an **illustrative `HMAC-V1` contract for this lesson**, not a universal standard applicable to every API. In real projects, fixtures must reflect the exact contract agreed upon by client and server.
 
-| Thành phần | Hợp đồng `HMAC-V1` dùng cho fixture |
+| Component | `HMAC-V1` contract used for the fixture |
 |---|---|
-| Secret | Giải mã trường `secretBase64` thành byte, không dùng nguyên văn chuỗi Base64 làm secret. Chỉ là khóa test, không phải production key. |
-| Method | `POST`, viết hoa ASCII; không tự thay đổi case trong quá trình ký. |
-| Request target | Chuỗi raw path và raw query: `/v1/orders?currency=VND&orderId=42`. Giữ nguyên thứ tự query, dấu `%` và cách percent-encoding; không decode rồi encode lại. |
-| Header được ký | Đúng bốn header: `content-type`, `x-client-id`, `x-nonce`, `x-timestamp`. Bắt buộc hiện diện đúng một lần mỗi loại. |
-| Header name | So sánh không phân biệt ASCII hoa/thường; đưa về lowercase và xếp tăng dần theo tên. |
-| Header value | Giữ nguyên case và khoảng trắng bên trong; chỉ loại bỏ `SP` (`0x20`) và `HTAB` (`0x09`) ở **hai đầu**. Không dùng hàm trim có bộ ký tự rộng hơn quy tắc này. |
-| Header không hợp lệ | Từ chối tên header bất hợp lệ, CR/LF trong value, thiếu hoặc trùng một signed header. Không chọn ngẫu nhiên giá trị đầu/cuối khi trùng. |
-| Body | SHA-256 của **byte body thật**, xuất hex chữ thường. Không parse rồi serialize JSON để tính hash. |
-| Canonical text | UTF-8, ghép bằng LF (`\n`), **không có LF sau dòng cuối**, không có UTF-8 BOM. |
-| Chữ ký | `HMAC-SHA256(secretBytes, canonicalBytes)`; kết quả hex chữ thường, 64 ký tự. Header truyền trên HTTP có dạng `X-Signature: v1=<signatureHex>`. |
+| Secret | Decode the `secretBase64` field into bytes; do not use the literal Base64 string as the secret. Test key only, never a production key. |
+| Method | `POST`, ASCII uppercase; do not alter casing during signing. |
+| Request target | Raw path and raw query string: `/v1/orders?currency=VND&orderId=42`. Preserve query order, `%` signs, and percent-encoding; do not decode and re-encode. |
+| Signed headers | Exactly four headers: `content-type`, `x-client-id`, `x-nonce`, `x-timestamp`. Each must appear exactly once. |
+| Header names | Compare ASCII case-insensitively; convert to lowercase and sort ascending by name. |
+| Header values | Preserve internal case and whitespace; strip only `SP` (`0x20`) and `HTAB` (`0x09`) at **both ends**. Do not use trim functions covering a broader character set than this rule. |
+| Invalid headers | Reject invalid header names, CR/LF in values, or missing/duplicate signed headers. Never arbitrarily pick the first or last duplicate value. |
+| Body | SHA-256 of **actual body bytes**, output as lowercase hex. Do not parse and re-serialize JSON to compute the hash. |
+| Canonical text | UTF-8, joined with LF (`\n`), **no trailing LF after the last line**, no UTF-8 BOM. |
+| Signature | `HMAC-SHA256(secretBytes, canonicalBytes)`; output as 64 lowercase hex characters. The HTTP header takes the form `X-Signature: v1=<signatureHex>`. |
 
-Canonical request gồm các dòng theo thứ tự:
+The canonical request consists of lines in this order:
 
 ```text
 HMAC-V1
@@ -46,13 +46,13 @@ x-timestamp:<normalized-value>
 body-sha256:<lowercase-hex-sha256-of-body-bytes>
 ```
 
-Dấu `<...>` ở đây chỉ là ký hiệu giải thích. **Không** thêm dòng trống cuối, không đưa dấu `<` hoặc `>` vào canonical request thật. `X-Signature` không được ký trực tiếp; phiên bản hợp đồng đã được ràng buộc bằng dòng đầu `HMAC-V1`. Trong hệ thống thật, cần định nghĩa thêm cách xử lý signed-header list, key identifier, scheme, host, cổng, method override và các trường định tuyến hoặc xác định danh tính nếu những trường này ảnh hưởng bảo mật.
+`<...>` here are purely explanatory placeholders. **Do not** add a trailing blank line, and do not include `<` or `>` characters in the real canonical request. `X-Signature` is not signed directly; the contract version is bound by the first line `HMAC-V1`. In real systems, additionally define handling for the signed-header list, key identifier, scheme, host, port, method overrides, and any routing or identity fields that affect security.
 
-## 3. Golden fixture có dữ liệu byte cụ thể
+## 3. Golden fixture with concrete byte data
 
-Fixture dưới đây chứa payload JSON có tiếng Việt `cà phê` nhằm phát hiện lỗi UTF-8. `bodyBase64` giúp kiểm thử đúng **48 byte UTF-8**, kể cả khi editor, runtime hoặc HTTP client có quy tắc xuống dòng khác nhau. `headers` được lưu dưới dạng **mảng name/value**, vì cấu trúc này còn cho phép mô phỏng header trùng hoặc khác casing; JSON object không thể diễn đạt an toàn các trường hợp đó.
+The fixture below contains a JSON payload with Vietnamese text `cà phê` to catch UTF-8 bugs. `bodyBase64` ensures testing the exact **48 UTF-8 bytes**, even when editors, runtimes, or HTTP clients differ on newline handling. `headers` is stored as an **array of name/value entries**, because this structure can also model duplicate headers or differing casing; a JSON object cannot safely represent those cases.
 
-Nội dung có thể được chép nguyên vẹn vào file tài nguyên test của từng ngôn ngữ, ví dụ `src/test/resources/contracts/hmac-v1-post-order.json`. Đây chỉ là **đường dẫn ví dụ trong project triển khai bài tập**; bài Knowledge hiện tại cung cấp fixture ngay trong Markdown.
+The content can be copied verbatim into a test resource file per language, e.g., `src/test/resources/contracts/hmac-v1-post-order.json`. This is solely an **example path in an exercise implementation project**; the current Knowledge lesson supplies the fixture inline in Markdown.
 
 ```json
 {
@@ -87,9 +87,9 @@ Nội dung có thể được chép nguyên vẹn vào file tài nguyên test c�
 }
 ```
 
-Giá trị `secretBase64` tương ứng byte UTF-8 của chuỗi test `test-secret-2026-only`; secret này **cố ý công khai trong fixture** và tuyệt đối không dùng cho request thực. `X-Timestamp: 1735689600` là **00:00:00 UTC ngày 01/01/2025**. Nó được cố định để chữ ký không thay đổi theo thời gian; khi kiểm thử verifier có kiểm tra freshness phải giả lập đồng hồ server tại thời điểm này hoặc tạo riêng fixture dynamic. Không gửi nguyên fixture này vào API production rồi kỳ vọng bước timestamp còn hợp lệ.
+`secretBase64` corresponds to the UTF-8 bytes of the test string `test-secret-2026-only`; this secret is **intentionally public in the fixture** and must never be used for real requests. `X-Timestamp: 1735689600` is **00:00:00 UTC on 2025-01-01**. It is fixed so the signature does not change over time; when testing a verifier that enforces freshness, simulate the server clock at this instant or create a separate dynamic fixture. Never send this fixture verbatim to a production API expecting the timestamp check to succeed.
 
-Diễn giải byte đã chuẩn hóa của fixture:
+Decoded canonical bytes of the fixture:
 
 ```text
 HMAC-V1
@@ -102,7 +102,7 @@ x-timestamp:1735689600
 body-sha256:c1676be6f2118d970438930362965718a9cd0ab79c81a7b7130a0174a310769d
 ```
 
-Các dòng trên ghép bằng LF, không có LF cuối. Quan hệ kiểm thử cần giữ là:
+The lines above are joined with LF, with no trailing LF. The test invariants to verify are:
 
 ```text
 bodyBytes       = Base64Decode(bodyBase64)
@@ -112,11 +112,11 @@ canonicalHash   = lowerHex(SHA256(canonicalBytes))
 signatureHex    = lowerHex(HMAC_SHA256(Base64Decode(secretBase64), canonicalBytes))
 ```
 
-Đối chiếu nên thực hiện theo thứ tự: **body byte → body hash → canonical byte → canonical hash → HMAC**. Nếu chỉ so sánh chữ ký, rất khó nhận biết sai ở URI, encoding, newline, header hay secret.
+Verification should proceed in order: **body bytes → body hash → canonical bytes → canonical hash → HMAC**. Comparing only the final signature makes it hard to tell whether a bug lies in URI, encoding, newlines, headers, or the secret.
 
-## 4. Consumer test bằng Java (JUnit 5 và Jackson)
+## 4. Consumer test in Java (JUnit 5 and Jackson)
 
-Ví dụ sau đọc JSON fixture từ test resources, dựng canonical request bằng Java và so sánh **từng bước** với golden vector. Ví dụ dùng JDK 17+ (`HexFormat`), JUnit 5 và Jackson; đây là bộ ký **độc lập** để kiểm tra tương thích, không gọi trực tiếp hàm ký của server đang được kiểm thử.
+The example below reads the JSON fixture from test resources, constructs the canonical request in Java, and compares **step by step** against the golden vector. It uses JDK 17+ (`HexFormat`), JUnit 5, and Jackson; this is an **independent** signer for compatibility testing, not calling the server's signing function under test directly.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -148,7 +148,7 @@ class HmacCrossLanguageFixtureTest {
         return hex(MessageDigest.getInstance("SHA-256").digest(bytes));
     }
 
-    // Hợp đồng chỉ bỏ ASCII SP và HTAB ở hai đầu.
+    // Contract strips only ASCII SP and HTAB at both ends.
     static String stripOws(String value) {
         int begin = 0, end = value.length();
         while (begin < end && (value.charAt(begin) == ' '
@@ -162,7 +162,7 @@ class HmacCrossLanguageFixtureTest {
     void javaMustMatchSharedGoldenVector() throws Exception {
         try (InputStream stream = getClass().getResourceAsStream(
                 "/contracts/hmac-v1-post-order.json")) {
-            assertNotNull(stream, "Fixture JSON phải nằm trong test resources");
+            assertNotNull(stream, "Fixture JSON must reside in test resources");
             JsonNode f = new ObjectMapper().readTree(stream);
             JsonNode expected = f.get("expected");
 
@@ -175,7 +175,7 @@ class HmacCrossLanguageFixtureTest {
             Set<String> signed = new TreeSet<>();
             for (JsonNode item : f.get("signedHeaders")) {
                 String name = item.asText();
-                assertTrue(signed.add(name), "Trùng signed header name");
+                assertTrue(signed.add(name), "Duplicate signed header name");
             }
 
             Map<String, String> headerValues = new HashMap<>();
@@ -186,10 +186,10 @@ class HmacCrossLanguageFixtureTest {
                 String value = stripOws(header.get("value").asText());
                 assertFalse(value.contains("\r") || value.contains("\n"));
                 assertNull(headerValues.putIfAbsent(name, value),
-                        "Trùng signed header: " + name);
+                        "Duplicate signed header: " + name);
             }
             assertEquals(signed, headerValues.keySet(),
-                    "Thiếu một hoặc nhiều signed headers");
+                    "Missing one or more signed headers");
 
             var lines = new ArrayList<String>();
             lines.add(f.get("canonicalVersion").asText());
@@ -218,11 +218,11 @@ class HmacCrossLanguageFixtureTest {
 }
 ```
 
-Trong code production, parser phải kiểm tra chặt hơn: tên header phải hợp lệ theo HTTP, `signedHeaders` đúng whitelist và viết lowercase, `method`/request target đúng hợp đồng, không có header trùng ngay cả khi HTTP library đã chuẩn hóa cấu trúc. Đoạn test phía trên cố ý giữ phạm vi minh họa việc so sánh một golden vector hợp lệ.
+In production code, the parser must validate more strictly: header names must be valid per HTTP, `signedHeaders` must match the allowlist and be lowercase, `method`/request target must obey the contract, and duplicate headers must be forbidden even if an HTTP library already normalized structures. The test above intentionally stays scoped to illustrating comparison against a valid golden vector.
 
-## 5. Consumer test bằng Python (pytest)
+## 5. Consumer test in Python (pytest)
 
-Ví dụ Python sử dụng standard library và `pytest`, đọc đúng cùng JSON fixture. Điểm dễ sai là `hashlib.sha256()` phải nhận **`bytes` từ Base64**, không phải chuỗi JSON; `hmac.new()` cũng phải nhận secret byte đã giải mã.
+The Python example uses the standard library and `pytest`, reading the exact same JSON fixture. A common pitfall is that `hashlib.sha256()` must receive **Base64-decoded `bytes`**, not the JSON string; `hmac.new()` must likewise receive decoded secret bytes.
 
 ```python
 import base64
@@ -243,12 +243,12 @@ def build_canonical(fixture):
     values = {}
 
     for header in fixture["headers"]:
-        name = header["name"].lower()  # tên header ASCII theo HTTP
+        name = header["name"].lower()  # ASCII header name per HTTP
         if name not in signed:
             continue
         if name in values:
             raise ValueError(f"Duplicate signed header: {name}")
-        value = header["value"].strip(" \t")  # chỉ SP và HTAB
+        value = header["value"].strip(" \t")  # SP and HTAB only
         if "\r" in value or "\n" in value:
             raise ValueError("CR/LF in signed header")
         values[name] = value
@@ -313,11 +313,11 @@ def test_header_name_case_and_outer_ows_are_equivalent():
     assert sign(mutated, canonical) == f["expected"]["signatureHex"]
 ```
 
-Ở test âm, chữ ký **đúng cho request bị thay đổi** là `6081011b...58ff39b`, khác chữ ký đã phát hành cho request gốc `aa34741a...2cccf4a`. Verifier nhận request sau biến đổi nhưng mang **chữ ký cũ** phải từ chối; không ký lại request khi dựng ca kiểm thử tampering. Đoạn test này xác nhận tính khác biệt ở mức mật mã; để kiểm tra HTTP status và side effect, phải có test verifier/integration riêng.
+In the negative test, the **valid signature for the altered request** is `6081011b...58ff39b`, which differs from the published original signature `aa34741a...2cccf4a`. A verifier receiving the altered request carrying the **original signature** must reject it; never re-sign the request when constructing a tampering test case. This test verifies cryptographic divergence; checking HTTP status and side effects requires separate verifier/integration tests.
 
-## 6. Consumer test bằng Node.js (node:test)
+## 6. Consumer test in Node.js (node:test)
 
-Node.js dùng `Buffer` và `node:crypto`; tránh trộn `string` JavaScript (UTF-16) với byte ký. Ví dụ dưới đây minh họa consumer thứ ba cho cùng fixture, không cần thư viện HMAC bên ngoài.
+Node.js uses `Buffer` and `node:crypto`; avoid mixing JavaScript strings (UTF-16) with signed bytes. The example below illustrates a third consumer against the same fixture without external HMAC libraries.
 
 ```javascript
 import test from 'node:test';
@@ -368,34 +368,34 @@ test('Node matches the same HMAC golden vector', () => {
 });
 ```
 
-Trong code verifier thực, tránh so sánh chữ ký bí mật bằng toán tử `==`/`===`; hãy kiểm tra cú pháp, giải mã chữ ký và dùng phép so sánh theo thời gian hằng (`MessageDigest.isEqual` trong Java, `hmac.compare_digest` trong Python, `timingSafeEqual` với hai `Buffer` cùng độ dài trong Node.js). Các phép `assertEquals`/`assert.equal` ở đây chỉ nhằm đối chiếu **golden output công khai** trong kiểm thử hợp đồng.
+In real verifier code, avoid comparing secret signatures with `==`/`===`; validate syntax, decode the signature, and use constant-time comparison (`MessageDigest.isEqual` in Java, `hmac.compare_digest` in Python, `timingSafeEqual` on equal-length `Buffer`s in Node.js). `assertEquals`/`assert.equal` here are strictly for comparing **public golden outputs** in contract tests.
 
-## 7. Ma trận fixture cần chia sẻ giữa client và server
+## 7. Fixture matrix to share between client and server
 
-Một vector thành công là điểm xuất phát. Bộ fixture thực tế nên bổ sung nhiều ca độc lập với `id`, `baseFixtureId`, `mutation`, `expectedCanonicalSha256Hex`/`expectedSignatureHex` khi kết quả ký có ý nghĩa, và `expectedVerifierResult`. **Không** gán chữ ký kỳ vọng cho những request phải bị từ chối trước canonicalization (ví dụ header bắt buộc bị thiếu).
+A passing vector is only the starting point. A practical fixture suite should include multiple independent cases with `id`, `baseFixtureId`, `mutation`, `expectedCanonicalSha256Hex`/`expectedSignatureHex` where signing output is meaningful, and `expectedVerifierResult`. **Do not** assign expected signatures to requests that must be rejected before canonicalization (e.g., missing mandatory headers).
 
-| Fixture hoặc phép biến đổi | Kỳ vọng kiểm thử thuần mật mã | Kỳ vọng verifier HTTP |
+| Fixture or mutation | Pure cryptographic test expectation | HTTP verifier expectation |
 |---|---|---|
-| Baseline `post-order-utf8-001` | Body hash, canonical byte và HMAC khớp golden vector. | Accept khi key hoạt động, đồng hồ được cố định và nonce chưa dùng. |
-| Đổi `Content-Type` sau khi ký, giữ chữ ký gốc | Canonical bytes và HMAC mới khác vector gốc. | Reject vì signature mismatch. |
-| Đổi casing **tên** `Content-Type` và thêm OWS hai đầu | Canonical bytes vẫn giống vector gốc theo `HMAC-V1`. | Accept nếu các điều kiện khác hợp lệ. |
-| Đổi `charset=utf-8` thành `charset=UTF-8` | Canonical bytes khác vì **giá trị** header là chuỗi phân biệt hoa/thường. | Reject nếu vẫn dùng chữ ký gốc. |
-| Đảo thứ tự hai query parameter | Raw request target và canonical bytes khác. | Reject nếu vẫn dùng chữ ký gốc; tuyệt đối không tự sắp xếp nếu hợp đồng không cho phép. |
-| Đổi byte của `à` trong body, giữ chữ ký gốc | Body SHA-256 và HMAC thay đổi. | Reject, không thực thi nghiệp vụ. |
-| Cùng JSON nghiệp vụ nhưng khác whitespace hoặc thứ tự key | Body byte khác dù JSON parse có thể tương đương. | Reject nếu chữ ký không tính lại. |
-| Bỏ `X-Nonce`, gửi hai `X-Timestamp` hoặc lặp `Content-Type` khác casing | Input thiếu/mơ hồ; test parser phải phát hiện. | Reject trước xử lý nghiệp vụ; mã lỗi theo API. |
-| `X-Timestamp` cũ nhưng có HMAC **hợp lệ trên chính timestamp cũ** | HMAC có thể vẫn khớp. | Reject vì vượt giới hạn freshness, không gán nhầm thành signature mismatch. |
-| Dùng lại nonce và signature của request đã được chấp nhận | HMAC có thể vẫn khớp. | Reject vì replay; kiểm tra nonce store nguyên tử. |
-| Dùng key cũ đã thu hồi hoặc key id không hợp lệ | Một HMAC có thể đúng với secret lịch sử. | Reject theo key policy; kiểm thử key rotation tách riêng. |
-| Chữ ký hợp lệ, thiếu quyền tạo đơn hàng | Cryptographic contract pass. | Authenticated nhưng authorization trả `403` hoặc mã theo API. |
+| Baseline `post-order-utf8-001` | Body hash, canonical bytes, and HMAC match golden vector. | Accept when key is active, clock is fixed, and nonce is unused. |
+| Alter `Content-Type` after signing, keeping original signature | New canonical bytes and HMAC differ from original vector. | Reject due to signature mismatch. |
+| Change **header name** casing of `Content-Type` and add outer OWS | Canonical bytes remain identical to original vector per `HMAC-V1`. | Accept if all other conditions are valid. |
+| Change `charset=utf-8` to `charset=UTF-8` | Canonical bytes differ because header **values** are case-sensitive strings. | Reject if original signature is kept. |
+| Swap order of two query parameters | Raw request target and canonical bytes differ. | Reject if original signature is kept; never auto-sort unless contract permits. |
+| Alter bytes of `à` in body, keeping original signature | Body SHA-256 and HMAC change. | Reject; do not execute business logic. |
+| Semantically identical JSON with differing whitespace or key order | Body bytes differ even if parsed JSON is equivalent. | Reject unless signature is recomputed. |
+| Omit `X-Nonce`, send two `X-Timestamp`, or repeat `Content-Type` with different casing | Missing/ambiguous input; parser test must catch it. | Reject before business execution; error code per API. |
+| Stale `X-Timestamp` with **valid HMAC over that stale timestamp** | HMAC can still match. | Reject for exceeding freshness window; do not misclassify as signature mismatch. |
+| Reuse nonce and signature of an already accepted request | HMAC can still match. | Reject as replay; test atomic nonce store. |
+| Revoked old key or invalid key ID | An HMAC may still verify under historical secret. | Reject per key policy; test key rotation separately. |
+| Valid signature, lacking permission to create orders | Cryptographic contract passes. | Authenticated, yet authorization returns `403` or API-defined code. |
 
-Trong các ca header định danh như `X-Client-Id`, thay giá trị có thể khiến server chọn **secret khác** hoặc không tìm thấy client. Yêu cầu bất biến là **request không được xác thực thành công**; muốn khẳng định nguyên nhân chính xác là HMAC mismatch, fixture phải kiểm soát key lookup và nhánh lỗi.
+For identity headers like `X-Client-Id`, changing the value can cause the server to select a **different secret** or fail to locate the client. The invariant is that **authentication must not succeed**; to prove the exact rejection cause is HMAC mismatch, fixtures must control key lookup and failure branches.
 
-Khi tạo corpus, mỗi fixture cần cung cấp tối thiểu: **tên ca**, phiên bản hợp đồng, thuật toán, key hoặc key reference trong test, byte body, raw target, header dưới dạng mảng, danh sách signed headers, expected bytes/hash/signature, expected verifier outcome và điều kiện môi trường (clock, nonce store, key status). Có thể nhóm theo `canonical-v1`, `negative-header`, `negative-payload`, `replay`, `key-rotation`, `proxy-compatibility` để dễ lần theo phạm vi lỗi, nhưng vẫn phải dùng cùng nguồn hợp đồng.
+When building a corpus, each fixture should provide at minimum: **case name**, contract version, algorithm, test key or key reference, body bytes, raw target, headers as an array, signed headers list, expected bytes/hash/signature, expected verifier outcome, and environmental preconditions (clock, nonce store, key status). Cases may be grouped into `canonical-v1`, `negative-header`, `negative-payload`, `replay`, `key-rotation`, and `proxy-compatibility` to track coverage cleanly while sharing one contract source.
 
-## 8. Test mật mã khác với test HTTP và test gateway
+## 8. Cryptographic tests differ from HTTP and gateway tests
 
-Fixture thuần mật mã chỉ trả lời việc **các runtime có dựng cùng canonical bytes và HMAC hay không**. Để hoàn thiện contract testing cho HMAC request authentication, cần chạy thêm test qua đường đi thực tế:
+Pure cryptographic fixtures answer only whether **runtimes construct identical canonical bytes and HMACs**. To complete contract testing for HMAC request authentication, tests must also traverse the real execution path:
 
 ```mermaid
 flowchart LR
@@ -409,40 +409,40 @@ flowchart LR
     A --> Z[Authorization + controller]
 ```
 
-**Lớp 1 — Golden unit/contract test.** Java, Python và Node chạy chung fixture, so sánh body hash, canonical bytes, canonical hash và signature. Bài test phải deterministic, chạy offline và không yêu cầu server hoặc clock thật. Đây là nơi phát hiện những khác biệt `LF`/`CRLF`, UTF-8/BOM, hex lowercase, Base64, OWS và thứ tự header.
+**Layer 1 — Golden unit/contract tests.** Java, Python, and Node run the shared fixture, comparing body hash, canonical bytes, canonical hash, and signature. Tests must be deterministic, run offline, and require no server or real clock. This catches differences in `LF`/`CRLF`, UTF-8/BOM, lowercase hex, Base64, OWS, and header ordering.
 
-**Lớp 2 — Verifier contract test.** Tạo request từ fixture, cấu hình server với secret test, **clock cố định** tại `1735689600`, nonce store mới và identity có quyền thích hợp. Gửi request gốc để kiểm tra accept; với từng biến thể tampering, ký dữ liệu gốc trước rồi sửa **một phần của request mà không ký lại**. Quan sát cả lý do reject và việc không có side effect. Nếu framework đổi media type trước khi đi đến bộ xác minh, dùng tầng HTTP phù hợp để xác nhận dữ liệu thực tế mà verifier nhận được.
+**Layer 2 — Verifier contract tests.** Construct requests from the fixture, configure the server with the test secret, a **fixed clock** at `1735689600`, a fresh nonce store, and an appropriately scoped identity. Send the baseline request to verify acceptance; for each tamper variant, sign the original data first and then alter **one part of the request without re-signing**. Observe both the rejection reason and zero side effects. If a framework alters media types before reaching the verifier, inspect at the appropriate HTTP layer to confirm what the verifier actually receives.
 
-**Lớp 3 — Gateway/proxy compatibility test.** Gửi fixture qua ingress, reverse proxy và gateway giống môi trường triển khai. Thu thập an toàn tên và giá trị header **đã được chuẩn hóa/che nhạy cảm**, raw target và body hash ở ranh giới HMAC verifier. Nếu gateway thêm `X-Forwarded-*`, đổi `Host`, normalize query hoặc gộp duplicate header, phải xác định những trường đó có được ký không và ai được phép cung cấp chúng. Gateway thay signed bytes thì việc verifier từ chối là đúng hợp đồng; giải pháp là thống nhất ranh giới/cách canonical hóa, không bỏ qua sai lệch chữ ký.
+**Layer 3 — Gateway/proxy compatibility tests.** Send fixtures through an ingress, reverse proxy, and gateway matching production topology. Safely capture **sanitized/redacted** header names and values, raw target, and body hash at the HMAC verifier boundary. If the gateway injects `X-Forwarded-*`, alters `Host`, normalizes queries, or merges duplicate headers, verify whether those fields are signed and who is trusted to supply them. When a gateway modifies signed bytes, verifier rejection conforms to the contract; the fix is aligning boundaries/canonicalization, not ignoring signature mismatches.
 
-Đặc biệt cần tách các kết quả lỗi có thể cùng trả `401`:
+In particular, distinguish failure categories that may all return `401`:
 
-| Nhóm kiểm tra | Điều kiện kiểm thử | Bằng chứng cần tìm |
+| Test category | Test condition | Evidence to verify |
 |---|---|---|
-| Parsing/canonicalization | Thiếu header, duplicate, ký tự không hợp lệ | Mã lỗi đầu vào hoặc dấu vết verifier test đã được lược thông tin nhạy cảm. |
-| Signature | Dữ liệu ký bị sửa nhưng signature gốc giữ nguyên | Có kiểm tra HMAC và kết quả mismatch; endpoint không chạy. |
-| Freshness | Timestamp cũ/mới vượt skew nhưng signature được tạo đúng | Lý do timestamp ngoài cửa sổ. |
-| Replay | Nonce và signature đã được accept trước đó | Lý do nonce đã dùng; xử lý chống race ở tầng lưu trữ. |
-| Key lifecycle | Key không tồn tại, đã thu hồi, hoặc không còn được chấp nhận | Lý do chính sách credential/key version. |
-| Authorization | HMAC pass nhưng client thiếu scope/role | Authentication thành công, authorization từ chối theo policy. |
+| Parsing/canonicalization | Missing header, duplicate, illegal character | Input error code or redacted verifier test trace. |
+| Signature | Signed data altered while keeping original signature | HMAC check ran and detected mismatch; endpoint did not execute. |
+| Freshness | Old/future timestamp beyond skew with valid signature | Out-of-window timestamp reason. |
+| Replay | Nonce and signature previously accepted | Nonce-already-used reason; race prevention at storage layer. |
+| Key lifecycle | Non-existent, revoked, or no-longer-accepted key | Credential/key-version policy reason. |
+| Authorization | HMAC passes but client lacks scope/role | Authentication succeeded; authorization denied per policy. |
 
-Chỉ ghi **mã lỗi, tên bước, phiên bản hợp đồng, request correlation id và các fingerprint không đảo ngược cần thiết**. Tránh log raw shared secret, toàn bộ chữ ký, canonical request chứa dữ liệu cá nhân hoặc body nhạy cảm. Trong ứng dụng Spring, dùng test spy/metric nội bộ để phân biệt nhánh verifier với nhánh phân quyền, nhưng không mở rộng thông tin lỗi cho client theo cách giúp dò khóa.
+Log only **error codes, stage names, contract version, request correlation ID, and necessary non-reversible fingerprints**. Avoid logging raw shared secrets, full signatures, canonical requests containing personal data, or sensitive bodies. In Spring applications, use internal test spies/metrics to distinguish verifier branches from authorization branches without expanding client-visible error details in ways that aid key enumeration.
 
-## 9. Quản lý fixture như một phần hợp đồng công khai của API
+## 9. Managing fixtures as part of the public API contract
 
-Golden vector phải được **đóng băng theo version**, lưu trong source control và sử dụng nguyên vẹn ở các repository client/server/SDK. Trong CI, mỗi ngôn ngữ cần chạy test cùng bộ fixture; một thay đổi canonicalization chỉ được chấp nhận khi có quyết định version hóa và cập nhật tất cả consumer liên quan.
+Golden vectors must be **version-frozen**, stored in source control, and consumed verbatim across client/server/SDK repositories. In CI, every language must test against the same fixture suite; canonicalization changes are permitted only with a versioning decision and coordinated updates across all affected consumers.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-1. **Nguồn kỳ vọng độc lập:** tạo và rà soát golden values từ đặc tả, ưu tiên kiểm chứng chéo bằng một implementation thứ hai. Đừng để test gọi chính hàm production rồi tự ghi lại kết quả expected; cách đó sẽ che lỗi chung.
-2. **So byte trước chữ ký:** nếu expected canonical bytes không khớp, hiển thị độ dài byte, vị trí byte đầu tiên lệch và dạng hex/escaped được phép trong môi trường test; không đẩy raw secret/body nhạy cảm vào CI logs.
-3. **Quy tắc version rõ ràng:** thay đổi thứ tự header, normalization, cách xử lý raw query hoặc body đều có thể làm thay đổi HMAC, vì vậy cần version hợp đồng mới hoặc lộ trình rollout đồng bộ.
-4. **Key rotation có kịch bản riêng:** fixture có thể sử dụng nhiều test key id/version để kiểm tra lựa chọn secret trong thời gian chuyển tiếp, thu hồi, và kết thúc grace period. Không đưa secret production vào fixture.
-5. **Clock và nonce có thể điều khiển:** golden fixture giữ timestamp cố định cho test thuật toán; integration test dùng fake clock và nonce store độc lập để xác minh freshness/replay nhất quán.
-6. **Kiểm thử ranh giới HTTP:** các server, thư viện và proxy có thể chuẩn hóa request trước khi ứng dụng nhìn thấy. Cần kiểm tra data tại điểm xác minh, đặc biệt nếu ký raw URI, header nhiều giá trị hoặc transfer encoding.
+1. **Independent expected oracle:** derive and review golden values from the spec, preferably cross-checked by a second implementation. Never have tests call the production function to record expected values; that hides shared bugs.
+2. **Compare bytes before signatures:** when expected canonical bytes mismatch, print byte lengths, the first differing byte offset, and safe hex/escaped diffs in test environments; never leak raw secrets/sensitive bodies into CI logs.
+3. **Explicit versioning rules:** changes to header order, normalization, raw query handling, or body handling can alter HMACs, requiring a new contract version or synchronized rollout plan.
+4. **Dedicated key rotation scenarios:** fixtures may use multiple test key IDs/versions to verify secret selection during transitions, revocation, and grace-period expiry. Never place production secrets into fixtures.
+5. **Controllable clock and nonces:** golden fixtures keep fixed timestamps for algorithm checks; integration tests use fake clocks and isolated nonce stores to verify freshness/replay consistently.
+6. **Test HTTP boundaries:** servers, libraries, and proxies can normalize requests before application code sees them. Inspect data at the verification point, especially when signing raw URIs, multi-valued headers, or transfer encodings.
 
-### Tiêu chí hoàn thành bài thực hành
+### Exercise completion criteria
 
-Một bộ cross-language fixture được coi là hoàn thiện khi Java, Python và Node.js đều tạo ra **235 canonical bytes**, body SHA-256 `c1676be6...10769d`, canonical SHA-256 `423321db...bc25f4` và HMAC hex `aa34741a...2cccf4a` từ **cùng một JSON fixture**. Đồng thời, ít nhất một ca thay signed header phải cho chữ ký khác (ví dụ `6081011b...58ff39b`), một ca chuẩn hóa hợp lệ phải giữ nguyên chữ ký, và các trường hợp replay/freshness/key rotation phải được kiểm tra ở verifier với clock, nonce store và key state xác định.
+A cross-language fixture suite is complete when Java, Python, and Node.js all produce **235 canonical bytes**, body SHA-256 `c1676be6...10769d`, canonical SHA-256 `423321db...bc25f4`, and HMAC hex `aa34741a...2cccf4a` from the **same JSON fixture**. At the same time, at least one signed-header mutation must produce a different signature (e.g., `6081011b...58ff39b`), one valid normalization case must preserve the signature, and replay/freshness/key rotation scenarios must be verified in the verifier with deterministic clocks, nonce stores, and key states.
 
-Thực hành cuối bài: bổ sung fixture mới có body tiếng Việt ở dạng Unicode escape JSON (nhưng byte payload khác), raw URI chứa `%2F` và query lặp, cùng một ca hai header khác casing. Giải thích rõ trường hợp nào **cần tạo HMAC mới**, trường hợp nào **phải bị từ chối trước khi ký**, và trường hợp nào **giữ nguyên canonical bytes** theo hợp đồng. Từ kết quả đó, viết một kiểm thử xuyên suốt client → gateway → verifier để đảm bảo hợp đồng ký HMAC thực sự giống nhau trên toàn bộ đường đi.
+End-of-lesson exercise: add a new fixture with a Vietnamese body using JSON Unicode escapes (yielding different payload bytes), a raw URI containing `%2F` and duplicate query parameters, plus a case with two headers differing in casing. Clearly explain which cases **require computing a new HMAC**, which **must be rejected before signing**, and which **preserve the canonical bytes** under the contract. Using those results, write an end-to-end test spanning client → gateway → verifier to ensure the HMAC signing contract holds identically across the full path.

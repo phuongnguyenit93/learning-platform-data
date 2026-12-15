@@ -1,93 +1,93 @@
-# Viết test token theft, replay và scope
+# Write Tests for Token Theft, Replay, and Scope Violations
 
-## 1. Mục tiêu dự án
+## 1. Project Objectives
 
-Trong dự án thực hành này, bạn xây một API nhỏ có bảo vệ bằng OAuth 2.0 access token, sau đó viết integration test để mô phỏng ba nhóm rủi ro:
+In this hands-on project, you build a small API protected by OAuth 2.0 access tokens, then write integration tests simulating three risk categories:
 
-- **Token theft:** access token bị sao chép khỏi client hợp lệ và được một client khác sử dụng.
-- **Replay:** request hoặc bằng chứng xác thực đã gửi trước đó được gửi lại.
-- **Scope violation:** token hợp lệ nhưng không có quyền cần thiết vẫn cố gọi endpoint.
+- **Token theft:** an access token is copied from a legitimate client and used by another client.
+- **Replay:** a previously sent request or authentication proof is re-submitted.
+- **Scope violation:** a valid token lacking the required permissions attempts to call an endpoint.
 
-Dự án phải chứng minh hành vi thực tế của Bearer token, kiểm tra quyền theo scope, xác minh audience và thời hạn, đồng thời xác định cách thu hồi token. Bạn cũng sẽ kiểm tra idempotency để request nghiệp vụ bị retry hoặc phát lại không tạo side effect trùng lặp.
+The project must demonstrate the actual behavior of Bearer tokens, enforce scope permissions, verify audience and lifetime, and define how tokens are revoked. You will also test idempotency so retried or replayed business requests do not produce duplicate side effects.
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you can:
 
-1. Phân biệt việc dùng lại Bearer token hợp lệ với token theft và replay attack.
-2. Viết test chứng minh token bị sao chép có thể bị sử dụng nếu chỉ dùng Bearer authentication.
-3. Kiểm tra API từ chối token sai chữ ký, sai issuer, sai audience hoặc hết hạn.
-4. Kiểm tra endpoint chỉ chấp nhận scope được cấp.
-5. Kiểm tra refresh/revocation behavior theo kiến trúc JWT hoặc opaque token.
-6. Ngăn duplicate business operation bằng idempotency.
-7. Đề xuất biện pháp giảm rủi ro token theft như DPoP hoặc mTLS-bound token.
+1. Distinguish legitimate Bearer token reuse from token theft and replay attacks.
+2. Write tests proving a copied token can be used when relying solely on Bearer authentication.
+3. Verify the API rejects tokens with wrong signature, wrong issuer, wrong audience, or expired status.
+4. Verify endpoints accept only granted scopes.
+5. Verify refresh/revocation behavior according to JWT or opaque token architecture.
+6. Prevent duplicate business operations using idempotency.
+7. Propose mitigations for token theft such as DPoP or mTLS-bound tokens.
 
-## 2. Phạm vi và quy tắc an toàn của lab
+## 2. Lab Scope and Safety Rules
 
-Dùng Authorization Server sandbox, test container hoặc token fixture được tạo riêng cho môi trường local. Chỉ sử dụng danh tính, token, key pair, certificate và dữ liệu giả lập. Không lấy token từ trình duyệt thật, log production, tài khoản thật hoặc hệ thống bên ngoài.
+Use an Authorization Server sandbox, test container, or token fixtures created strictly for local environments. Use only simulated identities, tokens, key pairs, certificates, and data. Never take tokens from real browsers, production logs, real accounts, or external systems.
 
-Trong lab, bạn mô phỏng token theft bằng cách **sao chép một access token giả lập** từ client A sang client B. Mục tiêu là quan sát đặc tính của Bearer token và xác minh lớp bảo vệ. Không cần đánh cắp credential thật hoặc truy cập hệ thống không thuộc môi trường test.
+In the lab, you simulate token theft by **copying a simulated access token** from client A to client B. The goal is to observe Bearer token properties and verify protection layers. Do not steal real credentials or access systems outside the test environment.
 
-Các quy tắc:
+Rules:
 
-- Chạy API và Authorization Server trên localhost hoặc mạng test cô lập.
-- Tạo key pair riêng cho test; không tái sử dụng private key production.
-- Không in Authorization header, access token, refresh token hoặc private key vào test report.
-- Log jti, issuer, audience, scope, client ID và correlation ID khi cần, nhưng không log raw token.
-- Dùng dữ liệu đơn hàng giả lập; không kết nối cổng thanh toán hoặc dịch vụ bên ngoài.
-- Reset database, revocation store và idempotency store giữa các test suite.
+- Run the API and Authorization Server on localhost or an isolated test network.
+- Generate dedicated key pairs for tests; never reuse production private keys.
+- Never print Authorization headers, access tokens, refresh tokens, or private keys in test reports.
+- Log `jti`, issuer, audience, scope, client ID, and correlation ID when needed, but never log raw tokens.
+- Use simulated order data; never connect to payment gateways or external services.
+- Reset the database, revocation store, and idempotency store between test suites.
 
-## 3. Kiến trúc bài lab
+## 3. Lab Architecture
 
-Tạo hệ thống nhỏ gồm Authorization Server (AS), OAuth client và Resource Server (RS). Có thể dùng AS test riêng hoặc Authorization Server sandbox tương thích OAuth 2.0.
+Create a small system consisting of an Authorization Server (AS), OAuth clients, and a Resource Server (RS). You can use a custom test AS or an OAuth 2.0-compatible Authorization Server sandbox.
 
 ```mermaid
 flowchart LR
-    C1[Client A: web-store] -->|Xin token| AS[Authorization Server]
-    C2[Client B: test-attacker] -->|Dùng token bị sao chép| RS[Orders API]
+    C1[Client A: web-store] -->|Request token| AS[Authorization Server]
+    C2[Client B: test-attacker] -->|Use copied token| RS[Orders API]
     AS -->|Access token| C1
     C1 -->|Bearer token| RS
-    RS -->|Verify JWT hoặc introspect opaque| AS
+    RS -->|Verify JWT or introspect opaque| AS
     RS --> DB[(Test database)]
     RS --> IDEM[(Idempotency store)]
     RS --> AUDIT[(Security test audit)]
 ```
 
-Các thành phần và trách nhiệm:
+Components and responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Authorization Server | Phát access token, refresh token; kiểm tra client/user; hỗ trợ introspection hoặc revocation theo cấu hình |
-| Client A | Client hợp lệ nhận token cho Orders API |
-| Client B | Client thử dùng token đã bị sao chép trong test theft |
-| Orders API | Xác minh token, audience và scope; xử lý request |
-| Test database | Lưu đơn hàng giả lập và đếm side effect |
-| Idempotency store | Chống xử lý trùng request nghiệp vụ |
-| Security audit | Ghi kết quả xác thực/authorization mà không lưu raw token |
+| Authorization Server | Issues access tokens, refresh tokens; validates clients/users; supports introspection or revocation per configuration |
+| Client A | Legitimate client receiving tokens for the Orders API |
+| Client B | Client attempting to use a copied token in theft tests |
+| Orders API | Validates tokens, audience, and scopes; handles requests |
+| Test database | Stores simulated orders and counts side effects |
+| Idempotency store | Prevents duplicate processing of business requests |
+| Security audit | Logs authentication/authorization outcomes without storing raw tokens |
 
-### API cần xây dựng
+### API to Build
 
-| Method | Endpoint | Scope bắt buộc | Mục đích |
+| Method | Endpoint | Required Scope | Purpose |
 |---|---|---|---|
-| GET | `/api/orders` | `orders.read` | Đọc danh sách đơn hàng |
-| GET | `/api/orders/{id}` | `orders.read` | Đọc một đơn hàng |
-| POST | `/api/orders` | `orders.write` | Tạo đơn hàng giả lập |
-| PATCH | `/api/orders/{id}` | `orders.write` | Cập nhật đơn hàng |
-| DELETE | `/api/admin/users/{id}` | `users.disable` | Mô phỏng thao tác quản trị nhạy cảm |
+| GET | `/api/orders` | `orders.read` | Read order list |
+| GET | `/api/orders/{id}` | `orders.read` | Read a single order |
+| POST | `/api/orders` | `orders.write` | Create a simulated order |
+| PATCH | `/api/orders/{id}` | `orders.write` | Update an order |
+| DELETE | `/api/admin/users/{id}` | `users.disable` | Simulate a sensitive administrative operation |
 
-Không cấp scope quản trị cho token dùng trong test đọc đơn hàng. Mỗi API phải xác định audience phù hợp, ví dụ `urn:service:orders-api`.
+Never grant administrative scopes to tokens used in order-reading tests. Every API must define an appropriate audience, e.g., `urn:service:orders-api`.
 
-## 4. Thiết kế token fixture
+## 4. Designing Token Fixtures
 
-Tạo ít nhất năm token test với quyền và trạng thái khác nhau:
+Create at least five test tokens with distinct permissions and states:
 
-| Token fixture | Audience | Scope | Trạng thái |
+| Token Fixture | Audience | Scope | Status |
 |---|---|---|---|
 | `token-read` | Orders API | `orders.read` | Active |
 | `token-write` | Orders API | `orders.read orders.write` | Active |
-| `token-wrong-aud` | Inventory API | `inventory.read` | Active nhưng sai resource |
+| `token-wrong-aud` | Inventory API | `inventory.read` | Active but wrong resource |
 | `token-expired` | Orders API | `orders.read` | Expired |
-| `token-revoked` | Orders API | `orders.read` | Revoked theo test store/introspection |
+| `token-revoked` | Orders API | `orders.read` | Revoked per test store/introspection |
 
-JWT access token test có thể chứa các claims sau:
+A test JWT access token can contain these claims:
 
 ```json
 {
@@ -103,23 +103,23 @@ JWT access token test có thể chứa các claims sau:
 }
 ```
 
-Đây là payload minh họa. Trong test tích hợp, token phải được ký bằng private key test và Resource Server phải xác minh chữ ký thực. Với opaque token, lưu metadata tương đương ở Authorization Server và để RS kiểm tra qua introspection.
+This is an illustrative payload. In integration tests, tokens must be signed with a test private key and the Resource Server must verify the real signature. For opaque tokens, store equivalent metadata at the Authorization Server and let the RS check via introspection.
 
-Ý nghĩa claims:
+Claim meanings:
 
-- **iss:** issuer tin cậy.
-- **sub:** chủ thể được token đại diện.
-- **aud:** giới hạn API được phép nhận token.
-- **scope:** quyền API được cấp.
-- **exp:** thời điểm token hết hiệu lực.
-- **jti:** định danh token, hữu ích cho audit hoặc denylist nếu hệ thống có kiểm tra trạng thái.
-- **tenant_id:** chỉ có ý nghĩa nếu API xác minh tenant context và quyền trên tenant đó.
+- **iss:** trusted issuer.
+- **sub:** subject represented by the token.
+- **aud:** restricts APIs permitted to accept the token.
+- **scope:** granted API permissions.
+- **exp:** timestamp when the token expires.
+- **jti:** token identifier, useful for auditing or denylisting if the system checks state.
+- **tenant_id:** meaningful only if the API verifies tenant context and permissions for that tenant.
 
-Không giả định có claim jti nghĩa là token tự động chỉ được dùng một lần. Bearer access token thường được dùng cho nhiều request đến khi hết hạn hoặc bị thu hồi.
+Never assume having a `jti` claim automatically makes a token single-use. Bearer access tokens are normally usable across multiple requests until expired or revoked.
 
-## 5. Tạo Resource Server và kiểm soát scope
+## 5. Building the Resource Server and Scope Controls
 
-Nếu dùng Spring Boot/Spring Security, cấu hình ứng dụng như OAuth 2.0 Resource Server. Ví dụ dưới đây minh họa cách bảo vệ endpoint theo scope:
+If using Spring Boot/Spring Security, configure the application as an OAuth 2.0 Resource Server. The example below illustrates protecting endpoints by scope:
 
 ```java
 @Bean
@@ -141,18 +141,18 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Với cấu hình mặc định, Spring Security thường ánh xạ claim scope hoặc scp thành authority có tiền tố SCOPE_. Xác nhận mapping theo cấu hình thực tế của ứng dụng. Nếu issuer dùng claim hoặc định dạng scope tùy chỉnh, khai báo converter rõ ràng.
+With default configuration, Spring Security typically maps `scope` or `scp` claims into authorities prefixed with `SCOPE_`. Confirm the mapping against your application's actual configuration. If the issuer uses a custom claim or scope format, declare an explicit converter.
 
-Cấu hình xác minh token phải kiểm tra tối thiểu:
+Token verification configuration must validate at minimum:
 
-- Issuer được tin cậy.
-- Chữ ký hợp lệ và thuật toán được cho phép.
-- Audience chứa Orders API.
-- Token chưa hết hạn và đã đến thời điểm có hiệu lực.
-- Token type/profile phù hợp.
-- Scope đủ cho endpoint.
+- Trusted issuer.
+- Valid signature and allowed algorithm.
+- Audience containing Orders API.
+- Token is unexpired and past its valid-from timestamp.
+- Appropriate token type/profile.
+- Sufficient scope for the endpoint.
 
-Ví dụ cấu hình audience validator:
+Example audience validator configuration:
 
 ```java
 @Bean
@@ -182,13 +182,13 @@ JwtDecoder jwtDecoder() {
 }
 ```
 
-Đây là skeleton để minh họa. Bổ sung dependency/import và cấu hình JWKS URI hoặc issuer discovery phù hợp Authorization Server test. Không bỏ qua chữ ký chỉ để test audience.
+This is an illustrative skeleton. Add imports/dependencies and configure the JWKS URI or issuer discovery matching the test Authorization Server. Never skip signature checking just to test audience.
 
-## 6. Xây dựng test scope: token hợp lệ nhưng thiếu quyền
+## 6. Writing Scope Tests: Valid Token Lacking Permissions
 
-Viết test cho từng endpoint với token có scope khác nhau. Đây là kiểm thử authorization: token có thể xác thực thành công nhưng không đủ quyền cho hành động.
+Write tests for each endpoint using tokens with different scopes. This tests authorization: a token may authenticate successfully yet lack permission for the action.
 
-Ví dụ dùng MockMvc và Spring Security test support:
+Example using MockMvc and Spring Security test support:
 
 ```java
 @WebMvcTest(OrderController.class)
@@ -226,34 +226,34 @@ class OrderScopeTest {
 }
 ```
 
-Đây là test authorization ở tầng MVC. Helper jwt() tạo authentication test và **không kiểm tra chữ ký JWT thực**. Vì vậy, cần có integration test riêng gửi token đã ký từ test Authorization Server để kiểm tra decoder, issuer, audience, expiry và key rotation.
+These are MVC-layer authorization tests. The `jwt()` helper constructs a test authentication and **does not verify real JWT signatures**. Therefore, you need separate integration tests sending signed tokens from a test Authorization Server to test the decoder, issuer, audience, expiry, and key rotation.
 
-### Ma trận scope cần đạt
+### Target Scope Matrix
 
 | Token | GET orders | POST orders | DELETE admin user |
 |---|---:|---:|---:|
-| Không có token | 401 | 401 | 401 |
+| No token | 401 | 401 | 401 |
 | `orders.read` | 200 | 403 | 403 |
-| `orders.write` | 403 nếu không có read | 200 | 403 |
+| `orders.write` | 403 if lacking read | 200 | 403 |
 | `orders.read orders.write` | 200 | 200 | 403 |
 | `users.disable` | 403 | 403 | 200 |
-| Token có scope phù hợp nhưng sai audience | 401 | 401 | 401 |
+| Token with matching scope but wrong audience | 401 | 401 | 401 |
 
-Kết quả 401 thể hiện token không được xác thực cho API; 403 thể hiện token đã xác thực nhưng không có quyền cần thiết. Thống nhất status code theo contract của API và phân biệt rõ hai lớp này trong test.
+A `401` result indicates the token failed authentication for the API; `403` indicates the token authenticated successfully but lacks required permissions. Standardize status codes per the API contract and clearly distinguish these two layers in tests.
 
-## 7. Lab token theft: sao chép Bearer token giữa hai client
+## 7. Token Theft Lab: Copying a Bearer Token Between Two Clients
 
-Đây là phần quan trọng nhất để hiểu rủi ro token theft.
+This is the most important part for understanding token theft risk.
 
-### Bước A — tạo baseline bearer-only
+### Step A — Create a Bearer-Only Baseline
 
-1. Client A xin token-read từ test Authorization Server.
-2. Client A gọi `GET /api/orders` bằng Bearer token và nhận thành công.
-3. Trong test harness, sao chép chuỗi token test vào biến của Client B.
-4. Client B gọi cùng endpoint với cùng token.
-5. Ghi nhận kết quả.
+1. Client A obtains `token-read` from the test Authorization Server.
+2. Client A calls `GET /api/orders` with the Bearer token and succeeds.
+3. In the test harness, copy the test token string into Client B's variable.
+4. Client B calls the same endpoint with the same token.
+5. Record the result.
 
-Request minh họa:
+Illustrative request:
 
 ```http
 GET /api/orders HTTP/1.1
@@ -261,52 +261,52 @@ Host: localhost:8080
 Authorization: Bearer <TEST_ACCESS_TOKEN>
 ```
 
-Kết quả baseline thường là cả Client A và Client B đều được chấp nhận nếu token còn hiệu lực và RS chỉ kiểm tra Bearer token, issuer, audience, scope và thời hạn. Đây là đặc tính của Bearer token: **bất kỳ bên nào nắm giữ token đều có thể trình token**. Resource Server không tự biết token đang được gửi bởi đúng tiến trình ban đầu.
+The baseline result is normally that both Client A and Client B are accepted while the token remains valid if the RS checks only Bearer token, issuer, audience, scope, and lifetime. That is the inherent property of Bearer tokens: **any party holding the token can present it**. The Resource Server does not inherently know whether the token was sent by the original process.
 
-Test này là bằng chứng cho thấy token theft có thể dẫn tới token reuse. Đừng viết assertion rằng lần sử dụng thứ hai phải bị từ chối chỉ vì token đã được dùng một lần.
+This test demonstrates that token theft leads to token reuse. Do not assert that the second use must be rejected merely because the token was used once.
 
-### Bước B — kiểm tra giới hạn thiệt hại
+### Step B — Test Damage Containment
 
-Sau khi mô phỏng token bị sao chép, thực hiện lần lượt:
+After simulating a copied token, execute sequentially:
 
-- Đợi token hết hạn rồi gửi lại; RS phải từ chối.
-- Revoke token hoặc grant; xác minh RS từ chối theo cơ chế và SLA đã thiết kế.
-- Dùng token có audience khác; Orders API phải từ chối.
-- Dùng token không có scope cần thiết; endpoint phải trả 403.
-- Kiểm tra log; không được xuất hiện raw token.
-- Kiểm tra token có TTL ngắn và scope tối thiểu.
+- Wait for the token to expire and send it again; the RS must reject it.
+- Revoke the token or grant; verify the RS rejects it per the designed mechanism and SLA.
+- Use a token with a different audience; the Orders API must reject it.
+- Use a token lacking the required scope; the endpoint must return 403.
+- Inspect logs; no raw token may appear.
+- Verify the token has a short TTL and minimal scope.
 
-Với JWT xác minh offline, revoke tại AS không tự động làm JWT cũ mất hiệu lực. Nếu RS không có introspection, denylist, authorization version hoặc cơ chế trạng thái tương đương, token có thể tiếp tục được chấp nhận đến exp. Test phải phản ánh đúng kiến trúc này.
+With offline-verified JWTs, revoking at the AS does not automatically invalidate old JWTs. Unless the RS uses introspection, a denylist, an authorization version, or an equivalent state mechanism, the token may remain accepted until `exp`. Tests must accurately reflect that architecture.
 
-Với opaque token, RS có thể gọi introspection. Sau khi revoke, AS trả active=false; nếu RS cache kết quả active=true, thời gian cache còn lại có thể tạo ra cửa sổ chấp nhận token cũ. Đo propagation delay thay vì chỉ kiểm tra response revoke.
+With opaque tokens, the RS can call introspection. After revocation, the AS returns `active=false`; if the RS caches `active=true`, the remaining cache window creates an acceptance window for the old token. Measure propagation delay rather than checking only the revocation response.
 
-### Bước C — đề xuất biện pháp sender-constrained
+### Step C — Propose Sender-Constrained Mitigations
 
-Để giảm khả năng người chỉ đánh cắp chuỗi token có thể dùng token từ client khác, nghiên cứu một trong các cơ chế:
+To reduce the ability for someone who only steals a token string to use it from another client, investigate one of these mechanisms:
 
-- **DPoP:** client ký proof cho từng HTTP request bằng private key; RS kiểm tra proof, method, URI, thời gian, token hash và chống dùng lại proof.
-- **mTLS-bound access token:** token được ràng buộc với certificate của client; RS xác minh certificate của kết nối khớp binding trong token.
-- **Secure token storage:** giảm khả năng token bị lấy từ browser storage, log, crash dump hoặc process khác.
-- **Short-lived access token và refresh rotation:** giới hạn thời gian sử dụng token bị lộ và phát hiện refresh token reuse.
+- **DPoP:** the client signs a proof for each HTTP request using a private key; the RS verifies the proof, method, URI, timestamp, token hash, and prevents proof replay.
+- **mTLS-bound access token:** the token is bound to the client's certificate; the RS verifies the connection's certificate matches the binding in the token.
+- **Secure token storage:** reduces the likelihood of tokens being extracted from browser storage, logs, crash dumps, or other processes.
+- **Short-lived access tokens and refresh rotation:** limits the exposure window of leaked tokens and detects refresh token reuse.
 
-DPoP/mTLS không biến access token thành token dùng một lần. Client hợp lệ vẫn có thể gửi nhiều request. Sender constraint hạn chế việc dùng token từ bên không sở hữu private key/certificate tương ứng; nó không thay thế scope, authorization, revocation và idempotency.
+DPoP/mTLS does not turn an access token into a single-use token. Legitimate clients can still send multiple requests. Sender constraints restrict token usage by parties lacking the matching private key/certificate; they do not replace scopes, authorization, revocation, or idempotency.
 
-## 8. Lab replay: phân biệt token reuse với request replay
+## 8. Replay Lab: Distinguish Token Reuse from Request Replay
 
-Replay có thể xuất hiện ở nhiều lớp. Bài lab cần có hai test riêng.
+Replay can occur at multiple layers. The lab needs two separate tests.
 
-### Test 1 — Bearer token reuse
+### Test 1 — Bearer Token Reuse
 
-Gửi cùng access token cho hai request GET hợp lệ:
+Send the same access token for two legitimate GET requests:
 
-1. Client A gọi GET orders lần đầu.
-2. Client A gọi GET orders lần hai bằng cùng token.
-3. Xác nhận cả hai request được chấp nhận khi token vẫn hợp lệ.
-4. Ghi nhận Bearer token được phép tái sử dụng; việc này không tự chứng minh có replay attack.
+1. Client A calls GET orders the first time.
+2. Client A calls GET orders a second time with the same token.
+3. Confirm both requests are accepted while the token remains valid.
+4. Note that Bearer tokens are allowed to be reused; this alone does not prove a replay attack.
 
-### Test 2 — replay request có side effect
+### Test 2 — Replaying a Request with Side Effects
 
-Dùng endpoint tạo đơn hàng giả lập:
+Use the simulated order creation endpoint:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -320,11 +320,11 @@ Content-Type: application/json
 }
 ```
 
-Gửi cùng request hai lần với cùng idempotency key. Kỳ vọng chỉ có một đơn hàng được tạo; lần sau trả lại kết quả đã lưu hoặc response tương đương theo API contract.
+Send the same request twice with the same idempotency key. Expect only one order to be created; the second call returns the stored result or an equivalent response per the API contract.
 
-Idempotency key phải được ràng buộc với actor/client, tenant và operation phù hợp. Server cần lưu fingerprint của payload. Nếu cùng key nhưng payload khác, trả lỗi conflict (ví dụ 409). Thao tác kiểm tra key, tạo record và ghi side effect cần được bảo vệ khỏi race condition bằng transaction hoặc cơ chế atomic.
+Idempotency keys must be bound to the appropriate actor/client, tenant, and operation. The server needs to store a fingerprint of the payload. If the same key arrives with a different payload, return a conflict error (e.g., 409). Checking the key, reserving the record, and recording the side effect must be protected from race conditions using a transaction or atomic mechanism.
 
-Pseudo-code:
+Pseudocode:
 
 ```text
 handle_create_order(request, principal):
@@ -352,164 +352,164 @@ handle_create_order(request, principal):
         return order
 ```
 
-Pseudo-code chỉ mô tả hành vi. Trong triển khai thực, cần unique constraint hoặc atomic insert để hai request đồng thời không cùng vượt qua bước kiểm tra. Idempotency key không phải credential; vẫn phải xác thực token và scope trước khi trả lại response đã lưu.
+Pseudocode only describes behavior. In real implementations, a unique constraint or atomic insert is needed so two concurrent requests cannot both pass the check. An idempotency key is not a credential; you must still authenticate the token and check scope before returning a saved response.
 
-## 9. DPoP proof replay — bài mở rộng
+## 9. DPoP Proof Replay — Extension Exercise
 
-Nếu lab có DPoP-capable Authorization Server và Resource Server, thêm test để chứng minh cùng một proof không được chấp nhận hai lần.
+If the lab has a DPoP-capable Authorization Server and Resource Server, add a test proving the same proof is never accepted twice.
 
-DPoP proof là JWT ký bằng private key của client cho một request. Các trường quan trọng gồm:
+A DPoP proof is a JWT signed with the client's private key for a single request. Key fields include:
 
-| Thành phần | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| jti | ID duy nhất của proof |
-| htm | HTTP method |
-| htu | HTTP URI |
-| iat | Thời điểm tạo proof |
-| ath | Hash access token khi proof gắn với access token |
-| nonce | Server challenge nếu được yêu cầu |
-| cnf.jkt | Key thumbprint ràng buộc với token |
+| `jti` | Unique proof ID |
+| `htm` | HTTP method |
+| `htu` | HTTP URI |
+| `iat` | Proof creation timestamp |
+| `ath` | Access token hash when the proof is bound to an access token |
+| `nonce` | Server challenge if required |
+| `cnf.jkt` | Key thumbprint bound to the token |
 
 Test sequence:
 
-1. Client tạo proof hợp lệ cho GET Orders.
-2. Gửi access token cùng proof; RS chấp nhận.
-3. Gửi lại đúng proof JWT; RS từ chối vì proof đã được dùng.
-4. Tạo proof mới với jti mới và thời gian hợp lệ; RS có thể chấp nhận.
-5. Thay htm, htu, ath, key hoặc signature; RS từ chối.
-6. Gửi cùng proof tới hai RS instance; chỉ một instance được chấp nhận.
+1. Client creates a valid proof for GET Orders.
+2. Sends the access token with the proof; RS accepts.
+3. Re-sends the exact same proof JWT; RS rejects because the proof was already used.
+4. Creates a new proof with a new `jti` and valid timestamp; RS accepts.
+5. Alters `htm`, `htu`, `ath`, key, or signature; RS rejects.
+6. Sends the same proof to two RS instances; only one instance may accept.
 
-Replay store phải chia sẻ giữa các instance và thao tác check-and-set phải atomic. Nếu mỗi instance có cache riêng, cùng proof có thể được chấp nhận một lần ở từng instance.
+The replay store must be shared across instances and the check-and-set operation must be atomic. If each instance maintains an isolated cache, the same proof could be accepted once per instance.
 
-Không tự viết thuật toán mật mã DPoP trong bài lab. Dùng thư viện và implementation tuân thủ RFC 9449; nếu stack hiện tại không hỗ trợ, giữ DPoP là bài mở rộng và ghi rõ giới hạn.
+Do not implement DPoP cryptography manually in the lab. Use a library and implementation compliant with RFC 9449; if your current stack does not support it, keep DPoP as an extension and document the limitation.
 
-## 10. Test revocation và vòng đời token
+## 10. Testing Revocation and Token Lifecycle
 
-Tạo test cho hai trường hợp:
+Write tests for two cases:
 
-### Refresh token
+### Refresh Token
 
-1. Xin access token và refresh token trong test.
-2. Dùng refresh token để lấy access token mới; xác nhận thành công.
-3. Revoke refresh token hoặc token family.
-4. Gửi lại refresh token cũ; AS phải từ chối cấp token mới.
-5. Nếu có rotation, dùng lại refresh token đã tiêu thụ để kiểm tra reuse detection.
-6. Xác minh refresh token khác hoặc session khác không bị ảnh hưởng nếu policy chỉ revoke một family.
+1. Obtain an access token and refresh token in the test.
+2. Use the refresh token to obtain a new access token; confirm success.
+3. Revoke the refresh token or token family.
+4. Resend the old refresh token; the AS must refuse to issue a new token.
+5. If rotation is enabled, reuse a consumed refresh token to test reuse detection.
+6. Verify other refresh tokens or sessions remain unaffected if policy revokes only one family.
 
-### Access token
+### Access Token
 
-- Opaque token: revoke, gọi introspection và xác nhận active=false sau propagation SLA.
-- JWT offline: kiểm tra denylist/version/introspection nếu có; nếu không, xác nhận token chỉ hết hiệu lực khi hết hạn và ghi nhận giới hạn đó.
-- Token hết hạn: RS trả 401.
-- Token sai audience hoặc issuer: RS trả 401.
-- Token đúng nhưng thiếu scope: RS trả 403.
+- Opaque token: revoke, call introspection, and verify `active=false` within the propagation SLA.
+- Offline JWT: check denylist/version/introspection if present; if not, confirm the token becomes invalid only upon expiration and document that limitation.
+- Expired token: RS returns 401.
+- Wrong audience or issuer token: RS returns 401.
+- Valid token lacking scope: RS returns 403.
 
-Không chỉ assert HTTP 200 từ revocation endpoint. Theo RFC 7009, response thành công không nhất thiết chứng minh token trước đó tồn tại hoặc vừa được vô hiệu; phải thử dùng token sau revoke.
+Do not assert only HTTP 200 from the revocation endpoint. Per RFC 7009, a success response does not necessarily prove the token previously existed or was just invalidated; you must try using the token after revocation.
 
-## 11. Bộ test tích hợp đề xuất
+## 11. Suggested Integration Test Suite
 
-Đặt tên test rõ ràng để CI report thể hiện hành vi:
+Name tests clearly so CI reports reflect behavior:
 
-| Test ID | Tình huống | Kết quả mong đợi |
+| Test ID | Scenario | Expected Result |
 |---|---|---|
-| AUTH-001 | Token hợp lệ, đúng audience và scope | 200 |
-| AUTH-002 | Không có token | 401 |
-| AUTH-003 | Token sai chữ ký | 401 |
-| AUTH-004 | Token sai issuer | 401 |
-| AUTH-005 | Token sai audience | 401 |
-| AUTH-006 | Token hết hạn | 401 |
-| SCOPE-001 | Read scope gọi GET orders | 200 |
-| SCOPE-002 | Read-only token gọi POST orders | 403 |
-| SCOPE-003 | Orders token gọi admin endpoint | 403 |
-| THEFT-001 | Client A dùng bearer token hợp lệ | 200 |
-| THEFT-002 | Client B dùng bản sao cùng bearer token | 200 ở baseline bearer-only |
-| THEFT-003 | Token bị sao chép đã hết hạn | 401 |
-| THEFT-004 | Token bị revoke | Bị từ chối theo kiến trúc và SLA |
-| REPLAY-001 | GET request lặp với token còn hạn | Được phép theo Bearer semantics |
-| REPLAY-002 | POST lặp cùng idempotency key và payload | Chỉ một side effect |
-| REPLAY-003 | Cùng idempotency key nhưng payload khác | 409 hoặc lỗi conflict theo contract |
-| REPLAY-004 | Hai POST đồng thời cùng idempotency key | Chỉ một side effect |
-| DPOP-001 | Proof hợp lệ lần đầu | Được chấp nhận |
-| DPOP-002 | Cùng DPoP proof gửi lại | Bị từ chối nếu DPoP replay protection được bật |
-| DPOP-003 | Sai method/URI/token hash/key | Bị từ chối |
-| REV-001 | Refresh token sau revoke | Không cấp access token mới |
-| LOG-001 | Kiểm tra log sau test theft | Không có raw token hoặc secret |
+| AUTH-001 | Valid token, right audience and scope | 200 |
+| AUTH-002 | No token | 401 |
+| AUTH-003 | Token with invalid signature | 401 |
+| AUTH-004 | Token with wrong issuer | 401 |
+| AUTH-005 | Token with wrong audience | 401 |
+| AUTH-006 | Expired token | 401 |
+| SCOPE-001 | Read scope calls GET orders | 200 |
+| SCOPE-002 | Read-only token calls POST orders | 403 |
+| SCOPE-003 | Orders token calls admin endpoint | 403 |
+| THEFT-001 | Client A uses valid bearer token | 200 |
+| THEFT-002 | Client B uses copy of same bearer token | 200 in bearer-only baseline |
+| THEFT-003 | Copied token expired | 401 |
+| THEFT-004 | Token revoked | Rejected per architecture and SLA |
+| REPLAY-001 | Repeated GET request with unexpired token | Allowed per Bearer semantics |
+| REPLAY-002 | Repeated POST with same idempotency key and payload | Only one side effect |
+| REPLAY-003 | Same idempotency key with different payload | 409 or conflict error per contract |
+| REPLAY-004 | Two concurrent POSTs with same idempotency key | Only one side effect |
+| DPOP-001 | Valid proof on first use | Accepted |
+| DPOP-002 | Same DPoP proof replayed | Rejected if DPoP replay protection is enabled |
+| DPOP-003 | Wrong method/URI/token hash/key | Rejected |
+| REV-001 | Refresh token after revocation | Does not issue new access token |
+| LOG-001 | Inspect logs after theft tests | No raw tokens or secrets |
 
-## 12. Kiểm tra log và bằng chứng test
+## 12. Checking Logs and Test Evidence
 
-Mỗi test nên ghi metadata đủ để truy vết:
+Each test should record enough metadata for traceability:
 
-- Test ID và correlation ID.
-- Issuer, client ID, subject test và audience.
-- Scope được cấp và scope endpoint yêu cầu.
-- jti hoặc fingerprint token đã được làm an toàn.
-- Kết quả xác thực và authorization.
-- Thời gian revoke request và thời gian RS bắt đầu từ chối.
-- Số lượng side effect trước/sau replay.
-- Kết quả của idempotency store hoặc DPoP replay store.
+- Test ID and correlation ID.
+- Issuer, client ID, test subject, and audience.
+- Granted scopes and endpoint-required scopes.
+- `jti` or safely derived token fingerprint.
+- Authentication and authorization outcomes.
+- Revocation request timestamp and time RS begins rejecting.
+- Side-effect counts before/after replay.
+- Outcomes of the idempotency store or DPoP replay store.
 
-Không ghi:
+Never log:
 
-- Authorization header nguyên vẹn.
-- Raw access token hoặc refresh token.
-- Private key, symmetric key hoặc client secret.
-- DPoP proof đầy đủ nếu chứa dữ liệu nhạy cảm không cần thiết.
-- Payload nghiệp vụ có PII không liên quan.
+- Intact Authorization headers.
+- Raw access tokens or refresh tokens.
+- Private keys, symmetric keys, or client secrets.
+- Full DPoP proofs if they contain unnecessary sensitive data.
+- Business payloads containing unrelated PII.
 
-Trong test, có thể dùng token fingerprint bằng HMAC với test-only secret hoặc lưu jti giả lập. Không dùng hash không có bảo vệ cho dữ liệu có entropy thấp hoặc bí mật dễ đoán.
+In tests, you can compute token fingerprints using HMAC with a test-only secret or store dummy `jti` values. Do not use unkeyed hashes for low-entropy data or guessable secrets.
 
-## 13. Tiêu chí hoàn thành dự án
+## 13. Project Completion Criteria
 
-Dự án được xem là hoàn thành khi:
+The project is considered complete when:
 
-1. Orders API xác minh token theo issuer, chữ ký/introspection, audience và thời hạn.
-2. Scope được kiểm tra riêng cho GET, POST, PATCH và endpoint admin.
-3. Test chứng minh Client B có thể dùng bản sao Bearer token trong baseline bearer-only.
-4. Test chứng minh token hết hạn, sai audience hoặc bị revoke theo cơ chế đã chọn sẽ bị từ chối.
-5. Test phân biệt được token reuse hợp lệ và replay request nghiệp vụ.
-6. POST lặp cùng idempotency key không tạo duplicate side effect.
-7. Nếu có DPoP, proof trùng bị từ chối kể cả khi request đến instance khác.
-8. Log và report không chứa raw token, refresh token hoặc key material.
-9. CI chạy được test suite trong môi trường local/test cô lập.
-10. Báo cáo nêu rõ giới hạn còn lại, đặc biệt cửa sổ revoke của JWT offline và rủi ro bearer token.
+1. Orders API validates tokens for issuer, signature/introspection, audience, and lifetime.
+2. Scopes are checked separately for GET, POST, PATCH, and admin endpoints.
+3. Tests prove Client B can use a copied Bearer token in the bearer-only baseline.
+4. Tests prove expired, wrong-audience, or revoked tokens are rejected per the chosen mechanism.
+5. Tests distinguish legitimate token reuse from business request replay.
+6. Repeated POSTs with the same idempotency key never create duplicate side effects.
+7. If DPoP is enabled, duplicate proofs are rejected even across different instances.
+8. Logs and reports contain no raw tokens, refresh tokens, or key material.
+9. CI runs the test suite in an isolated local/test environment.
+10. The report documents remaining limitations, notably offline JWT revocation windows and bearer token risks.
 
 ### Deliverables
 
-- Source code Orders API và cấu hình Resource Server.
-- Test fixture hoặc cấu hình Authorization Server test.
-- Unit test cho scope/authorization.
-- Integration test cho chữ ký, issuer, audience, expiry và revocation.
-- Test mô phỏng token theft bằng hai client test.
-- Test replay và idempotency.
-- Báo cáo kết quả test với test ID, expected/actual và bằng chứng không có raw secret.
-- ADR ngắn ghi lựa chọn JWT/opaque, revocation SLA và biện pháp giảm token theft.
+- Orders API source code and Resource Server configuration.
+- Test fixtures or test Authorization Server configuration.
+- Unit tests for scopes/authorization.
+- Integration tests for signature, issuer, audience, expiry, and revocation.
+- Tests simulating token theft using two test clients.
+- Replay and idempotency tests.
+- Test results report with test IDs, expected/actual outcomes, and proof of zero raw secrets.
+- Short ADR documenting JWT/opaque choice, revocation SLA, and token theft mitigations.
 
-## 14. Lỗi thường gặp và cách khắc phục
+## 14. Common Mistakes and Fixes
 
-| Lỗi | Vì sao sai | Cách khắc phục |
+| Mistake | Why It Is Wrong | Fix |
 |---|---|---|
-| Kỳ vọng Bearer token dùng lần thứ hai phải bị từ chối | Bearer token được phép tái sử dụng khi còn hiệu lực | Dùng test này để chứng minh rủi ro token theft |
-| Chỉ decode JWT, không verify signature | Attacker có thể sửa claims | Dùng Resource Server decoder và test token ký thực |
-| Chỉ kiểm tra scope ở frontend | Client có thể gọi API trực tiếp | Enforce scope ở server |
-| Không kiểm tra audience | Token của API khác có thể bị chấp nhận | Audience validator tại mỗi RS |
-| Gắn jti nhưng không lưu trạng thái | jti tự nó không ngăn replay | Denylist hoặc replay store nếu policy cần one-time semantics |
-| Chỉ revoke refresh token và nghĩ access JWT mất hiệu lực | JWT offline có thể còn hạn | Denylist/version/introspection hoặc TTL ngắn |
-| Cache introspection quá lâu | Token revoked vẫn có thể được chấp nhận | Cache TTL theo revocation SLA |
-| Chỉ test tuần tự, bỏ qua concurrency | Hai request có thể cùng tạo side effect | Test đồng thời và atomic idempotency reservation |
-| Dùng MockMvc jwt() để kết luận chữ ký đúng | Test helper bỏ qua xác minh chữ ký | Bổ sung integration test với token đã ký |
-| Log token để debug | Tạo thêm nguồn rò credential | Log metadata, jti hoặc fingerprint an toàn |
+| Expecting a Bearer token's second use to be rejected | Bearer tokens are reusable while valid | Use this test to demonstrate token theft risk |
+| Decoding JWT without verifying signature | Attackers can tamper with claims | Use a Resource Server decoder and test real signed tokens |
+| Checking scopes only on the frontend | Clients can call APIs directly | Enforce scopes server-side |
+| Omitting audience validation | Tokens from another API can be accepted | Audience validator on every RS |
+| Adding `jti` without persisting state | `jti` alone does not prevent replay | Denylist or replay store if policy requires one-time semantics |
+| Revoking only the refresh token and assuming access JWTs expire immediately | Offline JWTs can remain valid | Denylist/version/introspection or short TTL |
+| Caching introspection too long | Revoked tokens remain accepted | Cache TTL aligned with revocation SLA |
+| Testing sequentially only, ignoring concurrency | Two requests can both create side effects | Concurrency tests and atomic idempotency reservation |
+| Using MockMvc `jwt()` to conclude signatures work | The test helper bypasses signature verification | Add integration tests with real signed tokens |
+| Logging tokens for debugging | Creates another credential leak vector | Log metadata, `jti`, or safe fingerprints |
 
-## 15. Tài liệu chuẩn
+## 15. Reference Standards
 
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách sử dụng và rủi ro của Bearer token.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access token, refresh token, scope và client.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): kiểm tra trạng thái opaque token.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): thu hồi access token và refresh token.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained token và proof replay protection.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): ràng buộc token với certificate.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile và xác minh JWT access token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): bảo vệ refresh token và thực hành OAuth an toàn.
-- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): xác minh JWT trong Spring Security.
-- [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): introspection và xác thực opaque token.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): usage and risks of Bearer tokens.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): access tokens, refresh tokens, scopes, and clients.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): checking opaque token status.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revoking access tokens and refresh tokens.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained tokens and proof replay protection.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): binding tokens to certificates.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and validation.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): protecting refresh tokens and secure OAuth practices.
+- [Spring Security — OAuth 2.0 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): JWT validation in Spring Security.
+- [Spring Security — OAuth 2.0 Resource Server Opaque Token](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/opaque-token.html): introspection and opaque token authentication.
 
-**Ghi nhớ:** Một bộ test tốt phải chứng minh đúng đặc tính của Bearer token, phát hiện quyền vượt scope và kiểm tra side effect khi request bị phát lại. Token format, sender constraint, revocation và idempotency giải quyết các lớp rủi ro khác nhau; cần kết hợp chúng theo threat model và xác nhận bằng integration test.
+**Key takeaway:** A good test suite must accurately demonstrate Bearer token properties, detect out-of-scope access, and verify side effects when requests are replayed. Token formats, sender constraints, revocation, and idempotency address distinct layers of risk; combine them per your threat model and verify with integration tests.

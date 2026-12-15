@@ -1,44 +1,44 @@
-# Scope trong access token
+# Scope in Access Tokens
 
-Một ứng dụng quản lý chi tiêu được người dùng cho phép **đọc hóa đơn**, nhưng không cho phép **xóa hóa đơn**. Khi ứng dụng gọi Invoice API, làm sao API phân biệt hai loại thao tác? Trong OAuth 2.0, **scope** là một cách biểu diễn phạm vi truy cập mà Authorization Server (AS) đã cấp cho access token. Chẳng hạn, token có `invoice:read` có thể được dùng để **yêu cầu** đọc hóa đơn, nhưng không mặc nhiên được dùng để xóa hóa đơn.
+An expense-management app is permitted by a user to **read invoices**, but not to **delete invoices**. When the app calls Invoice API, how does the API distinguish the two operations? In OAuth 2.0, **scope** is a way to express the access boundary an Authorization Server (AS) has granted to an access token. For instance, a token carrying `invoice:read` can be used to **request** reading invoices, yet is not implicitly permitted to delete invoices.
 
-Có một giới hạn quan trọng: **scope không phải toàn bộ chính sách phân quyền**. Token có `invoice:read` không đồng nghĩa có quyền đọc **mọi hóa đơn**. API vẫn cần kiểm tra chủ thể, client/actor, tenant, quyền trên từng tài nguyên và trạng thái nghiệp vụ. Ngược lại, quyền sở hữu hóa đơn cũng không khiến một token thiếu scope bắt buộc được phép gọi endpoint.
+There is an important boundary: **scope is not the entire authorization policy**. A token with `invoice:read` does not mean permission to read **every invoice**. The API must still check principal, client/actor, tenant, per-resource permissions, and business state. Conversely, owning an invoice does not allow a token lacking the mandatory scope to call the endpoint.
 
-Trong module **Security Token Security Fundamentals**, bài này tập trung vào cách **scope được yêu cầu, cấp phát, biểu diễn và kiểm tra trong access token**, đặt trong bối cảnh JWT, opaque token, OAuth 2.0/OIDC, audience, vòng đời token và phòng chống lạm dụng. Mục tiêu là thực thi đúng nguyên tắc **least privilege**: chỉ cấp và sử dụng quyền cần thiết, ở API phù hợp, trong giới hạn thực tế của chủ thể.
+In the **Security Token Security Fundamentals** module, this lesson focuses on how **scopes are requested, issued, represented, and verified in access tokens**, placed in the context of JWTs, opaque tokens, OAuth 2.0/OIDC, audience, token lifecycle, and abuse prevention. The goal is properly enforcing the **least privilege** principle: granting and using only necessary permissions, at the right API, within the principal's actual limits.
 
-## 1. Scope là gì và không phải là gì?
+## 1. What Is Scope and What Is It Not?
 
-**Scope** trong OAuth 2.0 là các chuỗi định danh phạm vi truy cập do **Authorization Server** và **Resource Server** thống nhất cách hiểu. OAuth không áp đặt các giá trị cố định như `invoice:read` hay `payment:create`; đó là tên do hệ thống tự thiết kế.
+**Scope** in OAuth 2.0 consists of access-boundary identifier strings whose interpretation is agreed upon by the **Authorization Server** and **Resource Server**. OAuth does not impose fixed values like `invoice:read` or `payment:create`; those are names designed by the system itself.
 
-Ví dụ:
+Example:
 
-| Scope minh họa | Ý nghĩa theo hợp đồng API | Ví dụ thao tác |
+| Illustrative Scope | Meaning per API Contract | Example Operation |
 |---|---|---|
-| `invoice:read` | Có thể yêu cầu đọc hóa đơn được phép xem | `GET /api/invoices/{id}` |
-| `invoice:create` | Có thể yêu cầu tạo hóa đơn | `POST /api/invoices` |
-| `invoice:write` | Có thể yêu cầu sửa một số thông tin hóa đơn | `PATCH /api/invoices/{id}` |
-| `invoice:approve` | Có thể yêu cầu phê duyệt hóa đơn | `POST /api/invoices/{id}/approve` |
-| `report:export` | Có thể yêu cầu xuất báo cáo | `POST /api/reports/export` |
+| `invoice:read` | May request reading permitted invoices | `GET /api/invoices/{id}` |
+| `invoice:create` | May request creating invoices | `POST /api/invoices` |
+| `invoice:write` | May request editing certain invoice fields | `PATCH /api/invoices/{id}` |
+| `invoice:approve` | May request approving invoices | `POST /api/invoices/{id}/approve` |
+| `report:export` | May request exporting reports | `POST /api/reports/export` |
 
-Mỗi scope cần được **định nghĩa chính xác**, ví dụ `invoice:write` có bao gồm thay trạng thái phê duyệt không, hay việc phê duyệt phải cần scope riêng? Nếu không có hợp đồng, hai service có thể diễn giải một tên giống nhau theo hai cách, gây vượt quyền hoặc từ chối sai.
+Each scope must be **precisely defined**—for instance, does `invoice:write` include changing approval status, or must approval require a separate scope? Without a contract, two services may interpret the same name in two ways, causing privilege escalation or false denials.
 
-### Phân biệt các khái niệm liên quan
+### Distinguishing Related Concepts
 
-| Thành phần | Trả lời câu hỏi | Vì sao không thay thế scope? |
+| Component | Question Answered | Why It Does Not Replace Scope |
 |---|---|---|
-| **Issuer — `iss`** | Ai phát hành token? | Issuer đáng tin không có nghĩa token được cấp mọi quyền |
-| **Audience — `aud`** | Token dành cho resource server nào? | Đúng đích nhận chưa nói được phép gọi hành động nào |
-| **Subject — `sub`** | Token mô tả chủ thể nào? | Danh tính không tự cấp quyền truy cập |
-| **Client — `client_id`** | Client nào được cấp token, theo token profile? | Client được đăng ký không có nghĩa được toàn quyền |
-| **Scope — `scope`** | Token đã được cấp phạm vi truy cập nào? | Không tự xác định bản ghi/tenant cụ thể được phép |
-| **Role/permission** | Chủ thể có vai trò và quyền nghiệp vụ nào? | Role có thể thay đổi và còn phụ thuộc vào tổ chức, tenant, tài nguyên |
-| **Ownership/relationship** | Chủ thể có quan hệ gì với một bản ghi? | Có quan hệ không làm một access token thiếu scope trở nên đủ quyền |
+| **Issuer — `iss`** | Who issued the token? | A trusted issuer does not mean the token was granted every permission |
+| **Audience — `aud`** | Which resource server is the token intended for? | Right recipient does not specify which actions are allowed |
+| **Subject — `sub`** | Which principal does the token describe? | Identity does not automatically grant access permissions |
+| **Client — `client_id`** | Which client received the token, per token profile? | A registered client does not mean full privileges |
+| **Scope — `scope`** | Which access boundary was the token granted? | Does not identify which specific records/tenants are permitted |
+| **Role/permission** | Which roles and business permissions does the principal hold? | Roles can change and depend on organization, tenant, and resource |
+| **Ownership/relationship** | What relationship does the principal have with a record? | Having a relationship does not make a scope-deficient access token sufficient |
 
-Hãy tưởng tượng scope như **giới hạn năng lực được ghi trên giấy ủy quyền**: giấy chỉ cho phép *loại hành động*, còn bên giữ tài nguyên phải kiểm tra *đúng đối tượng và điều kiện*.
+Think of scope as **the capability limit written on a power of attorney**: the document permits only *the category of action*, while the custodian of the resource must verify *the right object and conditions*.
 
-## 2. Scope đi qua OAuth 2.0 như thế nào?
+## 2. How Does Scope Flow Through OAuth 2.0?
 
-Với luồng có người dùng, client có thể xin một hoặc nhiều scope trong **Authorization Code Flow**. AS xem xét quyền của client, người dùng, chính sách và sự chấp thuận khi áp dụng, rồi cấp **scope thực tế**. Client không thể tự quyết định mình đã được cấp những scope nào chỉ bằng cách gửi tham số `scope`.
+For user-involved flows, a client may request one or more scopes in the **Authorization Code Flow**. The AS evaluates client permissions, user permissions, policies, and approval where applicable, and then grants the **actual scope**. A client cannot decide on its own which scopes it was granted simply by sending the `scope` parameter.
 
 ~~~mermaid
 sequenceDiagram
@@ -47,23 +47,23 @@ sequenceDiagram
     participant C as Expense App (client)
     participant AS as Authorization Server
     participant API as Invoice API (resource server)
-    U->>C: Kết nối tài khoản để xem hóa đơn
+    U->>C: Connect account to view invoices
     C->>AS: Authorization request: scope=invoice:read invoice:write, PKCE
-    AS->>AS: Kiểm client, quyền và chính sách/consent
-    U->>AS: Xác thực, xác nhận quyền nếu được yêu cầu
-    AS-->>C: Authorization code qua redirect
-    C->>AS: Đổi code với code_verifier
-    AS-->>C: Access token, scope thực cấp: invoice:read
+    AS->>AS: Check client, permissions, and policy/consent
+    U->>AS: Authenticate, confirm permissions if requested
+    AS-->>C: Authorization code via redirect
+    C->>AS: Exchange code with code_verifier
+    AS-->>C: Access token, actual granted scope: invoice:read
     C->>API: GET /invoices/42 + access token
-    API->>API: Xác minh token, aud, scope và quyền bản ghi
-    API-->>C: Trả hóa đơn được phép hoặc từ chối
+    API->>API: Verify token, aud, scope, and record permissions
+    API-->>C: Return permitted invoice or deny
 ~~~
 
-Trong ví dụ, client đã **yêu cầu** `invoice:read invoice:write` nhưng AS chỉ **cấp** `invoice:read`. Client không được tự coi yêu cầu ban đầu là quyền đã được cấp. AS có thể cấp tập quyền hẹp hơn theo chính sách, hoặc từ chối nếu điều kiện không phù hợp.
+In the example, the client **requested** `invoice:read invoice:write` yet the AS **granted** only `invoice:read`. The client must never treat its original request as granted permission. The AS can grant a narrower permission set per policy, or reject if conditions are unsuitable.
 
-**OAuth 2.0 (RFC 6749)** dùng tham số `scope` dạng chuỗi các scope phân cách bằng dấu cách. Nếu scope cấp thực tế **khác** scope được yêu cầu, AS phải cho client biết scope được cấp trong token response theo quy tắc của giao thức; khi giống nhau, trường phản hồi có thể được lược bỏ trong những trường hợp phù hợp. Trong ứng dụng thực tế, cần tuân thủ profile của AS và kiểm quyền thực tế trong access token/ngữ cảnh AS trả về.
+**OAuth 2.0 (RFC 6749)** uses the `scope` parameter as a space-delimited string of scopes. If the actually granted scope **differs** from the requested scope, the AS must inform the client of the granted scope in the token response per protocol rules; when identical, the response field may be omitted where appropriate. In real applications, follow the AS's profile and verify actual permissions in the access token/context returned by the AS.
 
-Một phản hồi token minh họa:
+An illustrative token response:
 
 ~~~json
 {
@@ -74,15 +74,15 @@ Một phản hồi token minh họa:
 }
 ~~~
 
-Trường `scope` trong **token response** cho client biết scope được cấp; đó không nhất thiết là cấu trúc bên trong access token. Với **opaque access token**, client thường không thể đọc claim nội bộ. Với **JWT access token**, Resource Server có thể kiểm `scope` trong payload đã xác minh nếu token profile dùng biểu diễn đó.
+The `scope` field in the **token response** informs the client of granted scopes; it is not necessarily the internal structure of the access token. With **opaque access tokens**, clients usually cannot read internal claims. With **JWT access tokens**, the Resource Server can inspect `scope` in the verified payload if the token profile uses that representation.
 
-### Scope không đồng nghĩa consent
+### Scope Does Not Equal Consent
 
-Scope mô tả phạm vi truy cập do AS cấp. **Consent** là quá trình chủ thể/quản trị viên cho phép client truy cập khi chính sách yêu cầu; không phải lúc nào cũng hiện màn hình consent. AS còn cần kiểm client có quyền dùng grant, phạm vi truy cập và tài nguyên đích không. Một client có scope `invoice:read` không tự có quyền đọc hóa đơn của mọi người dùng.
+Scope describes the access boundary granted by the AS. **Consent** is the process by which a principal/administrator permits client access when policy requires; a consent screen is not always shown. The AS must still check whether the client is allowed to use the grant, access scope, and target resource. A client holding `invoice:read` does not automatically gain permission to read every user's invoices.
 
-### Scope trong `client_credentials`
+### Scope in `client_credentials`
 
-Khi một service chạy định kỳ dùng grant `client_credentials`, không nhất thiết có người dùng cuối:
+When a scheduled service uses the `client_credentials` grant, there is not necessarily an end-user:
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -93,15 +93,15 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=invoice%3Areconcile
 ~~~
 
-AS có thể cấp scope `invoice:reconcile` cho service theo quyền đã đăng ký. Token này mô tả **quyền service**, không phải bằng chứng một người dùng đã đồng ý cho service thay mặt họ. API cần áp dụng chính sách cho service và không tin một `X-User-Id` tự khai để biến token service thành token người dùng.
+The AS can grant `invoice:reconcile` to the service per registered permissions. This token describes **service permissions**, not proof that a human user consented for the service to act on their behalf. The API must enforce service policies and never trust a self-declared `X-User-Id` to turn a service token into a user token.
 
-## 3. Scope được biểu diễn như thế nào trong access token?
+## 3. How Is Scope Represented Inside an Access Token?
 
-OAuth 2.0 **không bắt buộc** access token phải là JWT. Access token có thể là JWT, opaque token hoặc định dạng được AS và resource server hỗ trợ. **Định dạng token** và **scope được cấp** là hai chiều khái niệm độc lập.
+OAuth 2.0 **does not require** access tokens to be JWTs. An access token may be a JWT, an opaque token, or any format supported by the AS and resource server. **Token format** and **granted scope** are two independent conceptual dimensions.
 
-### JWT access token
+### JWT Access Tokens
 
-Với **JWT Profile for OAuth 2.0 Access Tokens (RFC 9068)**, `scope` — khi có — là một **JSON string** chứa các scope phân cách bằng khoảng trắng. Ví dụ payload minh họa:
+With the **JWT Profile for OAuth 2.0 Access Tokens (RFC 9068)**, `scope`—when present—is a **JSON string** containing space-separated scopes. Illustrative payload example:
 
 ~~~json
 {
@@ -116,20 +116,20 @@ Với **JWT Profile for OAuth 2.0 Access Tokens (RFC 9068)**, `scope` — khi c�
 }
 ~~~
 
-Cách diễn giải **sau khi token được xác minh**:
+Interpretation **after the token is verified**:
 
-- `iss`: AS phát hành token; Resource Server phải tin issuer theo cấu hình.
-- `sub`: subject mà token mô tả theo token profile; có thể là người dùng hoặc service.
-- `aud`: API dự kiến nhận token. `invoice-api` cần kiểm mình nằm trong audience.
-- `client_id`: client được cấp token theo profile; không tự chứng minh bên cầm bearer token chính là client hợp pháp.
-- `scope`: hai giá trị **riêng biệt** `invoice:read` và `invoice:create`.
-- `exp`: thời điểm hết hạn theo NumericDate; kiểm thời gian và trạng thái theo chính sách.
+- `iss`: the AS that issued the token; the Resource Server must trust the issuer per configuration.
+- `sub`: the subject described by the token per profile; may be a user or a service.
+- `aud`: intended recipient API. `invoice-api` must check it is in the audience.
+- `client_id`: client issued the token per profile; does not by itself prove the bearer holder is the legitimate client.
+- `scope`: two **distinct** values `invoice:read` and `invoice:create`.
+- `exp`: expiration time as NumericDate; check timestamps and status per policy.
 
-**Tuyệt đối không dùng claims từ một JWT chỉ mới giải mã Base64URL** để phân quyền. API cần kiểm chữ ký, thuật toán/khóa tin cậy, issuer, audience, thời hạn, token type/profile và những điều kiện khác trước khi dùng `scope`.
+**Never use claims from a merely Base64URL-decoded JWT** for authorization. The API must verify signature, trusted algorithm/key, issuer, audience, expiration, token type/profile, and other conditions before using `scope`.
 
-### Opaque access token
+### Opaque Access Tokens
 
-Ví dụ client nhận token opaque:
+Example client receiving an opaque token:
 
 ~~~json
 {
@@ -140,7 +140,7 @@ Ví dụ client nhận token opaque:
 }
 ~~~
 
-Resource server không thể tự suy scope từ chuỗi opaque. Nó có thể dùng **OAuth 2.0 Token Introspection (RFC 7662)** qua kênh tin cậy:
+The resource server cannot infer scope from an opaque string. It can use **OAuth 2.0 Token Introspection (RFC 7662)** over a trusted channel:
 
 ~~~json
 {
@@ -154,11 +154,11 @@ Resource server không thể tự suy scope từ chuỗi opaque. Nó có thể d
 }
 ~~~
 
-API phải kiểm `active`, resource/audience đích, issuer/ngữ cảnh được tin, thời hạn và scope theo hợp đồng. **Introspection không tự thực hiện phân quyền dữ liệu**. Nếu kết quả tra cứu bị cache, phải xem xét độ trễ thu hồi hoặc thay đổi quyền và đặt thời gian cache phù hợp.
+The API must verify `active`, target resource/audience, trusted issuer/context, expiration, and scope per contract. **Introspection does not perform data-level authorization on its own.** If lookup results are cached, revocation or permission-change latency must be considered and an appropriate cache duration set.
 
-### Những biểu diễn khác do nhà cung cấp định nghĩa
+### Provider-Defined Alternative Representations
 
-Một số issuer dùng tên `scp` cùng kiểu **array** hoặc `roles`/`permissions` trong access token. Đây là **hợp đồng riêng**, không được giả định tương đương với claim `scope` dạng chuỗi của RFC 9068:
+Some issuers use `scp` with an **array** type, or `roles`/`permissions` inside access tokens. These are **provider-specific contracts** and must not be assumed equivalent to RFC 9068's string `scope` claim:
 
 ~~~json
 {
@@ -166,61 +166,61 @@ Một số issuer dùng tên `scp` cùng kiểu **array** hoặc `roles`/`permis
 }
 ~~~
 
-Chỉ chuyển `scp` thành authorities sau khi Resource Server **chấp nhận profile tương ứng** và xác minh kiểu dữ liệu, issuer, audience và giá trị. Không tự suy rằng mọi claim có tên gần giống scope đều là quyền hợp lệ.
+Convert `scp` into authorities only after the Resource Server **accepts the corresponding profile** and verifies data type, issuer, audience, and values. Never assume every claim named similarly to scope is a valid permission.
 
-### OIDC scope không phải API permission trực tiếp
+### OIDC Scopes Are Not Direct API Permissions
 
-Trong OpenID Connect, các scope như `openid`, `profile`, `email` liên quan đến việc yêu cầu chức năng/claims OIDC theo giao thức. Chúng **không tự cấp** cho client quyền gọi endpoint nghiệp vụ như `POST /api/invoices/{id}/approve`. **ID token** được dùng cho chức năng xác thực người dùng tại client, không phải access token dành cho resource API. API phải kiểm **access token phù hợp audience và mục đích**, thay vì chấp nhận ID token vì thấy có `sub` hoặc `email_verified`.
+In OpenID Connect, scopes like `openid`, `profile`, and `email` pertain to requesting OIDC functions/claims per protocol. They **do not automatically grant** clients permission to call business endpoints such as `POST /api/invoices/{id}/approve`. The **ID token** is used for user authentication at the client, not as an access token for resource APIs. APIs must validate an **access token matching audience and purpose**, rather than accepting an ID token simply because `sub` or `email_verified` is present.
 
-## 4. Đọc và so khớp scope an toàn
+## 4. Reading and Matching Scope Safely
 
-**Scope values phân biệt chữ hoa/chữ thường** theo OAuth 2.0. `invoice:read`, `Invoice:Read` và `invoice:READ` là các giá trị khác nhau, trừ khi AS và API có hợp đồng đặc biệt — nhưng việc chuẩn hóa âm thầm trong lớp bảo mật dễ gây nhập nhằng.
+**Scope values are case-sensitive** per OAuth 2.0. `invoice:read`, `Invoice:Read`, and `invoice:READ` are distinct values unless the AS and API share a special contract—though silent normalization in the security layer easily introduces ambiguity.
 
-Khi scope được mã hóa dưới dạng chuỗi OAuth, nó gồm **nhiều token phân cách bởi dấu cách**. Không kiểm bằng substring:
+When scope is encoded as an OAuth string, it comprises **multiple space-separated tokens**. Never check via substring:
 
 ~~~text
 requiredScope = "invoice:read"
 
 granted = "invoice:read invoice:create"
-  -> ALLOW ở tầng scope cho thao tác đọc
+  -> ALLOW at scope layer for read operation
 
 granted = "invoice:read:any"
-  -> DENY: tên khác, không phải invoice:read
+  -> DENY: different name, not invoice:read
 
 granted = "invoice:read-only"
-  -> DENY: tên khác, dù có chung tiền tố
+  -> DENY: different name, despite sharing prefix
 
 granted = "Invoice:Read"
-  -> DENY: khác chữ hoa/chữ thường
+  -> DENY: different casing
 
 granted = "invoice:write"
-  -> DENY: write không tự kéo theo read
+  -> DENY: write does not imply read
 ~~~
 
-**Không giả định thứ bậc ngầm** giữa các scope. Nếu `invoice:admin` bao gồm đọc, viết và phê duyệt, hệ thống phải định nghĩa điều này trong chính sách; không được tự suy chỉ từ dấu hai chấm hoặc từ “admin”. Các scope như `read`, `write` quá chung có thể đụng tên khi dùng nhiều API; nên cân nhắc namespace theo tài nguyên/hành động.
+**Do not assume implicit hierarchy** between scopes. If `invoice:admin` includes reading, writing, and approving, the system must define this explicitly in policy; never infer it just from colons or the word "admin." Overly generic scopes like `read` and `write` can collide across multiple APIs; consider namespacing by resource/action.
 
-### Bộ kiểm đơn giản bằng mã giả
+### Simple Pseudocode Checker
 
 ~~~text
 function hasScope(verifiedTokenContext, requiredScope):
     if verifiedTokenContext.invalid:
         return false
-    granted = verifiedTokenContext.grantedScopes  // set sau khi parse theo profile
+    granted = verifiedTokenContext.grantedScopes  // set parsed per profile
     return granted.containsExactly(requiredScope)
 ~~~
 
-Nếu trực tiếp parse một claim `scope` theo profile yêu cầu JSON string, quy trình cần:
+If directly parsing a `scope` claim under a profile requiring a JSON string, the process must:
 
-1. Kiểm claim là **string**, không phải array/object/null.
-2. Tách thành từng scope-token theo quy tắc của profile, loại bỏ những phần phân tách không hợp lệ hoặc từ chối token sai định dạng.
-3. So khớp scope **nguyên vẹn**, không nối chuỗi, prefix hoặc regex tùy tiện.
-4. Kiểm token và quyền nghiệp vụ **trước khi thực hiện hành động**, không chỉ tại giao diện.
+1. Verify the claim is a **string**, not an array/object/null.
+2. Split into individual scope-tokens per profile rules, discarding invalid delimiters or rejecting malformed tokens.
+3. Match scope **intact**, without ad hoc string concatenation, prefixes, or regexes.
+4. Check token and business permissions **before executing the action**, not only in the UI.
 
-Với HTTP bearer token, API nên ưu tiên thư viện OAuth/resource-server đã trưởng thành để parse và kiểm claim, thay vì tự viết bộ giải mã token.
+For HTTP bearer tokens, APIs should prefer mature OAuth/resource-server libraries to parse and validate claims instead of writing custom token decoders.
 
-## 5. Từ scope đến quyết định phân quyền ở API
+## 5. From Scope to Authorization Decisions at the API
 
-Giả sử Mai thuộc tenant A và sở hữu hóa đơn `INV-42`. Bình thuộc tenant B và sở hữu hóa đơn `INV-99`. Expense App có access token liên quan đến Mai:
+Suppose Mai belongs to tenant A and owns invoice `INV-42`. Binh belongs to tenant B and owns invoice `INV-99`. Expense App holds an access token associated with Mai:
 
 ~~~json
 {
@@ -233,62 +233,62 @@ Giả sử Mai thuộc tenant A và sở hữu hóa đơn `INV-42`. Bình thuộ
 }
 ~~~
 
-API cần kiểm **nhiều lớp đồng thời**:
+The API must verify **multiple layers simultaneously**:
 
-| Kiểm tra | Câu hỏi | Ví dụ kết quả |
+| Check | Question | Example Result |
 |---|---|---|
-| **Token validation** | Token có đúng issuer, chữ ký/trạng thái và thời hạn? | Token hợp lệ |
-| **Audience** | `aud` có chứa `invoice-api` không? | Đúng |
-| **Scope** | Thao tác đọc có được cấp `invoice:read`? | Đúng |
-| **Subject/actor** | Ai được đại diện và client/service nào đang hành động? | Mai; Expense App |
-| **Tenant/resource policy** | Hóa đơn có thuộc tenant và phạm vi Mai được phép xem? | `INV-42` có; `INV-99` không |
-| **Business constraints** | Bản ghi có bị khóa, đang chờ phê duyệt hay có hạn chế khác? | Tùy thao tác |
+| **Token validation** | Does token have right issuer, signature/status, and expiration? | Token valid |
+| **Audience** | Does `aud` contain `invoice-api`? | True |
+| **Scope** | Does read operation have granted `invoice:read`? | True |
+| **Subject/actor** | Who is represented and which client/service is acting? | Mai; Expense App |
+| **Tenant/resource policy** | Does invoice belong to the tenant and boundary Mai may view? | `INV-42` yes; `INV-99` no |
+| **Business constraints** | Is record locked, awaiting approval, or under other limits? | Depends on operation |
 
-**Kết quả:** Expense App có thể đọc hóa đơn `INV-42` nếu đáp ứng đầy đủ policy, nhưng không được đọc `INV-99` chỉ vì có `invoice:read`. Nếu token thiếu `invoice:delete`, không được xóa bất kỳ hóa đơn nào, kể cả hóa đơn của Mai.
+**Result:** Expense App can read invoice `INV-42` if all policies pass, yet cannot read `INV-99` merely because it has `invoice:read`. If the token lacks `invoice:delete`, it cannot delete any invoice, even Mai's own invoice.
 
-### Các lớp quyền: functional, object và property
+### Permission Layers: Functional, Object, and Property
 
-- **Functional authorization:** scope/quyền cho phép gọi chức năng, ví dụ `invoice:approve` cho endpoint phê duyệt.
-- **Object-level authorization:** người dùng/service được thao tác trên bản ghi nào? Cần kiểm owner, tenant và quan hệ truy cập thật.
-- **Property-level authorization:** được xem/sửa trường nào? `invoice:write` không có nghĩa được tự sửa `approvedBy`, `tenantId` hoặc `isAdmin`.
-- **Contextual constraints:** tình trạng hóa đơn, thời gian, tách nhiệm vụ, độ mới xác thực cho giao dịch nhạy cảm.
+- **Functional authorization:** scope/permission allowing calling a feature, e.g., `invoice:approve` for the approval endpoint.
+- **Object-level authorization:** which records may the user/service act upon? Must check owner, tenant, and real access relationships.
+- **Property-level authorization:** which fields may be viewed/edited? `invoice:write` does not mean freely editing `approvedBy`, `tenantId`, or `isAdmin`.
+- **Contextual constraints:** invoice status, time, separation of duties, authentication freshness for sensitive transactions.
 
-Scope là một phần của **policy enforcement**, không thay thế các lớp còn lại.
+Scope is one part of **policy enforcement**, not a replacement for the remaining layers.
 
-### Ma trận endpoint minh họa
+### Illustrative Endpoint Matrix
 
-| Endpoint | Scope tối thiểu | Kiểm tra bổ sung bắt buộc |
+| Endpoint | Minimum Scope | Mandatory Additional Checks |
 |---|---|---|
-| `GET /api/invoices/{id}` | `invoice:read` | Đúng tenant, quyền trên hóa đơn, lọc field trả về |
-| `GET /api/invoices` | `invoice:read` | Chỉ trả bản ghi caller được xem; giới hạn dữ liệu trong truy vấn |
-| `POST /api/invoices` | `invoice:create` | Không nhận tenant/owner vượt quyền, validate dữ liệu |
-| `PATCH /api/invoices/{id}` | `invoice:write` | Đúng bản ghi, chỉ sửa trường được phép, trạng thái cho phép |
-| `POST /api/invoices/{id}/approve` | `invoice:approve` | Vai trò người duyệt, tách nhiệm vụ, trạng thái, step-up nếu chính sách đòi |
-| `DELETE /api/invoices/{id}` | `invoice:delete` | Đúng chủ thể/tenant, trạng thái cho phép xóa, ghi audit |
+| `GET /api/invoices/{id}` | `invoice:read` | Right tenant, permission on invoice, filter returned fields |
+| `GET /api/invoices` | `invoice:read` | Return only records caller may view; constrain data in query |
+| `POST /api/invoices` | `invoice:create` | Reject unauthorized tenant/owner, validate data |
+| `PATCH /api/invoices/{id}` | `invoice:write` | Right record, edit only permitted fields, allowed state |
+| `POST /api/invoices/{id}/approve` | `invoice:approve` | Approver role, separation of duties, state, step-up if policy requires |
+| `DELETE /api/invoices/{id}` | `invoice:delete` | Right principal/tenant, state allows deletion, audit log |
 
-Các tên scope ở đây chỉ là ví dụ. Nếu chính sách dùng **RBAC/ABAC/ReBAC**, resource server cần kết hợp role, thuộc tính và quan hệ thay vì dựa riêng vào scope.
+These scope names are only examples. If the policy uses **RBAC/ABAC/ReBAC**, the resource server must combine roles, attributes, and relationships instead of relying solely on scope.
 
-## 6. Resource Server thực thi scope ở boundary nào?
+## 6. At Which Boundary Does the Resource Server Enforce Scope?
 
-Client không đáng tin cậy để quyết định mình có đủ scope. Backend phải kiểm trước khi trả dữ liệu hoặc thay đổi trạng thái.
+Clients cannot be trusted to decide whether they hold enough scope. The backend must check before returning data or mutating state.
 
 ~~~mermaid
 flowchart TD
-    A["Client gửi access token và yêu cầu"] --> B{"Token dành cho API, còn hiệu lực?"}
-    B -- "Không" --> X["401 invalid_token"]
-    B -- "Có" --> C{"Có scope nguyên vẹn cho action?"}
-    C -- "Không" --> Y["403 insufficient_scope"]
-    C -- "Có" --> D["Tải/khóa resource trong phạm vi được phép"]
-    D --> E{"Chủ thể/client có quyền trên bản ghi và tenant?"}
-    E -- "Không" --> Z["403 hoặc 404 theo chính sách"]
-    E -- "Có" --> F{"Trạng thái và điều kiện nghiệp vụ hợp lệ?"}
-    F -- "Không" --> W["Từ chối theo policy"]
-    F -- "Có" --> G["Thực thi và ghi audit an toàn"]
+    A["Client sends access token and request"] --> B{"Token intended for API, still valid?"}
+    B -- "No" --> X["401 invalid_token"]
+    B -- "Yes" --> C{"Intact scope present for action?"}
+    C -- "No" --> Y["403 insufficient_scope"]
+    C -- "Yes" --> D["Load/lock resource within permitted scope"]
+    D --> E{"Does principal/client have permission on record and tenant?"}
+    E -- "No" --> Z["403 or 404 per policy"]
+    E -- "Yes" --> F{"Are state and business conditions valid?"}
+    F -- "No" --> W["Reject per policy"]
+    F -- "Yes" --> G["Execute and write safe audit"]
 ~~~
 
-Một **API gateway** có thể kiểm token hoặc scope chung để từ chối sớm, nhưng **resource server** vẫn phải bảo vệ mọi đường vào (REST, gRPC, GraphQL, WebSocket, job/queue consumer) theo policy. Gateway không biết toàn bộ quyền sở hữu hóa đơn; đường gọi nội bộ hoặc tác vụ nền có thể không đi qua gateway.
+An **API gateway** can check tokens or coarse scopes to reject early, yet the **resource server** must still protect every entry path (REST, gRPC, GraphQL, WebSocket, job/queue consumer) per policy. The gateway does not know full invoice ownership; internal calls or background tasks may also bypass the gateway.
 
-### Mã giả kiểm trước khi đọc một hóa đơn
+### Pseudocode Check Before Reading an Invoice
 
 ~~~text
 function getInvoice(request, id):
@@ -318,13 +318,13 @@ function getInvoice(request, id):
     return HTTP_200_with_allowed_fields
 ~~~
 
-Các trường như `verifiedTenant`, `clientOrActor` và `grantedScopes` là **ngữ cảnh được API xây dựng từ token/introspection đã xác minh và nguồn quyền đáng tin**, không phải các claim bắt buộc luôn có trong mọi JWT. Nếu tenant hoặc quyền thành viên có thể thay đổi, API có thể tra cứu quyền **hiện hành** thay vì dựa hoàn toàn vào claim tại thời điểm cấp token.
+Fields such as `verifiedTenant`, `clientOrActor`, and `grantedScopes` are **context constructed by the API from verified token/introspection and trusted permission sources**, not mandatory claims guaranteed in every JWT. If tenant or membership permissions can change, the API can look up **current** permissions rather than relying solely on claims from token issuance time.
 
-## 7. Triển khai scope với Spring Security (Java)
+## 7. Implementing Scope with Spring Security (Java)
 
-Trong Spring Security 6.x, Resource Server sử dụng JWT thường ánh xạ scope thành authority theo tiền tố `SCOPE_`. Chẳng hạn token có `scope: "invoice:read invoice:create"` có thể tạo các authority `SCOPE_invoice:read` và `SCOPE_invoice:create`. Đây là hành vi thông dụng nhưng có thể được tùy biến trong `JwtAuthenticationConverter`.
+In Spring Security 6.x, a Resource Server using JWTs typically maps scopes into authorities with the `SCOPE_` prefix. For example, a token with `scope: "invoice:read invoice:create"` can produce `SCOPE_invoice:read` and `SCOPE_invoice:create` authorities. This is common behavior and can be customized in `JwtAuthenticationConverter`.
 
-Ví dụ cấu hình kiểm scope ở endpoint:
+Example endpoint scope configuration:
 
 ~~~java
 @Configuration
@@ -351,11 +351,11 @@ class ApiSecurityConfig {
 }
 ~~~
 
-Đây là **mẫu minh họa chưa đầy đủ**: cần cấu hình nguồn issuer/JWK đáng tin, validator `aud=invoice-api`, thuật toán/token profile, các vấn đề CSRF/CORS tùy kiến trúc và mọi route còn thiếu (ví dụ DELETE). `denyAll` giúp endpoint mới không vô tình thành public.
+This is an **incomplete illustrative sample**: you must configure a trusted issuer/JWK source, `aud=invoice-api` validator, algorithm/token profile, CSRF/CORS handling depending on architecture, and any remaining routes (such as DELETE). `denyAll` prevents new endpoints from accidentally becoming public.
 
-**Lưu ý thứ tự matcher:** Những rule khái quát có thể che rule cụ thể. Ví dụ `POST /api/invoices/**` đặt trước `POST /api/invoices/*/approve` có thể làm route duyệt bị gán sai scope. Cần kiểm thứ tự rule và test từng HTTP method/path thật.
+**Matcher ordering note:** broad rules can shadow specific rules. For instance, placing `POST /api/invoices/**` before `POST /api/invoices/*/approve` can assign the wrong scope to the approval route. Verify rule order and test each real HTTP method/path.
 
-Kiểm scope bằng Spring Security chỉ là lớp **quyền chức năng**. Service vẫn cần kiểm object-level authorization:
+Checking scope with Spring Security is only the **functional permission** layer. The service still needs object-level authorization:
 
 ~~~java
 @Service
@@ -378,26 +378,26 @@ public class InvoiceQueryService {
 }
 ~~~
 
-`VerifiedPrincipal` và `InvoicePolicy` trong ví dụ là **kiểu ứng dụng tự định nghĩa**, phải được cung cấp từ ngữ cảnh đã xác minh. Không cho frontend truyền một body chứa `subjectId` hoặc `tenantId` rồi tin đó là quyền. Chức năng update cần kiểm lại điều kiện nghiệp vụ trong transaction để tránh race condition/TOCTOU.
+`VerifiedPrincipal` and `InvoicePolicy` in the example are **application-defined types** that must come from verified context. Never allow the frontend to pass a body containing `subjectId` or `tenantId` and trust it as authority. Update features must re-check business conditions inside a transaction to avoid race conditions/TOCTOU.
 
-### Nếu issuer dùng claim khác `scope`
+### If the Issuer Uses a Claim Other Than `scope`
 
-Khi issuer sử dụng `scp` dạng array hoặc cú pháp khác, cấu hình converter tương ứng **chỉ khi token profile cho phép**. Không tự động chấp nhận tất cả claim `roles`, `permissions` hay `scp` từ bất kỳ issuer nào. Giữ tập issuer tin cậy, audience, kiểu claim và mapping thành authority rõ ràng trong cấu hình và kiểm thử.
+When an issuer uses an array-typed `scp` or different syntax, configure a corresponding converter **only when permitted by the token profile**. Do not automatically accept every `roles`, `permissions`, or `scp` claim from any issuer. Keep the trusted issuer set, audience, claim type, and authority mapping explicit in configuration and tests.
 
-## 8. Scope trong hệ thống nhiều API và token exchange
+## 8. Scope in Multi-API Systems and Token Exchange
 
-Scope không được đánh giá tách rời **audience**. Một token có `invoice:read` nhưng `aud=report-api` phải bị **Invoice API từ chối**, vì token không dành cho Invoice API.
+Scope must not be evaluated independently of **audience**. A token with `invoice:read` but `aud=report-api` must be **rejected by Invoice API**, because the token is not intended for Invoice API.
 
 ~~~text
 Token A:
   aud   = report-api
   scope = "invoice:read"
 
-Request đến Invoice API:
-  -> DENY: sai audience, dù có tên scope invoice:read
+Request to Invoice API:
+  -> DENY: wrong audience, despite having invoice:read scope name
 ~~~
 
-Khi dịch vụ A cần gọi API B thay mặt người dùng, không nên chuyển tiếp nguyên access token có audience của A sang B. Nếu AS hỗ trợ, **OAuth 2.0 Token Exchange (RFC 8693)** có thể cấp token downstream với audience B và scope đã giảm phù hợp.
+When service A needs to call API B on behalf of a user, never forward the access token with A's audience verbatim to B. If supported by the AS, **OAuth 2.0 Token Exchange (RFC 8693)** can issue a downstream token with audience B and appropriately reduced scope.
 
 ~~~mermaid
 sequenceDiagram
@@ -406,68 +406,68 @@ sequenceDiagram
     participant AS as Authorization Server
     participant B as Invoice API
     C->>A: Access token aud=report-api
-    A->>A: Xác minh token và quyền tại A
-    A->>AS: Token exchange xin aud=invoice-api, scope=invoice:read
-    AS->>AS: Kiểm grant, actor/client và giới hạn ủy quyền
-    AS-->>A: Access token downstream scope được cấp phù hợp
-    A->>B: Gọi Invoice API với token dành cho B
-    B->>B: Kiểm aud, scope và quyền trên bản ghi
-    B-->>A: Trả dữ liệu được phép
+    A->>A: Verify token and permissions at A
+    A->>AS: Token exchange requesting aud=invoice-api, scope=invoice:read
+    AS->>AS: Verify grant, actor/client, and delegation limits
+    AS-->>A: Downstream access token with appropriate granted scope
+    A->>B: Call Invoice API with token meant for B
+    B->>B: Verify aud, scope, and record-level permissions
+    B-->>A: Permitted data
 ~~~
 
-Không tự thêm `scope`, `sub` hoặc `aud` vào JWT rồi xem đó là token mới. Token downstream chỉ có hiệu lực khi được AS/phương thức phát hành đáng tin xác nhận và có ràng buộc audience, actor, quyền phù hợp.
+Never add `scope`, `sub`, or `aud` to a JWT yourself and treat it as a new token. A downstream token is valid only when confirmed by a trusted AS/issuance mechanism with proper audience, actor, and permission constraints.
 
-### Scope giảm quyền (downscoping)
+### Downscoping
 
-Giả sử client được cấp khả năng đọc và ghi hóa đơn, nhưng Report API chỉ cần đọc để lập báo cáo. Token gửi đến Invoice API **nên chỉ có `invoice:read`**, không cần `invoice:write`. Giảm quyền ở **đúng điểm cấp token** giúp hạn chế hậu quả khi token bị lộ.
+Suppose a client was granted both read and write permissions for invoices, yet Report API only needs read access to compile reports. The token sent to Invoice API **should carry only `invoice:read`**, without `invoice:write`. Reducing permissions at the **point of token issuance** limits consequences if the token leaks.
 
-**Resource Indicators (RFC 8707)** cho phép client chỉ định resource mục tiêu khi xin token theo profile AS hỗ trợ. Scope trả lời “được làm gì?”, resource/audience trả lời “ở đâu?”. Nếu hệ thống cho phép một scope tên giống nhau ở nhiều API, các API vẫn cần phân biệt audience và định nghĩa quyền theo resource của mình.
+**Resource Indicators (RFC 8707)** allow clients to specify the target resource when requesting a token under supported AS profiles. Scope answers "what can be done?", while resource/audience answers "where?". If a system allows the same scope name across multiple APIs, the APIs must still distinguish audience and define permissions per their own resource.
 
-## 9. Scope và vòng đời token: làm mới, thu hồi, quyền thay đổi
+## 9. Scope and Token Lifecycle: Refresh, Revocation, Changing Permissions
 
-**Access token có scope đã cấp tại thời điểm phát hành**. Khi người dùng bị gỡ role hay bị xóa khỏi tenant, access token tự chứa như JWT có thể vẫn hợp lệ đến `exp` nếu RS không tra trạng thái quyền mới. Opaque token qua introspection có khả năng phản ánh trạng thái gần hiện tại hơn, nhưng vẫn phụ thuộc cache và cách AS cập nhật dữ liệu.
+**An access token holds scopes granted at issuance time.** When a user loses a role or is removed from a tenant, a self-contained token like a JWT may remain valid until `exp` if the RS does not look up fresh permission state. Opaque tokens via introspection can reflect nearer-real-time status, though they still depend on caching and how the AS updates data.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. **Scope cấp trong token không được tự nâng**. Client muốn scope bổ sung phải đi qua AS và chính sách cấp quyền; không sửa payload hoặc giả role để tăng quyền.
-2. **Refresh token không tự chứng minh quyền mới hay xác thực lại**. Đổi refresh token có thể xin access token mới trong giới hạn grant/AS; AS quyết định scope được cấp và có thể từ chối nếu grant/quyền thay đổi.
-3. **Thu hồi quyền quan trọng** cần kế hoạch: thời hạn token ngắn, introspection, danh sách thu hồi/phiên bản quyền hoặc tra entitlement hiện hành, tùy kiến trúc.
-4. **Bearer token bị đánh cắp** có thể bị phát lại tại API phù hợp trong thời gian hiệu lực, dù scope hẹp. Dùng HTTPS/TLS, bảo vệ nơi lưu, không log token, cân nhắc mTLS/DPoP hoặc token ràng buộc người gửi nếu hỗ trợ.
-5. **Hành động nhạy cảm** có thể cần reauthentication/step-up và xác nhận giao dịch, ngoài scope và quyền nghiệp vụ.
-6. **Ghi audit** subject, client/actor, resource, action và quyết định quyền; không ghi nguyên bearer/refresh token.
+1. **Scopes granted in a token cannot be self-escalated.** A client wanting additional scopes must go through the AS and issuance policy; never edit payloads or spoof roles to elevate rights.
+2. **Refresh tokens do not prove new permissions or re-authentication.** Exchanging a refresh token can obtain a new access token within grant/AS limits; the AS decides granted scopes and can deny if grants/permissions changed.
+3. **Revoking critical permissions** requires a plan: short token lifetimes, introspection, revocation lists/permission versions, or looking up current entitlements, depending on architecture.
+4. **Stolen bearer tokens** can be replayed at the matching API while valid, even with narrow scopes. Use HTTPS/TLS, protect storage, avoid logging tokens, and consider mTLS/DPoP or sender-constrained tokens if supported.
+5. **Sensitive actions** may require re-authentication/step-up and transaction confirmation in addition to scope and business permissions.
+6. **Audit logging** of subject, client/actor, resource, action, and permission decisions; never log raw bearer/refresh tokens.
 
-Mỗi lần dùng access token, RS phải kiểm **đúng issuer, audience, hiệu lực và scope/quyền**. Scope không thay thế các bước đó.
+Every time an access token is used, the RS must verify **exact issuer, audience, validity, and scope/permissions**. Scope does not replace those steps.
 
-## 10. Lỗi thiết kế scope thường gặp
+## 10. Common Scope Design Mistakes
 
-| Sai lầm | Nguy cơ | Cách sửa |
+| Mistake | Risk | Fix |
 |---|---|---|
-| Coi scope **đã xin** là scope **đã cấp** | Client dùng quyền chưa được AS chấp thuận | Dựa vào token/ngữ cảnh quyền do AS xác minh |
-| Kiểm `scope.contains("read")` | `invoice:read:any` bị nhầm thành `invoice:read` | Tách scope và so sánh toàn bộ token |
-| Cho `invoice:write` mặc nhiên bao gồm `invoice:read` | Suy quyền vượt hợp đồng | Định nghĩa quan hệ quyền rõ ràng; kiểm chính xác |
-| Token đúng scope nhưng sai `aud` | Dùng token của API A ở API B | Kiểm audience của resource server hiện tại |
-| Chỉ kiểm scope, không kiểm owner/tenant | BOLA/IDOR, đọc bản ghi người khác | Kiểm object-level/tenant và data filters |
-| Dùng scope quá rộng như `admin` cho nhiều API | Token bị lộ có tác động lớn | Tách quyền theo hành động/resource, giảm quyền khi cấp |
-| Tin `roles`/`scope` do client gửi trong header | Giả mạo quyền | Chỉ dùng context đã xác minh từ issuer/chính sách tin cậy |
-| Đồng nhất scope trong user token và service token | Service tự giả người dùng, bypass policy | Phân biệt grant, subject, client/actor và quyền nghiệp vụ |
-| API dùng OIDC ID token thay access token | Nhầm mục đích token và audience | Chỉ nhận access token đúng profile dành cho API |
-| Scope nằm trong token cũ dù role đã bị thu hồi | Tiếp tục truy cập ngoài quyền hiện hành | Chính sách token TTL, kiểm entitlement/trạng thái/thu hồi |
-| Scope khác cách đặt tên giữa các dịch vụ | Phân quyền không nhất quán | Quản lý catalog scope với hợp đồng và test |
+| Treating **requested** scope as **granted** scope | Client uses permissions not approved by AS | Rely on token/permission context verified by AS |
+| Checking `scope.contains("read")` | `invoice:read:any` mistaken for `invoice:read` | Split scopes and compare whole tokens |
+| Assuming `invoice:write` implies `invoice:read` | Infers rights beyond contract | Define explicit permission relationships; check exact match |
+| Token has right scope yet wrong `aud` | Token from API A used at API B | Check audience of the current resource server |
+| Checking only scope, skipping owner/tenant | BOLA/IDOR, reading others' records | Check object-level/tenant and data filters |
+| Using overly broad scopes like `admin` across APIs | Leaked token has massive impact | Separate rights by action/resource; downscope on issuance |
+| Trusting client-sent `roles`/`scope` in headers | Permission spoofing | Use only context verified from trusted issuer/policy |
+| Conflating scope in user tokens and service tokens | Service impersonates users, bypasses policy | Separate grant, subject, client/actor, and business rights |
+| API accepts OIDC ID token instead of access token | Confuses token purpose and audience | Accept only access tokens with API-appropriate profile |
+| Scope remains in old token after role revocation | Continued access beyond current entitlements | Token TTL policies, entitlement/status/revocation checks |
+| Inconsistent scope naming across services | Inconsistent authorization | Maintain a scope catalog with contracts and tests |
 
-**Phần quan trọng của least privilege là “không cấp scope nếu không cần”**, chứ không chỉ “API kiểm scope sau khi đã cấp quá nhiều quyền”. Cấp phát, lưu trữ, truyền tải và thực thi quyền phải được thiết kế nhất quán.
+**A key part of least privilege is "do not grant scopes unless needed,"** not just "the API checks scopes after already over-granting permissions." Issuance, storage, transport, and enforcement must be designed consistently.
 
-## 11. Phản hồi HTTP khi token sai hoặc thiếu scope
+## 11. HTTP Responses When a Token Is Invalid or Lacks Scope
 
-Với Resource Server dùng OAuth 2.0 Bearer Token (RFC 6750), cần phân biệt:
+For a Resource Server using OAuth 2.0 Bearer Tokens (RFC 6750), distinguish:
 
-| Tình huống | Mã thường dùng | Ý nghĩa |
+| Scenario | Typical Code | Meaning |
 |---|---|---|
-| Không có access token với API riêng tư | **401 Unauthorized** | Chưa có token hợp lệ để xác minh |
-| Token sai chữ ký, hết hạn, sai issuer/audience/loại token | **401 Unauthorized** | `invalid_token` — token không hợp lệ cho API |
-| Token hợp lệ nhưng thiếu scope yêu cầu | **403 Forbidden** | `insufficient_scope` — không đủ phạm vi quyền |
-| Scope đúng nhưng không có quyền xem bản ghi/tenant | **403** hoặc **404** theo policy | Không có quyền đối tượng; có thể giấu sự tồn tại của bản ghi |
+| No access token on a private API | **401 Unauthorized** | No valid token provided to verify |
+| Invalid signature, expired, wrong issuer/audience/token type | **401 Unauthorized** | `invalid_token` — token is invalid for this API |
+| Valid token yet missing required scope | **403 Forbidden** | `insufficient_scope` — insufficient permission scope |
+| Right scope yet no permission to view record/tenant | **403** or **404** per policy | Lacks object permission; can hide record existence |
 
-Ví dụ HTTP response:
+Example HTTP response:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -475,33 +475,33 @@ WWW-Authenticate: Bearer error="insufficient_scope", scope="invoice:approve"
 Cache-Control: no-store
 ~~~
 
-Tham số `scope` của challenge có thể cho biết phạm vi cần có; đây là **thông tin về yêu cầu quyền**, không phải lệnh cấp quyền. Client phải xin cấp lại từ AS nếu chính sách cho phép. Không phản hồi quá chi tiết về tài nguyên mà caller không có quyền, và không ghi token vào response hoặc log.
+The challenge's `scope` parameter can indicate the needed scope; this is **information about required permissions**, not a permission grant. The client must request re-issuance from the AS if policy permits. Do not return overly detailed info about resources the caller lacks rights to, and never write tokens into responses or logs.
 
-## 12. Kiểm thử scope: trường hợp có quyền và không có quyền
+## 12. Testing Scope: Authorized and Unauthorized Cases
 
-Một API được xem là kiểm scope đúng chỉ khi **token hợp lệ nhưng không có quyền phù hợp bị từ chối an toàn**.
+An API checks scopes properly only when **valid tokens lacking appropriate permissions are safely rejected**.
 
-| Trường hợp | Điều kiện | Kỳ vọng tại Invoice API |
+| Case | Condition | Expectation at Invoice API |
 |---|---|---|
-| Token có `invoice:read` | Đúng issuer/audience; chủ thể sở hữu hóa đơn | Cho phép đọc nếu mọi policy khác đạt |
-| Token chỉ có `invoice:write` | Gọi endpoint yêu cầu `invoice:read` | **403**, nếu không có quy tắc quyền bao hàm được định nghĩa |
-| Token có `invoice:read:any` | Endpoint yêu cầu chính xác `invoice:read` | **403**, không so khớp substring |
-| Token có `Invoice:Read` | Endpoint yêu cầu `invoice:read` | **403**, phân biệt case |
-| Token thiếu claim scope cần thiết | Token hợp lệ nhưng không có quyền chức năng | **403** |
-| Token có nhiều scope hợp lệ | `invoice:read invoice:create` | Chỉ cho thao tác tương ứng với scope được cấp |
-| Token đúng scope nhưng sai audience | `aud=report-api` | **401**, token không dành cho Invoice API |
-| Token đúng scope nhưng sai tenant | Mai tenant A yêu cầu hóa đơn tenant B | **403/404**, không để lộ dữ liệu |
-| Token sai chữ ký hoặc đã hết hạn | Payload tự ghi `invoice:approve` | **401**, không tin claims |
-| Token `client_credentials` | `sub` là service, không có user thật | Chỉ cho phép quyền service theo policy |
-| Token user có scope duyệt nhưng role bị gỡ | Entitlement hiện hành không còn | Từ chối theo chính sách quyền hiện hành |
-| Access token mới từ refresh token | AS cấp scope đã thu hẹp | Chỉ dùng **scope mới đã cấp** |
-| Gửi OIDC ID token có `openid` | ID token gọi endpoint hóa đơn | **401**, sai mục đích |
-| Gateway kiểm scope nhưng gọi thẳng backend | Gọi không qua gateway | Backend vẫn phải từ chối nếu không được phép |
-| Batch gồm hóa đơn của nhiều tenant | Có scope `invoice:approve` nhưng một số ID ngoài quyền | Không duyệt ID trái quyền; xử lý atomic/partial theo policy |
+| Token with `invoice:read` | Right issuer/audience; principal owns invoice | Allow read if all other policies pass |
+| Token with only `invoice:write` | Calls endpoint requiring `invoice:read` | **403**, unless an explicit permission inclusion rule is defined |
+| Token with `invoice:read:any` | Endpoint requires exact `invoice:read` | **403**, no substring matching |
+| Token with `Invoice:Read` | Endpoint requires `invoice:read` | **403**, case-sensitive |
+| Token missing required scope claim | Valid token yet lacks functional permission | **403** |
+| Token with multiple valid scopes | `invoice:read invoice:create` | Allow only operations matching granted scopes |
+| Token has right scope yet wrong audience | `aud=report-api` | **401**, token not meant for Invoice API |
+| Token has right scope yet wrong tenant | Mai (tenant A) requests tenant B invoice | **403/404**, leak no data |
+| Invalid signature or expired token | Payload claims `invoice:approve` | **401**, do not trust claims |
+| `client_credentials` token | `sub` is a service, no human user | Allow only service rights per policy |
+| User token has approval scope yet role removed | Current entitlement no longer exists | Deny per current-entitlement policy |
+| New access token from refresh token | AS grants narrowed scope | Use only **newly granted scopes** |
+| Sending OIDC ID token with `openid` | ID token calls invoice endpoint | **401**, wrong purpose |
+| Gateway checks scope yet backend called directly | Request bypasses gateway | Backend must still reject if unauthorized |
+| Batch containing invoices across tenants | Has `invoice:approve` yet some IDs outside permissions | Do not approve unauthorized IDs; handle atomically/partially per policy |
 
-### Bài tập tình huống
+### Case Exercise
 
-Hệ thống có hai API:
+A system has two APIs:
 
 ~~~text
 Invoice API:
@@ -514,7 +514,7 @@ Payment API:
   create   = payment:create
 ~~~
 
-Mai thuộc tenant A, chỉ có quyền xem hóa đơn `INV-42`. Một client có access token đã được xác minh:
+Mai belongs to tenant A and only has permission to view invoice `INV-42`. A client has a verified access token:
 
 ~~~json
 {
@@ -527,50 +527,50 @@ Mai thuộc tenant A, chỉ có quyền xem hóa đơn `INV-42`. Một client c�
 }
 ~~~
 
-Giả sử token còn hạn, có chữ ký hợp lệ và hai scope trên thực sự được AS cấp:
+Assume the token is unexpired, validly signed, and both scopes were genuinely issued by the AS:
 
-**Câu 1: Có thể đọc hóa đơn `INV-42` không?**
+**Question 1: Can invoice `INV-42` be read?**
 
-Có thể, nếu API kiểm được quyền trên bản ghi, tenant và các điều kiện nghiệp vụ. `invoice:read` là **đủ về mặt scope**, chưa phải toàn bộ điều kiện.
+Possibly, provided the API verifies record permissions, tenant, and business conditions. `invoice:read` is **sufficient regarding scope**, not the whole condition.
 
-**Câu 2: Có thể phê duyệt `INV-42` không?**
+**Question 2: Can `INV-42` be approved?**
 
-Không, vì thiếu `invoice:approve`; hơn nữa Mai không có vai trò phê duyệt theo tình huống.
+No, because `invoice:approve` is missing; furthermore, Mai lacks an approver role in this scenario.
 
-**Câu 3: Có thể dùng token này tạo thanh toán tại Payment API không, vì có `payment:create`?**
+**Question 3: Can this token create a payment at Payment API because it has `payment:create`?**
 
-Không. `aud=invoice-api` chứ không phải `payment-api`. Payment API phải từ chối token sai audience, bất kể scope mang tên liên quan đến thanh toán.
+No. `aud=invoice-api`, not `payment-api`. Payment API must reject wrong-audience tokens regardless of payment-related scope names.
 
-**Câu 4: Nếu Mai đổi URL để đọc hóa đơn `INV-99` thuộc tenant B thì sao?**
+**Question 4: What if Mai changes the URL to read invoice `INV-99` belonging to tenant B?**
 
-Invoice API vẫn phải từ chối theo quyền object/tenant. Scope không mở rộng phạm vi dữ liệu.
+Invoice API must still reject under object/tenant permissions. Scope does not expand data boundaries.
 
-**Câu 5: Nếu client thay payload token thành `"scope": "invoice:approve"` thì sao?**
+**Question 5: What if the client edits the token payload to `"scope": "invoice:approve"`?**
 
-Việc tự sửa JWT làm chữ ký không còn hợp lệ (trừ khi kẻ tấn công chiếm được khóa/chuỗi tin cậy). API phải xác minh token trước khi tin claim, không dùng giá trị do client tự thay.
+Modifying a JWT invalidates the signature (unless the attacker compromised the signing key/trust chain). The API must verify the token before trusting claims and never use client-modified values.
 
-## 13. Checklist khi thiết kế scope cho API
+## 13. API Scope Design Checklist
 
-1. **Định nghĩa scope rõ ràng:** Mỗi tên scope có action/resource và ý nghĩa không nhập nhằng, phân biệt các quyền rủi ro cao?
-2. **Cấp theo least privilege:** AS có kiểm client, user/service, grant, resource đích, consent/policy và chỉ cấp scope thực sự được phép?
-3. **Phân biệt requested vs granted:** Client có dùng quyền **thực tế được cấp**, không dựa trên tham số mình từng yêu cầu?
-4. **Đúng hợp đồng biểu diễn:** API có biết scope là string tách dấu cách hay `scp` dạng khác theo profile issuer? Có so khớp nguyên giá trị?
-5. **Kiểm token và audience:** JWT/opaque có được xác minh bằng chữ ký/introspection tin cậy; `iss`, `aud`, thời hạn và loại token có hợp lệ?
-6. **Kiểm tại Resource Server:** Mỗi endpoint và đường vào nhạy cảm có policy scope cụ thể, deny-by-default cho route mới?
-7. **Bổ sung quyền dữ liệu:** Có kiểm tenant, owner, permission/role, field và trạng thái nghiệp vụ trên tài nguyên thực?
-8. **Bảo vệ delegation:** Service A gọi B có token phù hợp audience B và scope giảm quyền theo nhu cầu?
-9. **Quản lý vòng đời:** Quyền bị thu hồi, refresh token bị lộ hoặc access token bị đánh cắp sẽ được giới hạn tác động bằng cách nào?
-10. **Thử các trường hợp âm tính:** Có test thiếu scope, khác chữ hoa/thường, scope gần giống, sai audience, token giả, sai tenant và bypass gateway?
+1. **Clear scope definitions:** Does each scope name have unambiguous action/resource semantics, separating high-risk rights?
+2. **Least-privilege issuance:** Does the AS check client, user/service, grant, target resource, consent/policy, and grant only permitted scopes?
+3. **Requested vs. granted separation:** Does the client use **actually granted** rights rather than parameters it previously requested?
+4. **Right representation contract:** Does the API know whether scope is a space-separated string or `scp` per issuer profile, and match full values?
+5. **Token and audience verification:** Are JWTs/opaque tokens verified via trusted signature/introspection, with valid `iss`, `aud`, lifetime, and token type?
+6. **Resource Server enforcement:** Does every endpoint and sensitive entry point have explicit scope policy, with deny-by-default for new routes?
+7. **Data-level permissions:** Are tenant, owner, permission/role, field, and business state checked on the real resource?
+8. **Delegation protection:** When service A calls B, does it hold a token matching audience B and downscoped permissions as needed?
+9. **Lifecycle management:** How is the impact of revoked permissions, leaked refresh tokens, or stolen access tokens bounded?
+10. **Negative testing:** Are there tests for missing scope, case mismatch, similar scope names, wrong audience, forged tokens, wrong tenant, and gateway bypass?
 
-**Ghi nhớ:** Scope trong access token thể hiện **phạm vi truy cập đã được Authorization Server cấp cho token**, không phải yêu cầu mà client tự tuyên bố, cũng không phải quyền sở hữu mọi tài nguyên. Resource Server phải xác minh token đúng **issuer, audience, mục đích và thời hạn**, kiểm **scope theo hợp đồng**, rồi tiếp tục áp dụng **phân quyền trên đối tượng và điều kiện nghiệp vụ**. Đó là cốt lõi của least privilege trong OAuth 2.0.
+**Key takeaway:** Scope in an access token expresses **the access boundary granted to the token by the Authorization Server**, not a client's self-made claim, nor ownership of every resource. The Resource Server must verify the token's **issuer, audience, purpose, and lifetime**, enforce **scopes per contract**, and continue enforcing **object-level authorization and business conditions**. That is the core of least privilege in OAuth 2.0.
 
-### Chuẩn tham khảo
+### Reference Standards
 
-- **RFC 6749 — The OAuth 2.0 Authorization Framework:** tham số `scope`, phạm vi được yêu cầu/cấp, các luồng grant.
-- **RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage:** `invalid_token`, `insufficient_scope` và cách phản hồi `WWW-Authenticate`.
-- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** claim `scope` của JWT access token.
-- **RFC 7519 — JSON Web Token (JWT):** claims như `iss`, `aud`, `sub`, `iat`, `exp`.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** phản hồi `active` và `scope` từ AS cho opaque/reference token.
-- **RFC 8707 — Resource Indicators for OAuth 2.0:** ràng buộc resource đích khi xin token.
-- **RFC 8693 — OAuth 2.0 Token Exchange:** phát hành token downstream theo giới hạn phù hợp.
-- **OpenID Connect Core 1.0:** scope/claims dành cho OIDC và phân biệt ID token với API access token.
+- **RFC 6749 — The OAuth 2.0 Authorization Framework:** `scope` parameter, requested/granted boundaries, grant flows.
+- **RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage:** `invalid_token`, `insufficient_scope`, and `WWW-Authenticate` responses.
+- **RFC 9068 — JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens:** `scope` claim in JWT access tokens.
+- **RFC 7519 — JSON Web Token (JWT):** claims such as `iss`, `aud`, `sub`, `iat`, `exp`.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** `active` and `scope` responses from the AS for opaque/reference tokens.
+- **RFC 8707 — Resource Indicators for OAuth 2.0:** binding target resources when requesting tokens.
+- **RFC 8693 — OAuth 2.0 Token Exchange:** issuing downstream tokens within appropriate boundaries.
+- **OpenID Connect Core 1.0:** OIDC scopes/claims and distinguishing ID tokens from API access tokens.

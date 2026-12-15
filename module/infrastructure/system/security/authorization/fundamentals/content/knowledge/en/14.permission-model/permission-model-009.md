@@ -1,14 +1,14 @@
-# Permission naming — Đặt tên quyền rõ nghĩa, nhất quán và an toàn
+# Permission Naming — Clear, Consistent, and Safe Permission Names
 
-> **Chương:** Permission model  
+> **Chapter:** Permission model  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Chủ đề:** Thiết kế **tên permission** để diễn đạt chính xác hành động nghiệp vụ được cấp quyền, hỗ trợ RBAC/ABAC, bảo vệ đối tượng và tenant, thực thi tại server và quản trị chính sách dài hạn.
+> **Topic:** Designing **permission names** that accurately express the protected business action, support RBAC/ABAC, protect objects and tenants, enforce on the server, and govern policies long-term.
 
-Một ứng dụng có quyền `document.write`. Khi phát triển tính năng, quyền này được tái sử dụng cho sửa tiêu đề, đổi chủ sở hữu, chia sẻ công khai và xuất bản nội dung. Hệ quả là một biên tập viên vốn chỉ cần sửa bản nháp có thể sử dụng các thao tác rủi ro cao mà hệ thống chưa từng cấp riêng.
+An application has a `document.write` permission. As features grow, this permission gets reused for editing titles, changing owners, public sharing, and publishing content. As a result, an editor who only needed to edit drafts gains high-risk operations that the system never intended to grant separately.
 
-Nguyên nhân không chỉ nằm ở mã thực thi, mà còn ở **mô hình đặt tên quyền quá mơ hồ**. Nếu permission không cho biết đang bảo vệ hành động gì, trên loại tài nguyên nào, nhóm phát triển khó viết policy nhất quán, khó rà soát quyền tối thiểu và khó kiểm thử khi bổ sung chức năng mới.
+The root cause lies not only in execution code, but also in **an overly vague permission naming model**. If a permission fails to state which action is being guarded on which resource type, development teams struggle to write consistent policies, review least privilege, and test newly added capabilities.
 
-**Permission naming** là việc xây dựng quy ước tên có ý nghĩa, ổn định, phân biệt được các hành động cần bảo vệ. Chẳng hạn:
+**Permission naming** is the practice of establishing meaningful, stable naming conventions that distinguish protected operations. For instance:
 
 ~~~text
 document.readContent
@@ -20,128 +20,128 @@ document.delete
 document.exportBulk
 ~~~
 
-Những tên này **không tự cấp quyền**: chúng là định danh của khả năng yêu cầu một action. Quyết định cuối vẫn phụ thuộc vào **subject, action, resource, context** và policy hiện hành.
+These names **do not grant permissions on their own**: they are identifiers of the capability to request an action. The final decision still depends on **subject, action, resource, context**, and active policies.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **tên permission**, **role**, **action**, **scope**, **resource identifier** và kết quả `PERMIT`/`DENY`.
-- Thiết kế quy ước `resource.action` hoặc `domain.resource.action` phù hợp với nghiệp vụ.
-- Chọn mức độ chi tiết của permission để tránh quyền `manage`, `write` hoặc wildcard quá rộng.
-- Xây dựng registry permission ổn định; ánh xạ API/field/job tới đúng permission.
-- Quản lý tên permission khi rename, tách, hợp nhất, deprecate hoặc thêm action mới mà không tăng quyền ngầm.
-- Viết ví dụ TypeScript/SQL và test ngăn nhầm permission, bỏ sót kiểm tra tenant và BOLA/IDOR.
+- Distinguish **permission name**, **role**, **action**, **scope**, **resource identifier**, and `PERMIT`/`DENY` outcomes.
+- Design `resource.action` or `domain.resource.action` conventions suited to business logic.
+- Choose permission granularity to avoid overly broad `manage`, `write`, or wildcard permissions.
+- Build a stable permission registry; map APIs/fields/jobs to exact permissions.
+- Manage permission names when renaming, splitting, merging, deprecating, or adding actions without implicit privilege escalation.
+- Write TypeScript/SQL examples and tests preventing permission confusion, missed tenant checks, and BOLA/IDOR.
 
-## 1. Permission name là gì, và không phải là gì?
+## 1. What a Permission Name Is, and What It Is Not
 
-**Permission name** là một **định danh ổn định** mà hệ thống dùng để nhắc đến quyền thực hiện một thao tác đã được định nghĩa.
+A **permission name** is a **stable identifier** used by a system to reference the right to perform a defined operation.
 
-Ví dụ:
+Example:
 
 ~~~text
 permission = document.updateContent
 ~~~
 
-Tên này có thể được:
+This name may be:
 
-- Gắn vào role trong RBAC.
-- Ghi trong policy ABAC như một action cần đánh giá.
-- Gắn trực tiếp với user/resource trong ACL hoặc relationship policy.
-- Sử dụng ở PEP để yêu cầu PDP quyết định.
-- Ghi trong audit log để giải thích người dùng đã yêu cầu hành động nào.
+- Attached to a role in RBAC.
+- Written in an ABAC policy as the action to evaluate.
+- Bound directly to a user/resource in an ACL or relationship policy.
+- Used by a PEP to request a decision from a PDP.
+- Recorded in audit logs to explain which action the user requested.
 
-Nhưng nó **không mô tả đầy đủ quyết định cấp quyền**. `document.updateContent` không cho biết người nào được sửa, tài liệu nào, thuộc tenant nào, đang khóa hay không.
+However, it **does not describe the complete authorization decision**. `document.updateContent` does not state who may edit, which document, in which tenant, or whether it is locked.
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| **Permission name** | `document.updateContent` | Định danh năng lực được policy quản lý |
-| **Action** | “Cập nhật nội dung tài liệu” | Hành vi nghiệp vụ mà API thực sự thực hiện |
-| **Role** | `editor` | Nhóm permission được quản lý theo vai trò |
-| **Role assignment** | `u17 -> editor@t1` | Ai có vai trò nào và trong phạm vi nào |
-| **Resource** | `doc42`, tenant `t1` | Đối tượng cụ thể cần kiểm tra |
-| **Context** | `owner=u17`, `locked=false` | Các điều kiện trong thời điểm yêu cầu |
-| **Decision** | `PERMIT` hoặc `DENY` | Kết quả đánh giá chính sách trên yêu cầu cụ thể |
+| **Permission name** | `document.updateContent` | Identifier of a policy-managed capability |
+| **Action** | "Update document content" | Business behavior the API actually executes |
+| **Role** | `editor` | Group of permissions managed by job function |
+| **Role assignment** | `u17 -> editor@t1` | Who holds which role and within which scope |
+| **Resource** | `doc42`, tenant `t1` | Specific object requiring verification |
+| **Context** | `owner=u17`, `locked=false` | Conditions at request time |
+| **Decision** | `PERMIT` or `DENY` | Policy evaluation outcome for a concrete request |
 
-**Authentication** xác nhận `subject.id=u17`. Permission name và role giúp **authorization** xác định người đó có thể yêu cầu hành động nào. PEP phải đánh giá tiếp resource và context ở server; permission name không thay thế bước này.
+**Authentication** confirms `subject.id=u17`. Permission names and roles help **authorization** determine which actions that user may request. The PEP must still evaluate resource and context on the server; permission names do not replace that step.
 
-### Quyền không phải tên của một nút giao diện
+### Permissions Are Not UI Button Names
 
-Một nút “Sửa” có thể thực hiện nhiều action khác nhau. Cũng có thể nhiều màn hình, REST route hoặc GraphQL mutation cùng gọi một action. Permission nên gắn với **ngữ nghĩa bảo mật của nghiệp vụ**, không phụ thuộc vị trí nút trong UI.
+An "Edit" button might invoke several different actions. Conversely, multiple screens, REST routes, or GraphQL mutations may call the same action. Permissions should attach to **business security semantics**, independent of button placement in the UI.
 
-## 2. Một quy ước tên permission dễ đọc
+## 2. A Readable Permission Naming Convention
 
-Một quy ước thường dùng là:
+A common convention is:
 
 ~~~text
 <resource>.<action>
 ~~~
 
-Khi hệ thống có nhiều bounded context hoặc loại resource trùng tên:
+When a system spans multiple bounded contexts or colliding resource names:
 
 ~~~text
 <domain>.<resource>.<action>
 ~~~
 
-Các dấu chấm phân tách thành phần tên, **không mặc nhiên là cơ chế kế thừa**. Ví dụ `document.read` không đồng nghĩa `document.readContent` hay `document.readAll`, trừ khi policy định nghĩa rõ quan hệ đó.
+Dots separate name segments; they **do not implicitly create an inheritance mechanism**. For instance, `document.read` is not synonymous with `document.readContent` or `document.readAll`, unless policy explicitly defines that relationship.
 
-Ví dụ:
+Examples:
 
-| Tên | Diễn giải |
+| Name | Interpretation |
 |---|---|
-| `document.readSummary` | Đọc thông tin tóm tắt tài liệu |
-| `document.readContent` | Đọc nội dung tài liệu |
-| `document.updateTitle` | Chỉ cập nhật tiêu đề |
-| `document.updateContent` | Cập nhật nội dung |
-| `document.approve` | Phê duyệt theo quy trình |
-| `document.shareExternal` | Cấp quyền chia sẻ cho người ngoài |
-| `document.delete` | Xóa tài liệu |
-| `report.exportBulk` | Xuất nhiều báo cáo/tập dữ liệu |
-| `tenant.membership.invite` | Mời thành viên vào tenant |
-| `tenant.membership.changeRole` | Thay role của thành viên |
-| `billing.invoice.refund` | Hoàn tiền hóa đơn/thanh toán theo nghiệp vụ |
+| `document.readSummary` | Read document summary information |
+| `document.readContent` | Read document content |
+| `document.updateTitle` | Update title only |
+| `document.updateContent` | Update content |
+| `document.approve` | Approve per workflow |
+| `document.shareExternal` | Grant sharing access to external parties |
+| `document.delete` | Delete document |
+| `report.exportBulk` | Export multiple reports/datasets |
+| `tenant.membership.invite` | Invite a member into a tenant |
+| `tenant.membership.changeRole` | Change a member's role |
+| `billing.invoice.refund` | Refund an invoice/payment per business rules |
 
-Không có một dấu phân cách bắt buộc cho mọi hệ thống. Một số sản phẩm dùng `document:read`, `DOCUMENT_READ` hoặc URI. Chọn **một chuẩn chính**, document ngữ nghĩa, áp dụng nhất quán trong registry, policy, code, DB và audit.
+No single separator is mandatory across all systems. Some products use `document:read`, `DOCUMENT_READ`, or URIs. Pick **one primary standard**, document its semantics, and apply it consistently across registries, policies, code, DBs, and audits.
 
-### Quy tắc gợi ý
+### Recommended Rules
 
-1. **Resource là danh từ nghiệp vụ**: `document`, `report`, `membership`, `invoice`.
-2. **Action là động từ hoặc động từ + đối tượng**: `read`, `approve`, `changeRole`, `exportBulk`.
-3. Dùng **tên loại tài nguyên**, không đưa ID resource cụ thể vào permission name.
-4. Dùng kiểu chữ nhất quán; ví dụ danh từ tiếng Anh số ít, các thành phần action theo camelCase.
-5. Tên mang **ý nghĩa quyền**, không chứa vai trò được cấp, HTTP method hoặc trạng thái cho phép.
-6. Tên đã công bố là một **hợp đồng bảo mật**: thay đổi ngữ nghĩa cần review và migration.
-7. **Deny by default** với tên không đăng ký hoặc action chưa có policy.
+1. **Resource is a business noun:** `document`, `report`, `membership`, `invoice`.
+2. **Action is a verb or verb + object:** `read`, `approve`, `changeRole`, `exportBulk`.
+3. Use **resource type names**, never embedding specific resource IDs into permission names.
+4. Use consistent casing; e.g., singular English nouns with camelCase action segments.
+5. Names convey **permission meaning**, without embedding granted roles, HTTP methods, or allow states.
+6. Published names are a **security contract**: changing semantics requires review and migration.
+7. **Deny by default** for unregistered names or actions lacking policies.
 
-Một registry có thể dùng tên đa tầng `tenant.membership.changeRole`, trong khi ứng dụng nhỏ chỉ cần `membership.changeRole`. Hai kiểu đều hợp lý nếu được quy định và không trùng nghĩa.
+A registry may use multi-tier names like `tenant.membership.changeRole`, while a smaller app only needs `membership.changeRole`. Both patterns are sound if standardized and unambiguous.
 
-## 3. Những tên quyền tốt và những tên quyền dễ gây hiểu nhầm
+## 3. Good Permission Names vs. Misleading Names
 
-| Tên mơ hồ hoặc rủi ro | Vì sao chưa tốt | Tên/thiết kế phù hợp hơn |
+| Vague or risky name | Why it falls short | Better name/design |
 |---|---|---|
-| `write` | Không biết write lên resource nào | `document.updateContent` |
-| `document.manage` | Có thể bao gồm update, delete, share, export | Tách từng action nghiệp vụ |
-| `document.all` | Không biết phạm vi và quyền mới có tự mở không | Grant tường minh từng permission |
-| `admin` | Tên role, không phải hành động nghiệp vụ | `tenant.membership.changeRole` hoặc action quản trị rõ |
-| `isOwner` | Thuộc tính/điều kiện, không phải action | `document.updateContent` + điều kiện owner |
-| `document.read.doc42` | Đưa ID tài nguyên vào tên permission | `document.readContent` + resource `doc42` tại request |
-| `tenantA.document.read` | Hard-code tenant trong định danh permission | `document.readContent` + assignment `tenant=t1` |
-| `canChangeStuff` | Không thể audit hoặc kiểm thử chính xác | `document.changeOwner`, `document.updateTitle` |
-| `POST_/documents/:id` | Tên gắn với HTTP transport/URL | `document.updateContent` hoặc action thực |
-| `document.readOrDelete` | Gộp hai mức rủi ro khác nhau | `document.readContent` và `document.delete` |
-| `report.export_v2` | Số phiên bản trong tên nhưng không giải thích ngữ nghĩa | Giữ tên ổn định; version policy/schema riêng |
-| `hasMfa` | Điều kiện ngữ cảnh, không phải permission | `payment.refund` + điều kiện MFA |
-| `document:permission:write:other` | Ngữ nghĩa không rõ, khó chuẩn hóa | Quy định cấu trúc tên và mô tả hành vi |
+| `write` | Unclear which resource is written | `document.updateContent` |
+| `document.manage` | May sweep in update, delete, share, export | Split individual business actions |
+| `document.all` | Unclear scope and whether new actions auto-open | Grant each permission explicitly |
+| `admin` | Role name, not a business action | `tenant.membership.changeRole` or clear admin actions |
+| `isOwner` | Attribute/condition, not an action | `document.updateContent` + owner condition |
+| `document.read.doc42` | Embeds resource ID into permission name | `document.readContent` + resource `doc42` at request time |
+| `tenantA.document.read` | Hardcodes tenant in permission identifier | `document.readContent` + assignment `tenant=t1` |
+| `canChangeStuff` | Impossible to audit or test accurately | `document.changeOwner`, `document.updateTitle` |
+| `POST_/documents/:id` | Tied to HTTP transport/URL | `document.updateContent` or real action |
+| `document.readOrDelete` | Combines two distinct risk levels | `document.readContent` and `document.delete` |
+| `report.export_v2` | Version number in name without explaining semantics | Keep name stable; version policy/schema separately |
+| `hasMfa` | Context condition, not a permission | `payment.refund` + MFA condition |
+| `document:permission:write:other` | Unclear semantics, hard to standardize | Standardize name structure and document behavior |
 
-Tên riêng lẻ có thể có ngoại lệ nghiệp vụ, nhưng ngoại lệ phải có **định nghĩa rõ**, không dựa trên việc các lập trình viên tự diễn giải khác nhau.
+Individual names may have business exceptions, provided exceptions have **clear definitions** rather than relying on developers interpreting them differently.
 
-### Không nhầm tên permission với kết quả
+### Do Not Confuse Permission Names with Outcomes
 
-`document.delete` là tên quyền cần kiểm tra, không phải “được xóa”. Một người có role gắn permission này vẫn có thể nhận `DENY` nếu tài liệu nằm ở tenant khác, thuộc giai đoạn giữ lại bắt buộc hoặc quy trình chưa cho phép xóa.
+`document.delete` is the name of the permission to check, not "deletion is allowed." Someone with a role holding this permission can still receive `DENY` if the document is in another tenant, under mandatory retention, or blocked by workflow state.
 
-## 4. Chọn độ chi tiết: từ CRUD đến action nghiệp vụ
+## 4. Choosing Granularity: From CRUD to Business Actions
 
-Các tên CRUD như `create`, `read`, `update`, `delete` hữu ích khi các hành động có phạm vi rõ. Nhưng CRUD thường **chưa đủ** cho các chức năng có mức nhạy cảm khác nhau.
+CRUD names like `create`, `read`, `update`, `delete` work when actions have clear scope. Yet CRUD is often **insufficient** for operations with differing sensitivity.
 
-Ví dụ:
+Example:
 
 ~~~text
 document.readSummary
@@ -156,66 +156,66 @@ document.exportBulk
 document.delete
 ~~~
 
-Nếu chỉ có `document.read` và `document.write`, khó cấp quyền riêng cho người chỉ cần xem metadata hoặc chỉ được cập nhật tiêu đề.
+With only `document.read` and `document.write`, it is hard to grant separate access for viewing metadata or updating only titles.
 
-**Khi nào nên tách permission?**
+**When should permissions be split?**
 
-- Hậu quả khác biệt: sửa nháp khác phê duyệt, xuất bản hoặc xóa.
-- Dữ liệu khác biệt: đọc metadata khác đọc trường chứa thông tin cá nhân.
-- Phạm vi khác biệt: xem một bản ghi khác export hàng nghìn bản ghi.
-- Người chịu trách nhiệm khác biệt: tác giả, reviewer, auditor, người quản trị.
-- Điều kiện khác biệt: publish cần tài liệu đã review; shareExternal cần chính sách chia sẻ ngoài tổ chức.
-- Kiểm toán/phê duyệt khác biệt: refund, transfer hoặc thay quyền phải được theo dõi kỹ hơn.
-- Cần cấp/thu hồi độc lập: nhóm người dùng cần action A nhưng không cần B.
+- Different consequences: editing a draft differs from approving, publishing, or deleting.
+- Different data: reading metadata differs from reading PII fields.
+- Different scope: viewing one record differs from exporting thousands of records.
+- Different accountable actors: author, reviewer, auditor, administrator.
+- Different conditions: publish requires reviewed state; shareExternal requires external-sharing policy.
+- Different audit/approval needs: refunds, transfers, or permission changes need tighter tracking.
+- Need independent granting/revocation: one user group needs action A without action B.
 
-**Khi nào không nên tách quá nhỏ?**
+**When should you avoid over-splitting?**
 
-Nếu hai thao tác chỉ là những cách trình bày cùng một action, không có khác biệt thực về dữ liệu, nghĩa vụ, phạm vi hoặc rủi ro, có thể cùng dùng một permission. Ví dụ nút “Lưu” ở desktop và mobile cùng gọi `document.updateTitle` có thể dùng chung action.
+If two interactions are merely different presentations of the same action—with no difference in data, obligations, scope, or risk—they can share one permission. For example, a desktop "Save" button and a mobile "Save" button both calling `document.updateTitle` can share the action.
 
-**Tiêu chí lựa chọn không phải số lượng permission ít nhất**, mà là quyền tối thiểu có thể quản trị, giải thích và kiểm thử được.
+**The selection criterion is not the fewest permissions**, but the least privilege that remains governable, explainable, and testable.
 
-## 5. Ví dụ thiết kế permission catalog cho nền tảng SaaS
+## 5. Example Permission Catalog Design for a SaaS Platform
 
-Giả sử ứng dụng hỗ trợ tài liệu, báo cáo, thành viên tenant và hóa đơn:
+Suppose the application supports documents, reports, tenant memberships, and invoices:
 
-| Resource | Permission | Hành vi được bảo vệ | Ghi chú phạm vi |
+| Resource | Permission | Protected behavior | Scope notes |
 |---|---|---|---|
-| Tài liệu | `document.list` | Liệt kê tài liệu được phép nhìn thấy | Lọc list/search theo resource |
-| Tài liệu | `document.readSummary` | Xem tên, thời điểm tạo, mô tả tóm tắt | Không bao gồm nội dung bí mật |
-| Tài liệu | `document.readContent` | Xem nội dung được phép | Phụ thuộc visibility, owner, tenant |
-| Tài liệu | `document.updateTitle` | Đổi tiêu đề | Giới hạn trường cập nhật |
-| Tài liệu | `document.updateContent` | Sửa nội dung | Có thể chỉ cho owner khi draft |
-| Tài liệu | `document.approve` | Phê duyệt bản được giao | Có thể cấm tự duyệt |
-| Tài liệu | `document.shareExternal` | Tạo quyền chia sẻ cho người ngoài | Cần chính sách riêng |
-| Tài liệu | `document.delete` | Xóa tài liệu | Không suy từ update |
-| Tài liệu | `document.downloadAttachment` | Tải tệp đính kèm | Không suy từ readSummary |
-| Báo cáo | `report.read` | Xem một báo cáo | Phụ thuộc loại báo cáo |
-| Báo cáo | `report.exportBulk` | Xuất nhiều báo cáo | Cần lọc bản ghi/trường |
-| Tenant | `tenant.membership.invite` | Mời người vào tenant | Phụ thuộc tenant đang quản trị |
-| Tenant | `tenant.membership.changeRole` | Thay role thành viên | Kiểm soát tự nâng quyền |
-| Hóa đơn | `invoice.submit` | Gửi hóa đơn vào quy trình duyệt | Người tạo, trạng thái draft |
-| Hóa đơn | `invoice.approve` | Phê duyệt hóa đơn được giao | Reviewer khác người tạo |
-| Hóa đơn | `invoice.refund` | Hoàn tiền theo quy trình | Yêu cầu kiểm soát chặt |
+| Document | `document.list` | List visible documents | Filter list/search per resource |
+| Document | `document.readSummary` | View title, creation time, brief summary | Excludes confidential content |
+| Document | `document.readContent` | View permitted content | Depends on visibility, owner, tenant |
+| Document | `document.updateTitle` | Change title | Restricts updated field |
+| Document | `document.updateContent` | Edit content | May restrict to owner while draft |
+| Document | `document.approve` | Approve assigned document | May prohibit self-approval |
+| Document | `document.shareExternal` | Create share grant for external party | Requires dedicated policy |
+| Document | `document.delete` | Delete document | Not inferred from update |
+| Document | `document.downloadAttachment` | Download attached file | Not inferred from readSummary |
+| Report | `report.read` | View a single report | Depends on report type |
+| Report | `report.exportBulk` | Export multiple reports | Must filter records/fields |
+| Tenant | `tenant.membership.invite` | Invite people into tenant | Scoped to administered tenant |
+| Tenant | `tenant.membership.changeRole` | Change member's role | Guard against self-escalation |
+| Invoice | `invoice.submit` | Submit invoice for approval | Creator, draft state |
+| Invoice | `invoice.approve` | Approve assigned invoice | Reviewer differs from creator |
+| Invoice | `invoice.refund` | Refund per workflow | Requires strict controls |
 
-**Permission catalog** nên bao gồm cả phần giải thích của mỗi tên. Một định danh kiểu `report.exportBulk` nếu không có mô tả phạm vi và dữ liệu đầu ra vẫn có thể bị hiểu sai thành “được xuất tất cả báo cáo trong mọi tenant”.
+The **permission catalog** should include explanations for each name. Without a scope and output description, `report.exportBulk` could still be misinterpreted as "allowed to export all reports in all tenants."
 
-### Vai trò và permission độc lập
+### Roles and Independent Permissions
 
-Ví dụ ma trận RBAC:
+Illustrative RBAC matrix:
 
-| Role trong tenant | `document.readContent` | `document.updateContent` | `document.approve` | `report.exportBulk` |
+| Role in tenant | `document.readContent` | `document.updateContent` | `document.approve` | `report.exportBulk` |
 |---|:---:|:---:|:---:|:---:|
-| `viewer` | Có điều kiện | Không | Không | Không |
-| `editor` | Có điều kiện | Chỉ tài liệu được giao/owner | Không | Không |
-| `reviewer` | Có điều kiện | Không mặc định | Với tài liệu được phân công | Không |
-| `auditor` | Có điều kiện | Không | Không | Khi có grant/scope phù hợp |
-| `tenant_admin` | Theo chính sách truy cập dữ liệu | Không mặc định | Không mặc định | Không mặc định |
+| `viewer` | Conditional | No | No | No |
+| `editor` | Conditional | Assigned/owned documents only | No | No |
+| `reviewer` | Conditional | Not by default | For assigned documents | No |
+| `auditor` | Conditional | No | No | With matching grant/scope |
+| `tenant_admin` | Per data access policy | Not by default | Not by default | Not by default |
 
-“Có điều kiện” có nghĩa **được xem xét cấp quyền** chứ chưa phải `PERMIT` cuối cùng. Ngay cả tenant admin cũng không tự có quyền truy cập mọi dữ liệu nhạy cảm chỉ vì có thể quản lý thành viên.
+"Conditional" means **eligible for evaluation**, not a final `PERMIT`. Even a tenant admin does not automatically have access to all sensitive data simply because they manage memberships.
 
-## 6. Đừng đưa tenant, user ID hoặc resource ID vào tên
+## 6. Do Not Embed Tenants, User IDs, or Resource IDs in Names
 
-Một tên permission mô tả **loại năng lực**. Còn **phạm vi cấp quyền** được quản lý riêng:
+A permission name describes a **capability type**. **Grant scope** is managed separately:
 
 ~~~text
 Permission:
@@ -238,22 +238,22 @@ Resource:
   status=draft
 ~~~
 
-Khi đánh giá:
+During evaluation:
 
 ~~~text
-ALLOW nếu:
-  subject u17 hợp lệ
-  AND membership/assignment editor@t1/p1 còn hiệu lực
-  AND role có document.updateContent
-  AND doc42 thực sự thuộc t1/p1
+ALLOW when:
+  subject u17 is valid
+  AND membership/assignment editor@t1/p1 is active
+  AND role has document.updateContent
+  AND doc42 truly belongs to t1/p1
   AND doc42.ownerId = u17
   AND doc42.status = draft
   AND doc42.locked = false
 ~~~
 
-Không tạo hàng nghìn permission khác nhau như `document.updateContent.doc42`, `document.updateContent.doc43` cho từng ID. Điều đó khiến quản trị khó mở rộng và biến permission catalog thành danh sách bản ghi tài nguyên.
+Do not create thousands of permissions like `document.updateContent.doc42`, `document.updateContent.doc43` per ID. That makes management unscalable and turns the permission catalog into a resource inventory.
 
-Để cấp quyền theo đối tượng, lưu **grant/ACL riêng**:
+To grant permissions per object, store **separate grants/ACLs**:
 
 ~~~text
 grant:
@@ -265,38 +265,38 @@ grant:
   expiresAt=...
 ~~~
 
-Tương tự, khi có **ReBAC**, quan hệ như `memberOf(group-7)` hoặc `groupCanRead(doc43)` là dữ kiện dùng trong policy; permission name không cần chứa ID của mọi cạnh quan hệ.
+Similarly, in **ReBAC**, relationships like `memberOf(group-7)` or `groupCanRead(doc43)` are facts evaluated by policy; permission names need not encode every relationship edge ID.
 
-### Scope không phải suffix ngẫu hứng
+### Scope Is Not an Arbitrary Suffix
 
-Tên `document.readOwn` và `document.readAny` có thể có ích **nếu hệ thống coi đây là hai quyền nghiệp vụ độc lập**, nhưng cần định nghĩa cẩn thận: “Own” là owner theo DB nào? “Any” là mọi tài liệu của tenant hay mọi tenant? Một cách khác là giữ `document.readContent` và mô tả scope/condition riêng trong policy.
+Names like `document.readOwn` and `document.readAny` can be helpful **if the system treats them as two independent business permissions**, yet they must be defined carefully: "Own" by which DB owner field? "Any" across all documents in a tenant or across all tenants? Another option is keeping `document.readContent` and expressing scope/conditions separately in policy.
 
-Cả hai mô hình đều có thể được dùng; điều quan trọng là **không để hậu tố tên thay thế việc kiểm tra owner/tenant ở server**.
+Both approaches work; what matters is **never letting a name suffix replace server-side owner/tenant checks**.
 
-## 7. Quy ước động từ, thì và tính ổn định ngữ nghĩa
+## 7. Verbs, Tense, and Semantic Stability
 
-Một permission nên đặt theo **hành động yêu cầu**, không phải theo danh từ chỉ trạng thái:
+Name permissions after the **requested action**, not a state noun:
 
-| Nên cân nhắc | Thay vì | Vì sao |
+| Consider using | Instead of | Why |
 |---|---|---|
-| `document.approve` | `document.approved` | Quyền thực hiện hành động, không phải cờ trạng thái |
-| `membership.changeRole` | `membership.isAdmin` | Action thay role khác điều kiện role hiện tại |
-| `invoice.refund` | `invoice.refunded` | Hành động khác trạng thái sau thực thi |
-| `document.shareExternal` | `document.isPublic` | Chia sẻ và tình trạng public không đồng nghĩa |
-| `document.readContent` | `document.content` | Tên có động từ rõ ràng |
-| `report.exportBulk` | `report.canExport` | Không biến tên quyền thành kết quả boolean |
+| `document.approve` | `document.approved` | Permission to perform an action, not a status flag |
+| `membership.changeRole` | `membership.isAdmin` | Role-changing action differs from current role condition |
+| `invoice.refund` | `invoice.refunded` | Action differs from post-execution state |
+| `document.shareExternal` | `document.isPublic` | Sharing and public visibility are not synonymous |
+| `document.readContent` | `document.content` | Name includes a clear verb |
+| `report.exportBulk` | `report.canExport` | Do not turn permission names into boolean results |
 
-Một số tổ chức quy định động từ ở đầu như `read.document`. Nếu toàn hệ thống nhất quán, cách này vẫn có thể vận hành. Tuy nhiên, đặt resource trước có lợi khi nhóm các action theo loại tài nguyên trong catalog và audit.
+Some organizations place the verb first, like `read.document`. If consistent system-wide, that also works. Putting the resource first helps group actions by resource type in catalogs and audits.
 
-### Tránh đổi tên vì lý do trình bày
+### Avoid Renaming for Presentation Reasons
 
-Nếu UI đổi chữ “Duyệt” thành “Phê chuẩn”, không nhất thiết đổi permission `document.approve`. Tên permission là **khóa kỹ thuật và hợp đồng chính sách**; nhãn đa ngôn ngữ hiển thị cho người quản trị nên nằm ở metadata riêng.
+If the UI changes "Approve" to "Authorize," do not rename `document.approve`. Permission names are **technical keys and policy contracts**; localized display labels for admins belong in separate metadata.
 
-Mẫu catalog:
+Catalog sample:
 
 ~~~yaml
 name: document.approve
-description: Cho phép phê duyệt tài liệu đã qua kiểm tra theo quy trình
+description: Allows approving documents that passed workflow checks
 resourceType: document
 action: approve
 sensitivity: high
@@ -304,43 +304,43 @@ ownerTeam: document-workflow
 default: DENY
 ~~~
 
-Đây là schema **minh họa**, không phải metadata của bài học. Không nên tạo tên mới chỉ vì nhóm sản phẩm đổi câu chữ hiển thị.
+This is an **illustrative schema**, not lesson metadata. Never invent new names just because product tweaks UI wording.
 
-## 8. Permission name và HTTP route phải được ánh xạ tường minh
+## 8. Permission Names and HTTP Routes Must Map Explicitly
 
-HTTP method là cách truyền request; không phải tên quyền.
+HTTP methods are request transport mechanisms; they are not permission names.
 
-| Giao diện | Action nghiệp vụ | Permission kiểm tra |
+| Interface | Business action | Checked permission |
 |---|---|---|
-| `GET /tenants/:t/documents` | Liệt kê tài liệu | `document.list` |
-| `GET /tenants/:t/documents/:id` | Xem nội dung | `document.readContent` |
-| `GET /tenants/:t/documents/:id/summary` | Xem tóm tắt | `document.readSummary` |
-| `PATCH /tenants/:t/documents/:id/title` | Đổi tiêu đề | `document.updateTitle` |
-| `PATCH /tenants/:t/documents/:id/content` | Đổi nội dung | `document.updateContent` |
-| `POST /tenants/:t/documents/:id/approve` | Duyệt | `document.approve` |
-| `POST /tenants/:t/documents/:id/share-external` | Chia sẻ ra ngoài | `document.shareExternal` |
-| `POST /tenants/:t/reports/export` | Xuất báo cáo | `report.exportBulk` |
-| `DELETE /tenants/:t/documents/:id` | Xóa | `document.delete` |
-| `PATCH /tenants/:t/memberships/:id/role` | Thay role thành viên | `tenant.membership.changeRole` |
+| `GET /tenants/:t/documents` | List documents | `document.list` |
+| `GET /tenants/:t/documents/:id` | Read content | `document.readContent` |
+| `GET /tenants/:t/documents/:id/summary` | Read summary | `document.readSummary` |
+| `PATCH /tenants/:t/documents/:id/title` | Update title | `document.updateTitle` |
+| `PATCH /tenants/:t/documents/:id/content` | Update content | `document.updateContent` |
+| `POST /tenants/:t/documents/:id/approve` | Approve | `document.approve` |
+| `POST /tenants/:t/documents/:id/share-external` | Share externally | `document.shareExternal` |
+| `POST /tenants/:t/reports/export` | Export reports | `report.exportBulk` |
+| `DELETE /tenants/:t/documents/:id` | Delete | `document.delete` |
+| `PATCH /tenants/:t/memberships/:id/role` | Change member role | `tenant.membership.changeRole` |
 
-`POST` cho export có ý nghĩa **đọc và trích xuất dữ liệu**, trong khi `POST` cho approve làm **thay đổi trạng thái nghiệp vụ**. Cả hai cần permission khác nhau.
+`POST` for export means **reading and extracting data**, whereas `POST` for approve performs a **business state transition**. Both need different permissions.
 
-**API mới phải khai báo permission ngay khi thiết kế.** Nếu sau này thêm route publish, không được mặc nhiên dùng `document.updateContent` chỉ vì đều là thao tác ghi.
+**New APIs must declare permissions at design time.** If a publish route is added later, do not default to reusing `document.updateContent` just because both are write operations.
 
-### Endpoint PATCH dùng chung nhiều field
+### Shared Multi-Field PATCH Endpoints
 
-Một endpoint như `PATCH /documents/:id` có thể cho phép sửa `title`, `content`, `ownerId` và `visibility`. Nếu middleware chỉ kiểm tra `document.updateTitle` rồi lấy toàn bộ body để cập nhật, người dùng có thể đổi owner hoặc bật chia sẻ trái phép.
+An endpoint like `PATCH /documents/:id` may accept `title`, `content`, `ownerId`, and `visibility`. If middleware only checks `document.updateTitle` and persists the entire body, users can change owners or enable unauthorized sharing.
 
-Có thể:
+Options:
 
-- Tách endpoint theo action; hoặc
-- Ánh xạ từng trường thay đổi sang **tập permission bắt buộc** và kiểm tra tất cả trước khi ghi.
+- Split endpoints by action; or
+- Map every modified field to its **required permission set** and check all of them before writing.
 
-Nếu không thể xác định một field thuộc action hợp lệ, **từ chối thay đổi field đó** theo allowlist, không dùng quyền gần giống nhất để cho qua.
+If a field cannot be mapped to a valid action, **reject changes to that field** via allowlist rather than letting the closest permission pass.
 
-## 9. Quyền đọc, liệt kê, tìm kiếm, download và export không giống nhau
+## 9. Read, List, Search, Download, and Export Are Not the Same
 
-Một nhóm quyền dễ bị đặt tên quá rộng là quyền đọc:
+A group of permissions prone to overly broad naming is reading:
 
 ~~~text
 document.list
@@ -351,40 +351,40 @@ document.downloadAttachment
 report.exportBulk
 ~~~
 
-Những action này có điểm khác:
+Differences among these actions:
 
-- **List/search** có thể làm lộ ID, tên, count, facet hoặc snippet dù không trả toàn bộ nội dung.
-- **ReadSummary** có thể chỉ trả metadata đã được phép.
-- **ReadContent** mở nội dung một đối tượng.
-- **DownloadAttachment** có thể phát hành URL ký hoặc truyền file với thời hạn riêng.
-- **ExportBulk** có thể gom hàng nghìn bản ghi, nhiều trường và tạo file lưu lâu.
+- **List/search** can reveal IDs, titles, counts, facets, or snippets even without returning full content.
+- **ReadSummary** may return only permitted metadata.
+- **ReadContent** exposes an object's content.
+- **DownloadAttachment** may issue signed URLs or stream files with separate expiration.
+- **ExportBulk** can aggregate thousands of records, multiple fields, and generate long-lived files.
 
-Không phải hệ thống nào cũng cần permission riêng cho `list` và `search`; nhưng nếu chính sách/độ nhạy khác, tách chúng giúp kiểm soát tốt hơn. Quyền xem một tài liệu **không suy ra** quyền export toàn bộ tenant.
+Not every system needs separate `list` and `search` permissions, yet when policies/sensitivity differ, separating them improves control. Permission to view one document **does not imply** permission to export an entire tenant.
 
-Nếu API dùng `document.readContent` cho nhiều trường đầu ra, PEP phải áp điều kiện **field-level authorization hoặc projection** nếu có dữ liệu nhạy cảm hơn phần còn lại.
+If an API uses `document.readContent` for many output fields, the PEP must enforce **field-level authorization or projection** when some data is more sensitive than the rest.
 
-## 10. Wildcard, permission group và nguy cơ tự tăng quyền
+## 10. Wildcards, Permission Groups, and Implicit Escalation Risks
 
-Giả sử role `editor` được cấp:
+Suppose the `editor` role is granted:
 
 ~~~text
 document.*
 ~~~
 
-Khi hệ thống mới có `document.readContent` và `document.updateContent`, wildcard có thể trông thuận tiện. Nhưng nếu bổ sung `document.delete` và `document.shareExternal`, cùng wildcard có thể tự động cấp hai action mới.
+When the system only has `document.readContent` and `document.updateContent`, a wildcard looks convenient. Yet once `document.delete` and `document.shareExternal` are added, the same wildcard automatically grants two new sensitive actions.
 
-**Đây là rủi ro permission drift**: quyền của người dùng tăng mà không thay đổi role assignment.
+**This is permission drift risk**: user privileges expand without any role assignment change.
 
-Các phương án:
+Options:
 
-1. **Permission tường minh:** lưu tập như `document.readContent`, `document.updateContent`.
-2. **Permission group tường minh:** nhóm `document_editor_capabilities` gồm danh sách đã review; khi thêm thành viên phải tạo diff và phê duyệt.
-3. **Wildcard có kiểm soát:** chỉ dành cho vai trò rất đặc biệt, với policy rõ, cảnh báo và review mỗi khi catalog thay đổi.
+1. **Explicit permissions:** store concrete sets like `document.readContent`, `document.updateContent`.
+2. **Explicit permission groups:** e.g., `document_editor_capabilities` with a reviewed list; adding members generates a diff requiring approval.
+3. **Controlled wildcards:** reserved strictly for specialized roles, with clear policy, alerts, and reviews on every catalog change.
 
-Không nên triển khai kiểm tra quyền dạng:
+Avoid authorization checks like:
 
 ~~~ts
-// SAI: prefix-match có thể cấp cả action tương lai.
+// WRONG: prefix-match can grant future actions.
 function hasPermissionUnsafe(grants: string[], requested: string) {
   return grants.some(grant =>
     grant.endsWith("*")
@@ -394,15 +394,15 @@ function hasPermissionUnsafe(grants: string[], requested: string) {
 }
 ~~~
 
-Nếu muốn cho phép một scope rộng, phải xác định đúng **ngữ nghĩa và điều kiện** của scope, không để mọi chuỗi cùng tiền tố tự thành quyền.
+If you want to allow a broad scope, define the exact **semantics and conditions** of that scope, never letting arbitrary prefix-matching strings turn into grants.
 
-### Không suy quyền từ tên
+### Never Infer Permissions from Names
 
-`document.updateContent` và `document.delete` bắt đầu cùng tiền tố nhưng **không có quan hệ cấp quyền tự động**. `report.read` không tự cho phép `report.exportBulk`. Nếu hệ thống có quan hệ permission implication như `manage -> read`, quan hệ đó phải được khai báo rõ và kiểm thử; **đừng dùng `startsWith` hoặc `includes` trên tên để suy quyền**.
+`document.updateContent` and `document.delete` share a prefix yet **have no automatic granting relationship**. `report.read` does not grant `report.exportBulk`. If a system has permission implications like `manage -> read`, declare and test them explicitly; **never use `startsWith` or `includes` on names to infer permissions**.
 
-## 11. Xây dựng registry tên permission có kiểu bằng TypeScript
+## 11. Building a Typed Permission Registry in TypeScript
 
-Ví dụ tạo catalog **nguồn duy nhất** để hạn chế lỗi gõ chuỗi và tránh action lạ được cấp ngầm:
+Example of creating a **single-source-of-truth** catalog to minimize typos and prevent unknown actions from being implicitly granted:
 
 ~~~ts
 const PERMISSIONS = {
@@ -434,9 +434,9 @@ function parsePermissionName(value: unknown): Permission | null {
 }
 ~~~
 
-**Tại sao cần cả runtime validation?** TypeScript bảo vệ giá trị ở lúc biên dịch, không ngăn API/DB đưa vào chuỗi bất kỳ. Nếu nhận `document.administrateEverything` mà registry không biết, hệ thống **không được gán mặc định một permission có quyền cao**.
+**Why is runtime validation also needed?** TypeScript checks values at compile time, not arbitrary strings arriving from APIs or DBs. If `document.administrateEverything` arrives unrecognized by the registry, the system **must never default to granting a high-privilege permission**.
 
-Ví dụ metadata để code review:
+Example metadata for code review:
 
 ~~~ts
 type PermissionDefinition = {
@@ -450,29 +450,29 @@ const PERMISSION_CATALOG: PermissionDefinition[] = [
   {
     name: PERMISSIONS.DOCUMENT_UPDATE_TITLE,
     resourceType: "document",
-    description: "Đổi tiêu đề tài liệu theo policy",
+    description: "Update document title per policy",
     sensitivity: "normal"
   },
   {
     name: PERMISSIONS.DOCUMENT_APPROVE,
     resourceType: "document",
-    description: "Phê duyệt tài liệu được phân công",
+    description: "Approve assigned document",
     sensitivity: "high"
   },
   {
     name: PERMISSIONS.MEMBERSHIP_CHANGE_ROLE,
     resourceType: "membership",
-    description: "Thay vai trò thành viên trong tenant",
+    description: "Change member role in tenant",
     sensitivity: "high"
   }
 ];
 ~~~
 
-Một catalog đầy đủ cần có entry cho **mọi** permission được hỗ trợ và được kiểm tra bằng test. Đoạn trên chỉ lấy ba mục để minh họa metadata.
+A complete catalog needs an entry for **every** supported permission and test coverage. The snippet above shows only three entries to illustrate metadata.
 
-### Quy định cú pháp tên
+### Enforcing Name Syntax
 
-Có thể kiểm định tên theo quy ước. Ví dụ hỗ trợ hai hoặc ba thành phần ngăn bởi dấu chấm và action camelCase:
+Names can be validated against a convention. For example, supporting two or three dot-separated segments with camelCase actions:
 
 ~~~ts
 const PERMISSION_NAME_PATTERN =
@@ -483,30 +483,30 @@ function hasValidNameSyntax(value: string): boolean {
 }
 ~~~
 
-**Cú pháp hợp lệ chưa phải permission hợp lệ**. `document.deleteAll` có thể khớp regex nhưng nếu không được registry công bố thì vẫn không có quyền. Cần kiểm tra **cả cú pháp lẫn membership trong registry**, và nên dựa vào registry trong quyết định an toàn.
+**Valid syntax is not yet a valid permission**. `document.deleteAll` matches the regex, yet if unpublished in the registry, it still grants nothing. Check **both syntax and registry membership**, and rely on the registry for security decisions.
 
-## 12. Policy evaluation: tên quyền là điều kiện cần, chưa đủ
+## 12. Policy Evaluation: Permission Name Is Necessary, Not Sufficient
 
-Giả sử tenant `t1` có `u17` là editor, tài liệu `doc42` do `u17` sở hữu, chưa khóa. Với permission `document.updateTitle`, PDP cần kiểm tra:
+Suppose tenant `t1` has `u17` as editor, and `doc42` is owned by `u17` and unlocked. For `document.updateTitle`, the PDP must check:
 
 ~~~text
-PERMIT nếu:
+PERMIT when:
   authenticatedSubject.id = u17
   AND account.active = true
   AND membership.userId = u17
   AND membership.tenantId = doc42.tenantId
   AND membership.active = true
-  AND rolePermissions(editor) có document.updateTitle
+  AND rolePermissions(editor) includes document.updateTitle
   AND doc42.ownerId = u17
   AND doc42.status = draft
   AND doc42.locked = false
 
-Ngược lại: DENY.
+Otherwise: DENY.
 ~~~
 
-Vai trò và permission có thể đến từ RBAC; điều kiện owner/locked là ABAC hoặc object-level; tenant scope ngăn quyền ở tổ chức này bị dùng tại tổ chức khác.
+Roles and permissions come from RBAC; owner/locked conditions are ABAC or object-level; tenant scope prevents permissions from one organization from being used in another.
 
-### Ví dụ TypeScript đánh giá quyết định
+### TypeScript Decision Evaluation Example
 
 ~~~ts
 type Role = "viewer" | "editor" | "reviewer" | "tenant_admin";
@@ -583,39 +583,39 @@ function decideDocumentTitleUpdate(
 }
 ~~~
 
-Đây là policy minh họa, không phải quy tắc bắt buộc cho mọi doanh nghiệp. Nếu tenant admin được phép sửa tiêu đề, phải **cấp action và điều kiện đó tường minh**. Không tự coi role admin có tất cả permission.
+This is an illustrative policy, not a mandatory rule for all enterprises. If a tenant admin may edit titles, **grant that action and its conditions explicitly**. Never assume the admin role holds every permission.
 
-**Giá trị `membership.role`, `document.ownerId` và `document.locked` phải do server tải từ nguồn có thẩm quyền.** Nếu client tự gửi `role=editor` hoặc `ownerId=u17`, policy không được dùng chúng làm căn cứ.
+**`membership.role`, `document.ownerId`, and `document.locked` must be loaded by the server from authoritative sources.** If the client sends `role=editor` or `ownerId=u17`, policy must never use them as grounds.
 
-### Đường kiểm tra quyền phải rõ ràng
+### Authorization Check Path Must Be Clear
 
 ~~~mermaid
 flowchart TD
-    A[Client yêu cầu đổi title] --> B[PEP xác định document.updateTitle]
-    B --> C[Authentication lấy subject]
-    C --> D[PIP tải membership và document theo tenant]
-    D --> E[PDP kiểm registry permission + role grants + ABAC]
-    E --> F{PERMIT cuối cùng?}
-    F -- Không --> G[PEP chặn]
-    F -- Có --> H[PEP chỉ nhận trường title]
-    H --> I[DB cập nhật có điều kiện]
+    A[Client requests title change] --> B[PEP selects document.updateTitle]
+    B --> C[Authentication obtains subject]
+    C --> D[PIP loads membership and document by tenant]
+    D --> E[PDP checks registry permission + role grants + ABAC]
+    E --> F{Final PERMIT?}
+    F -- No --> G[PEP blocks]
+    F -- Yes --> H[PEP accepts only title field]
+    H --> I[DB conditional update]
     I --> J[Audit outcome]
     G --> J
 ~~~
 
-## 13. Khi một request tác động nhiều permission
+## 13. When One Request Affects Multiple Permissions
 
-Đôi khi một endpoint cần kiểm tra **nhiều hành động**:
+Sometimes a single endpoint must check **multiple actions**:
 
 ~~~json
 {
-  "title": "Tên mới",
+  "title": "New Title",
   "ownerId": "u18",
   "visibility": "public"
 }
 ~~~
 
-Nếu đây là một PATCH tổng quát, thay đổi trên có thể đòi:
+If this is a generic PATCH, the change may require:
 
 ~~~text
 document.updateTitle
@@ -623,18 +623,18 @@ document.changeOwner
 document.shareExternal
 ~~~
 
-**Không được** kiểm tra `document.updateTitle` rồi ghi toàn bộ body. Có hai lựa chọn an toàn:
+**Never** check only `document.updateTitle` and write the entire body. Two safe options exist:
 
-1. **Endpoint chuyên biệt theo action:** `PATCH /documents/:id/title` chỉ nhận `title`.
-2. **Endpoint tổng quát có field-to-permission map:** xác định các trường thay đổi, yêu cầu đầy đủ các permission tương ứng, và từ chối field không được hỗ trợ.
+1. **Action-specific endpoints:** `PATCH /documents/:id/title` accepts only `title`.
+2. **Generic endpoint with field-to-permission map:** identify modified fields, require all corresponding permissions, and reject unsupported fields.
 
-Cách ánh xạ:
+Mapping approach:
 
 ~~~ts
 const FIELD_PERMISSION = {
   title: PERMISSIONS.DOCUMENT_UPDATE_TITLE,
   content: PERMISSIONS.DOCUMENT_UPDATE_CONTENT,
-  // ownerId và visibility cần action riêng được định nghĩa trong registry.
+  // ownerId and visibility require separate actions defined in registry.
 } as const;
 
 function unknownFieldIsForbidden(field: string): boolean {
@@ -642,11 +642,11 @@ function unknownFieldIsForbidden(field: string): boolean {
 }
 ~~~
 
-Đoạn code chỉ minh họa tư tưởng, không phải bộ kiểm tra PATCH đầy đủ. Production phải so sánh những field thực sự thay đổi, validate schema, kiểm tenant/object/field-level policy và thực thi atomically khi nghiệp vụ yêu cầu. Với field nhạy cảm chưa được hỗ trợ, **từ chối**, không mặc định dùng `document.updateContent`.
+This snippet illustrates the idea, not a full PATCH validator. Production code must diff actually changed fields, validate schemas, enforce tenant/object/field-level policies, and execute atomically when business requires. For unsupported sensitive fields, **reject** rather than defaulting to `document.updateContent`.
 
-## 14. Lưu permission catalog, role grants và scope trong database
+## 14. Storing Permission Catalog, Role Grants, and Scope in the Database
 
-Có thể tách ba loại dữ liệu:
+Three kinds of data can be separated:
 
 ~~~text
 permissions(permission_key, resource_type, action, description, status)
@@ -655,20 +655,20 @@ user_role_assignments(user_id, tenant_id, role_key, active, expires_at)
 documents(id, tenant_id, owner_id, status, locked, ...)
 ~~~
 
-Thiết kế khuyến nghị:
+Recommended design:
 
-- `permission_key` là **định danh duy nhất**, có unique constraint.
-- `role_permissions` tham chiếu khóa permission có tồn tại; không cho ghi chuỗi permission bất kỳ.
-- `user_role_assignments` ràng buộc user với đúng tenant và role đang hiệu lực.
-- `documents.tenant_id` và các thuộc tính resource được lấy từ dữ liệu thực.
-- Quyền sửa `permissions` hoặc `role_permissions` là quyền quản trị nhạy cảm, không cho user tự ghi trực tiếp.
+- `permission_key` is a **unique identifier**, with a unique constraint.
+- `role_permissions` references existing permission keys; forbid writing arbitrary permission strings.
+- `user_role_assignments` binds users to exact active tenants and roles.
+- `documents.tenant_id` and resource attributes come from real data.
+- Rights to modify `permissions` or `role_permissions` are sensitive administrative privileges; never let ordinary users write them directly.
 
-Ví dụ SQL tra permission tiềm năng theo role:
+Illustrative SQL querying candidate permissions by role:
 
 ~~~sql
--- $1: userId từ phiên đã xác thực
--- $2: tenantId đã parse
--- $3: tên permission hợp lệ từ registry server
+-- $1: userId from authenticated session
+-- $2: parsed tenantId
+-- $3: valid permission name from server registry
 SELECT EXISTS (
   SELECT 1
   FROM user_role_assignments AS a
@@ -685,17 +685,17 @@ SELECT EXISTS (
 ) AS has_permission;
 ~~~
 
-Kết quả `has_permission=true` chỉ là **một điều kiện**. Nó không chứng minh người gọi được sửa bất kỳ tài liệu nào, vì truy vấn chưa xét tenant của tài liệu, owner, trạng thái khóa và các ràng buộc nghiệp vụ.
+`has_permission=true` is only **one condition**. It does not prove the caller can edit any specific document, because the query has not checked the document's tenant, owner, lock state, or business constraints.
 
-### Truy vấn bảo vệ action khi ghi
+### Write-Time Action Guard Query
 
-Giả sử yêu cầu đổi tiêu đề, câu SQL cần kiểm tra quyền và điều kiện tài liệu ngay lúc cập nhật:
+For a title update request, the SQL must verify permission and document conditions at update time:
 
 ~~~sql
--- $1: title mới đã validate
--- $2: documentId từ route đã parse
--- $3: tenantId từ route đã parse
--- $4: actorId từ phiên đã xác thực
+-- $1: validated new title
+-- $2: parsed documentId from route
+-- $3: parsed tenantId from route
+-- $4: actorId from authenticated session
 UPDATE documents AS d
 SET title = $1
 WHERE d.id = $2
@@ -723,56 +723,56 @@ WHERE d.id = $2
 RETURNING d.id;
 ~~~
 
-Trong SQL, `'document.updateTitle'` phải là **permission đã được registry định nghĩa**, không phải chuỗi do client tự chọn. Câu lệnh chỉ sửa `title`, tránh mass assignment.
+In SQL, `'document.updateTitle'` must be a **registry-defined permission**, never a client-supplied string. The statement updates only `title`, preventing mass assignment.
 
-Với cập nhật role/permission và dữ liệu ở các giao dịch đồng thời, cần thiết kế transaction isolation, locking hoặc cơ chế đồng bộ phù hợp nếu yêu cầu thu hồi quyền có hiệu lực tức thời. Guard ngay tại thời điểm ghi giảm rủi ro **TOCTOU**, không tự giải quyết mọi vấn đề nhất quán phân tán.
+When roles/permissions and data update concurrently, design appropriate transaction isolation, locking, or synchronization if immediate revocation is required. Write-time guards reduce **TOCTOU** risks, though they do not solve every distributed consistency issue on their own.
 
-## 15. Tên permission, OAuth scope và service account
+## 15. Permission Names, OAuth Scopes, and Service Accounts
 
-Trong API sử dụng OAuth, access token có thể chứa scope:
+In OAuth-based APIs, access tokens may carry scopes:
 
 ~~~text
 documents.read
 documents.write
 ~~~
 
-**OAuth scope không nhất thiết là permission nghiệp vụ nội bộ.** Scope có thể giới hạn hành động một client được yêu cầu, nhưng chưa xác nhận user có quyền trên `doc42` ở tenant `t1`.
+**OAuth scopes are not necessarily internal business permissions.** A scope limits what a client may request, yet does not prove the user has access to `doc42` in tenant `t1`.
 
-Có thể ánh xạ:
+They can be mapped as:
 
 ~~~text
 Token/client scope: documents.write
 Internal permission: document.updateTitle
 Resource/ABAC: owner=u17, tenant=t1, status=draft
-Final decision: PERMIT hoặc DENY
+Final decision: PERMIT or DENY
 ~~~
 
-Nếu hệ thống chọn dùng tên permission giống OAuth scope, vẫn phải **định nghĩa hợp đồng và phạm vi riêng** cho từng lớp. Không tự coi scope `documents.write` cho phép `document.delete` hoặc `document.changeOwner`.
+Even if a system uses permission names identical to OAuth scopes, **define contracts and scopes separately** for each layer. Never assume `documents.write` permits `document.delete` or `document.changeOwner`.
 
-### Service account
+### Service Accounts
 
-Dịch vụ `search-indexer` có thể cần `document.readForIndex` trên tài liệu được phép lập chỉ mục, nhưng không cần `document.shareExternal` hoặc `document.delete`. Đặt tên permission dịch vụ theo **mục đích thật** và scope chặt để tránh tài khoản máy có quyền quá rộng.
+A `search-indexer` service may need `document.readForIndex` on indexable documents, yet never `document.shareExternal` or `document.delete`. Name service permissions after their **true purpose** with tight scopes so machine accounts do not accumulate broad rights.
 
-Khi service hành động thay người dùng, cần kiểm soát:
+When a service acts on behalf of a user, control:
 
-- Service identity và quyền thực hiện loại thao tác.
-- Actor gốc/ủy quyền hợp lệ và resource scope.
-- Tenant, thời hạn và điều kiện nghiệp vụ.
-- Không sử dụng đặc quyền mạnh của service làm cách vượt qua quyền của user (**confused deputy**).
+- Service identity and right to perform that operation type.
+- Original actor / valid delegation and resource scope.
+- Tenant, expiration, and business conditions.
+- Never using high service privileges to bypass user permissions (**confused deputy**).
 
-Không nên tạo tên kiểu `system.superAdminEverything` như một lối tắt, trừ khi đó là khả năng quản trị đặc biệt được thiết kế riêng với bảo vệ tương xứng.
+Avoid naming shortcuts like `system.superAdminEverything`, unless it is a dedicated, specially designed administrative capability with matching safeguards.
 
-## 16. Versioning và đổi tên permission không làm mở quyền
+## 16. Versioning and Renaming Permissions Without Opening Access
 
-Tên permission có thể xuất hiện trong role assignments, token, policy, DB, cache, test, audit và API. Việc đổi tên vì thế là **migration bảo mật**, không chỉ refactor chuỗi.
+Permission names appear in role assignments, tokens, policies, DBs, caches, tests, audits, and APIs. Renaming them is therefore a **security migration**, not a simple string refactor.
 
-Giả sử hệ thống đang dùng:
+Suppose a system currently uses:
 
 ~~~text
 document.write
 ~~~
 
-và muốn thay bằng:
+and wants to replace it with:
 
 ~~~text
 document.updateTitle
@@ -780,141 +780,141 @@ document.updateContent
 document.changeOwner
 ~~~
 
-Không nên tự đổi mọi `document.write` thành **cả ba permission mới**. Điều đó có thể làm tăng quyền ngoài mục đích ban đầu.
+Do not blindly convert every `document.write` into **all three new permissions**. That could broaden access beyond the original intent.
 
-Một lộ trình an toàn:
+A safe roadmap:
 
-1. **Phân tích ngữ nghĩa cũ:** `document.write` thực sự cho phép những gì, ở route nào?
-2. **Định nghĩa các permission mới** với hợp đồng rõ ràng; mặc định DENY.
-3. **Lập bảng tương thích có kiểm soát:** role nào thực sự cần updateTitle, updateContent, changeOwner.
-4. **Review delta quyền:** kiểm tra role và service có nhận thêm action mới không.
-5. **Triển khai PEP kiểm đúng action mới** trên mọi endpoint tương ứng.
-6. **Migration grants tường minh:** thêm từng permission cho đúng role và tenant/scope.
-7. **Có giai đoạn tương thích nếu cần**, nhưng không duy trì alias “legacy write -> mọi action mới” vô thời hạn.
-8. **Audit/version hóa** thời điểm policy thay đổi; test hồi quy trước và sau deploy.
-9. **Thu hồi permission cũ** khi không còn sử dụng; kiểm tra cache, token và job tồn dư.
+1. **Analyze old semantics:** what did `document.write` actually permit, on which routes?
+2. **Define new permissions** with clear contracts; default DENY.
+3. **Create a controlled compatibility matrix:** which roles truly need updateTitle, updateContent, changeOwner.
+4. **Review permission deltas:** verify no role or service receives unintended new actions.
+5. **Deploy PEPs checking the exact new actions** on all corresponding endpoints.
+6. **Migrate grants explicitly:** add each permission to the right roles and tenants/scopes.
+7. **Have a compatibility window if needed**, but never leave a "legacy write -> all future actions" alias indefinitely.
+8. **Audit/version** policy change timestamps; run regression tests before and after deployment.
+9. **Retire old permissions** once unused; check stale caches, tokens, and pending jobs.
 
-### Rename thuần túy hay thay đổi ngữ nghĩa?
+### Pure Rename vs. Semantic Change?
 
-| Thay đổi | Ví dụ | Cách xử lý |
+| Change | Example | Handling |
 |---|---|---|
-| **Đổi tên không đổi ngữ nghĩa** | `doc.read` -> `document.readContent` cùng phạm vi chính xác | Có thể mapping một–một, migration kiểm thử |
-| **Tách một quyền rộng** | `document.write` -> updateTitle + updateContent + changeOwner | Không cấp tất cả tự động; review từng role |
-| **Hợp nhất các quyền** | `document.readTitle` + `document.readSummary` thành một action mới | Kiểm rằng tập dữ liệu mới không rộng hơn quyền cũ |
-| **Thêm action** | `document.shareExternal` | Mặc định DENY với role cũ |
-| **Thay đổi phạm vi** | read theo owner thành read cả tenant | Đây là thay đổi bảo mật, cần policy mới, review và test |
+| **Rename without semantic change** | `doc.read` -> `document.readContent` with exact same scope | Can map 1:1 with tested migration |
+| **Split a broad permission** | `document.write` -> updateTitle + updateContent + changeOwner | Do not auto-grant all; review each role |
+| **Merge permissions** | `document.readTitle` + `document.readSummary` into a new action | Verify merged dataset is no broader than old permissions |
+| **Add action** | `document.shareExternal` | Default DENY for existing roles |
+| **Change scope** | owner-based read -> tenant-wide read | Security change requiring new policy, review, and tests |
 
-Không đưa `v2` vào tên chỉ để chỉ một policy revision; hãy lưu **policyVersion** tách biệt nếu cùng ngữ nghĩa. Nếu hành động mới có **ngữ nghĩa bảo mật khác**, tạo permission mới là hợp lý, thay vì âm thầm giữ tên cũ nhưng đổi phạm vi.
+Do not put `v2` into a permission name just to indicate a policy revision; track **policyVersion** separately if semantics remain unchanged. If a new behavior carries **different security semantics**, creating a new permission is sensible rather than silently keeping an old name while changing its scope.
 
-### Alias nguy hiểm
+### Dangerous Aliases
 
-Một alias phục vụ tương thích có thể vô tình duy trì quyền rộng:
+A compatibility alias can inadvertently preserve broad access:
 
 ~~~text
 legacy.document.write -> document.*
 ~~~
 
-Cần tránh ánh xạ “một quyền cũ sang mọi quyền tương lai”. Nếu bắt buộc có alias, dùng **bản đồ được review, giới hạn thời gian và version**, và kiểm tra không cấp thêm action nhạy cảm.
+Avoid mapping "one legacy permission to all future permissions." If an alias is unavoidable, use a **reviewed, time-bounded, versioned map**, and verify no sensitive actions are added.
 
-## 17. Quản lý quyền tạo/chỉnh sửa catalog và quyền cấp grant
+## 17. Managing Authority Over Catalog Edits and Grant Issuance
 
-Permission naming liên quan trực tiếp đến **quản trị chính sách**:
+Permission naming ties directly into **policy governance**:
 
-- Ai được tạo tên mới?
-- Ai duyệt nội dung mô tả và phân loại nhạy cảm?
-- Ai được thêm permission vào role?
-- Ai có quyền cấp role cho user trong tenant?
-- Ai được khai báo wildcard hoặc quy tắc suy quyền?
-- Ai được đổi permission mapping ở endpoint?
-- Ai có quyền đổi alias/compatibility mapping?
+- Who can create new names?
+- Who approves descriptions and sensitivity classifications?
+- Who can add permissions to roles?
+- Who can assign roles to users in a tenant?
+- Who can declare wildcards or implication rules?
+- Who can change endpoint permission mappings?
+- Who can modify aliases/compatibility mappings?
 
-Một user có quyền sửa nội dung tài liệu **không được tự đăng ký `document.delete` rồi gán cho mình**. Một tenant admin cũng không nhất thiết có quyền sửa hệ thống catalog toàn cục.
+A user allowed to edit document content **must not be able to register `document.delete` and grant it to themselves**. A tenant admin also does not necessarily have permission to modify the global system catalog.
 
-Trong kiến trúc **PAP/PEP/PDP/PIP**:
+In the **PAP/PEP/PDP/PIP** architecture:
 
-- **PAP** quản lý catalog, role–permission mapping, policy version và quy trình duyệt.
-- **PEP** ánh xạ request thành permission/action cần kiểm tra ở server.
-- **PIP** lấy role, membership, resource, owner/tenant và context đáng tin.
-- **PDP** đánh giá policy, trả quyết định cuối.
-- **Audit** ghi request, action/permission, policy version, kết quả quyết định và kết quả thực thi.
+- **PAP** manages the catalog, role–permission mappings, policy versions, and approval workflows.
+- **PEP** maps requests to the canonical permission/action to check on the server.
+- **PIP** fetches trusted roles, memberships, resources, owners/tenants, and context.
+- **PDP** evaluates policies and returns the final decision.
+- **Audit** records request, action/permission, policy version, decision outcome, and execution outcome.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    A[Request từ user hoặc service] --> B[PEP chọn permission canonical]
-    B --> C[PIP tải role membership resource context]
-    D[PAP cung cấp catalog và policy version] --> E[PDP đánh giá]
+    A[Request from user or service] --> B[PEP selects canonical permission]
+    B --> C[PIP loads role membership resource context]
+    D[PAP supplies catalog and policy version] --> E[PDP evaluates]
     C --> E
-    E --> F{PERMIT cuối cùng?}
-    F -- Không --> G[PEP từ chối]
-    F -- Có --> H[PEP thực thi đúng action]
-    H --> I[Data layer kiểm điều kiện]
+    E --> F{Final PERMIT?}
+    F -- No --> G[PEP denies]
+    F -- Yes --> H[PEP executes exact action]
+    H --> I[Data layer enforces conditions]
     G --> J[Audit]
     I --> J
 ~~~
 
-Chính sách quản trị **role grants** và **permission catalog** cũng phải có kiểm tra quyền riêng; đây là cách ngăn **privilege escalation qua self-grant**.
+Governance over **role grants** and the **permission catalog** must also enforce dedicated authorization checks; this prevents **privilege escalation via self-grant**.
 
-## 18. Kiểm thử permission naming và thực thi end-to-end
+## 18. Testing Permission Naming and End-to-End Enforcement
 
-**Naming test** giúp phát hiện lỗi cấu hình. **Authorization test** chứng minh permission được áp đúng resource/action/tenant tại server.
+**Naming tests** catch configuration bugs. **Authorization tests** prove permissions are enforced accurately on resource/action/tenant on the server.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Tất cả permission names đúng quy ước cú pháp | PASS hoặc báo tên sai rõ ràng |
-| Catalog có tên trùng hoặc mô tả xung đột | FAIL trước deploy |
-| API dùng tên permission không tồn tại trong registry | FAIL build/test hoặc DENY runtime |
-| Role `editor` có `document.updateTitle` nhưng không có `document.delete` | Delete bị DENY |
-| Action mới `document.shareExternal` chưa cấp cho role nào | DENY mặc định |
-| Registry hỗ trợ alias cũ | Không ánh xạ sang action mới ngoài phạm vi được duyệt |
-| `document.readContent` bị dùng cho export toàn tenant | Bị phát hiện là mapping không đúng |
-| Client gửi `permission=document.delete` trong body | Không thay đổi action server đã xác định |
-| Client gửi `ownerId=u17` để xin quyền | Không làm tăng quyền |
-| Editor tenant t1 sửa tài liệu t2 | DENY dù có tên permission đúng |
-| Editor t1 sửa tài liệu không thuộc mình | DENY theo object-level |
-| Editor t1 sửa tài liệu đang khóa | DENY theo ABAC |
-| Nút UI bị ẩn nhưng API được gọi trực tiếp | PEP vẫn chặn đúng quyền |
-| Endpoint PATCH nhiều field | Chặn field ngoài permission cho phép |
-| Batch/export chứa bản ghi không có quyền | Không trả hoặc thay đổi dữ liệu trái quyền |
-| Tái sử dụng ALLOW cached của action khác | Không cấp quyền |
-| Cập nhật role/permission rồi thu hồi | Cache hết hiệu lực theo thiết kế |
-| Quyết định `PERMIT` nhưng DB không ghi được | Audit không ghi thao tác thành công giả |
-| Policy engine/PIP không khả dụng | Không fail-open |
+| All permission names match syntax convention | PASS or clearly report invalid name |
+| Catalog has duplicate names or conflicting descriptions | FAIL pre-deploy |
+| API uses permission name absent from registry | FAIL build/test or DENY at runtime |
+| Role `editor` has `document.updateTitle` but not `document.delete` | Delete is DENIED |
+| New action `document.shareExternal` not yet granted to any role | Default DENY |
+| Registry supports legacy alias | Does not map to new actions outside approved scope |
+| `document.readContent` used for tenant-wide export | Caught as incorrect mapping |
+| Client sends `permission=document.delete` in body | Does not alter server-selected action |
+| Client sends `ownerId=u17` to claim access | Does not increase permissions |
+| Tenant t1 editor edits t2 document | DENY despite valid permission name |
+| t1 editor edits unowned document | DENY at object level |
+| t1 editor edits locked document | DENY by ABAC |
+| UI button hidden yet API called directly | PEP still blocks properly |
+| Multi-field PATCH endpoint | Blocks fields outside granted permissions |
+| Batch/export contains unauthorized record | Does not return or alter unauthorized data |
+| Reuses cached ALLOW from another action | Does not grant access |
+| Updates role/permission then revokes | Cache expires as designed |
+| `PERMIT` decision yet DB write fails | Audit does not falsely log execution success |
+| Policy engine/PIP unavailable | Does not fail-open |
 
-### Unit test catalog bằng Jest
+### Catalog Unit Tests in Jest
 
 ~~~ts
-test("permission catalog không trùng tên", () => {
+test("permission catalog has no duplicate names", () => {
   const names = Object.values(PERMISSIONS);
   expect(new Set(names).size).toBe(names.length);
 });
 
-test("permission names có cú pháp đã thống nhất", () => {
+test("permission names follow consistent syntax", () => {
   for (const value of Object.values(PERMISSIONS)) {
     expect(hasValidNameSyntax(value)).toBe(true);
   }
 });
 
-test("unknown permission không tự hợp lệ", () => {
+test("unknown permissions are not valid", () => {
   expect(parsePermissionName("document.unknownAction")).toBeNull();
   expect(parsePermissionName("document.*")).toBeNull();
 });
 
-test("role editor không có delete", () => {
+test("editor role does not have delete", () => {
   expect(
     ROLE_PERMISSIONS.editor.has(PERMISSIONS.DOCUMENT_DELETE)
   ).toBe(false);
 });
 
-test("permission updateTitle không cấp exportBulk", () => {
+test("updateTitle permission does not grant exportBulk", () => {
   expect(
     ROLE_PERMISSIONS.editor.has(PERMISSIONS.REPORT_EXPORT_BULK)
   ).toBe(false);
 });
 ~~~
 
-### Unit test quyết định theo object/tenant
+### Object/Tenant Decision Unit Tests
 
 ~~~ts
 const u17: Subject = { id: "u17", suspended: false };
@@ -949,86 +949,86 @@ expect(decideDocumentTitleUpdate(
 ).effect).toBe("DENY");
 ~~~
 
-**Bài test catalog không thay thế test API.** Cần gọi endpoint thật, thay ID resource, tenant, body và field; xác minh status/response/DB, kể cả đường GraphQL, job, export và cache. Với yêu cầu bị từ chối, phải kiểm tra **không có tác động trái phép** xảy ra.
+**Catalog tests do not replace API tests.** Call real endpoints, swap resource IDs, tenants, bodies, and fields; verify status/responses/DB, including GraphQL, jobs, exports, and caches. For denied requests, verify **zero unauthorized effects** occurred.
 
-## 19. Bài tập thiết kế permission naming cho sản phẩm
+## 19. Exercise: Designing Permission Naming for a Product
 
-Một hệ thống quản lý hợp đồng có các chức năng:
+A contract management system has these features:
 
 ~~~text
-Xem danh sách hợp đồng
-Đọc nội dung hợp đồng
-Sửa tiêu đề
-Sửa điều khoản
-Gửi hợp đồng đi duyệt
-Phê duyệt hợp đồng được giao
-Gửi link hợp đồng cho đối tác ngoài tenant
-Tải file PDF của một hợp đồng
-Xuất hàng loạt hợp đồng
-Xóa hợp đồng
-Quản lý role thành viên
+View contract list
+Read contract content
+Edit title
+Edit clauses
+Submit contract for approval
+Approve assigned contract
+Send contract link to external partner
+Download PDF file of a contract
+Bulk export contracts
+Delete contract
+Manage member roles
 ~~~
 
-Giả sử có bốn role `viewer`, `drafter`, `approver` và `tenant_admin`, tất cả đều được gán **theo tenant**.
+Suppose there are four roles: `viewer`, `drafter`, `approver`, and `tenant_admin`, all assigned **per tenant**.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Hãy đề xuất ít nhất tám tên permission theo một quy ước thống nhất.
-2. Tại sao không nên dùng mỗi `contract.read` và `contract.write`?
-3. `drafter` cần sửa tiêu đề và điều khoản của hợp đồng mình soạn. Có nên cấp `contract.approve` không?
-4. Một `approver` được quyền duyệt hợp đồng được giao. Có tự được quyền xóa hợp đồng không?
-5. Permission `contract.downloadPdf` có tự đồng nghĩa `contract.exportBulk` không?
-6. Nếu `tenant_admin` chỉ quản lý thành viên, permission nào cần được cấp thay vì `contract.manage`?
-7. Người dùng `u17` có `contract.updateClause` trong tenant A. Tên permission đó có dùng được ở tenant B không, và kết quả authorization nên thế nào?
-8. Một PATCH sửa `title` kèm `ownerId`. Hệ thống cần kiểm tra tên quyền và dữ liệu cập nhật ra sao?
-9. Legacy permission `contract.manage` đang được gán cho `drafter`. Khi tách thành quyền mới, có nên tự gán cả approve/delete/export không?
-10. Nếu permission mới `contract.shareExternal` được thêm vào registry sau rollout, các role cũ có nên được cấp theo wildcard không?
-11. Audit nên ghi những gì khi một tài liệu bị từ chối vì người dùng không phải owner?
-12. Trong kiểm thử, tại sao cần thay resource ID và tenant dù tên permission đã được kiểm tra đúng?
+1. Propose at least eight permission names using one consistent convention.
+2. Why not use only `contract.read` and `contract.write`?
+3. `drafter` needs to edit titles and clauses of contracts they draft. Should `contract.approve` be granted?
+4. An `approver` can approve assigned contracts. Do they automatically gain permission to delete contracts?
+5. Is `contract.downloadPdf` automatically synonymous with `contract.exportBulk`?
+6. If `tenant_admin` only manages members, which permissions should be granted instead of `contract.manage`?
+7. User `u17` has `contract.updateClause` in tenant A. Can that permission name apply in tenant B, and what should the authorization result be?
+8. A PATCH updates `title` alongside `ownerId`. How must the system verify permission names and updated data?
+9. Legacy permission `contract.manage` is assigned to `drafter`. When splitting into new permissions, should approve/delete/export be auto-assigned?
+10. If new permission `contract.shareExternal` is added to the registry after rollout, should old roles receive it via wildcards?
+11. What should audits log when a document is denied because the user is not the owner?
+12. In testing, why must resource IDs and tenants be swapped even after permission names are verified?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. Ví dụ `contract.list`, `contract.readContent`, `contract.updateTitle`, `contract.updateClause`, `contract.submitForApproval`, `contract.approve`, `contract.shareExternal`, `contract.downloadPdf`, `contract.exportBulk`, `contract.delete` và `tenant.membership.changeRole`.
-2. Vì đọc danh sách, tải file, xuất hàng loạt, sửa điều khoản, phê duyệt và xóa khác nhau về rủi ro và điều kiện.
-3. **Không.** Soạn và phê duyệt là trách nhiệm khác nhau, có thể cần separation of duties.
-4. **Không.** Permission approve không suy ra delete.
-5. **Không.** Download một file và export hàng loạt có scope/hệ quả khác nhau.
-6. `tenant.membership.invite` và `tenant.membership.changeRole` với điều kiện quản trị phù hợp.
-7. Tên permission là loại năng lực có thể tái sử dụng, nhưng **assignment ở tenant A không cấp quyền tại B**; PDP phải từ chối nếu không có grant B hợp lệ.
-8. Kiểm quyền cập nhật title; `ownerId` cần action riêng hoặc phải bị từ chối; chỉ ghi các trường được phép.
-9. **Không.** Cần review quyền hiệu lực thực tế của role cũ và migration có chủ đích cho từng action mới.
-10. **Không.** Action mới mặc định bị từ chối cho đến khi cấp tường minh.
-11. Actor, action canonical, resource ID, tenant, policy version, decision/reason và enforcement outcome khi cần; không ghi token hoặc nội dung hợp đồng.
-12. Vì tên permission đúng chỉ chứng minh action đã được nhận diện; vẫn có thể bị lỗ hổng BOLA/IDOR hoặc truy cập chéo tenant nếu PEP thiếu kiểm tra đối tượng.
+1. Example: `contract.list`, `contract.readContent`, `contract.updateTitle`, `contract.updateClause`, `contract.submitForApproval`, `contract.approve`, `contract.shareExternal`, `contract.downloadPdf`, `contract.exportBulk`, `contract.delete`, and `tenant.membership.changeRole`.
+2. Because listing, file download, bulk export, editing clauses, approving, and deleting differ in risk and conditions.
+3. **No.** Drafting and approving are distinct responsibilities that may require separation of duties.
+4. **No.** Approve permission does not imply delete.
+5. **No.** Downloading one file and bulk exporting have different scopes and consequences.
+6. `tenant.membership.invite` and `tenant.membership.changeRole` with appropriate administrative conditions.
+7. The permission name is a reusable capability type, yet **an assignment in tenant A grants no rights in B**; the PDP must deny without a valid B grant.
+8. Check title update permission; `ownerId` requires a separate action or must be rejected; persist only permitted fields.
+9. **No.** Review the old role's true effective privileges and perform intentional migration for each new action.
+10. **No.** New actions are denied by default until explicitly granted.
+11. Actor, canonical action, resource ID, tenant, policy version, decision/reason, and enforcement outcome as needed; never log tokens or contract content.
+12. Because a valid permission name only proves the action was recognized; BOLA/IDOR or cross-tenant vulnerabilities can still occur if the PEP lacks object checks.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Permission name có phải quyết định ALLOW không?** Không. Nó là định danh quyền/hành động cần kiểm tra; PDP mới quyết định từ subject, resource và context.
+**Is a permission name an ALLOW decision?** No. It is the identifier of the permission/action to evaluate; the PDP decides from subject, resource, and context.
 
-**Có nên đưa `tenantId` vào permission name không?** Thường không; tenant là scope của assignment/request. Nếu một hệ thống có ngoại lệ, phải giải thích rõ và tránh nhân bản catalog theo dữ liệu.
+**Should `tenantId` be embedded in permission names?** Usually no; tenant is the scope of assignments/requests. If a system has an exception, explain it clearly and avoid multiplying the catalog by data values.
 
-**Có thể dùng `startsWith("document.")` để cấp mọi action document không?** Không, vì action mới có thể tự được cấp mà chưa qua review.
+**Can `startsWith("document.")` grant all document actions?** No, because new actions could be granted automatically without review.
 
-**Đổi tên permission có đơn giản là find-and-replace không?** Không. Đây có thể là thay đổi hợp đồng bảo mật liên quan role, DB, policy, API, cache và token.
+**Is renaming a permission just find-and-replace?** No. It can be a security contract change touching roles, DBs, policies, APIs, caches, and tokens.
 
-**Đã có `document.readContent` thì mặc nhiên có `document.exportBulk`?** Không. Phải có policy rõ cho export và scope dữ liệu.
+**Does having `document.readContent` implicitly grant `document.exportBulk`?** No. Explicit policies are required for exports and data scoping.
 
-## 20. Checklist quy ước Permission naming
+## 20. Permission Naming Convention Checklist
 
-- [ ] Đã thống nhất `resource.action` hoặc `domain.resource.action`, kiểu chữ và cách phân tách từ.
-- [ ] Mỗi permission có mô tả nghiệp vụ, loại resource, độ nhạy và owner quản trị rõ ràng.
-- [ ] Tên không chứa user ID, tenant ID, resource ID, tên role hoặc chi tiết HTTP route trừ khi là một chủ đích được review.
-- [ ] Action được tách đủ để thực thi least privilege: read, update, approve, share, delete, export khi cần.
-- [ ] Không có permission `manage`/`*` quá rộng ngoài chính sách đặc biệt đã duyệt.
-- [ ] Permission registry có unique names, cú pháp và validation tại runtime; unknown action bị từ chối.
-- [ ] Role–permission mapping và các permission implication đều được khai báo, không suy từ tiền tố chuỗi.
-- [ ] API, GraphQL, job, batch và thao tác data layer đều ánh xạ đúng permission nghiệp vụ.
-- [ ] Permission assignment có scope tenant/project/object rõ ràng và thuộc tính lấy từ server tin cậy.
-- [ ] Phân quyền theo field khi một request có thể thay đổi nhiều nhóm dữ liệu.
-- [ ] Quyền mới mặc định DENY; rename/tách/hợp nhất permission có migration và review delta quyền.
-- [ ] Cache, policy version và alias cũ có cơ chế thu hồi/đồng bộ, không làm sống lại quyền đã bỏ.
-- [ ] Audit lưu action canonical, decision và kết quả thực thi mà không lộ dữ liệu nhạy cảm.
-- [ ] Test catalog, role grants, unknown permission, BOLA/IDOR, tenant isolation, ABAC, export và đường bypass.
-- [ ] Quyền sửa permission catalog và cấp grant cũng được bảo vệ khỏi tự nâng quyền.
+- [ ] Standardized `resource.action` or `domain.resource.action`, casing, and word separation.
+- [ ] Every permission has a clear business description, resource type, sensitivity, and governance owner.
+- [ ] Names omit user IDs, tenant IDs, resource IDs, role names, or HTTP route details unless intentionally reviewed.
+- [ ] Actions are split finely enough for least privilege: read, update, approve, share, delete, export as needed.
+- [ ] No overly broad `manage`/`*` permissions outside specially approved policies.
+- [ ] Permission registry enforces unique names, syntax, and runtime validation; unknown actions are denied.
+- [ ] Role–permission mappings and permission implications are explicitly declared, never inferred from string prefixes.
+- [ ] APIs, GraphQL, jobs, batches, and data-layer operations map to the right business permissions.
+- [ ] Permission assignments carry clear tenant/project/object scope, and attributes come from trusted server sources.
+- [ ] Enforce field-level permissions when a single request can modify multiple data groups.
+- [ ] New permissions default to DENY; renaming/splitting/merging permissions includes migration and permission delta reviews.
+- [ ] Caches, policy versions, and legacy aliases have revocation/sync mechanisms so retired rights do not revive.
+- [ ] Audits store canonical action, decision, and execution outcome without leaking sensitive data.
+- [ ] Test catalog, role grants, unknown permissions, BOLA/IDOR, tenant isolation, ABAC, export, and bypass paths.
+- [ ] Authority to edit the permission catalog and issue grants is itself protected against self-escalation.
 
-**Điểm ghi nhớ:** **Tên permission phải diễn đạt rõ *loại tài nguyên* và *hành động nghiệp vụ được bảo vệ*, nhưng không thay thế phạm vi và điều kiện cấp quyền.** Một permission model tốt dùng tên ổn định, nhất quán, đủ chi tiết để cấp quyền tối thiểu; deny by default với action mới; áp dụng đúng subject, resource, tenant và context tại server; đồng thời quản lý migration, audit và kiểm thử để tên quyền không trở thành lối tắt vượt phân quyền.
+**Key takeaway:** **Permission names must clearly express the *resource type* and *protected business action*, yet they never replace scope and authorization conditions.** A solid permission model uses stable, consistent names granular enough for least privilege; denies unknown/new actions by default; enforces exact subject, resource, tenant, and context on the server; and manages migrations, audits, and tests so permission names never become shortcuts around authorization.

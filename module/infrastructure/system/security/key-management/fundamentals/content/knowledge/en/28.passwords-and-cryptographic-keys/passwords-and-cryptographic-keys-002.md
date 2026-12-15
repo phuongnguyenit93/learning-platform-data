@@ -1,121 +1,121 @@
-# Password hashing trong quản lý mật khẩu
+# Password Hashing in Password Management
 
-**Password hashing** là quá trình biến mật khẩu thành một giá trị kiểm chứng bằng hàm băm mật khẩu chuyên dụng. Hệ thống lưu giá trị đã băm cùng salt và tham số thuật toán, rồi dùng chúng để kiểm tra mật khẩu người dùng nhập ở lần đăng nhập sau. Hệ thống không cần lưu mật khẩu gốc và cũng không thể khôi phục mật khẩu từ giá trị băm theo một thao tác giải mã thông thường.
+**Password hashing** is the process of transforming a password into a verification value using a dedicated password hashing function. The system stores the hashed value along with a salt and algorithm parameters, then uses them to check the password entered by a user on subsequent logins. The system does not need to store the original password and cannot recover the password from the hash value via a standard decryption operation.
 
-Mật khẩu do con người chọn thường có entropy thấp hơn khóa mật mã được sinh ngẫu nhiên. Kẻ tấn công có thể thử hàng triệu hoặc hàng tỷ phỏng đoán ngoại tuyến nếu lấy được cơ sở dữ liệu tài khoản. Vì vậy, hàm băm mật khẩu cần được thiết kế để làm mỗi lần đoán tốn thời gian hoặc bộ nhớ, đồng thời dùng salt riêng cho từng mật khẩu. Đây là một phần quan trọng của quản lý thông tin xác thực và cần được kết hợp với kiểm soát truy cập, giới hạn đăng nhập, MFA và quy trình xử lý sự cố.
+Human-chosen passwords typically have lower entropy than randomly generated cryptographic keys. An attacker can test millions or billions of offline guesses if they obtain an account database. Therefore, a password hashing function must be designed to make each guess expensive in time or memory, while using a unique salt for each password. This is an essential part of credential management and must be combined with access controls, login rate limiting, MFA, and incident response procedures.
 
-## 1. Password hashing khác mã hóa như thế nào?
+## 1. How does password hashing differ from encryption?
 
-Mã hóa được thiết kế để dữ liệu có thể khôi phục bằng khóa giải mã. Password hashing được thiết kế để kiểm tra một phỏng đoán mà không cần khôi phục mật khẩu ban đầu.
+Encryption is designed so that data can be recovered using a decryption key. Password hashing is designed to check a guess without needing to recover the original password.
 
-| Cơ chế | Có thể khôi phục dữ liệu gốc? | Mục đích |
+| Mechanism | Can original data be recovered? | Purpose |
 |---|---|---|
-| Mã hóa đối xứng | Có, nếu có khóa giải mã phù hợp. | Bảo vệ dữ liệu cần đọc lại. |
-| Mã hóa bất đối xứng | Có, bằng khóa riêng tương ứng trong mô hình mã hóa. | Trao đổi dữ liệu hoặc khóa. |
-| Hash mật khẩu | Không có thao tác giải mã. | Lưu bộ kiểm chứng để xác minh mật khẩu. |
-| KDF mật khẩu | Tạo đầu ra dẫn xuất từ mật khẩu và tham số. | Làm chậm việc đoán mật khẩu; một số KDF còn hỗ trợ dẫn xuất khóa. |
+| Symmetric encryption | Yes, given the appropriate decryption key. | Protect data that needs to be read back. |
+| Asymmetric encryption | Yes, using the corresponding private key in an encryption model. | Exchange data or keys. |
+| Password hash | No decryption operation exists. | Store a verifier to validate a password. |
+| Password KDF | Produces a derived output from a password and parameters. | Slow down password guessing; some KDFs also support key derivation. |
 
-Không nên mã hóa mật khẩu đăng nhập rồi lưu khóa giải mã bên cạnh cơ sở dữ liệu. Nếu ứng dụng chỉ cần xác minh người dùng biết mật khẩu, hãy lưu password hash bằng một thuật toán chuyên dụng. Khi ứng dụng thực sự cần dùng mật khẩu để mở dữ liệu đã mã hóa, đó là một bài toán dẫn xuất khóa khác; cần thiết kế riêng và không dùng password hash đăng nhập như khóa mã hóa.
+Do not encrypt login passwords and store the decryption key next to the database. If the application only needs to verify that a user knows their password, store a password hash created by a dedicated algorithm. When an application genuinely needs to use a password to unlock encrypted data, that is a separate key derivation problem; it must be designed independently and must not use the login password hash as an encryption key.
 
-## 2. Vì sao không dùng SHA-256 hoặc MD5 trực tiếp?
+## 2. Why should SHA-256 or MD5 not be used directly?
 
-Các hàm băm tổng quát như SHA-256 được tối ưu để tính nhanh. Tốc độ đó có lợi cho kiểm tra tính toàn vẹn dữ liệu lớn, nhưng lại có hại khi lưu mật khẩu: kẻ tấn công có thể thử rất nhiều mật khẩu trong thời gian ngắn trên CPU hoặc GPU.
+General-purpose hash functions like SHA-256 are optimized for fast computation. That speed is beneficial for checking the integrity of large datasets, but harmful when storing passwords: an attacker can test vast numbers of passwords in a short time on CPUs or GPUs.
 
-MD5 và SHA-1 còn có điểm yếu về va chạm và không phù hợp cho lưu mật khẩu. Ngay cả SHA-256 hiện vẫn là hàm băm mật mã hữu ích, nhưng dùng trực tiếp một lần như SHA-256(password) không tạo ra cơ chế lưu mật khẩu đủ chậm.
+MD5 and SHA-1 also suffer from collision weaknesses and are unsuitable for password storage. Even though SHA-256 remains a useful cryptographic hash function, applying it directly once as `SHA-256(password)` does not create a sufficiently slow password storage mechanism.
 
-Ví dụ cách làm không an toàn:
+Example of an insecure approach:
 
 ~~~java
 MessageDigest digest = MessageDigest.getInstance("SHA-256");
 byte[] hash = digest.digest(password.getBytes(StandardCharsets.UTF_8));
 ~~~
 
-Đoạn mã trên không có salt riêng và chỉ thực hiện một lần băm nhanh. Kẻ tấn công có thể tạo trước bảng phỏng đoán, tận dụng GPU hoặc kiểm tra cùng một mật khẩu trên nhiều tài khoản. Việc lặp SHA-256 thủ công một số lần cũng không thay thế được một password hashing scheme đã được thiết kế và phân tích chuyên môn.
+The snippet above lacks a unique salt and performs only a single fast hash. An attacker can precompute guess tables, leverage GPUs, or test the same password across many accounts. Manually iterating SHA-256 a number of times also does not replace a properly designed and peer-reviewed password hashing scheme.
 
-Hàm băm mật khẩu chuyên dụng sử dụng tham số chi phí để làm mỗi lần kiểm tra tốn tài nguyên hơn. Một số thuật toán còn tiêu tốn bộ nhớ đáng kể để làm giảm lợi thế của phần cứng song song chuyên dụng.
+Dedicated password hashing functions use cost parameters to make each check more resource-intensive. Some algorithms also consume substantial memory to reduce the advantage of specialized parallel hardware.
 
-## 3. Salt: giá trị ngẫu nhiên riêng cho từng mật khẩu
+## 3. Salt: a unique random value per password
 
-**Salt** là dữ liệu ngẫu nhiên được tạo riêng cho mỗi lần thiết lập mật khẩu và được lưu cùng password hash. Salt không phải bí mật. Mục đích của salt là khiến cùng một mật khẩu ở hai tài khoản tạo ra hai giá trị dẫn xuất khác nhau, đồng thời ngăn việc tái sử dụng hiệu quả các bảng băm được tính trước.
+A **salt** is random data generated uniquely each time a password is set and stored alongside the password hash. A salt is not a secret. The purpose of a salt is to make the same password across two accounts produce two different derived values, while preventing the effective reuse of precomputed hash tables.
 
-Ví dụ, hai người dùng cùng chọn một mật khẩu:
+For example, two users choose the same password:
 
 ~~~text
 User A: password + salt_A -> password_hash_A
 User B: password + salt_B -> password_hash_B
 ~~~
 
-Vì salt khác nhau, hai giá trị hash cũng khác nhau. Khi xác minh, hệ thống đọc salt đã lưu của tài khoản, chạy cùng thuật toán và tham số với mật khẩu được nhập, rồi so sánh kết quả.
+Because the salts differ, the two hash values also differ. During verification, the system reads the account's stored salt, runs the same algorithm and parameters with the entered password, and compares the result.
 
-Salt nên được tạo bằng bộ sinh số ngẫu nhiên mật mã như **SecureRandom**, có độ dài đủ lớn và không được tái sử dụng có chủ ý giữa các bản ghi. 16 byte (128 bit) là lựa chọn phổ biến cho salt. Không dùng username, email, số điện thoại hoặc thời gian hiện tại làm salt vì các giá trị đó có thể đoán được và thường bị lặp.
+A salt should be generated by a cryptographically secure random number generator such as **SecureRandom**, be sufficiently long, and never be intentionally reused across records. 16 bytes (128 bits) is a common choice for a salt. Never use a username, email, phone number, or current timestamp as a salt because those values are predictable and frequently repeat.
 
-Salt được lưu công khai cùng hash:
+Salts are stored non-secretly alongside the hash:
 
-| Trường | Có bí mật không? | Vai trò |
+| Field | Is it secret? | Role |
 |---|---|---|
-| Salt | Không | Làm cho mỗi hash riêng biệt và chống bảng tra cứu dùng chung. |
-| Password hash | Không phải mật khẩu gốc, nhưng cần bảo vệ | Dữ liệu để xác minh phỏng đoán mật khẩu. |
-| Pepper | Có | Bí mật bổ sung do hệ thống quản lý, dùng cùng password hashing scheme nếu thiết kế hỗ trợ. |
+| Salt | No | Makes each hash unique and defeats shared lookup tables. |
+| Password hash | Not the original password, yet must be protected | Data used to verify password guesses. |
+| Pepper | Yes | Additional system-managed secret used with the password hashing scheme if supported by the design. |
 
-Salt không làm cho một mật khẩu yếu trở nên mạnh. Nó khiến việc tấn công phải tính lại cho từng salt, nhưng kẻ tấn công vẫn có thể thử các mật khẩu phổ biến cho từng tài khoản.
+A salt does not make a weak password strong. It forces an attack to recompute hashes per salt, yet an attacker can still test common passwords against each individual account.
 
-## 4. Các thuật toán password hashing phổ biến
+## 4. Common password hashing algorithms
 
-Lựa chọn thuật toán phải xét đến mức chống dò đoán, khả năng tương thích, thư viện đang được duy trì và yêu cầu chứng nhận.
+Algorithm selection must consider resistance to guessing attacks, compatibility, actively maintained libraries, and certification requirements.
 
-| Thuật toán | Đặc điểm | Khi cân nhắc |
+| Algorithm | Characteristics | When to consider |
 |---|---|---|
-| Argon2id | KDF mật khẩu có tính memory-hard; kết hợp đặc tính của Argon2i và Argon2d. Có các tham số bộ nhớ, số vòng và mức song song. | Lựa chọn ưu tiên phổ biến cho hệ thống mới nếu thư viện và môi trường hỗ trợ. |
-| scrypt | KDF memory-hard, dùng các tham số chi phí CPU/bộ nhớ và mức song song. | Phù hợp khi cần KDF chống tấn công song song và có thư viện đáng tin cậy. |
-| bcrypt | Thuật toán password hashing có tham số cost; được sử dụng rộng rãi và có định dạng lưu trữ phổ biến. | Hữu ích cho hệ thống cần tương thích rộng; cần chú ý giới hạn độ dài đầu vào của triển khai. |
-| PBKDF2 | KDF dựa trên PRF như HMAC; số vòng lặp điều chỉnh chi phí tính toán. | Phù hợp khi cần khả năng tương thích Java/JCA hoặc môi trường yêu cầu thuật toán được phê duyệt, chẳng hạn một số cấu hình FIPS. |
+| Argon2id | Memory-hard password KDF; combines properties of Argon2i and Argon2d. Includes memory, iteration, and parallelism parameters. | Generally preferred choice for new systems if libraries and environment support it. |
+| scrypt | Memory-hard KDF using CPU/memory cost and parallelism parameters. | Suitable when a KDF resistant to parallel attacks is needed and a reliable library is available. |
+| bcrypt | Password hashing algorithm with a cost parameter; widely used with a standard storage format. | Useful for systems needing broad compatibility; pay attention to implementation input length limits. |
+| PBKDF2 | KDF based on a PRF such as HMAC; iteration count adjusts computational cost. | Suitable when Java/JCA compatibility is needed or in environments requiring approved algorithms, such as certain FIPS configurations. |
 
-Với ứng dụng mới, Argon2id thường là lựa chọn tốt nếu có thư viện được duy trì và cấu hình phù hợp. PBKDF2 là lựa chọn có sẵn trong nhiều môi trường Java tiêu chuẩn qua **SecretKeyFactory**, nhưng phải đặt số vòng lặp đủ cao theo hướng dẫn hiện hành và đo trên phần cứng thực tế. Không nên chọn thuật toán chỉ vì nó có sẵn trong JDK.
+For new applications, Argon2id is usually a strong choice if a well-maintained library and proper configuration are available. PBKDF2 is built into many standard Java environments via **SecretKeyFactory**, but the iteration count must be set high enough according to current guidance and benchmarked on actual hardware. Do not choose an algorithm merely because it is built into the JDK.
 
-### Tham số chi phí
+### Cost parameters
 
-- **Argon2id:** memory cost, time cost và parallelism. Bộ nhớ càng lớn và số vòng càng nhiều thì mỗi lần kiểm tra thường càng tốn tài nguyên.
-- **scrypt:** N, r và p điều chỉnh chi phí CPU/bộ nhớ và song song.
-- **bcrypt:** cost factor điều chỉnh số vòng xử lý theo cơ chế của thuật toán; cost tăng làm chi phí tăng theo cấp số nhân.
-- **PBKDF2:** iteration count là số vòng lặp của hàm dẫn xuất; số vòng càng cao thì phép tính càng chậm.
+- **Argon2id:** memory cost, time cost, and parallelism. Larger memory and more passes generally make each verification more resource-intensive.
+- **scrypt:** N, r, and p tune CPU/memory cost and parallelism.
+- **bcrypt:** cost factor adjusts the number of processing rounds per the algorithm's design; increasing cost increases overhead exponentially.
+- **PBKDF2:** iteration count is the number of repetitions of the derivation function; higher iterations slow down computation.
 
-Không có một bộ tham số tối ưu cho mọi máy chủ. Cần benchmark để mỗi lần xác minh đủ tốn kém với kẻ tấn công nhưng vẫn đáp ứng độ trễ đăng nhập và tải đồng thời của hệ thống. Đo cả thời gian p95/p99, CPU, bộ nhớ và khả năng chịu tải khi nhiều người dùng đăng nhập cùng lúc. Tham số phải được lưu trong bản ghi để có thể xác minh lại và nâng cấp sau này.
+There is no single optimal parameter set for every server. Benchmark so each verification is costly enough for an attacker while still meeting login latency and concurrent load targets. Measure p95/p99 latency, CPU, memory, and throughput under simultaneous logins. Parameters must be stored in the record so verification and future upgrades remain possible.
 
-## 5. Cấu trúc bản ghi password hash
+## 5. Structure of a password hash record
 
-Một bản ghi nên chứa đủ thông tin để hệ thống biết cách xác minh mật khẩu mà không phụ thuộc vào cấu hình ngầm của ứng dụng:
+A record should contain enough information for the system to know how to verify the password without relying on implicit application configuration:
 
 ~~~text
 algorithm$version$parameters$salt$derived_hash
 ~~~
 
-Ví dụ về cấu trúc logic:
+Example logical structure:
 
 ~~~text
 argon2id$v=19$m=...,t=...,p=...$<salt-base64>$<hash-base64>
 ~~~
 
-Đây chỉ là mẫu minh họa, không phải giá trị tham số có thể dùng trực tiếp. Thư viện Argon2 thường cung cấp hàm encode/verify theo định dạng chuẩn của nó; nên dùng định dạng đó thay vì tự phát minh quy tắc tuần tự hóa.
+This is an illustrative template, not parameter values to use directly. Argon2 libraries typically provide encode/verify functions in their standard format; use that format instead of inventing custom serialization rules.
 
-Với PBKDF2, ứng dụng có thể lưu các trường riêng trong cơ sở dữ liệu hoặc dùng chuỗi định dạng có phiên bản, ví dụ:
+With PBKDF2, an application can store separate fields in a database or use a versioned formatted string, for example:
 
 ~~~text
 pbkdf2-sha256$<iterations>$<salt-base64>$<hash-base64>
 ~~~
 
-Các trường quan trọng gồm:
+Important fields include:
 
-- Tên thuật toán và phiên bản/biến thể.
-- Tham số chi phí cần thiết để tái tạo phép dẫn xuất.
-- Salt riêng của bản ghi.
-- Độ dài đầu ra hoặc định dạng hash nếu không cố định theo thuật toán.
-- Giá trị hash đã dẫn xuất.
+- Algorithm name and version/variant.
+- Cost parameters needed to reproduce the derivation.
+- Record-specific salt.
+- Output length or hash format if not fixed by the algorithm.
+- Derived hash value.
 
-Khi đọc bản ghi, chỉ chấp nhận thuật toán trong allowlist và giới hạn phạm vi tham số hợp lệ. Bản ghi bị sửa để chứa iteration count hoặc memory cost cực lớn có thể khiến dịch vụ tiêu thụ tài nguyên quá mức. Cần kiểm tra kích thước đầu vào, tham số tối đa và định dạng trước khi thực hiện phép tính.
+When reading a record, accept only allowlisted algorithms and enforce valid parameter bounds. A record tampered to contain an enormous iteration count or memory cost can cause the service to consume excessive resources. Validate input sizes, maximum parameter bounds, and format before performing computation.
 
-## 6. Ví dụ password hashing với PBKDF2 trong Java
+## 6. Password hashing example with PBKDF2 in Java
 
-JCA cung cấp **SecretKeyFactory** cho PBKDF2. Ví dụ sau sinh salt ngẫu nhiên 16 byte, dẫn xuất 256 bit bằng PBKDF2-HMAC-SHA-256 và lưu thông tin thuật toán, số vòng, salt cùng hash. Số vòng trong ví dụ được truyền từ cấu hình để tổ chức có thể benchmark và nâng cấp mà không sửa logic.
+JCA provides **SecretKeyFactory** for PBKDF2. The following example generates a random 16-byte salt, derives 256 bits using PBKDF2-HMAC-SHA-256, and stores the algorithm, iteration count, salt, and hash. The iteration count in the example is passed from configuration so organizations can benchmark and upgrade it without modifying logic.
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -139,11 +139,11 @@ public final class PasswordHasher {
     public static PasswordHash hash(char[] password, int iterations)
             throws GeneralSecurityException {
         if (password == null || password.length == 0) {
-            throw new IllegalArgumentException("Mật khẩu không hợp lệ");
+            throw new IllegalArgumentException("Invalid password");
         }
         if (iterations < MIN_NEW_ITERATIONS
                 || iterations > MAX_ITERATIONS) {
-            throw new IllegalArgumentException("Iteration count không hợp lệ");
+            throw new IllegalArgumentException("Invalid iteration count");
         }
 
         byte[] salt = new byte[SALT_BYTES];
@@ -167,7 +167,7 @@ public final class PasswordHasher {
                 || stored.iterations < 1
                 || stored.iterations > MAX_ITERATIONS) {
             throw new IllegalArgumentException(
-                    "Bản ghi password hash không hợp lệ");
+                    "Invalid password hash record");
         }
 
         byte[] candidateHash =
@@ -212,7 +212,7 @@ public final class PasswordHasher {
                     || hash == null
                     || hash.length != HASH_BITS / 8) {
                 throw new IllegalArgumentException(
-                        "Bản ghi password hash không hợp lệ");
+                        "Invalid password hash record");
             }
             this.algorithm = algorithm;
             this.iterations = iterations;
@@ -239,123 +239,123 @@ public final class PasswordHasher {
 }
 ~~~
 
-Ví dụ tập trung minh họa luồng PBKDF2. Ngưỡng 600.000 vòng là mốc tham khảo cho PBKDF2-HMAC-SHA-256, không phải giá trị tối ưu cho mọi môi trường; cần đối chiếu hướng dẫn hiện hành, yêu cầu chứng nhận và benchmark để đặt ngưỡng mới phù hợp. Giới hạn 2.000.000 vòng chỉ là hàng rào đầu vào minh họa; hãy đặt giới hạn tối đa theo chính sách vận hành và các phiên bản hash mà hệ thống thực sự hỗ trợ. Hàm hash chỉ tạo bản ghi mới từ ngưỡng tối thiểu, còn verify cho phép đọc hash cũ có số vòng thấp hơn để hỗ trợ rehash on login. Lớp PasswordHash giữ bản sao riêng của salt/hash và trả bản sao qua getter để tránh mã gọi bên ngoài sửa trực tiếp dữ liệu xác minh.
+This example focuses on illustrating the PBKDF2 flow. The threshold of 600,000 iterations is a reference baseline for PBKDF2-HMAC-SHA-256, not an optimal value for every environment; check current guidance, certification requirements, and benchmarks to set an appropriate minimum for new hashes. The 2,000,000-iteration limit is only an illustrative input guardrail; set maximum bounds according to operational policy and the hash versions your system actually supports. The `hash` method only creates new records at or above the minimum threshold, while `verify` allows reading older hashes with lower iteration counts to support rehash on login. The `PasswordHash` class keeps private copies of the salt and hash and returns defensive copies from getters so external code cannot directly mutate verification data.
 
-Khi gọi verify, lấy bản ghi của tài khoản, tạo mảng char từ đầu vào mật khẩu và truyền cùng bản ghi vào hàm. Sau khi hoàn tất, phía gọi nên xóa mảng mật khẩu mà nó sở hữu:
+When calling `verify`, retrieve the account record, create a `char` array from the password input, and pass both to the method. Once finished, the caller should wipe the password array it owns:
 
 ~~~java
 char[] candidate = passwordInput.toCharArray();
 try {
     boolean authenticated = PasswordHasher.verify(candidate, storedHash);
-    // Tiếp tục luồng đăng nhập theo kết quả xác minh.
+    // Continue login flow based on verification result.
 } finally {
     Arrays.fill(candidate, '\0');
 }
 ~~~
 
-Xóa mảng giúp giảm thời gian dữ liệu còn trong vùng nhớ do ứng dụng quản lý, nhưng không bảo đảm xóa mọi bản sao do JVM, thư viện giao diện hoặc provider tạo ra. Tránh chuyển mật khẩu sang String nếu có thể vì String là immutable và không thể chủ động ghi đè nội dung.
+Clearing the array reduces how long data remains in application-managed memory, though it does not guarantee erasing every copy created by the JVM, UI libraries, or provider. Avoid converting passwords to `String` whenever possible because `String` is immutable and its contents cannot be actively overwritten.
 
-Áp dụng việc xóa mảng cho cả luồng tạo mật khẩu mới lẫn luồng xác minh. Mảng đầu vào thuộc quyền quản lý của phía gọi; hàm PasswordHasher không tự xóa nó để tránh thay đổi dữ liệu mà bên gọi có thể còn cần dùng.
+Apply array clearing to both password creation and verification flows. The input array remains under the caller's ownership; `PasswordHasher` does not clear it itself to avoid mutating data the caller might still need.
 
-**Lưu ý:** PBKDF2WithHmacSHA256 cần được hỗ trợ bởi provider JCA đang dùng. Hãy kiểm thử tên thuật toán và hành vi trên đúng phiên bản JDK/provider triển khai. Ví dụ sử dụng API chuẩn của Java, nhưng không thay thế benchmark hoặc chính sách tham số của hệ thống.
+**Note:** `PBKDF2WithHmacSHA256` must be supported by the active JCA provider. Test the algorithm name and behavior on the exact target JDK/provider version. The example uses standard Java APIs, but does not replace benchmarking or system parameter policies.
 
-## 7. Dùng Argon2id, scrypt hoặc bcrypt trong ứng dụng Java
+## 7. Using Argon2id, scrypt, or bcrypt in Java applications
 
-Các thuật toán Argon2id, scrypt và bcrypt thường được cung cấp bởi thư viện chuyên dụng thay vì API JCA tiêu chuẩn trong mọi bản JDK. Khi lựa chọn thư viện:
+Argon2id, scrypt, and bcrypt are usually provided by dedicated libraries rather than standard JCA APIs across all JDK distributions. When choosing a library:
 
-1. Chọn dự án được duy trì, có tài liệu rõ ràng, phiên bản phát hành và lịch sử xử lý lỗ hổng.
-2. Ưu tiên API tạo hash và verify có định dạng lưu trữ đầy đủ thuật toán, salt và tham số.
-3. Dùng bộ tham số theo hướng dẫn bảo mật hiện hành, rồi benchmark trên hạ tầng thật.
-4. Kiểm tra giới hạn độ dài mật khẩu, cách mã hóa Unicode và cách xử lý lỗi.
-5. Không tự viết lại thuật toán hoặc tự ghép các primitive mật mã thành một password hashing scheme.
+1. Choose an actively maintained project with clear documentation, releases, and a track record of handling vulnerabilities.
+2. Prefer APIs that hash and verify using a complete storage format containing algorithm, salt, and parameters.
+3. Use parameter sets aligned with current security guidance, then benchmark on production-like infrastructure.
+4. Check password length limits, Unicode encoding behavior, and error handling.
+5. Never re-implement algorithms or assemble cryptographic primitives into a custom password hashing scheme.
 
-Với bcrypt, nhiều triển khai giới hạn đầu vào ở 72 byte. Đây là giới hạn theo byte của triển khai, không nhất thiết là 72 ký tự Unicode. Nếu hệ thống hỗ trợ mật khẩu dài hoặc nhiều ngôn ngữ, cần hiểu rõ hành vi thư viện và tránh cắt cụt âm thầm. Với scrypt và Argon2id, cần giới hạn tài nguyên để bản ghi giả mạo không khiến dịch vụ cấp phát quá nhiều bộ nhớ hoặc CPU.
+With bcrypt, many implementations limit input to 72 bytes. This is an implementation byte limit, not necessarily 72 Unicode characters. If the system supports long or multilingual passwords, understand library behavior clearly and avoid silent truncation. With scrypt and Argon2id, enforce resource bounds so forged records cannot force the service to allocate excessive memory or CPU.
 
-## 8. Pepper: bí mật bổ sung ngoài salt
+## 8. Pepper: an additional secret beyond salt
 
-**Pepper** là một bí mật dùng chung hoặc theo nhóm được kết hợp vào quy trình xác minh mật khẩu. Khác với salt, pepper không được lưu trong cùng cơ sở dữ liệu với password hash. Nó cần được lưu ở secret manager, KMS hoặc HSM và chỉ cấp cho thành phần xác minh có quyền.
+A **pepper** is a shared or group-scoped secret incorporated into the password verification process. Unlike a salt, a pepper is not stored in the same database as password hashes. It must be stored in a secret manager, KMS, or HSM and granted only to authorized verification components.
 
-Pepper có thể làm giảm giá trị của bản sao cơ sở dữ liệu bị đánh cắp nếu kẻ tấn công không lấy được bí mật này. Tuy nhiên:
+A pepper can reduce the value of a stolen database dump if the attacker fails to obtain this secret. However:
 
-- Pepper không thay thế salt riêng cho từng tài khoản.
-- Nếu ứng dụng và pepper cùng bị xâm nhập, lợi ích bổ sung có thể mất.
-- Mất pepper có thể khiến toàn bộ mật khẩu không thể xác minh.
-- Xoay vòng pepper khó hơn xoay vòng salt vì hash cũ phụ thuộc vào pepper cũ.
+- A pepper does not replace a unique salt per account.
+- If both the application and the pepper are compromised, the added benefit can be lost.
+- Losing the pepper can make all passwords unverifiable.
+- Rotating a pepper is harder than rotating a salt because older hashes depend on the old pepper.
 
-Nếu triển khai pepper, cần có kế hoạch phiên bản hóa và di trú. Một cách vận hành là giữ pepper cũ trong thời gian chuyển tiếp, xác minh người dùng bằng phiên bản gắn với bản ghi, rồi tạo lại hash với pepper mới sau lần đăng nhập thành công. Nếu pepper bị lộ, cần đánh giá phạm vi ảnh hưởng và buộc đặt lại mật khẩu khi không thể tái tạo hash an toàn.
+If deploying a pepper, a versioning and migration plan is required. One operational approach is keeping the old pepper during a transition window, verifying users with the version recorded on their entry, and regenerating the hash with the new pepper after a successful login. If the pepper is compromised, assess the impact scope and force password resets when hashes cannot be safely regenerated.
 
-## 9. Xác minh mật khẩu an toàn
+## 9. Secure password verification
 
-Quy trình xác minh cơ bản:
+Basic verification flow:
 
-1. Tìm bản ghi tài khoản theo định danh đã chuẩn hóa theo chính sách.
-2. Đọc thuật toán, phiên bản, tham số, salt và hash từ bản ghi.
-3. Kiểm tra định dạng và giới hạn tham số trước khi tính toán.
-4. Dẫn xuất giá trị từ mật khẩu người dùng nhập với đúng salt và tham số đã lưu.
-5. So sánh hai giá trị bằng hàm so sánh phù hợp cho dữ liệu mật mã, chẳng hạn MessageDigest.isEqual trong Java.
-6. Nếu hợp lệ, kiểm tra có cần nâng cấp tham số hoặc thuật toán hay không.
+1. Look up the account record using an identifier normalized according to policy.
+2. Read the algorithm, version, parameters, salt, and hash from the record.
+3. Validate format and parameter bounds before computing.
+4. Derive a value from the user-entered password using the exact stored salt and parameters.
+5. Compare the two values using a comparison function suitable for cryptographic data, such as `MessageDigest.isEqual` in Java.
+6. If valid, check whether parameters or the algorithm need to be upgraded.
 
-Không so sánh hash bằng toán tử chuỗi hoặc vòng lặp tự viết có thể dừng ngay khi gặp byte khác nhau. So sánh không phụ thuộc nội dung giúp giảm rò rỉ thời gian. Cũng không nên trả thông báo phân biệt quá chi tiết như “sai mật khẩu”, “tài khoản tồn tại” hoặc “hash lỗi” cho người chưa xác thực; phản hồi bên ngoài nên tránh tiết lộ sự tồn tại của tài khoản.
+Never compare hashes using string operators or a custom loop that exits early on the first mismatching byte. Content-independent comparison helps mitigate timing leaks. Also avoid returning overly specific messages such as "wrong password," "account exists," or "corrupted hash" to unauthenticated users; external responses should avoid revealing account existence.
 
-Password hashing chỉ bảo vệ dữ liệu kiểm chứng khi cơ sở dữ liệu bị lấy cắp. Nó không ngăn kẻ tấn công thử mật khẩu trực tiếp trên endpoint đăng nhập. Cần thêm rate limiting, theo dõi hành vi bất thường, MFA, phát hiện credential stuffing và cơ chế khóa/chậm đăng nhập được thiết kế để tránh bị lạm dụng gây từ chối dịch vụ.
+Password hashing only protects verification data if the database is stolen. It does not stop an attacker from trying passwords directly against the login endpoint. Additional controls are needed: rate limiting, anomaly monitoring, MFA, credential stuffing detection, and login throttling/lockout mechanisms designed to avoid abuse for denial of service.
 
-## 10. Nâng cấp thuật toán và tham số theo thời gian
+## 10. Upgrading algorithms and parameters over time
 
-Phần cứng ngày càng nhanh và tiêu chuẩn an toàn có thể thay đổi. Vì vậy, hệ thống phải lưu tham số theo từng bản ghi và có khả năng nâng cấp hash.
+Hardware becomes faster and security standards evolve. Therefore, systems must store per-record parameters and support upgrading hashes.
 
-Một chiến lược phổ biến là **rehash on login**:
+A common strategy is **rehash on login**:
 
-1. Người dùng đăng nhập và hash cũ được xác minh thành công.
-2. Ứng dụng so sánh thuật toán/tham số trong bản ghi với chính sách hiện tại.
-3. Nếu hash cũ yếu hoặc dùng tham số thấp, ứng dụng tạo salt mới và hash lại bằng cấu hình hiện tại.
-4. Cập nhật bản ghi một cách nguyên tử sau khi xác minh thành công.
-5. Lần đăng nhập tiếp theo sử dụng cấu hình mới.
+1. The user logs in and the old hash is verified successfully.
+2. The application compares the algorithm/parameters in the record against the current policy.
+3. If the old hash is weak or uses lower parameters, the application generates a new salt and rehashes using the current configuration.
+4. Update the record atomically after successful verification.
+5. Subsequent logins use the new configuration.
 
-Không thể nâng cấp một hash cũ lên thuật toán mới nếu không có mật khẩu gốc hoặc một quy trình đặt lại mật khẩu. Hash không thể giải mã. Với tài khoản không đăng nhập trong thời gian dài, có thể yêu cầu đặt lại mật khẩu theo chính sách hoặc giữ cơ chế xác minh cũ trong thời gian chuyển đổi có giới hạn.
+An old hash cannot be upgraded to a new algorithm without the original password or a password reset workflow. Hashes cannot be decrypted. For accounts that have not logged in for a long time, policy may require a password reset or keep legacy verification enabled for a bounded transition period.
 
-Khi thay đổi định dạng bản ghi, giữ thông tin phiên bản và hỗ trợ đọc các định dạng cũ trong thời gian di trú. Tránh thay đổi toàn bộ hash bằng một phép băm nhanh trên giá trị hash cũ rồi coi đó là nâng cấp tương đương; cách đó không tăng entropy của mật khẩu và có thể tạo thêm rủi ro tương thích.
+When changing the record format, preserve version information and maintain support for reading legacy formats during migration. Avoid wrapping all legacy hashes with a fast hash over the old hash value and treating that as an equivalent upgrade; that approach adds no password entropy and can introduce compatibility risks.
 
-## 11. Chính sách mật khẩu và bảo vệ tài khoản
+## 11. Password policies and account protection
 
-Hash mạnh là một lớp phòng thủ. Chất lượng mật khẩu và cách hệ thống tiếp nhận mật khẩu vẫn quan trọng:
+A strong hash is one layer of defense. Password quality and how the system accepts passwords remain critical:
 
-- Cho phép mật khẩu dài và hỗ trợ passphrase; không cắt cụt âm thầm.
-- Chặn mật khẩu phổ biến, đã bị lộ hoặc dễ đoán bằng danh sách kiểm tra phù hợp.
-- Không ép thay đổi mật khẩu định kỳ nếu không có dấu hiệu xâm phạm hoặc yêu cầu chính sách cụ thể.
-- Không yêu cầu quy tắc thành phần ký tự phức tạp đến mức khiến người dùng chọn mật khẩu dễ đoán; ưu tiên độ dài và khả năng chống đoán.
-- Không gửi mật khẩu qua log, telemetry, URL, email hoặc thông báo lỗi.
-- Dùng TLS để bảo vệ mật khẩu trên đường truyền; password hashing ở máy chủ không thay thế TLS.
-- Hỗ trợ MFA hoặc passkey để giảm rủi ro khi mật khẩu bị đoán hoặc tái sử dụng.
+- Allow long passwords and support passphrases; never silently truncate.
+- Block common, breached, or easily guessable passwords using an appropriate check list.
+- Do not force periodic password rotation without indicators of compromise or specific policy requirements.
+- Avoid overly complex character-composition rules that drive users toward predictable patterns; prioritize length and resistance to guessing.
+- Never send passwords through logs, telemetry, URLs, emails, or error messages.
+- Use TLS to protect passwords in transit; server-side password hashing does not replace TLS.
+- Support MFA or passkeys to reduce risk if passwords are guessed or reused.
 
-Nếu hệ thống chuẩn hóa Unicode, cần áp dụng cùng một quy tắc khi đăng ký, xác minh và đặt lại mật khẩu. Không tự ý trim khoảng trắng hoặc chuyển chữ hoa/thường nếu điều đó làm thay đổi mật khẩu mà người dùng đã chọn. Quy tắc chuẩn hóa phải được xác định trước và giữ ổn định để tránh người dùng bị khóa khỏi tài khoản.
+If the system performs Unicode normalization, apply the exact same rule during registration, verification, and password reset. Do not arbitrarily trim whitespace or alter letter casing if doing so changes the password the user chose. Normalization rules must be defined upfront and kept stable to avoid locking users out of their accounts.
 
-## 12. Xử lý sự cố và các sai lầm thường gặp
+## 12. Incident handling and common mistakes
 
-| Sai lầm hoặc sự cố | Rủi ro | Cách xử lý |
+| Mistake or incident | Risk | Mitigation |
 |---|---|---|
-| Lưu mật khẩu dạng rõ | Lộ toàn bộ mật khẩu khi cơ sở dữ liệu hoặc backup bị truy cập. | Buộc đặt lại mật khẩu, điều tra phạm vi lộ và triển khai password hashing phù hợp. |
-| Dùng MD5, SHA-1 hoặc SHA-256 trực tiếp | Kẻ tấn công có thể thử đoán rất nhanh. | Chuyển sang Argon2id, scrypt, bcrypt hoặc PBKDF2 với tham số phù hợp. |
-| Dùng cùng salt cho mọi tài khoản | Cùng mật khẩu tạo cùng hash và hỗ trợ tấn công dùng chung bảng tra cứu. | Sinh salt ngẫu nhiên riêng cho từng lần tạo hash. |
-| Salt quá ngắn hoặc dự đoán được | Tăng nguy cơ trùng và giảm khả năng chống bảng tra cứu. | Dùng SecureRandom và salt đủ dài, thường ít nhất 16 byte. |
-| Tham số chi phí quá thấp | Tấn công ngoại tuyến có thể thử quá nhiều mật khẩu. | Benchmark và tăng cost theo chính sách, sau đó rehash khi đăng nhập. |
-| Tham số không giới hạn khi đọc bản ghi | Bản ghi độc hại có thể gây tiêu thụ CPU/bộ nhớ quá mức. | Kiểm tra allowlist thuật toán, kích thước trường và giới hạn cost trước khi tính. |
-| Lộ pepper | Kẻ tấn công có thể dùng pepper cùng bản sao hash để dò đoán. | Xoay vòng bí mật, đánh giá phạm vi và yêu cầu đặt lại mật khẩu khi cần. |
-| Không thể xác minh sau khi đổi thuật toán | Tài khoản bị khóa do không còn đọc được định dạng cũ. | Phiên bản hóa định dạng, duy trì đọc trong giai đoạn chuyển tiếp và có quy trình reset. |
-| Lỗi xác minh làm lộ tài khoản tồn tại | Hỗ trợ dò danh sách tài khoản. | Chuẩn hóa phản hồi bên ngoài và theo dõi hành vi dò đoán. |
+| Storing plaintext passwords | Exposes all passwords if the database or backup is accessed. | Force password resets, investigate exposure scope, and implement proper password hashing. |
+| Using MD5, SHA-1, or SHA-256 directly | Attackers can test guesses very rapidly. | Migrate to Argon2id, scrypt, bcrypt, or PBKDF2 with appropriate parameters. |
+| Using the same salt for all accounts | Identical passwords produce identical hashes and aid shared lookup-table attacks. | Generate a unique random salt for every hash creation. |
+| Salt too short or predictable | Increases collision risk and weakens lookup-table resistance. | Use `SecureRandom` and a sufficiently long salt, typically at least 16 bytes. |
+| Cost parameters too low | Offline attacks can test too many passwords. | Benchmark and raise cost per policy, then rehash on login. |
+| Unbounded parameters when reading records | Malicious records can cause excessive CPU/memory consumption. | Enforce an algorithm allowlist, field size limits, and cost bounds before computation. |
+| Pepper exposure | Attackers can use the pepper with dumped hashes to run guessing attacks. | Rotate the secret, assess scope, and require password resets when necessary. |
+| Unable to verify after changing algorithms | Accounts get locked out because legacy formats can no longer be read. | Version formats, keep reading support during transition, and provide a reset workflow. |
+| Verification errors reveal account existence | Assists account enumeration. | Standardize external responses and monitor enumeration behavior. |
 
-Khi cơ sở dữ liệu password hash bị lộ, không được giả định salt hoặc thuật toán đã làm cho mật khẩu an toàn tuyệt đối. Cần đánh giá loại hash, tham số, số lượng tài khoản, khả năng lộ pepper và nguy cơ người dùng tái sử dụng mật khẩu. Có thể cần buộc đặt lại mật khẩu, vô hiệu hóa phiên đăng nhập, xoay bí mật liên quan và thông báo theo quy trình ứng phó sự cố.
+When a password hash database is breached, never assume that salts or algorithms make the passwords completely safe. Assess the hash type, parameters, number of accounts, possible pepper exposure, and the risk of password reuse by users. It may be necessary to force password resets, invalidate active sessions, rotate related secrets, and notify stakeholders per incident response procedures.
 
-## 13. Checklist triển khai
+## 13. Implementation checklist
 
-- [ ] Dùng password hashing scheme chuyên dụng; không dùng hash nhanh một lần.
-- [ ] Mỗi bản ghi có salt ngẫu nhiên riêng, đủ dài.
-- [ ] Chọn Argon2id, scrypt, bcrypt hoặc PBKDF2 theo yêu cầu và môi trường.
-- [ ] Tham số chi phí được benchmark trên hạ tầng thật và có kế hoạch nâng cấp.
-- [ ] Bản ghi lưu thuật toán, phiên bản, tham số, salt và giá trị hash.
-- [ ] Đầu vào và tham số bản ghi được giới hạn để tránh tiêu thụ tài nguyên quá mức.
-- [ ] So sánh kết quả bằng hàm phù hợp cho dữ liệu mật mã.
-- [ ] Mật khẩu và pepper không xuất hiện trong log hoặc cùng cơ sở dữ liệu hash.
-- [ ] Có rate limiting, MFA và giám sát đăng nhập bất thường.
-- [ ] Có quy trình rehash on login, đặt lại mật khẩu, xử lý sự cố và di trú định dạng.
+- [ ] Use a dedicated password hashing scheme; never use a single fast hash.
+- [ ] Every record has its own unique, sufficiently long random salt.
+- [ ] Choose Argon2id, scrypt, bcrypt, or PBKDF2 based on requirements and environment.
+- [ ] Cost parameters are benchmarked on real infrastructure with an upgrade plan.
+- [ ] Records store the algorithm, version, parameters, salt, and hash value.
+- [ ] Record inputs and parameters are bounded to prevent excessive resource consumption.
+- [ ] Compare results using a function suitable for cryptographic data.
+- [ ] Passwords and peppers do not appear in logs or alongside the hash database.
+- [ ] Rate limiting, MFA, and anomalous login monitoring are in place.
+- [ ] Workflows exist for rehash on login, password reset, incident response, and format migration.
 
-Password hashing giúp hệ thống xác minh người dùng mà không lưu mật khẩu gốc. Mức bảo vệ phụ thuộc vào thuật toán chuyên dụng, salt riêng, tham số chi phí, cách quản lý pepper và quy trình vận hành tài khoản. Khi kết hợp các yếu tố này với kiểm soát đăng nhập và kế hoạch nâng cấp, hệ thống giảm đáng kể giá trị của cơ sở dữ liệu xác thực nếu dữ liệu bị lộ.
+Password hashing enables a system to verify users without storing original passwords. The level of protection depends on a dedicated algorithm, unique salts, cost parameters, pepper management, and account operations. When combined with login controls and an upgrade plan, systems substantially reduce the value of an authentication database if exposed.

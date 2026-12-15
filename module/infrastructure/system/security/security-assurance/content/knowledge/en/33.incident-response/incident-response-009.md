@@ -1,514 +1,514 @@
-# Lessons learned
+# Lessons Learned
 
-Một nền tảng SaaS quản lý tài liệu cho nhiều tenant gặp sự cố: một tài khoản hợp lệ của tenant B kích hoạt chức năng export và nhận được đường dẫn tải file chứa dữ liệu thử nghiệm thuộc tenant A. Đội ứng cứu nhanh chóng chặn luồng export có lỗi, thu hồi các liên kết tải còn hiệu lực, kiểm tra phạm vi ảnh hưởng, sửa kiểm tra quyền ở worker và triển khai bản sửa. Dịch vụ đã khôi phục, khách hàng bị ảnh hưởng được xử lý theo quy trình thông báo áp dụng, và sự cố được đánh dấu “resolved”.
+A multi-tenant document management SaaS platform experienced an incident: a legitimate tenant B account triggered the export feature and received a download link pointing to a file containing tenant A's test data. Responders quickly blocked the defective export flow, revoked active download links, checked impact scope, fixed authorization checks in the worker, and deployed the patch. Services recovered, affected customers were handled per applicable notification procedures, and the incident was marked "resolved."
 
-Hai tuần sau, một nhóm khác phát hiện cùng lớp lỗi ở luồng gửi tài liệu qua email. Bản sửa ban đầu chỉ xử lý một endpoint; test hồi quy chưa bao phủ worker khác; các cảnh báo chỉ ghi request ở gateway mà không ghi quyết định phân quyền trong tác vụ bất đồng bộ; và quy trình thiết kế trước đó đã mặc định rằng “API kiểm tra quyền rồi thì worker có thể tin job payload”.
+Two weeks later, another team discovered the same defect class in the email-document-delivery flow. The initial patch addressed only one endpoint; regression tests failed to cover other workers; alerts logged gateway requests without logging authorization decisions in asynchronous tasks; and earlier design assumed "if the API checks permissions, the worker can trust the job payload."
 
-**Sửa được một lỗi không đồng nghĩa tổ chức đã học được từ sự cố.** Nếu kết luận chỉ là “developer cần cẩn thận hơn”, tổ chức khó ngăn lỗi lặp lại. Ngược lại, một quá trình **Lessons learned** có chất lượng phải chỉ ra **điều gì đã xảy ra, vì sao hệ thống và quy trình cho phép nó xảy ra, điều gì giúp/hạn chế khả năng phát hiện và ứng cứu, cần thay đổi control nào, ai chịu trách nhiệm và có bằng chứng gì chứng minh thay đổi đã có hiệu lực**.
+**Fixing one bug does not mean the organization has learned from the incident.** If the conclusion stops at "developers need to be more careful," the organization will struggle to prevent recurrence. Conversely, a quality **Lessons learned** process must identify **what happened, why systems and processes allowed it to happen, what helped/hindered detection and response, which controls must change, who is accountable, and what evidence proves changes took effect**.
 
-**Lessons learned** trong **Incident response** là hoạt động học hỏi có hệ thống từ một sự cố hoặc tình huống gần xảy ra (*near miss*), thông qua thu thập bằng chứng, tái dựng sự kiện, phân tích nguyên nhân/yếu tố góp phần, đánh giá khả năng phòng ngừa–phát hiện–ứng cứu–phục hồi và **chuyển kết luận thành cải tiến được kiểm chứng**. Hoạt động này thường được triển khai bằng *post-incident review (PIR)*, *after-action review (AAR)*, *postmortem* hoặc một quy trình phân tích sau sự cố phù hợp.
+**Lessons learned** in **Incident response** is the systematic learning activity following an incident or *near miss*, through evidence collection, event reconstruction, root-cause/contributing-factor analysis, assessment of prevention–detection–response–recovery capabilities, and **turning conclusions into verified improvements**. This activity is typically implemented via a *post-incident review (PIR)*, *after-action review (AAR)*, *postmortem*, or appropriate post-incident analysis process.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, Lessons learned là mắt xích của assurance liên tục: **incident evidence → failure analysis → security requirement/control gap → corrective/preventive action → regression/operational verification → assurance claim/risk decision → monitoring và tái đánh giá**. Báo cáo hoàn thành chỉ là điểm bắt đầu; giá trị thật xuất hiện khi thay đổi làm giảm khả năng tái diễn hoặc giới hạn tác động và tổ chức có bằng chứng chứng minh.
+In the **SECURITY_SECURITY_ASSURANCE** module, Lessons learned is a link in continuous assurance: **incident evidence → failure analysis → security requirement/control gap → corrective/preventive action → regression/operational verification → assurance claim/risk decision → monitoring and reassessment**. A finished report is only the starting point; real value emerges when changes reduce recurrence likelihood or limit impact and the organization holds evidence proving it.
 
-## 1. Mục tiêu học từ sự cố
+## 1. Objectives of Learning from Incidents
 
-Một chương trình Lessons learned tốt nhằm:
+A strong Lessons learned program aims to:
 
-1. **Hiểu diễn biến:** xây timeline có căn cứ và phân biệt điều đã biết với điều suy luận.
-2. **Giải thích cơ chế thất bại:** xác định đường dẫn và các điều kiện tạo thành sự cố, không dừng ở lỗi đầu tiên được nhìn thấy.
-3. **Đánh giá hệ thống kiểm soát:** prevention, detection, containment, response, recovery và communication đã hoạt động hoặc thất bại thế nào.
-4. **Ghi nhận điều làm tốt:** quyết định, tool, bằng chứng hay phối hợp nào giúp giảm thiểu thiệt hại.
-5. **Xác định cải tiến có trách nhiệm:** hành động cụ thể với owner, ưu tiên, thời hạn và acceptance criteria.
-6. **Kiểm chứng hiệu quả cải tiến:** không đóng action chỉ vì ticket hoặc pull request đã hoàn thành.
-7. **Cập nhật rủi ro và assurance:** sửa threat model, security requirements, control baseline, test coverage và residual risk.
-8. **Chia sẻ kiến thức đúng người:** nâng khả năng phát hiện và phản ứng của các team mà vẫn bảo vệ dữ liệu nhạy cảm.
+1. **Understand what happened:** build an evidence-backed timeline separating knowns from inferences.
+2. **Explain failure mechanisms:** trace the paths and conditions forming the incident, not stopping at the first visible error.
+3. **Evaluate the control system:** assess how prevention, detection, containment, response, recovery, and communication worked or failed.
+4. **Capture what went well:** identify decisions, tools, evidence, or coordination that helped limit damage.
+5. **Define accountable improvements:** concrete actions with owners, priorities, deadlines, and acceptance criteria.
+6. **Verify improvement effectiveness:** never close actions merely because a ticket or pull request finished.
+7. **Update risks and assurance:** revise threat models, security requirements, control baselines, test coverage, and residual risks.
+8. **Share knowledge with the right people:** elevate teams' detection and response capability while protecting sensitive data.
 
-**Đầu ra không phải một danh sách lời khuyên chung** như “đào tạo thêm”, “viết tài liệu tốt hơn” hay “nhân viên cần lưu ý”. Đầu ra phải dẫn tới cải tiến vận hành/kiến trúc/quy trình đo được.
+**Outputs must not be a list of generic advice** such as "more training," "write better docs," or "staff must pay attention." Outputs must drive measurable operational, architectural, or process improvements.
 
-### 1.1. Khi nào cần làm Lessons learned?
+### 1.1. When Is Lessons Learned Needed?
 
-- Sau security incident được xác nhận, dù đã khắc phục hoàn toàn hay chưa.
-- Sau near miss: một control khác ngăn được hậu quả, nhưng đường tấn công đáng chú ý đã tồn tại.
-- Sau false negative hoặc sự cố phát hiện muộn, kể cả chưa chứng minh có compromise.
-- Sau containment/recovery thất bại hoặc kéo dài bất thường.
-- Sau tabletop exercise, purple-team exercise, diễn tập backup/restore hoặc incident simulation.
-- Sau các thay đổi khẩn cấp làm lộ khoảng trống trong quyền, logging hoặc runbook.
-- Khi cùng một loại finding liên tục tái xuất hiện ở nhiều dịch vụ.
+- After a confirmed security incident, whether fully remediated or not.
+- After a near miss: another control prevented consequences, yet a notable attack path existed.
+- After a false negative or late-detected incident, even if compromise is not proven.
+- After failed or unusually prolonged containment/recovery.
+- After tabletop exercises, purple-team exercises, backup/restore drills, or incident simulations.
+- After emergency changes exposing gaps in privileges, logging, or runbooks.
+- When the same finding type recurs repeatedly across multiple services.
 
-Quy mô và hình thức review nên **tương xứng với mức độ nghiêm trọng, ảnh hưởng, độ không chắc chắn và giá trị học hỏi**. Một near miss nhỏ có thể cần review gọn; sự cố liên quan nhiều tenant, quyền quản trị hoặc dữ liệu nhạy cảm thường cần điều tra liên chức năng và kiểm soát bằng chứng chặt hơn.
+Review scale and format should be **proportional to severity, impact, uncertainty, and learning value**. A minor near miss may warrant a concise review; incidents involving multiple tenants, admin privileges, or sensitive data typically require cross-functional investigation and tighter evidence control.
 
-### 1.2. Không chờ “mọi việc xong” mới lưu chi tiết
+### 1.2. Do Not Wait Until "Everything Is Over" to Capture Details
 
-Trong lúc sự cố đang diễn ra, nhóm phản ứng nên ghi **decision log**, thời điểm, giả định và những tín hiệu quan sát được, miễn việc ghi không cản trở containment. Nhưng **PIR đầy đủ không được thay thế quá trình ứng cứu**. Khi tình huống còn nguy hiểm, ưu tiên an toàn, containment, bảo toàn chứng cứ và phục hồi theo playbook.
+While an incident is ongoing, responders should record a **decision log**, timestamps, assumptions, and observed signals, provided recording does not hinder containment. However, **a full PIR must never replace active response**. While danger remains, prioritize safety, containment, evidence preservation, and recovery per playbook.
 
-## 2. Phân biệt Lessons learned, PIR, RCA và retrospective
+## 2. Distinguishing Lessons Learned, PIR, RCA, and Retrospective
 
-| Khái niệm | Câu hỏi trọng tâm | Đầu ra | Không nên hiểu nhầm |
-| --- | --- | --- | --- |
-| **Incident response (IR)** | Làm sao phát hiện, kiểm soát và phục hồi an toàn? | Containment, eradication, recovery, communication | Khôi phục không tự giải thích nguyên nhân gốc |
-| **Post-incident review (PIR)** | Điều gì đã xảy ra, cái gì hiệu quả/chưa hiệu quả và cần làm gì? | Timeline, findings, actions, ownership | Không chỉ viết “sự cố đã đóng” |
-| **Root-cause analysis (RCA)** | Cơ chế và yếu tố nào dẫn tới hậu quả? | Causal model, contributing factors, evidence | Một sự cố không nhất thiết có một “root cause” duy nhất |
-| **After-action review (AAR)** | Kỳ vọng gì, thực tế ra sao, khác biệt vì đâu, sẽ cải tiến gì? | Bài học, thay đổi vận hành | Không chỉ áp dụng cho incident thật |
-| **Retrospective nhóm** | Quá trình cộng tác, delivery và phối hợp được cải thiện thế nào? | Working agreements, experiments | Không thay thế phân tích security controls và bằng chứng |
-| **Lessons learned program** | Làm sao tri thức từ nhiều sự cố trở thành cải tiến có thể kiểm chứng? | Backlog, patterns, control updates, assurance tracking | Không kết thúc khi tài liệu được xuất bản |
+| Concept | Core Question | Output | Do Not Misunderstand As |
+|---|---|---|---|
+| **Incident response (IR)** | How to detect, control, and recover safely? | Containment, eradication, recovery, communication | Recovery does not automatically explain root causes |
+| **Post-incident review (PIR)** | What happened, what worked/failed, and what must change? | Timeline, findings, actions, ownership | Not merely writing "incident closed" |
+| **Root-cause analysis (RCA)** | Which mechanisms and factors led to the outcome? | Causal model, contributing factors, evidence | An incident need not have a single "root cause" |
+| **After-action review (AAR)** | What was expected, what happened, why did they differ, what will improve? | Lessons, operational changes | Not limited only to real incidents |
+| **Team retrospective** | How can collaboration, delivery, and coordination improve? | Working agreements, experiments | Does not replace analyzing security controls and evidence |
+| **Lessons learned program** | How does knowledge across incidents become verifiable improvements? | Backlog, patterns, control updates, assurance tracking | Does not end when a document is published |
 
-Tên gọi có thể khác giữa các tổ chức. Điều quyết định là **độ đầy đủ của nội dung, tính kiểm chứng và việc thực hiện action**, không phải nhãn “RCA” hay “PIR”.
+Terminology varies across organizations. What matters is **content completeness, verifiability, and action execution**, not the label "RCA" or "PIR."
 
-### 2.1. “Root cause là developer quên kiểm tra quyền” có đủ không?
+### 2.1. Is "Root Cause Is Developer Forgot Permission Check" Enough?
 
-Chưa đủ. Cần hỏi tiếp:
+No. Keep asking:
 
-- Vì sao worker tin dữ liệu tenant trong message từ queue?
-- Business authorization có được quy định bắt buộc tại từng trust boundary không?
-- Threat model có bao phủ workflow bất đồng bộ không?
-- Review và test có positive/negative cross-tenant controls không?
-- Vì sao regression suite không phát hiện?
-- Tại sao logging không nối được API request với worker output?
-- Incident runbook có biết cách thu hồi link export và vô hiệu hóa job không?
-- Tổ chức nào sở hữu cả luồng API→queue→worker→storage?
+- Why did the worker trust tenant data inside a queue message?
+- Was business authorization mandated at every trust boundary?
+- Did the threat model cover asynchronous workflows?
+- Did reviews and tests include positive/negative cross-tenant controls?
+- Why did the regression suite miss it?
+- Why could logging not correlate the API request with worker output?
+- Did the incident runbook cover revoking export links and disabling jobs?
+- Which organization owns the entire API → queue → worker → storage flow?
 
-Đây là các **yếu tố hệ thống**, không phải bằng chứng để đổ lỗi cho một cá nhân.
+These are **systemic factors**, not evidence for blaming an individual.
 
-## 3. Văn hóa không đổ lỗi và trách nhiệm giải trình
+## 3. Blameless Culture and Accountability
 
-**Blameless postmortem** không có nghĩa “không ai chịu trách nhiệm” hoặc “mọi hành vi đều được bỏ qua”. Nó là phương pháp điều tra giả định rằng người tham gia đã ra quyết định dựa trên **thông tin, công cụ, áp lực và giới hạn tồn tại tại thời điểm đó**; mục tiêu là hiểu những điều kiện khiến một lựa chọn có vẻ hợp lý nhưng dẫn tới hệ quả không mong muốn.
+A **blameless postmortem** does not mean "nobody is accountable" or "all behavior is excused." It is an investigative approach assuming participants made decisions based on **the information, tools, pressures, and constraints present at that moment**; the goal is understanding the conditions that made an unintended-consequence choice seem reasonable.
 
-### 3.1. Câu hỏi tốt hơn câu hỏi đổ lỗi
+### 3.1. Better Questions Than Blaming Questions
 
-| Câu hỏi dễ gây đổ lỗi | Câu hỏi học hỏi tốt hơn |
-| --- | --- |
-| Ai đã deploy bản lỗi? | Những điều kiện review, test và gate nào cho phép bản build đó được deploy? |
-| Tại sao SRE không thấy alert? | Có nguồn log nào bị thiếu, alert routing nào chưa hoạt động và SOC biết gì lúc ấy? |
-| Ai quên thu hồi token? | Quy trình containment có liệt kê token/session nào, và có cơ chế xác minh việc thu hồi không? |
-| Vì sao developer bỏ qua boundary tenant? | Contract giữa API và worker mô tả authorization ra sao, có test nào bảo vệ contract không? |
-| Tại sao người trực không xử lý nhanh? | Người trực nhận tín hiệu nào, có runbook/quyền công cụ/đầu mối nào chưa sẵn sàng? |
+| Blame-Inducing Question | Better Learning Question |
+|---|---|
+| Who deployed the buggy build? | Which review, test, and gate conditions allowed that build to deploy? |
+| Why didn't SRE see the alert? | Which log sources were missing, which alert routing failed, and what did SOC know then? |
+| Who forgot to revoke the token? | Which tokens/sessions did the containment procedure list, and was there a revocation check? |
+| Why did the developer skip the tenant boundary? | How did the API-to-worker contract describe authorization, and were tests protecting that contract? |
+| Why didn't on-call handle it faster? | What signals did on-call receive, and which runbooks/tool rights/contacts were unready? |
 
-### 3.2. Trách nhiệm giải trình và điều tra hành vi
+### 3.2. Accountability and Behavioral Investigations
 
-Nếu có dấu hiệu cố tình vi phạm chính sách, lạm dụng quyền hoặc hành vi có thể cần đánh giá nhân sự/pháp lý, tổ chức phải xử lý qua **kênh có thẩm quyền và quy trình thích hợp**. Không dùng buổi PIR kỹ thuật làm diễn đàn buộc tội hoặc công bố thông tin cá nhân. Đồng thời không che giấu một control gap vì sợ ảnh hưởng đánh giá cá nhân.
+If there are signs of intentional policy violation, privilege abuse, or conduct requiring HR/legal review, handle them through **authorized channels and proper procedures**. Never turn a technical PIR into an accusatory forum or expose personal data. Equally, never hide a control gap out of fear of hurting individual evaluations.
 
-### 3.3. Ghi nhận quyết định hợp lý trong điều kiện thiếu thông tin
+### 3.3. Recognizing Reasonable Decisions Under Incomplete Information
 
-Ví dụ, responder tạm chặn export toàn hệ thống vì chưa xác minh được phạm vi dữ liệu bị ảnh hưởng. Sau review có thể đề xuất khả năng cô lập theo tenant để giảm downtime. Điều đó **không có nghĩa quyết định containment ban đầu là sai**; nó phản ánh hệ thống hiện tại chưa có biện pháp tinh hơn và nhóm chọn phương án hạn chế thiệt hại.
+For example, a responder temporarily blocks system-wide exports because affected data scope is not yet confirmed. Post-review may propose per-tenant isolation to reduce downtime. That **does not mean the initial containment decision was wrong**; it reflects the current system lacked finer controls and the team chose the damage-limiting option.
 
-## 4. Khi nào bắt đầu và kết thúc review?
+## 4. When to Start and End a Review?
 
-Một mô hình thực tế có ba thời điểm:
+A practical model has three stages:
 
-1. **Trong sự cố:** capture evidence/decision log tối thiểu; ghi những vấn đề cần quay lại.
-2. **Sau ổn định:** tổng hợp timeline, phỏng vấn người liên quan, kiểm tra nguồn dữ liệu và tổ chức PIR.
-3. **Sau PIR:** thực hiện, kiểm chứng, theo dõi các actions và đánh giá lại các security claims.
+1. **During the incident:** capture minimal evidence/decision logs; note questions to revisit.
+2. **After stabilization:** compile the timeline, interview participants, check data sources, and hold the PIR.
+3. **Post-PIR:** execute, verify, and track actions, and re-evaluate security claims.
 
-Không có lịch bắt buộc dùng chung cho mọi tổ chức. Cần xác định thời hạn theo chính sách nội bộ, mức độ nghiêm trọng, nghĩa vụ thông báo, khả năng có dữ liệu và khối lượng điều tra. Review quá sớm có thể thiếu bằng chứng; quá muộn sẽ làm mất ngữ cảnh. Với incident lớn có thể có **bản sơ bộ** và **bản cập nhật** khi forensic hoặc impact assessment hoàn thiện.
+No universal schedule fits all organizations. Set deadlines based on internal policy, severity, notification duties, data availability, and investigation volume. Reviewing too early lacks evidence; too late loses context. Major incidents may have a **preliminary edition** and **updated editions** once forensics or impact assessments finish.
 
-### 4.1. Điều kiện có thể mở PIR chính thức
+### 4.1. Conditions to Open a Formal PIR
 
-- Nguy cơ đang diễn ra được kiểm soát đủ để không cản ứng cứu.
-- Có incident owner và người điều phối review.
-- Những bằng chứng dễ mất đã được bảo toàn theo hướng dẫn điều tra.
-- Các bên liên quan cần thiết đã được xác định.
-- Có danh sách thông tin chưa biết và kênh bổ sung khi có kết quả mới.
-- Có quy tắc bảo mật, quyền truy cập và phê duyệt phân phối báo cáo.
+- Ongoing hazards are controlled enough not to impede response.
+- An incident owner and review facilitator are assigned.
+- Volatile/fragile evidence is preserved per investigative guidance.
+- Necessary stakeholders are identified.
+- A list of unknowns and an update channel for new results exist.
+- Confidentiality, access permissions, and report distribution approvals are established.
 
-**Không cần giả định mọi câu hỏi đều đã có lời giải**. PIR vẫn có thể nêu `UNKNOWN` hoặc `INCONCLUSIVE` cùng kế hoạch tìm thêm evidence.
+**Do not assume every question already has an answer.** A PIR may still state `UNKNOWN` or `INCONCLUSIVE` alongside a plan to gather additional evidence.
 
-## 5. Thiết lập phạm vi, vai trò và quyền truy cập
+## 5. Setting Scope, Roles, and Access Permissions
 
-### 5.1. Xác định incident scope
+### 5.1. Defining Incident Scope
 
-Một PIR nên ghi:
-- Incident ID, owner, severity và trạng thái theo hệ thống quản lý sự cố.
-- Môi trường, regions/accounts/clusters/workloads bị tác động.
-- Tenant/customer groups hoặc data classification liên quan, theo mức tiết lộ được phép.
-- Thời gian bắt đầu được suy đoán/quan sát, thời gian phát hiện, containment và recovery.
-- Những control domains liên quan: IAM, application authz, network, logging, backup, CI/CD.
-- Những phần chưa kiểm chứng (asset out-of-scope, thiếu log, data retention limits).
-- Nguồn và trạng thái bằng chứng, ví dụ audit logs/forensics được bảo vệ.
-- Phiên bản release/config đã chạy lúc incident và bản fix.
+A PIR should record:
+- Incident ID, owner, severity, and status per incident management system.
+- Affected environments, regions/accounts/clusters/workloads.
+- Involved tenant/customer groups or data classifications, within permitted disclosure levels.
+- Estimated/observed start time, detection time, containment, and recovery.
+- Involved control domains: IAM, application authz, network, logging, backups, CI/CD.
+- Unverified areas (out-of-scope assets, missing logs, data retention limits).
+- Evidence sources and status, e.g., protected audit logs/forensics.
+- Release/config versions running during the incident and the fix.
 
-### 5.2. RACI thu gọn
+### 5.2. Compact RACI
 
-| Vai trò | Trách nhiệm |
-| --- | --- |
-| **Incident commander / IR lead** | Đảm bảo hoạt động response đã ghi nhận và trạng thái ổn định |
-| **PIR facilitator** | Dẫn dắt thảo luận, giữ ngôn ngữ không đổ lỗi, kiểm chứng action |
-| **Security investigator / SOC** | Timeline detection, evidence integrity, hypotheses |
-| **Service owner / developer** | Giải thích logic và data flow, root conditions, regression plan |
-| **Platform/SRE** | Deployment, IAM/network, logs, rollback/recovery, SLO |
-| **Data/privacy/legal owner** | Đánh giá dữ liệu, nghĩa vụ thông báo, retention và bảo mật |
-| **Risk owner** | Ưu tiên/chấp nhận residual risk theo thẩm quyền |
-| **Action owner** | Thực hiện và cung cấp bằng chứng hoàn thành cải tiến |
-| **Assurance reviewer** | Xác minh claim–evidence và closure criteria |
+| Role | Responsibility |
+|---|---|
+| **Incident commander / IR lead** | Ensure response activities are documented and state is stabilized |
+| **PIR facilitator** | Guide discussion, maintain blameless framing, verify action quality |
+| **Security investigator / SOC** | Detection timeline, evidence integrity, hypotheses |
+| **Service owner / developer** | Explain logic and data flows, root conditions, regression plan |
+| **Platform/SRE** | Deployments, IAM/network, logs, rollback/recovery, SLOs |
+| **Data/privacy/legal owner** | Assess data, notification obligations, retention, and confidentiality |
+| **Risk owner** | Prioritize/accept residual risk within authority |
+| **Action owner** | Implement improvements and supply completion evidence |
+| **Assurance reviewer** | Verify claim–evidence links and closure criteria |
 
-Người điều phối không nhất thiết là người trực tiếp debug sự cố. Với tình huống nhạy cảm, một facilitator trung lập giúp người tham gia chia sẻ đầy đủ mà không biến cuộc họp thành tranh luận về lỗi cá nhân.
+The facilitator need not be the person who debugged the incident directly. For sensitive situations, a neutral facilitator helps participants share candidly without turning meetings into debates over personal fault.
 
-### 5.3. Không mở rộng quyền chỉ vì đang viết PIR
+### 5.3. Do Not Expand Access Rights Just Because You Are Writing a PIR
 
-Người viết báo cáo không được tự đọc tài liệu tenant, raw credentials, private keys hay dữ liệu khách hàng ngoài quyền. Kênh pháp chứng/IR có thể có thẩm quyền xử lý riêng; PIR nên dùng **evidence đã được phép, đã giảm nhạy cảm** hoặc tham chiếu tới kho được quản trị quyền.
+Report authors must not gain unauthorized read access to tenant documents, raw credentials, private keys, or customer data. Forensic/IR channels may hold distinct handling authority; the PIR should use **authorized, data-minimized evidence** or link to a permission-governed vault.
 
-## 6. Bảo toàn bằng chứng và độ tin cậy của nguồn
+## 6. Evidence Preservation and Source Trustworthiness
 
-Một review chất lượng cần phân biệt **sự kiện đã được quan sát**, **lời kể của người tham gia** và **giả thuyết chưa xác minh**.
+A quality review separates **observed events**, **participant recollections**, and **unverified hypotheses**.
 
-### 6.1. Các nguồn thường sử dụng
+### 6.1. Commonly Used Sources
 
-- Cloud control-plane audit, IAM/IdP logs và hoạt động break-glass.
+- Cloud control-plane audits, IAM/IdP logs, and break-glass activities.
 - API gateway/access logs, application authorization events.
-- Queue/worker audit, job lifecycle, object storage data-access logs.
-- Network flow, DNS, WAF/proxy và egress telemetry khi liên quan.
-- Alert/detection timeline, case/incident management records.
+- Queue/worker audits, job lifecycles, object storage data-access logs.
+- Network flows, DNS, WAF/proxies, and egress telemetry where relevant.
+- Alert/detection timelines, case/incident management records.
 - CI/CD deployments, artifact digests, infrastructure changes.
-- Configuration/IaC snapshots tại các thời điểm liên quan.
-- Ticket, change approvals, chat/bridge decision log trong phạm vi cho phép.
-- Backup/restore result, containment commands và recovery validation.
-- Phỏng vấn responder, developer, product owner và data owner.
-- External provider notices, nếu có nguồn đáng tin và được phép sử dụng.
+- Configuration/IaC snapshots at relevant points in time.
+- Tickets, change approvals, chat/bridge decision logs within permitted scope.
+- Backup/restore results, containment commands, and recovery validations.
+- Interviews with responders, developers, product owners, and data owners.
+- External provider notices, if from trusted sources and authorized for use.
 
-### 6.2. Đánh dấu chất lượng bằng chứng
+### 6.2. Tagging Evidence Quality
 
-| Mức | Ý nghĩa | Cách viết |
-| --- | --- | --- |
-| **Observed / verified** | Có sự kiện hoặc phép kiểm chứng cụ thể hỗ trợ | “Audit event EV-07 ghi role change lúc…” |
-| **Corroborated** | Nhiều nguồn độc lập phù hợp | “CI log và cloud audit cùng xác nhận…” |
-| **Reported** | Người tham gia nhớ lại, chưa đối chiếu | “Người trực nhớ rằng alert xuất hiện trước…” |
-| **Inferred** | Suy luận hợp lý từ tập chứng cứ | “Có khả năng job đã sử dụng quyền worker…” |
-| **Unknown** | Thiếu bằng chứng hoặc không thể kết luận | “Chưa xác định số object thực sự được tải…” |
-| **Contradictory** | Nguồn chưa thống nhất | “Gateway log và worker record lệch thời gian…” |
+| Level | Meaning | How to Write |
+|---|---|---|
+| **Observed / verified** | Supported by a specific event or verification check | "Audit event EV-07 recorded role change at…" |
+| **Corroborated** | Multiple independent sources agree | "CI logs and cloud audits both confirm…" |
+| **Reported** | Participant recollection, not yet cross-checked | "On-call recalls the alert appeared before…" |
+| **Inferred** | Reasonable deduction from evidence set | "The job likely used worker privileges…" |
+| **Unknown** | Missing evidence or inconclusive | "Actual count of objects downloaded not yet determined…" |
+| **Contradictory** | Sources disagree | "Gateway logs and worker records show time skew…" |
 
-Không nên dùng câu “không thấy event” để kết luận “không có hành động” khi chưa chứng minh nguồn log được bật, có coverage và retention trong khoảng điều tra.
+Never use "no events seen" to conclude "no action occurred" without proving the log source was enabled, covered the scope, and retained data during the investigation window.
 
-### 6.3. Chain of custody và bản gốc
+### 6.3. Chain of Custody and Originals
 
-Với incident có khả năng cần forensic, tranh chấp hoặc audit, cần lưu thông tin về **ai thu thập, khi nào, từ đâu, cách bảo toàn tính toàn vẹn, ai truy cập/chuyển giao và có xử lý/redact gì**. Hash, immutable storage, audit access hoặc quy trình chain-of-custody có thể phù hợp tùy mức rủi ro và nghĩa vụ.
+For incidents potentially needing forensics, disputes, or audits, record **who collected, when, from where, how integrity was preserved, who accessed/transferred, and any processing/redaction**. Hashes, immutable storage, access audits, or chain-of-custody workflows apply according to risk and obligations.
 
-Báo cáo Lessons learned không nên sao chép toàn bộ raw evidence. Hãy lưu **evidence references** đến kho an toàn, phân quyền đúng và bảo vệ dữ liệu nhạy cảm.
+Lessons learned reports should not copy entire raw evidence sets. Store **evidence references** to a secure vault with proper permissions protecting sensitive data.
 
-### 6.4. Giới hạn retention và độ trễ
+### 6.4. Retention Limits and Latency
 
-Một nguồn log có thể bị xoay vòng, lấy mẫu, đến muộn hoặc hết hạn trong lúc incident vẫn mở. Hãy ghi khoảng trống quan sát như một **finding về khả năng điều tra**. Không khôi phục bằng cách tự suy đoán dữ liệu chưa có.
+A log source may rotate, sample, arrive late, or expire while an incident stays open. Document observation gaps as an **investigative capability finding**. Never fill gaps by guessing missing data.
 
-## 7. Dựng timeline dựa trên sự kiện và nhận thức
+## 7. Building a Timeline Based on Events and Perception
 
-Timeline là trục xương sống của PIR. Để tránh đánh giá hậu nghiệm, nên có hai lớp:
+The timeline is the backbone of a PIR. To avoid hindsight bias, include two layers:
 
-- **Technical/event timeline:** những hành động hệ thống thực sự xảy ra theo nguồn bằng chứng.
-- **Human/decision timeline:** lúc đội biết điều gì, tin điều gì và quyết định gì tại thời điểm đó.
+- **Technical/event timeline:** system actions that actually occurred per evidence sources.
+- **Human/decision timeline:** what the team knew, believed, and decided at that moment.
 
-Một hành động lúc 10:00 có thể chỉ được phát hiện lúc 11:00. Không được phê phán decision lúc 10:30 dựa trên log mà mọi người chỉ tìm thấy lúc 11:15.
+An action at 10:00 may only be detected at 11:00. Never criticize a 10:30 decision based on logs only uncovered at 11:15.
 
-### 7.1. Ví dụ timeline giả lập
+### 7.1. Simulated Timeline Example
 
-| Thời gian UTC | Technical event | Lúc đó team biết gì? | Evidence/confidence |
-| --- | --- | --- | --- |
-| 09:00 | Release `r42` đưa worker mới vào production | Deploy báo healthy | CI/deploy log, verified |
-| 09:17 | User B tạo export job với object thuộc A | Chưa có alert từ worker | API/job log, corroborated |
-| 09:18 | Worker đọc object qua service identity | SOC chưa nối được job với object access | Storage audit + worker ref, inferred/verified theo từng trường |
-| 09:23 | Đường dẫn export được tạo | Không có cảnh báo cross-tenant | Output metadata, verified |
-| 09:35 | Support nhận phản ánh có tài liệu không đúng | Support chuyển ticket bảo mật | Support ticket, verified |
-| 09:42 | SOC mở incident, xác định cần kiểm tra export | Chưa biết tenant scope | Case log, verified |
-| 09:50 | Tạm dừng tạo export jobs | Đã thấy đường ảnh hưởng chính | Change/operations log |
-| 10:05 | Thu hồi test/download links theo cơ chế hiện có | Chưa biết mọi link cũ đã hết hiệu lực? | Revocation check, cần xác minh |
-| 11:10 | Xác nhận lỗi worker tin job payload không có re-authorization | Đã có reproduction trên test tenants | Regression test + code review |
-| 13:30 | Patch/rollback được triển khai | Cần xác nhận cả API và worker | Deployment ref + smoke test |
-| 15:00 | Negative tests trên test A/B đạt, log và recovery được xác minh phần trong scope | Hành vi trong test đã đúng | Test run, verified |
-| Ngày kế tiếp | Impact analysis hoàn thiện theo bằng chứng sẵn có | Residual uncertainty được công bố | Impact report, có giới hạn |
+| UTC Time | Technical Event | What Did the Team Know Then? | Evidence / Confidence |
+|---|---|---|---|
+| 09:00 | Release `r42` deploys new worker to production | Deploy reported healthy | CI/deploy log, verified |
+| 09:17 | User B creates export job referencing A's object | No alert from worker yet | API/job log, corroborated |
+| 09:18 | Worker reads object using service identity | SOC had not linked job to object access | Storage audit + worker ref, inferred/verified per field |
+| 09:23 | Export link created | No cross-tenant warning | Output metadata, verified |
+| 09:35 | Support receives report of wrong document | Support escalates security ticket | Support ticket, verified |
+| 09:42 | SOC opens incident, flags export for inspection | Tenant scope unknown | Case log, verified |
+| 09:50 | Export job creation paused | Main impact path seen | Change/operations log |
+| 10:05 | Test/download links revoked via existing mechanism | Unknown whether all old links expired? | Revocation check, needs verification |
+| 11:10 | Confirmed worker bug trusting job payload without re-authz | Reproduced on test tenants | Regression test + code review |
+| 13:30 | Patch/rollback deployed | Needed confirmation on both API and worker | Deployment ref + smoke test |
+| 15:00 | Negative tests on test A/B pass, logs and recovery verified in scope | Behavior in tests now correct | Test run, verified |
+| Next day | Impact analysis finalized per available evidence | Residual uncertainty published | Impact report, scoped |
 
-Toàn bộ mốc trên là **ví dụ học thuật**, không mô tả incident có thật. Với sự cố thực tế phải ghi ngày/tháng/năm, timezone, nguồn dữ liệu, precision và những khoảng không chắc chắn.
+All milestones above are **academic examples**, not describing a real incident. Real incidents require full dates, timezones, data sources, precision, and uncertainty intervals.
 
-### 7.2. Phân biệt các mốc quan trọng
+### 7.2. Distinguishing Key Milestones
 
-- **First known occurrence:** thời điểm sớm nhất có chứng cứ; chưa chắc là lúc lỗi bắt đầu tồn tại.
-- **Detection:** khi một hệ thống hoặc con người nhận được tín hiệu nhận diện.
-- **Acknowledgment:** khi người trực tiếp nhận và phản hồi.
-- **Triage start:** khi có người bắt đầu xác minh.
-- **Containment start/effective:** khi bắt đầu biện pháp và khi nó thực sự chặn được đường ảnh hưởng.
-- **Eradication/remediation:** loại bỏ nguyên nhân đang hoạt động hoặc sửa control.
-- **Service recovery:** dịch vụ hoạt động trở lại theo tiêu chí.
-- **Security verification:** điều kiện bảo mật được kiểm chứng sau recovery.
-- **Closure/PIR action closure:** quyết định đóng incident và đóng các cải tiến có bằng chứng; có thể khác ngày.
+- **First known occurrence:** earliest timestamp with evidence; not necessarily when the defect first existed.
+- **Detection:** when a system or human receives a recognizing signal.
+- **Acknowledgment:** when an on-call person receives and responds.
+- **Triage start:** when someone begins verifying.
+- **Containment start/effective:** when measures start vs. when they actually block the impact path.
+- **Eradication/remediation:** eliminating active causes or fixing controls.
+- **Service recovery:** service returns per criteria.
+- **Security verification:** security conditions verified post-recovery.
+- **Closure/PIR action closure:** decision to close incident vs. closing evidenced improvements; dates may differ.
 
-Đừng dùng một mốc “resolved_at” để thay thế toàn bộ vòng ứng cứu.
+Never use a single `resolved_at` timestamp to represent the entire response cycle.
 
-### 7.3. Event time, ingestion time và clock skew
+### 7.3. Event Time, Ingestion Time, and Clock Skew
 
-Log từ cloud API, application, queue và worker có thể dùng timestamp khác nhau. Để dựng thứ tự chính xác:
-1. Dùng UTC và nêu nguồn thời gian.
-2. Phân biệt event-time với lúc SIEM/collector ingest.
-3. Kiểm tra clock skew hoặc sai timezone.
-4. Xem các thao tác async/retry có thể đến sai thứ tự.
-5. Ghi confidence khi không chứng minh được quan hệ nhân quả.
-6. Không dùng một correlation ID do client tùy ý cung cấp làm bằng chứng identity nếu chưa được ràng buộc tại trust boundary.
+Logs from cloud APIs, applications, queues, and workers may use differing timestamps. To establish accurate sequence:
+1. Use UTC and cite time sources.
+2. Separate event-time from SIEM/collector ingestion time.
+3. Check for clock skew or wrong timezones.
+4. Account for async/retry operations arriving out of order.
+5. Note confidence when causality cannot be proven.
+6. Never use a client-supplied correlation ID as proof of identity unless bound at a trust boundary.
 
-## 8. Tạo bản đồ nguyên nhân và yếu tố góp phần
+## 8. Mapping Causes and Contributing Factors
 
-Một sự cố bảo mật thường có **nhiều lớp nguyên nhân**. Thay vì chỉ hỏi “dòng code nào lỗi?”, phân tích cần liên kết:
+A security incident usually has **multiple causal layers**. Rather than asking only "which line of code was buggy?", link:
 
-- **Triggering event:** điều kiện kích hoạt hậu quả.
-- **Technical mechanism:** vì sao hành động có thể vượt policy.
-- **Preventive control gap:** vì sao control không chặn.
-- **Detection gap:** vì sao tín hiệu không phát hiện sớm.
-- **Response/recovery gap:** vì sao containment hoặc restore gặp khó.
-- **Organizational/process factor:** thiếu ownership, contract, review, runbook hoặc deadline.
-- **Systemic factor:** cấu trúc nền tảng hoặc incentive khiến cùng lỗi có thể lặp ở nhiều nơi.
+- **Triggering event:** condition initiating the consequence.
+- **Technical mechanism:** how an action bypassed policy.
+- **Preventive control gap:** why controls failed to block it.
+- **Detection gap:** why signals failed to detect early.
+- **Response/recovery gap:** why containment or restore was difficult.
+- **Organizational/process factor:** missing ownership, contracts, reviews, runbooks, or deadlines.
+- **Systemic factor:** platform structure or incentives allowing the same defect to repeat elsewhere.
 
-### 8.1. Causal graph của incident SaaS
+### 8.1. Causal Graph of the SaaS Incident
 
 ```mermaid
 flowchart TD
-    T["User B gửi export job tham chiếu object A"] --> W["Worker tin job payload không re-check quyền"]
-    W --> X["Worker lấy object do workload identity có quyền đọc"]
-    X --> H["Output export có dữ liệu ngoài tenant B"]
-    R["Contract API → queue thiếu authorization boundary"] --> W
-    P["Workload IAM rộng hơn nhu cầu"] --> X
-    S["Thiếu negative regression tests cho async export"] --> Q["Bug vượt release gate"]
+    T["User B submits export job referencing object A"] --> W["Worker trusts job payload without re-checking permissions"]
+    W --> X["Worker fetches object as workload identity holds read access"]
+    X --> H["Export output contains non-tenant-B data"]
+    R["API → queue contract lacks authorization boundary"] --> W
+    P["Workload IAM broader than needed"] --> X
+    S["Missing negative regression tests for async export"] --> Q["Bug passes release gate"]
     Q --> W
-    L["Worker authorization audit thiếu"] --> D["Detection chậm / khó nối timeline"]
-    E["Storage audit chỉ thấy service principal"] --> D
-    H --> IMP["Security impact cần đánh giá theo evidence"]
+    L["Worker authorization audit missing"] --> D["Slow detection / hard to link timeline"]
+    E["Storage audit sees only service principal"] --> D
+    H --> IMP["Security impact requiring evidence-based assessment"]
     D --> IMP
 ```
 
-Các mũi tên biểu diễn **giả thuyết nhân quả cần kiểm tra**, không được khẳng định mọi yếu tố chắc chắn đúng trước khi có chứng cứ. Ví dụ IAM có thể chỉ là **yếu tố mở rộng blast radius**, không phải nguyên nhân cho phép worker bypass business authorization.
+Arrows represent **causal hypotheses to test**; never assert every factor as definitely true before obtaining evidence. For instance, IAM may simply be a **blast-radius-expanding factor**, not the cause allowing the worker to bypass business authorization.
 
-### 8.2. 5 Whys: dùng để khám phá, không dùng thay bằng chứng
+### 8.2. 5 Whys: Use for Discovery, Not as a Substitute for Evidence
 
-Ví dụ:
-1. Vì sao export chứa object của tenant khác? Worker không kiểm tra owner/authorization tại thời điểm xử lý.
-2. Vì sao worker không kiểm tra? Contract message mang object ID nhưng không yêu cầu authorization context đáng tin và re-check.
-3. Vì sao contract thiếu? Thiết kế coi API là điểm kiểm soát quyền duy nhất.
-4. Vì sao giả định không bị phát hiện? Threat modeling và security review chưa bao phủ queue/worker boundary.
-5. Vì sao review bỏ sót? Ownership của luồng end-to-end và checklist cross-service authorization chưa rõ.
+Example:
+1. Why did the export contain another tenant's object? The worker did not check ownership/authorization at processing time.
+2. Why didn't the worker check? The message contract carried an object ID without requiring trusted authorization context and re-checking.
+3. Why did the contract lack it? Design treated the API as the sole authorization checkpoint.
+4. Why wasn't the assumption caught? Threat modeling and security reviews did not cover the queue/worker boundary.
+5. Why did reviews miss it? End-to-end flow ownership and cross-service authorization checklists were unclear.
 
-**Không có gì bảo đảm đúng năm câu hỏi hoặc một chuỗi tuyến tính phản ánh toàn bộ nguyên nhân.** Khi có nhánh song song — ví dụ CI test coverage, secret/IAM scope hoặc logging — phải phân tích từng nhánh bằng evidence. Tránh “5 Whys” kiểu cuối cùng chỉ dẫn về “con người không cẩn thận”.
+**Nothing guarantees exactly five questions or a single linear chain reflects all causes.** When parallel branches exist—such as CI test coverage, secret/IAM scope, or logging—analyze each branch with evidence. Avoid "5 Whys" chains ending in "human carelessness."
 
-### 8.3. Fault tree và bow-tie
+### 8.3. Fault Trees and Bow-Tie Models
 
-Với incident lớn, có thể mô hình hóa:
-- **Fault tree:** những tập điều kiện nào cùng đủ để tạo outcome?
-- **Bow-tie:** threat và các biện pháp ngăn sự kiện ở phía trước; các biện pháp giảm tác động ở phía sau.
-- **Causal/learning review:** mối quan hệ giữa thiết kế, công cụ, tín hiệu, trách nhiệm và quyết định.
+For major incidents, consider modeling:
+- **Fault tree:** which combinations of conditions are jointly sufficient to produce the outcome?
+- **Bow-tie:** threats and preventive barriers on the left; impact-mitigating controls on the right.
+- **Causal/learning review:** relationships among design, tooling, signals, accountability, and decisions.
 
-Mô hình có ích nếu giúp đưa ra hành động cụ thể; không cần sử dụng tất cả công cụ phân tích cho mọi incident.
+Models help if they yield concrete actions; not every analysis tool is needed for every incident.
 
-## 9. Phân loại findings từ Lessons learned
+## 9. Classifying Findings from Lessons Learned
 
-PIR cần phân biệt **lỗ hổng kỹ thuật**, **failure trong detection**, **response process gap** và **điểm yếu hệ thống**.
+A PIR must distinguish **technical defects**, **detection failures**, **response process gaps**, and **systemic weaknesses**.
 
-| Nhóm | Ví dụ | Hành động điển hình |
-| --- | --- | --- |
-| **Preventive control failure** | Worker không kiểm tra quyền với object | Sửa authorization contract, review boundary |
-| **Blast-radius limitation gap** | Worker IAM đọc mọi bucket | Tách workload identity, thu hẹp resource policy |
-| **Detection gap** | Không có event authorization ở worker | Structured audit event + canary + correlation rule |
-| **Data/source gap** | Cloud data-access logs chỉ bật một region | Asset inventory và logging coverage test |
-| **Response gap** | Không có lệnh tắt export theo tenant | Feature kill switch / granular containment |
-| **Recovery gap** | Rollback không tự phục hồi queue state | Recovery drill và idempotent workflow |
-| **Communications gap** | Support không biết kênh security escalation | Intake runbook, owner, time-bound escalation |
-| **Governance gap** | Ngoại lệ IAM không có expiry | Exception register, expiry control |
-| **Testing gap** | Chỉ test synchronous API, bỏ async | End-to-end negative regression suite |
-| **Assurance gap** | Báo cáo trước release dựa vào PR merge | Effective-state verification và claim limits |
+| Group | Example | Typical Action |
+|---|---|---|
+| **Preventive control failure** | Worker fails to check object permissions | Fix authorization contract, boundary review |
+| **Blast-radius limitation gap** | Worker IAM reads all buckets | Separate workload identities, narrow resource policies |
+| **Detection gap** | No authorization events in worker | Structured audit events + canary + correlation rules |
+| **Data/source gap** | Cloud data-access logs enabled in only one region | Asset inventory and logging coverage tests |
+| **Response gap** | No per-tenant export kill switch | Feature kill switch / granular containment |
+| **Recovery gap** | Rollback does not restore queue state cleanly | Recovery drills and idempotent workflows |
+| **Communications gap** | Support lacks security escalation channel | Intake runbook, owners, time-bound escalation |
+| **Governance gap** | IAM exceptions lack expiry | Exception register, expiry controls |
+| **Testing gap** | Only synchronous API tested, async skipped | End-to-end negative regression suite |
+| **Assurance gap** | Pre-release report relied on PR merge | Effective-state verification and claim limits |
 
-Không gộp mọi finding thành “security bug”. Mỗi nhóm có owner, cách kiểm tra, mức ưu tiên và thời gian xử lý khác nhau.
+Do not lump every finding under "security bug." Each group has distinct owners, verification methods, priorities, and remediation timelines.
 
-### 9.1. Phân loại các kiểm soát
+### 9.1. Categorizing Controls
 
-- **Prevent:** chặn đường truy cập trái phép hoặc biến đổi nguy hiểm trước khi có hậu quả.
-- **Detect:** quan sát và phát cảnh báo có thời gian/mức bao phủ xác định.
-- **Respond/contain:** cô lập nguồn, khóa quyền, dừng tác vụ, thu hồi token/link.
-- **Recover:** đưa dịch vụ/dữ liệu về trạng thái an toàn có thể kiểm chứng.
-- **Assure:** thu bằng chứng, đối chiếu requirement và bảo đảm quyết định có căn cứ.
+- **Prevent:** block unauthorized access paths or dangerous mutations before impact occurs.
+- **Detect:** observe and emit alerts with defined latency and coverage.
+- **Respond/contain:** isolate sources, lock privileges, halt tasks, revoke tokens/links.
+- **Recover:** return services/data to a verifiable safe state.
+- **Assure:** collect evidence, reconcile against requirements, ensure decisions are substantiated.
 
-Một action “thêm alert” **không thay thế** action sửa lỗi authorization. Một action “viết test” không tự thay thế thay đổi code/runtime control đã thất bại.
+An action to "add an alert" **does not replace** fixing an authorization flaw. An action to "write a test" does not itself replace changing failed code/runtime controls.
 
-## 10. Phân biệt điều đã làm tốt và điều cần cải thiện
+## 10. Distinguishing What Went Well from What Needs Improvement
 
-Lessons learned không chỉ là bảng lỗi. Những **điều hoạt động hiệu quả** cần được ghi với bằng chứng để duy trì khả năng này.
+Lessons learned is not solely a list of failures. **What worked effectively** must also be recorded with evidence to sustain those capabilities.
 
-Ví dụ:
-- Support nhận diện bất thường và chuyển đúng kênh security.
-- SOC đã sẵn sàng incident commander và decision log.
-- Feature flag cho phép tạm dừng export mà không tắt toàn bộ API.
-- Test tenants A/B giúp xác minh lỗi mà không truy cập thêm dữ liệu khách hàng.
-- Deployment by digest cho phép xác minh chính xác bản khắc phục.
-- Cloud audit archive độc lập còn đầy đủ dù logging ứng dụng bị thiếu.
-- Kênh backup/on-call còn hoạt động khi một tool chính bị lỗi.
+Examples:
+- Support spotted the anomaly and routed it to the right security channel.
+- SOC had an Incident Commander and decision log ready.
+- Feature flags allowed pausing exports without shutting down the entire API.
+- Test tenants A/B enabled bug verification without accessing additional customer data.
+- Deployment by digest allowed verifying the exact remediation build.
+- Independent cloud audit archives remained intact despite missing application logs.
+- Backup/on-call channels kept working when a primary tool failed.
 
-Đồng thời phải hỏi **điều tốt có phụ thuộc vào một cá nhân may mắn đang trực hay không**. Nếu phụ thuộc, có thể cần runbook, diễn tập hoặc cơ chế phân phối quyền.
+Also ask **whether what went well depended on a lucky individual being on shift**. If so, runbooks, drills, or privilege-distribution mechanisms may be needed.
 
-### 10.1. “Làm tốt” cũng cần câu hỏi kiểm chứng
+### 10.1. "Went Well" Also Needs Verification Questions
 
-Nếu phản hồi nhanh vì một kỹ sư duy nhất biết lệnh thu hồi link export, đó là một lần response thành công nhưng cũng cho thấy **single-person dependency**. Kết luận tốt là: giữ phương án containment hiệu quả, chuẩn hóa công cụ, permissions và runbook để nhiều người được phép có thể thực hiện.
+If response was fast because one engineer happened to know the command to revoke export links, that was a successful response yet exposes a **single-person dependency**. A good conclusion retains the effective containment method while standardizing tooling, permissions, and runbooks so multiple authorized responders can execute it.
 
-## 11. Detection và triage: đánh giá khoảng trống quan sát
+## 11. Detection and Triage: Evaluating Observation Gaps
 
-### 11.1. Những câu hỏi review
+### 11.1. Review Questions
 
-1. Dấu hiệu đầu tiên của incident đến từ alert, customer, support hay test?
-2. Hành vi nào lẽ ra phải sinh audit event mà không có?
-3. Log source có bật ở đúng environment/account/region?
-4. Event có được gửi, parse, retained và searchable?
-5. Rule correlation nào nên ghép API request, job ID, worker và storage?
-6. Alert có đủ bối cảnh để analyst phân biệt false positive?
-7. Độ trễ phát hiện gồm event production lag, ingestion, alert routing, acknowledgment hay triage?
-8. Những suppressions hoặc thresholds nào đã che sự kiện?
-9. SOC có quyền xem evidence cần thiết mà không vi phạm privacy?
-10. Nếu nguồn log bị mất, có cảnh báo **pipeline unhealthy** hay không?
+1. Did the first sign of the incident come from an alert, customer, support, or test?
+2. Which behaviors should have emitted audit events yet did not?
+3. Were log sources enabled in the right environments/accounts/regions?
+4. Were events shipped, parsed, retained, and searchable?
+5. Which correlation rules should join API requests, job IDs, workers, and storage?
+6. Did alerts carry enough context for analysts to distinguish false positives?
+7. Did detection latency stem from event emission lag, ingestion, alert routing, acknowledgment, or triage?
+8. Which suppressions or thresholds hid events?
+9. Did SOC have permissions to inspect necessary evidence without violating privacy?
+10. If a log source drops out, is there a **pipeline unhealthy** alert?
 
-### 11.2. Một ví dụ detection improvement
+### 11.2. Detection Improvement Example
 
-Trước incident, storage audit chỉ ghi `worker-role read object`, không gắn trực tiếp user cuối. Sau incident:
-- API ghi event `export.requested` với authenticated user, tenant và job ID.
-- Worker ghi `export.authorized/denied` dựa trên quyền được xác minh tại execution time.
-- Object access được liên kết với job ID trong context được phép.
-- SIEM rule báo khi job truy cập object ngoài allowed scope, kèm source health.
-- Regression test tạo test job trái tenant rồi xác minh event tới alert.
+Before the incident, storage audits logged only `worker-role read object`, without directly tying to the end user. After the incident:
+- API logs `export.requested` with authenticated user, tenant, and job ID.
+- Worker logs `export.authorized/denied` based on permissions verified at execution time.
+- Object accesses link to job IDs within permitted contexts.
+- SIEM rule alerts when a job accesses objects outside allowed scope, paired with source health.
+- Regression tests create cross-tenant test jobs and verify events reach alerts.
 
-Không ghi access token hoặc toàn bộ document body để “dễ correlation”. Sử dụng references tối thiểu và schema có version.
+Never log access tokens or full document bodies just for "easier correlation." Use minimal references and versioned schemas.
 
-### 11.3. Detection gap khác absence of attack
+### 11.3. Detection Gap Differs from Absence of Attack
 
-Nếu pipeline bị thiếu trong 30 phút, có thể ghi **coverage gap**. Không được ghi “không có truy cập bất thường trong 30 phút” chỉ vì query trả rỗng.
+If a pipeline dropped logs for 30 minutes, record a **coverage gap**. Never write "no anomalous access occurred during those 30 minutes" simply because queries returned empty.
 
-## 12. Containment, eradication và recovery: review decision quality
+## 12. Containment, Eradication, and Recovery: Reviewing Decision Quality
 
 ### 12.1. Containment
 
-Hỏi:
-- Có kill switch/tính năng cô lập theo service, tenant, account hoặc principal?
-- Ai có thẩm quyền kích hoạt?
-- Làm sao xác minh containment đã có hiệu lực trên API, queue, worker, storage và cache?
-- Có background jobs hoặc retry tiếp tục chạy sau khi chặn API?
-- Một temporary security rule mở trong incident đã được thu hồi chưa?
-- Những biện pháp containment có gây data loss, outage hoặc phá evidence không?
+Ask:
+- Were kill switches/isolation features available by service, tenant, account, or principal?
+- Who held activation authority?
+- How was containment effectiveness verified across API, queue, worker, storage, and cache?
+- Did background jobs or retries keep running after blocking the API?
+- Were temporary security rules opened during the incident cleaned up afterward?
+- Did containment measures cause data loss, outages, or evidence destruction?
 
-**Dừng request mới không bảo đảm queue đang có đã dừng.** Review cần kiểm tra luồng bất đồng bộ và side effects.
+**Stopping new requests does not guarantee existing queues stopped.** Reviews must inspect asynchronous flows and side effects.
 
-### 12.2. Eradication/remediation
+### 12.2. Eradication / Remediation
 
-Một bản sửa cần loại bỏ **cơ chế lỗi**:
-- Không chỉ chặn một object ID mà sửa check authorization cho mọi object relevant.
-- Không chỉ chặn ở API mà kiểm tra tại worker/trust boundary phù hợp.
-- Không chỉ thu hồi một token mà xem xét quyền và vòng đời secret.
-- Không chỉ thêm log mà sửa pipeline/alert delivery.
-- Không chỉ reset configuration mà thêm drift detection/guardrail.
+A fix must eliminate the **failure mechanism**:
+- Not merely blocking one object ID, but fixing authorization checks across all relevant objects.
+- Not merely blocking at the API, but enforcing checks at the worker/appropriate trust boundary.
+- Not merely revoking one token, but reviewing privileges and secret lifecycles.
+- Not merely adding logs, but fixing pipelines/alert delivery.
+- Not merely resetting configs, but adding drift detection/guardrails.
 
-### 12.3. Recovery và điều kiện kết thúc
+### 12.3. Recovery and Exit Criteria
 
-Recovery không chỉ là service health `HTTP 200`. Có thể cần:
-- Positive tests cho nghiệp vụ hợp lệ.
-- Negative tests cho đường bị khai thác.
-- Kiểm tra data consistency, queue replay/idempotency.
-- Thu hồi link/token/keys theo scope.
-- Audit và detector hoạt động lại.
-- Backup/restore hoặc DR checks nếu incident ảnh hưởng dữ liệu.
-- Xác nhận version và config đang chạy đúng bản đã kiểm thử.
-- Giám sát tái diễn và runbook tăng cảnh giác trong giai đoạn sau recovery.
+Recovery is not merely `HTTP 200` health. It may require:
+- Positive tests for legitimate workflows.
+- Negative tests for exploited paths.
+- Data consistency, queue replay/idempotency checks.
+- In-scope link/token/key revocations.
+- Restored auditing and detectors.
+- Backup/restore or DR checks if the incident affected data.
+- Confirming running versions and configs match tested builds.
+- Recurrence monitoring and heightened-alert runbooks post-recovery.
 
-Khi incident ảnh hưởng dữ liệu hoặc khả năng cung cấp dịch vụ, PIR nên đối chiếu mục tiêu **RTO (Recovery Time Objective)** — khoảng thời gian khôi phục mục tiêu — và **RPO (Recovery Point Objective)** — mức mất dữ liệu theo thời gian có thể chấp nhận — với kết quả thực tế và evidence của restore. RTO/RPO là mục tiêu được doanh nghiệp phê duyệt, **không tự suy ra từ thời điểm đóng incident** hoặc việc một lần backup báo thành công. Nếu phục hồi đạt availability nhưng làm lộ dữ liệu, mất audit hoặc khôi phục quyền sai, cần ghi riêng các security recovery gaps.
+When an incident impacts data or service availability, the PIR should compare **RTO (Recovery Time Objective)**—target recovery duration—and **RPO (Recovery Point Objective)**—tolerable time-based data loss—against actual results and restore evidence. RTO/RPO are business-approved targets, **never inferred from incident closure time** or a backup job reporting success. If recovery restored availability yet exposed data, lost audits, or restored wrong privileges, record those security recovery gaps separately.
 
-## 13. Hành động khắc phục và phòng ngừa: ưu tiên hiệu quả
+## 13. Corrective and Preventive Actions: Prioritizing Effectiveness
 
-Một lesson chỉ trở thành thay đổi khi có **action item cụ thể**, owner, ưu tiên, thời hạn và cách kiểm chứng.
+A lesson only becomes change when backed by **concrete action items**, owners, priorities, deadlines, and verification methods.
 
-### 13.1. Phân biệt hành động
+### 13.1. Distinguishing Action Types
 
-| Loại | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| **Immediate containment** | Giảm ảnh hưởng đang diễn ra | Tạm dừng export theo tenant |
-| **Corrective action** | Sửa điều kiện gây sự cố đã biết | Re-authorization ở worker |
-| **Preventive action** | Giảm khả năng lớp lỗi xuất hiện nơi khác | Contract library và design-review checklist |
-| **Detective improvement** | Phát hiện sớm hơn hoặc rõ hơn | Worker authz event và correlation rule |
-| **Recovery improvement** | Khôi phục an toàn, hạn chế downtime | Job cancellation và replay runbook |
-| **Assurance improvement** | Chứng minh controls có hiệu lực | End-to-end cross-tenant regression + evidence |
-| **Governance improvement** | Khắc phục ranh giới trách nhiệm | Flow owner và exception expiry |
+| Type | Meaning | Example |
+|---|---|---|
+| **Immediate containment** | Reduce ongoing impact | Pause exports per tenant |
+| **Corrective action** | Fix known condition causing incident | Re-authorization inside worker |
+| **Preventive action** | Reduce likelihood of defect class elsewhere | Contract library and design-review checklist |
+| **Detective improvement** | Detect earlier or more clearly | Worker authz events and correlation rules |
+| **Recovery improvement** | Recover safely, minimize downtime | Job cancellation and replay runbook |
+| **Assurance improvement** | Prove controls are effective | End-to-end cross-tenant regression + evidence |
+| **Governance improvement** | Fix accountability boundaries | Flow owner and exception expiry |
 
-### 13.2. Tiêu chí SMART và security acceptance
+### 13.2. SMART Criteria and Security Acceptance
 
-Một action tốt nên:
-- **Specific:** thay đổi cụ thể ở control nào, asset nào?
-- **Measurable:** điều kiện pass/fail và bằng chứng?
-- **Achievable:** có owner, dependencies, năng lực thực hiện?
-- **Relevant:** trực tiếp giảm rủi ro/hậu quả nào?
-- **Time-bound:** có mốc, cơ chế escalation và follow-up?
+A strong action should be:
+- **Specific:** exact change to which control and which asset?
+- **Measurable:** pass/fail conditions and evidence?
+- **Achievable:** owner, dependencies, execution capacity?
+- **Relevant:** which risk/consequence does it directly reduce?
+- **Time-bound:** milestones, escalation, and follow-up?
 
-Không đóng action theo tiêu chí “tạo ticket” hoặc “PR merged” nếu mục tiêu là khắc phục trạng thái production.
+Never close an action based on "ticket created" or "PR merged" when the goal is remediating production state.
 
-### 13.3. So sánh action yếu và action mạnh
+### 13.3. Comparing Weak vs. Strong Actions
 
-| Action yếu | Vì sao yếu | Action tốt hơn |
-| --- | --- | --- |
-| “Developer cẩn thận hơn” | Không xác định control hoặc test | Bắt buộc authz decision ở worker, có integration test |
-| “Nâng chất lượng logging” | Không có event/schema hoặc scope | Ghi worker authorization event có job ID và actor; test SIEM |
-| “Đào tạo thêm về tenant isolation” | Khó đánh giá hiệu quả nếu đứng riêng | Cập nhật threat model template, review contract, negative tests; đào tạo bổ trợ |
-| “Tăng giám sát” | Không biết alert nào hoặc response path | Rule cụ thể, owner, test canary và SOC runbook |
-| “Tạo backup” | Có backup chưa chắc restore được | Restore drill trong scope, đo integrity/RTO |
-| “Đóng lỗi khi fix merged” | Không chứng minh runtime đã thay | Verify artifact digest và regression test môi trường đích |
-| “Sửa tất cả services trong tương lai” | Không có phạm vi/lịch | Inventory tất cả async workers + owner, remediation wave và deadlines |
+| Weak Action | Why Weak | Better Action |
+|---|---|---|
+| "Developers be more careful" | Specifies no control or test | Mandate authz decision in worker with integration tests |
+| "Improve logging quality" | No event/schema or scope | Log worker authz events with job ID and actor; test SIEM |
+| "More training on tenant isolation" | Hard to measure impact alone | Update threat model templates, contract reviews, negative tests; supporting training |
+| "Increase monitoring" | Unclear which alerts or response path | Specific rule, owner, canary test, and SOC runbook |
+| "Create backups" | Having backups doesn't prove restorability | In-scope restore drill measuring integrity/RTO |
+| "Close bug when fix merged" | Doesn't prove runtime changed | Verify artifact digests and target-environment regression tests |
+| "Fix all services in the future" | No scope/schedule | Inventory all async workers + owners, remediation waves, deadlines |
 
-## 14. Prioritization theo rủi ro và blast radius
+## 14. Risk- and Blast-Radius-Based Prioritization
 
-Không nên đặt hàng chục action có cùng mức ưu tiên mà không xét tác động. Có thể đánh giá:
-- Mức độ ảnh hưởng confidentiality, integrity, availability.
-- Đường tấn công còn hoạt động, exposure và exploitable conditions.
-- Độ nhạy cảm dữ liệu và số tenant/system có thể ảnh hưởng.
-- Khả năng phát hiện hiện tại và thời gian phản ứng.
-- Độ tin cậy evidence về nguyên nhân.
-- Khả năng lặp lại ở các services cùng pattern.
-- Tốc độ triển khai/độ khó sửa và dependencies.
-- Khả năng gây gián đoạn bởi remediation.
-- Nghĩa vụ pháp lý/hợp đồng hoặc yêu cầu bắt buộc trong scope.
+Do not assign dozens of actions the same priority without evaluating impact. Assess:
+- Impact on confidentiality, integrity, availability.
+- Active attack paths, exposure, and exploitable conditions.
+- Data sensitivity and number of potentially affected tenants/systems.
+- Current detection capability and response latency.
+- Confidence in root-cause evidence.
+- Likelihood of repetition across pattern-sharing services.
+- Implementation speed/difficulty and dependencies.
+- Risk of disruption introduced by remediation.
+- Legal/contractual obligations or mandatory in-scope requirements.
 
-### 14.1. Fix trực tiếp không phải lúc nào đủ
+### 14.1. Direct Fixes Are Not Always Enough
 
-Ví dụ, sửa quyền worker ở một service có thể nhanh và cần ưu tiên, nhưng nếu nhiều workers dùng shared library hoặc shared message contract, action phòng ngừa lâu dài phải xử lý **class of vulnerability**. Có thể chia:
-1. Contain risk hiện tại.
-2. Fix path được xác nhận.
-3. Audit sibling paths và shared components.
-4. Thêm preventive controls ở design/CI.
-5. Test/monitor để phát hiện tái diễn.
+For instance, fixing worker privileges in one service may be quick and top-priority, yet if multiple workers share a library or message contract, long-term preventive actions must address the **vulnerability class**. Structure as:
+1. Contain current risk.
+2. Fix confirmed path.
+3. Audit sibling paths and shared components.
+4. Add preventive controls in design/CI.
+5. Test/monitor to catch recurrence.
 
-### 14.2. Risk acceptance phải rõ ràng
+### 14.2. Risk Acceptance Must Be Explicit
 
-Nếu action bị trì hoãn vì không tương thích hoặc thiếu khả năng vendor, rủi ro còn lại cần được người có thẩm quyền đánh giá, có control bù, expiry/review trigger và phân biệt `ACCEPTED_RISK` với `VERIFIED_FIXED`. Không chuyển mọi action khó thành “không còn phù hợp” chỉ để làm đẹp dashboard.
+If an action is delayed due to incompatibility or missing vendor capabilities, residual risk must be evaluated by authorized roles, paired with compensating controls, expiry/review triggers, and distinguished as `ACCEPTED_RISK` rather than `VERIFIED_FIXED`. Never re-label difficult actions "no longer applicable" just to beautify dashboards.
 
-## 15. Action register: mỗi bài học có owner và evidence
+## 15. Action Register: Every Lesson Has an Owner and Evidence
 
-### 15.1. Action table minh họa
+### 15.1. Illustrative Action Table
 
-| Action ID | Hành động | Owner | Ưu tiên | Tiêu chí hoàn thành |
-| --- | --- | --- | --- | --- |
-| `IR-L01` | Worker re-authorize object access ở execution time | Backend owner | Critical | Negative A/B test, artifact/config readback |
-| `IR-L02` | Thu hẹp worker cloud/storage IAM | Platform/IAM owner | High | Effective policy + allowed/denied access tests |
-| `IR-L03` | Tạo cross-tenant tests cho mọi async export paths | AppSec/QA | High | Test inventory, CI gate và coverage review |
-| `IR-L04` | Worker audit event và correlation rule | SOC + Backend | High | Synthetic event tới SIEM + alert routing |
-| `IR-L05` | Kill switch theo tenant và job cancellation | SRE + Backend | High | Controlled drill, no orphan jobs |
-| `IR-L06` | Cập nhật trust-boundary threat model | Security architect | Medium | Design review và approval |
-| `IR-L07` | Tổ chức tabletop về async data incident | IR lead | Medium | Exercise report và cải tiến runbook |
-| `IR-L08` | Tìm cùng anti-pattern ở sibling services | Platform/Service owners | High | Scope inventory, findings + retest |
-| `IR-L09` | Cập nhật logging health monitoring | Observability owner | Medium | Canary và source-health alert |
-| `IR-L10` | Review bằng chứng sau deploy trước closure | Assurance owner | High | Closure policy, reviewer sign-off |
+| Action ID | Action | Owner | Priority | Completion Criteria |
+|---|---|---|---|---|
+| `IR-L01` | Worker re-authorizes object access at execution time | Backend owner | Critical | Negative A/B tests, artifact/config readback |
+| `IR-L02` | Narrow worker cloud/storage IAM | Platform/IAM owner | High | Effective policies + allowed/denied access tests |
+| `IR-L03` | Build cross-tenant tests for all async export paths | AppSec/QA | High | Test inventory, CI gate, and coverage review |
+| `IR-L04` | Worker audit events and correlation rules | SOC + Backend | High | Synthetic events reach SIEM + alert routing |
+| `IR-L05` | Per-tenant kill switch and job cancellation | SRE + Backend | High | Controlled drill, zero orphan jobs |
+| `IR-L06` | Update trust-boundary threat model | Security architect | Medium | Design review and approval |
+| `IR-L07` | Hold tabletop on async data incident | IR lead | Medium | Exercise report and runbook updates |
+| `IR-L08` | Hunt same anti-pattern across sibling services | Platform/Service owners | High | Scope inventory, findings + retests |
+| `IR-L09` | Update logging health monitoring | Observability owner | Medium | Canary and source-health alerts |
+| `IR-L10` | Post-deploy evidence review before closure | Assurance owner | High | Closure policy, reviewer sign-off |
 
-Priority ở đây **minh họa**, cần phân loại dựa trên rủi ro thực tế, mức độ ảnh hưởng và khả năng triển khai. Đừng gán deadline giả định như một chuẩn bắt buộc cho mọi sự cố.
+Priorities here are **illustrative**; categorize based on actual risk, impact, and implementation feasibility. Never impose hypothetical deadlines as universal mandates.
 
-### 15.2. Mỗi action phải có một người chịu trách nhiệm cuối
+### 15.2. Every Action Needs One Accountable Owner
 
-Có thể có nhiều team thực hiện, nhưng cần **một accountable owner** để theo dõi tiến độ. Các dependencies như thay authz contract, rollout worker, SIEM parser và test fixtures cần được ghi để không báo action “đúng hạn” trong khi chưa thể triển khai.
+Multiple teams may contribute execution, yet **one accountable owner** must track progress. Dependencies—such as updating authz contracts, rolling out workers, SIEM parsers, and test fixtures—must be tracked so actions are not marked "on track" while blocked from deployment.
 
-### 15.3. Exit criteria đủ mạnh
+### 15.3. Strong Exit Criteria
 
-Với `IR-L01`, một điều kiện đóng phù hợp:
-1. Worker kiểm tra authorization theo **nguồn dữ liệu đáng tin** tại execution boundary.
-2. Positive export cho owner hợp lệ thành công.
-3. Negative export cho user khác tenant bị từ chối.
-4. Không xuất output trái quyền kể cả khi job được retry.
-5. Runtime artifact digest/config khớp bản được test.
-6. Findings liên quan đã retest theo phiên bản và môi trường.
-7. Reviewer có quyền xác nhận evidence và residual limitations.
+For `IR-L01`, suitable closure criteria include:
+1. Worker checks authorization against **trusted data sources** at the execution boundary.
+2. Positive exports for legitimate owners succeed.
+3. Negative exports for cross-tenant users are denied.
+4. No unauthorized output is produced even when jobs retry.
+5. Runtime artifact digests/configs match tested builds.
+6. Related findings are retested per version and environment.
+7. Authorized reviewer signs off on evidence and residual limitations.
 
-Các điều kiện này phải gắn vào tracker; không được thay bằng “đã code xong”.
+These criteria must be attached to the tracker; never substitute "coding complete."
 
-## 16. Mẫu dữ liệu Lessons learned có cấu trúc
+## 16. Structured Lessons Learned Data Template
 
-Mẫu YAML sau là **hồ sơ giảng dạy**, không phải schema chính thức của một hệ thống quản lý incident. Những placeholder phải thay bằng tham chiếu tới evidence thật được phân quyền.
+The following YAML is a **teaching schema**, not an official format of any specific incident management tool. Placeholders must be replaced with references to real, access-controlled evidence.
 
 ```yaml
 incident_lessons_learned:
@@ -580,366 +580,366 @@ incident_lessons_learned:
     review_approved_by: "<authorized-approver>"
 ```
 
-**Không lưu raw credentials, dữ liệu khách hàng hoặc thông tin pháp chứng nhạy cảm trực tiếp trong YAML**. Dùng tham chiếu vào kho bảo mật và quyền phù hợp. `status: closed` trong hồ sơ review không đồng nghĩa mọi action luôn đã xong; nếu tổ chức cho phép tách đóng PIR và đóng action, phải thể hiện rõ trạng thái từng action.
+**Never store raw credentials, customer data, or sensitive forensic material directly in YAML.** Reference secure vaults with appropriate permissions. `status: closed` in a review record does not guarantee all actions are complete; if the organization separates closing the PIR from closing actions, display each action's status explicitly.
 
-## 17. Quy trình PIR từ đầu đến cuối
+## 17. End-to-End PIR Process
 
 ```mermaid
 flowchart TD
-    A["Sự cố được ổn định đủ để review"] --> B["Chốt scope, owner, evidence rules"]
-    B --> C["Thu thập và xác minh timeline"]
-    C --> D["Phân tích technical + organizational factors"]
-    D --> E["Nhận diện controls tốt, lỗi và gaps"]
+    A["Incident stabilized enough to review"] --> B["Finalize scope, owners, evidence rules"]
+    B --> C["Collect and verify timeline"]
+    C --> D["Analyze technical + organizational factors"]
+    D --> E["Identify effective controls, failures, and gaps"]
     E --> F["Prioritize actions + risk owner"]
-    F --> G["Đặt acceptance criteria + verification plan"]
-    G --> H["Phê duyệt và phân phối PIR phù hợp"]
-    H --> I["Thực hiện fixes / tests / runbook changes"]
-    I --> J{"Có bằng chứng kết quả?"}
-    J -->|"Chưa"| K["Giữ action mở, escalate hoặc xin ngoại lệ"]
+    F --> G["Set acceptance criteria + verification plan"]
+    G --> H["Approve and distribute PIR appropriately"]
+    H --> I["Implement fixes / tests / runbook changes"]
+    I --> J{"Evidence of results?"}
+    J -->|"Not yet"| K["Keep action open, escalate, or seek exception"]
     K --> I
-    J -->|"Có"| L["Verifier xác nhận closure"]
+    J -->|"Yes"| L["Verifier confirms closure"]
     L --> M["Update assurance, threat model, metrics"]
-    M --> N["Monitor recurrence + lessons across services"]
+    M --> N["Monitor recurrence + cross-service lessons"]
 ```
 
-### Bước 1 — Chuẩn bị
+### Step 1 — Preparation
 
-- Xác định review scope, confidentiality và người điều phối.
-- Đánh dấu những hạng mục cần xử lý gấp trước họp.
-- Thu decision log, event references và release/config context.
-- Phân phối trước agenda và những câu hỏi mở.
-- Xác nhận người tham gia có quyền xem thông tin được chia sẻ.
+- Define review scope, confidentiality, and facilitator.
+- Flag urgent items needing handling prior to the meeting.
+- Gather decision logs, event references, and release/config context.
+- Distribute agenda and open questions beforehand.
+- Confirm participants hold permissions to view shared info.
 
-### Bước 2 — Dựng timeline
+### Step 2 — Build Timeline
 
-- Đặt từng mốc theo bằng chứng và timestamp.
-- Đánh dấu time source, UTC và clock uncertainty.
-- Phân biệt sự kiện hệ thống, nhận thức của responder, quyết định.
-- Chỉ ra nơi timeline có khoảng trống do logging/sampling/retention.
+- Place each milestone with evidence and timestamps.
+- Note time sources, UTC, and clock uncertainty.
+- Separate system events, responder awareness, and decisions.
+- Point out timeline gaps caused by logging/sampling/retention.
 
-### Bước 3 — Phân tích
+### Step 3 — Analyze
 
-- Đi qua threat path và control boundaries.
-- Hỏi vì sao prevention/detection/containment/recovery có hoặc không hoạt động.
-- Xem những yếu tố thuộc people/process/tool/architecture/context.
-- Kiểm tra xem phát hiện có lặp ở sibling services hay không.
+- Walk through threat paths and control boundaries.
+- Ask why prevention/detection/containment/recovery worked or failed.
+- Examine people/process/tool/architecture/context factors.
+- Check whether findings repeat in sibling services.
 
-### Bước 4 — Lựa chọn cải tiến
+### Step 4 — Select Improvements
 
-- Tách containment đã thực hiện khỏi permanent fix.
-- Đánh giá ưu tiên và blast radius.
-- Chỉ định action owner và verifier, dependencies, deadline.
-- Viết acceptance criteria trước khi triển khai.
+- Separate containment already taken from permanent fixes.
+- Evaluate priorities and blast radius.
+- Assign action owners and verifiers, dependencies, deadlines.
+- Write acceptance criteria before implementation.
 
-### Bước 5 — Phê duyệt và chia sẻ
+### Step 5 — Approve and Share
 
-- Security/IR, service owner và risk owner kiểm tra tính chính xác.
-- Legal/privacy/compliance review khi dữ liệu hoặc nghĩa vụ yêu cầu.
-- Công bố bản phù hợp từng audience, không đưa evidence nhạy cảm vào tài liệu rộng.
-- Lưu phiên bản chính thức và lịch sử chỉnh sửa khi kết luận mới xuất hiện.
+- Security/IR, service owner, and risk owner verify accuracy.
+- Legal/privacy/compliance review when data or obligations require.
+- Publish audience-appropriate editions without placing sensitive evidence in broad docs.
+- Archive official versions and revision history as new conclusions emerge.
 
-### Bước 6 — Theo dõi đến khi chứng minh
+### Step 6 — Track Through Verification
 
-- Owner thực hiện fix/guardrail/test.
-- CI/CD hoặc môi trường được cấp phép chạy regression.
-- Verifier đọc effective-state evidence, không chỉ ticket status.
-- Cập nhật finding, risk register và assurance case.
-- Thiết lập alert/metric phát hiện tái diễn hoặc control drift.
+- Owners implement fixes/guardrails/tests.
+- CI/CD or authorized environments execute regressions.
+- Verifiers inspect effective-state evidence, not merely ticket status.
+- Update findings, risk register, and assurance cases.
+- Establish alerts/metrics to catch recurrence or control drift.
 
-## 18. Tổ chức một buổi PIR hiệu quả
+## 18. Running an Effective PIR Session
 
-Một buổi review cần điều phối để người tham gia **được phép đưa ra thông tin bất lợi**, không bị đẩy vào tranh cãi hoặc phán xét.
+Facilitate reviews so participants **feel safe surfacing unfavorable facts** without being pushed into arguments or judgment.
 
-### 18.1. Agenda mẫu
+### 18.1. Sample Agenda
 
-| Phần | Nội dung |
-| --- | --- |
-| Mục tiêu và phạm vi | Nêu giới hạn thông tin, cách làm không đổ lỗi |
-| Tóm tắt incident | Ảnh hưởng, trạng thái, known unknowns |
-| Timeline | Điều đã xảy ra so với điều nhóm biết ở thời điểm đó |
-| What worked | Controls, quyết định và phối hợp giúp giảm tác động |
+| Section | Content |
+|---|---|
+| Goals and scope | State information limits, blameless framing |
+| Incident summary | Impact, status, known unknowns |
+| Timeline | What happened vs. what the team knew then |
+| What worked | Controls, decisions, coordination that reduced impact |
 | What didn't work | Preventive, detective, response, recovery gaps |
-| Causal hypotheses | Đánh giá bằng evidence, không suy diễn cá nhân |
-| Counterfactuals | Nếu control X hoạt động, outcome có khác không? |
-| Action drafting | Specific, owner, risk, due, evidence, priority |
-| Assurance & follow-up | Các claim nào cần đánh giá lại, ai verify |
-| Approval/distribution | Ai duyệt, ai được xem, thông tin nào phải hạn chế |
+| Causal hypotheses | Evidence-based assessment, no personal speculation |
+| Counterfactuals | If control X worked, would the outcome differ? |
+| Action drafting | Specific, owner, risk, due date, evidence, priority |
+| Assurance & follow-up | Which claims need reassessment, who verifies |
+| Approval/distribution | Who approves, who views, what must stay restricted |
 
-Thời lượng nên phù hợp độ phức tạp; có thể cần nhiều phiên chuyên đề. Không ép kết luận về root cause khi forensic còn thiếu hoặc người chịu trách nhiệm quan trọng chưa thể tham gia.
+Session length should fit complexity; multiple focused sessions may be needed. Never force root-cause conclusions while forensics remain incomplete or key owners are absent.
 
-### 18.2. Câu hỏi dẫn dắt hữu ích
+### 18.2. Useful Guiding Questions
 
-1. Chúng ta đã kỳ vọng control nào chặn/nhận diện tình huống?
-2. Những tín hiệu thực tế có sẵn trước khi team biết sự cố?
-3. Những quyết định nào hợp lý với dữ liệu đang có lúc ấy?
-4. Điều kiện nào làm tác động nặng hơn hoặc nhẹ đi?
-5. Nếu cùng tình huống xảy ra vào cuối tuần hoặc khi provider outage, response có khác không?
-6. Có những thành phần dùng chung chứa cùng pattern không?
-7. Nếu chỉ sửa bug hiện tại, đường tương tự nào còn tồn tại?
-8. Có thể biến bài học này thành policy, test hoặc automation đáng tin không?
-9. Hành động nào rủi ro cao đến mức cần evidence trước khi đóng?
-10. Làm sao biết cải tiến còn hoạt động sau sáu tháng hoặc sau release tiếp theo?
+1. Which controls did we expect to block/detect this situation?
+2. Which real signals were available before the team knew of the incident?
+3. Which decisions were reasonable given the data available then?
+4. Which conditions worsened or lessened the impact?
+5. If the same scenario happened on a weekend or during a provider outage, would response differ?
+6. Do shared components contain the same pattern?
+7. If we only fix the current bug, what similar paths remain?
+8. Can this lesson become a reliable policy, test, or automation?
+9. Which actions carry enough risk to require pre-closure evidence?
+10. How will we know the improvement still works six months or several releases from now?
 
-### 18.3. Giữ riêng sự kiện và đánh giá
+### 18.3. Separating Facts from Judgments
 
-Ví dụ câu “SRE chậm trễ vì không quan tâm” là suy đoán động cơ. Viết thành “Alert được gửi lúc 10:05 đến một nhóm không có on-call ở thời điểm đó; incident được acknowledgment lúc 10:42; routing owner và backup contact chưa được cấu hình”. Câu thứ hai có thể kiểm chứng và dẫn tới action.
+For example, "SRE delayed because they didn't care" speculates on motives. Write: "Alert was sent at 10:05 to a group with no on-call rotation at that hour; incident was acknowledged at 10:42; routing owner and backup contact were unconfigured." The second statement is verifiable and drives action.
 
-## 19. Cập nhật threat model và security requirements
+## 19. Updating Threat Models and Security Requirements
 
-Lessons learned phải quay lại thiết kế security assurance. Một sự cố thường hé lộ **giả định threat model trước đó không đúng**.
+Lessons learned must feed back into security assurance design. An incident frequently exposes **flawed prior threat-model assumptions**.
 
-### 19.1. Ví dụ thay đổi assumption
+### 19.1. Example Assumption Update
 
-Trước sự cố:
-> API xác thực và phân quyền trước khi tạo export; worker tin mọi job được API gửi.
+Pre-incident:
+> The API authenticates and authorizes before creating an export; the worker trusts all jobs sent by the API.
 
-Sau review:
-> Queue là trust boundary riêng; job payload có thể bị giả mạo, cũ, replay, sai quyền hoặc được tạo bởi service/identity khác. Worker phải xác minh các ràng buộc cần thiết tại thời điểm xử lý và không tin tenant/object scope do client tự cung cấp.
+Post-review:
+> The queue is a distinct trust boundary; job payloads can be forged, stale, replayed, improperly authorized, or created by other services/identities. The worker must verify required constraints at processing time and never trust client-supplied tenant/object scopes.
 
-### 19.2. Cập nhật security requirement cụ thể
+### 19.2. Specific Security Requirement Updates
 
-**SR-AUTH-EXPORT-01:** Mỗi job export phải được ràng buộc với request principal/tenant đáng tin và worker kiểm tra quyền trên object tại execution boundary hoặc bằng cơ chế authorization delegation có giới hạn, còn hiệu lực và được thiết kế bảo mật; không xuất nội dung ngoài phạm vi được cấp.
+**SR-AUTH-EXPORT-01:** Every export job must bind to a trusted request principal/tenant, and the worker must verify object permissions at the execution boundary—or via bounded, active, securely designed authorization delegation—never outputting content beyond granted scope.
 
-**SR-LOG-EXPORT-02:** Các quyết định cho phép/từ chối export ở API và worker có audit event đủ actor/tenant/job/object refs để liên kết điều tra mà không lưu dữ liệu/secret không cần thiết.
+**SR-LOG-EXPORT-02:** Export allow/deny decisions at both API and worker emit audit events with sufficient actor/tenant/job/object refs to support investigative correlation without storing unneeded data/secrets.
 
-**SR-RECOVERY-03:** Có thể dừng tạo job mới, hủy hoặc cô lập pending jobs, thu hồi output links và kiểm tra tác động trong phạm vi incident theo quy trình được phê duyệt.
+**SR-RECOVERY-03:** Capability must exist to halt new job creation, cancel or isolate pending jobs, revoke output links, and inspect impact within incident scope per approved workflows.
 
-**SR-ASSURANCE-04:** CI và release evidence phải bao phủ positive/negative cross-tenant export, retry và async completion; khi thiếu test/evidence phải ghi INCOMPLETE thay vì PASS.
+**SR-ASSURANCE-04:** CI and release evidence must cover positive/negative cross-tenant exports, retries, and async completion; missing tests/evidence must record INCOMPLETE rather than PASS.
 
-### 19.3. Không thiết kế lại requirement chỉ vì một lần test
+### 19.3. Do Not Redesign Requirements Around One Test Case
 
-Các requirements phải được security architect, product owner và risk owner rà soát theo bối cảnh dữ liệu, quyền và kiến trúc. Một giải pháp phù hợp có thể là worker recheck trực tiếp; ở hệ thống khác có thể dùng capability token ngắn hạn được ký và ràng buộc scope chặt. Dù chọn cách nào cũng cần chứng minh security property chứ không chỉ áp đúng “mẫu fix” của một incident.
+Requirements must be reviewed by security architects, product owners, and risk owners considering data context, privileges, and architecture. One solution may be direct worker rechecks; another may use short-lived, signed, tightly scoped capability tokens. Either way, prove the security property rather than copying one incident's exact "fix snippet."
 
-## 20. Chuyển Lessons learned thành regression tests
+## 20. Turning Lessons Learned into Regression Tests
 
-Một nguyên tắc quan trọng là: **nếu có thể tự động kiểm chứng thuộc tính bị phá vỡ, nên tạo test bảo vệ nó trước các thay đổi tiếp theo**.
+A key principle: **if a broken security property can be automatically verified, write tests guarding it against future regressions**.
 
-### 20.1. Từ incident tới test case
+### 20.1. From Incident to Test Case
 
-| Incident observation | Security invariant | Test |
-| --- | --- | --- |
-| User B tạo export object của A | Không xuất dữ liệu ngoài tenant khi thiếu quyền | Cross-tenant async export denied |
-| Worker tin dữ liệu tenant trong payload | Không tin identity/authorization do client tự khai | Forged/untrusted job fields rejected |
-| Retry tạo output ngoài scope | Retry không bypass quyền hay nhân bản output trái phép | Retry/idempotency authorization test |
-| Job đã bị thu hồi vẫn xử lý | Revocation được thực thi theo contract | Revoked job cannot produce output |
-| API deny nhưng storage có access | Các đường dữ liệu tuân policy end-to-end | API/worker/storage correlation test |
-| Logging thiếu worker event | Authorization decision có audit trail | Synthetic denied event tới archive |
-| Rollback không dừng pending jobs | Containment xử lý cả async queue | Cancellation/kill-switch drill |
+| Incident Observation | Security Invariant | Test |
+|---|---|---|
+| User B exports A's object | Never export cross-tenant data without authorization | Cross-tenant async export denied |
+| Worker trusts payload tenant data | Never trust self-asserted identity/authorization | Forged/untrusted job fields rejected |
+| Retry produces out-of-scope output | Retries never bypass authz or duplicate unauthorized output | Retry/idempotency authorization test |
+| Revoked job still processes | Revocation enforced per contract | Revoked job cannot produce output |
+| API denies yet storage accessed | Data paths obey policy end-to-end | API/worker/storage correlation test |
+| Logging misses worker event | Authz decisions leave audit trails | Synthetic denied event reaches archive |
+| Rollback leaves pending jobs | Containment covers async queues | Cancellation/kill-switch drill |
 
-### 20.2. Negative test cần positive control
+### 20.2. Negative Tests Need Positive Controls
 
-Nếu user B nhận `404` với `doc-a`, phải biết `doc-a` có thật và user A được phép dùng nó. Nếu queue đang down, job không tạo output có thể do outage, không phải authorization. Test nên dùng **test tenant A/B, test objects, trạng thái tiền điều kiện đã xác minh** và kiểm tra các side effects.
+If user B gets `404` for `doc-a`, verify `doc-a` actually exists and user A can access it. If the queue is down, jobs producing no output might reflect an outage rather than authorization. Tests should use **test tenants A/B, test objects, verified preconditions**, and assert side effects.
 
-### 20.3. Test kết quả async
+### 20.3. Testing Async Outcomes
 
-Một API trả `202 Accepted` không phải bằng chứng job an toàn. Cần kiểm tra worker outcome, output object, notification, link expiry, retry và idempotency theo threat model. Với dữ liệu thật, không chủ động lấy thêm object ngoài quyền; dùng test fixtures.
+An API returning `202 Accepted` is not proof a job is safe. Check worker outcomes, output objects, notifications, link expiry, retries, and idempotency per the threat model. Against real data, never proactively fetch unauthorized objects; use test fixtures.
 
-### 20.4. Test ở đúng release/config
+### 20.4. Testing the Right Release and Configuration
 
-Retest trên staging build A chỉ chứng minh hành vi trong phạm vi đó. Nếu production dùng image digest B, IAM policy khác hoặc worker version chưa deploy, phải đối chiếu deployment evidence và chạy kiểm tra được phê duyệt ở môi trường đích hoặc ghi giới hạn claim.
+Retesting on staging build A only proves behavior in that scope. If production runs image digest B, a different IAM policy, or an undeployed worker version, reconcile deployment evidence and run approved verification in the target environment—or state the claim limitation.
 
-## 21. Tích hợp vào CI/CD và release gate
+## 21. Integrating into CI/CD and Release Gates
 
-Một PIR phải xác định **vì sao release gate không bắt được control gap** và thêm guardrails phù hợp.
+A PIR must identify **why release gates missed the control gap** and add appropriate guardrails.
 
-### 21.1. Ví dụ policy sau incident
+### 21.1. Post-Incident Policy Examples
 
-- Authz requirement cho async workers trở thành mục bắt buộc trong design review.
-- Regression suite có positive/negative cross-tenant test.
-- Các thay đổi queue/job schema phải kích hoạt security tests.
-- IAM permissions của worker có policy-as-code và effective-state verification.
-- CI artifacts được gắn digest với test results.
-- Detector/worker audit event có schema contract và canary.
-- Release pipeline phân biệt `PASS`, `FAIL`, `NOT_RUN`, `INCOMPLETE` và `CONDITIONAL`.
-- Ngoại lệ cho blocking security gate cần owner, risk assessment, thời hạn và control bù.
+- Authz requirements for async workers become mandatory in design reviews.
+- Regression suites include positive/negative cross-tenant tests.
+- Queue/job schema changes trigger security tests.
+- Worker IAM permissions enforce policy-as-code and effective-state verification.
+- CI artifacts bind digests to test results.
+- Detector/worker audit events maintain schema contracts and canaries.
+- Release pipelines distinguish `PASS`, `FAIL`, `NOT_RUN`, `INCOMPLETE`, and `CONDITIONAL`.
+- Exceptions to blocking security gates require owners, risk assessments, expiry, and compensating controls.
 
-### 21.2. Fail closed có thể cần giới hạn theo risk
+### 21.2. Fail-Closed May Need Risk-Based Scoping
 
-Không phải mọi logging regression đều phải chặn mọi release bằng một quy tắc duy nhất; policy phải xét criticality và yêu cầu bắt buộc. Tuy nhiên, **tool error hoặc not run không được tự chuyển thành PASS**. Một release có thể cần review/conditional approval có thẩm quyền thay vì bỏ qua kết quả thiếu.
+Not every logging regression must block every release under one rigid rule; policy must weigh criticality and mandatory requirements. However, **tool errors or not-run checks must never auto-convert to PASS**. Releases may require authorized review/conditional approval rather than ignoring missing results.
 
-### 21.3. Sửa nguyên nhân gate bị bypass
+### 21.3. Fixing Why Gates Were Bypassed
 
-Nếu CI test đã tồn tại nhưng được tắt bằng flag do PR tùy ý sửa, chỉ thêm test mới không đủ. Cần xem quyền sửa pipeline, branch protection, owners và audit. Lessons learned phải xem **control có bị bypass không**, không chỉ xem output test.
+If CI tests existed yet were disabled via a flag any PR could edit, adding more tests is insufficient. Inspect pipeline-edit permissions, branch protections, owners, and audits. Lessons learned must check **whether controls can be bypassed**, not just test outputs.
 
-## 22. Runbook, tabletop và chuẩn bị cho incident tiếp theo
+## 22. Runbooks, Tabletops, and Preparing for the Next Incident
 
-### 22.1. Cập nhật runbook theo hành vi đã học
+### 22.1. Updating Runbooks with Learned Behavior
 
-Runbook mới có thể bao gồm:
-- Nhận diện dấu hiệu cross-tenant export.
-- Ai có quyền dừng worker/queue theo service/tenant.
-- Cách thu hồi download links và token.
-- Danh mục logs và query/evidence references.
-- Cách kiểm tra pending jobs sau containment.
-- Phương pháp đánh giá blast radius mà không thu dữ liệu trái quyền.
-- Nhóm cần thông báo, kênh escalation và backup on-call.
-- Restore/recover path và acceptance criteria.
-- Điều kiện kích hoạt forensic/legal/privacy review.
-- Những lệnh/hành động rủi ro cần change window/approval.
+Updated runbooks might cover:
+- Identifying signs of cross-tenant exports.
+- Who holds authority to halt workers/queues by service/tenant.
+- How to revoke download links and tokens.
+- Log catalogs and query/evidence references.
+- How to inspect pending jobs post-containment.
+- Methods to assess blast radius without accessing unauthorized data.
+- Teams to notify, escalation channels, and backup on-call.
+- Restore/recovery paths and acceptance criteria.
+- Triggers for forensic/legal/privacy reviews.
+- Risky commands/actions requiring change windows/approvals.
 
-### 22.2. Tabletop exercise
+### 22.2. Tabletop Exercises
 
-Có thể diễn tập: support phát hiện export chứa dữ liệu ngoài tenant vào cuối tuần; SOC có một nguồn log bị thiếu; job queue vẫn có pending work; cloud region phụ chưa có kill switch. Nhóm phải ra quyết định về containment, thông báo, impact assessment, root-cause hypothesis và phục hồi.
+Simulate: support spots an export with out-of-tenant data over the weekend; SOC lacks one log source; the job queue still holds pending work; a secondary cloud region lacks a kill switch. The team must decide containment, notifications, impact assessment, root-cause hypotheses, and recovery.
 
-**Mục tiêu tabletop không phải chứng minh người trực nhớ mọi lệnh**, mà phát hiện thiếu công cụ, quyền, kiến thức, quy trình phối hợp và evidence.
+**The goal of a tabletop is not proving responders memorized every command**, but uncovering missing tools, permissions, knowledge, coordination procedures, and evidence.
 
-### 22.3. Verify runbook bằng controlled drill
+### 22.3. Verifying Runbooks via Controlled Drills
 
-Một tài liệu “có bước thu hồi link” chưa chứng minh thao tác có hiệu quả. Khi được phép, dùng test links/jobs để kiểm tra:
-- Người có quyền thực hiện được không?
-- Có hiệu lực với các cache/worker/bản sao?
-- Có log và alert về thao tác?
-- Có thể rollback/restore khi dừng nhầm?
-- Đã kiểm soát side effects và dọn fixture?
+A doc listing "step to revoke links" does not prove the action works. When authorized, use test links/jobs to check:
+- Can authorized responders execute it?
+- Does it take effect across caches/workers/replicas?
+- Are actions logged and alerted?
+- Can mistaken stops be rolled back/restored?
+- Were side effects controlled and fixtures cleaned up?
 
-## 23. Đo lường và theo dõi hiệu quả Lessons learned
+## 23. Measuring and Tracking Lessons Learned Effectiveness
 
-### 23.1. Những metrics có thể dùng
+### 23.1. Usable Metrics
 
-| Metric | Ý nghĩa | Giới hạn |
-| --- | --- | --- |
-| **Time to detect** | Từ earliest observable event đến detection | Không biết chính xác onset thì phải nêu giả định |
-| **Time to acknowledge** | Từ alert/ticket đến người trực nhận | Alert quality và thời gian làm việc ảnh hưởng |
-| **Time to contain** | Từ detection đến containment có hiệu lực | Bắt đầu action khác lúc chặn xong |
-| **Time to recover** | Từ sự cố tới service/security recovery theo tiêu chí | Service healthy chưa chắc data integrity đúng |
-| **Evidence coverage** | Các mốc quan trọng có nguồn hỗ trợ? | Nhiều log không đồng nghĩa đủ |
-| **Action completion rate** | Bao nhiêu action đã thực hiện? | Closed ticket chưa chắc verified |
-| **Verified action rate** | Bao nhiêu action có test/evidence đạt? | Test có thể chỉ trên staging |
-| **Action age / overdue risk** | Những cải tiến trọng yếu còn mở bao lâu? | Ưu tiên theo risk, không chỉ deadline |
-| **Recurrence of failure class** | Lỗi tương tự còn xảy ra ở service khác? | Cần taxonomy/root-cause mapping |
-| **Detection coverage/freshness** | Có phát hiện scenario đã học? | Synthetic tests không đại diện mọi biến thể |
-| **Control drift frequency** | Policy/permissions lặp lại sai lệch không? | Mức phát hiện phụ thuộc inventory |
-| **Near-miss reporting** | Tổ chức phát hiện sớm điều nguy hiểm không? | Số nhiều có thể do văn hóa báo cáo tốt hơn |
-| **Restoration drill outcome** | Khả năng recovery được chứng minh? | Một drill chưa chứng minh mọi tình huống |
-| **Residual risk exposure** | Rủi ro chưa khắc phục nào đang tồn tại? | Phải đi cùng thời hạn/owner/control bù |
+| Metric | Meaning | Limitations |
+|---|---|---|
+| **Time to detect** | From earliest observable event to detection | State assumptions if true onset unknown |
+| **Time to acknowledge** | From alert/ticket to responder receipt | Affected by alert quality and working hours |
+| **Time to contain** | From detection to effective containment | Starting an action differs from completing containment |
+| **Time to recover** | From incident to service/security recovery per criteria | Healthy service does not guarantee data integrity |
+| **Evidence coverage** | Do major milestones have supporting sources? | Lots of logs does not guarantee completeness |
+| **Action completion rate** | How many actions were executed? | Closed tickets are not automatically verified |
+| **Verified action rate** | How many actions have passing tests/evidence? | Tests may cover staging only |
+| **Action age / overdue risk** | How long critical improvements stay open? | Prioritize by risk, not deadlines alone |
+| **Recurrence of failure class** | Do similar defects occur in other services? | Requires consistent taxonomy/root-cause mapping |
+| **Detection coverage/freshness** | Are learned scenarios detected? | Synthetic tests do not represent every variant |
+| **Control drift frequency** | Do policies/permissions repeatedly drift out of spec? | Detection depends on inventory accuracy |
+| **Near-miss reporting** | Does the org catch hazards early? | Higher counts may reflect healthier reporting culture |
+| **Restoration drill outcome** | Is recoverability proven? | One drill does not prove all scenarios |
+| **Residual risk exposure** | What unremediated risks remain? | Must pair with deadlines/owners/compensating controls |
 
-### 23.2. MTTR không đủ để đánh giá khả năng học hỏi
+### 23.2. MTTR Alone Cannot Measure Learning Capability
 
-Một nhóm có thể giảm thời gian khôi phục nhưng cùng lớp lỗi vẫn tái phát. Một nhóm khác dành thời gian xử lý dài hơn vì phạm vi nghiêm trọng nhưng có recovery an toàn và nâng control toàn diện. **Đừng biến metric thành cơ chế gây áp lực làm giảm chất lượng PIR hoặc che giấu near misses.**
+One team may reduce recovery times while repeating the same defect class. Another may take longer due to severe scope yet achieve safe recovery and comprehensive control upgrades. **Never turn metrics into pressure that degrades PIR quality or hides near misses.**
 
-### 23.3. Phân biệt tiến độ thực hiện và hiệu quả thực tế
+### 23.3. Output vs. Outcome Metrics
 
-- **Output metric:** bao nhiêu tickets được tạo/đóng, bao nhiêu runbooks được viết.
-- **Outcome metric:** test/controls hoạt động, detection sớm hơn, hạn chế blast radius, giảm recurrence trong phạm vi quan sát.
+- **Output metrics:** tickets created/closed, runbooks written.
+- **Outcome metrics:** working tests/controls, earlier detection, smaller blast radius, reduced recurrence within observed scope.
 
-Đầu ra dễ đo hơn nhưng không đủ bảo đảm kết quả. Cần kiểm chứng action với failure mode ban đầu.
+Outputs are easier to count yet fail to guarantee outcomes. Verify actions against the original failure modes.
 
-### 23.4. Baseline và thời gian theo dõi
+### 23.4. Baseline and Observation Window
 
-Trước khi tuyên bố “đã giảm tái diễn”, cần biết phạm vi quan sát, số lần thay đổi, quy mô hệ thống và độ nhạy của monitoring. Không có incident mới trong một tuần sau fix chưa đủ chứng minh control hiệu quả lâu dài.
+Before claiming "recurrence reduced," note observation scope, change rate, system scale, and monitoring sensitivity. Zero new incidents one week post-fix does not prove long-term control effectiveness.
 
-## 24. Tích lũy bài học qua nhiều incident
+## 24. Accumulating Lessons Across Multiple Incidents
 
-Một PIR xử lý một tình huống; chương trình Lessons learned cần tìm **patterns lặp**.
+One PIR handles one situation; a Lessons learned program seeks **recurring patterns**.
 
-### 24.1. Taxonomy hữu ích
+### 24.1. Useful Taxonomy
 
-- Trust boundary missing/incorrect.
+- Missing/incorrect trust boundary.
 - Excess privilege/IAM blast radius.
 - Incomplete asset inventory.
 - Configuration drift.
 - Missing negative tests.
 - Incomplete logging/telemetry.
-- Detection rule false negative.
-- Alert routing/on-call gap.
-- Containment too coarse.
-- Recovery not rehearsed.
+- Detection rule false negatives.
+- Alert routing/on-call gaps.
+- Overly coarse containment.
+- Unrehearsed recovery.
 - Third-party dependency blindness.
-- Expired/unowned exception.
-- Ambiguous runbook/ownership.
-- Incomplete security requirement.
-- Insufficient evidence for closure.
+- Expired/unowned exceptions.
+- Ambiguous runbooks/ownership.
+- Incomplete security requirements.
+- Insufficient closure evidence.
 
-### 24.2. Cross-service sweep
+### 24.2. Cross-Service Sweep
 
-Khi tìm thấy một pattern như “worker tin job payload”, đừng chỉ review worker có incident. Có thể tạo danh sách các workflow async khác (billing, notification, document processing, file conversion) rồi kiểm tra **cùng điều kiện trust boundary**. Mỗi dịch vụ có thể có cách kiểm soát riêng nhưng cần evidence về requirement chung.
+When spotting a pattern like "worker trusts job payload," do not stop at the incident's worker. List other async workflows (billing, notifications, document processing, file conversion) and check **the same trust-boundary condition**. Each service may enforce controls differently yet needs evidence against the shared requirement.
 
-### 24.3. Incident knowledge base có kiểm soát
+### 24.3. Controlled Incident Knowledge Base
 
-Mỗi entry nên có incident ID, failure class, affected controls, anonymized patterns, fixes, tests, owners và links tới evidence được bảo vệ. Không đưa thông tin exploit chi tiết, secret, dữ liệu khách hàng hay danh tính nhạy cảm vào tài liệu rộng chỉ để dễ tìm kiếm.
+Each entry should record incident ID, failure class, affected controls, anonymized patterns, fixes, tests, owners, and links to protected evidence. Never place detailed exploits, secrets, customer data, or sensitive identities into broad search repos just for discoverability.
 
-### 24.4. Dùng bài học trong thiết kế mới
+### 24.4. Applying Lessons to New Designs
 
-- Threat-model templates thêm check về async boundaries.
-- Security architecture review thêm kiểm tra hiệu lực authorization ở execution time.
-- CI test starter kit có bộ cross-tenant workflow fixtures.
-- Platform baseline có workload IAM separation.
-- SOC onboarding có correlation queries và canary.
-- Incident runbooks có checklist xử lý pending queues và links.
+- Threat-model templates add checks on async boundaries.
+- Security architecture reviews verify execution-time authorization enforcement.
+- CI starter kits include cross-tenant workflow fixtures.
+- Platform baselines enforce workload IAM separation.
+- SOC onboarding includes correlation queries and canaries.
+- Incident runbooks include pending-queue and link-handling checklists.
 
-Đây là cách chuyển **kinh nghiệm phản ứng** thành **năng lực phòng ngừa có tính tổ chức**.
+This transforms **response experience** into **organizational preventive capability**.
 
-## 25. Báo cáo Lessons learned theo đối tượng
+## 25. Tailoring Lessons Learned Reports by Audience
 
-Không phải mọi audience cần cùng một mức chi tiết.
+Not every audience needs identical detail.
 
-| Đối tượng | Cần biết gì? | Nội dung cần hạn chế |
-| --- | --- | --- |
-| **Engineering/Platform** | Causal mechanisms, controls, fixes, test contracts | Raw customer data hoặc credentials |
-| **SOC/IR** | Detection gaps, timeline, response runbooks, evidence refs | Dữ liệu vượt quyền điều tra |
-| **Risk/Leadership** | Business impact, residual risk, ưu tiên và owner | Chi tiết khai thác không cần cho quyết định |
-| **Assurance/Audit** | Requirements, evidence quality, status, verify results | Raw evidence có thể lưu kho phân quyền |
-| **Privacy/Legal/Compliance** | Phạm vi dữ liệu/nghĩa vụ thông báo và chứng cứ liên quan | Chỉ trao đổi theo quy trình bảo mật |
-| **Customer/External** | Thông tin theo nghĩa vụ/điều khoản và mức đã xác minh | Internal security details gây rủi ro không cần thiết |
+| Audience | What They Need to Know | Content to Restrict |
+|---|---|---|
+| **Engineering/Platform** | Causal mechanisms, controls, fixes, test contracts | Raw customer data or credentials |
+| **SOC/IR** | Detection gaps, timelines, response runbooks, evidence refs | Investigative data beyond role authority |
+| **Risk/Leadership** | Business impact, residual risk, priorities, and owners | Exploit details unnecessary for decisions |
+| **Assurance/Audit** | Requirements, evidence quality, statuses, verification results | Raw evidence stored in restricted vaults |
+| **Privacy/Legal/Compliance** | Data scope/notification duties and related evidence | Exchange solely via confidential channels |
+| **Customer/External** | Info per obligations/terms at verified certainty levels | Internal security details creating needless risk |
 
-### 25.1. Không công bố suy luận như sự thật
+### 25.1. Do Not Present Inferences as Facts
 
-Trong impact statement, phân biệt:
-- Có bằng chứng **dữ liệu đã được truy cập**.
-- Có bằng chứng **đường truy cập có thể tồn tại**.
-- Chưa biết **phạm vi dữ liệu** vì log thiếu.
-- Đã thực hiện containment và kiểm tra ở **môi trường nào**.
-- Những rủi ro tiếp tục được theo dõi.
+In impact statements, distinguish:
+- Evidence that **data was accessed**.
+- Evidence that **an access path existed**.
+- **Data scope unknown** due to missing logs.
+- **Which environments** received containment and verification.
+- Risks continuing under monitoring.
 
-Việc diễn giải nghiêm túc các mức chắc chắn là một phần của accountability và security assurance.
+Rigorous expression of certainty levels is part of accountability and security assurance.
 
-### 25.2. Nghĩa vụ pháp lý và notification
+### 25.2. Legal Obligations and Notifications
 
-Một số sự cố có thể phát sinh nghĩa vụ thông báo theo luật, hợp đồng, chính sách hoặc quy định ngành/vùng. **Không suy ra một thời hạn hoặc phạm vi thông báo cố định cho mọi tổ chức**; cần người có thẩm quyền xác định áp dụng cụ thể. PIR nên ghi thông tin notification decision ở mức phù hợp, tránh biến diễn đàn kỹ thuật thành tư vấn pháp lý.
+Some incidents trigger notification duties under laws, contracts, policies, or industry/regional rules. **Never extrapolate a fixed deadline or notification scope across all organizations**; authorized roles must determine specific applicability. PIRs should record notification decisions appropriately without turning technical forums into legal advice.
 
-### 25.3. Chỉnh sửa báo cáo khi phát hiện mới
+### 25.3. Revising Reports Upon New Findings
 
-Có thể tạo `v1.0 Preliminary`, `v1.1 Confirmed` hoặc phiên bản khác theo hệ thống của tổ chức. Phải ghi lịch sử thay đổi, thay đổi mức độ tin cậy và hành động ảnh hưởng. Không sửa âm thầm timeline đã công bố hoặc xóa unknowns khi không có evidence mới.
+Use `v1.0 Preliminary`, `v1.1 Confirmed`, or organizational versioning. Record change history, shifts in confidence, and affected actions. Never silently edit published timelines or delete unknowns without new evidence.
 
-## 26. Claim – Argument – Evidence cho Lessons learned
+## 26. Claim – Argument – Evidence for Lessons Learned
 
-### 26.1. Claim có phạm vi
+### 26.1. Scoped Claim
 
-> **CLM-IR-LL-01:** Đối với incident và các tài sản trong phạm vi xác định, tổ chức đã thực hiện review có bằng chứng, xác định những failure modes và control gaps quan trọng, giao action có owner và tiêu chí xác minh, thực hiện/kiểm chứng các biện pháp đã hoàn tất, đồng thời ghi nhận và quản trị các rủi ro hoặc khoảng trống chưa được giải quyết.
+> **CLM-IR-LL-01:** For the incident and assets within defined scope, the organization conducted an evidence-backed review, identified major failure modes and control gaps, assigned actions with owners and verification criteria, implemented/verified completed measures, and documented and governed unresolved risks or gaps.
 
-Claim này **không** chứng minh không còn lỗ hổng, mọi action đã đóng hoặc lớp sự cố chắc chắn sẽ không tái diễn.
+This claim does **not** prove zero vulnerabilities remain, all actions are closed, or the incident class can never recur.
 
 ### 26.2. Argument
 
-1. Có incident record và scope được phê duyệt.
-2. Timeline phân biệt observed/inferred/unknown với evidence refs.
-3. Analysis xét nhiều yếu tố thay vì chỉ trách nhiệm cá nhân.
-4. Các controls prevention/detection/response/recovery đã được đánh giá.
-5. Có corrective/preventive actions trực tiếp liên quan failure modes.
-6. Actions có owner, priority, deadline, risk và acceptance criteria.
-7. Verification dựa trên effective control và security regression tests.
-8. Open/accepted risks được ghi đúng trạng thái và người quyết định.
-9. Threat model, requirement baseline, SIEM/runbook và CI được cập nhật khi cần.
-10. Có ongoing monitoring và trigger re-review để phát hiện tái diễn.
+1. An incident record and approved scope exist.
+2. Timeline separates observed/inferred/unknown with evidence refs.
+3. Analysis considers systemic factors rather than solely individual blame.
+4. Prevention/detection/response/recovery controls were evaluated.
+5. Corrective/preventive actions link directly to failure modes.
+6. Actions have owners, priorities, deadlines, risks, and acceptance criteria.
+7. Verification relies on effective controls and security regression tests.
+8. Open/accepted risks are logged with proper status and decision-makers.
+9. Threat models, requirement baselines, SIEM/runbooks, and CI were updated where needed.
+10. Ongoing monitoring and re-review triggers exist to detect recurrence.
 
-### 26.3. Evidence matrix
+### 26.3. Evidence Matrix
 
-| Evidence ID | Hiện vật | Hỗ trợ kết luận | Giới hạn |
-| --- | --- | --- | --- |
-| `EV-LL-01` | Incident record và status/change history | Sự cố/điểm quyết định được ghi | Không tự chứng minh diễn biến kỹ thuật |
-| `EV-LL-02` | Source logs, forensic metadata và evidence manifest | Timeline và impact analysis | Có thể có retention/coverage gaps |
-| `EV-LL-03` | Decision log và post-incident interview notes | Nhóm biết gì, quyết định gì | Hồi tưởng có thể lệch |
-| `EV-LL-04` | Causal graph/RCA được review | Lý do đề xuất actions | Giả thuyết cần evidence |
-| `EV-LL-05` | Control coverage assessment | Prevention/detection/response/recovery gaps | Không bao phủ mọi threat path |
-| `EV-LL-06` | Action register + owner/priority/due | Có kế hoạch cải tiến có trách nhiệm | Kế hoạch chưa là kết quả |
-| `EV-LL-07` | Code/IaC change và approval | Fix được đề xuất/quản trị | Chưa chứng minh đã deploy |
-| `EV-LL-08` | Positive/negative regression test và runtime readback | Control hoạt động trong scope test | Có thể khác môi trường đích |
-| `EV-LL-09` | Logging canary, SOC detection/runbook drill | Khả năng phát hiện/response cải thiện | Chỉ kịch bản được thử |
-| `EV-LL-10` | Updated threat model/requirements | Bài học ảnh hưởng design controls | Không tự chứng minh enforcement |
-| `EV-LL-11` | Exception/risk register | Residual risks có owner và hạn | Risk acceptance không là fix |
-| `EV-LL-12` | Action closure reviews + recurrence monitoring | Cải tiến được verify và theo dõi | Không bảo đảm không còn biến thể khác |
+| Evidence ID | Artifact | Supports Conclusion | Limitations |
+|---|---|---|---|
+| `EV-LL-01` | Incident record and status/change history | Incident/decision points recorded | Does not itself prove technical timeline |
+| `EV-LL-02` | Source logs, forensic metadata, evidence manifest | Timeline and impact analysis | Retention/coverage gaps may exist |
+| `EV-LL-03` | Decision logs and post-incident interview notes | What team knew and decided | Recollections may be biased |
+| `EV-LL-04` | Reviewed causal graph/RCA | Rationale for proposed actions | Hypotheses require evidence |
+| `EV-LL-05` | Control coverage assessment | Prevention/detection/response/recovery gaps | Does not cover every threat path |
+| `EV-LL-06` | Action register + owner/priority/due date | Accountable improvement plan exists | Plans are not outcomes yet |
+| `EV-LL-07` | Code/IaC changes and approvals | Fixes proposed/governed | Does not prove deployment |
+| `EV-LL-08` | Positive/negative regression tests and runtime readbacks | Controls operate in test scope | May differ from target environment |
+| `EV-LL-09` | Logging canaries, SOC detection/runbook drills | Detection/response capability improved | Only tested scenarios covered |
+| `EV-LL-10` | Updated threat models/requirements | Lessons influence design controls | Does not prove runtime enforcement |
+| `EV-LL-11` | Exception/risk register | Residual risks have owners and expiries | Risk acceptance is not a fix |
+| `EV-LL-12` | Action closure reviews + recurrence monitoring | Improvements verified and tracked | Does not guarantee zero other variants |
 
-### 26.4. Traceability từ incident tới assurance
+### 26.4. Traceability from Incident to Assurance
 
 ```mermaid
 flowchart LR
@@ -954,186 +954,186 @@ flowchart LR
     M --> C
 ```
 
-Điểm quan trọng là **không nhảy từ “PIR approved” trực tiếp tới “risk eliminated”**. Claim loại bỏ rủi ro chỉ có cơ sở khi những điều kiện cần đã được khắc phục và evidence đủ cho đúng phạm vi.
+Crucially, **never jump straight from "PIR approved" to "risk eliminated."** Risk-elimination claims are substantiated only when necessary conditions are remediated and evidence suffices for the exact scope.
 
-## 27. Khả năng tái diễn và vòng kiểm chứng dài hạn
+## 27. Recurrence Potential and Long-Term Verification Loops
 
-Một hệ thống có thể pass test vào ngày fix nhưng tái diễn sau upgrade, thay kiến trúc hoặc sao chép code pattern sang dịch vụ khác.
+A system may pass tests on patch day yet regress after upgrades, architecture changes, or copying code patterns to another service.
 
-### 27.1. Thiết lập recurrence trigger
+### 27.1. Setting Recurrence Triggers
 
-- Bất kỳ incident/finding cùng class xuất hiện ở service khác.
-- Một security regression test chuyển sang FAIL.
-- Worker IAM/bucket policy vượt baseline.
-- Event schema hoặc SIEM rule không còn nhận diện condition.
-- Service/queue/worker mới không có authorization contract.
-- Build/release khác digest được retest nhưng chưa có evidence tương đương.
-- Incident runbook không thể thực hiện trong tabletop.
-- Exception hết hạn hoặc control bù bị tắt.
-- Logging source mất coverage hoặc alert canary thất bại.
-- Tenant data model/chia sẻ tài nguyên thay đổi.
+- Any incident/finding of the same class appears in another service.
+- A security regression test flips to FAIL.
+- Worker IAM/bucket policies drift beyond baseline.
+- Event schemas or SIEM rules stop matching the condition.
+- New service/queue/worker lacks an authorization contract.
+- A different build/release digest needs retesting without equivalent evidence.
+- Incident runbook fails execution during a tabletop.
+- An exception expires or a compensating control is disabled.
+- Logging sources lose coverage or alert canaries fail.
+- Tenant data models or resource sharing change.
 
-### 27.2. Thời hạn review tùy risk
+### 27.2. Risk-Based Review Cadence
 
-Những control trọng yếu có thể được recheck ở release gate hoặc theo thay đổi cấu hình; những cải tiến tổ chức cần tabletop định kỳ. Lịch recheck phải dựa trên risk/volatility, không gán con số chung chỉ để báo “đã tuân thủ”.
+Critical controls can be rechecked at release gates or configuration changes; organizational improvements need periodic tabletops. Recheck schedules must reflect risk/volatility rather than picking an arbitrary number just to report "compliant."
 
-### 27.3. Action “verified” có thể mở lại
+### 27.3. "Verified" Actions Can Reopen
 
-Nếu evidence mới cho thấy fix chỉ áp ở staging, chưa áp ở region khác hoặc đã drift, cần mở lại finding/action theo quy trình. **Closure là một kết luận có điều kiện theo thời gian và phạm vi**, không phải trạng thái bất biến.
+If new evidence reveals a fix reached only staging, missed another region, or drifted, reopen the finding/action per procedure. **Closure is a conclusion conditional on time and scope**, never an immutable state.
 
-## 28. Tình huống thực hành và hướng giải
+## 28. Practice Scenarios and Solutions
 
-### Tình huống A — PIR kết luận do “sai sót con người”
+### Scenario A — PIR Concludes "Human Error"
 
-Một responder dùng nhầm credential lúc containment. Báo cáo kết luận “cần cẩn thận hơn”. Có vấn đề gì?
+A responder used the wrong credential during containment. The report concludes "be more careful." Is there a problem?
 
-**Có.** Phải điều tra vì sao credential cùng tên, quyền và môi trường dễ nhầm, có confirmation prompt, least privilege, emergency runbook và safe test không. Đề xuất cải tiến công cụ và quy trình, không chỉ quy lỗi cá nhân.
+**Yes.** Investigate why identically named credentials, privileges, and environments were easy to confuse, and check confirmation prompts, least privilege, emergency runbooks, and safe tests. Propose tooling and process fixes rather than blaming an individual.
 
-### Tình huống B — Đóng action sau PR merge
+### Scenario B — Closing Action Upon PR Merge
 
-Một pull request đã thêm authorization check ở worker nhưng image production chưa được thay. Action được đánh dấu verified. Hợp lệ không?
+A pull request added an authorization check in the worker, yet production images were not replaced. The action is marked verified. Valid?
 
-**Không.** PR merge chỉ là evidence của thay đổi source. Closure yêu cầu deployment đúng artifact/config và positive/negative test trên phạm vi được phê duyệt.
+**No.** PR merge is only evidence of source change. Closure requires deploying the exact artifact/config and running positive/negative tests across approved scope.
 
-### Tình huống C — Missing logs được xem là không có impact
+### Scenario C — Missing Logs Treated as Zero Impact
 
-Không tìm thấy object-storage access event trong khoảng incident, nhưng data-access logging đã tắt trước đó. Có thể kết luận không có object bị đọc không?
+No object-storage access events appeared during the incident window, yet data-access logging had been disabled earlier. Can we conclude zero objects were read?
 
-**Không.** Đây là logging coverage gap. Phải nêu phần chưa biết và tìm evidence bổ trợ có thẩm quyền, không suy ra không có hành vi.
+**No.** This is a logging coverage gap. State unknowns and seek authorized corroborating evidence rather than inferring no activity occurred.
 
-### Tình huống D — Sửa API nhưng quên worker
+### Scenario D — Fixed API, Forgot Worker
 
-API chặn cross-tenant request; queue vẫn có job cũ, worker xử lý bằng quyền rộng. Điều này nói gì về Lessons learned?
+The API blocks cross-tenant requests; old jobs remain in the queue, and the worker processes them with broad permissions. What does this tell Lessons learned?
 
-**Fix mới chưa bảo vệ toàn trust boundary.** Cần kiểm tra worker authorization, queued jobs, retry, output links và test end-to-end. Bài học nên nâng thành requirement cho các async workflows.
+**The new fix failed to protect the full trust boundary.** Check worker authorization, queued jobs, retries, output links, and end-to-end tests. Elevate the lesson into a requirement across async workflows.
 
-### Tình huống E — Containment nhanh nhờ một người
+### Scenario E — Fast Containment Thanks to One Person
 
-Một SRE quen hệ thống dừng toàn bộ export trong vài phút. Nhóm đánh dấu response thành công và không cần action. Có nên không?
+An experienced SRE halted all exports in minutes. The team marks response successful and files no actions. Advisable?
 
-**Chưa đủ.** Ghi nhận điều làm tốt, nhưng cần kiểm tra backup on-call, permission và runbook để không phụ thuộc vào một người hoặc một ca trực.
+**Insufficient.** Credit what worked, yet inspect backup on-call, permissions, and runbooks so response does not depend on one person or one shift.
 
-### Tình huống F — Nhiều incident giống nhau ở nhiều team
+### Scenario F — Similar Incidents Across Multiple Teams
 
-Ba dịch vụ khác nhau gặp lỗi vì tin tenant ID từ message payload. Mỗi PIR đã có một fix riêng. Chương trình Lessons learned nên làm gì?
+Three different services suffered bugs trusting tenant IDs from message payloads. Each PIR produced its own local fix. What should the Lessons learned program do?
 
-**Nhận diện systemic pattern** và thực hiện cross-service sweep, threat-model template, security contract và regression suite chung. Không chỉ xử lý từng incident như sự kiện độc lập.
+**Identify the systemic pattern** and execute a cross-service sweep, shared threat-model templates, security contracts, and a unified regression suite—rather than treating incidents as isolated events.
 
-### Tình huống G — Thời gian phát hiện giảm nhưng lỗ hổng vẫn tái diễn
+### Scenario G — Faster Detection While Vulnerability Recurs
 
-MTTD giảm một nửa sau khi thêm rule, nhưng cùng class lỗi xuất hiện ở worker khác. Thành công chưa?
+MTTD dropped by half after adding rules, yet the same defect class appeared in another worker. Success?
 
-**Có cải tiến detection nhưng preventive control còn thiếu.** Cần phân biệt outcome, tiếp tục sửa nguyên nhân hệ thống và đo recurrence/coverage.
+**Detection improved, yet preventive controls remain missing.** Distinguish outcomes, continue fixing systemic causes, and track recurrence/coverage.
 
-### Tình huống H — Tabletop không có kỹ năng vận hành
+### Scenario H — Tabletop Exposes Missing Operational Skills
 
-Runbook ghi “thu hồi mọi link export”, nhưng người trực không đủ quyền và không biết công cụ nào dùng. Có thể đóng action “runbook updated” không?
+The runbook states "revoke all export links," yet on-call lacked permissions and did not know which tool to use. Can action "runbook updated" close?
 
-**Không nếu acceptance criteria đòi hỏi khả năng thực thi.** Cần phân quyền, tool, diễn tập và xác minh đường thu hồi với dữ liệu test.
+**No, if acceptance criteria require executability.** Provision permissions, tooling, drills, and verify revocation paths with test data.
 
-### Tình huống I — Review quá sớm rồi coi giả thuyết là sự thật
+### Scenario I — Premature Review Treats Hypothesis as Fact
 
-PIR ngày đầu suy rằng user cuối đã truy cập toàn bộ documents; điều tra ngày sau cho thấy chỉ output metadata được tạo. Phải làm gì?
+Day-1 PIR inferred the end user accessed all documents; day-2 investigation showed only output metadata was generated. What must happen?
 
-Cập nhật báo cáo có version, phân biệt giả thuyết và confirmed impact, điều chỉnh risk/action theo evidence. Không âm thầm chỉnh văn bản cũ.
+Issue a versioned report update distinguishing hypotheses from confirmed impact, and adjust risks/actions per evidence. Never silently edit the old text.
 
-### Tình huống J — Một giải pháp “đào tạo thêm” được gắn Critical
+### Scenario J — "More Training" Marked Critical
 
-Sau lỗ hổng IAM, action duy nhất là tổ chức một buổi đào tạo kiến thức least privilege. Có đủ không?
+After an IAM flaw, the sole action is holding a least-privilege awareness session. Sufficient?
 
-**Không.** Đào tạo có thể bổ trợ nhưng cần sửa effective permissions, policy-as-code, review quyền và test allowed/denied. Acceptance criteria phải kiểm chứng được.
+**No.** Training can supplement, yet effective permissions, policy-as-code, privilege reviews, and allowed/denied tests must be fixed. Acceptance criteria must be verifiable.
 
-### Tình huống K — Fix gây gián đoạn kinh doanh
+### Scenario K — Fix Causes Business Disruption
 
-Nhóm giảm quyền worker đột ngột trên production khiến export hợp lệ hỏng và phải khôi phục rule cũ. Lessons learned là gì?
+The team abruptly restricted worker permissions in production, breaking legitimate exports and forcing a rollback to old rules. What is the lesson?
 
-Cần xét **availability risk của remediation**, làm rõ connectivity/permission matrix, test positive business paths, rollout có kiểm soát và contingency/rollback. Không vì thế bỏ luôn least privilege.
+Evaluate **remediation availability risk**, clarify connectivity/permission matrices, test positive business paths, roll out controlledly, and plan contingencies/rollbacks—without abandoning least privilege.
 
-### Tình huống L — Sự cố liên quan vendor nhưng không có bằng chứng
+### Scenario L — Vendor-Related Incident Lacking Evidence
 
-Một SaaS vendor cung cấp log bị hạn chế và team suy đoán incident do họ. Có thể ghi vendor là root cause không?
+A SaaS vendor supplied limited logs and the team suspects the vendor caused the incident. Can the vendor be listed as root cause?
 
-**Không khi thiếu evidence.** Cần phân biệt inherited controls, provider reports, contractual audit rights và unknowns. Chỉ kết luận trong phạm vi có căn cứ; action có thể gồm khả năng cung cấp log, SLA và giám sát bên mình.
+**No, without evidence.** Distinguish inherited controls, provider reports, contractual audit rights, and unknowns. Conclude strictly within substantiated bounds; actions may target log availability, SLAs, and customer-side monitoring.
 
-### Tình huống M — Accepted risk được đánh dấu fixed
+### Scenario M — Accepted Risk Marked Fixed
 
-Một tính năng không thể sửa sớm, risk owner phê duyệt ngoại lệ 30 ngày với control bù. Tracker chuyển finding thành “verified fixed”. Đúng không?
+A feature cannot be fixed soon; the risk owner approves a 30-day exception with compensating controls. The tracker marks the finding "verified fixed." Correct?
 
-**Không.** Trạng thái phải là accepted/mitigated có hạn tùy policy, không đồng nghĩa fixed. Ghi owner, expiry, monitoring và kế hoạch hoàn tất.
+**No.** Status must reflect time-bound accepted/mitigated per policy, never fixed. Record owner, expiry, monitoring, and completion plans.
 
-### Tình huống N — Báo cáo chứa token và dữ liệu khách hàng
+### Scenario N — Report Embeds Tokens and Customer Data
 
-Một PIR đính kèm raw HTTP requests và object contents nhằm chứng minh impact; tài liệu được chia sẻ cho toàn đội. Có rủi ro gì?
+A PIR attaches raw HTTP requests and object contents to prove impact, then shares the doc with the whole team. What is the risk?
 
-**Có nguy cơ tạo lộ dữ liệu thứ cấp.** Cần redact/minimize, bảo vệ raw evidence trong kho phân quyền, ghi retention và sử dụng refs. Không cần mọi thành viên xem nội dung khách hàng để hiểu failure mode.
+**Creates secondary data exposure.** Redact/minimize, protect raw evidence in restricted vaults, record retention, and use refs. Not every team member needs raw customer contents to understand failure modes.
 
-### Tình huống O — Incident đã resolved nhưng actions còn mở
+### Scenario O — Incident Resolved While Actions Stay Open
 
-Khôi phục dịch vụ và đóng incident, song action cập nhật detector và kiểm tra sibling services chưa xong. Có được ghi PIR hoàn thành không?
+Services recovered and the incident closed, yet updating detectors and checking sibling services remain incomplete. Can the PIR be marked done?
 
-Có thể đóng **tài liệu review** theo quy trình riêng, nhưng phải giữ **action register, risk và owner đang mở**, không xóa follow-up. Tránh gộp trạng thái incident/PIR/action thành một “DONE” mơ hồ.
+The **review document** may close per separate workflow while keeping the **action register, risks, and owners open**—never deleting follow-up. Avoid merging incident/PIR/action statuses into one vague "DONE."
 
-### Tình huống P — Security test chỉ có negative case
+### Scenario P — Security Test Has Negative Cases Only
 
-Sau fix, test user B tải tài liệu A bị từ chối; nhưng service đang down, cả user A cũng không tải được. Test đã chứng minh authorization đúng chưa?
+Post-fix, a test for user B downloading A's doc gets denied; however, the service was down and user A could not download either. Did the test prove authorization works?
 
-**Chưa.** Cần positive control xác nhận A có quyền thực hiện và hệ thống hoạt động, rồi negative test B bị chặn. Failure không phải lúc nào chứng minh deny.
+**No.** Positive controls must confirm A succeeds while the system operates, alongside negative tests blocking B. Failures do not always prove denial.
 
-### Tình huống Q — Sửa một cluster nhưng quên DR
+### Scenario Q — Fixed One Cluster, Forgot DR
 
-Production cluster chính có fix và audit; DR cluster giữ worker version cũ. Báo cáo ghi “toàn bộ hệ thống đã an toàn”. Hợp lệ không?
+The primary production cluster received fixes and audits; the DR cluster kept the old worker version. The report declares "all systems safe." Valid?
 
-**Không.** Phải xét region/DR scope, deployment lineage và verify tương ứng, hoặc công khai vùng chưa được kiểm chứng.
+**No.** Account for region/DR scope, deployment lineage, and matching verification—or explicitly disclose unverified zones.
 
-### Tình huống R — Không có incident mới nên action rất hiệu quả
+### Scenario R — Zero New Incidents Equals Effective Action
 
-Sau khi bật alert, không có incident trong một tuần. Nhóm kết luận đã loại bỏ hoàn toàn rủi ro. Có đủ không?
+One week after enabling alerts, zero incidents occurred. The team concludes risk is completely eliminated. Sufficient?
 
-**Không.** Cần test scenarios, source-health canary, evidence hiệu lực của control, độ bao phủ và theo dõi dài hơn theo risk. Không có sự cố được báo không chứng minh không còn đường khai thác.
+**No.** Test scenarios, source-health canaries, control effectiveness evidence, coverage, and longer risk-aligned observation are needed. Zero reported incidents never proves zero remaining exploit paths.
 
-## 29. Checklist Lessons learned
+## 29. Lessons Learned Checklist
 
-- [ ] Đã xác định incident/PIR ID, owner, scope và confidentiality.
-- [ ] Có quy tắc chỉ chia sẻ evidence cho người được phép.
-- [ ] Hoạt động response vẫn được ưu tiên khi nguy cơ chưa ổn định.
-- [ ] Timeline phân biệt event time, detection time và decision time.
-- [ ] Mỗi mốc quan trọng có evidence refs hoặc confidence/unknown rõ.
-- [ ] Bảo toàn log, audit, deployment/config state và decision log theo policy.
-- [ ] Không coi thiếu log là bằng chứng không xảy ra hành vi.
-- [ ] Phỏng vấn người liên quan không theo hướng đổ lỗi.
-- [ ] Ghi nhận control/quyết định đã hoạt động tốt và vì sao.
-- [ ] Có causal model gồm technical, process, organizational factors.
-- [ ] Phân biệt triggering event, root/contributing causes và blast-radius gaps.
-- [ ] Đánh giá prevention, detection, containment, recovery và communications.
-- [ ] Cập nhật impact assessment khi có evidence mới.
-- [ ] Không lưu raw secret/customer data trong PIR công khai nội bộ.
-- [ ] Có requirement/control mapping và affected trust boundaries.
-- [ ] Mỗi finding có priority, owner và evidence.
-- [ ] Corrective/preventive/detective/recovery actions được tách khi cần.
-- [ ] Mỗi action có tiêu chí nghiệm thu, deadline và dependencies.
-- [ ] Actions không đóng chỉ vì ticket/PR đã merge.
-- [ ] Có test positive và negative cho hành vi lỗi.
-- [ ] Có test background jobs/retries/async khi incident liên quan.
-- [ ] Retest gắn đúng artifact digest, config và environment.
-- [ ] Có logging/detection canary và source coverage verification.
-- [ ] Có incident runbook/tabletop/drill cho response gap.
-- [ ] Có risk acceptance được duyệt, có hạn cho việc chưa sửa.
-- [ ] Có cross-service sweep nếu lỗi mang tính hệ thống.
-- [ ] Threat model, requirements và control baseline được cập nhật phù hợp.
-- [ ] Có kế hoạch giám sát recurrence/drift và recheck triggers.
-- [ ] PIR report nêu known unknowns, evidence limitations và residual risk.
-- [ ] Các phiên bản báo cáo thay đổi có audit/history.
-- [ ] Assurance claim không vượt phạm vi evidence.
-- [ ] Đã chọn người verify độc lập hoặc review thích hợp đối với critical fixes.
-- [ ] PIR và action register được phân biệt trạng thái rõ ràng.
-- [ ] Bài học đã được chia sẻ cho đúng audience mà không lộ dữ liệu nhạy cảm.
+- [ ] Incident/PIR ID, owner, scope, and confidentiality defined.
+- [ ] Rules restrict sharing evidence strictly to authorized personnel.
+- [ ] Active response remained prioritized while hazards were unstabilized.
+- [ ] Timeline separates event time, detection time, and decision time.
+- [ ] Each major milestone carries evidence refs or clear confidence/unknown tags.
+- [ ] Logs, audits, deployment/config states, and decision logs preserved per policy.
+- [ ] Missing logs never treated as proof that behavior did not occur.
+- [ ] Participant interviews conducted blamelessly.
+- [ ] Controls/decisions that worked well—and why—recorded.
+- [ ] Causal model spans technical, process, and organizational factors.
+- [ ] Triggering events, root/contributing causes, and blast-radius gaps distinguished.
+- [ ] Prevention, detection, containment, recovery, and communications evaluated.
+- [ ] Impact assessment updated as new evidence emerged.
+- [ ] No raw secrets/customer data stored in internal broad-access PIRs.
+- [ ] Requirement/control mappings and affected trust boundaries documented.
+- [ ] Each finding has priority, owner, and evidence.
+- [ ] Corrective/preventive/detective/recovery actions separated as needed.
+- [ ] Each action has acceptance criteria, deadline, and dependencies.
+- [ ] Actions never closed solely because tickets/PRs merged.
+- [ ] Positive and negative tests exist for defective behavior.
+- [ ] Background jobs/retries/async paths tested when relevant.
+- [ ] Retests tie to exact artifact digests, configs, and environments.
+- [ ] Logging/detection canaries and source coverage verification exist.
+- [ ] Incident runbooks/tabletops/drills address response gaps.
+- [ ] Approved, time-bound risk acceptances exist for unfixed items.
+- [ ] Cross-service sweep conducted if the defect is systemic.
+- [ ] Threat model, requirements, and control baseline updated appropriately.
+- [ ] Recurrence/drift monitoring and recheck triggers planned.
+- [ ] PIR report states known unknowns, evidence limitations, and residual risk.
+- [ ] Report revisions maintain audit/version history.
+- [ ] Assurance claims stay within evidence bounds.
+- [ ] Independent verifiers or appropriate reviews assigned for critical fixes.
+- [ ] PIR and action register statuses clearly separated.
+- [ ] Lessons shared with right audiences without leaking sensitive data.
 
-## 30. Kết luận
+## 30. Conclusion
 
-**Lessons learned** là giai đoạn biến kinh nghiệm ứng cứu thành khả năng bảo mật tốt hơn. Một post-incident review đáng tin không chỉ kể lại sự cố hay ghi tên người xử lý; nó **tái dựng timeline bằng chứng, phân tích các yếu tố kỹ thuật và hệ thống, xác định control đã thất bại hoặc đã giúp giảm tác động, chuyển kết luận thành action có owner và tiêu chí nghiệm thu, rồi kiểm chứng kết quả**.
+**Lessons learned** is the phase that converts response experience into stronger security capability. A credible post-incident review does not merely recount events or list responders; it **reconstructs an evidence-backed timeline, analyzes technical and systemic factors, identifies which controls failed or mitigated damage, turns conclusions into actions with owners and acceptance criteria, and verifies outcomes**.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, giá trị của Lessons learned nằm ở việc cập nhật **threat model, security requirements, control baseline, regression tests, detection rules, runbooks, risk register và assurance evidence**. Một bản sửa đã merge hoặc một tài liệu PIR đã duyệt chưa đủ để tuyên bố rủi ro đã được loại bỏ. Mọi kết luận phải gắn với tài sản, môi trường, phiên bản, thời gian và bằng chứng; những điểm chưa biết phải được công bố minh bạch.
+In **SECURITY_SECURITY_ASSURANCE**, the value of Lessons learned lies in updating **threat models, security requirements, control baselines, regression tests, detection rules, runbooks, risk registers, and assurance evidence**. A merged patch or an approved PIR document never suffices to declare risk eliminated. Every conclusion must anchor to specific assets, environments, versions, timestamps, and evidence; unknowns must be disclosed transparently.
 
-Sự cố có thể không tránh được hoàn toàn, nhưng tổ chức có thể học để **ngăn đúng lớp lỗi tái diễn, phát hiện sớm hơn, giới hạn blast radius, phục hồi an toàn hơn và ra quyết định với mức độ chắc chắn rõ ràng**.
+Incidents may not be 100% avoidable, yet organizations can learn to **prevent exact defect classes from recurring, detect earlier, shrink blast radii, recover more safely, and make decisions with explicit certainty levels**.
 
-**Một bài học từ incident chỉ thực sự hoàn thành khi hành động cải tiến đã được xác minh bằng bằng chứng, có người chịu trách nhiệm duy trì và có cơ chế phát hiện nếu cùng điều kiện nguy hiểm xuất hiện trở lại.**
+**An incident lesson is truly complete only when improvement actions are verified with evidence, assigned an owner to sustain, and backed by mechanisms to detect if those same dangerous conditions reappear.**

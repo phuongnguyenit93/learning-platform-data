@@ -1,41 +1,41 @@
-# Bằng chứng packet capture trong điều tra: thu thập, bảo toàn, phân tích và kết luận có căn cứ
+# Packet Capture Evidence in Investigations: Collection, Preservation, Analysis, and Grounded Conclusions
 
-## 1. Vì sao packet capture được sử dụng làm bằng chứng?
+## 1. Why Is Packet Capture Used as Evidence?
 
-Khi xảy ra sự cố mạng, một dashboard có thể ghi “TCP timeout”, firewall báo `ALLOW` và IDS phát một alert, nhưng các thông tin đó chưa chắc đủ để trả lời **thực tế những gói tin nào đã đi qua điểm quan sát**. Một bản **packet capture** (bắt gói) cung cấp các packet hoặc phần packet mà cảm biến ghi nhận, cùng metadata như thời điểm, giao diện thu thập và độ dài gói khi định dạng/công cụ hỗ trợ. Đây là nguồn bằng chứng có ích để kiểm tra lại các giả thuyết về **DNS, TCP, UDP, ICMP, TLS, routing, retransmission, handshake, protocol anomalies và trao đổi dữ liệu**.
+During a network incident, a dashboard may report "TCP timeout," a firewall log `ALLOW`, and an IDS emit an alert, yet none of those definitively answers **which exact packets actually traversed an observation point**. A **packet capture** supplies packets or partial packets recorded by a sensor alongside metadata such as timestamps, capture interface, and packet lengths where formats/tools support. This provides actionable evidence to test hypotheses regarding **DNS, TCP, UDP, ICMP, TLS, routing, retransmissions, handshakes, protocol anomalies, and data exchanges**.
 
-Ví dụ trong một sự cố giả định:
+Hypothetical incident example:
 
 ```text
-10:03:11  Monitoring: API báo timeout khi gọi payment provider.
-10:03:12  Firewall: rule cho phép TCP/443 đến địa chỉ provider.
-10:03:12  PCAP tại client: SYN được gửi, không thấy SYN-ACK trả về.
-10:03:13  PCAP tại gateway: SYN đi ra khỏi interface uplink.
-10:03:14  Provider-side logs: chưa tìm thấy request tương ứng.
+10:03:11  Monitoring: API reports timeout calling payment provider.
+10:03:12  Firewall: rule permits TCP/443 to provider address.
+10:03:12  Client PCAP: SYN emitted, no returning SYN-ACK seen.
+10:03:13  Gateway PCAP: SYN exits uplink interface.
+10:03:14  Provider-side logs: no matching request found.
 ```
 
-Từ PCAP tại client **có thể xác nhận** đã quan sát một số TCP SYN và chưa thấy SYN-ACK trong phạm vi capture; **chưa thể khẳng định** nhà cung cấp đã nhận SYN hay đã chủ động chặn nếu không có bằng chứng từ đường mạng/đích. Sự phân biệt đó làm nên giá trị của điều tra có kỷ luật.
+From the client PCAP, you **can confirm** several TCP SYNs were observed and no SYN-ACK appeared within capture scope; you **cannot yet assert** the provider received SYN or actively blocked it without path/destination evidence. Drawing that line is the core of disciplined investigation.
 
-**Bằng chứng packet capture** là tập hợp packet records và metadata được tạo, thu thập, lưu giữ, bảo vệ và phân tích theo một quy trình có thể kiểm tra lại. PCAP không tự động là “sự thật đầy đủ của toàn mạng”; nó chỉ phản ánh **những gì cảm biến tại điểm đo nhìn thấy trong điều kiện cụ thể**.
+**Packet capture evidence** is a set of packet records and metadata generated, collected, stored, protected, and analyzed under an auditable workflow. PCAP is not automatically "the complete truth of the entire network"; it reflects **only what a specific sensor observed under specific conditions**.
 
-Trong phạm vi **SECURITY_NETWORK_SECURITY**, bài này kết nối kiến thức **TCP/IP, phân đoạn, firewall, VPN, DNS, TLS, IDS/IPS, giám sát mạng và hạ tầng cloud/Kubernetes** với công việc ứng phó sự cố.
+Within **SECURITY_NETWORK_SECURITY**, this lesson connects **TCP/IP, segmentation, firewalls, VPNs, DNS, TLS, IDS/IPS, network monitoring, and cloud/Kubernetes networking** directly to incident response.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **packet evidence, flow logs, IDS alert, application log và host/process evidence**.
-2. Lập kế hoạch capture có **phạm vi, quyền hạn, thời gian, giao diện và tiêu chí dừng**.
-3. Hiểu các giới hạn do **SPAN/TAP, offload, asymmetric routing, snaplen, capture drops, timestamp và TLS/QUIC encryption**.
-4. Bảo toàn PCAP/PCAPNG với **hash, chain of custody, read-only working copy, retention và access controls**.
-5. Sử dụng **tcpdump, Wireshark, TShark, editcap/capinfos** ở mức phòng vệ và điều tra được ủy quyền.
-6. Phân tích DNS, ARP/ND, TCP, UDP/ICMP, TLS và HTTP/QUIC trong giới hạn bằng chứng.
-7. Tương quan packet với **NAT, proxy, VPN, IAM, EDR, Kubernetes/CNI, SIEM và log ứng dụng**.
-8. Viết kết luận phân biệt **observed, corroborated, inferred, unknown** cùng độ tin cậy.
+1. Distinguish **packet evidence, flow logs, IDS alerts, application logs, and host/process evidence**.
+2. Plan captures with defined **scope, authorization, timeframe, interfaces, and stop criteria**.
+3. Understand limitations imposed by **SPAN/TAP, offloads, asymmetric routing, snaplen, capture drops, timestamps, and TLS/QUIC encryption**.
+4. Preserve PCAP/PCAPNG with **hashes, chain of custody, read-only working copies, retention, and access controls**.
+5. Use **`tcpdump`, Wireshark, TShark, `editcap`/`capinfos`** within authorized defensive and investigative scopes.
+6. Analyze DNS, ARP/ND, TCP, UDP/ICMP, TLS, and HTTP/QUIC within evidential limits.
+7. Correlate packets with **NAT, proxies, VPNs, IAM, EDR, Kubernetes/CNI, SIEM, and application logs**.
+8. Write conclusions separating **observed, corroborated, inferred, and unknown**, with explicit confidence levels.
 
-## 2. PCAP là quan sát trực tiếp, nhưng không phải quan sát toàn diện
+## 2. PCAP Is Direct Observation, Not Omniscient Observation
 
-Một gói tin có thể đi qua nhiều nơi:
+A packet traverses multiple locations:
 
 ```mermaid
 flowchart LR
@@ -54,69 +54,69 @@ flowchart LR
     E -. "Observe" .-> S
 ```
 
-Sơ đồ minh họa, không phải topology bắt buộc. Capture ở client có thể thấy packet **trước khi được NIC biến đổi**; capture ở firewall có thể thấy trước/sau NAT; capture ở WAN có thể chỉ thấy **tunnel được mã hóa**; capture ở server có thể thấy một luồng sau cân bằng tải.
+This diagram is illustrative, not a mandatory topology. Client captures can see packets **before NIC transformations**; firewall captures see pre/post-NAT; WAN captures often see only **encrypted tunnels**; server captures see flows behind load balancers.
 
-### 2.1. Phạm vi của một kết luận
+### 2.1. Scope of a Conclusion
 
-| Quan sát | Kết luận phù hợp | Kết luận không đủ căn cứ |
+| Observation | Supported Conclusion | Unsupported Conclusion |
 |---|---|---|
-| SYN xuất hiện trong PCAP client | client stack/sensor đã thấy SYN trong capture | server chắc chắn nhận SYN |
-| SYN-ACK xuất hiện tại client | tại điểm đo có SYN-ACK phù hợp | application đã chấp nhận request |
-| TCP RST trong capture | một RST packet được quan sát | endpoint cuối chắc chắn tự tạo RST nếu còn middlebox |
-| DNS response có A/AAAA | resolver trả địa chỉ theo dữ liệu lúc đó | client nhất định đã kết nối IP này |
-| TLS handshake hoàn thành | giao thức đã hình thành kênh theo quan sát/metadata | chủ thể được quyền đọc mọi dữ liệu |
-| TLS Application Data | có dữ liệu mã hóa được truyền theo giao thức | biết nội dung HTTP nếu không có khóa/endpoint logs |
-| Không thấy packet trong file | sensor không có record đó trong phạm vi capture | packet không tồn tại trên mọi đường |
-| HTTP response trong cleartext PCAP | thấy nội dung HTTP tại điểm đo | user có quyền nghiệp vụ hoặc request không bị proxy sửa |
+| SYN appears in client PCAP | Client stack/sensor observed SYN in capture | Server definitely received SYN |
+| SYN-ACK appears at client | Matching SYN-ACK reached measurement point | Application accepted the request |
+| TCP RST in capture | An RST packet was observed | Destination endpoint definitely generated RST despite middleboxes |
+| DNS response carries A/AAAA | Resolver returned addresses at that time | Client definitely connected to that IP |
+| TLS handshake completed | Protocol formed a channel per metadata | Principal is authorized to read all data |
+| TLS Application Data | Encrypted data transferred per protocol | Knows HTTP contents without keys/endpoint logs |
+| Packet missing from file | Sensor has no record within capture scope | Packet never existed on any path |
+| HTTP response in cleartext PCAP | HTTP contents visible at measurement point | User holds business permission or proxy didn't modify request |
 
-### 2.2. Sự khác nhau giữa packet và hành động nghiệp vụ
+### 2.2. Difference Between Packets and Business Actions
 
-Một flow TCP có thể chứa nhiều HTTP/2 requests; một HTTP request có thể gọi nhiều service và DB operations. **Packet-level evidence xác minh hoạt động giao thức**, trong khi để chứng minh **tác động nghiệp vụ hoặc data exfiltration** còn cần app/DB/SaaS/cloud data-plane audit.
+One TCP flow can carry many HTTP/2 requests; one HTTP request can trigger multiple services and DB operations. **Packet-level evidence verifies protocol activity**, whereas proving **business impact or data exfiltration** requires app/DB/SaaS/cloud data-plane audits.
 
-## 3. Phân cấp giá trị bằng chứng: packet, flow, alert, application
+## 3. Evidence Hierarchy: Packets, Flows, Alerts, Applications
 
-| Loại | Thông tin có thể cung cấp | Giới hạn |
+| Type | Information Provided | Limitations |
 |---|---|---|
-| **Full packet capture** | headers, payload bytes thấy được, packet sequence, timestamps | thiếu traffic nếu sensor sai vị trí hoặc capture drop; TLS mã hóa |
-| **Truncated packet capture** | phần đầu packets đến snaplen; headers thường còn | thiếu payload/trailer, có thể không parse được các lớp sâu |
-| **NetFlow/IPFIX/sFlow** | 5-tuple, volume, times, sampling tùy exporter | không phải packet bytes; sampling/aggregation |
-| **Firewall sessions/logs** | rule/verdict, zone/interface, session state | allow không bảo đảm server nhận/app xử lý |
-| **IDS/IPS alerts** | signature/behavior suspicion và action theo engine | alert không tự xác nhận compromise |
-| **DNS/proxy logs** | tên đích/URL/CONNECT và policy theo khả năng | cache, TLS/QUIC, direct routes, identity spoof |
-| **EDR/process** | tiến trình và execution context | không tự chứng minh packet đi qua một interface |
-| **Application/API audit** | request/action/user/result | có thể thiếu network path, tamper/config risks |
-| **Cloud/SaaS data-plane audit** | resource/object/tenant operations và outcome | không ghi mọi generic TCP packet |
+| **Full packet capture** | Headers, visible payload bytes, packet sequences, timestamps | Misses traffic on wrong vantage or capture drops; TLS encrypted |
+| **Truncated packet capture** | Leading bytes up to snaplen; headers usually intact | Lacks payloads/trailers; may break deep-layer parsing |
+| **NetFlow/IPFIX/sFlow** | 5-tuples, volumes, times, sampling per exporter | No packet bytes; sampling/aggregation |
+| **Firewall sessions/logs** | Rules/verdicts, zones/interfaces, session state | Allow does not ensure server received or app processed |
+| **IDS/IPS alerts** | Signature/behavior suspicion and engine action | Alerts do not automatically confirm compromise |
+| **DNS/proxy logs** | Target names/URLs/CONNECT and policies where visible | Caches, TLS/QUIC, direct bypasses, spoofed headers |
+| **EDR/process** | Processes and execution context | Doesn't prove packets traversed a specific network interface |
+| **Application/API audit** | Request/action/user/outcome | May lack network path; config/tampering risks |
+| **Cloud/SaaS data-plane audit** | Resource/object/tenant operations and results | Does not record generic TCP packets |
 
-**Một kết luận vững chắc thường phối hợp nhiều lớp độc lập.** Nếu PCAP và log ứng dụng mâu thuẫn, cần xem **đồng hồ, NAT, proxy, retries, packet loss, sampling và sensor coverage** trước khi chọn bên nào “đúng”.
+**Strong conclusions combine multiple independent layers.** When PCAPs and application logs conflict, check **clocks, NAT, proxies, retries, packet loss, sampling, and sensor coverage** before deciding which source is "right."
 
-## 4. Nguyên tắc pháp lý, quyền hạn và tính cần thiết
+## 4. Legal, Authorization, and Necessity Principles
 
-Bắt gói có thể thu **thông tin cá nhân, credentials, cookies, email, hồ sơ khách hàng, nội dung API hoặc dữ liệu của bên thứ ba**. Ngay cả metadata như DNS/địa chỉ IP cũng có thể tiết lộ hành vi người dùng và sơ đồ hạ tầng.
+Packet capture can collect **personal data, credentials, cookies, emails, customer records, API payloads, or third-party data**. Even metadata like DNS/IPs exposes user behavior and infrastructure maps.
 
-Trước khi thu thập:
+Before collecting:
 
-- Xác minh **tài sản, mạng, user population và hoạt động thuộc phạm vi được ủy quyền**.
-- Ghi **mục đích điều tra**, nguồn phê duyệt, incident/change ID và owner.
-- Xác định **điểm bắt, filter, snaplen, thời lượng và retention** tối thiểu đủ giải quyết câu hỏi.
-- Hạn chế quyền truy cập và nơi lưu PCAP, bảo vệ bằng **mã hóa và kiểm soát audit**.
-- Cân nhắc **quy định pháp luật, hợp đồng, privacy, thông tin nhạy cảm và quyền của người dùng**.
-- Không vô cớ giải mã TLS hoặc thu cookies/passwords. Chỉ truy cập dữ liệu thô khi có căn cứ và thẩm quyền.
-- Nếu vụ việc cần **forensic/legal hold**, tuân thủ quy trình nội bộ và phối hợp chuyên trách.
+- Verify **assets, networks, user populations, and activities fall within authorized scope**.
+- Document **investigative purpose**, approval source, incident/change ID, and owner.
+- Define minimal **capture points, filters, snaplen, duration, and retention** needed to answer the question.
+- Restrict access and PCAP storage via **encryption and audit controls**.
+- Account for **laws, contracts, privacy rules, sensitive data, and user rights**.
+- Never casually decrypt TLS or collect cookies/passwords. Access raw data only with valid grounds and authority.
+- When **forensic/legal holds** apply, follow internal processes and coordinate with specialized teams.
 
-**Bài học chỉ dùng kịch bản lab, dữ liệu giả và lệnh dành cho hệ thống được cấp phép.** Không chạy capture trên mạng của tổ chức/cá nhân khác hoặc cố thu traffic riêng tư ngoài phạm vi.
+**This lesson uses only lab scenarios, dummy data, and commands for authorized systems.** Never run captures on third-party networks or collect out-of-scope private traffic.
 
-### 4.1. Mục tiêu điều tra quyết định cách lấy bằng chứng
+### 4.1. Investigative Goal Dictates Evidence Granularity
 
-Với lỗi **TCP handshake**, header-only capture có thể đủ. Với lỗi **HTTP payload framing** trong lab chưa mã hóa, có thể cần full packet. Với lưu lượng **TLS Production**, full capture thường vẫn không đọc được nội dung và tăng rủi ro lưu dữ liệu; có thể ưu tiên endpoint/application logs hoặc selective metadata.
+For **TCP handshake** faults, header-only capture often suffices. For **HTTP payload framing** bugs in unencrypted labs, full packets may be needed. For **production TLS**, full capture still hides payloads while raising storage/exposure risks—prefer endpoint/application logs or selective metadata.
 
-## 5. Kế hoạch capture: viết câu hỏi trước khi bấm Start
+## 5. Capture Planning: Write the Question Before Pressing Start
 
-Một capture tốt phải trả lời **một vấn đề cụ thể**:
+A good capture answers **one specific question**:
 
 ```yaml
-# Biểu mẫu học thuật, không phải file cấu hình runtime.
+# Academic template, not a runtime configuration file.
 case_id: IR-NET-LAB-012
-question: "Client gửi SYN nhưng server có nhận không?"
+question: "Client sends SYN, but does the server receive it?"
 authorization: "approved-staging-network-owner"
 network_scope: "segmented test VPC"
 capture_points:
@@ -139,40 +139,40 @@ expected_safeguards:
   - access_audit_enabled
 ```
 
-### 5.1. Sáu câu hỏi trước capture
+### 5.1. Six Pre-Capture Questions
 
-1. **Cần xác nhận điều gì?** Ví dụ kết nối TCP được thiết lập hay không, DNS trả gì?
-2. **Bắt ở đâu?** Client, firewall, TAP/SPAN, proxy, tunnel endpoint hay server?
-3. **Bắt vào lúc nào?** Cửa sổ tương ứng alert/reproduction; đồng hồ đã đồng bộ?
-4. **Bắt cái gì?** Host/subnet/protocol/port/flow, capture filter và snaplen.
-5. **Ai được phép đọc?** Loại dữ liệu và đối tượng có thể lọt vào file.
-6. **Bằng chứng được lưu/bàn giao ra sao?** Hash, storage, retention, chain of custody.
+1. **What must be confirmed?** E.g., did TCP establish, or what did DNS return?
+2. **Where to capture?** Client, firewall, TAP/SPAN, proxy, tunnel endpoint, or server?
+3. **When to capture?** Window matching alert/reproduction; are clocks synced?
+4. **What to capture?** Host/subnet/protocol/port/flow, capture filter, and snaplen.
+5. **Who is authorized to read?** Data types and principals potentially captured in the file.
+6. **How is evidence stored/handed off?** Hashing, storage, retention, chain of custody.
 
-### 5.2. Giới hạn phạm vi có thể giảm dữ liệu
+### 5.2. Scoping Down Reduces Data Exposure
 
-Không nên mặc định `-i any -s 0` trên Production trong thời gian vô hạn. Capture full packet từ mọi giao diện có thể gây **I/O, CPU, disk pressure và thu thập dữ liệu ngoài mục đích**. Nếu chỉ cần 5-tuple/handshake, dùng filter và snaplen có chủ đích; nếu cần không gian quan sát lớn hơn, có phê duyệt và dung lượng đủ.
+Never default to `-i any -s 0` indefinitely in production. Unbounded full captures across all interfaces create **I/O, CPU, disk pressure, and out-of-scope data collection**. Use intentional filters and snaplen for 5-tuples/handshakes; expand only with approvals and capacity.
 
-## 6. Chọn vantage point: host, TAP, SPAN, firewall và tunnel
+## 6. Choosing Vantage Points: Host, TAP, SPAN, Firewall, and Tunnel
 
-| Vị trí | Điểm mạnh | Giới hạn |
+| Vantage | Strengths | Limitations |
 |---|---|---|
-| **Client host** | thấy stack client và giao thức trước/qua một số offloads | không chứng minh packet thực sự ra dây |
-| **Server host** | thấy những gì stack server nhận tại điểm đo | có thể ở sau load balancer/TLS proxy |
-| **Network TAP** | sao chép traffic trên liên kết được gắn đúng, ít phụ thuộc switch mirror config | placement, link speed, full duplex, loss/visibility |
-| **SPAN/mirror port** | triển khai linh hoạt trên switch/cloud mirror | mirror congestion, drops, asymmetric paths, VLAN handling |
-| **Firewall inside/outside** | so trước/sau policy và NAT | không thấy alternate route hoặc app business outcome |
-| **Load balancer/reverse proxy** | thấy client/backend hops, TLS termination context | hai TCP sessions khác nhau, source IP rewritten |
-| **VPN/IPsec endpoint** | có thể quan sát nội bộ sau giải mã tại endpoint được phép | WAN capture thường chỉ thấy encrypted tunnel |
-| **Cloud traffic mirroring** | thu traffic từ interface/tài nguyên có hỗ trợ | cost, filters, packet encapsulation, service limitations |
-| **Kubernetes node/CNI** | gắn Pod/namespace, policy verdict tùy plugin | hostNetwork, same-node, service NAT, offloads |
+| **Client host** | Sees client stack and protocols before/around some offloads | Does not prove packets hit the wire |
+| **Server host** | Sees what server stack receives at capture hook | May sit behind load balancer/TLS proxy |
+| **Network TAP** | Copies link traffic cleanly, independent of switch mirror config | Placement, link speed, full duplex, loss/visibility |
+| **SPAN/mirror port** | Flexible deployment on switches/cloud mirrors | Mirror congestion, drops, asymmetric paths, VLAN handling |
+| **Firewall inside/outside** | Compares pre/post-policy and NAT | Misses alternate routes or app business outcomes |
+| **Load balancer/reverse proxy** | Sees client/backend hops and TLS termination context | Two separate TCP sessions; source IP rewritten |
+| **VPN/IPsec endpoint** | Can inspect inner packets post-decryption at authorized endpoint | WAN captures see only encrypted tunnels |
+| **Cloud traffic mirroring** | Collects traffic from supported interfaces/resources | Cost, filters, encapsulation, service constraints |
+| **Kubernetes node/CNI** | Attaches Pod/namespace and policy verdicts per plugin | `hostNetwork`, same-node, Service NAT, offloads |
 
-### 6.1. SPAN so với TAP
+### 6.1. SPAN vs. TAP
 
-**SPAN** sao chép frames từ nguồn cấu hình sang một cổng/mirror target. Khi nhiều nguồn đổ vào một cổng có bandwidth thấp, có thể **mất gói do oversubscription**. Switch mirror cũng có thể thay VLAN tagging hoặc xử lý một số frames đặc biệt tùy thiết bị.
+**SPAN** duplicates frames from configured sources to a mirror target port. Feeding multiple sources into a lower-bandwidth port risks **packet drops from oversubscription**. Switch mirrors can also alter VLAN tags or special frames depending on hardware.
 
-**TAP** là thiết bị thu thập traffic trên một đoạn liên kết, nhưng **không bảo đảm toàn bộ mạng**: nếu đường đi khác hoặc sensor nhận không đủ throughput vẫn có thể thiếu. Cần đánh giá duplex/aggregation, link speed, physical/logical interfaces và drop stats.
+**TAPs** capture traffic on a specific link segment, yet **never guarantee whole-network coverage**: alternate paths or under-provisioned sensors still drop packets. Evaluate duplex/aggregation, link speed, physical/logical interfaces, and drop stats.
 
-### 6.2. Hai phía NAT hoặc firewall có giá trị đặc biệt
+### 6.2. Both Sides of NAT or Firewall Hold Special Value
 
 ```mermaid
 flowchart LR
@@ -183,59 +183,59 @@ flowchart LR
     F -->|"Capture outside: translated source"| I
 ```
 
-Chỉ biết public source IP sau NAT không đủ xác định host. Khi có quyền, đối chiếu **translation logs, packet tuples, ports, timestamps và gateway/session IDs**.
+Knowing only a post-NAT public source IP cannot identify a specific host. When authorized, correlate **translation logs, packet tuples, ports, timestamps, and gateway/session IDs**.
 
-### 6.3. Path bất đối xứng
+### 6.3. Asymmetric Paths
 
-Request và response có thể đi **những interfaces/regions khác nhau**. Một capture thấy TCP SYN mà không thấy SYN-ACK có thể vì reply **đi đường khác**, không phải server không trả lời. Để kết luận cần capture ở thêm điểm hoặc xác minh routing/session logs.
+Requests and responses can traverse **different interfaces or regions**. A capture showing TCP SYN without SYN-ACK may mean the reply **took another path**, not that the server stayed silent. Concluding requires extra capture points or routing/session logs.
 
-## 7. Bản chất file PCAP và PCAPNG
+## 7. Nature of PCAP and PCAPNG Files
 
-**PCAP (classic pcap)** là định dạng lưu một chuỗi packet records với global header và per-packet headers. Thường lưu **timestamps, captured length và original packet length** cùng packet bytes, theo khả năng định dạng.
+**PCAP (classic pcap)** stores sequential packet records with a global header and per-packet headers, recording **timestamps, captured length, original packet length**, and packet bytes as supported.
 
-**PCAPNG (pcap next generation)** dùng các **blocks** như Section Header Block, Interface Description Block, Enhanced Packet Block và các options có thể mô tả **nhiều interfaces, độ phân giải timestamp, comments, interface metadata hoặc information bổ sung**.
+**PCAPNG (pcap next generation)** uses structured **blocks**—Section Header Block, Interface Description Block, Enhanced Packet Block, and options—describing **multiple interfaces, timestamp resolutions, comments, interface metadata, and extra blocks**.
 
-| Thuộc tính | PCAP classic | PCAPNG |
+| Property | Classic PCAP | PCAPNG |
 |---|---|---|
-| Packet data và timestamps | Có | Có |
-| Link-layer type | Thường ở global header | Per-interface metadata |
-| Nhiều capture interfaces trong một file | Hạn chế theo format | Hỗ trợ rõ hơn |
-| Metadata/options mở rộng | Hạn chế | Linh hoạt |
-| Tương thích công cụ | Rộng, nhưng tùy version | Nhiều công cụ hiện đại hỗ trợ |
-| Forensic suitability | Tùy quy trình bảo toàn | Tùy quy trình bảo toàn |
+| Packet data and timestamps | Yes | Yes |
+| Link-layer type | Typically in global header | Per-interface metadata |
+| Multiple capture interfaces per file | Format-limited | Explicitly supported |
+| Extensible metadata/options | Limited | Flexible |
+| Tool compatibility | Broad, version-dependent | Supported by most modern tools |
+| Forensic suitability | Depends on preservation workflow | Depends on preservation workflow |
 
-**PCAPNG không tự có chain of custody** và **PCAP không tự đáng tin hơn vì phổ biến**. Giá trị chứng cứ nằm ở nguồn, quy trình, completeness, timestamp và integrity. Comments trong PCAPNG cũng có thể bị sửa; không coi chúng là chữ ký bất biến.
+**PCAPNG does not automatically provide chain of custody**, and **classic PCAP is not inherently more trustworthy simply for being older**. Evidentiary value depends on provenance, workflow, completeness, timestamps, and integrity. PCAPNG comments can also be edited—never treat them as immutable signatures.
 
-### 7.1. Link-layer types và decoding
+### 7.1. Link-Layer Types and Decoding
 
-Một PCAP có thể bắt frames Ethernet (thường có Ethernet header), một capture trên loopback/tunnel có thể dùng **cooked capture, raw IP hoặc link-layer format khác**. Parser không nên giả mọi packet bắt đầu bằng 14-byte Ethernet header; kiểm `linktype`/interface metadata.
+A PCAP may hold Ethernet frames, while loopback/tunnel captures use **cooked capture, raw IP, or other link-layer formats**. Parsers must never assume every packet starts with a 14-byte Ethernet header; check `linktype`/interface metadata.
 
-### 7.2. Packet length và captured length
+### 7.2. Packet Length vs. Captured Length
 
-Một packet gốc dài 1.500 bytes nhưng được capture với snaplen 96 bytes có thể hiển thị:
+A 1,500-byte wire packet captured with 96-byte snaplen displays:
 
 ```text
 Original packet length: 1500 bytes
 Captured packet length: 96 bytes
 ```
 
-Không có đủ payload để khẳng định nội dung packet bị cắt. “Missing bytes” có thể **do chủ đích snaplen**, không phải dữ liệu bị xóa sau khi thu.
+Insufficient bytes remain to judge truncated contents. "Missing bytes" reflects **intentional snaplen**, not post-capture tampering.
 
-### 7.3. Định dạng không chứng minh nguồn
+### 7.3. File Format Does Not Prove Origin
 
-Một file có extension `.pcap` hoặc `.pcapng` có thể được **tạo/sửa bởi phần mềm**. Muốn nói “thu từ interface X vào lúc Y” phải có **acquisition record, provenance, logger/source evidence và integrity validation** ngoài tên file.
+A `.pcap` or `.pcapng` file can be **generated or edited by software**. Claiming "collected from interface X at time Y" requires **acquisition records, provenance, collector/source logs, and integrity validation** beyond the file extension.
 
-## 8. Timestamp, clock synchronization và precision
+## 8. Timestamps, Clock Synchronization, and Precision
 
-Trong capture, timestamps thường được gắn tại **vị trí driver/kernel/NIC/hardware hoặc software path** tùy nền tảng. Cần phân biệt:
+In captures, timestamps are applied at the **driver, kernel, NIC, hardware, or software path** depending on platform. Separate:
 
-- **Clock correctness:** đồng hồ sensor đúng thời gian thực không?
-- **Timestamp resolution:** đơn vị lưu (microseconds/nanoseconds...) chứ không tự bảo đảm độ chính xác.
-- **Timestamp accuracy:** sai lệch so với thời điểm packet thực đi qua point.
-- **Ordering:** packets có thể được timestamp gần nhau, qua multicore/queues hoặc nhiều interfaces.
-- **Event time vs analysis time:** thời gian packet được capture khác lúc mở file trong Wireshark.
+- **Clock correctness:** is the sensor clock aligned with real wall-clock time?
+- **Timestamp resolution:** storage granularity (microseconds/nanoseconds), which does not guarantee accuracy.
+- **Timestamp accuracy:** deviation from the exact instant the packet crossed the measurement point.
+- **Ordering:** packets arriving closely across multicore/queues or multiple interfaces.
+- **Event time vs. analysis time:** when packets were captured differs from when Wireshark opened the file.
 
-### 8.1. Cùng flow từ hai sensors không phải cùng timestamp
+### 8.1. Identical Flows Across Two Sensors Carry Different Timestamps
 
 ```text
 Sensor A: 10:00:00.001800 UTC  SYN sent
@@ -243,108 +243,108 @@ Sensor B: 10:00:00.004100 UTC  SYN observed
 Difference: 2.3 ms observed
 ```
 
-Chênh lệch trên **không tự là one-way network latency** nếu clock offset, capture scheduling, mirror buffering chưa được kiểm. Muốn ước tính độ trễ một chiều cần synchronization đủ tốt và hiểu chính xác các điểm capture.
+This difference **is not automatically one-way network latency** until clock offsets, capture scheduling, and mirror buffering are checked. Measuring true one-way delay demands tight synchronization and exact knowledge of capture points.
 
-### 8.2. Timestamp trong Wireshark
+### 8.2. Timestamps in Wireshark
 
-Giao diện có thể hiển thị **absolute, relative, time since previous captured packet hoặc time since previous displayed packet**. Đổi chế độ hiển thị thay đổi con số trên giao diện nhưng không thay packet bytes. Báo cáo nên ghi **UTC absolute timestamps**, timezone, độ phân giải và offset nếu biết.
+The UI displays **absolute, relative, time since previous captured packet, or time since previous displayed packet**. Switching display modes changes rendered numbers without modifying packet bytes. Reports should cite **UTC absolute timestamps**, timezone, resolution, and known offsets.
 
-### 8.3. Những nguyên nhân làm timeline sai
+### 8.3. Causes of Timeline Distortion
 
-- NTP/PTP chưa đồng bộ hoặc VM host time drift.
-- Mirror/packet broker thêm delay.
-- PCAPNG nhiều interfaces có độ phân giải timestamp/time offset khác nhau.
-- File merge/sort được xử lý lại, không giữ thứ tự ban đầu.
-- Chuyển timezone hoặc định dạng ngày tháng sai trong report.
+- Unsynchronized NTP/PTP or VM host clock drift.
+- Delays added by mirrors or packet brokers.
+- Multi-interface PCAPNG with differing timestamp resolutions/offsets.
+- Re-sorted/merged files losing original arrival ordering.
+- Timezone conversion or date formatting mistakes in reports.
 
-Khi cần ghép timestamp từ các nguồn, lưu **raw timestamp, source offset estimate, capture interval, tool/view options và transformation history**.
+When combining multi-source timestamps, preserve **raw timestamps, source offset estimates, capture intervals, tool/view options, and transformation history**.
 
-## 9. Packet loss, snaplen, offloading và dấu hiệu “mất gói” giả
+## 9. Packet Loss, Snaplen, Offloads, and False "Loss" Signals
 
-Capture loss có thể xảy ra ở **NIC, ring buffers, driver, kernel, packet socket, user-space capture, disk, switch SPAN hoặc network mirror**.
+Capture loss occurs at **NICs, ring buffers, drivers, kernels, packet sockets, userspace collectors, disks, switch SPANs, or network mirrors**.
 
-### 9.1. Packet drop counters
+### 9.1. Packet Drop Counters
 
-`tcpdump` thường in thống kê packets captured/received by filter/dropped by kernel, nhưng cách tính tùy platform. Counters **không bao quát mọi điểm mất gói** trước sensor (ví dụ SPAN oversubscription). Không thấy `kernel dropped` không chứng minh capture hoàn chỉnh.
+`tcpdump` reports packets captured, received by filter, and dropped by kernel per platform rules. Counters **miss upstream drops** ahead of the sensor (e.g., SPAN oversubscription). Zero `kernel dropped` does not prove a lossless capture.
 
 ### 9.2. Snaplen
 
-`snaplen` là số bytes tối đa được lưu từ packet. Snaplen nhỏ giảm rủi ro/cost nhưng có thể cắt **TLS handshake metadata, encapsulation layers, HTTP headers hoặc payload**. Khi phân tích, so captured length và original length; ghi giới hạn của dữ liệu truncated.
+`snaplen` caps maximum saved bytes per packet. Small snaplens trim risk/cost, yet can truncate **TLS handshake metadata, encapsulation layers, HTTP headers, or payloads**. Always compare captured length against original length and note truncation limits.
 
-### 9.3. NIC offloading
+### 9.3. NIC Offloading
 
-**Checksum offload, TCP segmentation offload (TSO), generic segmentation offload (GSO), generic receive offload (GRO), large receive offload (LRO)** có thể khiến packet captured trên host **không giống frames trên dây**:
+**Checksum offload, TCP segmentation offload (TSO), generic segmentation offload (GSO), generic receive offload (GRO), and large receive offload (LRO)** cause host-captured packets to **differ from wire frames**:
 
-- Wireshark hiển thị **TCP checksum incorrect** trên packet chuẩn bị NIC offload.
-- Một packet trên host trông dài hơn MTU do segmentation được thực hiện muộn.
-- Receive coalescing làm nhiều wire packets thành một representation.
+- Wireshark flags **TCP checksum incorrect** on outbound packets awaiting NIC offload.
+- Host packets appear larger than MTU before late NIC segmentation.
+- Receive coalescing merges multiple wire packets into one host buffer.
 
-Không kết luận mạng lỗi chỉ từ bad checksum ở host-side capture khi chưa kiểm offload/capture point. **Không tự tắt offload trên Production** để thay đổi cách hiển thị, vì có thể ảnh hưởng hiệu năng.
+Never blame the network from bad checksums in host captures without checking offload settings and capture points. **Never disable production offloads** just to alter display output, as performance can degrade.
 
-### 9.4. VLAN, tunnels và encapsulation
+### 9.4. VLANs, Tunnels, and Encapsulation
 
-Switch/NIC có thể strip/insert **802.1Q tags**. Overlay **VXLAN, Geneve, GRE, IP-in-IP, IPsec, WireGuard** và cloud mirroring có thể tạo nhiều lớp headers. Cần phân biệt **outer/inner tuple** và điểm giải mã/termination, không gán outer gateway IP cho ứng dụng cuối.
+Switches/NICs can strip/insert **802.1Q tags**. Overlays like **VXLAN, Geneve, GRE, IP-in-IP, IPsec, WireGuard**, and cloud mirroring stack headers. Separate **outer/inner tuples** and termination points rather than attributing outer gateway IPs to end applications.
 
-### 9.5. Capture drop khác packet loss trên mạng
+### 9.5. Capture Drops Differ from Network Packet Loss
 
-Nếu một packet không có trong PCAP, đó có thể là **mất khả năng quan sát**. Không tự kết luận packet đã bị mất trên dây. Muốn xác nhận network loss cần xét sender/receiver captures, sequence/ACK, retransmission, routes và sensor integrity.
+A missing packet in PCAP may simply be **lost visibility**. Never automatically claim wire loss. Proving network loss requires sender/receiver captures, sequences/ACKs, retransmissions, routes, and sensor health data.
 
-## 10. Thu thập an toàn bằng tcpdump trên Linux
+## 10. Safe Collection with `tcpdump` on Linux
 
-Những lệnh dưới đây **chỉ dành cho lab, staging hoặc interface/tài sản được ủy quyền**. Không dùng để thu dữ liệu riêng tư ngoài phạm vi. Quyền root/capability capture là quyền nhạy cảm.
+These commands are **strictly for labs, staging, or authorized interfaces/assets**. Never collect out-of-scope private traffic. Root/capture capabilities are sensitive privileges.
 
-### 10.1. Liệt kê interface
+### 10.1. List Interfaces
 
 ```bash
 tcpdump -D
 ```
 
-Tên `eth0` tiếp theo chỉ là ví dụ; xác định interface đúng bằng topology. Không dùng `-i any` làm mặc định vì có thể mở rộng phạm vi và tạo duplicate/cooked link-layer semantics.
+Interface `eth0` below is illustrative; identify the right interface from topology. Avoid defaulting to `-i any`, which widens scope and introduces duplicate/cooked link-layer semantics.
 
-### 10.2. Capture riêng lưu lượng lab
+### 10.2. Capture Scoped Lab Traffic
 
 ```bash
-# Chỉ chạy trên test host/network đã được cấp phép.
-# Lưu phần đầu packet, hạn chế thu payload không cần thiết.
+# Run only on authorized test hosts/networks.
+# Keeps leading bytes, limiting unnecessary payload capture.
 sudo tcpdump -i eth0 -nn -s 128 -U \
   -w incident-lab-client.pcap \
   'host 198.51.100.25 and (tcp or udp or icmp)'
 ```
 
-- `-i eth0` chọn interface.
-- `-nn` tắt name/service resolution khi hiển thị.
-- `-s 128` giới hạn bytes lưu mỗi packet; có thể thiếu headers sâu.
-- `-U` yêu cầu packet-buffered output theo khả năng công cụ/libpcap.
-- `-w` lưu file binary thay vì in payload.
-- Biểu thức trong dấu nháy là **capture filter kiểu libpcap/BPF**.
+- `-i eth0` picks the interface.
+- `-nn` disables name/service resolution in display.
+- `-s 128` caps saved bytes per packet; may omit deep headers.
+- `-U` requests packet-buffered writes where supported.
+- `-w` writes binary file instead of printing payloads.
+- The quoted expression is a **libpcap/BPF capture filter**.
 
-Nếu điều tra được cấp quyền đòi full payload trong môi trường phù hợp, `-s 0` thường yêu cầu snaplen tối đa; việc này cần **privacy/storage review** và không giúp tự giải mã TLS.
+Where authorized investigations require full payloads, `-s 0` requests max snaplen, requiring **privacy/storage review** and still not decrypting TLS.
 
-### 10.3. Kết thúc và ghi thông số
+### 10.3. Stop and Record Metadata
 
-Dừng bằng cơ chế chuẩn, thường Ctrl+C. Lưu **tool/version, command/filter, interface, capture start/end, thống kê captured/received/dropped, time sync health và network path context**. Chỉ hash file **sau khi capture đã đóng và ổn định**.
+Stop cleanly (typically Ctrl+C). Record **tool/version, command/filter, interface, start/end UTC, captured/received/dropped stats, time-sync health, and path context**. Hash the file only **after capture stops and flushes**.
 
-### 10.4. Ring buffer không phải evidence vault
+### 10.4. Ring Buffers Are Not Evidence Vaults
 
-`dumpcap`/`tcpdump` có thể hỗ trợ rotation/ring buffer. Segments cũ có thể **bị ghi đè**. Khi sự cố xảy ra, phải bảo toàn **các segments liên quan**, thứ tự, timestamps, capture metadata và hash từng segment trước khi quá hạn.
+`dumpcap`/`tcpdump` support rotating ring buffers where old segments **get overwritten**. When an incident occurs, preserve **relevant segments**, ordering, timestamps, capture metadata, and per-segment hashes before rotation overwrites them.
 
-## 11. Capture filter BPF khác Wireshark display filter
+## 11. BPF Capture Filters vs. Wireshark Display Filters
 
-| Mục tiêu | Capture filter (libpcap/BPF) | Display filter (Wireshark/TShark) |
+| Goal | Capture Filter (libpcap/BPF) | Display Filter (Wireshark/TShark) |
 |---|---|---|
-| Một IP | `host 198.51.100.25` | `ip.addr == 198.51.100.25` |
+| Single IP | `host 198.51.100.25` | `ip.addr == 198.51.100.25` |
 | TCP/443 | `tcp port 443` | `tcp.port == 443` |
 | UDP/53 | `udp port 53` | `udp.port == 53` |
-| DNS | `port 53` nếu dùng port thường | `dns` khi dissector nhận diện |
+| DNS | `port 53` on standard ports | `dns` via dissector |
 | ICMPv4 | `icmp` | `icmp` |
 | ICMPv6 | `icmp6` | `icmpv6` |
-| SYN không ACK | `tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-syn` | `tcp.flags.syn == 1 && tcp.flags.ack == 0` |
+| SYN without ACK | `tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-syn` | `tcp.flags.syn == 1 && tcp.flags.ack == 0` |
 
-### 11.1. Capture filter loại dữ liệu từ đầu
+### 11.1. Capture Filters Discard Upfront
 
-Những packet **không khớp capture filter sẽ không có trong file**. Không thể dùng display filter để khôi phục thứ chưa thu. Một filter chỉ lấy `tcp port 443` có thể bỏ **DNS, ICMP errors, IPv6 hoặc traffic fallback** cần cho sự cố. BPF behavior còn phụ thuộc **linktype, encapsulation và platform**.
+Packets **failing the capture filter never enter the file**. Display filters cannot resurrect them. Filtering only `tcp port 443` discards **DNS, ICMP errors, IPv6, or fallback traffic**. BPF behavior also depends on **linktype, encapsulation, and platform**.
 
-### 11.2. Display filter chọn records đã có
+### 11.2. Display Filters Subset Saved Records
 
 ```text
 tcp.analysis.retransmission
@@ -353,31 +353,31 @@ tcp.flags.reset == 1
 ip.addr == 198.51.100.25
 ```
 
-Các biểu thức này là **Wireshark display filters**, không phải shell commands hay tcpdump capture filters. Tùy Wireshark version/protocol dissector, một số field có thể không tồn tại hoặc hoạt động khác.
+These are **Wireshark display filters**, not shell commands or `tcpdump` capture filters. Field availability/behavior varies across Wireshark versions/dissectors.
 
-### 11.3. Filter làm lệch điều tra
+### 11.3. Filters Can Skew Investigations
 
-Không thấy gói ICMP khi capture chỉ có TCP không thể chứng minh mạng không gửi ICMP. Ghi rõ filter ban đầu và **mọi display filters đã dùng khi chụp screenshot hoặc xuất danh sách packets**.
+Seeing zero ICMP in a TCP-only capture proves nothing about network ICMP. Document initial capture filters and **all display filters applied when taking screenshots or exporting packet lists**.
 
-## 12. Phân tích với Wireshark/TShark trên bản sao
+## 12. Analyzing Working Copies with Wireshark/TShark
 
-Quy trình:
+Workflow:
 
-1. Bảo toàn original ở nơi hạn chế quyền ghi.
-2. Tính hash và tạo **working copy**; kiểm hash working copy nếu cần.
-3. Phân tích/filter/reassemble/export từ working copy.
-4. Lưu **version công cụ, filter, command, thời điểm, derived artifacts và hash khi phù hợp**.
-5. Báo cáo packet/frame number kèm **source evidence ID**; không chỉ screenshot.
+1. Lock the original in write-restricted storage.
+2. Hash and create a **working copy**; verify copy hash if needed.
+3. Filter, reassemble, and export solely from the working copy.
+4. Record **tool versions, filters, commands, timestamps, derived artifacts, and hashes**.
+5. Reference packet/frame numbers paired with **source evidence ID**, never screenshots alone.
 
-### 12.1. Kiểm tra metadata
+### 12.1. Inspect Metadata
 
 ```bash
 capinfos incident-lab-client.pcap
 ```
 
-Kết quả tùy version có thể cho **file type, link encapsulation, packet count, capture duration, size và data rates**. File metadata không tự xác minh sensor đầy đủ hay đồng hồ đúng.
+Output varies by version, showing **file type, link encapsulation, packet count, capture duration, size, and data rates**. File metadata never proves sensor completeness or clock accuracy.
 
-### 12.2. In fields mà không in payload
+### 12.2. Print Fields Without Payloads
 
 ```bash
 tshark -r incident-lab-client.pcap \
@@ -387,9 +387,9 @@ tshark -r incident-lab-client.pcap \
   -e tcp.srcport -e tcp.dstport -e tcp.flags
 ```
 
-Với IPv6 hoặc UDP, các fields TCP/IPv4 sẽ trống: không có nghĩa packet lỗi. Lọc/gắn fields phù hợp.
+For IPv6 or UDP packets, TCP/IPv4 fields print blank—this is normal, not corruption. Include matching fields.
 
-### 12.3. Xem TCP SYN packets
+### 12.3. Inspect TCP SYN Packets
 
 ```bash
 tshark -r incident-lab-client.pcap \
@@ -399,27 +399,27 @@ tshark -r incident-lab-client.pcap \
   -e ip.src -e ip.dst -e tcp.stream
 ```
 
-Đây là lệnh **đọc file**, không tạo traffic. Tên fields có thể thay theo phiên bản, ghi version.
+This is a **read-only file command** generating zero traffic. Field names vary by version; document the version used.
 
-### 12.4. Cẩn trọng khi “Follow Stream”
+### 12.4. Caution with "Follow Stream"
 
-**Follow TCP/HTTP Stream** có thể hiển thị **cookies, credentials, tokens hoặc PII** nếu traffic cleartext hoặc được giải mã hợp lệ. Chỉ xem/export khi có thẩm quyền; không đưa nguyên payload vào ticket công khai.
+**Follow TCP/HTTP Stream** exposes **cookies, credentials, tokens, or PII** in cleartext or authorized decrypted traffic. Inspect/export only under authorization, never pasting raw payloads into public tickets.
 
-## 13. Hash, chain of custody và tính toàn vẹn
+## 13. Hashing, Chain of Custody, and Integrity
 
-**Cryptographic hash** giúp xác minh file không đổi bytes so với một bản đã ghi hash. SHA-256 là lựa chọn phổ biến để kiểm integrity cho PCAP/PCAPNG.
+**Cryptographic hashes** verify bytes have not changed relative to a recorded digest. SHA-256 is standard for verifying PCAP/PCAPNG integrity.
 
-### 13.1. Quy trình bảo toàn
+### 13.1. Preservation Steps
 
-1. Dừng capture và bảo đảm file đã đóng.
-2. Ghi **path/name, size, acquisition time, tool/version, interface, filter/snaplen, capture owner**.
-3. Tính **SHA-256** cho original.
-4. Đưa original vào **restricted evidence storage** có access audit/integrity controls.
-5. Tạo working copy; xác nhận integrity khi di chuyển/copy.
-6. Ghi **mọi lần tiếp nhận/chuyển giao/truy cập/transform/export**.
-7. Thực hiện retention/legal hold theo quy định áp dụng.
+1. Stop capture and confirm file is cleanly closed.
+2. Record **path/name, size, acquisition time, tool/version, interface, filter/snaplen, capture owner**.
+3. Compute **SHA-256** on the original.
+4. Move original into **restricted evidence storage** with access auditing/integrity controls.
+5. Create a working copy; verify integrity across transfers/copies.
+6. Log **every acquisition, transfer, access, transformation, and export**.
+7. Enforce retention/legal holds per policy.
 
-### 13.2. Tính hash (chỉ đọc)
+### 13.2. Computing Hashes (Read-Only)
 
 Linux:
 
@@ -433,33 +433,33 @@ Windows PowerShell:
 Get-FileHash -LiteralPath '.\incident-lab-client.pcap' -Algorithm SHA256
 ```
 
-Hash phải tính trên **file thật sau khi đóng**, không sao chép giá trị giả từ tài liệu. Khi file thay dù chỉ comment/metadata, hash thay đổi.
+Compute hashes on **real closed files**, never copy dummy values from docs. Modifying even a PCAPNG comment changes the hash.
 
-### 13.3. Chain-of-custody record
+### 13.3. Chain-of-Custody Record
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| Evidence/case ID | định danh và liên kết vụ việc |
-| Collector/authorization | ai thu, theo phê duyệt nào |
-| Capture point/interface | vị trí, network scope |
-| Start/end UTC | thời gian thu |
-| Capture tool/version/command | phương pháp tái kiểm tra |
-| Filter/snaplen/linktype | coverage và giới hạn |
-| Drop/clock status | chất lượng dữ liệu |
-| File type/bytes/hash | integrity và định dạng |
-| Storage/retention | quản trị truy cập |
-| Custody/analysis log | ai đã xử lý, tạo bản dẫn xuất |
+| Evidence/case ID | Identification and case linkage |
+| Collector/authorization | Who collected under which approval |
+| Capture point/interface | Location and network scope |
+| Start/end UTC | Collection timeframe |
+| Capture tool/version/command | Reproducibility |
+| Filter/snaplen/linktype | Coverage and limitations |
+| Drop/clock status | Data quality |
+| File type/bytes/hash | Integrity and format |
+| Storage/retention | Access governance |
+| Custody/analysis log | Who handled it and created derived artifacts |
 
-### 13.4. Hash không tự xác nhận tính xác thực lịch sử
+### 13.4. Hashing Does Not Prove Historical Authenticity
 
-Hash giống nhau **không chứng minh** packet thật sự đến từ nguồn X, clock đúng, capture không mất gói hoặc không bị can thiệp **trước hash đầu tiên**. Giá trị forensic phụ thuộc **capture provenance, source integrity và documented custody**, không chỉ một chuỗi SHA-256.
+Identical hashes **do not prove** packets came from source X, clocks were accurate, captures were lossless, or no tampering occurred **prior to initial hashing**. Forensic weight rests on **capture provenance, source integrity, and documented custody**, not a SHA-256 string alone.
 
-## 14. Evidence manifest: biến file rời rạc thành bằng chứng có thể kiểm toán
+## 14. Evidence Manifest: Turning Raw Files into Auditable Evidence
 
-Một file `incident.pcap` trơ trọi không trả lời **ai đã thu, filter nào được dùng, bản này có phải original không và nguồn time sync có tin cậy không**. Vì thế nên tạo một manifest riêng, kiểm soát phiên bản và có liên hệ tới incident/case.
+A bare `incident.pcap` cannot explain **who captured it, what filter ran, whether it is the original, or whether clocks were synced**. Maintain a separate version-controlled manifest tied to the incident/case.
 
 ```yaml
-# Mẫu học thuật; điền hash/size thật khi thực hiện được ủy quyền.
+# Academic template; populate real hashes/sizes during authorized execution.
 evidence_id: PCAP-IR-012-A
 case_id: IR-NET-LAB-012
 classification: restricted-network-evidence
@@ -494,57 +494,57 @@ custody:
     time_utc: "2026-11-28T08:10:00Z"
 ```
 
-Các giá trị viết hoa là **ô cần điền**, không được đưa vào báo cáo thực như số liệu đã đo. Manifest nên được bảo vệ cùng evidence, có lịch sử cập nhật; tùy yêu cầu điều tra có thể dùng chữ ký số hoặc cơ chế lưu trữ bất biến của tổ chức.
+Uppercase placeholders are **fields to populate**, never reported as real measured numbers. Store manifests alongside evidence with update history; where required, apply digital signatures or immutable storage.
 
-### 14.1. Evidence identity khác filename
+### 14.1. Evidence Identity Differs from Filename
 
-Nhiều captures có thể cùng tên `capture.pcap`. **Evidence ID** phải ánh xạ một artifact cụ thể có hash/size/source; không dùng filename duy nhất để nhận diện.
+Multiple captures share names like `capture.pcap`. **Evidence IDs** must bind to a specific artifact with hash/size/source—never rely solely on filenames.
 
-### 14.2. Truy xuất hai chiều
+### 14.2. Bidirectional Traceability
 
-Mỗi screenshot, flow table, CSV hoặc packet export trong report cần tham chiếu **evidence ID + packet/frame number + file/tool/version/filter**. Ngược lại, manifest liệt kê các derived artifacts và mục đích tạo ra chúng.
+Every screenshot, flow table, CSV, or packet export in a report must cite **evidence ID + packet/frame number + file/tool/version/filter**. Conversely, manifests list all derived artifacts and why they were generated.
 
-## 15. Bản sao làm việc, merge, slice, redaction và derived artifacts
+## 15. Working Copies, Merging, Slicing, Redaction, and Derived Artifacts
 
-Điều tra viên thường phải **lọc một khoảng thời gian, chỉ xuất một TCP stream hoặc gộp captures từ nhiều sensors**. Đây là hành động phân tích hợp lý, nhưng output **không còn là original**.
+Investigators routinely **slice time windows, export single TCP streams, or merge multi-sensor captures**. While valid analytically, the output **is no longer the original**.
 
-### 15.1. Phân loại artifact
+### 15.1. Artifact Classification
 
-| Artifact | Vai trò | Quy tắc |
+| Artifact | Role | Rules |
 |---|---|---|
-| Original capture | bằng chứng thu ban đầu | hạn chế quyền ghi, hash, custody |
-| Working copy | phân tích thông thường | có link tới original và kiểm hash |
-| Time-sliced PCAP | subset phục vụ triage | ghi filter/time/tool/version |
-| Merged PCAPNG | so sánh multi-sensor | giữ source file IDs, clock uncertainty |
-| Redacted/anonymized PCAP | chia sẻ có kiểm soát | không coi như raw evidence; mô tả transformations |
-| CSV/JSON packet fields | trích xuất cho query/chart | ghi dissector/version/fields và data loss |
-| Screenshot | minh họa | không thay source file + reproducible filter |
-| Reassembled stream | view suy ra từ segments | ghi gaps/retransmissions và privacy controls |
+| Original capture | Initial collected evidence | Write-protected, hashed, custody-tracked |
+| Working copy | Routine analysis | Linked to original, hash-verified |
+| Time-sliced PCAP | Triage subset | Record filter/time/tool/version |
+| Merged PCAPNG | Multi-sensor comparison | Preserve source file IDs and clock uncertainty |
+| Redacted/anonymized PCAP | Controlled sharing | Never present as raw evidence; document transforms |
+| CSV/JSON packet fields | Query/chart extracts | Record dissector/version/fields and data loss |
+| Screenshot | Illustration | Never replaces source file + reproducible filters |
+| Reassembled stream | Segment-derived view | Note gaps/retransmissions and privacy controls |
 
-### 15.2. Một phép chuyển đổi có thể thay kết quả phân tích
+### 15.2. Transformations Can Alter Analytical Results
 
-Lọc packets bằng display filter rồi lưu riêng có thể loại **gói SYN, DNS, ICMP, retransmissions hoặc context**. Merge/sort packets có thể làm thay frame numbers/time ordering. Ẩn IP addresses khi redaction có thể làm mất khả năng ghép NAT/session. Bởi vậy:
+Saving display-filtered packets can strip **SYN, DNS, ICMP, retransmissions, or context**. Merging/sorting alters frame numbers and ordering. Redacting IPs breaks NAT/session matching. Therefore:
 
-1. Không sửa original trực tiếp.
-2. Tính hash cho derived file sau khi tạo.
-3. Lưu **command, filter, source evidence IDs, byte offsets/packet numbers nếu có**.
-4. Ghi transformation ảnh hưởng gì đến **headers, timestamps, fields và checksums**.
-5. Không trình một bản redacted cho reviewer như thể đó là raw capture ban đầu.
+1. Never edit originals directly.
+2. Hash derived files upon creation.
+3. Record **commands, filters, source evidence IDs, and byte offsets/packet numbers where applicable**.
+4. Document how transforms affect **headers, timestamps, fields, and checksums**.
+5. Never hand a redacted copy to a reviewer pretending it is the raw original.
 
-### 15.3. Chia sẻ bên ngoài
+### 15.3. External Sharing
 
-Một full PCAP có thể chứa thông tin người dùng ngoài incident. Khi bàn giao cho đối tác, cần **data minimization, legal/contract approval, encryption, recipient identity, retention và secure transfer**, kèm bản dẫn xuất chỉ chứa packets liên quan nếu đáp ứng yêu cầu.
+A full PCAP may hold out-of-scope user data. Handing artifacts to partners requires **data minimization, legal/contract approval, encryption, recipient verification, retention, and secure transfer**, ideally via derived subsets containing only relevant packets.
 
-## 16. File validation: integrity khác decode correctness
+## 16. File Validation: Integrity Differs from Decode Correctness
 
-Một file có SHA-256 khớp vẫn có thể **hỏng cấu trúc ngay lúc ghi** hoặc bị truncate do ổ đĩa đầy. Kiểm tra kỹ thuật cần tách:
+A file with a matching SHA-256 can still be **structurally malformed at capture time** or truncated by a full disk. Separate technical checks:
 
-1. **Integrity check:** file có khớp hash/size đã ghi không?
-2. **Format check:** phần mềm có nhận định dạng PCAP/PCAPNG và blocks không?
+1. **Integrity check:** do file hash and size match recorded values?
+2. **Format check:** do tools parse PCAP/PCAPNG headers and blocks cleanly?
 3. **Capture completeness:** packet counters/drops, snaplen, timing, missing interfaces.
-4. **Analytic coverage:** có đủ traffic để trả lời câu hỏi không?
+4. **Analytic coverage:** does sufficient traffic exist to answer the question?
 
-### 16.1. Ví dụ lệnh chỉ đọc
+### 16.1. Read-Only Command Examples
 
 ```bash
 capinfos incident-lab-client.pcap
@@ -552,101 +552,101 @@ tcpdump -nn -r incident-lab-client.pcap -c 10
 tshark -r incident-lab-client.pcap -q -z io,stat,60
 ```
 
-Lệnh cuối hiển thị thống kê theo khoảng 60 giây khi TShark hỗ trợ. **Không nhầm số packets tool đọc được với số packets thật đã đi qua mạng** nếu snaplen/filter/drop/placement giới hạn.
+The final command displays 60-second statistics when supported by TShark. **Never equate tool-read packet counts with wire packet counts** if snaplen/filters/drops/vantage constrained visibility.
 
-### 16.2. File chưa đóng hoặc partial write
+### 16.2. Unclosed Files or Partial Writes
 
-Một process capture crash/cạn disk có thể để file dở dang. Một parser có thể đọc các packets đầu mà báo lỗi ở cuối. Ghi rõ **số packet đọc được, lỗi parser, phạm vi thời gian có thể tin cậy**; không sửa đuôi file original để khiến lệnh thành công mà không lưu bản dẫn xuất.
+A crashing capture process or full disk leaves truncated files. Parsers may read leading packets and error at EOF. Document **readable packet count, parser errors, and trustworthy timeframe**; never patch original file tails just to silence errors without preserving an untouched original.
 
-### 16.3. Hash không bảo vệ thao tác phân tích
+### 16.3. Hashing Does Not Police Analysis Integrity
 
-Một analyst vô tình thay filter mà bỏ những packets phản bác giả thuyết vẫn có thể giữ original hash đúng. Vì vậy **reproducible queries, full context và peer review** cần bổ sung integrity bảo mật.
+An analyst who accidentally filters out packets refuting a hypothesis still keeps the original hash intact. **Reproducible queries, full context, and peer review** must complement cryptographic integrity.
 
-## 17. Quy trình triage PCAP trước khi soi từng packet
+## 17. PCAP Triage Workflow Before Inspecting Individual Packets
 
-Đừng mở file vài GB rồi “Follow TCP Stream” ngẫu nhiên. Bắt đầu từ **câu hỏi điều tra và metadata**.
+Never open a multi-GB file and randomly click "Follow TCP Stream." Start from **the investigative question and metadata**.
 
-### 17.1. Trình tự đề xuất
+### 17.1. Suggested Sequence
 
-1. Xác minh **evidence ID, hash, size, capture point, time window, filter, snaplen**.
-2. Kiểm **PCAP/PCAPNG parsing, link-layer type, packet count, drop indicators**.
-3. Kiểm **top protocols/endpoints/conversations** theo yêu cầu vụ việc.
-4. Xác định **flows/streams có liên quan** tới alert/time/resource.
-5. Kiểm **handshakes, DNS, ICMP, TCP sequence, TLS, application metadata**.
-6. So **multi-vantage** nếu có và giữ giới hạn clock/translation.
-7. Ghép **flow/firewall/NAT/VPN/process/app/SIEM events**.
-8. Đặt ra **giả thuyết và phản chứng**, ghi kết luận và uncertainty.
+1. Verify **evidence ID, hash, size, capture point, time window, filter, and snaplen**.
+2. Verify **PCAP/PCAPNG parsing, link-layer type, packet count, and drop indicators**.
+3. Check **top protocols/endpoints/conversations** relevant to the case.
+4. Isolate **relevant flows/streams** matching alerts/times/resources.
+5. Inspect **handshakes, DNS, ICMP, TCP sequences, TLS, and application metadata**.
+6. Compare **multi-vantage** captures where available, respecting clock/translation bounds.
+7. Correlate **flow/firewall/NAT/VPN/process/app/SIEM events**.
+8. Formulate **hypotheses and counter-evidence**, documenting conclusions and uncertainty.
 
-### 17.2. Hình thức tổng hợp ban đầu
+### 17.2. Initial Summary Commands
 
 ```bash
-# Đọc PCAP đã được cho phép, không tạo lưu lượng.
+# Read authorized PCAP; generates zero traffic.
 tshark -r incident-lab-client.pcap -q -z conv,tcp
 tshark -r incident-lab-client.pcap -q -z endpoints,ip
 ```
 
-Một số thống kê/định dạng chỉ khả dụng khi dissector nhận protocol; IPv6 conversations có thể cần biến thể tương ứng. Không suy top-byte peer là attacker khi chưa xét **business baseline và chiều traffic**.
+Some statistics require protocol recognition; IPv6 conversations need matching IPv6 variants. Never label the top-byte peer an attacker without checking **business baselines and traffic direction**.
 
-### 17.3. Đặt thông số trong notebook điều tra
+### 17.3. Record Settings in Investigation Notes
 
-Ghi **Wireshark/TShark version, profile, name resolution settings, reassembly settings, preferences, enabled dissectors**. Các lựa chọn này có thể thay cách giao diện nhóm flows hoặc diễn giải lỗi.
+Log **Wireshark/TShark version, profile, name resolution settings, reassembly preferences, and enabled dissectors**, as these alter how UI groups flows or flags errors.
 
-## 18. Ethernet, VLAN, ARP và Neighbor Discovery trong chứng cứ
+## 18. Ethernet, VLAN, ARP, and Neighbor Discovery in Evidence
 
-Lỗi network thường bắt đầu trước tầng TCP.
+Network faults often start below TCP.
 
 ### 18.1. Ethernet
 
-Một Ethernet frame thường có destination/source MAC, EtherType, payload và có thể có **802.1Q VLAN tagging**. Packet capture trên host có thể không chứa **preamble hoặc FCS**; NIC/switch có thể xử lý checksum/tagging ngoài điểm quan sát.
+Ethernet frames carry destination/source MACs, EtherType, payload, and optionally **802.1Q VLAN tags**. Host captures typically omit **preambles and FCS**, while NICs/switches handle checksums/tags outside observation hooks.
 
-Không tự kết luận “frame không có FCS nên không hợp lệ” vì nhiều capture paths **không lưu FCS**.
+Never claim "frame lacks FCS so it is invalid" since most capture paths **strip FCS**.
 
-### 18.2. ARP trong IPv4
+### 18.2. ARP in IPv4
 
-ARP được dùng để tìm MAC trên cùng L2/broadcast domain cho địa chỉ IPv4 cần liên lạc. Trong PCAP lab:
+ARP resolves IPv4 addresses to MACs within an L2/broadcast domain. In lab PCAPs:
 
 ```text
 Who has 10.0.1.1? Tell 10.0.1.10
 10.0.1.1 is at aa:bb:cc:dd:ee:ff
 ```
 
-Có thể kiểm **ARP request/reply, repeated unresolved requests, IP/MAC change**. Nhưng MAC spoofing, proxy ARP, virtual MAC và network mobility có thể tạo kết quả phức tạp.
+Inspect **ARP requests/replies, repeated unresolved queries, and IP/MAC shifts**. Remember MAC spoofing, proxy ARP, virtual MACs, and VM mobility complicate interpretation.
 
 ### 18.3. IPv6 Neighbor Discovery (ND)
 
-IPv6 dùng **ICMPv6 Neighbor Solicitation/Advertisement, Router Solicitation/Advertisement** thay vai trò address discovery của ARP. Nếu chỉ capture `arp` và `icmp`, bạn có thể bỏ **ND/ICMPv6**; cần filter phù hợp và biết scope của IPv6 link-local multicast.
+IPv6 replaces ARP with **ICMPv6 Neighbor Solicitation/Advertisement and Router Solicitation/Advertisement**. Filtering only `arp` and `icmp` misses **ND/ICMPv6**; adjust filters and understand IPv6 link-local multicast scope.
 
-### 18.4. Phân tích xung đột địa chỉ
+### 18.4. Analyzing Address Conflicts
 
-Khi thấy MAC/IP thay đổi, đối chiếu **DHCP lease, switch CAM/port security, ARP/ND caches, VM migration và failover**. Không gắn nhãn ARP spoofing chỉ từ một reply MAC mới; cần baseline/authorized changes và nhiều nguồn.
+When MAC/IP mappings change, cross-check **DHCP leases, switch CAM/port security, ARP/ND caches, VM migrations, and failovers**. Never label ARP spoofing from a single new MAC reply without checking baselines, approved changes, and multiple sources.
 
-## 19. IPv4/IPv6, fragmentation, ICMP và MTU
+## 19. IPv4/IPv6, Fragmentation, ICMP, and MTU
 
-### 19.1. Trường IP cơ bản
+### 19.1. Basic IP Fields
 
-Đối với IPv4, xem **source/destination, TTL, protocol, flags, identification, fragment offset, total length**. Với IPv6 xem **Next Header, Hop Limit, extension headers, Fragment Header khi có** và source/destination.
+For IPv4, check **source/destination, TTL, protocol, flags, identification, fragment offset, and total length**. For IPv6, check **Next Header, Hop Limit, extension headers, Fragment Header when present**, and addresses.
 
-### 19.2. Fragmentation làm filter và decoding phức tạp
+### 19.2. Fragmentation Complicates Filtering and Decoding
 
-IPv4 fragments sau đầu tiên có thể **không mang TCP/UDP ports**, do đó BPF filter chỉ theo `tcp port 443` có thể bỏ các non-initial fragments tùy biểu thức/stack. IPv6 fragmentation dùng extension header khác. Reassembly đòi **đủ fragments và order**; thiếu fragments có thể khiến analyzer báo incomplete payload.
+Trailing IPv4 fragments **lack TCP/UDP port fields**, so port-specific BPF filters like `tcp port 443` can drop non-initial fragments. IPv6 uses a dedicated Fragment Header. Reassembly requires **all fragments and ordering**; missing fragments cause incomplete payload errors.
 
-### 19.3. ICMP là tín hiệu lỗi, không chỉ ping
+### 19.3. ICMP Is an Error Signal, Not Just Ping
 
-ICMPv4/ICMPv6 có nhiều messages như **Destination Unreachable, Time Exceeded, Packet Too Big** (IPv6) hoặc các chỉ báo khác. Chúng giúp điều tra **route failure và Path MTU Discovery**.
+ICMPv4/ICMPv6 carry **Destination Unreachable, Time Exceeded, and Packet Too Big** (IPv6), aiding **route failure and Path MTU Discovery** diagnostics.
 
-Khi thấy TCP timeout hoặc UDP datagrams không có đáp ứng, tìm ICMP lỗi liên quan; nhưng không thấy ICMP có thể do **filter, rate limiting hoặc khác path**, không chứng minh router không gửi.
+When TCP times out or UDP goes unanswered, look for related ICMP errors; missing ICMP may still reflect **filtering, rate limiting, or off-path routing**, not router silence.
 
-### 19.4. MTU và PMTUD
+### 19.4. MTU and PMTUD
 
-Một payload ứng dụng lớn bị treo trong khi packet nhỏ hoạt động có thể gợi ý **PMTUD failure**, path MTU, tunnel overhead hoặc filtering ICMP. PCAP có thể giúp thấy **IPv4 DF, packet sizes, ICMP fragmentation-needed hoặc ICMPv6 Packet Too Big**, nhưng kết luận cần so network path và app behavior.
+Large payloads hanging while small packets pass suggests **PMTUD failure**, path MTU limits, tunnel overhead, or ICMP blocking. PCAPs show **IPv4 DF, packet sizes, ICMP fragmentation-needed, or ICMPv6 Packet Too Big**, though conclusions require correlating network paths and app limits.
 
-### 19.5. TTL/Hop Limit không xác nhận “ai là attacker”
+### 19.5. TTL/Hop Limit Does Not Identify "Who the Attacker Is"
 
-TTL/Hop Limit có thể gợi ý số hop còn lại nhưng **initial TTL khác theo OS**, NAT/tunnel/path thay đổi và capture point khác nhau. Không suy địa lý/hệ điều hành/động cơ chắc chắn chỉ từ một TTL.
+TTL/Hop Limit hints at remaining hops, yet **initial TTLs vary by OS**, NAT/tunnels/paths shift, and capture vantages differ. Never deduce geography, OS, or intent with certainty from TTL alone.
 
-## 20. TCP three-way handshake như một chuỗi bằng chứng
+## 20. TCP Three-Way Handshake as an Evidence Chain
 
-Một TCP handshake điển hình:
+A typical TCP handshake:
 
 ```mermaid
 sequenceDiagram
@@ -657,19 +657,19 @@ sequenceDiagram
     C->>S: ACK ack=y+1
 ```
 
-Các trạng thái cần phân biệt trong capture:
+States to separate in captures:
 
-| Quan sát | Có thể suy luận | Không đủ để kết luận |
+| Observation | Supported Inference | Insufficient to Conclude |
 |---|---|---|
-| Một hoặc nhiều SYN | source thử thiết lập TCP | server đã nhận SYN |
-| SYN rồi nhiều SYN retransmissions | chưa thấy phản hồi phù hợp theo stack/điểm đo | đích cố ý chặn hoặc tấn công |
-| SYN-ACK | point thấy response từ địa chỉ/tuple phù hợp | application đã xác thực user |
-| RST phản hồi SYN | kết nối bị từ chối/reset theo quan sát | đúng server đã tạo RST nếu có firewall/middlebox |
-| Three-way handshake hoàn tất | TCP connection được hình thành theo dữ liệu thấy | HTTP/gRPC/TLS/business action thành công |
-| FIN/ACK | có tín hiệu graceful close | ứng dụng xử lý xong mọi request |
-| RST trong phiên | session bị reset | chắc chắn là malicious injection |
+| One or more SYNs | Source attempted TCP setup | Server received SYN |
+| SYN followed by SYN retransmissions | No matching reply observed at stack/vantage | Destination intentionally blocked or attack |
+| SYN-ACK | Point observed reply from matching address/tuple | Application authenticated user |
+| RST replying to SYN | Connection refused/reset per observation | Actual server generated RST when middleboxes exist |
+| Three-way handshake completes | TCP established per observed packets | HTTP/gRPC/TLS/business action succeeded |
+| FIN/ACK | Orderly close signal | App finished processing all requests |
+| Mid-session RST | Session reset | Definitely malicious injection |
 
-### 20.1. So hai phía khi kết nối thất bại
+### 20.1. Comparing Both Sides on Connection Failure
 
 ```text
 Client capture: SYN SYN SYN
@@ -677,15 +677,15 @@ Server capture: no matching SYN
 Gateway capture: SYN observed on inside, not on outside
 ```
 
-Trường hợp này gợi ý vấn đề ở gateway/route/filter nhưng cần kiểm **capture coverage và NAT**. Nếu gateway outside có SYN nhưng server capture không, vẫn có thể mất trên path trung gian; chưa thể định danh router có lỗi nếu thiếu bằng chứng.
+This points toward a gateway/route/filter issue, subject to checking **capture coverage and NAT**. If gateway outside sees SYN while server capture does not, loss could sit on the intermediate path; pinpointing a specific router still needs evidence.
 
-### 20.2. TCP options
+### 20.2. TCP Options
 
-MSS, window scaling, SACK permitted, timestamps có thể giúp chẩn đoán **throughput, reordering hoặc MTU**, nhưng option presence không tự chứng minh OS fingerprint chính xác hay exploit.
+MSS, window scaling, SACK permitted, and timestamps aid **throughput, reordering, and MTU** diagnostics, yet option presence does not prove exact OS fingerprinting or exploits.
 
-## 21. TCP retransmission, duplicate ACK, out-of-order và zero window
+## 21. TCP Retransmissions, Duplicate ACKs, Out-of-Order, and Zero Window
 
-Wireshark có thể gắn các nhãn như:
+Wireshark emits labels such as:
 
 ```text
 TCP Retransmission
@@ -697,62 +697,62 @@ TCP ZeroWindow
 TCP Window Full
 ```
 
-Đây là **analysis heuristics** từ chuỗi packets được quan sát, không phải cờ trong TCP header mang đúng tên đó. Kết quả tùy completeness, capture direction và analysis preferences.
+These are **analysis heuristics** derived from observed packet sequences, not TCP header flags. Output depends on completeness, capture direction, and preferences.
 
-### 21.1. Một retransmission chứng minh điều gì?
+### 21.1. What Does a Retransmission Prove?
 
-Nếu sender gửi lại một segment với sequence range cũ, đó là **dấu hiệu retransmission trong điểm quan sát**. Nó có thể do:
+If a sender resends an earlier sequence range, it is a **retransmission indicator at that vantage**. Causes include:
 
-- Packet gốc bị mất trên đường đi.
-- ACK trở về bị mất hoặc trễ.
+- Original packet lost in transit.
+- Return ACK lost or delayed.
 - Reordering, congestion, network jitter.
-- Capture sensor đã bỏ lỡ packet/ACK.
-- TCP stack behavior phù hợp với control algorithms.
+- Capture sensor dropped the packet/ACK.
+- Normal TCP stack recovery algorithms.
 
-**Không kết luận “mạng mất 10% packets” từ số Wireshark retransmission flags** nếu chưa xét sender/receiver views, duplicate observation và capture drops.
+**Never conclude "network drops 10% of packets" from Wireshark retransmission counts** without inspecting sender/receiver views, duplicate observations, and capture drops.
 
-### 21.2. Duplicate ACK và SACK
+### 21.2. Duplicate ACKs and SACK
 
-Duplicate ACKs/SACK blocks có thể cho biết receiver nhận các dữ liệu ở các sequence ranges khác nhau; dùng kết hợp **sequence numbers, advertised windows, ACK numbers và timestamps** để dựng giả thuyết packet loss/reorder.
+Duplicate ACKs/SACK blocks show the receiver holds non-contiguous sequence ranges; combine **sequence numbers, advertised windows, ACK numbers, and timestamps** to test loss vs. reordering hypotheses.
 
-### 21.3. Zero window
+### 21.3. Zero Window
 
-`TCP ZeroWindow` phản ánh receiver advertising window bằng 0, có thể liên quan **application không đọc buffer kịp** hoặc vấn đề hiệu năng. Không được mặc định mạng đang chặn traffic khi receive window cạn.
+`TCP ZeroWindow` reflects the receiver advertising a 0 window, often tied to **applications failing to drain buffers** or performance stalls. Never assume a network block when receive windows hit zero.
 
-### 21.4. Một capture bị thiếu ACK có thể tạo nhiều cảnh báo giả
+### 21.4. Missing ACKs Trigger False Warnings
 
-Một sensor mirror chỉ nhìn **một chiều** có thể gắn retransmission/out-of-order flags khác so với hai chiều đầy đủ. Luôn kiểm **capture point, bi-directional visibility, tcp.analysis.lost_segment, drop stats và packet numbers** trước khi kết luận.
+A mirror sensor seeing **only one direction** emits different retransmission/out-of-order flags than bidirectional captures. Check **capture point, bidirectional visibility, `tcp.analysis.lost_segment`, drop stats, and packet numbers** before concluding.
 
-## 22. TCP stream reassembly và giới hạn khi chứng minh dữ liệu ứng dụng
+## 22. TCP Stream Reassembly and Limits When Proving Application Data
 
-TCP là byte stream; application message boundaries không nhất thiết trùng packet boundaries. Một HTTP request có thể chia qua nhiều TCP segments, hoặc nhiều requests nằm trong một connection.
+TCP is a byte stream; application message boundaries need not align with packet boundaries. One HTTP request can span many TCP segments, or multiple requests share one connection.
 
-### 22.1. Reassembly là kết quả suy ra
+### 22.1. Reassembly Is Inferred
 
-Wireshark/TShark xây stream bằng **TCP sequence numbers, out-of-order/retransmission handling và dissector logic**. Nếu capture thiếu segments hoặc snaplen quá nhỏ, stream view có thể bị **holes** hoặc parse sai tầng ứng dụng.
+Wireshark/TShark build streams using **TCP sequence numbers, out-of-order/retransmission handling, and dissector logic**. Missing segments or short snaplens leave **holes** or corrupt upper-layer parsing.
 
-### 22.2. TCP stream index không phải identity
+### 22.2. TCP Stream Index Is Not an Identity
 
-`tcp.stream == 4` chỉ là **chỉ số nội bộ của dissector trong file/phiên phân tích**. Khi cắt/merge files, chỉ số có thể khác. Để ghi chứng cứ, nêu **evidence ID + packet numbers + tuple + time + analyzer version**, không dựa stream index trơ trọi.
+`tcp.stream == 4` is only an **internal dissector index within the open file/session**. Slicing or merging files shifts numbers. Cite **evidence ID + packet numbers + tuple + time + analyzer version**, never stream index alone.
 
-### 22.3. HTTP trong cleartext lab
+### 22.3. HTTP in Cleartext Labs
 
-Nếu traffic HTTP không mã hóa nằm trong phạm vi có phép, PCAP có thể chứa **method, path, Host, headers, body và response status**. Nhưng:
+In authorized unencrypted HTTP, PCAPs expose **method, path, `Host`, headers, body, and status**. Yet:
 
-- Một `200 OK` chưa chắc user đã được cấp quyền đúng; có thể body là login page hoặc app behavior bất thường.
-- Một proxy có thể chỉnh headers hoặc chuyển request thành hai network connections.
-- Cookies/Authorization headers có thể là secrets; không publish nguyên.
-- Gaps/fragmentation/compression làm payload view thiếu.
+- `200 OK` does not prove proper authorization; the body may be a login redirect or error page.
+- Proxies rewrite headers or split requests into two network legs.
+- Cookies/`Authorization` headers are secrets—never publish raw.
+- Gaps/fragmentation/compression yield incomplete payload views.
 
-### 22.4. HTTPS, HTTP/2 và multiplexing
+### 22.4. HTTPS, HTTP/2, and Multiplexing
 
-Với TLS, passive capture thường chỉ thấy encrypted records/connection metadata. HTTP/2 có thể multiplex nhiều streams trên cùng TCP connection, nên **một TCP flow không đồng nghĩa một HTTP request**. Cần endpoint/proxy/app logs để biết routes, user identities và business action khi không có decryption hợp lệ.
+For TLS, passive captures see encrypted records and connection metadata. HTTP/2 multiplexes concurrent streams on one TCP connection, so **one TCP flow does not equal one HTTP request**. Use endpoint/proxy/app logs for routes, user identities, and business actions without authorized decryption.
 
-## 23. DNS trong PCAP: query, response, cache và time-aware attribution
+## 23. DNS in PCAPs: Queries, Responses, Caches, and Time-Aware Attribution
 
-DNS là nguồn quan trọng để hiểu tên miền được client hỏi và lỗi kết nối phát sinh từ name resolution hay network path.
+DNS shows which domains clients queried and separates resolution failures from network path faults.
 
-### 23.1. Một giao dịch DNS điển hình
+### 23.1. Typical DNS Transaction
 
 ```text
 Client -> Resolver: Query A api.partner.example.com
@@ -760,101 +760,101 @@ Resolver -> Client: Response NOERROR, A 198.51.100.25
 Client -> 198.51.100.25: TCP SYN
 ```
 
-Ba quan sát liên tiếp hỗ trợ giả thuyết client dùng IP từ DNS, nhưng vẫn cần **source process, resolver context, cache/TTL và flow identity**. Một DNS response không tự chứng minh client nhất định sử dụng địa chỉ đó.
+Three consecutive events support the hypothesis that the client used the DNS IP, yet still require **source process, resolver context, cache/TTL, and flow identity**. A DNS response alone does not prove the client connected to that address.
 
-### 23.2. Những fields nên xem
+### 23.2. Key Fields to Inspect
 
-| Field | Câu hỏi |
+| Field | Question |
 |---|---|
-| Transaction ID | query/response có khớp trong phạm vi quan sát? |
-| QNAME/QTYPE | client hỏi tên và loại record gì? |
-| RCODE | NOERROR, NXDOMAIN, SERVFAIL hay lỗi khác? |
-| Answer records/TTL | địa chỉ và thời gian cache dự kiến? |
-| Query/response timestamp | RTT quan sát được, với giới hạn sensor clock? |
-| Source/resolver IP/port | ai hỏi, ai trả? |
-| EDNS(0)/TCP | payload size, truncation, retry/fallback? |
-| DNSSEC-related fields | có validation/adflag context hay không? |
+| Transaction ID | Do query and response align within scope? |
+| QNAME/QTYPE | Which name and record type did the client ask for? |
+| RCODE | NOERROR, NXDOMAIN, SERVFAIL, or other error? |
+| Answer records/TTL | Returned addresses and expected cache lifetime? |
+| Query/response timestamps | Observed RTT, bounded by sensor clocks? |
+| Source/resolver IP/port | Who queried, who answered? |
+| EDNS(0)/TCP | Payload size, truncation, retries/fallback? |
+| DNSSEC-related fields | Validation/AD-flag context present? |
 
-### 23.3. DNS UDP và TCP
+### 23.3. DNS Over UDP and TCP
 
-DNS không chỉ dùng UDP/53. TCP/53 có thể phục vụ trường hợp cần **truyền lớn, truncation fallback, zone transfer trong bối cảnh được phép hoặc các nhu cầu giao thức khác**. Chỉ capture UDP/53 có thể bỏ flow liên quan.
+DNS uses more than UDP/53. TCP/53 handles **large replies, truncation fallbacks, authorized zone transfers, and protocol needs**. Capturing UDP/53 alone misses related flows.
 
-### 23.4. Có thể không nhìn thấy DNS query
+### 23.4. Missing DNS Queries
 
-Nguyên nhân gồm **OS/application cache, local resolver, NodeLocal DNSCache, DoH/DoT, hard-coded IP, proxy DNS resolution hoặc truy vấn được thực hiện trước capture window**. Không thấy DNS trong file **không chứng minh** client đã kết nối IP không qua tên miền.
+Reasons include **OS/app caches, local resolvers, NodeLocal DNSCache, DoH/DoT, hardcoded IPs, proxy DNS resolution, or lookups predating the capture window**. Missing DNS in a file **does not prove** the client bypassed DNS.
 
-### 23.5. DNS tunneling hypothesis
+### 23.5. DNS Tunneling Hypothesis
 
-Nhiều unique/long QNAMEs và frequency bất thường có thể gợi ý dữ liệu được mã hóa thành subdomains, nhưng **telemetry, TXT verification, CDN và search-path retry** cũng tạo patterns tương tự. Cần process/endpoint, DNS ownership, request context và bằng chứng data access để phân loại.
+High unique/long QNAME counts and unusual cadence can suggest encoded subdomain data, yet **telemetry, TXT verification, CDNs, and search-suffix retries** mimic this. Verify via process/endpoint data, domain ownership, request context, and data-access audits.
 
-### 23.6. Độ tin cậy của DNS history
+### 23.6. DNS History Reliability
 
-Không lấy `nslookup` hiện tại gán ngược một flow nhiều ngày trước. DNS answers có thể thay theo **TTL, CDN, split-horizon, resolver và thời gian**. Lưu historical DNS response với thời gian/nguồn trong SIEM nếu cần attribution.
+Never run `nslookup` today to retroactively explain a days-old flow. DNS answers shift with **TTL, CDN, split-horizon, resolver, and time**. Retain historical DNS logs with timestamps/sources in SIEM for attribution.
 
-## 24. TLS evidence: thấy handshake không đồng nghĩa nhìn được ứng dụng
+## 24. TLS Evidence: Seeing a Handshake Does Not Mean Seeing the App
 
-TLS bảo vệ nội dung và xác thực peer theo cấu hình. Passive capture của TLS thường **không đọc được HTTP request body/cookies/credentials**. Điều này vừa bảo vệ dữ liệu vừa giới hạn điều tra từ network sensor.
+TLS protects contents and authenticates peers per config. Passive TLS captures **cannot read HTTP request bodies, cookies, or credentials**. This protects privacy while bounding network-sensor visibility.
 
-### 24.1. Những tín hiệu có thể dùng
+### 24.1. Usable Signals
 
-- Source/destination, protocol/port, packet length/timing.
-- TLS ClientHello metadata khi nhìn được: phiên bản được đề xuất, cipher suites/extensions, SNI nếu chưa bị che.
-- ALPN được client đề xuất khi handshake metadata có thể quan sát.
-- Handshake completion/alerts khi có khả năng xác định từ điểm quan sát và protocol.
-- TLS record sizes/directions, **không phải cleartext HTTP**.
-- Endpoint logs về **negotiated protocol, certificate validation và authenticated client**.
+- Source/destination, protocol/port, packet lengths/timings.
+- Visible TLS ClientHello metadata: offered versions, cipher suites/extensions, unhidden SNI.
+- Client-offered ALPN when handshake metadata is observable.
+- Handshake completion/alerts as determinable by vantage and protocol.
+- TLS record sizes/directions—**not cleartext HTTP**.
+- Endpoint logs covering **negotiated protocols, certificate validation, and authenticated clients**.
 
-### 24.2. TLS 1.3 và certificate visibility
+### 24.2. TLS 1.3 and Certificate Visibility
 
-Trong TLS 1.3, **nhiều handshake messages bao gồm server certificate được mã hóa sau bước thiết lập handshake keys**. Passive observer chỉ có PCAP có thể không xem được server certificate. Không viết báo cáo “PCAP chứng minh CA/certificate X” khi những fields đó không hiện hữu; cần **client/server/proxy logs hoặc session secrets được cấp phép**.
+In TLS 1.3, **most handshake messages including server certificates are encrypted once handshake keys derive**. Passive PCAP observers often cannot view the server certificate. Never report "PCAP proves CA/certificate X" when those fields aren't visible; use **client/server/proxy logs or authorized session secrets**.
 
-### 24.3. SNI và ECH
+### 24.3. SNI and ECH
 
-SNI từng giúp thấy hostname trong nhiều TLS ClientHello, nhưng **Encrypted ClientHello (ECH)** có thể che tên thực trong những triển khai hỗ trợ. SNI quan sát được không chứng minh **SaaS tenant, user identity hoặc HTTP route**.
+SNI exposed hostnames in earlier ClientHellos, yet **Encrypted ClientHello (ECH)** conceals real names where supported. Visible SNI also never proves **SaaS tenant, user identity, or HTTP route**.
 
-### 24.4. SSLKEYLOGFILE và decryption trong lab
+### 24.4. `SSLKEYLOGFILE` and Lab Decryption
 
-Một số TLS client/application hỗ trợ xuất **session secrets** để giải mã bản capture trong Wireshark. Đây là dữ liệu **cực kỳ nhạy cảm**:
+Some TLS clients/apps export **session secrets** to decrypt captures in Wireshark. These secrets are **extremely sensitive**:
 
-- Chỉ dùng trong **lab hoặc tình huống được phê duyệt rõ ràng**.
-- Không đưa TLS secrets vào ticket, Git repository hoặc SIEM broad access.
-- Không thu secrets từ user devices/applications ngoài phạm vi.
-- Bảo vệ key material bằng encryption, scope/retention và audit tương xứng.
-- Ghi decrypted view là **derived analysis**, giữ original PCAP và nguồn của secrets riêng.
+- Use solely in **labs or explicitly approved investigations**.
+- Never paste TLS secrets into tickets, Git repos, or broad-access SIEMs.
+- Never harvest secrets from out-of-scope user devices/apps.
+- Protect key material with encryption, scoped retention, and audits.
+- Label decrypted views as **derived analysis**, separate from original PCAPs and secret sources.
 
-**Private key của certificate server thông thường không đủ để giải mã mọi session TLS hiện đại**, đặc biệt khi dùng forward secrecy/TLS 1.3. Không yêu cầu export production private key để điều tra packet nếu không có căn cứ và kiểm soát đặc biệt.
+**Server certificate private keys alone cannot decrypt modern forward-secret TLS sessions**, especially TLS 1.3. Never demand exporting production private keys without extraordinary justification and controls.
 
-### 24.5. TLS failure analysis
+### 24.5. TLS Failure Analysis
 
-Một failure có thể đến từ **certificate hostname/CA trust, expired cert, unsupported TLS version/cipher, SNI routing, mTLS client cert, ALPN mismatch hoặc middlebox**. PCAP giúp khoanh vùng handshake stage nhưng **client/server TLS error logs** thường cần để biết nguyên nhân xác thực cụ thể.
+Failures stem from **cert hostname/CA trust, expired certs, unsupported TLS versions/ciphers, SNI routing, mTLS client certs, ALPN mismatches, or middleboxes**. PCAP isolates the failing handshake stage, yet **client/server TLS error logs** are normally needed for the exact validation reason.
 
-## 25. UDP, QUIC và HTTP/3: không thể áp logic TCP một cách máy móc
+## 25. UDP, QUIC, and HTTP/3: Never Force TCP Logic Mechanically
 
-UDP không có TCP three-way handshake và ACK/sequence semantics tương tự. Một UDP datagram được thấy tại sender không chứng minh endpoint nhận/xử lý; cần **response, destination capture, app logs hoặc ICMP errors**.
+UDP lacks TCP three-way handshakes and sequence/ACK semantics. Seeing an outbound UDP datagram at the sender does not prove receipt/processing; check **responses, destination captures, app logs, or ICMP errors**.
 
 ### 25.1. QUIC
 
-QUIC thường dùng UDP, hỗ trợ encryption và cơ chế quản lý kết nối riêng. HTTP/3 chạy trên QUIC trong triển khai hỗ trợ; lưu lượng thường xuất hiện trên **UDP/443**.
+QUIC runs over UDP with built-in encryption and connection management. HTTP/3 runs over QUIC where supported, commonly on **UDP/443**.
 
-Những điểm cần biết:
+Key points:
 
-- **QUIC Connection IDs** hỗ trợ nhận diện logic connection qua một số thay đổi address/port (connection migration) theo protocol.
-- 5-tuple có thể thay mà QUIC connection còn tiếp tục; không tự đếm thành nhiều phiên độc lập.
-- QUIC packets có nhiều loại/metadata nhưng phần lớn nội dung/application data được bảo vệ.
-- Không áp Wireshark `tcp.analysis.retransmission` để phân tích QUIC như TCP.
-- Đối chiếu **QUIC-aware application endpoint/server telemetry**, handshake và transport logs khi có.
+- **QUIC Connection IDs** keep logical connections alive across address/port changes (connection migration).
+- 5-tuples can change mid-connection—do not count each change as a separate session.
+- QUIC packets expose headers/metadata while protecting payloads/application data.
+- Never apply Wireshark `tcp.analysis.retransmission` to QUIC.
+- Correlate **QUIC-aware endpoint/server telemetry**, handshakes, and transport logs where available.
 
-### 25.2. QUIC Initial và giới hạn giải mã
+### 25.2. QUIC Initial and Decryption Limits
 
-Một số thông tin QUIC Initial có thể được dissector phân tích theo quy cách giao thức, nhưng **không tương đương quyền đọc toàn bộ HTTP/3 content**. Không coi có thể dissect một vài handshake frames là có thể khôi phục mọi request bodies.
+Dissectors parse certain QUIC Initial fields per spec, yet this **does not grant visibility into HTTP/3 contents**. Never assume dissecting Initial handshake frames recovers request bodies.
 
-### 25.3. UDP anomaly không tự là exfil
+### 25.3. UDP Anomalies Are Not Automatically Exfiltration
 
-Traffic UDP/443 có thể là HTTP/3 hợp lệ; DNS, VPN, real-time media hoặc telemetry cũng dùng UDP. Một cảnh báo UDP mới phải dựa trên **baseline, destination, application, volume và policy**, không chỉ protocol number.
+UDP/443 can be legitimate HTTP/3; DNS, VPNs, real-time media, and telemetry also use UDP. Evaluate UDP alerts against **baselines, destinations, applications, volumes, and policies**, not protocol numbers alone.
 
-## 26. VPN, tunnel và overlay: outer traffic khác inner traffic
+## 26. VPNs, Tunnels, and Overlays: Outer Traffic Differs from Inner Traffic
 
-Trên một capture tại Internet/WAN, VPN có thể chỉ lộ **outer packet metadata**:
+On an Internet/WAN capture, a VPN often exposes only **outer packet metadata**:
 
 ```text
 Remote client public IP
@@ -862,7 +862,7 @@ Remote client public IP
   encrypted tunnel payload
 ```
 
-Ở điểm giải mã phù hợp (VPN endpoint, virtual interface hoặc service target), có thể quan sát:
+At an authorized decryption vantage (VPN endpoint, virtual interface, or target service):
 
 ```text
 VPN-assigned private IP
@@ -870,25 +870,25 @@ VPN-assigned private IP
   inner TCP/UDP packets
 ```
 
-### 26.1. Không kết luận từ outer IP
+### 26.1. Do Not Conclude from Outer IPs
 
-Một VPN gateway có thể phục vụ nhiều users/sessions. Capture WAN có source/destination **tunnel endpoints**, không đồng nghĩa địa chỉ nguồn của **inner request** hay user.
+One VPN gateway serves many users/sessions. WAN captures show **tunnel endpoints**, not the **inner request's** source address or user.
 
-### 26.2. Tunnel types
+### 26.2. Tunnel Types
 
-Các dạng **IPsec/ESP, WireGuard, GRE, VXLAN/Geneve, IP-in-IP hoặc service mesh overlays** có thể tạo layer chồng. Không phải tất cả đều mã hóa; **encapsulation** và **confidentiality** là hai thuộc tính khác nhau.
+**IPsec/ESP, WireGuard, GRE, VXLAN/Geneve, IP-in-IP, and service mesh overlays** stack headers. Not all encrypt payloads; **encapsulation** and **confidentiality** are separate properties.
 
-### 26.3. VPN attribution
+### 26.3. VPN Attribution
 
-Ghép bằng **user/device/session ID, assigned tunnel IP, start/end time, client/public NAT mapping, VPN gateway logs và inner packet capture**. Khi assigned IP được tái cấp, historical mapping là bắt buộc.
+Correlate **user/device/session IDs, assigned tunnel IPs, start/end times, client/public NAT mappings, VPN gateway logs, and inner packet captures**. When tunnel IPs rotate, historical mappings are mandatory.
 
-### 26.4. TLS termination ở load balancer
+### 26.4. TLS Termination at Load Balancers
 
-Client→LB và LB→backend có thể là **hai TCP/TLS connections độc lập** với source/destination tuples khác. Không mong sequence numbers hoặc TLS session IDs phải giống nhau. Muốn nối business request, dùng **LB access log, trusted request ID/trace ID và backend audit**.
+Client→LB and LB→backend are often **two independent TCP/TLS connections** with distinct tuples. Sequence numbers and TLS session IDs will not match. Link business requests via **LB access logs, trusted request/trace IDs, and backend audits**.
 
-## 27. NAT, proxy và load balancing: không gán nhầm source
+## 27. NAT, Proxies, and Load Balancing: Avoid Misattributing Sources
 
-Một kết nối trước/sau SNAT có thể trông như:
+Pre- and post-SNAT connections look like:
 
 ```text
 Inside:
@@ -898,45 +898,45 @@ Outside:
   203.0.113.10:61005 -> 198.51.100.25:443
 ```
 
-Các IP public đều thuộc dải tài liệu. Để ghép hai views:
+Public IPs here are documentation addresses. To join both views:
 
-- Dùng **protocol, source/destination IP/port, pre/post translation, gateway/session ID và time interval**.
-- Ghi offset clocks, aggregation/capture drops.
-- Xác định DNAT/SNAT có xảy ra một hay nhiều lần không.
-- Không chỉ join `src_ip` vì public NAT IP có nhiều clients.
-- Chú ý port reuse theo thời gian.
-- Với proxy, có thể có **connection pooling, multiplexing hoặc TLS termination**, không phải phép NAT đơn giản.
+- Match **protocol, pre/post source/dest IP/port, gateway/session IDs, and timestamps**.
+- Account for clock offsets and aggregation/capture drops.
+- Check whether single or multiple DNAT/SNAT stages occurred.
+- Never join solely by `src_ip`, since public NAT IPs serve many clients.
+- Watch for port reuse over time.
+- With proxies, expect **connection pooling, multiplexing, or TLS termination**, not simple NAT.
 
-### 27.1. IP không phải người dùng
+### 27.1. An IP Is Not a User
 
-Một NAT IP có thể đại diện cả cụm Pods, nhiều VMs hoặc toàn VPN pool. **Không xác định user/process từ IP đơn lẻ.** Ghép với VPN identity, host process, Pod UID hoặc API principal có evidence và thời hạn.
+One NAT IP can mask an entire Pod fleet, VMs, or VPN pool. **Never identify a user/process from an IP alone.** Link via VPN identities, host processes, Pod UIDs, or API principals with time-bounded evidence.
 
-### 27.2. Load balancing
+### 27.2. Load Balancing
 
-Một client có thể nhìn **virtual IP**, trong khi backend capture thấy **source của LB/proxy và node IP**. Với TCP pass-through hoặc Direct Server Return, path lại khác. Phải nắm **LB mode, SNAT settings, proxy protocol, trusted client-IP forwarding và backend routing**.
+Clients see a **virtual IP**, while backend captures see the **LB/proxy or node source IP**. TCP pass-through or Direct Server Return behaves differently. Understand **LB mode, SNAT settings, PROXY protocol, trusted client-IP forwarding, and backend routing**.
 
-### 27.3. Trusted headers
+### 27.3. Trusted Headers
 
-HTTP `X-Forwarded-For`/`Forwarded` chỉ có giá trị attribution khi **trusted proxy chain** đã được bảo vệ và client-supplied values được loại/ghi đè theo policy. Một giá trị tự khai không phải network evidence.
+HTTP `X-Forwarded-For`/`Forwarded` aid attribution only when **trusted proxy chains** are secured and client-supplied values are stripped/overwritten per policy. Unvalidated headers are not network evidence.
 
-## 28. Packet capture trong Kubernetes và container networking
+## 28. Packet Capture in Kubernetes and Container Networking
 
-Một Pod có **network namespace** riêng theo mô hình thông thường; containers cùng Pod chia sẻ mạng nhưng có thể không cùng PID namespace. Node dataplane/CNI, kube-proxy hoặc eBPF, Service/EndpointSlice, overlay và service mesh thay đổi packet path.
+Pods normally isolate **network namespaces** while containers inside one Pod share networking (not always PID namespaces). Node dataplanes/CNIs, kube-proxy or eBPF, Services/EndpointSlices, overlays, and service meshes all reshape packet paths.
 
-### 28.1. Những điểm có thể quan sát
+### 28.1. Observable Vantages
 
-| Capture point | Có thể thấy | Cần kiểm |
+| Capture Point | What May Be Seen | What to Check |
 |---|---|---|
-| Pod network namespace | TCP/UDP của Pod theo scope | containers cùng Pod, sidecar |
-| Node host interface | Pod egress đã hoặc chưa NAT tùy path | nhiều Pods/node, offloads |
-| CNI/eBPF observer | flow identity/policy verdict tùy plugin | implementation/coverage |
-| Service mesh sidecar | upstream/downstream sessions | TLS termination, workload identity |
-| Cloud VPC mirror/flow | node/ENI/overlay metadata | không tự có Pod UID |
-| Destination Pod/service | traffic sau Service routing | source IP preservation/SNAT |
+| Pod network namespace | Pod TCP/UDP within scope | Same-Pod containers, sidecars |
+| Node host interface | Pod egress pre/post-NAT per path | Multi-Pod sharing, offloads |
+| CNI/eBPF observer | Flow identity/policy verdicts per plugin | Implementation/coverage |
+| Service mesh sidecar | Upstream/downstream sessions | TLS termination, workload identity |
+| Cloud VPC mirror/flow | Node/ENI/overlay metadata | Lacks Pod UID natively |
+| Destination Pod/service | Post-Service-routing traffic | Source IP preservation/SNAT |
 
-### 28.2. Pod IP lifecycle
+### 28.2. Pod IP Lifecycle
 
-Một Pod có thể restart và IP được tái sử dụng. Để gắn PCAP với workload:
+Pods restart and IPs are recycled. Tie PCAPs to workloads via:
 
 ```text
 cluster ID + node ID + Pod UID
@@ -946,43 +946,43 @@ cluster ID + node ID + Pod UID
   + CNI/Service translation context
 ```
 
-Không dùng `kubectl get pods` hiện tại để gán một packet từ nhiều ngày trước nếu không có historical inventory.
+Never run `kubectl get pods` today to attribute packets from days ago without historical inventory.
 
-### 28.3. NetworkPolicy và evidence
+### 28.3. NetworkPolicy and Evidence
 
-Một NetworkPolicy object thể hiện **ý định cấu hình**, còn packet capture và CNI policy verdict thể hiện **hành vi thấy tại điểm thực thi**. Nếu thấy traffic dường như vượt deny policy, phải kiểm **policy cộng dồn, selector, hostNetwork, CNI support, DNS/node-local path và capture position**.
+A `NetworkPolicy` object states **intended configuration**, whereas packet captures and CNI policy verdicts show **enforced behavior**. If traffic appears to bypass a deny policy, inspect **additive policies, selectors, `hostNetwork`, CNI enforcement, DNS/node-local paths, and capture position**.
 
 ### 28.4. Service ClusterIP
 
-Packet tới Service VIP có thể được DNAT sang backend Pod IP; sensor trước/sau translation sẽ có tuples khác nhau. Không đếm là hai business requests và không quy toàn bộ traffic từ node NAT cho một Pod khi thiếu mapping.
+Traffic to a Service VIP gets DNATed to a backend Pod IP; pre- and post-translation sensors show different tuples. Never count them as two business requests or blame all node-NAT traffic on one Pod without mappings.
 
-## 29. Cloud networking: khi nào PCAP đủ và khi nào cần cloud audit?
+## 29. Cloud Networking: When PCAP Suffices vs. When Cloud Audits Are Needed
 
-Cloud infrastructure có nhiều paths: Internet NAT, private endpoint, peering/transit, load balancers, VPN/Direct Connect/ExpressRoute, managed serverless networking hoặc provider-internal API paths.
+Cloud infrastructures span Internet NAT, private endpoints, peering/transit, load balancers, VPN/Direct Connect/ExpressRoute, serverless networking, and internal provider API paths.
 
 ### 29.1. AWS
 
-Cloud traffic mirroring/capture có thể hỗ trợ một số ENI/interface/resource types tùy tính năng; **VPC Flow Logs** cung cấp flow metadata theo scope và aggregation, không phải PCAP full payload. Dùng **CloudTrail management/data events, Network Firewall/VPC endpoint logs, instance/process logs** khi cần xác minh ai gọi cloud API hoặc thay policy.
+Traffic mirroring/capture supports specific ENI/instance/resource types per feature; **VPC Flow Logs** provide scoped, aggregated flow metadata, not full payloads. Use **CloudTrail management/data events, Network Firewall/VPC endpoint logs, and instance/process logs** to verify API callers and policy changes.
 
 ### 29.2. Google Cloud
 
-**Packet Mirroring** và VPC Flow Logs có scope và product constraints; cloud NAT, firewall logs, Cloud Audit Logs/Data Access và VPC Service Controls cung cấp bằng chứng bổ sung theo dịch vụ. Một flow được capture tại VM không chứng minh **bucket/tenant resource** đích.
+**Packet Mirroring** and VPC Flow Logs carry scope and product constraints; Cloud NAT, firewall logs, Cloud Audit Logs/Data Access, and VPC Service Controls supply complementary evidence. Capturing a flow at a VM never proves which **target bucket/tenant resource** was accessed.
 
 ### 29.3. Azure
 
-Tùy dịch vụ và cấu hình, có **Network Watcher packet capture**, Azure Firewall/Virtual Network Flow Logs và resource diagnostic/Activity Logs. Không mặc định mọi managed service có packet mirroring giống VM, hoặc legacy NSG Flow Logs luôn là lựa chọn được hỗ trợ cho triển khai mới.
+Depending on service/config, use **Network Watcher packet capture**, Azure Firewall/Virtual Network Flow Logs, and resource diagnostic/Activity Logs. Never assume every managed service supports VM-style mirroring or that legacy NSG Flow Logs apply to new deployments.
 
-### 29.4. Private endpoint và multi-tenancy
+### 29.4. Private Endpoints and Multi-Tenancy
 
-Một kết nối HTTPS tới provider qua private endpoint có thể **hợp lệ về network reachability** nhưng API action tới **account/bucket/tenant chưa được duyệt**. Capture không tự giải mã hoặc biết ownership; cần **IAM/resource/endpoint policies và data-plane audit**.
+An HTTPS connection to a provider via private endpoint can have **valid network reachability** while targeting an **unauthorized account/bucket/tenant**. Captures neither decrypt nor reveal ownership; use **IAM/resource/endpoint policies and data-plane audits**.
 
-### 29.5. Cloud acquisition provenance
+### 29.5. Cloud Acquisition Provenance
 
-Khi dùng packet mirror từ cloud, ghi **resource IDs, VPC/VNet/project/subscription, mirror source/filter/target, encapsulation, capture timestamps, region, cloud account principal và changes**. Mirroring setup/config là control-plane event cần audit.
+When using cloud packet mirroring, record **resource IDs, VPC/VNet/project/subscription, mirror source/filter/target, encapsulation, capture timestamps, region, cloud account principal, and changes**. Mirroring setup itself is an auditable control-plane event.
 
-## 30. Liên hệ PCAP với IDS/IPS, Zeek, NetFlow và SIEM
+## 30. Linking PCAPs with IDS/IPS, Zeek, NetFlow, and SIEM
 
-Một IDS alert có thể chỉ ra **flow cần mở**; PCAP giúp kiểm sequence/packet data; logs endpoint xác nhận outcome. Quy trình:
+An IDS alert identifies **which flow to open**; PCAP verifies sequence/packet data; endpoint logs confirm outcomes. Workflow:
 
 ```mermaid
 flowchart TD
@@ -996,63 +996,63 @@ flowchart TD
     ALERT --> FLOW --> PCAP --> QUAL --> ANALYZE --> CORR --> REPORT
 ```
 
-### 30.1. Suricata EVE và packet evidence
+### 30.1. Suricata EVE and Packet Evidence
 
-Một Suricata event có thể ghi `flow_id`, signature ID/revision, src/dst, timestamp, engine action và metadata. **flow_id có ý nghĩa theo sensor/event context**, không phải global ID có thể join bừa giữa mọi appliances. Lưu sensor ID, time và tuple.
+Suricata events record `flow_id`, signature ID/revision, src/dst, timestamp, engine action, and metadata. **`flow_id` is scoped to that sensor/event context**, not a global join key across appliances. Record sensor ID, time, and tuple.
 
-### 30.2. Zeek connection UID
+### 30.2. Zeek Connection UID
 
-Zeek `uid` giúp liên kết protocol logs của Zeek với một connection trong scope cụ thể, nhưng không phải **VPN session ID, authenticated user ID hoặc application request ID**. PCAP có thể giúp kiểm traffic mà Zeek phân tích, nhưng logging/capture drop và dissector khác vẫn tạo sai khác.
+Zeek `uid` links Zeek protocol logs for one connection within scope, yet is not a **VPN session ID, authenticated user ID, or application request ID**. PCAP checks what Zeek saw, while logging/capture drops and dissectors can still create discrepancies.
 
 ### 30.3. NetFlow/IPFIX
 
-NetFlow/IPFIX thường ghi 5-tuple/bytes/timing theo exporter, nhưng **sampling và aggregation** khiến số lượng flows khác packet capture. Không tự coi flow log là source chứa payload hoặc danh tính người dùng.
+NetFlow/IPFIX records 5-tuples/bytes/timings per exporter, yet **sampling and aggregation** cause flow counts to differ from packet captures. Never expect flow logs to hold payloads or user identities.
 
-### 30.4. SIEM correlation cần provenance
+### 30.4. SIEM Correlation Requires Provenance
 
-Khi đưa packet summary vào SIEM, lưu:
+When ingesting packet summaries into SIEM, include:
 
 - Evidence ID/hash.
 - Source sensor/vantage point.
-- Capture file time window/clock quality.
+- Capture time window/clock quality.
 - Packet numbers/5-tuple/flow ID.
 - Analysis tool/version/filter.
-- Derived indicators với confidence.
+- Derived indicators with confidence.
 
-**Không gửi nguyên full PCAP có secrets vào SIEM nếu chỉ cần metadata**. Lưu file thô trong evidence vault; SIEM giữ reference theo access control.
+**Never ship raw full PCAPs containing secrets to SIEM when metadata suffices.** Keep raw files in the evidence vault; store access-controlled references in SIEM.
 
-## 31. Liên kết packet với process, identity và application action
+## 31. Linking Packets to Processes, Identities, and Application Actions
 
-Packet trên dây không thường chứa **process name, OS user, Kubernetes ServiceAccount, IAM principal hoặc business object**. Cần kết hợp:
+Wire packets normally omit **process names, OS users, Kubernetes ServiceAccounts, IAM principals, or business objects**. Combine:
 
-| Cần biết | Bằng chứng bổ sung |
+| Need to Know | Supplementary Evidence |
 |---|---|
-| Process nào tạo TCP connect | EDR, host audit, socket/process execution IDs |
-| User dùng VPN assigned IP | VPN/IdP session logs với time interval |
-| Pod nào sở hữu IP | orchestrator lifecycle + CNI/node mapping |
-| SaaS tenant/recipient | SaaS/API audit, identity/account logs |
-| Cloud storage object nào được ghi | data-plane operation logs và resource policies |
-| API route nào được gọi | gateway/app logs, trusted trace/request ID |
-| File nào được đọc | OS/app/DB file/object access audit |
-| Rule firewall nào áp dụng | firewall session/policy logs |
+| Which process opened TCP connect | EDR, host audit, socket/process execution IDs |
+| Which user held VPN IP | VPN/IdP session logs with time interval |
+| Which Pod owned IP | Orchestrator lifecycle + CNI/node mapping |
+| Which SaaS tenant/recipient | SaaS/API audits, identity/account logs |
+| Which cloud storage object was written | Data-plane operation logs and resource policies |
+| Which API route was called | Gateway/app logs, trusted trace/request IDs |
+| Which file was read | OS/app/DB file/object access audits |
+| Which firewall rule matched | Firewall session/policy logs |
 
-### 31.1. Socket/process association phải time-aware
+### 31.1. Socket/Process Association Must Be Time-Aware
 
-PID có thể được tái sử dụng, ephemeral source ports cũng vậy. Ghép bằng **host/container/process execution ID + tuple + time interval**. Không sử dụng danh sách active sockets hiện tại để kết luận một process đã khởi tạo kết nối trong quá khứ nếu không có lịch sử.
+PIDs and ephemeral source ports get reused. Join on **host/container/process execution ID + tuple + time interval**. Never inspect today's active sockets to blame a past connection without historical data.
 
-### 31.2. Application-level evidence
+### 31.2. Application-Level Evidence
 
-Một server nhận TLS data không tự chứng minh user có quyền nghiệp vụ. Xác nhận **authentication, authorization, object-level access, action result và transaction ID** ở application logs hoặc database/cloud API audit.
+A server receiving TLS bytes does not prove business authorization. Confirm **authentication, authorization, object-level access, action outcome, and transaction ID** via application logs or database/cloud API audits.
 
-### 31.3. “Không thấy dữ liệu truyền” có nghĩa gì?
+### 31.3. What Does "No Data Transfer Observed" Mean?
 
-Nếu PCAP encrypted hoặc thiếu packets, không thể suy không có dữ liệu nhạy cảm. Có thể phát biểu **“không quan sát được nội dung trong phạm vi capture”**, rồi mô tả các log khác đã kiểm và độ tin cậy.
+If a PCAP is encrypted or missing packets, you cannot conclude zero sensitive transfer occurred. State **"no payload contents observed within capture scope"**, then cite other checked logs and confidence.
 
-## 32. Xây timeline có chứng cứ và phân loại mức độ chắc chắn
+## 32. Building Evidence-Backed Timelines and Confidence Tiers
 
-Trong điều tra, timeline dễ sai khi ghép packets, firewall session logs, VPN logs, EDR events và cloud API audit có **clock skew/aggregation windows khác nhau**.
+Timelines break easily when merging packets, firewall session logs, VPN logs, EDR events, and cloud API audits across **differing clock skews and aggregation windows**.
 
-### 32.1. Một timeline tối thiểu
+### 32.1. Minimal Timeline
 
 ```text
 08:00:00.011  DNS response observed at client capture
@@ -1063,43 +1063,43 @@ Trong điều tra, timeline dễ sai khi ghép packets, firewall session logs, V
 08:00:02.050  Application timeout log
 ```
 
-Không tự điền một dòng “remote server dropped SYN” chỉ vì chưa thấy SYN-ACK. Cũng không coi chênh lệch timestamps giữa hai captures là chính xác nếu clocks chưa được đánh giá.
+Never insert "remote server dropped SYN" just because SYN-ACK wasn't seen. Never treat timestamp differences between two captures as exact without evaluating clocks.
 
-### 32.2. Các mức bằng chứng
+### 32.2. Evidence Confidence Tiers
 
-| Mức | Mô tả | Cách viết |
+| Tier | Description | Phrasing |
 |---|---|---|
-| **Observed** | packet/log xuất hiện trực tiếp tại nguồn có provenance | “Capture A quan sát SYN...” |
-| **Corroborated** | nhiều nguồn độc lập hỗ trợ kết luận | “Gateway B cũng thấy packet phù hợp sau NAT...” |
-| **Inferred** | suy luận có giả định chưa kiểm chứng hết | “Có khả năng reply đi đường khác...” |
-| **Unknown** | thiếu dữ liệu cần thiết | “Chưa có capture tại remote server...” |
-| **Contradictory** | bằng chứng có vẻ mâu thuẫn | “Flow log báo ACCEPT nhưng PCAP chưa có ACK; cần kiểm scope...” |
+| **Observed** | Packet/log appears directly in provenance-backed source | "Capture A observed SYN..." |
+| **Corroborated** | Multiple independent sources support finding | "Gateway B also saw matching post-NAT packet..." |
+| **Inferred** | Deduction involving unverified assumptions | "Reply likely traversed an alternate path..." |
+| **Unknown** | Missing required data | "No capture exists at remote server..." |
+| **Contradictory** | Evidence appears to conflict | "Flow log shows ACCEPT while PCAP lacks ACK; verify scope..." |
 
-**Bất định không phải thất bại điều tra**: ghi điều chưa biết và đề xuất quan sát bổ sung giúp tránh các biện pháp ứng phó sai.
+**Uncertainty is not investigative failure**: stating unknowns and proposing targeted follow-up prevents damaging responses.
 
-### 32.3. Event time vs ingest time
+### 32.3. Event Time vs. Ingest Time
 
-Packet timestamp là thời điểm sensor đánh dấu; SIEM ingest time có thể trễ. Flow log có thể tổng hợp một khoảng dài. Nếu viết timeline sát mili giây, phải ghi **timestamp precision và confidence interval**.
+Packet timestamps mark sensor receipt; SIEM ingest times lag. Flow logs aggregate intervals. For millisecond timelines, state **timestamp precision and confidence intervals**.
 
-## 33. Mẫu hồ sơ điều tra: mỗi khẳng định phải truy về evidence
+## 33. Case Record Template: Every Claim Traces to Evidence
 
 ```yaml
-# Incident case summary học thuật; không phải hồ sơ sự cố thực tế.
+# Academic incident case summary; not a real incident file.
 case_id: IR-NET-LAB-012
-question: "Client không kết nối được API; có phải firewall chặn?"
+question: "Client cannot reach API; is a firewall blocking?"
 environment: authorized-staging
 observations:
-  - claim: "Client đã phát TCP SYN"
+  - claim: "Client emitted TCP SYN"
     evidence_id: PCAP-IR-012-A
     packet_refs: [14, 18, 27]
     confidence: observed
-  - claim: "Gateway inside đã thấy packet phù hợp"
+  - claim: "Gateway inside saw matching packet"
     evidence_id: PCAP-IR-012-B
     packet_refs: [51]
     confidence: corroborated
 unknowns:
-  - "Không có capture at upstream destination"
-  - "Clock skew giữa sensors chưa được đo chắc chắn"
+  - "No capture at upstream destination"
+  - "Inter-sensor clock skew unmeasured"
 not_concluded:
   - "Remote server actively blocked"
   - "Application request reached server"
@@ -1113,420 +1113,420 @@ artifacts:
     sha256: VERIFY_FROM_ACTUAL_FILE
 ```
 
-### 33.1. Evidence references có thể tái lập
+### 33.1. Reproducible Evidence Citations
 
-Một câu tốt:
+Strong statement:
 
-> “PCAP-IR-012-A, packet 14, từ interface client được ủy quyền lúc 08:00:00.030 UTC, cho thấy TCP SYN tới test API; packet 18 và 27 cùng sequence range xuất hiện sau đó, phù hợp retransmission hypothesis. Capture A báo snaplen 128 và thống kê kernel drops chưa ghi nhận, nhưng SPAN/path khác chưa được loại trừ.”
+> "PCAP-IR-012-A, packet 14, on authorized client interface at 08:00:00.030 UTC shows TCP SYN to test API; packets 18 and 27 repeat the same sequence range, matching a retransmission hypothesis. Capture A had snaplen 128 and reported zero kernel drops, though SPAN/alternate paths remain unexcluded."
 
-Một câu yếu:
+Weak statement:
 
-> “Mạng chắc chắn làm mất gói do Wireshark tô màu đen.”
+> "Network definitely dropped packets because Wireshark highlighted rows black."
 
-Coloring rules của Wireshark giúp quan sát, **không là bằng chứng độc lập về nguyên nhân**.
+Wireshark coloring rules aid visual scanning, **never standalone root-cause proof**.
 
-### 33.2. Phiên bản công cụ và filters
+### 33.2. Tool Versions and Filters
 
-Báo cáo nên ghi Wireshark/TShark version, display filter, stream reassembly preferences, hostname resolution state, source file hash, và các transformations làm thay frame numbers. Nếu reviewer tái chạy trên version khác, có thể có labeling khác.
+Reports should record Wireshark/TShark versions, display filters, stream reassembly preferences, name-resolution state, source file hashes, and transformations altering frame numbers. Different versions/settings can label packets differently.
 
-## 34. Case study 1: TCP timeout qua firewall nhưng chưa rõ điểm mất
+## 34. Case Study 1: TCP Timeout Through Firewall with Unknown Loss Point
 
-### 34.1. Bối cảnh
+### 34.1. Context
 
-Client ở subnet ứng dụng cần gọi HTTPS tới partner. Monitoring báo timeout; firewall logs báo allow.
+An app-subnet client calls partner HTTPS. Monitoring reports timeouts; firewall logs show allow.
 
-| Capture point | Quan sát |
+| Capture Point | Observation |
 |---|---|
-| Client | SYN tại t=0; retransmissions sau đó; không thấy SYN-ACK |
-| Firewall inside | SYN khớp original tuple |
-| Firewall outside | SYN khớp destination, source đã SNAT |
-| Partner endpoint | chưa có capture hợp lệ |
+| Client | SYN at t=0; subsequent retransmissions; no SYN-ACK |
+| Firewall inside | SYN matches original tuple |
+| Firewall outside | SYN matches destination, source SNATed |
+| Partner endpoint | No valid capture available |
 
-### 34.2. Kết luận hợp lệ
+### 34.2. Valid Conclusions
 
-- **Client đã khởi tạo TCP handshake** theo PCAP.
-- **Gateway inside/outside quan sát SYN**, nên packet có dấu hiệu qua được điểm kiểm soát theo thời điểm/capture.
-- **Client chưa thấy SYN-ACK trong cửa sổ capture**.
+- **Client initiated TCP handshake** per PCAP.
+- **Gateway inside/outside saw SYN**, indicating traversal past that enforcement point per capture/time.
+- **Client received no SYN-ACK within the capture window**.
 
-Chưa đủ để khẳng định partner chặn, tuyến Internet mất gói ở đâu, hay ứng dụng partner bị lỗi.
+Insufficient to prove whether the partner blocked it, where the Internet dropped packets, or whether the partner app failed.
 
-### 34.3. Bước kế tiếp
+### 34.3. Next Steps
 
-- Xác minh NAT session, routing, security policies theo luồng và timestamp.
-- Kiểm **return path và asymmetric routing**.
-- Nếu có thể và được phép, dùng destination-side packet capture hoặc network provider logs.
-- Kiểm capture quality (drops, SPAN, time sync).
-- So với một flow hợp lệ khác cùng ranh giới.
+- Verify NAT sessions, routing, and security policies matching flow and timestamp.
+- Check **return path and asymmetric routing**.
+- If feasible and authorized, obtain destination-side capture or network provider logs.
+- Check capture quality (drops, SPAN, time sync).
+- Compare against a healthy flow across the same boundary.
 
-### 34.4. Điểm dễ sai
+### 34.4. Common Pitfall
 
-Nếu nhìn mỗi firewall `ALLOW` mà kết luận “server phải phản hồi”, analyst đã **đánh đồng policy verdict với end-to-end delivery**.
+Reading firewall `ALLOW` and concluding "the server must have replied" **confuses a policy verdict with end-to-end delivery**.
 
-## 35. Case study 2: TCP retransmission cao sau thay đổi đường mạng
+## 35. Case Study 2: High TCP Retransmissions After Path Change
 
-### 35.1. Bối cảnh
+### 35.1. Context
 
-Ứng dụng Java báo latency tăng sau failover đường WAN. Wireshark đánh dấu nhiều `TCP Retransmission`, `Dup ACK` và `Out-Of-Order`.
+A Java app reports rising latency after WAN failover. Wireshark flags heavy `TCP Retransmission`, `Dup ACK`, and `Out-Of-Order`.
 
-### 35.2. Giả thuyết cạnh tranh
+### 35.2. Competing Hypotheses
 
-1. **Actual packet loss/congestion** trên đường mới.
-2. **Asymmetric capture**: sensor chỉ thấy một chiều hoặc bị SPAN loss.
-3. **Packet reordering** do ECMP/tunnel/queue scheduling.
-4. **NIC GRO/TSO/offload artifacts** tại capture host.
-5. **Application receiver-side flow control** hoặc slow consumer gây zero window.
+1. **Actual packet loss/congestion** on the new link.
+2. **Asymmetric capture**: sensor sees one direction or suffers SPAN loss.
+3. **Packet reordering** from ECMP/tunnels/queue scheduling.
+4. **NIC GRO/TSO/offload artifacts** at the capture host.
+5. **Application receiver flow control** or slow consumer triggering zero window.
 
-### 35.3. Phân tích theo lớp
+### 35.3. Layered Analysis
 
-- Kiểm **capture drops, position, offload**, timestamps/clock.
-- So **sender vs receiver captures** trên cùng connection, dựa seq/ACK.
-- Xem duplicate ACK/SACK/window advertisement và TCP RTT estimate nếu có đủ data.
-- Kiểm interface errors, loss metrics, queue saturation, router path.
-- Xem **application threads/GC/DB latency** nếu zero window hoặc server không đọc nhanh.
+- Check **capture drops, vantage, offloads**, and timestamps/clocks.
+- Compare **sender vs. receiver captures** on the same connection by seq/ACK.
+- Inspect duplicate ACK/SACK/window advertisements and TCP RTT estimates if complete.
+- Check interface errors, loss metrics, queue saturation, and router paths.
+- Inspect **app threads/GC/DB latency** if zero windows or slow server reads appear.
 
-### 35.4. Kết luận giả định
+### 35.4. Conditional Conclusion
 
-Nếu có nhiều retransmitted segments tại sender nhưng **receiver capture không nhận original**, đây là bằng chứng mạnh hơn về **loss trên path giữa hai điểm** so với một capture đơn. Nếu receiver thấy original mà sender không thấy ACK, có thể loss trên **return path** hoặc sensor gap.
+If sender retransmits segments while **receiver captures never saw the originals**, that strongly supports **loss along the path between points** over a single capture. If receiver got originals yet sender missed ACKs, check **return-path loss** or sensor gaps.
 
-### 35.5. Bài học
+### 35.5. Lesson
 
-**Wireshark heuristic không là phép đo độc lập của packet loss end-to-end**. Nên có multi-vantage evidence và network counters, không sửa MTU/offloads khi chưa xác định nguyên nhân.
+**Wireshark heuristics are not standalone measurements of end-to-end packet loss.** Combine multi-vantage evidence and network counters instead of tweaking MTU/offloads blindly.
 
-## 36. Case study 3: DNS NXDOMAIN tăng — tunneling hay lỗi phân giải?
+## 36. Case Study 3: DNS NXDOMAIN Surge — Tunneling or Resolution Bug?
 
-### 36.1. Bối cảnh
+### 36.1. Context
 
-SIEM phát hiện QNAMEs dài và tăng `NXDOMAIN` từ Pod reporting. NDR gắn cờ “DNS exfiltration possible”.
+SIEM flags long QNAMEs and rising `NXDOMAIN` from a Pod. NDR alerts "possible DNS exfiltration."
 
-### 36.2. Hai giả thuyết
+### 36.2. Two Hypotheses
 
-- **H1 — DNS exfiltration:** process bị compromise gửi payload mã hóa trong subdomain labels ra domain ngoài chính sách.
-- **H2 — Resolver/client misconfiguration:** search domains/`ndots`, hostname sai hoặc SDK retry tạo nhiều queries không tồn tại.
+- **H1 — DNS exfiltration:** compromised process encodes payloads into subdomain labels toward an unapproved domain.
+- **H2 — Resolver/client misconfiguration:** search domains/`ndots`, bad hostnames, or SDK retries emit nonexistent queries.
 
-### 36.3. Phương pháp dùng PCAP
+### 36.3. Using PCAP Properly
 
-1. Xác định **đúng Pod/host/NodeLocal DNS path** tại thời điểm alert.
-2. Từ PCAP được cấp phép, xem QNAME/QTYPE/RCODE, timestamps, request-response mapping.
-3. So source process/runtime events và deployment change.
-4. Xem traffic ra resolver lạ, DoH/DoT nếu có được giám sát theo chính sách.
-5. Phân biệt query names chứa **search suffixes lặp** với unique labels khác baseline.
-6. Tìm evidence data-access/API export bên cạnh DNS patterns trước khi kết luận impact.
+1. Confirm the **exact Pod/host/NodeLocal DNS path** at alert time.
+2. From authorized PCAPs, read QNAME/QTYPE/RCODE, timestamps, and request-response pairs.
+3. Compare source process/runtime events and recent deployments.
+4. Check traffic to unfamiliar resolvers or monitored DoH/DoT per policy.
+5. Separate queries repeating **search suffixes** from unique baseline-breaking labels.
+6. Seek data-access/API export evidence alongside DNS patterns before asserting impact.
 
-### 36.4. Không nên làm
+### 36.4. What to Avoid
 
-Không copy tất cả raw QNAMEs có thể chứa PII/secret vào ticket, và không coi “domain rất dài” tự là payload exfil.
+Never dump all raw QNAMEs (potentially holding PII/secrets) into tickets, and never treat "very long domain" as confirmed exfiltration.
 
-### 36.5. Bài học
+### 36.5. Lesson
 
-PCAP cho thấy DNS exchange theo điểm quan sát; **intent và data impact** cần application/host/data logs và business context.
+PCAP shows DNS exchanges at a vantage; **intent and data impact** require app/host/data logs and business context.
 
-## 37. Case study 4: HTTPS bytes lớn — có phải thất thoát dữ liệu?
+## 37. Case Study 4: Large Outbound HTTPS Bytes — Data Exfiltration?
 
-### 37.1. Bối cảnh
+### 37.1. Context
 
-Một private VM gửi traffic TLS tới cloud object storage provider. Firewall cho phép TCP/443, IDS nhận thấy bytes tăng, SIEM cảnh báo potential exfiltration.
+A private VM sends heavy TLS traffic to a cloud object-storage provider. Firewall allows TCP/443, IDS notes byte spike, and SIEM flags potential exfiltration.
 
-### 37.2. Những gì PCAP có thể hỗ trợ
+### 37.2. What PCAP Supports
 
-- Có kết nối tới IP/port nào, trong thời gian nào.
-- TCP handshake, retransmission, direction/volume theo packets quan sát được.
-- Một số TLS metadata tùy version/config; không tự xem cleartext object.
-- Packet paths qua NAT/proxy hoặc endpoint nếu có nhiều captures.
+- Which IP/port was contacted and when.
+- TCP handshakes, retransmissions, and observed packet directions/volumes.
+- Limited TLS metadata per version/config; never cleartext objects.
+- NAT/proxy paths or endpoints with multi-point captures.
 
-### 37.3. Những gì cần bằng chứng khác
+### 37.3. What Requires Other Evidence
 
-| Câu hỏi | Nguồn bổ sung |
+| Question | Additional Source |
 |---|---|
-| Process nào tạo connection? | host process/EDR/socket timeline |
-| Identity nào gọi cloud API? | IAM/data-plane audit |
-| Ghi object vào account/bucket nào? | storage API/resource logs |
-| Dữ liệu có nhạy cảm không? | data classification, application/DB audit |
-| Job có được phê duyệt? | change/backup inventory, owner |
-| Upload thực sự thành công? | API outcome/object audit |
-| Quyền có bị lạm dụng? | resource/endpoint/IAM policy and incident timeline |
+| Which process opened connection? | Host process/EDR/socket timeline |
+| Which identity called cloud API? | IAM/data-plane audit |
+| Which account/bucket received writes? | Storage API/resource logs |
+| Was the data sensitive? | Data classification, app/DB audits |
+| Was the job approved? | Change/backup inventory, owner |
+| Did the upload actually succeed? | API outcome/object audit |
+| Were privileges abused? | Resource/endpoint/IAM policies and incident timeline |
 
-### 37.4. Kết luận hợp lệ
+### 37.4. Valid Conclusion
 
-“Quan sát TLS outbound lớn” là một **dấu hiệu cần điều tra**. Nếu cloud data logs cho thấy writes tới **unapproved tenant/account** với principal cụ thể, kết luận policy violation có căn cứ hơn. Ngay cả khi xác định vi phạm, cần tiếp tục phân biệt **lỗi cấu hình, insider misuse và external compromise**.
+"Observed high outbound TLS volume" is an **investigative lead**. If cloud data logs show writes to an **unapproved tenant/account** by a specific principal, a policy-violation conclusion becomes grounded. Even then, separate **misconfiguration, insider misuse, and external compromise**.
 
-### 37.5. Bài học
+### 37.5. Lesson
 
-**PCAP không tự chứng minh exfiltration** chỉ vì số bytes cao hoặc destination domain lạ; việc kết luận dữ liệu đã rời tổ chức yêu cầu **evidence ở tầng dữ liệu và danh tính**.
+**PCAP does not prove exfiltration** simply from high byte counts or unfamiliar destinations; confirming data left the organization requires **data-layer and identity evidence**.
 
-## 38. Case study 5: TLS handshake thất bại sau certificate rotation
+## 38. Case Study 5: TLS Handshake Failure After Certificate Rotation
 
-### 38.1. Bối cảnh
+### 38.1. Context
 
-Sau khi thay certificate nội bộ, client Java báo TLS handshake failure. Firewall flow allow nhưng API trả errors.
+After rotating an internal certificate, a Java client logs TLS handshake failures. Firewall allows the flow while API calls fail.
 
-### 38.2. Tín hiệu cần thu
+### 38.2. Signals to Collect
 
-- PCAP client cho biết TCP handshake có hoàn tất không; TLS records/alerts có xuất hiện không.
-- Endpoint/client logs ghi **certificate validation errors, truststore, SNI, ALPN, protocol/cipher negotiation**.
-- PKI/certificate inventory ghi **SAN, chain, expiry, EKU, CA trust anchor**.
-- Proxy/LB logs nếu TLS termination ở nhiều hops.
+- Client PCAP showing whether TCP established and whether TLS records/alerts appeared.
+- Endpoint/client logs capturing **certificate validation errors, truststore, SNI, ALPN, protocol/cipher negotiation**.
+- PKI/cert inventory showing **SANs, chain, expiry, EKU, CA trust anchors**.
+- Proxy/LB logs if TLS terminates across multiple hops.
 - Deployment/rotation timeline.
 
-### 38.3. Giới hạn TLS 1.3
+### 38.3. TLS 1.3 Limitation
 
-Không nên đòi một passive PCAP phải thấy **certificate chain server ở cleartext** trong TLS 1.3. Có thể phải dựa vào logs hoặc client-side inspection được ủy quyền. Nếu lỗi do truststore Java chưa cập nhật, packet trace chỉ là bằng chứng giao thức hỗ trợ chẩn đoán, không phải nguồn độc lập duy nhất.
+Do not demand passive PCAPs show the **cleartext server certificate chain** in TLS 1.3. Rely on logs or authorized client-side inspection. If the fault is an outdated Java truststore, packet traces merely support protocol diagnosis rather than serving as the sole source.
 
-### 38.4. Bài học
+### 38.4. Lesson
 
-**Firewall allow không đồng nghĩa TLS trust thành công**, và TLS handshake thành công cũng không tự là API business authorization.
+**Firewall allow does not guarantee TLS trust**, and TLS handshake completion does not grant API business authorization.
 
-## 39. Case study 6: firewall bị nghi bỏ qua NetworkPolicy trong Kubernetes
+## 39. Case Study 6: Suspected Kubernetes NetworkPolicy Bypass
 
-### 39.1. Bối cảnh
+### 39.1. Context
 
-Nhóm triển khai default-deny egress NetworkPolicy trong namespace `payments`. Tuy vậy cloud flow logs vẫn thấy outbound từ node tới một service nằm ngoài allowlist.
+A team deploys a default-deny egress `NetworkPolicy` in namespace `payments`. Cloud flow logs still show outbound node traffic to an unallowlisted service.
 
-### 39.2. Các khả năng
+### 39.2. Possibilities
 
-- Có NetworkPolicy khác **allow bổ sung** cho Pod.
-- CNI không hỗ trợ/enforce policy như kỳ vọng.
-- Traffic do **hostNetwork Pod, node agent hoặc sidecar** tạo, không phải app.
-- Flow log ở node chỉ thấy **SNAT source**, không phân biệt Pod.
-- Packet đi tới private endpoint/Service route khác ý định.
-- Log đến trễ hoặc thuộc Pod trước thời điểm policy triển khai.
+- Another `NetworkPolicy` grants **additive allow** to the Pod.
+- The CNI does not enforce the policy as assumed.
+- Traffic came from a **`hostNetwork` Pod, node agent, or sidecar**, not the app.
+- Node flow logs show only **SNAT source**, obscuring Pod identity.
+- Packets hit a private endpoint/Service route differently than expected.
+- Logs arrived delayed or came from a Pod predating the policy rollout.
 
-### 39.3. Kiểm chứng
+### 39.3. Verification
 
-1. Xác định source node, Pod UID, container/process và time interval.
-2. Xem policy intent, namespace/Pod selectors, CNI verdict logs.
-3. Kiểm bản capture ở Pod/node nếu hợp pháp và khả thi.
-4. Đối chiếu Service/EndpointSlice, NAT, routing và hostNetwork.
-5. Thực hiện **negative connectivity test tới controlled synthetic destination** trong staging.
+1. Pinpoint source node, Pod UID, container/process, and time interval.
+2. Inspect policy intent, namespace/Pod selectors, and CNI verdict logs.
+3. Capture at Pod/node if authorized and feasible.
+4. Reconcile Service/EndpointSlice, NAT, routing, and `hostNetwork`.
+5. Run a **controlled negative connectivity test to a synthetic destination** in staging.
 
-### 39.4. Kết luận
+### 39.4. Conclusion
 
-“Node gửi traffic” **chưa chứng minh** app Pod vượt NetworkPolicy. Attribution phải đạt đến Pod/container/process hoặc ghi rõ không xác định. Không tự mở rộng rule hoặc vô hiệu CNI chỉ để đáp ứng một suy luận chưa được kiểm.
+"Node emitted traffic" **does not prove** the app Pod bypassed `NetworkPolicy`. Attribution must reach the Pod/container/process or be marked undetermined. Never widen rules or disable CNI based on an untested inference.
 
-## 40. Playbook ứng phó sự cố có sử dụng packet capture
+## 40. Incident Response Playbook Using Packet Capture
 
-### Giai đoạn A — Triage và bảo vệ quyền
+### Phase A — Triage and Protecting Scope
 
-1. Xác định **incident/case owner, mức độ nghiêm trọng, tài sản, network boundary, câu hỏi cần giải đáp**.
-2. Kiểm quyền bắt gói, data sensitivity và người phê duyệt.
-3. Kiểm liệu có **PCAP đã được ghi sẵn** ở network sensor hay không; lưu segment có liên quan trước khi ring buffer ghi đè.
-4. Chọn **capture points và filters** đủ cho giả thuyết; không thu mọi interface trong Production nếu không cần.
-5. Ghi start/end UTC, NTP status, tool/version, expected capture drops và log source coverage.
+1. Identify **incident/case owner, severity, assets, network boundary, and investigative question**.
+2. Verify capture authorization, data sensitivity, and approver.
+3. Check for **already-recorded PCAPs** on sensors; preserve relevant segments before ring buffers overwrite them.
+4. Choose **capture points and filters** matching hypotheses; avoid capturing every production interface unnecessarily.
+5. Record UTC start/end, NTP status, tool/version, expected capture drops, and log coverage.
 
-### Giai đoạn B — Acquisition
+### Phase B — Acquisition
 
-- Thực hiện capture trong phạm vi được duyệt, giám sát CPU, memory, packet rate và disk.
-- Với nhiều sensors, dùng **capture IDs riêng**, không giả timestamp các máy đã đồng bộ tuyệt đối.
-- Ghi topology/routing/NAT/LB/overlay configuration tại thời điểm sự cố nếu trong phạm vi cho phép.
-- Kết thúc và xác nhận file ổn định; lưu counters/drops.
-- Hash original, lưu vào restricted evidence store và ghi custody.
+- Capture within approved scope, monitoring CPU, memory, packet rates, and disk.
+- Across multiple sensors, assign **distinct capture IDs** rather than assuming synchronized clocks.
+- Document topology/routing/NAT/LB/overlay configs at incident time as permitted.
+- Stop cleanly and confirm file stability; archive counters/drops.
+- Hash original, store in restricted evidence vault, and log custody.
 
-### Giai đoạn C — Analysis
+### Phase C — Analysis
 
-1. Kiểm định dạng, size, snaplen, linktype, completeness và timestamp.
-2. Tách flows/packets theo câu hỏi cụ thể.
-3. Dùng protocol evidence: TCP/UDP/DNS/ICMP/TLS/QUIC.
-4. Đối chiếu nhiều vantage points khi có.
-5. Ghép firewall/IDS, VPN, NAT, EDR, SIEM, IAM, app/cloud audit.
-6. Viết **giả thuyết và phản chứng**, không dừng ở event đầu tiên khớp niềm tin.
-7. Ghi kỹ những gì **PCAP không thể xác nhận**.
+1. Check format, size, snaplen, linktype, completeness, and timestamps.
+2. Isolate flows/packets per specific question.
+3. Apply protocol analysis: TCP/UDP/DNS/ICMP/TLS/QUIC.
+4. Compare multiple vantages where available.
+5. Correlate firewall/IDS, VPN, NAT, EDR, SIEM, IAM, and app/cloud audits.
+6. Test **hypotheses and counter-evidence**, avoiding stopping at the first confirming event.
+7. Explicitly document what **PCAP cannot confirm**.
 
-### Giai đoạn D — Containment
+### Phase D — Containment
 
-Chỉ hành động theo quyền của incident commander và mức confidence:
+Act solely under incident commander authority and confidence levels:
 
-| Biện pháp | Khi thích hợp | Nguy cơ nếu thực hiện sai |
+| Action | When Appropriate | Risk If Applied Wrongly |
 |---|---|---|
-| Chặn destination/port cụ thể | xác minh traffic ngoài chính sách | shared IP/SaaS/CDN có thể bị ảnh hưởng |
-| Thu hồi token/session | có dấu hiệu lạm dụng identity | long-lived flows/caches cần kiểm |
-| Cô lập endpoint/Pod | nguồn nghi compromised với bằng chứng đủ | gián đoạn dịch vụ, mất volatile evidence |
-| Thay firewall/NAT routes | đã xác định bypass/path sai | tạo asymmetric path/outage |
-| Tạm dừng data export job | có policy violation/data risk | ngắt backup hoặc workflow hợp lệ |
-| Tăng capture có thời hạn | thiếu dữ liệu xác minh | privacy/cost/storage và performance |
+| Block specific destination/port | Confirmed unauthorized traffic | Shared IPs/SaaS/CDNs suffer collateral impact |
+| Revoke tokens/sessions | Indicators of identity abuse | Long-lived flows/caches need checks |
+| Isolate endpoint/Pod | Suspected compromise with solid proof | Service disruption, volatile evidence loss |
+| Adjust firewall/NAT routes | Confirmed bypass or wrong path | Asymmetric routing/outage |
+| Pause data export job | Policy violation/data risk | Interrupts legitimate backups or workflows |
+| Extend bounded capture | Insufficient verification data | Privacy/cost/storage and performance impact |
 
-**Không xóa Pod/VM hay dừng dịch vụ tùy tiện trước khi bảo toàn bằng chứng volatile cần thiết**, trừ khi quyết định containment khẩn cấp được người có thẩm quyền đưa ra.
+**Never delete Pods/VMs or kill services arbitrarily before preserving volatile evidence**, unless emergency containment is authorized.
 
-### Giai đoạn E — Recovery và hậu kiểm
+### Phase E — Recovery and Post-Check
 
-- Khắc phục root cause: network config, certificate, application, IAM hoặc compromise.
-- Test positive flows và negative flows sau thay đổi.
-- Xác nhận logs/capture/alerts không bị mất do thay route/agent config.
-- Ghi outcome, evidence IDs, attribution confidence và limitations.
-- Lưu capture theo retention/legal hold, xóa bản sao thừa có kiểm soát.
-- Bổ sung regression test và cập nhật sơ đồ path/monitoring.
+- Fix root cause: network config, certificates, app code, IAM, or compromise remediation.
+- Run post-change positive and negative flow tests.
+- Confirm logs/captures/alerts survived route/agent updates.
+- Record outcomes, evidence IDs, attribution confidence, and limitations.
+- Retain captures per retention/legal hold; purge redundant copies safely.
+- Add regression tests and update path diagrams/monitoring.
 
-## 41. Report chứng cứ: viết sao để người khác kiểm lại được
+## 41. Evidence Reporting: Writing for Independent Verification
 
-Một báo cáo không nên chỉ có screenshots Wireshark kèm kết luận. Cấu trúc tham khảo:
+Reports must never consist of Wireshark screenshots paired with conclusions. Reference structure:
 
-| Mục | Nội dung cần có |
+| Section | Required Contents |
 |---|---|
-| Executive finding | đã xác định điều gì, mức confidence |
-| Investigation question | câu hỏi nghiệp vụ/an ninh cần trả lời |
-| Scope & authorization | tài sản, mạng, thời gian, approvals |
-| Capture methodology | sensor/interface, TAP/SPAN/host, filter, snaplen, tool/version |
+| Executive finding | What was proven and confidence tier |
+| Investigation question | Business/security question addressed |
+| Scope & authorization | Assets, networks, timeframe, approvals |
+| Capture methodology | Sensor/interface, TAP/SPAN/host, filter, snaplen, tool/version |
 | Evidence inventory | IDs, original file type/size/hash, custody |
-| Capture quality | drop counters, offload/clock/sampling/gaps/one-sided visibility |
-| Observations | packet/frame refs, timelines, fields, outcome trực tiếp |
-| Corroboration | firewall, NAT, EDR, SIEM, app/cloud API logs |
-| Competing hypotheses | khả năng khác và bằng chứng phản bác |
-| Uncertainties | dữ liệu thiếu, encrypted payload, routes chưa quan sát |
-| Conclusion | chỉ những điều bằng chứng đủ hỗ trợ |
-| Recommended action | scoped remediation, test và follow-up |
-| Derived artifacts | CSV, filtered PCAP, chart, screenshots, transformations |
+| Capture quality | Drop counters, offloads/clocks/sampling/gaps/one-sided visibility |
+| Observations | Packet/frame refs, timelines, fields, direct outcomes |
+| Corroboration | Firewall, NAT, EDR, SIEM, app/cloud API logs |
+| Competing hypotheses | Alternatives and refuting evidence |
+| Uncertainties | Missing data, encrypted payloads, unobserved routes |
+| Conclusion | Strictly what evidence supports |
+| Recommended action | Scoped remediation, tests, follow-up |
+| Derived artifacts | CSVs, filtered PCAPs, charts, screenshots, transformations |
 
-### 41.1. Ví dụ đoạn kết luận đúng mức
+### 41.1. Calibrated Conclusion Example
 
-> “Tại PCAP A ghi ở client, đã quan sát ba TCP SYN packets tới test endpoint trong cửa sổ 08:00:00–08:00:03 UTC và không có SYN-ACK phù hợp. PCAP B ở gateway outside cho thấy SYN với source tuple đã SNAT đi qua điểm đo. Không có capture tại máy đích hoặc evidence đáng tin về return path. Kết luận: đã xác nhận attempts đi ra khỏi gateway; chưa xác định được điểm thất lạc hoặc nguyên nhân remote server không đáp ứng.”
+> "In PCAP A captured at the client, three TCP SYN packets to the test endpoint appeared between 08:00:00–08:00:03 UTC with no matching SYN-ACK. Gateway outside PCAP B shows the SNATed SYN traversing that point. Neither destination-host capture nor reliable return-path evidence exists. Conclusion: attempts exited the gateway; drop point or reason for remote silence remains undetermined."
 
-Mẫu này tách **quan sát, tương quan và giới hạn**. Không nói “firewall đang tốt tuyệt đối” hoặc “đối tác cố ý chặn”.
+This cleanly separates **observation, correlation, and limitations**, avoiding "firewall is 100% healthy" or "partner intentionally blocked."
 
-### 41.2. Evidence table có packet refs
+### 41.2. Evidence Table with Packet Refs
 
-| Claim ID | Evidence/packet | Quan sát | Confidence |
+| Claim ID | Evidence/Packet | Observation | Confidence |
 |---|---|---|---|
 | OBS-01 | PCAP-A frame 14 | TCP SYN src test-client → dst test API | observed |
-| OBS-02 | PCAP-A frames 18,27 | tiếp tục thấy SYN cùng flow/sequence range | observed |
-| OBS-03 | PCAP-B frame 51 | SYN sau NAT được sensor B quan sát | corroborated nếu tuple/time khớp |
-| UNK-01 | Không có server-side capture | chưa biết packet đến nơi chưa | unknown |
-| UNK-02 | Chưa đo clock offsets | độ lệch liên-sensor chưa chắc | unknown |
+| OBS-02 | PCAP-A frames 18, 27 | Repeated SYNs on same flow/sequence range | observed |
+| OBS-03 | PCAP-B frame 51 | Post-NAT SYN observed by sensor B | corroborated if tuple/time match |
+| UNK-01 | No server-side capture | Unknown if packet reached destination | unknown |
+| UNK-02 | Clock offsets unmeasured | Inter-sensor skew uncertain | unknown |
 
-Đây là **bảng ví dụ**, không chỉ ra frames thực. Trong báo cáo thật, các packet numbers phải đến từ **file đã lưu hash**, có time window và analyzer settings.
+This is an **illustrative table**, not real frames. Real reports must reference **hashed files**, time windows, and analyzer settings.
 
-### 41.3. Phân biệt “evidence supports” và “root cause confirmed”
+### 41.3. Separating "Evidence Supports" from "Root Cause Confirmed"
 
-Một capture có thể đủ chỉ ra packet bị drop giữa hai điểm nếu sensor quality tốt, nhưng để biết **vì sao** (SG deny, ACL, route blackhole, L2 loss, hardware bug, upstream QoS), thường cần config/log/telemetry bổ sung. Không tự biến localized failure thành root cause cụ thể khi thiếu chứng cứ.
+Clean captures can pinpoint drops between two points, yet explaining **why** (SG deny, ACL, blackhole route, L2 loss, hardware bug, upstream QoS) usually requires extra configs/logs/telemetry. Never equate a localized drop with a specific root cause without proof.
 
-## 42. Forensic readiness: chuẩn bị trước khi sự cố xảy ra
+## 42. Forensic Readiness: Preparing Before Incidents Hit
 
-Khi hệ thống đã gặp incident, một số packets có thể đã mất vĩnh viễn nếu không có capture hoặc retention. Để sẵn sàng:
+Once an incident happens, packets may already be lost permanently without pre-existing capture/retention. To prepare:
 
-- Liệt kê **critical network boundaries**, các vị trí có thể bắt gói mà không tạo bottleneck.
-- Xác định approved personnel/tools, emergency capture procedures và access control.
-- Đồng bộ thời gian cho sensors và theo dõi lệch clock.
-- Thiết lập retention/rotation có thể **bảo toàn incident window** mà không tự ghi đè trước khi thu.
-- Theo dõi packet loss/drop counters, disk/CPU và capture agent health.
-- Tích hợp **firewall, DNS, NAT, VPN, endpoint, cloud API và application audit** để tăng attribution.
-- Định nghĩa data classification/privacy; không ghi payload thừa vào SIEM.
-- Có evidence vault, SHA-256 hashing, transfer manifest và custody process.
-- Kiểm tra restore/readback file định kỳ, không chỉ kiểm “dịch vụ capture đang chạy”.
+- Inventory **critical network boundaries** and low-impact capture points.
+- Define approved personnel/tools, emergency capture SOPs, and access controls.
+- Synchronize sensor clocks and monitor drift.
+- Size retention/rotation to **preserve incident windows** before overwriting.
+- Monitor packet drop counters, disk/CPU, and capture agent health.
+- Integrate **firewall, DNS, NAT, VPN, endpoint, cloud API, and app audits** for attribution.
+- Define data classification/privacy; keep excess payloads out of SIEM.
+- Maintain evidence vaults, SHA-256 hashing, transfer manifests, and custody workflows.
+- Periodically verify file restore/readback, not merely "capture daemon running."
 
-### 42.1. Capture on-demand hay continuous?
+### 42.1. On-Demand vs. Continuous Capture
 
-| Phương án | Ưu điểm | Đánh đổi |
+| Approach | Advantages | Trade-Offs |
 |---|---|---|
-| **On-demand** | chi phí/privacy thấp hơn, scope gắn incident | có thể bỏ lỡ sự kiện trước khi bật |
-| **Continuous metadata capture** | có lịch sử flow/protocol với chi phí thấp hơn full payload | payload/packet-level chi tiết thiếu |
-| **Selective full packet capture** | phân tích sâu nơi rủi ro cao | storage, privacy, performance |
-| **Ring-buffer full capture** | giữ rolling recent window | segments cũ bị ghi đè nếu không preserve |
-| **Cloud traffic mirroring** | central sensor visibility trên resources hỗ trợ | mirror overhead/cost/coverage gaps |
+| **On-demand** | Lower cost/privacy footprint, incident-scoped | Misses events preceding activation |
+| **Continuous metadata capture** | Retains flow/protocol history cheaply | Lacks full packet/payload detail |
+| **Selective full packet capture** | Deep forensics in high-risk zones | Heavy storage, privacy, performance demands |
+| **Ring-buffer full capture** | Keeps rolling recent window | Older segments overwrite unless archived |
+| **Cloud traffic mirroring** | Central visibility on supported cloud resources | Mirror overhead/cost/coverage gaps |
 
-**Không có mô hình duy nhất**. Quyết định theo sensitivity, architecture, regulatory/privacy và nhu cầu chứng cứ.
+**No single model fits all.** Choose based on sensitivity, architecture, compliance/privacy, and evidentiary needs.
 
-### 42.2. Quy trình diễn tập
+### 42.2. Drill Workflow
 
-Trên lab/staging:
+In lab/staging:
 
-1. Tạo flows hợp lệ với **client/server được kiểm soát**.
-2. Bật capture ở hai điểm với timestamps.
-3. Thực hiện một lỗi có chủ đích, ví dụ chặn test port theo change được cấp phép.
-4. Thu original file và hash.
-5. Kiểm có thấy đúng packets/ICMP errors theo topology.
-6. Báo cáo giới hạn nếu sensor chỉ nhìn một chiều.
-7. Restore đường kết nối và xác minh service availability.
+1. Generate valid flows using a **controlled client/server**.
+2. Capture at two points with timestamps.
+3. Induce a controlled fault, e.g., blocking a test port via approved change.
+4. Collect original files and hashes.
+5. Verify expected packets/ICMP errors per topology.
+6. Document limitations if sensors see one direction only.
+7. Restore connectivity and verify service availability.
 
-Không cần dựng lưu lượng tấn công vào hệ thống bên ngoài để kiểm chứng quy trình thu bằng chứng.
+Never generate attack traffic against external systems to test evidence pipelines.
 
-## 43. STRIDE: mô hình hóa rủi ro đối với chính bằng chứng packet capture
+## 43. STRIDE: Threat Modeling Packet Capture Evidence Itself
 
-| STRIDE | Tình huống | Hậu quả | Phòng vệ |
+| STRIDE | Scenario | Impact | Mitigation |
 |---|---|---|---|
-| **Spoofing** | file giả được đặt tên như capture từ firewall | sai attribution | acquisition manifest, authenticated sources, independent logs |
-| **Spoofing** | source IP/MAC spoofed | nhầm thiết bị/user | NAT/VPN/host/session evidence |
-| **Tampering** | packet bytes/file header bị sửa trước khi review | sai kết luận | hash ngay khi đóng, custody, protected original |
-| **Tampering** | analyst chỉnh filtered file nhưng gọi là raw | thiếu phản chứng | derived-file labeling, raw refs |
-| **Repudiation** | không biết ai chuyển file qua storage | mất audit/custody | access and transfer logs |
-| **Repudiation** | không có clock/sensor config | không kiểm lại timeline | metadata/commands/counters |
-| **Information disclosure** | PCAP chứa cookies/secrets hoặc client data | thêm sự cố privacy | minimal scope, encryption, RBAC, redaction copies |
-| **Information disclosure** | chia sẻ full PCAP qua ticket/IM | phát tán dữ liệu ngoài phạm vi | secure evidence links, permissions |
-| **Denial of Service** | capture full payload làm đầy disk/CPU Production | downtime hoặc missing evidence | sizing, filters, ring limits, monitoring |
-| **Denial of Service** | SPAN traffic bị oversubscribe | mất packets âm thầm | drop counters, bandwidth/capacity test |
-| **Elevation of Privilege** | capture agent có quyền host quá rộng | attacker lạm dụng sensor | hardening, minimal privileges, updates |
-| **Elevation of Privilege** | evidence viewer có quyền sửa original | che giấu thay đổi | write-protected store, role separation |
+| **Spoofing** | Fake file named like firewall capture | False attribution | Acquisition manifests, authenticated sources, independent logs |
+| **Spoofing** | Spoofed source IP/MAC | Blames wrong device/user | NAT/VPN/host/session corroboration |
+| **Tampering** | Packet bytes/headers edited pre-review | Wrong conclusions | Hash at close, custody, protected originals |
+| **Tampering** | Analyst edits filtered copy claiming raw | Removes counter-evidence | Derived-file labeling, raw refs |
+| **Repudiation** | Unknown who moved file in storage | Broken audit/custody | Access and transfer logs |
+| **Repudiation** | Missing clock/sensor config | Unreproducible timeline | Metadata/commands/counters |
+| **Information disclosure** | PCAP holds cookies/secrets or client data | Secondary privacy breach | Minimal scope, encryption, RBAC, redacted copies |
+| **Information disclosure** | Full PCAP shared via ticket/IM | Out-of-scope data leak | Secure vault links, permissions |
+| **Denial of Service** | Full capture fills production disk/CPU | Outage or lost evidence | Sizing, filters, ring caps, monitoring |
+| **Denial of Service** | SPAN traffic oversubscribed | Silent packet loss | Drop counters, capacity testing |
+| **Elevation of Privilege** | Over-privileged capture agent on host | Attacker abuses sensor | Hardening, least privilege, patching |
+| **Elevation of Privilege** | Viewer holds write access to originals | Covers tracks | Write-protected vault, separation of duties |
 
-### 43.1. Threat actor có thể lợi dụng điểm mù nào?
+### 43.1. Blind Spots Adversaries Can Exploit
 
-- Attacker chuyển traffic sang **IPv6/QUIC/private endpoint** ngoài điểm capture.
-- Source qua **VPN/NAT/proxy** khiến một public IP không đại diện user.
-- **TLS encrypts payload**, sensor chỉ thấy metadata.
-- Sensor dùng **snaplen nhỏ, drop packets hoặc time-skew**.
-- Log/API evidence bị tắt đúng lúc sự cố.
-- Capture file có hash nhưng **không ghi origin/control-plane changes**.
+- Shifting traffic to **IPv6/QUIC/private endpoints** outside capture scope.
+- Routing through **VPNs/NAT/proxies** so public IPs hide users.
+- **TLS encryption**, limiting sensors to metadata.
+- Exploiting **short snaplens, sensor drops, or clock skew**.
+- Disabling log/API telemetry during the incident.
+- Captures holding valid hashes yet **missing origin/control-plane change logs**.
 
-Các điều này không tự chứng minh attack; chúng là **các giả thuyết cần kiểm coverage**. Điều tra phải công khai giới hạn thay vì giả không thấy là không có.
+These do not prove attacks by themselves; they are **coverage hypotheses to test**. Investigations must openly state blind spots rather than assuming absence equals non-occurrence.
 
-## 44. Ma trận nghiệm thu: kiểm chứng file và phương pháp điều tra
+## 44. Acceptance Matrix: Verifying Files and Investigation Methods
 
-| Test case | Expected | Evidence |
+| Test Case | Expected | Evidence |
 |---|---|---|
-| Capture có owner và approval | xác định đúng scope | manifest/change ID |
-| Interface đúng | traffic lab có mặt | interface/tcpdump metadata |
-| Capture filter quá hẹp | ghi nhận missing context | filter description |
-| Snaplen 96 trên payload lớn | truncated length được phát hiện | orig/captured length |
-| Full snaplen trong lab | đủ payload cần thiết khi có quyền | size/scope audit |
-| Capture start/end UTC | timeline rõ | acquisition record |
-| Clock lệch giữa 2 sensors | không tính false one-way latency | time-sync evidence |
-| SPAN oversubscription | cảnh báo capture quality risk | port/sensor counters |
-| Tap đúng segment | thấy flows đúng path | topology and lab flow |
-| Offload bad checksum artifact | không kết luận network corruption sai | host vs wire capture |
-| TSO/GRO packet size | giải thích representation khác MTU | offload context |
-| VLAN tag stripped | không kết luận wrong VLAN thiếu căn cứ | interface/switch config |
-| PCAP linktype loopback | dissector đọc đúng | capinfos/linktype |
-| PCAPNG multi-interface | xử lý metadata từng interface | file metadata |
-| PCAP header bị hỏng | parse failure được báo, original giữ nguyên | validation output |
-| File bị cắt cuối | mô tả partial evidence | parser error + file size |
-| File đang được ghi | chưa hash như original ổn định | capture status |
-| Hash original sau đóng file | lưu SHA-256 thật | evidence manifest |
-| Hash bản sao | giống original khi copy nguyên vẹn | transfer audit |
-| Derived filtered file | có source/transform/hash riêng | artifact register |
-| Redacted share copy | không giả bản raw | approval and redaction notes |
-| Raw evidence read-only | analyst không sửa được | access test |
-| Custody transfer | có actor/time/receiver | chain-of-custody log |
-| Ring buffer sắp overwrite | incident window được preserve | segment IDs/hash |
-| TCP SYN client-side | không kết luận remote receive | packet references |
-| TCP SYN ở gateway outside | source tuple SNAT được ghép | NAT log + pcap |
-| Return path bất đối xứng | không coi missing ACK là drop chắc chắn | path evidence |
-| TCP retransmission | không nhầm capture loss và network loss | 2-sided capture |
-| TCP zero window | xem app receiver/flow control | ACK/window analysis |
-| IPv4 fragments | biết thiếu ports ở fragment sau | fragment fields |
-| IPv6 Neighbor Discovery | quan sát ICMPv6 đúng scope | nd display filter |
-| ICMP Packet Too Big | hỗ trợ PMTUD hypothesis | ICMPv6 and MTU context |
-| DNS query không connect | không tạo flow giả | DNS + TCP trace |
-| NodeLocal DNS cache | ghi nhận central DNS visibility gap | node/CNI logs |
-| TLS 1.3 encrypted certificate | không tự khẳng định thấy cert cleartext | TLS endpoint logs |
-| QUIC UDP/443 | không áp TCP heuristic | QUIC-aware dissection |
-| Proxy TLS termination | phân biệt hai TCP connections | LB/Proxy app logs |
-| VPN outer vs inner | không coi tunnel IP là user app IP | session/inner capture |
-| Kubernetes Pod IP tái cấp | map theo Pod UID/time | cluster audit |
-| Cloud private API | xác minh resource/tenant bằng data audit | IAM/API logs |
-| IDS alert + PCAP | signature không tự là compromise | endpoint outcome |
-| Large TLS bytes | không khẳng định exfil content | app/storage audit |
-| Sensor thiếu reverse traffic | ghi one-sided coverage | capture geometry |
-| SIEM timestamp khác PCAP | dùng source time và clock offsets | event correlation |
-| Evidence chain hoàn chỉnh | report tái kiểm được | hash/commands/version/refs |
-| Privacy review | không đưa secrets vào ticket | retention/access audit |
-| Incident remediation test | allowed và forbidden flows đúng | positive/negative tests |
+| Capture has owner and approval | Scope clearly defined | Manifest/change ID |
+| Right interface | Lab traffic present | Interface/`tcpdump` metadata |
+| Overly narrow capture filter | Missing context documented | Filter description |
+| Snaplen 96 on large payload | Truncated length detected | Orig/captured lengths |
+| Full snaplen in authorized lab | Sufficient payload captured | Size/scope audit |
+| UTC capture start/end | Clear timeline | Acquisition record |
+| Clock skew between 2 sensors | Avoids false one-way latency | Time-sync evidence |
+| SPAN oversubscription | Flags capture quality risk | Port/sensor counters |
+| TAP on right segment | Sees expected path flows | Topology and lab flow |
+| Offload bad checksum artifact | Avoids false wire-corruption claim | Host vs. wire capture |
+| TSO/GRO packet size | Explains >MTU segments | Offload context |
+| Stripped VLAN tags | Avoids baseless wrong-VLAN claims | Interface/switch config |
+| Loopback linktype PCAP | Dissector parses cleanly | `capinfos`/linktype |
+| Multi-interface PCAPNG | Handles per-interface metadata | File metadata |
+| Corrupted PCAP header | Reports parse error, keeps original | Validation output |
+| Truncated tail file | Notes partial evidence | Parser error + file size |
+| Active capture still writing | Not hashed as final original | Capture status |
+| Original hashed after closing | Real SHA-256 saved | Evidence manifest |
+| Working copy hashed | Matches original on intact copy | Transfer audit |
+| Derived filtered file | Own source/transform/hash | Artifact register |
+| Redacted share copy | Not masquerading as raw | Approval and redaction notes |
+| Raw evidence read-only | Analyst cannot alter | Access test |
+| Custody transfer | Actor/time/receiver logged | Chain-of-custody log |
+| Ring buffer near overwrite | Incident window preserved | Segment IDs/hashes |
+| Client-side TCP SYN | Avoids claiming remote receipt | Packet references |
+| Outside gateway TCP SYN | SNATed tuple correlated | NAT log + pcap |
+| Asymmetric return path | Avoids claiming missing ACK = definite drop | Path evidence |
+| TCP retransmission | Separates capture loss from wire loss | 2-sided captures |
+| TCP zero window | Inspects app receiver/flow control | ACK/window analysis |
+| IPv4 fragments | Accounts for missing ports on trailers | Fragment fields |
+| IPv6 Neighbor Discovery | Captures ICMPv6 properly | `nd` display filter |
+| ICMP Packet Too Big | Supports PMTUD hypothesis | ICMPv6 and MTU context |
+| DNS query without connect | Avoids fabricating connections | DNS + TCP trace |
+| NodeLocal DNS cache | Notes central DNS visibility gap | Node/CNI logs |
+| TLS 1.3 encrypted cert | Avoids claiming cleartext cert seen | TLS endpoint logs |
+| QUIC UDP/443 | Avoids TCP heuristics | QUIC-aware dissection |
+| Proxy TLS termination | Separates two TCP connections | LB/Proxy app logs |
+| VPN outer vs. inner | Avoids equating tunnel IP with user app IP | Session/inner captures |
+| Recycled Kubernetes Pod IP | Maps by Pod UID/time | Cluster audit |
+| Cloud private API | Verifies resource/tenant via data audit | IAM/API logs |
+| IDS alert + PCAP | Signature alone != compromise | Endpoint outcome |
+| Large TLS bytes | Avoids claiming exfil contents | App/storage audit |
+| Sensor misses reverse traffic | Records one-sided coverage | Capture geometry |
+| SIEM timestamp differs from PCAP | Uses source times and clock offsets | Event correlation |
+| Complete evidence chain | Report independently reproducible | Hashes/commands/versions/refs |
+| Privacy review | Zero secrets in tickets | Retention/access audit |
+| Incident remediation test | Allowed and denied flows behave right | Positive/negative tests |
 
-### 44.1. Cách đánh giá PASS
+### 44.1. How to Grade PASS
 
-Một test chỉ PASS khi có **observed result, exact evidence references và giải thích giới hạn**. Ví dụ “TCP timeout được ghi” không đủ PASS cho câu “firewall drop packets”; phải xem đúng verdict/placement hoặc có nhiều điểm quan sát.
+A test passes only with **observed results, exact evidence references, and stated limits**. "TCP timeout logged" does not pass "firewall dropped packets"; check device verdicts/placement or multi-point evidence.
 
-### 44.2. Mẫu record kiểm thử
+### 44.2. Sample Test Record
 
 ```yaml
-# Record thử nghiệm trên lab đã được phê duyệt, không phải test runner.
+# Test record in authorized lab, not a test runner.
 test_id: PCAP-EVIDENCE-012-NAT
 environment: authorized-staging
-question: "Ghép tuple trước và sau SNAT đúng chưa?"
+question: "Are pre- and post-SNAT tuples correlated accurately?"
 source: controlled-test-client
 destination: controlled-test-api
 expected:
@@ -1544,205 +1544,205 @@ evidence:
 result: PENDING
 ```
 
-## 45. KPI và chất lượng chương trình packet evidence
+## 45. KPIs and Quality of a Packet Evidence Program
 
-Mục tiêu không phải “thu càng nhiều bytes càng tốt” mà là **đúng chứng cứ, đủ phạm vi, truy nguyên được và không gây thêm rủi ro**.
+The goal is not "collect as many bytes as possible," but **accurate, scoped, traceable evidence without introducing new risk**.
 
-| KPI/SLI | Ý nghĩa | Điều dễ hiểu sai |
+| KPI / SLI | Meaning | Common Misunderstanding |
 |---|---|---|
-| **Capture authorization coverage** | mỗi hoạt động có scope/owner rõ | có quyền host ≠ có quyền bắt mọi traffic |
-| **Critical-path capture readiness** | có thể quan sát đường quan trọng khi cần | sensor deploy nhưng không đúng link |
-| **Packet capture drop indicators** | theo dõi mất data ở các điểm đo | kernel drops=0 ≠ không mất trên SPAN |
-| **Clock health** | chất lượng ghép timeline giữa sensors | nanosecond resolution ≠ nanosecond accuracy |
-| **Snaplen appropriateness** | đủ headers/payload cho giả thuyết được duyệt | luôn full snaplen trong Production |
-| **Evidence hashing coverage** | % original artifacts được hash sau capture | hash tự chứng minh nguồn/time |
-| **Custody completeness** | các lần thu/chuyển/đọc có record | filename là đủ nhận diện |
-| **Raw vs derived separation** | original không bị thay bởi filtered/redacted copy | merged file là original |
-| **Reproducible analysis rate** | conclusions có packet refs/tool/filter | screenshot không thể xác minh |
-| **Multi-vantage coverage** | critical paths có khả năng đối chiếu hai phía | chỉ một sensor nhìn cả mạng |
-| **Identity attribution quality** | network source được ghép Pod/user/host đúng thời điểm | gán NAT IP cho user |
-| **Confirmed vs inferred claims** | case report phân loại uncertainty rõ | ghi chắc chắn để trông chuyên nghiệp |
-| **False root-cause conclusions** | sai attribution/diagnosis bị phát hiện hậu kiểm | đếm mọi retransmission là network loss |
-| **Privacy/retention compliance** | không thu/lưu/chi sẻ vượt mục đích | giữ payload vô hạn |
-| **Time to preserve evidence** | incident window được lưu trước overwrite | chỉ đo thời gian mở Wireshark |
-| **Capture performance impact** | giám sát CPU/disk/bandwidth khi bật capture | điều tra gây outage mới |
+| **Capture authorization coverage** | Every activity has clear scope/owner | Host admin rights != permission to sniff all traffic |
+| **Critical-path capture readiness** | Ability to observe key paths when needed | Sensor deployed yet sitting off-path |
+| **Packet capture drop indicators** | Tracking loss at measurement points | Kernel drops=0 != zero SPAN drops |
+| **Clock health** | Inter-sensor timeline alignment quality | Nanosecond resolution != nanosecond accuracy |
+| **Snaplen appropriateness** | Enough headers/payload for approved hypothesis | Always capturing full snaplen in production |
+| **Evidence hashing coverage** | % of originals hashed post-capture | Hash proves origin/timestamp automatically |
+| **Custody completeness** | Collection/transfer/reads logged | Filename alone suffices for identity |
+| **Raw vs. derived separation** | Originals untouched by filtered/redacted copies | Merged file treated as original |
+| **Reproducible analysis rate** | Conclusions cite packet refs/tools/filters | Screenshots suffice for verification |
+| **Multi-vantage coverage** | Critical paths support dual-sided comparisons | One sensor sees the whole network |
+| **Identity attribution quality** | Network sources mapped to Pod/user/host at event time | Attributing NAT IP directly to a user |
+| **Confirmed vs. inferred claims** | Case reports explicitly tag uncertainty | Sounding certain to look professional |
+| **False root-cause conclusions** | Wrong attributions caught in post-review | Counting all retransmissions as wire loss |
+| **Privacy/retention compliance** | No over-collection, over-retention, or leaks | Keeping payloads indefinitely |
+| **Time to preserve evidence** | Incident window saved before ring overwrite | Measuring only time to open Wireshark |
+| **Capture performance impact** | Monitoring CPU/disk/bandwidth during capture | Investigation triggering a new outage |
 
-### 45.1. Đo coverage bằng câu hỏi điều tra
+### 45.1. Measure Coverage by Investigative Questions
 
-Nếu muốn biết packet có rời một firewall hay không, một sensor ở **client** chưa đủ. Nếu muốn biết source **process** nào, PCAP network không có process identity; cần endpoint telemetry. KPI nên đo **khả năng trả lời các câu hỏi incident thật** thay vì số GB PCAP lưu trữ.
+Knowing whether packets exited a firewall needs more than a **client** sensor. Knowing which **process** ran requires endpoint telemetry, not raw PCAPs. KPIs should measure **ability to answer real incident questions**, not gigabytes of stored PCAPs.
 
-### 45.2. Thực hành review chéo
+### 45.2. Peer-Review Practice
 
-Người thứ hai dùng **original hash + packet numbers + tool/version/filter** tái hiện được observations mà không cần tin lời analyst đầu tiên. Nếu conclusions khác nhau, phân tích **dissector settings, dropped packets, clock assumptions và missing context**.
+A second analyst using **original hashes + packet numbers + tool/version/filter** must reproduce observations without taking the first analyst's word. When conclusions diverge, examine **dissector settings, dropped packets, clock assumptions, and missing context**.
 
-## 46. Những hiểu lầm thường gặp về bằng chứng PCAP
+## 46. Common Misconceptions About PCAP Evidence
 
-1. **“Có file PCAP là có bằng chứng đầy đủ.”** Chỉ thấy traffic trong phạm vi sensor/filter/time.
-2. **“Không thấy packet nghĩa packet không tồn tại.”** Có thể off-path, snaplen/filter/drop.
-3. **“PCAP luôn lưu mọi payload.”** Có thể truncated hoặc encrypted.
-4. **“PCAPNG tự đảm bảo tính pháp lý.”** Vẫn cần provenance, hash và custody.
-5. **“SHA-256 khớp chứng minh capture chưa từng bị sửa.”** Không chứng minh giai đoạn trước hash đầu.
-6. **“Đổi tên file thành .pcap là đủ chứng minh định dạng.”** Cần format validation.
-7. **“Một screenshot Wireshark thay được evidence file.”** Không có raw context/reproducibility.
-8. **“Follow TCP Stream lúc nào cũng an toàn.”** Có thể lộ tokens/PII.
-9. **“Capture filter và display filter giống nhau.”** Filter bắt gói quyết định dữ liệu được thu.
-10. **“Đã áp display filter thì original bị xóa packet.”** Filter hiển thị chỉ chọn view, trừ khi export file mới.
-11. **“Một merged capture là original.”** Đó là derived artifact với transformation riêng.
-12. **“Hash khi tcpdump còn ghi file là hash cuối cùng.”** Nội dung có thể tiếp tục thay.
-13. **“Không có kernel dropped packets nghĩa full fidelity.”** SPAN/mirror/offload có thể giới hạn.
-14. **“SPAN mirror thấy mọi gói của switch.”** Scope/config/bandwidth có giới hạn.
-15. **“TAP luôn thấy toàn bộ Internet của tổ chức.”** Chỉ thấy segment được gắn đúng.
-16. **“Gói to hơn MTU trong host PCAP chứng minh MTU bị phá.”** Offload có thể làm biểu diễn khác.
-17. **“Bad TCP checksum luôn là network corruption.”** Checksum offload có thể giải thích.
-18. **“VLAN tag không thấy nghĩa switch không gắn VLAN.”** Tag stripping/driver có thể ẩn.
-19. **“Số retransmissions bằng số packets mất trên mạng.”** Có thể mất ACK, reorder hoặc capture gaps.
-20. **“Wireshark TCP Retransmission là cờ có sẵn trong header.”** Đó là phân tích heuristic.
-21. **“TCP SYN nhìn ở client chứng minh server nhận.”** Cần điểm đo đích/path.
-22. **“TCP RST chắc chắn do server ứng dụng gửi.”** Middlebox có thể inject/reset.
-23. **“TCP handshake thành công chứng minh HTTP request thành công.”** Còn TLS/app/authentication.
-24. **“TCP ZeroWindow nghĩa firewall block.”** Thường liên quan receiver flow control.
-25. **“Không thấy ICMP nên không có lỗi routing.”** ICMP có thể bị lọc/rate-limit/off-path.
-26. **“IPv4 ARP đủ để điều tra IPv6.”** IPv6 dùng ND/ICMPv6.
-27. **“DNS response A chứng minh client đã kết nối IP đó.”** Cache, proxy, preferences có thể khác.
-28. **“DNS record hiện tại giải thích flow lịch sử.”** DNS có TTL/CDN/split-horizon.
-29. **“Long DNS QNAME chắc chắn là tunneling.”** Có nhiều nhu cầu hợp lệ dùng tên dài.
-30. **“TLS 1.3 certificate luôn rõ trong passive capture.”** Nhiều handshake fields được mã hóa.
-31. **“Server private key đủ giải mã mọi TLS traffic.”** Forward secrecy/TLS 1.3 thay điều đó.
-32. **“Có SSLKEYLOGFILE nghĩa có quyền dùng secrets.”** Phải có authorization và bảo vệ nghiêm ngặt.
-33. **“SNI chứng minh HTTP URL/tenant.”** SNI/ECH và multi-tenancy có giới hạn.
-34. **“HTTPS bytes cao đủ xác nhận data exfil.”** Cần data resource/action/outcome.
-35. **“UDP/443 là traffic độc hại.”** QUIC/HTTP/3 có thể hợp lệ.
-36. **“Áp tcp.analysis cho QUIC giống TCP.”** QUIC transport semantics khác.
-37. **“Một 5-tuple là một business transaction.”** Keepalive/multiplexing/proxy pooling.
-38. **“Public NAT IP là tên một người dùng.”** NAT dùng chung, cần temporal mapping.
-39. **“Outer VPN IP là inner application IP.”** Tunnel thay địa chỉ quan sát.
-40. **“Pod IP hiện tại là Pod của event tuần trước.”** IP tái sử dụng và scheduling thay.
-41. **“NetworkPolicy object chứng minh CNI đã chặn.”** Cần dataplane/test evidence.
-42. **“Central firewall thấy mọi Kubernetes east-west traffic.”** Same-node/private paths có thể khác.
-43. **“Cloud VPC flow logs là PCAP full packet.”** Thường là flow metadata/aggregation.
-44. **“Private endpoint chứng minh bucket đúng tổ chức.”** Cần IAM/resource/data-plane logs.
-45. **“IDS signature match xác nhận exploit thành công.”** Cần target/EDR/app evidence.
-46. **“Không có packet ở server capture nghĩa chắc bị firewall chặn.”** Sensor quality/path cần kiểm.
-47. **“Cộng bytes các captures ở nhiều hops ra tổng exfil.”** Trùng một luồng.
-48. **“Timestamp resolution nano nghĩa accuracy nano.”** Clock và placement mới quyết định.
-49. **“Phải giải mã mọi user HTTPS để điều tra.”** Privacy, authorization và endpoint logs quan trọng.
-50. **“Đã sửa firewall thì có thể xóa file evidence.”** Retention và custody phải theo incident process.
-51. **“Một công cụ luôn parse đúng mọi PCAP.”** Dissector/version/settings khác nhau.
-52. **“Case không đủ capture có nghĩa không có sự cố.”** Kết luận phải là insufficient evidence khi phù hợp.
+1. **"Having a PCAP file means complete evidence."** Only shows traffic within sensor/filter/time bounds.
+2. **"Not seeing a packet means it never existed."** Could be off-path, snaplen, filter, or drops.
+3. **"PCAPs always save full payloads."** May be truncated or encrypted.
+4. **"PCAPNG guarantees legal admissibility."** Still needs provenance, hashing, and custody.
+5. **"Matching SHA-256 proves captures were never altered."** Doesn't cover pre-hash tampering.
+6. **"Renaming to `.pcap` proves valid format."** Requires format validation.
+7. **"A Wireshark screenshot replaces the evidence file."** Lacks raw context and reproducibility.
+8. **"Follow TCP Stream is always safe."** Can expose tokens/PII.
+9. **"Capture filters and display filters are identical."** Capture filters govern saved bytes.
+10. **"Applying a display filter deletes packets from the original."** Display filters change views only, unless exporting a new file.
+11. **"A merged capture is an original."** It is a transformed derived artifact.
+12. **"Hashing while `tcpdump` is still writing gives the final hash."** File contents keep changing.
+13. **"Zero kernel dropped packets means 100% fidelity."** SPAN/mirror/offloads still constrain visibility.
+14. **"SPAN mirrors every packet on a switch."** Scope, config, and bandwidth impose limits.
+15. **"A TAP sees the organization's entire Internet traffic."** Only sees the exact link tapped.
+16. **"Host PCAP packets larger than MTU prove broken MTU."** Offloads alter host packet sizes.
+17. **"Bad TCP checksums always mean wire corruption."** Checksum offload explains most cases.
+18. **"Missing VLAN tags mean the switch didn't tag frames."** Stripping/driver offloads hide tags.
+19. **"Retransmission count equals lost wire packets."** ACK loss, reordering, or capture gaps occur.
+20. **"Wireshark `TCP Retransmission` is a header flag."** It is an analyzer heuristic.
+21. **"Client-side TCP SYN proves server receipt."** Requires destination/path evidence.
+22. **"TCP RST definitely came from the server app."** Middleboxes inject/emit resets.
+23. **"TCP handshake success proves HTTP request success."** TLS/app/auth layers still run.
+24. **"TCP ZeroWindow means firewall block."** Normally reflects receiver flow control.
+25. **"No ICMP means no routing error."** ICMP may be filtered, rate-limited, or off-path.
+26. **"IPv4 ARP suffices for IPv6 investigations."** IPv6 uses ND/ICMPv6.
+27. **"DNS A response proves the client connected to that IP."** Caches, proxies, and preferences intervene.
+28. **"Today's DNS record explains last week's flow."** TTL/CDN/split-horizon shift answers over time.
+29. **"Long DNS QNAME definitely means tunneling."** Many benign services use long names.
+30. **"TLS 1.3 certificates are always cleartext in passive captures."** Handshake fields after ServerHello are encrypted.
+31. **"Server private key decrypts all TLS traffic."** Forward secrecy/TLS 1.3 prevents that.
+32. **"Having `SSLKEYLOGFILE` grants permission to use secrets."** Requires strict authorization and protection.
+33. **"SNI proves the HTTP URL/tenant."** SNI/ECH and multi-tenancy impose limits.
+34. **"High HTTPS bytes prove data exfiltration."** Requires data resource/action/outcome audits.
+35. **"UDP/443 is malicious traffic."** QUIC/HTTP/3 uses it legitimately.
+36. **"Apply `tcp.analysis` to QUIC like TCP."** QUIC transport semantics differ completely.
+37. **"One 5-tuple equals one business transaction."** Keep-alive, multiplexing, and proxy pooling reuse tuples.
+38. **"Public NAT IP identifies one user."** NAT is shared; temporal mappings are required.
+39. **"Outer VPN IP is the inner app IP."** Tunnels hide inner addresses.
+40. **"Current Pod IP belongs to last week's event Pod."** IPs recycle and Pods reschedule.
+41. **"`NetworkPolicy` object proves CNI blocked traffic."** Needs dataplane/test evidence.
+42. **"Central firewall sees all Kubernetes east-west traffic."** Same-node/private paths bypass it.
+43. **"Cloud VPC flow logs equal full PCAPs."** Usually aggregated flow metadata only.
+44. **"Private endpoint proves the bucket belongs to the right org."** Requires IAM/resource/data-plane logs.
+45. **"IDS signature match confirms successful exploit."** Needs target/EDR/app evidence.
+46. **"Absent packet in server capture proves firewall block."** Check sensor quality/path first.
+47. **"Summing bytes across multi-hop captures gives total exfil."** Double-counts the same flow.
+48. **"Nanosecond timestamp resolution means nanosecond accuracy."** Clocks and placement govern accuracy.
+49. **"Must decrypt all user HTTPS to investigate."** Privacy, authorization, and endpoint logs matter.
+50. **"Once the firewall is fixed, delete evidence files immediately."** Follow incident retention and custody rules.
+51. **"Every tool parses every PCAP identically."** Dissectors, versions, and settings vary.
+52. **"Lacking captures means no incident occurred."** State insufficient evidence when warranted.
 
-## 47. Câu hỏi tự kiểm tra và bài tập thực hành
+## 47. Self-Check Questions and Practice Exercises
 
-**Câu 1.** Vì sao PCAP có thể làm bằng chứng mạnh cho TCP handshake nhưng không tự xác nhận quyền đọc một bản ghi trong database?
+**Question 1.** Why can PCAP serve as strong evidence for a TCP handshake yet fail to verify database record read authorization?
 
-**Câu 2.** Phân biệt packet capture, NetFlow/IPFIX, firewall session log, IDS alert, EDR process event và cloud data-plane audit.
+**Question 2.** Distinguish packet capture, NetFlow/IPFIX, firewall session logs, IDS alerts, EDR process events, and cloud data-plane audits.
 
-**Câu 3.** Một client capture có SYN nhưng không có SYN-ACK. Hãy nêu ít nhất năm giả thuyết và bằng chứng giúp phân biệt.
+**Question 3.** A client capture shows SYN with no SYN-ACK. State at least five hypotheses and what evidence separates them.
 
-**Câu 4.** Giải thích khác nhau giữa SPAN, TAP, host capture, cloud traffic mirror và capture tại VPN endpoint.
+**Question 4.** Explain the differences among SPAN, TAP, host capture, cloud traffic mirroring, and VPN endpoint capture.
 
-**Câu 5.** Phân biệt timestamp resolution, precision hiển thị, accuracy và clock skew; tại sao không tính one-way latency chỉ bằng hai PCAP chưa đồng bộ?
+**Question 5.** Distinguish timestamp resolution, display precision, accuracy, and clock skew; why can't two unsynchronized PCAPs compute one-way latency?
 
-**Câu 6.** Packet captured length 96, original length 1500 nói điều gì? Có thể suy file bị chỉnh sửa không?
+**Question 6.** What does captured length 96 with original length 1500 indicate? Does it imply tampering?
 
-**Câu 7.** Nêu ba trường hợp offloading làm packet view trên host khác frames trên dây.
+**Question 7.** Give three offloading cases where host packet views differ from wire frames.
 
-**Câu 8.** Khi nhìn thấy TCP checksum incorrect, bạn sẽ kiểm gì trước khi kết luận packet lỗi?
+**Question 8.** When seeing `TCP checksum incorrect`, what should you verify before claiming corrupted packets?
 
-**Câu 9.** So sánh classic PCAP và PCAPNG về interface metadata/link-layer/timestamps. Định dạng nào tự đủ chain of custody?
+**Question 9.** Compare classic PCAP and PCAPNG on interface metadata, link-layer types, and timestamps. Does either guarantee chain of custody automatically?
 
-**Câu 10.** Vì sao hash SHA-256 không thay thế capture authorization hoặc provenance?
+**Question 10.** Why doesn't a SHA-256 hash replace capture authorization or provenance?
 
-**Câu 11.** Giải thích khác nhau giữa capture filter và display filter; việc lọc sai ảnh hưởng completeness như thế nào?
+**Question 11.** Explain capture filters vs. display filters; how does bad filtering hurt completeness?
 
-**Câu 12.** Một Wireshark capture chỉ có traffic TCP/443. Có thể nói chắc không có ICMP error/DNS query không?
+**Question 12.** A Wireshark capture contains only TCP/443 traffic. Can you conclude zero ICMP errors or DNS queries occurred?
 
-**Câu 13.** Những TCP events nào giúp phân biệt reset, handshake timeout, receive-window exhaustion và retransmission?
+**Question 13.** Which TCP events separate resets, handshake timeouts, receive-window exhaustion, and retransmissions?
 
-**Câu 14.** Vì sao retransmission flags có thể là false inference trong capture chỉ thấy một chiều?
+**Question 14.** Why can retransmission flags mislead in one-directional captures?
 
-**Câu 15.** Bằng chứng PCAP nào giúp phân tích Path MTU Discovery ở IPv4 và IPv6?
+**Question 15.** Which PCAP evidence helps analyze Path MTU Discovery in IPv4 and IPv6?
 
-**Câu 16.** DNS A response tại t=0 có chứng minh kết nối HTTPS lúc t=2s tới cùng IP do hostname đó tạo không?
+**Question 16.** Does a DNS A response at t=0 prove an HTTPS connection at t=2s to that IP came from that hostname lookup?
 
-**Câu 17.** Trong TLS 1.3, vì sao passive capture không nhất thiết thấy server certificate? Có thể dùng nguồn nào thay?
+**Question 17.** In TLS 1.3, why don't passive captures reliably show the server certificate? Which sources substitute?
 
-**Câu 18.** Tại sao một TLS session thành công không tự chứng minh user business authorization?
+**Question 18.** Why doesn't a successful TLS session prove user business authorization?
 
-**Câu 19.** QUIC connection migration gây khó khăn gì nếu điều tra chỉ join theo 5-tuple?
+**Question 19.** What challenge does QUIC connection migration pose for 5-tuple-only investigations?
 
-**Câu 20.** Khi traffic đi qua VPN, những captures ở WAN và virtual tunnel interface có thể cho thấy thông tin khác gì?
+**Question 20.** When traffic traverses a VPN, how do WAN and virtual tunnel interface captures differ?
 
-**Câu 21.** Một firewall outside PCAP nhìn public NAT IP. Cần records nào để xác định Pod/process thực đã tạo traffic?
+**Question 21.** An outside firewall PCAP sees a public NAT IP. Which records attribute the real Pod/process?
 
-**Câu 22.** Vì sao traffic node egress trong Kubernetes không luôn chứng minh app Pod vượt NetworkPolicy?
+**Question 22.** Why doesn't node egress traffic in Kubernetes always prove an app Pod bypassed `NetworkPolicy`?
 
-**Câu 23.** Một PCAP cho thấy 100 MB TLS đến storage API. Bạn cần những data-plane events nào để đánh giá khả năng exfiltration?
+**Question 23.** A PCAP shows 100 MB of TLS to a storage API. Which data-plane events assess exfiltration?
 
-**Câu 24.** Nêu các điều kiện để export một bản redacted PCAP cho đối tác mà vẫn duy trì chain of custody.
+**Question 24.** List conditions for exporting a redacted PCAP to a partner while preserving chain of custody.
 
-**Câu 25.** Viết hai câu kết luận: một câu phân biệt quan sát với suy luận và một câu nêu rõ limitation khi thiếu capture at destination.
+**Question 25.** Write two concluding sentences: one separating observation from inference, and one stating limitations when destination capture is missing.
 
-### 47.1. Bài tập A — Capture planning
+### 47.1. Exercise A — Capture Planning
 
-Trên mạng lab được cấp phép, thiết kế một **acquisition plan** cho lỗi HTTP timeout. Nêu câu hỏi, hai điểm bắt, filters, snaplen, thời gian, approval, disk capacity và cách bảo toàn original.
+On an authorized lab network, design an **acquisition plan** for an HTTP timeout fault. Specify question, two capture points, filters, snaplen, duration, approval, disk sizing, and how originals are preserved.
 
-### 47.2. Bài tập B — PCAP metadata và hash
+### 47.2. Exercise B — PCAP Metadata and Hashing
 
-Dùng một file synthetic/public training PCAP hợp pháp. Xác định file type/linktype, packet count, timestamp range, captured/original lengths, compute SHA-256 và viết manifest; **không sửa file gốc**.
+Use a legitimate synthetic/public training PCAP. Identify file type/linktype, packet count, timestamp range, captured/original lengths, compute SHA-256, and draft a manifest **without altering the original file**.
 
-### 47.3. Bài tập C — BPF vs display filters
+### 47.3. Exercise C — BPF vs. Display Filters
 
-Chọn một flow trong lab. Viết BPF capture filter thu đúng traffic theo địa chỉ/protocol và Wireshark display filter để kiểm SYN. Giải thích traffic **không thể phục hồi** nếu filter gốc bỏ nó.
+Pick a lab flow. Write a BPF capture filter matching address/protocol and a Wireshark display filter checking SYN. Explain why dropped traffic **cannot be recovered** if excluded at capture time.
 
-### 47.4. Bài tập D — TCP handshake
+### 47.4. Exercise D — TCP Handshake
 
-Trong staging, bắt gói ở client/server khi API hoạt động bình thường. Đánh dấu SYN, SYN-ACK, ACK; sau đó dùng một **controlled test policy** để gây timeout và quan sát sự khác biệt, không thay production firewall.
+In staging, capture client/server during healthy API calls. Mark SYN, SYN-ACK, and ACK; then induce a timeout via a **controlled test policy** and compare—never alter production firewalls.
 
-### 47.5. Bài tập E — Multi-vantage NAT
+### 47.5. Exercise E — Multi-Vantage NAT
 
-Từ hai captures và NAT session logs giả, ghép original và translated tuples theo time/ports/protocol; đưa ra trường hợp public IP dùng chung không thể gán được một user.
+From two captures and synthetic NAT session logs, correlate original and translated tuples by time/ports/protocol; show a case where a shared public IP prevents single-user attribution.
 
-### 47.6. Bài tập F — Retransmission và capture quality
+### 47.6. Exercise F — Retransmissions and Capture Quality
 
-Phân tích một capture synthetic có retransmissions, một capture one-sided và một capture thiếu packets. So sánh Wireshark labels, xác định nơi **không đủ chứng cứ về network packet loss**.
+Analyze a synthetic capture with retransmissions, a one-sided capture, and a packet-drop capture. Compare Wireshark labels and mark where **network packet loss proof is insufficient**.
 
-### 47.7. Bài tập G — DNS và ICMP
+### 47.7. Exercise G — DNS and ICMP
 
-Quan sát DNS queries/responses và ICMP lỗi trong lab. Nêu cách phân biệt resolver failure, routing failure, firewall drop và application exception.
+Observe DNS queries/responses and ICMP errors in the lab. Show how to distinguish resolver failure, routing failure, firewall drop, and application exceptions.
 
-### 47.8. Bài tập H — TLS/HTTP/3
+### 47.8. Exercise H — TLS/HTTP/3
 
-Dùng traffic synthetic tới server do bạn quản lý để phân biệt TCP+TLS và UDP+QUIC. Ghi những metadata thấy được, những fields được mã hóa và giới hạn của dissector; **không tìm cách lấy session secrets của bên khác**.
+Send synthetic traffic to an owned server to distinguish TCP+TLS vs. UDP+QUIC. Record visible metadata, encrypted fields, and dissector limits—**never collect others' session secrets**.
 
-### 47.9. Bài tập I — Kubernetes
+### 47.9. Exercise I — Kubernetes
 
-Trong cluster staging được cấp quyền, lập bảng Pod UID/IP/node, NetworkPolicy/CNI và vị trí capture. Kiểm một flow được phép và một flow bị từ chối tới synthetic endpoint; xác minh **source identity theo thời gian**.
+In an authorized staging cluster, map Pod UID/IP/node, `NetworkPolicy`/CNI, and capture locations. Test one allowed and one denied flow to a synthetic endpoint, verifying **time-aware source identity**.
 
-### 47.10. Bài tập J — Data exfil investigation
+### 47.10. Exercise J — Data Exfil Investigation
 
-Với bộ dữ liệu giả gồm TLS PCAP, firewall flows và cloud storage audit, phân biệt upload hợp lệ tới approved bucket với upload trái policy tới tenant khác. Tách **network observation** và **confirmed data operation**.
+Using a synthetic dataset of TLS PCAPs, firewall flows, and cloud storage audits, distinguish an authorized upload to an approved bucket from an unapproved cross-tenant upload. Separate **network observation** from **confirmed data operation**.
 
-### 47.11. Bài tập K — Chain of custody
+### 47.11. Exercise K — Chain of Custody
 
-Viết evidence manifest, chain-of-custody table, bản working copy và một filtered/derived artifact. Nêu những thay đổi nào làm đổi hash, và vì sao hash không chứng minh capture point.
+Draft an evidence manifest, chain-of-custody table, working copy, and filtered/derived artifact. Explain which edits change hashes and why hashes do not prove capture points.
 
-### 47.12. Bài tập L — Incident report
+### 47.12. Exercise L — Incident Report
 
-Từ case TCP timeout hoặc DNS anomaly, viết báo cáo có **evidence IDs, packet numbers, confidence, competing hypotheses, unknowns, decision, recommended next capture/test**, không dùng screenshots làm bằng chứng duy nhất.
+Using a TCP timeout or DNS anomaly case, write a report with **evidence IDs, packet numbers, confidence, competing hypotheses, unknowns, decisions, and recommended next captures/tests** without relying on screenshots alone.
 
-## 48. Tổng kết
+## 48. Summary
 
-**Packet capture là bằng chứng có giá trị để điều tra hoạt động mạng đã được quan sát ở một điểm đo cụ thể**, đặc biệt với handshake, DNS, ICMP, routing, MTU, retransmissions, proxy/TLS metadata và những tương tác giao thức. Nhưng một PCAP **không tự là bản ghi đầy đủ của toàn mạng**, không tự xác minh người dùng/process, không tự chứng minh quyền nghiệp vụ và không giải mã TLS/QUIC một cách mặc định.
+**Packet capture provides valuable evidence for investigating network activity observed at a specific measurement point**, especially for handshakes, DNS, ICMP, routing, MTU, retransmissions, proxy/TLS metadata, and protocol interactions. Yet a PCAP is **never a complete recording of the entire network**, cannot identify users/processes on its own, cannot prove business authorization, and does not decrypt TLS/QUIC by default.
 
-Muốn sử dụng packet capture như **bằng chứng đáng tin**, phải thực hiện trọn chu trình:
+Using packet capture as **trustworthy evidence** requires executing the full lifecycle:
 
-1. **Phê duyệt, lập kế hoạch:** câu hỏi điều tra, scope, vantage point, filter, snaplen, thời gian và privacy.
-2. **Thu thập có kiểm soát:** TAP/SPAN/host/cloud mirror, timestamp/time sync, packet drops, offloads, protocol/link types.
-3. **Bảo toàn:** original/working copies, SHA-256, manifest, chain of custody, access audit, retention và derived transformations.
-4. **Phân tích có phương pháp:** protocol timeline và multi-vantage comparison; phân biệt packet đã thấy với kết quả ở đích.
-5. **Tương quan đa lớp:** firewall/NAT/VPN/DNS, IDS/IPS/Zeek, host/EDR, Kubernetes/cloud, application/API/data-plane audits.
-6. **Kết luận và ứng phó:** ghi **observed, corroborated, inferred, unknown**; chọn biện pháp đúng scope và có kiểm thử.
+1. **Approval and planning:** investigative question, scope, vantage points, filters, snaplen, duration, and privacy.
+2. **Controlled collection:** TAP/SPAN/host/cloud mirrors, timestamps/sync, packet drops, offloads, protocols/link types.
+3. **Preservation:** originals/working copies, SHA-256, manifests, chain of custody, access audits, retention, and derived transforms.
+4. **Methodical analysis:** protocol timelines and multi-vantage comparisons; separating observed packets from destination outcomes.
+5. **Multi-layer correlation:** firewalls/NAT/VPN/DNS, IDS/IPS/Zeek, host/EDR, Kubernetes/cloud, and app/API/data-plane audits.
+6. **Conclusions and response:** tagging **observed, corroborated, inferred, unknown**; scoped remediation and testing.
 
-Một báo cáo điều tra tốt không chỉ nói “Wireshark cho thấy lỗi”; nó chỉ ra **file nào, packet nào, tại điểm đo nào, độ tin cậy ra sao, giả thuyết nào đã được loại trừ và điều gì vẫn chưa được chứng minh**. Đó là cách biến việc bắt gói từ kỹ thuật chẩn đoán thành **quy trình chứng cứ có thể tái kiểm tra và có trách nhiệm**.
+A strong investigative report never simply says "Wireshark showed errors"; it specifies **which file, which packets, which measurement point, confidence level, ruled-out hypotheses, and what remains unproven**. That turns packet capture from an ad-hoc diagnostic trick into an **auditable, accountable evidence workflow**.
 
-**Tài liệu tham khảo để đọc sâu:** NIST SP 800-86 (*Guide to Integrating Forensic Techniques into Incident Response*); NIST SP 800-61 (hướng dẫn ứng phó sự cố theo phiên bản hiện hành); NIST SP 800-92 (*Guide to Computer Security Log Management*); NIST SP 800-207 (*Zero Trust Architecture*); RFC 791 (IPv4), RFC 8200 (IPv6), RFC 9293 (TCP), RFC 8446 (TLS 1.3), RFC 9000 (QUIC), RFC 9114 (HTTP/3); Wireshark *User's Guide* và các tài liệu `tcpdump`, `libpcap`, `dumpcap`, `capinfos`, `editcap`, `mergecap` theo version; tài liệu pcap/pcapng của Wireshark và các triển khai hỗ trợ; Suricata EVE JSON và Zeek logging documentation; AWS VPC Flow Logs/Traffic Mirroring/CloudTrail, Google Cloud Packet Mirroring/VPC Flow Logs/Cloud Audit Logs, Azure Network Watcher packet capture/Virtual Network Flow Logs; Kubernetes NetworkPolicy/CNI, CoreDNS/NodeLocal DNSCache; MITRE ATT&CK về Discovery, Lateral Movement, Command and Control, Exfiltration; tài liệu forensic evidence handling, privacy/data retention và incident response được tổ chức phê duyệt.
+**Further reading references:** NIST SP 800-86 (*Guide to Integrating Forensic Techniques into Incident Response*); NIST SP 800-61 (current Incident Response Guidelines); NIST SP 800-92 (*Guide to Computer Security Log Management*); NIST SP 800-207 (*Zero Trust Architecture*); RFC 791 (IPv4), RFC 8200 (IPv6), RFC 9293 (TCP), RFC 8446 (TLS 1.3), RFC 9000 (QUIC), RFC 9114 (HTTP/3); Wireshark *User's Guide* and documentation for `tcpdump`, `libpcap`, `dumpcap`, `capinfos`, `editcap`, and `mergecap` per version; Wireshark pcap/pcapng specifications; Suricata EVE JSON and Zeek logging documentation; AWS VPC Flow Logs/Traffic Mirroring/CloudTrail, Google Cloud Packet Mirroring/VPC Flow Logs/Cloud Audit Logs, Azure Network Watcher packet capture/Virtual Network Flow Logs; Kubernetes NetworkPolicy/CNI, CoreDNS/NodeLocal DNSCache; MITRE ATT&CK Discovery, Lateral Movement, Command and Control, and Exfiltration; and organizationally approved forensic evidence handling, privacy/data retention, and incident response procedures.

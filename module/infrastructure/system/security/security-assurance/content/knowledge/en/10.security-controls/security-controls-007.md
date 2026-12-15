@@ -1,143 +1,143 @@
-# Automated control: Kiểm soát bảo mật tự động và cách chứng minh hiệu lực
+# Automated Controls: Automated Security Controls and How to Prove Effectiveness
 
-## 1. Automated control là gì?
+## 1. What Is an Automated Control?
 
-**Automated control (kiểm soát tự động)** là một **security control** có một hoặc nhiều hoạt động được hệ thống thực thi theo **điều kiện, quy tắc hoặc quy trình đã định**, thay vì phụ thuộc vào người vận hành phải thực hiện từng lần. Hành động có thể là **ngăn**, **phát hiện**, **cảnh báo**, **hạn chế**, **cô lập**, **khắc phục** hoặc **ghi nhận bằng chứng** về một sự kiện bảo mật.
+An **automated control** is a **security control** in which one or more activities are executed by a system according to **predefined conditions, rules, or workflows**, rather than relying on an operator to perform each instance manually. Actions may include **preventing**, **detecting**, **alerting**, **restricting**, **isolating**, **remediating**, or **recording evidence** of a security event.
 
-Trong chương **Security control** của module **SECURITY_SECURITY_ASSURANCE**, điều quan trọng không chỉ là thiết lập một tác vụ tự động. Chúng ta cần trả lời:
+In the **Security control** chapter of the **SECURITY_SECURITY_ASSURANCE** module, what matters is not merely setting up an automated job. We must answer:
 
-- Control nhằm giảm **kịch bản rủi ro** hoặc đáp ứng **mục tiêu bảo mật** nào?
-- Điều kiện kích hoạt, nguồn dữ liệu, logic ra quyết định, hành động và quyền thực thi được xác định ra sao?
-- Khi **hệ thống tự động thất bại, bỏ sót, nhầm lẫn hoặc bị lạm dụng**, hậu quả là gì?
-- **Bằng chứng** nào chứng minh control được thiết kế đúng, đã triển khai đầy đủ và hoạt động hiệu quả theo thời gian?
-- Ai có trách nhiệm sửa control, xét ngoại lệ, quyết định rủi ro còn lại và giám sát drift?
+- Which **risk scenario** or **security objective** does the control reduce or satisfy?
+- How are triggers, data sources, decision logic, actions, and execution privileges defined?
+- When **automation fails, misses events, misfires, or is abused**, what are the consequences?
+- Which **evidence** proves the control is properly designed, fully implemented, and operating effectively over time?
+- Who is accountable for fixing the control, reviewing exceptions, deciding residual risk, and monitoring drift?
 
-Ví dụ trên nền tảng học tập Java/Spring Boot:
+Examples on a Java/Spring Boot learning platform:
 
-1. Backend **tự động từ chối** yêu cầu sửa điểm khi người gọi không được phân công lớp tương ứng.
-2. CI/CD **tự động chặn** triển khai khi phát hiện cấu hình hạ tầng vi phạm điều kiện bắt buộc của baseline.
-3. Hệ thống giám sát **tự động cảnh báo** khi có nhiều lần đăng nhập bất thường.
-4. Một workflow **tự động thu hồi** token đã xác nhận bị lộ, trong phạm vi và điều kiện được phê duyệt.
+1. The backend **automatically rejects** grade-modification requests when the caller is not assigned to the corresponding class.
+2. CI/CD **automatically blocks** deployments when infrastructure configurations violate mandatory baseline rules.
+3. The monitoring system **automatically alerts** upon bursts of anomalous login attempts.
+4. A workflow **automatically revokes** tokens confirmed leaked, within approved scope and conditions.
 
-Bốn ví dụ đều có yếu tố tự động nhưng **không giống nhau về mục đích, quyền tác động, khả năng gây gián đoạn và bằng chứng cần thu**.
+All four examples involve automation, yet **differ in purpose, authority to act, disruption potential, and required evidence**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể phân biệt kiểm soát tự động và thủ công; thiết kế control phòng ngừa/phát hiện/khắc phục theo rủi ro; sử dụng ví dụ Java/Spring Boot, pipeline và hạ tầng; lập tiêu chí kiểm thử và evidence; tổ chức giám sát, xử lý lỗi, ngoại lệ và đánh giá liên tục.
+After this lesson, learners will be able to distinguish automated, manual, and hybrid controls; design risk-driven preventive/detective/corrective controls; apply Java/Spring Boot, pipeline, and infrastructure examples; establish testing and evidence criteria; and organize monitoring, error handling, exceptions, and continuous evaluation.
 
-> **Nguyên tắc security assurance:** Có một automation đang chạy **không đồng nghĩa** với việc rủi ro đã được kiểm soát. Phải kiểm tra control xử lý **đúng tình huống**, chạy **đúng phạm vi**, tạo **đúng tác động**, không gây hậu quả không mong muốn và có **bằng chứng có thể xác minh**.
+> **Security assurance principle:** Having automation running **does not mean** risk is controlled. You must verify the control handles **the right situations**, covers **the right scope**, produces **the right effect**, avoids unintended harm, and yields **verifiable evidence**.
 
-## 2. Phân biệt automated, manual và hybrid controls
+## 2. Distinguishing Automated, Manual, and Hybrid Controls
 
-Control có thể được phân loại theo **mức độ tự động hóa**. Việc phân loại này độc lập với việc control dùng để phòng ngừa hay phát hiện.
+Controls can be classified by **degree of automation**. This classification is orthogonal to whether a control is preventive or detective.
 
-| Loại | Ai/kết cấu nào thực hiện? | Ví dụ | Điểm cần đánh giá |
+| Type | Who/What Executes? | Example | What to Assess |
 | --- | --- | --- | --- |
-| **Manual control** | Con người thực hiện và đưa ra thao tác chính. | Security reviewer đọc thiết kế IAM và phê duyệt quyền đặc biệt. | Năng lực người đánh giá, bằng chứng phê duyệt, tần suất, tính nhất quán. |
-| **Automated control** | Logic/máy thực hiện hành động theo điều kiện được định nghĩa. | API tự kiểm quyền theo đối tượng và từ chối `403`; pipeline tự từ chối manifest không hợp lệ. | Chính xác của rule, coverage, vận hành, lỗi và quyền tự động. |
-| **Hybrid / IT-dependent manual control** | Máy thu dữ liệu/phát hiện; người quyết định hoặc phê duyệt một phần quan trọng. | SIEM phát hiện đăng nhập bất thường, analyst xác minh rồi quyết định khóa tài khoản. | Cả độ chính xác detector lẫn thời gian, thẩm quyền và bằng chứng phản ứng của con người. |
+| **Manual control** | Humans execute and perform the primary action. | Security reviewer reads IAM design and approves special privileges. | Reviewer competence, approval evidence, frequency, consistency. |
+| **Automated control** | Logic/machines execute actions under defined conditions. | API checks object permissions and denies `403`; pipeline rejects invalid manifests. | Rule accuracy, coverage, operation, failures, and automation privileges. |
+| **Hybrid / IT-dependent manual control** | Machines collect data/detect; humans decide or approve a key part. | SIEM detects anomalous logins; analyst verifies and decides to lock account. | Both detector accuracy and human response timing, authority, and evidence. |
 
-**Cần xác định đâu là bước tự động, đâu là bước con người.** Nếu hệ thống gửi email cảnh báo nhưng không ai được phân công phản hồi, đây là **kiểm soát phát hiện/cảnh báo tự động**, không phải một kiểm soát khắc phục hoàn chỉnh.
+**Separate automated steps from human steps.** If a system emails an alert with nobody assigned to respond, it is an **automated detection/alerting control**, not a complete corrective control.
 
-### Automated assessment khác automated enforcement
+### Automated Assessment vs. Automated Enforcement
 
-| Hoạt động | Nó làm gì? | Nó có phải control ngăn hành vi không? |
+| Activity | What Does It Do? | Is It a Behavior-Blocking Control? |
 | --- | --- | --- |
-| SAST/SCA tự quét code ở pull request | Tạo tín hiệu/finding về vấn đề có thể tồn tại. | **Không mặc nhiên**; nếu kết quả không ảnh hưởng luồng duyệt/phát hành, nó chỉ cung cấp thông tin. |
-| Pipeline bắt buộc PASS một rule trước merge | Ngăn thay đổi không đạt tiêu chí đi qua gate cụ thể. | **Có**, với điều kiện không có đường bypass trái phép. |
-| Backend tự kiểm ownership trước đọc tệp | Ngăn truy cập dữ liệu không thuộc quyền. | **Có**, nếu mọi đường đọc thuộc scope đều kiểm tra. |
-| Dashboard thu thập số liệu quyền IAM | Tăng khả năng quan sát. | Chưa đủ để nói quyền đã được thu hồi hoặc rủi ro đã giảm. |
-| Workflow nhận finding rồi mở ticket | Tạo hành động theo dõi. | Không chứng minh lỗi đã được xử lý nếu ticket chưa sửa/retest. |
+| Automated SAST/SCA scan on pull requests | Emits signals/findings about potential issues. | **Not automatically**; if findings do not gate review/release flows, it only informs. |
+| Pipeline enforces PASS on a rule before merge | Blocks non-compliant changes at a specific gate. | **Yes**, provided no unauthorized bypass paths exist. |
+| Backend checks ownership before reading files | Blocks unauthorized data access. | **Yes**, if all in-scope read paths perform the check. |
+| Dashboard aggregates IAM permission metrics | Increases visibility. | Insufficient to say permissions were revoked or risk dropped. |
+| Workflow receives findings and opens tickets | Creates tracking actions. | Does not prove bugs are fixed if tickets remain unpatched/unretested. |
 
-**Control được tự động hóa có thể vẫn không hiệu quả** nếu quy tắc sai, dữ liệu đầu vào thiếu, detector không đủ coverage, đường thực thi bị bypass hoặc hành động không tương xứng rủi ro.
+**Automated controls can still be ineffective** if rules are flawed, input data is missing, detectors lack coverage, execution paths are bypassed, or actions are misaligned with risk.
 
-## 3. Các nhóm automated controls theo mục đích
+## 3. Groups of Automated Controls by Purpose
 
-Một control có thể có nhiều tác dụng. Để dễ thiết kế và đánh giá, hãy xác định **tác dụng chính** đối với từng risk scenario.
+One control can serve multiple effects. To design and evaluate cleanly, identify the **primary effect** for each risk scenario.
 
-| Nhóm | Tác dụng chính | Ví dụ tự động | Bằng chứng thiết yếu |
+| Group | Primary Effect | Automated Example | Essential Evidence |
 | --- | --- | --- | --- |
-| **Preventive – phòng ngừa** | Ngăn sự kiện trái chính sách xảy ra. | Backend từ chối sửa điểm ngoài lớp; gateway từ chối token sai; admission controller chặn workload privileged trái chuẩn. | Negative tests chứng minh hành động bị chặn và không có side effect trái phép. |
-| **Detective – phát hiện** | Nhận diện dấu hiệu bất thường/sai lệch đã hoặc đang diễn ra. | Alert login spraying; drift detector so effective IAM với baseline. | Test tín hiệu dương/âm, log nguồn, cảnh báo được tạo và đến đúng người. |
-| **Corrective – khắc phục** | Giảm tác động/đưa hệ thống trở lại trạng thái chấp nhận sau phát hiện. | Tự đảo cấu hình cloud mở public ngoài policy, thu hồi credential đã xác nhận lộ. | Test hành động, giới hạn quyền, khả năng rollback và xác minh trạng thái sau sửa. |
-| **Recovery – phục hồi** | Khôi phục dịch vụ/dữ liệu sau gián đoạn hoặc sự cố. | Failover có kiểm soát, khôi phục dịch vụ từ bản sao theo quy trình. | Test khôi phục đầu cuối; dữ liệu và thời gian đáp ứng RTO/RPO được duyệt. |
-| **Compensating – bù trừ** | Giảm rủi ro khi control chính không khả dụng hoặc chưa đạt. | Tạm hạn chế route qua gateway khi backend chưa sửa quyền. | Bằng chứng bù trừ xử lý đúng kịch bản; phạm vi, thời hạn và giới hạn. |
+| **Preventive** | Stops policy-violating events from occurring. | Backend denies out-of-class grade edits; gateway rejects bad tokens; admission controller blocks non-compliant privileged workloads. | Negative tests proving actions are blocked without unauthorized side effects. |
+| **Detective** | Identifies anomalies/deviations occurring or already occurred. | Login-spraying alerts; drift detector compares effective IAM to baseline. | Positive/negative signal tests, source logs, alerts generated and reaching right owners. |
+| **Corrective** | Reduces impact / restores acceptable state post-detection. | Auto-revert unintended public cloud configs; revoke confirmed leaked credentials. | Action tests, privilege limits, rollback capability, and post-fix state verification. |
+| **Recovery** | Restores service/data after disruption or incident. | Controlled failover, procedural service restoration from backups. | End-to-end recovery tests; data and approved RTO/RPO timings met. |
+| **Compensating** | Reduces risk when primary control is unavailable or unmet. | Temporarily restrict routes at gateway while backend auth fixes are pending. | Evidence compensating the right scenario; scope, expiry, and limits. |
 
-**Ví dụ cùng một sự kiện:** SIEM phát hiện một token bị lạm dụng (**detective**), tạo ticket (**workflow**), tự yêu cầu approval (**hybrid**), rồi IAM thu hồi token (**corrective**). Không gộp chuỗi này thành một control “đã tự động bảo vệ toàn bộ” nếu bất kỳ mắt xích nào có thể thất bại.
+**Single-event example:** SIEM detects an abused token (**detective**), opens a ticket (**workflow**), requests approval (**hybrid**), and IAM revokes the token (**corrective**). Do not collapse this chain into one "fully automated protection" control if any link can fail.
 
-### Theo thời điểm thực thi
+### By Execution Timing
 
-- **Inline / synchronous:** kiểm soát ở đúng đường xử lý, như authorization ở service khi cập nhật điểm. Thường cần đáp ứng độ trễ và tính sẵn sàng nghiêm ngặt.
-- **Event-driven:** nhận webhook/sự kiện từ IAM, SIEM, cloud audit; ví dụ tạo cảnh báo khi quyền admin tăng đột ngột.
-- **Scheduled:** chạy theo lịch, như access review report, quét image hoặc kiểm tra cấu hình định kỳ.
-- **Continuous / near-real-time:** theo dõi liên tục trạng thái hoặc event stream để phát hiện drift và phản ứng sớm.
-- **Pipeline-time:** kiểm soát khi PR/build/deploy, như scan secrets và policy-as-code.
+- **Inline / synchronous:** acts directly in the processing path, like service authorization when updating grades. Typically requires strict latency and availability guarantees.
+- **Event-driven:** consumes webhooks/events from IAM, SIEM, cloud audits; e.g., alerting when admin privileges spike.
+- **Scheduled:** runs periodically, such as access review reports, image scans, or periodic config checks.
+- **Continuous / near-real-time:** continuously monitors state or event streams to detect drift and react early.
+- **Pipeline-time:** checks during PR/build/deploy, such as secret scanning and policy-as-code.
 
-Tần suất tự động không tự xác định mức assurance. Một detector chạy mỗi phút nhưng bỏ sót đường dữ liệu quan trọng vẫn kém một test có coverage tốt ở đúng điểm kiểm soát.
+Automation frequency does not determine assurance level. A detector running every minute that misses critical data paths is still weaker than a well-scoped check at the right control point.
 
-## 4. Cấu trúc một automated control có thể kiểm chứng
+## 4. Structure of a Verifiable Automated Control
 
-Để không dừng ở khẩu hiệu “tự động hóa bảo mật”, hãy mô tả control bằng những thành phần sau:
+To go beyond slogans like "automate security," describe controls using these components:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 | --- | --- | --- |
-| **Control ID và objective** | Control giảm rủi ro nào, điều kiện đạt là gì? | `AUTO-AUTHZ-01`: chặn giáo viên sửa điểm ngoài lớp. |
-| **Scope/applicability** | Service, API, tenant, environment, account population nào? | Mọi endpoint cập nhật điểm ở production. |
-| **Trigger** | Khi nào control chạy? | Mỗi request ghi điểm trước khi cập nhật DB. |
-| **Trusted inputs** | Principal, object ID, mapping quyền, config đến từ đâu? | Principal từ server security context; phân công lớp từ DB được kiểm soát. |
-| **Decision logic** | Chính sách và thuật toán ra quyết định là gì? | Teacher được giao lớp và có quyền ghi với bản ghi đích. |
-| **Action** | Cho phép, từ chối, log, cảnh báo, đóng quyền, rollback? | Trả `403`, bảo đảm dữ liệu không đổi, ghi audit phù hợp. |
-| **Failure behavior** | Nếu identity store/rule engine/queue không khả dụng thì sao? | Chọn hành vi thất bại theo mục tiêu và an toàn vận hành. |
-| **Execution identity** | Automation chạy với quyền gì; ai cấp/thu hồi? | Service account chỉ có quyền cần thiết. |
-| **Telemetry/evidence** | Làm sao chứng minh rule đã chạy và tạo kết quả đúng? | Test, decision event, cấu hình, build, phiên bản policy. |
-| **Owner và change control** | Ai quản lý rule, phê duyệt thay đổi, xử lý false positive? | IAM/backend owner, security assessor và risk owner. |
-| **Review triggers** | Khi nào phải đánh giá lại? | Role mới, API mới, incident, thay đổi schema/phân công. |
+| **Control ID and objective** | Which risk does the control reduce, and what is the pass criterion? | `AUTO-AUTHZ-01`: block teachers from editing grades outside their classes. |
+| **Scope/applicability** | Which services, APIs, tenants, environments, and account populations? | All grade-update endpoints in production. |
+| **Trigger** | When does the control run? | Every grade-write request prior to DB update. |
+| **Trusted inputs** | Where do principal, object ID, permission mappings, and config come from? | Principal from server security context; class assignment from controlled DB. |
+| **Decision logic** | What are the policy and evaluation rules? | Teacher is assigned to the class and holds write permission on target record. |
+| **Action** | Allow, deny, log, alert, revoke, roll back? | Return `403`, ensure data unchanged, log appropriate audit event. |
+| **Failure behavior** | What if identity store, rule engine, or queue is unavailable? | Select failure behavior matching security goals and operational safety. |
+| **Execution identity** | Under what privileges does automation run; who grants/revokes them? | Service account with only required permissions. |
+| **Telemetry/evidence** | How do we prove the rule ran and produced right outcomes? | Tests, decision events, configs, builds, policy versions. |
+| **Owner and change control** | Who owns rules, approves changes, and handles false positives? | IAM/backend owner, security assessor, and risk owner. |
+| **Review triggers** | When must it be reassessed? | New roles, new APIs, incidents, schema/assignment changes. |
 
-Một automated control tốt phải có **đầu vào đáng tin**, **quy tắc rõ**, **hành động có phạm vi**, **hành vi khi lỗi xác định**, **khả năng quan sát** và **đường kiểm chứng**.
+A good automated control requires **trusted inputs**, **clear rules**, **scoped actions**, **defined failure behavior**, **observability**, and **verification paths**.
 
-### Control design, implementation và operating effectiveness
+### Control Design, Implementation, and Operating Effectiveness
 
-1. **Design adequacy:** Quy tắc có giải quyết đúng đường rủi ro không? Ví dụ role `TEACHER` **không** đủ để bảo vệ điểm theo lớp.
-2. **Implementation:** Rule có được áp dụng ở **mọi** entry point quan trọng, không thể bypass qua batch/import, queue, admin API?
-3. **Operating effectiveness:** Trong quá trình vận hành, rule có thực sự thực thi đúng build/policy, các sự kiện sai được từ chối, detector không bị tắt và con người có xử lý khi cần?
+1. **Design adequacy:** Does the rule address the actual risk path? For instance, role `TEACHER` alone is **insufficient** to protect grades per class.
+2. **Implementation:** Is the rule applied at **every** critical entry point, un-bypassable via batch/import, queues, or admin APIs?
+3. **Operating effectiveness:** In operations, does the rule run the right build/policy, deny invalid events, stay enabled on detectors, and trigger human handling when needed?
 
-**Ba chiều này cần bằng chứng khác nhau.** Một tài liệu thiết kế không chứng minh triển khai; một unit test không xác nhận ingress production; một dashboard “healthy” không tự chứng minh những sự kiện nguy hiểm bị ngăn.
+**These three dimensions need distinct evidence.** Design docs do not prove implementation; unit tests do not confirm production ingress; a "healthy" dashboard does not prove dangerous events are blocked.
 
-## 5. Chọn tự động hóa dựa trên rủi ro, không phải số lượng scripts
+## 5. Choosing Automation Based on Risk, Not Script Counts
 
-Lựa chọn tự động hóa nên bắt đầu bằng **risk scenario**, mục tiêu bảo mật, tần suất sự kiện, khả năng gây hại và đặc tính control, chứ không phải chỉ chọn công cụ đang phổ biến.
+Automation choices should begin with **risk scenarios**, security objectives, event frequency, potential harm, and control properties—not just trendy tools.
 
-Ví dụ nền tảng học tập:
+Learning platform examples:
 
-| Risk scenario | Automated control khả thi | Tác dụng | Giới hạn/rủi ro mới |
+| Risk Scenario | Feasible Automated Control | Effect | New Limits / Risks |
 | --- | --- | --- | --- |
-| Giáo viên sửa điểm lớp khác | Backend object-level authorization trên mọi đường ghi. | Phòng ngừa sửa dữ liệu trái quyền. | Sai mapping role/lớp hoặc đường batch bypass. |
-| Token người dùng bị thử đoán trên API đăng nhập | Rate limiting, risk-based alert, MFA khi cần. | Giảm thử đoán và tăng phát hiện. | Lockout DoS, bot phân tán, false positive. |
-| Cấu hình storage vô tình mở public | Policy-as-code và cloud config monitoring. | Chặn trước deploy, phát hiện drift sau deploy. | Rule không bao phủ tài nguyên tạo ngoài IaC; auto-remediation có thể ảnh hưởng dịch vụ. |
-| Deploy image có thành phần không phù hợp baseline | Image scanning + provenance policy + release gate. | Giảm khả năng đưa artifact không được duyệt vào production. | Scanner có false positive/negative; CVE không phải toàn bộ rủi ro. |
-| Audit log có thể bị mất khi queue lỗi | Retry, dead-letter queue, alert và quy trình phục hồi event. | Hạn chế mất bằng chứng và phát hiện lỗi vận hành. | Queue backlog, dữ liệu nhạy cảm trong log, duplicate delivery. |
-| Provider IdP gián đoạn trong kỳ thi | Alert, graceful degradation/fallback được phê duyệt. | Hạn chế ảnh hưởng availability. | Fallback lỏng lẻo có thể bypass authentication. |
-| Secret bị lộ trong repository | Secret scanning, chặn merge, workflow revoke có kiểm soát. | Phòng ngừa tiếp tục phát hành, giảm thời gian credential bị lạm dụng. | Scanner bỏ sót; tự revoke nhầm làm ngừng tích hợp quan trọng. |
+| Teacher edits grades in another class | Backend object-level authorization across all write paths. | Prevents unauthorized data modification. | Wrong role/class mappings or batch bypasses. |
+| User tokens guessed on login API | Rate limiting, risk-based alerts, MFA where needed. | Reduces brute force and boosts detection. | Lockout DoS, distributed bots, false positives. |
+| Storage accidentally configured public | Policy-as-code and cloud config monitoring. | Blocks pre-deploy; detects post-deploy drift. | Rules miss non-IaC resources; auto-remediation may disrupt service. |
+| Image deployed with non-baseline components | Image scanning + provenance policy + release gates. | Reduces unapproved artifacts reaching production. | Scanners have FPs/FNs; CVEs are not all risks. |
+| Audit logs dropped on queue failure | Retries, dead-letter queues, alerts, event recovery workflows. | Limits evidence loss and spots ops failures. | Queue backlog, sensitive data in logs, duplicate delivery. |
+| IdP outage during exams | Alerts, approved graceful degradation/fallback. | Limits availability impact. | Loose fallbacks may bypass authentication. |
+| Secret leaked in repository | Secret scanning, merge blocking, controlled revocation workflow. | Prevents continued release, limits exposure time. | Scanners miss items; accidental revokes break key integrations. |
 
-### Ưu tiên triển khai theo ba câu hỏi
+### Prioritizing Rollout via Three Questions
 
-**(1) Tác động nếu control không chạy?** Một check bắt buộc trên API sửa điểm có mức quan trọng khác thông báo về một header trang tài liệu công khai.
+**(1) Impact if the control does not run?** A mandatory check on a grade-editing API carries different stakes than a header notice on a public docs site.
 
-**(2) Tự động hóa có đáng tin hơn thao tác thủ công không?** Những quyết định lặp lại, chính sách rõ, dữ liệu đầu vào đáng tin thường phù hợp tự động hóa. Những quyết định rủi ro phụ thuộc bối cảnh pháp lý/kinh doanh có thể cần phê duyệt của con người.
+**(2) Is automation more reliable than manual execution?** Repetitive decisions with clear policies and trusted inputs typically fit automation. Risk decisions dependent on legal/business context may require human approval.
 
-**(3) Tự động hóa thất bại có thể gây hại không?** Tự đóng mạng, xóa tài khoản hoặc rollback dữ liệu có hậu quả đáng kể; cần cơ chế giới hạn tác động, phê duyệt, canary, rollback hoặc thao tác thủ công được kiểm soát.
+**(3) Could failed automation cause harm?** Automatically cutting networks, deleting accounts, or rolling back data carries major consequences; impact bounds, approvals, canaries, rollbacks, or controlled manual steps are needed.
 
-## 6. Mô hình kiến trúc automated control và assurance
+## 6. Architecture Model for Automated Controls and Assurance
 
-Ví dụ dưới mô tả những lớp kiểm soát tự động trong vòng đời `grade-service` Java/Spring Boot:
+The example below shows automated control layers across the lifecycle of a Java/Spring Boot `grade-service`:
 
 ```mermaid
 flowchart LR
     DEV["Developer / Pull request"] --> CI["CI: Scan + security tests"]
     POLICY["Approved policy / baseline"] --> CI
     CI --> GATE{"Release gate"}
-    GATE -- "Đạt" --> DEP["Deployment"]
-    GATE -- "Không đạt" --> FIND["Finding / authorized exception review"]
+    GATE -- "Pass" --> DEP["Deployment"]
+    GATE -- "Fail" --> FIND["Finding / authorized exception review"]
     DEP --> RUNTIME["Grade API + object authorization"]
     USER["Teacher / user"] --> RUNTIME
     RUNTIME --> DB[("Grade database")]
@@ -153,31 +153,31 @@ flowchart LR
     EVD --> POLICY
 ```
 
-Sơ đồ **không** tuyên bố mọi control đều tồn tại trong một hệ thống cụ thể. Nó minh họa các tuyến kiểm soát:
+The diagram **does not** claim every control exists in any specific system. It illustrates control lines:
 
-1. **Before deployment:** baseline được chuyển thành check/gate trên mã, artifact, hạ tầng.
-2. **At runtime:** authorization và kiểm soát giao dịch được thực thi tại nơi phát sinh hành vi.
-3. **After event:** logs, alerts, drift detector tạo tín hiệu cho điều tra và khắc phục.
-4. **Feedback:** kết quả kiểm thử, finding, exception, incident và bằng chứng thực tế cập nhật risk assessment/baseline.
+1. **Before deployment:** baselines translate into checks/gates on code, artifacts, and infrastructure.
+2. **At runtime:** authorization and transaction controls enforce rules where actions originate.
+3. **After event:** logs, alerts, and drift detectors signal investigation and remediation.
+4. **Feedback:** test results, findings, exceptions, incidents, and operational evidence update risk assessments/baselines.
 
-**Trust boundaries:** CI có quyền phát hành, service có quyền sửa DB, monitoring có quyền đọc telemetry và remediation automation có thể được cấp quyền thay IAM/network. Mỗi identity cần **least privilege**, kiểm soát thay đổi và audit tương xứng. Không cấp cho detector quyền quản trị toàn bộ cloud chỉ vì thao tác giám sát cần truy cập log.
+**Trust boundaries:** CI holds release authority, the service writes the DB, monitoring reads telemetry, and remediation automation may hold rights to alter IAM/networks. Each identity requires **least privilege**, change control, and commensurate auditing. Do not grant a detector cloud-wide admin rights simply because monitoring needs log access.
 
-## 7. Ví dụ preventive automated control: kiểm quyền khi cập nhật điểm
+## 7. Preventive Automated Control Example: Checking Authorization on Grade Updates
 
-Một API Spring Boot nhận yêu cầu sửa điểm. Mục tiêu: chỉ giáo viên được phân công vào lớp liên quan mới có thể sửa, trừ các quyền quản trị đặc biệt **được policy cho phép rõ ràng**.
+A Spring Boot API receives grade-update requests. Objective: only teachers assigned to the relevant class may edit grades, except for special admin privileges **explicitly permitted by policy**.
 
-### Risk và requirement
+### Risk and Requirement
 
-**Risk ID – `RISK-GRADE-07`:** Giáo viên có tài khoản hợp lệ dùng ID bản ghi điểm thuộc lớp khác và gửi request cập nhật. Nếu service chỉ kiểm tra role tổng quát, dữ liệu có thể bị sửa trái quyền.
+**Risk ID – `RISK-GRADE-07`:** A teacher with a valid account uses a grade record ID from another class and sends an update request. If the service checks only a generic role, data can be modified without authorization.
 
-**Requirement – `REQ-GRADE-AUTHZ-01`:** Mỗi thao tác ghi điểm phải đánh giá principal đáng tin, bản ghi đích, quan hệ phân công lớp và trạng thái nghiệp vụ trước khi thay đổi dữ liệu.
+**Requirement – `REQ-GRADE-AUTHZ-01`:** Every grade write operation must evaluate a trusted principal, target record, class assignment relationship, and business state prior to modifying data.
 
-**Control – `AUTO-AUTHZ-01`:** Service tự động **từ chối** khi không đủ quyền; không tạo thay đổi dữ liệu; tạo audit event phù hợp.
+**Control – `AUTO-AUTHZ-01`:** The service automatically **denies** insufficient permissions; makes no data modifications; generates appropriate audit events.
 
-### Minh họa Java/Spring Boot
+### Java/Spring Boot Illustration
 
 ```java
-// Pseudocode minh họa; các interface thuộc về ứng dụng.
+// Illustrative pseudocode; interfaces belong to the application.
 @Service
 public class GradeWriteService {
     private final GradeRepository grades;
@@ -199,7 +199,7 @@ public class GradeWriteService {
         Grade grade = grades.findByIdForUpdate(gradeId)
             .orElseThrow(() -> new NotFoundException("Grade not found"));
 
-        // Authorization chạy trên server và theo chính đối tượng cần sửa.
+        // Authorization runs on the server against the exact object being modified.
         if (!authorization.canEdit(actor, grade)) {
             audit.recordDenied(actor.id(), gradeId);
             throw new AccessDeniedException("No permission to edit grade");
@@ -214,43 +214,43 @@ public class GradeWriteService {
 }
 ```
 
-**Lưu ý triển khai:** Đây là pseudocode, không phải một implementation hoàn chỉnh. `AuthenticatedPrincipal` phải được xây dựng từ **security context đã xác thực ở server**, không lấy từ tham số do client tự quyết định. `GradeAuthorizationPolicy` phải xét role, teacher–class assignment, tenant, trạng thái bài thi và quyền quản trị theo chính sách. `recordDenied` nằm trong transaction có khả năng rollback khi exception được ném; nếu yêu cầu giữ audit của request bị từ chối thì phải có **cơ chế ghi sự kiện độc lập/đáng tin** và kiểm thử đường lỗi. Audit của thay đổi đã commit cũng cần đảm bảo không mất event khi giao dịch/queue gặp sự cố (ví dụ transactional outbox nếu phù hợp thiết kế).
+**Implementation notes:** This is pseudocode, not a complete implementation. `AuthenticatedPrincipal` must come from a **server-verified security context**, not client-controlled parameters. `GradeAuthorizationPolicy` must evaluate roles, teacher–class assignments, tenant, exam status, and policy-governed admin rights. `recordDenied` sits inside a transaction that rolls back when an exception is thrown; if retaining audits of denied requests is required, use an **independent/reliable event-logging mechanism** and test failure paths. Audits of committed changes also need guarantees against event loss during DB/queue faults (e.g., transactional outbox where appropriate).
 
-### Vì sao đây là automated preventive control?
+### Why Is This an Automated Preventive Control?
 
-Mỗi request đến service sẽ dẫn tới **quyết định tự động** trong luồng xử lý; không cần gọi một quản trị viên duyệt từng lần cập nhật điểm hợp lệ. Nếu điều kiện quyền sai, control phải **ngăn ghi dữ liệu** ngay cả khi frontend bị bypass.
+Every request to the service yields an **automated decision** inline; no admin is needed to approve each legitimate grade update. If permission checks fail, the control must **block data writes** even when the frontend is bypassed.
 
-### Khi nào control có thể không đạt?
+### When Can the Control Fail?
 
-- Check chỉ tồn tại tại controller web, nhưng job import điểm đi trực tiếp tới repository.
-- Quyền theo lớp được cache quá lâu sau khi phân công bị thu hồi.
-- Logic chỉ kiểm `ROLE_TEACHER` mà không xét bản ghi/tenant.
-- Backend tin `teacherId` từ request body thay vì principal đã xác thực.
-- Kiểm tra quyền trước khi đọc object, tạo lỗi TOCTOU nếu mapping quyền/bản ghi đổi trong lúc xử lý.
-- Audit event bị mất do rollback hoặc queue lỗi, làm thiếu bằng chứng thao tác.
+- Checks exist only on the web controller, while a grade-import job writes directly to the repository.
+- Class permissions stay cached too long after an assignment is revoked.
+- Logic checks only `ROLE_TEACHER` without checking record/tenant.
+- Backend trusts `teacherId` from the request body instead of the authenticated principal.
+- Checking permissions before loading the object, creating TOCTOU bugs if assignments/records change mid-flight.
+- Audit events lost due to rollbacks or queue faults, leaving gaps in operation evidence.
 
-Điểm cuối chứng minh: **chỉ nhìn thấy một lệnh `if (!authorization...)` không đủ**. Assurance cần kiểm tra **mọi đường cập nhật, mọi role, hành vi cạnh tranh và trạng thái production thích hợp**.
+Bottom line for verification: **spotting an `if (!authorization...)` statement is not enough**. Assurance must inspect **all update paths, all roles, concurrency behaviors, and relevant production state**.
 
-## 8. Kiểm thử control tự động: không chỉ quan sát mã nguồn
+## 8. Testing Automated Controls: Beyond Inspecting Source Code
 
-Một bộ kiểm thử phải chứng minh **input → decision → action → outcome**; với preventive control, kiểm **side effects** và state của database, không chỉ HTTP status.
+A test suite must prove **input → decision → action → outcome**; for preventive controls, verify **side effects** and database state, not just HTTP status codes.
 
-| Test ID | Trường hợp | Kết quả cần chứng minh |
+| Test ID | Scenario | Outcome to Prove |
 | --- | --- | --- |
-| `TC-AUTO-01` | Giáo viên A sửa điểm học viên trong lớp được giao. | Đúng policy; điểm thay đổi hợp lệ và có dấu vết. |
-| `TC-AUTO-02` | Giáo viên A sửa điểm lớp B. | Từ chối; **DB không thay đổi**; hành vi bị từ chối được quan sát khi policy yêu cầu. |
-| `TC-AUTO-03` | Học viên hoặc người chưa xác thực gọi API ghi điểm. | Không được phép; không có side effects. |
-| `TC-AUTO-04` | Giáo viên bị thu hồi phân công trước request. | Không dùng quyền đã cũ; policy hiệu lực theo yêu cầu. |
-| `TC-AUTO-05` | Batch/import/admin đường khác cập nhật cùng bảng điểm. | Mọi đường ghi thuộc scope đều áp dụng control hoặc ngoại lệ có chứng cứ. |
-| `TC-AUTO-06` | DB/quyền mapping không khả dụng khi kiểm tra. | Không vô tình cấp quyền; lỗi được xử lý theo failure policy và được ghi nhận. |
-| `TC-AUTO-07` | Thay đổi hai điểm đồng thời, race hoặc retry. | Không bypass policy hoặc ghi sai bản ghi; tính nhất quán theo thiết kế. |
-| `TC-AUTO-08` | Audit publisher/queue lỗi. | Có cách phát hiện/khôi phục phù hợp và không giả định audit đã được lưu. |
-| `TC-AUTO-09` | Deployment cấu hình role/tenant khác staging. | Control vẫn áp dụng đúng principal và policy ở môi trường mục tiêu. |
-| `TC-AUTO-10` | Policy version đổi theo phân công/role mới. | Bộ negative tests bảo vệ các trường hợp cũ và mới, có traceability với version. |
+| `TC-AUTO-01` | Teacher A edits a student's grade in an assigned class. | Allowed per policy; grade updates validly with audit trail. |
+| `TC-AUTO-02` | Teacher A edits a grade in class B. | Denied; **DB unchanged**; denial observed where policy requires. |
+| `TC-AUTO-03` | Student or unauthenticated caller invokes grade-write API. | Disallowed; no side effects. |
+| `TC-AUTO-04` | Teacher's assignment revoked prior to request. | Stale permissions not used; policy effective as required. |
+| `TC-AUTO-05` | Batch/import/admin alternate path updates same grade table. | Every in-scope write path enforces control or evidenced exception. |
+| `TC-AUTO-06` | DB/permission mapping unavailable during check. | Does not accidentally grant access; failures follow policy and are logged. |
+| `TC-AUTO-07` | Concurrent edits on two grades, race, or retry. | Does not bypass policy or write wrong record; consistency per design. |
+| `TC-AUTO-08` | Audit publisher/queue fails. | Detection/recovery mechanism exists; never blindly assume audit saved. |
+| `TC-AUTO-09` | Deployment role/tenant config differs from staging. | Control enforces right principal and policy in target environment. |
+| `TC-AUTO-10` | Policy version updates for new assignments/roles. | Negative suite protects old and new cases with version traceability. |
 
-Một test dùng Spring Security Test có thể thiết lập principal giả và gọi HTTP API. Tuy nhiên, **unit/integration test ở staging không tự chứng minh network, IAM, deployment config và quyền dữ liệu production giống hệt**. Cần phối hợp test ứng dụng với **effective configuration assessment** và evidence từ triển khai.
+A Spring Security Test can mock a principal and call the HTTP API. However, **unit/integration tests in staging do not prove production networking, IAM, deployment configs, and data permissions are identical**. Pair application tests with **effective configuration assessments** and deployment evidence.
 
-### Mẫu kịch bản Gherkin (minh họa)
+### Gherkin Scenario Sample (Illustrative)
 
 ```gherkin
 Feature: Object authorization for grade updates
@@ -264,24 +264,24 @@ Feature: Object authorization for grade updates
     And a security decision event is handled according to policy
 ```
 
-Gherkin giúp diễn đạt acceptance criteria; nó **không tự tạo kiểm thử chạy được** nếu chưa có step definitions, test data, assertion và môi trường. Các test tự động cũng cần kiểm tra **test thực sự được thực thi**, không bị skip và không bị bypass trong release gate.
+Gherkin expresses acceptance criteria; it **does not create runnable tests** without step definitions, test data, assertions, and environments. Automated tests must also verify **tests actually execute**, rather than being skipped or bypassed at release gates.
 
-## 9. Automated control trong CI/CD: policy và release gate
+## 9. Automated Controls in CI/CD: Policies and Release Gates
 
-CI/CD có thể giúp **ngăn thay đổi không đáp ứng baseline trước khi phát hành**. Các lớp:
+CI/CD helps **stop non-compliant changes before release**. Layers:
 
-| Điểm kiểm soát | Ví dụ | Khi nào chặn? | Lưu ý |
+| Control Point | Examples | When to Block? | Notes |
 | --- | --- | --- | --- |
-| **Pull request** | Secret scan, unit/security tests, branch protection, code owner review. | Trước merge theo policy. | Có thể bỏ sót secret được tạo ngoài repo hoặc rule bị tắt. |
-| **Build** | Dependency/SBOM analysis, image scan, artifact integrity. | Trước phát hành artifact. | Cần triage finding theo reachability, risk và nghĩa vụ, không dùng severity máy móc. |
-| **IaC validation** | Kiểm policy bucket private, workload security context, ingress. | Trước apply/merge/deploy. | Chỉ thấy desired state; phải kiểm drift của effective state. |
-| **Deployment/admission** | Ngăn workload có cấu hình trái profile đã duyệt. | Trước khi tài nguyên được nhận. | Chính sách/engine có thể bị bypass qua đặc quyền hoặc đường tạo khác. |
-| **Post-deploy** | Kiểm exposed endpoints, effective IAM, runtime security smoke tests. | Trước release traffic hoặc trong giám sát. | Cần tránh kiểm thử gây gián đoạn production. |
+| **Pull request** | Secret scans, unit/security tests, branch protection, code owner reviews. | Before merge per policy. | May miss secrets created outside repos or disabled rules. |
+| **Build** | Dependency/SBOM analysis, image scans, artifact integrity. | Before artifact publication. | Triage findings by reachability, risk, and obligations—not mechanical severity. |
+| **IaC validation** | Check private buckets, workload security contexts, ingress policies. | Before apply/merge/deploy. | Sees desired state only; must monitor effective-state drift. |
+| **Deployment/admission** | Block workloads violating approved profiles. | Before resource admission. | Policies/engines may be bypassed via high privileges or alternate creation paths. |
+| **Post-deploy** | Check exposed endpoints, effective IAM, runtime security smoke tests. | Before routing traffic or during monitoring. | Avoid tests that disrupt production. |
 
-### Ví dụ baseline gate với dữ liệu có cấu trúc
+### Structured Baseline Gate Example
 
 ```yaml
-# Schema minh họa: không phải cấu hình Jenkins/GitHub/GitLab chạy được.
+# Illustrative schema: not runnable Jenkins/GitHub/GitLab syntax.
 controlId: AUTO-CI-01
 controlName: "Production workload security gate"
 objective: "Prevent deployment of unapproved insecure workloads"
@@ -310,103 +310,103 @@ evidence:
 ownerRole: "devsecops-platform-owner"
 ```
 
-**Điều quan trọng:** đây là **mẫu mô tả mục đích**, chưa có rule engine thực thi. Để triển khai cần ánh xạ sang công cụ thực tế như IaC scanner, policy engine hoặc admission controller; kiểm tra ngữ nghĩa policy và đường bypass, phân quyền thay policy, lưu kết quả theo build và thực hiện **post-deploy verification**.
+**Crucial:** this is an **intent template**, lacking an execution rule engine. Implementing it requires mapping to concrete tools like IaC scanners, policy engines, or admission controllers; verifying policy semantics and bypasses, controlling policy-edit permissions, storing build-linked results, and executing **post-deploy verification**.
 
-### Khi gate có thể không bảo vệ được?
+### When Can Gates Fail to Protect?
 
-- Pipeline kiểm tra manifest trong Git, nhưng deploy sử dụng manifest sinh động khác.
-- Rule được đánh dấu advisory thay vì blocking mà không có quyết định thay đổi.
-- Token deploy có quyền bỏ qua admission hoặc administrator cập nhật tài nguyên trực tiếp.
-- Exception hết hạn nhưng rule không kiểm ngày hết hạn và phạm vi.
-- Tool lỗi nhưng pipeline lại hiểu `exit code 0` hay “no findings” và tiếp tục.
-- Scan artifact A nhưng thực tế deploy artifact B.
+- Pipeline scans a manifest in Git, while deployment uses dynamically generated manifests.
+- Rules are set to advisory instead of blocking without a change decision.
+- Deploy tokens have admission-bypass rights or admins edit resources directly.
+- Exceptions expire, yet rules skip checking expiration dates and scope.
+- Tool crashes, yet the pipeline treats it as `exit code 0` or "no findings" and proceeds.
+- Scans artifact A while actually deploying artifact B.
 
-Assurance cần kiểm tra cả **positive tests** (artifact đủ điều kiện đi qua) và **negative tests** (cấu hình cấm bị chặn). Cần bảo đảm **đúng artifact** được deploy và **policy version** tại thời điểm kiểm tra.
+Assurance must verify both **positive tests** (compliant artifacts pass) and **negative tests** (prohibited configs block). Verify the **exact artifact** deployed and **policy version** active at check time.
 
-## 10. Runtime detection automation: giám sát không tự đồng nghĩa khắc phục
+## 10. Runtime Detection Automation: Monitoring Does Not Equal Remediation
 
-Một detective control ở runtime thường có chuỗi:
+A runtime detective control typically follows this chain:
 
 ```mermaid
 flowchart LR
     DATA["Events: authentication, API, cloud, audit"] --> PIPE["Ingestion + normalization"]
     PIPE --> RULE["Detector / rule / correlation"]
     RULE --> DEC{"Signal meets threshold?"}
-    DEC -- "Không" --> MON["Evidence of monitoring / sampling"]
-    DEC -- "Có" --> ALERT["Alert with context"]
+    DEC -- "No" --> MON["Evidence of monitoring / sampling"]
+    DEC -- "Yes" --> ALERT["Alert with context"]
     ALERT --> TRIAGE["Analyst or approved playbook"]
     TRIAGE --> ACTION["Investigate / contain / remediate"]
     ACTION --> VERIFY["Verify outcome and update risk"]
     VERIFY --> RULE
 ```
 
-### Cách thiết kế detector có thể đánh giá
+### Designing an Assessable Detector
 
-Ví dụ `AUTO-DET-01` nhận biết hành vi thử đoán mật khẩu phân tán:
+Example `AUTO-DET-01` detecting distributed password-guessing behavior:
 
-| Thành phần | Câu hỏi và ví dụ |
+| Component | Questions and Examples |
 | --- | --- |
-| **Telemetry** | Login result, account reference, time, source context có đủ và được bảo vệ? |
-| **Rule** | Correlation theo tài khoản, nguồn, thời gian và hành vi; có tránh ngưỡng chỉ theo một IP? |
-| **Trigger/latency** | Trong bao lâu sau sự kiện, alert cần xuất hiện? Có SLO phát hiện được duyệt không? |
-| **Output** | Alert có severity, time window, nguồn, lý do, liên kết evidence? |
-| **Human response** | Ai nhận, kiểm tra, escalation và quyết định containment? |
-| **Failure mode** | Nếu log ingestion ngừng, rule engine down hoặc dashboard không nhận data, ai được báo? |
-| **Privacy** | Có tránh đưa password, token hay dữ liệu cá nhân không cần thiết vào cảnh báo? |
+| **Telemetry** | Are login outcomes, account refs, timestamps, and source context complete and protected? |
+| **Rule** | Correlates across account, source, time, and behavior; avoids single-IP-only thresholds? |
+| **Trigger/latency** | How soon after the event must an alert appear? Is there an approved detection SLO? |
+| **Output** | Does the alert carry severity, time window, source, rationale, and evidence links? |
+| **Human response** | Who receives, checks, escalates, and decides containment? |
+| **Failure mode** | If log ingestion stops, rule engine goes down, or dashboards lose data, who gets paged? |
+| **Privacy** | Does it avoid putting passwords, tokens, or unneeded PII into alerts? |
 
-**Không alert ≠ không có tấn công.** Để chứng minh detective control, cần kiểm tra **log coverage**, pipeline health, rule version, thử kích hoạt tín hiệu có kiểm soát và việc alert tới đúng kênh. False negative có thể do thiếu event, parser sai field, drift schema hoặc scope hệ thống không gửi log.
+**No alerts ≠ no attacks.** Proving a detective control requires inspecting **log coverage**, pipeline health, rule versions, controlled signal-trigger tests, and alert delivery to the right channels. False negatives stem from missing events, misparsed fields, schema drift, or systems excluded from logging scope.
 
-### Phân biệt tín hiệu và kết luận
+### Distinguishing Signals from Conclusions
 
-Alert “50 lần login thất bại” **không tự chứng minh** đã có compromise. Ngược lại, không có cảnh báo **không chứng minh** mọi tài khoản an toàn. Người đánh giá cần xem context, session, hành động tiếp theo và chất lượng phát hiện.
+An alert for "50 failed logins" **does not prove** a compromise occurred. Conversely, zero alerts **does not prove** all accounts are safe. Assessors must check context, sessions, follow-on actions, and detection quality.
 
-## 11. Automated remediation: điều kiện để tự hành động an toàn
+## 11. Automated Remediation: Conditions for Safe Autonomous Action
 
-**Automated remediation (khắc phục tự động)** chuyển tín hiệu thành hành động nhằm giảm rủi ro mà không chờ người vận hành nhập từng lệnh. Ví dụ, phát hiện bucket vô tình mở public và tự khôi phục policy được phê duyệt, hoặc xác nhận credential bị lộ rồi thu hồi nó.
+**Automated remediation** converts signals into actions to reduce risk without waiting for operators to run commands manually. Examples include spotting an accidentally public bucket and restoring approved policy, or revoking a confirmed leaked credential.
 
-Tuy nhiên, **hệ thống có quyền tự thay đổi production** cũng là mục tiêu tấn công và nguồn sự cố. Cần kiểm soát:
+However, **systems authorized to alter production automatically** are also attack targets and incident sources. Controls needed:
 
-| Yếu tố | Thiết kế cần có | Ví dụ |
+| Factor | Required Design | Example |
 | --- | --- | --- |
-| **Confidence threshold** | Chỉ hành động mạnh với tín hiệu đủ tin cậy và rule đã thử nghiệm. | Credential được xác nhận lộ thay vì chỉ có một alert mơ hồ. |
-| **Blast-radius limit** | Giới hạn tài nguyên/tenant/phạm vi thao tác. | Chỉ thu hồi token được chỉ định, không khóa mọi token trong account. |
-| **Least privilege** | Automation identity chỉ được thực hiện loại thay đổi cần thiết. | Quyền sửa policy của bucket cụ thể, không có admin toàn cloud. |
-| **Idempotency** | Nhận event trùng không tạo tác động sai. | Thao tác revoke token lặp lại có kết quả hợp lệ. |
-| **Dry run / staged rollout** | Kiểm thử dự kiến tác động, triển khai theo giai đoạn khi phù hợp. | Cảnh báo trước rồi tự sửa một nhóm bucket thử nghiệm. |
-| **Human approval** | Các hành động phá hủy/gián đoạn lớn cần phê duyệt theo policy. | Khóa tài khoản admin hoặc thay network route production. |
-| **Rollback/compensation** | Có cách phục hồi nếu detector hoặc remediation sai. | Khôi phục policy sau review, có snapshot cấu hình trước thay đổi. |
-| **Auditability** | Ghi ai/automation nào làm, vì sao, theo policy nào, kết quả gì. | Event chứa rule/version, resource, action, approval reference. |
-| **Post-action verification** | Đo trạng thái cuối đã đạt và không gây lỗi mới. | Effective bucket policy private và ứng dụng vẫn hoạt động. |
-| **Kill switch / safe degradation** | Có thể vô hiệu hóa workflow lỗi theo quyền và quy trình. | Tạm chuyển từ auto-remediate sang alert + manual approval. |
+| **Confidence threshold** | Take strong action only on high-confidence signals and tested rules. | Credential confirmed leaked rather than a vague alert. |
+| **Blast-radius limit** | Restrict target resources/tenants/operation scope. | Revoke only the specified token, never every token in the account. |
+| **Least privilege** | Automation identity performs only necessary edit types. | Permission to edit a specific bucket's policy, not cloud-wide admin. |
+| **Idempotency** | Duplicate events cause no harmful effects. | Re-running token revocation yields a valid state. |
+| **Dry run / staged rollout** | Preview impact; roll out in phases where appropriate. | Alert first, then auto-fix a test group of buckets. |
+| **Human approval** | Destructive/highly disruptive actions require policy approval. | Locking admin accounts or changing production network routes. |
+| **Rollback/compensation** | Recovery paths if detector or remediation errs. | Restore policy post-review; capture pre-change config snapshots. |
+| **Auditability** | Record who/which automation acted, why, under what policy, with what result. | Event holds rule/version, resource, action, approval reference. |
+| **Post-action verification** | Confirm final state is achieved without breaking functionality. | Effective bucket policy is private and app still operates. |
+| **Kill switch / safe degradation** | Ability to disable faulty workflows with authorization and process. | Switch temporarily from auto-remediate to alert + manual approval. |
 
-### Fail-open và fail-closed không có đáp án cho mọi trường hợp
+### Fail-Open and Fail-Closed Have No One-Size-Fits-All Answer
 
-**Fail-closed** thường hợp lý với control phòng ngừa truy cập nhạy cảm: khi không xác minh được quyền sửa điểm, **không được mặc định cho phép sửa**. Nhưng fail-closed ở thành phần trung tâm có thể làm gián đoạn hoạt động lớn nếu dependency gặp sự cố. Phải có resilience và runbook.
+**Fail-closed** usually fits preventive controls over sensitive access: when grade-editing permission cannot be verified, **never allow the edit by default**. Yet failing closed on a central dependency can cause widespread outages if it breaks. Resilience and runbooks are mandatory.
 
-**Fail-open** nghĩa là khi control gặp lỗi vẫn cho một hành động đi tiếp; điều này có thể được cân nhắc trong một số luồng **không trọng yếu** với biện pháp giám sát khác và quyết định rủi ro chính thức, nhưng không được dùng để bỏ qua các yêu cầu bảo mật bắt buộc. Với kiểm soát chống gian lận hoặc truy cập đặc biệt, thường cần hạn chế chức năng hoặc yêu cầu bước xác minh khác thay vì tự mở quyền.
+**Fail-open** means letting an action proceed when a control fails; this may be weighed in **non-critical** flows backed by extra monitoring and formal risk decisions, never to bypass mandatory security requirements. For anti-fraud or privileged controls, degrade functionality or require alternate verification rather than opening permissions automatically.
 
-**Chọn hành vi khi lỗi theo mục tiêu/rủi ro cụ thể**, lập test failure injection và ghi nhận ai phê duyệt. Không nên chỉ ghi “fail safe” mà không nói safe đối với **bảo mật, tính sẵn sàng, dữ liệu và người dùng** là trạng thái nào.
+**Choose failure behavior per specific objective/risk**, run fault-injection tests, and document who approved it. Never just write "fail safe" without specifying what state is safe for **security, availability, data, and users**.
 
-## 12. Automation identity và bảo vệ chính hệ thống kiểm soát
+## 12. Automation Identity and Protecting the Control System Itself
 
-Một control tự động có thể trở thành **đường leo thang đặc quyền** nếu được cấp quyền quá rộng. Điều này đặc biệt đáng chú ý với CI/CD, IaC, remediation bot, IAM automation và security orchestration.
+An automated control can become a **privilege escalation path** if overprivileged—especially CI/CD, IaC, remediation bots, IAM automation, and security orchestration.
 
-Các yêu cầu tiêu biểu:
+Typical requirements:
 
-1. **Danh tính riêng cho từng workflow/nhóm tác vụ**, không dùng chung tài khoản admin dài hạn.
-2. **Least privilege:** quyền đúng resource, operation, environment; phân tách quyền đọc telemetry với quyền sửa production.
-3. **Short-lived credentials / workload identity** khi khả thi, quản lý secret trong kho phù hợp, có quy trình thu hồi.
-4. **Protected policy and code:** rule, playbook, pipeline config có review, branch protection và đường deploy được kiểm soát.
-5. **Separation of duties:** người sửa rule không nhất thiết là người duyệt ngoại lệ hoặc người chấp nhận rủi ro.
-6. **Immutable/independently protected audit** theo yêu cầu, hạn chế bot xóa hoặc sửa log chính nó tạo ra.
-7. **Supply-chain security:** kiểm soát nguồn plugin, action, container image và dependency mà automation tải/chạy.
-8. **Testing abuse cases:** attacker giả mạo webhook, tạo event gây auto-block, replay alert hoặc lợi dụng account lockout.
+1. **Dedicated identities per workflow/task group**, avoiding shared long-lived admin accounts.
+2. **Least privilege:** exact resource, operation, environment rights; separate telemetry-read from production-write rights.
+3. **Short-lived credentials / workload identities** where feasible, secrets managed in proper vaults, with revocation procedures.
+4. **Protected policy and code:** rules, playbooks, and pipeline configs governed by reviews, branch protection, and controlled deploys.
+5. **Separation of duties:** rule authors are not automatically exception approvers or risk acceptors.
+6. **Immutable / independently protected audits** per requirements, stopping bots from deleting/editing their own logs.
+7. **Supply-chain security:** govern sources of plugins, actions, container images, and dependencies loaded/run by automation.
+8. **Testing abuse cases:** attackers spoofing webhooks, triggering auto-blocks, replaying alerts, or weaponizing account lockouts.
 
-**Ví dụ rủi ro tự động hóa:** Một tài khoản có quyền chỉnh cloud firewall nhận sự kiện từ một webhook không được xác minh chữ ký. Kẻ tấn công có thể tạo event giả để workflow đóng một số đường mạng hoặc mở rule sai. Vì vậy **event source authenticity** và **permission boundary** là control bắt buộc cho chính automation, không chỉ cho ứng dụng nghiệp vụ.
+**Automation risk example:** an account with cloud firewall permissions consumes events from an unsigned webhook. An attacker can send fake events to make the workflow close vital paths or open bad rules. Thus, **event source authenticity** and **permission boundaries** are mandatory controls for the automation itself, not just business apps.
 
-## 13. Automated control as code: hồ sơ và truy vết
+## 13. Automated Controls as Code: Records and Traceability
 
-Để kiểm chứng lâu dài, có thể mô tả automated control bằng một **control register có cấu trúc**. Đây là **YAML mô hình học tập**, không phải cấu hình chạy trực tiếp của Spring Boot hoặc một SIEM cụ thể.
+For long-term verification, describe automated controls in a **structured control register**. This is a **pedagogical YAML model**, not live config for Spring Boot or any specific SIEM.
 
 ```yaml
 controlId: AUTO-AUTHZ-01
@@ -471,303 +471,303 @@ review:
     - "Control failure, authorization incident or audit finding"
 ```
 
-**Phân biệt rõ:** `controlType: PREVENTIVE` mô tả mục đích, `automationMode: INLINE_ENFORCEMENT` mô tả cách thực hiện, `status: PENDING_ASSESSMENT` mô tả **chưa có bằng chứng đủ để kết luận**. Không nên tự đổi `status` thành `PASS` chỉ vì code đã merge.
+**Clear distinction:** `controlType: PREVENTIVE` states purpose, `automationMode: INLINE_ENFORCEMENT` states execution mode, and `status: PENDING_ASSESSMENT` states **insufficient evidence to conclude**. Never flip `status` to `PASS` simply because code merged.
 
-### Chuỗi truy vết bảo mật
+### Security Traceability Chain
 
 ```text
-Business objective: tính toàn vẹn điểm thi
-  -> RISK-GRADE-07: giáo viên sửa điểm ngoài lớp
-  -> REQ-GRADE-AUTHZ-01: kiểm quyền theo đối tượng
-  -> AUTO-AUTHZ-01: kiểm quyền tự động trước ghi
+Business objective: exam grade integrity
+  -> RISK-GRADE-07: teacher modifies grades outside assigned class
+  -> REQ-GRADE-AUTHZ-01: object-level authorization check
+  -> AUTO-AUTHZ-01: automated pre-write authorization check
   -> TC-AUTO-02 / TC-AUTO-05: negative/batch tests
-  -> EVD-AUTO-BUILD-X: kết quả kiểm thử và config theo version
-  -> FIND-AUTO-03: điểm chưa đạt (nếu có)
-  -> REM-AUTO-03 + RETEST: sửa và xác nhận
-  -> DEC-GRADE-RELEASE-X: quyết định rủi ro và phát hành
+  -> EVD-AUTO-BUILD-X: versioned test results and configs
+  -> FIND-AUTO-03: unmet items (if any)
+  -> REM-AUTO-03 + RETEST: fix and verify
+  -> DEC-GRADE-RELEASE-X: risk and release decision
 ```
 
-Đây là liên kết giúp **audit** trả lời “vì sao control tồn tại, đã kiểm tra như thế nào, kết luận dựa trên phiên bản nào và rủi ro nào còn lại”.
+This chain helps **audits** answer "why does the control exist, how was it tested, which version backs the conclusion, and what residual risk remains."
 
-## 14. Kiểm chứng tự động không thay thế đánh giá độc lập
+## 14. Automated Verification Does Not Replace Independent Assessment
 
-Automated assessment có lợi thế **lặp lại, tốc độ, tính nhất quán** nhưng mỗi tool có **scope, rule logic, điều kiện và hạn chế**. Kết quả từ pipeline không phải “chân lý tuyệt đối”.
+Automated checks offer **repeatability, speed, and consistency**, yet every tool has **scope, rule logic, conditions, and limits**. Pipeline results are not "absolute truth."
 
-| Loại bằng chứng | Có thể chứng minh | Không tự chứng minh |
+| Evidence Type | Can Prove | Does Not By Itself Prove |
 | --- | --- | --- |
-| Test authorization trong CI | Các ca kiểm thử được định nghĩa đã chạy và đáp ứng assertion trên build test. | Mọi endpoint/role/tenant đều an toàn; production giống test. |
-| IaC policy scan | Khai báo ở một phiên bản artifact đáp ứng các rule có thể phân tích. | Effective cloud IAM/network/runtime không drift. |
-| SCA/SAST/DAST report | Những vấn đề tool tìm được, coverage và kết quả tại thời điểm scan. | Không có lỗi logic hoặc không có lỗ hổng khác. |
-| Admission controller decision | Manifest thuộc đường được kiểm tra đã được cho phép/từ chối theo policy. | Không có đường thay đổi khác bỏ qua admission; runtime không drift. |
-| SIEM alert test | Tín hiệu mẫu đi qua ingestion, detector và được cảnh báo. | Mọi cuộc tấn công thực sẽ bị phát hiện. |
-| Auto-remediation log | Workflow có ghi nhận hành động trong một điều kiện. | Trạng thái sau sửa đã đạt và không gây ảnh hưởng ngoài dự kiến. |
-| Runtime configuration evidence | Một trạng thái quan sát được ở environment/time xác định. | Trạng thái đó vĩnh viễn đúng sau mọi thay đổi. |
+| CI authorization tests | Defined test cases ran and met assertions on the test build. | All endpoints/roles/tenants are safe; production matches tests. |
+| IaC policy scan | Declarations in one artifact version satisfy analyzable rules. | Effective cloud IAM/network/runtime have not drifted. |
+| SCA/SAST/DAST reports | Issues found by the tool, coverage, and scan-time outcomes. | No logic bugs or other vulnerabilities exist. |
+| Admission controller decisions | Manifests on the checked path were allowed/denied per policy. | No alternate paths bypass admission; runtime has not drifted. |
+| SIEM alert tests | Sample signals traversed ingestion, detectors, and raised alerts. | All real attacks will be detected. |
+| Auto-remediation logs | Workflow logged an action under one condition. | Post-fix state succeeded without unintended side effects. |
+| Runtime configuration evidence | An observed state in a specific environment/time. | That state stays valid forever across future changes. |
 
-### Thực hành đánh giá ba chiều
+### Three-Dimensional Assessment Practice
 
-**Thiết kế:** Đọc policy, control objective, threat model, trường hợp false positive/negative và hành vi khi lỗi.
+**Design:** inspect policies, control objectives, threat models, false-positive/negative cases, and failure behaviors.
 
-**Triển khai:** Kiểm tra quyền thực thi, cấu hình, đường vào, code/IaC, phiên bản công cụ và khả năng bypass.
+**Implementation:** inspect execution privileges, configs, entry paths, code/IaC, tool versions, and bypass potential.
 
-**Hiệu lực vận hành:** Thử sự kiện ở scope cho phép, kiểm tra output/action, mô phỏng lỗi an toàn, đo tốc độ phản ứng, xem log, tìm drift và kiểm tra quy trình escalation.
+**Operating effectiveness:** test events in authorized scope, inspect outputs/actions, safely simulate faults, measure response speed, inspect logs, find drift, and test escalation workflows.
 
-**Độc lập phù hợp rủi ro:** Với control trọng yếu như quyền sửa điểm, người đánh giá có thể cần review chéo hoặc assessment độc lập với người viết policy. Điều này không yêu cầu mọi test phải do bộ phận ngoài thực hiện; mức độc lập phải theo risk criteria và chương trình assurance.
+**Risk-proportional independence:** for critical controls like grade-editing rights, evaluators may need peer reviews or assessors independent of policy authors. This does not demand external teams run every test; independence matches risk criteria and the assurance program.
 
-## 15. Lập kế hoạch assessment và evidence collection
+## 15. Planning Assessments and Evidence Collection
 
-Một assessment tốt cần trả lời **điều gì được kiểm tra, trong phạm vi nào, bằng phương pháp nào và với kết quả nào**.
+A good assessment answers **what was tested, in what scope, by what method, and with what outcome**.
 
-| Control | Test/examination | Evidence tối thiểu | Điều kiện cần chú ý |
+| Control | Test / Examination | Minimum Evidence | Conditions to Watch |
 | --- | --- | --- | --- |
-| `AUTO-AUTHZ-01` | Negative tests + DB state + route review | Build, test report, policy version, DB invariant, environment | Đủ role, tenant, batch, admin, lỗi dependency. |
-| `AUTO-CI-01` | Manifest hợp lệ/không hợp lệ qua đúng pipeline/deploy path | Rule result, manifest/artifact digest, job ID, gate decision | Đường bypass, exception scope, post-deploy state. |
-| `AUTO-DET-01` | Synthetic event + ingestion/alert drill | Timestamp, correlation ID, rule version, alert delivery and acknowledgment | Coverage nguồn log, pipeline lag, false positives. |
-| `AUTO-REM-01` | Dry run/canary + controlled remediation test | Resource snapshot, approval, action log, after-state, rollback outcome | Giới hạn tài nguyên, idempotency, quyền và an toàn vận hành. |
-| `AUTO-DRIFT-01` | Thay đổi cấu hình thử nghiệm có ủy quyền | Before/after config, detection time, alert/ticket | Sensor health, tài nguyên nằm ngoài inventory. |
+| `AUTO-AUTHZ-01` | Negative tests + DB state + route review | Build, test report, policy version, DB invariants, environment | Cover all roles, tenants, batch, admin, dependency faults. |
+| `AUTO-CI-01` | Valid/invalid manifests through exact pipeline/deploy path | Rule results, manifest/artifact digest, job ID, gate decision | Bypass paths, exception scope, post-deploy state. |
+| `AUTO-DET-01` | Synthetic events + ingestion/alert drill | Timestamps, correlation ID, rule version, alert delivery & ack | Log-source coverage, pipeline lag, false positives. |
+| `AUTO-REM-01` | Dry run/canary + controlled remediation test | Resource snapshot, approval, action log, after-state, rollback outcome | Resource limits, idempotency, privileges, and operational safety. |
+| `AUTO-DRIFT-01` | Authorized simulated config change | Before/after config, detection time, alerts/tickets | Sensor health, out-of-inventory resources. |
 
-### Bằng chứng phải phù hợp claim
+### Evidence Must Match the Claim
 
-Một control được đánh giá **PASS** trên môi trường staging có thể hỗ trợ kết luận về code logic; để khẳng định production đạt cần xét sự tương đồng với production (build, IAM, ingress, storage, policy runtime). Độ tin cậy tăng khi bằng chứng có:
+A control rated **PASS** in staging can support conclusions on code logic; claiming production passes requires checking parity with production (build, IAM, ingress, storage, runtime policies). Confidence rises when evidence carries:
 
-- **Scope:** hệ thống, environment, tenant, resource, version và time window.
-- **Provenance:** nguồn, người/công cụ thực hiện, rule version và artifact có tính toàn vẹn.
-- **Coverage:** các trường hợp positive/negative, đường bypass, failure path, đối tượng trọng yếu.
-- **Outcome:** hành động thực tế và trạng thái sau hành động, không chỉ lệnh “đã gửi”.
-- **Freshness:** bằng chứng còn phù hợp sau deploy, cập nhật rule, thay đổi IAM hoặc sự cố?
-- **Limitations:** điều chưa kiểm tra, giả định, dữ liệu giả, false positive/negative, độ bất định.
+- **Scope:** system, environment, tenant, resource, version, and time window.
+- **Provenance:** origin, executing person/tool, rule version, and integrity-protected artifacts.
+- **Coverage:** positive/negative cases, bypass paths, failure paths, critical objects.
+- **Outcome:** actual action and post-action state, not merely "command sent."
+- **Freshness:** does evidence remain valid after deploys, rule updates, IAM edits, or incidents?
+- **Limitations:** untested items, assumptions, synthetic data, FPs/FNs, uncertainty.
 
-Lưu evidence qua đường dẫn/tham chiếu được phân quyền; **không đính kèm token thực, password, PII, credential hoặc nội dung bài thi thật** vào ticket/dashboards công khai.
+Store evidence via access-controlled links/references; **never attach real tokens, passwords, PII, credentials, or real exam contents** in public tickets/dashboards.
 
-## 16. Kết quả assessment: PASS, FAIL, NOT VERIFIED và ngoại lệ
+## 16. Assessment Outcomes: PASS, FAIL, NOT VERIFIED, and Exceptions
 
-| Kết quả | Ý nghĩa đối với automated control | Hành động tiếp theo |
+| Outcome | Meaning for Automated Control | Next Action |
 | --- | --- | --- |
-| **PASS** | Có bằng chứng control đáp ứng tiêu chí **trong scope đã kiểm tra**. | Ghi artifact, thời điểm, version, hạn review; tiếp tục monitoring. |
-| **FAIL** | Có bằng chứng rule/action/coverage/behavior không đáp ứng tiêu chí. | Mở finding, đánh giá rủi ro, khắc phục và retest. |
-| **NOT VERIFIED** | Thiếu bằng chứng, test không chạy, detector mất data hoặc scope chưa đủ. | Thu thập bổ sung, không giả định PASS. |
-| **NOT APPLICABLE (N/A)** | Control không áp dụng theo tiêu chí và architecture được xác minh. | Ghi lý do, người review và trigger nếu scope đổi. |
-| **EXCEPTION / ACCEPTED GAP** | Control cần thiết nhưng chưa đạt; có phê duyệt rủi ro trong giới hạn được phép. | Giữ minh bạch về gap, owner, expiry, compensating controls và monitoring. |
+| **PASS** | Evidence shows control meets criteria **within tested scope**. | Record artifacts, timestamp, version, review deadline; keep monitoring. |
+| **FAIL** | Evidence shows rule/action/coverage/behavior fails criteria. | Open finding, assess risk, remediate, and retest. |
+| **NOT VERIFIED** | Missing evidence, skipped tests, detector missing data, or insufficient scope. | Gather extra evidence; never assume PASS. |
+| **NOT APPLICABLE (N/A)** | Control does not apply per verified criteria and architecture. | Document rationale, reviewer, and triggers if scope shifts. |
+| **EXCEPTION / ACCEPTED GAP** | Control required yet unmet; risk approval exists within allowed bounds. | Maintain transparency on gap, owner, expiry, compensating controls, and monitoring. |
 
-Ví dụ: scanner CI báo `PASS` nhưng test authorization của endpoint import điểm **bị skip**. Không được kết luận toàn bộ automated authorization đạt. Cần xác định **những acceptance criteria nào chưa được thực thi** và trạng thái thực tế của gate.
+Example: a CI scanner reports `PASS`, yet authorization tests for the grade-import endpoint **were skipped**. One cannot conclude automated authorization passes overall. Identify **which acceptance criteria did not execute** and the true state of the gate.
 
-### Phân biệt automated closure và verified remediation
+### Automated Closure vs. Verified Remediation
 
-Workflow tự đóng ticket khi có commit chứa chữ `fix` **không chứng minh** lỗ hổng đã được khắc phục. Một workflow đóng finding đáng tin phải kiểm tra tiêu chí: bản sửa đã deploy ở đâu, test nào đã chạy, hiệu lực control đã xác nhận, có rủi ro mới hoặc đường bypass nào chưa được xem xét.
+A workflow auto-closing tickets when a commit contains the word `fix` **does not prove** the vulnerability was fixed. A trustworthy finding-closure workflow verifies criteria: where the fix deployed, which tests ran, whether control effectiveness is confirmed, and whether new risks or bypass paths remain unexamined.
 
-## 17. Quản trị alert quality và hiệu quả automation
+## 17. Managing Alert Quality and Automation Effectiveness
 
-Đánh giá hiệu quả control tự động không thể chỉ đếm số lần công cụ chạy. Một detector có thể tạo rất nhiều cảnh báo nhưng ít giá trị, hoặc không tạo alert vì thiếu ingestion.
+Assessing automated control effectiveness cannot rely solely on counting tool runs. A detector can generate tons of alerts with little value, or zero alerts due to broken ingestion.
 
-### Định nghĩa chỉ số cẩn thận
+### Defining Metrics Carefully
 
-| Chỉ số | Cách hiểu | Giới hạn |
+| Metric | Interpretation | Limitations |
 | --- | --- | --- |
-| **Control coverage** | Tỷ lệ entry points/assets/operations thuộc scope có control thực thi/được kiểm tra. | Inventory thiếu làm tỷ lệ cao giả. |
-| **Control execution success rate** | Tỷ lệ lần chạy automation hoàn thành theo định nghĩa kỹ thuật. | Chạy thành công chưa có nghĩa quyết định đúng. |
-| **Detection precision** | Trong các alert được kiểm chứng, tỷ lệ alert phản ánh tình huống cần quan tâm. | Cần quy trình gán nhãn và xét sự thiên lệch khi chỉ kiểm một phần. |
-| **Detection recall/sensitivity** | Trong các sự kiện cần phát hiện đã biết/được kiểm chứng, tỷ lệ được detector phát hiện. | Khó biết toàn bộ sự kiện thật; thường đo trên test/corpus được giới hạn. |
-| **False-positive rate** | Mức cảnh báo sai theo định nghĩa và tập đánh giá. | Cần định nghĩa mẫu số rõ; không đánh đồng với 1 − precision. |
-| **False-negative cases** | Các sự kiện lẽ ra phát hiện nhưng đã bỏ sót. | Có thể không quan sát được nếu không red-team/synthetic test. |
-| **Detection latency** | Thời gian từ sự kiện có trong phạm vi đến khi có alert. | Phụ thuộc clock, log ingestion và thời điểm sự kiện được biết. |
-| **Remediation time** | Thời gian từ xác nhận sự cố/gap đến khi xử lý được kiểm chứng. | Không lấy thời điểm ticket đóng thay mốc retest. |
-| **Drift age / evidence freshness** | Thời gian cấu hình lệch baseline, tuổi bằng chứng. | Độ mới không chứng minh phương pháp đánh giá đủ. |
-| **Automation-induced incidents** | Sự cố/gián đoạn do chính workflow hoặc rule gây ra. | Giúp nhận diện tác động phụ và nâng an toàn rollout. |
+| **Control coverage** | % of in-scope entry points/assets/ops with enforced/tested controls. | Incomplete inventory inflates percentages falsely. |
+| **Control execution success rate** | % of automation runs completing per technical definition. | Successful run does not guarantee right decision. |
+| **Detection precision** | Among verified alerts, % reflecting situations of interest. | Requires labeling workflows and watching partial-sample bias. |
+| **Detection recall/sensitivity** | Among known/verified in-scope events, % caught by detector. | Hard to know all real events; usually measured on bounded test corpora. |
+| **False-positive rate** | Level of false alarms per evaluation definition and set. | Must define denominator clearly; do not equate with 1 − precision. |
+| **False-negative cases** | Events that should have triggered alerts yet were missed. | May go unseen without red-team/synthetic tests. |
+| **Detection latency** | Time from in-scope event to alert creation. | Depends on clocks, log ingestion, and when event is known. |
+| **Remediation time** | Time from confirmed incident/gap to verified resolution. | Never substitute ticket close time for retest time. |
+| **Drift age / evidence freshness** | Duration config stayed off baseline; age of evidence. | Freshness does not prove evaluation method was thorough. |
+| **Automation-induced incidents** | Incidents/outages caused by workflows or rules themselves. | Surfaces side effects and improves rollout safety. |
 
-**Precision và recall** hữu ích khi có dữ liệu gán nhãn phù hợp. Không được tuyên bố “recall 100%” chỉ từ 10 synthetic events nếu hệ thống thực có nhiều kiểu đe dọa chưa được biểu diễn.
+**Precision and recall** help when proper labeled data exists. Never claim "100% recall" from 10 synthetic events if the real system faces unrepresented threat styles.
 
-### Đo cả chất lượng lẫn độ ổn định
+### Measuring Both Quality and Stability
 
-Với control phòng ngừa, phải đo **tỷ lệ bypass được phát hiện, điều kiện từ chối/cho phép đúng và dữ liệu không thay đổi trái phép**. Với control phát hiện, cần đo **coverage, tốc độ, chính xác và khả năng phản ứng**. Với control khắc phục, đo **outcome, blast radius, rollback, tính đúng đắn và hậu quả vận hành**.
+For preventive controls, measure **detected bypasses, accurate allow/deny conditions, and absence of unauthorized data changes**. For detective controls, measure **coverage, speed, accuracy, and response capability**. For corrective controls, measure **outcomes, blast radius, rollbacks, correctness, and operational side effects**.
 
-## 18. Continuous assurance: giám sát control và đánh giá lại
+## 18. Continuous Assurance: Monitoring Controls and Reassessing
 
-Tự động hóa có thể giúp security assurance **liên tục hơn**, nhưng công cụ, rule, IAM, API và rủi ro cũng thay đổi liên tục.
+Automation makes security assurance **more continuous**, yet tools, rules, IAM, APIs, and risks also change continuously.
 
-| Giai đoạn | Nhiệm vụ với automated control | Evidence |
+| Stage | Automated Control Tasks | Evidence |
 | --- | --- | --- |
-| **Thiết kế/Threat modeling** | Gắn control với risk, boundary, mục tiêu, failure behavior. | Control specification, risk mapping. |
-| **Implementation** | Code/policy được review, tối thiểu quyền, test cases. | PR, policy version, unit/integration reports. |
-| **CI/build** | Chạy negative tests, policy checks, scanner triage. | Job ID, results, digests, approvals. |
-| **Deployment** | Gate, admission, chứng minh artifact deployed tương ứng. | Deployment record, effective config. |
-| **Operations** | Sensor health, alert routing, execution failures, drift detection. | Runtime events, KRI, incident tickets. |
-| **Change/release review** | Xác định rule/test/evidence nào bị ảnh hưởng khi role/API/provider đổi. | Impact assessment, updated controls. |
-| **Audit/periodic review** | Đánh giá thiết kế, triển khai, hiệu lực và ngoại lệ. | Evidence register, independent assessment. |
+| **Design/Threat modeling** | Bind controls to risks, boundaries, objectives, failure behavior. | Control specifications, risk mappings. |
+| **Implementation** | Review code/policies, minimize privileges, write test cases. | PRs, policy versions, unit/integration reports. |
+| **CI/build** | Run negative tests, policy checks, scanner triage. | Job IDs, results, digests, approvals. |
+| **Deployment** | Gates, admission, prove matching artifact deployed. | Deployment records, effective configs. |
+| **Operations** | Sensor health, alert routing, execution failures, drift detection. | Runtime events, KRIs, incident tickets. |
+| **Change/release review** | Identify rules/tests/evidence impacted when roles/APIs/providers change. | Impact assessments, updated controls. |
+| **Audit/periodic review** | Assess design, implementation, effectiveness, and exceptions. | Evidence registers, independent assessments. |
 
-### Trigger cần reassessment
+### Reassessment Triggers
 
-- Thêm endpoint, admin override, import/export hoặc batch processing.
-- Thay role/tenant/permission mapping hoặc nguồn principal trong Spring Security.
-- Đổi policy engine, scanner/rule pack, phiên bản CI/CD, image admission controller hoặc provider API.
-- Cấp thêm quyền cho automation identity, đổi webhook/event schema, kết nối mới với cloud/IAM.
-- Drift detector mất nguồn log; SIEM rules bị tắt; pipeline bắt đầu bỏ qua test hoặc scanner.
-- False positive làm khóa hàng loạt tài khoản hoặc auto-remediation gây ngừng dịch vụ.
-- Incident, audit finding, mô hình đe dọa mới, vulnerability mới hoặc nghĩa vụ bảo mật thay đổi.
-- Ngoại lệ sắp hết hạn, chỉ số KRI vượt ngưỡng hoặc bằng chứng assessment không còn phù hợp.
+- Adding endpoints, admin overrides, imports/exports, or batch processing.
+- Changing role/tenant/permission mappings or principal sources in Spring Security.
+- Updating policy engines, scanners/rule packs, CI/CD versions, image admission controllers, or provider APIs.
+- Granting extra permissions to automation identities, altering webhook/event schemas, adding cloud/IAM integrations.
+- Drift detectors losing logs; SIEM rules disabled; pipelines beginning to skip tests or scanners.
+- False positives locking out mass accounts or auto-remediation causing outages.
+- Incidents, audit findings, new threat models, new vulnerabilities, or shifting security obligations.
+- Expiring exceptions, KRIs breaching thresholds, or stale assessment evidence.
 
-Khi có trigger, **không nhất thiết kiểm tra lại mọi control**. Cần xác định những claims, đường dữ liệu và controls bị ảnh hưởng; cập nhật test và bằng chứng tương ứng. Tuy nhiên, không được sử dụng báo cáo “PASS” của một build/policy cũ làm chứng cứ cho trạng thái mới mà không đánh giá tác động.
+Upon a trigger, **you do not necessarily retest every control**. Identify affected claims, data paths, and controls; update matching tests and evidence. However, never reuse a "PASS" report from an old build/policy as evidence for a new state without impact assessment.
 
-## 19. Vai trò, phân quyền và phê duyệt
+## 19. Roles, Privileges, and Approvals
 
-Tự động không có nghĩa “không cần người chịu trách nhiệm”. Một workflow có thể chạy 24/7 nhưng vẫn phải có owner và cơ chế phê duyệt thay đổi.
+Automated does not mean "no human accountable." A workflow can run 24/7 while still needing an owner and change-approval mechanisms.
 
-| Vai trò | Trách nhiệm chính |
+| Role | Key Responsibilities |
 | --- | --- |
-| **Risk owner / business owner** | Xác định mức tác động, khẩu vị rủi ro, quyết định chấp nhận/exceptions trong thẩm quyền. |
-| **Security control owner** | Chịu trách nhiệm thiết kế rule/logic đúng mục tiêu và hiệu lực control theo vòng đời. |
-| **Application engineering** | Thực hiện authorization, authentication, data validation, integration tests và sửa lỗi. |
-| **Platform/DevSecOps** | Bảo vệ CI/admission/runtime policies, identity, IaC, triển khai và drift monitoring. |
-| **SOC/detection engineering** | Định nghĩa signal, detector, alert routing, quality review, response workflows. |
-| **Incident commander / responder** | Điều phối khắc phục sự cố và phê duyệt containment theo quy trình. |
-| **Security assessor/GRC** | Thiết kế assessment, kiểm chứng bằng chứng, báo findings và đánh giá hạn chế. |
-| **Release/product owner** | Đảm bảo gate, quyết định release và ảnh hưởng vận hành phù hợp quyền đã duyệt. |
-| **Internal audit / independent review** | Đánh giá khách quan về control và chương trình assurance theo nhiệm vụ được giao. |
+| **Risk owner / business owner** | Define impact levels, risk appetite, acceptance/exception decisions within authority. |
+| **Security control owner** | Accountable for rule/logic design aligning with objectives and lifecycle effectiveness. |
+| **Application engineering** | Implement authorization, authentication, data validation, integration tests, and bug fixes. |
+| **Platform/DevSecOps** | Protect CI/admission/runtime policies, identities, IaC, deployments, and drift monitoring. |
+| **SOC/detection engineering** | Define signals, detectors, alert routing, quality reviews, response workflows. |
+| **Incident commander / responder** | Coordinate incident remediation and approve containment per procedure. |
+| **Security assessor/GRC** | Design assessments, verify evidence, report findings, and assess limitations. |
+| **Release/product owner** | Ensure gates, release decisions, and operational impacts match approved authority. |
+| **Internal audit / independent review** | Objectively assess controls and assurance program per charter. |
 
-### RACI minh họa
+### Illustrative RACI
 
-R = Responsible (thực hiện), A = Accountable (chịu trách nhiệm cuối cùng theo quyền hạn), C = Consulted, I = Informed.
+R = Responsible (executes), A = Accountable (ultimately accountable per authority), C = Consulted, I = Informed.
 
-| Hoạt động | Control owner | Engineering/Platform | Security assessor | Risk owner | Release/incident authority |
+| Activity | Control owner | Engineering/Platform | Security assessor | Risk owner | Release/incident authority |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| Thiết kế rule/điều kiện control | **A/R** | R | C | C | I |
-| Triển khai và duy trì automation | **A** | **R** | C | I | I |
-| Định nghĩa và thực hiện assessment | C | C | **A/R** | I | I |
-| Theo dõi lỗi/drift và triển khai khắc phục thường lệ | **A** | **R** | C | C | I |
-| Chấp nhận residual risk/ngoại lệ theo thẩm quyền | C | C | C | **A/R** | C |
-| Phê duyệt release theo gate | C | R | C | C | **A/R** |
-| Điều phối containment trong incident | R | R | C | C | **A/R** |
+| Design control rules/conditions | **A/R** | R | C | C | I |
+| Deploy and maintain automation | **A** | **R** | C | I | I |
+| Define and execute assessments | C | C | **A/R** | I | I |
+| Monitor failures/drift and apply routine fixes | **A** | **R** | C | C | I |
+| Accept residual risk/exceptions per authority | C | C | C | **A/R** | C |
+| Approve releases per gates | C | R | C | C | **A/R** |
+| Coordinate containment in incidents | R | R | C | C | **A/R** |
 
-Đây là ví dụ phân vai, không tự thay thế sơ đồ phân quyền của tổ chức. Với hành động automation có tác động lớn, phải làm rõ **ai cho phép rule tự thực thi**, điều kiện nào cần human approval, cách emergency stop và ai được thay policy/gate.
+This is an example role split, not a replacement for organizational delegation charts. For high-impact automation actions, clarify **who authorizes autonomous execution**, when human approval is mandatory, how emergency stops work, and who can edit policies/gates.
 
-## 20. Ngoại lệ và rủi ro từ việc tự động hóa
+## 20. Exceptions and Risks Introduced by Automation
 
-Một automated control có thể không phù hợp mọi hệ thống, hoặc chưa đủ tin cậy để thực thi hoàn toàn tự động. Trạng thái ngoại lệ cần minh bạch:
+An automated control may not fit every system, or may lack reliability for full autonomous execution. Exception states must stay transparent:
 
-- **Không áp dụng (N/A):** không có đối tượng liên quan trong phạm vi; ví dụ kiểm tra cookie session cho một dịch vụ không dùng cookie theo kiến trúc đã xác minh.
-- **Bù trừ tạm thời:** control tự động phòng ngừa chưa hoàn thiện, nhưng có gateway restriction/monitoring hạn chế một số điều kiện; phải kiểm chứng tác dụng và thời hạn.
-- **Human-in-the-loop:** detector tự cảnh báo nhưng người được ủy quyền quyết định khóa tài khoản hoặc thay network rule khi rủi ro false positive lớn.
-- **Risk acceptance:** chủ thể có quyền chấp nhận rủi ro còn lại theo policy, không biến control FAIL hoặc NOT VERIFIED thành PASS.
+- **Not applicable (N/A):** no relevant target in scope; e.g., session cookie checks for a verified cookie-less service.
+- **Temporary compensating:** automated preventive control incomplete, yet gateway restrictions/monitoring curb specific conditions; effectiveness and expiry must be verified.
+- **Human-in-the-loop:** detector alerts automatically, yet an authorized human decides account locks or network rule edits when false-positive risk is high.
+- **Risk acceptance:** authorized role accepts residual risk per policy without turning FAIL or NOT VERIFIED into PASS.
 
-Hồ sơ ngoại lệ nên có **control ID, requirement/risk, phạm vi, lý do, bằng chứng, tác động, owner, approver, ngày hết hạn, biện pháp bù trừ, kiểm tra hiệu lực và reassessment triggers**.
+Exception records should state **control ID, requirement/risk, scope, rationale, evidence, impact, owner, approver, expiration date, compensating measures, effectiveness checks, and reassessment triggers**.
 
-### Control tự động có thể làm tăng rủi ro
+### Automated Controls Can Increase Risk
 
-- Quét hoặc test quá nặng làm chậm CI, khiến nhóm bypass gate.
-- Auto-lock khi login fail làm khóa người dùng hợp lệ trong mùa thi.
-- Auto-remediate network rule gây ngừng kỳ thi trực tuyến.
-- Detector thu thập quá nhiều dữ liệu, làm lộ thông tin cá nhân vào SIEM.
-- Bot có quyền quá rộng bị chiếm và thay policy của nhiều tenant.
-- Rule sai version bỏ qua cấu hình drift thực tế.
+- Heavy scans or tests slow CI, prompting teams to bypass gates.
+- Auto-locking on login failures locks out valid users during exam periods.
+- Auto-remediating firewall rules disrupts online exam submissions.
+- Detectors collect excessive data, leaking personal info into SIEMs.
+- Overprivileged bots get compromised and alter policies across tenants.
+- Wrong rule versions ignore real configuration drift.
 
-Vì vậy phải quản trị **rủi ro do automation tạo ra**, không chỉ rủi ro mà nó dự kiến làm giảm.
+Thus, manage **automation-induced risk**, not only the risk it aims to lower.
 
-## 21. Những lỗi lập luận thường gặp
+## 21. Common Reasoning Errors
 
-| Lỗi | Vì sao không đúng? | Hướng sửa |
+| Error | Why Is It Incorrect? | Correction |
 | --- | --- | --- |
-| “Scanner chạy tự động nên đã có control phòng ngừa.” | Scan có thể chỉ báo, không chặn thay đổi/hành vi. | Phân biệt detection, gate và enforcement; kiểm đường bypass. |
-| “Pipeline xanh nghĩa là production an toàn.” | Coverage thiếu, config/runtime khác và vulnerability mới xuất hiện. | Post-deploy assessment, risk-based testing, monitoring. |
-| “Một unit test PASS chứng minh API phân quyền đúng.” | Có thể bỏ sót route, role, tenant, batch và DB side effects. | Negative integration tests + route inventory + config review. |
-| “Có SIEM nên mọi xâm nhập đều được phát hiện.” | Sensor mất data, rule thiếu hoặc correlation sai. | Test synthetic events, ingest health, coverage và blind spots. |
-| “Không có alert tức không có incident.” | Detector có thể chưa chạy, data source tắt hoặc sự kiện không tạo dấu vết. | Đánh giá telemetry và confidence, không suy luận ngược. |
-| “Tự khóa mọi tài khoản sau 3 lần sai là an toàn hơn.” | Tạo điều kiện denial-of-service có chủ ý. | Risk-based throttling, tuning, human review khi cần. |
-| “Automation chạy bằng cloud admin tiện nhất.” | Quyền rộng tăng hậu quả bị chiếm hoặc sai rule. | Least privilege, scope, service identities, change control. |
-| “Tự đóng ticket là finding đã sửa.” | Không chứng minh lỗi được khắc phục và retest. | Verify outcome, evidence, decision. |
-| “Fail-open luôn bảo đảm availability nên được phép.” | Có thể bỏ qua authorization và nghĩa vụ bắt buộc. | Đánh giá rủi ro/điểm chặn; lựa chọn failure mode theo từng control. |
-| “Auto-remediation càng nhanh càng tốt.” | Tác động phụ có thể lớn hơn sự cố ban đầu. | Confidence, blast radius, canary, rollback, approval. |
-| “Công cụ đã có chứng chỉ thì policy của ta đúng.” | Rule, scope, cấu hình, dữ liệu và cách tích hợp vẫn do tổ chức quản lý. | Kiểm tra effective settings và đầu ra thực tế. |
-| “Thay rule nhỏ không cần retest.” | Rule có thể thay hành vi chấp nhận/từ chối, coverage và quyền. | Impact assessment, regression tests, versioned evidence. |
+| "Scanner runs automatically so we have a preventive control." | Scans may only report, without blocking changes/behavior. | Separate detection, gates, and enforcement; test bypass paths. |
+| "Green pipeline means production is safe." | Coverage gaps, runtime/config differences, and new CVEs emerge. | Post-deploy assessments, risk-based testing, monitoring. |
+| "One passing unit test proves API authorization works." | May miss routes, roles, tenants, batch paths, and DB side effects. | Negative integration tests + route inventory + config review. |
+| "Having a SIEM means every intrusion is detected." | Sensors drop data, rules are missing, or correlations fail. | Test synthetic events, ingest health, coverage, and blind spots. |
+| "No alerts means no incidents." | Detectors may be stopped, sources off, or events unlogged. | Evaluate telemetry and confidence; avoid inverse inference. |
+| "Auto-locking every account after 3 wrong tries is safer." | Creates deliberate denial-of-service opportunities. | Risk-based throttling, tuning, human review where needed. |
+| "Running automation as cloud admin is easiest." | Broad rights magnify compromise or bad-rule blast radius. | Least privilege, scoping, service identities, change control. |
+| "Auto-closing tickets means findings are fixed." | Does not prove flaw remediation and retesting. | Verify outcomes, evidence, and decisions. |
+| "Fail-open always preserves availability so it's allowed." | May bypass authorization and mandatory duties. | Assess risks/blocking points; pick failure mode per control. |
+| "Faster auto-remediation is always better." | Side effects can exceed the original incident. | Confidence, blast radius, canaries, rollbacks, approvals. |
+| "Certified tool means our policies are right." | Rules, scope, configs, data, and integration remain customer-managed. | Inspect effective settings and real outputs. |
+| "Small rule edits need no retesting." | Rules alter allow/deny behavior, coverage, and permissions. | Impact assessment, regression tests, versioned evidence. |
 
-## 22. Bài tập tình huống và đáp án định hướng
+## 22. Case Exercises and Guided Answers
 
-### Tình huống 1 – Gate tự động PASS nhưng bypass được
+### Scenario 1 – Automated Gate Passes Yet Can Be Bypassed
 
-CI từ chối manifest có `privileged: true`. Người quản trị vẫn có thể tạo workload privileged trực tiếp trên cluster, ngoài pipeline.
+CI rejects manifests with `privileged: true`. Admins can still create privileged workloads directly on the cluster outside the pipeline.
 
-**Câu hỏi:** Control đã phòng ngừa đầy đủ chưa?
+**Question:** Is the control fully preventive?
 
-**Đáp án định hướng:** Chưa. Gate chỉ bảo vệ đường deploy qua CI. Cần inventory mọi đường thay đổi, áp dụng admission/RBAC hoặc cơ chế kiểm soát tương đương, kiểm quyền triển khai trực tiếp, phát hiện drift và đánh giá exception có thẩm quyền.
+**Guided answer:** No. The gate only guards CI-based deploys. Inventory all change paths, enforce admission/RBAC or equivalent controls, audit direct deploy privileges, detect drift, and evaluate exceptions under authority.
 
-### Tình huống 2 – Auth policy bị lỗi lookup
+### Scenario 2 – Auth Policy Lookup Fails
 
-Service sửa điểm không thể tải dữ liệu phân công giáo viên từ DB. Nhóm đề xuất cho request đi tiếp để tránh gián đoạn.
+The grade-editing service cannot load teacher assignments from the DB. The team proposes letting requests proceed to avoid disruption.
 
-**Câu hỏi:** Automated control nên phản ứng ra sao?
+**Question:** How should the automated control react?
 
-**Đáp án định hướng:** Với thao tác nhạy cảm, không được mặc nhiên cho phép khi **không xác minh được quyền**. Cần quy định fail behavior, thông báo/giám sát, retry/resilience phù hợp, phương án vận hành thay thế có phê duyệt và kiểm thử failure injection. Chấp nhận bỏ qua authorization cần được đánh giá là rủi ro nghiêm trọng, không phải “tối ưu availability” đơn thuần.
+**Guided answer:** For sensitive operations, never allow by default when **permissions cannot be verified**. Specify failure behavior, alerting/monitoring, appropriate retries/resilience, approved fallback operations, and fault-injection tests. Allowing authorization bypasses must be evaluated as a severe risk, not mere "availability optimization."
 
-### Tình huống 3 – SIEM im lặng
+### Scenario 3 – Silent SIEM
 
-Dashboard báo không có credential stuffing trong 30 ngày. Sau khi điều tra, nhóm phát hiện parser của login events đã lỗi 20 ngày và không đẩy events vào SIEM.
+A dashboard reports zero credential stuffing over 30 days. Investigation reveals the login-event parser broke 20 days ago and stopped pushing events to SIEM.
 
-**Câu hỏi:** Kết luận trước đó có đáng tin không?
+**Question:** Was the prior conclusion trustworthy?
 
-**Đáp án định hướng:** Không. Cần điều chỉnh evidence confidence, xem lại time window, tạo alert cho sensor health/data loss, bổ sung test ingestion và đánh giá lại rủi ro. “0 alert” trong lúc thiếu telemetry không phản ánh “0 sự kiện”.
+**Guided answer:** No. Adjust evidence confidence, revisit the time window, add sensor-health/data-loss alerts, add ingestion tests, and reassess risk. "0 alerts" amid missing telemetry does not mean "0 events."
 
-### Tình huống 4 – Auto-lock gây gián đoạn
+### Scenario 4 – Auto-Lock Causes Outage
 
-Detector tự khóa mọi tài khoản giáo viên bị nhập sai mật khẩu ba lần. Kẻ tấn công gửi request khiến nhiều giáo viên bị khóa đúng giờ chấm thi.
+A detector locks any teacher account after three wrong password attempts. Attackers send requests locking numerous teachers right at exam grading time.
 
-**Câu hỏi:** Control giúp hay làm tăng rủi ro?
+**Question:** Did the control reduce or increase risk?
 
-**Đáp án định hướng:** Nó có thể giảm online guessing nhưng tạo cơ hội denial-of-service. Cần phân tích kịch bản abuse, điều chỉnh throttling, tín hiệu nhiều chiều, khả năng tự phục hồi, phê duyệt cho hành động tác động lớn và thử nghiệm ở điều kiện gần thực tế.
+**Guided answer:** It may curb online guessing while creating denial-of-service exposure. Analyze abuse scenarios, tune throttling, use multi-dimensional signals, self-recovery options, approvals for high-impact actions, and test under realistic conditions.
 
-### Tình huống 5 – Auto-remediation đóng mạng sai
+### Scenario 5 – Auto-Remediation Closes Wrong Network Rule
 
-Workflow sửa firewall tự động thấy một rule “khác baseline” rồi xóa rule cần cho dịch vụ nộp bài cuối kỳ thi.
+An automated firewall fixer spots a rule "diverging from baseline" and deletes a rule required for final-exam submission services.
 
-**Câu hỏi:** Bổ sung assurance gì?
+**Question:** What assurance measures should be added?
 
-**Đáp án định hướng:** Cần kiểm soát policy version, known exceptions, ownership, dry run/diff, blast radius, thời điểm thực thi, rollback/canary, post-action checks và review. Đánh giá ảnh hưởng availability và tính liên tục trước khi bật automation có khả năng gián đoạn.
+**Guided answer:** Policy versioning, known exceptions, ownership, dry-run/diffs, blast radius caps, execution windows, rollbacks/canaries, post-action checks, and reviews. Assess availability and continuity impacts before enabling disruptive automation.
 
-### Tình huống 6 – Control chạy nhưng evidence không thể truy vết
+### Scenario 6 – Control Runs Without Traceable Evidence
 
-Một pipeline báo “security passed”, nhưng không lưu rule version, artifact digest, job ID hoặc những kiểm tra đã bị skip. Release sau đó thay image.
+A pipeline reports "security passed" without storing rule versions, artifact digests, job IDs, or skipped checks. A later release swaps the image.
 
-**Câu hỏi:** Có thể dùng kết quả này cho audit không?
+**Question:** Can these results support an audit?
 
-**Đáp án định hướng:** Không đủ để kết luận rằng image đã triển khai đáp ứng baseline. Cần liên kết artifact digest, build/deploy, policy version, từng rule result, exclusions/skip, config và thời điểm; chạy assessment bổ sung khi bằng chứng cũ không còn phù hợp.
+**Guided answer:** Insufficient to conclude the deployed image meets baseline. Link artifact digests, builds/deploys, policy versions, per-rule outcomes, exclusions/skips, configs, and timestamps; run fresh assessments when old evidence expires.
 
-### Tình huống 7 – Nhầm detector với remediation
+### Scenario 7 – Confusing Detector with Remediation
 
-SIEM gửi email thông báo cloud credential khả nghi nhưng không có người trực nhận và không có quy trình thu hồi credential.
+SIEM emails notifications of suspicious cloud credential usage, yet nobody is on call to receive them and no credential revocation workflow exists.
 
-**Câu hỏi:** Hệ thống có “tự động khắc phục” không?
+**Question:** Does the system have "automated remediation"?
 
-**Đáp án định hướng:** Không. Mới có detective automation và notification. Muốn kết luận response control hoạt động cần xác định owner, acknowledgement, escalation, quyền/điều kiện revoke, quyết định human-in-the-loop nếu cần, test thời gian phản ứng và bằng chứng outcome.
+**Guided answer:** No. It only has automated detection and notification. Concluding a response control operates requires owners, acknowledgment, escalation, revocation privileges/conditions, human-in-the-loop decisions if needed, response-time tests, and outcome evidence.
 
-## 23. Checklist thiết kế và đánh giá automated control
+## 23. Automated Control Design and Assessment Checklist
 
-Trước khi tuyên bố một automated security control đáp ứng yêu cầu, hãy kiểm tra:
+Before claiming an automated security control meets requirements, check:
 
-1. **Risk link:** Có risk scenario, asset, security objective và requirement cụ thể?
-2. **Control type:** Đã phân biệt prevention, detection, correction, recovery và compensation?
-3. **Automation boundary:** Hệ thống thực hiện bước nào; bước nào vẫn cần người đánh giá/phê duyệt?
-4. **Scope:** Service, API, data store, identities, environment và những đường bypass đã được inventory?
-5. **Trigger/inputs:** Sự kiện, telemetry, principal, object metadata và nguồn quyết định đủ tin cậy?
-6. **Decision logic:** Rule có tiêu chí pass/fail, phiên bản, owner và điều kiện thay đổi rõ?
-7. **Action:** Hành vi allow/deny/alert/revoke/rollback đúng scope, không tạo side effect trái policy?
-8. **Failure mode:** Khi dependency, sensor, queue, rule engine, CI hoặc IAM lỗi thì hành vi an toàn là gì?
-9. **Privilege:** Automation identity có quyền tối thiểu, credentials được quản lý, policy được review?
-10. **Safety:** Hành động có blast-radius limit, idempotency, rollback, kill switch hoặc human approval khi cần?
-11. **Verification:** Có positive/negative/failure/bypass tests và xác minh trạng thái cuối trên đúng phiên bản?
-12. **Evidence:** Report ghi policy/rule version, build/artifact digest, scope, time, method, result, limitations?
-13. **Operating effectiveness:** Có kiểm sensor health, runtime drift, alert routing, người xử lý và sự cố do automation?
-14. **Findings:** Mục chưa đạt có owner, severity theo rủi ro, remediation, retest và residual risk?
-15. **Exceptions:** Bất kỳ control bị bỏ/tạm bypass nào có lý do, thẩm quyền, thời hạn, biện pháp bù trừ?
-16. **Continuous assurance:** Có triggers đánh giá lại khi API, role, rule, provider, telemetry hoặc threat model thay đổi?
+1. **Risk link:** are risk scenario, asset, security objective, and requirement specific?
+2. **Control type:** are prevention, detection, correction, recovery, and compensation distinguished?
+3. **Automation boundary:** which steps does the system execute; which still require human evaluation/approval?
+4. **Scope:** are services, APIs, data stores, identities, environments, and bypass paths inventoried?
+5. **Trigger/inputs:** are events, telemetry, principals, object metadata, and decision sources trustworthy?
+6. **Decision logic:** do rules have clear pass/fail criteria, versions, owners, and change controls?
+7. **Action:** are allow/deny/alert/revoke/rollback behaviors properly scoped without policy-violating side effects?
+8. **Failure mode:** what is the safe behavior if dependencies, sensors, queues, rule engines, CI, or IAM fail?
+9. **Privilege:** do automation identities hold least privilege, managed credentials, and reviewed policies?
+10. **Safety:** do actions feature blast-radius caps, idempotency, rollbacks, kill switches, or human approvals as needed?
+11. **Verification:** do positive/negative/failure/bypass tests and final-state checks run on the exact version?
+12. **Evidence:** do reports record policy/rule version, build/artifact digest, scope, timestamps, methods, outcomes, and limitations?
+13. **Operating effectiveness:** are sensor health, runtime drift, alert routing, handlers, and automation-induced incidents monitored?
+14. **Findings:** do unmet items have owners, risk-based severity, remediation, retests, and residual risk?
+15. **Exceptions:** do any skipped/temporarily bypassed controls carry rationale, authority, expirations, and compensating measures?
+16. **Continuous assurance:** are reassessment triggers set when APIs, roles, rules, providers, telemetry, or threat models change?
 
-**Ghi nhớ:** Một automated control chỉ đem lại giá trị bảo mật khi **ra quyết định đúng, thực hiện đúng, không thể bị bypass trong phạm vi yêu cầu, và có bằng chứng đo được hiệu lực**. Automation giảm sự lệ thuộc vào thao tác thủ công nhưng không loại bỏ trách nhiệm của chủ sở hữu, người đánh giá, risk owner và hoạt động audit. Đó là lý do **security assurance liên tục** phải theo dõi cả **control được tự động hóa** lẫn **rủi ro do chính automation tạo ra**.
+**Remember:** An automated control delivers security value only when it **makes right decisions, executes accurately, resists bypass within required scope, and yields measurable effectiveness evidence**. Automation reduces reliance on manual operations, yet never eliminates accountability of owners, assessors, risk owners, and auditing. That is why **continuous security assurance** must monitor both **automated controls** and **risks introduced by automation itself**.
 
-### Tài liệu tham khảo định hướng
+### Reference Frameworks
 
-- **NIST SP 800-53:** các security/privacy controls, bao gồm các họ **Access Control (AC)**, **Audit and Accountability (AU)**, **Configuration Management (CM)**, **Incident Response (IR)** và **System and Information Integrity (SI)** theo phiên bản áp dụng.
-- **NIST SP 800-53A:** phương pháp đánh giá control bằng examine, interview và test; giúp xây tiêu chí assurance và evidence.
-- **NIST SP 800-37:** Risk Management Framework, việc đánh giá, ủy quyền và continuous monitoring.
-- **NIST SP 800-137:** Information Security Continuous Monitoring; chú trọng thu thập thông tin, phân tích và phản ứng có quản trị.
-- **NIST Cybersecurity Framework (CSF):** kết nối quản trị rủi ro với bảo vệ, phát hiện, ứng cứu và phục hồi.
-- **OWASP Application Security Verification Standard (ASVS):** yêu cầu xác minh bảo mật ứng dụng, đặc biệt authentication/authorization và logging.
-- **OWASP Web Security Testing Guide:** các phương pháp kiểm thử API/web security phục vụ negative tests và assessment.
-- **CIS Controls và CIS Benchmarks:** gợi ý control và baseline cấu hình theo phiên bản công nghệ, cần tailoring theo rủi ro và hệ thống thực.
-- **NIST Secure Software Development Framework (SSDF):** thực hành phát triển phần mềm an toàn, bao gồm quy trình xây dựng, xác minh và bảo vệ artifacts.
+- **NIST SP 800-53:** security/privacy controls, including **Access Control (AC)**, **Audit and Accountability (AU)**, **Configuration Management (CM)**, **Incident Response (IR)**, and **System and Information Integrity (SI)** families per applicable revision.
+- **NIST SP 800-53A:** control assessment methods using examine, interview, and test; helps establish assurance and evidence criteria.
+- **NIST SP 800-37:** Risk Management Framework covering assessment, authorization, and continuous monitoring.
+- **NIST SP 800-137:** Information Security Continuous Monitoring; emphasizes structured information collection, analysis, and governed response.
+- **NIST Cybersecurity Framework (CSF):** links risk governance to protect, detect, respond, and recover.
+- **OWASP Application Security Verification Standard (ASVS):** application security verification requirements, notably authentication/authorization and logging.
+- **OWASP Web Security Testing Guide:** web/API security testing methods supporting negative tests and assessments.
+- **CIS Controls and CIS Benchmarks:** suggested controls and technology-specific configuration baselines requiring risk and system tailoring.
+- **NIST Secure Software Development Framework (SSDF):** secure software development practices, including build, verification, and artifact protection workflows.
 
-Các mẫu YAML, ID, ngưỡng, đoạn mã và ma trận trong bài là **ví dụ giảng dạy**, không phải chứng nhận cho một hệ thống cụ thể hay cấu hình triển khai sẵn. Khi áp dụng thực tế, cần tham chiếu **phiên bản tiêu chuẩn, phạm vi, quy trình phê duyệt và bằng chứng vận hành** của tổ chức.
+YAML templates, IDs, thresholds, code snippets, and matrices in this lesson are **teaching examples**, not certification of any real system or ready-to-deploy configs. In practice, reference your organization's **standard versions, scope, approval processes, and operational evidence**.

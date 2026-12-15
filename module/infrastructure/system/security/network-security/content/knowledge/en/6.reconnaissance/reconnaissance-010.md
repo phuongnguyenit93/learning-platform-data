@@ -1,56 +1,56 @@
-# Network telemetry bị lạm dụng
+# Abuse of network telemetry
 
-> **Học phần:** `SECURITY_NETWORK_SECURITY` · **Chương:** Reconnaissance  
-> **Trọng tâm:** Nhận diện cách dữ liệu giám sát mạng có thể bị lạm dụng để trinh sát hạ tầng và cách bảo vệ toàn bộ vòng đời telemetry, từ thu thập, truyền tải, lưu trữ, truy vấn đến xuất dữ liệu.
+> **Module:** `SECURITY_NETWORK_SECURITY` · **Chapter:** Reconnaissance  
+> **Focus:** Recognizing how network monitoring data can be abused for infrastructure reconnaissance and how to protect the full telemetry lifecycle—from collection, transport, storage, and querying to data export.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **network telemetry** là gì, khác gì so với packet capture, network logs và kết quả quét chủ động.
-2. Xác định những trường thông tin trong NetFlow/IPFIX, DNS, firewall, VPN, Wi-Fi, IDS/IPS và cloud flow logs có thể giúp người không được phép suy ra kiến trúc mạng.
-3. Mô hình hóa chuỗi lạm dụng telemetry: lấy quyền đọc, truy vấn/tổng hợp, suy diễn tài sản, phát tán dữ liệu hoặc can thiệp vào tín hiệu giám sát.
-4. Đặt ranh giới tin cậy và kiểm soát phù hợp cho sensor, collector, pipeline, storage, dashboard, API và export.
-5. Thiết kế cảnh báo dựa trên audit trail, đối chiếu với nhiệm vụ hợp lệ và xử lý sự cố mà không làm lộ thêm dữ liệu nhạy cảm.
+1. Explain what **network telemetry** is and how it differs from packet captures, network logs, and active scan results.
+2. Identify fields in NetFlow/IPFIX, DNS, firewall, VPN, Wi-Fi, IDS/IPS, and cloud flow logs that allow unauthorized parties to infer network architecture.
+3. Model the telemetry abuse chain: gaining read access, querying/aggregating, inferring assets, exfiltrating data, or tampering with monitoring signals.
+4. Establish trust boundaries and appropriate controls for sensors, collectors, pipelines, storage, dashboards, APIs, and exports.
+5. Design alerts based on audit trails, correlate them against legitimate duties, and handle incidents without exposing additional sensitive data.
 
-## 1. Network telemetry và bề mặt thông tin bị lộ
+## 1. Network telemetry and the exposed information surface
 
-**Network telemetry** là dữ liệu được thu thập để quan sát hoạt động của mạng và dịch vụ: lưu lượng, sự kiện kết nối, trạng thái thiết bị, hiệu năng, lỗi, thay đổi cấu hình hoặc tín hiệu an ninh. Hệ thống phòng vệ dùng telemetry để phân tích lưu lượng, xây dựng baseline, phát hiện xâm nhập và xử lý sự cố.
+**Network telemetry** is data collected to observe network and service operations: traffic flows, connection events, device states, performance, errors, configuration changes, or security signals. Defensive systems use telemetry to analyze traffic, build baselines, detect intrusions, and respond to incidents.
 
-Ví dụ, bản ghi flow có thể cho biết máy `10.20.4.17` liên lạc với `10.30.8.12` trên TCP 443 trong một khoảng thời gian, truyền một lượng byte nhất định. Một log DNS có thể cho biết máy trạm đã hỏi `db-int.corp.example`; một log VPN liên kết kết nối với tài khoản và thời điểm. Khi **kết hợp nhiều nguồn**, một người chỉ có quyền đọc log có thể suy đoán hệ thống quan trọng, cách phân đoạn mạng, lịch làm việc và những đường kết nối đang thực sự được sử dụng.
+For instance, a flow record may show host `10.20.4.17` communicating with `10.30.8.12` on TCP 443 over a time interval, transferring a certain byte count. A DNS log may show a workstation querying `db-int.corp.example`; a VPN log links connections to accounts and timestamps. When **combining multiple sources**, someone with read-only log access can infer critical systems, network segmentation, work schedules, and which connectivity paths are actually used.
 
-Đây là nghịch lý quan trọng: **cùng một dữ liệu giúp đội an ninh bảo vệ mạng cũng có thể giúp đối tượng trái phép hiểu và lập bản đồ mạng**. Vì vậy, telemetry là **tài sản cần được bảo vệ**; việc cấp quyền truy cập quan sát không nên mặc nhiên rộng hơn nhu cầu công việc.
+Here lies a critical paradox: **the very data that helps security teams protect the network can also help unauthorized actors understand and map it**. Therefore, telemetry is an **asset requiring protection**; granting observability access should never automatically exceed job requirements.
 
-### Ba cách hiểu cụ thể về “bị lạm dụng”
+### Three concrete meanings of "abused"
 
-| Kiểu lạm dụng | Ví dụ | Tác hại chính |
+| Abuse pattern | Example | Primary harm |
 |---|---|---|
-| **Đọc hoặc suy diễn trái phép** | Người có tài khoản dashboard chỉ để kiểm tra sự cố của nhóm A xem được mọi log VPN và flow của tổ chức | Lộ topology, danh tính, hệ thống nhạy cảm, hành vi sử dụng |
-| **Sử dụng ngoài mục đích đã cho phép** | Tài khoản phân tích xuất dữ liệu DNS và lịch VPN hàng loạt để xây hồ sơ nhân sự, không liên quan nhiệm vụ | Lạm dụng quyền hợp lệ, mất kiểm soát dữ liệu, vi phạm chính sách |
-| **Thao túng hoặc phá hỏng telemetry** | Đổi cấu hình collector, làm mất bản ghi, gửi sự kiện giả hoặc làm nhiễu bảng điều khiển | Giám sát sai lệch, che dấu hoạt động, quyết định phản ứng bị ảnh hưởng |
+| **Unauthorized reading or inference** | User with a dashboard account meant only for team A incident triage views organization-wide VPN and flow logs | Exposes topology, identities, sensitive systems, usage patterns |
+| **Use beyond authorized purpose** | Analyst account bulk-exports DNS and VPN history to profile staff unrelated to duties | Abuse of valid access, loss of data control, policy violation |
+| **Tampering with or degrading telemetry** | Altering collector config, dropping records, injecting fake events, or flooding dashboards | Skewed monitoring, masked activity, impaired response decisions |
 
-Hai nhóm đầu hỗ trợ **reconnaissance/trinh sát**; nhóm cuối làm giảm **tính toàn vẹn và tính sẵn sàng** của hệ thống giám sát. Một vụ việc có thể đồng thời thuộc nhiều nhóm.
+The first two categories aid **reconnaissance**; the last degrades the **integrity and availability** of monitoring systems. A single incident can involve multiple categories simultaneously.
 
-**Phân biệt reconnaissance với scanning:** Trinh sát bằng telemetry có thể hoàn toàn thụ động đối với mạng đích vì dữ liệu đã được collector ghi lại. Nó không đòi hỏi gửi gói tin quét mới. Tuy nhiên, dữ liệu telemetry có thể thiếu hoặc bị lấy mẫu nên các suy luận về topology, port hay dịch vụ phải được kiểm chứng.
+**Distinguishing reconnaissance from scanning:** Reconnaissance via telemetry can be entirely passive toward the target network because data is already recorded by collectors. It requires sending zero new scan packets. However, telemetry may be incomplete or sampled, so inferences about topology, ports, or services still require verification.
 
-## 2. Nguồn telemetry nào có giá trị với người trinh sát?
+## 2. Which telemetry sources are valuable for reconnaissance?
 
-Không phải mọi hệ thống thu thập cùng một loại dữ liệu. Cần xem cụ thể **trường nào được ghi**, **độ chi tiết**, **thời gian lưu** và **ai được đọc**.
+Not every system collects the same data. Check specifically **which fields are recorded**, **granularity**, **retention**, and **who has read access**.
 
-| Nguồn | Trường thường gặp | Điều có thể bị suy ra | Giới hạn cần nhớ |
+| Source | Common fields | What can be inferred | Limitations to remember |
 |---|---|---|---|
-| **NetFlow / IPFIX / sFlow** | IP nguồn/đích, port, giao thức, thời gian, số gói/byte, interface; có thể có trường bổ sung | Mối liên hệ giữa subnet, host, đường đi lưu lượng, nhịp hoạt động | Flow không mặc nhiên chứa payload; sFlow thường dùng sampling, không bao quát mọi gói |
-| **Firewall, NAT, proxy** | Rule, allow/deny, IP/port, NAT translation, URL/host tùy thiết bị, user nếu tích hợp | Ranh giới phân đoạn, dịch vụ cho phép, đường ra Internet, chính sách truy cập | Log `deny` không chứng minh đích đang chạy dịch vụ; NAT có thể che IP gốc |
-| **DNS resolver logs** | Client, QNAME, QTYPE, RCODE, resolver, thời điểm | Tên hệ thống nội bộ, dịch vụ, mẫu truy cập, giai đoạn triển khai | Cache và DoH/DoT có thể khiến sensor mạng không thấy toàn bộ truy vấn |
-| **VPN / ZTNA / IdP** | User, thiết bị, IP cấp, giờ đăng nhập, posture, nhóm quyền, thành công/thất bại | Mối quan hệ người dùng–thiết bị–vùng mạng, thời điểm truy cập từ xa | “VPN connected” không chứng minh user có quyền với mọi tài nguyên nội bộ |
-| **Wi-Fi controller / RADIUS** | SSID, AP, thời điểm kết nối, tài khoản/thiết bị, roaming, VLAN được cấp | Vị trí tương đối trong phạm vi AP, thiết bị, phân tách khách/nhân viên | Vị trí và định danh có sai số; MAC có thể được random hóa |
-| **IDS/IPS, NDR, SIEM alerts** | Rule, severity, host, hướng kết nối, indicator, liên kết sự kiện | Điểm yếu đang bị phát hiện, host bị nghi ngờ, vùng được giám sát | Alert là tín hiệu điều tra, không phải bằng chứng chắc chắn có tấn công |
-| **PCAP / SPAN / TAP** | Packet headers, timing, payload nếu có thể quan sát/giải mã | Chi tiết phiên, giao thức, đôi khi thông tin nhạy cảm trong payload | TLS/QUIC mã hóa payload; capture phụ thuộc vị trí sensor và luật truy cập |
-| **SNMP / thiết bị mạng** | Interface, link, routing/neighbor metrics, cấu hình một phần tùy quyền | Vai trò switch/router, interface, mạng đang hoạt động | Mức dữ liệu phụ thuộc MIB, phiên bản, view và chính sách SNMP |
-| **Cloud VPC/VNet flow logs** | Metadata flow, hướng kết nối, địa chỉ/port, action, interface | Workload, phân đoạn cloud, endpoint truy cập, mẫu east-west | Không chứa payload; trường, sampling và status khác giữa nhà cung cấp |
-| **Application trace / service mesh** | Tên dịch vụ, span, route, latency, status, danh tính workload | Quan hệ microservice, endpoint nhạy cảm, dependency | Đây là telemetry ứng dụng liên quan mạng; không phải packet trace thuần túy |
+| **NetFlow / IPFIX / sFlow** | Source/dest IP, port, protocol, timestamps, packet/byte counts, interface; optional fields | Relationships between subnets, hosts, traffic paths, activity cadence | Flows do not capture payloads by default; sFlow often samples and misses packets |
+| **Firewall, NAT, proxy** | Rules, allow/deny, IP/port, NAT translations, URL/host if supported, user if integrated | Segmentation boundaries, permitted services, Internet egress, access policies | `deny` logs do not prove a service runs at target; NAT may hide original IPs |
+| **DNS resolver logs** | Client, QNAME, QTYPE, RCODE, resolver, timestamp | Internal system names, services, access patterns, rollout stages | Caching and DoH/DoT may prevent network sensors from seeing all queries |
+| **VPN / ZTNA / IdP** | User, device, assigned IP, login time, posture, group roles, success/failure | User–device–zone relationships, remote access schedules | "VPN connected" does not prove user holds access to all internal resources |
+| **Wi-Fi controller / RADIUS** | SSID, AP, connect time, account/device, roaming, assigned VLAN | Approximate physical location near APs, devices, guest/staff separation | Location and identity have margins of error; MACs may be randomized |
+| **IDS/IPS, NDR, SIEM alerts** | Rule, severity, host, direction, indicators, event links | Triggered detection areas, suspected hosts, monitored zones | Alerts are investigative leads, not definitive proof of attack |
+| **PCAP / SPAN / TAP** | Packet headers, timing, payloads if observable/decrypted | Session details, protocols, sometimes sensitive data in payloads | TLS/QUIC encrypt payloads; capture depends on sensor placement and access laws |
+| **SNMP / network devices** | Interfaces, links, routing/neighbor metrics, partial config depending on permissions | Switch/router roles, interfaces, active networks | Data depth depends on MIBs, version, views, and SNMP policy |
+| **Cloud VPC/VNet flow logs** | Flow metadata, direction, address/port, action, interface | Workloads, cloud segmentation, accessed endpoints, east-west patterns | No payload; fields, sampling, and status differ by provider |
+| **Application traces / service mesh** | Service names, spans, routes, latency, status, workload identity | Microservice relationships, sensitive endpoints, dependencies | Application-level telemetry tied to networking, not raw packet traces |
 
-**Ví dụ bản ghi flow giả lập** (địa chỉ chỉ dành cho môi trường minh họa):
+**Simulated flow record example** (addresses for illustration only):
 
 ```text
 start=2026-11-28T02:10:00Z end=2026-11-28T02:10:07Z
@@ -58,36 +58,36 @@ src=10.20.4.17:53120 dst=10.30.8.12:443 proto=TCP
 packets=28 bytes=18420 action=ALLOW
 ```
 
-Dữ liệu này cho biết một luồng đến TCP 443 được ghi nhận. Nó **không chứng minh** ứng dụng là HTTPS hợp lệ, user đã được xác thực, lưu lượng chứa gì hoặc server đã xử lý thành công yêu cầu. Khi nối với DNS, service inventory và log ứng dụng, ý nghĩa có thể rõ hơn nhưng cũng tăng nguy cơ lộ thông tin.
+This record shows a flow to TCP 443 was logged. It **does not prove** the app is valid HTTPS, the user was authenticated, what the traffic contained, or that the server processed the request successfully. Joined with DNS, service inventories, and app logs, meaning becomes clearer—along with increased disclosure risk.
 
-### Những trường dữ liệu nên được phân loại nhạy cảm
+### Fields that should be classified as sensitive
 
-- **Sơ đồ địa chỉ và danh tính tài sản:** IP nội bộ, subnet, hostname, zone DNS riêng, instance ID, pod/service name, interface và security group.
-- **Thông tin liên kết danh tính:** username, nhóm quyền, thiết bị, địa chỉ IP được cấp, thời điểm đăng nhập/roaming, session ID.
-- **Metadata hành vi:** domain được hỏi, tần suất truy cập, lượng byte, mốc thời gian, quan hệ giữa ứng dụng và backend.
-- **Thông tin cấu hình phòng vệ:** rule ID, policy decision, tên IDS signature, vị trí sensor, đường truy cập quản trị.
-- **Payload hoặc dữ liệu ứng dụng vô tình lọt vào log:** URL chứa tham số nhạy cảm, header, cookie, thông tin khách hàng, bí mật trong PCAP.
+- **Addressing schemes and asset identities:** internal IPs, subnets, hostnames, private DNS zones, instance IDs, pod/service names, interfaces, and security groups.
+- **Identity correlation data:** usernames, permission groups, devices, assigned IPs, login/roaming timestamps, session IDs.
+- **Behavioral metadata:** queried domains, access frequency, byte volumes, timestamps, app-to-backend relationships.
+- **Defensive configuration info:** rule IDs, policy decisions, IDS signature names, sensor locations, administrative access paths.
+- **Payloads or app data leaked into logs:** URLs with sensitive parameters, headers, cookies, customer info, secrets inside PCAPs.
 
-Một địa chỉ IP riêng lẻ có thể không nhạy cảm bằng **tập dữ liệu tổng hợp lâu dài có thể nối với tài khoản và hệ thống kinh doanh**. Cần đánh giá rủi ro cả ở mức **từng trường** lẫn **khả năng liên kết nhiều nguồn**.
+A standalone IP address may be far less sensitive than a **long-term aggregated dataset linkable to accounts and business systems**. Evaluate risk at both the **individual field level** and the **multi-source correlation level**.
 
-## 3. Pipeline telemetry và những ranh giới tin cậy
+## 3. Telemetry pipeline and trust boundaries
 
-Mô hình tổng quát:
+General model:
 
 ```mermaid
 flowchart LR
-    subgraph P["Mạng sản xuất"]
+    subgraph P["Production network"]
         SW["Switch / Router / Firewall"]
         EP["Endpoint / Workload"]
         DNS["DNS / VPN / Wi-Fi"]
     end
-    subgraph T["Vùng telemetry được quản lý"]
+    subgraph T["Managed telemetry zone"]
         AG["Agent / Exporter / Sensor"]
         CO["Collector / Ingestion"]
         PR["Parser / Enrichment / Redaction"]
-        ST[("Kho dữ liệu telemetry")]
+        ST[("Telemetry data store")]
     end
-    subgraph U["Tiêu thụ và chia sẻ"]
+    subgraph U["Consumption and sharing"]
         DS["Dashboard / Search API"]
         AL["Detection / Alert"]
         EX["Export / Integration"]
@@ -105,175 +105,175 @@ flowchart LR
     SOC --> DS
 ```
 
-Mỗi mũi tên đặt ra ba câu hỏi: **ai gửi/nhận**, **chứng thực và mã hóa như thế nào**, và **quyền được phép sử dụng dữ liệu ra sao**.
+Every arrow poses three questions: **who sends/receives**, **how authentication and encryption work**, and **what data usage rights are permitted**.
 
-| Ranh giới | Rủi ro chính | Phòng vệ trọng tâm |
+| Boundary | Key risk | Core defenses |
 |---|---|---|
-| Sensor/agent → collector | Nguồn gửi giả, nghe lén, mất bản ghi hoặc tạo dữ liệu sai | Xác thực exporter/collector, kênh bảo mật khi hỗ trợ, allowlist nguồn, quản lý agent |
-| Collector → parser/enricher | Chuỗi log không tin cậy, schema thay đổi, trường chứa secret | Validation schema, xử lý an toàn, loại bỏ/che dữ liệu, provenance |
-| Parser → storage | Phân quyền ghi quá rộng, dữ liệu nhạy cảm lưu quá lâu | Phân tách writer/reader, mã hóa lưu trữ, retention, phân loại dữ liệu |
-| Storage → dashboard/search API | Tài khoản đọc vượt phạm vi, truy vấn xuyên tenant/vùng, chia sẻ dashboard | SSO, RBAC/ABAC, lọc theo tenant, row/field-level access, audit truy vấn |
-| Storage → export/integration | Bulk export, sao chép dữ liệu ra đối tác hoặc bucket sai | Quyền export riêng, giới hạn dữ liệu, phê duyệt, ghi log, quản lý đích |
-| Operator → control plane | Tắt collector, đổi retention, xóa log hoặc thêm nguồn giả | Tách quyền vận hành với quyền xóa, MFA, change control, audit bất biến phù hợp |
+| Sensor/agent → collector | Spoofed senders, eavesdropping, dropped records, or forged data | Authenticate exporter/collector, secure transport where supported, source allowlists, agent management |
+| Collector → parser/enricher | Untrusted log strings, schema shifts, fields holding secrets | Schema validation, safe parsing, redaction/masking, provenance |
+| Parser → storage | Overly broad write permissions, sensitive data kept too long | Separate writers/readers, encryption at rest, retention, data classification |
+| Storage → dashboard/search API | Over-scoped reader accounts, cross-tenant/zone queries, shared dashboards | SSO, RBAC/ABAC, per-tenant filtering, row/field-level access, query auditing |
+| Storage → export/integration | Bulk exports, copying data to partners or wrong buckets | Separate export permission, data limits, approvals, logging, destination governance |
+| Operator → control plane | Disabling collectors, changing retention, deleting logs, or adding fake sources | Separate operational rights from deletion rights, MFA, change control, appropriate immutable audits |
 
-**Không xem mạng quản trị là tuyệt đối tin cậy.** Đường kết nối từ collector tới backend và từ người dùng tới dashboard vẫn cần kiểm soát danh tính, quyền, tính toàn vẹn và khả năng truy vết. Tư duy này phù hợp với kiến trúc zero trust và segmentation trong học phần.
+**Do not treat the management network as unconditionally trusted.** Paths from collectors to backends and from users to dashboards still require identity, permission, integrity, and traceability controls. This aligns with zero trust and segmentation principles in the module.
 
-## 4. Các cách telemetry có thể hỗ trợ reconnaissance
+## 4. Ways telemetry can support reconnaissance
 
-### 4.1 Lập bản đồ tài sản và phân đoạn
+### 4.1 Mapping assets and segmentation
 
-Dữ liệu flow, DNS và firewall cho thấy IP/subnet nào thường liên lạc với nhau, cổng nào xuất hiện và luồng nào được cho phép hoặc từ chối. Kết hợp thời điểm, tên dịch vụ và inventory có thể gợi ý đường đi từ tầng ứng dụng đến cơ sở dữ liệu hoặc các endpoint quản trị.
+Flow, DNS, and firewall data show which IPs/subnets regularly talk to one another, which ports appear, and which flows are allowed or denied. Combined with timestamps, service names, and inventory, it can suggest paths from app tiers to databases or admin endpoints.
 
-Đây là suy diễn từ **lưu lượng quan sát được**, không đồng nghĩa có toàn bộ topology vật lý hay toàn bộ ACL. Một hệ thống im lặng trong kỳ quan sát có thể vẫn tồn tại; NAT, load balancer, sampling, cache và traffic được mã hóa làm tăng bất định.
+This is an inference from **observed traffic**, not the full physical topology or complete ACL set. A quiet system during the observation window may still exist; NAT, load balancers, sampling, caching, and encrypted traffic increase uncertainty.
 
-### 4.2 Hiểu lịch vận hành và ưu tiên mục tiêu
+### 4.2 Understanding operational schedules and prioritizing targets
 
-Biểu đồ kết nối theo thời gian có thể gợi ý batch job, kỳ sao lưu, cửa sổ bảo trì, nhịp triển khai hoặc thời điểm đội vận hành truy cập máy quản trị. Kẻ lạm dụng dữ liệu có thể ưu tiên nghiên cứu những hệ thống xuất hiện nhiều trong luồng quan trọng.
+Connection graphs over time can reveal batch jobs, backup windows, maintenance windows, deployment cadences, or when operations teams access admin hosts. Data abusers can prioritize studying systems heavily involved in critical flows.
 
-Ví dụ, nếu service A gần như luôn gọi service B ngay sau khi nhận sự kiện đăng nhập, người xem trái phép có thể suy ra B tham gia xử lý danh tính. Đó chỉ là **giả thuyết**: để xác nhận chức năng cần tài liệu kiến trúc và bằng chứng khác.
+For example, if service A nearly always calls service B right after a login event, an unauthorized viewer might infer B handles identity. That remains a **hypothesis**: confirming function requires architecture docs and additional evidence.
 
-### 4.3 Liên kết người dùng, thiết bị và dịch vụ
+### 4.3 Linking users, devices, and services
 
-Log VPN có thể ghép user với IP phiên; DNS log ghép IP với hostname được hỏi; flow log ghép IP với endpoint truy cập. Nếu ai đó được phép đọc cả ba nguồn mà không có rào cản, họ có thể xây hồ sơ truy cập chi tiết hơn quyền hạn nhiệm vụ cho phép.
+VPN logs tie users to session IPs; DNS logs tie IPs to queried hostnames; flow logs tie IPs to accessed endpoints. If someone can read all three sources unhindered, they can build access profiles more detailed than their job role warrants.
 
-Nhận diện tài khoản/thói quen truy cập liên quan đến **dữ liệu cá nhân**. Cần dùng kiểm soát theo mục đích, phạm vi và thời gian lưu, tránh dùng telemetry để theo dõi cá nhân ngoài chính sách.
+Identifying accounts/access habits touches **personal data**. Enforce purpose-bound, scoped, and retention-limited controls, preventing telemetry from being used to track individuals outside policy.
 
-### 4.4 Tận dụng dashboard, API, report hoặc bản export có quyền quá rộng
+### 4.4 Leveraging overly broad dashboards, APIs, reports, or exports
 
-Một tài khoản đọc phục vụ dashboard tổng hợp có thể được cấp thêm quyền tìm kiếm raw logs hoặc tải PCAP toàn mạng. Các đường như saved search được chia sẻ công khai, API token dùng chung, bucket export sai quyền hoặc account nhà cung cấp tích hợp quá rộng làm tăng khả năng lộ dữ liệu.
+An account meant for reading aggregated dashboards may also receive permission to search raw logs or download network-wide PCAPs. Publicly shared saved searches, shared API tokens, misconfigured export buckets, or overly broad vendor integration accounts escalate disclosure risk.
 
-**Quyền `read` không đồng nghĩa tác động thấp** nếu dữ liệu đọc chứa danh sách tài sản, chi tiết cấu hình, danh tính và lịch vận hành. Bulk export làm tăng quy mô và thời gian tồn tại của dữ liệu ngoài phạm vi kiểm soát ban đầu.
+**`read` permission does not mean low impact** when readable data holds asset lists, config details, identities, and operational schedules. Bulk exports expand the scale and lifespan of data outside original control boundaries.
 
-### 4.5 Lạm dụng hệ thống thu thập để suy giảm giám sát
+### 4.5 Abusing collection systems to degrade monitoring
 
-Đối tượng có quyền sửa pipeline có thể cố tình gây thiếu dữ liệu, làm đầy hàng đợi, thay nhãn asset, bỏ qua trường nhận dạng hoặc thay đổi bộ lọc. Thông tin tổng hợp sau đó có thể che đi luồng bất thường hoặc đánh lạc hướng việc điều tra.
+Actors with pipeline edit rights can deliberately introduce blind spots, saturate queues, relabel assets, drop identifying fields, or alter filters. Downstream aggregates may then hide anomalous flows or mislead investigations.
 
-Ví dụ, có một lượng alert giảm đột ngột **không tự chứng minh hệ thống an toàn hơn**: cần kiểm tra độ phủ collector, ingestion lag, thay đổi parser, nguồn telemetry hoạt động và chính sách lưu trữ.
+For example, a sudden drop in alerts **does not prove the system is safer**: check collector coverage, ingestion lag, parser edits, active telemetry sources, and retention policies.
 
-### 4.6 Biến telemetry collector thành một phần của bề mặt tấn công
+### 4.6 Turning telemetry collectors into part of the attack surface
 
-Collector/agent thường có vị trí mạng tốt, được thiết bị tin cậy và có quyền đọc dữ liệu. Nếu service này bị cấu hình sai hoặc có quyền quản trị quá rộng, tác động có thể lan từ **mất dữ liệu quan sát** sang **sửa cấu hình** hoặc **lạm dụng danh tính dịch vụ**.
+Collectors/agents often enjoy privileged network placement, device trust, and data read access. If misconfigured or over-privileged, impact can escalate from **lost visibility** to **config tampering** or **service identity abuse**.
 
-Giảm rủi ro bằng tài khoản riêng cho collector, chế độ **read-only** khi nhiệm vụ cho phép, tách control plane và data plane, vá phần mềm, hạn chế outbound, không để secret thừa trong agent và giám sát mọi thay đổi.
+Reduce risk via dedicated collector accounts, **read-only** mode where tasks allow, control-plane/data-plane separation, patching, outbound restrictions, no leftover secrets in agents, and monitoring all changes.
 
-## 5. Threat model: ai có thể làm gì với telemetry?
+## 5. Threat model: who can do what with telemetry?
 
-Xác định rõ **threat actor**, **quyền khởi đầu**, **hành động**, **tài sản**, **ranh giới** và **tác động**. Các tác nhân thường gặp:
+Define **threat actors**, **starting privileges**, **actions**, **assets**, **boundaries**, and **impact**. Common actors:
 
-- **Người ngoài chưa xác thực:** cố truy cập dashboard hoặc đường export lộ ra Internet.
-- **Người dùng nội bộ có quyền thấp:** nhìn được dashboard của nhóm mình nhưng không được xem tài sản, danh tính hoặc bản ghi thô của nhóm khác.
-- **Tài khoản SOC/SRE hoặc integration bị lộ:** có quyền tìm kiếm, xuất hoặc chuyển dữ liệu trong phạm vi rộng.
-- **Nhà cung cấp tích hợp:** được cấp kết nối theo hợp đồng nhưng quyền dịch vụ hoặc lưu trữ kéo dài quá nhu cầu.
-- **Tác nhân đã chiếm một workload:** có thể sử dụng service identity của workload để đọc/ghi telemetry nếu IAM/RBAC sai.
+- **Unauthenticated outsiders:** attempting to reach dashboards or export endpoints exposed to the Internet.
+- **Low-privilege insiders:** permitted to view their own team's dashboard, not other teams' assets, identities, or raw records.
+- **Compromised SOC/SRE or integration accounts:** holding broad search, export, or forwarding rights.
+- **Integration vendors:** granted contracted connectivity whose service rights or retention outlast business need.
+- **Actor compromising a workload:** abusing the workload's service identity to read/write telemetry if IAM/RBAC is flawed.
 
-### Áp dụng STRIDE
+### Applying STRIDE
 
-| STRIDE | Mối đe dọa trong telemetry | Ví dụ tác động |
+| STRIDE | Threat in telemetry | Example impact |
 |---|---|---|
-| **S — Spoofing** | Exporter giả hoặc tài khoản dashboard bị chiếm | Dữ liệu sai nguồn; truy vấn dưới danh tính người khác |
-| **T — Tampering** | Sửa parser, rule enrichment, cấu hình sensor, bản ghi hoặc alert | Suy lệch kết luận phân tích; che dấu dấu hiệu |
-| **R — Repudiation** | Không có audit về ai xem/export/chỉnh pipeline | Khó truy vết lạm dụng quyền hoặc dữ liệu bị xuất |
-| **I — Information disclosure** | Lộ log DNS/VPN/PCAP/topology hoặc truy vấn xuyên tenant | Hỗ trợ reconnaissance, lộ thông tin cá nhân và tài sản |
-| **D — Denial of service** | Làm quá tải ingestion/search, gây rớt log hoặc ngừng alert | Mất khả năng phát hiện và điều tra |
-| **E — Elevation of privilege** | Tài khoản xem dashboard được phép thay policy, hoặc integration dùng token quản trị quá rộng | Điều khiển pipeline, đọc thêm nguồn, cấp quyền mới |
+| **S — Spoofing** | Spoofed exporter or compromised dashboard account | Misattributed data; queries run under another identity |
+| **T — Tampering** | Modifying parsers, enrichment rules, sensor configs, records, or alerts | Skewed analytical conclusions; hidden indicators |
+| **R — Repudiation** | Missing audit on who viewed/exported/edited pipelines | Hard to trace privilege abuse or exported data |
+| **I — Information disclosure** | Leaking DNS/VPN/PCAP/topology logs or cross-tenant queries | Aids reconnaissance; exposes personal and asset info |
+| **D — Denial of service** | Overloading ingestion/search, causing dropped logs or halted alerts | Loss of detection and investigative capability |
+| **E — Elevation of privilege** | Dashboard viewer allowed to edit policies, or integration holding broad admin token | Pipeline control, reading new sources, granting new rights |
 
-Một kịch bản có thể có nhiều nhóm STRIDE. **Lộ thông tin** chưa tự là **leo thang quyền**; chỉ ghi EoP nếu tác nhân thực sự đạt năng lực cao hơn chính sách đã cấp.
+A scenario can span multiple STRIDE categories. **Information disclosure** does not automatically constitute **elevation of privilege**; record EoP only if the actor actually gains capabilities above granted policy.
 
-### Threat statement mẫu
+### Sample threat statement
 
-> Một tài khoản phân tích chỉ được phép xem chỉ số tổng hợp của nhóm A có thể dùng Search API để đọc log DNS/VPN của mọi nhóm vì quyền tìm kiếm không giới hạn theo tenant. Dữ liệu trả về cho phép liên kết user, host và lịch kết nối ngoài mục đích được cấp. Biện pháp là thực thi quyền theo tenant và trường dữ liệu ngay tại API/storage, tách quyền export và giám sát truy vấn vượt phạm vi.
+> An analyst account authorized only to view team A's aggregate metrics can use the Search API to read DNS/VPN logs across all teams because search permissions are not tenant-scoped. Returned data allows correlating users, hosts, and connection schedules beyond granted purpose. Mitigation is enforcing tenant and field-level authorization directly at the API/storage layer, separating export privileges, and monitoring out-of-scope queries.
 
-Tuyên bố trên xác định **ai**, **đường đi**, **kiểm soát thiếu**, **dữ liệu bị lộ** và **điểm thực thi**. Nhờ vậy có thể biến nó thành yêu cầu kỹ thuật và test.
+This statement identifies **who**, **path**, **missing control**, **exposed data**, and **enforcement point**, enabling translation into engineering requirements and tests.
 
-## 6. Xếp hạng rủi ro theo ngữ cảnh
+## 6. Contextual risk ranking
 
-Không nên coi mọi dashboard như nhau. Mức rủi ro phụ thuộc độ chi tiết, phạm vi dữ liệu, khả năng liên kết, quyền export và tác động kinh doanh.
+Do not treat all dashboards alike. Risk depends on granularity, data breadth, linkability, export rights, and business impact.
 
-Để thảo luận, có thể chấm **Likelihood (1–5)** và **Impact (1–5)** rồi lấy tích làm **điểm ưu tiên minh họa**. Đây không phải thang chuẩn hay phép đo tuyệt đối.
+For discussion, you can score **Likelihood (1–5)** and **Impact (1–5)** and multiply for an **illustrative priority score**. This is neither a formal standard nor an absolute measurement.
 
-| Tình huống | Likelihood | Impact | Điểm minh họa | Lý do |
+| Scenario | Likelihood | Impact | Illustrative score | Rationale |
 |---|---:|---:|---:|---|
-| Raw log VPN+DNS toàn công ty cho nhóm phân tích rộng | 4 | 4 | **16** | Dễ nối người dùng–máy–dịch vụ; phạm vi dữ liệu lớn |
-| Chỉ số tổng hợp, không có tên/IP gốc, theo từng tenant | 2 | 2 | **4** | Độ chi tiết và phạm vi bị giới hạn |
-| PCAP chứa payload được truy cập qua export không kiểm soát | 3 | 5 | **15** | Có thể chứa dữ liệu mật; tác động lớn |
-| Collector có quyền thay network config nhưng chỉ cần đọc metrics | 3 | 5 | **15** | Tài khoản dịch vụ thừa quyền trên hạ tầng |
+| Enterprise-wide raw VPN+DNS logs available to broad analyst group | 4 | 4 | **16** | Easily links users–hosts–services; large data scope |
+| Per-tenant aggregate metrics without raw names/IPs | 2 | 2 | **4** | Granularity and scope are restricted |
+| PCAPs containing payloads accessible via uncontrolled export | 3 | 5 | **15** | May contain confidential data; severe impact |
+| Collector holds network config edit rights when only needing metrics read | 3 | 5 | **15** | Over-privileged service account on infrastructure |
 
-Khi xếp hạng thực tế, hỏi: dữ liệu có mã hóa không; có trường nhạy cảm không; người nào đã được cấp quyền; có truy cập đa tenant không; query và export có audit không; dữ liệu sẽ được sao chép đi đâu; thời gian lưu bao lâu; và các kiểm soát hiện tại có được kiểm tra định kỳ hay không.
+In real ranking, ask: is data encrypted; are sensitive fields present; who has access; is there multi-tenant access; are queries and exports audited; where can data be copied; how long is it retained; and are existing controls periodically tested?
 
-## 7. Biện pháp bảo vệ theo từng lớp
+## 7. Layered protective measures
 
-### 7.1 Thu thập đủ dùng, giảm dữ liệu nhạy cảm
+### 7.1 Collect only what is needed, minimize sensitive data
 
-- Xác định **mục đích** của từng nguồn: phát hiện DDoS, chẩn đoán VPN, điều tra truy cập, theo dõi hiệu năng hay audit quản trị.
-- Chỉ thu các trường và mức chi tiết cần thiết. Chẳng hạn dashboard hiệu năng phổ thông có thể dùng số liệu tổng hợp thay vì raw flow gắn với user.
-- Tránh ghi token, cookie, password, tham số URL nhạy cảm hoặc payload cá nhân nếu không có nhu cầu và cơ sở phù hợp.
-- Che/mask/pseudonymize các trường định danh khi nghiệp vụ cho phép; giữ ánh xạ giải mã ở nơi bảo vệ riêng.
-- Tách raw PCAP và log có định danh khỏi dashboard chỉ cần biểu đồ tổng hợp.
+- Define the **purpose** of each source: DDoS detection, VPN troubleshooting, access investigation, performance tracking, or admin auditing.
+- Collect only required fields and granularity. For instance, general performance dashboards can use aggregates rather than user-linked raw flows.
+- Avoid logging tokens, cookies, passwords, sensitive URL parameters, or personal payloads without valid need and justification.
+- Mask/redact/pseudonymize identifying fields where business needs permit; store re-identification mappings under separate protection.
+- Separate raw PCAPs and identity-bearing logs from dashboards needing only aggregate charts.
 
-**Ẩn danh và pseudonymization khác nhau:** băm IP hoặc username bằng một hàm cố định thường vẫn có thể bị dò hoặc liên kết theo thời gian. Biện pháp bảo vệ phải xét khả năng tái định danh qua dữ liệu khác và ai được giữ khóa/ánh xạ.
+**Anonymization and pseudonymization differ:** hashing IPs or usernames with a fixed function can often still be reversed or correlated over time. Controls must account for re-identification via external datasets and who holds keys/mappings.
 
-### 7.2 Bảo mật exporter, agent và kênh truyền
+### 7.2 Secure exporters, agents, and transport channels
 
-- Dùng cơ chế xác thực và bảo vệ kênh do sản phẩm/giao thức hỗ trợ; segment collector trong vùng quản lý riêng.
-- NetFlow/IPFIX qua UDP trong một số triển khai **không mặc nhiên có xác thực hoặc mã hóa đầu cuối**. Đừng giả định flow record nhận được luôn đúng nguồn; dùng mạng quản lý tin cậy, ACL và tùy chọn bảo vệ transport nếu có.
-- Với SNMP, ưu tiên **SNMPv3 authPriv** nếu được hỗ trợ, hạn chế MIB/view và quyền quản trị; các community string của mô hình cũ không cung cấp bảo vệ tương đương.
-- Quản lý phiên bản agent/collector, quyền OS và bí mật kết nối; tách quyền đọc chỉ số khỏi quyền thay đổi thiết bị.
-- Theo dõi trạng thái collector: nguồn mất dữ liệu, độ trễ ingestion, packet drops, thay đổi schema và lỗi parse.
+- Use product/protocol-supported authentication and channel protection; segment collectors into dedicated management zones.
+- NetFlow/IPFIX over UDP in some deployments **does not natively provide authentication or end-to-end encryption**. Do not assume received flow records always come from the true source; use trusted management networks, ACLs, and transport security options where available.
+- For SNMP, prefer **SNMPv3 authPriv** where supported, restricting MIBs/views and admin privileges; legacy community strings do not provide equivalent protection.
+- Manage agent/collector versions, OS privileges, and connection secrets; separate metric-read permissions from device-modification rights.
+- Monitor collector health: silent sources, ingestion lag, packet drops, schema changes, and parse errors.
 
-### 7.3 Kiểm soát danh tính và truy vấn
+### 7.3 Identity and query access controls
 
-**Phân quyền theo vai trò (RBAC)** kết hợp **theo thuộc tính (ABAC)** phù hợp với nguồn telemetry nhiều nhóm/vùng:
+**Role-based access control (RBAC)** combined with **attribute-based access control (ABAC)** fits multi-team/multi-zone telemetry:
 
-| Vai trò mẫu | Được đọc | Không mặc nhiên được làm |
+| Sample role | Permitted to read | Not permitted by default |
 |---|---|---|
-| NOC vận hành mạng | Metrics/flow tổng hợp của hệ thống phụ trách | Xem username/PCAP toàn tổ chức; tải raw dữ liệu |
-| SOC analyst | Sự kiện an ninh trong phạm vi được giao | Xóa log, tắt collector, tự cấp thêm quyền |
-| Incident responder | Raw telemetry có liên quan một vụ việc đã được phê duyệt | Bulk export không thời hạn hoặc ngoài phạm vi vụ việc |
-| Pipeline operator | Sức khỏe collector/parser, quản lý cấu hình có kiểm soát | Đọc tất cả dữ liệu cá nhân nếu không cần |
-| Audit/compliance | Bằng chứng thay đổi quyền, truy cập và export | Sửa/xóa dữ liệu chứng cứ |
-| Service integration | API/data tối thiểu theo contract và tenant | Truy vấn tự do mọi nguồn hoặc mở rộng quyền |
+| Network ops NOC | Aggregated metrics/flows for assigned systems | Viewing org-wide usernames/PCAPs; downloading raw data |
+| SOC analyst | Security events within assigned scope | Deleting logs, disabling collectors, self-granting rights |
+| Incident responder | Raw telemetry tied to an approved incident | Indefinite bulk exports or out-of-scope incidents |
+| Pipeline operator | Collector/parser health, controlled config management | Reading all personal data unnecessarily |
+| Audit/compliance | Evidence of permission, access, and export changes | Modifying or deleting evidence data |
+| Service integration | Minimal API/data per contract and tenant | Unrestricted querying of all sources or escalating scope |
 
-Áp dụng SSO, MFA với vai trò nhạy cảm, token audience/scope hẹp và thời hạn phù hợp. Đặt chính sách tại **search API/storage**; chỉ ẩn nút “Export” trên giao diện người dùng là chưa đủ. Giới hạn tenant, index, dataset, field, time range và quyền tạo saved query, bulk export.
+Enforce SSO, MFA for sensitive roles, narrow token audiences/scopes, and appropriate lifetimes. Enforce policies at the **search API/storage layer**; merely hiding an "Export" button in the UI is insufficient. Restrict tenant, index, dataset, field, time range, and rights to create saved queries or bulk exports.
 
-### 7.4 Mã hóa, lưu trữ, retention và chuỗi chứng cứ
+### 7.4 Encryption, storage, retention, and chain of custody
 
-Mã hóa dữ liệu khi truyền và khi lưu, kiểm soát khóa, tách backup và quyền xóa. Lưu dữ liệu theo thời gian phục vụ nhu cầu điều tra/chính sách; hết hạn thì xóa có kiểm soát. Có thể dùng kho lưu chống sửa đổi với chính sách phù hợp cho các audit log trọng yếu, nhưng **immutability không thay thế phân quyền đọc**.
+Encrypt data in transit and at rest, manage keys, and separate backups and deletion rights. Retain data only as long as needed for investigation/policy; purge expired data under control. Immutable storage under suitable policies may guard critical audit logs, yet **immutability does not replace read access controls**.
 
-Khi xuất dữ liệu phục vụ điều tra, lưu thông tin **ai tạo bản export, vì sao, phạm vi, thời hạn, nơi đến, checksum, quyền truy cập và thời điểm xóa**. Không phát tán raw PCAP hoặc dữ liệu người dùng chỉ vì “giúp debug nhanh”. Tránh log chứa bí mật đăng nhập.
+When exporting data for investigations, record **who created the export, why, scope, expiration, destination, checksum, access rights, and deletion time**. Never distribute raw PCAPs or user data merely to "debug faster." Keep login secrets out of logs.
 
-### 7.5 Tách mạng và quản trị pipeline
+### 7.5 Network separation and pipeline governance
 
-Cho sensor chỉ gửi đến collector được duyệt; collector chỉ gửi vào pipeline/storage cần thiết; dashboard chỉ có API cần dùng; hệ thống quản trị collector nằm trong mặt phẳng quản trị được bảo vệ. Đây là thực hành segmentation và least privilege: **quyền truy cập mạng** và **quyền đọc/sửa dữ liệu** được thực thi độc lập.
+Allow sensors to send only to approved collectors; collectors only to required pipelines/storage; dashboards only necessary APIs; place collector management inside protected management planes. This exemplifies segmentation and least privilege: **network reachability** and **data read/write rights** are enforced independently.
 
-Với cloud, kiểm tra cả IAM của bucket/lake/stream, private endpoint, security group, logging control plane và quyền của các workload tạo/chuyển log. Một object storage bucket chứa flow logs có thể bị lộ qua policy sai ngay cả khi dashboard SIEM được bảo vệ tốt.
+In cloud, inspect IAM on buckets/lakes/streams, private endpoints, security groups, logging control planes, and permissions of log-producing/forwarding workloads. An object storage bucket holding flow logs can leak via a bad policy even when the SIEM dashboard itself is well protected.
 
-## 8. Phát hiện hành vi lạm dụng telemetry
+## 8. Detecting telemetry abuse
 
-Phải giám sát **hệ thống giám sát**. Hệ thống audit cho dashboard và pipeline nên ghi:
+You must monitor the **monitoring system**. Audit systems for dashboards and pipelines should record:
 
-- **Actor:** tài khoản người dùng hoặc service identity, vai trò và tenant.
-- **Action:** xem, tìm kiếm, đổi quyền, tạo saved search, export, đổi retention, bật/tắt nguồn, sửa parser.
-- **Scope:** dataset, tenant, time range, số bản ghi, số byte được truy cập, độ nhạy/nhóm trường khi có thể.
-- **Outcome:** allow/deny, request/correlation ID, mốc thời gian, địa chỉ hoặc thiết bị nguồn đủ phục vụ điều tra.
-- **Context:** ticket/vụ việc liên quan, sự chấp thuận cho quyền nâng cao, đích export và thay đổi cấu hình.
+- **Actor:** user account or service identity, role, and tenant.
+- **Action:** view, search, permission change, saved search creation, export, retention change, toggle source, edit parser.
+- **Scope:** dataset, tenant, time range, record count, accessed bytes, field sensitivity/category where feasible.
+- **Outcome:** allow/deny, request/correlation ID, timestamp, source address or device sufficient for investigation.
+- **Context:** linked ticket/incident, approval for elevated rights, export destination, and config changes.
 
-Không ghi chính các secret hoặc query chứa payload nhạy cảm vào audit trail nếu có cách ghi **metadata query** đủ phục vụ kiểm soát. Audit phải được bảo vệ độc lập với tài khoản điều khiển pipeline đang được điều tra.
+Avoid logging raw secrets or sensitive query payloads in audit trails when **query metadata** suffices for control. Audits must be protected independently of pipeline-admin accounts under investigation.
 
-### Tín hiệu giám sát hữu ích
+### Useful monitoring indicators
 
-| Tín hiệu | Ý nghĩa có thể có | Bằng chứng cần đối chiếu |
+| Indicator | Possible meaning | Evidence to cross-check |
 |---|---|---|
-| Tài khoản xem nhiều tenant/dataset lần đầu | Mở rộng trinh sát ngoài trách nhiệm | Vai trò, ticket, lịch on-call, thay đổi phân quyền |
-| Xuất dữ liệu lớn, phạm vi thời gian rất dài hoặc lặp lại | Thu thập hàng loạt | Số bản ghi/byte, đích export, phê duyệt, nhiệm vụ hiện tại |
-| Analyst chỉ chuyên về hiệu năng truy vấn raw VPN/DNS/PCAP | Vượt phạm vi nghiệp vụ | Yêu cầu điều tra được giao, nguồn và trường được truy cập |
-| New API token, quyền search/export được mở rộng | Tài khoản hoặc integration thay đổi quyền | Sự kiện IAM, quy trình phê duyệt, người thực hiện |
-| Collector mất dữ liệu, ingest lag tăng, parser đổi đột ngột | Hỏng hoặc bị thao túng telemetry | Healthcheck, config diff, deployment, lưu lượng sensor thực |
-| Truy cập dashboard từ thiết bị/địa điểm/giờ khác thường | Tài khoản có thể bị sử dụng sai | IdP/VPN, MFA, thiết bị, thay ca trực |
-| Export tới bucket/integration mới | Dữ liệu có thể ra ngoài vùng kiểm soát | Danh sách đích được phép, IAM storage, data classification |
+| Account accesses multiple tenants/datasets for the first time | Reconnaissance expanding outside duties | Role, ticket, on-call schedule, permission changes |
+| Large exports, very long time ranges, or repeated exports | Bulk harvesting | Record/byte volume, export destination, approvals, current task |
+| Performance-focused analyst queries raw VPN/DNS/PCAP | Outside business scope | Assigned investigation request, accessed sources and fields |
+| New API token, expanded search/export rights | Account or integration privilege change | IAM events, approval workflow, executing actor |
+| Collector drops data, ingest lag spikes, sudden parser edits | Damaged or manipulated telemetry | Healthchecks, config diffs, deployments, real sensor traffic |
+| Dashboard access from unusual device/location/hour | Account may be misused | IdP/VPN, MFA, device posture, shift handovers |
+| Export to new bucket/integration | Data may be leaving controlled boundary | Approved destination list, storage IAM, data classification |
 
-Các tín hiệu này có **false positive**. Một nhân sự trực sự cố có thể cần đọc nhiều nguồn và export dữ liệu lớn hợp lệ. Hãy dùng baseline theo vai trò, loại vụ việc, thời điểm, lịch trực và quyền được phê duyệt; cảnh báo là để **xác minh**, không kết luận vi phạm ngay.
+These signals carry **false positives**. An on-call incident responder may legitimately read many sources and export large datasets. Use baselines by role, incident type, timing, on-call schedules, and approved privileges; alerts trigger **verification**, not immediate guilt.
 
-### Ví dụ logic phát hiện (mã giả)
+### Example detection logic (pseudocode)
 
 ```text
 INPUT: telemetry_access_audit
@@ -292,52 +292,52 @@ FOR EACH (actor, window = 1 hour):
     THEN create_review_alert(actor, evidence_summary)
 
 NOTE:
-    Các ngưỡng high_volume phụ thuộc baseline theo vai trò.
-    Không đưa raw log hoặc dữ liệu cá nhân vào thông báo rộng rãi.
+    high_volume thresholds depend on role-based baselines.
+    Do not include raw logs or personal data in broad notifications.
 ```
 
-Bộ phát hiện nên có cơ chế mở case, ghi nhận quyết định và phản hồi để giảm cảnh báo nhiễu. Kiểm tra khả năng hoạt động của chính bộ phát hiện khi nguồn log bị tắt hoặc ingest bị gián đoạn.
+Detection systems should support opening cases, recording dispositions, and feeding back to cut noise. Test that the detector itself still alerts when a log source is disabled or ingestion stalls.
 
-## 9. Tình huống thực tế: quyền đọc log rộng hơn nhu cầu
+## 9. Real-world scenario: log read permissions broader than needed
 
-**Bối cảnh giả lập:** Doanh nghiệp dùng nền tảng quan sát chung cho mạng nội bộ và cloud. Nhóm NOC cần xem độ trễ, số luồng, tỷ lệ lỗi của ứng dụng. Tài khoản `noc-viewer` lại có quyền truy cập raw index DNS, VPN và cloud flow logs từ mọi đơn vị. Search API cho phép export qua token của tài khoản; export không yêu cầu khai báo mục đích.
+**Simulated context:** An enterprise uses a shared observability platform for on-prem and cloud. The NOC team needs application latency, flow counts, and error rates. Yet the `noc-viewer` account holds access to raw DNS, VPN, and cloud flow log indexes across all business units. The Search API allows exports via account tokens without requiring a stated purpose.
 
-**Chuỗi sự kiện minh họa:**
+**Illustrative event sequence:**
 
-1. Một người đăng nhập hợp lệ với vai trò `noc-viewer`.
-2. Tài khoản đọc được các truy vấn DNS nội bộ và log VPN nằm ngoài đội phụ trách.
-3. Từ những trường được đọc, người đó có thể liên kết một số hostname, IP và thời điểm người dùng truy cập, qua đó có nguy cơ lập bản đồ hoạt động hạ tầng.
-4. Tài khoản tạo bản export chứa raw record ở phạm vi lớn; audit hiện tại chỉ ghi “Login success”, không ghi search scope hay export destination.
+1. Someone logs in legitimately using the `noc-viewer` role.
+2. The account reads internal DNS queries and VPN logs outside its assigned team.
+3. From readable fields, that person can correlate hostnames, IPs, and user access times, risking mapping infrastructure operations.
+4. The account generates a broad raw-record export; current audit logs record only "Login success," omitting search scope and export destination.
 
-**Nhận định:** Đây là **lạm dụng quyền truy cập telemetry**, tiềm ẩn **information disclosure** và reconnaissance. Chưa có bằng chứng tài khoản đã chiếm quyền admin, thay đổi mạng hay kiểm soát máy chủ. Không nên gộp mọi bước trong kịch bản thành EoP.
+**Assessment:** This is **telemetry access abuse**, carrying **information disclosure** and reconnaissance risk. There is no proof the account gained admin privileges, altered networks, or compromised servers. Do not lump every step in the scenario into EoP.
 
-### Ma trận quyền trước và sau khắc phục
+### Permission matrix before and after remediation
 
-| Hành động | Trước | Sau |
+| Action | Before | After |
 |---|---|---|
-| Xem metrics tổng hợp của ứng dụng thuộc nhóm | Cho phép | Cho phép |
-| Đọc raw DNS/VPN của mọi nhóm | Cho phép ngoài nhu cầu | Chỉ cho vai trò và phạm vi được duyệt |
-| Xem tài sản khác tenant | Không có kiểm tra tại API | Từ chối theo tenant/resource |
-| Bulk export | Có thể dùng quyền đọc mặc định | Quyền riêng, có audit và giới hạn phạm vi |
-| Đổi parser/collector | Tùy role chung | Role vận hành riêng, MFA/change control |
-| Tra cứu ai đã truy cập dữ liệu | Chỉ có login log | Audit search/export theo actor, scope và đích |
+| View aggregated metrics of team's apps | Allowed | Allowed |
+| Read raw DNS/VPN across all teams | Allowed unnecessarily | Only approved roles and scoped ranges |
+| View cross-tenant assets | Unchecked at API | Denied by tenant/resource |
+| Bulk export | Available via default read role | Separate permission, audited and scope-limited |
+| Edit parser/collector | Left in general role | Dedicated ops role, MFA/change control |
+| Audit who accessed data | Login logs only | Search/export audit with actor, scope, and destination |
 
-### Phân tích trong một vụ việc thật
+### Investigation in a real incident
 
-Thực hiện theo quyền và quy trình của tổ chức:
+Follow organizational authority and procedures:
 
-1. **Bảo toàn bằng chứng:** audit đăng nhập, quyền tài khoản, yêu cầu Search API, metadata export, object storage access, lịch cấp quyền và ticket liên quan.
-2. **Xác định phạm vi:** dataset và tenant đã truy vấn, thời gian, số bản ghi, trường nhạy cảm, nơi bản export được lưu và ai có thể truy cập.
-3. **Kiểm chứng mục đích:** đối chiếu nhiệm vụ/vụ việc; phân biệt hành vi phân tích hợp lệ với mở rộng phạm vi không được phép.
-4. **Ngăn rủi ro tiếp diễn:** thu hẹp role, thu hồi token/export không cần, bảo vệ bản sao, khắc phục policy tại API/storage và tăng audit.
-5. **Đánh giá tác động:** dữ liệu nào có thể bị lộ và có thể liên kết với danh tính hay hệ thống quan trọng không; xử lý theo chính sách bảo mật và quyền riêng tư.
-6. **Xác minh sau khắc phục:** tái chạy kiểm thử với account có quyền thấp; đọc dữ liệu đúng nhóm thành công, truy cập ngoài nhóm và bulk export trái phép bị từ chối, có log quyết định.
+1. **Preserve evidence:** login audits, account permissions, Search API requests, export metadata, object storage access, grant history, and related tickets.
+2. **Determine scope:** queried datasets and tenants, timeframe, record counts, sensitive fields, where exports were stored, and who can access them.
+3. **Verify purpose:** check against assigned duties/incidents; distinguish legitimate analysis from unauthorized scope expansion.
+4. **Contain ongoing risk:** narrow roles, revoke unneeded tokens/exports, secure copies, fix API/storage policies, and strengthen auditing.
+5. **Assess impact:** determine what data may have leaked and whether it ties to identities or critical systems; handle per security and privacy policies.
+6. **Verify after remediation:** re-run tests with low-privilege accounts; authorized team reads succeed while cross-tenant access and unauthorized bulk exports are denied and logged.
 
-## 10. Kiểm thử phủ định: bảo vệ telemetry khỏi reconnaissance trái phép
+## 10. Negative testing: protecting telemetry from unauthorized reconnaissance
 
-Các kiểm thử dưới đây dành cho môi trường **lab hoặc hệ thống được phép kiểm tra**, dùng dữ liệu nhân tạo. Không cần gửi lưu lượng quét vào môi trường bên ngoài.
+The tests below are for **lab environments or authorized test systems**, using synthetic data. No scanning traffic needs to be sent to external environments.
 
-### Kịch bản A — Cô lập tenant tại Search API
+### Scenario A — Tenant isolation at the Search API
 
 ```gherkin
 Feature: Telemetry access is limited by tenant
@@ -350,9 +350,9 @@ Feature: Telemetry access is limited by tenant
     And the access decision is recorded in audit
 ```
 
-Đừng chỉ kiểm tra giao diện. Thử cả **API** theo đường ứng dụng hợp lệ của người dùng thử nghiệm để bảo đảm phân quyền thực thi ở server, kể cả saved search và export.
+Do not test only the UI. Test the **API** as well along legitimate test-user paths to ensure authorization is enforced server-side, including saved searches and exports.
 
-### Kịch bản B — Quyền export tách khỏi quyền xem
+### Scenario B — Export permission separated from view permission
 
 ```gherkin
 Scenario: Read-only dashboard user cannot perform bulk export
@@ -364,7 +364,7 @@ Scenario: Read-only dashboard user cannot perform bulk export
   And an authorization event is recorded
 ```
 
-### Kịch bản C — Quyền điều hành pipeline được tách biệt
+### Scenario C — Pipeline administration separated from analysis
 
 ```gherkin
 Scenario: Analyst cannot disable a telemetry collector
@@ -376,61 +376,61 @@ Scenario: Analyst cannot disable a telemetry collector
   And the denial is recorded in protected audit logs
 ```
 
-**Điều kiện đạt:** Không chỉ dựa vào mã HTTP như `403`; kiểm tra cả **trạng thái hệ thống không đổi**, không phát sinh export, không lọt bản ghi của tenant khác và audit trail đủ để truy vết. Nếu API sử dụng `404` để che giấu tài nguyên, tiêu chí vẫn là không trả dữ liệu trái quyền.
+**Pass criteria:** Do not rely solely on HTTP codes like `403`; verify **system state remains unchanged**, no export artifact is created, no cross-tenant records leak, and the audit trail suffices for traceability. If the API uses `404` to conceal resources, the criterion remains zero unauthorized data returned.
 
-## 11. Checklist triển khai cho SOC, NOC và cloud
+## 11. Implementation checklist for SOC, NOC, and cloud
 
-1. **Inventory:** Liệt kê sensor, exporter, collector, dataset, dashboard, integration, kho export, chủ sở hữu và mục đích.
-2. **Data classification:** Gắn mức nhạy cảm theo trường và khả năng liên kết; đặc biệt xem DNS, VPN, identity, PCAP, secret trong URL/header.
-3. **Least privilege:** Tách quyền xem biểu đồ, raw search, cross-tenant search, export, thay retention và quản trị collector.
-4. **Trust boundary:** Xác thực và bảo vệ các kênh cần thiết; segment pipeline, storage và dashboard; kiểm soát endpoint truy cập bên ngoài.
-5. **Data minimization:** Giảm mức chi tiết, mask hoặc tổng hợp dữ liệu ở bước hợp lý; tránh ghi secret vào telemetry.
-6. **Retention và export:** Xác định thời gian lưu, quyền tạo bản sao, đích hợp lệ và quy trình xóa; giữ audit các lần export nhạy cảm.
-7. **Integrity và availability:** Theo dõi sensor health, ingest lag, drops, thay đổi cấu hình, parser, quyền xóa; bảo vệ log audit độc lập.
-8. **Detection:** Đặt baseline theo vai trò, ticket, tenant và dữ liệu; giám sát truy vấn rộng, hành vi export và thay đổi quyền.
-9. **Validation:** Kiểm thử thường kỳ account quyền thấp, API trực tiếp, cross-tenant access và quyền điều hành pipeline.
-10. **Incident readiness:** Có quy trình giữ bằng chứng, thu hồi token, xác định phạm vi và đánh giá tác động quyền riêng tư.
+1. **Inventory:** List sensors, exporters, collectors, datasets, dashboards, integrations, export stores, owners, and purposes.
+2. **Data classification:** Rate sensitivity by field and linkability; examine DNS, VPN, identity, PCAPs, and secrets in URLs/headers.
+3. **Least privilege:** Separate dashboard chart viewing, raw search, cross-tenant search, exports, retention edits, and collector administration.
+4. **Trust boundaries:** Authenticate and protect required channels; segment pipelines, storage, and dashboards; govern external access endpoints.
+5. **Data minimization:** Reduce granularity, mask or aggregate data at appropriate stages; keep secrets out of telemetry.
+6. **Retention and exports:** Define retention periods, copy creation rights, valid destinations, and deletion workflows; audit sensitive exports.
+7. **Integrity and availability:** Monitor sensor health, ingest lag, drops, config edits, parsers, and deletion rights; protect audit logs independently.
+8. **Detection:** Establish baselines by role, ticket, tenant, and data; monitor broad queries, export behavior, and permission changes.
+9. **Validation:** Periodically test low-privilege accounts, direct APIs, cross-tenant access, and pipeline admin rights.
+10. **Incident readiness:** Maintain procedures to preserve evidence, revoke tokens, scope exposure, and assess privacy impact.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common misconceptions
 
-**“Chỉ là metadata, không thể chứa thông tin nhạy cảm.”** Sai. Metadata DNS/VPN/flow có thể suy ra tài sản quan trọng, hành vi truy cập và liên kết người–thiết bị–dịch vụ, nhất là khi tổng hợp dài hạn.
+**"It's just metadata, so it can't hold sensitive info."** False. DNS/VPN/flow metadata can reveal critical assets, access behaviors, and user–device–service links, especially when aggregated long-term.
 
-**“Chỉ có quyền read nên không ảnh hưởng bảo mật.”** Sai. Quyền đọc raw log hoặc PCAP phạm vi rộng có thể làm lộ sơ đồ mạng và nội dung nhạy cảm; quyền export có thể biến lộ cục bộ thành thất thoát dữ liệu lâu dài.
+**"It's only read permission, so it has no security impact."** False. Broad read access to raw logs or PCAPs can expose network diagrams and sensitive payloads; export rights can turn local visibility into persistent data exfiltration.
 
-**“Đã bật TLS là không cần bảo vệ telemetry.”** TLS che nội dung ứng dụng trên đường truyền, nhưng tên endpoint, địa chỉ, thời gian, độ lớn kết nối và log ở endpoint vẫn có thể quan sát được. Hệ thống có quyền giải mã hoặc capture ở điểm cuối có thể có thêm dữ liệu.
+**"TLS is enabled, so telemetry doesn't need protection."** TLS hides application payloads in transit, yet endpoint names, addresses, timestamps, connection sizes, and endpoint logs remain observable. Systems authorized to decrypt or capture at endpoints hold even more data.
 
-**“Có firewall cho phép collector là dữ liệu collector gửi luôn đúng.”** Không. Cần xác thực nguồn, kiểm soát quyền agent, kiểm tra chất lượng, phát hiện dữ liệu giả, mất gói hoặc thay đổi pipeline.
+**"A firewall allows the collector, so data sent by the collector is always trustworthy."** No. Authenticate sources, control agent privileges, validate data quality, and detect forged records, packet loss, or pipeline edits.
 
-**“IDS/IPS đã ghi log thì chắc chắn phát hiện truy cập dashboard sai phạm.”** Chưa chắc. Hành vi đọc dữ liệu qua HTTPS và tài khoản hợp lệ có thể không tạo signature mạng rõ ràng. Audit của Search API, storage, IAM và export rất quan trọng.
+**"IDS/IPS logs traffic, so it will definitely catch improper dashboard access."** Not necessarily. Reading data over HTTPS using valid accounts may trigger no network signature. Search API, storage, IAM, and export audits are vital.
 
-**“Không thấy flow nghĩa là không có kết nối.”** Không chắc. Sampling, vị trí sensor, chính sách log, cache, mất gói và retention đều có thể tạo khoảng trống. Phân biệt **không quan sát được** với **không tồn tại**.
+**"No flow seen means no connection occurred."** Uncertain. Sampling, sensor placement, logging policies, caching, packet loss, and retention all create blind spots. Distinguish **not observed** from **did not exist**.
 
-## 13. Bài tập áp dụng và lời giải
+## 13. Applied exercise and solution
 
-**Đề bài:** Một môi trường hybrid cloud có mạng văn phòng, Wi-Fi khách, VPN, nhiều VPC/VNet và SIEM tập trung. Dữ liệu gồm flow logs, DNS, VPN, firewall, Wi-Fi controller và một số PCAP phục vụ xử lý sự cố. Nhóm vận hành cần biểu đồ lưu lượng; nhóm SOC cần truy vấn an ninh; nhà cung cấp hỗ trợ chỉ cần số liệu hiệu năng của một ứng dụng. Hiện ba nhóm cùng sử dụng role `telemetry-reader`, có thể tìm kiếm toàn bộ index và tải dữ liệu.
+**Prompt:** A hybrid cloud environment has office networks, guest Wi-Fi, VPN, multiple VPCs/VNets, and a centralized SIEM. Data includes flow logs, DNS, VPN, firewall, Wi-Fi controller, and incident-response PCAPs. Operations needs traffic charts; SOC needs security queries; a support vendor needs only performance metrics for one application. Currently all three groups share the `telemetry-reader` role, able to search all indexes and download data.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Nêu ba loại dữ liệu có thể giúp lập bản đồ mạng hoặc lịch hoạt động.
-2. Cho biết ba trust boundary của pipeline và rủi ro ở mỗi boundary.
-3. Đề xuất ít nhất bốn điều chỉnh quyền/quy trình để giảm reconnaissance trái phép.
-4. Nếu phát hiện một export lớn trong giờ trực sự cố, cần kiểm chứng gì trước khi kết luận lạm dụng?
-5. Thiết kế hai kiểm thử phủ định xác minh quyền đã được thu hẹp.
+1. Name three data types that can help map the network or operational schedules.
+2. Identify three pipeline trust boundaries and one risk at each boundary.
+3. Propose at least four permission/process adjustments to reduce unauthorized reconnaissance.
+4. If a large export appears during an on-call incident shift, what must be verified before concluding abuse?
+5. Design two negative tests verifying permissions have been narrowed.
 
-### Gợi ý lời giải
+### Suggested solution
 
-**(1)** Flow log tiết lộ IP/subnet và luồng thường xuyên; DNS log có thể lộ tên dịch vụ nội bộ; VPN/Wi-Fi log gợi ý thiết bị/người dùng và thời gian; PCAP có thể lộ nhiều hơn nếu capture được nội dung không mã hóa.
+**(1)** Flow logs reveal IPs/subnets and recurring flows; DNS logs can reveal internal service names; VPN/Wi-Fi logs hint at devices/users and schedules; PCAPs can reveal much more if unencrypted content is captured.
 
-**(2)** Sensor → collector: nguồn giả hoặc gói tin thất lạc; collector → storage: xử lý sai/ghi dữ liệu nhạy cảm quá rộng; storage → Search API/export: truy vấn trái tenant hoặc copy raw dữ liệu ngoài quyền. Mỗi boundary cần cơ chế xác thực/kiểm soát phù hợp, không chỉ một firewall.
+**(2)** Sensor → collector: spoofed senders or dropped packets; collector → storage: misparsing or storing overly broad sensitive data; storage → Search API/export: cross-tenant queries or copying raw data beyond authority. Each boundary needs matching authentication/controls, not just one firewall.
 
-**(3)** Tách vai trò NOC dashboard, SOC raw search và nhà cung cấp theo tenant; kiểm soát row/field-level tại API/storage; cấp quyền export riêng với audit và giới hạn; mask dữ liệu định danh cho biểu đồ; thời hạn token và quyền hỗ trợ theo yêu cầu; giữ log truy vấn và thay đổi quyền.
+**(3)** Split roles for NOC dashboards, SOC raw search, and tenant-scoped vendor access; enforce row/field-level controls at API/storage; grant export rights separately with auditing and limits; mask identifiers in charts; time-bound tokens and on-demand support access; retain query and permission-change audit logs.
 
-**(4)** Xem incident/ticket, người thực hiện, phạm vi dữ liệu, quyền được cấp, thời điểm, số lượng, đích lưu export, lịch trực và yêu cầu nghiệp vụ. Quy mô lớn là tín hiệu cần rà soát, chưa đủ khẳng định vi phạm.
+**(4)** Check the incident/ticket, executing actor, data scope, granted permissions, timestamp, volume, export destination, on-call schedule, and business justification. Large volume is a signal to review, not proof of violation.
 
-**(5)** Tài khoản nhà cung cấp không đọc được raw DNS/VPN của mạng khác; tài khoản NOC xem được metrics được cấp nhưng không thể export PCAP. Kiểm tra server response, dữ liệu thực tế, việc có tạo artifact hay không và audit event.
+**(5)** Vendor account cannot read raw DNS/VPN of other networks; NOC account can view granted metrics yet cannot export PCAPs. Verify server responses, actual returned data, absence of downloadable artifacts, and audit events.
 
-## Tổng kết
+## Summary
 
-Telemetry là nền tảng của **phân tích lưu lượng, giám sát xâm nhập, bảo vệ DNS, firewall, VPN, Wi-Fi và hạ tầng đám mây**. Chính dữ liệu ấy có thể bị lạm dụng để trinh sát tài sản, quan hệ dịch vụ, phân đoạn mạng hoặc hành vi người dùng. Cần bảo vệ telemetry như một tài sản nhạy cảm: **thu thập có mục đích, giảm dữ liệu dư thừa, xác thực đường truyền và danh tính, phân quyền đọc/query/export, giám sát việc sử dụng và bảo vệ tính toàn vẹn của pipeline**. Mô hình hóa rủi ro theo ranh giới tin cậy giúp duy trì khả năng phát hiện sự cố mà không tạo thêm nguồn lộ thông tin.
+Telemetry underpins **traffic analysis, intrusion monitoring, DNS defense, firewalls, VPNs, Wi-Fi, and cloud infrastructure**. That exact data can be abused for reconnaissance of assets, service dependencies, network segmentation, or user behavior. Protect telemetry as a sensitive asset: **collect with clear purpose, minimize excess data, authenticate transport and identities, authorize read/query/export access, monitor usage, and guard pipeline integrity**. Threat modeling across trust boundaries preserves incident detection capability without creating new disclosure channels.
 
-**Tài liệu đọc thêm:** RFC 7011 (*Specification of the IP Flow Information Export (IPFIX) Protocol*), RFC 5424 (*The Syslog Protocol*), RFC 3411 (*SNMP Management Frameworks*); NIST SP 800-92 (*Guide to Computer Security Log Management*), NIST SP 800-207 (*Zero Trust Architecture*); OWASP *Logging Cheat Sheet*. Tính năng và trường dữ liệu thực tế phải đối chiếu với thiết bị, collector, nhà cung cấp cloud và chính sách tổ chức.
+**Further reading:** RFC 7011 (*Specification of the IP Flow Information Export (IPFIX) Protocol*), RFC 5424 (*The Syslog Protocol*), RFC 3411 (*SNMP Management Frameworks*); NIST SP 800-92 (*Guide to Computer Security Log Management*), NIST SP 800-207 (*Zero Trust Architecture*); OWASP *Logging Cheat Sheet*. Actual features and fields must be checked against specific devices, collectors, cloud providers, and organizational policies.

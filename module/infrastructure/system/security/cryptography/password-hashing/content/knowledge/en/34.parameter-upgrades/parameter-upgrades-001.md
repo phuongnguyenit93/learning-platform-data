@@ -1,98 +1,98 @@
-# Tăng work factor: nâng chi phí password hashing mà không làm quá tải hệ thống
+# Increasing Work Factor: Raising Password Hashing Cost Without Overloading the System
 
-**Chương:** Parameter upgrade  
-**Chủ đề:** Tăng work factor  
-**Phạm vi module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — nắm cách lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt và PBKDF2; thực hành salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+**Chapter:** Parameter upgrade  
+**Topic:** Increasing work factor  
+**Module scope:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — understand how to store and verify passwords securely against offline guessing threats, distinguish password hashing from general encryption; compare Argon2id, bcrypt, scrypt, and PBKDF2; practice salting, tuning computational cost, upgrading hashes, and protecting the login flow.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **work factor** là gì và vì sao phải tăng dần theo khả năng phần cứng, mô hình đe dọa và vòng đời tài khoản.
-2. Phân biệt cách điều chỉnh **Argon2id (memory/time/parallelism)**, **bcrypt (cost)**, **scrypt (N/r/p)** và **PBKDF2-HMAC (iterations/PRF)** mà không coi tất cả tham số là tương đương.
-3. Đo và chọn một cấu hình password KDF theo **độ trễ thực tế, p95/p99, mức sử dụng RAM/CPU, throughput và lượng request đồng thời**, thay vì sao chép số từ ví dụ.
-4. Lập chính sách **hash mới theo cấu hình hiện hành**, nhưng vẫn **xác minh hash cũ có kiểm soát** trong giai đoạn chuyển đổi.
-5. Áp dụng **verify → xét needs-rehash → tạo salt/hash mới → CAS update**, không tự sửa tham số trong encoded hash và không ghi đè password vừa được thay.
-6. Hiểu việc tăng work factor chỉ tăng chi phí **dò đoán mật khẩu ngoại tuyến**, không thay cho mật khẩu khó đoán, MFA/passkey, rate limiting hay bảo vệ database.
-7. Thiết kế quá trình rollout nhiều phiên bản, giám sát năng lực KDF, kiểm tra metadata bất thường và test các trường hợp race, downgrade và denial of service.
+1. Explain what a **work factor** is and why it must be gradually increased according to hardware capabilities, threat models, and account lifecycles.
+2. Distinguish how to tune **Argon2id (memory/time/parallelism)**, **bcrypt (cost)**, **scrypt (N/r/p)**, and **PBKDF2-HMAC (iterations/PRF)** without treating all parameters as equivalent.
+3. Measure and select a password KDF configuration based on **actual latency, p95/p99, RAM/CPU usage, throughput, and concurrent request volume**, rather than copying numbers from examples.
+4. Establish a policy to **hash new passwords with the current configuration**, while still **verifying legacy hashes in a controlled manner** during the transition period.
+5. Apply **verify → assess needs-rehash → generate new salt/hash → CAS update**, without manually editing parameters in encoded hashes and without overwriting recently changed passwords.
+6. Understand that increasing the work factor only increases the cost of **offline password guessing**, and does not replace hard-to-guess passwords, MFA/passkeys, rate limiting, or database protection.
+7. Design a multi-version rollout process, monitor KDF capacity, check for anomalous metadata, and test race, downgrade, and denial-of-service cases.
 
-## 1. Work factor là gì?
+## 1. What Is a Work Factor?
 
-**Work factor** là tập tham số xác định chi phí tính toán của một password-based key derivation function (**password KDF**) khi hệ thống tạo hoặc xác minh password verifier.
+A **work factor** is the set of parameters that determines the computational cost of a password-based key derivation function (**password KDF**) when the system creates or verifies a password verifier.
 
-Khi người dùng tạo mật khẩu:
+When a user creates a password:
 
 ~~~text
-password + salt ngẫu nhiên + KDF parameters
+password + random salt + KDF parameters
                  ↓
         Argon2id / scrypt / bcrypt / PBKDF2
                  ↓
         encoded password verifier
 ~~~
 
-Khi đăng nhập, server phải dùng **đúng thuật toán và tham số được lưu với verifier** để kiểm tra ứng viên mật khẩu. Một attacker có bản sao database verifier cũng cần thực hiện phép tính tương tự trên từng ứng viên. Vì vậy một KDF có chi phí phù hợp giúp tăng giá thành **mỗi lần thử mật khẩu ngoại tuyến**.
+Upon login, the server must use the **exact algorithm and parameters stored with the verifier** to check the candidate password. An attacker with a copy of the verifier database also needs to perform the same computation on each candidate. Therefore, an appropriately priced KDF increases the cost of **each offline password guessing attempt**.
 
-### Điều work factor có và không có
+### What Work Factor Does and Does Not Do
 
-| Công dụng | Work factor có giúp không? | Ghi chú |
+| Purpose | Does work factor help? | Notes |
 | --- | --- | --- |
-| Làm chậm thử từ điển trên DB hash bị lộ | **Có** | Đây là mục tiêu cốt lõi |
-| Làm tốn RAM trên phần cứng chuyên dụng | **Có với memory-hard KDF** | Argon2id/scrypt được thiết kế có yêu cầu bộ nhớ |
-| Làm hai account có cùng password tạo hash khác nhau | **Không tự nó** | Vai trò chính của **salt riêng** |
-| Biến password phổ biến thành bí mật có entropy cao | **Không** | Password vẫn dễ có trong từ điển |
-| Ngăn đối phương thử nhiều lần qua endpoint login | **Không đủ** | Cần rate limit và kiểm soát phiên |
-| Ngăn credential stuffing với password đã lộ | **Không đủ** | Password có thể đã đúng; MFA/passkey có ích |
-| Bảo vệ password plaintext đang ở log/RAM | **Không** | Cần data minimization, bảo vệ log và memory |
-| Thay thế mã hóa dữ liệu thông thường | **Không** | Password verifier không phải ciphertext giải mã được |
+| Slow down dictionary attacks on a leaked hash DB | **Yes** | This is the core goal |
+| Consume RAM on specialized hardware | **Yes, with memory-hard KDFs** | Argon2id/scrypt are designed with memory requirements |
+| Make two accounts with the same password produce different hashes | **Not by itself** | Primary role of a **unique salt** |
+| Turn a common password into a high-entropy secret | **No** | The password is still likely in dictionaries |
+| Prevent an adversary from trying many times via the login endpoint | **Not enough** | Requires rate limiting and session controls |
+| Prevent credential stuffing with leaked passwords | **Not enough** | The password may already be correct; MFA/passkeys help |
+| Protect plaintext passwords in logs/RAM | **No** | Requires data minimization, log and memory protection |
+| Replace general-purpose data encryption | **No** | A password verifier is not decryptable ciphertext |
 
-### Tại sao cần tăng theo thời gian?
+### Why Does It Need to Increase Over Time?
 
-Khả năng tính toán và các phương pháp thử mật khẩu của attacker có thể thay đổi. Một cấu hình được chọn khi ứng dụng ra mắt có thể không còn đáp ứng chính sách bảo mật mới. Tăng work factor là **một phần bảo trì bảo mật định kỳ**, giống nâng phiên bản thư viện hoặc xoay vòng secret; không phải thao tác làm một lần rồi quên.
+Attackers' computational capabilities and password-cracking methods can change. A configuration chosen when an application launches may no longer meet new security policies. Increasing the work factor is **a routine security maintenance task**, like upgrading library versions or rotating secrets; it is not a set-and-forget operation.
 
-Tuy vậy, **máy chủ cũng phải tính KDF khi người dùng đăng nhập**. Tăng cost không giới hạn có thể tự làm dịch vụ bị chậm hoặc bị từ chối dịch vụ. Mục tiêu là **tăng chi phí tấn công trong một ngân sách phục vụ hợp lý**.
+However, **the server must also compute the KDF when users log in**. Increasing cost without bounds can slow down your own service or cause denial of service. The goal is to **raise attack costs within a reasonable serving budget**.
 
-## 2. Work factor khác thuật toán và độ dài mật khẩu
+## 2. Work Factor Differs from Algorithm and Password Length
 
-Một ví dụ:
+An example:
 
 ~~~text
-Cùng password "passphrase-example" nhưng:
+Same password "passphrase-example" but:
 
 Hash A: bcrypt cost=10
 Hash B: bcrypt cost=12
 
-Hash B đắt hơn theo tham số bcrypt,
-nhưng cả hai vẫn xác minh cùng một bí mật đầu vào.
+Hash B is more expensive per bcrypt parameter,
+but both still verify the same input secret.
 
-Nếu bí mật đó đã bị attacker biết,
-tăng cost không làm attacker "quên" password.
+If that secret is already known to the attacker,
+increasing cost does not make the attacker "forget" the password.
 ~~~
 
-Cần tách bốn yếu tố:
+Four factors must be separated:
 
-1. **Chất lượng password:** một passphrase ngẫu nhiên hoặc không dễ đoán tạo ra ít ứng viên khả thi hơn password phổ biến.
-2. **Salt riêng:** làm từng verifier khác nhau và cản trở reuse các bảng băm tính sẵn.
-3. **KDF scheme:** Argon2id, scrypt, bcrypt hoặc PBKDF2 có mô hình chi phí và đặc tính chống phần cứng chuyên dụng khác nhau.
-4. **Work factor:** tham số bên trong scheme quyết định giá của mỗi phép thử.
+1. **Password quality:** a random or hard-to-guess passphrase yields fewer viable candidates than a common password.
+2. **Unique salt:** makes each verifier distinct and prevents reuse of precomputed hash tables.
+3. **KDF scheme:** Argon2id, scrypt, bcrypt, or PBKDF2 have different cost models and resistance properties against specialized hardware.
+4. **Work factor:** parameters within a scheme that determine the cost of each attempt.
 
-Một chính sách mạnh cần kết hợp cả bốn. Dùng SHA-256 một vòng với một salt dài **không tương đương** Argon2id được cấu hình đúng. Ngược lại, đặt Argon2id với memory cost rất cao cũng không sửa được việc người dùng tái sử dụng password từng bị lộ ở nơi khác.
+A strong policy needs to combine all four. Using single-round SHA-256 with a long salt **is not equivalent** to properly configured Argon2id. Conversely, setting Argon2id with a very high memory cost will not fix users reusing passwords leaked elsewhere.
 
-### Work factor không phải “số vòng hash” chung cho mọi KDF
+### Work Factor Is Not a Universal "Hash Rounds" Across All KDFs
 
-Nhiều KDF có tên tham số khác nhau:
+Different KDFs have different parameter names:
 
-| KDF | Tham số chính | Đặc tính |
+| KDF | Primary parameters | Characteristics |
 | --- | --- | --- |
-| **Argon2id** | m, t, p | Memory-hard; m là bộ nhớ, t là số pass, p là mức song song |
-| **scrypt** | N, r, p | Memory-hard; N/r/p ảnh hưởng bộ nhớ và lượng công việc |
-| **bcrypt** | cost/log rounds | Work tăng gần theo lũy thừa hai của cost |
-| **PBKDF2-HMAC** | iterations, PRF | CPU-bound theo số vòng và HMAC được chọn |
+| **Argon2id** | m, t, p | Memory-hard; m is memory, t is number of passes, p is parallelism |
+| **scrypt** | N, r, p | Memory-hard; N/r/p affect memory and amount of work |
+| **bcrypt** | cost/log rounds | Work increases roughly exponentially with cost |
+| **PBKDF2-HMAC** | iterations, PRF | CPU-bound based on iteration count and chosen HMAC |
 
-Không thể nói “Argon2id t=3 tương đương PBKDF2 3 vòng”, hay “bcrypt cost=12 tương đương scrypt N=4096” chỉ dựa trên những con số. Cần đánh giá **toàn cấu hình và môi trường tấn công**.
+You cannot claim "Argon2id t=3 is equivalent to 3 rounds of PBKDF2", or "bcrypt cost=12 is equivalent to scrypt N=4096" based solely on those numbers. You must evaluate **the entire configuration and the attack environment**.
 
-## 3. Tăng work factor giúp chống offline guessing như thế nào?
+## 3. How Does Increasing the Work Factor Protect Against Offline Guessing?
 
-Giả sử database password verifier bị lộ. Attacker có thể lấy:
+Suppose the password verifier database is leaked. An attacker can obtain:
 
 ~~~text
 account_id
@@ -102,178 +102,178 @@ work-factor parameters
 encoded password hash
 ~~~
 
-Những dữ liệu này thường đủ để thử một password candidate **ngoài ứng dụng**. Attacker không cần gọi login API, nên rate limit và MFA challenge của máy chủ **không chạy trên phần cứng attacker**.
+This data is usually sufficient to test a password candidate **outside the application**. The attacker does not need to call the login API, so the server's rate limits and MFA challenges **do not run on the attacker's hardware**.
 
-### Minh họa chi phí
+### Cost Illustration
 
-Nếu một thuật toán yêu cầu khối lượng công việc gấp khoảng hai lần cho mỗi candidate, với cùng hệ thống thực thi và cùng điều kiện, ngân sách thử mật khẩu có thể giảm tương ứng. Tuy nhiên:
+If an algorithm requires roughly twice the work per candidate, under the same execution system and conditions, the password-guessing budget can drop proportionally. However:
 
-- Attacker có thể tối ưu code hoặc dùng nhiều GPU/ASIC.
-- Memory-hard KDF tạo rào cản RAM/băng thông bộ nhớ, nhưng không triệt tiêu hoàn toàn lợi thế phần cứng.
-- Chi phí không tỷ lệ tuyệt đối trong mọi implementation và số lượng core.
-- Một password rất phổ biến vẫn có thể bị đoán ở vài candidate đầu tiên.
+- Attackers can optimize code or use many GPUs/ASICs.
+- Memory-hard KDFs create a RAM/memory-bandwidth barrier, but do not completely eliminate hardware advantages.
+- Cost does not scale strictly proportionally across all implementations and core counts.
+- A very common password can still be guessed among the first few candidates.
 
-Do đó, **tăng work factor làm tấn công tốn hơn, không biến offline guessing thành bất khả thi**.
+Therefore, **increasing the work factor makes attacks more expensive, not impossible**.
 
-### Vì sao tăng cost có tác động lên cả defender?
+### Why Does Increasing Cost Also Impact the Defender?
 
-Với mỗi lần đăng nhập password hợp lệ về format, server thường phải chạy một phép verify KDF. Nếu chi phí mỗi phép tăng, CPU/RAM/độ trễ và số request đồng thời cũng thay đổi.
+For each format-valid password login attempt, the server usually must run one KDF verification. If the cost per operation increases, CPU/RAM/latency and concurrent request capacity also change.
 
 ~~~text
-Tấn công offline:
-  attacker trả giá cho mỗi candidate → tăng KDF cost là có lợi
+Offline attack:
+  attacker pays the price per candidate → increasing KDF cost is beneficial
 
-Đăng nhập online:
-  server trả giá cho mỗi lần verify → phải có capacity budget
+Online login:
+  server pays the price per verification → must have a capacity budget
 ~~~
 
-Điều này dẫn tới một quy tắc quan trọng: **mọi lần nâng work factor đều cần benchmark và kế hoạch vận hành**.
+This leads to an important rule: **every work factor increase requires benchmarking and an operational plan**.
 
-## 4. Argon2id: tăng m, t hay p?
+## 4. Argon2id: Increase m, t, or p?
 
-**Argon2id** kết hợp các đặc tính của Argon2i và Argon2d; đây thường là lựa chọn ưu tiên cho password hashing mới khi có thư viện và năng lực phù hợp.
+**Argon2id** combines properties of Argon2i and Argon2d; it is usually the preferred choice for new password hashing when libraries and capacity are suitable.
 
-Một encoded hash có thể có dạng:
+An encoded hash may look like:
 
 ~~~text
 $argon2id$v=19$m=65536,t=3,p=1$<salt>$<hash>
 ~~~
 
-Các giá trị chỉ để minh họa:
+Values are for illustration only:
 
 - **argon2id:** variant.
-- **v=19:** phiên bản thuật toán trong PHC string.
-- **m=65536:** memory cost tính bằng **KiB** theo format/Argon2 API thông dụng, tương đương khoảng **64 MiB**.
-- **t=3:** time cost, số pass theo định nghĩa thuật toán.
+- **v=19:** algorithm version in the PHC string.
+- **m=65536:** memory cost in **KiB** per common format/Argon2 API, equivalent to about **64 MiB**.
+- **t=3:** time cost, number of passes as defined by the algorithm.
 - **p=1:** parallelism/lanes.
-- **salt/hash:** các giá trị được encode; placeholder trong ví dụ không phải hash có thể verify.
+- **salt/hash:** encoded values; placeholders in the example are not verifiable hashes.
 
-### Vai trò từng tham số
+### Role of Each Parameter
 
-| Tham số | Nếu tăng thì thường xảy ra điều gì? | Rủi ro |
+| Parameter | What usually happens if increased? | Risks |
 | --- | --- | --- |
-| **m — memory** | Nâng nhu cầu bộ nhớ và băng thông bộ nhớ của phép thử | Cạn RAM khi nhiều KDF cùng chạy |
-| **t — time** | Tăng công việc trên cùng bộ nhớ; thường tăng thời gian verify | Latency và CPU cao hơn |
-| **p — parallelism** | Thay cách phân chia công việc giữa các lanes/threads | Không đồng nghĩa trực tiếp với “bảo mật gấp p lần”; tăng áp lực scheduler |
-| **hash length** | Thay chiều dài output | Không phải núm điều chỉnh chính để chống guessing |
-| **salt length** | Thay kích thước salt | Không thay cho m/t; salt cần đủ ngẫu nhiên và riêng |
-| **version** | Chọn phiên bản thuật toán | Không phải tham số tăng dần tùy ý |
+| **m — memory** | Raises memory and memory-bandwidth demands per attempt | RAM exhaustion when many KDFs run concurrently |
+| **t — time** | Increases work over the same memory; usually increases verify time | Higher latency and CPU usage |
+| **p — parallelism** | Changes how work is split across lanes/threads | Does not directly mean "p times more secure"; increases scheduler pressure |
+| **hash length** | Changes output length | Not the primary knob for resisting guessing |
+| **salt length** | Changes salt size | Does not replace m/t; salt must be sufficiently random and unique |
+| **version** | Selects algorithm version | Not a parameter to increment arbitrarily |
 
-**Không tự tăng p để làm hash “mạnh hơn”.** Parallelism ảnh hưởng cách chạy và khả năng dùng core. Nếu được cấu hình không hợp với máy, nó có thể làm throughput hệ thống thấp hơn hoặc tạo cạnh tranh tài nguyên.
+**Do not blindly increase p to make a hash "stronger".** Parallelism affects execution layout and core utilization. If configured poorly for the machine, it can lower system throughput or cause resource contention.
 
-### Ví dụ mức chi phí
+### Cost Level Example
 
 ~~~text
-Cấu hình cũ:
+Old configuration:
   Argon2id m=32768 KiB, t=2, p=1
 
-Cấu hình minh họa mới:
+Illustrative new configuration:
   Argon2id m=65536 KiB, t=3, p=1
 ~~~
 
-Ở đây memory cost tăng từ khoảng 32 MiB lên 64 MiB và số pass tăng từ 2 lên 3. Điều đó **không cho phép khẳng định tổng chi phí chính xác tăng 3 lần** trên mọi CPU; phải đo.
+Here memory cost increases from about 32 MiB to 64 MiB and passes increase from 2 to 3. That **does not allow claiming the total cost increases by exactly 3×** on every CPU; it must be measured.
 
-### Nên tăng m hay t trước?
+### Should m or t Be Increased First?
 
-Không có thứ tự chung cho mọi hệ thống. Nên tham khảo khuyến nghị đang có hiệu lực từ nguồn uy tín, lựa chọn cấu hình đáp ứng mô hình tấn công và đo trên hạ tầng thực.
+There is no universal order for every system. Consult current recommendations from authoritative sources, choose a configuration that fits the threat model, and measure on real infrastructure.
 
-Một hướng đánh giá:
+One evaluation approach:
 
-1. Xác định ngân sách RAM/worker và số KDF đồng thời.
-2. Xác định mục tiêu độ trễ và throughput khi tải cao.
-3. Đề xuất một số **tuple m/t/p** được phê duyệt, không cho client hoặc DB record tùy chọn bất kỳ.
-4. Benchmark tất cả tuple với đúng thư viện và phần cứng.
-5. Chọn cấu hình có chi phí attacker cao nhưng nằm trong SLO của defender.
-6. Lưu tuple đầy đủ vào verifier và policy version.
+1. Determine the RAM budget per worker and concurrent KDF count.
+2. Determine latency and throughput targets under high load.
+3. Propose a small set of approved **m/t/p tuples**, rather than letting clients or DB records pick arbitrary ones.
+4. Benchmark all tuples with the exact target library and hardware.
+5. Choose a configuration with high attacker cost that fits within the defender's SLO.
+6. Record the full tuple in the verifier and policy version.
 
-Không dựa vào một benchmark trên laptop cá nhân rồi áp dụng nguyên xi lên server chia sẻ CPU/memory trong container.
+Do not rely on a single benchmark on a personal laptop and apply the numbers directly to containers sharing CPU/memory on a server.
 
-## 5. Bcrypt: cost tăng theo lũy thừa
+## 5. Bcrypt: Cost Increases Exponentially
 
-Với **bcrypt**, trường cost thường được mã hóa trong prefix:
+With **bcrypt**, the cost field is typically encoded in the prefix:
 
 ~~~text
 $2b$12$<encoded-salt-and-hash>
      └─ cost=12
 ~~~
 
-Mỗi lần tăng cost thêm 1 thường **gần như nhân đôi** lượng công việc lõi của bcrypt trong cùng implementation. Đây không phải cam kết latency đúng gấp đôi ở mọi máy vì còn overhead, scheduling và concurrency.
+Each increment of cost by 1 typically **roughly doubles** the core work of bcrypt within the same implementation. This is not a guarantee of exact double latency on every machine due to overhead, scheduling, and concurrency.
 
-Ví dụ:
+Example:
 
-| Cost | Lượng công việc tương đối so với cost 10 |
+| Cost | Relative work compared to cost 10 |
 | --- | ---: |
 | 10 | 1× |
-| 11 | Khoảng 2× |
-| 12 | Khoảng 4× |
-| 13 | Khoảng 8× |
-| 14 | Khoảng 16× |
+| 11 | About 2× |
+| 12 | About 4× |
+| 13 | About 8× |
+| 14 | About 16× |
 
-Tỷ lệ chỉ minh họa quan hệ tham số; đừng chuyển bảng này thành cam kết số mili giây.
+The ratios only illustrate parameter scaling; do not turn this table into millisecond guarantees.
 
-### Vì sao tăng cost có thể ảnh hưởng mạnh tới login?
+### Why Can Increasing Cost Strongly Impact Login?
 
-Nếu trong môi trường đo một phép verify cost=12 có độ trễ nhất định, tăng lên 13 có thể làm server phải dùng gần gấp đôi công việc cho mỗi lần thử. Với lượng đăng nhập cao, hàng đợi và p99 latency có thể tăng mạnh hơn tỷ lệ trên do CPU tranh chấp.
+If in a measured environment a cost=12 verification has a certain latency, increasing to 13 can require nearly double the work per attempt on the server. Under high login volume, queuing and p99 latency can grow steeper than that ratio due to CPU contention.
 
-### Lưu ý đặc biệt: 72 byte
+### Special Note: 72 Bytes
 
-Nhiều triển khai bcrypt lịch sử chỉ sử dụng **72 byte đầu tiên** của password. Một số thư viện hiện đại có thể từ chối password dài hơn thay vì tự cắt.
+Many historical bcrypt implementations only use the **first 72 bytes** of a password. Some modern libraries may reject longer passwords instead of silently truncating them.
 
-**Cost cao hơn không sửa lỗi truncation.** Nếu một hash legacy chỉ xác minh prefix 72 byte, người dùng nhập ứng viên 100 byte và bcrypt báo đúng thì suffix có thể chưa được kiểm tra. Không rehash toàn bộ 100 byte thành Argon2id như thể suffix đã được xác minh; cần xử lý legacy bằng step-up hoặc đặt mật khẩu mới an toàn.
+**Higher cost does not fix truncation.** If a legacy hash only verified a 72-byte prefix, and a user enters a 100-byte candidate and bcrypt reports a match, the suffix may never have been checked. Do not rehash the full 100 bytes into Argon2id as if the suffix had been verified; handle legacy cases via step-up or setting a new password safely.
 
-Với hệ thống mới, ưu tiên password KDF phù hợp passphrase dài, đặc biệt Argon2id hoặc scrypt khi có thể.
+For new systems, prefer a password KDF suited for long passphrases, especially Argon2id or scrypt when feasible.
 
-## 6. Scrypt: điều chỉnh N, r, p
+## 6. Scrypt: Tuning N, r, p
 
-**scrypt** là password KDF memory-hard, thường có các tham số:
+**scrypt** is a memory-hard password KDF, typically taking parameters:
 
-- **N:** CPU/memory cost parameter, thường phải là lũy thừa của 2 lớn hơn 1.
+- **N:** CPU/memory cost parameter, usually must be a power of 2 greater than 1.
 - **r:** block-size parameter.
 - **p:** parallelization parameter.
-- **salt:** ngẫu nhiên riêng.
-- **dkLen:** độ dài derived key.
+- **salt:** unique random value.
+- **dkLen:** derived key length.
 
-Một ước lượng thường dùng cho bộ nhớ làm việc lõi là:
+A common approximation for core working memory is:
 
 ~~~text
 Memory ≈ 128 × N × r bytes
 ~~~
 
-Đây là **ước lượng**, không bao gồm mọi overhead, buffer và sự khác biệt implementation. **p** ảnh hưởng tổng lượng công việc và khả năng song song, nhưng không nên tự giả định cứ tăng p là peak memory tăng tuyến tính trong mọi thư viện.
+This is an **approximation**, excluding overhead, buffers, and implementation differences. **p** affects total work and parallelization capability, but you should not assume increasing p increases peak memory linearly across all libraries.
 
-### Ví dụ
+### Example
 
 ~~~text
-Cấu hình A:
+Configuration A:
   N = 2^14
   r = 8
   p = 1
   Core memory ≈ 128 × 16384 × 8 = 16 MiB
 
-Cấu hình B:
+Configuration B:
   N = 2^15
   r = 8
   p = 1
   Core memory ≈ 32 MiB
 ~~~
 
-Tăng N có thể tăng chi phí bộ nhớ và công việc, nhưng latency thực tế phải đo trên đúng provider/API.
+Increasing N can raise memory and work cost, but actual latency must be measured on the exact provider/API.
 
-### Những điều cần kiểm tra
+### Things to Check
 
-1. **N/r/p có hợp lệ** theo thư viện và đặc tả không?
-2. Thư viện có **maxmem hoặc memory limit** không, và giới hạn đó tính thế nào?
-3. Có đủ RAM khi nhiều request chạy scrypt đồng thời?
-4. Mức độ CPU/memory của từng môi trường có khác nhau không?
-5. Record lưu **N/r/p, salt, dkLen và scheme version** rõ ràng chưa?
-6. Có giới hạn cost **trước khi gọi scrypt** để ngăn record hỏng ép cấp phát không?
-7. Nếu đang đổi N/r/p, có kế hoạch verify legacy rồi rehash không?
+1. Are **N/r/p valid** per the library and specification?
+2. Does the library have a **maxmem or memory limit**, and how is that limit calculated?
+3. Is there enough RAM when many requests run scrypt concurrently?
+4. Do CPU/memory levels differ across environments?
+5. Does the record clearly store **N/r/p, salt, dkLen, and scheme version**?
+6. Are costs bounded **before calling scrypt** to prevent a malformed record from forcing huge allocations?
+7. If changing N/r/p, is there a plan to verify legacy records and rehash?
 
-**Không so sánh trực tiếp N của scrypt với memory_cost của Argon2id.** Các thuật toán có cấu trúc khác nhau, cần benchmark và chính sách dựa trên mô hình tấn công.
+**Do not directly compare scrypt's N with Argon2id's memory_cost.** The algorithms have different structures; benchmarking and policy must be grounded in the threat model.
 
-## 7. PBKDF2-HMAC: tăng iterations và chọn PRF
+## 7. PBKDF2-HMAC: Increasing Iterations and Choosing PRF
 
-**PBKDF2-HMAC** dẫn xuất khóa bằng cách lặp một hàm giả ngẫu nhiên (thường HMAC) nhiều lần:
+**PBKDF2-HMAC** derives a key by iterating a pseudorandom function (typically HMAC) many times:
 
 ~~~text
 PBKDF2-HMAC(
@@ -285,100 +285,100 @@ PBKDF2-HMAC(
 ) → derived key
 ~~~
 
-Điều chỉnh chính thường là **iterations**. Với cùng HMAC/độ dài output và môi trường, tăng iterations thường tăng lượng công việc gần tương ứng; độ trễ thực vẫn phụ thuộc provider, CPU, concurrency và overhead.
+The primary adjustment is usually **iterations**. With the same HMAC/output length and environment, increasing iterations typically scales work roughly proportionally; actual latency still depends on provider, CPU, concurrency, and overhead.
 
-**PRF** là một phần của scheme. PBKDF2-HMAC-SHA256 và PBKDF2-HMAC-SHA512 **không phải cùng một verifier** và không thể chuyển bằng cách sửa tên PRF trong DB.
+**PRF** is part of the scheme. PBKDF2-HMAC-SHA256 and PBKDF2-HMAC-SHA512 **are not the same verifier** and cannot be converted by changing the PRF name in the DB.
 
-### Ví dụ
+### Example
 
 ~~~text
 Legacy:
   PBKDF2-HMAC-SHA256
   iterations = 200000
 
-Target minh họa:
+Illustrative target:
   PBKDF2-HMAC-SHA256
   iterations = 600000
 
-Salt mới + KDF chạy lại sau khi password được verify.
+Fresh salt + KDF re-run after password is verified.
 ~~~
 
-Các số chỉ là ví dụ minh họa; không tuyên bố đây là mức tối thiểu hiện hành. Đối với môi trường có yêu cầu tuân thủ, cần xác minh **provider, mode, phiên bản và cấu hình** được công nhận thực tế, không suy ra chứng nhận chỉ từ tên “PBKDF2”.
+Numbers are illustrative examples only; do not claim these as current minimums. For environments with compliance requirements, verify the **provider, mode, version, and configuration** actually approved, rather than assuming certification solely from the name "PBKDF2".
 
-### PBKDF2 không giống memory-hard KDF
+### PBKDF2 Is Not Like Memory-Hard KDFs
 
-Tăng iterations làm tăng CPU work, nhưng PBKDF2 không có đặc tính yêu cầu bộ nhớ như Argon2id/scrypt. Khi có khả năng chọn thuật toán, phải cân nhắc điều này trong threat model về GPU/ASIC. Nếu môi trường có ràng buộc không dùng Argon2id/scrypt, PBKDF2-HMAC vẫn cần iterations phù hợp, salt và defense-in-depth.
+Increasing iterations raises CPU work, but PBKDF2 lacks the memory requirements of Argon2id/scrypt. When algorithm selection is possible, weigh this in the GPU/ASIC threat model. If environmental constraints prevent using Argon2id/scrypt, PBKDF2-HMAC still needs appropriate iterations, salting, and defense-in-depth.
 
-## 8. Không thể chuyển đổi work factor bằng một con số chung
+## 8. Work Factor Cannot Be Converted via a Single Common Number
 
-Một bảng so sánh:
+Comparison table:
 
-| Yêu cầu | Argon2id | bcrypt | scrypt | PBKDF2-HMAC |
+| Requirement | Argon2id | bcrypt | scrypt | PBKDF2-HMAC |
 | --- | --- | --- | --- | --- |
-| Nâng chi phí CPU | Tăng t và/hoặc cấu hình tổng thể | Tăng cost | Điều chỉnh N/r/p | Tăng iterations |
-| Nâng độ khó bộ nhớ | Tăng m có kiểm soát | Không memory-hard theo kiểu Argon2id | Tăng N/r phù hợp | Không có núm memory-hard tương đương |
-| Cần version/scheme | Variant + v + m/t/p | Prefix + cost | Scheme + N/r/p | PRF + iterations |
-| Verify legacy | Đọc metadata cũ | Prefix/cost cũ được duyệt | Tham số cũ được duyệt | PRF/iterations cũ |
-| Resource DoS khi metadata bất thường | RAM/CPU có thể tăng mạnh | CPU cao | RAM/CPU cao | CPU cao |
-| Có thể chỉ sửa tham số trong DB? | **Không** | **Không** | **Không** | **Không** |
+| Raise CPU cost | Increase t and/or overall config | Increase cost | Tune N/r/p | Increase iterations |
+| Raise memory difficulty | Controlled increase of m | Not memory-hard like Argon2id | Appropriately increase N/r | No equivalent memory-hard knob |
+| Requires version/scheme | Variant + v + m/t/p | Prefix + cost | Scheme + N/r/p | PRF + iterations |
+| Legacy verification | Read old metadata | Approved legacy prefix/cost | Approved legacy parameters | Legacy PRF/iterations |
+| Resource DoS on anomalous metadata | RAM/CPU can spike sharply | High CPU | High RAM/CPU | High CPU |
+| Can only edit parameter in DB? | **No** | **No** | **No** | **No** |
 
-**Tăng work factor** không nhất thiết nghĩa tăng đúng một field. Một chính sách có thể đồng thời chuyển **scheme** và **tham số**: chẳng hạn bcrypt legacy → Argon2id hiện hành. Đây là migration có kiểm soát, không phải một phép sửa encoded hash.
+**Increasing the work factor** does not necessarily mean incrementing a single field. A policy can simultaneously change both **scheme** and **parameters**: for example, legacy bcrypt → current Argon2id. That is a controlled migration, not an in-place edit of an encoded hash.
 
-## 9. Chọn mục tiêu bằng benchmark, không bằng cảm giác
+## 9. Choose Targets by Benchmarking, Not Intuition
 
-Trước khi nâng work factor, nhóm kỹ thuật cần xác định:
+Before raising the work factor, the engineering team needs to determine:
 
-- **Threat model:** attacker có thể có DB dump? dùng GPU/ASIC? credential stuffing hay password spraying?
-- **Khối lượng hợp lệ:** peak logins/s, signup/s, password reset, password change và migration.
-- **SLO/UX:** độ trễ đăng nhập có thể chấp nhận; chú ý p95/p99 chứ không chỉ trung bình.
-- **Năng lực phần cứng:** CPU cores, RAM per container, CPU throttling, shared hosts.
-- **Concurrency:** bao nhiêu KDF verify/create cùng lúc và yêu cầu nào phải được queue?
-- **Chi phí vận hành:** tăng worker, số máy, giới hạn KMS/secret manager, dự phòng.
-- **Ràng buộc tuân thủ:** thuật toán/provider và chính sách tham số được phê duyệt.
-- **Khả năng tiếp cận:** người dùng mạng yếu hoặc thiết bị chậm có thể chịu thêm latency nếu KDF chạy client-side hay network round trips tăng.
+- **Threat model:** could an attacker get a DB dump? Use GPUs/ASICs? Credential stuffing or password spraying?
+- **Legitimate volume:** peak logins/s, signups/s, password resets, password changes, and migrations.
+- **SLO/UX:** acceptable login latency; pay attention to p95/p99, not just averages.
+- **Hardware capacity:** CPU cores, RAM per container, CPU throttling, shared hosts.
+- **Concurrency:** how many KDF verify/create operations run simultaneously and which requests must be queued?
+- **Operational cost:** adding workers, machine count, KMS/secret manager limits, headroom.
+- **Compliance constraints:** approved algorithms/providers and parameter policies.
+- **Accessibility:** users on weak networks or slow devices may experience additional latency if KDF runs client-side or network round trips increase.
 
-### Những phép đo tối thiểu
+### Minimum Measurements
 
-| Chỉ số | Lý do |
+| Metric | Reason |
 | --- | --- |
-| **p50 verify latency** | Trải nghiệm phổ biến |
-| **p95/p99 verify latency** | Đuôi phân phối khi tải cao |
-| **p95/p99 full login latency** | KDF không phải bước duy nhất |
-| **Peak RSS/working set** | Argon2id/scrypt có thể chiếm nhiều RAM |
-| **KDF in-flight / queue depth** | Phát hiện nghẽn trước khi hết RAM |
-| **CPU saturation / throttling** | Cost tăng có thể làm dịch vụ chậm phi tuyến |
-| **Throughput verify/s** | Năng lực phục vụ tải đăng nhập |
-| **Timeout/error rate** | Mất khả dụng khi cost tăng |
-| **Instance-level variation** | Các node phần cứng khác nhau có kết quả khác |
-| **Rate-limit outcome** | Chiến dịch online guessing có thể thay đổi tải KDF |
+| **p50 verify latency** | Typical user experience |
+| **p95/p99 verify latency** | Distribution tail under high load |
+| **p95/p99 full login latency** | KDF is not the only step |
+| **Peak RSS/working set** | Argon2id/scrypt can consume significant RAM |
+| **KDF in-flight / queue depth** | Detect bottlenecks before running out of RAM |
+| **CPU saturation / throttling** | Higher cost can slow the service nonlinearly |
+| **Verify throughput/s** | Capacity to serve login traffic |
+| **Timeout/error rate** | Availability loss when cost rises |
+| **Instance-level variation** | Different hardware nodes yield different results |
+| **Rate-limit outcome** | Online guessing campaigns can alter KDF load |
 
-Một benchmark **single-thread** không phản ánh đúng hệ thống với nhiều người dùng đồng thời. Phải thử nhiều cấu hình trong **điều kiện tải gần production**, có an toàn và giới hạn rõ.
+A **single-thread** benchmark does not accurately reflect a system with many concurrent users. Multiple configurations must be tested under **production-like load conditions**, safely and with clear bounds.
 
-## 10. Ví dụ lập ngân sách RAM và concurrency
+## 10. Example RAM and Concurrency Budgeting
 
-Giả sử một ứng dụng thử cấu hình Argon2id có memory cost **64 MiB** cho một verify. Một phép tính sơ bộ:
+Suppose an application tests an Argon2id configuration with a memory cost of **64 MiB** per verification. A rough calculation:
 
 ~~~text
 Concurrent KDF = 12
 Memory cost per KDF = 64 MiB
 
-Working memory sơ bộ:
+Rough working memory:
   12 × 64 MiB = 768 MiB
 ~~~
 
-**768 MiB chưa phải tổng RAM process.** Còn có:
+**768 MiB is not total process RAM.** There is also:
 
 - Python/JVM/Node runtime.
 - HTTP request/response buffers.
 - DB client/cache.
 - Stack, thread, native-library overhead.
 - Memory fragmentation.
-- Logging, monitoring và tác vụ khác.
-- Safety margin trước OOM kill.
+- Logging, monitoring, and other tasks.
+- Safety margin before OOM kill.
 
-Nếu container chỉ có 1 GiB RAM, cấu hình 12 verify Argon2id đồng thời có thể **quá sát giới hạn**. Đừng suy ra “1 GiB/64 MiB = 16 request an toàn” rồi cho chạy 16 request ngay.
+If a container only has 1 GiB RAM, running 12 concurrent Argon2id verifications can be **too close to the limit**. Do not infer "1 GiB / 64 MiB = 16 safe requests" and immediately allow 16 concurrent requests.
 
-### Một công thức gần đúng
+### An Approximate Formula
 
 ~~~text
 KDF memory budget ≈
@@ -391,136 +391,136 @@ max_inflight_by_memory ≲
   floor(KDF memory budget / memory_per_KDF_with_overhead)
 ~~~
 
-Công thức chỉ là hướng lập kế hoạch. Concurrency thực còn bị giới hạn bởi **CPU cores, latency và throughput**, nên không được chọn theo RAM một mình.
+The formula is only a planning guide. Actual concurrency is also constrained by **CPU cores, latency, and throughput**, so do not choose based on RAM alone.
 
-### Độ trễ tăng làm hàng đợi tăng
+### Increased Latency Increases Queue Depth
 
-Nếu lượng request tới tăng hoặc thời gian phục vụ KDF dài hơn, số request đang đợi có thể tăng. Điều này có thể làm p99 xấu đi mạnh ngay cả khi RAM chưa cạn.
+If incoming request volume rises or KDF service time lengthens, the number of waiting requests can grow. This can severely degrade p99 even before RAM is exhausted.
 
-Cần:
+Needed:
 
-1. **Semaphore/pool** cho KDF đồng thời.
-2. Queue **có giới hạn** và timeout rõ.
-3. Reject/backpressure khi quá tải, không chờ vô hạn.
-4. Source/account/global rate limits **trước** khi tính KDF.
-5. Theo dõi pressure để chỉnh cost hoặc capacity theo quy trình có kiểm soát.
+1. **Semaphore/pool** for concurrent KDFs.
+2. **Bounded** queue with explicit timeouts.
+3. Reject/backpressure on overload, without waiting indefinitely.
+4. Source/account/global rate limits **before** computing KDF.
+5. Monitor pressure to adjust cost or capacity through a controlled process.
 
-**Đừng giải quyết quá tải bằng cách tự động hạ work factor cho password hash mới trong lúc tấn công.** Điều đó khiến security posture phụ thuộc vào trạng thái tải và có thể tạo cửa sổ hạ cấp khó phát hiện.
+**Do not resolve overload by dynamically lowering the work factor for new password hashes during an attack.** Doing so makes security posture depend on load state and can create hard-to-detect downgrade windows.
 
-## 11. Quy trình tăng work factor qua các giai đoạn
+## 11. Phased Process for Increasing Work Factor
 
-Một quy trình an toàn có thể được chia thành:
+A safe process can be divided into:
 
-### Giai đoạn A — Kiểm kê hiện trạng
+### Phase A — Inventory Current State
 
-- Thống kê các scheme đang lưu: Argon2id, bcrypt, scrypt, PBKDF2.
-- Thu thập **phân bố cost** và số record theo các profile, không lấy plaintext password.
-- Xác định Unicode input profile, pepper version và library/provider version liên quan.
-- Nhận diện hash malformed, unknown prefix, tham số vượt giới hạn hoặc legacy đặc biệt.
-- Phân loại tài khoản đang hoạt động và tài khoản lâu không đăng nhập.
+- Count stored schemes: Argon2id, bcrypt, scrypt, PBKDF2.
+- Collect **cost distributions** and record counts by profile, without reading plaintext passwords.
+- Identify Unicode input profiles, pepper versions, and relevant library/provider versions.
+- Identify malformed hashes, unknown prefixes, out-of-bounds parameters, or special legacy records.
+- Classify active accounts versus long-dormant accounts.
 
-### Giai đoạn B — Định nghĩa mục tiêu
+### Phase B — Define the Target
 
-- Chọn thuật toán tạo mới theo chính sách.
-- Xác định tuple work factor đã benchmark trên phần cứng thật.
-- Định nghĩa **policy ID** có version, ví dụ password-kdf-policy-v3.
-- Phân biệt **allowed for verify** và **allowed for create**.
-- Quy định trường hợp **không được tự động downgrade**.
-- Quy định thời hạn và cơ chế xử lý hash legacy.
+- Choose the creation algorithm per policy.
+- Determine the work factor tuple benchmarked on real hardware.
+- Define a versioned **policy ID**, e.g. password-kdf-policy-v3.
+- Distinguish **allowed for verify** from **allowed for create**.
+- Specify cases where **automatic downgrade is forbidden**.
+- Define timelines and mechanisms for handling legacy hashes.
 
-### Giai đoạn C — Kiểm thử và rollout
+### Phase C — Testing and Rollout
 
-- Chạy benchmark p50/p95/p99 với nhiều tải đồng thời.
-- Giới hạn KDF concurrency, queue và resource bounds.
-- Nâng khả năng **verify format/cost mới trên mọi node cần thiết**.
-- Sau đó mới bật **tạo hash mới** cho signup/change/reset.
-- Bật **rehash on successful authentication** theo batch/canary.
-- Giám sát authentication failures, RAM, CPU, CAS conflicts, rehash loops.
+- Benchmark p50/p95/p99 across multiple concurrency levels.
+- Bound KDF concurrency, queues, and resource limits.
+- Roll out **verification capability for the new format/cost across all required nodes**.
+- Only then enable **creating new hashes** for signup/change/reset.
+- Enable **rehash on successful authentication** in batches/canary.
+- Monitor authentication failures, RAM, CPU, CAS conflicts, and rehash loops.
 
-### Giai đoạn D — Hoàn tất migration
+### Phase D — Complete Migration
 
-- Tiếp tục xác minh legacy hash theo allowlist có hạn.
-- Hỗ trợ tài khoản lâu không đăng nhập qua reset/khôi phục được bảo vệ.
-- Theo dõi tỷ lệ legacy giảm và kế hoạch loại bỏ scheme cũ.
-- Không xóa code verify legacy cho tới khi dữ liệu và các nhánh hỗ trợ đã được xử lý.
-- Cập nhật runbook, monitoring, dependency và kiến thức đội hỗ trợ.
+- Continue verifying legacy hashes under a time-bounded allowlist.
+- Support long-dormant accounts via protected reset/recovery.
+- Track declining legacy ratios and plan legacy scheme retirement.
+- Do not delete legacy verify code until data and support branches are handled.
+- Update runbooks, monitoring, dependencies, and support team knowledge.
 
-Không cần thực hiện từng bước theo số ngày cố định. Mỗi tổ chức chọn cadence phù hợp; **mục đích là không tạo hash mà các node cũ không thể đọc** và không làm người dùng hợp lệ bị khóa.
+Each step does not need a fixed number of days. Each organization picks a suitable cadence; **the objective is to avoid creating hashes that older nodes cannot read** and avoid locking out legitimate users.
 
-## 12. Hai chính sách: verify legacy và create hiện hành
+## 12. Two Policies: Verify Legacy and Create Current
 
-Một cách diễn đạt rõ:
+A clear expression:
 
 ~~~text
 CREATE POLICY:
-  Argon2id với m/t/p hiện hành
-  salt CSPRNG mới
-  input profile hiện hành
+  Argon2id with current m/t/p
+  fresh CSPRNG salt
+  current input profile
 
 VERIFY ALLOWLIST:
-  Argon2id version được phép với cost trong khoảng thẩm định
-  bcrypt prefix/cost legacy được phép
-  scrypt N/r/p legacy được phép
-  PBKDF2 PRF/iterations legacy được phép
+  Allowed Argon2id versions with cost within vetted range
+  Allowed legacy bcrypt prefix/cost
+  Allowed legacy scrypt N/r/p
+  Allowed legacy PBKDF2 PRF/iterations
 ~~~
 
-**Không tự chọn thuật toán từ một trường do client gửi.** Server đọc scheme/version/parameters từ record đã lưu, đối chiếu với allowlist rồi định tuyến đến verifier đúng.
+**Do not choose the algorithm from a client-supplied field.** The server reads scheme/version/parameters from the stored record, checks it against the allowlist, and routes to the right verifier.
 
-### Vì sao verify được legacy chưa có nghĩa tiếp tục tạo legacy?
+### Why Does Verifying Legacy Not Mean Continuing to Create Legacy?
 
-Một bcrypt hash cũ có thể cần được giữ cho người dùng chưa đăng nhập trong nhiều tháng. Nhưng khi người dùng đăng ký mới hoặc đổi mật khẩu, hệ thống nên tạo hash theo **chính sách hiện hành**. Đường verify legacy là **khả năng tương thích có điều kiện**, không phải lựa chọn tạo dữ liệu mới.
+An old bcrypt hash may need to be kept for users who have not logged in for months. However, when a user registers or changes a password, the system should generate hashes under the **current policy**. The legacy verify path is **conditional compatibility**, not an option for creating new data.
 
-### Khi nào phải từ chối legacy?
+### When Must Legacy Be Rejected?
 
-- Scheme không có trong allowlist.
-- Record hỏng/có metadata mâu thuẫn.
-- Cost yêu cầu tài nguyên vượt mức chấp nhận.
-- Input profile hoặc pepper scheme không còn khả dụng theo policy.
-- Credential/account bị thu hồi.
-- Tài khoản cần reset/step-up vì lịch sử verifier không đáng tin.
+- Scheme is not on the allowlist.
+- Record is corrupt or has conflicting metadata.
+- Cost requires resources exceeding acceptable bounds.
+- Input profile or pepper scheme is no longer available under policy.
+- Credential/account is revoked.
+- Account requires reset/step-up because verifier history is untrustworthy.
 
-Không chuyển sang MD5/SHA-256 một vòng khi Argon2id verify lỗi. Lỗi hạ tầng không được là tín hiệu mở **algorithm downgrade**.
+Do not fall back to single-round MD5/SHA-256 when Argon2id verification errors. Infrastructure failures must never signal an **algorithm downgrade**.
 
-## 13. Rehash on login: cách nâng cost dần không cần biết mật khẩu trước
+## 13. Rehash on Login: Upgrading Cost Gradually Without Knowing Passwords Ahead of Time
 
-Password hash một chiều không thể biến thành hash có work factor cao hơn chỉ bằng một thao tác trên hash cũ.
+A one-way password hash cannot be transformed into a hash with a higher work factor solely by operating on the old hash.
 
 ~~~text
-ĐÃ LƯU:
+STORED:
   bcrypt(password, salt_old, cost=10)
 
-KHÔNG THỂ:
-  sửa cost=10 → cost=12 rồi coi verifier hợp lệ
-  hoặc suy password từ hash cũ để chạy Argon2id
+IMPOSSIBLE:
+  edit cost=10 → cost=12 and treat verifier as valid
+  or derive password from old hash to run Argon2id
 
-CÓ THỂ:
-  Khi người dùng nhập password và verify thành công,
-  tạo verifier mới từ password ứng viên đó,
-  với salt mới và target KDF policy.
+POSSIBLE:
+  When the user enters their password and verification succeeds,
+  create a new verifier from that candidate password,
+  with a fresh salt and target KDF policy.
 ~~~
 
-Luồng gọi là **rehash on login** hoặc **opportunistic upgrade**.
+This flow is called **rehash on login** or **opportunistic upgrade**.
 
-### Thứ tự an toàn
+### Safe Order of Operations
 
-1. Validate request size và áp dụng source/global/account rate limits.
-2. Lookup account và lấy stored verifier/credential version.
-3. Validate scheme/version/format/cost **trước KDF**.
-4. Áp dụng Unicode input profile đã lưu và pepper scheme tương ứng.
-5. Gọi **verify đúng provider/algorithm**.
-6. Nếu password sai: từ chối; **không rehash**.
-7. Nếu đúng: tiếp tục MFA và các điều kiện account/risk/session phù hợp.
-8. Đánh giá verifier có cần nâng cost/scheme theo **policy đã phê duyệt** không.
-9. Nếu cần và an toàn, hash **password ứng viên đã xác minh** với salt mới và target params.
-10. Ghi atomically bằng **compare-and-swap**, không overwrite concurrent reset/change.
-11. Ghi audit/metrics loại **rehash**, khác sự kiện thay password.
-12. Hoàn tất cấp phiên khi credential/account state vẫn đáp ứng chính sách.
+1. Validate request size and apply source/global/account rate limits.
+2. Look up the account and fetch stored verifier/credential version.
+3. Validate scheme/version/format/cost **before KDF**.
+4. Apply the stored Unicode input profile and corresponding pepper scheme.
+5. Call **verify with the correct provider/algorithm**.
+6. If password is wrong: reject; **do not rehash**.
+7. If correct: proceed with MFA and appropriate account/risk/session checks.
+8. Evaluate whether the verifier needs a cost/scheme upgrade per **approved policy**.
+9. If needed and safe, hash the **verified candidate password** with a fresh salt and target params.
+10. Write atomically using **compare-and-swap**, without overwriting concurrent resets/changes.
+11. Record **rehash** audit/metrics, distinct from password-change events.
+12. Complete session issuance only if credential/account state still satisfies policy.
 
-**Không gửi mật khẩu vào background queue để rehash sau vài giờ.** Nếu đã bỏ password ứng viên và chỉ còn hash cũ, không thể tạo lại verifier tương đương mà không cần người dùng cung cấp bí mật lần nữa.
+**Do not send passwords to a background queue to rehash hours later.** Once the candidate password is discarded and only the old hash remains, an equivalent verifier cannot be regenerated without the user supplying the secret again.
 
-## 14. Ví dụ Python: tăng Argon2id cost qua thư viện
+## 14. Python Example: Raising Argon2id Cost via Library
 
-Ví dụ sau minh họa **argon2-cffi PasswordHasher** với một policy cũ và policy mới. Cả hai chỉ là cấu hình giả để học; không dùng nguyên số cho production mà không benchmark.
+The following example illustrates **argon2-cffi PasswordHasher** with an old policy and a new policy. Both are synthetic configurations for learning; do not use these exact numbers in production without benchmarking.
 
 ~~~python
 # python -m pip install argon2-cffi
@@ -572,94 +572,94 @@ assert not current_hasher.check_needs_rehash(new_encoded_hash)
 assert old_encoded_hash != new_encoded_hash
 ~~~
 
-**Không nhầm:** check_needs_rehash() chỉ đánh giá **tham số encoded Argon2 hash so với cấu hình PasswordHasher**, không xác minh mật khẩu. Trong ví dụ, mật khẩu đã được verify trước khi hash lại.
+**Do not confuse this:** `check_needs_rehash()` only evaluates the **encoded Argon2 hash parameters against the PasswordHasher configuration**; it does not verify the password. In the example, the password was verified before rehashing.
 
-### Lưu ý khi dùng trong production
+### Notes for Production Use
 
-- Cần **parse/validate variant và cost bounds** trước khi library verify dữ liệu có thể bất thường.
-- Không phụ thuộc mặc định thư viện thay đổi âm thầm; dùng **target policy rõ và đã benchmark**.
-- Nếu encoded hash có tham số **khác nhưng cao hơn** target, check_needs_rehash có thể báo true; không tự giảm cost.
-- Nếu hash legacy từng dùng **Unicode profile** khác, verify theo profile cũ trước.
-- Nếu dùng **pepper**, phải verify bằng đúng key/scheme cũ và tạo verifier mới theo pepper policy hiện hành.
-- Đoạn code chỉ chạy KDF, **không có DB transaction, login rate limit, MFA hay CAS**.
-- Không log mật khẩu, encoded hash hay pepper trong endpoint thực.
-- Nếu backend Argon2 lỗi, **fail closed**; không fallback sang SHA-256.
+- **Parse/validate variant and cost bounds** before the library verifies potentially anomalous data.
+- Do not rely on library defaults that change silently; use an **explicit, benchmarked target policy**.
+- If the encoded hash has **different but higher** parameters than the target, `check_needs_rehash` may return true; do not automatically lower cost.
+- If a legacy hash used a different **Unicode profile**, verify using the old profile first.
+- If using a **pepper**, verify using the exact old key/scheme and create the new verifier under the current pepper policy.
+- This snippet only runs KDF; it **lacks DB transactions, login rate limits, MFA, and CAS**.
+- Never log passwords, encoded hashes, or peppers in real endpoints.
+- If the Argon2 backend fails, **fail closed**; do not fall back to SHA-256.
 
-### Hàm verify ở ứng dụng cần xử lý lỗi đúng
+### Application Verify Function Needs Proper Error Handling
 
 ~~~python
 def verified_argon2_password(encoded_hash: str, candidate: str) -> bool:
-    # Production: verify format/cost bound đã thành công từ adapter.
+    # Production: verify format/cost bound already passed via adapter.
     try:
         return current_hasher.verify(encoded_hash, candidate)
     except VerifyMismatchError:
         return False
     except (InvalidHashError, VerificationError) as exc:
-        # Lỗi record/backend khác với sai password.
+        # Record/backend error is distinct from wrong password.
         raise RuntimeError("Invalid/unavailable password verifier") from exc
 ~~~
 
-Không bắt mọi exception rồi trả true hoặc tự gọi verifier khác. Một lỗi thực thi KDF có thể là **sự cố hạ tầng** cần alert.
+Do not catch all exceptions and return true or invoke another verifier. A KDF execution error may indicate an **infrastructure incident** requiring alerting.
 
-## 15. API check_needs_rehash: hữu ích nhưng không đủ cho policy
+## 15. The check_needs_rehash API: Useful but Insufficient for Policy
 
-Một số thư viện hoặc framework cung cấp chức năng:
+Some libraries or frameworks provide functions such as:
 
 - argon2-cffi: **PasswordHasher.check_needs_rehash()**.
 - PHP: **password_needs_rehash()**.
-- Spring Security PasswordEncoder: **upgradeEncoding()** với semantics tùy implementation.
-- Framework khác: cơ chế **needs_update / must_update / needs_rehash** tương ứng.
+- Spring Security PasswordEncoder: **upgradeEncoding()** with implementation-dependent semantics.
+- Other frameworks: corresponding **needs_update / must_update / needs_rehash** mechanisms.
 
-Các API có thể so sánh algorithm/options hoặc định dạng với cấu hình hiện hành. Nhưng **true không đồng nghĩa “hash cũ yếu hơn” trong mọi trường hợp**.
+These APIs compare algorithm/options or format against the current configuration. However, **true does not mean "the old hash is weaker" in every case**.
 
-### Ví dụ cần tránh downgrade
+### Example: Avoiding Downgrade
 
 ~~~text
 Stored:
   Argon2id m=131072 KiB, t=3, p=1
 
-Target trên một node cũ:
+Target on an older node:
   Argon2id m=65536 KiB, t=3, p=1
 
-API có thể báo "parameters differ".
-ĐỪNG tự rehash sang m thấp hơn chỉ vì khác cấu hình.
+The API may report "parameters differ".
+DO NOT rehash to a lower m simply because configurations differ.
 ~~~
 
-Bản ghi có cost cao hơn target phải được đánh giá theo policy toàn diện và capacity; nếu quá tốn RAM để verify có thể cần giải pháp phục hồi có kiểm soát, không chạy KDF tùy ý.
+Records with a higher cost than the target must be evaluated against comprehensive policy and capacity; if too RAM-intensive to verify, a controlled recovery solution may be needed rather than running arbitrary KDFs.
 
-### Không phải mọi tuple có thứ tự mạnh/yếu đơn giản
+### Not Every Tuple Has a Simple Strong/Weak Ordering
 
-Với Argon2id, tăng m nhưng giảm t hoặc đổi p không có phép so sánh phổ quát chỉ bằng từng con số. Với scrypt, N/r/p cũng cần xét như toàn cấu hình. Vì vậy policy nên đánh giá **approved configurations**, không dùng biểu thức “cost_a > cost_b” chung cho mọi KDF.
+In Argon2id, increasing m while decreasing t or changing p lacks a universal comparison based solely on individual numbers. In scrypt, N/r/p must also be evaluated as a full configuration. Therefore, policy should evaluate **approved configurations**, rather than using a generic `cost_a > cost_b` expression across all KDFs.
 
-### Vì sao tránh rehash loop?
+### Why Avoid Rehash Loops?
 
-Nếu node A dùng target khác node B, chúng có thể liên tục rehash cùng một account mỗi lần login:
+If node A uses a different target from node B, they can repeatedly rehash the same account on every login:
 
 ~~~text
-Node A tạo hash cost A
-Node B thấy khác target B → rehash sang B
-Node A thấy khác target A → rehash sang A
+Node A creates hash with cost A
+Node B sees difference from target B → rehashes to B
+Node A sees difference from target A → rehashes to A
 ...
 ~~~
 
-Giải pháp: **một chính sách target version chung**, verify-before-create rollout, và không cho node cũ ghi theo policy lỗi thời. Theo dõi rehash rate tăng bất thường.
+Solution: **a single shared target policy version**, verify-before-create rollout, and preventing old nodes from writing under outdated policies. Monitor for unusual spikes in rehash rates.
 
-## 16. Compare-and-swap: tránh ghi đè password vừa đổi
+## 16. Compare-and-Swap: Avoiding Overwriting Newly Changed Passwords
 
-Tăng work factor nghĩa là cập nhật credential record. Khi có request song song, việc ghi hash mới có thể đụng với **password change/reset**.
+Increasing the work factor means updating credential records. Under concurrent requests, writing a new hash can collide with **password change/reset**.
 
 ~~~text
-T0 Login A đọc hash cũ, credential_version=11
-T1 Reset B đặt password mới, ghi credential_version=12
-T2 Login A verify password cũ thành công (theo snapshot)
-T3 A tính hash cost mới từ password cũ
-T4 Nếu A ghi UPDATE mù → password mới bị ghi đè
+T0 Login A reads old hash, credential_version=11
+T1 Reset B sets new password, writes credential_version=12
+T2 Login A verifies old password successfully (against snapshot)
+T3 A computes new-cost hash from old password
+T4 If A runs blind UPDATE → new password gets overwritten
 ~~~
 
-Một **CAS update** cần điều kiện version và verifier cũ:
+A **CAS update** requires both version and old verifier conditions:
 
 ~~~sql
--- Minh họa theo cú pháp SQL hỗ trợ điều kiện cập nhật.
+-- Illustrative SQL supporting conditional updates.
 UPDATE account_credentials
 SET password_verifier = :new_encoded_hash,
     password_scheme = :new_scheme,
@@ -670,52 +670,52 @@ WHERE account_id = :account_id
   AND password_verifier = :observed_hash;
 ~~~
 
-Nếu ảnh hưởng **0 dòng**, không tự ghi đè bằng password cũ. Có thể giữ bản mới và hoãn rehash. Trước khi cấp session, cần kiểm tra credential/account state theo chính sách để không dùng bằng chứng đã bị thu hồi.
+If **0 rows** are affected, do not overwrite with the old password. Keep the new record and defer rehashing. Before issuing a session, check credential/account state per policy so revoked evidence is not accepted.
 
-### Nên dùng verifier_revision hay credential_version?
+### Should verifier_revision or credential_version Be Used?
 
-Một số ứng dụng dùng credential_version để vô hiệu hóa phiên sau khi password **thực sự đổi**. Nếu mỗi lần tăng cost/re-hash cũng tăng credential_version đó, ứng dụng có thể vô tình đăng xuất toàn bộ người dùng.
+Some applications use `credential_version` to invalidate sessions when a password **actually changes**. If every cost increase/rehash also bumps that `credential_version`, the application might inadvertently log out all users.
 
-Có thể tách:
+You can separate:
 
-- **verifier_revision:** thay đổi bản ghi lưu hash, kể cả rehash cùng password.
-- **password_secret_version:** chỉ đổi khi bí mật người dùng được đổi/reset.
-- **session/authenticator version:** phục vụ thu hồi quyền theo policy.
+- **verifier_revision:** changes to the stored hash record, including rehashing the same password.
+- **password_secret_version:** changes only when the user's secret is changed/reset.
+- **session/authenticator version:** used for policy-driven revocation.
 
-Nếu không tách, phải hiểu side effect và dùng một quy tắc nhất quán. Quan trọng là **vẫn có CAS** chống concurrent password change.
+If not separated, understand the side effects and enforce a consistent rule. Crucially, **still use CAS** against concurrent password changes.
 
-## 17. Không nâng password hash được khi không có plaintext đã xác minh
+## 17. Hashes Cannot Be Upgraded Without a Verified Plaintext
 
-Một câu hỏi thực tế: “Chúng ta có 2 triệu bcrypt hash cũ, có thể chạy một batch job để nâng tất cả sang Argon2id tối nay không?”
+A practical question: "We have 2 million old bcrypt hashes; can we run a batch job tonight to upgrade all of them to Argon2id?"
 
-**Không**, nếu hệ thống chỉ lưu verifier một chiều và không có plaintext password. Không thể lấy bcrypt hash rồi biến thành một Argon2id verifier **cho cùng mật khẩu gốc** theo cách thông thường.
+**No**, if the system only stores one-way verifiers and does not have plaintext passwords. You cannot take a bcrypt hash and turn it into an Argon2id verifier **for the same original password** in the normal way.
 
-### Những lựa chọn an toàn
+### Safe Options
 
-| Tình huống | Cách tiếp cận |
+| Situation | Approach |
 | --- | --- |
-| Người dùng đăng nhập thường xuyên | **Rehash on login** sau verify và policy |
-| Người dùng đổi/reset password | Tạo verifier mới theo target |
-| Tài khoản lâu không đăng nhập | Giữ legacy verify theo policy hoặc yêu cầu reset khi trở lại |
-| Hash legacy yếu và có nguy cơ bị lộ | Đánh giá forced reset, thông báo, MFA và xử lý sự cố |
-| Thuật toán không còn được phép verify | Đường recovery/reset có xác thực, không mở fast-hash fallback |
-| Cần chuyển sang KDF khác | Xác minh password rồi tạo hash mới, không băm hash cũ như password |
+| Regularly logging-in users | **Rehash on login** after verify and policy checks |
+| Users changing/resetting passwords | Create new verifier under target policy |
+| Long-dormant accounts | Retain legacy verify per policy or require reset upon return |
+| Weak legacy hashes at breach risk | Evaluate forced reset, notification, MFA, and incident response |
+| Algorithm no longer permitted to verify | Authenticated recovery/reset path; do not open fast-hash fallback |
+| Migrating to another KDF | Verify password then create new hash; do not hash old hash as password |
 
-### Vì sao không dùng Argon2id(bcrypt_hash)?
+### Why Not Use Argon2id(bcrypt_hash)?
 
 ~~~text
-SAI:
+WRONG:
   new_hash = Argon2id(old_bcrypt_hash)
 
-Khi user nhập password thật:
+When the user enters their real password:
   Argon2id(password) != Argon2id(old_bcrypt_hash)
 ~~~
 
-Hệ thống có thể tạo một cơ chế **nested/stacked hashing** riêng nếu thiết kế và thẩm định đầy đủ, nhưng nó **không phải rehash bình thường** và có nhiều rủi ro tương thích, format, cost và migration. Không tự bịa ra cách lồng các hash để tránh yêu cầu password từ người dùng.
+A system can build a custom **nested/stacked hashing** mechanism if thoroughly designed and vetted, but it is **not a normal rehash** and carries significant compatibility, format, cost, and migration risks. Do not invent hash-nesting schemes merely to avoid obtaining the password from the user.
 
-## 18. Work factor và pepper/Unicode migration phải được phân biệt
+## 18. Work Factor and Pepper/Unicode Migrations Must Be Distinguished
 
-Tăng work factor có thể diễn ra cùng lúc với thay đổi khác:
+Work factor increases can coincide with other changes:
 
 ~~~text
 Stored:
@@ -724,190 +724,190 @@ Stored:
   pepper_scheme=pepper-v1
 
 Target:
-  Argon2id, m/t/p hiện hành
+  Argon2id, current m/t/p
   input_profile=utf8-nfc-v1
   pepper_scheme=pepper-v2
 ~~~
 
-Đây là **nhiều migration khác nhau**, cần được xử lý như một bản nâng credential có policy rõ.
+These are **multiple distinct migrations** and must be handled as an explicit, policy-governed credential upgrade.
 
-### Unicode input profile
+### Unicode Input Profile
 
-Password KDF xử lý bytes. Các biểu diễn Unicode có thể nhìn giống nhưng khác bytes:
+Password KDFs operate on bytes. Unicode representations can look identical yet have different bytes:
 
 ~~~text
 é (U+00E9)       → UTF-8 C3 A9
 e + U+0301        → UTF-8 65 CC 81
 ~~~
 
-Nếu record cũ dùng raw UTF-8 và target dùng NFC, phải **verify theo profile cũ**, rồi mới dùng ứng viên vừa xác minh để tạo hash mới theo profile mới. Không thử raw/NFC/NFKC/lowercase cho tới khi một nhánh thành công.
+If old records used raw UTF-8 and target uses NFC, **verify under the old profile**, then use the verified candidate to create the new hash under the new profile. Do not try raw/NFC/NFKC/lowercase sequentially until one branch succeeds.
 
-### Pepper key version
+### Pepper Key Version
 
-Pepper thường là bí mật được quản lý ngoài DB trong secret manager/KMS/HSM. Nếu rotate key:
+A pepper is typically a secret managed outside the DB in a secret manager/KMS/HSM. When rotating keys:
 
-- Verify theo đúng pepper scheme và key version của record cũ.
-- Tạo verifier mới theo scheme/key mới **sau khi xác minh thành công**.
-- Ghi metadata key version mới bằng CAS.
-- Nếu KMS lỗi hoặc key cũ không khả dụng, fail closed theo chính sách.
-- Không để một trường do client gửi tự quyết định pepper key hoặc algorithm.
+- Verify using the exact pepper scheme and key version of the old record.
+- Create the new verifier under the new scheme/key **after successful verification**.
+- Persist the new key version metadata via CAS.
+- If KMS fails or the old key is unavailable, fail closed per policy.
+- Do not allow a client-supplied field to choose the pepper key or algorithm.
 
-**check_needs_rehash** của KDF thường không biết Unicode profile và pepper policy nằm ngoài encoded hash. Ứng dụng phải đánh giá thêm các trường đó.
+A KDF's **check_needs_rehash** typically has no awareness of Unicode profiles or pepper policies stored outside the encoded hash. The application must evaluate those fields separately.
 
-### Bcrypt legacy bị cắt 72 byte
+### Legacy 72-Byte Truncated Bcrypt
 
-Nếu một verifier cũ chỉ xét prefix 72 byte, việc verify ứng viên dài hơn không chứng minh suffix. Không tự rehash toàn bộ password ứng viên dài sang Argon2id như thể đó là bí mật gốc. Sử dụng **step-up hoặc đặt password mới** được bảo vệ khi cần.
+If an old verifier only evaluated a 72-byte prefix, verifying a longer candidate does not prove the suffix. Do not rehash the full long candidate password to Argon2id as if it were the original secret. Use **step-up or protected password replacement** when needed.
 
-## 19. Guardrail: record cost không được phép gây KDF DoS
+## 19. Guardrail: Record Costs Must Not Cause KDF DoS
 
-Khi password verifier lưu parameters, một record hỏng hoặc bị chỉnh sửa có thể yêu cầu lượng tài nguyên phi lý:
+When password verifiers store parameters, a corrupt or tampered record can demand unreasonable resources:
 
 ~~~text
 Argon2id:
   m=999999999 KiB, t=999
 
 scrypt:
-  N/r/p vượt hạn mức cho phép
+  N/r/p exceeding allowed caps
 
 bcrypt:
-  cost rất lớn
+  very large cost
 
 PBKDF2:
-  iterations cực cao
+  extremely high iterations
 ~~~
 
-Không thể chỉ dựa vào “record đang ở DB nên dữ liệu phải hợp lệ”. Migration lỗi, corruption, admin mistake hoặc sự cố integrity vẫn có thể xảy ra.
+Never assume "because the record is in the DB, the data must be valid." Migration bugs, corruption, admin mistakes, or integrity incidents can still happen.
 
-### Trước mỗi lần verify
+### Before Every Verification
 
-1. Giới hạn kích thước record và input.
-2. Parse định dạng bằng thư viện/adapter đã được review.
-3. Verify **algorithm/version/prefix/input profile** nằm trong allowlist.
-4. Kiểm tra parameters thuộc **approved range hoặc approved tuple**.
-5. Giới hạn KDF concurrency và tổng tài nguyên.
-6. Chỉ sau đó mới gọi verifier KDF.
-7. Nếu record bất thường: fail closed, ghi telemetry mã lỗi và cung cấp recovery an toàn.
+1. Bound record and input sizes.
+2. Parse the format with a reviewed library/adapter.
+3. Verify **algorithm/version/prefix/input profile** are in the allowlist.
+4. Check parameters fall within an **approved range or approved tuple**.
+5. Limit KDF concurrency and total resources.
+6. Only then invoke the KDF verifier.
+7. If the record is anomalous: fail closed, record error-code telemetry, and provide safe recovery.
 
-**Không “sửa” tham số cost trong encoded hash rồi chạy verify.** Digest được tính theo tham số gốc; sửa text metadata sẽ làm format không nhất quán hoặc verifier không còn khớp.
+**Do not "fix" cost parameters in an encoded hash and then run verify.** The digest was computed with the original parameters; editing metadata text causes format inconsistency or verifier mismatch.
 
-### Hash cost quá thấp và quá cao đều cần policy
+### Both Too-Low and Too-High Hash Costs Require Policy
 
-- **Quá thấp nhưng thuộc legacy allowlist:** có thể verify và nâng cấp sau khi thành công.
-- **Không thuộc policy:** reject hoặc đưa vào migration/recovery theo quy trình.
-- **Quá cao:** có thể không verify được trong ngân sách RAM/CPU an toàn; không tự hạ thành hash mới khi chưa có password hợp lệ.
+- **Too low, but on legacy allowlist:** can verify and upgrade upon success.
+- **Outside policy:** reject or route to migration/recovery per procedure.
+- **Too high:** may be unverifiable within safe RAM/CPU budgets; do not silently downgrade to a new hash without a valid password.
 
-Một policy không nên chấp nhận mọi tham số chỉ vì chúng được library parse thành công.
+A policy should not accept any parameters merely because the library parses them successfully.
 
-## 20. Kết hợp rate limiting để tránh tự gây quá tải
+## 20. Combining Rate Limiting to Avoid Self-Inflicted Overload
 
-Tăng work factor khiến **mỗi request vào KDF đắt hơn**, nên lớp online protection cần được điều chỉnh tương ứng.
+Increasing the work factor makes **each request entering KDF more expensive**, so online protection layers must be adjusted accordingly.
 
 ~~~mermaid
 flowchart TD
     A["POST login"] --> B["Validate input size / TLS / source"]
     B --> C["Source/global admission"]
     C --> D["Resolve account alias + lookup"]
-    D --> E["Account attempt budget atomic trước KDF"]
-    E --> F{"Quota còn?"}
-    F -->|Không| X["Throttling / từ chối chung"]
-    F -->|Có| G["Validate KDF scheme/format/cost"]
+    D --> E["Atomic account attempt budget before KDF"]
+    E --> F{"Quota remaining?"}
+    F -->|No| X["Throttling / generic rejection"]
+    F -->|Yes| G["Validate KDF scheme/format/cost"]
     G --> H["Acquire KDF concurrency slot"]
-    H --> I["Verify bằng Argon2id/bcrypt/scrypt/PBKDF2"]
-    I --> J{"Password đúng?"}
-    J -->|Không| Y["Thất bại chung + risk telemetry"]
-    J -->|Có| K["MFA + account/session policy"]
-    K --> L["Xét rehash theo target policy"]
-    L --> M["CAS update nếu cần"]
-    M --> N["Cấp quyền theo policy"]
+    H --> I["Verify with Argon2id/bcrypt/scrypt/PBKDF2"]
+    I --> J{"Password correct?"}
+    J -->|No| Y["Generic failure + risk telemetry"]
+    J -->|Yes| K["MFA + account/session policy"]
+    K --> L["Assess rehash against target policy"]
+    L --> M["CAS update if needed"]
+    M --> N["Grant access per policy"]
 ~~~
 
-Chỉ tăng counter sau khi verify sai có thể để **nhiều request đồng thời chạy KDF trước khi bị chặn**. Vì thế một **admission budget atomic trước KDF** cần kết hợp source/global limits và KDF concurrency cap.
+Only incrementing counters after failed verification can allow **many concurrent requests to execute KDF before being blocked**. Therefore, an **atomic admission budget before KDF** must combine source/global limits with a KDF concurrency cap.
 
-### Đừng hard-lock nạn nhân vì tăng cost
+### Do Not Hard-Lock Victims Because Cost Increased
 
-Nếu tăng work factor rồi đặt ngưỡng “3 lần sai khóa tài khoản cả ngày”, attacker có thể cố ý làm người dùng hợp lệ mất quyền. Rate limit phải cân bằng **online guessing** với **account lockout denial of service**; có thể dùng điều tiết, step-up và phương án recovery đã được xác minh.
+If you raise the work factor and then set a threshold like "3 wrong tries locks the account all day", attackers can intentionally lock out legitimate users. Rate limiting must balance **online guessing** against **account lockout denial of service**; use throttling, step-up challenges, and verified recovery paths.
 
-### Password spraying vẫn là vấn đề
+### Password Spraying Remains an Issue
 
-Per-account limit một mình không chặn chiến dịch thử một mật khẩu trên hàng nghìn tài khoản. Cần source/global/tenant budgets, phát hiện bot và MFA/passkey. Work factor cao **không thay thế** những lớp đó, nhất là khi mật khẩu đã bị lộ.
+Per-account limits alone do not stop a campaign trying one password across thousands of accounts. Source/global/tenant budgets, bot detection, and MFA/passkeys are required. A high work factor **does not replace** those layers, especially when passwords are already leaked.
 
-## 21. Theo dõi tiến độ nâng work factor
+## 21. Tracking Work Factor Upgrade Progress
 
-Một chiến dịch rehash cần có dữ liệu vận hành nhưng **không thu password hoặc toàn bộ verifier**.
+A rehash campaign needs operational metrics without **collecting passwords or full verifiers**.
 
-| Metric/event | Câu hỏi trả lời |
+| Metric/event | Question answered |
 | --- | --- |
-| **password_scheme_distribution** | Bao nhiêu account còn bcrypt/PBKDF2 legacy? |
-| **password_cost_profile_distribution** | Bao nhiêu record thuộc các nhóm cost được phê duyệt? |
-| **password_rehash_attempt_total** | Có bao nhiêu lần định rehash? |
-| **password_rehash_success_total** | Có bao nhiêu CAS update thành công? |
-| **password_rehash_conflict_total** | Có cạnh tranh với đổi/reset password không? |
-| **password_rehash_deferred_total** | Bao nhiêu lần hoãn do policy/nguồn lực? |
-| **password_kdf_verify_duration_seconds** | p50/p95/p99 theo scheme/cost band |
-| **password_kdf_inflight** | Đang có bao nhiêu KDF đồng thời? |
-| **password_kdf_queue_depth** | Có nghẽn vì work factor mới? |
-| **password_kdf_memory_pressure** | Có tiến sát memory budget/OOM? |
-| **password_limiter_denied_total** | Quota đang chặn bao nhiêu request? |
-| **password_policy_drift_total** | Có node nào dùng target policy khác? |
-| **password_verifier_invalid_total** | Có record hỏng/scheme lạ? |
+| **password_scheme_distribution** | How many accounts still have legacy bcrypt/PBKDF2? |
+| **password_cost_profile_distribution** | How many records belong to approved cost groups? |
+| **password_rehash_attempt_total** | How many rehash attempts occurred? |
+| **password_rehash_success_total** | How many CAS updates succeeded? |
+| **password_rehash_conflict_total** | Are there races with password change/reset? |
+| **password_rehash_deferred_total** | How many were deferred due to policy/resources? |
+| **password_kdf_verify_duration_seconds** | p50/p95/p99 by scheme/cost band |
+| **password_kdf_inflight** | How many KDFs are running concurrently? |
+| **password_kdf_queue_depth** | Is there queuing due to the new work factor? |
+| **password_kdf_memory_pressure** | Approaching memory budget/OOM? |
+| **password_limiter_denied_total** | How many requests are quotas blocking? |
+| **password_policy_drift_total** | Are any nodes using a different target policy? |
+| **password_verifier_invalid_total** | Are there corrupt records/unknown schemes? |
 
-Metric labels nên là **nhóm hữu hạn** như scheme, policy_version, region, outcome, cost_bucket. Không đưa password, plaintext, pepper, raw email hay encoded hash vào nhãn metrics/log rộng rãi.
+Metric labels should be **bounded sets** like `scheme`, `policy_version`, `region`, `outcome`, `cost_bucket`. Never put passwords, plaintexts, peppers, raw emails, or encoded hashes into wide-access metrics/log labels.
 
-### Dấu hiệu cần cảnh báo
+### Warning Signals
 
-- p99 login tăng mạnh ngay sau khi bật cost mới.
-- KDF pool bị saturation hoặc Redis limiter lỗi.
-- Tỉ lệ timeout/login failures tăng trên một vùng hạ tầng.
-- Một account bị rehash lặp lại liên tục giữa các instances.
-- Tỉ lệ legacy hash không giảm sau nhiều lần login.
-- CAS conflicts bất thường, có thể do race hoặc logic kiểm tra version.
-- Metadata cost bất thường, có thể do migration lỗi hoặc tampering.
-- KMS pepper timeout làm auth thất bại.
+- Sharp jump in p99 login latency right after enabling the new cost.
+- KDF pool saturation or Redis limiter failures.
+- Increasing timeout/login failure rates in an infrastructure region.
+- An account being repeatedly rehashed across instances.
+- Legacy hash share not dropping across logins.
+- Unusual CAS conflicts, possibly from races or version-check bugs.
+- Anomalous cost metadata, possibly from migration bugs or tampering.
+- KMS pepper timeouts causing authentication failures.
 
-**Số hash đã rehash không phải chỉ số duy nhất của thành công.** Hệ thống vẫn phải hoạt động ổn định, tránh mất tương thích, không lộ dữ liệu và không cấp session sai policy.
+**Number of rehashed hashes is not the sole metric of success.** The system must remain stable, preserve compatibility, avoid leaking data, and never issue sessions violating policy.
 
-## 22. Kế hoạch rollout an toàn nhiều phiên bản
+## 22. Multi-Version Safe Rollout Plan
 
-Một môi trường có thể có auth instances đang dùng phiên bản thư viện và policy khác nhau. Phải tách **khả năng đọc** và **khả năng ghi**:
+An environment may have auth instances running different library versions and policies. Separate **read capability** from **write capability**:
 
-### Pha 1 — Verify trước
+### Phase 1 — Verify First
 
-- Mọi instance cần thiết đều hỗ trợ verify các format/cost mới.
-- Record parser và cost bounds được cập nhật.
-- KDF concurrency/resource budgets sẵn sàng.
-- Unit/integration tests với hash legacy và target đã chạy.
-- Metrics theo dõi p95/p99 và memory pressure đã bật.
-- Chưa cho các node mới tạo format mà node cũ không thể verify.
+- All necessary instances support verifying the new formats/costs.
+- Record parser and cost bounds are updated.
+- KDF concurrency/resource budgets are ready.
+- Unit/integration tests with legacy and target hashes have passed.
+- Metrics tracking p95/p99 and memory pressure are enabled.
+- New nodes do not yet generate formats that old nodes cannot verify.
 
-### Pha 2 — Bật tạo mới
+### Phase 2 — Enable New Creation
 
-- Signup, password change và reset tạo hash theo target policy.
-- Rehash on login được bật cho một nhóm account/canary.
-- Chỉ các instance có policy version hiện hành được **ghi** verifier mới.
-- Theo dõi tỷ lệ rehash, lỗi login, CAS conflicts, capacity.
-- Dừng rollout nếu gây latency/availability ngoài ngân sách.
+- Signup, password change, and reset create hashes under the target policy.
+- Rehash on login is enabled for a subset of accounts/canary.
+- Only instances at the current policy version **write** new verifiers.
+- Monitor rehash rates, login errors, CAS conflicts, and capacity.
+- Pause rollout if latency/availability exceeds budget.
 
-### Pha 3 — Sunset legacy
+### Phase 3 — Sunset Legacy
 
-- Duy trì verify legacy được phép trong giai đoạn chuyển đổi.
-- Định nghĩa chính sách cho tài khoản lâu không hoạt động.
-- Tổ chức reset/recovery có xác thực nếu scheme cũ không thể giữ lâu hơn.
-- Xóa code legacy khi có căn cứ dữ liệu và phê duyệt.
-- Cập nhật tài liệu vận hành và security incident runbook.
+- Maintain allowed legacy verification during the transition window.
+- Define policy for long-inactive accounts.
+- Arrange authenticated reset/recovery if old schemes can no longer be retained.
+- Remove legacy code once supported by data and approvals.
+- Update operational docs and security incident runbooks.
 
-### Rollback có bẫy
+### Rollback Traps
 
-Nếu hệ thống mới bắt đầu tạo một hash mà bản triển khai cũ không hỗ trợ, rollback đơn giản về code cũ có thể khiến người dùng đăng nhập thất bại. **Kiểm thử backward compatibility** trước khi bật ghi format mới; có thể giữ khả năng verify mới trong đường rollback thay vì trở về binary cũ nguyên trạng.
+If the new system begins creating a hash that older deployments do not support, a simple rollback to old code can break user logins. **Test backward compatibility** before enabling new-format writes; keep new verification capability in the rollback path instead of reverting to old binaries as-is.
 
-Không tự đổi prefix hoặc giảm cost encoded hash để ép provider cũ chấp nhận.
+Never change prefixes or lower encoded hash costs to force an older provider to accept them.
 
-## 23. Một playbook benchmark có thể áp dụng
+## 23. An Applicable Benchmark Playbook
 
-Để chọn work factor mới, có thể tiến hành theo thứ tự:
+To select a new work factor, proceed in order:
 
-### Bước 1: Chọn các cấu hình ứng viên
+### Step 1: Pick Candidate Configurations
 
-Ví dụ giả:
+Synthetic examples:
 
 ~~~text
 Argon2id Candidate A:
@@ -920,80 +920,80 @@ Argon2id Candidate C:
   m=65536 KiB, t=4, p=1
 ~~~
 
-Không dùng cả ba như một danh sách khuyến nghị chính thức. Đây là **tập thử nghiệm để so capacity**; security target cần đối chiếu nguồn hướng dẫn có hiệu lực.
+Do not treat these three as an official recommendation list. They are a **test set to compare capacity**; security targets must align with authoritative guidance.
 
-### Bước 2: Kiểm tra môi trường thực
+### Step 2: Check the Real Environment
 
-- Dùng CPU, RAM, container limits và OS tương đương production.
-- Ghi số workers, số cores, governor/cgroup và mức cạnh tranh tài nguyên.
-- Warm-up và thử nhiều request nối tiếp lẫn đồng thời.
-- Tách hash mới, verify hash cũ và verify hash mục tiêu.
+- Use CPU, RAM, container limits, and OS matching production.
+- Record worker counts, cores, governor/cgroup settings, and resource contention.
+- Warm up and test both sequential and concurrent requests.
+- Measure new hashes, old hash verifications, and target hash verifications separately.
 
-### Bước 3: Đo
+### Step 3: Measure
 
-- Latency distribution của từng candidate.
-- Throughput mỗi instance và KDF in-flight.
-- Peak RSS và memory overhead ngoài thông số m.
-- p95/p99 full login khi chạy cùng database, MFA và monitoring.
-- Tác động lên signup, password reset và change password.
+- Latency distribution of each candidate.
+- Throughput per instance and KDF in-flight count.
+- Peak RSS and memory overhead beyond `m`.
+- Full login p95/p99 alongside database, MFA, and monitoring.
+- Impact on signup, password reset, and password change.
 
-### Bước 4: Kiểm thử tải bất thường
+### Step 4: Test Abnormal Load
 
-- Nhiều account đăng nhập đồng thời.
-- Một account bị thử từ nhiều nguồn, kiểm tra rate limit.
-- Nhiều account giả, kiểm tra source/global limits trước dummy KDF.
-- KDF queue đầy, kiểm tra reject/backpressure.
-- Redis/KMS/DB chậm, kiểm tra fail-safe.
-- Record có tham số quá lớn, kiểm tra reject **trước khi cấp RAM**.
+- Many accounts logging in concurrently.
+- One account targeted from multiple sources, testing rate limits.
+- Many fake accounts, testing source/global limits before dummy KDFs.
+- Full KDF queue, testing rejection/backpressure.
+- Slow Redis/KMS/DB, testing fail-safe behavior.
+- Records with excessive parameters, testing rejection **before allocating RAM**.
 
-### Bước 5: Chọn và version policy
+### Step 5: Select and Version the Policy
 
-- Chọn tuple được phê duyệt và phù hợp capacity.
-- Viết vào configuration dưới một **policy ID/version** rõ.
-- Triển khai verify-before-create và rehash on login bằng CAS.
-- Giám sát với canary, sau đó mở rộng.
+- Choose an approved tuple that fits capacity.
+- Write it into configuration under an explicit **policy ID/version**.
+- Deploy verify-before-create and rehash-on-login with CAS.
+- Monitor with canary, then expand.
 
-**Không chạy load test trên production với password người dùng thật hoặc tạo tấn công gây gián đoạn.** Dùng dữ liệu giả và môi trường được phép; mọi con số benchmark phải có nguồn đo và điều kiện tương ứng.
+**Do not run load tests in production with real user passwords or generate disruptive attacks.** Use synthetic data and authorized environments; every benchmark figure must record its source and test conditions.
 
-## 24. Kiểm thử nâng work factor và migration
+## 24. Testing Work Factor Upgrades and Migrations
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Hash hiện hành mới tạo | Có scheme/cost/salt đúng target |
-| Hash cùng password hai lần | Encoded hash khác nhau do salt mới |
-| Verify hash cũ với đúng password | Thành công nếu thuộc legacy allowlist |
-| Verify hash cũ với password sai | Thất bại, **không** rehash |
-| Argon2id cũ m/t thấp | Được xác định cần upgrade nếu policy cho phép |
-| Argon2id cost cao hơn target | Không tự downgrade dù API nói khác target |
-| Argon2id m/t/p sai hoặc quá lớn | Chặn trước KDF, fail closed |
-| Bcrypt legacy cost cũ | Verify đúng variant/provider theo policy |
-| Bcrypt input vượt 72 byte legacy | Không rehash suffix chưa được kiểm chứng |
-| scrypt N/r/p legacy | Verify đúng tham số đã lưu |
-| scrypt cost bất thường | Không cấp phát bộ nhớ vô hạn |
-| PBKDF2 PRF/iterations legacy | Verify đúng metadata; tạo hash mới theo target |
-| Record algorithm không thuộc allowlist | Không thử MD5/SHA-256 fallback |
-| Format hoặc encoding hash hỏng | Lỗi nội bộ riêng, không coi là password mismatch |
-| Input profile raw/NFC khác nhau | Verify theo profile record, không thử mọi cách |
-| Pepper key version cũ/hỏng | Đúng key hoặc fail closed |
-| KMS/pepper outage | Không bỏ pepper hoặc cấp session tùy tiện |
-| User đăng nhập và reset password cùng lúc | Rehash CAS không ghi đè password mới |
-| User đổi password đồng thời rehash | Chỉ thay đổi có version hiện hành commit |
-| Rehash nhưng MFA chưa hoàn tất | Không tự cấp full session |
-| Hai nodes dùng target khác | Phát hiện policy drift, tránh rehash loop |
-| Old node nhận format hash mới | Tương thích trước khi bật create target |
-| Rollback sau khi hash mới đã được lưu | Có đường verify/chiến lược duy trì |
-| p95/p99 login dưới peak load | Nằm trong SLO đã duyệt |
-| RAM và CPU khi nhiều KDF | Không vượt giới hạn, queue/backpressure hoạt động |
-| Source/account/global limits | Chặn guessing và KDF DoS trước verify |
-| Dormant legacy account | Có quy trình verify hoặc reset hợp lệ |
-| Audit event rehash | Không giả làm password changed |
-| Logs/traces/metrics | Không chứa plaintext password, hash đầy đủ hoặc pepper |
-| Password verifier DB bị lộ giả định | Threat model vẫn dựa KDF/salt/entropy, không tưởng rate limit offline |
-| Credential stuffing với password đúng | MFA/risk policy vẫn được áp dụng |
+| Newly created current hash | Has target scheme/cost/salt |
+| Same password hashed twice | Different encoded hashes due to fresh salts |
+| Verify old hash with right password | Succeeds if on legacy allowlist |
+| Verify old hash with wrong password | Fails, **no** rehash |
+| Old Argon2id with low m/t | Identified as needing upgrade if policy allows |
+| Argon2id cost higher than target | Does not auto-downgrade even if API flags mismatch |
+| Invalid or oversized Argon2id m/t/p | Blocked before KDF, fails closed |
+| Legacy bcrypt old cost | Verifies with policy-compliant variant/provider |
+| Legacy bcrypt input > 72 bytes | Does not rehash unverified suffix |
+| Legacy scrypt N/r/p | Verifies with stored parameters |
+| Anomalous scrypt cost | Does not allocate unbounded memory |
+| Legacy PBKDF2 PRF/iterations | Verifies metadata accurately; creates new hash per target |
+| Record algorithm not in allowlist | Does not try MD5/SHA-256 fallback |
+| Corrupt hash format or encoding | Distinct internal error, not treated as password mismatch |
+| Different raw/NFC input profiles | Verifies per record profile, does not guess all forms |
+| Old/corrupt pepper key version | Correct key used or fails closed |
+| KMS/pepper outage | Does not omit pepper or arbitrarily issue sessions |
+| Concurrent login and password reset | CAS rehash does not overwrite new password |
+| Concurrent password change and rehash | Only changes matching current version commit |
+| Rehash with incomplete MFA | Does not grant full session |
+| Two nodes with different targets | Policy drift detected, rehash loop prevented |
+| Old node receives new hash format | Compatible before enabling target writes |
+| Rollback after new hashes saved | Verification path or retention strategy exists |
+| Login p95/p99 under peak load | Within approved SLO |
+| RAM and CPU during concurrent KDFs | Within limits; queue/backpressure work |
+| Source/account/global limits | Blocks guessing and KDF DoS before verify |
+| Dormant legacy account | Valid verify or reset workflow exists |
+| Rehash audit event | Not disguised as password changed |
+| Logs/traces/metrics | No plaintext password, full hash, or pepper |
+| Simulated leaked verifier DB | Threat model relies on KDF/salt/entropy, not offline rate limits |
+| Credential stuffing with right password | MFA/risk policy still enforced |
 
-### Kiểm thử race bằng kịch bản
+### Scenario-Based Race Testing
 
 ~~~text
 Request A:
@@ -1006,161 +1006,161 @@ Request B:
 
 Request A:
   CAS WHERE verifier_revision=7 → affected rows=0
-  KHÔNG ghi đè password của B
+  DOES NOT overwrite B's password
 ~~~
 
-### Kiểm thử downgrade
+### Downgrade Testing
 
 ~~~text
-Node A policy target mới → hash cost cao hơn
-Node B policy target cũ → needs-rehash trả true vì params khác
+Node A new target policy → higher cost hash
+Node B old target policy → needs-rehash returns true because params differ
 
-Kết quả yêu cầu:
-  B không tự ghi cost thấp hơn
-  cảnh báo policy drift
+Required outcome:
+  B does not write lower cost
+  policy drift alert triggered
 ~~~
 
-Các test phải dùng **password giả, salt và verifier fixture**, không sao chép dữ liệu xác thực thật từ production.
+Tests must use **synthetic passwords, salts, and verifier fixtures**, never copying real production authentication data.
 
-## 25. Lỗi thiết kế thường gặp
+## 25. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right approach |
 | --- | --- | --- |
-| Tăng cost theo ý thích, không benchmark | Login chậm, CPU/RAM saturation | Chọn theo latency/resource budget |
-| Chỉ đo verify một request | Không thấy p99/queue khi cao tải | Load test đồng thời |
-| Coi m=65536 là 65536 byte | Nhầm đơn vị, cấu hình sai | Đọc tài liệu API; thường KiB cho Argon2 |
-| Tăng p của Argon2id là bảo mật gấp p lần | Hiểu sai tham số/parallelism | Benchmark tuple m/t/p |
-| So Argon2 t với bcrypt cost trực tiếp | Không cùng ý nghĩa | Đánh giá theo thuật toán |
-| Tăng bcrypt cost mà bỏ qua 72-byte legacy | Suffix vẫn có thể không được kiểm tra | Policy legacy và reset/step-up |
-| Tăng PBKDF2 iterations bằng cách sửa text DB | Hash không tương ứng | Tạo verifier mới từ password đã verify |
-| Thay scrypt N/r/p trong record rồi verify | Digest không khớp | Rehash với salt mới |
-| Lấy salt cố định để tiện migration | Làm yếu password storage | CSPRNG salt mới mỗi hash |
-| Rehash khi password còn chưa verify | Có thể biến input attacker thành credential | Verify trước khi tạo hash mới |
-| Update rehash không CAS | Ghi đè password change/reset | Version/old-hash conditional update |
-| Hash old verifier bằng KDF mới để “migrate” | Không tương đương password gốc | Rehash on login/reset |
-| Trả true từ check-needs-rehash như verify | Auth bypass | Tách check vs verify |
-| API check true là tự hạ cost | Downgrade không có chủ đích | Policy quyết định hướng nâng cấp |
-| Dùng defaults khác giữa nhiều instances | Rehash loop/policy drift | Target version thống nhất |
-| Tạo hash mới trước khi old node đọc được | Login lỗi ngẫu nhiên | Verify-first rollout |
-| Không giới hạn KDF concurrency | Memory-hard KDF gây DoS | Semaphore, queue, rate limits |
-| Chỉ rate limit account | Password spraying diện rộng lọt | Source/global protection |
-| Chỉ tăng counter sau verify sai | Burst KDF concurrent | Admission atomic trước KDF |
-| Lưu encoded hash plaintext trong metrics | Rò dữ liệu xác thực | Aggregated metrics có quyền |
-| KMS lỗi thì bỏ pepper | Hạ cấp xác thực | Fail closed |
-| Đổi Unicode profile không version | Mật khẩu cũ login sai | Verify theo old profile, migrate có kiểm soát |
-| Giữ legacy verify vô hạn không kế hoạch | Nợ bảo mật kéo dài | Thời hạn, monitoring, recovery |
-| Coi KDF cost là tất cả | Vẫn có phishing, credential reuse | MFA/passkey và defense-in-depth |
+| Increasing cost arbitrarily without benchmarking | Slow logins, CPU/RAM saturation | Choose within latency/resource budget |
+| Measuring only single-request verification | Misses p99/queueing under high load | Concurrent load testing |
+| Treating m=65536 as 65536 bytes | Unit confusion, misconfiguration | Read API docs; typically KiB for Argon2 |
+| Assuming increasing Argon2id p multiplies security by p | Misunderstands parallelism parameter | Benchmark m/t/p tuples |
+| Comparing Argon2 t directly to bcrypt cost | Different meanings | Evaluate per algorithm |
+| Raising bcrypt cost while ignoring 72-byte legacy | Suffix may still go unchecked | Legacy policy and reset/step-up |
+| Raising PBKDF2 iterations by editing DB text | Hash mismatch | Compute new verifier from verified password |
+| Changing scrypt N/r/p in record before verifying | Digest mismatch | Rehash with fresh salt |
+| Reusing a fixed salt for migration convenience | Weakens password storage | Fresh CSPRNG salt per hash |
+| Rehashing before password is verified | Can turn attacker input into credential | Verify before creating new hash |
+| Updating rehash without CAS | Overwrites password change/reset | Version/old-hash conditional update |
+| Hashing old verifier with new KDF to "migrate" | Not equivalent to original password | Rehash on login/reset |
+| Returning true from check-needs-rehash as verify | Auth bypass | Separate check vs verify |
+| Lowering cost simply because check API returns true | Unintended downgrade | Policy governs upgrade direction |
+| Running different defaults across instances | Rehash loop/policy drift | Unified target version |
+| Creating new hashes before old nodes can read them | Intermittent login failures | Verify-first rollout |
+| Unbounded KDF concurrency | Memory-hard KDF causes DoS | Semaphore, queue, rate limits |
+| Rate limiting only per account | Broad password spraying slips through | Source/global protection |
+| Incrementing counters only after failed verify | Concurrent KDF bursts | Atomic admission before KDF |
+| Storing plaintext encoded hashes in metrics | Credential data leak | Restricted aggregated metrics |
+| Dropping pepper when KMS fails | Authentication downgrade | Fail closed |
+| Changing Unicode profile without versioning | Old passwords fail login | Verify under old profile, controlled migration |
+| Keeping legacy verify indefinitely without plan | Prolonged security debt | Deadlines, monitoring, recovery |
+| Treating KDF cost as everything | Phishing and credential reuse remain | MFA/passkeys and defense-in-depth |
 
-## 26. Bài tập tình huống
+## 26. Case Study Exercise
 
-Một ứng dụng có **500.000 tài khoản**. Database chứa ba nhóm verifier:
+An application has **500,000 accounts**. The database holds three verifier groups:
 
-- **A:** bcrypt cost=10, chiếm 40% account.
-- **B:** Argon2id m=32768 KiB, t=2, p=1, chiếm 45%.
-- **C:** Argon2id m=65536 KiB, t=3, p=1, chiếm 15%.
+- **A:** bcrypt cost=10, 40% of accounts.
+- **B:** Argon2id m=32768 KiB, t=2, p=1, 45%.
+- **C:** Argon2id m=65536 KiB, t=3, p=1, 15%.
 
-Nhóm bảo mật muốn tạo hash mới bằng Argon2id m=65536 KiB, t=3, p=1. Auth service có nhiều instance, có phiên bản cũ chưa biết format mới, và một số tài khoản nhiều tháng không đăng nhập.
+The security team wants new hashes created with Argon2id m=65536 KiB, t=3, p=1. The auth service has multiple instances, including older versions unfamiliar with the new format, and some accounts have not logged in for months.
 
-### Câu hỏi 1. Có thể tăng work factor cho 500.000 account ngay trong DB bằng UPDATE không?
+### Question 1. Can the work factor for all 500,000 accounts be raised immediately in the DB with an UPDATE?
 
-**Gợi ý:** Không. Không có password gốc nên không thể tự đổi KDF parameters của hash cũ. Dùng rehash on login hoặc password reset có xác thực.
+**Hint:** No. Without original passwords, you cannot change KDF parameters on old hashes. Use rehash on login or authenticated password reset.
 
-### Câu hỏi 2. A và B có thể được nâng cấp theo luồng nào?
+### Question 2. By what flow can A and B be upgraded?
 
-**Gợi ý:** Verify password theo scheme/cost cũ được phép; nếu đúng và đủ policy, tạo Argon2id target với salt mới và CAS update.
+**Hint:** Verify the password using the allowed legacy scheme/cost; if valid and policy permits, create the target Argon2id verifier with a fresh salt and CAS update.
 
-### Câu hỏi 3. C có cần rehash không?
+### Question 3. Does C need rehashing?
 
-**Gợi ý:** Nếu C thực sự đáp ứng mọi target metadata/input profile/pepper policy, không cần rehash chỉ vì hash được tạo từ lâu.
+**Hint:** If C already satisfies all target metadata/input profile/pepper policies, there is no need to rehash solely because the hash is old.
 
-### Câu hỏi 4. Vì sao phải nâng verify capability trước khi bật hash mới?
+### Question 4. Why must verify capability be upgraded before enabling new hash creation?
 
-**Gợi ý:** Nếu một instance cũ không hiểu hash mới, người dùng có thể login thành công ở node mới nhưng thất bại ở node cũ.
+**Hint:** If an old instance cannot parse the new hash, users may log in successfully on new nodes yet fail on old nodes.
 
-### Câu hỏi 5. Nếu p99 login tăng mạnh sau khi bật target mới, nên kiểm tra gì?
+### Question 5. If login p99 jumps sharply after enabling the new target, what should be checked?
 
-**Gợi ý:** CPU throttling, KDF in-flight, queue depth, RSS, admission rate, chi phí verify/rehash, nguồn tải và phân bố policy giữa instances. Không tự động hạ cost cho mọi login khi bị tấn công.
+**Hint:** CPU throttling, KDF in-flight count, queue depth, RSS, admission rate, verify/rehash costs, traffic sources, and policy distribution across instances. Do not dynamically lower cost for all logins under attack.
 
-### Câu hỏi 6. Nếu tài khoản dormant không đăng nhập, migration sẽ hoàn tất bằng cách nào?
+### Question 6. If dormant accounts never log in, how is the migration completed?
 
-**Gợi ý:** Không thể rehash khi không biết password. Có thể giữ verify legacy có hạn hoặc yêu cầu password reset/step-up khi người dùng quay lại.
+**Hint:** Rehashing is impossible without the password. Keep time-limited legacy verification or require password reset/step-up when the user returns.
 
-### Câu hỏi 7. Nếu người dùng đổi mật khẩu đồng thời một request login đang rehash, điều gì bảo vệ record mới?
+### Question 7. If a user changes their password while a login request is rehashing, what protects the new record?
 
-**Gợi ý:** CAS dựa trên verifier_revision/credential_version, kèm kiểm tra trạng thái trước cấp session.
+**Hint:** CAS on `verifier_revision`/`credential_version`, plus re-checking state before issuing a session.
 
-### Câu hỏi 8. Có nên nâng bcrypt cost từ 10 lên 14 thay vì chuyển Argon2id không?
+### Question 8. Should bcrypt cost simply be raised from 10 to 14 instead of migrating to Argon2id?
 
-**Gợi ý:** Tùy ràng buộc và lộ trình migration, nhưng phải so sánh tradeoff: bcrypt CPU-only, 72-byte legacy, cost tăng gần lũy thừa và khả năng tương thích. Không có đáp án chung nếu thiếu threat model/capacity.
+**Hint:** Depends on constraints and migration roadmap, but compare tradeoffs: CPU-only bcrypt, 72-byte legacy truncation, roughly exponential cost scaling, and compatibility. There is no universal answer without threat model/capacity data.
 
-### Câu hỏi 9. Nếu một record Argon2id m=131072 KiB được app cũ đánh dấu needs-rehash vì target m=65536 KiB, có nên ghi lại không?
+### Question 9. If an Argon2id m=131072 KiB record is flagged `needs-rehash` by an older app targeting m=65536 KiB, should it be rewritten?
 
-**Gợi ý:** Không tự downgrade chỉ vì parameters khác. Cần policy review và kiểm tra ngân sách verify an toàn.
+**Hint:** Do not auto-downgrade solely because parameters differ. Perform policy review and check safe verification budgets.
 
-### Câu hỏi 10. Nếu phần lớn người dùng dùng mật khẩu đã lộ, tăng cost có giải quyết được credential stuffing không?
+### Question 10. If most users have leaked passwords, will increasing cost stop credential stuffing?
 
-**Gợi ý:** Không đủ. Work factor chống offline guessing, còn credential stuffing có thể dùng password đúng. Cần MFA/passkey, phát hiện abuse, login throttling và reset/notification theo sự cố.
+**Hint:** Not enough. Work factor resists offline guessing, whereas credential stuffing may use valid passwords. MFA/passkeys, abuse detection, login throttling, and incident-driven resets/notifications are needed.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-**1. Work factor là gì?**  
-Các tham số quyết định chi phí tính toán/bộ nhớ của password KDF khi hash và verify.
+**1. What is a work factor?**  
+The parameters that determine the computational/memory cost of a password KDF during hashing and verification.
 
-**2. Vì sao tăng cost không chỉ có lợi cho server?**  
-Server cũng phải chạy KDF cho mỗi lần login; cost tăng ảnh hưởng latency, RAM/CPU và throughput.
+**2. Why does increasing cost not solely benefit the server?**  
+The server also runs the KDF on every login; higher cost impacts latency, RAM/CPU, and throughput.
 
-**3. Argon2id có những tham số công việc chính nào?**  
+**3. What are Argon2id's primary work parameters?**  
 m (memory), t (time/passes), p (parallelism).
 
-**4. Tăng bcrypt cost từ 12 lên 13 có ý nghĩa gì?**  
-Thường gần như nhân đôi công việc lõi, không phải tăng chính xác 1 đơn vị thời gian hoặc bảo mật.
+**4. What does raising bcrypt cost from 12 to 13 mean?**  
+Typically roughly doubling the core work, not increasing time or security by exactly 1 unit.
 
-**5. Ước lượng bộ nhớ lõi của scrypt dựa trên gì?**  
-Khoảng 128 × N × r bytes, chưa tính overhead và implementation details.
+**5. What is scrypt's core memory estimate based on?**  
+Roughly 128 × N × r bytes, excluding overhead and implementation details.
 
-**6. PBKDF2 tăng cost bằng cách nào?**  
-Chủ yếu tăng iterations, đồng thời phải biết PRF và dkLen của verifier.
+**6. How does PBKDF2 increase cost?**  
+Primarily by increasing iterations, while requiring knowledge of the verifier's PRF and dkLen.
 
-**7. Có thể đổi tham số m/t/p trong PHC string để tăng work factor không?**  
-Không. Phải tính verifier mới từ password đã xác minh với tham số mới.
+**7. Can m/t/p parameters in a PHC string be edited to raise the work factor?**  
+No. A new verifier must be computed from the verified password with the new parameters.
 
-**8. Rehash on login làm gì?**  
-Sau verify đúng, tạo hash mới với salt và target policy, rồi cập nhật DB có điều kiện.
+**8. What does rehash on login do?**  
+After a valid verify, generates a new hash with a fresh salt and target policy, then conditionally updates the DB.
 
-**9. Vì sao cần CAS khi rehash?**  
-Để không ghi đè password vừa đổi/reset ở request khác.
+**9. Why is CAS needed when rehashing?**  
+To avoid overwriting a password just changed or reset by another request.
 
-**10. Tăng cost có chống offline guessing hoàn toàn không?**  
-Không. Nó tăng giá mỗi lần thử nhưng không tăng entropy mật khẩu và không loại bỏ phần cứng tấn công.
+**10. Does increasing cost completely prevent offline guessing?**  
+No. It raises the cost per attempt, but does not increase password entropy or eliminate attacker hardware.
 
-**11. Có nên chạy Argon2id verify với metadata memory_cost rất lớn không?**  
-Không. Validate format/cost/resource limits trước KDF.
+**11. Should Argon2id verify run on metadata with an extremely large memory_cost?**  
+No. Validate format/cost/resource limits before calling the KDF.
 
-**12. KDF concurrency limit giúp gì?**  
-Ngăn hàng trăm verify memory-hard cùng làm cạn RAM/CPU, kể cả khi mỗi account còn quota.
+**12. What does a KDF concurrency limit help prevent?**  
+Prevents hundreds of concurrent memory-hard verifications from exhausting RAM/CPU, even if individual accounts still have quota.
 
-**13. Khi nào được xóa hỗ trợ bcrypt legacy?**  
-Khi kế hoạch migration/recovery đã xử lý các record còn tồn tại và được phê duyệt; không chỉ vì hash mới dùng Argon2id.
+**13. When can legacy bcrypt support be removed?**  
+When migration/recovery plans have handled remaining records and been approved; not merely because new hashes use Argon2id.
 
-**14. Check-needs-rehash true có tự động nghĩa hash yếu hơn không?**  
-Không. Có thể chỉ là tham số khác target; policy phải tránh downgrade.
+**14. Does check-needs-rehash returning true automatically mean the hash is weaker?**  
+No. It may simply differ from the target parameters; policy must prevent downgrades.
 
-**15. Vì sao cần đo p95/p99 thay vì chỉ trung bình?**  
-Vì tranh chấp CPU/RAM và queue có thể làm một nhóm người dùng gặp latency rất cao dù trung bình còn ổn.
+**15. Why measure p95/p99 instead of only averages?**  
+Because CPU/RAM contention and queuing can cause very high latency for a subset of users even when averages look fine.
 
-## Ghi nhớ cốt lõi
+## Key Takeaways
 
-**Tăng work factor là nâng chi phí mỗi lần đoán mật khẩu ngoại tuyến bằng cách điều chỉnh tham số của password KDF, nhưng chính máy chủ cũng phải trả chi phí đó khi xác minh.** Với Argon2id, đánh giá m/t/p; với bcrypt, hiểu cost tăng gần lũy thừa; với scrypt, xét N/r/p và RAM; với PBKDF2-HMAC, xét iterations/PRF. Chọn **cấu hình đã benchmark trên hạ tầng thật**, có rate limit và KDF concurrency budget. Duy trì **verify legacy + create current**, chỉ rehash từ **password đã verify**, tạo salt mới và dùng **CAS** chống ghi đè. Không chỉnh metadata cost trong hash, không tự downgrade, không để phiên bản ứng dụng tạo rehash loop và không giả định tăng cost giải quyết credential stuffing hoặc lộ plaintext. Kết hợp salt, mật khẩu khó đoán, MFA/passkey, giới hạn đăng nhập và quản lý phiên để bảo vệ toàn bộ vòng đời mật khẩu.
+**Increasing the work factor means raising the cost of each offline password guess by tuning password KDF parameters, yet the server must also pay that cost during verification.** For Argon2id, evaluate m/t/p; for bcrypt, understand roughly exponential cost scaling; for scrypt, consider N/r/p and RAM; for PBKDF2-HMAC, consider iterations/PRF. Choose a **configuration benchmarked on real infrastructure**, paired with rate limits and a KDF concurrency budget. Maintain **verify legacy + create current**, rehash only from a **verified password**, generate a fresh salt, and use **CAS** to prevent overwrites. Never edit cost metadata in place, never auto-downgrade, never let application versions trigger rehash loops, and never assume higher cost solves credential stuffing or plaintext leaks. Combine salting, hard-to-guess passwords, MFA/passkeys, login throttling, and session management to protect the entire password lifecycle.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — lựa chọn Argon2id/scrypt/bcrypt/PBKDF2, work factor và nâng cấp hash.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — rate limiting, MFA và chống account enumeration.
-- [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html) — khác biệt giữa password guessing, spraying và credential stuffing.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — phiên bản Argon2, memory/time/parallelism và đặc tính memory-hard.
-- [RFC 7914 — scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — mô hình scrypt và tham số N/r/p.
-- [RFC 8018 — PKCS #5 Password-Based Cryptography](https://www.rfc-editor.org/rfc/rfc8018) — PBKDF2-HMAC, salt và iteration count.
-- [argon2-cffi PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html) — hash, verify và check_needs_rehash.
-- [PHP password_needs_rehash](https://www.php.net/manual/en/function.password-needs-rehash.php) — đánh giá algorithm/options so với target policy.
-- [Spring Security Password Storage](https://docs.spring.io/spring-security/reference/features/authentication/password-storage.html) — migration password encoders và encoded format.
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — memorized secrets và yêu cầu bảo vệ verifier.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — choosing Argon2id/scrypt/bcrypt/PBKDF2, work factors, and hash upgrades.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — rate limiting, MFA, and preventing account enumeration.
+- [OWASP Credential Stuffing Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html) — differences between password guessing, spraying, and credential stuffing.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — Argon2 versions, memory/time/parallelism, and memory-hard properties.
+- [RFC 7914 — scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — scrypt model and N/r/p parameters.
+- [RFC 8018 — PKCS #5 Password-Based Cryptography](https://www.rfc-editor.org/rfc/rfc8018) — PBKDF2-HMAC, salts, and iteration counts.
+- [argon2-cffi PasswordHasher API](https://argon2-cffi.readthedocs.io/en/stable/api.html) — hash, verify, and check_needs_rehash.
+- [PHP password_needs_rehash](https://www.php.net/manual/en/function.password-needs_rehash.php) — evaluating algorithm/options against target policy.
+- [Spring Security Password Storage](https://docs.spring.io/spring-security/reference/features/authentication/password-storage.html) — password encoder migration and encoded formats.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — memorized secrets and verifier protection requirements.

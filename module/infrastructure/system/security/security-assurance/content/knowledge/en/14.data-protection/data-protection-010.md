@@ -1,265 +1,265 @@
-# Bằng chứng bảo vệ dữ liệu: chứng minh security controls có hiệu lực xuyên suốt vòng đời dữ liệu
+# Data Protection Evidence: Proving Security Controls Work Across the Entire Data Lifecycle
 
-## 1. Vì sao bảo vệ dữ liệu phải được chứng minh bằng bằng chứng?
+## 1. Why Must Data Protection Be Proven with Evidence?
 
-Một dịch vụ có thể công bố “mọi dữ liệu đã được mã hóa”, “chỉ nhân viên được phân quyền mới truy cập được” hoặc “dữ liệu được xóa khi hết hạn”. Những tuyên bố này có vẻ tích cực nhưng **chưa đủ để kết luận dữ liệu thực sự được bảo vệ**. Một kho lưu trữ có thể bật mã hóa nhưng cấp quyền đọc công khai; một API có thể kiểm tra đăng nhập nhưng trả hồ sơ ngoài tenant; hoặc một chức năng xóa có thể chỉ bỏ bản ghi chính trong khi tệp xuất và bản sao dữ liệu vẫn tồn tại ngoài chính sách.
+A service may state "all data is encrypted," "only authorized staff have access," or "data is deleted upon expiry." These claims sound positive yet **are insufficient to conclude data is actually protected**. A storage bucket may enable encryption while granting public read access; an API may enforce login yet return cross-tenant records; or a deletion routine may wipe only the primary row while export files and copies persist outside policy.
 
-**Bằng chứng bảo vệ dữ liệu (data protection evidence)** là các kết quả quan sát, phép thử, bản ghi cấu hình, hồ sơ quy trình và quyết định được quản lý có thể kiểm tra lại, giúp trả lời **dữ liệu nào được bảo vệ, trước rủi ro gì, bằng security controls nào, tại hệ thống/phiên bản/thời điểm nào và hiệu lực đã được chứng minh đến đâu**.
+**Data protection evidence** consists of verifiable observations, test runs, configuration records, process artifacts, and governed decisions answering **which data is protected, against which threats, via which security controls, on which system/version/timestamp, and to what proven degree of effectiveness**.
 
-Trong chương **Data protection** của module **SECURITY_SECURITY_ASSURANCE**, bài này đặt bằng chứng vào một chuỗi assurance có thể truy vết:
+Within the **Data protection** chapter of **SECURITY_SECURITY_ASSURANCE**, this lesson embeds evidence inside a traceable assurance chain:
 
-> **Tài sản và luồng dữ liệu → mục tiêu/rủi ro → yêu cầu → thiết kế security controls → triển khai → kiểm thử/audit → evidence → finding → khắc phục/retest → đánh giá rủi ro còn lại → giám sát liên tục.**
+> **Assets and data flows -> objectives/risks -> requirements -> security control design -> implementation -> testing/audits -> evidence -> findings -> remediation/retests -> residual risk assessment -> continuous monitoring.**
 
-Đây là trọng tâm của việc **xây dựng cách đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật**, từ phân tích rủi ro và yêu cầu tới kiểm thử, audit và vận hành. Không được xem một chính sách đã ký hoặc một công cụ đã bật là bằng chứng thay thế cho hiệu lực của kiểm soát.
+This lies at the heart of **building evidence-based evaluations demonstrating systems meet security objectives**, from risk analysis and requirements to testing, auditing, and operations. A signed policy or an enabled tool switch must never stand in for proof of control effectiveness.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau khi học, người học có thể:
+After studying this lesson, learners will be able to:
 
-1. Phân biệt **bằng chứng thiết kế, triển khai, hoạt động và khắc phục** trong bảo vệ dữ liệu.
-2. Lập data inventory, data flow và phạm vi kiểm chứng bao gồm dữ liệu gốc, bản sao, export, log, cache, backup và bên thứ ba.
-3. Thiết kế phép thử và thu thập bằng chứng cho **phân quyền, mã hóa/khóa, giảm thiểu dữ liệu, kiểm soát truyền tải/chia sẻ, lưu giữ/xóa, giám sát và phục hồi**.
-4. Đánh giá bằng chứng theo **completeness, accuracy, provenance, freshness, integrity, independence và giới hạn kết luận**.
-5. Xử lý finding, xác minh remediation và báo cáo kết luận assurance theo rủi ro còn lại một cách trung thực.
+1. Distinguish **design, implementation, operating, and remediation evidence** in data protection.
+2. Construct data inventories, data flows, and verification scopes spanning originals, copies, exports, logs, caches, backups, and third parties.
+3. Design tests and gather evidence for **authorization, encryption/keys, data minimization, transfer/sharing controls, retention/deletion, monitoring, and recovery**.
+4. Evaluate evidence across **completeness, accuracy, provenance, freshness, integrity, independence, and conclusion boundaries**.
+5. Handle findings, verify remediation, and report assurance conclusions honestly against residual risk.
 
-## 2. Xác định mục tiêu bảo vệ: dữ liệu phải an toàn theo nghĩa nào?
+## 2. Defining Protection Objectives: In What Sense Must Data Be Safe?
 
-**Data protection** không đồng nghĩa duy nhất với mã hóa. Mục tiêu cần kết hợp thuộc tính bảo mật, nhu cầu nghiệp vụ và những nghĩa vụ phù hợp bối cảnh.
+**Data protection** does not equate solely to encryption. Objectives must combine security attributes, business needs, and context-appropriate obligations.
 
-| Mục tiêu | Rủi ro minh họa | Điều kiện cần đánh giá |
+| Objective | Illustrative Risk | Conditions to Evaluate |
 | --- | --- | --- |
-| **Confidentiality – Bí mật** | Nhân viên tenant A đọc bảng lương tenant B. | Chỉ chủ thể được phép truy cập đúng phạm vi, kể cả API, export, backup và log. |
-| **Integrity – Toàn vẹn** | Tài khoản nhận lương bị thay bởi người không có quyền. | Quyền sửa/phê duyệt, ghi nhận thay đổi, đối soát, kiểm tra dữ liệu không bị chỉnh trái phép. |
-| **Availability – Sẵn sàng** | Không thể truy cập hoặc phục hồi dữ liệu lúc xử lý lương. | Backup, restore và khả năng đạt RTO/RPO do chủ sở hữu nghiệp vụ phê duyệt. |
-| **Accountability – Truy vết** | Không xác định được ai xuất dữ liệu nhạy cảm. | Audit events có actor/action/resource/outcome, quyền bảo vệ log và phản ứng khi cần. |
-| **Data minimization – Giảm thiểu** | API trả trường lương, số định danh không cần thiết. | Chỉ thu thập, xử lý, chia sẻ các trường và bản ghi cần cho mục đích được phê duyệt. |
-| **Retention/deletion – Vòng đời dữ liệu** | Hồ sơ hết nhu cầu nhưng bản sao/export tồn tại không kiểm soát. | Quy tắc lưu, hết hạn, xóa và chứng cứ xử lý ở những nơi dữ liệu hiện diện. |
-| **Purpose/recipient control** | Dữ liệu được gửi đến đối tác hoặc dùng cho mục đích chưa được duyệt. | Danh sách mục đích/recipient, thỏa thuận, quyền chia sẻ và bằng chứng đối soát. |
+| **Confidentiality** | Tenant A employee reads Tenant B payroll. | Only authorized subjects access exact scope, spanning APIs, exports, backups, and logs. |
+| **Integrity** | Payroll bank account altered by unauthorized party. | Edit/approval rights, change logging, reconciliation, checks against unauthorized edits. |
+| **Availability** | Unable to access or recover data during payroll runs. | Backups, restores, and ability to meet business-owner-approved RTO/RPO. |
+| **Accountability** | Cannot tell who exported sensitive data. | Audit events carry actor/action/resource/outcome, protected logs, and response readiness. |
+| **Data minimization** | API returns unneeded salary fields or ID numbers. | Collect, process, and share only fields and records needed for approved purposes. |
+| **Retention/deletion** | Expired records persist via uncontrolled copies/exports. | Retention rules, expiry, deletion, and processing proof across data locations. |
+| **Purpose/recipient control** | Data sent to partners or used for unapproved purposes. | Purpose/recipient lists, agreements, sharing rights, and reconciliation evidence. |
 
-Các yêu cầu về quyền riêng tư, căn cứ xử lý, thời hạn, thông báo, yêu cầu của chủ thể dữ liệu hoặc chuyển dữ liệu xuyên biên giới **phụ thuộc pháp luật, hợp đồng và phạm vi được xác định là áp dụng**. Bài này không tự áp đặt một thời hạn hoặc nghĩa vụ pháp lý chung cho mọi hệ thống. Khi thiết kế assurance, cần ghi **nguồn nghĩa vụ, chủ sở hữu diễn giải, tiêu chí chấp nhận và bằng chứng** tương ứng.
+Requirements regarding privacy, processing bases, retention windows, notices, data subject requests, or cross-border transfers **depend on laws, contracts, and determined applicability scope**. This lesson does not impose uniform legal durations or obligations across all systems. When designing assurance, document **obligation sources, interpretation owners, acceptance criteria, and matching evidence**.
 
-### 2.1. Tuyên bố mạnh phải có bằng chứng tương xứng
+### 2.1. Strong Claims Demand Commensurate Evidence
 
-So sánh:
+Compare:
 
-- “Database dùng mã hóa lưu trữ”: có thể được hỗ trợ bởi **cấu hình mã hóa hiệu lực**, nếu phạm vi database được xác định.
-- “Mọi dữ liệu khách hàng không bao giờ bị lộ”: gần như không thể chứng minh tuyệt đối qua vài cấu hình; cần thu hẹp thành các control objectives và tình huống kiểm chứng cụ thể.
-- “Người sai tenant không thể tải CSV ở các API thuộc bản phát hành X”: có thể kiểm chứng bằng **negative tests, quyền object storage, data flow và bằng chứng gắn build/môi trường**, cùng giới hạn phạm vi test.
+- "Database uses storage encryption": can be supported by **active encryption configuration**, provided database scope is defined.
+- "No customer data can ever leak": virtually impossible to prove absolutely from a few configs; narrow down to concrete control objectives and verifiable scenarios.
+- "Cross-tenant users cannot download CSVs via APIs in release X": verifiable via **negative tests, object storage permissions, data flows, and build/environment-bound evidence**, paired with test scope limitations.
 
-**Assurance conclusion tốt là kết luận được giới hạn chính xác**, không tuyên bố “100% an toàn” khi chưa có căn cứ.
+**A good assurance conclusion is precisely bounded**, avoiding "100% secure" declarations lacking basis.
 
-## 3. Phân loại bốn tầng bằng chứng
+## 3. Categorizing Four Layers of Evidence
 
-| Tầng bằng chứng | Nó thể hiện điều gì? | Ví dụ trong bảo vệ dữ liệu | Chưa đủ để suy ra |
+| Evidence Tier | What Does It Show? | Data Protection Example | Insufficient to Infer |
 | --- | --- | --- | --- |
-| **Design evidence** | Có yêu cầu, thiết kế và phân công kiểm soát. | Data-flow diagram, classification, threat model, control specification, policy. | Control đã chạy đúng trong production. |
-| **Implementation evidence** | Mã, cấu hình hoặc quy trình đã được triển khai. | Commit, IaC, DB grant, storage policy, secret-manager configuration. | Các đường bypass đã bị chặn và không có drift. |
-| **Operating effectiveness evidence** | Control thực sự đạt tiêu chí trong phạm vi/thời kỳ được kiểm tra. | Negative API test, restore drill, kiểm tra quyền hiệu lực, event-to-alert test, deletion verification. | Mọi tài sản và mọi thời điểm ngoài phạm vi đều đạt. |
-| **Remediation/decision evidence** | Sai lệch được xử lý, retest, đánh giá và có quyết định. | Finding, owner, action ticket, before/after, retest, risk acceptance đúng quyền. | Rủi ro bằng 0 hoặc ngoại lệ không cần theo dõi. |
+| **Design evidence** | Requirements, architecture, and control assignments exist. | Data-flow diagrams, classification, threat models, control specs, policies. | Controls run properly in production. |
+| **Implementation evidence** | Code, configs, or processes are deployed. | Commits, IaC, DB grants, storage policies, secret-manager configs. | Bypass paths are blocked and zero drift exists. |
+| **Operating effectiveness evidence** | Controls actually satisfy criteria within tested scope/period. | Negative API tests, restore drills, effective permission checks, event-to-alert tests, deletion verification. | All out-of-scope assets and times pass. |
+| **Remediation/decision evidence** | Deviations resolved, retested, evaluated, and decided. | Findings, owners, action tickets, before/after, retests, authorized risk acceptance. | Zero risk remains or exceptions need no tracking. |
 
-Một kết quả “scanner xanh” chứng minh **các rule và đối tượng scanner đã quét** đạt theo cấu hình của công cụ tại thời điểm đó. Nó không tự xác minh logic quyền nghiệp vụ, dữ liệu nằm trong log hay hiệu lực xóa dữ liệu ở hệ thống khác.
+A "green scanner" run proves **scanned rules and targets** matched tool configs at that timestamp. It does not automatically verify business authorization logic, data inside logs, or deletion effectiveness on external systems.
 
-### 3.1. Phân biệt tuyên bố, bằng chứng và kết luận
+### 3.1. Distinguishing Claims, Evidence, and Conclusions
 
-**Claim:** “Bản export CSV luôn chỉ truy cập được bởi người đúng tenant”.
+**Claim:** "Export CSVs are accessible exclusively by users of the matching tenant."
 
-**Control:** backend kiểm tra tenant/role trên export, kho đối tượng không công khai, thời hạn link và quyền dịch vụ giới hạn.
+**Controls:** Backend checks tenant/role on exports, private object store, link expiry, and restricted service permissions.
 
-**Evidence:** test tenant A không tải được export B, kiểm tra runtime resource policy, test signed link hết hạn, test đường job và cache.
+**Evidence:** Tests showing Tenant A cannot download Tenant B exports, runtime resource policy checks, expired signed-link tests, job and cache path tests.
 
-**Conclusion:** “Đã xác minh trong build B, staging tương đương theo các cấu hình được ghi và đường export được liệt kê; endpoint mới chưa nằm trong phạm vi”. Nếu người khác không thể kiểm tra lại **đường từ claim tới kết luận**, gói evidence chưa hoàn chỉnh.
+**Conclusion:** "Verified in build B on equivalent staging under recorded configs and listed export paths; new endpoints remain out of scope." If another reviewer cannot retrace **the path from claim to conclusion**, the evidence package is incomplete.
 
-## 4. Đầu tiên phải biết dữ liệu ở đâu: inventory và data flow
+## 4. First Know Where Data Lives: Inventory and Data Flow
 
-Không thể chứng minh bảo vệ dữ liệu đầy đủ nếu danh mục chỉ có **database chính**. Dữ liệu có thể xuất hiện trên nhiều bản sao, định dạng và ranh giới tin cậy:
+Comprehensive data protection cannot be proven if catalogs list only the **primary database**. Data spans multiple copies, formats, and trust boundaries:
 
-- Form, mobile/web client, API request và response.
-- Database giao dịch, data warehouse, hệ thống phân tích và search index.
-- Cache, message queue, event stream, dead-letter queue và worker memory.
-- Tệp CSV/PDF, kho export, object storage, liên kết tải và CDN.
-- Log, traces, metrics labels, crash dump, công cụ hỗ trợ khách hàng.
-- Backup, snapshot, bản sao phục hồi và môi trường thử nghiệm.
-- Công cụ BI, SaaS tích hợp, nhà cung cấp gửi email, xử lý thanh toán và đối tác.
-- Thiết bị nhân viên, máy trạm phát triển, test fixture hoặc kho artifact khi bị copy ngoài quy trình.
+- Forms, mobile/web clients, API requests and responses.
+- Transactional databases, data warehouses, analytics systems, and search indexes.
+- Caches, message queues, event streams, dead-letter queues, and worker memory.
+- CSV/PDF files, export stores, object storage, download links, and CDNs.
+- Logs, traces, metric labels, crash dumps, customer support tools.
+- Backups, snapshots, recovery copies, and test environments.
+- BI tools, SaaS integrations, email providers, payment processors, and partners.
+- Staff devices, developer workstations, test fixtures, or artifact stores copied outside process.
 
-### 4.1. Mẫu thông tin tối thiểu của data inventory
+### 4.1. Minimum Data Inventory Fields
 
-| Trường | Ý nghĩa và ví dụ |
+| Field | Meaning and Example |
 | --- | --- |
-| **Data asset ID** | `DA-HR-PAYROLL-01` cho bảng lương tenant A/B. |
-| **Classification** | Nhạy cảm/hạn chế theo chính sách tổ chức; xác định trường dữ liệu và hệ quả. |
-| **Owner/steward** | Người quyết định mục đích, quyền, lưu giữ và chấp nhận rủi ro theo thẩm quyền. |
-| **Data location** | Database, object storage, log pipeline, backup và hệ thống đối tác liên quan. |
+| **Data asset ID** | `DA-HR-PAYROLL-01` for Tenant A/B payroll tables. |
+| **Classification** | Sensitive/restricted per organizational policy; defines fields and impact. |
+| **Owner/steward** | Party deciding purpose, permissions, retention, and accepting risk within authority. |
+| **Data location** | Databases, object storage, log pipelines, backups, and partner systems involved. |
 | **Environment & tenant** | Production/staging/test, region/location, tenant/resource scope. |
-| **Source và recipient** | Dữ liệu được thu từ đâu, chuyển tới hệ thống/người nhận nào và vì sao. |
-| **Processing purpose** | Trả lương, xuất báo cáo, hỗ trợ khách hàng, đối soát. |
-| **Retention & deletion rule** | Căn cứ và mốc lưu/xóa được phê duyệt cho từng loại dữ liệu. |
-| **Security requirements** | Confidentiality, integrity, availability, audit, quyền chia sẻ và nghĩa vụ cụ thể. |
-| **Control và evidence refs** | IDs nối kiểm soát, phép thử, ngoại lệ và hồ sơ liên quan. |
+| **Source and recipients** | Where data originates, which systems/parties receive it, and why. |
+| **Processing purpose** | Payroll execution, reporting, customer support, reconciliation. |
+| **Retention & deletion rule** | Approved retention/deletion grounds and milestones per data type. |
+| **Security requirements** | Confidentiality, integrity, availability, auditing, sharing limits, specific duties. |
+| **Control and evidence refs** | IDs linking controls, tests, exceptions, and related records. |
 
-### 4.2. Data flow và trust boundary
+### 4.2. Data Flow and Trust Boundaries
 
 ```mermaid
 flowchart LR
-    U["User tenant A"] -->|"Nhập/xem dữ liệu"| API["API và authorization"]
-    API --> DB[("Database nhân sự")]
-    API --> Q["Job / Queue xuất báo cáo"]
-    Q --> OBJ[("Private object storage CSV")]
-    OBJ --> DL["Dịch vụ tải file kiểm tra quyền"]
+    U["Tenant A User"] -->|"Submit/view data"| API["API & Authorization"]
+    API --> DB[("HR Database")]
+    API --> Q["Export Job / Queue"]
+    Q --> OBJ[("Private CSV Object Storage")]
+    OBJ --> DL["Authz-checked Download Service"]
     DL --> U
-    API --> CACHE[("Cache/Search index")]
-    API --> LOG["Audit/telemetry đã tối thiểu hóa"]
-    DB --> BKP[("Backup và snapshot")]
-    API --> EXT["Nhà cung cấp đã phê duyệt"]
+    API --> CACHE[("Cache/Search Index")]
+    API --> LOG["Minimized Audit/Telemetry"]
+    DB --> BKP[("Backups and Snapshots")]
+    API --> EXT["Approved Vendor"]
 ```
 
-Sơ đồ là **mô hình giả định**. Với từng mũi tên, cần kiểm tra **dữ liệu nào, ai khởi tạo, biện pháp bảo vệ trên đường truyền, bên nhận, khóa/credential, thời hạn lưu và quyền truy cập**. Điểm quan trọng không chỉ là dữ liệu “đi qua” mà là **nơi nó có thể được sao chép, biến đổi hoặc tồn tại lâu hơn dự kiến**.
+This diagram is a **hypothetical model**. For each arrow, verify **which data, who initiates, transit protections, recipients, keys/credentials, retention limits, and access rights**. Crucially, inspect not just where data "passes through" but **where it can be copied, transformed, or persist past intent**.
 
-### 4.3. Chứng minh inventory đầy đủ
+### 4.3. Proving Inventory Completeness
 
-Đối chiếu **ứng dụng và schema**, resource inventory từ cloud, cấu hình pipelines, network/service integrations, storage objects, backup catalog và kết quả phát hiện dữ liệu có kiểm soát. Không chỉ lấy một bảng Excel do nhóm tự điền rồi kết luận đầy đủ.
+Reconcile **apps and schemas**, cloud resource inventories, pipeline configs, network/service integrations, storage objects, backup catalogs, and controlled data-discovery scans. Never treat a manually filled team spreadsheet as complete proof.
 
-Nếu công cụ chưa quét một region hoặc job cũ không có owner, phải đánh dấu **unverified/unknown**, ghi kế hoạch xử lý và không đưa tài sản đó ra ngoài mẫu số một cách im lặng. Quy tắc `N/A` chỉ hợp lệ nếu có lý do chứng minh kiểm soát không áp dụng.
+If scanners missed a region or legacy jobs lack owners, mark them **unverified/unknown**, log remediation plans, and never quietly exclude assets from the denominator. `N/A` is valid only with documented justification proving the control does not apply.
 
-## 5. Data classification và yêu cầu bảo vệ theo mức độ nhạy cảm
+## 5. Data Classification and Sensitivity-Driven Requirements
 
-Một hệ thống có thể phân loại `public`, `internal`, `confidential` và `restricted`; tên mức chỉ là ví dụ, tổ chức phải dùng taxonomy của mình. Thông tin quan trọng hơn nhãn là **hậu quả, nhóm dữ liệu, nơi lưu, người được phép và controls bắt buộc**.
+Systems may classify `public`, `internal`, `confidential`, and `restricted`; tier names are examples, and organizations must apply their own taxonomies. More vital than labels are **consequences, data groups, storage spots, authorized users, and mandatory controls**.
 
-| Nhóm dữ liệu giả định | Hậu quả khi lộ/chỉnh sai | Yêu cầu/control ví dụ | Evidence trọng yếu |
+| Hypothetical Data Group | Disclosure/Tampering Impact | Example Requirements/Controls | Key Evidence |
 | --- | --- | --- | --- |
-| Hồ sơ lương và thông tin tài chính nhân viên | Lộ đời tư, gian lận, sai chi trả. | Tenant isolation, quyền chi tiết, bảo vệ export, audit và retention. | Negative authorization tests, review grants, DLP/redaction và log. |
-| Thông tin đăng nhập, secret, API key | Chiếm quyền và tác động lan rộng. | Secret manager, least privilege, rotation/revocation, không ghi log. | Secret scan, IAM/key access review, kiểm thử thu hồi an toàn. |
-| Thông tin danh mục sản phẩm công khai | Rủi ro bí mật thấp hơn nhưng toàn vẹn vẫn quan trọng. | Phê duyệt cập nhật, chống sửa trái quyền, tính sẵn sàng. | Role tests, change audit, rollback/restore khi cần. |
-| Audit log | Có thể chứa định danh, hành vi nhạy cảm; mất log gây khó điều tra. | Redaction, chống sửa/xóa trái quyền, retention theo mục đích. | Event-to-log tests, permissions, integrity và access review. |
-| Backup/snapshot | Chứa dữ liệu gốc hoặc nhiều phiên bản, có thể bị đọc/chỉnh. | IAM, encryption, tách sự cố, retention và restore test. | Effective policy, key management, restore drill. |
+| Employee profiles & payroll financials | Privacy breach, fraud, wrong payouts. | Tenant isolation, granular rights, export protection, audit, retention. | Negative authz tests, grant reviews, DLP/redaction, and logs. |
+| Credentials, secrets, API keys | Account takeover and wide blast radius. | Secret manager, least privilege, rotation/revocation, zero logging. | Secret scans, IAM/key access reviews, safe revocation tests. |
+| Public product catalog details | Lower confidentiality risk yet integrity remains critical. | Update approvals, tamper prevention, availability. | Role tests, change audits, rollback/restore checks. |
+| Audit logs | May hold IDs, sensitive actions; log loss impairs forensics. | Redaction, unauthorized edit/delete protection, purpose-driven retention. | Event-to-log tests, permissions, integrity, and access reviews. |
+| Backups/snapshots | Hold raw data or multi-version history; read/tamper risk. | IAM, encryption, incident isolation, retention, restore tests. | Effective policies, key management, restore drills. |
 
-**Dữ liệu có thể đổi độ nhạy theo ngữ cảnh.** Một trường không nhạy khi đứng riêng có thể trở nên nhạy khi được kết hợp với các trường khác hoặc liên kết với cá nhân. Việc hiển thị dữ liệu đã che trên UI **không tự bảo vệ** API/raw export/backup.
+**Data sensitivity shifts by context.** A field benign on its own can become sensitive when combined with others or linked to individuals. Masking UI display **does not automatically protect** APIs, raw exports, or backups.
 
-### 5.1. Phân loại không thay cho quyền thực thi
+### 5.1. Classification Does Not Replace Enforcement
 
-Gắn cột `confidential` trong metadata là **design evidence**. Để chứng minh giảm rủi ro, cần kiểm tra policy và hành vi: ai đọc được, trường nào được xuất, đối tác nào nhận, dữ liệu được lưu đến khi nào, có logging và kiểm soát xử lý sai lệch không.
+Putting `confidential` in a metadata column is **design evidence**. Proving risk reduction requires inspecting policies and behavior: who can read, which fields export, which partners receive it, how long it persists, and whether logging and deviation controls exist.
 
-## 6. Bảo vệ dữ liệu khi truyền: evidence cần nhìn vào hiệu lực
+## 6. Data Protection in Transit: Looking at Effective Enforcement
 
-**Encryption in transit** nhằm bảo vệ tính bí mật và toàn vẹn của dữ liệu trên những đường truyền được xác định. Chỉ báo “HTTPS enabled” không đủ chứng minh mọi kết nối đều an toàn nếu một job nội bộ hoặc webhook đối tác vẫn gửi dữ liệu qua đường không đáp ứng chính sách.
+**Encryption in transit** protects confidentiality and integrity along defined paths. Reporting "HTTPS enabled" does not prove all connections are safe if an internal job or partner webhook transmits data outside policy.
 
-### 6.1. Yêu cầu cần đặc tả
+### 6.1. Requirements to Specify
 
-- Đường truyền nào cần bảo vệ: browser–API, service–service, database connections, webhook, file transfer, backup replication.
-- Cấu hình giao thức/thuật toán và xác thực endpoint phù hợp **tiêu chuẩn được phê duyệt tại thời điểm triển khai**, không chốt phiên bản lỗi thời chỉ vì ví dụ tài liệu.
-- Bên nhận có xác minh danh tính máy chủ/chứng thư, hostname và ranh giới trust không?
-- Dữ liệu có được truyền tới đúng đối tác, destination và region đã được quản trị cho phép không?
-- Có xử lý lỗi chứng thư, hết hạn, cấu hình sai hoặc kết nối không thể xác minh bằng **failure behavior an toàn** không?
+- Paths needing protection: browser-API, service-service, DB connections, webhooks, file transfers, backup replication.
+- Protocol/cipher configurations and endpoint verification matching **standards approved at deployment time**—never locking in outdated versions merely copied from old docs.
+- Do recipients verify server identity/certificates, hostnames, and trust boundaries?
+- Is data transmitted strictly to governed, approved partners, destinations, and regions?
+- Do certificate failures, expirations, misconfigs, or unverifiable connections trigger **safe failure behavior**?
 
-### 6.2. Gói bằng chứng
+### 6.2. Evidence Package
 
-| Bằng chứng | Mục đích | Giới hạn |
+| Evidence | Purpose | Limitations |
 | --- | --- | --- |
-| Data-flow inventory và config network/TLS | Chỉ ra các luồng phải mã hóa và quy tắc. | Cấu hình khai báo chưa chắc đúng runtime. |
-| Kiểm tra kết nối thực tế từ điểm client phù hợp | Xác nhận handshake, certificate/endpoint verification và trạng thái theo policy. | Chỉ tại tuyến/môi trường/thời điểm được thử. |
-| Negative test khi endpoint/chứng thư không hợp lệ | Chứng minh client không chấp nhận nguồn giả/sai tin cậy. | Không bao trùm mọi loại MITM và mọi client. |
-| Kết quả scan/cấu hình cho service nội bộ | Xác minh coverage của các service routes. | Cần đối chiếu service không có trong inventory. |
-| Log thay chứng thư/rotation | Truy vết thay đổi và phát hiện trước/sau khi hết hạn. | Một ticket hoàn tất không chứng minh endpoint đã phục vụ chứng thư mới. |
+| Data-flow inventory and network/TLS configs | Identifies flows requiring encryption and rules. | Declared configs may diverge from runtime. |
+| Live connection checks from appropriate client points | Confirms handshakes, cert/endpoint verification, and policy adherence. | Valid only for tested routes/environments/timestamps. |
+| Negative tests with invalid endpoints/certs | Proves clients reject spoofed/untrusted sources. | Does not cover all MITM variants or all clients. |
+| Scans/configs for internal services | Verifies coverage across service routes. | Must reconcile against uninventoried services. |
+| Cert change/rotation logs | Traces changes and pre/post-expiry detection. | Completed tickets do not prove endpoints serve the new cert. |
 
-**Không đưa private key, bearer token, mật khẩu hoặc nội dung nhạy cảm** vào file báo cáo kiểm thử TLS. Lưu artifact theo mã evidence và phân quyền phù hợp.
+**Never place private keys, bearer tokens, passwords, or sensitive data** inside TLS test reports. Reference artifacts via evidence IDs under appropriate access control.
 
-## 7. Bảo vệ khi lưu trữ: mã hóa, quản lý khóa và quyền dữ liệu
+## 7. Data Protection at Rest: Encryption, Key Management, and Access Control
 
-### 7.1. Cần phân biệt ba biện pháp
+### 7.1. Distinguish Three Safeguards
 
-1. **Encryption at rest:** bảo vệ một số kịch bản đọc dữ liệu lưu trữ ngoài cơ chế được phép; cần hiểu nhà cung cấp kiểm soát những gì và ai có khả năng giải mã.
-2. **Key management:** ai có quyền tạo/sử dụng/luân chuyển/thu hồi khóa, chính sách phân quyền, logging, khả năng truy cập khi disaster recovery.
-3. **Data access authorization:** chỉ chủ thể có quyền mới được API, database hoặc storage trả dữ liệu; mã hóa không thay kiểm tra quyền khi ứng dụng giải mã dữ liệu hợp lệ.
+1. **Encryption at rest:** Defends against certain out-of-band storage reads; understand provider controls and who holds decryption capability.
+2. **Key management:** Who can create/use/rotate/revoke keys, permission policies, logging, disaster recovery availability.
+3. **Data access authorization:** Only authorized subjects receive data from APIs, databases, or storage; encryption never replaces authorization once apps legitimately decrypt data.
 
-**Ví dụ:** database có mã hóa, nhưng API trả hồ sơ tenant B cho token thuộc tenant A. Cấu hình encryption có thể vẫn “Pass”, nhưng **control confidentiality tổng thể thất bại** do authorization. Không được dùng pass của một control để xóa finding của control khác.
+**Example:** Database encryption is active, yet the API serves Tenant B's records to Tenant A's token. Encryption configs still "Pass," yet **overall confidentiality control fails** due to authorization. Never let one passing control erase another control's finding.
 
-### 7.2. Những câu hỏi khi kiểm chứng encryption at rest
+### 7.2. Questions When Verifying Encryption at Rest
 
-| Mục | Câu hỏi | Bằng chứng |
+| Item | Question | Evidence |
 | --- | --- | --- |
-| **Coverage** | Database, object storage, snapshot, backup, tệp tạm và export nào thuộc yêu cầu? | Inventory gắn classification và config per asset. |
-| **Effective state** | Dữ liệu mới và các bản ghi cũ có thực sự nằm trong phạm vi mã hóa theo cơ chế được duyệt không? | Runtime config và kiểm tra phù hợp nền tảng. |
-| **Key permissions** | Ai có thể dùng/quản trị khóa hoặc thay policy? Có quyền quá rộng? | Effective IAM/ACL, access review, negative test được phép. |
-| **Rotation/lifecycle** | Quy trình thay khóa, revoke và ứng phó compromise có được thử? | Runbook, event, test chuyển đổi/khôi phục. |
-| **Logging** | Có audit cho việc dùng khóa/thay policy quan trọng theo quy tắc không? | Event-to-log và quyền bảo vệ log. |
-| **Disaster recovery** | Có thể lấy khóa hợp lệ và giải mã backup trong kịch bản hạ tầng chính không còn? | Restore drill với giả định sự cố phù hợp. |
-| **Exceptions** | Tài sản nào chưa đáp ứng, vì sao và tới bao giờ? | Approved exception, compensating controls và risk owner. |
+| **Coverage** | Which databases, object stores, snapshots, backups, temp files, and exports fall under requirements? | Inventory tied to classification and per-asset configs. |
+| **Effective state** | Are both new data and legacy records actually encrypted under approved mechanisms? | Runtime configs and platform-appropriate checks. |
+| **Key permissions** | Who can use/administer keys or edit policies? Are grants overly broad? | Effective IAM/ACLs, access reviews, authorized negative tests. |
+| **Rotation/lifecycle** | Are key rotation, revocation, and compromise-response procedures tested? | Runbooks, events, rotation/recovery tests. |
+| **Logging** | Are critical key usages/policy edits audited per rules? | Event-to-log tests and log protection rights. |
+| **Disaster recovery** | Can valid keys be retrieved and backups decrypted if primary infra is lost? | Restore drills under appropriate incident assumptions. |
+| **Exceptions** | Which assets fail criteria, why, and until when? | Approved exceptions, compensating controls, and risk owners. |
 
-**Không bao giờ xuất bí mật khóa để “chứng minh khóa có thật”.** Bằng chứng thích hợp thường là metadata/configuration đã che thông tin cần thiết, quyền hiệu lực, log hoạt động và kết quả phép thử.
+**Never export key secrets to "prove keys exist."** Proper evidence consists of appropriately redacted metadata/configs, effective permissions, activity logs, and test outputs.
 
-### 7.3. Tokenization, masking, pseudonymization và anonymization
+### 7.3. Tokenization, Masking, Pseudonymization, and Anonymization
 
-| Kỹ thuật | Tác dụng | Điều không được suy ra |
+| Technique | Effect | What Must Not Be Inferred |
 | --- | --- | --- |
-| **Masking/redaction** | Che hoặc bỏ những trường không cần hiển thị. | Dữ liệu gốc đã bị xóa khỏi nguồn hoặc không tồn tại trong log khác. |
-| **Tokenization** | Thay giá trị bằng token qua cơ chế được thiết kế; có thể cần vault/mapping bảo vệ. | Token luôn vô nghĩa nếu hệ thống giải token bị lộ hoặc ánh xạ không an toàn. |
-| **Pseudonymization** | Thay định danh trực tiếp bằng mã/biện pháp làm giảm khả năng nhận diện trực tiếp. | Dữ liệu không còn là dữ liệu cá nhân trong mọi bối cảnh; việc liên kết lại vẫn có thể khả thi. |
-| **Anonymization** | Mục tiêu loại bỏ khả năng nhận diện theo tiêu chí và ngữ cảnh áp dụng. | Chỉ xóa tên/email là đủ; cần đánh giá khả năng tái nhận diện và dữ liệu kết hợp. |
-| **Field-level encryption** | Bảo vệ một số trường trong kho dữ liệu. | Query/API/ứng dụng có quyền giải mã tự động an toàn với mọi chủ thể. |
+| **Masking/redaction** | Hides or drops fields unneeded for display. | Original data vanished from sources or other logs. |
+| **Tokenization** | Replaces values with tokens via designed mechanics; may need protected vaults/mappings. | Tokens stay meaningless if detokenizers leak or mappings lack security. |
+| **Pseudonymization** | Replaces direct identifiers with codes/measures lowering direct identifiability. | Data ceases to be personal data everywhere; re-linking may remain possible. |
+| **Anonymization** | Aims to eliminate identifiability under applicable criteria and contexts. | Simply dropping name/email suffices; assess re-identification and combined data. |
+| **Field-level encryption** | Protects specific columns inside datastores. | Apps/APIs/queries holding decryption rights are safe for every subject. |
 
-**Evidence** có thể là test trường nào bị che trên API/UI/export/log, quyền tới vault/key, đánh giá khả năng liên kết lại, giới hạn tái nhận diện và kết quả review nghiệp vụ. Tránh tuyên bố “đã ẩn danh” chỉ dựa trên phép thay tên bằng mã nếu vẫn có khả năng gắn lại cá nhân.
+**Evidence** includes tests checking masked fields across APIs/UIs/exports/logs, vault/key permissions, re-linkability assessments, re-identification limits, and business reviews. Avoid claiming "anonymized" solely from substituting names with IDs if individuals remain linkable.
 
-## 8. Phân quyền dữ liệu: quyền thực tế mới là bằng chứng then chốt
+## 8. Data Authorization: Effective Permissions Are Key Evidence
 
-Control truy cập dữ liệu phải bảo vệ **mỗi tài nguyên và mỗi đường truy xuất**, bao gồm người dùng, service account, job nền, API tích hợp, data warehouse và backup.
+Data access controls must protect **every resource and retrieval path**, covering users, service accounts, background jobs, integration APIs, data warehouses, and backups.
 
-### 8.1. Thiết kế kiểm soát theo tài nguyên và tenant
+### 8.1. Resource- and Tenant-Scoped Control Design
 
-Giả sử người dùng tenant A yêu cầu `GET /exports/{exportId}`. Việc token hợp lệ chỉ chứng minh xác thực. Ứng dụng phải xác minh:
+Suppose a Tenant A user calls `GET /exports/{exportId}`. A valid token proves authentication only. The application must verify:
 
-1. Principal thực sự là ai, thuộc tenant/role nào theo nguồn tin cậy?
-2. Export được tạo cho tenant và owner nào, có còn tồn tại hợp lệ không?
-3. Người dùng có quyền **xem/tải** đối tượng này ở trạng thái hiện tại không?
-4. Job và storage có cho phép tải trực tiếp khi bỏ qua backend không?
-5. Cache hoặc liên kết tạm có làm vượt quyền hoặc kéo dài thời gian truy cập không?
-6. Nếu dependency kiểm tra quyền lỗi, hệ thống **fail securely** cho dữ liệu nhạy cảm hay cho qua mặc định?
+1. Who is the true principal, and what tenant/role do they hold per trusted sources?
+2. For which tenant and owner was the export created, and is it still valid?
+3. Does the user have permission to **view/download** this object in its current state?
+4. Do jobs and storage permit direct downloads bypassing the backend?
+5. Do caches or temporary links escalate privileges or extend access windows?
+6. If the permission dependency errors out, does the system **fail securely** for sensitive data or fail open?
 
-### 8.2. Một đặc tả requirement có thể test
+### 8.2. Testable Requirement Specification
 
-> **REQ-DATA-AUTH-01:** Người dùng thuộc tenant A không thể đọc, tìm kiếm, xuất hoặc tải dữ liệu thuộc tenant B thông qua mọi entry point được liệt kê trong phạm vi phát hành. Các yêu cầu thiếu quyền, sai tenant hoặc không xác minh được ngữ cảnh quyền phải bị từ chối mà không tiết lộ payload hoặc metadata nhạy cảm.
+> **REQ-DATA-AUTH-01:** Users belonging to Tenant A cannot read, search, export, or download Tenant B data through any in-scope release entry point. Requests lacking permissions, targeting wrong tenants, or unable to verify permission context must be denied without leaking sensitive payloads or metadata.
 
-| Test ID | Tình huống | Expected | Evidence |
+| Test ID | Scenario | Expected | Evidence |
 | --- | --- | --- | --- |
-| **T-AUTH-01** | User tenant A đọc bản ghi A có quyền. | Chỉ trả trường/record được phép. | Build, API, principal giả, response đã che. |
-| **T-AUTH-02** | User A thay ID thành bản ghi tenant B. | Từ chối và không trả dữ liệu B. | Negative test, expected/actual, thời điểm. |
-| **T-AUTH-03** | Cùng tenant nhưng role không được export. | Từ chối ở backend dù gửi request trực tiếp. | Role mapping và API test. |
-| **T-AUTH-04** | Truy cập object storage bằng danh tính không được cấp quyền. | Không tải được file ngoài quyền. | Effective resource policy + negative test. |
-| **T-AUTH-05** | Quyền bị thu hồi nhưng cache/session hoặc job còn chạy. | Tuân theo quy tắc revoke đã duyệt, không tiếp tục truy cập trái phép. | Timeline thay quyền, cache/job result. |
-| **T-AUTH-06** | Policy service timeout hoặc claim tenant không tin cậy. | Từ chối hoặc suy giảm an toàn theo chính sách đã duyệt. | Fault injection có kiểm soát. |
+| **T-AUTH-01** | Tenant A user reads authorized A record. | Returns only permitted fields/records. | Build, API, mock principal, redacted response. |
+| **T-AUTH-02** | User A swaps ID to Tenant B record. | Denied; returns zero B data. | Negative test, expected/actual, timestamp. |
+| **T-AUTH-03** | Same tenant yet role lacks export rights. | Denied at backend even on direct calls. | Role mapping and API test. |
+| **T-AUTH-04** | Access object storage using unprivileged identity. | Cannot download out-of-scope files. | Effective resource policy + negative test. |
+| **T-AUTH-05** | Access revoked while cache/session or job remains active. | Follows approved revocation rules; stops unauthorized access. | Permission-change timeline, cache/job outcomes. |
+| **T-AUTH-06** | Policy service times out or tenant claim untrusted. | Denies or degrades safely per approved policy. | Controlled fault injection. |
 
-**Bằng chứng chỉ có ý nghĩa khi gắn với đúng phiên bản và môi trường**; một test pass ở staging không tự kết luận quyền runtime production của object storage cũng đúng.
+**Evidence is meaningful only when tied to the right version and environment**; passing tests in staging do not prove production object-storage runtime rights match.
 
-### 8.3. Data access review là một nguồn evidence, không phải tất cả
+### 8.3. Data Access Reviews Are One Evidence Source, Not Everything
 
-Reviewer có thể xác nhận người dùng còn cần role “HR Reader”; đây là evidence về **nhu cầu cấp quyền**. Nhưng để chứng minh thực thi, cần kiểm tra **entitlement hiệu lực, quyền kế thừa/direct grants, API authorization và hành vi sau revoke**. Khi đánh giá quyền đặc biệt hoặc service account phải có sponsor, phạm vi, thời hạn và kiểm soát độc lập khi yêu cầu.
+A reviewer confirming a user still needs "HR Reader" proves **justification for access**. Proving enforcement still requires checking **effective entitlements, inherited/direct grants, API authorization, and post-revocation behavior**. Reviewing privileged or service accounts requires sponsors, scopes, expirations, and independent checks where required.
 
-## 9. Data minimization và bảo vệ dữ liệu trong quá trình xử lý
+## 9. Data Minimization and Protection During Processing
 
-Bảo vệ dữ liệu không chỉ là ngăn người lạ. Hệ thống cũng phải giới hạn **dữ liệu sử dụng và chia sẻ bởi những người đang có quyền**, theo mục đích đã được duyệt.
+Data protection goes beyond blocking strangers. Systems must also restrict **data used and shared by authorized actors** per approved purposes.
 
-### 9.1. Những đường dễ thu thập dữ liệu quá mức
+### 9.1. Paths Prone to Over-Collection
 
-- API trả toàn bộ model/entity khi client chỉ cần tên và mã định danh.
-- Chức năng export cho tải tất cả trường, không lọc theo vai trò hoặc mục đích.
-- Log lỗi ghi toàn bộ request/response hoặc token.
-- Công cụ analytics nhận dữ liệu cá nhân thật trong event properties không cần thiết.
-- Môi trường dev/test dùng bản sao production không được bảo vệ.
-- Customer support chụp màn hình hồ sơ nhạy cảm đưa vào ticket không có phân quyền.
-- Data warehouse duy trì lịch sử thô không giới hạn vì “để phân tích sau”.
+- APIs returning whole models/entities when clients need only names and IDs.
+- Exports dumping all columns without filtering by role or purpose.
+- Error logs writing entire requests/responses or tokens.
+- Analytics tools ingesting real personal data into unneeded event properties.
+- Dev/test environments running unprotected production clones.
+- Support staff pasting sensitive profile screenshots into unrestricted tickets.
+- Data warehouses hoarding raw history forever "for future analytics."
 
-### 9.2. Cách thiết kế bằng chứng
+### 9.2. Designing Evidence
 
-| Control objective | Phép kiểm chứng | Giới hạn cần công bố |
+| Control Objective | Verification Check | Limitations to Disclose |
 | --- | --- | --- |
-| API chỉ trả các trường được phép. | Schema contract tests và negative tests theo role/tenant. | Test phải bao phủ cả search, list, detail, export. |
-| Log không chứa secrets hoặc dữ liệu nhạy cảm không cần thiết. | Sinh sự kiện thử có dữ liệu giả dễ nhận biết, kiểm tra log/traces/error. | Không quét được mọi nhánh code nếu thiếu coverage. |
-| Dữ liệu thử không sử dụng dữ liệu thật trái chính sách. | Review fixture, nguồn dữ liệu và kiểm tra pipeline bảo vệ. | Dữ liệu được masking vẫn có thể tái nhận diện. |
-| Chia sẻ cho đúng recipient/mục đích. | Danh mục integration, approval, test destination và audit transmission. | Không suy rằng nhà cung cấp tuân thủ mọi nghĩa vụ từ một hợp đồng chung. |
-| Quyền hỗ trợ có phạm vi và thời hạn. | JIT/ticket records, effective grants và access audit. | Ticket tồn tại chưa chứng minh quyền đã hết hạn. |
+| API returns permitted fields only. | Schema contract tests and role/tenant negative tests. | Tests must span search, list, detail, and export. |
+| Logs omit secrets or unneeded sensitive data. | Emit synthetic events with identifiable mock markers; inspect logs/traces/errors. | Cannot sweep every code branch without coverage. |
+| Test data avoids live data against policy. | Review fixtures, data sources, and pipeline protections. | Masked data may remain re-identifiable. |
+| Share strictly with right recipients/purposes. | Integration catalogs, approvals, destination tests, transmission audits. | Never infer vendor compliance on all duties from one generic contract. |
+| Support access is scoped and time-bound. | JIT/ticket records, effective grants, access audits. | Existing tickets do not prove privileges expired. |
 
-### 9.3. Ví dụ Java: tránh trả nguyên entity dữ liệu nhạy cảm
+### 9.3. Java Example: Avoiding Raw Sensitive Entities in Responses
 
-Đoạn Java sau **minh họa ở mức ứng dụng**, không phải module hoàn chỉnh có thể build nguyên văn. Kiểm tra quyền trên từng record phải xảy ra ở service/data access; DTO chỉ là **một lớp giảm thiểu dữ liệu trả ra**.
+The following Java snippet **illustrates application-level patterns**, not a buildable standalone module. Per-record permission checks must occur at service/data-access layers; DTOs represent **one layer minimizing output exposure**.
 
 ```java
 public record EmployeeSummary(
@@ -273,196 +273,196 @@ public EmployeeSummary getEmployeeSummary(
     EmployeeRecord record = employeeRepository.findById(employeeId)
         .orElseThrow(() -> new NotFoundException("Not found"));
 
-    // Không được tin tenantId hoặc role do client tự truyền.
+    // Never trust client-supplied tenantId or roles.
     if (!permissionService.canReadEmployee(actor, record)) {
         throw new NotFoundException("Not found");
     }
 
-    // Chỉ chuyển những trường thực sự cần theo hợp đồng API.
-    // Số định danh, tài khoản nhận lương và lương không có trong DTO.
+    // Pass strictly fields required by the API contract.
+    // National IDs, payroll accounts, and salaries are absent from DTO.
     return new EmployeeSummary(
         record.displayName(),
         record.department());
 }
 ```
 
-**Giới hạn:** code giả định `VerifiedPrincipal` là danh tính đã xác minh, `permissionService` kiểm tra đúng đối tượng, và `employeeRepository`/logging không có đường truy cập trái quyền. Trong hệ thống thực, cần kiểm tra mọi endpoint khác, xử lý lỗi, phân trang, cache, serialisation, quyền truy vấn và dữ liệu gửi đến các downstream consumers. Không dùng việc trả DTO ít trường để thay thế authorization.
+**Limitations:** The code assumes `VerifiedPrincipal` is a verified identity, `permissionService` checks the exact object, and `employeeRepository`/logging lack unauthorized paths. Real systems must inspect all other endpoints, error handling, pagination, caches, serialization, query rights, and data sent to downstream consumers. Never substitute slim DTOs for authorization.
 
-## 10. Chia sẻ dữ liệu, API bên thứ ba và trách nhiệm chung
+## 10. Data Sharing, Third-Party APIs, and Shared Responsibility
 
-Khi dữ liệu chuyển tới nhà cung cấp hoặc hệ thống khác, cần xem cả **phép chuyển** và **điều kiện sử dụng/lưu giữ ở bên nhận** theo nghĩa vụ áp dụng. Data protection không kết thúc tại gateway của doanh nghiệp.
+When data transfers to vendors or external systems, inspect both **transfer permissions** and **recipient usage/retention conditions** under applicable obligations. Data protection does not stop at the enterprise gateway.
 
-### 10.1. Những câu hỏi khi tích hợp
+### 10.1. Integration Questions
 
-1. Recipient là ai, dưới tư cách nào và nhận những trường nào cho mục đích gì?
-2. Có phê duyệt, hợp đồng và điều khoản trách nhiệm phù hợp không?
-3. Dữ liệu đi qua endpoint/region nào; có yêu cầu lưu trữ, chuyển vùng hay giới hạn người nhận được xác định không?
-4. Cơ chế xác thực hệ thống, quyền API, mã hóa truyền tải, rotation/revoke hoạt động ra sao?
-5. Bên nhận có giữ bản sao, log, backup hoặc chuyển tiếp cho bên khác không?
-6. Khi kết thúc tích hợp, có khả năng thu hồi credential và xác minh dữ liệu được xử lý theo nghĩa vụ không?
-7. Nếu nhà cung cấp bị sự cố, ai liên hệ, ai có quyền quyết định hạn chế luồng và evidence nào có sẵn?
+1. Who is the recipient, in what capacity, receiving which fields for what purpose?
+2. Do appropriate approvals, contracts, and liability clauses exist?
+3. Which endpoints/regions carry data; are residency, cross-region, or recipient limits defined?
+4. How do system authentication, API scopes, transit encryption, and rotation/revocation operate?
+5. Does the recipient retain copies, logs, backups, or forward data to sub-parties?
+6. Upon offboarding, can credentials be revoked and data disposition verified per obligations?
+7. If the vendor suffers an incident, who handles contact, holds authority to cut flows, and what evidence is available?
 
-### 10.2. Bằng chứng cần có
+### 10.2. Required Evidence
 
-**Design:** data-sharing inventory, data processing/contract refs khi áp dụng, recipient map, risk assessment.
+**Design:** Data-sharing inventory, data-processing/contract refs where applicable, recipient maps, risk assessments.
 
-**Implementation:** endpoint/credential configuration, access scope, secret management, redaction, dữ liệu gửi trong schema contract.
+**Implementation:** Endpoint/credential configs, access scopes, secret management, redaction, outbound data matching schema contracts.
 
-**Operation:** thử payload theo dữ liệu giả, log giao dịch có kiểm soát, kiểm tra bất thường, vendor evidence cho phạm vi họ chịu trách nhiệm.
+**Operation:** Mock-data payload tests, controlled transaction logs, anomaly checks, vendor evidence covering vendor-managed scope.
 
-**Decision:** phê duyệt tích hợp, findings, ngoại lệ và lịch đánh giá lại.
+**Decision:** Integration approvals, findings, exceptions, and reassessment schedules.
 
-**Báo cáo audit của nhà cung cấp không thay thế kiểm thử cấu hình phía bạn.** Một chứng chỉ cấp cho hạ tầng nhà cung cấp không chứng minh ứng dụng gửi đúng tối thiểu dữ liệu hoặc đã bảo vệ API key của chính mình.
+**Vendor audit reports never replace testing your own configuration.** A certificate covering vendor infrastructure does not prove your application sends minimal data or protects its own API keys.
 
-## 11. Retention, deletion và quyền xử lý dữ liệu: kiểm chứng điều khó thấy
+## 11. Retention, Deletion, and Data Handling: Verifying Hard-to-See Copies
 
-### 11.1. Xóa không chỉ là thao tác trên bảng chính
+### 11.1. Deletion Goes Beyond the Primary Table
 
-Một yêu cầu xóa/hết hạn dữ liệu có thể ảnh hưởng:
+A deletion/expiry request can affect:
 
-- Database primary/replica, search index, cache.
-- File CSV export, object storage và các link còn hiệu lực.
-- Analytics/BI tables, data warehouse và third-party processors.
-- Log, queue, dead-letter queue, traces, test fixtures.
-- Backup/snapshot bất biến, bản sao khôi phục và các đợt restore.
+- Primary/replica databases, search indexes, caches.
+- Export CSV files, object storage, and active links.
+- Analytics/BI tables, data warehouses, and third-party processors.
+- Logs, queues, dead-letter queues, traces, test fixtures.
+- Immutable backups/snapshots, recovery copies, and restore runs.
 
-**Tính đúng của deletion** phải được đánh giá theo **nghĩa vụ và chính sách lưu giữ áp dụng**. Không mặc định rằng phải xóa tức thời ở mọi backup bất biến nếu cơ chế/luật/retention yêu cầu khác, nhưng phải minh bạch về **thời điểm hết hạn, kiểm soát truy cập, không dùng lại dữ liệu đã yêu cầu xóa, và cơ chế xóa khi vòng đời bản sao kết thúc**.
+**Correctness of deletion** must be judged against **applicable obligations and retention policies**. Never assume immediate wiping inside every immutable backup if mechanics/laws/retention dictate otherwise, yet remain transparent about **expiration timing, access controls, barring reuse of deletion-requested data, and end-of-lifecycle deletion**.
 
-### 11.2. Chuỗi bằng chứng deletion
+### 11.2. Deletion Evidence Chain
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu hết hạn / xóa hợp lệ"] --> B["Xác minh phạm vi, căn cứ và người phê duyệt"]
-    B --> C["Tra cứu data inventory và các bản sao liên quan"]
-    C --> D["Thực thi delete / anonymize / retention theo chính sách"]
-    D --> E["Kiểm tra DB, search, cache, export và downstream systems"]
-    E --> F["Xác minh backup/replica được xử lý theo lifecycle duyệt"]
-    F --> G{"Đạt tiêu chí trong scope?"}
-    G -->|"Có"| H["Lưu evidence và kết luận có giới hạn"]
-    G -->|"Không / chưa rõ"| I["Finding, owner, hạn, biện pháp giảm phơi nhiễm"]
+    A["Valid expiry / deletion request"] --> B["Verify scope, basis, and approver"]
+    B --> C["Consult data inventory and related copies"]
+    C --> D["Execute delete / anonymize / retention per policy"]
+    D --> E["Verify DB, search, cache, exports, and downstream systems"]
+    E --> F["Confirm backups/replicas follow approved lifecycle"]
+    F --> G{"Criteria met within scope?"}
+    G -->|"Yes"| H["Store evidence and scoped conclusion"]
+    G -->|"No / unclear"| I["Finding, owner, deadline, exposure reduction"]
     I --> E
 ```
 
-### 11.3. Những loại evidence phù hợp
+### 11.3. Suitable Evidence Types
 
-| Điều cần chứng minh | Ví dụ evidence | Ranh giới kết luận |
+| What Must Be Proven | Example Evidence | Conclusion Boundary |
 | --- | --- | --- |
-| Xác định dữ liệu phải xóa | Request hợp lệ, asset map và mục đích/retention rule. | Inventory có thể còn thiếu nguồn cũ. |
-| Workflow đã thực hiện | Job ID, event, time, approver, destination status. | Job success chưa chứng minh tất cả bản sao. |
-| Dữ liệu active không còn truy xuất được | Query kiểm tra từ nguồn, search/cache lookup, API negative test. | Chỉ những nguồn và điều kiện test. |
-| Đường export/recipient được xử lý | Object delete/expiry record, partner confirmation khi phù hợp. | Confirmation cần xem scope và độ tin cậy. |
-| Backup tuân theo chính sách | Backup catalog, retention/expiry policy, restore-handling controls. | Không đồng nghĩa dữ liệu đã bị xóa vật lý tức thời trong mọi bản. |
-| Deletion failure đã xử lý | Finding, owner, retry/dead-letter, retest. | Không đóng chỉ vì có ticket. |
+| Identify data requiring deletion | Valid requests, asset maps, and purpose/retention rules. | Inventory may still miss legacy sources. |
+| Workflow executed | Job IDs, events, timestamps, approvers, destination statuses. | Job success alone does not prove all copies. |
+| Active data no longer retrievable | Source verification queries, search/cache lookups, API negative tests. | Limited to tested sources and conditions. |
+| Export paths/recipients processed | Object delete/expiry records, partner confirmations where fitting. | Confirmations require scope and reliability review. |
+| Backups follow policy | Backup catalog, retention/expiry policies, restore-handling controls. | Does not mean instant physical erasure across all copies. |
+| Deletion failures handled | Findings, owners, retries/dead-letter, retests. | Never close merely because a ticket exists. |
 
-**Không chụp lại dữ liệu cá nhân thật rồi đính vào ticket để chứng minh xóa.** Có thể dùng record ID giả, count, trạng thái và test fixture được bảo vệ; nếu cần xem dữ liệu thực, giới hạn quyền và log truy cập bằng chứng.
+**Never screenshot real personal data into tickets to prove deletion.** Use mock record IDs, counts, statuses, and protected test fixtures; if inspecting real data is unavoidable, restrict access and audit evidence access.
 
-## 12. Backup, snapshot và disaster recovery cũng là data protection
+## 12. Backups, Snapshots, and Disaster Recovery Are Data Protection Too
 
-Backup bảo vệ tính sẵn sàng và toàn vẹn nhưng đồng thời tạo thêm **bản sao nhạy cảm** cần bảo vệ bí mật, quản lý khóa, truy cập và retention.
+Backups protect availability and integrity yet also spawn **sensitive copies** demanding confidentiality, key governance, access control, and retention.
 
-| Control objective | Thiết kế | Kiểm chứng hiệu lực |
+| Control Objective | Design | Effectiveness Verification |
 | --- | --- | --- |
-| Chỉ người/role đủ quyền được đọc/khôi phục bản sao. | IAM/PAM, account riêng, approver và audit. | Effective grants + negative test, diễn tập cấp quyền DR. |
-| Bản sao được bảo vệ khỏi đọc trái quyền. | Mã hóa phù hợp, quản lý khóa và phân vùng kho. | Runtime config và quyền sử dụng key. |
-| Giảm nguy cơ xóa/sửa đồng thời bản chính và backup. | Cơ chế tách quyền/vùng/rủi ro theo kiến trúc, các bảo vệ bất biến khi phù hợp. | Test/rà soát khả năng phục hồi khi một vùng hoặc quyền bị sự cố. |
-| Có thể phục hồi theo mục tiêu được duyệt. | Runbook, hạ tầng, nhân sự, phụ thuộc keys/secrets. | Restore drill đo thời gian và mức mất dữ liệu so với RTO/RPO. |
-| Data retention/deletion phù hợp cả backup. | Vòng đời backup và quy tắc xử lý dữ liệu khi restore. | Policy version, catalog, expiry/test và hồ sơ ngoại lệ. |
+| Only authorized roles read/restore copies. | IAM/PAM, dedicated accounts, approvers, and audits. | Effective grants + negative tests, DR access drills. |
+| Copies protected from unauthorized reads. | Suitable encryption, key management, store partitioning. | Runtime configs and key-usage permissions. |
+| Reduce simultaneous primary/backup deletion/tampering risks. | Architectural separation of duties/regions/risks; immutability where fitting. | Tests/reviews of recovery under single-region or credential compromise. |
+| Recoverable within approved targets. | Runbooks, infra, staffing, key/secret dependencies. | Restore drills measuring time and loss against RTO/RPO. |
+| Data retention/deletion covers backups too. | Backup lifecycles and post-restore data handling rules. | Policy versions, catalogs, expiry/tests, and exception records. |
 
-**“Backup job succeeded” chỉ hỗ trợ kết luận bản sao được tạo**, không đủ chứng minh dữ liệu có thể sử dụng đúng thời gian, quyền thực tế đạt hoặc bản sao tồn tại trong điều kiện mất khóa/mất vùng. Một restore drill đại diện có giá trị hơn nhưng vẫn phải nêu những kịch bản chưa thử.
+**"Backup job succeeded" only supports that a copy was written**; it fails to prove usability on schedule, effective permissions, or survivability under key/region outages. A representative restore drill holds far higher value, though untested scenarios must still be disclosed.
 
-## 13. Audit, DLP, monitoring và bằng chứng phát hiện sự cố
+## 13. Auditing, DLP, Monitoring, and Incident-Detection Evidence
 
-Một control phát hiện cần đủ chuỗi **signal → detection logic → alert → triage → response → evidence**. Bật log nhưng không ghi đúng sự kiện hoặc không có người nhận cảnh báo chưa chứng minh khả năng phát hiện.
+Detective controls require the full chain: **signal -> detection logic -> alert -> triage -> response -> evidence**. Enabling logs without capturing right events or assigning responders fails to prove detection capability.
 
-### 13.1. Những sự kiện đáng theo dõi theo rủi ro
+### 13.1. Risk-Driven Events to Monitor
 
-- Export dữ liệu nhạy cảm, tải số lượng lớn, truy cập sai tenant và bị từ chối.
-- Thay quyền đọc/xuất, cấp role quản trị, truy cập break-glass.
-- Dữ liệu gửi tới đích hoặc recipient mới không nằm trong inventory.
-- Thay storage policy từ private sang public, KMS/IAM drift và vô hiệu hóa audit.
-- Deletion job thất bại, backup restore bất thường hoặc dữ liệu di chuyển ngoài quy trình.
-- Hoạt động service account bất thường so với workload được duyệt.
+- Sensitive data exports, bulk downloads, cross-tenant denied access.
+- Read/export privilege changes, admin role grants, break-glass access.
+- Data sent to new destinations or recipients absent from inventory.
+- Storage policies flipping private to public, KMS/IAM drift, disabled auditing.
+- Failed deletion jobs, anomalous backup restores, out-of-process data transfers.
+- Anomalous service-account activity compared to approved workloads.
 
-### 13.2. Chứng minh detection không gây thêm rò rỉ
+### 13.2. Proving Detection Causes No Extra Leaks
 
-Log nên có thông tin cần thiết như **actor ID, action, resource reference, tenant scope, outcome, time và correlation ID** theo chính sách, nhưng không tự ghi raw token, mật khẩu, toàn bộ hồ sơ, nội dung bảng lương hoặc payload không cần thiết.
+Logs should capture necessary details like **actor ID, action, resource reference, tenant scope, outcome, timestamp, and correlation ID** per policy—never raw tokens, passwords, full profiles, payroll contents, or unneeded payloads.
 
-**Test end-to-end:** tạo một hoạt động thử với dữ liệu giả và mốc thời gian, kiểm tra event có vào log, rule phát cảnh báo, đội trực nhận/triage và hành động được ghi. Đồng thời kiểm tra **quyền sửa/xóa log**, retention, lỗi khi pipeline ngừng và khả năng khôi phục tín hiệu.
+**End-to-end tests:** trigger synthetic test activity with safe mock data and timestamps; verify events land in logs, rules alert, on-call receives/triages, and actions are logged. Also inspect **log edit/delete permissions**, retention, pipeline-outage errors, and signal recovery.
 
-### 13.3. Vai trò của DLP
+### 13.3. Role of DLP
 
-**Data Loss Prevention (DLP)** có thể hỗ trợ phát hiện/chặn một số kiểu dữ liệu bị truyền qua những kênh đã tích hợp, nhưng:
+**Data Loss Prevention (DLP)** helps detect/block specific data patterns crossing integrated channels, yet:
 
-- DLP chỉ thấy những nguồn/đường mà công cụ có quyền và kỹ thuật quan sát.
-- Dữ liệu mã hóa, định dạng lạ hoặc logic nghiệp vụ có thể tạo khoảng trống.
-- False positive/negative và độ trễ phản ứng cần được đo.
-- DLP không thay thế authorization, classification, minimization hoặc quyền storage.
+- DLP observes only sources/paths where tools have access and technical visibility.
+- Encrypted payloads, unusual formats, or business logic create blind spots.
+- False positives/negatives and response latency require measurement.
+- DLP never replaces authorization, classification, minimization, or storage permissions.
 
-Evidence cho DLP là **policy/config, test theo các mẫu dữ liệu giả, phạm vi kênh quan sát, false positive/negative được đánh giá và hành động sau cảnh báo**. Không tuyên bố “không thể thất thoát dữ liệu” chỉ vì sản phẩm DLP đã được mua.
+DLP evidence comprises **policies/configs, mock-data tests, channel visibility scope, evaluated false positives/negatives, and post-alert actions**. Never claim "zero data exfiltration possible" simply because a DLP product was purchased.
 
-## 14. Viết bằng chứng tốt: provenance, completeness, integrity và freshness
+## 14. Writing Strong Evidence: Provenance, Completeness, Integrity, and Freshness
 
-### 14.1. Metadata tối thiểu cho một evidence item
+### 14.1. Minimum Metadata for an Evidence Item
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **Evidence ID** | Định danh ổn định để nối risk, control, test và finding. |
-| **Claim/control/requirement refs** | Chính xác điều gì đang được xác minh. |
-| **Asset và data classification** | Tài sản, tenant, loại dữ liệu, hệ thống/region trong phạm vi. |
+| **Evidence ID** | Stable ID linking risks, controls, tests, and findings. |
+| **Claim/control/requirement refs** | Exactly what is being verified. |
+| **Asset and data classification** | Assets, tenants, data types, systems/regions in scope. |
 | **Environment, build, config version** | Staging/production, commit/artifact, rule version, runtime state. |
-| **Source và collection method** | Công cụ/API/report nào; truy vấn hoặc phương pháp lọc, quyền truy xuất. |
-| **Collected/executed at** | Mốc thời gian, khoảng bao phủ và người thực hiện. |
-| **Expected và actual** | Pass/fail/unknown, quan sát thực, giới hạn và bất thường. |
-| **Integrity/provenance** | Nguồn được chứng thực, lịch sử sửa, kho bảo vệ, digest khi phù hợp. |
-| **Reviewer/assessor** | Ai xác minh tính phù hợp, đủ độc lập khi chính sách yêu cầu. |
-| **Exceptions/finding/decision refs** | Phần chưa đạt, việc khắc phục và người có thẩm quyền quyết định. |
+| **Source and collection method** | Which tool/API/report; exact queries or filters, retrieval rights. |
+| **Collected/executed at** | Timestamp, coverage window, and executor. |
+| **Expected and actual** | Pass/fail/unknown, live observations, limitations, and anomalies. |
+| **Integrity/provenance** | Verified origin, edit history, protected store, digests where appropriate. |
+| **Reviewer/assessor** | Who verified adequacy, with independence where policy requires. |
+| **Exceptions/finding/decision refs** | Unmet items, remediation, and authorized decision-makers. |
 
-**Hash chỉ giúp xác minh nội dung không bị thay đổi kể từ mốc tạo hash đáng tin**; nó không tự chứng minh nguồn dữ liệu đúng, phạm vi đủ hay reviewer có thẩm quyền.
+**Hashes only verify content remained unchanged since a trusted hashing timestamp**; they never prove the data source was right, scope was complete, or reviewers held authority.
 
-### 14.2. Sáu câu hỏi đánh giá chất lượng evidence
+### 14.2. Six Questions to Evaluate Evidence Quality
 
-1. **Completeness:** tất cả data assets/flows/tenants thuộc phạm vi đã xuất hiện chưa? Những nguồn không truy cập được được báo thế nào?
-2. **Accuracy:** kết quả phản ánh **quyền/cấu hình/hành vi có hiệu lực** hay chỉ trạng thái mong muốn trong tài liệu/IaC?
-3. **Freshness:** có thay đổi release, khóa, IAM, retention hoặc provider kể từ lúc thu thập không?
-4. **Provenance:** có biết nguồn, collector, thời gian, bộ lọc, tính xác thực và lịch sử sửa không?
-5. **Reproducibility:** assessor khác có thể kiểm tra lại với cùng điều kiện và dữ liệu giả thích hợp không?
-6. **Protection:** bằng chứng có chứa dữ liệu nhạy cảm, key, token, danh sách lỗi chưa sửa hoặc kiến trúc cần hạn chế quyền không?
+1. **Completeness:** Did all in-scope data assets/flows/tenants appear? How are inaccessible sources reported?
+2. **Accuracy:** Do results reflect **effective permissions/configs/behavior** or merely desired documentation/IaC?
+3. **Freshness:** Have releases, keys, IAM, retention, or providers changed since collection?
+4. **Provenance:** Are source, collector, timestamp, filters, authenticity, and edit history known?
+5. **Reproducibility:** Can another assessor re-verify under identical conditions and suitable mock data?
+6. **Protection:** Does evidence expose sensitive data, keys, tokens, unpatched bugs, or restricted architecture details?
 
-### 14.3. Tránh dùng một con số tổng thay cho phạm vi
+### 14.3. Avoid Substituting One Total Number for Scope
 
-Một dashboard ghi “99% encrypted assets” có thể che đi 1% là **kho toàn bộ bảng lương xuất CSV**. Vì thế báo cáo cần cả **coverage, asset impact, risk severity, known gaps và phần chưa xác minh**.
+A dashboard reporting "99% encrypted assets" can mask a 1% gap holding **all payroll CSV exports**. Reports must pair **coverage with asset impact, risk severity, known gaps, and unverified areas**.
 
-## 15. Thiết kế evidence plan theo vòng đời dữ liệu
+## 15. Designing a Lifecycle-Aligned Evidence Plan
 
-| Giai đoạn | Yêu cầu kiểm soát | Cách kiểm chứng | Hồ sơ evidence |
+| Stage | Control Requirement | Verification Method | Evidence Record |
 | --- | --- | --- | --- |
-| **Collect** | Chỉ nhận trường dữ liệu cần thiết, đúng nguồn và mục đích. | API/schema test, review data form và validation. | Requirement, schema, test report, phê duyệt mục đích. |
-| **Transmit** | Bảo vệ data flow đến đúng endpoint theo tiêu chuẩn. | Runtime TLS/endpoint tests, negative trust checks. | Network flow, kết quả kiểm tra, config. |
-| **Store** | Giới hạn quyền, encryption/key management, phân loại. | IAM/DB/storage effective checks, negative access. | Policy snapshot, test, key audit metadata. |
-| **Use/process** | Kiểm soát tenant/resource, giảm thiểu và toàn vẹn. | Authorization + output schema tests, workflow review. | Build, test, reviewer, dữ liệu giả. |
-| **Share/export** | Recipient và phạm vi đúng, file/link không công khai. | Export/download tests, storage policy, đối chiếu recipient. | Report, decision, integration catalog. |
-| **Log/monitor** | Không lộ bí mật, đủ phát hiện và phản ứng. | Event-to-alert test, log redaction review. | Event ID, alert/ticket và response trace. |
-| **Retain** | Dữ liệu tồn tại trong thời hạn/điều kiện đã duyệt. | Review lifecycle rule, inventory/retention audit. | Policy, catalog, sample evidence. |
-| **Delete** | Xử lý bản chính và các bản sao theo nghĩa vụ đã duyệt. | Job verification, lookups, downstream confirmation. | Deletion manifest, test, exception. |
-| **Backup/restore** | Bảo vệ bản sao và đáp ứng khả năng khôi phục. | Runtime IAM, key access, restore drill. | Drill report, RTO/RPO, finding. |
+| **Collect** | Accept only needed fields from right sources and purposes. | API/schema tests, form and validation reviews. | Requirements, schemas, test reports, purpose approvals. |
+| **Transmit** | Protect data flows to right endpoints per standards. | Runtime TLS/endpoint tests, negative trust checks. | Network flows, test results, configs. |
+| **Store** | Restrict access, encryption/key governance, classification. | IAM/DB/storage effective checks, negative access. | Policy snapshots, tests, key audit metadata. |
+| **Use/process** | Enforce tenant/resource isolation, minimization, integrity. | Authorization + output schema tests, workflow reviews. | Builds, tests, reviewers, mock data. |
+| **Share/export** | Right recipients and scope; non-public files/links. | Export/download tests, storage policies, recipient reconciliation. | Reports, decisions, integration catalogs. |
+| **Log/monitor** | Zero secret leaks; adequate detection and response. | Event-to-alert tests, log redaction reviews. | Event IDs, alerts/tickets, response traces. |
+| **Retain** | Data persists within approved windows/conditions. | Lifecycle rule reviews, inventory/retention audits. | Policies, catalogs, sample evidence. |
+| **Delete** | Handle primary and copies per approved obligations. | Job verification, lookups, downstream confirmations. | Deletion manifests, tests, exceptions. |
+| **Backup/restore** | Protect copies and satisfy recovery goals. | Runtime IAM, key access, restore drills. | Drill reports, RTO/RPO, findings. |
 
-Đây không phải một checklist “tick một lần là xong”. Data flow thay đổi khi thêm analytics SDK, cache mới, provider mới hoặc cơ chế xuất báo cáo; **evidence plan phải thay theo thay đổi và rủi ro**, không chỉ theo chu kỳ cố định.
+This is not a "tick once and forget" checklist. Data flows shift when adding analytics SDKs, new caches, new providers, or reporting exports; **evidence plans must adapt to changes and risk**, not solely fixed calendars.
 
-### 15.1. Tích hợp vào Secure SDLC và CI/CD
+### 15.1. Integrating into Secure SDLC and CI/CD
 
-- Khi **thiết kế**: cập nhật data inventory, classification, threat model, yêu cầu và test plan cho đường dữ liệu mới.
-- Khi **viết code/IaC**: review thay đổi policy, schema, API response, secrets, log và backup/retention config.
-- Trong **CI**: chạy kiểm tra schema/minimization, test âm phân quyền, secret scan và các config checks phù hợp.
-- Trước **release**: kết hợp evidence theo đúng artifact, dữ liệu và môi trường; những finding vượt ngưỡng phải chuyển cấp/phê duyệt đúng thẩm quyền.
-- Sau **deploy**: kiểm tra effective policy và critical paths, phát hiện drift, theo dõi log/incident và các trường hợp phát sinh.
+- During **design**: update data inventories, classification, threat models, requirements, and test plans for new paths.
+- During **coding/IaC**: review policy, schema, API response, secret, log, and backup/retention config changes.
+- In **CI**: run schema/minimization checks, negative authz tests, secret scans, and relevant config checks.
+- Prior to **release**: assemble evidence bound to exact artifacts, data, and environments; escalate threshold-exceeding findings to authorized approvers.
+- Post-**deploy**: verify effective policies and critical paths, detect drift, monitor logs/incidents, and address emerging cases.
 
-**Pipeline xanh** chỉ chứng minh những điều kiện đã thực sự chạy; nếu job backup hoặc storage public policy không nằm trong scope của gate, không thể tuyên bố chúng đã được xác minh.
+**Green pipelines** prove only the checks that actually executed; if backup jobs or storage public policies sit outside gate scope, never claim them verified.
 
-## 16. Mẫu evidence manifest và assessment record
+## 16. Sample Evidence Manifest and Assessment Record
 
-Các đoạn YAML sau là **mẫu mô tả phục vụ học tập**, không phải schema chính thức của một công cụ SIEM, GRC, cloud hoặc tiêu chuẩn quốc tế. Mã, ngày và dữ liệu đều giả định.
+The following YAML blocks are **educational templates**, not formal schemas for any SIEM, GRC, cloud tool, or international standard. IDs, dates, and values are hypothetical.
 
-### 16.1. Manifest cho một đợt đánh giá bảo vệ dữ liệu
+### 16.1. Manifest for a Data Protection Assessment
 
 ```yaml
 manifest_id: "EVM-HR-DP-2026-Q4"
@@ -476,7 +476,7 @@ scope:
   data_assets: ["DA-HR-PAYROLL-01", "DA-HR-EXPORT-02"]
   flows: ["api", "export", "object-storage", "audit", "backup"]
   exclusions:
-    - "Kho lưu trữ của đối tác C chưa cung cấp đủ evidence"
+    - "Partner C storage has not yet provided sufficient evidence"
 source_inventory:
   data_catalog_ref: "INV-HR-01"
   data_flow_ref: "DFD-HR-02"
@@ -508,20 +508,20 @@ evidence:
     type: "restore_drill_report"
     source: "Operations rehearsal"
     result: "not_yet_verified"
-    limitation: "Chưa diễn tập sau khi đổi hệ thống quản lý khóa"
+    limitation: "Not rehearsed since key management system migration"
     action_ref: "ACT-DR-03"
 governance:
   assessor_role: "Security assurance reviewer"
   risk_owner_role: "HR product risk owner"
   open_finding_refs: ["FIND-DP-01"]
   decision_ref: "DECISION-HR-DP-010"
-  access_policy: "Evidence có phân quyền theo need-to-know"
-  retention: "Theo nghĩa vụ/chính sách áp dụng"
+  access_policy: "Evidence protected under need-to-know permissions"
+  retention: "Per applicable obligations and policies"
 ```
 
-**Đừng sao chép nguyên cấu hình minh họa vào production.** Đường `protected-evidence-store:...` là mã tham chiếu, không chứa token/URL nhạy cảm. Tệp manifest ghi danh sách artifact nhưng **không chứng minh tự thân** mỗi artifact có nguồn gốc đúng; cần truy xuất và kiểm chứng tệp gốc theo quyền.
+**Do not copy illustrative configs verbatim into production.** `protected-evidence-store:...` is a reference ID holding no sensitive tokens/URLs. Manifests index artifacts yet **do not self-prove** every artifact's provenance; retrieve and verify original files under authorized access.
 
-### 16.2. Một record đánh giá control riêng lẻ
+### 16.2. An Individual Control Assessment Record
 
 ```yaml
 assessment_item_id: "DP-CHECK-EXPORT-001"
@@ -530,7 +530,7 @@ requirement_id: "REQ-DATA-AUTH-01"
 control_id: "CTRL-DATA-AUTH-01"
 control_version: "v1.2"
 risk_refs: ["R-DP-01"]
-assertion: "Không có truy cập CSV chéo tenant qua các endpoint được kiểm tra"
+assertion: "No cross-tenant CSV access across tested endpoints"
 expected:
   wrong_tenant_download: "denied"
   unauthenticated_storage_read: "denied"
@@ -542,259 +542,259 @@ verification:
   runtime_policy_ref: "EV-DP-02"
   tester_role: "Security QA"
   result: "failed"
-  observed: "T-AUTH-02 trả dữ liệu CSV khác tenant"
+  observed: "T-AUTH-02 returned another tenant's CSV data"
   evidence_refs: ["EV-DP-01", "EV-DP-02"]
   limitations:
-    - "Chưa kiểm thử mọi job và các vùng production"
+    - "All background jobs and production regions not yet tested"
 remediation:
   finding_id: "FIND-DP-01"
   action_owner_role: "Backend engineering lead"
-  plan: "Thêm kiểm tra tenant trên export resource và retest"
+  plan: "Add tenant verification on export resource and retest"
   state: "open"
   retest_ref: null
 risk_decision:
-  current_residual: "Chưa hạ vì control chưa đạt"
-  target_residual: "Đánh giá sau khi retest có bằng chứng"
-  decision_authority: "Risk owner/cấp được ủy quyền"
+  current_residual: "Not lowered because control failed"
+  target_residual: "Evaluate post-retest with evidence"
+  decision_authority: "Risk owner / delegated authority"
 ```
 
-Mẫu thể hiện rõ sự khác nhau giữa **expected, observed, result, remediation và risk decision**. Không đổi trạng thái `failed` thành `passed` chỉ vì engineering đã lên kế hoạch hoặc merge code mà không có retest tương ứng.
+This template highlights differences across **expected, observed, result, remediation, and risk decision**. Never flip `failed` to `passed` merely because engineering drafted a plan or merged code without a matching retest.
 
-## 17. Case study: chứng minh dữ liệu bảng lương được bảo vệ
+## 17. Case Study: Proving Payroll Data Is Protected
 
-### 17.1. Bối cảnh và mục tiêu
+### 17.1. Context and Objectives
 
-Giả sử nền tảng **HR SaaS đa tenant** xử lý hồ sơ nhân viên và bảng lương. Người dùng thuộc tenant A có thể xem/xuất dữ liệu của tenant A theo vai trò. Backend dùng database, cache, queue xuất CSV, object storage, log và backup. Một đối tác được phép nhận một tập trường phục vụ đối soát, theo phạm vi đã duyệt.
+Suppose a **multi-tenant HR SaaS** platform processes employee profiles and payroll. Tenant A users view/export Tenant A data by role. The backend uses databases, caches, CSV export queues, object storage, logs, and backups. One partner receives approved reconciliation fields within defined scope.
 
-Mục tiêu:
+Objectives:
 
-- **Bí mật:** không đọc được dữ liệu khác tenant hoặc qua storage/link ngoài quyền.
-- **Toàn vẹn:** chỉ người có quyền mới thay đổi thông tin chi trả; thao tác cần ghi nhận và đối soát.
-- **Sẵn sàng:** có khả năng phục hồi dữ liệu theo RTO/RPO đã được duyệt.
-- **Giảm thiểu/vòng đời:** API/export/log/partner nhận đúng trường cần thiết; dữ liệu hết hạn được xử lý theo retention/deletion rule.
-- **Truy vết:** người chịu trách nhiệm có thể xác định ai đã xuất dữ liệu hoặc thay quyền theo phạm vi evidence.
+- **Confidentiality:** No reading cross-tenant data or bypassing via storage/links.
+- **Integrity:** Only authorized actors alter payout details; edits logged and reconciled.
+- **Availability:** Recoverable per business-approved RTO/RPO.
+- **Minimization/lifecycle:** APIs/exports/logs/partners receive strictly needed fields; expired data follows retention/deletion rules.
+- **Accountability:** Accountable parties can identify who exported data or changed permissions within evidence scope.
 
-### 17.2. Ma trận rủi ro – control – evidence
+### 17.2. Risk - Control - Evidence Matrix
 
-| Risk ID | Threat scenario | Control objective | Test/evidence kỳ này | Kết luận có căn cứ |
+| Risk ID | Threat Scenario | Control Objective | Tests/Evidence This Period | Grounded Conclusion |
 | --- | --- | --- | --- | --- |
-| **R-DP-01** | Tenant A tải CSV tenant B qua ID. | Kiểm tra quyền tại backend và storage. | Negative test T-AUTH-02 trả CSV khác tenant; storage riêng tư. | **Failed**: lỗi backend, không được lấy storage pass che lỗi. |
-| **R-DP-02** | Log xuất chứa trường lương hoặc bearer token. | Log tối thiểu, bảo vệ nguồn/đích. | Redaction test cho API thường đạt, chưa kiểm tra job retry error. | **Partial/unverified** cho đường lỗi job. |
-| **R-DP-03** | DB hoặc backup đọc trái quyền/khóa rộng. | Encryption, IAM/key access tối thiểu. | DB encryption có runtime evidence; key grants chưa đối soát. | **Partial**, chưa chứng minh quyền giải mã đầy đủ. |
-| **R-DP-04** | Job tạo export không xóa CSV hết thời hạn. | Retention/deletion trên mọi export paths. | Lifecycle rule khai báo, chưa kiểm tra object cũ và downstream. | **Implemented, unverified**. |
-| **R-DP-05** | Dịch vụ lương không restore được sau thay KMS. | Backup và restore đạt mục tiêu nghiệp vụ. | Backup success nhưng restore drill chưa làm. | **Unverified** về khả năng khôi phục. |
-| **R-DP-06** | Đối tác nhận cả dữ liệu không phục vụ đối soát. | Minimum fields, recipient restriction. | Payload contract test đạt với hai schema; thiếu bản đồ partner logs. | **Pass trong test scope**, còn gap bên nhận. |
-| **R-DP-07** | Một quyền admin có thể xóa audit logs. | Phân quyền và chống sửa/xóa trái quyền. | IAM policy review cho thấy role rộng chưa có negative test. | **Finding/unknown effectiveness**, cần xác minh. |
+| **R-DP-01** | Tenant A downloads Tenant B CSV via ID. | Check permissions at backend and storage. | Negative test T-AUTH-02 returns cross-tenant CSV; storage private. | **Failed:** backend flaw; storage pass cannot mask it. |
+| **R-DP-02** | Export logs capture salary fields or bearer tokens. | Minimal logs, protected source/sink. | Standard API redaction passes; job retry error untested. | **Partial/unverified** for job error paths. |
+| **R-DP-03** | DB or backups read improperly / broad keys. | Encryption, minimal IAM/key access. | DB encryption has runtime evidence; key grants un-reconciled. | **Partial**; decryption rights not fully proven. |
+| **R-DP-04** | Export jobs fail to expire old CSVs. | Retention/deletion across all export paths. | Lifecycle rule declared; old objects and downstream unchecked. | **Implemented, unverified**. |
+| **R-DP-05** | Payroll service fails restore after KMS switch. | Backups and restores meet business targets. | Backups succeeded; restore drill not executed. | **Unverified** for recoverability. |
+| **R-DP-06** | Partner receives fields unrelated to reconciliation. | Minimum fields, recipient restrictions. | Payload contract passes on two schemas; partner log map missing. | **Pass in test scope**; recipient gap remains. |
+| **R-DP-07** | Admin role can delete audit logs. | Authorization and tamper/delete prevention. | IAM review shows broad role lacking negative test. | **Finding/unknown effectiveness**; needs verification. |
 
-### 17.3. Không thể cộng bảy control statuses để tuyên bố an toàn
+### 17.3. Never Sum Seven Control Statuses to Declare Safety
 
-Giả sử đội báo “5/7 nhóm bảo vệ dữ liệu đã có evidence”, nhưng **R-DP-01 là lộ bảng lương chéo tenant** và **R-DP-05 không có restore drill**. Số lượng artifact không phản ánh hậu quả. Báo cáo phải nêu:
+Suppose the team reports "5/7 data protection groups have evidence," yet **R-DP-01 exposes cross-tenant payroll** and **R-DP-05 lacks a restore drill**. Artifact counts do not reflect impact. Reporting must state:
 
-1. Những tài sản và luồng bị ảnh hưởng, bao gồm dữ liệu nhạy cảm của tenant nào.
-2. Control nào **fail thực tế**, control nào **thiếu bằng chứng**.
-3. Đường nào có biện pháp giảm phơi nhiễm; thời gian/phiên bản áp dụng.
-4. Cần xử lý sự cố hay chỉ finding? Có dấu hiệu dữ liệu thật đã bị truy cập không?
-5. Người nào có quyền chặn/giới hạn phát hành, xử lý hoặc chấp nhận phần rủi ro trong phạm vi được phép.
+1. Which assets and flows are impacted, including which tenant's sensitive data.
+2. Which controls **actually failed**, and which **lack evidence**.
+3. Which paths have interim exposure mitigations; effective timestamps/versions.
+4. Does it require incident response or just a finding? Are there signs real data was accessed?
+5. Who holds authority to block/limit release, remediate, or accept risk within allowed bounds?
 
-### 17.4. Tình huống khắc phục lỗi export
+### 17.4. Export Bug Remediation Workflow
 
-Khi T-AUTH-02 xác nhận CSV tenant B bị trả cho user A:
+When T-AUTH-02 confirms Tenant B's CSV returned to User A:
 
-1. **QA** lưu test report có request/response đã che dữ liệu, principal thử, build, endpoint và thời điểm.
-2. **Security/assessor** kết nối finding với risk và xác định các đường detail/list/export/download/job/cache phải xem.
-3. **Engineering/Operations** áp dụng giảm phơi nhiễm theo quyền: có thể tạm vô hiệu export hoặc thu hẹp quyền cho tới khi sửa.
-4. **Engineering** sửa backend authorization trên đối tượng export, nguồn tenant tin cậy và các đường bypass; kiểm tra storage link, cache và tác vụ nền.
-5. **QA** retest trên artifact và cấu hình được xác định, bao gồm negative và positive cases, xác minh không tạo lỗi chức năng khác.
-6. **Risk owner/authority** xem evidence và rủi ro còn lại, quyết định release hoặc hạn chế hoạt động theo quy định.
-7. **Assurance team** cập nhật control catalog, risk register, finding và trigger giám sát/review khi có endpoint mới.
+1. **QA** archives the test report with redacted request/response, test principal, build, endpoint, and timestamp.
+2. **Security/assessor** links the finding to risk and scopes detail/list/export/download/job/cache paths needing review.
+3. **Engineering/Operations** applies exposure mitigations per authority: e.g., temporarily disable exports or tighten rights until fixed.
+4. **Engineering** fixes backend authorization on export objects, trusted tenant sources, and bypass paths; inspects storage links, caches, and background jobs.
+5. **QA** retests on the exact target artifact and config, covering negative and positive cases without breaking functionality.
+6. **Risk owner/authority** reviews evidence and residual risk, deciding release or operational limits per rules.
+7. **Assurance team** updates control catalogs, risk registers, findings, and monitoring/review triggers for new endpoints.
 
-**Merge PR hoặc đóng ticket không phải bằng chứng đã khắc phục ở production.** Cần xác minh bản triển khai và hành vi ở phạm vi có ảnh hưởng.
+**Merging a PR or closing a ticket is not proof of production remediation.** Verify deployment and behavior across the affected scope.
 
-### 17.5. Tình huống deletion sau khi đóng tài khoản tenant
+### 17.5. Deletion Scenario After Tenant Account Closure
 
-Một khách hàng yêu cầu kết thúc hợp đồng và xử lý dữ liệu theo nghĩa vụ áp dụng. Data inventory cho thấy bản ghi ở DB, search index, CSV export, job queue và backup. Nếu workflow chỉ xóa DB, assessor phải đánh giá **những bản sao còn lại, thời hạn, cơ chế hạn chế truy cập và kế hoạch xử lý**. Có thể tồn tại retention bắt buộc đối với một số hồ sơ, khi đó kết luận cần nêu rõ **được giữ gì, vì sao, bao lâu và ai có quyền**, không tuyên bố “đã xóa mọi dấu vết” trái thực tế.
+A customer requests contract termination and data processing per applicable obligations. Data inventory locates records across DB, search index, CSV exports, job queues, and backups. If the workflow deletes only the DB, assessors must evaluate **remaining copies, durations, access restrictions, and treatment plans**. Mandatory retention may apply to certain records; conclusions must then specify **what is kept, why, for how long, and who has access**, rather than falsely stating "every trace deleted."
 
-## 18. Phát hiện, khắc phục và đánh giá residual risk
+## 18. Findings, Remediation, and Residual Risk Assessment
 
-### 18.1. Findings phải gắn với dữ liệu và hậu quả
+### 18.1. Findings Must Tie to Data and Impact
 
-Một finding có chất lượng nên chứa:
+A quality finding should contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **Finding ID, date, owner** | Mã, thời điểm phát hiện và người chịu trách nhiệm. |
-| **Asset/data scope** | Tài sản, tenant, loại dữ liệu và môi trường chịu ảnh hưởng. |
-| **Observed failure** | Hành vi thực tế khác điều kiện đã phê duyệt như thế nào? |
-| **Risk/control/requirement refs** | Liên kết mục tiêu và cơ chế cần đạt. |
-| **Evidence refs** | Kết quả test/config/audit với nguồn, version và thời điểm. |
-| **Impact/exposure** | Hậu quả và phạm vi, các giả định chưa xác minh. |
-| **Immediate mitigation** | Giới hạn quyền, tắt đường export, thu hồi key hay chuyển cấp phù hợp. |
-| **Remediation plan** | Chủ sở hữu, action, hạn và điều kiện xác minh đóng. |
-| **Retest result** | Evidence sau khi sửa trong đúng môi trường và đường dữ liệu. |
-| **Risk decision** | Rủi ro còn lại, ngoại lệ hợp lệ nếu có, người phê duyệt đúng thẩm quyền. |
+| **Finding ID, date, owner** | Code, discovery time, and accountable owner. |
+| **Asset/data scope** | Impacted assets, tenants, data types, and environments. |
+| **Observed failure** | How actual behavior diverges from approved conditions. |
+| **Risk/control/requirement refs** | Links to objectives and target safeguards. |
+| **Evidence refs** | Test/config/audit outputs with sources, versions, and timestamps. |
+| **Impact/exposure** | Consequences, blast radius, and unverified assumptions. |
+| **Immediate mitigation** | Tightened permissions, disabled exports, revoked keys, or proper escalation. |
+| **Remediation plan** | Owner, actions, deadline, and closure verification criteria. |
+| **Retest result** | Post-fix evidence in the right environment and data path. |
+| **Risk decision** | Residual risk, valid exceptions if any, authorized approvers. |
 
-Nếu phát hiện có dấu hiệu **truy cập dữ liệu trái phép đang diễn ra**, đánh giá và kích hoạt quy trình **incident response** theo tiêu chí của tổ chức, không đợi hết chu kỳ audit hoặc chuyển finding thành ticket thông thường.
+If indicators suggest **active unauthorized data access**, evaluate and trigger **incident response** per organizational criteria rather than waiting for audit cycles or treating findings as routine tickets.
 
-### 18.2. Current và target residual risk
+### 18.2. Current vs. Target Residual Risk
 
-- **Inherent risk:** nguy cơ được đánh giá trước các controls theo giả định đã công bố.
-- **Current residual risk:** rủi ro còn lại dựa trên controls **hiện có và hiệu lực có căn cứ**.
-- **Target residual risk:** mức kỳ vọng khi hành động sửa/thiết kế bổ sung hoàn tất và được xác minh.
+- **Inherent risk:** Risk assessed before controls under stated assumptions.
+- **Current residual risk:** Remaining risk given **existing controls with grounded effectiveness**.
+- **Target residual risk:** Expected risk once remediation/additional design finishes and passes verification.
 
-| Trạng thái control | Current residual | Target residual |
+| Control State | Current Residual | Target Residual |
 | --- | --- | --- |
-| Chưa có kiểm soát đúng đường truy cập. | Giữ mức phản ánh thực trạng đang biết. | Có thể xác định mục tiêu sau thiết kế. |
-| Đã phê duyệt thiết kế/merge code, chưa triển khai. | **Không tự giảm** vì mới có kế hoạch/code. | Ghi mức dự kiến có giả định. |
-| Đã deploy nhưng chưa retest. | Không tự kết luận đạt; xem evidence còn thiếu. | Mức dự kiến nếu test đạt. |
-| Retest và effective checks đạt trong scope. | Có thể đánh giá lại với căn cứ và reviewer phù hợp. | Cập nhật nếu còn bước giảm rủi ro khác. |
-| Drift hoặc finding mới làm control mất hiệu lực. | Cần đánh giá lại ngay theo hậu quả. | Kế hoạch/điều kiện mới. |
+| No control on access path. | Remains at known baseline level. | Can define post-design target. |
+| Design approved / code merged, undeployed. | **Does not drop automatically** from plans/code alone. | Record expected level with assumptions. |
+| Deployed yet untested. | Do not auto-conclude pass; note missing evidence. | Expected level if tests pass. |
+| Retests and effective checks pass in scope. | May re-evaluate with grounds and proper reviewer. | Update if further risk-reduction steps remain. |
+| Drift or new finding breaks control. | Re-evaluate immediately by impact. | Revised plan/conditions. |
 
-**Không cộng điểm giảm rủi ro cơ học** khi nhiều controls dựa trên cùng key, identity claim hoặc storage policy. Các điểm lỗi chung có thể khiến “phòng thủ nhiều lớp” thất bại đồng thời.
+**Never mechanically stack risk-reduction scores** when multiple controls share the same key, identity claim, or storage policy. Shared points of failure can collapse "defense in depth" simultaneously.
 
-### 18.3. Ngoại lệ không thay thế nghĩa vụ bắt buộc
+### 18.3. Exceptions Do Not Replace Mandatory Obligations
 
-Nếu có yêu cầu ngoại lệ, cần scope, lý do, rủi ro, biện pháp bù đắp có kiểm chứng, người phê duyệt, hạn, trigger và lịch rà soát. Không dùng giấy chấp nhận rủi ro để **vượt pháp luật, hợp đồng hoặc kiểm soát không được miễn trừ**. Khi không thể đáp ứng điều kiện hợp lệ, quyết định có thể là **không phát hành, giới hạn chức năng, chuyển đổi giải pháp hoặc chuyển cấp**.
+Any exception request needs scope, rationale, risk, verifiable compensating controls, approver, expiry, triggers, and review cadence. Never use risk-acceptance sign-offs to **override laws, contracts, or non-waivable controls**. When valid conditions cannot be met, the right decision may be **blocking release, restricting functionality, redesigning solutions, or escalating**.
 
-## 19. RACI: ai chịu trách nhiệm tạo và xác minh bằng chứng?
+## 19. RACI: Who Creates and Verifies Evidence?
 
-**R** là người thực hiện; **A** chịu trách nhiệm giải trình cuối cùng trong hoạt động; **C** tham vấn và **I** được thông báo. Ma trận sau là **ví dụ**, cần điều chỉnh theo phân cấp và loại dữ liệu thật:
+**R** = Responsible; **A** = Accountable; **C** = Consulted; **I** = Informed. This matrix is an **example** to adapt to real hierarchies and data types:
 
-| Hoạt động | Lãnh đạo (LD) | Product/data risk owner (PO) | Security/GRC (SEC) | Engineering (ENG) | QA/Assessor (QA) | Platform/Ops (OPS) | Data/Privacy steward (DATA) |
+| Activity | Leadership (LD) | Product/Data Risk Owner (PO) | Security/GRC (SEC) | Engineering (ENG) | QA/Assessor (QA) | Platform/Ops (OPS) | Data/Privacy Steward (DATA) |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Xác lập mục tiêu và rủi ro chấp nhận được | **A** | **R** | **R** | C | C | C | C |
-| Phân loại, phạm vi và data inventory | I | **A** | C | R | C | R | **R** |
-| Định nghĩa yêu cầu/retention/recipient | I | **A** | C | R | C | C | **R** |
-| Thiết kế API authorization, minimization và data controls | I | C | C | **A/R** | C | R | C |
-| Triển khai storage/key/backup controls | I | C | C | R | C | **A/R** | C |
-| Xây test/evidence plan và kiểm chứng hiệu lực | I | C | C | R | **A/R** | R | C |
-| Đối chiếu asset coverage và evidence completeness | I | C | **A** | R | **R** | R | R |
-| Khắc phục finding code/API | I | C | C | **A/R** | R | R | C |
-| Tổng hợp kết luận assurance | I | C | **A** | R | **R** | R | C |
-| Chấp nhận residual risk trong thẩm quyền | I | **A** | **R** | C | C | C | C |
-| Xử lý quyết định vượt thẩm quyền sản phẩm | **A** | **R** | **R** | C | C | C | C |
-| Rà soát hiệu lực chương trình và nghĩa vụ mới | **A** | R | **R** | C | C | C | R |
+| Define objectives and risk appetite | **A** | **R** | **R** | C | C | C | C |
+| Classification, scope, and data inventory | I | **A** | C | R | C | R | **R** |
+| Define requirements/retention/recipients | I | **A** | C | R | C | C | **R** |
+| Design API authz, minimization, data controls | I | C | C | **A/R** | C | R | C |
+| Implement storage/key/backup controls | I | C | C | R | C | **A/R** | C |
+| Build test/evidence plans & verify effectiveness | I | C | C | R | **A/R** | R | C |
+| Reconcile asset coverage & evidence completeness | I | C | **A** | R | **R** | R | R |
+| Remediate code/API findings | I | C | C | **A/R** | R | R | C |
+| Consolidate assurance conclusions | I | C | **A** | R | **R** | R | C |
+| Accept residual risk within authority | I | **A** | **R** | C | C | C | C |
+| Handle decisions exceeding product authority | **A** | **R** | **R** | C | C | C | C |
+| Review program effectiveness & new duties | **A** | R | **R** | C | C | C | R |
 
-Mỗi hàng ví dụ có một A để rõ người giải trình. Trong thực tế, **owner của dữ liệu** có thể là người quyết định mục đích và retention; **engineering** triển khai; **QA** xác minh; **risk owner/cấp có thẩm quyền** quyết định rủi ro còn lại. Đừng để người viết code đồng thời tự phê duyệt ngoại lệ rủi ro lớn nếu chính sách yêu cầu độc lập.
+Each example row designates one **A** for clear accountability. In practice, **data owners** decide purpose and retention; **engineering** implements; **QA** verifies; **risk owners/delegated authorities** decide residual risk. Never allow code authors to self-approve major risk exceptions where policies demand independence.
 
-Nhà cung cấp thực hiện một control cũng không loại bỏ trách nhiệm của tổ chức trong việc quản lý rủi ro, kiểm tra hợp đồng và **đối chiếu bằng chứng tích hợp của chính mình**.
+Having a vendor execute a control does not relieve the organization of managing risk, checking contracts, and **reconciling its own integration evidence**.
 
-## 20. Các chỉ số theo dõi hiệu lực bảo vệ dữ liệu
+## 20. Metrics for Tracking Data Protection Effectiveness
 
-KPI/KRI phải có **mẫu số, nguồn, thời điểm, phạm vi và giới hạn diễn giải**; nếu không, một tỷ lệ cao có thể do kiểm kê thiếu.
+KPIs/KRIs must include **denominator, source, timestamp, scope, and interpretation limits**; otherwise high percentages may reflect incomplete inventories.
 
-| Chỉ số minh họa | Phương pháp đo | Sai lầm thường gặp |
+| Illustrative Metric | Measurement Method | Common Pitfall |
 | --- | --- | --- |
-| **Data asset inventory coverage** | Data assets thuộc phạm vi được đối chiếu/định danh / tổng data assets phát hiện trong kỳ. | Bỏ cache, export, region hoặc bên thứ ba khỏi mẫu số. |
-| **Classification coverage** | Data assets có classification/owner được phê duyệt / tổng data assets thuộc scope. | Có nhãn nhưng không có control tương ứng. |
-| **High-risk flow verification** | Luồng nhạy cảm đã kiểm tra truyền tải, recipient, auth và scope / tổng luồng phải test. | Chỉ test UI chính, bỏ batch/export. |
-| **Effective access verification** | Tài sản nhạy cảm có test quyền và runtime policy hiện hành / tổng tài sản cần xác minh. | Test staging nhưng kết luận cho production. |
-| **Encryption/key evidence validity** | Tài sản yêu cầu mã hóa có config và quyền khóa được xác minh / tổng tài sản thuộc yêu cầu. | Có encryption flag, không kiểm tra IAM/key. |
-| **Data minimization test coverage** | API/export/log contracts thuộc phạm vi có test trường cấm/cho phép / tổng interfaces liên quan. | Chỉ đếm số test, không xem endpoint thiếu. |
-| **Retention/deletion verification** | Data flows/requests đến hạn có chứng cứ xử lý cả bản sao áp dụng / tổng thuộc phạm vi đến hạn. | Delete job success nhưng bỏ search/cache/export. |
-| **Restore assurance coverage** | Kịch bản DR quan trọng đã drill đạt RTO/RPO / tổng kịch bản được yêu cầu. | Backup job thành công được coi như restore pass. |
-| **Unverified controls và stale evidence** | Controls chưa test, report hết hiệu lực do release/thay đổi. | Gắn “Pass” cho hồ sơ thiếu/đã cũ. |
-| **High-risk finding aging** | Finding quá hạn chưa retest, phân loại theo hậu quả/tài sản. | Đóng ticket trước khi kiểm chứng runtime. |
-| **Detection-to-response** | Thời gian từ sự kiện kiểm thử tới alert, triage và action. | Không đo trường hợp event không được ghi. |
-| **Supplier/data-sharing completeness** | Tích hợp trong scope có inventory/evidence trách nhiệm/recipient / tổng tích hợp phát hiện. | Chỉ tính nhà cung cấp có hợp đồng, bỏ giao tiếp ngầm. |
+| **Data asset inventory coverage** | Reconciled/identified in-scope assets / total discovered assets in period. | Excluding caches, exports, regions, or third parties from denominator. |
+| **Classification coverage** | Assets with approved classification/owner / total in-scope assets. | Labels exist without matching controls. |
+| **High-risk flow verification** | Sensitive flows tested for transit, recipients, auth, scope / total flows needing testing. | Testing primary UI only, skipping batch/exports. |
+| **Effective access verification** | Sensitive assets with permission tests & live policy checks / total requiring verification. | Testing staging while concluding for production. |
+| **Encryption/key evidence validity** | Encryption-required assets with verified configs & key rights / total required assets. | Checking encryption flag while ignoring IAM/keys. |
+| **Data minimization test coverage** | In-scope API/export/log contracts with allowed/banned field tests / total relevant interfaces. | Counting test quantity while ignoring uncovered endpoints. |
+| **Retention/deletion verification** | Due flows/requests with proof across applicable copies / total due in scope. | Delete jobs succeeding while skipping search/cache/exports. |
+| **Restore assurance coverage** | Critical DR scenarios drilled meeting RTO/RPO / total required scenarios. | Treating backup job success as restore pass. |
+| **Unverified controls & stale evidence** | Untested controls plus reports invalidated by releases/changes. | Keeping "Pass" on missing/stale records. |
+| **High-risk finding aging** | Overdue unretested findings grouped by impact/asset. | Closing tickets prior to runtime verification. |
+| **Detection-to-response** | Time from synthetic test event to alert, triage, and action. | Failing to detect dropped/unlogged events. |
+| **Supplier/data-sharing completeness** | In-scope integrations with recipient/duty inventories & evidence / total discovered integrations. | Counting contracted vendors only, missing shadow feeds. |
 
-### 20.1. Ví dụ kết luận số liệu trung thực
+### 20.1. Example of Honest Metric Reporting
 
-Một dự án báo “97/100 data assets đã có mã hóa”. Nhưng ba tài sản chưa đạt gồm kho export dữ liệu lương, kho backup và một hệ thống staging có bản sao production. Không được kết luận **“97% dữ liệu an toàn”**.
+A project reports "97/100 data assets encrypted." Yet the three missing assets are the payroll export bucket, backup vault, and a staging clone holding production data. Never conclude **"97% of data is safe."**
 
-Đúng hơn là: **“97/100 tài sản đã đối chiếu có bằng chứng mã hóa trong phạm vi hiện tại; ba tài sản chưa có evidence phù hợp, trong đó hai ảnh hưởng trực tiếp dữ liệu rất nhạy cảm; cần ưu tiên giới hạn truy cập, xác minh quyền và kế hoạch khắc phục. Inventory ngoài các nguồn đã quét vẫn đang được đối soát.”**
+Far more accurate: **"97/100 reconciled assets show encryption evidence within current scope; three lack matching evidence, two directly affecting highly sensitive data; prioritize access restrictions, permission verification, and remediation plans. Inventory outside scanned sources remains under reconciliation."**
 
-### 20.2. Sampling và giới hạn
+### 20.2. Sampling and Limitations
 
-Auditor có thể lấy mẫu để đánh giá độ tin cậy của nhiều triệu bản ghi hoặc nhiều assets. Cần ghi **phương pháp lấy mẫu, kích thước, tiêu chí nhóm rủi ro, khoảng thời gian, nguồn dữ liệu và phạm vi suy luận**. Các đường có tác động cao như API xuất chéo tenant có thể cần **kiểm thử toàn bộ entry point quan trọng** thay vì dựa vào vài mẫu ngẫu nhiên.
+Auditors may sample when assessing millions of records or numerous assets. Record **sampling method, size, risk-tier criteria, timeframe, data source, and inference scope**. High-impact paths like cross-tenant export APIs may require **testing every critical entry point** rather than relying on random samples.
 
-## 21. Sai lầm thường gặp khi lập bằng chứng bảo vệ dữ liệu
+## 21. Common Mistakes in Building Data Protection Evidence
 
-| Sai lầm | Vì sao không đủ assurance? | Cách cải thiện |
+| Mistake | Why Is Assurance Insufficient? | How to Improve |
 | --- | --- | --- |
-| “Có mã hóa” được xem là đã bảo vệ toàn bộ bí mật. | Quyền API/DB/storage vẫn có thể trả dữ liệu trái phép. | Kiểm tra encryption **và** authorization trên đường gây hại. |
-| Chỉ kiểm kê database chính. | Bỏ export, log, cache, backup, partner và dữ liệu thử. | Data flow inventory, reconciliation các nguồn. |
-| Chỉ đưa policy được ký vào hồ sơ. | Chứng minh đã đặt yêu cầu, chưa chứng minh thực hiện. | Thêm runtime config, negative tests và event evidence. |
-| Không ghi scope/build/môi trường. | Không biết test đại diện cho bản phát hành nào. | Evidence metadata, provenance và giới hạn. |
-| Coi IaC cấu hình private là storage runtime private. | Có thể có drift hoặc quyền kế thừa. | Kiểm tra effective resource/identity policy và truy cập âm. |
-| Chỉ kiểm tra đường UI, không kiểm tra export/job/storage. | BOLA và bypass ở đường phụ. | Threat model, negative tests và edge coverage. |
-| Coi masking/pseudonymization là anonymization tuyệt đối. | Dữ liệu vẫn có khả năng tái liên kết. | Đánh giá khả năng nhận diện theo ngữ cảnh và bảo vệ ánh xạ. |
-| Ghi payload, bearer token hoặc khóa vào log/report. | Bằng chứng trở thành nguồn rò rỉ. | Dữ liệu giả, che và kho evidence được phân quyền. |
-| Coi deletion job success là đã xóa ở mọi nơi. | Search/cache/export/backups và bên nhận còn tồn tại. | Kiểm chứng theo data inventory và retention policy. |
-| Coi backup success là DR đã đạt. | Có thể không có khóa, quyền hoặc restore runbook hiệu quả. | Restore drill theo điều kiện đại diện. |
-| Có DLP rồi tuyên bố không thể lộ dữ liệu. | DLP không thấy mọi đường và có false negatives. | Đo coverage và kết hợp access/endpoint controls. |
-| Thiếu nhà cung cấp trong evidence. | Không biết nơi nhận/lưu bản sao và trách nhiệm của họ. | Data-sharing inventory và kiểm chứng shared responsibility. |
-| Đóng finding khi code merged hoặc ticket Done. | Runtime vẫn fail hoặc chưa test. | Retest đúng artifact và scope, cập nhật risk. |
-| Dùng N/A cho nguồn chưa quét. | Ẩn gap khỏi denominator. | Unknown/unverified, action owner và hạn. |
-| Dashboard chỉ có pass percentage. | Lỗi ảnh hưởng lớn bị che bởi rule nhỏ. | Báo impact, evidence coverage, finding và giới hạn. |
+| Treating "encrypted" as full confidentiality protection. | API/DB/storage rights can still serve unauthorized reads. | Verify encryption **and** authorization along attack paths. |
+| Inventorying primary databases only. | Misses exports, logs, caches, backups, partners, test data. | Data flow inventory and cross-source reconciliation. |
+| Filing signed policies alone as proof. | Proves requirements were set, not executed. | Add runtime configs, negative tests, and event evidence. |
+| Omitting scope/build/environment. | Unclear which release tests represent. | Evidence metadata, provenance, and limitations. |
+| Assuming IaC `private` equals runtime `private`. | Drift or inherited grants may open access. | Inspect effective resource/identity policies and negative reads. |
+| Testing UI flows while skipping exports/jobs/storage. | BOLA and secondary-path bypasses. | Threat modeling, negative tests, edge coverage. |
+| Treating masking/pseudonymization as absolute anonymity. | Re-linking remains feasible. | Contextual identifiability reviews and mapping protection. |
+| Dumping payloads, bearer tokens, or keys into logs/reports. | Evidence itself becomes a breach source. | Mock data, redaction, and access-controlled evidence stores. |
+| Treating deletion job success as universal erasure. | Search/cache/exports/backups and recipients persist. | Verify against data inventories and retention policies. |
+| Treating backup success as DR readiness. | Keys, permissions, or restore runbooks may fail. | Representative restore drills. |
+| Claiming DLP prevents all data leaks. | DLP has blind spots and false negatives. | Measure coverage and pair with authz/endpoint controls. |
+| Omitting vendors from evidence. | Unclear who holds copies and their duties. | Data-sharing inventories and shared-responsibility checks. |
+| Closing findings on merged code or Done tickets. | Runtime still fails or remains untested. | Retest exact artifacts and scope; update risk. |
+| Using N/A for unscanned sources. | Hides gaps from the denominator. | Mark Unknown/Unverified with action owners and deadlines. |
+| Dashboards showing pass percentages only. | High-impact failures get buried under minor rules. | Report impact, evidence coverage, findings, and limits. |
 
-## 22. Bài tập thực hành: xây gói Data Protection Assurance cho dịch vụ đa tenant
+## 22. Practical Exercise: Building a Data Protection Assurance Package for a Multi-Tenant Service
 
-**Bối cảnh:** một dịch vụ thanh toán và quản lý nhân sự nhiều tenant sử dụng API, database, queue, tệp export, object storage, search, audit logs, backup và một đối tác gửi thông báo. Nhóm bảo mật có các kết quả sơ bộ:
+**Context:** A multi-tenant payroll and HR service uses APIs, databases, queues, export files, object storage, search, audit logs, backups, and a notification partner. Security's preliminary observations:
 
-- Storage đã bật mã hóa nhưng một service role có quyền đọc mọi tenant.
-- Một API export kiểm tra role ở giao diện nhưng chưa test người sai tenant gọi trực tiếp.
-- Hệ thống test dùng bộ dữ liệu đã masking, chưa đánh giá khả năng tái liên kết.
-- Log từ job thất bại có thể chứa trường nhạy cảm; chưa có test redaction.
-- Deletion workflow xóa database nhưng không theo dõi CSV được tạo tuần trước.
-- Backup job thành công; chưa diễn tập restore sau thay KMS.
-- Nhà cung cấp thông báo nhận nhiều trường hơn hợp đồng API dự kiến.
-- Dashboard báo 98% encryption compliance nhưng chưa kiểm kê được một bucket cũ.
+- Storage enables encryption, yet a service role holds read access across all tenants.
+- An export API checks roles on the UI, yet cross-tenant direct calls remain untested.
+- Test systems use masked datasets without assessing re-identification risk.
+- Logs from failed jobs may capture sensitive fields; no redaction tests exist.
+- Deletion workflows purge the database yet ignore CSVs generated last week.
+- Backup jobs succeed; no restore drill ran after changing KMS.
+- The notification vendor receives more fields than the API contract anticipated.
+- Dashboards report 98% encryption compliance while an old bucket stays uninventoried.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. **Lập data inventory và flow:** liệt kê các bản sao, asset ID, owner, classification, nguồn và recipient. Vẽ trust boundary.
-2. **Mô tả rủi ro:** tối thiểu bảy kịch bản về bí mật, toàn vẹn, sẵn sàng, minimization, retention và truy vết. Gắn mục tiêu và risk owner.
-3. **Viết các yêu cầu:** tối thiểu tám requirement IDs có tiêu chí pass/fail; tránh “hệ thống phải an toàn” chung chung.
-4. **Lập bảng control/evidence:** phân biệt policy/design/implementation/operating/remediation; mỗi requirement có test và artifact ref.
-5. **Tạo test plan:** ít nhất mười ca gồm wrong tenant, wrong role, direct storage, API schema field minimization, log redaction, key permission, partner payload, deletion paths và restore drill.
-6. **Kiểm tra completeness:** giải thích cách đối soát cloud inventory, application data flow, storage catalog, pipeline và partner; ghi nguồn chưa truy cập được là Unknown.
-7. **Soạn evidence manifest:** dùng mẫu YAML, có source, time, build, data class, expected/actual, limitation và protected storage reference.
-8. **Xử lý finding:** với service role đọc mọi tenant và CSV chưa được xóa, xác định giảm phơi nhiễm, remediation owner, hạn, retest, risk decision và điều kiện release.
-9. **Đánh giá residual risk:** nếu code sửa export đã merge nhưng retest chưa chạy, phân biệt current và target. Nếu test chỉ đạt staging, nêu phần chưa chứng minh ở production.
-10. **Báo cáo quản trị:** chỉ ra những điều đã có bằng chứng đạt, fail, partial, unknown và quyết định cần chuyển cấp. Không lấy encryption percentage làm kết luận toàn bộ bảo vệ dữ liệu.
+1. **Build data inventory and flows:** List copies, asset IDs, owners, classifications, sources, and recipients. Draw trust boundaries.
+2. **Describe risks:** At least seven scenarios spanning confidentiality, integrity, availability, minimization, retention, and accountability. Assign objectives and risk owners.
+3. **Write requirements:** At least eight requirement IDs with pass/fail criteria; avoid vague "system must be secure" phrasing.
+4. **Build control/evidence table:** Separate policy/design/implementation/operating/remediation; attach tests and artifact refs to each requirement.
+5. **Create test plan:** At least ten cases covering wrong tenant, wrong role, direct storage, API schema minimization, log redaction, key rights, partner payloads, deletion paths, and restore drills.
+6. **Verify completeness:** Explain how to reconcile cloud inventory, app data flows, storage catalogs, pipelines, and partners; mark inaccessible sources Unknown.
+7. **Draft evidence manifest:** Use YAML template capturing source, timestamp, build, data class, expected/actual, limitations, and protected storage refs.
+8. **Handle findings:** For the cross-tenant service role and undeleted CSVs, define exposure mitigation, remediation owners, deadlines, retests, risk decisions, and release gates.
+9. **Assess residual risk:** If export fix code merged without retest, distinguish current vs. target. If tests pass in staging only, state what stays unproven in production.
+10. **Governance reporting:** Highlight verified passes, failures, partials, unknowns, and decisions needing escalation. Never use encryption percentage as an overall data protection verdict.
 
-**Tiêu chí tự đánh giá:** người kiểm tra độc lập có thể theo đường **data asset → risk → requirement → control → test/evidence → finding → remediation → residual risk → authorized decision**, hiểu chính xác phạm vi và độ tin cậy của từng kết luận. Hồ sơ phải tránh dữ liệu cá nhân thật, tokens và keys.
+**Self-assessment criteria:** An independent reviewer can trace **data asset -> risk -> requirement -> control -> test/evidence -> finding -> remediation -> residual risk -> authorized decision**, grasping exact scope and confidence per conclusion. Records must exclude real personal data, tokens, and keys.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**1. Tại sao mã hóa dữ liệu khi lưu trữ không chứng minh API ngăn truy cập trái quyền?**  
-Vì API có thể giải mã và trả dữ liệu sau đó. Cần kiểm tra authorization ở backend, quyền database và mọi đường export/storage liên quan.
+**1. Why doesn't encryption at rest prove an API blocks unauthorized access?**  
+Because the API decrypts and serves data afterward. Backend authorization, DB grants, and all related export/storage paths must be tested.
 
-**2. Khác nhau giữa design evidence và operating effectiveness evidence?**  
-Design thể hiện cơ chế **dự kiến**; operating effectiveness thể hiện control **thực sự hoạt động** theo tiêu chí trên asset, môi trường, phiên bản và khoảng thời gian đã kiểm tra.
+**2. What differentiates design evidence from operating effectiveness evidence?**  
+Design reflects **intended** mechanisms; operating effectiveness shows controls **actually work** per criteria on the inspected assets, environment, release, and timeframe.
 
-**3. Một kết quả test pass ở staging có đủ cho production không?**  
-Không mặc định. Cần xem khác biệt build, IAM, dữ liệu, network, key, storage và điều kiện vận hành; ghi giới hạn evidence.
+**3. Is a passing test in staging sufficient for production?**  
+Not by default. Inspect differences in builds, IAM, data, networks, keys, storage, and operational conditions; disclose evidence limits.
 
-**4. Tại sao cần kiểm kê backup, cache và log dù dữ liệu gốc đã được bảo vệ?**  
-Vì các nơi này có thể chứa bản sao nhạy cảm, tồn tại lâu hơn, có quyền khác và tạo đường lộ/không xóa được dữ liệu.
+**4. Why inventory backups, caches, and logs when source data is already protected?**  
+Because they hold sensitive copies, live longer, carry different permissions, and create exposure or incomplete-deletion vectors.
 
-**5. Tokenization hoặc pseudonymization có tự biến dữ liệu thành ẩn danh tuyệt đối không?**  
-Không. Nếu token được giải được hoặc có nguồn liên kết lại, rủi ro tái nhận diện vẫn tồn tại; cần đánh giá theo khả năng và ngữ cảnh thực.
+**5. Do tokenization or pseudonymization automatically render data strictly anonymous?**  
+No. If tokens are reversible or linkable sources exist, re-identification risk persists; evaluate feasibility and real context.
 
-**6. Sau khi người dùng yêu cầu xóa, một deletion job báo thành công có đủ kết luận không?**  
-Chưa. Cần xác nhận phạm vi các bản sao, dữ liệu active, search/cache/export và backup/retention theo nghĩa vụ áp dụng; báo rõ những phần chưa kiểm chứng.
+**6. After a user requests deletion, is a "succeeded" deletion job enough to close?**  
+No. Verify copy scope, active stores, search/cache/exports, and backups/retention per applicable obligations; state unverified parts clearly.
 
-**7. Backup job xanh có chứng minh RTO/RPO đạt không?**  
-Không. Phải diễn tập restore, đo thời gian và mức mất dữ liệu, so sánh mục tiêu đã được phê duyệt.
+**7. Does a green backup job prove RTO/RPO targets are met?**  
+No. Execute restore drills, measure duration and data loss, and compare against approved targets.
 
-**8. DLP đã bật có nghĩa không còn khả năng thất thoát dữ liệu không?**  
-Không. DLP có giới hạn quan sát, phát hiện sai và đường dữ liệu chưa được bao phủ; cần kết hợp authorization, minimization, monitoring và kiểm chứng.
+**8. Does enabling DLP eliminate data leakage risk?**  
+No. DLP has visibility limits, detection errors, and uncovered paths; combine with authorization, minimization, monitoring, and verification.
 
-**9. Khi nào có thể đóng finding sau khi sửa lỗi BOLA?**  
-Khi triển khai vào đúng asset/môi trường, negative/positive tests và effective policy đạt theo phạm vi, có bằng chứng, người xác minh và risk decision liên quan.
+**9. When can a finding be closed after fixing a BOLA bug?**  
+Once deployed to the target asset/environment, negative/positive tests and effective policies pass in scope, backed by evidence, verifier, and relevant risk decisions.
 
-**10. Evidence hash có chứng minh bằng chứng được thu từ nguồn thật và đủ phạm vi không?**  
-Không. Hash giúp phát hiện nội dung thay đổi kể từ mốc tham chiếu; provenance và completeness cần bằng chứng bổ sung.
+**10. Does an evidence hash prove evidence came from the real source with complete scope?**  
+No. Hashes detect tampering since a reference point; provenance and completeness require supplementary evidence.
 
-**11. Khi nào phải đánh giá lại bằng chứng bảo vệ dữ liệu?**  
-Khi thêm data flow/recipient, đổi schema, tenant model, IAM/KMS, endpoint, logging, retention, nhà cung cấp, phiên bản release, finding/sự cố hoặc evidence hết hiệu lực.
+**11. When must data protection evidence be re-evaluated?**  
+When adding data flows/recipients, altering schemas, tenant models, IAM/KMS, endpoints, logging, retention, vendors, releases, findings/incidents, or when evidence expires.
 
-**12. Cách tốt nhất để báo cáo phần chưa xác minh?**  
-Ghi rõ Unknown/Unverified với asset, rủi ro, lý do thiếu, owner, kế hoạch, hạn và biện pháp giảm phơi nhiễm nếu cần. Không đổi thành Pass hoặc N/A để làm đẹp chỉ số.
+**12. What is the best way to report unverified areas?**  
+Record explicitly as Unknown/Unverified with asset, risk, reason missing, owner, plan, deadline, and interim mitigations if needed. Never flip to Pass or N/A to polish metrics.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-**Bằng chứng bảo vệ dữ liệu không phải một bộ ảnh chụp cài đặt “mã hóa đã bật”, mà là khả năng chứng minh các mục tiêu bảo mật trên từng vòng đời và đường dữ liệu thực tế.** Muốn đánh giá đúng phải biết dữ liệu ở đâu, được chia sẻ cho ai, giữ bao lâu, có bản sao nào, ranh giới tin cậy nào và control nào thực thi điều kiện truy cập, tính toàn vẹn, sẵn sàng, minimization và deletion.
+**Data protection evidence is not a folder of "encryption enabled" screenshots, but the ability to prove security objectives across every real data lifecycle and path.** Sound evaluation requires knowing where data lives, who receives it, how long it stays, which copies exist, which trust boundaries apply, and which controls enforce access, integrity, availability, minimization, and deletion.
 
-Trong **SECURITY_SECURITY_ASSURANCE**, chuỗi **data inventory/classification → risk/threat → security requirement → control design/implementation → negative test/audit/restore/deletion verification → evidence → finding/remediation → residual risk → decision → continuous monitoring** giúp chuyển các tuyên bố bảo vệ dữ liệu thành **kết luận giới hạn rõ, có nguồn gốc, có chủ sở hữu và có thể kiểm tra lại**. Chỉ khi cả những khoảng trống và rủi ro còn lại được ghi trung thực, tổ chức mới có cơ sở để chứng minh và cải thiện mức độ bảo vệ dữ liệu trong phát triển và vận hành.
+In **SECURITY_SECURITY_ASSURANCE**, the chain **data inventory/classification -> risk/threat -> security requirement -> control design/implementation -> negative tests/audits/restore/deletion checks -> evidence -> findings/remediation -> residual risk -> decisions -> continuous monitoring** converts data protection claims into **clearly bounded, provenance-backed, owner-assigned, and reproducible conclusions**. Only when gaps and remaining risks are documented honestly does the organization hold a solid foundation to demonstrate and elevate data protection across development and operations.

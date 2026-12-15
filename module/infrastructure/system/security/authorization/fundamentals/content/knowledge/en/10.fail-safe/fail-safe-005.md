@@ -1,201 +1,201 @@
-# Xử lý PDP unavailable: bảo vệ dữ liệu khi hệ thống quyết định quyền không sẵn sàng
+# Handling PDP Unavailable: Protecting Data When the Authorization Decision System Is Down
 
-Một API nhận yêu cầu duyệt hóa đơn. Người gọi đã đăng nhập, hóa đơn tồn tại, nhưng **Policy Decision Point (PDP)** bị timeout nên API không biết người này có đủ quyền hay không. Nếu API bỏ qua bước kiểm tra để tiếp tục phục vụ yêu cầu, một sự cố hạ tầng có thể biến thành truy cập trái phép. Ngược lại, nếu mọi lỗi PDP đều bị trả là “không có quyền”, đội vận hành sẽ khó phát hiện sự cố và người dùng nhận thông báo sai.
+An API receives a request to approve an invoice. The caller is logged in and the invoice exists, yet the **Policy Decision Point (PDP)** times out, so the API does not know whether this user has sufficient permissions. If the API skips the check to keep serving requests, an infrastructure failure becomes unauthorized access. Conversely, if every PDP error returns "permission denied," operations will struggle to spot outages and users receive misleading messages.
 
-Trong authorization, **PDP unavailable** là tình huống thành phần đưa ra quyết định cấp quyền không thể cung cấp **quyết định đáng tin cậy, đúng thời hạn**. Nguyên tắc bảo vệ cơ bản là **chỉ thực thi thao tác nhạy cảm khi PEP đã nhận được Permit hợp lệ**. Khi không thể xác lập Permit, hệ thống **không thực hiện** thao tác đó; tùy nguyên nhân, có thể trả lỗi tạm thời, dùng bản policy cục bộ đã được chấp thuận hoặc chuyển sang một chế độ hoạt động giới hạn được thiết kế trước.
+In authorization, **PDP unavailable** describes situations where the decision component cannot supply a **trustworthy, timely decision**. The foundational safeguard is **only execute sensitive operations after the PEP has received a valid Permit**. When a Permit cannot be established, the system **does not execute** the operation; depending on the cause, it may return a temporary error, evaluate an approved local policy snapshot, or switch to a pre-designed restricted operating mode.
 
-Bài thuộc chương **Fail-safe** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Nội dung liên hệ trực tiếp đến **subject – action – resource – context**, RBAC, ABAC, quyền cấp đối tượng/tenant, thực thi tại server, quản lý policy và kiểm toán truy cập.
+This lesson belongs to the **Fail-safe** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. Its contents connect directly to **subject – action – resource – context**, RBAC, ABAC, object/tenant-level permissions, server-side enforcement, policy management, and access auditing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện các dạng không sẵn sàng của PDP: timeout, lỗi mạng, quá tải, crash, phiên bản policy không hợp lệ và lỗi phụ thuộc.
-2. Phân biệt **Deny từ chính sách**, **NotApplicable**, **Indeterminate** và **không nhận được phản hồi PDP**.
-3. Thiết kế hành vi **fail closed** tại PEP mà không đánh đồng lỗi hệ thống với việc người dùng bị thu hồi quyền.
-4. Chọn và giới hạn các cơ chế tăng khả dụng: timeout, retry có kiểm soát, circuit breaker, replica PDP, local evaluation và last-known-good policy.
-5. Đánh giá rủi ro dùng kết quả Permit trong cache khi role, membership, owner, trạng thái resource hoặc policy thay đổi.
-6. Triển khai đường xử lý API để không đọc/trả dữ liệu nhạy cảm và không phát sinh tác dụng phụ khi chưa có Permit hợp lệ.
-7. Thiết kế audit, metric, cảnh báo và kiểm thử lỗi để chứng minh **bảo mật vẫn giữ nguyên khi PDP không sẵn sàng**.
+1. Identify forms of PDP unavailability: timeouts, network errors, overload, crashes, invalid policy versions, and dependency failures.
+2. Distinguish **policy Deny**, **NotApplicable**, **Indeterminate**, and **no PDP response**.
+3. Design **fail closed** behavior at the PEP without conflating system failures with revoked user permissions.
+4. Choose and bound availability mechanisms: timeouts, controlled retries, circuit breakers, PDP replicas, local evaluation, and last-known-good policies.
+5. Assess risks of using cached Permit results when roles, memberships, owners, resource states, or policies change.
+6. Implement API handling so sensitive data is never read/returned and side effects never occur without a valid Permit.
+7. Design audits, metrics, alerts, and fault tests proving **security holds when the PDP is unavailable**.
 
-## 2. PDP, PEP, PAP và PIP phối hợp thế nào?
+## 2. How Do PDP, PEP, PAP, and PIP Collaborate?
 
-| Thành phần | Trách nhiệm trong phân quyền | Khi có sự cố |
+| Component | Responsibility in authorization | During a failure |
 |---|---|---|
-| **PEP — Policy Enforcement Point** | Tại API/service, yêu cầu quyết định và thực thi Permit/Deny | Phải chặn thao tác chưa có Permit đáng tin cậy |
-| **PDP — Policy Decision Point** | Đánh giá chính sách cho subject, action, resource và context | Có thể timeout, không phản hồi hoặc trả trạng thái Indeterminate |
-| **PAP — Policy Administration Point** | Quản lý, kiểm duyệt và phát hành policy, phiên bản | Có thể không cấp được bản mới; PDP cần cơ chế xử lý phiên bản an toàn |
-| **PIP — Policy Information Point** | Cung cấp role, membership, owner, tenant, trạng thái hoặc thuộc tính khác | Nếu không lấy được thuộc tính quan trọng, PDP không nên đoán để Permit |
+| **PEP — Policy Enforcement Point** | At the API/service, requests decisions and enforces Permit/Deny | Must block operations lacking a trustworthy Permit |
+| **PDP — Policy Decision Point** | Evaluates policies for subject, action, resource, and context | May time out, stop responding, or return Indeterminate |
+| **PAP — Policy Administration Point** | Manages, reviews, and publishes policies and versions | May fail to supply new versions; PDP needs safe version handling |
+| **PIP — Policy Information Point** | Supplies roles, memberships, owners, tenants, status, or other attributes | If critical attributes cannot be fetched, PDP must not guess Permit |
 
-Trong hệ thống nhỏ, PDP có thể là hàm policy chạy ngay trong ứng dụng; trong hệ thống lớn, nó có thể là service riêng. **PDP unavailable** vì thế không chỉ là “một HTTP service bị mất kết nối”. Nó cũng có thể là lỗi nạp policy, lỗi giải mã kết quả, lỗi nguồn thuộc tính hoặc tình huống không đáp ứng thời hạn quyết định.
+In small systems, the PDP may be an in-process policy function; in large systems, a dedicated service. **PDP unavailable** therefore goes beyond "an HTTP service lost connectivity." It can also mean policy load failures, result decoding errors, attribute source outages, or missing decision deadlines.
 
-Ví dụ yêu cầu **invoice:approve**:
+Example **invoice:approve** request:
 
-- **Subject:** User U-17 thuộc tenant T-ALPHA, có role Approver.
+- **Subject:** User U-17 in tenant T-ALPHA, holding role Approver.
 - **Action:** invoice:approve.
-- **Resource:** Invoice I-500, tenant T-ALPHA, trạng thái pending, creatorId=U-29.
-- **Context:** Môi trường production, tenant đang hoạt động được server xác minh, thời điểm và policy version.
-- **Quy tắc:** Chỉ approver cùng tenant được duyệt hóa đơn pending và không phải hóa đơn do chính mình tạo.
+- **Resource:** Invoice I-500, tenant T-ALPHA, status pending, creatorId=U-29.
+- **Context:** Production environment, server-verified active tenant, timestamp, and policy version.
+- **Rule:** Only an approver in the same tenant may approve a pending invoice they did not create themselves.
 
-PEP có thể có đủ thông tin xác thực người dùng, nhưng vẫn chưa biết policy cuối cùng cho phép hành động. **Một principal hợp lệ không thay thế quyết định authorization**.
+The PEP may hold complete authentication details for the user, yet still not know whether final policy permits the action. **A valid principal does not replace an authorization decision.**
 
-## 3. Phân biệt “Deny” với “không quyết định được”
+## 3. Distinguishing "Deny" from "Unable to Decide"
 
-Để xử lý đúng, cần tách lỗi nghiệp vụ, lỗi xác thực và trạng thái của thành phần policy.
+To handle failures properly, separate business denials, authentication failures, and policy component states.
 
-| Kết quả | Ý nghĩa | PEP phải làm gì? | Phản hồi HTTP thường gặp |
+| Outcome | Meaning | What must PEP do? | Common HTTP response |
 |---|---|---|---|
-| **Authentication thất bại** | Không có danh tính tin cậy khi API cần đăng nhập | Không tiếp tục thao tác bảo vệ | 401 và thử thách xác thực phù hợp |
-| **Permit** | PDP trả quyết định cho phép hợp lệ với yêu cầu hiện tại | Tiếp tục trong phạm vi cho phép | 2xx hoặc kết quả nghiệp vụ tương ứng |
-| **Deny** | Policy áp dụng và từ chối hành động | Chặn thao tác | 403; đôi khi 404 để che sự tồn tại resource |
-| **NotApplicable** | Không có rule áp dụng hoặc không có grant phù hợp ở phạm vi đang đánh giá | Không tự coi là Permit; kết hợp theo policy rồi mặc định từ chối | Thường 403 sau khi đánh giá cuối |
-| **Indeterminate** | Không thể đánh giá chắc chắn do thiếu thuộc tính, lỗi policy hoặc phụ thuộc | Không thực thi; ghi sự cố | Có thể 503/500 tùy nguồn lỗi |
-| **Không có phản hồi PDP** | Timeout, lỗi mạng, crash hoặc từ chối kết nối | Không suy diễn Permit hay Deny; chặn tác động | Thường 503, có thể chọn mã lỗi phù hợp với hợp đồng API |
+| **Authentication failed** | No trusted identity on login-required API | Do not proceed with protected operation | 401 with appropriate auth challenge |
+| **Permit** | PDP returned a valid allow decision for current request | Proceed within permitted scope | 2xx or corresponding business result |
+| **Deny** | Policy applies and rejects the action | Block operation | 403; sometimes 404 to hide resource existence |
+| **NotApplicable** | No applicable rule or matching grant in evaluated scope | Do not treat as Permit; combine per policy then default deny | Usually 403 after final evaluation |
+| **Indeterminate** | Cannot evaluate with certainty due to missing attributes, policy error, or dependency failure | Do not execute; log incident | May be 503/500 depending on error source |
+| **No PDP response** | Timeout, network error, crash, or connection refused | Infer neither Permit nor Deny; block effects | Usually 503, or error code matching API contract |
 
-**Deny hợp lệ** và **không sẵn sàng** đều ngăn thực thi nhưng có ý nghĩa vận hành khác nhau. Nếu PDP trả Deny vì người dùng thiếu quyền, API có thể trả 403. Nếu PDP không thể kiểm tra, trả 503 với mã lỗi chung như **AUTHORIZATION_UNAVAILABLE** thường giúp client và đội vận hành biết đây là sự cố tạm thời. Không phải mọi lỗi kết nối đều nên trả 403.
+Both **valid Deny** and **unavailable** prevent execution, yet carry different operational meanings. If the PDP returns Deny because the user lacks permission, the API may return 403. If the PDP cannot check, returning 503 with a generic error code like **AUTHORIZATION_UNAVAILABLE** helps clients and operations recognize a temporary outage. Not every connection failure should return 403.
 
-Lưu ý về thuật ngữ: một số policy engine dùng các kết quả **Permit, Deny, NotApplicable, Indeterminate** theo mô hình nhiều trạng thái; một số khác chỉ trả boolean. Cách đặt tên không quan trọng bằng **ngữ nghĩa quyết định cuối cùng** và việc PEP không cho phép nếu thiếu Permit hợp lệ.
+Terminology note: some policy engines use **Permit, Deny, NotApplicable, Indeterminate** under a multi-state model; others return only a boolean. Naming matters less than **final decision semantics** and the PEP disallowing execution without a valid Permit.
 
-### 3.1. Không coi timeout là Deny có nguồn gốc chính sách
+### 3.1. Do Not Log Timeouts as Policy-Origin Denials
 
-Nếu mọi timeout được ghi thành **Deny: INSUFFICIENT_PERMISSION**, số liệu sẽ làm người quản trị hiểu nhầm rằng người dùng không có quyền. Hãy ghi nhận chính xác hơn:
+If every timeout is logged as **Deny: INSUFFICIENT_PERMISSION**, metrics will mislead administrators into thinking users lack permissions. Record accurately:
 
-- **Decision outcome:** Không có Permit hợp lệ.
-- **Failure class:** PDP_TIMEOUT hoặc PDP_UNAVAILABLE.
-- **Response:** Từ chối thực thi và trả lỗi tạm thời thích hợp.
-- **Audit:** Liên kết tới request, actor, action và chính sách/endpoint đã thử sử dụng.
+- **Decision outcome:** No valid Permit.
+- **Failure class:** PDP_TIMEOUT or PDP_UNAVAILABLE.
+- **Response:** Refuse execution and return an appropriate temporary error.
+- **Audit:** Link to request, actor, action, and the attempted policy/endpoint.
 
-Việc phân biệt này không làm lỏng chính sách: request vẫn bị chặn, đồng thời chẩn đoán sự cố chính xác.
+This distinction does not weaken policy: the request remains blocked while incident diagnosis stays accurate.
 
-## 4. Fail closed và fail open: ý nghĩa thực tế
+## 4. Fail Closed and Fail Open: Practical Meaning
 
-**Fail closed** trong authorization nghĩa là: **khi không chứng minh được yêu cầu được cấp quyền, PEP không để hành động bảo vệ xảy ra**. Điều này áp dụng khi PDP không sẵn sàng, không có policy hợp lệ, thiếu thuộc tính quan trọng hoặc lỗi xác minh kết quả.
+**Fail closed** in authorization means: **when the request cannot be proven authorized, the PEP does not let the protected action happen**. This applies when the PDP is unavailable, no valid policy exists, critical attributes are missing, or result verification fails.
 
-**Fail open** nghĩa là cho request đi tiếp dù bước authorization không hoàn tất. Đây là một rủi ro cao vì attacker có thể tận dụng sự cố hoặc kích hoạt lỗi để vượt quyền.
+**Fail open** means letting requests continue despite an incomplete authorization step. This poses high risk because attackers can exploit outages or trigger failures to bypass permissions.
 
 ~~~mermaid
 flowchart TD
-    A["Request đến API"] --> B["AuthN và principal đáng tin cậy"]
-    B --> C["PEP gọi PDP với deadline"]
-    C --> D{"Kết quả có hợp lệ?"}
-    D -- "Permit" --> E["Thực thi action trong phạm vi đã kiểm tra"]
-    D -- "Deny" --> F["Không thực thi, phản hồi từ chối"]
-    D -- "NotApplicable" --> G["Không có grant: từ chối mặc định"]
-    D -- "Indeterminate" --> H["Không thực thi, ghi lỗi policy"]
-    D -- "Timeout / unavailable" --> I["Không thực thi, phản hồi lỗi tạm thời"]
+    A["Request hits API"] --> B["AuthN and trusted principal"]
+    B --> C["PEP calls PDP with deadline"]
+    C --> D{"Result valid?"}
+    D -- "Permit" --> E["Execute action within verified scope"]
+    D -- "Deny" --> F["Do not execute, denial response"]
+    D -- "NotApplicable" --> G["No grant: default deny"]
+    D -- "Indeterminate" --> H["Do not execute, log policy error"]
+    D -- "Timeout / unavailable" --> I["Do not execute, temporary error response"]
 ~~~
 
-**Bất biến quan trọng:**
+**Key invariant:**
 
-> **Enforce(request) chỉ được tiếp tục khi AuthorizationDecision(request) = Permit hợp lệ.**
+> **Enforce(request) may proceed only when AuthorizationDecision(request) = valid Permit.**
 
-Không có Permit hợp lệ không nhất thiết đồng nghĩa phải trả cùng một status code. Có thể trả 403, 404 hoặc 503 theo nguồn lỗi và hợp đồng API, nhưng **không được đọc/trả dữ liệu nhạy cảm hoặc cập nhật dữ liệu**.
+Lacking a valid Permit does not force returning the same status code every time. You can return 403, 404, or 503 depending on failure source and API contract, but **never read/return sensitive data or mutate records**.
 
-### 4.1. Có hành động nào vẫn hoạt động được khi PDP bị lỗi?
+### 4.1. Can Any Actions Still Work When the PDP Fails?
 
-Có, nếu chúng được **thiết kế sẵn để không phụ thuộc vào quyết định cấp quyền từ PDP đang gặp sự cố**. Ví dụ:
+Yes, if they were **pre-designed not to depend on authorization decisions from the failing PDP**. Examples:
 
-- Endpoint **healthz** chỉ trả thông tin vận hành không nhạy cảm.
-- Trang hướng dẫn hoặc tài liệu thực sự được công khai theo policy mặc định đã triển khai.
-- Các phép tính thuần cục bộ không truy cập tài nguyên được bảo vệ.
-- Một luồng đọc giới hạn do **policy cục bộ đã được kiểm duyệt** và đánh giá độc lập, nếu tổ chức chấp nhận rủi ro của chế độ đó.
+- A **healthz** endpoint returning only non-sensitive operational info.
+- Documentation or guide pages explicitly made public under deployed default policy.
+- Purely local computations accessing no protected resources.
+- A restricted read flow driven by an **independently evaluated, vetted local policy**, if the organization accepts that mode's risk.
 
-Đó là phân loại mức độ bảo vệ của endpoint **trước khi xảy ra sự cố**, không phải quyết định bất chợt “PDP chết thì cho mọi người xem tạm”. Với một endpoint cần AuthZ động theo user, tenant hoặc owner, không thể tự chuyển nó thành endpoint công khai.
+This is pre-outage endpoint protection classification, not an ad-hoc "PDP is down so let everyone browse temporarily." For endpoints requiring dynamic AuthZ by user, tenant, or owner, never turn them into public endpoints on the fly.
 
-### 4.2. Availability cũng là mục tiêu, nhưng phải có giới hạn
+### 4.2. Availability Is Also a Goal, Within Limits
 
-Fail closed có thể làm gián đoạn chức năng hợp lệ. Vì vậy cần thiết kế **PDP đủ khả dụng** và kế hoạch dự phòng từ trước. Việc cân bằng availability không nên thực hiện bằng cách tự động trả Permit cho mọi request khi PDP lỗi.
+Fail closed can disrupt legitimate functionality. Therefore design a **sufficiently available PDP** and pre-planned backups. Balancing availability should never mean returning Permit for every request when the PDP errors.
 
-Với hệ thống đặc thù cần xử lý khẩn cấp, có thể có **break-glass** hoặc **policy khẩn cấp** được phê duyệt sẵn, với định danh riêng, phạm vi hẹp, thời hạn, xác thực bổ sung và audit. Đây là một **đường cấp quyền được định nghĩa rõ**, không phải “fail open”. Không nên kích hoạt cơ chế ấy chỉ dựa trên lỗi timeout mà không kiểm tra chủ thể và điều kiện áp dụng.
+For specialized systems needing emergency handling, a pre-approved **break-glass** or **emergency policy** may exist with separate identity, narrow scope, expiration, extra authentication, and audit. This is a **well-defined authorization path**, not "fail open." Never activate it on timeout errors without verifying the subject and applicability conditions.
 
-## 5. Các nguyên nhân khiến PDP unavailable
+## 5. Causes of PDP Unavailability
 
-| Nhóm nguyên nhân | Dấu hiệu quan sát | Biện pháp phù hợp |
+| Cause category | Observable symptoms | Appropriate measures |
 |---|---|---|
-| **Network/connection** | Connection refused, DNS lỗi, TLS handshake thất bại | Kết nối bảo mật, service discovery đáng tin, replica ở vùng khác nếu phù hợp |
-| **Latency và timeout** | Quyết định không về trước deadline của API | Deadline ngắn, tối ưu policy/PIP, kiểm tra phân bổ thời gian |
-| **Quá tải** | Queue request dài, 429/503, CPU tăng | Rate limit, bulkhead, autoscaling, circuit breaker |
-| **PDP process crash/restart** | Liveness/readiness lỗi, container restart | Replica độc lập, rolling update an toàn |
-| **Policy bundle lỗi** | Không parse/verify được version mới | Không kích hoạt artifact lỗi, giữ bản đã xác minh hợp lệ theo thiết kế |
-| **PIP phụ thuộc lỗi** | PDP không lấy được role/owner/membership | Trả Indeterminate hoặc lỗi tương đương; không suy đoán quyền |
-| **Authentication giữa PEP–PDP lỗi** | mTLS/certificate hết hạn, token sai audience | Kiểm tra rotation, trust, identity và quyền gọi PDP |
-| **Sai cấu hình môi trường** | PEP trỏ PDP staging, policy version khác, thiếu tenant context | Kiểm tra cấu hình, version drift và canary |
-| **Sai dữ liệu phản hồi** | Thiếu decision/effect, version không hợp lệ | Coi như không có Permit đáng tin; chặn |
-| **Triển khai không tương thích** | PEP/PDP dùng schema khác nhau | Version API contract, kiểm thử tương thích, rollback |
+| **Network/connection** | Connection refused, DNS errors, TLS handshake failures | Secure connectivity, reliable service discovery, cross-zone replicas where appropriate |
+| **Latency and timeouts** | Decisions fail to arrive before API deadline | Tight deadlines, policy/PIP optimization, time-budget auditing |
+| **Overload** | Long request queues, 429/503, CPU spikes | Rate limiting, bulkheads, autoscaling, circuit breakers |
+| **PDP process crash/restart** | Liveness/readiness failures, container restarts | Independent replicas, safe rolling updates |
+| **Corrupted policy bundle** | Unable to parse/verify new version | Do not activate broken artifact, retain valid verified version per design |
+| **PIP dependency failure** | PDP cannot fetch role/owner/membership | Return Indeterminate or equivalent error; do not guess permissions |
+| **PEP–PDP authentication failure** | Expired mTLS/certificates, wrong token audience | Check rotation, trust, identity, and PDP call permissions |
+| **Environment misconfiguration** | PEP points to staging PDP, policy version mismatch, missing tenant context | Validate configuration, version drift, and canaries |
+| **Malformed response data** | Missing decision/effect, invalid version | Treat as no trustworthy Permit; block |
+| **Incompatible deployment** | PEP/PDP use mismatched schemas | Version API contracts, compatibility testing, rollbacks |
 
-Khả dụng của **PDP endpoint** chỉ là một phần. Nếu PDP trả HTTP 200 nhưng sử dụng policy không hợp lệ, không lấy được thuộc tính bắt buộc hoặc trả quyết định cho sai resource, PEP vẫn không nên coi đó là Permit.
+Availability of the **PDP endpoint** is only part of the picture. If the PDP returns HTTP 200 yet uses an invalid policy, lacks mandatory attributes, or answers for the wrong resource, the PEP must still not treat it as Permit.
 
-## 6. Chính sách phản hồi cho từng loại request
+## 6. Response Policy by Request Type
 
-Ví dụ với ứng dụng hóa đơn:
+Example with an invoicing app:
 
-| Request | PDP unavailable | Hành vi an toàn |
+| Request | PDP unavailable | Safe behavior |
 |---|---|---|
-| GET invoice chi tiết của user | Không kiểm tra được object-level/tenant | Không trả nội dung; phản hồi lỗi tạm thời |
-| PATCH thay số tiền trên invoice | Không có quyết định ghi | Không UPDATE |
-| POST approve invoice | Không kiểm tra được role/SoD/status | Không duyệt, không enqueue job |
-| GET /invoices danh sách | Không xác định được từng item được phép xem | Không truy vấn toàn bộ rồi trả về |
-| POST /invoices/export | Không xác minh được phạm vi export/job | Không phát sinh file chứa dữ liệu chưa được cấp quyền |
-| GET công bố thông tin công khai có policy local rõ | Không phụ thuộc PDP từ trước | Có thể phục vụ theo policy public cố định |
-| API nội bộ của workload | Token service hợp lệ nhưng thiếu AuthZ | Không coi machine-to-machine authentication là Permit |
-| Job đã xếp hàng trước sự cố | Chưa chắc quyền hiện còn hiệu lực khi chạy | Áp dụng hợp đồng quyền của job; có thể hoãn và thử lại có giới hạn |
+| GET user's invoice details | Cannot check object-level/tenant access | Do not return content; return temporary error |
+| PATCH invoice amount | No write decision | Do not UPDATE |
+| POST approve invoice | Cannot verify role/SoD/status | Do not approve, do not enqueue job |
+| GET /invoices list | Cannot determine each viewable item | Do not query everything and return it |
+| POST /invoices/export | Cannot verify export/job scope | Do not generate files containing unauthorized data |
+| GET public info with clear local policy | Independent of PDP upfront | May serve under fixed public policy |
+| Internal workload API | Valid service token without AuthZ | Do not equate machine-to-machine authN with Permit |
+| Job queued before outage | Uncertain if permission still valid at runtime | Apply job authorization contract; may defer and retry with limits |
 
-Sự khác biệt giữa **read** và **write** có thể ảnh hưởng đến kế hoạch dự phòng: với read, có thể dùng snapshot đã được đánh giá theo chính sách rõ; với write nhạy cảm, thường cần kiểm tra trạng thái hiện hành trước cập nhật. Tuy nhiên **đọc cũng có thể làm lộ dữ liệu**, nên không có quy tắc chung “GET thì được fail open”.
+The difference between **read** and **write** can affect backup planning: reads might use snapshots evaluated under explicit policies, while sensitive writes typically require current state checks before updating. Still, **reads can leak data**, so there is no universal rule that "GETs may fail open."
 
-## 7. Thiết kế timeout, retry và circuit breaker
+## 7. Designing Timeouts, Retries, and Circuit Breakers
 
-PEP cần tránh chờ PDP vô hạn. Một request giữ tài nguyên quá lâu có thể tạo quá tải dây chuyền và làm tăng lỗi trên toàn dịch vụ.
+The PEP must avoid waiting indefinitely on the PDP. Requests holding resources too long trigger cascading overload and raise failure rates across the service.
 
-### 7.1. Deadline có giới hạn
+### 7.1. Bounded Deadlines
 
-Đặt deadline cho việc lấy quyết định dựa trên ngân sách độ trễ của API và mục tiêu vận hành. Ví dụ minh họa: endpoint có SLO 500 ms có thể dành **150 ms** cho bước kiểm tra quyền, sau đó chặn request nếu không có quyết định. Đây chỉ là con số mẫu; thời hạn thực tế cần đo theo độ trễ mạng, PDP và PIP.
+Set decision deadlines from the API's latency budget and operational targets. Illustrative example: an endpoint with a 500 ms SLO might allocate **150 ms** to the permission check, then block if no decision arrives. That is just a sample number; real limits must reflect measured network, PDP, and PIP latencies.
 
-Chỉ đặt timeout trên promise ở PEP chưa chắc hủy xử lý ở PDP. Khi thư viện hỗ trợ, **truyền AbortSignal/cancellation/deadline xuống HTTP client** để tránh tác vụ thừa tiếp tục tiêu tài nguyên.
+Setting a promise timeout in the PEP alone may not cancel PDP work. When libraries support it, **propagate AbortSignal/cancellation/deadlines down to the HTTP client** to stop wasted work from consuming resources.
 
-### 7.2. Retry cần có giới hạn
+### 7.2. Retries Must Be Bounded
 
-Retry có ích khi lỗi tạm thời, nhưng có thể gây **retry storm** nếu nhiều request đồng loạt lặp lại và làm PDP đang quá tải nặng hơn.
+Retries help with transient errors, yet can spark a **retry storm** when many requests retry simultaneously and worsen PDP overload.
 
-Một chiến lược hợp lý:
+A sensible strategy:
 
-- Retry chỉ với lỗi có khả năng tạm thời, như mất kết nối ngắn hoặc 503.
-- Tổng thời gian retry vẫn phải nằm **trong deadline chung**.
-- Dùng backoff nhỏ, có jitter khi phù hợp; hạn chế số lần và số request đang chờ.
-- Không tự retry mọi thao tác ghi của ứng dụng khi không rõ idempotency; quyết định PDP là truy vấn quyền, còn việc ghi nghiệp vụ là một tác vụ khác.
-- Không retry để “tìm một PDP khác có thể trả Permit” rồi chọn kết quả thuận lợi hơn nếu các PDP đang dùng policy khác nhau.
+- Retry only likely transient errors, such as brief disconnects or 503s.
+- Total retry time must fit **within the overall deadline**.
+- Use small backoff with jitter where suitable; cap attempts and in-flight requests.
+- Never auto-retry application writes when idempotency is unclear; a PDP query checks permission, whereas business writes are a separate operation.
+- Never retry just to "find another PDP that might return Permit" and pick the favorable answer if PDPs hold different policies.
 
-**Deny hợp lệ không phải lý do để retry**. Retry Deny cho đến khi gặp một phiên bản policy hoặc instance khác trả Allow có thể phá vỡ quy tắc quyền.
+**A valid Deny is no reason to retry.** Retrying a Deny until hitting a different policy version or instance returning Allow breaks permission rules.
 
-### 7.3. Circuit breaker và bulkhead
+### 7.3. Circuit Breakers and Bulkheads
 
-Khi tỷ lệ timeout/lỗi vượt ngưỡng, **circuit breaker** có thể ngăn PEP tiếp tục gửi hàng nghìn request chắc chắn thất bại. Trong trạng thái mở, PEP trả lỗi có kiểm soát hoặc áp dụng **chính sách fallback đã được phê duyệt**, không tự trả Permit.
+When timeout/error rates exceed a threshold, a **circuit breaker** stops the PEP from sending thousands of doomed requests. While open, the PEP returns controlled errors or applies an **approved fallback policy**, never generating Permit on its own.
 
-**Bulkhead** phân tách ngân sách tài nguyên cho việc gọi PDP, không để request đợi policy chiếm toàn bộ connection/thread pool của API. Hạn mức và giới hạn concurrent call ngăn hỏng một phụ thuộc kéo sập phần còn lại.
+**Bulkheads** isolate resource budgets for PDP calls so requests waiting on policy do not exhaust the entire API's connection/thread pools. Quotas and concurrency caps keep one broken dependency from taking down everything else.
 
 ~~~mermaid
 flowchart LR
     C["Client"] --> P["PEP / API"]
     P --> L{"Circuit breaker?"}
-    L -- "Closed / half-open" --> D["PDP pool với deadline"]
-    L -- "Open" --> X["Không Permit: phản hồi tạm thời"]
-    D --> Y{"Quyết định hợp lệ?"}
-    Y -- "Permit" --> A["Thực thi action"]
-    Y -- "Deny" --> B["Từ chối"]
-    Y -- "Lỗi / timeout" --> X
+    L -- "Closed / half-open" --> D["PDP pool with deadline"]
+    L -- "Open" --> X["No Permit: temporary response"]
+    D --> Y{"Valid decision?"}
+    Y -- "Permit" --> A["Execute action"]
+    Y -- "Deny" --> B["Deny"]
+    Y -- "Error / timeout" --> X
 ~~~
 
-**Half-open** chỉ nên gửi số nhỏ yêu cầu thăm dò; không tự cấp quyền khi kiểm tra đường truyền còn chưa chắc chắn. Quyết định cuối vẫn phải dựa trên Permit đã được xác minh.
+**Half-open** should send only a small probe volume; never grant access while path health remains uncertain. Final decisions must still rely on a verified Permit.
 
-## 8. Ví dụ TypeScript: fail closed khi PDP timeout
+## 8. TypeScript Example: Fail Closed on PDP Timeout
 
-Giả sử middleware **requireAuthentication** đã xác minh user và membership tenant, tạo **req.principal** từ nguồn tin cậy. Backend có endpoint duyệt hóa đơn, phải kiểm tra action **invoice:approve** trên invoice cụ thể. Đoạn mã sau minh họa xử lý **PDP remote** với timeout; các hàm truy vấn, audit, policyClient và cập nhật có điều kiện là giao diện của hệ thống cần triển khai thật.
+Suppose `requireAuthentication` middleware has verified the user and tenant membership, creating `req.principal` from a trusted source. The backend exposes an invoice-approval endpoint that must check `invoice:approve` on the specific invoice. The snippet below illustrates handling a **remote PDP** with timeouts; query, audit, `policyClient`, and conditional update functions are interfaces the real system must implement.
 
 ~~~ts
 type Effect = "Permit" | "Deny" | "NotApplicable" | "Indeterminate";
 
 type Principal = {
   id: string;
-  tenantId: string; // Membership đã được server xác minh
+  tenantId: string; // Membership verified by server
   permissions: ReadonlySet<string>;
 };
 
@@ -241,7 +241,7 @@ async function checkWithDeadline(
   const timeout = setTimeout(() => controller.abort(), 150);
 
   try {
-    // policyClient được cấu hình TLS/mTLS hoặc cơ chế xác thực tin cậy.
+    // policyClient is configured with TLS/mTLS or trusted auth mechanism.
     const response: unknown = await policyClient.decide(
       {
         subject: {
@@ -255,7 +255,7 @@ async function checkWithDeadline(
       { signal: controller.signal }
     );
 
-    // Không chấp nhận quyết định không gắn với đúng lần kiểm tra.
+    // Reject decisions not bound to this exact check.
     if (!isDecision(response) || response.requestId !== requestId) {
       throw new Error("INVALID_PDP_RESPONSE");
     }
@@ -272,8 +272,8 @@ app.post(
     const subject = req.principal as Principal;
     const requestId = req.requestId as string;
 
-    // Chỉ lấy metadata cần thiết trong tenant của principal.
-    // Không công bố invoice hoặc thực thi UPDATE trước khi có Permit.
+    // Fetch only needed metadata within principal's tenant.
+    // Never disclose invoice or run UPDATE before receiving Permit.
     const invoice = await invoices.findMetadataByIdAndTenant(
       req.params.id,
       subject.tenantId
@@ -290,7 +290,7 @@ app.post(
         reason: "PDP_UNAVAILABLE_OR_INVALID",
       });
 
-      // Không suy ra Permit từ session, role hoặc lỗi PDP.
+      // Never infer Permit from session, role, or PDP failure.
       return res.status(503).json({
         code: "AUTHORIZATION_TEMPORARILY_UNAVAILABLE",
       });
@@ -313,8 +313,8 @@ app.post(
       });
     }
 
-    // Permit được gắn với metadata đã đánh giá.
-    // UPDATE có điều kiện tránh duyệt lại, sai tenant hoặc dữ liệu cũ.
+    // Permit is bound to the evaluated metadata.
+    // Conditional UPDATE avoids double approval, wrong tenant, or stale data.
     const updated = await invoices.approveIfVersionAndStatusMatch({
       invoiceId: invoice.id,
       tenantId: subject.tenantId,
@@ -330,16 +330,16 @@ app.post(
 );
 ~~~
 
-**Giới hạn cần hiểu rõ:** Đây là minh họa, không phải hệ thống production hoàn chỉnh. Đoạn mã giả định policyClient trả kết quả từ PDP đã được xác thực; trong triển khai thực, cần bảo đảm **response liên hệ đúng subject/action/resource/request**, phiên bản policy đáp ứng yêu cầu hiệu lực và mọi obligation/constraint của PDP được thực thi. Middleware phải tạo principal tin cậy; repository và cập nhật có điều kiện phải bảo vệ tenant/owner/trạng thái.
+**Limitations to keep clear:** This is an illustration, not a complete production system. It assumes `policyClient` returns results from an authenticated PDP; in production, ensure the **response binds to the exact subject/action/resource/request**, the policy version meets validity requirements, and all PDP obligations/constraints are enforced. Middleware must construct a trusted principal; repositories and conditional updates must guard tenant/owner/status.
 
-Trong ví dụ, auditSafely là hàm ghi audit được thiết kế không làm lộ secret. Hệ thống có yêu cầu audit bắt buộc phải định nghĩa **hành vi khi audit thất bại**; nếu không thể thực hiện thao tác khi thiếu audit, kiểm tra ghi audit cần nằm trong quy trình transaction hoặc cơ chế tương đương.
+In the example, `auditSafely` writes audit records without leaking secrets. Systems requiring mandatory audit must define **behavior on audit failure**; if operations cannot run without auditing, audit writes belong inside the transaction or equivalent mechanism.
 
-Đoạn mã cũng giả định **invoice.metadata đã đủ để PDP quyết định** và trạng thái thay đổi sau đó được xử lý bằng kiểm tra có điều kiện. Với quyền động dựa trên quan hệ/membership có thể bị thu hồi giữa quyết định và cập nhật, hệ thống cần chiến lược phiên bản quyền hoặc kiểm tra lại gần thời điểm ghi; chỉ kiểm tra invoice version chưa xử lý mọi biến động quyền.
+The code also assumes **`invoice.metadata` suffices for the PDP decision** and subsequent state changes are caught by conditional checks. For dynamic permissions based on relationships/memberships revocable between decision and write, the system needs a permission-versioning strategy or write-time re-check; checking invoice version alone does not address all permission mutations.
 
-### 8.1. Vì sao không viết “catch { return allow }”?
+### 8.1. Why Never Write `catch { return allow }`?
 
 ~~~ts
-// SAI: Lỗi PDP trở thành quyền truy cập.
+// WRONG: PDP failure becomes access.
 async function canApprove(request: unknown) {
   try {
     return (await policyClient.decide(request)).effect === "Permit";
@@ -349,162 +349,162 @@ async function canApprove(request: unknown) {
 }
 ~~~
 
-Lỗi mạng, timeout hoặc sự cố PIP có thể bị kích hoạt đúng lúc người gọi đang cố vượt quyền. Cách xử lý sai biến sự cố vận hành thành một đường bypass authorization.
+Network failures, timeouts, or PIP outages can be triggered right when a caller attempts to bypass controls. Improper handling turns an operational incident into an authorization bypass.
 
-### 8.2. Khi nào trả 503 thay vì 403?
+### 8.2. When to Return 503 Instead of 403?
 
-Nếu PDP đã trả **Deny**: 403 (hoặc 404 theo chính sách che sự tồn tại) diễn đạt người gọi không được phép. Nếu PDP **không đưa ra quyết định đáng tin cậy**: 503 diễn đạt sự cố phụ thuộc tạm thời. Dùng mã lỗi chung và tránh tiết lộ thông tin về resource ngoài phạm vi.
+If the PDP returned **Deny**: 403 (or 404 per existence-hiding policy) conveys the caller is unauthorized. If the PDP **failed to produce a trustworthy decision**: 503 conveys a temporary dependency failure. Use generic error codes and avoid disclosing out-of-scope resource details.
 
-Client có thể được hướng dẫn retry trong giới hạn sau sự cố 503. Tuy nhiên, với thao tác ghi, **idempotency key** hoặc cơ chế xử lý lặp phải được xác định, vì 503 từ lớp khác trong hệ thống đôi khi có thể xảy ra sau khi công việc đã bắt đầu. Trong đường kiểm tra authz ở ví dụ, PEP chặn trước cập nhật, nhưng không nên suy ra mọi 503 của cả API đều chắc chắn không có tác dụng phụ.
+Clients may be instructed to perform bounded retries after 503. However, for writes, **idempotency keys** or duplicate-handling rules must be defined, since a 503 from another layer can sometimes happen after work has started. In the example's authz path, the PEP blocks before updating, yet never assume every API 503 guarantees zero side effects.
 
-## 9. Last-known-good policy và cached decision khác nhau
+## 9. Last-Known-Good Policies vs. Cached Decisions
 
-Hai cơ chế thường được nhắc đến khi PDP khó truy cập nhưng có rủi ro khác nhau:
+Two mechanisms are often discussed when the PDP is hard to reach, carrying different risks:
 
-| Cơ chế | Thứ được giữ lại | Cách dùng an toàn hơn |
+| Mechanism | What is retained | Safer usage |
 |---|---|---|
-| **Last-known-good policy** | Bộ quy tắc/bundle đã được ký hoặc xác minh, từng được phê duyệt | Chạy **PDP cục bộ** với thuộc tính hiện hành, theo giới hạn phiên bản và thời hạn đã định |
-| **Cached Permit decision** | Kết quả cho phép một yêu cầu cũ | Chỉ tái sử dụng khi policy, principal, action, resource, context và điều kiện hiệu lực vẫn đáp ứng hợp đồng cache |
-| **Cached Deny decision** | Kết quả từ chối cũ | Có thể làm người dùng bị từ chối dù quyền vừa được cấp; cần TTL/invalidation |
-| **Fallback rule cứng tại PEP** | Chính sách bảo vệ tối thiểu đã được kiểm duyệt | Chỉ dùng cho hành động và ngữ cảnh mà rule đủ thông tin để quyết định an toàn |
+| **Last-known-good policy** | Signed or verified ruleset/bundle previously approved | Run a **local PDP** against current attributes, within defined version and age limits |
+| **Cached Permit decision** | Prior allow outcome for an old request | Reuse only when policy, principal, action, resource, context, and validity still satisfy cache contract |
+| **Cached Deny decision** | Prior denial outcome | May reject users whose rights were just granted; needs TTL/invalidation |
+| **Hardcoded PEP fallback rule** | Vetted minimum safeguard policy | Use only for actions and contexts where the rule has enough facts to decide safely |
 
-**Last-known-good policy không đồng nghĩa với cached Permit**. Bộ policy cục bộ vẫn có thể đánh giá **subject mới và resource hiện hành**, nếu có đủ PIP/thuộc tính. Cached Permit chỉ phản ánh một lần kiểm tra trước và có thể nhanh chóng trở nên lỗi thời.
+**Last-known-good policy is not synonymous with cached Permit.** A local policy bundle can still evaluate **new subjects and current resources** if current PIP/attributes are available. A cached Permit only reflects one past check and can go stale rapidly.
 
-### 9.1. Các điều kiện khi dùng policy cục bộ
+### 9.1. Conditions for Using Local Policies
 
-Chỉ dùng fallback sang policy cục bộ nếu:
+Fall back to a local policy only if:
 
-1. Policy bundle đã được **phê duyệt, xác minh tính toàn vẹn và tương thích schema**.
-2. Có quy định rõ **độ tuổi tối đa/phiên bản tối thiểu** và điều kiện khi có policy thu hồi quyền khẩn cấp.
-3. PDP cục bộ có đủ thuộc tính **hiện hành, đáng tin cậy** để đánh giá RBAC/ABAC/object-level/tenant.
-4. PEP chỉ chấp nhận Permit từ bộ đánh giá cục bộ khi **hợp đồng hệ thống cho phép** fallback.
-5. Audit ghi rõ quyết định dùng **local policy version**, trạng thái degraded và nguồn thuộc tính.
-6. Khi local policy quá cũ hoặc mất dữ liệu quan trọng, yêu cầu vẫn bị chặn.
+1. Policy bundle is **approved, integrity-verified, and schema-compatible**.
+2. Explicit **maximum age/minimum version** and rules for emergency revocation policies exist.
+3. Local PDP has **fresh, trustworthy attributes** to evaluate RBAC/ABAC/object-level/tenant rules.
+4. PEP accepts Permit from the local evaluator only when **the system contract allows** fallback.
+5. Audit explicitly records **local policy version**, degraded status, and attribute source.
+6. When local policy is too stale or critical facts are missing, requests remain blocked.
 
-Ví dụ: một rule đọc dữ liệu công khai được đóng gói cùng ứng dụng có thể tiếp tục hoạt động khi service PDP remote lỗi. Ngược lại, việc dùng policy ba ngày tuổi để cho phép thay đổi quyền Admin hoặc xuất toàn bộ hóa đơn có thể vi phạm yêu cầu thu hồi quyền ngay lập tức.
+For example: a public-read rule bundled with the app may continue working when the remote PDP fails. Conversely, using a three-day-old policy to allow Admin role changes or full invoice exports can violate immediate revocation requirements.
 
-### 9.2. Cache quyết định phải gắn với đầy đủ ngữ cảnh
+### 9.2. Decision Caches Must Bind to Full Context
 
-Nếu cache theo mỗi đường dẫn **/invoices/500**, user U-17 có thể nhận một quyết định Permit trước đây của U-29. Khóa logic cần xét ít nhất:
+Caching solely by path **/invoices/500** could hand U-29's prior Permit to U-17. The cache key should include at least:
 
-- Subject/workload identity và phạm vi quyền liên quan;
+- Subject/workload identity and relevant permission scope;
 - Action;
-- Resource ID, loại resource và tenant;
-- Các thuộc tính quan trọng như owner, status, classification;
-- Context có ảnh hưởng như tenant hoạt động, thời hạn và assurance;
-- Policy version và phiên bản/mốc hiệu lực của membership/quan hệ nếu được dùng.
+- Resource ID, resource type, and tenant;
+- Critical attributes like owner, status, classification;
+- Affecting context such as active tenant, expiration, and assurance;
+- Policy version and membership/relationship validity epoch if used.
 
-Ngay cả khi khóa cache đủ, permission, ownership, sharing hoặc trạng thái resource vẫn có thể thay đổi. Vì vậy cần **TTL ngắn, invalidation, event thu hồi** hoặc không cache Permit đối với các action rủi ro cao. Không có một TTL an toàn chung cho mọi hệ thống.
+Even with a complete cache key, permissions, ownership, sharing, or resource states can still change. Hence use **short TTLs, invalidation, revocation events**, or avoid caching Permits on high-risk actions. No single TTL is universally safe for every system.
 
-### 9.3. Đừng chỉ kiểm tra token còn hạn
+### 9.3. Never Only Check Token Expiration
 
-Một JWT hợp lệ xác định danh tính theo điều kiện xác thực, nhưng quyền hoặc membership có thể bị thu hồi trước khi token hết hạn. Nếu PDP unavailable, không được kết luận **“token hợp lệ nên chắc là user vẫn có quyền”**. Chính sách về độ trễ thu hồi phải được thiết kế rõ, nhất là với quyền admin, tenant membership và dữ liệu nhạy cảm.
+A valid JWT establishes identity under issuance conditions, yet permissions or memberships can be revoked before the token expires. When the PDP is unavailable, never conclude **"token is valid so the user must still have permission."** Revocation latency policies must be explicitly designed, especially for admin privileges, tenant memberships, and sensitive data.
 
-## 10. Tăng khả dụng PDP bằng kiến trúc
+## 10. Improving PDP Availability Through Architecture
 
-Giữ fail closed giúp ngăn bypass nhưng cần giảm xác suất không có Permit vì lỗi hạ tầng.
+Staying fail closed prevents bypasses, yet we also want to reduce the likelihood of lacking Permits due to infrastructure faults.
 
-### 10.1. Replica và nhiều vùng
+### 10.1. Replicas and Multi-Region
 
-Chạy nhiều PDP replica ở các failure domain độc lập có thể giảm downtime do crash hoặc rolling deployment. Load balancer nên chỉ gửi request tới instance đã **sẵn sàng đánh giá bằng policy hợp lệ**. Kiểm tra readiness cần xét khả năng nạp policy và phụ thuộc PIP quan trọng, không chỉ việc process vẫn chạy.
+Running multiple PDP replicas across independent failure domains reduces downtime from crashes or rolling deployments. Load balancers should route only to instances **ready to evaluate with valid policies**. Readiness checks should verify policy loading and critical PIP dependencies, not merely that the process is alive.
 
-Với multi-region, xác định yêu cầu về **policy consistency**: hai vùng dùng hai phiên bản có thể đưa ra kết quả khác nhau. Đặc biệt nguy hiểm nếu một vùng vẫn dùng policy Permit trong khi vùng kia vừa nhận explicit Deny bảo vệ dữ liệu.
+With multi-region, define **policy consistency** requirements: two regions running different versions can yield different answers. It is especially dangerous if one region still evaluates an older Permit while another just received an explicit Deny protecting data.
 
-### 10.2. PDP sidecar hoặc embedded
+### 10.2. Sidecar or Embedded PDPs
 
-Một mô hình là chạy PDP bên cạnh ứng dụng hoặc nhúng engine quyết định trong process; việc đánh giá không còn phụ thuộc mạng tới PDP trung tâm trên từng request. Đổi lại cần:
+One pattern runs the PDP alongside the application or embeds the decision engine in-process, removing per-request network calls to a central PDP. In return, you need:
 
-- Phân phối policy bundle có kiểm tra integrity;
-- Cập nhật/thu hồi policy và attributes đúng hạn;
-- Theo dõi version trên từng pod/process;
-- Kiểm soát việc policy lỗi hoặc chưa nạp;
-- Test cùng ngữ nghĩa với dịch vụ PDP tập trung.
+- Integrity-checked policy bundle distribution;
+- Timely updates/revocations for policies and attributes;
+- Per-pod/process version monitoring;
+- Controls for corrupted or unloaded policies;
+- Tests ensuring identical semantics to the central PDP service.
 
-Nếu thiếu owner/status/membership hiện hành, PDP cục bộ cũng có thể trả **Indeterminate**. Cục bộ hóa engine không có nghĩa loại bỏ mọi nguồn lỗi.
+If current owner/status/membership data is missing, a local PDP can still return **Indeterminate**. Localizing the engine does not eliminate all failure sources.
 
-### 10.3. Cấu hình theo mức rủi ro hành động
+### 10.3. Configuring by Action Risk Level
 
-| Loại hành động | Ví dụ | Chiến lược dự phòng có thể xem xét |
+| Action category | Example | Candidate backup strategy |
 |---|---|---|
-| Public đã định nghĩa rõ | GET tài liệu công khai không nhạy cảm | Chạy rule local độc lập khi không cần PDP remote |
-| Đọc dữ liệu cá nhân | GET profile/invoice riêng tư | Yêu cầu Permit hiện hành, hoặc local evaluation theo hợp đồng chặt |
-| Ghi dữ liệu nghiệp vụ | UPDATE invoice, DELETE document | Không thực thi khi thiếu Permit và điều kiện trạng thái |
-| Quyền quản trị | Gán admin, sửa policy, thay tenant membership | Ưu tiên quyền hiện thời, hạn chế cache và fallback |
-| Tác vụ nền | Export dữ liệu nhạy cảm hoặc thanh toán | Giữ job chờ, bảo đảm deadline/idempotency và ủy quyền còn hiệu lực |
+| Well-defined public | GET non-sensitive public docs | Run independent local rules without needing remote PDP |
+| Reading private data | GET private profile/invoice | Require current Permit, or local evaluation under tight contract |
+| Mutating business data | UPDATE invoice, DELETE document | Never execute without Permit and state preconditions |
+| Administrative privileges | Grant admin, edit policy, change tenant membership | Prioritize live authority, restrict caching and fallbacks |
+| Background jobs | Sensitive data export or payment | Hold job pending, enforce deadlines/idempotency and valid delegation |
 
-Chiến lược nào phù hợp còn phụ thuộc threat model và thời hạn thu hồi quyền. **Rủi ro của hoạt động đọc** đôi khi cũng cao hơn ghi; ví dụ trả dữ liệu y tế hoặc khóa bí mật.
+Which strategy fits depends on the threat model and revocation window. **Read risks** can sometimes outweigh writes, such as returning medical records or secret keys.
 
-## 11. PIP unavailable, policy drift và quyền bị thu hồi
+## 11. PIP Unavailability, Policy Drift, and Revoked Permissions
 
-Dù PDP endpoint còn sống, nó có thể không quyết định được vì dữ liệu thuộc tính quan trọng thiếu hoặc đã cũ.
+Even while the PDP endpoint stays up, it may fail to decide if critical attribute data is missing or stale.
 
-Ví dụ: Rule yêu cầu **user là thành viên dự án tại thời điểm truy cập**. PIP chứa membership bị lỗi; PDP có thể biết user có role Editor từ token, nhưng không biết user còn thuộc dự án hay không.
+Example: a rule requires **user is a project member at access time**. The membership PIP fails; the PDP might see an Editor role from the token, yet not know whether the user still belongs to the project.
 
-**Hành vi an toàn:** Trả Indeterminate hoặc kết quả lỗi tương đương, PEP không cho phép. Không suy từ việc từng có role Editor thành membership hiện tại.
+**Safe behavior:** return Indeterminate or an equivalent error; PEP disallows. Never infer current membership from past Editor roles.
 
-### 11.1. Phân biệt loại dữ liệu lỗi thời
+### 11.1. Distinguishing Stale Data Types
 
-| Thuộc tính | Khi lỗi thời gây rủi ro gì? | Cách xử lý |
+| Attribute | Risk when stale | Handling |
 |---|---|---|
-| Permission/role | User vẫn được dùng quyền đã thu hồi | TTL/invalidation và nguồn sự thật đáng tin |
-| Tenant membership | Truy cập chéo tenant sau khi bị loại | Không dùng claim cũ vô hạn |
-| Resource owner | User đọc tài liệu đã chuyển owner | Kiểm tra trên đối tượng hiện hành |
-| Resource status | Cho phép sửa dữ liệu đã khóa/duyệt | Kiểm tra tại điểm ghi, transaction hoặc condition |
-| Policy version | Deny mới chưa có hiệu lực tại một PDP | Theo dõi drift, phát hành ưu tiên |
-| Delegated job authority | Worker chạy job không còn được phép | Cơ chế hủy/kiểm tra lại ủy quyền |
+| Permission/role | User keeps using revoked rights | TTL/invalidation and trusted source of truth |
+| Tenant membership | Cross-tenant access after removal | Do not trust old claims indefinitely |
+| Resource owner | User reads document whose owner changed | Verify against current object |
+| Resource status | Allows editing locked/approved data | Check at write point, transaction, or condition |
+| Policy version | New Deny not yet active on one PDP | Monitor drift, prioritize rollouts |
+| Delegated job authority | Worker runs job no longer permitted | Cancellation/re-check delegation mechanism |
 
-### 11.2. Khi quyền thay đổi trong lúc PDP lỗi
+### 11.2. When Permissions Change During a PDP Outage
 
-Giả sử U-17 bị gỡ khỏi T-ALPHA, nhưng một PDP cục bộ còn policy cũ và cache Permit cho U-17. Quyền truy cập từ cache có thể không còn hợp lệ. Đặc biệt với thay đổi khẩn cấp, hệ thống cần cơ chế **revoke/kill switch** có phạm vi rõ, cập nhật cache và các PEP/PDP.
+Suppose U-17 is removed from T-ALPHA, yet a local PDP holds an older policy and cached Permit for U-17. Cached access may no longer be valid. Especially for emergency changes, the system needs a scoped **revoke/kill switch** updating caches and PEPs/PDPs.
 
-Nếu không thể đáp ứng yêu cầu về hiệu lực thu hồi, lựa chọn an toàn cho dữ liệu nhạy cảm là **không dùng cached Permit**.
+If revocation SLAs cannot be satisfied, the safe option for sensitive data is **not using cached Permits**.
 
-## 12. Xử lý tác vụ dài, queue và thay đổi đồng thời
+## 12. Handling Long-Running Tasks, Queues, and Concurrent Changes
 
-Một job có thể được tạo khi PDP đang hoạt động rồi bắt đầu chạy sau khi PDP bị mất kết nối. Nếu job chỉ lưu userId và tenantId tự khai báo, worker có thể xử lý dữ liệu vượt quyền.
+A job may be created while the PDP is healthy and start executing after the PDP disconnects. If the job stores only self-asserted `userId` and `tenantId`, the worker could process data beyond authority.
 
-Thiết kế an toàn cần phân biệt:
+Safe design must distinguish:
 
-1. **Ai tạo job?** Server đã xác thực user và kiểm tra action tạo/export/approve chưa?
-2. **Job được phép làm gì?** Lưu scope được phép, target IDs và tenant từ nguồn đáng tin.
-3. **Ai chạy job?** Workload identity riêng, permission giới hạn theo nhiệm vụ.
-4. **Khi nào kiểm tra lại?** Theo chính sách hiệu lực, có thể cần re-authorization khi job bắt đầu hoặc khi quyền/thuộc tính thay đổi.
-5. **Nếu PDP unavailable?** Job có thể ở trạng thái **pending_authz** hoặc **retryable_failure**, không xử lý dữ liệu chưa có quyền.
-6. **Retry có an toàn không?** Dùng idempotency và trạng thái job để tránh thực hiện trùng khi sự cố được khôi phục.
+1. **Who created the job?** Did the server authenticate the user and check create/export/approve?
+2. **What is the job allowed to do?** Store permitted scope, target IDs, and tenant from trusted sources.
+3. **Who executes the job?** Distinct workload identity, scoped to the task.
+4. **When to re-check?** Per validity policy, re-authorization may be needed at job start or when rights/attributes change.
+5. **If PDP is unavailable?** Job can enter **pending_authz** or **retryable_failure**, never processing unauthorized data.
+6. **Are retries safe?** Use idempotency and job state to prevent duplicate execution upon recovery.
 
 ~~~mermaid
 flowchart TD
-    A["Job tới worker"] --> B["Xác thực workload và đọc job"]
-    B --> C["Kiểm tra job, tenant và ủy quyền"]
-    C --> D{"Có Permit hợp lệ?"}
-    D -- "Có" --> E["Reserve job có điều kiện"]
-    E --> F["Thực hiện trong phạm vi job"]
-    D -- "Deny" --> G["Từ chối/hủy job theo policy"]
-    D -- "PDP unavailable" --> H["Hoãn, retry giới hạn, không tạo side effect"]
+    A["Job arrives at worker"] --> B["Authenticate workload and read job"]
+    B --> C["Verify job, tenant, and delegation"]
+    C --> D{"Valid Permit?"}
+    D -- "Yes" --> E["Conditionally reserve job"]
+    E --> F["Execute within job scope"]
+    D -- "Deny" --> G["Reject/cancel job per policy"]
+    D -- "PDP unavailable" --> H["Defer, bounded retry, create no side effects"]
 ~~~
 
-Với ghi dữ liệu, tránh lỗi **TOCTOU** (time-of-check/time-of-use): trạng thái tài nguyên có thể đổi từ lúc PDP đọc metadata đến lúc UPDATE. Dùng transaction hoặc câu lệnh cập nhật có điều kiện cho những thuộc tính thiết yếu, và có chiến lược quyền hiện hành cho role/membership có thể thay đổi.
+For writes, avoid **TOCTOU** (time-of-check/time-of-use): resource state can change between PDP reading metadata and UPDATE. Use transactions or conditional update statements for essential attributes, and a live-permission strategy for mutable roles/memberships.
 
-Không retry cả hành động nghiệp vụ chỉ vì một lần kiểm tra quyền lỗi nếu request trước có thể đã tạo tác dụng phụ. Trạng thái, idempotency key và log phải cho phép phân biệt rõ **chưa thực thi**, **đã thực thi** và **chưa biết chắc kết quả**.
+Never retry an entire business action simply because a permission check failed if a previous attempt might have produced side effects. State, idempotency keys, and logs must distinguish **not executed**, **executed**, and **outcome uncertain**.
 
-## 13. Audit, quan sát và phản ứng sự cố
+## 13. Auditing, Observability, and Incident Response
 
-Khi PDP không sẵn sàng, log chỉ ghi “403” sẽ che giấu lỗi hạ tầng. Một audit record tối thiểu nên nêu rõ:
+When the PDP is unavailable, logging only "403" masks infrastructure errors. A minimal audit record should clarify:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| principalId / actorType | U-17 / user | Chủ thể đã xác thực |
-| action | invoice:approve | Thao tác được kiểm soát |
-| resourceType / resourceId | Invoice / I-500 | Tài nguyên đích, khi được phép ghi |
-| tenantId | T-ALPHA | Phạm vi tenant đã xác minh |
-| enforcementOutcome | BLOCKED | PEP có thực thi hay không |
-| policyOutcome | UNAVAILABLE | PDP trả gì hoặc có trả không |
-| failureReason | PDP_TIMEOUT | Phân loại sự cố |
-| policyVersion | v13 hoặc unknown | Phiên bản được sử dụng nếu biết |
-| fallbackMode | NONE / LOCAL_POLICY | Đường quyết định thực tế |
-| latencyMs, requestId | 151 / req-42c | Tương quan truy vết |
+| principalId / actorType | U-17 / user | Authenticated subject |
+| action | invoice:approve | Controlled operation |
+| resourceType / resourceId | Invoice / I-500 | Target resource, when safe to log |
+| tenantId | T-ALPHA | Verified tenant scope |
+| enforcementOutcome | BLOCKED | Whether PEP executed |
+| policyOutcome | UNAVAILABLE | What PDP returned, if anything |
+| failureReason | PDP_TIMEOUT | Incident classification |
+| policyVersion | v13 or unknown | Version used if known |
+| fallbackMode | NONE / LOCAL_POLICY | Actual decision path |
+| latencyMs, requestId | 151 / req-42c | Trace correlation |
 
-Ví dụ dữ liệu audit:
+Example audit record:
 
 ~~~json
 {
@@ -521,38 +521,38 @@ Ví dụ dữ liệu audit:
 }
 ~~~
 
-Cần bảo vệ log, không ghi access token, private key, cookie, mật khẩu hoặc dữ liệu nhạy cảm ngoài nhu cầu kiểm toán. Nếu resource chưa được phép tiết lộ, response cho caller nên giữ chung chung; audit nội bộ có thể lưu tham chiếu cần thiết với quyền đọc phù hợp.
+Protect logs: never log access tokens, private keys, cookies, passwords, or sensitive data beyond audit needs. If the resource must not be disclosed, keep caller responses generic; internal audits may store necessary references under appropriate read permissions.
 
-### 13.1. Metric và alert cần theo dõi
+### 13.1. Metrics and Alerts to Monitor
 
-- **PDP availability** và success/error/timeout rate.
-- P50/P95/P99 của **authorization decision latency**.
-- Số request bị **blocked due to unavailable**, phân theo action/endpoint và tenant ở mức được phép quan sát.
-- Số trường hợp **Indeterminate** vì lỗi thuộc tính hoặc policy.
-- Trạng thái circuit breaker, retry rate và số request đang đợi.
-- **Policy version drift** giữa PAP active và PDP loaded.
-- Tuổi policy bundle và số cached Permit quá ngưỡng.
-- Tỷ lệ job pending_authz, retry và backlog.
-- Số request trả 503 từ AuthZ và tỷ lệ khôi phục.
+- **PDP availability** and success/error/timeout rates.
+- P50/P95/P99 **authorization decision latency**.
+- Requests **blocked due to unavailable**, broken down by action/endpoint and observable tenant dimensions.
+- Count of **Indeterminate** cases from attribute or policy errors.
+- Circuit breaker state, retry rate, and queued request depth.
+- **Policy version drift** between active PAP and loaded PDPs.
+- Policy bundle age and out-of-bounds cached Permit counts.
+- Rates of `pending_authz` jobs, retries, and backlogs.
+- Requests returning 503 from AuthZ and recovery rate.
 
-Không trộn metric **Deny do policy** với **block do unavailable**. Số Deny tăng có thể là dấu hiệu dò ID hoặc chính sách mới; số unavailable tăng thường đòi hỏi xử lý sự cố phụ thuộc.
+Never mix **policy Deny** metrics with **blocked due to unavailable**. Rising Denies may signal ID probing or new policies; rising unavailabilities typically require dependency troubleshooting.
 
-### 13.2. Quy trình ứng phó gợi ý
+### 13.2. Suggested Incident Response Procedure
 
-1. Xác định PEP vẫn **chặn mọi request chưa có Permit**.
-2. Kiểm tra mạng, TLS, token nội bộ, readiness và latency PDP/PIP.
-3. Xác minh artifact policy/loaded version có hợp lệ, các replica có đồng bộ không.
-4. Hạn chế retry storm; điều chỉnh circuit breaker và tài nguyên theo quy trình.
-5. Khi hệ thống dùng fallback đã phê duyệt, kiểm tra TTL, scope và policy version; không kích hoạt quyền tạm thời quá rộng.
-6. Khôi phục PDP và kiểm tra audit, bất thường access, backlog job, dữ liệu đã ghi.
-7. Chạy post-incident review, bổ sung ca kiểm thử lỗi và cải thiện khả năng dự phòng.
+1. Verify the PEP is still **blocking all requests lacking a Permit**.
+2. Inspect network, TLS, internal tokens, readiness, and PDP/PIP latencies.
+3. Verify policy artifacts/loaded versions are valid and replicas are synced.
+4. Curb retry storms; tune circuit breakers and capacity per runbook.
+5. When using an approved fallback, verify TTL, scope, and policy version; never turn on overly broad temporary access.
+6. Restore the PDP and inspect audits, access anomalies, job backlogs, and persisted data.
+7. Run a post-incident review, add fault test cases, and strengthen redundancy.
 
-## 14. Những sai lầm phổ biến
+## 14. Common Mistakes
 
-### Sai lầm A: Trả Permit khi bắt được lỗi
+### Mistake A: Returning Permit on Caught Error
 
 ~~~ts
-// SAI: Không thể hỏi PDP thì cho qua.
+// WRONG: Cannot reach PDP, so let it pass.
 try {
   return await pdp.check(request);
 } catch {
@@ -560,88 +560,88 @@ try {
 }
 ~~~
 
-Điều này cho phép lỗi network hay PIP trở thành cách vượt policy.
+This allows network or PIP glitches to become policy bypasses.
 
-### Sai lầm B: Tin role trong token là đủ
+### Mistake B: Trusting Roles Inside Tokens as Sufficient
 
-Token đã xác thực có thể mang thông tin role, nhưng resource nằm ngoài tenant hoặc user đã bị thu hồi permission. PDP unavailable không làm biến mất ranh giới object-level và tenant. Không dùng token làm Permit nếu không có policy phù hợp.
+Authenticated tokens may carry role claims, yet the resource belongs to another tenant or the user's permission was revoked. PDP unavailability does not erase object-level and tenant boundaries. Never treat a token as a Permit without applicable policy.
 
-### Sai lầm C: Lấy cached Permit của người khác
+### Mistake C: Serving Another User's Cached Permit
 
-Cache chỉ theo **method + URL** có thể mang Permit của U-29 sang U-17. Phải ràng buộc đầy đủ subject, action, resource, tenant, thuộc tính và phiên bản; tốt nhất không cache Permit nhạy cảm nếu không quản lý được thu hồi.
+Caching solely by **method + URL** can hand U-29's Permit to U-17. Bind keys fully to subject, action, resource, tenant, attributes, and version; better yet, avoid caching sensitive Permits when revocation cannot be managed.
 
-### Sai lầm D: Dùng policy local không có giới hạn tuổi
+### Mistake D: Using Local Policies Without Age Limits
 
-Một rule mới cấm admin cross-tenant vừa được phát hành, nhưng bản cục bộ tháng trước vẫn cho phép. Fallback bắt buộc có quy định **phiên bản/độ cũ tối đa và thu hồi khẩn cấp**.
+A newly published rule forbidding cross-tenant admins gets bypassed if last month's local snapshot still allows it. Fallbacks must enforce **max version/age limits and emergency revocation**.
 
-### Sai lầm E: Cho mọi GET đi qua khi PDP lỗi
+### Mistake E: Letting All GETs Pass When PDP Fails
 
-GET có thể trả hồ sơ cá nhân, invoice, tài liệu mật hoặc tập kết quả chứa dữ liệu tenant khác. Phương thức HTTP không quyết định một request có cần AuthZ hay không.
+GET requests can return personal profiles, invoices, confidential documents, or collections containing cross-tenant data. HTTP methods do not decide whether a request needs AuthZ.
 
-### Sai lầm F: Retry Deny cho đến khi gặp Permit
+### Mistake F: Retrying Denies Until Hitting a Permit
 
-Một PDP replica dùng v13 Deny, replica cũ dùng v12 Permit. Chọn kết quả thuận lợi nhất là lỗi nhất quán policy. Cần xử lý drift chứ không “săn” Permit.
+One PDP replica runs v13 Deny while an older replica runs v12 Permit. Picking the favorable result is a policy-consistency flaw. Fix drift instead of "hunting" for Permits.
 
-### Sai lầm G: Circuit breaker mở và bỏ hẳn authorization
+### Mistake G: Open Circuit Breaker Drops Authorization
 
-Circuit breaker chỉ chặn lời gọi mạng; nó không thay thế quyết định quyền. Khi mở, phải chặn hành động hoặc dùng policy fallback đã được phê duyệt riêng.
+A circuit breaker stops network calls; it does not replace permission decisions. When open, block the action or use a separately approved fallback policy.
 
-### Sai lầm H: API trả 503 sau khi đã UPDATE
+### Mistake H: API Returns 503 After Already Running UPDATE
 
-Authorization phải được thực hiện trước side effect. Với flow nhiều bước, cần transaction, idempotency và ghi trạng thái rõ khi job hoặc DB update đã bắt đầu.
+Authorization must happen before side effects. Multi-step flows need transactions, idempotency, and clear status when jobs or DB updates have started.
 
-### Sai lầm I: RLS database tự động thay PDP
+### Mistake I: Assuming Database RLS Automatically Replaces PDP
 
-Quyền DB/RLS là một lớp bảo vệ quan trọng, nhưng có thể không kiểm tra hành động nghiệp vụ như “không tự duyệt hóa đơn” hoặc quyền từng object theo context. Không tự giả định quyền SELECT/UPDATE của DB là Permit nghiệp vụ đầy đủ.
+DB/RLS permissions are a vital defense layer, yet may not check business rules like "no self-approval of invoices" or contextual object permissions. Never assume DB SELECT/UPDATE rights equal a full business Permit.
 
-### Sai lầm J: Ghi mọi lỗi PDP thành ACCESS_DENIED
+### Mistake J: Logging Every PDP Error as ACCESS_DENIED
 
-Đội vận hành có thể nhầm outage với người dùng thiếu role. Cần phân loại **Deny**, **NotApplicable**, **Indeterminate**, **Timeout/Unavailable**, kèm phản hồi thích hợp và audit.
+Operations may mistake an outage for users lacking roles. Classify **Deny**, **NotApplicable**, **Indeterminate**, and **Timeout/Unavailable**, with appropriate responses and audits.
 
-## 15. Ma trận kiểm thử PDP unavailable
+## 15. PDP Unavailable Test Matrix
 
-Giả sử ứng dụng có tenant **T-ALPHA** và **T-BETA**, user U-17 có quyền đọc hóa đơn của mình và duyệt hóa đơn được giao; API sử dụng PDP remote cùng với một số chức năng công khai đã phân loại sẵn.
+Suppose the app has tenants **T-ALPHA** and **T-BETA**, user U-17 is allowed to read their own invoices and approve assigned invoices; the API uses a remote PDP alongside pre-classified public features.
 
-| # | Tình huống | Kết quả kỳ vọng |
+| # | Scenario | Expected outcome |
 |---|---|---|
-| 1 | Token thiếu hoặc không hợp lệ, PDP hoạt động | 401 và không gọi thao tác nhạy cảm |
-| 2 | PDP trả Permit hợp lệ cho invoice thuộc quyền | Thực thi đúng action và tenant |
-| 3 | PDP trả Deny theo policy | 403/404 theo hợp đồng; không side effect |
-| 4 | PDP trả NotApplicable, không có grant khác | Default deny tại PEP |
-| 5 | PDP trả Indeterminate do thiếu ownerId | Không thực thi, ghi lỗi |
-| 6 | PDP timeout ở bước duyệt invoice | Không UPDATE/enqueue; phản hồi lỗi phù hợp |
-| 7 | PDP connection refused hoặc TLS lỗi | Không Permit; cảnh báo dependency |
-| 8 | PDP trả HTTP 200 nhưng body thiếu effect | Không coi là Permit |
-| 9 | PDP trả quyết định cho resource/subject khác | Chặn; kiểm tra correlation/binding |
-| 10 | PDP báo Permit với phiên bản policy đã hết hiệu lực bắt buộc | Chặn hoặc fallback theo policy version được cho phép |
-| 11 | PDP replica-1 Deny còn replica-2 Permit do drift | Không chọn thuận lợi; phát hiện drift |
-| 12 | 1000 request cùng timeout | Circuit breaker/bulkhead giữ ổn định, không fail open |
-| 13 | Retry vượt deadline API | Bị giới hạn; không treo vô hạn |
-| 14 | Một rule Deny hợp lệ | Không tự retry để đổi lấy Allow |
-| 15 | API list hóa đơn khi PDP unavailable | Không trả toàn bộ collection |
-| 16 | Export job không xác minh được phạm vi | Không tạo file dữ liệu trái phép |
-| 17 | Worker có workload token hợp lệ nhưng không có PDP | Không tự cho phép truy cập tùy ý |
-| 18 | Public endpoint có policy cục bộ được thiết kế trước | Tiếp tục phục vụ nếu không lộ tài nguyên nhạy cảm |
-| 19 | Local bundle đã được xác minh và còn hiệu lực | Có thể đánh giá trong scope fallback đã phê duyệt |
-| 20 | Local bundle không có chữ ký/hash hợp lệ | Không nạp, không cấp Permit |
-| 21 | Local bundle quá tuổi hoặc version bị thu hồi | Không dùng làm cơ sở Permit |
-| 22 | Cached Permit của U-17 được thử cho U-29 | Không tái sử dụng trái scope |
-| 23 | U-17 vừa bị loại khỏi tenant nhưng cached Permit còn | Không dùng cache ngoài chính sách hiệu lực thu hồi |
-| 24 | Owner/status thay đổi trong lúc PDP outage | Không ghi dựa trên metadata cũ |
-| 25 | PIP mất khả năng trả membership dù PDP sống | Indeterminate hoặc blocked theo contract |
-| 26 | Audit service lỗi trong luồng bắt buộc audit | Thực thi theo chính sách audit an toàn đã công bố |
-| 27 | User retry một POST sau lỗi 503 | Idempotency ngăn thực thi trùng |
-| 28 | PDP phục hồi sau outage | Job tiếp tục với quyền được kiểm tra lại khi cần |
-| 29 | PDP/PIP khôi phục nhưng policy version khác PAP active | Giám sát và giải quyết drift |
-| 30 | Một request bị blocked vì PDP timeout | Audit thể hiện UNAVAILABLE, requestId và không có side effect |
-| 31 | SQL/RLS ngăn cross-tenant khi PDP lỗi | Tầng DB vẫn giới hạn dữ liệu; PEP tiếp tục chặn khi thiếu Permit |
-| 32 | Frontend ẩn nút duyệt trong outage | API vẫn tự thực thi fail closed khi gọi trực tiếp |
+| 1 | Missing or invalid token, PDP healthy | 401 and no sensitive operation invoked |
+| 2 | PDP returns valid Permit for authorized invoice | Executes exact action and tenant |
+| 3 | PDP returns Deny per policy | 403/404 per contract; no side effects |
+| 4 | PDP returns NotApplicable, no other grant | Default deny at PEP |
+| 5 | PDP returns Indeterminate due to missing ownerId | Does not execute, logs error |
+| 6 | PDP times out at invoice approval | No UPDATE/enqueue; appropriate error response |
+| 7 | PDP connection refused or TLS error | No Permit; dependency alert |
+| 8 | PDP returns HTTP 200 but body lacks effect | Not treated as Permit |
+| 9 | PDP returns decision for different resource/subject | Block; check correlation/binding |
+| 10 | PDP reports Permit with expired mandatory policy version | Block or fall back per allowed policy version |
+| 11 | PDP replica-1 Denies while replica-2 Permits due to drift | Do not pick favorable one; detect drift |
+| 12 | 1000 concurrent timeouts | Circuit breaker/bulkhead keeps stability, never fails open |
+| 13 | Retries exceed API deadline | Bounded; does not hang indefinitely |
+| 14 | Valid policy Deny rule | Never auto-retried to get Allow |
+| 15 | Invoice list API while PDP unavailable | Does not return entire collection |
+| 16 | Export job cannot verify scope | Does not create unauthorized data file |
+| 17 | Worker holds valid workload token without PDP | Does not grant arbitrary access |
+| 18 | Public endpoint with pre-designed local policy | Keeps serving without exposing sensitive resources |
+| 19 | Verified, valid local bundle | May evaluate within approved fallback scope |
+| 20 | Local bundle lacks valid signature/hash | Not loaded, no Permit issued |
+| 21 | Local bundle expired or version revoked | Never used as basis for Permit |
+| 22 | Cached Permit for U-17 attempted for U-29 | Not reused out of scope |
+| 23 | U-17 just removed from tenant while cached Permit remains | Cache not used past revocation validity policy |
+| 24 | Owner/status changed during PDP outage | No write based on stale metadata |
+| 25 | PIP unable to return membership though PDP is alive | Indeterminate or blocked per contract |
+| 26 | Audit service fails in mandatory-audit flow | Follows published safe-audit policy |
+| 27 | User retries POST after 503 | Idempotency prevents duplicate execution |
+| 28 | PDP recovers after outage | Jobs resume with permissions re-checked when required |
+| 29 | PDP/PIP recovers with policy version differing from active PAP | Monitor and resolve drift |
+| 30 | Request blocked due to PDP timeout | Audit shows UNAVAILABLE, requestId, and zero side effects |
+| 31 | SQL/RLS blocks cross-tenant while PDP fails | DB layer still limits data; PEP keeps blocking without Permit |
+| 32 | Frontend hides approve button during outage | API still enforces fail closed when called directly |
 
-Kiểm thử cần quan sát **quyết định ở PEP, status code, payload, trạng thái database, job queue, file export và log audit**. Một API trả 503 nhưng vẫn tạo file hay sửa invoice trước đó là **FAIL**.
+Tests must observe **PEP decisions, status codes, payloads, database state, job queues, export files, and audit logs**. An API returning 503 after creating a file or mutating an invoice **FAILS**.
 
-### 15.1. Cách tạo lỗi có kiểm soát
+### 15.1. Controlled Fault Injection
 
-Trong môi trường test cô lập, có thể tiêm lỗi bằng mock/stub PDP:
+In an isolated test environment, inject faults using a mock/stub PDP:
 
 ~~~text
 Scenario                       PDP stub response             Expected PEP
@@ -656,49 +656,49 @@ stale_local_bundle             outdated policy version       Block
 cross_tenant_cached_allow      Permit for another principal  Block
 ~~~
 
-Tạo mock kiểm tra sự kiện **“performSensitiveAction được gọi bao nhiêu lần?”**. Với mọi ca ngoại trừ Permit hợp lệ, số lần phải bằng **0**. Test cũng cần mô phỏng thay đổi quyền/tenant khi đang outage.
+Create a mock checking **"how many times was `performSensitiveAction` called?"**. For every case except a valid Permit, the count must equal **0**. Tests must also simulate permission/tenant mutations during outages.
 
-## 16. Bài tập tình huống
+## 16. Case Study Exercise
 
-Một nền tảng SaaS sử dụng PDP từ xa cho API **GET /documents/:id**, **POST /documents/:id/share**, **POST /reports/export**. Sau khi nâng cấp, PDP lỗi 50% request trong 15 phút. Đội phát triển đưa ra các đề xuất:
+A SaaS platform uses a remote PDP for **GET /documents/:id**, **POST /documents/:id/share**, and **POST /reports/export**. After an upgrade, the PDP fails 50% of requests for 15 minutes. The development team proposes:
 
-1. Với GET, tạm cho phép nếu user đã đăng nhập.
-2. Với POST, trả 503 nhưng worker vẫn xếp job vào queue để xử lý sau.
-3. Cache Permit theo URL trong một giờ.
-4. Chuyển sang một policy bundle cục bộ đã review, nhưng chưa quy định TTL và cách thu hồi.
-5. Chạy PDP replica dự phòng, thêm deadline/circuit breaker và phân biệt lỗi PDP với Deny.
+1. For GET, temporarily allow if the user is signed in.
+2. For POST, return 503 yet still have the worker enqueue the job for later processing.
+3. Cache Permits by URL for one hour.
+4. Switch to a reviewed local policy bundle, without defining TTL or revocation yet.
+5. Run backup PDP replicas, add deadlines/circuit breakers, and separate PDP errors from Denies.
 
-**Câu hỏi:** Đề xuất nào an toàn? Những rủi ro còn lại là gì? Thiết kế phản hồi và audit thế nào?
+**Question:** Which proposals are safe? What risks remain? How should responses and audits be designed?
 
-**Gợi ý giải quyết:**
+**Resolution hints:**
 
-- **1 không an toàn:** GET tài liệu riêng tư vẫn cần object-level/tenant authorization.
-- **2 chưa đủ an toàn:** Việc enqueue job có thể là tác dụng phụ cần quyền; nếu chưa có Permit cần có thiết kế **pending_authz** riêng, không cho worker coi job là đã được phép.
-- **3 không an toàn:** Cache URL thiếu principal/action/resource scope, có thể lộ dữ liệu người khác; TTL một giờ tùy tiện có thể quá dài khi quyền bị thu hồi.
-- **4 chỉ có thể an toàn sau khi ràng buộc:** Bundle phải được xác minh, còn thời hạn và phù hợp phiên bản; cần thuộc tính hiện hành và giới hạn action fallback.
-- **5 là hướng chính:** Replica, deadline, circuit breaker, retry có giới hạn và metric tăng availability mà vẫn giữ quy tắc PEP chỉ thực thi khi có Permit hợp lệ.
+- **1 is unsafe:** GET on private documents still requires object-level/tenant authorization.
+- **2 is not safe enough:** Enqueuing a job can be a permissioned side effect; without Permit, a dedicated **pending_authz** design is needed so workers never treat queued jobs as authorized.
+- **3 is unsafe:** URL-only caching lacks principal/action/resource scope and can leak another user's data; an arbitrary one-hour TTL can be far too long when permissions are revoked.
+- **4 can be safe only after constraints:** The bundle must be verified, within validity bounds, and version-matched; it needs fresh attributes and restricted fallback actions.
+- **5 is the primary direction:** Replicas, deadlines, circuit breakers, bounded retries, and metrics increase availability while preserving the rule that PEP executes only upon a valid Permit.
 
-API nên trả **403** với Deny thực sự, **503** hoặc lỗi phụ thuộc phù hợp khi không thể quyết định, **401** khi thiếu xác thực và **404** theo policy che sự tồn tại resource. Audit ghi outcome **BLOCKED/PDP_UNAVAILABLE**, thời gian, version/fallback, requestId và không để lộ token hay dữ liệu nhạy cảm.
+APIs should return **403** for true Denies, **503** or suitable dependency errors when unable to decide, **401** when unauthenticated, and **404** per existence-hiding policy. Audits record **BLOCKED/PDP_UNAVAILABLE**, timestamp, version/fallback, and `requestId` without leaking tokens or sensitive data.
 
-## 17. Checklist triển khai fail-safe cho PDP
+## 17. Fail-Safe PDP Implementation Checklist
 
-- [ ] Xác định các action/resource bắt buộc có quyết định AuthZ, gồm list, export và worker.
-- [ ] PEP thực thi chỉ khi có Permit hợp lệ gắn đúng subject/action/resource/context.
-- [ ] Phân biệt Deny, NotApplicable, Indeterminate, timeout và lỗi network.
-- [ ] Không fail open khi PDP hoặc PIP unavailable.
-- [ ] Thiết kế status code và body lỗi không làm lộ thông tin tài nguyên.
-- [ ] Deadline, cancellation, retry và circuit breaker có giới hạn.
-- [ ] Có replica/sidecar/local evaluation phù hợp mức rủi ro và ngân sách vận hành.
-- [ ] Last-known-good policy được xác minh, có TTL/version/scope và cơ chế thu hồi.
-- [ ] Cached decision xét đầy đủ principal, action, resource, tenant, context, policy version.
-- [ ] Không dùng cached Permit đã lỗi thời sau khi revoke role/membership/owner.
-- [ ] API/worker không enqueue, xuất dữ liệu hoặc cập nhật DB khi chưa có Permit.
-- [ ] Transaction, optimistic concurrency và idempotency ngăn lỗi race/retry.
-- [ ] Giám sát PDP availability, latency, Indeterminate, version drift và backlog.
-- [ ] Audit thể hiện chính xác unavailable, không nhầm với Deny hợp lệ.
-- [ ] Kiểm thử fault injection và xác nhận không có tác dụng phụ ở ca không Permit.
-- [ ] Có runbook xử lý sự cố, giảm retry storm, xác minh chính sách và phục hồi an toàn.
+- [ ] Identify actions/resources requiring AuthZ decisions, including lists, exports, and workers.
+- [ ] PEP executes only on a valid Permit bound to the right subject/action/resource/context.
+- [ ] Distinguish Deny, NotApplicable, Indeterminate, timeouts, and network errors.
+- [ ] Never fail open when PDP or PIP is unavailable.
+- [ ] Design status codes and error bodies that do not leak resource information.
+- [ ] Deadlines, cancellation, retries, and circuit breakers are bounded.
+- [ ] Replicas/sidecars/local evaluation match risk level and operational budget.
+- [ ] Last-known-good policies are verified, have TTL/version/scope, and revocation mechanisms.
+- [ ] Cached decisions include full principal, action, resource, tenant, context, and policy version.
+- [ ] Never use stale cached Permits after role/membership/owner revocation.
+- [ ] APIs/workers never enqueue, export data, or update DB without a Permit.
+- [ ] Transactions, optimistic concurrency, and idempotency prevent race/retry bugs.
+- [ ] Monitor PDP availability, latency, Indeterminate counts, version drift, and backlogs.
+- [ ] Audits accurately reflect unavailable rather than confusing it with valid Deny.
+- [ ] Run fault-injection tests and confirm zero side effects on non-Permit cases.
+- [ ] Maintain incident runbooks, curb retry storms, verify policies, and recover safely.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Khi PDP unavailable, thiếu một quyết định Permit đáng tin cậy nghĩa là PEP không được thực hiện hành động bảo vệ.** Fail closed là quy tắc thực thi; mã HTTP có thể là 503 cho lỗi tạm thời và 403/404 cho Deny hợp lệ. Tăng khả dụng bằng deadline, replica, circuit breaker, PDP cục bộ hoặc bundle đã phê duyệt, với kiểm soát phiên bản và thu hồi quyền. Không được biến token hợp lệ, cached Permit cũ hoặc sự cố mạng thành quyền truy cập dữ liệu. Cần kiểm toán và kiểm thử cả việc **không xuất dữ liệu, không cập nhật DB và không enqueue job** khi chưa có Permit.
+**When the PDP is unavailable, lacking a trustworthy Permit decision means the PEP must not execute protected actions.** Fail closed is the execution rule; HTTP codes may be 503 for temporary errors and 403/404 for valid Denies. Improve availability with deadlines, replicas, circuit breakers, local PDPs, or approved bundles, backed by version control and permission revocation. Never turn a valid token, stale cached Permit, or network outage into data access. Audit and test **zero data exports, zero DB updates, and zero job enqueues** whenever a Permit is missing.

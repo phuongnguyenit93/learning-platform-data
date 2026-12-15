@@ -1,133 +1,133 @@
 # Sensitive data discovery rate
 
-## 1. Sensitive data discovery rate là gì?
+## 1. What is Sensitive data discovery rate?
 
-**Sensitive data discovery rate** là một chỉ số đo **mức độ hệ thống tìm thấy những tài sản, trường dữ liệu hoặc bản sao có chứa dữ liệu nhạy cảm** trong một phạm vi và khoảng thời gian xác định. Chỉ số này giúp tổ chức biết **dữ liệu cần được phân loại, bảo vệ, giảm thu thập hoặc xử lý vòng đời đang xuất hiện ở đâu**, đặc biệt khi dữ liệu đi qua các nguồn chưa được khai báo như object storage, logs, developer environments, ticket attachments, queues, AI context và dịch vụ bên thứ ba.
+**Sensitive data discovery rate** is a metric measuring **the degree to which a system finds assets, fields, or copies containing sensitive data** within a defined scope and time window. This metric helps an organization understand **where data needing classification, protection, collection reduction, or lifecycle handling is appearing**, especially as data flows across undeclared locations such as object storage, logs, developer environments, ticket attachments, queues, AI context, and third-party services.
 
-Tuy nhiên, “discovery rate” **không có một công thức duy nhất được chuẩn hóa cho mọi sản phẩm hoặc tổ chức**. Người thiết kế dashboard phải định nghĩa rõ **đang đo phát hiện mới, tỷ lệ chứa dữ liệu nhạy cảm trong mẫu đã quét, tốc độ tìm được finding, hay tiến độ nhận diện các assets chưa phân loại**. Nếu dùng một tên chỉ số nhưng không ghi **đơn vị đếm, tử số, mẫu số, tập đủ điều kiện, phạm vi quan sát, thời điểm và điều kiện xác minh**, rất dễ đọc sai.
+However, "discovery rate" **has no single standardized formula across every product or organization**. Dashboard designers must explicitly state **whether they are measuring new discoveries, the proportion of scanned samples containing sensitive data, finding generation speed, or progress identifying unclassified assets**. Using one metric name without specifying **counting unit, numerator, denominator, eligible population, observation scope, timestamp, and verification conditions** invites misinterpretation.
 
-Bài này chọn **định nghĩa vận hành chính**: **tỷ lệ tài sản dữ liệu lần đầu được xác minh là nhạy cảm trong số tài sản đủ điều kiện đã được kiểm tra thành công trong kỳ**, với điều kiện **new-to-catalog** được xác định bởi registry và quy tắc khử trùng lặp đáng tin. Các biến thể như **verified sensitive prevalence**, **raw candidate yield** và **discovery velocity** được báo riêng; không thay tên nhưng giữ nguyên tỷ lệ.
+This lesson adopts a **primary operational definition**: **the proportion of data assets newly verified as sensitive among eligible assets successfully inspected during the period**, where **new-to-catalog** is determined by a trusted registry and deduplication rules. Variants such as **verified sensitive prevalence**, **raw candidate yield**, and **discovery velocity** are reported separately; never swap formulas while keeping the same name.
 
-Bài **“Sensitive data discovery rate”**, thuộc chương **Metrics**, là một phần của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, nơi người học thiết kế chính sách **phân loại và tối thiểu hóa dữ liệu**, từ **kiểm kê, gắn nhãn nhạy cảm, xác định mục đích sử dụng và phạm vi chia sẻ** đến **masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn vòng đời**. Discovery metrics không chỉ phục vụ dashboard bảo mật: chúng là tín hiệu để **ngăn dữ liệu nhạy cảm đi vào nơi không cần và kiểm tra hiệu quả của chính sách theo thời gian**.
+The lesson **"Sensitive data discovery rate"**, in the **Metrics** chapter, is part of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, where learners design policies for **data classification and minimization**, from **inventory, sensitivity labeling, purpose definition, and sharing scope** to **masking, collection restriction, retention, deletion, and protection of logs, copies, and test data across the full lifecycle**. Discovery metrics are not just for security dashboards: they serve as signals to **prevent sensitive data from entering unneeded locations and verify policy effectiveness over time**.
 
-**Nguyên tắc đầu tiên:** tỷ lệ phát hiện thấp **không tự chứng minh hệ thống có ít dữ liệu nhạy cảm**. Nó có thể nghĩa là dữ liệu đã được dọn đúng, catalog ổn định, scanner thiếu coverage, rule lỗi, metadata không đọc được hoặc inventory bỏ sót nhiều nguồn. Phải đọc discovery rate cùng **coverage, freshness, validation quality, unknowns, risk severity và remediation outcomes**.
+**First principle:** a low discovery rate **does not automatically prove a system holds little sensitive data**. It could mean data was properly cleaned up, the catalog stabilized, scanners lack coverage, rules are broken, metadata is unreadable, or the inventory misses many sources. Always read discovery rate alongside **coverage, freshness, validation quality, unknowns, risk severity, and remediation outcomes**.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Định nghĩa **sensitive asset**, **candidate finding**, **verified finding**, **newly discovered asset** và **in-scope eligible scan**.
-2. Tính chính xác **sensitive data discovery rate** với tử số, mẫu số, khóa dedup và time window công khai.
-3. Phân biệt **discovery rate, sensitive prevalence, precision, recall, coverage, freshness, risk-weighted findings và remediation rate**.
-4. Xây **data inventory/taxonomy** cho PII, financial, identity, credentials, confidential business data và derived linkable data.
-5. Giải thích ảnh hưởng của **sampling, classifiers, OCR, regex, encrypted assets, schema drift, false positives/negatives**.
-6. Tránh **đếm trùng findings**, che dữ liệu UNKNOWN hoặc biến mức độ phát hiện thành KPI thi đua sai.
-7. Thiết kế giám sát đa nguồn **DB, APIs, files, logs, streams, backups, AI/RAG, CI/test và SaaS**.
-8. Xây **policy-as-code, SQL, pseudocode và audit evidence** để tính metrics có thể đọc lại/kiểm chứng.
-9. Thiết kế **dashboard và cảnh báo** có context về nhạy cảm, nơi lưu, owner, purpose và lifecycle.
-10. Nối metrics với **classification, minimization, masking, retention, deletion và access control**.
-11. Tạo bộ **negative/positive tests**, phân tích edge cases và đề xuất rollout giảm shadow workflows.
-12. Giải quyết case study và bài tập thực hành bằng giả định được khai báo rõ ràng.
+1. Define **sensitive asset**, **candidate finding**, **verified finding**, **newly discovered asset**, and **in-scope eligible scan**.
+2. Accurately compute **sensitive data discovery rate** with explicit numerator, denominator, dedup keys, and time windows.
+3. Distinguish **discovery rate, sensitive prevalence, precision, recall, coverage, freshness, risk-weighted findings, and remediation rate**.
+4. Build a **data inventory/taxonomy** for PII, financial, identity, credentials, confidential business data, and derived linkable data.
+5. Explain the impact of **sampling, classifiers, OCR, regex, encrypted assets, schema drift, and false positives/negatives**.
+6. Avoid **double-counting findings**, hiding UNKNOWN data, or turning detection counts into perverse KPI competitions.
+7. Design multi-source monitoring across **DBs, APIs, files, logs, streams, backups, AI/RAG, CI/test, and SaaS**.
+8. Build **policy-as-code, SQL, pseudocode, and audit evidence** to compute verifiable, reproducible metrics.
+9. Design **dashboards and alerts** with context on sensitivity, storage location, owner, purpose, and lifecycle.
+10. Connect metrics to **classification, minimization, masking, retention, deletion, and access control**.
+11. Build **negative/positive tests**, analyze edge cases, and propose rollouts that curb shadow workflows.
+12. Solve case studies and practical exercises using explicitly declared assumptions.
 
-## 2. Đơn vị đếm: asset, record, field, object, copy hay finding?
+## 2. Counting unit: asset, record, field, object, copy, or finding?
 
-Một lỗi lớn là cộng **số fields match regex** với **số files** rồi gọi chung là discovery rate. Cần chọn rõ **canonical counting unit**.
+A major error is adding **regex-matched fields** to **files** and calling the sum a discovery rate. Choose a clear **canonical counting unit**.
 
-| Đơn vị | Ví dụ | Ý nghĩa | Rủi ro diễn giải |
+| Unit | Example | Meaning | Interpretation risk |
 | --- | --- | --- | --- |
-| **Data asset** | Một bảng SQL, collection, bucket prefix hoặc dataset có owner | Nơi cần quản trị | Một bảng có thể chứa tỷ record |
-| **Field/column** | email, phone, identity_document_ref | Độ phủ schema classification | Không biết dữ liệu thật xuất hiện bao nhiêu |
-| **Record/row** | Một customer profile | Mật độ bản ghi nhạy cảm | Khó/không được phép scan toàn bộ |
-| **Object/file** | PDF, CSV, image hoặc blob | Copy cụ thể cần lifecycle | File size và content đa dạng |
-| **Event/message** | Kafka order event | Data movement trong stream | Retry tạo duplicates |
-| **Copy instance** | Snapshot, DLQ, search document, vector chunk | Exposure/retention | Một source sinh nhiều copies |
-| **Finding** | Một match pattern theo detector | Tín hiệu phát hiện | Dễ trùng và false positive |
-| **Canonical subject** | Một khách hàng/người học | Rights/impact | Chủ thể có nhiều records; privacy risks |
-| **Scanner execution** | Một lần chạy scan trên asset | Vận hành scanner | Re-scan không có nghĩa asset mới |
+| **Data asset** | An SQL table, collection, bucket prefix, or owned dataset | Governance target | One table can hold a billion records |
+| **Field/column** | `email`, `phone`, `identity_document_ref` | Schema classification breadth | Does not show how much real data appears |
+| **Record/row** | A customer profile | Sensitive record density | Difficult/unlawful to scan everything |
+| **Object/file** | PDF, CSV, image, or blob | Specific copy needing lifecycle | File sizes and contents vary |
+| **Event/message** | Kafka order event | Data movement in stream | Retries create duplicates |
+| **Copy instance** | Snapshot, DLQ, search document, vector chunk | Exposure/retention | One source spawns many copies |
+| **Finding** | One pattern match by a detector | Detection signal | Easily duplicated and false-positive prone |
+| **Canonical subject** | A customer/learner | Rights/impact | A subject spans many records; privacy risks |
+| **Scanner execution** | One scan run on an asset | Scanner operations | Re-scanning does not mean a new asset |
 
-### 2.1. Định nghĩa mặc định của bài
+### 2.1. Default definition in this lesson
 
-Ở **KPI chính**, đơn vị là **unique canonical data asset có scope rõ** được kiểm tra thành công một lần trong kỳ. Với **copy-level dashboard**, dùng KPI riêng là **unique discovered sensitive copy instances**. Không cộng 2 tỷ lệ này trực tiếp.
+For the **primary KPI**, the unit is a **unique canonical data asset with an explicit scope** successfully inspected once during the period. For **copy-level dashboards**, use a separate KPI: **unique discovered sensitive copy instances**. Never add those two ratios directly.
 
-### 2.2. Canonical identity phải ổn định
+### 2.2. Canonical identity must be stable
 
-Ví dụ key có thể dựa **trusted tenant/project + store/account + asset identifier + dataset lineage/version** theo policy, không lấy **tên file hiển thị** có thể đổi hoặc raw customer email. Nếu một file được rename, KPI phải quyết định đó là **same asset moved** hay **new copy** dựa provenance, không tự tăng số phát hiện mới.
+Keys can rely on **trusted tenant/project + store/account + asset identifier + dataset lineage/version** per policy, not on mutable **display filenames** or raw customer emails. If a file is renamed, the KPI must decide whether it is **same asset moved** or **new copy** via provenance, without inflating new discoveries.
 
-### 2.3. Copy khác finding
+### 2.3. Copy differs from finding
 
-Một PDF có 25 email matches và một ID scan: có thể tính **1 sensitive file**, **26 candidate matches**, **2 field categories**, **1 source-to-copy artifact**. Đếm “26 sensitive assets” là sai. Những metrics bổ sung có ích nhưng cần label khác.
+A PDF with 25 email matches and one ID scan can count as **1 sensitive file**, **26 candidate matches**, **2 field categories**, and **1 source-to-copy artifact**. Counting "26 sensitive assets" is wrong. Supplemental metrics are useful under distinct labels.
 
-### 2.4. Asset definition phải đáp ứng điều hành
+### 2.4. Asset definitions must serve governance
 
-Một bucket đa dự án không nên coi là một asset duy nhất nếu có hàng nghìn datasets với owner/purpose/retention khác nhau. Ngược lại mỗi object version không cần là asset mới trong KPI business catalog, nhưng nên được ghi là **copy instance** để đánh giá retention/deletion.
+A multi-project bucket should not be treated as one asset if it holds thousands of datasets with distinct owners/purposes/retentions. Conversely, each object version need not be a new asset in the business catalog KPI, yet should be tracked as a **copy instance** for retention/deletion evaluation.
 
-## 3. Phân loại những dữ liệu nào là nhạy cảm?
+## 3. What data is classified as sensitive?
 
-**Sensitive data** trong doanh nghiệp có thể rộng hơn chỉ **PII**. Mỗi tổ chức xác định taxonomy theo luật, hợp đồng, IP, security risk và data usage context.
+**Sensitive data** in an enterprise can extend beyond **PII**. Each organization defines its taxonomy by law, contract, IP, security risk, and data usage context.
 
-| Category | Ví dụ | Lý do cần discovery |
+| Category | Examples | Why discovery is needed |
 | --- | --- | --- |
-| Personal identifiers/contact | Email, phone, address, full name kèm context | Privacy/linkability |
+| Personal identifiers/contact | Email, phone, address, full name in context | Privacy/linkability |
 | Government/identity evidence | Identity number, passport/scan, verified ID | Identity misuse |
 | Financial/payment | Account details, card-related data, invoices | Regulated, loss/fraud |
 | Authentication secrets | API key, refresh token, password/private key | Credential compromise |
-| Health/special-category | Diagnoses, disability data theo ngữ cảnh | High sensitivity |
+| Health/special-category | Diagnoses, disability data in context | High sensitivity |
 | Employee/HR | Salary, performance, disciplinary records | Confidentiality/privacy |
 | Customer support free text | Chat logs, screenshots, attachments | Hidden PII/secrets |
 | Business confidential | Source code, formulas, commercial terms | IP/business risks |
-| Operational metadata | Device IDs, URL paths, correlation IDs | Có thể linkable |
+| Operational metadata | Device IDs, URL paths, correlation IDs | Potentially linkable |
 | Pseudonymous identifiers | Hashed email, tokenized customer ref | Re-identification |
 | AI-derived | Embeddings, model summaries, tool context | Source linkage/inference |
 | Audit/forensics | Security incident artifacts, access logs | Sensitive purpose/retention |
-| Unknown/unscannable | Encrypted archives, unsupported media | Chưa đủ chứng cứ sạch |
+| Unknown/unscannable | Encrypted archives, unsupported media | Insufficient clean evidence |
 
-### 3.1. Nhãn khác category
+### 3.1. Labels differ from categories
 
-Một taxonomy minh họa gồm **PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED, UNKNOWN**. **Category** giải thích dữ liệu thuộc loại nào; **label** thể hiện mức bảo vệ theo chính sách. Một dataset có thể có nhiều categories, effective label thường phụ thuộc **category, context, access, aggregation và combination risk**.
+An illustrative taxonomy includes **PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED, UNKNOWN**. **Category** explains what kind of data it is; **label** expresses the protection level under policy. One dataset can have multiple categories; the effective label usually depends on **category, context, access, aggregation, and combination risk**.
 
-### 3.2. Match không đồng nghĩa category verified
+### 3.2. Match does not equal verified category
 
-Regex nhận dạng chuỗi 10 chữ số không tự xác minh đó là identity number thật. Cần **context, format/validation phù hợp, data source, schema metadata, sampled review có quyền**. Không để raw match value được paste vào dashboard hoặc báo cáo phổ biến.
+A regex matching a 10-digit string does not confirm it is a real identity number. Require **context, appropriate format/validation, data source, schema metadata, and authorized sampled review**. Never paste raw matched values into shared dashboards or reports.
 
-### 3.3. False-negative khó thấy hơn false-positive
+### 3.3. False negatives are harder to see than false positives
 
-Nếu classifier không phát hiện ảnh passport do OCR fail, KPI discovery có thể giảm trong khi risk không giảm. Vì vậy cần **quality benchmarks** và **UNKNOWN/unscannable coverage**, không chỉ dựa detections.
+If a classifier misses a passport image because OCR failed, discovery KPIs drop while risk does not. Hence pair detection counts with **quality benchmarks** and **UNKNOWN/unscannable coverage**.
 
-### 3.4. Label của derivatives
+### 3.4. Labels on derivatives
 
-Embeddings, masked IDs và exports có thể vẫn sensitive khi còn khả năng tái định danh hoặc liên kết tới source. Scanner phải có **lineage/context-aware rules**, không xem mọi output đã transform là PUBLIC.
+Embeddings, masked IDs, and exports can remain sensitive if still re-identifiable or linkable to sources. Scanners need **lineage/context-aware rules**, rather than treating every transformed output as PUBLIC.
 
-## 4. Định nghĩa toán học của các chỉ số cốt lõi
+## 4. Mathematical definitions of core metrics
 
-Ký hiệu trong một cửa sổ quan sát **W** và scope **S**:
+Notation for observation window **W** and scope **S**:
 
-- **U** = số unique assets đủ điều kiện đã được inventory trong scope tại thời điểm đánh giá; bao gồm cả những assets chưa quét hoặc đang UNKNOWN.
-- **E** = số unique assets thuộc U được scanner **kiểm tra thành công** theo tiêu chuẩn phù hợp (supported method, authorized access, freshness và evaluation status đầy đủ) trong W.
-- **C** = số unique assets có ít nhất một **candidate sensitive finding**.
-- **V** = số unique assets được **xác minh có dữ liệu nhạy cảm** trong E.
-- **N** = số unique assets thuộc V lần đầu được catalog xác nhận sensitive trong W (new-to-catalog); không tính asset đã confirmed từ trước chỉ vì re-scan.
-- **F** = số assets attempted nhưng scan thất bại, thiếu quyền hoặc không thể kiểm nội dung.
-- **I** = assets chưa được attempted trong W hoặc đang chờ đến lượt.
-- **T** = số individual candidate **findings** được đưa vào validation và **TP** = số findings được xác nhận true positive; các findings còn pending không được tự tính false.
-- **B** = tổng verified sensitive findings trên **benchmark ground-truth** độc lập, **D** = số benchmark positives scanner bắt đúng.
+- **U** = number of unique eligible inventoried assets in scope at evaluation time; includes unscanned or UNKNOWN assets.
+- **E** = number of unique assets in U **successfully inspected** by scanners per contract (supported method, authorized access, freshness, and complete evaluation status) in W.
+- **C** = number of unique assets with at least one **candidate sensitive finding**.
+- **V** = number of unique assets **verified to contain sensitive data** in E.
+- **N** = number of unique assets in V newly confirmed sensitive by the catalog in W (new-to-catalog); excludes previously confirmed assets merely re-scanned.
+- **F** = number of assets attempted where scanning failed, lacked permissions, or could not inspect content.
+- **I** = assets not yet attempted in W or queued.
+- **T** = number of individual candidate **findings** sent to validation, and **TP** = findings confirmed true positive; pending findings must not automatically count as false.
+- **B** = total verified sensitive findings on an independent **ground-truth benchmark**, and **D** = benchmark positives caught by the scanner.
 
-Trong ví dụ với các nhóm U, E, F, I không chồng nhau: **U = E + F + I**, nhưng trong thực tế một asset có nhiều attempts; chỉ phân loại theo **final effective state** cho kỳ đánh giá để tránh double counting.
+In an example with disjoint sets U, E, F, I: **U = E + F + I**, though in practice an asset may have multiple attempts; classify solely by **final effective state** for the evaluation window to prevent double-counting.
 
-### 4.1. Tỷ lệ phát hiện mới — định nghĩa chính
+### 4.1. New discovery rate — primary definition
 
 \[
 \operatorname{SDDR}_{new}(W,S)=\frac{N}{E}\times100\%.
 \]
 
-Đọc là: **Trong 100 unique assets đủ điều kiện đã được kiểm tra thành công kỳ này, có bao nhiêu asset lần đầu được xác nhận chứa dữ liệu nhạy cảm?** Nếu E bằng 0, chỉ số là **N/A**, không là 0%.
+Read as: **Out of 100 unique eligible assets successfully inspected this period, how many were newly verified as containing sensitive data?** If E equals 0, the metric is **N/A**, not 0%.
 
-### 4.2. Tỷ lệ hiện diện nhạy cảm trong phạm vi đã quét
+### 4.2. Sensitive prevalence within inspected scope
 
 \[
 \operatorname{VerifiedSensitivePrevalence}=\frac{V}{E}\times100\%.
 \]
 
-Đây là **prevalence trong tập inspected**, không ước tính tỷ lệ toàn hệ thống khi sampling/scanner access bị thiên lệch. V gồm **đã biết trước và mới phát hiện**, không chỉ N.
+This is **prevalence within the inspected set**, not an enterprise-wide estimate when sampling/scanner access is biased. V includes **both previously known and newly discovered**, not just N.
 
 ### 4.3. Scan coverage
 
@@ -135,9 +135,9 @@ Trong ví dụ với các nhóm U, E, F, I không chồng nhau: **U = E + F + I*
 \operatorname{ScanCoverage}=\frac{E}{U}\times100\%.
 \]
 
-Nên có **freshness-conditioned coverage** và báo F/I/UNKNOWN. Tỷ lệ 100% trong chỉ các nguồn có connector không chứng minh coverage của các nguồn chưa inventory.
+Pair with **freshness-conditioned coverage** and report F/I/UNKNOWN. 100% across sources that happen to have connectors does not prove coverage of uninventoried sources.
 
-### 4.4. Candidate yield và validation precision
+### 4.4. Candidate yield and validation precision
 
 \[
 \operatorname{CandidateAssetYield}=\frac{C}{E}\times100\%;
@@ -145,165 +145,165 @@ Nên có **freshness-conditioned coverage** và báo F/I/UNKNOWN. Tỷ lệ 100%
 \operatorname{FindingPrecision}=\frac{TP}{T_{reviewed}}\times100\%.
 \]
 
-Ở đây precision đo trên **candidate findings đã được review**, không tự là precision toàn pipeline nếu validation chỉ kiểm mẫu thuận lợi. Nếu pending cases nhiều, báo riêng **review coverage và selection bias**.
+Here precision is measured over **reviewed candidate findings**, not automatically the full pipeline if validation only inspects convenient samples. If many cases are pending, report **review coverage and selection bias** separately.
 
-### 4.5. Recall trên benchmark
+### 4.5. Benchmark recall
 
 \[
 \operatorname{BenchmarkRecall}=\frac{D}{B}\times100\%.
 \]
 
-Ground truth cần gồm cả **missed positives** (ví dụ PDFs/OCR/nested JSON/coded secrets), không lấy chính output của scanner làm chuẩn. Recall đo đúng **benchmark/strata đã kiểm**, không tuyên bố tỷ lệ phát hiện mọi dữ liệu nhạy cảm thật trong production.
+Ground truth must include **missed positives** (e.g., PDFs/OCR/nested JSON/coded secrets), never taking scanner output itself as truth. Recall applies strictly to the **tested benchmark/strata**, without claiming enterprise-wide detection rate for all real production sensitive data.
 
 ### 4.6. Discovery velocity
 
 \[
-\operatorname{DiscoveryVelocity}=\frac{N}{\text{số ngày quan sát trong }W}.
+\operatorname{DiscoveryVelocity}=\frac{N}{\text{observed days in }W}.
 \]
 
-Chỉ số tính **assets mới xác nhận/ngày** giúp theo dõi workload, nhưng dễ bị ảnh hưởng scan cadence, onboarding data sources và thay đổi taxonomy.
+Measuring **newly confirmed assets/day** helps track workload, though it is sensitive to scan cadence, source onboarding, and taxonomy changes.
 
-## 5. Ví dụ tính có mẫu số trung thực
+## 5. Calculation example with an honest denominator
 
-Giả sử trong một tuần, tổ chức có **1.200 unique in-scope assets** được inventory:
+Suppose in one week an organization has **1,200 unique inventoried in-scope assets**:
 
-| Tình trạng quan sát | Số assets |
+| Observation status | Assets |
 | --- | ---: |
-| Kiểm thành công với visibility được chấp nhận (**E**) | 900 |
-| Scan thất bại/không đọc được/thiếu quyền (**F**) | 120 |
-| Chưa được scan trong kỳ (**I**) | 180 |
-| **Tổng in-scope inventoried (U)** | **1.200** |
+| Successfully inspected with accepted visibility (**E**) | 900 |
+| Scan failed/unreadable/lacking permissions (**F**) | 120 |
+| Not yet scanned in period (**I**) | 180 |
+| **Total in-scope inventoried (U)** | **1,200** |
 
-Trong **900** assets kiểm thành công: có **240** assets bị gắn candidate sensitive; sau validation, **180** thực sự sensitive (**V**), trong đó **36** lần đầu được catalog xác minh (**N**), còn **144** đã known sensitive; **60** candidates là false positives trong ví dụ này (giả định tất cả 240 đã review). Các trường hợp true positives từ các nguồn không phát hiện được **không biết chỉ nhờ bộ số này**.
+Among the **900** successfully inspected assets: **240** receive candidate sensitive flags; after validation, **180** are genuinely sensitive (**V**), of which **36** are newly confirmed by the catalog (**N**) and **144** were already known sensitive; **60** candidates are false positives in this example (assuming all 240 were reviewed). True positives in undiscovered sources **cannot be known from these numbers alone**.
 
-### 5.1. Kết quả
+### 5.1. Results
 
-| KPI | Tính toán | Giá trị |
+| KPI | Calculation | Value |
 | --- | --- | ---: |
-| **New verified sensitive discovery rate** | 36 / 900 | **4,0%** |
-| Verified sensitive prevalence trong scanned assets | 180 / 900 | **20,0%** |
-| Candidate asset yield | 240 / 900 | **26,7%** |
-| Asset-level candidate precision trên mẫu reviewed toàn bộ | 180 / 240 | **75,0%** |
-| Successful scan coverage | 900 / 1.200 | **75,0%** |
-| Failed/unscannable share | 120 / 1.200 | **10,0%** |
-| Unattempted share | 180 / 1.200 | **15,0%** |
-| Discovery velocity (7 ngày) | 36 / 7 | **≈ 5,14 assets/ngày** |
+| **New verified sensitive discovery rate** | 36 / 900 | **4.0%** |
+| Verified sensitive prevalence among scanned assets | 180 / 900 | **20.0%** |
+| Candidate asset yield | 240 / 900 | **26.7%** |
+| Asset-level candidate precision on fully reviewed sample | 180 / 240 | **75.0%** |
+| Successful scan coverage | 900 / 1,200 | **75.0%** |
+| Failed/unscannable share | 120 / 1,200 | **10.0%** |
+| Unattempted share | 180 / 1,200 | **15.0%** |
+| Discovery velocity (7 days) | 36 / 7 | **≈ 5.14 assets/day** |
 
-**Chú ý:** 180/240 là **precision asset-level candidate** với giả định tất cả candidates được review và không có ambiguity. Nó không phải finding-level precision nếu mỗi asset có nhiều matches. Không được tự gọi 4,0% là “chỉ 4% dữ liệu nhạy cảm trong công ty”, vì mẫu số chỉ là **900 scanned assets** và numerator chỉ **new-to-catalog**.
+**Note:** 180/240 is **asset-level candidate precision** assuming all candidates were reviewed without ambiguity. It is not finding-level precision when an asset has multiple matches. Never label 4.0% as "only 4% of company data is sensitive," because the denominator is only **900 scanned assets** and the numerator is only **new-to-catalog**.
 
-### 5.2. Recall không thể suy từ 240 candidates
+### 5.2. Recall cannot be inferred from 240 candidates
 
-Nếu một **benchmark độc lập** gồm 100 verified sensitive fixtures đại diện nhiều formats và scanner phát hiện 85, benchmark recall = **85%** trong benchmark đó. Không có nghĩa 15% assets production bị bỏ sót hay recall thật bằng 85% nếu test set không đại diện.
+If an **independent benchmark** of 100 verified sensitive fixtures across formats sees 85 detected by the scanner, benchmark recall = **85%** on that benchmark. That does not mean 15% of production assets are missed or true recall equals 85% if the test set is unrepresentative.
 
-### 5.3. Khi 300 assets chưa quan sát
+### 5.3. When 300 assets go unobserved
 
-**F+I = 300** phải hiện trên dashboard. Không tính 36/1.200 thành “discovery rate chính” nếu metric được định nghĩa trên **successfully inspected**; cũng không bỏ 300 assets khỏi **coverage KPI và risk review**. Có thể bổ sung **new verified assets / all inventoried** (36/1.200 = 3%) nhưng **đặt tên khác** như inventory-normalized discovery, không thay thế chỉ số chuẩn.
+**F+I = 300** must appear on the dashboard. Do not turn 36/1,200 into the "primary discovery rate" if the metric is defined over **successfully inspected**; equally, do not drop those 300 assets from **coverage KPIs and risk reviews**. You may add **new verified assets / all inventoried** (36/1,200 = 3%) under a **distinct name** like inventory-normalized discovery, without replacing the standard metric.
 
-### 5.4. Tại sao discovery rate có thể giảm khi hệ thống tốt hơn?
+### 5.4. Why can discovery rate drop as a system improves?
 
-Sau khi catalog mature, số **new-to-catalog** có thể ít đi dù scanner hoạt động tốt; đồng thời remediation làm giảm dữ liệu sensitive thật trong logs/dev files. Muốn hiểu xu hướng, xem **newly onboarded assets, rescan share, coverage/freshness, benchmark recall, findings validated và remediation** cùng nhau.
+Once the catalog matures, **new-to-catalog** counts can shrink even with healthy scanners; meanwhile, remediation reduces real sensitive data in logs/dev files. To interpret trends, examine **newly onboarded assets, rescan share, coverage/freshness, benchmark recall, validated findings, and remediation** together.
 
-## 6. “Discovery” khác “exposure” và “violation”
+## 6. "Discovery" differs from "exposure" and "violation"
 
-Một finding sensitive không tự là vi phạm; có dữ liệu nhạy cảm ở đúng vị trí, với purpose/retention/access được phép là điều bình thường. Discovery là **nhận diện dữ liệu**, không là phán xét tính hợp pháp.
+A sensitive finding is not automatically a violation; holding sensitive data in an authorized location with valid purpose/retention/access is normal. Discovery is **identifying data**, not judging legality.
 
-| State | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 | --- | --- | --- |
-| DISCOVERY_CANDIDATE | Detector thấy dấu hiệu | Validate/context |
-| VERIFIED_SENSITIVE | Có category/label/source evidence | Register/controls |
-| NEW_TO_CATALOG | Lần đầu verified trong catalog | Tính N kỳ |
-| KNOWN_SENSITIVE | Đã verified từ trước | Không tính N lại |
-| POLICY_ALLOWED | Asset có purpose/access/retention phù hợp | Monitor |
-| MISPLACED_OR_OVERSHARED | Dữ liệu nhạy ở nơi không được phép | Remediate/incident review |
-| EXCESS_RETENTION | Vượt approved schedule/hold rules | Restrict/dispose review |
-| UNKNOWN_OR_UNSCANNABLE | Không đủ chứng cứ | Quarantine/review/coverage |
-| FALSE_POSITIVE | Review không xác nhận sensitive | Tune detector, keep safe evidence |
-| DISPOSED_VERIFIED_IN_SCOPE | Bản sao được xử lý có readback | Track remaining copies |
+| DISCOVERY_CANDIDATE | Detector saw a signal | Validate/context |
+| VERIFIED_SENSITIVE | Has category/label/source evidence | Register/controls |
+| NEW_TO_CATALOG | First verified in catalog | Count toward period N |
+| KNOWN_SENSITIVE | Previously verified | Do not recount in N |
+| POLICY_ALLOWED | Asset has valid purpose/access/retention | Monitor |
+| MISPLACED_OR_OVERSHARED | Sensitive data in unpermitted location | Remediate/incident review |
+| EXCESS_RETENTION | Exceeds approved schedule/hold rules | Restrict/dispose review |
+| UNKNOWN_OR_UNSCANNABLE | Insufficient evidence | Quarantine/review/coverage |
+| FALSE_POSITIVE | Review rejected sensitivity | Tune detector, keep safe evidence |
+| DISPOSED_VERIFIED_IN_SCOPE | Copy handled with readback | Track remaining copies |
 
-### 6.1. Không đặt mục tiêu “discovery rate phải bằng 0”
+### 6.1. Do not set a goal of "discovery rate must equal 0"
 
-Nếu mục tiêu là giảm số detections, team có thể **tắt scanners, bỏ scope, rename fields hoặc quét ít hơn**. Nên quản trị **coverage, validation, risk reduction, minimization và unresolved findings**, không thưởng cho việc ít nhìn thấy dữ liệu.
+If the target is reducing detections, teams may **disable scanners, shrink scope, rename fields, or scan less**. Manage **coverage, validation, risk reduction, minimization, and unresolved findings**, rather than rewarding seeing less data.
 
-### 6.2. Risk finding cần thêm điều kiện
+### 6.2. Risk findings require additional conditions
 
-Một customer email trong CRM có thể đúng purpose; email đó trong CI log, AI public prompt, export bucket hoặc developer screenshot có thể không đúng. Risk = **category × location/access × purpose × retention × recipient × controls**, không chỉ pattern match.
+A customer email in a CRM may match purpose; that same email in a CI log, public AI prompt, export bucket, or developer screenshot may not. Risk = **category × location/access × purpose × retention × recipient × controls**, not pattern matching alone.
 
-### 6.3. Mục đích của discovery là hành động có kiểm soát
+### 6.3. Discovery exists to drive controlled action
 
-Dùng findings để **register owner, label, approve source data handling, giảm fields, chặn new exports, mask logs, dọn copies và kiểm deletion/retention**. Dashboard không phải đích cuối.
+Use findings to **register owners, label assets, approve source handling, minimize fields, block new exports, mask logs, clean up copies, and verify deletion/retention**. The dashboard is not the end goal.
 
-## 7. Scope và sample frame: mẫu số đến từ đâu?
+## 7. Scope and sample frame: where does the denominator come from?
 
-Trước khi tính E/U, cần **quy tắc về asset population**. Tập “có connector” thường khác tập **thực sự tồn tại trong hạ tầng và dịch vụ của doanh nghiệp**.
+Before computing E/U, define **asset population rules**. "Has a connector" often differs from **what actually exists across enterprise infrastructure and services**.
 
-### 7.1. Các tầng scope
+### 7.1. Scope layers
 
-1. **Enterprise known estate:** databases, buckets, repos, brokers, SaaS, CI, AI, logs đã biết.
-2. **In-scope monitored asset types:** theo agreed governance/purpose/law.
-3. **Eligible asset population U:** unique assets có thể/muốn kiểm trong kỳ theo định nghĩa, gồm unsupported nếu thuộc scope.
-4. **Attempted assets:** scanner được lên lịch/gọi.
-5. **Successfully inspected E:** scan đủ method, permission, freshness/coverage threshold.
-6. **Reviewed candidates:** được validation phù hợp.
-7. **Confirmed sensitive:** có evidence mức độ tin cậy được chấp nhận.
+1. **Enterprise known estate:** known databases, buckets, repos, brokers, SaaS, CI, AI, logs.
+2. **In-scope monitored asset types:** per agreed governance/purpose/law.
+3. **Eligible asset population U:** unique assets eligible/intended for inspection in the period by definition, including unsupported ones if in scope.
+4. **Attempted assets:** scanner scheduled/invoked.
+5. **Successfully inspected E:** scan meets method, permission, and freshness/coverage thresholds.
+6. **Reviewed candidates:** underwent appropriate validation.
+7. **Confirmed sensitive:** supported by accepted confidence evidence.
 
-### 7.2. Unknown outside inventory phải được thừa nhận
+### 7.2. Unknowns outside the inventory must be acknowledged
 
-Không thể lấy mẫu số của **toàn bộ tài sản chưa được biết**. Khi cloud discovery tìm thêm 300 buckets/collections trước đó không có trong registry, U cần **được cập nhật và versioned**, đồng thời báo **inventory completeness confidence**. Không tự claim 100% enterprise coverage từ số assets duy nhất một connector biết.
+You cannot construct a denominator of **all unknown assets**. When cloud discovery finds 300 buckets/collections missing from the registry, U must be **updated and versioned**, alongside **inventory completeness confidence**. Never claim 100% enterprise coverage based solely on assets known to one connector.
 
-### 7.3. Eligible không nghĩa “scanner đọc được”
+### 7.3. Eligible does not mean "readable by scanner"
 
-Nếu object được mã hóa, file format không hỗ trợ hoặc permissions thiếu, asset vẫn thuộc in-scope U khi theo policy phải kiểm. Nó vào **F/UNKNOWN**, không được lặng lẽ gạt khỏi mẫu số chỉ để tăng ScanCoverage.
+If an object is encrypted, uses an unsupported format, or lacks permissions, the asset remains in-scope in U when policy requires inspection. It falls into **F/UNKNOWN**, never silently dropped from the denominator just to boost ScanCoverage.
 
-### 7.4. Scope thay đổi theo thời gian
+### 7.4. Scope changes over time
 
-Mở thêm cloud provider, SaaS, new AI knowledge base hoặc log archive có thể làm U tăng, discovery rate và coverage biến động. Dashboard ghi **scope version, onboarding events, source count, asset class mix và method change** để không so hai tuần không đồng nhất.
+Onboarding a new cloud provider, SaaS, AI knowledge base, or log archive changes U, making discovery rate and coverage fluctuate. Dashboards must record **scope versions, onboarding events, source counts, asset class mix, and method changes** to avoid comparing non-comparable weeks.
 
-## 8. Khử trùng lặp và “newly discovered” có provenance
+## 8. Deduplication and "newly discovered" with provenance
 
-Một sensitive customer record có thể đi qua **source DB → Kafka → DLQ → search → BI → AI index → backup**. Cách đếm cần phản ánh cả **distinct source asset** và **distinct risky copies**, không biến một subject thành bảy “new users”.
+One sensitive customer record can travel across **source DB → Kafka → DLQ → search → BI → AI index → backup**. Counting must reflect both **distinct source assets** and **distinct risky copies**, without turning one subject into seven "new users."
 
-### 8.1. Hai khóa định danh cần thiết
+### 8.1. Two required identifiers
 
-- **Canonical source asset ref:** định danh nguồn nghiệp vụ/dataset đã biết.
-- **Copy instance ref:** định danh bản sao cụ thể theo store, recipient, location, version, owner.
+- **Canonical source asset ref:** identifier of the known business source/dataset.
+- **Copy instance ref:** identifier of a specific copy by store, recipient, location, version, and owner.
 
-Một record có source đã known, nhưng **copy ở unapproved DLQ** mới được phát hiện: **new sensitive copy discovery**, không là **new source asset discovery**.
+A record whose source is known, found in a **newly discovered unapproved DLQ copy**, is a **new sensitive copy discovery**, not a **new source asset discovery**.
 
-### 8.2. New-to-catalog cần đối chiếu thời điểm
+### 8.2. New-to-catalog requires temporal comparison
 
-Asset “new” khi **không có verified sensitive state trong catalog trước đầu kỳ** và được verified trong kỳ; không phải mỗi lần scanner chạy lại báo positive. Với assets đã known nhưng **category mới** (ví dụ thêm identity_document), đo **new category discovery** riêng.
+An asset is "new" when it **had no verified sensitive state in the catalog before the period start** and becomes verified during the period; not every time a re-scan returns positive. For already-known assets gaining a **new category** (e.g., adding `identity_document`), track **new category discovery** separately.
 
 ### 8.3. Rename/move/version
 
-Nếu asset đổi folder/name nhưng lineage và identity còn, phải quản trị theo **asset move** hoặc **new copy** tùy semantics. Versioned object có thể là copy instance mới để kiểm lifecycle, nhưng không tự là new business dataset. Ghi **resolution strategy** và confidence.
+If an asset changes folder/name while lineage and identity remain intact, govern it as an **asset move** or **new copy** depending on semantics. A versioned object may be a new copy instance for lifecycle checks without becoming a new business dataset. Record **resolution strategy** and confidence.
 
 ### 8.4. Multiple detectors
 
-Regex, ML, schema classifier và OCR cùng phát hiện một field không tạo bốn verified sensitive assets. Dùng **finding groups/normalized category and asset refs**; giữ detector-level matches để phân tích quality nhưng không nhân tử số.
+Regex, ML, schema classifiers, and OCR all flagging one field do not create four verified sensitive assets. Use **finding groups/normalized category and asset refs**; retain detector-level matches for quality analysis without multiplying the numerator.
 
-## 9. Cửa sổ thời gian: event time, scan time và validation time
+## 9. Time windows: event time, scan time, and validation time
 
-Discovery có nhiều thời điểm: asset created, scanner observed, candidate emitted, reviewer confirmed, catalog updated, ticket opened và remediation completed. Chọn clock sai có thể làm “discovery tuần này” biến động khi backlog được duyệt sau.
+Discovery spans multiple timestamps: asset created, scanner observed, candidate emitted, reviewer confirmed, catalog updated, ticket opened, and remediation completed. Picking the wrong clock causes "this week's discoveries" to shift as backlogs clear.
 
-### 9.1. Metric ghi theo thời điểm nào?
+### 9.1. Which timestamp anchors the metric?
 
-Trong bài, **new discovery** được ghi vào kỳ **first verified at** theo UTC, với **as-of cutoff** và revision rules rõ. Các candidates chờ review không được tính verified trong kỳ trước chỉ để làm đẹp số.
+In this lesson, **new discovery** is attributed to the period of **`first_verified_at` in UTC**, with explicit **as-of cutoffs** and revision rules. Candidates awaiting review must not count as verified in the prior period just to look good.
 
-### 9.2. Late arriving validation
+### 9.2. Late-arriving validation
 
-Nếu scan tuần 1 nhưng verified tuần 2, metric tuần 2 tăng. Một dashboard khác có thể restate tuần 1 theo event-time; cần chọn **một convention versioned** và hiển thị validation lag. Không trộn hai conventions trong cùng chart.
+If scanned in Week 1 and verified in Week 2, Week 2's count increases. Another dashboard might restate Week 1 by event time; pick **one versioned convention** and show validation lag. Never mix two conventions on the same chart.
 
 ### 9.3. Scan cadence bias
 
-Một service scan hàng giờ sẽ phát hiện nhanh hơn service scan hàng tháng. Khi so business units, normalizing theo **E scanned unique assets** chưa loại toàn bộ bias về source onboarding và review delays. Cần thêm **coverage, time-to-detect và stratification**.
+A service scanned hourly detects faster than one scanned monthly. When comparing business units, normalizing by **E scanned unique assets** does not eliminate all onboarding and review-delay bias. Pair with **coverage, time-to-detect, and stratification**.
 
 ### 9.4. Freshness
 
-Một asset từng scan thành công năm ngoái không tự được tính E cho tháng này nếu policy yêu cầu current scan. Cần **freshness window theo risk/category/asset type**, và ghi pending/stale separately.
+An asset successfully scanned last year does not automatically count in E this month if policy requires a current scan. Enforce **risk/category/asset-type freshness windows**, tracking pending/stale separately.
 
-## 10. Hệ thống discovery nhiều lớp
+## 10. Multi-layer discovery architecture
 
-Không có một detector nhìn mọi dữ liệu. Kiến trúc discovery cần kết hợp **schema metadata, content inspection có quyền, classification labels, behavior/network events và lineage**.
+No single detector sees all data. Discovery architecture must combine **schema metadata, authorized content inspection, classification labels, behavior/network events, and lineage**.
 
 ~~~mermaid
 flowchart TD
@@ -327,200 +327,200 @@ flowchart TD
 
 ### 10.1. Schema inspection
 
-DB column names, OpenAPI/JSON Schema, Protobuf and event contracts có thể gợi ý category nhưng **không xác nhận mọi row value**. Dùng category annotations có provenance, schema evolution checks và validation khi category mới.
+DB column names, OpenAPI/JSON Schema, Protobuf, and event contracts suggest categories yet **do not verify every row value**. Use category annotations with provenance, schema evolution checks, and validation when new categories appear.
 
 ### 10.2. Content inspection
 
-Regex cho contact/secret shapes, format validators, ML entity extraction và OCR giúp phát hiện unstructured data. Cần **scoped sampling, permissions, no raw payload telemetry, low-risk execution**; không scan toàn bộ dữ liệu cá nhân rồi sao chép về monitoring lake tùy tiện.
+Regexes for contact/secret shapes, format validators, ML entity extraction, and OCR help detect unstructured data. Enforce **scoped sampling, permissions, no raw payload telemetry, and low-risk execution**; never scan all personal data and copy it indiscriminately into a monitoring lake.
 
 ### 10.3. Flow inspection
 
-API gateway, broker events, DLP egress và SaaS share changes giúp phát hiện **dữ liệu nhạy đi vào nơi mới** dù source đã classified. Policy phải map **verified destination, purpose, recipient và copied field classes**, không chỉ file content.
+API gateways, broker events, DLP egress, and SaaS share changes reveal **sensitive data moving to new places** even when sources are already classified. Policies must map **verified destinations, purposes, recipients, and copied field classes**, not just file content.
 
-## 11. Các nguồn dữ liệu cần đo và giới hạn của chúng
+## 11. Data sources to measure and their limitations
 
-| Nguồn | Discovery method | Blind spot/điều cần nhớ |
+| Source | Discovery method | Blind spots / caveats |
 | --- | --- | --- |
 | Relational DB | Schema + safe sampling + owner labels | JSON, binary, RLS, views |
 | NoSQL | Document paths, typed inference | Schema drift, nested arrays |
 | Object storage | Inventory + file metadata + restricted content/OCR | Noncurrent versions, encrypted archives |
 | Data lake/warehouse | Table partitions, metadata, samples | Historical copies, long-tail files |
-| Kafka/broker | Schema registry + sampled payload/headers | DLQ, retries, compacted history |
-| Logs/SIEM | Structured event schema + safe pattern checks | Collector pre-redaction copies |
+| Kafka/broker | Schema registry + sampled payload/headers | DLQs, retries, compacted history |
+| Logs/SIEM | Structured event schemas + safe pattern checks | Pre-redaction collector copies |
 | Search index | Mappings/doc metadata | Stale/derived source copies |
-| Redis/cache | Key schema + selected safe inspection | Short TTL and volatile keys |
-| API exports | Contract fields, egress events | Direct SDK/service bypass |
+| Redis/cache | Key schemas + selected safe inspection | Short TTLs and volatile keys |
+| API exports | Contract fields, egress events | Direct SDK/service bypasses |
 | Git/CI | Secret/fixture scanning | Git history, LFS, artifacts |
 | Developer endpoints | Approved managed workspace scanning | BYOD, local history, sync |
-| SaaS/CRM | Connector metadata, provider attestations | Effective tenant/subprocessors |
-| AI/RAG | Prompt/tool schema, vector metadata/source lineage | Provider logs, memorization, encrypted context |
+| SaaS/CRM | Connector metadata, provider attestations | Effective tenants/subprocessors |
+| AI/RAG | Prompt/tool schemas, vector metadata/source lineage | Provider logs, memorization, encrypted context |
 | Backup/DR | Snapshot inventory, restore-test scope | Historical encrypted copies |
-| Images/audio/PDF | OCR/transcription in approved environment | Languages, low quality, unsupported formats |
+| Images/audio/PDF | OCR/transcription in approved environments | Languages, low quality, unsupported formats |
 
-### 11.1. Asset class đi kèm method
+### 11.1. Asset class paired with method
 
-Một scan metadata của S3 bucket chỉ xác minh **bucket exists, region, object classes**, không chứng minh mọi file content đã được inspect. `scan_status=SUCCESS` cần gắn **supported method/inspection depth**, không là boolean thiếu ngữ cảnh.
+A metadata scan of an S3 bucket verifies only **bucket existence, region, and object classes** — not that all file contents were inspected. `scan_status=SUCCESS` must bind **supported method/inspection depth**, never acting as a context-free boolean.
 
-### 11.2. Không dùng kết quả OCR như ground truth
+### 11.2. Do not use OCR output as ground truth
 
-OCR có false negatives/positives, đặc biệt ảnh mờ, ngôn ngữ có dấu, watermark và rotated pages. Đánh dấu **confidence, supported language, inspection failure** và review sampling theo rủi ro.
+OCR has false negatives/positives, especially on blurry images, accented languages, watermarks, and rotated pages. Flag **confidence, supported languages, and inspection failures**, and run risk-based sample reviews.
 
-### 11.3. Scan không được làm lộ dữ liệu
+### 11.3. Scanning must not leak data
 
-DLP detector có thể vô tình ghi **matched token/raw PII** vào log để phục vụ debug. Ghi **match class, count bucket, safe asset ref, rule version**; raw excerpts nếu thực sự cần chỉ ở restricted evidence store theo purpose/retention.
+DLP detectors can inadvertently log **matched tokens/raw PII** for debugging. Log **match class, count bucket, safe asset ref, and rule version**; store raw excerpts, if strictly necessary, only in a restricted evidence store with explicit purpose/retention.
 
-## 12. Data lineage, purpose và label propagation
+## 12. Data lineage, purpose, and label propagation
 
-Discovery rate chỉ hữu ích nếu findings nối được với **owner và khả năng xử lý**. Một file chứa PII không owner không thể biết liệu cần giữ, xóa, mask hay hạn quyền.
+Discovery rate is useful only when findings connect to **owners and remediation capability**. An unowned file containing PII leaves unclear whether to keep, delete, mask, or restrict it.
 
 ### 12.1. Field-to-copy lineage
 
-Một field email được ghi từ form có thể đi vào **DB, search, support event, message key, SIEM URL, data warehouse, AI prompt và backup**. Discovery nên tạo **edge source → copy, parent version, recipient, category, purpose** trong inventory.
+An email field captured from a form can flow into **DBs, search, support events, message keys, SIEM URLs, data warehouses, AI prompts, and backups**. Discovery should create **source → copy edges, parent versions, recipients, categories, and purposes** in the inventory.
 
-### 12.2. Category propagation không là phép suy vĩnh viễn
+### 12.2. Category propagation is not permanent inference
 
-Một derived aggregate có thể ít nhạy hơn source nếu được xử lý phù hợp; một log full entity có thể giữ nguyên rủi ro. Category của derivative cần **verified transformations, re-identification review, context**; không tự hạ label vì file tên summary.
+A derived aggregate can be less sensitive than its source if handled properly; a full-entity log can carry identical risk. Derivative categories require **verified transformations, re-identification reviews, and context** — never auto-downgrade because a file is named `summary`.
 
 ### 12.3. Source-of-truth labels
 
-Client-supplied `classification=PUBLIC` không đủ. Dùng trusted data catalog, approved labeling owner, validated schema/version và classification evidence. Phát hiện mismatch giữa actual content và declared label là **misclassification finding** riêng.
+Client-supplied `classification=PUBLIC` is insufficient. Rely on a trusted data catalog, approved labeling owners, validated schemas/versions, and classification evidence. A mismatch between actual content and declared label is a separate **misclassification finding**.
 
-### 12.4. Sensitive data discovery là đầu vào của minimization
+### 12.4. Sensitive data discovery is an input to minimization
 
-Khi phát hiện customer phone trong **ShipmentStatusChanged** event, câu hỏi tiếp là: recipient có cần phone không, user có authorize purpose không, field có thể bỏ/tokenize không, message copy retention thế nào? KPI phải nối tới **business remediation**, không chỉ “số PII tìm được”.
+When customer phone numbers appear in `ShipmentStatusChanged` events, the next questions are: does the recipient need phone, did the user authorize the purpose, can the field be dropped/tokenized, and what is the message copy retention? KPIs must connect to **business remediation**, not just "PII found count."
 
-## 13. Asset scope, loại trừ và trạng thái UNKNOWN
+## 13. Asset scope, exclusions, and UNKNOWN states
 
-Một chương trình đo cần định nghĩa rõ **exclusions được phê duyệt** và **gaps chưa được kiểm**, vì hai nhóm không giống nhau.
+A measurement program must clearly separate **approved exclusions** from **uninspected gaps**, because the two are not alike.
 
-### 13.1. Exclusion có căn cứ
+### 13.1. Justified exclusions
 
-Một public website asset có thể nằm ngoài **sensitive discovery scan** nếu theo policy không chứa user data và đã được xác minh. Exclusion cần **owner, rationale, scope version, reevaluation trigger và evidence**. Không cho phép team tự exclude các folders scanner thấy quá nhiều PII.
+A public website asset may sit outside **sensitive discovery scans** if verified under policy to hold no user data. Exclusions require **owner, rationale, scope version, reevaluation triggers, and evidence**. Never let teams exclude folders simply because scanners find too much PII there.
 
-### 13.2. UNKNOWN không phải excluded
+### 13.2. UNKNOWN is not excluded
 
-File encrypted không kiểm được, unknown media, provider connector mất quyền hoặc offline endpoint vẫn in-scope nhưng **unobserved/unsupported**. Báo **UNKNOWN/FAILED**, assign owner và review deadline; không tính vào E thành công và không loại khỏi U.
+Encrypted files that cannot be inspected, unknown media, connectors missing permissions, or offline endpoints remain in-scope yet **unobserved/unsupported**. Report **UNKNOWN/FAILED**, assign an owner and review deadline; exclude from successful E and keep in U.
 
-### 13.3. Missing owner không làm asset sạch
+### 13.3. Missing owner does not make an asset clean
 
-Một bucket không owner có thể chứa personal data; root-cause có thể là shadow SaaS hoặc legacy exports. Inventory/reconciliation cần đánh dấu **unowned asset at-risk** và tìm source/purpose/recipient trước remediation.
+An unowned bucket may hold personal data; root cause might be shadow SaaS or legacy exports. Inventory/reconciliation must flag **unowned asset at-risk** and establish source/purpose/recipients prior to remediation.
 
-### 13.4. Quarantine trước khi inspect
+### 13.4. Quarantine before inspecting
 
-Một unknown unstructured file có rủi ro phải được inspect trong **approved isolated environment** nếu cần, không download về laptop hoặc gửi tool web bên ngoài chỉ vì classifier chính không đọc được.
+An unknown risky unstructured file must be inspected in an **approved isolated environment** when required — never downloaded to a laptop or uploaded to an external web tool just because the primary classifier couldn't read it.
 
-## 14. Precision, recall và hiệu chuẩn chất lượng detector
+## 14. Precision, recall, and detector quality calibration
 
-Một scanner có thể báo nhiều findings nhưng phần lớn sai, hoặc báo ít findings vì bỏ sót dữ liệu thật. **Discovery rate không được xem một mình**; cần các metrics về chất lượng phát hiện.
+A scanner may emit many findings that are mostly wrong, or few findings because it misses real data. **Discovery rate must never be read alone**; pair it with detection quality metrics.
 
-### 14.1. Confusion matrix trên benchmark độc lập
+### 14.1. Confusion matrix on an independent benchmark
 
 | Ground truth / scanner | Predicted sensitive | Predicted not sensitive |
 | --- | ---: | ---: |
 | **Actually sensitive** | TP — true positives | FN — false negatives |
 | **Actually non-sensitive** | FP — false positives | TN — true negatives |
 
-Từ bảng này:
+From this table:
 
-- **Precision = TP/(TP+FP):** tỷ lệ predictions sensitive là đúng trong tập đã gán nhãn ground truth.
-- **Recall = TP/(TP+FN):** trong tổng các assets sensitive đã biết ở benchmark, scanner phát hiện bao nhiêu.
-- **Specificity = TN/(TN+FP):** tỷ lệ non-sensitive không bị gắn nhầm.
-- **F1 = 2×Precision×Recall/(Precision+Recall):** một cân bằng minh họa, không thay đánh giá cost của missed RESTRICTED findings.
+- **Precision = TP/(TP+FP):** share of sensitive predictions that are accurate on the ground-truth set.
+- **Recall = TP/(TP+FN):** share of known sensitive assets in the benchmark caught by the scanner.
+- **Specificity = TN/(TN+FP):** share of non-sensitive items not falsely flagged.
+- **F1 = 2×Precision×Recall/(Precision+Recall):** an illustrative balance, not a substitute for evaluating the cost of missed RESTRICTED findings.
 
-Chỉ số cần **N/A khi mẫu số 0**. Với dữ liệu nhiều categories và matches per asset, định nghĩa confusion matrix theo **asset-level, field-level hoặc finding-level** trước.
+Metrics must yield **N/A when denominator is 0**. With multiple categories and matches per asset, define the confusion matrix at **asset-level, field-level, or finding-level** first.
 
-### 14.2. Precision của tập review không tự là precision toàn bộ
+### 14.2. Reviewed-subset precision is not overall precision
 
-Nếu reviewer chỉ kiểm các candidates có confidence cao, 95% precision của nhóm đó không áp cho low-confidence candidates chưa được review. Để ước tính pipeline-wide precision, cần **stratified sampling, selection weighting và confidence interval** khi phù hợp.
+If reviewers only check high-confidence candidates, 95% precision there does not apply to unreviewed low-confidence candidates. Estimating pipeline-wide precision requires **stratified sampling, selection weighting, and confidence intervals** where valid.
 
-### 14.3. Recall từ test fixtures có giới hạn
+### 14.3. Recall from test fixtures has limits
 
-Benchmark chứa mẫu email và credit-card shapes có thể cho recall cao nhưng bỏ qua **rare Vietnamese names, unstructured support notes, obfuscated tokens, OCR PDFs, image text, nested JSON, compressed archives, multi-language or encrypted files**. Nên quản lý **versioned test suite + production-safe adjudicated samples**, với hạn quyền rõ ràng.
+A benchmark containing sample emails and credit-card shapes can yield high recall while missing **rare Vietnamese names, unstructured support notes, obfuscated tokens, OCR PDFs, image text, nested JSON, compressed archives, and multi-language or encrypted files**. Maintain a **versioned test suite + production-safe adjudicated samples** with strict access limits.
 
-### 14.4. Khi nào ưu tiên recall?
+### 14.4. When to prioritize recall?
 
-Với **valid authentication secrets hoặc identity documents ở nơi không được phép**, missed positive có thể có impact lớn; có thể chọn rule/threshold ưu tiên recall và bắt người review thêm false positives. Không đặt một threshold chung cho mọi label/category.
+For **valid authentication secrets or identity documents in unauthorized places**, missed positives carry severe impact; tune rules/thresholds to favor recall and route extra false positives to review. Never use one uniform threshold across every label/category.
 
 ### 14.5. Quality drift
 
-Một model version mới, schema field rename, localization thay đổi hoặc source API format thay đổi có thể làm precision/recall giảm. Ghi **detector version, category, source, language, confidence bin và calibration result**, không chỉ tổng số findings hàng tháng.
+A new model version, schema field rename, localization change, or source API format change can degrade precision/recall. Track **detector version, category, source, language, confidence bin, and calibration results**, not just monthly finding totals.
 
-## 15. Kiểm soát chất lượng ground truth
+## 15. Ground truth quality control
 
-“Verified” phải có tiêu chuẩn, không chỉ là click **Confirm** của một reviewer.
+"Verified" requires standards, not merely a reviewer clicking **Confirm**.
 
-### 15.1. Bằng chứng có thể xác nhận
+### 15.1. Acceptable verification evidence
 
-- **Trusted schema/owner classification** với metadata rõ ràng, đã được validation.
-- **Secure content evidence** được reviewer có quyền xem tại nơi lưu restricted, không xuất raw values ra báo cáo.
-- **Format-aware validation** của category, với handling cho edge cases.
-- **Approved lineage** từ source đã classified, khi transformation giữ effective category.
-- **Review decision** với actor/role, category, reason code, timestamp, policy/detector version.
-- **Disagreement resolution** hoặc sampling second-review với findings có risk cao.
+- **Trusted schema/owner classification** with explicit, validated metadata.
+- **Secure content evidence** inspected by an authorized reviewer in a restricted store, without exporting raw values to reports.
+- **Format-aware validation** of the category, handling edge cases.
+- **Approved lineage** from a classified source when transformations preserve effective category.
+- **Review decision** with actor/role, category, reason code, timestamp, and policy/detector version.
+- **Disagreement resolution** or sampled second-review for high-risk findings.
 
-### 15.2. Không dựa raw string vào evidence store
+### 15.2. Do not put raw strings into the evidence store
 
-Một quyết định “contains valid API key” không bắt buộc ghi nguyên secret. Lưu **safe asset ref, secret detector class, confirmation reason, key owner status, incident ref nếu cần**, với access và retention của evidence. Nếu pattern cần manual inspection, làm ở **restricted review tool**.
+A decision "contains valid API key" need not store the secret itself. Store **safe asset ref, secret detector class, confirmation reason, key owner status, and incident ref if needed**, with evidence access and retention controls. When manual inspection of patterns is necessary, perform it inside a **restricted review tool**.
 
-### 15.3. Đánh giá lại khi source thay đổi
+### 15.3. Re-evaluate when sources change
 
-Một cột trước là fake phone test data có thể về sau chứa real phone, hoặc một field notes có content mới. Verification state phải gắn **asset/source version, observation window**, không là lời khẳng định vĩnh viễn rằng dữ liệu không nhạy.
+A column once holding fake test phone numbers may later hold real phones, or a notes field may gain new content. Verification state must bind **asset/source version and observation window**, never acting as a permanent claim that data is non-sensitive.
 
-### 15.4. Nhãn phản biện và disagreement
+### 15.4. Challenge labels and disagreement
 
-Với ambiguous cases, không ép mọi reviewers cùng một label vì KPI. Ghi **PENDING_ADJUDICATION/UNKNOWN**, escalation theo policy và review calibration, không tự chuyển thành true negative khi deadline tới.
+For ambiguous cases, never force reviewers into artificial agreement for KPIs. Record **PENDING_ADJUDICATION/UNKNOWN**, escalate per policy, and run review calibration rather than flipping to true negative at deadline.
 
-## 16. Sampling, census và độ lệch chọn mẫu
+## 16. Sampling, census, and selection bias
 
-Khi số assets/records lớn, tổ chức có thể scan **metadata toàn bộ** nhưng content sampling. Việc này tạo ra **độ không chắc chắn** phải được báo riêng.
+When assets/records are large, organizations may scan **all metadata** while **content-sampling**. This introduces **uncertainty** that must be reported separately.
 
-### 16.1. Tách “asset inspected” với “content exhaustively scanned”
+### 16.1. Separate "asset inspected" from "content exhaustively scanned"
 
-Một DB table được kiểm schema và mẫu 1.000/100 triệu rows là **sampled**, không phải exhaustively inspected. Nếu scan contract chỉ yêu cầu schema/sample để xếp loại, E có thể tính là inspected theo **method-specific policy**, nhưng phải ghi **inspection depth, sampling fraction và blind spots**. Không viết “all records scanned”.
+A DB table whose schema and 1,000/100M rows were checked is **sampled**, not exhaustively inspected. If the scan contract requires only schema/sampling to classify, E counts as inspected under **method-specific policy**, yet must record **inspection depth, sampling fraction, and blind spots**. Never write "all records scanned."
 
-### 16.2. Random sampling không luôn đại diện
+### 16.2. Random sampling is not always representative
 
-Rows mới/hot partitions có thể chứa category khác lịch sử; free text có rare secrets; DLQ ít messages nhưng toàn bộ sensitive. Dùng **stratified sampling theo source, tenant, field type, time partition, language, data-owner, new schema, severity**, và **targeted high-risk inspections**.
+New rows/hot partitions can hold different categories than history; free text hides rare secrets; DLQs have few messages yet are 100% sensitive. Use **stratified sampling by source, tenant, field type, time partition, language, data owner, new schema, and severity**, plus **targeted high-risk inspections**.
 
 ### 16.3. Selection probability
 
-Khi cần ngoại suy prevalence, sample phải có **inclusion probabilities** đủ rõ; không tính 20 sensitive assets từ top-risk 100 rồi kết luận toàn estate tỷ lệ 20%. Báo **observed prevalence by stratum** hoặc model assumptions/confidence bands.
+When extrapolating prevalence, samples need explicit **inclusion probabilities**; do not find 20 sensitive assets in the top-risk 100 and claim 20% across the entire estate. Report **observed prevalence by stratum** or model assumptions/confidence bands.
 
 ### 16.4. Changes in sample frame
 
-Sau khi onboarding một source rất nhạy, discovery spike có thể do **new coverage**, không phải business vừa tạo thêm PII. Đánh dấu **new scope vs same-scope recurring scans**, hỗ trợ so cohort không đổi.
+After onboarding a sensitive source, a discovery spike may reflect **new coverage** rather than business creating more PII. Separate **new scope vs same-scope recurring scans** to support apples-to-apples cohort comparisons.
 
-### 16.5. Sampling và quyền riêng tư
+### 16.5. Sampling and privacy
 
-Content inspection trên records thật phải theo **purpose/need-to-know**, minimal excerpts, restricted executors, no raw scanner logs. Có thể dùng **synthetic fixtures** để test classifier quality, còn review production samples chỉ khi có approval.
+Content inspection on real records must obey **purpose/need-to-know**, minimal excerpts, restricted executors, and no raw scanner logs. Use **synthetic fixtures** to test classifier quality, reserving production sample reviews strictly for approved cases.
 
-## 17. Detector design: regex, ML, context, OCR và structured rules
+## 17. Detector design: regex, ML, context, OCR, and structured rules
 
-Một detector nên xuất **candidate category, source ref, field/path class, confidence, method/version và safe reason**, không cần luôn trả raw matched value vào kết quả.
+A detector should emit **candidate category, source ref, field/path class, confidence, method/version, and safe reason**, avoiding returning raw matched values in general outputs.
 
 ### 17.1. Regex/format validators
 
-Regex tốt để phát hiện **email-like strings, token patterns, account formats, identifiers có checksum**. Nhưng có false positives với fake test data, random IDs và false negatives với encoding, whitespace, Unicode obfuscation. Kết hợp **validations và context labels**.
+Regexes excel at **email-like strings, token patterns, account formats, and checksummed identifiers**. Yet they produce false positives on fake test data or random IDs, and false negatives on encoding, whitespace, or Unicode obfuscation. Combine with **validations and context labels**.
 
-### 17.2. Entity recognition và ML
+### 17.2. Entity recognition and ML
 
-NER/ML có thể phát hiện **person names, addresses, health-related text, financial phrases** với context. Đánh giá **model language coverage, threshold, confidence calibration, data processing location/retention và model version drift**.
+NER/ML can detect **person names, addresses, health-related text, and financial phrases** in context. Monitor **model language coverage, thresholds, confidence calibration, data processing locations/retention, and model version drift**.
 
 ### 17.3. OCR/unstructured media
 
-Ảnh, scans, PDFs, audio transcriptions và office docs có nhiều payload layers. Một PDF scan cần **render/OCR, embedded metadata/attachments và file format inspection** theo quyền. “OCR no match” không là clean nếu image decode fail hoặc file bị password-protected.
+Images, scans, PDFs, audio transcriptions, and office docs carry multiple payload layers. A scanned PDF needs **rendering/OCR, embedded metadata/attachments, and file format inspection** under proper authorization. "OCR no match" is not clean if image decoding failed or the file is password-protected.
 
 ### 17.4. Source/schema-aware discovery
 
-Tên cột `student_id`, `case_notes`, `token_value` và data contract annotations giúp contextual classification. Với nested JSON/Avro/Protobuf/GraphQL, kiểm **unknown fields, maps, oneof, headers, tracing baggage và schema evolution**, không chỉ top-level fields.
+Column names like `student_id`, `case_notes`, `token_value` and data contract annotations aid contextual classification. For nested JSON/Avro/Protobuf/GraphQL, inspect **unknown fields, maps, oneofs, headers, tracing baggage, and schema evolution**, not just top-level fields.
 
 ### 17.5. Semantic/relationship-based findings
 
-Một field `risk_flag` hoặc `health_eligibility` có thể nhạy theo inference dù không match regex. Khi đó **data owner review, semantic category registry, downstream purpose and relationship** quan trọng hơn pattern frequency.
+A field `risk_flag` or `health_eligibility` can be sensitive by inference despite matching no regex. Here **data owner review, semantic category registries, downstream purpose, and relationships** matter more than pattern frequency.
 
-## 18. Monitoring scan pipeline và evidence states
+## 18. Monitoring the scan pipeline and evidence states
 
-Để tính đúng, pipeline cần phân biệt **scan attempt, scan success, finding candidate, validation, catalog write và remediation**.
+To calculate accurately, the pipeline must separate **scan attempt, scan success, finding candidate, validation, catalog write, and remediation**.
 
 ~~~mermaid
 stateDiagram-v2
@@ -547,122 +547,122 @@ stateDiagram-v2
     CONTROL_REVIEW --> UNKNOWN: missing recipient evidence
 ~~~
 
-### 18.1. Scan success cần contract
+### 18.1. Scan success requires a contract
 
-Scanner phải chứng minh **method and target supported, correct tenant, authorized access, inspection depth and complete result receipt**, không chỉ job HTTP 200. Nếu 100/100 API endpoints trả success nhưng connector chỉ list metadata và không inspect content, ghi **metadata-only**.
+Scanners must verify **supported method and target, correct tenant, authorized access, inspection depth, and complete result receipt**, not merely HTTP 200. If 100/100 API endpoints return success yet the connector only lists metadata without inspecting content, record **metadata-only**.
 
-### 18.2. Re-scan phải idempotent
+### 18.2. Re-scans must be idempotent
 
-Một asset có 10 completed scans không được tính là 10 eligible unique assets E. Chọn **latest valid observation trong W** hoặc defined policy window, giữ attempts khác cho scanner reliability metrics.
+An asset with 10 completed scans must not count as 10 unique eligible assets E. Select the **latest valid observation in W** (or policy-defined window), retaining other attempts for scanner reliability metrics.
 
-### 18.3. Validation delay không làm mất candidate
+### 18.3. Validation delay must not drop candidates
 
-Nếu queue review tồn 10.000 candidates, N thấp không chứng minh scanner yếu; đo **time-to-verify, pending backlog age, validation capacity và source priority**. Không tự tính candidates chưa review thành negative.
+If 10,000 candidates sit in the review queue, a low N does not prove scanners are weak; measure **time-to-verify, pending backlog age, validation capacity, and source priority**. Never auto-treat unreviewed candidates as negatives.
 
-### 18.4. Catalog update là transaction riêng
+### 18.4. Catalog updates are a separate transaction
 
-Một finding validated nhưng catalog write fail không được đánh là registered/controlled. Có thể tính riêng **verified-awaiting-catalog** trong work queue; định nghĩa N primary dựa **persisted verified catalog entry** để audit được, với reconciliation retry theo stable idempotency keys.
+A validated finding whose catalog write failed must not be marked registered/controlled. Track **verified-awaiting-catalog** in a work queue; anchor primary N on **persisted verified catalog entries** for auditability, with reconciliation retries using stable idempotency keys.
 
-## 19. Metrics cho database và structured sources
+## 19. Metrics for databases and structured sources
 
-Relational/NoSQL assets có cấu trúc rõ nhưng **fields nhạy cảm bị ẩn trong JSON, binary, join combinations và audit tables**.
+Relational/NoSQL assets have clear structure, yet **sensitive fields hide inside JSON, binaries, join combinations, and audit tables**.
 
-### 19.1. Dùng schema và scoped content
+### 19.1. Using schema and scoped content
 
-- Lấy **catalog/schema metadata**, nullable/type, column-level labels.
-- Kiểm **approved sample strategies** theo high-risk fields.
-- Phân loại **system-generated IDs** có thể linkable.
-- Xác định **multi-tenant joins, RLS permissions, view materialization**.
-- Tìm **history/temporal tables, staging schemas, snapshots và exports**.
-- Lưu **field category evidence**, không raw SQL rows.
+- Collect **catalog/schema metadata**, nullability/types, and column-level labels.
+- Apply **approved sampling strategies** for high-risk fields.
+- Classify linkable **system-generated IDs**.
+- Identify **multi-tenant joins, RLS permissions, and view materializations**.
+- Locate **history/temporal tables, staging schemas, snapshots, and exports**.
+- Store **field category evidence**, not raw SQL rows.
 
 ### 19.2. Asset-level vs column-level
 
-Một bảng có 80 cột, 3 cột sensitive: asset-level prevalence là “1 bảng sensitive”, column-level là “3/80 cột sensitive trong bảng đó”. Không so tỷ lệ cột nhạy của một app với tỷ lệ bảng nhạy của app khác như cùng metric.
+A table with 80 columns where 3 are sensitive has asset-level prevalence "1 sensitive table" and column-level "3/80 sensitive columns in that table." Never compare one app's sensitive column ratio directly with another app's sensitive table ratio as the same metric.
 
 ### 19.3. JSON/BLOB blind spots
 
-Một cột `payload JSONB` chứa `identity_document` ở path sâu có thể không phát hiện nếu scanner chỉ kiểm top-level schema. Báo **nested path inspection coverage** và effective category.
+A `payload JSONB` column holding `identity_document` at a deep path goes unnoticed if scanners only inspect top-level schemas. Report **nested path inspection coverage** and effective categories.
 
-### 19.4. Query access và operational impact
+### 19.4. Query access and operational impact
 
-Scan toàn DB trực tiếp có thể gây load, privacy exposure và replica lag. Dùng **read-only metadata, bounded query budgets, sampling, rate limits và owner-approved windows**; không bypass production privacy controls để lấy KPI.
+Scanning entire DBs directly risks load, privacy exposure, and replica lag. Use **read-only metadata, bounded query budgets, sampling, rate limits, and owner-approved windows**; never bypass production privacy controls just to obtain KPIs.
 
-## 20. Logs, telemetry, CI và developer copies
+## 20. Logs, telemetry, CI, and developer copies
 
-Tỷ lệ phát hiện sensitive trong **nơi không nên có dữ liệu nhạy** thường quan trọng hơn tổng số sensitive DB tables, vì thể hiện rủi ro do copy thừa.
+The discovery rate of sensitive data in **places where sensitive data should not exist** often matters more than total sensitive DB tables, because it signals unnecessary-copy risk.
 
 ### 20.1. Sensitive-in-log discovery
 
-Kiểm event schema có **raw request body, SQL bind values, session cookies, bearer tokens, email trong URL/metric label**. Không cần đưa toàn log raw về discovery central service: dùng **source-side sampling/redacted signals**, đồng thời audit logging defaults và collector-before-redaction.
+Check event schemas for **raw request bodies, SQL bind values, session cookies, bearer tokens, and emails in URLs/metric labels**. Do not ship all raw logs to a central discovery service: use **source-side sampling/redacted signals**, while auditing logging defaults and pre-redaction collectors.
 
-### 20.2. Dữ liệu ở CI/repo
+### 20.2. Data in CI/repos
 
-Scan **tracked/untracked khi có quyền, Git history/LFS, test fixtures, generated docs, build reports, screenshots, artifact stores**. `.gitignore` chỉ giảm commit mặc định, không bảo vệ file khỏi IDE/backup/AI assistant.
+Scan **tracked/untracked paths where authorized, Git history/LFS, test fixtures, generated docs, build reports, screenshots, and artifact stores**. `.gitignore` only limits default commits; it does not protect files from IDEs, backups, or AI assistants.
 
-### 20.3. Secrets cần quy trình khác PII
+### 20.3. Secrets follow a different workflow than PII
 
-Một API key/refresh token còn active bị tìm thấy trong CI artifact cần **incident/revoke/rotate/access review**, không chỉ tăng discovery KPI. Nếu scanner ghi raw secret vào ticket, chính scanner tạo thêm rủi ro.
+An active API key/refresh token found in a CI artifact requires **incident/revoke/rotate/access review**, not just incrementing a discovery KPI. If scanners write raw secrets into tickets, the scanner itself creates new risk.
 
 ### 20.4. Synthetic test fixtures
 
-Một file chứa chuỗi giống số thẻ/số định danh có thể là synthetic marker. Verify **provenance và non-live values**, không tự false-positive mọi fake data hoặc tự cho phép mọi artifact có tên “test” là sạch.
+A file holding card-like or ID-like strings may be a synthetic marker. Verify **provenance and non-live values** rather than flagging every fake fixture as a false positive or treating every artifact named "test" as clean.
 
-## 21. AI/RAG, SaaS, processors và third-party copies
+## 21. AI/RAG, SaaS, processors, and third-party copies
 
-AI và SaaS có khả năng tạo copies khó kiểm như **prompt traces, tool outputs, vector embeddings, cloud sync versions, support attachments và provider backups**.
+AI and SaaS proliferate hard-to-track copies such as **prompt traces, tool outputs, vector embeddings, cloud sync versions, support attachments, and provider backups**.
 
-### 21.1. AI model input là discovery surface
+### 21.1. AI model inputs as a discovery surface
 
-Một agent query tool trả `CustomerEntity` có cả email, phone, KYC reference, rồi gửi model. Có thể xem đây là **sensitive-in-AI-transfer finding**, dù source DB đã classified từ trước. Với KPI chính, source asset known không tính N mới, nhưng **new destination copy instance** được tính vào copy-discovery.
+An agent tool query returns `CustomerEntity` with email, phone, and KYC reference, then sends it to the model. This is a **sensitive-in-AI-transfer finding**, even if the source DB was already classified. For primary KPIs, a known source asset does not add to N, yet **new destination copy instances** count in copy-discovery.
 
-### 21.2. Embeddings chưa chắc anonymous
+### 21.2. Embeddings are not guaranteed anonymous
 
-Vector và associated chunks có thể liên kết tới source/customer; quy tắc discovery nên dựa **source lineage, linkability, derived category và destination controls**. Một detector regex trên floats không có matches không chứng minh vector store không sensitive.
+Vectors and associated chunks can link back to sources/customers; discovery rules must rely on **source lineage, linkability, derived categories, and destination controls**. Zero regex matches on float vectors do not prove a vector store is non-sensitive.
 
-### 21.3. Vendor observations và provider attestation
+### 21.3. Vendor observations and provider attestations
 
-External providers có thể chỉ cung cấp **API inventory, contract evidence, audit report, deletion acknowledgment**, không khả năng inspect bytes. Ghi **observed vs provider-attested vs unknown**, không gộp tất cả vào E content-inspected.
+External providers may supply only **API inventories, contract evidence, audit reports, and deletion acknowledgments**, without byte-level inspection. Record **observed vs provider-attested vs unknown**, never pooling everything into content-inspected E.
 
-### 21.4. Data residency và onward copies
+### 21.4. Data residency and onward copies
 
-Một SaaS region được chọn không tự kiểm được support access, control-plane logs hoặc cross-region backups. Sensitive discovery của bên thứ ba cần **recipient/account/tenant, categories, jurisdictions, subprocessors và retention**. Legal transfer review là workflow riêng, không suy compliance từ detection.
+Selecting a SaaS region does not automatically govern support access, control-plane logs, or cross-region backups. Third-party sensitive discovery requires **recipient/account/tenant, categories, jurisdictions, subprocessors, and retention**. Legal transfer review is a separate workflow; never infer compliance from detection.
 
-### 21.5. Không xâm phạm quyền riêng tư khi làm inventory
+### 21.5. Do not violate privacy while inventorying
 
-Scanning SaaS, người dùng/thiết bị, messages và AI logs phải đúng **authorization, contracts, employee/privacy policy và purpose**. Tránh thu dữ liệu cá nhân nguyên bản của nhân viên hoặc khách hàng vào dashboard để đo “số finding”.
+Scanning SaaS, users/devices, messages, and AI logs must obey **authorization, contracts, employee/privacy policies, and purpose**. Avoid pulling raw personal data of employees or customers into dashboards just to count "findings."
 
-## 22. Risk stratification và prioritization
+## 22. Risk stratification and prioritization
 
-Một sensitive asset được xác minh trong vùng dữ liệu đúng mục đích khác với credential live trong public object. Vì vậy reporting nên có **sensitivity, exposure và remediation** bên cạnh discovery rate.
+A verified sensitive asset stored for its approved purpose differs from a live credential in a public object. Therefore reporting must pair discovery rate with **sensitivity, exposure, and remediation**.
 
-### 22.1. Một mô hình triage minh họa
+### 22.1. Illustrative triage model
 
 Risk signals:
-- **Category/effective label**: identity evidence, live secrets, contact, inferred status.
-- **Location/purpose**: approved production DB, overbroad CI artifact, ticket screenshot, external model.
+- **Category/effective label**: identity evidence, live secrets, contacts, inferred status.
+- **Location/purpose**: approved production DB, overly broad CI artifact, ticket screenshot, external model.
 - **Access/reachability**: public, cross-tenant, broad internal, task-scoped.
-- **Copies/volume**: một file, entire DB dump, repeated events và backups.
+- **Copies/volume**: one file, entire DB dump, repeated events, and backups.
 - **Lifecycle**: active purpose, expired retention, data subject revocation, legal hold.
 - **Confidence**: verified vs candidate/unknown.
 
-Không biến một công thức score tùy chọn thành **kết luận vi phạm pháp luật**, cũng không để số matches (dễ trùng) che category high-risk.
+Do not turn an arbitrary score formula into a **legal violation ruling**, and do not let duplicate match counts overshadow high-risk categories.
 
-### 22.2. Verified critical findings cần ưu tiên
+### 22.2. Verified critical findings take priority
 
-Một newly discovered valid production secret trong public CI log có thể quan trọng hơn 1.000 email fields trong CRM hợp lệ. Dashboard nên cho **risk-based queue** và incident routing, không chỉ top-source theo match count.
+One newly discovered valid production secret in a public CI log can outweigh 1,000 email fields inside an authorized CRM. Dashboards should provide a **risk-based queue** and incident routing, not merely top sources by match count.
 
-### 22.3. Sampling high risk cần được báo
+### 22.3. High-risk targeting must be disclosed
 
-Nếu team tăng scan các nguồn rủi ro cao, discovery rate có thể tăng dù posture tốt hơn vì tìm được unknown copies. Báo **scan targeting strategy, change in risk mix, new source onboarding** để tránh punish detection.
+If a team increases scanning of high-risk sources, discovery rates can rise even as posture improves because unknown copies are uncovered. Report **scan targeting strategy, risk-mix shifts, and new source onboarding** to avoid punishing detection.
 
-### 22.4. Mục tiêu cuối là risk reduction
+### 22.4. The ultimate goal is risk reduction
 
-Đo **misplaced sensitive assets remediated, data minimized, secrets revoked, unauthorized shares closed, retention closed** bên cạnh số newly discovered. Discovery nhiều trong giai đoạn đầu là dấu hiệu visibility cải thiện, không nhất thiết rủi ro tăng.
+Measure **misplaced sensitive assets remediated, data minimized, secrets revoked, unauthorized shares closed, and retention closed** alongside newly discovered counts. Higher early discovery signals improved visibility, not necessarily rising risk.
 
-## 23. Policy-as-code cho Sensitive data discovery rate
+## 23. Policy-as-code for Sensitive data discovery rate
 
-Ví dụ YAML là **mô hình quản trị và tính chỉ số minh họa**. Không phải cấu hình sẵn dùng cho DLP, AWS Macie, Google Cloud DLP/Sensitive Data Protection, Purview, BigID, database scanner hoặc luật nào. Phải mapping field sang **actual data catalog, scan executors, validation workflows, metrics backend và privacy policies**.
+The YAML example is an **illustrative governance and metric-calculation model**. It is not out-of-the-box config for DLP, AWS Macie, Google Cloud DLP/Sensitive Data Protection, Purview, BigID, database scanners, or any regulation. Map fields to **actual data catalogs, scan executors, validation workflows, metrics backends, and privacy policies**.
 
 ~~~yaml
 policy_id: sensitive-data-discovery-rate-v3
@@ -861,32 +861,32 @@ governance:
   metric_changes_require_version_and-backfill-policy: true
 ~~~
 
-### 23.1. YAML chỉ có giá trị khi được triển khai
+### 23.1. YAML has value only when implemented
 
-Một registry ghi `scan_success.require` không tự khiến cloud connector kiểm đủ object versions. Cần **adapter validation, exact method checks, runtime observation and audit**, không lấy policy declaration làm bằng chứng 100% coverage.
+Writing `scan_success.require` in a registry does not make cloud connectors inspect all object versions. Require **adapter validation, exact method checks, runtime observation, and audits** rather than treating policy declarations as 100% coverage proof.
 
-### 23.2. Metric contracts versioning
+### 23.2. Versioning metric contracts
 
-Khi chuyển từ **unique files** sang **unique data assets** hoặc đổi cách tính “new” theo verification time, cần đổi metric version/series và có giải thích backfill. Không nối hai chuỗi tỷ lệ như thể cùng công thức.
+When changing from **unique files** to **unique data assets** or altering how "new" is attributed to verification time, change the metric version/series and document backfilling. Never splice two ratio series together as if using the same formula.
 
-### 23.3. Định nghĩa source-scope vẫn phải có owner
+### 23.3. Unowned assets in source-scope still belong
 
-Một dataset chứa personal data nhưng không có owner **không được tự loại khỏi U**. Nó là inventory governance issue, có thể vẫn được scan theo authorization; classification/ownership gap cần track riêng.
+A dataset holding personal data without an owner **must not be dropped from U**. It is an inventory governance issue that can still be scanned under authorization; track classification/ownership gaps separately.
 
-## 24. SQL minh họa: tạo tử số/mẫu số mà không lấy raw PII
+## 24. Illustrative SQL: computing numerator/denominator without pulling raw PII
 
-Ví dụ mô tả các bảng **metadata-only** đã được quản lý:
-- `eligible_asset_snapshot`: scope_version, window_ref, canonical_asset_safe_ref, in_scope, approved_exclusion, method requirement.
-- `scan_effective_observation`: asset_ref, window_ref, final scan_state, method/depth, observed_at, successful.
-- `classification_verification`: asset_ref, category, verified_at, first_verified_at, source_version, evidence_state.
-- `candidate_finding`: asset_ref, finding_ref, detector_ref, adjudication state.
+Examples reference governed **metadata-only** tables:
+- `eligible_asset_snapshot`: `scope_version`, `window_ref`, `canonical_asset_safe_ref`, `in_scope`, `approved_exclusion`, method requirements.
+- `scan_effective_observation`: `asset_ref`, `window_ref`, final `scan_state`, method/depth, `observed_at`, `successful`.
+- `classification_verification`: `asset_ref`, `category`, `verified_at`, `first_verified_at`, `source_version`, `evidence_state`.
+- `candidate_finding`: `asset_ref`, `finding_ref`, `detector_ref`, adjudication state.
 
-Đây là **schema giả định** và SQL dạng PostgreSQL minh họa, không chạy raw production scans.
+This is a **hypothetical schema** and illustrative PostgreSQL SQL; it does not run raw production scans.
 
-### 24.1. Mẫu số eligible và scanned
+### 24.1. Eligible and scanned denominator
 
 ~~~sql
--- Một row/asset/window đã được normalized và deduplicated.
+-- Normalized and deduplicated to one row per asset per window.
 WITH population AS (
     SELECT DISTINCT canonical_asset_safe_ref AS asset_ref
     FROM eligible_asset_snapshot
@@ -921,9 +921,9 @@ SELECT
     (SELECT COUNT(*) FROM newly_verified) AS new_sensitive_assets;
 ~~~
 
-**Quan trọng:** `first_verified_at` phải do trusted catalog xác lập, không phải timestamp của lần scan gần nhất. Query giả định verified entry có thuộc scope/source version được xét; hệ thống thực cần **as-of snapshots và version fencing**, tránh dùng state tương lai để restate báo cáo cũ ngoài quy ước.
+**Important:** `first_verified_at` must be established by the trusted catalog, not the latest scan timestamp. The query assumes verified entries match the evaluated scope/source version; real systems require **as-of snapshots and version fencing** so future state does not restate old reports outside convention.
 
-### 24.2. Tính tỷ lệ tránh divide-by-zero
+### 24.2. Computing ratios while guarding against divide-by-zero
 
 ~~~sql
 WITH counts AS (
@@ -942,9 +942,9 @@ SELECT
 FROM counts;
 ~~~
 
-Ở đây các bound parameters là **kết quả counts đáng tin từ query trước**, không do client tự cung cấp vào dashboard. `NULL` được hiển thị là **N/A**, không biến thành 0%.
+Bound parameters here are **trusted count outputs from the prior query**, never client-supplied dashboard inputs. `NULL` displays as **N/A**, never coerced to 0%.
 
-### 24.3. Phân tách FAILED/UNKNOWN
+### 24.3. Separating FAILED/UNKNOWN
 
 ~~~sql
 SELECT
@@ -957,11 +957,11 @@ GROUP BY final_scan_state
 ORDER BY final_scan_state;
 ~~~
 
-Nếu scan attempts có nhiều rows per asset, cần chọn **effective latest policy-valid observation** trước; không thể dùng count raw attempts. Và cần anti-join với population để hiển thị **UNATTEMPTED** assets không có observations.
+If scan attempts emit multiple rows per asset, select the **effective latest policy-valid observation** first rather than counting raw attempts. Also anti-join against `population` to display **UNATTEMPTED** assets lacking observations.
 
-## 25. Pseudocode: tính metrics ổn định và xử lý UNKNOWN
+## 25. Pseudocode: computing stable metrics and handling UNKNOWN
 
-Python-like pseudocode sử dụng services/interfaces giả định, không gọi dữ liệu production. Nó cố ý không đọc raw PII; dùng **catalog/scan metadata đã được bảo vệ**.
+Python-like pseudocode using hypothetical services/interfaces without calling production data. It intentionally never reads raw PII, using **protected catalog/scan metadata**.
 
 ~~~python
 def calculate_sensitive_discovery_metrics(window, scope_ref, services):
@@ -1042,75 +1042,75 @@ def calculate_sensitive_discovery_metrics(window, scope_ref, services):
     }
 ~~~
 
-### 25.1. Một nuance về candidate assets
+### 25.1. A nuance on candidate assets
 
-Trong pseudocode, `candidate_assets` bao gồm states còn **CANDIDATE/PENDING**, không tự chứa những findings đã chuyển sang VERIFIED nếu hệ thống chỉ giữ latest state. Với **candidate yield** đúng theo lịch sử, cần separate **ever_candidate_in_window** lineage hoặc immutable candidate event. Không lấy count hiện tại trên pending queue thay C.
+In the pseudocode, `candidate_assets` covers findings still in **CANDIDATE/PENDING**, so it misses findings that already transitioned to VERIFIED if the system keeps only latest state. For an accurate historical **candidate yield**, track `ever_candidate_in_window` lineage or immutable candidate events. Never use the current pending queue count as C.
 
-### 25.2. Định nghĩa N phải nhất quán
+### 25.2. Definition of N must be consistent
 
-Trong triển khai thật, `first_verified_sensitive_at` phải trả **first verification event được catalog lưu bền vững**; nếu asset đã verified từ tuần trước rồi reclassified trong tuần này, không tính N trừ khi contract có **new category** metric riêng.
+In real implementations, `first_verified_sensitive_at` must return the **first verification event durably stored by the catalog**; if an asset was verified last week and reclassified this week, do not count it in N unless the contract defines a separate **new category** metric.
 
-### 25.3. Không xóa unknown khỏi denominator
+### 25.3. Do not drop unknowns from the denominator
 
-Nếu 120 assets scan fail, chúng vẫn nằm `eligible_assets` U và trong **failed/unknown**, không giảm U. Nếu scanner không có read quyền với BYOD/private SaaS, có thể chỉ ghi asset **UNOBSERVABLE** và thực hiện governance theo authority, không tự nâng quyền để đạt KPI.
+If 120 assets fail scanning, they remain in `eligible_assets` U and **failed/unknown**, without shrinking U. If scanners lack read permission on BYOD/private SaaS, record the asset **UNOBSERVABLE** and govern per authority — never escalate privileges just to hit KPIs.
 
-### 25.4. Chỉ dùng code để hiểu logic
+### 25.4. Code illustrates logic only
 
-Pseudocode không xử lý concurrency, late events, source-version changes, dataset merges/splits, scope changes hoặc audit signatures; các điểm này cần **transactional snapshot, deterministic dedup, metric-event idempotency và correctness tests** trong production.
+This pseudocode omits concurrency, late events, source-version changes, dataset merges/splits, scope shifts, and audit signatures; production requires **transactional snapshots, deterministic dedup, metric-event idempotency, and correctness tests**.
 
-## 26. Dashboard: trả lời câu hỏi đúng trước khi làm biểu đồ
+## 26. Dashboards: answering the right questions before charting
 
-Dashboard discovery không nên chỉ có một đường SDDR. Một người quản lý cần trả lời: **chúng ta đang nhìn bao nhiêu phần của estate; phát hiện gì mới; có bao nhiêu finding thật; rủi ro ở đâu; ai sẽ xử lý; và đã giảm dữ liệu dư thừa như thế nào?**
+A discovery dashboard should not show only one SDDR curve. Leaders need to answer: **how much of the estate are we seeing; what is newly discovered; how many findings are real; where is the risk; who owns remediation; and how much redundant data was reduced?**
 
-### 26.1. Các chỉ số đặt cạnh nhau
+### 26.1. Metrics displayed side by side
 
-| Khung dashboard | Chỉ số | Câu hỏi |
+| Dashboard panel | Metrics | Question |
 | --- | --- | --- |
-| Scope | In-scope inventoried assets U, scope version | Mẫu số có bao gồm estate mới không? |
-| Observation | Successful E, failed F, unattempted I | Có khoảng trống nào bị che? |
-| Discovery | New verified N, SDDR N/E | Lần đầu tìm được bao nhiêu sensitive assets? |
-| Prevalence | V/E | Bao nhiêu tài sản inspected đã verified sensitive? |
-| Candidate quality | C/E, precision, benchmark recall | Scanner có tin cậy không? |
-| Triage | Critical/high/low by asset/location/purpose | Rủi ro nào cần ưu tiên? |
-| Remediation | New risk findings, resolved, verified, pending | Đã giảm exposure chưa? |
-| Age | Time-to-detect, time-to-verify, time-to-fix | Backlog có kéo dài? |
-| Lineage | Source vs new destination copies | Data đã bị sao chép đến đâu? |
-| Freshness | Last scan, stale assets, scanner health | Kết quả còn hiệu lực? |
-| External | Provider-attested vs observed/unknown | Có phần ngoài tầm nhìn? |
-| Business utility | Safe operations completed after minimization | Đã bảo vệ mà vẫn hoạt động? |
+| Scope | In-scope inventoried assets U, scope version | Does the denominator include new estates? |
+| Observation | Successful E, failed F, unattempted I | Are blind spots hidden? |
+| Discovery | New verified N, SDDR N/E | How many sensitive assets were newly found? |
+| Prevalence | V/E | How many inspected assets are verified sensitive? |
+| Candidate quality | C/E, precision, benchmark recall | Is the scanner trustworthy? |
+| Triage | Critical/high/low by asset/location/purpose | Which risks come first? |
+| Remediation | New risk findings, resolved, verified, pending | Has exposure dropped? |
+| Age | Time-to-detect, time-to-verify, time-to-fix | Is the backlog aging? |
+| Lineage | Source vs new destination copies | Where has data been copied? |
+| Freshness | Last scan, stale assets, scanner health | Are results still valid? |
+| External | Provider-attested vs observed/unknown | What sits out of sight? |
+| Business utility | Safe operations completed after minimization | Protected without breaking workflows? |
 
-### 26.2. Cohorts so sánh
+### 26.2. Comparable cohorts
 
-Phân tách theo **database, object store, log, CI, AI, SaaS, new vs existing asset, effective label, category và owner**. Không so thẳng “đội A SDDR 2% tốt hơn đội B 10%” nếu một đội quản tài liệu nhạy và đội khác chỉ hạ tầng tĩnh.
+Break down by **database, object store, log, CI, AI, SaaS, new vs existing asset, effective label, category, and owner**. Never compare "Team A's 2% SDDR is better than Team B's 10%" if one team manages sensitive documents and the other runs static infrastructure.
 
-### 26.3. Confidence và footnotes
+### 26.3. Confidence and footnotes
 
-Mỗi chart nên hiển thị **metric definition/version, scope version, unique counting unit, validation policy, coverage/freshness, sample/benchmark limitations**. Nếu N/E tăng vì scanner nhận diện PDF mới, chú thích **method-change effect**.
+Each chart should display **metric definition/version, scope version, unique counting unit, validation policy, coverage/freshness, and sample/benchmark limits**. If N/E spikes because scanners newly support PDFs, annotate **method-change effect**.
 
-### 26.4. Không xếp hạng nhân viên theo số detections
+### 26.4. Do not rank employees by detection counts
 
-Một developer chủ động báo copy nhạy ở CI sẽ khiến SDDR tăng; đó có thể là hành vi tốt. Hệ thống thưởng cho “ít detected PII” có thể kích thích không chạy scanner hoặc giấu assets. Đo **quality/response/controls** hơn là chỉ cạnh tranh số findings.
+A developer proactively reporting a sensitive CI copy raises SDDR — that is positive behavior. Systems rewarding "fewest PII detections" incentivize skipping scans or hiding assets. Measure **quality/response/controls** rather than competing on raw finding counts.
 
-## 27. Alert design và threshold có ngữ cảnh
+## 27. Alert design and context-aware thresholds
 
-Một tỷ lệ phát hiện 5% không có nghĩa tốt hay xấu nếu không biết baseline, coverage, source mix và category. Threshold tuyệt đối dùng chung dễ báo động sai.
+A 5% discovery rate is neither good nor bad without baseline, coverage, source mix, and category context. Universal absolute thresholds trigger false alarms.
 
-### 27.1. Các nhóm cảnh báo
+### 27.1. Alert categories
 
-1. **Critical content/location:** valid credential, identity evidence hoặc high-risk sensitive copy ở public/unapproved location.
-2. **Coverage regression:** scanner/connector mất quyền, số UNKNOWN tăng, freshness giảm.
-3. **Discovery spike:** N/E tăng bất thường trong cùng stratum với stable scope/method.
-4. **Quality regression:** false positive/negative rate và benchmark recall vượt giới hạn đã duyệt.
-5. **Validation backlog:** candidates pending lâu, high-risk findings chưa review.
-6. **Remediation stall:** verified sensitive assets ở wrong purpose/retention vẫn open.
-7. **Schema/feature change:** field mới, SaaS integration, AI tool route hoặc log schema làm phát sinh bản sao.
-8. **Unexpected drop:** N/E đột ngột giảm cùng thời điểm coverage, detector version hoặc permissions đổi.
+1. **Critical content/location:** valid credentials, identity evidence, or high-risk sensitive copies in public/unapproved locations.
+2. **Coverage regression:** scanner/connector lost permissions, UNKNOWN rose, freshness fell.
+3. **Discovery spike:** abnormal N/E surge within the same stratum under stable scope/methods.
+4. **Quality regression:** false positive/negative rates and benchmark recall breach approved bounds.
+5. **Validation backlog:** aging pending candidates, unreviewed high-risk findings.
+6. **Remediation stall:** verified sensitive assets in wrong purpose/retention remaining open.
+7. **Schema/feature changes:** new fields, SaaS integrations, AI tool routes, or log schemas spawning copies.
+8. **Unexpected drop:** N/E drops abruptly alongside coverage, detector version, or permission changes.
 
-### 27.2. Đặt trigger minh họa, không là chuẩn luật
+### 27.2. Set illustrative triggers, not legal standards
 
-Ví dụ team có thể review khi **coverage rơi từ 92% xuống 78%** hoặc new high-risk copies tăng mạnh theo cohort. Những ngưỡng này chỉ là **team-specific operational baselines**, cần calibrate bằng historical data, sample uncertainty, business seasonality và severity. Không áp máy móc cho mọi doanh nghiệp.
+For example, a team might review when **coverage falls from 92% to 78%** or new high-risk copies jump within a cohort. These thresholds are **team-specific operational baselines**, calibrated using historical data, sample uncertainty, seasonality, and severity — never mechanically applied to every enterprise.
 
-### 27.3. Alert payload tối thiểu
+### 27.3. Minimum alert payload
 
 ~~~json
 {
@@ -1131,432 +1131,432 @@ Ví dụ team có thể review khi **coverage rơi từ 92% xuống 78%** hoặc
 }
 ~~~
 
-Event ref có thể vẫn nhạy nếu join được với source; RBAC và retention cho monitoring evidence vẫn cần áp dụng.
+Event refs can remain sensitive if joinable to sources; enforce RBAC and retention on monitoring evidence.
 
-### 27.4. Không alert chỉ vì số match
+### 27.4. Never alert solely on match count
 
-Một large production CRM dataset có hàng triệu customer emails có thể đúng mục đích/đã kiểm soát. Một token live trong log public nguy hiểm hơn nhiều. Alert phải có **category+location+purpose+reachability+status**, không chỉ `sensitive_match_count`.
+A large production CRM dataset holding millions of customer emails may match purpose and controls. One live token in a public log is far riskier. Alerts require **category + location + purpose + reachability + status**, not just `sensitive_match_count`.
 
-## 28. Từ discovery sang remediation và data minimization
+## 28. From discovery to remediation and data minimization
 
-Discovery phải tạo công việc có **owner, scope và kết quả xác minh**. Nếu dừng ở finding count, chương trình chỉ xây một kho cảnh báo.
+Discovery must generate work with an **owner, scope, and verified outcome**. Stopping at finding counts only builds an alert warehouse.
 
-### 28.1. Các hành động theo tình huống
+### 28.1. Actions by scenario
 
-| Finding | Điều tra | Hành động có thể phù hợp |
+| Finding | Investigation | Potentially appropriate action |
 | --- | --- | --- |
-| Email trong CRM approved | Purpose/notice/retention/access | Register/monitor, không cần xóa tùy tiện |
-| Full phone trong status event | Recipient necessity, schema | Source-side projection/token |
-| Raw request body trong SIEM | Logging pipeline and vendor copy | Stop source logging, review retention |
-| Customer CSV trong CI | Fixture provenance/role/incident | Remove/restrict copy, synthetic fixtures |
-| Live API token trong repo | Credential issuer, usage, clones | Revoke/rotate, investigate copies |
-| Passport PDF trong shared drive | Owner, ACL, jurisdiction, hold | Restrict, relocate/dispose as authorized |
-| Sensitive RAG vector | Source, ACL, purpose, owner | Filter, retention/deletion linkage |
-| Old backup copy | DR schedule, key, hold | Govern lifecycle/restore; no auto purge |
-| External SaaS duplicate | Contract/recipient/region | Processor follow-up, no over-share |
-| Hash email labeled PUBLIC | Linkability/re-ID assessment | Reclassify and control access |
+| Email in approved CRM | Purpose/notice/retention/access | Register/monitor; do not delete arbitrarily |
+| Full phone in status event | Recipient necessity, schema | Source-side projection/tokenization |
+| Raw request body in SIEM | Logging pipeline and vendor copies | Stop source logging, review retention |
+| Customer CSV in CI | Fixture provenance/role/incident | Remove/restrict copy, use synthetic fixtures |
+| Live API token in repo | Credential issuer, usage, clones | Revoke/rotate, investigate copies |
+| Passport PDF in shared drive | Owner, ACL, jurisdiction, hold | Restrict, relocate/dispose as authorized |
+| Sensitive RAG vector | Source, ACL, purpose, owner | Filter, link retention/deletion |
+| Old backup copy | DR schedule, keys, holds | Govern lifecycle/restore; no auto-purge |
+| External SaaS duplicate | Contract/recipient/region | Processor follow-up, curb over-sharing |
+| Hashed email labeled PUBLIC | Linkability/re-ID assessment | Reclassify and restrict access |
 
-### 28.2. Không đồng nhất finding close với data disposition
+### 28.2. Do not equate finding closure with data disposition
 
-Một ticket đóng sau khi xác minh asset được phép giữ không phải xóa dữ liệu. Ngược lại xóa file từ source không chứng minh **backup, index, Git, vendor** đã xử lý. Dùng states **ALLOWED_CONTROLLED, REMEDIATED_VERIFIED_IN_SCOPE, RESTRICTED_PRESERVATION, PENDING_EXTERNAL, UNKNOWN_RESIDUAL**.
+Closing a ticket after verifying an asset is authorized for retention is not data deletion. Conversely, deleting a source file does not prove **backups, indexes, Git, or vendors** were handled. Use states **ALLOWED_CONTROLLED, REMEDIATED_VERIFIED_IN_SCOPE, RESTRICTED_PRESERVATION, PENDING_EXTERNAL, UNKNOWN_RESIDUAL**.
 
 ### 28.3. Source-side data minimization
 
-Nếu tìm thấy raw contact trong AI prompt, giải pháp tốt hơn chỉ có output redaction: giới hạn **tool query/projection ở nguồn** để model không nhận toàn profile. Nếu logs có SQL bind params, sửa logging tại source, không đợi SIEM lọc sau khi bytes đã chuyển.
+If raw contacts appear in AI prompts, a stronger fix than output redaction alone is limiting **tool queries/projections at the source** so models never receive full profiles. If logs carry SQL bind params, fix logging at the source instead of waiting for SIEM filtering after bytes leave.
 
 ### 28.4. Remediation measurement
 
-Theo dõi **number of newly verified risk findings → accepted actions → validated control changes → copy readback outcomes**, phân loại business allowed vs unapproved. Không dùng giảm N/E làm bằng chứng remediation; N/E có thể giảm vì hết assets mới.
+Track **newly verified risk findings → accepted actions → validated control changes → copy readback outcomes**, separating business-allowed from unapproved. Do not cite falling N/E as remediation proof; N/E can fall simply because fewer new assets appear.
 
-## 29. Detection latency, validation latency và remediation latency
+## 29. Detection latency, validation latency, and remediation latency
 
-Cần tách ít nhất ba khoảng thời gian:
-- **Time-to-discovery:** từ event tạo asset/copy hoặc first exposure đến first candidate observation (nếu trusted timestamp có).
-- **Time-to-verification:** từ first candidate đến verified classification/catalog persistence.
-- **Time-to-risk-closure:** từ verified risk finding đến validated control/remediation in scope.
+Separate at least three intervals:
+- **Time-to-discovery:** from asset/copy creation or first exposure to first candidate observation (when trusted timestamps exist).
+- **Time-to-verification:** from first candidate to verified classification/catalog persistence.
+- **Time-to-risk-closure:** from verified risk finding to validated control/remediation in scope.
 
-### 29.1. Đừng giả biết thời điểm bắt đầu
+### 29.1. Do not pretend to know start times
 
-Một object được tìm thấy hôm nay có thể được tạo ba năm trước nhưng storage metadata đã bị migrate; timestamp không đáng tin. Khi origin event không có provenance, `time_to_discover` là **UNKNOWN**, không điền 0 hay thời gian từ lần scan gần nhất.
+An object discovered today may have been created three years ago while storage metadata migrated; timestamps may be unreliable. When origin provenance is missing, `time_to_discover` is **UNKNOWN** — never fill 0 or time since last scan.
 
-### 29.2. SLO theo rủi ro
+### 29.2. Risk-based SLOs
 
-Secret live public có thể cần response nhanh; confidential approved archive có review cadence khác. SLO phải là **quy tắc vận hành được phê duyệt**, không được tuyên bố là hạn pháp lý chung; kết hợp category, location, accessibility, business impact.
+A public live secret demands rapid response; a confidential approved archive follows a different review cadence. SLOs are **approved operational rules**, never claimed as universal legal deadlines; combine category, location, accessibility, and business impact.
 
 ### 29.3. Long-tail latency
 
-Trung bình 1 ngày che 10% high-risk findings mất 60 ngày. Báo **median/P90/P95, unresolved backlog age, high-risk outliers**, và phân biệt data validation chờ con người với technical scanner downtime.
+A 1-day average can mask 10% of high-risk findings taking 60 days. Report **median/P90/P95, unresolved backlog age, and high-risk outliers**, separating human validation delays from scanner downtime.
 
-## 30. Impact của thay đổi scope, classifier và migration
+## 30. Impact of scope changes, classifiers, and migrations
 
-Time series SDDR có thể bị “gãy” khi chương trình discovery thay phương pháp. Cần versioning để người đọc không suy kết luận sai.
+An SDDR time series can "break" when discovery methods change. Versioning is required so readers do not draw false conclusions.
 
-### 30.1. Những thay đổi thường gây spike
+### 30.1. Changes that commonly cause spikes
 
-- Onboard một data lake chưa từng kiểm.
-- Bật OCR cho PDFs hoặc nhận dạng tiếng Việt tốt hơn.
-- Thêm source Kafka DLQ/AI prompt traces.
-- Thay **hash/PII detectors**, threshold hoặc field-level taxonomy.
-- Tăng scan coverage từ 50% lên 90%.
-- Review backlog hàng tháng trong cùng tuần.
-- Đổi canonical asset key khi migrate buckets/repositories.
-- Chuyển từ field-level sang asset-level counts.
-- Bổ sung external SaaS/new provider region.
+- Onboarding a previously unscanned data lake.
+- Enabling PDF OCR or improved Vietnamese recognition.
+- Adding Kafka DLQ/AI prompt traces as sources.
+- Changing **hash/PII detectors**, thresholds, or field-level taxonomies.
+- Raising scan coverage from 50% to 90%.
+- Clearing a monthly review backlog within one week.
+- Changing canonical asset keys during bucket/repo migrations.
+- Switching from field-level to asset-level counts.
+- Adding external SaaS or new provider regions.
 
 ### 30.2. Same-scope cohorts
 
-Báo **newly onboarded vs stable source cohort**. Ví dụ so SDDR của cùng 800 assets đã quét tuần trước và tuần này khác với tổng 1.200 assets khi vừa onboard 400 sources mới. Không vẽ một đường duy nhất rồi kết luận posture xấu đi.
+Report **newly onboarded vs stable source cohorts**. Comparing SDDR across the same 800 assets scanned last week and this week differs from 1,200 total assets after onboarding 400 new sources. Never draw one unbroken line and conclude posture worsened.
 
-### 30.3. Dual-run khi thay classifier
+### 30.3. Dual-run when changing classifiers
 
-Chạy **old/new detector trên synthetic benchmark và approved reference set**, ghi confusion matrix/coverage theo category, review added/missed findings trước rollout. Không silently thay rule rồi gọi sự thay đổi số phát hiện là data quality improvement.
+Run **old and new detectors on synthetic benchmarks and approved reference sets**, logging per-category confusion matrices/coverage and reviewing added/missed findings before rollout. Never silently swap rules and call a detection count shift "data quality improvement."
 
 ### 30.4. Backfill governance
 
-Nếu late validation được phép cập nhật kỳ quá khứ, dashboard phải báo **revision timestamp, old/new values, reason, metric version**. Một số tổ chức chọn immutable reporting snapshot; hai phương án đều được nhưng không trộn.
+If late validation is permitted to update past periods, dashboards must report **revision timestamps, old/new values, reasons, and metric versions**. Some organizations enforce immutable reporting snapshots; either approach works if never mixed.
 
-## 31. Bảo vệ quyền riêng tư của chính pipeline metrics
+## 31. Protecting the privacy of the metrics pipeline itself
 
-Discovery có thể trở thành điểm tập trung dữ liệu nhạy cảm nếu scanners thu mọi matches nguyên bản. Thiết kế **privacy by design** cho hệ thống đánh giá.
+Discovery can become a central sensitive-data store if scanners collect all raw matches. Apply **privacy by design** to the measurement system.
 
 ### 31.1. Data collection minimization
 
-Chỉ thu **asset/copy safe ref, source class, category/label, detector version, confidence, validation outcome, owner, observed time và action state**. Không cần lưu phone, passport, support text, credential hoặc model prompt trong metrics database.
+Collect only **safe asset/copy refs, source classes, categories/labels, detector versions, confidence, validation outcomes, owners, observed times, and action states**. Never store phones, passports, support text, credentials, or model prompts in the metrics database.
 
 ### 31.2. Least privilege
 
-Scanner dùng **metadata-only hoặc limited sample access theo source approval**. Validator thấy raw sensitive snippets (nếu thật cần) trong restricted enclave. Dashboard viewer không có quyền xem content hoặc download raw files.
+Scanners use **metadata-only or limited sample access per source approval**. Validators view raw sensitive snippets (only if strictly needed) inside a restricted enclave. Dashboard viewers cannot inspect content or download raw files.
 
-### 31.3. Safe references có thể vẫn linkable
+### 31.3. Safe references can still be linkable
 
-Một “opaque ID” nếu kết hợp với internal catalog có thể xác định customer/case; kiểm **IAM, audit, retention, join permissions** đối với register và dashboard. Không đưa safe IDs ra public analytics/export một cách tùy tiện.
+An "opaque ID" joined with an internal catalog can still identify customers/cases; enforce **IAM, auditing, retention, and join permissions** on registries and dashboards. Never expose safe IDs in public analytics/exports arbitrarily.
 
-### 31.4. Evidence retention và legal holds
+### 31.4. Evidence retention and legal holds
 
-Audit evidence cũng có lifecycle; một finding liên quan incident có thể được giữ theo scoped hold, nhưng không tự giữ toàn scanner match payload mãi. Tách **normal metric events** và **restricted case evidence**.
+Audit evidence also has a lifecycle; an incident-related finding may sit under a scoped hold, yet raw scanner match payloads must not live forever. Separate **normal metric events** from **restricted case evidence**.
 
 ### 31.5. Monitoring employees/BYOD
 
-Discovery trên developer laptops, messaging hay SaaS phải theo **approved device/employee privacy policies, legal basis và role permissions**. Không quét tùy tiện private devices hoặc lấy home-folder contents vì muốn tăng coverage. Ghi **scope limitations và alternative safeguards**.
+Discovery on developer laptops, messaging, or SaaS must comply with **approved device/employee privacy policies, legal basis, and role permissions**. Never scan private devices or pull home-folder contents indiscriminately just to raise coverage. Document **scope limitations and alternative safeguards**.
 
-## 32. False assurance, metric gaming và Goodhart-like effects
+## 32. False assurance, metric gaming, and Goodhart-like effects
 
-Khi một chỉ số trở thành mục tiêu duy nhất, hành vi có thể tối ưu **số báo cáo** thay vì thực sự giảm rủi ro.
+When one metric becomes the sole target, teams optimize **the reported number** instead of actual risk reduction.
 
-### 32.1. Các anti-pattern
+### 32.1. Anti-patterns
 
-| Anti-pattern | Cách tạo metric đẹp giả | Biện pháp |
+| Anti-pattern | How fake-good metrics arise | Countermeasure |
 | --- | --- | --- |
-| Giảm scope | Bỏ source khó quét | Scope registry + population denominator |
-| Tắt OCR | Ít findings hơn | Benchmark recall/unsupported formats |
-| Chỉ quét known-clean data | SDDR thấp | Risk-stratified source coverage |
-| Không review candidates | N verified thấp | Validation backlog/age |
-| Đếm matches thay assets | SDDR cao ảo | Canonical dedup |
-| Re-scan nhiều lần | Velocity cao ảo | New-to-catalog timestamp |
-| Reset asset IDs | Assets cũ thành new | Provenance/migration mapping |
-| Đổi label PUBLIC | Sensitive count giảm giả | Trusted owner validation |
-| Không khai báo third-party copy | 0 SaaS sensitive | Vendor/copy registry |
-| Tính UNKNOWN là negative | Prevalence đẹp | Explicit UNKNOWN buckets |
-| Đếm ACK là remediated | Closure cao giả | Per-store readback |
-| Chỉ đo false positives | Bỏ false negatives | Independent benchmark |
-| Đặt cutoff sau review campaign | Bỏ late verification | Fixed windows/revisions |
-| Quét nhiều low-risk files | Coverage tăng rỗng | Stratified coverage/risk priorities |
+| Shrinking scope | Drop hard-to-scan sources | Scope registry + population denominator |
+| Turning off OCR | Fewer findings | Benchmark recall/unsupported formats |
+| Scanning only known-clean data | Low SDDR | Risk-stratified source coverage |
+| Leaving candidates unreviewed | Low verified N | Validation backlog/age |
+| Counting matches instead of assets | Inflated SDDR | Canonical dedup |
+| Re-scanning frequently | Inflated velocity | New-to-catalog timestamp |
+| Resetting asset IDs | Old assets appear new | Provenance/migration mapping |
+| Flipping labels to PUBLIC | Sensitive count drops falsely | Trusted owner validation |
+| Omitting third-party copies | Zero SaaS sensitive findings | Vendor/copy registry |
+| Treating UNKNOWN as negative | Prettier prevalence | Explicit UNKNOWN buckets |
+| Counting ACK as remediated | Inflated closure | Per-store readback |
+| Measuring only false positives | Hides false negatives | Independent benchmarks |
+| Moving cutoff after review blitz | Skips late verification | Fixed windows/revisions |
+| Flooding low-risk file scans | Empty coverage growth | Stratified coverage/risk priorities |
 
-### 32.2. Governance metrics phải chống gaming
+### 32.2. Governance metrics must resist gaming
 
-Metric contract có **stable population snapshots, dedup keys, method completeness, independent QA và raw query audit**. Change to scope/exclusions được review; không tự đổi công thức theo business unit.
+Metric contracts require **stable population snapshots, dedup keys, method completeness, independent QA, and raw query audits**. Scope/exclusion changes require review; business units cannot alter formulas unilaterally.
 
-### 32.3. Một chỉ số tốt giúp hành động
+### 32.3. A good metric drives right action
 
-Định hướng đúng: **phát hiện đủ rộng, xác minh chính xác, giảm bản sao không cần và duy trì legitimate data use**. Không thúc đẩy team giấu PII đang xử lý hợp lệ hoặc xóa hồ sơ bị legal hold chỉ để KPI bằng 0.
+Proper incentives encourage **broad detection, accurate verification, fewer unnecessary copies, and sustaining legitimate data uses** — never hiding lawful PII processing or deleting records under legal hold just to hit zero.
 
-## 33. Ma trận kiểm thử âm/dương cho Sensitive data discovery rate
+## 33. Positive/negative test matrix for Sensitive data discovery rate
 
-Các test dùng **synthetic records/markers và isolated test stores**, không tạo thông tin cá nhân thật, live credentials hoặc gửi dữ liệu production sang detector bên ngoài.
+Tests use **synthetic records/markers and isolated test stores**, without creating real personal data, live credentials, or sending production data to external detectors.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 | --- | --- | --- |
-| T01 | E=0, N=0 | SDDR N/A, không 0% |
+| T01 | E=0, N=0 | SDDR N/A, not 0% |
 | T02 | U=0 | Coverage N/A, clarify scope |
-| T03 | 900 success / 1.200 eligible | Coverage 75% |
+| T03 | 900 success / 1,200 eligible | Coverage 75% |
 | T04 | 36 new / 900 success | New SDDR 4% |
 | T05 | 180 verified / 900 | Prevalence 20% |
-| T06 | 240 candidate / 900 | Candidate yield 26,7% |
-| T07 | Same asset scanned 10 lần | Count E một lần |
-| T08 | Same email có 40 regex matches trong file | Count asset once |
-| T09 | Regex và ML cùng detect same category | Asset/category dedup |
-| T10 | Asset verified tuần trước re-scan positive | Không tính N mới |
-| T11 | Known asset thêm category identity_document | New-category metric riêng |
-| T12 | Asset rename nhưng cùng lineage | Không sinh asset mới |
+| T06 | 240 candidate / 900 | Candidate yield 26.7% |
+| T07 | Same asset scanned 10 times | Count in E once |
+| T08 | Same email matches regex 40 times in file | Count asset once |
+| T09 | Regex and ML detect same category | Asset/category dedup |
+| T10 | Asset verified last week re-scans positive | Do not count as new N |
+| T11 | Known asset gains `identity_document` category | Separate new-category metric |
+| T12 | Asset renamed while keeping lineage | Does not spawn new asset |
 | T13 | Source DB known, new DLQ copy found | Copy discovery, not source-new |
-| T14 | Object version mới cùng lineage | Record copy instance riêng |
-| T15 | Scanner HTTP success nhưng metadata-only | Không content-success nếu contract yêu cầu content |
-| T16 | Scanner 403 permission | F/UNKNOWN, không E |
-| T17 | Encrypted file unsupported | F/UNKNOWN |
-| T18 | OCR output empty vì decode fail | UNKNOWN, not clean |
+| T14 | New object version with same lineage | Record separate copy instance |
+| T15 | Scanner HTTP success yet metadata-only | Not content-success if contract requires content |
+| T16 | Scanner 403 permission error | F/UNKNOWN, not E |
+| T17 | Encrypted unsupported file | F/UNKNOWN |
+| T18 | Empty OCR output due to decode failure | UNKNOWN, not clean |
 | T19 | Large file truncated without reporting | Scan incomplete |
-| T20 | Scan stale ngoài freshness window | Không tính E current |
-| T21 | Eligible asset never attempted | I denominator coverage |
-| T22 | Asset excluded không owner approval | Remains in scope |
-| T23 | New inventory source uncovered | U tăng, version scope |
-| T24 | Out-of-scope asset truly exempt with evidence | Separate approved exclusion |
-| T25 | Finding candidate pending | Không tính verified N |
+| T20 | Scan stale past freshness window | Excluded from current E |
+| T21 | Eligible asset never attempted | I in coverage denominator |
+| T22 | Asset excluded without owner approval | Remains in scope |
+| T23 | New inventory source uncovered | U grows, version scope |
+| T24 | Out-of-scope asset genuinely exempt with evidence | Separate approved exclusion |
+| T25 | Candidate finding pending | Excluded from verified N |
 | T26 | Reviewer rejects candidate | False positive, not N |
-| T27 | Finding verified but catalog write failed | Pending catalog, no persisted new N |
-| T28 | Late review tuần sau | Attribution consistent with verification window |
+| T27 | Finding verified yet catalog write failed | Pending catalog, no persisted N |
+| T28 | Late review next week | Attribution consistent with verification window |
 | T29 | Late event backfill | Versioned/report revision |
-| T30 | Entity NER false positive on fictional name | Calibration and review |
-| T31 | Real sensitive free-text missed by regex | Benchmark FN |
-| T32 | Scanner recall tested only known positives | Benchmark invalid |
-| T33 | Precision calculated on high-confidence subset only | Report selection bias |
+| T30 | NER false positive on fictional name | Calibration and review |
+| T31 | Real sensitive free text missed by regex | Benchmark FN |
+| T32 | Scanner recall tested only on known positives | Invalid benchmark |
+| T33 | Precision computed on high-confidence subset only | Report selection bias |
 | T34 | Two reviewers disagree | Pending adjudication |
 | T35 | Positive detector drift after model update | Version/benchmark alert |
 | T36 | Nested JSON sensitive field | Inspection depth test |
 | T37 | Unknown Protobuf field forwarded in event | Schema/copy discovery |
 | T38 | Logs contain fake email marker | Validate synthetic provenance |
 | T39 | Logs contain valid token pattern in test fixture | Test-only marker vs live secret distinction |
-| T40 | Live credential in real CI artifact | Incident+rotate, not metric only |
-| T41 | Hash(email) used as anonymous label | Reidentification review |
-| T42 | Vector chunk with source record PII | Classify derived copy |
-| T43 | AI tool prompt contains unnecessary CustomerEntity | Finding on AI-transfer copy |
-| T44 | Vendor provider attests copy without direct scan | Distinct attested state |
+| T40 | Live credential in real CI artifact | Incident + rotate, not metric only |
+| T41 | `Hash(email)` labeled anonymous | Re-identification review |
+| T42 | Vector chunk holds source record PII | Classify derived copy |
+| T43 | AI tool prompt holds unnecessary `CustomerEntity` | Finding on AI-transfer copy |
+| T44 | Vendor attests copy without direct scan | Distinct attested state |
 | T45 | Cloud bucket full of old noncurrent versions | Copy-level coverage |
 | T46 | Scanner ignores backup archive | Inventory gap |
 | T47 | Staging contains production dump renamed sample | Content/provenance detection |
-| T48 | BYOD unsupported/not authorized for scan | Govern scope/unknown, no intrusion |
+| T48 | BYOD unsupported/unauthorized for scan | Govern scope/unknown, no intrusion |
 | T49 | Scanner logs raw matched password | Security/privacy failure |
-| T50 | Dashboard shows direct phone in drill-down | RBAC/minimization failure |
-| T51 | Scan from wrong tenant incorrectly joins IDs | Deny/segregation test |
-| T52 | Denominator changed from fields to files mid-series | Metric version change required |
+| T50 | Dashboard exposes direct phone on drill-down | RBAC/minimization failure |
+| T51 | Scan from wrong tenant falsely joins IDs | Deny/segregation test |
+| T52 | Denominator shifted from fields to files mid-series | Metric version change required |
 | T53 | Week with 400 new source onboardings | Cohort annotations |
-| T54 | Detector threshold change lowers matches | Quality comparison needed |
-| T55 | False negative risk in image OCR language | Stratified benchmark |
-| T56 | Metrics freshness drops but SDDR falls | Coverage warning, not celebratory |
+| T54 | Detector threshold change reduces matches | Quality comparison required |
+| T55 | False-negative risk in image OCR language | Stratified benchmark |
+| T56 | Metrics freshness drops while SDDR falls | Coverage warning, not celebration |
 | T57 | Retention-expired copies discovered | Remediation/hold review |
-| T58 | Correctly held sensitive evidence found | Approved preservation not automatic violation |
-| T59 | Source deleted but search copy persists | Copy discovery/reconciliation |
-| T60 | Data owner verifies no sensitive in synthetic fixture | Reviewed true negative |
+| T58 | Properly held sensitive evidence found | Approved preservation ≠ violation |
+| T59 | Source deleted while search copy persists | Copy discovery/reconciliation |
+| T60 | Data owner verifies no sensitive data in synthetic fixture | Reviewed true negative |
 | T61 | New verified secret in public repository | Critical action |
 | T62 | Customer contact in properly authorized CRM | Register and monitor, not blanket delete |
-| T63 | Unknown asset missing owner, scan success | Finding remains owner governance issue |
-| T64 | Deleted/remote copies exist outside scan reach | Unknown residual and coverage |
-| T65 | Active remediation closes access but raw backup remains | Partial scope, not fully disposed |
-| T66 | Dataset aggregate small cohort leaks health status | Contextual sensitive finding |
+| T63 | Unknown asset missing owner, scan succeeds | Finding remains owner governance issue |
+| T64 | Deleted/remote copies exist beyond scan reach | Unknown residual and coverage |
+| T65 | Active remediation closes access while raw backup remains | Partial scope, not fully disposed |
+| T66 | Small-cohort aggregate leaks health status | Contextual sensitive finding |
 | T67 | Retry job duplicates same finding event | Idempotent catalog write |
 | T68 | Partial validation queue failure | Pending and retry without double-count |
-| T69 | Data with special-category context misclassified as generic text | Semantic review |
+| T69 | Special-category data misclassified as generic text | Semantic review |
 | T70 | Benchmark from independent labeled synthetic cases | Positive reproducible QA |
-| T71 | Verified scan with clean synthetic data | E success, no candidate |
-| T72 | Verified sensitive data with approved owner/purpose | V includes, risk allowed |
+| T71 | Verified scan on clean synthetic data | E succeeds, no candidate |
+| T72 | Verified sensitive data with approved owner/purpose | Included in V, risk allowed |
 | T73 | Complete endpoint scan finds unknown shadow export | New copy discovery |
 | T74 | Remediation verified via store readback | Proper close status |
 | T75 | Remediation ACK only | Pending state |
 | T76 | Policy exclusion expires | Asset returns to eligible U |
 | T77 | Duplicate bucket aliased by two connectors | Canonical asset dedup |
-| T78 | Incremental scan misses historical old objects | Method/age coverage caveat |
-| T79 | Dashboard says 100% coverage with 200 unscanned | FAIL |
+| T78 | Incremental scan misses older historical objects | Method/age coverage caveat |
+| T79 | Dashboard reports 100% coverage with 200 unscanned | FAIL |
 | T80 | Risk-weighted critical findings prioritized over raw match counts | Positive action quality |
 
-### 33.1. Benchmark fixtures cần bao phủ
+### 33.1. What benchmark fixtures must cover
 
-Structured, nested JSON, SQL BLOB, OCR PDFs, Unicode tiếng Việt, rotated images, broker headers, source-code secrets, JWT-like synthetic strings, model prompts, small-group aggregates, hashed IDs, unreadable archives và multiple tenants. Không dùng valid production secrets trong test.
+Structured data, nested JSON, SQL BLOBs, OCR PDFs, Vietnamese Unicode, rotated images, broker headers, source-code secrets, synthetic JWT-like strings, model prompts, small-group aggregates, hashed IDs, unreadable archives, and multiple tenants. Never use valid production secrets in tests.
 
-### 33.2. Test metric correctness khác detector correctness
+### 33.2. Testing metric correctness differs from testing detector correctness
 
-Một scanner bắt email tốt nhưng **dedup sai hoặc đặt denominator sai** có thể tạo SDDR sai. Test riêng:
-- **Detection quality** trên independent benchmark.
-- **Metric aggregation** trên fabricated metadata populations.
-- **Lifecycle/idempotency** với late events, re-scan, version change.
-- **Governance** với scope exclusions, failed connectors, unknown assets.
-- **Privacy** với no raw PII in logs/dashboard.
+A scanner catching emails accurately can still yield wrong SDDR due to **broken dedup or wrong denominators**. Test independently:
+- **Detection quality** on an independent benchmark.
+- **Metric aggregation** on fabricated metadata populations.
+- **Lifecycle/idempotency** with late events, re-scans, and version changes.
+- **Governance** with scope exclusions, failed connectors, and unknown assets.
+- **Privacy** with no raw PII in logs/dashboards.
 
-### 33.3. Positive tests chứng minh operational utility
+### 33.3. Positive tests proving operational utility
 
-Scanner tìm đúng source/copy, owner xác nhận category, business purpose phù hợp, policies được áp và metrics không tạo false incident. Một remediation loại raw payload khỏi event vẫn giữ **status-only integration đúng chức năng**, kèm đo copy reduction.
+Scanners identify the right source/copy, owners confirm categories, business purposes match, policies apply, and metrics trigger no false incidents. A remediation removing raw payloads from events preserves **functional status-only integration** alongside measured copy reduction.
 
-## 34. Công thức KPI bổ trợ cho chương Metrics
+## 34. Complementary KPI formulas for the Metrics chapter
 
-Không một tỷ lệ đơn lẻ bao phủ **inventory, detection, quality, prioritization và remediation**. Hệ thống nên có bộ chỉ số hỗ trợ, với **labeled units**.
+No single ratio covers **inventory, detection, quality, prioritization, and remediation**. Systems need a suite of supporting indicators with **explicitly labeled units**.
 
-| KPI | Formula/measurement | Đọc đúng |
+| KPI | Formula/measurement | Correct reading |
 | --- | --- | --- |
 | New verified asset SDDR | N/E | New-to-catalog per successful scan |
-| Sensitive prevalence inspected | V/E | Known+new sensitive among inspected |
+| Sensitive prevalence inspected | V/E | Known + new sensitive among inspected |
 | Scan coverage | E/U | Inspection scope, not recall |
 | Unobserved/failed share | (F+I)/U | Coverage gap |
 | Candidate yield | C/E | Suspicion only |
 | Validation throughput | Reviewed findings / period | Review capacity |
 | Validation backlog | Pending findings by age | Delayed truth |
-| Review precision | TP / reviewed candidates | Depends sampling |
+| Review precision | TP / reviewed candidates | Sampling-dependent |
 | Benchmark recall | Detected positives / independent positives | Benchmark-specific |
-| Time to discovery | Candidate at - verified asset created at | Requires trustworthy anchor |
-| Time to verification | Verified at - candidate at | Backlog |
+| Time to discovery | Candidate at − verified asset created at | Requires trustworthy anchor |
+| Time to verification | Verified at − candidate at | Backlog |
 | New critical copies | High-risk new sensitive copy instances / window | Risk emergence |
 | Copy ownership coverage | Tracked sensitive copies with owner / discovered copies | Governance |
 | Label completeness | Verified labels / eligible data assets | Classification maturity |
 | Category drift | Newly detected categories in known assets / stable cohort | Schema/purpose change |
 | Sensitive-in-logs share | Verified unsafe log assets / inspected log assets | Misplacement |
-| Remediation verified rate | Verified closed high-risk findings / due high-risk findings | Only scoped evidence |
+| Remediation verified rate | Verified closed high-risk findings / due high-risk findings | Scoped evidence only |
 | Post-expiry exposure | Verified assets accessible after approved end | Lifecycle risk |
 | Provider blind spots | Unknown external copy paths / inventoried external paths | Visibility limits |
 | Detection cost | Compute/worker time per effective scan | Operational efficiency |
 | Data minimization value | Fields/bytes removed in approved paths | Not legal compliance alone |
 
-### 34.1. Cần phân biệt metric units
+### 34.1. Metric units must be kept distinct
 
-`F+I` ở bảng là **unique assets trạng thái failed/unattempted không chồng nhau**, không là số scan jobs. `Time to discovery` chỉ tính khi **source creation/event time trusted**. Với metric không đủ dữ liệu, trả **N/A/UNKNOWN** chứ không mặc định 0.
+`F+I` in the table denotes **disjoint unique assets in failed/unattempted states**, not scan job counts. `Time to discovery` is computed only when **source creation/event timestamps are trusted**. When data is insufficient, return **N/A/UNKNOWN** rather than defaulting to 0.
 
-### 34.2. Risk-weighted aggregation có hạn chế
+### 34.2. Risk-weighted aggregation has limits
 
-Có thể dựng weighted indicators theo severity/risk, nhưng phải công khai **weights và policy version**; không biến trọng số chủ quan thành khách quan hoặc che high-risk individual findings trong average.
+Weighted indicators can reflect severity/risk, provided **weights and policy versions** are disclosed; never treat subjective weights as objective truth or bury critical individual findings inside averages.
 
-### 34.3. Leading và lagging indicators
+### 34.3. Leading and lagging indicators
 
-**Leading:** inventory completeness, scan coverage/freshness, validation capacity, source contract tests. **Lagging:** verified risky copies, actual exposures, post-expiry access, remediation closure. Hai nhóm cần đi cùng nhau, tránh KPI chỉ đo hoạt động scanner.
+**Leading:** inventory completeness, scan coverage/freshness, validation capacity, source contract tests. **Lagging:** verified risky copies, actual exposures, post-expiry access, remediation closure. Both belong together, avoiding KPIs that measure scanner activity alone.
 
-## 35. Governance: ai sở hữu định nghĩa và kết quả metrics?
+## 35. Governance: who owns metric definitions and outcomes?
 
-Một metrics program cần phân tách **người định nghĩa data asset, người phát hiện, người xác minh, người quyết định xử lý và người đánh giá kết quả**. Không giao hết cho scanner vendor rồi xem số liệu là ground truth.
+A metrics program must separate **who defines data assets, who detects, who verifies, who decides remediation, and who evaluates results**. Never hand everything to a scanner vendor and treat its numbers as ground truth.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Data owner** | Xác định purpose, sensitivity category, necessity và control action |
-| **Data steward** | Inventory, asset canonical IDs, lineage, labels, unknown ownership |
+| **Data owner** | Defines purpose, sensitivity category, necessity, and control actions |
+| **Data steward** | Inventory, canonical asset IDs, lineage, labels, unknown ownership |
 | **Security/DLP team** | Detector strategy, high-risk findings, incident escalation |
 | **Privacy/Legal/Records** | Processing constraints, sensitive categories, lawful retention/rights |
 | **Data platform/DBA** | Source catalogs, schema discovery, inspection performance, replicas |
 | **Cloud/Platform** | Asset inventory, accounts/regions, IAM/connector coverage |
-| **SRE/Monitoring** | Scanner health/freshness, events, dashboard/SLO và pipeline resilience |
+| **SRE/Monitoring** | Scanner health/freshness, events, dashboards/SLOs, pipeline resilience |
 | **Engineering/API owners** | Source-side projection/masking, logs, events, unit tests |
 | **Analytics/AI owners** | Warehouse, feature data, model prompts/embeddings, tool outputs |
-| **Vendor management** | SaaS/processor inventory, subprocessors, evidence and contract changes |
+| **Vendor management** | SaaS/processor inventory, subprocessors, evidence, contract changes |
 | **CI/Developer security** | Repo/secret/test-artifact discovery, synthetic data paths |
 | **QA/Independent assessor** | Benchmark ground truth, sampling, confusion matrix, metric correctness |
 | **Incident response** | Credential revoke/rotate, sensitive exposure containment, post-incident evidence |
-| **Metric owner** | Stable formula, denominator, scope version, release/change notes |
+| **Metric owner** | Stable formulas, denominators, scope versions, release/change notes |
 
-### 35.1. Quy tắc thay đổi metric contract
+### 35.1. Rules for changing metric contracts
 
-Một thay đổi **asset granularity, dedup key, validation threshold, scan success criteria, new-to-catalog definition hoặc time attribution** phải có **review, version, comparison và dashboard annotation**. Không âm thầm sửa công thức để so số với quý trước.
+Any change to **asset granularity, dedup keys, validation thresholds, scan success criteria, new-to-catalog definitions, or time attribution** requires **review, versioning, comparison, and dashboard annotations**. Never silently edit formulas to compare against prior quarters.
 
-### 35.2. Human review không là rào cản vô hạn
+### 35.2. Human review must not become an infinite bottleneck
 
-Thiết kế **auto-verified** chỉ cho nguồn/format/detector có approved validation evidence; cases rủi ro/ambiguous qua review. Đo **review capacity, backlog, quality và time-to-verify**, dùng priority để không chặn cả business vì mọi candidate cần manual sign-off.
+Configure **auto-verified** only for sources/formats/detectors with approved validation evidence; route risky/ambiguous cases to review. Measure **review capacity, backlog, quality, and time-to-verify**, prioritizing so business isn't blocked by requiring manual sign-off on every candidate.
 
-### 35.3. Ownership của UNKNOWN
+### 35.3. Ownership of UNKNOWN
 
-Một encrypted ZIP hoặc unsupported SaaS data không có scan result phải có **asset owner và remediation path** (supported inspection, safe migration, restrict or approved exception). Không dùng UNKNOWN vô thời hạn như trạng thái thụ động.
+An encrypted ZIP or unsupported SaaS dataset lacking scan results must have an **asset owner and remediation path** (supported inspection, safe migration, restriction, or approved exception). Never treat UNKNOWN as a passive permanent state.
 
 ### 35.4. Change triggers
 
-- New **source, cloud account, region, vendor, AI feature, model provider/tenant**.
-- Schema mới, type mới, thêm **free-text, image, nested field, token**.
-- Detector/ML/OCR threshold hoặc model version đổi.
-- Scope/version, sampling method, scan cadence, evidence standard đổi.
-- New **retention, legal hold, deletion, third-party transfer** workflow.
-- Audit phát hiện false negative/false positive category nghiêm trọng.
-- New copy path xuất hiện trong **API, Kafka, logs, CI, vector/warehouse**.
-- Scanner loss of permission, unsupported format hoặc significant coverage drop.
+- New **sources, cloud accounts, regions, vendors, AI features, model providers/tenants**.
+- New schemas, new types, added **free text, images, nested fields, tokens**.
+- Changes to detector/ML/OCR thresholds or model versions.
+- Changes to scope/version, sampling methods, scan cadence, or evidence standards.
+- New **retention, legal hold, deletion, or third-party transfer** workflows.
+- Audits uncovering critical false negatives/false positives in a category.
+- New copy paths emerging in **APIs, Kafka, logs, CI, or vector/warehouse stores**.
+- Scanner permission loss, unsupported formats, or significant coverage drops.
 
-### 35.5. Chấm dứt quyền và retention của chính metric store
+### 35.5. Access termination and retention of the metrics store
 
-Khi một reviewer rời team, revoke quyền xem classified asset evidence. Registry/metric events giữ theo **approved security/privacy audit purpose**, không giữ raw findings vĩnh viễn; các case legal hold có scope riêng.
+When a reviewer leaves a team, revoke access to classified asset evidence. Retain registry/metric events per **approved security/privacy audit purpose**, not storing raw findings forever; legal-hold cases carry separate scope.
 
-## 36. Kế hoạch triển khai từng giai đoạn
+## 36. Phased implementation plan
 
-### 36.1. Giai đoạn 1 — Define và inventory
+### 36.1. Phase 1 — Define and inventory
 
-1. Chốt **canonical asset unit** và secondary copy unit.
-2. Định nghĩa **sensitive categories/labels** cùng owners.
-3. Tạo **scope snapshot U** từ nhiều nguồn: DB, cloud, SaaS, broker, AI, CI, backups.
-4. Ghi **approved exclusions** riêng, không exclude failed/unknown.
-5. Chọn **new-to-catalog first verification** làm numerator N.
-6. Thiết lập **time window, freshness contract, method depth và metric version**.
-7. Xây **safe metadata schema và provenance IDs** trước khi scan content.
-8. Thử population/dedup correctness bằng synthetic assets.
+1. Lock the **canonical asset unit** and secondary copy unit.
+2. Define **sensitive categories/labels** with owners.
+3. Build **scope snapshot U** from multiple sources: DBs, cloud, SaaS, brokers, AI, CI, backups.
+4. Track **approved exclusions** separately, never excluding failed/unknown items.
+5. Select **new-to-catalog first verification** as numerator N.
+6. Establish **time windows, freshness contracts, method depths, and metric versions**.
+7. Build **safe metadata schemas and provenance IDs** before scanning content.
+8. Test population/dedup correctness using synthetic assets.
 
-### 36.2. Giai đoạn 2 — Scan visibility
+### 36.2. Phase 2 — Scan visibility
 
-1. Bắt đầu bằng **source/schema metadata** và high-risk store groups.
-2. Bổ sung **approved sampled content scanning** cho relevant formats.
-3. Chạy connectors với **least privilege, per-source rate limit và no raw logs**.
-4. Ghi **SUCCESS/FAILED/UNKNOWN/UNATTEMPTED** theo canonical asset.
-5. Chú thích **inspection depth** để không gọi metadata-only là complete content scan.
-6. Duy trì **sensor health, last observation, account/region coverage**.
-7. Chạy **independent benchmark** theo categories và source stratum.
-8. Báo coverage thật, không thiết kế dashboard chỉ hiển thị green assets.
+1. Start with **source/schema metadata** and high-risk store groups.
+2. Add **approved sampled content scanning** for relevant formats.
+3. Run connectors with **least privilege, per-source rate limits, and no raw logs**.
+4. Record **SUCCESS/FAILED/UNKNOWN/UNATTEMPTED** per canonical asset.
+5. Annotate **inspection depth** so metadata-only scans are not called full content scans.
+6. Maintain **sensor health, last observation, and account/region coverage**.
+7. Run **independent benchmarks** by category and source stratum.
+8. Report true coverage; avoid designing dashboards that display only green assets.
 
-### 36.3. Giai đoạn 3 — Validate và catalog
+### 36.3. Phase 3 — Validate and catalog
 
-1. Normalize candidates/asset/category, dedup multiple detectors.
-2. Dùng **automatic approved validation hoặc restricted human review** tùy risk.
-3. Ghi **verified categories/labels, first_verified_at, catalog version** bền vững.
-4. Tách **new source asset** và **new downstream copy**.
-5. Giữ **pending and false positive** riêng, đo review lag.
-6. Kiểm false negatives trên synthetic benchmark và controlled reference set.
-7. Kết nối findings với **purpose/access/retention/recipient**.
-8. Thử late-review, retry/idempotency, rename/move/version migration.
+1. Normalize candidates by asset/category, deduplicating across detectors.
+2. Apply **approved automated validation or restricted human review** based on risk.
+3. Persist **verified categories/labels, `first_verified_at`, and catalog versions** durably.
+4. Separate **new source assets** from **new downstream copies**.
+5. Keep **pending and false positives** separate, tracking review lag.
+6. Check false negatives on synthetic benchmarks and controlled reference sets.
+7. Connect findings to **purpose/access/retention/recipients**.
+8. Test late reviews, retries/idempotency, and rename/move/version migrations.
 
-### 36.4. Giai đoạn 4 — Remediate và chứng minh tác động
+### 36.4. Phase 4 — Remediate and prove impact
 
-1. Với **authorized sensitive data**, register/label, giữ normal business flow.
-2. Với **misplaced data**, hạn quyền chia sẻ, source-side minimization.
-3. Với **active secrets**, assess revoke/rotate và clone/copy exposure.
-4. Với **sensitive logs/CI/AI**, loại raw fields tại source, thay synthetic fixtures.
-5. Với **retention/erasure**, propagate to derived copies/backups/vendors theo policy.
-6. Dùng **per-copy readback/attestation** và report verified/pending/unknown.
-7. Đo **critical risk findings closed, copy count reduced, post-expiry exposure**.
-8. Kiểm positive business tests để tránh shadow workarounds.
+1. For **authorized sensitive data**, register/label and preserve normal business flows.
+2. For **misplaced data**, restrict sharing and apply source-side minimization.
+3. For **active secrets**, assess revoke/rotate and clone/copy exposure.
+4. For **sensitive logs/CI/AI**, strip raw fields at the source and substitute synthetic fixtures.
+5. For **retention/erasure**, propagate to derived copies/backups/vendors per policy.
+6. Use **per-copy readbacks/attestations** and report verified/pending/unknown.
+7. Measure **critical risk findings closed, copy count reduced, and post-expiry exposure**.
+8. Run positive business tests to prevent shadow workarounds.
 
-### 36.5. Giai đoạn 5 — Continuous assurance
+### 36.5. Phase 5 — Continuous assurance
 
-1. Tự động review khi new sources, schemas, regions, SaaS/AI routes đổi.
-2. Theo dõi **stable cohorts** song song newly onboarded assets.
-3. So scanner versions bằng **dual-run/benchmark** trước rollout.
-4. Audit **denominators, exclusions, stale scans, unowned assets, duplicated events**.
-5. Định kỳ refresh retention/DSAR/source-to-copy lineage.
-6. Công khai **coverage, precision/recall limitations, backlog và unknowns**.
-7. Review cả **operational cost, privacy impact và developer/business utility**.
-8. Đánh giá lại risk-based thresholds và KPI incentives.
+1. Trigger reviews automatically when new sources, schemas, regions, or SaaS/AI routes change.
+2. Track **stable cohorts** alongside newly onboarded assets.
+3. Compare scanner versions via **dual-runs/benchmarks** before rollout.
+4. Audit **denominators, exclusions, stale scans, unowned assets, and duplicate events**.
+5. Periodically refresh retention/DSAR/source-to-copy lineage.
+6. Publish **coverage, precision/recall limits, backlogs, and unknowns**.
+7. Review **operational cost, privacy impact, and developer/business utility**.
+8. Reassess risk-based thresholds and KPI incentives.
 
-### 36.6. Rollback khi detector mới lỗi
+### 36.6. Rollback when a new detector misfires
 
-Nếu classifier v4 tạo quá nhiều false positives, có thể rollback threshold/version hoặc chuyển về **manual review cho high-risk**. Không tắt toàn bộ DLP/scan rồi báo “no sensitive discovered”. Ghi **rollback window, affected cohorts, shadow counts và re-scan plan**.
+If classifier v4 floods false positives, roll back thresholds/versions or route **high-risk items to manual review**. Never shut down all DLP/scanning and report "no sensitive data discovered." Document **rollback windows, affected cohorts, shadow counts, and re-scan plans**.
 
-## 37. Case study: phát hiện PII mới trong logs, AI và bản sao dữ liệu
+## 37. Case study: discovering new PII in logs, AI, and data copies
 
-### 37.1. Bối cảnh
+### 37.1. Context
 
-Một nền tảng đặt hàng có **Spring Boot API, PostgreSQL, Kafka, Redis, object storage, CI, warehouse, AI Support và CRM SaaS**. Trước đây data inventory chỉ biết các bảng customer/order trong PostgreSQL. Một chương trình discovery mới kết nối thêm **HTTP logs, Kafka DLQ, CI artifacts, vector store và SaaS file exports**.
+An ordering platform runs **Spring Boot APIs, PostgreSQL, Kafka, Redis, object storage, CI, a warehouse, AI Support, and a CRM SaaS**. Previously, the data inventory knew only about customer/order tables in PostgreSQL. A new discovery program connects **HTTP logs, Kafka DLQs, CI artifacts, a vector store, and SaaS file exports**.
 
-Team thấy SDDR tăng nhanh và trưởng nhóm lo “dữ liệu nhạy cảm trong hệ thống đã tăng”. Cần kiểm xem tỷ lệ phản ánh **data growth, visibility improvement hay copy drift**. Cụ thể:
-- Một HTTP debug logger ghi **full customer request** vào SIEM.
-- Kafka DLQ có **CustomerEntity** dù status consumers chỉ cần trạng thái đơn.
-- CI test artifact chứa ảnh chụp thật từ một support ticket.
-- AI Support tool output gửi raw phone/address vào prompt provider.
-- CRM SaaS có file export chứa cột payment metadata không phục vụ task.
-- S3 object versions chứa file identity scan đã xóa current version.
-- PostgreSQL CRM contact data được giữ đúng mục đích và quyền.
+The team sees SDDR spike and leads worry "sensitive data in the system increased." We must determine whether the rate reflects **data growth, improved visibility, or copy drift**. Specifically:
+- An HTTP debug logger writes **full customer requests** to SIEM.
+- Kafka DLQ holds `CustomerEntity` even though status consumers need only order status.
+- A CI test artifact contains a real screenshot from a support ticket.
+- An AI Support tool output sends raw phone/address into the prompt provider.
+- CRM SaaS contains a file export with payment metadata columns unnecessary for the task.
+- S3 object versions retain an identity scan file whose current version was deleted.
+- PostgreSQL CRM contact data is retained under valid purpose and permissions.
 
-### 37.2. Dữ liệu minh họa của chiến dịch
+### 37.2. Illustrative campaign data
 
-| Metric component | Giá trị | Ý nghĩa |
+| Metric component | Value | Meaning |
 | --- | ---: | --- |
-| Eligible inventoried assets U | 1.200 | Gồm tất cả stores/đường copy trong scope |
-| Successfully inspected unique E | 900 | Đúng method/freshness |
-| Failed/unscannable F | 120 | UNKNOWN cần owner |
-| Unattempted I | 180 | Cần lịch scan |
-| Candidate assets C | 240 | Nghi sensitive |
-| Verified sensitive V | 180 | Có category evidence |
-| Newly verified N | 36 | New-to-catalog trong tuần |
-| Already known verified | 144 | Không đếm N lại |
-| Candidates rejected after complete review | 60 | False positive ở asset-level |
-| Independently benchmarked positives | 100 | Test set, không phải toàn production |
-| Benchmark positives detected | 85 | Recall 85% **trên test set** |
+| Eligible inventoried assets U | 1,200 | Includes all in-scope stores/copy paths |
+| Successfully inspected unique E | 900 | Meets method/freshness |
+| Failed/unscannable F | 120 | UNKNOWN needing owners |
+| Unattempted I | 180 | Needs scan scheduling |
+| Candidate assets C | 240 | Suspected sensitive |
+| Verified sensitive V | 180 | Supported by category evidence |
+| Newly verified N | 36 | New-to-catalog this week |
+| Already known verified | 144 | Not recounted in N |
+| Candidates rejected after complete review | 60 | Asset-level false positives |
+| Independently benchmarked positives | 100 | Test set, not full production |
+| Benchmark positives detected | 85 | 85% recall **on test set** |
 
-Kết quả **SDDR = 36/900 = 4,0%**, **prevalence = 180/900 = 20%**, **coverage = 900/1.200 = 75%**, **asset-level reviewed precision = 180/240 = 75%**. Không báo “chỉ 4% assets nhạy cảm” hoặc “scanner phát hiện 85% mọi PII của công ty”.
+Results: **SDDR = 36/900 = 4.0%**, **prevalence = 180/900 = 20%**, **coverage = 900/1,200 = 75%**, **asset-level reviewed precision = 180/240 = 75%**. Never report "only 4% of assets are sensitive" or "the scanner detects 85% of all company PII."
 
-### 37.3. Phân tích nguồn mới
+### 37.3. Analyzing new sources
 
 ~~~mermaid
 flowchart TD
@@ -1581,184 +1581,183 @@ flowchart TD
     RISK --> REMEDIATE[Minimize, restrict, rotate, dispose and verify]
 ~~~
 
-### 37.4. Vì sao SDDR tăng?
+### 37.4. Why did SDDR rise?
 
-Tuần trước scanner chỉ kiểm **DB và object metadata**; tuần này thêm **AI prompts, CI artifacts và DLQ**, nên nhiều sensitive copies **vốn đã tồn tại** nay mới được xác minh. SDDR tăng là **new visibility**, không chứng minh PII mới được tạo trong tuần. Phải hiển thị **source onboarding change và copy-level discovery**.
+Last week, scanners inspected only **DBs and object metadata**; this week added **AI prompts, CI artifacts, and DLQs**, so many **already-existing** sensitive copies were verified for the first time. The SDDR rise represents **new visibility**, not proof that new PII was created this week. Display **source onboarding changes and copy-level discovery**.
 
-### 37.5. Remediation dựa category/location
+### 37.5. Remediation by category/location
 
-| Finding | Kết luận | Hành động |
+| Finding | Conclusion | Action |
 | --- | --- | --- |
-| Customer contact ở CRM approved | Sensitive nhưng có thể hợp lệ | Verify purpose/contract/retention |
-| HTTP body ở SIEM | Overcollection/overexposure risk | Source-side log minimization |
-| DLQ full CustomerEntity | Excess message payload | Status-only projection, DLQ TTL/review |
-| CI screenshot thật | Sensitive test data misplaced | Synthetic fixture, scope copies and dispose |
+| Customer contact in approved CRM | Sensitive yet potentially valid | Verify purpose/contract/retention |
+| HTTP body in SIEM | Overcollection/overexposure risk | Source-side log minimization |
+| DLQ full `CustomerEntity` | Excess message payload | Status-only projection, DLQ TTL/review |
+| Real CI screenshot | Misplaced sensitive test data | Synthetic fixtures, scope copies, and dispose |
 | AI prompt raw customer profile | Model/tool oversharing | Minimal tool projection/provider controls |
-| CRM export payment metadata | Unnecessary recipient fields | Remove fields and review external copies |
+| CRM export payment metadata | Unnecessary recipient fields | Strip fields and review external copies |
 | Noncurrent identity scan version | Retention/version issue | Hold-aware version/backup handling |
 | Unscannable encrypted archive | UNKNOWN | Restricted review, no clean assumption |
 
-### 37.6. Báo cáo sau chiến dịch
+### 37.6. Post-campaign reporting
 
-Một báo cáo tốt: “Chương trình đã mở rộng phạm vi đến 1.200 inventoried assets; 75% được inspected thành công, 25% còn failed/unattempted. Có 36 assets mới verified sensitive; một phần là **derived copies** từ nguồn đã biết. Đã khắc phục logger và webhook contract trong các route thử nghiệm, còn SaaS/provider/backup copies cần follow-up riêng. Benchmark recall hiện 85% trong test set đã versioned, chưa đại diện cho mọi production data.” Không nói “sensitivity increased fourfold” chỉ từ new discovery counts.
+A strong report states: "The program expanded scope to 1,200 inventoried assets; 75% were successfully inspected, while 25% remain failed/unattempted. 36 assets were newly verified sensitive, partly representing **derived copies** from known sources. Loggers and webhook contracts were fixed in test routes, while SaaS/provider/backup copies require separate follow-up. Benchmark recall is currently 85% on a versioned test set, not representative of all production data." Never say "sensitivity quadrupled" from new discovery counts alone.
 
-### 37.7. Tách close state
+### 37.7. Separating closed states
 
-Có findings được **classified as authorized** và không xóa, có copy **remediated verified**, có **hold hoặc external request pending** và có **unknown scan**. Một biểu đồ “issues closed” tổng hợp phải chỉ rõ **closure reason**, không gộp approved legitimate data với wiped data.
+Some findings are **classified as authorized** and kept, some copies are **remediated verified**, some are **held or pending external requests**, and some are **scan unknown**. Any composite "issues closed" chart must specify **closure reasons**, never lumping approved legitimate data with wiped data.
 
-## 38. Bài tập thực hành và đáp án định hướng
+## 38. Practical exercise and guided answers
 
-### 38.1. Đề bài
+### 38.1. Problem statement
 
-Một học viện trực tuyến cung cấp ứng dụng Spring Boot và AI tutor. Data estate gồm:
+An online academy operates a Spring Boot application and an AI tutor. Its data estate consists of:
 - **A:** student profiles (email, phone, age, identity documents);
 - **B:** enrollments/progress (course status, assignment results);
-- **C:** invoices/refunds và payment metadata;
+- **C:** invoices/refunds and payment metadata;
 - **D:** support notes/screenshots;
 - **E:** Kafka events, headers, retry/DLQ;
 - **F:** logs/APM/metrics labels;
 - **G:** data lake/cohorts;
 - **H:** AI tutor prompts/RAG/vector/agent memory;
 - **I:** Git/CI/dev DB fixtures;
-- **J:** external CRM/cloud backup/SaaS processor.
+- **J:** external CRM/cloud backups/SaaS processors.
 
-Trong sprint quét đầu tiên, inventory có **2.400 eligible unique assets**. **1.800** inspected thành công, **360** failed/unsupported, **240** chưa attempted. Có **500** assets candidate, **350** verified sensitive, **100** lần đầu catalog verified và **250** đã known sensitive. Giả định 500 candidates đều được review và 150 không đủ bằng chứng sensitive nên bị bác bỏ. Benchmark độc lập có 160 positive fixtures, scanner phát hiện 144.
+In the first scan sprint, the inventory holds **2,400 eligible unique assets**. **1,800** are successfully inspected, **360** failed/unsupported, and **240** unattempted. There are **500** candidate assets, **350** verified sensitive, **100** newly catalog-verified, and **250** already known sensitive. Assume all 500 candidates were reviewed and 150 lacked sufficient sensitivity evidence and were rejected. An independent benchmark holds 160 positive fixtures, of which the scanner detects 144.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Định nghĩa chính xác **asset-level new SDDR** và **verified prevalence**.
-2. Tính SDDR N/E, prevalence V/E và coverage E/U.
-3. Tính failed và unattempted share.
-4. Tính **asset-level candidate precision**, với assumptions đã cho.
-5. Tính **benchmark recall** và nêu giới hạn.
-6. Giải thích vì sao **candidate yield** không phải SDDR.
-7. Đề xuất cách tính **source-new vs new copy instance**.
-8. Phác thảo canonical key cho table/file/bucket/copy.
-9. Mô tả ảnh hưởng của **re-scan và rename** tới N/E.
-10. Đề xuất sampling strata có OCR tiếng Việt, JSON nested, API headers, AI.
-11. Thiết kế alert khi scanner mất quyền đọc 120 archived objects.
-12. Tách **new scope/onboarding** khỏi changes trong stable cohort.
-13. Phân tích một support screenshot chứa PII nhưng được gọi test fixture.
-14. Phân tích hash(student_email) còn khả năng liên kết.
-15. Phân loại vector embeddings/source chunks và provider copies.
-16. Thiết kế remediation cho raw JWT/token trong CI logs.
-17. Thiết kế source-side projection để AI Tutor chỉ lấy authorized course facts.
-18. Định nghĩa **review/quality evidence** không lưu full raw matched values.
-19. Viết ít nhất 20 test cases ở phần 33 cho metric pipeline.
-20. Soạn báo cáo điều hành với **coverage gaps, quality limits và risk mitigation**.
+1. Precisely define **asset-level new SDDR** and **verified prevalence**.
+2. Compute SDDR N/E, prevalence V/E, and coverage E/U.
+3. Compute failed and unattempted shares.
+4. Compute **asset-level candidate precision** under the stated assumptions.
+5. Compute **benchmark recall** and state its limitations.
+6. Explain why **candidate yield** is not SDDR.
+7. Propose how to measure **source-new vs new copy instances**.
+8. Sketch canonical keys for tables/files/buckets/copies.
+9. Describe the effect of **re-scans and renames** on N/E.
+10. Propose sampling strata including Vietnamese OCR, nested JSON, API headers, and AI.
+11. Design an alert when scanners lose read access to 120 archived objects.
+12. Separate **new scope/onboarding** from changes in a stable cohort.
+13. Analyze a support screenshot containing PII mislabeled as a test fixture.
+14. Analyze `hash(student_email)` retaining linkability.
+15. Classify vector embeddings/source chunks and provider copies.
+16. Design remediation for raw JWTs/tokens in CI logs.
+17. Design source-side projection so the AI Tutor receives only authorized course facts.
+18. Define **review/quality evidence** without storing full raw matched values.
+19. Write at least 20 test cases from Section 33 for the metrics pipeline.
+20. Draft an executive report with **coverage gaps, quality limits, and risk mitigation**.
 
-### 38.2. Đáp án định hướng
+### 38.2. Guided answers
 
-**Câu 1–5:** `N=100, E=1.800, V=350, U=2.400, C=500`. New SDDR = **100/1.800 ≈ 5,56%**; verified prevalence = **350/1.800 ≈ 19,44%**; coverage = **1.800/2.400 = 75%**. Failed share = **360/2.400 = 15%**, unattempted share = **240/2.400 = 10%**. Candidate asset precision giả định full review = **350/500 = 70%**. Benchmark recall = **144/160 = 90%** trên benchmark đã công bố.
+**Questions 1–5:** `N=100, E=1,800, V=350, U=2,400, C=500`. New SDDR = **100/1,800 ≈ 5.56%**; verified prevalence = **350/1,800 ≈ 19.44%**; coverage = **1,800/2,400 = 75%**. Failed share = **360/2,400 = 15%**, unattempted share = **240/2,400 = 10%**. Candidate asset precision assuming full review = **350/500 = 70%**. Benchmark recall = **144/160 = 90%** on the published benchmark.
 
-**Câu 6–10:** Candidate yield = **500/1.800 ≈ 27,78%** chỉ biểu thị nghi ngờ. Source-new dùng canonical source asset; copy-new dùng store/destination copy identity. Re-scan/rename không tự tạo new sensitive source; OCR/nested/AI cần method-specific stratified QA.
+**Questions 6–10:** Candidate yield = **500/1,800 ≈ 27.78%** indicates suspicion only. Source-new uses canonical source assets; copy-new uses store/destination copy identities. Re-scans/renames do not automatically create new sensitive sources; OCR/nested/AI need method-specific stratified QA.
 
-**Câu 11–15:** 120 archive objects scan bị mất quyền trở thành **FAILED/UNKNOWN** và làm giảm coverage, không là negative. Screenshot “test” vẫn PII thật nếu content thật. Hashed IDs có thể linkable; embeddings/vector metadata cần source-lineage classification.
+**Questions 11–15:** 120 archived objects losing scan access become **FAILED/UNKNOWN** and reduce coverage rather than counting as negatives. A "test" screenshot remains real PII if its content is real. Hashed IDs can be linkable; embeddings/vector metadata require source-lineage classification.
 
-**Câu 16–20:** Secret trong CI cần incident response và revoke/rotate nếu hiệu lực, không chỉ ticket count. AI tool chỉ nhận scoped authorized course facts. Evidence lưu **safe refs, category, rule/version, validation state, owner và method**; dashboard công khai N/E + V/E + E/U + quality benchmark + pending/unknown, không suy compliance từ một phần scanned.
+**Questions 16–20:** Secrets in CI require incident response and revoke/rotate if active, not merely ticket counts. AI tools receive only scoped authorized course facts. Evidence stores **safe refs, categories, rules/versions, validation states, owners, and methods**; dashboards publish N/E + V/E + E/U + quality benchmarks + pending/unknown, never inferring compliance from the scanned subset alone.
 
-## 39. Các hiểu lầm thường gặp
+## 39. Common misconceptions
 
-| Hiểu lầm | Vì sao sai | Điều nên làm |
+| Misconception | Why it is wrong | What to do |
 | --- | --- | --- |
-| “Discovery rate càng thấp càng tốt.” | Có thể ít scan/validate | Đọc cùng coverage/quality |
-| “4% SDDR nghĩa 4% assets sensitive.” | New-to-catalog khác prevalence | N/E và V/E riêng |
-| “Candidate matches là verified data.” | Regex/ML false positives | Validate/category evidence |
-| “Scanner tìm 1000 email nghĩa 1000 assets.” | Một file có nhiều matches | Canonical dedup |
-| “Re-scan tạo finding mới.” | Already known sensitive | First verified timestamp |
-| “Rename file là source mới.” | Identity/lineage không đổi | Move/version mapping |
-| “Backup copy và source là một asset.” | Copy location/retention khác | Source/copy metrics riêng |
-| “100% connector coverage là enterprise 100%.” | Unknown sources ngoài inventory | Estate discovery |
-| “Không đọc được encrypted ZIP nghĩa sạch.” | Unsupport không là negative | UNKNOWN |
-| “Job HTTP 200 nghĩa content scan thành công.” | Có thể chỉ list metadata | Inspection-depth contract |
-| “Metadata scan = full data scan.” | Nested/unstructured content chưa thấy | Report sampling/method |
-| “OCR no match nghĩa không có PII.” | Decode/language false negatives | QA/unknown |
-| “Recall biết qua candidate count.” | Cần independent truth | Benchmark |
-| “Precision trên high confidence áp mọi candidates.” | Selection bias | Stratified review |
-| “Benchmark recall 90% nghĩa production 90%.” | Benchmark coverage hạn | Scope-qualified claims |
-| “New assets là new sensitive data created.” | Chỉ mới phát hiện/categorized | Attribution caveats |
-| “Increasing SDDR là data breach tăng.” | Có thể visibility tốt hơn | Source/metric cohorts |
-| “Falling SDDR là giảm rủi ro.” | Có thể sensor loss | Coverage and backlog |
-| “Đã biết field email nên không cần tìm copies.” | DLQ/AI/CI có bản mới | Copy lineage |
-| “Data label PUBLIC do client là đáng tin.” | Client có thể sai/bypass | Trusted catalog |
-| “Hash email là anonymous.” | Linkability/re-identification | Context review |
-| “Embedding không có text nên không sensitive.” | Source-derived data | Lineage label |
-| “AI chỉ là processor ngoài scope.” | Prompt/tool/trace copies | Provider discovery |
-| “Data test tự không nhạy.” | Có thể production dump | Provenance |
-| “.gitignore bảo vệ secret.” | Disk/history/CI vẫn lưu | Scanner + revoke response |
-| “Vendor region đủ chứng minh nơi lưu.” | Logs/support/backup khác | Exact copies/locations |
-| “Số bytes là risk severity.” | Credential nhỏ rất nhạy | Context and category |
-| “0 finding trong logs = logging an toàn.” | Could be scan blind spots | Content/field contract QA |
-| “Finding close nghĩa data xóa.” | Có thể approved/pending | Closure reason states |
-| “Source delete nghĩa mọi copies xóa.” | Index/backup/vendor còn | Per-copy reconciliation |
-| “Dashboard cần raw match để audit.” | Tạo PII lake mới | Safe metadata evidence |
-| “Quét mọi laptop bất kể quyền.” | Employee privacy/authorization | Approved endpoint scope |
-| “N/A nên hiển thị 0%.” | Denominator zero | Explicit N/A |
-| “Có thể đổi công thức giữa hai quý.” | Trend mất ý nghĩa | Metric version/backfill |
-| “Data owners có quyền exclude mọi source.” | Dễ game coverage | Governed exclusion |
-| “Scan nhiều tài sản low-risk làm KPI đẹp là đủ.” | High-risk blind spots còn | Stratified coverage |
-| “Số new detections là số incidents.” | Authorized data không là violation | Purpose/location review |
-| “One-size-fits-all threshold đúng mọi source.” | Risk/mix/seasonality khác | Risk-based baseline |
-| “Chỉ cần detector tốt.” | Scope, validation, lifecycle cũng cần | End-to-end metric QA |
+| "Lower discovery rate is always better." | Could mean less scanning/validation | Read alongside coverage/quality |
+| "4% SDDR means 4% of assets are sensitive." | New-to-catalog differs from prevalence | Separate N/E and V/E |
+| "Candidate matches are verified data." | Regex/ML false positives | Validate with category evidence |
+| "Scanner found 1,000 emails = 1,000 assets." | One file holds many matches | Canonical dedup |
+| "Re-scans create new findings." | Already known sensitive | First verified timestamp |
+| "File rename creates a new source." | Identity/lineage unchanged | Move/version mapping |
+| "Backup copy and source are one asset." | Copy locations/retentions differ | Separate source/copy metrics |
+| "100% connector coverage = 100% enterprise." | Unknown sources sit outside inventory | Estate discovery |
+| "Unreadable encrypted ZIP means clean." | Unsupported is not negative | UNKNOWN |
+| "Job HTTP 200 means content scan succeeded." | May only list metadata | Inspection-depth contract |
+| "Metadata scan = full data scan." | Nested/unstructured content unseen | Report sampling/methods |
+| "OCR no match means no PII." | Decode/language false negatives | QA/unknown |
+| "Recall is known from candidate counts." | Needs independent ground truth | Benchmark |
+| "Precision on high confidence applies to all candidates." | Selection bias | Stratified review |
+| "90% benchmark recall means 90% in production." | Limited benchmark coverage | Scope-qualified claims |
+| "New assets mean new sensitive data created." | Newly discovered/categorized only | Attribution caveats |
+| "Rising SDDR means breaches increased." | May reflect better visibility | Source/metric cohorts |
+| "Falling SDDR means lower risk." | May reflect sensor loss | Coverage and backlog |
+| "Knowing email field means no copy hunting." | DLQs/AI/CI spawn new copies | Copy lineage |
+| "Client-supplied PUBLIC label is trustworthy." | Clients can err or bypass | Trusted catalog |
+| "Hashed email is anonymous." | Linkability/re-identification | Context review |
+| "Embeddings contain no text so aren't sensitive." | Source-derived data | Lineage labels |
+| "AI is just an out-of-scope processor." | Prompt/tool/trace copies | Provider discovery |
+| "Test data is inherently non-sensitive." | May contain production dumps | Provenance |
+| "`.gitignore` protects secrets." | Disk/history/CI still retain them | Scanners + revoke response |
+| "Vendor region suffices to prove storage location." | Logs/support/backups differ | Exact copies/locations |
+| "Byte size equals risk severity." | Tiny credentials are critical | Context and category |
+| "0 findings in logs = safe logging." | Could reflect scan blind spots | Content/field contract QA |
+| "Finding closed means data deleted." | May be approved/pending | Closure reason states |
+| "Source delete means all copies deleted." | Indexes/backups/vendors remain | Per-copy reconciliation |
+| "Dashboards need raw matches for auditing." | Builds a new PII lake | Safe metadata evidence |
+| "Scan every laptop regardless of rights." | Employee privacy/authorization | Approved endpoint scope |
+| "N/A should display as 0%." | Zero denominator | Explicit N/A |
+| "Formulas can change between quarters freely." | Trends lose meaning | Metric versions/backfill |
+| "Data owners may exclude any source." | Easy to game coverage | Governed exclusions |
+| "Scanning many low-risk files makes KPIs look good." | High-risk blind spots stay | Stratified coverage |
+| "New detection count equals incident count." | Authorized data is not a violation | Purpose/location review |
+| "One-size-fits-all thresholds fit every source." | Risk/mix/seasonality differ | Risk-based baselines |
+| "Only a good detector is needed." | Scope, validation, lifecycle matter too | End-to-end metric QA |
 
-## 40. Checklist triển khai và tổng kết
+## 40. Implementation checklist and summary
 
-### 40.1. Checklist trước khi công bố Sensitive data discovery rate
+### 40.1. Checklist before publishing Sensitive data discovery rate
 
-- [ ] Có owner của **metric contract** và data governance.
-- [ ] Định nghĩa **sensitive categories/labels** có provenance và context.
-- [ ] Định nghĩa canonical unit: asset, field, copy hay finding.
-- [ ] **New verified sensitive discovery rate = N/E** được ghi rõ.
-- [ ] N là **new-to-catalog persisted verified** trong time window.
-- [ ] E là unique assets **successfully inspected** theo method contract.
-- [ ] U là eligible in-scope inventoried assets, không loại FAILED/UNKNOWN.
-- [ ] Zero denominator hiển thị **N/A**.
-- [ ] SDDR, prevalence, candidate yield, precision, recall, coverage là series riêng.
-- [ ] Có **scope version, window/UTC attribution, source strata và owner**.
-- [ ] Late verification/backfill policy có version và audit.
-- [ ] Một asset re-scan không bị đếm trùng E hoặc N.
-- [ ] Rename/move/alias của sources có canonical mapping.
-- [ ] New copy instance khác new source asset.
-- [ ] Multiple detectors/categories có normalization và dedup phù hợp.
-- [ ] Có trusted inventory từ DB, files, logs, Kafka, CI, AI, SaaS, backups.
-- [ ] UNKNOWN/unsupported/encrypted assets được nêu và assign owner.
-- [ ] Scanner SUCCESS kiểm đúng permission, source version, method và freshness.
-- [ ] Metadata-only và sampled scans không bị gọi exhaustive content scan.
-- [ ] Sampling strata/source mix được công bố, không ngoại suy vô căn cứ.
-- [ ] Independent benchmark có true negatives và missed positives.
-- [ ] Precision/recall ghi rõ unit, category, method và sample-selection limits.
-- [ ] OCR/nested/unstructured/AI-derived formats có QA riêng.
-- [ ] Pending review không tính verified và có backlog age metrics.
-- [ ] Reviewer/owner validation có evidence safe và policy version.
-- [ ] Metrics pipeline không giữ raw phone, identity scan, secret hoặc prompt.
-- [ ] Dashboard viewer có RBAC; safe asset refs vẫn được bảo vệ.
-- [ ] Scan trên employee/dev endpoints/SaaS theo đúng authority.
-- [ ] Sensor failures/permission losses trở thành coverage alerts.
-- [ ] Discovery spike/drop có annotation về scope/classifier changes.
-- [ ] New-to-catalog counts không được hiểu là new sensitive data created.
-- [ ] Sensitive finding được đánh giá theo purpose/access/recipient/retention.
-- [ ] Authorized sensitive source khác misplaced/overshared copy.
-- [ ] Critical credential findings có incident/revocation workflow.
-- [ ] Sensitive-in-logs/CI/AI findings liên kết source-side minimization.
-- [ ] Derived copies và external processors có lineage/disposition states.
-- [ ] Remediation closure chỉ ghi verified trong phạm vi đọc lại được.
-- [ ] Legal hold có restricted preservation và quyền riêng.
-- [ ] Dashboard có unknowns/pending, không tô xanh từ “no findings”.
-- [ ] KPI không dùng để thưởng cho việc tắt scan/giấu assets.
-- [ ] SQL/pseudocode được test với synthetic metadata và exact count cases.
-- [ ] Có negative tests cho zero denominator, duplicates, stale scans, unknowns.
-- [ ] Có negative tests cho wrong tenant, new field, false negative, OCR fail.
-- [ ] Có positive tests cho authorized sensitive data và verified remediation.
-- [ ] Change control khi detector, schema, source, unit hoặc metric formula đổi.
-- [ ] Báo cáo gồm **detection quality, business utility và risk reduction**.
+- [ ] **Metric contract** and data governance have explicit owners.
+- [ ] **Sensitive categories/labels** are defined with provenance and context.
+- [ ] Canonical unit is defined: asset, field, copy, or finding.
+- [ ] **New verified sensitive discovery rate = N/E** is explicitly stated.
+- [ ] N is **new-to-catalog persisted verified** within the time window.
+- [ ] E is unique assets **successfully inspected** per method contract.
+- [ ] U is eligible in-scope inventoried assets, without dropping FAILED/UNKNOWN.
+- [ ] Zero denominators display **N/A**.
+- [ ] SDDR, prevalence, candidate yield, precision, recall, and coverage are separate series.
+- [ ] **Scope version, window/UTC attribution, source strata, and owners** are attached.
+- [ ] Late verification/backfill policies are versioned and audited.
+- [ ] Asset re-scans are not double-counted in E or N.
+- [ ] Source renames/moves/aliases have canonical mappings.
+- [ ] New copy instances are distinguished from new source assets.
+- [ ] Multiple detectors/categories undergo proper normalization and deduplication.
+- [ ] Trusted inventories span DBs, files, logs, Kafka, CI, AI, SaaS, and backups.
+- [ ] UNKNOWN/unsupported/encrypted assets are reported and assigned owners.
+- [ ] Scanner SUCCESS checks permissions, source versions, methods, and freshness.
+- [ ] Metadata-only and sampled scans are not labeled exhaustive content scans.
+- [ ] Sampling strata/source mixes are disclosed without baseless extrapolation.
+- [ ] Independent benchmarks include true negatives and missed positives.
+- [ ] Precision/recall state units, categories, methods, and sample-selection limits.
+- [ ] OCR/nested/unstructured/AI-derived formats have dedicated QA.
+- [ ] Pending reviews do not count as verified and have backlog age metrics.
+- [ ] Reviewer/owner validations carry safe evidence and policy versions.
+- [ ] Metrics pipelines store no raw phones, identity scans, secrets, or prompts.
+- [ ] Dashboard viewers have RBAC; safe asset refs remain protected.
+- [ ] Scans on employee/dev endpoints/SaaS follow proper authority.
+- [ ] Sensor failures/permission losses trigger coverage alerts.
+- [ ] Discovery spikes/drops carry annotations on scope/classifier changes.
+- [ ] New-to-catalog counts are not misinterpreted as newly created sensitive data.
+- [ ] Sensitive findings are evaluated by purpose/access/recipient/retention.
+- [ ] Authorized sensitive sources are separated from misplaced/overshared copies.
+- [ ] Critical credential findings trigger incident/revocation workflows.
+- [ ] Sensitive-in-logs/CI/AI findings link to source-side minimization.
+- [ ] Derived copies and external processors track lineage/disposition states.
+- [ ] Remediation closures mark verified only within readback-checked scope.
+- [ ] Legal holds maintain restricted preservation and separate permissions.
+- [ ] Dashboards display unknowns/pending rather than turning green from "no findings."
+- [ ] KPIs are not used to reward disabling scans or hiding assets.
+- [ ] SQL/pseudocode are tested with synthetic metadata and exact count cases.
+- [ ] Negative tests cover zero denominators, duplicates, stale scans, and unknowns.
+- [ ] Negative tests cover wrong tenants, new fields, false negatives, and OCR failures.
+- [ ] Positive tests cover authorized sensitive data and verified remediation.
+- [ ] Change control applies whenever detectors, schemas, sources, units, or formulas change.
+- [ ] Reports include **detection quality, business utility, and risk reduction**.
 
-### 40.2. Tổng kết
+### 40.2. Summary
 
-**Sensitive data discovery rate** là thước đo về **khả năng tìm thấy dữ liệu nhạy cảm trong phạm vi quan sát đã xác định**, không phải thước đo tự động chứng minh bao nhiêu phần trăm dữ liệu toàn doanh nghiệp là nhạy cảm hay hệ thống đã tuân thủ quy định.
+**Sensitive data discovery rate** measures **the ability to locate sensitive data within a defined observation scope**, not an automatic proof of what percentage of all enterprise data is sensitive or whether the system is compliant.
 
-Với định nghĩa được sử dụng trong bài, **SDDR mới = số unique assets lần đầu được xác minh sensitive / số unique assets eligible đã kiểm thành công trong kỳ**. Muốn đọc đúng, phải đặt cạnh **verified sensitive prevalence, scan coverage, failed/unattempted/UNKNOWN shares, precision/recall trên benchmark và source mix**. Một tỷ lệ tăng có thể phản ánh coverage tăng; một tỷ lệ giảm có thể phản ánh data minimization hiệu quả hoặc scanner ngừng nhìn thấy dữ liệu.
+Under the definition used in this lesson, **new SDDR = unique assets newly verified sensitive / unique eligible assets successfully inspected in the period**. To read it accurately, place it beside **verified sensitive prevalence, scan coverage, failed/unattempted/UNKNOWN shares, benchmark precision/recall, and source mix**. A rising rate can reflect expanding coverage; a falling rate can reflect effective data minimization or scanners losing visibility.
 
-Mỗi finding cần có **category/label, owner, source và copy lineage, purpose, authorized recipient, retention, verification evidence** để quyết định: **giữ hợp lệ, hạn quyền, mask, loại field thừa, revoke secret, xử lý bản sao quá hạn hoặc điều tra**. Scanner không được biến thành kho raw PII mới và không nên tự xóa dữ liệu có legal hold chỉ để KPI đẹp.
+Every finding needs **category/label, owner, source and copy lineage, purpose, authorized recipients, retention, and verification evidence** to decide whether to **retain legitimately, restrict permissions, mask, drop redundant fields, revoke secrets, dispose of expired copies, or investigate**. Scanners must never become a new raw PII warehouse, nor should legal-hold records ever be deleted solely to make KPIs look good.
 
-**Ghi nhớ:** **Không đánh đồng số lần detector match, số assets mới verified, tỷ lệ có dữ liệu nhạy và mức độ tuân thủ.** Hãy **định nghĩa rõ N/E và scope/đơn vị/thời gian, bảo vệ mẫu số khỏi missing assets, đo chất lượng bằng ground truth độc lập, báo UNKNOWN trung thực**, rồi gắn discovery findings với **phân loại, tối thiểu hóa, quyền truy cập, retention và disposition có bằng chứng**. Chỉ khẳng định đã bảo vệ hoặc xóa trong **phạm vi thực tế đã được kiểm chứng**.
-
+**Remember:** **Never equate detector match counts, newly verified asset counts, sensitive prevalence, and compliance.** Clearly **define N/E and scope/units/time, protect the denominator from missing assets, measure quality against independent ground truth, report UNKNOWNs honestly**, and connect discovery findings to **classification, minimization, access control, retention, and evidence-backed disposition**. Claim protection or deletion only within the **actual verified scope**.

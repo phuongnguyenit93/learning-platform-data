@@ -1,223 +1,223 @@
-# Loại field không dùng
+# Removing Unused Fields
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **loại field không dùng** là một biện pháp **data minimization ngay tại điểm thu thập**, thay vì chỉ che dữ liệu sau khi đã lấy về.
-- Xác định field nào **không cần cho mục đích xử lý đã phê duyệt**, phân biệt với field **ít được đọc, ít được dùng trong giao diện nhưng vẫn cần cho nghiệp vụ, bảo mật, đối soát hoặc nghĩa vụ lưu giữ hợp lệ**.
-- Xây dựng **field-purpose inventory** và bản đồ luồng dữ liệu từ form, API, ứng dụng, database tới event, log, analytics, backup, môi trường thử nghiệm và bên xử lý.
-- Thiết kế hợp đồng đầu vào theo **allowlist**, kiểm tra schema và quản lý field bắt buộc/tùy chọn, không nhận và lưu thêm dữ liệu chỉ vì client gửi lên.
-- Thực hiện thay đổi **ngừng thu thập → ngừng truyền → xử lý dữ liệu đã có → loại schema** theo thứ tự an toàn, có tính đến khách hàng cũ, backward compatibility và rủi ro gián đoạn.
-- Áp dụng phân loại, masking/redaction, retention và xóa vào field còn cần, đồng thời loại bỏ các bản sao và dẫn xuất không còn mục đích.
-- Xây dựng kiểm thử tự động, chỉ số theo dõi và quy trình phê duyệt khi loại field khỏi hệ thống có dữ liệu thực.
+- Explain **removing unused fields** as a **data minimization control at the point of collection**, rather than merely masking data after it has already been collected.
+- Identify which fields **are not needed for approved processing purposes**, distinguishing them from fields **rarely read or rarely shown in the UI that are still needed for business operations, security, reconciliation, or valid retention obligations**.
+- Build a **field-purpose inventory** and data flow map across forms, APIs, applications, databases, events, logs, analytics, backups, test environments, and processors.
+- Design input contracts using **allowlists**, schema validation, and management of required/optional fields, refusing to accept and store extra data simply because the client sent it.
+- Execute changes in a safe sequence: **stop collection → stop propagation → handle existing data → remove schema**, accounting for legacy clients, backward compatibility, and disruption risks.
+- Apply classification, masking/redaction, retention, and deletion to fields still needed, while eliminating copies and derivatives that no longer have a purpose.
+- Establish automated tests, tracking metrics, and approval workflows when removing fields from systems containing real data.
 
-Bài thuộc chương **Data minimization thu thập** của mô-đun **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mô-đun tập trung vào kiểm kê, phân loại, xác định mục đích sử dụng và phạm vi chia sẻ, áp dụng masking, giới hạn thu thập, retention, xóa và bảo vệ log, bản sao, dữ liệu thử nghiệm trong toàn bộ vòng đời. Loại field không dùng là bước **giảm dữ liệu ngay từ nguồn** để các lớp bảo vệ phía sau không phải gánh thông tin không cần thiết.
+This lesson belongs to the **Collection Data Minimization** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module focuses on inventory, classification, defining usage purpose and sharing scope, applying masking, collection limits, retention, deletion, and protecting logs, copies, and test data across the entire lifecycle. Removing unused fields is the step of **reducing data right at the source** so downstream protection layers do not have to carry unnecessary information.
 
-## 1. “Loại field không dùng” nghĩa là gì?
+## 1. What Does "Removing Unused Fields" Mean?
 
-**Field** là một đơn vị dữ liệu được hệ thống thu thập hoặc lưu trữ: thuộc tính trong form, trường JSON của request/response, cột trong bảng, property của event, trường log, metadata của file hoặc một phần thông tin trích xuất từ tài liệu.
+A **field** is a unit of data collected or stored by a system: a form attribute, a request/response JSON property, a table column, an event property, a log field, file metadata, or a piece of information extracted from a document.
 
-**Loại field không dùng** là xác định và chấm dứt việc **thu thập, gửi, lưu hoặc tiếp tục sử dụng** một field không còn cần thiết hoặc không phù hợp với **mục đích đã xác định**, rồi xử lý giá trị lịch sử của field đó theo chính sách và nghĩa vụ áp dụng.
+**Removing unused fields** means identifying and terminating the **collection, transmission, storage, or continued use** of a field that is no longer necessary or aligned with a **defined purpose**, and then handling historical values of that field in accordance with applicable policies and obligations.
 
-Ví dụ, form tạo tài khoản chỉ cần một phương thức định danh và xác thực phù hợp với dịch vụ, nhưng giao diện hiện yêu cầu thêm ngày sinh, số giấy tờ và địa chỉ nhà “để dùng về sau”. Nếu các field bổ sung không phục vụ mục đích đăng ký hoặc điều kiện hợp lệ nào được đánh giá, giải pháp đúng thường là **không hỏi và không thu các field đó**.
+For example, an account creation form only needs an identification and authentication method appropriate to the service, yet the UI currently asks for date of birth, identity document number, and home address "for later use". If the extra fields do not serve the registration purpose or any evaluated valid condition, the right solution is usually **not asking for and not collecting those fields**.
 
-Điều này khác với:
+This differs from:
 
-- **Ẩn field trên giao diện:** frontend không hiển thị nhưng API vẫn nhận, log vẫn ghi hoặc database vẫn lưu.
-- **Để field nullable:** schema vẫn chứa field và dữ liệu cũ còn tồn tại; client có thể tiếp tục gửi.
-- **Masking:** che khi hiển thị nhưng bản gốc đã được thu thập và còn ở hệ thống.
-- **Mã hóa:** bảo vệ dữ liệu đã thu thập khi lưu/truyền, không giải thích vì sao cần thu.
-- **Xóa riêng cột database:** có thể làm mất dữ liệu còn nghĩa vụ giữ, phá vỡ consumer hoặc bỏ sót log/backup.
-- **Tắt một báo cáo:** dữ liệu vẫn có thể được gửi tới các kho khác.
+- **Hiding the field on the UI:** frontend does not display it, but the API still accepts it, logs still record it, or the database still stores it.
+- **Making the field nullable:** the schema still contains the field and old data persists; clients can continue sending it.
+- **Masking:** obscuring on display, while the original value has already been collected and remains in the system.
+- **Encryption:** protecting already-collected data at rest/in transit, without explaining why collection was needed.
+- **Dropping only the database column:** may lose data still subject to retention obligations, break consumers, or miss logs/backups.
+- **Disabling one report:** data may still be sent to other data stores.
 
-> Nguyên tắc: **Nếu mục đích có thể hoàn thành mà không có một field, hãy ưu tiên không thu thập field đó.** Nếu field đã được thu trước đây, cần quản lý cả đường loại bỏ giá trị lịch sử và những bản sao liên quan.
+> Principle: **If the purpose can be accomplished without a field, prefer not collecting that field.** If the field was collected previously, also manage the removal path for historical values and related copies.
 
-### Một tình huống đơn giản
+### A Simple Scenario
 
-Giả sử cổng hỗ trợ khách hàng yêu cầu ba thông tin khi gửi câu hỏi: `email` để nhận phản hồi, `message` để mô tả vấn đề và `identity_number` vì form được sao chép từ luồng xác minh danh tính.
+Suppose a customer support portal asks for three pieces of information when submitting a question: `email` to receive a reply, `message` to describe the issue, and `identity_number` because the form was copied from an identity verification flow.
 
-Đối với câu hỏi chung, `identity_number` thường không cần. Việc chuyển field sang “không bắt buộc” vẫn có thể khiến người dùng gửi số định danh; backend vẫn nhận, log hoặc bản export vẫn có dữ liệu. Cách giảm thu thập đúng hơn là **bỏ trường đó khỏi luồng hỗ trợ chung và chặn/lọc ở API**, đồng thời thiết kế **một quy trình xác minh riêng** nếu thật sự có những thao tác cần định danh sâu hơn.
+For general questions, `identity_number` is usually unnecessary. Changing the field to "optional" can still cause users to submit their ID number; the backend still accepts it, and logs or exports still contain the data. A better collection-reduction approach is **removing that field from the general support flow and blocking/filtering it at the API**, while designing **a separate verification workflow** if certain actions genuinely require deeper identity verification.
 
-Đây là ví dụ thiết kế, không khẳng định mọi cổng hỗ trợ đều phải dùng email hoặc mọi trường định danh đều không được phép. Phạm vi hợp lệ phụ thuộc dịch vụ, mục đích, quy định và đánh giá của tổ chức.
+This is a design example, not a claim that every support portal must use email or that every identity field is impermissible. Permissible scope depends on the service, purpose, regulations, and organizational assessment.
 
-## 2. Tại sao giảm field là kiểm soát bảo mật và quyền riêng tư?
+## 2. Why Is Field Reduction a Security and Privacy Control?
 
-Mỗi field được thu thập có thể tạo thêm:
+Every collected field can add:
 
-1. **Rủi ro tiết lộ:** càng nhiều dữ liệu gốc và bản sao, càng nhiều thông tin có thể bị lộ khi API, log, email, nhân viên hoặc vendor bị truy cập sai.
-2. **Rủi ro dùng sai mục đích:** dữ liệu có sẵn dễ bị tái dùng cho analytics, marketing, AI hoặc profiling ngoài nhu cầu ban đầu.
-3. **Chi phí quản trị:** phải phân loại, phân quyền, mã hóa, sao lưu, giữ, xử lý yêu cầu chủ thể và xóa field ở nhiều hệ thống.
-4. **Sai lệch dữ liệu:** một thuộc tính không cần thiết có thể lỗi thời, nhập sai hoặc khiến hệ thống ghép nhầm người.
-5. **Tăng bề mặt tấn công:** trường text tùy ý có thể bị đưa vào log, prompt, truy vấn hoặc hệ thống bên thứ ba.
-6. **Rủi ro vận hành:** schema phình to, ETL khó bảo trì, test và migration khó hơn.
-7. **Phát sinh trách nhiệm:** phải xác minh điều kiện xử lý và nghĩa vụ áp dụng cho loại dữ liệu đã được thu, kể cả khi chức năng không sử dụng.
+1. **Disclosure risk:** the more raw data and copies exist, the more information can be exposed if APIs, logs, emails, staff, or vendors are improperly accessed.
+2. **Misuse risk:** readily available data is easily reused for analytics, marketing, AI, or profiling beyond the original need.
+3. **Governance overhead:** having to classify, authorize, encrypt, back up, retain, process data-subject requests, and delete the field across multiple systems.
+4. **Data inaccuracy:** an unnecessary attribute can become stale, mistyped, or cause the system to link the wrong person.
+5. **Increased attack surface:** arbitrary text fields can end up in logs, prompts, queries, or third-party systems.
+6. **Operational risk:** bloated schemas, brittle ETL maintenance, harder testing and migrations.
+7. **Triggered obligations:** having to verify processing conditions and applicable obligations for collected data categories, even when features do not use them.
 
-Tối thiểu hóa không đồng nghĩa “càng ít byte càng tốt”. Xóa field chứa khóa giao dịch, trạng thái đối soát hoặc bằng chứng cần thiết có thể làm sai nghiệp vụ. Mục tiêu là **đủ dữ liệu cho mục đích hợp lệ, không dư dữ liệu**.
+Minimization does not mean "as few bytes as possible". Deleting fields holding transaction keys, reconciliation states, or required evidence can break business integrity. The goal is **sufficient data for valid purposes, without excess data**.
 
-### Phân biệt ba tiêu chí
+### Distinguishing Three Criteria
 
-| Tiêu chí | Câu hỏi | Điều không được suy ra |
+| Criterion | Question | What Must Not Be Inferred |
 | --- | --- | --- |
-| **Không dùng trong code** | Có đoạn chương trình nào đọc field không? | Không được đọc không đồng nghĩa hết nghĩa vụ hoặc không còn hệ ngoài sử dụng |
-| **Không cần cho mục đích** | Nếu bỏ field, hoạt động được duyệt còn thực hiện đúng không? | Không phải mọi nhu cầu “có thể hữu ích” đều là mục đích đủ rõ |
-| **Có thể ngừng lưu hoặc xóa** | Nghĩa vụ, retention, integrity và dữ liệu lịch sử cho phép làm gì? | Ngừng thu thập mới không tự cho phép xóa mọi bản cũ |
+| **Unused in code** | Does any program code read the field? | Not being read does not mean obligations ended or no external system uses it |
+| **Unnecessary for purpose** | If the field is removed, does the approved activity still operate properly? | Not every "might be useful" wish is a sufficiently clear purpose |
+| **Can stop storing or delete** | What do obligations, retention, integrity, and historical data permit? | Stopping new collection does not automatically permit deleting all old records |
 
-Phải xét **cả ba** trước khi quyết định loại field hoàn toàn.
+All **three** must be examined before deciding to remove a field completely.
 
-## 3. Field nào có thể coi là “không dùng”?
+## 3. Which Fields Can Be Considered "Unused"?
 
-Không có quy tắc máy móc “không có lượt đọc trong 30 ngày thì xóa”. Dùng mô hình phân loại quyết định:
+There is no mechanical rule like "zero reads in 30 days means delete". Use a decision classification model:
 
-| Trạng thái field | Dấu hiệu | Hướng xử lý |
+| Field Status | Indicators | Handling Direction |
 | --- | --- | --- |
-| **Không có mục đích hợp lệ được xác định** | Form nhận field theo thói quen, không có owner giải thích nhu cầu | Đề xuất **ngừng thu thập**; rà soát dữ liệu đã có |
-| **Không cần cho activity hiện tại** | Field dùng cho bước khác nhưng bị gửi trong mọi request | Tách activity, form hoặc API; chỉ thu khi đi vào bước cần |
-| **Trùng lặp** | Hai trường chứa cùng một thông tin nhưng chỉ một nguồn được dùng | Chọn nguồn chân lý, đánh giá consumer trước khi bỏ |
-| **Có thể suy ra an toàn từ dữ liệu ít nhạy cảm hơn** | Chỉ cần `is_verified` thay cho toàn bộ ảnh giấy tờ | Ưu tiên kết quả tối thiểu nếu đáp ứng yêu cầu chất lượng |
-| **Không còn chức năng sử dụng** | Tính năng đã ngừng, job cũ đã xóa, không còn processor hợp lệ | Đánh giá retirement theo lineage và retention |
-| **Chỉ phục vụ debug hoặc thử nghiệm** | Thu raw body hay device metadata chỉ vì tiện điều tra | Thay bằng telemetry tối thiểu và synthetic test |
-| **Vẫn cần vì nghĩa vụ/đối soát** | Field không xuất hiện trên UI nhưng cần xác minh giao dịch lịch sử | Không xóa tùy tiện; giới hạn xử lý và lưu theo policy |
-| **Chưa chứng minh được** | Không rõ owner, consumer, lý do pháp lý hoặc khả năng rebuild | `REVIEW_REQUIRED`, không tự xóa hoặc mở chia sẻ |
+| **No defined valid purpose** | Form accepts field out of habit; no owner can explain the need | Propose **stopping collection**; review existing data |
+| **Not needed for current activity** | Field is used in another step but sent on every request | Split activity, form, or API; collect only when entering the needed step |
+| **Duplicate** | Two fields hold the same information but only one source is used | Choose source of truth; evaluate consumers before removal |
+| **Safely derivable from less sensitive data** | Only `is_verified` is needed instead of full document images | Prefer minimal outcome if quality requirements are met |
+| **No longer used by any feature** | Feature retired, old job deleted, no valid processor remains | Evaluate retirement by lineage and retention |
+| **For debugging or testing only** | Collecting raw bodies or device metadata just for troubleshooting convenience | Replace with minimal telemetry and synthetic tests |
+| **Still needed for obligations/reconciliation** | Field does not appear on UI but is needed to verify historical transactions | Do not delete arbitrarily; restrict processing and retain per policy |
+| **Unproven** | Unclear owner, consumers, legal basis, or rebuild capability | `REVIEW_REQUIRED`; do not delete or open sharing |
 
-**“Không dùng” phải được chứng minh trong phạm vi mục đích, luồng xử lý và thời điểm cụ thể.** Nếu thiếu bằng chứng, giao việc kiểm kê và đánh giá cho owner; không biến câu trả lời “không biết” thành quyết định xóa hàng loạt.
+**"Unused" must be proven within a specific purpose, processing flow, and timeframe.** If evidence is missing, assign inventory and assessment to the owner; do not turn "don't know" into a mass deletion decision.
 
-### Câu hỏi phản biện trước khi giữ field
+### Challenge Questions Before Keeping a Field
 
-- Nếu bỏ field này hôm nay, bước nghiệp vụ nào không còn chạy đúng?
-- Bước đó cần **giá trị nguyên vẹn** hay chỉ cần trạng thái, mã tham chiếu, phần đã che hoặc số tổng hợp?
-- Có cần thu ở **thời điểm này**, hay chỉ ở bước sau khi người dùng thực hiện thao tác nhất định?
-- Tài sản nào là **source of truth**? Có đang giữ bản trùng không?
-- Loại dữ liệu và nhãn bảo vệ của field là gì? Nó có thể liên kết/tái định danh cá nhân không?
-- Quy định, nghĩa vụ hoặc chính sách nào yêu cầu xử lý/lưu field đó? Có tài liệu đánh giá liên quan không?
-- Nếu field bỏ khỏi form, nơi nào vẫn có thể thu qua API, SDK, analytics hoặc log?
-- Dữ liệu cũ cần xóa, hạn chế hay tiếp tục lưu đúng nghĩa vụ nào?
-- Có rủi ro gian lận hoặc sai giao dịch nếu bỏ khóa liên kết, mã xác nhận hay timestamp không?
+- If this field were removed today, which business step would stop working correctly?
+- Does that step need the **intact raw value**, or only a status, reference code, masked portion, or aggregate count?
+- Does it need to be collected **at this moment**, or only at a later step after the user takes a specific action?
+- Which asset is the **source of truth**? Are duplicate copies being kept?
+- What are the field's data category and protection label? Can it link to or re-identify an individual?
+- Which regulations, obligations, or policies require processing/retaining that field? Is there a related assessment record?
+- If the field is removed from the form, where else could it still be collected via APIs, SDKs, analytics, or logs?
+- Must old data be deleted, restricted, or retained under which obligation?
+- Is there fraud or transaction error risk if linking keys, verification codes, or timestamps are removed?
 
-## 4. Tạo field-purpose inventory trước khi xóa
+## 4. Creating a Field-Purpose Inventory Before Deletion
 
-Bản đồ tối thiểu cho từng field nên nối **đối tượng sử dụng – mục đích – nơi thu – nơi nhận – vòng đời**. Không cần đưa giá trị dữ liệu thật vào bảng quản trị.
+A minimal map for each field should connect **subject/entity – purpose – collection point – destination – lifecycle**. There is no need to put real user data values into the governance table.
 
-| Metadata | Ý nghĩa | Ví dụ giả lập |
+| Metadata | Meaning | Mock Example |
 | --- | --- | --- |
-| `field_id` | ID field ổn định | `CUSTOMER.DOB` |
-| `field_name` | Tên/schema path | `date_of_birth` |
-| `asset_id` | Tài sản/bảng/form sở hữu | `ACCOUNT-SIGNUP` |
-| `processing_activity_id` | Hoạt động sử dụng | `ACT-ACCOUNT-REGISTER` |
-| `purpose_statement` | Mục đích cụ thể | `create_login_account` |
-| `necessity_rationale` | Vì sao cần field và cần độ chi tiết đó | `NO_JUSTIFICATION` |
-| `required_at_stage` | Bước nào cần field | `not_required_at_signup` |
-| `business_owner` | Người xác nhận nhu cầu | `identity-product-owner` |
-| `data_owner` | Người xác nhận nguồn, nhãn và lineage | `customer-data-steward` |
-| `classification` | Nhãn/loại dữ liệu | `CONFIDENTIAL` theo policy ví dụ |
+| `field_id` | Stable field ID | `CUSTOMER.DOB` |
+| `field_name` | Name/schema path | `date_of_birth` |
+| `asset_id` | Owning asset/table/form | `ACCOUNT-SIGNUP` |
+| `processing_activity_id` | Consuming activity | `ACT-ACCOUNT-REGISTER` |
+| `purpose_statement` | Specific purpose | `create_login_account` |
+| `necessity_rationale` | Why the field and that granularity are needed | `NO_JUSTIFICATION` |
+| `required_at_stage` | At which step the field is needed | `not_required_at_signup` |
+| `business_owner` | Person confirming business need | `identity-product-owner` |
+| `data_owner` | Person confirming source, label, and lineage | `customer-data-steward` |
+| `classification` | Data label/category | `CONFIDENTIAL` per example policy |
 | `sources` | Form, SDK, API, batch ingest | `signup-form-v2` |
 | `consumers` | API, service, report, vendor | `legacy-profile-export` |
 | `transformations` | Mask, join, OCR, ETL, derived outputs | `legacy_customer_view` |
-| `retention_policy_ref` | Chính sách lưu liên quan | `ACCOUNT-RETENTION` |
+| `retention_policy_ref` | Associated retention policy | `ACCOUNT-RETENTION` |
 | `decision` | Keep, Remove, Stage-specific, Review | `REVIEW_REQUIRED` |
-| `evidence_ref` | Bằng chứng đánh giá/phê duyệt | `FIELD-REVIEW-EXAMPLE` |
+| `evidence_ref` | Assessment/approval evidence | `FIELD-REVIEW-EXAMPLE` |
 
-### Ví dụ ma trận field-purpose
+### Example Field-Purpose Matrix
 
-Một sản phẩm bán hàng có các hoạt động **tạo tài khoản**, **giao hàng**, **hỗ trợ**, **xác minh đặc biệt** và **báo cáo số liệu**. Đây là ví dụ, không phải khẳng định một field luôn cần cho mọi doanh nghiệp.
+A retail product has activities for **account creation**, **delivery**, **support**, **special verification**, and **metrics reporting**. This is an example, not an assertion that a field is always needed for every business.
 
-| Field | Tạo tài khoản | Giao hàng | Hỗ trợ chung | Xác minh đặc biệt | Báo cáo tổng hợp |
+| Field | Account Creation | Delivery | General Support | Special Verification | Aggregated Reporting |
 | --- | --- | --- | --- | --- | --- |
-| `email` | Có thể cần nếu là kênh đăng nhập/liên hệ đã chọn | Có thể dùng cho xác nhận | Có thể cần liên lạc | Chỉ khi cần cho workflow | Không cần raw email |
-| `shipping_address` | Không cần tại bước tạo tài khoản cơ bản | Cần cho giao vật lý khi được cung cấp | Thường không cần cho câu hỏi chung | Tùy trường hợp | Không cần raw địa chỉ |
-| `identity_document_image` | Không nên tự đòi trong signup thông thường | Không mặc định cần | Không cần với ticket thường | Có thể cần sau review riêng | Không cần |
-| `verification_status` | Không cần thu từ người dùng | Có thể tham chiếu tùy quy trình | Chỉ khi hỗ trợ hành động liên quan | Đầu ra từ quy trình xác minh | Có thể chỉ cần tỷ lệ tổng hợp |
-| `order_id` | Không cần cho signup | Cần tra đúng đơn | Có thể dùng liên kết ticket | Chỉ khi liên quan | Có thể dùng aggregate hoặc mã thay thế |
-| `debug_request_body` | Không phải field nghiệp vụ cần thu | Không phải field nghiệp vụ cần thu | Không cần trong log mặc định | Không cần | Không cần |
+| `email` | May be needed if chosen as login/contact channel | May be used for confirmation | May be needed for communication | Only when needed for workflow | No raw email needed |
+| `shipping_address` | Not needed at basic account creation | Needed for physical delivery when provided | Usually not needed for general inquiries | Case-dependent | No raw address needed |
+| `identity_document_image` | Should not be demanded in routine signup | Not needed by default | Not needed for routine tickets | May be needed after separate review | Not needed |
+| `verification_status` | Not collected from user | May be referenced depending on workflow | Only when supporting related actions | Output from verification workflow | May only need aggregated rates |
+| `order_id` | Not needed for signup | Needed to look up correct order | Can link ticket | Only when relevant | Can use aggregates or substitute codes |
+| `debug_request_body` | Not a business field to collect | Not a business field to collect | Not needed in default logs | Not needed | Not needed |
 
-Quyết định cuối phải xác định **trường hợp sử dụng, cơ sở/điều kiện xử lý và mức dữ liệu tối thiểu**. Một bảng có dấu “có thể cần” vẫn phải được reviewer kiểm tra, không tự trở thành approval.
+The final decision must define **use case, processing basis/conditions, and minimum data level**. A cell marked "may be needed" must still be inspected by reviewers; it does not automatically become approval.
 
-## 5. Xác định field thừa bằng nhiều nguồn bằng chứng
+## 5. Identifying Excess Fields Using Multiple Evidence Sources
 
-Một báo cáo “unused fields” từ IDE, API analytics hoặc database statistics có thể giúp phát hiện ứng viên, nhưng **không đủ** để xóa an toàn.
+An "unused fields" report from an IDE, API analytics, or database statistics can help discover candidates, but is **insufficient** for safe deletion.
 
-### 5.1. Đọc hợp đồng và code path
+### 5.1. Reading Contracts and Code Paths
 
-Kiểm tra trong phạm vi hệ thống được giao:
+Check within the assigned system scope:
 
-- Form nào hiển thị hoặc bắt buộc nhập field?
-- Request DTO, JSON Schema, protobuf, GraphQL hoặc CSV schema nào chấp nhận field?
-- Validation có dựa vào field đó hoặc chỉ lưu trực tiếp vào entity?
-- Business logic, rule, permission, fraud check hoặc đối soát có cần field?
-- Consumer nào đọc event hoặc API response? Có phiên bản client cũ đang hoạt động?
-- Batch/ETL, BI, export, notification, webhook có tham chiếu field không?
-- Backup/restore hoặc migration cũ có phụ thuộc schema field không?
+- Which forms display or require entering the field?
+- Which request DTOs, JSON Schemas, protobufs, GraphQL, or CSV schemas accept the field?
+- Does validation rely on that field or is it simply persisted directly to an entity?
+- Do business logic, rules, permissions, fraud checks, or reconciliation need the field?
+- Which consumers read events or API responses? Are old client versions still active?
+- Do batch/ETL, BI, exports, notifications, or webhooks reference the field?
+- Do backup/restore or legacy migrations depend on the field schema?
 
-Static analysis có thể phát hiện tham chiếu trong repository nhưng **không thấy** các consumer ngoài tổ chức, truy vấn động, SQL trong BI, cấu hình nhà cung cấp hoặc workflow chạy theo kỳ.
+Static analysis can spot references within a repository, but **cannot see** external consumers, dynamic queries, SQL in BI tools, vendor configurations, or periodic workflows.
 
-### 5.2. Đối chiếu telemetry có kiểm soát
+### 5.2. Correlating Controlled Telemetry
 
-Có thể đo **số lần field xuất hiện trong schema/request hoặc được consumer truy cập** bằng metadata, không ghi raw giá trị. Tuy nhiên:
+You can measure **how often a field appears in schemas/requests or is accessed by consumers** using metadata without recording raw values. However:
 
-- Lượt đọc thấp không đồng nghĩa field không cần: báo cáo cuối kỳ, yêu cầu khiếu nại hoặc khôi phục sự cố có thể hiếm.
-- Việc một field **được gửi thường xuyên** không chứng minh nó cần thiết: client có thể tự gửi theo form cũ.
-- Log chi tiết “ai đọc giá trị gì” có thể tạo điểm thu thập dữ liệu cá nhân mới; ưu tiên event/field IDs và số đếm.
-- Sampling chỉ hỗ trợ ước lượng; không được xem không quan sát được là không tồn tại.
+- Low read counts do not mean the field is unnecessary: period-end reports, dispute claims, or incident recovery may be rare.
+- A field **being sent frequently** does not prove it is necessary: clients may automatically send it from legacy forms.
+- Detailed logging of "who read what value" can create a new personal data collection point; prefer event/field IDs and counts.
+- Sampling only supports estimation; unobserved does not mean non-existent.
 
-### 5.3. Phỏng vấn owner và rà soát nghĩa vụ
+### 5.3. Interviewing Owners and Reviewing Obligations
 
-Business owner xác nhận yêu cầu nghiệp vụ; data owner và security xác nhận schema, nguồn, quyền và rủi ro; privacy/legal đánh giá điều kiện xử lý, retention, yêu cầu của cá nhân liên quan khi phù hợp. Nếu field phục vụ nghĩa vụ lưu trữ, cần xác nhận **phạm vi và thời hạn**, không xem một lời ghi chú “để compliance” là căn cứ đầy đủ.
+Business owners confirm business requirements; data owners and security confirm schemas, sources, permissions, and risks; privacy/legal assess processing conditions, retention, and data-subject requests where applicable. If a field serves a retention obligation, verify **scope and duration** rather than treating a note saying "for compliance" as sufficient justification.
 
-### 5.4. Đánh giá khả năng thay thế
+### 5.4. Evaluating Substitutability
 
-Trước khi giữ một field nhạy cảm, hỏi:
+Before keeping a sensitive field, ask:
 
-- Có thể dùng **boolean/trạng thái đã xác minh** thay số giấy tờ?
-- Có thể chuyển địa chỉ giao hàng sang **activity checkout**, không lưu trong tài khoản từ lúc đăng ký?
-- Có thể dùng **tham chiếu hồ sơ** thay sao chép toàn bộ thông tin liên hệ vào event?
-- Có thể cung cấp **số đếm/tổng hợp** cho BI thay nguyên hàng dữ liệu?
-- Có thể dùng **dữ liệu giả** để tái hiện lỗi thay production request body?
-- Có thể giảm độ chi tiết (ngày → tháng; vị trí chính xác → vùng) mà vẫn phục vụ purpose?
+- Can a **boolean/verified status** replace an identity document number?
+- Can delivery address be moved to the **checkout activity** instead of storing it in the account at registration?
+- Can a **profile reference** replace copying full contact details into events?
+- Can **counts/aggregates** be provided to BI instead of raw data rows?
+- Can **synthetic data** reproduce errors instead of production request bodies?
+- Can granularity be reduced (day → month; exact location → region) while still serving the purpose?
 
-Thay thế phải được kiểm thử về **độ chính xác, quyền, chất lượng và rủi ro suy luận**. Một trường được tổng hợp hoặc mã giả không tự trở thành anonymous.
+Substitutions must be tested for **accuracy, authorization, quality, and inference risk**. An aggregated or pseudonymized field does not automatically become anonymous.
 
-## 6. Data map: loại field ở mọi điểm thu thập và điểm xuất
+## 6. Data Map: Removing Fields at All Collection and Egress Points
 
-Một field có thể bắt đầu ở form rồi xuất hiện ở API request, database, event, BI, log, backup và processor.
+A field may start at a form and then appear in API requests, databases, events, BI, logs, backups, and processors.
 
 ```mermaid
 flowchart LR
-  USER["Người dùng"] --> FORM["Form / mobile SDK"]
+  USER["User"] --> FORM["Form / mobile SDK"]
   FORM --> API["API intake"]
-  API --> DB["Database nguồn"]
+  API --> DB["Source database"]
   API --> EVENT["Event / webhook"]
   API -. "Debug/trace" .-> LOG["Log / monitoring"]
   DB --> ETL["ETL / BI"]
   DB -. "Snapshot" .-> BACKUP["Backup"]
   DB --> SEARCH["Search / RAG index"]
   ETL --> REPORT["Dashboard / CSV"]
-  EVENT --> VENDOR["Processor / đối tác"]
-  DB --> TEST["Test/staging nếu được phép"]
+  EVENT --> VENDOR["Processor / partner"]
+  DB --> TEST["Test/staging if permitted"]
   API --> GATE{"Field allowlist / purpose"}
   GATE --> POLICY["Policy + audit metadata"]
 ```
 
-Trong triển khai thật, **field allowlist phải được đặt trên đường dữ liệu vào/ra**, không phải một nhánh quan sát độc lập như sơ đồ giản lược. Sơ đồ nhấn mạnh các nơi cần kiểm tra phạm vi thay đổi.
+In a real implementation, the **field allowlist must sit on the ingress/egress data path**, not as an isolated observation branch as in the simplified diagram. The diagram highlights the places where change scope must be checked.
 
-Để loại một field, cần tìm và quyết định:
+To remove a field, locate and decide across:
 
-1. **Điểm nhập:** UI, API, SDK, batch, import, webhook hoặc tích hợp cũ nào còn gửi?
-2. **Biên lưu trữ:** service/entity/collection nào còn nhận và persist?
-3. **Điểm trung gian:** message queue, dead-letter queue, retry payload, cache, index và file tạm nào còn giữ?
-4. **Điểm xuất:** response, event, report, log, export, partner, email hoặc AI provider nào đang nhận?
-5. **Lưu lịch sử:** bảng cũ, archive, backup, test snapshot, dữ liệu đã chuyển cho processor còn bản sao nào?
-6. **Vòng đời:** retention và đường xóa của từng bản còn lại là gì?
-7. **Đối soát:** sau thay đổi, kiểm chứng field không còn xuất ở mọi kênh mục tiêu hay chưa?
+1. **Entry points:** Which UIs, APIs, SDKs, batches, imports, webhooks, or legacy integrations still send it?
+2. **Storage boundaries:** Which services/entities/collections still receive and persist it?
+3. **Intermediate points:** Which message queues, dead-letter queues, retry payloads, caches, indexes, and temp files still hold it?
+4. **Egress points:** Which responses, events, reports, logs, exports, partners, emails, or AI providers are receiving it?
+5. **Historical storage:** Which old tables, archives, backups, test snapshots, or data transferred to processors still hold copies?
+6. **Lifecycle:** What are the retention and deletion paths for each remaining copy?
+7. **Reconciliation:** After the change, has it been verified that the field no longer appears on any target channel?
 
-**Gỡ khỏi form không đồng nghĩa loại khỏi hệ thống.** API trực tiếp vẫn có thể nhận field; client cũ có thể gửi; job export có thể đọc cột lịch sử dù người dùng mới không còn cung cấp.
+**Removing from the form does not mean removing from the system.** Direct APIs can still accept the field; old clients can still send it; export jobs can still read historical columns even when new users no longer provide them.
 
-## 7. Nguyên tắc thiết kế: thu thập theo purpose, không theo entity
+## 7. Design Principle: Collect by Purpose, Not by Entity
 
-Một anti-pattern phổ biến là dùng một DTO `Customer` có 30 thuộc tính cho mọi hoạt động: đăng ký, giao hàng, hỗ trợ, thanh toán, BI. Điều này khiến API nào cũng có khả năng thu hoặc trả những field mà luồng đó không cần.
+A common anti-pattern is using a single 30-attribute `Customer` DTO across every activity: registration, delivery, support, billing, and BI. This enables any API to collect or return fields that the specific flow does not need.
 
-Cách thiết kế tốt hơn là **DTO/contract riêng theo activity**.
+A better design is **activity-specific DTOs/contracts**.
 
-### Ví dụ payload chưa tối thiểu
+### Example of a Non-Minimized Payload
 
 ```json
 {
@@ -232,9 +232,9 @@ Cách thiết kế tốt hơn là **DTO/contract riêng theo activity**.
 }
 ```
 
-Nếu mục đích chỉ là tạo một tài khoản truy cập dựa trên email/mật khẩu trong ví dụ, các field ngày sinh, ảnh/số giấy tờ, địa chỉ giao hàng và fingerprint **cần được giải trình riêng** thay vì mặc nhiên lưu. Trường tùy chọn như tên hiển thị cũng phải có mục đích xác định, không phải mặc định thu “cho tiện”.
+If the purpose is solely creating an access account based on email/password in the example, fields such as date of birth, document image/number, shipping address, and fingerprint **must be justified separately** rather than stored by default. Optional fields like display name must also have a defined purpose, not be collected by default "for convenience".
 
-### Ví dụ contract rút gọn
+### Example of a Reduced Contract
 
 ```json
 {
@@ -243,28 +243,28 @@ Nếu mục đích chỉ là tạo một tài khoản truy cập dựa trên ema
 }
 ```
 
-Trong hệ thống thật, **mật khẩu không được lưu thô hoặc ghi vào log**; luồng đăng ký phải dùng cơ chế xử lý credential, xác thực và bảo vệ thích hợp. Đây chỉ là payload giả giúp so sánh field, không phải một mẫu API hoàn chỉnh về bảo mật tài khoản.
+In a real system, **passwords must never be stored in plaintext or logged**; the registration flow must use appropriate credential handling, verification, and protection mechanisms. This is only a mock payload for comparing fields, not a complete account-security API pattern.
 
-### Nếu một field chỉ cần ở bước sau
+### If a Field Is Only Needed at a Later Step
 
 ```text
 Account registration
-  -> chỉ thu dữ liệu cần tạo và duy trì đăng nhập
+  -> collect only data needed to create and maintain login
 Checkout for physical delivery
-  -> chỉ lúc này yêu cầu thông tin giao nhận cần thiết
-Sensitive identity verification (nếu cần và được duyệt)
-  -> tách activity, thông báo, quyền và retention riêng
+  -> only now request necessary delivery details
+Sensitive identity verification (if needed and approved)
+  -> separate activity, notice, permissions, and retention
 Analytics/dashboard
-  -> dùng bản tổng hợp theo mục đích, không mở rộng thu thập ngược lại
+  -> use purpose-scoped aggregates; do not expand collection upstream
 ```
 
-Tách activity không phải mẹo hình thức để tránh chính sách: mỗi bước vẫn phải đánh giá điều kiện xử lý, đối tượng nhận và việc giữ bản sao.
+Splitting activities is not a formal trick to evade policy: each step must still evaluate processing conditions, recipients, and copy retention.
 
-## 8. Cưỡng chế ở API: allowlist, validation và hành vi với field thừa
+## 8. Enforcing at the API: Allowlists, Validation, and Extra-Field Behavior
 
-Không nên chỉ dựa vào việc frontend không gửi field. Client có thể là phiên bản cũ, script, đối tác hoặc người dùng cố ý gửi thuộc tính ngoài schema.
+Do not rely solely on the frontend not sending a field. Clients may be legacy versions, scripts, partners, or users deliberately sending out-of-schema attributes.
 
-### JSON Schema minh họa
+### Illustrative JSON Schema
 
 ```json
 {
@@ -285,24 +285,24 @@ Không nên chỉ dựa vào việc frontend không gửi field. Client có th�
 }
 ```
 
-`additionalProperties: false` có thể giúp **từ chối field ngoài hợp đồng** ở những lớp có áp dụng validator này. Lưu ý: thuộc tính `format: email` trong JSON Schema có thể chỉ là annotation nếu validator chưa bật cơ chế assert format; không được xem đó là xác nhận email đã được chứng minh thuộc người dùng. Quy tắc chất lượng mật khẩu, chống abuse, xác minh email và lưu credential là các kiểm soát riêng.
+`additionalProperties: false` can help **reject out-of-contract fields** at layers where this validator is applied. Note: `format: email` in JSON Schema may only be an annotation if the validator does not enable format assertion; it must not be treated as proof that the email belongs to the user. Password quality rules, abuse prevention, email verification, and credential storage are separate controls.
 
-**Chọn reject hay ignore?**
+**Reject or ignore?**
 
-| Chiến lược | Ưu điểm | Rủi ro và điều kiện |
+| Strategy | Advantages | Risks and Conditions |
 | --- | --- | --- |
-| **Reject unknown fields** | Hợp đồng rõ, phát hiện client cũ gửi thừa | Có thể phá vỡ client đang triển khai; cần migration và thông báo |
-| **Ignore/drop unknown fields trước lưu** | Không lưu dữ liệu dư, giảm lỗi tương thích trong giai đoạn chuyển đổi | Client tưởng dữ liệu đã được nhận; cần telemetry metadata và lộ trình ngừng hỗ trợ |
-| **Nhận mọi field qua map/entity** | Tăng linh hoạt tạm thời | Dễ mass assignment, lưu dữ liệu không cần, khó phân loại và quản lý |
-| **Nhận rồi xóa định kỳ** | Có vẻ đơn giản khi không sửa client | Dữ liệu đã đi qua log, queue, vendor hoặc backup; không đạt tối thiểu hóa tại nguồn |
+| **Reject unknown fields** | Clear contract; detects legacy clients over-sending | May break deployed clients; requires migration and notice |
+| **Ignore/drop unknown fields before storage** | Does not store excess data; reduces compatibility errors during transition | Client thinks data was accepted; needs metadata telemetry and deprecation roadmap |
+| **Accept all fields via map/entity** | Temporary flexibility | Prone to mass assignment; stores unneeded data; hard to classify and govern |
+| **Accept then delete periodically** | Seems simple when not modifying clients | Data already went through logs, queues, vendors, or backups; fails source minimization |
 
-Trong giai đoạn tương thích, **drop trước khi persist và trước mọi điểm xuất** có thể là bước chuyển tiếp có ích; sau đó mới chuyển sang reject nếu hợp đồng cho phép. Phải bảo đảm drop thực sự xảy ra trước việc ghi log raw payload hoặc gửi dữ liệu cho processor.
+During compatibility periods, **dropping before persistence and before any egress point** can be a useful transitional step; afterward, move to rejecting if the contract allows. Ensure dropping actually happens before raw payload logging or sending data to processors.
 
-### Ví dụ Java/Spring Boot theo DTO hẹp
+### Java/Spring Boot Example with Narrow DTO
 
 ```java
-// Ví dụ minh họa ý tưởng phân tách request contract.
-// Các kiểm soát authn, abuse prevention và secret storage cần triển khai riêng.
+// Illustrative example of separating request contracts.
+// Authn, abuse prevention, and secret storage controls must be implemented separately.
 public record RegisterRequest(
     String email,
     String password
@@ -310,31 +310,31 @@ public record RegisterRequest(
 
 @PostMapping("/accounts")
 public ResponseEntity<?> register(@RequestBody RegisterRequest request) {
-    // Không ghi log request hoặc password.
-    // Chỉ chuyển các trường hợp lệ tới workflow đăng ký.
+    // Do not log request or password.
+    // Pass only valid fields to the registration workflow.
     registrationService.register(request.email(), request.password());
     return ResponseEntity.accepted().build();
 }
 ```
 
-**Lưu ý:** dùng DTO không tự bảo đảm reject unknown JSON properties. Trong một số cấu hình Jackson/Spring Boot, unknown property có thể bị bỏ qua. Cần kiểm tra và cấu hình chính sách deserialization/validation tại boundary theo yêu cầu dự án, đặc biệt khi cần phản hồi lỗi rõ ràng. Không bind trực tiếp request vào entity có nhiều trường nội bộ rồi dùng field không kiểm soát.
+**Note:** Using a DTO does not automatically guarantee rejection of unknown JSON properties. In some Jackson/Spring Boot configurations, unknown properties may be ignored. Check and configure deserialization/validation policy at the boundary per project requirements, especially when clear error responses are needed. Do not bind requests directly to entities containing numerous internal fields and use uncontrolled fields.
 
-Nếu dùng annotation validation, phải thực sự bật và kiểm thử integration với framework. Các ví dụ không đưa mật khẩu thật, không ghi raw request hay credential vào telemetry.
+If validation annotations are used, actually enable them and integration-test with the framework. Examples must not include real passwords or write raw requests or credentials into telemetry.
 
-## 9. Cưỡng chế tại output: không chỉ bỏ input
+## 9. Enforcing at Output: Do Not Remove Only Inputs
 
-Hệ thống vẫn có thể trả field dư cho client dù đã ngừng thu thập mới. Ví dụ một API profile trả toàn bộ entity chứa `identity_number` và `date_of_birth` từ dữ liệu lịch sử.
+A system can still return excess fields to clients even after stopping new collection. For example, a profile API returns the full entity containing `identity_number` and `date_of_birth` from historical data.
 
-Cần phân biệt:
+Distinguish:
 
-- **Input minimization:** chỉ chấp nhận field cần cho activity.
-- **Storage minimization:** chỉ lưu field được phép, xử lý dữ liệu dư đã thu.
-- **Output minimization:** chỉ gửi field cần cho bên nhận và hành động.
-- **Event minimization:** chỉ đưa dữ liệu cần tới subscriber/processor.
-- **Observability minimization:** không ghi raw request/response, token và PII dư vào log.
-- **Derived-data minimization:** BI, search, RAG và summary chỉ mang thông tin cần và quyền tương ứng.
+- **Input minimization:** accept only fields needed for the activity.
+- **Storage minimization:** store only permitted fields; handle previously collected excess data.
+- **Output minimization:** send only fields needed for the recipient and action.
+- **Event minimization:** put only necessary data to subscribers/processors.
+- **Observability minimization:** do not write raw requests/responses, tokens, and excess PII into logs.
+- **Derived-data minimization:** BI, search, RAG, and summaries carry only needed information and corresponding permissions.
 
-### Response mapping thay vì trả entity nguyên vẹn
+### Response Mapping Instead of Returning the Intact Entity
 
 ```json
 {
@@ -343,9 +343,9 @@ Cần phân biệt:
 }
 ```
 
-Phản hồi minh họa chỉ có dữ liệu mà màn hình trạng thái yêu cầu. Việc `accountId` có thể liên kết cá nhân vẫn phải được bảo vệ theo quyền, tenant và mục đích; một payload ít trường không tự công khai.
+This illustrative response contains only the data the status screen requires. Because `accountId` can link to an individual, it must still be protected by authorization, tenant, and purpose; a payload with few fields is not automatically public.
 
-### Field allowlist cho event
+### Field Allowlist for Events
 
 ```yaml
 event_contract:
@@ -364,64 +364,64 @@ event_contract:
     - approved_notification_consumer
 ```
 
-Đây là metadata giả lập. Cần kiểm tra **schema thực trên broker/webhook**, kể cả message retry, dead-letter queue, outbox và subscriber cũ; một contract YAML không tự chặn field ngoài schema.
+This is mock metadata. Verify **actual schemas on brokers/webhooks**, including retry messages, dead-letter queues, outboxes, and legacy subscribers; a YAML contract does not automatically block out-of-schema fields.
 
-## 10. Quản lý backward compatibility khi loại field
+## 10. Managing Backward Compatibility When Removing Fields
 
-Việc loại field khỏi API hay event có thể là thay đổi phá vỡ tương thích. Nếu xóa cột database ngay, hệ thống có thể lỗi vì một consumer ít dùng, báo cáo cuối kỳ hoặc client lâu chưa nâng cấp.
+Removing a field from an API or event can be a breaking change. Dropping a database column immediately can break the system due to a rarely used consumer, a period-end report, or an un-upgraded client.
 
-Một cách tiếp cận là **expand – migrate – contract** được điều chỉnh cho data minimization:
+One approach is **expand – migrate – contract** adapted for data minimization:
 
-1. **Inventory và quyết định:** xác định owner, mục đích, người nhận, dữ liệu lịch sử và bằng chứng.
-2. **Expand theo hướng giảm phụ thuộc:** cho phép consumer dùng contract mới; thêm logic thay thế nếu cần mà **không tăng thu thập nhạy cảm**.
-3. **Ngừng yêu cầu field:** bỏ khỏi UX/form, tài liệu và SDK, không bắt nhập nữa.
-4. **Ngừng chấp nhận/sử dụng:** server drop hoặc reject trước lưu và trước egress; có kế hoạch tương thích rõ.
-5. **Ngừng phát field:** response, event, webhook và export theo version/đúng hợp đồng.
-6. **Migrate consumer:** cập nhật ETL, BI, mobile app, batch, downstream và test.
-7. **Xử lý lịch sử:** xóa/hạn chế/giữ theo policy và nghĩa vụ; cập nhật các dẫn xuất, log, cache và processor.
-8. **Contract:** chỉ xóa cột/schema, chỉ mục, code cũ sau khi đối chiếu phụ thuộc và kế hoạch rollback an toàn.
-9. **Quan sát:** đo field còn được gửi/đọc/ghi bởi metadata, xác minh không phát sinh bản sao mới.
-10. **Đóng kiểm soát:** lưu quyết định, kết quả test và thời điểm field đã bị loại tại từng lớp.
+1. **Inventory and decision:** identify owner, purpose, recipients, historical data, and evidence.
+2. **Expand to reduce dependency:** allow consumers to adopt the new contract; add replacement logic if needed **without increasing sensitive collection**.
+3. **Stop requesting the field:** remove from UX/forms, documentation, and SDKs; stop requiring input.
+4. **Stop accepting/using:** server drops or rejects before storage and egress; maintain a clear compatibility plan.
+5. **Stop emitting the field:** responses, events, webhooks, and exports follow versioned/exact contracts.
+6. **Migrate consumers:** update ETL, BI, mobile apps, batches, downstream systems, and tests.
+7. **Handle historical data:** delete/restrict/retain per policy and obligations; update derivatives, logs, caches, and processors.
+8. **Contract:** drop columns/schemas, indexes, and legacy code only after reconciling dependencies and having a safe rollback plan.
+9. **Observe:** measure whether the field is still sent/read/written via metadata; verify no new copies arise.
+10. **Close control:** record the decision, test results, and when the field was eliminated at each layer.
 
-### Sơ đồ lộ trình
+### Roadmap Diagram
 
 ```mermaid
 flowchart TD
-  A["Field candidate: nghi không còn cần"] --> B["Owner + purpose + nghĩa vụ + lineage"]
-  B --> C{"Đủ cơ sở bỏ field?"}
-  C -- "Không" --> R["REVIEW_REQUIRED / giữ kiểm soát hiện tại"]
-  C -- "Có" --> D["Thiết kế contract mới + tương thích"]
-  D --> E["Bỏ khỏi form, SDK và tài liệu"]
-  E --> F["Drop/reject tại ingress trước persist, log, egress"]
-  F --> G["Ngừng trả/đẩy field trong API, event, export"]
-  G --> H["Migration các consumer và schema"]
-  H --> I["Xử lý giá trị lịch sử và bản sao theo policy"]
-  I --> J["Kiểm thử, đối soát, triển khai loại schema"]
-  J --> K["Audit kết quả và giám sát tái xuất hiện"]
+  A["Candidate field: suspected no longer needed"] --> B["Owner + purpose + obligations + lineage"]
+  B --> C{"Sufficient basis to remove field?"}
+  C -- "No" --> R["REVIEW_REQUIRED / keep current controls"]
+  C -- "Yes" --> D["Design new contract + compatibility"]
+  D --> E["Remove from forms, SDKs, and docs"]
+  E --> F["Drop/reject at ingress before persist, log, egress"]
+  F --> G["Stop returning/pushing field in API, events, exports"]
+  G --> H["Migrate consumers and schemas"]
+  H --> I["Handle historical values and copies per policy"]
+  I --> J["Test, reconcile, deploy schema removal"]
+  J --> K["Audit outcome and monitor for reappearance"]
 ```
 
-Điểm **ngừng thu thập mới** cần ưu tiên sớm khi đã có căn cứ, tránh tiếp tục lấy dữ liệu chỉ vì việc xóa database và migration chưa hoàn tất. Với field có nghĩa vụ tiếp tục lưu, có thể tách **ngừng thu thập mới** khỏi **chế độ lưu trữ lịch sử có kiểm soát**; không ép xóa trái nghĩa vụ.
+**Stopping new collection** should be prioritized early once justified, avoiding continued data intake simply because database removal and migrations are incomplete. For fields with ongoing retention obligations, **stopping new collection** can be separated from **controlled historical storage**; do not force deletion against obligations.
 
-## 11. Phụ thuộc ẩn: điều gì có thể hỏng khi bỏ field?
+## 11. Hidden Dependencies: What Can Break When Removing a Field?
 
-| Nơi phụ thuộc | Ví dụ | Cách kiểm soát |
+| Dependency Area | Example | Control |
 | --- | --- | --- |
-| **Business logic** | Rule phân luồng hoặc đối soát dùng field | Test workflow, tham vấn owner, thay logic có căn cứ |
-| **Database constraint** | Unique index hoặc foreign key tham chiếu | Kiểm tra ràng buộc và phương án dữ liệu thay thế |
-| **Authentication/authorization** | Field làm khóa liên kết người dùng hoặc tenant | Không xóa trước khi thiết kế quyền thay thế |
-| **Fraud/risk checks** | Một tín hiệu ít được đọc nhưng được job định kỳ dùng | Đánh giá mức cần thiết và phương án giảm thu |
-| **Billing/audit** | Field cần đối chiếu giao dịch hoặc trách nhiệm | Xác định mục đích, retention, mức chi tiết cần giữ |
-| **BI/ETL** | SQL động, data warehouse, báo cáo quý | Owner sign-off, kiểm thử cuối kỳ, data lineage |
-| **Export/API client** | Client cũ parse field hoặc webhook cần schema | Version/deprecation, kiểm thử hợp đồng và đối tác |
-| **Search/AI** | Embedding, OCR, index được dựng từ field | Reindex, nguồn quyền, invalidation và đánh giá lại |
-| **Data retention** | Trigger xóa dựa trên trạng thái hoặc timestamp | Giữ những thuộc tính cần cho vòng đời hợp lệ |
-| **Disaster recovery** | Script restore hoặc migration cũ mong chờ cột | Kiểm tra restore và compatibility trước contract |
+| **Business logic** | Routing or reconciliation rules using the field | Test workflows, consult owner, replace logic with justification |
+| **Database constraint** | Unique index or foreign key reference | Check constraints and replacement data approach |
+| **Authentication/authorization** | Field used as user or tenant linking key | Do not delete before designing replacement authorization |
+| **Fraud/risk checks** | A rarely read signal used by periodic jobs | Assess necessity and collection-reduction options |
+| **Billing/audit** | Field needed for transaction reconciliation or accountability | Define purpose, retention, and granularity to keep |
+| **BI/ETL** | Dynamic SQL, data warehouse, quarterly reports | Owner sign-off, period-end testing, data lineage |
+| **Export/API client** | Legacy clients parsing the field or webhooks expecting schema | Versioning/deprecation, contract and partner testing |
+| **Search/AI** | Embeddings, OCR, indexes built from the field | Reindex, permission sources, invalidation, and re-evaluation |
+| **Data retention** | Deletion triggers based on status or timestamp | Retain attributes needed for valid lifecycle |
+| **Disaster recovery** | Restore scripts or old migrations expecting the column | Test restore and compatibility before contracting |
 
-**Không đồng nhất “không có reader được ghi nhận” với “không còn phụ thuộc”.** Cần kết hợp code review, schema inventory, runtime evidence có kiểm soát, hỏi owner và bài kiểm thử rủi ro cao.
+**Do not equate "no recorded readers" with "no remaining dependencies".** Combine code review, schema inventory, controlled runtime evidence, owner interviews, and high-risk tests.
 
-## 12. Field-purpose policy và bằng chứng quyết định
+## 12. Field-Purpose Policy and Decision Evidence
 
-Một tài sản có thể có nhiều field; mỗi field cần **quyết định riêng hoặc nhóm theo mục đích**. Mẫu YAML sau dùng dữ liệu giả để biểu diễn trạng thái quản trị.
+An asset can have many fields; each field needs **an individual decision or purpose-grouped decision**. The following YAML sample uses mock data to represent governance state.
 
 ```yaml
 review_id: FIELD-MINIMIZATION-EXAMPLE-014
@@ -473,52 +473,52 @@ decision:
   evidence_ref: null
 ```
 
-Đây là **mẫu học tập**, không phải câu lệnh triển khai vào sản phẩm DLP/IAM hoặc chứng cứ đã duyệt. Các giá trị `UNASSESSED`, `REVIEW_REQUIRED` và `UNDER_REVIEW` nghĩa là chưa được phép suy ra rằng loại field sẽ an toàn hoặc đã đáp ứng nghĩa vụ. Với một trường có rủi ro mới phát hiện, có thể hạn chế thu thập/chia sẻ theo chính sách trong khi review, nhưng quyết định xóa lịch sử cần đủ căn cứ.
+This is a **learning sample**, not deployment commands for a DLP/IAM product or approved evidence. Values `UNASSESSED`, `REVIEW_REQUIRED`, and `UNDER_REVIEW` mean it is not yet permitted to infer that removing the field will be safe or that obligations are met. For a field with newly discovered risk, collection/sharing may be restricted under policy while under review, but historical deletion decisions require sufficient basis.
 
-## 13. Data minimization với dữ liệu phi cấu trúc
+## 13. Data Minimization with Unstructured Data
 
-Không phải field nào cũng là một cột rõ ràng. Form có thể cho upload tự do, ticket chứa đoạn văn với số giấy tờ, PDF có metadata, ảnh có thông tin hoặc audio chứa số liên hệ.
+Not every field is an explicit column. Forms may allow free uploads, tickets may contain paragraphs with ID numbers, PDFs may carry metadata, images may contain personal details, or audio may contain contact numbers.
 
-### Ví dụ thu thập file để hỗ trợ kỹ thuật
+### Example: Collecting Files for Technical Support
 
-Người dùng gửi screenshot để mô tả lỗi. Ảnh có thể chứa:
+A user sends a screenshot to describe a bug. The image may contain:
 
-- Email, số điện thoại, tên người khác trong góc màn hình.
-- Token hoặc API key trên bảng điều khiển.
-- Thông tin giao dịch, địa chỉ, nội dung chat.
-- Metadata ảnh hoặc tên file liên quan người dùng.
+- Emails, phone numbers, and other people's names in the corner of the screen.
+- Tokens or API keys on a control panel.
+- Transaction details, addresses, or chat contents.
+- Image metadata or filenames associated with users.
 
-**Không thu thập file nguyên vẹn nếu có thể giải quyết yêu cầu bằng mã lỗi, timestamp và mô tả rút gọn.** Khi thật sự cần ảnh, nên hướng dẫn người dùng che thông tin không liên quan, triển khai kiểm tra/redaction trước khi chuyển cho đội rộng quyền hoặc vendor, và kiểm soát retention.
+**Do not collect full files if the request can be resolved using error codes, timestamps, and concise descriptions.** When images are truly necessary, guide users to mask unrelated details, apply inspection/redaction before transferring to broad-access teams or vendors, and control retention.
 
-Một parser/OCR có thể trích xuất các trường mới từ tài liệu. Các field dẫn xuất đó cũng cần **purpose, nguồn, nhãn, người nhận và đường xóa**. Không được diễn giải “chúng tôi chỉ lưu OCR text” là đã không còn dữ liệu định danh.
+A parser/OCR can extract new fields from documents. Those derived fields also need **purpose, source, labels, recipients, and deletion paths**. Do not interpret "we only store OCR text" as having eliminated identifying data.
 
-### Trường tự do cần cẩn trọng
+### Free-Text Fields Require Caution
 
-Một form có trường `notes` hoặc `description` không được giới hạn nội dung có thể nhận bất kỳ dữ liệu nhạy cảm nào. Loại field thừa trong schema có thể đi cùng việc **thiết kế prompt nhập liệu, giới hạn dữ liệu được gửi và kiểm soát nội dung tự do**; đây là biện pháp bổ trợ, không bảo đảm mọi người dùng đều nhập đúng.
+A form with an unconstrained `notes` or `description` field can receive any sensitive data. Removing excess schema fields can be paired with **designing input prompts, limiting submitted data, and controlling free-text content**; these are supplementary measures and do not guarantee every user enters data properly.
 
-## 14. Loại field khỏi log, trace và analytics
+## 14. Removing Fields from Logs, Traces, and Analytics
 
-Một field được loại khỏi API form vẫn có thể đã đi vào các kênh thu thập phụ:
+A field removed from a form API may still have entered secondary collection channels:
 
-- Debug middleware tự ghi **request/response body**.
-- Access log chứa query string có định danh.
-- Exception/stack trace chèn giá trị field.
-- Session replay hoặc analytics SDK tự thu DOM text.
-- Event gửi toàn bộ đối tượng user/order.
-- APM trace lưu thuộc tính tùy ý như email, token.
-- Dead-letter queue giữ payload lỗi nhiều ngày.
-- BI warehouse nhận bản đầy đủ “để phòng khi cần”.
+- Debug middleware automatically logging **request/response bodies**.
+- Access logs containing query strings with identifiers.
+- Exceptions/stack traces interpolating field values.
+- Session replay or analytics SDKs auto-capturing DOM text.
+- Events sending full user/order objects.
+- APM traces storing arbitrary attributes like email or token.
+- Dead-letter queues retaining failed payloads for days.
+- BI warehouses receiving full copies "just in case".
 
-### Kiểm soát ưu tiên
+### Priority Controls
 
-1. **Dùng allowlist telemetry**: correlation ID, mã lỗi, outcome, loại sự kiện, thời điểm và số đếm cần thiết.
-2. **Loại raw field ngay tại nguồn** trước collector/processor; masking ở dashboard log không xóa bản đã gửi.
-3. **Ngừng gửi field thừa qua SDK** hoặc client analytics; tránh copy DOM text không kiểm soát.
-4. **Đánh giá log lịch sử** với field có rủi ro cao đã bị thu, xử lý theo retention, mục đích và nghĩa vụ.
-5. **Kiểm thử đường lỗi**: timeout, retry, debug mode, exception, trace sampling và transaction thất bại.
-6. **Kiểm soát quyền export log** và processor/subprocessor có truy cập.
+1. **Use telemetry allowlists:** correlation ID, error code, outcome, event type, timestamp, and needed counts.
+2. **Strip raw fields at the source** before collectors/processors; masking in a log dashboard does not delete copies already transmitted.
+3. **Stop sending excess fields via SDKs** or client analytics; avoid uncontrolled DOM text capture.
+4. **Evaluate historical logs** for high-risk fields already collected; handle per retention, purpose, and obligations.
+5. **Test error paths:** timeouts, retries, debug mode, exceptions, trace sampling, and failed transactions.
+6. **Control log export permissions** and processors/subprocessors with access.
 
-### Ví dụ sự kiện telemetry tối thiểu
+### Example of Minimal Telemetry Event
 
 ```json
 {
@@ -529,166 +529,166 @@ Một field được loại khỏi API form vẫn có thể đã đi vào các k
 }
 ```
 
-Event không cần chép **giá trị email** hoặc mật khẩu bị lỗi. Tuy nhiên, `requestId` hoặc hành vi liên kết chuỗi sự kiện có thể vẫn liên quan người dùng trong ngữ cảnh; cần giới hạn truy cập, mục đích và retention.
+The event does not need to copy the failing **email value** or password. However, `requestId` or sequences linking events may still relate to a user in context; access, purpose, and retention must still be restricted.
 
-## 15. Loại field khỏi database: không chỉ DROP COLUMN
+## 15. Removing Fields from Databases: Not Just DROP COLUMN
 
-Sau khi ngừng thu thập và sử dụng field, có thể cần giảm dữ liệu cũ trong storage. Nhưng câu lệnh xóa cột không tự xử lý:
+After stopping collection and usage of a field, old data in storage may need reduction. Yet a column-drop statement does not automatically handle:
 
-- Giá trị trong các bản **backup/snapshot**.
-- Bảng lịch sử/audit hoặc change data capture.
-- Cache, search index, OCR output, RAG chunk/embedding.
-- Data lake, staging, BI warehouse, export CSV.
-- Replica, file tạm, log, dead-letter queue.
-- Bản đã chuyển sang vendor hoặc processor.
-- Trường cùng thông tin dưới tên khác hoặc ở tập hợp dẫn xuất.
+- Values in **backups/snapshots**.
+- History/audit tables or change data capture.
+- Caches, search indexes, OCR outputs, RAG chunks/embeddings.
+- Data lakes, staging, BI warehouses, CSV exports.
+- Replicas, temporary files, logs, dead-letter queues.
+- Copies already sent to vendors or processors.
+- Fields carrying the same information under another name or in derived datasets.
 
-### Kế hoạch migration minh họa
+### Illustrative Migration Plan
 
-| Pha | Việc cần làm | Bằng chứng |
+| Phase | Action Items | Evidence |
 | --- | --- | --- |
-| **Identify** | Xác nhận purpose, owner, phụ thuộc, retention và nhãn | Danh sách asset/consumer, quyết định |
-| **Stop ingress** | Không nhận/lưu field mới, loại khỏi UI và SDK | Contract/integration tests, egress test |
-| **Stop use/propagation** | Ngừng query, event, export, ETL và index | Data lineage và consumer sign-off |
-| **Evaluate old values** | Phân biệt dữ liệu có thể xóa và dữ liệu còn nghĩa vụ hợp lệ | Retention decision per asset |
-| **Purge/restrict** | Xóa hoặc hạn chế giá trị ở những kho áp dụng | Job result, kiểm chứng đọc lại, ngoại lệ |
-| **Schema contract** | Xóa cột/index/property sau khi không còn phụ thuộc | Migration và rollback/restore test |
-| **Reconcile** | Đối chiếu log, backup, processor, downstream | Báo cáo scope hoàn tất và pending |
-| **Monitor** | Phát hiện reintroduction hoặc client cũ | Metrics và cảnh báo |
+| **Identify** | Confirm purpose, owner, dependencies, retention, and labels | Asset/consumer list, decision |
+| **Stop ingress** | Stop accepting/storing new field; remove from UI and SDKs | Contract/integration tests, egress test |
+| **Stop use/propagation** | Stop queries, events, exports, ETL, and indexes | Data lineage and consumer sign-off |
+| **Evaluate old values** | Distinguish deletable data from data with valid obligations | Retention decision per asset |
+| **Purge/restrict** | Delete or restrict values in applicable stores | Job results, re-read verification, exceptions |
+| **Schema contract** | Remove columns/indexes/properties once dependencies are gone | Migration and rollback/restore tests |
+| **Reconcile** | Reconcile logs, backups, processors, downstream systems | Scope completion and pending report |
+| **Monitor** | Detect reintroduction or legacy clients | Metrics and alerts |
 
-Một SQL migration minh họa (chỉ xem, **không chạy trên dữ liệu thật**):
+An illustrative SQL migration (reference only, **do not run on real data**):
 
 ```sql
--- Chỉ thực hiện sau khi đã phân tích phụ thuộc,
--- có approval, retention decision và kế hoạch phục hồi.
+-- Execute only after dependency analysis,
+-- approvals, retention decision, and recovery plan are in place.
 ALTER TABLE account_profile DROP COLUMN obsolete_field;
 ```
 
-Lệnh này **không xóa các bản đã xuất, log hoặc backup**; cũng có thể phá vỡ consumer. Trong sản phẩm thật, cú pháp và hành vi migration phụ thuộc database. Không dùng mã minh họa như runbook production.
+This statement **does not delete exported files, logs, or backups**; it can also break consumers. In real products, migration syntax and behavior depend on the database. Do not use illustrative code as a production runbook.
 
-### Với field có nghĩa vụ tiếp tục lưu
+### For Fields with Ongoing Retention Obligations
 
-Có thể ngừng thu thập field mới và chuyển giá trị lịch sử vào phạm vi hạn chế theo chính sách, không để API thông thường tiếp tục xem/xuất. Khi hết căn cứ lưu, xử lý xóa theo workflow tương ứng. Cách triển khai phải tránh sao chép thêm dữ liệu không cần và phải có bằng chứng ai được phép truy cập trong thời gian còn lưu.
+You can stop collecting new field values and move historical values into a policy-restricted scope, preventing routine APIs from viewing/exporting them. When the retention basis expires, process deletion via the corresponding workflow. Implementation must avoid creating unnecessary additional copies and provide evidence of who is authorized to access during the retention period.
 
-## 16. Retention, xóa và những bản sao của field cũ
+## 16. Retention, Deletion, and Copies of Legacy Fields
 
-**Ngừng thu thập** và **xóa dữ liệu đã thu** là hai quyết định khác nhau có liên hệ. Dữ liệu lịch sử có thể cần được xử lý theo nhiều trường hợp:
+**Stopping collection** and **deleting collected data** are two related but distinct decisions. Historical data may need to be handled across several scenarios:
 
-| Trường hợp | Hướng quản trị |
+| Scenario | Governance Direction |
 | --- | --- |
-| Field bị thu khi không có mục đích còn hiệu lực và không có nghĩa vụ giữ hợp lệ | Đánh giá/xử lý xóa hoặc giảm dữ liệu theo chính sách áp dụng |
-| Field cần cho giao dịch đang mở | Có thể tiếp tục lưu/giới hạn trong thời gian mục đích còn hiệu lực |
-| Field có nghĩa vụ lưu trữ xác định | Giữ đúng phạm vi, quyền và thời hạn được duyệt, không tái sử dụng tùy tiện |
-| Field có bản dẫn xuất/tổng hợp | Đánh giá mức nhận dạng, mục đích độc lập, quyền và retention của output |
-| Field nằm trong backup hoặc archive | Áp lịch retention và cơ chế restore/xóa theo chính sách; không hứa xóa tức thì nếu chưa kiểm chứng |
-| Field đã chia sẻ processor | Yêu cầu thực hiện giới hạn/xóa/trả theo thỏa thuận và trách nhiệm áp dụng, ghi bằng chứng |
+| Field collected with no valid remaining purpose and no valid retention obligation | Evaluate/execute deletion or data reduction per applicable policy |
+| Field needed for an open transaction | May continue storing/restricting while the purpose remains valid |
+| Field with a defined retention obligation | Retain within exact approved scope, permissions, and duration; do not reuse arbitrarily |
+| Field with derived/aggregated copies | Evaluate identifiability, independent purpose, permissions, and output retention |
+| Field present in backups or archives | Apply retention schedule and policy-governed restore/deletion; do not promise instant deletion if unverified |
+| Field shared with a processor | Request restriction/deletion/return per agreements and applicable responsibilities; record evidence |
 
-### Đồ thị loại dữ liệu qua lineage
+### Data Removal Graph via Lineage
 
 ```mermaid
 flowchart TD
-  A["Field được quyết định ngừng thu"] --> B["Ngừng form/API/SDK ingest"]
-  B --> C["Tìm nguồn và bản sao theo field lineage"]
+  A["Field decided for collection stop"] --> B["Stop form/API/SDK ingest"]
+  B --> C["Locate sources and copies via field lineage"]
   C --> D["Database / archive / replica"]
   C --> E["Event / log / DLQ"]
   C --> F["BI / CSV / search / RAG"]
   C --> G["Backup / test / processor"]
-  D --> H["Áp retention, xóa hoặc hạn chế hợp lệ"]
+  D --> H["Apply retention, deletion, or valid restriction"]
   E --> H
   F --> H
   G --> H
-  H --> I["Xác minh từng đích và ngoại lệ"]
-  I --> J["Ghi outcome / evidence / remaining obligations"]
+  H --> I["Verify each destination and exception"]
+  I --> J["Record outcome / evidence / remaining obligations"]
 ```
 
-**Đừng xóa khóa liên kết cần cho đối soát khi chưa thiết kế thay thế.** Ví dụ `transaction_id` có thể ít được hiển thị nhưng quan trọng để chống ghi trùng, truy lại nghiệp vụ và sửa sai. Chỉ bỏ field vì độ nhạy cảm cao mà không xét integrity có thể gây hậu quả mới. Mục tiêu là giảm dữ liệu dư, không phá vỡ dữ liệu **đủ dùng** cho hoạt động hợp lệ.
+**Do not delete linking keys needed for reconciliation without designing a replacement.** For example, `transaction_id` may rarely be displayed yet be critical to prevent duplicate writes, trace business state, and correct errors. Dropping a field solely for high sensitivity without assessing integrity can cause new harm. The goal is reducing excess data, not breaking data **sufficient** for valid operations.
 
-### Restore từ backup
+### Restoring from Backup
 
-Backup cũ có thể chứa field đã bị loại khỏi schema hiện tại. Sau restore, phải kiểm tra **schema migration, cấm tái thu thập, trạng thái xóa/hạn chế và downstream policy** trước khi mở lại API. Không để việc phục hồi vô tình xuất lại field từng bị xóa theo quyết định có hiệu lực.
+Old backups may contain fields already removed from the current schema. After restore, verify **schema migrations, re-collection prohibitions, deletion/restriction states, and downstream policies** before reopening APIs. Do not allow recovery to inadvertently re-expose a field previously deleted under an active decision.
 
-## 17. Field thừa trong AI, OCR và RAG
+## 17. Excess Fields in AI, OCR, and RAG
 
-Các hệ thống AI có thể khuếch đại rủi ro do xử lý dữ liệu không cần:
+AI systems can amplify risks from processing unnecessary data:
 
-- **Prompt construction:** đưa toàn bộ đối tượng khách hàng vào prompt dù câu hỏi chỉ cần trạng thái.
-- **OCR:** trích xuất mọi trường trên giấy tờ khi nghiệp vụ chỉ cần xác minh một thuộc tính.
-- **Chunking/indexing:** lập chỉ mục tài liệu chứa field đã ngừng sử dụng.
-- **Embedding:** tạo dẫn xuất từ nguồn nhạy cảm; không tự coi vector là anonymous.
-- **Model output:** bản tóm tắt tái hiện field không cần hoặc suy luận thêm thông tin.
-- **Training/evaluation:** tái sử dụng dữ liệu đã thu cho mục đích khác mà không đánh giá riêng.
-- **Monitoring:** ghi prompt/response raw vào log bên ngoài mà không kiểm soát.
+- **Prompt construction:** passing an entire customer object into a prompt even when the query only needs status.
+- **OCR:** extracting every field on an identity document when the business logic only needs to verify one attribute.
+- **Chunking/indexing:** indexing documents containing retired fields.
+- **Embedding:** generating derivatives from sensitive sources; do not automatically assume vectors are anonymous.
+- **Model output:** summaries reproducing unnecessary fields or inferring additional information.
+- **Training/evaluation:** reusing collected data for another purpose without separate assessment.
+- **Monitoring:** writing raw prompts/responses to external logs without controls.
 
-### Trường hợp sử dụng: trợ lý trạng thái hồ sơ
+### Use Case: Record Status Assistant
 
-Nếu người dùng được phân quyền hỏi “ticket này đã được xác minh chưa?”, hệ thống có thể lấy `verification_status` từ nguồn có thẩm quyền. Không cần gửi file giấy tờ, OCR text và toàn bộ lịch sử hồ sơ cho model.
+If an authorized user asks "Has this ticket been verified?", the system can fetch `verification_status` from an authoritative source. There is no need to send document files, OCR text, and full record history to the model.
 
-Luồng gợi ý:
+Suggested flow:
 
-1. Xác thực và kiểm tra quan hệ người hỏi với ticket, tenant và purpose.
-2. Truy vấn **trường trạng thái tối thiểu** từ nguồn đúng.
-3. Chỉ gửi dữ liệu cần thiết tới công cụ/processor đã được duyệt, hoặc trả trực tiếp không cần model.
-4. Không ghi raw input/output ngoài chính sách.
-5. Gắn nguồn, version, ACL và retention cho bản dẫn xuất/cache nếu có.
-6. Khi nguồn sửa hoặc xóa, cập nhật dữ liệu dẫn xuất và cache theo lineage.
+1. Authenticate and verify the requester's relationship to the ticket, tenant, and purpose.
+2. Query the **minimal status field** from the right source.
+3. Send only necessary data to approved tools/processors, or return directly without invoking a model.
+4. Do not log raw inputs/outputs outside policy.
+5. Attach source, version, ACL, and retention to derivatives/caches if any.
+6. When the source is modified or deleted, update derived data and caches along lineage.
 
-Một cache trả lời chung theo câu hỏi mà bỏ qua người dùng/tenant có thể tiết lộ dữ liệu dù API nguồn đã loại field. Cần kiểm tra **điểm xuất RAG và cache** độc lập.
+A shared answer cache keyed only by question while ignoring user/tenant can leak data even after the source API removed the field. Inspect **RAG egress points and caches** independently.
 
-## 18. Phân vai và phê duyệt việc bỏ field
+## 18. Roles and Approvals for Field Removal
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Business/process owner** | Xác định mục đích, chứng minh field cần hay không, chấp thuận thay đổi nghiệp vụ |
-| **Data owner/steward** | Ghi inventory, source of truth, phân loại, lineage và dữ liệu lịch sử |
-| **Engineering/API owner** | Sửa form/DTO/validation, migration, API/event contract và kiểm thử |
-| **Security** | Rà quyền, egress, log, secret, kiểm thử bypass hoặc mass assignment |
-| **Privacy/Legal khi liên quan** | Đánh giá purpose, điều kiện xử lý, retention và nghĩa vụ đối với dữ liệu cá nhân |
-| **SRE/operations** | Kiểm soát backup/restore, rollout, monitoring và tình trạng dữ liệu cũ |
-| **Processor/vendor owner** | Xác minh dữ liệu chia sẻ, hợp đồng, subprocessor, việc ngừng truyền và xử lý bản cũ |
-| **Người phê duyệt được ủy quyền** | Xác nhận quyết định và điều kiện theo thẩm quyền tổ chức |
+| **Business/process owner** | Define purpose, justify whether a field is needed or not, approve business changes |
+| **Data owner/steward** | Maintain inventory, source of truth, classification, lineage, and historical data |
+| **Engineering/API owner** | Update forms/DTOs/validation, migrations, API/event contracts, and tests |
+| **Security** | Review permissions, egress, logs, secrets, bypass or mass-assignment tests |
+| **Privacy/Legal where relevant** | Assess purpose, processing conditions, retention, and obligations regarding personal data |
+| **SRE/operations** | Control backup/restore, rollout, monitoring, and legacy data status |
+| **Processor/vendor owner** | Verify shared data, contracts, subprocessors, stopping transmission, and handling old copies |
+| **Authorized approver** | Confirm decisions and conditions under organizational authority |
 
-Người phát triển có thể chỉ ra field không còn tham chiếu trong code, nhưng không nên **tự quyết định xóa hàng loạt dữ liệu có nghĩa vụ lưu hoặc phá vỡ đối soát**. Ngược lại, không nên giữ một field nhạy cảm vô hạn chỉ vì “có thể có báo cáo cần” mà không nêu owner, mục đích và thời hạn.
+Developers can point out fields no longer referenced in code, but should not **unilaterally bulk-delete data with retention obligations or break reconciliation**. Conversely, do not retain a sensitive field indefinitely just because "some report might need it" without stating owner, purpose, and duration.
 
-### Một quyết định review cần ghi
+### What a Review Decision Should Record
 
-- `field_id`, `asset_id`, nguồn, version và phạm vi dữ liệu bị ảnh hưởng.
-- Mục đích cũ/mới hoặc lý do không còn cần.
-- Owner và người tham vấn, người duyệt theo policy.
-- Nhãn dữ liệu, đối tượng liên quan, phân tích rủi ro khi bỏ.
-- Consumer/downstream, điểm nhập và điểm xuất được kiểm tra.
-- Kế hoạch ngừng thu thập, rollout, migration và rollback.
-- Retention và cách xử lý bản lịch sử/backup/processor.
-- Test, bằng chứng kiểm tra và những ngoại lệ còn mở.
+- `field_id`, `asset_id`, source, version, and scope of affected data.
+- Old/new purpose or reason no longer needed.
+- Owner, consulted parties, and approver per policy.
+- Data label, data subjects, and risk analysis of removal.
+- Consumers/downstream systems, ingress and egress points checked.
+- Collection-stop plan, rollout, migration, and rollback.
+- Retention and handling of historical/backup/processor copies.
+- Tests, verification evidence, and open exceptions.
 
-## 19. Kiểm thử tự động để field không quay trở lại
+## 19. Automated Tests to Prevent Fields from Returning
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected Result |
 | --- | --- |
-| Form đăng ký mới không có `identity_number` | Không yêu cầu, không hiển thị hoặc gợi ý cung cấp field đó cho signup |
-| Client mới gửi contract đúng | Activity hoạt động với trường tối thiểu |
-| Client cố gửi field đã bỏ | API reject hoặc drop **trước lưu/log/egress** theo giai đoạn chính sách |
-| Frontend đã bỏ nhưng API vẫn nhận raw field qua direct call | Integration test phát hiện nếu còn đường persist |
-| Request sai validation gây exception | Log không chứa password, số định danh hoặc request body thừa |
-| Response trả toàn bộ entity | Contract test phát hiện field dư ngoài output allowlist |
-| Event/webhook vẫn có `identity_document_image` | Producer schema test từ chối payload hoặc loại field |
-| Client cũ chờ field đã deprecated | Test compatibility phản ánh hành vi đã công bố, không có data loss âm thầm ngoài thiết kế |
-| BI dashboard chỉ cần số lượng | ETL chỉ cung cấp aggregate, không có raw identity fields |
-| Job OCR gửi cả file khi chỉ cần một vùng được duyệt | Kiểm thử field/page minimization và egress review |
-| RAG prompt có profile raw dù câu hỏi chỉ cần status | Prompt inspection bằng dữ liệu giả phát hiện và chặn |
-| Search index/cache còn field cũ | Reindex/invalidate và test tìm kiếm không trả field nữa |
-| Staging sao chép production chứa field đã bỏ | Không triển khai trái policy; ưu tiên synthetic dataset |
-| Backup restore cột cũ vào schema mới | Runbook migration/reconciliation chặn tái xuất field |
-| Processor tiếp tục nhận field qua webhook cũ | Destination contract test và vendor review phát hiện |
-| Một field thuộc nghĩa vụ lưu hợp lệ bị đề nghị xóa ngay | Review chặn xóa sai; giới hạn xử lý thay vì giữ rộng quyền |
-| Field bị gắn nhãn thấp vì không còn dùng | Không tự hạ nhãn; nhãn/vòng đời được đánh giá riêng |
-| Bộ phận phát triển thêm field tương tự với tên mới | Schema diff + field-purpose review phát hiện reintroduction |
+| New signup form omits `identity_number` | Not required, not displayed, and not prompted for signup |
+| New client sends valid contract | Activity succeeds with minimal fields |
+| Client attempts to send removed field | API rejects or drops **before storage/log/egress** per policy phase |
+| Frontend removed field, but API still accepts raw field via direct call | Integration test detects any remaining persistence path |
+| Invalid validation request causes exception | Logs do not contain password, ID number, or excess request body |
+| Response returns entire entity | Contract test detects excess fields outside output allowlist |
+| Event/webhook still contains `identity_document_image` | Producer schema test rejects payload or strips field |
+| Legacy client expects deprecated field | Compatibility test reflects published behavior without silent unintended data loss |
+| BI dashboard only needs counts | ETL provides aggregates only, no raw identity fields |
+| OCR job sends entire file when only one approved region is needed | Field/page minimization test and egress review |
+| RAG prompt contains raw profile when query only asks status | Prompt inspection using synthetic data detects and blocks |
+| Search index/cache still holds old field | Reindex/invalidate and test search no longer returns field |
+| Staging copies production containing removed field | Disallowed by policy; prefer synthetic dataset |
+| Backup restores old column into new schema | Migration/reconciliation runbook blocks field re-exposure |
+| Processor continues receiving field via old webhook | Destination contract test and vendor review detect |
+| Field under valid retention obligation is proposed for immediate deletion | Review blocks improper deletion; restricts processing instead of keeping broad access |
+| Field gets downgraded in label because it is unused | Do not auto-downgrade; label/lifecycle assessed separately |
+| Dev team adds similar field under a new name | Schema diff + field-purpose review detects reintroduction |
 
-### Kiểm thử JavaScript giả lập cho allowlist
+### Mock JavaScript Test for Allowlist
 
 ```javascript
-// Mã minh họa kiểm tra DTO/payload, không dùng dữ liệu thật.
+// Illustrative code testing DTO/payload, using no real data.
 const allowed = new Set(["email", "password"]);
 
 function filterRegistrationPayload(input) {
@@ -711,13 +711,13 @@ console.assert(Object.keys(filtered).length === 2);
 console.assert(!("identityNumber" in filtered));
 console.assert(!("debugPayload" in filtered));
 
-// Production còn phải validate kiểu, nguồn và authn/authz,
-// không log password và tránh mass assignment ở ORM.
+// Production must also validate types, provenance, and authn/authz,
+// avoid logging passwords, and prevent mass assignment in the ORM.
 ```
 
-Hàm chỉ thể hiện nguyên tắc **chọn field theo allowlist trước khi lưu**. Nó không tự kiểm tra tính hợp lệ của dữ liệu, quyền người dùng, sự chấp thuận của chủ thể, độ mạnh mật khẩu hoặc nơi secret được xử lý. Khi có field lồng sâu, phải thiết kế allowlist **cả nested object và array**; lọc chỉ tầng ngoài không ngăn dữ liệu thừa bên trong một object được cho phép.
+The function only demonstrates **selecting fields via an allowlist before storage**. It does not itself validate data formats, user permissions, subject consent, password strength, or where secrets are handled. When nested fields exist, design allowlists for **both nested objects and arrays**; filtering only the outer layer does not stop excess data inside an allowed object.
 
-### Contract test cho nested payload
+### Contract Test for Nested Payloads
 
 ```json
 {
@@ -729,96 +729,96 @@ Hàm chỉ thể hiện nguyên tắc **chọn field theo allowlist trước khi
 }
 ```
 
-Nếu chỉ cho phép `contact.email` mà code tự nhận nguyên object `contact`, field `identityNumber` vẫn có thể lọt vào. Backend cần mapping explicit hoặc schema validation phù hợp cho nested properties. Field `purpose` do client khai không được tự tin cậy; server phải gắn request vào **workflow đã được phê duyệt**.
+If only `contact.email` is permitted while code accepts the whole `contact` object, `identityNumber` can still slip through. The backend needs explicit mapping or appropriate schema validation for nested properties. A client-declared `purpose` field must not be trusted automatically; the server must bind the request to an **approved workflow**.
 
-## 20. Đo hiệu quả data minimization
+## 20. Measuring Data Minimization Effectiveness
 
-Các chỉ số cần phản ánh **giảm dữ liệu thật sự** và **không gây hại chức năng**:
+Metrics should reflect **genuine data reduction** and **no functional harm**:
 
-| Chỉ số | Ý nghĩa | Lưu ý |
+| Metric | Meaning | Note |
 | --- | --- | --- |
-| Số field không có purpose/owner còn trong form/API | Mức nợ quản trị | Cần phân biệt chưa đánh giá với field thật sự dư |
-| Tỷ lệ request dùng contract tối thiểu | Mức áp dụng client mới | Đếm metadata, không lưu raw payload |
-| Số field bị loại khỏi ingestion và egress | Hiệu quả giới hạn dữ liệu | Không chỉ tính field bị ẩn trên UI |
-| Tỷ lệ API/event có field allowlist và contract tests | Độ phủ kiểm soát | Cần kiểm tra nested field, version và đường lỗi |
-| Số bản sao chứa field đã deprecated | Độ phủ vòng đời | Include BI, log, backup, test, processor |
-| Tỷ lệ field có retention decision | Khả năng xử lý dữ liệu lịch sử | Không mặc định xóa toàn bộ |
-| Số lần field cũ xuất hiện trở lại | Schema/policy drift | Theo dõi SDK, webhook, analytics và BI |
-| Số lỗi nghiệp vụ sau migration | Mức an toàn của việc loại bỏ | Đánh giá cả false removal và backward compatibility |
-| Số lần dữ liệu dư lọt log/AI/processor | Rủi ro egress còn lại | Cần phản ứng, không chỉ ghi thống kê |
-| Thời gian đóng field-removal review | Vận hành governance | Review nhanh nhưng thiếu bằng chứng không phải thành công |
+| Number of fields without purpose/owner still in forms/APIs | Governance debt | Distinguish unassessed fields from truly excess fields |
+| Percentage of requests using minimal contracts | New client adoption | Count metadata; do not store raw payloads |
+| Number of fields removed from ingestion and egress | Data limitation effectiveness | Do not count only UI-hidden fields |
+| Percentage of APIs/events with field allowlists and contract tests | Control coverage | Check nested fields, versions, and error paths |
+| Number of copies containing deprecated fields | Lifecycle coverage | Include BI, logs, backups, tests, processors |
+| Percentage of fields with retention decisions | Historical data readiness | Do not default to deleting everything |
+| Recurrence count of retired fields | Schema/policy drift | Monitor SDKs, webhooks, analytics, and BI |
+| Business error count post-migration | Safety of removal | Evaluate both false removals and backward compatibility |
+| Excess data leaks into logs/AI/processors | Remaining egress risk | Requires response, not just recording statistics |
+| Time to close field-removal reviews | Governance execution | Fast reviews lacking evidence are not success |
 
-Không chỉ đo dung lượng database giảm. Một thay đổi xóa cột 1 MB nhưng vẫn gửi ảnh định danh sang processor có thể chưa giải quyết vấn đề. Ngược lại, bỏ một field có kích thước nhỏ nhưng cho phép liên kết danh tính nhiều nguồn có thể giảm rủi ro đáng kể.
+Do not measure only database storage saved. A change dropping a 1 MB column while still sending identity photos to a processor may not solve the problem. Conversely, removing a small field that enables cross-source identity linkage can significantly reduce risk.
 
-## 21. Sai lầm thường gặp
+## 21. Common Mistakes
 
-1. **Giữ mọi field “để sau này phân tích”:** không có mục đích cụ thể và tăng rủi ro tái sử dụng.
-2. **Đánh đồng không được code đọc với có thể xóa:** bỏ qua nghĩa vụ, consumer ngoài, job ít chạy hoặc dữ liệu nguồn cần đối soát.
-3. **Bỏ field trên frontend là đủ:** API, SDK cũ, CLI hoặc import vẫn nhận/lưu.
-4. **Chuyển required thành optional rồi gọi đó là minimization:** dữ liệu vẫn có thể được thu và sao chép.
-5. **Lưu raw request rồi lọc trước database:** log, queue và monitoring đã nhận dữ liệu dư.
-6. **Trả entity nguyên vẹn:** output chứa những field ngoài mục đích dù UI ẩn.
-7. **Dùng chung DTO cho mọi activity:** dễ mass assignment hoặc rò rỉ trường giữa signup, support, billing.
-8. **Drop column ngay:** consumer, report cuối kỳ, constraint hoặc restore có thể lỗi.
-9. **Chỉ xóa database nguồn:** không xử lý data warehouse, cache, search index, OCR, RAG, backup, test và processor.
-10. **Xóa quá sớm một field dùng cho integrity:** mất khóa liên kết hoặc chứng cứ đối soát hợp lệ.
-11. **Không quản lý contract version và client cũ:** thay đổi phá vỡ hoạt động mà không có kế hoạch.
-12. **Không phân loại field đã deprecated:** dữ liệu lịch sử vẫn có nhãn/rủi ro; deprecated không có nghĩa public.
-13. **Coi mã hóa là thay thế việc giảm thu thập:** người nhận được giải mã vẫn có thông tin không cần.
-14. **Coi token/embedding/summary là vô danh:** dữ liệu dẫn xuất vẫn có thể tiết lộ hoặc liên kết người.
-15. **Không đo dữ liệu tái xuất hiện:** phiên bản SDK hoặc BI pipeline mới tạo lại field cũ.
-16. **Dùng dữ liệu thật cho bộ test loại field:** tạo thêm môi trường và log chứa định danh/secret.
-17. **Không ghi bằng chứng:** không biết ai duyệt loại field, phạm vi và retention của dữ liệu cũ.
-18. **Giữ nguyên log debug** sau khi bỏ field: điểm xuất vẫn mang dữ liệu nguồn.
-19. **Không kiểm tra processor/subprocessor:** dữ liệu vẫn đến vendor theo contract cũ.
-20. **Tin `purpose` hoặc `classification` do client gửi:** người gọi có thể tự khai để vượt policy.
+1. **Keeping all fields "for future analytics":** lacks a specific purpose and increases reuse risk.
+2. **Equating "unread by code" with "deletable":** overlooks obligations, external consumers, infrequent jobs, or source data needed for reconciliation.
+3. **Thinking removing from frontend is enough:** APIs, old SDKs, CLIs, or imports still accept/store it.
+4. **Turning required into optional and calling it minimization:** data can still be collected and copied.
+5. **Saving raw requests then filtering before the database:** logs, queues, and monitoring already received excess data.
+6. **Returning intact entities:** outputs contain out-of-purpose fields even when hidden in UI.
+7. **Sharing one DTO across all activities:** prone to mass assignment or field leakage among signup, support, and billing.
+8. **Dropping columns immediately:** consumers, period-end reports, constraints, or restores may fail.
+9. **Deleting only from the primary database:** overlooks data warehouses, caches, search indexes, OCR, RAG, backups, tests, and processors.
+10. **Deleting an integrity-critical field too early:** loses linking keys or valid reconciliation evidence.
+11. **Not managing contract versions and legacy clients:** breaking changes occur without a plan.
+12. **Not classifying deprecated fields:** historical data still carries labels/risks; deprecated does not mean public.
+13. **Treating encryption as a substitute for collection reduction:** recipients who can decrypt still obtain unneeded information.
+14. **Treating tokens/embeddings/summaries as anonymous:** derived data can still reveal or link individuals.
+15. **Not monitoring data reappearance:** new SDK versions or BI pipelines recreate retired fields.
+16. **Using real data in field-removal test suites:** creates extra environments and logs containing identifiers/secrets.
+17. **Not recording evidence:** unclear who approved field removal, scope, and historical retention.
+18. **Leaving debug logs unchanged** after removing fields: egress points still carry source data.
+19. **Not checking processors/subprocessors:** data continues flowing to vendors under old contracts.
+20. **Trusting client-sent `purpose` or `classification`:** callers can self-declare to bypass policy.
 
-## 22. Bài thực hành tổng hợp
+## 22. Comprehensive Practice Exercise
 
-Một công ty có cổng hỗ trợ và dịch vụ bán hàng. Form `create-account` hiện yêu cầu `email`, `password`, `full_name`, `date_of_birth`, `identity_document`, `shipping_address` và `marketing_source`. Ứng dụng đã dùng cùng `CustomerDTO` cho form, API profile, support ticket, webhook giao hàng và BI. Khi request lỗi, middleware ghi toàn bộ JSON body vào log. Database chứa lịch sử từ ba năm trước; data lake, môi trường test và processor OCR nhận một số bản sao.
+A company operates a support portal and commerce service. The `create-account` form currently requests `email`, `password`, `full_name`, `date_of_birth`, `identity_document`, `shipping_address`, and `marketing_source`. The application uses the same `CustomerDTO` for the form, profile API, support tickets, delivery webhooks, and BI. When a request fails, middleware logs the entire JSON body. The database holds three years of history; a data lake, test environment, and OCR processor hold several copies.
 
-Nhóm sản phẩm yêu cầu **giảm dữ liệu ngay tại bước đăng ký** mà vẫn giữ checkout, hỗ trợ và các quy trình thực sự cần xác minh.
+The product team asks to **reduce data right at registration** while preserving checkout, support, and workflows that genuinely require verification.
 
-### Nhiệm vụ
+### Tasks
 
-1. Lập **field-purpose matrix** cho signup, checkout, hỗ trợ chung, xác minh đặc biệt và báo cáo BI. Với mỗi field, đề xuất `KEEP`, `REMOVE_FROM_SIGNUP`, `COLLECT_LATER` hoặc `REVIEW_REQUIRED`.
-2. Đề xuất JSON contract signup tối thiểu và chiến lược xử lý unknown fields trong giai đoạn client cũ còn hoạt động.
-3. Chỉ ra ít nhất tám nơi phải kiểm tra field cũ ngoài giao diện.
-4. Thiết kế lộ trình **stop ingress → stop propagation → historical lifecycle → contract**; nêu kiểm soát khi consumer/backup còn phụ thuộc.
-5. Viết hai test dương, năm test âm và một test restore/migration.
-6. Lập hồ sơ review có owner, purpose, classification, evidence, decision, retention và kết quả xác minh.
-7. Mô tả khi nào được xóa giá trị lịch sử, khi nào cần hạn chế lưu theo nghĩa vụ và vì sao không thể quyết định chỉ từ việc field “không dùng”.
+1. Build a **field-purpose matrix** for signup, checkout, general support, special verification, and BI reporting. For each field, propose `KEEP`, `REMOVE_FROM_SIGNUP`, `COLLECT_LATER`, or `REVIEW_REQUIRED`.
+2. Propose a minimal signup JSON contract and a strategy for handling unknown fields while legacy clients remain active.
+3. Identify at least eight places outside the UI where old fields must be checked.
+4. Design a **stop ingress → stop propagation → historical lifecycle → contract** roadmap; specify controls while consumers/backups remain dependent.
+5. Write two positive tests, five negative tests, and one restore/migration test.
+6. Draft a review record containing owner, purpose, classification, evidence, decision, retention, and verification results.
+7. Explain when historical values may be deleted, when retention must be restricted under obligations, and why decisions cannot rely solely on a field being "unused".
 
-### Gợi ý đáp án
+### Suggested Answer
 
-| Field | Quyết định gợi ý ở signup | Lý do |
+| Field | Suggested Decision at Signup | Rationale |
 | --- | --- | --- |
-| `email` | `KEEP` nếu đã chọn làm kênh đăng nhập/liên hệ cần thiết | Có mục đích cụ thể; vẫn cần bảo vệ |
-| `password` | `KEEP_WITH_SECRET_CONTROLS` nếu dịch vụ dùng mật khẩu | Bảo vệ credential, không log/lưu thô |
-| `full_name` | `REVIEW_REQUIRED` hoặc tùy chọn có mục đích rõ | Không mặc nhiên cần cho tài khoản cơ bản |
-| `date_of_birth` | `REMOVE_FROM_SIGNUP` nếu không có nhu cầu/điều kiện đã xác định | Dữ liệu dư, rủi ro định danh |
-| `identity_document` | `COLLECT_LATER` nếu chỉ cần trong xác minh đặc biệt được duyệt | Tách activity, quyền, processor và retention |
-| `shipping_address` | `COLLECT_LATER` tại checkout giao vật lý | Không cần cho lúc tạo tài khoản chung |
-| `marketing_source` | `REVIEW_REQUIRED` | Phải chứng minh mục đích đo lường và giảm chi tiết, không tự thu raw attribution |
+| `email` | `KEEP` if chosen as necessary login/contact channel | Specific purpose; still requires protection |
+| `password` | `KEEP_WITH_SECRET_CONTROLS` if service uses passwords | Credential protection; never log or store cleartext |
+| `full_name` | `REVIEW_REQUIRED` or optional with clear purpose | Not automatically needed for a basic account |
+| `date_of_birth` | `REMOVE_FROM_SIGNUP` if no defined need/condition exists | Excess data, identity risk |
+| `identity_document` | `COLLECT_LATER` if needed only in approved special verification | Separate activity, permissions, processor, and retention |
+| `shipping_address` | `COLLECT_LATER` at physical delivery checkout | Not needed during general account creation |
+| `marketing_source` | `REVIEW_REQUIRED` | Must justify measurement purpose and reduce granularity; do not auto-collect raw attribution |
 
-**Contract:** tạo `RegisterRequest` riêng với đúng field cần; dừng ghi raw request trong log; có giai đoạn drop-before-persist hoặc reject theo kế hoạch tương thích và test API trực tiếp. Không tin `CustomerDTO` lớn làm request contract.
+**Contract:** create a separate `RegisterRequest` with only needed fields; stop logging raw requests; run a drop-before-persist or reject phase per compatibility plan and test the API directly. Do not trust the large `CustomerDTO` as the request contract.
 
-**Tám nơi cần kiểm tra:** API request/response, SDK/mobile client cũ, database/history, event/webhook, BI/data lake, log/APM, backup/restore, test/staging, OCR processor và search/RAG. Cần ghi rõ từng field có thể tồn tại ở nhiều nguồn/đích.
+**Eight places to check:** API requests/responses, legacy SDKs/mobile clients, databases/history, events/webhooks, BI/data lake, logs/APM, backups/restores, test/staging, OCR processors, and search/RAG. Record that each field may exist across multiple sources/destinations.
 
-**Test dương:** signup với payload tối thiểu hoạt động; checkout thu địa chỉ khi và chỉ khi cần giao hàng. **Test âm:** direct API gửi `identity_document` vào signup; API response lộ field đã bỏ; log chứa raw password; webhook gửi ảnh định danh; BI nhận hồ sơ raw; RAG dùng raw identity document cho câu hỏi trạng thái. **Test restore:** khôi phục snapshot cũ phải áp migration và chính sách xóa/hạn chế trước khi mở hệ thống.
+**Positive tests:** signup with minimal payload succeeds; checkout collects address if and only if delivery is required. **Negative tests:** direct API sends `identity_document` to signup; API response leaks removed field; logs contain raw password; webhook sends identity image; BI receives raw profiles; RAG uses raw identity document for a status question. **Restore test:** restoring an old snapshot must apply migrations and deletion/restriction policies before opening the system.
 
-**Dữ liệu lịch sử:** mỗi field có đánh giá retention và nghĩa vụ riêng, phạm vi bản sao và chính sách xử lý. Dữ liệu còn phải lưu không được tùy tiện xóa, nhưng cũng không tự tiếp tục dùng cho mục đích cũ không còn hiệu lực. Khi field có thể xóa, cần xử lý các đích liên quan và ghi bằng chứng, không tuyên bố mọi bản sao đã biến mất nếu chưa xác minh.
+**Historical data:** each field requires its own retention and obligation assessment, copy scope, and handling policy. Data that must still be kept cannot be arbitrarily deleted, yet must not continue being used for expired purposes. Where a field can be deleted, handle related destinations and record evidence; do not claim all copies vanished unless verified.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Field không còn xuất hiện trong giao diện có chứng minh backend không lưu nó không?
-- Khi loại field khỏi request contract, có cần quan tâm tới response, event và bản sao không?
-- Dùng `additionalProperties: false` có tự động loại field khỏi mọi API và dữ liệu lịch sử không?
-- Một field có entropy thấp và ít được sử dụng có thể vẫn là identity data không?
-- Ngừng thu thập một field có đồng nghĩa được phép xóa ngay toàn bộ backup không?
+- Does a field disappearing from the UI prove the backend no longer stores it?
+- After removing a field from the request contract, do we still need to care about responses, events, and copies?
+- Does using `additionalProperties: false` automatically remove a field from all APIs and historical data?
+- Can a low-entropy, rarely used field still be identity data?
+- Does stopping collection of a field mean all backups can immediately be deleted?
 
-Cả năm câu trả lời là **không**. Cần kiểm tra tại boundary, purpose, lineage, các phụ thuộc và vòng đời theo chính sách thực tế.
+All five answers are **no**. Verify at boundaries, purposes, lineage, dependencies, and lifecycles according to actual policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Loại field không dùng là quyết định giảm dữ liệu ở thời điểm thu thập, không phải chỉ xóa một ô nhập hoặc một cột database.** Cần chứng minh field không cần cho activity đã phê duyệt, đối chiếu nghĩa vụ và consumer, rồi **ngừng nhận/gửi/lưu giá trị mới tại nguồn**. Sau đó xử lý dữ liệu lịch sử theo retention, xóa hoặc hạn chế đúng phạm vi; kiểm tra log, cache, BI, backup, dữ liệu thử nghiệm, processor và AI/RAG. Một giải pháp tốt dùng **field-purpose inventory, contract theo activity, server-side allowlist, migration có phiên bản, lineage, kiểm thử và bằng chứng review**, để dữ liệu vừa tối thiểu vừa đủ cho nghiệp vụ hợp lệ.
+**Removing unused fields is a data-reduction decision at collection time, not merely deleting an input box or a database column.** Prove the field is unnecessary for the approved activity, reconcile obligations and consumers, and then **stop accepting/sending/storing new values at the source**. Next, handle historical data through retention, deletion, or properly scoped restriction; inspect logs, caches, BI, backups, test data, processors, and AI/RAG. A strong solution combines **field-purpose inventory, activity-scoped contracts, server-side allowlists, versioned migrations, lineage, testing, and review evidence**, keeping data both minimal and sufficient for valid business operations.

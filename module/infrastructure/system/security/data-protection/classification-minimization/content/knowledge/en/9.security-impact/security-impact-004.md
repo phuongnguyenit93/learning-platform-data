@@ -1,140 +1,140 @@
-# Safety impact: Tác động tới an toàn con người khi xử lý dữ liệu
+# Safety impact: Impact on human safety when processing data
 
-> **Chương:** Tác động bảo mật  
-> **Chủ đề:** Đánh giá mức độ mà việc thu thập, sử dụng, tiết lộ, thay đổi hoặc không thể sử dụng dữ liệu có thể ảnh hưởng đến **an toàn của con người**, rồi chuyển kết quả đánh giá thành chính sách phân loại và tối thiểu hóa dữ liệu có thể thực thi.
+> **Chapter:** Security Impact  
+> **Topic:** Assessing the degree to which collecting, using, disclosing, modifying, or being unable to use data can affect **human safety**, then translating assessment results into enforceable data classification and minimization policies.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **safety impact** trong bối cảnh bảo vệ dữ liệu và phân biệt nó với tính bí mật, toàn vẹn, sẵn sàng, quyền riêng tư và thiệt hại thuần túy về kinh doanh.
-2. Nhận diện chuỗi **dữ liệu → sự kiện sai lệch → khả năng bị lợi dụng/hệ quả → tác hại đến con người**, kể cả khi một trường thông tin có vẻ không nhạy cảm nếu đứng riêng lẻ.
-3. Đánh giá tác động theo mức độ nghiêm trọng, phạm vi ảnh hưởng, khả năng phục hồi, thời điểm và bối cảnh đối tượng bị ảnh hưởng; không dựa vào số lượng bản ghi như thước đo duy nhất.
-4. Liên kết kết quả đánh giá với **nhãn phân loại**, mục đích sử dụng, giới hạn chi tiết, người nhận, masking, truy cập có điều kiện và vòng đời dữ liệu.
-5. Thiết kế kiểm soát cho địa chỉ, vị trí, lịch trình, thông tin sức khỏe, dữ liệu về trẻ em và các tình huống mà rò rỉ hoặc sai lệch dữ liệu có thể gây nguy hiểm thực tế.
-6. Cân bằng **tối thiểu hóa** với nhu cầu giữ thông tin đủ để vận hành dịch vụ an toàn, xử lý khẩn cấp và đáp ứng nghĩa vụ áp dụng.
-7. Xây dựng ma trận rủi ro, tình huống kiểm thử và bằng chứng để phát hiện tác động an toàn ở cả API, event, log, cache, backup và môi trường thử nghiệm.
+1. Explain **safety impact** in the context of data protection and distinguish it from confidentiality, integrity, availability, privacy, and purely business losses.
+2. Trace the chain **data → deviation event → exploitability/consequence → harm to people**, even when an individual field appears non-sensitive in isolation.
+3. Evaluate impact by severity, scope of affected people, recoverability, timing, and vulnerable context; avoid relying on record count as the sole measure.
+4. Link assessment outcomes to **classification labels**, usage purposes, granularity limits, recipients, masking, conditional access, and data lifecycle.
+5. Design controls for addresses, locations, schedules, health information, children's data, and situations where data leakage or corruption can cause real-world danger.
+6. Balance **minimization** with the need to retain sufficient information to operate services safely, handle emergencies, and meet applicable obligations.
+7. Build risk matrices, test scenarios, and evidence to detect safety impacts across APIs, events, logs, caches, backups, and test environments.
 
-## 1. Safety impact là gì?
+## 1. What is safety impact?
 
-**Safety impact** là mức ảnh hưởng có thể xảy ra đối với **sự an toàn, sức khỏe và khả năng tránh bị tổn hại của con người** khi dữ liệu hoặc cơ chế xử lý dữ liệu bị tiết lộ, bị sửa, không sẵn sàng, bị dùng sai mục đích hay được kết hợp ngoài dự kiến.
+**Safety impact** is the potential impact on **human safety, health, and ability to avoid harm** when data or data processing mechanisms are disclosed, modified, unavailable, misused, or unexpectedly combined.
 
-Ví dụ:
+Examples:
 
-- Địa chỉ nơi ở và lịch trình di chuyển bị công khai có thể làm tăng nguy cơ bị theo dõi hoặc tiếp cận ngoài ý muốn.
-- Thông tin về người cần được bảo vệ, trẻ em hoặc người đang ở nơi trú ẩn bị chia sẻ sai bên nhận có thể tạo hậu quả lớn dù số bản ghi rất ít.
-- Thông tin dị ứng, cảnh báo y tế hoặc trạng thái vận hành của hệ thống có tác động tới an toàn bị sửa sai có thể khiến người chịu trách nhiệm đưa ra quyết định nguy hiểm.
-- Việc không thể truy cập dữ liệu tối thiểu cần thiết trong một công việc khẩn cấp cũng có thể gây nguy hiểm; không phải mọi quyết định bảo vệ đều là **xóa dữ liệu càng sớm càng tốt**.
+- Publicly exposing home addresses and travel schedules can increase the risk of stalking or unwanted physical contact.
+- Information about protected individuals, children, or people in shelters shared with the wrong recipient can cause severe consequences even if the record count is tiny.
+- Corrupted allergy info, medical alerts, or safety-critical system operational states can lead responsible parties to make dangerous decisions.
+- Inability to access minimum necessary data during urgent work can also create danger; not every protective decision means **deleting data as early as possible**.
 
-Safety impact cần được đánh giá bằng **một kịch bản tác hại có thể giải thích được**, không chỉ bằng nhãn “nhạy cảm”. Nhãn và số lượng trường là tín hiệu quan trọng, nhưng hậu quả thực tế phụ thuộc dữ liệu nói về ai, được xem bởi ai, đúng lúc nào và được dùng vào hành động gì.
+Safety impact must be assessed through **an explainable harm scenario**, not merely a “sensitive” tag. Labels and field counts are important signals, yet actual consequences depend on whom the data describes, who views it, at what exact time, and what actions it drives.
 
-### 1.1. Safety khác security như thế nào?
+### 1.1. How safety differs from security
 
-| Khía cạnh | Câu hỏi cốt lõi | Ví dụ |
+| Aspect | Core question | Example |
 | --- | --- | --- |
-| **Security impact** | Điều gì xảy ra khi bí mật, toàn vẹn hoặc sẵn sàng của thông tin/hệ thống bị xâm phạm? | Tài khoản bị chiếm quyền, hồ sơ bị sửa, dịch vụ ngừng hoạt động |
-| **Privacy impact** | Việc xử lý có làm mất kiểm soát thông tin cá nhân, xâm phạm kỳ vọng hay quyền riêng tư không? | Dữ liệu cá nhân bị theo dõi và ghép hồ sơ ngoài mục đích |
-| **Safety impact** | Sự kiện đó có thể dẫn tới tổn hại về an toàn, sức khỏe hoặc nguy cơ đối với con người không? | Tiết lộ vị trí người cần được bảo vệ làm tăng nguy cơ bị tiếp cận; cảnh báo an toàn bị sửa |
-| **Business impact** | Tổ chức chịu tổn thất vận hành, tài chính hay uy tín ở mức nào? | Mất doanh thu, chi phí khắc phục, gián đoạn hoạt động |
+| **Security impact** | What happens when confidentiality, integrity, or availability of information/systems is compromised? | Account takeover, tampered records, service outage |
+| **Privacy impact** | Does processing cause loss of personal information control or violate expectations/privacy? | Personal data tracked and profiled outside intended purpose |
+| **Safety impact** | Could the event lead to harm to human safety, health, or physical danger? | Exposing a protected person's location increases risk of physical approach; safety alert tampered |
+| **Business impact** | To what extent does the organization suffer operational, financial, or reputational loss? | Lost revenue, remediation cost, operational disruption |
 
-Các chiều **giao nhau nhưng không đồng nhất**. Một rò rỉ dữ liệu có thể đồng thời ảnh hưởng bảo mật, quyền riêng tư, an toàn và uy tín. Ngược lại, một sự cố bảo mật nghiêm trọng với doanh nghiệp không nhất thiết gây nguy hại trực tiếp cho con người; còn một lần lộ vị trí của một cá nhân có nguy cơ cao có thể gây tác động an toàn lớn dù không dẫn tới tổn thất tài chính lớn.
+These dimensions **overlap but are not identical**. A single data leak can simultaneously impact security, privacy, safety, and reputation. Conversely, a serious business security incident does not necessarily cause direct harm to people; meanwhile, exposing the location of a single high-risk individual can create massive safety impact despite negligible financial loss.
 
-### 1.2. Không suy ra tự động từ loại dữ liệu
+### 1.2. Do not infer automatically from data type
 
-Thông tin về thành phố thường ít chi tiết hơn địa chỉ, nhưng khi kết hợp với ca trực, tuyến di chuyển hoặc mã định danh có thể làm lộ vị trí của một cá nhân. Một mã giả danh cũng có thể bị liên kết ngược qua bảng ánh xạ hoặc dữ liệu công khai. Vì vậy, **phân loại theo tác động** phải xem xét ngữ cảnh, mức chi tiết và khả năng kết hợp, không chỉ dò các tên trường như `address`, `phone` hoặc `health_record`.
+City-level information is normally less granular than a street address, yet combined with shift schedules, travel routes, or identifiers, it can reveal an individual's whereabouts. A pseudonym can also be reverse-linked via mapping tables or public datasets. Therefore, **impact-based classification** must evaluate context, granularity, and combinability—not just scan for field names like `address`, `phone`, or `health_record`.
 
-## 2. Con đường từ sai lệch dữ liệu đến tác hại an toàn
+## 2. Pathway from data deviation to safety harm
 
-Một cách suy nghĩ có cấu trúc là mô tả chuỗi nhân quả:
+A structured way to reason is describing the causal chain:
 
 ```mermaid
 flowchart LR
-    A[Dữ liệu và ngữ cảnh] --> B[Sự kiện: lộ / sửa / không sẵn sàng / dùng sai]
-    B --> C[Người nhận hoặc hệ thống đưa ra hành động]
-    C --> D[Khả năng tiếp xúc với nguy cơ]
-    D --> E[Tác hại đối với con người]
-    E --> F[Đánh giá mức độ và biện pháp kiểm soát]
+    A[Data and context] --> B[Event: leak / tamper / unavailable / misuse]
+    B --> C[Recipient or system takes action]
+    C --> D[Exposure to hazard]
+    D --> E[Harm to people]
+    E --> F[Severity rating and controls]
 ```
 
-Ví dụ với dịch vụ quản lý đón trẻ:
+Example with a child pickup management service:
 
-1. **Dữ liệu:** họ tên người giám hộ, điểm đón, giờ đón và danh sách người được phép nhận trẻ.
-2. **Sự kiện:** một đường API trả thông tin của mọi gia đình cho người dùng không có quyền.
-3. **Cơ chế gây hại:** người không được phép biết thời gian và vị trí cụ thể; thông tin có thể bị lợi dụng để tiếp cận.
-4. **Hệ quả:** tăng nguy cơ an toàn đối với trẻ và người giám hộ.
-5. **Kiểm soát:** lọc bản ghi theo quyền, dùng dữ liệu ít chi tiết cho vai trò không cần biết, cấm xuất lịch trình hàng loạt, bảo vệ log và bản sao.
+1. **Data:** guardian full name, pickup point, pickup time, and list of authorized pickup persons.
+2. **Event:** an API route returns records for all families to an unauthorized user.
+3. **Harm mechanism:** an unauthorized party learns exact times and locations; the information can be exploited to make unwanted contact.
+4. **Consequence:** heightened safety risk to children and guardians.
+5. **Controls:** filter records by authorization, supply reduced granularity to roles without a need-to-know, prohibit bulk schedule exports, protect logs and copies.
 
-Không cần chờ một sự cố thực tế xảy ra mới có thể mô tả kịch bản rủi ro. Tuy vậy, **khả năng bị lợi dụng** và **mức chắc chắn** của từng mắt xích phải được ghi nhận; không khẳng định hậu quả chắc chắn nếu chỉ mới có giả thuyết.
+You do not need to wait for a real incident to describe a risk scenario. Still, **exploitability** and **confidence level** at each link must be recorded; never assert certain harm when only a hypothesis exists.
 
-## 3. Những loại tác hại an toàn cần xem xét
+## 3. Categories of safety harm to consider
 
-Tác động an toàn không giới hạn ở việc tiết lộ bí mật:
+Safety impact is not limited to confidentiality breaches:
 
-| Loại tác hại | Kịch bản minh họa | Điểm cần đánh giá |
+| Harm category | Illustrative scenario | Points to evaluate |
 | --- | --- | --- |
-| **Nguy cơ bị tiếp cận hoặc theo dõi** | Lộ địa chỉ, lịch trình, vị trí hiện tại | Độ chính xác và tính mới của dữ liệu, khả năng liên kết tới cá nhân |
-| **Nguy cơ với người cần được bảo vệ** | Lộ nơi lưu trú an toàn, thông tin liên lạc bí mật | Bối cảnh dễ bị tổn thương và khả năng bảo vệ nguồn |
-| **Ra quyết định sai ảnh hưởng sức khỏe** | Sai thông tin dị ứng, thuốc, cảnh báo an toàn | Độ tin cậy, tính toàn vẹn, quyền cập nhật và kiểm chứng |
-| **Gián đoạn chức năng an toàn quan trọng** | Không có dữ liệu cần thiết cho phối hợp hỗ trợ khẩn cấp | Tính sẵn sàng, phương án dự phòng và dữ liệu tối thiểu bắt buộc |
-| **Mạo danh hoặc lạm dụng quyền** | Lộ thông tin định danh và thông tin phục hồi tài khoản | Khả năng sử dụng để chiếm quyền, mức ảnh hưởng đến cá nhân |
-| **Tổn hại tâm lý hoặc xã hội nghiêm trọng** | Phơi bày hồ sơ riêng tư có thể khiến người bị nhắm mục tiêu | Mức độ nhạy cảm, đối tượng nhận và bối cảnh |
-| **Phân biệt đối xử dẫn đến hệ quả an toàn** | Dữ liệu nhạy cảm bị dùng làm đầu vào quyết định không phù hợp | Tính liên quan, kiểm soát mục đích, khả năng giải thích và con người giám sát |
-| **Hậu quả do dữ liệu lỗi thời** | Chỉ dẫn hoặc trạng thái cảnh báo cũ được coi là hiện tại | Thời gian hiệu lực, đồng bộ, version và cách thể hiện độ tin cậy |
+| **Risk of physical approach or tracking** | Exposure of addresses, schedules, live location | Data accuracy and freshness, linkability to individuals |
+| **Risk to protected individuals** | Exposure of safe shelter location, confidential contact info | Vulnerability context and source protection capability |
+| **Wrong decisions affecting health** | Corrupted allergy, medication, or safety alert data | Trustworthiness, integrity, write permissions, and verification |
+| **Disruption of critical safety functions** | Needed data unavailable during emergency coordination | Availability, fallback procedures, and mandatory minimum data |
+| **Impersonation or privilege abuse** | Exposure of identity and account-recovery details | Usability for takeover, impact on the individual |
+| **Severe psychological or social harm** | Exposing private records that could make a person targeted | Sensitivity level, recipients, and context |
+| **Discrimination leading to safety consequences** | Sensitive data fed into inappropriate decision-making | Relevance, purpose controls, explainability, and human oversight |
+| **Consequences from stale data** | Outdated instructions or alert states treated as current | Validity window, sync, versioning, and reliability indicators |
 
-Những kịch bản này là **ví dụ để học cách phân tích**, không phải khẳng định rằng mọi dữ liệu cùng loại đều gây cùng mức độ rủi ro. Đánh giá phải được hiệu chỉnh theo hệ thống thực, nhiệm vụ và những người có thể bị ảnh hưởng.
+These scenarios are **examples for learning analysis methods**, not assertions that all data of a given type poses the same risk. Assessments must be calibrated to the real system, mission, and potentially affected people.
 
-## 4. Phân tích tác động theo bí mật, toàn vẹn và sẵn sàng
+## 4. Impact analysis across confidentiality, integrity, and availability
 
-Trong mô hình an toàn, cả ba thuộc tính thông tin đều có thể dẫn tới hậu quả với con người.
+In a safety model, all three information properties can lead to human consequences.
 
-### 4.1. Confidentiality: thông tin bị lộ
+### 4.1. Confidentiality: information exposed
 
-Một trường `current_location` có thể cần cho hoạt động điều phối hỗ trợ trong thời gian ngắn. Nếu bị chuyển sang hệ thống phân tích không cần thiết hoặc hiện trên dashboard cho quá nhiều người, vị trí và thời điểm có thể bị lộ. Giải pháp là giới hạn người nhận, độ chi tiết và thời gian sống; không mặc định xóa thông tin khỏi dịch vụ đang cần để xử lý yêu cầu.
+A `current_location` field may be needed briefly for assistance dispatch. If forwarded unnecessarily to analytics or shown on broad dashboards, location and timing can leak. The solution is restricting recipients, granularity, and lifetime—not blindly deleting the field from the live service handling active requests.
 
-### 4.2. Integrity: thông tin bị sửa hoặc giả mạo
+### 4.2. Integrity: information altered or forged
 
-Trong quy trình có ảnh hưởng đến an toàn, việc sửa danh sách người được phép đón, điểm hẹn an toàn, cảnh báo dị ứng hoặc trạng thái cấp quyền có thể gây hậu quả ngay cả khi dữ liệu không hề bị tiết lộ.
+In safety-relevant workflows, modifying the authorized pickup list, safe meeting point, allergy alert, or authorization state can cause harm even if no data is leaked.
 
-Các kiểm soát liên quan có thể gồm:
+Relevant controls can include:
 
-- xác thực và phân quyền **người được sửa**, không chỉ người được xem;
-- xác thực dữ liệu đầu vào và quy trình hai bước cho thay đổi nhạy cảm khi phù hợp;
-- lịch sử thay đổi có thể kiểm tra, tránh ghi dữ liệu thô quá mức;
-- kiểm soát phiên bản và phát hiện cập nhật chồng lấn;
-- cảnh báo khi thuộc tính quan trọng thay đổi bất thường.
+- authenticating and authorizing **who may modify**, not just who may view;
+- input validation and two-step approval workflows for sensitive edits where appropriate;
+- auditable change history avoiding excessive raw data logging;
+- version control and concurrent-update conflict detection;
+- alerting on anomalous changes to critical attributes.
 
-### 4.3. Availability: không có dữ liệu khi cần
+### 4.3. Availability: data missing when needed
 
-Một hệ thống cố giảm retention, TTL hoặc phạm vi truy cập quá mức có thể vô tình làm mất dữ liệu cần cho chức năng an toàn đang hoạt động. Cần xác định **mức tối thiểu đủ** cả về trường dữ liệu và **khả năng truy cập đúng thời điểm**.
+A system cutting retention, TTL, or access scope too aggressively can accidentally strip data needed by an active safety function. Define the **sufficient minimum** for both fields and **timely accessibility**.
 
-Ví dụ, thay vì giữ toàn bộ lịch sử vị trí vô hạn, hệ thống điều phối có thể cần **vị trí hiện tại có giới hạn tuổi dữ liệu**, trạng thái cập nhật và cơ chế dự phòng khi mất kết nối. Các yêu cầu cụ thể do chủ nghiệp vụ và chuyên gia an toàn liên quan xác nhận.
+For example, instead of keeping full location history forever, a dispatch system might need **current location with an age limit**, update status, and offline fallback mechanisms. Concrete requirements are validated by business owners and relevant safety specialists.
 
-## 5. Phân loại safety impact theo bối cảnh
+## 5. Classifying safety impact in context
 
-Có thể dùng thang định tính để trao đổi rủi ro. Các mức dưới đây **chỉ là gợi ý nội bộ**, không phải chuẩn pháp lý hay hệ số tính chung cho mọi lĩnh vực.
+A qualitative scale helps communicate risk. Levels below are **internal guidance only**, not legal standards or universal formulas across domains.
 
-| Mức tác động | Diễn giải tham khảo | Ví dụ giả định |
+| Impact level | Reference interpretation | Hypothetical example |
 | --- | --- | --- |
-| **Thấp** | Ít có khả năng tạo nguy cơ đối với an toàn con người trong bối cảnh đã xác định | Báo cáo số lượt sử dụng được tổng hợp, không cho phép suy ra cá nhân |
-| **Trung bình** | Có thể gây lo ngại hoặc tạo tình huống ảnh hưởng gián tiếp, cần khắc phục | Lộ một thông tin liên lạc nhưng không kèm lịch trình hay bối cảnh nhạy cảm |
-| **Cao** | Có kịch bản đáng tin cậy làm tăng nguy cơ bị tiếp cận, đe dọa hoặc quyết định sai | Lộ địa chỉ chi tiết cùng lịch trình của người có nhu cầu bảo vệ |
-| **Rất cao / nghiêm trọng** | Có khả năng dẫn đến tổn hại nặng hoặc trực tiếp tới con người nếu sự kiện xảy ra | Sửa dữ liệu an toàn trọng yếu hoặc công khai vị trí người đang gặp nguy hiểm |
+| **Low** | Unlikely to create a safety risk in the defined context | Aggregated usage counts preventing inference of individuals |
+| **Moderate** | Could cause concern or create indirect impact situations requiring remediation | Exposure of a contact detail without accompanying schedules or sensitive context |
+| **High** | Credible scenario increasing risk of unwanted approach, threat, or bad decisions | Exposure of detailed address plus schedule for someone needing protection |
+| **Very high / critical** | Likely to result in severe or direct harm to people if the event occurs | Tampering with critical safety data or publishing the location of someone in danger |
 
-Đánh giá một trường hợp cụ thể cần tách:
+Assessing a specific case requires separating:
 
-- **Severity (mức độ hậu quả):** tổn hại có thể nghiêm trọng đến đâu?
-- **Likelihood/exposure (khả năng và mức phơi lộ):** dữ liệu có thể bị khai thác hoặc gặp sự kiện sai lệch trong bối cảnh nào?
-- **Population/context (đối tượng và bối cảnh):** có người dễ bị ảnh hưởng, thời điểm nhạy cảm hoặc phụ thuộc an toàn trọng yếu không?
-- **Detectability (khả năng phát hiện):** có thể biết sự kiện đã xảy ra và giới hạn tiếp diễn không?
-- **Reversibility (khả năng khắc phục):** có thể thu hồi thông tin, đổi secret, thay đổi điểm hẹn hoặc loại bỏ hậu quả không?
-- **Uncertainty (độ bất định):** giả thuyết nào còn thiếu bằng chứng, cần đánh giá thêm?
+- **Severity:** How grave could the harm be?
+- **Likelihood/exposure:** Under what conditions could data be exploited or deviate?
+- **Population/context:** Are vulnerable individuals, sensitive timing, or critical safety dependencies involved?
+- **Detectability:** Can we tell the event happened and limit ongoing continuation?
+- **Reversibility:** Can information be recalled, secrets rotated, meeting points changed, or consequences undone?
+- **Uncertainty:** Which hypotheses lack evidence and require further evaluation?
 
-Không nên tính một con số `risk = likelihood × severity` từ hai nhãn định tính rồi giả vờ có độ chính xác số học. Có thể dùng ma trận rủi ro được tổ chức thống nhất để **ưu tiên rà soát**, nhưng cần giữ mô tả kịch bản và lý do đằng sau mỗi mức.
+Do not multiply two qualitative tags into `risk = likelihood × severity` and pretend to have numerical precision. An agreed organizational risk matrix can help **prioritize reviews**, while keeping scenario descriptions and rationale behind each rating.
 
-### 5.1. Một bản ghi risk scenario nên gồm những gì?
+### 5.1. What should a risk scenario record contain?
 
 ```yaml
-# Ví dụ metadata phân tích, không phải chuẩn policy bắt buộc.
+# Illustrative analysis metadata, not a mandatory policy standard.
 scenario_id: SAFETY-DEMO-017
 asset: school_pickup_schedule
 affected_group: authorized_guardians_and_children
@@ -156,108 +156,108 @@ candidate_controls:
 review_state: pending_confirmation
 ```
 
-Nên dùng dữ liệu giả và định danh tài sản thay vì đưa tên trẻ hoặc địa chỉ thật vào hồ sơ rủi ro. Hồ sơ rủi ro cũng là một tài sản cần kiểm soát vì có thể mô tả điểm yếu và đường dữ liệu nhạy cảm.
+Use synthetic values and asset identifiers rather than putting real children's names or addresses into risk registers. Risk registers themselves are controlled assets because they can describe weaknesses and sensitive data paths.
 
-## 6. Mối quan hệ với classification level
+## 6. Relationship to classification level
 
-Một tài sản có safety impact cao thường là tín hiệu cần cân nhắc **mức phân loại bảo vệ nghiêm ngặt**. Nhưng mức thực tế vẫn phụ thuộc taxonomy đã được doanh nghiệp định nghĩa.
+An asset with high safety impact is typically a signal to consider a **strict protective classification level**. Yet the actual level depends on the organization's defined taxonomy.
 
-Ví dụ một mô hình nội bộ có `Public`, `Internal`, `Confidential`, `Restricted`:
+For example, an internal model with `Public`, `Internal`, `Confidential`, `Restricted`:
 
-| Dữ liệu và ngữ cảnh | Safety impact giả định | Hướng đánh giá phân loại |
+| Data and context | Assumed safety impact | Classification evaluation direction |
 | --- | --- | --- |
-| Bản đồ các khu vực công cộng đã công bố | Thấp trong mục đích thông thường | Có thể là Public |
-| Danh sách phân ca của một nhóm thông thường | Tùy ngữ cảnh | Đánh giá Internal/Confidential theo thông tin kèm theo |
-| Danh sách vị trí và lịch trình của người đang được bảo vệ | Cao | Ứng viên Restricted hoặc mức tương đương |
-| Trường trạng thái dị ứng dùng trong quyết định chăm sóc | Cao nếu sai hoặc không sẵn sàng | Kiểm soát toàn vẹn/sẵn sàng nghiêm ngặt, mức nhãn tùy tổ chức |
-| Dữ liệu định danh kết hợp tuyến đi lại và thời điểm cụ thể | Có thể cao hơn từng trường riêng | Đánh giá tập dữ liệu dẫn xuất và khả năng liên kết |
-| Tập số liệu tổng hợp có nhóm đủ lớn | Có thể thấp hơn nguồn | Chỉ hạ mức sau khi đánh giá rủi ro suy diễn |
+| Published map of public areas | Low for normal purposes | Potentially Public |
+| Shift roster for an ordinary team | Context-dependent | Evaluate Internal/Confidential based on accompanying fields |
+| Location and schedule list of protected individuals | High | Candidate for Restricted or equivalent tier |
+| Allergy status field used in care decisions | High if corrupted or unavailable | Strict integrity/availability controls; label tier per organization |
+| Identifier data combined with travel routes and exact times | May exceed individual fields | Evaluate derived dataset and linkability |
+| Aggregated counts with sufficiently large groups | May be lower than source | Downgrade only after inference risk assessment |
 
-**Đừng hiểu nhãn `Restricted` là toàn bộ chính sách safety.** Với dữ liệu phục vụ quyết định an toàn, bảo đảm **toàn vẹn và sẵn sàng** đôi khi quan trọng không kém bảo mật. Cần thiết kế kiểm soát riêng cho từng con đường gây hại.
+**Do not treat the `Restricted` label as the entire safety policy.** For data driving safety decisions, ensuring **integrity and availability** is sometimes equally critical as confidentiality. Design distinct controls for each harm pathway.
 
-### 6.1. Safety impact không tự xác định căn cứ xử lý
+### 6.1. Safety impact does not automatically establish processing basis
 
-Một dịch vụ có mục tiêu bảo vệ an toàn không mặc nhiên được phép thu thập mọi thông tin. Vẫn cần xác định mục đích, điều kiện xử lý phù hợp, phạm vi được phép và lựa chọn dữ liệu đủ. Trong những trường hợp khẩn cấp, việc sử dụng dữ liệu có thể chịu các điều kiện đặc biệt theo quy định áp dụng, nhưng **không nên suy ra một ngoại lệ pháp lý chung** chỉ từ nhãn `safety_critical`.
+A service aiming to protect safety is not inherently allowed to collect everything. Purpose, lawful/valid processing conditions, permitted scope, and sufficient data selection must still be established. In emergencies, data usage may fall under specific conditions under applicable regulations, yet **a broad legal exemption must never be inferred** solely from a `safety_critical` tag.
 
-## 7. Safety impact và nguyên tắc tối thiểu hóa dữ liệu
+## 7. Safety impact and data minimization principles
 
-Tối thiểu hóa phải trả lời hai câu hỏi cùng lúc:
+Minimization must answer two questions simultaneously:
 
-1. **Cần lượng dữ liệu tối thiểu nào để thực hiện nhiệm vụ an toàn một cách đáng tin cậy?**
-2. **Có thể tránh thu thập, sao chép, chia sẻ hoặc giữ những chi tiết nào mà không làm suy yếu nhiệm vụ đó?**
+1. **What is the minimum data required to perform the safety duty reliably?**
+2. **Which details can we avoid collecting, copying, sharing, or keeping without weakening that duty?**
 
-Ví dụ một hệ thống điều phối xe dịch vụ:
+Example of a ride dispatch service:
 
-| Hoạt động | Dữ liệu có thể cần | Dữ liệu không nên mặc định đi theo |
+| Activity | Data potentially needed | Data that should NOT travel by default |
 | --- | --- | --- |
-| Ước lượng thời gian tới điểm hẹn | Điểm hẹn hoặc khu vực và thông tin chuyến | Hồ sơ cá nhân đầy đủ, lịch sử di chuyển mọi chuyến |
-| Điều phối chuyến đang hoạt động | Vị trí/tình trạng hiện thời ở độ chính xác và độ mới cần thiết | Lịch sử vị trí dài hạn khi không phục vụ điều phối |
-| Chia sẻ trạng thái cho người được ủy quyền | Trạng thái và thời gian dự kiến | Vị trí chính xác nếu chỉ cần biết “đang tới” |
-| Hỗ trợ khi có sự cố | Mã chuyến, liên hệ/cảnh báo cần thiết trong phạm vi được phép | Mọi dữ liệu tài khoản hoặc chi tiết nhạy cảm không liên quan |
-| Thống kê chất lượng | Chỉ số tổng hợp theo kỳ và khu vực | Bản đồ di chuyển chi tiết từng người |
-| Khắc phục lỗi | Mã tương quan, loại lỗi, trạng thái dịch vụ | Raw location history hoặc toàn bộ request body |
+| Estimating arrival at pickup point | Pickup point or zone and trip info | Full personal profile, complete multi-trip history |
+| Dispatching an active trip | Current location/status at needed precision and freshness | Long-term location history when unrelated to dispatch |
+| Sharing status with authorized person | Status and ETA | Exact coordinates if “on the way” suffices |
+| Incident support | Trip ref, necessary contacts/alerts within authorized scope | All account data or unrelated sensitive details |
+| Quality statistics | Aggregated metrics by period and zone | Detailed per-person movement maps |
+| Troubleshooting | Correlation ID, error type, service status | Raw location history or entire request body |
 
-Đây là ví dụ phân tích, không phải danh sách trường bắt buộc cho mọi dịch vụ. Một chuyến hỗ trợ an toàn đặc biệt có thể cần dữ liệu bổ sung, nhưng phải có **điều kiện kích hoạt và người nhận rõ**. Mặt khác, bỏ một cảnh báo an toàn thực sự cần thiết chỉ để giảm số trường có thể làm tăng tác động nghiêm trọng.
+This is an analytical example, not a mandatory field list for every service. A special safety-assistance trip might require additional data, yet must have **clear activation conditions and recipients**. Conversely, omitting a genuinely needed safety alert merely to cut field count can cause severe harm.
 
-### 7.1. Progressive disclosure và độ chi tiết thích hợp
+### 7.1. Progressive disclosure and appropriate granularity
 
-Tùy quy trình, có thể áp dụng:
+Depending on the workflow, consider:
 
-- Chỉ yêu cầu hoặc hiển thị vị trí chính xác khi bước điều phối cần; các màn hình báo cáo chỉ dùng mã vùng.
-- Chỉ chuyển thông tin y tế có liên quan cho vai trò được phép trong nhiệm vụ cụ thể, không đưa toàn bộ hồ sơ vào thông báo chung.
-- Trả về `verified=true/false` hoặc trạng thái hoàn tất khi phía nhận không cần chứng từ gốc.
-- Giới hạn độ mới của vị trí, thời gian phiên chia sẻ và khả năng xem lại lịch sử.
-- Giảm độ chính xác, ẩn, tổng hợp hoặc trì hoãn thông tin khi cách đó vẫn đáp ứng mục đích và an toàn.
+- Requesting or displaying exact location only during the active dispatch step; reporting screens use zone codes.
+- Forwarding relevant medical info only to authorized roles on a specific task, avoiding broadcasting full profiles in general notifications.
+- Returning `verified=true/false` or completion status when the receiver does not need original documents.
+- Bounding location freshness, sharing session duration, and history lookback.
+- Reducing precision, masking, aggregating, or delaying data when doing so still satisfies purpose and safety.
 
-Không có một mức làm mờ vị trí hoặc TTL chung an toàn cho mọi người và mọi tình huống. Thiết kế phải được đánh giá theo chức năng, hậu quả và nhu cầu thực tế.
+There is no single location-blurring radius or TTL that is universally safe for everyone in every situation. Design must be evaluated against function, consequences, and real needs.
 
-## 8. Các kịch bản an toàn trọng yếu cần threat modeling
+## 8. Key safety scenarios requiring threat modeling
 
-Mô hình đe dọa không chỉ xem “attacker lấy cắp database” mà cần phân tích **ai có thể sử dụng dữ liệu để tác động tới ai**, bao gồm lỗi trong tổ chức, quyền cấu hình sai, dữ liệu cũ và luồng nghiệp vụ ngoài dự kiến.
+Threat modeling looks beyond “attacker steals the database” to analyze **who can use data to affect whom**, including internal mistakes, misconfigured permissions, stale data, and unexpected business flows.
 
-| Kịch bản | Tác nhân/sự kiện | Tác hại có thể xảy ra | Kiểm soát ưu tiên |
+| Scenario | Actor/event | Potential harm | Priority controls |
 | --- | --- | --- | --- |
-| Truy cập chéo tài khoản | API thiếu row-level authorization | Lộ lịch trình hoặc địa chỉ của người khác | Kiểm tra quyền theo tài nguyên/tenant |
-| Xuất hàng loạt | Nhân viên hoặc job có quyền quá rộng | Lộ quy mô lớn dữ liệu vị trí/người cần bảo vệ | Giới hạn export, duyệt theo mục đích, phát hiện bất thường |
-| Sai người nhận | Event/email được gửi tới địa chỉ hoặc consumer sai | Thông tin cá nhân đến người không được phép | Xác minh đích, ràng buộc quyền, DTO theo consumer |
-| Dữ liệu bị sửa | Thay đổi người được phép đón hoặc trạng thái cảnh báo | Quyết định sai hoặc bỏ sót điều kiện an toàn | Phân quyền ghi, xác minh, lịch sử thay đổi và cảnh báo |
-| Dữ liệu lỗi thời | Vị trí hoặc chỉ dẫn cũ hiển thị như mới | Điều phối sai hoặc phản ứng chậm | Timestamp, TTL, trạng thái độ mới, fallback |
-| Debug log | Middleware ghi request/response body | Tiết lộ vị trí/nhân thân qua kho log | Log allowlist và lọc tại nguồn |
-| Môi trường test | Snapshot production được sao chép | Dữ liệu nhạy cảm ở môi trường kiểm soát yếu hơn | Dữ liệu tổng hợp, cấm copy không có đánh giá |
-| Mất sẵn sàng | Dịch vụ hoặc kho dữ liệu ngừng đáp ứng | Không truy cập thông tin an toàn khi cần | Phương án dự phòng, kiểm tra khôi phục và giám sát |
+| Cross-account access | API missing row-level authorization | Exposure of someone else's schedule or address | Resource/tenant-scoped authorization checks |
+| Bulk export | Staff or job with overly broad privileges | Large-scale leak of locations/protected people | Export limits, purpose approvals, anomaly detection |
+| Wrong recipient | Event/email sent to wrong address or consumer | Personal info reaches unauthorized person | Destination verification, permission bindings, per-consumer DTOs |
+| Tampered data | Altering authorized pickup person or alert state | Wrong decisions or missed safety checks | Write authorization, verification, change history, and alerts |
+| Stale data | Old location or instruction shown as current | Misdispatch or delayed response | Timestamps, TTLs, freshness states, fallbacks |
+| Debug logs | Middleware logging request/response bodies | Location/identity leaked via log store | Log allowlists and source filtering |
+| Test environments | Production snapshots copied over | Sensitive data in weaker environments | Synthetic data, prohibit unassessed copies |
+| Loss of availability | Service or datastore unresponsive | Safety info inaccessible when needed | Fallback plans, recovery testing, and monitoring |
 
-Trong các trường hợp có người bị ảnh hưởng đáng kể, đánh giá nên có chủ nghiệp vụ và chuyên gia an toàn liên quan tham gia; kỹ thuật đơn thuần không thể tự xác định mọi hậu quả.
+Where people may suffer significant harm, reviews should involve business owners and relevant safety specialists; engineering alone cannot identify every human consequence.
 
-## 9. Phân tích theo từng ranh giới dữ liệu
+## 9. Analysis across each data boundary
 
 ```mermaid
 flowchart TD
-    U[Người dùng hoặc thiết bị] --> I[Ingress: xác thực, mục đích, validation]
-    I --> S[Service xử lý theo quyền]
-    S --> DB[(Kho dữ liệu có phân loại)]
-    S --> R[Kết quả tối thiểu theo vai trò]
-    R --> P[Người nhận được ủy quyền]
-    S --> E[Event và worker]
-    S --> L[Log / tracing / metrics đã rút gọn]
-    DB --> B[Backup và quy trình phục hồi]
-    DB --> T[Môi trường thử nghiệm: dữ liệu giả]
+    U[User or device] --> I[Ingress: authN, purpose, validation]
+    I --> S[Authorized processing service]
+    S --> DB[(Classified datastore)]
+    S --> R[Role-minimized output]
+    R --> P[Authorized recipient]
+    S --> E[Events and workers]
+    S --> L[Redacted logs / tracing / metrics]
+    DB --> B[Backups and recovery workflow]
+    DB --> T[Test environment: synthetic data]
 ```
 
-Ở mỗi mũi tên, hỏi:
+At every arrow, ask:
 
-- Dữ liệu nào đi qua, ở **mức chi tiết** và **thời gian sống** nào?
-- Người nhận có **mục đích** và **quyền** với đúng bản ghi không?
-- Khi dữ liệu sai, thiếu, quá hạn hoặc bị xem trái phép, có kịch bản tác hại tới an toàn không?
-- Có bản sao phát sinh ở log, cache, message broker, file xuất, bảng tạm, chỉ mục, backup hoặc test?
-- Nếu một bước quan trọng thất bại, hệ thống có **phương án xử lý an toàn** không?
+- Which data crosses it, at what **granularity** and **lifetime**?
+- Does the recipient have a valid **purpose** and **permission** for the exact record?
+- If data is wrong, missing, expired, or viewed without authorization, is there a safety harm scenario?
+- Are copies created in logs, caches, message brokers, export files, temp tables, indexes, backups, or test systems?
+- If a critical step fails, does the system have a **safe fallback behavior**?
 
-Một ranh giới kỹ thuật nằm “trong mạng nội bộ” không mặc nhiên là ranh giới tin cậy cho mọi dữ liệu safety-impact cao.
+A technical boundary “inside the internal network” is not automatically a trust boundary for high safety-impact data.
 
-## 10. Thu thập và xử lý dữ liệu liên quan đến an toàn
+## 10. Collecting and processing safety-related data
 
-### 10.1. Hợp đồng đầu vào theo mục đích
+### 10.1. Purpose-scoped input contracts
 
-Ví dụ một yêu cầu chia sẻ vị trí tạm thời cho một chuyến đang hoạt động có thể được mô tả như sau:
+For example, a temporary location-sharing request for an active trip might look like:
 
 ```json
 {
@@ -270,45 +270,45 @@ Ví dụ một yêu cầu chia sẻ vị trí tạm thời cho một chuyến đ
 }
 ```
 
-Đây là payload giả dùng để minh họa; **không giả định mã vùng đủ** cho mọi nhiệm vụ an toàn. Một dịch vụ cần điều phối ở độ chính xác cao có thể cần tọa độ khi nhiệm vụ thực tế cho phép. Không nên thu thêm lịch sử hành trình, hồ sơ quan hệ hay địa chỉ thường trú chỉ vì một API đang có quyền nhận vị trí tạm.
+This is a dummy payload for illustration; **do not assume a region code suffices** for every safety task. A service requiring high-precision dispatch may need coordinates when the real task justifies it. Never also collect travel history, relationship profiles, or home addresses merely because an API is permitted to receive a temporary location.
 
-Tại ingress:
+At ingress:
 
-1. Xác thực người gửi và đối tượng được phép chia sẻ.
-2. Xác minh mục đích và trạng thái công việc đang hoạt động từ nguồn đáng tin, không tin mọi giá trị do client tự khai.
-3. Kiểm tra phạm vi trường và giới hạn độ chi tiết theo use case.
-4. Giới hạn số bản ghi, thời gian và khả năng gửi hàng loạt.
-5. Không phản chiếu địa chỉ, vị trí, hồ sơ sức khỏe hoặc token trong thông báo lỗi.
-6. Thiết kế hành vi khi dữ liệu thiếu/cũ/không hợp lệ mà không dẫn người dùng tới quyết định nguy hiểm.
+1. Authenticate the sender and the permitted sharing target.
+2. Verify purpose and active task status from trusted sources; do not trust all client-asserted values.
+3. Enforce field scope and granularity limits per use case.
+4. Limit record counts, duration, and bulk submission capability.
+5. Never echo addresses, locations, health records, or tokens in error messages.
+6. Design behavior for missing/stale/invalid data so users are not led into dangerous decisions.
 
-### 10.2. Không lạm dụng tín hiệu “safety” để mở quyền
+### 10.2. Do not abuse a “safety” flag to bypass permissions
 
-Một client gửi `reason=safety` không tự chứng minh được tình huống khẩn cấp hoặc quyền xem vị trí của người khác. Quyết định phải dựa trên nhiệm vụ, quyền, bối cảnh và dữ liệu từ các nguồn đáng tin.
+A client sending `reason=safety` does not by itself prove an emergency or permission to view another person's location. Decisions must rely on task assignment, permissions, context, and trusted sources.
 
-Các quyền hỗ trợ an toàn đặc biệt cần được **định nghĩa và kiểm thử trước**. Không dùng một trường lý do tự do để bỏ qua kiểm tra quyền ở toàn bộ hệ thống.
+Special safety-support privileges must be **pre-defined and pre-tested**. Never allow a free-text reason field to bypass authorization checks across the system.
 
-## 11. Quyền truy cập và tiết lộ có điều kiện
+## 11. Access privileges and conditional disclosure
 
-Áp dụng **need-to-know** và quyền tối thiểu, nhưng cần xét cả yêu cầu truy cập đúng thời điểm trong một chức năng liên quan đến an toàn.
+Apply **need-to-know** and least privilege, while factoring in timely access requirements in safety-related functions.
 
-| Vai trò/đường dùng | Thông tin cần thiết có thể khác nhau | Kiểm soát |
+| Role/usage path | Needed info may differ | Controls |
 | --- | --- | --- |
-| Người dùng tự xem dữ liệu của mình | Trạng thái và thông tin của đúng tài nguyên | Xác thực và authorization theo bản ghi |
-| Người được ủy quyền trong nhiệm vụ đang hoạt động | Chi tiết cần cho nhiệm vụ, có thời hạn | Phạm vi nhiệm vụ, thời gian và audit |
-| Nhân viên hỗ trợ thông thường | Mã vụ việc và trạng thái xử lý | Masking hoặc projection, không xem dữ liệu gốc nếu không cần |
-| Bộ phận chuyên trách trong quy trình an toàn | Dữ liệu tăng thêm theo quy trình được phê duyệt | Đánh giá quyền, điều kiện, giám sát và kết thúc quyền |
-| Bộ phận phân tích | Dữ liệu tổng hợp/giảm chi tiết | Kiểm tra nhóm nhỏ và khả năng suy diễn |
-| Đối tác bên ngoài | Chỉ trường phục vụ nghĩa vụ/nhiệm vụ được xác định | Hợp đồng dữ liệu, bảo vệ truyền, đối soát nơi nhận |
+| Self-service user viewing own data | Status and details of own resource | Authentication and record-level authorization |
+| Authorized actor on an active task | Details needed for the task, time-bounded | Task scope, time limits, and audit |
+| Standard support agent | Case ID and processing status | Masking or projections, no raw data unless needed |
+| Specialist team in safety workflow | Elevated data per approved workflow | Privilege review, conditions, monitoring, and privilege expiry |
+| Analytics team | Aggregated/reduced-granularity data | Small-group and inference checks |
+| External partner | Only fields serving defined obligations/tasks | Data contract, transit protection, recipient reconciliation |
 
-**Truy cập khẩn cấp (break-glass)**, nếu cần, phải được thiết kế theo nhiệm vụ với chủ thể có thẩm quyền, lý do, phạm vi, thời hạn, audit, cảnh báo và rà soát sau sự kiện. Đây không phải tài khoản dùng chung hay đường vòng cho mọi nhân viên.
+**Emergency (break-glass) access**, if needed, must be task-bound with authorized principals, justification, scope, expiration, audit, alerting, and post-event review. It is not a shared account or a shortcut for all staff.
 
-Một thiết kế quá hạn chế có thể cản trở xử lý an toàn, nhưng một thiết kế mở toàn bộ quyền dưới danh nghĩa khẩn cấp có thể gây tác hại khác. Cân bằng phải có tiêu chí và bằng chứng thực nghiệm.
+An overly restrictive design can hinder safety operations, whereas unlocking all permissions under an emergency label creates new harm. Balance requires explicit criteria and empirical evidence.
 
-## 12. Đảm bảo toàn vẹn và tính mới của dữ liệu
+## 12. Ensuring data integrity and freshness
 
-Trong các chức năng liên quan đến an toàn, **dữ liệu sai** đôi khi nguy hiểm hơn dữ liệu không có. Cần quy định nguồn đáng tin và trạng thái xác thực.
+In safety-related functions, **wrong data** is sometimes more dangerous than missing data. Define authoritative sources and verification states.
 
-Có thể lưu hoặc truyền metadata tối thiểu:
+Minimum metadata can be stored or transmitted:
 
 ```json
 {
@@ -320,21 +320,21 @@ Có thể lưu hoặc truyền metadata tối thiểu:
 }
 ```
 
-Đây không phải bằng chứng tuyệt đối dữ liệu là đúng. Hệ thống thực tế cần xác thực nguồn gửi, tính hợp lệ của chuyển trạng thái, version hoặc sequence, xử lý duplicate/out-of-order, thời gian hiệu lực và thông báo khi dữ liệu không còn mới.
+This is not absolute proof of data truth. Production systems must authenticate senders, validate state transitions, track versions or sequences, handle duplicate/out-of-order arrivals, enforce validity windows, and surface when data goes stale.
 
-### 12.1. Trạng thái không chắc chắn
+### 12.1. Uncertain states
 
-Tránh hiển thị dữ liệu cũ như thông tin đang được xác nhận. Trong quy trình an toàn, có thể cần các trạng thái `UNKNOWN`, `STALE`, `UNVERIFIED`, `CONFIRMED` thay vì chỉ `true/false`. Khi không có đủ bằng chứng, thiết kế hành vi dự phòng phù hợp nhiệm vụ thay vì âm thầm đoán trạng thái.
+Avoid displaying stale data as currently confirmed information. In safety workflows, states like `UNKNOWN`, `STALE`, `UNVERIFIED`, and `CONFIRMED` may be needed instead of just `true/false`. When evidence is lacking, design task-appropriate fallback behavior rather than silently guessing state.
 
-### 12.2. Hạn chế dữ liệu dẫn xuất gây quyết định sai
+### 12.2. Limiting derived data that drives wrong decisions
 
-Nếu một hệ thống dùng kết quả mô hình hoặc quy tắc tự động để hỗ trợ an toàn, cần ghi rõ mục đích, độ tin cậy, giới hạn áp dụng và tình huống cần người chịu trách nhiệm kiểm tra. Không tự xem điểm dự đoán là sự thật hoặc cho phép một thuộc tính nhạy cảm bị suy diễn trở thành cơ sở quyết định ngoài mục đích đã được duyệt.
+If a system uses model predictions or automated rules to assist safety, document purpose, reliability, applicability limits, and when a responsible human must review. Never treat a predicted score as ground truth or allow an inferred sensitive attribute to drive decisions beyond approved purpose.
 
-## 13. Log, trace, metrics và bản sao vận hành
+## 13. Logs, traces, metrics, and operational copies
 
-Log có thể giúp điều tra sự cố, nhưng chính việc ghi chi tiết cũng có thể làm lộ địa chỉ, vị trí hoặc thông tin người cần bảo vệ.
+Logs aid incident investigation, yet recording granular details can expose addresses, locations, or protected individuals.
 
-Ví dụ log tối giản khi truy cập vị trí bị từ chối:
+Example of a minimized log when location access is denied:
 
 ```json
 {
@@ -346,56 +346,56 @@ Ví dụ log tối giản khi truy cập vị trí bị từ chối:
 }
 ```
 
-Khi kiểm tra log thực tế, cần xem cả HTTP proxy, SDK, middleware, tracing baggage, exception handler, APM, thông báo cảnh báo và các log của bên thứ ba.
+When auditing real logging, inspect HTTP proxies, SDKs, middleware, tracing baggage, exception handlers, APM tools, alert notifications, and third-party logs.
 
-| Nơi chứa phụ | Dữ liệu có thể rò rỉ | Kiểm soát phù hợp |
+| Secondary store | Potentially leaked data | Appropriate controls |
 | --- | --- | --- |
-| HTTP access log | URL, query, đôi khi header có mã định danh/vị trí | Tránh dữ liệu nhạy cảm trong URL; lọc trước khi ghi |
-| Request/response debug | Payload vị trí, dữ liệu trẻ em/sức khỏe | Không capture body mặc định; allowlist |
-| Distributed tracing | `userId`, location hoặc hành trình trong span attribute | Không dùng PII làm tag, chỉ giữ metadata cần |
-| Metrics | Email, ID cá nhân làm nhãn | Dùng nhóm trạng thái/tác vụ thay định danh chi tiết |
-| Cache/session | Đối tượng đầy đủ và bản sao dài hạn | Chỉ cache kết quả đủ, TTL và scope phù hợp |
-| Event/retry/DLQ | Payload được nhân bản khi thất bại | Schema tối giản, TTL, kiểm soát replay |
-| Crash dump | Snapshot bộ nhớ chứa giá trị đã giải mã | Kiểm soát tạo, quyền, lưu giữ và xóa |
-| File export/screenshot | Tập dữ liệu được sao chép thủ công | Giới hạn export, xử lý an toàn và có lịch kết thúc |
+| HTTP access logs | URLs, query strings, occasionally headers with IDs/locations | Avoid sensitive data in URLs; filter before writing |
+| Request/response debug | Location payloads, child/health data | Disable body capture by default; use allowlists |
+| Distributed tracing | `userId`, location, or routes in span attributes | Never use PII as tags; keep only needed metadata |
+| Metrics | Emails or personal IDs as label dimensions | Use status/action buckets instead of granular identifiers |
+| Caches/sessions | Full objects and long-lived copies | Cache only sufficient projections with proper TTL and scope |
+| Events/retries/DLQs | Payloads replicated on failure | Minimal schemas, TTLs, replay controls |
+| Crash dumps | Memory snapshots holding decrypted values | Control generation, permissions, retention, and deletion |
+| File exports/screenshots | Manually copied datasets | Restrict exports, handle securely, set expiry schedules |
 
-**Masking trên giao diện xem log không đủ** nếu giá trị gốc đã đến collector. Tốt hơn là **không tạo log chứa giá trị thừa**, sử dụng schema log và lọc tại điểm phát sinh.
+**Masking in the log viewer UI is insufficient** if raw values already reached the collector. Better to **never emit logs containing unnecessary values**, using structured log schemas and filtering at origin.
 
-Audit cho truy cập đặc biệt có thể phải đủ để giải trình quyết định, nhưng vẫn nên ghi mã hành động, vai trò, phạm vi và thời điểm thay vì sao chép toàn bộ dữ liệu cá nhân vào hồ sơ audit.
+Audits for privileged access may need enough detail to justify decisions, yet should still record action code, role, scope, and timestamp rather than copying full personal records into audit stores.
 
-## 14. Dữ liệu tại đối tác, backup và môi trường thử nghiệm
+## 14. Partner data, backups, and test environments
 
-### 14.1. Chia sẻ với bên ngoài
+### 14.1. External sharing
 
-Một đối tác thực hiện nhiệm vụ an toàn có thể cần dữ liệu chính xác trong khoảng thời gian ngắn. Phải xác định **đúng bên nhận, điều kiện kích hoạt, mức chi tiết, kênh truyền, khả năng chia sẻ tiếp và điều kiện kết thúc**. Việc bên nhận là “đối tác đã ký hợp đồng” không tự đủ để nhận toàn bộ dữ liệu safety-impact cao.
+A partner performing a safety task may need exact data briefly. Define the **exact recipient, activation condition, granularity, channel, onward-sharing restrictions, and termination condition**. Merely being a “contracted partner” does not justify receiving all high safety-impact data.
 
-Nên xem cả **response** và dữ liệu đối tác có thể lưu tiếp, không chỉ payload gửi đi.
+Also inspect **responses** and data the partner may persist, not only outbound payloads.
 
-### 14.2. Backup và khôi phục
+### 14.2. Backups and recovery
 
-Backup có thể cần cho tính sẵn sàng và khả năng khôi phục chức năng liên quan đến an toàn. Tuy vậy, backup cũng là nơi chứa dữ liệu nhạy cảm, cần mã hóa, quyền và thời hạn riêng, kiểm tra phục hồi có kiểm soát.
+Backups may be essential for availability and restoring safety-related functions. Yet backups also hold sensitive data requiring encryption, separate permissions and retention, and controlled restore verification.
 
-Xóa một bản ghi ở kho chính không đồng nghĩa nó biến mất ngay khỏi mọi bản backup bất biến. Chính sách cần làm rõ vòng đời bản sao và cách **không tái kích hoạt dữ liệu đã hết quyền sử dụng hoặc quá hạn** khi restore.
+Deleting a record in the primary store does not erase it immediately from immutable backups. Policies must clarify copy lifecycles and how **not to reactivate data whose usage rights ended or expired** upon restore.
 
-### 14.3. Dữ liệu thử nghiệm
+### 14.3. Test data
 
-Để kiểm tra chức năng nhận biết trạng thái, quyền xem vị trí hay quy tắc người được đón, ưu tiên **dữ liệu giả/tổng hợp** dựng được các trường hợp thường, lỗi và ngoại lệ. Không dùng dữ liệu thật của trẻ em, người dễ bị tổn thương hoặc lịch trình nhạy cảm cho demo/test khi dữ liệu giả đã đủ.
+To test status handling, location permissions, or pickup rules, prefer **synthetic/fake data** covering normal, error, and edge cases. Do not use real data of children, vulnerable people, or sensitive schedules for demos/tests when synthetic data suffices.
 
-Nếu có trường hợp đặc biệt cần dữ liệu từ production, phải có mục đích và quy trình phê duyệt, giảm khả năng nhận diện, quyền truy cập, thời gian lưu, log và bảo vệ artifact CI; không tự mặc định rằng đổi tên thành tên giả là đủ để ẩn danh.
+If an exceptional case requires production-derived data, enforce a formal purpose and approval workflow, reduce identifiability, restrict access, bound retention, scrub logs, and protect CI artifacts; never assume swapping names for fake names achieves anonymization.
 
-## 15. Retention và quyền xóa dưới góc nhìn an toàn
+## 15. Retention and erasure from a safety perspective
 
-Tối thiểu hóa giúp giảm **cửa sổ phơi lộ**: thông tin càng nhiều bản sao và tồn tại càng lâu thì phạm vi có thể bị dùng sai càng lớn. Nhưng với nhiệm vụ an toàn, giữ **không đủ lâu** hoặc xóa trường cần thiết quá sớm cũng có thể gây hại.
+Minimization shrinks the **exposure window**: the more copies and longer data persists, the larger the surface for misuse. Yet for safety tasks, keeping data **too briefly** or deleting required fields prematurely can also cause harm.
 
-Cần phân biệt:
+Distinguish:
 
-1. **Giai đoạn đang hoạt động:** dữ liệu cần cho nhiệm vụ hiện tại, với giới hạn thời gian và quyền tương ứng.
-2. **Giai đoạn hoàn tất:** loại bớt vị trí/thông tin tức thời không còn cần; giữ những hồ sơ có mục đích hoặc nghĩa vụ riêng.
-3. **Điều tra và khiếu nại:** nếu có nhu cầu giữ hợp lệ, xác định đúng tập dữ liệu, quyền và mốc kết thúc.
-4. **Bản sao phụ:** cache, event, log, export, warehouse, backup và môi trường test có lịch và khả năng xóa khác nhau.
-5. **Phục hồi hệ thống:** cần quy trình tránh đưa dữ liệu cũ trở lại dùng ngoài mục đích sau restore.
+1. **Active phase:** data needed for the ongoing task, with matching time limits and permissions.
+2. **Completion phase:** drop transient location/instant details no longer needed; keep records carrying distinct purposes or obligations.
+3. **Investigation and disputes:** if a valid retention need exists, define the exact subset, permissions, and end milestone.
+4. **Secondary copies:** caches, events, logs, exports, warehouses, backups, and tests have different schedules and deletion capabilities.
+5. **System recovery:** procedures must prevent old data from returning to out-of-purpose use after restores.
 
-Ví dụ metadata vòng đời minh họa:
+Illustrative lifecycle metadata example:
 
 ```yaml
 purpose_id: ACTIVE_TRIP_COORDINATION
@@ -413,144 +413,144 @@ exceptions:
   require_scope_and_expiration: true
 ```
 
-Không có một giá trị TTL hay số ngày cụ thể đúng cho mọi ứng dụng. Thời gian giữ phải được định nghĩa từ nhiệm vụ, rủi ro, quy định và điều kiện thực tế; **nhãn `safety` không tự cho phép lưu vô hạn**.
+No single TTL or day count fits every application. Retention durations must be derived from task needs, risks, regulations, and real conditions; **a `safety` tag does not license indefinite retention**.
 
-## 16. Đánh giá thay đổi và diễn tập
+## 16. Change review and drills
 
-Safety impact có thể thay đổi khi một tính năng hoặc consumer mới xuất hiện, ngay cả khi bảng dữ liệu nguồn không đổi:
+Safety impact can shift when a new feature or consumer appears, even if the source table stays unchanged:
 
-- Thêm khả năng chia sẻ vị trí thời gian thực hoặc hiển thị lịch sử.
-- Mở rộng người nhận thông báo, nhóm hỗ trợ hoặc đối tác.
-- Tạo export hàng loạt hoặc dashboard dữ liệu nhạy cảm.
-- Bật APM, debug logging hoặc hệ thống phân tích event mới.
-- Đổi chính sách TTL, giảm dự phòng hoặc thay cách khôi phục.
-- Ghép thêm cột/nguồn cho phép suy diễn danh tính, lịch trình hoặc trạng thái sức khỏe.
-- Dùng dữ liệu thật để thử nghiệm hay huấn luyện hệ thống dự đoán.
-- Thêm trường ảnh hưởng quyết định quyền, danh sách người được phép hoặc cảnh báo an toàn.
+- Adding real-time location sharing or history display.
+- Expanding notification recipients, support teams, or partners.
+- Introducing bulk exports or dashboards of sensitive data.
+- Enabling APM, debug logging, or new event analytics.
+- Changing TTL policies, reducing redundancy, or altering recovery methods.
+- Joining columns/sources that enable inferring identity, schedules, or health states.
+- Using real data to test or train predictive systems.
+- Adding fields affecting authorization, pickup lists, or safety alerts.
 
-Quy trình review nên kiểm tra: **mục đích**, **độ nhạy cảm**, **kịch bản tác hại**, **nơi nhận**, **tính đủ/chính xác**, **vòng đời**, **kiểm soát dự kiến** và **bằng chứng sau triển khai**.
+Reviews should check: **purpose**, **sensitivity**, **harm scenarios**, **destinations**, **sufficiency/accuracy**, **lifecycle**, **planned controls**, and **post-deployment evidence**.
 
-### 16.1. Kiểm soát tự động có giới hạn
+### 16.1. Limits of automated checks
 
-Scanner/classifier có thể phát hiện `precise_location`, `medical_alert` hoặc `child_contact` và gợi ý đánh giá safety impact, nhưng việc máy thấy từ khóa không chứng minh hậu quả. Cần owner xác nhận ngữ cảnh, khả năng liên kết và độ tin cậy.
+Scanners/classifiers can flag `precise_location`, `medical_alert`, or `child_contact` and suggest safety impact reviews, yet keyword detection does not prove consequences. Owners must confirm context, linkability, and reliability.
 
-Nếu dữ liệu từ một cột nhạy cảm đi qua phép biến đổi, các kết quả dẫn xuất cũng cần được đánh giá. **Hash, tokenization hoặc masking không tự động khiến dữ liệu vô danh**, và không có trong lineage không có nghĩa dữ liệu chưa từng được sao chép.
+If data from a sensitive column undergoes transformation, derived outputs must also be evaluated. **Hashing, tokenization, or masking does not automatically render data anonymous**, and absence from lineage does not mean the data was never copied.
 
-## 17. Ma trận kiểm soát safety theo giai đoạn
+## 17. Safety control matrix by stage
 
-| Giai đoạn | Nguy cơ chính | Kiểm soát và cách kiểm chứng |
+| Stage | Primary hazard | Controls and verification |
 | --- | --- | --- |
-| **Thiết kế mục đích** | Thu thập rộng dưới danh nghĩa an toàn | Tuyên bố mục đích cụ thể, ma trận trường cần, owner duyệt |
-| **Thu thập** | Lấy trường/độ chính xác vượt nhu cầu | Schema allowlist, validation, chỉ thu theo điều kiện |
-| **Gắn nhãn** | Đánh giá thiếu bối cảnh hoặc không cập nhật | Taxonomy + safety risk scenario + review khi đổi luồng |
-| **Xử lý** | Service đọc sai người/sai hồ sơ, sử dụng dữ liệu cũ | Authorization theo bản ghi, timestamp, kiểm tra tính toàn vẹn |
-| **Hiển thị** | Người không cần biết thấy địa chỉ/lịch trình | Projection theo vai trò, masking, giới hạn độ chính xác |
-| **Truyền/chia sẻ** | Sai consumer, đối tác hoặc tập trường | Contract, field allowlist, authorization và kiểm tra egress |
-| **Vận hành** | Lộ qua log, trace, DLQ, cache | Cấu hình không log raw payload, TTL, audit metadata |
-| **Không sản xuất** | Bản sao dữ liệu thật gây rủi ro | Dữ liệu tổng hợp, kiểm tra artifact và lịch xóa |
-| **Lưu/khôi phục** | Mất dữ liệu cần hoặc giữ quá lâu | Retention theo mục đích, backup/restore, kiểm soát quyền |
-| **Kết thúc** | Dữ liệu tiếp tục chia sẻ khi nhiệm vụ đã xong | Invalidation, ngừng chia sẻ, kiểm tra bản sao |
-| **Sự cố** | Tác hại tiếp diễn do xử lý chậm | Phát hiện, khoanh vùng, quy trình xử lý có owner |
+| **Purpose design** | Over-collection under a safety pretext | Specific purpose statement, needed-fields matrix, owner approval |
+| **Collection** | Capturing excess fields/precision | Schema allowlists, validation, conditional collection |
+| **Labeling** | Context-blind or stale assessments | Taxonomy + safety risk scenario + review on flow changes |
+| **Processing** | Service reads wrong person/record, uses stale data | Record-level authorization, timestamps, integrity checks |
+| **Display** | Unauthorized people see addresses/schedules | Role-based projections, masking, precision limits |
+| **Transmission/sharing** | Wrong consumer, partner, or field set | Contracts, field allowlists, authorization, egress checks |
+| **Operations** | Leaks via logs, traces, DLQs, caches | No raw payload logging configs, TTLs, audit metadata |
+| **Non-production** | Real data copies create exposure risk | Synthetic data, artifact scans, and purge schedules |
+| **Storage/recovery** | Loss of needed data or over-retention | Purpose-based retention, backup/restore, access controls |
+| **Termination** | Data keeps sharing after task ends | Invalidation, stop sharing, copy checks |
+| **Incident** | Harm continues due to slow response | Detection, containment, owned response playbook |
 
-Cần ưu tiên kiểm thử **đường lỗi, hết hạn, thay đổi quyền, chuyển trạng thái và khôi phục**, vì nhiều vấn đề an toàn chỉ xuất hiện ngoài đường đi thành công thông thường.
+Prioritize testing **error paths, expirations, permission changes, state transitions, and restores**, as many safety issues appear only outside the normal happy path.
 
-## 18. Tiêu chí kiểm thử và đo lường
+## 18. Testing criteria and metrics
 
-Một bộ test minh họa cho hệ thống chia sẻ lịch trình:
+An illustrative test suite for a schedule-sharing system:
 
 ```text
 Given:
-  - hồ sơ có vị trí và lịch trình ở mức chi tiết cao
-  - một người dùng không có quyền với hồ sơ đó
+  - a record containing high-granularity location and schedule
+  - a user without authorization for that record
 When:
-  - người dùng gọi API xem chi tiết hoặc yêu cầu export
+  - the user calls the detail API or requests an export
 Then:
-  - request bị từ chối đúng chính sách
-  - không trả field vị trí/lịch trình trong response hoặc lỗi
-  - log/trace không chứa các giá trị nhạy cảm
-  - không có event/export mới chứa dữ liệu trái phép
+  - the request is denied per policy
+  - no location/schedule fields are returned in the response or error
+  - logs/traces contain no sensitive values
+  - no new event/export contains unauthorized data
 
 Given:
-  - người được ủy quyền chỉ cần xem trạng thái
+  - an authorized user needing only status
 When:
-  - họ yêu cầu trạng thái nhiệm vụ
+  - they request task status
 Then:
-  - response chỉ chứa trạng thái, mốc thời gian và mã tham chiếu đủ dùng
-  - không mặc định trả toàn bộ lịch sử vị trí
+  - response contains only status, timestamp, and sufficient reference ID
+  - full location history is not returned by default
 
 Given:
-  - nhiệm vụ đã kết thúc
+  - the task has ended
 When:
-  - quy trình đóng nhiệm vụ chạy
+  - the task-closure workflow runs
 Then:
-  - chia sẻ thời gian thực kết thúc
-  - dữ liệu trong cache/event phụ được xử lý theo lịch được duyệt
-  - dữ liệu cần giữ theo nghĩa vụ riêng được bảo vệ đúng phạm vi
+  - real-time sharing stops
+  - secondary cache/event data is processed per approved schedule
+  - data kept under separate obligations is protected within proper scope
 ```
 
-Các tiêu chí khác nên bao gồm:
+Additional criteria should include:
 
-| Trường hợp | Mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Dữ liệu vị trí cũ vượt ngưỡng hiệu lực | Không hiển thị như vị trí hiện tại; có trạng thái rõ |
-| Người được ủy quyền bị thu hồi quyền | Không thể xem hay xuất dữ liệu sau khi quyền kết thúc |
-| Nhân viên dùng break-glass | Chỉ trong điều kiện hợp lệ, có giới hạn và audit |
-| Consumer event mới đăng ký | Phải đánh giá mục đích, trường và tác động trước khi nhận |
-| Hệ thống log bật debug | Không ghi dữ liệu cá nhân safety-impact cao |
-| Bản sao test từ production | Bị ngăn hoặc phải qua đánh giá và bảo vệ riêng |
-| Backup được phục hồi | Đánh giá lại dữ liệu quá hạn/bị hạn chế và quyền |
-| Dữ liệu quan trọng bị sửa | Lưu được lịch sử thay đổi và phát hiện hành vi bất thường |
-| Dịch vụ phục vụ nhiệm vụ an toàn bị gián đoạn | Có cơ chế dự phòng theo nhu cầu thực tế được phê duyệt |
+| Stale location data past validity threshold | Not displayed as current location; explicit status shown |
+| Authorized user has privileges revoked | Cannot view or export data once privileges end |
+| Staff uses break-glass access | Only under valid conditions, scoped and audited |
+| New event consumer registers | Must undergo purpose, field, and impact review before receiving data |
+| Logging system enables debug mode | Does not capture high safety-impact personal data |
+| Production copy into test | Blocked or routed through dedicated review and safeguards |
+| Backup is restored | Re-evaluates expired/restricted data and permissions |
+| Critical data modified | Change history preserved and anomalous behavior detected |
+| Service supporting safety task is disrupted | Approved fallback mechanism exists per real operational need |
 
-### 18.1. Các chỉ số hữu ích
+### 18.1. Useful metrics
 
-- Tỷ lệ luồng dữ liệu safety-impact cao đã có owner và scenario review.
-- Số endpoint/consumer cho phép truy cập trái phạm vi hoặc export vượt field allowlist.
-- Số trường vị trí/lịch trình trong log, trace, DLQ, file test và bản sao không được duyệt.
-- Thời gian thu hồi quyền sau khi nhiệm vụ kết thúc; số phiên chia sẻ vị trí quá hạn.
-- Số tình huống dữ liệu lỗi thời được phát hiện trước khi gây quyết định sai.
-- Kết quả diễn tập dự phòng/restore cho chức năng cần tính sẵn sàng.
-- Số finding chưa khắc phục có tác động an toàn cao và thời gian đóng sau khi kiểm chứng.
+- Percentage of high safety-impact data flows with an assigned owner and scenario review.
+- Count of endpoints/consumers allowing out-of-scope access or exports exceeding field allowlists.
+- Count of location/schedule fields found in logs, traces, DLQs, test files, and unapproved copies.
+- Time to revoke access after task completion; count of expired active location-sharing sessions.
+- Count of stale-data cases detected before driving wrong decisions.
+- Fallback/restore drill results for availability-critical functions.
+- Count of open high safety-impact findings and time to close after verification.
 
-Chỉ số “tất cả dữ liệu đã được gắn nhãn” không chứng minh đủ: **cần kiểm tra nhãn chính xác, quyền và dòng dữ liệu thực sự được thực thi**.
+A metric saying “100% of data is labeled” is insufficient: **verify that labels are accurate and permissions and data flows are actually enforced**.
 
-## 19. Quy trình xử lý khi phát hiện sự cố có tác động an toàn
+## 19. Response workflow when a safety-impacting incident is detected
 
-Khi phát hiện dữ liệu vị trí hoặc thông tin an toàn nhạy cảm bị lộ hay bị thay đổi, quy trình phải ưu tiên **giảm nguy cơ tiếp diễn** đồng thời bảo toàn khả năng điều tra phù hợp.
+When location data or sensitive safety info is exposed or tampered with, procedures must prioritize **reducing ongoing danger** while preserving appropriate investigability.
 
-1. **Xác minh và phân loại:** xác định dữ liệu, số người có thể bị ảnh hưởng, ngữ cảnh, kênh lộ/sửa và độ tin cậy của bằng chứng.
-2. **Khoanh vùng:** chặn đường xuất tiếp diễn, thu hồi quyền hoặc token liên quan, hạn chế truy cập bản sao theo khả năng.
-3. **Đánh giá sự an toàn của người bị ảnh hưởng:** phối hợp đội chịu trách nhiệm chuyên môn; nếu có nguy cơ hiện hữu, ưu tiên quy trình bảo vệ con người thay vì chỉ xử lý hệ thống.
-4. **Khắc phục nguồn:** sửa authorization, serializer, logger, mapping, event, cấu hình export hoặc kiểm soát toàn vẹn.
-5. **Rà soát bản sao:** kiểm tra log, cache, file, DLQ, APM, backup và môi trường test; chọn biện pháp xử lý phù hợp từng nơi.
-6. **Kiểm chứng:** tái hiện bằng dữ liệu giả để chứng minh đường lỗi đã được khắc phục; không dùng hồ sơ nhạy cảm thật để trình diễn sự cố.
-7. **Giải trình:** lưu dấu vết quyết định và đánh giá các yêu cầu thông báo/phản ứng theo điều kiện áp dụng; không khẳng định thời hạn thông báo chung khi chưa xác định khuôn khổ pháp lý.
+1. **Verify and classify:** Identify the data, estimated affected individuals, context, leak/tamper channel, and evidence reliability.
+2. **Contain:** Block ongoing export paths, revoke related permissions or tokens, restrict copy access where possible.
+3. **Assess safety of affected people:** Coordinate with responsible domain teams; if an active threat exists, prioritize human-protection workflows rather than solely system fixes.
+4. **Fix the source:** Repair authorization, serializers, loggers, mappings, events, export configs, or integrity controls.
+5. **Audit copies:** Inspect logs, caches, files, DLQs, APM, backups, and test environments; apply suitable remediation per location.
+6. **Verify:** Reproduce using synthetic data to prove the flaw is fixed; never use real sensitive records to demonstrate the incident.
+7. **Accountability:** Record decision trails and assess notification/response duties under applicable conditions; never assert generic notification deadlines before identifying the legal framework.
 
-Không chia sẻ bừa bãi chi tiết sự cố (nhất là vị trí hoặc danh tính người gặp nguy cơ) trong các kênh công khai hoặc ticket đông người; **báo cáo sự cố cũng cần được tối thiểu hóa dữ liệu**.
+Avoid broadcasting incident details (especially locations or identities of at-risk individuals) in public channels or broad-access tickets; **incident reports themselves need data minimization**.
 
-## 20. Bài tập tình huống có hướng dẫn
+## 20. Guided case-study exercise
 
-Một nền tảng tổ chức phương tiện đón người học có dữ liệu `learner_id`, `guardian_contact`, `pickup_point`, `pickup_time`, `authorized_pickup_person`, `live_vehicle_location` và `health_alert` (khi có nhu cầu cụ thể). Đội phát triển xây API `GET /trips/{tripId}` trả toàn bộ dữ liệu cho mọi tài khoản được đăng nhập. Dashboard hỗ trợ lưu lịch trình chi tiết trong 6 tháng “để tiện tìm lại”. Log ghi nguyên JSON response; event `TripStatusChanged` mang theo toàn bộ đối tượng chuyến; staging dùng snapshot production. Khi muốn giảm dữ liệu, một kỹ sư đề xuất xóa luôn cảnh báo quan trọng và không lưu bất kỳ trạng thái nào khi chuyến đang chạy.
+A student-pickup transport platform stores `learner_id`, `guardian_contact`, `pickup_point`, `pickup_time`, `authorized_pickup_person`, `live_vehicle_location`, and `health_alert` (when specifically needed). Developers build `GET /trips/{tripId}` returning all fields to any authenticated account. Support dashboards retain detailed schedules for 6 months “for easy lookup.” Logs record raw JSON responses; `TripStatusChanged` events carry the full trip object; staging restores production snapshots. Attempting to minimize data, an engineer proposes deleting critical alerts altogether and storing no state while a trip is running.
 
-**Yêu cầu:** Đánh giá safety impact và thiết kế lại chính sách phân loại/tối thiểu hóa mà vẫn bảo đảm nhiệm vụ an toàn có đủ thông tin.
+**Task:** Assess safety impact and redesign classification/minimization policies while ensuring safety duties still have sufficient information.
 
-### 20.1. Phân tích kịch bản và phân loại
+### 20.1. Scenario and classification analysis
 
-| Điểm thiết kế | Rủi ro | Hướng xử lý |
+| Design point | Risk | Remediation direction |
 | --- | --- | --- |
-| Tài khoản đăng nhập nào cũng xem mọi chuyến | Lộ điểm đón, lịch trình, người được phép nhận | Authorization theo quan hệ/người được ủy quyền và đúng chuyến |
-| Dashboard lưu lịch sử chi tiết lâu mặc định | Tăng khả năng theo dõi và lộ bản sao | Chứng minh thời hạn và độ chi tiết cần; ưu tiên trạng thái tổng hợp |
-| Raw JSON trong log | Nhân bản thông tin an toàn sang log collector | Log sự kiện/mã lỗi tối thiểu, lọc tại nguồn |
-| Event chứa full trip | Consumer không cần vẫn nhận chi tiết nhạy cảm | Event trạng thái với mã tham chiếu, kiểm tra quyền khi lấy bổ sung |
-| Staging dùng production | Môi trường test tăng số nơi chứa dữ liệu trẻ em | Dùng dữ liệu giả; chỉ xử lý bản sao thật theo quy trình riêng nếu bắt buộc |
-| Xóa cảnh báo an toàn vô điều kiện | Mất thông tin cần trong nhiệm vụ đang hoạt động | Chỉ giữ/hiển thị cảnh báo cần thiết cho người có nhiệm vụ; có mốc kết thúc |
-| Không giữ trạng thái trong chuyến | Giảm khả năng điều phối và phản ứng khi có sự cố | Giữ trạng thái/độ mới tối thiểu phù hợp nhiệm vụ và phương án dự phòng |
+| Any logged-in account views all trips | Exposes pickup points, schedules, authorized recipients | Authorization by relationship/authorized person and exact trip |
+| Dashboard keeps detailed history long-term by default | Increases tracking and copy exposure | Justify retention window and granularity; prefer summary status |
+| Raw JSON in logs | Replicates safety info to log collector | Log minimal event/error codes, filter at source |
+| Event contains full trip | Unrelated consumers receive sensitive details | Status event with reference ID; auth-checked API lookup for extras |
+| Staging uses production | Test environment multiplies child data stores | Synthetic data; handle real copies under dedicated approval only if mandatory |
+| Unconditionally deleting safety alerts | Loses info needed during active task | Keep/display needed alerts only to tasked roles; set end milestone |
+| Retaining no state during trip | Impairs dispatch and incident response | Keep minimal state/freshness fitting the task and fallback plan |
 
-Đánh giá safety impact đối với `pickup_point + pickup_time + learner_id` nên xét **tập kết hợp**, không phân loại từng cột tách biệt. `health_alert` có thể cần bảo vệ nghiêm ngặt, nhưng quyết định hiện diện trong dữ liệu phải dựa trên nhu cầu thực tế, quyền và điều kiện áp dụng.
+Assess safety impact for `pickup_point + pickup_time + learner_id` as a **combined set**, not isolated columns. `health_alert` may require strict protection, yet its presence in data must rest on genuine need, permissions, and applicable conditions.
 
-### 20.2. Thiết kế lại response theo mục đích
+### 20.2. Redesigning responses by purpose
 
-Cho người giám hộ được ủy quyền xem chuyến liên quan, phản hồi có thể được rút gọn:
+For an authorized guardian checking a relevant trip, the response can be minimized:
 
 ```json
 {
@@ -561,33 +561,32 @@ Cho người giám hộ được ủy quyền xem chuyến liên quan, phản h�
 }
 ```
 
-Một màn hình điều phối chuyên trách có thể cần điểm đón hoặc vị trí chi tiết hơn trong thời gian chuyến đang hoạt động, theo phân quyền và thời hạn. Trường cảnh báo an toàn nếu thật sự cần phải được cấp đúng người, đúng nhiệm vụ và không mặc định xuất hiện ở mọi response. Mẫu JSON là minh họa, không thay cho phân tích nghiệp vụ thực.
+A dedicated dispatch view might need pickup points or finer location while the trip is active, subject to authorization and expiration. Safety alert fields, if genuinely needed, must go only to the right person on the right task and never appear by default in every response. Sample JSON is illustrative and does not replace real business analysis.
 
-### 20.3. Kế hoạch khắc phục
+### 20.3. Remediation plan
 
-1. Kiểm kê các trường, nguồn, nơi nhận, bản sao, người xem và chính sách hiện tại.
-2. Viết mục đích riêng cho điều phối, người giám hộ xem trạng thái, hỗ trợ, ghi log và báo cáo thống kê.
-3. Đánh giá tác hại về bí mật, toàn vẹn và sẵn sàng; xác định mức phân loại theo taxonomy được duyệt.
-4. Tách DTO/API theo nhiệm vụ và phân quyền theo bản ghi, không chỉ xác thực đăng nhập.
-5. Rút gọn event, log, cache và dashboard; ngăn tạo bản sao ngoài mục đích.
-6. Thiết kế retention theo giai đoạn chuyến và ngoại lệ hợp lệ; xử lý backup/staging và quy trình restore.
-7. Thêm kiểm thử chéo quyền, thay đổi trạng thái, dữ liệu lỗi thời, log, DLQ, thời điểm kết thúc và mất kết nối.
-8. Xác minh bằng dữ liệu giả; lưu bằng chứng kiểm soát với metadata tối thiểu.
+1. Inventory fields, sources, destinations, copies, viewers, and current policies.
+2. Write distinct purpose statements for dispatch, guardian status checks, support, logging, and statistical reporting.
+3. Assess confidentiality, integrity, and availability harms; assign classification levels per approved taxonomy.
+4. Separate DTOs/APIs by task and enforce record-level authorization, not just login authentication.
+5. Minimize events, logs, caches, and dashboards; block out-of-purpose copying.
+6. Design retention across trip phases and valid exceptions; govern backups/staging and restore processes.
+7. Add tests for cross-account access, state transitions, stale data, logs, DLQs, task end, and disconnects.
+8. Verify with synthetic data; retain control evidence using minimal metadata.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao một lần lộ một lịch trình nhạy cảm có thể nguy hiểm hơn lộ nhiều bản ghi ít ảnh hưởng?
-2. Safety impact có thể xuất hiện do dữ liệu bị **sửa** hoặc **không sẵn sàng** như thế nào?
-3. Khi một dịch vụ chỉ cần cờ `approved`, vì sao không nên chuyển cả hồ sơ xác minh gốc?
-4. Khi nào việc giảm retention quá mức có thể làm suy yếu nhiệm vụ an toàn?
-5. Tokenization hoặc che một phần vị trí có luôn làm dữ liệu trở thành vô danh không?
-6. Tại sao kiểm soát quyền theo vai trò đơn thuần chưa đủ cho dữ liệu vị trí của nhiều gia đình?
-7. Nếu hệ thống đã tắt raw response ở API nhưng APM vẫn ghi body, kết luận giảm rủi ro có đúng không?
-8. Một chức năng khẩn cấp cần truy cập dữ liệu nhạy cảm phải có các giới hạn và bằng chứng gì?
+1. Why can exposing one sensitive schedule be more dangerous than exposing many low-impact records?
+2. How can safety impact arise from data being **modified** or **unavailable**?
+3. When a service only needs an `approved` flag, why should the full original verification file not be forwarded?
+4. When can overly aggressive retention reduction weaken a safety mission?
+5. Does tokenization or partial masking of location always make data anonymous?
+6. Why is simple role-based access control insufficient for location data spanning multiple families?
+7. If an API disables raw response logging while APM still captures bodies, is a risk-reduction claim accurate?
+8. What bounds and evidence must an emergency-access feature accessing sensitive safety data have?
 
-## 21. Điểm ghi nhớ
+## 21. Key takeaways
 
-**Safety impact** đặt trọng tâm vào **hậu quả đối với con người**, không chỉ vào tổn thất kỹ thuật hoặc tài chính khi dữ liệu bị lộ. Đánh giá tốt phải mô tả được dữ liệu, bối cảnh, sự kiện sai lệch, đường dẫn tới tác hại, mức độ và sự không chắc chắn.
+**Safety impact** focuses on **consequences to human beings**, not merely technical or financial losses when data leaks. A sound assessment describes the data, context, deviation event, harm pathway, severity, and uncertainty.
 
-Để đưa đánh giá vào thiết kế, cần **xác định mục đích → chọn mức dữ liệu đủ để vận hành an toàn → phân loại tác động → hạn chế người nhận và thời gian sống → bảo vệ tính toàn vẹn/sẵn sàng → kiểm soát log, event, bản sao, dữ liệu test → xác minh và ứng phó sự cố**. Tối thiểu hóa có trách nhiệm là **giảm thông tin không cần thiết mà không loại bỏ thông tin thực sự cần cho chức năng an toàn**.
-
+To translate assessment into design, **define purpose → select data sufficient for safe operations → classify impact → restrict recipients and lifetime → protect integrity/availability → control logs, events, copies, test data → verify and prepare incident response**. Responsible minimization means **eliminating unnecessary information without stripping information truly needed for safety functions**.

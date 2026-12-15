@@ -1,405 +1,405 @@
-# Dữ liệu của người khác xuất hiện trong đầu vào
+# Third-Party Data Appearing in Inputs
 
-Một người dùng mở yêu cầu hỗ trợ và đính kèm ảnh chụp màn hình lỗi. Trong ảnh có tên, email và nội dung trao đổi của đồng nghiệp. Người gửi yêu cầu chỉ muốn sửa lỗi, nhưng hệ thống nhận được dữ liệu cá nhân của **một người khác**. Tình huống tương tự xảy ra khi nhân viên giới thiệu ứng viên, khách hàng nhập số điện thoại người nhận hàng, học viên tải bài tập nhóm hoặc người dùng đưa biên bản cuộc họp vào công cụ AI.
+A user opens a support request and attaches a screenshot of an error. In the image are a colleague's name, email, and chat messages. The requester only wants the bug fixed, yet the system receives personal data of **another person**. Similar situations happen when an employee refers a candidate, a customer enters a recipient's phone number, a learner uploads a group assignment, or a user pastes meeting minutes into an AI tool.
 
-Trong chương **Chủ thể và phạm vi dữ liệu** của module **SECURITY_DATA_PROTECTION_PRIVACY**, bài học này giải thích cách nhận diện và bảo vệ dữ liệu cá nhân thuộc về người không trực tiếp cung cấp đầu vào. Đây là nền tảng để thiết kế bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu: xác định mục đích, thu thập tối thiểu, minh bạch, thực hiện quyền của chủ thể dữ liệu, quản lý chia sẻ, lưu giữ, xóa dữ liệu và đánh giá tác động.
+In the **Data Subjects and Scope** chapter of the **SECURITY_DATA_PROTECTION_PRIVACY** module, this lesson explains how to identify and protect personal data belonging to people who did not directly supply the input. This is foundational for designing privacy protection across the entire data lifecycle: purpose specification, collection minimization, transparency, exercising data subject rights, managing sharing, retention, data deletion, and impact assessment.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện dữ liệu của **người thứ ba** xuất hiện trực tiếp hoặc gián tiếp trong các loại đầu vào.
-2. Phân biệt vai trò **người gửi đầu vào**, **chủ thể dữ liệu được nhắc tới** và **tổ chức tiếp nhận/xử lý**.
-3. Hiểu vì sao việc người gửi có quyền sử dụng một dịch vụ không tự động cho phép tổ chức dùng dữ liệu của người khác cho mọi mục đích.
-4. Đánh giá sự cần thiết, căn cứ xử lý, nghĩa vụ minh bạch, quyền truy cập, chia sẻ và lưu giữ đối với dữ liệu bên thứ ba.
-5. Thiết kế biện pháp *Privacy by Design* cho biểu mẫu, tệp đính kèm, ảnh, nhật ký, kho tìm kiếm và hệ thống xử lý AI.
-6. Xử lý tình huống nhận được dữ liệu của người khác ngoài dự kiến và tiếp nhận yêu cầu quyền riêng tư từ một người không có tài khoản.
+1. Identify **third-party** data appearing directly or indirectly across different input types.
+2. Distinguish the roles of **input submitter**, **mentioned data subject**, and **receiving/processing organization**.
+3. Understand why a submitter having permission to use a service does not automatically allow the organization to use others' data for every purpose.
+4. Assess necessity, processing basis, transparency obligations, access rights, sharing, and retention for third-party data.
+5. Design *Privacy by Design* controls for forms, attachments, images, logs, search indexes, and AI processing systems.
+6. Handle situations where others' data arrives unexpectedly and process privacy requests from someone without an account.
 
-## 2. Đầu vào không chỉ nói về người đang nhập
+## 2. Inputs are not only about the person typing
 
-### 2.1. Ba vai trò dễ bị nhầm
+### 2.1. Three roles easily confused
 
-Trong một lần gửi dữ liệu, cần phân biệt:
+In a single data submission, distinguish:
 
-| Vai trò | Ví dụ trong yêu cầu hỗ trợ | Điều cần chú ý |
-| --- | --- | --- |
-| **Người gửi đầu vào** | Nhân viên A gửi ảnh chụp lỗi. | A là người thao tác, có thể không phải người mà mọi dữ liệu trong ảnh liên quan đến. |
-| **Người khác có dữ liệu xuất hiện** | Đồng nghiệp B có email và nội dung hội thoại trong ảnh. | B vẫn có thể là chủ thể dữ liệu, dù chưa từng gửi yêu cầu hoặc tạo tài khoản tại hệ thống hỗ trợ. |
-| **Tổ chức tiếp nhận và các bên xử lý** | Bộ phận hỗ trợ, nền tảng lưu vé hỗ trợ, nhà cung cấp công cụ. | Các bên phải làm rõ vai trò, mục đích, phạm vi sử dụng và biện pháp bảo vệ dữ liệu mà họ thực sự xử lý. |
+| Role | Example in a support request | What to watch out for |
+|---|---|---|
+| **Input submitter** | Employee A sends an error screenshot. | A is the operator, who may not be the person to whom all data in the image relates. |
+| **Other person whose data appears** | Colleague B has their email and chat content in the image. | B can still be a data subject, even without ever submitting a request or creating an account on the support system. |
+| **Receiving organization and processors** | Support department, ticketing platform, tool vendors. | Parties must clarify roles, purposes, usage scope, and safeguards for the data they actually process. |
 
-Một người có thể giữ nhiều vai trò ở các thời điểm khác nhau. Người nhận hàng có thể vừa là chủ thể dữ liệu trong đơn hàng do người khác đặt, vừa là khách hàng trực tiếp của dịch vụ ở một giao dịch khác. **Vai trò được xác định theo hoạt động xử lý cụ thể**, không chỉ theo trạng thái “có tài khoản” hay “không có tài khoản”.
+One person can hold multiple roles at different times. A delivery recipient may be both a data subject in an order placed by someone else and a direct customer of the service in another transaction. **Roles are determined by specific processing activity**, not merely by “has an account” or “has no account”.
 
-### 2.2. “Đầu vào” bao gồm những gì?
+### 2.2. What does “input” include?
 
-Đầu vào là mọi dữ liệu đi vào một quy trình hoặc hệ thống, kể cả thông tin người dùng không cố ý cung cấp. Nó có thể đến từ biểu mẫu, API, đồng bộ dữ liệu, nhập hàng loạt, tệp đính kèm hoặc nội dung tự do.
+Input is any data entering a workflow or system, including information users did not intentionally supply. It can arrive via forms, APIs, data syncs, bulk imports, attachments, or free-form text.
 
-| Kênh đầu vào | Dữ liệu của người khác có thể xuất hiện | Cách lọt vào hệ thống |
-| --- | --- | --- |
-| Biểu mẫu giao hàng | Tên, địa chỉ, số điện thoại người nhận | Khách hàng mua quà cho người khác. |
-| Phiếu hỗ trợ | Email, tên, mã nhân viên hoặc nội dung trao đổi của đồng nghiệp | Ảnh chụp màn hình, đoạn chat được sao chép. |
-| Email và lịch họp | Danh sách người nhận, người tham dự, nội dung nhắc tới người khác | Chuyển tiếp email hoặc đồng bộ lịch. |
-| Hồ sơ ứng tuyển | Thông tin ứng viên, người giới thiệu, người tham chiếu | Nhân viên gửi CV hoặc hồ sơ giới thiệu. |
-| Bài tập nhóm | Họ tên thành viên, phản hồi, điểm đánh giá | Một học viên nộp bài đại diện cả nhóm. |
-| Ảnh, video, âm thanh | Hình ảnh, giọng nói, vị trí, lời nói của người có mặt | Tệp ghi hình hoặc ghi âm có nhiều người. |
-| Hồ sơ khám chữa bệnh hoặc người phụ thuộc | Thông tin về thân nhân, người liên hệ khẩn cấp | Hồ sơ do bệnh nhân hoặc người chăm sóc điền. |
-| Bảng tính và dữ liệu nhập hàng loạt | Thông tin nhiều khách hàng, nhân viên, đối tác | Đồng bộ CRM, bảng chấm công, danh bạ. |
-| API, nhật ký, dữ liệu sự kiện | Mã người dùng, địa chỉ IP, các tham chiếu đến tài khoản khác | Tích hợp hệ thống hoặc gửi thông tin lỗi. |
-| Đầu vào công cụ AI | Tên, nội dung trao đổi, đánh giá năng lực, hình ảnh của người khác | Người dùng dán tài liệu, câu hỏi hoặc tải tệp lên. |
+| Input channel | Others' data that may appear | How it enters the system |
+|---|---|---|
+| Delivery form | Recipient's name, address, phone number | Customer buys a gift for someone else. |
+| Support ticket | Colleague's email, name, employee ID, or chat content | Screenshots, pasted chat snippets. |
+| Email and meeting calendars | Recipient lists, attendees, content mentioning others | Forwarding emails or syncing calendars. |
+| Job applications | Info of candidates, referrers, references | Employees submitting CVs or referral profiles. |
+| Group assignments | Member names, feedback, evaluation scores | One learner submits work representing the whole group. |
+| Photos, video, audio | Faces, voices, locations, speech of bystanders | Video or audio recordings with multiple people. |
+| Medical or dependent records | Info about relatives, emergency contacts | Forms filled out by patients or caregivers. |
+| Spreadsheets and bulk imports | Info of many customers, employees, partners | CRM syncs, attendance sheets, contact lists. |
+| APIs, logs, event data | User IDs, IP addresses, references to other accounts | System integrations or sending error payloads. |
+| AI tool prompts/inputs | Others' names, communications, performance reviews, images | Users pasting documents, questions, or uploading files. |
 
-Việc người gửi nhập dữ liệu vào một trường tên “Mô tả vấn đề” không làm dữ liệu mất tính cá nhân. Một chuỗi văn bản tự do có thể chứa nhiều người, nhiều loại dữ liệu và nhiều mục đích xử lý khác nhau.
+A submitter entering data into a field named “Issue description” does not strip data of its personal nature. A free-form text string can contain multiple people, multiple data types, and multiple processing purposes.
 
-### 2.3. Dữ liệu của người khác có thể hiện diện gián tiếp
+### 2.3. Others' data can be present indirectly
 
-Không chỉ tên và số điện thoại mới khiến người thứ ba bị ảnh hưởng. Một mã tài khoản trong nhật ký hệ thống, lịch trình di chuyển của đồng nghiệp, nhận xét về một nhân viên hay dữ liệu suy luận như “người X có nguy cơ nghỉ việc” cũng có thể là dữ liệu cá nhân nếu liên hệ được đến người cụ thể.
+It is not only names and phone numbers that affect third parties. An account ID in system logs, a colleague's travel schedule, comments about an employee, or inferred data like “person X is at risk of resigning” can also be personal data if linkable to a specific person.
 
-Đôi khi thông tin liên quan đến **nhiều người cùng lúc**: bản ghi cuộc gọi có giọng nói của hai bên; cuộc trò chuyện chứa nội dung người A gửi cho người B; một mối quan hệ gia đình làm lộ thông tin cả người khai và thân nhân. Không nên gắn nhãn “chỉ dữ liệu của người gửi” cho toàn bộ bản ghi mà chưa xem xét các bên liên quan.
+Sometimes information relates to **multiple people at once**: a call recording containing both parties' voices; a chat thread containing messages A sent to B; a family relationship disclosing info of both declarant and relative. Never label an entire record “only submitter's data” without reviewing involved parties.
 
-## 3. Vì sao đây là vấn đề quyền riêng tư?
+## 3. Why is this a privacy issue?
 
-### 3.1. Người gửi có thể chưa đại diện cho người được nhắc tới
+### 3.1. The submitter may not represent the mentioned person
 
-Người dùng có thể có lý do hợp lý để cung cấp dữ liệu của người khác, chẳng hạn thông tin người nhận hàng hoặc một bằng chứng để báo cáo sự cố. Tuy nhiên, cần tách biệt các câu hỏi:
+A user may have a reasonable reason to supply others' data, such as delivery recipient info or evidence for an incident report. However, separate these questions:
 
-1. Người gửi có được phép cung cấp thông tin trong tình huống này không?
-2. Tổ chức có mục đích và căn cứ phù hợp để **tiếp nhận** thông tin đó không?
-3. Tổ chức có được phép **dùng tiếp, phân tích, chia sẻ hoặc lưu lâu hơn** cho những mục đích khác không?
-4. Những người có dữ liệu xuất hiện cần được thông báo hoặc có cơ chế thực hiện quyền như thế nào?
+1. Was the submitter permitted to provide the info in this situation?
+2. Does the organization have an appropriate purpose and basis to **receive** that info?
+3. Is the organization permitted to **further use, analyze, share, or retain it longer** for other purposes?
+4. How must people whose data appears be notified or given mechanisms to exercise rights?
 
-Không nên suy luận rằng việc người dùng nhấn “Gửi”, chấp nhận điều khoản dịch vụ hoặc xác nhận “Tôi có quyền tải tệp lên” là **sự đồng ý của tất cả người có dữ liệu** trong tệp. Trách nhiệm và căn cứ xử lý cần được xác định theo pháp luật và hoạt động thực tế. Sự đồng ý không phải là căn cứ duy nhất trong mọi hệ thống pháp luật, và không phải hoạt động xử lý nào cũng có thể hoặc nên dựa vào sự đồng ý.
+Do not infer that a user clicking “Submit”, accepting terms of service, or checking “I have permission to upload this file” constitutes **consent from everyone whose data appears** in the file. Responsibilities and processing bases must be determined by law and actual operations. Consent is not the sole basis in every legal system, and not every processing activity can or should rely on consent.
 
-### 3.2. Người thứ ba có thể không biết dữ liệu của mình đã được chuyển đi
+### 3.2. Third parties may not know their data was transferred
 
-Khác với người trực tiếp đăng ký tài khoản, người có dữ liệu xuất hiện trong đầu vào thường không nhìn thấy biểu mẫu, thông báo hoặc chính sách của dịch vụ. Họ có thể không biết:
+Unlike someone directly registering an account, people whose data appears in inputs usually never saw the service's forms, notices, or policies. They may not know:
 
-- Ai đang lưu hoặc sử dụng thông tin liên quan đến mình.
-- Thông tin được chuyển đến nhà cung cấp hoặc quốc gia nào.
-- Dữ liệu được giữ trong bao lâu và có tiếp tục dùng để huấn luyện, phân tích hoặc tạo quyết định hay không.
-- Nên liên hệ đâu để hỏi, yêu cầu chỉnh sửa hoặc thực hiện quyền khác khi pháp luật áp dụng cho phép.
+- Who is storing or using information relating to them.
+- Which vendors or countries the information was transferred to.
+- How long data is kept and whether it is reused for training, analytics, or decision-making.
+- Where to contact to inquire, request correction, or exercise other rights where applicable law permits.
 
-Việc tiếp nhận gián tiếp có thể phát sinh nghĩa vụ minh bạch riêng, bao gồm thời điểm và cách thức cung cấp thông tin hoặc các ngoại lệ theo quy định áp dụng. Vì vậy, không thể xem thông báo dành cho người gửi là câu trả lời tự động cho mọi trường hợp có người thứ ba.
+Indirect receipt can trigger separate transparency obligations, including timing and methods of providing information or exceptions under applicable rules. Thus, notices shown to the submitter cannot serve as an automatic answer for every case involving third parties.
 
-### 3.3. Tác động có thể xảy ra ngoài dự tính của cả người gửi
+### 3.3. Impacts can happen beyond even the submitter's expectation
 
-Một tấm ảnh có tên bệnh nhân được tải lên để báo lỗi giao diện có thể bị lập chỉ mục tìm kiếm, đưa vào kho phân tích hoặc xuất hiện trong bản sao lưu. Nếu về sau ảnh được dùng làm ví dụ đào tạo nội bộ, dữ liệu đã đi xa khỏi mục đích “sửa lỗi” ban đầu.
+A photo containing a patient's name uploaded to report a UI bug can end up search-indexed, fed into an analytics store, or preserved in backups. If the photo is later used as an internal training example, the data has drifted far from the original “fix bug” purpose.
 
-Rủi ro tăng khi dữ liệu:
+Risk rises when data:
 
-- Có mức độ riêng tư cao, như sức khỏe, sinh trắc học, tài chính hoặc thông tin về trẻ em.
-- Có thể ảnh hưởng đến nghề nghiệp, học tập, uy tín hoặc quyền lợi của người được nhắc tới.
-- Có quy mô lớn hoặc nhiều nguồn có thể kết hợp.
-- Được chia sẻ rộng, công khai hoặc chuyển cho nhà cung cấp phụ trợ.
-- Được dùng để suy luận, chấm điểm hoặc hỗ trợ quyết định về một cá nhân.
+- Has high privacy sensitivity, such as health, biometrics, financials, or children's info.
+- Can affect the mentioned person's career, education, reputation, or entitlements.
+- Is large-scale or combinable across multiple sources.
+- Is broadly shared, made public, or passed to auxiliary vendors.
+- Is used to infer, score, or support decisions about an individual.
 
-Phân loại “nhạy cảm” theo pháp luật không hoàn toàn giống nhau ở mọi nơi. Khi gặp trường hợp có tác động đáng kể, nên đánh giá rủi ro dựa trên nội dung thực tế và nghĩa vụ áp dụng, không chỉ dựa trên một nhãn kỹ thuật.
+Legal classification of “sensitive” is not identical everywhere. When encountering cases with significant impact, assess risk based on actual content and applicable obligations, not solely on a technical label.
 
-## 4. Nhận diện phạm vi dữ liệu và chủ thể liên quan
+## 4. Identifying data scope and involved subjects
 
-### 4.1. Xác định ai xuất hiện trong dữ liệu
+### 4.1. Identifying who appears in the data
 
-Đối với nội dung tự do hoặc tài liệu đính kèm, một bản ghi có thể liên quan đồng thời đến:
+For free-form content or attachments, a single record may simultaneously relate to:
 
-- Người tải lên hoặc tạo tài liệu.
-- Người được nhắc đến bằng tên, ảnh, giọng nói, địa chỉ hoặc mã định danh.
-- Người bị mô tả thông qua quan hệ, hành vi hoặc đánh giá.
-- Người có dữ liệu xuất hiện trong siêu dữ liệu (*metadata*), như tác giả tệp, người sửa gần nhất, danh sách người tham dự.
+- The uploader or document creator.
+- People mentioned by name, photo, voice, address, or identifier.
+- People described through relationships, behavior, or evaluations.
+- People whose data appears in *metadata*, such as file author, last editor, or attendee lists.
 
-Ví dụ, một tệp PDF báo cáo sự cố có thể che tên trong phần thân nhưng vẫn giữ email người tạo tài liệu trong thuộc tính tệp. Do đó, rà soát dữ liệu cá nhân cần tính đến **nội dung hiển thị, dữ liệu ẩn, thuộc tính tệp và dữ liệu được hệ thống tạo thêm**.
+For example, an incident report PDF might redact names in the body yet retain the author's email in file properties. Therefore, personal data reviews must account for **visible content, hidden data, file properties, and system-generated data**.
 
-### 4.2. Tách đầu vào cần thiết khỏi thông tin đi kèm
+### 4.2. Separating necessary input from accompanying info
 
-Một yêu cầu hỗ trợ như “Lỗi đăng nhập xảy ra khi mở trang X” có thể chỉ cần mã lỗi, phiên bản ứng dụng và bước tái hiện. Phần trò chuyện riêng tư hoặc danh sách liên hệ lọt vào ảnh chụp thường không cần thiết.
+A support request like “Login error occurs when opening page X” might only need an error code, app version, and reproduction steps. Private chats or contact lists caught in a screenshot are usually unnecessary.
 
-Có thể phân loại dữ liệu thành ba nhóm:
+Data can be categorized into three groups:
 
-| Nhóm | Ví dụ | Hướng xử lý |
-| --- | --- | --- |
-| **Cần thiết cho mục đích đã xác định** | Mã lỗi và màn hình thể hiện lỗi. | Tiếp nhận trong phạm vi cần thiết, bảo vệ và lưu theo quy tắc phù hợp. |
-| **Liên quan nhưng có thể giảm chi tiết** | Họ tên nhân viên trên màn hình lỗi khi chỉ cần mã tài khoản giả lập. | Che hoặc thay thế định danh nếu vẫn giải quyết được vấn đề. |
-| **Không liên quan hoặc vượt mục đích** | Số điện thoại cá nhân của đồng nghiệp nằm bên cạnh ảnh lỗi. | Tránh thu ngay từ đầu; nếu đã nhận, xử lý bằng quy trình giảm thiểu, chỉnh sửa hoặc xóa phù hợp. |
+| Group | Example | Handling direction |
+|---|---|---|
+| **Necessary for the defined purpose** | Error code and screen showing the error. | Receive within needed scope, protect, and retain under appropriate rules. |
+| **Relevant but reducible in detail** | Employee full name on error screen when only a mock/account ID is needed. | Mask or substitute identifier if the issue can still be resolved. |
+| **Unrelated or beyond purpose** | Colleague's personal phone number sitting beside the error screenshot. | Avoid collecting upfront; if already received, handle via appropriate minimization, editing, or deletion workflow. |
 
-Phân loại này là bước xác định phạm vi xử lý; nó không tự trả lời mọi câu hỏi về căn cứ pháp lý, thời hạn lưu giữ hoặc quyền của chủ thể dữ liệu.
+This classification scopes processing; it does not itself answer all questions about legal basis, retention periods, or data subject rights.
 
-### 4.3. Khi nào cần đánh giá lại?
+### 4.3. When is re-evaluation required?
 
-Đánh giá lại khi đầu vào được tái sử dụng cho mục đích mới, chuyển sang kho khác, chia sẻ thêm bên nhận, bổ sung công cụ AI, kết hợp với dữ liệu khác hoặc mở rộng nhóm người có thể truy cập. Dữ liệu trước đây ít rủi ro có thể trở nên dễ nhận diện hoặc gây tác động lớn sau khi được liên kết.
+Re-evaluate when inputs are reused for a new purpose, moved to another store, shared with additional recipients, fed into AI tools, joined with other data, or opened to a broader group of viewers. Data previously low-risk can become easily identifiable or high-impact once linked.
 
-## 5. Bảy câu hỏi trước khi thu thập hoặc dùng dữ liệu của người khác
+## 5. Seven questions before collecting or using others' data
 
-| Câu hỏi | Mục đích kiểm tra | Ví dụ quyết định |
-| --- | --- | --- |
-| **1. Ai có dữ liệu xuất hiện?** | Nhận diện đúng các chủ thể, gồm người không dùng hệ thống. | Phân biệt người gửi yêu cầu với đồng nghiệp xuất hiện trong ảnh. |
-| **2. Vì sao cần dữ liệu này?** | Xác định mục đích cụ thể và hợp lý. | Chỉ cần mã lỗi và tình trạng phiên để sửa lỗi. |
-| **3. Có thể giảm dữ liệu không?** | Hạn chế thu thập không cần thiết. | Hướng dẫn cắt ảnh hoặc che email trước khi gửi. |
-| **4. Căn cứ xử lý và nghĩa vụ minh bạch là gì?** | Làm rõ điều kiện pháp lý và kỳ vọng của người được nhắc đến. | Xem xét căn cứ nhận thông tin người nhận hàng và cách thông báo phù hợp. |
-| **5. Ai được truy cập hoặc nhận tiếp?** | Kiểm soát người dùng nội bộ, nhà cung cấp, nơi chuyển dữ liệu. | Chỉ nhân viên hỗ trợ có nhiệm vụ được xem tệp. |
-| **6. Giữ đến bao giờ và xóa ra sao?** | Tránh lưu vô thời hạn và kiểm soát bản sao. | Áp dụng lịch lưu giữ của hồ sơ hỗ trợ và quy trình xử lý tệp đính kèm. |
-| **7. Người liên quan yêu cầu gì được?** | Chuẩn bị thực hiện quyền theo quy định áp dụng. | Có kênh tiếp nhận yêu cầu của người chưa có tài khoản. |
+| Question | Verification purpose | Decision example |
+|---|---|---|
+| **1. Whose data appears?** | Identify exact subjects, including non-users of the system. | Distinguish requester from colleague appearing in screenshot. |
+| **2. Why is this data needed?** | Establish specific and reasonable purpose. | Only error code and session state are needed to fix the bug. |
+| **3. Can data be reduced?** | Limit unnecessary collection. | Guide users to crop screenshots or mask emails before sending. |
+| **4. What are the processing basis and transparency duties?** | Clarify legal conditions and expectations of mentioned people. | Review basis for receiving recipient info and appropriate notice methods. |
+| **5. Who gets access or onward receipt?** | Control internal users, vendors, and transfer destinations. | Only assigned support staff may view attachments. |
+| **6. How long is it kept and how deleted?** | Avoid indefinite retention and control copies. | Apply support-record retention schedule and attachment handling workflow. |
+| **7. What can involved people request?** | Prepare to fulfill rights per applicable rules. | Provide intake channel for people without accounts. |
 
-Nếu chưa trả lời được một câu hỏi quan trọng, nhóm sản phẩm nên làm rõ phạm vi và liên hệ bộ phận phụ trách quyền riêng tư trước khi mở rộng xử lý.
+If an important question remains unanswered, the product team should clarify scope and contact privacy leads before expanding processing.
 
-## 6. Quy trình kiểm soát từ đầu vào đến khi xóa
+## 6. Control workflow from input to deletion
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng gửi biểu mẫu, ảnh, tệp hoặc yêu cầu AI"] --> B["Hiển thị hướng dẫn giảm dữ liệu bên thứ ba"]
-    B --> C["Tiếp nhận có kiểm soát"]
-    C --> D{"Có dữ liệu cá nhân của người khác?"}
-    D -- "Có hoặc chưa rõ" --> E["Đánh giá sự cần thiết, mục đích và căn cứ xử lý"]
-    D -- "Không" --> F["Xử lý theo phân loại dữ liệu phù hợp"]
-    E --> G{"Dữ liệu có cần cho mục đích?"}
-    G -- "Không" --> H["Giảm thiểu, che hoặc xóa theo quy trình"]
-    G -- "Có" --> I["Phân quyền, bảo vệ, thông báo và quản lý chia sẻ"]
-    I --> J["Giải quyết yêu cầu hợp lệ; kiểm tra thời hạn lưu"]
-    H --> K["Ghi nhận quyết định và kiểm tra bản sao liên quan"]
+    A["User submits form, image, file, or AI prompt"] --> B["Show guidance to minimize third-party data"]
+    B --> C["Controlled intake"]
+    C --> D{"Contains others' personal data?"}
+    D -- "Yes or unclear" --> E["Assess necessity, purpose, and processing basis"]
+    D -- "No" --> F["Process per appropriate data classification"]
+    E --> G{"Data needed for purpose?"}
+    G -- "No" --> H["Minimize, redact, or delete per workflow"]
+    G -- "Yes" --> I["Authorize, protect, notify, and manage sharing"]
+    I --> J["Resolve valid requests; check retention limits"]
+    H --> K["Log decision and check related copies"]
     J --> K
     F --> K
 ~~~
 
-Sơ đồ trên mô tả quy trình quản trị. Trong triển khai thật, một số bước kiểm tra sẽ diễn ra đồng thời, và nghĩa vụ thông báo hoặc thời hạn xử lý yêu cầu cần tuân theo quy định cụ thể.
+The diagram depicts a governance workflow. In real implementation, some checks run concurrently, and notice duties or request deadlines must obey specific regulations.
 
-### 6.1. Trước khi người dùng gửi
+### 6.1. Before the user submits
 
-Biện pháp hiệu quả nhất thường nằm ở thiết kế giao diện:
+The most effective measures often sit in UI design:
 
-- Giải thích rõ mục đích cần thông tin và đưa ví dụ đầu vào phù hợp.
-- Với trường mô tả tự do, nhắc người dùng tránh nhập thông tin cá nhân không cần thiết của người khác.
-- Với ảnh/tệp đính kèm, cho phép xem trước, cắt ảnh hoặc che phần không liên quan.
-- Cung cấp trường chuyên dụng khi thật sự cần dữ liệu người nhận hoặc người liên hệ, tránh gom mọi thông tin vào phần ghi chú.
-- Không mặc định đồng bộ toàn bộ danh bạ, lịch hay hộp thư nếu chức năng chỉ cần một mục chọn.
+- Clearly explain why info is needed and show examples of suitable input.
+- For free-text description fields, remind users to avoid entering unnecessary personal info of others.
+- For images/attachments, provide preview, cropping, or redaction tools for unrelated areas.
+- Provide dedicated fields when recipient or contact data is truly needed, avoiding dumping everything into notes.
+- Never sync entire address books, calendars, or inboxes by default if the feature only needs one selected item.
 
-Các hướng dẫn này giảm rủi ro nhưng không thể chuyển hết trách nhiệm cho người nhập. Tổ chức vẫn cần kiểm soát những dữ liệu thực tế đã được nhận.
+These prompts reduce risk yet cannot shift all responsibility onto the submitter. The organization must still govern the data actually received.
 
-### 6.2. Khi tiếp nhận
+### 6.2. Upon intake
 
-Hệ thống cần đánh giá phạm vi dữ liệu và giới hạn truy cập sớm nhất có thể theo khả năng của quy trình. Dữ liệu trong tệp có thể cần bảo vệ cả khi chưa phân tích nội dung. Cần cân nhắc:
+The system must assess data scope and restrict access as early as workflow capabilities allow. Data inside files may need protection even before content is analyzed. Consider:
 
-- Kiểm tra loại tệp và hạn chế quyền tải xuống.
-- Phân quyền theo vụ việc, tránh đưa toàn bộ tệp vào nơi nhiều người có thể xem.
-- Phát hiện mẫu dữ liệu định danh khi phù hợp và thiết lập bước rà soát.
-- Bảo vệ bản sao, tệp tạm, chỉ mục tìm kiếm và bản xuất báo cáo.
-- Ghi nhận thao tác xử lý ở mức cần thiết, không tạo thêm nhật ký chứa nguyên văn dữ liệu riêng tư.
+- Checking file types and restricting download permissions.
+- Scoping permissions per case, avoiding putting all files where many people can view them.
+- Detecting identifying data patterns where appropriate and setting up a review step.
+- Protecting copies, temp files, search indexes, and report exports.
+- Logging processing actions at necessary detail without creating extra logs containing raw private content.
 
-Các công cụ nhận diện tự động có thể **bỏ sót, nhận nhầm hoặc hiểu sai ngữ cảnh**. Không nên coi kết quả quét mẫu là căn cứ duy nhất để kết luận tệp không chứa dữ liệu của người khác.
+Automated detection tools can **miss, misclassify, or misread context**. Never treat pattern-scan results as the sole basis to conclude a file holds no third-party data.
 
-### 6.3. Khi dùng dữ liệu
+### 6.3. When using data
 
-Chỉ dùng dữ liệu trong phạm vi mục đích và căn cứ đã được đánh giá. Một phiếu hỗ trợ có thể cần được nhân viên kỹ thuật xem để sửa lỗi, nhưng không vì thế mà được tự động công khai làm tài liệu hướng dẫn hoặc nhập nguyên văn vào một dịch vụ phân tích bên ngoài.
+Use data strictly within evaluated purposes and bases. A support ticket may need review by engineers to fix a bug, yet that does not justify publishing it as documentation or pasting it verbatim into an external analytics service.
 
-Khi cần chia sẻ nội bộ, có thể tạo một bản đã loại bỏ thông tin không liên quan. Khi chuyển cho nhà cung cấp, cần xác định họ nhận trường nào, để làm gì, theo vai trò nào, bảo vệ ra sao và có được sử dụng cho mục đích riêng hay không.
+When internal sharing is needed, generate a version stripped of unrelated info. When transferring to vendors, specify which fields they receive, for what purpose, under which role, how protected, and whether proprietary-purpose use is permitted.
 
-### 6.4. Khi lưu giữ và kết thúc xử lý
+### 6.4. During retention and end of processing
 
-Đầu vào có thể xuất hiện trong cơ sở dữ liệu chính, kho tệp, nhật ký, bản sao lưu, dữ liệu huấn luyện/thử nghiệm, chỉ mục tìm kiếm và dữ liệu xuất cho đối tác. Cần lập bản đồ các nơi đó để có thời hạn lưu giữ và quy trình xóa hoặc ẩn danh phù hợp.
+Inputs can appear in primary databases, file stores, logs, backups, training/test datasets, search indexes, and partner exports. Map those places to enforce retention limits and suitable deletion or anonymization workflows.
 
-Nếu một trường không cần thiết đã được lưu ngoài dự kiến, việc xóa phải cân nhắc các nghĩa vụ giữ lại hợp pháp, bản sao và hệ thống nhận tiếp. Không nên hứa rằng “xóa tại màn hình là xóa ngay ở mọi nơi” khi kiến trúc chưa hỗ trợ điều đó.
+If an unneeded field was stored unexpectedly, deletion must weigh statutory retention duties, copies, and downstream systems. Never promise “deleting in the UI deletes everywhere immediately” when architecture does not support it.
 
-## 7. Một số tình huống thường gặp
+## 7. Common scenarios
 
-### Tình huống A: Ảnh chụp màn hình chứa hội thoại của đồng nghiệp
+### Scenario A: Screenshot containing a colleague's chat
 
-**Bối cảnh:** Nhân viên hỗ trợ nhận ảnh lỗi có phần thông báo ứng dụng và cửa sổ chat bên cạnh. Cửa sổ chat hiển thị tên cùng số điện thoại đồng nghiệp.
+**Context:** Support receives an error screenshot showing the app alert alongside a chat window. The chat window displays a colleague's name and phone number.
 
-**Phân tích:** Bộ phận kỹ thuật cần thấy thông báo lỗi, không cần biết số điện thoại hoặc nội dung trò chuyện. Đồng nghiệp trong ảnh là người có dữ liệu cá nhân xuất hiện dù họ không phải người yêu cầu hỗ trợ.
+**Analysis:** Engineering needs the error alert, not the colleague's phone number or chat content. The colleague in the image has personal data present despite not being the support requester.
 
-**Cách xử lý:** Hướng dẫn người gửi cắt ảnh hoặc che vùng chat. Nếu tệp đã vào hệ thống, giảm phạm vi người xem, cân nhắc thay bằng bản đã xử lý và xử lý bản gốc theo chính sách phù hợp. Kiểm tra xem tệp đã bị đưa vào bản xuất, chỉ mục hoặc công cụ hỗ trợ khác chưa.
+**Handling:** Guide submitters to crop images or blur chat areas. If already in the system, narrow viewer permissions, consider replacing with a redacted version, and handle the original per appropriate policy. Check whether the file entered exports, search indexes, or other support tools.
 
-### Tình huống B: Người dùng điền thông tin người nhận hàng
+### Scenario B: User enters delivery recipient info
 
-**Bối cảnh:** Khách hàng mua quà cho bạn và nhập họ tên, số điện thoại, địa chỉ của người nhận.
+**Context:** A customer buys a gift for a friend and enters the recipient's full name, phone number, and address.
 
-**Phân tích:** Những trường này có thể cần để giao hàng. Người nhận là một chủ thể dữ liệu riêng; hoạt động xử lý của tổ chức cần được xác định rõ, bao gồm mục đích giao hàng và các bên nhận thông tin.
+**Analysis:** These fields may be necessary for delivery. The recipient is a separate data subject; the organization's processing activity must be clearly defined, including delivery purpose and information recipients.
 
-**Cách xử lý:** Chỉ yêu cầu thông tin cần cho giao hàng, thông báo phù hợp, giới hạn người truy cập và nhà vận chuyển được nhận, đặt thời hạn lưu và có kênh hỗ trợ người nhận. Không dùng thông tin người nhận để thêm họ vào danh sách marketing chỉ vì người mua đã hoàn tất đơn hàng.
+**Handling:** Request only info needed for delivery, provide suitable notices, limit access and permitted shipping carriers, set retention limits, and offer a support channel for recipients. Do not add recipients to marketing lists merely because the buyer completed an order.
 
-### Tình huống C: Nhân viên chuyển tiếp CV của ứng viên
+### Scenario C: Employee forwards a candidate's CV
 
-**Bối cảnh:** Một nhân viên giới thiệu người quen bằng cách gửi CV vào hệ thống tuyển dụng. CV có thông tin liên hệ của ứng viên và người tham chiếu.
+**Context:** An employee refers an acquaintance by uploading a CV to the recruiting system. The CV includes contact details of both the candidate and references.
 
-**Phân tích:** Ứng viên có thể chưa tương tác với công ty; người tham chiếu có thể càng chưa biết việc họ được nêu tên. Mục đích đánh giá ứng viên và mục đích liên hệ người tham chiếu không nhất thiết trùng nhau.
+**Analysis:** The candidate may not have interacted with the company yet; references may be even less aware they were named. Evaluating the candidate and contacting references do not necessarily share identical purposes.
 
-**Cách xử lý:** Thiết kế quy trình giới thiệu có thông tin hướng dẫn rõ ràng cho người gửi; đánh giá căn cứ và nghĩa vụ thông báo đối với ứng viên, người tham chiếu; hạn chế xem hồ sơ và kiểm soát lúc nào việc liên hệ tham chiếu là cần thiết. Không tự động sử dụng dữ liệu để xây dựng hồ sơ tiếp thị hoặc chia sẻ cho bộ phận không liên quan.
+**Handling:** Design referral flows with clear instructions for submitters; assess processing bases and notice duties for candidates and references; restrict file access and control when contacting references is actually necessary. Never automatically use data to build marketing profiles or share with unrelated departments.
 
-### Tình huống D: Bài tập nhóm có nhận xét về thành viên
+### Scenario D: Group assignment with comments about members
 
-**Bối cảnh:** Người học nộp bảng tính có tên thành viên và cột “điểm đóng góp”. Giáo viên hoặc quản lý xem tệp.
+**Context:** A learner submits a spreadsheet listing member names and a “contribution score” column. Instructors or managers view the file.
 
-**Phân tích:** Đây có thể là dữ liệu về từng thành viên, bao gồm đánh giá chủ quan. Một người nộp bài không mặc nhiên đại diện cho kỳ vọng hoặc quyền của các thành viên còn lại.
+**Analysis:** This may constitute data about each member, including subjective evaluations. One submitter does not automatically represent the expectations or rights of the remaining members.
 
-**Cách xử lý:** Làm rõ mục đích thu thập và người xem, giới hạn mức chi tiết, có cách phản hồi khi nhận xét không chính xác và phân quyền báo cáo. Tránh đưa điểm đánh giá cá nhân lên bảng công khai nếu không có căn cứ và nhu cầu phù hợp.
+**Handling:** Clarify collection purpose and viewers, limit granularity, provide feedback/correction mechanisms when comments are inaccurate, and enforce report access controls. Avoid placing individual evaluation scores on public boards without appropriate basis and need.
 
-### Tình huống E: Dán biên bản họp vào công cụ AI
+### Scenario E: Pasting meeting minutes into an AI tool
 
-**Bối cảnh:** Người dùng muốn AI tóm tắt cuộc họp nên dán biên bản có họ tên, email, phát biểu và nhận xét về đồng nghiệp.
+**Context:** A user wants AI to summarize a meeting and pastes minutes containing names, emails, statements, and critiques of colleagues.
 
-**Phân tích:** Dữ liệu của người khác đã trở thành đầu vào của một hệ thống xử lý bổ sung. Cần làm rõ công cụ được phép dùng trong phạm vi nào, nhà cung cấp có thể truy cập hoặc dùng dữ liệu cho mục đích riêng không, thông tin nào thực sự cần cho bản tóm tắt và kết quả sẽ được chuyển cho ai.
+**Analysis:** Others' data has become input to an additional processing system. Clarify which scope the tool is approved for, whether the vendor can access or use data for its own purposes, which info is truly needed for the summary, and who will receive outputs.
 
-**Cách xử lý:** Ưu tiên công cụ đã được tổ chức phê duyệt cho loại dữ liệu đó; bỏ hoặc thay thế định danh không cần thiết; hạn chế nội dung nhạy cảm; rà soát điều kiện xử lý, lưu giữ và chia sẻ; không tự ý đưa tài liệu chứa thông tin người khác lên một dịch vụ không được phép sử dụng trong công việc.
+**Handling:** Prefer tools approved by the organization for that data classification; strip or replace unneeded identifiers; limit sensitive content; review processing, retention, and sharing conditions; never unilaterally upload documents holding others' info to an unapproved public service at work.
 
-Ví dụ yêu cầu sau có thể giảm dữ liệu so với việc đưa nguyên bản biên bản:
+The following prompt reduces data compared to pasting raw minutes verbatim:
 
 ~~~text
-Hãy tóm tắt các quyết định và công việc tiếp theo từ ghi chú
-đã loại bỏ họ tên, email, số điện thoại và nhận xét cá nhân.
-Chỉ trả về đầu việc, người phụ trách theo mã vai trò và hạn hoàn thành.
+Summarize the decisions and next action items from these notes,
+which have removed full names, emails, phone numbers, and personal critiques.
+Return only action items, owners by role code, and due dates.
 ~~~
 
-Việc thay tên bằng mã vai trò có thể **giảm lộ diện**, nhưng bản tóm tắt vẫn có thể liên quan đến cá nhân nếu vai trò hoặc ngữ cảnh đủ để liên kết. Đây không phải bảo đảm ẩn danh.
+Replacing names with role codes **reduces exposure**, yet the summary may still relate to individuals if roles or context suffice to link them. This is not an anonymization guarantee.
 
-## 8. Quyền của người không trực tiếp dùng dịch vụ
+## 8. Rights of people who do not directly use the service
 
-Người có dữ liệu trong đầu vào vẫn có thể có các quyền theo pháp luật áp dụng, dù họ không phải người gửi, không có tài khoản hoặc chưa từng nhìn thấy giao diện dịch vụ. Tùy trường hợp, các quyền có thể gồm được biết, truy cập, chỉnh sửa, yêu cầu xóa hoặc hạn chế xử lý, phản đối một số mục đích và các quyền khác theo quy định.
+People whose data appears in inputs may still hold rights under applicable law, even if they were not the submitter, have no account, or never saw the service UI. Depending on the case, rights may include information, access, rectification, deletion or restriction of processing, objecting to certain purposes, and other statutory rights.
 
-Để thực hiện quyền một cách có trách nhiệm, tổ chức nên có quy trình:
+To fulfill rights responsibly, organizations should maintain a workflow:
 
-1. **Tiếp nhận yêu cầu:** cho phép người liên quan tìm được kênh liên hệ; không yêu cầu họ tạo tài khoản mới khi việc đó không cần thiết.
-2. **Xác minh phù hợp:** xác minh người yêu cầu ở mức tương xứng với rủi ro; không đòi thêm giấy tờ định danh quá mức.
-3. **Xác định dữ liệu liên quan:** tìm trong hồ sơ, tệp đính kèm và các hệ thống được phép truy cập; xem xét cả bản sao và bên nhận.
-4. **Cân nhắc quyền và ngoại lệ:** đánh giá yêu cầu theo pháp luật, quyền lợi của người khác, nghĩa vụ lưu giữ và giới hạn thực tế.
-5. **Thực hiện và phản hồi:** xử lý trong thời hạn áp dụng, giải thích phạm vi đã xử lý và lưu dấu ở mức cần thiết để giải trình.
+1. **Receive requests:** let involved people locate a contact channel; do not force them to create a new account when unnecessary.
+2. **Proportionate verification:** verify the requester proportionately to risk; do not demand excessive ID documents.
+3. **Locate relevant data:** search records, attachments, and accessible systems; account for copies and recipients.
+4. **Weigh rights and exceptions:** evaluate the request under law, others' rights and interests, retention duties, and practical limits.
+5. **Execute and respond:** fulfill within applicable deadlines, explain handled scope, and retain minimal audit trail for accountability.
 
-Một điểm khó là **cùng một tệp có dữ liệu của nhiều người**. Khi đáp ứng yêu cầu xem thông tin của B, tổ chức không nên mặc nhiên cung cấp toàn bộ đoạn hội thoại chứa dữ liệu riêng tư của A hoặc C. Cần đánh giá quyền của các bên và biện pháp che phù hợp.
+One challenge is **a single file holding multiple people's data**. When fulfilling B's access request, do not by default hand over entire conversation threads containing A's or C's private data. Evaluate all parties' rights and appropriate redaction measures.
 
-Một điểm khó khác là người yêu cầu có thể không biết mã hồ sơ hoặc ai đã tải dữ liệu của họ lên. Tổ chức nên thiết kế khả năng tra cứu đủ để xử lý yêu cầu hợp lệ mà không biến cơ chế tìm kiếm thành nơi tiết lộ thông tin cho người không có quyền.
+Another challenge is that requesters may not know the record ID or who uploaded their data. Organizations should design searchability sufficient to fulfill valid requests without turning lookup tools into a leak vector for unauthorized people.
 
-## 9. Privacy by Design cho hệ thống nhận đầu vào
+## 9. Privacy by Design for systems receiving inputs
 
-### 9.1. Ở giao diện
+### 9.1. At the UI layer
 
-- **Giới hạn trường nhập:** chỉ yêu cầu dữ liệu cần cho tác vụ; dùng lựa chọn có cấu trúc thay cho văn bản tự do khi hợp lý.
-- **Cảnh báo đúng thời điểm:** khi người dùng tải ảnh/tệp, hướng dẫn kiểm tra thông tin người khác và cách che những phần không liên quan.
-- **Xem trước dữ liệu:** cho phép xác nhận nội dung trước khi gửi và loại bỏ phần không cần thiết.
-- **Tách mục đích:** nếu muốn dùng dữ liệu cho phân tích, đào tạo hoặc mục đích mới, thiết kế quy trình đánh giá riêng.
-- **Thông tin dễ hiểu:** giải thích người nhận, mục đích và kênh liên hệ bằng ngôn ngữ phù hợp.
+- **Constrain input fields:** request only data needed for the task; use structured choices instead of free-form text where reasonable.
+- **Timely prompts:** when users upload images/files, guide them to check for others' info and mask unrelated sections.
+- **Data preview:** let users confirm content before submitting and remove unnecessary parts.
+- **Separate purposes:** if wanting to use data for analytics, training, or new purposes, design a separate review workflow.
+- **Understandable info:** explain recipients, purposes, and contact channels in plain language.
 
-### 9.2. Ở dịch vụ và lưu trữ
+### 9.2. At the service and storage layer
 
-- **Phân quyền theo nhiệm vụ:** giới hạn quyền xem, tải xuống và xuất tệp; tránh đường dẫn công khai hoặc quyền mặc định quá rộng.
-- **Giảm sao chép:** cân nhắc chỉ lưu tham chiếu hoặc kết quả cần thiết thay vì nhân bản nguyên tệp vào nhiều kho.
-- **Xử lý tệp an toàn:** kiểm tra tệp, mã hóa phù hợp và quản lý tệp tạm, bản xem trước, dữ liệu tìm kiếm, nhật ký.
-- **Quản lý bên nhận:** xác định ai vận hành hạ tầng, ai phân tích dữ liệu, bên nào quyết định mục đích và điều kiện chuyển dữ liệu.
-- **Lưu giữ có thời hạn:** thực hiện cơ chế hết hạn, xóa hoặc ẩn danh; có phương án với bản sao lưu và trường hợp phải giữ vì nghĩa vụ pháp lý.
-- **Theo dõi thay đổi:** đánh giá lại khi tích hợp công cụ mới hoặc tạo dữ liệu suy luận từ nội dung ban đầu.
+- **Duty-based permissions:** restrict viewing, downloading, and exporting files; avoid public links or overly broad default permissions.
+- **Minimize duplication:** consider storing only references or needed results instead of cloning whole files across multiple stores.
+- **Secure file handling:** scan/validate files, encrypt appropriately, and manage temp files, previews, search data, and logs.
+- **Manage recipients:** clarify who runs infrastructure, who analyzes data, who sets purposes, and data transfer conditions.
+- **Time-bound retention:** enforce expiry, deletion, or anonymization; plan for backups and statutory retention holds.
+- **Monitor changes:** re-evaluate when integrating new tools or generating inferred data from initial inputs.
 
-### 9.3. Ở quy trình vận hành
+### 9.3. In operational processes
 
-- Quy định khi nào nhân viên phải che dữ liệu trước khi chia sẻ ca hỗ trợ.
-- Tạo kênh xử lý sự cố lộ dữ liệu và yêu cầu từ người ngoài hệ thống.
-- Đào tạo nhân viên về việc tài liệu “do khách hàng gửi” vẫn có thể chứa dữ liệu của nhiều người.
-- Đặt kiểm tra quyền riêng tư trước khi dùng kho tệp làm dữ liệu thử nghiệm, demo hoặc nguồn cho mô hình AI.
-- Ghi nhận trách nhiệm của nhóm sản phẩm, bảo mật, vận hành, pháp lý và đơn vị nhận dữ liệu.
+- Define when staff must redact data before escalating support cases.
+- Create channels for data-exposure incidents and requests from people outside the system.
+- Train staff that “customer-submitted” documents can still contain multiple people's data.
+- Place privacy gates before using file stores as test data, demos, or AI model inputs.
+- Document responsibilities across product, security, operations, legal, and receiving units.
 
-Phát hiện tự động giúp mở rộng quy mô kiểm soát nhưng không thay thế đánh giá bối cảnh; hệ thống vẫn cần cách xử lý trường hợp nhận nhầm và bỏ sót.
+Automated detection scales controls yet does not replace contextual judgment; systems still need ways to handle false positives and missed items.
 
-## 10. Nếu đã nhận dữ liệu ngoài dự kiến, phải làm gì?
+## 10. If unexpected data was received, what should be done?
 
-Tình huống điển hình: người dùng gửi một tệp để báo lỗi, trong đó có hồ sơ cá nhân của 30 người không liên quan. Nhóm xử lý không nên tiếp tục phân phối tệp rộng rãi chỉ để hỏi xem có nên giữ hay không.
+Typical case: a user submits a file to report a bug, containing personal profiles of 30 unrelated people. The handling team must not keep circulating the file widely just to ask whether to keep it.
 
-### Quy trình đề xuất
+### Recommended workflow
 
-**Bước 1 — Ngừng lan truyền không cần thiết.** Giới hạn quyền truy cập và tránh tạo thêm bản sao khi chưa rõ phạm vi xử lý.
+**Step 1 — Halt unnecessary spread.** Restrict access permissions and avoid creating extra copies while processing scope is unclear.
 
-**Bước 2 — Xác định nội dung và tác động.** Đánh giá loại dữ liệu, số người liên quan, mục đích ban đầu, khả năng nhận diện và những nơi tệp đã đi qua. Nếu có dấu hiệu lộ lọt hoặc truy cập không được phép, thực hiện quy trình ứng phó sự cố tương ứng.
+**Step 2 — Identify contents and impact.** Assess data types, number of involved people, original purpose, identifiability, and everywhere the file has traveled. If signs of exposure or unauthorized access appear, trigger the corresponding incident response workflow.
 
-**Bước 3 — Kiểm tra sự cần thiết và căn cứ.** Phân tách phần thông tin cần cho yêu cầu ban đầu khỏi phần không liên quan; phối hợp đầu mối phụ trách quyền riêng tư khi cần.
+**Step 3 — Check necessity and basis.** Separate information needed for the initial request from unrelated parts; engage privacy contacts when needed.
 
-**Bước 4 — Giảm thiểu phù hợp.** Cân nhắc yêu cầu bản đã che, sửa/loại bỏ phần không cần, xóa bản không còn mục đích hợp lệ hoặc hạn chế xử lý theo quy định. Nếu phải giữ chứng cứ hay nhật ký để tuân thủ nghĩa vụ, cần tách phạm vi và bảo vệ phù hợp.
+**Step 4 — Minimize appropriately.** Consider requesting a redacted copy, editing/removing unneeded portions, deleting items lacking valid purpose, or restricting processing per rules. If evidence or logs must be kept to comply with obligations, isolate scope and protect appropriately.
 
-**Bước 5 — Kiểm tra hệ thống liên quan.** Xác định tệp đã được gửi cho bên thứ ba, lập chỉ mục, đưa vào báo cáo hoặc sao lưu chưa; điều phối biện pháp tương ứng.
+**Step 5 — Check related systems.** Determine whether the file reached third parties, search indexes, reports, or backups; coordinate corresponding actions.
 
-**Bước 6 — Ngăn lặp lại.** Điều chỉnh giao diện, hướng dẫn, quyền truy cập hoặc quy trình để giảm nguy cơ nhận dữ liệu thừa trong các lần sau.
+**Step 6 — Prevent recurrence.** Adjust UI, guidance, access controls, or workflows to lower the risk of receiving excess data next time.
 
-**Không nên tự ý xóa không thể khôi phục** một hồ sơ đang phải được bảo quản theo nghĩa vụ pháp lý hoặc quy trình điều tra; quyết định giữ, hạn chế hay xóa phải có căn cứ và người phụ trách.
+**Do not unilaterally delete irreversibly** a record currently under legal preservation or investigation workflows; decisions to retain, restrict, or delete must have grounded reasons and an accountable owner.
 
-## 11. Bài tập tình huống: trợ lý học tập nhận tệp khảo sát nhóm
+## 11. Scenario exercise: learning assistant receiving a group survey file
 
-**Đề bài:** Một nền tảng học tập cho phép giáo viên tải tệp khảo sát để trợ lý AI lập báo cáo mức độ hài lòng. Giáo viên gửi bảng:
+**Prompt:** A learning platform lets teachers upload survey spreadsheets so an AI assistant builds a satisfaction report. A teacher uploads this table:
 
 ~~~csv
 respondent_code,team,comment,contact_email
-S-101,Team A,"Bài học hữu ích",member101@example.invalid
-S-102,Team A,"Đồng nghiệp P thường nghỉ học vì đang điều trị",member102@example.invalid
-S-103,Team B,"Muốn có thêm ví dụ thực hành",member103@example.invalid
+S-101,Team A,"Helpful lesson",member101@example.invalid
+S-102,Team A,"Colleague P often misses class because they are undergoing treatment",member102@example.invalid
+S-103,Team B,"Want more hands-on examples",member103@example.invalid
 ~~~
 
-Các email và tên nhân vật là dữ liệu giả định dùng minh họa. Mục đích đã nêu của chức năng là **tổng hợp chủ đề phản hồi để cải thiện khóa học**.
+Emails and character names are fictional sample data. The stated purpose of the feature is **summarizing feedback themes to improve the course**.
 
-### Phân tích theo từng lớp
+### Layer-by-layer analysis
 
-| Lớp | Quan sát | Quyết định cần xem xét |
-| --- | --- | --- |
-| Người gửi | Giáo viên tải bảng và yêu cầu tóm tắt. | Xác định quyền thao tác, phạm vi chức năng và hướng dẫn gửi dữ liệu. |
-| Người trả lời | Các dòng có mã phản hồi và email. | Đánh giá có cần email để tổng hợp chủ đề không; xem khả năng mã nối đến người. |
-| Người được nhắc tới | Dòng S-102 chứa thông tin về đồng nghiệp P. | Nhận diện P là người có dữ liệu xuất hiện ngoài vai trò người trả lời; thông tin có thể có độ nhạy cảm cao. |
-| Nhà cung cấp AI | Có thể nhận tệp hoặc bản trích phục vụ xử lý. | Xác định công cụ được phép, dữ liệu chuyển đi, mục đích, lưu giữ và điều kiện sử dụng. |
-| Báo cáo kết quả | Có thể vô tình lặp lại nguyên văn thông tin về P. | Giảm chi tiết và tránh xuất thông tin cá nhân ngoài mục đích tổng hợp chủ đề. |
+| Layer | Observation | Decisions to examine |
+|---|---|---|
+| Submitter | Teacher uploads spreadsheet and requests summary. | Determine operational authority, feature scope, and upload guidance. |
+| Respondents | Rows contain response codes and emails. | Assess whether emails are needed to summarize themes; check linkability of codes to people. |
+| Mentioned person | Row S-102 mentions colleague P. | Identify P as someone whose data appears outside the respondent role; info may be highly sensitive. |
+| AI provider | May receive file or excerpts for processing. | Determine approved tools, transmitted data, purpose, retention, and usage terms. |
+| Output report | Might accidentally repeat verbatim info about P. | Reduce granularity and avoid outputting personal info beyond theme summarization. |
 
-### Thiết kế đầu vào phù hợp hơn
+### Better input design
 
-Đối với mục đích phân tích chủ đề, có thể thiết kế quy trình để loại bỏ email khi không cần, rà soát nhận xét chứa thông tin về người khác và chỉ dùng phần nội dung phục vụ đánh giá chất lượng khóa học. Ví dụ đầu vào sau khi đánh giá và giảm thiểu:
+For theme analysis, design the workflow to strip emails when unneeded, screen comments mentioning others, and pass only content serving course quality evaluation. Example input after assessment and minimization:
 
 ~~~json
 {
-  "purpose": "Tổng hợp chủ đề phản hồi khóa học",
+  "purpose": "Summarize course feedback themes",
   "comments": [
-    "Bài học hữu ích",
-    "Người học mong có phương án học linh hoạt",
-    "Muốn có thêm ví dụ thực hành"
+    "Helpful lesson",
+    "Learners wish for flexible study options",
+    "Want more hands-on examples"
   ],
-  "output": "Chỉ tổng hợp chủ đề ở mức nhóm; không liệt kê cá nhân"
+  "output": "Summarize themes at group level only; do not list individuals"
 }
 ~~~
 
-Đây là **ví dụ minh họa dữ liệu đã được biên tập lại**. Không được tự sửa nội dung phản hồi rồi trình bày như lời nói nguyên văn của người trả lời; nếu tạo dữ liệu tóm tắt hoặc biến đổi, cần phân biệt rõ với bản gốc và lưu dấu xử lý phù hợp. Trước khi dùng tệp gốc hoặc bản biến đổi, vẫn phải đánh giá căn cứ xử lý và rủi ro còn lại.
+This is an **illustrative example of edited data**. Never silently alter respondent feedback and present it as verbatim quotes; if generating summarized or transformed data, clearly distinguish it from the original and maintain appropriate processing records. Before using either original files or transformed versions, processing basis and residual risk must still be assessed.
 
-### Câu hỏi thảo luận
+### Discussion questions
 
-1. Trong bảng ban đầu có mấy nhóm chủ thể dữ liệu?
-2. Email người trả lời có cần thiết cho mục đích tổng hợp chủ đề không?
-3. Dòng nhắc đến P đặt ra vấn đề gì khi dùng công cụ AI?
-4. Nếu giáo viên muốn gửi nguyên bảng cho nhiều giáo viên khác, cần kiểm tra điều gì?
-5. Nên lưu lại bản gốc, bản giảm thiểu và báo cáo kết quả như thế nào?
+1. How many data subject groups exist in the initial table?
+2. Are respondent emails necessary for summarizing themes?
+3. What issues does the line mentioning P raise when using an AI tool?
+4. If the teacher wants to send the raw spreadsheet to many other teachers, what must be checked?
+5. How should the original file, minimized version, and output report be retained?
 
-**Gợi ý:** Ít nhất có người trả lời và người được nhắc tới; cũng phải xét vai trò giáo viên và các bên nhận. Phân tích sự cần thiết, khả năng nhận diện, thông tin có mức độ riêng tư cao, mục đích xử lý, quyền truy cập, điều kiện chia sẻ và thời hạn lưu phù hợp.
+**Guidance:** At least respondents and the mentioned person; also examine the teacher's role and recipients. Analyze necessity, identifiability, highly private info, processing purpose, access permissions, sharing conditions, and suitable retention limits.
 
-## 12. Ngộ nhận phổ biến
+## 12. Common misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
-| --- | --- |
-| “Người dùng gửi lên thì họ đã chịu mọi trách nhiệm.” | Tổ chức tiếp nhận vẫn cần xác định mục đích, vai trò, căn cứ và biện pháp bảo vệ trong phạm vi xử lý của mình. |
-| “Người không có tài khoản không phải chủ thể dữ liệu.” | Người được nhắc đến vẫn có thể là chủ thể dữ liệu nếu thông tin liên quan đến họ. |
-| “Chỉ cần thông báo cho người gửi đầu vào.” | Có thể phát sinh nghĩa vụ minh bạch đối với người được nhắc tới, tùy quy định và ngoại lệ áp dụng. |
-| “Che tên là bảo đảm ẩn danh.” | Mã, ngữ cảnh, thuộc tính hiếm hoặc dữ liệu bổ trợ vẫn có thể cho phép nhận diện. |
-| “Tệp chỉ để hỗ trợ nên không ảnh hưởng quyền riêng tư.” | Nội dung hỗ trợ có thể chứa dữ liệu không liên quan, dữ liệu nhạy cảm hoặc được sao chép qua nhiều hệ thống. |
-| “AI chỉ tóm tắt nên gửi nguyên tệp cũng được.” | Cần kiểm tra dữ liệu nào cần thiết, điều kiện sử dụng công cụ, bên nhận, lưu giữ và kết quả đầu ra. |
-| “Dữ liệu của người khác chỉ xuất hiện khi nhập họ tên.” | Ảnh, giọng nói, mã định danh, lời nhận xét và suy luận cũng có thể liên quan tới người khác. |
-| “Xóa tệp ở giao diện là xóa khỏi mọi nơi.” | Cần xem bản sao, chỉ mục, nhật ký, đối tác và cơ chế xóa của từng hệ thống. |
+| Misconception | Correct understanding |
+|---|---|
+| “The user uploaded it, so they bear all responsibility.” | The receiving organization must still define purposes, roles, bases, and safeguards within its processing scope. |
+| “Someone without an account is not a data subject.” | Mentioned individuals can still be data subjects if info relates to them. |
+| “Notifying only the input submitter suffices.” | Transparency duties toward mentioned people may arise, depending on applicable rules and exceptions. |
+| “Masking names guarantees anonymity.” | Codes, context, rare attributes, or auxiliary data may still enable identification. |
+| “Files are only for support, so they don't affect privacy.” | Support content may hold unrelated data, sensitive data, or get replicated across systems. |
+| “AI just summarizes, so sending the raw file is fine.” | Check which data is needed, tool terms, recipients, retention, and output contents. |
+| “Others' data appears only when full names are typed.” | Photos, voices, identifiers, critiques, and inferences can also relate to others. |
+| “Deleting a file in the UI deletes it everywhere.” | Check copies, indexes, logs, partners, and each system's deletion mechanisms. |
 
-## 13. Tự kiểm tra hiểu biết
+## 13. Self-check understanding
 
-**Câu 1.** Khách hàng gửi ảnh chụp màn hình có địa chỉ email của đồng nghiệp. Đồng nghiệp có được coi là một chủ thể dữ liệu trong hoạt động này không?
+**Q1.** A customer sends a screenshot showing a colleague's email address. Is the colleague considered a data subject in this activity?
 
-**Gợi ý:** Có thể có. Người bị nhắc tới không cần phải là người trực tiếp sử dụng dịch vụ mới là chủ thể dữ liệu.
+**Guidance:** Potentially yes. A mentioned person need not directly use the service to be a data subject.
 
-**Câu 2.** Người dùng xác nhận “Tôi đồng ý với điều khoản”. Tổ chức có thể coi đây là sự đồng ý hợp lệ của tất cả người có thông tin trong tệp không?
+**Q2.** A user confirms “I agree to the terms”. Can the organization treat this as valid consent from everyone whose info is in the file?
 
-**Gợi ý:** Không thể mặc nhiên coi như vậy. Cần đánh giá vai trò người gửi, căn cứ xử lý và điều kiện thực tế theo quy định áp dụng.
+**Guidance:** Cannot assume so by default. Evaluate the submitter's role, processing basis, and actual conditions under applicable rules.
 
-**Câu 3.** Để kiểm tra một mã lỗi, nhân viên hỗ trợ có cần chuyển toàn bộ đoạn hội thoại riêng tư trong ảnh cho nhóm phát triển không?
+**Q3.** To investigate an error code, does support need to forward the entire private chat inside the screenshot to developers?
 
-**Gợi ý:** Thông thường không, nếu phần hội thoại không cần để giải quyết lỗi. Nên giảm thiểu thông tin và giới hạn người nhận.
+**Guidance:** Typically no, if the chat is unnecessary to fix the bug. Minimize info and limit recipients.
 
-**Câu 4.** Một trợ lý AI nhận biên bản họp có nhận xét về đồng nghiệp. Những điểm nào cần kiểm tra trước khi sử dụng?
+**Q4.** An AI assistant receives meeting minutes containing evaluations of colleagues. What points must be checked before using it?
 
-**Gợi ý:** Mục đích, sự cần thiết, dữ liệu của người khác, điều kiện công cụ và nhà cung cấp, giới hạn chia sẻ, lưu giữ, mức độ riêng tư của nội dung, quyền chủ thể và tác động của đầu ra.
+**Guidance:** Purpose, necessity, others' data, tool and vendor terms, sharing limits, retention, content sensitivity, subject rights, and output impact.
 
-**Câu 5.** Một người không có tài khoản liên hệ yêu cầu biết liệu tổ chức có giữ thông tin của họ trong tệp do người khác tải lên. Tổ chức nên làm gì?
+**Q5.** Someone without an account contacts the organization asking whether it holds their info in files uploaded by others. What should the organization do?
 
-**Gợi ý:** Tiếp nhận yêu cầu qua kênh phù hợp, xác minh tương xứng, tìm dữ liệu trong phạm vi có thể, áp dụng quyền và ngoại lệ theo pháp luật, bảo vệ thông tin của những người khác và phản hồi trong thời hạn thích hợp.
+**Guidance:** Receive the request via a suitable channel, verify proportionately, locate data within feasible scope, apply statutory rights and exceptions, protect others' info, and respond within an appropriate timeframe.
 
-## 14. Kết luận
+## 14. Conclusion
 
-**Đầu vào của một người có thể chứa dữ liệu của nhiều người.** Người gửi không phải lúc nào cũng là chủ thể duy nhất, và những người không trực tiếp dùng dịch vụ vẫn có thể bị tác động bởi quyết định thu thập, lưu trữ, phân tích, chia sẻ và xóa dữ liệu của tổ chức.
+**One person's input can contain many people's data.** The submitter is not always the sole subject, and people not directly using the service can still be affected by the organization's collection, storage, analytics, sharing, and deletion decisions.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, cách tiếp cận nhất quán là: xác định đúng **ai có dữ liệu xuất hiện**, chỉ thu thập phần cần thiết cho **mục đích đã được đánh giá**, bảo đảm **căn cứ xử lý và minh bạch phù hợp**, giới hạn **truy cập và bên nhận**, hỗ trợ **quyền của chủ thể dữ liệu**, quản lý **thời hạn lưu và xóa** và đánh giá tác động khi rủi ro tăng.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, the consistent approach is: accurately identify **whose data appears**, collect only what is needed for an **evaluated purpose**, ensure **appropriate basis and transparency**, restrict **access and recipients**, support **data subject rights**, manage **retention and deletion**, and assess impact when risk rises.
 
-Ngay khi thiết kế biểu mẫu, tính năng tải tệp hoặc luồng xử lý AI, hãy đặt câu hỏi: **“Ngoài người gửi, còn ai có thể xuất hiện trong đầu vào này, và chúng ta bảo vệ họ như thế nào?”**
+Right when designing forms, file uploads, or AI flows, ask: **“Besides the submitter, who else might appear in this input, and how do we protect them?”**

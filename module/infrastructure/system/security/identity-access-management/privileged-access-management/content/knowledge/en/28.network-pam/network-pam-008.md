@@ -1,269 +1,269 @@
 # Configuration backup access
 
-Configuration backup access là quyền tạo, đọc, tải xuống, giải mã, chia sẻ hoặc khôi phục bản sao cấu hình của thiết bị mạng. Trong Network PAM, đây không chỉ là quyền xem một tệp: backup có thể chứa thông tin giúp tiếp cận mạng, credential hoặc toàn bộ thiết lập quản trị.
+Configuration backup access is the privilege to create, read, download, decrypt, share, or restore copies of network device configurations. In Network PAM, this is more than permission to view a file: a backup can contain information enabling network access, credentials, or the entire administrative setup.
 
-Người không được đăng nhập vào firewall vẫn có thể biết topology, policy và dữ liệu xác thực nếu được đọc backup quá rộng. Người được khôi phục một backup còn có thể thay nhiều cấu hình cùng lúc, bao gồm tài khoản, đường quản trị, policy và audit.
+Someone who cannot log into a firewall may still learn topology, policies, and authentication data if backup read access is too broad. Someone permitted to restore a backup can also change many settings at once, including accounts, management paths, policies, and audit.
 
-Bài học tập trung vào kiểm kê backup, tách các quyền theo công việc, bảo vệ secret và khóa, cấp truy cập có hạn, giám sát và kiểm thử phục hồi. Ví dụ về manifest, policy và sự kiện trong bài là mô hình đề xuất, không phải định dạng native dùng trực tiếp cho một nhà cung cấp.
+This lesson focuses on backup inventory, task-based separation of privileges, protecting secrets and keys, time-bound access, monitoring, and recovery testing. Manifest, policy, and event examples are proposed models, not native formats for direct use with any vendor.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện dữ liệu nhạy cảm có thể xuất hiện trong backup cấu hình.
-- Phân biệt bản phục hồi, bản đã che secret, snapshot và bản xuất một phần.
-- Tách quyền export, tải, giải mã, restore và xóa.
-- Thiết kế quyền truy cập theo thiết bị, phiên bản backup và mục đích.
-- Quản lý credential và khóa để vừa bảo vệ vừa khôi phục được.
-- Xác minh nguồn gốc, tính toàn vẹn và khả năng phục hồi.
-- Xử lý việc backup bị lộ mà không nhầm thu hồi quyền với thu hồi các bản sao đã tải.
-- Ngăn quá trình restore đưa credential, quyền và policy cũ trở lại.
+- Identify sensitive data that can appear in configuration backups.
+- Distinguish recovery backups, secret-masked copies, snapshots, and partial exports.
+- Separate export, download, decryption, restore, and deletion privileges.
+- Design access privileges by device, backup version, and purpose.
+- Manage credentials and keys so backups stay both protected and recoverable.
+- Verify provenance, integrity, and recoverability.
+- Handle backup exposure without confusing privilege revocation with revoking downloaded copies.
+- Prevent restores from reintroducing old credentials, privileges, and policies.
 
-## 2. Vì sao backup cấu hình là tài sản đặc quyền?
+## 2. Why are configuration backups privileged assets?
 
-### 2.1. Backup có thể chứa nhiều hơn một danh sách rule
+### 2.1. Backups can hold more than a rule list
 
-Tùy sản phẩm, phạm vi export và cách triển khai, backup có thể chứa:
+Depending on the product, export scope, and deployment, a backup may contain:
 
-- Địa chỉ và cấu trúc mạng.
-- Policy, NAT, route và object.
-- Thiết lập VPN.
-- Tài khoản local và thông tin xác thực tương ứng.
-- Shared secret dùng với hệ thống khác.
-- Cấu hình SNMP hoặc giám sát.
-- Tham chiếu hoặc vật liệu chứng thư.
-- Thiết lập AAA.
-- Đích audit.
-- Thông tin HA và hệ thống quản lý.
-- Script hoặc automation.
-- Metadata thiết bị và phiên bản.
+- Addresses and network topology.
+- Policies, NAT, routes, and objects.
+- VPN settings.
+- Local accounts and corresponding authentication data.
+- Shared secrets used with other systems.
+- SNMP or monitoring configuration.
+- Certificate references or materials.
+- AAA settings.
+- Audit destinations.
+- HA and management system information.
+- Scripts or automation.
+- Device metadata and software versions.
 
-Không khẳng định mọi backup đều có đầy đủ private key hoặc mọi secret. Ngược lại, cũng không được coi chúng đã bị loại bỏ nếu chưa kiểm tra đúng phương thức export.
+Do not claim every backup holds all private keys or all secrets. Conversely, do not assume they were stripped without inspecting the exact export method.
 
-### 2.2. Quyền đọc có thể tạo khả năng tiếp cận mới
+### 2.2. Read privilege can create new access capabilities
 
-Một tệp có thể giúp người đọc:
+A single file can help a reader:
 
-- Biết endpoint quản trị.
-- Hiểu vùng nào tin vùng nào.
-- Nhận diện dịch vụ có thể tiếp cận.
-- Biết tên tài khoản và cơ chế xác thực.
-- Tìm credential được lưu không phù hợp.
-- Chuẩn bị một môi trường khôi phục có cùng danh tính.
+- Learn management endpoints.
+- Understand which zones trust which zones.
+- Identify reachable services.
+- Discover account names and authentication mechanisms.
+- Find improperly stored credentials.
+- Prepare a recovery environment with identical identities.
 
-Vì vậy, read-only trên kho backup không đồng nghĩa rủi ro thấp. Quyền đọc toàn bộ backup của nhiều thiết bị có thể cho thấy một phần lớn hạ tầng.
+Therefore, read-only access to a backup store does not mean low risk. Reading backups across many devices can expose a large portion of the infrastructure.
 
-### 2.3. Quyền restore là quyền thay đổi hàng loạt
+### 2.3. Restore privilege is bulk modification privilege
 
-Restore có thể thay:
+A restore can alter:
 
-- Admin và role.
-- Password hoặc cơ chế xác thực.
-- Địa chỉ quản trị.
-- Policy và route.
-- VPN.
-- Certificate.
-- Log destination.
-- Thiết lập HA.
-- Các điều kiện bảo vệ khác.
+- Admins and roles.
+- Passwords or authentication mechanisms.
+- Management addresses.
+- Policies and routes.
+- VPNs.
+- Certificates.
+- Log destinations.
+- HA settings.
+- Other protection conditions.
 
-Người chỉ được xem một policy không nên tự có quyền đưa một cấu hình hoàn chỉnh lên thiết bị.
+Someone permitted only to view one policy should not automatically hold permission to push a full configuration onto a device.
 
-### 2.4. Backup có thời gian sống khác credential hiện tại
+### 2.4. Backups have a different lifetime than current credentials
 
-Một credential đã được đổi trên thiết bị có thể vẫn xuất hiện dưới một hình thức nào đó trong bản cũ. Việc xóa quyền đọc kho không làm các bản đã tải biến mất.
+A credential already rotated on a device may still appear in some form inside an older copy. Removing repository read access does not make already-downloaded copies disappear.
 
-Cần quản lý cả dữ liệu lịch sử và vòng đời quyền hiện tại, thay vì chỉ kiểm tra trạng thái tài khoản đang dùng.
+Manage both historical data and current privilege lifecycles rather than checking only active account status.
 
-## 3. Phân loại đúng loại bản sao
+## 3. Classifying copy types accurately
 
-### 3.1. Không phải tệp cấu hình nào cũng phục hồi được
+### 3.1. Not every configuration file is recoverable
 
-| Loại | Mục đích | Điều cần biết |
-| --- | --- | --- |
-| Backup phục hồi | Tái lập cấu hình theo phạm vi đã xác nhận | Có thể cần secret, khóa và thành phần bổ sung |
-| Bản đã che secret | Hỗ trợ, rà soát hoặc chia sẻ có giới hạn | Có thể thiếu dữ liệu cần để phục hồi |
-| Bản xuất một phần | Xem một bảng hoặc một nhóm cấu hình | Không đại diện toàn bộ thiết bị |
-| Bản running | Ghi lại cấu hình hiệu lực theo mô hình sản phẩm | Cần biết thời điểm và phạm vi |
-| Bản candidate | Lưu phần đang soạn | Có thể chứa thay đổi chưa được áp dụng |
-| Bản startup hoặc persistent | Phục vụ khởi động theo nền tảng | Có thể khác trạng thái đang chạy |
-| Rescue hoặc baseline | Quay về một trạng thái đã biết | Không nhất thiết là bản mới nhất |
-| Bản snapshot của nền tảng | Sao chụp tài nguyên theo công nghệ | Không mặc định thay thế backup cấu hình chuyên biệt |
+| Type | Purpose | What to know |
+|---|---|---|
+| Recovery backup | Re-establish configuration within confirmed scope | May need secrets, keys, and extra components |
+| Secret-masked copy | Support, review, or restricted sharing | May lack data required for recovery |
+| Partial export | View a single table or config group | Does not represent the whole device |
+| Running copy | Captures active configuration per product model | Must record timestamp and scope |
+| Candidate copy | Stores work in progress | May contain unapplied changes |
+| Startup or persistent copy | Used at boot per platform | May differ from running state |
+| Rescue or baseline | Return to a known state | Not necessarily the latest version |
+| Platform snapshot | Captures resources by underlying technology | Does not default to replacing dedicated config backups |
 
-Tên tệp như backup-final hoặc latest không chứng minh nguồn và tính đầy đủ.
+Filenames like `backup-final` or `latest` prove neither provenance nor completeness.
 
-### 3.2. Ví dụ running và candidate
+### 3.2. Running and candidate example
 
-PAN-OS phân biệt running configuration đã commit và đang hiệu lực với candidate configuration có thêm thay đổi chưa hoạt động. Có thể lưu backup của từng loại để dùng về sau. [Quản lý configuration backup trong PAN-OS](https://docs.paloaltonetworks.com/ngfw/administration/firewall-administration/manage-configuration-backups).
+PAN-OS distinguishes the committed and active running configuration from the candidate configuration holding unactivated changes. Backups of each type can be saved for later use. [Managing Configuration Backups in PAN-OS](https://docs.paloaltonetworks.com/ngfw/administration/firewall-administration/manage-configuration-backups).
 
-Trong inventory, cần ghi rõ bản nào được lấy. Một tệp candidate không nên được báo như bằng chứng chắc chắn của policy đang xử lý lưu lượng tại thời điểm đó.
+In inventory, state clearly which copy was captured. A candidate file must not be reported as reliable evidence of the policy actively processing traffic at that time.
 
-### 3.3. Bản che secret không phải bản phục hồi tương đương
+### 3.3. A secret-masked copy is not an equivalent recovery backup
 
-FortiOS 7.6.4 hỗ trợ password masking cho backup và thay secret bằng giá trị mask. Tài liệu cảnh báo rằng khôi phục bản đã che có thể đưa chính giá trị mask vào cấu hình, nên không coi bản đó là bản phục hồi đầy đủ. [Configuration backups and reset của FortiOS](https://docs.fortinet.com/document/fortigate/7.6.4/administration-guide/702257/configuration-backups-and-reset).
+FortiOS 7.6.4 supports password masking for backups, replacing secrets with masked values. Documentation warns that restoring a masked copy can load the literal mask strings into configuration, so it must not be treated as a full recovery backup. [FortiOS Configuration Backups and Reset](https://docs.fortinet.com/document/fortigate/7.6.4/administration-guide/702257/configuration-backups-and-reset).
 
-Điều này dẫn tới hai sản phẩm dữ liệu khác nhau:
+This yields two separate data artifacts:
 
 ~~~text
-Cấu hình nguồn
+Source configuration
      |
-     +--> Backup phục hồi được bảo vệ chặt
+     +--> Tightly protected recovery backup
      |
-     +--> Bản chia sẻ đã xử lý dữ liệu nhạy cảm
+     +--> Sanitized copy for sharing
 ~~~
 
-Mỗi bản cần nhãn, quyền và tiêu chí xác minh riêng.
+Each artifact needs its own label, permissions, and verification criteria.
 
-### 3.4. Rescue configuration cần được quản lý vòng đời
+### 3.4. Rescue configurations require lifecycle management
 
-Junos có rescue configuration để giữ một cấu hình có trạng thái đã biết phục vụ phục hồi. Việc tải lại và kích hoạt nó vẫn là quá trình quản trị, không chỉ mở một tệp. [Rescue Configuration trong Junos](https://www.juniper.net/documentation/us/en/software/junos/cli/topics/topic-map/junos-rescue-configuration.html).
+Junos provides a rescue configuration to hold a known-good state for recovery. Reloading and activating it remains an administrative action, not merely opening a file. [Junos Rescue Configuration](https://www.juniper.net/documentation/us/en/software/junos/cli/topics/topic-map/junos-rescue-configuration.html).
 
-Một baseline từng hoạt động vẫn có thể thiếu bản vá policy, tài khoản mới hoặc thay đổi trust hiện tại. Cần kiểm tra lại khi dùng nó cho một sự cố mới.
+A baseline that worked previously may still lack policy patches, new accounts, or current trust updates. Review it before using it in a new incident.
 
-## 4. Mã hóa, hash và che secret là các việc khác nhau
+## 4. Encryption, hashing, and secret masking are different things
 
-### 4.1. Mã hóa toàn bộ artifact
+### 4.1. Encrypting the entire artifact
 
-Mã hóa backup nhằm bảo vệ nội dung đối với người không có khả năng giải mã theo cơ chế được chọn.
+Backup encryption aims to protect contents from anyone lacking decryption capability under the chosen mechanism.
 
-Cần phân biệt:
+Distinguish:
 
-- Mã hóa đường truyền.
-- Mã hóa tại lớp lưu trữ.
-- Mã hóa tệp export.
-- Mã hóa từng trường bên trong cấu hình.
-- Quyền sử dụng khóa.
+- Transport encryption.
+- Encryption at the storage layer.
+- Export file encryption.
+- Per-field encryption inside configuration.
+- Permission to use keys.
 
-Mã hóa đĩa của máy lưu trữ không tự ngăn người có quyền đọc object thông qua ứng dụng lấy plaintext. Mã hóa đường truyền cũng không bảo vệ tệp sau khi đã được tải xuống.
+Disk encryption on a storage server does not prevent someone authorized to read objects through the application from receiving plaintext. Transport encryption also does not protect a file once downloaded.
 
-### 4.2. Hash credential không làm tệp trở thành dữ liệu công khai
+### 4.2. Credential hashes do not make a file public data
 
-Tệp có thể chứa password hash hoặc dạng secret được engine xử lý riêng. Chúng vẫn là dữ liệu nhạy cảm.
+Files may contain password hashes or secrets formatted specifically for the engine. They remain sensitive data.
 
-Một số dạng lưu credential có thể yếu hoặc có khả năng đảo ngược. Cisco nêu rõ type 7 không phải cơ chế bảo vệ mạnh cho secret trong configuration. Không được suy “không nhìn thấy plaintext” thành “an toàn để chia sẻ”. [Bảo vệ secret trên thiết bị Cisco](https://www.cisco.com/c/en/us/about/trust-center/resilient-infrastructure/protecting-secrets.html).
+Some credential storage formats can be weak or reversible. Cisco explicitly notes that Type 7 is not a strong protection mechanism for secrets in configuration. Do not infer "no plaintext visible" means "safe to share." [Cisco Protecting Secrets](https://www.cisco.com/c/en/us/about/trust-center/resilient-infrastructure/protecting-secrets.html).
 
-Không cần thực hiện giải mã hoặc thử password để phân loại một backup là nhạy cảm.
+You do not need to crack or test passwords to classify a backup as sensitive.
 
-### 4.3. Mã hóa field không đồng nghĩa mã hóa cả tệp
+### 4.3. Field encryption does not mean whole-file encryption
 
-Ngay cả khi một số secret được bảo vệ, tệp vẫn có thể lộ topology, địa chỉ, policy, tài khoản và endpoint nội bộ.
+Even when some secrets are protected, the file can still expose topology, addresses, policies, accounts, and internal endpoints.
 
-Ngược lại, tệp đã mã hóa hoàn toàn vẫn cần metadata và quyền đọc phù hợp: danh sách tên thiết bị, thời gian thay đổi hoặc cấu trúc kho cũng có thể mang thông tin nội bộ.
+Conversely, a fully encrypted file still requires appropriate metadata and read controls: device names, change timestamps, or repository structure can also carry internal information.
 
-### 4.4. Redaction cần được kiểm thử
+### 4.4. Redaction must be tested
 
-Che password cần xét nhiều nơi:
+Password masking must examine multiple locations:
 
-- Trường credential chính.
-- Shared secret.
-- URL có credential.
-- Script.
-- Comment.
-- Vật liệu certificate.
-- Giá trị tùy biến.
-- Log hoặc thông báo lỗi đi kèm export.
+- Primary credential fields.
+- Shared secrets.
+- URLs with embedded credentials.
+- Scripts.
+- Comments.
+- Certificate materials.
+- Custom fields.
+- Logs or error messages bundled with exports.
 
-Không chỉ tìm chuỗi password trong tên trường. Các sản phẩm và plugin có thể lưu dữ liệu khác nhau.
+Do not search only for the word `password` in field names. Products and plugins store data differently.
 
-Nếu một bản được phép chia sẻ chỉ sau khi sanitization PASS, cần có cách xác minh và xử lý khi phát hiện trường chưa được nhận diện.
+If a copy may be shared only after sanitization passes, have a method to verify it and handle unrecognized fields.
 
-## 5. Tách các quyền trong vòng đời backup
+## 5. Separating privileges across the backup lifecycle
 
-### 5.1. Ma trận năng lực
+### 5.1. Capability matrix
 
-| Năng lực | Ý nghĩa | Rủi ro chính |
-| --- | --- | --- |
-| Tạo backup | Yêu cầu thiết bị xuất cấu hình | Có thể lấy dữ liệu ngoài phạm vi |
-| Ghi artifact | Đưa bản sao vào kho | Có thể ghi đè hoặc chèn bản giả |
-| Liệt kê metadata | Xem danh mục và trạng thái | Lộ inventory và lịch sử |
-| Tải ciphertext | Nhận artifact mã hóa | Có thể sao chép và phân phối |
-| Giải mã hoặc xem nội dung | Tiếp cận cấu hình phục hồi | Lộ secret và topology |
-| Tạo bản đã che | Xử lý nội dung cho chia sẻ | Có thể làm lộ trong pipeline trung gian |
-| Chia sẻ | Cấp người khác quyền hoặc đường tải | Tăng số bản sao ngoài kiểm soát |
-| Restore | Áp cấu hình lên đích | Thay đổi hàng loạt quyền và policy |
-| Quản lý retention | Chọn thời gian giữ | Mất khả năng phục hồi hoặc giữ quá mức cần thiết |
-| Xóa | Loại bỏ artifact | Phá bằng chứng hoặc recovery |
-| Quản trị khóa | Cho phép hoặc ngăn giải mã | Ảnh hưởng toàn bộ các bản phụ thuộc |
-| Quản trị connector | Thay đường lấy và dùng backup | Có thể vượt qua nhiều ranh giới khác |
+| Capability | Meaning | Primary risk |
+|---|---|---|
+| Create backup | Request device to export config | Can extract out-of-scope data |
+| Write artifact | Place copy into repository | Can overwrite or inject forged copy |
+| List metadata | View catalog and status | Exposes inventory and history |
+| Download ciphertext | Retrieve encrypted artifact | Can be copied and distributed |
+| Decrypt or view content | Access recovery config | Exposes secrets and topology |
+| Generate masked copy | Sanitize content for sharing | Can leak inside intermediate pipeline |
+| Share | Grant others access or download links | Increases uncontrolled copies |
+| Restore | Apply config to target | Bulk changes to privileges and policies |
+| Manage retention | Set keeping duration | Loses recoverability or over-retains |
+| Delete | Remove artifacts | Destroys evidence or recovery |
+| Key administration | Allow or block decryption | Affects all dependent copies |
+| Connector administration | Alter backup collection and use paths | Can bypass many other boundaries |
 
-Các quyền này không nhất thiết tách được bằng một nút trong sản phẩm. Cần thiết kế các lớp bổ sung phù hợp khi có yêu cầu phân tách.
+These privileges are not necessarily separated by a single toggle in a product. Design appropriate compensating layers when separation is required.
 
-### 5.2. Người vận hành backup không mặc định cần đọc plaintext
+### 5.2. Backup operators do not by default need plaintext read access
 
-Một job có thể lấy cấu hình qua đường được kiểm soát, mã hóa và gửi tới đích mà người điều hành job không có quyền tải hoặc giải mã tùy ý.
+A job can collect configuration through a controlled path, encrypt it, and deliver it to storage while the job operator has no permission to download or decrypt arbitrarily.
 
-Khả năng này phụ thuộc công nghệ và tích hợp. Nếu connector thực tế phải xử lý plaintext, cần bảo vệ chính môi trường connector và nêu rõ đó là nơi có dữ liệu nhạy cảm.
+Feasibility depends on technology and integration. If a connector must handle plaintext in practice, protect the connector environment itself and document it as holding sensitive data.
 
-Không tuyên bố “không ai thấy secret” khi secret vẫn nằm trong log hoặc tệp tạm của worker.
+Do not claim "nobody sees secrets" when secrets remain in worker logs or temporary files.
 
-### 5.3. Người có quyền tải không mặc định có quyền restore
+### 5.3. Download privilege does not imply restore privilege
 
-Restore cần một quyết định riêng về:
+Restoring requires a separate decision covering:
 
-- Artifact nào.
-- Thiết bị đích.
-- Mục đích.
-- Khả năng tương thích.
-- Tác động.
-- Người thực hiện.
-- Cửa sổ.
-- Kiểm thử sau phục hồi.
+- Which artifact.
+- Target device.
+- Purpose.
+- Compatibility.
+- Impact.
+- Executor.
+- Maintenance window.
+- Post-recovery tests.
 
-Quyền đọc kho backup không nên tự mở quyền ghi lên mọi thiết bị mạng.
+Read access to a backup store should not automatically grant write access to every network device.
 
-### 5.4. Quyền xóa và quản trị khóa cần được kiểm soát
+### 5.4. Deletion and key admin privileges must be controlled
 
-Một người không sửa được artifact nhưng có thể xóa khóa giải mã vẫn có khả năng làm mất recovery.
+Someone who cannot edit an artifact yet can delete the decryption key can still destroy recovery capability.
 
-Tương tự, người sửa được retention, lifecycle hoặc quyền truy cập có thể ảnh hưởng dữ liệu theo cách không xuất hiện dưới tên thao tác delete.
+Similarly, someone able to alter retention, lifecycle, or access policies can eliminate data without invoking a `delete` operation.
 
-Cần đánh giá cả quyền trực tiếp và quyền quản trị các cơ chế xung quanh.
+Evaluate both direct permissions and administrative permissions over surrounding mechanisms.
 
-## 6. Inventory backup và phạm vi quản lý
+## 6. Backup inventory and governance scope
 
-### 6.1. Những nơi cần kiểm kê
+### 6.1. Locations to inventory
 
-Backup có thể nằm ở:
+Backups may reside on:
 
-- Thiết bị.
-- Hệ thống quản lý tập trung.
-- File server.
+- Devices.
+- Centralized management systems.
+- File servers.
 - Object storage.
-- Vault hoặc kho artifact.
-- Repository.
-- Máy quản trị.
-- Runner của pipeline.
-- Tệp đính kèm ticket.
-- Công cụ hỗ trợ.
-- Thiết bị lưu trữ rời.
-- Bản sao phục hồi hoặc kho dự phòng.
+- Vaults or artifact stores.
+- Repositories.
+- Administrator workstations.
+- Pipeline runners.
+- Ticket attachments.
+- Support tools.
+- Removable media.
+- Recovery copies or standby stores.
 
-Một thư mục backup chính được bảo vệ tốt không giải quyết các bản người dùng từng tải về máy cá nhân.
+A well-protected primary backup folder does not address copies users previously downloaded to laptops.
 
-### 6.2. Metadata tối thiểu
+### 6.2. Minimum metadata
 
-Một artifact nên có:
+An artifact should record:
 
-- Device ID và owner.
-- Hãng, model hoặc family phù hợp.
-- Phiên bản.
-- Miền hoặc tenant.
-- Môi trường.
-- Nguồn running, candidate hoặc loại khác.
-- Phạm vi đầy đủ hay một phần.
-- Thời điểm thu và múi giờ.
-- Revision hoặc trạng thái nguồn nếu có.
-- Principal hoặc job đã export.
-- Phương thức bảo vệ.
-- Tham chiếu khóa theo thiết kế.
-- Tính toàn vẹn.
-- Trạng thái kiểm thử phục hồi.
-- Retention và ngoại lệ.
-- Quan hệ tới change hoặc incident.
+- Device ID and owner.
+- Appropriate vendor, model, or family.
+- Software version.
+- Domain or tenant.
+- Environment.
+- Origin: running, candidate, or other type.
+- Full or partial scope.
+- Capture timestamp and timezone.
+- Source revision or state if available.
+- Principal or job that exported it.
+- Protection method.
+- Key reference per design.
+- Integrity status.
+- Recovery test status.
+- Retention and exceptions.
+- Relationship to change or incident.
 
-Không đưa password hoặc khóa giải mã vào metadata dùng cho nhóm rộng.
+Do not put passwords or decryption keys into metadata readable by broad groups.
 
-### 6.3. Manifest minh họa
+### 6.3. Illustrative manifest
 
 ~~~yaml
 backupId: NET-BACKUP-20261126-019
@@ -291,157 +291,157 @@ retention:
   policyReference: network-backup-policy-01
 ~~~
 
-Đây là schema tự thiết kế. Một trường status hoặc protection trong manifest không chứng minh cơ chế tương ứng đã chạy; cần kết quả kiểm tra và nguồn đáng tin cậy.
+This is a custom design schema. A `status` or `protection` field in a manifest does not prove the underlying mechanism ran; verification results and trusted sources are required.
 
-### 6.4. Đừng chỉ lưu một tên latest
+### 6.4. Do not keep only one `latest` name
 
-Cần phân biệt các phiên bản và bảo vệ lịch sử theo yêu cầu. Nếu mọi lần chạy ghi đè cùng tệp mà không có cơ chế lịch sử phù hợp, một cấu hình lỗi hoặc việc export sai có thể thay bản tốt duy nhất.
+Separate versions and protect history as required. If every run overwrites the same file without versioning, a broken configuration or faulty export can replace the only good copy.
 
-Lịch sử cũng không nên tăng vô hạn không có owner. Retention phải cân bằng khả năng phục hồi, dữ liệu nhạy cảm và yêu cầu đã xác nhận.
+History also must not grow indefinitely without an owner. Retention must balance recoverability, data sensitivity, and verified requirements.
 
-## 7. Kiến trúc backup có phân tách quyền
+## 7. Backup architecture with privilege separation
 
-### 7.1. Luồng tham khảo
+### 7.1. Reference flow
 
 ~~~text
-Thiết bị / manager
+Device / manager
         |
         v
-Connector export có phạm vi
+Scoped export connector
         |
         v
-Bảo vệ artifact và kiểm tra kết quả
+Protect artifact and verify outcome
         |
         v
-Kho backup phục hồi được kiểm soát
+Controlled recovery backup store
         |
         +------------------------------+
         |                              |
         v                              v
-Luồng giải mã / restore         Luồng tạo bản đã che
-có grant riêng                 cho rà soát hoặc hỗ trợ
+Decryption / restore flow       Masked-copy flow
+with separate grant             for review or support
         |                              |
         v                              v
-Môi trường đích được duyệt      Chia sẻ đúng phạm vi
+Approved target environment     Scoped sharing
 ~~~
 
-Cần theo dõi cả các bước tạm thời. Một bản đã mã hóa ở kho cuối không bảo vệ bản plaintext còn sót ở runner.
+Track intermediate steps as well. An encrypted copy in the final store does not protect plaintext leftovers on a runner.
 
-### 7.2. Quyền connector trên thiết bị
+### 7.2. Connector privileges on the device
 
-Xác định quyền tối thiểu thực sự cho phương thức backup. Một số sản phẩm không cung cấp export dưới cùng mức quyền với việc xem một vài cấu hình.
+Determine the true minimum privilege for the backup method. Some products do not allow full export under the same privilege as viewing a few settings.
 
-Nếu connector cần quyền cao hơn:
+If the connector needs higher privileges:
 
-- Giới hạn thiết bị.
-- Giới hạn đường gọi.
-- Bảo vệ credential.
-- Hạn chế người sửa connector.
-- Theo dõi từng lần export.
-- Không chia sẻ credential với công việc khác.
-- Ghi rõ giới hạn của phân tách quyền.
+- Restrict target devices.
+- Restrict calling paths.
+- Protect credentials.
+- Restrict who can edit the connector.
+- Track each export.
+- Do not share credentials with other jobs.
+- Document privilege-separation limits explicitly.
 
-Không sửa một lỗi thiếu quyền bằng cách cấp toàn quyền trên mọi thiết bị mà không đánh giá.
+Do not fix a permission error by granting full rights across all devices without assessment.
 
-### 7.3. Quyền ghi kho
+### 7.3. Repository write permissions
 
-Collector thường cần ghi bản mới vào đúng phạm vi. Không tự cấp quyền đọc và xóa mọi backup chỉ vì nó chịu trách nhiệm tạo bản sao.
+Collectors typically need to write new backups within an exact scope. Do not automatically grant read and delete rights over all backups simply because it creates copies.
 
-Nếu công nghệ không tách được hoàn toàn, cần ghi rủi ro và biện pháp bảo vệ. Quan trọng là mô hình quyền phản ánh hệ thống thật, không chỉ sơ đồ mong muốn.
+If technology cannot separate them completely, document the risk and safeguards. What matters is that the permission model reflects the real system, not just the desired diagram.
 
-### 7.4. Luồng tạo bản đã che
+### 7.4. Masked-copy generation flow
 
-Dịch vụ sanitization có thể cần quyền đọc nội dung nhạy cảm. Cần quản lý như một thành phần đặc quyền:
+A sanitization service may need read access to sensitive content. Treat it as a privileged component:
 
-- Chỉ xử lý artifact được giao.
-- Không ghi nội dung vào log.
-- Kiểm soát tệp tạm.
-- Kiểm tra đầu ra.
-- Không tự chia sẻ.
-- Theo dõi phiên bản quy tắc.
-- Bảo vệ môi trường thực thi.
-- Có owner cho trường chưa nhận diện.
+- Process only assigned artifacts.
+- Do not write contents to logs.
+- Control temporary files.
+- Validate outputs.
+- Do not auto-share.
+- Track rule versions.
+- Protect execution environment.
+- Assign an owner for unrecognized fields.
 
-Một bản che secret vẫn có thể lộ topology. Phạm vi chia sẻ cần xét toàn bộ dữ liệu còn lại.
+A secret-masked copy can still expose topology. Sharing scope must consider all remaining data.
 
-## 8. Khóa mã hóa và khả năng phục hồi
+## 8. Encryption keys and recoverability
 
-### 8.1. Tệp còn tồn tại chưa đủ
+### 8.1. An existing file is not enough
 
-Để phục hồi có thể cần:
+Recovery may require:
 
 - Artifact.
-- Password hoặc khóa tương ứng.
-- Phiên bản công cụ.
-- Thiết bị hoặc môi trường tương thích.
-- Chứng thư hoặc secret nằm ngoài artifact.
-- Quyền truy cập kho.
-- Đường quản trị phục hồi.
+- Corresponding password or key.
+- Compatible tool version.
+- Compatible device or environment.
+- Certificates or secrets stored outside the artifact.
+- Repository access privileges.
+- Recovery management path.
 - Runbook.
 
-Thiếu một thành phần có thể khiến backup không dùng được đúng lúc cần.
+Missing any one component can render backups unusable right when needed.
 
-### 8.2. Tách khóa và artifact theo ranh giới phù hợp
+### 8.2. Separate keys and artifacts across appropriate boundaries
 
-Không lưu password giải mã ngay trong cùng thư mục và cấp cùng quyền cho mọi người đọc backup.
+Do not store the decryption password in the same folder with identical permissions for everyone who reads backups.
 
-Một thiết kế có thể để kho giữ artifact, còn vault hoặc hệ thống quản lý khóa giữ khả năng giải mã. Cần kiểm soát quyền dùng khóa, không chỉ quyền nhìn thấy tên khóa.
+A design can store artifacts in the repository while a vault or KMS holds decryption capability. Control permission to use the key, not just permission to see the key name.
 
-Sự phân tách chỉ có ý nghĩa nếu cùng principal không dễ dàng tự cấp cả hai quyền bằng một đường quản trị khác.
+Separation is meaningful only if the same principal cannot easily grant themselves both privileges via another admin path.
 
-### 8.3. Phụ thuộc khóa thiết bị và khả năng chuyển sang thiết bị mới
+### 8.3. Device key dependencies and portability to new hardware
 
-Mã hóa secret bên trong cấu hình có thể phụ thuộc một master key hoặc ngữ cảnh riêng. Cisco mô tả việc chuyển cấu hình có credential type 6 cần xử lý khóa phù hợp hoặc cung cấp lại secret theo cơ chế được quản lý. [Quản lý secret và tính di chuyển của cấu hình Cisco](https://www.cisco.com/c/en/us/about/trust-center/resilient-infrastructure/protecting-secrets.html).
+Encrypting secrets inside a configuration may depend on a master key or device context. Cisco describes that migrating configurations with Type 6 credentials requires appropriate key handling or re-provisioning secrets through managed mechanisms. [Cisco Secrets Management and Config Portability](https://www.cisco.com/c/en/us/about/trust-center/resilient-infrastructure/protecting-secrets.html).
 
-Không suy “restore được trên thiết bị cũ” thành “khôi phục được trên thiết bị thay thế”.
+Do not infer "restores on the old device" means "recovers onto replacement hardware."
 
-Runbook phải xác nhận những phụ thuộc cụ thể của sản phẩm, không áp một quy tắc cho mọi dạng secret.
+Runbooks must confirm product-specific dependencies rather than applying one rule across all secret types.
 
-### 8.4. Luân chuyển khóa khác luân chuyển credential
+### 8.4. Key rotation differs from credential rotation
 
-Cần phân biệt:
+Distinguish:
 
-- Khóa bảo vệ artifact.
-- Khóa dùng bên trong thiết bị.
-- Credential đăng nhập.
-- VPN hoặc shared secret.
-- Khóa ký manifest nếu có.
+- Keys protecting artifacts.
+- Keys used inside devices.
+- Login credentials.
+- VPN or shared secrets.
+- Manifest signing keys if used.
 
-Đổi password admin không tự đổi khóa của backup cũ. Đổi khóa mã hóa cũng không tự làm credential bên trong bản cũ phù hợp với hệ thống hiện tại.
+Changing an admin password does not rotate the key of old backups. Rotating encryption keys also does not update credentials inside old copies to match current systems.
 
-### 8.5. Giữ được dữ liệu lịch sử sau rotation
+### 8.5. Preserve historical readability after rotation
 
-Nếu retention yêu cầu đọc một bản cũ, hệ thống phải giữ khả năng giải mã đúng phiên bản theo policy.
+If retention requires reading an older copy, the system must retain decryption capability for the matching version per policy.
 
-Không xóa mọi khóa cũ ngay sau khi tạo khóa mới mà chưa đánh giá artifact phụ thuộc. Ngược lại, không giữ khóa không giới hạn và không có owner.
+Do not delete all old keys immediately after creating a new key without assessing dependent artifacts. Conversely, do not retain keys indefinitely without owners.
 
-Cần thử phục hồi sau rotation, không chỉ thử tạo backup mới.
+Test recovery after rotation, not only creating new backups.
 
-## 9. JIT cho truy cập backup
+## 9. JIT for backup access
 
-### 9.1. Grant theo artifact và mục đích
+### 9.1. Grants by artifact and purpose
 
-Một yêu cầu nên xác định:
+A request should specify:
 
-- Người hoặc workload.
-- Mục đích.
-- Thiết bị.
-- Backup ID hoặc tập phiên bản được phép.
-- Cần metadata, bản đã che, ciphertext hay plaintext.
-- Có cần export ra ngoài không.
-- Đích nhận.
-- Thời hạn.
-- Phê duyệt theo mức nhạy cảm.
-- Bằng chứng và điều kiện cleanup.
+- Person or workload.
+- Purpose.
+- Device.
+- Backup ID or permitted version set.
+- Whether metadata, masked copy, ciphertext, or plaintext is needed.
+- Whether external export is needed.
+- Recipient destination.
+- Duration.
+- Approval proportional to sensitivity.
+- Evidence and cleanup conditions.
 
-Không cấp đọc toàn kho chỉ để người dùng tự tìm một bản của một thiết bị.
+Do not grant full repository read access just to let a user hunt for one copy of one device.
 
-### 9.2. Ví dụ grant
+### 9.2. Grant example
 
 ~~~yaml
 grantId: NET-BACKUP-GRANT-2841
 requester: engineer-017
-purpose: Kiem tra thay doi policy sau su co
+purpose: Inspect policy change after incident
 backupScope:
   deviceId: fw-billing-01
   backupIds:
@@ -457,365 +457,365 @@ validity:
 approvalReference: INC-2841
 ~~~
 
-Đây là ý định nghiệp vụ, không phải bảo đảm kỹ thuật. Nếu client nhận toàn bộ plaintext thì hạn chế download trên giao diện không ngăn mọi hình thức sao chép.
+This is business intent, not a technical guarantee. If the client receives full plaintext, disabling download in the UI does not prevent all forms of copying.
 
-Cần mô tả đúng cơ chế và mức bảo vệ thực tế.
+Accurately describe actual mechanisms and protection levels.
 
-### 9.3. Hết quyền truy cập không thu hồi được dữ liệu đã xem
+### 9.3. Access expiration does not revoke already-viewed data
 
-Hết grant có thể ngăn đọc hoặc giải mã thêm theo thiết kế. Nó không tự:
+Grant expiration can block further reading or decryption as designed. It does not automatically:
 
-- Xóa tệp đã tải.
-- Thu hồi ảnh chụp.
-- Làm mất dữ liệu người dùng đã sao chép.
-- Hủy bản gửi cho bên thứ ba.
-- Vô hiệu hóa secret đã bị lộ.
+- Delete downloaded files.
+- Revoke screenshots.
+- Erase copied text.
+- Recall copies sent to third parties.
+- Invalidate exposed secrets.
 
-Do đó, hạn chế số lần đưa plaintext ra ngoài ranh giới kiểm soát ngay từ đầu có giá trị lớn.
+Therefore, minimizing how often plaintext leaves controlled boundaries upfront has high value.
 
-### 9.4. Link tải cũng là đường truy cập
+### 9.4. Download links are also an access path
 
-Nếu dùng link có thời hạn hoặc cơ chế tương tự:
+If using time-bound links or similar mechanisms:
 
-- Chỉ tạo cho đúng artifact.
-- Hạn chế thời gian theo nhu cầu.
-- Không đưa vào log hoặc chat ngoài phạm vi.
-- Xác định ai có thể sử dụng khi có link.
-- Theo dõi tải khi nền tảng hỗ trợ.
-- Hiểu khả năng thu hồi thật của cơ chế.
+- Generate only for the exact artifact.
+- Limit duration to need.
+- Do not expose in logs or chats outside scope.
+- Define who can use the link if possessed.
+- Track downloads when platform supports it.
+- Understand true revocation capability of the mechanism.
 
-Hết hạn link không làm bản đã tải trở nên không đọc được.
+Link expiration does not render an already-downloaded copy unreadable.
 
-## 10. Chia sẻ cho hỗ trợ và bên thứ ba
+## 10. Sharing with support and third parties
 
-### 10.1. Chọn dữ liệu tối thiểu đáp ứng câu hỏi
+### 10.1. Select minimal data answering the question
 
-Một vấn đề về một policy có thể chỉ cần:
+An issue about one policy may need only:
 
-- Phần cấu hình liên quan.
-- Version và model.
-- Thông báo lỗi đã xử lý.
-- Sơ đồ đã lược thông tin.
-- Bản diff phù hợp.
+- Relevant configuration snippet.
+- Version and model.
+- Sanitized error message.
+- Redacted diagram.
+- Appropriate diff.
 
-Không mặc định gửi backup phục hồi đầy đủ.
+Do not default to sending a full recovery backup.
 
-### 10.2. Sanitization không chỉ là password mask
+### 10.2. Sanitization is more than password masking
 
-Cần xem xét:
+Review:
 
-- IP và topology.
-- Tên hệ thống.
-- Username.
-- Tên khách hàng hoặc tenant.
-- Endpoint đối tác.
-- Certificate hoặc dữ liệu nhận dạng.
-- Comment.
-- Metadata sự cố.
+- IPs and topology.
+- System names.
+- Usernames.
+- Customer or tenant names.
+- Partner endpoints.
+- Certificates or identifying data.
+- Comments.
+- Incident metadata.
 
-Masking của nhà cung cấp là một công cụ hỗ trợ, không tự thay thế đánh giá phạm vi được chia sẻ.
+Vendor masking is an assistive tool; it does not replace evaluating what scope may be shared.
 
-### 10.3. Quy trình chia sẻ
+### 10.3. Sharing workflow
 
-1. Xác định bên nhận và câu hỏi cần giải quyết.
-2. Chọn artifact hoặc phần dữ liệu.
-3. Tạo bản chia sẻ được phân loại.
-4. Kiểm tra secret và thông tin ngoài nhu cầu.
-5. Phê duyệt theo policy.
-6. Gửi qua kênh phù hợp.
-7. Ghi nhận artifact, người nhận và thời điểm.
-8. Theo dõi xử lý bản sao theo thỏa thuận và khả năng kiểm chứng.
+1. Identify recipient and question to resolve.
+2. Select artifact or data subset.
+3. Produce classified sharing copy.
+4. Inspect for secrets and unneeded info.
+5. Approve per policy.
+6. Deliver via appropriate channel.
+7. Log artifact, recipient, and timestamp.
+8. Follow up on copy disposal per agreement and verification capability.
 
-Không dùng tài khoản chia sẻ chung không truy vết để mọi người tải bản phục hồi production.
+Do not use an untraceable shared account allowing everyone to download production recovery copies.
 
-### 10.4. Tránh lộ qua công cụ trung gian
+### 10.4. Avoid leaks via intermediate tools
 
-Kiểm tra:
+Check:
 
-- Tệp đính kèm ticket.
-- Runner log.
+- Ticket attachments.
+- Runner logs.
 - Debug output.
-- Clipboard.
-- Lịch sử dòng lệnh.
-- Trình xem diff.
-- Công cụ phân tích tự động.
-- Cache và backup của máy quản trị.
+- Clipboards.
+- Command history.
+- Diff viewers.
+- Automated analysis tools.
+- Admin workstation caches and backups.
 
-Một bản đã che ở nơi cuối không giải quyết việc bản đầy đủ đã bị gửi trước đó tới một hệ thống khác.
+A sanitized copy at the final step does not undo an unsanitized copy already sent earlier to another system.
 
-## 11. Nguồn gốc và tính toàn vẹn
+## 11. Provenance and integrity
 
-### 11.1. Hash hỗ trợ điều gì?
+### 11.1. What do hashes help with?
 
-Hash của artifact giúp kiểm tra nội dung có khớp bản được đối chiếu hay không.
+An artifact hash verifies whether contents match a reference value.
 
-Nó không tự chứng minh:
+It does not by itself prove:
 
-- Được lấy từ đúng thiết bị.
-- Nguồn chưa bị sửa trái phép trước lúc export.
-- Bản đó đã được phê duyệt.
-- Artifact có đủ thành phần.
-- Secret còn hợp lệ.
-- Bản đó có thể restore.
+- It came from the right device.
+- The source was not tampered with before export.
+- The copy was approved.
+- The artifact contains all components.
+- Secrets remain valid.
+- The copy can be restored.
 
-Cần gắn hash với nguồn, thời gian và chuỗi xử lý.
+Bind hashes to source, timestamp, and processing chain.
 
-### 11.2. Manifest và bằng chứng nguồn
+### 11.2. Manifests and provenance evidence
 
-Nên nối được:
-
-~~~text
-Thiết bị và revision
-        |
-        v
-Job export đã xác thực
-        |
-        v
-Artifact và metadata
-        |
-        v
-Kiểm tra toàn vẹn
-        |
-        v
-Kết quả kiểm thử phục hồi
-~~~
-
-Nếu dùng chữ ký manifest hoặc cơ chế tương đương, cần bảo vệ quyền ký và quyền sửa hệ thống tạo manifest.
-
-Một pipeline bị kiểm soát có thể tạo bản sai rồi ký hợp lệ. Chữ ký hỗ trợ nguồn gốc theo ranh giới tin cậy, không bảo đảm mọi nội dung là an toàn.
-
-### 11.3. Bảo vệ khỏi ghi đè và xóa
-
-Tùy yêu cầu, có thể dùng versioning, cơ chế lưu giữ hoặc phân tách quyền để giảm rủi ro mất bản tốt.
-
-Cần biết:
-
-- Ai sửa được policy lưu giữ.
-- Ai xóa được phiên bản.
-- Bản sao ở đâu.
-- Có thể phục hồi khi kho chính lỗi không.
-- Khóa còn dùng được không.
-- Artifact độc hại có thể thay bản baseline không.
-
-Không chỉ kiểm tra người dùng thường không có nút delete rồi bỏ qua admin của kho hoặc khóa.
-
-### 11.4. Bản mới nhất không chắc là bản tốt nhất
-
-Nếu cấu hình bị sửa trái phép rồi hệ thống tự backup, bản mới nhất có thể ghi lại trạng thái không mong muốn.
-
-Cần có baseline đã xác nhận, lịch sử thay đổi và khả năng chọn bản theo nguồn gốc. Đừng chỉ tự động restore latest khi sự cố chưa được xác định.
-
-## 12. Kiểm thử phục hồi
-
-### 12.1. Các mức xác minh
-
-| Mức | Điều đã chứng minh | Điều chưa tự được chứng minh |
-| --- | --- | --- |
-| Export thành công | Có đầu ra từ tác vụ | Tệp đủ và đúng nguồn |
-| Artifact đọc được | Kho trả dữ liệu | Nội dung giải mã và parse đúng |
-| Toàn vẹn khớp | Khớp bản được kiểm tra | Cấu hình vận hành an toàn |
-| Giải mã thành công | Có khóa phù hợp | Có thể áp lên thiết bị đích |
-| Parse hoặc validate PASS | Hợp lệ theo phép kiểm tra đó | Dịch vụ hoạt động đúng |
-| Restore trong lab | Có thể nạp trên đích thử | Mọi ranh giới production đều đúng |
-| Kiểm thử chức năng và bảo mật | Đạt các tiêu chí đã thử | Không có mọi loại lỗi chưa được kiểm tra |
-
-Báo cáo phải dùng đúng mức đã đạt. Không đổi export-success thành recovery-verified.
-
-### 12.2. Môi trường thử cần được cô lập phù hợp
-
-Backup production có thể mang:
-
-- Địa chỉ thật.
-- VPN peer.
-- Route.
-- Admin.
-- Credential.
-- Đích gửi log.
-- Dịch vụ tự kết nối ra ngoài.
-
-Lab restore không nên tự tham gia mạng production trước khi đánh giá các giá trị này. Có thể cần vùng cô lập và kế hoạch thay thế danh tính, địa chỉ hoặc endpoint.
-
-Cô lập cũng cần bảo vệ dữ liệu trong lab. Không coi thiết bị thử là nơi được phép mở rộng quyền đọc backup.
-
-### 12.3. Tương thích và thành phần ngoài tệp
-
-Xác minh:
-
-- Hãng và model.
-- Phiên bản.
-- Mode vận hành.
-- Virtual domain hoặc tenant.
-- Licensing hoặc tính năng cần thiết.
-- Phần cứng thay thế.
-- Khóa hoặc certificate.
-- Dữ liệu nằm ngoài export.
-- Cách manager khôi phục quan hệ với thiết bị.
-
-Thông tin “có tệp .conf” không đủ cho kế hoạch thay thiết bị.
-
-### 12.4. Tiêu chí thử
-
-Một lần diễn tập có thể kiểm tra:
-
-- Truy cập được kho khi mất hệ thống chính.
-- Lấy đúng key version.
-- Định danh đích.
-- Đọc và validate artifact.
-- Nạp trong vùng cô lập.
-- Xác minh quản trị.
-- Xác minh policy và lưu lượng lab.
-- Xác minh audit.
-- Xử lý secret cũ.
-- Đo thời gian theo mục tiêu.
-- Ghi ngoại lệ.
-
-Không cần tạo lưu lượng hoặc tác động ngoài phạm vi được phép để chứng minh recovery.
-
-## 13. Restore không được đưa quyền cũ trở lại
-
-### 13.1. Rủi ro của bản lịch sử
-
-Một bản cũ có thể chứa:
-
-- Admin đã nghỉ việc.
-- Nhóm có quyền rộng.
-- Password hoặc key cũ.
-- Rule tạm chưa cleanup.
-- AAA endpoint không còn dùng.
-- Log destination cũ.
-- Certificate hết hạn hoặc bị thu hồi.
-- Trust không còn được chấp nhận.
-- Chính sách xác thực kém hơn hiện tại.
-
-Restore thành công về mặt kỹ thuật chưa đồng nghĩa trạng thái an toàn hiện tại đã được tái lập.
-
-### 13.2. Quy trình kiểm soát trước khi kết nối lại
+Correlate:
 
 ~~~text
-Chọn bản theo sự cố
+Device and revision
         |
         v
-Đối chiếu nguồn gốc và tương thích
+Authenticated export job
         |
         v
-Restore trong ranh giới được kiểm soát
+Artifact and metadata
         |
         v
-Đối soát admin, credential, trust, policy và audit
+Integrity check
         |
         v
-Cập nhật theo trạng thái được phép hiện tại
-        |
-        v
-Kiểm thử và cho phép nối vào môi trường đích
+Recovery test outcome
 ~~~
 
-Nếu sản phẩm không cho chỉnh một phần trước khi kích hoạt, runbook phải có phương án giảm tác động phù hợp. Không hứa thực hiện được một thứ tự mà nền tảng không hỗ trợ.
+If using manifest signatures or equivalent mechanisms, protect signing privileges and permissions to modify the manifest-generating system.
 
-### 13.3. Quyền restore và phê duyệt
+A compromised pipeline can generate a bad copy and sign it validly. Signatures support provenance within trust boundaries; they do not guarantee all content is safe.
 
-Grant restore cần nêu:
+### 11.3. Protecting against overwrite and deletion
+
+Depending on requirements, use versioning, retention locks, or privilege separation to reduce risk of losing good copies.
+
+Know:
+
+- Who can modify retention policies.
+- Who can delete versions.
+- Where replicas reside.
+- Whether recovery works if the primary repository fails.
+- Whether keys remain usable.
+- Whether a malicious artifact can overwrite the baseline.
+
+Do not check only that regular users lack a delete button while overlooking repository or key admins.
+
+### 11.4. The latest copy is not necessarily the best copy
+
+If configuration is tampered with and automated backup runs afterward, the latest copy may capture the unwanted state.
+
+Maintain confirmed baselines, change history, and provenance-based selection. Do not automatically restore `latest` while an incident remains uninvestigated.
+
+## 12. Recovery testing
+
+### 12.1. Verification tiers
+
+| Tier | What is proved | What is not automatically proved |
+|---|---|---|
+| Export succeeded | Job produced output | File is complete and from right source |
+| Artifact readable | Store returned data | Content decrypts and parses properly |
+| Integrity matched | Matches reference copy | Configuration is operationally safe |
+| Decryption succeeded | Appropriate key exists | Can be loaded onto target device |
+| Parse or validate PASS | Valid per that check | Services operate correctly |
+| Restored in lab | Loadable on test target | All production boundaries are right |
+| Functional and security testing | Passed tested criteria | Free of all untested error modes |
+
+Reports must use the exact tier achieved. Do not turn `export-success` into `recovery-verified`.
+
+### 12.2. Test environments must be appropriately isolated
+
+Production backups can carry:
+
+- Real addresses.
+- VPN peers.
+- Routes.
+- Admins.
+- Credentials.
+- Log destinations.
+- Outbound auto-connecting services.
+
+A lab restore must not join the production network before evaluating these values. An isolated zone and plan to substitute identities, addresses, or endpoints may be needed.
+
+Isolation must also protect data inside the lab. Do not treat test hardware as justification to widen backup read permissions.
+
+### 12.3. Compatibility and out-of-file components
+
+Verify:
+
+- Vendor and model.
+- Software version.
+- Operating mode.
+- Virtual domains or tenants.
+- Licensing or required features.
+- Replacement hardware.
+- Keys or certificates.
+- Data outside the export.
+- How the manager re-establishes device relationship.
+
+Knowing "we have a `.conf` file" is insufficient for hardware replacement plans.
+
+### 12.4. Test criteria
+
+A drill can test:
+
+- Accessing repository when primary systems are down.
+- Retrieving exact key version.
+- Identifying target.
+- Reading and validating artifact.
+- Loading in an isolated zone.
+- Verifying administration.
+- Verifying policy and lab traffic.
+- Verifying audit.
+- Handling old secrets.
+- Measuring time against objectives.
+- Documenting exceptions.
+
+No unauthorized traffic or impact is needed to demonstrate recovery.
+
+## 13. Restores must not reintroduce old privileges
+
+### 13.1. Risks of historical copies
+
+An older copy may contain:
+
+- Departed admins.
+- Overly broad groups.
+- Old passwords or keys.
+- Uncleaned temporary rules.
+- Decommissioned AAA endpoints.
+- Old log destinations.
+- Expired or revoked certificates.
+- No-longer-accepted trust anchors.
+- Weaker authentication policies than current standards.
+
+Technical restore success does not mean current security posture is re-established.
+
+### 13.2. Control workflow before reconnecting
+
+~~~text
+Select copy per incident
+        |
+        v
+Verify provenance and compatibility
+        |
+        v
+Restore inside controlled boundary
+        |
+        v
+Reconcile admins, credentials, trust, policy, and audit
+        |
+        v
+Update to currently permitted state
+        |
+        v
+Test and authorize connection to target environment
+~~~
+
+If the product does not allow partial editing before activation, the runbook must include appropriate risk-mitigation measures. Do not promise a sequence the platform does not support.
+
+### 13.3. Restore privileges and approval
+
+A restore grant must specify:
 
 - Backup ID.
-- Thiết bị đích.
-- Lý do.
-- Phạm vi ghi đè.
-- Cấu hình đang tồn tại.
-- Ảnh hưởng tới người dùng.
-- Điểm khôi phục nếu sai.
-- Người thực hiện.
-- Tiêu chí xác minh.
-- Điều kiện đóng change.
+- Target device.
+- Reason.
+- Overwrite scope.
+- Existing configuration.
+- User impact.
+- Fallback restore point if wrong.
+- Executor.
+- Verification criteria.
+- Change closure conditions.
 
-Người phê duyệt cần biết artifact nào thật sự được áp, không chỉ biết tên tệp cuối cùng.
+Approvers must know which artifact is actually applied, not merely a final filename.
 
-### 13.4. Đối soát với hệ thống quản lý
+### 13.4. Reconciling with management systems
 
-Nếu thiết bị được manager quản lý, cần biết sau restore:
+If the device is managed by a manager, know post-restore:
 
-- Manager có tự push policy khác không.
-- Trạng thái thiết bị và manager có lệch không.
-- HA có đồng bộ lại dữ liệu ngoài ý định không.
-- Principal nào được manager tạo hoặc gắn lại.
-- Bản cấu hình mới sẽ được backup theo cách nào.
+- Will the manager auto-push another policy?
+- Do device and manager states diverge?
+- Will HA resynchronize unintended data?
+- Which principals does the manager recreate or rebind?
+- How will the new configuration be backed up?
 
-Không đóng sự cố chỉ vì thiết bị khởi động được trong khi hệ thống quản lý vẫn ở trạng thái mâu thuẫn.
+Do not close the incident merely because the device booted while the management system remains inconsistent.
 
-## 14. Khi backup bị lộ
+## 14. When a backup is exposed
 
-### 14.1. Ngăn truy cập tiếp khác với thu hồi nội dung
+### 14.1. Blocking further access differs from recalling content
 
-Có thể cần chặn link, quyền kho hoặc phiên giải mã. Nhưng các biện pháp đó không tự lấy lại bản đã tải.
+You may need to revoke links, repository access, or decryption sessions. However, those actions do not retrieve already-downloaded copies.
 
-Đánh giá phải xác định:
+Assessment must determine:
 
-- Artifact nào.
-- Ai có thể đã tiếp cận.
-- Bản đó mã hóa ở lớp nào.
-- Khóa hoặc password có bị lộ cùng không.
-- Loại secret bên trong.
-- Những secret nào còn dùng hoặc được tái sử dụng.
-- Phạm vi topology và thông tin bị lộ.
-- Các bản sao ở công cụ trung gian.
+- Which artifacts.
+- Who may have accessed them.
+- Which encryption layers applied.
+- Whether keys or passwords were exposed alongside.
+- Which secret types sit inside.
+- Which secrets remain active or reused.
+- Scope of exposed topology and information.
+- Copies in intermediate tools.
 
-Không kết luận an toàn chỉ vì tệp có phần mở rộng .enc.
+Do not conclude safety merely because a filename ends in `.enc`.
 
-### 14.2. Xử lý credential theo phụ thuộc
+### 14.2. Handling credentials by dependency
 
-Nếu cần rotation:
+If rotation is required:
 
-- Xác định hệ thống sử dụng từng credential.
-- Lập thứ tự thay đổi.
-- Phối hợp các đầu VPN hoặc AAA liên quan.
-- Xác minh phiên hoặc kết nối cũ.
-- Đảm bảo không làm mất đường phục hồi duy nhất.
-- Kiểm tra backup mới và khóa.
-- Ghi nhận giá trị cũ đã bị loại khỏi sử dụng tới đâu.
+- Identify every system using each credential.
+- Sequence changes.
+- Coordinate related VPN or AAA peers.
+- Verify old sessions or connections.
+- Ensure the sole recovery path is not lost.
+- Verify new backups and keys.
+- Record how far old values have been purged from use.
 
-Đổi password admin trên một thiết bị không xử lý mọi shared secret khác có trong artifact.
+Changing an admin password on one device does not address all other shared secrets inside the artifact.
 
-### 14.3. Không xóa khóa mù để “vô hiệu hóa backup”
+### 14.3. Do not blindly delete keys to "invalidate backups"
 
-Vô hiệu hóa khả năng giải mã có thể ảnh hưởng mọi bản phục hồi phụ thuộc. Nếu plaintext đã bị lấy, hành động đó cũng không thu hồi được plaintext.
+Disabling decryption can break all dependent recoveries. If plaintext was already extracted, deleting the key also fails to recover the plaintext.
 
-Biện pháp với khóa cần dựa trên phạm vi lộ và yêu cầu recovery. Cần có người chịu trách nhiệm và kiểm tra tác động.
+Key actions must rely on exposure scope and recovery requirements. Assign an owner and assess impact.
 
-### 14.4. Giữ bằng chứng phù hợp
+### 14.4. Preserve appropriate evidence
 
-Lưu:
+Store:
 
-- Nguồn phát hiện.
-- Artifact và metadata.
-- Access log.
-- Phiên giải mã.
-- Lần chia sẻ.
-- Thời điểm thu hồi.
-- Rotation và xác minh.
-- Phần dữ liệu còn chưa biết.
+- Detection source.
+- Artifacts and metadata.
+- Access logs.
+- Decryption sessions.
+- Sharing events.
+- Revocation timestamps.
+- Rotation and verification.
+- Unknowns remaining.
 
-Không gửi nguyên backup bị lộ tới nhiều kênh mới trong quá trình điều tra nếu chỉ cần metadata hoặc bản trích có giới hạn.
+Do not forward the entire exposed backup to multiple new channels during investigation if only metadata or scoped excerpts are needed.
 
-## 15. Audit cho truy cập backup
+## 15. Audit for backup access
 
-### 15.1. Các sự kiện cần quan sát
+### 15.1. Events to observe
 
-- Export được yêu cầu và hoàn tất.
-- Artifact được tạo.
-- Kiểm tra toàn vẹn.
-- Giải mã.
-- Xem hoặc tải.
-- Tạo bản đã che.
-- Chia sẻ.
-- Restore được yêu cầu và thực hiện.
-- Thay retention.
-- Xóa hoặc thay quyền.
-- Thay khóa.
-- Thay connector hoặc rule sanitization.
-- Lỗi và ngoại lệ.
+- Export requested and completed.
+- Artifact created.
+- Integrity check.
+- Decryption.
+- View or download.
+- Masked copy creation.
+- Sharing.
+- Restore requested and executed.
+- Retention change.
+- Deletion or permission change.
+- Key change.
+- Connector or sanitization rule change.
+- Errors and exceptions.
 
-Không phải mọi nền tảng tự ghi mọi sự kiện. Cần xác định nguồn và kiểm thử từng khả năng theo phạm vi cần quản lý.
+Not every platform logs every event automatically. Identify sources and test each capability within governed scope.
 
-### 15.2. Sự kiện chuẩn hóa minh họa
+### 15.2. Illustrative normalized event
 
 ~~~json
 {
@@ -834,204 +834,204 @@ Không phải mọi nền tảng tự ghi mọi sự kiện. Cần xác định 
 }
 ~~~
 
-Đây là schema nghiệp vụ đề xuất, không phải log nguyên bản của một sản phẩm. Không lưu secret hoặc nội dung cấu hình đầy đủ vào sự kiện này.
+This is a proposed business schema, not a product's native log. Do not place secrets or full configuration content into this event.
 
-### 15.3. Giám sát bất thường
+### 15.3. Anomaly monitoring
 
-Các tín hiệu có ích:
+Useful signals:
 
-- Tải nhiều thiết bị ngoài nhiệm vụ.
-- Giải mã bản rất cũ không có lý do.
-- Tạo link chia sẻ ngoài quy trình.
-- Export tới đích mới.
-- Connector lấy phạm vi rộng hơn cấu hình chuẩn.
-- Backup không được mã hóa theo yêu cầu.
-- Không có bản mới sau thay đổi quan trọng.
-- Thay retention hoặc key bất thường.
-- Restore ngoài cửa sổ.
-- Sanitization lỗi hoặc bị bỏ qua.
-- Đích log không nhận sự kiện.
+- Downloading many devices outside task scope.
+- Decrypting very old copies without reason.
+- Generating sharing links outside workflows.
+- Exporting to new destinations.
+- Connectors pulling broader scope than standard configuration.
+- Backups lacking required encryption.
+- Missing new copies after critical changes.
+- Unusual retention or key modifications.
+- Restores outside windows.
+- Sanitization errors or bypasses.
+- Log destinations failing to receive events.
 
-Một tín hiệu không tự chứng minh hành vi xấu. Cần đối chiếu công việc, principal và trạng thái hệ thống.
+A signal does not by itself prove malicious behavior. Reconcile task, principal, and system state.
 
-## 16. Tránh phụ thuộc vòng trong phục hồi
+## 16. Avoiding circular dependencies in recovery
 
-### 16.1. Ví dụ vòng phụ thuộc
+### 16.1. Circular dependency example
 
 ~~~text
-Muốn lấy backup -> cần vào vault
-Muốn vào vault -> cần đi qua VPN
-Muốn VPN hoạt động -> cần restore cấu hình firewall
-Muốn restore -> cần lấy backup và khóa
+To get backup -> need vault access
+To reach vault -> need VPN
+For VPN to work -> need to restore firewall config
+To restore -> need backup and keys
 ~~~
 
-Mọi thành phần đều có thể được bảo vệ riêng nhưng recovery vẫn thất bại do phụ thuộc vòng.
+Every component may be individually protected yet recovery still fails due to circular dependency.
 
-### 16.2. Phương án khẩn cấp có kiểm soát
+### 16.2. Controlled emergency plan
 
-Cần xác định:
+Define:
 
-- Cách lấy artifact khi đường mạng chính mất.
-- Cách dùng khóa khi dịch vụ danh tính chính không sẵn sàng.
-- Người chịu trách nhiệm.
-- Phạm vi quyền tạm.
-- Cách lưu bằng chứng.
-- Cách kết thúc ngoại lệ.
-- Bản sao nào đã được kiểm tra gần nhất.
+- How to retrieve artifacts when primary network paths fail.
+- How to use keys when primary identity services are unavailable.
+- Accountable owners.
+- Temporary privilege scope.
+- How to preserve evidence.
+- How to close exceptions.
+- Which copy was most recently verified.
 
-Không giải quyết bằng cách để plaintext backup và password ở một thư mục chung không có giám sát.
+Do not solve this by placing plaintext backups and passwords in an unmonitored shared folder.
 
-### 16.3. Diễn tập theo kịch bản thực tế
+### 16.3. Drills using realistic scenarios
 
-Có thể kiểm thử trong môi trường phù hợp:
+Test in appropriate environments:
 
-- Mất manager.
-- Mất kho chính.
-- Mất đường mạng chính.
-- Phải thay thiết bị.
-- Khóa đã rotation.
-- Mất một thành phần AAA.
-- Cần phục hồi từ bản cũ.
-- Một artifact không còn dùng được.
+- Loss of manager.
+- Loss of primary repository.
+- Loss of primary network path.
+- Hardware replacement required.
+- Keys already rotated.
+- Loss of an AAA component.
+- Recovery needed from an older copy.
+- An artifact becomes unusable.
 
-Mục tiêu là biết phần nào đã chứng minh hoạt động và phần nào còn phụ thuộc, không chỉ hoàn thành checklist trên giấy.
+The goal is knowing what is proven to work and where dependencies remain, not merely ticking a paper checklist.
 
-## 17. Bài thực hành: tách backup phục hồi và bản hỗ trợ
+## 17. Hands-on exercise: separating recovery backups from support copies
 
-### 17.1. Bối cảnh
+### 17.1. Context
 
-Nhóm mạng lưu backup của nhiều firewall trong một thư mục dùng chung. Kỹ sư có quyền tải toàn bộ để mở ticket hỗ trợ.
+The network team stores backups of multiple firewalls in a shared folder. Engineers have permission to download everything to open support tickets.
 
-Tình trạng hiện tại:
+Current state:
 
-- Một số bản có password mask, một số không.
-- Tên tệp không ghi nguồn running hay candidate.
-- Password giải mã được để trong cùng thư mục.
-- Pipeline có quyền ghi đè và xóa mọi bản.
-- Chưa từng restore trên thiết bị thay thế.
-- Không biết backup cũ có tài khoản đã bị thu hồi hay không.
+- Some copies have password masking, others do not.
+- Filenames do not indicate running vs. candidate origin.
+- Decryption passwords sit in the same folder.
+- Pipelines have rights to overwrite and delete any copy.
+- Never restored onto replacement hardware.
+- Unknown whether old backups contain revoked accounts.
 
-### 17.2. Thiết kế cần nộp
+### 17.2. Deliverables
 
-1. Phân loại artifact và nơi lưu.
-2. Inventory secret và phụ thuộc khóa theo phạm vi.
-3. Ma trận quyền tạo, tải, giải mã, chia sẻ, restore và xóa.
-4. Metadata hoặc manifest.
-5. Quy trình tạo bản đã che.
-6. Grant truy cập theo công việc.
-7. Runbook phục hồi trong vùng cô lập.
-8. Đối soát quyền và credential sau restore.
-9. Kế hoạch audit và phát hiện lỗi pipeline.
-10. Kịch bản backup bị lộ.
-11. Phương án khẩn cấp không có phụ thuộc vòng.
-12. Kiểm thử trên bản lịch sử và thiết bị thay thế phù hợp.
+1. Classification of artifacts and storage locations.
+2. Inventory of secrets and key dependencies by scope.
+3. Permission matrix for create, download, decrypt, share, restore, and delete.
+4. Metadata or manifest schema.
+5. Workflow to create masked copies.
+6. Task-based access grants.
+7. Recovery runbook inside an isolated zone.
+8. Post-restore reconciliation of privileges and credentials.
+9. Audit and pipeline error-detection plan.
+10. Exposed backup incident scenario.
+11. Emergency plan free of circular dependencies.
+12. Tests on historical copies and appropriate replacement hardware.
 
-### 17.3. Câu hỏi phải trả lời
+### 17.3. Mandatory questions
 
-- Người cần gửi ticket có thật sự cần plaintext backup phục hồi không?
-- Ai có thể đồng thời tải artifact và dùng khóa?
-- Connector có cần quyền xóa lịch sử không?
-- Nếu tệp mới nhất là candidate sai, chọn bản phục hồi bằng cách nào?
-- Nếu password mask đã thay secret, đâu là bản khôi phục thực sự?
-- Nếu key version cũ không còn, artifact nào bị ảnh hưởng?
-- Nếu restore đưa lại admin cũ, thành phần nào phát hiện trước khi nối production?
-- Nếu backup bị tải ra ngoài, thu hồi link còn bảo đảm gì?
+- Does someone filing a support ticket actually need the plaintext recovery backup?
+- Who can simultaneously download artifacts and use keys?
+- Does the collector need permission to delete history?
+- If the latest file is a broken candidate, how is a recovery copy selected?
+- If password masking replaced secrets, where is the real recovery copy?
+- If an old key version is gone, which artifacts are impacted?
+- If a restore reintroduces old admins, which component catches it before production connection?
+- If a backup is downloaded externally, what does expiring a link actually guarantee?
 
-Bài đạt khi quyền truy cập và khả năng phục hồi cùng được chứng minh, không phải hy sinh một phía để làm phía kia đơn giản.
+A solution passes when both access control and recoverability are demonstrated, rather than sacrificing one to simplify the other.
 
-## 18. Ma trận kiểm thử nghiệm thu
+## 18. Acceptance test matrix
 
-| Phép thử | Điều cần chứng minh |
-| --- | --- |
-| Job export đúng thiết bị | Artifact và metadata khớp nguồn được phép |
-| Yêu cầu ngoài miền quản trị | Bị giới hạn theo mô hình quyền |
-| Collector thử xóa lịch sử | Bị hạn chế theo thiết kế |
-| Người chỉ có metadata thử tải nội dung | Không vượt quyền |
-| Người tải ciphertext thử giải mã không có grant | Không dùng được đường giải mã được kiểm soát |
-| Bản chia sẻ chứa secret giả ở nhiều vị trí | Sanitization xử lý đúng hoặc báo không đạt |
-| Bản masked được chọn để recovery | Phát hiện loại artifact không đáp ứng yêu cầu |
-| Giải mã bản cũ sau rotation | Có khả năng phục hồi đúng phạm vi retention |
-| Restore trên đích thay thế lab | Xác minh key, phiên bản và thành phần ngoài tệp |
-| Restore cấu hình có admin cũ trong lab | Đối soát trước khi cho nối môi trường đích |
-| Manifest hoặc artifact bị thay | Cơ chế toàn vẹn phát hiện theo phạm vi |
-| Pipeline tạo tệp rỗng hoặc một phần | Không báo backup verified |
-| Kho chính hoặc vault mất trong diễn tập | Quy trình khẩn cấp hoạt động đúng ranh giới |
-| Hết grant hoặc link | Chặn truy cập tiếp theo thiết kế, không báo đã thu hồi bản sao |
-| Truy cập và export bất thường | Có nguồn audit và quy trình đánh giá |
-| Thay retention hoặc key | Có kiểm soát và đánh giá artifact phụ thuộc |
-| Manager hoặc HA tự đồng bộ sau restore | Xác minh không ghi đè trạng thái ngoài ý định |
+| Test | What must be proved |
+|---|---|
+| Export job for exact device | Artifact and metadata match authorized source |
+| Request outside admin domain | Restricted per permission model |
+| Collector attempts to delete history | Restricted per design |
+| User with metadata-only access tries downloading content | Cannot escalate privileges |
+| User downloading ciphertext tries decrypting without grant | Cannot use controlled decryption path |
+| Sharing copy contains synthetic secrets in multiple locations | Sanitization handles them or reports failure |
+| Masked copy selected for recovery | Artifact type flagged insufficient for requirement |
+| Decrypting old copy after rotation | Recoverable across retention scope |
+| Restore on lab replacement target | Verifies keys, version, and out-of-file components |
+| Restore config holding old admin in lab | Reconciled before target environment connection |
+| Manifest or artifact modified | Integrity mechanism detects within scope |
+| Pipeline creates empty or partial file | Not reported `backup verified` |
+| Primary repository or vault lost in drill | Emergency workflow operates within boundaries |
+| Grant or link expires | Blocks subsequent access as designed, does not claim downloaded copies recalled |
+| Anomalous access and export | Audit source and review workflow exist |
+| Retention or key modified | Controlled with dependent artifact assessment |
+| Manager or HA auto-syncs post-restore | Verified not to overwrite state unintentionally |
 
-Các phép thử dùng môi trường và dữ liệu được phép. Không tạo lộ secret thật chỉ để kiểm tra phát hiện.
+Tests use authorized environments and data. Do not leak real secrets merely to test detection.
 
-## 19. Những ngộ nhận cần tránh
+## 19. Misconceptions to avoid
 
-| Ngộ nhận | Cách hiểu đúng |
-| --- | --- |
-| Backup cấu hình chỉ là văn bản vận hành | Có thể chứa secret và thông tin mở đường truy cập |
-| Có chữ ENC hoặc chuỗi khó đọc thì chia sẻ được | Phải hiểu cơ chế bảo vệ và dữ liệu còn lộ |
-| Hash password không nhạy cảm | Vẫn cần bảo vệ theo mô hình đe dọa |
-| Password mask là bản phục hồi đầy đủ | Có thể thiếu hoặc thay giá trị cần thiết |
-| Tệp còn đọc được nghĩa là restore được | Cần khóa, tương thích và kiểm thử |
-| Backup mới nhất chắc là bản tốt nhất | Nó có thể ghi lại trạng thái lỗi hoặc trái phép |
-| Người backup cần đọc và xóa mọi bản | Tách quyền theo nhiệm vụ thực tế |
-| Có quyền tải thì có quyền restore | Restore là một quyết định ghi cấu hình riêng |
-| Hết link là bản đã tải mất hiệu lực | Không thu hồi dữ liệu đã sao chép |
-| Đổi password admin giải quyết toàn bộ backup bị lộ | Có thể còn nhiều secret và hệ thống liên quan |
-| Xóa khóa là cách xử lý đơn giản | Có thể phá recovery mà không thu hồi plaintext đã lộ |
-| Restore thành công là đã an toàn | Phải đối soát quyền, credential, trust và policy hiện tại |
+| Misconception | Accurate understanding |
+|---|---|
+| Config backups are just operational text | May contain secrets and access-enabling details |
+| Seeing ENC or unreadable strings means shareable | Must understand protection mechanism and remaining exposure |
+| Password hashes are non-sensitive | Still require protection per threat model |
+| Masked password copy is a full recovery backup | May lack or overwrite required values |
+| Readable file means restorable | Requires keys, compatibility, and testing |
+| Latest backup must be the best copy | It may capture faulty or unauthorized state |
+| Backup operator needs read and delete over all copies | Separate privileges by real tasks |
+| Download rights imply restore rights | Restore is a separate config-writing decision |
+| Link expiration invalidates downloaded copies | Does not revoke already-copied data |
+| Changing admin password solves an entire exposed backup | Many other secrets and systems may remain involved |
+| Deleting keys is a simple fix | Can break recovery without recalling leaked plaintext |
+| Successful restore means safe | Must reconcile current privileges, credentials, trust, and policies |
 
-## 20. Chỉ số duy trì kiểm soát
+## 20. Control maintenance metrics
 
-Các chỉ số có ích:
+Useful metrics:
 
-- Tỷ lệ thiết bị có backup đúng phạm vi và owner.
-- Tỷ lệ artifact phân biệt được nguồn và loại.
-- Tỷ lệ backup đáp ứng cơ chế bảo vệ đã xác nhận.
-- Tỷ lệ bản lịch sử còn giải mã và phục hồi được.
-- Thời gian từ thay đổi quan trọng tới backup được kiểm tra.
-- Số principal có đồng thời quyền đọc plaintext và quản trị kho.
-- Số đường chia sẻ ngoài quy trình.
-- Tỷ lệ bản hỗ trợ đã qua sanitization.
-- Số cleanup hoặc retention exception chưa xử lý.
-- Kết quả diễn tập thiết bị thay thế.
-- Tỷ lệ restore có đối soát danh tính và secret.
-- Thời gian truy xuất artifact trong kịch bản mất hệ thống chính.
-- Số phát hiện secret trong log, runner hoặc ticket.
+- Percentage of devices with backups of accurate scope and owner.
+- Percentage of artifacts distinguishing origin and type.
+- Percentage of backups meeting confirmed protection mechanisms.
+- Percentage of historical copies still decryptable and recoverable.
+- Time from critical change to verified backup.
+- Number of principals holding both plaintext read and repository admin rights.
+- Number of out-of-workflow sharing paths.
+- Percentage of support copies processed through sanitization.
+- Number of unresolved cleanup or retention exceptions.
+- Replacement-hardware drill outcomes.
+- Percentage of restores with identity and secret reconciliation.
+- Artifact retrieval time under primary-system outage scenarios.
+- Count of secrets discovered in logs, runners, or tickets.
 
-Không dùng số tệp backup làm thước đo duy nhất. Nhiều bản không có khóa, sai loại hoặc chưa từng phục hồi có thể không đáp ứng mục tiêu vận hành.
+Do not use backup file count as the sole metric. Many copies lacking keys, of the wrong type, or never tested for restore may fail operational objectives.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-**Vì sao quyền đọc backup được coi là quyền đặc biệt?**
+**Why is backup read access considered a privileged permission?**
 
-Vì nó có thể cho thấy topology, policy và dữ liệu xác thực có giá trị, ngay cả khi người đọc không đăng nhập trực tiếp thiết bị.
+Because it can reveal valuable topology, policies, and authentication data even when the reader never logs directly into the device.
 
-**Bản đã che secret có thể dùng thay bản phục hồi không?**
+**Can a secret-masked copy replace a recovery backup?**
 
-Chỉ khi đã xác nhận nó đáp ứng đúng mục tiêu và có cách cung cấp phần bị thiếu. Không mặc định tương đương.
+Only if confirmed to meet the exact goal with a way to supply missing pieces. Never assume equivalence by default.
 
-**Mã hóa tại kho có ngăn mọi người được cấp quyền đọc lấy plaintext không?**
+**Does repository encryption stop anyone with read rights from getting plaintext?**
 
-Không tự bảo đảm. Cần biết lớp nào giải mã và ai có quyền dùng nó.
+Not automatically. You must know which layer decrypts and who is allowed to use it.
 
-**Hash artifact có chứng minh bản đó an toàn để restore không?**
+**Does an artifact hash prove a copy is safe to restore?**
 
-Không. Nó hỗ trợ đối chiếu nội dung; nguồn gốc, tính đúng và khả năng phục hồi cần kiểm tra khác.
+No. It helps check content consistency; provenance, correctness, and recoverability require other checks.
 
-**Vì sao phải giữ key version theo vòng đời backup?**
+**Why retain key versions across the backup lifecycle?**
 
-Vì một bản cũ có thể phụ thuộc khóa cũ. Nếu mất khóa, việc giữ tệp không còn đủ cho recovery.
+Because older copies may depend on older keys. Losing the key renders keeping the file insufficient for recovery.
 
-**Hết hạn quyền truy cập có xóa được bản đã tải không?**
+**Does access expiration delete already-downloaded copies?**
 
-Không tự làm được. Đây là lý do cần hạn chế việc đưa plaintext ra ngoài ranh giới kiểm soát.
+Not automatically. That is why minimizing plaintext leaving controlled boundaries matters.
 
-**Vì sao restore cần đối soát tài khoản và audit?**
+**Why does restore require reconciling accounts and audit?**
 
-Vì bản lịch sử có thể đưa lại quyền, credential hoặc cấu hình giám sát đã không còn phù hợp.
+Because historical copies can reintroduce privileges, credentials, or monitoring settings that are no longer appropriate.
 
-**Backup thành công có phải recovery thành công không?**
+**Does backup success equal recovery success?**
 
-Không. Phải xác minh các mức từ artifact, khóa và tương thích tới khôi phục chức năng trong phạm vi đã thử.
+No. Verify tiers from artifact, keys, and compatibility through functional restoration within tested scope.
 
-Configuration backup access cần được quản lý như quyền tiếp cận cả thông tin lẫn khả năng khôi phục đặc quyền. Phân loại đúng artifact, tách quyền sử dụng, bảo vệ khóa và secret, cùng kiểm thử phục hồi có đối soát giúp Network PAM duy trì đồng thời bảo mật và khả năng vận hành khi xảy ra sự cố.
+Configuration backup access must be governed as access to both sensitive information and privileged recovery capability. Accurate artifact classification, privilege separation, key and secret protection, and reconciled recovery testing enable Network PAM to preserve both security and operability during incidents.

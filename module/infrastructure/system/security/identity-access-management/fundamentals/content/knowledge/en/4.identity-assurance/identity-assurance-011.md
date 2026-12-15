@@ -1,197 +1,197 @@
 # FAL2
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Identity assurance** của nền tảng quản lý danh tính và quyền truy cập (IAM), FAL2 giúp người thiết kế đánh giá độ tin cậy của bước chuyển kết quả xác thực từ nhà cung cấp danh tính sang ứng dụng. Đây là bước nối giữa đăng nhập tập trung, SSO và phiên làm việc tại ứng dụng.
+Within the **Identity assurance** chapter of the identity and access management (IAM) curriculum, FAL2 helps designers evaluate the trustworthiness of transferring authentication outcomes from an identity provider to an application. This is the link connecting centralized login, SSO, and application work sessions.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt bảo đảm liên kết danh tính với bảo đảm xác thực và định danh.
-- Giải thích các yêu cầu chính của FAL2 và ý nghĩa của việc chống chèn assertion.
-- Đọc một luồng OIDC, nhận diện nơi cần ràng buộc giao dịch và chống phát lại.
-- Kết nối kết quả liên kết danh tính với tài khoản nội bộ, phân quyền, thu hồi và kiểm toán.
+- Distinguish federation assurance from authentication assurance and identity assurance.
+- Explain the main requirements of FAL2 and the significance of assertion injection resistance.
+- Read an OIDC flow and identify where transaction binding and replay protection are needed.
+- Connect federation outcomes to internal accounts, authorization, revocation, and auditing.
 
-**Phạm vi phiên bản:** bài sử dụng NIST SP 800-63C-4, bản chính thức tháng 7/2025. Khi đánh giá một hệ thống hoặc tài liệu cũ, cần ghi rõ phiên bản tiêu chuẩn mà tuyên bố FAL2 đang dựa vào. [Trang công bố của NIST](https://csrc.nist.gov/pubs/sp/800/63/C/4/final).
+**Version scope:** this lesson uses NIST SP 800-63C-4, official release July 2025. When evaluating an older system or document, state explicitly which standard version an FAL2 claim relies upon. [NIST publication page](https://csrc.nist.gov/pubs/sp/800/63/C/4/final).
 
-## 1. FAL2 bảo vệ bước nào trong IAM?
+## 1. Which Step in IAM Does FAL2 Protect?
 
-### 1.1. Các bên và thông điệp
+### 1.1. Parties and Messages
 
-Một hệ thống đăng nhập liên kết thường có:
+A federated login system typically includes:
 
-| Thành phần | Vai trò trong ví dụ cổng nhân sự |
+| Component | Role in the HR Portal Example |
 | --- | --- |
-| Người dùng, còn gọi là subscriber | Nhân viên muốn xem hồ sơ của mình |
-| Identity Provider — IdP | Hệ thống danh tính doanh nghiệp xác thực nhân viên |
-| Relying Party — RP | Cổng nhân sự tin kết quả do IdP phát hành |
-| User agent | Trình duyệt chuyển người dùng giữa RP và IdP |
-| Assertion | Thông điệp IdP phát hành để RP xác lập danh tính và ngữ cảnh xác thực |
+| User, also called subscriber | Employee wanting to view their profile |
+| Identity Provider — IdP | Enterprise identity system authenticating the employee |
+| Relying Party — RP | HR portal trusting results issued by the IdP |
+| User agent | Browser moving the user between the RP and IdP |
+| Assertion | Message issued by the IdP for the RP to establish identity and authentication context |
 
-Trong OIDC, ID Token đóng vai trò assertion. Một assertion có thể còn kèm thuộc tính danh tính. RP phải xử lý thông điệp này trước khi tạo phiên đăng nhập tại ứng dụng. [NIST — Common Federation Requirements](https://pages.nist.gov/800-63-4/sp800-63c/Federation/).
+In OIDC, the ID Token acts as the assertion. An assertion may also carry identity attributes. The RP must process this message before creating a login session at the application. [NIST — Common Federation Requirements](https://pages.nist.gov/800-63-4/sp800-63c/Federation/).
 
-Ví dụ, nhân viên Lan mở cổng nhân sự. Cổng chuyển Lan đến IdP; sau khi xác thực, IdP đưa kết quả trở lại cổng. Nếu cổng chỉ nhìn thấy một JWT có chữ ký đúng rồi lập tức tạo phiên, cổng vẫn chưa biết JWT ấy có thuộc giao dịch mà trình duyệt của Lan vừa bắt đầu hay không.
+For example, employee Lan opens the HR portal. The portal redirects Lan to the IdP; after authentication, the IdP sends the result back to the portal. If the portal simply sees a JWT with a valid signature and immediately creates a session, the portal still does not know whether that JWT belongs to the transaction Lan's browser just started.
 
-Câu hỏi cần giải quyết là: **ứng dụng có tiếp nhận đúng kết quả, từ đúng nguồn, dành cho mình, trong đúng lần đăng nhập hay không?**
+The question to solve is: **is the application receiving the exact right result, from the right source, intended for itself, within the exact right login attempt?**
 
-### 1.2. FAL, AAL và IAL là ba trục riêng
+### 1.2. FAL, AAL, and IAL Are Three Separate Axes
 
-| Trục bảo đảm | Câu hỏi chính | Ví dụ quyết định thiết kế |
+| Assurance Axis | Primary Question | Design Decision Example |
 | --- | --- | --- |
-| IAL — Identity Assurance Level | Quá trình chứng minh danh tính đáng tin đến đâu? | Xác minh người đăng ký có đúng là người được khai báo |
-| AAL — Authentication Assurance Level | Quá trình xác thực và việc kiểm soát authenticator mạnh đến đâu? | Chọn cơ chế MFA phù hợp với yêu cầu đăng nhập |
-| FAL — Federation Assurance Level | Việc truyền kết quả xác thực, thuộc tính từ IdP đến RP được bảo vệ đến đâu? | Ngăn ứng dụng nhận kết quả bị chèn hoặc phát lại |
+| IAL — Identity Assurance Level | How trustworthy is the identity proofing process? | Verifying the applicant is indeed the claimed person |
+| AAL — Authentication Assurance Level | How strong are the authentication process and authenticator control? | Selecting an MFA mechanism matching login requirements |
+| FAL — Federation Assurance Level | How well protected is transferring authentication results and attributes from IdP to RP? | Preventing the application from accepting injected or replayed results |
 
-Việc lựa chọn các mức phải dựa trên rủi ro của dịch vụ và nhóm người dùng. Một mức FAL không tự quyết định hai mức còn lại. [NIST — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/).
+Selecting levels must rely on service risk and user population. One FAL level does not determine the other two levels. [NIST — Digital Identity Risk Management](https://pages.nist.gov/800-63-4/sp800-63/dirm/).
 
-Trong ví dụ cổng nhân sự, bật MFA tại IdP giúp xử lý rủi ro xác thực. Cổng vẫn phải tự bảo vệ callback và giao dịch liên kết. Ngược lại, callback được ràng buộc tốt cũng không chứng minh nhân viên đã dùng hai yếu tố xác thực.
+In the HR portal example, enabling MFA at the IdP addresses authentication risk. The portal must still protect its callback and federation transaction itself. Conversely, a well-bound callback does not prove the employee used two authentication factors.
 
-Tương tự, FAL2 không quyết định Lan được đọc hồ sơ của ai. Sau khi xác lập danh tính, ứng dụng còn phải kiểm tra quyền theo tài nguyên và hành động cụ thể.
+Similarly, FAL2 does not decide whose profiles Lan may read. After establishing identity, the application must still check permissions per specific resource and action.
 
-## 2. Các yêu cầu cốt lõi của FAL2
+## 2. Core Requirements of FAL2
 
-FAL2 kế thừa yêu cầu FAL1, gồm ký assertion và kiểm tra chữ ký bằng khóa gắn với IdP mong đợi. Những điểm sau cần được chú ý khi đọc bản 800-63C-4:
+FAL2 inherits FAL1 requirements, including signing assertions and verifying signatures using keys bound to the expected IdP. The following points require attention when reading 800-63C-4:
 
-| Yêu cầu | Ý nghĩa |
+| Requirement | Meaning |
 | --- | --- |
-| Chống chèn assertion mạnh | Không để kết quả của giao dịch khác bị nhận nhầm |
-| RP khởi tạo giao dịch | RP có yêu cầu đang chờ để đối chiếu phản hồi |
-| Một RP cho mỗi assertion | Giới hạn audience và kiểm tra tại RP |
-| Chống phát lại | RP không chấp nhận lại cùng assertion |
-| Định danh liên kết không chứa thông tin cá nhân dạng rõ | Tránh dùng email, tên đăng nhập, mã nhân viên làm định danh liên kết |
-| Thỏa thuận tin cậy có trước giao dịch | Các bên thống nhất trách nhiệm trước khi liên kết |
+| Strong assertion injection protection | Prevents mistakenly accepting results from another transaction |
+| RP-initiated transaction | RP holds a pending request to match responses against |
+| Single RP per assertion | Restricts audience and verifies at the RP |
+| Replay protection | RP does not accept the same assertion again |
+| Federation identifiers contain no plaintext PII | Avoid using email, username, or employee ID as the federation identifier |
+| Pre-established trust agreement | Parties agree on responsibilities prior to the transaction |
 
-Với IdP do cơ quan liên bang Hoa Kỳ vận hành hoặc thuê vận hành, khóa ký dùng ở FAL2 trở lên phải được bảo vệ bằng cơ chế được thẩm định FIPS 140 Level 1 trở lên. [NIST — Federation Assurance Level](https://pages.nist.gov/800-63-4/sp800-63c/fal/).
+For IdPs operated by or on behalf of U.S. federal agencies, signing keys used at FAL2 and above must be protected by mechanisms validated at FIPS 140 Level 1 or higher. [NIST — Federation Assurance Level](https://pages.nist.gov/800-63-4/sp800-63c/fal/).
 
-Bảng này là điểm bắt đầu để học và rà soát thiết kế. Một tuyên bố đáp ứng FAL2 phải xét đầy đủ yêu cầu áp dụng của tiêu chuẩn, giao thức, mô hình triển khai và thỏa thuận tin cậy.
+This table is a starting point for learning and design review. Any claim of FAL2 compliance must consider all applicable requirements of the standard, protocol, deployment model, and trust agreement.
 
-### 2.1. Chữ ký đúng chưa đủ để nhận kết quả đăng nhập
+### 2.1. A Valid Signature Is Not Enough to Accept a Login Result
 
-Giả sử cổng nhân sự và cổng đào tạo cùng tin IdP doanh nghiệp. Một kết quả được ký đúng nhưng phát hành cho cổng đào tạo vẫn có thể đến callback của cổng nhân sự do lỗi tích hợp hoặc hành vi tấn công.
+Suppose the HR portal and training portal both trust the enterprise IdP. A validly signed result issued for the training portal could still reach the HR portal's callback due to integration bugs or attack behavior.
 
-Cổng nhân sự cần trả lời nhiều câu hỏi độc lập:
+The HR portal must answer several independent questions:
 
-1. Ai đã phát hành thông điệp?
-2. Thông điệp có bị thay đổi không?
-3. Thông điệp có dành riêng cho cổng này không?
-4. Nó thuộc yêu cầu đăng nhập nào đang chờ?
-5. Yêu cầu đó có gắn với đúng trình duyệt không?
-6. Kết quả đã được dùng để tạo phiên trước đó chưa?
+1. Who issued the message?
+2. Was the message altered?
+3. Is the message intended exclusively for this portal?
+4. Which pending login request does it belong to?
+5. Is that request bound to the right browser?
+6. Has the result already been used to create a session previously?
 
-Chỉ kiểm tra chữ ký giải quyết được một phần của chuỗi câu hỏi.
+Checking only the signature solves just one part of that chain of questions.
 
-### 2.2. Audience restriction không thay thế phân quyền
+### 2.2. Audience Restriction Does Not Replace Authorization
 
-Trong ví dụ OIDC của bài, RP có `client_id` là `hr-portal`. Hồ sơ tích hợp được thiết kế chỉ chấp nhận audience duy nhất `hr-portal`.
+In this lesson's OIDC example, the RP has `client_id` set to `hr-portal`. The integration profile is designed to accept only the single audience `hr-portal`.
 
-Nếu nhận `aud = "training-portal"`, RP phải từ chối. Nếu nhận danh sách gồm cả `hr-portal` và `training-portal`, thiết kế FAL2 này cũng phải từ chối, dù thư viện OIDC tổng quát có thể hỗ trợ nhiều audience.
+If receiving `aud = "training-portal"`, the RP must reject. If receiving a list containing both `hr-portal` and `training-portal`, this FAL2 design must also reject, even if generic OIDC libraries may support multiple audiences.
 
-Sau khi audience hợp lệ, ứng dụng vẫn chưa có kết luận Lan là quản trị viên. Audience mô tả bên nhận thông điệp; quyền truy cập hồ sơ là quyết định khác.
+Once audience is valid, the application still has no conclusion that Lan is an administrator. Audience describes the message recipient; profile access permissions are a separate decision.
 
-### 2.3. Định danh liên kết và email có vai trò khác nhau
+### 2.3. Federation Identifiers and Emails Have Different Roles
 
-Có thể thiết kế dữ liệu nội bộ như sau:
+Internal data can be modeled as follows:
 
-| Trường | Giá trị minh họa | Cách sử dụng |
+| Field | Illustrative Value | Usage |
 | --- | --- | --- |
-| `issuer` | `https://id.example.test` | Phân biệt nguồn danh tính |
-| `subject` | `p_7f3b28a0` | Định danh opaque trong namespace của nguồn |
-| `internal_user_id` | `user-1042` | Liên kết với tài khoản ứng dụng |
-| `email` | `lan@example.test` | Liên hệ hoặc hiển thị khi được phép |
-| `employment_status` | `active` | Đầu vào chính sách có nguồn và độ mới xác định |
+| `issuer` | `https://id.example.test` | Distinguishes identity source |
+| `subject` | `p_7f3b28a0` | Opaque identifier within the source's namespace |
+| `internal_user_id` | `user-1042` | Links to application account |
+| `email` | `lan@example.test` | Contact or display when permitted |
+| `employment_status` | `active` | Policy input with defined provenance and freshness |
 
-Khóa ánh xạ của thiết kế là cặp `(issuer, subject)`. Email có thể thay đổi khi đổi tên, đổi miền hoặc được cấp lại cho người khác, nên việc tự động nối tài khoản theo email cần được tránh trong ví dụ này.
+The design's mapping key is the pair `(issuer, subject)`. Emails can change upon name changes, domain changes, or reassignment to someone else, so auto-linking accounts by email should be avoided in this example.
 
-Một subject opaque cũng không đương nhiên khiến mọi hoạt động trở nên vô danh. Hệ thống vẫn có thể liên hệ subject với tài khoản nội bộ; vì vậy dữ liệu ánh xạ và log cần được bảo vệ.
+An opaque subject also does not automatically make all activity anonymous. The system can still correlate the subject to an internal account; therefore mapping data and logs must be protected.
 
-## 3. Hiểu đúng thay đổi về mã hóa
+## 3. Understanding the Change Regarding Encryption Correctly
 
-Ở NIST SP 800-63C thuộc bộ 800-63-3, mô tả FAL2 yêu cầu assertion được ký và mã hóa cho RP. Đây là nguồn gốc của cách diễn giải quen thuộc “FAL2 là assertion đã mã hóa”. [NIST SP 800-63C — phiên bản trước](https://pages.nist.gov/800-63-3/sp800-63c.html).
+In NIST SP 800-63C under the 800-63-3 suite, FAL2 descriptions required assertions to be signed and encrypted to the RP. This is the origin of the familiar interpretation "FAL2 means encrypted assertions." [NIST SP 800-63C — previous version](https://pages.nist.gov/800-63-3/sp800-63c.html).
 
-Bản 800-63C-4 đã thay đổi cách định nghĩa: mã hóa không còn là điều kiện phân mức FAL; yêu cầu bảo vệ nội dung phụ thuộc vào việc thông tin cá nhân đi qua bên không được tin cậy và các điều kiện áp dụng khác. Chống chèn assertion trở thành điểm bắt buộc ở FAL2. [NIST — Change Log](https://pages.nist.gov/800-63-4/sp800-63c/changelog/).
+Version 800-63C-4 changed how tiers are defined: encryption is no longer a tier-defining condition of FAL; content protection requirements depend on whether personal information traverses untrusted parties and other applicable conditions. Assertion injection protection became mandatory at FAL2. [NIST — Change Log](https://pages.nist.gov/800-63-4/sp800-63c/changelog/).
 
-Có thể tách các mục đích bảo vệ để phân tích thiết kế:
+Protection purposes can be separated to analyze design:
 
-| Cơ chế | Câu hỏi mà cơ chế giúp trả lời |
+| Mechanism | Question the Mechanism Helps Answer |
 | --- | --- |
-| Chữ ký | Ai phát hành và nội dung có bị sửa không? |
-| Mã hóa nội dung | Bên nào có thể đọc assertion? |
-| Kênh TLS được xác thực | Trao đổi trên kết nối này có được bảo vệ không? |
-| Ràng buộc giao dịch | Kết quả có thuộc đúng lần đăng nhập đang chờ không? |
-| Cơ chế dùng một lần | Kết quả có bị tiếp nhận lần thứ hai không? |
+| Signature | Who issued it and was the content altered? |
+| Content encryption | Which parties can read the assertion? |
+| Authenticated TLS channel | Is the exchange over this connection protected? |
+| Transaction binding | Does the result belong to the exact pending login attempt? |
+| Single-use mechanism | Can the result be accepted a second time? |
 
-Ví dụ, mã hóa ID Token cho cổng nhân sự không tự khiến cổng nhận biết token thuộc tab đăng nhập nào. Ngược lại, nonce đúng cũng không giúp che nội dung của một token bị đưa vào log.
+For example, encrypting an ID Token for the HR portal does not make the portal recognize which login tab the token belongs to. Conversely, a valid nonce does not hide the contents of a token written into logs.
 
-Vì thế, khi nhóm tích hợp nói “đã bật mã hóa nên đạt FAL2”, cần yêu cầu họ chỉ ra cả phiên bản tiêu chuẩn và các cơ chế bảo vệ giao dịch. Khi họ nói “bản mới không bắt buộc mã hóa theo mức FAL nên có thể gửi mọi thuộc tính dạng rõ qua trình duyệt”, cũng cần đánh giá lại đường đi dữ liệu.
+Thus, when an integration team says "encryption is enabled so we meet FAL2," ask them to point out both the standard version and the transaction protection mechanisms. When they say "the new version does not mandate encryption per FAL tier so we can send all attributes in plaintext through the browser," the data path must also be re-evaluated.
 
-## 4. Luồng OIDC minh họa
+## 4. Illustrative OIDC Flow
 
-Ví dụ dưới đây chọn ứng dụng web có backend, OIDC Authorization Code Flow và PKCE với `S256`. Đây là một phương án thiết kế để giải thích các điểm kiểm soát; tên luồng hoặc một vài tùy chọn cấu hình không tự chứng nhận FAL2.
+The example below selects a web application with a backend, OIDC Authorization Code Flow, and PKCE with `S256`. This is a design option to explain control points; flow names or a few config options do not certify FAL2 on their own.
 
-### 4.1. Trình tự xử lý
+### 4.1. Processing Sequence
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
-    participant RP as Cổng nhân sự
-    participant IDP as IdP doanh nghiệp
+    actor U as User
+    participant B as Browser
+    participant RP as HR Portal
+    participant IDP as Enterprise IdP
 
-    U->>B: Mở cổng và chọn đăng nhập
-    B->>RP: Bắt đầu đăng nhập
-    RP->>RP: Lưu giao dịch gắn với trình duyệt
-    RP-->>B: Chuyển đến authorization endpoint
+    U->>B: Open portal and choose sign in
+    B->>RP: Initiate sign in
+    RP->>RP: Store transaction bound to browser
+    RP-->>B: Redirect to authorization endpoint
     B->>IDP: code challenge, state, nonce
-    IDP->>U: Xác thực theo chính sách
-    U->>IDP: Hoàn tất xác thực
-    IDP-->>B: Redirect về callback với code và state
+    IDP->>U: Authenticate per policy
+    U->>IDP: Complete authentication
+    IDP-->>B: Redirect back to callback with code and state
     B->>RP: Callback
-    RP->>RP: Kiểm tra và giành quyền xử lý giao dịch một lần
-    RP->>IDP: Đổi code bằng verifier và xác thực client
-    IDP-->>RP: ID Token và token response
-    RP->>RP: Kiểm tra assertion và chính sách tài khoản
-    RP-->>B: Tạo phiên ứng dụng mới
+    RP->>RP: Validate and atomically claim transaction once
+    RP->>IDP: Exchange code with verifier and client auth
+    IDP-->>RP: ID Token and token response
+    RP->>RP: Validate assertion and account policy
+    RP-->>B: Create new application session
 ```
 
-OIDC quy định việc lấy token qua token endpoint và các kiểm tra ID Token, gồm issuer, audience, thời hạn và nonce khi đã gửi trong yêu cầu. [OpenID Connect Core — Authorization Code Flow](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowAuth).
+OIDC specifies retrieving tokens via the token endpoint and ID Token checks, including issuer, audience, timestamps, and nonce when sent in the request. [OpenID Connect Core — Authorization Code Flow](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowAuth).
 
-Thiết kế ví dụ sử dụng đồng thời ba giá trị riêng biệt:
+The example design uses three distinct values simultaneously:
 
-| Giá trị | Nơi lưu trong ví dụ | Mục đích |
+| Value | Where Stored in Example | Purpose |
 | --- | --- | --- |
-| `state` | Giá trị khó đoán trong giao dịch phía RP | Liên hệ callback với lần bắt đầu đăng nhập |
-| `nonce` | Trong giao dịch RP và yêu cầu gửi IdP | Đối chiếu kết quả xác thực trong ID Token |
-| `code_verifier` | Chỉ ở backend RP | Chứng minh yêu cầu đổi code thuộc lần khởi tạo tương ứng |
+| `state` | Unpredictable value in RP-side transaction | Links callback to login initiation |
+| `nonce` | In RP transaction and request sent to IdP | Matches authentication result inside ID Token |
+| `code_verifier` | Only at RP backend | Proves code exchange request belongs to the corresponding initiation |
 
-PKCE tạo `code_challenge` từ verifier; với `S256`, challenge được tính bằng SHA-256 rồi mã hóa base64url không padding. IdP kiểm tra verifier trước khi trả token. [RFC 7636 — Protocol](https://www.rfc-editor.org/rfc/rfc7636.html#section-4).
+PKCE derives `code_challenge` from the verifier; with `S256`, the challenge is computed via SHA-256 and base64url-encoded without padding. The IdP verifies the verifier before returning tokens. [RFC 7636 — Protocol](https://www.rfc-editor.org/rfc/rfc7636.html#section-4).
 
-RFC 9700 yêu cầu public client dùng PKCE và khuyến nghị PKCE cho confidential client. Các giá trị chống chèn phải riêng cho từng giao dịch và được gắn an toàn với client cùng user agent. RP hỗ trợ nhiều issuer còn cần phòng chống mix-up; redirect URI phải được kiểm tra theo quy tắc chặt chẽ của giao thức. [RFC 9700 — Protecting Redirect-Based Flows](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1).
+RFC 9700 requires public clients to use PKCE and recommends PKCE for confidential clients. Anti-injection values must be unique per transaction and securely bound to the client and user agent. RPs supporting multiple issuers also need mix-up defenses; redirect URIs must be validated per strict protocol rules. [RFC 9700 — Protecting Redirect-Based Flows](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1).
 
-### 4.2. Trạng thái tạm của một lần đăng nhập
+### 4.2. Temporary State of a Login Attempt
 
-Ví dụ một bản ghi logic, không phải dữ liệu để đưa vào URL hay log:
+Example logical record, not data to put into URLs or logs:
 
 ```text
 login_transaction:
-  state_digest: digest-cua-state-ngau-nhien
-  browser_binding: tham-chieu-phien-tam
+  state_digest: digest-of-random-state
+  browser_binding: temporary-session-reference
   expected_issuer: https://id.example.test
   client_id: hr-portal
   redirect_uri: https://hr.example.test/oidc/callback
-  expected_nonce: nonce-ngau-nhien-rieng
-  pkce_verifier: bi-mat-tam-cua-giao-dich
-  expires_at: thoi-diem-het-han
+  expected_nonce: separate-random-nonce
+  pkce_verifier: temporary-transaction-secret
+  expires_at: expiration-timestamp
   status: PENDING
 ```
 
-`browser_binding` phải được kiểm tra qua ngữ cảnh trình duyệt do RP quản lý. Chỉ tìm được một bản ghi có cùng state trong cơ sở dữ liệu chưa đủ nếu RP không kiểm tra bản ghi đó thuộc trình duyệt đang gửi callback.
+`browser_binding` must be verified via a browser context managed by the RP. Finding a database record with a matching state is insufficient if the RP does not verify that record belongs to the browser sending the callback.
 
-Nếu cho phép nhiều tab đăng nhập, mỗi giao dịch cần bản ghi riêng. Lưu một nonce duy nhất trong session rồi liên tục ghi đè có thể làm tab trước thất bại hoặc gây lỗi ghép kết quả.
+If multiple login tabs are permitted, each transaction needs its own record. Storing a single nonce in the session and repeatedly overwriting it can cause the earlier tab to fail or cause result-mixing bugs.
 
-Thời hạn giao dịch, độ lệch đồng hồ và thời gian tồn tại của dữ liệu chống phát lại phải là các cấu hình được thiết kế có chủ đích. Các giá trị đó không nên được suy ra từ số “2” trong tên FAL2.
+Transaction timeouts, clock skew, and retention times of anti-replay data must be deliberately designed configurations. Those values should not be derived from the number "2" in the name FAL2.
 
-### 4.3. Pseudocode kiểm tra callback
+### 4.3. Callback Verification Pseudocode
 
-Đoạn sau minh họa thứ tự và ranh giới trách nhiệm. Các hàm là khái niệm; ứng dụng thực tế cần thư viện giao thức đã được duy trì và cơ chế lưu trữ phù hợp.
+The following illustrates sequence and responsibility boundaries. Functions are conceptual; real applications require maintained protocol libraries and suitable storage mechanisms.
 
 ```text
 handle_callback(request):
@@ -207,14 +207,14 @@ handle_callback(request):
     require(browser_binding_matches(request, tx))
     require(expected_callback_route_matches(request, tx))
 
-    # Phản hồi lỗi cũng phải thuộc một giao dịch hợp lệ.
+    # Error responses must also belong to a valid transaction.
     if request.contains_oidc_error:
         transaction_store.finish_once(tx, FAILED)
         reject_login()
 
     require(request.code exists)
 
-    # Thực hiện nguyên tử: chỉ một callback giành được giao dịch.
+    # Atomic operation: only one callback claims the transaction.
     require(transaction_store.claim_once(tx) == SUCCESS)
 
     try:
@@ -243,7 +243,7 @@ handle_callback(request):
         account = account_store.find(claims.iss, claims.sub)
         require(account exists and account.status == ACTIVE)
 
-        # Hoàn tất dùng một lần trước khi phát phiên cho trình duyệt.
+        # Single-use completion before issuing session to browser.
         require(transaction_store.complete_once(tx) == SUCCESS)
 
         session = session_service.create_fresh_session(account)
@@ -256,16 +256,16 @@ handle_callback(request):
         reject_login_and_require_new_transaction()
 ```
 
-Một số lựa chọn trong pseudocode là chính sách của ví dụ:
+Certain choices in the pseudocode are policy decisions of the example:
 
-- Giao dịch bị lỗi sau khi được claim sẽ không quay lại trạng thái có thể sử dụng. Người dùng bắt đầu lần đăng nhập mới.
-- Nhiều instance RP dùng chung kho trạng thái có phép cập nhật nguyên tử. Hai callback đến hai instance không được đồng thời tạo hai phiên.
-- Account phải tồn tại và hoạt động trước khi tạo phiên. Nếu sản phẩm dùng cấp phát vừa lúc đăng nhập, bước cấp phát cần quy tắc phê duyệt và ánh xạ riêng.
-- Không nhận ID Token tùy ý từ request của trình duyệt để thay cho ID Token vừa nhận từ token endpoint trong luồng đã chọn.
+- A transaction failing after being claimed does not revert to a usable state. The user starts a new login attempt.
+- Multiple RP instances share a state store supporting atomic updates. Two callbacks hitting two instances must not concurrently create two sessions.
+- The account must exist and be active before creating a session. If a product uses just-in-time provisioning, the provisioning step requires separate approval and mapping rules.
+- Do not accept an arbitrary ID Token from a browser request in place of the ID Token just received from the token endpoint in the chosen flow.
 
-Nếu dùng một kho replay riêng theo định danh assertion, cần lưu khóa chống trùng đủ lâu cho toàn bộ cửa sổ mà assertion còn có thể được chấp nhận. TTL ngắn hơn cửa sổ đó có thể khiến cùng kết quả được nhận lại.
+If using a separate replay store keyed by assertion identifier, the deduplication key must be retained across the entire window in which the assertion could still be accepted. A TTL shorter than that window could allow the same result to be accepted again.
 
-### 4.4. Ví dụ payload để đọc hiểu
+### 4.4. Example Payload for Reading Comprehension
 
 ```json
 {
@@ -274,121 +274,121 @@ Nếu dùng một kho replay riêng theo định danh assertion, cần lưu khó
   "aud": "hr-portal",
   "iat": 1900000000,
   "exp": 1900000300,
-  "nonce": "gia-tri-khop-giao-dich-dang-cho",
+  "nonce": "value-matching-pending-transaction",
   "auth_time": 1899999980,
   "acr": "urn:example:authn:employee-mfa"
 }
 ```
 
-Đây chỉ là payload minh họa với mốc thời gian giả định. Nó thiếu lớp chữ ký và không phải token sử dụng được.
+This is merely an illustrative payload with hypothetical timestamps. It lacks the signature layer and is not a usable token.
 
-`acr` trong ví dụ là giá trị do tổ chức tự định nghĩa. Hai bên cần thống nhất nó biểu thị điều gì và RP phải kiểm tra theo chính sách. Việc có chuỗi chứa “mfa” không tự chứng minh đáp ứng AAL2; thêm `"fal": 2` vào JSON cũng không làm một giao dịch đáp ứng FAL2.
+`acr` in the example is an organization-defined value. Both sides must agree on what it denotes and the RP must check it per policy. Having a string containing "mfa" does not by itself prove AAL2 compliance; adding `"fal": 2` to JSON also does not make a transaction satisfy FAL2.
 
-Quy tắc xác minh ID Token phải do thư viện và hồ sơ tích hợp thực hiện, không dừng ở việc giải mã base64 rồi đọc payload. [OpenID Connect Core — ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
+ID Token validation rules must be performed by libraries and integration profiles, not stopping at base64-decoding and reading the payload. [OpenID Connect Core — ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
 
-## 5. Vì sao chống chèn khác với chống phát lại?
+## 5. Why Does Injection Protection Differ from Replay Protection?
 
-NIST mô tả assertion injection là việc ép RP tiếp nhận assertion hoặc tham chiếu assertion để tạo ngữ cảnh danh tính sai. Các biện pháp có thể gồm trình bày qua back channel, nonce, xác thực RP và theo dõi trạng thái liên tục của giao dịch. [NIST — Protection From Assertion Injection Attacks](https://pages.nist.gov/800-63-4/sp800-63c/Federation/#protection-from-assertion-injection-attacks).
+NIST describes assertion injection as forcing an RP to accept an assertion or assertion reference to establish a wrong identity context. Countermeasures may include back-channel presentation, nonces, RP authentication, and continuous transaction state tracking. [NIST — Protection From Assertion Injection Attacks](https://pages.nist.gov/800-63-4/sp800-63c/Federation/#protection-from-assertion-injection-attacks).
 
-### 5.1. Hai tình huống khác nhau
+### 5.1. Two Different Scenarios
 
-**Tình huống chèn:** Lan chưa từng dùng token T. Kẻ tấn công lấy T từ một giao dịch khác rồi tìm cách khiến trình duyệt của Lan gửi nó vào callback. Token chưa bị phát lại nhưng vẫn không thuộc lần đăng nhập của Lan.
+**Injection scenario:** Lan has never used token T. An attacker extracts T from another transaction and tricks Lan's browser into submitting it to the callback. The token has not been replayed yet, yet it still does not belong to Lan's login attempt.
 
-**Tình huống phát lại:** một callback hợp lệ đã tạo phiên. Do refresh trang, proxy gửi lại hoặc hành vi tấn công, cùng kết quả đến lần nữa. RP phải từ chối việc dùng lại để tạo một phiên đăng nhập mới.
+**Replay scenario:** a valid callback created a session. Due to page refresh, proxy retry, or attack behavior, the same result arrives again. The RP must reject reuse to create a new login session.
 
-Một cơ chế chỉ lưu “token đã thấy” có thể chặn tình huống thứ hai nhưng vẫn chấp nhận lần đầu tiên của token bị chèn. Một cơ chế chỉ kiểm tra “đúng state” nhưng cho state được dùng nhiều lần cũng chưa xử lý đầy đủ tình huống thứ hai.
+A mechanism storing only "seen tokens" can block the second scenario while still accepting the first arrival of an injected token. A mechanism checking only "valid state" while letting state be reused multiple times also fails to fully handle the second scenario.
 
-### 5.2. Các phép thử thiết kế cho ví dụ
+### 5.2. Suggested Design Tests for the Example
 
-Đây là các tình huống kiểm thử tích hợp được đề xuất cho ứng dụng minh họa, không phải kết quả kiểm thử một hệ thống đang chạy.
+These are integration test cases suggested for the illustrative application, not test results of a running system.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Callback không có giao dịch đang chờ | Từ chối, không tạo session |
-| State của giao dịch A gửi bằng trình duyệt B | Từ chối do không khớp browser binding |
-| Code của giao dịch A đi cùng trạng thái giao dịch B | Không hoàn tất đăng nhập |
-| Nonce trong ID Token khác nonce đã lưu | Từ chối |
-| Token cho RP khác | Từ chối |
-| Token có hai audience dù một audience đúng | Từ chối trong hồ sơ FAL2 của ví dụ |
-| Callback giống nhau đến đồng thời hai instance | Tối đa một lần được xử lý thành công |
-| Chữ ký đúng nhưng token hết hạn | Từ chối |
-| Token từ issuer ngoài cấu hình tin cậy | Từ chối |
-| Tài khoản nội bộ đã bị khóa | Không tạo phiên dù assertion hợp lệ |
+| Callback with no pending transaction | Reject, do not create session |
+| State from transaction A sent via browser B | Reject due to browser binding mismatch |
+| Code from transaction A paired with state from transaction B | Do not complete login |
+| Nonce in ID Token differs from stored nonce | Reject |
+| Token for a different RP | Reject |
+| Token with two audiences even though one matches | Reject in the example's FAL2 profile |
+| Identical callback arrives concurrently at two instances | At most one processed successfully |
+| Valid signature but expired token | Reject |
+| Token from an issuer outside trusted configuration | Reject |
+| Internal account disabled | Do not create session even with valid assertion |
 
-Ví dụ phép thử đồng thời giúp phát hiện một lỗi thường khó thấy khi thử thủ công: hai request cùng đọc trạng thái PENDING, cùng kiểm tra thành công rồi cùng ghi COMPLETED. Phép đọc và đổi trạng thái cần được kết hợp thành thao tác nguyên tử.
+The concurrency test example helps catch a bug rarely seen in manual testing: two requests both read PENDING status, both validate successfully, and both write COMPLETED. Reading and transitioning state must be combined into an atomic operation.
 
-## 6. Thỏa thuận tin cậy và vận hành
+## 6. Trust Agreements and Operations
 
-Trong cổng nhân sự minh họa, nhóm IAM và nhóm ứng dụng nên có một hồ sơ tích hợp cụ thể để trả lời:
+In the illustrative HR portal, the IAM team and application team should maintain a concrete integration profile answering:
 
-- Issuer nào được tin cậy và ai có quyền phê duyệt thêm issuer?
-- RP nào được đăng ký, redirect URI nào được phép sử dụng?
-- Nguồn metadata và khóa xác minh được xác thực bằng cách nào?
-- Những ngữ cảnh xác thực nào được chấp nhận cho từng nhóm thao tác?
-- Thuộc tính nào được phát hành, dùng vào mục đích gì và giữ bao lâu?
-- Khi khóa bị lộ, IdP ngừng hoạt động hoặc nhân viên nghỉ việc, bên nào xử lý?
-- Dấu vết nào giúp liên hệ sự kiện IdP với giao dịch RP mà không ghi credential?
+- Which issuers are trusted and who has authority to approve adding issuers?
+- Which RPs are registered, and which redirect URIs are permitted?
+- How are metadata sources and verification keys authenticated?
+- Which authentication contexts are accepted for each operation group?
+- Which attributes are issued, for what purpose, and how long are they retained?
+- When keys are compromised, the IdP goes down, or an employee leaves, who handles it?
+- What audit trail links IdP events to RP transactions without logging credentials?
 
-Ví dụ quy trình thay khóa: nhóm IdP công bố khóa mới qua nguồn đã được tin cậy; RP cập nhật theo chính sách cache và khoảng chuyển tiếp đã thống nhất. Khi gặp `kid` chưa biết, RP không được tùy ý lấy khóa từ URL do token cung cấp rồi tin khóa đó.
+Key rotation workflow example: the IdP team publishes new keys via an already trusted source; the RP updates per cache policy and agreed transition windows. Upon encountering an unknown `kid`, the RP must not arbitrarily fetch keys from a token-supplied URL and trust them.
 
-Ví dụ xử lý sự cố: nếu khóa ký bị lộ, việc xoay khóa cần đi cùng đánh giá các phiên đã tạo từ assertion bị ảnh hưởng. Chặn đăng nhập mới không tự làm mất hiệu lực mọi phiên ứng dụng cũ.
+Incident handling example: if a signing key is compromised, key rotation must accompany evaluating sessions created from affected assertions. Blocking new logins does not automatically invalidate all older application sessions.
 
-Các câu hỏi này giúp biến tuyên bố “IdP hỗ trợ SSO” thành trách nhiệm vận hành có thể kiểm tra. Chi tiết cách phê duyệt, thời hạn và phân công là lựa chọn của tổ chức, không được suy diễn từ tên sản phẩm.
+These questions turn the claim "IdP supports SSO" into verifiable operational responsibilities. Details of approval, durations, and assignments are organizational choices, not inferred from product names.
 
-## 7. FAL2 liên hệ thế nào với phiên và quyền truy cập?
+## 7. How Does FAL2 Relate to Sessions and Access Permissions?
 
-### 7.1. Tạo phiên tại RP là một bước chuyển trách nhiệm
+### 7.1. Creating a Session at the RP Is a Responsibility Handoff
 
-Sau khi xác minh kết quả liên kết, RP tạo phiên riêng. Trong thiết kế cổng nhân sự, phiên đó nên có định danh mới, cookie được bảo vệ phù hợp và cơ chế hết hạn theo chính sách.
+After verifying the federation result, the RP creates its own session. In the HR portal design, that session should have a fresh identifier, appropriately protected cookies, and policy-driven expiration mechanisms.
 
-Thời hạn ID Token và thời hạn session phải được xem là hai giá trị khác nhau. Nếu assertion chỉ có giá trị vài phút nhưng cổng tạo phiên tám giờ, việc token hết hạn không tự đăng xuất phiên tám giờ đó.
+ID Token lifetime and session lifetime must be treated as two different values. If an assertion is only valid for a few minutes yet the portal creates an eight-hour session, token expiration does not log out that eight-hour session.
 
-Vì vậy nhóm phát triển cần xác định thời điểm nào phải xác thực lại, khi nào phải kiểm tra trạng thái tài khoản mới và khi nào cần thu hồi phiên.
+Therefore, the development team must determine when reauthentication is required, when fresh account status checks are needed, and when sessions must be revoked.
 
-### 7.2. RBAC, ABAC và nguyên tắc ít quyền nhất
+### 7.2. RBAC, ABAC, and the Principle of Least Privilege
 
-Giả sử Lan có vai trò nhân viên. Cổng có thể áp dụng:
+Suppose Lan has an employee role. The portal can apply:
 
 ```text
-Cho phép xem hồ sơ khi:
-    tài khoản đang hoạt động
-    AND hồ sơ thuộc Lan
-    AND phiên còn hợp lệ
+Allow viewing profile when:
+    account is active
+    AND profile belongs to Lan
+    AND session is valid
 
-Cho phép quản lý chỉnh sửa hồ sơ cấp dưới khi:
-    có vai trò HR_MANAGER
-    AND thuộc đơn vị được phân công
-    AND hành động nằm trong phạm vi được cấp
-    AND thỏa điều kiện xác thực bổ sung nếu chính sách yêu cầu
+Allow manager to edit subordinate profiles when:
+    holds HR_MANAGER role
+    AND belongs to assigned unit
+    AND action is within granted scope
+    AND satisfies additional auth conditions if policy requires
 ```
 
-Kết quả liên kết cung cấp đầu vào danh tính cho quyết định này. Ứng dụng cần kiểm tra quyền trên từng thao tác, tránh mặc định rằng người đăng nhập qua SSO có quyền rộng.
+The federation result supplies the identity input for this decision. The application must enforce permissions per operation, avoiding assuming anyone logged in via SSO holds broad permissions.
 
-Nếu IdP gửi group hoặc role, RP phải biết nguồn đó có thẩm quyền cấp quyền nào. Không nên tự động coi mọi chuỗi `admin` từ mọi issuer là quyền quản trị ứng dụng.
+If the IdP sends groups or roles, the RP must know which permissions that source has authority to grant. One should not automatically treat every `admin` string from every issuer as application admin permissions.
 
-### 7.3. Cấp phát, thu hồi và đặc quyền
+### 7.3. Provisioning, Revocation, and Privileges
 
-Một ví dụ vòng đời đầy đủ:
+An example complete lifecycle:
 
-1. Nhân sự được tuyển dụng và cấp tài khoản theo quy trình của tổ chức.
-2. RP ánh xạ danh tính liên kết với tài khoản nội bộ đúng người.
-3. Quyền được cấp theo công việc và được rà soát khi chuyển bộ phận.
-4. Tài khoản bị vô hiệu hóa khi nghỉ việc; phiên và token liên quan được xử lý theo chính sách.
-5. Nhật ký ghi lại sự kiện thay đổi quyền và các lần đăng nhập bị từ chối.
+1. HR hires staff and provisions an account per organizational processes.
+2. RP maps the federated identity to the right person's internal account.
+3. Permissions are granted per job duty and reviewed when transferring departments.
+4. Account is disabled upon termination; related sessions and tokens are handled per policy.
+5. Logs record permission change events and rejected login attempts.
 
-Trong bước 4, vô hiệu hóa ở IdP có thể ngăn đăng nhập mới nhưng RP vẫn cần cơ chế xử lý phiên đã tồn tại. Đây là lý do một thiết kế liên kết tốt phải được đặt trong vòng đời IAM.
+In step 4, disabling at the IdP blocks new logins, yet the RP still needs mechanisms to handle existing sessions. This is why good federation design must sit inside the broader IAM lifecycle.
 
-Đối với tài khoản đặc quyền, có thể cần xác thực bổ sung, phê duyệt hoặc cơ chế bảo đảm cao hơn theo đánh giá rủi ro. Việc đã dùng FAL2 không tự đáp ứng toàn bộ yêu cầu quản lý đặc quyền.
+For privileged accounts, additional authentication, approvals, or higher assurance mechanisms may be required per risk assessment. Having used FAL2 does not automatically satisfy all privileged access management requirements.
 
-### 7.4. Giới hạn với danh tính workload
+### 7.4. Limits Regarding Workload Identities
 
-Ví dụ trong bài là liên kết danh tính người dùng. Một dịch vụ gọi dịch vụ khác bằng OAuth client credentials không có cùng ngữ cảnh trình duyệt và người dùng.
+The example in this lesson is user identity federation. One service calling another via OAuth client credentials does not share the same browser and user context.
 
-Không nên gắn nhãn FAL2 cho mọi luồng máy với máy chỉ vì cùng sử dụng JWT, OAuth hoặc cùng IdP. Danh tính workload cần được phân tích riêng về chủ thể, credential, audience, quyền, thời hạn và luân chuyển khóa.
+Do not assign FAL2 to every machine-to-machine flow simply because they also use JWT, OAuth, or the same IdP. Workload identities require separate analysis of subjects, credentials, audiences, permissions, lifetimes, and key rotation.
 
-## 8. Nhật ký và bằng chứng cần giữ
+## 8. Logs and Evidence to Retain
 
-Để điều tra lỗi mà vẫn hạn chế lộ dữ liệu, có thể thiết kế sự kiện như sau:
+To investigate failures while limiting data exposure, events can be structured as:
 
 ```text
 event: federation_login_rejected
@@ -396,33 +396,32 @@ transaction_id: login-82c1
 rp_id: hr-portal
 expected_issuer_id: corporate-idp
 reason: NONCE_MISMATCH
-occurred_at: thoi-diem-su-kien
+occurred_at: event-timestamp
 ```
 
-Không đưa ID Token, access token, refresh token, authorization code, PKCE verifier hay cookie phiên vào sự kiện này. Tham chiếu tài khoản nội bộ chỉ nên được thêm khi đã xác định đáng tin và thực sự cần cho mục đích kiểm toán.
+Do not put ID Tokens, access tokens, refresh tokens, authorization codes, PKCE verifiers, or session cookies into this event. Internal account references should only be added once verified trustworthy and genuinely needed for audit purposes.
 
-Trong ví dụ, các bằng chứng hữu ích gồm cấu hình issuer và audience đã được phê duyệt, mô tả phép cập nhật nguyên tử chống dùng lại, kết quả thử các tình huống từ chối và quy trình xử lý khóa bị lộ.
+In the example, useful evidence includes approved issuer and audience configurations, descriptions of atomic anti-reuse updates, rejection test results, and compromised-key handling procedures.
 
-Một dashboard chỉ ghi “SSO thành công” khó giúp xác định vì sao callback lạ bị chấp nhận. Mã lý do từ chối rõ ràng và transaction ID hỗ trợ tìm nguyên nhân mà không cần sao chép token vào log.
+A dashboard showing only "SSO succeeded" rarely helps identify why a strange callback was accepted. Clear rejection reason codes and transaction IDs aid root-cause tracing without copying tokens into logs.
 
-## 9. Những cách hiểu cần sửa
+## 9. Misconceptions to Correct
 
-| Cách hiểu | Điều cần kiểm tra lại |
+| Misconception | What to Re-Check |
 | --- | --- |
-| Có MFA nên đạt FAL2 | MFA thuộc bài toán xác thực; liên kết cần bộ kiểm soát riêng |
-| JWT ký đúng là đủ | Còn nguồn phát, bên nhận, giao dịch, thời gian và dùng một lần |
-| HTTPS tự chống replay | Một thông điệp hợp lệ vẫn có thể được gửi lại |
-| Gửi nonce là đã bảo vệ | RP phải lưu, đối chiếu và quản lý vòng đời nonce |
-| Audience chứa RP của mình là đủ trong mọi trường hợp | Hồ sơ FAL2 yêu cầu giới hạn một RP |
-| Bật JWE là tự đạt FAL2 hiện hành | Cần ghi phiên bản và đánh giá đầy đủ bảo vệ giao dịch |
-| SSO thành công thì được quyền quản trị | Quyền phải do chính sách ứng dụng quyết định |
-| Khóa tài khoản tại IdP là mọi phiên RP biến mất | Cần cơ chế thu hồi hoặc đánh giá lại phiên ở RP |
+| Having MFA means achieving FAL2 | MFA belongs to authentication; federation needs its own control set |
+| A validly signed JWT is enough | Also issuer, recipient, transaction, timestamps, and single-use |
+| HTTPS automatically prevents replay | A valid message can still be re-sent |
+| Sending a nonce means protected | RP must store, match, and manage the nonce lifecycle |
+| Audience containing your RP is enough in all cases | FAL2 profile requires single-RP restriction |
+| Enabling JWE automatically meets current FAL2 | Must specify version and evaluate full transaction protection |
+| Successful SSO grants admin permissions | Permissions must be decided by application policy |
+| Locking account at IdP vanishes all RP sessions | Requires revocation or session re-evaluation mechanisms at the RP |
 
-## 10. Vận dụng vào một quyết định thiết kế
+## 10. Applying to a Design Decision
 
-Với cổng nhân sự, nhóm triển khai có thể bắt đầu bằng mô tả hành vi cụ thể: nhân viên đăng nhập từ cổng, chỉ được xem hồ sơ thuộc phạm vi quyền của mình, và kết quả của một lần đăng nhập không thể được dùng để tạo phiên ở trình duyệt khác.
+For the HR portal, the implementation team can start by describing concrete behavior: employees log in from the portal, may only view profiles within their permission scope, and the outcome of one login cannot be used to create a session in another browser.
 
-Từ đó, nhóm phân công IdP chịu trách nhiệm xác thực và phát hành assertion đúng hồ sơ tích hợp; RP chịu trách nhiệm ràng buộc giao dịch, kiểm tra kết quả, ánh xạ tài khoản và áp dụng quyền. Hai bên cùng thống nhất xử lý thay khóa, sự cố và thay đổi vòng đời tài khoản.
+From there, the team assigns the IdP responsibility for authenticating and issuing assertions compliant with the integration profile; the RP bears responsibility for binding transactions, verifying results, mapping accounts, and enforcing permissions. Both sides agree on handling key changes, incidents, and account lifecycle changes.
 
-Khi đánh giá FAL2, bằng chứng có giá trị là hành vi được kiểm tra trên toàn giao dịch cùng các yêu cầu áp dụng. Tên giao thức, một claim trong token hoặc tùy chọn “bật SSO” chỉ mô tả một phần của thiết kế.
-
+When evaluating FAL2, valuable evidence is verified behavior across the entire transaction alongside applicable requirements. Protocol names, a claim inside a token, or an "enable SSO" toggle describe only one part of the design.

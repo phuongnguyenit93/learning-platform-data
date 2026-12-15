@@ -1,23 +1,23 @@
-# Dynamic LIMIT: giới hạn số dòng SQL an toàn khi giá trị đến từ người dùng
+# Dynamic LIMIT: Safely Limiting SQL Row Counts With User-Provided Values
 
-> **Chương:** SQL cấu trúc động  
+> **Chapter:** Dynamic SQL Structure  
 > **Module:** `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`  
-> **Chủ đề:** Dynamic LIMIT – cách cho phép client chọn số lượng kết quả mà không biến đầu vào thành cú pháp SQL, không mở truy vấn không giới hạn và không tạo lỗi phân quyền hoặc phân trang.
+> **Topic:** Dynamic LIMIT – how to let clients choose the number of results without turning input into SQL syntax, opening unbounded queries, or introducing authorization or pagination bugs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `LIMIT` là gì, và phân biệt **giá trị giới hạn số dòng** với **cấu trúc SQL** do ứng dụng quyết định.
-2. Sử dụng **bind parameter/prepared statement** cho giá trị `LIMIT` trong dialect hỗ trợ thay vì nối raw input vào chuỗi SQL.
-3. Định nghĩa giá trị mặc định, ngưỡng tối đa, kiểm tra số nguyên, không âm/dương và xử lý `null`, chuỗi rỗng, giá trị quá lớn, đầu vào lặp.
-4. Kết hợp `LIMIT` với `ORDER BY` ổn định, `OFFSET` có giới hạn hoặc **keyset/cursor pagination** cho tập dữ liệu lớn.
-5. Nhận diện sự khác biệt giữa PostgreSQL, MySQL, SQLite và SQL Server; không sao chép mù quáng cú pháp của một database sang database khác.
-6. Thiết kế kiểm thử bảo mật và hiệu năng xác nhận rằng client không thể thay cấu trúc truy vấn, lấy dữ liệu ngoài quyền hoặc gây tải quá mức.
+1. Explain what `LIMIT` is, and distinguish **the row-limit value** from **application-decided SQL structure**.
+2. Use **bind parameters / prepared statements** for the `LIMIT` value in dialects that support it rather than concatenating raw input into SQL strings.
+3. Define defaults, maximum thresholds, integer and positive/non-negative checks, and properly handle `null`, empty strings, oversized values, and duplicate inputs.
+4. Combine `LIMIT` with stable `ORDER BY`, bounded `OFFSET`, or **keyset/cursor pagination** for large datasets.
+5. Recognize differences across PostgreSQL, MySQL, SQLite, and SQL Server; never blindly copy one database's syntax to another.
+6. Design security and performance tests confirming clients cannot alter query structure, fetch unauthorized data, or cause excessive load.
 
-## 1. `LIMIT` là gì và vì sao phải thiết kế cẩn thận?
+## 1. What Is `LIMIT` and Why Must It Be Designed Carefully?
 
-Trong nhiều hệ quản trị SQL, `LIMIT` giới hạn **số dòng tối đa trả về** của một truy vấn.
+In many SQL databases, `LIMIT` caps **the maximum number of rows returned** by a query.
 
 ```sql
 SELECT id, title, created_at
@@ -27,28 +27,28 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ```
 
-Ở ví dụ trên, ứng dụng yêu cầu tối đa 20 bài viết, sắp xếp mới nhất trước. Con số 20 được cố định trong câu SQL. Với một API phân trang, người dùng có thể muốn 10, 20 hoặc 50 kết quả/trang; số này vì vậy trở thành **giá trị động**.
+In this example, the application asks for at most 20 articles, newest first. The number `20` is fixed in the SQL statement. In a paginated API, a user may want 10, 20, or 50 results per page; that number therefore becomes a **dynamic value**.
 
 ```http
 GET /api/articles?pageSize=20 HTTP/1.1
 Host: example.test
 ```
 
-Nhưng nếu server nhận `pageSize` từ request rồi ghép nguyên chuỗi nó vào SQL, client có thể ảnh hưởng đến **cú pháp** của truy vấn, không chỉ số lượng dòng. Nếu server cho phép con số rất lớn hoặc cho phép bỏ hoàn toàn giới hạn, một request còn có thể làm quá tải database, application và network.
+However, if the server takes `pageSize` from the request and concatenates it verbatim into SQL, the client can affect the query's **syntax**, not just the row count. If the server permits huge numbers or allows dropping the limit altogether, a single request can overload the database, application, and network.
 
-Do đó, Dynamic LIMIT có hai mục tiêu riêng:
+Consequently, Dynamic `LIMIT` has two separate goals:
 
-- **An toàn injection:** dữ liệu client chỉ là **giá trị được bind**, không trở thành đoạn SQL.
-- **An toàn nghiệp vụ/tài nguyên:** số dòng phải nằm trong chính sách mà server cho phép, không tiết lộ tài nguyên ngoài quyền và không tạo tải không kiểm soát.
+- **Injection safety:** client data is strictly a **bound value**, never becoming a SQL fragment.
+- **Business/resource safety:** row counts stay within server-permitted policies, never expose unauthorized resources, and never create uncontrolled load.
 
-`LIMIT` chỉ giới hạn số dòng trả về; **không thay thế** kiểm tra quyền, giới hạn thời gian truy vấn, index, filter hoặc hạn mức request.
+`LIMIT` only caps returned rows; it **does not replace** authorization checks, query timeouts, indexes, filters, or request quotas.
 
-## 2. Đừng nối raw LIMIT vào câu SQL
+## 2. Never Concatenate Raw `LIMIT` Into SQL Statements
 
-### 2.1. Mẫu dễ mắc lỗi
+### 2.1. Error-Prone Pattern
 
 ```js
-// Không an toàn: pageSize là chuỗi do client gửi.
+// Unsafe: pageSize is a client-supplied string.
 const pageSize = req.query.pageSize;
 
 const sql =
@@ -58,13 +58,13 @@ const sql =
 const result = await db.query(sql);
 ```
 
-Một client bình thường có thể gửi `20`, nhưng ứng dụng chưa chứng minh rằng `pageSize` **chỉ có một số nguyên hợp lệ**. Giá trị không mong muốn có thể làm thay đổi hoặc làm hỏng cú pháp SQL. Việc code “thường chạy đúng” với một form có dropdown không ngăn người gửi HTTP request trực tiếp.
+A normal client may send `20`, yet the application has not proven that `pageSize` **contains only a valid integer**. Unexpected values can alter or break SQL syntax. The fact that code "usually works" with a dropdown form does not stop someone from sending HTTP requests directly.
 
-Cũng không nên xem việc dùng `encodeURIComponent`, Base64, blacklist từ khóa hoặc che giấu route là cách bảo vệ `LIMIT`: các lớp giải mã có thể đưa nội dung trở lại trước khi SQL được thực thi.
+Nor should `encodeURIComponent`, Base64, keyword blocklists, or route obscurity be treated as defenses for `LIMIT`: decoding layers can restore the payload before SQL execution.
 
-### 2.2. Tham số hóa giá trị LIMIT
+### 2.2. Parameterizing the `LIMIT` Value
 
-Trong **PostgreSQL** với thư viện Node.js `pg`, có thể đặt placeholder tại vị trí giá trị `LIMIT`:
+In **PostgreSQL** with the Node.js `pg` library, you can place a placeholder at the `LIMIT` value position:
 
 ```js
 const result = await db.query(
@@ -76,94 +76,94 @@ const result = await db.query(
 );
 ```
 
-`$2` được bind như một giá trị. `::integer` làm rõ kiểu được mong đợi trong PostgreSQL; cách cast này là cú pháp dành riêng cho PostgreSQL. `validatedPageSize` vẫn phải là số nguyên trong giới hạn của API.
+`$2` is bound as a value. `::integer` clarifies the expected type in PostgreSQL; this cast syntax is PostgreSQL-specific. `validatedPageSize` must still be an integer within the API's bounds.
 
-**Bất biến an toàn:** khi client thay `pageSize` từ 10 sang 30, phần **cấu trúc SQL** vẫn như cũ; chỉ giá trị tham số thay đổi.
+**Security invariant:** when the client changes `pageSize` from 10 to 30, **the SQL structure stays identical**; only the parameter value changes.
 
-Việc bind giá trị bảo vệ ranh giới cú pháp, nhưng nó **không tự giới hạn** giá trị 30 thành một con số hợp lý. Server phải đặt ngưỡng trước khi chạy truy vấn.
+Binding the value protects the syntax boundary, yet it **does not automatically cap** 30 to a reasonable threshold. The server must enforce limits before running the query.
 
-## 3. Vì sao LIMIT vừa là giá trị vừa xuất hiện trong cấu trúc SQL?
+## 3. Why Is `LIMIT` Both a Value and Part of SQL Structure?
 
-Câu SQL chứa **keyword** `LIMIT`, nhưng đối số của nó là một **biểu thức số**. Trong các dialect cho phép bind biểu thức ở vị trí này, bạn có thể parameterize chính con số.
+The SQL statement contains the `LIMIT` **keyword**, while its argument is a **numeric expression**. In dialects that allow binding expressions in this position, you can parameterize the number itself.
 
-Điều này khác với tên cột hoặc hướng sắp xếp:
+This differs from column names or sort directions:
 
-| Thành phần | Có thể bind như giá trị thông thường? | Cách triển khai |
+| Component | Can it be bound like a normal value? | Implementation |
 |---|---|---|
-| `WHERE user_id = ...` | Có | Placeholder cho ID. |
-| `LIMIT ...` trong PostgreSQL | Có | Placeholder cho số dòng đã validate. |
-| `OFFSET ...` trong PostgreSQL | Có | Placeholder cho độ lệch đã validate. |
-| `ORDER BY tên_cột` | Không thay identifier bằng bind value | Ánh xạ lựa chọn sang tên cột/biểu thức cố định. |
-| `ASC` hoặc `DESC` | Không dùng bind value để thay keyword | Enum và chọn đoạn SQL hard-code. |
-| Tên bảng hoặc schema | Không | Allowlist/mapping server-side hoặc câu SQL riêng. |
-| Một đoạn `WHERE` bất kỳ | Không | Dựng từ điều kiện cố định; bind từng giá trị. |
+| `WHERE user_id = ...` | Yes | Placeholder for the ID. |
+| `LIMIT ...` in PostgreSQL | Yes | Placeholder for a validated row count. |
+| `OFFSET ...` in PostgreSQL | Yes | Placeholder for a validated offset. |
+| `ORDER BY column_name` | Cannot replace identifier with bind value | Map choice to fixed column name/expression. |
+| `ASC` or `DESC` | Cannot use bind value to replace keyword | Enum and select hardcoded SQL fragment. |
+| Table or schema name | No | Server-side allowlist/mapping or separate SQL queries. |
+| Arbitrary `WHERE` fragment | No | Build from fixed conditions; bind each value. |
 
-Chẳng hạn:
+For example:
 
 ```js
-// Không có ý nghĩa "sort theo tên cột client chọn" như mong đợi.
+// Does NOT mean "sort by client-chosen column name" as expected.
 await db.query(
   "SELECT id FROM orders ORDER BY $1 LIMIT $2",
   [req.query.sortColumn, validatedPageSize]
 );
 ```
 
-Trong PostgreSQL, `$1` ở `ORDER BY` là **một giá trị biểu thức**, không phải tên cột động. Nó có thể tạo thứ tự không hữu ích, thay vì sort theo column. Muốn chọn cột, phải dùng **allowlist của những biểu thức do ứng dụng định nghĩa**.
+In PostgreSQL, `$1` in `ORDER BY` is **an expression value**, not a dynamic column name. It can produce an unhelpful ordering instead of sorting by the column. To pick a column, use an **allowlist of application-defined expressions**.
 
-Ngược lại, `LIMIT $2` ở dialect hỗ trợ là một cách bind giá trị hợp lệ. Vì thế, không nên suy luận rằng “mọi thứ sau keyword SQL đều không bind được”, cũng không nên suy luận “mọi vị trí trong SQL đều bind được”. **Đọc tài liệu dialect và API driver** là điều bắt buộc khi triển khai.
+Conversely, `LIMIT $2` in supporting dialects is a valid value binding. Thus, you should neither assume "nothing after a SQL keyword can be bound" nor assume "every position in SQL can be bound". **Reading dialect and driver API documentation** is mandatory during implementation.
 
-## 4. Định nghĩa hợp đồng đầu vào cho page size
+## 4. Defining the Input Contract for `pageSize`
 
-Một endpoint thông thường có thể chọn:
+A typical endpoint might specify:
 
-- `pageSize` **mặc định 20** nếu client không cung cấp.
-- Giá trị hợp lệ từ **1 đến 100**.
-- Chỉ chấp nhận **số nguyên**, không nhận số âm, phân số, chuỗi không phải số, `NaN` hoặc `Infinity`.
-- Đối với JSON body, nhận đúng kiểu JSON number nếu hợp đồng quy định number.
-- Đối với HTTP query string, quy định rõ cách parse từ **chuỗi thập phân** sang số; không ép kiểu mơ hồ.
-- Từ chối nhiều giá trị `pageSize` trong cùng request nếu API chỉ hỗ trợ một giá trị.
+- `pageSize` **defaults to 20** when omitted by the client.
+- Valid values range from **1 to 100**.
+- Accepts only **integers**, rejecting negatives, decimals, non-numeric strings, `NaN`, or `Infinity`.
+- For JSON bodies, requires an actual JSON number if the contract specifies number.
+- For HTTP query strings, explicitly defines parsing from **decimal digits** to a number; no ambiguous type coercion.
+- Rejects multiple `pageSize` values in the same request if the API supports only one.
 
-Các ngưỡng 20/100 là **ví dụ chính sách ứng dụng**, không phải chuẩn bảo mật áp dụng cho mọi hệ thống.
+Thresholds like 20/100 are **example application policies**, not universal security standards for every system.
 
-### Bảng ca biên
+### Boundary Case Table
 
-| Input `pageSize` | Chính sách ví dụ | Lý do |
+| Input `pageSize` | Example Policy | Reason |
 |---|---|---|
-| Không có field | Dùng 20 | Mặc định được server định nghĩa. |
-| `"10"` trong query string | Chấp nhận, chuyển thành 10 | Đúng format và khoảng. |
-| `"010"` | Từ chối theo hợp đồng chặt | Tránh nhiều biểu diễn không cần thiết. |
-| `"0"` | Từ chối | API này yêu cầu ít nhất 1 dòng. |
-| `"-1"` | Từ chối | Số âm không hợp lệ. |
-| `"10.5"` | Từ chối | Không phải số nguyên. |
-| `"1e2"` | Từ chối | Hợp đồng query chỉ nhận chữ số thập phân thông thường. |
-| `"101"` | Từ chối | Vượt ngưỡng 100. |
-| `""` hoặc khoảng trắng | Từ chối | Không tự biến chuỗi rỗng thành 0. |
-| `"20"` lặp hai lần | Từ chối | Không cho parser chọn ngẫu nhiên giá trị đầu/cuối. |
-| `null` trong JSON | Từ chối trừ khi được quy định | Không hiểu `null` là “unlimited”. |
-| `true` trong JSON | Từ chối | Boolean không phải số nguyên. |
+| Missing field | Use 20 | Server-defined default. |
+| `"10"` in query string | Accept, convert to 10 | Matches format and range. |
+| `"010"` | Reject under strict contract | Avoid unnecessary multiple representations. |
+| `"0"` | Reject | This API requires at least 1 row. |
+| `"-1"` | Reject | Negative numbers invalid. |
+| `"10.5"` | Reject | Not an integer. |
+| `"1e2"` | Reject | Query contract accepts only standard decimal digits. |
+| `"101"` | Reject | Exceeds cap of 100. |
+| `""` or whitespace | Reject | Never silently coerce empty string to 0. |
+| `"20"` repeated twice | Reject | Never let parser pick first/last arbitrarily. |
+| `null` in JSON | Reject unless specified | Never interpret `null` as "unlimited". |
+| `true` in JSON | Reject | Boolean is not an integer. |
 
-Không dùng trực tiếp `Number(raw)` hay `parseInt(raw, 10)` rồi tin kết quả:
+Never pass inputs directly to `Number(raw)` or `parseInt(raw, 10)` and trust the result:
 
 ```js
-Number("");           // 0
-Number(" 20 ");       // 20
+Number("");              // 0
+Number(" 20 ");          // 20
 parseInt("20items", 10); // 20
 ```
 
-Những phép chuyển đổi trên có thể chấp nhận cả chuỗi ngoài hợp đồng. `Number` cũng có thể cho `Infinity` hoặc mất độ chính xác ở số quá lớn. Nên kiểm tra **cú pháp toàn bộ chuỗi trước** rồi mới chuyển sang số, và kiểm tra tiếp khoảng hợp lệ.
+Those conversions accept strings outside the contract. `Number` can also return `Infinity` or lose precision on very large numbers. Validate **the entire string syntax first**, then convert to a number and check bounds.
 
-### Hàm parse query string nghiêm ngặt
+### Strict Query String Parser Function
 
 ```ts
 function parsePageSize(raw: unknown): number {
   if (raw === undefined) return 20;
 
-  // req.query có thể là string, array, object tùy parser.
+  // req.query can be string, array, or object depending on parser.
   if (typeof raw !== "string") {
     throw new Error("pageSize must occur exactly once");
   }
 
-  // Chỉ 1-3 chữ số, chữ số đầu không là 0.
+  // Only 1-3 digits, first digit non-zero.
   if (!/^[1-9][0-9]{0,2}$/.test(raw)) {
     throw new Error("Invalid pageSize format");
   }
@@ -177,13 +177,13 @@ function parsePageSize(raw: unknown): number {
 }
 ```
 
-Hàm này yêu cầu chỉ nhận query string chuẩn hóa theo hợp đồng riêng của API. Đối với JSON body, nên dùng runtime schema `z.number().int().min(1).max(100)` thay vì chấp nhận string rồi ép kiểu ngầm. Nếu doanh nghiệp muốn hỗ trợ `0` để chỉ đếm dữ liệu, đó phải là **tính năng được quy định rõ**, không tự phát sinh từ cách parser diễn giải chuỗi rỗng.
+This function requires a normalized query string matching the API's dedicated contract. For JSON bodies, use a runtime schema like `z.number().int().min(1).max(100)` instead of accepting strings and coercing silently. If the business wants to support `0` strictly for counting metadata, that must be an **explicitly specified feature**, never an accidental byproduct of how a parser interprets empty strings.
 
-## 5. Ví dụ endpoint TypeScript + Express + PostgreSQL
+## 5. TypeScript + Express + PostgreSQL Endpoint Example
 
-Giả sử API liệt kê đơn hàng trong tenant đã xác thực. Client chỉ được chọn `pageSize`, `offset` và `status` thông qua query string; tenant không phải giá trị được client tự quyết định.
+Suppose an API lists orders within an authenticated tenant. Clients may only choose `pageSize`, `offset`, and `status` via query string; the tenant is never client-decided.
 
-### 5.1. Schema cho tham số query
+### 5.1. Query Parameter Schema
 
 ```ts
 import express from "express";
@@ -215,14 +215,14 @@ type AuthContext = {
 };
 ```
 
-`status` là enum; `offset` được giới hạn riêng vì chi phí phân trang bằng OFFSET có thể lớn. Với `req.query` có key trùng, tùy query parser Express, kết quả có thể là array; schema yêu cầu string/enum nên từ chối dạng đó. Nếu môi trường dùng proxy/parser thay đổi cách giữ key trùng, cần kiểm tra chính sách nhất quán ở tầng nhận HTTP.
+`status` is an enum; `offset` is bounded separately because `OFFSET` pagination can be expensive. With duplicate keys in `req.query`, depending on Express's query parser, the value may become an array; the schema expects a string/enum and therefore rejects that form. If proxies or parsers alter duplicate-key handling, verify policy consistency at the HTTP ingestion layer.
 
-### 5.2. Route sử dụng bind parameters
+### 5.2. Route Using Bind Parameters
 
 ```ts
 app.get("/api/orders", async (req, res, next) => {
-  // Middleware xác thực thực tế phải điền giá trị này
-  // chỉ sau khi xác minh session/token và quyền tenant.
+  // Real authentication middleware must populate this
+  // only after verifying session/token and tenant permissions.
   const auth = res.locals.auth as AuthContext | undefined;
 
   if (!auth) {
@@ -238,7 +238,7 @@ app.get("/api/orders", async (req, res, next) => {
   const offset = parsed.data.offset ?? 0;
   const status = parsed.data.status ?? "open";
 
-  // Chỉ người có quyền phù hợp mới được xem đơn đã đóng.
+  // Only appropriately authorized callers may view closed orders.
   if (
     status === "closed" &&
     !auth.permissions.includes("orders:closed:read")
@@ -267,29 +267,29 @@ app.get("/api/orders", async (req, res, next) => {
 });
 ```
 
-**Phân tích an toàn:**
+**Security analysis:**
 
-1. Câu SQL luôn chứa `LIMIT $3::integer` và `OFFSET $4::integer`; client không được gửi đoạn cú pháp SQL.
-2. Giá trị `pageSize` và `offset` được chuyển đổi theo schema chặt, có giới hạn trước khi bind.
-3. `tenant_id = $1` giới hạn kết quả trong tenant của người dùng đã xác thực; `status` không được phép vượt quyền nghiệp vụ.
-4. `ORDER BY created_at DESC, id DESC` cho thứ tự xác định khi nhiều bản ghi có cùng thời gian tạo. `id` cần là khóa duy nhất để làm tie-breaker.
-5. Response chỉ trả trường được truy vấn, tránh vô tình trả các cột nhạy cảm qua `SELECT *`.
-6. Error handler, cơ chế xác thực, kết nối DB và kiểm soát quyền thực tế là phần phải triển khai riêng; code minh họa không phải ứng dụng hoàn chỉnh.
+1. The SQL statement always uses `LIMIT $3::integer` and `OFFSET $4::integer`; clients cannot supply SQL syntax fragments.
+2. `pageSize` and `offset` are converted via strict schemas with bounds before binding.
+3. `tenant_id = $1` restricts results to the authenticated user's tenant; `status` cannot bypass business permissions.
+4. `ORDER BY created_at DESC, id DESC` establishes deterministic ordering when multiple records share the same timestamp. `id` must be a unique key to act as a tie-breaker.
+5. The response returns only queried fields, avoiding accidental leakage of sensitive columns via `SELECT *`.
+6. Error handlers, authentication mechanisms, DB connections, and production access control must be implemented separately; illustrative code is not a complete application.
 
-**Lưu ý:** kiểm tra `tenantId` từ middleware chỉ có ý nghĩa khi nó đã được xác minh. Nếu hỗ trợ người dùng đổi tenant đang hoạt động, phải kiểm tra thành viên/quyền với tenant được chọn; không lấy `tenantId` tự khai từ query mà dùng như bằng chứng sở hữu.
+**Note:** reading `tenantId` from middleware is meaningful only once verified. If users are allowed to switch active tenants, verify membership/permissions for the selected tenant; never trust a self-declared `tenantId` from a query as proof of ownership.
 
-## 6. LIMIT động giữa các hệ quản trị SQL
+## 6. Dynamic `LIMIT` Across SQL Databases
 
-Các database không dùng một cú pháp giống nhau cho giới hạn số dòng.
+Databases do not share one uniform syntax for row limits.
 
-| Hệ quản trị | Ví dụ tham số hóa thường gặp | Ghi chú |
+| Database | Common Parameterized Example | Notes |
 |---|---|---|
-| **PostgreSQL** | `LIMIT $1 OFFSET $2` | Driver như `pg` hỗ trợ bind giá trị; có thể ép kiểu `::integer` khi cần. |
-| **MySQL** | `LIMIT ? OFFSET ?` | Sử dụng API prepared statement thực sự của driver hỗ trợ placeholder tại `LIMIT`; xác minh mode và version. |
-| **SQLite** | `LIMIT ? OFFSET ?` | Bind số nguyên qua API chuẩn của thư viện SQLite. |
-| **SQL Server** | `ORDER BY created_at DESC OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY` | Sử dụng tham số của driver; cần `ORDER BY` cho cú pháp `OFFSET/FETCH`. Có thể dùng `TOP (@pageSize)` cho trường hợp phù hợp. |
+| **PostgreSQL** | `LIMIT $1 OFFSET $2` | Drivers like `pg` support value binding; can cast `::integer` when needed. |
+| **MySQL** | `LIMIT ? OFFSET ?` | Use the driver's real prepared statement API supporting placeholders at `LIMIT`; verify mode and version. |
+| **SQLite** | `LIMIT ? OFFSET ?` | Bind integers through the SQLite library's standard API. |
+| **SQL Server** | `ORDER BY created_at DESC OFFSET @offset ROWS FETCH NEXT @pageSize ROWS ONLY` | Use driver parameters; `ORDER BY` is required for `OFFSET/FETCH`. `TOP (@pageSize)` can be used where suitable. |
 
-Với SQL Server, ví dụ câu SQL:
+In SQL Server, example SQL:
 
 ```sql
 SELECT id, created_at
@@ -300,9 +300,9 @@ OFFSET @offset ROWS
 FETCH NEXT @pageSize ROWS ONLY;
 ```
 
-`@tenantId`, `@offset` và `@pageSize` phải được **bind bằng API driver** của SQL Server; không tự thay chuỗi bằng phép nối từ request.
+`@tenantId`, `@offset`, and `@pageSize` must be **bound via the SQL Server driver API**; never perform manual string substitution from request values.
 
-Với MySQL:
+In MySQL:
 
 ```sql
 SELECT id, title
@@ -312,25 +312,25 @@ ORDER BY created_at DESC, id DESC
 LIMIT ? OFFSET ?;
 ```
 
-Số lượng placeholder và thứ tự giá trị phải khớp với API driver và chế độ prepared statement đang sử dụng. **Không** chép cú pháp `$1` của PostgreSQL sang MySQL; cũng không cho rằng mọi ORM hỗ trợ cùng cách bind trong mọi dialect.
+Placeholder counts and parameter ordering must match the driver API and prepared statement mode in use. **Never** copy PostgreSQL's `$1` syntax to MySQL, and never assume every ORM handles binding identically across all dialects.
 
-Nếu một môi trường thật sự **không hỗ trợ** bind trực tiếp tại vị trí giới hạn, giải pháp an toàn là validate nghiêm ngặt thành số nguyên trong khoảng rồi để code dựng từ số đã được kiểm soát, hoặc chọn giữa các truy vấn cố định theo thiết kế. Tuy nhiên nên **ưu tiên API bind** khi dialect/driver hỗ trợ và không sử dụng raw chuỗi input trong SQL.
+If an environment genuinely **does not support** direct binding at the limit position, the safe approach is strict validation into a bounded integer and generating from that controlled number in code, or selecting among fixed queries by design. Still, **prefer bind APIs** whenever the dialect/driver supports them, and never put raw input strings into SQL.
 
-## 7. Giá trị đặc biệt: NULL, ALL, số âm và LIMIT 0
+## 7. Special Values: `NULL`, `ALL`, Negative Numbers, and `LIMIT 0`
 
-Cách database xử lý các giá trị đặc biệt có thể khác nhau. Đặc biệt với **PostgreSQL**:
+Databases handle special values differently. Specifically in **PostgreSQL**:
 
-- `LIMIT ALL` có nghĩa không áp dụng giới hạn số dòng do mệnh đề `LIMIT`.
-- `LIMIT NULL` có ngữ nghĩa tương tự không giới hạn theo đặc tả PostgreSQL.
-- `LIMIT 0` trả về tối đa 0 dòng.
-- Một giá trị `LIMIT` âm không phải giá trị số dòng hợp lệ và thường bị từ chối.
+- `LIMIT ALL` means no row-count cap is applied by the `LIMIT` clause.
+- `LIMIT NULL` has the same unbounded semantics per the PostgreSQL specification.
+- `LIMIT 0` returns at most 0 rows.
+- A negative `LIMIT` is not a valid row count and is generally rejected.
 
-**Đây là lý do không được cho input `null` đồng nghĩa với “để trống” khi đưa vào bind parameter** nếu ứng dụng yêu cầu tối đa 100 dòng. Trong PostgreSQL, bind `NULL` cho `LIMIT` có thể dẫn đến truy vấn không giới hạn.
+**This is why input `null` must never be treated as "blank" and passed straight into a bind parameter** if the application requires at most 100 rows. In PostgreSQL, binding `NULL` to `LIMIT` can produce an unbounded query.
 
-Ví dụ chống sai lầm:
+Example preventing this pitfall:
 
 ```ts
-// KHÔNG NÊN: null ở đây không phải "lấy 20 dòng".
+// AVOID: null here does not mean "fetch 20 rows".
 const pageSize = req.body.pageSize ?? null;
 
 await db.query(
@@ -339,7 +339,7 @@ await db.query(
 );
 ```
 
-Thay bằng hợp đồng rõ ràng:
+Replace with an explicit contract:
 
 ```ts
 const pageSize = rawPageSize === undefined
@@ -352,18 +352,18 @@ await db.query(
 );
 ```
 
-Trong ví dụ, `validatePositivePageSize` phải trả số nguyên từ 1 đến ngưỡng tối đa, hoặc ném lỗi nếu raw input là null/chuỗi sai. Với batch job nội bộ thực sự cần lấy toàn bộ dữ liệu, hãy thiết kế luồng riêng có quyền rõ ràng, streaming hoặc chia lô; không để client tự gửi sentinel `"all"` để bỏ giới hạn.
+Here, `validatePositivePageSize` must return an integer from 1 to the maximum cap, or throw an error if raw input is null or an invalid string. For internal batch jobs that genuinely need to read an entire dataset, build a separate authorized flow with streaming or batching; never let public clients send a sentinel `"all"` to bypass limits.
 
-## 8. Vì sao LIMIT cần ORDER BY ổn định?
+## 8. Why Does `LIMIT` Need a Stable `ORDER BY`?
 
-Không có `ORDER BY`, SQL **không bảo đảm thứ tự các dòng**. Hai lần gọi `LIMIT 20` có thể nhận các tập con không giống nhau khi kế hoạch truy vấn, dữ liệu hoặc chỉ mục thay đổi.
+Without `ORDER BY`, SQL **does not guarantee row order**. Two calls to `LIMIT 20` can return different subsets whenever query plans, data, or indexes change.
 
 ```sql
--- Không bảo đảm "20 bài mới nhất".
+-- Does NOT guarantee "20 newest articles".
 SELECT id, title FROM articles LIMIT 20;
 ```
 
-Muốn trả bài mới nhất, hãy ghi rõ:
+To return the newest articles, state it explicitly:
 
 ```sql
 SELECT id, title, created_at
@@ -373,13 +373,13 @@ ORDER BY created_at DESC, id DESC
 LIMIT $1::integer;
 ```
 
-`id` là tie-breaker để phân biệt các bản ghi có cùng `created_at`. Nếu `created_at` cho phép `NULL`, cần định nghĩa thứ tự `NULLS FIRST` / `NULLS LAST` theo dialect và nghiệp vụ. Nếu sort dựa vào cột không ổn định (ví dụ score thay đổi), tập dữ liệu giữa các trang có thể dịch chuyển ngay cả khi query đã parameterized.
+`id` serves as a tie-breaker to distinguish records with equal `created_at`. If `created_at` allows `NULL`, define `NULLS FIRST` / `NULLS LAST` according to dialect and business logic. If sorting depends on a mutable column (such as a changing score), rows can shift across pages even when the query is parameterized.
 
-**Kết luận quan trọng:** bind `LIMIT` chống injection ở vị trí giá trị; `ORDER BY` xác định ý nghĩa của “dòng đầu tiên”. Hai vấn đề này độc lập nhưng đều cần đúng để API phân trang đáng tin.
+**Key conclusion:** binding `LIMIT` prevents injection at the value position; `ORDER BY` defines what "the first rows" means. These two concerns are independent, yet both must be right for a pagination API to be trustworthy.
 
-## 9. LIMIT + OFFSET: đơn giản nhưng có chi phí
+## 9. `LIMIT + OFFSET`: Simple Yet Costly
 
-Một API phân trang theo số trang thường dùng:
+A page-numbered pagination API commonly uses:
 
 ```sql
 SELECT id, title, created_at
@@ -389,17 +389,17 @@ ORDER BY created_at DESC, id DESC
 LIMIT $2::integer OFFSET $3::integer;
 ```
 
-Nếu `pageSize = 20` và `offset = 40`, người dùng nhận các dòng ở vị trí từ 41 đến 60 trong thứ tự truy vấn tại thời điểm chạy (tính theo cách đánh số người dùng, không phải cú pháp SQL).
+If `pageSize = 20` and `offset = 40`, the user receives rows at positions 41 through 60 in the query ordering at execution time (using 1-based user counting, not SQL syntax).
 
-### 9.1. Các lỗi thường gặp
+### 9.1. Common Pitfalls
 
-- **Không giới hạn `OFFSET`:** `offset` rất lớn có thể khiến database phải duyệt/bỏ qua nhiều dòng trước khi trả trang nhỏ.
-- **Tự tính offset bằng số không an toàn:** `(page - 1) * pageSize` có thể vượt giới hạn số nguyên hoặc tạo số âm nếu đầu vào không được kiểm tra.
-- **Thiếu thứ tự ổn định:** trang 1 và trang 2 có thể trùng/thiếu bản ghi ngoài dự kiến.
-- **Dữ liệu thay đổi giữa các request:** thêm hoặc xóa bản ghi có thể làm vị trí của các dòng dịch chuyển, khiến phân trang OFFSET bị trùng hoặc bỏ sót bản ghi.
-- **Cho phép pageSize cực lớn:** vừa tăng tải DB và truyền mạng, vừa làm khó việc kiểm soát thời gian phản hồi.
+- **Unbounded `OFFSET`:** a huge `offset` can force the database to scan/skip many rows before returning a small page.
+- **Unsafe offset arithmetic:** `(page - 1) * pageSize` can overflow integer bounds or become negative if inputs are unchecked.
+- **Missing stable order:** page 1 and page 2 can unexpectedly duplicate or skip records.
+- **Data changing between requests:** inserts or deletes shift row positions, causing `OFFSET` pagination to duplicate or omit rows.
+- **Allowing huge `pageSize`:** increases DB and network load and makes response latencies hard to control.
 
-### 9.2. Tính offset từ số trang
+### 9.2. Computing Offset From Page Number
 
 ```ts
 function calculateOffset(page: number, pageSize: number): number {
@@ -421,14 +421,14 @@ function calculateOffset(page: number, pageSize: number): number {
 }
 ```
 
-`500` và `10000` chỉ là ví dụ. Việc hạn chế offset phụ thuộc dữ liệu, SLA, index và chi phí query thực tế.
+`500` and `10000` are examples only. Offset caps depend on data size, SLAs, indexes, and actual query costs.
 
-### 9.3. Tìm xem còn trang sau hay không
+### 9.3. Checking Whether a Next Page Exists
 
-Một cách thông dụng là lấy nhiều hơn nhu cầu **một dòng** rồi chỉ trả `pageSize` dòng:
+A common technique fetches **one extra row** beyond demand and returns only `pageSize` rows:
 
 ```ts
-const fetchSize = pageSize + 1; // Server nội bộ chủ động lấy thêm 1.
+const fetchSize = pageSize + 1; // Server internally requests 1 extra row.
 const result = await db.query(
   "SELECT id, created_at FROM articles " +
     "WHERE status = $1 " +
@@ -441,19 +441,19 @@ const hasNextPage = result.rows.length > pageSize;
 const items = result.rows.slice(0, pageSize);
 ```
 
-Kỹ thuật này không yêu cầu `COUNT(*)` ở mọi request, nhưng vẫn chịu hạn chế của OFFSET khi dữ liệu thay đổi giữa các lần gọi. Nó cũng phải được giới hạn theo chính sách server: client không được tùy ý yêu cầu hàng triệu dòng.
+This avoids running `COUNT(*)` on every request, while still inheriting `OFFSET` drawbacks if data changes between calls. It must also be bounded by server policy: clients must not be able to request millions of rows.
 
-## 10. Keyset/cursor pagination: lựa chọn cho dữ liệu lớn
+## 10. Keyset/Cursor Pagination: An Option for Large Datasets
 
-Khi người dùng cuộn liên tục qua nhiều trang, **keyset pagination** thường phù hợp hơn OFFSET sâu. Thay vì “bỏ qua 100.000 dòng”, truy vấn yêu cầu “lấy các bản ghi **sau** vị trí cuối cùng đã xem” dựa trên khóa sắp xếp.
+When users scroll sequentially across many pages, **keyset pagination** is often a better fit than deep `OFFSET`. Rather than "skip 100,000 rows", the query asks for "records **after** the last seen position" based on the sort keys.
 
-Giả sử thứ tự là:
+Suppose the ordering is:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 ```
 
-Nếu dòng cuối trang trước có `created_at = 2026-11-30T07:00:00Z` và `id = uuid-cursor`, trang tiếp có thể dùng PostgreSQL tuple comparison:
+If the last row of the previous page had `created_at = 2026-11-30T07:00:00Z` and `id = uuid-cursor`, the next page can use a PostgreSQL tuple comparison:
 
 ```sql
 SELECT id, title, created_at
@@ -464,34 +464,34 @@ ORDER BY created_at DESC, id DESC
 LIMIT $4::integer;
 ```
 
-Hai tham số `$2` và `$3` là giá trị vị trí cursor; `$4` vẫn là page size bind. Với lần gọi **đầu tiên**, ứng dụng chọn truy vấn cố định không có điều kiện cursor. Với lần gọi tiếp theo, ứng dụng thêm điều kiện **cố định** này và bind những giá trị được parse/validate.
+Parameters `$2` and `$3` hold the cursor position values; `$4` remains the bound page size. On the **first** call, the application selects the fixed query without the cursor condition. On subsequent calls, it adds this **fixed** condition and binds the parsed/validated values.
 
-Điều kiện so sánh bộ `(created_at, id) < (...)` tương ứng với việc đi xuống trong thứ tự **DESC/DESC**, với giả định hai trường không `NULL` và kiểu dữ liệu có quan hệ thứ tự phù hợp. Nếu sort có nhiều cột theo hướng khác nhau, điều kiện keyset cần thiết kế khác; không sao chép biểu thức trên cho mọi kiểu sort.
+The tuple comparison `(created_at, id) < (...)` matches stepping downward in **DESC/DESC** order, assuming both columns are non-`NULL` and have compatible ordering types. If sorting spans multiple columns with mixed directions, the keyset condition must be designed differently; never copy the expression above blindly for every sort mode.
 
-### Keyset không phải lời giải tuyệt đối
+### Keyset Pagination Is Not a Silver Bullet
 
-- Cursor phải có **schema/kiểu** hợp lệ; không cho client gửi nguyên đoạn SQL.
-- Cursor nên ràng buộc với **sort/filter/tenant**, chẳng hạn bằng token có xác thực HMAC hoặc trạng thái lưu phía server, nếu ứng dụng không muốn client tự thay đổi vị trí.
-- Chữ ký/HMAC của cursor giúp bảo đảm tính toàn vẹn token, nhưng **không thay authorization** trên từng tài nguyên.
-- Chỉ mục kết hợp như `(tenant_id, created_at DESC, id DESC)` có thể quan trọng tùy điều kiện thực tế; cần đo kế hoạch query để xác nhận.
-- Dữ liệu cập nhật/xóa trong lúc người dùng phân trang vẫn có thể làm thay đổi kết quả. Nếu cần snapshot nhất quán, phải thiết kế cơ chế snapshot/transaction hoặc versioning theo nghiệp vụ.
+- Cursors must enforce valid **schemas/types**; never let clients submit raw SQL fragments.
+- Cursors should be bound to the **sort/filter/tenant**, for instance via an HMAC-authenticated token or server-stored state, if clients must not alter positions arbitrarily.
+- A signature/HMAC protects token integrity, yet **does not replace authorization** on individual resources.
+- Composite indexes like `(tenant_id, created_at DESC, id DESC)` can be critical depending on predicates; verify via query plan measurements.
+- Updates or deletions during pagination can still shift results. If consistent snapshots are needed, design snapshot/transaction or versioning mechanisms per business requirements.
 
-Keyset thường giúp giảm chi phí so với OFFSET rất sâu, nhưng không làm mọi truy vấn nhanh tự động; nó vẫn phụ thuộc filter, index và mức độ cập nhật dữ liệu.
+Keyset pagination usually reduces cost compared to deep `OFFSET`, yet does not make every query fast automatically; performance still depends on filters, indexes, and write rates.
 
-## 11. Dynamic LIMIT và dynamic ORDER BY thường xuất hiện cùng nhau
+## 11. Dynamic `LIMIT` and Dynamic `ORDER BY` Often Appear Together
 
-Khi API hỗ trợ sort, không được làm mất ranh giới cú pháp SQL:
+When an API supports sorting, never break SQL syntax boundaries:
 
 ```js
-// KHÔNG AN TOÀN: sort là đoạn SQL client tự gửi.
+// UNSAFE: sort is a client-supplied SQL snippet.
 const sql =
   "SELECT id FROM articles ORDER BY " + req.query.sort +
   " LIMIT " + req.query.pageSize;
 ```
 
-Đặt `LIMIT` đã bind nhưng `ORDER BY` vẫn ghép trực tiếp raw input **chưa đủ**.
+Binding `LIMIT` while still concatenating raw `ORDER BY` input **is insufficient**.
 
-Sử dụng mapping cố định:
+Use a fixed mapping:
 
 ```ts
 const ORDER_BY = {
@@ -522,13 +522,13 @@ const result = await db.query(sql, [
 ]);
 ```
 
-Ở đây, đoạn `orderBy` **chỉ được chọn từ ba chuỗi SQL do developer định nghĩa**, còn `validatedPageSize` được bind. Nếu cho phép chọn thêm bảng, cột hay toán tử, phải thiết kế allowlist tương tự hoặc các câu query riêng.
+Here, `orderBy` **can only come from three developer-defined SQL strings**, while `validatedPageSize` is bound. If table, column, or operator selection is also permitted, build corresponding allowlists or separate queries.
 
-Một tiêu chí đánh giá: **phần nào có thể thay đổi cấu trúc SQL thì phần đó phải xuất phát từ lựa chọn cố định của ứng dụng, không phải nguyên văn input**.
+Review rule of thumb: **anything able to alter SQL structure must originate from fixed application choices, never verbatim input**.
 
-## 12. Hiệu năng và an toàn dữ liệu: LIMIT không phải rào chắn toàn năng
+## 12. Performance and Data Security: `LIMIT` Is Not an All-Purpose Barrier
 
-Một truy vấn có `LIMIT 20` không nhất thiết chỉ đọc hoặc tính toán 20 dòng từ database. Tùy điều kiện, JOIN, filter, sort, aggregate và kế hoạch thực thi, database có thể cần xử lý nhiều bản ghi trước khi đưa ra 20 dòng cuối.
+A query with `LIMIT 20` does not necessarily read or compute only 20 rows in the database. Depending on conditions, `JOIN`s, filters, sorting, aggregates, and execution plans, the database may have to process many records before emitting the final 20 rows.
 
 ```sql
 SELECT customer_id, SUM(amount_cents) AS total_cents
@@ -539,26 +539,26 @@ ORDER BY total_cents DESC
 LIMIT $2::integer;
 ```
 
-Để tìm những khách hàng có tổng giao dịch cao nhất, engine có thể phải đọc và tổng hợp nhiều giao dịch trước khi áp dụng giới hạn kết quả. Do đó cần:
+To find customers with the highest transaction totals, the engine may have to read and aggregate numerous transactions before applying the row limit. Therefore:
 
-- Kiểm tra **query plan** và index theo trường lọc/thứ tự hay dùng.
-- Đặt **query timeout/statement timeout** phù hợp ở driver hoặc DB.
-- Giới hạn độ phức tạp filter, số mục trong danh sách, tần suất request và kích thước response.
-- Tránh cho client chọn những JOIN, bảng, biểu thức hoặc điều kiện tùy ý.
-- Cân nhắc **keyset pagination**, caching hoặc công việc nền do hệ thống quản lý đối với truy vấn nặng.
-- Hạn chế các cột được trả về và luôn ràng buộc quyền theo user/tenant.
+- Inspect **query plans** and indexes for common filter/order fields.
+- Set appropriate **query timeouts / statement timeouts** in the driver or DB.
+- Bound filter complexity, list item counts, request rates, and response sizes.
+- Avoid letting clients pick arbitrary `JOIN`s, tables, expressions, or predicates.
+- Consider **keyset pagination**, caching, or system-managed background jobs for heavy queries.
+- Restrict returned columns and always enforce user/tenant permissions.
 
-### Không nhầm giới hạn số dòng với giới hạn quyền
+### Do Not Confuse Row Limits With Access Limits
 
 ```sql
--- Đã giới hạn dòng nhưng vẫn không có điều kiện quyền.
+-- Row count is limited, yet authorization is still missing.
 SELECT id, customer_email
 FROM orders
 ORDER BY created_at DESC
 LIMIT $1;
 ```
 
-Query này có thể trả một vài đơn hàng của người dùng khác. **`LIMIT` không kiểm tra authorization**. Cần thêm điều kiện quyền hoặc cơ chế bảo vệ dữ liệu phù hợp, ví dụ:
+This query can return other users' orders. **`LIMIT` does not enforce authorization**. Add appropriate authorization conditions or data-isolation controls, for example:
 
 ```sql
 SELECT id, customer_email
@@ -568,71 +568,71 @@ ORDER BY created_at DESC, id DESC
 LIMIT $2::integer;
 ```
 
-`tenant_id = $1` chỉ hữu ích khi giá trị tenant được lấy từ ngữ cảnh đã được xác minh và quyền của người gọi đã được kiểm tra.
+`tenant_id = $1` is only effective when the tenant value comes from a verified context and the caller's permissions have been checked.
 
-## 13. Những lỗi thường gặp khi triển khai Dynamic LIMIT
+## 13. Common Mistakes When Implementing Dynamic `LIMIT`
 
-### 13.1. Tin giá trị đã được chọn ở frontend
+### 13.1. Trusting Values Chosen in the Frontend
 
-Một dropdown chỉ có lựa chọn 10, 20 và 50 không ngăn client gửi `1000000` hoặc chuỗi không phải số. Validation và giới hạn phải nằm phía server.
+A dropdown offering only 10, 20, and 50 does not prevent clients from sending `1000000` or non-numeric strings. Validation and caps must live on the server.
 
-### 13.2. Coi parseInt là đủ
+### 13.2. Treating `parseInt` as Sufficient
 
-`parseInt("10extra", 10)` trả 10. Nếu hợp đồng chỉ cho phép chữ số thập phân, đây là việc chấp nhận chuỗi không hợp lệ. Validate toàn bộ chuỗi, rồi mới chuyển sang number.
+`parseInt("10extra", 10)` returns 10. If the contract permits only decimal digits, that accepts an invalid string. Validate the whole string before converting to a number.
 
-### 13.3. Dùng NULL làm giá trị mặc định
+### 13.3. Using `NULL` as a Default Value
 
-Trong PostgreSQL, `LIMIT NULL` là không giới hạn; nếu API yêu cầu tối đa 100 dòng thì phải bảo đảm giá trị bind **không được null**.
+In PostgreSQL, `LIMIT NULL` means unlimited; if the API requires at most 100 rows, guarantee the bound value **is never null**.
 
-### 13.4. Cho phép sentinel “all” qua API công khai
+### 13.4. Allowing a `"all"` Sentinel on Public APIs
 
-Biến thể `pageSize=all` có thể làm một request lấy toàn bộ bảng. Nếu cần export, hãy thiết kế luồng export có quyền riêng, chia lô, quota, kiểm soát thời gian và cơ chế truyền dữ liệu phù hợp.
+Variants like `pageSize=all` can allow a single request to dump an entire table. If exports are needed, design a separate export workflow with dedicated authorization, batching, quotas, timeouts, and appropriate streaming/delivery.
 
-### 13.5. Bind LIMIT nhưng ghép ORDER BY
+### 13.5. Binding `LIMIT` While Concatenating `ORDER BY`
 
-`LIMIT $1` không ngăn SQL injection ở `ORDER BY ` nếu sort được nối trực tiếp từ client. Phải review **toàn bộ câu query**.
+`LIMIT $1` does not stop SQL injection in `ORDER BY` if sorting is concatenated directly from client input. Review **the entire query**.
 
-### 13.6. Không kiểm tra kiểu ở runtime
+### 13.6. Skipping Runtime Type Checking
 
-Trong TypeScript, `req.query.pageSize as number` không chuyển query string thành số và không validate runtime. Type assertion chỉ thay đổi cách compiler hiểu giá trị.
+In TypeScript, `req.query.pageSize as number` neither converts a query string to a number nor validates at runtime. Type assertions only alter the compiler's view of a value.
 
-### 13.7. Tự áp dụng một kiểu SQL cho mọi database
+### 13.7. Applying One SQL Style Across Every Database
 
-`LIMIT $1` là cú pháp phù hợp với PostgreSQL, không phải mẫu dùng chung cho SQL Server. Hãy kiểm tra dialect, thư viện driver, ORM và cách placeholder được bind.
+`LIMIT $1` fits PostgreSQL, not SQL Server. Verify the dialect, driver library, ORM, and how placeholders are bound.
 
-### 13.8. Dựa vào LIMIT để giải quyết DoS
+### 13.8. Relying on `LIMIT` Alone to Solve DoS
 
-Một `LIMIT` nhỏ không bảo đảm truy vấn nhẹ nếu JOIN/aggregate/filter tốn kém. Cần giám sát, timeout, index và giới hạn độ phức tạp theo nghiệp vụ.
+A small `LIMIT` does not guarantee a cheap query when `JOIN`s, aggregates, or filters are expensive. Monitoring, timeouts, indexes, and business complexity bounds remain necessary.
 
-## 14. Kiểm thử Dynamic LIMIT
+## 14. Testing Dynamic `LIMIT`
 
-Kiểm thử nên xác nhận **cấu trúc query**, **ngữ nghĩa kết quả**, **giới hạn tài nguyên** và **phân quyền**.
+Tests should confirm **query structure**, **result semantics**, **resource bounds**, and **authorization**.
 
-| Trường hợp | Input hoặc điều kiện | Kỳ vọng |
+| Case | Input or Condition | Expectation |
 |---|---|---|
-| Mặc định | Không gửi `pageSize` | Dùng giới hạn mặc định (ví dụ 20). |
-| Giá trị min/max | `1` và `100` | Được chấp nhận, số dòng không vượt giới hạn. |
-| Giá trị vượt max | `101`, `1000000` | Từ chối có kiểm soát. |
-| Số âm hoặc 0 | `-1`, `0` | Từ chối theo hợp đồng API. |
-| Chuỗi lẫn ký tự | `20extra`, `20.5`, `1e2` | Không ép kiểu lỏng, từ chối. |
-| Chuỗi rỗng/space | `""`, `" 20 "` | Theo hợp đồng chặt, từ chối. |
-| Query key trùng | `pageSize=10&pageSize=50` | Không có khác biệt parser; từ chối giá trị không đơn nhất. |
-| Giá trị null | JSON `null` hoặc trạng thái null trong code | Không trở thành `LIMIT NULL` làm truy vấn không giới hạn. |
-| Mẫu giống SQL | Chuỗi chứa keyword hoặc mệnh đề SQL | Không thay đổi cấu trúc query; validation từ chối. |
-| Giá trị bind đúng | Đổi 10 sang 30 | Query text giữ cấu trúc; chỉ tham số limit đổi. |
-| Sort hợp lệ | `newest`, `oldest`, `title` | Chỉ chọn expression từ allowlist. |
-| Sort ngoài danh sách | Tên cột hoặc đoạn SQL tự do | Bị từ chối, không được ghép vào query. |
-| Không có ORDER BY | Review truy vấn giới hạn dòng | Phát hiện endpoint không bảo đảm thứ tự. |
-| Trùng sort key | Nhiều dòng có cùng timestamp | Tie-breaker ID tạo thứ tự xác định tại cùng snapshot. |
-| OFFSET sâu | Offset vượt giới hạn | Bị từ chối hoặc chuyển sang chính sách pagination khác. |
-| Truy cập tenant khác | Người dùng biết ID/tenant của người khác | Không nhận dữ liệu ngoài quyền dù `LIMIT` nhỏ. |
-| Query tốn tài nguyên | JOIN, aggregate hoặc wildcard search | Timeout, query plan và quota phù hợp. |
-| Keyset cursor bị sửa | Token sai hoặc không khớp filter/tenant | Bị từ chối theo chính sách cursor, không vượt authorization. |
+| Default | `pageSize` omitted | Uses default limit (e.g., 20). |
+| Min/max values | `1` and `100` | Accepted; returned rows do not exceed the cap. |
+| Above max | `101`, `1000000` | Controlled rejection. |
+| Zero or negative | `-1`, `0` | Rejected per API contract. |
+| Mixed characters | `20extra`, `20.5`, `1e2` | No loose coercion; rejected. |
+| Empty/whitespace | `""`, `" 20 "` | Rejected under strict contract. |
+| Duplicate query keys | `pageSize=10&pageSize=50` | No parser ambiguity; non-unique value rejected. |
+| Null value | JSON `null` or null state in code | Never becomes `LIMIT NULL` producing an unbounded query. |
+| SQL-like input | String containing SQL keywords or clauses | Does not alter query structure; rejected by validation. |
+| Proper binding | Changing 10 to 30 | Query text keeps identical structure; only limit parameter changes. |
+| Valid sort | `newest`, `oldest`, `title` | Selects expressions strictly from allowlist. |
+| Out-of-list sort | Arbitrary column name or SQL snippet | Rejected, never concatenated into query. |
+| Missing `ORDER BY` | Review row-limited queries | Flags endpoints lacking guaranteed ordering. |
+| Tied sort keys | Multiple rows sharing timestamp | `id` tie-breaker establishes deterministic order within snapshot. |
+| Deep `OFFSET` | Offset exceeding limit | Rejected or switched to another pagination policy. |
+| Cross-tenant access | User knows another user's ID/tenant | Receives no unauthorized data despite small `LIMIT`. |
+| Expensive query | `JOIN`, aggregate, or wildcard search | Appropriate timeouts, query plans, and quotas apply. |
+| Tampered keyset cursor | Invalid token or filter/tenant mismatch | Rejected per cursor policy, never bypasses authorization. |
 
-### Unit test cho hàm parsePageSize
+### Unit Tests for `parsePageSize`
 
 ```ts
-// Ví dụ phác thảo với test runner bất kỳ.
+// Illustrative sketch for any test runner.
 const valid = [
   [undefined, 20],
   ["1", 1],
@@ -663,29 +663,29 @@ for (const input of invalid) {
 }
 ```
 
-### Integration test trên database
+### Database Integration Tests
 
-Bên cạnh unit test validator, hãy test endpoint thật:
+Alongside validator unit tests, test the real endpoint:
 
-1. Gửi các giá trị `pageSize` qua HTTP để xác minh framework và parser xử lý key trùng, null và chuỗi.
-2. Instrument query trong môi trường test để kiểm tra **SQL text** không chứa input và driver nhận bind parameter cho `LIMIT`.
-3. Dùng bộ dữ liệu có nhiều bản ghi cùng `created_at` để test thứ tự phụ `id`.
-4. Đảm bảo endpoint không trả dữ liệu của tenant khác khi page size lớn nhất.
-5. Kiểm tra response/side effect và giám sát tài nguyên với offset sâu, filter phức tạp.
-6. Khi dùng nhiều dialect, chạy test riêng với chính driver/database được triển khai; không chỉ dùng mock.
+1. Send `pageSize` values over HTTP to verify framework and parser handling of duplicate keys, nulls, and strings.
+2. Instrument queries in the test environment to confirm **SQL text** contains no input and the driver receives a bound parameter for `LIMIT`.
+3. Use a dataset with multiple records sharing the same `created_at` to test secondary `id` ordering.
+4. Ensure the endpoint never returns another tenant's data at maximum page size.
+5. Check responses/side effects and monitor resource usage with deep offsets and complex filters.
+6. When supporting multiple dialects, run tests separately against each deployed driver/database rather than mocks alone.
 
-Không log payload hay bind parameters nhạy cảm ra production để phục vụ test. Thông báo lỗi cho client nên đủ để sửa query, nhưng không tiết lộ câu SQL nội bộ, stack trace hoặc dữ liệu người khác.
+Never log sensitive payloads or bind parameters in production for testing convenience. Client error messages should be clear enough to correct malformed queries without leaking internal SQL statements, stack traces, or other users' data.
 
-## 15. Tình huống thực hành: API lịch sử giao dịch
+## 15. Practical Scenario: Transaction History API
 
-Ứng dụng có endpoint:
+An application exposes the endpoint:
 
 ```http
 GET /api/transactions?pageSize=5000&sort=latest&offset=200000 HTTP/1.1
 Host: example.test
 ```
 
-Backend hiện tại:
+Current backend:
 
 ```js
 const sql =
@@ -698,34 +698,34 @@ const sql =
 const results = await db.query(sql);
 ```
 
-**Hãy phân tích và thiết kế lại:**
+**Analyze and redesign:**
 
-1. Những giá trị nào đang bị ghép trực tiếp vào SQL?
-2. `LIMIT` và `OFFSET` nên được truyền thế nào nếu dùng PostgreSQL?
-3. Vì sao không thể bind `sort` như một tên cột?
-4. Nếu chỉ cho phép tối đa 100 dòng/trang và offset 10.000, request hiện tại phải được xử lý ra sao?
-5. `accountId` phải đến từ đâu và được kiểm tra quyền thế nào?
-6. Nếu người dùng muốn xem lịch sử nhiều năm và offset rất sâu, nên đề xuất cơ chế nào?
-7. Truy vấn có `LIMIT 100` nhưng chứa `SELECT *` và thiếu index có thể vẫn gặp rủi ro gì?
+1. Which values are being concatenated directly into SQL?
+2. How should `LIMIT` and `OFFSET` be passed if using PostgreSQL?
+3. Why cannot `sort` be bound as a column name?
+4. If policy allows at most 100 rows/page and offset 10,000, how must the current request be handled?
+5. Where should `accountId` come from and how should permissions be checked?
+6. If users want to browse years of history at very deep offsets, which mechanism should you propose?
+7. Even with `LIMIT 100`, what risks remain if the query uses `SELECT *` and lacks indexes?
 
-**Hướng giải:** xác minh danh tính và quyền với account; dựng SQL cố định có `WHERE account_id = $1`, `LIMIT $2`, `OFFSET $3` và bind tham số sau khi validate. `sort` phải là một enum ánh xạ sang những biểu thức `ORDER BY` do server định nghĩa, thêm khóa phụ duy nhất để ổn định. Từ chối số dòng/offset vượt ngưỡng theo chính sách. Nếu cần duyệt dữ liệu lớn, xem xét keyset pagination hoặc quy trình export giới hạn riêng. Chọn các cột cần trả về, thiết kế index, timeout và quota phù hợp.
+**Solution direction:** authenticate identity and verify account authorization; construct fixed SQL with `WHERE account_id = $1`, `LIMIT $2`, `OFFSET $3` and bind parameters after validation. `sort` must be an enum mapped to server-defined `ORDER BY` expressions, adding a unique secondary tie-breaker for stability. Reject row counts/offsets exceeding policy thresholds. For browsing large histories, consider keyset pagination or a dedicated bounded export workflow. Select explicit return columns, and design appropriate indexes, timeouts, and quotas.
 
-## 16. Checklist code review
+## 16. Code Review Checklist
 
-- [ ] Input `pageSize` chỉ nhận một giá trị, đúng kiểu và đúng định dạng theo nguồn HTTP.
-- [ ] Có default và max server-side; không cho `null`/sentinel “all” vô tình tạo truy vấn không giới hạn.
-- [ ] Trong dialect hỗ trợ, `LIMIT` được bind như value thay vì ghép raw input vào SQL.
-- [ ] `OFFSET` cũng được bind, giới hạn và kiểm tra phép tính nếu được suy ra từ số trang.
-- [ ] `ORDER BY` chọn từ allowlist; không đưa tên cột hoặc hướng sort của client trực tiếp vào câu SQL.
-- [ ] Thứ tự có tie-breaker duy nhất và chính sách xử lý `NULL` khi cần.
-- [ ] Pagination có tính đến dữ liệu thay đổi giữa các trang; cân nhắc keyset cho offset sâu.
-- [ ] Cursor được kiểm tra kiểu, phạm vi/filter/tenant và tính toàn vẹn nếu cần; không chứa SQL tự do.
-- [ ] Query luôn giới hạn theo quyền người dùng, tenant và tài nguyên; `LIMIT` không thay authorization.
-- [ ] Có index, timeout, rate limit/quota và giới hạn độ phức tạp truy vấn thích hợp.
-- [ ] ORM/query builder/stored procedure không lén ghép raw giá trị LIMIT hoặc sort.
-- [ ] Test bao gồm sai kiểu, giá trị biên, null, key trùng, large offset, sort tùy ý và cross-tenant access.
-- [ ] Kết quả khi được đưa sang HTML, template hoặc AI tool tiếp tục được bảo vệ theo ngữ cảnh mới.
+- [ ] `pageSize` input accepts only a single value of the exact expected type and format from the HTTP source.
+- [ ] Server-side default and max cap exist; `null` or `"all"` sentinels cannot accidentally produce unbounded queries.
+- [ ] In supporting dialects, `LIMIT` is bound as a value rather than concatenating raw input into SQL.
+- [ ] `OFFSET` is also bound, capped, and arithmetic is checked when derived from a page number.
+- [ ] `ORDER BY` comes from an allowlist; client column names or sort directions never enter SQL directly.
+- [ ] Ordering includes a unique tie-breaker and an explicit `NULL` policy when needed.
+- [ ] Pagination accounts for data changing between pages; keyset pagination is considered for deep offsets.
+- [ ] Cursors validate type, filter/tenant scope, and integrity when needed; never contain arbitrary SQL.
+- [ ] Queries always restrict by user, tenant, and resource permissions; `LIMIT` never replaces authorization.
+- [ ] Appropriate indexes, timeouts, rate limits/quotas, and query complexity bounds exist.
+- [ ] ORMs, query builders, and stored procedures do not quietly concatenate raw `LIMIT` or sort values.
+- [ ] Tests cover wrong types, boundary values, nulls, duplicate keys, large offsets, arbitrary sorts, and cross-tenant access.
+- [ ] Results passed into HTML, templates, or AI tools continue to be protected for each new context.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Dynamic LIMIT không có nghĩa cho client quyền viết cấu trúc SQL.** Trong PostgreSQL và những dialect có API bind phù hợp, số dòng là **giá trị tham số hóa**; còn `ORDER BY`, tên cột và các lựa chọn cấu trúc phải do ứng dụng chọn từ allowlist. Server phải kiểm soát giá trị mặc định, ngưỡng tối đa, `NULL`, `OFFSET` và quyền trên tài nguyên. Kết hợp `LIMIT` được bind với thứ tự ổn định, phân trang phù hợp, timeout và index giúp phòng ngừa SQL injection đồng thời giữ API đúng nghiệp vụ và bền vững dưới tải.
+**Dynamic `LIMIT` does not give clients permission to write SQL structure.** In PostgreSQL and dialects with appropriate binding APIs, row counts are **parameterized values**, whereas `ORDER BY`, column names, and structural choices must be selected by the application from allowlists. The server must control defaults, maximum caps, `NULL`, `OFFSET`, and resource permissions. Combining bound `LIMIT` with deterministic ordering, proper pagination, timeouts, and indexes prevents SQL injection while keeping the API functionally accurate and resilient under load.

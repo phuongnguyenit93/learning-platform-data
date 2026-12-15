@@ -1,319 +1,319 @@
 # Assurance requirement
 
-## 1. Assurance requirement là gì?
+## 1. What is an assurance requirement?
 
-**Assurance requirement** là yêu cầu về mức độ tin cậy và bằng chứng cần có trước khi hệ thống chấp nhận một danh tính, một lần xác thực hoặc một assertion được chuyển giữa các hệ thống. Nó trả lời câu hỏi: hệ thống cần tin cậy đến mức nào rằng người đang yêu cầu truy cập đúng là principal đã đăng ký, đã kiểm soát authenticator hợp lệ và đang thực hiện hành động trong đúng ngữ cảnh?
+An **assurance requirement** is a requirement specifying the level of confidence and evidence needed before a system accepts an identity, an authentication event, or an assertion transferred between systems. It answers the question: how confident must the system be that the requester claiming access is indeed the registered principal, controls a valid authenticator, and is performing the action in the right context?
 
-Một ứng dụng không nên yêu cầu cùng một mức xác minh cho mọi hành động. Xem trang trợ giúp công khai có thể không cần đăng nhập. Xem hồ sơ cá nhân cần session hợp lệ. Đổi password, thêm passkey, thay email khôi phục, cấp quyền quản trị hoặc chuyển tiền cần bằng chứng mạnh hơn, mới hơn và gắn với đúng hành động.
+An application should not demand the same level of verification for every action. Viewing a public help page may not require login. Viewing a personal profile requires a valid session. Changing a password, adding a passkey, changing a recovery email, granting administrative privileges, or transferring funds requires stronger, fresher evidence bound to the specific action.
 
-Assurance không chỉ là đếm số yếu tố. Hai bước có thể cùng dựa trên một yếu tố, một thiết bị hoặc một phiên đã bị chiếm quyền. Một lần xác thực có thể dùng mật khẩu và OTP nhưng vẫn dễ bị phishing; một passkey có thể chống phishing tốt hơn nhưng session sau đó có thể tồn tại quá lâu. Assurance requirement phải mô tả thuộc tính cần có, cách kiểm chứng, thời hạn hiệu lực và hậu quả khi không đạt.
+Assurance is not merely counting factors. Two steps may rely on the same factor, the same device, or an already compromised session. An authentication attempt may use a password and OTP yet remain vulnerable to phishing; a passkey may resist phishing better, but the resulting session may persist for too long. An assurance requirement must describe the required properties, how they are verified, how long they remain valid, and the consequences when they are not met.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, assurance requirement kết nối credential, password, MFA, passkey, certificate, token, session, identity proofing, federation, step-up và account recovery. Người thiết kế cần chuyển mức rủi ro của hành động thành policy có thể thực thi và kiểm thử được.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, assurance requirements connect credentials, passwords, MFA, passkeys, certificates, tokens, sessions, identity proofing, federation, step-up, and account recovery. Designers need to translate an action's risk level into enforceable and testable policy.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt identity assurance, authentication assurance và federation assurance.
-- Giải thích IAL, AAL và FAL trong các framework như NIST SP 800-63.
-- Chuyển risk classification thành yêu cầu xác thực cụ thể.
-- Đánh giá phishing resistance, replay resistance, user verification và authenticator binding.
-- Xác định freshness, reauthentication và step-up requirements.
-- Đánh giá passkey, password, OTP, certificate và workload credential theo threat model.
-- Xây policy cho session, federation, recovery và sensitive transaction.
-- Xử lý assurance downgrade, missing evidence và dependency outage.
-- Ghi nhận authentication context mà không tin mù quáng vào claim do client tự khai.
-- Thiết kế test matrix và bằng chứng kiểm toán cho từng assurance requirement.
+- Distinguish identity assurance, authentication assurance, and federation assurance.
+- Explain IAL, AAL, and FAL in frameworks such as NIST SP 800-63.
+- Translate risk classifications into concrete authentication requirements.
+- Evaluate phishing resistance, replay resistance, user verification, and authenticator binding.
+- Define freshness, reauthentication, and step-up requirements.
+- Evaluate passkeys, passwords, OTPs, certificates, and workload credentials against a threat model.
+- Build policies for sessions, federation, recovery, and sensitive transactions.
+- Handle assurance downgrades, missing evidence, and dependency outages.
+- Record authentication context without blindly trusting client-asserted claims.
+- Design a test matrix and audit evidence for each assurance requirement.
 
-## 2. Assurance không phải một điểm số chung
+## 2. Assurance is not a single score
 
-Từ assurance có thể được dùng rộng trong kiến trúc bảo mật, nhưng các framework định nghĩa những chiều khác nhau. Một hệ thống cần nói rõ đang yêu cầu bằng chứng về điều gì.
+The term assurance can be used broadly in security architecture, but frameworks define distinct dimensions. A system needs to be explicit about what it is demanding evidence for.
 
-Ba chiều thường được nhắc trong NIST SP 800-63 series:
+Three dimensions commonly referenced in the NIST SP 800-63 series:
 
-- **Identity Assurance Level (IAL):** mức độ tin cậy của quy trình chứng minh và xác minh danh tính khi thiết lập hoặc liên kết danh tính với một người thật.
-- **Authentication Assurance Level (AAL):** mức độ tin cậy của quá trình xác thực tại một thời điểm, dựa trên authenticator, cách sử dụng và các kiểm soát liên quan.
-- **Federation Assurance Level (FAL):** mức độ bảo vệ khi một Identity Provider chuyển assertion hoặc thông tin xác thực sang Relying Party qua federation.
+- **Identity Assurance Level (IAL):** the level of confidence in the identity proofing and verification process when establishing or binding an identity to a real person.
+- **Authentication Assurance Level (AAL):** the level of confidence in the authentication process at a point in time, based on the authenticator, how it is used, and related controls.
+- **Federation Assurance Level (FAL):** the level of protection when an Identity Provider conveys an assertion or authentication information to a Relying Party via federation.
 
-Ba chiều này trả lời những câu hỏi khác nhau. Một người có thể đã được proofing danh tính ở mức cao nhưng hiện đang dùng một session yếu hoặc cũ. Một lần đăng nhập có thể dùng authenticator mạnh nhưng assertion federation được chuyển thiếu bảo vệ. Một passkey có thể chứng minh quyền kiểm soát credential nhưng không tự chứng minh dữ liệu định danh ban đầu đã được kiểm tra theo mức proofing nào.
+These three dimensions answer different questions. A person may have undergone high-assurance identity proofing yet currently be using a weak or stale session. A login may use a strong authenticator, yet the federated assertion is transmitted with inadequate protection. A passkey can prove control over a credential, but does not by itself prove the proofing level under which initial identity attributes were verified.
 
-| Chiều assurance | Câu hỏi | Ví dụ bằng chứng |
+| Assurance dimension | Question | Evidence examples |
 | --- | --- | --- |
-| IAL | Danh tính đã được chứng minh đáng tin đến đâu? | Quy trình proofing, kiểm tra bằng chứng, liên kết với chủ thể |
-| AAL | Lần xác thực này mạnh đến đâu? | Authenticator, yếu tố, user verification, chống phishing/replay |
-| FAL | Assertion federation được bảo vệ đến đâu? | Chữ ký, audience, recipient, transaction binding, assertion protection |
+| IAL | How reliably has the identity been proven? | Proofing process, evidence verification, binding to subject |
+| AAL | How strong is this authentication event? | Authenticator, factors, user verification, phishing/replay resistance |
+| FAL | How well is the federated assertion protected? | Signature, audience, recipient, transaction binding, assertion protection |
 
-Không cộng IAL + AAL + FAL thành một điểm số. Một yêu cầu có thể đặt ngưỡng riêng cho từng chiều hoặc không cần một chiều nào đó. Ví dụ, một API nội bộ xác thực workload có thể cần assurance của client key và workload identity nhưng không cần IAL của một cá nhân.
+Do not sum IAL + AAL + FAL into a single score. A requirement may set separate thresholds for each dimension or not require one of them. For example, an internal API authenticating a workload may require assurance of the client key and workload identity without needing an individual's IAL.
 
-### 2.1. Assurance framework và phiên bản áp dụng
+### 2.1. Assurance frameworks and applicable versions
 
-NIST SP 800-63 là một bộ hướng dẫn phổ biến về digital identity. Tổ chức cũng có thể phải tuân theo tiêu chuẩn ngành, quy định pháp lý, profile của hệ thống hoặc policy nội bộ. Cần ghi rõ phiên bản và profile được áp dụng vì định nghĩa, lựa chọn authenticator và yêu cầu triển khai có thể được cập nhật.
+NIST SP 800-63 is a widely referenced set of guidelines on digital identity. Organizations may also need to comply with industry standards, regulations, system profiles, or internal policies. Always specify the applicable version and profile because definitions, authenticator options, and implementation requirements can be updated.
 
-Không lấy tên AAL/IAL/FAL làm nhãn marketing rồi tự gán cho sản phẩm. Đối chiếu yêu cầu normative của phiên bản được tổ chức chấp nhận, loại credential, quy trình vận hành và bằng chứng thực tế. Một tuyên bố assurance cần có phạm vi, owner, evidence và ngày review.
+Do not treat AAL/IAL/FAL names as marketing labels to self-assign to a product. Map against the normative requirements of the organization's accepted version, credential types, operational procedures, and actual evidence. An assurance claim requires scope, owner, evidence, and a review date.
 
-## 3. Tách identity proofing khỏi authentication
+## 3. Separating identity proofing from authentication
 
-Identity proofing và authentication thường xảy ra ở các thời điểm khác nhau.
+Identity proofing and authentication typically occur at different times.
 
-**Identity proofing** thiết lập mối liên hệ giữa một người và một danh tính trong hệ thống. Tùy rủi ro, quy trình có thể kiểm tra giấy tờ, nguồn dữ liệu đáng tin, sự hiện diện của người đó hoặc xác minh qua tổ chức có thẩm quyền.
+**Identity proofing** establishes the link between a person and an identity in the system. Depending on risk, the process may verify documents, authoritative data sources, the person's presence, or verification via an authoritative organization.
 
-**Authentication** kiểm tra liệu requester hiện tại có kiểm soát authenticator đã liên kết với principal hay không. Nó có thể dùng password, passkey, certificate, security key hoặc phương thức khác theo policy.
+**Authentication** checks whether the current requester controls an authenticator bound to the principal. It may use a password, passkey, certificate, security key, or another method per policy.
 
-Ví dụ:
-1. Người dùng hoàn thành identity proofing khi mở tài khoản.
-2. Hệ thống liên kết tài khoản với một hoặc nhiều authenticator.
-3. Những lần đăng nhập tiếp theo xác minh authenticator.
-4. Khi người dùng mất authenticator, recovery có thể cần proofing hoặc bằng chứng thay thế.
-5. Khi người dùng thay đổi thông tin định danh, hệ thống có thể cần proofing bổ sung.
+Example:
+1. A user completes identity proofing when opening an account.
+2. The system binds one or more authenticators to the account.
+3. Subsequent logins verify the authenticator.
+4. When the user loses an authenticator, recovery may require re-proofing or alternative evidence.
+5. When the user changes identifying information, the system may require additional proofing.
 
-Một lần đăng nhập bằng passkey không tự làm tăng IAL. Một lần kiểm tra giấy tờ không tự làm cho session sau đó có AAL cao. Assurance requirement phải ghi rõ chiều nào đang được đáp ứng và evidence nào hỗ trợ kết luận.
+A passkey login does not automatically raise IAL. A document check does not automatically give subsequent sessions a high AAL. An assurance requirement must state which dimension is being satisfied and what evidence supports the conclusion.
 
-## 4. Authentication assurance: điều gì làm một lần xác thực mạnh hơn?
+## 4. Authentication assurance: what makes an authentication stronger?
 
-AAL không đơn giản là số màn hình hoặc số prompt. Các thuộc tính cần xem xét gồm:
+AAL is not simply the number of screens or prompts. Properties to consider include:
 
-- Số và loại yếu tố được chứng minh.
-- Sự độc lập giữa các yếu tố.
-- Khả năng chống phishing và giả mạo verifier.
-- Khả năng chống replay.
-- Bằng chứng possession của authenticator.
-- User verification hoặc user presence theo yêu cầu.
-- Bảo vệ secret/private key.
-- Ràng buộc authenticator với account và thiết bị.
-- Cách quản lý enrollment, rotation, revoke và recovery.
-- Freshness của lần xác thực và session.
-- Bảo vệ kênh truyền và transaction context.
+- Number and types of factors proven.
+- Independence between factors.
+- Resistance to phishing and verifier impersonation.
+- Resistance to replay.
+- Proof of possession of the authenticator.
+- User verification or user presence as required.
+- Protection of secrets/private keys.
+- Binding of the authenticator to the account and device.
+- How enrollment, rotation, revocation, and recovery are managed.
+- Freshness of the authentication event and session.
+- Protection of the transport channel and transaction context.
 
-### 4.1. Factor count không đủ
+### 4.1. Factor count is not enough
 
-Ba nhóm yếu tố truyền thống:
-- Knowledge: thứ người dùng biết, như password hoặc PIN.
-- Possession: thứ người dùng sở hữu/kiểm soát, như security key hoặc thiết bị giữ private key.
-- Inherence: đặc điểm sinh học, như vân tay hoặc khuôn mặt.
+Three traditional factor categories:
+- Knowledge: something the user knows, such as a password or PIN.
+- Possession: something the user has/controls, such as a security key or a device holding a private key.
+- Inherence: biometric characteristics, such as a fingerprint or face.
 
-Hai password khác nhau vẫn là cùng loại knowledge factor. Password và câu hỏi bảo mật cũng thường cùng phụ thuộc knowledge. Hai OTP gửi tới cùng một điện thoại có thể không tạo ra hai yếu tố độc lập. Một thiết bị bị chiếm quyền có thể làm suy yếu nhiều yếu tố cùng lúc.
+Two different passwords are still the same knowledge factor. A password and security questions also typically rely on knowledge. Two OTPs sent to the same phone may not create two independent factors. A single compromised device can undermine multiple factors at once.
 
-Khi đánh giá MFA, hỏi từng yếu tố có độc lập về nguồn credential, thiết bị, kênh và threat không. Đếm số prompt không thay thế việc phân tích sự độc lập.
+When evaluating MFA, ask whether each factor is independent across credential source, device, channel, and threats. Counting prompts is no substitute for analyzing independence.
 
-### 4.2. Possession và proof-of-possession
+### 4.2. Possession and proof-of-possession
 
-Một giá trị token được lưu trong file không tự chứng minh thiết bị đang kiểm soát private key. Proof-of-possession thường dùng chữ ký hoặc MAC trên challenge để chứng minh requester có quyền sử dụng key.
+A token value stored in a file does not by itself prove the device controls a private key. Proof-of-possession typically uses a signature or MAC over a challenge to prove the requester has the ability to use the key.
 
-Server phải xác minh:
-- Public key hoặc shared-key reference đã được đăng ký.
-- Challenge do server sinh, còn hạn và chưa dùng.
-- Chữ ký/MAC đúng thuật toán và key.
-- Audience, issuer, client và transaction context đúng.
-- Key chưa bị revoke.
-- Request gắn với đúng principal và action.
+The server must verify:
+- The registered public key or shared-key reference.
+- A server-generated challenge that is unexpired and unused.
+- Signature/MAC matching the expected algorithm and key.
+- Correct audience, issuer, client, and transaction context.
+- The key has not been revoked.
+- The request is bound to the right principal and action.
 
-### 4.3. User presence và user verification
+### 4.3. User presence and user verification
 
-User presence cho biết có thao tác hoặc sự hiện diện của người dùng theo cơ chế authenticator. User verification cho biết authenticator đã xác minh người dùng bằng phương thức được hỗ trợ, như biometric hoặc PIN.
+User presence indicates user action or presence according to the authenticator's mechanism. User verification indicates the authenticator verified the user via a supported method, such as biometrics or a PIN.
 
-Hai thuộc tính này không đồng nghĩa. Với WebAuthn, relying party có thể kiểm tra cờ User Present và User Verified trong authenticator data theo policy. Không suy luận rằng mọi assertion đều có biometric chỉ vì user verification thành công.
+These two properties are not synonymous. In WebAuthn, a relying party can check the User Present and User Verified flags in authenticator data per policy. Do not infer that every assertion involved biometrics merely because user verification succeeded.
 
-## 5. IAL: yêu cầu đối với việc chứng minh danh tính
+## 5. IAL: requirements for identity proofing
 
-IAL tập trung vào quy trình thiết lập danh tính, chất lượng bằng chứng và mức tin cậy của liên kết giữa người thật với account.
+IAL focuses on the process of establishing identity, the quality of evidence, and the confidence in the link between a real person and an account.
 
-Các câu hỏi thiết kế:
-- Hệ thống cần biết người này là ai hay chỉ cần một account pseudonymous?
-- Danh tính có ảnh hưởng đến quyền, nghĩa vụ hoặc tài sản có giá trị không?
-- Nguồn bằng chứng nào đáng tin và còn hiệu lực?
-- Có cần xác minh giấy tờ, dữ liệu độc lập, địa chỉ hoặc tổ chức phát hành không?
-- Có cần xác minh người trình diện là chủ thể của bằng chứng không?
-- Quy trình có chống giả mạo, deepfake hoặc synthetic identity không?
-- Dữ liệu proofing được lưu bao lâu và ai có thể xem?
-- Có quy trình sửa lỗi, khiếu nại và re-proofing không?
+Design questions:
+- Does the system need to know who this person is, or is a pseudonymous account sufficient?
+- Does identity affect rights, obligations, or valuable assets?
+- Which evidence sources are trustworthy and valid?
+- Is verification of documents, independent data sources, addresses, or issuing organizations required?
+- Is it necessary to verify that the applicant is the rightful subject of the evidence?
+- Does the process resist forgery, deepfakes, or synthetic identities?
+- How long is proofing data retained and who can view it?
+- Are there error-correction, appeals, and re-proofing processes?
 
-### 5.1. Không thu thập proofing quá mức
+### 5.1. Avoid excessive proofing collection
 
-Không phải dịch vụ nào cũng cần tên pháp lý, ngày sinh hoặc giấy tờ. Nếu sản phẩm chỉ cần một account để lưu tùy chọn không nhạy cảm, yêu cầu proofing mạnh có thể không tương xứng và tạo thêm dữ liệu nhạy cảm.
+Not every service needs a legal name, date of birth, or identity documents. If a product only needs an account to store non-sensitive preferences, demanding strong proofing may be disproportionate and create unnecessary sensitive data.
 
-Ngược lại, dịch vụ tài chính, quyền lợi pháp lý hoặc thao tác có ràng buộc danh tính có thể cần proofing theo tiêu chuẩn áp dụng. Quyết định cần dựa trên impact, nghĩa vụ và threat model, không chỉ sự tiện lợi.
+Conversely, financial services, legal entitlements, or identity-bound operations may require proofing per applicable standards. Decisions must be based on impact, obligations, and threat model, not mere convenience.
 
 ### 5.2. Proofing lifecycle
 
-IAL không nhất thiết bất biến suốt vòng đời account. Cần xác định khi nào:
-- Bằng chứng hết hạn hoặc bị thu hồi.
-- Dữ liệu định danh thay đổi.
-- Có dấu hiệu identity fraud.
-- Account được chuyển giao hoặc hợp nhất.
-- Recovery cần xác minh lại.
-- Người dùng yêu cầu sửa thông tin.
+IAL is not necessarily immutable across the account lifecycle. Define when:
+- Evidence expires or is revoked.
+- Identity attributes change.
+- There are indicators of identity fraud.
+- An account is transferred or merged.
+- Recovery requires re-verification.
+- A user requests information correction.
 
-Không coi một bản scan đã lưu nhiều năm là bằng chứng vĩnh viễn nếu nguồn có thể bị thu hồi hoặc danh tính đã thay đổi.
+Do not treat a scan stored years ago as permanent proof if the underlying source may be revoked or the identity has changed.
 
-## 6. FAL: yêu cầu đối với federation
+## 6. FAL: requirements for federation
 
-Federation cho phép một Identity Provider (IdP) xác thực principal và chuyển assertion tới Relying Party (RP). RP cần tin cậy issuer và kiểm tra assertion đúng ngữ cảnh.
+Federation allows an Identity Provider (IdP) to authenticate a principal and pass an assertion to a Relying Party (RP). The RP must trust the issuer and validate the assertion in context.
 
-FAL tập trung vào cách assertion được tạo, gửi, ràng buộc và bảo vệ. Các câu hỏi gồm:
-- RP có xác minh chữ ký và issuer không?
-- Audience/recipient có đúng RP không?
-- Assertion có thời hạn ngắn và transaction binding không?
-- Có chống replay và substitution không?
-- Có bảo vệ assertion khỏi lộ hoặc bị sửa trên đường truyền không?
-- RP có xác minh state/nonce/correlation với request ban đầu không?
-- Attribute được phát hành có tối thiểu không?
-- Logout, account disable và revocation được truyền như thế nào?
+FAL focuses on how assertions are created, sent, bound, and protected. Questions include:
+- Does the RP verify the signature and issuer?
+- Are audience/recipient correct for the RP?
+- Does the assertion have a short lifetime and transaction binding?
+- Is it protected against replay and substitution?
+- Is the assertion protected from exposure or tampering in transit?
+- Does the RP verify state/nonce/correlation with the initial request?
+- Are released attributes minimized?
+- How are logout, account disablement, and revocation propagated?
 
-### 6.1. OIDC và SAML
+### 6.1. OIDC and SAML
 
-Trong OpenID Connect, RP kiểm tra ID Token theo protocol: chữ ký, issuer, audience, expiry, nonce nếu được gửi, và các claim liên quan. OAuth access token dùng truy cập resource server; không nhầm access token với ID Token.
+In OpenID Connect, the RP validates the ID Token per protocol: signature, issuer, audience, expiry, nonce if sent, and relevant claims. OAuth access tokens are for accessing resource servers; do not confuse an access token with an ID Token.
 
-Trong SAML, service provider kiểm tra signature, issuer, audience restriction, recipient, destination, time conditions, subject confirmation và request correlation theo profile. Không chỉ parse XML rồi tin nội dung.
+In SAML, the service provider validates signature, issuer, audience restriction, recipient, destination, time conditions, subject confirmation, and request correlation per profile. Do not simply parse XML and trust its contents.
 
-Cả hai protocol đều cần cấu hình chính xác và thư viện được duy trì. Không tự viết parser hoặc bỏ kiểm tra để xử lý lỗi tương thích.
+Both protocols require accurate configuration and maintained libraries. Do not write custom parsers or disable checks to work around compatibility issues.
 
-### 6.2. Federation assurance không thay AAL
+### 6.2. Federation assurance does not replace AAL
 
-RP có thể nhận assertion nói rằng user đã được xác thực ở mức hoặc context nhất định. RP chỉ nên tin claim đó khi:
-- IdP nằm trong trust configuration.
-- Assertion được xác minh đúng protocol.
-- Authentication context được ánh xạ theo agreement.
-- Thời điểm xác thực đủ mới.
-- Issuer thực sự bảo đảm thuộc tính được tuyên bố.
-- RP policy chấp nhận mức assurance đó.
+An RP may receive an assertion stating that the user was authenticated at a certain level or context. The RP should only trust that claim when:
+- The IdP is in the trust configuration.
+- The assertion is validated per protocol.
+- The authentication context is mapped per agreement.
+- The authentication time is sufficiently fresh.
+- The issuer actually enforces the claimed property.
+- The RP policy accepts that assurance level.
 
-Một chuỗi ký hợp lệ chỉ chứng minh assertion đến từ issuer tương ứng và không bị sửa; nó không tự chứng minh issuer đã dùng phương thức mạnh nào nếu context claim không đáng tin hoặc mapping không rõ.
+A valid signature chain only proves the assertion came from the corresponding issuer and was not altered; it does not by itself prove what strong method the issuer used if context claims are untrusted or mappings are unclear.
 
-## 7. Chuyển risk thành assurance requirement
+## 7. Translating risk into assurance requirements
 
-Bắt đầu từ hành động và tác động khi bị lạm dụng. Không bắt đầu bằng danh sách công nghệ rồi cố tìm nơi sử dụng.
+Start from the action and the impact if it is abused. Do not start with a list of technologies and try to find places to use them.
 
-Các yếu tố risk:
-- Giá trị tài sản hoặc dữ liệu.
-- Mức độ nhạy cảm và khả năng gây hại.
-- Khả năng đảo ngược hành động.
-- Tác động tới người khác hoặc tenant khác.
-- Khả năng attacker có credential bị đánh cắp.
-- Phishing, malware, device theft và insider threat.
-- Thời gian phát hiện và khả năng phục hồi.
-- Nghĩa vụ pháp lý hoặc hợp đồng.
-- Mức chấp nhận gián đoạn dịch vụ.
+Risk factors:
+- Value of the asset or data.
+- Sensitivity level and potential for harm.
+- Reversibility of the action.
+- Impact on other users or other tenants.
+- Likelihood an attacker possesses stolen credentials.
+- Phishing, malware, device theft, and insider threats.
+- Time to detect and ability to recover.
+- Legal or contractual obligations.
+- Tolerance for service disruption.
 
-### 7.1. Ma trận ví dụ
+### 7.1. Example matrix
 
-| Hành động | Impact nếu bị chiếm quyền | Assurance requirement minh họa |
+| Action | Impact if compromised | Illustrative assurance requirement |
 | --- | --- | --- |
-| Đọc nội dung public | Thấp | Không cần identity; rate limit theo abuse policy |
-| Xem dữ liệu cá nhân | Trung bình/cao tùy dữ liệu | Session hợp lệ, audience/scope đúng, freshness phù hợp |
-| Cập nhật profile thông thường | Trung bình | Authentication hiện hành và CSRF protection nếu cookie |
-| Đổi password | Cao | Reauthentication hoặc step-up, session/credential lifecycle xử lý sau đổi |
-| Thêm/xóa MFA hoặc passkey | Cao | Strong recent authentication, proof-of-possession hoặc factor hiện có, notification |
-| Đổi recovery email/phone | Cao | Step-up, xác minh kênh mới, cảnh báo kênh cũ và delay theo risk |
-| Cấp quyền admin | Rất cao | Phishing-resistant authentication, recent verification, approval và audit |
-| Chuyển tiền giá trị lớn | Rất cao | Strong user verification, transaction binding và authorization độc lập |
-| Service-to-service write | Cao | Workload identity, key protection, audience/scope hẹp và rotation |
-| Thay đổi trust configuration | Rất cao | Privileged step-up, dual control và audit bền vững |
+| Read public content | Low | No identity required; rate limit per abuse policy |
+| View personal data | Medium/high depending on data | Valid session, correct audience/scope, appropriate freshness |
+| Update routine profile | Medium | Current authentication and CSRF protection if cookie-based |
+| Change password | High | Reauthentication or step-up, post-change session/credential lifecycle handling |
+| Add/remove MFA or passkey | High | Strong recent authentication, proof-of-possession or existing factor, notification |
+| Change recovery email/phone | High | Step-up, verify new channel, alert old channel, and risk-based delay |
+| Grant admin privileges | Very high | Phishing-resistant authentication, recent verification, approval, and audit |
+| High-value funds transfer | Very high | Strong user verification, transaction binding, and independent authorization |
+| Service-to-service write | High | Workload identity, key protection, narrow audience/scope, and rotation |
+| Change trust configuration | Very high | Privileged step-up, dual control, and durable audit |
 
-Đây là ví dụ định hướng, không phải mức assurance chuẩn áp dụng cho mọi tổ chức. Tổ chức phải phân loại dữ liệu/action và map sang framework, policy và nghĩa vụ cụ thể.
+These are directional examples, not standard assurance levels applicable to every organization. Organizations must classify data/actions and map to specific frameworks, policies, and obligations.
 
-### 7.2. Assurance matrix phải có ngoại lệ được kiểm soát
+### 7.2. An assurance matrix must have controlled exceptions
 
-Một policy có thể cho phép nhiều authenticator khác nhau nếu chúng đáp ứng cùng thuộc tính cần thiết. Ví dụ, passkey với user verification hoặc hardware security key có thể là các lựa chọn khác nhau cho một action phishing-resistant. SMS OTP có thể được chấp nhận ở một flow rủi ro thấp hơn nhưng không được âm thầm dùng thay phương thức bắt buộc chống phishing.
+A policy may permit different authenticators if they satisfy the same required properties. For example, a passkey with user verification or a hardware security key may be alternative choices for a phishing-resistant action. SMS OTP may be acceptable in a lower-risk flow, but must not be silently used in place of a mandatory phishing-resistant method.
 
-Ghi rõ:
-- Authenticator được phép.
-- Authenticator bị cấm.
-- Fallback.
-- Bằng chứng thay thế.
-- Điều kiện step-up.
-- Người phê duyệt ngoại lệ.
-- Thời hạn ngoại lệ và ngày review.
+Explicitly record:
+- Permitted authenticators.
+- Prohibited authenticators.
+- Fallbacks.
+- Alternative evidence.
+- Step-up conditions.
+- Exception approvers.
+- Exception duration and review date.
 
-## 8. Đánh giá password, OTP, passkey và certificate
+## 8. Evaluating passwords, OTPs, passkeys, and certificates
 
-| Phương thức | Bằng chứng chính | Thuộc tính mạnh | Giới hạn cần đánh giá |
+| Method | Primary evidence | Strong properties | Limitations to evaluate |
 | --- | --- | --- | --- |
-| Password | Knowledge secret được verifier kiểm tra | Dễ triển khai, phổ biến | Phishing, reuse, stuffing, offline guessing sau verifier leak |
-| SMS OTP | Code gửi tới số điện thoại | Bổ sung possession theo kênh điện thoại trong một số threat model | SIM swap, SS7/interception, phishing, delivery dependency |
-| TOTP | Code sinh từ shared secret và thời gian | Không phụ thuộc SMS delivery | Phishing real-time, seed theft, clock window và replay trong window nếu không kiểm soát |
-| Push approval | User approve challenge trên thiết bị | UX tốt, có thể hiển thị context | MFA fatigue, prompt confusion, device compromise |
-| FIDO/WebAuthn passkey | Public-key assertion gắn RP/origin | Phishing resistance, challenge-response, có thể có UV | Enrollment/recovery, synced vs device-bound, platform assurance |
-| Hardware security key | Private key trên authenticator | Possession proof, phishing-resistant theo protocol/config | Mất thiết bị, enrollment và recovery |
-| Client certificate | Private key chứng minh client identity | Mạnh cho machine/client authentication | Key protection, issuance, SAN mapping, revocation và lifecycle |
-| HMAC API key | Shared secret ký request | Có thể bind method/path/body/time/nonce | Secret distribution, replay nếu thiếu nonce, rotation và attribution |
+| Password | Knowledge secret checked by verifier | Easy to deploy, ubiquitous | Phishing, reuse, stuffing, offline guessing after verifier leak |
+| SMS OTP | Code sent to phone number | Adds phone-channel possession in some threat models | SIM swap, SS7/interception, phishing, delivery dependency |
+| TOTP | Code generated from shared secret and time | Independent of SMS delivery | Real-time phishing, seed theft, clock window and replay within window if uncontrolled |
+| Push approval | User approves challenge on device | Good UX, can display context | MFA fatigue, prompt confusion, device compromise |
+| FIDO/WebAuthn passkey | Public-key assertion bound to RP/origin | Phishing resistance, challenge-response, optional UV | Enrollment/recovery, synced vs device-bound, platform assurance |
+| Hardware security key | Private key on authenticator | Proof of possession, phishing-resistant per protocol/config | Device loss, enrollment, and recovery |
+| Client certificate | Private key proving client identity | Strong for machine/client authentication | Key protection, issuance, SAN mapping, revocation, and lifecycle |
+| HMAC API key | Shared secret signing request | Can bind method/path/body/time/nonce | Secret distribution, replay without nonce, rotation, and attribution |
 
-Không gán AAL chỉ từ tên phương thức. Assurance phụ thuộc cách triển khai, loại authenticator, enrollment, verifier, channel, user verification, phishing/replay resistance và framework được áp dụng.
+Do not assign an AAL solely from a method's name. Assurance depends on implementation, authenticator type, enrollment, verifier, channel, user verification, phishing/replay resistance, and the applied framework.
 
-### 8.1. Password + OTP có đủ không?
+### 8.1. Is Password + OTP sufficient?
 
-MFA có thể làm giảm nguy cơ khi một yếu tố bị lộ, nhưng không tự bảo đảm chống phishing. Attacker có thể dùng reverse proxy phishing để chuyển tiếp password và OTP trong thời gian thực. Nếu action yêu cầu phishing resistance, cần authenticator và flow có thuộc tính đó, chẳng hạn WebAuthn/FIDO đúng origin/RP ID theo policy.
+MFA can reduce risk when one factor is exposed, but does not by itself guarantee phishing resistance. An attacker can use a reverse-proxy phishing setup to relay both the password and OTP in real time. If an action requires phishing resistance, an authenticator and flow with that property—such as WebAuthn/FIDO with proper origin/RP ID per policy—are required.
 
-### 8.2. Passkey có tự đạt mọi yêu cầu không?
+### 8.2. Does a passkey automatically meet every requirement?
 
-Passkey có thể cung cấp phishing-resistant public-key authentication, nhưng cần kiểm tra:
-- User verification có được yêu cầu và xác nhận không?
-- Credential thuộc RP ID đúng không?
-- Challenge có fresh và one-time không?
-- Public key/credential có được liên kết đúng principal không?
-- Credential là synced hay device-bound theo policy?
-- Attestation có cần thiết không và được đánh giá thế nào?
-- Recovery và account linking có làm yếu trust không?
-- Session được cấp sau đó có expiry/revocation phù hợp không?
+Passkeys can provide phishing-resistant public-key authentication, but you must verify:
+- Is user verification required and verified?
+- Does the credential belong to the correct RP ID?
+- Is the challenge fresh and one-time?
+- Is the public key/credential bound to the right principal?
+- Is the credential synced or device-bound per policy?
+- Is attestation necessary and how is it evaluated?
+- Do recovery and account linking weaken trust?
+- Does the subsequently issued session have appropriate expiry/revocation?
 
-## 9. Phishing resistance và verifier binding
+## 9. Phishing resistance and verifier binding
 
-Một assurance requirement có thể yêu cầu authentication chống phishing. Đây là thuộc tính của giao thức và authenticator, không phải một checkbox UI.
+An assurance requirement may mandate phishing-resistant authentication. This is a property of the protocol and authenticator, not a UI checkbox.
 
-Phishing-resistant authentication ràng buộc proof với verifier hoặc relying party hợp lệ, khiến credential khó dùng lại trên origin giả. WebAuthn/FIDO thực hiện ràng buộc qua RP ID/origin và chữ ký challenge theo protocol.
+Phishing-resistant authentication binds the proof to the legitimate verifier or relying party, making the credential difficult to replay on a spoofed origin. WebAuthn/FIDO achieves this binding through RP ID/origin and challenge signing per the protocol.
 
-Kiểm thử:
-- Credential không được chấp nhận ở origin giả.
-- RP ID mismatch bị từ chối.
-- Challenge gắn với đúng transaction và client.
-- Assertion từ một RP không thể dùng cho RP khác.
-- Redirect/callback không làm mất transaction correlation.
-- Recovery không cho attacker đăng ký authenticator mới bằng một flow yếu.
+Testing:
+- Credentials are not accepted at a spoofed origin.
+- RP ID mismatches are rejected.
+- Challenges are bound to the exact transaction and client.
+- Assertions from one RP cannot be used for another RP.
+- Redirects/callbacks do not break transaction correlation.
+- Recovery does not allow an attacker to register a new authenticator via a weak flow.
 
-Không tuyên bố password + OTP chống phishing chỉ vì có hai yếu tố. Không dùng UI domain warning như thay thế verifier binding.
+Do not claim password + OTP is phishing-resistant merely because there are two factors. Do not use a UI domain warning as a substitute for verifier binding.
 
-## 10. Replay resistance và freshness
+## 10. Replay resistance and freshness
 
-Replay resistance bảo đảm một proof cũ không thể được dùng lại để tạo authentication hoặc action mới. Freshness xác định bằng chứng có đủ mới so với policy không.
+Replay resistance ensures an old proof cannot be reused to create a new authentication or action. Freshness determines whether the evidence is recent enough relative to policy.
 
-Các cơ chế:
+Mechanisms:
 - Server-generated nonce/challenge.
-- One-time token và atomic consume.
-- Timestamp với cửa sổ hợp lệ.
-- Sequence number hoặc counter khi protocol hỗ trợ.
-- Token expiry và audience binding.
-- Request signature gắn method/path/body.
-- Refresh token rotation và reuse detection.
-- Transaction digest gắn nội dung hành động.
+- One-time tokens and atomic consumption.
+- Timestamps with a validity window.
+- Sequence numbers or counters when supported by the protocol.
+- Token expiry and audience binding.
+- Request signatures bound to method/path/body.
+- Refresh token rotation and reuse detection.
+- Transaction digests bound to action contents.
 
-Một challenge hợp lệ về chữ ký vẫn có thể bị replay nếu server không lưu trạng thái đã dùng hoặc không kiểm tra expiry. Một token còn exp trong tương lai vẫn có thể không đạt freshness requirement cho hành động nhạy cảm nếu authentication time quá cũ.
+A challenge with a valid signature can still be replayed if the server does not track consumed state or check expiry. A token with an `exp` in the future may still fail freshness requirements for a sensitive action if the authentication time is too old.
 
-### 10.1. Freshness không chỉ là token expiry
+### 10.1. Freshness is more than token expiry
 
-Phân biệt:
-- Token validity: token có chữ ký/claims hợp lệ và chưa hết hạn không?
-- Authentication freshness: user đã xác thực gần đây đến mức nào?
-- Session freshness: session đã được tạo hoặc xác minh lại gần đây đến đâu?
-- Transaction freshness: proof có được tạo cho đúng giao dịch hiện tại không?
+Distinguish:
+- Token validity: does the token have a valid signature/claims and is it unexpired?
+- Authentication freshness: how recently did the user authenticate?
+- Session freshness: how recently was the session created or re-verified?
+- Transaction freshness: was the proof created for the exact current transaction?
 
-Không suy ra auth_time mới từ token được refresh nếu refresh không thực hiện user authentication mới.
+Do not infer a new `auth_time` from a refreshed token if the refresh did not perform a new user authentication.
 
-## 11. User verification, authenticator assurance và device binding
+## 11. User verification, authenticator assurance, and device binding
 
-User verification xác nhận authenticator đã kiểm tra người dùng theo cơ chế của nó. Device binding liên kết credential hoặc key với thiết bị/client cụ thể. Hai thuộc tính này cần được policy phân biệt.
+User verification confirms the authenticator verified the user via its mechanism. Device binding ties a credential or key to a specific device/client. Policy must distinguish these two properties.
 
-Ví dụ:
-- Passkey có UV: authenticator đã thực hiện user verification theo protocol.
-- Client certificate: chứng minh client giữ private key, nhưng không nhất thiết chứng minh có người đang thao tác.
-- Workload identity: xác thực service/process, không phải human user.
-- Biometric unlock cục bộ: mở khóa key trên thiết bị; server chỉ biết kết quả nếu flow tạo proof đáng tin.
-- Device attestation: có thể cung cấp thông tin về thiết bị/key environment, nhưng cần trust model và privacy review.
+Examples:
+- Passkey with UV: the authenticator performed user verification per protocol.
+- Client certificate: proves the client holds the private key, but does not necessarily prove a human is operating it.
+- Workload identity: authenticates a service/process, not a human user.
+- Local biometric unlock: unlocks a key on the device; the server only knows the outcome if the flow produces trustworthy proof.
+- Device attestation: may provide information about the device/key environment, but requires a trust model and privacy review.
 
-Không dùng device fingerprint đơn thuần như proof-of-possession. Không coi thiết bị đã biết là bằng chứng account holder đang hiện diện.
+Do not use a mere device fingerprint as proof-of-possession. Do not treat a known device as proof that the account holder is present.
 
-## 12. Session assurance và authentication context
+## 12. Session assurance and authentication context
 
-Sau login, session có thể tồn tại lâu hơn lần xác thực ban đầu. Assurance requirement cần quy định session kế thừa context nào và khi nào phải xác thực lại.
+After login, a session can outlive the initial authentication event. Assurance requirements must specify which context the session inherits and when reauthentication is required.
 
-Thông tin context có thể gồm:
-- Principal và issuer.
+Context information may include:
+- Principal and issuer.
 - Authentication method.
 - Authenticator/factor category.
 - Authentication time.
@@ -324,41 +324,41 @@ Thông tin context có thể gồm:
 - Session creation time.
 - Step-up time.
 - Policy version.
-- Federation issuer/context nếu có.
+- Federation issuer/context if applicable.
 
-Không tin context do client tự gửi. Context phải được tạo bởi authentication service hoặc nhận từ issuer đã được tin cậy và được xác minh.
+Do not trust context self-reported by the client. Context must be generated by the authentication service or received from a trusted issuer and verified.
 
-### 12.1. Idle và absolute timeout
+### 12.1. Idle and absolute timeouts
 
-Session nên có idle timeout và absolute lifetime theo risk. Một session hoạt động liên tục không nên tồn tại vô hạn nếu policy yêu cầu reauthentication sau một khoảng tối đa.
+Sessions should have idle timeouts and absolute lifetimes based on risk. A continuously active session should not persist indefinitely if policy requires reauthentication after a maximum interval.
 
-Với action nhạy cảm, yêu cầu recent authentication có thể ngắn hơn session lifetime. Session vẫn active nhưng không còn đủ freshness cho action đó.
+For sensitive actions, the recent-authentication requirement may be shorter than the session lifetime. The session remains active but no longer has sufficient freshness for that action.
 
 ### 12.2. Reauthentication
 
-Reauthentication là xác minh lại user trước hoặc trong khi thực hiện action. Policy cần xác định:
-- Khi nào yêu cầu.
-- Authenticator nào được phép.
-- Mức assurance tối thiểu.
+Reauthentication verifies the user again before or during an action. Policy must define:
+- When it is required.
+- Which authenticators are permitted.
+- Minimum assurance level.
 - Freshness window.
-- Có cần transaction binding không.
-- Kết quả áp dụng cho một action hay nhiều action.
-- Khi nào context hết hiệu lực.
+- Whether transaction binding is required.
+- Whether the result applies to a single action or multiple actions.
+- When the context expires.
 
-Không coi việc người dùng mở khóa màn hình điện thoại là reauthentication từ xa nếu server không nhận được bằng chứng được policy chấp nhận.
+Do not treat the user unlocking their phone screen as remote reauthentication if the server does not receive evidence accepted by policy.
 
 ## 13. Step-up authentication
 
-Step-up nâng assurance trước một hành động có rủi ro cao hơn context hiện tại. Nó cần được kích hoạt bởi policy và ràng buộc với đúng principal/action.
+Step-up elevates assurance prior to an action carrying higher risk than the current context. It must be triggered by policy and bound to the right principal/action.
 
-Ví dụ:
-1. Người dùng đăng nhập bằng password và TOTP để xem dữ liệu thông thường.
-2. Người dùng yêu cầu thêm passkey hoặc thay recovery email.
-3. Policy nhận thấy action yêu cầu phishing-resistant recent authentication.
-4. Server tạo challenge gắn account, action và transaction.
-5. User hoàn tất passkey hoặc authenticator được chấp nhận.
-6. Server xác minh assertion và cập nhật context.
-7. Action được authorize độc lập và audit.
+Example:
+1. A user logs in with password and TOTP to view routine data.
+2. The user requests to add a passkey or change a recovery email.
+3. Policy identifies that the action requires phishing-resistant recent authentication.
+4. The server creates a challenge bound to the account, action, and transaction.
+5. The user completes the passkey or an accepted authenticator.
+6. The server verifies the assertion and updates the context.
+7. The action is independently authorized and audited.
 
 ~~~mermaid
 sequenceDiagram
@@ -378,116 +378,116 @@ sequenceDiagram
     A-->>U: Action result
 ~~~
 
-### 13.1. Step-up không phải authorization
+### 13.1. Step-up is not authorization
 
-Xác thực mạnh hơn không tự cấp quyền. Sau step-up, server vẫn phải kiểm tra ownership, tenant, role, scope, transaction limits và business rule. Một admin vừa reauthenticate vẫn không được phép thay đổi tài nguyên ngoài phạm vi.
+Stronger authentication does not automatically grant permission. After step-up, the server must still check ownership, tenant, role, scope, transaction limits, and business rules. An admin who just reauthenticated is still not permitted to modify resources outside their scope.
 
-### 13.2. Chống step-up downgrade
+### 13.2. Preventing step-up downgrade
 
-Nếu policy yêu cầu passkey hoặc hardware key, không tự động chuyển sang SMS/email khi authenticator timeout. Fallback phải được định nghĩa trước, có assurance tương đương hoặc yêu cầu recovery/approval riêng.
+If policy requires a passkey or hardware key, do not automatically fall back to SMS/email when the authenticator times out. Fallbacks must be predefined, carry equivalent assurance, or require separate recovery/approval.
 
-## 14. Transaction binding cho hành động nhạy cảm
+## 14. Transaction binding for sensitive actions
 
-Với thanh toán, chuyển tiền, thay đổi payee, cấp quyền hoặc thay đổi recovery method, chỉ xác minh user gần đây có thể chưa đủ. Proof nên gắn với nội dung transaction.
+For payments, funds transfers, payee changes, privilege grants, or recovery method changes, merely verifying the user recently may not suffice. The proof should bind to the transaction contents.
 
-Transaction binding có thể bao gồm:
+Transaction binding may include:
 - Transaction ID.
-- Amount và currency.
+- Amount and currency.
 - Recipient/destination.
-- Resource và action.
+- Resource and action.
 - Policy version.
 - Nonce/challenge.
 - Expiry.
 - Principal/client context.
 
-Server tạo digest canonical của nội dung giao dịch, yêu cầu authenticator ký challenge hoặc transaction digest theo protocol được thiết kế. Khi nhận proof, server so sánh digest với transaction đang chờ và consume challenge atomically.
+The server builds a canonical digest of the transaction contents and requires the authenticator to sign the challenge or transaction digest per the designed protocol. Upon receiving the proof, the server compares the digest against the pending transaction and consumes the challenge atomically.
 
-Không để client tự quyết định nội dung nào đã được ký. Không cho phép đổi amount hoặc destination sau khi user xác nhận mà không yêu cầu xác nhận mới.
+Do not let the client decide what content was signed. Do not allow amount or destination changes after user confirmation without requiring fresh confirmation.
 
-## 15. Federation assurance và claim mapping
+## 15. Federation assurance and claim mapping
 
-Khi nhận assertion từ IdP, RP cần ánh xạ authentication context sang policy nội bộ. Không phải claim string nào cũng tương đương cùng mức assurance.
+When receiving an assertion from an IdP, the RP must map the authentication context to internal policy. Not every claim string corresponds to the same assurance level.
 
-Cần quản lý:
-- Danh sách issuer tin cậy.
-- Metadata và signing key rotation.
-- Audience và recipient.
+Manage:
+- List of trusted issuers.
+- Metadata and signing key rotation.
+- Audience and recipient.
 - Authentication context/class.
 - Authentication time.
 - MFA/UV claim semantics.
-- LoA/AAL mapping theo agreement.
-- Assertion expiry và replay state.
+- LoA/AAL mapping per agreement.
+- Assertion expiry and replay state.
 - User/subject identifier.
 - Attribute release policy.
 - Logout/revocation semantics.
 
-### 15.1. Không tin claim không được bảo đảm
+### 15.1. Do not trust unsubstantiated claims
 
-Nếu IdP gửi claim mfa=true, RP cần biết:
-- MFA được định nghĩa như thế nào ở IdP?
-- Factor có độc lập không?
-- Có phishing resistance không?
-- Có user verification không?
-- Claim phản ánh lần auth hiện tại hay trạng thái account?
-- Issuer có được đánh giá và hợp đồng hóa không?
+If an IdP sends the claim `mfa=true`, the RP needs to know:
+- How is MFA defined at the IdP?
+- Are the factors independent?
+- Is there phishing resistance?
+- Is there user verification?
+- Does the claim reflect the current auth event or account state?
+- Has the issuer been assessed and governed by agreement?
 
-Nếu không có mapping đáng tin, không nâng assurance chỉ từ tên claim.
+Without a trustworthy mapping, do not elevate assurance solely from a claim name.
 
-### 15.2. Authentication time và max_age
+### 15.2. Authentication time and max_age
 
-OIDC có thể dùng auth_time và max_age để kiểm tra lần xác thực gần nhất. RP phải xác minh token và claim theo protocol. Token refresh không nhất thiết tạo một lần xác thực mới; không cập nhật auth_time giả tạo để vượt freshness requirement.
+OIDC can use `auth_time` and `max_age` to verify the most recent authentication. The RP must validate the token and claims per protocol. Token refresh does not necessarily create a new authentication event; do not artificially update `auth_time` to bypass freshness requirements.
 
-## 16. Workload và service-to-service assurance
+## 16. Workload and service-to-service assurance
 
-Không phải mọi principal đều là con người. Workload identity cần assurance phù hợp với service-to-service threat model.
+Not every principal is human. Workload identities require assurance suited to the service-to-service threat model.
 
-Yêu cầu có thể gồm:
-- Private key hoặc workload credential được quản lý an toàn.
-- Mutual TLS hoặc signed token theo profile.
-- Issuer/audience hẹp.
-- Short-lived credential.
-- Rotation và revocation.
-- Request binding hoặc proof-of-possession.
-- Workload identity attestation nếu cần.
-- Least privilege theo service/action.
-- Audit và owner của workload.
+Requirements may include:
+- Securely managed private keys or workload credentials.
+- Mutual TLS or signed tokens per profile.
+- Narrow issuer/audience.
+- Short-lived credentials.
+- Rotation and revocation.
+- Request binding or proof-of-possession.
+- Workload identity attestation if needed.
+- Least privilege per service/action.
+- Auditing and workload ownership.
 
-Không yêu cầu MFA con người cho một service account theo nghĩa thông thường. Thay vào đó, kiểm tra nguồn gốc workload, key protection, runtime identity, issuance và quyền. Không dùng static API key dài hạn nếu có thể dùng short-lived workload credential.
+Do not require human MFA for a service account in the conventional sense. Instead, verify workload provenance, key protection, runtime identity, issuance, and permissions. Do not use long-lived static API keys when short-lived workload credentials can be used.
 
-## 17. Recovery và assurance continuity
+## 17. Recovery and assurance continuity
 
-Recovery có thể làm suy yếu assurance nếu attacker dùng kênh dễ chiếm quyền để thay authenticator. Quy trình cần duy trì mức tin cậy phù hợp sau khi user mất thiết bị hoặc factor.
+Recovery can weaken assurance if an attacker uses an easily compromised channel to replace an authenticator. Processes must maintain appropriate confidence after a user loses a device or factor.
 
-Cần định nghĩa:
-- Bằng chứng thay thế khi mất authenticator.
-- Có cần identity proofing lại không.
-- Recovery delay cho action rủi ro cao.
-- Notification tới kênh đã xác minh.
-- Revoke authenticator cũ và session liên quan.
-- Step-up sau recovery.
-- Thời gian hạn chế một số action sau khi recovery.
-- Support-assisted recovery và dual control.
-- Audit, dispute và rollback.
+Define:
+- Alternative evidence when an authenticator is lost.
+- Whether identity re-proofing is required.
+- Recovery delays for high-risk actions.
+- Notifications to verified channels.
+- Revocation of old authenticators and related sessions.
+- Post-recovery step-up.
+- Restriction window for certain actions after recovery.
+- Support-assisted recovery and dual control.
+- Auditing, disputes, and rollback.
 
-Không coi email reset link là tương đương passkey phishing-resistant. Không cho phép recovery channel yếu hơn âm thầm nâng lại quyền của authenticator mạnh.
+Do not treat an email reset link as equivalent to a phishing-resistant passkey. Do not allow a weaker recovery channel to silently restore the authority of a strong authenticator.
 
-### 17.1. Recovery event có thể làm giảm trust
+### 17.1. Recovery events can reduce trust
 
-Sau recovery, policy có thể:
-- Thu hồi mọi session.
-- Yêu cầu đăng nhập lại.
-- Hạn chế thay đổi recovery/financial action trong một khoảng thời gian.
-- Yêu cầu đăng ký authenticator mới.
-- Gửi notification và mở dispute window.
-- Yêu cầu step-up bổ sung.
+After recovery, policy may:
+- Revoke all sessions.
+- Require re-login.
+- Restrict recovery/financial changes for a cooling-off period.
+- Require enrolling a new authenticator.
+- Send notifications and open a dispute window.
+- Require additional step-up.
 
-Các biện pháp phải dựa trên risk và không tạo rào cản không cần thiết cho người dùng hợp lệ.
+Measures must be risk-based and avoid creating unnecessary barriers for legitimate users.
 
-## 18. Assurance requirement dưới dạng policy
+## 18. Assurance requirements as policy
 
-Yêu cầu nên được biểu diễn thành dữ liệu có thể đánh giá, không chỉ mô tả trong tài liệu.
+Requirements should be represented as evaluable data, not only described in documentation.
 
-Một policy minh họa:
+An illustrative policy:
 
 ~~~yaml
 policy_id: sensitive-recovery-change
@@ -520,15 +520,15 @@ audit:
   include_secret_material: false
 ~~~
 
-Đây là ví dụ khái niệm, không phải schema tiêu chuẩn. Tên field, enum và cách biểu diễn phải phù hợp policy engine thực tế.
+This is a conceptual example, not a standard schema. Field names, enums, and representation must match the actual policy engine.
 
 ### 18.1. Policy evaluation input
 
-PDP có thể nhận:
-- Subject/principal và tenant.
+The PDP may receive:
+- Subject/principal and tenant.
 - Action/resource.
 - Current authentication context.
-- Credential type và assurance attributes.
+- Credential type and assurance attributes.
 - Authentication time.
 - Session status.
 - Risk signals.
@@ -536,7 +536,7 @@ PDP có thể nhận:
 - Device/workload posture.
 - Policy version.
 
-PDP cần trả outcome có lý do:
+The PDP must return a reasoned outcome:
 - Permit.
 - Deny.
 - Step-up required.
@@ -544,136 +544,136 @@ PDP cần trả outcome có lý do:
 - Recovery required.
 - Indeterminate/dependency unavailable.
 
-Indeterminate không phải permit. Client không được tự gửi một assurance level rồi yêu cầu server tin giá trị đó.
+Indeterminate is not permit. The client must not send an assurance level and expect the server to trust that value.
 
 ### 18.2. Policy versioning
 
-Khi assurance requirement thay đổi, cần version và migration plan. Session được tạo theo policy cũ có thể cần reauthentication hoặc được chấp nhận trong thời gian chuyển tiếp. Ghi lại policy version đã quyết định để điều tra.
+When assurance requirements change, versioning and a migration plan are needed. Sessions created under an old policy may require reauthentication or be accepted during a transition period. Record the policy version that made the decision for investigations.
 
-## 19. Assurance failure và downgrade handling
+## 19. Assurance failure and downgrade handling
 
-Một request có thể không đạt requirement vì:
-- Authenticator không được phép.
-- User verification thiếu.
-- Authentication quá cũ.
-- Challenge hết hạn hoặc replay.
-- Issuer không tin cậy.
-- Federation context không đủ.
-- Key bị revoke.
-- Session đã hết hạn.
-- Device/workload evidence stale.
-- Policy engine không thể đưa ra quyết định.
+A request may fail requirements because:
+- The authenticator is not permitted.
+- User verification is missing.
+- Authentication is too old.
+- Challenge expired or was replayed.
+- Untrusted issuer.
+- Insufficient federation context.
+- Key is revoked.
+- Session has expired.
+- Device/workload evidence is stale.
+- Policy engine cannot reach a decision.
 
-Hệ thống phải phân biệt:
-- **Deny:** bằng chứng đã được kiểm tra và không đạt.
-- **Step-up:** có thể đáp ứng bằng authenticator mạnh hơn.
-- **Reauthentication:** context cũ hoặc không đủ fresh.
-- **Recovery:** authenticator không còn dùng được.
-- **Indeterminate:** dependency hoặc evidence cần thiết không sẵn sàng.
+The system must distinguish:
+- **Deny:** evidence was evaluated and failed.
+- **Step-up:** can be satisfied by a stronger authenticator.
+- **Reauthentication:** context is stale or insufficiently fresh.
+- **Recovery:** authenticator is no longer usable.
+- **Indeterminate:** required dependencies or evidence are unavailable.
 
-Không hạ assurance tự động để cải thiện conversion. Nếu có fallback, ghi rõ điều kiện, phạm vi action, người phê duyệt và thời hạn. Với action critical, có thể từ chối cho tới khi có bằng chứng mới.
+Do not automatically lower assurance to improve conversion. If a fallback exists, specify conditions, action scope, approvers, and time limits. For critical actions, deny until fresh evidence is available.
 
-## 20. Logging, audit và privacy của assurance
+## 20. Logging, auditing, and privacy of assurance
 
-Audit cần chứng minh policy được thực thi mà không lưu secret.
+Auditing must prove policy enforcement without storing secrets.
 
-Có thể ghi:
+May record:
 - Principal reference.
 - Action/resource category.
 - Authentication method category.
-- Assurance profile/level được đánh giá.
-- User verification/phishing resistance flags theo evidence tin cậy.
-- Authentication time và freshness result.
+- Evaluated assurance profile/level.
+- User verification/phishing resistance flags per trusted evidence.
+- Authentication time and freshness result.
 - Issuer reference.
 - Policy ID/version.
 - Decision: permit/deny/step-up/indeterminate.
 - Reason code.
 - Correlation/transaction reference.
-- Timestamp và actor.
+- Timestamp and actor.
 
-Không ghi:
-- Password, OTP, recovery code.
-- Private key hoặc token thô.
-- Biometric template/ảnh.
-- Full WebAuthn assertion nếu không cần.
-- Session cookie hoặc reset link.
+Do not record:
+- Passwords, OTPs, recovery codes.
+- Private keys or raw tokens.
+- Biometric templates/images.
+- Full WebAuthn assertions unless required.
+- Session cookies or reset links.
 
-Assurance claim có thể là dữ liệu nhạy cảm vì nó mô tả trạng thái bảo mật account. Giới hạn ai có thể xem, retention và khả năng liên kết. Không dùng metric label theo user hoặc session.
+Assurance claims can be sensitive data because they describe account security posture. Restrict visibility, retention, and linkability. Do not use user or session identifiers as metric labels.
 
-## 21. Kiểm thử assurance requirement
+## 21. Testing assurance requirements
 
-| Test case | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Public action không cần identity | Không bắt buộc login ngoài policy |
-| Read personal data với session hợp lệ | Permit nếu audience, scope và authorization đúng |
-| Session hết hạn | Reauthenticate |
-| Authentication quá max age | Step-up/reauth theo action |
-| Password-only cho action phishing-resistant | Deny hoặc yêu cầu authenticator phù hợp |
-| Password + OTP bị phishing relay | Không tuyên bố đạt phishing-resistant requirement |
-| Passkey với RP ID/origin sai | Từ chối assertion |
-| Passkey thiếu UV khi policy yêu cầu | Từ chối |
-| Challenge đã dùng | Từ chối replay |
-| Challenge hết hạn | Từ chối |
-| Transaction body thay đổi | Digest/binding mismatch |
-| Credential đã revoke | Từ chối |
-| Device key không đúng principal | Từ chối |
-| Certificate hết hạn/revoked | Từ chối |
-| Wrong issuer/audience | Từ chối |
-| OIDC nonce/state mismatch | Từ chối callback |
-| Federation context không được map | Không nâng assurance |
-| Token refresh nhưng không có login mới | Không làm mới authentication time giả tạo |
-| Recovery qua kênh yếu | Không âm thầm khôi phục assurance cao |
-| Recovery hoàn tất | Revoke/limit session và notify theo policy |
-| PDP indeterminate | Không permit mặc định |
-| Risk signal missing | Không coi là low risk |
-| Clock skew | Freshness/expiry xử lý theo tolerance đã định |
-| Workload key rotation | Key cũ/new overlap theo policy |
-| Policy version thay đổi | Session/context cũ được xử lý theo migration |
-| Audit inspection | Có decision evidence, không có secret |
-| Client tự khai AAL cao | Server bỏ qua claim không đáng tin |
-| Step-up thành công | Context mới gắn đúng action và transaction |
+| Public action requiring no identity | Login not forced outside policy |
+| Read personal data with valid session | Permit if audience, scope, and authorization match |
+| Expired session | Reauthenticate |
+| Authentication past max age | Step-up/reauth per action |
+| Password-only for phishing-resistant action | Deny or require appropriate authenticator |
+| Password + OTP subjected to phishing relay | Do not claim phishing-resistant requirement met |
+| Passkey with wrong RP ID/origin | Reject assertion |
+| Passkey missing UV when policy requires it | Reject |
+| Already used challenge | Reject replay |
+| Expired challenge | Reject |
+| Modified transaction body | Digest/binding mismatch |
+| Revoked credential | Reject |
+| Device key for wrong principal | Reject |
+| Expired/revoked certificate | Reject |
+| Wrong issuer/audience | Reject |
+| OIDC nonce/state mismatch | Reject callback |
+| Unmapped federation context | Do not elevate assurance |
+| Token refresh without new login | Do not artificially refresh authentication time |
+| Recovery via weak channel | Do not silently restore high assurance |
+| Recovery completed | Revoke/limit sessions and notify per policy |
+| PDP indeterminate | Do not default to permit |
+| Missing risk signal | Do not treat as low risk |
+| Clock skew | Freshness/expiry handled per defined tolerance |
+| Workload key rotation | Old/new key overlap per policy |
+| Policy version changed | Old sessions/context handled per migration |
+| Audit inspection | Decision evidence present, no secrets |
+| Client self-asserts high AAL | Server ignores untrusted claim |
+| Successful step-up | New context bound to exact action and transaction |
 
-### 21.1. Kiểm thử theo chiều assurance
+### 21.1. Testing by assurance dimension
 
-Tách test:
-- IAL: proofing source, evidence validation, identity binding, re-proofing và correction.
-- AAL: authenticator, factor independence, user verification, phishing/replay resistance, freshness và lifecycle.
-- FAL: issuer, signature, audience, recipient, assertion expiry, correlation và replay.
+Separate tests:
+- IAL: proofing sources, evidence validation, identity binding, re-proofing, and corrections.
+- AAL: authenticators, factor independence, user verification, phishing/replay resistance, freshness, and lifecycle.
+- FAL: issuers, signatures, audiences, recipients, assertion expiry, correlation, and replay.
 
-Không dùng một bài test login pass/fail để kết luận cả ba chiều đều đạt.
+Do not use a single login pass/fail test to conclude all three dimensions are satisfied.
 
-### 21.2. Kiểm thử negative và downgrade
+### 21.2. Negative and downgrade testing
 
-Thử cố tình cung cấp evidence thiếu, cũ, sai issuer, sai audience, sai RP ID, token replay hoặc factor không được phép. Kiểm tra server trả đúng outcome và không có side effect. Test cả trường hợp dependency timeout để bảo đảm unknown không biến thành permit.
+Intentionally supply missing, stale, wrong-issuer, wrong-audience, wrong-RP-ID evidence, replayed tokens, or disallowed factors. Verify the server returns the expected outcome with no side effects. Also test dependency timeouts to ensure unknown never becomes permit.
 
-### 21.3. Kiểm thử UX và accessibility
+### 21.3. UX and accessibility testing
 
-Assurance policy phải có cách hoàn thành cho người dùng hợp lệ:
-- Authenticator không khả dụng.
-- Mất security key.
-- Thiết bị mới.
-- Người dùng cần công nghệ hỗ trợ.
-- Network/provider outage.
+Assurance policies must provide completion paths for legitimate users:
+- Authenticator unavailable.
+- Lost security key.
+- New device.
+- Users needing assistive technologies.
+- Network/provider outages.
 - Account recovery.
 
-Đo completion rate, false denial, recovery time và support burden. Accessibility không có nghĩa hạ yêu cầu bảo mật âm thầm; cần lựa chọn authenticator/fallback phù hợp và được review.
+Measure completion rate, false denials, recovery time, and support burden. Accessibility does not mean silently lowering security requirements; select appropriate authenticators/fallbacks and review them.
 
-## 22. Ví dụ: yêu cầu assurance cho chuyển tiền
+## 22. Example: assurance requirements for funds transfer
 
-Một ứng dụng tài chính cho phép người dùng xem số dư sau khi đăng nhập. Chuyển tiền tới người nhận mới có impact cao hơn và cần assurance mới, chống phishing cùng transaction binding.
+A financial application lets users view balances after logging in. Transferring funds to a new recipient has higher impact and requires fresh, phishing-resistant assurance with transaction binding.
 
 Flow:
-1. User đăng nhập và nhận session với context được lưu phía server.
-2. User tạo lệnh chuyển tiền.
-3. Policy engine phân loại recipient mới và amount vượt ngưỡng.
-4. Policy yêu cầu phishing-resistant authenticator, user verification và authentication freshness.
-5. Server tạo challenge gắn principal, transaction ID, amount, currency và recipient.
-6. User xác minh bằng passkey/security key được chấp nhận.
-7. Server xác minh assertion, challenge, RP ID/origin, UV, credential status và transaction digest.
-8. Authorization kiểm tra balance, ownership, limit, sanctions/fraud policy và quyền.
-9. Transaction được commit idempotently.
-10. Audit ghi assurance profile, policy version, decision và transaction reference.
-11. Notification được gửi theo policy.
+1. User logs in and receives a session with server-stored context.
+2. User initiates a transfer order.
+3. Policy engine classifies the new recipient and amount exceeding threshold.
+4. Policy requires a phishing-resistant authenticator, user verification, and authentication freshness.
+5. Server generates a challenge bound to principal, transaction ID, amount, currency, and recipient.
+6. User verifies using an accepted passkey/security key.
+7. Server validates assertion, challenge, RP ID/origin, UV, credential status, and transaction digest.
+8. Authorization checks balance, ownership, limits, sanctions/fraud policy, and permissions.
+9. Transaction is committed idempotently.
+10. Audit records assurance profile, policy version, decision, and transaction reference.
+11. Notification is sent per policy.
 
 ~~~mermaid
 flowchart TD
@@ -692,68 +692,68 @@ flowchart TD
     J -- Yes --> K[Commit transaction and audit]
 ~~~
 
-Một passkey assertion hợp lệ không tự cho phép chuyển tiền. Nó chỉ cung cấp evidence authentication; authorization và business controls vẫn phải được thực thi.
+A valid passkey assertion does not by itself authorize a funds transfer. It only provides authentication evidence; authorization and business controls must still be enforced.
 
-## 23. Checklist review
+## 23. Review checklist
 
-| Câu hỏi | Dấu hiệu thiết kế tốt |
+| Question | Sign of good design |
 | --- | --- |
-| Assurance dimension được xác định? | IAL, AAL, FAL tách riêng |
-| Framework/version được nêu? | Có standard/profile và owner |
-| Risk gắn với action? | Ma trận impact và yêu cầu cụ thể |
-| Factor independence được đánh giá? | Không chỉ đếm prompt |
-| Phishing resistance có kiểm tra? | Verifier/RP binding và authenticator phù hợp |
-| Replay resistance có đủ? | Challenge one-time, expiry và atomic consume |
-| User verification có phân biệt? | UV khác UP và biometric disclosure |
-| Authenticator lifecycle được quản lý? | Enrollment, rotation, revoke và recovery |
-| Session có freshness policy? | Idle/absolute timeout và max auth age |
-| Step-up có action binding? | Context mới gắn principal/action/transaction |
-| Federation issuer được tin cậy? | Signature, issuer, audience và context mapping |
-| Recovery không downgrade? | Proofing, delay, notification và audit |
-| Workload identity có profile riêng? | Key, issuer, audience, scope và rotation |
-| Policy có outcome rõ? | Permit/deny/step-up/recovery/indeterminate |
-| Unknown có thành permit? | Không |
-| Audit có đủ evidence? | Policy version, method, result và reason |
-| Privacy được bảo vệ? | Không log secret/biometric và retention rõ |
-| Có negative tests? | Replay, stale, wrong issuer, wrong RP và revoked key |
-| UX/accessibility được đo? | False denial, completion và recovery time |
+| Are assurance dimensions defined? | IAL, AAL, FAL separated |
+| Are framework/version specified? | Standard/profile and owner identified |
+| Is risk tied to actions? | Impact matrix and specific requirements |
+| Is factor independence evaluated? | Not just counting prompts |
+| Is phishing resistance verified? | Verifier/RP binding and appropriate authenticator |
+| Is replay resistance sufficient? | One-time challenge, expiry, and atomic consumption |
+| Is user verification distinguished? | UV distinct from UP and biometric disclosure |
+| Is authenticator lifecycle managed? | Enrollment, rotation, revocation, and recovery |
+| Does session have a freshness policy? | Idle/absolute timeouts and max auth age |
+| Does step-up have action binding? | New context bound to principal/action/transaction |
+| Are federation issuers trusted? | Signature, issuer, audience, and context mapping |
+| Does recovery avoid downgrade? | Proofing, delay, notification, and audit |
+| Do workload identities have their own profile? | Keys, issuer, audience, scope, and rotation |
+| Does policy have clear outcomes? | Permit/deny/step-up/recovery/indeterminate |
+| Does unknown become permit? | No |
+| Does audit have sufficient evidence? | Policy version, method, result, and reason |
+| Is privacy protected? | No secret/biometric logging and clear retention |
+| Are there negative tests? | Replay, stale, wrong issuer, wrong RP, and revoked keys |
+| Are UX/accessibility measured? | False denials, completion, and recovery time |
 
-### Tình huống tự kiểm tra
+### Self-check scenarios
 
-**Tình huống 1:** Người dùng đã proofing danh tính ở mức cao. Có thể coi mọi lần đăng nhập sau đó đều có authentication assurance cao không?
+**Scenario 1:** A user completed high-assurance identity proofing. Can all subsequent logins automatically be considered high authentication assurance?
 
-**Trả lời:** Không. IAL mô tả độ tin cậy của identity proofing; AAL mô tả lần authentication. Cần đánh giá authenticator và session hiện tại.
+**Answer:** No. IAL describes the confidence of identity proofing; AAL describes the authentication event. The current authenticator and session must be evaluated.
 
-**Tình huống 2:** Login yêu cầu password và OTP. Có thể tự động tuyên bố phishing-resistant không?
+**Scenario 2:** Login requires password and OTP. Can it automatically be claimed as phishing-resistant?
 
-**Trả lời:** Không. OTP có thể bị relay trong phishing real-time. Nếu action yêu cầu phishing resistance, cần authenticator/protocol có verifier binding phù hợp.
+**Answer:** No. OTP can be relayed in real-time phishing. If an action requires phishing resistance, an authenticator/protocol with appropriate verifier binding is needed.
 
-**Tình huống 3:** RP nhận ID Token có chữ ký hợp lệ và claim mfa=true. Đã đủ để chấp nhận assurance cao chưa?
+**Scenario 3:** An RP receives an ID Token with a valid signature and claim `mfa=true`. Is that enough to accept high assurance?
 
-**Trả lời:** Chưa. Cần tin cậy issuer, kiểm tra audience/expiry/nonce và hiểu semantics của claim MFA theo agreement. Chữ ký không tự xác minh cách IdP thực hiện MFA.
+**Answer:** Not yet. The issuer must be trusted, audience/expiry/nonce validated, and MFA claim semantics understood per agreement. A signature does not by itself verify how the IdP performed MFA.
 
-**Tình huống 4:** Access token được refresh thành công. Authentication time có được cập nhật thành thời điểm refresh không?
+**Scenario 4:** An access token is successfully refreshed. Should authentication time be updated to the refresh timestamp?
 
-**Trả lời:** Không tự động. Refresh token exchange không nhất thiết là user authentication mới. Giữ auth_time theo lần xác thực thực sự.
+**Answer:** Not automatically. A refresh token exchange is not necessarily a new user authentication. Keep `auth_time` reflecting the actual authentication event.
 
-**Tình huống 5:** Một passkey assertion hợp lệ được gửi cho giao dịch chuyển tiền. Có thể bỏ qua authorization không?
+**Scenario 5:** A valid passkey assertion is submitted for a funds transfer. Can authorization be skipped?
 
-**Trả lời:** Không. Assertion chứng minh credential đã ký challenge theo protocol. Server vẫn kiểm tra quyền, ownership, balance, limits và transaction policy.
+**Answer:** No. The assertion proves the credential signed the challenge per protocol. The server still checks permissions, ownership, balance, limits, and transaction policy.
 
-**Tình huống 6:** MFA provider timeout trong lúc step-up. Có thể fallback SMS dù policy yêu cầu phishing resistance không?
+**Scenario 6:** An MFA provider times out during step-up. Can SMS fallback be used even though policy requires phishing resistance?
 
-**Trả lời:** Không âm thầm. Chỉ dùng fallback được policy chấp nhận với thuộc tính tương đương; nếu không, từ chối tạm thời hoặc chạy recovery được kiểm soát.
+**Answer:** Not silently. Only use a policy-approved fallback with equivalent properties; otherwise, deny temporarily or run controlled recovery.
 
-**Tình huống 7:** Account recovery hoàn tất bằng email link. Assurance cao trước đó có tự động được giữ nguyên không?
+**Scenario 7:** Account recovery completes via an email link. Is the prior high assurance automatically preserved?
 
-**Trả lời:** Không. Recovery là một trust transition. Cần đánh giá proofing, revoke authenticator/session cũ và thiết lập lại assurance theo policy.
+**Answer:** No. Recovery is a trust transition. Evaluate proofing, revoke old authenticators/sessions, and re-establish assurance per policy.
 
-**Tình huống 8:** Một service account ký JWT bằng private key. Có cần gán AAL của con người cho workload không?
+**Scenario 8:** A service account signs a JWT with a private key. Should human AAL be assigned to the workload?
 
-**Trả lời:** Không. Dùng workload identity assurance profile riêng, đánh giá key protection, issuer, audience, scope, rotation và runtime binding.
+**Answer:** No. Use a dedicated workload identity assurance profile evaluating key protection, issuer, audience, scope, rotation, and runtime binding.
 
-## 24. Ghi nhớ
+## 24. Key takeaways
 
-**Assurance requirement chuyển mức rủi ro của một hành động thành yêu cầu bằng chứng xác thực có thể thực thi và kiểm thử.** Tách IAL cho identity proofing, AAL cho authentication và FAL cho federation. Không cộng các chiều thành điểm số, không suy ra assurance chỉ từ số factor, tên sản phẩm hoặc claim client tự khai.
+**Assurance requirements translate an action's risk level into enforceable and testable authentication evidence requirements.** Separate IAL for identity proofing, AAL for authentication, and FAL for federation. Do not sum dimensions into a single score, and do not infer assurance merely from factor counts, product names, or client-asserted claims.
 
-Một policy cần chỉ rõ authenticator được phép, phishing/replay resistance, user verification, freshness, session lifetime, step-up, transaction binding, federation trust, recovery và hành vi khi evidence thiếu. Authentication mạnh không thay authorization; passkey hợp lệ không tự cho phép giao dịch. Ghi lại policy version và decision evidence mà không lưu secret. Kiểm thử cả positive, negative, downgrade, replay, outage, recovery và accessibility để bảo đảm mức assurance được duy trì trong toàn bộ vòng đời account.
+A policy must specify permitted authenticators, phishing/replay resistance, user verification, freshness, session lifetime, step-up, transaction binding, federation trust, recovery, and behavior when evidence is missing. Strong authentication does not replace authorization; a valid passkey does not by itself permit a transaction. Record policy version and decision evidence without storing secrets. Test positive, negative, downgrade, replay, outage, recovery, and accessibility scenarios to ensure assurance is maintained across the entire account lifecycle.

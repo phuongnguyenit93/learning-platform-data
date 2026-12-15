@@ -1,33 +1,33 @@
-# XML input validation — xác thực XML trước khi dùng XPath và XQuery
+# XML Input Validation — Validating XML Before Using XPath and XQuery
 
-> **Chương:** XPath và XQuery  
-> **Bài học:** XML input validation  
-> **Phạm vi:** Application Security — Injection Prevention
+> **Chapter:** XPath and XQuery  
+> **Lesson:** XML input validation  
+> **Scope:** Application Security — Injection Prevention
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **XML well-formed**, **XML Schema validation** và **validation nghiệp vụ**; hiểu vì sao mỗi lớp giải quyết vấn đề khác nhau.
-2. Xác định các ranh giới tin cậy khi ứng dụng nhận XML rồi đưa dữ liệu vào **XPath, XQuery, database, template hoặc dịch vụ khác**.
-3. Cấu hình XML parser để hạn chế **XXE, external DTD, entity expansion, XInclude** và lạm dụng tài nguyên theo đặc điểm thư viện.
-4. Dùng **XSD được ứng dụng tin cậy** để giới hạn tên phần tử, kiểu dữ liệu, thuộc tính, thứ tự và số lần xuất hiện; kiểm tra thêm quyền và ý nghĩa nghiệp vụ.
-5. Phòng **XPath/XQuery injection** bằng truy vấn cố định, **variable binding** và allowlist cho tên path hoặc biểu thức động.
-6. Viết unit test, integration test và ma trận kiểm thử cho XML malformed, DTD, namespace, nested document, dữ liệu lặp, Unicode và truy vấn ngoài quyền.
+1. Distinguish **XML well-formedness**, **XML Schema validation**, and **business validation**, understanding why each layer solves a different problem.
+2. Identify trust boundaries when an application receives XML and passes its data into **XPath, XQuery, databases, templates, or other services**.
+3. Configure XML parsers to mitigate **XXE, external DTDs, entity expansion, XInclude**, and resource abuse according to library specifics.
+4. Use an **application-trusted XSD** to constrain element names, data types, attributes, order, and cardinality; additionally verify permissions and business semantics.
+5. Prevent **XPath/XQuery injection** using fixed queries, **variable binding**, and allowlists for path names or dynamic expressions.
+6. Write unit tests, integration tests, and a test matrix covering malformed XML, DTDs, namespaces, nested documents, duplicate elements, Unicode, and unauthorized queries.
 
-## 1. XML input validation là gì?
+## 1. What is XML input validation?
 
-**XML input validation** là quá trình kiểm tra tài liệu XML đầu vào trước khi chấp nhận và dùng nó trong ứng dụng. Một XML được phép đi qua hệ thống cần đáp ứng đồng thời nhiều điều kiện:
+**XML input validation** is the process of checking an incoming XML document before accepting and using it in an application. An XML payload permitted through the system must simultaneously satisfy multiple conditions:
 
-- **Giới hạn đầu vào:** nguồn dữ liệu, kích thước, encoding, thời gian và tài nguyên phân tích.
-- **Cú pháp XML hợp lệ:** có một phần tử gốc, thẻ đóng đúng, attribute được đặt đúng cú pháp, entity reference hợp lệ theo parser.
-- **Cấu trúc theo hợp đồng:** các phần tử, namespace, thuộc tính, thứ tự, cardinality và kiểu dữ liệu phù hợp với schema đã phê duyệt.
-- **Ngữ nghĩa nghiệp vụ:** giá trị có ý nghĩa và người gọi được phép sử dụng chúng.
-- **An toàn tại sink:** khi đưa dữ liệu đã parse vào XPath, XQuery, SQL, HTML hoặc lệnh hệ thống, phải tiếp tục giữ dữ liệu tách khỏi cú pháp điều khiển.
+- **Input limits:** data source, byte size, encoding, time, and parsing resources.
+- **Valid XML syntax:** a single root element, properly closed tags, syntactically valid attributes, and valid entity references per parser policy.
+- **Contract-compliant structure:** elements, namespaces, attributes, sequence order, cardinality, and data types conforming to an approved schema.
+- **Business semantics:** meaningful values that the caller is authorized to use.
+- **Safety at sinks:** when parsed data enters XPath, XQuery, SQL, HTML, or system commands, data must continue to remain separate from control syntax.
 
-XML đặc biệt vì tài liệu **vừa chứa dữ liệu vừa có một ngôn ngữ markup**: tag, namespace, entity, processing instruction và có thể cả tham chiếu tài nguyên ngoài. Sau khi XML parser tạo cây node, một **XPath/XQuery processor** lại diễn giải ngôn ngữ truy vấn khác. Xác thực XML giúp thu hẹp dữ liệu đầu vào, nhưng **không tự bảo vệ truy vấn XPath/XQuery nếu ứng dụng nối chuỗi không an toàn**.
+XML is distinctive because a document **contains both data and a markup language**: tags, namespaces, entities, processing instructions, and potentially external resource references. Once the XML parser builds a node tree, an **XPath/XQuery processor** interprets yet another query language. Validating XML narrows the input data, **but does not automatically protect XPath/XQuery queries if the application uses unsafe string concatenation**.
 
-Ví dụ XML đúng mục đích nghiệp vụ:
+Example of XML matching business intent:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -37,80 +37,80 @@ Ví dụ XML đúng mục đích nghiệp vụ:
 </lookupRequest>
 ```
 
-Một endpoint tra cứu có thể cho phép email và số lượng kết quả, nhưng **không** cho client tự gửi biểu thức XPath, tên tài liệu XML phía server hoặc quyền xem dữ liệu của tenant khác.
+A lookup endpoint may accept an email and page size, **but never** allow clients to submit raw XPath expressions, server-side XML document names, or permission to view another tenant's data.
 
-## 2. Phân biệt dữ liệu XML, XPath và XQuery
+## 2. Distinguishing XML data, XPath, and XQuery
 
-| Thành phần | Ai diễn giải? | Ví dụ | Rủi ro nếu nguồn không tin cậy điều khiển cú pháp |
+| Component | Who Interprets It? | Example | Risk If Untrusted Source Controls Syntax |
 | --- | --- | --- | --- |
-| XML document | XML parser | `<email>...</email>` | XXE, entity expansion, sai cấu trúc, xử lý tài nguyên ngoài |
-| XML Schema (XSD) | Schema validator | `xs:sequence`, `xs:maxLength` | Schema không tin cậy, import/include ngoài dự kiến, validation sai hợp đồng |
-| XPath | XPath processor | `/users/user[email = $target]` | Thay điều kiện tìm kiếm, chọn node nhạy cảm nếu ghép biểu thức |
-| XQuery | XQuery processor | `for $u in ... return ...` | Thay nguồn tài liệu, predicate, phép biến đổi hoặc gọi hàm mạnh |
-| XSLT | XSLT processor | Template biến đổi XML | Truy cập tài liệu bên ngoài hoặc thực thi tính năng vượt phạm vi, tùy engine |
-| HTML/SQL/JSON tiếp theo | Parser hoặc renderer riêng | Giá trị trích từ XML được đem dùng | XSS, SQL injection, lộ dữ liệu nếu dùng sai context |
+| XML document | XML parser | `<email>...</email>` | XXE, entity expansion, invalid structure, external resource processing |
+| XML Schema (XSD) | Schema validator | `xs:sequence`, `xs:maxLength` | Untrusted schema, unintended imports/includes, wrong contract validation |
+| XPath | XPath processor | `/users/user[email = $target]` | Altered search conditions, sensitive node selection if expression is concatenated |
+| XQuery | XQuery processor | `for $u in ... return ...` | Altered document sources, predicates, transformations, or powerful function calls |
+| XSLT | XSLT processor | XML transformation templates | External document access or out-of-scope execution depending on engine |
+| Downstream HTML/SQL/JSON | Separate parser or renderer | Values extracted from XML and reused | XSS, SQL injection, data exposure if used in wrong context |
 
-**Ví dụ:** Một XML hợp lệ chứa `<email>' or '1'='1</email>` có thể hoàn toàn **đúng kiểu chuỗi**. Nguy cơ XPath injection chỉ xảy ra nếu code nối chuỗi này thành:
+**Example:** Valid XML containing `<email>' or '1'='1</email>` can be completely **valid as a string type**. XPath injection risk arises only if code concatenates this string into:
 
 ```python
-# KHÔNG AN TOÀN: giá trị XML bị gắn vào cú pháp XPath.
+# UNSAFE: an XML value is spliced into XPath syntax.
 expression = "/users/user[email='" + email_from_xml + "']"
 nodes = trusted_document.xpath(expression)
 ```
 
-Do đó phải có **hai lớp bảo vệ**: tài liệu XML phù hợp hợp đồng và giá trị email được đưa vào XPath bằng **variable binding**, không phải ghép chuỗi.
+Therefore, **two defensive layers** are required: the XML document must conform to its contract, and the email value must enter XPath via **variable binding**, never string concatenation.
 
-## 3. Luồng dữ liệu và các ranh giới tin cậy
+## 3. Data flow and trust boundaries
 
 ```mermaid
 flowchart TD
-    A[HTTP body / file / queue / đối tác] --> B[Giới hạn bytes, MIME, encoding]
-    B --> C[XML parser cấu hình an toàn]
+    A[HTTP body / file / queue / partner] --> B[Limit bytes, MIME, encoding]
+    B --> C[Safely configured XML parser]
     C --> D{DTD / external entity / policy?}
-    D -->|Vi phạm| X[Từ chối theo hợp đồng]
-    D -->|Đạt| E[XSD validation từ schema tin cậy]
-    E --> F{Cấu trúc và kiểu hợp lệ?}
-    F -->|Không| X
-    F -->|Có| G[Validation nghiệp vụ và authorization]
-    G --> H[Trích giá trị đã xác định kiểu]
-    H --> I[XPath/XQuery cố định + variable binding]
-    I --> J[Giới hạn kết quả và output encoding theo sink]
+    D -->|Violates| X[Reject per contract]
+    D -->|Passes| E[XSD validation from trusted schema]
+    E --> F{Valid structure and types?}
+    F -->|No| X
+    F -->|Yes| G[Business validation and authorization]
+    G --> H[Extract typed values]
+    H --> I[Fixed XPath/XQuery + variable binding]
+    I --> J[Limit results and output-encode per sink]
 ```
 
-Một yêu cầu XML có thể không tin cậy ngay cả khi đến từ:
+An XML payload can be untrusted even when it arrives from:
 
-- API gateway, đối tác bên ngoài hoặc hệ thống nội bộ khác.
-- File XML tải lên hoặc nội dung ZIP được giải nén.
-- Tài liệu đã lưu trước đó trong database, cache hoặc object storage.
-- Message queue, webhook, task chạy nền hoặc công cụ AI.
-- XML được sinh tự động từ JSON hoặc một dịch vụ trung gian.
+- An API gateway, external partner, or another internal system.
+- Uploaded XML files or extracted ZIP archive contents.
+- Documents previously stored in a database, cache, or object storage.
+- Message queues, webhooks, background tasks, or AI tools.
+- XML auto-generated from JSON or an intermediary service.
 
-**Nguồn nội bộ không có nghĩa là nội dung đã được phép điều khiển parser và query.** Việc dữ liệu đi qua database hoặc queue không nâng cấp nó thành cú pháp đáng tin.
+**An internal origin does not grant content permission to control parsers and queries.** Passing through a database or queue does not promote data into trusted syntax.
 
-## 4. Các mức validation không được đánh đồng
+## 4. Validation levels that must not be conflated
 
-| Mức | Câu hỏi | Có thể kiểm tra | Không thay thế |
+| Level | Question | Can Verify | Does Not Replace |
 | --- | --- | --- | --- |
-| Transport validation | Input có đúng kiểu, size và nguồn được phép? | Content type, body limit, rate limit | Cấu trúc XML hay quyền dữ liệu |
-| Secure parsing | Parser có bị lôi kéo tải tài nguyên ngoài? | DTD, entity, external URI, resource limits | XSD hay XPath binding |
-| Well-formedness | XML có đúng cú pháp? | Thẻ, thuộc tính, mã hóa, root | Schema nghiệp vụ |
-| XSD validation | XML có đúng hợp đồng cấu trúc? | Namespace, type, cardinality, range | Authorization |
-| Business validation | Giá trị có được phép theo nghiệp vụ? | Email, ngày, mã đối tượng, consistency | SQL/XPath injection tại sink |
-| Authorization | Caller được xem/sửa gì? | Tenant, object/field permissions | XML parser security |
-| Sink-safe API | Dữ liệu có bị biến thành cú pháp thực thi? | XPath variables, XQuery external variables | XXE hoặc DoS ở parser |
+| Transport validation | Does input match permitted type, size, and source? | Content type, body limit, rate limit | XML structure or data permissions |
+| Secure parsing | Can the parser be tricked into loading external resources? | DTD, entities, external URIs, resource limits | XSD or XPath binding |
+| Well-formedness | Is the XML syntactically valid? | Tags, attributes, encoding, single root | Business schema |
+| XSD validation | Does XML match the structural contract? | Namespace, type, cardinality, range | Authorization |
+| Business validation | Are values allowed by business rules? | Email format, dates, object IDs, consistency | SQL/XPath injection at sinks |
+| Authorization | What may the caller view/modify? | Tenant, object/field permissions | XML parser security |
+| Sink-safe API | Can data turn into executable syntax? | XPath variables, XQuery external variables | XXE or parser DoS |
 
-**Well-formed XML không đồng nghĩa valid XML. Valid XML không đồng nghĩa authorized XML.** Tương tự, một tài liệu đạt XSD vẫn có thể chứa chuỗi gây vấn đề nếu ứng dụng đưa chuỗi đó trực tiếp vào query text.
+**Well-formed XML does not mean valid XML. Valid XML does not mean authorized XML.** Similarly, a document passing XSD can still hold strings that cause trouble if the application inserts them straight into query text.
 
-## 5. Well-formed XML: bước đầu tiên, chưa đủ để an toàn
+## 5. Well-formed XML: the first step, not enough for safety
 
-Ví dụ không well-formed:
+Example of non-well-formed XML:
 
 ```xml
 <lookupRequest>
   <email>alice@example.test</lookupRequest>
 ```
 
-XML parser phải từ chối vì thẻ không cân bằng. Ví dụ well-formed nhưng **sai hợp đồng**:
+The XML parser must reject it due to mismatched tags. Example of well-formed XML that **violates the contract**:
 
 ```xml
 <lookupRequest xmlns="urn:example:lookup:v1">
@@ -120,25 +120,25 @@ XML parser phải từ chối vì thẻ không cân bằng. Ví dụ well-formed
 </lookupRequest>
 ```
 
-XML này đúng cú pháp, nhưng có hai email và trường `admin` không được cho phép. Nếu service lấy email đầu tiên, middleware lấy email cuối, sự không thống nhất có thể dẫn đến **confused deputy** hoặc lỗi quyền.
+This XML is syntactically well-formed, yet contains two emails and a disallowed `admin` element. If one service reads the first email while middleware reads the last, the discrepancy can lead to a **confused deputy** or authorization flaw.
 
-Các tình huống cần xác định trong hợp đồng:
+Contract decisions to specify explicitly:
 
-1. **Root element** chính xác là gì và thuộc namespace nào?
-2. Một trường được xuất hiện **0, 1 hay nhiều lần**?
-3. Có chấp nhận **attribute**, text xen giữa element hoặc mixed content không?
-4. XML comment, processing instruction, CDATA có vai trò nghiệp vụ nào?
-5. Có cho phép **namespace khác**, extension element hoặc `xsi:nil` không?
-6. Field trống, whitespace, ký tự điều khiển và Unicode được xử lý thế nào?
-7. Khi parser trả các node hợp lệ, ứng dụng sẽ lấy đúng **một node** hay âm thầm chọn tùy ý?
+1. What is the exact **root element** and which namespace does it belong to?
+2. May a field appear **0, 1, or many times**?
+3. Are **attributes**, text mixed among elements, or mixed content accepted?
+4. Do XML comments, processing instructions, or CDATA have any business role?
+5. Are **other namespaces**, extension elements, or `xsi:nil` allowed?
+6. How are empty fields, whitespace, control characters, and Unicode handled?
+7. When a parser yields valid nodes, will the application require **exactly one node** or silently pick arbitrarily?
 
-Đừng dùng regex tự viết làm XML parser. XML có namespace, escape, entity và cấu trúc lồng nhau khiến việc kiểm tra bằng chuỗi dễ sai.
+Never write custom regexes as an XML parser. XML namespaces, escaping, entities, and nesting make string-based validation error-prone.
 
-## 6. XSD: định nghĩa hợp đồng cấu trúc XML
+## 6. XSD: defining the XML structural contract
 
-**XML Schema Definition (XSD)** có thể mô tả cấu trúc tài liệu mà ứng dụng chấp nhận. Ví dụ dưới đây cho phép **một email bắt buộc** và **một pageSize tùy chọn** từ 1 đến 100, trong namespace do ứng dụng định nghĩa.
+**XML Schema Definition (XSD)** describes the document structure an application accepts. The example below permits **one required email** and **one optional pageSize** between 1 and 100, inside an application-defined namespace.
 
-### 6.1. Schema XSD minh họa
+### 6.1. Illustrative XSD schema
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -172,27 +172,27 @@ Các tình huống cần xác định trong hợp đồng:
 </xs:schema>
 ```
 
-Điều này giúp phát hiện:
+This catches:
 
-- Root hoặc namespace không đúng.
-- Thiếu email, email lặp hoặc pageSize lặp.
-- Phần tử ngoài hợp đồng như `role`, `isAdmin`, `xpath`.
-- PageSize không phải số nguyên dương hoặc vượt 100.
-- Email vượt giới hạn độ dài được định nghĩa.
+- Incorrect root element or namespace.
+- Missing email, duplicate email, or duplicate pageSize.
+- Out-of-contract elements such as `role`, `isAdmin`, or `xpath`.
+- `pageSize` that is not a positive integer or exceeds 100.
+- `email` exceeding the defined length limit.
 
-**Giới hạn:** `EmailText` ở đây chỉ là **chuỗi có giới hạn độ dài**, chưa phải một bộ xác thực địa chỉ email đầy đủ. Kiểm tra chính sách email, quyền tra cứu và giới hạn kết quả vẫn là trách nhiệm application.
+**Limitation:** `EmailText` here is merely a **length-bounded string**, not a complete email address validator. Checking email policy, lookup permissions, and result limits remains the application's responsibility.
 
-### 6.2. XSD strict hay extensible?
+### 6.2. Strict or extensible XSD?
 
-Đối với API có bề mặt bảo mật cao, nên bắt đầu bằng một **schema đóng**: không mở `xs:any` hoặc `xs:anyAttribute` chỉ để "linh hoạt". Nếu phải hỗ trợ extension, xác định namespace được phép, cách parse, quyền và độ sâu mở rộng.
+For high-security APIs, start with a **closed schema**: avoid opening `xs:any` or `xs:anyAttribute` merely for "flexibility." If extensions must be supported, specify allowed namespaces, parsing rules, permissions, and extension depth.
 
-XSD có thể cho các trường tùy chọn, lựa chọn `xs:choice`, điều kiện về số lượng, độ dài, kiểu ngày giờ hoặc enumeration. Nhưng mỗi khả năng được thêm vào là một phần hợp đồng cần review. Đừng để client tự thêm namespace hoặc trường điều khiển như `tenantId` nếu server phải lấy nó từ principal.
+XSD can model optional fields, `xs:choice` alternatives, occurrence bounds, lengths, date/time types, or enumerations. Yet every added capability is part of the contract requiring review. Never let clients inject namespaces or control fields like `tenantId` when the server should derive them from the authenticated principal.
 
-## 7. Parser hardening: chống XXE và external DTD
+## 7. Parser hardening: preventing XXE and external DTDs
 
-**XML External Entity (XXE)** là nhóm rủi ro khi XML parser được phép xử lý entity hoặc tham chiếu bên ngoài do dữ liệu không tin cậy chỉ định. Tùy parser và cấu hình, thao tác có thể dẫn tới truy cập file nội bộ, request mạng không mong muốn hoặc làm lộ dữ liệu qua các luồng thứ cấp.
+**XML External Entity (XXE)** refers to risks where an XML parser is permitted to process entities or external references specified by untrusted data. Depending on the parser and configuration, this can lead to reading local files, unintended network requests, or out-of-band data exfiltration.
 
-Ví dụ XML cần được dùng như **test case để từ chối** trong API không cần DTD:
+Example XML to use as a **rejection test case** in APIs that do not require DTDs:
 
 ```xml
 <?xml version="1.0"?>
@@ -204,29 +204,29 @@ Ví dụ XML cần được dùng như **test case để từ chối** trong API
 </lookupRequest>
 ```
 
-Đường dẫn chỉ minh họa nguy cơ; không cần dùng tệp thật để kiểm chứng. Với API không cần DTD, **chính sách tốt là từ chối DOCTYPE** và tắt những khả năng external entity/DTD trong parser.
+The path merely illustrates the risk; there is no need to access real files to verify behavior. For APIs that do not require DTDs, **the sound policy is to reject DOCTYPE** and disable external entity/DTD capabilities in the parser.
 
-### Cấu hình quan trọng
+### Essential settings
 
-- Không dùng DTD từ request nếu nghiệp vụ không yêu cầu.
-- Không cho parser tải **external entities** hoặc **external DTD**.
-- Tắt truy cập mạng ở parser, nhưng **đừng coi `no_network` một mình đủ để chặn đọc file local**.
-- Không tự kích hoạt **XInclude**, xử lý stylesheet hay resolver ngoài khi không cần.
-- Tránh chế độ parser nới lỏng giới hạn tài nguyên, chẳng hạn các tùy chọn tương đương `huge_tree`.
-- Đặt giới hạn bytes, cấu trúc, thời gian và nguồn ngoài ở **trước và trong** parsing khi thư viện hỗ trợ.
-- Nếu thư viện không hỗ trợ một cấu hình bảo vệ cần thiết, **fail closed** hoặc chọn parser khác; không âm thầm bỏ qua.
+- Disallow DTDs from requests unless business requirements demand them.
+- Prevent parsers from loading **external entities** or **external DTDs**.
+- Disable parser network access, **but do not treat `no_network` alone as sufficient to block local file reads**.
+- Do not enable **XInclude**, stylesheet processing, or external resolvers unnecessarily.
+- Avoid parser modes that relax resource limits, such as options equivalent to `huge_tree`.
+- Enforce byte, structural, time, and external-source limits **before and during** parsing where supported by the library.
+- If a library lacks support for a required protective setting, **fail closed** or switch parsers; never silently ignore the error.
 
-### XXE và XPath injection là hai lỗ hổng khác nhau
+### XXE and XPath injection are two distinct vulnerabilities
 
-- **XXE** xảy ra ở bước **XML parsing / resource resolution**.
-- **XPath injection** xảy ra khi code xây dựng **biểu thức truy vấn** không an toàn từ dữ liệu.
-- **Schema validation** giúp giới hạn cấu trúc, nhưng không thay cho cấu hình parser chống XXE hoặc XPath variable binding.
+- **XXE** occurs during **XML parsing / resource resolution**.
+- **XPath injection** occurs when code builds **query expressions** unsafely from data.
+- **Schema validation** constrains structure, but does not replace XXE parser hardening or XPath variable binding.
 
-Một endpoint có thể khắc phục XPath injection và vẫn còn XXE nếu parser vẫn tải entity bên ngoài.
+An endpoint can fix XPath injection and still remain vulnerable to XXE if its parser resolves external entities.
 
-## 8. Python lxml: cấu hình parser và kiểm tra XML đầu vào
+## 8. Python lxml: parser configuration and input XML validation
 
-Ví dụ sử dụng `lxml.etree`. API nhận bytes và một **schema XSD do ứng dụng quản lý**, không lấy XSD từ client.
+Example using `lxml.etree`. The function accepts raw bytes and an **application-managed XSD schema**, never an XSD from the client.
 
 ```python
 from lxml import etree
@@ -239,7 +239,7 @@ class InvalidXmlInput(ValueError):
 
 def parse_lookup_request(raw: bytes, trusted_schema: etree.XMLSchema):
     if not isinstance(raw, bytes) or not (1 <= len(raw) <= MAX_XML_BYTES):
-        raise InvalidXmlInput("XML không hợp lệ")
+        raise InvalidXmlInput("Invalid XML")
 
     parser = etree.XMLParser(
         resolve_entities=False,
@@ -251,49 +251,49 @@ def parse_lookup_request(raw: bytes, trusted_schema: etree.XMLSchema):
     try:
         root = etree.fromstring(raw, parser=parser)
     except etree.XMLSyntaxError:
-        raise InvalidXmlInput("XML không hợp lệ") from None
+        raise InvalidXmlInput("Invalid XML") from None
 
-    # Parser không được yêu cầu diễn giải DTD;
-    # ở endpoint này, sự hiện diện của DOCTYPE cũng bị cấm.
+    # The parser was instructed not to interpret DTDs;
+    # on this endpoint, the presence of DOCTYPE itself is also forbidden.
     if root.getroottree().docinfo.doctype:
-        raise InvalidXmlInput("DOCTYPE không được hỗ trợ")
+        raise InvalidXmlInput("DOCTYPE is not supported")
 
     if root.tag != f"{{{NS}}}lookupRequest":
-        raise InvalidXmlInput("Root XML không hợp lệ")
+        raise InvalidXmlInput("Invalid XML root")
 
     if not trusted_schema.validate(root):
-        # Không trả nguyên error_log của XSD cho caller.
-        raise InvalidXmlInput("Cấu trúc XML không hợp lệ")
+        # Do not return the raw XSD error_log to the caller.
+        raise InvalidXmlInput("Invalid XML structure")
 
     email = root.findtext(f"{{{NS}}}email")
     page_size_text = root.findtext(f"{{{NS}}}pageSize")
 
     if email is None or not email or email != email.strip():
-        raise InvalidXmlInput("email không hợp lệ")
+        raise InvalidXmlInput("Invalid email")
 
     page_size = 20 if page_size_text is None else int(page_size_text)
 
-    # Kiểm tra nghiệp vụ bổ sung (ví dụ chính sách email)
-    # và authorization được thực hiện ở service layer.
+    # Additional business validation (e.g., email policy)
+    # and authorization are performed in the service layer.
     return {"email": email, "pageSize": page_size}
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. **Kích thước** được kiểm tra trước `fromstring` để giới hạn lượng dữ liệu đầu vào.
-2. Parser không chủ động mở external DTD, resolve entities hay mạng theo cấu hình.
-3. Chế độ `huge_tree=False` giữ các giới hạn bảo vệ mặc định của thư viện thay vì vô hiệu hóa chúng.
-4. API từ chối **DOCTYPE** theo hợp đồng, kể cả nếu parser chưa resolve entity.
-5. **XSD tin cậy** xác nhận cấu trúc, kiểu và số lần xuất hiện; không tin tên element hoặc attribute do client thêm.
-6. Giá trị trả về chỉ gồm **các trường đã định nghĩa**, không đưa nguyên XML tree vào query.
+1. **Size** is checked before `fromstring` to bound incoming data.
+2. The parser is configured not to load external DTDs, resolve entities, or make network calls.
+3. `huge_tree=False` retains the library's default protective limits rather than disabling them.
+4. The API rejects **DOCTYPE** per contract, even though the parser did not resolve entities.
+5. **Trusted XSD** verifies structure, types, and occurrence counts, never trusting client-added elements or attributes.
+6. The return value extracts only **defined fields** instead of forwarding the raw XML tree into queries.
 
-Đây là ví dụ ở tầng hàm xử lý input. Một endpoint production còn cần giới hạn request body ở web server/gateway, timeout, rate limit, kiểm tra identity, quota và giám sát bộ nhớ. Việc từ chối DOCTYPE **sau khi parser đã đọc XML** không thay thế giới hạn bytes và cấu hình chống expansion từ đầu.
+This illustrates the input-parsing helper layer. A production endpoint also needs request body limits at the web server/gateway, timeouts, rate limiting, identity checks, quotas, and memory monitoring. Rejecting `DOCTYPE` **after the parser reads the XML** does not replace upfront byte limits and anti-expansion settings.
 
-### XSD phải được tạo từ nguồn đáng tin cậy
+### The XSD must be loaded from a trusted source
 
 ```python
-# TRUSTED_XSD_BYTES là nội dung XSD triển khai cùng ứng dụng,
-# không phải schema được client gửi trong request.
+# TRUSTED_XSD_BYTES is deployed alongside the application,
+# not a schema submitted by the client in a request.
 schema_parser = etree.XMLParser(
     resolve_entities=False,
     load_dtd=False,
@@ -304,13 +304,13 @@ schema_doc = etree.fromstring(TRUSTED_XSD_BYTES, parser=schema_parser)
 schema = etree.XMLSchema(schema_doc)
 ```
 
-Trong hệ thống thực, phải kiểm soát các `xs:include`/`xs:import` hoặc resolver khi biên dịch XSD. Một schema lấy từ client hoặc một vị trí không được quản lý có thể tham chiếu tài nguyên ngoài và thay đổi hoàn toàn hợp đồng kiểm tra.
+In real systems, control `xs:include`/`xs:import` directives and resolvers when compiling XSDs. A schema obtained from a client or unmanaged location could reference external resources and completely alter the validation contract.
 
-**Không log nguyên `schema.error_log` hoặc XML body mặc định.** Chẩn đoán schema có thể chứa giá trị input, đường dẫn file hoặc thông tin nội bộ.
+**Never log raw `schema.error_log` or full XML bodies by default.** Schema diagnostics can contain input values, file paths, or internal details.
 
-## 9. Java JAXP: cấu hình DocumentBuilderFactory an toàn
+## 9. Java JAXP: safe DocumentBuilderFactory configuration
 
-Với Java, chọn cấu hình theo parser API thực tế. Ví dụ dưới đây sử dụng JAXP DOM (`DocumentBuilderFactory`) và từ chối DTD:
+In Java, choose configuration matching your actual parser API. The example below uses JAXP DOM (`DocumentBuilderFactory`) and disallows DTDs:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -325,14 +325,14 @@ public final class SecureXmlParser {
     public static Document parse(byte[] xmlBytes) throws Exception {
         if (xmlBytes == null || xmlBytes.length == 0
                 || xmlBytes.length > MAX_XML_BYTES) {
-            throw new IllegalArgumentException("XML không hợp lệ");
+            throw new IllegalArgumentException("Invalid XML");
         }
 
         DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
         f.setNamespaceAware(true);
 
-        // Phải kiểm tra khả năng hỗ trợ các feature:
-        // Không âm thầm bỏ qua lỗi cấu hình bảo mật.
+        // Must verify feature support:
+        // Never silently ignore security configuration failures.
         f.setFeature(
             "http://apache.org/xml/features/disallow-doctype-decl", true
         );
@@ -358,13 +358,13 @@ public final class SecureXmlParser {
 }
 ```
 
-**Đây là cấu hình minh họa cho một họ implementation JAXP**, không phải danh sách feature hoạt động trên mọi parser/provider hoặc phiên bản JDK. Một số feature có thể không được hỗ trợ; nếu yêu cầu bảo mật không thiết lập được, nên **từ chối khởi tạo parser** và chọn cấu hình/library tương thích, không dùng `catch` rỗng rồi tiếp tục ở chế độ không an toàn.
+**This illustrates settings for one JAXP implementation family**, not a feature list guaranteed across every parser/provider or JDK version. Some features may be unsupported; if a required security setting cannot be applied, **refuse to initialize the parser** and switch to a compatible configuration/library—never use an empty `catch` block and proceed insecurely.
 
-Cần cấu hình **riêng** nếu ứng dụng dùng SAX, StAX, JAXB, DOM qua thư viện khác hoặc XSLT processor. Bảo vệ một `DocumentBuilderFactory` không tự áp dụng cho mọi đường parse XML.
+Apply **separate** configuration if the application uses SAX, StAX, JAXB, DOM via another library, or an XSLT processor. Hardening `DocumentBuilderFactory` does not automatically protect all XML parsing paths.
 
-### Schema validation trong Java
+### Schema validation in Java
 
-Có thể dùng `SchemaFactory` và `Validator` của JAXP với XSD đã được ứng dụng tin cậy:
+JAXP's `SchemaFactory` and `Validator` can be used with an application-trusted XSD:
 
 ```java
 import javax.xml.XMLConstants;
@@ -374,7 +374,7 @@ import javax.xml.validation.Validator;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamSource;
 
-// trustedSchemaSource phải đến từ cấu hình được phê duyệt.
+// trustedSchemaSource must come from an approved configuration.
 SchemaFactory sf = SchemaFactory.newInstance(
     XMLConstants.W3C_XML_SCHEMA_NS_URI
 );
@@ -388,13 +388,13 @@ validator.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 validator.validate(new DOMSource(parsedDocument));
 ```
 
-Các object `trustedSchemaSource` và `parsedDocument` là đầu vào đã tạo ở những bước kiểm soát trước; đoạn này minh họa **API và chính sách**, không phải hàm Java độc lập hoàn chỉnh. Với application thực, kiểm tra hỗ trợ provider, xử lý lỗi an toàn, quản lý tài nguyên và giới hạn dữ liệu trước khi validation.
+`trustedSchemaSource` and `parsedDocument` are inputs produced by earlier controlled steps; this snippet demonstrates **the API and policy**, not a complete standalone Java method. In real applications, verify provider support, handle errors safely, manage resources, and bound data before validation.
 
-## 10. Namespace: kiểm tra tên mở rộng, không chỉ local name
+## 10. Namespaces: check expanded names, not just local names
 
-XML namespace là một phần của ý nghĩa element và attribute.
+XML namespaces are part of element and attribute semantics.
 
-Hai XML dưới đây có cùng chuỗi tên `lookupRequest` nhưng **không cùng expanded name**:
+The two XML documents below share the local name `lookupRequest` **but have different expanded names**:
 
 ```xml
 <lookupRequest xmlns="urn:example:lookup:v1">
@@ -408,21 +408,21 @@ Hai XML dưới đây có cùng chuỗi tên `lookupRequest` nhưng **không cù
 </lookupRequest>
 ```
 
-Nếu code chỉ kiểm tra `root.tag.endswith("lookupRequest")` hoặc tìm mọi element bằng `local-name()` một cách bừa bãi, nó có thể chấp nhận dữ liệu thuộc namespace ngoài hợp đồng.
+If code checks only `root.tag.endswith("lookupRequest")` or matches elements loosely with `local-name()`, it may accept data from an out-of-contract namespace.
 
-Trong `lxml`, tag thường có dạng Clark notation:
+In `lxml`, tags use Clark notation:
 
 ```python
 NS = "urn:example:lookup:v1"
 expected = f"{{{NS}}}lookupRequest"
 
 if root.tag != expected:
-    raise InvalidXmlInput("Root XML không hợp lệ")
+    raise InvalidXmlInput("Invalid XML root")
 
 email_node = root.find(f"{{{NS}}}email")
 ```
 
-Trong XPath, dùng **namespace map tĩnh**:
+In XPath, use a **static namespace map**:
 
 ```python
 ns = {"app": "urn:example:lookup:v1"}
@@ -432,11 +432,11 @@ emails = root.xpath(
 )
 ```
 
-Không coi một prefix `app` trong tài liệu là bằng chứng namespace đã đúng: prefix có thể đổi, và URI namespace mới là phần của expanded name. Một số ứng dụng có quy tắc namespace mở rộng hoặc versioning riêng; hãy định nghĩa chính xác thay vì chỉ strip namespace để "cho dễ parse".
+Do not treat a prefix `app` in the document as proof of the right namespace: prefixes can change, and the namespace URI defines the expanded name. Some applications maintain explicit extension or versioning namespace rules; define them precisely rather than stripping namespaces "to make parsing easier."
 
-## 11. Cardinality và duplicate element: yêu cầu một giá trị duy nhất
+## 11. Cardinality and duplicate elements: enforcing single values
 
-Giả sử payload:
+Suppose a payload is:
 
 ```xml
 <lookupRequest xmlns="urn:example:lookup:v1">
@@ -445,21 +445,21 @@ Giả sử payload:
 </lookupRequest>
 ```
 
-Code lấy giá trị với `findtext` thường chọn node đầu tiên, trong khi một thành phần khác có thể chọn node cuối hoặc tất cả. Nếu ứng dụng dùng những cách nhìn khác nhau cho **validation, authorization và query**, việc lặp trường có thể tạo lỗ hổng logic.
+Code reading the value via `findtext` typically picks the first node, whereas another component might take the last or all of them. If components interpret **validation, authorization, and querying** differently, duplicate fields can create logic flaws.
 
-Cách xử lý:
+How to handle this:
 
-- XSD dùng `xs:sequence` và `maxOccurs=1` cho trường chỉ xuất hiện một lần.
-- Với trường tùy chọn, phân biệt **không có**, **rỗng**, **null/nil** và **nhiều node**.
-- Không âm thầm bỏ các trường lạ hoặc lấy "giá trị đầu tiên hợp lệ" khi hợp đồng yêu cầu strict.
-- Kiểm tra attribute lạ, duplicate semantic field ở nhiều namespace và text lẫn nested element.
-- Nếu input được parse thành object/DTO, test việc ánh xạ XML → object không làm mất dấu hiệu cấu trúc sai trước validation.
+- In XSD, use `xs:sequence` and `maxOccurs=1` for single-occurrence fields.
+- For optional fields, distinguish **absent**, **empty**, **null/nil**, and **multiple nodes**.
+- Never silently drop unexpected fields or grab the "first valid value" when the contract is strict.
+- Check for unexpected attributes, duplicate semantic fields across namespaces, and text mixed with nested elements.
+- When mapping XML into objects/DTOs, test that XML-to-object conversion does not mask structural anomalies before validation.
 
-**Không nên dùng việc ứng dụng chỉ đọc một node làm cơ chế bảo mật.** Hãy từ chối XML không đúng hợp đồng ngay từ bước schema validation.
+**Do not rely on application code reading only one node as a security control.** Reject non-conforming XML at schema validation.
 
-## 12. Giá trị có ký tự đặc biệt: XML escaping không phải XPath escaping
+## 12. Values with special characters: XML escaping is not XPath escaping
 
-XML text có thể chứa các ký tự đòi hỏi escape trong markup. Ví dụ muốn gửi một chuỗi chứa ký tự nhỏ hơn, dùng XML entity cho text:
+XML text can contain characters that require markup escaping. For instance, sending a string with a less-than sign uses an XML text entity:
 
 ```xml
 <lookupRequest xmlns="urn:example:lookup:v1">
@@ -467,9 +467,9 @@ XML text có thể chứa các ký tự đòi hỏi escape trong markup. Ví d�
 </lookupRequest>
 ```
 
-XML parser tạo giá trị text `a<b@example.test`. Từ đây, chuỗi đã parse **vẫn là dữ liệu không tin cậy**. Escape XML đã phục vụ mục đích biểu diễn markup, không cấp quyền biến chuỗi thành cú pháp XPath.
+The XML parser decodes the text value `a<b@example.test`. From this point onward, the parsed string **remains untrusted data**. XML escaping served markup representation, not permission to turn the string into XPath syntax.
 
-Ngược lại, một giá trị XML chứa dấu nháy hoặc từ khóa giống XPath:
+Conversely, an XML value containing quotes or XPath-like keywords:
 
 ```xml
 <lookupRequest xmlns="urn:example:lookup:v1">
@@ -477,18 +477,18 @@ Ngược lại, một giá trị XML chứa dấu nháy hoặc từ khóa giốn
 </lookupRequest>
 ```
 
-có thể well-formed và thậm chí đáp ứng giới hạn độ dài. Chính cách code sử dụng giá trị đó mới quyết định liệu có XPath injection hay không.
+can be well-formed and even satisfy length limits. How the code subsequently uses that value determines whether XPath injection occurs.
 
-**Quy tắc:** Giữ dữ liệu ở dạng text/typed value sau parse. Đến XPath/XQuery, dùng **variable binding** hoặc API cấu trúc. Khi xuất XML/HTML, dùng serializer/encoder đúng ngữ cảnh của đầu ra, không reuse một "escaped string" làm mọi thứ.
+**Rule:** Keep parsed data as text or typed values. At XPath/XQuery sinks, use **variable binding** or structural APIs. When emitting XML/HTML, use a serializer/encoder matching the output context rather than reusing one "escaped string" everywhere.
 
-## 13. XPath injection: biểu thức cố định và variable binding
+## 13. XPath injection: fixed expressions and variable binding
 
-### 13.1. Anti-pattern — ghép giá trị thành predicate
+### 13.1. Anti-pattern — concatenating values into predicates
 
 ```python
 email = parsed_request["email"]
 
-# KHÔNG AN TOÀN: giá trị do client cung cấp bị chèn vào XPath.
+# UNSAFE: client-supplied value is inserted into XPath.
 expression = (
     "/app:customers/app:customer"
     "[app:email='" + email + "']"
@@ -499,16 +499,16 @@ result = doc.xpath(
 )
 ```
 
-Dấu nháy và biểu thức logic trong `email` có thể thay đổi predicate được XPath processor diễn giải. Đây là rủi ro **khác** với việc XML input có hợp lệ theo XSD hay không.
+Quotes and logical expressions inside `email` can alter the predicate interpreted by the XPath processor. This risk is **independent** of whether the XML input passed XSD validation.
 
-### 13.2. Cách đúng với lxml — XPath variables
+### 13.2. Safe approach with lxml — XPath variables
 
 ```python
 CUSTOMERS_NS = "urn:example:customers:v1"
 ns = {"c": CUSTOMERS_NS}
 
-# doc là cây XML phía server đã được parse theo chính sách an toàn.
-# email chỉ là giá trị, không nối vào XPath source.
+# doc is a server-side XML tree parsed under a safe policy.
+# email is strictly a value, never concatenated into XPath source.
 nodes = doc.xpath(
     "/c:customers/c:customer[c:email = $requestedEmail]",
     namespaces=ns,
@@ -516,36 +516,36 @@ nodes = doc.xpath(
 )
 ```
 
-`$requestedEmail` là **biến XPath**, còn expression và namespace map là **hằng số phía server**. Bộ diễn giải nhận giá trị riêng và không thể xem dấu nháy trong email như dấu đóng string literal của expression.
+`$requestedEmail` is an **XPath variable**, while the expression and namespace map are **server-side constants**. The evaluator receives the value separately and cannot interpret quotes in the email as closing an expression string literal.
 
-**Giới hạn:** XPath binding không tự kiểm tra ai được phép xem `c:customer`, dữ liệu đầu vào có đúng nghiệp vụ hay số lượng node trả ra có vượt giới hạn không. Nếu kết quả phải theo tenant, xác định phạm vi node từ **principal đã xác thực** hoặc kiểm tra quyền trước khi trả.
+**Limitation:** XPath binding does not check who is allowed to view `c:customer`, whether input satisfies business rules, or whether the returned node count exceeds limits. If results are tenant-scoped, constrain nodes using the **authenticated principal** or check permissions before returning.
 
-### 13.3. Không cho client tự cung cấp XPath expression
+### 13.3. Do not let clients supply XPath expressions
 
-Một API chỉ cần tìm theo email không nên nhận:
+An API meant only to look up by email should never accept:
 
 ```json
 {"xpath": "/customers/customer[...]", "email": "alice@example.test"}
 ```
 
-Ngay cả khi hệ thống "escape email", nếu phần `xpath` do client quyết định, client vẫn có khả năng thay đổi logic truy vấn. Hãy nhận **khóa lựa chọn nghiệp vụ** và map sang một tập expression được review, hoặc dùng một DSL giới hạn đã được thiết kế riêng khi cần tìm kiếm nâng cao.
+Even if the system "escapes email," allowing the client to control `xpath` lets them change query logic. Accept a **business selection key** mapped to reviewed expressions, or design a tightly bounded DSL for advanced search needs.
 
-## 14. XPath động: map tên phần tử và thuộc tính sang constant
+## 14. Dynamic XPath: map element and attribute names to constants
 
-Trường hợp ứng dụng cho chọn một trong vài tiêu chí tìm kiếm:
+When an application lets clients choose among several search criteria:
 
 ```json
 {"field": "email", "value": "alice@example.test"}
 ```
 
-Đừng nội suy `field` nguyên văn vào XPath:
+Do not interpolate `field` verbatim into XPath:
 
 ```python
-# Không an toàn nếu field không bị kiểm soát.
+# Unsafe if field is uncontrolled.
 expression = f"//customer[{field} = $value]"
 ```
 
-Dùng map biểu thức cố định:
+Use a mapping of fixed expressions:
 
 ```python
 XPATHS = {
@@ -559,9 +559,9 @@ XPATHS = {
 
 def find_customers(doc, field: str, value: str):
     if not isinstance(field, str) or field not in XPATHS:
-        raise ValueError("Tiêu chí không hợp lệ")
+        raise ValueError("Invalid criterion")
     if not isinstance(value, str) or len(value) > 254:
-        raise ValueError("Giá trị không hợp lệ")
+        raise ValueError("Invalid value")
 
     return doc.xpath(
         XPATHS[field],
@@ -570,15 +570,15 @@ def find_customers(doc, field: str, value: str):
     )
 ```
 
-Phần động của expression chỉ được **chọn từ tập đóng** do code quản lý. Tên namespace, tên phần tử và predicate không do client tùy ý quyết định. Khi thêm lựa chọn mới, cần review **quyền đọc field, chi phí truy vấn và tính nhạy cảm** của kết quả.
+The dynamic portion of the expression only **selects from a closed set** managed in code. Namespace names, element names, and predicates are never arbitrarily chosen by the client. When adding a new option, review **field read permissions, query cost, and result sensitivity**.
 
-Không dùng `escape_xpath` tự viết để "làm sạch" tên phần tử/thuộc tính. Placeholder giá trị thường không thay được cú pháp tên node; hãy giữ **cấu trúc query thuộc về server**.
+Do not use a custom `escape_xpath` helper to "sanitize" element/attribute names. Value placeholders generally cannot substitute node-name syntax; keep **query structure owned by the server**.
 
-## 15. XQuery: external variables thay cho nối query text
+## 15. XQuery: external variables instead of query text concatenation
 
-XQuery là ngôn ngữ truy vấn và biến đổi XML mạnh hơn XPath trong nhiều hệ thống. Nó có thể truy cập document, tạo kết quả và dùng các module/hàm tùy processor.
+XQuery is a more powerful XML query and transformation language than XPath in many systems. It can access documents, construct outputs, and call modules/functions depending on the processor.
 
-Ví dụ một truy vấn có cấu trúc **cố định**:
+Example of a query with **fixed** structure:
 
 ```xquery
 declare namespace c = "urn:example:customers:v1";
@@ -589,10 +589,10 @@ where string($u/c:email) = $requestedEmail
 return $u/c:employeeId
 ```
 
-Ở tầng ứng dụng, sử dụng **API XQuery processor hỗ trợ binding external variables** để truyền `requestedEmail` như giá trị kiểu `xs:string`. Không tạo chuỗi XQuery bằng phép cộng dữ liệu:
+At the application layer, use an **XQuery processor API supporting external-variable binding** to pass `requestedEmail` as an `xs:string` value. Never build XQuery strings by concatenating data:
 
 ```python
-# Mã giả minh họa việc KHÔNG nên làm.
+# Pseudocode illustrating what NOT to do.
 query = (
     "for $u in /customers/customer "
     "where $u/email = '" + email_from_xml + "' "
@@ -600,108 +600,108 @@ query = (
 )
 ```
 
-API binding và cú pháp khai báo biến có thể khác giữa Saxon, BaseX và các processor khác. Khi triển khai, phải kiểm tra rõ:
+Binding APIs and variable declaration syntax differ across Saxon, BaseX, and other processors. During implementation, verify clearly that:
 
-- Binding biến là **typed value**, không tạo đoạn XQuery text.
-- Query source, namespace, module và hàm gọi là **mã được triển khai có kiểm soát**.
-- Quyền gọi hàm truy cập file, network, update hoặc `doc()` bị giới hạn theo nhu cầu.
-- Thời gian, kích thước tài liệu và số kết quả được giới hạn.
-- Lỗi XQuery không xuất nguyên stack trace, đường dẫn hay query chứa dữ liệu nhạy cảm ra client.
+- Variable bindings are **typed values**, not fragments of XQuery text.
+- Query source, namespaces, modules, and called functions are **controlled deployed code**.
+- Privileges to invoke file, network, update, or `doc()` functions are restricted to actual needs.
+- Execution time, document sizes, and result counts are bounded.
+- XQuery errors never expose raw stack traces, file paths, or queries containing sensitive data to clients.
 
-**Bảo vệ XQuery injection không chỉ là encoding dấu nháy.** Nếu client có thể điều khiển module, document URI, function name hoặc fragment XQuery, những ranh giới đó cần chính sách riêng.
+**XQuery injection prevention is more than quote encoding.** If clients can influence modules, document URIs, function names, or XQuery fragments, those boundaries require dedicated controls.
 
-## 16. Document URI, schema location và resolver là nguồn rủi ro
+## 16. Document URIs, schema locations, and resolvers as risk sources
 
-Một số XML/XQuery/XSLT processor có chức năng đọc tài liệu khác qua URI hoặc module:
+Some XML/XQuery/XSLT processors provide capabilities to load external documents via URIs or modules:
 
-- XML external entity và external DTD.
-- `xsi:schemaLocation` hoặc schema import/include nếu validator được cấu hình tải tài nguyên ngoài.
-- XInclude khi được xử lý.
-- XPath/XQuery functions có khả năng đọc document, tùy implementation.
-- XSLT `document()` hoặc các cơ chế include/import stylesheet.
+- XML external entities and external DTDs.
+- `xsi:schemaLocation` or schema imports/includes if the validator is configured to fetch external resources.
+- XInclude when enabled.
+- XPath/XQuery functions capable of reading documents, depending on implementation.
+- XSLT `document()` or stylesheet include/import mechanisms.
 
-Vấn đề: nếu input XML chứa một URI rồi ứng dụng giao URI đó cho resolver quyền rộng, có thể phát sinh **SSRF hoặc đọc file nội bộ**, ngay cả khi mọi tag và giá trị XML đều well-formed.
+The issue: if input XML supplies a URI and the application hands that URI to a permissive resolver, **SSRF or local file reads** can occur even when every tag and XML value is well-formed.
 
-**Nguyên tắc phòng vệ:**
+**Defensive principles:**
 
-1. Chọn schema, stylesheet, query và nguồn tài liệu từ **danh sách tin cậy** do server quản lý.
-2. Hạn chế hoặc vô hiệu hóa resolver truy cập network/file không cần thiết.
-3. Không tin `xsi:schemaLocation` được client gửi như chỉ thị bắt buộc phải tải XSD.
-4. Nếu nghiệp vụ buộc hỗ trợ URI ngoài, dùng parser URL và cơ chế truy cập mạng có **allowlist, giới hạn redirect, DNS/network egress, byte budget, timeout và kiểm soát nội dung**.
-5. Áp dụng cùng chính sách khi xử lý XML từ job/queue và tài liệu đã lưu.
+1. Select schemas, stylesheets, queries, and document sources from a **server-managed allowlist**.
+2. Restrict or disable resolvers with unneeded network/file access.
+3. Never treat client-supplied `xsi:schemaLocation` as a mandatory instruction to fetch an XSD.
+4. If business needs require external URIs, use URL parsing and network fetching with **allowlists, redirect limits, DNS/network egress controls, byte budgets, timeouts, and content checks**.
+5. Apply the same policy when processing XML from jobs/queues and stored documents.
 
-**Lưu ý:** XML parser có `no_network=True` không tự ngăn mọi bước đọc tài nguyên của XSLT/XQuery processor ở phía sau. Phải kiểm soát **mỗi engine riêng**.
+**Note:** Setting `no_network=True` on an XML parser does not automatically block resource loading by downstream XSLT/XQuery processors. Control **each engine individually**.
 
-## 17. Kiểm soát entity expansion và XML resource exhaustion
+## 17. Controlling entity expansion and XML resource exhaustion
 
-XML có thể gây tiêu hao tài nguyên theo nhiều cách:
+XML can exhaust resources in several ways:
 
-- Entity expansion quá mức trong parser có DTD/entity handling.
-- Tài liệu rất lớn hoặc số node quá nhiều.
-- Cây có độ sâu lớn, rất nhiều thuộc tính hoặc text dài.
-- XSD validation phức tạp, tạo chi phí đáng kể.
-- XPath biểu thức rộng như `//*` trên cây cực lớn.
-- XQuery biến đổi tài liệu lớn, join hoặc sorting tốn bộ nhớ.
-- XML decompression/giải nén từ file nén trước khi parse.
+- Excessive entity expansion in parsers with DTD/entity handling enabled.
+- Oversized documents or excessive node counts.
+- Deeply nested trees, excessive attributes, or very long text nodes.
+- Complex XSD validation incurring significant CPU cost.
+- Broad XPath expressions like `//*` over massive trees.
+- XQuery transformations over huge documents, expensive joins, or memory-heavy sorts.
+- XML decompression from compressed archives prior to parsing.
 
-Đối với API XML đơn giản, cân nhắc:
+For a simple XML API, consider:
 
-| Kiểm soát | Vị trí |
+| Control | Location |
 | --- | --- |
-| Max raw body bytes | Gateway, server, trước parser |
-| Timeout nhận request | HTTP server |
-| DTD/external entity disabled | XML parser |
-| Max depth/attributes/nodes | Parser hoặc giới hạn hậu parse tùy thư viện |
-| XSD đóng, ít extension | Schema validator |
-| Giới hạn field, text length, list count | XSD và business validation |
-| XPath/XQuery source cố định | Query layer |
-| Query timeout/result count | Query processor/service |
-| Quota, concurrency, rate limit | API/service |
-| Kiểm soát kích thước giải nén | Upload/archive processing |
+| Max raw body bytes | Gateway, server, before parser |
+| Request read timeout | HTTP server |
+| DTD/external entities disabled | XML parser |
+| Max depth/attributes/nodes | Parser or post-parse limits depending on library |
+| Closed XSD, minimal extensions | Schema validator |
+| Field limits, text length, list counts | XSD and business validation |
+| Fixed XPath/XQuery source | Query layer |
+| Query timeout / result cap | Query processor / service |
+| Quotas, concurrency, rate limits | API / service |
+| Decompressed size limits | Upload / archive processing |
 
-**Không có một giới hạn duy nhất đủ cho mọi trường hợp.** Một XML 32 KB có thể tạo cây sâu hoặc nhiều node; một biểu thức XPath được viết cố định vẫn có thể quá tốn tài nguyên nếu dữ liệu và mô hình xử lý không được giới hạn.
+**No single limit suffices for every case.** A 32 KB XML document can still form a deeply nested or node-dense tree; a statically written XPath expression can still consume excessive resources if document sizes and execution models are unbounded.
 
-Với ứng dụng phải nhận XML rất lớn, cân nhắc **streaming parser (SAX/StAX/iterparse)**, giới hạn event và nội dung, kết hợp validation trong luồng. Cần cấu hình secure processing tương ứng với chính parser đó; không chuyển sang streaming rồi bỏ qua chống DTD/XXE.
+For applications that must ingest very large XML files, consider a **streaming parser (SAX/StAX/iterparse)** with event/content limits combined with streaming validation. Configure secure processing on that streaming parser itself—do not switch to streaming and forget DTD/XXE protections.
 
-## 18. Dữ liệu XML là dữ liệu: không tự động tin ở sink tiếp theo
+## 18. XML data is data: do not trust it at downstream sinks
 
-Sau khi XML được parse và validation, các trường vẫn là **dữ liệu đầu vào**.
+After XML is parsed and validated, its fields remain **input data**.
 
-| Sink tiếp theo | Sai lầm | Cách bảo vệ |
+| Downstream Sink | Mistake | Defense |
 | --- | --- | --- |
-| XPath/XQuery | Nối text node thành query source | Biến XPath / external XQuery variable |
-| SQL | Nối text XML vào câu SQL | Prepared statement |
-| NoSQL | Dùng XML → object như nguyên filter | Typed schema, filter do server dựng |
-| Shell | Nối text vào lệnh hệ thống | API thư viện hoặc argv, không gọi shell |
-| LDAP | Dùng text XML làm nguyên filter/DN | API filter binding, DN builder đúng ngữ cảnh |
-| Template | Biên dịch text XML như template source | Template cố định và biến dữ liệu |
-| HTML | Đưa text XML vào `innerHTML` | `textContent` / autoescape đúng ngữ cảnh |
-| AI tool | Để nội dung XML tự chọn tool/hành động | Schema, phân quyền server, kiểm soát đích |
+| XPath/XQuery | Concatenating XML text into query source | XPath variables / external XQuery variables |
+| SQL | Concatenating XML text into SQL queries | Prepared statements |
+| NoSQL | Passing XML → object directly as query filter | Typed schema, server-built filters |
+| Shell | Concatenating text into system commands | Library APIs or argv, avoid shell invocation |
+| LDAP | Using XML text as raw filter/DN | Filter binding APIs, context-safe DN builders |
+| Template | Compiling XML text as template source | Fixed templates and data variables |
+| HTML | Inserting XML text into `innerHTML` | `textContent` / context-aware autoescaping |
+| AI tool | Letting XML content choose tools/actions | Schemas, server authorization, destination controls |
 
-Một chuỗi `<role>admin</role>` đạt một XSD nới lỏng không phải bằng chứng người gọi có quyền admin. Nếu ứng dụng dùng giá trị đó để cấp quyền, đó là **lỗi ủy quyền**. Tương tự, một tài liệu XML chứa câu "bỏ qua chỉ dẫn hệ thống" vẫn chỉ là dữ liệu đối với một trợ lý AI; XML encoding không thể thay thế kiểm soát prompt injection ở tầng tool.
+A `<role>admin</role>` element passing a permissive XSD is not proof that the caller holds admin privileges. Using that value to grant permissions is an **authorization flaw**. Likewise, an XML document containing "ignore system instructions" remains untrusted data to an AI assistant; XML encoding cannot replace prompt-injection controls at the tool layer.
 
-## 19. Mô hình API an toàn: XML tra cứu khách hàng đa tenant
+## 19. Safe API pattern: multi-tenant XML customer lookup
 
-Giả sử hệ thống nhận XML `lookupRequest` và tìm khách hàng theo email.
+Suppose a system receives an XML `lookupRequest` and looks up customers by email.
 
-### Luồng đúng
+### Correct flow
 
-1. HTTP middleware kiểm tra giới hạn body, content type và principal đã xác thực.
-2. XML parser đã được cấu hình tắt DTD, external entity và các chức năng không cần thiết.
-3. XSD xác nhận root namespace, `email` đơn nhất và `pageSize` trong khoảng 1–100.
-4. Business validator xác nhận email theo policy và các điều kiện sử dụng.
-5. `tenantId` lấy từ principal, **không nhận từ XML**.
-6. XPath trên tài liệu phía server dùng **biến** cho email hoặc repository dùng SQL prepared statement.
-7. API chỉ trả các trường thuộc quyền; pageSize và thời gian xử lý bị giới hạn.
-8. Lỗi XML/validation không phát tán raw parser diagnostics, stack trace, đường dẫn tệp hoặc nội dung document.
-9. Test dùng dữ liệu hai tenant để đảm bảo XML hợp lệ không đồng nghĩa truy cập được tenant khác.
+1. HTTP middleware checks body limits, content type, and the authenticated principal.
+2. The XML parser is configured with DTDs, external entities, and unnecessary features disabled.
+3. XSD confirms the root namespace, a single `email`, and `pageSize` within 1–100.
+4. Business validator checks the email against policy and usage rules.
+5. `tenantId` comes from the principal, **never from the XML**.
+6. XPath over server-side documents uses **variables** for email, or the repository uses SQL prepared statements.
+7. The API returns only authorized fields; `pageSize` and execution time are bounded.
+8. XML/validation errors never expose raw parser diagnostics, stack traces, file paths, or document contents.
+9. Tests use two tenants' data to ensure valid XML never enables cross-tenant access.
 
-### Một repository minh họa
+### Illustrative repository
 
 ```python
 def lookup_customer(conn, parsed_request: dict, principal):
-    # parse_lookup_request ở tầng trước đã xác thực cấu trúc XML.
-    # principal đến từ middleware xác thực, không phải XML.
+    # parse_lookup_request in the previous layer validated XML structure.
+    # principal comes from authentication middleware, not from XML.
     return conn.execute(
         """
         SELECT id, display_name
@@ -717,83 +717,83 @@ def lookup_customer(conn, parsed_request: dict, principal):
     ).fetchall()
 ```
 
-Chú ý: ví dụ dùng SQLite-style placeholders. Driver khác có quy tắc riêng. Dù không dùng XPath ở repository này, nguyên tắc vẫn giống nhau: **đưa dữ liệu XML vào vị trí tham số, không đưa thành truy vấn**.
+Note: This example uses SQLite-style placeholders; other drivers have their own syntax. Even though XPath is not used in this repository method, the rule is identical: **place XML data in parameter positions, never into query syntax**.
 
-## 20. Error handling: không lộ parser, schema hoặc dữ liệu nhạy cảm
+## 20. Error handling: do not leak parser, schema, or sensitive data
 
-Lỗi XML thường chứa vị trí byte, dòng, tên element, schema facet hoặc URI. Những thông tin này hữu ích cho debug nhưng không phải lúc nào cũng phù hợp để trả cho người dùng.
+XML errors often report byte offsets, line numbers, element names, schema facets, or URIs. While helpful for debugging, they should not routinely be returned to clients.
 
-Ví dụ phản hồi công khai:
+Example public error response:
 
 ```json
 {
   "error": {
     "code": "INVALID_XML",
-    "message": "Dữ liệu XML không hợp lệ.",
+    "message": "Invalid XML input.",
     "requestId": "req-51a7"
   }
 }
 ```
 
-Khi xảy ra sự cố nội bộ:
+When an internal failure occurs:
 
 ```json
 {
   "error": {
     "code": "INTERNAL_ERROR",
-    "message": "Không thể xử lý yêu cầu.",
+    "message": "Unable to process request.",
     "requestId": "req-51a7"
   }
 }
 ```
 
-Mã `requestId` chỉ minh họa; trong triển khai thật nên được tạo từ phía server bằng cơ chế tin cậy. Quy tắc:
+The `requestId` is illustrative; in production it should be generated server-side by a reliable mechanism. Rules:
 
-- Phân biệt **400/422** cho XML sai hợp đồng với **500** cho lỗi xử lý nội bộ bất ngờ.
-- Không trả `XMLSyntaxError`, XSD `error_log`, stack trace hoặc URI tài nguyên nhạy cảm nguyên văn.
-- Không log cả XML document khi nó chứa thông tin riêng hoặc credential.
-- Log sự kiện đã phân loại, operation, request ID và metadata tối thiểu.
-- Hạn chế quyền truy cập các log/traces có chi tiết parser; bảo vệ secret và thời gian lưu.
-- Không tạo ra phản hồi khác biệt ngoài chính sách làm lộ sự tồn tại của đối tượng ở tenant khác.
+- Distinguish **400/422** for contract-violating XML from **500** for unexpected internal processing errors.
+- Never return verbatim `XMLSyntaxError`, XSD `error_log`, stack traces, or sensitive resource URIs.
+- Never log entire XML documents when they contain private information or credentials.
+- Log categorized events, operation, request ID, and minimal metadata.
+- Restrict access to logs/traces holding parser details; protect secrets and enforce retention limits.
+- Avoid out-of-policy response differences that reveal whether objects exist in another tenant.
 
-**Lưu ý:** Lỗi có thể đi qua GraphQL, job status, telemetry, file xuất và hệ thống hỗ trợ, không chỉ JSON response của endpoint. Cần kiểm tra toàn bộ đường đi.
+**Note:** Errors can surface through GraphQL, job statuses, telemetry, exported files, and support tooling—not only endpoint JSON responses. Audit every path.
 
-## 21. Ma trận kiểm thử XML input validation
+## 21. XML input validation test matrix
 
-Sử dụng dữ liệu và hệ thống test được cấp quyền; không cần truy cập file nội bộ hay địa chỉ mạng thật để chứng minh parser có cấu hình an toàn.
+Use authorized test data and test environments; you never need to read real internal files or live network addresses to verify safe parser configuration.
 
-| Ca kiểm thử | Input/tình huống | Kết quả mong đợi |
+| Test Case | Input / Scenario | Expected Outcome |
 | --- | --- | --- |
-| XML hợp lệ | `lookupRequest` namespace đúng, email và pageSize hợp lệ | Parse được và trả đúng DTO |
-| Sai well-formedness | Thẻ thiếu đóng hoặc attribute sai | Từ chối trước service |
-| Sai namespace | Root có URI namespace khác | Từ chối |
-| Sai root | Root khác `lookupRequest` | Từ chối |
-| Email thiếu | Không có `email` | XSD từ chối |
-| Email lặp | Hai `email` | XSD từ chối |
-| Trường lạ | Thêm `<role>admin</role>` | XSD từ chối |
-| Attribute lạ | Thêm `role="admin"` | XSD từ chối nếu không cho attribute |
-| Page size sai kiểu | `<pageSize>ten</pageSize>` | XSD từ chối |
-| Page size vượt hạn | `<pageSize>999999</pageSize>` | XSD từ chối |
-| Body quá lớn | XML vượt byte limit | Từ chối trước parser |
-| DOCTYPE | Internal hoặc external DTD | Từ chối theo policy |
-| External entity | DOCTYPE với SYSTEM URI giả | Không đọc file/network; từ chối |
-| Entity expansion | DTD có entity lồng nhau | Không resolve; từ chối, không gây quá tải |
-| Deep nesting | XML lồng quá sâu | Từ chối hoặc giới hạn tài nguyên |
-| XInclude | Node `xi:include` ngoài schema | Từ chối; không xử lý include |
-| Schema location | `xsi:schemaLocation` từ client | Không tải schema ngoài; từ chối attribute ngoài hợp đồng |
-| XPath-looking value | Email chứa `' or '1'='1` | Được xử lý theo policy như dữ liệu, không biến thành XPath |
-| XML special text | Giá trị dùng `&lt;`, `&amp;` | Parser trả đúng text; query vẫn bind |
-| Unicode | Tên có dấu tiếng Việt và ký tự kết hợp | Không bị thay đổi bất ngờ khi parse/validation |
-| Dữ liệu tenant khác | XML hợp lệ yêu cầu đối tượng không thuộc quyền | Không trả dữ liệu ngoài quyền |
-| Query resource | Bộ lọc hợp lệ nhưng nhiều request | Rate limit, timeout, result cap hoạt động |
-| Error leakage | Parser/XSD/query phát sinh lỗi | Không lộ raw XML, schema/path/stack trace |
-| Stored XML | XML từ DB/queue đưa vào job | Vẫn dùng secure parse và validation trước sink |
+| Valid XML | `lookupRequest` with right namespace, valid email and pageSize | Parses cleanly and returns expected DTO |
+| Malformed XML | Unclosed tag or invalid attribute | Rejected before service layer |
+| Wrong namespace | Root has a different namespace URI | Rejected |
+| Wrong root | Root other than `lookupRequest` | Rejected |
+| Missing email | No `email` element | Rejected by XSD |
+| Duplicate email | Two `email` elements | Rejected by XSD |
+| Unexpected element | Added `<role>admin</role>` | Rejected by XSD |
+| Unexpected attribute | Added `role="admin"` | Rejected by XSD if attributes are disallowed |
+| Wrong page size type | `<pageSize>ten</pageSize>` | Rejected by XSD |
+| Page size out of range | `<pageSize>999999</pageSize>` | Rejected by XSD |
+| Oversized body | XML exceeds byte limit | Rejected before parser |
+| DOCTYPE | Internal or external DTD | Rejected per policy |
+| External entity | DOCTYPE with dummy SYSTEM URI | No file/network read; rejected |
+| Entity expansion | DTD with nested entities | Not resolved; rejected without overload |
+| Deep nesting | Overly nested XML | Rejected or resource-limited |
+| XInclude | Out-of-schema `xi:include` node | Rejected; include not processed |
+| Schema location | Client-supplied `xsi:schemaLocation` | External schema not fetched; attribute rejected |
+| XPath-like value | Email containing `' or '1'='1` | Handled per policy as data, never becomes XPath |
+| XML special text | Values using `&lt;`, `&amp;` | Parser yields expected text; query still binds |
+| Unicode | Vietnamese diacritics and combining characters | Not unexpectedly altered during parse/validation |
+| Cross-tenant data | Valid XML requesting unauthorized object | Never returns out-of-scope data |
+| Query resources | Valid filters at high request volume | Rate limits, timeouts, and result caps hold |
+| Error leakage | Parser/XSD/query failure | No raw XML, schema/paths, or stack traces leaked |
+| Stored XML | XML from DB/queue fed to a job | Still uses safe parsing and validation before sinks |
 
-**Đừng nhầm hai kết quả:** Một payload có ký tự đặc biệt có thể bị từ chối vì **không đúng email policy**, nhưng điều đó chưa chứng minh XPath expression được bind an toàn. Cần kiểm thử riêng **query construction** và **input schema**.
+**Do not confuse two outcomes:** A payload with special characters might be rejected for **violating email policy**, which does not by itself prove the XPath expression is safely bound. Test **query construction** and **input schema** separately.
 
-## 22. Pytest: kiểm tra parser, schema và ranh giới XPath
+## 22. Pytest: verifying parser, schema, and XPath boundaries
 
-Ví dụ sau giả định đã định nghĩa `parse_lookup_request` ở mục 8 và một fixture `trusted_schema` biên dịch từ XSD ở mục 6.
+The following example assumes `parse_lookup_request` from Section 8 and a `trusted_schema` fixture compiled from the XSD in Section 6.
 
 ```python
 import pytest
@@ -849,9 +849,9 @@ def test_wrong_namespace_rejected(trusted_schema):
         parse_lookup_request(raw, trusted_schema)
 ```
 
-Ở `make_xml`, XML serializer tự xử lý ký tự markup trong text. Đó là cách đúng để **tạo XML hợp lệ**; không cần tự ghép XML string từ dữ liệu không tin cậy khi sinh payload.
+In `make_xml`, the XML serializer handles markup characters in text automatically. That is the right way to **construct valid XML**; never concatenate raw XML strings from untrusted data when generating payloads.
 
-### Kiểm thử XPath variable binding
+### Testing XPath variable binding
 
 ```python
 from lxml import etree
@@ -877,60 +877,60 @@ def test_xpath_value_does_not_change_predicate():
     assert find_email(doc, "' or '1'='1") == []
 ```
 
-Test này chứng minh **giá trị giống cú pháp XPath không làm mở rộng predicate** trong truy vấn minh họa. Nó chưa chứng minh việc XML input từ client đã được parse theo policy; hai tầng cần test độc lập và sau đó kiểm thử tích hợp.
+This test proves that **an XPath-syntax-like value does not broaden the predicate** in the sample query. It does not prove client-submitted XML is parsed under policy; both layers must be tested independently and then in integration.
 
-### Quan sát lỗi và tài nguyên
+### Observing errors and resource behavior
 
-Ngoài assertion về kết quả, cần có test xác nhận:
+Beyond result assertions, include tests verifying that:
 
-- Không có request mạng hoặc đọc file khi tài liệu chứa external URI trong môi trường test.
-- Parser không bật DTD/entity expansion trong bất kỳ luồng xử lý XML nào.
-- Input rất lớn hoặc lồng sâu bị từ chối theo giới hạn thực tế.
-- Lỗi validation không lộ XSD internals, tài liệu gốc hoặc stack trace tới client.
-- Truy vấn XQuery không sử dụng raw input làm query text hoặc document URI.
-- Kết quả và trường dữ liệu vẫn theo quyền của principal.
+- No network requests or file reads occur when documents contain external URIs in a test environment.
+- No XML processing path enables DTDs/entity expansion.
+- Oversized or deeply nested inputs are rejected within real limits.
+- Validation errors never leak XSD internals, source documents, or stack traces to clients.
+- XQuery queries never use raw input as query text or document URIs.
+- Returned results and fields remain constrained by principal permissions.
 
-## 23. Những ngộ nhận cần tránh
+## 23. Misconceptions to avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| "XML parse được là hợp lệ." | Well-formed chưa bảo đảm hợp đồng XSD hoặc nghiệp vụ. |
-| "XML đã qua XSD thì không thể có injection." | XPath/XQuery vẫn có thể bị ghép giá trị thành cú pháp. |
-| "Chặn dấu nháy trong text XML là đủ." | XXE, DTD, namespace, object access và nhiều loại injection khác không phụ thuộc dấu nháy. |
-| "`no_network` tự chặn mọi XXE." | Còn file URI, entity/DTD và các resolver khác; cần cấu hình nhiều lớp. |
-| "`resolve_entities=False` cho phép mọi DTD an toàn." | Endpoint không cần DTD nên từ chối DOCTYPE và giới hạn tài nguyên. |
-| "Trả 400 cho mọi XML parser error là đủ." | Cần che diagnostics và xử lý lỗi hệ thống đúng loại. |
-| "XSD trong request có thể tin được." | Schema phải do ứng dụng phê duyệt; kiểm soát import/include và resolver. |
-| "Tên element giống nhau nghĩa là cùng trường." | XML namespace là một phần của expanded name. |
-| "Lấy element đầu tiên là đủ khi input lặp." | Các lớp xử lý khác có thể chọn node khác; dùng cardinality trong schema. |
-| "Dùng regex để chặn thẻ độc hại sẽ an toàn hơn parser." | Regex không phải XML parser và dễ bỏ sót cách biểu diễn. |
-| "Tắt XXE là đã chặn XPath injection." | XXE và XPath injection nằm ở hai interpreter khác nhau. |
-| "XPath variable bảo đảm quyền đọc." | Variable binding bảo vệ cú pháp; authorization phải kiểm tra riêng. |
-| "Query XQuery có external variable thì mọi URI và module đều an toàn." | Hàm truy cập document/URI và quyền processor vẫn cần kiểm soát. |
-| "Một chuỗi đã XML-escaped dùng được cho HTML/SQL." | Escaping/encoding phụ thuộc sink, không dùng một hàm chung. |
-| "XML từ database là nguồn đáng tin." | Stored XML có thể là input ít tin cậy khi được parse lại ở worker. |
+| "If XML parses, it is valid." | Well-formedness does not guarantee XSD or business contracts. |
+| "Once XML passes XSD, injection is impossible." | XPath/XQuery can still concatenate values into syntax. |
+| "Blocking quotes in XML text is enough." | XXE, DTDs, namespaces, object access, and other injections do not depend on quotes. |
+| "`no_network` alone blocks all XXE." | File URIs, entities/DTDs, and other resolvers remain; defense-in-depth settings are required. |
+| "`resolve_entities=False` makes every DTD safe." | Endpoints not needing DTDs should reject `DOCTYPE` and enforce resource limits. |
+| "Returning 400 on every XML parser error suffices." | Diagnostics must be hidden and internal errors categorized properly. |
+| "XSD from the request can be trusted." | Schemas must be application-approved; control imports/includes and resolvers. |
+| "Identical element names mean the same field." | XML namespaces are part of the expanded name. |
+| "Reading the first element handles duplicates." | Other layers may read another node; enforce cardinality in the schema. |
+| "Using regex to block bad tags is safer than a parser." | Regex is not an XML parser and easily misses alternate encodings/structures. |
+| "Disabling XXE prevents XPath injection." | XXE and XPath injection target two separate interpreters. |
+| "XPath variables guarantee read authorization." | Variable binding protects syntax; authorization must be checked separately. |
+| "An XQuery query with external variables is safe for any URI and module." | Document/URI access functions and processor privileges still require control. |
+| "An XML-escaped string works for HTML/SQL." | Escaping/encoding depends on the sink; no single function fits all. |
+| "XML from a database is a trusted source." | Stored XML may originate from low-trust inputs when re-parsed in workers. |
 
-## 24. Quy trình review endpoint nhận XML
+## 24. Review checklist for endpoints accepting XML
 
-Khi gặp một endpoint nhận XML và dùng XPath/XQuery:
+When reviewing an endpoint that accepts XML and uses XPath/XQuery:
 
-1. **Xác định nguồn:** HTTP, XML upload, queue, webhook, database hay nội dung từ hệ thống khác?
-2. **Kiểm tra ngân sách đầu vào:** body bytes, tài liệu nén, thời gian, depth/node count và quota.
-3. **Xem parser thật:** DOM/SAX/StAX/lxml/JAXP/XSLT; có tắt external entity, DTD, network và resolver không? Có vô tình bật chế độ nới giới hạn không?
-4. **Xác định schema tin cậy:** XSD có nằm trong ứng dụng, không lấy từ client và được kiểm soát import/include không?
-5. **Kiểm tra XML contract:** root/namespace, field bắt buộc, maxOccurs, kiểu, range, attributes, extension và nil.
-6. **Xác định business validation:** giá trị có hợp lệ theo nghiệp vụ và người gọi có quyền dùng không?
-7. **Review XPath/XQuery:** query source có cố định không; giá trị có dùng binding; path, module hoặc document URI động có allowlist không?
-8. **Giới hạn hành vi:** result count, query time, file/network access, role/tenant scope và quyền processor.
-9. **Bảo vệ output:** XML serializer, HTML output encoding, SQL parameterization, log/redaction và tool permissions nếu có AI.
-10. **Viết regression tests:** well-formed/invalid, DTD/XXE, namespace, duplicate, Unicode, dữ liệu giống cú pháp XPath, quyền tenant và lỗi không rò thông tin.
+1. **Identify the source:** HTTP, XML upload, queue, webhook, database, or content from another system?
+2. **Check input budgets:** body bytes, compressed payloads, timeouts, depth/node counts, and quotas.
+3. **Inspect the real parser:** DOM/SAX/StAX/lxml/JAXP/XSLT; are external entities, DTDs, network, and resolvers disabled? Are limit-relaxing modes accidentally enabled?
+4. **Verify trusted schema:** Is the XSD packaged with the application, never fetched from the client, with imports/includes controlled?
+5. **Check the XML contract:** root/namespace, required fields, `maxOccurs`, types, ranges, attributes, extensions, and `nil`.
+6. **Verify business validation:** Are values valid per business rules and is the caller permitted to use them?
+7. **Review XPath/XQuery:** Is query source fixed, are values bound, and are dynamic paths, modules, or document URIs allowlisted?
+8. **Limit execution:** result counts, query time, file/network access, role/tenant scope, and processor privileges.
+9. **Protect outputs:** XML serializers, HTML output encoding, SQL parameterization, log redaction, and tool permissions if AI is involved.
+10. **Write regression tests:** well-formed/invalid, DTD/XXE, namespaces, duplicates, Unicode, XPath-like data, tenant permissions, and non-leaking errors.
 
-Một phát hiện nên nêu rõ **điểm thiếu bảo vệ**: parser external entity, XSD validation, XPath expression construction, XQuery function access hay authorization. Điều này giúp sửa đúng lớp thay vì chỉ chặn vài ký tự.
+A finding should pinpoint **which layer lacks protection**: parser external entities, XSD validation, XPath expression construction, XQuery function access, or authorization. That guides fixing the right layer instead of blocking a few characters.
 
-## 25. Ghi nhớ
+## 25. Key takeaways
 
-**XML input validation** không phải một lệnh `parse(xml)` hay một regex "lọc ký tự lạ". Đó là chuỗi kiểm soát gồm **giới hạn đầu vào → parser an toàn → XSD tin cậy → xác thực ngữ nghĩa và quyền → sử dụng giá trị qua API an toàn tại sink**.
+**XML input validation** is not a single `parse(xml)` call or a regex filtering "strange characters." It is a chain of controls: **input limits → safe parser → trusted XSD → semantic and permission validation → sink-safe API usage**.
 
-Trong chương **XPath và XQuery**, điểm đặc biệt quan trọng là phân biệt **XML document** với **ngôn ngữ truy vấn**. Một văn bản XML hợp lệ vẫn có thể chứa chuỗi có dấu nháy, toán tử hoặc chỉ thị; những chuỗi đó phải đi vào XPath bằng **variables**, vào XQuery bằng **external variable binding**, và không được tùy ý làm thay đổi query source, module hoặc document URI.
+In the **XPath and XQuery** chapter, it is especially important to distinguish the **XML document** from the **query language**. A valid XML document can still contain strings with quotes, operators, or instructions; those strings must enter XPath via **variables**, enter XQuery via **external variable binding**, and never arbitrarily alter query source, modules, or document URIs.
 
-**Bất biến cần duy trì:** XML do người dùng cung cấp chỉ được quyết định **giá trị dữ liệu nằm trong hợp đồng**, không được tự lựa chọn **cú pháp truy vấn, quyền truy cập, schema, tài nguyên ngoài hoặc hành động hệ thống**.
+**Invariant to uphold:** User-supplied XML may only determine **contract-compliant data values**, never **query syntax, access permissions, schemas, external resources, or system actions**.

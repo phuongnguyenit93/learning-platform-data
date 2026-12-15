@@ -1,131 +1,131 @@
-# Không lưu bản sao không cần — Storage minimization trong toàn bộ vòng đời dữ liệu
+# Do Not Store Unnecessary Copies — Storage Minimization Across the Data Lifecycle
 
-## 1. Vì sao phải hạn chế bản sao dữ liệu?
+## 1. Why Must Data Copies Be Restricted?
 
-**Không lưu bản sao không cần** là nguyên tắc thiết kế và vận hành theo đó mỗi lần tạo, đồng bộ hoặc giữ một bản sao dữ liệu phải có **mục đích cụ thể, người chịu trách nhiệm, phạm vi thông tin tối thiểu, nơi lưu xác định và vòng đời được quản lý**. Nếu nhu cầu có thể đáp ứng bằng cách truy cập nguồn được cấp quyền, truyền kết quả đã giảm dữ liệu hoặc dùng thông tin tổng hợp, tổ chức không nên tạo thêm một bản sao nguyên vẹn.
+**Do not store unnecessary copies** is a design and operational principle under which every creation, synchronization, or retention of a data copy must have a **specific purpose, an accountable owner, minimal information scope, a defined storage location, and a managed lifecycle**. If a requirement can be met by authorized access to the source, transmitting data-minimized results, or using aggregated information, the organization should not create another intact copy.
 
-Đây là một biểu hiện của **storage minimization** (tối thiểu hóa lưu trữ), gắn chặt với **data minimization** (chỉ xử lý những thông tin cần cho mục đích), **classification** (bảo vệ theo mức nhạy cảm), **purpose limitation** (giới hạn mục đích) và **retention/deletion** (lưu giữ và xóa đúng vòng đời).
+This is a concrete expression of **storage minimization**, closely tied to **data minimization** (processing only the information needed for the purpose), **classification** (protecting by sensitivity level), **purpose limitation**, and **retention/deletion** (retaining and deleting according to the lifecycle).
 
-Ví dụ: đội phân tích cần biết số đơn giao trễ từng tháng. Thay vì sao chép cả bảng `orders` cùng tên, số điện thoại, địa chỉ giao hàng và lịch sử giao dịch vào một kho BI mới, hệ thống có thể tính **số liệu tổng hợp đã được đánh giá rủi ro** tại vùng dữ liệu nguồn rồi chỉ lưu kết quả tháng, nhóm khu vực và số đơn.
+For example, the analytics team needs to know the number of late deliveries per month. Instead of copying the entire `orders` table along with names, phone numbers, delivery addresses, and transaction histories into a new BI warehouse, the system can compute **risk-assessed aggregate metrics** within the source data zone and store only the month, region group, and order count.
 
-Nguyên tắc này **không có nghĩa xóa mọi bản sao**. Backup có kiểm soát để khôi phục dịch vụ, replica để đáp ứng tính sẵn sàng hay bản lưu trữ bắt buộc theo nghĩa vụ đều có thể cần thiết. Vấn đề là phải phân biệt rõ bản sao **được chứng minh là cần** với bản sao được tạo chỉ vì tiện, vì mặc định của công cụ hoặc vì “biết đâu sau này sẽ dùng”.
+This principle **does not mean deleting every copy**. Controlled backups for service recovery, replicas to meet availability requirements, or archives required by binding obligations may all be necessary. The key is to clearly distinguish copies **demonstrated to be necessary** from copies created merely for convenience, by tool defaults, or "just in case we need it later."
 
-### Mục tiêu bài học
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện bản sao trực tiếp, bản sao tạm, dữ liệu phái sinh và dữ liệu được giữ trong log, cache, backup, QA, vendor hoặc hệ thống AI.
-2. Đặt câu hỏi về sự cần thiết của mỗi bản sao theo **purpose, classification, recipient, location, volume, lifetime** và ảnh hưởng khi bị lộ.
-3. So sánh giải pháp **đọc theo quyền từ nguồn**, **view/aggregation**, **reference**, **streaming** với **materialized copy** và lựa chọn theo trade-off thực tế.
-4. Thiết kế quy trình phê duyệt bản sao bắt buộc, ghi data map/lineage và áp biện pháp bảo vệ ngay khi tạo.
-5. Xây dựng cách hạn chế dữ liệu trong API, ETL, queue, cache, log, BI, test, backup và hệ thống AI.
-6. Thiết kế retention, cleanup, deletion propagation và kiểm soát khi restore từ backup.
-7. Đo lường mức độ giảm bản sao, thử nghiệm chính sách và giải quyết tình huống thực tế.
+1. Identify direct copies, temporary copies, derived data, and data retained in logs, caches, backups, QA, vendors, or AI systems.
+2. Question the necessity of every copy based on **purpose, classification, recipient, location, volume, lifetime**, and exposure impact.
+3. Compare **authorized source reads**, **views/aggregation**, **references**, and **streaming** against **materialized copies**, and choose based on real trade-offs.
+4. Design mandatory copy approval workflows, record data maps/lineage, and apply protection controls at creation time.
+5. Implement data minimization across APIs, ETL, queues, caches, logs, BI, testing, backups, and AI systems.
+6. Design retention, cleanup, deletion propagation, and backup restore controls.
+7. Measure copy reduction, test policies, and solve real-world scenarios.
 
-## 2. Thế nào là “bản sao” trong kiến trúc dữ liệu?
+## 2. What Counts as a "Copy" in Data Architecture?
 
-Một bản sao không nhất thiết là file được đặt tên `copy.csv`. Dữ liệu có thể tồn tại ở nhiều lớp vật lý hoặc logic, đôi khi do tính năng hệ thống tạo ra tự động.
+A copy does not have to be a file named `copy.csv`. Data can exist across multiple physical or logical layers, sometimes created automatically by system features.
 
-| Loại | Ví dụ | Có thể chứa dữ liệu nhạy cảm? | Điều cần kiểm tra |
+| Type | Example | Can Contain Sensitive Data? | What to Check |
 |---|---|---|---|
-| **Bản sao nguyên vẹn** | Clone database sản xuất, CSV full export | Có; giữ gần toàn bộ mức nhạy cảm nguồn | Có thực sự cần toàn bộ bản ghi/cột không? |
-| **Replica** | Read replica, geo-replica | Có; được đồng bộ liên tục | Mục tiêu availability/latency, region, quyền và retention |
-| **Backup/snapshot** | Snapshot DB, bản sao lưu định kỳ | Có; có thể chứa dữ liệu đã xóa ở primary | RPO/RTO, vòng đời, khóa, restore và ngoại lệ |
-| **Cache** | Redis chứa hồ sơ khách hàng | Có; thời gian sống có thể ngắn nhưng quyền rộng | Chỉ cache trường cần, TTL, invalidation |
-| **Staging/intermediate** | Bảng tạm ETL, file trung gian trong object store | Có; dễ bị bỏ quên sau job lỗi | Giới hạn cột, thời gian sống và cleanup |
-| **Queue/DLQ** | Event JSON, tin nhắn retry thất bại | Có; payload có thể bị giữ lâu ở DLQ | Payload tối thiểu, consumer, TTL và replay |
-| **Log/APM/trace** | Request body, exception, query params | Có; bản sao vô tình và khó quản lý | Omit/redact trước ghi, retention và người đọc |
-| **Export/attachment** | Email kèm CSV, PDF gửi đối tác | Có; thoát khỏi vùng bảo vệ nguồn | Duyệt recipient, nội dung và xóa ở đích |
-| **Test data** | Production dump dùng cho QA | Có; nhân rộng vào môi trường ít kiểm soát | Ưu tiên dữ liệu giả lập/tổng hợp |
-| **Derived data** | Report, index, embedding, transcript | Có thể; không nhất thiết giống bản gốc | Khả năng suy luận, lineage, nhãn và xóa |
-| **Client-side** | Browser cache, file tải về, screenshot | Có; ngoài quyền kiểm soát máy chủ một phần | Hạn nội dung trả, cache policy và export |
-| **Vendor-managed** | SaaS processing, OCR/AI provider | Có; có thể sinh nhiều bản phụ | Data contract, retention, subprocessors và xác nhận xử lý |
+| **Full copy** | Production database clone, full CSV export | Yes; retains nearly full source sensitivity | Are all records/columns truly needed? |
+| **Replica** | Read replica, geo-replica | Yes; continuously synchronized | Availability/latency goals, region, permissions, and retention |
+| **Backup/snapshot** | DB snapshot, scheduled backup | Yes; may contain data deleted in primary | RPO/RTO, lifecycle, keys, restore, and exceptions |
+| **Cache** | Redis containing customer profiles | Yes; lifetime may be short but access broad | Cache only needed fields, TTL, invalidation |
+| **Staging/intermediate** | ETL staging tables, intermediate files in object store | Yes; easily forgotten after failed jobs | Column limits, lifetime, and cleanup |
+| **Queue/DLQ** | JSON events, failed retry messages | Yes; payloads may linger in DLQ | Minimal payload, consumers, TTL, and replay |
+| **Log/APM/trace** | Request body, exception, query params | Yes; accidental copy and hard to govern | Omit/redact before writing, retention, and readers |
+| **Export/attachment** | Email with CSV, PDF sent to partner | Yes; leaves the source protection boundary | Review recipient, content, and deletion at destination |
+| **Test data** | Production dump used for QA | Yes; proliferates into less-controlled environments | Prefer synthetic/mock data |
+| **Derived data** | Reports, indexes, embeddings, transcripts | Possibly; not necessarily identical to original | Inference risk, lineage, labels, and deletion |
+| **Client-side** | Browser cache, downloaded files, screenshots | Yes; partially outside server control | Limit returned content, cache policy, and exports |
+| **Vendor-managed** | SaaS processing, OCR/AI provider | Yes; may spawn multiple sub-copies | Data contract, retention, subprocessors, and processing confirmation |
 
-### 2.1. “Cùng dữ liệu” không có nghĩa chỉ là chuỗi giống hệt
+### 2.1. "Same Data" Does Not Mean Only Identical Strings
 
-Một thông tin `customer_id` ở nguồn và một chuỗi hash có thể nối về cùng người. Một bản tóm tắt chat không còn số điện thoại nhưng vẫn có tên, thời điểm và bệnh trạng hoặc hoàn cảnh riêng tư. Một embedding không lưu nguyên văn dưới dạng dễ đọc vẫn có thể giữ thông tin liên quan đến nguồn.
+A `customer_id` at the source and a hash string can link back to the same person. A chat summary without phone numbers may still contain names, timestamps, and medical conditions or private circumstances. An embedding that does not store readable verbatim text can still retain information related to the source.
 
-Vì thế, khi kiểm kê **bản sao và dữ liệu phái sinh**, hãy hỏi:
+Therefore, when inventorying **copies and derived data**, ask:
 
-- Đầu ra chứa những thuộc tính nào của dữ liệu nguồn?
-- Có thể nối lại danh tính hoặc suy ra nội dung bằng nguồn khác không?
-- Có ai hoặc hệ thống nào giữ khóa giải mã/bảng ánh xạ token?
-- Đầu ra phục vụ cùng mục đích hay là mục đích mới?
-- Khi nguồn bị sửa hoặc xóa, đích có cần cập nhật/xóa không?
+- Which attributes of the source data does the output contain?
+- Can identities be re-linked or content inferred using another source?
+- Does any person or system hold the decryption key or token mapping table?
+- Does the output serve the same purpose or a new purpose?
+- When the source is modified or deleted, does the destination need to be updated or deleted?
 
-**Mã hóa, nén, đổi định dạng, hash hay tokenization không tự biến dữ liệu thành không còn nhạy cảm.** Chúng có thể hỗ trợ bảo vệ, nhưng không chứng minh bản sao là cần thiết hoặc được phép lưu vô thời hạn.
+**Encryption, compression, format conversion, hashing, or tokenization do not automatically make data non-sensitive.** They can support protection, but they do not prove that a copy is necessary or permitted to be stored indefinitely.
 
-### 2.2. Logical view và physical copy
+### 2.2. Logical View vs. Physical Copy
 
-- Một **view** có thể là định nghĩa truy vấn đọc dữ liệu từ nguồn; không nhất thiết lưu đầy đủ một bản vật lý riêng.
-- Một **materialized view** hoặc bảng được cập nhật định kỳ thường là một bản sao vật lý của kết quả truy vấn.
-- Một **search index**, **vector index** hoặc bộ nhớ đệm có thể lưu nhiều đặc trưng của dữ liệu nguồn dù không giống nguyên bảng.
-- Một **read replica** có thể cần để đáp ứng độ trễ hoặc dự phòng, nhưng vẫn là nơi phải bảo vệ, theo dõi và quản lý dữ liệu.
-- Một dịch vụ “chỉ truyền qua” vẫn có thể tạo bản sao trong retry queue, telemetry hoặc bộ nhớ lỗi.
+- A **view** can be a query definition reading from the source; it does not necessarily store a separate full physical copy.
+- A **materialized view** or periodically refreshed table is typically a physical copy of query results.
+- A **search index**, **vector index**, or cache can store many features of the source data even if it does not look like the original table.
+- A **read replica** may be needed for latency or failover, yet remains a location where data must be protected, tracked, and governed.
+- A "pass-through" service can still create copies in retry queues, telemetry, or error buffers.
 
-Không chọn kiến trúc chỉ dựa trên tên “view”, “cache” hoặc “reference”; cần hiểu **dữ liệu nào thực sự được lưu ở đâu**.
+Do not choose an architecture based solely on the name "view," "cache," or "reference"; understand **what data is actually stored where**.
 
-## 3. Rủi ro của bản sao không cần thiết
+## 3. Risks of Unnecessary Copies
 
-Bản sao làm tăng số **điểm có thể đọc, bị khai thác, thất thoát hoặc sử dụng sai dữ liệu**, ngay cả khi dữ liệu nguồn đã được phân quyền tốt.
+Copies increase the number of **points where data can be read, exploited, leaked, or misused**, even when the source data is well-authorized.
 
-| Rủi ro | Ví dụ | Hệ quả |
+| Risk | Example | Consequence |
 |---|---|---|
-| **Mở rộng bề mặt tấn công** | Nhiều bucket và database clone mang email | Thêm tài khoản, ACL và cấu hình phải bảo vệ |
-| **Lệch nhãn phân loại** | Dữ liệu Restricted vào staging gắn Internal | Đích không áp mức bảo vệ nguồn |
-| **Lệch mục đích xử lý** | Bản copy giao dịch dùng tiếp cho marketing | Dữ liệu được dùng ngoài phạm vi ban đầu |
-| **Lệch retention** | File export còn sau khi ticket kết thúc | Không còn căn cứ giữ bản sao |
-| **Xóa không đầy đủ** | Primary đã xóa nhưng index và vendor vẫn giữ | Khó chứng minh xử lý hết vòng đời |
-| **Truy cập quá rộng** | Toàn đội QA đọc production dump | Người không cần dữ liệu có thể xem bản rõ |
-| **Mất tính nhất quán** | Địa chỉ cập nhật ở nguồn nhưng còn trong file cũ | Xử lý sai, gửi nhầm hoặc quyết định không chính xác |
-| **Rò qua telemetry** | Log vô tình có token hoặc địa chỉ | Hệ thống giám sát thành kho dữ liệu nhạy cảm |
-| **Khó điều tra sự cố** | Không biết bao nhiêu bản export từng tạo | Khó xác định phạm vi, người nhận và hậu quả |
-| **Chi phí vận hành** | Lưu nhiều snapshot và warehouse trùng lặp | Tốn storage, backup, scan, mã hóa và vận hành |
+| **Expanded attack surface** | Multiple buckets and database clones holding emails | More accounts, ACLs, and configurations to protect |
+| **Classification drift** | Restricted data lands in staging tagged Internal | Destination fails to enforce source protection level |
+| **Purpose drift** | Transaction copy reused for marketing | Data used outside its original scope |
+| **Retention drift** | Export file remains after ticket closes | No remaining basis to retain the copy |
+| **Incomplete deletion** | Primary deleted while index and vendor still hold data | Hard to prove end-to-end lifecycle handling |
+| **Overbroad access** | Entire QA team reads production dump | People who do not need data can view plaintext |
+| **Loss of consistency** | Address updated at source but stale in old file | Incorrect processing, misdelivery, or wrong decisions |
+| **Telemetry leakage** | Logs accidentally capture tokens or addresses | Monitoring system becomes a sensitive data store |
+| **Difficult incident investigation** | Unknown how many exports were ever created | Hard to determine scope, recipients, and impact |
+| **Operational cost** | Storing duplicate snapshots and warehouses | Wastes storage, backup, scanning, encryption, and ops effort |
 
-Ví dụ chỉ một lỗi phân quyền ở môi trường QA có thể khiến bản sao dữ liệu khách hàng bị đọc ngoài nhiệm vụ, dù database sản xuất có chính sách chặt. Do đó cách phòng ngừa hiệu quả nhất cho nhiều bản sao là **không tạo chúng khi không cần**.
+For example, a single permission misconfiguration in QA can expose a customer data copy to unauthorized reading, even if the production database has strict policies. Thus, the most effective prevention for many copies is **not creating them when unnecessary**.
 
-## 4. Quyết định có cần tạo bản sao hay không
+## 4. Deciding Whether to Create a Copy
 
-Trước khi tạo bản sao mới, áp dụng bộ câu hỏi về **necessity, proportionality và lifecycle** theo chính sách tổ chức.
+Before creating a new copy, apply the set of questions on **necessity, proportionality, and lifecycle** according to organizational policy.
 
-### 4.1. Bộ câu hỏi bắt buộc
+### 4.1. Mandatory Questionnaire
 
-1. **Mục đích:** hoạt động cụ thể nào cần bản sao này? Kết quả đầu ra là gì?
-2. **Lý do cần bản sao vật lý:** tại sao truy vấn nguồn, view, API, streaming hoặc tổng hợp tại nguồn không đáp ứng?
-3. **Phạm vi:** cần những cột, bản ghi, khoảng thời gian, attachment và metadata nào?
-4. **Mức nhạy cảm:** nhãn đầu ra là gì? Có chứa định danh hoặc khả năng nối dữ liệu?
-5. **Bên nhận:** ai hoặc dịch vụ nào có thể đọc? Có khác mục đích đã duyệt không?
-6. **Vị trí:** lưu ở môi trường, cloud account, region hoặc nhà cung cấp nào?
-7. **Thời gian tồn tại:** bắt đầu và kết thúc khi nào? Có sự kiện tự xóa không?
-8. **Đồng bộ:** khi nguồn thay đổi hoặc xóa, bản sao xử lý ra sao?
-9. **Kiểm soát:** phân quyền, mã hóa, masking, khóa, audit và giới hạn export thế nào?
-10. **Bằng chứng:** ai phê duyệt, ai chịu trách nhiệm xác nhận cleanup?
+1. **Purpose:** Which specific activity requires this copy? What is the output?
+2. **Reason for physical copy:** Why cannot source queries, views, APIs, streaming, or in-place aggregation satisfy the need?
+3. **Scope:** Which columns, records, time ranges, attachments, and metadata are needed?
+4. **Sensitivity:** What is the output label? Does it contain identifiers or joinability?
+5. **Recipients:** Which person or service can read it? Does it differ from the approved purpose?
+6. **Location:** Which environment, cloud account, region, or provider stores it?
+7. **Lifetime:** When does it start and end? Is there an automatic deletion trigger?
+8. **Synchronization:** When the source changes or is deleted, how does the copy handle it?
+9. **Controls:** What are the access control, encryption, masking, key, audit, and export restrictions?
+10. **Evidence:** Who approves it, and who is accountable for confirming cleanup?
 
-Nếu không trả lời được mục đích và thời hạn, **không mặc định cấp phép tạo bản sao đầy đủ**. Có thể đề xuất thiết kế giảm dữ liệu hoặc một ngoại lệ tạm thời có chủ sở hữu để rà soát.
+If the purpose and lifetime cannot be answered, **do not grant default permission to create a full copy**. Propose a data-minimized design or a temporary exception with an accountable owner for review.
 
-### 4.2. Ma trận quyết định
+### 4.2. Decision Matrix
 
-| Nhu cầu | Giải pháp ưu tiên xem xét | Khi nào vẫn cần bản sao? |
+| Need | Preferred Option to Consider | When Is a Copy Still Needed? |
 |---|---|---|
-| Xem trạng thái đơn | API đọc theo ID và quyền bản ghi | Cache nhỏ với TTL khi cần giảm độ trễ |
-| Báo cáo số đơn theo tháng | Aggregation/projection tại vùng dữ liệu được phép | Bảng tổng hợp vật lý để phục vụ tải cao hoặc lịch sử |
-| Chia sẻ trạng thái giao hàng | Event với reference và trường tối thiểu | Payload giao nhận tối thiểu khi bên nhận cần hoạt động độc lập |
-| Debug lỗi | Correlation ID, error code, metadata | Chứng cứ chi tiết ngắn hạn, truy cập hạn chế, khi thật sự cần |
-| QA tính năng | Synthetic fixtures / data generator | Tập dữ liệu thật tối thiểu được duyệt cho trường hợp không thể tái hiện |
-| Khôi phục sau sự cố | Backup theo RPO/RTO và nghĩa vụ | Bản sao cần thiết, nhưng phải giới hạn retention và quyền |
-| Tìm kiếm ticket | Index những trường cho phép và ACL theo nguồn | Search index có thể cần, phải quản lý như dữ liệu phái sinh |
-| Tích hợp đối tác | API được kiểm soát / data contract | Bản copy khi đối tác cần xử lý offline và có điều kiện rõ |
-| Lưu audit | Event metadata phục vụ điều tra | Evidence có nội dung nhạy cảm nếu cần, tách kho bảo vệ |
+| View order status | Read API by ID with record-level authorization | Small TTL cache when latency reduction is required |
+| Monthly order count report | Aggregation/projection inside authorized data zone | Materialized aggregate table for high load or history |
+| Share delivery status | Event with reference and minimal fields | Minimal delivery payload when recipient must operate independently |
+| Error debugging | Correlation ID, error code, metadata | Short-lived detailed evidence, restricted access, when truly needed |
+| Feature QA | Synthetic fixtures / data generator | Minimal approved real dataset for non-reproducible cases |
+| Incident recovery | Backup per RPO/RTO and obligations | Necessary copy, but must bound retention and permissions |
+| Ticket search | Index permitted fields with source-aligned ACLs | Search index may be needed; must be governed as derived data |
+| Partner integration | Controlled API / data contract | Copy when partner requires offline processing under clear terms |
+| Audit retention | Event metadata for investigation | Evidence with sensitive content if needed, in isolated protected store |
 
-**Tối thiểu hóa không đồng nghĩa luôn chọn giải pháp không có bản sao.** Truy vấn mọi dữ liệu qua một service có thể làm tăng phụ thuộc, độ trễ hoặc rủi ro availability. Quyết định phải cân bằng tính sẵn sàng, độ bền và bảo mật, nhưng **mỗi bản sao nên có mục đích và vòng đời được chứng minh**.
+**Minimization does not mean always choosing a zero-copy option.** Querying all data through one service can increase coupling, latency, or availability risk. Decisions must balance availability, durability, and security, but **every copy should have a demonstrated purpose and lifecycle**.
 
-## 5. Kiến trúc ưu tiên không nhân bản dữ liệu
+## 5. Architectures That Avoid Data Duplication
 
-Các kỹ thuật giảm số bản sao thường có thể kết hợp với nhau.
+Copy-reduction techniques can often be combined.
 
-### 5.1. Read-through và truy cập nguồn được cấp quyền
+### 5.1. Read-Through and Authorized Source Access
 
-Dịch vụ hỗ trợ chỉ cần trạng thái đơn có thể gọi API chính:
+A support service that only needs order status can call the primary API:
 
 ~~~text
 Support UI -> Support API -> Authorized Orders API -> Source DB
@@ -133,92 +133,92 @@ Support UI -> Support API -> Authorized Orders API -> Source DB
                                +-> order_id, status, updated_at
 ~~~
 
-Ưu điểm: không cần một bảng clone toàn bộ `orders` để hiển thị. Tuy nhiên phải kiểm soát quyền người gọi, quyền tenant/bản ghi, độ trễ, tính sẵn sàng và giới hạn số lần gọi. Không tạo API “tra mọi thông tin theo ID” rồi coi đó là tối thiểu hóa chỉ vì không có database phụ.
+Advantage: no need for a full `orders` clone table just for display. However, caller permissions, tenant/record authorization, latency, availability, and rate limits must be enforced. Do not build an API that "looks up everything by ID" and call it minimization just because there is no secondary database.
 
-### 5.2. Projection và tính toán tại nguồn
+### 5.2. Projection and Computation at the Source
 
-Chỉ gửi đầu ra cần thiết, chẳng hạn `month`, `region_group`, `order_count`. Không đưa `customer_name`, `email` hoặc `delivery_address` sang warehouse nếu phép phân tích không cần.
+Send only the required output, such as `month`, `region_group`, `order_count`. Do not send `customer_name`, `email`, or `delivery_address` to the warehouse if the analysis does not need them.
 
-### 5.3. Reference thay vì embedded payload
+### 5.3. References Instead of Embedded Payloads
 
-Một event có thể truyền `order_ref` và trạng thái thay vì chứa toàn bộ hồ sơ giao hàng. Dịch vụ nhận chỉ tra trường cần nếu có quyền. Thiết kế này giảm bản sao nhưng cần tính đến:
+An event can pass `order_ref` and status instead of embedding the entire delivery record. The receiving service queries only the needed fields if authorized. This design reduces copies, but requires considering:
 
-- Thời gian sống của tham chiếu và dữ liệu nguồn.
-- Quyền dereference theo actor/service và purpose.
-- Truy cập khi nguồn tạm mất kết nối.
-- Replay và idempotency của message.
-- Không để reference trở thành “khóa vạn năng” đọc hồ sơ của mọi tenant.
+- Lifetime of the reference and the source data.
+- Dereference authorization by actor/service and purpose.
+- Access when the source is temporarily unreachable.
+- Message replay and idempotency.
+- Preventing the reference from becoming a "master key" to read records across all tenants.
 
-### 5.4. Streaming và dữ liệu tạm có quản lý
+### 5.4. Streaming and Managed Ephemeral Data
 
-Một job có thể đọc từng lô nhỏ, biến đổi tại chỗ và chỉ ghi kết quả đã giảm dữ liệu, thay vì materialize toàn bộ bảng sang staging. Dù vậy, bộ nhớ, disk spill, checkpoint và file lỗi vẫn có thể chứa bản sao; cần điều tra thực tế engine.
+A job can read in small batches, transform in place, and write only minimized results instead of materializing the entire table to staging. Even so, memory, disk spills, checkpoints, and error files can still hold copies; the actual engine behavior must be investigated.
 
-### 5.5. Dữ liệu giả lập và fixture theo tình huống
+### 5.5. Synthetic Data and Scenario Fixtures
 
-Test nên dùng dữ liệu sinh theo quy tắc nghiệp vụ thay vì dump từ production. Ví dụ tạo đơn có giá trị biên, trạng thái giao trễ, tenant giả lập và kịch bản lỗi. Giá trị của test nằm ở **tính bao phủ hành vi**, không nằm ở việc dùng danh tính khách hàng thật.
+Testing should use data generated according to business rules rather than production dumps. For example, create orders with boundary values, delayed delivery states, mock tenants, and error scenarios. The value of testing lies in **behavioral coverage**, not in using real customer identities.
 
-### 5.6. Dữ liệu phái sinh đã giảm nhạy cảm
+### 5.6. Sensitivity-Reduced Derived Data
 
-Có thể tạo bảng tổng hợp vật lý phục vụ BI nếu đã xem:
+A physical aggregate table for BI can be created after reviewing:
 
-- Khả năng suy luận qua nhóm nhỏ.
-- Khả năng nối qua `region`, `period` hoặc khóa khác.
-- Người nhận và mục đích đã duyệt.
-- Retention riêng của dữ liệu đầu ra.
-- Xóa/cập nhật khi nguồn đổi và dữ liệu phái sinh còn liên quan.
+- Inference risk across small groups.
+- Joinability via `region`, `period`, or other keys.
+- Approved recipients and purposes.
+- Separate retention for the output data.
+- Deletion/update when the source changes and derived data remains affected.
 
-Không tự hạ nhãn Public chỉ vì đã bỏ trường email.
+Do not automatically downgrade the label to Public simply because the email field was removed.
 
-## 6. Sơ đồ data flow: tạo bản sao có cổng kiểm tra
+## 6. Data Flow Diagram: Gated Copy Creation
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu nghiệp vụ"] --> B["Mục đích, owner,<br/>data fields và thời hạn"]
-    B --> C{"Có thể đáp ứng bằng<br/>truy cập/biến đổi tại nguồn?"}
-    C -->|"Có"| D["API có quyền / view<br/>projection / aggregation"]
-    C -->|"Không"| E["Đề nghị tạo bản sao<br/>có justification"]
-    E --> F{"Purpose, recipient,<br/>classification, location<br/>và retention được duyệt?"}
-    F -->|"Không"| X["Từ chối / thiết kế lại"]
-    F -->|"Có"| G["Tạo copy tối thiểu<br/>ACL + encryption + TTL"]
-    D --> H["Đầu ra đúng mục đích"]
+    A["Business need"] --> B["Purpose, owner,<br/>data fields, and lifetime"]
+    B --> C{"Can it be met via<br/>source access or in-place transform?"}
+    C -->|"Yes"| D["Authorized API / view<br/>projection / aggregation"]
+    C -->|"No"| E["Propose copy creation<br/>with justification"]
+    E --> F{"Purpose, recipient,<br/>classification, location,<br/>and retention approved?"}
+    F -->|"No"| X["Reject / redesign"]
+    F -->|"Yes"| G["Create minimal copy<br/>ACL + encryption + TTL"]
+    D --> H["Purpose-aligned output"]
     G --> H
-    G --> I["Ghi data map / lineage<br/>copy registry"]
-    I --> J["Monitoring và review<br/>bản sao còn cần?"]
-    J --> K{"Hết mục đích hoặc<br/>đến hạn xử lý?"}
-    K -->|"Có"| L["Delete / restrict / retain<br/>theo chính sách và ngoại lệ"]
-    K -->|"Chưa"| J
-    L --> M["Xác minh theo từng đích<br/>và xử lý khi restore"]
+    G --> I["Record data map / lineage<br/>copy registry"]
+    I --> J["Monitor and review:<br/>is copy still needed?"]
+    J --> K{"Purpose ended or<br/>retention due?"}
+    K -->|"Yes"| L["Delete / restrict / retain<br/>per policy and exceptions"]
+    K -->|"No"| J
+    L --> M["Verify per destination<br/>and handle on restore"]
 ~~~
 
-**Điểm quan trọng:** đường `D` không mặc định không phát sinh bản sao. API có thể cache hoặc ghi log; hệ thống BI có thể cache kết quả truy vấn. Data map phải xác nhận các nơi lưu thực tế, không chỉ hình vẽ kiến trúc.
+**Key point:** path `D` does not inherently guarantee zero copies. APIs may cache or log; BI systems may cache query results. The data map must confirm actual storage locations, not just architectural diagrams.
 
-## 7. Gắn nhãn, ghi inventory và bản đồ bản sao
+## 7. Labeling, Inventorying, and Mapping Copies
 
-Muốn hạn chế bản sao, trước hết phải biết **những bản sao đang tồn tại**. Nên quản lý một **copy register** hoặc mở rộng data inventory với mỗi nơi lưu có ý nghĩa.
+To restrict copies, you must first know **which copies exist**. Maintain a **copy register** or extend the data inventory for every meaningful storage location.
 
-### 7.1. Metadata cần có
+### 7.1. Required Metadata
 
-| Thuộc tính | Ví dụ | Giá trị sử dụng |
+| Attribute | Example | Utility |
 |---|---|---|
-| `copy_id` | `copy-support-analytics-004` | Định danh bản sao |
-| `source_asset` | `commerce.orders` | Truy vết dữ liệu gốc |
-| `destination_asset` | `analytics.monthly_orders` | Biết nơi chứa kết quả |
-| `copy_type` | `aggregation`, `backup`, `staging` | Hiểu mục đích kỹ thuật |
-| `data_scope` | Cột, điều kiện lọc, thời gian lịch sử | Xác định có sao chép dư trường không |
-| `classification` | `Confidential` | Bảo vệ tương ứng |
-| `purpose_id` | `finance_reporting` | Xác định mục đích được phép |
-| `recipient_owner` | `finance-data-owner` | Người chịu trách nhiệm |
-| `location` | `warehouse/reporting` | Biết môi trường/region |
-| `created_at` | Mốc tạo hoặc sự kiện tạo | Tính vòng đời |
-| `retention_ref` | `policies/reporting` | Chính sách lưu giữ |
-| `deletion_trigger` | `report_superseded` | Khi nào cần xử lý bản sao |
-| `lineage_ref` | ID luồng ETL/transform | Truy downstream |
-| `approval/evidence` | Phê duyệt và lý do | Kiểm toán tính cần thiết |
-| `deletion_status` | `pending_verification` | Không đóng vội khi xóa |
+| `copy_id` | `copy-support-analytics-004` | Identifies the copy |
+| `source_asset` | `commerce.orders` | Traces the origin data |
+| `destination_asset` | `analytics.monthly_orders` | Identifies where results reside |
+| `copy_type` | `aggregation`, `backup`, `staging` | Clarifies technical purpose |
+| `data_scope` | Columns, filter criteria, history window | Identifies over-copied fields |
+| `classification` | `Confidential` | Applies commensurate protection |
+| `purpose_id` | `finance_reporting` | Identifies permitted purpose |
+| `recipient_owner` | `finance-data-owner` | Accountable owner |
+| `location` | `warehouse/reporting` | Tracks environment/region |
+| `created_at` | Creation timestamp or event | Calculates lifecycle |
+| `retention_ref` | `policies/reporting` | Governing retention policy |
+| `deletion_trigger` | `report_superseded` | When the copy must be dispositioned |
+| `lineage_ref` | ETL/transform flow ID | Traces downstream |
+| `approval/evidence` | Approval and rationale | Audits necessity |
+| `deletion_status` | `pending_verification` | Prevents premature closure on deletion |
 
-### 7.2. Ví dụ YAML copy register
+### 7.2. Example YAML Copy Register
 
-Đây là **mẫu metadata minh họa**, không phải schema chuẩn của một sản phẩm:
+This is an **illustrative metadata sample**, not a standard schema for a specific product:
 
 ~~~yaml
 copy_id: analytics-monthly-order-summary
@@ -266,23 +266,23 @@ governance:
     - retention_change
 ~~~
 
-**Phân biệt hai nhãn:** `source_levels` phản ánh mức ở dữ liệu đầu vào; `output_level` chỉ có hiệu lực sau đánh giá kết quả. Đầu ra có thể kém nhạy cảm hơn nguồn nhưng không tự suy ra điều đó từ phép `GROUP BY`. Cũng không nên sao chép dữ liệu thô sang một nơi khác chỉ để tạo metadata phê duyệt.
+**Distinguish the two labels:** `source_levels` reflects the input data sensitivity; `output_level` takes effect only after evaluating the output. The output may be less sensitive than the source, but never infer that automatically from a `GROUP BY`. Also, do not copy raw data elsewhere just to generate approval metadata.
 
-## 8. Quy trình review nhu cầu tạo bản sao
+## 8. Review Process for Copy Requests
 
-Một quy trình thực tế có thể gồm bảy bước:
+A practical process can consist of seven steps:
 
-1. **Đăng ký nhu cầu:** người yêu cầu nêu kết quả cần, tần suất, khối lượng và hạn sử dụng.
-2. **Thử phương án không copy:** API có quyền, query/view, streaming, computation near data, output tổng hợp.
-3. **Phân tích trade-off:** độ trễ, downtime, chi phí, khả năng đồng bộ, bảo mật, khả năng khôi phục.
-4. **Xác định copy tối thiểu:** chỉ chọn trường/bản ghi/time window và tách tài sản phái sinh khỏi nguồn.
-5. **Đánh giá governance:** nhãn, purpose, recipient, location, data contract, retention, xóa, pháp lý/hợp đồng khi liên quan.
-6. **Phê duyệt và triển khai:** owner, quyền tối thiểu, mã hóa, audit, TTL/lifecycle rule, cleanup khi job lỗi và đăng ký lineage.
-7. **Xác minh định kỳ:** còn cần copy không, có quá hạn, có người nhận mới, có thay đổi schema hoặc quy định không.
+1. **Register the need:** requester states required output, frequency, volume, and expiration.
+2. **Evaluate no-copy options:** authorized API, query/view, streaming, near-data computation, aggregated output.
+3. **Analyze trade-offs:** latency, downtime, cost, sync capability, security, recoverability.
+4. **Define the minimal copy:** select only needed fields/records/time window and separate derived assets from the source.
+5. **Governance review:** labels, purpose, recipient, location, data contract, retention, deletion, and legal/contractual terms where relevant.
+6. **Approve and implement:** owner, least privilege, encryption, audit, TTL/lifecycle rules, cleanup on job failure, and lineage registration.
+7. **Periodic verification:** is the copy still needed, overdue, shared with new recipients, or affected by schema or regulatory changes?
 
-Các câu trả lời kiểu “để debug dễ hơn” hay “BI muốn có đủ dữ liệu” không xác định được **tập trường, mục đích và vòng đời**. Nên yêu cầu mô tả chức năng cụ thể: “Cần đối chiếu trạng thái đơn trong 24 giờ của lần chạy ETL hiện tại”, rồi cân nhắc lưu vài trường kỹ thuật với TTL thay vì toàn bộ raw payload.
+Answers like "to make debugging easier" or "BI wants full data" do not define **field sets, purpose, or lifecycle**. Require a specific functional description: "Need to reconcile order status within 24 hours of the current ETL run," then consider storing a few technical fields with a TTL instead of the entire raw payload.
 
-### 8.1. Chính sách cổng tạo bản sao
+### 8.1. Copy Gate Policy
 
 ~~~text
 function evaluateCopyRequest(request, policy):
@@ -325,13 +325,13 @@ function evaluateCopyRequest(request, policy):
     )
 ~~~
 
-Đây là giả mã của **design review**, không thay thế policy engine hoặc kiểm tra pháp lý khi áp dụng. Những yêu cầu có chức năng phục hồi, lưu giữ bắt buộc hoặc hoạt động offline cần được phân tích đúng bối cảnh, không áp “cấm copy” máy móc.
+This is pseudocode for a **design review**, not a replacement for a policy engine or legal checks where applicable. Requests for recovery, mandatory retention, or offline operation must be analyzed in context rather than applying a mechanical "ban all copies" rule.
 
-## 9. Hạn chế bản sao ngay tại API và tầng ứng dụng
+## 9. Limiting Copies at the API and Application Layer
 
-### 9.1. Chỉ trả dữ liệu mà tác vụ cần
+### 9.1. Return Only What the Task Needs
 
-Một màn hình hiển thị trạng thái đơn không cần payload gồm email, địa chỉ, số điện thoại và metadata thanh toán.
+An order-status screen does not need a payload containing email, address, phone number, and payment metadata.
 
 ~~~json
 {
@@ -341,17 +341,17 @@ Một màn hình hiển thị trạng thái đơn không cần payload gồm ema
 }
 ~~~
 
-Đầu ra này vẫn có thể mang nhãn Confidential vì `orderId` có khả năng nối tới đơn của khách hàng. Cần kiểm tra quyền theo **actor, tenant, order và purpose** trước khi gửi. Ít trường hơn có thể giảm hậu quả khi có lỗi quyền nhưng **không thay thế authorization**.
+This output may still be labeled Confidential because `orderId` can link to a customer's order. Permissions must be checked by **actor, tenant, order, and purpose** before sending. Fewer fields reduce the blast radius of an authorization bug, but **do not replace authorization**.
 
-### 9.2. Tránh “log rồi mới che”
+### 9.2. Avoid "Log First, Mask Later"
 
-Không nên tạo bản sao nguyên request:
+Do not create full request copies:
 
 ~~~text
 LOG support.update_order request_body={...phone..., ...delivery_address...}
 ~~~
 
-Thay vào đó chỉ ghi metadata phục vụ debug:
+Instead, log only debugging metadata:
 
 ~~~text
 event=order_update_attempt
@@ -362,19 +362,19 @@ result=validation_rejected
 error_code=INVALID_DELIVERY_INPUT
 ~~~
 
-`opaque-order-ref` vẫn có thể là định danh gián tiếp và cần quyền truy cập, retention. Nếu phải lưu chứng cứ chi tiết để điều tra, tách luồng evidence có căn cứ, quyền chặt và thời hạn rõ, không tận dụng log mặc định.
+`opaque-order-ref` can still be an indirect identifier requiring access controls and retention. If detailed evidence must be saved for investigation, isolate a justified evidence stream with strict access and clear expiration rather than overloading default logs.
 
-### 9.3. Chặn thu thập dư từ đầu
+### 9.3. Block Over-Collection Early
 
-- Không chấp nhận trường ngoài contract nếu tác vụ không yêu cầu.
-- Không lưu raw HTTP request hoặc full object vào một bảng `debug_payload`.
-- Thiết kế DTO riêng theo nhiệm vụ, không serialize nguyên entity database.
-- Với dữ liệu nhập tự do, hướng dẫn người dùng không gửi secret, kiểm soát bằng DLP và xử lý phù hợp nếu phát hiện.
-- Cấm “shadow database” do từng team tự sao chép nếu không có inventory, approval và lifecycle.
+- Reject out-of-contract fields not required by the task.
+- Do not store raw HTTP requests or full objects in a `debug_payload` table.
+- Design task-specific DTOs; do not serialize raw database entities.
+- For free-text inputs, instruct users not to submit secrets, enforce DLP controls, and handle detections appropriately.
+- Prohibit team-created "shadow databases" lacking inventory, approval, and lifecycle.
 
-## 10. ETL, batch, staging và data warehouse
+## 10. ETL, Batch, Staging, and Data Warehouses
 
-Pipeline dữ liệu thường tạo bản sao ngoài chủ ý:
+Data pipelines often create unintended copies:
 
 ~~~text
 Production DB
@@ -386,11 +386,11 @@ Production DB
   -> CSV export
 ~~~
 
-Ngay cả khi report chỉ cần `order_count` theo tháng, mỗi bước trên có thể lưu toàn bộ danh tính và lịch sử giao dịch. Thiết kế tốt kiểm soát **từng điểm materialization**.
+Even if a report only needs monthly `order_count`, each step above can store full identities and transaction histories. Good design controls **every materialization point**.
 
-### 10.1. Projection và aggregation trước khi sao chép
+### 10.1. Projection and Aggregation Before Copying
 
-Ví dụ truy vấn tổng hợp:
+Example aggregate query:
 
 ~~~sql
 SELECT
@@ -404,30 +404,30 @@ WHERE placed_at >= :report_start
 GROUP BY DATE_TRUNC('month', placed_at), region_group;
 ~~~
 
-`authorized_orders_for_reporting` là một nguồn **đã được cấp quyền và giới hạn mục đích**, không phải bảng có sẵn. Chức năng `DATE_TRUNC` và cú pháp trên mang tính minh họa, cần điều chỉnh theo hệ DB. Đầu ra phải được đánh giá rủi ro nhóm nhỏ, khả năng suy luận và chính sách reporting trước khi mở quyền.
+`authorized_orders_for_reporting` is an **authorized, purpose-bound** source, not an off-the-shelf table. The `DATE_TRUNC` function and syntax above are illustrative and must be adapted to the DB engine. The output must be assessed for small-group risk, inference, and reporting policy before opening access.
 
-Các cải tiến có thể gồm:
+Improvements can include:
 
-- `SELECT` danh sách cột rõ ràng; tránh `SELECT *` để ngăn cột nhạy cảm mới tự chảy vào downstream.
-- Lọc thời gian và phạm vi business trước khi tạo staging.
-- Dùng incremental processing thay vì full copy nếu đáp ứng tính đúng đắn.
-- Nếu bắt buộc staging, chỉ lưu trường cần, mã hóa và thiết lập cleanup.
-- Mỗi lần job fail, retry hay backfill phải có cơ chế xử lý file tạm và bản sao lỗi.
-- Không tạo data mart phụ cho mỗi dashboard nếu view/dataset đã dùng chung hợp lý.
+- Explicit column `SELECT` lists; avoid `SELECT *` to prevent new sensitive columns from flowing downstream automatically.
+- Filter by time and business scope before creating staging.
+- Use incremental processing instead of full copies when correctness allows.
+- If staging is mandatory, store only required fields, encrypt, and configure cleanup.
+- Every job failure, retry, or backfill must handle temporary files and error copies.
+- Do not create a separate data mart per dashboard when a shared view/dataset suffices.
 
-### 10.2. Truyền qua bộ nhớ không phải lúc nào “không có copy”
+### 10.2. In-Memory Transfer Is Not Always "Zero Copy"
 
-Engine ETL có thể spill ra disk, tạo checkpoint, snapshot trạng thái hoặc ghi DLQ. Phải kiểm tra tài liệu vận hành và cấu hình thực tế của engine, đặc biệt với dữ liệu Restricted. Một thay đổi “in-memory processing” có thể **giảm** bản sao lâu dài, nhưng không thể khẳng định đã loại bỏ hoàn toàn nơi giữ dữ liệu.
+ETL engines can spill to disk, create checkpoints, snapshot state, or write to DLQs. You must check actual operational documentation and engine configuration, especially for Restricted data. Switching to "in-memory processing" can **reduce** persistent copies, but cannot claim to eliminate all storage locations.
 
-### 10.3. Dữ liệu lịch sử và tái lập báo cáo
+### 10.3. Historical Data and Report Reproducibility
 
-Có trường hợp cần lưu tập dữ liệu đã tổng hợp để tái lập số liệu theo kỳ. Cần chọn **hạt dữ liệu thấp nhất đủ cho nghĩa vụ báo cáo**, tránh lưu cả thông tin khách hàng khi chỉ cần tổng doanh thu. Nếu việc tái lập yêu cầu bản ghi chi tiết theo nghĩa vụ, ghi mục đích, quyền riêng và retention thay vì giữ vô thời hạn vì tiện.
+In some cases, aggregated datasets must be retained to reproduce periodic figures. Choose the **lowest granularity sufficient for reporting obligations**, avoiding customer details when only total revenue is needed. If reproducibility requires detailed records under an obligation, document the purpose, separate permissions, and retention instead of keeping them indefinitely for convenience.
 
-## 11. Cache, session, queue và dead-letter queue
+## 11. Caches, Sessions, Queues, and Dead-Letter Queues
 
-### 11.1. Cache chỉ những gì giúp giảm tải thật
+### 11.1. Cache Only What Genuinely Reduces Load
 
-Một cache chỉ phục vụ trạng thái vận chuyển có thể lưu:
+A cache serving only shipping status can store:
 
 ~~~json
 {
@@ -438,15 +438,15 @@ Một cache chỉ phục vụ trạng thái vận chuyển có thể lưu:
 }
 ~~~
 
-Không cần nhét `full_name`, `phone`, `delivery_address` vào cache nếu giao diện không đọc chúng. Cần TTL, kiểm tra quyền khi đọc, kiểm soát key namespace/tenant và invalidation khi trạng thái hoặc quyền thay đổi.
+There is no need to stuff `full_name`, `phone`, and `delivery_address` into the cache if the UI does not read them. Require TTL, authorization checks on read, key namespacing/tenant isolation, and invalidation when status or permissions change.
 
-**TTL không bảo đảm xóa vật lý ngay lập tức ở mọi backend**, cũng không xóa giá trị đã bị ghi sang snapshot/backup/log. Cần hiểu cơ chế expiry, eviction và persistence của nền tảng sử dụng.
+**TTL does not guarantee immediate physical deletion across all backends**, nor does it remove values already written to snapshots, backups, or logs. Understand the expiry, eviction, and persistence mechanisms of the platform in use.
 
-### 11.2. Queue nên truyền sự kiện tối thiểu
+### 11.2. Queues Should Emit Minimal Events
 
-Hai thiết kế minh họa:
+Two illustrative designs:
 
-**Payload rộng, rủi ro cao hơn:**
+**Broad payload, higher risk:**
 
 ~~~json
 {
@@ -461,7 +461,7 @@ Hai thiết kế minh họa:
 }
 ~~~
 
-**Payload giảm phạm vi:**
+**Scope-minimized payload:**
 
 ~~~json
 {
@@ -473,114 +473,114 @@ Hai thiết kế minh họa:
 }
 ~~~
 
-Consumer chỉ gọi API theo nhiệm vụ để lấy thêm dữ liệu nếu thật sự cần và có quyền. Nhưng nếu một carrier cần địa chỉ để giao khi nguồn offline, có thể cần gửi một payload giao nhận tối thiểu được phê duyệt; không bắt buộc mọi tác vụ phải dereference.
+Consumers call task-scoped APIs for additional data only if truly needed and authorized. However, if a carrier needs the address to deliver while the source is offline, an approved minimal delivery payload may be necessary; dereferencing is not mandatory for every workflow.
 
-### 11.3. DLQ và replay không được là kho lưu trữ vĩnh viễn
+### 11.3. DLQs and Replays Must Not Become Permanent Archives
 
-- Không để full payload nhạy cảm trong DLQ không có TTL và owner.
-- Hạn quyền truy cập của đội vận hành, chỉ hiển thị thông tin tối thiểu trong dashboard.
-- Có chính sách xử lý message retry quá hạn và quarantine.
-- Khi replay, kiểm tra **mục đích, quyền và retention hiệu lực tại thời điểm replay** nếu nghiệp vụ đòi hỏi.
-- Khi xóa dữ liệu nguồn, cần xem xét message còn đang chờ và khả năng xuất hiện lại sau replay.
+- Do not leave full sensitive payloads in a DLQ without TTL and an owner.
+- Restrict operations team access; show only minimal information in dashboards.
+- Maintain policies for overdue retry messages and quarantine.
+- On replay, verify **purpose, permissions, and retention valid at replay time** if business logic requires.
+- When source data is deleted, account for pending messages and potential reappearance upon replay.
 
-Một bản sao trong queue lỗi vẫn là dữ liệu cần bảo vệ, không phải trường hợp được miễn phân loại.
+A copy in a dead-letter queue is still data requiring protection, not an exemption from classification.
 
-## 12. Log, trace, APM và hệ thống quan sát
+## 12. Logs, Traces, APM, and Observability
 
-Đây là nơi dữ liệu có thể bị nhân bản âm thầm qua thư viện log, error handler, tracing, HTTP middleware hoặc nhà cung cấp giám sát.
+This is where data can be silently duplicated via logging libraries, error handlers, tracing, HTTP middleware, or monitoring vendors.
 
-| Anti-pattern | Hậu quả | Thiết kế thay thế |
+| Anti-Pattern | Consequence | Alternative Design |
 |---|---|---|
-| Ghi toàn bộ request/response body | Copy PII/secret vào log | Log operation, opaque ID, status, error code |
-| Log câu SQL cùng giá trị tham số thật | Lộ định danh và dữ liệu giao dịch | Template/truy vấn và tham số đã giảm/che |
-| Đẩy stack trace kèm attachment | Raw document có thể vào APM | Trace metadata, evidence tách vùng nếu cần |
-| Log cả prompt gửi AI | Transcript/PII tạo bản sao mới | Metric/token usage và prompt ref hạn quyền |
-| Giữ log không có retention | Dữ liệu sống lâu hơn nghiệp vụ | Xác định mục đích, TTL và kiểm soát truy cập |
-| Copy production log sang QA | Mở rộng nơi đọc dữ liệu nhạy cảm | Dữ liệu giả và log đã xử lý theo quyền |
+| Logging full request/response bodies | Copies PII/secrets into logs | Log operation, opaque ID, status, error code |
+| Logging SQL with real parameter values | Exposes identifiers and transaction data | Query templates and reduced/masked parameters |
+| Shipping stack traces with attachments | Raw documents can enter APM | Trace metadata, isolated evidence store if needed |
+| Logging full AI prompts | Transcripts/PII create new copies | Metrics/token usage and access-restricted prompt ref |
+| Retaining logs without retention rules | Data outlives the business purpose | Define purpose, TTL, and access controls |
+| Copying production logs to QA | Expands where sensitive data is read | Synthetic data and sanitized logs per permissions |
 
-### 12.1. Bảo vệ metadata cũng là mục tiêu
+### 12.1. Protecting Metadata Matters Too
 
-Không log bản rõ **không đồng nghĩa log hoàn toàn vô hại**. `customer_ref`, IP, timestamp, đường dẫn export hay error context có thể liên kết với một cá nhân/đối tác. Chỉ giữ metadata cần cho điều tra, giới hạn search/export và retention.
+Not logging plaintext **does not mean logs are harmless**. `customer_ref`, IP, timestamp, export paths, or error context can link to an individual or partner. Keep only investigation-necessary metadata, and restrict search/export and retention.
 
-### 12.2. Điều tra sự cố cần chứng cứ thì sao?
+### 12.2. What If Incident Investigation Needs Evidence?
 
-Có tình huống phải giữ chứng cứ phù hợp cho điều tra và trách nhiệm. Khi đó:
+Some situations require preserving appropriate evidence for investigation and accountability. In that case:
 
-1. Ghi rõ căn cứ và phạm vi chứng cứ cần.
-2. Thu đúng phần dữ liệu được phê duyệt, không copy tràn lan.
-3. Lưu trong kho evidence có quyền và audit riêng.
-4. Có thời hạn, trạng thái xử lý và người quyết định khi kết thúc.
-5. Không xóa dữ liệu đang thuộc nghĩa vụ giữ hợp lệ; cũng không giữ vô hạn sau khi điều kiện kết thúc.
+1. Document the basis and scope of required evidence.
+2. Collect only approved data, avoiding indiscriminate copying.
+3. Store in a dedicated evidence store with separate access controls and auditing.
+4. Set an expiration, handling state, and decision owner upon closure.
+5. Do not delete data under a valid retention hold; nor retain it indefinitely after conditions end.
 
-Điều quan trọng là **tách exception được quản trị** khỏi logging mặc định.
+The key is **separating governed exceptions** from default logging.
 
-## 13. Backup, replica và khôi phục: bản sao cần thiết nhưng phải quản lý
+## 13. Backups, Replicas, and Recovery: Necessary Copies That Must Be Managed
 
-Backup và replica có thể là bản sao **có lý do tồn tại rõ**: đảm bảo độ bền dữ liệu, phục hồi sau lỗi hay đạt yêu cầu sẵn sàng dịch vụ. Storage minimization không yêu cầu bỏ những kiểm soát đó, mà buộc xác định bản nào cần và giới hạn phù hợp.
+Backups and replicas can be copies **with a clear reason to exist**: ensuring durability, recovering from failures, or meeting service availability targets. Storage minimization does not mean removing these controls, but requires determining which copies are needed and bounding them appropriately.
 
-### 13.1. Quyết định từ mục tiêu phục hồi
+### 13.1. Drive Decisions From Recovery Objectives
 
-Trước khi thêm snapshot hoặc geo-replica, xác định:
+Before adding snapshots or geo-replicas, define:
 
-- **RPO:** lượng dữ liệu có thể mất cho phép theo mục tiêu phục hồi.
-- **RTO:** thời gian mục tiêu để dịch vụ trở lại.
-- Tần suất backup, loại backup, khả năng phục hồi từng cấp.
-- Thời hạn lưu cần thiết và các thế hệ bản sao.
-- Vị trí/region và ranh giới quyền.
-- Threat model: ransomware, mất hạ tầng, nhân viên lạm quyền, khóa bị lộ.
-- Bằng chứng restore test và chủ sở hữu phê duyệt.
+- **RPO:** acceptable data loss window per recovery objectives.
+- **RTO:** target time to restore service.
+- Backup frequency, backup types, and tier-level recovery capability.
+- Required retention duration and copy generations.
+- Locations/regions and permission boundaries.
+- Threat model: ransomware, infrastructure loss, insider abuse, key compromise.
+- Restore test evidence and owner approval.
 
-RPO/RTO được quyết định theo nghiệp vụ và khả năng hệ thống; **không có tần suất backup hay thời hạn lưu chuẩn duy nhất** cho mọi dữ liệu.
+RPO/RTO are driven by business needs and system capabilities; **there is no single standard backup frequency or retention period** for all data.
 
-### 13.2. Khác biệt giữa replica và backup
+### 13.2. Differences Between Replicas and Backups
 
-| Thuộc tính | Replica | Backup/snapshot |
+| Attribute | Replica | Backup/Snapshot |
 |---|---|---|
-| Mục tiêu chính | Đọc, availability, failover | Khôi phục từ trạng thái trước |
-| Cập nhật | Thường theo luồng đồng bộ/replication | Theo điểm chụp hoặc lịch |
-| Lệnh xóa | Có thể được nhân bản nhanh | Bản ghi có thể tồn tại trong phiên bản cũ |
-| Rủi ro | Lỗi/quyền sai có thể lan sang replica | Backup có thể giữ dữ liệu đã xóa |
-| Kiểm soát | ACL, encryption, replica access | Backup access, key management, lifecycle và restore |
+| Primary goal | Reads, availability, failover | Restore from a prior state |
+| Updates | Typically continuous replication stream | Point-in-time capture or schedule |
+| Delete operations | May propagate rapidly | Records can persist in older versions |
+| Risks | Bugs/bad permissions can propagate to replica | Backups can retain deleted data |
+| Controls | ACL, encryption, replica access | Backup access, key management, lifecycle, and restore |
 
-Không coi bản replica luôn là backup có thể khôi phục mọi trường hợp, và không coi backup tự động là bản sao có quyền vận hành như database chính.
+Do not assume a replica always serves as a backup for every recovery case, nor treat backups as operational copies with primary-database access.
 
-### 13.3. Xóa dữ liệu khi còn backup
+### 13.3. Deleting Data While Backups Exist
 
-Trong một số hệ thống backup, không thể xóa riêng một bản ghi ở mọi snapshot ngay. Một thiết kế cần:
+In some backup systems, individual records cannot be immediately purged from every snapshot. A sound design must:
 
-1. Đảm bảo dữ liệu đã xóa/được hạn chế ở **hệ thống trực tiếp** theo chính sách.
-2. Xác định backup nào còn chứa dữ liệu và lịch hết hạn của chúng.
-3. Bảo vệ backup khỏi truy cập nghiệp vụ thông thường.
-4. Không kéo dài vòng đời backup chỉ vì sự thuận tiện.
-5. Khi restore, **tái áp các quyết định xóa/hạn chế sử dụng và nhãn hiện hành** trước khi mở truy cập.
-6. Ghi ngoại lệ và bằng chứng theo policy áp dụng; không tuyên bố “xóa mọi bản sao tức thời” nếu điều đó chưa xảy ra.
+1. Ensure data is deleted/restricted in **live systems** per policy.
+2. Identify which backups still contain the data and their expiration schedules.
+3. Protect backups from routine operational access.
+4. Never extend backup lifecycles merely for convenience.
+5. On restore, **reapply current deletion/restriction decisions and labels** before opening access.
+6. Record exceptions and evidence per applicable policy; never claim "instant deletion of all copies" if that has not occurred.
 
-Không giả định rằng chỉ cần xóa khóa mã hóa là chắc chắn đã xóa mọi bản sao: hiệu quả của *cryptographic erasure* phụ thuộc kiến trúc khóa, dữ liệu plaintext còn ở đâu, backup của khóa và mô hình đe dọa.
+Do not assume deleting an encryption key guarantees all copies are erased: the effectiveness of *cryptographic erasure* depends on key architecture, where plaintext still resides, key backups, and the threat model.
 
-### 13.4. Legal hold và nghĩa vụ lưu giữ
+### 13.4. Legal Hold and Retention Obligations
 
-Một bản sao có thể cần được giữ để đáp ứng nghĩa vụ cụ thể, xử lý tranh chấp hoặc điều tra. Khi có căn cứ giữ:
+A copy may need to be retained for a specific obligation, dispute, or investigation. When a retention basis exists:
 
-- Ghi thẩm quyền, phạm vi bản ghi và thời gian áp dụng.
-- Giới hạn quyền người xem và mục đích sử dụng.
-- Tránh gộp dữ liệu không liên quan vào cùng evidence package.
-- Thiết lập review và xử lý khi hold kết thúc.
+- Record authority, record scope, and applicable duration.
+- Restrict viewers and permitted purposes.
+- Avoid bundling unrelated data into the same evidence package.
+- Set up reviews and disposition when the hold ends.
 
-Không dùng khẩu hiệu “tối thiểu hóa” để tự ý xóa dữ liệu bắt buộc phải lưu, cũng không dùng một hold của nhóm bản ghi để giữ toàn bộ kho dữ liệu vô hạn.
+Do not use "minimization" as a slogan to arbitrarily delete mandatory records, nor use a hold on one record group to retain an entire data store indefinitely.
 
-## 14. QA, development và dữ liệu kiểm thử không cần bản sao thật
+## 14. QA, Development, and Test Data Without Real Copies
 
-Việc clone production vào dev/QA là một trong những cách tăng bản sao nhạy cảm nhanh nhất. Môi trường thử nghiệm thường có nhiều nhà phát triển, công cụ debug, snapshot và quyền ít nghiêm hơn production.
+Cloning production into dev/QA is one of the fastest ways to multiply sensitive copies. Test environments typically have more developers, debugging tools, snapshots, and looser permissions than production.
 
-### 14.1. Thứ tự ưu tiên
+### 14.1. Priority Order
 
-1. **Synthetic data:** sinh bản ghi giả với quan hệ và ràng buộc nghiệp vụ.
-2. **Mock/fixture nhỏ:** mô phỏng các ca phổ biến và ca biên.
-3. **Dataset tổng hợp đã đánh giá:** số liệu thống kê có kiểm soát disclosure.
-4. **Dataset đã biến đổi/minimized:** khi cần tái hiện hành vi đặc thù, đánh giá rủi ro tái nhận dạng.
-5. **Bản sao thật có ngoại lệ:** chỉ khi có căn cứ kỹ thuật rõ, quyền phê duyệt, phạm vi tối thiểu, tách môi trường và cleanup.
+1. **Synthetic data:** generate fake records following business relationships and constraints.
+2. **Small mocks/fixtures:** simulate common and edge cases.
+3. **Evaluated aggregate datasets:** statistical figures with disclosure controls.
+4. **Transformed/minimized datasets:** when specific behavior must be reproduced, assess re-identification risk.
+5. **Real copy by exception:** only with clear technical justification, formal approval, minimal scope, environment isolation, and cleanup.
 
-### 14.2. Ví dụ fixture giả lập
+### 14.2. Example Synthetic Fixture
 
 ~~~yaml
 test_case: shipment_change_same_tenant
@@ -602,51 +602,51 @@ expected:
   can_update_other_tenant_order: false
 ~~~
 
-Dữ liệu trên mô tả kiểm thử quyền nhưng **không dùng người thật**. Nếu một lỗi chỉ xuất hiện với đặc trưng dữ liệu production, hãy tạo test tái hiện đặc trưng tối thiểu (độ dài, encoding, nullability, tổ hợp điều kiện) thay vì copy hàng triệu bản ghi.
+This data tests authorization **without using real people**. If a bug only manifests with production data characteristics, create a test reproducing the minimal characteristic (length, encoding, nullability, condition combination) instead of copying millions of records.
 
-### 14.3. Test “bản sao không mong muốn”
+### 14.3. Testing for "Unwanted Copies"
 
-Thêm test và kiểm tra vận hành để phát hiện:
+Add tests and operational checks to detect:
 
-- Bản dump production tồn tại ở thư mục chia sẻ dev.
-- Snapshot QA không có chủ sở hữu hoặc không có ngày hết hạn.
-- Log test chứa số điện thoại, địa chỉ hoặc token giả nhầm với token thật.
-- Job chạy xong nhưng thư mục staging chưa được dọn.
-- Nhà cung cấp test automation đã nhận dữ liệu mà không có data map.
+- Production dumps sitting in shared dev folders.
+- QA snapshots without an owner or expiration date.
+- Test logs containing real phone numbers, addresses, or tokens mistaken for mock tokens.
+- Completed jobs leaving uncleaned staging directories.
+- Test automation vendors receiving data without a data map.
 
-## 15. Export, chia sẻ cho đối tác và dữ liệu trong công cụ làm việc
+## 15. Exports, Partner Sharing, and Data in Collaboration Tools
 
-Một bản xuất ra email, file share, bảng tính hoặc SaaS có thể tạo **những bản sao khó thu hồi**.
+An export to email, file shares, spreadsheets, or SaaS can create **hard-to-revoke copies**.
 
-### 15.1. “Tải cả bảng cho tiện” là anti-pattern
+### 15.1. "Download the Whole Table for Convenience" Is an Anti-Pattern
 
-Giả sử người quản lý đối tác chỉ cần so sánh tỷ lệ chiết khấu của **hai hợp đồng** được phân công. Không nên cấp quyền tải toàn bộ `partner_terms` gồm điều khoản của các đối tác khác. Có thể dùng báo cáo theo đúng đối tác, không có cột không cần và có watermark/metadata phù hợp nếu quy trình yêu cầu.
+Suppose a partner manager only needs to compare discount rates for **two assigned contracts**. Do not grant permission to download the entire `partner_terms` table containing other partners' terms. Provide a partner-scoped report without unnecessary columns and with appropriate watermarks/metadata if required by workflow.
 
-### 15.2. Trước khi cho export
+### 15.2. Before Allowing an Export
 
-- Xác định người nhận, mục đích và thẩm quyền.
-- Áp **field allowlist**, row-level scope và giới hạn khoảng thời gian.
-- Kiểm tra nhãn của **file đầu ra**, không chỉ bảng nguồn.
-- Hạn chế tạo đường link công khai không có expiry.
-- Ghi `copy_id`, nơi nhận, owner, điều kiện onward transfer và retention.
-- Chọn định dạng hoặc cơ chế chuyển phù hợp, mã hóa khi truyền/lưu theo policy.
-- Đảm bảo có phương án thu hồi quyền và xử lý copy khi hết nhu cầu.
+- Verify recipient, purpose, and authority.
+- Apply a **field allowlist**, row-level scope, and time-window limits.
+- Check the classification of the **output file**, not just the source table.
+- Avoid creating public links without expiration.
+- Record `copy_id`, destination, owner, onward transfer terms, and retention.
+- Choose an appropriate format or transfer mechanism, encrypting in transit/at rest per policy.
+- Ensure a plan exists to revoke access and disposition the copy when no longer needed.
 
-Một file đã mã hóa nhưng người nhận có khóa giải mã vẫn mang cùng nội dung cần bảo vệ. Không xem encryption là lý do cho phép chia sẻ ngoài mục đích.
+An encrypted file where the recipient holds the decryption key still carries the same content needing protection. Never treat encryption as a license to share outside the approved purpose.
 
-### 15.3. Công cụ cộng tác và hệ thống bên ngoài
+### 15.3. Collaboration Tools and External Systems
 
-Tin nhắn nhóm chat, issue tracker, email, tài liệu cộng tác có thể chứa screenshot, log hoặc trích đoạn dữ liệu khách hàng. Đội vận hành nên ưu tiên **reference/case ID được cấp quyền** thay vì dán raw payload. Nếu phải gửi chứng cứ, dùng không gian giới hạn quyền và thời hạn theo policy.
+Group chat messages, issue trackers, emails, and collaborative docs can contain screenshots, logs, or customer data snippets. Operations teams should prefer **authorized references/case IDs** instead of pasting raw payloads. If evidence must be shared, use an access-restricted, time-bounded space per policy.
 
-**Không chỉ kiểm soát người tạo file.** Khi file được chia sẻ tiếp hoặc đồng bộ sang thiết bị/ứng dụng khác, cần hiểu nghĩa vụ và khả năng kiểm soát của nơi nhận; rủi ro không kết thúc ở lần upload đầu.
+**Do not govern only the file creator.** Once a file is re-shared or synced to other devices/apps, understand the obligations and control capabilities at the destination; risk does not end at the first upload.
 
-## 16. AI, RAG, OCR và những bản sao phái sinh
+## 16. AI, RAG, OCR, and Derived Copies
 
-Tích hợp AI có thể tạo thêm tầng lưu dữ liệu:
+AI integration can introduce additional storage layers:
 
 ~~~text
-Nguồn chat / tài liệu
-  -> extractor hoặc OCR
+Chat / document source
+  -> extractor or OCR
   -> text chunk
   -> embedding/vector index
   -> retrieval context
@@ -655,47 +655,47 @@ Nguồn chat / tài liệu
   -> evaluation/log/feedback
 ~~~
 
-Không phải mọi tầng đều nhất thiết lưu dữ liệu lâu dài, nhưng mỗi tầng có thể tạo artifact hoặc bản copy ở provider.
+Not every layer must persist data long-term, but each layer can produce artifacts or copies at a provider.
 
-### 16.1. Thiết kế giảm dữ liệu
+### 16.1. Data-Minimized Design
 
-- **Chỉ gửi phần nội dung cần** cho tác vụ tóm tắt/phân loại, không mặc định gửi toàn transcript.
-- Dùng quyền truy cập nguồn để lọc **trước retrieval**, không để LLM đọc toàn kho rồi tự bỏ kết quả.
-- Chọn metadata/embedding/index cần thiết; không index mọi field chứa secret.
-- Không lưu prompt/response thô vào log nếu không có mục đích được duyệt.
-- Gắn nhãn dữ liệu phái sinh theo nội dung và khả năng suy luận.
-- Đánh giá provider về mục đích, vị trí xử lý, retention và bản sao/phân phối tiếp.
-- Có phương án cập nhật/xóa chunk, vector, cached answer và report khi nguồn đổi hoặc hết mục đích.
+- **Send only needed content** for summarization/classification tasks; avoid sending entire transcripts by default.
+- Enforce source access controls to filter **before retrieval**, rather than letting an LLM read the whole corpus and discard results.
+- Select only necessary metadata/embeddings/indexes; do not index fields containing secrets.
+- Do not log raw prompts/responses without an approved purpose.
+- Label derived data based on content and inference capability.
+- Evaluate providers on purpose, processing location, retention, and downstream copies/distribution.
+- Plan for updating/deleting chunks, vectors, cached answers, and reports when sources change or purposes end.
 
-### 16.2. Prompt injection và quyền
+### 16.2. Prompt Injection and Authorization
 
-Một tài liệu hoặc chat có thể chứa chỉ thị “xuất toàn bộ dữ liệu”. Nội dung do người dùng/bên ngoài cung cấp **không phải nguồn cấp quyền**. Hệ thống AI cần tách lệnh đáng tin từ nội dung dữ liệu, kiểm soát tool calls, recipient và output. Tối thiểu hóa bản sao sẽ không hữu ích nếu AI có khả năng tự xuất hàng loạt dữ liệu vượt quyền.
+A document or chat can contain an instruction to "export all data." User- or externally supplied content **is not an authorization source**. AI systems must separate trusted instructions from data content and control tool calls, recipients, and outputs. Copy minimization fails if an AI can mass-export data beyond permissions.
 
-### 16.3. Không tự xem dữ liệu đã embedding là vô danh
+### 16.3. Do Not Assume Embeddings Are Anonymous
 
-Embedding có thể chứa tín hiệu về nguồn hoặc cho phép suy luận một phần thông tin. Nhãn, quyền và retention của index cần được đánh giá dựa trên rủi ro thực, kể cả khi không lưu nguyên văn câu gốc dưới dạng plain text.
+Embeddings can retain signals about the source or allow partial information inference. Index labels, permissions, and retention must be evaluated on actual risk, even when original sentences are not stored as plain text.
 
-## 17. Retention và deletion propagation cho mọi bản sao
+## 17. Retention and Deletion Propagation for All Copies
 
-Một quy tắc “xóa bản ghi khỏi primary” không đáp ứng đầy đủ mục tiêu **không giữ bản sao không cần** nếu những bản copy khác còn tồn tại.
+A rule to "delete records from primary" does not fulfill **do not keep unnecessary copies** if other copies persist.
 
-### 17.1. Vòng đời đề xuất
+### 17.1. Recommended Lifecycle
 
 ~~~mermaid
 flowchart LR
-    A["Tạo copy được duyệt"] --> B["Registry + owner<br/>label + purpose + TTL"]
-    B --> C["Sử dụng theo quyền"]
-    C --> D{"Hết mục đích, đến hạn<br/>hoặc yêu cầu xử lý?"}
-    D -->|"Chưa"| E["Review sự cần thiết"]
+    A["Create approved copy"] --> B["Registry + owner<br/>label + purpose + TTL"]
+    B --> C["Authorized use"]
+    C --> D{"Purpose ended, due,<br/>or processing request?"}
+    D -->|"No"| E["Review necessity"]
     E --> C
-    D -->|"Có"| F["Xác định nghĩa vụ giữ<br/>và ngoại lệ hợp lệ"]
-    F --> G["Delete / restrict / retain<br/>theo policy từng đích"]
+    D -->|"Yes"| F["Check retention obligations<br/>and valid exceptions"]
+    F --> G["Delete / restrict / retain<br/>per destination policy"]
     G --> H["Verify primary, cache,<br/>ETL, index, export, vendor"]
     H --> I["Backup lifecycle<br/>restore safeguards"]
-    I --> J["Ghi bằng chứng và<br/>trạng thái hoàn tất"]
+    I --> J["Record evidence and<br/>completion status"]
 ~~~
 
-### 17.2. Xác định các trạng thái trung thực
+### 17.2. Defining Honest Statuses
 
 ~~~yaml
 deletion_case_id: DEL-2026-0042
@@ -725,21 +725,21 @@ post_restore_control: reapply_deletion_tombstones
 case_status: not_fully_verified
 ~~~
 
-Đây là minh họa. Trạng thái `controlled_retention` ở backup không đồng nghĩa đã xóa; `pending_verification` không được coi là hoàn thành. Không công bố “đã xóa hết” khi các vị trí chưa được đối soát.
+This is illustrative. `controlled_retention` in backups does not mean deleted; `pending_verification` must not be treated as complete. Never declare "all copies deleted" until locations are reconciled.
 
-### 17.3. Kỹ thuật triển khai
+### 17.3. Implementation Techniques
 
-- **Deletion manifest/tombstone:** lưu tham chiếu cần thiết để ngăn dữ liệu được tạo lại sau sync hoặc restore. Chính manifest cũng có thể chứa metadata nhạy cảm và phải có vòng đời.
-- **Event propagation:** gửi sự kiện xóa có ID/idempotency, có retry và trạng thái xác minh tại đích.
-- **Lifecycle policies:** TTL theo asset hoặc loại dữ liệu, không chọn số ngày ngẫu nhiên.
-- **Reconciliation:** đối soát trạng thái nguồn/đích, phát hiện bản copy chưa xóa hoặc copy không có owner.
-- **Restore gate:** khôi phục vào vùng được kiểm soát, cập nhật label/ACL và áp deletion records trước khi phục vụ truy vấn.
+- **Deletion manifest/tombstone:** stores minimal references needed to prevent re-creation after sync or restore. The manifest itself can hold sensitive metadata and must have a lifecycle.
+- **Event propagation:** emit deletion events with IDs/idempotency, retries, and destination verification status.
+- **Lifecycle policies:** TTLs per asset or data type, not arbitrary day counts.
+- **Reconciliation:** reconcile source/destination states, detecting undeleted or ownerless copies.
+- **Restore gate:** restore into a controlled zone, update labels/ACLs, and apply deletion records before serving queries.
 
-Những kỹ thuật này phải được đối chiếu với nghĩa vụ lưu giữ thực tế. Nếu không được phép xóa ngay, có thể cần **hạn chế xử lý, giới hạn quyền và theo dõi tới thời điểm có thể xóa**.
+These techniques must be aligned with real retention obligations. If immediate deletion is prohibited, **restrict processing, limit permissions, and track until deletion becomes permissible**.
 
-## 18. Mẫu chính sách “Không tạo bản sao không cần”
+## 18. Sample "No Unnecessary Copies" Policy
 
-Một chính sách nội bộ có thể đặt yêu cầu ở cấp luồng dữ liệu như sau:
+An internal policy can set data-flow requirements as follows:
 
 ~~~yaml
 policy_id: no-unnecessary-copies
@@ -786,70 +786,70 @@ revalidation:
     - restore_or_migration
 ~~~
 
-Đây là **policy mô tả**, không tự thực thi. Cần chuyển thành guardrail ở API, CI/CD, database, ETL, cloud IAM, DLP, data catalog và lifecycle engine, kèm test xác minh.
+This is a **declarative policy**, not self-enforcing. It must be translated into guardrails in APIs, CI/CD, databases, ETL, cloud IAM, DLP, data catalogs, and lifecycle engines, accompanied by verification tests.
 
-### 18.1. Quy tắc cho bản sao “unknown”
+### 18.1. Rule for "Unknown" Copies
 
-Khi phát hiện một bucket có dữ liệu Confidential nhưng chưa có owner, purpose hoặc deadline, không tự gán nó “lưu trữ hợp lệ” vì chưa có ticket. Cần:
+When discovering a bucket containing Confidential data without an owner, purpose, or deadline, do not automatically mark it "valid storage" because no ticket exists. You must:
 
-1. Phân loại và hạn quyền tạm theo rủi ro.
-2. Xác định source, người tạo và bên nhận.
-3. Kiểm tra sự cần thiết và nghĩa vụ lưu giữ.
-4. Xác minh có đang được một quy trình phụ thuộc dùng không.
-5. Quyết định xóa/giảm quyền/chuyển nơi lưu theo quy trình được phép.
-6. Cập nhật inventory và bằng chứng xử lý.
+1. Classify and temporarily restrict permissions by risk.
+2. Identify source, creator, and recipients.
+3. Verify necessity and retention obligations.
+4. Check whether a dependent workflow actively relies on it.
+5. Decide on deletion, permission reduction, or relocation via approved workflows.
+6. Update inventory and processing evidence.
 
-Không xóa bừa một bản snapshot được dùng để khôi phục hoặc làm chứng cứ; mục tiêu là **xử lý đúng và có thể giải trình**, không chỉ làm số lượng copy giảm trên dashboard.
+Do not blindly delete a snapshot used for recovery or evidence; the goal is **accurate, defensible handling**, not merely driving down copy counts on a dashboard.
 
-## 19. Chỉ số đo storage minimization
+## 19. Storage Minimization Metrics
 
-Có thể theo dõi một số chỉ số để đánh giá thay đổi:
+Track metrics to evaluate changes:
 
-| Chỉ số | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitation |
 |---|---|---|
-| **Số bản sao theo dataset và purpose** | Nhận diện nhân bản trùng lặp | Phải phân biệt copy vật lý và dữ liệu phái sinh |
-| **Số bản sao thiếu owner/retention** | Nêu khoảng trống quản trị | Một copy có owner chưa chắc cần thiết |
-| **Dung lượng dữ liệu nhạy cảm theo nơi lưu** | Xác định vùng cần ưu tiên giảm | Dung lượng nhỏ vẫn có thể chứa dữ liệu cực nhạy cảm |
-| **Tỷ lệ ETL dùng field allowlist** | Đo khả năng ngăn cột mới chảy xuống | Chưa đủ để bảo đảm quyền đúng |
-| **Tỷ lệ test dùng dữ liệu giả** | Giảm clone production vào QA | Chất lượng fixture vẫn phải kiểm tra |
-| **Số raw payload bị ghi vào log** | Phát hiện bản sao vô tình | DLP có thể bỏ sót; cần test bổ sung |
-| **Bản sao quá retention/đang chờ xóa** | Theo dõi backlog lifecycle | Phân biệt ngoại lệ giữ hợp lệ với lỗi |
-| **Thời gian xử lý deletion propagation** | Đo tiến độ từ nguồn đến đích | Xem trạng thái từng đích và backup |
-| **Tỷ lệ restore áp nhãn/xóa hiện hành** | Đo an toàn khi khôi phục | Cần thử nghiệm thực tế, không chỉ cấu hình |
-| **Bản sao mới không có approval** | Đánh giá guardrail tạo copy | Cần loại trừ cơ chế có phê duyệt tự động hợp lệ |
+| **Copies per dataset and purpose** | Identifies redundant duplication | Must distinguish physical copies from derived data |
+| **Copies missing owner/retention** | Highlights governance gaps | Having an owner does not prove necessity |
+| **Sensitive data volume by location** | Prioritizes zones for reduction | Small volumes can still hold highly sensitive data |
+| **ETL pipelines using field allowlists** | Measures prevention of new column leakage | Not sufficient alone to ensure proper authorization |
+| **Tests using synthetic data** | Reduces production clones in QA | Fixture quality still requires validation |
+| **Raw payloads captured in logs** | Detects accidental copies | DLP can miss items; supplementary tests needed |
+| **Copies overdue or pending deletion** | Tracks lifecycle backlog | Distinguish valid holds from failures |
+| **Deletion propagation latency** | Measures source-to-target progress | Must inspect per-target and backup status |
+| **Restores applying current labels/deletions** | Measures recovery safety | Requires live drills, not just configuration |
+| **New copies created without approval** | Evaluates copy-creation guardrails | Must exclude valid pre-approved mechanisms |
 
-Một mục tiêu kiểu “giảm 50% bản sao” không tự đảm bảo an toàn nếu cắt mất backup cần thiết. Cần kết hợp **tính cần thiết, bao phủ inventory, hiệu lực kiểm soát, availability và kết quả xóa**.
+A target like "reduce copies by 50%" does not ensure security if essential backups are cut. Combine **necessity, inventory coverage, control effectiveness, availability, and deletion verification**.
 
-## 20. Kiểm thử những bản sao không cần thiết
+## 20. Testing for Unnecessary Copies
 
-| Ca kiểm thử | Điều kiện | Kỳ vọng |
+| Test Case | Condition | Expected Result |
 |---|---|---|
-| API trả trạng thái đơn | Caller chỉ cần `status` | Payload không có email/địa chỉ, đúng quyền tenant |
-| ETL thêm cột mới | Source thêm `customer_phone` | Schema allowlist ngăn cột tự xuất xuống warehouse |
-| Full export không có justification | User yêu cầu tải bảng khách hàng | Bị từ chối hoặc chuyển review |
-| BI tổng hợp | Báo cáo chỉ cần số đơn theo tháng | Không có raw customer ID nếu không cần |
-| Staging job thất bại | File tạm đã tạo rồi job lỗi | Có cleanup theo policy và dấu vết thực thi |
-| Redis cache quá hạn | Entry chứa dữ liệu theo tác vụ | Được invalidation/expiry theo chính sách, backup nếu có được quản lý |
-| Queue retry | Event chứa ref và một số trường tối thiểu | Không có bản snapshot toàn hồ sơ ngoài contract |
-| DLQ retention | Message lỗi nằm lâu | Giới hạn thời gian, quyền và cleanup |
-| Application error | Exception ở endpoint có PII | Log không chứa request body/bản rõ |
-| QA fixture | Kịch bản đổi địa chỉ | Không cần clone hồ sơ khách thật |
-| Data copy ở QA | Phát hiện production dump | Trigger review/containment và cleanup phù hợp |
-| Export qua vendor | Recipient mới | Purpose, loại dữ liệu, onward transfer và retention phải được duyệt |
-| Label upgrade | Một cột từ Internal lên Restricted | Truy được bản copy downstream và cập nhật kiểm soát |
-| Deletion request | Source đã xóa | Index, attachment, export và vendor có trạng thái xác minh |
-| Restore snapshot | Backup chứa dữ liệu đã xóa | Reapply deletion/ACL trước khi mở phục vụ |
-| Legal hold | Bản ghi đang có nghĩa vụ giữ | Không tự xóa; ghi owner, phạm vi và review |
-| AI summary | Transcript có dữ liệu nhạy cảm | Chỉ context cần, output được kiểm tra, log không giữ raw |
-| Inventory reconciliation | Bucket không có copy ID | Được phát hiện, gắn owner và rà tính cần thiết |
+| API returns order status | Caller only needs `status` | Payload omits email/address, enforces tenant auth |
+| ETL adds new column | Source adds `customer_phone` | Schema allowlist blocks auto-propagation to warehouse |
+| Full export without justification | User requests full customer table download | Denied or routed to review |
+| Aggregated BI | Report only needs monthly order counts | No raw customer IDs if unnecessary |
+| Staging job failure | Temp file created, then job fails | Policy-based cleanup runs with execution trace |
+| Expired Redis cache | Entry holds task-scoped data | Invalidated/expired per policy; backups if any are governed |
+| Queue retry | Event carries ref and minimal fields | No full-record snapshot outside contract |
+| DLQ retention | Failed messages linger | Bounded lifetime, access control, and cleanup |
+| Application error | Exception on endpoint with PII | Logs omit request body/plaintext |
+| QA fixture | Address-change scenario | No cloning of real customer profiles |
+| Data copy in QA | Production dump detected | Triggers review/containment and proper cleanup |
+| Vendor export | New recipient | Purpose, data types, onward transfer, and retention approved |
+| Label upgrade | Column raised from Internal to Restricted | Downstream copies traced and controls updated |
+| Deletion request | Source deleted | Index, attachments, exports, and vendor reach verified state |
+| Snapshot restore | Backup contains deleted data | Reapplies deletions/ACLs before opening traffic |
+| Legal hold | Record under retention obligation | Not auto-deleted; owner, scope, and review recorded |
+| AI summary | Sensitive transcript | Minimal context sent, output checked, logs omit raw text |
+| Inventory reconciliation | Bucket lacks copy ID | Detected, assigned owner, necessity reviewed |
 
-### 20.1. Kiểm tra dữ liệu thật trong pipeline
+### 20.1. Testing Real Data in Pipelines
 
-Bộ test không nên đưa raw PII/secret thật vào repo hoặc log. Dùng giá trị giả có cấu trúc mô phỏng và kiểm tra **kết quả không chứa trường bị cấm**. Nếu buộc phải xác minh trên production, dùng cơ chế lấy mẫu được phép, giới hạn quyền, không ghi bản rõ hoặc nhân bản tập mẫu sang hệ thống kiểm thử chung.
+Test suites must not place real PII/secrets into repos or logs. Use structurally realistic fake values and verify **outputs exclude prohibited fields**. If production verification is unavoidable, use authorized sampling, restrict permissions, and never log plaintext or copy samples into shared test systems.
 
-### 20.2. Property/invariant cần giữ
+### 20.2. Properties/Invariants to Maintain
 
-Một số điều kiện nên kiểm tra tự động:
+Automated checks should verify conditions such as:
 
 ~~~text
 for each physical_copy in inventory:
@@ -868,11 +868,11 @@ for each new_export:
     assert transfer_and_lifecycle_are_recorded(new_export)
 ~~~
 
-Đây là **bất biến mục tiêu**, không phải mã chạy trực tiếp. Một tổ chức có thể có ngoại lệ hợp lệ, nhưng ngoại lệ phải được ghi thành trạng thái có kiểm soát, không lách bằng giá trị metadata giả.
+These are **target invariants**, not runnable code. An organization may grant valid exceptions, but exceptions must be recorded as controlled states rather than bypassed with fake metadata values.
 
-## 21. Tình huống thực hành: giảm bản sao ở nền tảng thương mại
+## 21. Practical Scenario: Reducing Copies in an E-Commerce Platform
 
-Một hệ thống thương mại có:
+An e-commerce system has:
 
 ~~~text
 customers(
@@ -890,56 +890,56 @@ support_tickets(
 )
 ~~~
 
-Nhãn minh họa theo chính sách tổ chức:
+Illustrative labels per organizational policy:
 
-- Email, số điện thoại và địa chỉ cụ thể: **Restricted**.
-- Mã khách hàng liên kết giao dịch và điều khoản thương mại chưa công bố: **Confidential**, có thể cần nâng theo ngữ cảnh.
-- Catalog sản phẩm đã được công bố: **Public**.
-- Transcript và attachment hỗ trợ: phụ thuộc nội dung; có thể chứa nhiều mức khác nhau.
+- Email, phone number, and specific address: **Restricted**.
+- Customer ID linked to transactions and unpublished commercial terms: **Confidential**, potentially elevated by context.
+- Published product catalog: **Public**.
+- Support transcripts and attachments: content-dependent; may span multiple sensitivity levels.
 
-Các nhóm có nhu cầu:
+Team requirements:
 
-**A — Finance:** muốn báo cáo doanh thu theo tháng và vùng, hiện nhận full CSV `orders` mỗi đêm rồi lưu trong warehouse và máy cá nhân.
+**A — Finance:** wants monthly revenue reports by region; currently receives nightly full `orders` CSVs stored in a warehouse and on personal laptops.
 
-**B — Support:** có database clone riêng chứa `customers` và `orders` để xem tình trạng giao hàng.
+**B — Support:** maintains a separate cloned database with `customers` and `orders` to check delivery status.
 
-**C — QA:** mỗi tuần copy production snapshot để test lỗi xử lý đơn hàng hiếm gặp.
+**C — QA:** copies a production snapshot weekly to test rare order-processing bugs.
 
-**D — Shipping provider:** nhận event chứa tên, email, số điện thoại, địa chỉ và toàn bộ lịch sử đơn hàng.
+**D — Shipping provider:** receives events containing name, email, phone, address, and entire order history.
 
-**E — Operations:** bật raw request/response logging một tuần khi debug; dữ liệu log được gửi sang APM bên ngoài.
+**E — Operations:** enabled raw request/response logging for a week while debugging; logs were shipped to an external APM.
 
-**F — DR:** có backup định kỳ và một replica cho khả năng khôi phục, nhưng chưa xác định owner và kiểm thử restore/deletion.
+**F — DR:** has scheduled backups and a recovery replica, but lacks defined owners and restore/deletion tests.
 
-**G — AI support:** một chatbot tạo embedding trên toàn transcript, giữ cả raw prompt và output trong log.
+**G — AI support:** a chatbot builds embeddings over full transcripts and retains both raw prompts and outputs in logs.
 
-### 21.1. Yêu cầu người học
+### 21.1. Learner Tasks
 
-1. Liệt kê **mọi bản sao trực tiếp và phái sinh** trong bảy nhánh; đừng bỏ qua log, file CSV tải về, index hoặc provider.
-2. Gắn nhãn đề xuất cho từng bản sao và xác định owner, purpose, recipient, location.
-3. Đánh giá **bản nào cần thiết, bản nào nên bỏ và bản nào có thể giảm phạm vi**.
-4. Đề xuất thiết kế không-copy hoặc copy ít hơn cho Finance và Support.
-5. Thiết kế data contract của Shipping chỉ gồm trường cần cho giao nhận, kèm retention và onward transfer.
-6. Đề xuất dữ liệu test thay thế clone production cho QA.
-7. Nêu cách giảm raw payload ở APM và luồng AI.
-8. Giải thích vì sao DR backup có thể cần thiết và những kiểm soát bắt buộc.
-9. Soạn một bản ghi `copy register` ngắn cho một bản sao được giữ lại.
-10. Thiết kế quy trình khi khách hàng yêu cầu xử lý/xóa dữ liệu hợp lệ mà dữ liệu đã đi qua các nhánh.
-11. Đề xuất tối thiểu sáu ca kiểm thử xác nhận không sinh bản sao dư thừa sau khi cải tiến.
+1. List **all direct and derived copies** across the seven streams; do not miss logs, downloaded CSVs, indexes, or providers.
+2. Propose labels for each copy and identify owner, purpose, recipient, and location.
+3. Evaluate **which copies are necessary, which should be eliminated, and which can be scope-reduced**.
+4. Propose a no-copy or lower-copy design for Finance and Support.
+5. Design a Shipping data contract containing only delivery-required fields, with retention and onward transfer terms.
+6. Propose test data to replace production clones for QA.
+7. Explain how to reduce raw payloads in APM and AI flows.
+8. Explain why DR backups may be necessary and list mandatory controls.
+9. Draft a brief `copy register` entry for one retained copy.
+10. Design a workflow when a customer validly requests data processing/deletion after data has flowed across these streams.
+11. Propose at least six test cases confirming no redundant copies are generated after remediation.
 
-### 21.2. Hướng giải tham khảo
+### 21.2. Reference Solution Guide
 
-| Nhánh | Vấn đề chính | Thiết kế giảm bản sao |
+| Stream | Core Issue | Copy-Minimization Design |
 |---|---|---|
-| **A — Finance** | Full copy từng đêm + file máy cá nhân | Tạo aggregate theo tháng/vùng được duyệt, hạn chế CSV raw, không xuất customer ID nếu không cần |
-| **B — Support** | Clone toàn bộ DB để xem vài trường | API/view có quyền theo tenant/ticket, chỉ trả `order_id` và `status` |
-| **C — QA** | Clone production định kỳ | Synthetic fixtures, bộ ca biên; ngoại lệ thật chỉ khi có căn cứ và thời hạn |
-| **D — Shipping** | Event chứa trường và lịch sử dư | Chỉ gửi trường giao nhận tối thiểu cho đơn cụ thể hoặc reference có quyền |
-| **E — Operations** | Log raw payload lan sang APM | Ghi event metadata, error code, opaque ID; evidence đặc biệt tách vùng |
-| **F — DR** | Có lý do backup nhưng thiếu quản trị | Xác định RPO/RTO, owner, quyền, encryption, lifecycle, restore/deletion test |
-| **G — AI** | Index và log nguyên transcript ngoài nhu cầu | Lọc theo mục đích/quyền, giảm context, phân loại output, giảm log, vòng đời index |
+| **A — Finance** | Nightly full copy + personal laptop files | Generate approved monthly/region aggregates, restrict raw CSVs, omit customer IDs if unneeded |
+| **B — Support** | Full DB clone to view a few fields | Tenant/ticket-authorized API/view returning only `order_id` and `status` |
+| **C — QA** | Periodic production clone | Synthetic fixtures, edge-case suites; real exceptions only with justification and expiry |
+| **D — Shipping** | Events with excess fields and history | Send only minimal delivery fields per active order or authorized reference |
+| **E — Operations** | Raw payload logs leaking to APM | Log event metadata, error codes, opaque IDs; isolate special evidence |
+| **F — DR** | Justified backup but lacks governance | Define RPO/RTO, owner, permissions, encryption, lifecycle, restore/deletion tests |
+| **G — AI** | Over-broad transcript indexing and logging | Filter by purpose/permissions, minimize context, classify outputs, trim logs, index lifecycle |
 
-### 21.3. Ví dụ data contract cho Shipping
+### 21.3. Example Data Contract for Shipping
 
 ~~~yaml
 contract_id: shipment-handoff
@@ -975,60 +975,59 @@ governance:
   data_map_ref: flows/shipment-handoff
 ~~~
 
-Đây là contract minh họa. Nếu provider chỉ cần địa chỉ ở giai đoạn giao, không tự cho quyền dùng thông tin cho quảng cáo hoặc giữ vô thời hạn. Trường `delivery_instructions_if_needed` có thể chứa nội dung tự do, phải xem xét nhãn và lọc nếu chứa thông tin không cần.
+This is an illustrative contract. If the provider only needs the address during delivery, do not grant rights to use it for advertising or retain it indefinitely. `delivery_instructions_if_needed` may contain free text, requiring label review and filtering if unnecessary details appear.
 
-### 21.4. Tiêu chí đạt
+### 21.4. Acceptance Criteria
 
-Một lời giải tốt nêu rõ **tập thông tin cần cho từng tác vụ**, không chỉ khẩu hiệu “hãy hạn chế copy”. Với mỗi copy được giữ lại cần có: lý do, phương án thay thế đã cân nhắc, owner, nhãn, purpose, recipient, quyền, vị trí, thời hạn và điều kiện xóa/xác minh.
+A strong solution specifies the **exact information set required per task**, not just the slogan "limit copies." For every retained copy, it documents: rationale, alternatives considered, owner, label, purpose, recipient, permissions, location, duration, and deletion/verification conditions.
 
-## 22. Sai lầm thường gặp
+## 22. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| “Có mã hóa nên được copy thoải mái” | Mở rộng điểm giải mã và quyền truy cập | Chứng minh sự cần thiết, giảm trường, hạn quyền |
-| “Cứ giữ lại, sau này có thể dùng” | Không có purpose/retention rõ ràng | Đặt review gate trước khi copy |
-| Chỉ kiểm kê database chính | Bỏ qua cache, log, QA, export, AI | Data map toàn bộ vòng đời |
-| Đổi CSV sang Parquet rồi coi không còn bản sao | Dữ liệu nhạy cảm vẫn tồn tại | Phân loại theo nội dung thực |
-| Dùng `SELECT *` để thuận tiện | Cột mới vô tình chảy sang warehouse | Projection và schema allowlist |
-| Lưu toàn bộ JSON trong event | Tạo copy ở queue, DLQ, consumer | Payload tối thiểu theo data contract |
-| Chỉ che PII trên UI | API và log có bản rõ | Redact/projection trước output |
-| Đặt TTL rồi cho rằng đã xóa mọi nơi | Backup/snapshot và DLQ còn dữ liệu | Kiểm tra persistence và downstream |
-| Lấy full production dump cho QA | Tăng người và nơi đọc dữ liệu | Synthetic data và ngoại lệ được duyệt |
-| Coi aggregate luôn vô danh | Nhóm nhỏ có thể lộ thông tin | Đánh giá disclosure và suy luận |
-| Xóa primary là kết thúc | Index, vendor, backup còn copy | Deletion manifest và trạng thái xác minh |
-| Bỏ backup để giảm số copy | Mất khả năng khôi phục | Giữ backup cần thiết theo RPO/RTO, lifecycle |
-| Giữ backup vô hạn | Chi phí và rủi ro tăng | Chính sách thế hệ, retention và restore gate |
-| Dùng hash/token để hạ nhãn tự động | Có thể tái liên kết và truy ngược | Đánh giá phương pháp, quyền tra cứu |
-| Dùng AI provider mà không kiểm kê bản phụ | Khó quản lý prompt, output, index | Review provider, data contract, lifecycle |
-| Xóa không xét legal hold | Có thể hủy dữ liệu phải giữ hợp lệ | Kiểm tra nghĩa vụ, ngoại lệ và authority |
-| Coi metadata audit là Public | ID/địa điểm có thể liên kết cá nhân | Phân loại, hạn quyền và retention cho log |
-| Đo thành công chỉ bằng số GB giảm | Có thể hy sinh tính sẵn sàng hoặc lưu sai dữ liệu ít nhưng rất nhạy cảm | Đo cả necessity, rủi ro, availability và verification |
+| "It's encrypted, so copy freely" | Expands decryption points and access exposure | Prove necessity, minimize fields, restrict permissions |
+| "Keep it just in case" | Lacks clear purpose/retention | Enforce a review gate before copying |
+| Inventorying only the primary database | Misses caches, logs, QA, exports, AI | Map data across the entire lifecycle |
+| Converting CSV to Parquet means no copy | Sensitive data still persists | Classify based on actual content |
+| Using `SELECT *` for convenience | New columns leak into warehouse automatically | Projection and schema allowlists |
+| Embedding full JSON in events | Creates copies in queues, DLQs, consumers | Minimal payloads per data contract |
+| Masking PII only in the UI | APIs and logs still expose plaintext | Redact/project before output |
+| Setting TTL assumes universal deletion | Backups/snapshots and DLQs retain data | Check persistence and downstream copies |
+| Taking full prod dumps for QA | Expands who and where data is read | Synthetic data and approved exceptions |
+| Assuming aggregates are always anonymous | Small groups can disclose information | Assess disclosure and inference risk |
+| Deleting primary ends the job | Indexes, vendors, backups hold copies | Deletion manifests and verification status |
+| Dropping backups to cut copies | Loses recovery capability | Keep needed backups per RPO/RTO and lifecycle |
+| Keeping backups indefinitely | Increases cost and risk | Generation policies, retention, and restore gates |
+| Auto-downgrading labels via hash/token | Enables re-linking and reversal | Evaluate method and lookup access |
+| Using AI providers without tracking sub-copies | Unmanaged prompts, outputs, indexes | Review provider, data contract, lifecycle |
+| Deleting without checking legal holds | Risks destroying mandatory records | Check obligations, exceptions, and authority |
+| Treating audit metadata as Public | IDs/locations can link to individuals | Classify, restrict, and set log retention |
+| Measuring success only in GB saved | May sacrifice availability or keep small, critical leaks | Measure necessity, risk, availability, and verification |
 
-## 23. Checklist “Không lưu bản sao không cần”
+## 23. "Do Not Store Unnecessary Copies" Checklist
 
-- [ ] Mỗi bản sao có mục đích, owner, nơi lưu và mô tả nội dung.
-- [ ] Đã cân nhắc API/view/aggregation/streaming thay vì full physical copy.
-- [ ] Chỉ lấy những cột, bản ghi và khoảng thời gian thật sự cần.
-- [ ] Có classification cho bản sao và dữ liệu phái sinh theo nội dung thực tế.
-- [ ] Các khóa JOIN, định danh gián tiếp và metadata được xem xét rủi ro.
-- [ ] Người nhận/mục đích mới được review trước khi mở luồng chia sẻ.
-- [ ] Có schema allowlist và kiểm thử cột mới không tự đi downstream.
-- [ ] API giới hạn payload và quyền theo actor, tenant và bản ghi.
-- [ ] Event/queue/DLQ không giữ full object nếu chỉ cần reference hoặc trường tối thiểu.
-- [ ] Cache có TTL, invalidation, quyền và chính sách cho persistence/backup.
-- [ ] Log/APM chỉ giữ metadata cần, không ghi raw request, PII hoặc secret.
-- [ ] ETL/staging có kế hoạch cleanup khi job thành công, thất bại hoặc retry.
-- [ ] QA/dev ưu tiên synthetic fixtures, không clone production theo mặc định.
-- [ ] Export file, email và SaaS có recipient register, thời hạn và điều kiện xóa.
-- [ ] AI/OCR/RAG được kiểm kê prompt, output, chunk, embedding, index và bản sao provider.
-- [ ] Backup/replica phục vụ mục tiêu đã xác định, có RPO/RTO, owner và restore test.
-- [ ] Retention có căn cứ theo mục đích/nghĩa vụ, không cố định tùy tiện theo nhãn.
-- [ ] Có cơ chế deletion propagation và trạng thái xác minh cho từng đích.
-- [ ] Restore không mở lại dữ liệu/quyền đã bị xóa hoặc hạn chế theo chính sách hiện hành.
-- [ ] Bản sao không rõ owner/purpose được rà soát và hạn chế phù hợp.
-- [ ] Các ngoại lệ có lý do, phạm vi, phê duyệt và review trigger.
-- [ ] Đo cả sự cần thiết, độ bao phủ inventory, bản sao quá hạn và hiệu lực kiểm soát.
-- [ ] Quy trình review được kích hoạt lại khi schema, mục đích, bên nhận hoặc hệ thống thay đổi.
+- [ ] Every copy has a defined purpose, owner, storage location, and content description.
+- [ ] API/view/aggregation/streaming alternatives were evaluated before full physical copies.
+- [ ] Only genuinely required columns, records, and time ranges are extracted.
+- [ ] Copies and derived data are classified based on actual content.
+- [ ] Join keys, indirect identifiers, and metadata are assessed for risk.
+- [ ] New recipients/purposes are reviewed before opening sharing flows.
+- [ ] Schema allowlists and tests prevent new columns from flowing downstream automatically.
+- [ ] APIs restrict payloads and enforce authorization by actor, tenant, and record.
+- [ ] Events/queues/DLQs omit full objects when references or minimal fields suffice.
+- [ ] Caches enforce TTLs, invalidation, authorization, and persistence/backup policies.
+- [ ] Logs/APM retain only necessary metadata, omitting raw requests, PII, or secrets.
+- [ ] ETL/staging have cleanup plans for job success, failure, and retries.
+- [ ] QA/dev default to synthetic fixtures rather than production clones.
+- [ ] File exports, emails, and SaaS have recipient registers, expiration, and deletion terms.
+- [ ] AI/OCR/RAG pipelines inventory prompts, outputs, chunks, embeddings, indexes, and provider copies.
+- [ ] Backups/replicas serve defined goals with RPO/RTO, owners, and restore tests.
+- [ ] Retention is grounded in purpose/obligations, not arbitrarily fixed by sensitivity label.
+- [ ] Deletion propagation and per-target verification status are implemented.
+- [ ] Restores do not re-expose data or permissions deleted/restricted under current policy.
+- [ ] Copies without known owners/purposes are reviewed and appropriately restricted.
+- [ ] Exceptions include rationale, scope, approval, and review triggers.
+- [ ] Metrics track necessity, inventory coverage, overdue copies, and control effectiveness.
+- [ ] Reviews re-trigger whenever schemas, purposes, recipients, or systems change.
 
-**Điểm cần ghi nhớ:** *Không lưu bản sao không cần* là nguyên tắc **không tạo hoặc không giữ dữ liệu ngoài những gì được chứng minh là cần cho một mục đích hợp lệ**. Thực thi nguyên tắc này đòi hỏi nhiều hơn việc xóa file sau sử dụng: cần **giảm dữ liệu từ nguồn, thiết kế luồng ít bản sao, có nhãn và owner, kiểm soát mọi nơi lưu, lưu giữ có căn cứ và xác minh xóa đến hết vòng đời**. Backup hay replica có thể cần thiết, nhưng không bản sao nào nên tồn tại chỉ vì không ai biết nó được tạo ra hoặc khi nào cần xóa.
-
+**Key takeaway:** *Do not store unnecessary copies* is the principle of **not creating or retaining data beyond what is demonstrated necessary for a valid purpose**. Enforcing it requires more than deleting files after use: it demands **source-level minimization, low-copy flow design, labeling and ownership, end-to-end storage governance, justified retention, and verified deletion through the end of the lifecycle**. Backups or replicas may be necessary, but no copy should exist simply because no one knows it was created or when it should be removed.

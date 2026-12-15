@@ -1,289 +1,289 @@
-# Idle timeout trong quản lý phiên đặc quyền
+# Idle timeout in privileged session management
 
-## 1. Idle timeout là gì?
+## 1. What is idle timeout?
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), **idle timeout** là giới hạn thời gian một phiên được phép không có loại hoạt động được chính sách công nhận trước khi hệ thống áp dụng hành động kiểm soát.
+In Privileged Access Management (PAM), **idle timeout** is the time limit a session is permitted to remain without policy-recognized activity before the system applies a control action.
 
-Hành động đó có thể là khóa tương tác, yêu cầu xác thực lại, ngắt kết nối hoặc kết thúc phiên trong phạm vi mà nền tảng hỗ trợ. Cần định nghĩa rõ hành động, không chỉ cấu hình một số phút.
+That action may be locking interaction, requiring re-authentication, disconnecting, or terminating the session within platform-supported scope. The action must be explicitly defined, not merely configured as a number of minutes.
 
-Ví dụ, một quản trị viên mở phiên qua gateway rồi rời máy. Nếu phiên còn hoạt động không giới hạn, người tiếp cận được môi trường client có thể tiếp tục sử dụng quyền đã cấp. Idle timeout giúp giảm khoảng phơi lộ của phiên bị bỏ quên.
+For example, an administrator opens a session via a gateway and steps away. If the session remains active indefinitely, someone accessing the client environment can continue using the granted privileges. Idle timeout helps reduce the exposure window of an unattended session.
 
-Tuy nhiên, cơ chế này có giới hạn:
+However, this mechanism has limitations:
 
-- Không chứng minh người dùng đã rời máy chỉ vì không có input.
-- Không ngăn một chủ thể đang chủ động tương tác duy trì phiên.
-- Không tự thu hồi mọi credential, grant hoặc đường truy cập khác.
-- Không bảo đảm tác vụ đã được gửi tới đích ngừng chạy.
+- It does not prove the user left the machine merely due to lack of input.
+- It does not stop an actively interacting actor from keeping a session alive.
+- It does not automatically revoke other credentials, grants, or access paths.
+- It does not guarantee tasks already sent to the target stop running.
 
-Giá trị của idle timeout nằm ở định nghĩa hoạt động, nơi thực thi, hành động khi hết hạn và bằng chứng kết quả.
+The value of idle timeout lies in the activity definition, enforcement point, expiration action, and outcome evidence.
 
-## 2. Phân biệt những giới hạn thời gian liên quan
+## 2. Distinguishing related time limits
 
-| Giới hạn | Bắt đầu hoặc được tính theo | Mục đích |
+| Limit | Starts or calculated from | Purpose |
 |---|---|---|
-| Idle timeout | Lần hoạt động hợp lệ gần nhất | Xử lý phiên không có tương tác được công nhận |
-| Absolute session lifetime | Mốc bắt đầu hoặc mốc giới hạn tuyệt đối | Không để phiên kéo dài vô hạn nhờ liên tục hoạt động |
-| Cửa sổ phê duyệt | Quyết định cho phép công việc | Giới hạn lúc và khoảng truy cập được duyệt |
-| Thời hạn grant JIT | Vòng đời quyền tạm | Giới hạn quyền được gán |
-| Credential hoặc token TTL | Cơ chế xác thực tương ứng | Giới hạn hiệu lực credential theo khả năng đích |
-| Network timeout | Trạng thái kết nối hoặc luồng mạng | Phát hiện hoặc xử lý kết nối không đáp ứng |
-| Lock-screen timeout | Hoạt động tại môi trường người dùng | Khóa giao diện theo cơ chế của môi trường |
-| Checkout duration | Lượt cấp hoặc sử dụng credential tại PAM | Điều phối quyền sử dụng credential |
+| Idle timeout | Most recent valid activity | Handles sessions lacking recognized interaction |
+| Absolute session lifetime | Start milestone or absolute cutoff | Prevents sessions from extending indefinitely via continuous activity |
+| Approval window | Decision allowing work | Bounds when and how long access is approved |
+| JIT grant duration | Temporary privilege lifecycle | Bounds assigned privileges |
+| Credential or token TTL | Respective authentication mechanism | Bounds credential validity per target capability |
+| Network timeout | Connection or network stream state | Detects or handles unresponsive connections |
+| Lock-screen timeout | Activity in the user's environment | Locks interface via environment mechanisms |
+| Checkout duration | Credential retrieval or usage turn in PAM | Coordinates credential usage rights |
 
-Một keepalive có thể giúp kết nối mạng tồn tại nhưng không nhất thiết là hoạt động người dùng. Một token còn hiệu lực cũng không tự cho phép mở lại phiên đã hết cửa sổ phê duyệt.
+A keepalive can keep a network connection alive without necessarily being user activity. A still-valid token also does not automatically permit reopening a session past its approval window.
 
-Đổi mật khẩu không mặc định kết thúc phiên đã xác thực. Ngược lại, ngắt phiên không làm người dùng quên mật khẩu đã biết.
+Changing a password does not by default terminate already authenticated sessions. Conversely, dropping a session does not make a user forget a password they already know.
 
-Khi thiết kế PAM, cần biết những giới hạn nào áp dụng đồng thời và lớp nào thực thi từng giới hạn.
+When designing PAM, know which limits apply simultaneously and which layer enforces each one.
 
-## 3. Một người dùng có thể có nhiều lớp phiên
+## 3. One user can have multiple session layers
 
-### 3.1. Các lớp thường gặp
+### 3.1. Common layers
 
 ~~~text
-Phiên đăng nhập vào giao diện PAM
-  → yêu cầu truy cập và quyết định
-  → phiên tại gateway
-  → kết nối tới hệ thống đích
-  → phiên đăng nhập hoặc tiến trình tại đích.
+PAM UI login session
+  → access request and decision
+  → gateway session
+  → connection to target system
+  → login session or processes on target.
 ~~~
 
-Ngoài ra có thể có phiên SSO, cookie, token bàn giao, kênh WebSocket hoặc kết nối API. Không phải mọi lớp có cùng vòng đời hay cùng khái niệm idle.
+Additionally there may be SSO sessions, cookies, handoff tokens, WebSocket channels, or API connections. Not every layer shares the same lifecycle or the same notion of idle.
 
-### 3.2. Hết hạn ở một lớp không tự hết hạn ở lớp khác
+### 3.2. Expiration at one layer does not automatically expire another
 
-| Sự kiện | Điều có thể đã xảy ra | Điều cần xác minh thêm |
+| Event | What may have occurred | What still needs verification |
 |---|---|---|
-| Giao diện PAM tự đăng xuất | Phiên web không còn được dùng như trước | Phiên gateway đã mở có bị ảnh hưởng không |
-| Client đóng cửa sổ | Client ngừng tương tác qua cửa sổ đó | Gateway và đích đã nhận kết thúc chưa |
-| Gateway đóng kênh tới client | Một đường truyền đã bị chặn hoặc ngắt | Kết nối tới đích và phiên đích còn không |
-| Đích khóa giao diện | Tương tác theo giao diện bị khóa | Phiên, quyền và tác vụ nền còn tồn tại không |
-| Token bàn giao hết hạn | Không dùng token đó theo điều kiện cũ | Phiên được mở trước đó còn hoạt động không |
-| Grant JIT được gỡ | Quan hệ cấp quyền thay đổi | Token hoặc phiên đã có quyền còn tiếp diễn không |
+| PAM UI auto-logs out | Web session can no longer be used as before | Whether already-open gateway sessions are affected |
+| Client closes window | Client stopped interacting via that window | Whether gateway and target received termination |
+| Gateway closes client channel | One transport path was blocked or dropped | Whether target connection and target session remain |
+| Target locks interface | Graphical interaction is locked | Whether session, privileges, and background tasks still exist |
+| Handoff token expires | Cannot use that token under old conditions | Whether previously opened session remains active |
+| JIT grant removed | Authorization relationship changed | Whether tokens or sessions holding privileges continue |
 
-Một thông báo “session ended” cần nói rõ phạm vi mà hệ thống thực sự xác nhận.
+A "session ended" notification must clearly state the scope actually confirmed by the system.
 
-### 3.3. Xác định đơn vị áp dụng
+### 3.3. Defining the unit of application
 
-Idle timeout có thể áp dụng theo từng phiên, từng kênh hoặc một tập phiên theo thiết kế.
+Idle timeout may apply per session, per channel, or per session group by design.
 
-Nếu người dùng tương tác ở phiên A, không nên mặc định mọi phiên B và C cũng được làm mới. Một trang dashboard liên tục polling không nên tự giữ mọi phiên đặc quyền sống nếu policy không cho phép điều đó.
+If a user interacts in session A, sessions B and C should not automatically refresh by default. A continuously polling dashboard page should not keep all privileged sessions alive unless policy permits it.
 
-Phạm vi timer phải được định nghĩa rõ trong policy và bằng chứng.
+Timer scope must be clearly defined in policy and evidence.
 
-## 4. Kiến trúc tham chiếu và nơi thực thi
+## 4. Reference architecture and enforcement points
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] -->|Tương tác theo giao thức| C["Client hoặc trình duyệt"]
-    C --> G["Gateway PAM"]
-    P["Policy phiên và quyết định truy cập"] --> G
-    G -->|Kênh quản trị| T["Hệ thống đích"]
-    G --> S["Trạng thái phiên và deadline"]
-    G -->|Sự kiện an toàn| A["Audit và giám sát"]
-    S --> E["Điều phối hết hạn"]
-    E -->|Chặn, khóa hoặc kết thúc theo policy| G
-    E -.->|Hành động tại đích nếu được hỗ trợ| T
+    U["User"] -->|Protocol interaction| C["Client or browser"]
+    C --> G["PAM Gateway"]
+    P["Session policy and access decision"] --> G
+    G -->|Admin channel| T["Target system"]
+    G --> S["Session state and deadlines"]
+    G -->|Security events| A["Audit and monitoring"]
+    S --> E["Expiry orchestrator"]
+    E -->|Block, lock, or terminate per policy| G
+    E -.->|Action at target if supported| T
     T --> A
 ~~~
 
-Sơ đồ là mô hình logic, không phải yêu cầu mỗi khối là một máy chủ riêng.
+The diagram is a logical model, not a requirement that every block be a separate server.
 
-### 4.1. Timer trên client chưa đủ
+### 4.1. Client-side timers are not enough
 
-Client có thể bị đóng, mất kết nối hoặc không thực hiện mã giao diện. Người dùng hoặc phần mềm cũng có thể thay đổi dữ liệu do client gửi.
+Clients can be closed, disconnected, or fail to run UI code. Users or software can also alter data sent by the client.
 
-Cần một điểm thực thi có thẩm quyền phù hợp với kiến trúc. Client có thể hiển thị cảnh báo và hỗ trợ trải nghiệm, nhưng không nên là nơi duy nhất quyết định phiên còn được phép hoạt động.
+An authoritative enforcement point fitting the architecture is needed. Clients can show warnings and assist UX, but should not be the sole decider of whether a session remains permitted.
 
-### 4.2. Gateway cần áp dụng quyết định thực tế
+### 4.2. Gateway must enforce real decisions
 
-Nếu policy đã xác định phiên hết hạn, hệ thống phải xử lý việc nhận input, tiếp tục kênh hoặc kết thúc theo thiết kế.
+Once policy determines a session has expired, the system must handle incoming input, channel continuation, or termination per design.
 
-Không chỉ đổi màu giao diện rồi để các kênh tương tác tiếp tục không giới hạn.
+Do not merely change UI colors while letting interactive channels proceed without restriction.
 
-Một tác vụ cleanup chạy chậm có thể làm hành động kết thúc hoàn tất sau deadline. Phải phân biệt lúc quyết định hết hạn, lúc chặn hoạt động mới và lúc có bằng chứng kết thúc.
+Slow cleanup tasks can cause termination to finish after the deadline. Distinguish when expiry is decided, when new activity is blocked, and when termination evidence arrives.
 
-### 4.3. Cơ chế native tại đích là một lớp riêng
+### 4.3. Target-native mechanisms are a separate layer
 
-Hệ thống đích có thể có idle timeout của chính nó. Đây là một lớp bổ sung, nhưng ngữ nghĩa hoạt động và hành động có thể khác gateway.
+The target system may have its own idle timeout. This is an additional layer, though activity semantics and actions may differ from the gateway.
 
-Không mặc định các timer có cùng định nghĩa hoặc một giá trị nhỏ nhất đơn giản đủ mô tả toàn bộ hành vi. Cần xem từng lớp đo gì và làm gì.
+Do not assume timers share definitions or that a simple minimum value describes full behavior. Inspect what each layer measures and does.
 
-## 5. Thế nào là hoạt động được công nhận?
+## 5. What counts as recognized activity?
 
-### 5.1. Không có một định nghĩa chung cho mọi giao thức
+### 5.1. No single definition fits all protocols
 
-Một policy có thể công nhận input tương tác được gateway tiếp nhận, một thao tác ứng dụng đã xác thực hoặc loại sự kiện khác mà nền tảng quan sát được.
+A policy may recognize interactive input received by the gateway, an authenticated application action, or another platform-observable event.
 
-Cần định nghĩa cụ thể:
+Explicitly define:
 
-- Sự kiện nào được tính.
-- Nguồn sự kiện và cách ràng buộc với phiên.
-- Thời điểm sự kiện được chấp nhận.
-- Sự kiện nào bị loại trừ.
-- Cách xử lý khi không xác định được chất lượng dữ liệu.
+- Which events count.
+- Event source and session binding method.
+- When events are accepted.
+- Which events are excluded.
+- How to handle indeterminate data quality.
 
-### 5.2. Bảng sự kiện minh họa
+### 5.2. Illustrative event table
 
-| Sự kiện | Cách xem xét trong policy |
+| Event | Policy consideration |
 |---|---|
-| Input tương tác hợp lệ vào phiên | Có thể đặt lại timer nếu policy chọn loại này |
-| Hoạt động chuột hoặc bàn phím được giao thức hỗ trợ | Cần định nghĩa rõ loại và nơi quan sát |
-| Output liên tục từ tác vụ | Có thể là hoạt động hệ thống, chưa chứng minh người dùng hiện diện |
-| Transport keepalive | Thường phục vụ duy trì kênh; không tự là tương tác người dùng |
-| Heartbeat của agent | Cho biết liveness của thành phần, không tự làm mới idle |
-| Ghi hình hoặc xuất recording | Hoạt động quan sát, không phải input của chủ thể phiên |
-| Polling dashboard | Thuộc giao diện hoặc dịch vụ giám sát, không tự là hoạt động phiên đích |
-| Mở một phiên khác | Chưa chứng minh phiên đang xét có tương tác |
-| Thao tác đọc màn hình không tạo input | Có thể không quan sát được bằng cơ chế input |
+| Valid interactive session input | May reset timer if policy selects this type |
+| Protocol-supported mouse or keyboard activity | Needs clear type and observation point definition |
+| Continuous task output | May be system activity; does not prove user presence |
+| Transport keepalive | Typically maintains channel; not inherently user interaction |
+| Agent heartbeat | Indicates component liveness; does not automatically refresh idle |
+| Recording capture or export | Observation activity; not subject input |
+| Dashboard polling | Belongs to UI or monitoring service; not inherently target session activity |
+| Opening another session | Does not prove the session in question has interaction |
+| Screen reading without input | May not be observable via input mechanisms |
 
-Bảng nêu các điểm phải quyết định, không mô tả mặc định của một sản phẩm cụ thể.
+This table lists decision points, not defaults of a specific product.
 
-### 5.3. “Hoạt động hợp lệ” không chứng minh con người hiện diện
+### 5.3. "Valid activity" does not prove human presence
 
-Một sự kiện có thể đến từ phần mềm hoặc tự động hóa trên client. Gateway tiếp nhận input theo giao thức chưa đủ để chứng minh một người đang làm việc có chủ đích.
+An event can come from client software or automation. The gateway receiving protocol input does not suffice to prove a human is intentionally working.
 
-Idle timeout không phải phép kiểm tra sự hiện diện tuyệt đối. Cần phối hợp với giới hạn thời gian tuyệt đối, đánh giá quyền, xác thực lại và các lớp giám sát phù hợp.
+Idle timeout is not an absolute presence check. Combine it with absolute time limits, privilege reviews, re-authentication, and appropriate monitoring layers.
 
-### 5.4. Sự kiện phải thuộc đúng phiên
+### 5.4. Events must belong to the right session
 
-Không nhận một giá trị last_active do client tùy ý khai báo rồi dùng làm thẩm quyền kéo dài phiên.
+Never accept an arbitrary client-asserted `last_active` value as authority to extend a session.
 
-Cần ràng buộc sự kiện với session ID, danh tính, kênh và trạng thái hiện tại. Input tới sau khi phiên đã hết hạn không được tự biến thành quyền mở lại nếu policy yêu cầu tái xác thực.
+Bind events to session ID, identity, channel, and current state. Input arriving after expiration must not automatically grant reopening if policy requires re-authentication.
 
-## 6. Chọn policy theo rủi ro và công việc
+## 6. Choosing policy by risk and task
 
-Một policy cần gồm nhiều hơn idle_duration:
+A policy needs more than `idle_duration`:
 
 ~~~text
-Loại chủ thể và role
-  → target và môi trường
-  → giao thức hoặc đường truy cập
-  → định nghĩa activity
-  → khoảng idle
-  → cảnh báo
-  → hành động khi hết hạn
-  → điều kiện resume
-  → giới hạn tuyệt đối
-  → bằng chứng và xử lý lỗi.
+Subject type and role
+  → target and environment
+  → protocol or access path
+  → activity definition
+  → idle interval
+  → warnings
+  → action on expiry
+  → resume conditions
+  → absolute limits
+  → evidence and error handling.
 ~~~
 
-### 6.1. Các loại công việc có đặc điểm khác nhau
+### 6.1. Different tasks have different characteristics
 
-Một phiên quản trị production, phiên chẩn đoán chỉ đọc và tác vụ tự động hóa không nhất thiết cần cùng policy.
+A production admin session, a read-only diagnostic session, and an automation task do not necessarily need the same policy.
 
-Cần xem ảnh hưởng khi một phiên bị bỏ quên, quyền hiệu lực, khả năng kết thúc an toàn và cách công việc thực tế tạo tương tác.
+Consider the impact of an abandoned session, effective privileges, safe termination capability, and how the task actually generates interaction.
 
-Không chọn một con số duy nhất cho toàn bộ hạ tầng mà chưa hiểu ngữ nghĩa và ảnh hưởng.
+Do not apply a single number across all infrastructure without understanding semantics and impact.
 
-### 6.2. Giá trị thời gian là quyết định của thiết kế
+### 6.2. Time values are design decisions
 
-Ví dụ trong bài có thể dùng khoảng idle 10 phút và cảnh báo trước một phút để minh họa tính deadline. Đây không phải khuyến nghị mặc định cho mọi tổ chức.
+Examples in this lesson may use a 10-minute idle interval and a one-minute advance warning to illustrate deadline calculation. This is not a universal default recommendation for all organizations.
 
-Giá trị thật cần được xác định theo nhu cầu, khả năng nền tảng và chính sách đang áp dụng.
+Real values must fit organizational needs, platform capabilities, and applicable policies.
 
-### 6.3. Idle timeout không thay least privilege
+### 6.3. Idle timeout does not replace least privilege
 
-Một phiên tồn tại ngắn nhưng toàn quyền vẫn có thể gây tác động lớn. Role và năng lực tại đích cần được giới hạn đúng nhu cầu.
+A short-lived session with full privileges can still cause major impact. Roles and capabilities on the target must match actual need.
 
-JIT giới hạn thời gian cấp quyền hoặc truy cập; JEA giới hạn hành động. Idle timeout hỗ trợ quản lý vòng đời phiên nhưng không tự tạo cả hai loại giới hạn đó.
+JIT limits the duration of privilege grant or access; JEA limits actions. Idle timeout aids session lifecycle management but creates neither of those bounds on its own.
 
-## 7. Tính deadline và xử lý ranh giới
+## 7. Calculating deadlines and handling boundaries
 
-### 7.1. Mô hình thời gian tham chiếu
+### 7.1. Reference timing model
 
 ~~~text
 idle_deadline = last_accepted_activity + idle_window
 
-effective_deadline = mốc sớm nhất trong:
+effective_deadline = earliest of:
   idle_deadline
   absolute_session_deadline
   approved_access_window_end
-  các giới hạn thời gian bắt buộc khác của thiết kế.
+  other mandatory design time limits.
 ~~~
 
-Công thức là mô hình logic khi các mốc đó áp dụng cho cùng quyền tiếp tục phiên. Những giới hạn ở hệ thống khác vẫn cần cơ chế thực thi tương ứng.
+This formula is a logical model when those milestones govern the same session continuation right. Limits in other systems still need corresponding enforcement mechanisms.
 
-### 7.2. Nguồn thời gian và đo thời lượng
+### 7.2. Time source and duration measurement
 
-Cần dùng nguồn thời gian có thẩm quyền cho quyết định. Không để client tự gia hạn bằng việc gửi timestamp trong tương lai.
+Use an authoritative time source for decisions. Never let clients extend sessions by sending future timestamps.
 
-Trong một tiến trình, cơ chế đo thời lượng phù hợp có thể tránh ảnh hưởng từ việc đồng hồ lịch bị điều chỉnh. Log vẫn cần thời điểm có thể tương quan.
+Within a single process, suitable duration measurement avoids wall-clock adjustment issues. Logs still need correlatable timestamps.
 
-Tuy nhiên, mốc monotonic cục bộ không thể tùy tiện mang sang máy khác sau failover. Trạng thái bền vững và cách tính lại phải được thiết kế cho môi trường phân tán.
+However, local monotonic timestamps cannot simply be copied to another machine after failover. Durable state and recalculation must be designed for distributed environments.
 
-### 7.3. Input ở sát deadline
+### 7.3. Input near the deadline
 
-Cần quy định thứ tự xử lý và ranh giới. Một mô hình có thể coi thời điểm bằng hoặc sau deadline là đã hết hạn.
+Define processing order and boundaries. One model may treat timestamps at or past the deadline as expired.
 
-Nếu sự kiện được tiếp nhận trước deadline và đáp ứng policy, timer có thể được đặt lại. Nếu phiên đã hết hạn, sự kiện đến muộn không tự mở lại quyền.
+If an event is received before the deadline and meets policy, the timer can reset. Once expired, late-arriving events do not automatically reopen access.
 
-Không để hai thành phần xử lý khác nhau khiến cùng một input vừa gia hạn vừa kết thúc phiên mà không có quy tắc thống nhất.
+Avoid race conditions across different components where the same input both extends and terminates a session without consistent rules.
 
-### 7.4. Không đặt lại giới hạn tuyệt đối theo mọi input
+### 7.4. Do not reset absolute limits on every input
 
-Input hợp lệ có thể làm mới idle_deadline, nhưng không nên tự kéo dài absolute_session_deadline hoặc cửa sổ phê duyệt.
+Valid input may refresh `idle_deadline`, but should not extend `absolute_session_deadline` or the approval window.
 
-Nếu cần gia hạn thẩm quyền truy cập, phải có cơ chế và quyết định tương ứng. Không dùng timer idle để né giới hạn của quyền tạm.
+If access authority needs extension, a corresponding mechanism and decision are required. Never use idle timers to circumvent temporary privilege bounds.
 
-## 8. Cảnh báo trước khi hết hạn
+## 8. Pre-expiration warnings
 
-### 8.1. Cảnh báo hỗ trợ người dùng, không thay việc thực thi
+### 8.1. Warnings assist users, not replace enforcement
 
-Một cảnh báo có thể cho biết:
+A warning might state:
 
 ~~~text
-Phiên sẽ kết thúc sau khoảng một phút nếu không có tương tác
-được chính sách công nhận. Nếu cần tiếp tục, hãy thực hiện
-bước xác nhận hoặc xác thực theo yêu cầu.
+Session will end in approximately one minute without policy-recognized
+interaction. To continue, complete the required confirmation
+or authentication step.
 ~~~
 
-Nội dung cần phản ánh đúng hành động thật. Nếu policy chỉ khóa tương tác rồi yêu cầu xác thực lại, không nên nói mọi tác vụ tại đích sẽ bị dừng.
+Content must accurately reflect real actions. If policy only locks interaction and requires re-authentication, do not claim all target tasks will stop.
 
-Nếu cảnh báo không hiển thị vì client mất kết nối, điểm thực thi vẫn cần xử lý deadline theo policy.
+If warnings fail to display because the client disconnected, the enforcement point must still enforce the deadline per policy.
 
-### 8.2. Cách tính thời điểm cảnh báo
+### 8.2. Calculating warning times
 
-Một mô hình có thể dùng:
+A model may use:
 
 ~~~text
 warning_at = effective_deadline - warning_lead_time
 ~~~
 
-Cấu hình phải hợp lệ cho loại phiên. Nếu có nhiều giới hạn cùng áp dụng, cảnh báo nên phản ánh giới hạn thực sự sẽ tới trước.
+Configuration must be valid for the session type. When multiple limits apply, warnings should reflect whichever limit will actually hit first.
 
-Không hiển thị một bộ đếm ước lượng trên client như thể đó là nguồn thời gian có thẩm quyền. Quyết định cuối cùng vẫn thuộc điểm thực thi.
+Do not display a client-estimated countdown as if it were the authoritative clock. Final decisions remain with the enforcement point.
 
-### 8.3. Nút tiếp tục không phải quyền gia hạn vô hạn
+### 8.3. A continue button is not an unlimited extension right
 
-Cần quy định thao tác xác nhận có được tính là activity không, có yêu cầu step-up không và chỉ áp dụng trước hay sau deadline.
+Define whether confirmation actions count as activity, require step-up auth, and apply only before or also after the deadline.
 
-Một thao tác trước deadline có thể làm mới idle nếu policy cho phép. Nó không tự kéo dài cửa sổ phê duyệt hay giới hạn tuyệt đối.
+A pre-deadline action can refresh idle if policy allows. It never extends the approval window or absolute limit.
 
-Sau khi hết hạn, cần đi theo luồng resume hoặc mở phiên mới, không chỉ đặt last_activity về thời điểm hiện tại.
+Post-expiration requires going through a resume or new-session flow, not simply setting `last_activity` to the current time.
 
-### 8.4. Trải nghiệm phải khớp trạng thái
+### 8.4. UX must match state
 
-Nếu hệ thống đang gửi yêu cầu kết thúc và chưa có xác nhận từ đích, có thể hiển thị trạng thái đang kết thúc trong phạm vi người dùng được phép xem.
+If the system has issued a termination request and awaits target confirmation, a terminating state may be shown within user view permissions.
 
-Không báo đã kết thúc hoàn toàn khi chỉ mới gửi yêu cầu. Cũng không cho người dùng tiếp tục nhập qua một giao diện tưởng đã khóa nhưng kênh dữ liệu vẫn mở.
+Do not report fully terminated when only a request was sent. Nor let users keep typing through a seemingly locked UI whose data channel stays open.
 
-## 9. Khóa, ngắt kết nối và kết thúc khác nhau
+## 9. Locking, disconnecting, and terminating differ
 
-| Hành động | Tác dụng có thể có | Điều không tự được bảo đảm |
+| Action | Possible effect | What is not automatically guaranteed |
 |---|---|---|
-| Khóa giao diện client | Ngăn tương tác qua giao diện đó | Kênh khác hoặc phiên tại đích đã kết thúc |
-| Chặn input tại gateway | Không chuyển thêm tương tác theo đường bị chặn | Tiến trình đã chạy tại đích dừng |
-| Yêu cầu xác thực lại | Kiểm tra lại điều kiện chủ thể | Quyền hoặc phiên cũ tự bị thu hồi |
-| Ngắt kết nối | Đóng một hoặc nhiều kênh truyền | Phiên đăng nhập tại đích đã bị logoff |
-| Kết thúc phiên tại đích | Xử lý phiên cụ thể bằng cơ chế đích | Không còn tiến trình hoặc quyền ngoài phạm vi phiên đó |
-| Thu hồi grant hoặc credential | Thay đổi quyền hoặc khả năng xác thực | Mọi phiên đã có quyền đều mất hiệu lực ngay |
+| Lock client UI | Prevents interaction through that UI | Other channels or target session ended |
+| Block input at gateway | Stops forwarding interaction along blocked path | Running processes at target stopped |
+| Require re-authentication | Re-checks subject conditions | Old privileges or session automatically revoked |
+| Disconnect | Closes one or more transport channels | Target login session logged off |
+| Terminate target session | Handles specific session via target mechanism | No processes or privileges remain outside that session scope |
+| Revoke grant or credential | Changes privilege or auth capability | All sessions holding privileges instantly lose access |
 
-Hành vi chính xác phụ thuộc nền tảng và giao thức. Runbook cần xác minh thay vì dựa vào tên nút trong giao diện.
+Exact behavior depends on platform and protocol. Runbooks must verify rather than rely on UI button names.
 
-### 9.1. Các trạng thái nên tách
+### 9.1. States to separate
 
-Một mô hình logic:
+A logical model:
 
 ~~~text
 ACTIVE
@@ -294,131 +294,131 @@ ACTIVE
   → TERMINATED_FOR_CONFIRMED_SCOPE.
 ~~~
 
-Một nhánh khác có thể là:
+Another branch could be:
 
 ~~~text
 EXPIRED_BY_POLICY
   → LOCKED_OR_SUSPENDED_FOR_INTERACTION
   → REAUTHENTICATION_REQUIRED
-  → tiếp tục nếu được phép, hoặc kết thúc.
+  → resume if permitted, or terminate.
 ~~~
 
-Các nhãn chỉ minh họa. Không phải mọi hệ thống có tất cả trạng thái hoặc cùng thứ tự.
+Labels are illustrative. Not every system has all states or the exact same sequence.
 
-### 9.2. Expired là quyết định, terminated là kết quả thực thi
+### 9.2. Expired is a decision; terminated is an enforcement outcome
 
-Khi deadline tới, hệ thống có thể đã chặn input mới nhưng vẫn đang đóng kết nối hoặc chờ xác nhận từ đích.
+When the deadline arrives, the system may have blocked new input while still closing connections or awaiting target confirmation.
 
-Cần ghi riêng thời điểm quyết định và các kết quả. Nếu một bước lỗi, giữ trạng thái pending hoặc unknown phù hợp.
+Record decision time and outcomes separately. If a step fails, hold an appropriate pending or unknown state.
 
-Không dùng thời điểm gửi API làm thời điểm chắc chắn phiên đích đã chấm dứt.
+Do not use API send time as the definitive timestamp when the target session ceased.
 
-### 9.3. Cleanup có thể cần nhiều lớp
+### 9.3. Cleanup may span multiple layers
 
-Có thể cần đóng kênh client, kênh tới đích, phiên liên quan và xử lý grant hoặc checkout theo policy.
+It may require closing client channels, target channels, related sessions, and handling grants or checkouts per policy.
 
-Idle timeout của một phiên không mặc định rotation mọi credential hoặc thu hồi toàn bộ quyền của tài khoản. Nếu có yêu cầu này, cần tác vụ và bằng chứng riêng.
+Idle timeout of one session does not by default rotate all credentials or revoke all account privileges. If required, separate tasks and evidence are needed.
 
-## 10. Mở lại hoặc tiếp tục phiên sau timeout
+## 10. Reopening or resuming sessions after timeout
 
-### 10.1. Không để reconnect tự cấp lại quyền
+### 10.1. Do not let reconnect re-grant privileges automatically
 
-Một client kết nối lại có thể mang session ID, cookie hoặc token từ trước. Những dữ liệu đó không tự chứng minh chủ thể vẫn đủ điều kiện.
+A reconnecting client may present a prior session ID, cookie, or token. Those artifacts do not prove the subject still meets conditions.
 
-Cần kiểm tra trạng thái phiên, deadline, danh tính, quyền hiện tại và điều kiện truy cập. Phiên đã hết hạn không được tự trở lại ACTIVE chỉ vì network phục hồi.
+Verify session state, deadlines, identity, current privileges, and access conditions. An expired session must never automatically return to `ACTIVE` simply because the network recovered.
 
-### 10.2. Xác thực lại và ủy quyền lại
+### 10.2. Re-authentication and re-authorization
 
-Luồng resume có thể cần:
+A resume flow may require:
 
-- Xác minh danh tính theo mức yêu cầu.
-- Kiểm tra tài khoản còn hoạt động.
-- Kiểm tra role, target và quyết định phê duyệt.
-- Kiểm tra thời hạn tuyệt đối hoặc grant liên quan.
-- Kiểm tra điều kiện thiết bị hoặc đường truy cập nếu policy yêu cầu.
-- Ghi sự kiện resume và phiên bản policy.
+- Identity verification at the required assurance level.
+- Checking the user account remains active.
+- Checking role, target, and approval decisions.
+- Checking absolute deadlines or related grants.
+- Checking device or access path conditions if policy requires.
+- Logging the resume event and policy version.
 
-Không suy ra từ việc xác thực lại thành công rằng mọi quyền cũ đều còn hợp lệ.
+Do not infer from successful re-authentication that all prior privileges remain valid.
 
-### 10.3. Khôi phục cùng phiên hay mở phiên mới
+### 10.3. Resuming the same session vs opening a new one
 
-Một nền tảng có thể hỗ trợ tiếp tục một phiên còn tồn tại; nền tảng khác yêu cầu kết nối mới.
+One platform may support resuming an existing session; another requires a new connection.
 
-Cần chỉ ra điều gì xảy ra với trạng thái đích, bản ghi phiên, credential và giới hạn thời gian. Không tự đặt lại tuổi phiên về không nếu điều đó làm vượt giới hạn tuyệt đối đã được phê duyệt.
+Specify what happens to target state, session recordings, credentials, and time limits. Never reset session age to zero if doing so breaches approved absolute limits.
 
-### 10.4. Tách bước xác nhận khỏi kênh điều khiển đích
+### 10.4. Separate confirmation steps from the target control channel
 
-Nếu phiên đang bị khóa, các thao tác trong luồng resume không nên bị chuyển nhầm thành lệnh hoặc input tới đích.
+While locked, actions within the resume flow must not mistakenly forward as commands or input to the target.
 
-Chỉ mở lại tương tác sau khi các điều kiện đã đạt. Bằng chứng cần cho biết ai mở lại, theo policy nào và trong giới hạn nào.
+Re-enable interaction only after conditions are met. Evidence must show who resumed it, under which policy, and within what bounds.
 
-## 11. Tác vụ dài, output liên tục và người dùng đọc màn hình
+## 11. Long tasks, continuous output, and users reading screens
 
-### 11.1. Không có input chưa chắc không có công việc
+### 11.1. No input does not always mean no work
 
-Một quản trị viên có thể chờ truy vấn, theo dõi log hoặc đọc tài liệu trong khi phiên mở. Một tác vụ có thể liên tục xuất dữ liệu mà không cần thêm input.
+An administrator may wait on a query, tail logs, or read documentation while a session is open. A task may continuously emit output without further input.
 
-Nếu policy dựa vào input, những tình huống đó vẫn có thể chạm idle deadline. Đây là hành vi cần được dự đoán và truyền đạt, không phải lỗi có thể giải quyết bằng tự động tắt timeout.
+If policy is input-based, those situations can still hit the idle deadline. This is expected behavior to anticipate and communicate, not a bug to fix by turning off timeouts automatically.
 
-### 11.2. Output không mặc định là bằng chứng hiện diện
+### 11.2. Output is not by default proof of presence
 
-Nếu mọi output đều đặt lại timer, một tiến trình nền có thể giữ phiên tồn tại rất lâu dù không còn người giám sát.
+If every output resets the timer, a background process can keep a session alive for a very long time without supervision.
 
-Policy cần chọn ngữ nghĩa phù hợp. Không đổi từ input-based sang any-traffic chỉ để tránh một tình huống mà chưa đánh giá ảnh hưởng.
+Policy must select appropriate semantics. Do not switch from input-based to any-traffic solely to avoid one case without assessing impact.
 
-### 11.3. Kết thúc kết nối không bảo đảm dừng tác vụ
+### 11.3. Closing connections does not guarantee stopping tasks
 
-Tác vụ có thể tiếp tục tại đích sau khi client hoặc gateway ngắt. Hành vi phụ thuộc cơ chế chạy và nền tảng.
+Tasks may continue on the target after the client or gateway disconnects. Behavior depends on execution mechanism and platform.
 
-Cần phân biệt mục tiêu chặn sử dụng phiên với mục tiêu hủy một công việc. Nếu cần hủy công việc, phải có cơ chế, thẩm quyền và bằng chứng tương ứng.
+Distinguish the goal of blocking session usage from canceling a job. If job cancellation is needed, a corresponding mechanism, authority, and evidence are required.
 
-Không báo một truy vấn, tiến trình hoặc job đã bị dừng chỉ từ log đóng socket.
+Never report a query, process, or job stopped based solely on a socket-close log.
 
-### 11.4. Thiết kế đường cho tác vụ không tương tác
+### 11.4. Designing paths for non-interactive tasks
 
-Công việc tự động hóa dài hạn có thể phù hợp hơn với một workload có danh tính riêng, quyền theo tác vụ, vòng đời và giám sát được quản lý.
+Long-running automation may fit better as a workload with its own identity, task-scoped permissions, lifecycle, and managed monitoring.
 
-Không dùng một phiên quản trị mở liên tục như danh tính dịch vụ ngầm. Ngược lại, không áp dụng máy móc quy tắc bàn phím/chuột cho mọi connection pool của ứng dụng.
+Do not use a continuously open admin session as a covert service identity. Conversely, do not mechanically apply keyboard/mouse rules to every application connection pool.
 
-Nếu có ngoại lệ cho một loại công việc, cần phạm vi, owner, thời hạn và điều kiện kết thúc rõ.
+If an exception exists for a task type, specify clear scope, owner, duration, and termination conditions.
 
-## 12. Nhiều gateway, failover và khởi động lại
+## 12. Multiple gateways, failover, and restarts
 
-### 12.1. Trạng thái phiên cần có nguồn có thẩm quyền
+### 12.1. Session state needs an authoritative source
 
-Khi nhiều instance có thể xử lý phiên, cần xác định ai sở hữu trạng thái, ai cập nhật last_activity và ai có quyền áp dụng timeout.
+When multiple instances can handle a session, define who owns state, who updates `last_activity`, and who holds authority to enforce timeouts.
 
-Một timer chỉ nằm trong bộ nhớ một instance có thể bị mất khi tiến trình dừng. Nhiều instance cũng có thể gửi thao tác kết thúc trùng nếu không phối hợp.
+A timer living only in one instance's memory can be lost when the process stops. Multiple instances may also issue duplicate termination actions without coordination.
 
-Cơ chế phối hợp cần phù hợp kiến trúc và phạm vi thực thi.
+Coordination mechanisms must fit the architecture and enforcement scope.
 
-### 12.2. Không tính heartbeat thành activity của người dùng
+### 12.2. Do not count heartbeats as user activity
 
-Heartbeat có thể cần để biết gateway còn sống hoặc còn giữ quyền xử lý phiên. Nó không tự chứng minh chủ thể có tương tác.
+Heartbeats may be needed to know a gateway is alive or holds session ownership. They do not prove subject interaction.
 
-Nếu hệ thống liên tục cập nhật last_activity từ heartbeat, idle timeout có thể không bao giờ tới dù phiên bị bỏ quên.
+If the system continuously updates `last_activity` from heartbeats, idle timeout may never trigger even on abandoned sessions.
 
-Cần tách liveness của thành phần khỏi activity của phiên.
+Separate component liveness from session activity.
 
-### 12.3. Giữ deadline qua failover
+### 12.3. Preserving deadlines across failover
 
-Gateway mới cần khôi phục hoặc xác định được trạng thái thời gian theo cơ chế tin cậy. Không tự bắt đầu một cửa sổ idle mới chỉ vì instance vừa nhận phiên.
+The new gateway must recover or determine timing state via a trusted mechanism. Never start a fresh idle window solely because an instance just picked up the session.
 
-Không thể sao chép một mốc monotonic cục bộ sang máy khác rồi giả định có cùng ý nghĩa. Thiết kế có thể cần thời điểm bền vững, trạng thái tham chiếu và quy tắc xử lý sai lệch hoặc downtime.
+Local monotonic timestamps cannot be copied to another machine and assumed to share meaning. Designs may require durable timestamps, reference state, and rules for skew or downtime.
 
-Nếu không đủ bằng chứng để tiếp tục, cần hành vi hạn chế hoặc yêu cầu xác minh lại theo policy, thay vì mặc định làm mới phiên.
+If evidence is insufficient to continue, apply restricted behavior or require re-verification per policy rather than refreshing the session by default.
 
-### 12.4. Timer cũ và activity mới
+### 12.4. Stale timers and new activity
 
-Một tác vụ timeout được xếp hàng trước đó có thể chạy sau khi input hợp lệ đã làm mới deadline.
+A previously queued timeout task may execute after valid input already refreshed the deadline.
 
-Trước khi kết thúc, phải kiểm tra trạng thái và generation hiện tại. Không kết thúc chỉ dựa trên một deadline cũ trong thông điệp.
+Before terminating, check current state and generation. Never terminate solely from a stale deadline inside a message.
 
-Ngược lại, một instance cũ không nên tiếp tục nhận input sau khi quyền xử lý của nó đã hết hiệu lực. Các giới hạn phối hợp phải được thực thi tại điểm liên quan, không chỉ ghi trong metadata.
+Conversely, an old instance should stop accepting input once its processing lease expires. Coordination bounds must be enforced at relevant points, not merely recorded in metadata.
 
-## 13. Policy minh họa và giả mã điều phối
+## 13. Illustrative policy and orchestration pseudocode
 
-Các cấu trúc sau là mô hình logic, không phải cú pháp của một sản phẩm cụ thể.
+The following structures are logical models, not syntax of a specific product.
 
 ### 13.1. Policy
 
@@ -454,9 +454,9 @@ session_timeout_policy:
     policy_reference: reauthenticate-and-reauthorize
 ~~~
 
-Các giá trị 10 phút, một phút và 30 phút chỉ phục vụ ví dụ. Trường policy không tự tạo ra khả năng chặn input hoặc kết thúc phiên nếu nền tảng không hỗ trợ.
+The values 10 minutes, one minute, and 30 minutes are illustrative only. Policy fields do not create input-blocking or session-termination capabilities if the platform lacks support.
 
-### 13.2. Xử lý input
+### 13.2. Handling input
 
 ~~~text
 on_input_event(session_id, event):
@@ -480,9 +480,9 @@ on_input_event(session_id, event):
     relay_only_permitted_interaction(event)
 ~~~
 
-Giả mã yêu cầu cơ chế phối hợp đủ để xử lý trạng thái đồng thời. Một lần đọc rồi ghi không có điều kiện không tự bảo đảm đúng trong nhiều instance.
+The pseudocode requires sufficient coordination to handle concurrent state. An unconditional read-then-write does not ensure correctness across multiple instances.
 
-### 13.3. Xử lý deadline
+### 13.3. Handling deadlines
 
 ~~~text
 on_timeout_candidate(session_id, observed_generation):
@@ -501,58 +501,58 @@ on_timeout_candidate(session_id, observed_generation):
     record_each_result_and_pending_scope()
 ~~~
 
-Thao tác nguyên tử trong sổ trạng thái không làm mọi hành động tới đích trở thành một giao dịch nguyên tử. Kết quả tại gateway và tại đích vẫn cần được theo dõi riêng.
+Atomic operations in the state ledger do not make all actions to the target an atomic transaction. Outcomes at the gateway and target still require separate tracking.
 
-## 14. Thay đổi policy và xử lý lỗi vận hành
+## 14. Policy changes and operational error handling
 
-### 14.1. Policy mới có áp dụng phiên đang mở không?
+### 14.1. Does a new policy apply to open sessions?
 
-Cần quy định phiên dùng snapshot policy lúc mở hay nhận cập nhật trong quá trình hoạt động.
+Specify whether sessions use an opening-time policy snapshot or receive updates mid-flight.
 
-Nếu rút ngắn timeout cho phiên đang mở, phải biết deadline được tính lại thế nào. Nếu kéo dài, không được tự vượt cửa sổ phê duyệt hoặc giới hạn quyền khác.
+If shortening timeouts for open sessions, know how deadlines are recalculated. If lengthening, never automatically exceed approval windows or other privilege limits.
 
-Ghi policy version, thời điểm áp dụng và ảnh hưởng. Không thay cấu hình rồi để các instance tự diễn giải khác nhau.
+Record policy version, effective timestamp, and impact. Never change config and let instances interpret it differently.
 
-### 14.2. Không quan sát được activity
+### 14.2. Unobservable activity
 
-Mất telemetry hoặc kênh input không đồng nghĩa chắc chắn người dùng đã idle, nhưng cũng không chứng minh họ đang hoạt động.
+Loss of telemetry or input channels neither proves the user is idle nor proves they are active.
 
-Cần chính sách cho dữ liệu thiếu và khả năng tiếp tục trong giới hạn. Không tự đặt last_activity bằng thời điểm hiện tại mỗi lần có lỗi quan sát.
+Define policy for missing data and bounded continuation. Never blindly set `last_activity` to the current time whenever observation fails.
 
-### 14.3. Không thực thi được hành động tại đích
+### 14.3. Target action fails to execute
 
-Có thể gateway đã chặn input nhưng không gọi được cơ chế logoff hoặc đóng phiên đích.
+The gateway may have blocked input while failing to call logoff or close the target session.
 
-Giữ trạng thái xử lý còn tồn tại, retry theo giới hạn và chuyển cấp theo phạm vi. Không báo hoàn tất kết thúc chỉ vì tác vụ đã được đưa vào hàng đợi.
+Preserve pending handling state, retry with bounds, and escalate per scope. Never mark termination complete merely because the task was queued.
 
-### 14.4. Nguồn trạng thái hoặc audit gặp lỗi
+### 14.4. State store or audit failures
 
-Cần xác định điều kiện cho phép tiếp tục tương tác, ghi bền vững và khả năng khôi phục tác vụ sau lỗi.
+Define conditions permitting continued interaction, durable logging, and post-failure task recovery.
 
-Không cho mọi phiên hoạt động vô thời hạn chỉ vì không truy cập được kho trạng thái. Hành vi phải được quyết định trước và phù hợp mức rủi ro.
+Do not let all sessions operate indefinitely just because the state store is unreachable. Behavior must be decided beforehand matching risk level.
 
-Đường khẩn cấp, nếu có, cần kiểm soát và vòng đời riêng; không phải một cờ bỏ idle timeout cho toàn bộ hạ tầng.
+Emergency paths, if any, require separate controls and lifecycles—not a global flag disabling idle timeout across all infrastructure.
 
-## 15. Audit và bằng chứng timeout
+## 15. Audit and timeout evidence
 
-### 15.1. Những sự kiện cần phân biệt
+### 15.1. Events to distinguish
 
-Có thể cần ghi theo khả năng hệ thống:
+Depending on system capabilities, log:
 
-- Phiên được mở, với chủ thể, target và policy version.
-- Mốc activity hợp lệ hoặc thông tin tổng hợp cần thiết.
-- Deadline và nguyên nhân thay đổi deadline.
-- Cảnh báo được tạo và tình trạng bàn giao theo khả năng.
-- Quyết định hết hạn.
-- Thời điểm chặn tương tác.
-- Yêu cầu ngắt hoặc kết thúc.
-- Kết quả tại gateway và xác nhận tại đích.
-- Resume, xác thực lại và quyết định quyền.
-- Lỗi, phần chưa xác minh và chuyển cấp.
+- Session opened, with subject, target, and policy version.
+- Valid activity timestamps or necessary summary info.
+- Deadlines and reasons for deadline changes.
+- Warnings generated and delivery status per capability.
+- Expiration decision.
+- Time interaction was blocked.
+- Disconnect or termination request.
+- Gateway outcome and target confirmation.
+- Resume, re-authentication, and authorization decision.
+- Errors, unverified parts, and escalations.
 
-Không phải mọi input đều cần được sao chép vào log timeout. Bằng chứng thời gian thường có thể dùng metadata về loại sự kiện, session và thời điểm.
+Not every input needs copying into timeout logs. Timing evidence can typically use metadata on event type, session, and timestamp.
 
-### 15.2. Sự kiện minh họa
+### 15.2. Illustrative event
 
 ~~~json
 {
@@ -571,239 +571,239 @@ Không phải mọi input đều cần được sao chép vào log timeout. Bằ
 }
 ~~~
 
-Đây là dữ liệu giả định. Bản ghi thực tế cần thời điểm có thể tương quan, nguồn ghi và phạm vi phù hợp.
+This is synthetic data. Real records need correlatable timestamps, emitter source, and appropriate scope.
 
-Sự kiện này chứng minh hệ thống đã ghi nhận áp dụng hết hạn và chặn input theo phạm vi. Nó chưa chứng minh target_termination_state đã hoàn tất.
+This event proves the system recorded expiry enforcement and blocked input within scope. It does not yet prove `target_termination_state` completed.
 
-### 15.3. Liên kết với request, grant và recording
+### 15.3. Linking with requests, grants, and recordings
 
-Một phiên đặc quyền có thể liên quan tới phê duyệt, checkout, credential version và recording.
+A privileged session may relate to approvals, checkouts, credential versions, and recordings.
 
-Cần giữ định danh để biết timeout đã ảnh hưởng phiên nào và những đối tượng vòng đời nào cần xử lý tiếp. Không tự gộp mọi phiên của cùng tài khoản thành một phiên duy nhất.
+Retain identifiers to know which sessions timeout affected and which lifecycle objects need follow-up. Do not merge all sessions of the same account into a single session.
 
-Recording tiếp tục ghi output không nên làm mới idle nếu policy loại trừ loại hoạt động đó. Hoạt động của hệ thống ghi hình cần được tách khỏi hoạt động của chủ thể.
+Recording continuing to capture output should not refresh idle if policy excludes that activity type. Capture system activity must stay separate from subject activity.
 
-### 15.4. Bảo vệ nội dung audit
+### 15.4. Protecting audit content
 
-Không ghi password, token hoặc raw input nhạy cảm vào sự kiện timeout chỉ để biết có activity.
+Do not log passwords, tokens, or sensitive raw input into timeout events solely to prove activity occurred.
 
-Log về phiên cũng có thể chứa tên tài khoản, đích hoặc thông tin hạ tầng nhạy cảm. Quyền xem, sửa, xuất và thời hạn lưu cần theo yêu cầu của tổ chức.
+Session logs can also contain account names, targets, or sensitive infrastructure info. Viewing, editing, export, and retention permissions must follow organizational requirements.
 
-Lịch sử không nên bị sửa để biến một hành động kết thúc lỗi thành thành công. Kết quả xử lý sau đó cần được ghi bằng sự kiện có thời điểm tương ứng.
+History should never be edited to turn a failed termination into a success. Subsequent resolution outcomes must be logged as separate timestamped events.
 
-## 16. Tình huống xuyên suốt: phiên chẩn đoán production
+## 16. End-to-end scenario: production diagnostic session
 
-### 16.1. Policy của tình huống
+### 16.1. Scenario policy
 
-Một quản trị viên mở phiên chẩn đoán qua gateway. Policy giả định:
+An administrator opens a diagnostic session through the gateway. Hypothetical policy:
 
-- Tính activity theo input tương tác hợp lệ của phiên.
-- Không tính transport keepalive và output từ đích.
-- Idle window là 10 phút.
-- Cảnh báo trước một phút.
-- Giới hạn tuyệt đối là 30 phút từ lúc mở.
-- Khi hết hạn, chặn input rồi thực hiện kết thúc theo phạm vi hỗ trợ.
-- Xác nhận tại đích được ghi riêng.
+- Counts activity by valid interactive session input.
+- Excludes transport keepalives and target output.
+- Idle window is 10 minutes.
+- Warning one minute prior.
+- Absolute limit is 30 minutes from open.
+- On expiry, blocks input and executes termination within supported scope.
+- Target confirmation is logged separately.
 
-Các mốc chỉ minh họa, không phải cấu hình chung cho mọi tổ chức.
+Milestones are illustrative only, not universal config for every organization.
 
-### 16.2. Dòng thời gian
+### 16.2. Timeline
 
-Các thời điểm trong bảng dùng cùng múi giờ của tình huống.
+Timestamps in the table share the scenario's timezone.
 
-| Mốc | Sự kiện | Deadline và ý nghĩa |
+| Milestone | Event | Deadline and meaning |
 |---|---|---|
-| 09:00 | Phiên bắt đầu | Idle ban đầu tới 09:10; giới hạn tuyệt đối 09:30 |
-| 09:03 | Input hợp lệ được chấp nhận | Idle deadline chuyển tới 09:13 |
-| Sau 09:03 | Kênh gửi keepalive định kỳ | Không đặt lại idle theo policy này |
-| Đến 09:11 | Tác vụ tiếp tục xuất output | Không tự chứng minh chủ thể đang tương tác |
-| 09:12 | Cảnh báo trước deadline hiện tại | Người dùng được thông báo nếu client nhận được |
-| 09:12:30 | Input hợp lệ mới được chấp nhận | Idle deadline chuyển tới 09:22:30 |
-| 09:21:30 | Cảnh báo cho deadline mới | Không tự gia hạn phiên |
-| 09:22:30 | Không có thêm activity hợp lệ | Hết hạn idle và chặn input theo policy |
-| Sau đó | Hành động kết thúc được thực thi | Ghi riêng kết quả gateway và đích |
+| 09:00 | Session starts | Initial idle until 09:10; absolute limit 09:30 |
+| 09:03 | Valid input accepted | Idle deadline shifts to 09:13 |
+| After 09:03 | Channel sends periodic keepalives | Does not reset idle under this policy |
+| Through 09:11 | Task continues emitting output | Does not prove subject is interacting |
+| 09:12 | Warning before current deadline | User notified if client receives it |
+| 09:12:30 | New valid input accepted | Idle deadline shifts to 09:22:30 |
+| 09:21:30 | Warning for new deadline | Does not auto-extend session |
+| 09:22:30 | No further valid activity | Idle expires and input blocked per policy |
+| Afterward | Termination action executed | Gateway and target outcomes logged separately |
 
-Nếu người dùng liên tục tương tác tới sau đó, giới hạn tuyệt đối 09:30 vẫn phải được xử lý. Activity không tự kéo dài mốc này.
+If the user keeps interacting continuously afterward, the 09:30 absolute limit must still be enforced. Activity does not extend that milestone.
 
-### 16.3. Input đến sau deadline
+### 16.3. Input arriving after the deadline
 
-Giả sử một input tới lúc 09:22:31. Theo mô hình ranh giới đã chọn, nó không được tự làm mới phiên.
+Suppose input arrives at 09:22:31. Under the chosen boundary model, it does not auto-refresh the session.
 
-Người dùng phải đi qua luồng được phép như xác thực và ủy quyền lại, hoặc mở phiên mới. Hệ thống không chỉ đặt last_activity=09:22:31 rồi tiếp tục.
+The user must go through an allowed flow such as re-authentication and re-authorization, or open a new session. The system does not simply set `last_activity=09:22:31` and continue.
 
-### 16.4. Trạng thái sau quyết định hết hạn
+### 16.4. State after expiration decision
 
-Giả sử gateway chặn input tại deadline nhưng nhận xác nhận kết thúc phiên đích vài giây sau.
+Suppose the gateway blocks input at the deadline but receives target session termination confirmation a few seconds later.
 
-Báo cáo cần giữ hai mốc riêng. Trong khoảng đó, có thể nói tương tác mới qua gateway đã bị chặn; chưa được nói phiên đích đã chấm dứt nếu chưa có bằng chứng.
+Reports must keep the two timestamps separate. In the interim, one can say new interaction via the gateway is blocked; one cannot yet say the target session ended without evidence.
 
-Nếu một tác vụ ở đích tiếp tục tồn tại, phải mô tả theo khả năng quan sát. Không suy ra mọi công việc đã dừng từ việc phiên tương tác kết thúc.
+If a target task continues persisting, describe it per observability. Do not infer all work stopped merely because the interactive session ended.
 
-### 16.5. Tình huống người dùng chỉ đọc màn hình
+### 16.5. User only reading screen
 
-Một người đang đọc output có thể không tạo input trong thời gian dài. Với policy này, phiên vẫn có thể hết hạn.
+Someone reading output may generate no input for a long stretch. Under this policy, the session can still expire.
 
-Cần cảnh báo và thiết kế công việc phù hợp. Không bổ sung script tạo input giả hoặc tính mọi output là activity như một cách né policy.
+Provide warnings and design workflows appropriately. Never add fake-input scripts or count all output as activity just to evade policy.
 
-Nếu nhu cầu thực tế đòi hỏi một đường khác, phải thay thiết kế hoặc ngoại lệ theo phạm vi được quản trị, không âm thầm vô hiệu hóa giới hạn.
+If real needs demand another path, change the design or use a governed exception, rather than silently disabling limits.
 
-## 17. Idle timeout trong ứng phó sự cố
+## 17. Idle timeout in incident response
 
-### 17.1. Không chờ idle khi có quyết định thu hồi
+### 17.1. Do not wait for idle when a revocation decision exists
 
-Nếu có bằng chứng tài khoản hoặc client bị xâm phạm, một chủ thể chủ động có thể tiếp tục gửi input và tránh idle timeout.
+If evidence shows an account or client is compromised, an active attacker can keep sending input and avoid idle timeout.
 
-Thu hồi trong tình huống đó cần hành động theo quyết định sự cố: chặn truy cập mới, chặn hoặc kết thúc phiên, xử lý credential và grant liên quan theo phạm vi.
+Revocation in that case requires action per incident decision: blocking new access, blocking or terminating sessions, and handling related credentials and grants per scope.
 
-Không chờ đủ idle window mới bắt đầu xử lý một phiên đã được xác định cần thu hồi.
+Do not wait a full idle window before acting on a session identified for revocation.
 
-### 17.2. Timeout là một tín hiệu, không tự chứng minh xâm nhập
+### 17.2. Timeout is a signal, not proof of compromise
 
-Nhiều phiên hết hạn có thể phản ánh công việc đọc output, vấn đề trải nghiệm hoặc cách policy nhận diện activity.
+Many expiring sessions may reflect reading output, UX friction, or how policy recognizes activity.
 
-Cần xem bối cảnh trước khi diễn giải. Không gọi mọi timeout là hành vi đáng ngờ hoặc mọi phiên không timeout là an toàn.
+Inspect context before interpreting. Never label every timeout suspicious or every non-timing-out session safe.
 
-### 17.3. Kiểm tra phần quyền còn tồn tại
+### 17.3. Checking remaining privileges
 
-Sau khi kết thúc phiên, có thể còn:
+After session termination, there may still be:
 
-- Credential đã được xuất.
-- Grant hoặc role thường trực.
-- Token khác còn hiệu lực.
-- Phiên ngoài gateway.
-- Tác vụ hoặc thay đổi bền vững ở đích.
+- Exported credentials.
+- Standing grants or roles.
+- Other valid tokens.
+- Out-of-gateway sessions.
+- Persistent tasks or changes on the target.
 
-Idle timeout chỉ xử lý phạm vi đã thiết kế. Những lớp khác cần quy trình và bằng chứng riêng nếu mục tiêu là thu hồi rộng hơn.
+Idle timeout handles only its designed scope. Other layers need separate procedures and evidence when broader revocation is the goal.
 
-### 17.4. Bảo toàn bằng chứng khi can thiệp
+### 17.4. Preserving evidence during intervention
 
-Cần biết chủ thể nào yêu cầu kết thúc, hệ thống đã chặn gì, kết quả tại đích và phần chưa xác minh.
+Know which actor requested termination, what the system blocked, the target outcome, and unverified portions.
 
-Không xóa session record để làm một phiên không còn xuất hiện trên dashboard. Điều đó có thể làm mất khả năng điều tra trong khi phiên hoặc tác vụ vẫn tồn tại.
+Never delete session records to make a session vanish from dashboards. Doing so can destroy investigative capability while sessions or tasks remain live.
 
-## 18. Các tình huống cần kiểm chứng
+## 18. Scenarios requiring verification
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to observe |
 |---|---|
-| Không có activity hợp lệ | Phiên đạt deadline và hành động đúng policy |
-| Chỉ có keepalive | Không đặt lại timer nếu policy loại trừ |
-| Output liên tục | Hành vi đúng định nghĩa activity đã chọn |
-| Polling dashboard | Không vô tình làm mới phiên đích |
-| Input trước deadline | Làm mới idle theo policy, giữ giới hạn tuyệt đối |
-| Input tại hoặc sau ranh giới hết hạn | Không tự khôi phục phiên trái quy tắc |
-| Timer cũ chạy sau activity mới | Đọc lại trạng thái, không kết thúc sai từ deadline cũ |
-| Cảnh báo không tới client | Thực thi deadline vẫn theo thiết kế |
-| Một người có nhiều phiên | Activity không giữ nhầm những phiên khác |
-| Client mất kết nối rồi nối lại | Không tự đặt lại deadline hoặc bỏ kiểm tra quyền |
-| Tài khoản mất quyền trước resume | Không tiếp tục chỉ nhờ cookie hoặc xác thực lại |
-| Gateway failover hoặc khởi động lại | Giữ đúng ngữ nghĩa thời gian và trạng thái |
-| Đồng hồ hoặc telemetry không tin cậy | Đi theo policy dữ liệu thiếu, không tự làm mới |
-| Hành động tại đích lỗi | Giữ pending, retry có giới hạn và bằng chứng |
-| Tác vụ dài vẫn chạy sau ngắt | Báo đúng phạm vi, không khẳng định đã hủy công việc |
-| Policy thay đổi khi phiên đang mở | Hành vi theo quy tắc đã thống nhất và có lịch sử |
+| No valid activity | Session hits deadline and acts per policy |
+| Keepalive only | Does not reset timer if policy excludes it |
+| Continuous output | Behavior matches chosen activity definition |
+| Dashboard polling | Does not accidentally refresh target sessions |
+| Input before deadline | Refreshes idle per policy, preserves absolute limit |
+| Input at or after expiry boundary | Does not auto-restore session violating rules |
+| Stale timer runs after new activity | Reloads state; does not falsely terminate on old deadline |
+| Warning fails to reach client | Deadline enforcement still follows design |
+| One person with multiple sessions | Activity does not mistakenly keep other sessions alive |
+| Client disconnects and reconnects | Does not reset deadlines or skip privilege checks |
+| Account loses rights before resume | Does not continue via cookies or re-auth alone |
+| Gateway failover or restart | Preserves timing semantics and state |
+| Untrusted clock or telemetry | Follows missing-data policy; does not auto-refresh |
+| Target action fails | Retains pending, bounded retries, and evidence |
+| Long task still runs post-disconnect | Reports accurate scope; does not claim job canceled |
+| Policy changes while session open | Behavior follows agreed rules with history |
 
-### 18.1. Quan sát ở đúng lớp
+### 18.1. Observe at the right layer
 
-Cần kiểm tra cả giao diện, gateway và điểm thực thi trong phạm vi. Một bộ đếm trên màn hình chạy đúng không chứng minh backend đang chặn input đúng lúc.
+Verify UI, gateway, and enforcement points within scope. An accurate screen countdown does not prove the backend blocks input on time.
 
-Một API báo nhận yêu cầu logoff cũng chưa chắc chứng minh phiên đã kết thúc. Phải hiểu ngữ nghĩa phản hồi.
+An API acknowledging a logoff request also does not guarantee the session ended. Understand response semantics.
 
-### 18.2. Kiểm chứng không gây ảnh hưởng ngoài kế hoạch
+### 18.2. Verify without unplanned impact
 
-Có thể chọn môi trường, tài khoản và tác vụ đại diện phù hợp. Không cần chạy một tác vụ production quan trọng rồi cắt phiên bất ngờ để chứng minh timeout.
+Select representative environments, accounts, and tasks. No need to run a critical production job and abruptly kill the session just to prove timeout.
 
-Mục tiêu là xác minh cơ chế thực tế, giới hạn và khả năng phục hồi trong phạm vi được phép.
+The goal is verifying actual mechanisms, limits, and recovery within authorized scope.
 
-### 18.3. Giữ rõ phần chưa kiểm tra
+### 18.3. Keep untested areas clear
 
-Nếu chưa diễn tập failover hoặc chưa có khả năng xác nhận tại một loại đích, báo giới hạn đó cùng owner và kế hoạch xử lý.
+If failover has not been rehearsed or target-side confirmation is unsupported for a target type, report that limitation along with owner and remediation plan.
 
-Không gộp NOT_TESTED hoặc UNKNOWN thành PASS trong báo cáo tổng.
+Never roll `NOT_TESTED` or `UNKNOWN` into `PASS` in summary reports.
 
-## 19. Chỉ số và quản lý policy lâu dài
+## 19. Metrics and long-term policy management
 
-### 19.1. Chỉ số có ý nghĩa
+### 19.1. Meaningful metrics
 
-Có thể theo dõi:
+Track:
 
-- Phiên có policy timeout rõ theo loại và môi trường.
-- Phiên hết hạn theo idle, giới hạn tuyệt đối hoặc nguyên nhân khác.
-- Độ trễ từ deadline tới chặn input.
-- Độ trễ từ quyết định kết thúc tới xác nhận ở từng lớp.
-- Hành động kết thúc còn pending hoặc không xác định.
-- Resume bị từ chối do hết quyền hoặc hết cửa sổ.
-- Trường hợp failover làm mất hoặc thay đổi deadline.
-- Ngoại lệ và thời gian tồn tại của ngoại lệ.
-- Sai lệch giữa định nghĩa activity và hành vi quan sát.
+- Sessions with explicit timeout policies by type and environment.
+- Sessions expiring due to idle, absolute limits, or other reasons.
+- Latency from deadline to input block.
+- Latency from termination decision to confirmation at each layer.
+- Termination actions still pending or unknown.
+- Resumes denied due to expired rights or windows.
+- Cases where failover lost or altered deadlines.
+- Exceptions and exception lifetimes.
+- Divergence between activity definitions and observed behavior.
 
-Không dùng số phiên bị đóng nhiều làm mục tiêu duy nhất. Một policy gây gián đoạn không cần thiết không tự chứng minh kiểm soát tốt hơn.
+Do not use high numbers of closed sessions as the sole target. An unnecessarily disruptive policy does not by itself prove better control.
 
-### 19.2. Mẫu số và phạm vi
+### 19.2. Denominator and scope
 
-Tỷ lệ áp dụng trong tập phiên đã quản lý không chứng minh mọi đường quản trị đều đi qua kiểm soát.
+Adoption rates within managed sessions do not prove all admin paths pass through controls.
 
-Cần biết còn API, console, tài khoản hoặc đường trực tiếp nào nằm ngoài gateway. Phạm vi đó phải có biện pháp và trách nhiệm phù hợp.
+Know which APIs, consoles, accounts, or direct paths remain outside the gateway. That scope needs appropriate measures and accountability.
 
-### 19.3. Bảo vệ quyền sửa policy
+### 19.3. Protecting policy modification permissions
 
-Một người đổi idle window, loại activity hoặc hành động khi hết hạn có thể kéo dài khả năng dùng đặc quyền.
+Someone changing the idle window, activity types, or expiry actions can extend privileged access usability.
 
-Cần kiểm soát và ghi lịch sử những thay đổi này như thay đổi có ảnh hưởng tới quyền. Đặc biệt, chuyển sang tính mọi heartbeat là activity có thể làm mất tác dụng của timeout mà không cần đặt thời gian thành vô hạn.
+Control and log history for such changes as privilege-impacting changes. In particular, switching to counting every heartbeat as activity can defeat timeout without setting duration to infinity.
 
-### 19.4. Rà soát khi thay đổi hệ thống
+### 19.4. Review when systems change
 
-Thay client, giao thức, gateway hoặc cơ chế HA có thể làm ngữ nghĩa input và thời gian khác đi.
+Changing clients, protocols, gateways, or HA mechanisms can alter input and timing semantics.
 
-Cần xác minh lại những giả định liên quan. Một bộ kiểm chứng cũ không tự chứng minh phiên bản triển khai mới vẫn hoạt động giống trước.
+Re-verify related assumptions. An old verification suite does not prove a new deployment behaves identically.
 
-## 20. Lỗi thường gặp và bài tập áp dụng
+## 20. Common mistakes and applied exercise
 
-### 20.1. Lỗi thường gặp
+### 20.1. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Chỉ có timer trên trình duyệt | Backend có thể tiếp tục nhận tương tác | Thực thi tại điểm có thẩm quyền |
-| Mọi lưu lượng đều là activity | Keepalive hoặc output giữ phiên mãi | Định nghĩa activity theo mục tiêu |
-| Tương tác ở dashboard làm mới mọi phiên | Phiên bị bỏ quên vẫn được giữ | Ràng buộc đúng session scope |
-| Đặt lại idle khi reconnect | Client có thể kéo dài phiên qua nối lại | Khôi phục deadline và đánh giá lại điều kiện |
-| Không có giới hạn tuyệt đối | Input liên tục duy trì phiên rất lâu | Quản lý cả thời gian tuyệt đối và thẩm quyền |
-| Cảnh báo được coi là thực thi | Phiên không bị chặn khi UI lỗi | Tách cảnh báo và hành động backend |
-| Đóng socket là coi đã logoff đích | Phiên hoặc tác vụ có thể còn | Xác minh tại lớp liên quan |
-| Timer cũ kết thúc phiên vừa hoạt động | Gián đoạn sai thời điểm | Kiểm tra trạng thái và generation hiện tại |
-| Heartbeat HA cập nhật last_activity | Idle không bao giờ tới | Tách liveness và activity |
-| Failover tự cấp cửa sổ mới | Vượt thời hạn đã định | Thiết kế trạng thái bền vững và thời gian |
-| Resume chỉ cần token cũ | Tiếp tục quyền không còn hợp lệ | Xác thực và ủy quyền theo điều kiện hiện tại |
-| Ghi raw keystroke vào log timeout | Lộ dữ liệu nhạy cảm | Ghi metadata cần thiết |
-| Tắt timeout vì có tác vụ dài | Tạo ngoại lệ thường trực | Thiết kế đường công việc và ngoại lệ có giới hạn |
-| Báo terminated khi mới gửi yêu cầu | Báo quá mức bằng chứng | Tách quyết định, yêu cầu và xác nhận |
-| Chờ idle để xử lý phiên đã bị thu hồi | Chủ thể có thể tiếp tục tương tác | Thực hiện thu hồi theo quyết định sự cố |
+| Browser-only timer | Backend can keep accepting interaction | Enforce at authoritative point |
+| All traffic counts as activity | Keepalives or output keep session forever | Define activity per objective |
+| Dashboard interaction refreshes all sessions | Abandoned sessions stay alive | Bind strictly to session scope |
+| Resetting idle on reconnect | Clients can extend sessions by reconnecting | Restore deadlines and re-evaluate conditions |
+| No absolute limit | Continuous input sustains sessions very long | Manage both absolute time and authority |
+| Warning treated as enforcement | Session unblocked when UI fails | Separate warnings from backend actions |
+| Closing socket treated as target logoff | Sessions or tasks may remain | Verify at relevant layers |
+| Stale timer kills newly active session | Untimely disruption | Check current state and generation |
+| HA heartbeat updates `last_activity` | Idle never triggers | Separate liveness and activity |
+| Failover grants fresh window | Exceeds defined time limits | Design durable state and timing |
+| Resume needing only old token | Continues invalid privileges | Authenticate and authorize under current conditions |
+| Logging raw keystrokes in timeout logs | Sensitive data exposure | Log necessary metadata |
+| Disabling timeout due to long tasks | Creates standing exceptions | Design task paths and bounded exceptions |
+| Reporting terminated on request send | Overstates evidence | Separate decision, request, and confirmation |
+| Waiting for idle on revoked session | Subject can keep interacting | Execute revocation per incident decision |
 
-### 20.2. Bài tập
+### 20.2. Exercise
 
-Một hệ thống PAM cấu hình idle timeout trên giao diện web. Dashboard polling mỗi khoảng ngắn cập nhật last_activity cho toàn bộ phiên của người dùng. Một phiên CLI đang xuất log liên tục. Khi trình duyệt đóng, gateway chỉ ngắt kênh tới client và báo session terminated. Sau failover, gateway mới đặt timer lại từ đầu.
+A PAM system configures idle timeout on the web UI. Dashboard polling at short intervals updates `last_activity` for all of the user's sessions. A CLI session continuously outputs logs. When the browser closes, the gateway only drops the client channel and reports session terminated. After failover, the new gateway starts the timer from scratch.
 
-Hãy phân tích:
+Analyze:
 
-1. Những lớp phiên nào đang bị gộp?
-2. Polling và output có nên làm mới timer theo mục tiêu xử lý phiên bị bỏ quên không?
-3. Báo session terminated đã đủ bằng chứng chưa?
-4. Vì sao failover có thể kéo dài truy cập?
-5. Cần ràng buộc activity và deadline như thế nào?
-6. Những tình huống nào cần kiểm chứng trước khi nghiệm thu?
+1. Which session layers are being conflated?
+2. Should UI polling and output refresh the timer given the goal of handling abandoned sessions?
+3. Is reporting session terminated sufficient evidence?
+4. Why can failover extend access?
+5. How should activity and deadlines be bound?
+6. Which scenarios need verification before acceptance?
 
-Hướng phân tích:
+Analysis guidance:
 
-- Phiên web, gateway, kết nối và phiên tại đích có vòng đời riêng.
-- Policy phải định nghĩa event hợp lệ; polling giao diện và output không tự chứng minh người dùng hiện diện.
-- Ngắt một kênh chưa chứng minh logoff đích hoặc dừng tác vụ.
-- Bắt đầu lại timer có thể cấp thêm thời gian ngoài policy.
-- Cần activity thuộc đúng phiên, nguồn thời gian có thẩm quyền, giới hạn tuyệt đối và trạng thái qua failover.
-- Cần kiểm chứng không activity, keepalive, output, ranh giới input, resume, nhiều phiên, lỗi kết thúc và failover.
+- Web, gateway, connection, and target sessions have separate lifecycles.
+- Policy must define valid events; UI polling and output do not prove user presence.
+- Dropping one channel does not prove target logoff or task stoppage.
+- Restarting timers can grant extra time outside policy.
+- Require session-scoped activity, authoritative time sources, absolute limits, and state preserved across failover.
+- Must verify no activity, keepalives, output, boundary input, resume, multiple sessions, termination failures, and failover.
 
-## 21. Các điểm cần nắm
+## 21. Key points to grasp
 
-Idle timeout là một cơ chế quản lý vòng đời phiên dựa trên loại hoạt động đã được định nghĩa. Nó chỉ có hiệu lực khi có điểm thực thi, deadline đáng tin cậy và hành động rõ ràng.
+Idle timeout is a session lifecycle control based on defined activity types. It is effective only with an enforcement point, trusted deadlines, and clear actions.
 
-Activity, keepalive, liveness và output là những khái niệm khác nhau. Hết hạn policy, chặn input, ngắt kết nối và kết thúc phiên tại đích cũng là những kết quả khác nhau.
+Activity, keepalive, liveness, and output are distinct concepts. Policy expiry, input blocking, disconnection, and target session termination are also distinct outcomes.
 
-Khi đánh giá một thiết kế, hãy theo phiên từ lúc mở, qua hoạt động, cảnh báo, deadline, resume hoặc kết thúc. Mỗi bước cần có phạm vi, trách nhiệm và bằng chứng tương ứng; không suy rộng từ một lớp sang toàn bộ hệ thống.
+When evaluating a design, follow the session from open through activity, warnings, deadlines, resume, or termination. Each step requires corresponding scope, accountability, and evidence; never extrapolate from one layer to the entire system.

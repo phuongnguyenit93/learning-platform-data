@@ -1,43 +1,43 @@
 # ACL
 
-## 1. ACL biểu diễn quyền theo từng tài nguyên
+## 1. An ACL represents permissions per resource
 
-**ACL — Access Control List**, hay danh sách kiểm soát truy cập, là cơ chế gắn với một tài nguyên để mô tả những chủ thể nào được thực hiện những quyền truy cập nào trên tài nguyên đó. NIST định nghĩa ACL theo hướng liệt kê các thực thể hệ thống được phép truy cập tài nguyên cùng những chế độ truy cập được cấp. [NIST, access control list](https://csrc.nist.gov/glossary/term/access_control_list)
+**ACL — Access Control List** is a mechanism attached to a resource to describe which principals may perform which access rights on that resource. NIST defines an ACL as a list of system entities permitted to access a resource together with the granted access modes. [NIST, access control list](https://csrc.nist.gov/glossary/term/access_control_list)
 
-Ví dụ, một tài liệu có thể cho An đọc, cho nhóm Kế toán cập nhật nội dung và cho Chi quản lý chia sẻ. Danh sách đó thuộc về tài liệu cụ thể, không phải một quyền tổng quát trên mọi tài liệu trong ứng dụng.
+For example, a document might allow An to read, allow the Accounting group to update content, and allow Chi to manage sharing. That list belongs to the specific document, not as a blanket permission across every document in the application.
 
 ```text
-Tài nguyên: document:d-104
+Resource: document:d-104
 
 user:an          → read
 group:accounting → read, update_content
 user:chi         → read, update_content, manage_acl, delete
 ```
 
-ACL thường xuất hiện trong hệ điều hành, hệ thống tệp, kho lưu trữ và ứng dụng cộng tác. Tuy nhiên, cùng gọi là ACL không có nghĩa chúng dùng chung thuật toán đánh giá, cùng quy tắc kế thừa hoặc cùng cách kết hợp allow và deny.
+ACLs commonly appear in operating systems, file systems, storage repositories, and collaboration applications. However, calling them ACLs does not mean they share the same evaluation algorithm, inheritance rules, or way of combining allow and deny entries.
 
-Trong nền tảng IAM, ACL trả lời một phần của câu hỏi phân quyền: “Danh tính này có quyền thực hiện hành động này trên tài nguyên này hay không?”. Nó cần kết hợp với danh tính đã được xác thực, trạng thái tài khoản, phạm vi tenant và những ràng buộc tổ chức của hệ thống.
+In an IAM platform, an ACL answers one part of the authorization question: “Does this identity have permission to perform this action on this resource?”. It must be combined with the authenticated identity, account status, tenant scope, and organizational constraints of the system.
 
-Đăng nhập thành công chỉ xác lập ngữ cảnh danh tính được chấp nhận. Nó không tự thêm người dùng vào ACL của mọi tài nguyên.
+A successful login only establishes an accepted identity context. It does not automatically add the user to the ACL of every resource.
 
-## 2. Một ACL gồm những gì?
+## 2. What does an ACL contain?
 
-Một mục trong ACL thường được gọi là **ACE — Access Control Entry**. Hình thức cụ thể tùy nền tảng, nhưng khi đọc một ACE cần xác định ít nhất chủ thể, tập quyền và tài nguyên mà mục đó áp dụng.
+An entry in an ACL is commonly called an **ACE — Access Control Entry**. The concrete representation varies by platform, but when reading an ACE you must identify at least the principal, the permission set, and the resource to which the entry applies.
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 |---|---|---|
-| Resource | Đang bảo vệ đối tượng nào? | `document:d-104` |
-| Principal hoặc trustee | Quyền áp dụng cho danh tính hay tập danh tính nào? | `user:an`, `group:accounting` |
-| Permission hoặc access right | Chủ thể được thực hiện hành động gì? | `read`, `update_content` |
-| Effect, nếu hệ thống hỗ trợ | Mục này cho phép hay từ chối? | `ALLOW`, `DENY` |
-| Scope, nếu có | Áp dụng cho chính đối tượng hay các đối tượng con nào? | Chỉ tài liệu hiện tại |
-| Nguồn và metadata quản trị | Mục này đến từ đâu, ai thay đổi, phiên bản nào? | Grant trực tiếp, revision 17 |
+| Resource | Which object is being protected? | `document:d-104` |
+| Principal or trustee | Which identity or set of identities does the permission apply to? | `user:an`, `group:accounting` |
+| Permission or access right | What actions is the principal allowed to perform? | `read`, `update_content` |
+| Effect, if supported by the system | Does this entry allow or deny? | `ALLOW`, `DENY` |
+| Scope, if present | Does it apply only to the current object or to which child objects? | Current document only |
+| Source and administrative metadata | Where did this entry come from, who changed it, and which revision? | Direct grant, revision 17 |
 
-Không phải mọi ACL đều có field effect riêng. Một ACL chỉ ghi các quyền được cấp có thể từ chối ngầm khi không tìm thấy quyền phù hợp. Không nên thêm một field `deny` vào cấu trúc dữ liệu rồi xem như đã có đầy đủ ngữ nghĩa xử lý xung đột.
+Not every ACL has an explicit effect field. An allow-only ACL can deny implicitly when no matching permission is found. You should not simply add a `deny` field to a data structure and assume you have complete conflict-resolution semantics.
 
-### 2.1. Principal cần có định danh ổn định
+### 2.1. A principal needs a stable identifier
 
-Principal có thể là người dùng, nhóm hoặc workload, tùy khả năng của hệ thống. Với ứng dụng có nhiều loại principal, nên phân biệt kiểu và ID:
+A principal can be a user, a group, or a workload, depending on system capabilities. For applications with multiple principal types, type and ID should be distinguished:
 
 ```text
 USER:user-42
@@ -45,57 +45,57 @@ GROUP:accounting-7
 WORKLOAD:report-exporter
 ```
 
-Chỉ lưu một chuỗi `42` mà không có namespace có thể khiến user và group cùng ID bị nhầm. Tương tự, dùng tên hiển thị hoặc email làm định danh quyền có thể gây lỗi khi đổi tên hoặc tái cấp email cho người khác.
+Storing only a string `42` without a namespace can cause a user and a group with the same ID to collide. Similarly, using a display name or email as a permission identifier can cause errors when a name changes or an email is reassigned to someone else.
 
-Nếu IAM nhận danh tính từ nhiều nhà phát hành, cần ánh xạ danh tính bên ngoài vào principal nội bộ theo quy tắc rõ ràng. Hai token từ hai issuer có cùng chuỗi subject không nhất thiết đại diện cùng một người.
+If IAM accepts identities from multiple issuers, external identities must be mapped to internal principals according to explicit rules. Two tokens from two different issuers with the same subject string do not necessarily represent the same person.
 
-ACL không tự xác thực danh tính. Backend phải xác định principal từ ngữ cảnh xác thực đã kiểm tra, không lấy `userId` trong body do client điều khiển để thực hiện kiểm tra quyền.
+An ACL does not authenticate identities itself. The backend must determine the principal from a verified authentication context, not by taking a client-controlled `userId` from the request body to perform permission checks.
 
-### 2.2. Permission cần bám hành động nghiệp vụ
+### 2.2. Permissions must align with business actions
 
-Với một tài liệu, các hành động có thể được tách như sau:
+For a document, actions might be split as follows:
 
 ```text
-read_metadata      Xem metadata được phép công bố
-read               Đọc nội dung
-update_content     Thay đổi nội dung
-delete             Xóa tài liệu
-manage_acl         Quản lý grant trong giới hạn được phép
-transfer_owner     Chuyển ownership
-export             Tạo hoặc tải bản xuất theo hợp đồng sản phẩm
+read_metadata      View publishable metadata
+read               Read content
+update_content     Modify content
+delete             Delete the document
+manage_acl         Manage grants within permitted limits
+transfer_owner     Transfer ownership
+export             Generate or download exports per product contract
 ```
 
-Đây là tập quyền minh họa. Một hệ thống có thể gộp hoặc tách khác đi, nhưng phải công bố ý nghĩa cụ thể.
+This is an illustrative permission set. A system may group or split actions differently, but must publish their concrete meaning.
 
-Không có quy luật phổ quát rằng `write` luôn bao gồm `read`, hoặc `read` luôn bao gồm quyền xuất hàng loạt. Nếu sản phẩm dùng vai trò “Editor” để bao gồm đọc và sửa, cần định nghĩa phép ánh xạ vai trò đó sang tập quyền.
+There is no universal rule that `write` always includes `read`, or that `read` always includes bulk export permission. If a product uses an “Editor” role to include both reading and editing, it must define the mapping from that role to the permission set.
 
-Quyền quản lý ACL cũng không nên được gộp ngầm vào cập nhật nội dung. Người sửa một bảng tính không nhất thiết được phép chia sẻ bảng tính cho toàn tổ chức.
+ACL management permission should also not be implicitly bundled into content updates. Someone who edits a spreadsheet is not necessarily permitted to share it with the entire organization.
 
-### 2.3. Owner không phải một kết luận tự động
+### 2.3. Owner is not an automatic conclusion
 
-Owner của tài nguyên có thể được cấp quyền quản lý ACL theo quy tắc sản phẩm hoặc được nền tảng cấp một số quyền đặc biệt. Không được suy ra từ tên owner rằng người đó luôn vượt qua mọi kiểm soát.
+A resource owner may be granted ACL management permissions by product rules or granted certain special rights by the platform. You must not infer from the name “owner” that the person bypasses all controls.
 
-Trong ví dụ của bài, các quyền truy cập dữ liệu và quản lý ACL được ghi rõ. Những ràng buộc như tài khoản đang hoạt động và tenant hợp lệ vẫn được kiểm tra. Việc một người từng tạo tài liệu không cho phép họ bỏ qua trạng thái tài khoản bị đình chỉ.
+In the article’s example, data access permissions and ACL management permissions are explicitly recorded. Constraints such as an active account and a valid tenant are still checked. Having created a document does not allow a user to bypass a suspended account status.
 
-## 3. ACL là cách nhìn theo đối tượng của ma trận quyền
+## 3. An ACL is the object-oriented view of an access matrix
 
-Có thể hình dung quyền truy cập như một ma trận, trong đó hàng là tài nguyên và cột là chủ thể:
+Access permissions can be pictured as a matrix where rows are resources and columns are subjects:
 
-| Tài nguyên | An | Nhóm Kế toán | Chi |
+| Resource | An | Accounting Group | Chi |
 |---|---|---|---|
 | `document:d-104` | read | read, update_content | read, update_content, manage_acl, delete |
-| `document:d-105` | Không có grant | read | read |
-| `document:d-106` | read | Không có grant | Không có grant |
+| `document:d-105` | No grant | read | read |
+| `document:d-106` | read | No grant | No grant |
 
-ACL của `d-104` tương ứng cách nhìn một hàng: tài nguyên đó cấp quyền gì cho những principal nào.
+The ACL of `d-104` corresponds to viewing one row: which permissions that resource grants to which principals.
 
-Câu hỏi “Chi có quyền trên những tài nguyên nào?” lại đi theo hướng của một cột. Một hệ thống ACL có thể xây chỉ mục để trả lời, nhưng việc đọc ACL của một tài nguyên không tự cung cấp bức tranh đầy đủ về mọi quyền của Chi.
+The question “Which resources does Chi have permissions on?” follows the direction of a column. An ACL system can build an index to answer that, but reading a single resource’s ACL does not automatically provide the complete picture of all of Chi’s permissions.
 
-Cũng không đồng nhất chỉ mục quyền theo chủ thể với một capability token. Một token cấp quyền có những yêu cầu riêng về cấp phát, chuyển giao, thời hạn và thu hồi; đổi cách trình bày dữ liệu không tự tạo ra các đặc tính đó.
+Nor should a subject-indexed permission lookup be equated with a capability token. A capability token has its own requirements regarding issuance, delegation, lifetime, and revocation; changing how data is presented does not create those properties.
 
-### 3.1. ACL và nhóm người dùng
+### 3.1. ACLs and user groups
 
-Khi cấp quyền cho group, ACL không nhất thiết ghi từng thành viên group. Nó ghi principal của group; lúc đánh giá, hệ thống xác định người gọi có thuộc group đó theo nguồn membership được chấp nhận hay không.
+When granting permissions to a group, an ACL does not necessarily list every group member. It records the group principal; at evaluation time, the system determines whether the caller belongs to that group according to an accepted membership source.
 
 ```text
 ACL(document:d-104):
@@ -104,129 +104,129 @@ ACL(document:d-104):
 Membership:
     user:binh ∈ group:accounting
 
-Kết quả:
-    Bình có đường nhận read và update_content trên d-104.
+Result:
+    Binh has a path receiving read and update_content on d-104.
 ```
 
-Vì vậy, thay đổi membership có thể làm thay đổi quyền hiệu lực mà bản thân ACL của tài liệu không đổi.
+Therefore, membership changes can alter effective permissions without changing the document’s ACL itself.
 
-Nếu hỗ trợ group lồng nhau, phải định nghĩa cách giải membership hiệu lực, giới hạn độ sâu hoặc chu trình và độ mới của dữ liệu. Không tự tin tưởng danh sách group được người dùng gửi trong request.
+If nested groups are supported, the system must define how effective membership is resolved, depth or cycle limits, and data freshness. Never implicitly trust a group list sent by the user in the request.
 
-## 4. Mô hình minh họa: ACL chỉ cấp quyền
+## 4. Illustrative model: allow-only ACL
 
-Để không trộn ngữ nghĩa của nhiều nền tảng, phần ví dụ ứng dụng trong bài chọn một hợp đồng đơn giản:
+To avoid mixing the semantics of multiple platforms, the application example in this article chooses a simple contract:
 
-- ACL chỉ chứa grant cho phép; không có ACE deny.
-- Không có wildcard public và không có kế thừa từ tài nguyên cha.
-- Người dùng nhận quyền từ principal của chính mình và các group hiệu lực đã được xác minh.
-- Các quyền từ những ACE phù hợp được hợp lại.
-- Một hành động chỉ được thực hiện khi quyền cần thiết được cấp và các ràng buộc ngoài ACL đều thỏa.
-- Không có grant phù hợp hoặc không lấy được dữ liệu quyết định đáng tin cậy thì không cấp quyền.
+- The ACL contains only allow grants; there are no deny ACEs.
+- There are no public wildcards and no inheritance from parent resources.
+- A user receives permissions from their own principal and from verified effective groups.
+- Permissions from matching ACEs are combined by union.
+- An action is permitted only when the required permissions are granted and all constraints outside the ACL are satisfied.
+- If there is no matching grant or reliable decision data cannot be retrieved, no permission is granted.
 
-Các quy tắc này chỉ áp dụng cho ví dụ. Không dùng thuật toán của ví dụ để thay thế thuật toán ACL của hệ điều hành.
+These rules apply only to this example. Do not use the example’s algorithm as a substitute for an operating system’s ACL algorithm.
 
-### 4.1. Dữ liệu của ví dụ
+### 4.1. Example data
 
 ```text
-Tenant của tài liệu: tenant-a
-Tài liệu:           document:d-104
-Trạng thái:         ACTIVE
+Document tenant:    tenant-a
+Document:           document:d-104
+Status:             ACTIVE
 ACL revision:       17
 
-An:                 user:an, không thuộc group:accounting
-Bình:               user:binh, thuộc group:accounting
-Chi:                user:chi, không thuộc group:accounting
-Dũng:               user:dung, không có grant phù hợp
+An:                 user:an, not in group:accounting
+Binh:               user:binh, in group:accounting
+Chi:                user:chi, not in group:accounting
+Dung:               user:dung, no matching grant
 ```
 
-ACL của tài liệu:
+Document ACL:
 
-| Principal | Các quyền được cấp |
+| Principal | Granted permissions |
 |---|---|
 | `user:an` | `read` |
 | `group:accounting` | `read`, `update_content` |
 | `user:chi` | `read`, `update_content`, `manage_acl`, `delete` |
 
-Các người dùng trong ví dụ đã được xác thực, đang hoạt động và đủ điều kiện sử dụng tenant-a. Khi một giả định đó thay đổi, không được chỉ dựa vào ACL để giữ kết quả cho phép.
+The users in the example are authenticated, active, and eligible to use `tenant-a`. When any of those assumptions change, the system must not rely solely on the ACL to preserve an allow result.
 
-### 4.2. Công thức quyền hiệu lực
+### 4.2. Effective permission formula
 
-Gọi `Subjects(u)` là tập principal phù hợp với người dùng u, gồm user của chính họ và các group hiệu lực. Với ACL chỉ cấp quyền:
+Let `Subjects(u)` be the set of principals matching user `u`, consisting of their own user principal and effective groups. With an allow-only ACL:
 
 ```text
 Granted(u, resource)
-    = hợp các tập permission của ACE
-      có principal thuộc Subjects(u)
+    = union of permission sets of ACEs
+      whose principal is in Subjects(u)
 
 Permit(u, action, resource)
     = ContextValid(u, resource)
       AND RequiredPermissions(action) ⊆ Granted(u, resource)
 ```
 
-Ký hiệu `⊆` yêu cầu toàn bộ các quyền cần thiết đều có trong tập được cấp. Nếu thao tác cần cả `read` và `export`, có mỗi `read` chưa đủ.
+The `⊆` symbol requires all necessary permissions to be present in the granted set. If an operation requires both `read` and `export`, having only `read` is insufficient.
 
-Đồng thời, nếu một thao tác có nhiều cách được phép theo nghiệp vụ, policy phải mô tả phép lựa chọn đó riêng. Không thay tùy tiện phép “cần tất cả” thành “có ít nhất một quyền”.
+Likewise, if an operation has multiple permitted paths according to business rules, the policy must describe that choice separately. Do not arbitrarily change “requires all” to “has at least one permission”.
 
-### 4.3. Từ chối mặc định
+### 4.3. Default deny
 
-Với hợp đồng trên, Dũng không có ACE phù hợp nên không được đọc tài liệu. Không cần một ACE deny riêng cho Dũng.
+Under the contract above, Dung has no matching ACE and therefore cannot read the document. No explicit deny ACE is needed for Dung.
 
-Khi ứng dụng thêm hành động mới, ví dụ `transfer_owner`, không ai được hưởng quyền đó chỉ vì họ đã có một hành động khác. Việc cấp quyền mới cần một lựa chọn được thể hiện trong policy hoặc dữ liệu.
+When the application adds a new action, such as `transfer_owner`, no one receives that permission merely because they already hold another action. Granting a new permission requires an explicit choice expressed in policy or data.
 
-OWASP khuyến nghị từ chối mặc định và kiểm tra quyền trên mọi request. Những nguyên tắc này giúp tránh việc một đường API mới hoặc một request không khớp quy tắc vô tình được phép. [OWASP, Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
+OWASP recommends default deny and checking permissions on every request. These principles help prevent a new API path or an unmatched request from being accidentally permitted. [OWASP, Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
 
-## 5. Một request được kiểm tra như thế nào?
+## 5. How is a request checked?
 
-Luồng khái niệm khi đọc tài liệu:
+Conceptual flow when reading a document:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant S as Document service / PEP
-    participant I as Nguồn danh tính và membership
-    participant A as Kho ACL
-    participant D as Kho tài liệu
+    participant I as Identity and membership source
+    participant A as ACL store
+    participant D as Document store
 
-    U->>S: Đọc document:d-104
-    S->>S: Xác minh ngữ cảnh xác thực và tenant
-    S->>I: Lấy trạng thái và principal hiệu lực
-    I-->>S: User, group và bằng chứng độ mới
-    S->>A: Lấy ACL của đúng tài nguyên
+    U->>S: Read document:d-104
+    S->>S: Verify authentication and tenant context
+    S->>I: Fetch status and effective principals
+    I-->>S: User, groups, and freshness evidence
+    S->>A: Fetch ACL for the exact resource
     A-->>S: ACL revision 17
-    S->>S: Đánh giá quyền read
-    alt Có quyền và ngữ cảnh hợp lệ
-        S->>D: Đọc đúng tài liệu đã đánh giá
-        D-->>S: Nội dung
-        S-->>U: Nội dung được phép
-    else Không đủ quyền hoặc dữ liệu quyết định lỗi
-        S-->>U: Chặn truy cập theo hợp đồng API
+    S->>S: Evaluate read permission
+    alt Permitted and valid context
+        S->>D: Read the exact evaluated document
+        D-->>S: Content
+        S-->>U: Permitted content
+    else Insufficient permission or decision data error
+        S-->>U: Block access per API contract
     end
 ```
 
-Việc lấy metadata tối thiểu để định danh tài nguyên có thể xảy ra trước khi hoàn tất quyết định. Metadata đó là dữ liệu nội bộ phục vụ kiểm tra; không có nghĩa được trả ngay cho người gọi.
+Fetching minimal metadata to identify the resource may occur before the decision is finalized. That metadata is internal data for verification; it does not mean it can immediately be returned to the caller.
 
-Một luồng đánh giá cần giữ riêng hai trường hợp: từ chối vì không có grant và không thể đánh giá do lỗi dữ liệu hoặc phụ thuộc. Cả hai đều không mở đường đọc trong ví dụ, nhưng cần dấu vết khác nhau để vận hành.
+An evaluation flow must keep two cases separate: denial due to no grant, and inability to evaluate due to data or dependency errors. Neither opens the read path in this example, but they require distinct operational traces.
 
-Lỗi đọc ACL không được đổi thành danh sách public mặc định. Membership chưa tải được không được xem là bằng chứng rằng người dùng đang có một group đặc quyền nào đó.
+An error reading the ACL must not fall back to a default public list. Unloaded membership must not be treated as proof that the user belongs to a privileged group.
 
-### 5.1. Truy vết vài kết quả
+### 5.1. Tracing a few outcomes
 
-| Request | Kết quả của ví dụ | Căn cứ |
+| Request | Example outcome | Basis |
 |---|---|---|
-| An đọc `d-104` | Cho phép | Grant read trực tiếp |
-| An sửa nội dung `d-104` | Từ chối | Không có update_content |
-| Bình sửa nội dung `d-104` | Cho phép | Membership group:accounting và grant của group |
-| Bình sửa ACL `d-104` | Từ chối | Grant của group không có manage_acl |
-| Chi xóa `d-104` | Có quyền delete ở tầng ACL | Vẫn cần kiểm tra điều kiện nghiệp vụ và trạng thái |
-| Dũng đọc `d-104` | Từ chối | Không có grant phù hợp |
+| An reads `d-104` | Allow | Direct `read` grant |
+| An edits content of `d-104` | Deny | Lacks `update_content` |
+| Binh edits content of `d-104` | Allow | `group:accounting` membership and group grant |
+| Binh edits ACL of `d-104` | Deny | Group grant does not include `manage_acl` |
+| Chi deletes `d-104` | Has `delete` permission at ACL layer | Still requires business condition and state checks |
+| Dung reads `d-104` | Deny | No matching grant |
 
-Những kết quả này giả định chỉ có dữ kiện đã nêu, không có đường cấp quyền khác. Có quyền delete không tự bỏ qua quy tắc tài liệu đang bị giữ lại hoặc một quy trình phê duyệt bắt buộc.
+These results assume only the stated facts and no other grant paths. Holding `delete` permission does not bypass a document retention hold or a mandatory approval workflow.
 
-## 6. Ví dụ lõi đánh giá ACL chỉ cấp quyền bằng Java
+## 6. Java example of an allow-only ACL evaluation core
 
-Đoạn mã sau minh họa phép hợp quyền từ các ACE phù hợp. Nó chỉ là phần lõi của mô hình ứng dụng đã chọn, không phải thuật toán Windows DACL hay Linux ACL.
+The following code illustrates combining permissions from matching ACEs. It is only the core of the chosen application model, not the Windows DACL or Linux ACL algorithm.
 
-Trước khi gọi hàm, service phải kiểm tra danh tính, trạng thái tài khoản, tenant và tài nguyên. ACL phải thuộc đúng đối tượng đang được bảo vệ; tập principal phải đến từ nguồn đã được xác minh. Không đưa collection nhận trực tiếp từ request của người dùng vào hàm rồi coi kết quả là quyết định hoàn chỉnh.
+Before calling the function, the service must verify the identity, account status, tenant, and resource. The ACL must belong to the exact object being protected; the principal set must come from a verified source. Do not pass a collection received directly from a user request into the function and treat the output as a complete decision.
 
 ```java
 import java.util.EnumSet;
@@ -295,29 +295,29 @@ public final class AllowOnlyAcl {
 }
 ```
 
-Những điểm cần đọc đúng trong mã:
+Key points to read accurately in the code:
 
-- ACL rỗng là một danh sách hợp lệ và không cấp quyền.
-- `required` rỗng bị xem là đầu vào không hợp lệ, tránh một lỗi ánh xạ hành động làm phép kiểm tra tập rỗng tự cho phép.
-- Tất cả quyền cần thiết phải có trong tập được cấp.
-- Dữ liệu không hợp lệ tạo `INDETERMINATE`, không tạo quyền truy cập.
-- Kiểu principal tham gia so sánh; user và group cùng chuỗi ID không trùng nhau.
+- An empty ACL is a valid list and grants no permissions.
+- An empty `required` set is treated as invalid input, preventing an action-mapping bug from allowing an empty-set check to succeed automatically.
+- All required permissions must exist in the granted set.
+- Invalid data produces `INDETERMINATE`, not access.
+- Principal kind participates in equality; a user and a group with the same ID string do not collide.
 
-`record` không tự làm các collection bên trong bất biến. Lớp thu thập nên tạo snapshot không đổi sau khi kiểm tra dữ liệu, để collection không bị thay đổi giữa lúc đánh giá.
+A `record` does not automatically make nested collections immutable. The collecting layer should create immutable snapshots after validating inputs so collections cannot be mutated mid-evaluation.
 
-Hàm cũng không xác minh `verifiedSubjects` có đúng là principal của người gọi hay không. Tên tham số mô tả một điều kiện đầu vào bắt buộc; nó không phải bằng chứng rằng điều kiện đã được thực hiện.
+The function also does not verify whether `verifiedSubjects` truly belongs to the caller. The parameter name states a required precondition; it is not proof that the precondition was enforced.
 
-### 6.1. Nhiều quyền có thể đến từ nhiều ACE
+### 6.1. Multiple permissions can come from multiple ACEs
 
-Giả sử một hành động cần cả READ và EXPORT. Người dùng được READ trực tiếp, còn group họ thuộc có EXPORT trên cùng tài nguyên.
+Suppose an action requires both `READ` and `EXPORT`. A user receives `READ` directly, while their group holds `EXPORT` on the same resource.
 
-Trong mô hình chỉ cấp quyền của bài, phép hợp tạo đủ cả hai quyền nên tầng ACL cho phép. Nếu nghiệp vụ yêu cầu hai quyền phải đến từ cùng một grant hoặc một cơ chế phê duyệt riêng, hàm trên không thể hiện yêu cầu đó.
+In the article’s allow-only model, the union yields both permissions, so the ACL layer permits it. If business rules require both permissions to come from the same grant or a separate approval mechanism, the function above does not express that requirement.
 
-Do đó, phải xác định ý nghĩa phép kết hợp trước khi dùng một evaluator chung. Không chọn thuật toán chỉ vì nó cho kết quả mong muốn trên một vài ví dụ đơn giản.
+Therefore, you must define the meaning of combination before using a general evaluator. Do not choose an algorithm merely because it yields the expected answer on a few simple examples.
 
-## 7. Lưu dữ liệu ACL và gắn với đúng tài nguyên
+## 7. Storing ACL data and binding it to the exact resource
 
-Một cấu trúc lưu trữ minh họa có thể tách metadata ACL khỏi các grant:
+An illustrative storage structure can separate ACL metadata from grants:
 
 ```text
 resource_security
@@ -337,56 +337,56 @@ acl_grant
     granted_at
 ```
 
-Đây là mô tả khái niệm, không phải migration hay schema dùng chung cho mọi cơ sở dữ liệu.
+This is a conceptual description, not a migration or a schema for every database.
 
-Tổ hợp tenant, loại tài nguyên và ID giúp định danh phạm vi cần kiểm tra. Một grant trên `document:d-104` không được áp dụng cho một `folder:d-104` chỉ vì phần ID trùng nhau.
+The combination of tenant, resource type, and ID identifies the scope to check. A grant on `document:d-104` must not apply to a `folder:d-104` merely because the ID portion matches.
 
-Một dòng `acl_grant` ở đây biểu diễn một permission. Có thể lưu tập quyền trong một ACE thay vì một dòng cho mỗi quyền, nhưng phải giữ ngữ nghĩa cập nhật và đọc snapshot nhất quán.
+Each `acl_grant` row here represents a single permission. A set of permissions can be stored in one ACE instead of one row per permission, provided consistent update and snapshot-read semantics are preserved.
 
-`acl_revision` đại diện một phiên bản ACL của tài nguyên. Khi thay đổi tập grant, revision cần thay đổi cùng giao dịch phù hợp, để reader và writer có cách nhận biết dữ liệu đã đổi.
+`acl_revision` represents a version of the resource’s ACL. When the grant set changes, the revision must change within an appropriate transaction so readers and writers have a way to detect that data changed.
 
-### 7.1. Không dùng dữ liệu ACL làm nguồn xác thực
+### 7.1. Do not use ACL data as an authentication source
 
-Bản ghi ACL nói principal nào được cấp quyền. Nó không chứng minh principal đó còn là tài khoản hoạt động hoặc group còn tồn tại.
+An ACL record states which principal was granted permissions. It does not prove that the principal is still an active account or that the group still exists.
 
-Service cần phối hợp với quản lý vòng đời danh tính. Một grant trỏ đến user đã bị vô hiệu hóa không nên mở lại quyền chỉ vì dòng grant chưa được cleanup.
+The service must coordinate with identity lifecycle management. A grant pointing to a disabled user should not reopen access merely because the grant row has not been cleaned up.
 
-Khi xóa một tài nguyên, cần xác định cách xử lý ACL của nó. Nếu còn dữ liệu cũ rồi tái sử dụng ID cho một đối tượng mới, grant của đối tượng cũ có thể vô tình áp dụng cho đối tượng mới.
+When deleting a resource, define how its ACL is handled. If stale data remains and an ID is later reused for a new object, grants from the old object could unintentionally apply to the new object.
 
-### 7.2. Đọc một snapshot có ý nghĩa
+### 7.2. Reading a meaningful snapshot
 
-Nếu reader lấy một nửa grant trước lúc cập nhật và một nửa sau lúc cập nhật, nó có thể đánh giá một tập quyền chưa từng được phê duyệt như một trạng thái hoàn chỉnh.
+If a reader fetches half the grants before an update and half after an update, it might evaluate a permission set that was never approved as a complete state.
 
-Cần sử dụng cơ chế snapshot hoặc giao dịch phù hợp với kho dữ liệu. Nếu ACL nằm ở dịch vụ khác, hợp đồng trả về nên xác định tài nguyên và revision thực sự đã được đọc.
+Use snapshot or transaction mechanisms appropriate to the datastore. If the ACL resides in another service, the response contract should identify the resource and revision actually read.
 
-Không chỉ kiểm tra revision của ACL nếu trạng thái tài nguyên hoặc membership cũng có thể đổi kết quả. Mỗi nguồn dữ liệu ảnh hưởng quyết định cần một cách xử lý độ mới và cạnh tranh riêng.
+Do not check only the ACL revision if resource state or membership can also alter the outcome. Each data source influencing the decision needs its own freshness and concurrency handling.
 
-## 8. Quyền sửa ACL là một quyền quản trị
+## 8. Permission to modify an ACL is an administrative permission
 
-Một người có `manage_acl` đang được phép thay đổi ai có thể tiếp cận tài nguyên. Đây là thao tác nhạy cảm hơn việc đổi một trường văn bản thông thường.
+Someone with `manage_acl` is allowed to change who can reach a resource. This is more sensitive than editing an ordinary text field.
 
-Chỉ kiểm tra “actor có manage_acl” rồi chấp nhận mọi danh sách quyền client gửi là chưa đủ. Hệ thống cần giới hạn quyền mà actor có thể cấp, đối tượng nhận quyền và tài nguyên áp dụng.
+Checking only “actor has `manage_acl`” and accepting any permission list sent by the client is insufficient. The system must constrain which permissions the actor may grant, which recipients may receive them, and which resources they apply to.
 
-Trong thiết kế minh họa, một yêu cầu cấp quyền có thể phải thỏa:
+In the illustrative design, a grant request may have to satisfy:
 
 ```text
-actor đang có quyền quản lý ACL của đúng tài nguyên
-principal nhận quyền hợp lệ trong phạm vi cho phép
-permission được cấp nằm trong tập actor có thể ủy quyền
-grant không vượt ràng buộc tenant hoặc chính sách tổ chức
-phiên bản ACL chưa bị thay đổi bởi một thao tác cạnh tranh
-thay đổi được ghi cùng thông tin kiểm toán cần thiết
+actor holds ACL management permission on the exact resource
+recipient principal is valid within allowed scope
+granted permissions lie within the set the actor is authorized to delegate
+grant does not violate tenant boundaries or organizational policies
+ACL version has not been modified by a concurrent operation
+change is recorded with required audit metadata
 ```
 
-Tập quyền actor được sử dụng và tập quyền actor được ủy quyền là hai khái niệm khác nhau. Có DELETE không nhất thiết được cấp DELETE cho người khác; có MANAGE_ACL cũng có thể chỉ được cấp READ hoặc UPDATE_CONTENT trong phạm vi được giao.
+The permissions an actor can use and the permissions an actor can delegate are two different concepts. Having `DELETE` does not necessarily mean being allowed to grant `DELETE` to others; having `MANAGE_ACL` may still restrict the actor to granting only `READ` or `UPDATE_CONTENT` within an assigned scope.
 
-### 8.1. Tránh tự mở rộng quyền qua payload
+### 8.1. Prevent self-escalation via payload
 
-Xét một API cho editor sửa nội dung tài liệu. Nếu backend nhận một đối tượng document rồi ghi toàn bộ field, client có thể gửi thêm:
+Consider an API allowing an editor to update document content. If the backend accepts a document object and writes all fields, the client might add:
 
 ```json
 {
-  "title": "Báo cáo quý",
+  "title": "Quarterly Report",
   "content": "...",
   "acl": [
     {
@@ -397,138 +397,138 @@ Xét một API cho editor sửa nội dung tài liệu. Nếu backend nhận m�
 }
 ```
 
-Nếu cùng luồng đó cập nhật ACL mà không kiểm tra quyền quản trị riêng, quyền sửa nội dung đã trở thành quyền chia sẻ và nâng quyền.
+If that same flow updates the ACL without a separate administrative permission check, content-editing permission becomes sharing and privilege-escalation permission.
 
-Một thiết kế có thể tách endpoint cập nhật nội dung khỏi endpoint quản lý quyền, hoặc giữ chung endpoint nhưng kiểm tra từng thay đổi theo hành động tương ứng. Điều cốt lõi là trường ACL không được đi qua nhánh cập nhật dữ liệu thông thường.
+One design separates content-update endpoints from permission-management endpoints, or keeps a shared endpoint while validating each change against its corresponding action. The core rule is that the ACL field must not pass through a standard data-update path.
 
-### 8.2. Cập nhật cạnh tranh và quyền của actor
+### 8.2. Concurrent updates and actor authority
 
-Giả sử hai quản trị viên cùng đọc revision 17. Người thứ nhất thu hồi một grant và tạo revision 18; người thứ hai ghi thay toàn bộ ACL dựa trên bản 17, vô tình đưa grant đã thu hồi trở lại.
+Suppose two administrators both read revision 17. The first revokes a grant and creates revision 18; the second overwrites the entire ACL based on revision 17, accidentally restoring the revoked grant.
 
-Cập nhật có điều kiện theo revision có thể phát hiện việc ghi đè này. Khi có xung đột, cần tải lại, đánh giá lại quyền của actor và xây dựng thay đổi trên trạng thái phù hợp.
+Conditional updates based on revision can detect this overwrite. Upon conflict, reload, re-evaluate the actor’s permissions, and construct the change against the updated state.
 
-Kiểm tra manage_acl trước rồi chờ lâu mới ghi cũng tạo khoảng cách thời gian. Actor có thể đã bị thu hồi quyền quản trị trong khoảng đó. Với yêu cầu nghiêm ngặt, việc xác nhận thẩm quyền và cập nhật ACL phải được phối hợp để không dựa vào quyền đã hết hiệu lực.
+Checking `manage_acl` early and waiting a long time before writing also introduces a time gap. The actor may have lost administrative permission in the meantime. Under strict requirements, authority verification and the ACL update must be coordinated so they do not rely on expired authority.
 
-Khi membership nằm ở hệ thống khác, một giao dịch trong cơ sở dữ liệu ACL không tự khóa membership. Thiết kế cần xác định mức nhất quán chấp nhận được thay vì giả định mọi nguồn đã nằm trong cùng giao dịch.
+When membership lives in another system, a transaction in the ACL database does not automatically lock membership. The design must define an acceptable consistency level rather than assuming all sources share one transaction.
 
-### 8.3. Chuyển ownership và mất người quản trị cuối cùng
+### 8.3. Ownership transfer and losing the last administrator
 
-Xóa grant quản trị cuối cùng có thể khiến tài nguyên không còn người quản lý hợp lệ. Một sản phẩm có thể chặn việc đó, chuyển ownership theo quy trình hoặc có cơ chế khôi phục được kiểm soát.
+Removing the last administrative grant can leave a resource with no valid manager. A product may block that action, transfer ownership through a defined workflow, or provide a controlled recovery mechanism.
 
-Cơ chế khôi phục không nên là một điều kiện “admin luôn được phép” ẩn trong mã mà không có phạm vi và dấu vết. Nếu có quyền quản trị đặc biệt hoặc break-glass, cần mô hình hóa và quản lý như quyền đặc biệt của hệ thống.
+The recovery mechanism should not be an undocumented “admin is always allowed” condition hidden in code without scope or audit trail. If special administrative or break-glass authority exists, model and govern it as an explicit system privilege.
 
-## 9. Kế thừa ACL cần một hợp đồng riêng
+## 9. ACL inheritance requires an explicit contract
 
-Ví dụ chính của bài không có kế thừa. Nếu thêm folder cha và document con, phải chọn cách quyền từ cha ảnh hưởng đến con.
+The main example in this article has no inheritance. If parent folders and child documents are added, you must choose how parent permissions affect children.
 
-Hai cách thiết kế khác nhau là:
+Two distinct design approaches are:
 
-| Cách thiết kế | Điều xảy ra khi ACL cha thay đổi |
+| Design approach | What happens when the parent ACL changes |
 |---|---|
-| Sao chép quyền khi tạo con | Bản sao ở con không tự đổi nếu không có quy trình đồng bộ |
-| Đánh giá quyền kế thừa từ cha | Quyền con phụ thuộc vào ACL cha theo cơ chế đánh giá và độ nhất quán đã định |
+| Copy permissions when creating the child | Copies on the child do not update automatically without a sync process |
+| Evaluate inherited permissions from the parent | Child permissions depend on the parent ACL per defined evaluation and consistency rules |
 
-Một bản sao ACL ban đầu không phải một liên kết kế thừa động. Nếu muốn đồng bộ, phải quản lý nguồn của từng entry và cách giải quyết khi entry trực tiếp trên con trùng với entry có nguồn từ cha.
+An initial ACL copy is not a dynamic inheritance link. If synchronization is desired, you must manage the source of each entry and how to resolve collisions when a direct entry on the child overlaps an entry sourced from the parent.
 
-Ví dụ, user được cấp READ trực tiếp trên document và cũng nhận READ từ folder. Khi xóa grant ở folder, quyền trực tiếp có thể vẫn còn. Nếu chỉ giữ một dòng tổng hợp rồi xóa dòng đó khi cha đổi, hệ thống có thể thu hồi nhầm quyền trực tiếp.
+For example, a user receives `READ` directly on a document and also inherits `READ` from a folder. When the folder grant is removed, the direct grant should remain. If only a single merged row is stored and deleted when the parent changes, the system may mistakenly revoke the direct permission.
 
-### 9.1. Dừng kế thừa, di chuyển và quyền ngoại lệ
+### 9.1. Breaking inheritance, moves, and exceptions
 
-Nếu cho phép document dừng kế thừa, cần xác định thao tác đó xóa entry kế thừa hay chuyển chúng thành entry trực tiếp. Hai lựa chọn dẫn đến hành vi thu hồi khác nhau.
+If a document is allowed to break inheritance, define whether that action deletes inherited entries or converts them into direct entries. The two choices lead to different revocation behavior.
 
-Khi chuyển document giữa hai folder, ACL hiệu lực có thể thay đổi ngay cả khi ACL trực tiếp của document không đổi. Đây là một thao tác ảnh hưởng quyền truy cập và cần kiểm tra nguồn, đích, quyền di chuyển cùng trạng thái chuyển tiếp.
+When moving a document between two folders, its effective ACL can change even when the document’s direct ACL stays untouched. Moving is an access-affecting operation and requires checking the source, destination, move permission, and transitional state.
 
-Không có một quy tắc ACL phổ quát rằng quyền con luôn thắng quyền cha hoặc deny luôn thắng allow. Kết quả phụ thuộc nền tảng, nguồn entry, thứ tự và thuật toán kết hợp được định nghĩa.
+There is no universal ACL rule that child entries always override parent entries or that deny always overrides allow. Outcomes depend on the platform, entry source, ordering, and defined combination algorithm.
 
-Đối với một model ứng dụng tự thiết kế, nên công bố các quy tắc này bằng những ví dụ có xung đột cụ thể trước khi cho phép người dùng cấu hình deny hoặc inheritance.
+For a custom application model, publish these rules with concrete conflict examples before allowing users to configure deny entries or inheritance.
 
-## 10. Thu hồi quyền gắn với vòng đời danh tính
+## 10. Revocation tied to identity lifecycle
 
-Trong IAM, quyền không chỉ được cấp một lần rồi giữ mãi. Người dùng đổi nhóm, chuyển bộ phận, nghỉ việc hoặc bị đình chỉ; workload có thể bị thay thế hoặc thu hồi thông tin xác thực.
+In IAM, permissions are not granted once and kept forever. Users change groups, switch departments, leave the company, or get suspended; workloads may be rotated or have credentials revoked.
 
-Với ACL của ví dụ:
-
-```text
-Bình có READ và UPDATE_CONTENT
-    vì Bình thuộc group:accounting
-    và group đó có grant trên d-104.
-```
-
-Khi Bình rời group, quyền qua group cần mất theo hợp đồng độ mới của hệ thống. Không cần sửa từng ACL nếu evaluator sử dụng membership đã cập nhật.
-
-Tuy nhiên, nếu Bình còn một grant trực tiếp READ, xóa membership chỉ thu hồi đường qua group. Bình vẫn có thể đọc theo grant trực tiếp nếu các ràng buộc khác còn thỏa.
-
-### 10.1. Thu hồi một ACE và thu hồi toàn bộ quyền
-
-“Xóa grant X” là một thay đổi dữ liệu cụ thể. “Người dùng không còn bất kỳ quyền nào trên tài nguyên” là một kết luận về tất cả đường cấp quyền.
-
-Để xác nhận kết luận thứ hai, có thể cần xem grant trực tiếp, membership group, kế thừa nếu hệ thống có hỗ trợ và các cơ chế truy cập khác. Một bảng ACL trực tiếp chưa chắc mô tả toàn bộ quyền hiệu lực.
-
-Ngay cả khi chặn được truy cập mới, không thể thu lại những dữ liệu người dùng đã tải hoặc sao chép trước đó chỉ bằng cách sửa ACL. Việc quản lý dữ liệu đã phát hành là một yêu cầu khác của sản phẩm.
-
-### 10.2. Token và phiên có thể giữ bằng chứng cũ
-
-Nếu danh sách group được đóng trong token ở lúc đăng nhập, việc xóa user khỏi group không tự thay đổi token đã cấp. Hệ thống cần chọn cách xử lý: thời hạn token, kiểm tra lại membership, quản lý phiên hoặc cơ chế thu hồi phù hợp.
-
-Không có một TTL chung bảo đảm thu hồi tức thì cho mọi trường hợp. Phải tính thời gian lan truyền từ nguồn danh tính, độ cũ của token, cache membership, cache ACL và cache quyết định.
-
-Với workload, principal bị ngừng sử dụng cần được quản lý tương tự. Không tái dùng một ID workload cũ cho một dịch vụ khác rồi mặc định rằng mọi ACL còn trỏ đến ID đó vẫn phù hợp.
-
-## 11. Cache và thời điểm thực thi
-
-Cache có thể nằm ở nhiều tầng:
+In the example ACL:
 
 ```text
-Cache danh tính và trạng thái tài khoản
-Cache membership group
-Cache ACL của tài nguyên
-Cache quyết định theo user, action và resource
-Cache dữ liệu hoặc bản xuất đã được tạo
+Binh has READ and UPDATE_CONTENT
+    because Binh belongs to group:accounting
+    and that group has a grant on d-104.
 ```
 
-Mỗi cache giữ một loại dữ liệu khác nhau. Làm mới ACL không tự làm mới membership, và làm mới quyết định không thu hồi được một đường tải dữ liệu đã phát hành nếu đường đó có cơ chế truy cập riêng.
+When Binh leaves the group, group-derived permissions must be lost according to the system’s freshness contract. Individual ACLs do not need to be edited if the evaluator uses updated membership.
 
-### 11.1. Độ cũ có thể nối tiếp nhau
+However, if Binh also holds a direct `READ` grant, removing group membership only revokes the group path. Binh can still read via the direct grant if other constraints remain satisfied.
 
-Giả sử một người bị xóa khỏi group ở giây 0. Một bản sao membership chỉ nhận thay đổi ở giây 30. Ở giây 29, evaluator vẫn thấy membership cũ và tạo một quyết định cho phép được cache thêm 60 giây.
+### 10.1. Revoking one ACE vs. revoking all access
 
-Nếu không có invalidation hoặc kiểm tra bổ sung, quyết định đó có thể được dùng đến gần giây 89. Các con số chỉ minh họa sự nối tiếp độ trễ, không phải cấu hình đề xuất.
+“Delete grant X” is a specific data mutation. “The user no longer has any permission on the resource” is a conclusion across all grant paths.
 
-Một khóa cache chỉ có resource ID cũng không đủ cho quyết định theo user. Cần xử lý danh tính, hành động, tenant, phiên bản ACL và những yếu tố đầu vào khác có thể làm thay đổi kết quả.
+To confirm the second conclusion, you may need to inspect direct grants, group memberships, inheritance if supported, and other access mechanisms. A direct ACL table alone may not describe all effective permissions.
 
-Cách xử lý không nhất thiết là đưa mọi trường vào một chuỗi khóa. Có thể dùng revision, invalidation, giới hạn độ cũ hoặc phối hợp chúng, nhưng không được bỏ qua một yếu tố chỉ vì nó khó cập nhật.
+Even when new access is blocked, modifying an ACL cannot retrieve data the user already downloaded or copied earlier. Governing already-issued data is a separate product requirement.
 
-### 11.2. Khoảng cách từ kiểm tra đến sử dụng
+### 10.2. Tokens and sessions can hold stale evidence
 
-Ở thời điểm kiểm tra, Chi có quyền cập nhật nội dung. Trước khi lệnh ghi chạy, một quản trị viên thu hồi grant đó hoặc tài liệu chuyển sang trạng thái bị khóa.
+If a group list is embedded in a token at login time, removing a user from a group does not automatically alter already-issued tokens. The system must choose how to handle this: token lifetime, membership re-checks, session management, or suitable revocation mechanisms.
 
-Nếu thao tác vẫn chạy dựa trên snapshot cũ, hệ thống cần xác định việc đó có nằm trong mức nhất quán chấp nhận được hay không. Với hành động có yêu cầu chặt, cần gắn kiểm tra và cập nhật bằng giao dịch, version hoặc cơ chế phối hợp phù hợp.
+There is no single universal TTL that guarantees instant revocation in all cases. You must account for propagation time from the identity source, token age, membership caches, ACL caches, and decision caches.
 
-Một điều kiện theo revision ACL có thể phát hiện ACL đã đổi; nó không tự phát hiện membership bị thay đổi ở một dịch vụ khác. Tương tự, version nội dung có thể không phản ánh việc quyền đã bị thu hồi.
+For workloads, decommissioned principals must be managed similarly. Do not reuse an old workload ID for a different service and assume all ACLs pointing to that ID are still appropriate.
 
-### 11.3. Dữ liệu đã cache vẫn cần được bảo vệ
+## 11. Caching and enforcement timing
 
-Một API trả nội dung từ cache vẫn là đường truy cập dữ liệu. Không nên chỉ kiểm tra ACL khi đọc từ database rồi bỏ kiểm tra khi trả bản cache.
+Caches can exist at multiple layers:
 
-Đối với tài nguyên có người xem khác nhau, cache chia sẻ phải được thiết kế sao cho nội dung của một người không bị trả cho người khác. Nếu dùng URL tải có thời hạn, cần xác định nó có tiếp tục hoạt động sau khi ACL đổi hay không và thời hạn đó có đáp ứng yêu cầu sản phẩm không.
+```text
+Identity and account status cache
+Group membership cache
+Resource ACL cache
+Decision cache by user, action, and resource
+Cached data or generated exports
+```
 
-## 12. Windows DACL và Linux ACL có ngữ nghĩa riêng
+Each cache holds a different kind of data. Refreshing the ACL does not automatically refresh membership, and refreshing decisions does not revoke an already-issued download path if that path has its own access mechanism.
 
-Các ví dụ sau giúp nhận diện khác biệt khi chuyển từ kiến thức ACL tổng quát sang nền tảng cụ thể. Chúng không phải hướng dẫn thay đổi quyền trên máy đang chạy.
+### 11.1. Staleness can compound
 
-### 12.1. Windows DACL: thứ tự ACE có ý nghĩa
+Suppose a user is removed from a group at second 0. A membership replica receives the change only at second 30. At second 29, the evaluator still sees the old membership and produces an allow decision cached for another 60 seconds.
 
-Windows dùng DACL để chứa các ACE cho phép hoặc từ chối quyền với trustee. AccessCheck xét ACE theo thứ tự và có thể dừng khi quyền yêu cầu đã được cấp đủ hoặc gặp điều kiện từ chối phù hợp. Vì vậy, không thể coi DACL là một tập allow/deny không có thứ tự. [Microsoft, How AccessCheck Works](https://learn.microsoft.com/en-us/windows/win32/secauthz/how-dacls-control-access-to-an-object)
+Without invalidation or additional checks, that decision could remain in use until nearly second 89. These numbers only illustrate compounding latency, not a recommended configuration.
 
-Đặc biệt, “deny luôn thắng mọi allow ở bất kỳ vị trí nào” không mô tả đầy đủ cách xử lý DACL. Khi tạo hoặc phân tích DACL, cần tuân theo quy tắc sắp xếp và đánh giá của Windows.
+A cache key containing only the resource ID is also insufficient for user-specific decisions. You must account for identity, action, tenant, ACL version, and other inputs that can alter the outcome.
 
-Một phân biệt khác là null DACL và empty DACL: null DACL không cung cấp bảo vệ theo DACL và cho phép truy cập; empty DACL tồn tại nhưng không có ACE cấp quyền. Không được dùng hai trạng thái đó thay thế nhau, hoặc suy diễn chúng thành quy tắc cho ACL ứng dụng. Các quyền ngầm và đặc quyền hệ thống cũng cần được xem xét khi phân tích toàn bộ kết quả truy cập. [Microsoft, Null DACLs and Empty DACLs](https://learn.microsoft.com/en-us/windows/win32/secauthz/null-dacls-and-empty-dacls)
+The solution does not have to concatenate every field into a single key string. You can use revisions, invalidation, bounded staleness, or a combination, but you must not ignore a factor merely because it is hard to update.
 
-### 12.2. Linux ACL: mask có thể giới hạn quyền hiệu lực
+### 11.2. Time of check to time of use
 
-ACL tệp trên Linux có các mục cho owner, named user, owning group, named group, mask và other. Mask giới hạn quyền của named user và các mục group; không giới hạn mục owner theo cùng cách.
+At check time, Chi has permission to update content. Before the write executes, an administrator revokes that grant or the document transitions to a locked state.
 
-Ví dụ dạng văn bản:
+If the operation still proceeds based on the old snapshot, the system must decide whether that falls within acceptable consistency bounds. For strict actions, bind the check and update with a transaction, version check, or appropriate coordination mechanism.
+
+A condition on the ACL revision can detect that the ACL changed; it cannot detect that membership changed in another service. Likewise, a content version may not reflect that permission was revoked.
+
+### 11.3. Cached data must still be protected
+
+An API serving content from a cache is still a data access path. Do not check the ACL only when reading from the database and skip checking when serving the cached copy.
+
+For resources with different viewers, shared caches must be designed so one user’s content is never returned to another. If using time-limited download URLs, determine whether they continue working after an ACL change and whether that lifetime meets product requirements.
+
+## 12. Windows DACLs and Linux ACLs have platform-specific semantics
+
+The following examples help identify differences when moving from general ACL concepts to concrete platforms. They are not instructions for modifying permissions on a running machine.
+
+### 12.1. Windows DACL: ACE order matters
+
+Windows uses a DACL to hold ACEs allowing or denying permissions to trustees. `AccessCheck` examines ACEs in order and may stop once all requested rights are granted or when a matching deny condition is encountered. Therefore, a DACL cannot be treated as an unordered set of allows and denies. [Microsoft, How AccessCheck Works](https://learn.microsoft.com/en-us/windows/win32/secauthz/how-dacls-control-access-to-an-object)
+
+In particular, “deny always beats all allows in any position” does not fully describe DACL evaluation. When creating or analyzing DACLs, follow Windows ordering and evaluation rules.
+
+Another distinction is between a null DACL and an empty DACL: a null DACL provides no DACL protection and grants access; an empty DACL exists but contains no granting ACEs. Do not use those two states interchangeably or extrapolate them into rules for application ACLs. Implicit rights and system privileges must also be considered when analyzing total access outcomes. [Microsoft, Null DACLs and Empty DACLs](https://learn.microsoft.com/en-us/windows/win32/secauthz/null-dacls-and-empty-dacls)
+
+### 12.2. Linux ACL: mask can limit effective permissions
+
+Linux file ACLs contain entries for owner, named users, owning group, named groups, mask, and other. The mask limits the effective permissions of named users and group entries; it does not limit the owner entry in the same way.
+
+Text representation example:
 
 ```text
 user::rw-
@@ -538,48 +538,48 @@ mask::r--
 other::---
 ```
 
-Ở đây, named user An được ghi `rw-` nhưng quyền hiệu lực của mục đó bị mask giới hạn còn `r--`. Không nên chỉ nhìn chuỗi permission của riêng entry để kết luận.
+Here, named user An is configured with `rw-`, but that entry’s effective permission is constrained by the mask to `r--`. You should not draw conclusions by inspecting only the entry’s own permission string.
 
-Linux cũng phân biệt access ACL với default ACL của directory dùng trong việc thiết lập ACL ban đầu cho đối tượng mới. Default ACL không phải một liên kết động tự cập nhật mọi con cũ khi cha đổi. [Linux manual, acl(5)](https://man7.org/linux/man-pages/man5/acl.5.html)
+Linux also distinguishes an access ACL from a directory’s default ACL used to initialize ACLs on newly created objects. A default ACL is not a dynamic link that automatically updates all existing children when the parent changes. [Linux manual, acl(5)](https://man7.org/linux/man-pages/man5/acl.5.html)
 
-### 12.3. Không áp dụng nhầm evaluator giữa các hệ thống
+### 12.3. Do not misapply evaluators across systems
 
-Hàm Java ở phần trước chỉ thực hiện phép hợp grant của mô hình minh họa. Nó không xử lý thứ tự ACE Windows, mask Linux hoặc quy tắc access check đầy đủ của các nền tảng đó.
+The Java function earlier only performs grant union for the illustrative model. It does not handle Windows ACE ordering, Linux masks, or the full access-check rules of those platforms.
 
-Nếu ứng dụng cần hỏi hệ điều hành một principal có quyền truy cập tệp hay không, phải dùng API và ngữ cảnh bảo mật phù hợp. Đọc một danh sách entry rồi tự chạy phép hợp đơn giản có thể cho kết quả khác hệ điều hành.
+If an application needs to ask the operating system whether a principal has file access, it must use the appropriate OS API and security context. Reading a list of entries and running a simple union yourself can yield results that differ from the operating system.
 
-Tương tự, một ACL mạng có thể dùng những thuộc tính và cách ghép quy tắc khác ACL tài nguyên ứng dụng. Trước khi phân tích, cần xác định ACL đang thuộc loại hệ thống nào và hợp đồng đánh giá của nó là gì.
+Similarly, a network ACL may use attributes and rule-matching semantics different from an application resource ACL. Before analyzing, identify what kind of system an ACL belongs to and what its evaluation contract is.
 
-## 13. ACL liên hệ thế nào với các mô hình khác?
+## 13. How do ACLs relate to other models?
 
-ACL mô tả quyền theo tài nguyên. Nó có thể là một phần của hệ thống sử dụng vai trò, thuộc tính hoặc quan hệ; các cách biểu diễn này không nhất thiết loại trừ nhau.
+An ACL describes permissions per resource. It can be part of a system using roles, attributes, or relationships; these representations are not mutually exclusive.
 
-| Cách tiếp cận | Trọng tâm mô tả | Ví dụ trong hệ thống tài liệu |
+| Approach | Primary focus | Example in a document system |
 |---|---|---|
-| ACL | Principal nào có quyền gì trên tài nguyên cụ thể | An được READ trên d-104 |
-| RBAC | Quyền được tổ chức qua vai trò và gán vai trò | Vai trò Editor cung cấp một tập quyền được định nghĩa |
-| ABAC | Chính sách đánh giá thuộc tính và ngữ cảnh | Chỉ cho đọc tài liệu nhạy cảm khi phiên đạt mức bảo đảm yêu cầu |
-| ReBAC | Quyền được suy ra qua quan hệ giữa các đối tượng | Thành viên dự án được xem tài liệu thuộc dự án theo policy |
-| DAC | Thẩm quyền quyết định hoặc chuyển giao quyền mang tính tùy nghi | Chủ thể được trao quyền chia sẻ tài nguyên trong phạm vi cho phép |
+| ACL | Which principal has which permission on a specific resource | An has `READ` on `d-104` |
+| RBAC | Permissions organized via roles and role assignments | The Editor role provides a defined permission set |
+| ABAC | Policies evaluating attributes and context | Allow reading sensitive documents only when the session meets the required assurance level |
+| ReBAC | Permissions derived through relationships between objects | Project members may view project documents per policy |
+| DAC | Discretionary authority to decide or transfer access | A subject is granted authority to share a resource within allowed limits |
 
-ACL không đồng nghĩa với DAC. ACL là một cách biểu diễn hoặc thực thi quyền; DAC nói về cách thẩm quyền cấp và thay đổi quyền được tổ chức. Một nền tảng có ACL vẫn có thể đặt giới hạn bắt buộc mà owner tài nguyên không được vượt qua.
+ACL is not synonymous with DAC. An ACL is a way to represent or enforce permissions; DAC refers to how authority to grant and modify permissions is organized. A platform with ACLs can still enforce mandatory limits that a resource owner cannot override.
 
-Tương tự, việc một ACE nhắm vào group không tự mô tả toàn bộ RBAC. Cần biết group đó được quản trị ra sao, vai trò nào được gán, quyền có phạm vi nào và các điều kiện tổ chức được áp dụng ở đâu.
+Similarly, an ACE targeting a group does not by itself describe full RBAC. You must know how that group is governed, which roles are assigned, what scope permissions hold, and where organizational conditions apply.
 
-Một hệ thống có thể kết hợp:
+A system can combine them:
 
 ```text
-ACL xác nhận user hoặc group có READ trên tài liệu
-AND chính sách tổ chức cho phép sử dụng tenant đó
-AND policy phiên đáp ứng yêu cầu bảo đảm của dữ liệu
-AND tài nguyên còn ở trạng thái được phục vụ
+ACL confirms user or group has READ on the document
+AND organizational policy permits using that tenant
+AND session policy meets the data’s assurance requirement
+AND the resource is still in a servable state
 ```
 
-Khi kết hợp, cần định nghĩa điều kiện nào là bắt buộc và đường nào là lựa chọn thay thế. Nếu viết tất cả bằng phép OR, một grant ACL có thể vô tình vượt qua ràng buộc tổ chức.
+When combining, define which conditions are mandatory and which paths are alternatives. Writing everything with `OR` can let an ACL grant accidentally bypass an organizational constraint.
 
-## 14. Điểm thực thi phải bảo vệ mọi đường dữ liệu
+## 14. Enforcement points must protect every data path
 
-Giả sử có các endpoint:
+Suppose these endpoints exist:
 
 ```text
 GET    /documents/d-104
@@ -590,94 +590,94 @@ GET    /documents/search
 POST   /documents/export
 ```
 
-Mỗi đường thực hiện một hành động khác nhau. Kiểm tra READ ở endpoint đầu không bảo vệ endpoint sửa ACL, tìm kiếm hoặc xuất dữ liệu.
+Each path performs a different action. Checking `READ` on the first endpoint does not protect the ACL-edit, search, or export endpoints.
 
-Ánh xạ minh họa:
+Illustrative mapping:
 
-| Đường nghiệp vụ | Quyền hoặc kiểm tra cần thiết |
+| Business path | Required permission or check |
 |---|---|
-| Đọc một tài liệu | READ trên đúng tài liệu |
-| Sửa nội dung | UPDATE_CONTENT cùng điều kiện trạng thái |
-| Quản lý chia sẻ | MANAGE_ACL và giới hạn ủy quyền |
-| Xóa tài liệu | DELETE cùng điều kiện nghiệp vụ |
-| Tìm kiếm | Lọc quyền trên tài nguyên và trường được trả |
-| Xuất nhiều tài liệu | Quyền của thao tác xuất cùng phạm vi các tài nguyên tham gia |
+| Read a document | `READ` on the exact document |
+| Edit content | `UPDATE_CONTENT` with state conditions |
+| Manage sharing | `MANAGE_ACL` and delegation limits |
+| Delete document | `DELETE` with business conditions |
+| Search | Permission filtering on resources and returned fields |
+| Export multiple documents | Export operation permission and scope of participating resources |
 
-### 14.1. Resource ID không phải bằng chứng quyền
+### 14.1. A resource ID is not proof of permission
 
-Nếu An có quyền đọc `d-104`, việc thay URL thành `d-105` phải dẫn đến một lần kiểm tra quyền trên tài nguyên mới.
+If An has permission to read `d-104`, changing the URL to `d-105` must trigger a permission check on the new resource.
 
-UUID khó đoán có thể giảm khả năng đoán định danh, nhưng không thay thế kiểm tra ACL. ID có thể xuất hiện trong log, liên kết chia sẻ hoặc kết quả tìm kiếm.
+Hard-to-guess UUIDs can reduce identifier guessing, but they do not replace ACL checks. IDs can appear in logs, shared links, or search results.
 
-Với hệ thống nhiều tenant, tài nguyên và ACL phải được lấy theo tenant đã xác minh cùng loại và ID tài nguyên. Không kiểm tra một ACL ở tenant A rồi tải một tài nguyên cùng ID ở tenant B.
+In multi-tenant systems, the resource and ACL must be fetched by the verified tenant together with resource type and ID. Never check an ACL in tenant A and then load a resource with the same ID in tenant B.
 
-### 14.2. Giao diện và token không thay thế điểm thực thi
+### 14.2. UI and tokens do not replace enforcement points
 
-Ẩn nút “Xóa” hoặc “Chia sẻ” giúp giao diện rõ ràng, nhưng client có thể gửi request trực tiếp. Quyết định cuối cùng cần được thực hiện ở phía bảo vệ dữ liệu.
+Hiding a “Delete” or “Share” button keeps the UI clean, but a client can send requests directly. The final decision must be enforced on the side protecting the data.
 
-Token OAuth có scope phù hợp cũng không tự chứng minh quyền trên mọi document. Scope có thể giới hạn loại hành động mà token được dùng; ACL vẫn có thể quyết định những đối tượng cụ thể mà chủ thể được tiếp cận.
+An OAuth token with an appropriate scope also does not automatically prove permission on every document. Scopes can limit the types of actions a token may be used for; an ACL can still determine which specific objects the subject may access.
 
-Khi service gọi service khác, cần xác định đang thực hiện dưới danh tính workload hay thay mặt người dùng. Dùng tài khoản service có quyền rộng rồi bỏ kiểm tra người dùng có thể làm mọi request thừa hưởng quyền của service.
+When one service calls another, determine whether it acts under a workload identity or on behalf of a user. Using a broadly privileged service account and skipping user checks can cause every request to inherit the service’s permissions.
 
-### 14.3. Danh sách, metadata và tác vụ nền
+### 14.3. Listings, metadata, and background jobs
 
-Một request tìm kiếm có thể tiết lộ tên tài liệu hoặc đoạn trích dù endpoint mở tài liệu đã được bảo vệ. Quyền cần áp dụng cho dữ liệu được công bố, không chỉ file hoàn chỉnh.
+A search request can leak document titles or snippets even when the document-open endpoint is protected. Permissions must apply to published metadata as well, not just complete files.
 
-Phân trang và tổng số kết quả cũng cần hợp đồng phù hợp. Lấy toàn bộ tập dữ liệu, tính tổng rồi lọc vài mục trả về có thể tiết lộ thông tin của tài nguyên người gọi không được xem.
+Pagination and total counts also require a consistent contract. Fetching the full dataset, computing a total, and then filtering a few returned items can leak information about resources the caller is not permitted to see.
 
-Tác vụ nền xuất dữ liệu cần có phạm vi và chủ thể rõ ràng. Quyền ở lúc tạo job, lúc đọc dữ liệu và lúc tải file kết quả có thể cần kiểm tra riêng tùy yêu cầu sản phẩm.
+Background export jobs need an explicit scope and principal. Permissions at job creation, data reading, and result file download may require separate checks depending on product requirements.
 
-## 15. Kiểm toán và giải thích quyền hiệu lực
+## 15. Auditing and explaining effective permissions
 
-Một thông báo “access denied” có thể đủ cho giao diện nhưng chưa đủ cho vận hành. Khi có tranh chấp hoặc lỗi phân quyền, cần biết hệ thống đã đánh giá principal nào, hành động nào và trạng thái dữ liệu nào.
+An “access denied” message may suffice for a UI, but not for operations. When disputes or authorization bugs occur, you must know which principal, which action, and which data state the system evaluated.
 
-Với ví dụ ACL chỉ cấp quyền, log quyết định có thể chứa:
+For the allow-only ACL example, a decision log might contain:
 
 ```text
 requestId
 actorPrincipal
 tenantId
-resourceType và resourceId
-action hoặc requiredPermissions
+resourceType and resourceId
+action or requiredPermissions
 decision
 aclRevision
-membershipRevision hoặc mốc quan sát phù hợp
-matchingGrantIds, nếu được phép lưu và truy xuất
-thời điểm đánh giá
+membershipRevision or suitable observation marker
+matchingGrantIds, if permitted to store and retrieve
+evaluation timestamp
 ```
 
-Không phải hệ thống nào cũng có một membershipRevision toàn cục. Nếu không có, cần ghi bằng chứng độ mới phù hợp với nguồn dữ liệu thực tế, không tự tạo một con số làm người đọc hiểu nhầm có snapshot thống nhất.
+Not every system has a global `membershipRevision`. When absent, record freshness evidence appropriate to the actual data source rather than fabricating a number that misleads readers into assuming a unified snapshot.
 
-Log thay đổi ACL cần mô tả actor, tài nguyên, phần grant thay đổi, revision trước/sau và căn cứ quản trị cần thiết. Nhờ đó có thể phân biệt ai cấp quyền với ai sử dụng quyền.
+ACL change logs should describe the actor, resource, modified grant portion, before/after revisions, and required administrative basis. That distinguishes who granted permission from who used permission.
 
-Một kết quả PERMIT không chứng minh hành động nghiệp vụ đã thành công. PEP cần dấu vết thực thi tương ứng để biết tài liệu có được trả, có bị xóa hoặc ACL có được thay đổi hay không.
+A `PERMIT` outcome does not prove the business action succeeded. The PEP needs a corresponding execution trace to show whether the document was returned, deleted, or had its ACL modified.
 
-Dữ liệu ACL cũng có thể nhạy cảm vì tiết lộ tên nhóm và quan hệ chia sẻ. Không công bố toàn bộ ACL cho mọi người có READ nếu sản phẩm chưa cấp quyền xem thông tin quản trị đó. Log cần kiểm soát truy cập và tránh chứa mật khẩu, token nguyên vẹn hoặc nội dung tài liệu không cần thiết.
+ACL data itself can be sensitive because it reveals group names and sharing relationships. Do not expose the entire ACL to everyone with `READ` unless the product grants permission to view that administrative metadata. Logs must be access-controlled and avoid containing passwords, raw tokens, or unnecessary document content.
 
-## 16. Các tình huống dùng để kiểm tra thiết kế ACL
+## 16. Scenarios for testing an ACL design
 
-Bảng này mô tả kỳ vọng học tập cho hợp đồng minh họa, không phải kết quả chạy kiểm thử một ứng dụng thực tế:
+This table describes learning expectations for the illustrative contract, not test execution results from a real application:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Có READ trực tiếp trên tài nguyên | Được đọc khi ngữ cảnh hợp lệ |
-| Chỉ có UPDATE_CONTENT, không có READ, và policy không định nghĩa bao hàm | Không tự phát sinh READ |
-| Có quyền qua group hiệu lực | Nhận các quyền được cấp cho group trên tài nguyên |
-| Không có grant phù hợp | Bị từ chối |
-| ACL hợp lệ nhưng rỗng | Không cấp quyền |
-| Không tải được ACL | Không cấp quyền; ghi nhận lỗi phụ thuộc |
-| Client tự gửi group đặc quyền | Không dùng dữ liệu đó làm bằng chứng membership |
-| User và group trùng chuỗi ID | Không bị đồng nhất principal |
-| Thao tác yêu cầu READ và EXPORT, chỉ có READ | Bị từ chối |
-| Thêm hành động mới nhưng quên ánh xạ requiredPermissions | Không cho phép bằng tập quyền rỗng |
-| Thu hồi group nhưng còn grant trực tiếp | Quyền trực tiếp vẫn được đánh giá riêng |
-| Editor nội dung gửi thêm field ACL | Không thay đổi ACL nếu thiếu quyền quản trị tương ứng |
-| Hai cập nhật ACL dùng cùng revision cũ | Phát hiện xung đột, tránh đưa grant đã thu hồi trở lại |
-| Tài khoản bị đình chỉ nhưng ACL vẫn có grant | Không được phép chỉ vì grant còn tồn tại |
-| Truy cập cùng ID tài nguyên ở tenant khác | Không áp dụng nhầm ACL |
-| Đường tải từ cache hoặc bản xuất bỏ qua kiểm tra quyền | Cần được phát hiện là lỗi tích hợp |
-| Cần xử lý DACL Windows hoặc mask Linux | Không dùng evaluator allow-only của ví dụ thay thế |
+| Direct `READ` on the resource | Permitted to read when context is valid |
+| Only `UPDATE_CONTENT`, no `READ`, and policy defines no implication | Does not implicitly grant `READ` |
+| Permission via an effective group | Receives permissions granted to the group on the resource |
+| No matching grant | Denied |
+| Valid but empty ACL | Grants no permissions |
+| Failed to load ACL | Grants no permissions; records dependency error |
+| Client sends a privileged group itself | Does not use that data as membership evidence |
+| User and group share the same ID string | Principals do not collide |
+| Operation requires `READ` and `EXPORT`, user has only `READ` | Denied |
+| New action added without mapping `requiredPermissions` | Does not allow via an empty permission set |
+| Group revoked while direct grant remains | Direct permission is still evaluated independently |
+| Content editor sends an extra `acl` field | Does not modify ACL without corresponding administrative permission |
+| Two ACL updates use the same stale revision | Detects conflict, preventing restoration of a revoked grant |
+| Account suspended while ACL still holds a grant | Not permitted solely because the grant exists |
+| Access same resource ID in a different tenant | Does not apply the wrong ACL |
+| Cache download or export path skips permission checks | Must be caught as an integration defect |
+| Handling Windows DACLs or Linux masks | Do not substitute the example allow-only evaluator |
 
-Một ca kiểm tra phải quan sát cả quyết định và tác dụng thực tế. Nếu evaluator trả DENY nhưng controller đã gửi nội dung trước đó, hệ thống vẫn sai.
+A test case must observe both the decision and the actual side effect. If the evaluator returns `DENY` after the controller already sent the content, the system is still broken.
 
-Khi đánh giá một thiết kế ACL, hãy bắt đầu từ tài nguyên và hành động cụ thể, xác định principal cùng nguồn membership, đọc đúng thuật toán kết hợp entry, rồi lần theo nơi quyết định được thực thi. Tiếp tục kiểm tra ai có thể sửa danh sách quyền và cách hệ thống thu hồi quyền khi danh tính, ACL hoặc ngữ cảnh thay đổi. Những câu hỏi đó giúp biến một bảng grant thành cơ chế kiểm soát truy cập có thể vận hành và kiểm toán.
+When evaluating an ACL design, start from the concrete resource and action, identify the principal and membership source, read the exact entry-combination algorithm, and trace where the decision is enforced. Then verify who can modify the permission list and how the system revokes access when identity, ACL, or context changes. Those questions turn a grant table into an operable and auditable access control mechanism.

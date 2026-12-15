@@ -1,360 +1,360 @@
-# Thiết kế MFA cho người dùng có nhu cầu trợ năng
+# Designing MFA for Users With Accessibility Needs
 
-## 1. MFA chỉ an toàn khi người dùng thực sự sử dụng được
+## 1. MFA Is Only Secure When Users Can Actually Use It
 
-Một người dùng khiếm thị nhận được mã OTP trên điện thoại nhưng màn hình nhập mã không đọc được bằng trình đọc màn hình. Một người gặp khó khăn vận động không thể nhấn nút rất nhỏ trên khóa bảo mật. Người khác không nghe được cuộc gọi đọc mã xác thực. Nếu hệ thống chỉ có một con đường đăng nhập, họ có thể mất quyền truy cập hoặc phải nhờ người khác thực hiện MFA hộ — tạo thêm rủi ro lộ thông tin xác thực.
+A user who is blind receives an OTP code on their phone, but the code-entry screen cannot be read by a screen reader. A user with motor difficulties cannot press the tiny button on a security key. Another user cannot hear a voice call reading out a verification code. If the system offers only one sign-in path, they may lose access or have to ask someone else to complete MFA for them—creating extra risk of credential exposure.
 
-**Khả năng tiếp cận (accessibility)** không có nghĩa bỏ MFA hay cấp ngoại lệ yếu hơn. Mục tiêu là để người dùng có khả năng, thiết bị và hoàn cảnh khác nhau đều có **cách xác thực độc lập, an toàn, dùng được**. Một phương thức thuận tiện với nhóm này có thể là rào cản với nhóm khác.
+**Accessibility** does not mean removing MFA or granting weaker exceptions. The goal is for users with different abilities, devices, and circumstances to have an **independent, secure, usable way to authenticate**. A method convenient for one group can be a barrier for another.
 
-Bài thuộc chương **Trải nghiệm và khả năng tiếp cận** trong chủ đề **xác thực đa yếu tố (MFA)**. Đây là kiến thức bảo mật chung, **không phụ thuộc ngôn ngữ lập trình, framework hoặc sản phẩm cụ thể**.
+This lesson belongs to the **User Experience and Accessibility** chapter in the **Multi-Factor Authentication (MFA)** topic. This is general security knowledge, **independent of programming language, framework, or specific product**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện rào cản trong toàn bộ hành trình **đăng ký → đăng nhập → xác thực lại → dự phòng/khôi phục**.
-- Chọn phương thức MFA theo **khả năng tiếp cận, mức bảo đảm và tính khả dụng**, thay vì chỉ theo công nghệ phổ biến.
-- Hiểu ý nghĩa các tiêu chí **Accessible Authentication** của WCAG 2.2 và mối quan hệ với password manager, copy/paste, OTP, sinh trắc học.
-- Thiết kế giao diện và hướng dẫn MFA hoạt động với bàn phím, trình đọc màn hình, phóng to, công cụ nhập liệu hỗ trợ và điều kiện mất kênh liên lạc.
-- Lập kiểm thử thực tế và cơ chế dự phòng **không làm suy giảm yêu cầu an ninh**.
+- Identify barriers across the entire **enrollment → sign-in → reauthentication → backup/recovery** journey.
+- Choose MFA methods based on **accessibility, assurance level, and availability**, rather than technology popularity alone.
+- Understand the meaning of WCAG 2.2's **Accessible Authentication** criteria and how they relate to password managers, copy/paste, OTP, and biometrics.
+- Design MFA interfaces and guidance that work with keyboards, screen readers, zoom, assistive input tools, and lost communication channels.
+- Establish realistic testing and backup mechanisms **without degrading security requirements**.
 
-## 2. Nhu cầu trợ năng là vấn đề của nhiệm vụ, không phải nhãn người dùng
+## 2. Accessibility Needs Are About Task Barriers, Not User Labels
 
-Không nên suy đoán khả năng của ai chỉ từ một tình trạng sức khỏe hoặc từ thiết bị họ sử dụng. Hãy xem **các thao tác hệ thống bắt buộc người dùng làm** và những rào cản có thể xuất hiện.
+Never assume someone's capabilities solely from a health condition or the device they use. Examine **the actions the system requires users to perform** and the barriers that may arise.
 
-| Nhu cầu hoặc hoàn cảnh | Rào cản MFA thường gặp | Hướng thiết kế cần cân nhắc |
+| Need or circumstance | Common MFA barriers | Design direction to consider |
 |---|---|---|
-| **Không nhìn rõ/không dùng màn hình thị giác** | Mã hiển thị dưới dạng ảnh, hướng dẫn chỉ bằng màu, QR không có đường khác | Tương thích trình đọc màn hình; nhãn và thông báo văn bản; cách đăng ký khác ngoài QR |
-| **Thị lực thấp, cần phóng to/độ tương phản cao** | Mã hoặc nút nhỏ, bố cục vỡ khi zoom, không thấy phần tử đang focus | Chữ co giãn, tương phản đủ, giao diện reflow, focus rõ |
-| **Khó vận động/chạm chính xác** | Bắt thao tác kéo-thả, giữ nút, chạm nhiều vùng nhỏ hoặc chuyển app liên tục | Điều hướng bàn phím/công cụ hỗ trợ, vùng chạm phù hợp, giảm thao tác không cần thiết |
-| **Không thể nghe âm thanh** | Chỉ đọc mã qua cuộc gọi thoại hoặc xác nhận bằng âm thanh | Kênh phi âm thanh và authenticator khác đủ mức |
-| **Khó ghi nhớ/chép mã, xử lý nhanh hoặc duy trì chú ý** | Phải nhớ chuỗi số qua nhiều màn hình, mã hết hạn quá nhanh, hướng dẫn phức tạp | Hỗ trợ password manager/autofill/paste; từng bước rõ; phương thức không cần chép mã |
-| **Khó phát âm hoặc không thể giao tiếp bằng thoại** | Helpdesk chỉ xác minh qua cuộc gọi hoặc đọc mã | Kênh hỗ trợ bằng văn bản hoặc hình thức tiếp cận được với xác minh tương đương |
-| **Không có smartphone, thiết bị cũ hoặc mạng kém** | Bắt buộc app di động, nhận SMS/push, hoặc NFC không tương thích | Phương thức phần cứng/thiết bị khác đã đăng ký, thiết kế dự phòng theo phụ thuộc thực tế |
-| **Hạn chế tạm thời hoặc tình huống** | Tay bị thương, màn hình vỡ, nơi ồn, đi công tác mất sóng | Lựa chọn thay thế đủ chuẩn và có thể sử dụng ngay |
+| **Low vision / non-visual screen use** | Codes rendered as images, color-only instructions, QR with no alternative | Screen reader compatibility; text labels and announcements; non-QR enrollment paths |
+| **Low vision needing zoom / high contrast** | Small codes or buttons, layout breaking on zoom, invisible focus indicator | Scalable text, sufficient contrast, reflowing layout, visible focus |
+| **Motor / fine-touch difficulty** | Drag-and-drop gestures, holding buttons, tiny touch targets, rapid app switching | Keyboard/assistive-tool navigation, adequate target sizes, fewer unnecessary steps |
+| **Inability to hear audio** | Codes read only via voice call or audio-only confirmation | Non-audio channels and other authenticators of sufficient assurance |
+| **Difficulty memorizing/copying codes, processing quickly, or sustaining focus** | Memorizing digit strings across screens, fast code expiration, complex instructions | Password manager/autofill/paste support; clear step-by-step flow; copy-free methods |
+| **Speech difficulty or inability to communicate by voice** | Helpdesk verifies only via phone call or reading codes aloud | Text-based or accessible support channels with equivalent verification |
+| **No smartphone, older device, or poor network** | Requiring mobile apps, SMS/push delivery, or incompatible NFC | Registered hardware/other-device methods, backups designed around real dependencies |
+| **Temporary or situational limitations** | Injured hand, cracked screen, noisy room, traveling without signal | Compliant alternatives ready for immediate use |
 
-Nguyên tắc: **cùng một mức bảo vệ, có nhiều cách đạt được** khi chính sách cho phép. Người dùng không cần tiết lộ chẩn đoán, tình trạng sinh trắc hay lý do cá nhân để được chọn một phương thức đã được phê duyệt.
+Principle: **for the same protection level, multiple paths can achieve it** when policy permits. Users should not have to disclose medical diagnoses, biometric conditions, or personal reasons to select an approved method.
 
-## 3. Tách ba câu hỏi: an toàn, sử dụng được và sẵn sàng
+## 3. Separate Three Questions: Secure, Usable, and Available
 
-Một phương thức chỉ nên được chấp nhận khi cùng thỏa ba tiêu chí:
+A method should be accepted only when it satisfies three criteria simultaneously:
 
-1. **Bảo đảm (assurance):** authenticator có đáp ứng mức AAL, yêu cầu chống phishing, chống dùng lại và chính sách của hành động không?
-2. **Tiếp cận (accessibility):** người dùng có thực hiện được mọi bước **mà không cần nhờ người khác giữ hoặc tiết lộ bí mật** không?
-3. **Khả dụng (availability):** người dùng có thiết bị, kết nối, nguồn điện và đường khôi phục cần thiết khi phương thức chính gặp sự cố không?
+1. **Assurance:** does the authenticator meet the required AAL, phishing resistance, replay resistance, and action policy?
+2. **Accessibility:** can the user complete every step **without asking someone else to hold or reveal secrets**?
+3. **Availability:** does the user have the required device, connectivity, power, and recovery path when the primary method fails?
 
-Ví dụ, một token TOTP phần cứng không cần smartphone có thể giải quyết vấn đề **khả dụng**, nhưng màn hình nhỏ và mã đổi liên tục lại không phù hợp với một số người dùng. Khóa WebAuthn có thể chống phishing, nhưng cần kiểm tra khả năng sử dụng qua cổng USB/NFC, PIN, thao tác chạm và công cụ hỗ trợ.
+For example, a hardware TOTP token without a smartphone may solve **availability**, yet a tiny screen and rapidly changing codes may still fail for some users. A WebAuthn key can resist phishing, yet must be checked for usability across USB/NFC ports, PINs, touch interactions, and assistive tools.
 
 ```mermaid
 flowchart TD
-  A[Người dùng cần hoàn thành MFA] --> B{Phương thức có đáp ứng bảo đảm bắt buộc?}
-  B -->|Không| C[Không cấp quyền yêu cầu mức đó; tìm phương thức khác đủ mức]
-  B -->|Có| D{Người dùng sử dụng được với công cụ/trợ năng của họ?}
-  D -->|Không| E[Chọn authenticator hoặc luồng tiếp cận hơn nhưng vẫn đủ mức]
-  D -->|Có| F{Thiết bị, mạng và dự phòng có sẵn?}
-  F -->|Không| G[Chuẩn bị backup hoặc hỗ trợ recovery an toàn]
-  F -->|Có| H[Đăng ký, kiểm tra, vận hành và theo dõi]
+  A[User needs to complete MFA] --> B{Does the method meet required assurance?}
+  B -->|No| C[Do not grant access at that level; find another compliant method]
+  B -->|Yes| D{Can the user operate it with their tools/assistive tech?}
+  D -->|No| E[Choose a more accessible authenticator or flow at the same level]
+  D -->|Yes| F{Are device, network, and backup available?}
+  F -->|No| G[Prepare backup or secure recovery]
+  F -->|Yes| H[Enroll, test, operate, and monitor]
   E --> D
   G --> F
 ```
 
-**Không đồng nhất hai thiết bị với hai yếu tố.** Một multi-factor cryptographic authenticator có thể dùng yếu tố sở hữu cùng PIN/sinh trắc kích hoạt ngay trên một thiết bị. Ngược lại, hai lần nhập mật khẩu không tạo hai loại yếu tố. Khả năng tiếp cận được thiết kế dựa trên **giao thức xác thực thực tế**, không theo số màn hình hay số thông báo.
+**Do not equate two devices with two factors.** A multi-factor cryptographic authenticator can combine a possession factor with a PIN/biometric activation directly on one device. Conversely, entering a password twice does not create two factor categories. Accessibility is designed around the **actual authentication protocol**, not screen counts or prompt counts.
 
-## 4. WCAG 2.2: Accessible Authentication áp dụng vào MFA ra sao?
+## 4. WCAG 2.2: How Does Accessible Authentication Apply to MFA?
 
-**WCAG 2.2** là bộ tiêu chí về khả năng tiếp cận nội dung và giao diện web. Với MFA, cần đặc biệt hiểu hai tiêu chí về xác thực có kiểm tra chức năng nhận thức (*cognitive function test*), ví dụ bắt ghi nhớ mật khẩu, ghi nhớ một chuỗi hoặc giải câu đố:
+**WCAG 2.2** defines accessibility criteria for web content and interfaces. For MFA, it is critical to understand the two criteria covering authentication that includes a *cognitive function test* (such as memorizing a password, remembering a string, or solving a puzzle):
 
-| Tiêu chí WCAG 2.2 | Cấp độ | Ý nghĩa chính xác |
+| WCAG 2.2 criterion | Level | Exact meaning |
 |---|---|---|
-| **3.3.8 Accessible Authentication (Minimum)** | **AA** | Không bắt người dùng vượt một kiểm tra chức năng nhận thức ở bất kỳ bước xác thực nào, **trừ khi** bước đó có một trong: phương thức xác thực thay thế không đòi kiểm tra đó; cơ chế hỗ trợ hoàn thành; nhận diện đối tượng; hoặc nhận diện nội dung cá nhân |
-| **3.3.9 Accessible Authentication (Enhanced)** | **AAA** | Điều kiện chặt hơn: nếu có kiểm tra chức năng nhận thức thì phải có **phương thức thay thế** không đòi kiểm tra đó **hoặc cơ chế hỗ trợ** hoàn thành; ngoại lệ nhận diện đối tượng/nội dung cá nhân của 3.3.8 không còn đủ |
+| **3.3.8 Accessible Authentication (Minimum)** | **AA** | Do not require users to pass a cognitive function test at any authentication step, **unless** that step provides one of: an alternative authentication method not requiring the test; a mechanism to assist completion; object recognition; or personal content recognition |
+| **3.3.9 Accessible Authentication (Enhanced)** | **AAA** | Stricter requirement: if a cognitive function test exists, there must be an **alternative method** without that test **or a mechanism to assist** completion; the object/personal-content recognition exceptions of 3.3.8 are no longer sufficient |
 
-Điều này **không đồng nghĩa WCAG cấm mọi mật khẩu hoặc mọi OTP**. Ví dụ, một ô mật khẩu cho phép password manager điền tự động có thể cung cấp *mechanism to assist*; ô OTP hỗ trợ dán mã có thể giảm yêu cầu nhớ và chép thủ công. Tuy nhiên, phải **kiểm thử thực tế** từng bước và cơ chế hỗ trợ, thay vì cho rằng cứ thêm `autocomplete` là toàn bộ quy trình tự động đạt WCAG.
+This **does not mean WCAG bans all passwords or all OTPs**. For instance, a password input that allows a password manager to autofill can provide a *mechanism to assist*; an OTP field that supports pasting can reduce memorization and manual transcription demands. However, you must **test each step and assistive mechanism in practice**, rather than assuming adding `autocomplete` automatically makes the whole workflow WCAG-compliant.
 
-### 4.1. Những tiêu chí WCAG khác cần xem trong luồng MFA
+### 4.1. Other WCAG Criteria to Check in MFA Flows
 
-| Tiêu chí | Áp dụng thực tế |
+| Criterion | Practical application |
 |---|---|
-| **2.1.1 Keyboard (A)** | Chọn phương thức, nhập mã, xem lỗi, từ chối push và hoàn tất đăng ký phải dùng được bằng bàn phím hoặc công cụ nhập liệu tương đương; không phụ thuộc thao tác chuột |
-| **2.2.1 Timing Adjustable (A)** | Các giới hạn thời gian do nội dung đặt cần được xem theo yêu cầu và **ngoại lệ của tiêu chí**; không tự bỏ hạn mã OTP vì lý do bảo mật |
-| **2.4.7 Focus Visible (AA)** và **2.4.11 Focus Not Obscured (Minimum, AA)** | Người dùng thấy phần tử đang thao tác; hộp thoại MFA hoặc thông báo không che mất hoàn toàn mục đang focus |
-| **1.3.5 Identify Input Purpose (AA)** | Trường thông tin người dùng thuộc phạm vi tiêu chí có ý nghĩa được xác định bằng chương trình để hỗ trợ tự động điền; khai báo phù hợp từng loại trường |
-| **1.4.3 Contrast (Minimum, AA)** và **1.4.11 Non-text Contrast (AA)** | Mã, nhãn, trạng thái, icon, viền focus và nút quan trọng có tương phản đạt yêu cầu áp dụng; không phân biệt thành công/thất bại chỉ bằng màu |
-| **1.4.4 Resize Text (AA)** và **1.4.10 Reflow (AA)** | Phóng to chữ và màn hình vẫn đọc/nhập được, không cắt nút Xác nhận hoặc thông báo lỗi |
-| **2.5.8 Target Size (Minimum, AA)** | Mục tiêu thao tác có kích thước/khoảng cách phù hợp, xét các ngoại lệ; đặc biệt quan trọng cho Approve, Deny và lựa chọn phương thức |
-| **4.1.3 Status Messages (AA)** | Thông báo mã sai, hết hạn, gửi lại, kết quả thành công được công nghệ trợ năng nhận biết mà không bắt người dùng tìm thủ công |
+| **2.1.1 Keyboard (A)** | Selecting methods, entering codes, viewing errors, denying push prompts, and completing enrollment must work via keyboard or equivalent input tools; never require mouse-only actions |
+| **2.2.1 Timing Adjustable (A)** | Content-imposed time limits must be evaluated against the criterion's requirements and **exceptions**; do not remove OTP expiration for security reasons |
+| **2.4.7 Focus Visible (AA)** and **2.4.11 Focus Not Obscured (Minimum, AA)** | Users can see which element is active; MFA dialogs or banners must not completely cover the focused item |
+| **1.3.5 Identify Input Purpose (AA)** | User fields within the criterion's scope have programmatically determined purpose to support autofill; annotate each field appropriately |
+| **1.4.3 Contrast (Minimum, AA)** and **1.4.11 Non-text Contrast (AA)** | Codes, labels, states, icons, focus borders, and key buttons meet required contrast ratios; do not distinguish pass/fail by color alone |
+| **1.4.4 Resize Text (AA)** and **1.4.10 Reflow (AA)** | Zoomed text and small viewports remain readable/operable without clipping Confirm buttons or error messages |
+| **2.5.8 Target Size (Minimum, AA)** | Interactive targets have adequate size/spacing considering exceptions; especially vital for Approve, Deny, and method selectors |
+| **4.1.3 Status Messages (AA)** | Messages for wrong code, expiry, resend, and success are exposed to assistive technologies without forcing users to hunt for them |
 
-WCAG áp dụng trong ngữ cảnh **nội dung/giao diện web**; việc tuân thủ giao diện không tự chứng minh **mức AAL** hay bảo mật của verifier. Cần kiểm tra **cả WCAG lẫn yêu cầu an ninh xác thực**. Ngoài web, nên áp dụng các nguyên tắc tương ứng cho ứng dụng và thiết bị vật lý.
+WCAG applies to **web content/UI**; UI conformance alone does not prove **AAL** or verifier security. You must test **both WCAG and authentication security requirements**. Outside the web, apply corresponding principles to native apps and physical devices.
 
-## 5. Chọn phương thức MFA tiếp cận được mà không hạ bảo đảm
+## 5. Choosing Accessible MFA Methods Without Lowering Assurance
 
-| Phương thức | Lợi ích tiếp cận tiềm năng | Rào cản cần kiểm tra | Điểm bảo mật cần nhớ |
+| Method | Potential accessibility benefits | Barriers to check | Security points to remember |
 |---|---|---|---|
-| **Passkey/WebAuthn trên nền tảng hỗ trợ** | Có thể không cần chép mã; tích hợp cơ chế xác minh người dùng của hệ điều hành | Trình đọc màn hình có đọc được hộp thoại hệ thống? Có PIN thay sinh trắc? Thiết bị có tương thích? | WebAuthn triển khai đúng có khả năng chống phishing; AAL còn tùy loại authenticator và cấu hình |
-| **Khóa bảo mật FIDO2 phần cứng** | Không yêu cầu smartphone, có thể chống phishing | Cổng USB/NFC, yêu cầu chạm vật lý, nút nhỏ, thời gian thao tác, PIN | Cần đăng ký khóa dự phòng; không mặc nhiên mọi khóa đạt AAL3 |
-| **App TOTP** | Có thể dùng offline để **tạo** mã; một số app hỗ trợ đọc màn hình và sao chép | Mã đổi nhanh, chuyển app, chọn nhầm tài khoản, đồng hồ lệch | OTP nhập tay **không chống phishing** và phải chống replay/đoán mã |
-| **Token OTP phần cứng có màn hình** | Không phụ thuộc app điện thoại hoặc mạng để sinh mã | Chữ số nhỏ, thiếu âm thanh/trợ năng, nút khó nhấn, pin | Phần cứng bảo vệ seed không tự chống relay mã |
-| **Push MFA có đối chiếu số** | Có thể hiển thị ngữ cảnh rõ, tránh thao tác phê duyệt mù | Phải đọc/chuyển số giữa ứng dụng, timeout, thông báo khó đọc | Number matching giảm fatigue, **không phải phishing-resistant MFA** |
-| **SMS/voice OTP** | Có thể hữu ích trong một số điều kiện thiết bị | Không nghe được mã, không có sóng, lệ thuộc số điện thoại, khó chép số | PSTN là phương thức **restricted** trong NIST; không dùng làm đường giảm chuẩn tùy tiện |
-| **Sinh trắc làm yếu tố kích hoạt** | Không cần nhớ một PIN trong nhiều trường hợp | Không phải ai cũng dùng được cảm biến; điều kiện thiết bị thay đổi | Cần giải pháp kích hoạt thay thế đủ điều kiện; sinh trắc không phải bí mật có thể thay đơn giản |
+| **Passkey/WebAuthn on supported platforms** | Can avoid copying codes; integrates OS user verification | Does the screen reader read system dialogs? Is PIN available instead of biometrics? Device compatibility? | Properly implemented WebAuthn resists phishing; AAL still depends on authenticator type and configuration |
+| **Hardware FIDO2 security key** | Requires no smartphone; can resist phishing | USB/NFC port access, physical touch requirement, tiny buttons, timing, PIN | Backup key registration needed; not every key automatically meets AAL3 |
+| **TOTP app** | Works offline to **generate** codes; some apps support screen readers and copy | Rapidly changing codes, app switching, picking wrong account, clock drift | Manually entered OTPs are **not phishing-resistant** and must prevent replay/guessing |
+| **Hardware OTP token with display** | Independent of phone apps or network to generate codes | Tiny digits, lack of audio/accessibility, hard-to-press buttons, battery | Hardware seed protection does not prevent code relay |
+| **Push MFA with number matching** | Can display clear context, reducing blind approvals | Reading/transferring numbers between apps, timeouts, unreadable notifications | Number matching reduces fatigue, **is not phishing-resistant MFA** |
+| **SMS/voice OTP** | Can help under certain device constraints | Cannot hear code, no signal, phone-number dependency, hard to copy digits | PSTN is a **restricted** method in NIST; never use as an arbitrary downgrade path |
+| **Biometrics as activation factor** | Avoids memorizing a PIN in many cases | Not everyone can use sensors; device conditions vary | Eligible alternative activation required; biometrics are not easily rotated secrets |
 
-**Lựa chọn đúng không phải một công nghệ duy nhất cho tất cả.** Nếu chính sách yêu cầu **phishing-resistant MFA**, hãy cung cấp những phương thức **đều chống phishing và tiếp cận được**, thay vì buộc người cần trợ năng chọn SMS/TOTP để nhận quyền tương đương. Với NIST SP 800-63B-4 (2025), verifier AAL2 phải cung cấp một lựa chọn chống phishing; AAL3 có các yêu cầu cao hơn về phương thức mật mã và khóa.
+**The right choice is not a single technology for everyone.** If policy requires **phishing-resistant MFA**, provide methods that are **both phishing-resistant and accessible**, instead of forcing users needing accessibility support onto SMS/TOTP for equivalent access. Under NIST SP 800-63B-4 (2025), an AAL2 verifier must offer a phishing-resistant option; AAL3 imposes stricter requirements on cryptographic methods and keys.
 
-### 5.1. Phương thức chính và phương thức thay thế phải có giá trị thực tế
+### 5.1. Primary and Alternative Methods Must Offer Real Independence
 
-Đăng ký hai authenticator nhưng cả hai cùng ở một điện thoại dễ mất không tạo khả dụng độc lập. Một khóa FIDO2 dự phòng được cất riêng có thể phù hợp với người không dùng smartphone; một passkey trên thiết bị khác có thể giúp người gặp khó khăn chép OTP. Tuy nhiên, **passkey đồng bộ trên nhiều thiết bị** có thể vẫn phụ thuộc cùng một tài khoản đồng bộ; cần đánh giá rủi ro chung và đường khôi phục của nhà cung cấp.
+Registering two authenticators that both live on the same easily lost phone does not create independent availability. A backup FIDO2 key stored separately can suit someone without a smartphone; a passkey on another device can help someone struggling with OTP transcription. However, **passkeys synced across multiple devices** may still depend on the same sync account; evaluate shared risks and provider recovery paths.
 
-## 6. Thiết kế đăng ký (enrollment) tiếp cận được
+## 6. Designing Accessible Enrollment
 
-Người dùng phải **tự đăng ký và xác nhận** authenticator của họ, không cần giao seed, PIN hoặc khóa riêng cho một người hỗ trợ. Một luồng đăng ký tốt thực hiện các bước sau:
+Users must **enroll and verify** their own authenticators without handing seeds, PINs, or private keys to a support agent. A solid enrollment flow follows these steps:
 
-1. **Giải thích lựa chọn bằng ngôn ngữ dễ hiểu:** nói rõ cần thiết bị gì, có cần mạng/điện thoại không, thao tác vật lý ra sao và có cách thay thế nào.
-2. **Cho chọn phương thức phù hợp trong tập đã được phê duyệt:** không mặc định người có smartphone luôn muốn dùng sinh trắc, hoặc người không có smartphone phải dựa vào SMS.
-3. **Bắt đầu từ phiên đủ bảo đảm:** khi gắn thêm authenticator, kiểm tra lại người yêu cầu theo chính sách; không chỉ dựa vào session cookie cũ.
-4. **Cung cấp hướng dẫn theo từng bước có thể đọc bằng công nghệ trợ năng:** nhãn rõ, focus hợp lý, tình trạng hoàn tất và nút quay lại/hủy dễ tìm.
-5. **Nếu hiển thị QR, có cách tương đương khi không quét được:** ví dụ lựa chọn nhập seed thủ công trong kênh bảo vệ, khi giao thức/phương thức cho phép; không gửi QR/seed lên chat hỗ trợ.
-6. **Kiểm tra quyền kiểm soát authenticator mới:** hoàn tất thử thách xác thực trước khi đánh dấu đã đăng ký; thông báo thành công và sự kiện bảo mật qua kênh độc lập.
-7. **Mời thử phương thức dự phòng:** xác nhận người dùng thực sự đăng nhập được với phương thức mới trước khi mất thiết bị chính.
+1. **Explain choices in plain language:** state required hardware, whether network/phone access is needed, physical interactions involved, and available alternatives.
+2. **Allow choosing a suitable method from the approved set:** do not assume smartphone owners always want biometrics, or non-smartphone users must rely on SMS.
+3. **Start from a sufficiently assured session:** when binding an additional authenticator, re-verify the requester per policy rather than relying solely on an old session cookie.
+4. **Provide step-by-step guidance readable by assistive technology:** clear labels, logical focus, completion states, and easy-to-find back/cancel buttons.
+5. **If displaying a QR code, provide an equivalent path when scanning fails:** such as manual seed entry over a protected channel when protocol/method permits; never send QR/seeds in support chat.
+6. **Verify control of the new authenticator:** complete an authentication challenge before marking it enrolled; send success and security notifications via an independent channel.
+7. **Invite testing the backup method:** confirm the user can actually sign in with the new method before losing the primary device.
 
 ```mermaid
 flowchart TD
-  A[Chọn phương thức MFA trong danh sách đủ chuẩn] --> B[Kiểm tra thiết bị và khả năng tiếp cận]
-  B --> C{Người dùng có thể thao tác độc lập?}
-  C -->|Không| D[Chọn cách khác đáp ứng cùng yêu cầu bảo đảm]
+  A[Select MFA method from compliant list] --> B[Check device and accessibility fit]
+  B --> C{Can the user operate it independently?}
+  C -->|No| D[Pick another method meeting the same assurance]
   D --> B
-  C -->|Có| E[Reauth / kiểm tra quyền gắn authenticator]
-  E --> F[Đăng ký qua kênh bảo vệ]
-  F --> G[Kiểm chứng authenticator mới và trạng thái]
-  G --> H[Thông báo độc lập, hướng dẫn backup và thử đăng nhập]
+  C -->|Yes| E[Reauth / verify authorization to bind authenticator]
+  E --> F[Enroll over protected channel]
+  F --> G[Verify new authenticator and state]
+  G --> H[Notify independently, guide backup, and test sign-in]
 ```
 
-Với WebAuthn, luồng đăng ký cần tương tác đúng với **hộp thoại của trình duyệt/hệ điều hành**; dịch vụ không nên dựng một giao diện giả rồi yêu cầu người dùng đưa PIN khóa hoặc dữ liệu sinh trắc cho website. Với TOTP, QR provisioning có thể chứa **seed bí mật dài hạn**. Chỉ được mở qua kênh đã xác thực và bảo vệ; nếu cần hỗ trợ, hướng dẫn thao tác chứ không yêu cầu người dùng chia sẻ seed.
+For WebAuthn, enrollment must interact properly with **browser/OS dialogs**; the service must never build a fake UI asking users to hand over their key PIN or biometric data to the website. For TOTP, provisioning QR codes may contain **long-term secret seeds**. Open them only over authenticated, protected channels; if support is needed, guide the user's actions without asking them to share the seed.
 
-## 7. OTP: giảm yêu cầu ghi nhớ và chép mã, vẫn giữ giới hạn bảo mật
+## 7. OTP: Reduce Memorization and Transcription While Keeping Security Limits
 
-Mã OTP được tạo theo thời gian (TOTP) thường thay đổi sau một khoảng ngắn, ví dụ 30 giây ở cấu hình phổ biến. Người dùng có thể mất thêm thời gian để đọc bằng trình đọc màn hình, chuyển giữa ứng dụng hoặc nhập bằng công cụ hỗ trợ. Một form chỉ cho gõ từng số thủ công, xóa mã khi bị lỗi và **chặn dán** sẽ tạo rào cản không cần thiết.
+Time-based OTPs (TOTP) typically rotate on a short interval, such as 30 seconds in common setups. Users may need extra time to read via screen reader, switch apps, or type with assistive tools. A form that forces digit-by-digit manual typing, clears input on error, and **blocks pasting** creates unnecessary barriers.
 
-### 7.1. Các hành vi nên hỗ trợ
+### 7.1. Behaviors to Support
 
-- **Cho phép dán nguyên mã**, kể cả khi giao diện hiển thị nhiều ô; có thể dùng một trường nhập duy nhất có nhãn rõ.
-- **Hỗ trợ tự động điền OTP** khi nền tảng có cơ chế đáng tin; không vô hiệu hóa password manager/autofill tùy tiện.
-- **Không bắt nhớ mã** từ màn hình này sang màn hình khác nếu có thể dùng copy/paste hoặc phương thức khác không cần chép.
-- Hiển thị thông tin **mã đang chờ, mã hết hạn, số lần còn được thử** theo chính sách, dùng văn bản rõ và thông báo cho công nghệ trợ năng.
-- Khi mã hết hạn, giữ người dùng trong **luồng an toàn có thể bắt đầu lại**, không xóa toàn bộ tiến trình mà không giải thích.
-- Tránh ô nhập tự nhảy focus bất ngờ, ngăn phím Backspace hoạt động không đoán được hoặc làm rối thứ tự đọc màn hình.
+- **Allow pasting the full code**, even when the UI displays multiple boxes; a single clearly labeled input field can also be used.
+- **Support OTP autofill** when the platform provides a trustworthy mechanism; do not arbitrarily disable password managers/autofill.
+- **Do not force memorizing codes** from one screen to another when copy/paste or copy-free methods can be used.
+- Display **code pending, code expired, and remaining attempts** per policy using clear text announced to assistive technologies.
+- When a code expires, keep the user in a **safe restartable flow** rather than discarding all progress without explanation.
+- Avoid input boxes that unexpectedly jump focus, make Backspace behave unpredictably, or scramble screen reader order.
 
 ```text
-Ví dụ hướng dẫn tốt:
+Example of good guidance:
 
-Tiêu đề: Nhập mã xác thực
-Mô tả: Mở ứng dụng xác thực đã đăng ký và nhập mã đang hiển thị.
-Trường nhập: Mã xác thực (6 chữ số)
-Trợ giúp: Có thể dán mã hoặc sử dụng tính năng tự động điền.
-Lỗi: Mã không hợp lệ hoặc đã hết hạn. Kiểm tra ứng dụng và thử mã mới.
-Lựa chọn khác: Dùng phương thức xác thực khác đã đăng ký.
+Heading: Verification code
+Description: Open your registered authenticator app and enter the displayed code.
+Input field: Verification code (6 digits)
+Help: You can paste the code or use autofill.
+Error: Code is invalid or expired. Check your app and try a new code.
+Alternative: Use another registered authentication method.
 
-Mã và nhãn trong ví dụ chỉ minh họa giao diện.
+Codes and labels in this example are UI illustrations only.
 ```
 
-**Không giải quyết khả năng tiếp cận bằng cách để OTP sống vô hạn.** Verifier vẫn cần giới hạn thời hạn, giới hạn thử và ngăn chấp nhận lại một mã đã dùng. Nếu người dùng không thể hoàn tất trong thời gian hợp lệ, cân nhắc phương thức **không yêu cầu chép mã**, chẳng hạn WebAuthn phù hợp, hoặc điều chỉnh cửa sổ xác minh **trong giới hạn được đánh giá rủi ro**. Không tự biến một OTP ngắn thành mã dùng nhiều lần để tiện nhập.
+**Do not solve accessibility by making OTPs live forever.** The verifier still needs expiration limits, attempt limits, and replay prevention for used codes. If a user cannot complete entry within the valid window, consider a method **not requiring code transcription**, such as suitable WebAuthn, or adjust verification windows **within risk-assessed bounds**. Never turn a short-lived OTP into a reusable code for typing convenience.
 
-### 7.2. Đồng hồ đếm ngược và thông báo thay đổi mã
+### 7.2. Countdown Timers and Code-Change Announcements
 
-Đồng hồ đếm mỗi giây có thể khiến trình đọc màn hình liên tục thông báo, che mất hướng dẫn chính. Ưu tiên báo thay đổi **có ý nghĩa** như mã sắp hết hạn, không tạo vùng live liên tục phát lại từng giây. Bảo đảm focus không bị giật về đầu form khi mã đổi. Nếu yêu cầu gửi lại mã, phải giải thích **mã nào còn hiệu lực** mà không để kẻ tấn công gửi yêu cầu không giới hạn.
+A per-second countdown can cause screen readers to continuously announce updates, drowning out primary instructions. Prefer announcing **meaningful changes** such as "code expiring soon," avoiding live regions that announce every second. Ensure focus does not jump back to the top of the form when a code rotates. When a resend is requested, clarify **which code remains valid** without allowing attackers to trigger unlimited requests.
 
-## 8. Passkey, khóa bảo mật và sinh trắc: linh hoạt trong cùng mức bảo đảm
+## 8. Passkeys, Security Keys, and Biometrics: Flexibility at the Same Assurance
 
-WebAuthn/FIDO2 có thể giảm thao tác sao chép mã và chống phishing khi triển khai đúng. Nhưng giao diện thường có phần do **hệ điều hành, trình duyệt, authenticator** kiểm soát. Do đó, nhóm thiết kế phải kiểm thử **toàn bộ trải nghiệm qua các thành phần**, không chỉ màn hình riêng của website.
+WebAuthn/FIDO2 can eliminate code copying and resist phishing when implemented properly. However, the UI is partly controlled by the **OS, browser, and authenticator**. Therefore, design teams must test the **entire experience across all components**, not just the website's own pages.
 
-Kiểm tra tối thiểu:
+Minimum checks:
 
-- Hộp thoại chọn passkey hoặc khóa được **trình đọc màn hình** đọc đúng, có thứ tự focus, thông báo thất bại và lối quay lại.
-- Người dùng có thể chọn **PIN thay vì sinh trắc**, hoặc chọn authenticator khác đủ mức nếu không dùng được cảm biến, theo khả năng và chính sách thực tế.
-- Nếu cần chạm khóa vật lý, vị trí cảm biến/nút, thời gian phản hồi và cách kết nối **không gây rào cản không thể vượt qua**; cân nhắc thiết bị có hình thức khác.
-- Nếu phải quét mã QR để đăng nhập qua thiết bị khác, có phương án khác khi người dùng không thể quét hoặc không thể sử dụng hai thiết bị.
-- Khi khóa mất/hỏng, có backup đã đăng ký hoặc account recovery phù hợp, **không cấp quyền cùng mức bằng đường yếu hơn chỉ vì thiết bị không dùng được**.
+- Passkey or security key selection dialogs are read accurately by **screen readers**, with proper focus order, failure messages, and exit paths.
+- Users can choose a **PIN instead of biometrics**, or another compliant authenticator if sensors cannot be used, depending on real capabilities and policy.
+- If physical key touch is needed, sensor/button placement, response timeout, and connection method **do not create insurmountable barriers**; consider alternative form factors.
+- If QR scanning is needed for cross-device sign-in, provide an alternative when users cannot scan or cannot use two devices.
+- When a key is lost or broken, provide a registered backup or proper account recovery, **never granting the same privilege via a weaker path simply because the device is unusable**.
 
-**Sinh trắc không phải yêu cầu bắt buộc của mọi MFA.** Trong nhiều multi-factor authenticator, một **activation secret (PIN)** có thể là lựa chọn thay thế theo điều kiện chuẩn. Tuy nhiên, không suy rằng bất kỳ PIN hay passkey nào cũng đạt AAL3: cần đánh giá bảo vệ private key, khả năng xuất khóa, phần cứng và các yêu cầu khác của NIST SP 800-63B-4.
+**Biometrics are not mandatory for all MFA.** In many multi-factor authenticators, an **activation secret (PIN)** can serve as an alternative under standard conditions. However, do not assume every PIN or passkey achieves AAL3: evaluate private key protection, exportability, hardware, and other NIST SP 800-63B-4 requirements.
 
-## 9. Push MFA: ngữ cảnh dễ hiểu và nút từ chối tiếp cận được
+## 9. Push MFA: Understandable Context and Accessible Deny Controls
 
-Một thông báo push chỉ hỏi **Approve/Deny** vừa tạo nguy cơ *MFA fatigue* vừa dễ gây thao tác nhầm. Với người sử dụng trình đọc màn hình hoặc điều khiển bằng giọng nói, một yêu cầu lạ có thể bị đọc không đầy đủ hoặc nút Chấp thuận ở vị trí khó phân biệt.
+A push notification asking only **Approve/Deny** creates both *MFA fatigue* risk and accidental taps. For screen reader or voice-control users, an unfamiliar prompt might be read incompletely or place the Approve button where it is hard to distinguish.
 
-Hãy thiết kế để người dùng biết rõ:
+Design so users clearly know:
 
-1. **Tôi có chủ động bắt đầu đăng nhập/thao tác này không?** Nếu không, từ chối và báo cáo.
-2. **Đây là dịch vụ/tài khoản/thao tác nào?** Thông tin phải dễ đọc; không chỉ dùng icon hoặc màu.
-3. **Tôi đang xác nhận bằng phương thức nào?** Nếu phải nhập số đối chiếu, hướng dẫn nguồn số ở **phiên đăng nhập do chính mình mở**.
-4. **Làm sao từ chối?** Nút **Từ chối / Tôi không yêu cầu** rõ ràng, kích thước phù hợp, không đặt quá sát Approve.
-5. **Nếu không thể thao tác push?** Có lựa chọn authenticator khác đã đăng ký và đủ mức.
+1. **Did I actively start this sign-in/action?** If not, deny and report.
+2. **Which service, account, and action is this?** Text must be easy to read; do not rely solely on icons or color.
+3. **Which method am I confirming with?** If a matching number must be entered, direct users to the number in the **sign-in session they opened themselves**.
+4. **How do I deny?** Provide a clear **Deny / Not me** button of adequate size, spaced well away from Approve.
+5. **What if I cannot use push?** Provide another registered, compliant authenticator option.
 
-**Number matching** giúp chống kiểu nhấn Approve vô thức nhưng **không tự chống phishing thời gian thực**: kẻ tấn công có thể lừa người dùng nhập số từ phiên của kẻ tấn công. Theo NIST SP 800-63B-4 (2025), khi dùng mô hình out-of-band tương ứng, cần **chuyển bí mật từ kênh chính sang kênh phụ**; chỉ hiển thị hai số giống nhau rồi hỏi có khớp không không phải cách đáp ứng yêu cầu chuyển bí mật của chuẩn. Giao diện cần vừa tiếp cận được vừa đảm bảo **bằng chứng được verifier kiểm chứng**.
+**Number matching** helps counter mindless Approve taps but **does not by itself resist real-time phishing**: an attacker can trick the user into entering a number from the attacker's session. Under NIST SP 800-63B-4 (2025), when using the corresponding out-of-band model, a **secret must be transferred from the primary channel to the secondary channel** (or vice versa); simply displaying identical numbers on both screens and asking if they match does not satisfy the standard's secret-transfer requirement. The UI must be both accessible and backed by **verifier-checked proof**.
 
-Nếu một người không thể đọc/chuyển số trong thời hạn cho phép, cung cấp cách khác **đủ bảo đảm**, không bật chế độ tự động Approve. Giới hạn tần suất gửi push ở phía dịch vụ để người dùng không phải chịu áp lực thông báo dồn dập.
+If someone cannot read or transfer numbers within the timeout, provide an **appropriately assured alternative** rather than enabling auto-Approve. Rate-limit push delivery on the service side so users are not flooded with notifications.
 
-## 10. Trạng thái, lỗi và thông báo: thiết kế cho cả người dùng lẫn trợ năng
+## 10. Status, Errors, and Notifications: Designing for Both Users and Assistive Tech
 
-Luồng MFA thường xảy ra trong thời điểm người dùng muốn hoàn thành công việc nhanh. Thông báo mơ hồ hoặc focus sai có thể gây thử lại liên tục, khóa tài khoản hoặc khiến họ làm theo liên kết hỗ trợ giả.
+MFA flows often happen when users want to get work done quickly. Vague messages or broken focus can cause repeated retries, account lockouts, or users clicking fake support links.
 
-| Tình huống | Thông báo/hành vi nên có | Cần tránh |
+| Situation | Recommended message/behavior | Avoid |
 |---|---|---|
-| Đang chờ xác thực | Nêu chính xác bước hiện tại, phương thức được chọn và lối hủy | Chỉ có biểu tượng quay không nhãn |
-| Mã sai hoặc hết hạn | Nêu rằng mã không hợp lệ/hết hạn, chỉ cách thử mã mới, thông báo lỗi cho trợ năng | Xóa form âm thầm, đổi focus bất ngờ, tiết lộ thông tin tài khoản quá mức |
-| Không nhận SMS/push | Giải thích kiểm tra kết nối và **phương thức khác đã đăng ký** | Gửi lại vô hạn hoặc tự đổi sang kênh yếu |
-| Khóa bảo mật không phản hồi | Cung cấp cách kiểm tra kết nối, thoát hộp thoại hoặc chọn phương thức khác | Treo màn hình và bắt khởi động lại toàn bộ không lý do |
-| Người dùng từ chối push lạ | Xác nhận đã từ chối, hướng dẫn báo cáo qua kênh tin cậy | Yêu cầu Approve để dừng thông báo |
-| Bước xác thực thành công | Thông báo dễ nhận biết và chuyển focus/điều hướng có thể dự đoán | Chỉ đổi màu nút, không có trạng thái văn bản |
+| Waiting for authentication | State the exact current step, selected method, and cancel option | Unlabeled spinning icon only |
+| Wrong or expired code | State that the code is invalid/expired, how to try a new one, and announce error to assistive tech | Silently clearing the form, sudden focus shifts, over-exposing account info |
+| SMS/push not received | Explain checking connectivity and **other registered methods** | Unlimited resends or auto-downgrading to a weak channel |
+| Security key unresponsive | Offer connection troubleshooting, exit dialog, or choose another method | Freezing the screen and forcing a full restart with no reason |
+| User denies unexpected push | Confirm denial and guide reporting through a trusted channel | Asking to Approve to stop prompts |
+| Authentication step succeeded | Clear confirmation and predictable focus/navigation transition | Changing button color alone with no text state |
 
-**Đừng thiết kế lỗi gây lộ trạng thái tài khoản cho người chưa xác thực.** Lỗi cần đủ rõ để người dùng hành động, nhưng không nhất thiết tiết lộ username tồn tại, danh sách thiết bị đã đăng ký hoặc yếu tố nào còn hoạt động. Đây là điểm phải cân bằng giữa **khả năng hiểu được** và **chống liệt kê tài khoản**.
+**Do not design errors that leak account state to unauthenticated callers.** Errors must be clear enough for the user to act, without revealing whether a username exists, listing registered devices, or exposing which factors are active. Balance **understandability** with **anti-enumeration**.
 
-### 10.1. Quy tắc thao tác nhất quán
+### 10.1. Consistent Interaction Rules
 
-- Mỗi nút, ô nhập, liên kết có **tên truy cập được**; thứ tự focus đi cùng thứ tự đọc và thao tác.
-- Không dùng thông báo chỉ xuất hiện khi rê chuột hoặc chỉ đọc khi nhìn màn hình.
-- Tránh CAPTCHA hình ảnh/âm thanh làm chốt duy nhất; đánh giá lựa chọn chống bot không bắt người dùng vượt bài kiểm tra nhận thức khó tiếp cận.
-- Khi xuất hiện hộp thoại MFA, quản lý focus hợp lý, trả focus về vị trí trước đó khi đóng; không khóa bàn phím vào vùng không thoát được.
-- Không cấm dán mật khẩu hoặc mã OTP. Việc dán **không tự làm hệ thống mất MFA**; verifier vẫn chịu trách nhiệm kiểm chứng, giới hạn thử và chống dùng lại.
+- Every button, input, and link has an **accessible name**; focus order follows reading and interaction order.
+- Never rely on tooltips shown only on hover or visual-only cues.
+- Avoid image/audio CAPTCHAs as the sole gate; evaluate bot protections that do not force hard-to-access cognitive tests.
+- When an MFA modal opens, manage focus properly and restore focus when closed; never trap keyboard navigation.
+- Do not prohibit pasting passwords or OTP codes. Pasting **does not itself break MFA**; the verifier remains responsible for validation, attempt limits, and replay protection.
 
-## 11. Khôi phục tài khoản và hỗ trợ cũng phải tiếp cận được
+## 11. Account Recovery and Support Must Also Be Accessible
 
-Một người không thể dùng phương thức chính có thể mất điện thoại, quên PIN hoặc không thao tác được phần cứng. **Authenticator dự phòng đã đăng ký** và **account recovery** là hai cơ chế khác nhau:
+Someone unable to use their primary method may lose their phone, forget a PIN, or struggle with hardware. **Registered backup authenticators** and **account recovery** are two distinct mechanisms:
 
-| Trường hợp | Đường hợp lý | Ranh giới bảo mật |
+| Case | Sound path | Security boundary |
 |---|---|---|
-| Còn khóa/passkey/TOTP khác đã đăng ký, đủ mức | Dùng phương thức thay thế để đăng nhập | Không cần cấp quyền bằng recovery yếu hơn |
-| Không còn authenticator nào đủ mức | Dùng **quy trình account recovery** theo chính sách IAL/AAL | Recovery không tự biến email/đường hỗ trợ thành MFA AAL cao |
-| Không thể gọi điện hỗ trợ hoặc nghe mã thoại | Dùng kênh hỗ trợ văn bản/trực tiếp khác đã được bảo vệ | Không bỏ bước xác minh vì đổi hình thức liên hệ |
-| Không thể đến văn phòng hoặc điểm hỗ trợ | Xem các hình thức recovery từ xa được **chuẩn/chính sách cho phép** | Không hứa một phương án từ xa sẽ đủ cho mọi tài khoản AAL3/IAL3 |
-| Mất thiết bị có dấu hiệu bị trộm | Có đường **báo mất/đình chỉ** riêng ngay khi nhận tin | Báo mất để khóa thiết bị không đồng nghĩa đã được cấp lại toàn quyền |
+| Another registered, compliant key/passkey/TOTP exists | Use the alternative method to sign in | No need to grant access via weaker recovery |
+| No compliant authenticator remains | Use an **account recovery workflow** per IAL/AAL policy | Recovery does not turn email or support contact into high-AAL MFA |
+| Cannot call support or hear voice codes | Use another protected text/in-person support channel | Never skip verification just because the contact medium changed |
+| Cannot visit an office or support desk | Evaluate remote recovery methods **permitted by standards/policy** | Do not promise one remote method suffices for all AAL3/IAL3 accounts |
+| Lost device suspected stolen | Provide a dedicated **report-lost/suspend** path immediately | Reporting a lost device to lock it does not grant full re-issuance rights |
 
-NIST SP 800-63B-4 mô tả saved/issued recovery codes, recovery contacts và repeated identity proofing khi phù hợp. **Tổ hợp bằng chứng cần thiết phụ thuộc AAL/IAL**, không thể áp một mã email duy nhất cho mọi tài khoản. Khi thiết kế trợ năng cho recovery, hãy cho người dùng lựa chọn cách **tương tác** với quy trình hợp lệ (văn bản, công nghệ hỗ trợ, phương tiện thay thế) mà **không hạ tiêu chuẩn chứng minh quyền kiểm soát**.
+NIST SP 800-63B-4 describes saved/issued recovery codes, recovery contacts, and repeated identity proofing where appropriate. **The required combination of evidence depends on AAL/IAL**; a single email code cannot fit every account. When designing recovery accessibility, give users choices in **how to interact** with a valid workflow (text, assistive tools, alternative media) without **lowering proof-of-control standards**.
 
-Đội hỗ trợ không nên yêu cầu người dùng đọc OTP, PIN, seed TOTP hoặc recovery code qua cuộc gọi/chat. Hướng dẫn họ nhập bí mật trên **giao diện tin cậy** và ghi nhận kết quả kiểm chứng, không lưu bí mật vào ticket. Việc thêm authenticator mới phải được bảo vệ và thông báo qua kênh độc lập để chủ tài khoản phát hiện đăng ký trái phép.
+Support teams must not ask users to read OTPs, PINs, TOTP seeds, or recovery codes over calls/chat. Direct them to enter secrets on a **trusted interface** and log only the verification outcome, never storing secrets in tickets. Adding a new authenticator must be protected and announced via an independent channel so the owner can spot unauthorized enrollment.
 
-## 12. Bốn kịch bản thiết kế và phương án phù hợp
+## 12. Four Design Scenarios and Appropriate Solutions
 
-### Kịch bản A — Người dùng không nhìn được QR và mã số
+### Scenario A — User Cannot See QR Codes or Digits
 
-Trang đăng ký TOTP chỉ có ảnh QR, không có hướng dẫn văn bản. Khi đăng nhập, sáu ô mã không có nhãn, trình đọc màn hình chỉ thông báo “edit text”.
+A TOTP enrollment page has only a QR image with no text instructions. During sign-in, six unlabeled digit boxes cause a screen reader to announce only "edit text."
 
-**Cải thiện:** cung cấp hướng dẫn được đọc bằng trợ năng và **đường nhập thủ công** của quy trình TOTP khi được hỗ trợ; bảo vệ seed như bí mật thật, không nhờ helpdesk nhìn/chép mã hộ. Tại form OTP, dùng một ô có nhãn rõ, hỗ trợ dán/autofill và phản hồi lỗi có thể nghe được. Nếu chuyển qua app TOTP vẫn khó thao tác, đề xuất WebAuthn/phương thức khác **đáp ứng chính sách**.
+**Improvement:** provide assistive-tech-readable instructions and a **manual entry path** for TOTP where supported; protect the seed as a real secret without asking helpdesk to read/copy codes. On the OTP form, use a single clearly labeled input supporting paste/autofill and audible error feedback. If switching to a TOTP app remains difficult, offer WebAuthn or another **policy-compliant method**.
 
-### Kịch bản B — Người dùng không thể sử dụng cảm biến sinh trắc
+### Scenario B — User Cannot Use a Biometric Sensor
 
-Ứng dụng yêu cầu chạm vân tay để mở passkey, nhưng người dùng không thể dùng cảm biến hoặc cảm biến thường xuyên lỗi.
+An app requires a fingerprint touch to unlock a passkey, but the user cannot use the sensor or it fails repeatedly.
 
-**Cải thiện:** khi authenticator/hệ điều hành hỗ trợ, cho dùng **PIN hoặc activation secret** đáp ứng yêu cầu xác minh người dùng; hoặc đăng ký authenticator khác đủ mức. Không yêu cầu người dùng chứng minh tình trạng sức khỏe để được chọn phương thức khác. Kiểm tra **AAL thực tế** thay vì mặc định PIN thay sinh trắc luôn tương đương mọi cấu hình.
+**Improvement:** where supported by the authenticator/OS, allow a **PIN or activation secret** meeting user verification requirements, or enroll another compliant authenticator. Never ask users to prove a medical condition to switch methods. Verify **actual AAL** instead of assuming a PIN in place of biometrics is always equivalent in every configuration.
 
-### Kịch bản C — Người dùng không nghe được voice OTP
+### Scenario C — User Cannot Hear Voice OTP
 
-Tài khoản chỉ cho xác thực thứ hai bằng cuộc gọi điện thoại. Người dùng không nghe được nội dung cuộc gọi và bị khóa khỏi tài khoản.
+An account permits second-factor verification only via phone call. The user cannot hear the call and is locked out.
 
-**Cải thiện:** cung cấp lựa chọn khác được phê duyệt như passkey/khóa bảo mật hoặc phương thức OTP tiếp cận được, **đăng ký trước khi xảy ra sự cố** khi có thể. Không coi nhờ người khác nghe và đọc lại mã là cơ chế MFA an toàn. PSTN còn là phương thức **restricted** theo NIST, nên cần đánh giá rủi ro thay vì coi thoại là giải pháp bao trùm.
+**Improvement:** provide other approved options such as passkeys/security keys or accessible OTP methods, **enrolled proactively before an incident** where possible. Never treat having someone else listen and repeat the code as secure MFA. PSTN is also a **restricted** method under NIST, requiring risk evaluation rather than treating voice as a universal solution.
 
-### Kịch bản D — Người dùng thao tác chậm và bị hết hạn TOTP
+### Scenario D — User Moves Slowly and TOTP Expires
 
-Người dùng phải chuyển qua lại giữa hai ứng dụng, nhập sáu chữ số bằng công cụ hỗ trợ vận động; sau mỗi lần chuyển, mã lại hết hạn.
+A user must switch between two apps and type six digits with a motor assistive tool; by the time they switch back, the code has expired.
 
-**Cải thiện:** cho dán hoặc tự điền mã, cung cấp thông báo trạng thái rõ, không tự xóa nội dung không cần thiết; thử phương thức WebAuthn không phải chép số nếu dùng được. Verifier vẫn giới hạn hiệu lực và chống replay, **không tăng thời hạn tùy tiện**. Kiểm thử với công cụ trợ năng thực tế để chọn giải pháp giải quyết đúng rào cản.
+**Improvement:** allow pasting or autofill, give clear status messages, and avoid clearing input unnecessarily; offer copy-free WebAuthn if usable. The verifier still enforces expiration and replay protection, **without extending lifetimes arbitrarily**. Test with real assistive tools to resolve the exact barrier.
 
-## 13. Bộ kiểm thử tiếp cận và an ninh cho toàn bộ hành trình
+## 13. End-to-End Accessibility and Security Test Suite
 
-Chỉ dùng **tài khoản thử nghiệm và môi trường được phép**, kết hợp kiểm thử tự động với **người sử dụng công nghệ trợ năng thực tế**. Quét WCAG tự động không phát hiện hết lỗi focus, thời gian, thông báo hoặc cách người dùng hiểu yêu cầu MFA.
+Use only **test accounts and authorized environments**, combining automated checks with **real users of assistive technologies**. Automated WCAG scanners miss focus traps, timing pressure, poor announcements, and user comprehension of MFA prompts.
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Đăng ký MFA chỉ bằng bàn phím | Chọn, bắt đầu, hoàn tất, hủy đều dùng được; focus rõ và không bị mắc kẹt |
-| Dùng trình đọc màn hình trên web/mobile hỗ trợ | Tiêu đề, ô nhập, lỗi, trạng thái, nút từ chối/đổi phương thức có tên và thứ tự hợp lý |
-| Phóng to chữ/zoom, màn hình hẹp, độ tương phản cao | Không che nút xác nhận hoặc mất nội dung; trạng thái không chỉ thể hiện bằng màu |
-| Dán nguyên OTP sáu chữ số | Mã được nhận đúng và xác minh theo verifier, không bị chia ô sai hoặc cấm paste |
-| Thử mã OTP chậm/hết hạn | Thông báo dễ hiểu và khởi động lại an toàn; mã hết hạn không được chấp nhận sai |
-| Tắt/không dùng sinh trắc, chọn PIN hay phương thức khác | Có đường thay thế **đủ mức**, không tiết lộ bí mật lên giao diện không tin cậy |
-| Không có smartphone hoặc voice OTP | Vẫn có lựa chọn đã đăng ký và phù hợp với AAL của tài nguyên |
-| Đăng nhập khi push không tới | Có phương thức khác phù hợp; không tự bỏ MFA |
-| Nhận push lạ hoặc số đối chiếu sai | Người dùng từ chối/báo cáo được; hệ thống không cấp phiên trái phép |
-| Mất khóa chính, còn khóa dự phòng | Dùng backup hợp lệ; thu hồi khóa mất, đăng ký lại an toàn |
-| Mất tất cả authenticator | Recovery có xác minh theo IAL/AAL, hỗ trợ tiếp cận được, không có bypass qua helpdesk |
-| API nhận request khi MFA còn chờ | Từ chối quyền riêng; giao diện tiếp cận không làm yếu kiểm soát phía server |
-| Trợ năng hiển thị lỗi thử sai/replay | Người dùng được phản hồi phù hợp; mã đã dùng không được xác minh lại |
+| Enroll MFA using keyboard only | Selecting, starting, completing, and cancelling all work; visible focus and no traps |
+| Use screen reader on supported web/mobile | Headings, inputs, errors, states, deny/switch buttons have proper names and order |
+| Text zoom, narrow screen, high contrast | Confirm buttons and content are not hidden; state is never color-only |
+| Paste full 6-digit OTP | Code is accepted and verified properly, not broken by multi-box splitting or paste blocking |
+| Enter OTP slowly / expired | Understandable message and safe restart; expired codes are rejected |
+| Disable/skip biometrics, choose PIN or alternative | **Equivalent-assurance** path works without exposing secrets to untrusted UI |
+| No smartphone or voice OTP | Registered option appropriate for the resource's AAL remains available |
+| Sign in when push fails to arrive | Suitable alternative available; MFA is never silently skipped |
+| Receive unexpected push or wrong matching number | User can deny/report; system grants no unauthorized session |
+| Lost primary key, backup key available | Valid backup works; lost key revoked and replaced securely |
+| Lost all authenticators | Recovery verifies per IAL/AAL with accessible support and no helpdesk bypass |
+| API receives request while MFA is pending | Access denied; accessible UI never weakens server-side enforcement |
+| Assistive tech announces retry/replay errors | User receives clear feedback; reused code is rejected |
 
-### 13.1. Kết hợp thiết bị và công cụ kiểm thử
+### 13.1. Combining Devices and Testing Tools
 
-Nên thử tối thiểu các nhóm sử dụng phù hợp với sản phẩm: **bàn phím không chuột**, trình đọc màn hình (ví dụ NVDA/VoiceOver/TalkBack nếu nền tảng hỗ trợ), **phóng to/zoom và reflow**, độ tương phản cao, điều khiển giọng nói hoặc thiết bị chuyển mạch, hỗ trợ nhập liệu và **thiết bị có kết nối hạn chế**. Không bắt mọi người tham gia thử nghiệm phải công khai tình trạng sức khỏe. Hãy kiểm tra họ **hoàn thành nhiệm vụ độc lập được không**, chứ không chỉ trả lời câu hỏi “có nhìn thấy nút không?”.
+Test at least the user groups relevant to the product: **keyboard without mouse**, screen readers (e.g., NVDA/VoiceOver/TalkBack where platform-supported), **zoom and reflow**, high contrast, voice control or switch devices, input assistance, and **constrained-connectivity devices**. Never require test participants to disclose health conditions. Verify whether they can **complete the task independently**, not just answer "can you see the button?".
 
-Các chỉ số nên theo dõi theo cách tôn trọng quyền riêng tư: tỷ lệ hoàn tất theo phương thức, số lần phải thử lại, thời gian hoàn thành, thất bại do timeout, mức dùng backup/recovery, phản ánh từ hỗ trợ và sự cố an ninh. Tránh thu thập/ghép dữ liệu sức khỏe để phân nhóm người dùng nếu không có cơ sở và nhu cầu chính đáng.
+Track privacy-respecting metrics: completion rate by method, retries, completion time, timeout failures, backup/recovery usage, support feedback, and security incidents. Avoid collecting or linking health data to segment users without legitimate grounds and need.
 
-## 14. Sai lầm phổ biến và nguyên tắc sửa
+## 14. Common Mistakes and How to Fix Them
 
-| Sai lầm | Vì sao không đạt mục tiêu | Cách sửa |
+| Mistake | Why it fails the goal | Fix |
 |---|---|---|
-| “Mọi người đều phải dùng smartphone và dấu vân tay” | Không phù hợp mọi khả năng, thiết bị và điều kiện | Cung cấp tập authenticator đủ chuẩn, gồm lựa chọn phi sinh trắc khi thích hợp |
-| “Có MFA là tốt, accessibility là phần riêng” | Người dùng bị loại trừ hoặc phải nhờ người khác thao tác | Thiết kế khả năng tiếp cận xuyên enrollment, login, step-up và recovery |
-| “OTP bảo mật hơn khi cấm paste” | Tăng gánh nặng ghi nhớ/chép mã, không tự chống phishing | Cho paste/autofill, vẫn giữ kiểm tra server và giới hạn thử |
-| “Mã cứ hết hạn thì kéo dài vô thời hạn” | Tăng cửa sổ đoán/relay và làm hỏng tính một lần | Giữ giới hạn hợp lý, chuyển sang phương thức phù hợp hơn |
-| “Hai ô giống số rồi nhấn Approve là chống phishing” | Number matching không ràng buộc origin mật mã | Dùng WebAuthn/FIDO2 khi yêu cầu chống phishing, thiết kế push đúng quy trình |
-| “Người không dùng được khóa thì tắt MFA cho họ” | Tạo đường downgrade dễ bị tấn công | Cung cấp lựa chọn **tương đương mức bảo đảm** và recovery bảo vệ riêng |
-| “Chỉ kiểm thử màn hình đăng nhập” | Bỏ lỗi đăng ký, timeout, reset, thay yếu tố và SSO | Kiểm thử **toàn hành trình**, gồm nhánh thất bại và trợ năng |
-| “Trình quét WCAG báo đạt nên đã an toàn” | WCAG và AAL đánh giá hai thuộc tính khác nhau | Kiểm thử cả accessibility lẫn bảo mật, giao thức và quyền |
-| “Đường helpdesk cho nhu cầu trợ năng không cần xác minh” | Kẻ tấn công có thể mạo danh để gỡ MFA | Giữ yêu cầu xác minh, đa dạng cách tương tác tiếp cận được |
+| "Everyone must use a smartphone and fingerprint" | Excludes diverse abilities, devices, and conditions | Provide a compliant authenticator set, including non-biometric options where appropriate |
+| "MFA is built; accessibility is separate" | Users get locked out or must rely on others to operate MFA | Design accessibility across enrollment, login, step-up, and recovery |
+| "OTP is more secure if pasting is blocked" | Increases memory/typing burden without stopping phishing | Allow paste/autofill while enforcing server checks and attempt limits |
+| "If codes expire, extend lifetimes indefinitely" | Widens guessing/relay windows and breaks single-use | Keep reasonable limits and offer more suitable methods |
+| "Two matching numbers plus Approve is phishing-resistant" | Number matching lacks cryptographic origin binding | Use WebAuthn/FIDO2 when phishing resistance is required; design push properly |
+| "Turn off MFA for users who cannot use a key" | Creates an easily targeted downgrade path | Provide **equivalent-assurance** options and separately protected recovery |
+| "Test only the login screen" | Misses enrollment errors, timeouts, resets, factor changes, and SSO | Test the **entire journey**, including failure and assistive paths |
+| "WCAG scanner passed, so it is secure" | WCAG and AAL measure two different properties | Test both accessibility and security, protocol, and authorization |
+| "Accessible helpdesk path needs no verification" | Attackers can impersonate users to strip MFA | Keep verification requirements while offering accessible interaction channels |
 
-## 15. Bài tập tự đánh giá
+## 15. Self-Assessment Exercises
 
-### Bài 1 — Đường đăng nhập chỉ có QR
+### Exercise 1 — QR-Only Enrollment Path
 
-Một dịch vụ cho người dùng đăng ký TOTP bằng cách quét QR, không có lựa chọn khác. Người dùng không thể dùng camera hoặc đọc mã trên màn hình. Bạn sẽ đề xuất thay đổi nào **mà không làm lộ seed**?
+A service lets users enroll TOTP only by scanning a QR code, with no alternative. A user cannot use a camera or read codes on screen. What changes would you propose **without exposing the seed**?
 
-**Đáp án định hướng:** thêm hướng dẫn có thể đọc bằng công nghệ trợ năng; nếu giao thức hỗ trợ, cho nhập seed thủ công qua kênh được bảo vệ; cung cấp authenticator khác đủ AAL nếu TOTP không phù hợp. Không chụp QR/seed gửi cho helpdesk.
+**Guided answer:** add instructions readable by assistive tools; if protocol permits, offer manual seed entry over a protected channel; offer another compliant authenticator at sufficient AAL if TOTP does not fit. Never screenshot QR/seeds for helpdesk.
 
-### Bài 2 — Cấm copy/paste OTP
+### Exercise 2 — Blocking OTP Copy/Paste
 
-Một đội sản phẩm cấm dán OTP vì nghĩ điều này ngăn kẻ xấu dùng mã bị lấy cắp. Hãy giải thích tác động lên khả năng tiếp cận và vì sao biện pháp đó không chặn phishing thời gian thực.
+A product team blocks pasting OTPs thinking it prevents attackers from using stolen codes. Explain the accessibility impact and why it fails to stop real-time phishing.
 
-**Đáp án:** cấm paste làm khó người dùng cần công cụ trợ năng hoặc khó ghi nhớ/chép mã. Kẻ tấn công vẫn có thể nhập/chuyển tiếp OTP thủ công. Bảo vệ phải dựa vào chống replay, rate limit, kênh tin cậy và phương thức chống phishing khi cần.
+**Guided answer:** blocking paste burdens users with assistive tools or difficulty memorizing/transcribing codes. Attackers can still type or relay OTPs manually. Defense must rely on replay protection, rate limits, trusted channels, and phishing-resistant methods where needed.
 
-### Bài 3 — Sinh trắc không dùng được
+### Exercise 3 — Unusable Biometrics
 
-Hệ thống yêu cầu mọi người dùng passkey xác minh bằng vân tay. Người dùng không thể dùng cảm biến. Hãy nêu lựa chọn vừa tiếp cận được vừa giữ mức bảo đảm.
+A system requires every passkey user to verify via fingerprint. A user cannot use the sensor. Propose an option that is both accessible and maintains assurance.
 
-**Đáp án:** hỗ trợ PIN/activation secret nếu authenticator cho phép và đáp ứng chính sách, hoặc authenticator khác đã được phê duyệt; kiểm tra user verification thực tế và AAL thay vì mặc định mọi PIN tương đương.
+**Guided answer:** support a PIN/activation secret if permitted by the authenticator and policy, or another approved authenticator; verify actual user verification and AAL rather than assuming all PINs are equivalent.
 
-### Bài 4 — Push number matching trong điều kiện dùng trình đọc màn hình
+### Exercise 4 — Push Number Matching With a Screen Reader
 
-Người dùng nhận push có hai nút đặt sát nhau, số đối chiếu chỉ xuất hiện như ảnh và tự hết hạn rất nhanh. Nêu ít nhất ba vấn đề cùng hướng xử lý.
+A user receives a push with two adjacent buttons, a matching number rendered only as an image, and a very fast timeout. Name at least three problems and fixes.
 
-**Đáp án:** số cần có biểu diễn văn bản tiếp cận được; nút đủ lớn, nhãn rõ và focus dễ dự đoán; giảm thao tác khó và thử với trình đọc màn hình; cung cấp phương thức khác đủ mức khi không thể hoàn thành, vẫn giữ giới hạn và chống spam push.
+**Guided answer:** the number needs an accessible text representation; buttons need adequate size, clear labels, and predictable focus; minimize difficult interactions and test with screen readers; provide an equivalent-assurance alternative if uncompletable, while keeping rate limits and anti-spam controls.
 
-### Bài 5 — Khôi phục khi không thể gọi điện
+### Exercise 5 — Recovery Without Voice Calls
 
-Một người mất điện thoại và không thể sử dụng kênh hỗ trợ thoại. Hệ thống cho phép helpdesk nhận email rồi tắt MFA ngay. Lỗi bảo mật là gì? Bạn thay bằng quy trình nào?
+Someone loses their phone and cannot use voice support. The system lets helpdesk receive an email and disable MFA immediately. What is the security flaw, and what flow replaces it?
 
-**Đáp án:** email không tự chứng minh đủ quyền kiểm soát tài khoản; một yêu cầu trợ năng không phải lý do bỏ xác minh. Cần kênh hỗ trợ bằng văn bản/đường tương tác tiếp cận được, kiểm tra bằng chứng recovery theo IAL/AAL, gắn authenticator mới và thông báo độc lập.
+**Guided answer:** email alone does not prove sufficient account control; an accessibility need is no reason to skip verification. Provide a text-based/accessible support channel, verify recovery evidence per IAL/AAL, bind a new authenticator, and send independent notifications.
 
-### Bài 6 — Lựa chọn ba trục
+### Exercise 6 — Choosing Across the Three Axes
 
-Một nhân viên không có smartphone, thường làm ở nơi mạng di động kém và cần MFA chống phishing. Hãy so sánh SMS, token TOTP phần cứng và khóa FIDO2 tương thích thiết bị của họ.
+An employee has no smartphone, often works in poor mobile signal areas, and needs phishing-resistant MFA. Compare SMS, a hardware TOTP token, and a FIDO2 key compatible with their device.
 
-**Đáp án:** SMS phụ thuộc PSTN và không chống phishing; token TOTP không cần mạng để tạo mã nhưng OTP nhập tay vẫn không chống phishing; khóa FIDO2/WebAuthn có thể đáp ứng chống phishing nếu triển khai đúng và thiết bị/cơ chế kích hoạt tiếp cận được. Đăng ký khóa dự phòng độc lập và đường recovery phù hợp.
+**Guided answer:** SMS depends on PSTN and is not phishing-resistant; a TOTP token needs no network to generate codes, yet manually typed OTPs are not phishing-resistant; a FIDO2/WebAuthn key can deliver phishing resistance if implemented properly and if its device/activation mechanism is accessible. Register an independent backup key and proper recovery path.
 
-## 16. Checklist thiết kế MFA tiếp cận được
+## 16. Accessible MFA Design Checklist
 
-- [ ] Phương thức được chọn theo **mức bảo đảm, nhu cầu thao tác và tính khả dụng**, không chỉ theo thiết bị phổ biến.
-- [ ] Luồng MFA có thể hoàn tất bằng **bàn phím, trình đọc màn hình, phóng to và công cụ trợ năng** trong phạm vi nền tảng hỗ trợ.
-- [ ] Các bước có kiểm tra nhận thức được đánh giá theo **WCAG 2.2 3.3.8 (AA)** và, nếu mục tiêu AAA, **3.3.9**; có cơ chế hỗ trợ hoặc phương thức thay thế thích hợp.
-- [ ] Không chặn password manager, tự điền hoặc dán mã OTP khi chúng giúp người dùng hoàn thành luồng.
-- [ ] Mã OTP/challenge vẫn có thời hạn, giới hạn thử, chống dùng lại; không giải quyết trợ năng bằng mã sống vô hạn.
-- [ ] Màn hình QR, thông báo push, lỗi, timeout, nút Approve/Deny và đổi phương thức có nhãn và tương tác phù hợp.
-- [ ] Có phương thức **phi sinh trắc** đủ mức cho người không dùng được cảm biến; không bắt tiết lộ dữ liệu sức khỏe để đổi phương thức.
-- [ ] Khi bắt buộc **chống phishing**, mọi đường vào quyền tương ứng phải có phương thức đáp ứng, kể cả dự phòng.
-- [ ] Enrollment, thay authenticator, backup và recovery được thiết kế **tiếp cận được và bảo vệ**, không gửi secret qua helpdesk.
-- [ ] Có lựa chọn không phụ thuộc smartphone/voice OTP khi nhóm người dùng và chính sách cần.
-- [ ] API và verifier chỉ cấp quyền sau khi xác minh đủ MFA, không dựa vào cờ giao diện hoặc ngoại lệ trợ năng.
-- [ ] Đã thử toàn hành trình với công nghệ trợ năng, người dùng thực tế và các tình huống hết hạn, mất thiết bị, mạng lỗi.
-- [ ] Theo dõi tỷ lệ thất bại, thử lại và phản ánh người dùng, đồng thời tôn trọng riêng tư dữ liệu.
+- [ ] Methods are selected by **assurance level, interaction needs, and availability**, not only device popularity.
+- [ ] MFA flows can be completed via **keyboard, screen reader, zoom, and assistive tools** across supported platforms.
+- [ ] Steps with cognitive tests are evaluated against **WCAG 2.2 3.3.8 (AA)** and, if targeting AAA, **3.3.9**, with suitable assistance or alternatives.
+- [ ] Password managers, autofill, and pasting OTPs are not blocked when they help users complete the flow.
+- [ ] OTPs/challenges retain expiration, attempt limits, and replay protection; accessibility is never solved with infinite code lifetimes.
+- [ ] QR screens, push prompts, errors, timeouts, Approve/Deny buttons, and method switching have proper labels and interactions.
+- [ ] Compliant **non-biometric** options exist for people unable to use sensors; users are not forced to disclose medical data to switch methods.
+- [ ] When **phishing resistance** is required, every entry path to that privilege uses compliant methods, including backups.
+- [ ] Enrollment, authenticator replacement, backup, and recovery are **accessible and protected**, never routing secrets through helpdesk.
+- [ ] Options independent of smartphones or voice OTP exist when required by user groups and policy.
+- [ ] APIs and verifiers grant access only after full MFA verification, never trusting UI flags or accessibility exemptions.
+- [ ] The full journey has been tested with assistive technologies, real users, and timeout, lost-device, and network-failure scenarios.
+- [ ] Failure rates, retries, and user feedback are tracked while respecting data privacy.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [W3C — WCAG 2.2](https://www.w3.org/TR/WCAG22/): Accessible Authentication (Minimum/Enhanced), Keyboard, Timing Adjustable, Target Size, Focus, Contrast và Status Messages.
-- [W3C — Understanding SC 3.3.8: Accessible Authentication (Minimum)](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html): kiểm tra chức năng nhận thức và các cơ chế hỗ trợ/phương thức thay thế.
-- [W3C — Understanding SC 3.3.9: Accessible Authentication (Enhanced)](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-enhanced.html): yêu cầu nâng cao đối với xác thực tiếp cận được.
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): AAL, user experience, mật mã, OTP, sinh trắc và khôi phục.
-- [NIST SP 800-63B-4 — Usability Considerations](https://pages.nist.gov/800-63-4/sp800-63b.html#usability-considerations): thiết kế khả dụng và hỗ trợ người dùng trong xác thực.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): lựa chọn phương thức, giới hạn, chống bypass và recovery.
-- [W3C — Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/): đăng ký và sử dụng authenticator mật mã, gồm user presence và user verification.
+- [W3C — WCAG 2.2](https://www.w3.org/TR/WCAG22/): Accessible Authentication (Minimum/Enhanced), Keyboard, Timing Adjustable, Target Size, Focus, Contrast, and Status Messages.
+- [W3C — Understanding SC 3.3.8: Accessible Authentication (Minimum)](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html): cognitive function tests and assisting mechanisms/alternatives.
+- [W3C — Understanding SC 3.3.9: Accessible Authentication (Enhanced)](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-enhanced.html): enhanced requirements for accessible authentication.
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): AAL, user experience, cryptography, OTP, biometrics, and recovery.
+- [NIST SP 800-63B-4 — Usability Considerations](https://pages.nist.gov/800-63-4/sp800-63b.html#usability-considerations): usable design and user support in authentication.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): method selection, limits, bypass prevention, and recovery.
+- [W3C — Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/): registering and using cryptographic authenticators, including user presence and user verification.

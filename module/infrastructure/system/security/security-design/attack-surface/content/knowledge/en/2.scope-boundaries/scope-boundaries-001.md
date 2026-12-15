@@ -1,424 +1,424 @@
 # System boundary
 
-Khi đánh giá bảo mật một ứng dụng, câu hỏi đầu tiên không chỉ là ứng dụng có lỗ hổng nào. Cần xác định chính xác hệ thống nào đang được xem xét, thành phần nào thuộc hệ thống, dữ liệu đi qua đâu, ai có thể tương tác và trách nhiệm bảo vệ nằm ở đâu. Nếu phạm vi không rõ, nhóm bảo mật có thể bỏ sót API, tài khoản quản trị, dịch vụ cloud, nhà cung cấp hoặc luồng dữ liệu quan trọng.
+When assessing the security of an application, the first question is not just what vulnerabilities the application has. It is necessary to determine exactly which system is being reviewed, which components belong to the system, where data flows, who can interact with it, and where protection responsibilities lie. If the scope is unclear, the security team may miss APIs, administrative accounts, cloud services, vendors, or critical data flows.
 
-**System boundary (ranh giới hệ thống)** là phạm vi xác định những thành phần, tài sản, chức năng, dữ liệu, danh tính và hoạt động được xem là một phần của hệ thống đang được thiết kế hoặc đánh giá. Ranh giới cũng xác định những thực thể bên ngoài có tương tác với hệ thống và các điểm mà dữ liệu, quyền hoặc trách nhiệm đi qua.
+**System boundary** is the scope that defines which components, assets, functions, data, identities, and activities are considered part of the system being designed or assessed. The boundary also defines which external entities interact with the system and the points where data, permissions, or responsibilities cross.
 
-Trong security design và attack surface management, system boundary là nền tảng để lập inventory, vẽ luồng dữ liệu, xác định trust boundary, phân công owner, xác định phạm vi kiểm thử và đánh giá rủi ro. Ranh giới cần phản ánh kiến trúc và cách vận hành thực tế, không chỉ sơ đồ triển khai hoặc danh sách máy chủ.
+In security design and attack surface management, the system boundary is the foundation for building an inventory, mapping data flows, identifying trust boundaries, assigning owners, defining testing scope, and assessing risk. The boundary must reflect the actual architecture and operations, not just deployment diagrams or a list of servers.
 
-## 1. Vì sao cần xác định system boundary?
+## 1. Why is it necessary to define the system boundary?
 
-Một hệ thống hiện đại thường gồm ứng dụng web, API, mobile client, database, object storage, cloud account, identity provider, CI/CD pipeline, monitoring, dịch vụ bên thứ ba và người vận hành. Các thành phần có thể nằm ở nhiều mạng, tài khoản cloud hoặc tổ chức khác nhau nhưng cùng tham gia vào một chức năng nghiệp vụ.
+A modern system often consists of web applications, APIs, mobile clients, databases, object storage, cloud accounts, identity providers, CI/CD pipelines, monitoring, third-party services, and operators. Components may reside in different networks, cloud accounts, or organizations while participating together in a single business function.
 
-Nếu chỉ xem một máy chủ hoặc một repository là toàn bộ hệ thống, có thể bỏ sót:
+If only one server or one repository is treated as the entire system, it is easy to overlook:
 
-- API gateway và endpoint phụ.
-- Dịch vụ xác thực, federation và quản lý session.
-- Tài khoản cloud, control plane và workload identity.
-- Database, cache, queue, object storage và bản sao lưu.
-- Công cụ quản trị, giám sát và hỗ trợ vận hành.
-- Pipeline build, artifact registry và hệ thống phát hành.
-- Nhà cung cấp SaaS hoặc đối tác nhận dữ liệu.
-- Luồng dữ liệu giữa tenant hoặc giữa môi trường.
+- API gateways and secondary endpoints.
+- Authentication, federation, and session management services.
+- Cloud accounts, control planes, and workload identities.
+- Databases, caches, queues, object storage, and backups.
+- Administrative, monitoring, and operations support tools.
+- Build pipelines, artifact registries, and release systems.
+- SaaS providers or partners receiving data.
+- Data flows across tenants or across environments.
 
-Xác định ranh giới giúp trả lời các câu hỏi thiết yếu:
+Defining the boundary helps answer essential questions:
 
-1. Hệ thống nào đang được bảo vệ và mục tiêu nghiệp vụ là gì?
-2. Tài sản, dữ liệu và thành phần nào nằm trong phạm vi?
-3. Thành phần nào nằm ngoài phạm vi nhưng có thể ảnh hưởng đến an toàn?
-4. Những ai và hệ thống nào có thể gửi dữ liệu hoặc lệnh vào?
-5. Dữ liệu và quyền đi qua những ranh giới nào?
-6. Ai sở hữu, vận hành và chịu trách nhiệm cho từng phần?
-7. Thay đổi nào có thể mở rộng hoặc làm dịch chuyển ranh giới?
+1. Which system is being protected and what is its business objective?
+2. Which assets, data, and components are in scope?
+3. Which components are out of scope but can affect safety and security?
+4. Who and which systems can send data or commands in?
+5. Which boundaries do data and permissions cross?
+6. Who owns, operates, and is responsible for each part?
+7. What changes can expand or shift the boundary?
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to distinguish
 
-System boundary có liên quan tới trust boundary, network boundary, deployment boundary và scope của một cuộc đánh giá. Chúng có thể trùng nhau một phần nhưng không đồng nghĩa.
+System boundary is related to trust boundary, network boundary, deployment boundary, and the scope of an assessment. They may partially overlap, but they are not synonymous.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| System boundary | Phạm vi toàn bộ hệ thống đang được xem xét | Nền tảng đặt hàng gồm web, API, database và dịch vụ giao hàng |
-| Trust boundary | Điểm mà dữ liệu, danh tính hoặc quyền đi từ miền tin cậy này sang miền khác | API nhận token từ identity provider |
-| Network boundary | Ranh giới phân đoạn mạng hoặc vùng kết nối | Public subnet, private subnet và mạng đối tác |
-| Deployment boundary | Phạm vi triển khai và quản trị của một môi trường | Một cloud account hoặc Kubernetes cluster |
-| Data boundary | Phạm vi lưu trữ, xử lý và chia sẻ một tập dữ liệu | Dữ liệu khách hàng trong một tenant |
-| Administrative boundary | Ranh giới quyền quản trị và trách nhiệm vận hành | Nhóm platform quản lý cloud account; nhóm sản phẩm quản lý API |
-| Assessment scope | Phần được phép kiểm thử hoặc đánh giá trong một hoạt động cụ thể | Một tập hostname và API đã được phê duyệt |
+| System boundary | Scope of the entire system under review | An ordering platform consisting of web, API, database, and delivery service |
+| Trust boundary | Point where data, identity, or permissions cross from one trust domain to another | An API receiving a token from an identity provider |
+| Network boundary | Network segmentation boundary or connectivity zone | Public subnet, private subnet, and partner network |
+| Deployment boundary | Deployment and administration scope of an environment | A cloud account or Kubernetes cluster |
+| Data boundary | Scope of storing, processing, and sharing a dataset | Customer data within a tenant |
+| Administrative boundary | Boundary of administrative permissions and operational responsibilities | Platform team manages the cloud account; product team manages the API |
+| Assessment scope | Portion permitted to be tested or assessed in a specific activity | An approved set of hostnames and APIs |
 
-Một hệ thống có thể có nhiều trust boundary bên trong. Ví dụ, web frontend và API backend cùng thuộc một sản phẩm nhưng vẫn là hai miền có quyền và mức tin cậy khác nhau. Ngược lại, một dịch vụ bên ngoài có thể nằm ngoài system boundary nhưng lại là phụ thuộc có ảnh hưởng lớn tới an toàn của hệ thống.
+A system can have multiple internal trust boundaries. For example, a web frontend and a backend API belong to the same product yet still represent two domains with different permissions and trust levels. Conversely, an external service may lie outside the system boundary while still being a dependency with major impact on the system's security.
 
-### 2.1. System boundary không chỉ là chu vi mạng
+### 2.1. System boundary is not just a network perimeter
 
-Ranh giới hệ thống không dừng ở firewall hoặc VPC. Danh tính, quyền quản trị, dữ liệu, pipeline và nhà cung cấp có thể tạo ra đường truy cập vượt qua ranh giới mạng.
+The system boundary does not stop at a firewall or VPC. Identities, administrative permissions, data, pipelines, and vendors can create access paths that cross network boundaries.
 
-Ví dụ, một CI runner nằm ngoài production VPC nhưng có quyền triển khai workload vào cluster. Dù không nằm trong subnet production, runner vẫn thuộc chuỗi tin cậy có thể thay đổi hệ thống production và cần được đưa vào phân tích.
+For example, a CI runner resides outside the production VPC but has permission to deploy workloads into the cluster. Even though it is not in a production subnet, the runner still belongs to the trust chain capable of changing the production system and must be included in the analysis.
 
-### 2.2. In-scope, out-of-scope và dependency
+### 2.2. In-scope, out-of-scope, and dependency
 
-- **In-scope:** thành phần hoặc hoạt động được đưa trực tiếp vào phạm vi thiết kế, kiểm soát hoặc đánh giá.
-- **Out-of-scope:** thành phần không được đánh giá trực tiếp trong hoạt động hiện tại.
-- **Dependency:** thành phần bên ngoài mà hệ thống dựa vào hoặc trao đổi dữ liệu, danh tính, lệnh hay kết quả.
+- **In-scope:** a component or activity included directly in the design, control, or assessment scope.
+- **Out-of-scope:** a component not directly assessed in the current activity.
+- **Dependency:** an external component that the system relies on or exchanges data, identities, commands, or results with.
 
-Out-of-scope không có nghĩa là không liên quan hoặc không có rủi ro. Một identity provider, DNS provider hoặc SaaS nằm ngoài phạm vi kiểm thử trực tiếp vẫn có thể là dependency quan trọng. Cần ghi rõ ảnh hưởng, owner, giả định và bằng chứng bảo đảm của dependency đó.
+Out-of-scope does not mean irrelevant or risk-free. An identity provider, DNS provider, or SaaS outside direct testing scope can still be a critical dependency. Its impact, owner, assumptions, and assurance evidence must be clearly documented.
 
-## 3. Xác định hệ thống đang được xem xét
+## 3. Defining the system under review
 
-Trước khi vẽ ranh giới, hãy mô tả system of interest bằng ngôn ngữ nghiệp vụ và kỹ thuật.
+Before drawing the boundary, describe the system of interest in business and technical terms.
 
-Một mô tả tốt nên bao gồm:
+A good description should include:
 
-- Tên hệ thống và mục đích nghiệp vụ.
-- Người dùng, tổ chức hoặc workload được phục vụ.
-- Các chức năng chính và dữ liệu quan trọng.
-- Môi trường triển khai: development, staging, production hoặc môi trường khác.
-- Các nền tảng, tài khoản cloud và tổ chức vận hành.
-- Các giao diện và tích hợp chính.
-- Owner nghiệp vụ, owner kỹ thuật và người chịu trách nhiệm bảo mật.
-- Những giả định hoặc giới hạn đã biết.
+- System name and business purpose.
+- Users, organizations, or workloads served.
+- Primary functions and critical data.
+- Deployment environments: development, staging, production, or other environments.
+- Platforms, cloud accounts, and operating organizations.
+- Key interfaces and integrations.
+- Business owner, technical owner, and security accountable person.
+- Known assumptions or limitations.
 
-Không nên xác định phạm vi chỉ dựa vào tên dự án. Một tên sản phẩm có thể bao gồm nhiều ứng dụng, tenant, môi trường và nhóm vận hành khác nhau.
+Scope should not be defined solely by project name. A single product name can encompass multiple applications, tenants, environments, and operations teams.
 
-### 3.1. Chọn mức phân tích
+### 3.1. Choosing the level of analysis
 
-Ranh giới có thể được xác định ở nhiều cấp:
+The boundary can be defined at multiple levels:
 
-| Cấp | Phạm vi | Khi sử dụng |
+| Level | Scope | When to use |
 |---|---|---|
-| Toàn sản phẩm | Client, API, dữ liệu, cloud, identity và vận hành | Threat modeling tổng thể hoặc quản lý attack surface |
-| Một hệ thống con | Ví dụ dịch vụ thanh toán hoặc dịch vụ báo cáo | Thiết kế, thay đổi kiến trúc hoặc đánh giá chuyên sâu |
-| Một workload | Một service, function, job hoặc cluster | Rà soát quyền, mạng, cấu hình và runtime |
-| Một luồng dữ liệu | Dữ liệu từ nguồn đến nơi lưu hoặc bên nhận | Đánh giá quyền riêng tư, phân loại dữ liệu hoặc tích hợp |
-| Một hoạt động kiểm thử | Host, endpoint, tenant và tài khoản đã được phê duyệt | Kiểm thử bảo mật có phạm vi cụ thể |
+| Whole product | Clients, APIs, data, cloud, identity, and operations | End-to-end threat modeling or attack surface management |
+| A subsystem | For example, payment service or reporting service | Design, architecture changes, or deep-dive assessment |
+| A workload | A service, function, job, or cluster | Reviewing permissions, networking, configuration, and runtime |
+| A data flow | Data from source to storage or recipient | Privacy assessment, data classification, or integration review |
+| A testing activity | Approved hosts, endpoints, tenants, and accounts | Scoped security testing |
 
-Mỗi cấp cần chỉ ra mối liên hệ với cấp lớn hơn để không bỏ sót phụ thuộc hoặc giả định về quyền.
+Each level must indicate its relationship to the larger level so dependencies or permission assumptions are not missed.
 
-## 4. Các thành phần cần xem xét trong system boundary
+## 4. Components to consider within the system boundary
 
-Một ranh giới đầy đủ cần xem xét nhiều loại tài sản, không chỉ compute.
+A complete boundary must consider many types of assets, not just compute.
 
-### 4.1. Thành phần ứng dụng
+### 4.1. Application components
 
-- Web frontend và mobile application.
-- Backend service, API và microservice.
-- API gateway, reverse proxy và load balancer.
-- Worker, scheduler, serverless function và batch job.
-- Thư viện, plugin, module và runtime.
-- Admin console, support tool và internal dashboard.
+- Web frontend and mobile application.
+- Backend services, APIs, and microservices.
+- API gateway, reverse proxy, and load balancer.
+- Workers, schedulers, serverless functions, and batch jobs.
+- Libraries, plugins, modules, and runtimes.
+- Admin consoles, support tools, and internal dashboards.
 
-### 4.2. Hạ tầng và nền tảng
+### 4.2. Infrastructure and platform
 
-- Cloud account, subscription, project và organization.
-- Virtual machine, container, Kubernetes cluster và serverless platform.
-- VPC, subnet, firewall, security group, route và private endpoint.
-- DNS, CDN, WAF, certificate và load balancer.
-- Database, cache, message broker và object storage.
-- Backup, disaster recovery và hệ thống lưu trữ dài hạn.
+- Cloud accounts, subscriptions, projects, and organizations.
+- Virtual machines, containers, Kubernetes clusters, and serverless platforms.
+- VPCs, subnets, firewalls, security groups, routes, and private endpoints.
+- DNS, CDN, WAF, certificates, and load balancers.
+- Databases, caches, message brokers, and object storage.
+- Backups, disaster recovery, and long-term archival systems.
 
-### 4.3. Danh tính và quyền
+### 4.3. Identities and permissions
 
-- Người dùng cuối và nhóm người dùng.
-- Tài khoản quản trị và tài khoản hỗ trợ.
-- Service account, workload identity và machine identity.
-- Identity provider, federation và directory.
-- API key, certificate, token và secret.
-- Role, permission, policy, scope và tenant membership.
+- End users and user groups.
+- Administrative accounts and support accounts.
+- Service accounts, workload identities, and machine identities.
+- Identity providers, federation, and directories.
+- API keys, certificates, tokens, and secrets.
+- Roles, permissions, policies, scopes, and tenant memberships.
 
-### 4.4. Dữ liệu
+### 4.4. Data
 
-- Dữ liệu đầu vào và dữ liệu do hệ thống tạo.
-- Dữ liệu cá nhân, tài chính, xác thực hoặc dữ liệu nhạy cảm.
-- Database record, file, object, event và message.
-- Log, telemetry, crash dump và audit trail.
-- Backup, replica, cache, export và dữ liệu phân tích.
-- Dữ liệu được gửi cho đối tác hoặc nhà cung cấp.
+- Input data and system-generated data.
+- Personal, financial, authentication, or sensitive data.
+- Database records, files, objects, events, and messages.
+- Logs, telemetry, crash dumps, and audit trails.
+- Backups, replicas, caches, exports, and analytics data.
+- Data sent to partners or vendors.
 
-### 4.5. Chuỗi cung ứng và vận hành
+### 4.5. Supply chain and operations
 
-- Source repository và branch protection.
-- Build runner, CI/CD pipeline và deployment agent.
-- Package registry, container registry và artifact store.
-- Signing key, release credential và provenance.
-- Monitoring, alerting, ticketing và incident response.
-- Nhà cung cấp cloud, SaaS, managed service và đối tác tích hợp.
-- Quy trình thay đổi, phê duyệt và hỗ trợ production.
+- Source repositories and branch protections.
+- Build runners, CI/CD pipelines, and deployment agents.
+- Package registries, container registries, and artifact stores.
+- Signing keys, release credentials, and provenance.
+- Monitoring, alerting, ticketing, and incident response.
+- Cloud providers, SaaS, managed services, and integration partners.
+- Change, approval, and production support processes.
 
-Một tài sản nên được đưa vào inventory nếu nó lưu trữ dữ liệu, xử lý dữ liệu, có thể thay đổi hành vi hệ thống, cấp quyền hoặc ảnh hưởng tới tính sẵn sàng.
+An asset should be placed in the inventory if it stores data, processes data, can alter system behavior, grants permissions, or affects availability.
 
-## 5. Xác định external entity và điểm tương tác
+## 5. Identifying external entities and interaction points
 
-External entity là người, tổ chức, ứng dụng hoặc dịch vụ nằm ngoài ranh giới hệ thống nhưng có tương tác với nó.
+An external entity is a person, organization, application, or service outside the system boundary that interacts with it.
 
-Ví dụ:
+Examples:
 
-- Khách hàng, nhân viên và quản trị viên.
-- Đối tác hoặc nhà cung cấp.
-- Identity provider bên ngoài.
-- Payment gateway hoặc dịch vụ vận chuyển.
-- Nhà cung cấp email, SMS hoặc push notification.
-- Cloud control plane và managed service.
-- Hệ thống phân tích, telemetry hoặc hỗ trợ khách hàng.
+- Customers, employees, and administrators.
+- Partners or vendors.
+- External identity providers.
+- Payment gateways or shipping services.
+- Email, SMS, or push notification providers.
+- Cloud control planes and managed services.
+- Analytics, telemetry, or customer support systems.
 
-Với mỗi external entity, ghi nhận:
+For each external entity, record:
 
-- Danh tính và owner.
-- Mục đích kết nối.
-- Giao thức, endpoint và hướng kết nối.
-- Loại dữ liệu hoặc quyền được trao đổi.
-- Cơ chế xác thực và phân quyền.
-- Tần suất, điều kiện và thời gian kết nối.
-- Giới hạn trách nhiệm giữa hai bên.
-- Cách thu hồi trust hoặc ngừng tích hợp.
+- Identity and owner.
+- Purpose of connection.
+- Protocol, endpoint, and connection direction.
+- Types of data or permissions exchanged.
+- Authentication and authorization mechanisms.
+- Frequency, conditions, and timing of connection.
+- Responsibility limits between both parties.
+- How to revoke trust or decommission the integration.
 
-Không nên gắn nhãn “trusted partner” rồi bỏ qua kiểm soát. Một đối tác đáng tin về mặt hợp đồng vẫn có thể gửi dữ liệu sai định dạng, credential bị lộ hoặc hệ thống bị xâm phạm.
+Do not label a party a "trusted partner" and skip controls. A contractually trusted partner can still send malformed data, expose credentials, or suffer a system compromise.
 
-## 6. Trust boundary và luồng dữ liệu
+## 6. Trust boundaries and data flows
 
-Trust boundary xuất hiện khi dữ liệu hoặc quyền đi qua một miền có chính sách, owner hoặc mức tin cậy khác. Điểm này có thể là API call, token exchange, database connection, file transfer, message queue hoặc thao tác quản trị.
+A trust boundary appears whenever data or permissions cross a domain with a different policy, owner, or trust level. This point can be an API call, token exchange, database connection, file transfer, message queue, or administrative operation.
 
-### 6.1. Ví dụ các trust boundary
+### 6.1. Examples of trust boundaries
 
-- Internet client đi vào public API.
-- Frontend gọi backend service.
-- Backend truy cập database.
-- Workload ở một cloud account nhận quyền từ account khác.
-- Ứng dụng chấp nhận danh tính từ IdP.
-- Pipeline triển khai artifact vào production.
-- Hệ thống gửi dữ liệu cho SaaS hoặc đối tác.
-- Người vận hành truy cập control plane.
+- An Internet client entering a public API.
+- A frontend calling a backend service.
+- A backend accessing a database.
+- A workload in one cloud account receiving permissions from another account.
+- An application accepting identities from an IdP.
+- A pipeline deploying artifacts into production.
+- A system sending data to SaaS or a partner.
+- An operator accessing the control plane.
 
-Mỗi boundary cần xác định dữ liệu đi qua, bên gửi, bên nhận, cách xác thực, quyền được cấp và kiểm soát tại điểm chuyển tiếp.
+Each boundary must specify the data crossing it, sender, receiver, authentication method, granted permissions, and controls at the transition point.
 
 ### 6.2. Data flow diagram
 
-Sơ đồ luồng dữ liệu giúp nhìn thấy các điểm vào, nơi xử lý, kho lưu trữ và bên nhận dữ liệu. Một sơ đồ cơ bản có thể gồm:
+A data flow diagram helps visualize entry points, processing locations, data stores, and data recipients. A basic diagram may include:
 
 ~~~mermaid
 flowchart LR
-  user["Người dùng / đối tác"] --> edge["DNS / CDN / WAF / API Gateway"]
-  edge --> app["Web và API services"]
+  user["Users / partners"] --> edge["DNS / CDN / WAF / API Gateway"]
+  edge --> app["Web and API services"]
   app --> identity["Identity Provider"]
   app --> db["Database"]
   app --> storage["Object storage"]
   app --> queue["Message broker"]
   queue --> worker["Background workers"]
   worker --> storage
-  app --> vendor["Dịch vụ bên thứ ba"]
-  pipeline["CI/CD và artifact registry"] --> app
-  operator["Quản trị viên"] --> control["Cloud control plane"]
+  app --> vendor["Third-party services"]
+  pipeline["CI/CD and artifact registry"] --> app
+  operator["Administrators"] --> control["Cloud control plane"]
   control --> app
 ~~~
 
-Sơ đồ chỉ có giá trị khi thể hiện đúng luồng thực tế. Cần ghi rõ hướng truyền dữ liệu, giao thức, loại danh tính và trust boundary; không chỉ nối các hộp thành phần.
+A diagram is only valuable when it reflects actual flows. Clearly document data transmission direction, protocol, identity type, and trust boundaries; do not merely connect component boxes.
 
-### 6.3. Thông tin cần ghi cho mỗi luồng
+### 6.3. Information to record for each flow
 
-| Trường | Câu hỏi |
+| Field | Question |
 |---|---|
-| Source | Ai hoặc hệ thống nào gửi dữ liệu? |
-| Destination | Thành phần nào nhận và tiêu thụ dữ liệu? |
-| Direction | Một chiều hay hai chiều? |
-| Data | Loại dữ liệu và mức phân loại là gì? |
-| Protocol | HTTPS, gRPC, SQL, message, file transfer hay giao thức khác? |
-| Identity | Bên gửi được xác thực bằng cách nào? |
-| Authorization | Quyền nào cho phép luồng này? |
-| Validation | Dữ liệu được kiểm tra ở đâu? |
-| Encryption | Dữ liệu được bảo vệ khi truyền và khi lưu thế nào? |
-| Logging | Sự kiện được ghi ở đâu và có che dữ liệu nhạy cảm không? |
-| Owner | Ai chịu trách nhiệm cho luồng và hai đầu kết nối? |
+| Source | Who or which system sends the data? |
+| Destination | Which component receives and consumes the data? |
+| Direction | One-way or two-way? |
+| Data | What is the data type and classification level? |
+| Protocol | HTTPS, gRPC, SQL, message, file transfer, or another protocol? |
+| Identity | How is the sender authenticated? |
+| Authorization | What permissions allow this flow? |
+| Validation | Where is the data validated? |
+| Encryption | How is the data protected in transit and at rest? |
+| Logging | Where are events logged and is sensitive data masked? |
+| Owner | Who is responsible for the flow and both ends of the connection? |
 
-## 7. Ranh giới dữ liệu và tenant
+## 7. Data boundaries and tenant boundaries
 
-System boundary cần thể hiện dữ liệu nào thuộc hệ thống, dữ liệu nào được chia sẻ và dữ liệu nào thuộc trách nhiệm của tổ chức khác.
+The system boundary must show which data belongs to the system, which data is shared, and which data falls under another organization's responsibility.
 
-### 7.1. Phân loại dữ liệu
+### 7.1. Data classification
 
-Phân loại theo mức độ nhạy cảm và tác động nếu dữ liệu bị lộ, thay đổi hoặc mất. Ví dụ:
+Classify by sensitivity level and impact if data is disclosed, altered, or lost. For example:
 
-- Public: dữ liệu được phép công bố.
-- Internal: dữ liệu phục vụ nội bộ.
-- Confidential: dữ liệu kinh doanh hoặc khách hàng cần hạn chế truy cập.
-- Restricted: dữ liệu đặc biệt nhạy cảm, credential hoặc khóa bảo mật.
+- Public: data permitted for public release.
+- Internal: data for internal use.
+- Confidential: business or customer data requiring restricted access.
+- Restricted: especially sensitive data, credentials, or security keys.
 
-Tên cấp phân loại có thể khác nhau giữa tổ chức. Cần gắn cấp phân loại với yêu cầu lưu trữ, truy cập, mã hóa, logging, chia sẻ và thời hạn lưu giữ.
+Classification level names may vary across organizations. Link classification levels to storage, access, encryption, logging, sharing, and retention requirements.
 
 ### 7.2. Tenant boundary
 
-Trong hệ thống đa tenant, các tenant có thể dùng chung ứng dụng, database, cluster hoặc storage. Ranh giới logic giữa tenant cần được thể hiện dù hạ tầng vật lý dùng chung.
+In a multi-tenant system, tenants may share applications, databases, clusters, or storage. Logical boundaries between tenants must be represented even when physical infrastructure is shared.
 
-Các điểm cần xác định:
+Points to determine:
 
-- Tenant được định danh từ nguồn nào?
-- Membership và quyền được kiểm tra ở đâu?
-- Dữ liệu được phân tách bằng schema, row-level policy, partition, bucket hay cơ chế khác?
-- Cache key, object key và message có mang tenant context không?
-- Backup, export và support tool có giữ được phân tách không?
-- Quản trị viên có thể truy cập dữ liệu tenant trong trường hợp nào?
-- Có quy trình xóa hoặc xuất dữ liệu khi tenant chấm dứt không?
+- From which source is the tenant identified?
+- Where are membership and permissions checked?
+- Is data separated by schema, row-level policy, partition, bucket, or another mechanism?
+- Do cache keys, object keys, and messages carry tenant context?
+- Do backups, exports, and support tools preserve isolation?
+- Under what circumstances can administrators access tenant data?
+- Is there a process to delete or export data when a tenant offboards?
 
-Không nên xem tenant ID do client gửi là bằng chứng quyền. Backend phải xác minh tenant context từ danh tính và membership đã được xác thực.
+Do not treat a client-supplied tenant ID as proof of authorization. The backend must verify tenant context from authenticated identity and membership.
 
-### 7.3. Bản sao và dữ liệu phát sinh
+### 7.3. Copies and derived data
 
-Dữ liệu có thể rời khỏi kho chính thông qua cache, log, replica, backup, export, analytics và support bundle. Các bản sao này vẫn nằm trong phạm vi trách nhiệm bảo vệ dữ liệu hoặc phải được ghi nhận như dependency.
+Data can leave the primary store through caches, logs, replicas, backups, exports, analytics, and support bundles. These copies remain within the scope of data protection responsibility or must be recorded as dependencies.
 
-Khi xác định ranh giới dữ liệu, cần theo dõi vòng đời từ lúc thu thập đến xử lý, chia sẻ, lưu trữ, backup và xóa.
+When defining data boundaries, trace the lifecycle from collection through processing, sharing, storage, backup, and deletion.
 
-## 8. Ranh giới danh tính và quyền quản trị
+## 8. Identity and administrative boundaries
 
-Danh tính thường vượt qua nhiều thành phần và tổ chức. Cần phân biệt người dùng, service identity, workload identity và quyền quản trị.
+Identities often cross multiple components and organizations. Distinguish between user identities, service identities, workload identities, and administrative privileges.
 
 ### 8.1. User identity
 
-Ghi nhận nguồn xác thực, nhóm người dùng, phương thức MFA, quy trình provisioning/deprovisioning và quyền truy cập. Với federation, xác định issuer, audience, subject mapping, claims và trách nhiệm của IdP.
+Record authentication sources, user groups, MFA methods, provisioning/deprovisioning processes, and access permissions. For federation, identify issuer, audience, subject mapping, claims, and IdP responsibilities.
 
 ### 8.2. Workload identity
 
-Một service có thể gọi service khác bằng service account, managed identity, certificate hoặc token ngắn hạn. Cần ghi:
+One service may call another service using a service account, managed identity, certificate, or short-lived token. Record:
 
-- Workload nào được cấp danh tính.
-- Ai có quyền tạo hoặc thay đổi danh tính đó.
-- Issuer và audience được tin cậy.
-- Scope, role và resource được phép truy cập.
-- Cách cấp, rotation và thu hồi credential.
+- Which workload is issued the identity.
+- Who has permission to create or modify that identity.
+- Trusted issuers and audiences.
+- Allowed scopes, roles, and resources.
+- How credentials are issued, rotated, and revoked.
 
 ### 8.3. Administrative boundary
 
-Quyền quản trị cloud, cluster, identity provider, source repository và CI/CD có thể thay đổi cấu hình hoặc cấp quyền cho toàn hệ thống. Các tài khoản và công cụ này cần nằm trong phân tích ngay cả khi không phục vụ người dùng cuối.
+Administrative permissions for cloud, clusters, identity providers, source repositories, and CI/CD can alter configuration or grant privileges across the entire system. These accounts and tools must be included in the analysis even when they do not serve end users.
 
-Một sơ đồ system boundary cần chỉ ra:
+A system boundary diagram should indicate:
 
-- Ai có thể thay đổi production.
-- Ai có thể thay đổi policy hoặc secret.
-- Ai có thể phát hành artifact.
-- Ai có thể tạo hoặc cấp workload identity.
-- Ai có thể truy cập dữ liệu trực tiếp.
-- Ai phê duyệt và ai thực hiện thay đổi nhạy cảm.
+- Who can modify production.
+- Who can modify policies or secrets.
+- Who can publish artifacts.
+- Who can create or issue workload identities.
+- Who can access data directly.
+- Who approves and who executes sensitive changes.
 
-## 9. Ranh giới triển khai và hạ tầng cloud
+## 9. Deployment boundaries and cloud infrastructure
 
-Một sản phẩm có thể chạy trên nhiều tài khoản, subscription, project, region hoặc cluster. Những ranh giới này thường gắn với quyền quản trị, network policy, encryption key và trách nhiệm vận hành.
+A product may run across multiple accounts, subscriptions, projects, regions, or clusters. These boundaries are often tied to administrative privileges, network policies, encryption keys, and operational responsibilities.
 
-### 9.1. Cloud account và organization
+### 9.1. Cloud accounts and organizations
 
-Ghi rõ account/project nào thuộc phạm vi, ai sở hữu, môi trường nào được triển khai và có quan hệ cross-account nào. Một role ở account quản trị có thể truy cập nhiều môi trường nên cần được phân tích như đường truy cập đặc quyền.
+Explicitly document which accounts/projects are in scope, who owns them, which environments are deployed, and what cross-account relationships exist. A role in a management account may access multiple environments and should be analyzed as a privileged access path.
 
 ### 9.2. Network boundary
 
-Ghi nhận:
+Record:
 
-- Public và private endpoint.
-- VPC/VNet, subnet và route.
-- Firewall, security group, network policy.
-- VPN, peering, private link và kết nối đối tác.
-- Egress, proxy, DNS và service discovery.
-- Ingress controller, gateway và load balancer.
+- Public and private endpoints.
+- VPC/VNet, subnets, and routes.
+- Firewalls, security groups, and network policies.
+- VPNs, peering, private links, and partner connections.
+- Egress, proxies, DNS, and service discovery.
+- Ingress controllers, gateways, and load balancers.
 
-Network segmentation làm giảm khả năng di chuyển ngang, nhưng không thay thế xác thực và authorization ở cấp ứng dụng.
+Network segmentation reduces lateral movement, but does not replace application-level authentication and authorization.
 
-### 9.3. Control plane và data plane
+### 9.3. Control plane and data plane
 
-Data plane xử lý request và dữ liệu nghiệp vụ. Control plane quản lý cấu hình, tài nguyên, policy, identity và triển khai. Một hệ thống có thể bảo vệ tốt data plane nhưng vẫn bị chiếm quyền nếu control plane hoặc pipeline bị xâm phạm.
+The data plane handles requests and business data. The control plane manages configuration, resources, policies, identities, and deployments. A system can protect its data plane well yet still be compromised if the control plane or pipeline is breached.
 
-Vì vậy, system boundary cần bao gồm các đường quản trị có thể thay đổi:
+Therefore, the system boundary must include administrative paths that can modify:
 
-- Workload và network.
-- Secret và encryption key.
-- IAM policy và role assignment.
-- Artifact, image và deployment.
-- Backup và phục hồi.
+- Workloads and networking.
+- Secrets and encryption keys.
+- IAM policies and role assignments.
+- Artifacts, images, and deployments.
+- Backups and recovery.
 
-## 10. Nhà cung cấp và shared responsibility
+## 10. Vendors and shared responsibility
 
-Một dependency bên ngoài có thể cung cấp compute, identity, database, messaging, payment, analytics hoặc support. System boundary cần mô tả phần tổ chức kiểm soát và phần nhà cung cấp chịu trách nhiệm.
+An external dependency may provide compute, identity, database, messaging, payment, analytics, or support. The system boundary must describe what the organization controls and what the vendor is responsible for.
 
 ### 10.1. Shared responsibility
 
-Mô hình trách nhiệm phụ thuộc dịch vụ và hợp đồng. Ví dụ:
+The responsibility model depends on the service and contract. For example:
 
-- Nhà cung cấp cloud có thể quản lý hạ tầng vật lý.
-- Khách hàng thường chịu trách nhiệm cấu hình IAM, network, dữ liệu và workload.
-- Với managed database, nhà cung cấp có thể vận hành engine nhưng khách hàng vẫn phải quản lý quyền, dữ liệu, backup policy và kết nối.
-- Với SaaS, nhà cung cấp quản lý ứng dụng nhưng khách hàng vẫn chịu trách nhiệm tài khoản, cấu hình chia sẻ, phân quyền và dữ liệu đưa vào.
+- The cloud provider may manage physical infrastructure.
+- The customer is typically responsible for IAM, network, data, and workload configuration.
+- With a managed database, the provider may operate the engine while the customer still manages permissions, data, backup policies, and connectivity.
+- With SaaS, the provider manages the application while the customer remains responsible for accounts, sharing configurations, authorization, and ingested data.
 
-Không nên giả định nhà cung cấp chịu trách nhiệm cho mọi lớp chỉ vì dịch vụ được gọi là managed hoặc SaaS.
+Do not assume the vendor is responsible for every layer just because a service is called managed or SaaS.
 
-### 10.2. Đánh giá dependency
+### 10.2. Evaluating dependencies
 
-Với mỗi dependency, ghi nhận:
+For each dependency, record:
 
-- Dịch vụ và nhà cung cấp.
-- Dữ liệu hoặc quyền được chia sẻ.
-- Phương thức xác thực và mã hóa.
-- Vị trí xử lý/lưu trữ dữ liệu nếu có yêu cầu.
-- SLA, availability và phương án gián đoạn.
-- Quy trình thông báo sự cố.
-- Quyền truy cập của support hoặc subprocessor.
-- Cách thu hồi credential và chấm dứt tích hợp.
-- Bằng chứng bảo đảm, đánh giá và owner nội bộ.
+- Service and provider.
+- Shared data or permissions.
+- Authentication and encryption methods.
+- Data processing/storage location if required.
+- SLA, availability, and outage plans.
+- Incident notification process.
+- Support or subprocessor access rights.
+- How to revoke credentials and terminate integration.
+- Assurance evidence, assessments, and internal owner.
 
-Nếu không thể đánh giá trực tiếp thành phần bên ngoài, cần ghi rõ giả định, bằng chứng thay thế và rủi ro còn lại.
+If an external component cannot be assessed directly, explicitly document assumptions, alternative evidence, and residual risk.
 
-## 11. Xác định in-scope và out-of-scope
+## 11. Defining in-scope and out-of-scope
 
-Phạm vi cần đủ rõ để đội kỹ thuật, bảo mật, vận hành và bên kiểm thử cùng hiểu một cách.
+The scope must be clear enough for engineering, security, operations, and testers to share a common understanding.
 
-### 11.1. Tiêu chí đưa vào phạm vi
+### 11.1. Criteria for inclusion in scope
 
-Một thành phần thường cần nằm trong phạm vi trực tiếp nếu nó:
+A component typically needs to be in direct scope if it:
 
-- Xử lý hoặc lưu dữ liệu thuộc hệ thống.
-- Cung cấp chức năng hoặc endpoint cho người dùng.
-- Xác thực danh tính hoặc cấp quyền.
-- Có thể thay đổi cấu hình hoặc mã chạy production.
-- Cấp credential hoặc quản lý khóa.
-- Điều khiển network hoặc đường truyền dữ liệu.
-- Có thể ảnh hưởng tới tính sẵn sàng hoặc tính toàn vẹn.
-- Tạo, lưu hoặc phân phối artifact được triển khai.
+- Processes or stores data belonging to the system.
+- Provides functions or endpoints to users.
+- Authenticates identities or grants permissions.
+- Can modify configuration or code running in production.
+- Issues credentials or manages keys.
+- Controls networking or data transmission paths.
+- Can affect availability or integrity.
+- Builds, stores, or distributes deployed artifacts.
 
-### 11.2. Tiêu chí out-of-scope
+### 11.2. Out-of-scope criteria
 
-Thành phần có thể được loại khỏi một hoạt động cụ thể nếu:
+A component may be excluded from a specific activity if:
 
-- Không thuộc hệ thống đang được xem xét.
-- Không có đường tương tác hoặc ảnh hưởng đáng kể đã xác định.
-- Được một chương trình đánh giá khác quản lý.
-- Không có quyền hoặc phạm vi kiểm thử trong hoạt động hiện tại.
-- Rủi ro được xử lý bằng bằng chứng bảo đảm độc lập.
+- It does not belong to the system under review.
+- It has no identified interaction path or significant impact.
+- It is managed under a separate assessment program.
+- Testing authority or scope is not granted in the current activity.
+- Risk is addressed through independent assurance evidence.
 
-Lý do loại trừ phải được ghi lại. Nếu thành phần ngoài phạm vi có thể ảnh hưởng tới hệ thống, nó vẫn cần xuất hiện trong sơ đồ dependency hoặc risk register.
+The reason for exclusion must be documented. If an out-of-scope component can impact the system, it must still appear in the dependency diagram or risk register.
 
-### 11.3. Phạm vi kiểm thử phải được phê duyệt riêng
+### 11.3. Testing scope must be approved separately
 
-System boundary mô tả hệ thống và phụ thuộc. Assessment scope mô tả hoạt động nào được phép thực hiện. Không được suy ra rằng mọi tài sản trong system boundary đều được phép scan hoặc kiểm thử xâm nhập trong mọi thời điểm.
+The system boundary describes the system and dependencies. The assessment scope describes which activities are permitted. Do not infer that every asset inside the system boundary is permitted to be scanned or penetration tested at all times.
 
-Một scope kiểm thử cần xác định rõ:
+A testing scope must clearly define:
 
-- Hostname, IP, API, ứng dụng và môi trường được phép.
-- Tenant, tài khoản và dữ liệu thử nghiệm.
-- Thời gian và phương thức kiểm thử.
-- Hoạt động bị giới hạn hoặc cấm.
-- Hệ thống bên thứ ba không được kiểm thử.
-- Đầu mối liên hệ và quy trình dừng khi có tác động ngoài dự kiến.
+- Permitted hostnames, IPs, APIs, applications, and environments.
+- Test tenants, accounts, and test data.
+- Testing windows and methods.
+- Restricted or prohibited activities.
+- Third-party systems not permitted to be tested.
+- Contacts and stop procedures if unintended impact occurs.
 
-## 12. Xây dựng system boundary diagram
+## 12. Building a system boundary diagram
 
-Một sơ đồ hữu ích cần thể hiện:
+A useful diagram must show:
 
-1. System of interest và các subsystem.
-2. External entity và dependency.
-3. Trust boundary và network/deployment boundary.
-4. Luồng dữ liệu và giao thức.
-5. Identity provider và quyền quản trị.
-6. Kho dữ liệu và nơi lưu bản sao.
-7. CI/CD, artifact và control plane.
-8. Owner hoặc nhóm vận hành chính.
+1. System of interest and subsystems.
+2. External entities and dependencies.
+3. Trust boundaries and network/deployment boundaries.
+4. Data flows and protocols.
+5. Identity providers and administrative privileges.
+6. Data stores and copy storage locations.
+7. CI/CD, artifacts, and control plane.
+8. Owners or primary operations teams.
 
-### 12.1. Sơ đồ context mẫu
+### 12.1. Sample context diagram
 
 ~~~mermaid
 flowchart TB
-  customer["Khách hàng"] -->|HTTPS| edge["Public edge"]
-  partner["Đối tác"] -->|API integration| edge
+  customer["Customers"] -->|HTTPS| edge["Public edge"]
+  partner["Partners"] -->|API integration| edge
   subgraph system["System boundary: Order platform"]
     edge --> web["Web / API"]
     web --> auth["Identity and session"]
@@ -436,289 +436,289 @@ flowchart TB
   notify["Email/SMS provider"] <-->|Notification| worker
 ~~~
 
-Sơ đồ mẫu cho thấy identity provider, payment provider và notification provider nằm ngoài system boundary nhưng là dependency có trust relationship và luồng dữ liệu. CI/CD và control plane nằm trong phạm vi phân tích vì có thể thay đổi workload.
+The sample diagram shows the identity provider, payment provider, and notification provider outside the system boundary, yet they are dependencies with trust relationships and data flows. CI/CD and the control plane are within the analysis scope because they can alter workloads.
 
-### 12.2. Không làm sơ đồ quá chi tiết ngay từ đầu
+### 12.2. Do not make diagrams overly detailed from the start
 
-Bắt đầu với các thành phần và luồng chính. Sau đó mở rộng từng vùng có dữ liệu nhạy cảm, quyền đặc biệt hoặc kết nối phức tạp. Có thể duy trì nhiều sơ đồ theo cấp:
+Start with the main components and flows. Then expand areas containing sensitive data, elevated privileges, or complex connections. Multiple leveled diagrams can be maintained:
 
-- Context diagram: hệ thống và các external entity.
-- Container/service diagram: ứng dụng và dịch vụ bên trong.
-- Deployment diagram: cloud account, network, cluster và workload.
-- Data flow diagram: nguồn, xử lý, kho và bên nhận dữ liệu.
-- Identity/access diagram: issuer, subject, role và đường quản trị.
+- Context diagram: the system and external entities.
+- Container/service diagram: internal applications and services.
+- Deployment diagram: cloud accounts, networks, clusters, and workloads.
+- Data flow diagram: sources, processing, stores, and data recipients.
+- Identity/access diagram: issuers, subjects, roles, and administrative paths.
 
-Mỗi sơ đồ nên có phiên bản, ngày cập nhật, owner và liên kết tới inventory tương ứng.
+Each diagram should have a version, update date, owner, and link to the corresponding inventory.
 
-## 13. Quy trình xác định system boundary
+## 13. Process for defining the system boundary
 
-### Bước 1: Thu thập mục tiêu và mô tả hệ thống
+### Step 1: Gather objectives and system description
 
-Trao đổi với owner nghiệp vụ và kỹ thuật để hiểu chức năng, dữ liệu, người dùng, môi trường và các tích hợp chính.
+Talk with business and technical owners to understand functions, data, users, environments, and key integrations.
 
-### Bước 2: Liệt kê tài sản và thành phần
+### Step 2: List assets and components
 
-Lập danh sách ứng dụng, API, workload, data store, identity, network, cloud account, pipeline và công cụ quản trị. Đối chiếu với cấu hình thực tế và telemetry khi có thể.
+Compile a list of applications, APIs, workloads, data stores, identities, networks, cloud accounts, pipelines, and administrative tools. Cross-check against actual configurations and telemetry where possible.
 
-### Bước 3: Xác định external entity và dependency
+### Step 3: Identify external entities and dependencies
 
-Liệt kê người dùng, đối tác, IdP, nhà cung cấp SaaS, dịch vụ cloud và hệ thống nhận dữ liệu. Ghi owner và mục đích kết nối.
+List users, partners, IdPs, SaaS providers, cloud services, and systems receiving data. Document owners and connection purposes.
 
-### Bước 4: Vẽ luồng dữ liệu và quyền
+### Step 4: Map data flows and permissions
 
-Xác định dữ liệu đi từ đâu đến đâu, giao thức, danh tính, quyền và các thao tác đọc/ghi. Đánh dấu mọi điểm vượt trust boundary.
+Determine where data flows from and to, protocols, identities, permissions, and read/write operations. Mark every trust boundary crossing.
 
-### Bước 5: Phân loại in-scope, out-of-scope và dependency
+### Step 5: Classify in-scope, out-of-scope, and dependency
 
-Ghi rõ lý do, owner, giả định, bằng chứng và rủi ro còn lại cho từng thành phần.
+Record rationale, owner, assumptions, evidence, and residual risk for each component.
 
-### Bước 6: Xác định trust boundary
+### Step 6: Identify trust boundaries
 
-Đánh dấu nơi dữ liệu hoặc quyền đi qua miền tin cậy khác. Với mỗi boundary, xác định xác thực, authorization, validation, mã hóa và logging.
+Mark where data or permissions cross into a different trust domain. For each boundary, define authentication, authorization, validation, encryption, and logging.
 
-### Bước 7: Xác nhận với các owner
+### Step 7: Validate with owners
 
-Nhờ owner ứng dụng, cloud, identity, network, data, CI/CD và vendor xác nhận ranh giới, luồng và trách nhiệm.
+Have application, cloud, identity, network, data, CI/CD, and vendor owners confirm boundaries, flows, and responsibilities.
 
-### Bước 8: Ghi baseline và lịch review
+### Step 8: Record baseline and review schedule
 
-Lưu sơ đồ, inventory, giả định, quyết định phạm vi và ngày rà soát. Gắn trigger review với thay đổi kiến trúc, nhà cung cấp, dữ liệu hoặc quyền.
+Store diagrams, inventory, assumptions, scope decisions, and review dates. Tie review triggers to architectural, vendor, data, or permission changes.
 
 ## 14. System boundary inventory
 
-Inventory giúp chuyển sơ đồ thành danh sách có thể quản lý và giao trách nhiệm.
+An inventory turns diagrams into a manageable list where responsibilities can be assigned.
 
-### 14.1. Các trường nên có
+### 14.1. Recommended fields
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Asset ID | Định danh duy nhất |
-| Name / type | Tên và loại tài sản |
-| System / subsystem | Hệ thống hoặc thành phần cha |
-| Boundary status | In-scope, out-of-scope hoặc dependency |
-| Environment | Development, staging, production hoặc khác |
-| Location | Cloud account, region, network hoặc nhà cung cấp |
-| Data classification | Mức nhạy cảm của dữ liệu |
-| Exposure | Public, partner, internal hoặc restricted |
-| Interfaces | API, port, queue, file transfer hoặc admin channel |
-| Identity / access | Principal, role, issuer và quyền |
-| Trust boundary | Ranh giới mà tài sản tương tác |
-| Owner | Nhóm chịu trách nhiệm |
-| Dependency | Thành phần mà tài sản phụ thuộc |
-| Criticality | Tác động nếu mất bí mật, toàn vẹn hoặc sẵn sàng |
-| Evidence | Cấu hình, sơ đồ, kiểm thử hoặc hợp đồng |
-| Last reviewed | Ngày xác minh gần nhất |
+| Asset ID | Unique identifier |
+| Name / type | Asset name and type |
+| System / subsystem | Parent system or component |
+| Boundary status | In-scope, out-of-scope, or dependency |
+| Environment | Development, staging, production, or other |
+| Location | Cloud account, region, network, or provider |
+| Data classification | Data sensitivity level |
+| Exposure | Public, partner, internal, or restricted |
+| Interfaces | API, port, queue, file transfer, or admin channel |
+| Identity / access | Principals, roles, issuers, and permissions |
+| Trust boundary | Boundaries the asset interacts with |
+| Owner | Responsible team |
+| Dependency | Components the asset depends on |
+| Criticality | Impact if confidentiality, integrity, or availability is lost |
+| Evidence | Configuration, diagram, test, or contract |
+| Last reviewed | Most recent verification date |
 
-### 14.2. Ví dụ inventory rút gọn
+### 14.2. Abbreviated inventory example
 
-| Tài sản | Boundary | Dữ liệu/quyền | Owner | Ghi chú |
+| Asset | Boundary | Data/permissions | Owner | Notes |
 |---|---|---|---|---|
-| Public API gateway | In-scope | Request khách hàng, route API | Platform team | Điểm vào Internet |
-| Order service | In-scope | Đơn hàng và trạng thái thanh toán | Product team | Backend nghiệp vụ |
-| Order database | In-scope | Dữ liệu đơn hàng | Data team | Private network |
-| Corporate IdP | Dependency | Danh tính và claims | Identity team | Trust qua OIDC |
-| Payment provider | Dependency | Thông tin giao dịch cần thiết | Finance integration | Không lưu thông tin thẻ nếu không cần |
-| CI/CD runner | In-scope dependency | Artifact và quyền deploy | DevOps team | Có thể thay đổi production |
-| Customer browser | External entity | Session và dữ liệu request | Customer | Không do tổ chức vận hành |
+| Public API gateway | In-scope | Customer requests, API routes | Platform team | Internet entry point |
+| Order service | In-scope | Orders and payment status | Product team | Business backend |
+| Order database | In-scope | Order data | Data team | Private network |
+| Corporate IdP | Dependency | Identities and claims | Identity team | Trust via OIDC |
+| Payment provider | Dependency | Required transaction details | Finance integration | Do not store card data unnecessarily |
+| CI/CD runner | In-scope dependency | Artifacts and deploy permissions | DevOps team | Can modify production |
+| Customer browser | External entity | Sessions and request data | Customer | Not operated by the organization |
 
-Tên owner và boundary status cần được xác nhận thực tế. Bảng mẫu không thay thế inventory của môi trường triển khai.
+Owner names and boundary statuses must be verified in practice. The sample table does not replace an inventory of the actual deployment environment.
 
-## 15. Đánh giá rủi ro tại ranh giới
+## 15. Assessing risk at boundaries
 
-Mỗi điểm vượt ranh giới có thể tạo ra rủi ro khác nhau. Đánh giá nên xét:
+Each boundary crossing can introduce different risks. Assessments should consider:
 
-- **Confidentiality:** dữ liệu có thể bị đọc bởi bên không được phép không?
-- **Integrity:** dữ liệu, cấu hình hoặc lệnh có thể bị thay đổi không?
-- **Availability:** bên ngoài có thể làm cạn tài nguyên hoặc gián đoạn dịch vụ không?
-- **Authenticity:** hệ thống có xác minh đúng danh tính bên gửi không?
-- **Authorization:** quyền có được giới hạn theo hành động và tài nguyên không?
-- **Accountability:** có thể truy vết ai thực hiện thao tác không?
-- **Privacy:** dữ liệu cá nhân có được chia sẻ đúng mục đích và phạm vi không?
+- **Confidentiality:** can data be read by unauthorized parties?
+- **Integrity:** can data, configuration, or commands be altered?
+- **Availability:** can external parties exhaust resources or disrupt the service?
+- **Authenticity:** does the system properly verify the sender's identity?
+- **Authorization:** are permissions restricted by action and resource?
+- **Accountability:** can actions be traced to who performed them?
+- **Privacy:** is personal data shared for the right purpose and scope?
 
-### 15.1. Ví dụ đánh giá một trust boundary
+### 15.1. Example of assessing a trust boundary
 
-Giả sử API nhận webhook từ đối tác:
+Suppose an API receives webhooks from a partner:
 
-| Câu hỏi | Nội dung cần xác minh |
+| Question | What to verify |
 |---|---|
-| Source | Endpoint hoặc hệ thống đối tác nào gửi? |
-| Identity | Chữ ký, mTLS hoặc credential nào chứng minh nguồn? |
-| Integrity | Payload có được ký hoặc xác minh tính toàn vẹn? |
-| Replay | Có timestamp, nonce hoặc event ID để chống xử lý lặp? |
-| Authorization | Đối tác được phép gửi loại event nào? |
-| Validation | Schema, kích thước và miền giá trị được kiểm tra ra sao? |
-| Data | Payload chứa dữ liệu nhạy cảm nào? |
-| Monitoring | Có log nguồn, event ID và kết quả xử lý không? |
-| Failure | Request lỗi hoặc dịch vụ đối tác bị xâm phạm được xử lý thế nào? |
+| Source | Which partner endpoint or system sends it? |
+| Identity | Which signature, mTLS, or credential proves the source? |
+| Integrity | Is the payload signed or integrity-verified? |
+| Replay | Are there timestamps, nonces, or event IDs to prevent duplicate processing? |
+| Authorization | Which event types is the partner permitted to send? |
+| Validation | How are schema, size, and value ranges checked? |
+| Data | Which sensitive data does the payload contain? |
+| Monitoring | Are source, event ID, and processing outcome logged? |
+| Failure | How are invalid requests or a compromised partner service handled? |
 
-Điểm quan trọng là kiểm soát phải đặt tại boundary và tại nơi tiêu thụ dữ liệu. Một gateway xác minh chữ ký không loại bỏ nhu cầu kiểm tra quyền nghiệp vụ ở service nhận event.
+The key point is that controls must be placed both at the boundary and where data is consumed. A gateway verifying a signature does not eliminate the need for business authorization checks in the event-receiving service.
 
-## 16. Thay đổi system boundary
+## 16. System boundary changes
 
-Ranh giới hệ thống không cố định. Nó có thể thay đổi khi:
+The system boundary is not static. It can change when:
 
-- Thêm API, hostname, ứng dụng hoặc môi trường.
-- Chuyển workload sang cloud account hoặc region mới.
-- Thêm nhà cung cấp SaaS hoặc đối tác.
-- Thay identity provider hoặc mô hình federation.
-- Mở kết nối mạng, private endpoint hoặc VPN.
-- Chuyển database hoặc storage.
-- Thêm pipeline, runner, artifact registry hoặc deployment role.
-- Mở chức năng quản trị hoặc hỗ trợ mới.
-- Thay đổi loại dữ liệu hoặc mục đích xử lý.
-- Hợp nhất hoặc tách tenant.
+- Adding APIs, hostnames, applications, or environments.
+- Moving workloads to a new cloud account or region.
+- Adding a SaaS provider or partner.
+- Changing identity providers or federation models.
+- Opening network connections, private endpoints, or VPNs.
+- Migrating databases or storage.
+- Adding pipelines, runners, artifact registries, or deployment roles.
+- Opening new administrative or support functions.
+- Changing data types or processing purposes.
+- Merging or splitting tenants.
 
 ### 16.1. Change impact review
 
-Mỗi thay đổi đáng kể cần trả lời:
+Every significant change must answer:
 
-1. Có tài sản hoặc external entity mới không?
-2. Có trust boundary hoặc luồng dữ liệu mới không?
-3. Dữ liệu có thay đổi mức phân loại hoặc nơi lưu không?
-4. Có identity, role hoặc credential mới không?
-5. Có thêm đường quản trị hoặc quyền deploy không?
-6. Owner và trách nhiệm có thay đổi không?
-7. Inventory, sơ đồ và scope kiểm thử cần cập nhật gì?
-8. Có cần threat modeling hoặc security review bổ sung không?
+1. Are there new assets or external entities?
+2. Are there new trust boundaries or data flows?
+3. Does data change classification or storage location?
+4. Are there new identities, roles, or credentials?
+5. Are additional administrative paths or deploy permissions added?
+6. Do owners and responsibilities change?
+7. What updates are needed for inventory, diagrams, and testing scope?
+8. Is additional threat modeling or security review required?
 
-### 16.2. Drift giữa sơ đồ và thực tế
+### 16.2. Drift between diagrams and reality
 
-Sơ đồ có thể nhanh chóng lỗi thời khi đội ngũ triển khai thêm endpoint, cloud resource hoặc tích hợp. Cần đối chiếu định kỳ với:
+Diagrams can quickly become outdated as teams deploy new endpoints, cloud resources, or integrations. Reconcile periodically against:
 
-- Cloud asset inventory và configuration management.
-- API gateway, DNS, certificate và network configuration.
-- Identity provider, IAM role và service account.
-- CI/CD, artifact registry và deployment history.
-- Data catalog, database, storage và backup.
-- Log kết nối, telemetry và service discovery.
+- Cloud asset inventory and configuration management.
+- API gateway, DNS, certificate, and network configurations.
+- Identity providers, IAM roles, and service accounts.
+- CI/CD, artifact registries, and deployment history.
+- Data catalogs, databases, storage, and backups.
+- Connection logs, telemetry, and service discovery.
 
-Không nên coi một sơ đồ đã được phê duyệt là bằng chứng rằng hệ thống hiện tại vẫn giống sơ đồ đó.
+An approved diagram should not be treated as proof that the current system still matches that diagram.
 
-## 17. Kiểm thử và xác minh system boundary
+## 17. Testing and verifying the system boundary
 
-Mục tiêu là xác nhận ranh giới được mô tả khớp với kiến trúc và hành vi thực tế.
+The goal is to confirm that the documented boundary matches actual architecture and behavior.
 
-### 17.1. Ma trận xác minh
+### 17.1. Verification matrix
 
-| Hạng mục | Cách xác minh | Kết quả mong đợi |
+| Item | Verification method | Expected result |
 |---|---|---|
-| Asset completeness | Đối chiếu sơ đồ với cloud, DNS, API và workload inventory | Không bỏ sót tài sản quan trọng |
-| Public exposure | Rà soát endpoint và network rule | Mọi điểm public đều có owner và lý do |
-| External dependency | Kiểm tra cấu hình tích hợp và hợp đồng | Dependency có scope và trách nhiệm rõ |
-| Data flow | Đối chiếu log, schema và luồng thực tế | Dữ liệu đi đúng đường đã mô tả |
-| Trust boundary | Kiểm tra auth, authorization và validation | Mọi boundary có kiểm soát phù hợp |
-| Identity | Rà soát issuer, role, service account và credential | Danh tính có owner và quyền tối thiểu |
-| Admin path | Kiểm tra pipeline và control plane | Đường quản trị được bảo vệ và audit |
-| Tenant boundary | Kiểm thử truy cập chéo tenant | Không lộ hoặc thay đổi dữ liệu tenant khác |
-| Data copies | Rà soát cache, export, log và backup | Bản sao có owner và chính sách |
-| Scope accuracy | Xác nhận với owner và người kiểm thử | Phạm vi in/out rõ và được phê duyệt |
+| Asset completeness | Reconcile diagrams with cloud, DNS, API, and workload inventories | No critical assets omitted |
+| Public exposure | Review endpoints and network rules | Every public point has an owner and rationale |
+| External dependency | Check integration configs and contracts | Dependencies have clear scope and responsibilities |
+| Data flow | Cross-check logs, schemas, and actual flows | Data follows the documented paths |
+| Trust boundary | Verify auth, authorization, and validation | Every boundary has appropriate controls |
+| Identity | Review issuers, roles, service accounts, and credentials | Identities have owners and least privilege |
+| Admin path | Check pipelines and control plane | Administrative paths are protected and audited |
+| Tenant boundary | Test cross-tenant access | No disclosure or modification of another tenant's data |
+| Data copies | Review caches, exports, logs, and backups | Copies have owners and policies |
+| Scope accuracy | Confirm with owners and testers | In/out scope is clear and approved |
 
-### 17.2. Xác minh bằng chứng
+### 17.2. Evidence verification
 
-Bằng chứng có thể gồm:
+Evidence may include:
 
-- Sơ đồ kiến trúc đã được owner xác nhận.
-- Cloud resource inventory và cấu hình network.
-- Danh sách API và endpoint.
-- IAM role, federation và service account mapping.
-- Data flow, data classification và retention policy.
-- Danh sách vendor và dependency.
-- CI/CD permissions và deployment approvals.
-- Kết quả kiểm thử trust boundary và tenant isolation.
+- Architecture diagrams confirmed by owners.
+- Cloud resource inventory and network configurations.
+- Lists of APIs and endpoints.
+- IAM role, federation, and service account mappings.
+- Data flows, data classifications, and retention policies.
+- Vendor and dependency lists.
+- CI/CD permissions and deployment approvals.
+- Trust boundary and tenant isolation test results.
 
-Bằng chứng cần có nguồn, thời điểm và owner. Ảnh chụp hoặc tài liệu cũ không đủ nếu hạ tầng đã thay đổi.
+Evidence needs a source, timestamp, and owner. Old screenshots or documents are insufficient if infrastructure has changed.
 
-### 17.3. Phạm vi và giới hạn kiểm thử
+### 17.3. Testing scope and limits
 
-Chỉ thực hiện kiểm thử trên tài sản, tài khoản và môi trường được phê duyệt. Khi dependency thuộc nhà cung cấp hoặc đối tác, cần xác nhận quyền kiểm thử và giới hạn hoạt động trước khi tương tác trực tiếp với hệ thống đó.
+Only execute tests against approved assets, accounts, and environments. When dependencies belong to vendors or partners, confirm testing authorization and operational limits before interacting directly with those systems.
 
-## 18. Những sai lầm thường gặp
+## 18. Common mistakes
 
-- **Đồng nhất system boundary với VPC:** bỏ sót identity, CI/CD, control plane và nhà cung cấp.
-- **Chỉ liệt kê máy chủ:** quên API, data store, token, secret và công cụ quản trị.
-- **Không ghi dependency:** không nhận diện được nguồn rủi ro bên ngoài.
-- **Gọi out-of-scope là không liên quan:** bỏ qua thành phần có ảnh hưởng lớn nhưng không được kiểm thử trực tiếp.
-- **Không vẽ luồng dữ liệu:** không thấy nơi dữ liệu rời hệ thống hoặc vượt trust boundary.
-- **Bỏ qua tenant boundary:** hạ tầng dùng chung nhưng không kiểm soát phân tách logic.
-- **Quên control plane:** không bảo vệ pipeline, IAM, cloud admin và artifact.
-- **Không xác định owner:** không ai chịu trách nhiệm cập nhật hoặc khắc phục.
-- **Dùng sơ đồ cũ:** kiến trúc thực tế đã drift khỏi tài liệu.
-- **Nhầm system scope với test scope:** kiểm thử vượt phạm vi được phép.
-- **Không ghi giả định:** người đọc sau không biết phần nào đã được xác minh và phần nào chỉ là suy đoán.
-- **Không review khi thay đổi:** tích hợp mới hoặc thay đổi quyền mở rộng attack surface mà inventory không cập nhật.
+- **Equating system boundary with VPC:** misses identities, CI/CD, control planes, and vendors.
+- **Listing only servers:** forgets APIs, data stores, tokens, secrets, and admin tools.
+- **Failing to record dependencies:** fails to identify external risk sources.
+- **Calling out-of-scope irrelevant:** overlooks components with major impact that are not directly tested.
+- **Not drawing data flows:** misses where data leaves the system or crosses trust boundaries.
+- **Ignoring tenant boundaries:** shared infrastructure lacks logical isolation controls.
+- **Forgetting the control plane:** fails to protect pipelines, IAM, cloud admin, and artifacts.
+- **Not assigning owners:** no one is accountable for updates or remediation.
+- **Using outdated diagrams:** actual architecture has drifted from documentation.
+- **Confusing system scope with test scope:** testing exceeds permitted boundaries.
+- **Not documenting assumptions:** later readers do not know what was verified versus inferred.
+- **Skipping reviews upon change:** new integrations or permission changes expand the attack surface while inventory stays stale.
 
-## 19. Checklist xác định system boundary
+## 19. System boundary definition checklist
 
-Khi bắt đầu thiết kế hoặc đánh giá bảo mật, hãy kiểm tra:
+When starting security design or assessment, check:
 
-- [ ] System of interest, mục tiêu nghiệp vụ và owner được xác định.
-- [ ] Phạm vi có mô tả ứng dụng, API, workload và môi trường.
-- [ ] Hạ tầng cloud, network, DNS, storage và database được kiểm kê.
-- [ ] User identity, workload identity và administrative path được đưa vào phân tích.
-- [ ] CI/CD, artifact, signing và deployment được xem xét.
-- [ ] External entity, vendor và dependency có owner và mục đích.
-- [ ] In-scope, out-of-scope và dependency được phân biệt rõ.
-- [ ] Mọi điểm vào và luồng dữ liệu chính được thể hiện.
-- [ ] Trust boundary, network boundary, data boundary và admin boundary được đánh dấu.
-- [ ] Dữ liệu có phân loại và nơi lưu bản sao.
-- [ ] Tenant boundary và cross-tenant control được mô tả.
-- [ ] Mỗi boundary có authentication, authorization, validation và logging phù hợp.
-- [ ] Trách nhiệm shared responsibility được xác định.
-- [ ] Sơ đồ có version, ngày cập nhật và owner.
-- [ ] Thay đổi kiến trúc có quy trình cập nhật inventory.
-- [ ] Assessment scope được phê duyệt riêng trước khi kiểm thử.
+- [ ] System of interest, business objectives, and owners are identified.
+- [ ] Scope describes applications, APIs, workloads, and environments.
+- [ ] Cloud infrastructure, networking, DNS, storage, and databases are inventoried.
+- [ ] User identities, workload identities, and administrative paths are included in analysis.
+- [ ] CI/CD, artifacts, signing, and deployments are reviewed.
+- [ ] External entities, vendors, and dependencies have owners and purposes.
+- [ ] In-scope, out-of-scope, and dependencies are clearly distinguished.
+- [ ] All entry points and primary data flows are represented.
+- [ ] Trust boundaries, network boundaries, data boundaries, and admin boundaries are marked.
+- [ ] Data has classification and copy storage locations.
+- [ ] Tenant boundaries and cross-tenant controls are described.
+- [ ] Each boundary has appropriate authentication, authorization, validation, and logging.
+- [ ] Shared responsibility duties are defined.
+- [ ] Diagrams have versions, update dates, and owners.
+- [ ] Architecture changes have a process to update the inventory.
+- [ ] Assessment scope is separately approved before testing.
 
-## 20. Ví dụ thực hành: xác định ranh giới cho nền tảng đặt hàng
+## 20. Practical example: defining boundaries for an ordering platform
 
-Giả sử một nền tảng đặt hàng có web frontend, API backend, database, object storage, identity provider, payment provider và dịch vụ gửi thông báo.
+Suppose an ordering platform has a web frontend, backend API, database, object storage, identity provider, payment provider, and notification service.
 
-### 20.1. Xác định system of interest
+### 20.1. Define the system of interest
 
-Mục tiêu là tiếp nhận đơn hàng, xử lý thanh toán, lưu hóa đơn và thông báo trạng thái cho khách hàng. Hệ thống phục vụ khách hàng, nhân viên hỗ trợ và quản trị viên.
+The goal is to accept orders, process payments, store invoices, and notify customers of status. The system serves customers, support staff, and administrators.
 
-### 20.2. Phân loại thành phần
+### 20.2. Classify components
 
-| Thành phần | Phân loại | Lý do |
+| Component | Classification | Rationale |
 |---|---|---|
-| Web frontend | In-scope | Điểm tương tác của khách hàng |
-| Public API gateway | In-scope | Điểm vào Internet |
-| Order service | In-scope | Xử lý nghiệp vụ và dữ liệu |
-| Order database | In-scope | Lưu dữ liệu đơn hàng |
-| Object storage | In-scope | Lưu hóa đơn và tệp |
-| Identity provider | Dependency | Xác thực người dùng qua federation |
-| Payment provider | Dependency | Xử lý giao dịch bên ngoài |
-| Notification provider | Dependency | Gửi email hoặc SMS |
-| CI/CD runner | In-scope dependency | Có quyền phát hành vào production |
-| Customer browser | External entity | Nằm ngoài quyền quản trị hệ thống |
+| Web frontend | In-scope | Customer interaction point |
+| Public API gateway | In-scope | Internet entry point |
+| Order service | In-scope | Processes business logic and data |
+| Order database | In-scope | Stores order data |
+| Object storage | In-scope | Stores invoices and files |
+| Identity provider | Dependency | Authenticates users via federation |
+| Payment provider | Dependency | Processes external transactions |
+| Notification provider | Dependency | Sends emails or SMS |
+| CI/CD runner | In-scope dependency | Has permission to deploy to production |
+| Customer browser | External entity | Outside system administrative control |
 
-### 20.3. Xác định trust boundary
+### 20.3. Identify trust boundaries
 
-- Internet tới API gateway: xác thực request, WAF, rate limit và validation.
-- Gateway tới order service: service identity, authorization và network policy.
-- Order service tới database: credential riêng, quyền truy vấn tối thiểu và mã hóa kết nối.
-- Order service tới payment provider: xác thực tích hợp, kiểm tra callback và chống replay.
-- Identity provider tới ứng dụng: issuer, audience, chữ ký, claims và session policy.
-- CI/CD tới production: quyền deploy giới hạn, phê duyệt và audit.
-- Ứng dụng tới notification provider: giới hạn dữ liệu chia sẻ và credential riêng.
+- Internet to API gateway: request authentication, WAF, rate limiting, and validation.
+- Gateway to order service: service identity, authorization, and network policy.
+- Order service to database: dedicated credentials, least-privilege query permissions, and encrypted connections.
+- Order service to payment provider: integration authentication, callback verification, and anti-replay protection.
+- Identity provider to application: issuer, audience, signatures, claims, and session policies.
+- CI/CD to production: restricted deploy permissions, approvals, and auditing.
+- Application to notification provider: limited shared data and dedicated credentials.
 
-### 20.4. Xác định dữ liệu và owner
+### 20.4. Identify data and owners
 
-Đơn hàng và thông tin khách hàng được phân loại theo chính sách dữ liệu. Hóa đơn được lưu trong object storage; log chỉ giữ định danh tham chiếu. Payment provider chỉ nhận dữ liệu cần cho giao dịch. Mỗi service, data store và trust relationship có owner được ghi trong inventory.
+Orders and customer information are classified according to data policy. Invoices are stored in object storage; logs retain only reference identifiers. The payment provider receives only the data needed for transactions. Each service, data store, and trust relationship has an owner recorded in the inventory.
 
-### 20.5. Xác định scope kiểm thử
+### 20.5. Define testing scope
 
-Một hoạt động kiểm thử có thể chỉ bao gồm public API và môi trường staging với tenant thử nghiệm. Payment provider và IdP bên ngoài được ghi nhận là dependency nhưng không được kiểm thử trực tiếp nếu chưa có quyền. CI/CD và control plane vẫn được rà soát cấu hình, quyền và audit theo kế hoạch riêng.
+A testing activity might cover only public APIs and the staging environment with test tenants. The payment provider and external IdP are recorded as dependencies but are not directly tested without authorization. CI/CD and the control plane are still reviewed for configuration, permissions, and auditing under a separate plan.
 
-Ví dụ cho thấy system boundary rộng hơn một tập URL. Nó bao gồm tài sản, danh tính, dữ liệu, quyền quản trị và các phụ thuộc cần thiết để hệ thống hoạt động.
+This example shows that a system boundary is broader than a set of URLs. It includes assets, identities, data, administrative privileges, and dependencies needed for the system to operate.
 
-## 21. Tự kiểm tra
+## 21. Self-check
 
-1. System boundary khác trust boundary và network boundary như thế nào?
-2. Vì sao một CI/CD runner nằm ngoài production VPC vẫn có thể thuộc phạm vi phân tích?
-3. Thành phần out-of-scope có thể vẫn là dependency quan trọng trong trường hợp nào?
-4. Cần ghi những thông tin gì cho một luồng dữ liệu vượt trust boundary?
-5. Vì sao tenant boundary vẫn quan trọng khi nhiều khách hàng dùng chung hạ tầng?
-6. Shared responsibility thay đổi theo loại dịch vụ cloud hoặc SaaS như thế nào?
-7. Những thay đổi nào cần kích hoạt việc rà soát lại system boundary?
+1. How does a system boundary differ from a trust boundary and a network boundary?
+2. Why might a CI/CD runner outside the production VPC still belong in the analysis scope?
+3. Under what circumstances can an out-of-scope component still be a critical dependency?
+4. What information should be recorded for a data flow crossing a trust boundary?
+5. Why do tenant boundaries remain critical when multiple customers share infrastructure?
+6. How does shared responsibility vary across cloud or SaaS service types?
+7. What changes should trigger a re-review of the system boundary?
 
-System boundary là mô hình có chủ đích về những gì tổ chức cần bảo vệ, những thành phần có thể ảnh hưởng tới hệ thống và các điểm dữ liệu hoặc quyền đi qua. Khi ranh giới được xác định cùng inventory, data flow, trust relationship, owner và phạm vi kiểm thử, nhóm có thể ưu tiên kiểm soát đúng điểm vào, dependency và đường quản trị, đồng thời cập nhật attack surface khi kiến trúc thay đổi.
+The system boundary is a deliberate model of what an organization must protect, which components can affect the system, and the points where data or permissions cross. When boundaries are defined alongside inventories, data flows, trust relationships, owners, and testing scopes, teams can prioritize controls on the right entry points, dependencies, and administrative paths while updating the attack surface as the architecture evolves.

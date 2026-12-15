@@ -1,60 +1,60 @@
-# Input size limit: giới hạn kích thước đầu vào để giảm DoS và rủi ro injection
+# Input size limit: limiting input size to reduce DoS and injection risks
 
-## 1. Input size limit là gì?
+## 1. What is an input size limit?
 
-**Input size limit** là tập hợp các ràng buộc có thể **đo được và được thực thi** lên lượng dữ liệu mà một hệ thống chấp nhận, giải mã, phân tích, lưu giữ hoặc đưa vào các bộ xử lý phía sau. Giới hạn có thể áp dụng cho **HTTP request, header, URL, JSON, form, file upload, archive, ảnh/PDF, batch API, kết quả truy vấn, biểu thức, prompt LLM và nội dung đến từ queue/webhook**.
+An **input size limit** is a set of **measurable and enforceable** constraints on the amount of data a system accepts, decodes, parses, stores, or passes to downstream processors. Limits can apply to **HTTP requests, headers, URLs, JSON, forms, file uploads, archives, images/PDFs, batch APIs, query results, expressions, LLM prompts, and content arriving from queues/webhooks**.
 
-Trong chương **Performance và DoS** của module **Injection Prevention**, giới hạn đầu vào phục vụ hai mục tiêu liên quan:
+In the **Performance and DoS** chapter of the **Injection Prevention** module, input limits serve two related goals:
 
-1. **Giảm tấn công làm cạn tài nguyên** (Denial of Service – DoS): tránh một request hoặc một nhóm requests tiêu thụ không kiểm soát CPU, RAM, disk, network, connections hoặc thời gian xử lý.
-2. **Giảm bề mặt cho injection và parser abuse:** giới hạn dữ liệu/độ phức tạp được đưa vào các interpreter như SQL/NoSQL, regex engine, XML parser, template engine, command-line tools, HTML renderer hoặc LLM context.
+1. **Mitigating resource-exhaustion attacks** (Denial of Service – DoS): preventing a single request or a group of requests from consuming uncontrolled CPU, RAM, disk, network, connections, or processing time.
+2. **Reducing the surface for injection and parser abuse:** limiting the data and complexity fed into interpreters such as SQL/NoSQL, regex engines, XML parsers, template engines, command-line tools, HTML renderers, or LLM contexts.
 
-Tuy nhiên, **giới hạn kích thước không phải biện pháp ngăn injection độc lập**. Một giá trị rất ngắn vẫn có thể phá vỡ SQL query nếu code nối chuỗi, hoặc trở thành một lời chỉ thị giả trong ngữ cảnh LLM. Vẫn phải dùng **parameterization, validation, contextual encoding, authorization và sandbox theo đúng trust boundary**.
+However, **size limits are not a standalone injection prevention control**. A very short value can still break a SQL query if the code concatenates strings, or become a forged instruction in an LLM context. You must still apply **parameterization, validation, contextual encoding, authorization, and sandboxing at the appropriate trust boundaries**.
 
-### Ví dụ mở đầu
+### Introductory example
 
-Một endpoint nhận JSON tìm kiếm:
+A search endpoint receives JSON:
 
 ```json
 {
-  "searchText": "kỹ thuật bảo mật",
+  "searchText": "security engineering",
   "filters": ["OPEN", "PAID"],
   "pageSize": 50
 }
 ```
 
-Endpoint có thể được bảo vệ bằng SQL bound parameters, nhưng vẫn chịu DoS nếu chấp nhận:
+The endpoint may be protected with SQL bound parameters, yet still suffer DoS if it accepts:
 
-- JSON body hàng trăm megabyte.
-- Mảng `filters` có hàng triệu phần tử.
-- Một `searchText` quá dài bị chuyển vào regex/full-text parser tốn CPU.
-- `pageSize` cực lớn khiến DB trả lượng dữ liệu khổng lồ.
-- Nhiều requests song song mỗi request chiếm một worker trong thời gian dài.
+- A JSON body of hundreds of megabytes.
+- A `filters` array with millions of elements.
+- An overly long `searchText` passed into a CPU-intensive regex/full-text parser.
+- An excessively large `pageSize` causing the DB to return massive amounts of data.
+- Many concurrent requests, each tying up a worker for a long duration.
 
-**Một limit `body <= 1 MiB` chưa đủ** nếu dữ liệu nhỏ sau nén bung thành 1 GiB hoặc JSON rất nhỏ có cấu trúc lồng nhau gây xử lý đắt. Bài này xây dựng cách đặt **ngân sách nhiều chiều** và kiểm chứng chúng tại từng bước biến đổi.
+**A single `body <= 1 MiB` limit is not enough** if small compressed data expands to 1 GiB after decompression, or if tiny JSON has deeply nested structures that cause expensive processing. This lesson builds an approach to defining **multi-dimensional budgets** and verifying them at every transformation step.
 
-## 2. Mục tiêu học tập
+## 2. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **kích thước trên đường truyền, kích thước đã giải nén, byte sau giải mã, số ký tự, số phần tử và chi phí tính toán**.
-2. Thiết kế limit theo **endpoint, field, tenant, operation và định dạng dữ liệu** thay vì chỉ một con số mặc định toàn hệ thống.
-3. Thực thi limit **trước khi buffer toàn bộ input** và trước các thao tác parse/normalize tốn tài nguyên.
-4. Hiểu tại sao **Content-Length, chunked transfer, compression, Unicode, JSON nesting, multipart và archives** cần các giới hạn riêng.
-5. Giới hạn **batch size, query complexity, pagination, regex, XML/YAML, image/PDF parsing và LLM tokens/tool loops**.
-6. Phối hợp limit giữa **CDN/WAF, reverse proxy, API gateway, application framework, worker, storage và database**.
-7. Tạo code mẫu và tests cho **413 responses, EOF/streaming, boundary exact limit, malformed input, concurrency và side effects**.
-8. Theo dõi false positives, monitoring, alerting và lộ trình tăng/giảm limit mà không gây lỗi ngoài ý muốn cho người dùng hợp lệ.
+1. Distinguish between **wire size, decompressed size, decoded bytes, character count, element count, and computational cost**.
+2. Design limits per **endpoint, field, tenant, operation, and data format** rather than relying on a single system-wide default number.
+3. Enforce limits **before buffering the entire input** and before expensive parse/normalize operations.
+4. Understand why **Content-Length, chunked transfer, compression, Unicode, JSON nesting, multipart, and archives** each require dedicated limits.
+5. Constrain **batch size, query complexity, pagination, regex, XML/YAML, image/PDF parsing, and LLM tokens/tool loops**.
+6. Coordinate limits across **CDN/WAF, reverse proxy, API gateway, application framework, worker, storage, and database**.
+7. Write code examples and tests for **413 responses, EOF/streaming, exact-limit boundaries, malformed input, concurrency, and side effects**.
+8. Track false positives, monitoring, alerting, and rollout paths for tightening/loosening limits without breaking legitimate users.
 
-## 3. Threat model: attacker điều khiển được gì?
+## 3. Threat model: what can an attacker control?
 
-Không phải mọi input đều đi từ HTTP body. Hãy nhận diện **đầu vào có thể do bên ngoài hoặc một thành phần ít tin cậy tác động**:
+Not all input arrives via an HTTP body. Identify **inputs that can be influenced externally or by a less-trusted component**:
 
-| Nguồn | Ví dụ | Tài nguyên có thể bị tiêu thụ |
+| Source | Examples | Resources that can be consumed |
 | --- | --- | --- |
 | HTTP request | Body, headers, cookies, URL, query params | Network, memory, parser CPU, connections |
 | File upload | Images, PDFs, Office docs, audio/video | Disk, decompression CPU, parsers, subprocess memory |
-| Multipart/form | Fields, filenames, nhiều file parts | Parser state, temp disk, FDs |
+| Multipart/form | Fields, filenames, multiple file parts | Parser state, temp disk, FDs |
 | Webhook/queue | JSON/XML events, batch messages | Async workers, retries, memory, DLQ |
 | Database-stored text | Reports, comments, user templates | Render/regex/SQL query cost |
 | Remote API/tool | Web pages, retrieval chunks, browser results | Context window, tokenizer/LLM cost, secondary parsers |
@@ -62,16 +62,16 @@ Không phải mọi input đều đi từ HTTP body. Hãy nhận diện **đầu
 | Archive/compressed data | gzip, ZIP, TAR, nested formats | Expansion ratio, disk, memory, CPU |
 | Protocol metadata | HTTP headers, TLS/session metadata | Header parsers, routing, HPACK/QPACK state |
 
-### Các lớp đối thủ và lỗi không cố ý
+### Adversary classes and unintentional faults
 
-- **Attacker chủ động:** thử một input gây cấp phát lớn hoặc xử lý lâu; lặp lại để làm cạn worker pool.
-- **Client hợp lệ nhưng sai cấu hình:** upload nhầm file rất lớn hoặc batch quá nhiều objects.
-- **Phụ thuộc phía sau bị lỗi:** một service gửi response quá lớn hoặc metadata bị lặp vô hạn.
-- **Nguồn nội bộ nhưng không đáng tin tuyệt đối:** queue message/DB content vốn bắt nguồn từ user và được phát lại ở bước khác.
+- **Active attacker:** tries an input that triggers large allocations or long processing; repeats it to exhaust the worker pool.
+- **Legitimate but misconfigured client:** accidentally uploads a huge file or batches too many objects.
+- **Faulty downstream dependency:** a service returns an oversized response or infinitely looping metadata.
+- **Internal but not fully trusted sources:** queue messages or DB content that originated from users and are replayed in another step.
 
-**Một request bị giới hạn đúng không bảo đảm toàn dịch vụ chống DoS.** Attacker có thể tạo **rất nhiều** requests hợp lệ về kích thước; cần rate limits, per-tenant quotas, concurrency budgets và resource isolation.
+**A properly bounded single request does not guarantee service-wide DoS protection.** An attacker can send **very many** size-compliant requests; you also need rate limits, per-tenant quotas, concurrency budgets, and resource isolation.
 
-## 4. Trust boundary và những lần biến đổi kích thước
+## 4. Trust boundaries and size transformations
 
 ```mermaid
 flowchart TD
@@ -91,7 +91,7 @@ flowchart TD
     I -.-> M
 ```
 
-Ví dụ, một request có `Content-Encoding: gzip`:
+For example, a request with `Content-Encoding: gzip`:
 
 ```text
 HTTP header & transport framing
@@ -107,25 +107,25 @@ object nodes, keys, arrays, nesting depth
 database rows, regex operations, response bytes
 ```
 
-**Giới hạn phải đặt ở các ranh giới thích hợp.** Nếu chỉ kiểm `Content-Length` của dữ liệu nén thì không khống chế được lượng RAM sau giải nén. Nếu chỉ kiểm `len(parsed_json)` ở một object Python thì không tính được bytes, số nested nodes hay chi phí parser trước đó.
+**Limits must be placed at the appropriate boundaries.** Checking only the `Content-Length` of compressed data does not bound RAM after decompression. Checking only `len(parsed_json)` on a Python object fails to account for bytes, nested node counts, or prior parser cost.
 
-## 5. Sáu đại lượng không thể dùng thay nhau
+## 5. Six metrics that cannot be used interchangeably
 
-| Đại lượng | Ý nghĩa | Đo ở đâu? |
+| Metric | Meaning | Where to measure? |
 | --- | --- | --- |
-| **Wire/encoded bytes** | Dữ liệu truyền đến tầng ingress, sau framing tùy proxy | Proxy/request stream counter |
-| **Decoded/uncompressed bytes** | Kích thước sau decompress/transfer/content decoding | Bounded decompressor |
-| **Text bytes** | UTF-8 bytes của một string sau decode | UTF-8 encoder/decoder |
-| **Text length** | Code points hoặc UTF-16 code units/grapheme clusters | Validator theo contract |
+| **Wire/encoded bytes** | Data arriving at the ingress layer, after proxy-dependent framing | Proxy/request stream counter |
+| **Decoded/uncompressed bytes** | Size after decompression/transfer/content decoding | Bounded decompressor |
+| **Text bytes** | UTF-8 bytes of a string after decoding | UTF-8 encoder/decoder |
+| **Text length** | Code points or UTF-16 code units/grapheme clusters | Contract-aligned validator |
 | **Structural complexity** | JSON nodes, depth, keys, fields, elements, expressions | Streaming parser/AST validator |
 | **Execution cost** | CPU, memory, DB rows, regex steps, output bytes, tokens | Worker/runtime/DB/LLM quotas |
 
-Ví dụ chữ `é` có thể là **một Unicode code point** nhưng chiếm nhiều bytes trong UTF-8; phiên bản decomposed `e` + combining mark có số code points khác. Một emoji có thể chiếm **hai UTF-16 code units** trong JavaScript `string.length`. Không chọn ngẫu nhiên `length` làm “bytes limit”.
+For instance, the letter `é` can be **one Unicode code point** while occupying multiple bytes in UTF-8; its decomposed version `e` + combining mark has a different code-point count. An emoji can take **two UTF-16 code units** in JavaScript `string.length`. Do not arbitrarily treat `length` as a "byte limit".
 
-### Thiết kế “limit vector”
+### Designing a "limit vector"
 
 ```yaml
-# Chính sách minh họa, không phải cấu hình framework chạy trực tiếp.
+# Illustrative policy, not a runnable framework configuration.
 operation: search-orders
 ingress:
   maxEncodedBodyBytes: 65536
@@ -142,44 +142,44 @@ execution:
   maxResponseBytes: 1048576
 ```
 
-Các số này chỉ là **fixtures để diễn giải quan hệ limits**, không phải chuẩn bảo mật toàn ngành. Chọn giới hạn sau khi đo distribution của traffic hợp lệ, semantics endpoint và giới hạn tài nguyên thực.
+These numbers are only **fixtures to illustrate limit relationships**, not universal security standards. Choose limits after measuring legitimate traffic distributions, endpoint semantics, and actual resource capacity.
 
-## 6. Đặt giới hạn theo công thức ngân sách tài nguyên
+## 6. Setting limits using a resource budget formula
 
-Một mô hình đơn giản cho lượng bộ nhớ khi nhiều requests được xử lý đồng thời:
+A simple model for memory usage when multiple requests are processed concurrently:
 
 \[
 M_\text{peak} \approx N_\text{concurrent} \times
 (B_\text{buffer} + M_\text{parse} + M_\text{working}) + M_\text{base}.
 \]
 
-Trong đó:
+Where:
 
-- \(N_\text{concurrent}\): số requests/jobs được xử lý cùng lúc.
-- \(B_\text{buffer}\): bytes đang buffer ở app/SDK/proxy.
-- \(M_\text{parse}\): memory tăng khi tạo AST/object graph.
-- \(M_\text{working}\): memory cho business logic, intermediate results.
-- \(M_\text{base}\): baseline memory của process/runtime.
+- \(N_\text{concurrent}\): number of requests/jobs processed concurrently.
+- \(B_\text{buffer}\): bytes buffered in the app/SDK/proxy.
+- \(M_\text{parse}\): additional memory when building the AST/object graph.
+- \(M_\text{working}\): memory for business logic and intermediate results.
+- \(M_\text{base}\): baseline memory of the process/runtime.
 
-Đây là **ước lượng định tính**, không phải upper bound bảo đảm: garbage collection, allocations, fragmentation, native libraries và decompressors có thể làm memory cao hơn.
+This is a **qualitative estimate**, not a guaranteed upper bound: garbage collection, allocations, fragmentation, native libraries, and decompressors can push memory higher.
 
-### Đặt ngân sách phải kết hợp giới hạn đồng thời
+### Budgeting must be paired with concurrency limits
 
-Nếu mỗi request được phép tải tối đa `8 MiB` vào bộ nhớ, 200 requests đồng thời có thể riêng phần buffer đã tiêu thụ khoảng `1.6 GiB`, chưa kể parser objects, kết quả truy vấn và overhead. Giảm body limit hoặc dùng streaming có thể giúp nhưng không thay **concurrency/rate limits** và **worker memory quotas**.
+If each request is allowed to load up to `8 MiB` into memory, 200 concurrent requests can consume around `1.6 GiB` in buffers alone, before counting parser objects, query results, and overhead. Lowering the body limit or using streaming helps, but does not replace **concurrency/rate limits** and **worker memory quotas**.
 
-### Limits theo vai trò và operation
+### Limits by role and operation
 
-Một admin import được phê duyệt có thể xử lý batch lớn qua **background job có quota và backpressure**; endpoint tìm kiếm công khai nên nhận payload rất nhỏ. Không tạo “global unlimited mode” chỉ vì một nghiệp vụ hợp lệ cần dữ liệu lớn.
+An approved admin import can process a large batch via a **background job with quotas and backpressure**; a public search endpoint should accept a very small payload. Do not create a "global unlimited mode" just because one legitimate workflow requires large data.
 
-## 7. Định nghĩa ngưỡng bằng bytes và đơn vị rõ ràng
+## 7. Defining thresholds in bytes and unambiguous units
 
-Các từ `KB` và `MB` có thể mơ hồ. Nên ghi rõ:
+Terms like `KB` and `MB` can be ambiguous. Specify clearly:
 
-- **kB** = 1.000 bytes, **MB** = 1.000.000 bytes.
-- **KiB** = 1.024 bytes, **MiB** = 1.048.576 bytes.
-- Với frameworks nhận chuỗi như `"1mb"`, cần xem **thư viện/phiên bản diễn giải ra bao nhiêu bytes**, không suy từ tên.
+- **kB** = 1,000 bytes, **MB** = 1,000,000 bytes.
+- **KiB** = 1,024 bytes, **MiB** = 1,048,576 bytes.
+- For frameworks accepting strings like `"1mb"`, verify **how that library/version interprets the byte count** rather than guessing from the name.
 
-### Ví dụ contract thống nhất
+### Example unified contract
 
 ```text
 Endpoint: POST /api/orders/search
@@ -192,68 +192,68 @@ Combined query cost: bounded by pre-reviewed filters
 Response: max 1 MiB or pagination envelope
 ```
 
-Đối với field text, nên chỉ rõ limit dùng **bytes, code points hay grapheme clusters**. Đối với người dùng nhập tiếng Việt nhiều dấu, emoji hoặc ký tự kết hợp, dùng `len` không thống nhất giữa Python, JavaScript và Java có thể tạo lỗi validation khó tái hiện.
+For text fields, specify whether the limit counts **bytes, code points, or grapheme clusters**. For users entering diacritic-heavy Vietnamese text, emojis, or combining characters, inconsistent `len` semantics across Python, JavaScript, and Java can cause hard-to-reproduce validation errors.
 
-### Luôn kiểm tra cả điều kiện bằng và vượt ngưỡng
+### Always test both at-threshold and over-threshold conditions
 
-Với limit \(L\):
+Given limit \(L\):
 
-| Số bytes | Expected |
+| Byte count | Expected |
 | --- | --- |
-| \(L-1\) | Được xem xét tiếp nếu dữ liệu hợp lệ |
-| \(L\) | Được xem xét tiếp nếu quy tắc là **≤ L** |
-| \(L+1\) | Bị từ chối trước phân tích/side effect tốn kém |
-| Không khai kích thước trước | Streaming counter vẫn phải giới hạn |
-| Header khai nhỏ nhưng stream lớn | Không tin header; chặn khi vượt |
+| \(L-1\) | Processed further if data is valid |
+| \(L\) | Processed further if rule is **≤ L** |
+| \(L+1\) | Rejected before expensive parsing/side effects |
+| No pre-declared size | Streaming counter must still enforce the limit |
+| Small declared header, large stream | Do not trust the header; stop when exceeded |
 
-**Không dùng Content-Length làm nguồn sự thật duy nhất** và không cấp phát buffer lớn theo một số do client tự khai.
+**Do not use Content-Length as the sole source of truth**, and do not allocate large buffers based on a number declared by the client.
 
-## 8. Request line, URL, headers và cookies cũng cần limit
+## 8. Request line, URL, headers, and cookies also need limits
 
-Một ứng dụng có thể giới hạn JSON body nhưng vẫn bị tiêu tốn tài nguyên khi nhận **URI rất dài, số lượng headers lớn hoặc cookies quá nhiều**. Những dữ liệu này thường được proxy/framework parse trước khi handler chạy.
+An application may cap the JSON body yet still suffer resource exhaustion from **very long URIs, excessive headers, or oversized cookies**. These inputs are often parsed by the proxy/framework before the handler runs.
 
-### Các dimensions khác nhau
+### Different dimensions
 
-| Đầu vào | Limit cần xét | Hậu quả nếu thiếu |
+| Input | Limit to consider | Consequence if missing |
 | --- | --- | --- |
-| URL/request target | Tổng bytes và số segments | Routing/decoding, logging, regex matching |
-| Query string | Tổng bytes, số keys, số values/key | Parser allocations, filter explosion |
-| Header section | Tổng bytes và số fields | Header compression/parse memory |
-| Mỗi header value | Bytes/ký tự phù hợp | Huge cookies, authorization header abuse |
-| Cookies | Tổng bytes, số cookie pairs | Parser/lookup overhead |
-| Form field names | Name bytes, số distinct names | Hash-map growth, duplicate handling |
-| Route/path params | Max length theo schema | Log/DB query/filename handling |
+| URL/request target | Total bytes and segment count | Routing/decoding, logging, regex matching |
+| Query string | Total bytes, key count, values per key | Parser allocations, filter explosion |
+| Header section | Total bytes and field count | Header compression/parse memory |
+| Individual header value | Appropriate bytes/characters | Huge cookies, authorization header abuse |
+| Cookies | Total bytes, cookie pair count | Parser/lookup overhead |
+| Form field names | Name bytes, distinct name count | Hash-map growth, duplicate handling |
+| Route/path params | Max length per schema | Log/DB query/filename handling |
 
-HTTP servers, reverse proxies và protocol versions có cấu hình khác nhau. **Request line, query string, header section, individual field limits** không nên được xem là cùng một knob.
+HTTP servers, reverse proxies, and protocol versions have different configuration knobs. **Request line, query string, header section, and individual field limits** should not be treated as a single knob.
 
-### HTTP status thường gặp
+### Common HTTP statuses
 
-- **413 Content Too Large**: request content/body vượt chính sách. Trong nhiều code bases tên cũ vẫn là `Payload Too Large`.
-- **414 URI Too Long**: request target/URI quá dài.
-- **431 Request Header Fields Too Large**: các trường header vượt chính sách.
-- **400 Bad Request**: framing/syntax không hợp lệ, tùy loại lỗi.
-- **422 Unprocessable Content** hoặc **400**: dữ liệu syntactically hợp lệ nhưng vi phạm contract như số phần tử quá lớn; chọn convention nhất quán.
-- **429 Too Many Requests**: rate/quota request được thực thi; **không thay** body/complexity limits.
+- **413 Content Too Large**: request content/body exceeds policy. Many codebases still use the older name `Payload Too Large`.
+- **414 URI Too Long**: request target/URI is too long.
+- **431 Request Header Fields Too Large**: header fields exceed policy.
+- **400 Bad Request**: invalid framing/syntax, depending on error type.
+- **422 Unprocessable Content** or **400**: syntactically valid data that violates the contract, such as too many array elements; pick a consistent convention.
+- **429 Too Many Requests**: request rate/quota enforced; **does not replace** body/complexity limits.
 
-**Không khẳng định mọi proxy trả đúng mã giống nhau**: tùy cấu hình, một lỗi có thể khiến kết nối bị đóng trước khi app nhận request. Quan trọng hơn HTTP code là **không để bypass vào parser/worker**.
+**Do not assume every proxy returns the exact same code**: depending on configuration, an error may close the connection before the app sees the request. More important than the specific HTTP code is **preventing bypass into the parser/worker**.
 
-### Giá trị quá dài có thể trở thành injection dù không lớn
+### Overly long values can still enable injection even when small
 
-Ví dụ một header chứa CR/LF hoặc URL chứa encoded separators cần **validation/normalization đúng ngữ cảnh**. Hạn chế 4 KiB/header có thể giảm tác động log/CRLF injection, nhưng không ngăn một chuỗi ngắn tạo response splitting khi framework dùng sai APIs.
+For example, a header containing CR/LF or a URL containing encoded separators requires **context-appropriate validation/normalization**. Capping headers at 4 KiB may reduce log/CRLF injection impact, but does not prevent a short string from causing response splitting when a framework uses the wrong APIs.
 
-## 9. `Content-Length`, chunked transfer và giới hạn trong lúc đọc stream
+## 9. `Content-Length`, chunked transfer, and enforcing limits while reading streams
 
-`Content-Length` là metadata về kích thước theo HTTP framing. Khi nó hợp lệ, server có thể dùng nó để **từ chối sớm** nếu quá ngưỡng; nhưng không thể dùng riêng trường này làm bảo vệ duy nhất.
+`Content-Length` is size metadata at the HTTP framing layer. When valid, the server can use it to **reject early** if above the threshold; however, it cannot be relied on as the sole protection.
 
-### Vì sao?
+### Why?
 
-1. Client có thể truyền dữ liệu theo **chunked transfer** trong HTTP/1.1, không cần biết trước tổng body size.
-2. HTTP/2 và HTTP/3 có framing/streaming semantics khác, không dựa vào header như HTTP/1.1.
-3. Một reverse proxy có thể decompress/transform request trước khi app nhìn thấy.
-4. HTTP framing không hợp lệ hoặc mâu thuẫn phải được **protocol parser xử lý thống nhất**, tránh các lớp hiểu khác nhau.
-5. Request chậm có thể giữ connection/worker dù tổng bytes nhỏ: cần **read/idle/total deadlines** và tối đa concurrent streams.
+1. Clients can send data via **chunked transfer** in HTTP/1.1 without declaring total body size up front.
+2. HTTP/2 and HTTP/3 have different framing/streaming semantics that do not rely on headers the way HTTP/1.1 does.
+3. A reverse proxy may decompress or transform the request before the app sees it.
+4. Invalid or conflicting HTTP framing must be **handled consistently by the protocol parser**, avoiding interpretation mismatches across layers.
+5. Slow requests can tie up connections/workers even with small byte totals: **read/idle/total deadlines** and max concurrent streams are needed.
 
-### Mẫu đúng
+### Correct pattern
 
 ```text
 if validated Content-Length > limit:
@@ -266,22 +266,22 @@ for each incoming chunk:
     stream to bounded parser or temporary storage
 ```
 
-**Quan trọng:** phép trừ `remaining_budget` giúp tránh overflow khi `total + chunk.length` trên integer nhỏ. Trong Go/Java/Python/JS, dùng kiểu số và phép so sánh phù hợp; không chuyển giá trị chưa tin cậy thành số nguyên bị tràn.
+**Important:** subtracting from `remaining_budget` avoids integer overflow when computing `total + chunk.length` on small integer types. In Go/Java/Python/JS, use appropriate numeric types and comparisons; never cast untrusted values directly into overflow-prone integers.
 
-### Không tự sửa raw HTTP framing
+### Do not hand-roll raw HTTP framing parsing
 
-Việc tự parse headers `Transfer-Encoding` và `Content-Length` trong application thay vì dùng HTTP stack chuẩn có thể gây **desynchronization/request smuggling**. Đảm bảo gateway/server dùng parser đã được cập nhật và các lớp thống nhất semantics; ứng dụng enforce **actual stream bytes** ở abstraction đã được HTTP server cung cấp.
+Manually parsing `Transfer-Encoding` and `Content-Length` headers in application code instead of using a standard HTTP stack can cause **desynchronization/request smuggling**. Ensure the gateway/server uses an up-to-date parser with consistent semantics across layers, and enforce **actual stream bytes** at the abstraction provided by the HTTP server.
 
-### Stream rejection và cleanup
+### Stream rejection and cleanup
 
-Khi limit bị vượt, handler nên trả lỗi an toàn và **đóng/drain connection theo hướng dẫn runtime**, tránh để unread bytes phá lần request kế tiếp hoặc giữ worker vô hạn. Nếu đã phát hiện quá ngưỡng, **không tiếp tục đọc toàn bộ payload chỉ để log**, vì chính việc đó có thể bị lợi dụng.
+When a limit is exceeded, the handler should return a safe error and **close/drain the connection per runtime guidance**, preventing unread bytes from corrupting the next request or holding a worker indefinitely. Once over-limit is detected, **do not keep reading the rest of the payload just to log it**, as that itself can be abused.
 
-## 10. Streaming, buffering và backpressure
+## 10. Streaming, buffering, and backpressure
 
-Một cách viết thường gặp nhưng rủi ro là:
+A common but risky pattern is:
 
 ```js
-// Anti-pattern: gom toàn bộ stream rồi mới kiểm tra.
+// Anti-pattern: collect the entire stream before checking.
 const chunks = [];
 for await (const chunk of request) {
   chunks.push(chunk);
@@ -290,9 +290,9 @@ const body = Buffer.concat(chunks);
 if (body.length > MAX_BYTES) throw new Error("TOO_LARGE");
 ```
 
-Trong mẫu trên, giới hạn xuất hiện **sau khi bộ nhớ đã được cấp phát**. Payload lớn có thể làm process OOM trước khi `if` chạy.
+In this pattern, the limit check happens **after the memory has already been allocated**. A large payload can OOM the process before the `if` statement runs.
 
-### Mẫu đúng về thứ tự
+### Correct ordering pattern
 
 ```text
 read a chunk
@@ -302,25 +302,25 @@ read a chunk
   → apply backpressure instead of buffering unbounded queues
 ```
 
-**Backpressure** có nghĩa consumer chỉ chấp nhận dữ liệu theo tốc độ xử lý/tài nguyên của mình; producer không được đẩy vô hạn vào các buffers trung gian. Với HTTP, Node streams, Go `io.Reader`, Python async streams hoặc Java reactive publishers, cơ chế cụ thể khác nhau; test ở **đúng framework và reverse proxy**.
+**Backpressure** means the consumer accepts data only at the rate its processing/resources allow; the producer must not push indefinitely into intermediate buffers. Across HTTP, Node streams, Go `io.Reader`, Python async streams, or Java reactive publishers, exact mechanisms differ; test with the **actual framework and reverse proxy**.
 
-### Không ghi file tạm trước rồi mới giới hạn disk
+### Do not write to a temp file first and cap disk later
 
-Streaming vào file cũng có thể gây **disk exhaustion** nếu không có quota. Cần:
+Streaming to disk can also cause **disk exhaustion** without quotas. Ensure:
 
-- Counter số bytes thực sự ghi.
-- Per-job temp directory, disk quota và cleanup trên failure.
-- Giới hạn số file descriptors/file parts.
-- Không dùng raw filename/path từ client làm quyền ghi.
-- Nếu upload lớn hợp lệ, phân tách **staging storage, multipart upload quota và background validation**.
+- A counter of bytes actually written.
+- Per-job temp directories, disk quotas, and cleanup on failure.
+- Limits on file descriptors and file parts.
+- Never using raw client filenames/paths as write permissions/targets.
+- If large uploads are legitimate, separate **staging storage, multipart upload quotas, and background validation**.
 
-### Cấp phát buffer vẫn phải bounded
+### Buffer allocations must still be bounded
 
-Một stream có thể phát ra một chunk rất lớn; hãy so với remaining budget **trước khi lưu**, và khi cần cắt chunk, không copy phần vượt giới hạn vào buffer. Đừng nhân/chuyển kích thước do client khai thẳng thành kích thước `new byte[...]`.
+A stream may emit a single very large chunk; compare against the remaining budget **before storing**, and when truncating or rejecting a chunk, do not copy excess bytes into a buffer. Never multiply or convert a client-declared size directly into `new byte[...]`.
 
-## 11. Multipart/form-data: giới hạn tổng, từng phần và số lượng parts
+## 11. Multipart/form-data: limiting total, per-part, and part counts
 
-Upload form thường chứa **nhiều file và nhiều fields**. Chỉ đặt `maxFileSize` chưa đủ:
+Form uploads often contain **multiple files and multiple fields**. Setting only `maxFileSize` is insufficient:
 
 ```text
 Total multipart request ≤ policy total bytes
@@ -332,37 +332,37 @@ Total multipart request ≤ policy total bytes
   └─ aggregate temp/output bytes ≤ disk quota
 ```
 
-### Tình huống dễ bỏ sót
+### An easily overlooked scenario
 
-Một API cho tối đa 5 MiB/file nhưng không giới hạn **số files**. Attacker gửi rất nhiều file nhỏ, khiến parser tạo hàng trăm nghìn temp objects và FDs, dù mỗi file riêng lẻ hợp lệ.
+An API allows up to 5 MiB per file but does not cap **file count**. An attacker sends huge numbers of tiny files, causing the parser to create hundreds of thousands of temp objects and FDs even though each individual file is valid.
 
-### Giới hạn thực tế
+### Practical limits
 
-| Kiểm soát | Vì sao |
+| Control | Why |
 | --- | --- |
-| Tổng request bytes | Chặn body vượt phạm vi |
-| Tổng phần/fields | Giảm parser allocations và hash maps |
-| Số files | Giảm FD/inode/temp storage overhead |
-| Bytes từng file | Chống một file riêng lẻ rất lớn |
-| Bytes của field names/filenames | Tránh metadata abuse/log flood |
-| Number of headers per part | Multipart có headers riêng cho từng part |
-| Time-to-first-byte, read duration | Chống giữ kết nối bằng upload chậm |
-| MIME/format policy | Không truyền mọi bytes vào mọi interpreter |
-| Temp storage quota và cleanup | Giảm disk exhaustion |
+| Total request bytes | Blocks out-of-bounds body size |
+| Total parts/fields | Limits parser allocations and hash maps |
+| File count | Limits FD/inode/temp storage overhead |
+| Bytes per file | Blocks single oversized files |
+| Field name/filename bytes | Prevents metadata abuse/log flooding |
+| Number of headers per part | Multipart has per-part headers |
+| Time-to-first-byte, read duration | Prevents tying up connections with slow uploads |
+| MIME/format policy | Avoids feeding arbitrary bytes into every interpreter |
+| Temp storage quota and cleanup | Mitigates disk exhaustion |
 
-### Không tin `Content-Type` hoặc filename
+### Do not trust `Content-Type` or filename
 
-MIME từ client chỉ là **gợi ý**. Một file đặt tên `photo.png` có thể chứa archive, XML hoặc malformed parser input. Nhận diện format cần giới hạn bytes/time, và xử lý bằng worker sandbox có quota. **Filename** phải là dữ liệu hiển thị, không tự quyết định server path.
+Client-supplied MIME types are only **hints**. A file named `photo.png` can contain an archive, XML, or malformed parser input. Format detection must be byte- and time-bounded and executed in a quota-constrained sandboxed worker. **Filename** should be treated as display data, never directly determining server paths.
 
-### Thông báo lỗi không làm lộ đường dẫn
+### Error messages must not leak paths
 
-Response nên trả mã lỗi như `FILE_TOO_LARGE` hoặc `TOO_MANY_PARTS` và limit hợp lệ nếu cần, nhưng không dump temp filesystem path, parser stack trace hay full nội dung file.
+Responses should return error codes like `FILE_TOO_LARGE` or `TOO_MANY_PARTS` and the allowed limit if appropriate, without dumping temp filesystem paths, parser stack traces, or full file contents.
 
-## 12. Compression: giới hạn nén và giải nén là hai bài toán
+## 12. Compression: compression limits and decompression limits are two separate problems
 
-Một payload có **compressed size nhỏ** vẫn có thể bung thành **decoded size rất lớn**; thường được gọi là *decompression bomb*. Không thể dùng mỗi `Content-Length` để suy chi phí ở parser.
+A payload with a **small compressed size** can still expand into a **very large decoded size**; this is commonly called a *decompression bomb*. You cannot rely solely on `Content-Length` to infer parser cost.
 
-### Những đại lượng phải cân nhắc
+### Metrics to consider
 
 ```text
 compressed_bytes ≤ C_max
@@ -373,38 +373,38 @@ memory_peak ≤ M_max
 nesting_layers ≤ D_max
 ```
 
-**Không dùng tỉ lệ giải nén làm kiểm soát duy nhất.** Một file 1 byte không thể đại diện cùng nghĩa với file 1 MiB; mẫu số rất nhỏ làm ratio biến động mạnh. Cần **absolute output byte cap**, time/memory caps và optionally ratio policy để tăng độ nhạy.
+**Do not use expansion ratio as the sole control.** A 1-byte file cannot represent the same baseline as a 1 MiB file; tiny denominators make ratios swing wildly. You need an **absolute output byte cap**, time/memory caps, and optionally a ratio policy for extra sensitivity.
 
-### Kiểm tra trước và sau giải nén
+### Checks before and during decompression
 
-1. Limit bytes đầu vào trên đường truyền hoặc file.
-2. Chỉ chấp nhận compression formats được hỗ trợ.
-3. Dùng **streaming/bounded decompressor**; kiểm tra output bytes **ngay khi tạo**.
-4. Không giải nén toàn bộ vào RAM rồi mới đếm.
-5. Giới hạn số lớp nested compression/decompression và parsing tiếp theo.
-6. Nếu một proxy tự giải nén, xác định **proxy có limit decoded bytes hay chưa** và app nhận representation nào.
+1. Limit input bytes on the wire or in file storage.
+2. Accept only supported compression formats.
+3. Use a **streaming/bounded decompressor**; check output bytes **as they are produced**.
+4. Do not decompress everything into RAM before counting.
+5. Limit nested compression/decompression layers and subsequent parsing.
+6. If a proxy decompresses automatically, verify **whether the proxy enforces a decoded byte limit** and which representation the app receives.
 
-### Khi không cần compression ở request
+### When request compression is unnecessary
 
-Một JSON API nhỏ có thể **từ chối Content-Encoding không được hỗ trợ**, thay vì mở thêm bề mặt decompression chỉ vì HTTP clients có thể gửi gzip. Trả status phù hợp theo framework; ví dụ `415 Unsupported Media Type` khi representation/encoding không hỗ trợ có thể hợp lệ theo API contract.
+A small JSON API can **reject unsupported Content-Encoding** instead of exposing a decompression surface just because HTTP clients can send gzip. Return the appropriate framework status; for example, `415 Unsupported Media Type` when representation/encoding is unsupported may fit the API contract.
 
-## 13. JSON parsing: bytes nhỏ vẫn có thể tạo object graph phức tạp
+## 13. JSON parsing: small byte payloads can still create complex object graphs
 
-Sau body byte limit, parser có thể phải xử lý:
+After passing the body byte limit, a parser may still face:
 
-- **Nesting depth:** objects/arrays lồng nhau sâu.
-- **Node count:** tổng số objects, arrays, scalar values.
-- **Array lengths:** một list rất nhiều phần tử.
-- **Object keys:** số fields, duplicate keys, tên keys dài.
-- **String/number tokens:** giá trị quá dài hoặc số có hàng nghìn chữ số.
-- **Duplicate member behavior:** parser cuối cùng lấy giá trị đầu, cuối hoặc báo lỗi.
-- **Unknown fields:** API chấp nhận trường bất kỳ khiến allocations/mass assignment.
+- **Nesting depth:** deeply nested objects/arrays.
+- **Node count:** total number of objects, arrays, and scalar values.
+- **Array lengths:** a single list with very many elements.
+- **Object keys:** field counts, duplicate keys, long key names.
+- **String/number tokens:** overly long values or numbers with thousands of digits.
+- **Duplicate member behavior:** whether the parser keeps the first value, last value, or errors.
+- **Unknown fields:** APIs accepting arbitrary fields, leading to allocations or mass assignment.
 
-### Chi phí không nhất thiết tỉ lệ với body bytes
+### Cost is not necessarily proportional to body bytes
 
-Một JSON nhỏ nhưng lồng nhau rất sâu có thể kích hoạt recursion limit, stack exhaustion hoặc CPU-intensive validation trong custom parser. Một object lớn với nhiều repeated keys có thể gây **duplicate interpretation mismatch** giữa gateway, validator và service.
+A small but deeply nested JSON document can trigger recursion limits, stack exhaustion, or CPU-intensive validation in custom parsers. A large object with repeated keys can cause **duplicate interpretation mismatches** between gateway, validator, and service.
 
-### Contract ví dụ
+### Example contract
 
 ```json
 {
@@ -415,57 +415,57 @@ Một JSON nhỏ nhưng lồng nhau rất sâu có thể kích hoạt recursion 
 }
 ```
 
-Chấp nhận tối đa 4 known fields, `q` dài tối đa 256 code points, `filters` tối đa 20 unique enum values, `cursor` thuộc type/length được định nghĩa và `pageSize` từ 1 đến 100. **Không chỉ kiểm `len(root) <= 4`**, vì keys có thể được gộp sau khi parser đã đọc JSON lớn hoặc duplicate keys.
+Accept at most 4 known fields, `q` up to 256 code points, `filters` up to 20 unique enum values, `cursor` matching a defined type/length, and `pageSize` from 1 to 100. **Do not just check `len(root) <= 4`**, because keys may be merged after the parser has already read large JSON or duplicate keys.
 
-### Parser budgets theo tầng
+### Layered parser budgets
 
-**Trước parser:** bytes limit, encoding validation và thời gian đọc.
+**Before parser:** byte limits, encoding validation, and read deadlines.
 
-**Trong parser nếu hỗ trợ:** max depth, max string/token length, field count và node count.
+**Inside parser (if supported):** max depth, max string/token length, field count, and node count.
 
-**Sau parser:** schema strict, unknown fields rejection, enum/range/array lengths và domain validation.
+**After parser:** strict schema, unknown-field rejection, enum/range/array lengths, and domain validation.
 
-Nếu parser/library chỉ có thể kiểm depth **sau khi đã build full object graph**, coi đó là **defense bổ sung**, không phải biện pháp ngăn parse-time DoS. Chọn streaming parser hoặc parser có built-in quotas cho đường dữ liệu rủi ro cao.
+If a parser/library can only check depth **after building the full object graph**, treat that as a **supplemental defense**, not a parse-time DoS control. Choose a streaming parser or a parser with built-in quotas for high-risk data paths.
 
-## 14. XML, YAML, CSV và các parser có grammar riêng
+## 14. XML, YAML, CSV, and parsers with custom grammars
 
-Giới hạn request tổng vẫn có thể bị vượt theo **ngữ nghĩa parser** của từng định dạng:
+Overall request size limits can still be bypassed via format-specific **parser semantics**:
 
-| Định dạng | Nguy cơ | Biện pháp bổ sung |
+| Format | Risk | Additional controls |
 | --- | --- | --- |
-| XML | Entity expansion, DTD/external entity access, deep nesting | Tắt DTD/external entities khi không cần, depth/node/bytes/time caps |
-| YAML | Aliases/anchors tạo graph phức tạp, custom tags/deserialization | Safe loader, alias/depth/size limits và schema strict |
-| CSV | Dòng/cột quá dài, số records lớn, formula-like cells | Row/column/field caps, streaming parser, CSV injection policy |
+| XML | Entity expansion, DTD/external entity access, deep nesting | Disable DTD/external entities when unneeded; depth/node/bytes/time caps |
+| YAML | Aliases/anchors creating complex graphs, custom tags/deserialization | Safe loader, alias/depth/size limits, and strict schema |
+| CSV | Overly long rows/columns, huge record counts, formula-like cells | Row/column/field caps, streaming parser, CSV injection policy |
 | Markdown | Nested constructs, huge code blocks, raw HTML/plugins | Parser limits, sanitized HTML output, no arbitrary includes |
 | GraphQL | Query depth, aliases, fields, resolver fan-out | Query complexity budgets, field-level authz, timeouts |
-| HTML | Deeply nested DOM, external references, scripts | HTML parser budgets, sanitizer và origin/network policy |
-| Archive manifests | Nested metadata và paths phức tạp | Count/size/depth/symlink policy |
+| HTML | Deeply nested DOM, external references, scripts | HTML parser budgets, sanitizer, and origin/network policy |
+| Archive manifests | Nested metadata and complex paths | Count/size/depth/symlink policy |
 
-### XML: kích thước sau entity expansion
+### XML: size after entity expansion
 
-XML nhỏ trên disk có thể expand thành text lớn nếu entity resolution được bật. **Entity expansion không phải vấn đề xử lý chỉ bằng Content-Length.** Ưu tiên disable các tính năng không cần ở parser, hạn chế external resolution, depth/nodes và CPU/time.
+A small XML file on disk can expand into massive text if entity resolution is enabled. **Entity expansion is not solved by Content-Length alone.** Prefer disabling unneeded parser features, restricting external resolution, and capping depth, nodes, and CPU/time.
 
-### YAML: safe loader chưa tự cho max alias expansion
+### YAML: a safe loader does not automatically cap alias expansion
 
-Một loader hạn chế object constructors giúp giảm unsafe deserialization, nhưng **không tự bảo đảm** số alias expansions, object references hoặc recursion nằm trong giới hạn. Test giới hạn trên **thư viện/phiên bản thực**.
+A loader that restricts object constructors reduces unsafe deserialization, but **does not automatically guarantee** that alias expansions, object references, or recursion stay bounded. Test limits on the **actual library/version**.
 
-### CSV: input limit khác output injection
+### CSV: input limit differs from output injection
 
-Một CSV có mỗi cell ngắn vẫn có thể bị spreadsheet diễn giải như **formula** nếu được mở trong Excel/Sheets. Size limit giảm DoS nhưng không thay policy **treat text as text** hoặc escape theo CSV consumer context.
+A CSV with short cells can still be interpreted as **formulas** by spreadsheets when opened in Excel/Sheets. Size limits reduce DoS but do not replace a policy to **treat text as text** or escape according to the CSV consumer context.
 
-## 15. Unicode, normalization và giới hạn chuỗi
+## 15. Unicode, normalization, and string limits
 
-Khái niệm “100 ký tự” **không có nghĩa thống nhất** giữa mọi runtime:
+The concept of "100 characters" **does not mean the same thing** across runtimes:
 
-| Đơn vị | Ví dụ đếm | Điểm cần lưu ý |
+| Unit | Counting example | Caveats |
 | --- | --- | --- |
-| UTF-8 bytes | `len(s.encode("utf-8"))` trong Python | Một code point có thể chiếm 1–4 bytes |
-| Unicode code points | `len(s)` trong Python với `str` | Combining marks được tính riêng |
-| UTF-16 code units | `s.length` trong JavaScript | Emoji ngoài BMP thường chiếm 2 units |
-| Grapheme clusters | UI-perceived characters | Cần Unicode text segmentation, library/version |
-| Normalized representation | NFC/NFKC tùy contract | Có thể đổi số bytes/code points và ngữ nghĩa |
+| UTF-8 bytes | `len(s.encode("utf-8"))` in Python | One code point can take 1–4 bytes |
+| Unicode code points | `len(s)` in Python for `str` | Combining marks are counted separately |
+| UTF-16 code units | `s.length` in JavaScript | Non-BMP emojis typically take 2 units |
+| Grapheme clusters | UI-perceived characters | Requires Unicode text segmentation; library/version dependent |
+| Normalized representation | NFC/NFKC per contract | Can change byte/code-point count and semantics |
 
-### Ví dụ Python
+### Python example
 
 ```python
 import unicodedata
@@ -474,7 +474,7 @@ def validate_display_name(raw: str) -> str:
     if not isinstance(raw, str):
         raise TypeError("NAME_MUST_BE_STRING")
 
-    # Chính sách ví dụ: kiểm tra raw bytes trước khi normalize.
+    # Example policy: check raw bytes before normalization.
     if len(raw.encode("utf-8")) > 512:
         raise ValueError("NAME_RAW_BYTES_TOO_LARGE")
 
@@ -487,13 +487,13 @@ def validate_display_name(raw: str) -> str:
     return normalized
 ```
 
-Đây là **validation theo contract ví dụ**, không phải luật cho mọi tên người. Nó **chưa** xử lý grapheme clusters, control chars, spoofing/confusables, prohibited categories hoặc business rules. Mục tiêu là phân biệt **raw byte budget** với **normalized text budget**.
+This is **example contract validation**, not a universal rule for all personal names. It does **not** yet handle grapheme clusters, control chars, spoofing/confusables, prohibited categories, or business rules. The point is separating a **raw byte budget** from a **normalized text budget**.
 
-### Không chuẩn hóa sau authorization
+### Do not normalize after authorization
 
-Nếu identifier dùng để xác định quyền được kiểm tra theo raw bytes nhưng database lookup dùng Unicode normalization/case folding khác, có nguy cơ **identity confusion**. Định nghĩa canonical identity ổn định và áp đồng nhất ở validation, authorization, cache keys và DB query.
+If an identifier used for authorization is checked in raw bytes while database lookup applies different Unicode normalization or case folding, **identity confusion** can occur. Define a stable canonical identity and apply it uniformly across validation, authorization, cache keys, and DB queries.
 
-### Không giới hạn theo số ký tự JS rồi giả định đó là bytes
+### Do not limit by JS character count and assume it equals bytes
 
 ```js
 const s = "🔐";
@@ -502,13 +502,13 @@ console.log([...s].length);                    // 1 Unicode code point
 console.log(Buffer.byteLength(s, "utf8"));      // 4 UTF-8 bytes
 ```
 
-**Nội dung Unicode hợp lệ không nên bị chặn chỉ vì không phải ASCII.** Với opaque identifiers có grammar hẹp, ASCII-only có thể đúng; với comments/tên tiếng Việt, cần dùng chính sách phù hợp field.
+**Valid Unicode content should not be blocked merely for being non-ASCII.** For opaque identifiers with a narrow grammar, ASCII-only may be right; for comments or Vietnamese names, use a field-appropriate policy.
 
-## 16. Canonicalization và double decoding làm lệch giới hạn
+## 16. Canonicalization and double decoding distort limits
 
-Một hệ thống có thể **percent-decode**, HTML entity decode, JSON unescape, Base64 decode hoặc decompress nội dung qua nhiều tầng. Mỗi transformation có thể thay đổi kích thước hoặc ý nghĩa của dữ liệu.
+A system may **percent-decode**, HTML-entity-decode, JSON-unescape, Base64-decode, or decompress content across multiple layers. Each transformation can change the size or meaning of the data.
 
-### Tình huống
+### Scenario
 
 ```text
 Client sends encoded input
@@ -518,24 +518,24 @@ Client sends encoded input
   → interpreted string differs from validated string
 ```
 
-Không chỉ kích thước; logic authorization/allowlist cũng có thể bị lệch khi **kiểm tra representation A nhưng thực thi representation B**.
+Not only size—authorization/allowlist logic can also diverge when **checking representation A while executing representation B**.
 
-### Quy tắc
+### Rules
 
-1. Xác định **canonical representation** cho từng field trước khi downstream interpretation.
-2. Mỗi decode có **maximum input/output bytes**.
-3. Không decode lặp đến “khi không còn ký tự escape”; số lượt decode phải nằm trong contract.
-4. Đặt limit **trước khi parse**, **sau khi canonicalize** và trên **cấu trúc semantic** đã được hiểu.
-5. Logs/audit phản ánh representation đã được validation, tránh raw control chars gây log spoofing.
-6. Với identifiers/paths/URLs, validator và consumer phải dùng **cùng canonical semantics**.
+1. Define the **canonical representation** for each field before downstream interpretation.
+2. Every decode step has **maximum input/output bytes**.
+3. Do not decode in a loop "until no escapes remain"; the number of decode passes must be fixed by contract.
+4. Enforce limits **before parsing**, **after canonicalization**, and on the **parsed semantic structure**.
+5. Logs/audits should reflect the validated representation, avoiding raw control chars that cause log spoofing.
+6. For identifiers/paths/URLs, validator and consumer must share the **same canonical semantics**.
 
-### Base64 không phải compression nhưng vẫn cần budgets
+### Base64 is not compression, yet still needs budgets
 
-Base64 thường làm chuỗi **dài hơn** so với bytes gốc, nhưng một trường Base64 lớn vẫn có thể gây memory copies và CPU decode. Nếu nhận Base64-encoded binary trong JSON, giới hạn **JSON body**, **encoded string length** và **decoded bytes**. Không tạo buffer decoded trước khi xác minh budget.
+Base64 usually makes a string **longer** than the original bytes, but a large Base64 field can still cause heavy memory copies and decode CPU. When accepting Base64-encoded binary inside JSON, cap the **JSON body**, **encoded string length**, and **decoded bytes**. Never allocate the decoded buffer before verifying the budget.
 
-## 17. SQL/NoSQL queries: limit kích thước không sửa được injection
+## 17. SQL/NoSQL queries: size limits cannot fix injection
 
-Một truy vấn SQL có bound parameters có thể vẫn gây DoS nếu user kiểm soát **số filters, số IDs, phạm vi thời gian hoặc page size**:
+A parameterized SQL query can still cause DoS if the user controls **filter count, ID count, time range, or page size**:
 
 ```sql
 SELECT id, status
@@ -546,18 +546,18 @@ ORDER BY created_at DESC
 LIMIT $3;
 ```
 
-Giả sử ứng dụng đã parameterize `tenant_id`, `created_at` và `LIMIT` theo driver/dialect. Nó vẫn cần:
+Even assuming the application properly parameterizes `tenant_id`, `created_at`, and `LIMIT` per driver/dialect, it still needs:
 
-- `LIMIT` hợp lệ, ví dụ 1–100.
-- Giới hạn số conditions và `IN` list elements.
-- Deadline/statement timeout, index và query plan phù hợp.
-- Tenant/owner authorization và minimum privileges.
-- Giới hạn result rows/bytes và tránh OFFSET rất sâu.
-- Concurrency cap cho queries tốn tài nguyên.
+- Valid `LIMIT`, e.g., 1–100.
+- Limits on conditions and `IN` list elements.
+- Deadlines/statement timeouts, proper indexes, and query plans.
+- Tenant/owner authorization and least privileges.
+- Result row/byte caps and avoiding very deep OFFSETs.
+- Concurrency caps for expensive queries.
 
-### SQL injection không bị ngăn bằng độ dài field
+### SQL injection is not prevented by field length
 
-Một chuỗi rất ngắn vẫn có thể trở thành **SQL syntax** nếu giá trị bị ghép vào statement. Dùng **prepared/bound parameters**, allowlist cho identifiers/operators và tests trên actual ORM/driver.
+A very short string can still become **SQL syntax** if concatenated into a statement. Use **prepared/bound parameters**, allowlists for identifiers/operators, and tests against the actual ORM/driver.
 
 ### Batch `IN` list
 
@@ -576,79 +576,79 @@ def validate_ids(ids: object) -> list[str]:
     return result
 ```
 
-Sau validation này, query builder vẫn phải dùng **bind values**, áp tenant filter và xử lý empty list rõ ràng. Không ghép `",".join(ids)` vào SQL source để “tối ưu” list.
+After this validation, the query builder must still use **bound values**, apply the tenant filter, and handle empty lists explicitly. Never join `",".join(ids)` into SQL source to "optimize" the list.
 
-### NoSQL và document filters
+### NoSQL and document filters
 
-Một `find()` query nhận JSON object từ client có thể chứa operators hoặc nested conditions ngoài contract. Limit bytes/keys/depth/array items là cần thiết, nhưng phải **không nhận raw operator objects** nếu business chỉ cho phép giá trị đơn giản. Đặt **allowlist schema** để user không tự chọn `$where`/script/expression/query grammar.
+A `find()` query accepting a JSON object from the client may include unexpected operators or nested conditions. Byte/key/depth/array-item limits are necessary, but you must **reject raw operator objects** if business logic only permits simple values. Define an **allowlist schema** so users cannot choose `$where`/script/expression/query grammar.
 
-## 18. Search, regex và ReDoS: kích thước pattern không bảo đảm chi phí nhỏ
+## 18. Search, regex, and ReDoS: pattern size does not guarantee low cost
 
-**Regular expression Denial of Service (ReDoS)** thường xảy ra khi regex engine phải thử quá nhiều đường backtracking. Một **pattern ngắn** có cấu trúc không tốt vẫn có thể xử lý input ngắn hoặc vừa phải rất chậm.
+**Regular expression Denial of Service (ReDoS)** typically occurs when a regex engine must explore too many backtracking paths. A **short pattern** with poor structure can still take very long on short or moderate inputs.
 
-### Ba chính sách khác nhau
+### Three distinct policies
 
-1. **Input length cap:** tránh cho regex engine nhận dữ liệu quá lớn.
-2. **Pattern grammar policy:** không cho user tùy ý tạo regex mạnh nếu chỉ cần literal search; escape như data hoặc dùng API tìm literal.
-3. **Runtime budget:** dùng regex engine có guarantees phù hợp khi có thể; đặt timeout/resource limits với workload rủi ro cao.
+1. **Input length cap:** prevents the regex engine from receiving oversized data.
+2. **Pattern grammar policy:** do not let users write arbitrary powerful regexes if only literal search is needed; escape as data or use a literal search API.
+3. **Runtime budget:** use a regex engine with appropriate guarantees when possible; apply timeouts/resource limits for high-risk workloads.
 
-### Không chỉ đặt `maxPatternLength = 100`
+### Do not just set `maxPatternLength = 100`
 
-Một pattern có 30 ký tự vẫn có thể backtracking rất nặng trong một số engines. Test **algorithmic complexity** và tránh cấu trúc nested ambiguous quantifiers khi review regex do code viết.
+A 30-character pattern can still backtrack severely in some engines. Test **algorithmic complexity** and avoid nested ambiguous quantifier structures when reviewing code-owned regexes.
 
 ### Literal search
 
-Nếu UI chỉ cần tìm substring, đừng đổi user text thành regex source. Có thể dùng `str.includes`, substring search hoặc escaped literal regex theo API. Nếu business cung cấp regex search, giới hạn **pattern syntax, input length, run time, concurrent jobs và memory**, đồng thời không trao quyền chạy arbitrary code.
+If the UI only needs substring matching, do not turn user text into regex source. Use `str.includes`, substring search, or escaped literal regex per API. If the business exposes regex search, restrict **pattern syntax, input length, run time, concurrent jobs, and memory**, and never grant arbitrary code execution.
 
-### Full-text query language
+### Full-text query languages
 
-SQL parameter binding ngăn user input trở thành SQL grammar, nhưng một value được đưa vào full-text parser có thể là **query-language syntax**. Giới hạn số terms, depth, operators hoặc dùng plain-text query builders theo UX contract. Một search request quá phức tạp có thể gây DB CPU cao dù không có SQL injection.
+SQL parameter binding prevents user input from becoming SQL grammar, yet a bound value passed to a full-text parser can still act as **query-language syntax**. Cap term count, depth, and operators, or use plain-text query builders per UX contract. An overly complex search request can spike DB CPU even with zero SQL injection.
 
-## 19. Pagination, sorting và response-size limits
+## 19. Pagination, sorting, and response-size limits
 
-API có thể xử lý body rất nhỏ nhưng trả response quá lớn:
+An API can receive a tiny body yet return an oversized response:
 
 ```json
 {"pageSize": 999999999, "includeDetails": true}
 ```
 
-### Cần giới hạn
+### What to limit
 
-- `pageSize` integer trong range cho phép.
-- Max number of selected fields/relations theo user permissions.
-- Max query result rows và result **bytes**.
-- Max nested relational expansion, ví dụ `include`/`populate`.
-- Max response serialization time và memory.
-- Max offset hoặc dùng keyset pagination cho tập lớn.
-- Caching theo tenant/permission; không cache response quá lớn vô hạn.
+- `pageSize` integer within an allowed range.
+- Max number of selected fields/relations based on user permissions.
+- Max query result rows and result **bytes**.
+- Max nested relational expansion, e.g., `include`/`populate`.
+- Max response serialization time and memory.
+- Max offset, or keyset pagination for large datasets.
+- Tenant/permission-scoped caching; never cache arbitrarily large responses.
 
-### Một mẫu validation nhỏ
+### A small validation example
 
 ```python
 def parse_page_size(value: object) -> int:
-    # Python bool là subclass của int, nên dùng type() khi contract chỉ nhận int.
+    # Python bool is a subclass of int, so use type() when contract requires int only.
     if type(value) is not int or not 1 <= value <= 100:
         raise ValueError("PAGE_SIZE_OUT_OF_RANGE")
     return value
 ```
 
-### Output lớn có thể gây DoS sau DB
+### Large output can cause post-DB DoS
 
-DB trả 100 rows, nhưng mỗi row chứa blob/JSON rất lớn; nếu API serialize cả object graph, response có thể vượt quota. Cần **projection** và **output byte budgets** độc lập, không chỉ row count. Đối với streaming responses, kiểm soát bytes và cancel downstream operation khi client disconnect.
+If the DB returns 100 rows, each containing a huge blob/JSON, serializing the entire object graph can blow past response quotas. Enforce **projection** and independent **output byte budgets**, not just row counts. For streaming responses, meter bytes and cancel downstream work when the client disconnects.
 
-### Sorting có hai chiều rủi ro
+### Sorting carries two risks
 
-Sort field tùy ý có thể là **structural query injection** nếu ghép SQL, hoặc **performance abuse** nếu cho sort theo field không có index/expensive expression. Dùng enum→trusted column/expression mapping và measured query budgets.
+An arbitrary sort field can cause **structural query injection** if concatenated into SQL, or **performance abuse** if sorting on an unindexed/expensive expression. Use an enum-to-trusted-column/expression mapping and measured query budgets.
 
-## 20. File upload: raw bytes chưa đại diện chi phí parse
+## 20. File upload: raw bytes do not represent parse cost
 
-Một ảnh có kích thước file chỉ 500 KiB nhưng metadata chỉ định kích thước pixel cực lớn; một PDF nhỏ có thể khiến renderer mở nhiều pages/fonts/resources; một audio ngắn định dạng bất thường có thể khiến decoder lỗi hoặc lặp xử lý.
+A 500 KiB image file can declare huge pixel dimensions in metadata; a small PDF can make a renderer open many pages/fonts/resources; a short malformed audio file can stall or loop a decoder.
 
-### Media budgets đa chiều
+### Multi-dimensional media budgets
 
-| Workload | Ngoài file bytes cần giới hạn |
+| Workload | Limits needed beyond file bytes |
 | --- | --- |
-| Ảnh | Width/height, **pixel count**, frames, metadata, decoded bytes |
+| Images | Width/height, **pixel count**, frames, metadata, decoded bytes |
 | PDF | Page count, render resolution, fonts, embedded objects, CPU/time |
 | Video | Duration, frames, resolution, channels, transcoded output bytes |
 | Audio | Duration, sample rate, channels, expanded PCM bytes |
@@ -658,23 +658,23 @@ Một ảnh có kích thước file chỉ 500 KiB nhưng metadata chỉ định 
 
 ### Pixel multiplication
 
-Ước lượng frame RGBA:
+RGBA frame estimate:
 
 \[
 \text{raw pixel bytes} \approx \text{width} \times \text{height} \times 4.
 \]
 
-Đây chỉ là một **ước lượng**: decoder có buffers, color profiles, mipmaps, frames và overhead khác. Kiểm tra **width × height** bằng arithmetic không tràn số trước khi cấp phát; đặt max pixel count và worker memory budget.
+This is only an **estimate**: decoders also allocate buffers, color profiles, mipmaps, frames, and other overhead. Check **width × height** with overflow-safe arithmetic before allocating; enforce a max pixel count and worker memory budget.
 
-### Đừng dùng image dimensions do client khai
+### Do not use client-declared image dimensions
 
-Kích thước phải được đọc bằng parser đã giới hạn bytes/time, không tin metadata HTTP. Trong trường hợp định dạng phức tạp, ngay bước nhận diện cũng cần chạy trong **isolated worker** và không có quyền rộng.
+Dimensions must be read by a byte- and time-bounded parser, never trusted from HTTP metadata. For complex formats, even format identification should run inside an **isolated worker** without broad privileges.
 
-## 21. Archive extraction: compressed bytes, file count và nested budgets
+## 21. Archive extraction: compressed bytes, file count, and nested budgets
 
-ZIP/TAR/7z và các formats đóng gói có thể chứa **rất nhiều entries**, nested archives, symlinks/hardlinks, sparse files hoặc dữ liệu nén có expansion ratio lớn.
+ZIP/TAR/7z and packaging formats can contain **very many entries**, nested archives, symlinks/hardlinks, sparse files, or compressed data with high expansion ratios.
 
-### Một budget vector mẫu
+### Sample budget vector
 
 ```yaml
 archivePolicy:
@@ -688,80 +688,80 @@ archivePolicy:
   maxExtractionSeconds: 10
 ```
 
-Các numbers là **ví dụ** và cần điều chỉnh theo sản phẩm. Quan trọng là enforcement trong khi extraction; **không tin advertised uncompressed sizes** trong archive metadata vì entries có thể khai sai.
+These numbers are **examples** and must be tuned per product. Enforcement during extraction is essential; **do not trust advertised uncompressed sizes** in archive metadata, as entries can misreport them.
 
-### Tiếp cận an toàn
+### Safe approach
 
-1. Chỉ extract vào **job-scoped directory**.
-2. Mỗi entry, đếm uncompressed bytes **khi write**, không chỉ metadata.
-3. Tính **aggregate extracted bytes**, bao gồm nested archives theo chính sách.
-4. Giới hạn entry count, path length, nesting, CPU, memory, disk và wall-clock time.
-5. Reject hoặc xử lý symlink/hardlink theo policy; phòng path traversal/TOCTOU.
-6. Output vẫn là **untrusted artifacts** cho đến khi được kiểm tra và publish.
+1. Extract only into a **job-scoped directory**.
+2. For each entry, count uncompressed bytes **as they are written**, not just from metadata.
+3. Track **aggregate extracted bytes**, including nested archives per policy.
+4. Cap entry count, path length, nesting, CPU, memory, disk, and wall-clock time.
+5. Reject or handle symlinks/hardlinks per policy; prevent path traversal/TOCTOU.
+6. Keep outputs as **untrusted artifacts** until validated and published.
 
-### Archive traversal và decompression bomb là hai vấn đề
+### Archive traversal and decompression bombs are two separate problems
 
-Chặn `../` và symlink escapes là **path confinement**; giới hạn extracted bytes/count là **resource protection**. Cả hai cần thiết, và sandbox mount boundaries giúp giảm hậu quả nếu extractor có bug.
+Blocking `../` and symlink escapes is **path confinement**; capping extracted bytes/count is **resource protection**. Both are required, and sandbox mount boundaries limit blast radius if the extractor has bugs.
 
-## 22. GraphQL và query languages: body nhỏ, execution tree lớn
+## 22. GraphQL and query languages: small body, large execution tree
 
-Một GraphQL request text có thể ngắn nhưng gây rất nhiều database queries vì **nested relationships, aliases, field fan-out, pagination và recursive resolver calls**. Nếu chỉ giới hạn 64 KiB HTTP body, application vẫn có thể bị **query complexity DoS**.
+A GraphQL request text can be short yet trigger huge numbers of database queries via **nested relationships, aliases, field fan-out, pagination, and recursive resolver calls**. With only a 64 KiB HTTP body cap, the application remains vulnerable to **query complexity DoS**.
 
-### Các giới hạn cần thiết
+### Necessary limits
 
-- **Maximum query depth** của selections.
-- **Total fields/selections**, aliases và fragments, kể cả fragment expansion.
-- **Complexity score** theo cost của resolvers và cardinality dự kiến.
+- **Maximum query depth** of selections.
+- **Total fields/selections**, aliases, and fragments, including fragment expansion.
+- **Complexity score** based on resolver cost and expected cardinality.
 - **Per-connection/per-request resolver concurrency**.
-- **Pagination caps** tại tất cả nested collection fields.
-- **Batching limits** nếu API nhận nhiều operations trong một request.
-- **Execution deadline**, timeout và downstream query budgets.
-- **Field-level authorization** để một query ngắn không truy cập tài nguyên ngoài quyền.
+- **Pagination caps** on all nested collection fields.
+- **Batching limits** if the API accepts multiple operations per request.
+- **Execution deadline**, timeouts, and downstream query budgets.
+- **Field-level authorization** so a short query cannot access unauthorized resources.
 
-### Không đánh đồng depth với cost
+### Do not equate depth with cost
 
-Một query độ sâu 2 có thể trả hàng triệu records nếu không có page caps; một query sâu 6 có thể rẻ nếu các fields là scalar đã biết. Complexity model nên phản ánh **business cardinality và chi phí resolver**, đồng thời có hard guards cho depth/nodes.
+A depth-2 query can return millions of records if pagination caps are missing; a depth-6 query can be cheap if fields are known scalars. The complexity model should reflect **business cardinality and resolver cost**, alongside hard guards for depth/nodes.
 
 ### Persisted queries
 
-Cho phép client chọn giữa **persisted, reviewed query IDs** giúp giới hạn grammar/cost hơn là nhận mọi query arbitrary. Nhưng biến `variables` vẫn cần **schema, lengths, array sizes và authorization**. Một persisted query có thể bị lạm dụng bằng giá trị `first` quá lớn nếu không được giới hạn.
+Allowing clients to choose from **persisted, reviewed query IDs** constrains grammar/cost better than accepting arbitrary queries. However, `variables` still require **schema, lengths, array sizes, and authorization**. A persisted query can still be abused with a huge `first` value if left unbounded.
 
-## 23. LLM và RAG: tokens, retrieval chunks và tool-loop budgets
+## 23. LLM and RAG: tokens, retrieval chunks, and tool-loop budgets
 
-Trong một agent LLM, **kích thước bytes** không đồng nhất với **số tokens** hoặc chi phí compute. Tokenization phụ thuộc model/version, ngôn ngữ, markup, code và dữ liệu đa phương thức. Một prompt nhỏ về bytes cũng có thể gây **tool loops** hoặc truy hồi nhiều tài liệu.
+In an LLM agent, **byte size** does not equal **token count** or compute cost. Tokenization depends on model/version, language, markup, code, and multimodal inputs. A byte-small prompt can still trigger **tool loops** or retrieve massive documents.
 
-### Những ngân sách cần theo dõi
+### Budgets to track
 
-| Nguồn chi phí | Giới hạn gợi ý |
+| Cost source | Suggested limits |
 | --- | --- |
-| User message | Bytes/characters và token count thực tế |
-| Retrieved context | Số chunks, tổng tokens, bytes trên mỗi chunk |
-| Conversation history | Maximum turns/tokens và truncation policy |
-| Tool result | Max bytes/tokens và số tool results đưa lại model |
+| User message | Bytes/characters and actual token count |
+| Retrieved context | Chunk count, total tokens, bytes per chunk |
+| Conversation history | Maximum turns/tokens and truncation policy |
+| Tool result | Max bytes/tokens and number of tool results fed back to model |
 | Agent calls | Max model steps/iterations per request |
-| Tool calls | Max count và loại tool theo authorization |
+| Tool calls | Max count and allowed tool types per authorization |
 | Output generation | Max output tokens, wall-clock time, response bytes |
 | Cost | Per-user/tenant/job token/currency budget |
-| Memory writes | Size, count, TTL và scope của memory records |
-| Multimodal | Image/audio/video processing limits theo provider/runtime |
+| Memory writes | Size, count, TTL, and scope of memory records |
+| Multimodal | Image/audio/video processing limits per provider/runtime |
 
-### Token limit không chống prompt injection
+### Token limits do not stop prompt injection
 
-Một câu chỉ thị giả có thể chỉ dài vài tokens. Việc cắt hết retrieved context có thể giảm chi phí nhưng không thay **trust labeling, source provenance và tool authorization**. Ngược lại, dữ liệu nguồn hợp lệ dài có thể bị cắt giữa chừng, làm model hiểu sai văn bản hoặc trích nguồn thiếu context.
+A forged instruction can be only a few tokens long. Truncating retrieved context can lower cost, but does not replace **trust labeling, source provenance, and tool authorization**. Conversely, truncating legitimate long source documents mid-way can cause the model to misread text or cite missing context.
 
-### Bảo vệ tool broker
+### Protecting the tool broker
 
-Nếu model đề xuất một tool tải 100.000 records, broker phải có **request schema và resource budget độc lập**, không tin lời model “chỉ cần lần này”. Với tool trả response lớn, **giới hạn response bytes trước khi đưa vào model context** và redact secrets theo policy.
+If the model proposes a tool call to fetch 100,000 records, the broker must enforce an **independent request schema and resource budget**, never trusting the model's "just this once." For tools returning large responses, **cap response bytes before feeding into model context** and redact secrets per policy.
 
-### Tokenizer phải là nguồn đếm đúng
+### The tokenizer must be the authoritative counter
 
-Ước lượng token từ `len(text)/4` hoặc count ký tự chỉ phù hợp để dự đoán sơ bộ; **không dùng làm chốt bắt buộc** khi billing/provider input limits cần exact model tokens. Lấy usage từ model/tokenizer tương ứng, đồng thời vẫn có **byte cap tại tool response** và budget cho media.
+Estimating tokens via `len(text)/4` or character counts is only useful for rough pre-estimates; **do not use it as the authoritative gate** when billing or provider limits require exact model tokens. Read usage from the corresponding model/tokenizer while keeping **byte caps on tool responses** and media budgets.
 
-## 24. Queue, webhook và background jobs: kích thước không mất rủi ro khi bất đồng bộ
+## 24. Queues, webhooks, and background jobs: size risks persist asynchronously
 
-Một queue message do service nội bộ gửi có thể chứa dữ liệu bắt nguồn từ user. Nếu worker thấy message trên trusted bus rồi không giới hạn nữa, một input quá lớn có thể gây **DoS ở consumer** dù HTTP ingress đã có limit.
+A queue message sent by an internal service can still contain user-originated data. If a worker assumes messages on an internal bus are trusted and skips limits, an oversized input can cause **consumer DoS** even if HTTP ingress had limits.
 
-### Tách các tầng
+### Separating layers
 
 ```text
 HTTP ingestion (body cap, tenant authorization)
@@ -772,32 +772,32 @@ HTTP ingestion (body cap, tenant authorization)
   → result message (bounded payload or artifact reference)
 ```
 
-### Các sai lầm thường gặp
+### Common mistakes
 
-- Producer gửi toàn bộ file Base64 trong message thay vì artifact reference.
-- Broker giới hạn message bytes nhưng consumer **giải nén/decode** thành dữ liệu lớn.
-- Retry một message sai format mãi mãi làm đầy queue.
-- DLQ lưu raw message có secrets và không có retention.
-- Consumer đọc 10.000 events vào RAM trước khi xử lý từng cái.
-- Job output lớn quay lại queue và nhân đôi dữ liệu qua nhiều hops.
+- Producer embeds an entire Base64-encoded file in the message instead of an artifact reference.
+- Broker caps message bytes, but the consumer **decompresses/decodes** it into huge data.
+- Retrying a malformed message forever fills the queue.
+- DLQ stores raw messages containing secrets with no retention policy.
+- Consumer loads 10,000 events into RAM before processing one by one.
+- Large job output goes back onto the queue and duplicates across hops.
 
-### Chính sách khuyến nghị
+### Recommended policy
 
-1. Message schema có version và known fields.
-2. Bounded serialized bytes, depth, field counts, array sizes.
-3. Consumer re-validates inputs, kể cả từ “internal” producer.
-4. Bounded concurrency và processing deadlines.
-5. Poison messages được route tới DLQ/quarantine theo retry policy, không chạy vô hạn.
-6. Large payloads được lưu **object storage scoped by tenant/job**, queue chỉ chứa ID/capability ngắn hạn.
-7. Không tự coi validation success ở service A là authorization của service B; mỗi boundary giữ quyền riêng.
+1. Versioned message schemas with known fields.
+2. Bounded serialized bytes, depth, field counts, and array sizes.
+3. Consumers re-validate inputs, even from "internal" producers.
+4. Bounded concurrency and processing deadlines.
+5. Poison messages routed to DLQ/quarantine per retry policy, never retried indefinitely.
+6. Large payloads stored in **tenant/job-scoped object storage**, with the queue carrying only an ID/short-lived capability.
+7. Never treat validation success in service A as authorization in service B; each boundary enforces its own rights.
 
-### Queue limits khác product limits
+### Queue limits differ from product limits
 
-Một broker có thể cho phép message tối đa 1 MiB nhưng nghiệp vụ `search-orders` chỉ cần 8 KiB. **Đừng để platform maximum trở thành application default.** Ngược lại, nếu nghiệp vụ gửi event 2 MiB hợp lệ, thiết kế file/object reference thay vì tăng limit của toàn broker.
+A broker may allow up to 1 MiB per message while `search-orders` needs only 8 KiB. **Do not let the platform maximum become the application default.** Conversely, if a workflow legitimately emits 2 MiB events, design file/object references instead of raising the broker limit globally.
 
-## 25. Đồng bộ CDN, reverse proxy, API gateway và application
+## 25. Aligning CDN, reverse proxy, API gateway, and application
 
-Trong production, request thường đi qua nhiều lớp:
+In production, requests traverse multiple layers:
 
 ```text
 Client
@@ -810,73 +810,73 @@ Client
   → downstream worker/DB
 ```
 
-Mỗi lớp có limit riêng: **max body, header bytes, URL length, request timeout, buffer size, streaming strategy, decompression behavior**. Nếu các lớp không thống nhất, user hợp lệ gặp lỗi khó hiểu, hoặc attacker khai thác sự chênh lệch ở chỗ dữ liệu bị decode trước một chốt.
+Each layer has its own limits: **max body, header bytes, URL length, request timeout, buffer size, streaming strategy, decompression behavior**. If layers disagree, legitimate users hit confusing errors, or attackers exploit gaps where data is decoded before a check.
 
-### Nguyên tắc cấu hình
+### Configuration principles
 
-- **Tầng ngoài** có thể reject nhanh dữ liệu rõ ràng quá lớn.
-- **Tầng trong** vẫn phải verify **actual bytes đã nhận**, không tin proxy luôn enforce.
-- Đặt **limit theo route** nếu framework/proxy hỗ trợ; tránh tăng global limit chỉ vì endpoint upload.
-- Ghi rõ mỗi limit áp trên **compressed hay decoded representation**.
-- Với HTTP/2/3, xem thêm concurrent streams, header compression state và flow-control budgets.
-- Khi proxy buffer request, kiểm tra **disk/temp-file quota** và idle/timeouts.
-- Khi proxy decompress, limit decoded output phải nằm ở **tầng thật sự thực hiện giải nén**.
+- **Outer layers** can fast-reject clearly oversized data.
+- **Inner layers** must still verify **actual received bytes** rather than assuming the proxy always enforces.
+- Set **per-route limits** where the framework/proxy supports them; avoid raising global limits just for an upload endpoint.
+- Document whether each limit applies to the **compressed or decoded representation**.
+- For HTTP/2/3, also account for concurrent streams, header compression state, and flow-control budgets.
+- When proxies buffer requests, check **disk/temp-file quotas** and idle/timeouts.
+- When proxies decompress, decoded output limits must live at the **layer actually performing decompression**.
 
-### Ví dụ kiến trúc upload
+### Upload architecture example
 
-**API JSON nhỏ:** gateway body limit hẹp, application JSON size/depth/schema limit.
+**Small JSON API:** tight gateway body limit, application JSON size/depth/schema limits.
 
-**Upload file lớn:** route chuyên biệt tới upload service/object storage với upload/session quota, multipart limits, streaming và background scan; không nâng global limit trên mọi API.
+**Large file upload:** dedicated route to an upload service/object storage with upload/session quotas, multipart limits, streaming, and background scanning; do not raise global limits across all APIs.
 
-### Không xem WAF là phòng tuyến duy nhất
+### Do not treat a WAF as the only line of defense
 
-WAF có thể từ chối request quá dài hoặc signature đáng ngờ, nhưng **không thể biết mọi semantic budget**, ví dụ một GraphQL resolver fan-out hoặc regex query. Application/worker phải tự bảo vệ **chi phí xử lý**.
+A WAF can reject oversized requests or suspicious signatures, but **cannot know every semantic budget**, such as a GraphQL resolver fan-out or regex query. Applications and workers must protect their own **processing cost**.
 
-## 26. Rate limiting, concurrency và sự khuếch đại tài nguyên
+## 26. Rate limiting, concurrency, and resource amplification
 
-Một attacker có thể gửi **nhiều requests nhỏ** hợp lệ để chiếm worker pool. Do đó limit mỗi request cần kết hợp:
+An attacker can send **many valid small requests** to occupy the worker pool. Therefore per-request limits must combine with:
 
-| Quota | Bảo vệ điều gì |
+| Quota | What it protects |
 | --- | --- |
-| Requests/second theo principal/IP context | Tránh volume spikes |
-| Concurrent requests/jobs theo tenant | Giảm áp lực worker pool |
-| Active streaming uploads | Ngăn giữ connection lâu |
-| Queue depth và job throughput | Giữ backpressure trên async pipeline |
-| DB connections/queries | Giữ năng lực của storage |
-| Bytes/sec và cumulative transfer quota | Giới hạn network/disk |
-| CPU-time/compute budgets | Chặn xử lý đắt dù input nhỏ |
-| Output bytes/tokens | Chặn phản hồi/LLM cost lớn |
+| Requests/second per principal/IP context | Prevents volume spikes |
+| Concurrent requests/jobs per tenant | Reduces worker pool pressure |
+| Active streaming uploads | Prevents holding connections open long-term |
+| Queue depth and job throughput | Maintains backpressure on async pipelines |
+| DB connections/queries | Preserves storage capacity |
+| Bytes/sec and cumulative transfer quota | Limits network/disk usage |
+| CPU-time/compute budgets | Stops expensive processing even on small inputs |
+| Output bytes/tokens | Bounds large responses/LLM cost |
 
-### Không dùng IP làm identity duy nhất
+### Do not use IP as the sole identity
 
-NAT/proxies có thể khiến nhiều user chia IP; attacker phân tán traffic qua nhiều IP. Kết hợp **authenticated principal/tenant, API key, route, IP reputation và risk context** theo tính chất sản phẩm; kiểm soát false positives và không trừng phạt shared networks một cách mù quáng.
+NAT/proxies cause many users to share an IP; attackers distribute traffic across many IPs. Combine **authenticated principal/tenant, API key, route, IP reputation, and risk context** as appropriate to the product; monitor false positives and avoid blindly penalizing shared networks.
 
-### Phép nhân khuếch đại
+### Amplification ratio
 
-Một request 2 KiB có thể tạo 500 database reads và 20 MiB response. Có thể mô tả **amplification ratio**:
+A 2 KiB request can trigger 500 database reads and a 20 MiB response. You can express an **amplification ratio**:
 
 \[
-A = \frac{\text{downstream bytes hoặc work units}}{\max(1,\text{input bytes})}.
+A = \frac{\text{downstream bytes or work units}}{\max(1,\text{input bytes})}.
 \]
 
-Không dùng ratio duy nhất làm tiêu chuẩn; một request nhỏ hợp lệ có thể trả một báo cáo lớn. Cần **absolute budgets** theo operation và business semantics.
+Do not rely on a ratio alone as the standard; a small legitimate request may return a large report. You need **absolute budgets** per operation and business semantics.
 
-## 27. Deadlines, cancellation và fail-safe cleanup
+## 27. Deadlines, cancellation, and fail-safe cleanup
 
-Một input đúng limit vẫn có thể giữ tài nguyên lâu do parser, network, DB lock, downstream tool hoặc client đọc response quá chậm.
+An input within size limits can still tie up resources via parsers, networks, DB locks, downstream tools, or slow-reading clients.
 
-### Các deadline khác nhau
+### Distinct deadlines
 
-1. **Header read timeout:** client không được gửi headers vô hạn chậm.
-2. **Body read/idle timeout:** không để upload chậm chiếm connection mãi.
-3. **Total request deadline:** toàn bộ handler có upper bound phù hợp.
-4. **Downstream DB/tool timeout:** ngăn work tiếp diễn sau khi client đã timeout.
-5. **Job execution deadline:** chặn unbounded CPU/memory của background workers.
-6. **Response write deadline:** tránh chờ client không đọc kết quả.
+1. **Header read timeout:** clients cannot drip headers indefinitely slowly.
+2. **Body read/idle timeout:** prevents slow uploads from holding connections forever.
+3. **Total request deadline:** gives the entire handler a bounded upper limit.
+4. **Downstream DB/tool timeout:** prevents work from continuing after the client times out.
+5. **Job execution deadline:** bounds CPU/memory consumption of background workers.
+6. **Response write deadline:** avoids waiting forever on clients not reading results.
 
 ### Propagate cancellation
 
-Khi request bị chặn vì quá lớn hoặc hết hạn:
+When a request is blocked for being too large or timing out:
 
 ```text
 reject request
@@ -887,15 +887,15 @@ reject request
   → mark job FAILED_LIMIT and emit structured event
 ```
 
-**Timeout không tự rollback mọi side effect.** Một email có thể đã gửi trước khi worker timeout; một DB write có thể đã commit. Cần **transaction boundaries, idempotency, output quarantine và reconciliation** phù hợp với operation.
+**Timeouts do not automatically roll back all side effects.** An email may already have been sent before a worker times out; a DB write may have committed. Design **transaction boundaries, idempotency, output quarantine, and reconciliation** suited to the operation.
 
-### Fail closed không có nghĩa gây DoS cho chính mình
+### Fail closed without self-DoS
 
-Khi phát hiện vượt limit, đừng cố đọc thêm hàng gigabyte để “xác minh” hoặc log toàn bộ payload. Trả lỗi **ngắn gọn**, giải phóng tài nguyên và áp connection handling theo framework. Không cho error handler tiếp tục gọi downstream parse hoặc raw fallback.
+When an over-limit condition is detected, do not read gigabytes more just to "verify" or log the entire payload. Return a **concise** error, release resources, and handle connections per framework semantics. Do not let error handlers invoke downstream parsers or raw fallbacks.
 
-## 28. Go `net/http`: `MaxBytesReader` trước JSON decoder
+## 28. Go `net/http`: `MaxBytesReader` before JSON decoding
 
-Go cung cấp `http.MaxBytesReader` để **giới hạn bytes có thể đọc từ request body**. Ví dụ sau đặt limit trước khi `json.Decoder` đọc, từ chối request content encoding không được hỗ trợ, kiểm tra JSON chỉ có một value và đặt size limit cho từng field.
+Go provides `http.MaxBytesReader` to **cap bytes readable from a request body**. The following example enforces the limit before `json.Decoder` reads, rejects unsupported content encodings, checks that the JSON has only one value, and caps individual fields.
 
 ```go
 package main
@@ -947,7 +947,7 @@ func searchHandler(w http.ResponseWriter, r *http.Request) {
         return
     }
 
-    // Đảm bảo chỉ có một JSON top-level value.
+    // Ensure there is only one JSON top-level value.
     var trailing any
     if err := dec.Decode(&trailing); err != io.EOF {
         var maxErr *http.MaxBytesError
@@ -966,25 +966,25 @@ func searchHandler(w http.ResponseWriter, r *http.Request) {
         return
     }
 
-    // Phần tiếp theo: enum/domain validation, principal authz,
-    // parameterized DB query và result-size limit.
+    // Next steps: enum/domain validation, principal authz,
+    // parameterized DB query, and result-size limit.
     w.WriteHeader(http.StatusNoContent)
 }
 ```
 
-**Cảnh báo về snippet:** Đây là ví dụ **giới hạn body size**, chưa phải endpoint hoàn chỉnh: cần Content-Type validation, kiểm tra UTF-8 invalid sequences theo contract, max length/tập giá trị của mỗi filter và JSON duplicate-key policy. Go `encoding/json` không mặc định reject mọi duplicate keys; cần parser/validation khác nếu contract yêu cầu. `utf8.RuneCountInString` đếm code points, không phải grapheme clusters.
+**Snippet caveats:** This is a **body-size limit** example, not a complete endpoint: it still needs Content-Type validation, contract-defined invalid UTF-8 sequence checks, max length/allowed values for each filter, and a JSON duplicate-key policy. Go `encoding/json` does not reject all duplicate keys by default; use another parser/validator if required by contract. `utf8.RuneCountInString` counts code points, not grapheme clusters.
 
-### Vì sao vẫn cần giới hạn tại proxy?
+### Why proxy limits are still needed
 
-`MaxBytesReader` chỉ có hiệu lực khi handler **được gọi**. Headers/URI và buffering ở ingress có thể được xử lý **trước handler**; cần cấu hình HTTP server và reverse proxy riêng cho header/read/idle/time budgets.
+`MaxBytesReader` takes effect only when the handler **is invoked**. Headers/URIs and ingress buffering may be processed **before the handler**; configure the HTTP server and reverse proxy separately for header/read/idle/time budgets.
 
 ### Response handling
 
-Khi request quá lớn, HTTP stack/runtime có thể đóng kết nối sau lỗi; không giả định connection giữ được để phục vụ request tiếp theo. Kiểm thử với Content-Length và request streaming thực, không chỉ test `bytes.NewReader` với nội dung nhỏ.
+When a request is too large, the HTTP stack/runtime may close the connection after the error; do not assume the connection stays reusable for subsequent requests. Test with both `Content-Length` and real streaming requests, not only `bytes.NewReader` with tiny payloads.
 
-## 29. Node.js/Express: JSON body limit và strict semantic schema
+## 29. Node.js/Express: JSON body limit and strict semantic schema
 
-Express có body parsing middleware với `limit`. Trong mẫu sau, endpoint **không chấp nhận compressed request body** ở tầng parser, và schema validation diễn ra sau khi body đã được middleware giới hạn.
+Express provides body-parsing middleware with a `limit` option. In the following pattern, the endpoint **rejects compressed request bodies** at the parser layer, and schema validation runs after middleware has bounded the body.
 
 ```js
 import express from "express";
@@ -1026,8 +1026,8 @@ app.post(
       return res.status(400).json({ code: "INVALID_FILTER" });
     }
 
-    // Không chạy query trước khi validate + authz.
-    // Repo layer phải dùng bind parameters, tenant scope và query timeout.
+    // Do not run queries before validation + authz.
+    // Repo layer must use bind parameters, tenant scope, and query timeout.
     return res.status(200).json({ items: [], nextCursor: null });
   },
 );
@@ -1046,24 +1046,24 @@ app.use((err, req, res, next) => {
 });
 ```
 
-### Điều gì được bảo vệ?
+### What is protected?
 
-Middleware giới hạn JSON body trước khi tạo `req.body`; semantic schema giới hạn string/array/pageSize và **unknown fields**. Nhưng:
+The middleware caps the JSON body before constructing `req.body`; the semantic schema caps strings/arrays/pageSize and **unknown fields**. However:
 
-- `"64kb"` cần xác minh semantics bytes theo **body-parser/Express version**.
-- `[...body.q].length` đếm Unicode code points, không phải UTF-8 bytes; body limit xử lý một budget khác.
-- Express JSON decoder mặc định không chắc reject duplicate keys: nếu business yêu cầu, dùng validation/parser phù hợp.
-- `limit` của route không thay header/URL/connection budgets ở Node HTTP server/proxy.
-- `inflate: false` chỉ giới hạn content encoding **theo middleware**; proxy bên ngoài có thể đã decompressed.
-- Thêm authentication, authorization, retry/timeout, rate limits và response quotas cho service thật.
+- Verify `"64kb"` byte semantics for your exact **body-parser/Express version**.
+- `[...body.q].length` counts Unicode code points, not UTF-8 bytes; the body limit covers the byte budget.
+- Express's default JSON decoder does not reject duplicate keys; use an appropriate validator/parser if required by contract.
+- A route-level `limit` does not replace header/URL/connection budgets at the Node HTTP server or proxy.
+- `inflate: false` restricts content encoding **at the middleware**; an outer proxy may have already decompressed it.
+- Add authentication, authorization, retry/timeouts, rate limits, and response quotas for a real service.
 
-### Vì sao không dùng global `express.json({limit:"100mb"})`?
+### Why not use a global `express.json({limit:"100mb"})`?
 
-Một endpoint import lớn không nên nới body cap của **mọi endpoint login/search/webhook**. Đặt route-specific policy và dùng **streaming upload service** nếu cần file lớn hợp lệ.
+One large import endpoint should not loosen body caps for **every login, search, or webhook endpoint**. Apply route-specific policies and use a **streaming upload service** when large files are legitimately required.
 
-## 30. Python: streaming helper với ngân sách bytes
+## 30. Python: streaming helper with a byte budget
 
-Ví dụ sau tách **logic đếm bytes** khỏi web framework để dễ kiểm thử. Hàm nhận `AsyncIterable[bytes]` và chỉ yield chunk sau khi xác minh budget.
+The following example separates **byte-counting logic** from any web framework for easier testing. The function takes an `AsyncIterable[bytes]` and yields chunks only after verifying the budget.
 
 ```python
 from collections.abc import AsyncIterable, AsyncIterator
@@ -1084,7 +1084,7 @@ async def bounded_chunks(
         if not isinstance(chunk, bytes):
             raise TypeError("EXPECTED_BYTES")
 
-        # So sánh trước khi giữ chunk/cộng tổng.
+        # Compare before retaining the chunk or adding to total.
         if len(chunk) > max_bytes - total:
             raise InputTooLarge("BODY_TOO_LARGE")
 
@@ -1102,13 +1102,13 @@ async def collect_bounded(
     return b"".join(chunks)
 ```
 
-### Hạn chế và tích hợp thật
+### Limitations and real integration
 
-`collect_bounded` vẫn **buffer toàn bộ dữ liệu được phép**, nên chỉ dùng với limits nhỏ; đối với uploads, stream vào file/storage có quota và dừng khi vượt. Upstream streaming API có thể cung cấp một chunk rất lớn; helper không ngăn cấp phát upstream trước khi yield. Cần **server-level max body, chunk/flow control, request deadlines và max concurrency**.
+`collect_bounded` still **buffers all allowed data**, so use it only for small limits; for uploads, stream to quota-bounded file/storage and stop when exceeded. An upstream streaming API may supply a very large chunk; this helper does not prevent upstream allocation prior to yielding. You still need **server-level max body, chunk/flow control, request deadlines, and max concurrency**.
 
-Nếu framework đã tự parse JSON/form trước khi handler nhận `stream`, việc gọi helper **sau bước đó đã quá muộn**. Đặt limit ở **HTTP adapter/middleware phù hợp** với thứ tự receive/body parsing thực tế.
+If the framework already parses JSON/forms before the handler receives `stream`, calling this helper **after that step is too late**. Place the limit in the **HTTP adapter/middleware appropriate** to the actual receive/body-parsing order.
 
-### Bounded JSON parse sau ingress
+### Bounded JSON parse after ingress
 
 ```python
 import json
@@ -1139,16 +1139,16 @@ def parse_small_search_json(body: bytes) -> dict:
     return value
 ```
 
-**Lưu ý quan trọng:** `json.loads` đã tạo object graph trước khi kiểm semantic limits; input bytes cap giúp chặn bodies quá lớn nhưng **không thay parse-time depth/token limits** cho parser chịu tấn công. Python JSON default có thể chấp nhận duplicate keys, và `NaN`/`Infinity` theo cấu hình mặc định; production contract có thể cần custom hooks để reject. Ví dụ này dành cho request nhỏ, không tự động an toàn cho arbitrary nested JSON.
+**Important note:** `json.loads` already builds the object graph before semantic limits are checked; an input byte cap blocks oversized bodies, but **does not replace parse-time depth/token limits** for parsers under attack. Python's default JSON parser accepts duplicate keys as well as `NaN`/`Infinity` by default; production contracts may need custom hooks to reject them. This example is for small requests and is not automatically safe for arbitrary nested JSON.
 
-## 31. Java/Spring: multipart, JSON và validation ở những tầng khác nhau
+## 31. Java/Spring: multipart, JSON, and validation at different layers
 
-Trong Spring Boot MVC, những properties như `spring.servlet.multipart.max-file-size` và `spring.servlet.multipart.max-request-size` dùng cho **multipart uploads trong Servlet stack**, không đồng nghĩa mọi JSON request đều được giới hạn cùng mức.
+In Spring Boot MVC, properties like `spring.servlet.multipart.max-file-size` and `spring.servlet.multipart.max-request-size` apply to **multipart uploads in the Servlet stack**, not automatically capping every JSON request at the same level.
 
 ### Application configuration
 
 ```yaml
-# Spring Boot Servlet MVC — ví dụ, xác minh trên phiên bản triển khai.
+# Spring Boot Servlet MVC — example; verify on deployed version.
 spring:
   servlet:
     multipart:
@@ -1156,9 +1156,9 @@ spring:
       max-request-size: 8MB
 ```
 
-Nếu dùng **Spring WebFlux**, `spring.codec.max-in-memory-size` có thể giúp hạn chế dữ liệu **được buffer bởi codecs**, nhưng **không phải một total HTTP request body limit universal**. Nếu dùng embedded Tomcat/Jetty/Undertow hoặc chạy sau proxy, cần cấu hình **connector/server/proxy limits** theo thực tế.
+If using **Spring WebFlux**, `spring.codec.max-in-memory-size` can help limit data **buffered by codecs**, but **is not a universal total HTTP request body limit**. When using embedded Tomcat/Jetty/Undertow or running behind a proxy, configure **connector/server/proxy limits** as appropriate.
 
-### Jakarta Bean Validation cho semantic budgets
+### Jakarta Bean Validation for semantic budgets
 
 ```java
 import jakarta.validation.Valid;
@@ -1180,27 +1180,27 @@ public record SearchRequest(
 class SearchController {
     @PostMapping("/api/orders/search")
     public ResponseEntity<?> search(@Valid @RequestBody SearchRequest request) {
-        // Kiểm tra principal/tenant, bind SQL và DB timeout ở service/repository.
+        // Check principal/tenant, bind SQL, and apply DB timeout in service/repository.
         return ResponseEntity.ok(java.util.Map.of("items", java.util.List.of()));
     }
 }
 ```
 
-**Chú ý:** Snippet bỏ imports annotation của Spring để tập trung vào contract; cần thêm `org.springframework.web.bind.annotation.*`, `ResponseEntity` và framework validation starter trong project. Jakarta `@Size` trên Java `String` đếm độ dài theo Java/UTF-16 units, **không tương đương UTF-8 bytes hoặc grapheme clusters**. Nếu business contract cần code points/bytes, viết validator tương ứng.
+**Note:** This snippet omits Spring annotation imports to focus on the contract; add `org.springframework.web.bind.annotation.*`, `ResponseEntity`, and the framework validation starter in your project. Jakarta `@Size` on a Java `String` counts length in Java/UTF-16 units, **not UTF-8 bytes or grapheme clusters**. If the business contract requires code points or bytes, write a corresponding validator.
 
-### Tránh limit ở service sau `@RequestBody`
+### Avoid enforcing limits only inside the service after `@RequestBody`
 
-Khi method nhận DTO, framework đã parse body **trước khi method chạy**. Việc check `request.q().length()` trong controller không giảm hoàn toàn **parser-time resource cost**; cần request body size enforcement ở server/filter đúng thứ tự và decoder limits.
+By the time the method receives the DTO, the framework has already parsed the body. Checking `request.q().length()` in the controller does not eliminate **parser-time resource cost**; enforce request body size at the server/filter in the right order alongside decoder limits.
 
 ### Error handling
 
-Map lỗi multipart quá lớn, JSON validation và server limits thành response có **status/code rõ nhưng không lộ stack trace hoặc raw body**. Test behavior trên actual proxy/container, vì cùng một request có thể bị reject ở tầng khác trước Spring.
+Map oversized multipart, JSON validation, and server limit errors to responses with **clear status/codes without exposing stack traces or raw bodies**. Test behavior against the actual proxy/container, because the same request may be rejected at an earlier layer before Spring.
 
-## 32. ASP.NET Core/Kestrel: request body và multipart limits
+## 32. ASP.NET Core/Kestrel: request body and multipart limits
 
-Với ASP.NET Core, **Kestrel** có `MaxRequestBodySize`; form parsing còn có `FormOptions` với limits riêng.
+In ASP.NET Core, **Kestrel** exposes `MaxRequestBodySize`; form parsing also has `FormOptions` with separate limits.
 
-### Ví dụ minimal app
+### Minimal app example
 
 ```csharp
 using Microsoft.AspNetCore.Http.Features;
@@ -1209,7 +1209,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.WebHost.ConfigureKestrel(options =>
 {
-    // 64 KiB — áp toàn bộ request bodies do Kestrel quản lý.
+    // 64 KiB — applies to request bodies managed by Kestrel.
     options.Limits.MaxRequestBodySize = 64 * 1024;
 });
 
@@ -1231,7 +1231,7 @@ app.MapPost("/api/orders/search", (SearchRequest request) =>
     {
         return Results.BadRequest(new { code = "INVALID_LIMIT" });
     }
-    // Dùng ORM binding, tenant authz, DB budget.
+    // Use ORM binding, tenant authz, and DB budget.
     return Results.Ok(new { items = Array.Empty<object>() });
 });
 
@@ -1240,22 +1240,22 @@ app.Run();
 public record SearchRequest(string? Q, string[]? Filters, int PageSize);
 ```
 
-### Limit này chưa giải quyết tất cả
+### What these limits do not cover
 
-- Body cap `64 KiB` của Kestrel trong ví dụ là **cấp server**; endpoint upload riêng cần cấu hình riêng thay vì nới global mà không kiểm soát.
-- `FormOptions` chỉ liên quan **form/multipart parsing**; không phải JSON structural-depth budget.
-- `Request.Q.Length` đếm **UTF-16 code units**; nếu contract yêu cầu Unicode scalar values phải chọn API đếm khác.
-- Khi chạy sau IIS, nginx, YARP, ingress hoặc hosting environment khác, **lớp trước có limit riêng** và có thể xử lý/buffer data trước Kestrel.
-- Một request HTTP/2/3 cũng cần connection/stream/header budgets, timeouts và max concurrency.
-- Authentication, authorization và query semantics chưa được trình bày trong snippet.
+- Kestrel's `64 KiB` body cap in this example is **server-wide**; dedicated upload endpoints need per-endpoint configuration instead of loosening the global limit indiscriminately.
+- `FormOptions` applies only to **form/multipart parsing**; it is not a JSON structural-depth budget.
+- `Request.Q.Length` counts **UTF-16 code units**; if the contract specifies Unicode scalar values, use a different counting API.
+- When running behind IIS, nginx, YARP, ingress, or another hosting environment, **upstream layers have their own limits** and may process/buffer data before Kestrel.
+- HTTP/2/3 requests also need connection/stream/header budgets, timeouts, and max concurrency.
+- Authentication, authorization, and query semantics are not shown in this snippet.
 
-### File upload lớn hợp lệ
+### Large legitimate file uploads
 
-Đừng giữ `64 KiB` rồi tăng lên 1 GiB cho mọi API. Thiết kế route upload riêng với **request streaming, file/part quotas, temp storage, content scanning, object authorization và job processing**.
+Do not raise `64 KiB` to 1 GiB across all APIs. Design a dedicated upload route with **request streaming, file/part quotas, temp storage, content scanning, object authorization, and job processing**.
 
-## 33. Streaming upload có quota: thiết kế trước khi chọn library
+## 33. Quota-enforced streaming uploads: design before choosing a library
 
-Một thiết kế tốt cho file lớn là **gán upload session** cho authenticated user/tenant, chặn input vượt quota ngay khi stream và chỉ publish sau validation.
+A sound design for large files **assigns an upload session** to an authenticated user/tenant, stops over-quota input while streaming, and publishes only after validation.
 
 ```mermaid
 flowchart LR
@@ -1269,34 +1269,34 @@ flowchart LR
     G --> H["Publish authorized artifact ID"]
 ```
 
-### Server-assigned IDs và paths
+### Server-assigned IDs and paths
 
-Client có thể gửi `filename` để hiển thị, nhưng **không được tự chọn host absolute path hoặc storage key của tenant khác**. Server tạo opaque upload session ID và quarantine key. Bảo đảm upload ownership, expiry, idempotency và authorization ở bước finalization.
+The client may send a `filename` for display, but **must never choose a host absolute path or another tenant's storage key**. The server generates an opaque upload session ID and quarantine key. Enforce upload ownership, expiry, idempotency, and authorization at finalization.
 
-### Resume/multipart uploads
+### Resumable/multipart uploads
 
-Nếu hỗ trợ resumable upload:
+If supporting resumable uploads:
 
-1. Mỗi chunk có size limit và offset/range validation.
-2. **Cumulative received bytes** không được vượt session quota.
-3. Overlaps, duplicate chunks và out-of-order behavior có policy.
-4. Completion xác minh aggregate length/checksum/parts.
-5. Dữ liệu chưa hoàn tất có retention và garbage collection.
-6. Temporary storage quota áp theo tenant và toàn cluster.
+1. Each chunk has a size limit and offset/range validation.
+2. **Cumulative received bytes** must not exceed the session quota.
+3. Overlaps, duplicate chunks, and out-of-order behavior must follow an explicit policy.
+4. Completion verifies aggregate length, checksum, and parts.
+5. Incomplete data has retention limits and garbage collection.
+6. Temporary storage quotas apply per tenant and cluster-wide.
 
-### Không tin file size do client công bố
+### Do not trust client-declared file sizes
 
-`Content-Length` hoặc `expectedSize` có thể giúp reserve quota/từ chối sớm, nhưng **actual received bytes** phải được đếm và kiểm tra. Một user có thể không gửi đủ bytes hoặc gửi quá nhiều; cả hai là trạng thái cần xử lý.
+`Content-Length` or `expectedSize` can help reserve quota or reject early, but **actual received bytes** must be counted and verified. A user may send fewer bytes than declared or exceed the declared size; both states must be handled.
 
-### Concurrency trên upload
+### Upload concurrency
 
-Một file 20 MiB có thể hợp lệ; 1.000 uploads song song vẫn làm cạn network/disk/inodes. Giới hạn **active sessions per principal/tenant**, byte throughput và storage reservation, không chỉ max file bytes.
+A 20 MiB file may be valid; 1,000 concurrent uploads will still exhaust network, disk, or inodes. Limit **active sessions per principal/tenant**, byte throughput, and storage reservations, not just max file bytes.
 
-## 34. Logging, error response và privacy khi từ chối quá lớn
+## 34. Logging, error responses, and privacy on oversized rejections
 
-Một ứng dụng chống DoS thất bại nếu mỗi lần reject request lại **log toàn bộ body bị từ chối** hoặc tạo một exception stack dài kèm hàng megabyte user input.
+DoS protection fails if every rejected request **logs the entire rejected body** or builds a giant stack trace containing megabytes of user input.
 
-### Event schema đề xuất
+### Recommended event schema
 
 ```json
 {
@@ -1314,149 +1314,149 @@ Một ứng dụng chống DoS thất bại nếu mỗi lần reject request l�
 }
 ```
 
-Đây là **fixture**, không phải log thật. `observedBytesAtRejection` có thể chỉ là **lower bound** khi dừng đọc ở byte đầu vượt limit; không diễn giải nó thành full body length nếu không có evidence.
+This is a **fixture**, not a real log. `observedBytesAtRejection` may only be a **lower bound** if reading stopped at the first byte past the limit; do not interpret it as full body length without evidence.
 
-### Không log
+### Do not log
 
-- Raw request body, uploaded files hoặc unbounded first/last N bytes.
-- Authorization headers/cookies, tokens, client secrets.
-- Full query strings nếu chứa PII hoặc credentials.
-- Stack traces/public errors chứa server paths, parser internals, connection strings.
-- Metric labels có user-supplied paths/IDs hoặc raw payload fragments.
+- Raw request bodies, uploaded files, or unbounded first/last N bytes.
+- Authorization headers/cookies, tokens, or client secrets.
+- Full query strings if they contain PII or credentials.
+- Stack traces or public errors containing server paths, parser internals, or connection strings.
+- Metric labels containing user-supplied paths/IDs or raw payload fragments.
 
-### Public response có ích
+### Helpful public response
 
 ```json
 {
   "code": "BODY_TOO_LARGE",
-  "message": "Nội dung yêu cầu vượt giới hạn cho thao tác này.",
+  "message": "Request content exceeds the limit for this operation.",
   "maxBytes": 65536
 }
 ```
 
-Nếu public limits có thể công khai, có thể trả `maxBytes` giúp client tự điều chỉnh; không trả thông tin server internals. Với một số endpoint nhạy cảm, chỉ cần code lỗi nhất quán.
+If limits are public, returning `maxBytes` helps clients adjust; never return server internals. For sensitive endpoints, a consistent error code alone may suffice.
 
-### Tránh tạo response quá lớn
+### Avoid oversized error responses
 
-Đừng liệt kê hàng nghìn validation errors cho một JSON có nhiều trường. Giới hạn **số errors**, error text length và response bytes. Sau một lỗi nghiêm trọng, ngừng business execution và cleanup storage/transaction.
+Do not enumerate thousands of validation errors for a multi-field JSON payload. Cap **error count**, error text length, and response bytes. After a fatal limit error, stop business execution and clean up storage/transactions.
 
-## 35. Chọn giới hạn từ dữ liệu hợp lệ và rollout an toàn
+## 35. Selecting limits from legitimate data and safe rollout
 
-Đặt limit quá nhỏ có thể làm hỏng uploads/tìm kiếm của người dùng thật; đặt quá lớn tạo nguy cơ DoS. Phương pháp triển khai:
+Setting limits too low breaks legitimate user uploads/searches; setting them too high creates DoS exposure. Rollout methodology:
 
-1. Phân nhóm endpoint và client/workflow.
-2. Đo distribution của **encoded bytes, decoded bytes, field counts, depth, arrays, processing time, response bytes** với telemetry đã redact.
-3. Xác định use cases hợp lệ có payload lớn, cung cấp **stream/batch jobs** thay vì tăng mọi limit.
-4. Đề xuất ngưỡng và tài liệu hóa **đơn vị, tầng enforce và expected status**.
-5. Chạy **shadow monitoring** hoặc canary trên traffic sample nếu có thể, không ghi raw payload.
-6. Kiểm tra false positives: mobile/network retries, file workflows, multilingual text, legacy clients.
-7. Rollout theo route/tenant cohort, theo dõi 413/4xx và task completion/latency.
-8. Có rollback **có kiểm soát**, không tự vô hiệu hóa limit khi có spike.
-9. Tạo support guidance: tối đa file, pagination, split batch, compress đúng policy.
-10. Định kỳ xem lại theo dependency/framework upgrades và attack patterns.
+1. Group endpoints and clients/workflows.
+2. Measure distributions of **encoded bytes, decoded bytes, field counts, depth, arrays, processing time, and response bytes** using redacted telemetry.
+3. Identify legitimate large-payload use cases and provide **streaming/batch jobs** rather than raising every limit.
+4. Propose thresholds and document **units, enforcement layer, and expected status**.
+5. Run **shadow monitoring** or canary on sampled traffic where feasible, without recording raw payloads.
+6. Check for false positives: mobile/network retries, file workflows, multilingual text, legacy clients.
+7. Roll out by route/tenant cohort, monitoring 413/4xx rates, task completion, and latency.
+8. Keep **controlled rollback** ready—do not automatically disable limits during spikes.
+9. Provide support guidance: file caps, pagination, batch splitting, and compliant compression.
+10. Review periodically alongside dependency/framework upgrades and evolving attack patterns.
 
-### Một giới hạn không phải số bất biến vĩnh viễn
+### A limit is not an immutable constant forever
 
-Với hệ thống cập nhật parser hoặc thêm tính năng mới, max depth/array count có thể cần thay đổi. Mọi thay đổi nên có **owner, policy version, evidence, regression tests và tác động tới resource budget**.
+As systems update parsers or add features, max depth or array counts may need adjustment. Every change should have an **owner, policy version, evidence, regression tests, and resource-budget impact assessment**.
 
-### Hai tác động cần đo song song
+### Two effects to measure together
 
-**Security effect:** memory/CPU/timeout incidents giảm, fewer oversized requests reaching parsers, bounded cost.
+**Security effect:** fewer memory/CPU/timeout incidents, fewer oversized requests reaching parsers, bounded cost.
 
-**Product effect:** tỷ lệ request hợp lệ bị reject, upload success rate, task completion, latency và support tickets. Chỉ khi xem cả hai mới biết limit có phù hợp.
+**Product effect:** legitimate-request rejection rate, upload success rate, task completion, latency, and support tickets. Only by watching both can you tell whether a limit fits.
 
-## 36. Ma trận kiểm thử Input size limit theo từng ranh giới
+## 36. Input size limit test matrix by boundary
 
-Một test tốt có **preconditions rõ, input hợp lệ ở ngưỡng, input vượt ngưỡng, expected error và no unauthorized side effects**. Không chỉ assert request trả 413 rồi bỏ qua trạng thái downstream.
+A good test has **clear preconditions, valid input at threshold, over-threshold input, expected error, and no unauthorized side effects**. Do not merely assert HTTP 413 while ignoring downstream state.
 
 | Boundary | Test scenario | Expected oracle |
 | --- | --- | --- |
-| Request bytes | \(L-1\) bytes | Được xử lý nếu schema hợp lệ |
-| Request bytes | Đúng \(L\) bytes | Theo policy ≤ L, không bị sai off-by-one |
-| Request bytes | \(L+1\) bytes | Reject trước business execution |
-| Request bytes | `Content-Length` > L | Reject sớm nếu metadata hợp lệ |
-| Request bytes | `Content-Length` không có | Stream counter vẫn enforce |
-| Request bytes | HTTP/1.1 chunked, tổng > L | Reject đúng theo actual received bytes |
-| Request bytes | Body stream bị ngắt | Cleanup, không publish partial artifacts |
-| Request bytes | Client gửi chậm | Read/idle deadline được áp |
-| HTTP headers | Tổng header bytes quá lớn | HTTP layer reject |
-| HTTP headers | Quá nhiều header fields/cookies | Header count/size limits |
-| HTTP request target | URL rất dài | URI cap/appropriate error |
-| Query params | Nhiều key/value hoặc repeated keys | Parser/endpoint policy không bỏ sót |
-| Compression | Encoded bytes hợp lệ, decoded > cap | Bounded decompressor reject |
-| Compression | Nested compression không được phép | Reject theo policy |
-| Compression | Ratio cao, output nhỏ | Không false block nếu contract cho phép |
-| Compression | Decompressor timeout | Cleanup không giữ worker |
-| Encoding | Malformed UTF-8 | Reject/handle theo contract |
-| Unicode | Vietnamese combining marks | Đếm đúng unit và normalize nhất quán |
-| Unicode | Emoji UTF-16 surrogate pair | Không nhầm JS length là bytes |
-| Canonicalization | Encoded input dài ra sau decode | Post-decode cap |
-| Canonicalization | Double-encoded field | Không decode lặp ngoài contract |
-| JSON | Deep nested array/object | Parse-time depth budget/reject |
-| JSON | Một array > maxItems | Reject trước expensive business logic |
-| JSON | Rất nhiều fields | Field count/unknown field policy |
-| JSON | Duplicate keys | Policy nhất quán giữa parser và validator |
-| JSON | String token quá dài | String length cap/parse quota |
-| JSON | NaN/Infinity/huge numeric literal | Number grammar và parser resource policy |
-| Multipart | Một file > maxFileBytes | Reject, delete partial temp data |
-| Multipart | Nhiều file nhỏ > maxFiles | Part/file count cap |
-| Multipart | Rất nhiều fields | Field count/metadata budget |
-| Multipart | Filename/header quá dài | Metadata cap, no unsafe file path |
-| Multipart | Tổng bytes > cap nhưng từng part dưới cap | Aggregate budget reject |
-| Multipart | MIME name khác actual content | Format validator rejects/chooses parser safely |
-| Upload | Resume nhiều chunks vượt session quota | Cumulative byte cap |
-| Upload | Duplicate overlapping chunks | Offset/idempotency policy |
-| Upload | Two tenants, mixed artifact IDs | Cross-tenant authorization deny |
-| Archive | Uncompressed bytes vượt cap | Extractor reject during write |
-| Archive | Số entries vượt cap | Bounded extraction |
-| Archive | Nested archive quá sâu | Depth cap |
+| Request bytes | \(L-1\) bytes | Processed if schema is valid |
+| Request bytes | Exact \(L\) bytes | Follows ≤ L policy, no off-by-one bug |
+| Request bytes | \(L+1\) bytes | Rejected before business execution |
+| Request bytes | `Content-Length` > L | Rejected early when metadata is valid |
+| Request bytes | Missing `Content-Length` | Stream counter still enforces limit |
+| Request bytes | HTTP/1.1 chunked, total > L | Rejected based on actual received bytes |
+| Request bytes | Interrupted body stream | Cleaned up, no partial artifacts published |
+| Request bytes | Slow client | Read/idle deadline enforced |
+| HTTP headers | Total header bytes too large | Rejected by HTTP layer |
+| HTTP headers | Too many header fields/cookies | Header count/size limits enforced |
+| HTTP request target | Very long URL | URI cap / appropriate error |
+| Query params | Many keys/values or repeated keys | Parser/endpoint policy covers all |
+| Compression | Valid encoded bytes, decoded > cap | Bounded decompressor rejects |
+| Compression | Disallowed nested compression | Rejected per policy |
+| Compression | High ratio, small output | No false block if allowed by contract |
+| Compression | Decompressor timeout | Cleanup does not hold worker |
+| Encoding | Malformed UTF-8 | Rejected/handled per contract |
+| Unicode | Vietnamese combining marks | Counted in correct unit and normalized consistently |
+| Unicode | Emoji UTF-16 surrogate pair | JS length not confused with bytes |
+| Canonicalization | Encoded input grows after decode | Post-decode cap enforced |
+| Canonicalization | Double-encoded field | Not decoded beyond contract passes |
+| JSON | Deeply nested array/object | Parse-time depth budget/rejection |
+| JSON | Array > maxItems | Rejected before expensive business logic |
+| JSON | Many fields | Field count/unknown-field policy enforced |
+| JSON | Duplicate keys | Consistent policy across parser and validator |
+| JSON | Overly long string token | String length cap / parse quota |
+| JSON | NaN/Infinity/huge numeric literal | Number grammar and parser resource policy |
+| Multipart | Single file > maxFileBytes | Rejected, partial temp data deleted |
+| Multipart | Many tiny files > maxFiles | Part/file count cap enforced |
+| Multipart | Many form fields | Field count/metadata budget enforced |
+| Multipart | Overly long filename/header | Metadata cap, no unsafe file path |
+| Multipart | Total bytes > cap while each part < cap | Aggregate budget rejects |
+| Multipart | MIME name differs from actual content | Format validator rejects or selects parser safely |
+| Upload | Resumable chunks exceed session quota | Cumulative byte cap enforced |
+| Upload | Duplicate overlapping chunks | Offset/idempotency policy enforced |
+| Upload | Two tenants, mixed artifact IDs | Cross-tenant authorization denied |
+| Archive | Uncompressed bytes exceed cap | Extractor rejects during write |
+| Archive | Entry count exceeds cap | Bounded extraction |
+| Archive | Nested archive too deep | Depth cap enforced |
 | Archive | Symlink/traversal-like entry | File isolation and path validation |
-| Archive | Advertised size nhỏ nhưng output lớn | Count actual written bytes |
-| Media | Image width × height quá lớn | Preallocation pixel budget |
-| Media | Nhiều animation frames | Frame count/duration cap |
-| PDF | Nhiều pages hoặc complex resources | Page, time, memory budget |
-| Video/audio | Duration/output vượt cap | Decoder job bounded |
-| Regex | Input dài với pattern phức tạp | Budget timeout, no worker exhaustion |
-| Regex | Short but expensive pattern | Complexity controls beyond bytes |
-| SQL | `IN` list vượt maxIDs | Reject trước query |
-| SQL | Page size lớn | Range cap, DB row/response limits |
-| SQL | Field value chứa SQL-like text | Still bound data, not SQL source |
-| SQL | Query quá chậm dù input nhỏ | DB statement timeout |
+| Archive | Small advertised size, large output | Actual written bytes counted |
+| Media | Image width × height too large | Preallocation pixel budget enforced |
+| Media | Many animation frames | Frame count/duration cap |
+| PDF | Many pages or complex resources | Page, time, memory budgets |
+| Video/audio | Duration/output exceeds cap | Decoder job bounded |
+| Regex | Long input with complex pattern | Timeout budget, no worker exhaustion |
+| Regex | Short but expensive pattern | Complexity controls beyond byte caps |
+| SQL | `IN` list exceeds maxIDs | Rejected before query |
+| SQL | Large page size | Range cap, DB row/response limits |
+| SQL | Field value contains SQL-like text | Still bound data, not SQL source |
+| SQL | Query too slow despite small input | DB statement timeout |
 | NoSQL | Nested operator objects | Strict schema and depth/field limits |
-| GraphQL | Query depth vượt cap | Reject before execution |
-| GraphQL | Alias/fan-out vượt complexity budget | Cost limiter |
-| GraphQL | Persisted query với variables quá lớn | Variables schema + budget |
+| GraphQL | Query depth exceeds cap | Rejected before execution |
+| GraphQL | Alias/fan-out exceeds complexity budget | Cost limiter enforces |
+| GraphQL | Persisted query with oversized variables | Variables schema + budget enforced |
 | LLM | Huge retrieved document | Chunk/token/tool-response caps |
-| LLM | Short prompt dẫn đến many tool calls | Agent iteration/quota policy |
-| LLM | Token count lệch bytes | Model-specific tokenizer usage |
-| Queue | Message nhỏ, decoded object lớn | Consumer decode budget |
-| Queue | Poison message retry loop | Bounded retries/DLQ |
-| Queue | Batch quá nhiều messages | Consumer concurrency/backpressure |
-| Gateway | Proxy rejects before app | No app-side effects |
+| LLM | Short prompt causing many tool calls | Agent iteration/quota policy |
+| LLM | Token count diverges from bytes | Model-specific tokenizer used |
+| Queue | Small message, large decoded object | Consumer decode budget enforced |
+| Queue | Poison message retry loop | Bounded retries / DLQ |
+| Queue | Batch with too many messages | Consumer concurrency/backpressure |
+| Gateway | Proxy rejects before app | Zero app-side effects |
 | Gateway | Proxy/handler limit disagreement | Documented behavior; no bypass |
 | Response | Small query returns large rows/blobs | Row/byte cap on output |
-| Concurrency | N parallel requests individually valid | Per-tenant/job/concurrency quota |
-| Deadline | Client disconnect during DB work | Cancellation or bounded completion |
+| Concurrency | N parallel individually valid requests | Per-tenant/job/concurrency quota |
+| Deadline | Client disconnects during DB work | Cancellation or bounded completion |
 | Timeout | Side effect occurs before timeout | Transaction/idempotency reconciliation |
-| Observability | Oversize content includes fake secret | Logs do not include raw payload |
+| Observability | Oversized content includes fake secret | Logs contain no raw payload |
 | Observability | Error burst | Bounded event emission and metric labels |
-| Policy rollout | Legacy legitimate upload | Correct route-specific workflow |
+| Policy rollout | Legitimate legacy upload | Dedicated route-specific workflow |
 | Policy failure | Limit config unavailable | Defined fail policy, no unlimited fallback |
 
-### Chuẩn bị fixture đúng
+### Preparing accurate fixtures
 
-Để test `L+1` bytes, nên **tạo dữ liệu có độ dài bytes chính xác** ở lớp được kiểm thử. Đừng dùng string đa ngôn ngữ rồi giả định `length === byte length`. Với JSON, whitespace/escaping và UTF-8 encoding cũng làm thay body bytes.
+To test `L+1` bytes, construct **data with the exact byte length** at the layer under test. Do not use a multilingual string and assume `length === byte length`. With JSON, whitespace, escaping, and UTF-8 encoding also alter body bytes.
 
-### Hai test oracle không thể bỏ
+### Two non-negotiable test oracles
 
-1. **Positive baseline:** input hợp lệ dưới limit chạy đúng và trả expected data.
-2. **No side effects:** input bị reject không tạo DB mutation, file upload published, email gửi hoặc background job ngoài ý muốn.
+1. **Positive baseline:** valid input below the limit succeeds and returns expected data.
+2. **No side effects:** rejected input creates no DB mutations, published uploads, sent emails, or unintended background jobs.
 
-Một test chỉ kiểm 413 có thể pass ngay cả khi API tạo job **trước khi** parser nhận ra payload quá lớn.
+A test checking only HTTP 413 can still pass even if the API creates a background job **before** the parser notices the payload is oversized.
 
-## 37. Python/pytest: unit tests cho streaming byte budget
+## 37. Python/pytest: unit tests for streaming byte budgets
 
-Sử dụng helper `bounded_chunks` ở mục 30. Tests dùng **async generators in-memory**, không cần mạng/DB thật.
+Using `bounded_chunks` from section 30. Tests use **in-memory async generators**, requiring no real network or DB.
 
 ```python
 import pytest
@@ -1505,11 +1505,11 @@ async def test_multibyte_utf8_is_counted_as_bytes():
         await collect_bounded(make_chunks([text]), 3)
 ```
 
-### Test thiếu chức năng gì?
+### What does this test not cover?
 
-Helper này chỉ kiểm **bytes đã được nhận**. Nó không kiểm HTTP framing, proxy, decompression, parser depth, temporary files hoặc cancellation. Khi tích hợp framework, tạo **E2E test đi qua HTTP server thật** với `Content-Length`, chunked/streaming và missing-length cases.
+This helper checks only **bytes already received**. It does not test HTTP framing, proxies, decompression, parser depth, temporary files, or cancellation. When integrating into a framework, add **E2E tests through a real HTTP server** covering `Content-Length`, chunked/streaming, and missing-length cases.
 
-### Unit test semantic schema
+### Semantic schema unit tests
 
 ```python
 import json
@@ -1542,11 +1542,11 @@ def test_unknown_fields_are_rejected():
         parse_small_search_json(body)
 ```
 
-Với các tests trên, **không lặp lại logic validator trong test**; import production function. Đừng chỉ assert HTTP code: integration phải quan sát parser, DB/queue và output state.
+In these tests, **do not duplicate validator logic inside the test**; import the production function. Do not assert only HTTP codes: integration tests must observe parser, DB/queue, and output state.
 
-## 38. Go `httptest`: test body limit trước business handler
+## 38. Go `httptest`: testing body limits before the business handler
 
-Sử dụng `searchHandler` ở mục 28, test bằng `net/http/httptest`:
+Using `searchHandler` from section 28, tested with `net/http/httptest`:
 
 ```go
 package main
@@ -1601,21 +1601,21 @@ func TestUnsupportedEncodingIsRejected(t *testing.T) {
 }
 ```
 
-**Ghi chú:** Ở Go, một raw string literal đúng cú pháp dùng **backticks**, ví dụ:
+**Note:** In Go, valid raw string literals use **backticks**, for example:
 
 ```go
 payload := `{"q":"ok","filters":[],"pageSize":25}`
 ```
 
-Tests phía trên minh họa handler trực tiếp; để kiểm tra streaming/chunked behavior, cần **HTTP server thật** và client gửi body theo cách stream. `httptest.NewRequest` với `strings.NewReader` thường biết trước `ContentLength`; một test vượt limit có thể chỉ xác nhận **early Content-Length rejection**. Thêm testcase body không khai độ dài hoặc reader tùy biến ở integration layer.
+The tests above exercise the handler directly; to test streaming/chunked behavior, use a **real HTTP server** with a client streaming the body. `httptest.NewRequest` with `strings.NewReader` usually sets `ContentLength` up front; an over-limit test may only exercise **early Content-Length rejection**. Add test cases with unknown-length bodies or custom readers at the integration layer.
 
-### Test actual side effects
+### Testing actual side effects
 
-Thay phần cuối handler bằng một repository fake ghi nhận số lần gọi. Assert request quá lớn có **0 calls**. Với real service, kiểm tra DB state, queue jobs và file artifacts; HTTP response 413 không đủ làm bằng chứng không có side effect.
+Replace the end of the handler with a fake repository recording call counts. Assert that oversized requests result in **0 calls**. On real services, inspect DB state, queue jobs, and file artifacts; an HTTP 413 response alone does not prove zero side effects.
 
-## 39. Node.js integration tests và monitoring cho giới hạn đầu vào
+## 39. Node.js integration tests and monitoring for input limits
 
-Với Express handler ở mục 29, có thể dùng một HTTP testing client như `supertest` để xác minh middleware đã reject body trước khi trả JSON response. Ví dụ sau giả định `app` được export từ module triển khai và project đã cài testing library.
+For the Express handler in section 29, you can use an HTTP testing client such as `supertest` to verify that middleware rejects the body before returning a JSON response. The example below assumes `app` is exported from the implementation module and the testing library is installed.
 
 ```js
 import assert from "node:assert/strict";
@@ -1657,224 +1657,224 @@ test("too many filter elements are rejected", async () => {
 });
 ```
 
-### Độ tin cậy của test
+### Test reliability
 
-`supertest` trực tiếp kiểm HTTP app handler nhưng có thể **bỏ qua CDN, API gateway, load balancer và hosting network**. CI thêm E2E test tới staging ingress để xác minh actual header/URL/body/connection behavior, và kiểm rằng **không có DB/queue/file side effects** sau khi reject.
+`supertest` tests the HTTP app handler directly, which can **bypass CDN, API gateway, load balancer, and hosting network behavior**. In CI, add E2E tests through staging ingress to verify real header/URL/body/connection behavior and confirm **no DB/queue/file side effects** occur after rejection.
 
-### Metrics nên theo dõi
+### Metrics to track
 
-| Metric | Dùng để làm gì? |
+| Metric | Purpose |
 | --- | --- |
-| `input_limit_rejections_total` theo operation/limitType | Phát hiện vượt quota, rollout issues |
-| `request_body_bytes` histogram | Chọn byte caps theo traffic hợp lệ |
-| `decoded_bytes` histogram | Phát hiện decompression expansion |
-| `parser_depth_rejections_total` | Đánh giá nested JSON/XML/GraphQL |
+| `input_limit_rejections_total` by operation/limitType | Detect quota breaches and rollout issues |
+| `request_body_bytes` histogram | Calibrate byte caps from legitimate traffic |
+| `decoded_bytes` histogram | Detect decompression expansion |
+| `parser_depth_rejections_total` | Assess nested JSON/XML/GraphQL rejections |
 | `multipart_parts_rejected_total` | Form field/file count anomalies |
-| `upload_temp_bytes` và cleanup failures | Quan sát disk/resource leakage |
-| `query_cost_budget_exceeded_total` | Thấy GraphQL/search/DB amplification |
+| `upload_temp_bytes` and cleanup failures | Monitor disk/resource leakage |
+| `query_cost_budget_exceeded_total` | Surface GraphQL/search/DB amplification |
 | `worker_timeout_total`/OOM | Availability risks |
-| `llm_token_budget_exceeded_total` | Chi phí/agent loop protection |
-| `too_large_valid_client_rate` theo cohort | Đo false positives và UX |
+| `llm_token_budget_exceeded_total` | Cost/agent loop protection |
+| `too_large_valid_client_rate` by cohort | Measure false positives and UX impact |
 
-Không đưa **raw URLs, user text, full file names hoặc tenant IDs không được phép** vào metric labels. Ghi chi tiết trong logs có RBAC với pseudonymous correlation IDs, labels dùng **low-cardinality enums**.
+Do not include **raw URLs, user text, full filenames, or unauthorized tenant IDs** in metric labels. Record details in RBAC-protected logs with pseudonymous correlation IDs, using **low-cardinality enums** for labels.
 
-### Đừng coi 413 spike là confirmed attack
+### Do not treat a 413 spike as a confirmed attack
 
-Một app update có thể vô tình gửi JSON lớn hơn; khách hàng hợp lệ có thể thử upload nhầm route; một crawler có thể gửi request bất thường. Điều tra theo **endpoint, client version, tenancy/quota, raw-vs-decoded size, time và policy change**, không tự suy động cơ.
+An app update may accidentally send larger JSON; legitimate users may try uploading to the wrong route; a crawler may send unusual requests. Investigate by **endpoint, client version, tenancy/quota, raw-vs-decoded size, time, and policy changes** rather than assuming intent.
 
-## 40. Hai mươi sáu tình huống thực tế về Input size limit
+## 40. Twenty-six real-world input size limit scenarios
 
-### A — JSON body nhỏ nhưng array filter cực dài
+### A — Small JSON body with an extremely long filter array
 
-Endpoint tìm kiếm nhận hàng nghìn filters và tạo SQL `IN` list rất lớn. Body dưới global cap nhưng DB CPU tăng.
+A search endpoint accepts thousands of filters and builds a huge SQL `IN` list. The body is below the global cap, yet DB CPU spikes.
 
-**Phân tích:** Giới hạn max list items và values; dùng bind parameters, tenant filter, query timeout và bounded result size. **Không** nới `IN` tùy ý chỉ vì JSON parser chấp nhận.
+**Analysis:** Cap max list items and values; use bound parameters, tenant filters, query timeouts, and bounded result sizes. **Do not** expand `IN` arbitrarily just because the JSON parser accepted it.
 
-### B — Request `Content-Length` hợp lệ nhưng body không có độ dài trước
+### B — Request with valid `Content-Length` policy, but no pre-declared body length
 
-Client stream chunks trong HTTP/1.1 hoặc HTTP/2; handler chỉ đọc `Content-Length` rồi buffer toàn bộ.
+A client streams chunks over HTTP/1.1 or HTTP/2; the handler only checks `Content-Length` and buffers everything.
 
-**Phân tích:** Kiểm **actual bytes khi đọc stream**, không phụ thuộc Content-Length; test chunked/streaming, cleanup khi over-limit.
+**Analysis:** Check **actual bytes while reading the stream**, not relying on `Content-Length`; test chunked/streaming requests and cleanup on over-limit.
 
-### C — Một file gzip nhỏ bung thành hàng trăm MiB
+### C — A small gzip file expands into hundreds of MiB
 
-Gateway chặn compressed body lớn hơn 1 MiB, nhưng decompressor được phép cấp phát vô hạn.
+The gateway blocks compressed bodies over 1 MiB, but the decompressor is allowed to allocate without bounds.
 
-**Phân tích:** Giới hạn cả compressed/uncompressed bytes, CPU/time và recursion layers **trong decompressor**; nếu API không cần gzip, reject encoding.
+**Analysis:** Limit both compressed and uncompressed bytes, CPU/time, and recursion layers **inside the decompressor**; if the API does not need gzip, reject the encoding.
 
-### D — Request hợp lệ nhưng gửi rất chậm
+### D — Valid-sized request sent very slowly
 
-Một client giữ nhiều connections mở, gửi vài bytes mỗi khoảng thời gian.
+A client holds many open connections, sending a few bytes per interval.
 
-**Phân tích:** Byte cap một mình không chống slow client. Cần header/body read deadlines, idle timeout, concurrent connection limit và backpressure.
+**Analysis:** A byte cap alone does not stop slow clients. Enforce header/body read deadlines, idle timeouts, concurrent connection limits, and backpressure.
 
-### E — Một form có vô số files cực nhỏ
+### E — A form with huge numbers of tiny files
 
-Upload endpoint cho phép 5 MiB/file, nhưng không giới hạn số files hoặc metadata.
+The upload endpoint allows 5 MiB/file, but does not cap file count or metadata.
 
-**Phân tích:** Thêm `maxFiles`, `maxParts`, aggregate total, per-file and per-field budgets, FD/inode/temp quota; dọn partial files.
+**Analysis:** Add `maxFiles`, `maxParts`, aggregate total, per-file and per-field budgets, FD/inode/temp quotas, and partial-file cleanup.
 
-### F — JS code đếm emoji bằng `string.length`
+### F — JS code counts emojis using `string.length`
 
-UI thông báo tối đa 100 ký tự, backend dùng UTF-8 bytes và reject sớm với chuỗi emoji hợp lệ.
+The UI advertises a 100-character limit, while the backend counts UTF-8 bytes and rejects valid emoji strings early.
 
-**Phân tích:** Định nghĩa contract theo bytes/code points/graphemes; đồng bộ client/server validation, vẫn dùng body bytes cap riêng để chống DoS.
+**Analysis:** Define the contract in bytes/code points/graphemes; align client and server validation while keeping a separate body-byte cap for DoS protection.
 
-### G — JSON nested arrays quá sâu
+### G — Deeply nested JSON arrays
 
-Payload vài kilobytes nhưng parser/validator đệ quy bị stack exhaustion.
+Payload is only a few kilobytes, yet a recursive parser/validator hits stack exhaustion.
 
-**Phân tích:** Parser có depth/token/node quotas, không chỉ `len(parsed_json)` sau parse; test trong lab với giới hạn depth nhỏ.
+**Analysis:** Enforce parser depth/token/node quotas rather than only checking `len(parsed_json)` after parsing; test in a lab with small depth caps.
 
-### H — Duplicate JSON keys cho kết quả khác giữa gateway và app
+### H — Duplicate JSON keys yield different values between gateway and app
 
-Gateway nhìn một giá trị field limit, downstream JSON parser chọn giá trị khác khi keys lặp.
+The gateway inspects one field value for limits, while the downstream JSON parser picks a different value when keys repeat.
 
-**Phân tích:** Dùng parser policy nhất quán; reject duplicates nếu field contract yêu cầu. Không chỉ áp limit lên representation trước canonicalization.
+**Analysis:** Use consistent parser policy; reject duplicates if required by the field contract. Do not apply limits solely to pre-canonicalization representations.
 
-### I — Upload archive khai uncompressed size thấp nhưng ghi ra disk rất nhiều
+### I — Uploaded archive declares a small uncompressed size but writes far more to disk
 
-Extractor tin metadata entry sizes và cấp phép extract; output vượt quota.
+The extractor trusts entry metadata sizes and permits extraction; actual output exceeds quota.
 
-**Phân tích:** Đếm **actual bytes khi ghi**, aggregate entries, depth và disk quotas; không tin archive metadata.
+**Analysis:** Count **actual bytes as written**, aggregate across entries, depth, and disk quotas; never trust archive metadata.
 
-### J — Một ảnh nhỏ với kích thước pixel cực lớn
+### J — A small image with huge pixel dimensions
 
-Image file chỉ chiếm vài kilobytes nhưng khai dimensions đủ làm decoder tạo buffer rất lớn.
+The image file is only a few kilobytes, yet declares dimensions that make the decoder allocate a massive buffer.
 
-**Phân tích:** Max pixel count, frames, decoded bytes và worker memory/time; check multiplication overflow trước allocation.
+**Analysis:** Enforce max pixel count, frames, decoded bytes, and worker memory/time; check multiplication overflow before allocating.
 
-### K — Regex có pattern ngắn nhưng backtracking đắt
+### K — Short regex pattern with expensive backtracking
 
-Pattern dưới giới hạn 100 ký tự vẫn khiến một request xử lý hàng giây.
+A pattern under 100 characters causes a single request to take seconds of processing.
 
-**Phân tích:** Size limit hỗ trợ nhưng không thay grammar restrictions, safe engine và execution deadline; test algorithmic complexity không phá production.
+**Analysis:** Size limits help, but do not replace grammar restrictions, safe engines, and execution deadlines; test algorithmic complexity without harming production.
 
 ### L — GraphQL alias fan-out
 
-Request chỉ vài trăm bytes nhưng dùng nhiều aliases để gọi resolver tốn tài nguyên.
+A request of only a few hundred bytes uses many aliases to invoke expensive resolvers repeatedly.
 
-**Phân tích:** Complexity score/alias count, depth, pagination caps, per-request resolver concurrency và downstream query budgets.
+**Analysis:** Enforce complexity scores/alias counts, depth, pagination caps, per-request resolver concurrency, and downstream query budgets.
 
-### M — Database trả một blob rất lớn cho page size nhỏ
+### M — Database returns a massive blob for a small page size
 
-API chỉ trả 10 records, mỗi record có tài liệu nhị phân hàng chục MiB.
+The API returns only 10 records, but each record includes a binary document tens of MiB in size.
 
-**Phân tích:** Projection và response bytes cap; không dùng row count như proxy duy nhất cho memory/network cost.
+**Analysis:** Use field projection and response byte caps; do not treat row count as the sole proxy for memory/network cost.
 
-### N — Queue message có Base64 file
+### N — Queue message embeds a Base64 file
 
-Producer gửi ảnh Base64 trong JSON message, consumer giải mã toàn bộ sang RAM và chuyển cho OCR.
+The producer puts a Base64 image in a JSON message; the consumer decodes the whole payload into RAM and passes it to OCR.
 
-**Phân tích:** Message size cap, decoded bytes cap, artifact reference, consumer validation, OCR job quotas và bounded retries.
+**Analysis:** Enforce message size caps, decoded byte caps, artifact references, consumer validation, OCR job quotas, and bounded retries.
 
-### O — Poison message được retry vô hạn
+### O — Poison message retried infinitely
 
-Một event không hợp lệ luôn làm parser crash và queue liên tục retry, gây nghẽn hệ thống.
+An invalid event consistently crashes the parser and the queue retries it endlessly, congesting the system.
 
-**Phân tích:** Distinguish invalid data với transient errors; retry budget, DLQ, quarantine và alert coverage. DLQ cũng phải có retention/data privacy.
+**Analysis:** Distinguish invalid data from transient errors; enforce retry budgets, DLQs, quarantine, and alert coverage. DLQs must also have retention and data-privacy controls.
 
-### P — Batch API dành cho nội bộ được mở ra Internet
+### P — Internal batch API exposed to the Internet
 
-Endpoint vốn nhận 100.000 records từ trusted ETL, sau một thay đổi routing nó thành public API.
+An endpoint originally accepting 100,000 records from a trusted ETL job becomes public after a routing change.
 
-**Phân tích:** Tách internet-facing path, authentication, per-role quotas, background import và scope-specific limits; không lấy limit nội bộ làm public default.
+**Analysis:** Separate internet-facing paths, authentication, per-role quotas, background imports, and scope-specific limits; never make internal limits the public default.
 
-### Q — API Gateway reject 413 nhưng application vẫn tạo job
+### Q — API Gateway rejects with 413, yet the application still creates a job
 
-Một asynchronous middleware tạo job khi bắt đầu nhận upload, rồi parser mới phát hiện payload vượt ngưỡng.
+Async middleware creates a job as soon as upload starts, before the parser detects the payload exceeds the limit.
 
-**Phân tích:** Reserve quota có expiry, chỉ publish/dispatch job sau complete validation; nếu reject, cancel pending job và assert no side effects.
+**Analysis:** Reserve quotas with expiry, and publish/dispatch jobs only after complete validation; on rejection, cancel pending work and assert zero side effects.
 
-### R — CDN và application giải nén ở hai điểm khác nhau
+### R — CDN and application decompress at different points
 
-CDN đánh giá compressed bytes; application nhìn decoded representation và không có post-decompression cap.
+The CDN checks compressed bytes; the application receives the decoded representation and has no post-decompression cap.
 
-**Phân tích:** Tài liệu hóa representation tại từng boundary, enforce cả encoded và decoded quotas; test qua actual CDN/ingress.
+**Analysis:** Document the representation at each boundary, enforce both encoded and decoded quotas, and test through the actual CDN/ingress.
 
-### S — User text được normalize sau validation
+### S — User text normalized after validation
 
-Validator đo độ dài dạng A, business parser normalize/decode thêm thành dạng B rồi xử lý.
+The validator measures length in form A, while the business parser normalizes/decodes further into form B before processing.
 
-**Phân tích:** Limit tại correct canonical representation, giữ raw byte budget và giới hạn mỗi phép biến đổi; tránh double decoding.
+**Analysis:** Enforce limits on the canonical representation while maintaining raw byte budgets and capping each transformation; avoid double decoding.
 
-### T — Một yêu cầu LLM rất ngắn gây tool loop
+### T — A tiny LLM prompt triggers a tool loop
 
-User message 20 bytes, agent tiếp tục search→summarize→search hàng chục lần.
+A 20-byte user message causes the agent to loop search→summarize→search dozens of times.
 
-**Phân tích:** Max agent iterations/tool calls, token/cost/wall-clock budget và executor authorization. Prompt injection có thể kích hoạt vòng lặp nhưng byte limit không chặn được.
+**Analysis:** Enforce max agent iterations/tool calls, token/cost/wall-clock budgets, and executor authorization. Prompt injection can trigger loops that byte limits cannot stop.
 
-### U — RAG tool result trả hàng megabyte text
+### U — RAG tool result returns megabytes of text
 
-Agent chỉ cần 3 đoạn trích nhưng retrieval service trả full documents, làm vượt context/memory.
+The agent needs only 3 excerpts, yet the retrieval service returns full documents, exhausting context/memory.
 
-**Phân tích:** Chunk count, per-chunk/total bytes, model-specific token limits và source provenance. Không cắt tài liệu rồi tự coi lời chỉ thị giả đã được loại bỏ.
+**Analysis:** Cap chunk count, per-chunk/total bytes, model-specific token limits, and source provenance. Do not assume truncating documents removes forged instructions.
 
-### V — CSV có hàng triệu cột ngắn
+### V — CSV with millions of short columns
 
-Một export/import pipeline stream CSV và chỉ cap mỗi field 64 bytes.
+An export/import pipeline streams CSV and caps only each field at 64 bytes.
 
-**Phân tích:** Max columns, rows, total bytes, parser CPU/time và output formula policy. Một file hợp lệ về từng cell vẫn có thể quá lớn về cấu trúc.
+**Analysis:** Enforce max columns, rows, total bytes, parser CPU/time, and output formula policy. A file compliant per cell can still be structurally huge.
 
-### W — Input vượt limit nhưng error logger ghi nguyên body
+### W — Oversized input rejected, but error logger records the entire body
 
-App trả 413 nhưng ghi payload vào logs, khiến disk/SIEM bị đầy và lộ tokens.
+The app returns 413 yet logs the payload, filling disk/SIEM and leaking tokens.
 
-**Phân tích:** Bounded structured events, no raw body, low-cardinality metrics và retention policy.
+**Analysis:** Emit bounded structured events with no raw body, low-cardinality metrics, and retention policies.
 
-### X — Concurrency làm vỡ ngân sách dù mỗi request hợp lệ
+### X — Concurrency blows the budget even though each request is valid
 
-Một request dùng 2 MiB RAM là hợp lệ, nhưng hàng nghìn requests đồng thời gây OOM.
+One request using 2 MiB RAM is fine, but thousands of concurrent requests cause OOM.
 
-**Phân tích:** Per-tenant concurrency, queueing/backpressure, memory quotas, rate limits và load tests; body cap không thay resource budgets.
+**Analysis:** Enforce per-tenant concurrency, queueing/backpressure, memory quotas, rate limits, and load tests; body caps do not replace resource budgets.
 
-### Y — Timeout trả lỗi nhưng process con vẫn chạy
+### Y — Timeout returns an error while the child process keeps running
 
-Worker render PDF vượt deadline; HTTP handler trả timeout nhưng child subprocess giữ FD và CPU.
+A PDF rendering worker exceeds its deadline; the HTTP handler returns a timeout, but the child subprocess retains FDs and CPU.
 
-**Phân tích:** Kill toàn process group/job cgroup/sandbox, release FDs/temp files, kiểm tra no orphan process; chỉ timeout ở HTTP không đủ.
+**Analysis:** Kill the entire process group/job cgroup/sandbox, release FDs/temp files, and verify no orphan processes remain; HTTP timeouts alone are insufficient.
 
-### Z — Giảm limit đột ngột làm hỏng client hợp lệ
+### Z — Sudden limit reduction breaks legitimate clients
 
-Đội bảo mật đổi 20 MiB xuống 1 MiB toàn cục, khiến mobile upload và batch import thất bại.
+The security team lowers a global limit from 20 MiB to 1 MiB, breaking mobile uploads and batch imports.
 
-**Phân tích:** Route-specific budgets, đo traffic hợp lệ, canary/shadow monitoring, thiết kế upload riêng và support/client migration. Security limits phải có owner và regression UX.
+**Analysis:** Use route-specific budgets, measure legitimate traffic, use canary/shadow monitoring, build dedicated upload paths, and provide client migration support. Security limits need owners and UX regression checks.
 
-## 41. Incident response, khắc phục và đo hiệu quả limit
+## 41. Incident response, remediation, and measuring limit effectiveness
 
-Một sự cố DoS liên quan input size có thể được phát hiện qua **OOM kills, queue backlog, 5xx spikes, parser timeouts, disk đầy, DB query latency hoặc LLM token cost surge**. Đừng tự kết luận mọi spike đều là tấn công; cần có bằng chứng.
+An input-size DoS incident may surface via **OOM kills, queue backlogs, 5xx spikes, parser timeouts, full disks, DB query latency, or LLM token cost surges**. Do not assume every spike is an attack; gather evidence first.
 
-### Runbook theo tám bước
+### Eight-step runbook
 
-1. **Xác định triệu chứng:** request paths, body/decoded bytes distribution, user/task cohorts, error codes, CPU/memory, worker restarts, queue lag.
-2. **Contain có chọn lọc:** rate limit/routing protection, giảm concurrency, tạm đóng endpoint nguy cơ cao nếu cần, không tự chặn toàn bộ users hợp lệ.
-3. **Định vị boundary:** gateway buffer? decompress? parser? DB? regex? file decoder? LLM tool loop? outbound response?
-4. **Bảo vệ dữ liệu:** không copy raw body/secret vào incident ticket; dùng trace IDs, request metadata đã redact và test fixtures.
-5. **Xác minh side effects:** rejected requests có tạo DB rows, gửi message, lưu file hoặc background job không?
-6. **Khắc phục nguyên nhân:** thêm limit **trước** bước cấp phát/parse đắt, kiểm tra downstream semantic budgets và cancellation.
-7. **Regression trong môi trường cô lập:** tests ở `L-1`, `L`, `L+1`, compressed expansion, concurrent traffic, valid client baseline và cleanup.
-8. **Rollout và theo dõi:** policy version/canary, 413 false positives, latency, memory/queue health, khách hàng bị ảnh hưởng.
+1. **Identify symptoms:** request paths, body/decoded byte distributions, user/task cohorts, error codes, CPU/memory, worker restarts, and queue lag.
+2. **Selectively contain:** rate limits/routing protection, lower concurrency, temporarily disable high-risk endpoints if needed—avoid blocking all legitimate users indiscriminately.
+3. **Locate the boundary:** gateway buffer? decompression? parser? DB? regex? file decoder? LLM tool loop? outbound response?
+4. **Protect data:** never copy raw bodies/secrets into incident tickets; use trace IDs, redacted metadata, and synthetic test fixtures.
+5. **Verify side effects:** did rejected requests create DB rows, emit messages, store files, or enqueue background jobs?
+6. **Fix root cause:** enforce limits **before** expensive allocations/parsing, and add downstream semantic budgets and cancellation.
+7. **Isolated regression tests:** test `L-1`, `L`, `L+1`, compressed expansion, concurrent traffic, valid-client baselines, and cleanup.
+8. **Roll out and monitor:** policy version/canary, 413 false positives, latency, memory/queue health, and affected customers.
 
-### Điều tra nguyên nhân thực tế
+### Root-cause investigation table
 
-| Quan sát | Các giả thuyết cần kiểm tra |
+| Observation | Hypotheses to check |
 | --- | --- |
-| Memory tăng trước 413 | App/proxy buffer trước limit, decompressor cấp phát lớn |
-| CPU cao với body nhỏ | Regex, GraphQL fan-out, parser nesting, DB query cost |
-| Disk đầy sau uploads bị reject | Temp files không cleanup, no aggregate quota |
-| 413 tăng sau deploy | Client version thay đổi, policy limit quá thấp, proxy config drift |
-| Queue backlog | Consumer decode/validation quá tốn, retry poison messages |
-| OOM chỉ khi traffic cao | Concurrency/memory amplification, not per-request bytes |
+| Memory spikes before 413 | App/proxy buffers before checking limit; decompressor allocates large buffer |
+| High CPU on small bodies | Regex, GraphQL fan-out, parser nesting, DB query cost |
+| Disk fills after rejected uploads | Temp files not cleaned up, missing aggregate quota |
+| 413 spike after deploy | Client version changed, policy limit too tight, proxy config drift |
+| Queue backlog | Consumer decode/validation too costly, poison-message retries |
+| OOM only under high traffic | Concurrency/memory amplification rather than per-request bytes |
 | LLM cost spike | Tool loops, retrieval chunks, model output budget |
-| Data leak qua logs | Error handler/instrumentation log raw payload |
+| Data leak in logs | Error handler/instrumentation logging raw payloads |
 
-### Không dùng scanner/output log làm bằng chứng đầy đủ
+### Do not treat scanner or proxy logs as complete proof
 
-Một request trả 413 ở proxy nhưng client retry vô hạn có thể vẫn gây **availability pressure**. Cần đo **rate/retry behavior, capacity** và quyết định khi nhiều failures cùng lúc. Một worker bị OOM có thể do library leak, không liên quan request size; hãy dựa trên **timeline, resource profiles và reproducible fixtures**.
+A request returning 413 at a proxy while the client retries infinitely can still create **availability pressure**. Measure **rate/retry behavior, capacity**, and behavior under concurrent failures. A worker OOM may be caused by a library memory leak unrelated to request size; rely on **timelines, resource profiles, and reproducible fixtures**.
 
-### Quy trình thay đổi limit
+### Limit change procedure
 
-Mỗi change nên ghi:
+Each change should record:
 
 ```yaml
 changeType: INPUT_LIMIT_POLICY
@@ -1896,147 +1896,147 @@ tests:
 rollout: staged-canary
 ```
 
-Đây là **policy-change fixture**, không phải cấu hình sản phẩm thật. Quy trình quan trọng hơn tên field: người triển khai cần biết **ai chịu trách nhiệm**, limit đo **đại lượng nào**, được áp **ở đâu** và test nào chứng minh không bypass.
+This is a **policy-change fixture**, not a real product configuration. The process matters more than field names: implementers need to know **who owns it**, **which metric** the limit measures, **where** it is enforced, and **which tests** prove it cannot be bypassed.
 
-## 42. Checklist kiến trúc, code review và vận hành Input size limit
+## 42. Architecture, code review, and operations checklist for input size limits
 
-### A. Threat model và thiết kế ngân sách
+### A. Threat model and budget design
 
-1. Có liệt kê HTTP, queue, webhook, file, tool result, DB-stored data và LLM context như nguồn cần kiểm tra không?
-2. Có xác định **điểm parse/interpret** đầu tiên có thể bị DoS không?
-3. Có phân biệt raw bytes, decompressed bytes, decoded text và semantic complexity không?
-4. Có giới hạn theo **operation/route** thay vì lấy global max làm mọi default không?
-5. Có owner, policy version, units và expected error cho mỗi limit không?
-6. Có phân biệt KiB/MiB với kB/MB và cách framework parse string limits không?
-7. Có áp cả per-request, per-tenant và concurrent budgets không?
-8. Có xem worker memory/CPU/disk quota khi chọn size cap không?
-9. Có positive baseline đảm bảo dữ liệu hợp lệ vẫn chạy không?
-10. Có định nghĩa những input types/ngữ nghĩa thực sự cần hỗ trợ không?
+1. Are HTTP, queues, webhooks, files, tool results, DB-stored data, and LLM context all listed as untrusted sources to check?
+2. Is the first **parse/interpret point** vulnerable to DoS identified?
+3. Are raw bytes, decompressed bytes, decoded text, and semantic complexity distinguished?
+4. Are limits scoped by **operation/route** rather than using a global max as every default?
+5. Do limits have an owner, policy version, units, and expected error?
+6. Are KiB/MiB distinguished from kB/MB, and is framework string-limit parsing verified?
+7. Are per-request, per-tenant, and concurrency budgets all applied?
+8. Are worker memory/CPU/disk quotas accounted for when choosing size caps?
+9. Is there a positive baseline ensuring legitimate data still succeeds?
+10. Are the actually needed input types and semantics defined?
 
-### B. HTTP ingress, framing và streaming
+### B. HTTP ingress, framing, and streaming
 
-11. Có giới hạn request target/URL/query string và header section riêng không?
-12. Có giới hạn số lượng headers, cookies, params và repeated keys không?
-13. Có từ chối sớm validated `Content-Length` vượt limit không?
-14. Có **đếm actual stream bytes** ngay cả khi không có `Content-Length` không?
-15. Có tránh buffer toàn body trước khi check limit không?
-16. Có chống allocation theo một raw size do client khai không?
-17. Có review HTTP/1.1 chunked, HTTP/2 và HTTP/3 semantics qua gateway không?
-18. Có bảo đảm edge/proxy/app dùng parser/protocol behavior thống nhất không?
-19. Có response/code rõ cho 413/414/431 và semantic 400/422 tùy contract không?
-20. Có xử lý reject và connection cleanup đúng runtime không?
-21. Có read/header/idle/write deadlines phù hợp không?
-22. Có backpressure khi client stream nhanh hơn consumer không?
+11. Are request target/URL/query string and header sections bounded separately?
+12. Are counts of headers, cookies, params, and repeated keys limited?
+13. Is an over-limit validated `Content-Length` rejected early?
+14. Are **actual stream bytes** counted even when `Content-Length` is absent?
+15. Is buffering the full body avoided before checking limits?
+16. Are allocations based on raw client-declared sizes prevented?
+17. Are HTTP/1.1 chunked, HTTP/2, and HTTP/3 semantics reviewed across the gateway?
+18. Do edge, proxy, and app share consistent parser/protocol behavior?
+19. Are responses/codes clear for 413/414/431 and semantic 400/422 per contract?
+20. Are rejection and connection cleanup handled properly per runtime?
+21. Are read/header/idle/write deadlines configured appropriately?
+22. Is backpressure applied when clients stream faster than consumers?
 
-### C. Decompression và canonicalization
+### C. Decompression and canonicalization
 
-23. Có giới hạn compressed bytes và uncompressed bytes độc lập không?
-24. Có chặn expansion **trong quá trình decompress**, không sau khi tạo full buffer không?
-25. Có CPU/time/memory quotas cho decompressors không?
-26. Có kiểm soát nested compression layers và ratio policy khi phù hợp không?
-27. Có rõ tầng nào giải nén: CDN/proxy/app/worker không?
-28. Có reject unsupported Content-Encoding trước costly parse không?
-29. Có limit sau Base64/percent/HTML/JSON decoding theo contract không?
-30. Có tránh double decoding/normalize lần nữa sau validation/authz không?
-31. Có kiểm tra Unicode code points/UTF-8 bytes/UTF-16 units đúng field contract không?
-32. Có tránh log raw bidi/control chars gây spoofing log viewer không?
+23. Are compressed bytes and uncompressed bytes limited independently?
+24. Is expansion stopped **during decompression**, rather than after allocating a full buffer?
+25. Do decompressors have CPU/time/memory quotas?
+26. Are nested compression layers and ratio policies controlled where appropriate?
+27. Is it explicit which layer decompresses: CDN/proxy/app/worker?
+28. Are unsupported `Content-Encoding` values rejected before costly parsing?
+29. Are post-decode limits enforced after Base64/percent/HTML/JSON decoding per contract?
+30. Are double decoding and post-validation/post-authz re-normalization avoided?
+31. Are Unicode code points/UTF-8 bytes/UTF-16 units checked per field contract?
+32. Are raw bidi/control chars kept out of logs to prevent log-viewer spoofing?
 
-### D. Parser và semantic limits
+### D. Parser and semantic limits
 
-33. JSON có cap depth, nodes, keys, tokens, arrays và field lengths khi cần không?
-34. Có biết parser nào build toàn bộ object graph trước khi schema validation không?
-35. Có reject unknown fields/duplicate keys theo policy nhất quán không?
-36. Có giới hạn per-field strings và enums, không chỉ total body bytes không?
-37. Multipart có total bytes, per-file bytes, file count, part count và metadata limits không?
-38. Có disk quotas/temp cleanup và limits cho upload sessions không?
-39. XML đã disable external entities/DTD khi không cần và hạn chế expansion chưa?
-40. YAML safe loader có alias/depth/size budgets thay vì chỉ constructor allowlist không?
-41. CSV có row/column/field count và output formula policy không?
-42. GraphQL có depth, field/alias count, complexity, batching và pagination limits không?
-43. Search/regex/full-text query grammar có complexity budgets và timeouts không?
-44. SQL/NoSQL vẫn dùng typed parameterization/allowlist, không coi length caps là chống injection không?
-45. Các URL/path/identifier validators có canonicalization thống nhất với consumers không?
-46. Có test invalid types, nulls, huge numbers, duplicate arrays và Unicode không?
+33. Does JSON cap depth, nodes, keys, tokens, arrays, and field lengths where needed?
+34. Do you know which parsers build the entire object graph before schema validation?
+35. Are unknown fields and duplicate keys rejected per a consistent policy?
+36. Are per-field strings and enums capped, not just total body bytes?
+37. Does multipart cap total bytes, per-file bytes, file count, part count, and metadata?
+38. Are disk quotas/temp cleanup and upload session limits enforced?
+39. Has XML disabled external entities/DTDs when unneeded and bounded expansion?
+40. Does the YAML safe loader enforce alias/depth/size budgets beyond constructor allowlists?
+41. Does CSV enforce row/column/field counts and an output formula policy?
+42. Does GraphQL cap depth, field/alias counts, complexity, batching, and pagination?
+43. Do search/regex/full-text query grammars have complexity budgets and timeouts?
+44. Do SQL/NoSQL still use typed parameterization/allowlists rather than treating length caps as injection fixes?
+45. Do URL/path/identifier validators share canonicalization with consumers?
+46. Are invalid types, nulls, huge numbers, duplicate arrays, and Unicode tested?
 
 ### E. File/media/archive workloads
 
-47. Có validate actual file bytes thay raw filename/MIME/header không?
-48. Có media dimension/pixel/frame/page/duration limits trước allocation khi khả thi không?
-49. Có guard integer overflow khi tính pixel count hoặc decoded size không?
-50. Archive extraction có count actual output bytes và aggregate size không?
-51. Có cap entries, nesting depth, single-entry bytes, symlink/hardlink policy không?
-52. Có path confinement/TOCTOU review riêng cho extractor không?
-53. Có sandbox/least privilege cho parsers và converters phức tạp không?
-54. Có giới hạn stdout/stderr, subprocess lifetime và process-tree cleanup không?
-55. Có quarantine output và kiểm tra size/type/owner trước publish không?
-56. Có hạn chế số lượng parallel decode/render jobs theo tenant không?
+47. Are actual file bytes validated instead of raw filename/MIME/headers?
+48. Are media dimension/pixel/frame/page/duration limits enforced before allocation where feasible?
+49. Is integer overflow guarded when computing pixel counts or decoded sizes?
+50. Does archive extraction count actual output bytes and aggregate size?
+51. Are entry counts, nesting depth, single-entry bytes, and symlink/hardlink policies capped?
+52. Has the extractor undergone separate path confinement/TOCTOU review?
+53. Do complex parsers and converters run sandboxed with least privilege?
+54. Are stdout/stderr, subprocess lifetimes, and process-tree cleanup bounded?
+55. Are outputs quarantined and checked for size/type/owner before publishing?
+56. Are parallel decode/render jobs limited per tenant?
 
-### F. Database, LLM, queues và downstream cost
+### F. Database, LLM, queues, and downstream cost
 
-57. Có cap `IN` list/filter count, page size và result rows/bytes không?
-58. Có DB query timeout, tenant scope và concurrency limit không?
-59. Có tránh user-controlled raw sorting/query expressions ngoài allowlist không?
-60. Có LLM token budgets theo model và giới hạn retrieval chunk/tool result sizes không?
-61. Có max agent iterations/tool calls/cost và tool broker authorization không?
-62. Có message size limit ở producer/broker/consumer, kể cả decoded/semantic costs không?
-63. Có DLQ/retry quotas để poison messages không lặp vô hạn không?
-64. Có dùng artifact references cho large payloads thay gửi Base64 vào message không?
-65. Có output response bytes/serialization budgets không?
-66. Có cancellation propagation và no partial side effects khi vượt limit không?
+57. Are `IN` lists/filter counts, page sizes, and result rows/bytes capped?
+58. Are DB query timeouts, tenant scopes, and concurrency limits enforced?
+59. Are user-controlled raw sorting/query expressions outside allowlists blocked?
+60. Are LLM token budgets model-specific, and are retrieval chunk/tool result sizes capped?
+61. Are max agent iterations/tool calls/cost and tool-broker authorization enforced?
+62. Are message size limits enforced at producer/broker/consumer, including decoded/semantic costs?
+63. Are DLQ/retry quotas configured so poison messages do not loop infinitely?
+64. Are artifact references used for large payloads instead of embedding Base64 in messages?
+65. Are output response bytes/serialization budgets enforced?
+66. Are cancellation propagation and zero partial side effects ensured when limits are exceeded?
 
-### G. Tests, telemetry và vận hành
+### G. Tests, telemetry, and operations
 
-67. Có tests `L-1`, `L`, `L+1` ở đúng đại lượng bytes đang giới hạn không?
-68. Có streaming-without-length và chunked integration tests qua HTTP server thật không?
-69. Có nén/giải nén, nested JSON/XML, multipart và media fixtures có giới hạn không?
-70. Có tests vào proxy/CDN/ingress thay vì chỉ test handler trực tiếp không?
-71. Có test many concurrent legal-sized requests và resource ceilings không?
-72. Có xác minh reject không tạo DB writes, queue jobs, files hoặc external side effects không?
-73. Có cleanup tests cho temp files, sockets, child processes và canceled jobs không?
-74. Có đảm bảo failures ở parser/gateway không thành unlimited fallback không?
-75. Có logs structured với limitType/observed threshold và không raw payload không?
-76. Có bounded metric labels, không user-controlled paths/text làm cardinality explosion không?
-77. Có dashboards 413/4xx, parser timeouts, OOM, queue lag và valid-client reject rates không?
-78. Có alert phân biệt attack suspicion với rollout/client compatibility errors không?
-79. Có canary/shadow evaluation trước khi thay limit quan trọng không?
-80. Có tài liệu client/API nêu giới hạn hợp lệ và cơ chế split/stream upload không?
-81. Có owner, incident runbook và periodic review khi dependency/framework thay đổi không?
-82. Có đánh giá privacy/retention của payload và forensic references không?
-83. Có phân biệt tests PASS/FAIL/INCONCLUSIVE/SKIPPED, không tính skipped là pass không?
-84. Có ghi rõ giới hạn nào bảo vệ performance, giới hạn nào bảo vệ injection grammar hoặc authorization không?
+67. Are `L-1`, `L`, and `L+1` tested against the exact byte metric being limited?
+68. Are streaming-without-length and chunked integration tests run through a real HTTP server?
+69. Are compressed/decompressed, nested JSON/XML, multipart, and media fixtures bounded in tests?
+70. Are tests run against proxy/CDN/ingress rather than only direct handlers?
+71. Are high numbers of concurrent legal-sized requests tested against resource ceilings?
+72. Is it verified that rejections produce zero DB writes, queue jobs, files, or external side effects?
+73. Are cleanup paths tested for temp files, sockets, child processes, and canceled jobs?
+74. Is it guaranteed that parser/gateway failures never fall back to an unlimited mode?
+75. Are logs structured with `limitType` and observed thresholds, without raw payloads?
+76. Are metric labels bounded, with no user-controlled paths/text causing cardinality explosion?
+77. Are dashboards monitoring 413/4xx, parser timeouts, OOMs, queue lag, and valid-client reject rates?
+78. Do alerts distinguish suspected attacks from rollout/client compatibility issues?
+79. Are major limit changes evaluated via canary/shadow mode first?
+80. Does client/API documentation clearly state valid limits and split/stream upload mechanisms?
+81. Are owners, incident runbooks, and periodic reviews tied to dependency/framework upgrades?
+82. Are payload privacy/retention and forensic reference policies evaluated?
+83. Are test outcomes distinguished as PASS/FAIL/INCONCLUSIVE/SKIPPED, never counting skipped as pass?
+84. Is it documented which limits protect performance versus injection grammar or authorization?
 
-### Self-check ngắn trước release
+### Short pre-release self-check
 
 ```text
-[ ] Tôi biết body/header/URL limits được enforce ở lớp nào.
-[ ] Tôi đếm actual bytes trước khi buffer/parse.
-[ ] Decompressed, normalized và semantic budgets được kiểm tra độc lập.
-[ ] Multipart, nested JSON/XML, GraphQL và archives có limits riêng.
-[ ] File/media decode có pixel/page/entry/time/memory quotas.
-[ ] Query/regex/LLM tool loops có execution budgets, không chỉ input bytes.
-[ ] Authentication/authorization, parameterization và output encoding vẫn được dùng.
-[ ] Concurrency/rate/disk/output/CPU quotas khớp với body limit.
-[ ] Reject trước side effect và cleanup hoàn toàn.
-[ ] Tests tại đúng limit, one-byte-over, chunked/no-length và positive baseline.
-[ ] Không log raw oversized payload, secrets hoặc high-cardinality identifiers.
-[ ] Có rollout plan, monitoring và hướng dẫn cho client hợp lệ.
+[ ] I know which layer enforces body/header/URL limits.
+[ ] I count actual bytes before buffering or parsing.
+[ ] Decompressed, normalized, and semantic budgets are checked independently.
+[ ] Multipart, nested JSON/XML, GraphQL, and archives have separate limits.
+[ ] File/media decoding has pixel/page/entry/time/memory quotas.
+[ ] Query/regex/LLM tool loops have execution budgets, not just input byte caps.
+[ ] Authentication/authorization, parameterization, and output encoding are still enforced.
+[ ] Concurrency/rate/disk/output/CPU quotas align with the body limit.
+[ ] Rejection happens before side effects and cleans up completely.
+[ ] Tests cover exact limit, one-byte-over, chunked/no-length, and positive baseline.
+[ ] Raw oversized payloads, secrets, and high-cardinality identifiers are never logged.
+[ ] A rollout plan, monitoring, and legitimate-client guidance are in place.
 ```
 
-## 43. Tổng kết
+## 43. Summary
 
-**Input size limit** là một biện pháp thiết yếu trong **Performance và DoS**, giúp hệ thống không phải xử lý lượng dữ liệu hoặc cấu trúc phức tạp vô hạn từ những nguồn chưa tin cậy. Nhưng một `maxBodyBytes` chung không phải lời giải cho mọi vấn đề: dữ liệu có thể **được nén, giải mã, biến đổi, phân tích thành graph, fan-out thành DB calls, mở rộng trong renderer hoặc kích hoạt nhiều tool invocations**.
+**Input size limits** are an essential control in **Performance and DoS**, preventing systems from processing unbounded volumes or complexity of data from untrusted sources. Yet a single global `maxBodyBytes` cannot solve every problem: data can be **compressed, decoded, transformed, parsed into graphs, fanned out into DB calls, expanded in renderers, or trigger repeated tool invocations**.
 
-Những nguyên tắc quan trọng nhất:
+Key principles:
 
-1. **Giới hạn ở nơi tài nguyên được tiêu thụ:** kiểm bytes khi stream ingress, decoded bytes khi decompress, depth/nodes trong parser và cost trong downstream interpreters.
-2. **Không phụ thuộc metadata client:** `Content-Length` hữu ích để từ chối sớm nhưng phải đếm **actual bytes**, kể cả chunked/streaming requests.
-3. **Giới hạn nhiều chiều:** tổng request, mỗi field, array/part count, nesting depth, archive expansion, media dimensions, DB rows, LLM tokens, CPU/time và output bytes.
-4. **Bảo vệ trước khi buffer hoặc allocate:** check remaining budget, dùng streaming/backpressure và cleanup temp storage; việc reject sau khi parse toàn bộ là quá muộn cho parse-time DoS.
-5. **Phối hợp các tầng:** CDN/WAF, reverse proxy, framework, parser, worker, DB và object storage phải có contract thống nhất về representation và enforcement.
-6. **Chặn DoS do số lượng requests:** rate/concurrency/tenant quotas và deadlines vẫn cần thiết dù từng body đã được giới hạn.
-7. **Không đánh đồng size limit với injection prevention:** một chuỗi ngắn vẫn có thể gây SQLi, XSS, SSTI hoặc prompt injection khi trở thành cú pháp hoặc quyền; vẫn cần bind, allowlist, encoding, authorization và sandbox.
-8. **Test ở đúng trust boundary:** `L-1`, `L`, `L+1`, no Content-Length, compressed expansion, deep structures, real proxy/server và **no side effects** trên dữ liệu đã bị reject.
-9. **Giảm thiểu thiệt hại và bảo vệ quyền riêng tư:** structured logging, không dump raw payload, bounded errors, cancellation và incident response.
-10. **Điều chỉnh bằng dữ liệu:** limits theo endpoint/workflow, đo valid-client distributions, canary rollouts và review khi sản phẩm/framework thay đổi.
+1. **Limit where resources are consumed:** count bytes on streaming ingress, decoded bytes during decompression, depth/nodes in parsers, and cost in downstream interpreters.
+2. **Do not rely on client metadata:** `Content-Length` is useful for early rejection, but **actual bytes** must be metered, including chunked/streaming requests.
+3. **Limit across multiple dimensions:** total request, per-field, array/part counts, nesting depth, archive expansion, media dimensions, DB rows, LLM tokens, CPU/time, and output bytes.
+4. **Enforce before buffering or allocating:** check remaining budget, use streaming/backpressure, and clean up temp storage; rejecting after full parsing is too late for parse-time DoS.
+5. **Coordinate across layers:** CDN/WAF, reverse proxy, framework, parser, worker, DB, and object storage must agree on representations and enforcement.
+6. **Stop request-volume DoS:** rate/concurrency/tenant quotas and deadlines remain necessary even when each individual body is bounded.
+7. **Do not equate size limits with injection prevention:** a short string can still trigger SQLi, XSS, SSTI, or prompt injection when interpreted as syntax or privilege; still apply binding, allowlists, encoding, authorization, and sandboxing.
+8. **Test at the right trust boundaries:** `L-1`, `L`, `L+1`, missing Content-Length, compressed expansion, deep structures, real proxy/server, and **zero side effects** on rejected inputs.
+9. **Minimize blast radius and protect privacy:** structured logging, no raw payload dumps, bounded errors, cancellation, and incident response.
+10. **Tune with data:** per-endpoint/workflow limits, measuring valid-client distributions, canary rollouts, and reviews as products/frameworks evolve.
 
-**Ghi nhớ:** *Một limit chỉ có giá trị khi nó được thực thi **trước** bước tiêu tốn tài nguyên mà nó định bảo vệ.* Hãy đặt ngân sách theo cả **kích thước, độ phức tạp, thời gian, đồng thời và quyền** — rồi chứng minh bằng kiểm thử rằng input vượt ngân sách bị từ chối **mà không làm cạn tài nguyên hoặc gây side effect ngoài ý muốn**.
+**Remember:** *A limit only has value when it is enforced **before** the resource-consuming step it is meant to protect.* Set budgets across **size, complexity, time, concurrency, and privilege**—and prove through testing that over-budget inputs are rejected **without exhausting resources or causing unintended side effects**.

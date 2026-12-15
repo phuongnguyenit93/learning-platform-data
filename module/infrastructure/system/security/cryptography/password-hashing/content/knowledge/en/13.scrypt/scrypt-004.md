@@ -1,14 +1,14 @@
-# Parallelization của scrypt
+# scrypt Parallelization
 
-Khi cấu hình scrypt, lập trình viên thường thấy ba tham số **`N`, `r` và `p`**. Trong đó, `p` được gọi là *parallelization parameter*, nên dễ nảy sinh một kết luận sai: “Tăng `p` từ 1 lên 4 nghĩa là thuật toán chạy nhanh gấp bốn lần nhờ bốn luồng CPU.” Thực tế, **`p` quy định số nhánh xử lý độc lập được scrypt thực hiện**, còn tốc độ và mức dùng bộ nhớ phụ thuộc vào cách thư viện lập lịch các nhánh đó trên phần cứng.
+When configuring scrypt, developers commonly encounter three parameters: **`N`, `r`, and `p`**. Because `p` is called the *parallelization parameter*, it is easy to jump to a false conclusion: “Raising `p` from 1 to 4 means the algorithm runs four times faster across four CPU threads.” In reality, **`p` specifies the number of independent processing branches scrypt executes**, while execution speed and memory usage depend on how the library schedules those branches on the underlying hardware.
 
-Bài **“Parallelization của scrypt”** thuộc chương **scrypt** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Module hướng tới lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến, phân biệt password hashing với mã hóa thông thường, so sánh Argon2id, bcrypt, scrypt và PBKDF2, thực hành sử dụng salt, cấu hình chi phí, nâng cấp hash và bảo vệ luồng đăng nhập. Bài này tập trung vào **ý nghĩa `p`, tác động khi thay đổi `p`, quan hệ của nó với `N` và `r`, và cách đo/triển khai scrypt an toàn**.
+The lesson **“scrypt Parallelization”** belongs to the **scrypt** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. The module covers storing and verifying passwords securely against offline guessing, distinguishing password hashing from general encryption, comparing Argon2id, bcrypt, scrypt, and PBKDF2, practicing salt usage, cost configuration, hash upgrades, and login flow protection. This lesson focuses on **the meaning of `p`, the effects of changing `p`, its relationship to `N` and `r`, and how to measure and deploy scrypt safely**.
 
-## 1. Nhắc lại scrypt dùng để làm gì
+## 1. Recap: What Is scrypt Used For?
 
-**scrypt** là một *password-based key derivation function* (KDF) được thiết kế để một phép dẫn xuất cần đáng kể cả **tính toán** lẫn **bộ nhớ**. Đó là một cách làm tăng chi phí của việc kiểm tra hàng loạt mật khẩu dự đoán khi đối tượng tấn công đã lấy được password verifier.
+**scrypt** is a *password-based key derivation function* (KDF) designed so a single derivation demands considerable **computation** and **memory**. This increases the cost of bulk password guessing when an adversary obtains stored password verifiers.
 
-Một lần tính scrypt có thể biểu diễn:
+A scrypt call can be represented as:
 
 ```text
 derived_key = scrypt(
@@ -17,189 +17,189 @@ derived_key = scrypt(
     N,       # CPU/memory cost
     r,       # block-size parameter
     p,       # parallelization parameter
-    dkLen    # số byte đầu ra
+    dkLen    # number of output bytes
 )
 ```
 
-| Thành phần | Vai trò | Có phải bí mật không? |
+| Component | Role | Is It Secret? |
 | --- | --- | --- |
-| Mật khẩu | Bí mật do người dùng nhập; nguồn entropy có thể thấp | **Có**, không lưu dạng rõ |
-| Salt | Giá trị ngẫu nhiên riêng cho mỗi lần tạo verifier | Không; lưu cùng verifier |
-| `N` | Quy mô công việc và vùng nhớ của thành phần ROMix; thường là lũy thừa của 2 | Không |
-| `r` | Tham số kích thước khối, ảnh hưởng bộ nhớ và chi phí của ROMix | Không |
-| `p` | Số nhánh ROMix độc lập, ảnh hưởng tổng công việc và khả năng song song hóa | Không |
-| `dkLen` | Độ dài khóa được dẫn xuất, ví dụ 32 byte | Không |
+| Password | User-supplied secret; potentially low entropy | **Yes**, never store in plaintext |
+| Salt | Random value unique to each verifier creation | No; stored alongside the verifier |
+| `N` | Workload and memory scale of the ROMix stage; typically a power of 2 | No |
+| `r` | Block size parameter, affecting ROMix memory and cost | No |
+| `p` | Number of independent ROMix branches, affecting total work and parallelizability | No |
+| `dkLen` | Length of the derived key, e.g., 32 bytes | No |
 
-Nếu dùng scrypt để **xác minh mật khẩu**, hệ thống phải lưu đủ `N, r, p`, salt, định dạng/phiên bản liên quan và kết quả hash. Nếu dùng scrypt để **dẫn xuất khóa mã hóa**, phải lưu các tham số để tạo lại khóa khi giải mã. Scrypt không phải cơ chế mã hóa hai chiều, và một khóa dẫn xuất dài 32 byte **không biến mật khẩu yếu thành bí mật có 256 bit entropy**.
+When using scrypt for **password verification**, the system must store `N, r, p`, salt, relevant format/version metadata, and the hash output. When using scrypt to **derive an encryption key**, those parameters must likewise be stored to re-derive the key during decryption. scrypt is not a two-way encryption scheme, and a 32-byte derived key **does not turn a weak password into a secret with 256 bits of entropy**.
 
-## 2. `p` biểu diễn điều gì bên trong scrypt?
+## 2. What Does `p` Represent Inside scrypt?
 
-Theo cấu trúc mô tả trong RFC 7914, scrypt thực hiện ba giai đoạn ở mức khái niệm:
+According to the structure defined in RFC 7914, scrypt executes three conceptual stages:
 
-1. Một bước PBKDF2 ban đầu với mật khẩu và salt tạo ra dữ liệu gồm **`p` khối**.
-2. Mỗi khối được xử lý bởi một lần **ROMix** với cùng cấu hình `N` và `r`. Các lần ROMix này có thể xử lý **độc lập với nhau**.
-3. Các khối đã xử lý được ghép lại và đưa qua bước PBKDF2 cuối để tạo khóa có độ dài `dkLen`.
+1. An initial PBKDF2 step over the password and salt produces data consisting of **`p` blocks**.
+2. Each block is processed by a **ROMix** invocation with the same `N` and `r` parameters. These ROMix invocations can be processed **independently of one another**.
+3. The processed blocks are concatenated and passed through a final PBKDF2 step to output a key of length `dkLen`.
 
 ```mermaid
 flowchart TB
-    A[Mật khẩu + salt] --> B[PBKDF2 ban đầu]
-    B --> C1[Khối B0]
-    B --> C2[Khối B1]
-    B --> C3[Khối B2]
-    B --> C4[Khối B3]
+    A[Password + salt] --> B[Initial PBKDF2]
+    B --> C1[Block B0]
+    B --> C2[Block B1]
+    B --> C3[Block B2]
+    B --> C4[Block B3]
     C1 --> R1[ROMix N, r]
     C2 --> R2[ROMix N, r]
     C3 --> R3[ROMix N, r]
     C4 --> R4[ROMix N, r]
-    R1 --> D[Ghép các khối đã xử lý]
+    R1 --> D[Concatenate processed blocks]
     R2 --> D
     R3 --> D
     R4 --> D
-    D --> E[PBKDF2 cuối]
-    E --> F[Khóa dẫn xuất]
+    D --> E[Final PBKDF2]
+    E --> F[Derived key]
 ```
 
-Sơ đồ minh họa riêng trường hợp **`p=4`**. Khi `p=1` chỉ có một nhánh; khi `p=2` có hai nhánh. Việc các nhánh không phụ thuộc kết quả ROMix của nhau tạo cơ hội thực thi đồng thời, **nhưng không bắt buộc thư viện phải mở đúng `p` luồng hệ điều hành**.
+This diagram specifically illustrates **`p=4`**. When `p=1` there is one branch; when `p=2` there are two branches. Because the branches do not depend on each other's ROMix output, concurrent execution is possible, **but libraries are not required to spawn `p` OS threads**.
 
-**Điểm then chốt:** `p` là tham số xác định **công việc mật mã cần tính**, không đơn thuần là công tắc hiệu năng như “số worker trong thread pool”. Một thư viện có thể tuần tự xử lý tất cả nhánh, thư viện khác có thể phân phối chúng lên nhiều lõi CPU, và cách chạy trên GPU có thể lại khác.
+**Key point:** `p` is a parameter defining the **cryptographic workload to compute**, not simply a performance toggle like “number of workers in a thread pool.” One library may execute all branches sequentially, another may distribute them across CPU cores, and GPU implementations may schedule them differently again.
 
-### Phân biệt ba khái niệm “song song”
+### Distinguishing Three “Parallelism” Concepts
 
-| Khái niệm | Nghĩa chính xác | Ví dụ |
+| Concept | Exact Meaning | Example |
 | --- | --- | --- |
-| `p` của scrypt | Số nhánh ROMix độc lập mà **một lần dẫn xuất** phải hoàn thành | `p=4` tạo bốn nhánh |
-| Số luồng/worker của chương trình | Số tác vụ hệ điều hành hoặc runtime thực sự chạy đồng thời | Thư viện có thể chạy `p=4` trên một luồng |
-| Số yêu cầu đăng nhập đồng thời | Số lần scrypt độc lập đang được máy chủ phục vụ | 100 request login, mỗi request có `p=2` |
+| scrypt `p` | Number of independent ROMix branches that **a single derivation** must complete | `p=4` creates four branches |
+| Program threads / workers | Number of OS or runtime tasks actually running concurrently | A library might run `p=4` on a single thread |
+| Concurrent login requests | Number of independent scrypt calls currently served by the server | 100 login requests, each with `p=2` |
 
-Ba con số này có liên quan về nhu cầu tài nguyên nhưng **không được thay thế cho nhau**. Hệ thống có thể có 100 lần xác minh chạy đồng thời, trong khi mỗi lần xác minh chỉ cấu hình `p=1`; ngược lại, một lần xác minh với `p=4` không có nghĩa sẽ huy động được bốn lõi.
+These three numbers interact in resource demand, yet **none can substitute for another**. A system may handle 100 concurrent verifications where each uses `p=1`; conversely, a single verification with `p=4` does not guarantee four CPU cores will be utilized.
 
-## 3. Tăng `p` làm thay đổi tổng công việc như thế nào?
+## 3. How Does Increasing `p` Change Total Work?
 
-Giữ nguyên mật khẩu, salt, `N`, `r` và cách cài đặt. Vì mỗi nhánh cần một ROMix, tăng `p` thường làm **khối lượng công việc của các nhánh** tăng gần tỷ lệ thuận với `p`. Các bước PBKDF2 và overhead cũng cần được tính, nên **độ trễ đo được không có công thức phổ quát tuyến tính tuyệt đối**.
-
-```text
-Số nhánh ROMix = p
-
-Với N, r không đổi:
-  công việc ROMix tổng ≈ p × công việc của một nhánh
-
-Nếu p tăng từ 1 lên 4:
-  có 4 nhánh ROMix thay vì 1
-  KHÔNG suy ra chắc chắn độ trễ tăng 4× hoặc giảm 4×
-```
-
-Giả sử một ROMix tốn thời gian `T` trong điều kiện thử nghiệm:
-
-- **Thực thi tuần tự:** bốn nhánh có thể cần gần `4T` cộng chi phí khác.
-- **Thực thi đồng thời với đủ tài nguyên:** bốn nhánh có thể hoàn thành trong thời gian gần `T` hơn, nhưng phải cấp tài nguyên tính toán và bộ nhớ cho các nhánh cùng lúc.
-- **Thực thi có tranh chấp:** nếu thiếu lõi CPU, băng thông bộ nhớ hoặc RAM, thời gian có thể tăng đáng kể và không đi theo một trong hai ví dụ lý tưởng.
-
-Việc tăng `p` có thể **tăng chi phí tấn công** do tổng công việc tăng, nhưng không nên coi nó là phương tiện tăng sức chống GPU tốt nhất trong mọi trường hợp. Một kẻ tấn công cũng có thể song song hóa những nhánh độc lập và cả các mật khẩu dự đoán khác nhau. Để lựa chọn tham số scrypt, phải xem xét **`N` và `r` cùng `p`**, thay vì nâng riêng `p` như một chỉ số độ mạnh.
-
-## 4. Bộ nhớ của scrypt: `N` và `r` quyết định phần chính
-
-Một ước lượng thường dùng cho vùng nhớ làm việc chính của **một nhánh ROMix** là:
+Keep the password, salt, `N`, `r`, and implementation fixed. Because each branch executes a ROMix call, increasing `p` generally scales the **ROMix branch workload** nearly proportionally with `p`. Initial/final PBKDF2 steps and overhead also apply, so **measured latency has no universal strictly linear formula**.
 
 ```text
-M_branch ≈ 128 × N × r  (byte)
+Number of ROMix branches = p
+
+With N, r constant:
+  total ROMix work ≈ p × single-branch work
+
+If p increases from 1 to 4:
+  there are 4 ROMix branches instead of 1
+  DO NOT assume latency strictly increases 4× or decreases 4×
 ```
 
-Đây là công thức xấp xỉ cho **vùng nhớ chính**, chưa tính các buffer, chi phí runtime hoặc những cấu trúc dữ liệu phụ. Với `N=2^15=32768` và `r=8`:
+Suppose a single ROMix takes time `T` under test conditions:
+
+- **Sequential execution:** four branches may take close to `4T` plus overhead.
+- **Concurrent execution with ample resources:** four branches may complete closer to `T`, but compute and memory resources must be provisioned for all branches at once.
+- **Contended execution:** if CPU cores, memory bandwidth, or RAM are scarce, latency can climb substantially and match neither ideal case.
+
+Raising `p` can **increase attack cost** by increasing total work, yet it should not be treated as the best GPU-resistance lever in every situation. An attacker can also parallelize independent branches as well as distinct candidate passwords. When selecting scrypt parameters, evaluate **`N` and `r` alongside `p`**, rather than cranking up `p` alone as a strength metric.
+
+## 4. scrypt Memory: `N` and `r` Dominate the Core Footprint
+
+A common estimate for the primary working memory of **a single ROMix branch** is:
+
+```text
+M_branch ≈ 128 × N × r  (bytes)
+```
+
+This approximates the **primary buffer**, excluding auxiliary buffers, runtime overhead, or secondary data structures. With `N=2^15=32768` and `r=8`:
 
 ```text
 M_branch ≈ 128 × 32768 × 8
-         = 33.554.432 byte
+         = 33,554,432 bytes
          = 32 MiB
 ```
 
-Thêm `p` vào bài toán cần phân biệt **công việc tổng** và **bộ nhớ đỉnh**:
+Introducing `p` requires separating **total work** from **peak memory**:
 
-| Cấu hình, cùng `N=2^15, r=8` | Số nhánh ROMix | Vùng nhớ chính nếu xử lý từng nhánh | Vùng nhớ các nhánh nếu giữ tất cả đồng thời |
+| Configuration, fixed `N=2^15, r=8` | ROMix Branches | Core Memory If Run One Branch at a Time | Branch Memory If All Held Simultaneously |
 | --- | ---: | ---: | ---: |
 | `p=1` | 1 | ≈ 32 MiB | ≈ 32 MiB |
 | `p=2` | 2 | ≈ 32 MiB | ≈ 64 MiB |
 | `p=4` | 4 | ≈ 32 MiB | ≈ 128 MiB |
 | `p=8` | 8 | ≈ 32 MiB | ≈ 256 MiB |
 
-Các giá trị chỉ cộng **vùng nhớ ROMix chính theo kịch bản lý tưởng**. Các bước PBKDF2 ban đầu và cuối, buffer của `p` khối, overhead thực thi và cách thư viện tái sử dụng vùng nhớ còn tạo khác biệt. Một triển khai xử lý tuần tự có thể tái sử dụng phần lớn workspace; một triển khai chạy `p` nhánh đồng thời phải có đủ vùng nhớ cho các nhánh đang hoạt động.
+These values sum only **the main ROMix buffer in idealized scenarios**. Initial and final PBKDF2 steps, `p`-block buffers, execution overhead, and library buffer reuse introduce further differences. A sequential implementation can reuse most of the workspace; an implementation running `p` branches concurrently must hold workspace for all active branches simultaneously.
 
-Vì thế, câu “**scrypt luôn dùng `128 × N × r × p` byte RAM**” là quá đơn giản, cũng như câu “**`p` không ảnh hưởng RAM**” là không đúng trong mọi cách triển khai. Cách báo cáo chính xác hơn:
+Therefore, saying “**scrypt always uses `128 × N × r × p` bytes of RAM**” is overly simplistic, while saying “**`p` never affects RAM**” is false across implementations. A more accurate statement is:
 
-> Vùng nhớ làm việc chính của mỗi nhánh xấp xỉ `128Nr` byte; tổng đỉnh RAM còn phụ thuộc số nhánh thật sự chạy đồng thời và chi phí bổ sung của thư viện.
+> Primary working memory per branch is approximately `128Nr` bytes; total peak RAM also depends on how many branches actually run simultaneously and library overhead.
 
-### Sơ đồ hai chiến lược thực thi `p=4`
+### Diagram of Two Execution Strategies for `p=4`
 
 ```text
-TUẦN TỰ (tái sử dụng workspace):
-  thời gian: [ROMix 0] [ROMix 1] [ROMix 2] [ROMix 3]
-  bộ nhớ:    [ ~M ]      [ ~M ]      [ ~M ]      [ ~M ]
+SEQUENTIAL (reusing workspace):
+  time:   [ROMix 0] [ROMix 1] [ROMix 2] [ROMix 3]
+  memory: [ ~M ]      [ ~M ]      [ ~M ]      [ ~M ]
 
-SONG SONG (nếu đủ CPU và RAM):
-  thời gian: [ROMix 0]
-             [ROMix 1]
-             [ROMix 2]
-             [ROMix 3]
-  bộ nhớ:    [ ~M ][ ~M ][ ~M ][ ~M ] cùng lúc
+PARALLEL (if sufficient CPU and RAM):
+  time:   [ROMix 0]
+          [ROMix 1]
+          [ROMix 2]
+          [ROMix 3]
+  memory: [ ~M ][ ~M ][ ~M ][ ~M ] simultaneously
 
-Ở đây M ≈ 128 × N × r byte cho mỗi nhánh.
+Here M ≈ 128 × N × r bytes per branch.
 ```
 
-Sơ đồ minh họa ý tưởng, **không cam kết** thư viện đang dùng sẽ chọn một trong hai chiến lược cụ thể. Cần đo thực tế trên phiên bản thư viện và máy chủ dự định triển khai.
+This diagram is conceptual and **does not guarantee** which strategy your library chooses. Measure on the exact library version and target server hardware.
 
-## 5. Vì sao `p` không phải “số luồng CPU”?
+## 5. Why Is `p` Not “CPU Thread Count”?
 
-Có ba lý do:
+There are three reasons:
 
-1. **Định nghĩa thuật toán khác cơ chế lập lịch.** RFC mô tả `p` nhóm tính toán ROMix độc lập; nó không bắt buộc một thư viện phải tạo `p` thread hay process.
-2. **Hệ điều hành và runtime có giới hạn riêng.** Một server có thể chỉ được cấp hai vCPU dù `p=8`, hoặc đang chạy nhiều yêu cầu cùng lúc khiến các nhánh phải chia sẻ CPU.
-3. **Bộ nhớ có thể là nút thắt.** Trên máy đã gần hết RAM, mở rộng xử lý nhánh song song có thể gây thiếu bộ nhớ, paging hoặc giảm throughput.
+1. **Algorithm definition differs from scheduling.** The RFC defines `p` independent ROMix computation groups; it does not mandate that a library spawn `p` threads or processes.
+2. **OS and runtime impose their own limits.** A server might only have two vCPUs even when `p=8`, or be handling many concurrent requests so branches contend for CPU time.
+3. **Memory may be the bottleneck.** On a host already near its RAM limit, parallelizing branches can trigger OOMs, paging, or reduced throughput.
 
-Trong lập trình, nếu API nhận `p`, hãy hiểu đó là **tham số của KDF**, không phải lời hứa cải thiện latency. Những tên API như `parallelism` có thể dẫn đến giả định sai nếu không đọc tài liệu.
+In code, when an API accepts `p`, treat it as a **KDF parameter**, not a latency-improvement promise. Parameter names like `parallelism` can invite mistaken assumptions unless documentation is read carefully.
 
-**Cũng không nên nhầm `p` của scrypt với `p` của Argon2id.** Cả hai đều liên quan đến song song, nhưng cơ chế nội bộ và cách phân bổ bộ nhớ **khác nhau**:
+**Also avoid confusing scrypt's `p` with Argon2id's `p`.** Both relate to parallelism, yet their internal mechanics and memory allocation models **differ**:
 
-- Với scrypt, các nhánh ROMix có thể được tính độc lập, mỗi nhánh có workspace cỡ `128Nr`.
-- Với Argon2id, `p` mô tả các làn xử lý trong một cấu trúc bộ nhớ được cấu hình bằng tổng tham số `m`; không được suy ra bộ nhớ tổng đơn giản bằng `m × p`.
+- In scrypt, ROMix branches can be computed independently, each with a workspace of order `128Nr`.
+- In Argon2id, `p` defines processing lanes within a single memory structure sized by total parameter `m`; total memory is not simply `m × p`.
 
-Vì vậy, **không thể so sánh “scrypt p=4” với “Argon2id p=4” bằng một tỷ lệ trực tiếp**.
+Hence, **you cannot directly compare “scrypt p=4” against “Argon2id p=4” using a direct ratio**.
 
-## 6. Đối tượng tấn công có GPU thì `p` giúp gì?
+## 6. When Attackers Have GPUs, How Does `p` Help?
 
-Khi kẻ tấn công có một bản sao của password verifier, họ có thể thử các mật khẩu dự đoán **ngoại tuyến**. GPU có khả năng xử lý nhiều phép tính độc lập song song; hai cấp độ song song cần được xét:
+When an attacker possesses a copy of password verifiers, they can test candidate passwords **offline**. GPUs excel at executing many independent computations in parallel; two levels of parallelism apply:
 
-- **Giữa các ứng viên mật khẩu:** mỗi ứng viên có thể được kiểm tra độc lập với những ứng viên khác.
-- **Giữa các nhánh ROMix trong một lần scrypt:** cùng một ứng viên nhưng `p` nhánh có thể được tính độc lập trước khi ghép kết quả.
+- **Across password candidates:** each candidate can be tested independently of every other candidate.
+- **Across ROMix branches within one scrypt call:** even for a single candidate, the `p` branches can be computed independently before final aggregation.
 
-Scrypt làm tăng chi phí tấn công bằng việc yêu cầu vùng nhớ và truy cập bộ nhớ đáng kể. Tuy nhiên, bản thân khả năng song song hóa các nhánh **không biến mất** khi tăng `p`; trên phần cứng phù hợp, kẻ tấn công có thể tận dụng chính tính độc lập này. `N` và `r` có vai trò đặc biệt quan trọng trong việc xác định bộ nhớ của mỗi nhánh.
+scrypt raises attack costs by demanding substantial memory buffers and memory accesses. However, branch-level parallelism **does not disappear** as `p` rises; on suitable hardware, attackers can exploit that exact independence. `N` and `r` play an especially decisive role in setting the memory footprint of each branch.
 
 ```mermaid
 flowchart TD
-    A[Đối tượng có verifier, salt và N/r/p] --> B[Chọn nhiều mật khẩu dự đoán]
-    B --> C[Mỗi ứng viên có p nhánh ROMix]
-    C --> D[Phân bổ CPU/GPU và workspace]
-    D --> E[Giới hạn bởi tính toán, dung lượng và băng thông]
-    E --> F[Kiểm tra kết quả với verifier]
-    F --> G{Có ứng viên khớp?}
-    G -->|Không| B
-    G -->|Có| H[Đã đoán ra mật khẩu]
+    A[Attacker has verifier, salt, and N/r/p] --> B[Select many candidate passwords]
+    B --> C[Each candidate has p ROMix branches]
+    C --> D[Allocate CPU/GPU and workspaces]
+    D --> E[Constrained by compute, memory capacity, and bandwidth]
+    E --> F[Compare output against verifier]
+    F --> G{Any candidate matches?}
+    G -->|No| B
+    G -->|Yes| H[Password guessed]
 ```
 
-Không có phép chuyển đổi phổ quát từ `N, r, p` sang “mật khẩu/giây trên GPU”. Tốc độ còn tùy thiết bị, lượng VRAM, băng thông bộ nhớ, chiến lược phân bổ các ứng viên và thư viện triển khai. Không lấy kết quả benchmark trên CPU server để tuyên bố tốc độ dò đoán của GPU/ASIC.
+There is no universal conversion formula from `N, r, p` to “passwords/sec on GPU.” Actual speed depends on device architecture, VRAM size, memory bandwidth, candidate batching strategy, and implementation. Never take server CPU benchmark figures and declare them to be GPU/ASIC cracking speeds.
 
-Điều tương tự áp dụng cho các thuật toán khác:
+The same holds across algorithms:
 
-| Thuật toán | Cơ chế tăng chi phí chính | Liên hệ đến song song |
+| Algorithm | Primary Cost Mechanism | Relationship to Parallelism |
 | --- | --- | --- |
-| **scrypt** | Bộ nhớ và tính toán qua `N, r, p` | `p` tạo các nhánh ROMix độc lập; số nhánh chạy cùng lúc tùy implementation |
-| **Argon2id** | Bộ nhớ `m`, thời gian `t`, làn `p` | `p` là mức song song trong cấu trúc bộ nhớ Argon2id, không cùng ngữ nghĩa với scrypt |
-| **bcrypt** | Work factor tăng gần `2^cost` | Nhiều phép kiểm tra ứng viên vẫn có thể chạy song song, nhưng không có núm điều chỉnh bộ nhớ lớn như scrypt |
-| **PBKDF2** | Nhiều vòng PRF, thường HMAC | Nhiều ứng viên độc lập có thể chạy song song; chi phí chủ yếu là tính toán |
+| **scrypt** | Memory and compute via `N, r, p` | `p` creates independent ROMix branches; concurrent execution varies by implementation |
+| **Argon2id** | Memory `m`, time `t`, lanes `p` | `p` controls lanes inside Argon2id's memory layout; different semantics from scrypt |
+| **bcrypt** | Work factor scaling roughly `2^cost` | Multiple candidate checks run in parallel; lacks a large memory knob like scrypt |
+| **PBKDF2** | Repeated PRF calls, usually HMAC | Independent candidates parallelize readily; cost is primarily computational |
 
-Trong hệ thống mới, **Argon2id** thường được ưu tiên nếu môi trường và thư viện hỗ trợ. **scrypt** vẫn là lựa chọn password KDF memory-hard phù hợp trong nhiều trường hợp. Quan trọng hơn tên thuật toán là **cấu hình đủ mạnh, mật khẩu khó đoán, salt riêng và cơ chế vận hành an toàn**.
+For new systems, **Argon2id** is generally preferred when supported by the runtime and libraries. **scrypt** remains a strong memory-hard password KDF in many scenarios. More important than the algorithm name alone are **sufficiently strong parameters, unpredictable passwords, unique salts, and secure operations**.
 
-## 7. Thực hành đo tác động của `p` bằng Python
+## 7. Hands-On: Measuring the Effect of `p` in Python
 
-Thư viện chuẩn Python cung cấp `hashlib.scrypt` để dẫn xuất byte khóa. Ví dụ này dùng **cùng mật khẩu thử nghiệm, cùng salt, cùng `N` và `r`**, chỉ thay đổi `p` rồi đo thời gian. Mục đích là quan sát hành vi của thư viện trên máy đang chạy, **không phải đo tốc độ cracking hay chứng nhận tham số production**.
+The Python standard library provides `hashlib.scrypt` for deriving key bytes. This example uses **the same test password, salt, `N`, and `r`**, varying only `p` and measuring elapsed time. Its purpose is to observe library behavior on the current machine, **not to measure cracking speed or certify production parameters**.
 
 ```python
 import hashlib
@@ -210,11 +210,11 @@ from time import perf_counter
 PASSWORD = b"lab-only-password-not-used-by-any-account"
 SALT = secrets.token_bytes(16)
 
-# Bộ tham số cho bài thực hành, không phải khuyến nghị production.
+# Parameters for lab exercise only, not a production recommendation.
 N = 1 << 14
 R = 8
 P_VALUES = (1, 2, 4)
-MAX_MEMORY_BYTES = 128 * 1024 * 1024  # Giới hạn tài nguyên API.
+MAX_MEMORY_BYTES = 128 * 1024 * 1024  # API resource limit.
 SAMPLES = 5
 
 
@@ -246,60 +246,60 @@ for p in P_VALUES:
         f"median_ms={median(measurements_ms):.1f}",
     )
 
-# Không in khóa dẫn xuất, mật khẩu thật hay verifier của người dùng.
+# Never print derived keys, real passwords, or user verifiers.
 ```
 
-Khi chạy chương trình, hãy **ghi lại điều kiện đo**: phiên bản Python/OpenSSL, CPU, số vCPU được cấp, RAM khả dụng và tải nền. Với `N=2^14, r=8`, vùng nhớ chính theo công thức `128Nr` là khoảng **16 MiB cho một nhánh**. `MAX_MEMORY_BYTES` là giới hạn dành cho API, **không phải số đo RSS thực tế hay cam kết đúng 128 MiB đã được cấp**.
+When running the program, **record the measurement conditions**: Python/OpenSSL versions, CPU model, allocated vCPUs, available RAM, and background load. With `N=2^14, r=8`, primary memory per `128Nr` is roughly **16 MiB for a single branch**. `MAX_MEMORY_BYTES` is an API-level guardrail, **not an actual RSS reading or a commitment that 128 MiB is allocated**.
 
-**Diễn giải kết quả đúng:**
+**Interpreting results accurately:**
 
-- Nếu `p=4` chậm hơn `p=1` gần bốn lần trên một runtime, đó có thể là dấu hiệu các nhánh được thực hiện gần tuần tự hoặc gặp giới hạn tài nguyên.
-- Nếu `p=4` không chậm hơn bốn lần, không thể kết luận phép tính cần ít công việc hơn; thư viện có thể tận dụng song song hoặc có các khác biệt triển khai.
-- Nếu phép gọi bị từ chối vì `maxmem` hoặc giới hạn runtime, đó là **ràng buộc tài nguyên cần xử lý**, không phải bằng chứng rằng cấu hình bảo mật không hợp lệ về mặt mật mã.
-- Không khẳng định `p=4` là “bảo mật gấp bốn lần”. Chi phí tấn công thực tế phụ thuộc cả phần cứng, cấu hình và thứ tự đoán ứng viên.
+- If `p=4` is nearly four times slower than `p=1` on a given runtime, branches are likely executing roughly sequentially or hitting resource constraints.
+- If `p=4` is less than four times slower, do not conclude the computation requires less work; the library may be using parallelism or optimization differences.
+- If a call is rejected due to `maxmem` or runtime limits, that is a **resource constraint to handle**, not proof that the configuration is cryptographically invalid.
+- Never claim `p=4` gives “four times the security.” Real attack cost depends on hardware, full parameter tuning, and candidate ordering.
 
-Trong ứng dụng thật, phải đo cả **tạo hash** và **verify**, thử tải đăng nhập đồng thời, theo dõi độ trễ p95/p99, RAM, CPU, timeout và các tình huống lỗi. Với scrypt, việc `maxmem` có mặt trong một API cũng không thay thế cơ chế giới hạn concurrency của ứng dụng.
+In real applications, measure both **hash creation** and **verification**, load-test concurrent logins, and track p95/p99 latency, RAM, CPU, timeouts, and error paths. For scrypt, passing `maxmem` to an API never replaces application-level concurrency limits.
 
-## 8. Chọn `p` cùng `N` và `r`, không chọn riêng lẻ
+## 8. Choosing `p` Together with `N` and `r`, Not in Isolation
 
-Ba tham số scrypt tạo ra sự đánh đổi tương tác:
+scrypt's three parameters create interacting trade-offs:
 
-| Nếu thay đổi | Tác động xu hướng | Cần kiểm tra |
+| Change | Trend Impact | What to Verify |
 | --- | --- | --- |
-| Tăng `N`, giữ `r,p` | Vùng nhớ mỗi nhánh và lượng công việc tăng | Điều kiện `N` hợp lệ, memory limit, độ trễ |
-| Tăng `r`, giữ `N,p` | Vùng nhớ chính mỗi nhánh tăng gần tỷ lệ `r`, công việc cũng tăng | RAM, giới hạn tham số, băng thông |
-| Tăng `p`, giữ `N,r` | Nhiều nhánh ROMix hơn, tổng công việc tăng | Số nhánh thực thi đồng thời, CPU, memory peak, latency |
-| Tăng cả `N,r,p` | Có thể nâng chi phí đáng kể nhưng tăng rủi ro quá tải | Benchmark hệ thống và khả năng chống dò đoán offline |
+| Increase `N`, keep `r,p` | Memory per branch and workload increase | Valid `N` constraints, memory limits, latency |
+| Increase `r`, keep `N,p` | Primary memory per branch scales roughly with `r`, workload increases | RAM, parameter bounds, memory bandwidth |
+| Increase `p`, keep `N,r` | More ROMix branches, total workload increases | Concurrent branch execution, CPU, peak memory, latency |
+| Increase `N,r,p` together | Can raise cost substantially but increases overload risk | System benchmarks and offline resistance |
 
-Một quy trình lựa chọn có thể áp dụng:
+A practical selection workflow:
 
-1. **Xác định threat model:** giả định verifier/backup bị lộ, đối tượng tấn công có phần cứng song song và ngân sách thử đoán.
-2. **Chọn bộ tham số khởi đầu theo tài liệu cập nhật và ràng buộc hiện tại:** không coi giá trị trong bài thực hành là chính sách mặc định.
-3. **Đo bộ nhớ từng nhánh và bộ nhớ đỉnh thực tế:** công thức `128Nr` chỉ là cơ sở ước lượng, không thay thế đo runtime.
-4. **Đo độ trễ và throughput:** thử `p` theo nhóm cấu hình hợp lệ, giữ `N,r` cố định khi so sánh ảnh hưởng `p`.
-5. **Thử tải đồng thời:** nhiều lần verify cùng lúc có thể gây tranh chấp CPU/RAM dù một lần đo riêng lẻ rất nhanh.
-6. **Chốt cấu hình theo yêu cầu bảo mật và SLO:** cân đối chi phí offline, trải nghiệm người dùng và tính sẵn sàng, đồng thời giám sát sau triển khai.
+1. **Define the threat model:** assume verifiers/backups are exposed and the attacker has parallel hardware and a guessing budget.
+2. **Choose starting parameters from current guidance and constraints:** do not treat lab exercise values as default policy.
+3. **Measure per-branch and actual peak memory:** `128Nr` is only an estimation baseline, not a substitute for runtime measurement.
+4. **Measure latency and throughput:** test `p` across valid configurations while holding `N,r` fixed to isolate `p`'s effect.
+5. **Run concurrent load tests:** many simultaneous verifications can cause CPU/RAM contention even when an isolated run looks fast.
+6. **Finalize parameters against security goals and SLOs:** balance offline cost, user experience, and availability, and monitor post-deployment.
 
 ```mermaid
 flowchart TD
-    A[Chọn thuật toán và mô hình đe dọa] --> B[Đề xuất bộ N, r, p]
-    B --> C[Benchmark một lần hash/verify]
-    C --> D[Đo RAM và tải đồng thời]
-    D --> E{Đạt yêu cầu an ninh và SLO?}
-    E -->|Chưa| F[Điều chỉnh tham số hoặc hạ tầng]
+    A[Choose algorithm and threat model] --> B[Propose N, r, p set]
+    B --> C[Benchmark single hash/verify]
+    C --> D[Measure RAM and concurrent load]
+    D --> E{Meets security and SLO targets?}
+    E -->|Not yet| F[Adjust parameters or infrastructure]
     F --> B
-    E -->|Đạt| G[Triển khai, quan sát, lập kế hoạch nâng cấp]
+    E -->|Yes| G[Deploy, observe, plan upgrades]
 ```
 
-Đối với một sản phẩm mới, đánh giá **Argon2id** trước cũng hợp lý, vì thuật toán này thường được ưu tiên trong các hướng dẫn hiện đại. Nhưng nếu lựa chọn scrypt, vẫn phải **cấu hình và benchmark đầy đủ `N, r, p`**, thay vì mặc định `p` càng cao càng tốt.
+For new products, evaluating **Argon2id** first is sensible since modern guidelines generally prefer it. If scrypt is chosen, however, **configure and benchmark `N, r, p` holistically**, rather than assuming higher `p` is always better.
 
-## 9. Lưu `p` ở đâu để xác minh và nâng cấp?
+## 9. Where Should `p` Be Stored for Verification and Upgrades?
 
-**`p` là metadata của password verifier**, không phải bí mật. Khi tạo hash, hệ thống cần lưu **cùng với salt, `N`, `r`, độ dài kết quả, thuật toán/định dạng và giá trị hash**. Nếu thông số dùng khi verify không giống lúc tạo hash, kết quả có thể khác dù người dùng nhập đúng mật khẩu.
+**`p` is password verifier metadata**, not a secret. When hashing, the system must store it **alongside salt, `N`, `r`, output length, algorithm/format, and hash value**. If verification parameters differ from creation parameters, the output will differ even when the user enters the right password.
 
-Không phải thư viện scrypt nào cũng trả về chuỗi verifier tự mô tả. Ví dụ, `hashlib.scrypt` trong Python trả về **byte khóa**, không tự cung cấp một định dạng bản ghi để lưu vào DB. Nếu dùng API này trong một hệ thống xác thực, ứng dụng phải quản lý cấu trúc verifier cẩn thận hoặc ưu tiên thư viện password hashing có định dạng/verify cấp cao được duy trì.
+Not every scrypt library returns a self-describing verifier string. For instance, Python's `hashlib.scrypt` returns **raw key bytes** without providing a database record format. When using such an API in authentication systems, the application must carefully manage the record structure or prefer a maintained high-level password-hashing library with a built-in format and `verify` API.
 
-Ví dụ cấu trúc dữ liệu **minh họa**:
+**Illustrative** data structure example:
 
 ```json
 {
@@ -309,19 +309,19 @@ Ví dụ cấu trúc dữ liệu **minh họa**:
   "r": 8,
   "p": 2,
   "dklen": 32,
-  "salt": "<chuoi-encoded-salt>",
-  "hash": "<chuoi-encoded-hash>"
+  "salt": "<encoded-salt-string>",
+  "hash": "<encoded-hash-string>"
 }
 ```
 
-Hai chuỗi giữa `<...>` chỉ là chỗ giữ chỗ, **không phải dữ liệu xác thực hợp lệ**. Không tùy tiện sửa `p=2` thành `p=4` trong một bản ghi đã lưu: mật khẩu cùng salt và các tham số khác có thể tạo **hash khác**, khiến verify thất bại.
+The strings in `<...>` are placeholders, **not valid authentication data**. Never arbitrarily change `p=2` to `p=4` in a stored record: the same password, salt, and other parameters will yield a **different hash**, breaking verification.
 
-### Luồng rehash an toàn
+### Safe Rehashing Flow
 
 ```text
 saved = database.get_verifier(user_id)
 
-# Parser được giới hạn chặt thuật toán, N/r/p, kích thước và phiên bản.
+# Parser strictly restricts algorithm, N/r/p, sizes, and version.
 params = parse_and_validate(saved)
 ok = verify_scrypt(password_input, params, saved.salt, saved.hash)
 
@@ -329,104 +329,104 @@ if not ok:
     return generic_login_failure()
 
 if policy.needs_rehash(params):
-    # Hash mới với N/r/p hiện hành và salt ngẫu nhiên mới.
+    # New hash using current N/r/p and a fresh random salt.
     fresh = create_scrypt_verifier(password_input, current_policy)
     database.update_if_unchanged(user_id, old=saved, new=fresh)
 
 continue_mfa_and_establish_session()
 ```
 
-Đây là **mã giả** nhằm làm rõ ý tưởng. Việc so sánh hash cần thực hiện bằng API phù hợp hoặc so sánh hằng thời gian, ví dụ `hmac.compare_digest` cho hai giá trị byte có cùng kích thước. Không tự ghép chuỗi verifier theo cách dễ bị nhập nhằng định dạng, không lưu mật khẩu gốc và không ghi byte khóa dẫn xuất vào log.
+This is **pseudocode** to clarify the logic. Hash comparison must use an appropriate API or constant-time comparison such as `hmac.compare_digest` over equal-length byte buffers. Never concatenate verifier strings in ways susceptible to format ambiguity, never store raw passwords, and never log derived key bytes.
 
-Khi cần nâng `N, r, p`, bước verify dùng **tham số cũ đã lưu**. Chỉ khi người dùng nhập đúng mật khẩu, hệ thống mới có thể sinh hash mới với salt mới và cấu hình mới. Bắt buộc lưu `p` từ đầu để các tài khoản có cấu hình khác nhau vẫn verify được. Với tài khoản không đăng nhập lâu, cần kế hoạch phục hồi/đặt lại mật khẩu nếu muốn ngừng hỗ trợ cấu hình cũ.
+When raising `N, r, p`, verification runs with **stored legacy parameters**. Only after the user enters the correct password can the system compute a new hash with a fresh salt and updated parameters. Storing `p` from day one is mandatory so accounts across parameter generations continue to verify cleanly. For dormant accounts that rarely log in, plan a recovery/password-reset flow if legacy profiles must eventually be retired.
 
-### Chống metadata độc hại làm cạn tài nguyên
+### Preventing Malicious Metadata from Exhausting Resources
 
-Nếu một bản ghi hoặc một yêu cầu chưa đáng tin có thể đưa `N=2^30`, `r` hoặc `p` cực lớn vào thư viện, ứng dụng có nguy cơ cấp phát quá nhiều RAM hoặc CPU. **Cần kiểm tra chặt tham số và giới hạn tài nguyên trước khi gọi KDF**, kể cả khi metadata được lưu trong DB nội bộ:
+If a corrupted record or untrusted input can feed `N=2^30` or huge `r`/`p` values into the library, the application risks excessive RAM or CPU allocation. **Strictly validate parameters and enforce resource caps before calling the KDF**, even when metadata comes from an internal database:
 
-- Chỉ chấp nhận các thuật toán và phiên bản mà hệ thống thực sự hỗ trợ.
-- Giới hạn `N` ở lũy thừa hai hợp lệ và trong tập/range do hệ thống đánh giá; kiểm tra `r,p` trước khi nhân để tránh overflow và chi phí quá mức.
-- Giới hạn kích thước salt, hash và bản ghi; áp dụng `maxmem` nếu API hỗ trợ.
-- Giới hạn số lần hash/verify chạy đồng thời, kể cả khi người dùng liên tục nhập sai mật khẩu.
+- Accept only algorithms and format versions explicitly supported by the system.
+- Restrict `N` to valid powers of two within an evaluated set/range; validate `r,p` before multiplication to avoid overflows and excessive costs.
+- Cap salt, hash, and record lengths; apply `maxmem` when supported by the API.
+- Cap concurrent hash/verify operations, including when users repeatedly submit wrong passwords.
 
-## 10. `p` và nguy cơ quá tải hệ thống đăng nhập
+## 10. `p` and Login System Overload Risks
 
-Một cuộc tấn công **online** không cần lấy được database: đối tượng tấn công có thể gửi nhiều request đăng nhập để khiến máy chủ phải chạy KDF. Nếu mỗi request dùng `p` cao, tổng nhu cầu CPU và có thể cả RAM càng đáng quan tâm.
+An **online** attack does not require stealing the database: an attacker can send floods of login requests to force the server to evaluate the KDF. If each request uses a high `p`, total CPU and potentially RAM demand becomes a serious concern.
 
-Giả sử mỗi nhánh ROMix cần khoảng **32 MiB vùng nhớ chính**, một triển khai thực thi đồng thời `p=4` nhánh có thể cần xấp xỉ **128 MiB** cho riêng các workspace của một phép verify. Nếu ứng dụng nhận đồng thời **40 phép verify** ở điều kiện đó:
+Suppose each ROMix branch requires roughly **32 MiB of main memory**, and an implementation executing `p=4` branches concurrently requires roughly **128 MiB** for workspaces in a single verification. If the application handles **40 concurrent verifications** under those conditions:
 
 ```text
-40 × 4 × 32 MiB = 5.120 MiB = 5 GiB
+40 × 4 × 32 MiB = 5,120 MiB = 5 GiB
 ```
 
-Đây là **kịch bản tính theo bộ nhớ của các nhánh đồng thời**, không phải cam kết `hashlib.scrypt` hay thư viện bất kỳ sẽ dùng đúng 5 GiB. Bộ nhớ đỉnh thực tế có thể khác do số nhánh được chạy cùng lúc, cách tái sử dụng workspace, overhead và giới hạn CPU. Dù vậy, ví dụ đủ để cho thấy **phải kiểm thử số yêu cầu đăng nhập đồng thời** chứ không chỉ một phép hash.
+This is a **calculation scenario assuming concurrent branch memory**, not a promise that `hashlib.scrypt` or any specific library will allocate exactly 5 GiB. Actual peak memory varies with concurrent branch scheduling, workspace reuse, overhead, and CPU limits. Even so, the example clearly demonstrates **why you must test concurrent logins** rather than only single hashes.
 
-Các kiểm soát vận hành cần kết hợp:
+Operational controls to combine:
 
-- **Rate limiting và giám sát** thử đăng nhập bất thường, kể cả signup, đổi/đặt lại mật khẩu.
-- **Worker pool và hàng đợi có giới hạn** để tránh đồng thời kích hoạt quá nhiều KDF tiêu tốn bộ nhớ.
-- **Giới hạn thời gian và bộ nhớ** cho tác vụ KDF; xác định cách từ chối/backpressure khi hết ngân sách.
-- **MFA**, quản lý phiên và thông báo bất thường để giảm nguy cơ chiếm tài khoản khi mật khẩu bị đoán hoặc dùng lại.
-- **Phân quyền DB, backup và log** để giảm nguy cơ người khác sao chép verifier và thử offline.
+- **Rate limiting and anomaly monitoring** on login attempts, as well as signup and password change/reset endpoints.
+- **Bounded worker pools and queues** to prevent triggering too many memory-heavy KDFs at once.
+- **Timeouts and memory caps** on KDF tasks; define load-shedding/backpressure behavior when budgets are exhausted.
+- **MFA**, session management, and suspicious-activity alerts to mitigate account takeover when passwords are guessed or reused.
+- **DB, backup, and log access controls** to reduce the chance of verifiers being exfiltrated for offline cracking.
 
-Không coi việc hạ `p` đột ngột là cách chữa quá tải duy nhất. Hạ cost làm verifier mới rẻ hơn để thử đoán; cần đánh giá thiết kế, triển khai và tài nguyên tổng thể trước khi sửa chính sách.
+Do not treat sudden `p` reductions as the sole fix for overload. Lowering cost makes new verifiers cheaper to guess; evaluate overall design, implementation, and capacity before altering security policy.
 
-## 11. Những sai lầm thường gặp về parallelization
+## 11. Common Misconceptions About Parallelization
 
-| Nhận định sai | Vì sao sai? | Cách hiểu đúng |
+| Misconception | Why It Is Wrong | Correct Understanding |
 | --- | --- | --- |
-| “`p=4` nghĩa là thư viện mở đúng bốn thread.” | KDF chỉ quy định bốn nhánh, không quy định scheduler | Kiểm tra tài liệu/benchmark implementation |
-| “Tăng `p` từ 1 lên 4 chắc chắn chạy nhanh gấp bốn.” | Tổng công việc tăng; tốc độ phụ thuộc xử lý đồng thời và tài nguyên | Đo latency, throughput và RAM thực tế |
-| “`p` càng lớn thì chống GPU càng tốt, không cần tăng `N`.” | GPU có thể song song hóa nhánh; bộ nhớ mỗi nhánh vẫn do `N,r` quyết định | Đánh giá đủ bộ `N,r,p` và threat model |
-| “RAM scrypt luôn bằng `128Nrp`.” | Công thức bỏ qua reuse/sequential execution và overhead | Phân biệt RAM mỗi nhánh với peak RSS |
-| “`p` của scrypt và Argon2id giống hệt nhau.” | Cấu trúc nhớ và ý nghĩa nội bộ khác nhau | Không so sánh trực tiếp hai giá trị `p` |
-| “Có salt thì không cần memory-hard work factor.” | Salt không làm từng phép thử mật khẩu yếu tốn tài nguyên | Salt riêng và cost đủ mạnh đều cần |
-| “Tăng `p` sau này chỉ cần sửa metadata.” | Hash không còn tương ứng với tham số đã dùng | Verify hash cũ, tạo hash mới với salt mới |
-| “Một phép hash nhanh chứng minh server chịu được tải.” | Bỏ qua hàng trăm request song song và peak RAM | Đo concurrency, p95/p99, giới hạn queue/worker |
-| “Đã có rate limiting nên người lấy DB không thể crack.” | Offline không qua API | Dùng KDF đúng và hạn chế lộ verifier |
+| “`p=4` means the library opens exactly four threads.” | The KDF defines four branches, not the OS scheduler behavior | Check library docs and benchmark the implementation |
+| “Raising `p` from 1 to 4 guarantees 4× speedup.” | Total work increases; actual speed depends on concurrency and hardware | Measure real latency, throughput, and RAM |
+| “Larger `p` gives better GPU resistance without increasing `N`.” | GPUs can parallelize branches; per-branch memory is still driven by `N,r` | Evaluate `N,r,p` together against the threat model |
+| “scrypt RAM is always `128Nrp`.” | Formula ignores sequential buffer reuse and overhead | Distinguish per-branch RAM from process peak RSS |
+| “scrypt `p` and Argon2id `p` work identically.” | Memory layouts and internal semantics differ | Never compare the two `p` values directly |
+| “With a salt, you don't need a memory-hard work factor.” | Salts do not make per-guess testing of weak passwords expensive | Both unique salts and strong costs are required |
+| “Raising `p` later just means updating metadata.” | Existing hashes no longer match the altered parameters | Verify legacy hashes, then rehash with a fresh salt |
+| “One fast hash proves the server handles load.” | Ignores hundreds of concurrent requests and peak RAM | Measure concurrency, p95/p99, and bound queues/workers |
+| “Rate limiting stops anyone with the DB from cracking.” | Offline attacks bypass the API | Use a proper KDF and protect verifiers from leaks |
 
-## 12. Tình huống áp dụng
+## 12. Applied Scenarios
 
-**Tình huống A — Một API Python có `p=4` nhưng CPU chỉ được cấp 1 vCPU.** Nhóm phát triển cho rằng bốn nhánh sẽ tự chạy cùng lúc. **Đánh giá:** không có bảo đảm đó. Cần đo trên đúng môi trường triển khai; hiệu năng có thể chịu giới hạn CPU và số nhánh chạy đồng thời.
+**Scenario A — A Python API sets `p=4` on a container with only 1 vCPU.** The team assumes four branches will execute simultaneously. **Assessment:** no such guarantee exists. Measure on the real deployment environment; throughput may be bottlenecked by CPU and branch scheduling.
 
-**Tình huống B — Tăng `p` từ 1 lên 8 mà giữ `N,r` thấp.** Nhóm cho rằng GPU sẽ không có đủ bộ nhớ. **Đánh giá:** chưa chắc. Bộ nhớ của một nhánh chủ yếu do `128Nr` quyết định; các nhánh có thể được xử lý tuần tự hoặc song song trên phần cứng phù hợp. Phải đánh giá toàn bộ tham số theo hướng dẫn hiện hành.
+**Scenario B — Raising `p` from 1 to 8 while keeping `N,r` low.** The team believes GPUs will run out of memory. **Assessment:** unlikely. Per-branch memory is primarily set by `128Nr`; branches can run sequentially or concurrently on capable hardware. Evaluate the full parameter set against current guidance.
 
-**Tình huống C — Một container thường xuyên bị OOM khi nhiều người đăng nhập.** Đơn vị vận hành thấy mỗi phép scrypt chạy được riêng lẻ. **Đánh giá:** phải đo đồng thời, giới hạn worker và tài nguyên, kiểm tra peak RAM của implementation. Không được chỉ dựa vào một phép benchmark đơn lẻ.
+**Scenario C — A container repeatedly hits OOM during login spikes.** Operations notes that an isolated scrypt call runs fine. **Assessment:** measure under concurrency, bound workers and resources, and inspect implementation peak RAM. Never rely on a single-call benchmark alone.
 
-**Tình huống D — Muốn đổi `p` mà không có mật khẩu gốc.** Đội dữ liệu định cập nhật cột `p` trong DB. **Đánh giá:** không được; sẽ phá vỡ khả năng xác minh. Cần rehash sau lần nhập mật khẩu đúng hoặc thiết kế luồng đặt lại hợp lệ.
+**Scenario D — Attempting to change `p` without the original password.** The data team plans to update column `p` in the DB. **Assessment:** invalid; it will break verification. Rehash upon valid password entry or use an approved reset workflow.
 
-**Tình huống E — So sánh scrypt `p=4` với Argon2id `p=4`.** Nhóm suy ra hai thuật toán dùng bốn lần RAM. **Đánh giá:** sai. Scrypt có các nhánh ROMix độc lập với workspace riêng; Argon2id sử dụng các làn trong vùng nhớ tổng `m`. Benchmark/đánh giá từng thuật toán đúng đơn vị của nó.
+**Scenario E — Comparing scrypt `p=4` with Argon2id `p=4`.** The team concludes both algorithms use 4× RAM. **Assessment:** incorrect. scrypt uses independent ROMix branches with separate workspaces; Argon2id uses lanes inside a shared total memory budget `m`. Benchmark and evaluate each algorithm in its own terms.
 
-**Tình huống F — Mật khẩu yếu và dữ liệu đã bị lộ.** Tài khoản dùng một mật khẩu phổ biến; scrypt có `p` lớn. **Đánh giá:** mật khẩu vẫn có thể bị đoán sớm. Ngoài scrypt, cần kiểm tra mật khẩu phổ biến/bị lộ, mật khẩu riêng từng dịch vụ, MFA và xử lý sự cố phù hợp.
+**Scenario F — Weak passwords and a data breach.** Accounts use common passwords, and scrypt has a high `p`. **Assessment:** passwords can still be guessed quickly. Beyond scrypt, block common/breached passwords, encourage unique passwords, enforce MFA, and execute incident response.
 
-## 13. Bảng kiểm trước khi triển khai
+## 13. Pre-Deployment Verification Table
 
-| Câu hỏi | Điều cần xác minh |
+| Question | What to Verify |
 | --- | --- |
-| `p` có đúng là parallelization parameter của scrypt không? | Số nhánh ROMix, không nhầm với worker thread |
-| `N` có hợp lệ và được đánh giá bảo mật không? | Lũy thừa hai phù hợp, giới hạn theo thư viện và chính sách |
-| `r` và `p` có nằm trong ràng buộc hợp lệ của API không? | Có kiểm tra kiểu, phạm vi, overflow và memory limit |
-| Có ước lượng bộ nhớ từng nhánh? | `128Nr` byte là cơ sở, không phải peak RSS |
-| Có đo peak RAM theo `p` và tải đồng thời? | Dữ liệu trên hạ tầng giống production, không suy đoán |
-| Có benchmark độ trễ, CPU và throughput? | So sánh cấu hình với `N,r` cố định để cô lập tác động `p` |
-| Có hạn chế online DoS? | Rate limiting, giới hạn worker/queue và giám sát |
-| Có lưu `N,r,p`, salt, phiên bản và hash? | Đủ metadata để verify nhiều đời cấu hình |
-| Có lộ trình rehash? | Verify bằng cấu hình cũ, tạo hash mới sau khi mật khẩu đúng |
-| Có bảo vệ password verifier khỏi export/log? | Phân quyền DB, backup, log và quy trình ứng phó |
+| Is `p` properly understood as scrypt's parallelization parameter? | Number of ROMix branches, not confused with worker threads |
+| Is `N` valid and security-reviewed? | Appropriate power of two within library and policy bounds |
+| Are `r` and `p` within API validity limits? | Type, range, overflow, and memory-limit checks in place |
+| Has per-branch memory been estimated? | `128Nr` bytes as baseline, distinct from peak RSS |
+| Has peak RAM been measured under `p` and concurrency? | Data from production-like hardware, not guesswork |
+| Have latency, CPU, and throughput been benchmarked? | Compare configs with fixed `N,r` to isolate `p`'s effect |
+| Are online DoS defenses in place? | Rate limiting, bounded workers/queues, and monitoring |
+| Are `N,r,p`, salt, version, and hash all stored? | Complete metadata to verify across parameter generations |
+| Is there a rehash path? | Verify with legacy config, rehash after valid password check |
+| Are password verifiers protected from export/logging? | DB, backup, and log access controls plus incident procedures |
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **`p` là số nhánh ROMix độc lập của scrypt**, không tự động là số thread CPU hay số request login được xử lý song song.
-- **Khi giữ `N,r` cố định, tăng `p` làm tổng công việc ROMix tăng**; thời gian thực tế phụ thuộc cách triển khai và tài nguyên song song.
-- **Vùng nhớ chính của một nhánh khoảng `128Nr` byte.** Bộ nhớ đỉnh còn tùy số nhánh thực sự chạy đồng thời và overhead; không áp dụng máy móc `128Nrp` cho mọi implementation.
-- **Chọn `N, r, p` như một bộ tham số.** Memory hardness nhằm tăng chi phí thử đoán ngoại tuyến, không ngăn tuyệt đối GPU hoặc cứu được mật khẩu yếu.
-- **Lưu `p` cùng salt, `N`, `r` và hash.** Khi tăng cost, phải verify cấu hình cũ rồi rehash từ mật khẩu đúng với salt mới.
-- **Bảo mật và tính sẵn sàng cùng quan trọng.** Đo RAM, CPU và độ trễ dưới tải đồng thời, giới hạn worker và bảo vệ luồng đăng nhập bằng rate limiting, MFA cùng phân quyền dữ liệu.
+- **`p` is the number of independent ROMix branches in scrypt**, not automatically CPU thread count or concurrent login capacity.
+- **Holding `N,r` constant, increasing `p` raises total ROMix work**; actual elapsed time depends on implementation and parallel resources.
+- **Primary memory per branch is roughly `128Nr` bytes.** Peak memory also depends on concurrent branch execution and overhead; do not blindly apply `128Nrp` across all implementations.
+- **Choose `N, r, p` as a combined set.** Memory hardness aims to raise offline guessing costs, not make GPUs impossible or rescue weak passwords.
+- **Store `p` alongside salt, `N`, `r`, and hash.** When raising costs, verify legacy configs first and rehash verified passwords with a fresh salt.
+- **Security and availability go hand in hand.** Measure RAM, CPU, and latency under concurrent load, bound workers, and protect login flows with rate limiting, MFA, and data access controls.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914): cấu trúc PBKDF2/ROMix, bộ tham số `N,r,p` và các ràng buộc.
-- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): cấu hình scrypt, Argon2id, salt, work factor và nâng cấp hash.
-- [Python — hashlib.scrypt](https://docs.python.org/3/library/hashlib.html#hashlib.scrypt): API `n,r,p,dklen,maxmem` và cách dẫn xuất khóa với scrypt.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): tham số và cấu trúc Argon2 để phân biệt với scrypt.
-- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b/): bảo vệ password verifier, dò đoán ngoại tuyến và vòng đời xác thực.
+- [RFC 7914 — The scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914): PBKDF2/ROMix structure, `N,r,p` parameter set, and constraints.
+- [OWASP — Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): configuring scrypt, Argon2id, salts, work factors, and hash upgrades.
+- [Python — hashlib.scrypt](https://docs.python.org/3/library/hashlib.html#hashlib.scrypt): `n,r,p,dklen,maxmem` API and deriving keys with scrypt.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106): Argon2 parameters and structure for comparison with scrypt.
+- [NIST SP 800-63B — Authentication and Lifecycle Management](https://pages.nist.gov/800-63-4/sp800-63b/): protecting password verifiers, offline guessing resistance, and authentication lifecycle.

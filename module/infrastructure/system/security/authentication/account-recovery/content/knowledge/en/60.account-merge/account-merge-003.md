@@ -1,51 +1,51 @@
-# Credential conflict resolution: xử lý xung đột thông tin xác thực khi gộp tài khoản
+# Credential conflict resolution: handling credential conflicts when merging accounts
 
-## 1. Gộp tài khoản đồng nghĩa thay đổi ranh giới xác thực
+## 1. Merging accounts means changing the authentication boundary
 
-Một người dùng có thể vô tình tạo hai tài khoản: tài khoản A đăng nhập bằng mật khẩu và TOTP, tài khoản B dùng nhà cung cấp danh tính bên ngoài. Khi mất thiết bị xác thực của A, người đó đăng nhập được B và yêu cầu gộp để lấy lại dữ liệu. Nếu hệ thống chỉ chuyển dữ liệu A sang B rồi chấp nhận mọi credential của cả hai, bất kỳ ai đang giữ một credential cũ có thể được hưởng phạm vi truy cập lớn hơn trước.
+A user may unintentionally create two accounts: account A signing in with a password and TOTP, and account B using an external identity provider. Upon losing A's authentication device, the person signs in to B and requests a merge to regain data. If the system simply transfers A's data to B and accepts all credentials from both, anyone holding an old credential could gain a broader access scope than before.
 
-**Credential conflict resolution** là quá trình xác định credential nào được giữ, loại nào cần đăng ký lại, liên kết nào phải xác minh lại và credential nào phải bị thu hồi khi hai tài khoản trở thành một danh tính truy cập thống nhất.
+**Credential conflict resolution** is the process of determining which credentials are kept, which types must be re-enrolled, which links must be re-verified, and which credentials must be revoked when two accounts become a unified access identity.
 
-Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, việc gộp tài khoản phải kết hợp xác minh danh tính, đánh giá rủi ro, token dùng một lần, chống lạm dụng và kiểm soát phiên. Account merge không được trở thành đường bỏ qua recovery của tài khoản mà người yêu cầu chưa chứng minh quyền kiểm soát.
+In `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, account merging must combine identity verification, risk evaluation, single-use tokens, abuse prevention, and session control. Account merge must not become a bypass around recovery for an account whose control the requester has not proven.
 
-Bài này dùng hai khái niệm:
+This article uses two concepts:
 
-- **Tài khoản nguồn — source:** tài khoản sẽ ngừng hoạt động như một chủ thể đăng nhập độc lập.
-- **Tài khoản đích — survivor:** tài khoản tiếp tục tồn tại sau khi gộp.
+- **Source account — source:** the account that will cease operating as an independent login principal.
+- **Destination account — survivor:** the account that continues to exist after the merge.
 
-Chiều gộp phải được chọn rõ. “Gộp A và B” chưa đủ để xác định mật khẩu nào còn hiệu lực, các factor thuộc về ai hoặc phiên cũ có được phép truy cập dữ liệu mới hay không.
+The merge direction must be chosen explicitly. "Merge A and B" is insufficient to determine which password remains valid, whom the factors belong to, or whether old sessions may access the new data.
 
-## 2. Những dạng xung đột cần nhận diện
+## 2. Types of conflicts to identify
 
-Xung đột không chỉ là hai bản ghi trùng khóa trong cơ sở dữ liệu. Có xung đột về quyền sở hữu, độ tin cậy và ngữ nghĩa sử dụng.
+Conflicts are not merely two database records with colliding keys. There are conflicts of ownership, trust level, and usage semantics.
 
-| Dạng xung đột | Ví dụ | Rủi ro nếu tự động hợp nhất |
+| Conflict type | Example | Risk if automatically merged |
 | --- | --- | --- |
-| Hai mật khẩu khác nhau | A có mật khẩu mới, B có mật khẩu cũ bị lộ | Mật khẩu yếu hơn mở được toàn bộ tài khoản sau gộp |
-| Hai tập MFA | A có khóa bảo mật, B chỉ có TOTP | Tập factor mới làm yếu chính sách của tài khoản nhạy cảm |
-| Hai danh tính liên kết | Hai tài khoản gắn với các subject khác nhau của cùng provider | Liên kết nhầm người hoặc tạo thêm đường đăng nhập không được chấp thuận |
-| Cùng định danh đăng nhập | Hai bản ghi dùng cùng email theo dữ liệu cũ | Chọn bản ghi tùy ý dẫn tới chiếm tài khoản |
-| Trạng thái xác minh khác nhau | Email được xác minh ở A nhưng chưa được xác minh ở B | Cờ verified bị sao chép sang một liên kết chưa được chứng minh |
-| Credential đang bị nghi lộ | Source vừa có sự kiện takeover | Credential nguy hiểm được đưa vào survivor |
-| Phiên và token còn sống | Refresh token của B còn hiệu lực | Chủ thể giữ phiên cũ nhận thêm dữ liệu hoặc quyền của A |
+| Two different passwords | A has a new password, B has an old leaked password | Weaker password unlocks the entire merged account |
+| Two MFA sets | A has a security key, B only has TOTP | New factor set weakens the policy of a sensitive account |
+| Two federated identities | Two accounts bound to different subjects of the same provider | Links the wrong person or creates an unapproved login path |
+| Same login identifier | Two records use the same email per legacy data | Arbitrarily choosing a record leads to account takeover |
+| Different verification states | Email verified on A but unverified on B | Verified flag gets copied onto an unproven link |
+| Credential suspected compromised | Source recently had a takeover event | Dangerous credential gets brought into survivor |
+| Live sessions and tokens | B's refresh token is still valid | Holder of old session receives A's additional data or privileges |
 
-Một liên kết đăng nhập có thể không chứa bí mật nhưng vẫn là đường vào tài khoản. Ví dụ, bản ghi liên kết danh tính bên ngoài quyết định một subject upstream sẽ được ánh xạ đến tài khoản local nào. Vì vậy, liên kết đó cần được xử lý như một phần của bề mặt xác thực.
+A login link may contain no secret yet still serve as a pathway into an account. For instance, an external identity link record determines which upstream subject maps to which local account. Therefore, that link must be treated as part of the authentication surface.
 
-Quyền truy cập và credential cũng phải tách riêng. Gộp credential không tự cho phép cộng mọi role, quyền quản trị, membership tenant hoặc entitlement của hai tài khoản. Các xung đột phân quyền cần chính sách riêng; không suy ra quyền mới từ việc hai tài khoản được xác nhận cùng người.
+Access privileges and credentials must also be separated. Merging credentials does not automatically authorize unioning all roles, administrative privileges, tenant memberships, or entitlements of both accounts. Authorization conflicts require their own policy; new privileges must not be inferred from confirming two accounts belong to the same person.
 
-## 3. Chứng minh quyền kiểm soát cả hai tài khoản
+## 3. Proving control of both accounts
 
-Đăng nhập thành công vào survivor không chứng minh quyền sở hữu source. Cùng tên, cùng ảnh đại diện hoặc cùng chuỗi email cũng không đủ để khẳng định hai tài khoản thuộc cùng một chủ thể.
+Successfully signing in to the survivor does not prove ownership of the source. Having the same name, profile photo, or email string is also insufficient to establish that two accounts belong to the same subject.
 
-Một quy trình an toàn cần một trong các đường được chính sách cho phép:
+A secure workflow requires one of the paths permitted by policy:
 
-1. Người dùng xác thực lại với từng tài khoản bằng phương thức đủ mạnh và còn mới.
-2. Nếu không thể xác thực một bên, hoàn thành recovery được chấp thuận cho chính tài khoản đó trước khi cho phép gộp.
-3. Với trường hợp doanh nghiệp có cơ chế quản trị danh tính, dùng quy trình xác minh và phê duyệt được định nghĩa cho đúng phạm vi tổ chức.
+1. The user re-authenticates to each account using a sufficiently strong and fresh method.
+2. If one side cannot authenticate, complete an approved recovery for that exact account before permitting the merge.
+3. For enterprise scenarios with identity governance, use the verification and approval workflow defined for that exact organizational scope.
 
-Mỗi bằng chứng cần ràng buộc với tài khoản, mục đích gộp và hồ sơ hiện tại. Không dùng một token reset mật khẩu chung cho A làm bằng chứng không giới hạn rằng người nhận được phép chuyển mọi dữ liệu A sang bất kỳ tài khoản B nào.
+Each proof must bind to the account, the merge purpose, and the current case. Do not use a generic password reset token for A as unlimited proof that the recipient is allowed to transfer all of A's data to any account B.
 
-Một hồ sơ gộp có thể tham chiếu:
+A merge case may reference:
 
 ```yaml
 mergeCaseId: merge_example_15
@@ -58,26 +58,26 @@ purpose: ACCOUNT_MERGE
 state: PROOF_PENDING
 ```
 
-Các giá trị chỉ minh họa cấu trúc. Bằng chứng thật được máy chủ xác minh, có thời hạn và phạm vi, không phải các chuỗi mà client tự khai báo là hợp lệ.
+Values only illustrate structure. Real proofs are verified server-side, time-bound, and scoped, rather than strings self-asserted as valid by the client.
 
-Tài khoản thuộc hai tenant hoặc hai miền chính sách khác nhau cần đánh giá riêng. Không cho phép một merge thông thường vượt qua ranh giới tenant chỉ vì email trùng nhau. Tài khoản đặc quyền, tài khoản có chủ thể sở hữu khác nhau hoặc tài khoản đang bị điều tra có thể phải bị chặn hoặc chuyển sang quy trình chuyên biệt.
+Accounts belonging to two different tenants or two different policy domains require separate evaluation. Do not allow a routine merge to cross tenant boundaries merely because emails match. Privileged accounts, accounts with different owners, or accounts under investigation may need to be blocked or routed to a specialized workflow.
 
-## 4. Xây dựng merge plan trước khi thay đổi credential
+## 4. Building the merge plan before changing credentials
 
-Một merge plan là danh sách quyết định rõ ràng cho từng loại credential và tác động liên quan. Nó phải được tạo từ snapshot hiện tại của cả source và survivor, rồi được xác nhận theo chính sách.
+A merge plan is an explicit list of decisions for each credential type and related impact. It must be constructed from current snapshots of both source and survivor, then confirmed according to policy.
 
-Các nội dung quan trọng:
+Key contents:
 
-- Chiều gộp và tài khoản tiếp tục tồn tại.
-- Danh sách credential, factor, liên kết danh tính và trạng thái của chúng.
-- Kết quả xác minh quyền kiểm soát mỗi tài khoản.
-- Credential được giữ, thu hồi, thay thế hoặc cần xác minh bổ sung.
-- Các bước đăng ký mới bắt buộc trước khi hoàn tất.
-- Chính sách thu hồi phiên, refresh token, recovery code và thiết bị tin cậy.
-- Các định danh đăng nhập nào tiếp tục được dùng sau gộp.
-- Điều kiện chặn và hạn chế sau khi gộp.
+- Merge direction and the surviving account.
+- List of credentials, factors, identity links, and their statuses.
+- Results of control verification for each account.
+- Credentials kept, revoked, replaced, or requiring additional verification.
+- Mandatory new enrollment steps required before completion.
+- Policy for revoking sessions, refresh tokens, recovery codes, and trusted devices.
+- Which login identifiers continue to be usable after merge.
+- Blocking conditions and post-merge restrictions.
 
-Ví dụ rút gọn:
+Condensed example:
 
 ```yaml
 planVersion: 4
@@ -93,88 +93,88 @@ sessionDecision: REVOKE_PRE_MERGE_SESSIONS
 apiCredentialDecision: EXPLICIT_REVIEW_AND_ROTATION
 ```
 
-Đây là một chính sách minh họa thiên về thận trọng trong recovery, không phải quy tắc bắt buộc cho mọi sản phẩm. Một hệ thống có thể giữ một số credential khi chứng minh được việc giữ đó không làm thay đổi ranh giới bảo mật ngoài phạm vi đã duyệt. Quyết định giữ cần có lý do và điều kiện, không phải hành vi mặc định của thao tác chuyển khóa ngoại.
+This is an illustrative policy leaning toward caution in recovery, not a mandatory rule for every product. A system may retain certain credentials when it can prove that retention does not alter the security boundary beyond the approved scope. Retention decisions need reasons and conditions, not the default behavior of a foreign-key update.
 
-Phê duyệt hoặc xác nhận của người dùng phải gắn với merge plan và phiên bản của hai tài khoản. Nếu có thêm factor, đổi email, thay liên kết provider hoặc thay bằng chứng, hệ thống cần đánh giá lại các quyết định chịu ảnh hưởng.
+User approval or confirmation must bind to the merge plan and the versions of both accounts. If a factor is added, email is changed, provider link is altered, or proof changes, the system must re-evaluate affected decisions.
 
-## 5. Xung đột mật khẩu: không hợp nhất hai bí mật
+## 5. Password conflicts: do not merge two secrets
 
-Password hash không phải dữ liệu để nối, chọn theo thứ tự sắp xếp hoặc so sánh độ mạnh của mật khẩu. Hai hash khác nhau có thể đến từ cùng mật khẩu do salt khác nhau; nhìn vào hash không cho biết mật khẩu nào do chủ tài khoản hợp lệ kiểm soát.
+Password hashes are not data to concatenate, pick by sort order, or compare for password strength. Two different hashes can come from the same password due to different salts; inspecting hashes does not tell which password is controlled by the legitimate account owner.
 
-Các chính sách có thể áp dụng gồm:
+Applicable policies include:
 
-- Giữ mật khẩu survivor sau xác thực lại đủ mạnh, đồng thời vô hiệu hóa mật khẩu source.
-- Yêu cầu đặt mật khẩu mới cho survivor trong phiên merge hạn chế đã được cấp đúng thẩm quyền.
-- Chuyển sang mô hình không mật khẩu nếu sản phẩm và chính sách đã hỗ trợ, sau khi người dùng hoàn tất phương thức xác thực yêu cầu.
+- Keep the survivor's password after sufficiently strong re-authentication, while invalidating the source's password.
+- Require setting a new password for the survivor within a properly authorized, restricted merge session.
+- Transition to passwordless if the product and policy support it, after the user completes the required authentication method.
 
-Không nên chấp nhận đồng thời cả mật khẩu A và B cho cùng tài khoản sau gộp chỉ để giảm thao tác người dùng. Cách đó giữ lại thêm một đường tấn công và khiến việc đổi mật khẩu trở nên khó giải thích: đổi mật khẩu nào mới thực sự chấm dứt quyền của người đang biết mật khẩu cũ?
+Do not accept both A's and B's passwords simultaneously for the same account after merge just to reduce user friction. That preserves an additional attack path and makes password changes hard to reason about: which password change actually terminates access for someone holding the old password?
 
-Nếu phải đặt mật khẩu mới, bước đó phải có quyền hạn riêng được ràng buộc với hồ sơ merge và survivor. Người vận hành không được biết mật khẩu mới. Mật khẩu phải được xử lý theo cơ chế hash an toàn của hệ thống; merge không phải lý do xuất plaintext hoặc ghi hash vào log để “đối chiếu”.
+If a new password must be set, that step must have dedicated authorization bound to the merge case and survivor. Operators must not know the new password. Passwords must be processed through the system's secure hashing mechanism; merging is no reason to export plaintext or log hashes for "comparison."
 
-Trạng thái lịch sử mật khẩu, thời điểm đổi gần nhất và các yêu cầu đổi lại cần được xử lý theo chính sách, không chỉ lấy giá trị thuận tiện nhất từ hai tài khoản. Một quyết định recovery không nên làm mất dấu rằng tài khoản vừa trải qua một thay đổi xác thực nhạy cảm.
+Password history state, last change timestamp, and rotation requirements must be handled per policy rather than taking whichever value is most convenient between the two accounts. A recovery decision should not erase the signal that the account recently underwent a sensitive authentication change.
 
-## 6. MFA, TOTP, HOTP và recovery code
+## 6. MFA, TOTP, HOTP, and recovery codes
 
-### TOTP và HOTP
+### TOTP and HOTP
 
-Sao chép secret TOTP của source sang survivor không chứng minh người đang gộp hiện còn kiểm soát authenticator. Nó còn có thể đưa một secret bị nghi lộ sang tài khoản có nhiều dữ liệu hơn.
+Copying the source's TOTP secret to the survivor does not prove the merging user currently controls the authenticator. It can also bring a suspected compromised secret into an account holding more data.
 
-Chính sách thận trọng là tạo factor thay thế cho survivor, yêu cầu người dùng hoàn tất kiểm chứng và thu hồi factor cũ theo kế hoạch. Nếu giữ factor hiện có, cần xác thực lại bằng factor đó và xác nhận rằng chính sách cho phép nó bảo vệ tài khoản sau gộp. Không tự đánh dấu tất cả factor là verified chỉ vì người dùng vượt qua một factor bất kỳ.
+A cautious policy is to create a replacement factor for the survivor, require the user to complete verification, and revoke the old factor per plan. If retaining an existing factor, re-authenticate with that factor and verify policy permits it to protect the post-merge account. Do not automatically mark all factors verified merely because the user passed any single factor.
 
-HOTP có trạng thái counter; TOTP có các kiểm soát thời gian và chống chấp nhận lại theo triển khai. Không gộp secret hoặc reset trạng thái chống replay tùy tiện. Chuyển dữ liệu factor như một bản ghi thông thường có thể phá vỡ những bảo đảm mà verifier đang dựa vào.
+HOTP carries counter state; TOTP carries timing and replay-rejection controls depending on implementation. Do not arbitrarily merge secrets or reset anti-replay state. Moving factor data as a regular record can break guarantees the verifier relies on.
 
-### Recovery code
+### Recovery codes
 
-Recovery code của cả hai tài khoản là các bí mật dự phòng có thể vẫn nằm trên thiết bị cũ hoặc đã bị sao chép. Với luồng gộp có recovery, một lựa chọn rõ ràng là vô hiệu hóa các bộ cũ và tạo bộ mới cho survivor sau khi đạt điều kiện cần thiết.
+Recovery codes of both accounts are backup secrets that may still reside on old devices or have been copied. For a recovery-involved merge flow, a clear option is invalidating the old sets and generating a fresh set for the survivor once required conditions are met.
 
-Không hợp nhất hai danh sách code còn lại rồi coi đó là tập dự phòng mới. Phải giữ cơ chế lưu verifier an toàn, tiêu thụ một lần và chống cạnh tranh khi sử dụng. Bộ code mới chỉ được hiển thị hoặc bàn giao theo chính sách cho chủ thể hợp lệ, không gửi cho nhân viên phê duyệt.
+Do not concatenate two remaining code lists and treat them as a new backup set. Maintain secure verifier storage, single-use consumption, and race protection during use. New code sets must be displayed or delivered per policy only to the legitimate subject, never sent to an approving staff member.
 
-### Mức bảo vệ của tài khoản
+### Account protection level
 
-Giả sử A có quyền quản trị và yêu cầu khóa bảo mật, còn B có TOTP. Gộp A vào B không tự biến TOTP thành phương thức được phép cho quyền quản trị. Chính sách factor của survivor phải được tính theo phạm vi sau gộp, đồng thời quyền quản trị vẫn cần được đánh giá riêng.
+Suppose A has administrative privileges requiring a security key, while B has TOTP. Merging A into B does not automatically make TOTP an allowed method for administrative privileges. The survivor's factor policy must be computed according to post-merge scope, and administrative privileges still require separate evaluation.
 
-## 7. Passkey và khóa bảo mật: tránh đổi chủ sở hữu chỉ bằng khóa ngoại
+## 7. Passkeys and security keys: avoid changing ownership via foreign key alone
 
-Với credential khóa công khai, khóa riêng nằm ở authenticator hoặc cơ chế lưu trữ của người dùng; máy chủ thường giữ public key và metadata. Merge không cho phép máy chủ tái tạo khóa riêng bị mất.
+With public-key credentials, the private key resides in the authenticator or user's storage mechanism; the server typically holds the public key and metadata. Merging does not allow the server to recreate a lost private key.
 
-Một credential còn có các ràng buộc giao thức như RP, credential ID và user handle. Nếu chỉ thay `account_id` của bản ghi, dữ liệu mà authenticator trả về có thể không còn nhất quán với định danh người dùng mà máy chủ đang kỳ vọng. Xử lý assertion cũng có thể khác giữa luồng có tên người dùng và luồng dùng discoverable credential.
+A credential also carries protocol bindings such as RP, credential ID, and user handle. Simply changing the record's `account_id` may leave the data returned by the authenticator inconsistent with the user identifier the server expects. Assertion handling may also differ between username-first flows and discoverable-credential flows.
 
-Do đó, cần lựa chọn có chủ đích:
+Therefore, make an intentional choice:
 
-1. Đăng ký credential mới cho survivor theo đúng luồng đăng ký và kiểm chứng của hệ thống.
-2. Hoặc giữ credential theo một thiết kế di chuyển danh tính đã được hỗ trợ rõ ràng, bảo toàn ràng buộc giao thức và kiểm tra quyền kiểm soát hiện tại.
+1. Enroll a new credential for the survivor following the system's standard enrollment and verification flow.
+2. Or retain the credential under an explicitly supported identity migration design that preserves protocol bindings and verifies current control.
 
-Lựa chọn thứ hai không phải thao tác sao chép chung áp dụng cho mọi triển khai. Nếu hệ thống chưa định nghĩa cách xử lý user handle, định tuyến đăng nhập và các phiên bản credential, yêu cầu đăng ký lại thường dễ giải thích và kiểm soát hơn.
+The second option is not a generic copy operation applicable to all implementations. If the system has not defined how to handle user handles, login routing, and credential versions, requiring re-enrollment is usually easier to explain and control.
 
-Nếu cùng một credential ID xuất hiện dưới hai chủ thể do dữ liệu cũ hoặc lỗi nhập, không dùng “bản ghi cập nhật gần nhất thắng”. Cần chặn kế hoạch bị ảnh hưởng, xác định phạm vi uniqueness thực tế của credential và làm rõ liên kết nào có thẩm quyền. Không bỏ lỗi duplicate bằng `INSERT IGNORE` rồi thông báo merge thành công.
+If the same credential ID appears under two subjects due to legacy data or import errors, do not use "most recently updated record wins." Block the affected plan, determine the credential's actual uniqueness scope, and clarify which binding is authoritative. Do not swallow duplicate errors with `INSERT IGNORE` and then report merge success.
 
-Credential mới phải được đăng ký trong ngữ cảnh survivor và phiên merge được giới hạn. Việc thêm một public key vào cơ sở dữ liệu chưa đủ; máy chủ phải hoàn tất xác minh ceremony tương ứng trước khi cho phép dùng nó để đăng nhập.
+New credentials must be enrolled within the survivor's context and the restricted merge session. Inserting a public key into the database is not enough; the server must complete the corresponding ceremony verification before allowing it for login.
 
-## 8. Danh tính liên kết và định danh đăng nhập
+## 8. Federated identities and login identifiers
 
-### Không dùng email thay subject của provider
+### Do not substitute email for provider subject
 
-Một danh tính bên ngoài cần được nhận diện bằng định danh ổn định do provider cung cấp trong phạm vi cấu hình tin cậy, chẳng hạn issuer và subject đối với một tích hợp OIDC. Cần xét cả namespace của tích hợp khi thiết kế khóa local; không chỉ so sánh trường email hiển thị.
+An external identity must be identified by the stable identifier supplied by the provider within the trusted configuration scope, such as issuer and subject for an OIDC integration. Consider the integration namespace when designing local keys; do not compare only the display email field.
 
-Hai địa chỉ email giống nhau không bảo đảm hai subject là cùng người. Ngược lại, cùng một người có thể có subject khác nhau giữa các ứng dụng hoặc cấu hình provider. Chính sách không nên suy ra liên kết từ việc so sánh chuỗi email.
+Two identical email addresses do not guarantee two subjects are the same person. Conversely, the same person can have different subjects across different applications or provider configurations. Policy should not infer links from string comparison of emails.
 
-Trước khi đưa một liên kết vào survivor, cần xác minh lại quyền kiểm soát theo chính sách và kiểm tra liên kết đó chưa thuộc một tài khoản khác ngoài cặp đang gộp. Nếu có tài khoản thứ ba, đó là xung đột cần giải quyết; không được âm thầm lấy liên kết khỏi tài khoản đó.
+Before bringing a link into the survivor, re-verify control per policy and confirm the link does not already belong to another account outside the merging pair. If a third account is involved, that is a conflict to resolve; do not silently detach the link from that account.
 
-### Tách liên kết đăng nhập khỏi membership
+### Separate login links from memberships
 
-Một subject upstream được chấp thuận cho đăng nhập survivor không tự mang mọi quyền của một tenant khác. Nếu provider truyền nhóm hoặc role, quá trình ánh xạ quyền vẫn phải kiểm tra phạm vi tổ chức và chính sách hiện hành. Merge không được làm credential của tenant A mở quyền quản trị tenant B.
+An upstream subject approved for survivor login does not automatically carry all privileges of another tenant. If the provider sends groups or roles, privilege mapping must still check organizational scope and current policy. Merging must not let a tenant A credential unlock tenant B administrative privileges.
 
-### Email, số điện thoại và cờ verified
+### Email, phone number, and verified flags
 
-Định danh liên lạc có thể phục vụ đăng nhập, nhận thông báo hoặc recovery. Các vai trò này cần được xét riêng. Một email được thêm để nhận thông báo không mặc nhiên trở thành địa chỉ được dùng để reset mật khẩu.
+Contact identifiers can serve login, notifications, or recovery. These roles must be evaluated separately. An email added for receiving notifications does not implicitly become an address usable for password reset.
 
-Không sao chép `emailVerified=true` hay `phoneVerified=true` như thuộc tính chung của survivor. Ý nghĩa xác minh phải gắn với đúng giá trị, đúng liên kết và phương thức chứng minh. Nếu địa chỉ hoặc số điện thoại thay đổi, bằng chứng cũ không tự áp dụng cho giá trị mới.
+Do not copy `emailVerified=true` or `phoneVerified=true` as generic attributes of the survivor. Verification meaning must remain tied to the exact value, link, and proof method. If an address or phone number changes, old proof does not automatically apply to the new value.
 
-Nếu giữ định danh cũ của source như alias đăng nhập, hệ thống cần phân biệt việc định tuyến người dùng tới survivor với việc chấp nhận credential. Alias không được khiến mật khẩu, token hoặc challenge cũ của source được sử dụng như credential hợp lệ của survivor.
+If retaining the source's old identifier as a login alias, the system must distinguish routing the user to the survivor from accepting credentials. An alias must not allow the source's old password, token, or challenge to be used as a valid credential of the survivor.
 
-## 9. Ví dụ Java: tạo quyết định xử lý credential
+## 9. Java example: generating credential handling decisions
 
-Đoạn mã sau minh họa một bộ lập kế hoạch thuần cho chính sách recovery thận trọng. Nó không đọc bí mật, không sửa dữ liệu và không thực thi merge. Các bằng chứng quyền kiểm soát và trạng thái liên kết phải được máy chủ xác minh trước, không lấy từ boolean do client gửi.
+The following snippet illustrates a pure planner for a cautious recovery policy. It does not read secrets, modify data, or execute a merge. Proof of control and link states must be verified server-side beforehand, not taken from client-submitted booleans.
 
 ```java
 import java.util.List;
@@ -259,15 +259,15 @@ public final class CredentialMergePlanner {
 }
 ```
 
-`RETIRE_AND_SET_FRESH` và `RETIRE_AND_REENROLL` là quyết định cho credential cũ, không phải lệnh tạo một credential mới cho từng bản ghi. Bộ điều phối cần tổng hợp yêu cầu đăng ký mới cho survivor, kiểm chứng chúng và chọn thời điểm thu hồi đúng theo trạng thái giao dịch.
+`RETIRE_AND_SET_FRESH` and `RETIRE_AND_REENROLL` are decisions for old credentials, not commands to create one new credential per record. The orchestrator must consolidate new enrollment requirements for the survivor, verify them, and choose the exact revocation timing based on transaction state.
 
-Ví dụ cố ý không tự giữ password hoặc passkey. Nếu sản phẩm hỗ trợ giữ lại, cần bổ sung nhánh quyết định với điều kiện cụ thể thay vì đổi hành động mặc định thành “copy tất cả”. Credential bị nghi lộ cũng có thể cần được thu hồi ngay bằng quy trình bảo vệ tài khoản, không chờ hồ sơ merge hoàn tất.
+The example intentionally does not preserve passwords or passkeys automatically. If the product supports retention, add a decision branch with specific conditions rather than changing the default action to "copy all." Suspected compromised credentials may also need immediate revocation via account protection workflows without waiting for the merge case to finish.
 
-Một `Plan` không bị chặn vẫn chưa đủ điều kiện thực thi: cả hai tài khoản phải được chứng minh quyền kiểm soát, rủi ro phải được chấp nhận, các đăng ký mới bắt buộc phải hoàn thành và snapshot phải còn khớp. Hành động đối với phiên được lập kế hoạch riêng, không suy ra từ danh sách credential trong ví dụ.
+An unblocked `Plan` is still insufficient for execution: both accounts must have proven control, risk must be accepted, mandatory new enrollments must be completed, and snapshots must still match. Session actions are planned separately, not inferred from the credential list in the example.
 
-## 10. Token và phiên merge phải ràng buộc với cả hai tài khoản
+## 10. Merge tokens and sessions must bind to both accounts
 
-Phiên đăng nhập của một bên không nên tự trở thành phiên toàn quyền cho cả hai. Có thể cấp một capability merge hạn chế sau khi các điều kiện cần thiết đã đạt, với phạm vi tối thiểu:
+One party's login session must not become a full-privilege session for both. A restricted merge capability may be issued once necessary conditions are met, with minimum scope:
 
 ```text
 purpose = ACCOUNT_MERGE
@@ -277,123 +277,123 @@ sourceCredentialVersion + survivorCredentialVersion
 allowedActions + expiresAt + singleUseState
 ```
 
-Credential thật của capability cần được bảo vệ, khó đoán hoặc có cơ chế xác thực phù hợp, có khả năng thu hồi và không được ghi vào log. Máy chủ lấy phạm vi từ trạng thái có thẩm quyền; không tin một JSON mà client tự khai báo là đã hoàn tất proof.
+The actual capability credential must be protected, unpredictable or properly authenticated, revocable, and never logged. The server derives scope from authoritative state; do not trust JSON where the client self-asserts that proofs are complete.
 
-Capability dùng để đăng ký factor mới hoặc xác nhận merge không nên cho phép đọc toàn bộ dữ liệu của cả hai tài khoản. Nó cũng không được tái sử dụng cho một cặp tài khoản khác hoặc cho chiều gộp ngược lại.
+A capability used to enroll a new factor or confirm a merge must not allow reading all data of both accounts. Nor may it be reused for another account pair or for the reverse merge direction.
 
-Việc tiêu thụ quyền hoàn tất phải nguyên tử với chuyển trạng thái tương ứng để hai request đồng thời không gộp một source sang hai survivor. Một token ký hợp lệ vẫn cần cơ chế theo dõi dùng một lần và thu hồi nếu chính sách yêu cầu các tính chất đó.
+Consumption of completion authority must be atomic with the corresponding state transition so two concurrent requests cannot merge one source into two survivors. Even a validly signed token requires single-use tracking and revocation if policy requires those properties.
 
-Nếu người dùng đổi credential sau khi capability được cấp, các phiên bản đã ràng buộc có thể không còn khớp. Hệ thống cần buộc đánh giá lại hoặc cấp capability mới theo chính sách, không bỏ kiểm tra phiên bản chỉ vì token chưa hết hạn.
+If the user changes credentials after the capability is issued, the bound versions may no longer match. The system must force re-evaluation or issue a new capability per policy, rather than skipping version checks simply because the token has not expired.
 
-## 11. Kiểm soát đồng thời, uniqueness và trạng thái gộp
+## 11. Concurrency control, uniqueness, and merge states
 
-Hai tài khoản có thể đang nhận yêu cầu đổi mật khẩu, thêm factor, reset MFA và đăng nhập trong lúc merge diễn ra. Không kiểm soát cạnh tranh sẽ tạo ra những credential nằm ngoài kế hoạch hoặc làm sống lại đường truy cập đã định thu hồi.
+Both accounts may receive password changes, factor additions, MFA resets, and logins while a merge is underway. Without concurrency control, unplanned credentials may be created or login paths slated for revocation may be resurrected.
 
-Một mô hình trạng thái minh họa:
+An illustrative state model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> PROOF_PENDING
-    PROOF_PENDING --> PLAN_READY: đủ bằng chứng
-    PLAN_READY --> ENROLLMENT_PENDING: cần credential mới
-    ENROLLMENT_PENDING --> READY_TO_COMMIT: hoàn tất kiểm chứng
-    PLAN_READY --> READY_TO_COMMIT: không thiếu bước đăng ký
-    READY_TO_COMMIT --> COMMITTING: kiểm tra lại snapshot
-    COMMITTING --> COMPLETED: cập nhật bảo mật thành công
-    COMMITTING --> RECONCILIATION_REQUIRED: tác động phân tán chưa hoàn tất
+    PROOF_PENDING --> PLAN_READY: Sufficient proof
+    PLAN_READY --> ENROLLMENT_PENDING: New credential needed
+    ENROLLMENT_PENDING --> READY_TO_COMMIT: Verification complete
+    PLAN_READY --> READY_TO_COMMIT: No enrollment steps missing
+    READY_TO_COMMIT --> COMMITTING: Re-check snapshot
+    COMMITTING --> COMPLETED: Security updates succeeded
+    COMMITTING --> RECONCILIATION_REQUIRED: Distributed effects incomplete
     PLAN_READY --> CANCELLED
     ENROLLMENT_PENDING --> EXPIRED
 ```
 
-Trạng thái tạm phải giới hạn những đường cập nhật có thể làm thay đổi kế hoạch. Không nhất thiết khóa toàn bộ chức năng vô thời hạn; có thể chặn riêng việc cấp credential và kích hoạt recovery liên quan, hoặc dùng version fence để buộc mọi writer phát hiện merge đang diễn ra.
+Intermediate states must restrict update paths that could alter the plan. It is not always necessary to lock all functionality indefinitely; credential issuance and related recovery triggers can be blocked specifically, or a version fence can be used to force writers to detect the ongoing merge.
 
-Một trình tự local khái niệm:
+A conceptual local sequence:
 
 ```text
 BEGIN TRANSACTION
-  khóa hai tài khoản theo thứ tự ID cố định
-  xác nhận source chưa merge và survivor còn hợp lệ
-  kiểm tra tenant, bằng chứng, rủi ro và plan version
-  kiểm tra credential versions của cả hai tài khoản
-  xác nhận credential mới bắt buộc đã được kiểm chứng
-  kiểm tra uniqueness của các định danh và liên kết được giữ
-  tiêu thụ capability hoàn tất đúng một lần
-  cập nhật credential theo plan và tăng authentication epochs
-  đánh dấu source không còn là chủ thể đăng nhập độc lập
-  ghi audit và outbox phục vụ thu hồi phiên, thông báo
+  lock both accounts in deterministic ID order
+  confirm source not merged and survivor still valid
+  verify tenant, proofs, risk, and plan version
+  verify credential versions of both accounts
+  confirm mandatory new credentials are verified
+  verify uniqueness of retained identifiers and links
+  consume completion capability exactly once
+  update credentials per plan and increment authentication epochs
+  mark source no longer an independent login principal
+  write audit and outbox for session revocation and notifications
 COMMIT
 ```
 
-Khóa trên hai tài khoản chỉ hiệu quả nếu các đường ghi credential khác cũng tuân thủ cơ chế nhất quán tương ứng. Một API thêm passkey bỏ qua trạng thái merge vẫn có thể tạo credential ngoài kế hoạch.
+Locking both accounts works only if other credential write paths also obey the corresponding consistency mechanism. An API for adding a passkey that ignores merge state can still create unplanned credentials.
 
-Các khóa duy nhất cho liên kết danh tính và credential phải phản ánh đúng namespace của hệ thống. Kiểm tra “chưa tồn tại” ở tầng ứng dụng rồi insert không có constraint thích hợp dễ bị race. Khi constraint phát hiện xung đột, cần dừng và đánh giá lại; không bỏ lỗi để tiếp tục với một phần kế hoạch.
+Unique keys for identity links and credentials must accurately reflect the system's namespace. Checking "does not exist" at the application layer and then inserting without proper constraints is prone to races. When a constraint detects a collision, stop and re-evaluate; do not ignore the error to continue with a partial plan.
 
-Trong kiến trúc nhiều dịch vụ, một transaction local không thể tự cập nhật nguyên tử mọi nơi. Cần cơ chế điều phối, xử lý idempotent và trạng thái reconciliation rõ ràng. Khi chưa chắc mọi ràng buộc bảo mật đã áp dụng, không công bố tài khoản là đã merge hoàn chỉnh hoặc cho các phiên cũ nhận thêm quyền.
+In a multi-service architecture, a local transaction cannot atomically update everywhere. Orchestration, idempotent handling, and explicit reconciliation states are required. When it is not yet certain all security constraints have taken effect, do not declare the account fully merged or let old sessions receive extra privileges.
 
-## 12. Phiên cũ, refresh token và credential máy
+## 12. Old sessions, refresh tokens, and machine credentials
 
-Giả sử một kẻ tấn công có refresh token của source trước merge. Nếu refresh service chỉ tìm `source -> survivor` rồi phát access token mới cho survivor, kẻ đó có thể tiếp tục đăng nhập dù mọi credential tương tác đã được thay.
+Suppose an attacker holds a refresh token of the source from before the merge. If the refresh service simply resolves `source -> survivor` and mints a new access token for the survivor, the attacker can continue signing in even though all interactive credentials were replaced.
 
-Vì vậy, cần lập kế hoạch cho từng nhóm:
+Therefore, plan for each category:
 
-| Tài nguyên | Cách xử lý cần được quyết định |
+| Resource | Handling decision required |
 | --- | --- |
-| Phiên trình duyệt của cả hai tài khoản | Thu hồi hoặc yêu cầu xác thực lại trong ngữ cảnh survivor |
-| Refresh token và token family | Thu hồi theo phạm vi đã duyệt, không tự ánh xạ sang survivor |
-| Access token tự chứa | Dùng kiểm tra epoch, danh sách thu hồi hoặc giới hạn hiệu lực phù hợp với thiết kế |
-| Challenge đăng nhập hoặc reset đang chờ | Hủy hoặc làm mất hiệu lực bằng phiên bản và trạng thái |
-| Thiết bị tin cậy, remembered MFA | Xóa hoặc đánh giá lại; không dùng để bỏ MFA sau merge |
-| API key, PAT, credential tích hợp | Quyết định thu hồi hoặc phát lại theo scope và chủ sở hữu đã duyệt |
-| Phiên merge | Kết thúc khi hoàn tất, hủy, hết hạn hoặc bị thu hồi |
+| Browser sessions of both accounts | Revoke or require re-authentication in survivor context |
+| Refresh tokens and token families | Revoke per approved scope; do not auto-map to survivor |
+| Self-contained access tokens | Use epoch checks, revocation lists, or lifetime limits suited to the design |
+| Pending login or reset challenges | Cancel or invalidate via version and state |
+| Trusted devices, remembered MFA | Clear or re-evaluate; do not use to skip MFA post-merge |
+| API keys, PATs, integration credentials | Decide to revoke or reissue per approved scope and owner |
+| Merge session | Terminate upon completion, cancellation, expiration, or revocation |
 
-Tăng `authenticationEpoch` chỉ hữu ích nếu verifier thật sự kiểm tra epoch hoặc nhận thông tin thu hồi theo cơ chế có hiệu lực. Token tự chứa được kiểm tra chữ ký đơn thuần không tự mất hiệu lực khi một bản ghi trong cơ sở dữ liệu đổi.
+Incrementing `authenticationEpoch` helps only if verifiers actually check the epoch or receive revocation info through an effective mechanism. Self-contained tokens validated purely by signature do not automatically become invalid when a database record changes.
 
-Credential tích hợp cần chú ý đặc biệt: một API key của source có thể vốn chỉ được phép đọc một tập dữ liệu hẹp. Chuyển owner sang survivor rồi giữ nguyên quyền mặc định có thể làm tăng phạm vi thực tế. Nếu phát lại, cần xác định scope và sự chấp thuận mới thay vì sao chép credential hoặc cộng quyền.
+Integration credentials deserve special attention: a source API key might originally have read access only to a narrow dataset. Changing its owner to the survivor while preserving default permissions can expand its effective scope. If reissuing, define scope and new consent rather than copying the credential or unioning privileges.
 
-Sau merge, lần đăng nhập tiếp theo nên được đánh giá theo credential và chính sách của survivor. Không sửa lịch sử xác thực để biểu diễn rằng phiên cũ đã chứng minh quyền kiểm soát credential mới hoặc vượt qua MFA mới.
+Post-merge, subsequent logins must be evaluated under the survivor's credentials and policy. Do not alter authentication history to depict an old session as having proven control of a new credential or having passed new MFA.
 
-## 13. Hủy, thất bại giữa chừng và thu hồi sau merge
+## 13. Cancellation, mid-flight failure, and post-merge revocation
 
-Nếu merge bị hủy trước khi commit, cần thu hồi capability tạm, xử lý credential đang chờ đăng ký và giữ nguyên lịch sử hồ sơ. Credential mới chưa hoàn tất không được trở thành một đường đăng nhập hoạt động vào tài khoản khác.
+If a merge is cancelled before commit, revoke temporary capabilities, clean up pending enrollments, and preserve profile history. An incomplete new credential must not become an active login path into another account.
 
-Không tự khôi phục credential đã được thu hồi vì nghi xâm phạm chỉ để “rollback cho giống ban đầu”. Trạng thái bảo mật trước giao dịch không nhất thiết còn an toàn. Rollback dữ liệu nghiệp vụ và xử lý credential cần phân biệt theo từng giai đoạn.
+Do not automatically restore credentials that were revoked due to suspected compromise merely to "roll back to the initial state." Pre-transaction security state is not necessarily still safe. Business data rollback and credential handling must be differentiated by stage.
 
-Khi có tác động phân tán đã được áp dụng một phần, hệ thống cần biết chính xác dịch vụ nào hoàn tất, bước nào có thể retry và điều gì đang chặn đăng nhập. Các tác vụ phải có khóa idempotency gắn với merge case và phiên bản để retry không tạo thêm credential hoặc liên kết.
+When distributed effects have been partially applied, the system must know exactly which services finished, which steps can be retried, and what is blocking login. Jobs must carry idempotency keys bound to the merge case and version so retries do not create extra credentials or links.
 
-Nếu sau merge phát hiện nhầm người hoặc gian lận, ưu tiên bảo vệ tài khoản: thu hồi phiên và capability còn sống, đình chỉ credential liên quan, khóa thao tác nhạy cảm theo chính sách và chuyển xử lý sự cố. Không tự “unmerge” bằng cách chép ngược mọi credential sang hai tài khoản, vì dữ liệu có thể đã bị truy cập và các credential cũ có thể không còn đáng tin.
+If mistaken identity or fraud is discovered after merge, prioritize protecting the account: revoke live sessions and capabilities, suspend related credentials, lock sensitive operations per policy, and escalate to incident response. Do not automatically "unmerge" by copying all credentials back to two accounts, because data may already have been accessed and old credentials may no longer be trustworthy.
 
-Lịch sử source có thể được giữ dưới dạng tombstone hoặc liên kết phục vụ điều tra theo thiết kế. Liên kết lịch sử đó không phải quyền cho phép credential cũ xác thực vào survivor. Phân giải ID phục vụ truy vết và ánh xạ chủ thể cho authorization phải được phân biệt rõ.
+Source history may be kept as a tombstone or investigative link by design. That historical link is not permission for old credentials to authenticate to the survivor. ID resolution for traceability and subject mapping for authorization must be kept strictly distinct.
 
-## 14. Audit, thông báo và quyền riêng tư
+## 14. Audit, notifications, and privacy
 
-Audit cần giải thích được vì sao hệ thống chấp nhận gộp và đã xử lý từng đường xác thực như thế nào. Các trường hữu ích gồm:
+Audit logs must explain why the system accepted the merge and how each authentication path was handled. Useful fields include:
 
-- Merge case, source, survivor, tenant và chiều gộp.
-- Actor yêu cầu, người phê duyệt nếu có và dịch vụ thực thi.
-- Tham chiếu bằng chứng cho từng tài khoản và phiên bản chính sách.
-- Phiên bản kế hoạch, credential versions và digest phạm vi đã xác nhận.
-- Quyết định giữ, thu hồi, đăng ký lại hoặc chặn cho từng credential reference.
-- Các epoch hoặc phiên bản phiên sau thay đổi và trạng thái thu hồi.
-- Trạng thái hoàn tất, lỗi, retry và reconciliation.
+- Merge case, source, survivor, tenant, and merge direction.
+- Requesting actor, approver if any, and executing service.
+- Proof references for each account and policy version.
+- Plan version, credential versions, and confirmed scope digest.
+- Decision to keep, revoke, re-enroll, or block for each credential reference.
+- Post-change epochs or session versions and revocation status.
+- Completion status, errors, retries, and reconciliation.
 
-Không ghi mật khẩu, password hash, secret TOTP, mã dự phòng, private key, token recovery hoặc session cookie vào log. Credential reference và trạng thái đủ để truy vết quyết định mà không sao chép bí mật ra hệ thống logging.
+Do not log passwords, password hashes, TOTP secrets, backup codes, private keys, recovery tokens, or session cookies. Credential references and statuses suffice to trace decisions without copying secrets to logging systems.
 
-Thông báo nên được gửi đến các kênh đã được đánh giá phù hợp của hai tài khoản, nêu chiều gộp, những thay đổi xác thực chính và cách báo cáo nếu không phải người dùng yêu cầu. Không gửi token merge hoặc toàn bộ dữ liệu nhạy cảm trong thông báo an ninh.
+Notifications should be sent to channels evaluated as appropriate for both accounts, stating the merge direction, major authentication changes, and how to report if not requested by the user. Do not send merge tokens or full sensitive data in security notifications.
 
-Giao diện hiển thị kế hoạch cũng cần hạn chế lộ thông tin. Một người chỉ đăng nhập được survivor chưa nên xem đầy đủ email, số điện thoại, credential hay dữ liệu riêng tư của source chỉ vì biết ID tài khoản đó. Có thể hiển thị thông tin tối thiểu và chỉ mở thêm khi bằng chứng cần thiết đã được xác minh.
+The plan display UI must also restrict information disclosure. Someone who has only signed in to the survivor should not see the full email, phone number, credentials, or private data of the source merely by knowing its account ID. Minimal info can be shown and expanded only after required proof has been verified.
 
-## 15. Ví dụ xuyên suốt: hai tài khoản với các đường đăng nhập khác nhau
+## 15. End-to-end example: two accounts with different login paths
 
-An có tài khoản A chứa dữ liệu học tập, đăng nhập bằng mật khẩu và TOTP. An mất điện thoại TOTP, rồi đăng nhập được tài khoản B bằng provider bên ngoài. An đề nghị gộp A vào B.
+An has account A containing learning data, signing in with a password and TOTP. An loses the TOTP phone, then signs in to account B using an external provider. An requests to merge A into B.
 
-Hệ thống không dùng email giống nhau làm kết luận. Nó yêu cầu bằng chứng quyền kiểm soát B còn mới và hoàn thành recovery theo chính sách cho A. Chỉ sau đó, hệ thống mới tạo merge plan với B là survivor.
+The system does not use the matching email as a conclusion. It requires fresh proof of control over B and completion of policy-compliant recovery for A. Only then does the system create a merge plan with B as the survivor.
 
-Kế hoạch minh họa yêu cầu đặt mật khẩu mới cho B, đăng ký factor thay thế, vô hiệu hóa recovery code cũ và xác minh lại liên kết provider được giữ. Những passkey hoặc liên kết khác, nếu có, được xét từng credential. Phạm vi và phiên bản của kế hoạch được An xác nhận theo quy trình.
+The illustrative plan requires setting a new password for B, enrolling a replacement factor, invalidating old recovery codes, and re-verifying the retained provider link. Any other passkeys or links, if present, are evaluated per credential. Plan scope and version are confirmed by An per workflow.
 
-Trong lúc An đăng ký factor mới, có một yêu cầu khác thêm factor vào A. Version fence phát hiện thay đổi và buộc kế hoạch được tính lại. Hệ thống không bỏ qua credential mới đó chỉ vì danh sách đã hiển thị trước đó không có nó.
+While An is enrolling the new factor, another request adds a factor to A. The version fence detects the change and forces the plan to be recomputed. The system does not ignore that new credential merely because the previously displayed list did not include it.
 
-Khi mọi điều kiện đạt, bước commit kiểm tra lại cả hai tài khoản, tiêu thụ capability hoàn tất và cập nhật các credential theo kế hoạch. Các phiên cũ thuộc diện thu hồi mất hiệu lực; A ngừng là chủ thể đăng nhập độc lập. Token cũ của A không được tự đổi thành token của B.
+Once all conditions are met, the commit step re-checks both accounts, consumes the completion capability, and updates credentials according to plan. Old sessions slated for revocation lose validity; A ceases to be an independent login principal. Old tokens of A are not automatically exchanged for tokens of B.
 
-Sau gộp, An đăng nhập theo chính sách của B với credential được chấp nhận. Nếu có quyền nhạy cảm liên quan, chúng tiếp tục chịu đánh giá authorization và hạn chế sau recovery. Quyền kiểm soát hai tài khoản không tự biến thành quyền quản trị mới.
+After merging, An signs in under B's policy with accepted credentials. If sensitive privileges are involved, they remain subject to authorization evaluation and post-recovery restrictions. Control over two accounts does not automatically turn into new administrative privileges.
 
-Điểm cốt lõi của xử lý xung đột credential là quyết định có bằng chứng cho từng đường đăng nhập, giữ đúng phạm vi đã duyệt và đóng được các đường cũ còn rủi ro. Một merge hoàn tất cần giải thích được credential nào xác thực survivor, credential nào đã bị thu hồi và vì sao không có một bí mật cũ vô tình mở ra quyền truy cập lớn hơn.
+The core of credential conflict resolution is making proof-backed decisions for every login path, preserving the exact approved scope, and closing risky legacy paths. A completed merge must be able to explain which credentials authenticate the survivor, which credentials were revoked, and why no old secret accidentally opens broader access.

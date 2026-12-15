@@ -1,193 +1,193 @@
-# Xác minh hoàn tất Mover trong vòng đời danh tính IAM
+# Verifying Mover Completion in the IAM Identity Lifecycle
 
-Trong **Identity and Access Management (IAM)**, **Mover** là quy trình cập nhật danh tính, tài khoản và quyền truy cập khi một người thay đổi vị trí, bộ phận, nhiệm vụ hoặc phạm vi trách nhiệm mà vẫn tiếp tục có quan hệ với tổ chức. **Xác minh hoàn tất Mover** là bước chứng minh rằng các thay đổi đã được thực thi đúng ở những hệ thống liên quan: quyền mới cần thiết đã được cấp, quyền cũ không còn phù hợp đã bị thu hồi, các phiên hoặc credential liên quan được xử lý và không còn sai lệch ngoài những ngoại lệ được phê duyệt.
+In **Identity and Access Management (IAM)**, **Mover** is the process of updating identities, accounts, and access permissions when a person changes position, department, duties, or scope of responsibility while maintaining an ongoing relationship with the organization. **Verifying Mover completion** is the step of proving that changes were accurately executed across relevant systems: necessary new access was granted, inappropriate old access was revoked, related sessions or credentials were handled, and zero drift remains outside approved exceptions.
 
-Trong mô hình **Joiner–Mover–Leaver (JML)**, Mover thường khó xác nhận hơn Joiner vì danh tính đã tồn tại trên nhiều ứng dụng. Một thao tác đổi department trong HRIS hoặc đổi nhóm ở **Identity Provider (IdP)** không có nghĩa mọi ứng dụng đã cập nhật quyền. Đặc biệt, **SSO** giúp đăng nhập nhưng không tự bảo đảm quyền cục bộ, token, phiên cũ hoặc tài khoản đặc quyền đã được xử lý. Vì vậy, kết thúc Mover phải dựa trên **bằng chứng tại hệ thống đích**, thay vì chỉ dựa trên trạng thái workflow “thành công”.
+In the **Joiner–Mover–Leaver (JML)** model, Mover is often harder to confirm than Joiner because the identity already exists across many applications. Changing a department in HRIS or swapping groups in an **Identity Provider (IdP)** does not mean all applications updated permissions. In particular, **SSO** enables login yet does not automatically ensure local permissions, tokens, old sessions, or privileged accounts were addressed. Therefore, concluding Mover must rely on **evidence at target systems**, rather than solely on a "successful" workflow status.
 
-## 1. Khi nào một Mover được coi là hoàn tất?
+## 1. When Is a Mover Considered Complete?
 
-Một Mover chỉ nên được đóng khi đáp ứng các điều kiện theo chính sách:
+A Mover should be closed only when policy-defined conditions are met:
 
-1. **Nguồn nghiệp vụ được xác nhận:** sự kiện thay đổi có danh tính đúng, ngày hiệu lực, vị trí/phạm vi mới và người phê duyệt hoặc nguồn có thẩm quyền.
-2. **Quyền mục tiêu được xác định:** biết bộ quyền mới dựa trên nhiệm vụ và chính sách **RBAC/ABAC**; không chỉ “sao chép quyền của người cùng chức danh”.
-3. **Quyền phải thu hồi được xử lý:** nhóm, entitlement, tài khoản đặc quyền và quyền ngoại lệ từ vai trò cũ không còn nhu cầu đã mất hiệu lực.
-4. **Quyền cần giữ hoặc cấp mới hoạt động:** người dùng thực hiện được các tác vụ hợp lệ trong phạm vi mới mà không có quyền vượt mức.
-5. **Hệ thống đích được đối soát:** các ứng dụng liên quan phản ánh trạng thái mong muốn, kể cả ứng dụng không hỗ trợ provisioning tự động.
-6. **Phiên, token và credential được đánh giá:** những đường truy cập còn hiệu lực theo vai trò cũ được chặn, thu hồi hoặc quản lý bằng biện pháp bù trừ đã duyệt.
-7. **Bằng chứng và ngoại lệ được lưu:** có thể truy nguyên yêu cầu, kết quả, lỗi còn tồn, người chịu trách nhiệm và thời hạn khắc phục.
+1. **Business source confirmed:** the change event carries accurate identity, effective date, new position/scope, and approver or authoritative source.
+2. **Target access determined:** the new permission set is known based on duties and **RBAC/ABAC** policies; never just "cloning a peer's permissions."
+3. **Revocable access handled:** groups, entitlements, privileged accounts, and exception rights from the old role that are no longer needed have ceased to be effective.
+4. **Retained or newly granted access works:** the user can execute valid tasks in the new scope without excessive privileges.
+5. **Target systems reconciled:** relevant applications reflect the desired state, including applications lacking automated provisioning.
+6. **Sessions, tokens, and credentials evaluated:** access paths remaining valid under the old role are blocked, revoked, or governed by approved compensating controls.
+7. **Evidence and exceptions recorded:** requests, outcomes, remaining errors, accountable owners, and remediation deadlines are traceable.
 
-**Hoàn tất quy trình** và **hoàn tất thu hồi quyền thực tế** là hai khái niệm khác nhau. Nếu SCIM trả mã thành công nhưng ứng dụng vẫn giữ role cục bộ, trạng thái cần tiếp tục được theo dõi thay vì đóng Mover là thành công.
+**Workflow completion** and **actual permission revocation completion** are two distinct concepts. If SCIM returns success while the application retains a local role, status must continue being tracked rather than closing Mover as successful.
 
-## 2. Phạm vi cần kiểm tra
+## 2. Verification Scope
 
-| Lớp kiểm tra | Trạng thái mong muốn | Bằng chứng gợi ý |
+| Verification Layer | Desired State | Suggested Evidence |
 | --- | --- | --- |
-| HRIS / nguồn có thẩm quyền | Chức danh, bộ phận, người quản lý, ngày hiệu lực mới đúng | Sự kiện nhân sự và phiên bản bản ghi |
-| IAM / IGA | Quyền mục tiêu và quyền phải thu hồi được tính theo chính sách | So sánh entitlement trước/sau, phê duyệt |
-| IdP / directory | Nhóm, thuộc tính và trạng thái tài khoản phản ánh vai trò mới | Readback từ IdP hoặc directory |
-| Ứng dụng đích | Quyền mới hoạt động và quyền cũ mất hiệu lực | Truy vấn role/ACL thực tế, kiểm tra phân quyền |
-| SCIM / connector | Các thao tác cập nhật/thu hồi đã được hệ thống đích xử lý | Log giao dịch, trạng thái đồng bộ và đối soát |
-| SSO, session, token | Không thể tiếp tục khai thác quyền cũ từ phiên hoặc token không phù hợp | Thử truy cập theo kịch bản được phép, log policy |
-| Tài khoản đặc quyền | Quyền quản trị cũ, quyền khẩn cấp và tài khoản thứ cấp được xử lý | Bản kê PAM, thời hạn và bằng chứng thu hồi |
-| Audit / ticket | Các quyết định và kết quả có thể truy nguyên | Correlation ID, thời điểm, người duyệt, báo cáo |
+| HRIS / authoritative source | Accurate new title, department, manager, effective date | Personnel event and record version |
+| IAM / IGA | Target permissions and revocable permissions computed per policy | Before/after entitlement comparison, approvals |
+| IdP / directory | Groups, attributes, and account state reflect new role | Readback from IdP or directory |
+| Target applications | New access works and old access loses effect | Query actual roles/ACLs, authorization checks |
+| SCIM / connectors | Update/revocation operations processed by target systems | Transaction logs, sync status, and reconciliation |
+| SSO, sessions, tokens | Old rights can no longer be exercised via unsuitable sessions or tokens | Authorized-scenario access tests, policy logs |
+| Privileged accounts | Old admin rights, emergency rights, and secondary accounts handled | PAM inventory, expiration, and revocation evidence |
+| Audit / tickets | Decisions and outcomes are traceable | Correlation ID, timestamps, approvers, reports |
 
-Không phải mọi hệ thống đều hỗ trợ đọc quyền hoặc thu hồi token tức thì. Khi không có API readback, cần phương pháp kiểm chứng khác được phê duyệt, chẳng hạn truy vấn dữ liệu quản trị, kiểm tra chính sách tại ứng dụng hoặc xác nhận độc lập của chủ sở hữu hệ thống. Cần ghi rõ độ tin cậy và giới hạn của từng bằng chứng.
+Not every system supports reading permissions or revoking tokens instantaneously. When no readback API exists, use another approved verification method, such as querying administrative data, inspecting in-app policies, or obtaining independent confirmation from the system owner. Clearly document the reliability and limitations of each piece of evidence.
 
-## 3. Luồng xác minh hoàn tất Mover
+## 3. Mover Completion Verification Flow
 
 ```mermaid
 flowchart TD
-    A[Nhận sự kiện Mover có ngày hiệu lực] --> B[Xác nhận identity và phạm vi thay đổi]
-    B --> C[Tính quyền mục tiêu và quyền cần thu hồi]
-    C --> D[Provisioning / deprovisioning các hệ thống]
-    D --> E[Readback tài khoản, nhóm, role, entitlement]
-    E --> F{Khớp trạng thái mong muốn?}
-    F -->|Không| G[Phân loại sai lệch và xử lý]
+    A[Receive Mover event with effective date] --> B[Confirm identity and change scope]
+    B --> C[Compute target access and revocable access]
+    C --> D[Provision / deprovision systems]
+    D --> E[Read back accounts, groups, roles, entitlements]
+    E --> F{Matches desired state?}
+    F -->|No| G[Classify drift and remediate]
     G --> D
-    F -->|Có| H[Kiểm tra quyền thực thi và phiên cũ]
-    H --> I{Có truy cập tồn dư?}
-    I -->|Có| J[Thu hồi hoặc kiểm soát ngoại lệ]
+    F -->|Yes| H[Check runtime permissions and old sessions]
+    H --> I{Residual access exists?}
+    I -->|Yes| J[Revoke or govern exception]
     J --> H
-    I -->|Không| K[Ghi bằng chứng, đóng Mover]
+    I -->|No| K[Record evidence, close Mover]
 ```
 
-### Bước 1 — Đối chiếu sự kiện với danh tính gốc
+### Step 1 — Match the Event to the Source Identity
 
-Xác nhận yêu cầu thay đổi là của đúng cá nhân, từ nguồn có thẩm quyền và đúng ngày hiệu lực. Nên dùng mã danh tính ổn định như `personId`; không chỉ dựa vào tên hoặc email. Nếu một người có nhiều tài khoản, danh sách kiểm tra phải bao gồm tất cả tài khoản được liên kết với danh tính đó.
+Confirm the change request belongs to the right individual, from an authoritative source, and on the right effective date. Use a stable identity identifier such as `personId`; do not rely solely on name or email. If one person holds multiple accounts, the checklist must cover every account linked to that identity.
 
-Ví dụ, một nhân viên đổi email khi chuyển bộ phận không nhất thiết phải tạo identity mới. Nếu tài khoản cũ không còn liên kết được với identity gốc, quy trình có thể bỏ sót quyền còn tồn dư.
+For instance, an employee changing email when switching departments does not necessarily mean creating a new identity. If the old account stops linking to the root identity, the workflow may overlook lingering residual permissions.
 
-### Bước 2 — Xây dựng trạng thái quyền mục tiêu
+### Step 2 — Build the Target Access State
 
-IAM so sánh quyền hiện tại với quyền cần có sau Mover. **RBAC** mô tả quyền theo vai trò; **ABAC** giới hạn quyền theo thuộc tính như bộ phận, dự án, địa bàn, mức nhạy cảm dữ liệu và trạng thái công việc.
+IAM compares current permissions against post-Mover needed permissions. **RBAC** describes permissions by role; **ABAC** restricts permissions by attributes such as department, project, territory, data sensitivity, and work status.
 
-Có thể biểu diễn tập quyền bằng:
+Permission sets can be represented as:
 
 ```text
-current = quyền đang có tại các hệ thống đích
-target  = quyền được phép theo vai trò mới và ngoại lệ đã duyệt
+current = permissions currently held at target systems
+target  = permissions permitted under new role and approved exceptions
 
 to_grant  = target - current
 to_revoke = current - target
 to_keep   = current ∩ target
 ```
 
-Phép so sánh trên chỉ là **mô hình logic**. Trong thực tế, cần tách quyền trực tiếp, quyền kế thừa qua nhóm, điều kiện ABAC, quyền tạm thời và quyền do ứng dụng tự quản lý. Có những quyền cũ được giữ trong một giai đoạn bàn giao hợp lệ; chúng phải có thời hạn, chủ sở hữu và phê duyệt rõ ràng.
+The comparison above is only a **logical model**. In practice, separate direct permissions, group-inherited permissions, ABAC conditions, temporary rights, and app-managed permissions. Some old permissions may remain during a valid handover window; these must carry clear deadlines, owners, and approvals.
 
-### Bước 3 — Thực thi cập nhật và ghi kết quả
+### Step 3 — Execute Updates and Record Outcomes
 
-IAM có thể cập nhật nhóm tại IdP, dùng **SCIM** hoặc connector để đồng bộ đến ứng dụng và gọi các API riêng để thay entitlement. Mỗi hành động cần có định danh giao dịch, trạng thái, thời gian, chính sách áp dụng và cơ chế retry an toàn.
+IAM can update groups in the IdP, use **SCIM** or connectors to sync to apps, and call custom APIs to alter entitlements. Each action needs a transaction ID, status, timestamp, applied policy, and safe retry mechanism.
 
-Không nên coi sự kiện gửi thành công là hệ thống đích đã áp dụng hoàn toàn. Một số ứng dụng duy trì cache, nhóm nội bộ hoặc cơ chế phân quyền độc lập; vì vậy kết quả phải được đối soát riêng.
+Never assume a successfully dispatched event means the target system applied it completely. Some apps maintain caches, internal groups, or independent authorization layers; therefore outcomes must be reconciled separately.
 
-### Bước 4 — Đọc lại trạng thái và kiểm thử quyền
+### Step 4 — Read Back State and Test Permissions
 
-Kiểm tra danh sách nhóm, role, ACL, quyền dự án và tài khoản đặc quyền **thực tế**. Sau đó xác minh hai chiều:
+Verify **actual** lists of groups, roles, ACLs, project rights, and privileged accounts. Then validate both ways:
 
-- **Positive test:** tác vụ hợp lệ của vị trí mới vẫn được phép.
-- **Negative test:** thao tác thuộc quyền cũ hoặc ngoài phạm vi mới phải bị từ chối.
+- **Positive test:** valid actions for the new position succeed.
+- **Negative test:** actions belonging to old access or outside the new scope are denied.
 
-Kiểm thử phải sử dụng tài khoản thử hoặc quy trình kiểm soát phù hợp, tránh truy xuất dữ liệu thật không cần thiết. Với hệ thống nhạy cảm, có thể dùng bằng chứng từ policy engine hoặc kết quả kiểm tra phân quyền có giám sát.
+Testing must use test accounts or controlled verification procedures, avoiding unnecessary access to real production data. For sensitive systems, use evidence from policy engines or supervised authorization check outputs.
 
-### Bước 5 — Kiểm tra session và token cũ
+### Step 5 — Check Old Sessions and Tokens
 
-Một nhân viên có thể đăng nhập qua SSO trước ngày chuyển bộ phận và giữ phiên ứng dụng hoặc access token với claims cũ. Khi đó, cập nhật nhóm IdP chưa chắc vô hiệu hóa phiên ngay.
+An employee may log in via SSO prior to the transfer date and hold an application session or access token with stale claims. Updating IdP groups may not invalidate that session immediately.
 
-Tùy kiến trúc, biện pháp có thể gồm thu hồi session/refresh token, dùng token ngắn hạn, cập nhật chính sách kiểm tra ở mỗi yêu cầu hoặc yêu cầu xác thực lại. Một số token tự chứa vẫn có thể được chấp nhận đến hạn hết hiệu lực nếu ứng dụng không có cách thu hồi tức thì. **Đánh giá hoàn tất phải dựa trên hành vi truy cập thực tế và giới hạn đã được ghi nhận.**
+Depending on architecture, measures can include revoking sessions/refresh tokens, using short-lived tokens, updating policies checked per request, or requiring re-authentication. Some self-contained tokens may still be accepted until expiration if the app lacks instant revocation. **Completion evaluation must rely on actual access behavior and documented limitations.**
 
-### Bước 6 — Đóng yêu cầu và lưu bằng chứng
+### Step 6 — Close the Request and Store Evidence
 
-Chỉ đóng thành công khi điều kiện kiểm tra đạt hoặc khi có ngoại lệ được phê duyệt phù hợp với chính sách đóng yêu cầu. Bằng chứng nên gồm phiên bản sự kiện nguồn, danh tính, quyền mục tiêu, hệ thống đích, thời điểm hiệu lực, phép đối soát, kiểm tra quyền và trạng thái các ngoại lệ.
+Close successfully only when verification criteria pass or when approved exceptions align with closure policy. Evidence should include source event version, identity, target permissions, target systems, effective timestamps, reconciliation checks, access tests, and exception states.
 
-Nếu một hệ thống chưa thể thu hồi quyền, thông thường Mover cần giữ trạng thái **chưa hoàn tất** hoặc **hoàn tất có ngoại lệ được phê duyệt**, tùy quy trình quản trị rủi ro; không được báo rằng mọi quyền đã thu hồi khi chưa có chứng cứ.
+If a system has not yet revoked access, Mover should normally stay **incomplete** or **complete with approved exceptions**, depending on risk governance; never report all access was revoked without evidence.
 
-## 4. Ví dụ thực tế: chuyển từ tài chính sang phân tích dữ liệu
+## 4. Real-World Example: Transferring from Finance to Data Analytics
 
-Giả sử Hà đang là kế toán và chuyển sang nhóm phân tích dữ liệu. Trước Mover, Hà có quyền `invoice-preparer` tại hệ thống kế toán và quyền truy cập báo cáo tổng hợp.
+Suppose Ha is an accountant transferring to Data Analytics. Before Mover, Ha holds `invoice-preparer` in the accounting system and access to summary reports.
 
-| Hạng mục | Trước Mover | Trạng thái mục tiêu | Xác minh |
+| Item | Before Mover | Target State | Verification |
 | --- | --- | --- | --- |
-| Department | Finance | Data Analytics | Đọc lại từ HRIS và IdP |
-| Vai trò kế toán | `invoice-preparer` | Thu hồi | Kiểm tra role ở ứng dụng kế toán |
-| Vai trò phân tích | Chưa có | `analytics-reader` | Kiểm tra role mới được cấp |
-| Dữ liệu | Chứng từ kế toán theo phạm vi cũ | Tập báo cáo phân tích đã duyệt | Kiểm tra ABAC/quyền cấp dữ liệu |
-| Phiên ứng dụng kế toán | Có thể còn tồn tại | Không sử dụng được quyền cũ | Kiểm tra session và quyết định truy cập |
-| Quyền đặc biệt | Quyền hỗ trợ cuối kỳ nếu có | Hết hạn hoặc được phê duyệt thời gian bàn giao | Kiểm tra ngoại lệ và thời hạn |
+| Department | Finance | Data Analytics | Read back from HRIS and IdP |
+| Accounting role | `invoice-preparer` | Revoke | Verify roles in accounting app |
+| Analytics role | None | `analytics-reader` | Verify newly granted role |
+| Data | Accounting vouchers in old scope | Approved analytics report set | Verify ABAC/data-level permissions |
+| Accounting app session | May still exist | Old access unusable | Check sessions and access decisions |
+| Special access | Period-end support rights if any | Expired or handover-approved window | Check exceptions and deadlines |
 
-Một tình huống lỗi dễ gặp: IdP đã bỏ nhóm `finance`, nhưng hệ thống kế toán vẫn lưu role `invoice-preparer` độc lập. Nếu Hà truy cập hệ thống bằng session cũ, quyền cũ có thể vẫn hoạt động. **Mover chưa đạt mục tiêu thu hồi quyền** dù workflow thay đổi nhóm được đánh dấu thành công.
+A common failure mode: the IdP dropped the `finance` group, yet the accounting app still stores `invoice-preparer` independently. If Ha accesses the system using an old session, old privileges may still work. **Mover has not achieved its revocation goal** even though the group-change workflow is marked complete.
 
-Một tình huống khác: quyền kế toán đã thu hồi đầy đủ, nhưng quyền đọc báo cáo mới chưa được cấp. Về bảo mật có thể không còn quyền dư, song **Mover vẫn chưa hoàn tất về tính sẵn sàng nghiệp vụ**. Cần kiểm tra cả thiếu quyền và thừa quyền.
+Another scenario: accounting access was fully revoked, yet new report-reading rights remain ungranted. Security-wise no surplus access exists, yet **Mover remains incomplete regarding operational readiness**. Both missing access and excess access must be checked.
 
-## 5. Tiêu chí nghiệm thu và bằng chứng tối thiểu
+## 5. Acceptance Criteria and Minimum Evidence
 
-Một bảng nghiệm thu dùng trong vận hành có thể gồm:
+An operational acceptance table may include:
 
-| Mã | Tiêu chí | Kết quả mong đợi |
+| Code | Criterion | Expected Outcome |
 | --- | --- | --- |
-| M1 | Xác minh đúng identity và ngày hiệu lực | Mã nhân sự và sự kiện nguồn khớp |
-| M2 | Danh sách tài khoản đích đầy đủ | Không bỏ sót ứng dụng/tài khoản liên kết thuộc phạm vi |
-| M3 | Quyền cũ không phù hợp đã thu hồi | Không còn entitlement hiệu lực tại đích |
-| M4 | Quyền mới đã cấp đúng | Tác vụ được duyệt hoạt động trong phạm vi mới |
-| M5 | RBAC/ABAC và SoD phù hợp | Không có quyền xung đột hoặc truy cập ngoài phạm vi |
-| M6 | Session, token và quyền đặc quyền đã đánh giá | Rủi ro quyền tồn dư được xử lý theo chính sách |
-| M7 | Đối soát hệ thống đích | Có bằng chứng xác nhận, không chỉ request thành công |
-| M8 | Ngoại lệ và audit đầy đủ | Có chủ sở hữu, hạn xử lý và quyết định phê duyệt |
+| M1 | Accurate identity and effective date verified | Personnel ID and source event match |
+| M2 | Complete target account inventory | No linked in-scope apps/accounts missed |
+| M3 | Inappropriate old access revoked | No valid entitlements remain at target |
+| M4 | New access provisioned accurately | Approved actions work within new scope |
+| M5 | RBAC/ABAC and SoD compliant | No conflicting rights or out-of-scope access |
+| M6 | Sessions, tokens, and privileges evaluated | Residual access risk handled per policy |
+| M7 | Target systems reconciled | Confirmation evidence exists, not just request success |
+| M8 | Complete exceptions and audit | Clear owners, deadlines, and approval decisions |
 
-**Tiêu chí phải gắn với hệ thống thực tế.** Chẳng hạn không thể kết luận “thu hồi token thành công” nếu sản phẩm không hỗ trợ thu hồi token; thay vào đó phải đo hạn hiệu lực còn lại, kiểm soát bù trừ và kết quả truy cập tại ứng dụng.
+**Criteria must match real systems.** For example, you cannot claim "token revocation succeeded" if a product lacks token revocation; instead measure remaining lifetime, compensating controls, and in-app access outcomes.
 
-## 6. Xử lý sai lệch và ngoại lệ
+## 6. Handling Drift and Exceptions
 
-Trong thực tế, quá trình đối soát có thể phát hiện:
+In practice, reconciliation can uncover:
 
-- **Missing grant:** quyền mới chưa được cấp; nhân viên không thể thực hiện công việc.
-- **Residual access:** quyền cũ vẫn còn tại ứng dụng; đây là rủi ro cần ưu tiên kiểm soát.
-- **Orphaned account:** tài khoản cũ không còn được liên kết đúng với danh tính hoặc chủ sở hữu.
-- **Stale claim/session:** phiên hoặc token vẫn chứa thuộc tính vai trò cũ.
-- **Conflicting role:** vai trò mới kết hợp quyền cũ tạo xung đột phân tách nhiệm vụ (**Segregation of Duties – SoD**).
-- **Unmanaged exception:** quyền tạm thời chưa có hạn hoặc thiếu người phê duyệt.
+- **Missing grant:** new access not yet granted; employee cannot perform work.
+- **Residual access:** old access persists in the application; a priority risk to control.
+- **Orphaned account:** old account no longer properly linked to an identity or owner.
+- **Stale claim/session:** session or token still holds old role attributes.
+- **Conflicting role:** new role combined with old access creates a **Segregation of Duties (SoD)** conflict.
+- **Unmanaged exception:** temporary permission lacking an expiration or approver.
 
-Mỗi sai lệch cần có hệ thống bị ảnh hưởng, mức độ ưu tiên, người xử lý, thời điểm phát hiện, bằng chứng và trạng thái khắc phục. Đối với quyền đặc quyền hoặc dữ liệu nhạy cảm, có thể cần biện pháp giảm rủi ro tức thời như khóa quyền ở ứng dụng hoặc chặn truy cập tài nguyên cho đến khi đối soát xong.
+Each discrepancy needs affected system, priority, assignee, detection time, evidence, and remediation status. For privileged rights or sensitive data, immediate risk-reduction measures—such as locking app access or blocking resource access until reconciliation finishes—may be necessary.
 
-Không nên giải quyết một lỗi đồng bộ bằng cách cấp thêm quyền rộng cho người dùng. Cần xử lý nguyên nhân tại nguồn ánh xạ, connector, cache, ứng dụng đích hoặc chính sách.
+Never solve a sync failure by granting broader permissions to the user. Fix root causes at mapping sources, connectors, caches, target applications, or policies.
 
-## 7. Vai trò của IdP, SSO, SCIM, RBAC/ABAC và audit
+## 7. Roles of IdP, SSO, SCIM, RBAC/ABAC, and Audit
 
-| Thành phần | Đóng góp vào xác minh Mover | Giới hạn cần nhớ |
+| Component | Contribution to Mover Verification | Limitations to Remember |
 | --- | --- | --- |
-| HRIS / nguồn có thẩm quyền | Xác nhận thay đổi vai trò và ngày hiệu lực | Trạng thái HR không phản ánh ngay quyền của ứng dụng |
-| **IdP** | Cập nhật thuộc tính và nhóm đăng nhập | Nhóm IdP không bao phủ mọi entitlement cục bộ |
-| **SSO** | Cung cấp xác thực liên kết giữa các ứng dụng | Phiên SSO hợp lệ không có nghĩa quyền vẫn phù hợp |
-| **SCIM/connector** | Đồng bộ tài khoản/nhóm và trạng thái | Thành công giao dịch không thay thế readback quyền thực tế |
-| **RBAC/ABAC** | Tính và thực thi quyền theo vai trò, thuộc tính, ngữ cảnh | Cần dữ liệu hiện hành và điểm thực thi đáng tin |
-| **IGA / audit** | Quản lý phê duyệt, rà soát, chứng cứ và ngoại lệ | Không tự khẳng định truy cập đã chặn nếu chưa xác minh |
+| HRIS / authoritative source | Confirms role change and effective date | HR state does not immediately reflect app permissions |
+| **IdP** | Updates attributes and login groups | IdP groups do not cover all local entitlements |
+| **SSO** | Provides federated authentication across apps | A valid SSO session does not mean permissions remain suitable |
+| **SCIM/connectors** | Syncs accounts/groups and status | Transaction success does not replace actual-access readback |
+| **RBAC/ABAC** | Computes and enforces access by role, attribute, context | Requires fresh data and trusted enforcement points |
+| **IGA / audit** | Manages approvals, reviews, evidence, and exceptions | Never assert access is blocked without verification |
 
-Với **service account/workload identity**, thay đổi owner, nhiệm vụ hoặc môi trường cũng là một dạng thay đổi vòng đời tương tự Mover. Cần kiểm tra quyền API, scope, secret/chứng thư, liên kết workload và owner mới; quyền dịch vụ không được bỏ quên chỉ vì không có sự kiện luân chuyển nhân viên trực tiếp.
+For **service accounts/workload identities**, changes in owner, duties, or environment are also a Mover-like lifecycle transition. Inspect API permissions, scopes, secrets/certificates, workload bindings, and new owners; service rights must not be forgotten simply because no direct employee rotation event occurred.
 
-## 8. Đo lường hiệu quả xác minh Mover
+## 8. Measuring Mover Verification Effectiveness
 
-Các chỉ số vận hành hữu ích gồm:
+Useful operational metrics include:
 
-1. **Thời gian hoàn tất thực tế:** từ thời điểm Mover có hiệu lực đến khi mọi quyền cần thu hồi tại đích được xác nhận mất hiệu lực.
-2. **Tỷ lệ đối soát thành công:** phần trăm hệ thống đích có trạng thái khớp quyền mục tiêu.
-3. **Số quyền tồn dư:** entitlement cũ còn hiệu lực sau thời hạn chính sách.
-4. **Số thiếu quyền:** quyền mới chưa hoạt động, ảnh hưởng đến năng suất làm việc.
-5. **Số ngoại lệ quá hạn:** quyền bàn giao hoặc quyền tạm thời vượt thời điểm được phê duyệt.
-6. **Tỷ lệ Mover có bằng chứng đầy đủ:** bao gồm trạng thái ứng dụng, session, kiểm tra quyền và audit.
+1. **Actual completion time:** from Mover effective time until all revocable target permissions are confirmed inactive.
+2. **Reconciliation success rate:** percentage of target systems whose state matches target access.
+3. **Residual permission count:** old entitlements remaining active past policy deadlines.
+4. **Missing permission count:** new rights not yet operational, impacting work productivity.
+5. **Overdue exception count:** handover or temporary permissions exceeding approved times.
+6. **Complete-evidence Mover rate:** covering application state, sessions, access checks, and audit.
 
-Các chỉ số nên được phân tách theo ứng dụng, nhóm quyền và mức độ rủi ro. Thời gian workflow chạy xong không đủ để thay thế chỉ số thời gian quyền thực tế mất hiệu lực.
+Metrics should be segmented by application, permission group, and risk level. Workflow completion time alone cannot replace the metric of when actual access ceased to be effective.
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-**Tình huống A:** HR đã đổi phòng ban và IdP đã cập nhật nhóm, nhưng ứng dụng cũ vẫn có role tài chính. Có thể đóng Mover không? **Không nên.** Phải xác minh và thu hồi quyền ở ứng dụng đích hoặc xử lý ngoại lệ theo chính sách.
+**Scenario A:** HR updated the department and the IdP updated groups, yet a legacy app still holds a finance role. Can Mover close? **No.** Verify and revoke access in the target app or handle as a policy-aligned exception.
 
-**Tình huống B:** Quyền cũ đã thu hồi, nhưng nhân viên chưa có quyền làm công việc mới. Có thể coi hoàn tất Mover không? **Chưa.** Cần kiểm tra đủ bộ quyền mục tiêu, không chỉ phần thu hồi.
+**Scenario B:** Old access was revoked, yet the employee lacks permissions for the new job. Is Mover complete? **Not yet.** Verify the full target permission set, not just revocations.
 
-**Tình huống C:** Một token cũ còn hiệu lực trong 20 phút và ứng dụng không hỗ trợ thu hồi trực tiếp. Có thể khẳng định truy cập cũ đã dừng ngay không? **Không.** Phải nêu rõ giới hạn token, đánh giá khả năng thực thi quyền hiện tại, biện pháp bù trừ và thời điểm hết hiệu lực.
+**Scenario C:** An old token remains valid for 20 minutes and the app lacks direct revocation. Can we claim old access stopped immediately? **No.** Document token limits, evaluate current permission enforcement, compensating controls, and expiration time.
 
-**Tình huống D:** Một quyền quản trị cũ được giữ trong hai ngày để bàn giao, có người phê duyệt và hạn rõ ràng. Đây có phải sai lệch không? **Có thể là ngoại lệ hợp lệ nếu chính sách cho phép**, nhưng cần theo dõi và xác minh thu hồi đúng hạn.
+**Scenario D:** An old admin permission is retained for two days for handover, with an approver and clear deadline. Is this drift? **It can be a valid exception if policy permits**, yet requires tracking and verifying timely revocation.
 
-**Tình huống E:** Connector báo cập nhật thành công nhưng ứng dụng chưa thể trả danh sách role. Nên làm gì? **Dùng phương pháp kiểm chứng được phê duyệt khác**, ghi giới hạn bằng chứng và không tự suy ra quyền đã thay đổi đúng.
+**Scenario E:** The connector reports update success, yet the app cannot return its role list. What should be done? **Use another approved verification method**, record evidence limitations, and avoid assuming permissions changed properly.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Xác minh hoàn tất Mover** là chứng minh trạng thái truy cập sau thay đổi đã khớp chính sách mới: **cấp đủ quyền cần thiết, thu hồi quyền không còn phù hợp, kiểm tra session/token và đối soát từng ứng dụng đích**. Sự kiện HR, nhóm IdP hoặc thông báo thành công từ SCIM là đầu vào quan trọng nhưng chưa đủ để đóng quy trình. Trong IAM, phối hợp **RBAC/ABAC, IdP, SSO, SCIM, quản trị tài khoản dịch vụ và audit** giúp phát hiện quyền tồn dư, giảm tích lũy đặc quyền và duy trì tính liên tục của công việc qua **Joiner–Mover–Leaver**.
+**Verifying Mover completion** proves post-change access states match new policy: **granting necessary permissions, revoking inappropriate permissions, checking sessions/tokens, and reconciling each target application**. HR events, IdP groups, or SCIM success messages are vital inputs, yet insufficient alone to close the workflow. In IAM, coordinating **RBAC/ABAC, IdP, SSO, SCIM, service account governance, and auditing** detects residual access, curbs privilege accumulation, and preserves business continuity across **Joiner–Mover–Leaver**.

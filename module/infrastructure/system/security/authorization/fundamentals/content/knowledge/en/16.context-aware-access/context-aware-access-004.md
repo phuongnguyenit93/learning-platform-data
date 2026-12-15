@@ -1,178 +1,178 @@
-# Network zone
+# Network Zone
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **network zone** trong **context-aware access**: một thuộc tính môi trường có thể bổ sung điều kiện cho phân quyền, nhưng không thay thế danh tính, role hoặc quyền trên đối tượng.
-2. Phân biệt mạng doanh nghiệp, đường truy cập đã xác minh, mạng đối tác, mạng công cộng và vùng chưa xác định; không coi IP nội bộ/VPN là bằng chứng tuyệt đối về độ tin cậy.
-3. Xác định nguồn đáng tin để suy ra zone khi request qua **load balancer, API gateway, reverse proxy, CDN hoặc VPN/ZTNA**, tránh dùng header do client tự khai để cấp quyền.
-4. Xây dựng chính sách kết hợp **subject – action – resource – context**, RBAC, ABAC, ACL và tenant; thực thi tại **PEP/PDP** phía server theo nguyên tắc **deny by default/fail closed**.
-5. Viết ví dụ TypeScript, tổ chức kiểm toán và kiểm thử các tình huống proxy chain, mạng thay đổi, truy cập trực tiếp, service-to-service, thu hồi quyền và truy cập xuyên tenant.
+1. Explain **network zone** in **context-aware access**: an environmental attribute that can add conditions to authorization, without replacing identity, roles, or object-level permissions.
+2. Distinguish corporate networks, verified access paths, partner networks, public networks, and unknown zones; avoid treating internal/VPN IPs as absolute proof of trustworthiness.
+3. Identify trusted sources for deriving zones when requests traverse **load balancers, API gateways, reverse proxies, CDNs, or VPN/ZTNA**, avoiding granting access from client-declared headers.
+4. Build policies combining **subject – action – resource – context**, RBAC, ABAC, ACL, and tenant; enforce at server-side **PEP/PDP** following **deny by default/fail closed**.
+5. Write TypeScript examples, organize auditing, and test scenarios involving proxy chains, network changes, direct backend access, service-to-service calls, permission revocation, and cross-tenant access.
 
-## 1. Network zone là gì?
+## 1. What Is a Network Zone?
 
-Trong kiểm soát truy cập theo ngữ cảnh (**context-aware access**), **network zone** là một nhãn mô tả **vị trí hoặc đường kết nối mạng** của request theo mô hình tin cậy mà hệ thống định nghĩa. Ví dụ: `corporate`, `partner`, `public` hoặc `unknown`.
+In **context-aware access** control, a **network zone** is a label describing a request's **network location or connection path** under the trust model defined by the system. Examples: `corporate`, `partner`, `public`, or `unknown`.
 
-Network zone có thể được dùng trong **ABAC (Attribute-Based Access Control)** để áp điều kiện bổ sung: cùng người dùng và tài nguyên, thao tác nhạy cảm có thể chỉ được thực hiện qua một đường truy cập doanh nghiệp đã được kiểm chứng.
+Network zones can be used in **ABAC (Attribute-Based Access Control)** to enforce additional conditions: for the same user and resource, a sensitive operation might be permitted only over a verified corporate access path.
 
-Ví dụ trong hệ thống báo cáo nhiều tenant:
+Example in a multi-tenant reporting system:
 
-- Lan đăng nhập hợp lệ, có quyền `report:read` tại tenant North. Chính sách cho phép xem một báo cáo được chia sẻ từ đường mạng công cộng.
-- Lan muốn `report:export` bản báo cáo chứa dữ liệu nhạy cảm. Chính sách yêu cầu đường truy cập thuộc zone `corporate`, MFA gần đây và thiết bị đủ điều kiện.
-- Nếu không xác minh được zone ở thời điểm export, hệ thống **không xuất dữ liệu**, dù Lan vẫn đăng nhập và có role `report_editor`.
+- Lan logs in validly and holds `report:read` in tenant North. Policy allows viewing a shared report from a public network.
+- Lan wants to `report:export` a report containing sensitive data. Policy requires the access path to belong to the `corporate` zone, recent MFA, and a compliant device.
+- If the zone cannot be verified at export time, the system **does not export data**, even though Lan is still logged in and holds the `report_editor` role.
 
-**Network zone không phải principal và không phải permission.** Nó mô tả ngữ cảnh kết nối, không trả lời đầy đủ “ai được phép làm gì trên tài nguyên nào?”. Địa chỉ IP nằm trong dải mạng nội bộ **không đủ** để khẳng định caller là người có quyền, thiết bị sạch hay request không bị xâm nhập.
+**A network zone is neither a principal nor a permission.** It describes connection context and does not fully answer “who is allowed to do what on which resource?”. An IP address inside an internal range is **insufficient** to prove the caller is an authorized user, the device is clean, or the request is uncompromised.
 
-## 2. Đặt network zone vào mô hình authorization
+## 2. Placing Network Zone in the Authorization Model
 
-Một quyết định phân quyền hoàn chỉnh thường xét:
+A complete authorization decision typically evaluates:
 
 ```text
 authorize(subject, action, resource, context) -> decision
 
-subject: user/service principal đã xác thực + membership/role
-action:  thao tác thật do server ánh xạ từ endpoint/command
-resource: báo cáo/tài liệu thật + tenant, owner, classification, ACL
-context: networkZone đã xác minh + MFA, thời điểm, device posture...
+subject:  authenticated user/service principal + membership/role
+action:   real operation mapped by the server from endpoint/command
+resource: real report/document + tenant, owner, classification, ACL
+context:  verified networkZone + MFA, timestamp, device posture...
 ```
 
-| Thành phần | Ví dụ | Sai lầm thường gặp |
+| Component | Example | Common Mistake |
 | --- | --- | --- |
-| **Subject** | `user:lan`, role `report_editor@North` | Dùng `role=admin` tự khai trong request |
-| **Action** | `report:read` hoặc `report:export` | Coi mọi `GET/POST` có cùng quyền |
-| **Resource** | Báo cáo R1 ở North, nhãn `confidential`, ACL cụ thể | Chỉ so ID, không so tenant/ACL |
-| **Context / network zone** | `corporate` từ trusted ingress, còn mới | Tin `X-Network-Zone: corporate` do client gửi |
-| **Decision** | `PERMIT`, `DENY` hoặc lỗi đánh giá | Tự cấp quyền khi thiếu zone bắt buộc |
+| **Subject** | `user:lan`, role `report_editor@North` | Using self-declared `role=admin` in request |
+| **Action** | `report:read` or `report:export` | Treating every `GET/POST` as having the same permissions |
+| **Resource** | Report R1 in North, label `confidential`, specific ACL | Checking ID only, skipping tenant/ACL |
+| **Context / network zone** | `corporate` from trusted ingress, still fresh | Trusting client-sent `X-Network-Zone: corporate` |
+| **Decision** | `PERMIT`, `DENY`, or evaluation error | Granting access when a mandatory zone is missing |
 
-**Một chính sách minh họa:**
+**An illustrative policy:**
 
 ```text
 report:read:
-  actor active AND membership North AND ACL/role hợp lệ
-  AND report thuộc North AND report active
-  (network zone KHÔNG bắt buộc trong policy này)
+  active actor AND North membership AND valid ACL/role
+  AND report belongs to North AND report is active
+  (network zone is NOT required in this policy)
 
 report:export:
-  mọi điều kiện đọc hợp lệ
-  AND actor có role editor với quyền export
-  AND report thuộc phân loại cho phép
-  AND MFA gần đây từ session/IdP tin cậy
-  AND device posture hợp lệ
-  AND networkZone == corporate đã xác minh, còn mới
+  all valid read conditions
+  AND actor has editor role with export permission
+  AND report belongs to an exportable classification
+  AND recent MFA from trusted session/IdP
+  AND valid device posture
+  AND verified, fresh networkZone == corporate
 ```
 
-Như vậy, **thiếu zone không nhất thiết làm mọi thao tác đều bị từ chối**: với `report:read`, chính sách ví dụ không phụ thuộc zone. Nhưng với `report:export`, zone là **thuộc tính bắt buộc**; không có dữ liệu đáng tin thì **không được PERMIT**.
+Thus, **a missing zone does not necessarily cause every operation to be denied**: for `report:read`, the example policy does not depend on zone. For `report:export`, however, zone is a **mandatory attribute**; without trusted data, **PERMIT must not be issued**.
 
-## 3. Các loại network zone và mức độ tin cậy
+## 3. Types of Network Zones and Trust Levels
 
-Không tồn tại bảng phân loại chuẩn áp dụng nguyên xi cho mọi tổ chức. Hãy định nghĩa zone theo **tuyến truy cập, thành phần kiểm soát và nguồn bằng chứng** của chính hệ thống.
+There is no universal classification table applicable verbatim to all organizations. Define zones according to your own system's **access paths, control points, and evidence sources**.
 
-| Zone minh họa | Nguồn/tuyến được tổ chức xác minh | Ý nghĩa đối với policy |
+| Illustrative Zone | Organizationally Verified Source/Path | Policy Meaning |
 | --- | --- | --- |
-| `corporate` | Kết nối đi qua access gateway/ZTNA được quản trị, có cơ chế xác thực ràng buộc request và tín hiệu phù hợp | Có thể đáp ứng điều kiện “đường truy cập doanh nghiệp”, **không tự tạo quyền nghiệp vụ** |
-| `partner` | Đường truy cập dành cho đối tác được xác minh | Có thể cấp một số thao tác riêng theo quyền đối tác |
-| `public` | Request đến qua internet thông thường | Không mặc nhiên đáng nghi hoặc bị chặn mọi action |
-| `unknown` | Không suy ra zone hoặc bằng chứng không hợp lệ/cũ/mâu thuẫn | **Không dùng để thỏa điều kiện** đòi corporate/partner |
+| `corporate` | Connection passing through a managed access gateway/ZTNA with request-binding authentication and proper signals | Can satisfy a “corporate access path” condition; **does not grant business permissions by itself** |
+| `partner` | Verified access path dedicated to partners | Can allow specific operations per partner permissions |
+| `public` | Request arriving over the ordinary internet | Not inherently suspicious or blocked for all actions |
+| `unknown` | Zone cannot be inferred or evidence is invalid/stale/conflicting | **Cannot satisfy conditions** requiring corporate/partner |
 
-Trong một số hệ thống, zone cũng được gắn nhãn `office`, `vpn`, `trusted-egress` hay `private-network`. Tên nhãn chỉ hữu ích khi đi cùng định nghĩa và cơ chế xác minh rõ ràng.
+In some systems, zones are also labeled `office`, `vpn`, `trusted-egress`, or `private-network`. Labels are useful only when paired with clear definitions and verification mechanisms.
 
-### IP, VPN và thiết bị có phải cùng một bằng chứng không?
+### Are IP, VPN, and Device the Same Evidence?
 
-**Không.** Ba tín hiệu này trả lời những câu hỏi khác nhau:
+**No.** These three signals answer different questions:
 
-- **Source IP:** mạng nào đã cung cấp địa chỉ nguồn mà tầng tiếp nhận **thực sự thấy**, có thể bị chia sẻ do NAT, CDN hoặc proxy.
-- **VPN/ZTNA:** tuyến truy cập đã được hệ thống điều khiển; cần xác minh session/tunnel và cách request được ràng buộc với tuyến đó.
-- **Device posture:** thiết bị có đáp ứng yêu cầu quản lý/attestation tại thời điểm đánh giá hay không, là tín hiệu riêng.
+- **Source IP:** which network provided the source address that the receiving layer **actually observes**, which may be shared due to NAT, CDN, or proxy.
+- **VPN/ZTNA:** an access path controlled by the system; requires verifying the session/tunnel and how the request is bound to that path.
+- **Device posture:** whether the device meets management/attestation requirements at evaluation time, which is a separate signal.
 
-Một IP nằm trong allowlist không chứng minh MFA vừa hoàn thành; VPN được kết nối không chứng minh user có role `approver`; thiết bị được quản lý không cấp quyền tự đọc mọi tenant.
+An allowlisted IP does not prove MFA was just completed; a connected VPN does not prove the user holds the `approver` role; a managed device does not grant permission to read all tenants.
 
-## 4. Ranh giới tin cậy trong mạng và proxy
+## 4. Trust Boundaries in Networks and Proxies
 
-Khi client kết nối qua nhiều hop, IP mà ứng dụng thấy có thể là IP của reverse proxy hoặc load balancer:
+When a client connects through multiple hops, the IP seen by the application may be that of a reverse proxy or load balancer:
 
 ```mermaid
 flowchart LR
-    U[Client / Browser] --> CDN[CDN hoặc WAF]
+    U[Client / Browser] --> CDN[CDN or WAF]
     CDN --> GW[Ingress / Trusted Gateway]
     GW --> APP[API / PEP]
     APP --> PDP[PDP]
     APP --> DB[Resource + role store]
-    subgraph SecurityBoundary [Ranh giới kiểm soát]
+    subgraph SecurityBoundary [Control boundary]
       GW
       APP
       PDP
     end
 ```
 
-Các header như `Forwarded`, `X-Forwarded-For` và `X-Real-IP` **có thể hữu ích cho chẩn đoán**, nhưng không mặc nhiên đáng tin vì client có thể tự gửi chúng. Nếu ingress chuyển tiếp nguyên giá trị từ internet, ứng dụng có thể nhầm một địa chỉ do client tự khai là địa chỉ nguồn được chứng thực.
+Headers such as `Forwarded`, `X-Forwarded-For`, and `X-Real-IP` **can be helpful for diagnostics**, yet are not inherently trustworthy because clients can supply them directly. If the ingress forwards raw internet values untouched, the application may mistake a client-declared address for a verified source address.
 
-Để dùng dữ liệu từ proxy cho quyết định quyền:
+To use proxy-derived data in authorization decisions:
 
-1. **Kiểm soát đường đi:** Backend không được có đường public cho phép bỏ qua ingress bảo vệ; xác thực kết nối giữa ingress và backend bằng cơ chế thích hợp (ví dụ mTLS/service identity).
-2. **Cấu hình trusted hops:** Danh sách proxy/CDN được tin và thuật toán lấy client IP phải đúng với kiến trúc triển khai. Không mặc định “lấy IP đầu tiên trong chuỗi”.
-3. **Loại bỏ/ghi đè header không tin:** Gateway phải chuẩn hóa hoặc loại bỏ header nội bộ do client tự khai trước khi tạo tín hiệu dùng cho authorization.
-4. **Ràng buộc tín hiệu:** Nếu gateway phát hành metadata zone, phải bảo vệ nguồn gốc, phiên, audience, thời hạn và ngữ cảnh request để không dùng lại cho request khác.
-5. **Kiểm chứng phạm vi:** Zone hợp lệ ở ứng dụng A hay môi trường staging không tự dùng được ở ứng dụng B hoặc production.
-6. **Thất bại an toàn:** Nếu không xác minh được mạng nguồn hoặc đường ingress, không dùng suy đoán tốt nhất để cấp quyền.
+1. **Control paths:** the backend must have no public path allowing bypass of the protective ingress; authenticate connections between ingress and backend appropriately (e.g., mTLS/service identity).
+2. **Configure trusted hops:** the list of trusted proxies/CDNs and the client IP extraction algorithm must match the deployment architecture. Never assume “take the first IP in the chain.”
+3. **Strip/overwrite untrusted headers:** the gateway must normalize or strip client-supplied internal headers before generating authorization signals.
+4. **Bind signals:** if the gateway issues zone metadata, protect provenance, session, audience, expiration, and request context so it cannot be replayed on another request.
+5. **Verify scope:** a zone valid in app A or staging cannot automatically be used in app B or production.
+6. **Fail safely:** if source network or ingress path cannot be verified, never fall back to a best-guess to grant access.
 
-**Điểm quan trọng:** Ngay cả cấu hình trusted proxy đúng cũng chỉ tạo ra **bằng chứng mạng**, không tạo ra identity hoặc entitlement của người dùng.
+**Crucial point:** even a properly configured trusted proxy produces only **network evidence**, never user identity or entitlements.
 
-## 5. Vì sao “IP nội bộ = đáng tin” là giả định nguy hiểm?
+## 5. Why Is “Internal IP = Trusted” a Dangerous Assumption?
 
-Sơ đồ mạng không đảm bảo mọi request bên trong là an toàn:
+Network topology does not guarantee every internal request is safe:
 
-| Tình huống | Điều dễ sai | Cách đánh giá phù hợp |
+| Scenario | What Easily Goes Wrong | Proper Evaluation |
 | --- | --- | --- |
-| Văn phòng dùng NAT | Nhiều user/thiết bị chia một địa chỉ ra internet | Vẫn xác thực actor và kiểm tra ACL/tenant |
-| Máy trong mạng nội bộ bị xâm nhập | Request xuất phát từ IP corporate | Áp least privilege, endpoint authorization, MFA/context |
-| VPN split tunneling | Một số traffic không đi qua tuyến corporate | Zone phải dựa trên **request hiện tại**, không chỉ “VPN đang bật” |
-| Mobile đổi Wi-Fi sang 4G | Địa chỉ và tuyến kết nối thay đổi | Tái đánh giá theo session/request và thời điểm cần thiết |
-| CDN/WAF/reverse proxy | Backend chỉ thấy IP proxy | Dùng dữ liệu gateway đã chuẩn hóa, không lấy IP backend như IP client |
-| IPv4/IPv6 hoặc nhiều egress | Chỉ allowlist IPv4, quên IPv6/tuyến khác | Kiểm kê đầy đủ address family và routing |
-| Service chạy trong VPC | Mọi workload đều có IP private | Xác thực workload identity và cấp quyền theo action/resource |
-| Quyền network thay đổi | Allowlist cũ, VPN account bị revoke | Làm mới tín hiệu, thu hồi và kiểm thử deny path |
+| Office behind NAT | Many users/devices share one outbound internet IP | Still authenticate actor and check ACL/tenant |
+| Compromised internal machine | Request originates from a corporate IP | Enforce least privilege, endpoint authorization, MFA/context |
+| VPN split tunneling | Some traffic bypasses the corporate path | Zone must reflect the **current request**, not just “VPN is on” |
+| Mobile switching Wi-Fi to 4G | Address and connection path change | Re-evaluate per session/request and as needed |
+| CDN/WAF/reverse proxy | Backend sees only proxy IP | Use normalized gateway data, never backend IP as client IP |
+| IPv4/IPv6 or multiple egresses | Allowlisting IPv4 only, forgetting IPv6/other routes | Inventory all address families and routing |
+| Service running in a VPC | All workloads have private IPs | Authenticate workload identity and authorize by action/resource |
+| Network permissions change | Stale allowlist, revoked VPN account | Refresh signals, revoke, and test deny paths |
 
-Một hệ thống **Zero Trust** thường tránh giả định một request đáng tin chỉ vì nó xuất phát “bên trong”. Trong bài này, network zone là **tín hiệu hỗ trợ policy**, không phải đường tắt để bỏ qua authentication và authorization.
+A **Zero Trust** system generally avoids assuming a request is trustworthy merely because it originates “inside.” In this lesson, network zone is a **policy-supporting signal**, not a shortcut to bypass authentication and authorization.
 
-## 6. Định nghĩa policy theo mức rủi ro của action
+## 6. Defining Policies by Action Risk Level
 
-Không nên cố áp cùng một luật mạng cho mọi tài nguyên. Hãy phân loại dựa trên **hành động và độ nhạy của tài nguyên**:
+Do not try to force the same network rule onto every resource. Classify based on **the action and resource sensitivity**:
 
-| Hành động | Phạm vi | Chính sách network zone minh họa | Cần thêm |
+| Action | Scope | Illustrative Network Zone Policy | Also Required |
 | --- | --- | --- | --- |
-| `report:read` | Báo cáo thông thường có ACL | Không bắt buộc corporate | Actor đã xác thực, role, tenant, ACL, trạng thái |
-| `report:export` | Xuất file nội bộ | Corporate đã xác minh | Role editor, ACL, MFA, trạng thái device |
-| `invoice:approve` | Giao dịch nhạy cảm | Corporate hoặc đường truy cập an toàn được doanh nghiệp chấp thuận | Role approver, limit, SoD, MFA gần đây |
-| `admin:change-policy` | Thay chính sách quyền | Route quản trị xác minh và được duyệt | Quyền PAP, step-up, audit, phê duyệt |
-| `webhook:receive` | Callback đối tác | Không nên giả định phải corporate | Xác minh chữ ký/nguồn webhook và phân quyền event |
-| `job:run` | Worker nội bộ | Service-to-service trusted channel | Workload principal, task scope, tenant/resource, TTL |
+| `report:read` | Ordinary report with ACL | Corporate not mandatory | Authenticated actor, role, tenant, ACL, status |
+| `report:export` | Internal file export | Verified corporate | Editor role, ACL, MFA, device status |
+| `invoice:approve` | Sensitive transaction | Corporate or enterprise-approved secure path | Approver role, limits, SoD, recent MFA |
+| `admin:change-policy` | Policy changes | Verified and approved admin route | PAP permission, step-up, audit, approval |
+| `webhook:receive` | Partner callback | Should not assume corporate | Verify webhook signature/source and authorize event |
+| `job:run` | Internal worker | Service-to-service trusted channel | Workload principal, task scope, tenant/resource, TTL |
 
-Quy tắc ở bảng là **ví dụ thiết kế**, không phải chuẩn bắt buộc cho mọi sản phẩm. Chặn mọi người dùng ở mạng công cộng có thể khiến hệ thống không sử dụng được; ngược lại, cho phép lệnh quản trị chỉ vì IP corporate lại quá rộng. Lựa chọn phải được ghi rõ trong yêu cầu bảo mật và kiểm thử.
+Rules in the table are **design examples**, not mandatory standards for every product. Blocking every user on public networks can make a system unusable; conversely, allowing admin commands solely from a corporate IP is overly permissive. Choices must be documented in security requirements and tested.
 
-### Quyền phải giao nhau, không cộng dồn
+### Permissions Must Intersect, Not Accumulate
 
-Một request nhạy cảm được phép khi **tất cả ràng buộc bắt buộc** cùng đúng:
+A sensitive request is permitted when **all mandatory constraints** hold simultaneously:
 
 ```text
-PERMIT report:export nếu và chỉ nếu:
+PERMIT report:export if and only if:
     valid_authenticated_subject
 AND subject_active
 AND assigned_role_and_permission_at_target_tenant
 AND resource.tenantId == requestedTenantId
-AND resource ACL/ownership cho actor truy cập
+AND resource ACL/ownership grants actor access
 AND resource.status == active
-AND resource.classification được policy cho xuất
+AND resource.classification is exportable per policy
 AND recent_verified_MFA
 AND verified_managed_device
 AND fresh_verified_networkZone == corporate
 ```
 
-**MFA + network zone tốt không bù được role hoặc tenant sai.** Một người là admin ở tenant South cũng không thể xuất báo cáo của North chỉ vì đang dùng VPN doanh nghiệp.
+**Good MFA + network zone cannot make up for a wrong role or wrong tenant.** An admin in tenant South cannot export North's report simply because they are on the corporate VPN.
 
-## 7. Lấy dữ liệu zone từ nguồn đáng tin
+## 7. Obtaining Zone Data from a Trusted Source
 
-Một hợp đồng dữ liệu có thể gồm:
+A data contract may include:
 
 ```json
 {
@@ -185,17 +185,17 @@ Một hợp đồng dữ liệu có thể gồm:
 }
 ```
 
-**Đây chỉ là dạng minh họa bên trong server**. Không được nhận JSON trên từ browser rồi dùng nguyên vẹn. Tín hiệu chỉ có giá trị nếu:
+**This is purely an internal server-side representation**. Never accept the JSON above from a browser and trust it intact. The signal is valid only if:
 
-- `source` và `verified` được thiết lập bởi **thành phần server đã thực sự xác minh** kết nối tới ingress; không phải boolean do client nhập.
-- `requestBinding` thực sự liên kết với request/connection được xử lý, không phải chuỗi để client tự chọn.
-- `observedAt` được lấy từ nguồn thời gian đáng tin, đủ mới với policy.
-- `environment`, application audience và tenant/identity (khi cần) được xác nhận đúng phạm vi.
-- Có cách **chứng minh nguồn gốc và chống giả mạo** metadata nếu nó đi qua mạng, ví dụ authenticated channel hoặc attestation phù hợp.
+- `source` and `verified` are set by a **server component that actually verified** the connection to the ingress; never a client-supplied boolean.
+- `requestBinding` truly links to the request/connection being processed, not a client-chosen string.
+- `observedAt` comes from a trusted time source and is fresh enough for the policy.
+- `environment`, application audience, and tenant/identity (when needed) are confirmed within proper scope.
+- There is a way to **prove provenance and prevent tampering** with metadata if it crosses a network, such as an authenticated channel or appropriate attestation.
 
-Nếu chưa triển khai cơ chế tin cậy trên, cách an toàn là coi zone là **`unknown`** và từ chối các action bắt buộc `corporate`. Không nên tạo mặc định `corporate` khi API gateway không gửi đủ metadata.
+If such trust mechanisms are not yet implemented, the safe approach is treating the zone as **`unknown`** and denying actions requiring `corporate`. Never default to `corporate` when the API gateway fails to supply sufficient metadata.
 
-## 8. Request lifecycle: đánh giá zone ở đâu?
+## 8. Request Lifecycle: Where Is Zone Evaluated?
 
 ```mermaid
 sequenceDiagram
@@ -207,35 +207,35 @@ sequenceDiagram
     participant DB as Report Store
     participant PDP as Policy / PDP
     C->>G: POST /tenants/North/reports/R1/export
-    G->>G: Kiểm tra connection, chuẩn hóa metadata
-    G->>PEP: Request qua kênh xác thực + tín hiệu zone
+    G->>G: Verify connection, normalize metadata
+    G->>PEP: Request over authenticated channel + zone signal
     PEP->>ID: Verify user session/token
     ID-->>PEP: user:lan
     PEP->>PIP: Load role/tenant, verified MFA, device
-    PIP-->>PEP: Facts có thẩm quyền
-    PEP->>DB: Load R1 theo tenant North
+    PIP-->>PEP: Authoritative facts
+    PEP->>DB: Load R1 scoped to tenant North
     DB-->>PEP: Owner, ACL, classification, status
     PEP->>PDP: Subject, export action, R1, zone/context
-    PDP-->>PEP: PERMIT hoặc DENY + reason
-    alt Quyết định cuối PERMIT
-        PEP->>DB: Export R1 với tenant/version/revalidation
-        PEP-->>C: File/job ID hợp lệ
-    else Không có PERMIT/lỗi
-        PEP-->>C: Từ chối, không tạo export
+    PDP-->>PEP: PERMIT or DENY + reason
+    alt Final decision PERMIT
+        PEP->>DB: Export R1 with tenant/version/revalidation
+        PEP-->>C: Valid file/job ID
+    else Non-PERMIT/error
+        PEP-->>C: Deny, do not create export
     end
 ```
 
-**Phân biệt:** Ingress cung cấp bằng chứng về **đường vào**; PIP cung cấp trạng thái quyền, thiết bị, session; PDP tính quyết định; **PEP** đảm bảo hành động thực tế không thể diễn ra nếu thiếu `PERMIT`. Không có một gateway check mạng nào có thể thay thế authorization trên resource cụ thể.
+**Distinction:** Ingress supplies evidence about the **entry path**; PIP supplies permission, device, and session state; PDP computes the decision; **PEP** guarantees the actual operation cannot happen without `PERMIT`. No gateway-level network check can replace authorization on the specific resource.
 
-Nếu có đường khác như GraphQL, gRPC, scheduled job hoặc message queue, cần điểm cưỡng chế tương ứng. Worker không được tin `zone=corporate` của job mà không có hợp đồng tin cậy; context của người yêu cầu ban đầu và context của worker lúc thực thi là **hai ngữ cảnh khác nhau**.
+If other paths exist such as GraphQL, gRPC, scheduled jobs, or message queues, corresponding enforcement points are required. Workers must not trust `zone=corporate` on a job without a trust contract; the original requester's context and the worker's execution-time context are **two different contexts**.
 
-## 9. TypeScript: mô hình hóa context zone có kiểm soát
+## 9. TypeScript: Modeling Controlled Zone Context
 
-Ví dụ tiếp theo minh họa policy cho `report:read` và `report:export` của tenant North/South. Zone `corporate` chỉ bắt buộc cho export; `report:read` không cần tín hiệu zone, nhưng vẫn cần RBAC, ACL và tenant.
+The next example illustrates a policy for `report:read` and `report:export` across tenants North/South. Zone `corporate` is mandatory only for export; `report:read` does not require a zone signal, yet still requires RBAC, ACL, and tenant checks.
 
-**Giả định bảo mật:** `VerifiedNetworkSignal` chỉ có thể được tạo bởi **trusted ingress adapter** đã xác minh đường kết nối, không phải JSON đến từ client. TypeScript định nghĩa kiểu dữ liệu; nó **không tự chứng minh** rằng metadata được xác thực ở runtime.
+**Security assumption:** `VerifiedNetworkSignal` can be created only by a **trusted ingress adapter** that verified the connection path, not JSON coming from a client. TypeScript defines data types; it **does not automatically prove** metadata was verified at runtime.
 
-### 9.1. Hợp đồng facts và helper
+### 9.1. Facts Contract and Helpers
 
 ```ts
 type Zone = "corporate" | "partner" | "public" | "unknown";
@@ -268,7 +268,7 @@ type Report = {
 type VerifiedNetworkSignal = {
   zone: Zone;
   source: "trusted-ingress";
-  ingressVerified: boolean; // Phải do adapter tin cậy thiết lập.
+  ingressVerified: boolean; // Must be set by a trusted adapter.
   boundRequestId: string;
   environment: "production" | "staging";
   observedAtMs: number;
@@ -283,9 +283,9 @@ type AccessFacts = {
     tenantId: string;
     requestId: string;
     environment: "production" | "staging";
-    nowMs: number; // Clock của server.
+    nowMs: number; // Server clock.
     verifiedMfaAtMs: number | null;
-    verifiedManagedDevice: boolean; // Server/MDM xác minh.
+    verifiedManagedDevice: boolean; // Server/MDM verified.
     network: VerifiedNetworkSignal | null;
   };
 };
@@ -315,7 +315,7 @@ function isRecent(
 }
 ```
 
-### 9.2. PDP: network zone là một điều kiện bổ sung
+### 9.2. PDP: Network Zone Is an Additional Condition
 
 ```ts
 function authorizeReport(facts: AccessFacts): Decision {
@@ -359,12 +359,12 @@ function authorizeReport(facts: AccessFacts): Decision {
     return decide("DENY", "NO_REPORT_OBJECT_ACCESS");
   }
 
-  // Policy ví dụ: read không bắt buộc corporate/managed device/MFA.
+  // Example policy: read does not require corporate/managed device/MFA.
   if (action === "report:read") {
     return decide("PERMIT", "READ_ALLOWED");
   }
 
-  // Export đòi thêm role editor và toàn bộ context bảo mật.
+  // Export additionally requires editor role and full security context.
   if (membership.role !== "editor") {
     return decide("DENY", "EXPORT_REQUIRES_EDITOR");
   }
@@ -391,22 +391,22 @@ function authorizeReport(facts: AccessFacts): Decision {
 }
 ```
 
-**Đọc code theo từng lớp:**
+**Reading the code layer by layer:**
 
-1. **RBAC:** chỉ editor có permission export theo policy ví dụ.
-2. **Tenant:** membership và report phải thuộc đúng tenant của request đã chuẩn hóa.
-3. **Quyền cấp đối tượng:** actor phải là owner hoặc thuộc danh sách `sharedWith`.
-4. **ABAC/context:** xuất file yêu cầu managed device, MFA gần đây và zone corporate được xác minh.
-5. **Deny-by-default:** sai/thiếu thuộc tính bắt buộc không tạo `PERMIT`.
+1. **RBAC:** only editors have export permission under the example policy.
+2. **Tenant:** membership and report must belong to the normalized request's tenant.
+3. **Object-level permission:** actor must be the owner or in `sharedWith`.
+4. **ABAC/context:** file export requires a managed device, recent MFA, and a verified corporate zone.
+5. **Deny-by-default:** invalid or missing mandatory attributes never produce `PERMIT`.
 
-**Giới hạn chủ ý:** Hàm chỉ minh họa logic quyết định từ facts. `ingressVerified=true` và `verifiedManagedDevice=true` **không phải bằng chứng nếu chúng do client gửi**. Ranh giới tạo facts phải được bảo vệ ở PEP và adapter đáng tin, kèm runtime schema validation. Hàm cũng chưa biểu diễn phân loại đầu ra chi tiết, DLP, ACL nâng cao, permission kế thừa, policy combining hay nghĩa vụ audit phức tạp.
+**Intentional limitations:** this function only illustrates decision logic over facts. `ingressVerified=true` and `verifiedManagedDevice=true` **are not proof if sent by a client**. The fact-construction boundary must be protected at the PEP and trusted adapters, accompanied by runtime schema validation. The function also omits detailed output classification, DLP, advanced ACLs, inherited permissions, policy combining, or complex audit obligations.
 
-## 10. PEP: xác thực caller và lấy network signal từ trusted ingress
+## 10. PEP: Authenticating the Caller and Fetching Network Signal from Trusted Ingress
 
-PEP không nên gọi `req.headers["x-network-zone"]` rồi coi giá trị đó là sự thật. Thay vào đó, ứng dụng dùng một adapter nội bộ có hợp đồng rằng **nguồn gốc và ràng buộc request đã được kiểm chứng**.
+The PEP should not read `req.headers["x-network-zone"]` and treat that value as truth. Instead, the application uses an internal adapter contracted to guarantee **provenance and request binding have been verified**.
 
 ```ts
-// PSEUDOCODE: các helper phải triển khai ở hạ tầng thật.
+// PSEUDOCODE: helpers must be implemented on real infrastructure.
 async function exportReportHandler(request) {
   const session = await requireVerifiedUserSession(request);
   if (!session) return http(401);
@@ -415,7 +415,7 @@ async function exportReportHandler(request) {
   if (!parsed.ok) return http(422);
   const { tenantId, reportId } = parsed.value;
 
-  // Gán action cố định từ handler, không nhận action từ JSON body.
+  // Bind action fixed in handler; never accept action from JSON body.
   const action: Action = "report:export";
   const requestId = trustedRequestId(request);
 
@@ -425,8 +425,8 @@ async function exportReportHandler(request) {
     report = await db.reports.findFirst({
       where: { id: reportId, tenantId },
     });
-    // Adapter phải xác minh connection/ingress thật;
-    // không chuyển tiếp nguyên raw Forwarded/X-Network-Zone.
+    // Adapter must verify real connection/ingress;
+    // never forward raw Forwarded/X-Network-Zone untouched.
     network = await trustedIngressAdapter.getBoundSignal({
       request, requestId,
       targetEnvironment: verifiedDeploymentEnvironment(),
@@ -435,7 +435,7 @@ async function exportReportHandler(request) {
     subjectActive = await isUserActive(session.subjectId);
   } catch {
     auditAccessFailure({ requestId, actorId: session.subjectId });
-    return http(503); // Thiếu dữ kiện bắt buộc: không export.
+    return http(503); // Missing required facts: do not export.
   }
   if (!report) return http(404);
 
@@ -472,8 +472,8 @@ async function exportReportHandler(request) {
   });
   if (decision.effect !== "PERMIT") return http(403);
 
-  // Thực thi phải bảo vệ resource, tenant, permission và
-  // version tại thời điểm đọc/xuất theo hợp đồng thu hồi.
+  // Execution must protect resource, tenant, permission, and
+  // version at read/export time per revocation contract.
   return exportReportWithRevalidation({
     actorId: session.subjectId,
     tenantId, reportId,
@@ -483,164 +483,164 @@ async function exportReportHandler(request) {
 }
 ```
 
-**Đây là pseudocode, không chạy độc lập.** Các hàm như `trustedIngressAdapter.getBoundSignal`, `deviceTrustProvider.verifyForSession`, `loadTenantMembership`, `isUserActive`, `exportReportWithRevalidation` cần được hiện thực cụ thể. Nếu không thể xác minh ingress, adapter phải trả `null`/`unknown` hoặc lỗi; **không tự trả corporate**.
+**This is pseudocode and does not run standalone.** Functions such as `trustedIngressAdapter.getBoundSignal`, `deviceTrustProvider.verifyForSession`, `loadTenantMembership`, `isUserActive`, and `exportReportWithRevalidation` must be concretely implemented. If ingress cannot be verified, the adapter must return `null`/`unknown` or throw an error; **never return corporate by default**.
 
-### Cần bảo vệ cả bước thực thi
+### Execution Must Also Be Protected
 
-Một quyết định `PERMIT` tại T1 không có nghĩa mọi thuộc tính còn đúng tại T2:
+A `PERMIT` decision at T1 does not mean all attributes still hold at T2:
 
-- Role hoặc membership bị thu hồi khi request đang chờ.
-- Báo cáo được chuyển tenant, đổi ACL, owner, trạng thái hoặc classification.
-- Job export chạy sau nhiều phút, trong khi MFA/zone ban đầu đã hết độ mới.
-- Client đổi mạng sau khi mở phiên.
+- Role or membership is revoked while the request is waiting.
+- The report is moved across tenants, or its ACL, owner, status, or classification changes.
+- An export job runs several minutes later, when the initial MFA/zone has lost freshness.
+- The client changes networks after opening the session.
 
-Hãy quy định rõ **thời điểm hiệu lực của authorization**, dùng transaction/conditional read, version, revalidation hoặc cơ chế tương đương theo mức độ rủi ro. Không áp dụng máy móc IP zone của thời điểm khởi tạo job cho worker chạy ở server; đó là **hai ngữ cảnh mạng khác nhau**.
+Specify clearly **the authorization validity point**, using transactions/conditional reads, versioning, revalidation, or equivalent mechanisms according to risk level. Never mechanically apply the job-initiation IP zone to a server-side worker; those are **two different network contexts**.
 
-## 11. Các đường truy cập ngoài browser
+## 11. Non-Browser Access Paths
 
-Network zone thường làm người triển khai nghĩ tới HTTP từ browser, nhưng các điểm vào khác cũng cần kiểm soát:
+Network zone often makes implementers think of HTTP from browsers, yet other entry points also need control:
 
-| Đường vào | Danh tính thực | Network zone cần hiểu thế nào? |
+| Entry Path | True Identity | How Should Network Zone Be Understood? |
 | --- | --- | --- |
-| Browser → REST | User session/token | Theo kết nối đi qua ingress mà hệ thống đã xác minh |
-| Mobile app → REST | User session/token | Mạng 4G/Wi-Fi có thể đổi; đánh giá theo request và điều kiện phù hợp |
-| API → gRPC | Workload/service identity, có thể có delegated actor | Network của service không tự cấp quyền thay người dùng |
-| Queue → worker | Workload identity và job record server | Network zone của client ban đầu chỉ là thuộc tính lịch sử nếu chính sách cho phép dùng |
-| Scheduler/cron | Service principal cho job vận hành | Không tự suy `corporate` từ private IP |
-| Partner webhook | Nguồn webhook đã xác minh | Chính sách riêng theo partner signature/event/scope; không mượn network zone corporate |
-| Admin console | User + admin role trong tenant/môi trường đúng | Có thể yêu cầu trusted access gateway, MFA, phê duyệt và audit riêng |
+| Browser → REST | User session/token | Per connection traversing the system-verified ingress |
+| Mobile app → REST | User session/token | 4G/Wi-Fi networks can change; evaluate per request and proper conditions |
+| API → gRPC | Workload/service identity, possibly with delegated actor | Service network does not grant permissions on behalf of users |
+| Queue → worker | Workload identity and server job record | Original client network zone is only a historical attribute if policy permits |
+| Scheduler/cron | Service principal for operational jobs | Never infer `corporate` from a private IP |
+| Partner webhook | Verified webhook source | Dedicated policy by partner signature/event/scope; never borrow corporate network zone |
+| Admin console | User + admin role in right tenant/environment | May require trusted access gateway, MFA, approval, and separate audit |
 
-Ví dụ `report:export` xử lý bất đồng bộ: API chỉ được **nhận job** sau khi xác minh user/tenant/zone/MFA theo chính sách; worker lúc thực thi còn phải xác minh **job do server tạo, scope hợp lệ, quyền service, thời hạn và hợp đồng revalidation**. Không nên đánh đồng “job được tạo khi user ở corporate” với “worker có quyền xuất mọi report về sau”.
+Example for asynchronously processed `report:export`: the API may **accept the job** only after verifying user/tenant/zone/MFA per policy; at execution time, the worker must still verify **the job was server-created, valid scope, service permissions, expiration, and revalidation contract**. Do not equate “job created while user was on corporate” with “worker has permission to export any report forever.”
 
-## 12. Fail-safe khi không xác định được zone
+## 12. Fail-Safe When Zone Cannot Be Determined
 
-Các lỗi có thể gặp:
+Possible errors:
 
-| Lỗi hoặc dữ liệu | Phản ứng phù hợp |
+| Error or Data State | Appropriate Response |
 | --- | --- |
-| Không có network signal nhưng action không cần zone | Vẫn đánh giá các điều kiện khác, không mặc định chặn mọi action |
-| Không có zone và action bắt buộc corporate | Không cấp `PERMIT`; trả lỗi/từ chối an toàn |
-| Tín hiệu `corporate` do client tự gửi | Bỏ qua để quyết định quyền hoặc từ chối schema; không coi là verified |
-| Header proxy có giá trị mâu thuẫn | Không suy corporate từ một header thuận lợi; xử lý theo hợp đồng ingress |
-| Zone `unknown` hoặc `public` | Không thỏa điều kiện corporate |
-| Tín hiệu corporate hết TTL | Không cho hành động nhạy cảm; nạp lại nếu có nguồn đáng tin |
-| PDP/PIP/ingress adapter timeout | Fail closed cho action cần tín hiệu; ghi nguyên nhân |
-| Network signal đúng nhưng actor không có role/ACL | `DENY` bất kể zone |
-| Role và ACL đúng nhưng resource thuộc tenant khác | `DENY`, không đọc/xuất chéo tenant |
+| Missing network signal but action does not need zone | Still evaluate other conditions; do not block all actions by default |
+| Missing zone and action mandates corporate | Do not issue `PERMIT`; return safe error/denial |
+| Client-submitted `corporate` signal | Ignore for permission decisions or reject schema; never treat as verified |
+| Conflicting proxy header values | Never infer corporate from a favorable header; handle per ingress contract |
+| Zone `unknown` or `public` | Does not satisfy corporate condition |
+| Corporate signal expired TTL | Disallow sensitive action; refresh if a trusted source exists |
+| PDP/PIP/ingress adapter timeout | Fail closed for actions requiring the signal; log reason |
+| Network signal valid but actor lacks role/ACL | `DENY` regardless of zone |
+| Role and ACL valid but resource belongs to another tenant | `DENY`, no cross-tenant read/export |
 
-Có thể dùng `401` khi thiếu authentication, `403` khi thiếu quyền, `404` khi không muốn tiết lộ sự tồn tại của tài nguyên, `503` khi thành phần kiểm tra quyền bị lỗi; lựa chọn mã còn phụ thuộc hợp đồng API. **HTTP status không thay thế việc chặn side effect.**
+You may return `401` when authentication is missing, `403` when lacking permission, `404` when avoiding disclosing resource existence, and `503` when an authorization component fails; status choice also depends on the API contract. **HTTP status codes do not replace blocking side effects.**
 
-Một hệ thống có thể cho người dùng hoàn thành MFA hoặc truy cập lại qua tuyến hợp lệ rồi **đánh giá lại**. Không được thực hiện thao tác nhạy cảm trước và “yêu cầu MFA hoặc kiểm tra mạng sau”.
+A system can let the user complete MFA or reconnect over a valid path and then **re-evaluate**. Never perform a sensitive operation first and “require MFA or check network later.”
 
-## 13. Audit và giám sát network-aware authorization
+## 13. Auditing and Monitoring Network-Aware Authorization
 
-Ghi lại đủ để điều tra vì sao một hành động được phép/bị chặn:
+Record enough to investigate why an action was allowed or blocked:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| `timestamp`, `requestId` | Thời gian server và ID tương quan | Nối ingress, API, PDP, DB |
-| `principalId`, `principalType` | `user:lan`, `user` | Subject đã xác thực |
-| `tenantId`, `action`, `resourceId` | `North`, `report:export`, `R1` | Ranh giới nghiệp vụ |
-| `networkZone`, `signalSource` | `corporate`, `trusted-ingress` | Zone mà policy đã xét |
-| `signalVerified`, `freshnessOutcome` | `true`, `fresh` | Chất lượng bằng chứng |
-| `deviceTrust`, `mfaFreshness` | `verified`, `recent` | Điều kiện bổ sung |
-| `decision`, `reason`, `policyVersion` | `DENY`, `UNTRUSTED_OR_WRONG_NETWORK_ZONE`, `v1` | Giải thích quyết định |
-| `executionOutcome` | `blocked`, `committed`, `failed` | Không nhầm PERMIT với thực thi thành công |
+| `timestamp`, `requestId` | Server timestamp and correlation ID | Link ingress, API, PDP, DB |
+| `principalId`, `principalType` | `user:lan`, `user` | Authenticated subject |
+| `tenantId`, `action`, `resourceId` | `North`, `report:export`, `R1` | Business boundary |
+| `networkZone`, `signalSource` | `corporate`, `trusted-ingress` | Zone evaluated by policy |
+| `signalVerified`, `freshnessOutcome` | `true`, `fresh` | Evidence quality |
+| `deviceTrust`, `mfaFreshness` | `verified`, `recent` | Additional conditions |
+| `decision`, `reason`, `policyVersion` | `DENY`, `UNTRUSTED_OR_WRONG_NETWORK_ZONE`, `v1` | Decision explanation |
+| `executionOutcome` | `blocked`, `committed`, `failed` | Avoid confusing PERMIT with successful execution |
 
-Không log raw access token, session cookie, thông tin xác thực VPN, toàn bộ proxy headers hoặc nội dung báo cáo. Với IP cá nhân, chỉ lưu khi cần thiết theo chính sách bảo mật/quyền riêng tư, hạn chế người đọc và thời hạn lưu.
+Never log raw access tokens, session cookies, VPN credentials, full proxy headers, or report contents. For personal IPs, store them only when necessary under security/privacy policies, restricting readers and retention periods.
 
-**Các chỉ số nên theo dõi:** lượng request zone `unknown`, sự cố xác minh ingress, `DENY` do wrong zone, MFA/device posture thất bại, chênh lệch xác định zone giữa các edge, tỷ lệ timeout của PIP/PDP và request nhạy cảm bất thường từ các điểm vào.
+**Metrics worth tracking:** volume of `unknown` zone requests, ingress verification errors, `DENY` due to wrong zone, MFA/device posture failures, zone classification discrepancies across edges, PIP/PDP timeout rates, and anomalous sensitive requests across entry points.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Anti-pattern | Rủi ro | Cách sửa |
+| Anti-pattern | Risk | Fix |
 | --- | --- | --- |
-| `if (clientIp.startsWith("10.")) permit` | IP private không chứng minh user/permission; parsing không chính xác | Policy có nguồn zone xác minh và vẫn check subject/action/resource |
-| Tin `X-Forwarded-For` do client gửi | Có thể giả IP corporate | Trusted proxy chain, ghi đè header và bảo vệ ingress |
-| Dùng danh sách IP nhưng bỏ qua IPv6 và egress khác | Chính sách không phản ánh đường thực tế | Kiểm kê mọi tuyến và address family, test ở ingress |
-| Có VPN thì bỏ qua ACL/tenant | Vượt quyền đối tượng và tổ chức | RBAC/ABAC/ACL/tenant luôn bắt buộc |
-| Bỏ qua xác minh mạng khi ingress mất tín hiệu | Fail-open | `unknown`/lỗi không được thỏa corporate |
-| Chỉ chặn action ở gateway | Worker/API khác bypass policy | PEP ở command/service và tại điểm đọc/ghi |
-| Dùng zone cũ của job cho mọi lần export | Context stale và confused deputy | Kiểm tra job/delegation và revalidate theo hợp đồng |
-| Cache `PERMIT` chỉ theo user/IP | Dùng quyền khác tenant/action/resource | Cache key có subject, action, tenant, resource, policy/version/context |
-| Thay mọi loại lỗi bằng mặc định corporate | Mở quyền khi nguồn gặp lỗi | Fail closed, ghi reason và cảnh báo |
-| Dùng zone để suy MFA hoặc device trust | Trộn ba bằng chứng độc lập | Xác minh từng signal và kết hợp rõ ràng |
-| “Admin ở mạng corporate” tự được mọi quyền | Leo thang quyền | Policy cho admin theo scope/action, có SoD và audit |
+| `if (clientIp.startsWith("10.")) permit` | Private IP does not prove user/permission; inaccurate parsing | Policy uses verified zone source and still checks subject/action/resource |
+| Trusting client-sent `X-Forwarded-For` | Can spoof a corporate IP | Trusted proxy chain, header overwrite, and ingress protection |
+| Using IP allowlists while ignoring IPv6 and other egresses | Policy does not reflect actual paths | Inventory all routes and address families; test at ingress |
+| Having VPN bypasses ACL/tenant | Object and organizational privilege escalation | RBAC/ABAC/ACL/tenant always mandatory |
+| Skipping network verification when ingress signal drops | Fail-open | `unknown`/errors must not satisfy corporate |
+| Blocking actions only at the gateway | Workers/other APIs bypass policy | PEP at commands/services and read/write points |
+| Using a job's old zone for every export | Stale context and confused deputy | Validate job/delegation and revalidate per contract |
+| Caching `PERMIT` only by user/IP | Reuses permissions across tenants/actions/resources | Cache keys include subject, action, tenant, resource, policy/version/context |
+| Replacing all errors with corporate default | Opens permissions when source fails | Fail closed, log reason, and alert |
+| Using zone to infer MFA or device trust | Conflates three independent proofs | Verify each signal individually and combine explicitly |
+| “Admin on corporate network” gets all permissions | Privilege escalation | Admin policy scoped by tenant/action, with SoD and audit |
 
-**Một bài kiểm tra kiến trúc:** Nếu kẻ tấn công có thể gọi **thẳng backend** mà không qua gateway, hoặc có thể gửi một header ghi `zone=corporate`, liệu PEP còn chặn export không? Nếu câu trả lời là “không”, ranh giới tin cậy chưa được bảo vệ đầy đủ.
+**An architectural test:** If an attacker can call **the backend directly** bypassing the gateway, or can send a header stating `zone=corporate`, will the PEP still block the export? If the answer is “no,” the trust boundary is not yet adequately protected.
 
-## 15. Ma trận kiểm thử Network zone
+## 15. Network Zone Testing Matrix
 
-Fixture: Lan đã xác thực, account active, có role `editor` tại tenant North, sở hữu R1 ở North, R1 `active` và `confidential`. MFA đã xác minh 2 phút trước; thiết bị được quản lý đã được xác minh. `report:export` yêu cầu zone corporate đáng tin và còn trong 30 giây; `report:read` không bắt buộc zone.
+Fixture: Lan is authenticated, active account, has `editor` role in tenant North, owns R1 in North, R1 is `active` and `confidential`. MFA was verified 2 minutes ago; managed device is verified. `report:export` requires a trusted corporate zone within 30 seconds; `report:read` does not mandate a zone.
 
-| Ca | Điều kiện thử | Kỳ vọng |
+| Case | Test Condition | Expected |
 | --- | --- | --- |
-| 1 | Lan export R1, zone corporate từ trusted ingress, fresh, đúng request | `PERMIT` nếu các điều kiện khác còn hợp lệ |
-| 2 | Lan read R1 từ zone public, đủ RBAC/ACL/tenant | `PERMIT` theo policy minh họa |
-| 3 | Lan export R1 từ zone public | `DENY`, không tạo file/job |
-| 4 | Lan export từ zone partner | `DENY` trừ khi policy riêng cho phép partner |
-| 5 | Thiếu network signal cho export | `DENY`/lỗi an toàn, không export |
-| 6 | Thiếu network signal cho read | Vẫn đánh giá read theo role, ACL, tenant |
-| 7 | Client thêm `X-Network-Zone: corporate` khi ingress xác định public | `DENY`, không tin header |
-| 8 | Client giả `X-Forwarded-For` là IP nội bộ | Không làm zone hợp lệ, không export |
-| 9 | Request vào trực tiếp backend, bỏ qua trusted ingress | Không có zone hợp lệ; export bị chặn |
-| 10 | Network signal corporate được phát từ staging cho production | `DENY` do environment mismatch |
-| 11 | Signal được bind request A nhưng dùng lại cho request B | `DENY` do binding mismatch |
-| 12 | Signal corporate cũ hơn 30 giây | `DENY`, phải xác minh lại |
-| 13 | Signal có timestamp tương lai | `DENY` |
-| 14 | Zone corporate đúng, nhưng user chỉ có role viewer | `DENY` cho export |
-| 15 | Zone corporate đúng, role editor ở South, R1 thuộc North | `DENY` vì tenant mismatch |
-| 16 | Zone corporate đúng, role editor North nhưng không có owner/ACL R2 | `DENY` cho R2 |
-| 17 | Zone corporate đúng nhưng MFA đã 1 giờ | `DENY`, yêu cầu MFA lại |
-| 18 | Zone corporate đúng nhưng device không verified | `DENY` |
-| 19 | R1 chuyển `archived` trước khi xử lý | `DENY` hoặc không thực thi theo guard |
-| 20 | PIP không tải được membership hoặc PDP timeout | Không có `PERMIT` hợp lệ; fail closed |
-| 21 | Ingress bị lỗi và trả zone `unknown` | Không tự suy corporate, không export |
-| 22 | Client chuyển Wi-Fi sang mobile network giữa hai request | Mỗi request xuất nhạy cảm xét context riêng |
-| 23 | Job export chạy sau 10 phút từ request hợp lệ | Áp hợp đồng ủy quyền/expiry/revalidation, không mượn zone cũ vô hạn |
-| 24 | Worker trong VPC nhận job `tenant=South` do message tự khai | Không tự có quyền; xác minh workload/job/tenant/actor |
-| 25 | Người dùng gửi `action=report:read` vào endpoint export | Handler vẫn dùng action `report:export` và điều kiện corporate |
-| 26 | `PERMIT` nhưng ACL hoặc phân loại report đổi trước khi đọc | Guard lúc thực thi bảo vệ quyền theo hợp đồng |
+| 1 | Lan exports R1, corporate zone from trusted ingress, fresh, matching request | `PERMIT` if other conditions remain valid |
+| 2 | Lan reads R1 from public zone, valid RBAC/ACL/tenant | `PERMIT` per illustrative policy |
+| 3 | Lan exports R1 from public zone | `DENY`, no file/job created |
+| 4 | Lan exports from partner zone | `DENY` unless dedicated policy permits partner |
+| 5 | Missing network signal for export | `DENY`/safe error, no export |
+| 6 | Missing network signal for read | Still evaluates read per role, ACL, tenant |
+| 7 | Client adds `X-Network-Zone: corporate` when ingress detects public | `DENY`, do not trust header |
+| 8 | Client spoofs `X-Forwarded-For` as an internal IP | Does not make zone valid, no export |
+| 9 | Request hits backend directly, bypassing trusted ingress | No valid zone; export blocked |
+| 10 | Corporate network signal issued from staging used for production | `DENY` due to environment mismatch |
+| 11 | Signal bound to request A reused for request B | `DENY` due to binding mismatch |
+| 12 | Corporate signal older than 30 seconds | `DENY`, must re-verify |
+| 13 | Signal has future timestamp | `DENY` |
+| 14 | Valid corporate zone, but user only has viewer role | `DENY` for export |
+| 15 | Valid corporate zone, editor role in South, R1 in North | `DENY` due to tenant mismatch |
+| 16 | Valid corporate zone, North editor but no owner/ACL on R2 | `DENY` for R2 |
+| 17 | Valid corporate zone, but MFA is 1 hour old | `DENY`, require MFA again |
+| 18 | Valid corporate zone, but device is unverified | `DENY` |
+| 19 | R1 transitions to `archived` before processing | `DENY` or unexecuted per guard |
+| 20 | PIP fails to load membership or PDP times out | No valid `PERMIT`; fail closed |
+| 21 | Ingress errors and returns `unknown` zone | Never infer corporate, no export |
+| 22 | Client switches Wi-Fi to mobile network between two requests | Each sensitive export evaluates its own context |
+| 23 | Export job runs 10 minutes after valid request | Apply delegation/expiry/revalidation contract; never borrow old zone indefinitely |
+| 24 | Worker in VPC receives job with self-declared `tenant=South` in message | No automatic permission; verify workload/job/tenant/actor |
+| 25 | User sends `action=report:read` to export endpoint | Handler still enforces `report:export` action and corporate condition |
+| 26 | `PERMIT` issued, yet ACL or report classification changes before read | Execution-time guard protects permissions per contract |
 
-**Kiểm thử theo lớp:**
+**Layered testing:**
 
-1. **Unit test PDP:** kiểm tra zone, freshness, request binding, environment, MFA, device, role, ACL và tenant; mọi facts bắt buộc sai/thiếu đều không `PERMIT` cho export.
-2. **Contract test ingress–PEP:** gửi header giả/trùng/mâu thuẫn, đường direct-to-backend, các chuỗi proxy hop, IPv4/IPv6 và metadata không hợp lệ. Kiểm tra không có cách tự khai corporate.
-3. **Integration test API/DB:** gọi read/export trong từng zone; khẳng định ngoài HTTP status, **không tạo file/job, không rò rỉ dữ liệu ngoài quyền** khi bị từ chối.
-4. **Failure injection:** ingress adapter/PIP/PDP timeout, chứng cứ cũ, connectivity lỗi và đổi network giữa request; mọi nhánh fail-safe phải đúng.
-5. **Authorization regression:** role bị revoke, tenant chuyển, owner/ACL đổi, token hết hạn và job bị hủy trong lúc xử lý.
-6. **Đường gọi thay thế:** REST, GraphQL, gRPC, worker, cron và export batch đều phải giữ scope và enforcement.
+1. **PDP unit tests:** check zone, freshness, request binding, environment, MFA, device, role, ACL, and tenant; any invalid/missing mandatory fact yields no `PERMIT` for export.
+2. **Ingress–PEP contract tests:** send forged/duplicate/conflicting headers, direct-to-backend calls, proxy hop chains, IPv4/IPv6, and invalid metadata. Verify there is no way to self-declare corporate.
+3. **API/DB integration tests:** invoke read/export in each zone; verify beyond HTTP status that **no file/job is created and no unauthorized data leaks** when denied.
+4. **Failure injection:** ingress adapter/PIP/PDP timeouts, stale evidence, connectivity errors, and mid-request network changes; all fail-safe branches must hold.
+5. **Authorization regression:** revoked roles, moved tenants, changed owners/ACLs, expired tokens, and jobs canceled mid-flight.
+6. **Alternate entry paths:** REST, GraphQL, gRPC, workers, crons, and batch exports must all preserve scope and enforcement.
 
-## 16. Bài tập vận dụng
+## 16. Practice Exercise
 
-Một hệ thống quản lý dữ liệu đa tenant có policy:
+A multi-tenant data management system has the policy:
 
-- `document:read` cần role viewer/editor đúng tenant, owner hoặc ACL phù hợp, document active.
-- `document:export` cần quyền read, role editor, zone corporate **được xác minh**, MFA trong 10 phút và thiết bị managed.
-- `document:delete` cần quyền admin riêng, kiểm tra SoD và policy cấp đối tượng; zone corporate **không thay thế** quyền admin.
+- `document:read` requires viewer/editor role in the right tenant, owner or proper ACL, and active document.
+- `document:export` requires read permission, editor role, **verified** corporate zone, MFA within 10 minutes, and a managed device.
+- `document:delete` requires a dedicated admin permission, SoD checks, and object-level policy; corporate zone **does not replace** admin permission.
 
-Hãy đánh giá các tình huống:
+Evaluate the scenarios:
 
-1. An là editor của North, sở hữu D1, MFA mới, thiết bị managed; truy cập qua mạng công cộng để đọc D1.
-2. Cùng An muốn export D1 từ mạng công cộng.
-3. An bật VPN nhưng request xuất thật đi qua split-tunnel không được ingress chứng minh là corporate.
-4. Bình là admin tenant South, truy cập từ corporate nhưng muốn xóa D1 ở North.
-5. Một client gửi header `X-Network-Zone: corporate` trong khi ingress chuẩn hóa thành `public`.
-6. Sau khi có `PERMIT` export D1, quyền editor của An bị thu hồi trước khi worker bắt đầu xử lý.
-7. Gateway mất tín hiệu zone nhưng request `document:read` từ An vẫn có đủ role/ACL. Có cần từ chối mọi request không?
+1. An is an editor in North, owns D1, fresh MFA, managed device; accesses over a public network to read D1.
+2. The same An wants to export D1 from the public network.
+3. An turns on VPN, yet the actual export request traverses a split-tunnel and is not verified as corporate by ingress.
+4. Binh is a South tenant admin, accessing from corporate, wanting to delete D1 in North.
+5. A client sends header `X-Network-Zone: corporate` while ingress normalizes it to `public`.
+6. After `PERMIT` to export D1, An's editor permission is revoked before the worker starts processing.
+7. The gateway loses the zone signal, yet An's `document:read` request has valid role/ACL. Must all requests be denied?
 
-**Đáp án tham khảo:**
+**Reference answers:**
 
-| Câu | Hành vi đúng | Vì sao |
+| Question | Correct Behavior | Why |
 | --- | --- | --- |
-| 1 | Có thể `PERMIT` read | Policy read không yêu cầu corporate |
-| 2 | `DENY` export | Thiếu zone corporate |
-| 3 | `DENY` export khi không xác minh được tuyến thực | “VPN đang bật” không phải bằng chứng request thuộc zone |
-| 4 | `DENY` delete | Role admin South và mạng tốt không cấp quyền tenant North |
-| 5 | Không tin header client; `DENY` export | Ingress đáng tin mới xác định zone |
-| 6 | Không thực thi nếu quyền đã bị thu hồi theo hợp đồng hiệu lực lúc chạy | Quyền tại T1 không tự sống mãi |
-| 7 | **Không nhất thiết**; vẫn xét read theo các điều kiện bắt buộc của action | Context không dùng trong policy read không cần làm toàn bộ API unavailable |
+| 1 | Can `PERMIT` read | Read policy does not require corporate |
+| 2 | `DENY` export | Missing corporate zone |
+| 3 | `DENY` export when true path cannot be verified | “VPN is enabled” is not proof the request belongs to the zone |
+| 4 | `DENY` delete | South admin role and good network do not grant rights in North |
+| 5 | Do not trust client header; `DENY` export | Only trusted ingress determines zone |
+| 6 | Do not execute if permission was revoked per runtime validity contract | Permission at T1 does not live forever |
+| 7 | **Not necessarily**; still evaluate read against the action's mandatory conditions | Context unused by the read policy need not make the entire API unavailable |
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**Network zone là một tín hiệu ngữ cảnh được sử dụng để tăng độ chặt của authorization, không phải danh tính hoặc quyền.** Muốn áp chính sách “chỉ corporate”, hệ thống phải xác minh **đường kết nối, trusted proxy/ingress, nguồn metadata, thời gian và phạm vi request**; không tin IP private, VPN trạng thái chung hay header client tự khai. PDP kết hợp zone với **subject – action – resource – context**, RBAC, ABAC, quyền đối tượng, tenant, MFA và device trust; PEP ở server chỉ thực thi khi có **`PERMIT` cuối cùng** và các điều kiện vẫn hợp lệ. Thiếu zone bắt buộc, tín hiệu stale/mâu thuẫn hoặc lỗi hạ tầng phải **fail closed**, được audit và kiểm thử cả đường vào trực tiếp lẫn job nền.
+**A network zone is a context signal used to tighten authorization, not an identity or a permission.** To enforce a “corporate-only” policy, the system must verify **connection path, trusted proxies/ingress, metadata provenance, timestamp, and request scope**; never trust private IPs, generic VPN status, or client-declared headers. The PDP combines zone with **subject – action – resource – context**, RBAC, ABAC, object permissions, tenant, MFA, and device trust; the server-side PEP executes only with a **final `PERMIT`** while conditions remain valid. Missing mandatory zones, stale/conflicting signals, or infrastructure failures must **fail closed**, be audited, and be tested across both direct paths and background jobs.

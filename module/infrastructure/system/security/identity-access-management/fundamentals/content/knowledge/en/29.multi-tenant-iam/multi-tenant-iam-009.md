@@ -1,89 +1,89 @@
 # Tenant data boundary
 
-## 1. Ranh giới dữ liệu tenant là gì?
+## 1. What is a tenant data boundary?
 
-Trong hệ thống đa tenant, nhiều tổ chức cùng sử dụng một dịch vụ nhưng không vì thế mà có quyền truy cập dữ liệu của nhau. **Tenant data boundary** là ranh giới xác định dữ liệu thuộc tenant nào và những chủ thể nào được thực hiện những hành động nào đối với dữ liệu đó.
+In a multi-tenant system, multiple organizations share the same service without thereby gaining permission to access one another's data. A **tenant data boundary** is the boundary that defines which data belongs to which tenant and which principals may perform which actions on that data.
 
-Ranh giới này bao gồm cả quyền đọc, tạo, sửa, xóa, tìm kiếm, xuất dữ liệu và xử lý dữ liệu bằng tác vụ nền. Nó phải được duy trì qua các thành phần mà dữ liệu đi qua, không chỉ ở màn hình người dùng hay một bảng cơ sở dữ liệu.
+This boundary covers reading, creating, editing, deleting, searching, exporting, and background job processing alike. It must be upheld across every component that data passes through, not solely in a user-facing screen or a single database table.
 
-Ví dụ, ứng dụng quản lý hợp đồng phục vụ hai tổ chức:
+For example, a contract management application serves two organizations:
 
-- Tenant An Phú có hợp đồng nội bộ `contract-101`.
-- Tenant Bình Minh cũng có thể có hợp đồng mang mã nội bộ `contract-101`.
+- Tenant An Phu has internal contract `contract-101`.
+- Tenant Binh Minh may also have a contract with internal ID `contract-101`.
 
-Một thành viên của An Phú không được đọc hợp đồng Bình Minh bằng cách đổi tham số trên URL. Ngay cả khi ID hợp đồng được tạo duy nhất trên toàn hệ thống, việc biết ID vẫn không tạo ra quyền truy cập.
+A member of An Phu must not be able to read Binh Minh's contract simply by swapping a URL parameter. Even if contract IDs are generated globally uniquely, knowing an ID never creates access rights.
 
-Với dữ liệu riêng của một tenant và không có cơ chế chia sẻ đặc biệt, một điều kiện truy cập có thể mô tả như sau:
+For tenant-private data without special sharing mechanisms, an access condition can be stated as:
 
 ```text
-Cho phép truy cập khi đồng thời thỏa mãn:
-  - Chủ thể và tenant context đã được xác minh.
-  - Chủ thể có quan hệ truy cập hợp lệ với tenant.
-  - Tài nguyên thuộc tenant đó.
-  - Hành động được chính sách trong tenant cho phép.
-  - Các điều kiện bổ sung của tài nguyên và phiên đều được đáp ứng.
+Allow access when all hold:
+  - Principal and tenant context are verified.
+  - Principal has a valid access relationship with the tenant.
+  - Resource belongs to that tenant.
+  - Action is permitted by policy within the tenant.
+  - Additional resource and session conditions are satisfied.
 ```
 
-Sau bài học, người học cần nhận diện được các điểm dễ làm mất tenant context, phân biệt quyền nghiệp vụ với cách ly dữ liệu và thiết kế được các kiểm tra cho luồng truy cập từ đầu đến cuối.
+After this lesson, you should be able to spot where tenant context is easily lost, distinguish business permissions from data isolation, and design end-to-end checks for access flows.
 
-## 2. Tenant boundary bổ sung điều gì cho xác thực và phân quyền?
+## 2. What does a tenant boundary add to authentication and authorization?
 
-Xác thực trả lời chủ thể là ai. Phân quyền trả lời chủ thể được làm gì với tài nguyên. Ranh giới tenant là một phần quan trọng của quyết định phân quyền trong hệ thống đa tenant: quyền phải được áp dụng trong đúng phạm vi tổ chức.
+Authentication answers who the principal is. Authorization answers what the principal may do with a resource. The tenant boundary is an essential part of authorization decisions in multi-tenant systems: permissions must be evaluated within the exact organizational scope.
 
-| Kiểm tra | Câu hỏi cần trả lời | Ví dụ chưa đủ nếu chỉ kiểm tra riêng lẻ |
+| Check | Question to answer | Insufficient example if checked in isolation |
 |---|---|---|
-| Authentication | Ai đang gửi yêu cầu? | Lan đăng nhập hợp lệ nhưng yêu cầu hợp đồng của tổ chức khác |
-| Membership | Lan có quan hệ hợp lệ với tenant nào? | Lan thuộc An Phú nhưng quyền đã bị đình chỉ tại An Phú |
-| Tenant ownership của tài nguyên | Dữ liệu thuộc tenant nào? | Hợp đồng thuộc Bình Minh dù URL ghi An Phú |
-| Permission | Lan được làm hành động nào trong tenant? | Lan có quyền xem nhưng không có quyền xuất dữ liệu |
-| Điều kiện bổ sung | Thao tác có thỏa chính sách hiện tại không? | Export nhạy cảm yêu cầu xác thực bổ sung hoặc phê duyệt |
+| Authentication | Who is sending the request? | Lan logged in validly yet requests another organization's contract |
+| Membership | With which tenants does Lan hold a valid relationship? | Lan belongs to An Phu, yet permissions at An Phu are suspended |
+| Resource tenant ownership | Which tenant owns the data? | Contract belongs to Binh Minh even though the URL states An Phu |
+| Permission | Which actions may Lan take in the tenant? | Lan has view rights but lacks export rights |
+| Additional conditions | Does the operation satisfy current policy? | Sensitive exports require step-up authentication or approval |
 
-Quyền `contract.read` không nên được hiểu là quyền đọc mọi hợp đồng trên nền tảng. Một quyết định có ý nghĩa phải gắn quyền đó với tenant và tài nguyên cụ thể.
+Permission `contract.read` should never be interpreted as permission to read every contract across the platform. A meaningful decision binds that permission to a specific tenant and resource.
 
-Một người có thể đồng thời là quản trị viên của An Phú và là viewer của Bình Minh. Khi chuyển sang Bình Minh, hệ thống phải sử dụng quyền trong Bình Minh. Không được gom mọi vai trò từ các tenant thành một tập quyền toàn cục.
+One person can simultaneously be an administrator at An Phu and a viewer at Binh Minh. Upon switching to Binh Minh, the system must apply Binh Minh's permissions. Never collapse all roles across tenants into a single global permission set.
 
-Tương tự, tenant administrator chỉ có quyền quản trị được cấp trong phạm vi của mình. Quyền quản lý thành viên không mặc nhiên cho phép đọc mọi dữ liệu nghiệp vụ, và càng không cho phép truy cập tenant khác.
+Similarly, a tenant administrator holds administrative permissions only within their scope. Authority to manage members does not implicitly permit reading all business data, and certainly does not permit accessing other tenants.
 
-## 3. Thiết lập tenant context đáng tin cậy
+## 3. Establishing a trustworthy tenant context
 
-Tenant context là ngữ cảnh tenant mà hệ thống dùng để ra quyết định và thực hiện thao tác. Nó thường gồm định danh tenant chuẩn hóa, chủ thể thực hiện, quan hệ thành viên và giới hạn quyền hoặc credential liên quan.
+Tenant context is the tenant environment the system uses to make decisions and execute operations. It typically includes a canonical tenant identifier, the acting principal, membership relationship, and relevant permission bounds or credentials.
 
-Client có thể đề xuất tenant thông qua đường dẫn, tên miền con hoặc header. Tuy nhiên, dữ liệu đó chỉ là đầu vào. Máy chủ phải phân giải và đối chiếu nó với bằng chứng xác thực và chính sách truy cập.
+Clients can propose a tenant via paths, subdomains, or headers. However, that data is merely input. The server must resolve and cross-check it against authentication proof and access policy.
 
-Một chuỗi xử lý điển hình:
+A typical processing sequence:
 
-1. Xác minh credential hoặc phiên của chủ thể.
-2. Phân giải tenant được yêu cầu thành tenant chuẩn của hệ thống.
-3. Nếu credential bị giới hạn vào một tenant, đối chiếu tenant được yêu cầu với giới hạn đó.
-4. Xác minh membership hoặc grant hợp lệ cho chủ thể trong tenant đích.
-5. Xác định quyền của chủ thể trong tenant đích và kiểm tra trạng thái liên quan.
-6. Tạo tenant context phía máy chủ để truyền qua những lời gọi xử lý tiếp theo.
+1. Verify the principal's credential or session.
+2. Resolve the requested tenant to the system's canonical tenant.
+3. If the credential is bound to a single tenant, verify the requested tenant matches that constraint.
+4. Verify a valid membership or grant for the principal in the target tenant.
+5. Determine the principal's permissions in the target tenant and verify relevant status.
+6. Construct a server-side tenant context to propagate through subsequent processing calls.
 
-Trong hệ thống dùng token, một claim `tenant_id` chỉ có thể tham gia quyết định sau khi token đã được kiểm tra theo cơ chế xác thực của hệ thống và nguồn phát hành được tin cậy cho ý nghĩa đó. Đọc payload của token chưa được xác minh rồi lấy `tenant_id` làm phạm vi truy vấn là không đủ.
+In token-based systems, a `tenant_id` claim may participate in decisions only after the token passes system authentication checks and its issuer is trusted for that semantics. Reading an unverified token payload and using its `tenant_id` as a query scope is insufficient.
 
-Nếu nhiều nguồn xác thực có thể phát hành cùng một giá trị `subject`, việc ánh xạ identity còn cần ngữ cảnh nguồn phát hành phù hợp. Không nên ghép người dùng từ hai nguồn hoặc hai tenant chỉ vì họ có cùng email hiển thị.
+If multiple authentication sources can emit identical `subject` values, identity mapping also requires issuer context. Never merge users across two sources or two tenants solely because they share a display email.
 
-### Không có tenant context thì xử lý thế nào?
+### What if tenant context is absent?
 
-Đối với một thao tác bắt buộc có phạm vi tenant, thiếu tenant context phải dẫn tới từ chối hoặc lỗi có kiểm soát. Không chuyển ngầm sang chế độ đọc toàn bộ dữ liệu.
+For an operation that requires tenant scope, missing tenant context must result in denial or a controlled error. Never silently fall back to reading all data.
 
 ```text
-Nguy hiểm:
-  tenantId rỗng → bỏ điều kiện tenant_id khỏi truy vấn
+Dangerous:
+  empty tenantId → omit tenant_id filter from query
 
-Phù hợp với thao tác tenant-scoped:
-  tenantId rỗng → dừng xử lý trước khi truy vấn dữ liệu
+Appropriate for tenant-scoped operations:
+  empty tenantId → abort processing before querying data
 ```
 
-Các tác vụ quản trị nền tảng thực sự cần truy cập nhiều tenant phải dùng một luồng có thẩm quyền riêng. Không dùng tenant rỗng hoặc một chuỗi đặc biệt do client gửi để biểu diễn quyền toàn nền tảng.
+Platform operations that genuinely need multi-tenant access must use a separate authorized workflow. Never use an empty tenant or a magic client-supplied string to represent platform-wide authority.
 
-## 4. Ràng buộc tenant trong mô hình dữ liệu
+## 4. Binding the tenant in the data model
 
-### 4.1. Tài nguyên phải có chủ sở hữu tenant rõ ràng
+### 4.1. Resources must have clear tenant ownership
 
-Với dữ liệu riêng của tenant, mỗi tài nguyên cần có cách xác định tenant sở hữu. Trong cơ sở dữ liệu dùng chung, cách phổ biến là lưu `tenant_id` cùng dữ liệu. Với cơ sở dữ liệu riêng, tenant có thể được gắn với một kết nối hoặc vị trí lưu trữ đã được định tuyến có kiểm soát.
+For tenant-private data, every resource needs a clear way to identify its owning tenant. In shared databases, the common approach is storing `tenant_id` alongside the data. With separate databases, the tenant can be bound to a connection or storage location via controlled routing.
 
-Ví dụ SQL minh họa cho mô hình bảng dùng chung:
+Illustrative SQL example for a shared-table model:
 
 ```sql
 CREATE TABLE tenant_document (
@@ -103,22 +103,22 @@ CREATE TABLE document_version (
 );
 ```
 
-Khóa ngoại ghép buộc phiên bản tài liệu tham chiếu tài liệu trong cùng tenant. Nó giúp tránh việc một bản ghi của An Phú vô tình liên kết với tài liệu Bình Minh khi ID chỉ duy nhất trong từng tenant.
+The composite foreign key forces document versions to reference documents within the same tenant. It prevents an An Phu record from accidentally linking to a Binh Minh document when IDs are unique only per tenant.
 
-Ràng buộc dữ liệu hỗ trợ tính toàn vẹn nhưng không thay thế việc phân quyền. Một truy vấn đọc thiếu điều kiện tenant vẫn có thể trả về dữ liệu tenant khác, dù mọi khóa ngoại đều hợp lệ.
+Data constraints assist integrity, yet they do not replace authorization. A read query omitting the tenant condition can still return another tenant's data even when every foreign key is valid.
 
-### 4.2. Đọc và ghi phải cùng được giới hạn
+### 4.2. Reads and writes must both be constrained
 
-Một truy vấn theo ID đơn lẻ có thể không thể hiện được ranh giới cần bảo vệ:
+A query by a single ID may fail to uphold the boundary needing protection:
 
 ```sql
--- Chưa đủ cho tài nguyên tenant-scoped nếu thiếu kiểm tra khác.
+-- Insufficient for tenant-scoped resources without other checks.
 SELECT title
 FROM tenant_document
 WHERE document_id = :documentId;
 ```
 
-Truy vấn có phạm vi rõ hơn:
+A properly scoped query:
 
 ```sql
 SELECT title
@@ -127,9 +127,9 @@ WHERE tenant_id = :verifiedTenantId
   AND document_id = :documentId;
 ```
 
-Giá trị `verifiedTenantId` phải đến từ tenant context đã được xác minh. Việc dùng câu lệnh có tham số giúp xử lý giá trị đầu vào an toàn về mặt truy vấn, nhưng tự nó không chứng minh người gọi có quyền với tenant được truyền vào.
+`verifiedTenantId` must originate from the verified tenant context. Using parameterized statements handles input values safely at the query syntax level, yet by itself does not prove the caller is authorized for the passed tenant.
 
-Nguyên tắc tương tự áp dụng cho cập nhật và xóa:
+The same principle applies to updates and deletes:
 
 ```sql
 UPDATE tenant_document
@@ -138,13 +138,13 @@ WHERE tenant_id = :verifiedTenantId
   AND document_id = :documentId;
 ```
 
-Nếu không có tài nguyên phù hợp, ứng dụng không được bỏ điều kiện tenant để tìm tiếp trên toàn nền tảng. Cần xử lý kết quả theo hợp đồng API, đồng thời tránh tiết lộ thông tin không cần thiết về tài nguyên ngoài phạm vi.
+If no matching resource exists, the application must never drop the tenant filter to search platform-wide. Handle the outcome per the API contract while avoiding unnecessary existence disclosure of out-of-scope resources.
 
-Khi tạo mới, `tenant_id` của tài nguyên nên được gán từ ngữ cảnh máy chủ thay vì nhận nguyên trạng từ object client gửi lên. Các trường như `tenant_id`, chủ sở hữu hoặc phạm vi ACL không nên được cập nhật tùy ý thông qua một API sửa tiêu đề.
+On creation, a resource's `tenant_id` should be assigned from server context rather than accepted verbatim from a client-submitted object. Fields like `tenant_id`, owner, or ACL scope must not be arbitrarily updatable through an endpoint meant to rename a title.
 
-### 4.3. Join, thống kê và tìm kiếm vẫn là truy cập dữ liệu
+### 4.3. Joins, aggregations, and searches are still data access
 
-Một endpoint có thể lọc tenant ở bảng chính nhưng làm sai ở phần join hoặc truy vấn phụ. Khi các ID có phạm vi tenant, quan hệ join cũng cần thể hiện tenant tương ứng:
+An endpoint may filter the primary table by tenant yet err in joins or subqueries. When IDs are tenant-scoped, join conditions must also express the matching tenant:
 
 ```sql
 SELECT d.document_id, v.version_no
@@ -155,180 +155,180 @@ JOIN document_version v
 WHERE d.tenant_id = :verifiedTenantId;
 ```
 
-Không chỉ nội dung tài liệu cần được cách ly. Tổng số bản ghi, gợi ý tìm kiếm, kết quả phân trang, thông báo “đã tồn tại” và dữ liệu tổng hợp cũng có thể làm lộ thông tin tenant khác nếu không được giới hạn đúng phạm vi.
+Not only document contents require isolation. Total record counts, search suggestions, pagination results, "already exists" messages, and aggregate metrics can leak another tenant's information if not properly scoped.
 
-## 5. Các mô hình cách ly lưu trữ
+## 5. Storage isolation models
 
-Tenant data boundary là yêu cầu về quyền và luồng dữ liệu. Nó có thể được hỗ trợ bằng nhiều cách bố trí lưu trữ khác nhau.
+A tenant data boundary is a requirement on permissions and data flows. It can be backed by various storage layouts.
 
-| Mô hình | Cách tổ chức | Điểm cần kiểm soát |
+| Model | Organization | What to control |
 |---|---|---|
-| Bảng dùng chung | Nhiều tenant cùng bảng, mỗi bản ghi có tenant key | Lọc truy vấn, ràng buộc quan hệ, policy truy cập và quyền của tài khoản ứng dụng |
-| Schema riêng | Mỗi tenant có một schema riêng trong hệ quản trị dữ liệu | Định tuyến schema, quyền kết nối và trạng thái kết nối được tái sử dụng |
-| Cơ sở dữ liệu riêng | Mỗi tenant có cơ sở dữ liệu riêng | Mapping tenant với kết nối, credential, backup và công cụ quản trị |
-| Kết hợp | Một số tenant dùng tài nguyên chung, một số dùng riêng | Giữ cùng hợp đồng phân quyền và tránh fallback sang vị trí lưu trữ sai |
+| Shared tables | Multiple tenants share tables; each row carries a tenant key | Query filtering, relational constraints, access policies, and application DB role rights |
+| Separate schemas | Each tenant gets a dedicated schema inside the DBMS | Schema routing, connection privileges, and pooled connection state |
+| Separate databases | Each tenant gets a dedicated database | Tenant-to-connection mapping, credentials, backups, and admin tools |
+| Hybrid | Some tenants share resources while others are isolated | Preserve a uniform authorization contract and prevent falling back to the wrong store |
 
-Tách cơ sở dữ liệu không tự động hoàn tất cách ly. Nếu dịch vụ chọn nhầm kết nối Bình Minh để xử lý một yêu cầu An Phú, dữ liệu vẫn có thể đi sai ranh giới. Nếu mọi kết nối dùng một credential có quyền rộng, lỗi ở lớp định tuyến vẫn có phạm vi ảnh hưởng lớn.
+Separate databases do not complete isolation automatically. If a service picks Binh Minh's connection while serving an An Phu request, data still crosses boundaries. If all connections use one broadly privileged credential, routing bugs retain a wide blast radius.
 
-Ở mô hình dùng chung, cơ chế policy theo hàng của cơ sở dữ liệu, nếu được sử dụng và cấu hình phù hợp, có thể bổ sung một lớp kiểm soát. Cần hiểu rõ tài khoản nào chịu policy, tài khoản nào có thể vượt policy và tenant context được thiết lập, xóa như thế nào khi dùng connection pool. Không mặc định rằng chỉ bật một cơ chế là mọi đường đọc và ghi đã được bảo vệ.
+In shared models, database row-level security policies—when used and configured properly—can add another control layer. Understand which accounts are subject to policies, which accounts can bypass them, and how tenant context is set and cleared across connection pools. Never assume enabling one toggle protects every read and write path.
 
-Mã hóa dữ liệu cũng không thay thế phân quyền. Nếu ứng dụng có thể giải mã và trả dữ liệu cho sai người, dữ liệu vẫn bị lộ. Khóa riêng cho tenant chỉ có ý nghĩa bảo vệ như thiết kế dự kiến khi quyền sử dụng khóa và định tuyến khóa cũng được ràng buộc với tenant.
+Data encryption also does not replace authorization. If the application can decrypt and return data to the wrong user, data still leaks. Per-tenant keys only deliver intended protection when key usage rights and key routing are also bound to the tenant.
 
-## 6. Duy trì ranh giới qua toàn bộ luồng xử lý
+## 6. Maintaining the boundary through the entire processing flow
 
-Dữ liệu thường đi qua nhiều thành phần:
+Data frequently traverses multiple components:
 
 ```text
-Yêu cầu của người dùng
+User request
         ↓
-Tenant context đã xác minh + quyết định quyền
+Verified tenant context + authorization decision
         ↓
-Dịch vụ nghiệp vụ
-        ├── Cơ sở dữ liệu
+Business service
+        ├── Database
         ├── Cache
-        ├── Chỉ mục tìm kiếm
+        ├── Search index
         ├── Object storage
-        └── Hàng đợi → Worker → File export
+        └── Queue → Worker → File export
 ```
 
-Mỗi nhánh phải giữ đúng tenant và giới hạn hành động. Một điểm kiểm tra ở API không đủ nếu một thành phần phía sau dùng ID mà bỏ mất tenant context.
+Every branch must preserve the right tenant and action bounds. One check at the API edge is inadequate if a downstream component looks up by ID while dropping tenant context.
 
-### 6.1. Cache
+### 6.1. Caches
 
-Khóa cache chỉ có `document-101` có thể va chạm nếu nhiều tenant cùng dùng mã tài liệu đó. Một khóa như `tenant-an-phu:document:101` thể hiện phạm vi rõ hơn.
+A cache key with only `document-101` can collide when multiple tenants use that document ID. A key like `tenant-an-phu:document:101` expresses scope more clearly.
 
-Tuy nhiên, chỉ thêm tenant vào khóa chưa đủ nếu nội dung cache phụ thuộc quyền người dùng. Kết quả dành cho quản trị viên có thể chứa trường mà viewer không được xem. Khi đó, thiết kế cache cần tính đến hình thức biểu diễn, đối tượng sử dụng và phiên bản quyền hoặc policy liên quan.
+However, adding the tenant to the key is insufficient if cached contents depend on user permissions. Results for an administrator may contain fields a viewer cannot see. Cache designs must then account for representation variants, audience, and relevant permission or policy versions.
 
-Trước khi trả một cache hit, hệ thống vẫn phải có quyết định truy cập phù hợp. Cache không phải một nguồn cấp quyền độc lập. Cache quyết định phân quyền cũng cần cơ chế hết hạn hoặc vô hiệu hóa tương ứng với yêu cầu thu hồi quyền.
+Before serving a cache hit, the system must still have an appropriate access decision. A cache is not an independent authorization source. Authorization decision caches also need expiration or invalidation aligned with permission revocation requirements.
 
-### 6.2. Chỉ mục tìm kiếm
+### 6.2. Search indexes
 
-Tìm kiếm phải giới hạn theo tenant trước khi trả kết quả. Không chỉ các bản ghi chính mà cả tổng số kết quả, facets, autocomplete và gợi ý cũng phải tuân theo phạm vi dữ liệu được phép.
+Searches must be restricted by tenant before returning results. Not only main records, but total hit counts, facets, autocomplete, and suggestions must abide by the permitted data scope.
 
-Nếu bộ lọc tenant bị thiếu, ứng dụng không nên coi đó là truy vấn toàn hệ thống cho một người dùng tenant thông thường. Nếu bộ lọc dựa trên một trường trong chỉ mục, quá trình đưa dữ liệu vào chỉ mục phải gắn đúng tenant ngay từ đầu.
+If a tenant filter is missing, the application must never treat it as a platform-wide query for a regular tenant user. If filtering relies on an indexed field, indexing pipelines must attach the right tenant from the start.
 
-### 6.3. Object storage và đường dẫn tải file
+### 6.3. Object storage and file download paths
 
-Một object key có tiền tố tenant giúp tổ chức dữ liệu, nhưng việc biết đường dẫn không tạo ra quyền đọc. Dịch vụ tải file cần xác minh người gọi được phép truy cập object đó hoặc cấp một cơ chế truy cập có giới hạn phù hợp.
+An object key with a tenant prefix aids organization, yet knowing a path grants no read rights. File download services must verify the caller may access that object or issue an appropriately bounded access mechanism.
 
-Nếu sử dụng liên kết tải có chữ ký, cần kiểm tra tenant và quyền trước khi cấp liên kết, gắn liên kết với đúng object và chọn thời hạn phù hợp. Một liên kết có thể tiếp tục sử dụng được đến khi hết hạn tùy thiết kế; thu hồi role trong ứng dụng không đồng nghĩa mọi liên kết đã cấp lập tức mất hiệu lực.
+When using signed download links, verify tenant and permissions before issuing the link, bind the link to the exact object, and choose an appropriate expiration. A link may remain usable until expiration depending on design; revoking a role in the app does not automatically invalidate all issued links if storage does not support it.
 
-File upload cũng cần được gắn tenant từ phía máy chủ. Không cho client chọn một đường dẫn của tenant khác rồi ghi đè file ở đó. Metadata sở hữu và vị trí object phải nhất quán.
+File uploads must also be assigned their tenant on the server side. Never let clients pick another tenant's path and overwrite files there. Ownership metadata and object location must stay consistent.
 
-### 6.4. Hàng đợi và worker
+### 6.4. Queues and workers
 
-Job nền cần mang định danh tenant chuẩn cùng ngữ cảnh thực thi cần thiết. Nhưng một trường `tenantId` trong message không tự tạo ra thẩm quyền: hệ thống phải kiểm soát ai được phát message, message thuộc loại tác vụ nào và worker được phép xử lý phạm vi nào.
+Background jobs must carry the canonical tenant ID and necessary execution context. Yet a `tenantId` field inside a message confers no authority by itself: the system must control who may publish messages, which task types exist, and which scopes workers may process.
 
-Với job chạy thay người dùng, cần xác định khi nào kiểm tra lại quyền của người yêu cầu. Một job được chấp thuận hôm qua có thể chạy sau khi người đó đã bị thu hồi quyền. Với job định kỳ của hệ thống, quyền có thể thuộc một workload identity được giao tác vụ cụ thể thay vì người dùng ban đầu.
+For jobs running on behalf of a user, define when the requester's permissions are re-checked. A job approved yesterday might execute after that user's permissions were revoked. For scheduled system jobs, permissions may belong to a workload identity assigned the task rather than the originating user.
 
-Hai mô hình đều cần được định nghĩa rõ. Không mặc nhiên cho một worker có credential rộng xử lý mọi tenant do message tùy ý chỉ định. Nếu worker tái sử dụng thread, kết nối hoặc bộ nhớ ngữ cảnh, phải tránh để tenant của job trước lan sang job sau.
+Both models must be defined explicitly. Never blindly grant a worker broad credentials to process any tenant arbitrarily specified by a message. If workers reuse threads, connections, or context memory, prevent the previous job's tenant from leaking into the next job.
 
-### 6.5. Log, audit và dữ liệu quan sát
+### 6.5. Logs, audits, and observability data
 
-Audit nên lưu tenant của hành động để có thể truy trách nhiệm, nhưng quyền đọc audit cũng phải được giới hạn. Tenant administrator của An Phú không được tìm thấy audit Bình Minh qua chức năng lọc log.
+Audit logs should record the action's tenant for accountability, yet log reading must also be scoped. An An Phu tenant administrator must never discover Binh Minh audits via log filtering.
 
-Không đưa token, credential hoặc toàn bộ dữ liệu nghiệp vụ vào log chỉ để thuận tiện gỡ lỗi. Log tập trung có thể trở thành một kho dữ liệu xuyên tenant nếu thu thập quá nhiều nội dung và được cấp quyền đọc rộng.
+Avoid dumping tokens, credentials, or full business payloads into logs just for debugging convenience. Centralized logs can turn into a cross-tenant data store if they collect excessive content and allow broad read access.
 
-Với hành động nền tảng thực sự tác động nhiều tenant, audit cần thể hiện chủ thể thực hiện, phạm vi tác động và lý do, thay vì ngụy trang thành một yêu cầu của thành viên tenant.
+For platform actions legitimately affecting multiple tenants, audits must capture the acting principal, affected scope, and reason rather than disguising them as requests from a tenant member.
 
-## 7. Chia sẻ xuyên tenant và dữ liệu dùng chung
+## 7. Cross-tenant sharing and shared reference data
 
-Cách ly dữ liệu không có nghĩa là mọi sản phẩm đều cấm hợp tác giữa tổ chức. Nó có nghĩa là truy cập xuyên tenant phải có một mô hình cấp quyền rõ ràng.
+Data isolation does not mean every product forbids inter-organization collaboration. It means cross-tenant access requires an explicit authorization model.
 
-Ví dụ, An Phú chia sẻ một hợp đồng cụ thể với một cộng tác viên của Bình Minh. Hệ thống cần xác định:
+For example, An Phu shares a specific contract with a collaborator from Binh Minh. The system must establish:
 
-1. Chủ thể nào của An Phú có quyền chia sẻ tài nguyên đó.
-2. Chủ thể hoặc tổ chức nhận chia sẻ là ai.
-3. Hành động nào được cấp, chẳng hạn chỉ đọc một hợp đồng.
-4. Grant có thời hạn không và được thu hồi thế nào.
-5. Dữ liệu liên quan nào không được mở rộng theo grant đó.
+1. Which An Phu principal has authority to share that resource.
+2. Who the receiving principal or organization is.
+3. Which actions are granted, such as read-only access to one contract.
+4. Whether the grant has an expiration and how it is revoked.
+5. Which related data is excluded from expanding under that grant.
 
-Grant đọc một hợp đồng không nên trở thành quyền liệt kê toàn bộ tài liệu An Phú. Một liên kết chia sẻ cũng không được tự động cho phép sửa tenant sở hữu của tài nguyên.
+A grant to read one contract should not become permission to list all An Phu documents. A share link must also never allow altering the resource's owning tenant.
 
-Đối với dữ liệu danh mục chung do nền tảng cung cấp, cần phân loại rõ đó là dữ liệu toàn nền tảng có chính sách riêng. Không dùng `tenant_id = null` như một lối tắt mơ hồ vừa có nghĩa “dữ liệu chung”, vừa có nghĩa “không biết tenant” và đôi khi lại có nghĩa “bỏ qua kiểm tra”.
+For common catalog data provided by the platform, classify it explicitly as platform-wide data with its own policy. Never use `tenant_id = null` as an ambiguous shortcut simultaneously meaning "shared data," "unknown tenant," and sometimes "skip checks."
 
-Chuyển tài nguyên từ tenant này sang tenant khác cũng là một nghiệp vụ riêng. Nó có thể ảnh hưởng quyền truy cập, liên kết con, file, audit và credential liên quan. Không cho phép việc chuyển này xảy ra bằng một thao tác cập nhật tùy ý trường `tenant_id`.
+Moving a resource from one tenant to another is also a distinct operation. It can affect permissions, child references, files, audits, and related credentials. Never permit transfers through an arbitrary update to `tenant_id`.
 
-## 8. Tình huống: xuất hợp đồng bằng tác vụ nền
+## 8. Scenario: exporting contracts via a background job
 
-Lan thuộc An Phú và được cấp quyền `contract.export`. Lan yêu cầu xuất các hợp đồng mà mình được phép đọc. Tác vụ được đưa vào hàng đợi và thực thi sau vài phút.
+Lan belongs to An Phu and holds `contract.export` permission. Lan requests exporting contracts she is permitted to read. The task is queued and executes a few minutes later.
 
-Một luồng thiết kế có kiểm soát có thể như sau:
+A controlled design flow may look like:
 
-1. API xác thực Lan, xác minh membership tại An Phú và kiểm tra quyền export cùng phạm vi hợp đồng được yêu cầu.
-2. Máy chủ tạo bản ghi export thuộc An Phú, lưu người yêu cầu và phạm vi dữ liệu đã được chấp thuận.
-3. Thành phần được phép phát job gửi định danh job; worker lấy tenant và tham số từ bản ghi tin cậy, không nhận một câu truy vấn hoặc tenant tùy ý do client cung cấp.
-4. Khi thực thi, worker áp dụng quy tắc kiểm tra quyền tại thời điểm chạy theo chính sách của sản phẩm. Trong ví dụ này, worker kiểm tra lại membership và quyền của Lan.
-5. Worker truy vấn dữ liệu trong An Phú và trong phạm vi Lan được phép xuất, rồi tạo file có metadata sở hữu đúng tenant.
-6. API xem trạng thái và tải kết quả tiếp tục kiểm tra quyền của người gọi tại thời điểm truy cập.
-7. Audit liên kết yêu cầu ban đầu, job và file kết quả để có thể điều tra.
+1. The API authenticates Lan, verifies An Phu membership, and checks export permission along with the requested contract scope.
+2. The server creates an export record owned by An Phu, persisting the requester and approved data scope.
+3. An authorized publisher emits the job ID; the worker fetches the tenant and parameters from the trusted record rather than accepting an arbitrary query or tenant supplied by the client.
+4. At execution time, the worker applies runtime permission rules per product policy. In this example, the worker re-verifies Lan's membership and permissions.
+5. The worker queries data within An Phu and Lan's exportable scope, then generates the file with metadata owned by the right tenant.
+6. Status-checking and result-download APIs continue verifying caller permissions at access time.
+7. Audit logs link the initial request, job, and output file for investigation.
 
-Các tình huống cần được xử lý rõ:
+Cases that must be handled cleanly:
 
-| Tình huống | Kết quả cần bảo đảm |
+| Scenario | Guaranteed outcome |
 |---|---|
-| Lan chèn ID hợp đồng Bình Minh vào danh sách | Không đưa dữ liệu Bình Minh vào file |
-| Lan bị thu hồi quyền trước khi worker chạy | Worker xử lý theo chính sách kiểm tra lại đã định nghĩa; trong ví dụ này từ chối export |
-| Một người An Phú khác biết ID job của Lan | Chỉ xem hoặc tải nếu có quyền với job và dữ liệu tương ứng |
-| Lan chuyển tab giao diện sang Bình Minh | Job An Phú vẫn giữ đúng tenant đã được xác minh; không lấy tenant từ lựa chọn giao diện hiện tại |
-| Worker xử lý job Bình Minh ngay sau job An Phú | Kết nối, cache và trạng thái ngữ cảnh không mang tenant An Phú sang job mới |
-| File đã được tạo nhưng người yêu cầu bị gỡ membership | Quyền tải file và hiệu lực cơ chế truy cập đã cấp được xử lý theo thiết kế thu hồi thực tế |
+| Lan inserts a Binh Minh contract ID into the list | Never include Binh Minh data in the file |
+| Lan's permissions are revoked before the worker runs | Worker handles per defined re-check policy; in this example, denies the export |
+| Another An Phu user knows Lan's job ID | Can view or download only if authorized for the job and corresponding data |
+| Lan switches the UI tab to Binh Minh | The An Phu job retains its verified tenant; never reads the current UI selection |
+| Worker processes a Binh Minh job right after an An Phu job | Connections, caches, and context state never carry An Phu's tenant into the new job |
+| File was generated, then requester's membership is removed | File download permission and issued access mechanisms follow actual revocation design |
 
-Ví dụ cho thấy một file export cũng là tài nguyên cần ranh giới tenant. Việc kiểm tra đúng ở bước gửi yêu cầu không đảm bảo các bước tạo file và tải file tự động đúng.
+This example demonstrates that an export file is itself a resource requiring a tenant boundary. Checking properly at request submission does not guarantee file generation and download steps stay automatically safe.
 
-## 9. Vận hành và vòng đời dữ liệu
+## 9. Operations and data lifecycle
 
-Khi tenant bị tạm ngừng, hệ thống cần xác định trạng thái đó tác động thế nào tới API, job chờ, job định kỳ, phiên và quyền truy cập file. Chỉ chặn trang đăng nhập mà vẫn để worker tiếp tục xuất dữ liệu có thể không đáp ứng ý nghĩa tạm ngừng đã cam kết trong sản phẩm.
+When a tenant is suspended, the system must define how that status affects APIs, queued jobs, scheduled jobs, sessions, and file access. Blocking only the login page while letting workers continue exporting data may fail to uphold the suspension promised by the product.
 
-Backup và phục hồi cũng cần giữ ranh giới. Một bản backup dùng chung có thể chứa nhiều tenant; quyền tải hoặc phục hồi backup vì vậy có phạm vi ảnh hưởng khác với quyền quản trị một tenant. Khôi phục dữ liệu của An Phú không nên vô tình ghi đè dữ liệu Bình Minh hoặc đưa dữ liệu Bình Minh vào một môi trường An Phú được truy cập.
+Backups and restores must also preserve boundaries. A shared backup may contain multiple tenants; rights to download or restore backups therefore carry different blast radii than administering one tenant. Restoring An Phu's data must never overwrite Binh Minh's data or expose Binh Minh's data inside an An Phu-accessible environment.
 
-Khi di chuyển tenant giữa các vị trí lưu trữ, cần kiểm soát mapping tenant, quyền truy cập bản sao, định tuyến đọc/ghi và thời điểm chuyển đổi. Một bản sao tạm thời chứa dữ liệu khách hàng vẫn thuộc phạm vi cần bảo vệ.
+When migrating a tenant between storage locations, govern tenant mapping, replica access permissions, read/write routing, and cutover timing. Temporary copies containing customer data remain within the scope requiring protection.
 
-Khi xóa tenant, cần xem xét những nơi dữ liệu còn tồn tại như object storage, chỉ mục tìm kiếm, cache, file export và bản sao phục vụ vận hành. Cách giữ hoặc xóa backup cần được xác định trong chính sách dữ liệu của sản phẩm; không thể kết luận đã xóa mọi bản sao chỉ từ việc xóa các hàng trong cơ sở dữ liệu chính.
+When deleting a tenant, examine every place data persists: object storage, search indexes, caches, export files, and operational copies. Retention or deletion of backups must be defined in the product's data policy; you cannot conclude every copy is gone solely from deleting rows in the primary database.
 
-## 10. Kiểm tra ranh giới dữ liệu bằng các tình huống đối nghịch
+## 10. Testing the data boundary with adversarial cases
 
-Kiểm tra hữu ích cần chứng minh cả truy cập hợp lệ và truy cập bị từ chối. Nên tạo ít nhất hai tenant độc lập và các chủ thể có quyền khác nhau, kể cả một chủ thể tham gia cả hai tenant.
+Effective testing proves both legitimate access and denied access. Create at least two independent tenants and principals with differing permissions, including a principal participating in both tenants.
 
-| Trường hợp kiểm tra | Điều cần quan sát |
+| Test case | What to observe |
 |---|---|
-| Thành viên An Phú đọc tài nguyên An Phú được cấp quyền | Trả đúng dữ liệu theo phạm vi được phép |
-| Thành viên An Phú thay ID sang tài nguyên Bình Minh | Không trả nội dung hoặc thực hiện thay đổi trái phép |
-| Hai tenant dùng cùng ID nội bộ | Dữ liệu được phân giải theo tenant; cache và join không va chạm |
-| Một người là admin An Phú, viewer Bình Minh | Không sử dụng quyền admin An Phú khi thao tác trong Bình Minh |
-| Danh sách batch gồm tài nguyên của cả hai tenant | Không xử lý trái phép; hành vi toàn bộ hoặc từng phần tuân theo hợp đồng API |
-| Tenant context thiếu hoặc sai định dạng | Không rơi về truy vấn không giới hạn tenant |
-| API phân trang, đếm hoặc gợi ý tìm kiếm | Không lộ metadata của tenant khác |
-| Cache đã có dữ liệu từ tenant hoặc vai trò khác | Không trả nhầm nội dung do khóa hoặc biến thể biểu diễn không đủ phạm vi |
-| Job chạy sau khi membership bị thu hồi | Áp dụng đúng chính sách thẩm quyền tại thời điểm chạy |
-| Luồng tải file dùng ID hoặc liên kết đã biết | Quyền truy cập và thời hạn thực tế được áp dụng đúng thiết kế |
+| An Phu member reads an authorized An Phu resource | Returns exact permitted data within scope |
+| An Phu member swaps ID to a Binh Minh resource | Never returns content or executes unauthorized mutations |
+| Both tenants use identical internal IDs | Data resolves by tenant; caches and joins never collide |
+| One user is An Phu admin and Binh Minh viewer | Never exercises An Phu admin privileges when operating in Binh Minh |
+| Batch list includes resources from both tenants | No unauthorized processing; all-or-nothing or partial behavior follows API contract |
+| Tenant context is missing or malformed | Never falls back to an unrestricted tenant query |
+| Pagination, count, or search suggestion APIs | Never leak metadata of another tenant |
+| Cache holds data from another tenant or role | Never serves wrong content due to underscoped keys or representation variants |
+| Job executes after membership revocation | Enforces exact runtime authorization policy |
+| File download flow uses a known ID or link | Access permissions and actual expiration apply as designed |
 
-Với một batch có phần tử trái phép, sản phẩm có thể chọn từ chối toàn bộ hoặc chỉ xử lý các phần tử hợp lệ. Cả hai cách đều cần được định nghĩa rõ, tránh thay đổi một phần dữ liệu mà người gọi không biết hoặc tiết lộ sự tồn tại của dữ liệu ngoài phạm vi qua thông báo chi tiết.
+For a batch containing unauthorized items, a product may choose to reject the entire request or process only valid items. Both behaviors must be clearly defined, avoiding silent partial mutations or leaking existence of out-of-scope data via detailed error messages.
 
-Thông báo lỗi và log cũng là một phần của quan sát. Ứng dụng cần có đủ bằng chứng để điều tra nhưng phản hồi cho client không nên vô tình trở thành công cụ liệt kê tài nguyên tenant khác. Một lựa chọn mã lỗi không thể thay thế kiểm tra quyền thực tế.
+Error messages and logs are also part of observability. Applications need sufficient evidence for investigation, yet client responses must not inadvertently become enumeration tools for other tenants' resources. Choosing an error code never substitutes for real authorization checks.
 
-## 11. Những hiểu lầm cần tránh
+## 11. Misconceptions to avoid
 
-**“Có `tenant_id` trong bảng là đã cách ly.”** Trường này chỉ biểu diễn quan hệ sở hữu; ứng dụng và các lớp lưu trữ vẫn phải thực thi đúng quan hệ đó.
+**"Having `tenant_id` in the table means it's isolated."** That column only models ownership; the application and storage layers must actually enforce that relationship.
 
-**“ID ngẫu nhiên nên người khác không đoán được.”** Khó đoán ID không phải là thẩm quyền. ID có thể xuất hiện trong liên kết, log hoặc dữ liệu được chia sẻ.
+**"Random IDs mean nobody can guess them."** Unguessability is not authorization. IDs can appear in links, logs, or shared data.
 
-**“Prepared statement đã bảo vệ dữ liệu.”** Nó không quyết định người gọi có được dùng tenant hoặc tài nguyên đang truyền vào hay không.
+**"Prepared statements already protect the data."** They do not decide whether the caller is permitted to use the passed tenant or resource.
 
-**“Cơ sở dữ liệu riêng thì không cần kiểm tra tenant nữa.”** Vẫn phải xác minh định tuyến, credential và quyền truy cập trước khi sử dụng kết nối.
+**"Separate databases mean no more tenant checks needed."** Routing, credentials, and access rights must still be verified before using a connection.
 
-**“Chỉ API công khai mới cần cách ly.”** Cache, worker, công cụ hỗ trợ, tìm kiếm và export đều có thể tạo đường truy cập dữ liệu ngoài phạm vi.
+**"Only public APIs need isolation."** Caches, workers, support tools, search, and exports can all create out-of-scope data access paths.
 
-**“Đã kiểm tra quyền lúc tạo job thì không cần chính sách ở các bước sau.”** Quyền có thể thay đổi; job và file kết quả cần một mô hình thẩm quyền xuyên suốt.
+**"We checked permissions when creating the job, so downstream steps don't need policy."** Permissions can change; jobs and output files need an end-to-end authorization model.
 
-**“Mã hóa riêng cho tenant giải quyết mọi vấn đề.”** Việc chọn đúng khóa và cấp quyền giải mã vẫn cần được ràng buộc với tenant và hành động hợp lệ.
+**"Per-tenant encryption solves everything."** Selecting the right key and authorizing decryption still require binding to the tenant and legitimate actions.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-1. Vì sao một claim tenant do client gửi chưa đủ để trở thành tenant context đáng tin cậy?
-2. Khi tài liệu và phiên bản có ID nội bộ theo tenant, khóa ngoại và join cần thể hiện điều gì?
-3. Vì sao khóa cache có tenant vẫn có thể trả dữ liệu quá quyền cho một viewer cùng tenant?
-4. Trong luồng export bất đồng bộ, quyền cần được xem xét ở những thời điểm nào?
-5. Một grant chia sẻ một tài liệu xuyên tenant khác gì với việc bỏ bộ lọc tenant khỏi mọi truy vấn?
+1. Why is a client-submitted tenant claim insufficient to become a trusted tenant context?
+2. When documents and versions use tenant-local IDs, what must foreign keys and joins express?
+3. Why can a tenant-scoped cache key still return overly privileged data to a viewer in the same tenant?
+4. In an asynchronous export flow, at which points must permissions be evaluated?
+5. How does a cross-tenant share grant for one document differ from omitting the tenant filter from all queries?
 
-Ranh giới dữ liệu tenant được duy trì bằng các quyết định nhất quán về chủ thể, tenant, tài nguyên và hành động. Mỗi thành phần nhận dữ liệu hoặc xử lý thay người dùng cần giữ được những giới hạn đó, từ truy vấn đầu tiên đến bản sao, tác vụ nền và kết quả cuối cùng.
+A tenant data boundary is upheld through consistent decisions about principal, tenant, resource, and action. Every component receiving data or acting on a user's behalf must preserve those limits—from the initial query to replicas, background tasks, and final outputs.

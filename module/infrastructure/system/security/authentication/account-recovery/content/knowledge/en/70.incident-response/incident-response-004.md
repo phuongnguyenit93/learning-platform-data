@@ -1,59 +1,59 @@
 # Forced factor reset
 
-## 1. Forced factor reset là gì?
+## 1. What is forced factor reset?
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, forced factor reset là một biện pháp ứng phó sự cố: hệ thống hoặc người vận hành có thẩm quyền vô hiệu hóa những authenticator binding không còn đáng tin và yêu cầu người dùng đi qua quy trình xác minh, đăng ký lại phù hợp.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, forced factor reset is an incident response measure: the system or an authorized operator invalidates authenticator bindings that are no longer trusted and requires the user to go through an appropriate verification and re-enrollment process.
 
-Mục tiêu là cắt khả năng truy cập của kẻ đang giữ factor hoặc quyền được cấp từ factor đó, đồng thời tạo đường khôi phục có kiểm soát cho chủ tài khoản. Việc xóa một dòng TOTP hoặc passkey trong database mới chỉ là một phần của tác vụ.
+The goal is to cut access for anyone holding the factor or privileges issued from that factor, while creating a controlled recovery path for the account owner. Deleting a TOTP or passkey row in the database is only part of the task.
 
-NIST mô tả invalidation là loại bỏ binding giữa authenticator và tài khoản; hướng dẫn cũng yêu cầu xử lý kịp thời authenticator bị compromise và đánh giá tính xác thực của yêu cầu thu hồi theo rủi ro. [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/#invalidation).
+NIST describes invalidation as removing the binding between an authenticator and an account; guidance also requires timely handling of compromised authenticators and assessing the authenticity of revocation requests based on risk. [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/#invalidation).
 
-Trong bài này, “reset” không có nghĩa đặt `mfaEnabled=false` rồi cho tài khoản tiếp tục hoạt động bình thường bằng mật khẩu. Policy yêu cầu mức xác thực nào vẫn cần được thực thi trong suốt quá trình chuyển trạng thái.
+In this lesson, "reset" does not mean setting `mfaEnabled=false` and letting the account continue operating normally with just a password. Whatever authentication level policy requires must still be enforced throughout the state transition.
 
-Tên trạng thái, field và API bên dưới là mô hình minh họa để học thiết kế. Chúng không khẳng định hệ thống hiện tại đã có một chức năng admin hay runbook tương ứng, và không phải chỉ dẫn thực hiện reset thật trên tài khoản cụ thể.
+State names, fields, and APIs below are illustrative models for learning design. They do not assert that a current system already has a corresponding admin feature or runbook, and are not instructions to perform a real reset on a specific account.
 
-### 1.1. Phân biệt các thao tác gần nhau
+### 1.1. Distinguishing related operations
 
-| Thao tác | Ý nghĩa | Điều không tự đạt được |
+| Operation | Meaning | What it does not achieve automatically |
 | --- | --- | --- |
-| Suspend factor | Tạm ngừng chấp nhận factor theo policy | Chưa chắc đã loại bỏ hoàn toàn binding |
-| Revoke factor | Không còn chấp nhận binding đã thu hồi | Không tự xóa session cũ |
-| Require reenrollment | Bắt buộc đăng ký lại trước khi có quyền tương ứng | Không tự chứng minh danh tính caller |
-| Revoke sessions | Thu hồi session/token trong phạm vi được chọn | Không tự vô hiệu hóa factor vẫn đăng nhập mới được |
-| Rotate recovery codes | Cấp thế hệ mã mới, vô hiệu hóa thế hệ cũ theo policy | Không thay việc kiểm tra factor khác bị lộ |
-| Lock or restrict account | Hạn chế quyền tài khoản để containment | Không phải hoàn tất account recovery |
+| Suspend factor | Temporarily stop accepting factor per policy | Does not necessarily remove the binding completely |
+| Revoke factor | No longer accept the revoked binding | Does not automatically delete old sessions |
+| Require reenrollment | Require re-enrollment before granting corresponding privileges | Does not automatically prove caller identity |
+| Revoke sessions | Revoke sessions/tokens within selected scope | Does not automatically disable factors that can still sign in anew |
+| Rotate recovery codes | Issue new code generation, invalidate old generation per policy | Does not replace checking other exposed factors |
+| Lock or restrict account | Restrict account privileges for containment | Not the same as completing account recovery |
 
-Việc tách các tác động giúp runbook biết mình đã làm gì, còn việc gì đang chờ và bằng chứng nào đủ để khôi phục quyền.
+Separating effects helps runbooks track what has been done, what remains pending, and what evidence suffices to restore privileges.
 
-## 2. Khi nào cân nhắc reset bắt buộc?
+## 2. When to consider a forced reset?
 
-Các tình huống thường cần phân tích gồm thiết bị xác thực bị mất, TOTP seed bị lộ, passkey binding được đăng ký trái phép, kênh nhận mã bị chiếm, recovery codes bị sao chép hoặc nhân viên hỗ trợ đã thực hiện thay factor không đúng thẩm quyền.
+Situations typically needing analysis include lost authentication devices, exposed TOTP seeds, unauthorized passkey binding registrations, compromised code-delivery channels, copied recovery codes, or support staff executing unauthorized factor replacements.
 
-Cũng có sự cố không bắt đầu từ factor: session bị đánh cắp có thể được dùng để đăng ký factor của kẻ tấn công. Khi đó chỉ thu hồi factor gốc của nạn nhân sẽ bỏ sót authenticator mới mà kẻ tấn công đã thêm.
+There are also incidents not starting from a factor: a stolen session can be used to enroll an attacker's factor. In that case, revoking only the victim's original factor misses the new authenticator the attacker added.
 
-| Tình huống | Phạm vi cần điều tra | Hướng xử lý ban đầu cần cân nhắc |
+| Situation | Scope to investigate | Initial response direction to consider |
 | --- | --- | --- |
-| Mất một thiết bị có authenticator | Những binding thực sự nằm trên thiết bị | Thu hồi binding liên quan, đánh giá session |
-| Lộ TOTP seed | Bản sao seed và những account dùng seed đó | Thu hồi seed, tạo secret mới qua quy trình bảo vệ |
-| Đăng ký passkey trái phép | Credential mới, phiên đăng ký, actor và proof | Thu hồi binding trái phép, xem xét quyền còn tồn tại |
-| Kênh SMS hoặc email bị chiếm | Factor, recovery và thông báo phụ thuộc kênh | Không dùng chính kênh bị chiếm làm bằng chứng duy nhất |
-| Recovery codes bị lộ | Thế hệ code, các lần đã sử dụng, grant phát sinh | Vô hiệu hóa code liên quan và kiểm tra tác động tiếp theo |
-| Compromise tài khoản admin/IdP | Những account, factor và session admin đã tác động | Phân tích phạm vi rộng hơn một người dùng |
-| Báo mất factor chưa được xác minh đầy đủ | Độ tin cậy nguồn báo và nguy cơ tiếp tục lạm dụng | Có thể containment theo policy, chưa cấp quyền đăng ký mới |
+| Lost a device holding authenticators | Bindings actually residing on the device | Revoke relevant bindings, evaluate sessions |
+| Exposed TOTP seed | Seed copies and accounts using that seed | Revoke seed, generate new secret via protected flow |
+| Unauthorized passkey registration | New credential, registration session, actor, and proof | Revoke unauthorized binding, review remaining privileges |
+| Compromised SMS or email channel | Factors, recovery, and notices depending on channel | Do not use the compromised channel as sole evidence |
+| Exposed recovery codes | Code generation, past uses, derived grants | Invalidate relevant codes and check subsequent effects |
+| Admin/IdP account compromise | Accounts, factors, and admin sessions touched | Analyze broader scope beyond one user |
+| Unverified factor-loss report | Reliability of report source and ongoing abuse risk | Containment per policy possible; do not yet grant new enrollment |
 
-Không cần đợi biết toàn bộ nguyên nhân mới thực hiện một biện pháp containment đã được thẩm quyền cho phép. Tuy nhiên, lý do để chặn một factor nghi bị lộ không tự trở thành bằng chứng cho phép caller đăng ký factor thay thế.
+One does not need to wait for full root cause before taking an authorized containment measure. However, the reason for blocking a suspected compromised factor does not automatically become evidence allowing the caller to enroll a replacement factor.
 
-### 2.1. Quyền báo mất khác quyền nhận lại tài khoản
+### 2.1. Permission to report loss differs from permission to reclaim the account
 
-Một người có thể báo “thiết bị của tôi bị mất” qua một kênh hạn chế. Policy có thể cho phép tạm chặn authenticator để giảm nguy cơ. Điều đó không đồng nghĩa người báo đã đủ điều kiện nhận recovery grant hoặc thay số điện thoại.
+Someone may report "my device was lost" through a limited channel. Policy may allow temporarily blocking the authenticator to reduce risk. That does not mean the reporter has met conditions to receive a recovery grant or change a phone number.
 
-Tách hai quyết định: mức bằng chứng cần để giảm quyền đang có rủi ro, và mức bằng chứng cần để cấp quyền mới. Cách tách này vừa hỗ trợ ứng phó nhanh vừa tránh biến báo mất thành một đường chiếm tài khoản.
+Separate the two decisions: the evidence level needed to reduce at-risk privileges, and the evidence level needed to grant new privileges. This separation supports rapid response while avoiding turning loss reports into an account takeover vector.
 
-## 3. Xác định phạm vi bằng dữ liệu cụ thể
+## 3. Defining scope with concrete data
 
-Một lệnh reset cần chỉ rõ tenant, account, incident, những binding bị tác động và điều kiện version. Không dùng tên hiển thị của factor làm định danh duy nhất.
+A reset command must specify tenant, account, incident, affected bindings, and version conditions. Do not use a factor's display name as the sole identifier.
 
-Một kế hoạch minh họa:
+An illustrative plan:
 
 ```yaml
 incidentRef: incident-test-004
@@ -70,73 +70,73 @@ recoveryMaterialPolicyRef: invalidate-affected-generations-v1
 reasonCode: SUSPECTED_AUTHENTICATOR_COMPROMISE
 ```
 
-Kế hoạch không chứa seed, raw token, mật khẩu, mã recovery hoặc khóa riêng. Các reference cần được tra cứu từ nguồn có kiểm soát và được ràng buộc đúng tenant.
+The plan contains no seeds, raw tokens, passwords, recovery codes, or private keys. References must be looked up from controlled sources and bound to the right tenant.
 
-### 3.1. Snapshot không thay thế containment liên tục
+### 3.1. Snapshots do not replace continuous containment
 
-Một danh sách credential được chụp tại thời điểm t0 có thể bỏ sót credential kẻ tấn công thêm ở t1. Vì vậy phải xét khả năng đăng ký factor mới trong lúc xử lý.
+A credential list captured at time `t0` can miss a credential the attacker adds at `t1`. Thus one must account for new factor enrollments during handling.
 
-Có thể cần chặn enrollment ngoài luồng ứng phó, áp dụng account security generation hoặc kiểm tra version tại commit. Nếu snapshot đã cũ, hệ thống nên yêu cầu đánh giá lại thay vì âm thầm áp dụng kế hoạch lên một tập factor khác.
+It may be necessary to block enrollment outside the response flow, apply an account security generation, or check version at commit. If a snapshot is stale, the system should require re-evaluation rather than silently applying the plan to a different set of factors.
 
-Ngược lại, một worker retry lệnh “xóa mọi factor hiện có” ở t2 có thể xóa cả factor mới của chủ tài khoản đã đăng ký hợp lệ. Scope cần được đóng băng hoặc được diễn giải bằng generation và điều kiện rõ ràng, không tự thay đổi theo thời điểm retry.
+Conversely, a worker retrying a "delete all current factors" command at `t2` could delete a new factor legitimately enrolled by the account owner. Scope must be frozen or interpreted via explicit generations and conditions, never shifting dynamically with retry timing.
 
-### 3.2. Không mặc định reset mọi thứ
+### 3.2. Do not reset everything by default
 
-Nếu chỉ một binding được xác định có rủi ro và vẫn còn một authenticator độc lập đáng tin, policy có thể giữ đường đó để phục hồi. Nếu nền tảng đồng bộ hoặc control plane đã bị compromise, phạm vi có thể lớn hơn.
+If only one binding is identified as at risk and an independent trusted authenticator remains, policy may keep that path for recovery. If a sync platform or control plane was compromised, scope may be broader.
 
-Quyết định dựa trên đường tấn công và mối phụ thuộc thật. “Người dùng còn một factor” chưa đủ nếu factor đó nằm trên cùng thiết bị bị kiểm soát hoặc phụ thuộc cùng tài khoản đồng bộ đã bị chiếm.
+Decisions depend on the attack path and real dependencies. "The user still has one factor" is insufficient if that factor lives on the same controlled device or depends on the same compromised sync account.
 
-Đối với tài khoản đặc quyền, workload hoặc emergency access, cần một policy riêng phù hợp. Không áp dụng máy móc luồng khách hàng tự phục vụ cho mọi loại principal.
+For privileged accounts, workloads, or emergency access, a separate fitting policy is required. Do not mechanically apply self-service customer flows to every principal type.
 
-## 4. Thẩm quyền thực hiện và phòng lạm dụng hỗ trợ
+## 4. Execution authority and preventing support abuse
 
-Reset factor là một thao tác có thể chuyển quyền kiểm soát tài khoản. Quyền xem ticket, quyền xem hồ sơ khách hàng và quyền thu hồi/đăng ký factor phải được phân biệt.
+Factor reset is an operation capable of transferring account control. Permissions to view tickets, view customer profiles, and revoke/enroll factors must be distinct.
 
-Một người vận hành cần có quyền đúng tenant, đúng loại tác động và đúng mức rủi ro. Tài khoản vận hành, thiết bị làm việc và factor dùng phê duyệt cũng phải nằm ngoài phạm vi compromise đang được xử lý, hoặc có cơ chế thay thế đã định.
+An operator needs permissions matching the right tenant, effect type, and risk level. Operator accounts, workstations, and approval factors must also lie outside the compromise scope being handled, or have defined alternative mechanisms.
 
-OWASP khuyến nghị xem thay factor là hành động rủi ro cao, không chỉ tin một session đang hoạt động và thông báo khi factor thay đổi. Khi còn factor đáng tin, tái xác thực thích hợp là một phần quan trọng của kiểm soát. [OWASP Multifactor Authentication Cheat Sheet — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
+OWASP recommends treating factor changes as high-risk actions, not relying solely on an active session, and notifying when factors change. When a trusted factor remains, appropriate re-authentication is an important part of control. [OWASP Multifactor Authentication Cheat Sheet — Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
 
-Nếu không còn factor đáng tin, phải chuyển sang đường recovery/identity verification được thiết kế cho tình huống đó. Không buộc người dùng dùng lại factor đã xác định bị lộ chỉ để thỏa một bước “reauthentication”.
+If no trusted factor remains, transition to a recovery/identity verification path designed for that situation. Do not force the user to reuse a factor known to be exposed just to satisfy a "reauthentication" step.
 
-### 4.1. Phê duyệt theo loại tác động
+### 4.1. Approval by effect type
 
-Policy có thể yêu cầu người phê duyệt độc lập cho tài khoản đặc quyền, tác động hàng loạt hoặc override mức rủi ro cao. Đây là lựa chọn kiểm soát của tổ chức, không phải mọi reset đều mặc định cần đúng hai người.
+Policy may require independent approvers for privileged accounts, mass actions, or high-risk overrides. This is an organizational control choice, not a claim that every reset defaults to two people.
 
-Điều cần rõ là ai có quyền containment khẩn cấp, ai cho phép đăng ký lại, ai có quyền khôi phục quyền đầy đủ và điều kiện nào làm phê duyệt hết hiệu lực.
+What must be clear is who holds emergency containment authority, who permits re-enrollment, who restores full privileges, and what conditions invalidate an approval.
 
-Một phê duyệt nên ràng buộc tới incident, subject, scope, operation và version/policy. Nếu scope thay đổi từ một factor sang toàn bộ tenant, phê duyệt cũ không được tự mở rộng theo.
+An approval should bind to incident, subject, scope, operation, and version/policy. If scope shifts from one factor to an entire tenant, the old approval must not automatically expand with it.
 
-### 4.2. Những bằng chứng dễ bị dùng sai
+### 4.2. Evidence easily misused
 
-Tên chức danh, lời nói khẩn cấp, email mới do caller cung cấp hoặc việc biết thông tin công khai về nạn nhân không đủ để nhận quyền reset theo mặc định.
+Job titles, claims of urgency, a new email provided by the caller, or knowing public info about the victim are insufficient by default to receive reset authority.
 
-Một session có tuổi đời lâu cũng không chắc còn đáng tin; ngược lại, một tín hiệu rủi ro như IP mới không tự chứng minh account đã bị chiếm. Tách dữ kiện, giả thuyết và quyết định policy trong incident record.
+An old session is not guaranteed to remain trustworthy; conversely, a risk signal like a new IP does not by itself prove account takeover. Separate facts, hypotheses, and policy decisions in the incident record.
 
-Khi support account bị nghi compromise, không để chính phiên support đó phê duyệt enrollment mới. Đường ứng phó cần một gốc tin cậy độc lập phù hợp với hệ thống.
+When a support account is suspected compromised, do not let that same support session approve new enrollments. The response path needs an independent root of trust appropriate to the system.
 
-## 5. Giữ bằng chứng và lập kế hoạch tác động
+## 5. Preserving evidence and planning impact
 
-Thu thập dữ liệu tối thiểu cần để hiểu phạm vi: factor inventory, thời điểm enrollment, actor, session liên quan, lịch sử đổi kênh recovery, policy decision và các lần sử dụng bất thường.
+Collect the minimum data needed to understand scope: factor inventory, enrollment timestamps, actors, linked sessions, recovery channel change history, policy decisions, and anomalous uses.
 
-Không trì hoãn containment cần thiết chỉ để thu thập một bộ log hoàn hảo. Có thể ghi snapshot tối thiểu, thực hiện chặn rồi tiếp tục điều tra với dấu thời gian và trạng thái đã biết.
+Do not delay necessary containment merely to gather a perfect log bundle. One can record a minimal snapshot, execute the block, and continue investigating with known timestamps and states.
 
-| Nhóm dữ liệu | Nội dung nên có | Nội dung tránh ghi trực tiếp |
+| Data group | Content to include | Content to avoid logging directly |
 | --- | --- | --- |
-| Incident | ID, owner, reason code, giả thuyết và mức tin cậy | Bí mật xác thực của người dùng |
-| Actor | Principal thực hiện, scope quyền, approval reference | Cookie hoặc access token admin |
-| Subject | Tenant/account reference, loại account | Hồ sơ cá nhân không cần cho tác vụ |
-| Factor | Credential reference, type, version, trạng thái trước/sau | TOTP seed, private key, recovery code |
-| Session | Reference, auth epoch, phạm vi cần thu hồi | Session cookie, refresh token plaintext |
-| Operation | Idempotency key, scope fingerprint, outcome | Payload bí mật được dump toàn bộ |
-| Timeline | Thời điểm yêu cầu, commit, propagation và xác minh | Timestamp không có timezone hoặc không biết nguồn |
+| Incident | ID, owner, reason code, hypotheses, and confidence | User authentication secrets |
+| Actor | Acting principal, permission scope, approval reference | Admin cookies or access tokens |
+| Subject | Tenant/account reference, account type | Personal profile details unnecessary for the task |
+| Factor | Credential reference, type, version, before/after state | TOTP seeds, private keys, recovery codes |
+| Session | Reference, auth epoch, scope requiring revocation | Session cookies, plaintext refresh tokens |
+| Operation | Idempotency key, scope fingerprint, outcome | Full dumped secret payloads |
+| Timeline | Request, commit, propagation, and verification timestamps | Timestamps lacking timezone or source |
 
-Nếu cần lưu chi tiết phục vụ điều tra, đặt trong kho bằng chứng có kiểm soát truy cập và vòng đời rõ ràng. Một comment support thông thường không phải nơi lưu seed hoặc token để “khôi phục lại nếu nhầm”.
+If details must be stored for investigation, place them in an evidence store with clear access controls and lifecycle. An ordinary support comment is not a place to store seeds or tokens to "restore later if mistaken."
 
-Hash của bản ghi giúp đối chiếu thay đổi nhưng không tự chứng minh nguồn dữ liệu là đúng. Cần biết ai thu thập, từ đâu, lúc nào và có những khoảng thiếu quan sát nào.
+Record hashes help reconcile changes but do not prove the data source is truthful. One must know who collected it, from where, when, and what observation gaps exist.
 
-## 6. Mô hình trạng thái không tạo khoảng trống MFA
+## 6. State model without creating an MFA gap
 
-Nên tách trạng thái operation ứng phó khỏi trạng thái quyền của account.
+Separate response operation state from account privilege state.
 
 ```text
 Operation:
@@ -151,135 +151,135 @@ NORMAL -> RESTRICTED / ENROLLMENT_REQUIRED
        -> NORMAL
 ```
 
-Tên trạng thái chỉ minh họa. Không phải mọi triển khai đều tuần tự hoàn toàn: việc điều tra có thể tiếp tục trong khi containment đã hoạt động, và một operation có thể dừng vì không đủ bằng chứng.
+State names are illustrative. Not every execution is strictly sequential: investigation may continue while containment is active, and an operation may stop due to insufficient evidence.
 
-### 6.1. Gate cần được thực thi phía server
+### 6.1. Gates must be enforced server-side
 
-Sau khi thu hồi factor cuối cùng, hệ thống không được suy ra rằng “không còn MFA nên chỉ cần mật khẩu”. Account vẫn mang yêu cầu xác thực tương ứng và được chuyển vào trạng thái hạn chế.
+After revoking the last factor, the system must not infer "no MFA left so password alone suffices." The account still carries the corresponding authentication requirement and transitions into a restricted state.
 
-Gate phải được áp dụng ở login, token issuance và các API nhạy cảm thích hợp. Một banner “hãy cài lại MFA” ở frontend không ngăn caller gọi thẳng API chuyển tiền, đổi email hoặc thêm admin.
+Gates must apply at login, token issuance, and appropriate sensitive APIs. A frontend "please set up MFA again" banner does not prevent callers from directly invoking APIs to transfer funds, change email, or add admins.
 
-Nếu cấp một session chỉ dùng cho recovery/enrollment, quyền của session đó phải hạn chế rõ: không kế thừa quyền đầy đủ từ account, không thay kênh tùy ý, không tạo API key và không dùng làm bằng chứng cho một recovery khác ngoài phạm vi.
+If issuing a session strictly for recovery/enrollment, that session's privileges must be explicitly restricted: no inheriting full account privileges, no arbitrary channel changes, no API key creation, and no using it as evidence for another out-of-scope recovery.
 
-### 6.2. Không công bố hoàn tất khi còn quyền chưa thu hồi
+### 6.2. Do not declare completion while unrevoked privileges remain
 
-Database local có thể đã đánh dấu factor REVOKED trong khi cache, IdP hoặc resource server chưa nhận thay đổi. Operation nên phân biệt commit nội bộ với propagation và verification.
+The local database may already mark a factor `REVOKED` while caches, IdPs, or resource servers have not received the change. Operations should distinguish local commit from propagation and verification.
 
-Nếu một dependency chưa thực thi được việc thu hồi, giữ trạng thái còn việc chờ và áp dụng biện pháp hạn chế thích hợp. Không đổi nhãn thành “an toàn hoàn toàn” chỉ vì job đã được gửi vào queue.
+If a dependency has not yet enforced revocation, keep status as having pending work and apply appropriate restrictions. Do not change the label to "fully safe" just because a job was pushed to a queue.
 
-Điều kiện đóng containment cần gắn với yêu cầu cụ thể: những factor nào bị từ chối, session nào không còn truy cập, grant nào bị chặn và đường nào vẫn đang được quan sát.
+Containment closure criteria must tie to concrete requirements: which factors are rejected, which sessions no longer have access, which grants are blocked, and which paths remain under observation.
 
-## 7. Thu hồi factor và chặn quyền đang có rủi ro
+## 7. Revoking factors and blocking at-risk privileges
 
-Một mô hình transaction nội bộ có thể gồm:
+An internal transaction model may include:
 
 ```text
 BEGIN
-  Xác minh operation/approval còn hiệu lực và scope không đổi
-  Kiểm tra tenant, subject và expected factor/security version
-  Đánh dấu các binding mục tiêu bị thu hồi
-  Đặt account gate theo policy
-  Cập nhật security generation nếu thiết kế sử dụng
-  Vô hiệu hóa recovery/enrollment grants thuộc phạm vi bị ảnh hưởng
-  Ghi ý định thu hồi session và thông báo vào outbox
-  Ghi audit/outcome của operation
+  Verify operation/approval is still valid and scope unchanged
+  Check tenant, subject, and expected factor/security version
+  Mark target bindings revoked
+  Set account gate per policy
+  Update security generation if design uses it
+  Invalidate recovery/enrollment grants within affected scope
+  Write session revocation intent and notification to outbox
+  Write operation audit/outcome
 COMMIT
 
-Thực thi tác động bên ngoài và xác minh kết quả theo từng đích
+Execute external effects and verify results per target
 ```
 
-Đây là mã giả, không phải transaction bao trùm mọi hệ thống. Database, session service và IdP bên ngoài có thể có ranh giới commit riêng.
+This is pseudocode, not a transaction spanning all systems. Databases, session services, and external IdPs may have separate commit boundaries.
 
-### 7.1. Chặn đường đăng nhập mới
+### 7.1. Blocking new login paths
 
-Mọi verifier đang chấp nhận factor mục tiêu cần đọc trạng thái thu hồi hoặc nhận cơ chế invalidation theo thiết kế. Chỉ ẩn factor khỏi màn hình quản lý không ngăn assertion hoặc OTP được gửi trực tiếp.
+Every verifier accepting target factors must read revocation state or receive invalidation mechanisms per design. Simply hiding the factor from the management screen does not stop assertions or OTPs from being sent directly.
 
-Một phiên đăng nhập có thể đang ở giữa bước xác minh và cấp session lúc reset xảy ra. Kiểm tra version hoặc authorization phải được thực hiện ở điểm commit/cấp quyền thích hợp, để kết quả từ factor cũ không vượt qua thời điểm thu hồi.
+A login session could be between verification and session issuance when a reset occurs. Version or authorization checks must happen at the appropriate commit/issuance point so outcomes from old factors cannot cross the revocation time.
 
-Đối với cache, cần biết TTL, event invalidation và hành vi khi event thất lạc. Nếu yêu cầu chặn tức thời nhưng verifier chỉ dùng cache cũ trong nhiều phút, đó là khoảng trống thiết kế cần được xử lý, không chỉ vấn đề hiển thị tiến độ.
+For caches, understand TTLs, invalidation events, and behavior when events are lost. If immediate blocking is required yet verifiers rely on stale caches for minutes, that is a design gap to fix, not just a progress-display issue.
 
-### 7.2. Chặn quyền khôi phục cũ
+### 7.2. Blocking old recovery privileges
 
-Recovery token, enrollment ticket, remembered-device token hoặc approval đang chờ có thể đã được cấp dựa trên trạng thái cũ. Phải đánh giá chúng có nằm trong phạm vi compromise không.
+Recovery tokens, enrollment tickets, remembered-device tokens, or pending approvals may have been issued based on old state. Evaluate whether they fall within the compromise scope.
 
-Một token một lần còn hạn vẫn có thể không được dùng sau forced reset nếu operation đã vô hiệu hóa thế hệ quyền đó. Validator cần kiểm tra cả trạng thái/generation hiện hành, không chỉ chữ ký và expiry.
+An unexpired single-use token may still be unusable after a forced reset if the operation invalidated that privilege generation. Validators must check current state/generation, not just signature and expiry.
 
-Không mặc định mọi token của toàn bộ tenant đều cần bị xóa. Phạm vi thu hồi cần đủ để chặn đường tấn công, có thể kiểm chứng và không tạo tác động lan rộng ngoài quyết định.
+Do not assume every token across an entire tenant needs deletion. Revocation scope should suffice to block the attack path, be verifiable, and avoid broad side effects outside the decision.
 
-## 8. Xử lý từng loại factor
+## 8. Handling each factor type
 
-| Loại | Tác động cần xem xét | Điểm dễ hiểu sai |
+| Type | Effects to consider | Common misconception |
 | --- | --- | --- |
-| TOTP/HOTP | Thu hồi binding/secret cũ, chuẩn bị secret mới qua enrollment | Đổi nhãn thiết bị không làm seed bị lộ mất hiệu lực |
-| WebAuthn/passkey | Không còn chấp nhận credential binding mục tiêu tại RP | Không đồng nghĩa đã xóa mọi bản sao trên thiết bị hoặc nền tảng đồng bộ |
-| Push authenticator | Thu hồi đăng ký thiết bị và quyền xác nhận tương ứng | Hủy notification chưa chắc hủy device binding |
-| SMS/voice factor | Chặn binding kênh bị ảnh hưởng, xác minh đường thay thế | Gửi mã mới tới số đang bị chiếm không sửa được compromise |
-| Email-based recovery | Đánh giá kênh recovery và proof phát sinh | Đổi mật khẩu ứng dụng không tự bảo vệ mailbox |
-| Recovery codes | Vô hiệu hóa thế hệ liên quan, cấp bộ mới sau xác minh | Bộ code mới không được phát cho session nghi bị chiếm |
-| Certificate/device credential | Thu hồi binding và xử lý cơ chế tin cậy liên quan | Chỉ xóa record ứng dụng có thể chưa tác động mọi verifier |
-| Password | Đánh giá riêng việc bị lộ và yêu cầu thay theo incident | Reset MFA không tự đổi mật khẩu hoặc chặn session cũ |
+| TOTP/HOTP | Revoke old binding/secret, prepare new secret via enrollment | Renaming the device label does not invalidate an exposed seed |
+| WebAuthn/passkey | Stop accepting target credential binding at RP | Does not mean all copies on devices or sync platforms were deleted |
+| Push authenticator | Revoke device registration and corresponding approval rights | Disabling notifications does not necessarily revoke device binding |
+| SMS/voice factor | Block affected channel binding, verify alternative path | Sending new codes to a compromised number does not fix compromise |
+| Email-based recovery | Evaluate recovery channel and derived proofs | Changing app password does not protect the mailbox itself |
+| Recovery codes | Invalidate relevant generation, issue new set post-verification | New codes must not be issued to a suspected compromised session |
+| Certificate/device credential | Revoke binding and handle related trust mechanisms | Deleting only the app record may not affect all verifiers |
+| Password | Evaluate exposure separately and require change per incident | Resetting MFA does not change passwords or block old sessions |
 
-### 8.1. Passkey và phạm vi credential
+### 8.1. Passkeys and credential scope
 
-Một passkey có thể có nhiều bản sao được đồng bộ cùng credential. Nếu RP không còn chấp nhận credential binding đó, assertion dùng binding bị thu hồi phải bị từ chối bất kể bản sao nào tạo ra.
+A passkey can have multiple synced copies sharing the same credential. If the RP stops accepting that credential binding, assertions using the revoked binding must be rejected regardless of which copy generated them.
 
-Điều này là chặn tại phía dịch vụ, không phải bảo đảm remote wipe thiết bị. Với sự cố ảnh hưởng một nền tảng đồng bộ, cần điều tra những credential và account có mối phụ thuộc liên quan thay vì chỉ tên một thiết bị hiển thị.
+This is server-side blocking, not a guarantee of remote device wipe. For incidents affecting a sync platform, investigate related credentials and accounts rather than relying only on one displayed device name.
 
-Không dùng số lần ký hoặc tên model thiết bị như bằng chứng duy nhất để quyết định một binding còn sạch. Những tín hiệu đó có giới hạn và phải được hiểu theo loại authenticator và policy.
+Do not use signature counters or device model names as sole evidence to decide whether a binding is clean. Those signals have limitations and must be interpreted according to authenticator type and policy.
 
-### 8.2. TOTP và đăng ký lại
+### 8.2. TOTP and re-enrollment
 
-Sau khi seed cũ bị lộ, cần một secret mới nếu người dùng tiếp tục sử dụng TOTP. Việc tăng thời gian chờ, đổi tên factor hoặc yêu cầu nhập thêm một mã từ cùng seed không tạo lại tính bí mật.
+After an old seed is exposed, a new secret is needed if the user continues using TOTP. Extending timeouts, renaming the factor, or requiring another code from the same seed does not restore secrecy.
 
-Secret mới cần được chuyển và kiểm chứng trong luồng enrollment bảo vệ phù hợp. QR chứa seed không được ghi vào ticket, log, ảnh chụp hỗ trợ hoặc thông báo sự cố.
+The new secret must be delivered and verified inside an appropriately protected enrollment flow. QR codes containing seeds must never be written into tickets, logs, support screenshots, or incident notices.
 
-Nếu enrollment mới bị gián đoạn, trạng thái pending không được tự thành ACTIVE. Luồng cần hết hạn và cleanup theo policy, đồng thời không làm mất dấu factor cũ đã bị thu hồi.
+If new enrollment is interrupted, pending state must not automatically become `ACTIVE`. The flow must expire and clean up per policy without losing the record of the old revoked factor.
 
-## 9. Session, refresh token và liên kết xác thực
+## 9. Sessions, refresh tokens, and authentication bindings
 
-Factor là một đường tạo quyền; session và token là những quyền có thể đã được cấp trước đó. Thu hồi factor không tự làm những quyền này biến mất.
+Factors are one privilege-creation path; sessions and tokens are privileges that may have been issued earlier. Revoking a factor does not make those privileges vanish automatically.
 
-Lập inventory theo loại: cookie session ở ứng dụng, refresh-token family, access token, remembered-device token, session tại IdP và các phiên tại relying party. Với API key hoặc quyền workload được tạo trong thời gian compromise, cần đánh giá riêng theo incident; không mặc định chúng là “MFA session”.
+Inventory by type: application session cookies, refresh-token families, access tokens, remembered-device tokens, IdP sessions, and relying party sessions. For API keys or workload privileges created during the compromise window, evaluate separately per incident; do not default to treating them as "MFA sessions."
 
-### 9.1. Token tự chứa và độ trễ thu hồi
+### 9.1. Self-contained tokens and revocation delay
 
-Nếu resource server chỉ kiểm tra chữ ký và expiry của một access token tự chứa, việc đổi trạng thái factor ở database không tự khiến token đó bị từ chối. Cần cơ chế kiểm tra trạng thái, epoch/version, denylist, gateway containment hoặc biện pháp khác phù hợp với yêu cầu hệ thống.
+If resource servers only check signature and expiry of a self-contained access token, changing factor state in the database does not automatically cause that token to be rejected. State checks, epoch/version, denylists, gateway containment, or other measures fitting system requirements are needed.
 
-Một TTL ngắn giới hạn thời gian token còn dùng được, nhưng không tương đương thu hồi tức thời. Khi mô tả containment, cần công bố và kiểm tra khoảng thời gian còn rủi ro theo policy, không gộp hai khái niệm.
+A short TTL bounds how long a token remains usable, but does not equal immediate revocation. When describing containment, publish and test the remaining risk window per policy rather than conflating the two concepts.
 
-RFC 7009 mô tả thu hồi token OAuth và lưu ý về propagation delay. Phản hồi 200 cũng có thể được trả khi token đã không hợp lệ; vì vậy một response thành công không tự chứng minh toàn bộ token/session liên quan ở mọi đích đã bị chặn. [RFC 7009 — Token Revocation và Revocation Response](https://www.rfc-editor.org/rfc/rfc7009.html#section-2).
+RFC 7009 describes OAuth token revocation and notes propagation delay. A 200 response can also be returned when a token is already invalid; thus a successful response does not prove all related tokens/sessions at all targets are blocked. [RFC 7009 — Token Revocation and Revocation Response](https://www.rfc-editor.org/rfc/rfc7009.html#section-2).
 
-Không đổi khóa ký dùng chung chỉ để thu hồi một account nếu chưa xác định đó là phạm vi cần thiết. Xoay khóa có thể ảnh hưởng nhiều principal và không thay thế việc hiểu các token đang được verifier chấp nhận.
+Do not rotate a shared signing key just to revoke one account unless that is confirmed as the necessary scope. Key rotation can impact many principals and does not replace understanding which tokens verifiers currently accept.
 
-### 9.2. Phạm vi theo generation hoặc cutoff
+### 9.2. Scoping by generation or cutoff
 
-Một event thu hồi có thể nhắm tới các session trước một security generation hoặc mốc sự cố xác định. Scope cần được giữ ổn định qua retry và callback muộn.
+A revocation event may target sessions prior to a specific security generation or incident milestone. Scope must remain stable across retries and late callbacks.
 
-Nếu sau recovery hợp lệ đã có session mới ở generation sau, bản giao lại của operation cũ không được tự thu hồi phạm vi mới ngoài policy. Ngược lại, nếu policy yêu cầu tiếp tục cô lập toàn account cho tới khi incident owner cho phép, session mới cũng phải chịu gate đó.
+If a new session in a later generation already exists after legitimate recovery, redelivery of an old operation must not automatically revoke the new scope outside policy. Conversely, if policy requires keeping the entire account isolated until the incident owner authorizes release, new sessions must also obey that gate.
 
-Không dùng một phép “đăng xuất tất cả hiện tại” lặp lại vô hạn mà không biết mỗi lần đang tác động ai. Thiết kế phải xác định rõ mục tiêu là một tập quyền đã cấp, mọi quyền trước một thế hệ hay toàn bộ account cho tới khi được mở lại.
+Do not use an infinitely repeatable "log out all current" action without knowing who each run affects. Designs must specify whether the target is a set of issued privileges, everything before a generation, or the entire account until reopened.
 
-### 9.3. Federation và các hệ thống đích
+### 9.3. Federation and target systems
 
-Reset factor tại IdP có thể chưa đóng cookie ở ứng dụng; đóng cookie ứng dụng có thể chưa làm IdP session hết hiệu lực. Một lần chuyển hướng SSO tiếp theo có thể cấp quyền lại nếu IdP vẫn xem phiên cũ là hợp lệ.
+Resetting a factor at the IdP may not close application cookies; closing application cookies may not invalidate the IdP session. A subsequent SSO redirect can re-issue privileges if the IdP still views the old session as valid.
 
-Theo dõi từng đích với trạng thái riêng: requested, applied, verified hoặc unknown. Kiểm chứng bằng hành vi bị từ chối ở nơi sử dụng quyền khi có thể, không chỉ dựa vào log “đã gửi lệnh logout”.
+Track each target with distinct states: requested, applied, verified, or unknown. Verify via denied behavior where privileges are used whenever possible, not just logs saying "logout command sent."
 
-Nếu dùng các claim như `acr`, `amr` hoặc thời điểm xác thực, không giữ nguyên mức bảo đảm cũ trong token mới chỉ vì người dùng đã vào được trang enrollment. Những claim đó phải phản ánh quá trình xác thực mà hệ thống thực sự kiểm chứng.
+If using claims like `acr`, `amr`, or authentication time, do not preserve old assurance levels in new tokens merely because the user reached the enrollment page. Those claims must reflect the authentication the system actually verified.
 
-## 10. Xác minh lại danh tính và cấp quyền enrollment có giới hạn
+## 10. Re-verifying identity and issuing limited enrollment privileges
 
-Sau containment, câu hỏi tiếp theo là ai được quyền đăng ký factor thay thế. Câu trả lời cần dựa vào bằng chứng còn đáng tin hoặc quy trình account recovery đã được thiết kế.
+After containment, the next question is who is authorized to enroll a replacement factor. The answer must rely on still-trusted evidence or a designed account recovery process.
 
-Các khả năng có thể gồm một authenticator độc lập còn hợp lệ, recovery code chưa bị compromise, kênh recovery đã chuẩn bị trước hoặc quy trình identity verification/hỗ trợ phù hợp. Không có một danh sách bằng chứng chung áp dụng an toàn cho mọi sản phẩm.
+Possibilities may include a still-valid independent authenticator, uncompromised recovery codes, pre-established recovery channels, or appropriate identity verification/support processes. There is no universal evidence list safe for every product.
 
-Không coi việc người dùng biết mật khẩu là luôn đủ. Incident có thể bao gồm password phishing, session theft hoặc compromise kênh recovery; yêu cầu proof cần xét đúng những gì đã bị ảnh hưởng.
+Do not assume knowing the password is always sufficient. Incidents can involve password phishing, session theft, or recovery channel compromise; proof requirements must account for exactly what was affected.
 
-### 10.1. Bootstrap grant cho đăng ký factor
+### 10.1. Bootstrap grant for factor enrollment
 
-Nếu cần cấp một quyền tạm để hoàn tất enrollment, grant nên ràng buộc với subject, tenant, incident/reset operation, security generation, purpose và hạn hiệu lực.
+If issuing a temporary privilege to complete enrollment, the grant should bind to subject, tenant, incident/reset operation, security generation, purpose, and expiration.
 
-Ví dụ quyền khái niệm:
+Conceptual privilege example:
 
 ```text
 purpose: FACTOR_ENROLLMENT
@@ -290,144 +290,144 @@ securityGeneration: G-new
 allowedActions:
   - begin-approved-factor-enrollment
   - prove-possession-for-pending-factor
-expiresAt: thời hạn do policy xác định
-usage: một lần theo hợp đồng enrollment
+expiresAt: policy-defined deadline
+usage: single-use per enrollment contract
 ```
 
-Grant này không nên trở thành quyền truy cập đầy đủ, quyền đổi contact tùy ý, quyền tạo API key hoặc quyền reset factor của account khác. Người dùng vào được luồng enrollment chưa đồng nghĩa đã hoàn tất authentication ở mức policy yêu cầu.
+This grant must not become full access, arbitrary contact-change privilege, API key creation, or factor reset for another account. Reaching the enrollment flow does not mean completing authentication at the policy-required level.
 
-Nếu grant bị dùng lại sau khi enrollment đã hoàn tất hoặc sau một reset mới, hệ thống cần từ chối theo vòng đời và generation. Chỉ kiểm tra chữ ký cùng expiry là chưa đủ nếu grant đã bị thu hồi.
+If the grant is reused after enrollment completes or after a newer reset, the system must reject it by lifecycle and generation. Checking only signature and expiry is insufficient if the grant was revoked.
 
-### 10.2. Chứng minh factor mới
+### 10.2. Proving the new factor
 
-Đối với TOTP, cần kiểm chứng mã từ secret mới trước khi chấp nhận trạng thái active theo policy. Đối với WebAuthn, dùng quy trình registration/verification phù hợp với RP, challenge, origin và các yêu cầu user verification của hệ thống.
+For TOTP, a code from the new secret must be verified before accepting active status per policy. For WebAuthn, use registration/verification matching the system's RP, challenge, origin, and user verification requirements.
 
-Không tự hạ tiêu chuẩn vì đây là luồng “khẩn cấp”. Ví dụ một hệ thống yêu cầu authenticator có đặc tính nhất định cần kiểm tra đúng đặc tính đó, thay vì chấp nhận bất kỳ registration thành công nào.
+Do not lower standards because this is an "emergency" flow. For example, a system requiring specific authenticator characteristics must check those exact characteristics rather than accepting any successful registration.
 
-Nên xác định rõ account gate được gỡ ở bước nào. Nếu chỉ bắt đầu enrollment mà chưa chứng minh factor mới đã đủ để gỡ restriction, caller có thể thoát luồng với factor chưa dùng được hoặc factor của kẻ tấn công.
+Clarify at which step the account gate is lifted. If merely starting enrollment without proving the new factor lifts the restriction, a caller could exit the flow with an unusable factor or an attacker's factor.
 
-### 10.3. Khôi phục quyền từ một phiên mới phù hợp
+### 10.3. Restoring privileges from an appropriate new session
 
-Sau khi factor mới được chấp nhận, có thể cần một bước authentication mới và token/session mới theo policy. Không nâng cấp mọi session cũ của account chỉ bằng cách đổi account state về NORMAL.
+After the new factor is accepted, a fresh authentication step and new token/session may be required per policy. Do not upgrade all old account sessions simply by flipping account state back to `NORMAL`.
 
-Với một phiên cũ có khả năng đã bị đánh cắp, việc cho phiên đó tự lấy lại quyền sẽ làm mất ý nghĩa của containment. Quyền mới phải gắn với các điều kiện xác thực và generation được hệ thống công nhận.
+For an old session that may have been stolen, letting that session regain privileges defeats containment. New privileges must bind to recognized authentication conditions and generations.
 
-Không gửi raw seed, recovery code hoặc bootstrap grant qua cùng một kênh đã được xác định bị compromise. Việc chọn đường chuyển quyền là một phần của thiết kế recovery, không phải một chi tiết giao diện.
+Do not send raw seeds, recovery codes, or bootstrap grants over a channel known to be compromised. Choosing the privilege delivery path is part of recovery design, not a UI detail.
 
-## 11. Race condition, retry và idempotency
+## 11. Race conditions, retries, and idempotency
 
-Forced reset có thể chạy đồng thời với login, enrollment, recovery completion hoặc một reset khác. Những tình huống này phải được xử lý bằng điều kiện trạng thái đáng tin, không chỉ một cờ frontend.
+Forced reset can run concurrently with login, enrollment, recovery completion, or another reset. These situations must be handled with trustworthy state conditions, not just a frontend flag.
 
-| Cuộc đua | Nguy cơ | Điều kiện cần bảo vệ |
+| Race | Risk | Condition needing protection |
 | --- | --- | --- |
-| Login xác minh factor cũ rồi reset commit | Session được cấp từ factor đã bị thu hồi | Kiểm tra generation/trạng thái ở điểm cấp quyền |
-| Enrollment bắt đầu trước reset, kết thúc sau | Factor mới gắn bằng grant cũ | Binding grant và account generation tại commit |
-| Hai reset operation cùng tác động | Xóa phạm vi mới hoặc tăng epoch không đúng | Idempotency, version và scope cụ thể |
-| Worker retry sau khi user đăng ký lại | Thu hồi cả factor mới hợp lệ | Không diễn giải lại scope cũ thành “mọi factor hiện tại” |
-| Session revocation event tới muộn | Tác động ngoài cutoff đã phê duyệt | Fencing hoặc phạm vi thu hồi đã đóng băng |
-| Proof được phê duyệt rồi bị thu hồi | Cấp enrollment từ proof không còn hiệu lực | Kiểm tra hiệu lực ở điểm policy yêu cầu |
+| Login verifies old factor then reset commits | Session issued from revoked factor | Check generation/state at privilege issuance point |
+| Enrollment starts before reset, finishes after | New factor bound with old grant | Bind grant and account generation at commit |
+| Two reset operations act together | Deletes new scope or increments epoch wrongly | Idempotency, versioning, and concrete scope |
+| Worker retries after user re-enrolled | Revokes valid new factor too | Do not reinterpret old scope as "all current factors" |
+| Session revocation event arrives late | Affects beyond approved cutoff | Fencing or frozen revocation scope |
+| Proof approved then revoked | Grants enrollment from invalid proof | Check validity at policy-required points |
 
-### 11.1. Operation ID ổn định
+### 11.1. Stable operation ID
 
-Một retry kỹ thuật cần giữ operation identity và scope fingerprint. Cùng operation ID nhưng đổi tenant, subject hoặc credential list phải được xử lý như conflict theo hợp đồng, không âm thầm chọn dữ liệu mới.
+A technical retry must keep operation identity and scope fingerprint. Same operation ID with changed tenant, subject, or credential list must be handled as a conflict per contract, never silently adopting new data.
 
-Một cách xử lý khái niệm:
-
-```text
-Xác thực actor và quyền xem/thực thi operation
-  -> nếu operation đã có outcome bền vững:
-       đối chiếu scope/fingerprint, trả trạng thái đã biết phù hợp
-  -> nếu chưa có outcome:
-       kiểm tra approval, expected version và điều kiện hiện tại
-       commit tác động được phép một lần
-  -> theo dõi propagation ở các đích ngoài transaction
-```
-
-Không kiểm tra expected version theo cách khiến mọi retry của operation đã thành công bị hiểu thành một reset mới. Tuy vậy, quyền trả outcome cho caller vẫn cần được kiểm soát để tránh rò rỉ thông tin account.
-
-### 11.2. Kết quả chưa rõ không phải thất bại chắc chắn
-
-Nếu client timeout sau khi server đã commit reset, tự thực hiện một reset mới với scope động có thể gây tác động thêm. Cần một đường tra cứu/reconcile bằng operation reference và dữ liệu nguồn chuẩn.
-
-Với dependency bên ngoài, ghi trạng thái chưa rõ khi chưa xác nhận được. Một job bị retry không phải bằng chứng việc thu hồi đã thất bại; một HTTP response thành công cũng cần được hiểu đúng hợp đồng endpoint.
-
-### 11.3. Event cũ và khôi phục từ backup
-
-Replay event, retry từ dead-letter queue hoặc restore database có thể đưa một lệnh reset cũ trở lại. Operation record, version/generation và trạng thái kết thúc cần ngăn việc hồi sinh quyền hoặc thu hồi sai phạm vi.
-
-Nếu backup khôi phục cả binding đã revoked về trạng thái active, cơ chế restore phải giữ hoặc áp lại quyết định thu hồi theo runbook. Không xem rollback dữ liệu là một thao tác vô hại trong quản lý authenticator.
-
-## 12. Runbook thực hành theo từng giai đoạn
-
-Runbook sau là khung học tập để ánh xạ sang hệ thống cụ thể; mọi giá trị account, scope và thẩm quyền phải lấy từ incident đã được xác định.
-
-### 12.1. Xác nhận và containment
-
-1. Ghi incident reference, owner và dữ kiện ban đầu; phân biệt nghi ngờ với đã xác nhận.
-2. Xác thực nguồn báo, kiểm tra quyền containment và xác định tenant/subject.
-3. Lập inventory factor, session, recovery material và những thay đổi đáng ngờ.
-4. Chọn phạm vi thu hồi cùng điều kiện version/generation.
-5. Áp dụng gate hoặc biện pháp chặn cần thiết để ngăn quyền tiếp tục được cấp.
-6. Commit thu hồi binding và ý định tác động liên quan theo thiết kế.
-7. Đo propagation và kiểm tra factor/quyền cũ bị từ chối trong scope.
-
-Không bắt buộc mọi hệ thống phải hoàn thành toàn bộ inventory trước một containment khẩn cấp. Nếu phải chặn sớm, ghi rõ những gì chưa biết và tiếp tục xác định phạm vi sau đó.
-
-### 12.2. Khôi phục có kiểm soát
-
-1. Xác định gốc tin cậy còn phù hợp để chứng minh chủ tài khoản.
-2. Kiểm tra điều kiện recovery/identity verification theo mức rủi ro.
-3. Cấp quyền enrollment hạn chế nếu luồng cần, có binding và vòng đời rõ.
-4. Đăng ký và chứng minh factor mới, xử lý recovery codes liên quan.
-5. Cấp authentication/session mới khi policy cho phép.
-6. Kiểm tra quyền cũ vẫn bị chặn và các API nhạy cảm thực thi gate đúng.
-7. Thông báo, tiếp nhận phản đối và tiếp tục giám sát theo incident.
-
-### 12.3. Hoàn tất và học từ sự cố
-
-Ghi kết quả theo từng target: factor revoked, session revoked, grant invalidated, enrollment completed, notification recorded và các ngoại lệ còn theo dõi.
-
-Không đóng incident chỉ vì người dùng đã đăng nhập lại được. Nếu một session nghi bị chiếm còn truy cập resource server hoặc một factor của attacker vẫn hoạt động, mục tiêu bảo vệ chưa đạt.
-
-Sau khi hoàn tất, xem lại nguyên nhân: support override, session bị lộ, enrollment không có step-up, kênh recovery yếu hoặc việc kiểm tra revocation không nhất quán. Sửa đường cấp quyền gây sự cố thay vì chỉ lặp reset mỗi lần có cảnh báo.
-
-### 12.4. Tác động hàng loạt
-
-Nếu phải reset nhiều account, cần manifest scope, policy version, idempotency theo subject và kết quả từng account. Kiểm tra số lượng, tenant và điều kiện lựa chọn trước khi thực thi.
-
-Có thể dùng các đợt nhỏ và kiểm tra tiến triển nếu phù hợp với mức khẩn cấp. Không lấy sự thành công của vài account làm bằng chứng mọi account đều đã containment, và không để một lỗi khiến job tự mở rộng scope.
-
-Thiếu một dependency hoặc có account ngoại lệ phải được báo theo trạng thái thật. Một phần còn pending không nên bị gộp vào con số completed.
-
-## 13. Thông báo và xử lý phản đối
-
-Thông báo giúp chủ tài khoản phát hiện thay đổi không do họ yêu cầu. NIST mô tả các thông báo độc lập cho những sự kiện như binding và account recovery để hỗ trợ phát hiện gian lận. [NIST SP 800-63B-4 — Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-notifications).
-
-Nội dung nên nêu loại thay đổi, thời điểm, cách vào ứng dụng qua đường tin cậy và cách báo không đồng ý. Không gửi password, TOTP seed, private key hoặc mã recovery trong thông báo sự cố.
-
-Một mẫu nội dung minh họa:
+A conceptual handling flow:
 
 ```text
-Một phương thức xác thực của tài khoản đã bị vô hiệu hóa để bảo vệ tài khoản.
-Bạn có thể được yêu cầu xác minh lại danh tính và đăng ký phương thức mới.
-
-Nếu bạn không nhận biết sự kiện này, hãy mở ứng dụng từ địa chỉ bạn thường dùng
-và liên hệ kênh hỗ trợ được công bố trong ứng dụng.
+Authenticate actor and permission to view/execute operation
+  -> if operation already has durable outcome:
+       reconcile scope/fingerprint, return known appropriate state
+  -> if no outcome yet:
+       check approval, expected version, and current conditions
+       commit allowed effect once
+  -> track propagation at targets outside transaction
 ```
 
-Không chỉ dựa vào contact vừa được thay trong cùng transaction nhạy cảm. Kênh thông báo cần được chọn theo dữ liệu và policy đáng tin; nếu kênh cũ bị compromise, cân nhắc đường độc lập và nội dung phù hợp với phạm vi rò rỉ.
+Do not check expected version in a way that causes every retry of a succeeded operation to be interpreted as a brand-new reset. Still, permission to return outcomes to callers must be controlled to prevent account info leaks.
 
-### 13.1. Phản đối không tự khôi phục factor cũ
+### 11.2. Unknown outcomes are not guaranteed failures
 
-Một nút “không phải tôi” có thể kích hoạt containment bổ sung hoặc điều tra theo policy. Không nên mặc định click vào link thông báo đủ để re-enable một authenticator đã bị xác định bị lộ.
+If a client times out after the server committed a reset, automatically executing a new reset with dynamic scope can cause extra effects. A lookup/reconcile path using operation reference and authoritative source data is needed.
 
-Nếu có tạm đình chỉ và cơ chế khôi phục, quy trình đó phải áp dụng đúng điều kiện. Với binding đã revoke vì compromise, một thao tác khác có thẩm quyền và bằng chứng phù hợp mới được quyết định đường tiếp theo; không hoàn tác bằng việc phục hồi seed cũ từ log.
+For external dependencies, record unknown status when unconfirmed. A retried job is not proof revocation failed; a successful HTTP response also must be understood per endpoint contract.
 
-Thông báo gửi lỗi là một vấn đề cần theo dõi, nhưng không tự làm vô hiệu quyết định containment đã commit. Runbook cần phân biệt trạng thái bảo vệ quyền với trạng thái delivery và khả năng liên hệ người dùng.
+### 11.3. Old events and backup restores
 
-## 14. Mẫu hợp đồng kiểm thử Java
+Event replays, dead-letter queue retries, or database restores can bring back an old reset command. Operation records, versions/generations, and terminal states must prevent reviving privileges or revoking the wrong scope.
 
-Đoạn sau minh họa JUnit 5 cho một policy fixture: factor nghi bị lộ bị revoke, quyền cũ thuộc scope bị thu hồi và account bị hạn chế cho tới khi enrollment hợp lệ hoàn tất. Các interface cần adapter tới hệ thống thật; đây chưa phải test chạy độc lập.
+If a backup restores revoked bindings back to active state, the restore mechanism must retain or reapply revocation decisions per runbook. Never treat data rollback as harmless in authenticator management.
+
+## 12. Phased practical runbook
+
+The following runbook is a learning framework to map onto concrete systems; all account, scope, and authority values must come from a defined incident.
+
+### 12.1. Confirmation and containment
+
+1. Record incident reference, owner, and initial facts; distinguish suspected from confirmed.
+2. Authenticate report source, check containment authority, and identify tenant/subject.
+3. Inventory factors, sessions, recovery material, and suspicious changes.
+4. Select revocation scope with version/generation conditions.
+5. Apply required gates or blocks to stop further privilege issuance.
+6. Commit binding revocation and related effect intents per design.
+7. Measure propagation and verify old factors/privileges are rejected within scope.
+
+Not every system must finish a complete inventory before urgent containment. If blocking early is necessary, record what remains unknown and continue scoping afterward.
+
+### 12.2. Controlled recovery
+
+1. Identify remaining appropriate roots of trust to prove account owner.
+2. Check recovery/identity verification conditions commensurate with risk.
+3. Issue limited enrollment privilege if flow requires, with clear binding and lifecycle.
+4. Enroll and prove new factor; handle related recovery codes.
+5. Issue new authentication/session when policy permits.
+6. Verify old privileges stay blocked and sensitive APIs enforce gates properly.
+7. Notify, accept disputes, and continue monitoring per incident.
+
+### 12.3. Completion and learning from the incident
+
+Record per-target outcomes: factor revoked, session revoked, grant invalidated, enrollment completed, notification recorded, and exceptions under watch.
+
+Do not close an incident just because the user could log back in. If a suspected compromised session still accesses resource servers or an attacker's factor remains active, protection goals have not been met.
+
+Afterward, review root causes: support overrides, exposed sessions, enrollment lacking step-up, weak recovery channels, or inconsistent revocation checks. Fix the privilege-granting path causing the incident instead of merely repeating resets on every alert.
+
+### 12.4. Mass impact
+
+If resetting many accounts, a scope manifest, policy version, per-subject idempotency, and per-account results are required. Verify counts, tenants, and selection criteria before executing.
+
+Small batches and progress checks can be used if urgency permits. Do not treat success on a few accounts as proof all accounts are contained, and do not let an error cause the job to auto-expand scope.
+
+Missing dependencies or exception accounts must be reported with true status. Pending portions must not be folded into completed counts.
+
+## 13. Notifications and dispute handling
+
+Notifications help account owners detect changes they did not request. NIST describes independent notifications for events like binding and account recovery to aid fraud detection. [NIST SP 800-63B-4 — Account Notifications](https://pages.nist.gov/800-63-4/sp800-63b/events/#account-notifications).
+
+Content should state change type, timestamp, how to enter the app via a trusted path, and how to report disagreement. Never send passwords, TOTP seeds, private keys, or recovery codes in incident notifications.
+
+An illustrative message template:
+
+```text
+An authentication method on your account has been disabled to protect your account.
+You may be required to re-verify your identity and enroll a new method.
+
+If you do not recognize this event, open the application from your usual address
+and contact the support channel published inside the application.
+```
+
+Do not rely solely on a contact changed in the same sensitive transaction. Notification channels must be chosen from trusted data and policy; if an old channel is compromised, consider independent paths and content appropriate to leak scope.
+
+### 13.1. Disputes do not automatically restore old factors
+
+A "this wasn't me" button can trigger additional containment or investigation per policy. Clicking a notification link should not by default re-enable an authenticator determined to be exposed.
+
+If suspension and policy-governed restoration exist, that process must apply proper conditions. For bindings revoked due to compromise, only another authorized action with appropriate evidence decides next steps; never undo by restoring old seeds from logs.
+
+Failed notification delivery is an issue to track, but does not automatically invalidate committed containment decisions. Runbooks must distinguish privilege protection state from delivery state and user contactability.
+
+## 14. Java contract test template
+
+The snippet below illustrates JUnit 5 for a policy fixture: a suspected compromised factor is revoked, old in-scope privileges are revoked, and the account is restricted until valid enrollment completes. Interfaces need adapters to a real system; this is not yet a standalone runnable test.
 
 ```java
 import java.time.Duration;
@@ -450,12 +450,12 @@ abstract class ForcedFactorResetContract {
         OperationRef executeApprovedReset(SubjectRef subject, FactorRef factor);
         void awaitContainmentVerified(OperationRef operation, Duration deadline);
 
-        // Tạo proof thật từ dữ liệu test của factor cũ, không dùng proof sai giả.
+        // Generate real proof from old factor test data, not fake invalid proof.
         boolean oldFactorCanAuthenticate(SubjectRef subject, FactorRef factor);
         boolean oldSessionCanUseSensitiveApi(SessionRef session);
         boolean passwordOnlyCanUseSensitiveApi(SubjectRef subject);
 
-        // Đi qua quy trình proof đã được policy fixture phê duyệt.
+        // Go through proof process approved by policy fixture.
         EnrollmentRef beginWithApprovedIndependentRecoveryProof(
                 SubjectRef subject, OperationRef operation);
 
@@ -497,40 +497,40 @@ abstract class ForcedFactorResetContract {
 }
 ```
 
-Fixture phải dùng factor/session tổng hợp đang hợp lệ trước reset và gọi đúng verifier/resource server cần đánh giá. Nếu old factor proof vốn sai mật mã, việc bị từ chối không chứng minh revocation hoạt động.
+Fixtures must use synthetic factors/sessions that were valid before reset and call the actual verifiers/resource servers under evaluation. If the old factor proof was already cryptographically invalid, rejection does not prove revocation works.
 
-Để tránh false positive từ lỗi hạ tầng, harness phải phân biệt “bị từ chối vì policy” với timeout hoặc dependency unavailable. Một request không trả lời không phải bằng chứng session đã bị thu hồi đúng.
+To avoid false positives from infrastructure errors, the harness must distinguish "rejected by policy" from timeouts or unavailable dependencies. An unanswered request is not proof a session was properly revoked.
 
-Hàm `beginWithApprovedIndependentRecoveryProof` phải đi qua cơ chế proof của môi trường test; không tự ghi cờ verified rồi kết luận quy trình xác minh an toàn. Những test riêng cần kiểm tra nguồn proof, expiry, replay và scope của grant.
+`beginWithApprovedIndependentRecoveryProof` must traverse the test environment's proof mechanism; do not simply set a verified flag and conclude the verification flow is safe. Separate tests must check proof source, expiry, replay, and grant scope.
 
-## 15. Ma trận xác minh và điều kiện hoàn tất
+## 15. Verification matrix and completion criteria
 
-| ID | Tình huống | Bằng chứng cần có |
+| ID | Situation | Required evidence |
 | --- | --- | --- |
-| FFR-01 | Factor mục tiêu đã revoke | Proof hợp lệ của factor cũ bị từ chối ở verifier |
-| FFR-02 | Factor cuối bị thu hồi | Account không chuyển thành truy cập đầy đủ chỉ bằng password |
-| FFR-03 | Session/refresh quyền cũ trong scope | Bị từ chối ở đúng nơi sử dụng quyền |
-| FFR-04 | Resource server còn cache cũ | Propagation và khoảng rủi ro trong cam kết |
-| FFR-05 | Login đang chạy khi reset commit | Không cấp session từ trạng thái factor cũ ngoài policy |
-| FFR-06 | Enrollment grant được cấp trước reset | Không gắn factor mới bằng grant đã mất hiệu lực |
-| FFR-07 | Grant enrollment hạn chế | Không gọi API nhạy cảm hoặc đổi subject/tenant |
-| FFR-08 | Enrollment mới chưa chứng minh possession | Account gate chưa bị gỡ sớm |
-| FFR-09 | Retry cùng operation | Không tác động lại ngoài scope, không xóa factor mới hợp lệ |
-| FFR-10 | Cùng operation ID, payload scope khác | Conflict được xử lý rõ, không mở rộng tác động |
-| FFR-11 | Worker timeout sau commit | Reconcile được outcome, không chạy reset mới vô điều kiện |
-| FFR-12 | Callback/event session thu hồi tới muộn | Giữ scope generation/cutoff theo policy |
-| FFR-13 | Recovery code/token cũ bị ảnh hưởng | Không còn cấp quyền trong thế hệ đã vô hiệu |
-| FFR-14 | Actor support thiếu quyền hoặc sai tenant | Không reset hoặc cấp enrollment trái quyền |
-| FFR-15 | Phê duyệt hết hạn hoặc scope đổi | Không dùng approval cũ ngoài điều kiện |
-| FFR-16 | Provider/IdP thu hồi lỗi | Trạng thái pending/unknown và containment đúng |
-| FFR-17 | Notification lỗi hoặc bị phản đối | Không làm hồi sinh factor compromise |
-| FFR-18 | Restore/replay operation cũ | Không mở lại binding/quyền cũ hoặc tác động sai phạm vi |
-| FFR-19 | Account không thuộc scope | Không bị thu hồi factor/session ngoài manifest |
-| FFR-20 | Enrollment và authentication mới hoàn tất | Mức quyền và mức bảo đảm đúng policy, quyền cũ vẫn bị chặn |
+| FFR-01 | Target factor revoked | Valid proof of old factor rejected at verifier |
+| FFR-02 | Last factor revoked | Account does not fall back to full password-only access |
+| FFR-03 | Old sessions/refresh privileges in scope | Rejected at the actual privilege usage points |
+| FFR-04 | Resource server still holds old cache | Propagation and risk window within commitment |
+| FFR-05 | Login in flight when reset commits | No session issued from old factor state outside policy |
+| FFR-06 | Enrollment grant issued before reset | New factor cannot be bound using invalidated grant |
+| FFR-07 | Restricted enrollment grant | Cannot call sensitive APIs or switch subject/tenant |
+| FFR-08 | New enrollment has not proven possession | Account gate is not lifted prematurely |
+| FFR-09 | Retry of same operation | No re-effect outside scope; valid new factor not deleted |
+| FFR-10 | Same operation ID, different scope payload | Conflict handled explicitly; no expanded impact |
+| FFR-11 | Worker timeout after commit | Outcome reconciles; does not run new reset unconditionally |
+| FFR-12 | Late session revocation callback/event | Preserves generation/cutoff scope per policy |
+| FFR-13 | Affected old recovery codes/tokens | Cannot grant privileges in invalidated generation |
+| FFR-14 | Support actor lacks permission or wrong tenant | Cannot reset or issue unauthorized enrollment |
+| FFR-15 | Approval expired or scope changed | Old approval unusable outside conditions |
+| FFR-16 | Provider/IdP revocation fails | Pending/unknown status and proper containment |
+| FFR-17 | Notification fails or is disputed | Does not revive compromised factor |
+| FFR-18 | Restore/replay of old operation | Does not reopen old bindings/privileges or affect wrong scope |
+| FFR-19 | Out-of-scope account | Factors/sessions not revoked outside manifest |
+| FFR-20 | New enrollment and authentication complete | Privilege and assurance levels match policy; old privileges stay blocked |
 
-“Hoàn tất local transaction” và “hoàn tất ứng phó” có thể là hai mốc khác nhau. Checklist của incident cần cho biết mốc nào đã đạt, chứng cứ nào xác nhận và phần nào còn chưa kiểm chứng.
+"Local transaction completed" and "response completed" can be two different milestones. Incident checklists must indicate which milestone was reached, which evidence confirms it, and what remains unverified.
 
-Một report học tập có thể ghi:
+A learning report might record:
 
 ```text
 INCIDENT: incident-test-004
@@ -546,33 +546,33 @@ OUTSTANDING_ITEMS: record pending and unknown results
 CLOSURE: decide from actual evidence and policy
 ```
 
-Không điền PASS theo mẫu khi mới viết bài hoặc mới chạy một unit test. Một API admin trả 200, một record revoked hoặc một lần đăng nhập mới thành công chưa đủ để thay thế toàn bộ bằng chứng.
+Do not fill in `PASS` from a template when just writing documentation or running one unit test. An admin API returning 200, a revoked record, or one successful new login cannot substitute for complete evidence.
 
-## 16. Sai lầm thường gặp và bài tập
+## 16. Common mistakes and exercises
 
-### 16.1. Những sai lầm cần nhận diện
+### 16.1. Mistakes to recognize
 
-- Xóa factor cuối rồi gỡ yêu cầu MFA trên account.
-- Thu hồi factor nhưng giữ refresh token hoặc session nghi bị chiếm.
-- Dùng session đang có làm bằng chứng duy nhất cho phép thay factor.
-- Gửi enrollment grant tới kênh vừa được caller khai hoặc kênh đã bị chiếm.
-- Reset mọi credential hiện tại mỗi lần worker retry.
-- Xem việc revoke passkey ở RP như bảo đảm xóa khóa khỏi mọi thiết bị.
-- Re-enable seed/factor đã compromise để “rollback nhanh”.
-- Đóng incident khi user đăng nhập lại được nhưng chưa kiểm tra quyền của attacker.
-- Gộp lỗi delivery thông báo với thất bại containment hoặc ngược lại.
-- Dùng restore database mà không giữ các quyết định revocation cần thiết.
+- Deleting the last factor and removing the account's MFA requirement.
+- Revoking factors while leaving refresh tokens or suspected compromised sessions active.
+- Using an existing session as sole proof authorizing factor replacement.
+- Sending enrollment grants to a caller-supplied channel or a compromised channel.
+- Resetting all current credentials on every worker retry.
+- Treating RP passkey revocation as guaranteed key deletion from every device.
+- Re-enabling a compromised seed/factor for a "quick rollback."
+- Closing an incident once the user can log back in without checking attacker privileges.
+- Conflating notification delivery errors with containment failures or vice versa.
+- Restoring databases without preserving required revocation decisions.
 
-### 16.2. Bài tập tình huống
+### 16.2. Scenario exercises
 
-**Tình huống A — Session đã bị đánh cắp.** Attacker dùng session hợp lệ để thêm passkey, sau đó nạn nhân báo mất điện thoại. Xác định inventory cần xem, factor nào có thể bị tác động và vì sao chỉ xóa TOTP trên điện thoại chưa giải quyết đủ sự cố.
+**Scenario A — Stolen session.** An attacker uses a valid session to add a passkey, then the victim reports losing their phone. Identify the inventory to inspect, which factors may be affected, and why deleting only TOTP on the phone does not adequately resolve the incident.
 
-**Tình huống B — Mất phản hồi reset.** Admin API đã commit nhưng client timeout. Người vận hành bấm lại sau khi user đăng ký factor mới. Thiết kế operation identity và scope để retry không xóa factor mới ngoài quyết định ban đầu.
+**Scenario B — Lost reset response.** Admin API committed, but the client timed out. The operator clicks again after the user enrolled a new factor. Design operation identity and scope so retries do not delete the new factor outside the initial decision.
 
-**Tình huống C — JWT vẫn còn hiệu lực.** Binding factor đã revoke ở database nhưng một resource server chỉ kiểm tra chữ ký/expiry. Mô tả bằng chứng cho thấy containment còn khoảng trống và các lựa chọn thiết kế phù hợp với yêu cầu thời gian thu hồi.
+**Scenario C — JWT still valid.** The factor binding is revoked in the database, but a resource server only checks signature/expiry. Describe evidence showing containment has a gap and design choices matching revocation timing requirements.
 
-**Tình huống D — Không còn factor độc lập.** Người dùng mất passkey và TOTP cùng nằm trên thiết bị bị kiểm soát. Mô tả đường recovery được policy chấp nhận, quyền của phiên enrollment và điều kiện cấp session mới.
+**Scenario D — No independent factor left.** The user lost both passkey and TOTP residing on the same controlled device. Describe a policy-acceptable recovery path, privileges of the enrollment session, and conditions for issuing a new session.
 
-**Tình huống E — Reset nhầm.** Báo cáo sự cố được xác định là false positive sau khi binding đã revoke. Phân biệt suspension có thể khôi phục theo policy với revocation, và đề xuất một thao tác có thẩm quyền để cấp lại binding phù hợp thay vì phục hồi secret cũ từ log.
+**Scenario E — Mistaken reset.** An incident report is determined to be a false positive after the binding was revoked. Distinguish policy-reversible suspension from revocation, and propose an authorized operation to issue an appropriate new binding instead of recovering the old secret from logs.
 
-Một thiết kế forced factor reset đạt mục tiêu khi cắt được quyền không còn đáng tin, giữ nguyên yêu cầu xác thực trong thời gian khôi phục và chỉ cấp quyền mới sau những bằng chứng mà hệ thống có thể kiểm chứng.
+A forced factor reset design meets its goal when it cuts untrusted privileges, preserves authentication requirements during recovery, and grants new privileges only after evidence the system can verify.

@@ -1,217 +1,217 @@
-# Unstructured data labeling: Gắn nhãn dữ liệu phi cấu trúc
+# Unstructured data labeling: Labeling unstructured data
 
-Một trường `customer_email` trong cơ sở dữ liệu tương đối dễ đưa vào danh mục và gắn chính sách. Nhưng nếu cùng địa chỉ email đó xuất hiện trong email hỗ trợ, ảnh chụp màn hình, tệp PDF, bản ghi cuộc gọi, tin nhắn chat hoặc nội dung được mô hình AI tóm tắt, việc xác định **dữ liệu ở đâu, nhạy cảm đến mức nào và ai được dùng** trở nên phức tạp hơn. Đây là vấn đề của **unstructured data labeling** — gắn nhãn có thể kiểm chứng cho dữ liệu phi cấu trúc và duy trì hiệu lực của nhãn trong suốt vòng đời.
+A `customer_email` field in a database is relatively straightforward to catalog and attach policies to. Yet when that same email address appears in a support email, screenshot, PDF file, call recording, chat message, or content summarized by an AI model, determining **where the data resides, how sensitive it is, and who may use it** becomes far more complex. This is the challenge of **unstructured data labeling** — assigning verifiable labels to unstructured data and maintaining label effectiveness throughout the lifecycle.
 
-Bài học thuộc chương **Dữ liệu phi cấu trúc** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module hướng dẫn thiết kế chính sách phân loại và tối thiểu hóa dữ liệu, từ kiểm kê, nhãn nhạy cảm, mục đích sử dụng và phạm vi chia sẻ đến masking, hạn chế thu thập, retention, xóa dữ liệu, cũng như bảo vệ log, bản sao và dữ liệu kiểm thử.
+This lesson belongs to the **Unstructured Data** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module guides designing classification and data minimization policies, from inventory, sensitivity labels, usage purposes, and sharing scope to masking, collection restrictions, retention, data deletion, as well as protecting logs, copies, and test data.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích sự khác biệt giữa **nhận diện nội dung**, **phân loại mức độ**, **gắn nhãn metadata** và **thực thi chính sách**.
-- Thiết kế taxonomy nhãn cho tài liệu, email, chat, ảnh, âm thanh, video và nội dung trộn nhiều định dạng.
-- Kết hợp gắn nhãn thủ công, quy tắc tự động và phân loại có hỗ trợ mô hình, có cơ chế xử lý độ tin cậy và sai sót.
-- Xác định nhãn ở cấp tệp, đoạn, vùng, trang và dữ liệu dẫn xuất; quản lý nhãn khi trích xuất, chia sẻ, tóm tắt hoặc lập chỉ mục tìm kiếm.
-- Liên kết nhãn với mục đích, quyền truy cập, masking, DLP, retention và yêu cầu xóa.
-- Kiểm thử end-to-end để bảo đảm nhãn không mất khi chuyển dữ liệu qua API, object storage, email, backup hoặc pipeline AI.
+- Explain the differences between **content detection**, **level classification**, **metadata labeling**, and **policy enforcement**.
+- Design label taxonomies for documents, emails, chats, images, audio, video, and mixed-format content.
+- Combine manual labeling, automated rules, and model-assisted classification with mechanisms to handle confidence and errors.
+- Determine labels at file, span, region, page, and derived-data levels; manage labels during extraction, sharing, summarization, or search indexing.
+- Link labels with purposes, access control, masking, DLP, retention, and deletion requests.
+- Test end-to-end to ensure labels are not lost when moving data across APIs, object storage, email, backups, or AI pipelines.
 
-## 1. Dữ liệu phi cấu trúc là gì?
+## 1. What is unstructured data?
 
-**Dữ liệu phi cấu trúc** (*unstructured data*) là nội dung không được tổ chức chủ yếu dưới một schema hàng-cột hoặc các trường cố định phục vụ truy vấn trực tiếp. Ví dụ gồm văn bản tự do, tài liệu, email, ảnh, bản ghi âm, video hoặc những nội dung hỗn hợp.
+**Unstructured data** is content not organized primarily under a row-column schema or fixed fields designed for direct querying. Examples include free-form text, documents, emails, images, audio recordings, videos, or mixed content.
 
-“Phi cấu trúc” **không có nghĩa hoàn toàn không có cấu trúc**. Tệp PDF có trang, email có tiêu đề/người gửi/đính kèm, ảnh có metadata, bản ghi âm có mốc thời gian, còn nội dung chat có tác giả và thread. Điều khó là **ngữ nghĩa nhạy cảm thường nằm trong nội dung**, không chỉ trong tên tệp hay schema.
+"Unstructured" **does not mean completely devoid of structure**. PDFs have pages, emails have subjects/senders/attachments, images have metadata, audio recordings have timestamps, and chats have authors and threads. The difficulty is that **sensitive semantics typically live inside the content**, not merely in filenames or schemas.
 
-| Loại tài sản | Nội dung thường gặp | Dữ liệu nhạy cảm có thể nằm ở đâu? |
+| Asset type | Typical content | Where can sensitive data hide? |
 |---|---|---|
-| Tài liệu Office/PDF | Hợp đồng, hóa đơn, báo cáo, hồ sơ nhân sự | Thân tài liệu, bảng, bình luận, revision, metadata, tệp đính kèm |
-| Email | Trao đổi, yêu cầu hỗ trợ, xác nhận giao dịch | Subject, body, header, chữ ký, attachment, quoted thread |
-| Chat/ticket | Mô tả lỗi, khiếu nại, trao đổi trực tuyến | Tin nhắn tự do, đoạn trích, file upload, ảnh màn hình |
-| Ảnh/scan | Chụp giấy tờ, biểu mẫu, hiện trường | Chữ trong ảnh, khuôn mặt, biển số, thông tin vị trí, EXIF |
-| Âm thanh | Gọi hỗ trợ, ghi chú giọng nói | Lời nói, tên, số tài khoản, bối cảnh và metadata |
-| Video | Cuộc họp, hướng dẫn, ghi hình hỗ trợ | Khung hình, màn hình chia sẻ, lời thoại, phụ đề |
-| Source code/log đính kèm | Tệp debug, config, incident attachment | API key, mật khẩu, token, đường dẫn nội bộ, dữ liệu khách hàng |
-| Nội dung sinh ra/dẫn xuất | Tóm tắt, kết quả OCR, transcript, embedding, chỉ mục | Thông tin được trích lại, suy ra hoặc có thể truy vết từ dữ liệu nguồn |
+| Office/PDF documents | Contracts, invoices, reports, HR files | Document body, tables, comments, revisions, metadata, attachments |
+| Email | Correspondence, support requests, transaction confirmations | Subject, body, headers, signatures, attachments, quoted threads |
+| Chat/tickets | Bug reports, complaints, live exchanges | Free-form messages, excerpts, uploaded files, screenshots |
+| Images/scans | Photos of IDs, forms, field scenes | Text inside photos, faces, license plates, location cues, EXIF |
+| Audio | Support calls, voice notes | Spoken words, names, account numbers, context, and metadata |
+| Video | Meetings, walkthroughs, support recordings | Video frames, shared screens, speech, subtitles |
+| Attached source code/logs | Debug files, configs, incident attachments | API keys, passwords, tokens, internal paths, customer data |
+| Generated/derived content | Summaries, OCR outputs, transcripts, embeddings, indexes | Information re-extracted, inferred, or traceable back to source data |
 
-Cả tài liệu lẫn phần metadata của nó đều cần xem xét. Một tệp đặt tên `report-final.pdf` có thể chứa số định danh trong nội dung, còn `report-private-customer-name.pdf` đã vô tình tiết lộ thông tin nhạy cảm ngay trong tên tệp.
+Both the document and its metadata need inspection. A file named `report-final.pdf` can hold ID numbers inside its content, while `report-private-customer-name.pdf` already leaks sensitive info right in the filename.
 
-### 1.1. Tại sao dữ liệu phi cấu trúc khó kiểm soát?
+### 1.1. Why is unstructured data hard to control?
 
-Có năm đặc điểm quan trọng:
+There are five critical traits:
 
-1. **Ngữ nghĩa phụ thuộc ngữ cảnh.** Chuỗi số có thể là số đơn hàng, mã kiểm thử hoặc mã định danh cá nhân. Một bộ dò theo mẫu không thể quyết định hoàn toàn chỉ từ định dạng.
-2. **Nhiều nơi chứa và nhiều bản sao.** Cùng tài liệu có thể tồn tại trong email, ổ đĩa chia sẻ, chat, ticket, bản download và kho lưu trữ đám mây.
-3. **Nội dung thay đổi liên tục.** Người dùng thêm chú thích, trích dẫn, đính kèm hoặc chèn ảnh mới; nhãn cũ có thể không còn phù hợp.
-4. **Một tài liệu có nhiều mức nhạy cảm.** Tiêu đề có thể công khai, đoạn giữa chứa dữ liệu nội bộ, phụ lục chứa bí mật ở mức cao.
-5. **Nhiều định dạng và lớp ẩn.** OCR, image layer, hidden sheets, comments, transcript, thumbnail, cache và metadata có thể chứa thông tin không xuất hiện trong phần xem trước.
+1. **Context-dependent semantics.** A string of digits could be an order number, test code, or personal ID number. Pattern detectors cannot decide completely from format alone.
+2. **Multiple storage sites and copies.** The same document can exist in email, shared drives, chat, tickets, downloads, and cloud archives.
+3. **Continuously changing content.** Users add notes, quotes, attachments, or insert new images; old labels may become invalid.
+4. **One document holds multiple sensitivity tiers.** The title may be public, middle paragraphs internal, and an appendix highly restricted.
+5. **Multiple formats and hidden layers.** OCR, image layers, hidden sheets, comments, transcripts, thumbnails, caches, and metadata can carry info absent from visual previews.
 
-Vì vậy, gắn nhãn phi cấu trúc phải kết hợp **phát hiện nội dung + hiểu bối cảnh + chính sách + khả năng truy vết**.
+Therefore, unstructured labeling must combine **content detection + context understanding + policy + traceability**.
 
-## 2. “Label” là gì và khác “tag” thế nào?
+## 2. What is a "label" and how does it differ from a "tag"?
 
-**Label** là nhãn được gắn với dữ liệu hoặc một phần của dữ liệu để mô tả thuộc tính quản trị có ý nghĩa cho việc ra quyết định: mức phân loại, loại thông tin, mục đích được phép, điều kiện chia sẻ hoặc trạng thái lưu giữ.
+A **label** is attached to data or a slice of data to describe governance attributes meaningful for decision-making: classification level, information type, permitted purpose, sharing conditions, or retention state.
 
-Một nhãn bảo mật có thể là `CONFIDENTIAL`; nhãn loại dữ liệu có thể là `PERSONAL_CONTACT`; nhãn mục đích có thể là `CUSTOMER_SUPPORT`. **Không nên gộp mọi ý nghĩa vào một chuỗi duy nhất.**
+A security label might be `CONFIDENTIAL`; a data category label might be `PERSONAL_CONTACT`; a purpose label might be `CUSTOMER_SUPPORT`. **Do not cram every meaning into one single string.**
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 |---|---|---|
-| **Content detection** — phát hiện | Phát hiện một đoạn có dạng email | Tạo tín hiệu: nội dung *có thể* thuộc loại nhạy cảm |
-| **Data category** — nhóm dữ liệu | `PERSONAL_CONTACT`, `FINANCIAL`, `CREDENTIAL` | Mô tả bản chất thông tin |
-| **Classification level** — mức bảo vệ | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `SECRET` | Định hướng mức kiểm soát |
-| **Processing purpose** — mục đích | `SUPPORT_TICKET_RESOLUTION` | Giới hạn dữ liệu được sử dụng để làm gì |
-| **Handling label** — yêu cầu xử lý | `NO_EXTERNAL_SHARE`, `MASK_BEFORE_EXPORT` | Tham chiếu kiểm soát bổ sung |
-| **Lifecycle label** — trạng thái vòng đời | `RETENTION_POLICY_42`, `HOLD_ACTIVE` | Liên kết chính sách giữ và xóa |
-| **Ad hoc tag** — thẻ tìm kiếm | `project-sunrise`, `invoice` | Hỗ trợ tìm kiếm, không nhất thiết có hiệu lực chính sách |
+| **Content detection** | Detects a string formatted like an email | Produces a signal: content *may* belong to a sensitive type |
+| **Data category** | `PERSONAL_CONTACT`, `FINANCIAL`, `CREDENTIAL` | Describes the nature of the information |
+| **Classification level** | `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `SECRET` | Guides protection intensity |
+| **Processing purpose** | `SUPPORT_TICKET_RESOLUTION` | Bounds what the data may be used for |
+| **Handling label** | `NO_EXTERNAL_SHARE`, `MASK_BEFORE_EXPORT` | References supplementary controls |
+| **Lifecycle label** | `RETENTION_POLICY_42`, `HOLD_ACTIVE` | Connects retention and deletion policies |
+| **Ad hoc tag** | `project-sunrise`, `invoice` | Aids search; does not necessarily carry policy force |
 
-Một tag “quan trọng” do người dùng tự đặt không đương nhiên tương đương nhãn được phê duyệt. Nhãn dùng để **cấp/giới hạn quyền** cần được quản lý nguồn gốc, phiên bản và quyền thay đổi.
+A user-defined "important" tag is not equivalent to an approved governance label. Labels used to **grant/restrict permissions** require provenance, versioning, and change-authority governance.
 
-### 2.1. Nhãn không phải là biện pháp bảo vệ
+### 2.1. A label is not a protection mechanism
 
-Ghi `classification: SECRET` vào metadata không tự mã hóa file, chặn email ra ngoài hay xóa bản sao. Nhãn chỉ có giá trị nếu các điểm thực thi như storage, API, DLP, hệ thống chia sẻ, công cụ tìm kiếm và quy trình retention **đọc nhãn từ nguồn đáng tin và áp dụng policy**.
+Writing `classification: SECRET` into metadata does not encrypt a file, block outbound email, or delete copies. Labels have value only if enforcement points—storage, APIs, DLP, sharing systems, search tools, and retention workflows—**read labels from trusted sources and enforce policies**.
 
-Ngược lại, một hệ thống mã hóa ổ đĩa tốt nhưng không có nhãn cũng khó biết tài liệu nào được xuất cho vendor hoặc khi nào phải xóa.
+Conversely, a system with strong disk encryption yet no labels struggles to know which documents may be exported to vendors or when they must be deleted.
 
-## 3. Thiết kế taxonomy nhãn nhiều chiều
+## 3. Designing a multi-dimensional label taxonomy
 
-Một thiết kế khả thi có thể tách ít nhất sáu chiều:
+A viable design can separate at least six dimensions:
 
-| Chiều | Câu hỏi cần trả lời | Giá trị minh họa |
+| Dimension | Question to answer | Illustrative values |
 |---|---|---|
-| **Mức phân loại** | Nếu lộ/sửa/mất, hậu quả tới đâu? | `INTERNAL`, `CONFIDENTIAL`, `SECRET` |
-| **Nhóm dữ liệu** | Nội dung chứa loại thông tin nào? | `PERSONAL_CONTACT`, `HEALTH_CONTEXT`, `ACCESS_SECRET` |
-| **Mục đích xử lý** | Vì sao được thu thập/sử dụng? | `SUPPORT_CASE_HANDLING` |
-| **Giới hạn chia sẻ** | Ai và kênh nào được nhận? | `INTERNAL_ONLY`, `APPROVED_VENDOR_ONLY` |
-| **Vòng đời** | Khi nào hết mục đích và xóa? | Tham chiếu retention rule và mốc bắt đầu |
-| **Nguồn và độ tin cậy** | Nhãn do ai/công cụ nào đặt, có được xác minh? | `manual_verified`, `auto_pending_review` |
+| **Classification level** | If disclosed/altered/lost, how severe is the impact? | `INTERNAL`, `CONFIDENTIAL`, `SECRET` |
+| **Data category** | What kind of information does content hold? | `PERSONAL_CONTACT`, `HEALTH_CONTEXT`, `ACCESS_SECRET` |
+| **Processing purpose** | Why was it collected/used? | `SUPPORT_CASE_HANDLING` |
+| **Sharing restriction** | Who and which channels may receive it? | `INTERNAL_ONLY`, `APPROVED_VENDOR_ONLY` |
+| **Lifecycle** | When does purpose end and deletion occur? | Reference to retention rule and start trigger |
+| **Source and confidence** | Who/which tool set the label, and is it verified? | `manual_verified`, `auto_pending_review` |
 
-Các tên và thang mức chỉ mang tính minh họa; mỗi tổ chức cần định nghĩa **taxonomy chính thức**, mức mặc định cho dữ liệu chưa biết, người duyệt, quy tắc chuyển mức và mapping sang công cụ.
+Names and scales are illustrative; each organization must define an **official taxonomy**, default levels for unknown data, approvers, escalation/downgrade rules, and tool mappings.
 
-### 3.1. Phân loại theo tác động, không chỉ từ khóa
+### 3.1. Classify by impact, not just keywords
 
-Không phải mọi văn bản có từ “mật khẩu” đều chứa credential. Ngược lại, một chuỗi không có từ khóa nào vẫn có thể là khóa truy cập. Phân loại nên dựa trên:
+Not every text containing the word "password" holds credentials. Conversely, a string with zero keywords can still be an access key. Classification should rely on:
 
-- **Loại nội dung:** tài chính, thông tin cá nhân, thông tin an ninh, bí mật thương mại.
-- **Mức hậu quả khi lộ:** ảnh hưởng tới người dùng, tổ chức, đối tác hoặc tính bảo mật của hệ thống.
-- **Quy mô và khả năng liên kết:** một địa chỉ email riêng lẻ khác với bản export hàng trăm nghìn hồ sơ; các bản ghi nhỏ có thể trở nên nhạy cảm khi ghép.
-- **Mục đích, ngữ cảnh, người nhận:** email cần cho ticket không mặc nhiên được dùng để phân tích tiếp thị.
-- **Nghĩa vụ hiện hành:** cam kết, hợp đồng và quy định liên quan được người có thẩm quyền xác định.
+- **Content type:** financial, personal info, security info, trade secrets.
+- **Disclosure impact:** effects on users, organization, partners, or system security.
+- **Scale and linkability:** a single email differs from an export of hundreds of thousands of records; small records can become sensitive when joined.
+- **Purpose, context, recipients:** an email needed for a ticket is not cleared for marketing analytics.
+- **Current obligations:** commitments, contracts, and regulations identified by authorized personnel.
 
-Nhãn `SECRET` không đồng nghĩa với “secret kỹ thuật”: tài liệu thương vụ có thể ở mức `SECRET` nhưng không chứa token; một token có thể cần chính sách đặc biệt ngay cả khi nằm trong một file vốn được ghi nhãn `INTERNAL`.
+A `SECRET` classification label does not equate to a "technical secret": an M&A document may be `SECRET` without holding any token; a token may require special policy even inside a file otherwise labeled `INTERNAL`.
 
-### 3.2. Phân biệt confidence với cấp nhạy cảm
+### 3.2. Distinguishing confidence from sensitivity level
 
-Một hệ thống phát hiện có thể trả `confidence=0.65` rằng ảnh chứa dữ liệu liên hệ; điều đó **không có nghĩa nhãn độ nhạy cảm là 65% của `CONFIDENTIAL`**. Cấp phân loại là quyết định chính sách; confidence phản ánh độ tin cậy của phép nhận diện.
+A detection system may return `confidence=0.65` that an image holds contact info; that **does not mean the sensitivity label is 65% of `CONFIDENTIAL`**. Classification tiers are policy decisions; confidence reflects detection certainty.
 
-Nên lưu riêng:
+Store separately:
 
-- `proposed_label` — mức/loại do công cụ đề xuất.
-- `confidence` — độ tin cậy của tín hiệu theo thang đã xác định.
-- `review_state` — cần kiểm chứng hay đã được chấp thuận.
-- `final_label` — nhãn có hiệu lực do quy trình có thẩm quyền xác nhận.
+- `proposed_label` — level/type suggested by tooling.
+- `confidence` — signal certainty on a defined scale.
+- `review_state` — needs verification or approved.
+- `final_label` — effective label confirmed by an authorized workflow.
 
-Nếu chưa có đủ bằng chứng, cần đánh dấu `UNKNOWN` hoặc `PENDING_REVIEW` và áp dụng mặc định bảo thủ cho dữ liệu có nguy cơ cao. **Không mặc định tài liệu không quét được là `PUBLIC`.**
+Without sufficient evidence, mark `UNKNOWN` or `PENDING_REVIEW` and apply conservative defaults for high-risk data. **Never default unscannable documents to `PUBLIC`.**
 
-## 4. Chọn phạm vi gắn nhãn: tệp, vùng hay nội dung dẫn xuất?
+## 4. Choosing labeling granularity: file, region, or derived content?
 
-Không phải công cụ nào cũng hỗ trợ nhãn ở cùng độ chi tiết.
+Not all tools support labels at identical granularity.
 
-| Đơn vị gắn nhãn | Ví dụ | Ưu điểm | Giới hạn |
+| Labeling unit | Example | Pros | Limitations |
 |---|---|---|---|
-| **Toàn asset/file** | `contract-123.pdf` là `CONFIDENTIAL` | Dễ thực thi tại kho file | Có thể hạn chế quá mức các phần không nhạy cảm |
-| **Trang/slide/section** | Trang 7 của PDF có hồ sơ cá nhân | Cho phép chia sẻ phần đã lọc | Khó bảo toàn khi sắp xếp/sao chép trang |
-| **Đoạn văn / text span** | Ký tự 120–143 là email | Hỗ trợ masking chính xác | Offset thay đổi khi OCR hoặc chỉnh sửa |
-| **Vùng ảnh / khung hình** | Hình chữ nhật chứa số định danh | Có thể che đúng vùng | Độ chính xác OCR/detection thay đổi |
-| **Khoảng thời gian âm thanh/video** | 01:20–01:38 là đoạn đọc số liên hệ | Hỗ trợ cắt/che tiếng | Từ và mốc thời gian có thể lệch |
-| **Fragment/chunk trong index** | Đoạn tài liệu được đưa vào search/RAG | Kiểm soát truy xuất theo phần | Dễ mất liên kết nguồn hoặc lan nội dung nhạy cảm sang chunk khác |
+| **Whole asset/file** | `contract-123.pdf` is `CONFIDENTIAL` | Easy to enforce in file stores | May over-restrict non-sensitive sections |
+| **Page/slide/section** | Page 7 of PDF holds personal record | Permits sharing filtered portions | Hard to preserve when reordering/copying pages |
+| **Paragraph / text span** | Characters 120–143 are an email | Supports precise masking | Offsets shift during OCR or edits |
+| **Image region / frame** | Rectangle holding ID number | Enables targeted redaction | OCR/detection accuracy varies |
+| **Audio/video timestamp range** | 01:20–01:38 reads contact number | Aids cutting/muting | Words and timestamps can drift |
+| **Index fragment/chunk** | Document slice fed to search/RAG | Controls retrieval per slice | Easy to lose source linkage or bleed sensitive context across chunks |
 
-Nếu một tệp chứa đoạn `SECRET` mà hệ thống **không có khả năng tách và thực thi chính sách theo phần**, tài sản thường cần được bảo vệ theo mức phù hợp với nội dung nhạy cảm nhất. Khi tạo **bản phái sinh đã loại bỏ nội dung nhạy cảm và được kiểm chứng**, có thể đánh giá cấp mới cho bản phái sinh đó.
+If a file contains a `SECRET` passage and the system **cannot isolate and enforce policies per section**, the asset typically needs protection aligned with the most sensitive content. Once a **verified derived copy with sensitive content removed** is produced, a new label can be evaluated for that derivative.
 
-Không được hạ nhãn tệp gốc chỉ vì giao diện xem trước đã che vài ký tự.
+Never downgrade the source file merely because a preview UI masked a few characters.
 
-### 4.1. Label inheritance và sticky labels
+### 4.1. Label inheritance and sticky labels
 
-Khi thực hiện copy, export, convert, OCR, transcribe hoặc transform, đầu ra nên ghi được **nguồn, phần dữ liệu được sử dụng, nhãn hiện hành và chính sách cần kế thừa**. Ví dụ:
+When copying, exporting, converting, OCR'ing, transcribing, or transforming, outputs should record **the source, data slices used, active label, and inherited policies**. Examples:
 
-- PDF → ảnh trang: nội dung ảnh có thể mang cùng độ nhạy cảm với trang PDF nguồn.
-- Ảnh → OCR text: văn bản OCR có thể chứa dữ liệu nhạy cảm trước đó chỉ nằm trong pixel.
-- Âm thanh → transcript: transcript cần được phân loại, không mặc định `PUBLIC`.
-- Ticket → tóm tắt: nếu tóm tắt chứa email hay tình huống nhạy cảm, vẫn phải giữ bảo vệ tương ứng.
-- File → embedding/vector: vector không mặc nhiên vô danh hay không thể suy ra nội dung, cần đánh giá điều kiện truy xuất và liên kết.
+- PDF → page images: image content can carry the same sensitivity as the source PDF page.
+- Image → OCR text: OCR text can hold sensitive data previously locked in pixels.
+- Audio → transcript: transcripts require classification, never defaulting to `PUBLIC`.
+- Ticket → summary: if a summary retains emails or sensitive situations, protection must remain commensurate.
+- File → embeddings/vectors: vectors are not automatically anonymous or non-invertible; retrieval terms and linkability must be assessed.
 
-**Sticky label** là cách nói về việc nhãn hoặc nghĩa vụ đi theo dữ liệu khi nó được chuyển hoặc biến đổi. Việc lan truyền phải được thực thi, kiểm thử và có trường hợp ngoại lệ rõ ràng; không thể chỉ giả định mọi hệ thống đều hiểu nhãn.
+**Sticky label** refers to labels or obligations traveling with data across transfers and transformations. Propagation must be enforced, tested, and given explicit exceptions; never assume every downstream system understands labels automatically.
 
-## 5. Quy trình gắn nhãn dữ liệu phi cấu trúc
+## 5. Unstructured data labeling workflow
 
 ```mermaid
 flowchart TD
-    A["Nguồn: email, file, chat, ảnh, audio, video"] --> B["Đăng ký asset, owner, nguồn và mục đích"]
-    B --> C["Phát hiện định dạng và nội dung có kiểm soát"]
-    C --> D["Trích xuất an toàn: text, OCR, transcript, metadata"]
-    D --> E["Phát hiện nhóm dữ liệu và dấu hiệu nhạy cảm"]
-    E --> F["Đề xuất label + confidence + provenance"]
-    F --> G{"Cần xác minh thủ công?"}
-    G -- "Có" --> H["Reviewer kiểm tra trong môi trường bảo vệ"]
-    G -- "Không" --> I["Áp dụng policy đã được phép tự quyết"]
-    H --> J["Phê duyệt / sửa / nâng mức / cách ly"]
-    I --> K["Ghi nhãn có phiên bản và liên kết nguồn"]
+    A["Sources: email, files, chat, images, audio, video"] --> B["Register asset, owner, origin, and purpose"]
+    B --> C["Controlled format and content detection"]
+    C --> D["Safe extraction: text, OCR, transcripts, metadata"]
+    D --> E["Detect data categories and sensitive signals"]
+    E --> F["Propose label + confidence + provenance"]
+    F --> G{"Manual verification needed?"}
+    G -- "Yes" --> H["Reviewer checks in protected environment"]
+    G -- "No" --> I["Apply auto-decidable policy"]
+    H --> J["Approve / edit / escalate / quarantine"]
+    I --> K["Record versioned label and source linkage"]
     J --> K
-    K --> L["Thực thi access, DLP, masking, retention"]
-    L --> M["Theo dõi bản sao và đánh giá lại khi thay đổi"]
+    K --> L["Enforce access, DLP, masking, retention"]
+    L --> M["Track copies and re-evaluate on changes"]
 ```
 
-Quy trình trong sơ đồ chỉ là khung. Nếu tổ chức cấm chuyển một loại tài liệu ra khỏi môi trường tin cậy, **không được tải tài liệu lên công cụ AI/OCR bên ngoài chỉ để gắn nhãn**. Bước trích xuất và phát hiện phải chạy trong vùng phù hợp, với mục đích và điều kiện xử lý đã được duyệt.
+The workflow in the diagram is a framework. If the organization forbids moving a document type outside a trusted environment, **do not upload documents to external AI/OCR tools just to assign labels**. Extraction and detection must run inside an appropriate zone under approved purpose and processing terms.
 
-### Bước 1: Kiểm kê nguồn dữ liệu phi cấu trúc
+### Step 1: Inventory unstructured data sources
 
-Bắt đầu từ các kho và kênh thực tế: object storage, file server, shared drive, email, ticket, chat, nền tảng quản lý tài liệu, CRM attachments, kho multimedia và tệp xuất từ ứng dụng.
+Start from actual stores and channels: object storage, file servers, shared drives, emails, tickets, chats, document management platforms, CRM attachments, multimedia stores, and app exports.
 
-Mỗi nguồn cần có `source_id`, owner, kênh thu thập, mục đích, nhóm người nhận và chính sách lưu. Một bản sao tải xuống máy nhân viên hoặc bản gửi qua email có thể nằm ngoài hệ thống nguồn; data map phải thể hiện các đường chia sẻ quan trọng.
+Each source requires `source_id`, owner, collection channel, purpose, recipient groups, and retention policy. Copies downloaded to employee workstations or emailed can sit outside the source system; the data map must represent key sharing paths.
 
-### Bước 2: Nhận diện định dạng và các lớp nội dung
+### Step 2: Identify format and content layers
 
-Kiểm tra MIME/loại file thực tế, container, phiên bản và khả năng có đối tượng nhúng. Ví dụ:
+Check true MIME/file type, containers, versions, and potential embedded objects. For example:
 
-- PDF có thể là PDF text-based, ảnh scan hoặc hỗn hợp.
-- DOCX/XLSX/PPTX có thể chứa phần chú thích, nội dung ẩn, revision, bảng, media nhúng.
-- ZIP có thể chứa tệp con ở nhiều cấp, cần giới hạn độ sâu, kích thước và an toàn giải nén.
-- Email có quoted history và attachment tách biệt.
-- Ảnh có EXIF và chữ có thể chỉ đọc được nhờ OCR.
-- Video có phụ đề, âm thanh và nhiều khung hình thay đổi theo thời gian.
+- PDFs may be text-based, scanned images, or hybrid.
+- DOCX/XLSX/PPTX may hold notes, hidden content, revisions, tables, and embedded media.
+- ZIPs may hold nested child files; cap nesting depth, size, and safe decompression.
+- Emails have quoted history and separate attachments.
+- Images have EXIF and text readable only via OCR.
+- Videos have subtitles, audio tracks, and time-varying frames.
 
-**Không tin hoàn toàn vào phần mở rộng file** do người dùng gửi. Pipeline trích xuất cần giới hạn tài nguyên, kiểm soát file nguy hiểm, file mã hóa/không đọc được và có cơ chế cách ly thay vì bỏ qua.
+**Never fully trust user-supplied file extensions.** Extraction pipelines need resource limits, controls for dangerous or encrypted/unreadable files, and quarantine mechanisms rather than silent skipping.
 
-### Bước 3: Phát hiện thông tin cần gắn nhãn
+### Step 3: Detect information requiring labels
 
-Có thể phối hợp:
+You can combine:
 
-- **Rule-based:** nhận dạng pattern, tên field, dấu hiệu định dạng của số/tokens, nội dung có cấu trúc trong văn bản.
-- **Dictionary/keyword:** thuật ngữ nội bộ, danh sách dự án hoặc nhãn tài liệu có kiểm soát.
-- **Entity detection/ML:** phát hiện tên người, địa chỉ, thông tin tài chính, nội dung nhạy cảm theo ngữ cảnh.
-- **OCR/ASR:** trích xuất chữ từ ảnh và lời nói từ âm thanh để tạo thêm tín hiệu.
-- **Nguồn metadata tin cậy:** owner, thư mục nghiệp vụ, nhãn do người soạn đặt, hợp đồng chia sẻ, data map.
-- **Manual review:** trường hợp độ tin cậy thấp, ảnh hưởng cao hoặc xuất dữ liệu ra khỏi miền tin cậy.
+- **Rule-based:** pattern matching, field names, formatting cues for IDs/tokens, structured blocks inside text.
+- **Dictionary/keyword:** internal terminology, project lists, or controlled document tags.
+- **Entity detection/ML:** detecting person names, addresses, financial details, contextually sensitive content.
+- **OCR/ASR:** extracting text from images and speech from audio to generate further signals.
+- **Trusted metadata sources:** owners, business folders, author-set labels, sharing agreements, data maps.
+- **Manual review:** low-confidence cases, high-impact cases, or data leaving trust boundaries.
 
-Các tín hiệu phát hiện **có thể sai**. Mã sản phẩm có thể giống số định danh; ảnh mờ có thể bỏ sót số tài khoản; từ ngữ viết tắt, nhiều ngôn ngữ và nội dung viết tay làm giảm chất lượng phát hiện. Một mô hình cho ra kết luận “không có dữ liệu nhạy cảm” cũng không phải chứng minh chắc chắn.
+Detection signals **can err**. Product codes can mimic ID numbers; blurry images can miss account numbers; abbreviations, multiple languages, and handwriting degrade detection quality. A model concluding "no sensitive data" is not definitive proof either.
 
-### Bước 4: Đưa ra nhãn chính thức và ghi bằng chứng
+### Step 4: Finalize official labels and record evidence
 
-Tài liệu phải có nhãn ở mức phù hợp, trạng thái review, lý do và nguồn. Có thể lưu một phần bằng chứng như `detection_type=CONTACT_EMAIL`, `page=2`, `span_ref=...`, **không nhất thiết lưu lại giá trị email thật** trong catalog hoặc audit.
+Documents must carry an appropriate label, review state, rationale, and source. Store partial evidence like `detection_type=CONTACT_EMAIL`, `page=2`, `span_ref=...`; **there is no need to copy raw real emails** into catalogs or audits.
 
-Khi có xung đột giữa nhãn thủ công và nhãn tự động, cần quy tắc rõ: báo reviewer, kiểm tra tác động, giữ mức bảo vệ cao hơn tạm thời nếu cần. Không mặc định “nhãn cuối cùng được ghi là đúng” hay cho phép bất kỳ người dùng nào tự hạ cấp.
+When manual and automated labels conflict, establish clear rules: notify reviewers, assess impact, temporarily keep the higher protection level if needed. Never default to "last write wins" or let arbitrary users self-downgrade.
 
-### Bước 5: Tích hợp với điểm thực thi
+### Step 5: Integrate with enforcement points
 
-Nhãn cần được các hệ thống thực thi sử dụng:
+Labels must drive enforcement systems:
 
-- Tự động hoặc có điều kiện **hạn chế truy cập**, hiển thị và tải về.
-- **DLP** kiểm tra gửi email, chia sẻ link, upload sang bên ngoài hoặc export.
-- **Masking/redaction** trước khi tạo bản chia sẻ ít nhạy cảm.
-- **Purpose limitation** giới hạn người nhận và tác vụ.
-- **Retention/deletion** áp dụng theo loại asset, mục đích và nghĩa vụ.
-- **Audit** ghi hành động, người dùng, quyết định và phiên bản policy mà không sao chép nội dung nhạy cảm.
+- Automated or conditional **access restrictions**, display, and downloads.
+- **DLP** checking outbound emails, sharing links, external uploads, or exports.
+- **Masking/redaction** before building lower-sensitivity shareable copies.
+- **Purpose limitation** restricting recipients and tasks.
+- **Retention/deletion** applied per asset type, purpose, and obligations.
+- **Audit** recording actions, actors, decisions, and policy versions without duplicating sensitive content.
 
-## 6. Ví dụ thiết kế metadata cho một tệp phi cấu trúc
+## 6. Example metadata design for an unstructured file
 
-Tình huống: một ticket hỗ trợ chứa PDF có thông tin liên hệ và ảnh chụp màn hình. File cần cho mục đích giải quyết ticket nhưng không cần chuyển nguyên bản cho đội phân tích.
+Scenario: a support ticket holds a PDF containing contact details and a screenshot. The file is needed to resolve the ticket, yet the raw copy should not go to the analytics team.
 
-Ví dụ schema YAML minh họa; các ID, tên và giá trị đều là giả định:
+Illustrative YAML schema example; all IDs, names, and values are synthetic:
 
 ```yaml
 asset_id: support/ticket-5821/attachment-2
@@ -236,8 +236,8 @@ classification:
     - PERSONAL_CONTACT
     - SUPPORT_CASE_DETAIL
   basis:
-    - "Nội dung chứa thông tin liên hệ của người gửi"
-    - "Ảnh đính kèm liên quan yêu cầu hỗ trợ"
+    - "Content contains submitter contact details"
+    - "Attached image relates to support request"
 
 detected_regions:
   - region_id: pdf-page-1-text-span-7
@@ -272,63 +272,63 @@ review:
   recheck_on_content_change: true
 ```
 
-Metadata không nên lưu **nguyên nội dung nhạy cảm** hoặc bản base64 của attachment. `region_id` trỏ đến vùng trong một phiên bản tệp; khi tệp bị chỉnh sửa hoặc OCR được chạy lại, offset và vị trí có thể thay đổi nên phải gắn với `content_version` hoặc digest được quản lý theo chính sách.
+Metadata should not store **raw sensitive content** or base64 copies of attachments. `region_id` points to a region within one file version; when files are edited or OCR re-runs, offsets and coordinates shift, so tie them to a `content_version` or policy-managed digest.
 
-### 6.1. Dùng label ở nhiều mức không có nghĩa cho phép chia sẻ một phần tự do
+### 6.1. Multi-level labels do not allow arbitrary partial sharing
 
-Nếu phần lớn tài liệu là `INTERNAL` nhưng một trang có dữ liệu `CONFIDENTIAL`, có thể tạo **bản sao đã được redaction có kiểm chứng** rồi đánh giá lại mức bảo vệ của bản đó. Tuy nhiên, người dùng không nên chỉ xóa một đoạn hiển thị trong trình xem PDF mà bỏ sót layer, text extraction, thumbnail, lịch sử phiên bản hoặc file nguồn.
+If most of a document is `INTERNAL` while one page holds `CONFIDENTIAL` data, you can build a **verified redacted copy** and reassess that copy's protection level. However, users must never simply hide a visual slice in a PDF viewer while leaving layers, text extraction, thumbnails, version history, or source files exposed.
 
-Hành động redaction cần **loại thông tin khỏi kết quả chia sẻ**, không chỉ vẽ một hình chữ nhật đen phía trên nội dung có thể trích xuất.
+Redaction must **remove information from the shared output**, not merely draw a black rectangle over extractable text.
 
-## 7. Gắn nhãn thủ công và tự động: chọn chiến lược kết hợp
+## 7. Manual and automated labeling: choosing a hybrid strategy
 
-| Chiến lược | Phù hợp khi | Ưu điểm | Điểm cần kiểm soát |
+| Strategy | Best suited when | Pros | Control points needed |
 |---|---|---|---|
-| **Manual labeling** | Tài liệu ít, giá trị cao hoặc đòi hỏi hiểu bối cảnh sâu | Có thể lý giải theo nghiệp vụ | Chậm, không nhất quán, phụ thuộc người phân loại |
-| **Rule-based auto-labeling** | Loại thông tin có dấu hiệu rõ, quy tắc ổn định | Dễ kiểm thử và giám sát | False positive/negative, dễ bỏ sót biến thể |
-| **ML-assisted labeling** | Nội dung phong phú, nhiều ngôn ngữ/định dạng | Hỗ trợ phát hiện tín hiệu phức tạp | Chất lượng phụ thuộc dữ liệu, drift, khó giải thích |
-| **Metadata inheritance** | Bản sao hoặc dẫn xuất có provenance đáng tin | Giữ liên kết và giảm thao tác | Có thể gắn nhãn sai nếu nguồn đã thay đổi |
-| **Hybrid + human review** | Quy mô lớn nhưng vẫn có trường hợp nhạy cảm | Kết hợp tốc độ và kiểm soát | Cần ngưỡng review, owner, SLA và audit |
+| **Manual labeling** | Low volume, high value, or deep context required | Business-explainable | Slow, inconsistent, labeler-dependent |
+| **Rule-based auto-labeling** | Info has clear cues and stable rules | Easy to test and monitor | False positives/negatives; misses variants |
+| **ML-assisted labeling** | Rich content, multiple languages/formats | Spots complex contextual signals | Data-dependent quality, drift, hard to explain |
+| **Metadata inheritance** | Copies or derivatives with trusted provenance | Preserves linkage and reduces effort | Can mislabel if source changed |
+| **Hybrid + human review** | Large scale alongside sensitive edge cases | Balances speed and control | Needs review thresholds, owners, SLAs, audits |
 
-Một chiến lược an toàn có thể chia trường hợp như sau:
+A safe strategy can triage cases as follows:
 
-- **Dấu hiệu bí mật nghiêm trọng:** cách ly/hạn chế truy cập ngay, yêu cầu kiểm tra; nếu là credential đã lộ cần quy trình ứng phó và đánh giá thu hồi.
-- **Độ tin cậy cao, chính sách rõ và rủi ro thấp:** tự động áp nhãn theo policy đã được phê duyệt, có cơ chế hậu kiểm.
-- **Độ tin cậy thấp hoặc ảnh hưởng cao:** `PENDING_REVIEW`, giữ bảo vệ thận trọng cho đến khi người có thẩm quyền quyết định.
-- **Không đọc được hoặc trích xuất thất bại:** ghi `UNSCANNED`, hạn chế chia sẻ và tạo nhiệm vụ xử lý, không tự động xem là không nhạy cảm.
+- **Severe secret cues:** quarantine/restrict access immediately and trigger verification; if exposed credentials, invoke incident response and evaluate revocation.
+- **High confidence, clear policy, low risk:** auto-apply labels per approved policy with post-hoc sampling audits.
+- **Low confidence or high impact:** `PENDING_REVIEW`, holding conservative protection until authorized humans decide.
+- **Unreadable or extraction failure:** record `UNSCANNED`, restrict sharing, create a handling task, never auto-treat as non-sensitive.
 
-### 7.1. Precision, recall và chi phí sai nhãn
+### 7.1. Precision, recall, and mislabeling costs
 
-- **False negative (bỏ sót):** nội dung chứa bí mật nhưng được gắn nhãn thấp; có thể gây lộ khi chia sẻ.
-- **False positive (báo nhầm):** tài liệu không nhạy cảm nhưng được gắn nhãn cao; gây cản trở hợp tác và tăng chi phí xử lý.
-- **Precision:** trong các phần được dự đoán nhạy cảm, tỷ lệ dự đoán đúng.
-- **Recall:** trong các phần thực sự nhạy cảm, tỷ lệ hệ thống phát hiện được.
+- **False negative (miss):** content holds secrets yet gets a low label; risks exposure on sharing.
+- **False positive (false alarm):** non-sensitive doc gets a high label; impedes collaboration and raises review cost.
+- **Precision:** among parts predicted sensitive, the proportion genuinely sensitive.
+- **Recall:** among genuinely sensitive parts, the proportion detected by the system.
 
-Nếu dùng hệ thống ML để hỗ trợ gắn nhãn, cần đánh giá tập mẫu theo loại file, ngôn ngữ, chất lượng scan, nguồn, mức nhạy cảm và phiên bản mô hình. **Không chỉ dùng một con số accuracy chung**. Một tài liệu hiếm chứa secret thật có thể rất quan trọng dù chiếm tỷ lệ nhỏ.
+When using ML to assist labeling, evaluate sample sets stratified by file type, language, scan quality, source, sensitivity level, and model version. **Never rely on one aggregate accuracy metric.** Rare documents holding live secrets matter disproportionately despite small volume.
 
-### 7.2. Human review phải bảo vệ người và dữ liệu
+### 7.2. Human review must protect both people and data
 
-Reviewer được giao kiểm tra tài liệu nhạy cảm cần được **cấp quyền theo nhiệm vụ**, có hướng dẫn tránh lưu nội dung vào công cụ không được phép và giới hạn thông tin nhìn thấy ở mức cần thiết. Nếu công cụ hỗ trợ xem vùng trích, nên giảm hiển thị toàn bộ hồ sơ.
+Reviewers assigned to inspect sensitive documents need **task-scoped permissions**, guidance forbidding copying content into unauthorized tools, and minimal visible context. If tooling displays snippets, avoid exposing entire records unnecessarily.
 
-Quyết định của reviewer phải có ID, phiên bản, lý do và dấu vết thay đổi; không tự sao chép tài liệu vào ticket hoặc chat nội bộ chỉ để hỏi cách gắn nhãn.
+Reviewer decisions need IDs, versions, rationales, and change trails; never copy documents into tickets or internal chats simply to ask how to label them.
 
-## 8. Cấp quyền chia sẻ và DLP dựa trên nhãn
+## 8. Label-driven sharing authorization and DLP
 
-Một label hữu ích khi nó ảnh hưởng trực tiếp đến hành động được phép.
+A label is useful when it directly governs permitted actions.
 
-Ví dụ ma trận policy **minh họa**:
+Illustrative policy matrix (**example**):
 
-| Nhãn | Xem nội bộ | Chia sẻ đối tác | Xuất ra thiết bị | Đưa vào pipeline AI/analytics |
+| Label | Internal viewing | Partner sharing | Device export | AI/analytics pipelines |
 |---|---|---|---|---|
-| `PUBLIC` | Có, theo quyền hệ thống | Nếu đã được phép công bố | Theo policy | Theo mục đích và điều kiện áp dụng |
-| `INTERNAL` | Theo vai trò | Cần kiểm soát người nhận | Kiểm soát theo nhóm | Chỉ nội dung cần thiết |
-| `CONFIDENTIAL` | Need-to-know | Phê duyệt/điều kiện cụ thể | Hạn chế và ghi audit | Tối thiểu hóa, redaction, review bên nhận |
-| `SECRET` | Quyền rất hạn chế | Mặc định chặn nếu chưa có ngoại lệ có thẩm quyền | Kiểm soát chặt | Không đưa ra ngoài vùng được phê duyệt nếu chưa thẩm định |
-| `UNKNOWN/UNSCANNED` | Cách ly hoặc hạn chế phù hợp | Không mặc định cho phép | Theo cơ chế an toàn | Chờ xác minh trước khi xử lý nhạy cảm |
+| `PUBLIC` | Yes, per system rights | If cleared for publication | Per policy | Per purpose and applicable terms |
+| `INTERNAL` | By role | Requires recipient controls | Group-controlled | Needed content only |
+| `CONFIDENTIAL` | Need-to-know | Specific approval/conditions | Restricted and audited | Minimization, redaction, recipient review |
+| `SECRET` | Very restricted | Blocked by default without authorized exception | Strict controls | Keep inside approved zones unless vetted |
+| `UNKNOWN/UNSCANNED` | Appropriate quarantine or restriction | Disallowed by default | Per safe mechanisms | Verify before sensitive processing |
 
-Nhãn không tự chứng minh việc xử lý là hợp pháp; cần thêm xác nhận **mục đích, điều kiện xử lý, quyền, người nhận và phạm vi dữ liệu**. Bảng minh họa không tạo quyền chia sẻ mặc định cho bất kỳ dữ liệu nào.
+Labels alone do not prove processing is lawful; still confirm **purpose, processing conditions, permissions, recipients, and data scope**. The illustrative table grants no default sharing permission for any data.
 
-### 8.1. Pseudocode kiểm soát tải xuống
+### 8.1. Download authorization pseudocode
 
 ```text
 authorizeDocumentShare(actor, assetId, purposeId, recipient):
@@ -366,258 +366,258 @@ authorizeDocumentShare(actor, assetId, purposeId, recipient):
     deliverUnderApprovedControls(output, recipient)
 ```
 
-Đây là pseudocode để minh họa luồng bảo vệ, không phải thành phần có thể triển khai ngay. Trong production còn cần kiểm soát quyền theo từng bản ghi, khả năng đổi file sau khi phê duyệt (*time-of-check/time-of-use*), tính nhất quán phiên bản, bảo vệ file tạm và lỗi khi chia sẻ đã gửi một phần.
+This pseudocode illustrates a protection flow, not a deployable component. Production systems also require record-level permission checks, defense against file changes between approval and delivery (*time-of-check/time-of-use*), version consistency, temp-file protection, and partial-delivery failure handling.
 
-**Nguyên tắc:** `classification` và `purpose_id` phải đến từ metadata đáng tin; client không được tự hạ `CONFIDENTIAL` thành `PUBLIC` hoặc gắn purpose giả để vượt policy.
+**Principle:** `classification` and `purpose_id` must originate from trusted metadata; clients must never self-downgrade `CONFIDENTIAL` to `PUBLIC` or supply fake purposes to bypass policy.
 
-## 9. OCR, transcript và những định dạng khó
+## 9. OCR, transcripts, and difficult formats
 
-### 9.1. Tài liệu scan và ảnh
+### 9.1. Scans and images
 
-Nội dung chữ trong ảnh có thể không xuất hiện khi tìm text thông thường. OCR giúp trích xuất tín hiệu nhưng có lỗi vì độ phân giải thấp, xoay trang, ngôn ngữ, chữ viết tay hoặc bố cục phức tạp.
+Text inside images does not appear in standard text searches. OCR extracts signals yet suffers errors from low resolution, skew, language, handwriting, or complex layouts.
 
-Nếu OCR không nhận ra số định danh, điều đó không chứng minh trang scan không chứa số định danh. Với tài liệu rủi ro cao, cần kết hợp rà soát ảnh gốc, chất lượng OCR, vùng được phát hiện và quy tắc xử lý tài liệu không đọc được.
+If OCR detects no ID number, that does not prove the scanned page contains none. High-risk documents require combining raw image review, OCR quality metrics, detected regions, and unreadable-document rules.
 
-### 9.2. Audio và video
+### 9.2. Audio and video
 
-Bản ghi cuộc gọi có thể chứa thông tin liên hệ ở lời nói, còn khung hình video hiển thị màn hình có thể chứa token hoặc hồ sơ nhạy cảm. Transcript và phụ đề **không bao phủ toàn bộ** nội dung hình ảnh; ngược lại, quét khung hình không đọc được thông tin trong âm thanh.
+Call recordings may contain spoken contact info, while video frames showing screens may hold tokens or sensitive records. Transcripts and subtitles **do not cover all** visual content; conversely, scanning video frames misses spoken audio.
 
-Có thể cần:
+Considerations may include:
 
-- Tách/nhận diện đoạn tiếng nói.
-- Nhận diện chữ hiển thị trên khung hình phù hợp.
-- Liên kết nhãn với **mốc thời gian**.
-- Đánh giá metadata về nguồn, người tham gia và mục đích.
-- Hạn chế bản export hoặc bản cắt chứa đoạn nhạy cảm.
+- Segmenting/detecting spoken segments.
+- Recognizing on-screen text in frames where appropriate.
+- Tying labels to **timestamps**.
+- Evaluating source, participant, and purpose metadata.
+- Restricting exports or clips containing sensitive segments.
 
-Không nên thu thêm dữ liệu giọng nói hoặc đặc tính sinh trắc học chỉ để gắn nhãn nếu không có mục đích và điều kiện được phê duyệt.
+Do not collect extra voice prints or biometric traits merely for labeling without an approved purpose and processing conditions.
 
-### 9.3. Bản lưu nhiều phiên bản, nội dung ẩn và tệp nén
+### 9.3. Multi-version files, hidden content, and archives
 
-Tài liệu gốc có thể có revision, comments, embedded object và phiên bản trước đó. Một bản “đã sửa” không làm nội dung cũ biến mất khỏi version history hoặc bản sao khác. File nén có thể chứa nhiều file con và nội dung được bảo vệ bằng mật khẩu.
+Original documents may carry revisions, comments, embedded objects, and prior versions. An "edited" copy does not remove old content from version history or other copies. Archives may contain nested files and password-protected contents.
 
-Pipeline cần trạng thái rõ:
+Pipelines need explicit statuses:
 
-- `SCANNED` — đã kiểm tra thành công phạm vi công bố.
-- `PARTIALLY_SCANNED` — chỉ quét được một số thành phần/lớp.
-- `UNSCANNED` — không thể kiểm tra do mã hóa, lỗi định dạng hoặc giới hạn tài nguyên.
-- `REVIEW_REQUIRED` — cần xử lý thủ công hoặc quy trình riêng.
+- `SCANNED` — declared scope inspected successfully.
+- `PARTIALLY_SCANNED` — only some components/layers were scanned.
+- `UNSCANNED` — could not inspect due to encryption, format errors, or resource limits.
+- `REVIEW_REQUIRED` — needs manual handling or dedicated workflow.
 
-Không tự bỏ qua file vì quét thất bại. Đặc biệt, không giải nén vô hạn hoặc thực thi macro/embedded script trong hệ thống gắn nhãn.
+Never silently skip files when scans fail. Crucially, never unpack infinitely or execute macros/embedded scripts inside labeling systems.
 
-## 10. AI, RAG, search index và embedding
+## 10. AI, RAG, search indexes, and embeddings
 
-Các hệ thống tìm kiếm ngữ nghĩa và AI thường biến tài liệu thành nhiều **derived assets**: text OCR, chunks, embeddings, index entries, cache, prompt context và câu trả lời. Đây là nơi nhãn dễ mất nếu pipeline chỉ gắn nhãn ở file đầu vào.
+Semantic search and AI systems turn documents into numerous **derived assets**: OCR text, chunks, embeddings, index entries, caches, prompt contexts, and answers. This is where labels easily get lost if pipelines label only input files.
 
-Một luồng minh họa:
+Illustrative flow:
 
 ```mermaid
 flowchart LR
-    A["Tài liệu nguồn có label"] --> B["Extractor/OCR"]
-    B --> C["Chunks có source_id + label"]
+    A["Source document with label"] --> B["Extractor/OCR"]
+    B --> C["Chunks with source_id + label"]
     C --> D["Embedding/vector index"]
     C --> E["Keyword search index"]
-    D --> F["Retrieval theo quyền và mục đích"]
+    D --> F["Permission & purpose-filtered retrieval"]
     E --> F
-    F --> G["Tập ngữ cảnh tối thiểu"]
-    G --> H["Mô hình / ứng dụng trả lời"]
-    H --> I["Output có kiểm soát"]
-    A -. "Retention/xóa" .-> J["Deletion lineage"]
-    C -. "Theo dõi dẫn xuất" .-> J
-    D -. "Xóa vector/index" .-> J
-    E -. "Xóa index entry" .-> J
+    F --> G["Minimal context set"]
+    G --> H["Model / answering app"]
+    H --> I["Controlled output"]
+    A -. "Retention/deletion" .-> J["Deletion lineage"]
+    C -. "Track derivatives" .-> J
+    D -. "Delete vectors/index" .-> J
+    E -. "Delete index entry" .-> J
 ```
 
-Những vấn đề phải xem xét:
+Key considerations:
 
-1. **Trước ingest:** dữ liệu có được phép đưa vào hệ thống AI hoặc nhà cung cấp đó không? Đã xét mục đích, bên nhận, phạm vi, khả năng lưu giữ và điều kiện xử lý chưa?
-2. **Chunking:** metadata nhãn, source ID và quyền phải gắn với từng chunk hoặc được giải quyết bằng truy vấn truy xuất nguồn đáng tin. Một chunk không được mặc định công khai vì văn bản đã tách khỏi file.
-3. **Embeddings:** vector là dữ liệu dẫn xuất; không khẳng định vô danh hoặc không thể suy luận nếu chưa có đánh giá. Index cần phân quyền và retention.
-4. **Retrieval:** lọc quyền **trước khi** đưa nội dung vào ngữ cảnh trả lời; không chỉ dựa vào prompt “đừng tiết lộ”.
-5. **Output:** câu trả lời/tóm tắt có thể lặp lại dữ liệu nhạy cảm từ nguồn. Cần giới hạn trường, che nội dung, kiểm tra người nhận và lưu vết ở mức phù hợp.
-6. **Xóa và cập nhật:** khi một tài liệu hết hạn, bị thu hồi quyền hoặc cần xóa, phải xử lý chunks, vectors, cached context, index và các đầu ra được lưu theo policy.
+1. **Pre-ingest:** is data allowed into that AI system or provider? Were purpose, recipients, scope, retention, and processing terms verified?
+2. **Chunking:** label metadata, source ID, and permissions must stay attached to every chunk or be resolved via trusted source lookups. A chunk is never public simply because text was split from its file.
+3. **Embeddings:** vectors are derived data; never claim anonymity or non-invertibility without assessment. Indexes require access control and retention.
+4. **Retrieval:** filter permissions **before** placing content into answer contexts; never rely solely on prompts saying "do not disclose."
+5. **Output:** answers/summaries can repeat sensitive source data. Restrict fields, mask content, verify recipients, and audit appropriately.
+6. **Deletion and updates:** when a document expires, loses permissions, or requires deletion, handle chunks, vectors, cached contexts, indexes, and saved outputs per policy.
 
-**Prompt injection** là một rủi ro khác: nội dung tài liệu không đáng tin có thể chứa chỉ dẫn cố thao túng ứng dụng. Labeling giúp kiểm soát dữ liệu nhưng **không thay thế** việc phân biệt dữ liệu nguồn với lệnh điều khiển của hệ thống.
+**Prompt injection** is another risk: untrusted document text can hold instructions trying to manipulate apps. Labeling governs data access yet **does not replace** separating source data from system control instructions.
 
-### 10.1. Nhãn của kết quả sinh ra
+### 10.1. Labels of generated outputs
 
-Một bản tóm tắt do AI tạo không mặc định được hạ xuống `INTERNAL`. Cần đánh giá đầu ra thực tế: nếu chứa một phần dữ liệu cá nhân hoặc tiết lộ bí mật kinh doanh, nó có thể vẫn cần nhãn cao. Nếu bản tóm tắt chỉ mang nội dung tổng hợp đã được kiểm chứng, có thể phân loại lại theo quy trình.
+An AI-generated summary does not default down to `INTERNAL`. Assess actual output: if it includes personal info or exposes business secrets, it may still need a high label. If the summary contains only verified aggregate content, it can be reclassified per workflow.
 
-Không dùng chỉ một phép kiểm tra “đầu ra không chứa email” để kết luận an toàn; dữ liệu vẫn có thể tiết lộ cá nhân qua kết hợp thuộc tính hoặc suy luận.
+Never use a single "output contains no emails" check to conclude safety; data can still reveal individuals through attribute combinations or inference.
 
-## 11. Masking, redaction và tạo bản phái sinh an toàn
+## 11. Masking, redaction, and creating safe derivatives
 
-Một luồng hỗ trợ khách hàng có thể cần chia sẻ “bản tóm tắt lỗi” với đội kỹ thuật mà không chuyển ảnh chứa email, số điện thoại hoặc giấy tờ.
+A customer support workflow may need to share a "bug summary" with engineering without passing photos containing emails, phone numbers, or ID documents.
 
-So sánh:
+Comparison:
 
-| Kỹ thuật | Tác dụng | Giới hạn quan trọng |
+| Technique | Effect | Critical limitation |
 |---|---|---|
-| **Masking khi hiển thị** | Ẩn một phần giá trị trong UI | Bản gốc vẫn tồn tại; export/API khác có thể trả nguyên |
-| **Redaction có kiểm chứng** | Loại bỏ nội dung nhạy cảm khỏi bản được phát hành | Phải kiểm tra text layer, metadata, ảnh, thumbnail, history |
-| **Pseudonymization/tokenization** | Thay định danh bằng giá trị có thể liên kết theo chính sách | Nếu có khóa/ánh xạ hoặc có thể nối nguồn, vẫn cần bảo vệ |
-| **Aggregation** | Tạo số liệu chung theo nhóm | Nhóm nhỏ và tổ hợp chiều có thể lộ thông tin |
-| **Anonymization** | Nhằm loại khả năng nhận diện theo bối cảnh và tiêu chí phù hợp | Đòi hỏi đánh giá rủi ro, không tự suy ra từ việc bỏ tên |
+| **Display masking** | Hides part of values in UI | Originals persist; other exports/APIs may return plaintext |
+| **Verified redaction** | Removes sensitive content from released copy | Must verify text layers, metadata, images, thumbnails, history |
+| **Pseudonymization/tokenization** | Replaces identifiers with policy-linkable values | If keys/mappings exist or source links remain, still needs protection |
+| **Aggregation** | Produces group statistics | Small groups and attribute combinations can leak info |
+| **Anonymization** | Aims to eliminate identifiability per context and criteria | Requires risk assessment; not achieved simply by dropping names |
 
-Quy trình tạo bản chia sẻ có thể gồm:
+Workflow to create a shared copy:
 
-1. Xác định **mục đích chia sẻ** và trường cần giữ.
-2. Tạo bản dẫn xuất trong môi trường tin cậy.
-3. Loại bỏ dữ liệu không cần khỏi **nội dung và metadata**.
-4. Kiểm tra bằng cả chế độ hiển thị lẫn trích xuất ở các lớp tương ứng.
-5. Rà soát nhãn mới và rủi ro suy luận.
-6. Gắn lineage, owner, người nhận và retention cho bản phái sinh.
-7. Giữ bảo vệ bản gốc; không dùng việc tạo bản redacted làm lý do bỏ kiểm soát nguồn.
+1. Define **sharing purpose** and fields to retain.
+2. Build the derivative inside a trusted environment.
+3. Strip unneeded data from **both content and metadata**.
+4. Inspect using both visual rendering and layer-appropriate extraction.
+5. Reassess the new label and inference risks.
+6. Attach lineage, owner, recipients, and retention to the derivative.
+7. Maintain protection of the original; never use creating a redacted copy as an excuse to drop source controls.
 
-**Không bao giờ chỉ vẽ một lớp che đè lên PDF rồi xem đó là xóa an toàn.** Cần kiểm chứng tệp đầu ra thực sự không còn dữ liệu cần loại.
+**Never merely draw an overlay box over a PDF and treat it as safe removal.** Verify the actual output file retains none of the removed data.
 
-## 12. Retention và xóa theo mục đích, không theo định dạng
+## 12. Retention and deletion by purpose, not format
 
-Một tệp PDF, email và bản ghi âm có thể cùng chứa thông tin liên hệ nhưng được giữ cho các mục đích khác nhau. **Định dạng file không tự quyết định thời hạn lưu.**
+A PDF, email, and audio recording may all hold contact details yet be retained for different purposes. **File format does not determine retention duration.**
 
-Ví dụ một quy trình hỗ trợ có thể có:
+Example support workflow:
 
-| Asset | Mục đích | Điều kiện vòng đời cần xác định |
+| Asset | Purpose | Lifecycle conditions to define |
 |---|---|---|
-| Ticket và tài liệu nguồn | Xử lý yêu cầu hỗ trợ | Mốc đóng ticket, nghĩa vụ giữ và thời hạn được duyệt |
-| Bản tóm tắt đã giảm dữ liệu | Chuyển thông tin kỹ thuật cần thiết | Kết thúc điều tra lỗi, giới hạn chia sẻ và retention riêng |
-| OCR text / transcript | Hỗ trợ tìm kiếm xử lý ticket | Có thể xóa sớm hơn nếu không còn cần sau trích xuất |
-| Search index / embedding | Truy xuất nội dung được phép | Đồng bộ cập nhật/xóa khi dữ liệu nguồn hoặc quyền thay đổi |
-| Log xử lý file | Quan sát pipeline | Không ghi nội dung nhạy cảm, dùng thời hạn vận hành riêng |
-| Bản backup và version history | Phục hồi hệ thống hoặc duy trì hồ sơ | Chu kỳ, quyền, ngoại lệ và xử lý khi restore |
-| File export cho bên nhận | Chia sẻ theo mục đích cụ thể | Người nhận, điều kiện lưu và chứng cứ xóa nếu cần |
+| Ticket and source documents | Resolving support request | Ticket close trigger, hold duties, approved duration |
+| Minimized summary | Passing needed technical info | End of bug investigation, sharing limits, separate retention |
+| OCR text / transcript | Assisting ticket search/handling | May delete earlier if unneeded post-extraction |
+| Search index / embeddings | Retrieving permitted content | Sync updates/deletions when source data or permissions change |
+| File-processing logs | Pipeline observability | Omit sensitive content; use separate operational retention |
+| Backups and version history | Recovery or record preservation | Cycles, permissions, exceptions, post-restore handling |
+| Exports to recipients | Purpose-specific sharing | Recipients, storage terms, deletion evidence if needed |
 
-Một yêu cầu xóa hợp lệ có thể đòi hỏi truy tìm tài liệu gốc, bản OCR, các phiên bản, thumbnail, index, vectors và bản sao. Nếu hệ thống chỉ có đường dẫn file hiện tại mà không có lineage, việc tìm đủ bản dẫn xuất sẽ rất khó.
+A valid deletion request may require tracing originals, OCR copies, versions, thumbnails, indexes, vectors, and copies. Without lineage, locating all derivatives from a current file path alone is very difficult.
 
-### 12.1. Phân biệt xóa, giữ vì nghĩa vụ và khôi phục
+### 12.1. Distinguishing deletion, obligation holds, and recovery
 
-Nếu có nghĩa vụ giữ hồ sơ hoặc legal hold hợp lệ, cần xác định rõ **phạm vi, người có thẩm quyền, thời hạn rà soát và giới hạn sử dụng**; không giữ mọi dữ liệu phi cấu trúc vô thời hạn chỉ vì có thể phát sinh tranh chấp.
+When record-keeping duties or valid legal holds apply, clearly define **scope, authorized owner, review deadline, and usage limits**; never retain all unstructured data indefinitely just in case disputes arise.
 
-Backup bất biến có thể có chu kỳ vòng quay riêng. Cần bảo vệ backup, giới hạn quyền và thiết kế cơ chế **áp dụng lại lệnh xóa hoặc quyền** khi phục hồi. Không tuyên bố “đã xóa hoàn toàn” chỉ vì tài liệu đã biến mất khỏi giao diện.
+Immutable backups follow independent rotation cycles. Protect backups, restrict access, and design mechanisms to **reapply deletions or permission changes** upon restore. Never declare "completely deleted" merely because a document disappeared from the UI.
 
-### 12.2. Xóa label không phải xóa nội dung
+### 12.2. Deleting a label is not deleting content
 
-Nếu ai đó xóa metadata `classification` khỏi object storage, file không vì thế trở thành công khai. Ngược lại, nếu file gốc đã bị xóa nhưng OCR index vẫn chứa nội dung, dữ liệu có thể còn hiện diện. Cần quản lý **cả nhãn lẫn asset và tất cả bản dẫn xuất**.
+If someone deletes `classification` metadata from object storage, the file does not become public. Conversely, if the original file is deleted while an OCR index still holds its text, the data persists. Manage **both labels and assets along with all derived copies**.
 
-## 13. Quy tắc vận hành cho nhóm liên quan
+## 13. Operational rules for involved teams
 
-| Vai trò | Trách nhiệm trọng tâm |
+| Role | Core responsibility |
 |---|---|
-| **Data/business owner** | Xác định mục đích, mức dữ liệu cần thiết, người nhận và retention |
-| **Security owner** | Xác nhận rủi ro phân loại, biện pháp bảo vệ, chia sẻ, DLP và ngoại lệ theo thẩm quyền |
-| **Privacy/legal/compliance** | Đánh giá điều kiện xử lý, nghĩa vụ theo bối cảnh, các yêu cầu liên quan |
-| **Data steward / catalog owner** | Bảo trì taxonomy, metadata, lineage, trạng thái và nguồn nhãn |
-| **Engineering/ML/IT operations** | Triển khai ingestion, scanner, policy enforcement, indexing, retention, xóa và kiểm thử |
-| **Document creator / reviewer** | Gắn nhãn khi tạo nội dung, kiểm chứng trường hợp khó và báo thay đổi |
-| **Risk owner được ủy quyền** | Quyết định ngoại lệ trong hạn mức được giao và theo dõi khắc phục |
+| **Data/business owner** | Defines purpose, needed data level, recipients, and retention |
+| **Security owner** | Validates classification risks, safeguards, sharing, DLP, and authorized exceptions |
+| **Privacy/legal/compliance** | Evaluates processing terms, contextual obligations, and relevant requirements |
+| **Data steward / catalog owner** | Maintains taxonomy, metadata, lineage, statuses, and label provenance |
+| **Engineering/ML/IT operations** | Implements ingestion, scanners, policy enforcement, indexing, retention, deletion, and tests |
+| **Document creator / reviewer** | Labels at creation, verifies edge cases, reports changes |
+| **Authorized risk owner** | Decides exceptions within delegated limits and tracks remediation |
 
-Không nên để một người có quyền chia sẻ tài liệu tự **hạ nhãn rồi phê duyệt chia sẻ ngoài tổ chức** mà không có kiểm soát. Cần quy trình phân quyền, phê duyệt và rà soát xung đột lợi ích phù hợp.
+Do not let someone authorized to share documents unilaterally **downgrade labels and approve external sharing** without controls. Enforce separation of duties, approvals, and conflict-of-interest reviews.
 
-### 13.1. Khi nào cần tái gắn nhãn?
+### 13.1. When must re-labeling occur?
 
-Nên đánh giá lại khi:
+Re-evaluate when:
 
-- File bị sửa, thêm attachment, nhận phiên bản mới hoặc thay đổi ngữ cảnh.
-- Pipeline OCR/transcription/model được nâng cấp, kết quả phát hiện thay đổi.
-- Nội dung được dịch, tóm tắt, ghép tài liệu hoặc tạo dataset mới.
-- Mục đích hoặc bên nhận dữ liệu thay đổi.
-- Một trường trước đó không nhạy cảm nay được kết hợp với nguồn khác để nhận diện.
-- Có sự cố lộ thông tin hoặc phát hiện nhãn sai.
-- Chính sách phân loại, retention hay quy định áp dụng thay đổi.
+- Files are edited, gain attachments, receive new versions, or change context.
+- OCR/transcription/model pipelines are upgraded, shifting detection outputs.
+- Content is translated, summarized, merged, or used to build new datasets.
+- Processing purposes or recipients change.
+- Previously non-sensitive fields become identifying when joined with new sources.
+- Leaks occur or wrong labels are discovered.
+- Classification policies, retention rules, or applicable laws change.
 
-Quy trình rà soát cần có lịch sử **ai thay đổi, từ nhãn nào sang nhãn nào, lý do, bằng chứng, thời điểm và phiên bản nội dung**.
+Review workflows must preserve history: **who changed, from which label to which label, reason, evidence, timestamp, and content version**.
 
-## 14. Kiểm thử end-to-end cho unstructured labeling
+## 14. End-to-end testing for unstructured labeling
 
-Một vài test đơn vị cho regex nhận dạng email không chứng minh cả hệ thống an toàn. Cần kiểm thử toàn bộ con đường **ingest → phân loại → lưu → tìm kiếm → chia sẻ → xóa**.
+A few unit tests on an email regex do not prove the whole system is safe. Test the complete path **ingest → classify → store → search → share → delete**.
 
-| Kiểm thử | Dữ liệu thử | Kết quả mong đợi |
+| Test | Test data | Expected outcome |
 |---|---|---|
-| **PDF text layer** | PDF giả lập có email trong lớp text | Scanner phát hiện, gắn nhãn và chặn chia sẻ trái policy |
-| **PDF scan/OCR** | Ảnh quét chứa thông tin liên hệ giả | Có phát hiện hoặc đánh dấu cần review khi OCR không chắc chắn |
-| **Ảnh + EXIF** | Ảnh test có metadata vị trí | Metadata được đánh giá, giảm dữ liệu khi chia sẻ |
-| **Email attachment** | Email body thường nhưng file đính kèm nhạy cảm | Không chỉ phân loại dựa vào subject; attachment được kiểm tra |
-| **Comment/revision** | Tài liệu có nội dung nhạy cảm trong comment hoặc phiên bản | Không bỏ sót và không vô tình lộ qua bản xuất |
-| **Archive có tệp con** | ZIP an toàn chứa PDF và ảnh giả lập | Kiểm tra tệp con trong giới hạn; không tự bỏ qua vì lồng thư mục |
-| **File không quét được** | Tệp mã hóa hoặc lỗi định dạng | Trạng thái `UNSCANNED` và hạn chế chia sẻ, không hạ nhãn |
-| **False positive** | Chuỗi số giống định danh nhưng là mã sản phẩm | Có cơ chế review/sửa, tránh khóa vĩnh viễn sai |
-| **False negative** | Định dạng thông tin nhạy cảm lạ | Bộ test nhận ra giới hạn và kích hoạt review phù hợp |
-| **Redaction PDF** | PDF có lớp text nhạy cảm giả | Sau redaction, trích xuất không còn giá trị đã loại |
-| **ACL/DLP** | Tài khoản không có quyền yêu cầu file `CONFIDENTIAL` | Bị chặn tại API/share/export, có audit |
-| **Hạ cấp nhãn** | Người dùng thường tự đổi `SECRET` sang `PUBLIC` | Bị từ chối hoặc yêu cầu phê duyệt |
-| **Tạo bản sao** | Copy/convert PDF sang ảnh và OCR text | Nhãn và provenance được giữ hoặc tái đánh giá an toàn |
-| **RAG retrieval** | Chunk giả chứa định danh nhạy cảm | Người không có quyền không truy xuất được chunk hoặc thấy trong câu trả lời |
-| **Embedding/index deletion** | Xóa tài liệu test | Chunks, index, vector và cache thuộc phạm vi được xử lý |
-| **Backup restore** | Phục hồi snapshot có file đã hết hạn | Áp dụng lại quyết định xóa/quyền trước khi mở truy cập |
-| **Log pipeline** | Scanner gặp file lỗi chứa chuỗi thử nhạy cảm | Log/error/DLQ không ghi nguyên nội dung |
-| **Schema/model drift** | Nâng phiên bản extractor hoặc classifier | Có đánh giá tác động và regression test trước thay đổi có rủi ro |
-| **Chia sẻ vendor** | Xuất tài liệu sang bên nhận chưa duyệt | Bị chặn vì thiếu purpose/recipient approval |
-| **Retention** | File và bản dẫn xuất tới hạn | Xử lý đúng và có evidence, retry nếu thất bại |
+| **PDF text layer** | Synthetic PDF with email in text layer | Scanner detects, labels, and blocks policy-violating sharing |
+| **PDF scan/OCR** | Scan image with synthetic contact info | Detects or flags review-needed when OCR is uncertain |
+| **Image + EXIF** | Test image with location metadata | Metadata assessed; minimized when shared |
+| **Email attachment** | Routine body with sensitive attachment | Not classified by subject alone; attachment inspected |
+| **Comments/revisions** | Document with sensitive comments or revisions | Not missed and not leaked via exports |
+| **Archive with child files** | Safe ZIP holding synthetic PDF and image | Child files inspected within bounds; not skipped for nesting |
+| **Unscannable file** | Encrypted or malformed file | Marked `UNSCANNED`, sharing restricted, never downgraded |
+| **False positive** | ID-like digit string that is a product code | Review/override mechanism prevents permanent false blocks |
+| **False negative** | Unusual sensitive format | Test suite captures blind spot and triggers proper review |
+| **PDF redaction** | PDF with synthetic sensitive text layer | Post-redaction extraction finds none of the removed values |
+| **ACL/DLP** | Unauthorized account requests `CONFIDENTIAL` file | Blocked at API/share/export with audit |
+| **Label downgrade** | Regular user tries changing `SECRET` to `PUBLIC` | Denied or requires approval |
+| **Copy creation** | Copy/convert PDF to images and OCR text | Labels and provenance preserved or safely reassessed |
+| **RAG retrieval** | Synthetic chunk holding sensitive ID | Unauthorized users cannot retrieve chunk or see it in answers |
+| **Embedding/index deletion** | Delete test document | Chunks, indexes, vectors, and caches handled in scope |
+| **Backup restore** | Restore snapshot holding expired file | Deletion/permission rules reapplied before opening access |
+| **Log pipeline** | Scanner hits malformed file with test sensitive markers | Logs/errors/DLQs omit raw content |
+| **Schema/model drift** | Upgrade extractor or classifier version | Impact assessment and regression tests run prior to risky changes |
+| **Vendor sharing** | Export doc to unapproved recipient | Blocked for missing purpose/recipient approval |
+| **Retention** | File and derivatives reach expiration | Processed properly with evidence; retried on failures |
 
-Dùng **dữ liệu giả lập có thể nhận dạng rõ là test**. Tránh tạo mới nội dung nhạy cảm thật chỉ để đo độ chính xác của công cụ. Các bài thử rủi ro cao cần được thực hiện trong môi trường kiểm soát.
+Use **synthetic data clearly identifiable as test data**. Avoid creating new real sensitive content just to benchmark tools. High-risk tests must run in controlled environments.
 
-### 14.1. Chỉ số đo lường
+### 14.1. Measurement metrics
 
-Nên theo dõi không chỉ số lượng tài liệu được gắn nhãn, mà cả **mức bao phủ và hiệu quả bảo vệ**:
+Track not only how many documents are labeled, but also **coverage and protection effectiveness**:
 
-- Tỷ lệ tài sản phi cấu trúc có owner, mục đích, nhãn và retention.
-- Tỷ lệ file đã quét đầy đủ, quét một phần và chưa quét.
-- Precision/recall trên bộ mẫu kiểm định theo loại định dạng và nhóm nhạy cảm.
-- Thời gian hoàn tất manual review, số quyết định quá hạn.
-- Số nhãn bị thay đổi hoặc hạ cấp không có phê duyệt.
-- Số luồng xuất/chia sẻ bị DLP chặn đúng và số sự cố lọt qua.
-- Tỷ lệ derived asset/chunk/index giữ provenance, label và policy hợp lệ.
-- Số bản OCR, transcript, export hoặc cache không có retention.
-- Tỷ lệ yêu cầu xóa xử lý được cả tài liệu, bản dẫn xuất và các bản sao liên quan.
-- Số sự cố xuất phát từ scanner log, OCR service, công cụ AI hoặc data test.
+- Percentage of unstructured assets with owner, purpose, label, and retention.
+- Percentage of files fully scanned, partially scanned, and unscanned.
+- Precision/recall on vetted benchmark sets by format and sensitivity category.
+- Manual review turnaround time and overdue decisions.
+- Count of labels altered or downgraded without approval.
+- Count of sharing/export flows properly blocked by DLP vs. leakage incidents.
+- Percentage of derived assets/chunks/indexes retaining valid provenance, labels, and policies.
+- Count of OCR, transcript, export, or cache copies lacking retention.
+- Percentage of deletion requests clearing documents, derivatives, and related copies.
+- Incidents originating from scanner logs, OCR services, AI tools, or test data.
 
-Số liệu “100% file được gắn nhãn” không đủ nếu nhãn không cập nhật khi nội dung thay đổi, nếu PDF scan không được đọc hoặc nếu người không có quyền vẫn truy xuất được nội dung từ index.
+A metric claiming "100% of files labeled" is inadequate if labels fail to update when content changes, scanned PDFs go unread, or unauthorized users still pull content from indexes.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-1. **Xem dữ liệu phi cấu trúc là không thể phân loại.** Vẫn có thể kết hợp metadata, phát hiện nội dung và review.
-2. **Đánh đồng từ khóa với dữ liệu nhạy cảm.** Từ khóa là tín hiệu, không thay thế ngữ cảnh và tác động.
-3. **Chỉ gắn nhãn cấp file rồi bỏ qua đoạn/vùng nguy cơ cao.** Bản chia sẻ có thể vẫn chứa phụ lục hoặc ảnh nhạy cảm.
-4. **Chỉ xem phần hiển thị.** Comments, text layer, EXIF, transcript, revision và attachment có thể bị bỏ sót.
-5. **Tin OCR/ML tuyệt đối.** Kết quả âm tính trong file mờ hoặc khó đọc không đồng nghĩa an toàn.
-6. **Mặc định `UNSCANNED` là `PUBLIC`.** Dẫn tới mở quyền cho dữ liệu chưa biết nội dung.
-7. **Cho người dùng tự hạ nhãn để gửi file.** Không kiểm tra thẩm quyền và bằng chứng.
-8. **Gắn nhãn nhưng không có enforcement.** Object storage, email, chatbot và cổng export vẫn chia sẻ được tự do.
-9. **Chỉ che hình ảnh PDF mà không xóa lớp text.** Dữ liệu vẫn có thể được copy hoặc trích xuất.
-10. **Quên nhãn khi convert, OCR, dịch hoặc tóm tắt.** Derived asset trở thành cửa sau chia sẻ.
-11. **Xem embeddings là vô danh theo mặc định.** Chúng vẫn cần đánh giá khả năng suy luận và giới hạn sử dụng.
-12. **Dùng nội dung nhạy cảm để huấn luyện/phân tích ngoài mục đích.** Đã có file không có nghĩa được xử lý theo mục đích mới.
-13. **Giữ bản export và OCR vô thời hạn.** Retention cần theo mục đích, bản sao và nghĩa vụ.
-14. **Chỉ xóa file nguồn.** Search index, vectors, thumbnails, bản sao và backup có thể còn dữ liệu.
-15. **Dùng ticket/log làm kho chứng cứ nhạy cảm.** Metadata và bằng chứng nên hạn chế nội dung và quyền truy cập.
-16. **Không đo false negative.** Hệ thống có ít cảnh báo nhưng có thể đang bỏ sót dữ liệu nguy cơ cao.
+1. **Treating unstructured data as unclassifiable.** Metadata, content detection, and review can always be combined.
+2. **Equating keywords with sensitive data.** Keywords are signals, not substitutes for context and impact.
+3. **Labeling only at file level and ignoring high-risk spans/regions.** Shared copies may still carry sensitive appendices or images.
+4. **Checking only visual surfaces.** Comments, text layers, EXIF, transcripts, revisions, and attachments get missed.
+5. **Trusting OCR/ML unconditionally.** Negative results on blurry or unreadable files do not equal safety.
+6. **Defaulting `UNSCANNED` to `PUBLIC`.** Opens permissions on uninspected data.
+7. **Letting users self-downgrade labels to send files.** Lacks authority and evidence checks.
+8. **Labeling without enforcement.** Object storage, email, chatbots, and export gates still share freely.
+9. **Covering PDF visuals without stripping text layers.** Data remains copyable or extractable.
+10. **Forgetting labels during conversion, OCR, translation, or summarization.** Derived assets become sharing backdoors.
+11. **Assuming embeddings are anonymous by default.** They still require inference assessment and usage limits.
+12. **Using sensitive content for training/analytics out of purpose.** Possessing a file does not authorize new processing purposes.
+13. **Retaining exports and OCR copies indefinitely.** Retention must follow purpose, copies, and obligations.
+14. **Deleting only source files.** Search indexes, vectors, thumbnails, copies, and backups retain data.
+15. **Using tickets/logs as sensitive evidence vaults.** Metadata and evidence should limit content and access.
+16. **Ignoring false negatives.** Few alerts may simply mean high-risk data is slipping past unnoticed.
 
-## 16. Bài tập áp dụng: gắn nhãn hồ sơ hỗ trợ nhiều định dạng
+## 16. Applied exercise: labeling multi-format support records
 
-**Bối cảnh:** Một hệ thống hỗ trợ khách hàng nhận email, PDF scan, ảnh chụp màn hình, bản ghi cuộc gọi và tệp ZIP. Một phần tài liệu được lưu trong object storage, phần còn lại được index để tìm kiếm. Đội hỗ trợ sử dụng chatbot nội bộ để tóm tắt ticket, còn đội vận hành cần các chỉ số tổng hợp về số lỗi. Một nhà cung cấp bên ngoài đề nghị nhận bộ dữ liệu mẫu để giúp phân tích vấn đề kỹ thuật.
+**Context:** A customer support system ingests emails, scanned PDFs, screenshots, call recordings, and ZIP archives. Some documents sit in object storage while others are indexed for search. Support uses an internal chatbot to summarize tickets, and operations needs aggregate issue counts. An external vendor asks for sample datasets to help troubleshoot technical issues.
 
-Các tài liệu thử nghiệm:
+Test documents:
 
-- PDF A có mô tả lỗi và một trang scan chứa email cùng số điện thoại giả lập.
-- Ảnh B có screenshot màn hình tài khoản và metadata vị trí.
-- Audio C có lời nói nhắc tới mã đơn và thông tin liên hệ.
-- ZIP D chứa báo cáo lỗi, file cấu hình với chuỗi token giả và một tài liệu bảo vệ bằng mật khẩu.
-- Một bản tóm tắt do chatbot sinh ra có trích lại số liên hệ.
-- Search index chứa các chunk nguồn từ PDF và transcript.
+- PDF A holds a bug description and one scanned page containing synthetic emails and phone numbers.
+- Image B is an account screen capture with location metadata.
+- Audio C mentions spoken order codes and contact details.
+- ZIP D holds bug reports, a config file with dummy token strings, and a password-protected document.
+- A chatbot-generated summary quotes a contact number.
+- Search index holds source chunks from PDFs and transcripts.
 
-**Yêu cầu thực hành:**
+**Practical requirements:**
 
-1. Vẽ data map từ kênh thu thập đến storage, OCR/transcription, labeling service, search index, chatbot, export, backup và những bên nhận có thể tiếp cận.
-2. Thiết kế taxonomy với tối thiểu bốn chiều: classification level, data category, processing purpose và handling restriction.
-3. Đề xuất nhãn cấp tài sản và nhãn cấp đoạn/vùng cho mỗi tài liệu; chỉ ra trường hợp nào cần manual review vì kết quả scanner có thể thiếu.
-4. Lập bản metadata YAML cho PDF A gồm source ID, owner, nhãn, detected regions, phiên bản, allowed purposes, sharing, retention và lineage.
-5. Mô tả cách tạo bản báo cáo kỹ thuật không chứa thông tin liên hệ, đồng thời kiểm chứng redaction trên cả ảnh và text layer.
-6. Thiết kế kiểm soát khi chatbot truy xuất chunk: phân quyền trước retrieval, hạn chế nội dung đưa vào prompt và ngăn câu trả lời tiết lộ số liên hệ.
-7. Đề xuất cách xử lý file ZIP có tài liệu không đọc được và token giả, phân biệt việc cách ly với giả định an toàn.
-8. Thiết kế quy trình chia sẻ dữ liệu cho vendor: đánh giá mục đích, người nhận, trường tối thiểu, nghĩa vụ và nhãn của bản phái sinh.
-9. Lập quy tắc retention/xóa cho file gốc, transcript, OCR, vector index, bản export và backup; giải thích cách áp dụng lại quyết định xóa khi restore.
-10. Đề xuất ít nhất tám test để phát hiện nhãn thất lạc, hạ cấp trái phép, lỗi OCR, redaction không triệt để, truy xuất sai quyền và bản sao quá hạn.
+1. Draw the data map from intake channels to storage, OCR/transcription, labeling service, search index, chatbot, exports, backups, and accessible recipients.
+2. Design a taxonomy with at least four dimensions: classification level, data category, processing purpose, and handling restriction.
+3. Propose asset-level and span/region-level labels for each document; indicate where manual review is needed due to scanner blind spots.
+4. Draft a YAML metadata record for PDF A covering source ID, owner, labels, detected regions, version, allowed purposes, sharing, retention, and lineage.
+5. Describe how to generate a technical report free of contact info, while verifying redaction on both images and text layers.
+6. Design controls for chatbot chunk retrieval: pre-retrieval authorization, limiting prompt context, and preventing replies from leaking contact numbers.
+7. Propose handling for the ZIP containing unreadable documents and dummy tokens, distinguishing quarantine from assumed safety.
+8. Design a vendor data-sharing workflow: assess purpose, recipients, minimal fields, obligations, and derivative labels.
+9. Establish retention/deletion rules for originals, transcripts, OCR, vector indexes, exports, and backups; explain reapplying deletions on restore.
+10. Propose at least eight tests to detect lost labels, unauthorized downgrades, OCR errors, incomplete redaction, cross-permission retrieval, and overdue copies.
 
-**Gợi ý hướng giải:** PDF scan phải có bước OCR hoặc review ảnh và không được coi là sạch khi OCR thất bại. Ảnh có thể chứa thông tin nhạy cảm trong pixel lẫn metadata. Audio cần xét lời nói và mốc thời gian. ZIP phải quét các tệp con trong giới hạn an toàn; tệp không đọc được cần trạng thái `UNSCANNED`. Token giả trong file cấu hình giúp thử bộ dò nhưng không cần giá trị bí mật thật. Chatbot phải thực thi quyền truy cập trước khi truy xuất và kiểm tra đầu ra; embedding không tự được hạ nhãn. Dữ liệu gửi vendor nên là bản dẫn xuất tối thiểu, có phê duyệt và lineage. Việc xóa phải bao gồm cả index, vector, cache và bản sao trong phạm vi chính sách.
+**Solution guidance:** Scanned PDFs require OCR or image review and must not be marked clean if OCR fails. Images can hold sensitive info in both pixels and metadata. Audio requires reviewing speech and timestamps. ZIPs must scan child files within safe bounds; unreadable files need `UNSCANNED`. Dummy tokens in configs test scanners without needing live secrets. Chatbots must enforce access control prior to retrieval and inspect outputs; embeddings are never auto-downgraded. Data sent to vendors should be minimal approved derivatives with lineage. Deletion must cover indexes, vectors, caches, and copies within policy scope.
 
-**Ghi nhớ:** *Unstructured data labeling* là quá trình xác định, gắn và duy trì **nhãn có ý nghĩa quản trị** cho tài liệu, email, chat, ảnh, âm thanh, video và những dữ liệu dẫn xuất. Nhãn phải gắn với nội dung, nguồn, phiên bản, mục đích và trách nhiệm; không chỉ là một thẻ trang trí trên file. Gắn nhãn đáng tin kết hợp nhận diện tự động, review theo rủi ro, thực thi quyền/DLP, masking, tối thiểu hóa thu thập, retention, xóa và truy vết bản sao — kể cả OCR, search, AI/RAG, log, backup và dữ liệu test.
+**Key takeaway:** *Unstructured data labeling* is the process of determining, attaching, and maintaining **governance-meaningful labels** across documents, emails, chats, images, audio, video, and derived data. Labels must bind to content, origin, version, purpose, and accountability—not serve as decorative file tags. Reliable labeling combines automated detection, risk-based review, access/DLP enforcement, masking, collection minimization, retention, deletion, and copy tracing—spanning OCR, search, AI/RAG, logs, backups, and test data.

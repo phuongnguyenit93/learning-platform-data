@@ -1,102 +1,102 @@
 # Sensitive log redaction
 
-## 1. Vì sao log recovery là một ranh giới bảo mật?
+## 1. Why are recovery logs a security boundary?
 
-**Sensitive log redaction** là việc loại bỏ hoặc thay thế dữ liệu nhạy cảm trong sự kiện nhật ký trước khi dữ liệu đó đi tới các nơi lưu, truyền hoặc hiển thị log. Trong khôi phục tài khoản, log có thể vô tình chứa chính bí mật dùng để cấp lại quyền: token đặt lại mật khẩu, OTP, recovery code hoặc session mới.
+**Sensitive log redaction** is removing or replacing sensitive data in log events before that data reaches log storage, transmission, or display locations. In account recovery, logs can inadvertently contain the very secrets used to re-grant access: password reset tokens, OTPs, recovery codes, or new sessions.
 
-Ví dụ, một dịch vụ không lưu token dạng rõ trong cơ sở dữ liệu nhưng lại ghi toàn bộ URL:
+For example, a service does not store plaintext tokens in the database, yet logs the full URL:
 
 ```text
 GET /recovery/complete?token=TOKEN_PLACEHOLDER
 ```
 
-Nếu token thật xuất hiện trong access log, người có quyền đọc log có thể lấy được nó trong thời hạn sử dụng. Việc bảo vệ bảng token chưa đủ khi một bản sao khác đã nằm trong hệ thống quan sát.
+If a real token appears in access logs, anyone with log read access can obtain it during its validity window. Protecting the token table is insufficient when another copy already sits in the observability system.
 
-Mục tiêu là ghi được **sự kiện nào xảy ra, vào lúc nào, kết quả ra sao và liên quan giao dịch nào**, đồng thời tránh lưu bí mật để thực hiện lại recovery.
+The goal is to record **what event occurred, when, what the outcome was, and which transaction it relates to**, while avoiding storing secrets that could replay recovery.
 
-OWASP liệt kê access token, giá trị session, mật khẩu và nhiều loại dữ liệu nhạy cảm trong nhóm không nên được ghi trực tiếp vào log. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
+OWASP lists access tokens, session values, passwords, and many types of sensitive data among items that should not be logged directly. [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude)
 
-Các schema, luồng và đoạn mã trong bài là ví dụ thiết kế cho hệ thống recovery, không phải một bộ lọc hoàn chỉnh áp dụng được cho mọi hạ tầng.
+The schemas, flows, and code snippets in this article are design examples for recovery systems, not a complete filter applicable to every infrastructure.
 
-## 2. Nhận diện dữ liệu nhạy cảm theo công dụng
+## 2. Identifying sensitive data by usage
 
-Một trường có tên bình thường như `value`, `payload` hoặc `message` vẫn có thể mang bí mật. Vì thế, phân loại cần dựa vào dữ liệu dùng để làm gì.
+A field with an ordinary name like `value`, `payload`, or `message` can still carry a secret. Therefore, classification must be based on what the data is used for.
 
-| Nhóm | Ví dụ trong recovery | Cách xử lý mặc định trong log |
+| Category | Example in recovery | Default log handling |
 | --- | --- | --- |
-| Bí mật cấp quyền | Reset token, recovery code, OTP, cookie session | Không ghi giá trị |
-| Bí mật authenticator | Mật khẩu mới, TOTP seed, khóa riêng | Không đưa vào sự kiện log |
-| Thông tin định danh | Email, số điện thoại, định danh giấy tờ | Chỉ giữ khi có mục đích rõ và phạm vi phù hợp |
-| Bằng chứng xác minh | Ảnh giấy tờ, ảnh khuôn mặt, nội dung đối chiếu | Không sao chép vào log vận hành thông thường |
-| Dữ liệu môi trường | IP, fingerprint, User-Agent | Giảm chi tiết và giới hạn lưu theo nhu cầu thực tế |
-| Kết quả bảo mật | Bằng chứng không hợp lệ, thao tác bị từ chối | Ghi mã kết quả được kiểm soát |
-| Định danh giao dịch | Correlation ID do máy chủ tạo | Có thể dùng để liên kết sự kiện, với quyền truy cập phù hợp |
+| Authorization secrets | Reset token, recovery code, OTP, session cookie | Do not log value |
+| Authenticator secrets | New password, TOTP seed, private key | Do not include in log events |
+| Identifying information | Email, phone number, document identifier | Keep only with clear purpose and appropriate scope |
+| Verification evidence | Document photos, facial photos, matching content | Do not copy into ordinary operational logs |
+| Environment data | IP, fingerprint, User-Agent | Reduce granularity and limit retention per actual need |
+| Security outcome | Invalid evidence, denied operation | Log controlled outcome codes |
+| Transaction identifier | Server-generated correlation ID | Can be used to correlate events, with appropriate access controls |
 
-Một mã định danh không có quyền cấp access vẫn có thể liên kết hoạt động của người dùng. “Không phải mật khẩu” không đồng nghĩa “không cần bảo vệ”.
+An identifier without access-granting privileges can still link a user's activities. "Not a password" does not mean "needs no protection".
 
-Không ghi một phần OTP hoặc recovery code chỉ để tiện tìm kiếm. Với bí mật có không gian giá trị nhỏ, việc giữ vài ký tự có thể làm giảm đáng kể số khả năng còn lại.
+Do not log partial OTPs or recovery codes just for convenient searching. For secrets with a small value space, keeping a few characters can significantly reduce the remaining possibilities.
 
-## 3. Phân biệt loại bỏ, che, giả danh hóa và mã hóa
+## 3. Distinguishing removal, masking, pseudonymization, and encryption
 
-Các kỹ thuật này có mục đích khác nhau:
+These techniques serve different purposes:
 
-| Kỹ thuật | Ví dụ | Giới hạn |
+| Technique | Example | Limitation |
 | --- | --- | --- |
-| Loại bỏ | Không có trường `resetToken` trong sự kiện | Phù hợp khi không cần giá trị để vận hành |
-| Thay bằng nhãn | `token="[REDACTED]"` | Nhãn chỉ báo có dữ liệu bị loại, không chứng minh toàn pipeline đã kín |
-| Che một phần | Chỉ hiện một phần email | Vẫn có thể nhận diện khi ghép với thông tin khác |
-| Giả danh hóa | Dùng định danh dẫn xuất có khóa để liên kết sự kiện | Vẫn có khả năng liên kết và cần quản lý khóa |
-| Mã hóa | Lưu dữ liệu trong kho giới hạn quyền giải mã | Dữ liệu vẫn tồn tại; người có khóa có thể đọc |
+| Removal | No `resetToken` field in the event | Suitable when the value is unnecessary for operations |
+| Placeholder replacement | `token="[REDACTED]"` | A label only shows data was stripped, not that the whole pipeline is sealed |
+| Partial masking | Show only part of an email | Can still identify when combined with other information |
+| Pseudonymization | Use keyed derived identifier to link events | Remains linkable and requires key management |
+| Encryption | Store data in a store with restricted decryption rights | Data still exists; anyone with the key can read it |
 
-Với token recovery, cách đơn giản thường là không ghi nó và dùng một ID giao dịch riêng để điều tra. Không cần tạo thêm bản sao mã hóa của token chỉ vì log đã có cơ chế mã hóa.
+For recovery tokens, the simplest approach is usually not logging them and using a separate transaction ID for investigation. There is no need to create encrypted copies of tokens just because logs already have encryption.
 
-Băm thường cũng không làm mọi dữ liệu trở nên vô danh:
+Plain hashing does not make all data anonymous either:
 
-- OTP ngắn có thể bị dò hết không gian giá trị nếu chỉ lưu một hash dễ tính.
-- Email hoặc số điện thoại có thể bị đối chiếu với danh sách ứng viên.
-- Hash ổn định có thể liên kết một người qua nhiều lần recovery.
-- Hash token dùng để kiểm chứng trong kho nghiệp vụ không mặc nhiên là một trường được phép xuất sang log.
+- Short OTPs can be brute-forced across their entire value space if only a cheap hash is stored.
+- Emails or phone numbers can be matched against a candidate list.
+- A stable hash can link a person across multiple recovery attempts.
+- A token hash used for verification in the business store is not automatically a field permitted to be emitted to logs.
 
-Nếu cần giả danh hóa định danh để phát hiện lạm dụng, thiết kế riêng phạm vi khóa, thời gian liên kết và quyền sử dụng. Ưu tiên ID giao dịch ngẫu nhiên khi mục tiêu chỉ là theo dấu một lần recovery.
+If identifier pseudonymization is needed to detect abuse, separately design key scope, linkage duration, and usage permissions. Prefer random transaction IDs when the goal is solely tracing a single recovery attempt.
 
-## 4. Lập bản đồ mọi nơi có thể ghi dữ liệu
+## 4. Mapping every place where data can be written
 
-Log ứng dụng chỉ là một nơi. Dữ liệu còn có thể đi qua:
+Application logs are only one place. Data can also pass through:
 
 ```text
-trình duyệt hoặc ứng dụng
+browser or app
     → CDN / WAF / reverse proxy
     → gateway
-    → middleware HTTP
-    → mã nghiệp vụ recovery
-    → client gọi email, SMS hoặc dịch vụ xác minh
-    → agent quan sát
+    → HTTP middleware
+    → recovery business code
+    → client calling email, SMS, or verification services
+    → observability agent
     → collector
-    → kho log / trace / cảnh báo / bản xuất
+    → log store / traces / alerts / exports
 ```
 
-Một bộ lọc trong logger nghiệp vụ không sửa được token đã ghi tại reverse proxy trước khi request đến ứng dụng.
+A filter inside the business logger cannot fix a token already recorded at the reverse proxy before the request reaches the application.
 
-Những điểm dễ bị bỏ sót gồm:
+Points easily overlooked include:
 
-- Access log ghi query string hoặc đường dẫn chứa bí mật.
-- HTTP interceptor ghi toàn bộ request và response body.
-- Header `Authorization`, `Cookie` hoặc `Set-Cookie`.
-- Trace span tự động thu thập URL đầy đủ hoặc thông báo exception.
-- MDC, context hoặc baggage mang email, token hay định danh người dùng.
-- Hàng đợi log bất đồng bộ, vùng đệm trên đĩa và dead-letter queue.
-- Bản chụp lỗi, session replay và công cụ hỗ trợ từ xa.
-- Tin nhắn cảnh báo, email báo lỗi hoặc tệp log xuất để chia sẻ.
+- Access logs recording query strings or paths containing secrets.
+- HTTP interceptors logging full request and response bodies.
+- `Authorization`, `Cookie`, or `Set-Cookie` headers.
+- Trace spans automatically capturing full URLs or exception messages.
+- MDC, context, or baggage carrying emails, tokens, or user identifiers.
+- Asynchronous log queues, disk buffers, and dead-letter queues.
+- Error snapshots, session replay, and remote support tools.
+- Alert messages, error emails, or exported log files for sharing.
 
-OpenTelemetry nhấn mạnh rằng bên triển khai cần hiểu telemetry do các thư viện instrumentation phát ra; hệ thống không tự biết dữ liệu nào nhạy cảm trong mọi ngữ cảnh. [OpenTelemetry: Handling sensitive data](https://opentelemetry.io/docs/security/handling-sensitive-data/)
+OpenTelemetry emphasizes that implementers must understand the telemetry emitted by instrumentation libraries; systems do not automatically know which data is sensitive in every context. [OpenTelemetry: Handling sensitive data](https://opentelemetry.io/docs/security/handling-sensitive-data/)
 
-Đối với recovery, nên kiểm soát thu thập tại từng ranh giới có thể thấy dữ liệu thô, thay vì chờ dữ liệu đến kho trung tâm mới xử lý.
+For recovery, control collection at every boundary that can see raw data, rather than waiting until data reaches a central store to process it.
 
-## 5. Bắt đầu bằng danh sách trường được phép ghi
+## 5. Starting with an allowlist of loggable fields
 
-Một thiết kế dễ kiểm soát là tạo sự kiện log riêng, chỉ gồm các trường đã được chọn. Không chuyển nguyên request, tài khoản hoặc đối tượng token sang logger rồi hy vọng bộ lọc sẽ tìm hết dữ liệu nhạy cảm.
+An easily controllable design is creating dedicated log events consisting only of selected fields. Do not pass raw requests, accounts, or token objects to a logger and hope a filter finds all sensitive data.
 
-Ví dụ một sự kiện:
+Example event:
 
 ```json
 {
@@ -109,15 +109,15 @@ Ví dụ một sự kiện:
 }
 ```
 
-Đây là dữ liệu minh họa. Sự kiện cho biết một lần xác minh bị từ chối mà không chứa token, email hoặc mật khẩu mới.
+This is illustrative data. The event shows that a verification attempt was rejected without containing tokens, emails, or new passwords.
 
-Các trường có giá trị hữu hạn như `operation`, `outcome` và `reasonCode` giúp hạn chế nội dung tự do. Nếu cần `tenantRef` hoặc `accountRef`, chỉ bổ sung khi mục tiêu điều tra cần chúng và quyền đọc log đáp ứng được phạm vi đó.
+Finite-valued fields such as `operation`, `outcome`, and `reasonCode` help restrict free-form content. If `tenantRef` or `accountRef` is needed, add them only when investigation goals require them and log read permissions match that scope.
 
-Không đưa kết quả nội bộ vào phản hồi công khai. Một log có quyền truy cập hạn chế có thể chứa thông tin vận hành mà người khởi tạo recovery chưa được phép biết.
+Do not put internal outcomes into public responses. A restricted-access log may contain operational information that the recovery initiator is not permitted to know.
 
-## 6. Ví dụ Java: log từ một kiểu sự kiện riêng
+## 6. Java example: logging from a dedicated event type
 
-Đoạn mã dưới dùng các kiểu có phạm vi giá trị rõ ràng. Nó minh họa cách tránh truyền đối tượng chứa bí mật vào logger, không triển khai toàn bộ hệ thống audit.
+The snippet below uses types with explicit value scopes. It illustrates how to avoid passing objects containing secrets into a logger, rather than implementing a full audit system.
 
 ```java
 import java.util.Objects;
@@ -178,7 +178,7 @@ public final class RecoverySecurityLog {
 }
 ```
 
-Cách dùng minh họa:
+Illustrative usage:
 
 ```java
 UUID correlationId = UUID.randomUUID();
@@ -191,21 +191,21 @@ RecoverySecurityLog.write(
                 RecoverySecurityLog.Reason.INVALID_EVIDENCE));
 ```
 
-Correlation ID ở đây do máy chủ tạo. Ví dụ không nhận chuỗi thông báo, token hoặc body request để ghi log. Các tổ hợp outcome và reason vẫn cần được mã nghiệp vụ sử dụng đúng ý nghĩa.
+Here, the correlation ID is server-generated. The example does not accept message strings, tokens, or request bodies for logging. Combinations of outcome and reason still need to be used with accurate semantics by business code.
 
-`System.Logger` hỗ trợ mẫu thông báo với tham số theo `MessageFormat`; ví dụ sử dụng `{0}`, `{1}` tương ứng với API này. [Java SE 21: System.Logger](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.Logger.html)
+`System.Logger` supports message templates with `MessageFormat`-style parameters; the example uses `{0}`, `{1}` corresponding to this API. [Java SE 21: System.Logger](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/System.Logger.html)
 
-Việc dùng tham số không tự che bí mật. Nếu thay `event.reason()` bằng token thật, token vẫn bị ghi. Tính an toàn của ví dụ đến từ dữ liệu được phép đưa vào sự kiện, cùng việc kiểm soát các nơi ghi khác.
+Using parameters does not automatically hide secrets. If `event.reason()` were replaced with a real token, the token would still be logged. The safety of the example comes from the data permitted into the event, combined with controlling other write points.
 
-Tương tự, không log nguyên một Java record hoặc entity chứa `newPassword`, `otp` hay `resetToken`: phương thức `toString()` hoặc serializer có thể đưa các trường đó ra ngoài.
+Similarly, do not log an entire Java record or entity containing `newPassword`, `otp`, or `resetToken`: `toString()` or serializers can expose those fields.
 
-## 7. Bộ lọc redaction phải xử lý đúng cấu trúc
+## 7. Redaction filters must handle structure properly
 
-Danh sách cho phép ở nguồn là lớp chính. Khi cần xử lý dữ liệu từ nguồn khác, bộ lọc nên hiểu cấu trúc thay vì chỉ tìm chuỗi theo một mẫu duy nhất.
+An allowlist at the source is the primary layer. When processing data from other sources is required, filters should understand structure rather than matching strings with a single pattern.
 
-### 7.1. JSON và các trường lồng nhau
+### 7.1. JSON and nested fields
 
-Bí mật có thể xuất hiện trong:
+Secrets can appear inside:
 
 ```json
 {
@@ -217,84 +217,84 @@ Bí mật có thể xuất hiện trong:
 }
 ```
 
-Bộ lọc chỉ xóa field có tên `token` sẽ bỏ sót. Nên xác định schema được phép hoặc loại bỏ cả vùng credentials theo ngữ cảnh.
+A filter that only removes fields named `token` will miss this. You should define an allowlisted schema or remove the entire credentials subtree based on context.
 
-Cũng cần xử lý mảng, trường trùng tên, giá trị bị cắt, dữ liệu mã hóa và biến thể mà parser của pipeline thực sự hỗ trợ. Nếu không phân tích được, không ghi lại payload thô như một cách dự phòng.
+Also handle arrays, duplicate field names, truncated values, encoded data, and variants that the pipeline's parser actually supports. If unparseable, do not log the raw payload as a fallback.
 
-### 7.2. Header và cookie
+### 7.2. Headers and cookies
 
-Tên header không phân biệt hoa thường, còn một header có thể có nhiều giá trị. Chính sách phải áp dụng cho toàn bộ `Authorization`, `Cookie` và `Set-Cookie`, kể cả khi nguồn thu thập đổi cách biểu diễn.
+Header names are case-insensitive, and a single header can have multiple values. Policy must apply to all `Authorization`, `Cookie`, and `Set-Cookie` headers, even when collection sources change representation.
 
-Không che riêng một cookie session rồi vô tình giữ nguyên cookie chứa recovery state khác.
+Do not redact a single session cookie while accidentally keeping another cookie containing recovery state intact.
 
-### 7.3. URL và đường dẫn
+### 7.3. URLs and paths
 
-Ưu tiên ghi tên route hoặc mẫu đường dẫn, chẳng hạn:
+Prefer logging route names or path patterns, such as:
 
 ```text
 route=/recovery/complete
 ```
 
-thay vì URL đầy đủ có query string. Nếu token nằm trong path, chỉ bỏ query string là chưa đủ.
+instead of full URLs with query strings. If a token is in the path, stripping only the query string is insufficient.
 
-Nếu cần xử lý URL, phải xét cách giải mã, tên tham số lặp và dữ liệu không hợp lệ. Một biểu thức chính quy đơn giản tìm `token=...` không đủ làm ranh giới duy nhất cho mọi định dạng.
+If URLs must be processed, account for decoding, repeated parameter names, and malformed data. A simple regular expression looking for `token=...` is insufficient as the sole boundary across all formats.
 
-### 7.4. Trường không nhận diện được
+### 7.4. Unrecognized fields
 
-Trường mới không nên tự được xuất vào log chỉ vì chưa có trong danh sách cấm. Một schema sự kiện có phiên bản có thể loại trường ngoài danh sách cho phép hoặc từ chối phần dữ liệu bổ sung, trong khi vẫn giữ sự kiện cốt lõi an toàn.
+New fields should not automatically be emitted to logs simply because they are absent from a blocklist. A versioned event schema can drop fields outside the allowlist or reject additional data while keeping the core event safe.
 
-Regex có ích như lớp phát hiện bổ sung, nhưng không hiểu đầy đủ ý nghĩa của dữ liệu hoặc mọi cách biểu diễn bí mật.
+Regex is useful as an additional detection layer, but does not fully understand data semantics or every secret representation.
 
-## 8. Exception, log injection và dữ liệu tự do
+## 8. Exceptions, log injection, and free-form data
 
-Một lỗi gọi nhà cung cấp email có thể mang nguyên URL, request body hoặc nội dung phản hồi trong exception. Ghi một câu thông báo an toàn rồi đính kèm toàn bộ `Throwable` vẫn có thể làm lộ dữ liệu.
+An error calling an email provider can carry full URLs, request bodies, or response contents inside the exception. Logging a safe message while attaching the entire `Throwable` can still leak data.
 
-Cách xử lý phù hợp có thể là:
+An appropriate approach can be:
 
-1. Ánh xạ lỗi sang mã được kiểm soát như `DELIVERY_PROVIDER_UNAVAILABLE`.
-2. Giữ correlation ID để liên kết với giao dịch.
-3. Không xuất trực tiếp `exception.getMessage()` nếu chưa biết nội dung có thể chứa gì.
-4. Chỉ thu thập thông tin chẩn đoán bổ sung qua đường đã xử lý dữ liệu nhạy cảm.
+1. Map the error to a controlled code such as `DELIVERY_PROVIDER_UNAVAILABLE`.
+2. Keep the correlation ID to link with the transaction.
+3. Do not directly emit `exception.getMessage()` unless you know what it can contain.
+4. Collect additional diagnostics only through a path that handles sensitive data.
 
-Cần xem cả message của cause, suppressed exception và thuộc tính tự động do công cụ ghi lỗi thu thập. Stack trace không mặc nhiên là dữ liệu sạch.
+Inspect cause messages, suppressed exceptions, and attributes automatically captured by error-logging tools as well. Stack traces are not inherently clean data.
 
-Log injection là vấn đề khác nhưng có liên quan. Nếu một định danh chứa ký tự xuống dòng được nối trực tiếp vào log dạng văn bản, nó có thể tạo dòng giống một sự kiện khác. Che bí mật chưa bảo đảm tính toàn vẹn của nhật ký.
+Log injection is a distinct but related issue. If an identifier containing newline characters is concatenated directly into text-based logs, it can forge lines resembling another event. Redacting secrets does not guarantee log integrity.
 
-Nên dùng trường được kiểm soát, encoder phù hợp với định dạng đầu ra và giới hạn độ dài. Nếu cần giữ dữ liệu tự do, xử lý ký tự điều khiển và ngữ cảnh hiển thị; không xem việc dùng structured logging là bảo đảm rằng mọi giao diện xuất hoặc tải log đều xử lý đúng.
+Use controlled fields, encoders appropriate for the output format, and length limits. If free-form data must be kept, handle control characters and display contexts; do not treat structured logging as a guarantee that every export interface or log viewer handles it safely.
 
-## 9. Redaction phải xảy ra trước nơi tạo bản sao đầu tiên
+## 9. Redaction must happen before the first copy is created
 
-Một pipeline thiết kế có thể như sau:
+A pipeline can be designed as follows:
 
 ```mermaid
 flowchart LR
-    A[Sự kiện nghiệp vụ] --> B[Tạo dữ liệu log theo schema cho phép]
-    B --> C[Kiểm tra kiểu, độ dài và dữ liệu nhạy cảm]
-    C --> D[Hàng đợi log đã giảm dữ liệu]
-    D --> E[Collector với lớp lọc bổ sung]
-    E --> F[Kho và cảnh báo có kiểm soát truy cập]
+    A[Business event] --> B[Build log data per allowlisted schema]
+    B --> C[Validate types, length, and sensitive data]
+    C --> D[Minimized log queue]
+    D --> E[Collector with additional filter layer]
+    E --> F[Access-controlled store and alerts]
 ```
 
-Nếu hàng đợi bất đồng bộ chứa đối tượng request gốc, việc che ở lúc ghi tệp là quá muộn đối với vùng đệm đó. Nếu collector nhận dữ liệu thô qua mạng, việc che ở collector không bảo vệ những bản ghi đã tạo tại agent.
+If an asynchronous queue holds the original request object, masking at file write time is too late for that buffer. If a collector receives raw data over the network, masking at the collector does not protect records already created at the agent.
 
-Vì vậy, nên tạo payload log an toàn trước khi đưa vào hàng đợi, tệp hoặc đường xuất đầu tiên do thành phần đó kiểm soát. Ở những thành phần phía trước ứng dụng như gateway, cần cấu hình thu thập riêng.
+Therefore, construct safe log payloads before entering the first queue, file, or export path controlled by that component. At components upstream of the application such as gateways, configure collection separately.
 
-Lớp xử lý ở collector vẫn có ích để chặn sai sót còn lại, nhưng phải xét từng loại tín hiệu: log body, attribute của trace, resource attribute, sự kiện exception và metric label không nhất thiết đi qua cùng một quy tắc.
+A processing layer at the collector remains useful to catch remaining mistakes, but each signal type must be examined: log bodies, trace attributes, resource attributes, exception events, and metric labels do not necessarily pass through the same rules.
 
-Sampling chỉ làm giảm số sự kiện được lưu, không che bí mật trong các sự kiện được chọn. Truyền mã hóa và phân quyền kho log cũng không thay thế việc giảm dữ liệu.
+Sampling only reduces the number of stored events; it does not redact secrets inside selected events. Encrypted transport and log-store authorization also do not replace data minimization.
 
-## 10. Khi bộ lọc hoặc hệ thống log gặp lỗi
+## 10. When filters or logging systems encounter errors
 
-Một kiểu dự phòng nguy hiểm là:
+A dangerous fallback pattern is:
 
 ```text
-Không parse được payload
-    → ghi nguyên payload để debug
+Failed to parse payload
+    → log raw payload for debugging
 ```
 
-Chính payload bất thường có thể chứa bí mật hoặc được cố ý tạo để vượt bộ lọc.
+The anomalous payload itself may contain secrets or have been intentionally crafted to bypass filters.
 
-Một hành vi dự phòng an toàn hơn:
+A safer fallback behavior:
 
 ```json
 {
@@ -304,18 +304,18 @@ Một hành vi dự phòng an toàn hơn:
 }
 ```
 
-Giữ sự kiện tối thiểu để vận hành biết có dữ liệu bị loại, nhưng không đính kèm bản gốc. Với hàng đợi xử lý lỗi, cũng không tự chuyển payload chưa che vào dead-letter queue có quyền đọc rộng hơn.
+Keep a minimal event so operations knows data was dropped, without attaching the original payload. For error-handling queues, also do not automatically move unredacted payloads into a dead-letter queue with broader read permissions.
 
-Tách hai vấn đề:
+Separate two concerns:
 
-- **Bảo vệ bí mật:** lỗi bộ lọc không được làm hệ thống xuất dữ liệu thô.
-- **Bảo đảm audit:** chính sách của thao tác nhạy cảm phải xác định cách xử lý khi không thể ghi sự kiện audit cần thiết.
+- **Protecting secrets:** filter errors must not cause the system to emit raw data.
+- **Ensuring audit:** policy for sensitive operations must define how to proceed when required audit events cannot be written.
 
-Một cảnh báo kỹ thuật có thể báo số lần loại payload hoặc tình trạng mất kết nối kho log mà không chứa định danh người dùng. Không tự giảm yêu cầu xác minh hoặc cấp lại quyền chỉ vì hạ tầng log gặp lỗi.
+A technical alert can report the count of dropped payloads or log-store disconnection status without containing user identifiers. Do not automatically lower verification requirements or grant access simply because logging infrastructure fails.
 
-## 11. Giữ khả năng điều tra mà không lưu token
+## 11. Preserving investigation capability without storing tokens
 
-Một ID giao dịch có thể liên kết các sự kiện:
+A transaction ID can correlate events:
 
 ```text
 RECOVERY_REQUEST_ACCEPTED
@@ -325,48 +325,48 @@ RECOVERY_REQUEST_ACCEPTED
     → SESSION_INVALIDATION_REQUESTED
 ```
 
-Mỗi sự kiện có thể giữ thời điểm, loại thao tác, kết quả và phiên bản chính sách. Khi cần điều tra chi tiết tài khoản, người có quyền dùng một quy trình tra cứu riêng thay vì lấy email và bí mật từ log.
+Each event can keep timestamps, operation type, outcome, and policy version. When detailed account investigation is needed, authorized personnel use a separate lookup workflow rather than pulling emails and secrets from logs.
 
-Cần phân biệt “đã yêu cầu” với “đã hoàn tất”. Ví dụ, `SESSION_INVALIDATION_REQUESTED` không chứng minh mọi session đã bị vô hiệu hóa. Thiết kế tên sự kiện rõ giúp điều tra mà không cần ghi nội dung nhạy cảm.
+Distinguish "requested" from "completed". For example, `SESSION_INVALIDATION_REQUESTED` does not prove all sessions have been invalidated. Designing clear event names enables investigation without recording sensitive content.
 
-Không dùng correlation ID như mật khẩu để truy cập dữ liệu. Nếu một endpoint hỗ trợ tra cứu giao dịch chỉ yêu cầu ID có trong log, quyền đọc log có thể biến thành quyền đọc tài khoản.
+Do not use correlation IDs like passwords to access data. If a support endpoint for looking up transactions only requires an ID found in logs, log read access can turn into account read access.
 
-Khi cần theo dõi hoạt động theo tài khoản, cân nhắc kho audit giới hạn quyền hơn log vận hành chung. Dữ liệu tối thiểu và khả năng liên kết phải được chọn theo câu hỏi điều tra cụ thể.
+When per-account activity tracking is needed, consider an audit store with tighter permissions than general operational logs. Minimal data and linkability must be chosen according to specific investigation questions.
 
-## 12. Quyền truy cập, lưu giữ và xử lý sự cố lộ log
+## 12. Access control, retention, and handling log leak incidents
 
-Log đã được redaction vẫn có thể tiết lộ thời điểm recovery, loại phương thức bị thay hoặc hành vi tài khoản. Cần phân quyền theo vai trò, giới hạn xuất dữ liệu và ghi nhận các hoạt động truy cập phù hợp.
+Redacted logs can still reveal recovery timestamps, types of methods replaced, or account behavior. Role-based authorization, export limits, and appropriate access logging are required.
 
-Thời gian lưu cần xét cả:
+Retention periods need to consider:
 
-- Kho log đang hoạt động.
-- Chỉ mục tìm kiếm và bản sao.
-- Vùng đệm, tệp cục bộ và dead-letter queue.
-- Bản xuất cho hỗ trợ, công cụ cảnh báo và bản sao lưu.
+- Active log stores.
+- Search indices and replicas.
+- Buffers, local files, and dead-letter queues.
+- Exports for support, alerting tools, and backups.
 
-Nếu phát hiện token thật đã bị ghi, chỉ sửa template log không giải quyết những bản sao đã có. Quy trình xử lý nên xác định phạm vi, hạn chế truy cập và vô hiệu hóa những bí mật còn hiệu lực khi phù hợp, đồng thời bảo toàn bằng chứng qua đường được kiểm soát.
+If real tokens are discovered to have been logged, merely fixing the log template does not resolve existing copies. Incident response should determine scope, restrict access, and invalidate active secrets when appropriate, while preserving evidence through controlled channels.
 
-Không sao chép nguyên token bị lộ vào ticket để báo rằng “token này đã bị lộ”. Dùng ID giao dịch và thông tin vị trí bản ghi với quyền truy cập thích hợp.
+Do not copy the leaked token verbatim into a ticket to report "this token was leaked". Use transaction IDs and record location details with appropriate access controls.
 
-Tương tự, không bật ghi đầy đủ body trên production như một cách chẩn đoán mặc định. Nhu cầu chẩn đoán nên được đáp ứng bằng sự kiện có chọn lọc; mọi đường thu thập bổ sung vẫn phải giữ ranh giới dữ liệu đã xác định.
+Similarly, do not enable full body logging in production as a default diagnostic approach. Diagnostic needs should be met with selective events; every additional collection path must preserve defined data boundaries.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Cách làm | Vì sao chưa đủ | Hướng thiết kế phù hợp hơn |
+| Practice | Why it is insufficient | Better design direction |
 | --- | --- | --- |
-| Chỉ che ở màn hình xem log | Dữ liệu thô còn trong kho và bản xuất | Loại dữ liệu trước khi lưu hoặc truyền |
-| Che field `password` | Token có thể nằm ở URL, header hoặc `value` | Dựa vào schema và ngữ cảnh |
-| Chỉ áp dụng ở mức INFO | DEBUG và exception vẫn lộ | Giữ quy tắc dữ liệu ở mọi mức |
-| Băm OTP rồi ghi log | Không gian OTP nhỏ vẫn có thể bị dò | Dùng ID giao dịch độc lập |
-| Chỉ bỏ query string | Token có thể ở path hoặc body | Giảm dữ liệu theo route và cấu trúc |
-| Log nguyên entity để tiện debug | Serializer có thể xuất trường bí mật mới | Tạo sự kiện riêng với danh sách cho phép |
-| Collector đã có bộ lọc | Agent hoặc proxy có thể lưu trước đó | Kiểm soát tại từng nơi thu thập |
-| Log đã mã hóa nên giữ đầy đủ | Người có quyền giải mã vẫn đọc bí mật | Giảm dữ liệu trước, bảo vệ kho sau |
-| Bộ lọc lỗi thì ghi payload gốc | Tạo đường vượt redaction | Giữ sự kiện tối thiểu, bỏ phần không an toàn |
-| Không ghi gì liên quan recovery | Mất dấu hiệu điều tra và phát hiện lạm dụng | Ghi sự kiện có cấu trúc và dữ liệu tối thiểu |
+| Masking only in the log viewer UI | Raw data remains in storage and exports | Exclude data before storing or transmitting |
+| Masking the `password` field | Tokens may reside in URLs, headers, or `value` | Rely on schema and context |
+| Applying only at INFO level | DEBUG and exceptions still leak | Enforce data rules at all levels |
+| Hashing OTPs then logging | Small OTP space can still be brute-forced | Use independent transaction IDs |
+| Stripping only query strings | Tokens can be in paths or bodies | Minimize data by route and structure |
+| Logging whole entities for debug convenience | Serializers may expose new secret fields | Create dedicated events with an allowlist |
+| Collector already has a filter | Agents or proxies may have stored it earlier | Control at every collection point |
+| Logs are encrypted so keep everything | Those with decryption rights can still read secrets | Minimize data first, protect storage second |
+| Logging original payload when filter fails | Creates a bypass around redaction | Keep minimal event, drop unsafe part |
+| Logging nothing related to recovery | Loses investigation signals and abuse detection | Log structured events with minimal data |
 
-## 14. Nguyên tắc áp dụng
+## 14. Guiding principles
 
-Một bản ghi recovery tốt giải thích được kết quả mà không chứa bí mật để thực hiện lại thao tác. Hãy bắt đầu từ câu hỏi điều tra cần trả lời, chọn các trường được phép và tạo sự kiện riêng trước khi dữ liệu đi vào hạ tầng log.
+A good recovery log explains the outcome without containing secrets to replay the operation. Start from the investigation questions that need answers, select allowlisted fields, and build dedicated events before data enters logging infrastructure.
 
-Kết hợp giảm dữ liệu tại nguồn, lớp lọc bổ sung, quyền truy cập và thời gian lưu phù hợp. Giữ nguyên nguyên tắc đó cho URL, body, exception, trace, cảnh báo và bản xuất để nhật ký phục vụ bảo vệ tài khoản mà không trở thành một bản sao của kho bí mật recovery.
+Combine data reduction at the source, additional filter layers, access controls, and appropriate retention periods. Apply that same principle to URLs, bodies, exceptions, traces, alerts, and exports so logs serve account protection without becoming a mirror of the recovery secret store.

@@ -1,222 +1,222 @@
-# Workload identity: bảo đảm danh tính cho ứng dụng, dịch vụ và tác vụ tự động
+# Workload identity: assuring identities for applications, services, and automated tasks
 
-Một hệ thống thương mại điện tử dùng `order-api`, `export-worker`, cơ sở dữ liệu, object storage và pipeline CI/CD. Các service chạy trong cùng Kubernetes cluster, nên nhóm phát triển từng cho rằng “gọi từ mạng nội bộ là đáng tin”. Sau đó, một workload bị cấu hình sai có thể lấy token của service account với quyền rộng, gửi yêu cầu tới storage và đọc file xuất dữ liệu của tenant khác.
+An e-commerce system uses `order-api`, `export-worker`, a database, object storage, and a CI/CD pipeline. Services run inside the same Kubernetes cluster, so the development team once assumed "calls from the internal network are trustworthy." Later, a misconfigured workload grabbed a broadly privileged service account token, queried storage, and read another tenant's exported files.
 
-Vấn đề có nhiều lớp: **workload nào đang gọi**, **chứng cứ nào chứng minh nó là workload đã được đăng ký**, **credential có đúng đối tượng nhận và còn hiệu lực không**, **workload có quyền với tài nguyên/tenant cụ thể không**, và **làm sao kiểm chứng những điều đó bằng bằng chứng vận hành**?
+The problem has multiple layers: **which workload is calling**, **what evidence proves it is a registered workload**, **is the credential meant for the right recipient and still valid**, **is the workload authorized for the specific resource/tenant**, and **how do we verify all of that with operational evidence**?
 
-**Workload identity** là cách biểu diễn, cấp phát, xác minh và quản lý **danh tính của một thực thể tính toán hoặc phần mềm đang thực thi**: service, container, pod, VM, job, serverless function, build runner hay agent tự động. Workload identity giúp hệ thống ra quyết định tin cậy giữa các máy mà không cần giả vờ mọi kết nối nội bộ đều đáng tin.
+**Workload identity** is how systems represent, issue, verify, and manage **the identity of an executing compute or software entity**: a service, container, pod, VM, job, serverless function, build runner, or automated agent. Workload identity lets systems make machine-to-machine trust decisions without pretending all internal connections are trustworthy.
 
-Trong chương *Identity assurance* của module `SECURITY_SECURITY_ASSURANCE`, mục tiêu là liên kết **rủi ro → yêu cầu xác thực danh tính → controls → kiểm thử/audit → bằng chứng → khắc phục và đánh giá lại liên tục**. Học workload identity vì thế không chỉ là học tạo token; trọng tâm là xây dựng **assurance case** cho những khẳng định về danh tính và quyền của workload trong từng môi trường.
+In the *Identity assurance* chapter of the `SECURITY_SECURITY_ASSURANCE` module, the goal is linking **risks → identity authentication requirements → controls → testing/audits → evidence → remediation and continuous reassessment**. Learning workload identity is therefore not merely generating tokens; the focus is building an **assurance case** for claims about workload identities and permissions across every environment.
 
-> **Ghi nhớ:** **Xác thực workload** trả lời “bên gọi thực sự mang danh tính nào theo nguồn tin cậy nào?”. **Phân quyền workload** trả lời “danh tính đó có được thực hiện hành động này trên tài nguyên này không?”. Credential được ký hợp lệ **không tự động** chứng minh mọi thao tác của workload đều được phép, hoặc workload không bị chiếm quyền.
+> **Remember:** **Workload authentication** answers "Which identity does the caller genuinely hold, according to which trusted source?" **Workload authorization** answers "Is that identity allowed to perform this action on this resource?" Validly signed credentials **do not automatically** prove all workload operations are authorized, or that the workload has not been compromised.
 
-## 1. Workload identity là gì?
+## 1. What is workload identity?
 
-Một **workload** là thực thể phần mềm thực thi công việc trong môi trường máy tính. Nó có thể chạy liên tục như API service, theo lịch như cron job, trong thời gian ngắn như CI runner, hoặc được tạo/hủy thường xuyên như một pod autoscale.
+A **workload** is a software entity executing work in a computing environment. It may run continuously like an API service, on a schedule like a cron job, briefly like a CI runner, or spin up/down frequently like an autoscaling pod.
 
-**Workload identity** thường có ba tầng liên quan nhưng khác nhau:
+**Workload identity** typically involves three related yet distinct layers:
 
-1. **Định danh (identity):** một tên hoặc thuộc tính ổn định theo thiết kế, ví dụ service account và namespace, một SPIFFE ID hoặc identity của cloud role/workload.
-2. **Chứng cứ xác thực (credential):** token ký số, chứng chỉ X.509 với private key, hoặc credential được cấp cho workload để chứng minh danh tính.
-3. **Quyền (authorization):** chính sách quyết định identity đó được gọi API, đọc secret, publish queue hay truy cập dữ liệu nào.
+1. **Identifier (identity):** a designed stable name or attribute—for example, a service account and namespace, a SPIFFE ID, or a cloud role/workload identity.
+2. **Authentication proof (credential):** signed token, X.509 certificate with private key, or credential issued to the workload to prove its identity.
+3. **Privileges (authorization):** policies deciding which APIs, secrets, queues, or data that identity may access.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-Workload            : export-worker của hệ thống đơn hàng
-Logical identity    : service account report-worker trong namespace orders-prod
-Credential          : token ngắn hạn hoặc X.509 SVID
+Workload            : export-worker of the orders system
+Logical identity    : service account report-worker in namespace orders-prod
+Credential          : short-lived token or X.509 SVID
 Audience / peer     : orders-reports-api
-Permission          : report:read trong tenant được ủy quyền
-Trust anchor        : issuer/CA và cơ chế đăng ký/attestation của nền tảng
-Assessment scope    : production, release-X, luồng export-worker -> reports-api
+Permission          : report:read within authorized tenant
+Trust anchor        : platform issuer/CA and registration/attestation mechanism
+Assessment scope    : production, release-X, flow export-worker -> reports-api
 ```
 
-Một tên service trong log không phải chứng cứ. Một container image có tên `report-worker` không đủ chứng minh workload đang chạy là bản đã được phê duyệt. Ngược lại, việc xác minh một danh tính bằng token cũng **không khẳng định** mã nguồn không có lỗi hoặc host không bị xâm nhập.
+A service name in logs is not evidence. A container image named `report-worker` does not prove the running workload is an approved build. Conversely, verifying an identity via a token **does not guarantee** the source code is bug-free or the host is uncompromised.
 
-### Các thuật ngữ cần phân biệt
+### Terms to distinguish
 
-| Thuật ngữ | Ý nghĩa | Sai lầm dễ gặp |
+| Term | Meaning | Common mistake |
 |---|---|---|
-| **Workload identity** | Danh tính được gắn với một thực thể phần mềm/workload | Đồng nhất identity với password/token |
-| **Service account** | Tài khoản hoặc principal được dùng bởi phần mềm | Cho rằng mọi service account luôn là danh tính ngắn hạn |
-| **Credential** | Vật liệu dùng để chứng minh một khẳng định danh tính | Coi token còn hạn là bằng chứng không bị đánh cắp |
-| **Attestation** | Thu thập/kiểm tra chứng cứ về môi trường hoặc thuộc tính workload để hỗ trợ quyết định cấp identity | Coi attestation là bằng chứng toàn bộ hệ thống không có lỗ hổng |
-| **Issuer / certificate authority (CA)** | Thành phần có thẩm quyền cấp token/chứng chỉ theo chính sách tin cậy | Tin mọi credential có chữ ký mà không kiểm tra issuer/chain |
-| **Audience (`aud`)** | Bên nhận hoặc hệ thống mục tiêu mà token được cấp để sử dụng | Chấp nhận token dành cho API khác |
-| **Subject (`sub`)** | Chủ thể được token diễn tả theo quy ước của issuer | Tin `sub` client tự nhập vào request |
-| **Trust domain** | Không gian quản trị danh tính/trust anchor và quy tắc liên quan | Gộp production và development thành một phạm vi tin |
-| **Authorization policy** | Quy tắc cấp quyền theo action/resource/context | Dùng authentication thành giấy phép “admin mọi nơi” |
-| **Identity lifecycle** | Đăng ký, cấp, sử dụng, đổi, thu hồi và ngừng danh tính | Quên thu hồi quyền khi ứng dụng bị loại bỏ |
+| **Workload identity** | Identity attached to a software/workload entity | Equating identity with passwords/tokens |
+| **Service account** | Account or principal used by software | Assuming every service account is always short-lived |
+| **Credential** | Material used to prove an identity assertion | Treating an unexpired token as proof it wasn't stolen |
+| **Attestation** | Collecting/checking evidence of workload environment or attributes to support identity issuance | Treating attestation as proof the entire system has no vulnerabilities |
+| **Issuer / certificate authority (CA)** | Component authorized to issue tokens/certificates per trust policy | Trusting any signed credential without checking issuer/chain |
+| **Audience (`aud`)** | Intended recipient or target system for which the token was issued | Accepting tokens meant for another API |
+| **Subject (`sub`)** | Subject described by the token per issuer convention | Trusting client-entered `sub` in requests |
+| **Trust domain** | Governance space for identities/trust anchors and related rules | Merging production and development into one trust scope |
+| **Authorization policy** | Rules granting access by action/resource/context | Using authentication as a blanket "admin everywhere" pass |
+| **Identity lifecycle** | Registering, issuing, using, rotating, revoking, and retiring identities | Forgetting to revoke rights when applications retire |
 
-## 2. Vì sao workload identity quan trọng với security assurance?
+## 2. Why does workload identity matter to security assurance?
 
-Trong kiến trúc microservices, một request thường đi qua nhiều thành phần. Nếu mọi service dùng chung một API key hoặc chỉ tin mạng nội bộ, rất khó biết **ai làm gì**, giới hạn phạm vi thiệt hại và thu hồi quyền khi một thành phần bị chiếm.
+In microservices architectures, requests traverse multiple components. If all services share one API key or trust the internal network blindly, it becomes very hard to know **who did what**, contain blast radius, and revoke privileges when a component is compromised.
 
-Những rủi ro chính:
+Key risks:
 
-- **Static shared secrets:** nhiều service dùng chung password/API key, khó quy nguồn và xoay khóa.
-- **Overprivileged service account:** một job đọc báo cáo có quyền quản trị cả storage hoặc IAM.
-- **Identity spoofing:** client hoặc workload giả mạo header/tên service để được tin.
-- **Token replay hoặc token substitution:** một token bị lấy lại hoặc đưa tới endpoint khác không kiểm tra `aud`.
-- **Confused deputy:** service đặc quyền bị dụ thực hiện hành động thay bên ít quyền hơn.
-- **Compromised runner/container:** kẻ tấn công chiếm môi trường thực thi và dùng credential hợp lệ của workload.
-- **Misconfigured trust:** production chấp nhận identity hoặc credential từ môi trường test.
-- **Stale identity:** service đã ngừng chạy nhưng IAM role, secret hoặc trust relationship vẫn tồn tại.
-- **Loss of accountability:** không thể truy vết hành động về đúng workload, phiên bản và nguồn phát hành.
+- **Static shared secrets:** multiple services share passwords/API keys, hindering attribution and rotation.
+- **Overprivileged service accounts:** a report-reading job holds admin rights over entire storage or IAM.
+- **Identity spoofing:** clients or workloads forge headers/service names to gain trust.
+- **Token replay or token substitution:** a stolen token is reused or sent to another endpoint skipping `aud` checks.
+- **Confused deputy:** a privileged service is tricked into acting for a less-privileged caller.
+- **Compromised runner/container:** attackers hijack an execution environment and wield the workload's valid credentials.
+- **Misconfigured trust:** production accepts identities or credentials from test environments.
+- **Stale identities:** a service shuts down yet IAM roles, secrets, or trust relationships persist.
+- **Loss of accountability:** inability to trace actions back to the exact workload, version, and deployment source.
 
-### Một tình huống cụ thể
+### A concrete scenario
 
-`export-worker` cần lấy dữ liệu báo cáo từ `reports-api`. Nếu `reports-api` chỉ kiểm tra `X-Service: export-worker`, bất kỳ bên nào gửi được HTTP request có thể tự ghi header đó. Nếu chỉ kiểm tra token hợp lệ do issuer cấp nhưng không kiểm tra audience, token dành cho service khác có thể được dùng sai chỗ. Và ngay cả khi token hợp lệ đúng workload, nếu API không giới hạn **tenant** của job, worker có thể bị lạm dụng để đọc dữ liệu tenant không được phép.
+`export-worker` needs to fetch report data from `reports-api`. If `reports-api` only checks `X-Service: export-worker`, anyone able to send HTTP requests can write that header. If it checks only a valid issuer-signed token without checking audience, tokens issued for other services can be misused. And even when the token validly identifies the right workload, if the API fails to restrict the job's **tenant**, the worker can be abused to read unauthorized tenant data.
 
-Vì vậy assurance phải chứng minh **cả đường định danh, xác thực và phân quyền ở đúng trust boundary**.
+Therefore, assurance must verify **identification, authentication, and authorization paths right at the trust boundaries**.
 
-## 3. Phân biệt human identity và workload identity
+## 3. Distinguishing human identity and workload identity
 
-| Khía cạnh | Human identity | Workload identity |
+| Dimension | Human identity | Workload identity |
 |---|---|---|
-| **Chủ thể** | Người dùng, nhân viên, quản trị viên, nhà thầu | Service, job, pod, VM, function, build runner |
-| **Khởi tạo** | Quy trình nhân sự, định danh người dùng, account onboarding | Đăng ký workload, deployment metadata, cloud/Kubernetes identity |
-| **Chứng cứ thường gặp** | Passwordless, MFA, phiên, token sau đăng nhập | X.509, mTLS, OIDC token, projected service account token, federation |
-| **Vòng đời** | Joiner–Mover–Leaver, đổi vai trò | Deploy–scale–rotate–revoke–retire, owner thay đổi |
-| **Tốc độ thay đổi** | Từ ngày đến tháng, có khi ngắn hơn | Có thể theo giây/phút với pod/job tạm thời |
-| **Đối tượng phê duyệt quyền** | Line manager, data/system owner | Application/technical owner, platform/IAM owner |
-| **Mối đe dọa nổi bật** | Phishing, chiếm phiên, đặc quyền dư | Secret leak, token reuse, pod/runner compromise, identity spoofing |
-| **Bằng chứng trọng yếu** | Quyết định cấp/quyền, identity proofing, access review | Workload registration, attestation, issuer/CA, token policy, runtime/deployment evidence |
+| **Subject** | Users, staff, administrators, contractors | Services, jobs, pods, VMs, functions, build runners |
+| **Initialization** | HR processes, user identification, account onboarding | Workload registration, deployment metadata, cloud/Kubernetes identity |
+| **Typical evidence** | Passwordless, MFA, sessions, post-login tokens | X.509, mTLS, OIDC tokens, projected service account tokens, federation |
+| **Lifecycle** | Joiner–Mover–Leaver, role changes | Deploy–scale–rotate–revoke–retire, owner changes |
+| **Rate of change** | Days to months, occasionally shorter | Seconds/minutes for ephemeral pods/jobs |
+| **Privilege approver** | Line managers, data/system owners | Application/technical owners, platform/IAM owners |
+| **Prominent threats** | Phishing, session hijacking, excessive privileges | Secret leaks, token reuse, pod/runner compromise, identity spoofing |
+| **Critical evidence** | Grant decisions, identity proofing, access reviews | Workload registration, attestation, issuer/CA, token policies, runtime/deploy evidence |
 
-Các khái niệm **AAL (Authenticator Assurance Level)** trong một số chuẩn xác thực người dùng không nên được gán máy móc cho workload như thể workload có MFA kiểu con người. Với máy, cần nêu rõ tiêu chí riêng về **bootstrap, attestation, credential, proof of possession, issuer, audience, authorization và lifecycle**.
+**AAL (Authenticator Assurance Level)** concepts from human authentication standards should not be mechanically applied to workloads as if machines have human MFA. For machines, define explicit criteria for **bootstrap, attestation, credentials, proof of possession, issuers, audiences, authorization, and lifecycles**.
 
-**Một workload có thể hành động thay mặt người dùng**, nhưng identity của service và identity của người dùng là hai chủ thể khác nhau. Khi cần delegation, phải xác định quyền được ủy quyền, scope, thời hạn, người dùng gốc và khả năng audit; không ngầm chuyển quyền quản trị của service cho mọi request do user gửi.
+**A workload may act on behalf of a user**, yet the service's identity and the user's identity are two separate subjects. When delegation is required, specify delegated permissions, scopes, lifetimes, originating user, and auditability; never implicitly grant service admin rights to every user-initiated request.
 
-## 4. Mô hình kiến trúc và trust boundaries
+## 4. Architecture model and trust boundaries
 
-Giả sử một nền tảng có `frontend`, `order-api`, `export-worker`, queue, `reports-api` và kho dữ liệu.
+Suppose a platform has `frontend`, `order-api`, `export-worker`, a queue, `reports-api`, and a data store.
 
 ```mermaid
 flowchart LR
-    U["Người dùng"] --> G["Gateway"]
+    U["User"] --> G["Gateway"]
     G --> API["Order API"]
     API --> Q[("Queue")]
     Q --> W["Export Worker"]
     W -- "Workload credential + job" --> R["Reports API"]
     R --> DB[("Tenant reports DB")]
     W --> OBJ[("Export object storage")]
-    IDP["Workload Identity Issuer / Trust Service"] -. "Cấp chứng cứ theo attestation" .-> W
+    IDP["Workload Identity Issuer / Trust Service"] -. "Issues proof per attestation" .-> W
     IDP -. "Trust anchor / verifier config" .-> R
     IAM["Authorization policy / registry"] -. "Allowed workload / tenant scope" .-> R
 ```
 
-**Các ranh giới cần đánh giá:**
+**Boundaries to assess:**
 
-| Boundary | Điều không thể mặc nhiên tin | Kiểm tra và bằng chứng cần có |
+| Boundary | What cannot be blindly trusted | Required checks and evidence |
 |---|---|---|
-| Gateway → API | Danh tính user và quyền với tài nguyên | User token validation, object-level authorization |
-| API → queue | Producer, tenant/job/approval trong message | Producer IAM, nguồn job đáng tin, schema và authorization |
-| Queue → worker | Payload có thể bị sửa hoặc đến từ producer ít quyền | Kiểm tra job origin, tenant binding, replay/idempotency |
-| Worker → reports API | Bên gọi thật, credential và phạm vi gọi | Workload authentication, issuer/audience/expiry, permission |
-| Reports API → DB | Quyền đọc đối tượng/tenant, service account DB | Query/DB policy, least privilege, cross-tenant tests |
-| Worker → object storage | Quyền ghi file, đường tải và thời hạn | Workload IAM, storage ACL/policy, download authorization |
-| CI/CD → production | Artefact/runner nào được quyền deploy | Workload federation, branch/environment conditions, approvals |
+| Gateway → API | User identity and resource permissions | User token validation, object-level authorization |
+| API → queue | Producer, tenant/job/approval inside message | Producer IAM, trusted job source, schema, and authorization |
+| Queue → worker | Payload may be altered or come from low-privilege producer | Verify job origin, tenant binding, replay/idempotency |
+| Worker → reports API | True caller, credentials, and call scope | Workload authentication, issuer/audience/expiry, permissions |
+| Reports API → DB | Object/tenant read rights, DB service account | Query/DB policies, least privilege, cross-tenant tests |
+| Worker → object storage | Write permissions, download paths, and lifetimes | Workload IAM, storage ACLs/policies, download authorization |
+| CI/CD → production | Which artifact/runner may deploy | Workload federation, branch/environment conditions, approvals |
 
-Điều kiện quan trọng: **mTLS có thể xác thực peer/workload theo thiết kế, nhưng không tự cấp quyền nghiệp vụ**. Tương tự, token có `sub=export-worker` cần được xác minh bởi bên nhận; gửi một chuỗi `sub` từ payload không phải authentication.
+Critical condition: **mTLS can authenticate peers/workloads by design, yet does not automatically grant business privileges**. Similarly, a token with `sub=export-worker` must be verified by the receiver; sending a `sub` string in the payload is not authentication.
 
-## 5. Chuỗi tin cậy của workload identity
+## 5. The workload identity trust chain
 
-Một thiết kế tin cậy có thể mô tả thành bảy giai đoạn. Mỗi giai đoạn có thể tạo một control và một điểm cần assurance.
+A trust design can be broken into seven stages. Each stage yields a control and an assurance checkpoint.
 
 ```mermaid
 flowchart TD
-    A["1. Đăng ký workload và owner"] --> B["2. Bootstrap + xác minh thuộc tính / attestation"]
-    B --> C["3. Cấp token/chứng chỉ ngắn hạn"]
-    C --> D["4. Workload chứng minh credential tại peer"]
-    D --> E["5. Peer xác minh trust + identity claims"]
-    E --> F["6. Authorization theo action/resource/context"]
+    A["1. Register workload and owner"] --> B["2. Bootstrap + verify attributes / attestation"]
+    B --> C["3. Issue short-lived token/certificate"]
+    C --> D["4. Workload proves credential to peer"]
+    D --> E["5. Peer verifies trust + identity claims"]
+    E --> F["6. Authorize by action/resource/context"]
     F --> G["7. Logging + rotation/revocation/reassessment"]
     G --> B
 ```
 
-### 5.1. Đăng ký và cấp quyền ban đầu
+### 5.1. Initial registration and provisioning
 
-Trước tiên phải biết workload **được tạo bởi ai**, phục vụ ứng dụng/môi trường nào, chạy dưới danh tính nào và cần gọi tài nguyên gì. Một inventory cơ bản nên có:
+First, establish **who created** the workload, which app/environment it serves, what identity it runs under, and what resources it needs to call. A basic inventory should capture:
 
-- Application/system owner và technical owner.
-- Tên workload, namespace/project/account và môi trường.
+- Application/system owner and technical owner.
+- Workload name, namespace/project/account, and environment.
 - Workload type: deployment, job, serverless, VM, CI runner.
-- Trust domain hoặc issuer được tin.
-- Quyền truy cập cần thiết, tài nguyên, audience, tenant/project scope.
-- Người có thẩm quyền thay deployment và policy cấp identity.
-- Cơ chế cấp/đổi/thu hồi credential; thời điểm xem lại và sunset date nếu có.
+- Trusted trust domain or issuer.
+- Required access rights, resources, audiences, tenant/project scopes.
+- Parties authorized to change deployments and identity issuance policies.
+- Credential issuance/rotation/revocation mechanisms; review dates and sunset dates if applicable.
 
-Thiếu owner và phạm vi đồng nghĩa không có cơ sở đáng tin để chứng nhận quyền dài hạn của machine identity.
+Lacking an owner and scope leaves no reliable basis to certify long-term machine identity rights.
 
-### 5.2. Bootstrap: ban đầu ai được tin?
+### 5.2. Bootstrap: who is trusted initially?
 
-Vấn đề “con gà và quả trứng”: workload chưa có credential thì **căn cứ nào** cho hệ thống phát hành identity tin rằng nó là workload đã đăng ký?
+The chicken-and-egg problem: when a workload lacks credentials, **on what basis** does the identity issuer trust it is a registered workload?
 
-Các nguồn bootstrap/attestation có thể gồm:
+Possible bootstrap/attestation sources include:
 
-- Kubernetes service account được gắn với pod theo API server và các thuộc tính điều phối.
-- Instance identity hoặc metadata được cloud provider bảo vệ theo mô hình của họ.
-- Node/agent attestation bằng cơ chế phù hợp hạ tầng.
-- Chứng cứ từ môi trường thực thi, tính toàn vẹn boot/host hoặc hardware root khi được sử dụng.
-- Quan hệ trust do pipeline và deployment policy tạo, nếu có bằng chứng tương ứng.
+- Kubernetes service accounts bound to pods by the API server and orchestration attributes.
+- Instance identities or metadata protected by cloud providers under their respective models.
+- Node/agent attestation via infrastructure-appropriate mechanisms.
+- Execution-environment evidence, boot/host integrity, or hardware roots where used.
+- Trust established by pipelines and deployment policies, where backed by corresponding evidence.
 
-**Attestation chỉ mạnh bằng nguồn dữ liệu và root of trust của nó.** Một namespace hoặc label do bên ít quyền có thể tự tạo không phải chứng cứ mạnh về tính hợp pháp của workload. Nếu kẻ tấn công có quyền deploy pod với service account đặc quyền, một token hoàn toàn hợp lệ vẫn có thể được cấp cho workload ngoài ý muốn.
+**Attestation is only as strong as its underlying data and root of trust.** A namespace or label that low-privilege users can freely set is weak evidence of workload legitimacy. If attackers can deploy pods under privileged service accounts, completely valid tokens can still be issued to unintended workloads.
 
-### 5.3. Issuance: cấp chứng cứ có giới hạn
+### 5.3. Issuance: granting bounded credentials
 
-Issuer cấp token/chứng chỉ với **danh tính, audience hoặc peer scope, thời hạn, khóa/chữ ký** và những thuộc tính cần thiết. Nên ưu tiên credential ngắn hạn, được cấp động và gắn với workload hiện tại khi nền tảng hỗ trợ.
+Issuers grant tokens/certificates specifying **identity, audience or peer scope, lifetime, keys/signatures**, and necessary attributes. Prefer dynamically issued, short-lived credentials bound to the active workload where supported by the platform.
 
-Không nên truyền secret dài hạn qua build image, environment variables rộng hoặc repository nếu có phương án identity federation phù hợp. Tuy nhiên, credential ngắn hạn **không tự ngăn** việc bị lạm dụng trong khoảng thời gian còn hiệu lực.
+Avoid passing long-lived secrets via build images, broad environment variables, or repositories when suitable identity federation exists. Still, short-lived credentials **do not prevent** abuse within their active validity window.
 
-### 5.4. Verification: bên nhận phải xác minh
+### 5.4. Verification: receivers must validate
 
-Bên nhận cần kiểm tra chứng cứ bằng trust anchors và validation rules **đã được cấu hình có thẩm quyền**, thay vì tin header do client gửi. Với token ký số, có thể cần kiểm tra chữ ký/thuật toán được phép, issuer, audience, thời hạn, `nbf` nếu có, subject và chính sách revocation/binding thích hợp.
+Receivers must verify credentials against **authoritatively configured** trust anchors and validation rules rather than trusting client headers. For signed tokens, this may require checking allowed signatures/algorithms, issuer, audience, lifetime, `nbf` where present, subject, and appropriate revocation/binding policies.
 
-Với mTLS, bên nhận cần tin đúng CA/bundle, kiểm tra chứng chỉ còn hạn và danh tính workload trong SAN theo quy ước, không chỉ chứng minh “kết nối có mã hóa”.
+With mTLS, receivers must trust the right CA/bundle, verify valid unexpired certificates, and check workload identifiers in SANs per convention—not merely proving "the connection is encrypted."
 
-### 5.5. Authorization: chỉ quyền cần thiết
+### 5.5. Authorization: only necessary privileges
 
-Sau khi có authenticated workload principal, hệ thống vẫn phải kiểm tra:
+Once an authenticated workload principal is established, the system must still check:
 
-- Workload nào, thuộc môi trường/trust domain nào?
-- Được gọi endpoint, method và action nào?
-- Có được đọc/ghi dữ liệu tenant hoặc project nào?
-- Có thể lấy secret, publish message, thực hiện export/deploy không?
-- Quyền có được giới hạn theo thời điểm, trạng thái job/approval và đối tượng không?
+- Which workload, from which environment/trust domain?
+- Which endpoints, methods, and actions are permitted?
+- Which tenant or project data may be read/written?
+- Can it fetch secrets, publish messages, execute exports/deployments?
+- Are permissions bounded by time, job/approval status, and target objects?
 
-**Authentication success ≠ authorization success.** Đây là một claim khác và cần test/evidence riêng.
+**Authentication success ≠ authorization success.** That is a separate claim requiring separate tests and evidence.
 
-### 5.6. Lifecycle và operational evidence
+### 5.6. Lifecycle and operational evidence
 
-Khi workload autoscale, nâng bản build, đổi namespace, thay owner hoặc ngừng hoạt động, danh tính và quyền cần được quản lý lại. Log/telemetry phải cho phép truy vết principal, endpoint, kết quả, thời gian và ngữ cảnh tài nguyên mà không lưu credential nguyên bản.
+When workloads autoscale, upgrade builds, switch namespaces, change owners, or retire, identities and privileges must be updated. Logs/telemetry must trace principals, endpoints, outcomes, timestamps, and resource contexts without recording raw credentials.
 
-## 6. Những cách triển khai workload identity phổ biến
+## 6. Common workload identity implementations
 
-| Mô hình | Bản chất | Khi nào phù hợp | Giới hạn cần xét |
+| Model | Nature | When suitable | Limits to evaluate |
 |---|---|---|---|
-| **Kubernetes service account token** | Token cho danh tính service account gắn với workload trong cluster | Pod gọi Kubernetes API hoặc hệ thống tin issuer/token được cấu hình | Quyền SA và quyền tạo pod là ranh giới; audience và validator phải đúng |
-| **SPIFFE / SPIRE** | Định danh workload chuẩn hóa cùng hạ tầng phát hành/attestation | Service-to-service đa môi trường, cần identity thống nhất | Cần quản lý trust domain, attestation, agent/CA và policy |
-| **mTLS với workload certificate** | X.509 certificate giúp peer authentication và bảo vệ kênh | Service mesh, internal API hoặc workload giao tiếp với nhau | CA trust, SAN identity, key lifecycle và quyền nghiệp vụ cần riêng |
-| **OIDC workload federation / token exchange** | Token từ issuer bên ngoài đổi thành credential có hạn theo trust policy | K8s/CI/workload gọi cloud API mà không cần static key | Issuer/audience/subject conditions và token exchange phải hạn chế chặt |
-| **Cloud-native workload role/identity** | Role/identity do cloud provider quản trị gắn VM/function/container | Truy cập tài nguyên cloud đúng scope | Metadata exposure, trust policy, least privilege và lifecycle |
-| **Static API key/client secret** | Bí mật được chia sẻ để chứng minh client | Một số hệ legacy hoặc tích hợp hạn chế | Rotation/revocation khó, nguy cơ sao chép và thiếu danh tính riêng |
+| **Kubernetes service account token** | Token for service account identity bound to cluster workloads | Pods calling Kubernetes API or systems trusting configured cluster issuer/tokens | SA rights and pod-creation rights form a boundary; audiences and validators must align |
+| **SPIFFE / SPIRE** | Standardized workload identifiers plus attestation/issuance infrastructure | Cross-environment service-to-service needing unified identities | Requires managing trust domains, attestation, agents/CAs, and policies |
+| **mTLS with workload certificates** | X.509 certificates for peer authentication and channel protection | Service meshes, internal APIs, or peer workloads | CA trust, SAN identities, key lifecycles, and business authorization handled separately |
+| **OIDC workload federation / token exchange** | External issuer tokens exchanged for time-bound credentials per trust policy | K8s/CI/workloads calling cloud APIs without static keys | Issuer/audience/subject conditions and token exchanges must be tightly restricted |
+| **Cloud-native workload roles/identities** | Cloud-managed roles/identities attached to VMs/functions/containers | Scoped access to cloud resources | Metadata exposure, trust policies, least privilege, and lifecycles |
+| **Static API keys/client secrets** | Shared secrets proving client identity | Legacy systems or constrained integrations | Difficult rotation/revocation, copy risks, lack of granular identity |
 
-Không phải mọi tổ chức phải dùng SPIFFE hay service mesh. Chọn giải pháp theo **trust boundaries, threat model, khả năng nền tảng, trách nhiệm vận hành và bằng chứng cần thu**. Một công cụ bảo mật phức tạp nhưng có trust policy quá rộng có thể yếu hơn một phương án ít thành phần và được kiểm soát đúng.
+Not every organization needs SPIFFE or a service mesh. Select solutions based on **trust boundaries, threat models, platform capabilities, operational responsibilities, and required evidence**. A complex security tool with overly broad trust policies can be weaker than a simpler, tightly governed approach.
 
-## 7. Kubernetes service accounts và projected tokens
+## 7. Kubernetes service accounts and projected tokens
 
-Trong Kubernetes, **ServiceAccount** cung cấp danh tính cho các process chạy trong pod trong tương tác với Kubernetes API và có thể dùng làm cơ sở cho các tích hợp identity khác. Workload dùng service account nào phụ thuộc `serviceAccountName` và chính sách tạo pod; quyền thao tác tài nguyên cluster phụ thuộc **RBAC**, không phải tên service account.
+In Kubernetes, a **ServiceAccount** supplies identity for processes inside pods interacting with the Kubernetes API and can serve as the basis for other identity integrations. Which service account a workload uses depends on `serviceAccountName` and pod creation policies; cluster permissions depend on **RBAC**, not the service account's name.
 
-### 7.1. Định danh và namespace
+### 7.1. Identifiers and namespaces
 
-Một service account thường được nhận diện theo tên **và namespace** trong phạm vi cluster, chẳng hạn `orders-prod/report-worker`. Khi dùng token có `sub`, cần hiểu cách issuer thực sự biểu diễn service account và kiểm tra token được phát hành bởi cluster/issuer tin cậy tương ứng.
+A service account is generally identified by name **and namespace** within a cluster—e.g., `orders-prod/report-worker`. When consuming tokens carrying `sub`, understand how the issuer formats service accounts and verify tokens originate from the matching trusted cluster/issuer.
 
-**Không dùng riêng tên `report-worker` làm danh tính toàn cục.** Các cluster/namespace khác có thể có service account trùng tên nhưng thuộc trust domain và quyền khác. Production và development cần ranh giới policy, dù cách đặt tên workload tương tự.
+**Do not use just the name `report-worker` as a global identifier.** Different clusters/namespaces can share identical service account names under distinct trust domains and privileges. Production and development require policy boundaries even when workload names match.
 
-### 7.2. Mẫu Pod với projected service account token
+### 7.2. Pod sample with projected service account tokens
 
-Ví dụ này tạo service account và chủ động mount một token có audience dành riêng cho `orders-reports-api`. Đây là **manifest học tập**, không phải một bản triển khai đầy đủ cho production.
+This example creates a service account and explicitly mounts a token carrying a dedicated audience for `orders-reports-api`. This is an **educational manifest**, not a complete production deployment.
 
 ```yaml
 apiVersion: v1
@@ -251,46 +251,46 @@ spec:
               expirationSeconds: 3600
 ```
 
-**Ý nghĩa chính:**
+**Key points:**
 
-- `automountServiceAccountToken: false` hạn chế việc mount token mặc định không cần thiết; volume được khai báo **tường minh** cho use case này.
-- `audience: orders-reports-api` yêu cầu một token cho bên nhận cụ thể; bên nhận cũng phải **xác minh đúng audience**, không chỉ nhìn sự tồn tại claim.
-- `expirationSeconds` biểu thị thời hạn được yêu cầu theo khả năng/giới hạn của cluster; ứng dụng phải xử lý vòng đời token, không giả định token bất biến.
-- Projected token được Kubernetes quản lý làm mới theo cơ chế tương ứng. Ứng dụng nên **đọc lại credential** khi cần, thay vì cache giá trị trong bộ nhớ vô thời hạn.
-- Manifest **không tự cấp quyền** cho worker trên `reports-api`, database hoặc object storage.
-- Token audience tùy chỉnh chỉ có ý nghĩa khi `reports-api` có cơ chế kiểm chứng issuer/chữ ký/audience/subject và chính sách ứng dụng phù hợp.
+- `automountServiceAccountToken: false` suppresses unnecessary default token mounts; the volume is **explicitly** declared for this use case.
+- `audience: orders-reports-api` requests a token for a specific recipient; the recipient must also **verify the exact audience**, not merely claim presence.
+- `expirationSeconds` expresses the requested lifetime per cluster capabilities/limits; apps must manage token lifecycles rather than assuming immutable tokens.
+- Projected tokens are refreshed by Kubernetes per its projection mechanism. Applications should **reload credentials** as needed instead of caching values in memory indefinitely.
+- This manifest **grants zero privileges** to the worker on `reports-api`, databases, or object storage.
+- Custom token audiences matter only when `reports-api` enforces issuer/signature/audience/subject verification and matching app policies.
 
-**Điểm cần chú ý về trust:** ai được tạo/sửa Pod hoặc cấu hình `serviceAccountName` có thể ảnh hưởng workload nhận identity nào. Cần kiểm soát RBAC/admission policy, identity của deployment pipeline và khả năng truy cập token trong pod. Token bị sao chép có thể bị dùng lại trong thời hạn hợp lệ nếu không có ràng buộc và biện pháp chống lạm dụng phù hợp.
+**Trust note:** whoever can create/edit Pods or set `serviceAccountName` controls which identity a workload gets. Control RBAC/admission policies, deployment pipeline identities, and pod-level token access. Copied tokens can be replayed during their valid window without appropriate bindings and abuse controls.
 
-### 7.3. Kiểm chứng thực tế, không chỉ nhìn YAML
+### 7.3. Verify reality, not just YAML
 
-Một review cần kiểm tra:
+A review must verify:
 
-1. Service account thực sự được gán cho pod đang chạy, trong namespace/cluster đúng.
-2. Chính sách RBAC có hạn chế các thao tác Kubernetes API theo nhu cầu không.
-3. Quyền tạo/sửa workload/service account và quyền đọc secret/token có bị cấp quá rộng không.
-4. Audience/issuer/subject được xác minh ở bên nhận ra sao; có tin cluster không đúng không.
-5. Container có đường lấy credential từ pod khác, host, volume hoặc log không.
-6. Rotation, lỗi issuer và thời điểm token hết hạn được hệ thống xử lý an toàn không.
-7. API/worker có authorization theo resource/tenant bên cạnh authentication không.
+1. The exact service account is attached to the running pod in the right namespace/cluster.
+2. RBAC policies restrict Kubernetes API actions as needed.
+3. Permissions to create/edit workloads/service accounts and read secrets/tokens are not overly broad.
+4. How the receiver checks audience/issuer/subject; ensure unintended clusters aren't trusted.
+5. Containers have no paths to read credentials from other pods, hosts, volumes, or logs.
+6. Rotation, issuer failures, and token expiration are handled safely.
+7. APIs/workers enforce resource/tenant authorization alongside authentication.
 
-Một screenshot ServiceAccount trên dashboard không đủ để chứng minh các điều trên.
+A dashboard screenshot of a ServiceAccount is insufficient to prove these points.
 
-## 8. SPIFFE và SPIRE: định danh thống nhất giữa workload
+## 8. SPIFFE and SPIRE: unified identification across workloads
 
-**SPIFFE** là cách chuẩn hóa khái niệm danh tính của workload trong các môi trường triển khai khác nhau. Một workload có thể được gán một **SPIFFE ID** dạng URI, ví dụ:
+**SPIFFE** standardizes workload identity concepts across diverse deployment environments. Workloads can receive a URI-formatted **SPIFFE ID**, for example:
 
 ```text
 spiffe://corp.example/ns/orders-prod/sa/report-worker
 ```
 
-Trong URI này, `corp.example` là *trust domain* minh họa, còn phần đường dẫn biểu diễn tên workload theo **quy ước của tổ chức**. Không nên tự suy luận path chuẩn của mọi deployment chỉ từ ví dụ.
+Here, `corp.example` is an illustrative *trust domain*, while the path expresses the workload name per **organizational convention**. Do not infer universal standard paths across all deployments from one example.
 
-**SVID (SPIFFE Verifiable Identity Document)** là chứng cứ có thể xác minh cho SPIFFE identity, có thể tồn tại ở dạng **X.509-SVID** hoặc **JWT-SVID** theo trường hợp sử dụng. Bên nhận phải xác thực tài liệu theo trust bundle/validator phù hợp và **phân quyền** danh tính sau khi xác minh.
+An **SVID (SPIFFE Verifiable Identity Document)** is verifiable proof of a SPIFFE identity, existing as **X.509-SVID** or **JWT-SVID** per use case. Recipients must validate documents against matching trust bundles/validators and **authorize** the identity post-verification.
 
-**SPIRE** là một triển khai hệ thống giúp cấp/duy trì SPIFFE identity qua registration và attestation. Mô hình thường gồm thành phần server và agent thực hiện những bước nhận diện node/workload, cấp SVID và phối hợp tin cậy.
+**SPIRE** is a system implementation issuing/maintaining SPIFFE identities via registration and attestation. The architecture typically involves server and agent components performing node/workload identification, SVID issuance, and trust coordination.
 
-### Một luồng SVID đơn giản
+### A simple SVID flow
 
 ```mermaid
 sequenceDiagram
@@ -298,34 +298,34 @@ sequenceDiagram
     participant AG as SPIRE Agent
     participant IS as Identity/Attestation Service
     participant B as Workload B
-    W->>AG: Yêu cầu SVID qua Workload API
-    AG->>IS: Chứng cứ node/workload theo cơ chế đã cấu hình
-    IS-->>AG: Identity được đăng ký và chứng cứ hợp lệ
-    AG-->>W: SVID + trust bundle phù hợp
-    W->>B: Kết nối mTLS hoặc JWT theo thiết kế
-    B->>B: Verify chain/issuer, identity, scope và policy
-    B-->>W: PERMIT hoặc DENY
+    W->>AG: Request SVID via Workload API
+    AG->>IS: Node/workload evidence per configured mechanism
+    IS-->>AG: Registered identity and valid proof
+    AG-->>W: SVID + matching trust bundle
+    W->>B: Connect via mTLS or JWT per design
+    B->>B: Verify chain/issuer, identity, scope, and policy
+    B-->>W: PERMIT or DENY
 ```
 
-Sơ đồ trên là **mô hình khái niệm**, không đại diện đầy đủ thứ tự mọi thao tác nội bộ hay cách cấu hình cụ thể của SPIRE. Điểm assurance cần xem là **registration entries, selector/attestation rules, quyền thay đổi chúng, CA/trust bundle, lifecycle của SVID và policy của peer**.
+This diagram is a **conceptual model**, not a full depiction of internal ordering or concrete SPIRE configs. Assurance checkpoints include **registration entries, selector/attestation rules, edit privileges over them, CA/trust bundles, SVID lifecycles, and peer policies**.
 
-### Những claim không được suy ra quá mức
+### Claims never to over-infer
 
-- Có SPIFFE ID **không chứng minh** mã đang chạy không có lỗ hổng.
-- Attestation dựa trên metadata đáng tin **không thay thế** kiểm tra hành động nghiệp vụ.
-- mTLS giữa hai SPIFFE identities **không tự chứng minh** tenant dữ liệu được phép.
-- Một trust domain không nên mở rộng tùy tiện; identity từ dev/test không được tự hưởng quyền prod.
-- Nếu host/node/agent bị xâm nhập, có thể ảnh hưởng tới tính đáng tin của identity hoặc credential; cần đánh giá giới hạn và biện pháp giảm thiểu.
+- Holding a SPIFFE ID **does not prove** running code has no vulnerabilities.
+- Attestation via trusted metadata **does not replace** business-action checks.
+- mTLS between two SPIFFE identities **does not prove** data tenants are permitted.
+- Trust domains must not expand arbitrarily; dev/test identities must never inherit prod rights.
+- Host/node/agent compromises can undermine identity or credential trustworthiness; assess limits and mitigations.
 
-## 9. OIDC federation và cloud workload identity
+## 9. OIDC federation and cloud workload identity
 
-Một trường hợp phổ biến là workload cần truy cập API tài nguyên cloud nhưng không muốn giữ **long-lived access key**. Có thể dùng **workload identity federation**:
+Commonly, workloads need cloud resource APIs without storing **long-lived access keys**. **Workload identity federation** helps:
 
-1. Workload chạy trong môi trường có issuer đáng tin (Kubernetes, CI provider hoặc nền tảng tính toán khác).
-2. Workload nhận một token/credential có chủ thể, audience, thời hạn và các claim được issuer xác thực.
-3. Cloud security token service hoặc hệ thống tương đương **xác minh** credential và điều kiện trust policy.
-4. Nếu phù hợp, hệ thống cấp credential **ngắn hạn, giới hạn quyền** cho role/service principal cloud.
-5. Workload dùng credential cloud để truy cập đúng tài nguyên; các hành động được audit.
+1. Workload runs in an environment with a trusted issuer (Kubernetes, CI provider, or compute platform).
+2. Workload receives an issuer-authenticated token/credential carrying subject, audience, lifetime, and claims.
+3. Cloud security token service or equivalent **validates** the credential and trust policy conditions.
+4. If satisfied, it issues **short-lived, privilege-scoped** credentials for a cloud role/service principal.
+5. Workload uses cloud credentials to access exact resources; actions are audited.
 
 ```mermaid
 sequenceDiagram
@@ -333,77 +333,77 @@ sequenceDiagram
     participant I as Trusted OIDC Issuer
     participant STS as Cloud Token Service
     participant API as Cloud Resource API
-    W->>I: Nhận token theo identity/workflow
-    I-->>W: Signed OIDC token có subject và audience
+    W->>I: Obtain token per identity/workflow
+    I-->>W: Signed OIDC token with subject and audience
     W->>STS: Token exchange / role assumption
-    STS->>STS: Verify issuer, signature, aud, sub và policy
+    STS->>STS: Verify issuer, signature, aud, sub, and policy
     STS-->>W: Temporary scoped cloud credential
-    W->>API: Gọi action với credential tạm thời
-    API->>API: Authorization theo role/resource policy
-    API-->>W: Cho phép / từ chối
+    W->>API: Invoke action with temporary credential
+    API->>API: Authorize per role/resource policy
+    API-->>W: Allow / deny
 ```
 
-**Federation không có nghĩa “bất kỳ token OIDC nào cũng hợp lệ”.** Trust policy phải khóa chặt **issuer**, `aud`, `sub` và thuộc tính phù hợp với nhà cung cấp: repository/workflow/branch/environment/service account/namespace/cluster... tùy trường hợp. Nếu chỉ kiểm tra tên tổ chức mà cho phép mọi repository hoặc branch nhận role deploy production, ranh giới tin cậy có thể bị phá.
+**Federation does not mean "any OIDC token is valid."** Trust policies must tightly pin **issuer**, `aud`, `sub`, and provider-specific attributes: repository/workflow/branch/environment/service account/namespace/cluster, etc. Checking only organization names while letting any repo or branch assume production deploy roles breaks trust boundaries.
 
-### CI/CD là workload identity
+### CI/CD is a workload identity
 
-Pipeline không phải “người dùng vô danh”. Build runner hoặc deployment job cũng là workload, thường có quyền quan trọng:
+Pipelines are not "anonymous users." Build runners or deployment jobs are workloads, often carrying high privileges:
 
-| Hành động | Yêu cầu identity | Quyền cần giới hạn |
+| Action | Identity requirement | Privileges to restrict |
 |---|---|---|
-| Checkout/test | CI workload được cấp quyền đọc nguồn cần thiết | Không cần secret production cho unit tests |
-| Build/scan | Workload thực thi từ workflow/commit được kiểm soát | Chỉ đọc phụ thuộc/công cụ cần thiết |
-| Publish artefact | Identity cho đúng repository/pipeline đã được phê duyệt | Chỉ ghi registry/project được chỉ định |
-| Deploy staging | Job có quyền môi trường staging | Không được tự assume role production |
-| Deploy production | Job có provenance, approval và trust conditions phù hợp | Quyền deployment đúng service/environment, thời hạn ngắn |
+| Checkout/test | CI workload granted read rights to needed sources | No production secrets for unit tests |
+| Build/scan | Workload executes from controlled workflows/commits | Read only needed dependencies/tools |
+| Publish artifact | Identity tied to approved repository/pipeline | Write only to designated registries/projects |
+| Deploy staging | Job holds staging environment rights | Cannot assume production roles |
+| Deploy production | Job holds matching provenance, approvals, and trust conditions | Deploy rights strictly for target service/environment, short lifetime |
 
-**Một token được phát hành hợp lệ cho workflow từ branch không đáng tin vẫn có thể bị lạm dụng** nếu cloud role tin mọi branch. Do đó cần kết hợp branch/environment protection, kiểm soát sửa workflow, quyền release, OIDC claim restrictions và bằng chứng source-to-deployment.
+**A validly issued token for an untrusted branch workflow can still be abused** if cloud roles trust all branches. Combine branch/environment protections, workflow edit controls, release approvals, OIDC claim constraints, and source-to-deployment evidence.
 
-## 10. Xác minh token/chứng chỉ và các kiểm tra không được bỏ qua
+## 10. Token/certificate verification and non-skippable checks
 
-Workload authentication là một **security boundary**. Nếu bên nhận xác thực sai, mọi authorization phía sau có thể dựa trên danh tính giả.
+Workload authentication is a **security boundary**. If receivers mis-authenticate, all downstream authorization rests on a spoofed identity.
 
-### 10.1. Với JWT/OIDC tokens
+### 10.1. For JWT/OIDC tokens
 
-Bên nhận phải sử dụng thư viện/validator phù hợp và kiểm tra ít nhất những thuộc tính áp dụng:
+Receivers must use maintained libraries/validators checking at least applicable attributes:
 
-| Yếu tố | Câu hỏi kiểm chứng | Rủi ro nếu thiếu |
+| Factor | Verification question | Risk if missing |
 |---|---|---|
-| **Signature/algorithm** | Chữ ký có được kiểm đúng và chỉ chấp nhận thuật toán được cho phép? | Token giả, algorithm confusion |
-| **Issuer (`iss`)** | Token có đến từ issuer tin cậy cho môi trường đang xét? | Chấp nhận token từ dev hoặc issuer không kiểm soát |
-| **Audience (`aud`)** | Token có dành cho đúng API/token-exchange service? | Token substitution/confused deputy |
-| **Subject (`sub`)** | Chủ thể có đúng workload đã đăng ký, quy tắc mapping có an toàn? | Impersonation bằng tên/service account tương tự |
-| **Expiry (`exp`)** | Token còn hạn với chính sách clock skew hợp lý? | Dùng credential cũ quá thời gian |
-| **Not-before (`nbf`)** | Token đã đến thời điểm sử dụng nếu claim tồn tại? | Chấp nhận credential chưa hiệu lực |
-| **Issued-at (`iat`)** | Có bất thường về thời gian cấp nếu policy cần kiểm soát không? | Không phát hiện token tuổi/nguồn không hợp lệ |
-| **Key selection/rotation** | Khóa xác minh được lấy từ nguồn tin cậy, đúng issuer, xử lý rollover? | Tin key do attacker chỉ định hoặc sự cố khi rotate |
-| **Replay / token theft** | Có ràng buộc audience, thời hạn, mTLS/token binding hoặc bảo vệ chống replay phù hợp? | Credential hợp lệ bị sao chép dùng lại |
-| **Authorization scope** | Sau khi verify, identity được phép làm gì trên resource nào? | Authentication hợp lệ nhưng truy cập vượt quyền |
+| **Signature/algorithm** | Is signature properly verified and only permitted algorithms allowed? | Forged tokens, algorithm confusion |
+| **Issuer (`iss`)** | Does token originate from an issuer trusted for the environment? | Accepts tokens from dev or uncontrolled issuers |
+| **Audience (`aud`)** | Is token intended for this exact API/token-exchange service? | Token substitution/confused deputy |
+| **Subject (`sub`)** | Does subject match registered workload with safe mapping rules? | Impersonation via similar names/service accounts |
+| **Expiry (`exp`)** | Is token unexpired under reasonable clock-skew policy? | Expired credentials reused |
+| **Not-before (`nbf`)** | Has token reached valid start time if claim exists? | Premature credentials accepted |
+| **Issued-at (`iat`)** | Are issuance-time anomalies detected if checked by policy? | Fails to flag invalid token age/source |
+| **Key selection/rotation** | Keys fetched from trusted source, matching issuer, handling rollovers? | Trusts attacker-pointed keys or outages on rotation |
+| **Replay / token theft** | Audience binding, short TTL, mTLS/token binding, or replay defenses applied? | Copied valid credentials replayed |
+| **Authorization scope** | Post-verification, what actions/resources is identity permitted? | Valid authN yet over-privileged access |
 
-Không phải token nào cũng có đủ mọi claim. Validator phải dựa vào **profile token thực tế và tiêu chí của issuer/bên nhận**. `jti` nếu tồn tại có thể hỗ trợ kiểm soát replay/thu hồi theo thiết kế, nhưng chỉ thấy `jti` trong token **không tự động** ngăn replay.
+Not every token includes every claim. Validators must follow **actual token profiles and issuer/receiver criteria**. Where present, `jti` can support anti-replay/revocation designs, yet merely seeing `jti` **does not automatically** prevent replay.
 
-**Không tự viết thư viện kiểm chữ ký JWT từ đầu** chỉ để tránh dependency. Ví dụ trong bài chỉ xử lý authorization *sau khi* principal đã được tạo bởi thành phần xác thực đáng tin; phần xác minh chứng cứ phải dùng giải pháp được kiểm tra và vận hành phù hợp.
+**Never hand-roll JWT signature verification** just to avoid dependencies. Code examples here handle authorization *after* a trusted component builds the principal; evidence verification must use vetted, maintained solutions.
 
-### 10.2. Với X.509 và mTLS
+### 10.2. For X.509 and mTLS
 
-Kiểm tra thường cần:
+Typically verify:
 
-- Peer certificate chain tới **đúng trust bundle/CA**, còn hạn và phù hợp chính sách.
-- Workload identity nằm ở **SAN phù hợp** (ví dụ URI SAN cho SPIFFE ID); không mặc định tin CN hay chuỗi tùy ý do client đưa vào.
-- Private key được quản lý và chỉ khả dụng theo phạm vi workload phù hợp.
-- Kết nối thực sự xác thực hai chiều nếu thiết kế yêu cầu **mTLS**, không chỉ TLS server authentication.
-- Có chính sách **được phép gọi endpoint/tài nguyên nào** sau khi peer identity đã được xác minh.
-- Rotation/expiry/revocation và sự cố trust bundle được xử lý/giám sát.
+- Peer certificate chains to the **exact trust bundle/CA**, unexpired and policy-compliant.
+- Workload identity sits in an **appropriate SAN** (e.g., URI SAN for SPIFFE ID); do not blindly trust CN or arbitrary client strings.
+- Private keys are governed and accessible solely within intended workload scope.
+- Mutual authentication truly occurs when **mTLS** is required, not merely server-side TLS.
+- Policies specify **which endpoints/resources are permitted** after verifying peer identity.
+- Rotation/expiry/revocation and trust bundle incidents are handled/monitored.
 
-Dù kênh mTLS đã xác thực service A, service B vẫn phải kiểm tra **action, audience/peer scope, environment và tenant**. TLS mã hóa traffic không chứng minh payload nghiệp vụ được ủy quyền.
+Even when mTLS authenticates Service A, Service B must still verify **action, audience/peer scope, environment, and tenant**. Encrypted TLS traffic does not mean business payloads are authorized.
 
-### 10.3. Trust policy và khóa xác minh
+### 10.3. Trust policies and verification keys
 
-Không chấp nhận URL/JWKS/issuer do request gửi vào làm nguồn trust tùy ý. Trust roots và mapping policy phải do người có thẩm quyền quản lý, có review và kiểm thử khi đổi cấu hình. Kiểm tra rằng **key rotation** không làm service fail-open hoặc ngừng xác thực trong thời gian dài không được phát hiện.
+Never accept request-supplied URLs/JWKS/issuers as arbitrary trust sources. Trust roots and mapping policies must be managed by authorized personnel with reviews and tests on config edits. Verify that **key rotation** never causes silent fail-open or prolonged unnoticed validation failures.
 
-## 11. Authenticated workload chưa phải authorized workload
+## 11. Authenticated workload is not yet an authorized workload
 
-Sau xác thực, bên nhận thường tạo một **verified workload principal** có các thuộc tính đã được chứng minh hoặc đối chiếu:
+Post-authentication, receivers often construct a **verified workload principal** holding proven or corroborated attributes:
 
 ```text
 principal:
@@ -417,25 +417,25 @@ principal:
   expiresAt: <verified token/credential expiry>
 ```
 
-Đây là hình thức biểu diễn **logic**. Thuộc tính `tenantScope` và `permissions` có thể cần lấy từ **registry hoặc policy authoritative**, không nhất thiết có trong token. Không được tin chúng chỉ vì client ghi vào JSON hoặc header.
+This is a **logical representation**. `tenantScope` and `permissions` may need fetching from **authoritative registries or policies**, not necessarily embedded inside tokens. Never trust them simply because clients supply them in JSON or headers.
 
-### Ba kiểm tra cần phân biệt
+### Three checks to distinguish
 
-1. **Authentication:** credential thuộc issuer/trust domain được tin và xác định workload.
-2. **Authorization:** workload có quyền gọi `readReport` trên report của tenant A không?
-3. **Business authorization / delegation:** report có thuộc một job đã được phê duyệt và người dùng khởi tạo có quyền không?
+1. **Authentication:** credential comes from a trusted issuer/trust domain and identifies the workload.
+2. **Authorization:** is the workload permitted to call `readReport` on Tenant A's reports?
+3. **Business authorization / delegation:** does the report belong to an approved job, and is the initiating user authorized?
 
-Một worker có `report:read` ở tenant A **không được** thay `tenantId=tenant-B` trong request để đọc tenant B. Nếu worker dùng quyền rộng “đọc mọi tenant” cho toàn bộ request của người dùng, nó có thể trở thành **confused deputy**.
+A worker holding `report:read` for Tenant A **must not** swap `tenantId=tenant-B` in requests to read Tenant B. If a worker applies broad "read any tenant" privileges to arbitrary user requests, it becomes a **confused deputy**.
 
-### Bảo vệ identity propagation
+### Protecting identity propagation
 
-Khi gateway/service mesh đưa identity vào header, ứng dụng chỉ được tin header đó nếu có cơ chế bảo đảm **nguồn phát và tính toàn vẹn của header** (ví dụ chặn đường trực tiếp, xóa header không tin cậy, xác thực proxy/sidecar hoặc token được ký phù hợp). Header `X-Workload-Id: report-worker` do client tự gửi không phải chứng cứ định danh.
+When gateways/service meshes inject identity headers, apps may trust them only when mechanisms ensure **header provenance and integrity** (e.g., blocking direct paths, stripping untrusted headers, authenticating proxies/sidecars, or signed tokens). Client-sent `X-Workload-Id: report-worker` headers are not identity proof.
 
-## 12. Java 17: kiểm tra quyền sau khi đã xác thực workload
+## 12. Java 17: checking authorization after workload authentication
 
-Ví dụ sau mô tả một lớp **authorization policy** ở `orders-reports-api`. `VerifiedWorkload` đại diện cho kết quả **đã được validator riêng xác minh**, không phải object nhận trực tiếp từ body hay header HTTP.
+The example below illustrates an **authorization policy** class in `orders-reports-api`. `VerifiedWorkload` represents an outcome **already verified by a separate validator**, never an object deserialized directly from HTTP bodies or headers.
 
-Nó chỉ cho phép `report-worker` thuộc đúng trust domain/namespace/môi trường đọc tài nguyên **cùng tenant**, có đúng audience và quyền. Tài nguyên có phân loại `PII` cần thêm permission cụ thể.
+It permits only `report-worker` in the exact trust domain/namespace/environment to read **same-tenant** resources with matching audience and privileges. `PII`-classified resources require an extra specific permission.
 
 ```java
 import java.time.Instant;
@@ -470,7 +470,7 @@ public final class WorkloadPolicy {
             return false;
         }
 
-        // Các giá trị identity phải đến từ validator/registry tin cậy.
+        // Identity values must originate from a trusted validator/registry.
         if (!"corp.example".equals(caller.trustDomain())
                 || !"orders-prod".equals(caller.namespace())
                 || !"report-worker".equals(caller.serviceAccount())
@@ -479,12 +479,12 @@ public final class WorkloadPolicy {
             return false;
         }
 
-        // Hết hạn tại đúng thời điểm expiresAt.
+        // Expires at exact expiresAt timestamp.
         if (!now.isBefore(caller.expiresAt())) {
             return false;
         }
 
-        // Tenant của report phải lấy từ kho tài nguyên authoritative.
+        // Report tenant must come from authoritative resource storage.
         if (report.id() == null || report.id().isBlank()
                 || caller.tenantId() == null
                 || caller.tenantId().isBlank()
@@ -505,16 +505,16 @@ public final class WorkloadPolicy {
 }
 ```
 
-**Ý nghĩa và giới hạn:**
+**Meaning and limits:**
 
-- Những chuỗi `corp.example`, `orders-prod`, `report-worker` là **giá trị giả định của policy demo**, không được hardcode theo ví dụ trong mọi hệ thống thật. Hệ thống production có thể dùng policy engine/config được quản trị và version hóa.
-- Lớp này **không xác minh chữ ký JWT, token binding, chứng chỉ hoặc tính hợp lệ của CA**. Việc đó phải được hoàn thành ở trust boundary trước khi tạo `VerifiedWorkload`.
-- `grants` cần nguồn quyền đáng tin; một trường permissions tự khai báo từ client sẽ tạo lỗ hổng.
-- `ReportResource.tenantId` phải được lấy từ dữ liệu của report đã xác minh, không do requester tự điền.
-- Với hệ thống thực, cần kiểm tra request/job, authorization trước tác dụng phụ, truy cập cache/storage và đường xử lý queue.
-- Dù cùng một service có quyền đọc PII, có thể phải kiểm tra **job/user delegation** và data purpose trước khi trả dữ liệu.
+- Strings like `corp.example`, `orders-prod`, and `report-worker` are **fictional demo policy values**, not to be hardcoded as shown in real systems. Production uses governed, versioned policy engines/configs.
+- This class **does not verify JWT signatures, token binding, certificates, or CA validity**. Those checks must finish at the trust boundary before constructing `VerifiedWorkload`.
+- `grants` requires a trusted permission source; client-declared permissions create vulnerabilities.
+- `ReportResource.tenantId` must come from verified report records, never requester input.
+- Real systems must inspect requests/jobs, authorize before side effects, guard cache/storage access, and cover queue paths.
+- Even when a service can read PII, **job/user delegation** and data purpose checks may still be required before returning data.
 
-### JUnit 5: các tình huống âm tính quan trọng
+### JUnit 5: critical negative cases
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -603,133 +603,133 @@ class WorkloadPolicyTest {
 }
 ```
 
-**Unit tests trên chỉ chứng minh logic của hàm demo**, không chứng minh cluster thực phát hành token đúng, API đã kiểm chứng cryptographic credential, hoặc `mayRead` được gọi ở tất cả đường truy cập. Các **integration/security tests** cần mô phỏng request đã xác thực, sai issuer, sai audience, token hết hạn, giả header, đường queue và thao tác chéo tenant, đồng thời xác minh **không có dữ liệu hoặc tác dụng phụ bị rò rỉ**.
+**These unit tests only verify demo method logic**, not that a real cluster issues tokens properly, the API verified cryptographic credentials, or `mayRead` is called on every access path. **Integration/security tests** must simulate authenticated requests, wrong issuers, wrong audiences, expired tokens, spoofed headers, queue paths, and cross-tenant calls, while verifying **no data or side effects leak**.
 
-## 13. Vòng đời: từ tạo workload đến thu hồi identity
+## 13. Lifecycle: from workload creation to identity revocation
 
-Workload có thể chạy rất ngắn, nhưng role/IAM/trust policies có thể tồn tại nhiều năm. Vì vậy cần quản lý **machine identity lifecycle**, không chỉ rotate credential.
+Workloads may be short-lived, yet roles/IAM/trust policies can persist for years. Thus, manage the **machine identity lifecycle**, not just credential rotation.
 
-| Giai đoạn | Công việc | Bằng chứng cần có |
+| Stage | Tasks | Required evidence |
 |---|---|---|
-| **Register / onboard** | Gán owner, trust domain, workload selector, môi trường và quyền tối thiểu | Workload inventory, approval, mapping policy |
-| **Provision / bootstrap** | Xác minh nền tảng/node/pod, cấp identity theo quy tắc được phê duyệt | Attestation rules, issuer config, issuance events |
-| **Deploy / activate** | Gắn đúng service account/role vào workload thực | Manifest, image provenance, runtime metadata |
-| **Authenticate / authorize** | Bên nhận xác minh credential và quyết định theo action/resource | Token/peer tests, policy review, audit events |
-| **Rotate / renew** | Làm mới token/chứng chỉ, cập nhật trust bundle/keys an toàn | Rotation logs, expiry alerts, canary/negative tests |
-| **Change / scale** | Kiểm tra namespace, service account, audience, tenant và quyền khi autoscale hoặc đổi môi trường | Deployment diff, IAM review, new identity inventory |
-| **Suspend / revoke** | Dừng cấp mới, thu hồi quyền, vô hiệu hóa session/token hoặc thay trust policy theo thiết kế | IAM/registration changes, retest, impact records |
-| **Retire** | Xóa/disable identity, secret, role, registration và quyền storage | Decommission ticket, effective-access verification |
-| **Recertify** | Xác nhận owner, mục đích và quyền còn cần | Access review decision, scope, justification |
+| **Register / onboard** | Assign owner, trust domain, workload selector, environment, least privilege | Workload inventory, approvals, mapping policy |
+| **Provision / bootstrap** | Verify platform/node/pod, issue identity per approved rules | Attestation rules, issuer config, issuance events |
+| **Deploy / activate** | Bind exact service account/role to real workload | Manifests, image provenance, runtime metadata |
+| **Authenticate / authorize** | Receiver validates credentials and decides per action/resource | Token/peer tests, policy reviews, audit events |
+| **Rotate / renew** | Refresh tokens/certs, safely update trust bundles/keys | Rotation logs, expiry alerts, canary/negative tests |
+| **Change / scale** | Verify namespaces, service accounts, audiences, tenants, rights when scaling or switching envs | Deployment diffs, IAM reviews, updated inventory |
+| **Suspend / revoke** | Halt new issuance, revoke rights, invalidate sessions/tokens, or alter trust policy per design | IAM/registration changes, retests, impact records |
+| **Retire** | Delete/disable identity, secrets, roles, registrations, and storage access | Decommission tickets, effective-access checks |
+| **Recertify** | Confirm owner, purpose, and privileges remain needed | Access review decisions, scope, justification |
 
-**Phân biệt rotation và revocation:** phát hành credential mới không nhất thiết làm credential cũ mất hiệu lực ngay. Với token đã phát hành, thu hồi ngay có thể cần một cơ chế bổ sung (ví dụ thay policy, ngắt truy cập, kiểm tra token state, thay trust anchor hoặc chờ hết hạn theo mô hình), tùy loại token và khả năng của issuer/verifier. **Không hứa khả năng revoke tức thời cho mọi JWT tự chứa** nếu hệ thống chỉ xác minh chữ ký và `exp`.
+**Distinguishing rotation from revocation:** issuing new credentials does not necessarily invalidate old ones immediately. For already-issued tokens, immediate revocation may need extra mechanisms (policy updates, severing access, token-state checks, rotating trust anchors, or waiting out expiry per model), depending on token type and issuer/verifier capabilities. **Never promise instant revocation for self-contained JWTs** if the system validates only signatures and `exp`.
 
-### Phản ứng khi credential bị lộ
+### Responding to credential exposure
 
-1. Xác định identity, audience, quyền và thời điểm credential bị lộ.
-2. Hạn chế hoặc cô lập đường sử dụng bị ảnh hưởng theo quy trình incident response.
-3. Vô hiệu hóa trust/role, thu hồi credential hoặc làm ngắn cửa sổ sử dụng theo khả năng nền tảng.
-4. Xác minh logs và phát hiện hành động bất thường trong thời kỳ phơi lộ.
-5. Rotate/reissue với root-cause remediation: chặn leak trong log/build, sửa RBAC, harden runner.
-6. Re-test và cập nhật risk register, control evidence, owner và kết luận assurance.
+1. Identify affected identity, audience, permissions, and exposure timestamp.
+2. Restrict or isolate affected paths per incident response procedures.
+3. Disable trust/roles, revoke credentials, or shorten usage windows per platform capabilities.
+4. Inspect logs and detect anomalous activity during the exposure window.
+5. Rotate/reissue with root-cause remediation: block log/build leaks, fix RBAC, harden runners.
+6. Retest and update risk registers, control evidence, owners, and assurance conclusions.
 
-Một token ngắn hạn là **biện pháp giảm cửa sổ rủi ro**, không phải bảo đảm tuyệt đối chống chiếm quyền.
+Short-lived tokens are a **window-reduction measure**, not an absolute guarantee against hijacking.
 
-## 14. Threat modeling workload identity bằng STRIDE
+## 14. Threat modeling workload identity with STRIDE
 
-| STRIDE | Kịch bản ở identity boundary | Controls cần xem | Kiểm thử/bằng chứng |
+| STRIDE | Scenario at identity boundary | Controls to check | Tests/evidence |
 |---|---|---|---|
-| **S – Spoofing** | Workload giả header/tên service, giả issuer hoặc dùng token của service khác | Xác minh issuer/subject/audience, mTLS peer identity, trust policy | Invalid issuer, wrong subject, spoofed header tests |
-| **T – Tampering** | Sửa claim/config mapping hoặc thay artefact/manifest để gắn role đặc quyền | Signature validation, protected config, RBAC, build provenance | Policy diff review, deployment audit, negative tests |
-| **R – Repudiation** | Không xác định workload nào tạo export/deploy | Workload identity trong audit trail, correlation/job ID | Log completeness và trace theo credential/subject |
-| **I – Information disclosure** | Lộ token trong logs, environment hoặc image; truy cập dữ liệu tenant khác | Credential handling, least privilege, data-level authz | Secret scans, token exposure review, cross-tenant tests |
-| **D – Denial of service** | Issuer/CA/identity provider hỏng; token renewal lỗi làm toàn hệ thống ngừng | HA, cache/renewal design, retry/backoff, safe degradation | Failure simulation, rotation/expiry tests |
-| **E – Elevation of privilege** | Tạo pod với service account đặc quyền, CI assume prod role sai điều kiện | RBAC/admission control, OIDC trust claims, SoD/JIT | Pod/runner RBAC review, wrong branch/namespace tests |
+| **S – Spoofing** | Workload spoofs headers/service name, fakes issuer, or reuses another service's token | Verify issuer/subject/audience, mTLS peer identity, trust policies | Invalid issuer, wrong subject, spoofed header tests |
+| **T – Tampering** | Modifying claims/mapping configs or altering artifacts/manifests to gain privileged roles | Signature validation, protected configs, RBAC, build provenance | Policy diff reviews, deploy audits, negative tests |
+| **R – Repudiation** | Cannot tell which workload ran an export/deploy | Workload identity in audit trails, correlation/job IDs | Log completeness and credential/subject traces |
+| **I – Information disclosure** | Tokens leaked in logs, env vars, or images; accessing other tenants' data | Credential hygiene, least privilege, data-level authz | Secret scans, token exposure reviews, cross-tenant tests |
+| **D – Denial of service** | Issuer/CA/identity provider breaks; failed token renewals halt system | HA, cache/renewal design, retries/backoff, safe degradation | Failure simulations, rotation/expiry tests |
+| **E – Elevation of privilege** | Creating pods with privileged service accounts, CI assuming prod roles under wrong conditions | RBAC/admission control, OIDC trust claims, SoD/JIT | Pod/runner RBAC reviews, wrong branch/namespace tests |
 
-### Những điểm yếu không được bỏ qua
+### Weaknesses never to overlook
 
-**Metadata service / token endpoint:** Ở một số nền tảng, workload có thể lấy credential qua metadata endpoint. Nếu ứng dụng có SSRF hoặc workload khác có thể truy cập endpoint không đúng phạm vi, credential có thể bị chiếm. Cần xem isolation, chính sách truy cập metadata, IAM scope và controls chống SSRF theo mô hình nền tảng.
+**Metadata service / token endpoints:** On some platforms, workloads retrieve credentials from metadata endpoints. If apps have SSRF or other workloads can hit out-of-scope endpoints, credentials can be stolen. Review isolation, metadata access policies, IAM scoping, and anti-SSRF controls per platform model.
 
-**Sidecar/service mesh:** Một proxy có thể xác thực peer nhưng ứng dụng vẫn cần kiểm tra quyền nghiệp vụ. Phải đảm bảo đường vào đi qua enforcement point, không có port nội bộ hoặc đường bypass không được kiểm soát.
+**Sidecar/service mesh:** A proxy may authenticate peers, yet the app still needs business permission checks. Ensure ingress passes through enforcement points with no uncontrolled internal ports or bypasses.
 
-**Namespace/cluster confusion:** Service account cùng tên ở nhiều cluster không có nghĩa cùng identity. Trust policy phải phân biệt nguồn tin, môi trường và quyền; không mặc định cluster chung đồng nghĩa tenant chung.
+**Namespace/cluster confusion:** Service accounts sharing names across clusters do not share identities. Trust policies must separate trust sources, environments, and rights; never assume shared clusters mean shared tenants.
 
-**Confused deputy trong export:** Một worker có `data:read-all` không được biến quyền đó thành quyền xem mọi tenant cho bất kỳ user/job nào. Cần ràng buộc job với người yêu cầu/tenant/approval đáng tin và kiểm tra tại nơi thực hiện.
+**Confused deputy in exports:** A worker holding `data:read-all` must not turn that into cross-tenant read access for arbitrary users/jobs. Bind jobs to trusted requesters/tenants/approvals and verify at execution points.
 
-**Compromised workload:** Workload bị chiếm quyền có thể dùng credential thật. Identity assurance giúp phân biệt và giới hạn quyền nhưng phải kết hợp runtime hardening, detection, least privilege, isolation và ứng phó sự cố.
+**Compromised workloads:** Hijacked workloads wield real credentials. Identity assurance distinguishes and bounds rights, yet must combine with runtime hardening, detection, least privilege, isolation, and incident response.
 
-## 15. Control mapping: từ rủi ro đến kiểm thử
+## 15. Control mapping: from risk to testing
 
-Ví dụ cho `export-worker`:
+Example for `export-worker`:
 
-| Risk / requirement | Control | Điểm thực thi | Test cần có | Evidence phù hợp |
+| Risk / requirement | Control | Enforcement point | Required tests | Suitable evidence |
 |---|---|---|---|---|
-| `RISK-WI-01`: giả identity worker | `CTRL-WI-01`: issuer/subject/audience verification | Reports API hoặc identity-aware proxy | Token sai issuer/sub/aud, expired, tampered | Validator config, negative tests |
-| `RISK-WI-02`: workload dev lấy quyền prod | `CTRL-WI-02`: trust policy theo environment | STS/IAM, gateway, API | Dev issuer/namespace không assume role prod | Federation policy, IAM review |
-| `RISK-WI-03`: service account quá quyền | `CTRL-WI-03`: least privilege & workload ownership | Cloud IAM, Kubernetes RBAC, app policy | Unauthorized action/resource, role recertification | Effective policy, approval, review |
-| `RISK-WI-04`: token leak hoặc dùng lại | `CTRL-WI-04`: short-lived credential & controlled access | Issuer, pod/runner, verifier | Expired/replay/failure modes và leak checks | Token config, rotation tests, logs |
-| `RISK-WI-05`: cross-tenant data export | `CTRL-WI-05`: authorization theo tenant/job | Export worker + Reports API + storage | Cross-tenant API/queue/download tests | Integration reports, code/DB policy review |
-| `RISK-WI-06`: identity không thu hồi khi retire | `CTRL-WI-06`: identity lifecycle | Inventory, IAM/registry, decommission | Deactivated identity/token/role no longer usable | Termination record, effective-access verification |
+| `RISK-WI-01`: spoofed worker identity | `CTRL-WI-01`: issuer/subject/audience verification | Reports API or identity-aware proxy | Wrong issuer/sub/aud, expired, tampered tokens | Validator config, negative tests |
+| `RISK-WI-02`: dev workload takes prod rights | `CTRL-WI-02`: environment-scoped trust policy | STS/IAM, gateway, API | Dev issuer/namespace cannot assume prod role | Federation policy, IAM reviews |
+| `RISK-WI-03`: overprivileged service account | `CTRL-WI-03`: least privilege & workload ownership | Cloud IAM, Kubernetes RBAC, app policy | Unauthorized actions/resources, role recertification | Effective policy, approvals, reviews |
+| `RISK-WI-04`: token leak or reuse | `CTRL-WI-04`: short-lived credentials & controlled access | Issuer, pod/runner, verifier | Expired/replay/failure modes and leak checks | Token configs, rotation tests, logs |
+| `RISK-WI-05`: cross-tenant data export | `CTRL-WI-05`: tenant/job authorization | Export worker + Reports API + storage | Cross-tenant API/queue/download tests | Integration reports, code/DB policy reviews |
+| `RISK-WI-06`: identity unrevoked on retire | `CTRL-WI-06`: identity lifecycle | Inventory, IAM/registry, decommission | Deactivated identity/token/role unusable | Termination records, effective-access checks |
 
-**Thời điểm và phạm vi kiểm chứng** quan trọng như loại control. Kiểm tra role ở môi trường test không tự chứng minh policy production đúng; một unit test cho JWT validation không chứng minh worker export dữ liệu đúng tenant.
+**Verification timing and scope** matter as much as control type. Checking roles in test does not prove production policies match; a JWT validation unit test does not prove workers export only authorized tenants' data.
 
-### Mapping tới tiêu chuẩn/framework
+### Mapping to standards/frameworks
 
-Những nguồn như NIST CSF, NIST SP 800-53, ISO/IEC 27001/27002 hay các hướng dẫn công nghệ có thể hỗ trợ chọn controls. Khi ánh xạ, phải lưu **nguồn, phiên bản, điều khoản đã xác minh, phạm vi áp dụng và lý do tương đồng**. Không tự gán số điều khoản hoặc khẳng định “đạt chuẩn” chỉ vì có workload identity. Tùy nguồn, một yêu cầu có thể bao gồm quản trị tài khoản, quản lý credential, monitoring, phân quyền và review định kỳ — **không một token ngắn hạn nào tự đáp ứng hết**.
+Resources like NIST CSF, NIST SP 800-53, ISO/IEC 27001/27002, or technology guides help select controls. When mapping, record **source, edition, verified clauses, applicability scope, and equivalence rationale**. Never assign clause numbers or claim "compliance" merely for having workload identity. Depending on the source, requirements may span account governance, credential management, monitoring, authorization, and periodic reviews—**no single short-lived token satisfies them all**.
 
-## 16. Thiết kế assessment và negative tests
+## 16. Designing assessments and negative tests
 
-Một bộ kiểm thử assurance nên kiểm tra cả **đường cho phép đúng**, **đường bị từ chối**, **sự cố lifecycle** và **khả năng bypass**.
+An assurance test suite should verify **authorized paths**, **denied paths**, **lifecycle incidents**, and **bypass attempts**.
 
-| Test ID | Kịch bản | Kết quả mong đợi | Bằng chứng |
+| Test ID | Scenario | Expected outcome | Evidence |
 |---|---|---|---|
-| `TEST-WI-01` | Đúng workload, issuer, audience, quyền và tenant | Cho phép action đã được cấp, đúng scope | Authn/authz integration test |
-| `TEST-WI-02` | Token sai chữ ký hoặc issuer không được tin | Từ chối trước nghiệp vụ | Validator tests, issuer trust config |
-| `TEST-WI-03` | Token hợp lệ cho API khác (`aud` khác) | Từ chối tại peer không thuộc audience | Audience negative test |
-| `TEST-WI-04` | Token hết hạn hoặc `nbf` chưa tới | Từ chối theo policy thời gian | Expiry/not-before test |
-| `TEST-WI-05` | Header `X-Workload-Id` giả | Không tăng quyền, không bypass authn | Spoofing test qua gateway |
-| `TEST-WI-06` | Pod dev/namespace khác dùng cùng tên SA | Không được nhận quyền production | Wrong environment/subject test |
-| `TEST-WI-07` | Workload có credential hợp lệ nhưng thiếu permission | Từ chối hành động/resource | Authorization test |
-| `TEST-WI-08` | Worker đọc resource tenant khác | Không trả dữ liệu hoặc sinh file trái tenant | Cross-tenant end-to-end test |
-| `TEST-WI-09` | Workload ngừng hoạt động/role bị thu hồi | Không tiếp tục dùng quyền sau trạng thái thu hồi theo thiết kế | Effective-access retest, token lifecycle |
-| `TEST-WI-10` | Token/chứng chỉ renew/rotate | Tiếp tục hoạt động với credential mới; credential cũ xử lý đúng | Rotation test, logs |
-| `TEST-WI-11` | Issuer/CA tạm ngừng hoặc key rollover | Không fail-open; xử lý theo thiết kế về availability và bảo mật | Failure mode/chaos test có kiểm soát |
-| `TEST-WI-12` | CI job từ branch/workflow không được phép | Không thể assume role production | OIDC trust policy + negative CI test |
-| `TEST-WI-13` | Identity mapping đổi sau deploy | Policy/evidence được cập nhật, không quyền dư | Drift detection, config and runtime review |
-| `TEST-WI-14` | Token xuất hiện trong log/build artifact | Không tiết lộ credential; có phát hiện nếu xảy ra | Logging review, secret detection checks |
+| `TEST-WI-01` | Valid workload, issuer, audience, rights, and tenant | Permitted granted action within scope | Authn/authz integration tests |
+| `TEST-WI-02` | Invalid signature or untrusted issuer token | Rejected before business logic | Validator tests, issuer trust configs |
+| `TEST-WI-03` | Valid token meant for another API (different `aud`) | Rejected at non-target peer | Audience negative tests |
+| `TEST-WI-04` | Expired token or future `nbf` | Rejected per time policy | Expiry/not-before tests |
+| `TEST-WI-05` | Spoofed `X-Workload-Id` header | No privilege escalation, no authn bypass | Spoofing tests via gateway |
+| `TEST-WI-06` | Dev pod/other namespace using same SA name | Granted no production privileges | Wrong environment/subject tests |
+| `TEST-WI-07` | Workload with valid credentials lacking permission | Action/resource denied | Authorization tests |
+| `TEST-WI-08` | Worker reads another tenant's resource | Returns no data and generates no cross-tenant files | Cross-tenant end-to-end tests |
+| `TEST-WI-09` | Workload retired/role revoked | Cannot keep exercising rights post-revocation per design | Effective-access retests, token lifecycle |
+| `TEST-WI-10` | Token/certificate renewed/rotated | Continues working with new credentials; old handled properly | Rotation tests, logs |
+| `TEST-WI-11` | Issuer/CA outage or key rollover | No fail-open; handles per availability and security design | Controlled failure-mode/chaos tests |
+| `TEST-WI-12` | CI job from unpermitted branch/workflow | Cannot assume production role | OIDC trust policy + negative CI tests |
+| `TEST-WI-13` | Identity mapping changed post-deploy | Policies/evidence updated, no leftover permissions | Drift detection, config and runtime reviews |
+| `TEST-WI-14` | Tokens appearing in logs/build artifacts | No credential disclosure; detected if present | Logging reviews, secret detection checks |
 
-Với kịch bản có hạ tầng production, các phép thử phải được **ủy quyền và thiết kế an toàn**, tránh gây tác động cho người dùng hay làm lộ secret trong log test. Với failure/chaos test, có thể dùng staging/canary và bằng chứng cấu hình production liên quan thay vì thử gây gián đoạn diện rộng.
+For production infrastructure scenarios, tests must be **authorized and safely designed**, avoiding user disruption or secret leaks in test logs. For failure/chaos tests, staging/canary environments paired with relevant production config evidence can substitute for risking broad outages.
 
-**Thử thành công không chỉ nhìn HTTP status.** Một API trả `403` nhưng đã enqueue job hoặc tạo file nhạy cảm trước khi kiểm tra quyền vẫn không đạt control.
+**Passing tests look beyond HTTP status.** An API returning `403` after enqueuing a job or creating sensitive files still fails the control.
 
-## 17. Claim – Argument – Evidence cho workload identity
+## 17. Claim – Argument – Evidence for workload identity
 
-Trong security assurance, kết luận cần nêu **đúng claim** và gắn nó với lập luận và bằng chứng.
+In security assurance, conclusions must state **exact claims** backed by arguments and evidence.
 
-| Thành phần | Ví dụ ở `reports-api` |
+| Element | Example at `reports-api` |
 |---|---|
-| **Claim** | Trong release/phạm vi đã đánh giá, chỉ workload được đăng ký và có quyền mới đọc dữ liệu báo cáo thuộc đúng tenant |
-| **Argument** | Credential chỉ cấp theo attestation/trust policy; peer xác minh issuer/identity/audience/expiry; authorization kiểm tra tenant/permission; đường queue/storage không bypass |
-| **Evidence: registration/issuance** | Workload registry, owner/approval, issuer/CA settings, bootstrap/attestation policy |
-| **Evidence: implementation** | K8s manifest/IAM/mTLS/OIDC validator config, code review, release artefact |
-| **Evidence: functional test** | Negative token/peer tests, cross-tenant integration tests, CI report |
-| **Evidence: operating** | Issuance/rotation events, workload authentication failures, IAM change history, runtime logs |
-| **Assumptions** | Issuer và CA tin cậy, pod/runner policy được bảo vệ, identity metadata chính xác |
-| **Limitations** | Legacy service dùng static API key hoặc exporter route chưa được đánh giá |
-| **Conclusion** | Đạt/chưa đạt/chưa đủ bằng chứng trong phạm vi, với residual risk và finding cụ thể |
+| **Claim** | Within the assessed release/scope, only registered, authorized workloads read report data belonging to the exact tenant |
+| **Argument** | Credentials issue solely per attestation/trust policy; peers validate issuer/identity/audience/expiry; authorization enforces tenant/permissions; queue/storage paths cannot bypass |
+| **Evidence: registration/issuance** | Workload registry, owners/approvals, issuer/CA settings, bootstrap/attestation policies |
+| **Evidence: implementation** | K8s manifests/IAM/mTLS/OIDC validator configs, code reviews, release artifacts |
+| **Evidence: functional tests** | Negative token/peer tests, cross-tenant integration tests, CI reports |
+| **Evidence: operating** | Issuance/rotation events, workload auth failures, IAM change history, runtime logs |
+| **Assumptions** | Trusted issuers and CAs, protected pod/runner policies, accurate identity metadata |
+| **Limitations** | Legacy services using static API keys or exporter routes unassessed |
+| **Conclusion** | Pass/fail/inconclusive within scope, detailing residual risks and specific findings |
 
-Một result `PASS` của token validation không chứng minh đầy đủ claim “chỉ tenant A mới xem dữ liệu tenant A”, vì phần đó cần **authorization tests và data flow evidence** riêng.
+A `PASS` on token validation does not fully prove "only Tenant A sees Tenant A data," because that requires separate **authorization tests and data-flow evidence**.
 
-### Ba cấp hiệu lực cần đánh giá
+### Three levels of effectiveness to evaluate
 
-1. **Design effectiveness:** chuỗi identity/bootstrap/issuer/verification/authorization có xử lý đúng threat model nếu vận hành như thiết kế không?
-2. **Implementation effectiveness:** Kubernetes/IAM/federation, trust bundle, validator và policy thực tế đã cấu hình đúng ở môi trường đang xét chưa?
-3. **Operating effectiveness:** trong kỳ đánh giá, controls có thực sự hoạt động đúng, credentials có được rotate/revoke, policy drift và exceptions có được xử lý không?
+1. **Design effectiveness:** does the chain identity/bootstrap/issuer/verification/authorization address the threat model if run as designed?
+2. **Implementation effectiveness:** are Kubernetes/IAM/federation, trust bundles, validators, and policies accurately configured in the target environment?
+3. **Operating effectiveness:** during the assessment period, did controls operate properly, did credentials rotate/revoke, and were policy drift and exceptions handled?
 
-Ảnh chụp ServiceAccount tại cuối quý không chứng minh nó đã giữ quyền tối thiểu **trong suốt quý**. Một integration test staging không chứng minh production từng chấp nhận/từ chối đúng credential ở kỳ trước. Nêu rõ loại claim mỗi evidence hỗ trợ.
+A ServiceAccount snapshot at quarter-end does not prove it held least privilege **throughout the quarter**. A staging integration test does not prove production accepted/rejected credentials accurately last period. Explicitly state which claim each evidence piece supports.
 
-## 18. Mẫu workload identity assurance record
+## 18. Workload identity assurance record template
 
-YAML dưới đây là **mẫu ghi nhận**, không phải bằng chứng một hệ thống thật đã đạt tiêu chí. Các placeholder phải được thay bằng references có thật khi đưa vào quản trị.
+The YAML below is a **recording template**, not evidence that any real system passes. Replace placeholders with genuine references when governing systems.
 
 ```yaml
 identity_assurance_id: "WI-ASSURE-007"
@@ -798,154 +798,154 @@ reassessment_triggers:
   - "New tenant flow, workload role, CI pipeline or incident"
 ```
 
-Một control record nên ghi cả **issuer/trust policy version**, vì thay trust relationship có thể làm mọi kết luận cũ mất hiệu lực. Không lưu token thật, private key, password hoặc dữ liệu cá nhân trong YAML hay ticket.
+Control records should also note **issuer/trust policy version**, because changing trust relationships can invalidate old conclusions. Never place real tokens, private keys, passwords, or personal data in YAML or tickets.
 
-Các trường liên quan `PENDING` hoặc `limitations` không được tự xóa để làm báo cáo xanh. **Workload identity assurance phải trung thực với phạm vi và nguồn evidence**.
+Fields like `PENDING` or `limitations` must not be scrubbed to turn reports green. **Workload identity assurance must remain honest about scope and evidence sources.**
 
-## 19. Finding mẫu: CI workload có thể assume production role từ branch ngoài phạm vi
+## 19. Sample finding: CI workload can assume production role from out-of-scope branch
 
-Giả định một repo chứa workflow build. Trust policy của cloud role dùng để deploy production kiểm tra đúng issuer OIDC nhưng **chấp nhận quá rộng các subject của repository**; job trên branch chưa được phê duyệt cũng có thể nhận credential tạm thời của production.
+Suppose a repository contains a build workflow. The cloud role's trust policy for production deploys verifies the right OIDC issuer yet **accepts overly broad repository subjects**; jobs on unapproved branches can also obtain temporary production credentials.
 
-| Thành phần | Minh họa |
+| Element | Illustration |
 |---|---|
 | **Finding ID** | `FND-WI-007` |
-| **Criteria** | Chỉ deployment workflow đã được phê duyệt từ môi trường/revision được phép mới có thể nhận quyền deploy production |
-| **Condition** | Federation trust policy không hạn chế đủ branch/environment/workflow subject trong phạm vi cần quản trị |
-| **Evidence** | Policy review, kiểm tra claim contract và negative CI test được ủy quyền |
-| **Risk** | Code hoặc job không được phê duyệt có thể lấy quyền phát hành/đọc tài nguyên production |
-| **Root cause cần xác minh** | Policy mapping quá rộng hoặc không được review khi CI provider/workflow đổi |
-| **Owner** | Platform/IAM và nhóm quản lý CI/CD |
-| **Remediation** | Siết issuer/audience/subject conditions, bảo vệ workflow và quyền approval, giới hạn role |
-| **Verification** | Unauthorized workflow bị từ chối, authorized workflow vẫn hoạt động, kiểm tra bản config production |
-| **Residual risk** | Quyền runner, artefact provenance và secret ở workflow cũ còn cần đánh giá |
+| **Criteria** | Only approved deployment workflows from permitted environments/revisions may obtain production deploy rights |
+| **Condition** | Federation trust policy fails to restrict branches/environments/workflow subjects adequately within governed scope |
+| **Evidence** | Policy review, claim-contract check, and authorized negative CI test |
+| **Risk** | Unapproved code or jobs can gain production release/data-read rights |
+| **Root cause to verify** | Overly broad policy mapping or unreviewed edits when CI provider/workflows changed |
+| **Owner** | Platform/IAM and CI/CD management team |
+| **Remediation** | Tighten issuer/audience/subject conditions, protect workflows and approval rights, bound roles |
+| **Verification** | Unauthorized workflows denied, authorized workflows succeed, production config verified |
+| **Residual risk** | Runner rights, artifact provenance, and secrets in older workflows still need assessment |
 
-**Không kết luận finding đã sửa khi chỉ mở pull request thay policy.** Phải đối chiếu trust policy đã triển khai, làm lại negative test trong phạm vi cho phép, kiểm tra quyền role thực tế và xác nhận những đường liên quan.
+**Do not conclude a finding is fixed merely upon opening a policy pull request.** Reconcile deployed trust policies, rerun authorized negative tests, inspect effective role privileges, and verify related paths.
 
-Nếu xảy ra nghi vấn credential đã bị lạm dụng, cần xử lý theo quy trình ứng phó sự cố, không chỉ tạo ticket hardening.
+If suspected credential abuse occurred, escalate via incident response rather than filing only a hardening ticket.
 
-## 20. Governance, chủ sở hữu và recertification
+## 20. Governance, ownership, and recertification
 
-Workload identities thường nhiều và thay đổi nhanh, dễ trở thành “tài khoản vô chủ”. Một chương trình assurance cần phân chia trách nhiệm:
+Workload identities are numerous and fast-changing, easily becoming "orphan accounts." An assurance program must divide responsibilities:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Application/workload owner** | Xác định mục đích và permission cần thiết, phê duyệt thay đổi/retirement |
-| **Platform/Kubernetes owner** | Bảo vệ điều phối, service account, node/pod trust, token projection, admission/RBAC |
-| **Identity/PKI/Federation team** | Quản lý issuers, CA, trust policy, registration, key rotation và revocation |
-| **Developer/Tech Lead** | Dùng credential đúng audience, bảo vệ token, triển khai authorization và test |
-| **Cloud/IAM owner** | Giới hạn role trust, permissions, federation conditions và audit |
-| **AppSec/Security architecture** | Threat modeling, trust-boundary review, control design và negative-test guidance |
-| **Risk owner** | Quyết định residual risk/exception theo thẩm quyền |
-| **Auditor/Assurance assessor** | Đánh giá evidence, tính đầy đủ của scope, operating effectiveness và remediation |
+| **Application/workload owner** | Defines purpose and needed permissions, approves changes/retirement |
+| **Platform/Kubernetes owner** | Secures orchestration, service accounts, node/pod trust, token projection, admission/RBAC |
+| **Identity/PKI/Federation team** | Manages issuers, CAs, trust policies, registrations, key rotation, and revocation |
+| **Developer/Tech Lead** | Uses credentials with matching audiences, protects tokens, implements authorization and tests |
+| **Cloud/IAM owner** | Bounds role trust, permissions, federation conditions, and audits |
+| **AppSec/Security architecture** | Threat modeling, trust-boundary reviews, control design, and negative-test guidance |
+| **Risk owner** | Decides residual risk/exceptions within authority |
+| **Auditor/Assurance assessor** | Evaluates evidence, scope completeness, operating effectiveness, and remediation |
 
-### Recertification cho workload identity
+### Recertification for workload identities
 
-Tái xác nhận cần kiểm tra:
+Recertification must check:
 
-- Service còn tồn tại? Ai là owner?
-- Workload có đúng namespace/project/environment/issuer không?
-- IAM permission và policy trust còn phù hợp scope của ứng dụng?
-- Có identity trùng chức năng hoặc credential sống lâu không cần thiết?
-- Branch, pipeline, image provenance hoặc deployment policy có đổi không?
-- Rotation/revocation có bằng chứng vận hành không?
-- Workload đã retire nhưng role/secret/registration entry còn tồn tại không?
+- Does the service still exist? Who is the owner?
+- Does the workload match the right namespace/project/environment/issuer?
+- Do IAM permissions and trust policies still align with app scope?
+- Are there duplicate identities or needlessly long-lived credentials?
+- Have branches, pipelines, image provenance, or deployment policies changed?
+- Is there operational evidence of rotation/revocation?
+- Is the workload retired while roles/secrets/registration entries persist?
 
-**Không dùng “machine accounts không có line manager nên miễn recertification”**. Nên phân review tới technical/application owner và có kiểm soát độc lập tương xứng rủi ro.
+**Never use "machine accounts have no line manager, so skip recertification."** Assign reviews to technical/application owners with independent oversight commensurate with risk.
 
-## 21. Continuous assurance và chỉ số vận hành
+## 21. Continuous assurance and operational metrics
 
-Một hệ thống identity tốt có thể suy giảm hiệu lực khi đổi issuer, cluster, namespace, cloud role, image hoặc API audience. Nên coi workload identity là control có vòng đời **design → implementation → continuous monitoring → reassessment**.
+A sound identity setup can degrade when issuers, clusters, namespaces, cloud roles, images, or API audiences change. Treat workload identity as a lifecycle control: **design → implementation → continuous monitoring → reassessment**.
 
-| SDLC / vận hành | Hoạt động cần làm | Bằng chứng |
+| SDLC / operations | Activity needed | Evidence |
 |---|---|---|
-| **Threat modeling** | Xác định trust boundaries, workload calls, token/credential threat | DFD, abuse cases, risk-to-control mapping |
-| **Design review** | Quy tắc issuer/subject/aud, attestation, least privilege và fail-safe | Architecture và policy review |
-| **PR / Coding** | Không hardcode secrets, dùng credential đúng audience, kiểm tra principal/tenant | Code review, unit/negative tests |
-| **CI / Build** | Bảo vệ OIDC trust/runner/release, quét secret và config | Policy diff, CI logs, provenance |
-| **Pre-release** | Test sai issuer/aud/sub, wrong environment, role thiếu, cross-tenant | Integration tests gắn release |
-| **Production** | Monitor token issuance/auth failures, rotation, IAM drift, unusual access | Audit events, alerts, access reviews |
-| **Incident / decommission** | Revoke/rotate, cập nhật trust và kiểm chứng hết quyền | IR record, effective-access retest, inventory update |
+| **Threat modeling** | Identify trust boundaries, workload calls, token/credential threats | DFDs, abuse cases, risk-to-control mappings |
+| **Design review** | Issuer/subject/aud rules, attestation, least privilege, and fail-safes | Architecture and policy reviews |
+| **PR / Coding** | No hardcoded secrets, audience-pinned credentials, principal/tenant checks | Code reviews, unit/negative tests |
+| **CI / Build** | Protect OIDC trust/runners/releases, scan secrets and configs | Policy diffs, CI logs, provenance |
+| **Pre-release** | Test wrong issuer/aud/sub, wrong env, missing roles, cross-tenant | Release-linked integration tests |
+| **Production** | Monitor token issuance/auth failures, rotations, IAM drift, unusual access | Audit events, alerts, access reviews |
+| **Incident / decommission** | Revoke/rotate, update trust, verify access gone | IR records, effective-access retests, inventory updates |
 
-### Chỉ số có ích, nhưng không được suy diễn quá mức
+### Useful metrics, without over-interpretation
 
-| Chỉ số | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitations |
 |---|---|---|
-| **Identity inventory coverage** | Phần workloads trong scope có định danh và owner đã xác minh | Inventory có thể bỏ sót workload tự phát |
-| **Short-lived credential adoption** | Mức sử dụng credential có hạn và được quản lý động | Credential ngắn hạn vẫn bị lạm dụng khi còn hạn |
-| **Least-privilege review completion** | Workload permissions/trust policies được rà theo kỳ | Review hoàn thành chưa chắc policy đã thu hẹp đúng |
-| **Invalid issuer/aud rejection coverage** | Số luồng/endpoint có negative tests xác thực | Test coverage khác hiệu lực toàn hệ thống |
-| **Credential rotation/revocation success** | Cơ chế lifecycle đã được kiểm chứng trong điều kiện chọn | Không chứng minh mọi sự cố sẽ xử lý tức thời |
-| **Open privileged workload findings** | Rủi ro còn mở liên quan identities có quyền cao | Cần phân loại tác động và tài sản |
-| **Unowned or stale workload identities** | Mức nợ quản trị danh tính máy | Một số identities DR hiếm dùng vẫn có lý do tồn tại |
-| **Verified workload authorization coverage** | Đường quan trọng có evidence xác thực + phân quyền đủ phạm vi | Phải xét tính mới, chất lượng evidence và các đường phụ |
+| **Identity inventory coverage** | Share of in-scope workloads with verified IDs and owners | Inventories may omit shadow workloads |
+| **Short-lived credential adoption** | Usage of time-bound, dynamically managed credentials | Short-lived credentials can still be abused while valid |
+| **Least-privilege review completion** | Workload permissions/trust policies reviewed periodically | Completed reviews do not guarantee policies actually narrowed |
+| **Invalid issuer/aud rejection coverage** | Flows/endpoints with negative auth validation tests | Test coverage differs from system-wide effectiveness |
+| **Credential rotation/revocation success** | Lifecycle mechanisms verified under chosen conditions | Does not prove every incident resolves instantaneously |
+| **Open privileged workload findings** | Open risks tied to high-privilege identities | Must categorize by impact and assets |
+| **Unowned or stale workload identities** | Machine identity governance debt | Some rare DR identities have valid reasons to exist |
+| **Verified workload authorization coverage** | Critical paths holding in-scope authN + authZ evidence | Must consider freshness, evidence quality, and side paths |
 
-Định nghĩa **mẫu số, phạm vi, kỳ đo, dữ liệu nguồn và tiêu chí VERIFIED** trước khi báo phần trăm. Ví dụ “95% workloads có token ngắn hạn” không có nghĩa “95% hệ thống an toàn”, đặc biệt nếu 5% còn lại là những runner có quyền deploy toàn production.
+Define **denominators, scope, periods, data sources, and VERIFIED criteria** before reporting percentages. For example, "95% of workloads use short-lived tokens" does not mean "95% of the system is safe," especially if the remaining 5% are runners holding production-wide deploy rights.
 
-## 22. Những ngộ nhận phổ biến
+## 22. Common misconceptions
 
-| Ngộ nhận | Cách hiểu phù hợp |
+| Misconception | Accurate understanding |
 |---|---|
-| “Ở cùng VPC/cluster nên service đáng tin.” | Network locality không chứng minh identity và quyền |
-| “Tên container hoặc header `X-Service` đủ xác thực.” | Phải xác minh credential từ nguồn được tin |
-| “JWT decode được nghĩa là đã xác thực.” | Decode không phải verify chữ ký/issuer/audience |
-| “mTLS có rồi nên không cần authorization.” | Peer authentication không quyết định quyền với tài nguyên/tenant |
-| “Service account trong Kubernetes có quyền với mọi API.” | Kubernetes RBAC và application IAM/policy là hai lớp riêng |
-| “Credential ngắn hạn không thể bị đánh cắp.” | Token bị lộ vẫn có thể bị dùng khi còn hiệu lực |
-| “Có SPIFFE ID chứng minh workload không bị chiếm.” | Identity và attestation có phạm vi, không là chứng chỉ an toàn toàn bộ |
-| “Audience trong token không cần kiểm tra.” | Thiếu audience check có thể dẫn tới token dùng sai bên nhận |
-| “Federation loại bỏ mọi nguy cơ IAM.” | Trust policy quá rộng vẫn cấp credential hợp lệ cho workload ngoài ý muốn |
-| “Dev và prod cùng service name nên được chung role.” | Phải phân biệt issuer, trust domain, namespace, môi trường và policy |
-| “Workload identity hợp lệ nghĩa là được đọc mọi tenant.” | Authorization và business delegation vẫn cần ở resource |
-| “Rotate credential nghĩa là đã revoke token cũ.” | Credential cũ có thể còn hiệu lực theo thiết kế verifier/issuer |
-| “Đã test policy Java thì đã chứng minh token thực hợp lệ.” | Unit test policy không thay crypto/issuer/integration test |
-| “Service nghỉ chạy là quyền tự mất.” | IAM role, registration, static secret và trust relationship có thể còn |
-| “Mọi dòng dashboard PASS là assurance đầy đủ.” | Phải truy về scope, test, evidence, thời gian và giới hạn |
+| "Same VPC/cluster means services are trustworthy." | Network locality proves neither identity nor privileges |
+| "Container name or `X-Service` header suffices for authentication." | Credentials from trusted sources must be verified |
+| "A decodable JWT means authenticated." | Decoding does not verify signatures/issuers/audiences |
+| "mTLS is enabled, so skip authorization." | Peer authentication does not determine resource/tenant rights |
+| "Kubernetes service accounts have access to all APIs." | Kubernetes RBAC and application IAM/policies are separate layers |
+| "Short-lived credentials cannot be stolen." | Exposed tokens remain usable until expiration |
+| "Having a SPIFFE ID proves a workload isn't compromised." | Identity and attestation are scoped, not blanket security guarantees |
+| "Token audience doesn't need checking." | Skipping audience checks enables wrong-recipient token misuse |
+| "Federation eliminates all IAM risks." | Overly broad trust policies still grant valid credentials to unintended workloads |
+| "Dev and prod share a service name, so they share a role." | Separate issuers, trust domains, namespaces, environments, and policies |
+| "Valid workload identity means read access to all tenants." | Resource-level authorization and business delegation are still required |
+| "Rotating credentials revokes old tokens." | Old credentials can remain active depending on verifier/issuer design |
+| "Java policy unit tests prove real tokens are validated." | Policy unit tests cannot replace crypto/issuer/integration tests |
+| "Shutting down a service auto-removes privileges." | IAM roles, registrations, static secrets, and trust links can persist |
+| "All green dashboard rows equal full assurance." | Trace back to scope, tests, evidence, timing, and limitations |
 
-## 23. Bài tập tình huống
+## 23. Case scenario exercise
 
-Một công ty dùng Kubernetes, CI OIDC federation và storage cloud. `invoice-exporter` chạy trong namespace `billing-prod`, truy cập reports API và lưu file. Sau một thay đổi, doanh nghiệp có những phát hiện:
+A company uses Kubernetes, CI OIDC federation, and cloud storage. `invoice-exporter` runs in namespace `billing-prod`, calls a reports API, and stores files. After a change, the company finds:
 
-- Cùng một service account được dùng cho cả `invoice-exporter` và `debug-job`.
-- Reports API kiểm tra chữ ký JWT nhưng không kiểm tra `aud`.
-- CI workflow trên branch thử nghiệm có thể nhận role deploy production.
-- Object storage IAM role có quyền đọc mọi tenant.
-- Token ngắn hạn được cấp đúng nhưng thường xuất hiện trong debug logs.
-- Assurance report chỉ có một screenshot IAM và kết quả unit test của policy, vẫn ghi `PASS`.
+- The same service account is shared by `invoice-exporter` and `debug-job`.
+- The reports API verifies JWT signatures yet skips checking `aud`.
+- CI workflows on experimental branches can obtain production deploy roles.
+- The object storage IAM role can read every tenant.
+- Short-lived tokens are properly issued yet frequently appear in debug logs.
+- The assurance report contains only an IAM screenshot and policy unit test results, yet still marks `PASS`.
 
-**Hãy thực hiện:**
+**Tasks:**
 
-1. Phân biệt **identity**, **credential**, **authorization** và **trust anchor** trong tình huống.
-2. Xác định các **trust boundaries** giữa pod, issuer, reports API, CI/STS và storage.
-3. Phân tích ít nhất bốn **risk scenarios** theo STRIDE hoặc lạm dụng quyền.
-4. Đề xuất controls cho **issuer/audience**, tách service account, federation, storage scope và bảo vệ token.
-5. Thiết kế **negative tests**: sai audience, wrong branch, cross-tenant và debug-job impersonation.
-6. Viết một **assurance claim có giới hạn** và nêu evidence còn thiếu trước khi có thể kết luận.
-7. Nếu token bị lộ, cần **response, revocation/rotation và hậu kiểm** nào; giới hạn của JWT tự chứa ra sao?
+1. Distinguish **identity**, **credential**, **authorization**, and **trust anchor** in this scenario.
+2. Identify **trust boundaries** across pods, issuers, reports API, CI/STS, and storage.
+3. Analyze at least four **risk scenarios** using STRIDE or privilege abuse.
+4. Propose controls for **issuer/audience**, separating service accounts, federation, storage scoping, and token protection.
+5. Design **negative tests**: wrong audience, wrong branch, cross-tenant, and `debug-job` impersonation.
+6. Write a **scoped assurance claim** and list missing evidence before reaching a conclusion.
+7. If tokens leaked, what **response, revocation/rotation, and post-audit** steps are needed; what are the limits of self-contained JWTs?
 
-**Gợi ý tự kiểm:** Không chỉ sửa logic Java. Cần tách identity/policy của `debug-job`, kiểm tra `aud` tại API, siết trust policy CI, giới hạn quyền object storage và loại token ra khỏi log. Unit test của hàm authorization không đủ chứng minh hạ tầng thực đã kiểm tra chữ ký và nguồn, cũng không thay integration test qua các đường dữ liệu. Credential có chữ ký vẫn có thể bị replay trong thời hạn còn hiệu lực nếu không có giới hạn/phòng vệ thích hợp.
+**Self-check hint:** Do not fix only Java logic. Separate `debug-job`'s identity/policy, check `aud` at APIs, tighten CI trust policies, narrow object storage rights, and strip tokens from logs. Authorization function unit tests neither prove live infrastructure checks signatures/provenance nor substitute for integration tests across data paths. Signed credentials can still be replayed within validity windows without suitable limits/defenses.
 
-## 24. Checklist thiết kế và đánh giá workload identity
+## 24. Checklist for designing and assessing workload identity
 
-- [ ] Xác định **workload, owner, mục đích, environment và trust domain**; có inventory và sunset policy.
-- [ ] Phân biệt **logical identity**, credential, attestation và authorization.
-- [ ] Xác định **trust boundaries** giữa workload, issuer/CA, verifier, STS, API và tài nguyên.
-- [ ] Chỉ cho phép workload được đăng ký/attest theo nguồn phù hợp nhận identity/credential tương ứng.
-- [ ] Không cấp quyền dựa trên tên container, IP nội bộ hoặc header client tự khai báo.
-- [ ] Xác minh đúng issuer/CA, chữ ký/chain, `aud`, `sub`, thời hạn và điều kiện khác theo profile.
-- [ ] Dùng credential ngắn hạn và quản lý xoay vòng/thu hồi; không nhầm rotation với revocation.
-- [ ] Giới hạn quyền service account, workload role, secret, queue, storage và IAM theo **least privilege**.
-- [ ] Tách **development/staging/production** bằng trust/policy/permission phù hợp.
-- [ ] Bảo vệ bootstrap và khả năng tạo pod, đổi service account, sửa federation/CI policies.
-- [ ] Với mTLS/SPIFFE, kiểm tra peer identity, trust bundle và authorization ứng dụng riêng.
-- [ ] Với OIDC federation, siết issuer, audience, subject và điều kiện workflow/namespace/branch theo provider.
-- [ ] Với API nhiều tenant, kiểm tra **resource/tenant/job delegation** ngay cả khi workload đã xác thực.
-- [ ] Bảo vệ credential khỏi logs, image, repository và khả năng truy cập metadata không phù hợp.
-- [ ] Test các trường hợp đúng, sai issuer/audience/subject, expired, replay, wrong environment, unauthorized resource.
-- [ ] Chứng minh việc từ chối không lộ dữ liệu và không tạo tác dụng phụ ở HTTP, queue, batch/export.
-- [ ] Lưu evidence liên kết với issuer/trust policy version, commit/build, environment, release và thời gian.
-- [ ] Tách **design, implementation và operating effectiveness**; ghi limitations và `INCONCLUSIVE` khi thiếu bằng chứng.
-- [ ] Có owner, recertification, decommission, incident response và kiểm tra đã thu hồi quyền thực.
-- [ ] Có trigger đánh giá lại khi đổi issuer, CA, namespace, cluster, CI/CD, cloud role, tenant, API hoặc có finding.
-- [ ] Kết luận assurance chỉ nói điều **đã được kiểm chứng trong phạm vi**, không suy ra an toàn tuyệt đối từ một token hợp lệ.
+- [ ] Defined **workload, owner, purpose, environment, and trust domain**; maintained inventory and sunset policies.
+- [ ] Separated **logical identity**, credentials, attestation, and authorization.
+- [ ] Identified **trust boundaries** across workloads, issuers/CAs, verifiers, STS, APIs, and resources.
+- [ ] Allowed only properly registered/attested workloads to obtain matching identities/credentials.
+- [ ] Never granted privileges based on container names, internal IPs, or self-declared client headers.
+- [ ] Verified exact issuers/CAs, signatures/chains, `aud`, `sub`, lifetimes, and profile conditions.
+- [ ] Used short-lived credentials and governed rotation/revocation; avoided confusing rotation with revocation.
+- [ ] Bounded service accounts, workload roles, secrets, queues, storage, and IAM via **least privilege**.
+- [ ] Isolated **development/staging/production** with matching trust/policies/permissions.
+- [ ] Protected bootstrap paths and abilities to create pods, swap service accounts, or edit federation/CI policies.
+- [ ] For mTLS/SPIFFE, inspected peer identities, trust bundles, and app-side authorization separately.
+- [ ] For OIDC federation, tightened issuers, audiences, subjects, and provider-specific workflow/namespace/branch conditions.
+- [ ] For multi-tenant APIs, enforced **resource/tenant/job delegation** even for authenticated workloads.
+- [ ] Protected credentials from logs, images, repositories, and improper metadata access.
+- [ ] Tested valid, wrong issuer/audience/subject, expired, replay, wrong environment, and unauthorized resource cases.
+- [ ] Proved rejections neither leak data nor produce side effects in HTTP, queues, or batch/exports.
+- [ ] Tied evidence to issuer/trust policy versions, commits/builds, environments, releases, and timestamps.
+- [ ] Separated **design, implementation, and operating effectiveness**; recorded limitations and `INCONCLUSIVE` when evidence is missing.
+- [ ] Established owners, recertification, decommissioning, incident response, and verification of effective revocation.
+- [ ] Set reassessment triggers when issuers, CAs, namespaces, clusters, CI/CD, cloud roles, tenants, or APIs change, or upon findings.
+- [ ] Assurance conclusions state only **what was verified in scope**, never inferring absolute safety from one valid token.
 
-**Ghi nhớ:** **Workload identity** là nền tảng để các hệ thống xác định **workload nào đang yêu cầu hành động**, bằng chứng nào hỗ trợ danh tính đó và quyền nào được phép dùng. Một chương trình `SECURITY_SECURITY_ASSURANCE` đáng tin phải kiểm chứng **đăng ký/attestation → cấp credential → xác thực peer → phân quyền theo tài nguyên → vận hành/rotation/revocation → bằng chứng → finding/khắc phục → đánh giá lại**. **Đúng danh tính chỉ là điều kiện cần; đúng quyền và bằng chứng về hiệu lực mới giúp đưa ra kết luận assurance có cơ sở.**
+**Remember:** **Workload identity** establishes **which workload is requesting an action**, what evidence supports that identity, and which privileges are permitted. A credible `SECURITY_SECURITY_ASSURANCE` program must verify **registration/attestation → credential issuance → peer authentication → resource authorization → operations/rotation/revocation → evidence → findings/remediation → reassessment**. **Accurate identity is only a necessary condition; accurate privileges and operational effectiveness evidence justify sound assurance conclusions.**

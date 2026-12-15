@@ -1,288 +1,288 @@
 # Session monitoring policy
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Governance** của quản lý truy cập đặc quyền (**Privileged Access Management — PAM**), **session monitoring policy** là chính sách quy định những hoạt động đặc quyền nào phải được quan sát, bằng chứng nào cần thu thập, ai được theo dõi hoặc xem lại và phải xử lý thế nào khi có dấu hiệu bất thường hay mất khả năng giám sát.
+In the **Governance** chapter of **Privileged Access Management (PAM)**, a **session monitoring policy** defines which privileged activities must be observed, what evidence must be collected, who may monitor or review it, and how anomalies or monitoring failures must be handled.
 
-Chính sách áp dụng cho truy cập quản trị, tài khoản dịch vụ và các đường điều khiển hạ tầng nhạy cảm. Nó kết nối nhu cầu công việc, least privilege, JIT/JEA, quản lý credential và quy trình ứng phó với khả năng truy vết hành động thực tế.
+The policy applies to administrative access, service accounts, and sensitive infrastructure control paths. It links business need, least privilege, JIT/JEA, credential management, and incident response to traceability of actual actions.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt giám sát phiên, ghi phiên, audit hành động và kiểm soát phiên.
-- Xác định phạm vi, mức bằng chứng và giới hạn bao phủ theo loại truy cập.
-- Phân công trách nhiệm giám sát, xem lại, can thiệp và bảo vệ bằng chứng.
-- Thiết kế cách xử lý khi broker, recorder, collector hoặc kho bằng chứng gặp lỗi.
-- Chuyển yêu cầu chính sách thành tiêu chí kiểm tra có thể đối chiếu.
+- Distinguish session monitoring, session recording, action auditing, and session control.
+- Define scope, evidence levels, and coverage limits by access type.
+- Assign responsibilities for monitoring, review, intervention, and evidence protection.
+- Design failure handling when brokers, recorders, collectors, or evidence stores malfunction.
+- Translate policy requirements into verifiable test criteria.
 
-## 1. Chính sách cần giải quyết vấn đề gì?
+## 1. What problems must the policy solve?
 
-Một yêu cầu “ghi lại mọi phiên admin” nghe rõ ràng nhưng còn thiếu nhiều quyết định:
+A requirement to “record all admin sessions” sounds clear yet leaves key decisions unanswered:
 
-- Phiên nào được tính là phiên đặc quyền?
-- Phiên qua broker có phải là đường truy cập duy nhất không?
-- Truy cập API hoặc workload tự động được quan sát thế nào?
-- Dữ liệu ghi lại gồm metadata, lệnh, hình ảnh hay hành động tại đích?
-- Ai nhận cảnh báo và ai có thẩm quyền kết thúc phiên?
-- Nếu không ghi được bằng chứng, có được tiếp tục truy cập không?
-- Ai được xem nội dung nhạy cảm và trong mục đích nào?
-- Lưu bằng chứng bao lâu, bảo vệ ra sao và xóa theo quy trình nào?
+- Which sessions count as privileged sessions?
+- Is a brokered session the only access path?
+- How are API access or automated workloads observed?
+- Does recorded data include metadata, commands, video, or target-side actions?
+- Who receives alerts and who holds authority to terminate sessions?
+- If evidence cannot be recorded, may access continue?
+- Who may view sensitive content and for what purposes?
+- How long is evidence retained, how is it protected, and under what process is it deleted?
 
-Chính sách tốt trả lời những câu hỏi này theo phạm vi và rủi ro. Nó không chỉ yêu cầu bật một tùy chọn trên công cụ PAM.
+A sound policy answers these questions by scope and risk rather than merely telling practitioners to toggle a setting in a PAM tool.
 
-### Giám sát không thay thế phân quyền
+### Monitoring does not replace authorization
 
-Một phiên được ghi đầy đủ vẫn có thể gây tác động lớn nếu tài khoản có quyền quá rộng. Ghi phiên hỗ trợ phát hiện, truy vết và điều tra; least privilege, JIT và JEA giới hạn khả năng hoặc thời gian sử dụng quyền.
+A fully recorded session can still cause severe impact if an account holds overly broad rights. Session recording aids detection, attribution, and investigation; least privilege, JIT, and JEA restrict capability or duration.
 
-Tương tự, credential nằm trong vault không tự chứng minh mọi lần sử dụng đều qua phiên được giám sát. Cần xem cả đường truy cập trực tiếp, bản sao credential và giao thức ngoài broker.
+Likewise, storing a credential in a vault does not prove every use passes through a monitored session. Direct access paths, credential copies, and non-brokered protocols must also be examined.
 
-## 2. Phân biệt các cơ chế
+## 2. Distinguishing mechanisms
 
-| Cơ chế | Vai trò chính | Giới hạn cần hiểu |
+| Mechanism | Primary role | Limitations to understand |
 | --- | --- | --- |
-| Metadata phiên | Ghi ai, khi nào, từ đâu, tới đâu và kết quả thiết lập phiên | Không mô tả đầy đủ mọi hành động trong phiên |
-| Ghi phiên | Lưu nội dung quan sát được như màn hình hoặc luồng terminal theo khả năng công cụ | Không bảo đảm thấy mọi hoạt động nền hoặc mọi kênh phụ |
-| Audit hành động | Ghi thao tác tại ứng dụng, hệ điều hành hoặc nền tảng đích | Có thể thiếu ngữ cảnh người khởi tạo nếu dùng chung principal |
-| Giám sát trực tiếp | Quan sát phiên đang diễn ra hoặc tín hiệu gần thời gian thực | Không có nghĩa luôn có người theo dõi mọi phiên |
-| Phát hiện tự động | Áp dụng quy tắc hoặc phân tích để tạo cảnh báo | Có thể có cảnh báo sai hoặc bỏ sót; cần ngữ cảnh |
-| Kiểm soát phiên | Cho phép giới hạn, tạm dừng hoặc kết thúc theo khả năng nền tảng | Có thể ảnh hưởng công việc và không luôn thu hồi mọi đường truy cập khác |
+| Session metadata | Records who, when, from where, to where, and session setup outcome | Does not fully describe all in-session actions |
+| Session recording | Captures observable content such as screen or terminal streams per tool capability | Does not guarantee visibility into background jobs or side channels |
+| Action auditing | Records operations at target applications, OS, or platforms | May lack initiator context if principals are shared |
+| Live monitoring | Observes ongoing sessions or near-real-time signals | Does not imply someone watches every session continuously |
+| Automated detection | Applies rules or analytics to generate alerts | May produce false positives or miss events; needs context |
+| Session control | Allows constraining, pausing, or terminating per platform capability | May disrupt work and does not always revoke other access paths |
 
-Cần nói chính xác chính sách yêu cầu cơ chế nào. “Đã ghi hình” không đồng nghĩa “đã phát hiện hành động nguy hiểm”. “Đã đóng kết nối broker” cũng chưa chắc kết thúc mọi tiến trình hoặc credential còn dùng được tại đích.
+Policies must state precisely which mechanisms are required. “Recorded” does not mean “dangerous actions were detected.” “Closed broker connection” also does not guarantee all target processes or usable credentials ended.
 
-## 3. Xác định phạm vi bằng đường truy cập
+## 3. Defining scope via access paths
 
-Phạm vi nên liên kết với danh tính, tài khoản tại đích, tài nguyên, giao thức và loại nhiệm vụ. Chỉ lập danh sách người dùng thuộc nhóm admin có thể bỏ sót tài khoản dịch vụ hoặc quyền gián tiếp.
+Scope should link to identities, target accounts, resources, protocols, and task types. Listing only users in an admin group can miss service accounts or indirect privileges.
 
 ```text
-Người hoặc workload khởi tạo
+Initiating person or workload
               |
               v
-Xác thực và nhận quyền / credential
+Authentication and privilege / credential issuance
               |
               v
-Broker, cổng quản trị hoặc API
+Broker, admin gateway, or API
               |
               v
-Phiên / kết nối tại hệ thống đích
+Session / connection at target system
               |
               v
-Hành động và tác động trên tài nguyên
+Actions and impacts on resource
 ```
 
-Mỗi mắt xích có thể cung cấp bằng chứng khác nhau. Cần biết mắt xích nào bị bỏ qua khi truy cập trực tiếp hoặc khi một công cụ trung gian thực hiện hành động thay chủ thể.
+Each link in the chain can yield different evidence. Understand which links are bypassed during direct access or when an intermediary tool executes actions on a subject’s behalf.
 
-### Những đường cần được xem xét
+### Paths to examine
 
-| Loại truy cập | Bằng chứng có thể cần | Điểm dễ bỏ sót |
+| Access type | Potential evidence needed | Easy-to-miss points |
 | --- | --- | --- |
-| Terminal quản trị | Metadata, luồng terminal, audit tại đích và dữ liệu tương quan | Tunnel, tác vụ nền, chuyển danh tính hoặc kết nối phụ |
-| Desktop quản trị | Metadata, hình ảnh theo khả năng công cụ và audit ứng dụng/đích | Truyền file, clipboard, kênh phụ hoặc hoạt động ngoài desktop được ghi |
-| Web console quản trị | Đăng nhập, principal, hành động API và audit tài nguyên | Chỉ ghi trang đăng nhập mà không có hành động phía sau |
-| Truy cập cơ sở dữ liệu | Danh tính, nguồn, phiên kết nối và hành động phù hợp với nền tảng | Connection pool, tài khoản chung và dữ liệu truy vấn nhạy cảm |
-| CLI hoặc API | Principal, role, request, tài nguyên, kết quả và liên kết tới lần chạy | Nhiều lời gọi không tạo một phiên tương tác duy nhất |
-| Workload tự động | Workload, lần chạy, credential được cấp và audit hành động tại đích | Giả định tự động hóa phải có bản ghi màn hình như người quản trị |
-| Truy cập khẩn cấp | Người khởi tạo, lý do, cơ chế nhận quyền và bằng chứng khả dụng | Đường khẩn cấp vô tình nằm ngoài mọi cơ chế truy vết |
-| Hỗ trợ bên thứ ba | Người sử dụng thực tế, người bảo trợ, tài nguyên và thời gian | Chỉ lưu tên công ty hoặc tên tài khoản dùng chung |
+| Administrative terminal | Metadata, terminal stream, target audit, and correlation data | Tunnels, background jobs, identity switching, or secondary connections |
+| Administrative desktop | Metadata, video per tool capability, and app/target audit | File transfers, clipboard, side channels, or work outside captured desktop |
+| Administrative web console | Login, principal, API actions, and resource audit | Logging only login page without subsequent actions |
+| Database access | Identity, source, connection session, and platform-appropriate action logs | Connection pools, shared accounts, and sensitive query data |
+| CLI or API | Principal, role, request, resource, outcome, and run linkage | Multiple calls without a single interactive session |
+| Automated workload | Workload, run, issued credential, and target action audit | Assuming automation needs screen video like human admins |
+| Emergency access | Initiator, rationale, entitlement mechanism, and available evidence | Emergency paths inadvertently sitting outside all tracing |
+| Third-party support | Actual human user, sponsor, resources, and timeframe | Recording only vendor company name or shared account name |
 
-Đối với API và tự động hóa, audit hành động cùng dữ liệu tương quan thường có ý nghĩa hơn việc cố tạo một bản ghi video. Chính sách cần đặt yêu cầu bằng chứng phù hợp với cơ chế truy cập.
+For APIs and automation, action auditing plus correlation data generally carries more value than attempting to generate video recordings. Policy must match evidence requirements to access mechanisms.
 
-### Phần chưa bao phủ phải được thể hiện
+### Uncovered gaps must be explicit
 
-Nếu công cụ chỉ hỗ trợ một số giao thức, ghi rõ giới hạn. Đường chưa hỗ trợ cần được chặn, thay bằng luồng khác, bổ sung audit hoặc xử lý qua ngoại lệ theo quyết định phù hợp.
+If tools support only certain protocols, document limitations clearly. Unsupported paths must be blocked, replaced by another flow, supplemented with auditing, or handled via authorized exceptions.
 
-Một cơ chế quan sát mạng không tự đọc được nội dung được mã hóa đầu cuối. Muốn có bằng chứng nội dung cần điểm thu thập phù hợp và nằm trong phạm vi được phép. Không ghi “bao phủ toàn bộ” khi thực tế chỉ thấy kết nối và lượng dữ liệu.
+Network observation cannot read end-to-end encrypted payloads by itself. Content evidence requires appropriate collection points within authorized scope. Do not claim “full coverage” when only connections and byte counts are visible.
 
-## 4. Xác định mức giám sát theo rủi ro
+## 4. Determining monitoring depth by risk
 
-Chính sách có thể phân loại theo tác động, môi trường và khả năng thực hiện hành động nhạy cảm. Không nhất thiết ghi cùng mức nội dung cho mọi phiên.
+Policy can classify by impact, environment, and ability to execute sensitive actions. Not every session requires identical capture depth.
 
-| Câu hỏi rủi ro | Ảnh hưởng tới thiết kế |
+| Risk question | Design impact |
 | --- | --- |
-| Phiên có thể sửa IAM, credential hoặc trust không? | Cần truy vết chặt và điều kiện can thiệp rõ |
-| Có thể tác động nhiều hệ thống hoặc dữ liệu nhạy cảm không? | Cần xác định tài nguyên, hành động và phạm vi bằng chứng |
-| Có dùng tài khoản hoặc credential chung không? | Cần tăng khả năng gắn phiên với chủ thể thực tế |
-| Là truy cập thường ngày, tác vụ hiếm gặp hay khẩn cấp? | Cần luồng nhận quyền, giám sát và xem lại phù hợp |
-| Nội dung phiên có thể chứa dữ liệu nhạy cảm không? | Cần tối thiểu hóa thu thập và giới hạn người xem |
-| Nền tảng có thể ghi và kiểm soát đến đâu? | Cần kiểm tra khả năng và phần không được bảo đảm |
+| Can the session alter IAM, credentials, or trust? | Requires tight tracing and clear intervention criteria |
+| Can it affect multiple systems or sensitive data? | Requires defining resources, actions, and evidence scope |
+| Are shared accounts or credentials used? | Requires stronger binding of sessions to real subjects |
+| Is it routine access, rare tasks, or emergencies? | Requires appropriate authorization, monitoring, and review flows |
+| Could session content expose sensitive data? | Requires collection minimization and viewer restrictions |
+| How far can the platform record and control? | Requires verifying capabilities and undocumented gaps |
 
-Ví dụ, tổ chức có thể yêu cầu ghi phiên tương tác và xem lại theo sự kiện đối với quản trị production, trong khi dùng audit API cho workload phát hành. Đây là lựa chọn thiết kế cần được chốt trong chính sách cụ thể, không phải quy tắc chung cho mọi hệ thống.
+For instance, an organization might require interactive session recording and event-triggered review for production admin access while using API audits for release workloads. These are concrete design choices locked in policy, not universal rules across all systems.
 
-Không dùng nhãn “ít rủi ro” chỉ vì phiên ngắn. Một phiên rất ngắn vẫn có thể tạo principal hoặc credential dài hạn.
+Do not label short sessions “low risk.” A brief session can still create persistent principals or long-lived credentials.
 
-## 5. Những thông tin cần có để quy trách nhiệm
+## 5. Information needed for accountability
 
-Mục tiêu là nối được chủ thể khởi tạo với tài khoản và hành động tại đích, thay vì chỉ biết credential nào đã được lấy.
+The objective is linking the initiating subject to the target account and actions rather than knowing merely which credential was checked out.
 
-| Nhóm dữ liệu | Ví dụ cần cân nhắc |
+| Data group | Examples to consider |
 | --- | --- |
-| Định danh nguồn | ID người dùng hoặc workload, hệ thống danh tính và nguồn xác thực |
-| Danh tính tại đích | Tài khoản, principal, role và môi trường |
-| Ngữ cảnh công việc | Yêu cầu, nhiệm vụ, thay đổi hoặc trường hợp ứng phó liên quan |
-| Thời gian | Bắt đầu, kết thúc, thời gian sự kiện và tình trạng đồng bộ thời gian |
-| Đường truy cập | Broker, giao thức, đích, nguồn và kết nối liên quan |
-| Cấp quyền | Grant JIT, điều kiện kích hoạt hoặc tham chiếu cấp credential |
-| Hành động | Thao tác, tài nguyên, kết quả và audit tại đích khi có |
-| Tình trạng bằng chứng | Đủ, thiếu một đoạn, lỗi recorder hoặc nguồn chưa bao phủ |
-| Tương quan | Session ID, request ID, run ID hoặc tham chiếu phù hợp |
+| Source identity | User or workload ID, identity system, and authentication source |
+| Target identity | Account, principal, role, and environment |
+| Work context | Request, task, change, or incident reference |
+| Time | Start, end, event timestamps, and clock synchronization status |
+| Access path | Broker, protocol, target, source, and related connections |
+| Authorization | JIT grant, activation conditions, or credential issuance reference |
+| Actions | Operations, resources, outcomes, and target audits where available |
+| Evidence status | Complete, partial gap, recorder error, or uncovered source |
+| Correlation | Session ID, request ID, run ID, or suitable reference |
 
-Chỉ lưu metadata cần thiết theo mục đích và phạm vi đã định. Không yêu cầu ghi giá trị credential để chứng minh principal đã được sử dụng.
+Retain only metadata needed for defined purposes and scope. Do not require logging credential values to prove principal usage.
 
-### Tài khoản dùng chung cần dữ liệu tương quan
+### Shared accounts require correlation data
 
-Nếu hai người cùng dùng một tài khoản tại đích, tên tài khoản đó không phân biệt được hành động của từng người. Cần liên kết phiên, thời gian, kết nối và nguồn khởi tạo.
+If two users share one target account, the account name alone cannot distinguish their actions. Link sessions, timestamps, connections, and initiating sources.
 
-Một bản ghi checkout credential chỉ chứng minh credential đã được cấp hoặc lấy theo cơ chế đó. Nó chưa đủ để gán mọi hành động xảy ra sau đó cho người checkout, nhất là khi credential còn bản sao hoặc có nhiều bên sử dụng.
+A credential checkout record proves only that the credential was issued or retrieved via that mechanism. It is insufficient to attribute every subsequent action to the borrower, especially if credential copies exist or multiple parties use it.
 
-Với workload, liên kết lần chạy với principal thực thi và hành động ở đích. Không gán toàn bộ hành động cho người phê duyệt pipeline chỉ vì họ đứng đầu chuỗi công việc.
+For workloads, link runs to execution principals and target actions. Do not attribute every action to a pipeline approver solely because they initiated the workflow chain.
 
-## 6. Phân công trách nhiệm và quyền can thiệp
+## 6. Assigning responsibilities and intervention authority
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibilities |
 | --- | --- |
-| Chủ sở hữu chính sách | Chốt phạm vi, yêu cầu bằng chứng và quy tắc ngoại lệ |
-| Chủ sở hữu hệ thống | Xác nhận tác động vận hành và đường truy cập cần bảo vệ |
-| Đội vận hành PAM | Duy trì broker, recorder, liên kết phiên và tình trạng thu thập |
-| Đội giám sát hoặc ứng phó | Tiếp nhận cảnh báo, phân tích và thực hiện bước xử lý được giao |
-| Người có quyền can thiệp | Tạm dừng, kết thúc hoặc hạn chế phiên theo điều kiện và thẩm quyền |
-| Người xem lại bằng chứng | Truy cập đúng mục đích, phạm vi và thời gian được cho phép |
-| Đơn vị quản lý kho bằng chứng | Bảo vệ lưu trữ, kiểm soát truy cập, vòng đời và khả năng truy xuất |
+| Policy owner | Finalize scope, evidence rules, and exception criteria |
+| System owner | Confirm operational impact and access paths requiring protection |
+| PAM operations team | Maintain brokers, recorders, session linkage, and collection health |
+| Monitoring or response team | Receive alerts, analyze, and perform assigned response steps |
+| Intervention authority | Pause, terminate, or restrict sessions per conditions and authority |
+| Evidence reviewer | Access strictly for authorized purpose, scope, and timeframe |
+| Evidence store custodian | Protect storage, access controls, lifecycle, and retrievability |
 
-Không mặc định người vận hành PAM được xem mọi nội dung phiên. Quyền cấu hình công cụ, quyền xem bản ghi và quyền xóa bằng chứng nên được phân tách phù hợp với mức nhạy cảm.
+Do not grant PAM operators default permission to view all session contents. Separate tool configuration, recording playback, and evidence deletion according to sensitivity.
 
-Chính sách cần nêu ai được can thiệp khi người thực hiện đang xử lý sự cố production. Cảnh báo tự động có thể là tín hiệu để điều tra; tự động kết thúc mọi phiên có cảnh báo có thể gây tác động không mong muốn.
+Policy must state who can intervene while an operator handles a production incident. Automated alerts can trigger investigation; auto-terminating every alerting session may cause unintended disruption.
 
-### Việc xem bằng chứng cũng cần được truy vết
+### Evidence access must also be traceable
 
-Nên ghi ai xem, tải xuống, chia sẻ hoặc thay đổi trạng thái bản ghi, với lý do phù hợp. Cơ chế này giúp phát hiện sử dụng bằng chứng ngoài mục đích và hỗ trợ kiểm tra trách nhiệm của người điều tra.
+Log who views, downloads, shares, or alters recording state, along with appropriate rationale. This detects misuse of evidence and supports investigator accountability.
 
-Nếu cần theo dõi trực tiếp, phải có quy tắc về mục đích, bên được phép và cách thông báo theo chính sách áp dụng. Không coi khả năng kỹ thuật của công cụ là quyền mặc nhiên để quan sát mọi người dùng.
+If live shadowing is needed, establish rules on purpose, authorized parties, and notification per applicable policy. Do not treat technical capability as blanket permission to watch every user.
 
-## 7. Thiết kế tín hiệu phát hiện và quy trình phản ứng
+## 7. Designing detection signals and response processes
 
-Các tín hiệu có thể liên quan tới:
+Signals may relate to:
 
-- Thao tác vượt nhiệm vụ hoặc truy cập tài nguyên ngoài scope.
-- Sửa IAM, tạo credential hoặc thay trust ngoài luồng đã xác nhận.
-- Tác động bất thường tới audit hoặc cơ chế phục hồi.
-- Truyền dữ liệu qua kênh không được phép cho nhiệm vụ.
-- Đăng nhập hoặc sử dụng đặc quyền từ nguồn chưa được chấp nhận.
-- Mất luồng ghi, thiếu heartbeat hoặc thời gian sự kiện bất thường.
+- Out-of-task commands or access to out-of-scope resources.
+- Modifying IAM, creating credentials, or altering trust outside confirmed flows.
+- Unusual actions targeting auditing or recovery mechanisms.
+- Data transfers over channels unauthorized for the task.
+- Sign-ins or privilege use from unapproved sources.
+- Dropped recording streams, missing heartbeats, or anomalous event timestamps.
 
-Mỗi quy tắc nên liên kết với loại rủi ro, nguồn dữ liệu, người nhận và bước xử lý. Nếu không có khả năng nhìn thấy hành động, không nên tuyên bố có quy tắc phát hiện đáng tin cậy cho hành động đó.
+Link each rule to risk category, data source, recipient, and handling steps. Without visibility into an action, do not claim reliable detection for it.
 
-### Không đồng nhất chuỗi lệnh với tác động
+### Do not equate command strings with impact
 
-Một chuỗi ký tự trong terminal có thể xuất hiện trong tài liệu hoặc output, không phải lệnh đã chạy. Một thao tác nhạy cảm cũng có thể được thực hiện qua API, script hoặc công cụ khác mà không xuất hiện đúng chuỗi đang tìm.
+A character string in a terminal may appear in documentation or output rather than executed commands. Sensitive actions can also occur via APIs, scripts, or alternate tools without matching the exact searched string.
 
-Nên đối chiếu ngữ cảnh phiên, audit tại đích, tài nguyên và kết quả. Quy tắc đơn giản có thể hữu ích nhưng cần được mô tả đúng giới hạn.
+Correlate session context, target audits, resources, and outcomes. Simple rules help when their limitations are clearly documented.
 
-### Phản ứng phải có mục tiêu cụ thể
+### Responses must be targeted
 
-Có thể bắt đầu bằng xác minh ngữ cảnh, liên hệ người chịu trách nhiệm hoặc tăng mức theo dõi. Khi có căn cứ và thẩm quyền, có thể hạn chế, tạm dừng hoặc kết thúc phiên.
+Begin by verifying context, contacting accountable parties, or increasing monitoring. With proper basis and authority, restrict, pause, or terminate sessions.
 
-Đóng phiên qua broker có thể chưa dừng tác vụ nền, phiên phụ hoặc credential đã lấy. Nếu mục tiêu là thu hồi khả năng truy cập, cần xem cơ chế quyền, token, credential và trạng thái tại đích theo nền tảng.
+Closing a broker session may not halt background tasks, sub-sessions, or retrieved credentials. If the goal is revoking access capability, address permissions, tokens, credentials, and target state per platform behavior.
 
-Kết quả phản ứng cần ghi rõ hành động đã áp dụng và điều gì đã được xác minh, thay vì chỉ ghi “đã chặn” khi mới gửi một lệnh kết thúc kết nối.
+Response outcomes must record actions taken and verified effects, rather than writing “blocked” after merely sending a disconnect command.
 
-## 8. Xử lý khi khả năng giám sát bị suy giảm
+## 8. Handling degraded monitoring capability
 
-Chính sách cần quyết định trước cách phản ứng với từng loại lỗi. Chỉ yêu cầu “recorder phải hoạt động” chưa đủ nếu không nói điều gì xảy ra khi nó ngừng hoạt động.
+Policy must decide responses per failure type in advance. Simply requiring “recorder must work” is insufficient without specifying what happens when it stops.
 
-| Tình huống | Quyết định cần xác định |
+| Situation | Decision to specify |
 | --- | --- |
-| Không sẵn sàng ghi trước khi mở phiên | Có từ chối phiên thông thường, chuyển luồng hay dùng ngoại lệ nào không? |
-| Mất ghi trong phiên đang hoạt động | Ai được cảnh báo, có thể tiếp tục trong điều kiện nào và ai quyết định kết thúc? |
-| Không chuyển được bản ghi tới kho | Có vùng đệm được bảo vệ, giới hạn dung lượng và thời gian chờ nào? |
-| Vùng đệm đầy hoặc không bảo đảm lưu được | Có dừng cấp phiên mới hoặc áp dụng phản ứng khác không? |
-| Audit tại đích không hoạt động | Bằng chứng còn lại có đáp ứng nhiệm vụ không và ai chấp nhận khoảng trống? |
-| Thời gian giữa các nguồn sai lệch | Cách ghi tình trạng và khôi phục khả năng tương quan là gì? |
-| Kho bằng chứng không đọc được | Có thể tiếp tục ghi không, ai xử lý và kiểm tra truy xuất lại thế nào? |
+| Recording unavailable before session start | Deny normal session, reroute, or require an exception? |
+| Recording lost mid-session | Who is alerted, under what conditions may work continue, and who decides termination? |
+| Unable to ship recordings to store | Is there a protected buffer with defined capacity and wait limits? |
+| Buffer full or durability unassured | Block new sessions or apply another response? |
+| Target audit unavailable | Does remaining evidence suffice for the task and who accepts the gap? |
+| Clock skew across sources | How is status recorded and correlation capability restored? |
+| Evidence store unreadable | Can recording continue, who fixes it, and how is retrievability rechecked? |
 
-**Fail-closed** thường chỉ việc từ chối hoặc ngừng một luồng khi điều kiện kiểm soát bắt buộc không được đáp ứng. **Fail-open** cho phép tiếp tục trong tình trạng đó. Cần nói rõ quyết định áp dụng cho phiên mới, phiên đang chạy hay một bước cụ thể; không dùng một nhãn chung cho toàn hệ thống.
+**Fail-closed** generally means denying or halting a flow when mandatory control conditions fail. **Fail-open** permits continuing under that condition. Specify whether the decision applies to new sessions, active sessions, or specific steps; do not apply one blanket label system-wide.
 
-Không có một lựa chọn duy nhất phù hợp với mọi tài nguyên. Từ chối phiên quản trị thông thường có thể phù hợp khi thiếu ghi bắt buộc. Với tác vụ phục hồi đang chạy, kết thúc ngay có thể gây tác động lớn; cần quy trình và thẩm quyền riêng.
+No single option fits all resources. Denying routine admin sessions may fit when mandatory recording fails. For ongoing recovery tasks, immediate termination can cause severe impact and requires dedicated procedures and authority.
 
-### Phân biệt thu thập tại chỗ với lưu trữ tập trung
+### Distinguishing local capture from central storage
 
-Lỗi chuyển bản ghi không nhất thiết đồng nghĩa nội dung đã ngừng được thu thập. Ngược lại, trạng thái “đã kết nối tới kho” cũng không chứng minh nội dung phiên đầy đủ.
+Transfer failures do not automatically mean content capture stopped. Conversely, a “connected to store” status does not prove session content is complete.
 
-Nếu dùng vùng đệm, cần bảo vệ truy cập và dữ liệu lưu, theo dõi dung lượng, kiểm tra chuyển tiếp và xác nhận bản ghi tại kho. Chính sách phải xử lý trường hợp vùng đệm không còn bảo đảm giữ được bằng chứng.
+If buffering is used, protect buffer access and stored data, monitor capacity, verify forwarding, and confirm receipt at the store. Policy must address situations where buffers can no longer guarantee evidence retention.
 
-### Không che khoảng trống bằng một trạng thái thành công
+### Do not mask gaps with a success status
 
-Một phiên có thể được phép tiếp tục theo ngoại lệ nhưng bằng chứng vẫn thiếu một đoạn. Lưu rõ thời điểm thiếu, nguồn còn khả dụng và quyết định tiếp tục. Không tự gắn nhãn bản ghi đầy đủ vì phiên đã kết thúc bình thường.
+A session may continue under an exception while missing a segment of evidence. Record exact outage windows, available sources, and continuation decisions. Do not mark records complete merely because the session closed normally.
 
-## 9. Quản lý đường khẩn cấp và ngoại lệ
+## 9. Managing emergency paths and exceptions
 
-Truy cập khẩn cấp cần được thiết kế trước, với mục đích và điều kiện rõ ràng. Khi broker hoặc hệ thống danh tính gặp lỗi, đường khẩn cấp phải phù hợp với tình huống mà nó được thiết kế phục vụ.
+Emergency access must be pre-designed with clear purpose and conditions. When brokers or identity systems fail, emergency paths must align with the scenarios they were built to handle.
 
-Một hồ sơ ngoại lệ nên làm rõ:
+An exception record should clarify:
 
-- Chủ thể và tài nguyên được phép sử dụng.
-- Nhiệm vụ, lý do và phần kiểm soát chưa đáp ứng.
-- Thời gian hiệu lực và điều kiện kết thúc.
-- Người quyết định và người chịu trách nhiệm theo dõi.
-- Bằng chứng thay thế có thể thu thập.
-- Cách xem lại sau sử dụng và xử lý credential hoặc quyền phát sinh.
+- Permitted subjects and resources.
+- Task, rationale, and unmet controls.
+- Validity timeframe and termination conditions.
+- Decision-maker and accountable monitor.
+- Substitute evidence collectible.
+- Post-use review and handling of resulting credentials or privileges.
 
-Ngoại lệ không phải đường bỏ qua giám sát vô thời hạn. Nếu không có bản ghi phiên, các nguồn thay thế như audit tại đích hoặc hồ sơ công việc cần được nêu đúng giới hạn; không mô tả chúng như bản ghi nội dung đầy đủ khi không có khả năng đó.
+Exceptions are not indefinite monitoring bypasses. Without session recording, substitute sources like target audits or work records must state their limits; do not describe them as full content captures when they lack that capability.
 
-Sau truy cập khẩn cấp, cần xem xét hành động, quyền được tạo thêm và credential đã sử dụng theo quy trình tương ứng. Chỉ đóng phiên chưa đủ chứng minh mọi thay đổi đã được kiểm soát.
+Post-emergency reviews assess actions, created privileges, and used credentials per relevant procedures. Closing a session alone does not prove all changes are controlled.
 
-Nếu cùng một ngoại lệ được dùng thường xuyên, cần xem lại thiết kế hoặc khả năng công cụ thay vì liên tục gia hạn mà không giải quyết nguyên nhân.
+If the same exception recurs frequently, revisit architecture or tool capabilities instead of repeatedly renewing without resolving root causes.
 
-## 10. Tối thiểu hóa dữ liệu nhạy cảm trong bản ghi
+## 10. Minimizing sensitive data in recordings
 
-Phiên quản trị có thể hiển thị dữ liệu sản xuất, thông tin cá nhân, credential hoặc chi tiết phục hồi. Bằng chứng phiên vì vậy có thể nhạy cảm tương đương hoặc hơn tài nguyên đang được quản trị.
+Admin sessions can expose production data, personal information, credentials, or recovery details. Session evidence can therefore be as sensitive as—or more sensitive than—the managed resource itself.
 
-Chính sách cần xác định mục đích thu thập và mức chi tiết cần thiết. Có thể giảm việc hiển thị bí mật, dùng cơ chế cấp credential không tiết lộ cho người dùng và áp dụng chức năng che dữ liệu phù hợp khi công cụ hỗ trợ.
+Policy must specify collection purposes and necessary detail. Reduce secret display, use non-disclosing credential delivery, and apply data masking where supported.
 
-### Kiểm tra khả năng che dữ liệu thực tế
+### Testing actual masking capability
 
-Che một ô mật khẩu trên màn hình không tự loại bỏ cùng dữ liệu khỏi terminal output, clipboard, metadata, file truyền hoặc audit của ứng dụng. Cần kiểm tra từng lớp bằng dữ liệu giả trong môi trường thực hành phù hợp.
+Masking a password field on screen does not automatically strip the same data from terminal output, clipboards, metadata, file transfers, or application audits. Test each layer with dummy data in an appropriate practice environment.
 
-Không khẳng định “đã ẩn mọi bí mật” chỉ vì giao diện phát lại có một vùng màu đen. Cần xác định dữ liệu thực sự được loại bỏ trước lưu, chỉ bị che ở giao diện hay vẫn tồn tại ở bản xuất.
+Do not claim “all secrets hidden” merely because playback UI shows a black box. Verify whether data is stripped before storage, masked only in playback UI, or remains in exports.
 
-Nếu phát hiện bí mật trong bằng chứng đã thu, hạn chế truy cập và xử lý theo quy trình dữ liệu nhạy cảm hoặc sự cố credential. Việc tạo bản đã làm sạch để chia sẻ cần có dấu vết và phân biệt rõ với nguồn gốc của bằng chứng.
+If secrets appear in collected evidence, restrict access and follow sensitive-data or credential-incident procedures. Creating sanitized copies for sharing requires audit trails and clear separation from original evidence.
 
-Không tùy tiện sửa nội dung để xóa dấu vết sự kiện. Việc giữ, hạn chế, thay thế hoặc xóa dữ liệu nhạy cảm phải có quyết định và lịch sử phù hợp với chính sách bằng chứng.
+Do not arbitrarily edit content to erase event traces. Retaining, restricting, redacting, or deleting sensitive data requires decisions and history conforming to evidence policy.
 
-### Không thu toàn bộ dữ liệu chỉ vì có thể thu
+### Do not collect everything merely because it is possible
 
-Ví dụ, không phải mọi hệ thống đều cần lưu toàn bộ nội dung truy vấn hoặc kết quả dữ liệu để đáp ứng mục tiêu giám sát. Có thể cần định danh hành động, tài nguyên và kết quả thực thi thay vì sao chép toàn bộ dữ liệu trả về.
+For example, not every system needs full query bodies or result sets stored to satisfy monitoring goals. Action, resource, and execution status identifiers may suffice without copying all returned data.
 
-Mức thu thập phải đủ cho mục tiêu đã xác định, đồng thời tránh tạo một kho dữ liệu nhạy cảm vượt nhu cầu.
+Collection depth must satisfy defined objectives while avoiding creating an unnecessary repository of sensitive data.
 
-## 11. Bảo vệ tính toàn vẹn, truy cập và vòng đời bằng chứng
+## 11. Protecting integrity, access, and evidence lifecycle
 
-### 11.1. Kiểm soát truy cập
+### 11.1. Access control
 
-Quyền xem trực tiếp, phát lại, tải xuống, chia sẻ và xóa có tác động khác nhau. Nên cấp theo nhiệm vụ, phạm vi và thời gian cần thiết, với mức xem xét độc lập phù hợp.
+Live viewing, playback, downloading, sharing, and deletion carry distinct impacts. Grant them by task, scope, and duration with appropriate independent review.
 
-Người yêu cầu bằng chứng cần nêu mục đích như điều tra sự kiện hoặc kiểm tra tác vụ. Không mặc định mọi thành viên đội vận hành được xem toàn bộ phiên của tổ chức.
+Evidence requesters must state a purpose such as incident investigation or task verification. Do not grant every operations team member default access to all organizational sessions.
 
-Việc xuất bản ghi ra ngoài hệ thống có thể làm mất các kiểm soát truy cập ban đầu. Cần quản lý bản xuất, nơi nhận và trách nhiệm bảo vệ.
+Exporting recordings outside the system can strip original access controls. Govern exports, recipients, and protection duties.
 
-### 11.2. Tính toàn vẹn và xuất xứ
+### 11.2. Integrity and provenance
 
-Các biện pháp có thể gồm kiểm soát quyền sửa/xóa, tách vai trò quản trị, bảo vệ đường truyền, kiểm tra toàn vẹn và lịch sử xử lý bản ghi. Cần bảo vệ cả nội dung lẫn metadata và liên kết tương quan.
+Measures may include edit/delete controls, separated admin roles, transport security, integrity checks, and chain-of-custody logs. Protect content, metadata, and correlation links alike.
 
-Hash giúp kiểm tra dữ liệu có khớp với giá trị tham chiếu hay không. Nếu người sửa nội dung cũng sửa được giá trị hash mà không bị phát hiện, hash đơn lẻ không đủ chứng minh bằng chứng nguyên vẹn.
+Hashes check whether data matches a reference value. If someone altering content can also alter hash values undetected, standalone hashes do not prove evidence integrity.
 
-Tương tự, mã hóa dữ liệu lưu không tự ngăn một tài khoản có quyền xóa hợp lệ xóa bản ghi. Thiết kế phải xét cả truy cập, vòng đời khóa và quyền quản trị kho bằng chứng.
+Similarly, encryption at rest does not stop an account with valid delete rights from erasing records. Design must cover access, key lifecycles, and evidence-store admin privileges.
 
-Thời gian không đồng bộ có thể làm sai thứ tự sự kiện. Khi có sai lệch, lưu tình trạng và giới hạn của kết luận thay vì âm thầm sắp lại thời gian như thể mọi nguồn đều chính xác.
+Unsynchronized clocks can distort event ordering. When skew occurs, document status and conclusion limits rather than silently reordering timestamps as though every source were exact.
 
-### 11.3. Lưu giữ và xóa
+### 11.3. Retention and deletion
 
-Thời hạn lưu cần dựa trên mục đích, mức rủi ro và các yêu cầu áp dụng của tổ chức. Không có một số ngày chung trong bài học này cho mọi loại bằng chứng.
+Retention periods should reflect purpose, risk, and applicable organizational requirements. This lesson prescribes no universal day count across all evidence types.
 
-Cần xác định thời điểm bắt đầu tính hạn, các loại dữ liệu, nơi lưu, bản xuất và cách xử lý bản sao. Nếu cơ chế backup không hỗ trợ xóa riêng một bản ghi ngay lập tức, phải nêu cách quản lý vòng đời phù hợp thay vì hứa xóa ở mọi nơi mà không có khả năng thực hiện.
+Define retention start triggers, data classes, storage locations, exports, and handling of copies. If backup systems do not support immediate single-record deletion, specify appropriate lifecycle handling rather than promising deletion everywhere without technical ability.
 
-Khi có quyết định giữ bằng chứng cho một vụ việc, lưu phạm vi, thẩm quyền, trách nhiệm xem lại và điều kiện kết thúc việc giữ. Không biến mọi bản ghi thành lưu vô thời hạn chỉ vì có thể hữu ích trong tương lai.
+When placing a legal or incident hold on evidence, record scope, authority, review responsibility, and release criteria. Do not retain all recordings indefinitely merely in case they prove useful someday.
 
-## 12. Mẫu chính sách có cấu trúc
+## 12. Structured policy template
 
-Ví dụ sau là **mô hình minh họa**, không phải cấu hình để triển khai trực tiếp. Các lựa chọn là giả định của một tổ chức mẫu:
+The example below is an **illustrative model**, not ready-to-deploy configuration. Choices reflect assumptions for a sample organization:
 
 ```yaml
 session_monitoring_policy:
@@ -328,102 +328,102 @@ session_monitoring_policy:
     exceptions_ref: protected-records/session-monitoring-exceptions
 ```
 
-Chính sách triển khai cần bổ sung định nghĩa cụ thể về giới hạn vùng đệm, thẩm quyền, điều kiện can thiệp và tiêu chí bằng chứng đủ. Những tham chiếu trong ví dụ phải được thay bằng quy trình thực sự tồn tại và có chủ sở hữu.
+Operational policies must add concrete buffer limits, authorities, intervention criteria, and sufficiency standards. References in the example must map to existing, owned procedures.
 
-Không dùng `target_inventory_ref` để mặc định cấp quyền truy cập mọi tài nguyên trong inventory. Phạm vi được quản lý và grant cho một nhiệm vụ vẫn là hai quyết định riêng.
+Do not use `target_inventory_ref` to grant blanket access to all inventoried resources. Governed scope and task grants remain two distinct decisions.
 
-## 13. Ví dụ: phiên hỗ trợ production qua desktop quản trị
+## 13. Example: production support session via admin desktop
 
-Một kỹ sư của nhà cung cấp được cấp quyền tạm thời để xử lý lỗi ứng dụng A. Chính sách của tình huống yêu cầu phiên desktop qua broker, có ghi phiên và liên kết với yêu cầu hỗ trợ.
+A vendor engineer receives temporary access to troubleshoot application A. Policy for this scenario requires a brokered desktop session with recording and linkage to a support ticket.
 
-Trong quá trình làm việc:
+During the session:
 
-1. Kỹ sư đăng nhập bằng danh tính riêng và nhận quyền trên tài nguyên được giao.
-2. Broker mở desktop quản trị và ghi metadata cùng hình ảnh.
-3. Công cụ trên desktop kích hoạt một job chạy dưới tài khoản dịch vụ.
-4. Job gọi API của hệ thống đích.
-5. Recorder bị mất luồng ghi trước khi kỹ sư kết thúc công việc.
+1. The engineer signs in with an individual identity and receives privileges on the assigned resource.
+2. The broker opens an administrative desktop and records metadata and video.
+3. A tool on the desktop triggers a job running under a service account.
+4. The job calls APIs on a target system.
+5. The recorder drops its capture stream before the engineer finishes work.
 
-### Cần quan sát những gì?
+### What to observe?
 
-| Thành phần | Bằng chứng và quyết định cần có |
+| Component | Required evidence and decisions |
 | --- | --- |
-| Người hỗ trợ | Danh tính riêng, người bảo trợ, mục đích và quyền tạm thời |
-| Phiên desktop | Đích, thời gian, session ID và tình trạng bản ghi |
-| Job được kích hoạt | Run ID, người hoặc phiên yêu cầu và danh tính thực thi |
-| API tại đích | Principal, hành động, tài nguyên và kết quả |
-| Lỗi recorder | Thời điểm bắt đầu thiếu, cảnh báo và phản ứng đã thực hiện |
-| Kết thúc công việc | Trạng thái phiên, quyền tạm thời, credential và tác vụ còn chạy |
+| Support engineer | Individual identity, sponsor, purpose, and temporary privilege |
+| Desktop session | Target, timeframe, session ID, and recording status |
+| Triggered job | Run ID, requesting person or session, and execution identity |
+| Target API | Principal, action, resource, and outcome |
+| Recorder failure | Gap start time, alert, and response taken |
+| Work completion | Session status, temporary rights, credentials, and remaining jobs |
 
-Bản ghi màn hình có thể cho thấy thao tác kích hoạt job nhưng không bảo đảm thấy toàn bộ hành động API. Cần liên kết audit của job và hệ thống đích.
+Screen video may show triggering the job yet cannot guarantee visibility into every API call. Link job audits and target system logs.
 
-Khi recorder lỗi, đội vận hành áp dụng luồng suy giảm đã định. Nếu phiên được phép tiếp tục theo ngoại lệ, lưu đúng tình trạng thiếu bằng chứng và nguồn thay thế. Nếu kết thúc phiên, cần xem job có tiếp tục chạy hay không.
+When the recorder fails, operations follow the defined degradation workflow. If the session continues under an exception, record exact evidence gaps and substitute sources. If terminated, check whether the job keeps running.
 
-### Những kết luận không nên đưa ra
+### Conclusions to avoid
 
-- “Có video nên mọi hành động tại đích đều được ghi đầy đủ.”
-- “Đã đóng desktop nên job và mọi quyền liên quan đều đã dừng.”
-- “Tài khoản đích là tài khoản dịch vụ nên không thể gắn với yêu cầu hỗ trợ.”
-- “Phiên kết thúc thành công nên đoạn thiếu ghi không cần báo cáo.”
+- “Video exists, so every target action was fully recorded.”
+- “The desktop closed, so the job and all related privileges stopped.”
+- “The target account is a service account, so it cannot be linked to the support request.”
+- “The session ended cleanly, so the recording gap need not be reported.”
 
-Kết luận cần bám vào từng nguồn bằng chứng và phạm vi nó thực sự bao phủ.
+Conclusions must stick to each evidence source and what it actually covers.
 
-## 14. Chuyển chính sách thành tiêu chí kiểm tra
+## 14. Translating policy into verification criteria
 
-Có thể kiểm tra bằng tài khoản, tài nguyên và dữ liệu thực hành, với những hành động an toàn phù hợp. Không cần thực hiện thao tác phá hủy trên production để chứng minh cơ chế giám sát hoạt động.
+Verification can use practice accounts, resources, and data with safe, appropriate actions. Disruptive production operations are unnecessary to prove monitoring works.
 
-| Ca kiểm tra | Kết quả cần đối chiếu |
+| Test case | Result to verify |
 | --- | --- |
-| Hai người dùng cùng tài khoản tại đích qua hai phiên | Phân biệt được chủ thể nguồn, session ID và kết nối tương ứng |
-| Truy cập bằng giao thức ngoài phạm vi recorder | Có chặn, luồng thay thế hoặc ngoại lệ rõ; không báo bao phủ đầy đủ |
-| Phiên tạo kết nối phụ hoặc truyền file | Xác định bằng chứng và kiểm soát cho kênh đó theo chính sách |
-| Workload gọi API | Có principal, lần chạy hoặc request và audit đích phù hợp |
-| Recorder không sẵn sàng trước phiên | Xử lý phiên mới đúng quy tắc đã chốt |
-| Recorder ngừng giữa phiên | Có cảnh báo, ghi khoảng trống và phản ứng đúng thẩm quyền |
-| Kho bằng chứng tạm không nhận dữ liệu | Vùng đệm và giới hạn được kiểm tra; có xác nhận chuyển tiếp lại |
-| Dữ liệu nhạy cảm giả xuất hiện trong phiên | Xác định việc che ở nguồn, trong lưu trữ, phát lại và bản xuất |
-| Người không có mục đích được chấp nhận yêu cầu xem bản ghi | Truy cập bị giới hạn theo cơ chế đã định |
-| Người điều tra xem hoặc tải bản ghi | Có audit và phạm vi truy cập tương ứng |
-| Nội dung hoặc metadata bị thay đổi trong môi trường thực hành | Cơ chế toàn vẹn và cảnh báo thể hiện đúng khả năng |
-| Phiên bị kết thúc qua broker | Kiểm tra trạng thái tại đích và phần truy cập còn tồn tại |
+| Two users accessing same target account via two sessions | Source subjects, session IDs, and connections are distinguishable |
+| Access via protocol outside recorder scope | Blocked, rerouted, or clearly excepted; not reported as full coverage |
+| Session spawns secondary connection or file transfer | Evidence and controls for that channel match policy |
+| Workload calls API | Appropriate principal, run/request, and target audit present |
+| Recorder unavailable before session | New session handled per agreed rule |
+| Recorder stops mid-session | Alert fired, gap recorded, authorized response executed |
+| Evidence store temporarily rejects data | Buffer and limits tested; forwarding recovery confirmed |
+| Dummy sensitive data appears in session | Masking verified at source, storage, playback, and export |
+| User without approved purpose requests playback | Access restricted per defined mechanism |
+| Investigator views or downloads recording | Access audited and scoped accordingly |
+| Content or metadata modified in practice environment | Integrity mechanism and alerts reflect true capability |
+| Session terminated via broker | Target state and residual access checked |
 
-Cần lưu kết quả và giới hạn của từng ca. Một ca phát lại video thành công chưa chứng minh truy cập trực tiếp đã bị chặn hoặc quá trình xóa theo hạn hoạt động.
+Record results and limits of each test case. Successful video playback alone does not prove direct access is blocked or retention-based deletion works.
 
-Khi đổi giao thức, phiên bản công cụ, kiến trúc hoặc đường truy cập, xem lại những ca liên quan. Chính sách cần được kiểm tra theo thay đổi thực tế, không chỉ tồn tại dưới dạng tài liệu.
+Re-test affected cases when protocols, tool versions, architectures, or access paths change. Policy must be verified against actual changes rather than remaining static documentation.
 
-## 15. Chỉ số và bằng chứng quản trị
+## 15. Governance metrics and evidence
 
-Các chỉ số nên phân biệt phạm vi, chất lượng bằng chứng và khả năng phản ứng:
+Metrics should distinguish coverage, evidence quality, and response capability:
 
-- Số đường truy cập đặc quyền đã được phân loại về giám sát.
-- Số đường chưa bao phủ hoặc đang có ngoại lệ.
-- Tỷ lệ phiên thuộc diện bắt buộc ghi có bằng chứng đạt tiêu chí.
-- Số phiên thiếu đoạn, lỗi ghi hoặc chưa chuyển đủ tới kho.
-- Thời gian tiếp nhận và xử lý cảnh báo theo định nghĩa đã chốt.
-- Số lần xem hoặc xuất bằng chứng ngoài quy trình được phát hiện.
-- Số ngoại lệ hết hạn nhưng chưa được xử lý.
+- Privileged access paths classified for monitoring.
+- Uncovered paths or paths under active exceptions.
+- Percentage of sessions requiring recording that have compliant evidence.
+- Sessions with partial gaps, recording errors, or incomplete store delivery.
+- Alert acknowledgment and handling times per agreed definitions.
+- Detected out-of-process evidence views or exports.
+- Expired exceptions still unresolved.
 
-### Ví dụ về mẫu số
+### Denominator example
 
-Giả sử trong một tập đã xác định có **20 phiên thuộc diện bắt buộc ghi**: 16 có bằng chứng đủ, 3 thiếu một phần và 1 không có bản ghi. Tỷ lệ đạt tiêu chí của tập đó là **16/20 = 80%**.
+Suppose in a defined set there are **20 sessions requiring recording**: 16 have sufficient evidence, 3 have partial gaps, and 1 has no recording. The compliance rate for that set is **16/20 = 80%**.
 
-Không loại bốn phiên lỗi khỏi mẫu số để báo 100%. Cũng không dùng con số 80% này để khẳng định 80% mọi truy cập đặc quyền của tổ chức đã được giám sát, nếu tập thống kê chỉ gồm phiên qua broker.
+Do not exclude the four failed sessions to report 100%. Nor use that 80% figure to claim 80% of all organizational privileged access is monitored if statistics cover only brokered sessions.
 
-Để phát hiện đường vòng, cần đối chiếu inventory, cấu hình truy cập và audit tại đích. Log của broker chỉ nhìn thấy những gì đi qua broker trong phạm vi nó ghi nhận.
+To detect bypass paths, reconcile inventory, access configurations, and target audits. Broker logs see only what traverses the broker within its capture scope.
 
-### Hồ sơ phục vụ review chính sách
+### Records for policy review
 
-Nên liên kết phiên bản chính sách, phạm vi, chủ sở hữu, bằng chứng kiểm tra, giới hạn công cụ, ngoại lệ và các phát hiện chưa xử lý. Khi chính sách thay đổi, giữ khả năng xác định quy tắc nào có hiệu lực tại thời điểm của phiên.
+Link policy version, scope, owner, test evidence, tool limitations, exceptions, and open findings. When policy changes, maintain the ability to identify which rules governed any given session.
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key takeaways
 
-- Session monitoring policy quy định phạm vi, bằng chứng, trách nhiệm và phản ứng, không chỉ yêu cầu bật ghi phiên.
-- Ghi phiên, audit hành động, phát hiện và kiểm soát phiên có vai trò khác nhau.
-- Bằng chứng cần nối chủ thể nguồn với principal và hành động tại đích.
-- API, workload tự động, truyền file và kết nối phụ cần cách quan sát phù hợp.
-- Mất khả năng ghi phải có quy tắc cho phiên mới, phiên đang chạy và đường khẩn cấp.
-- Bản ghi có thể chứa dữ liệu nhạy cảm; quyền xem, xuất, giữ và xóa đều cần được quản lý.
-- Kết thúc phiên chưa tự chứng minh mọi tác vụ, token hoặc credential đã hết khả năng.
-- Chỉ số phải giữ khoảng trống trong phạm vi và không đồng nhất “qua broker” với “toàn bộ truy cập”.
+- A session monitoring policy defines scope, evidence, accountability, and responses—not merely enabling session recording.
+- Session recording, action auditing, detection, and session control play distinct roles.
+- Evidence must link initiating subjects to target principals and actions.
+- APIs, automated workloads, file transfers, and side connections need fitting observation mechanisms.
+- Loss of recording requires rules for new sessions, active sessions, and emergency paths.
+- Recordings can hold sensitive data; viewing, export, retention, and deletion all require governance.
+- Terminating a session does not by itself prove tasks, tokens, or credentials lost capability.
+- Metrics must keep gaps in scope and avoid equating “via broker” with “all access.”
 
-Một chính sách hữu ích giúp trả lời được **ai đã dùng đặc quyền, làm gì, trên tài nguyên nào, dựa vào bằng chứng nào và ai chịu trách nhiệm khi có vấn đề**. Kết hợp nó với giới hạn quyền, quản lý credential và xác minh ở hệ thống đích giúp PAM kiểm soát cả khả năng truy cập lẫn hành động thực tế.
+A useful policy helps answer **who used privilege, what they did, on which resources, based on what evidence, and who is accountable when issues arise**. Combining it with privilege limits, credential management, and target verification enables PAM to govern both access capability and real actions.

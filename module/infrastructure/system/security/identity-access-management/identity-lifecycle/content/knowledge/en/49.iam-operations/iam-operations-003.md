@@ -1,146 +1,146 @@
-# Xử lý provisioning failure trong IAM: chẩn đoán, phục hồi và đối soát quyền
+# Handling Provisioning Failure in IAM: Diagnosis, Recovery, and Access Reconciliation
 
-## 1. Provisioning failure là gì?
+## 1. What Is Provisioning Failure?
 
-**Provisioning** là quá trình biến một quyết định quản lý danh tính và quyền truy cập thành trạng thái thực tế trên hệ thống đích: tạo tài khoản, cập nhật thuộc tính, gán nhóm/vai trò, cấp quyền tài nguyên hoặc kích hoạt một danh tính. Theo nghĩa vận hành rộng hơn, **deprovisioning** là quá trình vô hiệu hóa hoặc thu hồi những quyền không còn hợp lệ. Cả hai đều thuộc quản lý **vòng đời danh tính (identity lifecycle)**.
+**Provisioning** is the process of turning an identity and access management decision into actual state on target systems: creating accounts, updating attributes, assigning groups/roles, granting resource permissions, or activating an identity. In a broader operational sense, **deprovisioning** is the process of disabling or revoking permissions that are no longer valid. Both belong to **identity lifecycle** management.
 
-**Provisioning failure** xảy ra khi một thay đổi hợp lệ từ hệ thống nguồn **không được thực thi đầy đủ, đúng hạn hoặc đúng trạng thái mong muốn** tại một hay nhiều hệ thống đích. Lỗi có thể hiện ra rõ ràng như HTTP 403/429 hoặc âm thầm như connector trả thành công nhưng role tại ứng dụng vẫn thiếu, cấp nhầm quyền, hoặc tài khoản đã nghỉ việc vẫn đăng nhập được.
+**Provisioning failure** occurs when a valid change from a source system **is not executed completely, on time, or into the desired state** on one or more target systems. Failures can appear overtly as HTTP 403/429 or silently when a connector reports success yet application roles remain missing, wrong permissions are granted, or a terminated user can still sign in.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, chủ đề này gắn trực tiếp với **Joiner–Mover–Leaver (JML)**: xác minh và tạo tài khoản cho người mới, cập nhật/thu hồi quyền khi đổi vai trò, deprovision và kiểm toán khi chấm dứt quan hệ lao động. Tài liệu kết nối **Identity Provider (IdP), Single Sign-On (SSO), SCIM, RBAC/ABAC, service account và audit**, nhấn mạnh việc giảm **quyền truy cập tồn dư (residual access)**.
+Within the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, this topic ties directly to **Joiner–Mover–Leaver (JML)**: verifying and creating accounts for new hires, updating/revoking permissions upon role changes, and deprovisioning and auditing upon employment termination. This document connects **Identity Provider (IdP), Single Sign-On (SSO), SCIM, RBAC/ABAC, service accounts, and audit**, emphasizing the reduction of **residual access**.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers can:
 
-1. Phân biệt lỗi gửi yêu cầu, lỗi xử lý tại đích, lỗi dữ liệu nguồn và sai lệch quyền hiệu lực.
-2. Điều tra theo correlation ID, dữ liệu JML, trạng thái connector, log và trạng thái thực tế của ứng dụng.
-3. Chọn hướng retry, reconcile, sửa mapping, xử lý thủ công hoặc escalation mà không cấp quyền vượt chính sách.
-4. Ưu tiên xử lý deprovisioning failure khi Leaver, revoke token/session và xác minh các đường truy cập độc lập.
-5. Xây dựng runbook, bằng chứng kiểm toán và chỉ số theo dõi để đóng lỗi dựa trên **verified state**.
+1. Distinguish request transmission failures, target processing failures, source data errors, and effective access drift.
+2. Investigate using correlation IDs, JML data, connector states, logs, and actual application states.
+3. Choose between retries, reconciliation, mapping fixes, manual handling, or escalation without granting out-of-policy permissions.
+4. Prioritize deprovisioning failures during Leaver events, revoke tokens/sessions, and verify independent access paths.
+5. Build runbooks, audit evidence, and tracking metrics to close failures based on **verified state**.
 
-> **Phạm vi:** Đây là runbook tham chiếu, không phải lệnh quản trị của một vendor. Trạng thái HTTP, chiến lược retry, cấu trúc SCIM, giới hạn API và tiêu chí SLA phải được đối chiếu với khả năng thực tế của hệ thống triển khai và chính sách nội bộ.
+> **Scope:** This is a reference runbook, not vendor-specific admin commands. HTTP statuses, retry strategies, SCIM payloads, API limits, and SLA criteria must be mapped against the actual capabilities of deployed systems and internal policies.
 
-## 2. Kiến trúc và nơi provisioning có thể thất bại
+## 2. Architecture and Where Provisioning Can Fail
 
-Một triển khai IAM thường có nhiều nguồn dữ liệu, bộ điều phối và ứng dụng đích. **Provisioning không đồng nhất với SSO**: người dùng có thể xác thực qua IdP thành công nhưng chưa có account hoặc chưa có quyền trong ứng dụng. Ở chiều ngược lại, một ứng dụng có tài khoản cục bộ, phiên hoặc API key độc lập có thể còn truy cập dù IdP đã disable.
+An IAM deployment typically involves multiple data sources, orchestrators, and target applications. **Provisioning is not identical to SSO**: a user may authenticate via the IdP successfully yet lack an account or permissions inside an application. Conversely, an application with local accounts, sessions, or independent API keys may still allow access even after the IdP is disabled.
 
 ~~~mermaid
 flowchart LR
-    HR[HRIS / Nguồn nhà thầu] --> EVT[Sự kiện JML]
-    EVT --> ORCH[Điều phối IAM]
+    HR[HRIS / Contractor Source] --> EVT[JML Event]
+    EVT --> ORCH[IAM Orchestrator]
     POLICY[RBAC / ABAC / Approval] --> ORCH
     ORCH --> IDP[IdP / Directory]
-    IDP -->|SSO: OIDC / SAML| APP1[Ứng dụng SaaS]
+    IDP -->|SSO: OIDC / SAML| APP1[SaaS Application]
     ORCH -->|SCIM| APP1
-    ORCH -->|API / Connector| APP2[Ứng dụng nội bộ]
-    ORCH -->|Task có kiểm soát| APP3[Ứng dụng thủ công]
-    ORCH -->|PAM / Workload| APP4[Cloud / Service account]
+    ORCH -->|API / Connector| APP2[Internal Application]
+    ORCH -->|Controlled Task| APP3[Manual Application]
+    ORCH -->|PAM / Workload| APP4[Cloud / Service Account]
     ORCH --> AUDIT[Audit / SIEM]
     IDP --> AUDIT
     APP1 --> AUDIT
     APP2 --> AUDIT
     APP3 --> AUDIT
     APP4 --> AUDIT
-    ORCH <--> RECON[Đối soát actual - desired]
+    ORCH <--> RECON[Actual - Desired Reconciliation]
 ~~~
 
-Các điểm lỗi điển hình:
+Typical failure points:
 
-| Lớp | Ví dụ thất bại | Hậu quả |
+| Layer | Failure Example | Consequence |
 |---|---|---|
-| **Nguồn chủ quản** | HRIS thiếu mã người, ngày hiệu lực sai, sponsor nhà thầu hết hạn | Không xác định được ai cần có quyền nào |
-| **Sự kiện JML** | Webhook bị mất, gửi trùng, đến sai thứ tự, chưa được xử lý | Desired state của điều phối bị cũ |
-| **Policy / approval** | Mapping job code không tồn tại, xung đột SoD, thiếu phê duyệt | Workflow phải dừng cấp quyền |
-| **IdP / Directory** | Không tạo được user/group, trùng định danh, lỗi quyền connector | SSO và đồng bộ nhóm bị ảnh hưởng |
-| **SCIM / API** | Token hết hạn, lỗi schema, 429, 5xx, timeout, pagination lỗi | Đích chưa nhận được thay đổi hoặc không rõ kết quả |
-| **Ứng dụng đích** | User tạo nhưng role thiếu; active sai; local grant không bị gỡ | Quyền hiệu lực khác quyền mong muốn |
-| **Phiên và token** | Token, session, cache hoặc API key cũ chưa bị thu hồi | Leaver/Mover vẫn có thể dùng quyền cũ |
-| **Quan sát / kiểm toán** | Thiếu correlation ID, không đọc lại trạng thái đích, ticket đóng sớm | Lỗi âm thầm và quyền tồn dư kéo dài |
+| **Authoritative source** | HRIS missing person ID, wrong effective date, expired contractor sponsor | Cannot determine who should hold what permissions |
+| **JML event** | Dropped webhook, duplicate delivery, out-of-order arrival, unprocessed event | Orchestrator's desired state becomes stale |
+| **Policy / approval** | Non-existent job code mapping, SoD conflict, missing approval | Workflow must halt provisioning |
+| **IdP / Directory** | Unable to create user/group, duplicate identifier, connector permission error | SSO and group sync impacted |
+| **SCIM / API** | Expired token, schema error, 429, 5xx, timeout, broken pagination | Target did not receive change or outcome is unknown |
+| **Target application** | User created but role missing; wrong active flag; local grant not removed | Effective access differs from desired permissions |
+| **Sessions and tokens** | Stale tokens, sessions, caches, or API keys unrevoked | Leaver/Mover can still exercise old permissions |
+| **Observability / audit** | Missing correlation ID, no target state readback, premature ticket closure | Silent failures and prolonged residual access |
 
-**Điểm phân biệt then chốt:** *request accepted*, *operation applied* và *effective access verified* là ba mốc khác nhau. Một phản hồi 2xx hoặc job status = SUCCESS không thay thế được kiểm tra trạng thái thực tế khi quyền truy cập có rủi ro.
+**Key distinction:** *request accepted*, *operation applied*, and *effective access verified* are three separate milestones. A 2xx response or `job status = SUCCESS` does not replace checking the actual state when access carries risk.
 
-## 3. Mô hình trạng thái cho từng yêu cầu và từng hệ thống đích
+## 3. State Model per Request and per Target System
 
-Trong môi trường có nhiều ứng dụng, một sự kiện JML có thể thành công ở IdP và ứng dụng A nhưng thất bại ở ứng dụng B. Không nên gán duy nhất trạng thái “xong” cho toàn sự kiện trước khi các đích bắt buộc được xác minh.
+In multi-application environments, a JML event may succeed at the IdP and Application A while failing at Application B. Never assign a single "done" state to the entire event before mandatory targets are verified.
 
-| Trạng thái | Ý nghĩa | Hành động vận hành |
+| State | Meaning | Operational Action |
 |---|---|---|
-| `RECEIVED` | Đã nhận sự kiện từ nguồn có thẩm quyền | Xác thực schema, nguồn, phiên bản và subject |
-| `VALIDATED` | Danh tính, policy và approval đạt điều kiện | Tính desired state và kế hoạch thay đổi |
-| `PENDING` | Chưa gửi hoặc đang chờ điều kiện thời gian/phê duyệt | Theo dõi owner và thời hạn |
-| `IN_PROGRESS` | Connector đang thực thi | Theo dõi job ID, timeout và target |
-| `APPLIED` | API/connector báo đã áp dụng | Đọc lại actual state tại đích |
-| `VERIFIED` | Đích đã đạt desired state theo tiêu chí kiểm chứng | Ghi evidence và đóng target |
-| `FAILED_RETRYABLE` | Lỗi tạm thời, có khả năng retry | Retry có giới hạn, có idempotency |
-| `BLOCKED` | Dữ liệu/approval/mapping/identity không hợp lệ | Không cấp quyền; chuyển đúng owner |
-| `UNKNOWN` | Timeout hoặc mất phản hồi, chưa rõ có thực thi hay chưa | Tra cứu actual state trước khi gửi lại |
-| `EXCEPTION_OPEN` | Còn sai lệch cần xử lý khác luồng | Gán owner, hạn chót và biện pháp hạn chế rủi ro |
+| `RECEIVED` | Event received from an authoritative source | Validate schema, source, version, and subject |
+| `VALIDATED` | Identity, policy, and approvals meet criteria | Compute desired state and change plan |
+| `PENDING` | Not yet sent or waiting for timing/approval conditions | Track owner and deadline |
+| `IN_PROGRESS` | Connector actively executing | Monitor job ID, timeout, and target |
+| `APPLIED` | API/connector reported application | Read back actual state at target |
+| `VERIFIED` | Target reached desired state per verification criteria | Record evidence and close target |
+| `FAILED_RETRYABLE` | Transient error, eligible for retry | Bounded retry with idempotency |
+| `BLOCKED` | Invalid data/approval/mapping/identity | Do not grant permissions; route to right owner |
+| `UNKNOWN` | Timeout or lost response, execution status unclear | Query actual state before resending |
+| `EXCEPTION_OPEN` | Remaining drift requiring out-of-band handling | Assign owner, deadline, and risk mitigation |
 
-Một event chỉ được đánh dấu hoàn tất khi **tất cả target bắt buộc đã VERIFIED**, hoặc quy trình của tổ chức có định nghĩa rõ ràng về hoàn tất có ngoại lệ và người phê duyệt. Với Leaver, không được ghi “đã thu hồi toàn bộ” khi còn ứng dụng nhạy cảm đang `UNKNOWN` hoặc `EXCEPTION_OPEN`.
+An event is marked complete only when **all mandatory targets are VERIFIED**, or when organizational procedure explicitly defines completion with exceptions and an approver. For Leavers, never record "all access revoked" while any sensitive application remains `UNKNOWN` or `EXCEPTION_OPEN`.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> RECEIVED
-    RECEIVED --> VALIDATED: Nguồn / danh tính / approval hợp lệ
-    RECEIVED --> BLOCKED: Input không hợp lệ
-    VALIDATED --> IN_PROGRESS: Tới thời điểm xử lý
-    IN_PROGRESS --> APPLIED: Connector báo thành công
-    IN_PROGRESS --> UNKNOWN: Timeout / mất phản hồi
-    IN_PROGRESS --> FAILED_RETRYABLE: 429 / lỗi tạm thời
-    IN_PROGRESS --> BLOCKED: Không hợp lệ / thiếu quyền
-    FAILED_RETRYABLE --> IN_PROGRESS: Retry có kiểm soát
-    UNKNOWN --> APPLIED: Đối soát đã áp dụng
-    UNKNOWN --> IN_PROGRESS: Xác minh chưa áp dụng và retry an toàn
-    APPLIED --> VERIFIED: Trạng thái đích đúng
-    APPLIED --> EXCEPTION_OPEN: Sai actual vs desired
-    BLOCKED --> VALIDATED: Sửa nguồn + approval
-    EXCEPTION_OPEN --> VERIFIED: Khắc phục và xác minh
+    RECEIVED --> VALIDATED: Source / identity / approval valid
+    RECEIVED --> BLOCKED: Invalid input
+    VALIDATED --> IN_PROGRESS: Processing time reached
+    IN_PROGRESS --> APPLIED: Connector reported success
+    IN_PROGRESS --> UNKNOWN: Timeout / lost response
+    IN_PROGRESS --> FAILED_RETRYABLE: 429 / transient error
+    IN_PROGRESS --> BLOCKED: Invalid / insufficient permissions
+    FAILED_RETRYABLE --> IN_PROGRESS: Controlled retry
+    UNKNOWN --> APPLIED: Reconciled as applied
+    UNKNOWN --> IN_PROGRESS: Verified not applied and safe retry
+    APPLIED --> VERIFIED: Target state matches
+    APPLIED --> EXCEPTION_OPEN: Actual vs desired mismatch
+    BLOCKED --> VALIDATED: Fix source + approval
+    EXCEPTION_OPEN --> VERIFIED: Remediate and verify
     VERIFIED --> [*]
 ~~~
 
-**Bất biến vận hành:** mỗi bước phải truy vết được về `event_id`, `subject_id` bất biến, `target_id`, hành động mong muốn và version của sự kiện. Không dùng email đơn thuần làm khóa định danh vì email có thể đổi hoặc được tái sử dụng.
+**Operational invariant:** every step must trace back to `event_id`, immutable `subject_id`, `target_id`, desired action, and event version. Do not use email alone as an identifier key because emails can change or be reused.
 
-## 4. SOP-PF01 — Tiếp nhận và phân loại sự cố
+## 4. SOP-PF01 — Incident Intake and Triage
 
-**Trigger:** connector báo FAILED, job quá hạn, cảnh báo drift actual–desired, người dùng thiếu quyền sau Joiner/Mover, hoặc phát hiện Leaver còn tài khoản/quyền đang hoạt động.
+**Trigger:** connector reports FAILED, overdue job, actual–desired drift alert, user lacks permissions after Joiner/Mover, or a Leaver is found with an active account/permissions.
 
-**Owner ban đầu:** IAM Operations. Tùy trường hợp có thể chuyển HR/sponsor, chủ ứng dụng, đội nền tảng, PAM hoặc SOC.
+**Initial owner:** IAM Operations. Depending on the case, may route to HR/sponsor, application owner, platform team, PAM, or SOC.
 
-1. Tạo hoặc mở ticket liên quan và gắn `event_id`, `correlation_id`, `subject_id`, `target_system`, thời điểm có múi giờ, event type và trạng thái thực thi.
-2. **Xác nhận nguồn có thẩm quyền:** HRIS hoặc nguồn nhà thầu phát sự kiện đúng người, đúng loại và thời điểm hiệu lực chưa? Có thay đổi JML nào mới hơn không?
-3. **Phân loại JML:** Joiner (chưa cấp đủ, chậm onboarding), Mover (thêm/thu hồi sai), Leaver (còn quyền nên cần ưu tiên khẩn cấp), hoặc service account/đặc quyền.
-4. Xem request được gửi chưa, connector có log gì, đích phản hồi gì, trạng thái là failed, timeout, retrying, partially applied hay successful-but-drift.
-5. Đánh giá **mức tác động và rủi ro**: ứng dụng trọng yếu, đặc quyền, PII, quyền admin, số tài khoản bị ảnh hưởng, khả năng tồn dư truy cập.
-6. Xác định owner của từng đích và phân công hạn xử lý, cách chặn truy cập tạm thời nếu Leaver hoặc phát hiện quyền ngoài chính sách.
-7. Không sửa trực tiếp trạng thái IAM từ log chưa xác minh, không tự mở account bị HR/Security đình chỉ và không tăng quyền connector tùy tiện.
+1. Create or open the relevant ticket and attach `event_id`, `correlation_id`, `subject_id`, `target_system`, timezone-aware timestamp, event type, and execution status.
+2. **Confirm authoritative source:** did HRIS or the contractor source emit the event for the right person, type, and effective time? Are there newer JML updates?
+3. **Classify JML:** Joiner (under-provisioned, delayed onboarding), Mover (wrong addition/revocation), Leaver (remaining permissions requiring urgent priority), or service account/privileged access.
+4. Check whether the request was sent, what connector logs show, what the target responded, and whether status is failed, timeout, retrying, partially applied, or successful-but-drift.
+5. Assess **impact and risk**: critical application, privileges, PII, admin rights, number of affected accounts, potential residual access.
+6. Identify owners for each target and assign remediation deadlines plus temporary access-blocking measures if Leaver or out-of-policy permissions are detected.
+7. Do not directly edit IAM state from unverified logs, do not manually reopen HR/Security-suspended accounts, and do not arbitrarily escalate connector permissions.
 
-### 4.1. Chẩn đoán qua bốn câu hỏi
+### 4.1. Diagnosis via Four Questions
 
-| Câu hỏi | Kết quả cần có |
+| Question | Required Output |
 |---|---|
-| **Thay đổi nào đáng lẽ xảy ra?** | Desired state từ JML, policy RBAC/ABAC, approval |
-| **Thay đổi đã đi tới đâu?** | Queue/job/connector logs và API responses |
-| **Thực tế ở đích đang là gì?** | Account, group/role, token/session, local grant và effective access |
-| **Sao chưa đúng và có thể hành động an toàn nào?** | Root cause, retry/repair, owner, verification |
+| **What change should have happened?** | Desired state from JML, RBAC/ABAC policy, approvals |
+| **How far did the change get?** | Queue/job/connector logs and API responses |
+| **What is the actual state at the target?** | Account, groups/roles, tokens/sessions, local grants, and effective access |
+| **Why is it wrong and what safe action applies?** | Root cause, retry/repair, owner, verification |
 
-## 5. Thu thập dữ liệu và xây dựng evidence chain
+## 5. Data Collection and Building the Evidence Chain
 
-Chỉ từ một dòng “SCIM sync failed” không thể biết lỗi có gây thiếu quyền hay quyền tồn dư. Bằng chứng phải nối đầy đủ từ **ý định cấp/thu hồi** tới **trạng thái thực tế**.
+A single line saying "SCIM sync failed" cannot tell whether the error caused missing permissions or residual access. Evidence must connect completely from **grant/revocation intent** to **actual state**.
 
-### 5.1. Trường cần lấy
+### 5.1. Fields to Collect
 
-| Nhóm dữ liệu | Trường gợi ý |
+| Data Group | Suggested Fields |
 |---|---|
-| Sự kiện | `event_id`, `event_type`, `source_system`, `source_version`, `effective_at` |
-| Danh tính | `subject_id`, ID người ở IdP, `externalId` của SCIM, ID user của ứng dụng |
-| Phê duyệt | Người yêu cầu, approver, ticket policy, grant/expiry, trường hợp ngoại lệ |
+| Event | `event_id`, `event_type`, `source_system`, `source_version`, `effective_at` |
+| Identity | `subject_id`, IdP user ID, SCIM `externalId`, application user ID |
+| Approvals | Requester, approver, policy ticket, grant/expiry, exception cases |
 | Connector | `connector_id`, job ID, attempt count, request/correlation ID, endpoint/action, status |
-| Thời gian | Request time, response time, next retry, last verified, múi giờ |
-| Đích | Account enabled, group membership, direct roles, nested groups, application-local privileges |
-| Bảo mật | Session/token revocation state, key ownership, PAM grants, security hold |
-| Audit | Evidence references, actor, kết quả kiểm chứng, owner và thời hạn ngoại lệ |
+| Timing | Request time, response time, next retry, last verified, timezone |
+| Target | Account enabled, group membership, direct roles, nested groups, application-local privileges |
+| Security | Session/token revocation state, key ownership, PAM grants, security hold |
+| Audit | Evidence references, actor, verification result, exception owner and deadline |
 
-**Quy tắc dữ liệu:** giữ bí mật token API, secret, password, mã MFA và nội dung nhân sự nhạy cảm ngoài ticket. Nếu cần log request/response, dùng dữ liệu đã che và chỉ giữ những trường hỗ trợ điều tra. Correlation ID nên được truyền từ nguồn qua connector tới hệ thống log khi có thể.
+**Data rule:** keep API tokens, secrets, passwords, MFA codes, and sensitive HR content out of tickets. If request/response logging is needed, redact data and keep only fields supporting investigation. Correlation IDs should be propagated from source through connectors to logging systems whenever possible.
 
-### 5.2. Sự kiện JML minh họa
+### 5.2. Illustrative JML Event
 
 ~~~json
 {
@@ -159,82 +159,82 @@ Chỉ từ một dòng “SCIM sync failed” không thể biết lỗi có gây
 }
 ~~~
 
-Đây là dữ liệu **giả lập**. Trong triển khai thật, bộ điều phối cần kiểm tra thứ tự phiên bản, source of truth, signature/trust của sự kiện và quyết định quyền trước khi gọi API.
+This is **mock** data. In actual deployments, the orchestrator must check version ordering, source of truth, event signature/trust, and authorization decisions before calling APIs.
 
-## 6. SOP-PF02 — Phân loại phản hồi từ SCIM/API
+## 6. SOP-PF02 — Classifying SCIM/API Responses
 
-SCIM là giao thức chuẩn hóa API cho việc quản lý user/group giữa các hệ thống hỗ trợ; không phải ứng dụng nào cũng triển khai đầy đủ các thao tác hoặc trường theo cùng cách. Với mỗi lỗi, đọc **response body có cấu trúc, mã trạng thái, request ID và khả năng thực tế của vendor**. Bảng sau dùng cách diễn giải HTTP thông dụng; sản phẩm có thể có mã lỗi riêng.
+SCIM is a standardized API protocol for user/group management between supporting systems; not every application implements all operations or fields identically. For every failure, read the **structured response body, status code, request ID, and actual vendor capabilities**. The table below uses common HTTP interpretations; specific products may use proprietary error codes.
 
-| Tín hiệu | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Signal | Causes to Check | Handling |
 |---|---|---|
-| **400 Bad Request** | Payload sai schema, thiếu trường bắt buộc, sai kiểu dữ liệu, filter/patch path không hợp lệ | So schema/khả năng đích, sửa mapping và validation; không retry cùng payload vô hạn |
-| **401 Unauthorized** | Token connector thiếu/hết hạn, cấu hình chứng thực lỗi | Kiểm tra credential bằng kênh quản trị, rotate qua secret manager, retry sau khi đã sửa |
-| **403 Forbidden** | Thiếu scope/role API hoặc chính sách đích chặn | Kiểm tra quyền và approval của connector; chỉ cấp đúng scope cần thiết |
-| **404 Not Found** | Không tìm được user/group hoặc resource/endpoint sai | Kiểm tra ID, mapping, endpoint; xác minh thực trạng trước khi create/retry |
-| **409 Conflict** | Trùng username, externalId/unique field; ràng buộc duy nhất | Đối chiếu identity bất biến; không tự gộp account theo email |
-| **412 Precondition Failed** | ETag/version thay đổi giữa read và write | Đọc lại resource và version, tính diff rồi thử lại có kiểm soát |
-| **422 Unprocessable Content** | Dữ liệu hợp cú pháp nhưng không đáp ứng quy tắc ứng dụng, nếu API dùng mã này | Xem validation/rule cụ thể, sửa nguồn hoặc yêu cầu phê duyệt |
-| **429 Too Many Requests** | Vượt rate limit của API/tenant | Tôn trọng `Retry-After`, backoff có jitter và kiểm soát hàng đợi |
-| **5xx / 502 / 503 / 504** | Lỗi hoặc quá tải dịch vụ phía đích | Retry có giới hạn; đối chiếu kết quả thực trước khi gửi thao tác có nguy cơ trùng |
-| **Timeout / connection reset** | Không nhận được phản hồi, không rõ request đã được xử lý chưa | Đặt trạng thái `UNKNOWN`, GET/readback tại đích trước khi retry |
-| **2xx nhưng drift** | Vendor chấp nhận request, async processing, cache, mapping sai, grant ngoài luồng | Đọc lại actual state, xem job async và xử lý quyền hiệu lực |
-| **Không có request** | Queue kẹt, webhook thất lạc, filter sai, scheduler ngừng | Điều tra đường sự kiện, checkpoint và replay có version/idempotency |
+| **400 Bad Request** | Schema-invalid payload, missing required field, wrong type, invalid filter/patch path | Check target schema/capabilities, fix mapping and validation; do not infinitely retry same payload |
+| **401 Unauthorized** | Missing/expired connector token, broken auth config | Inspect credentials via admin channel, rotate via secret manager, retry once fixed |
+| **403 Forbidden** | Missing API scope/role or blocked by target policy | Inspect connector permissions and approvals; grant only minimum needed scope |
+| **404 Not Found** | User/group not found or wrong resource/endpoint | Check IDs, mapping, endpoint; verify actual state before creating/retrying |
+| **409 Conflict** | Duplicate username, externalId/unique field; uniqueness constraint | Match immutable identity; do not auto-merge accounts by email |
+| **412 Precondition Failed** | ETag/version changed between read and write | Re-read resource and version, compute diff, and retry safely |
+| **422 Unprocessable Content** | Syntactically valid data failing app business rules, if API uses this code | Check specific validation/rules, fix source or request approval |
+| **429 Too Many Requests** | API/tenant rate limit exceeded | Honor `Retry-After`, jittered backoff, and queue management |
+| **5xx / 502 / 503 / 504** | Target service error or overload | Bounded retry; reconcile actual result before sending operations with duplication risk |
+| **Timeout / connection reset** | No response received, unclear whether request was processed | Set `UNKNOWN` state, GET/readback at target before retrying |
+| **2xx with drift** | Vendor accepted request, async processing, cache, bad mapping, out-of-band grants | Re-read actual state, inspect async jobs, and resolve effective access |
+| **No request sent** | Stuck queue, dropped webhook, bad filter, stopped scheduler | Investigate event pipeline, checkpoints, and replay with versioning/idempotency |
 
-Không phải mọi API/SCIM endpoint đều dùng mã 422 hoặc hỗ trợ ETag/If-Match. **Không suy đoán khả năng từ HTTP status một mình**; kiểm tra tài liệu, phản hồi và các kiểm soát đã khai báo của ứng dụng.
+Not every API/SCIM endpoint uses 422 or supports ETag/If-Match. **Do not infer capabilities from HTTP status alone**; verify documentation, response bodies, and declared controls of the application.
 
-### 6.1. Các trạng thái 2xx cần hiểu chính xác
+### 6.1. Understanding 2xx Statuses Accurately
 
-- **201 Created:** resource có thể đã được tạo, nhưng role hoặc group bổ sung có thể chưa được cấp; đọc lại đầy đủ.
-- **200 OK / 204 No Content:** request được ứng dụng xử lý theo ngữ nghĩa endpoint, nhưng chưa chứng minh effective access hoặc cache đã cập nhật.
-- **202 Accepted:** nếu endpoint hỗ trợ xử lý bất đồng bộ, cần theo dõi job/trạng thái tới khi hoàn tất; không đóng ticket ở mốc accepted.
-- **SCIM PATCH / PUT / POST:** cần kiểm tra đúng user/group và thuộc tính mong muốn. Đặc biệt việc disable account khác với xóa vĩnh viễn dữ liệu; hành vi target tùy nhà cung cấp.
+- **201 Created:** resource may be created, yet additional roles or groups might not be granted yet; perform full readback.
+- **200 OK / 204 No Content:** request processed per endpoint semantics, but does not prove effective access or caches have updated.
+- **202 Accepted:** if the endpoint supports asynchronous processing, track the job/status until completion; never close the ticket at accepted.
+- **SCIM PATCH / PUT / POST:** verify the exact user/group and desired attributes. Specifically, disabling an account differs from permanently deleting data; target behavior varies by provider.
 
-### 6.2. Đọc lại và so khớp định danh
+### 6.2. Readback and Identity Matching
 
-SCIM thường có các trường như `id` do đích cấp và `externalId` do client sử dụng để liên kết với danh tính nguồn. Một request create bị timeout có thể đã tạo user; nếu gửi POST tạo lại ngay có nguy cơ sinh trùng. Hãy tra cứu theo mapping/khóa định danh được quản lý, rồi mới quyết định create, patch hay sửa liên kết.
+SCIM typically includes fields like target-assigned `id` and client-supplied `externalId` to link with the source identity. A timed-out create request might have created the user; immediately sending another POST risks creating duplicates. Query by managed mapping/identifier keys first, then decide whether to create, patch, or repair the link.
 
-Không tự nhận hai tài khoản là một chỉ vì tên, địa chỉ email hoặc tên đăng nhập giống nhau. Với conflict, xác minh trước identity proofing và mapping, đặc biệt khi có email tái sử dụng, chuyển công ty, tái tuyển dụng hoặc nhiều tenant.
+Never assume two accounts belong to one person solely because names, email addresses, or usernames match. For conflicts, verify identity proofing and mapping first, especially with email reuse, company transfers, rehires, or multi-tenant setups.
 
-## 7. SOP-PF03 — Điều tra lỗi dữ liệu, policy và identity mapping
+## 7. SOP-PF03 — Investigating Data, Policy, and Identity Mapping Errors
 
-Lỗi 4xx và nhiều lỗi “thành công nhưng sai” bắt nguồn từ dữ liệu nguồn hoặc mapping. Bộ điều phối cần xác định **đúng chủ thể và đúng desired state** trước khi chỉnh quyền ở đích.
+4xx errors and many "succeeded-but-wrong" errors originate from source data or mappings. The orchestrator must establish the **right subject and right desired state** before modifying target permissions.
 
-1. **Xác thực nguồn:** xem HRIS/nguồn sponsor có cập nhật đúng loại JML, thuộc tính bắt buộc, ngày hiệu lực và mã ID ổn định.
-2. **Xác thực schema:** tên trường, kiểu, giá trị hợp lệ, unique constraints, timezone, chuẩn hóa Unicode và quy tắc null/empty.
-3. **Xác thực mapping:** department/job code/location/employment type chuyển thành vai trò RBAC/điều kiện ABAC nào; có mapping thiếu, quá rộng hoặc hết hiệu lực không?
-4. **Xác thực phê duyệt:** quyền nhạy cảm, quyền đặc quyền, ngoại lệ và SoD đã có approval phù hợp chưa; quyền tạm thời có ngày hết hạn chưa?
-5. **Xác thực định danh đích:** IdP object ID, SCIM `externalId`, target user ID, tài khoản local và các đối tượng bị trùng đã được phân biệt đúng chưa?
-6. **Chặn xử lý sai:** thiếu/không rõ định danh, không có approval, xung đột SoD hoặc source state không hợp lệ phải đưa về `BLOCKED`. Không “sửa tạm” bằng cách gán role admin hoặc vô hiệu hóa validation.
-7. **Sửa tại nguồn sở hữu dữ liệu:** HR sửa thông tin nhân sự; IAM sửa policy/mapping theo change process; application owner sửa cấu hình đích. Sau đó phát lại phiên bản sự kiện hợp lệ.
+1. **Validate source:** check whether HRIS/sponsor updated the correct JML type, required attributes, effective dates, and stable ID.
+2. **Validate schema:** field names, types, valid values, unique constraints, timezones, Unicode normalization, and null/empty rules.
+3. **Validate mapping:** how department/job code/location/employment type translate into RBAC roles/ABAC conditions; are mappings missing, overly broad, or expired?
+4. **Validate approvals:** do sensitive permissions, privileges, exceptions, and SoD have proper approvals; do temporary permissions have expiration dates?
+5. **Validate target identity:** are IdP object ID, SCIM `externalId`, target user ID, local accounts, and duplicate objects properly distinguished?
+6. **Block erroneous processing:** missing/ambiguous identity, missing approval, SoD conflict, or invalid source state must transition to `BLOCKED`. Never "temporarily fix" by assigning an admin role or disabling validation.
+7. **Fix at the data-owning source:** HR fixes personnel data; IAM fixes policies/mappings via change process; application owners fix target configs. Then replay the valid event version.
 
-**Ví dụ:** một Mover đổi từ Support sang Finance nhưng hệ thống HR gửi `job_code = FIN-READ`, trong khi mapping chỉ nhận `FIN_READER`. Connector vẫn hoạt động, song bước tính quyền mới thất bại. Cách xử lý là chuẩn hóa mapping theo owner có thẩm quyền, tái tính quyền, cấp `finance-reader` đã duyệt và thu hồi các grant Support không còn hợp lệ. Không “cho tạm quyền rộng” rồi bỏ quên.
+**Example:** a Mover switches from Support to Finance, yet HR sends `job_code = FIN-READ` while the mapping expects `FIN_READER`. The connector operates fine, but computing the new permissions fails. The fix is standardizing the mapping via the authorized owner, recomputing permissions, granting the approved `finance-reader`, and revoking invalid Support grants. Never "temporarily grant broad permissions" and forget about it.
 
-## 8. SOP-PF04 — Xử lý retry và lỗi tích hợp tạm thời
+## 8. SOP-PF04 — Handling Retries and Transient Integration Errors
 
-Lỗi mạng, 429 và 5xx là tình huống thường gặp. Retry có ích nếu **trạng thái và thứ tự sự kiện được bảo vệ**; ngược lại có thể gây trùng account, ghi đè quyền mới hoặc bật lại Leaver.
+Network errors, 429s, and 5xxs are common. Retries help if **state and event ordering are protected**; otherwise they risk duplicate accounts, overwriting newer permissions, or re-enabling Leavers.
 
-### 8.1. Nguyên tắc
+### 8.1. Principles
 
-| Quy tắc | Lý do |
+| Rule | Reason |
 |---|---|
-| **Idempotency** | Chạy lại cùng event không tạo account hoặc grant trùng |
-| **Check-before-retry** | Timeout không xác nhận request thất bại; cần GET actual state |
-| **Backoff + jitter** | Giảm bão request khi đích quá tải; với 429 tôn trọng `Retry-After` |
-| **Retry budget** | Dừng vòng lặp vô hạn, tạo escalation và DLQ/ticket |
-| **Version guard** | Sự kiện Mover cũ không ghi đè sự kiện mới hoặc tái kích hoạt Leaver |
-| **Target-level progress** | Không gửi lại toàn bộ workflow nếu một ứng dụng đã VERIFIED |
-| **Audit từng attempt** | Phân biệt request, response, trạng thái thực và kết quả sau retry |
-| **Least privilege** | Không cấp quyền connector rộng hơn chỉ để loại bỏ lỗi tạm |
+| **Idempotency** | Re-running the same event creates no duplicate accounts or grants |
+| **Check-before-retry** | Timeout does not confirm request failure; requires GET actual state |
+| **Backoff + jitter** | Prevents request storms on overloaded targets; honor `Retry-After` on 429 |
+| **Retry budget** | Halts infinite loops, creates escalation and DLQ/tickets |
+| **Version guard** | Stale Mover events do not overwrite newer events or reactivate Leavers |
+| **Target-level progress** | Avoids resending the entire workflow if one application is already VERIFIED |
+| **Per-attempt audit** | Distinguishes requests, responses, actual state, and post-retry outcomes |
+| **Least privilege** | Never grant broader connector permissions just to bypass transient errors |
 
-### 8.2. Khi nào không retry tự động?
+### 8.2. When Not to Auto-Retry?
 
-- **400/422 do payload không hợp lệ:** cần sửa schema/mapping hoặc source data.
-- **403 do thiếu phê duyệt/scope:** cần xem quyền connector; không thử nhiều lần bằng cùng credential.
-- **409 do xung đột định danh:** cần đối chiếu và quyết định merge/link thủ công theo chính sách.
-- **Người dùng đã thành Leaver hoặc bị security hold:** retry Joiner/Mover cũ có thể mở lại truy cập; phải chặn bằng version/state.
-- **Yêu cầu chưa xác định đích:** không tạo mới dựa chỉ trên email hoặc identifier không duy nhất.
+- **400/422 due to invalid payload:** requires schema/mapping or source data fixes.
+- **403 due to missing approval/scope:** requires reviewing connector permissions; do not repeatedly retry with the same credentials.
+- **409 due to identity conflict:** requires manual reconciliation and merge/link decisions per policy.
+- **User already became a Leaver or has a security hold:** retrying old Joiner/Mover events may reopen access; must be blocked by version/state.
+- **Request with unidentified target:** never create anew based solely on email or non-unique identifiers.
 
-### 8.3. Luồng retry mẫu
+### 8.3. Sample Retry Flow
 
 ~~~text
 process_target(event, target):
@@ -267,118 +267,118 @@ process_target(event, target):
         close_target_or_open_exception()
 ~~~
 
-Pseudocode chỉ thể hiện luồng quyết định. Triển khai thực tế phải định nghĩa khóa đồng thời theo `subject_id + target`, deadline, timeouts, cơ chế lease, phiên bản event, bất biến lifecycle và hành động cần kiểm chứng.
+Pseudocode expresses only the decision flow. Real implementations must define concurrency locks per `subject_id + target`, deadlines, timeouts, lease mechanisms, event versioning, lifecycle invariants, and required verification actions.
 
-## 9. SOP-PF05 — Đối soát desired state với actual state
+## 9. SOP-PF05 — Reconciling Desired State with Actual State
 
-**Reconciliation** là năng lực cốt lõi để phát hiện và xử lý lỗi provisioning âm thầm. Khác với chỉ xem log connector, đối soát hỏi: **ứng dụng hiện đang có đúng tài khoản, nhóm, role và quyền hiệu lực không?**
+**Reconciliation** is the core capability for detecting and fixing silent provisioning failures. Unlike merely checking connector logs, reconciliation asks: **does the application currently hold the exact right accounts, groups, roles, and effective access?**
 
-### 9.1. Tính desired state
+### 9.1. Computing Desired State
 
-Desired state được xây dựng từ các nguồn có thẩm quyền:
+Desired state is constructed from authoritative sources:
 
-- Quan hệ lao động/nhà thầu, trạng thái JML và ngày hiệu lực.
-- Vai trò cơ sở từ **RBAC**, điều kiện ngữ cảnh từ **ABAC**.
-- Quyền đặc biệt đã được chủ dữ liệu/PAM duyệt, scope và thời hạn.
-- Quy tắc phân tách nhiệm vụ (SoD), danh sách hạn chế, security hold.
-- Các yêu cầu thu hồi khi Mover/Leaver hoặc quyền tạm hết hạn.
+- Employment/contractor relationship, JML state, and effective dates.
+- Baseline roles from **RBAC**, contextual conditions from **ABAC**.
+- Special permissions approved by data owners/PAM, scope, and expiration.
+- Separation of duties (SoD) rules, restriction lists, security holds.
+- Revocation requirements during Mover/Leaver or temporary grant expiry.
 
-### 9.2. Đọc actual state
+### 9.2. Reading Actual State
 
-Actual state cần gồm ít nhất: account enabled/disabled, SCIM user ID, group membership, role trực tiếp, role kế thừa, local account, quyền tài nguyên ngoài IdP, tình trạng session/token có liên quan và các grant đặc quyền. Ở app không hỗ trợ API, application owner phải cung cấp bằng chứng xác minh theo quy trình.
+Actual state must include at least: account enabled/disabled, SCIM user ID, group memberships, direct roles, inherited roles, local accounts, resource permissions outside the IdP, status of relevant sessions/tokens, and privileged grants. For apps lacking API support, application owners must provide verification evidence per procedure.
 
-### 9.3. Phân loại drift
+### 9.3. Classifying Drift
 
-| Drift | Ví dụ | Mức rủi ro và hành động |
+| Drift | Example | Risk Level and Action |
 |---|---|---|
-| **Missing account** | Joiner Active ở IdP nhưng ứng dụng chưa có user | Tạo/link đúng định danh; kiểm tra approval và retry có kiểm soát |
-| **Missing entitlement** | User có account nhưng thiếu nhóm được duyệt | Sửa group/role mapping và kiểm chứng truy cập |
-| **Excess entitlement** | Mover vẫn là admin ở bộ phận cũ | Ưu tiên thu hồi, đối chiếu session và SoD |
-| **Orphan account** | Account app không còn chủ thể/sponsor hợp lệ | Xác minh mapping rồi disable/thu hồi theo quy trình |
-| **Stale deprovision** | Leaver disabled ở IdP nhưng SaaS active | Ưu tiên chặn đường truy cập trực tiếp và revoke token |
-| **Unexpected reactivation** | Connector cũ đặt active=true sau sự kiện Leaver | Incident về thứ tự sự kiện; chặn và sửa version guard |
-| **Data mismatch** | Sai department làm ABAC áp quyền khác | Sửa source mapping/thuộc tính, tái kiểm tra quyền hiệu lực |
+| **Missing account** | Joiner Active in IdP but app lacks user | Create/link with right identifier; check approvals and controlled retry |
+| **Missing entitlement** | User has account but lacks approved group | Fix group/role mapping and verify access |
+| **Excess entitlement** | Mover still holds admin in former unit | Prioritize revocation, check sessions and SoD |
+| **Orphan account** | App account lacks valid subject/sponsor | Verify mapping then disable/revoke per workflow |
+| **Stale deprovision** | Leaver disabled in IdP yet SaaS active | Prioritize blocking direct access paths and revoking tokens |
+| **Unexpected reactivation** | Old connector sets active=true after Leaver | Event-ordering incident; block and fix version guard |
+| **Data mismatch** | Wrong department causes ABAC to apply wrong access | Fix source mapping/attributes, re-verify effective access |
 
-Nếu một ứng dụng báo “thành công” nhưng actual khác desired, đích vẫn **chưa VERIFIED**. Việc sửa drift cũng phải có bằng chứng phê duyệt và người chịu trách nhiệm, đặc biệt với quyền đặc quyền.
+If an application reports "success" yet actual differs from desired, the target is **not VERIFIED**. Fixing drift also requires approval evidence and an accountable owner, especially for privileged permissions.
 
-## 10. SOP-J01 — Provisioning failure khi Joiner
+## 10. SOP-J01 — Provisioning Failure During Joiner
 
-**Mục tiêu:** người mới được xác minh, có danh tính duy nhất và nhận quyền tối thiểu đúng thời điểm.
+**Objective:** new personnel are verified, possess a unique identity, and receive least-privilege access at the right time.
 
-### 10.1. Dấu hiệu và tác động
+### 10.1. Symptoms and Impact
 
-- HR đã phát sự kiện Joiner nhưng IdP chưa có user hoặc user chưa active sau thời điểm hiệu lực.
-- IdP có user nhưng SCIM chưa tạo account ở SaaS, hoặc user đã tạo mà chưa gán đúng nhóm.
-- SSO thành công nhưng ứng dụng trả “user not found” hoặc thiếu quyền.
-- Tài khoản được tạo trùng do webhook/retry chạy lại.
-- MFA enrollment chưa hoàn tất hoặc app nhận thuộc tính sai làm fail role mapping.
+- HR emitted the Joiner event, yet IdP lacks the user or the user is inactive past effective time.
+- IdP has the user, yet SCIM has not created the SaaS account, or user was created without proper groups.
+- SSO succeeds, yet the application returns "user not found" or missing permissions.
+- Duplicate accounts created due to webhook/retry reruns.
+- MFA enrollment incomplete or app receives wrong attributes causing role mapping failure.
 
-### 10.2. Quy trình xử lý
+### 10.2. Handling Procedure
 
-1. Xác nhận người mới đã được HR/sponsor xác minh, tới ngày bắt đầu và được phép tạo tài khoản. Không kích hoạt sớm do ticket khẩn.
-2. Đối chiếu subject ID → IdP ID → target/SCIM `externalId`; kiểm tra đã có account trùng hoặc chờ xử lý.
-3. Kiểm tra lỗi tại bước nguồn, IdP, SCIM, policy hay ứng dụng; xem status và error detail của từng target.
-4. Với lỗi dữ liệu, sửa thông tin hoặc mapping tại source of truth; với retryable error, chạy lại từng target đúng version.
-5. Gán **RBAC role tối thiểu** và các điều kiện **ABAC** hợp lệ; quyền nhạy cảm cần approval, không cấp admin “để user vào được”.
-6. Kiểm tra SSO/MFA và actual entitlement tại ứng dụng. Không dùng một lần sign-in IdP thành công để kết luận toàn bộ Joiner hoàn tất.
-7. Đóng ticket khi các ứng dụng bắt buộc đã VERIFIED; nếu còn app không trọng yếu thất bại, ghi ngoại lệ có owner và thời hạn theo chính sách.
+1. Confirm the new hire is HR/sponsor verified, has reached their start date, and is authorized for account creation. Do not activate early due to urgent tickets.
+2. Match subject ID → IdP ID → target/SCIM `externalId`; check whether duplicate or pending accounts exist.
+3. Isolate failure at source, IdP, SCIM, policy, or application step; review status and error details per target.
+4. For data errors, fix attributes or mappings at the source of truth; for retryable errors, rerun per target at the proper version.
+5. Assign **minimum RBAC roles** and valid **ABAC** conditions; sensitive permissions need approval—never grant admin "so the user can get in."
+6. Verify SSO/MFA and actual entitlements at the application. Never use one successful IdP sign-in to declare the entire Joiner complete.
+7. Close the ticket once mandatory apps are VERIFIED; if non-critical apps remain failed, log an exception with owner and deadline per policy.
 
-**Ví dụ:** nhân viên Support được tạo ở IdP, nhưng SaaS ticketing trả 409 vì account có email trùng người cũ. Người vận hành không sửa một account bất kỳ theo email; phải đối chiếu `externalId`/ID bất biến, xác nhận người sở hữu account cũ, áp chính sách tái tuyển dụng hoặc tạo/link phù hợp, rồi kiểm chứng role của người mới.
+**Example:** a Support employee is created in the IdP, yet SaaS ticketing returns 409 due to an account colliding on a former employee's email. The operator must not overwrite an arbitrary account by email; instead match `externalId`/immutable ID, verify ownership of the old account, apply rehire policy or create/link appropriately, and verify the new hire's role.
 
-## 11. SOP-M01 — Provisioning failure khi Mover
+## 11. SOP-M01 — Provisioning Failure During Mover
 
-**Mục tiêu:** quyền mới được cấp theo phê duyệt và quyền cũ không còn hợp lệ được thu hồi đúng thời điểm.
+**Objective:** new approved permissions are granted and invalid old permissions are revoked on time.
 
-### 11.1. Nguy cơ thường bị bỏ sót
+### 11.1. Commonly Missed Risks
 
-Nếu workflow chỉ **thêm** role cho phòng ban mới mà thất bại ở bước **gỡ** role cũ, người dùng có thể có đồng thời hai tập quyền. Đây là **quyền tồn dư**, có thể tạo xung đột SoD hoặc truy cập dữ liệu ngoài nhiệm vụ. Vì thế, Mover là sự kiện vừa provisioning vừa deprovisioning.
+If a workflow only **adds** roles for the new department yet fails at **removing** old roles, the user holds two permission sets simultaneously. This is **residual access**, which can create SoD conflicts or out-of-duty data exposure. Thus, Mover is both a provisioning and a deprovisioning event.
 
-### 11.2. Các bước xử lý
+### 11.2. Handling Steps
 
-1. Lấy snapshot quyền hiện tại ở IdP và app, bao gồm quyền trực tiếp, nhóm lồng nhau, quyền đặc biệt và grant đã được phê duyệt.
-2. Xác nhận sự kiện Mover **mới nhất**, ngày hiệu lực, role cũ/mới, desired state và phê duyệt quyền đặc biệt.
-3. Tính **delta** giữa old/new: tập giữ, tập gỡ, tập thêm; kiểm tra SoD và quyền tạm thời.
-4. Kiểm tra các target fail riêng: lỗi gỡ nhóm, lỗi role mapping, claim chưa cập nhật, token/phiên cũ hoặc API timeout.
-5. Ưu tiên thu hồi grant cũ gây rủi ro theo chính sách; chỉ cho phép chuyển tiếp hai vai trò nếu có owner phê duyệt, giới hạn thời gian và giám sát.
-6. Cấp quyền mới đã duyệt bằng workflow idempotent; cập nhật policy/attribute sai tại nguồn thay vì cấp grant thủ công không kiểm soát.
-7. Xác minh role thực tế và phiên/token còn hiệu lực. Nếu app cache entitlement, cần chờ propagation hoặc revoke/refresh session phù hợp.
-8. Ghi lại cả **delta cấp** và **delta thu hồi**. Không đóng ticket khi còn role cũ chưa VERIFIED revoked.
+1. Snapshot current permissions at IdP and apps, including direct grants, nested groups, special privileges, and approved grants.
+2. Confirm the **latest** Mover event, effective date, old/new roles, desired state, and special permission approvals.
+3. Compute the **delta** between old/new: keep, remove, add; check SoD and temporary permissions.
+4. Inspect individually failed targets: group removal failure, role mapping error, un-updated claims, stale tokens/sessions, or API timeouts.
+5. Prioritize revoking risky old grants per policy; allow dual-role transition periods only with owner approval, time bounds, and monitoring.
+6. Grant approved new permissions via idempotent workflows; update erroneous policies/attributes at the source rather than issuing uncontrolled manual grants.
+7. Verify actual roles and active sessions/tokens. If apps cache entitlements, wait for propagation or revoke/refresh sessions as needed.
+8. Record both the **grant delta** and **revocation delta**. Do not close the ticket while old roles are not VERIFIED revoked.
 
-### 11.3. Ví dụ thực tế
+### 11.3. Practical Example
 
-| Phạm vi | Trước khi chuyển | Mong muốn sau chuyển | Lỗi phát hiện |
+| Scope | Before Transfer | Desired After Transfer | Detected Failure |
 |---|---|---|---|
-| Nhóm IdP | `support-base` | `finance-base` | Thêm nhóm mới thành công |
-| Ticketing | `support-editor` | Không còn quyền Support | Connector gỡ role trả 503 |
-| Finance app | Chưa có quyền | `finance-reader` đã duyệt | SCIM cấp thành công |
-| Session/token | Phiên cũ có claim Support | Không sử dụng được quyền Support cũ | Session chưa được làm mới |
+| IdP group | `support-base` | `finance-base` | Adding new group succeeded |
+| Ticketing | `support-editor` | No remaining Support permissions | Connector role removal returned 503 |
+| Finance app | No access | Approved `finance-reader` | SCIM grant succeeded |
+| Session/token | Old session holds Support claims | Unable to use old Support permissions | Session not refreshed |
 
-Trường hợp này **chưa hoàn tất Mover** dù Finance app đã hoạt động. IAM phải sửa lỗi gỡ quyền ở ticketing, xử lý phiên cũ nếu cần và đối chiếu quyền hiệu lực ở cả hai ứng dụng.
+This case is **not Mover-complete** even though the Finance app works. IAM must fix the ticketing revocation error, handle old sessions if required, and reconcile effective access in both apps.
 
-## 12. SOP-L01 — Deprovisioning failure khi Leaver
+## 12. SOP-L01 — Deprovisioning Failure During Leaver
 
-**Mục tiêu:** chặn kịp thời mọi lối truy cập không còn hợp lệ, thu hồi phiên/khóa/quyền và chứng minh trạng thái tại từng ứng dụng liên quan. Đây thường là tình huống có rủi ro cao hơn lỗi Joiner thiếu quyền.
+**Objective:** promptly block all invalid access paths, revoke sessions/keys/permissions, and prove state at each relevant application. This typically carries higher risk than Joiner missing-permission errors.
 
-### 12.1. Dấu hiệu nguy hiểm
+### 12.1. Danger Signals
 
-- HR báo Terminated nhưng IdP, VPN, PAM hoặc ứng dụng vẫn enabled.
-- SCIM disable user trả lỗi 401/403/429 hoặc target unreachable.
-- IdP bị disable nhưng SaaS vẫn cho local login, phiên cũ hoặc API token.
-- Role/grant ngoài SSO vẫn tồn tại: cloud IAM, nhóm ứng dụng, SSH key, repository access.
-- Một job Joiner/Mover cũ retry sau Leaver và bất ngờ bật lại account.
+- HR reports Terminated yet IdP, VPN, PAM, or apps remain enabled.
+- SCIM disable user returns 401/403/429 or target unreachable.
+- IdP is disabled yet SaaS still allows local login, old sessions, or API tokens.
+- Non-SSO roles/grants remain: cloud IAM, app groups, SSH keys, repository access.
+- An old Joiner/Mover job retries after Leaver and unexpectedly re-enables the account.
 
-### 12.2. Thứ tự ứng phó tham chiếu
+### 12.2. Reference Response Order
 
-1. **Xác thực lệnh Leaver:** đúng subject ID, nguồn có thẩm quyền, thời điểm hiệu lực, tình huống khẩn hay theo lịch.
-2. **Ưu tiên chặn lối vào:** disable hoặc block sign-in ở IdP, VPN, PAM và các điểm truy cập tập trung mà tổ chức quản lý. Với Leaver khẩn cấp, không chờ SaaS SCIM hồi phục mới chặn đường khác.
-3. **Thu hồi đường truy cập độc lập:** revoke session/refresh token nơi hỗ trợ, API token, personal access token, SSH key, quyền admin và tài khoản local theo inventory. Việc khóa SSO không mặc nhiên kết thúc phiên ứng dụng.
-4. **Xử lý target SCIM/API lỗi:** giữ trạng thái `PENDING_REVOKE` hoặc `EXCEPTION_OPEN`, retry có giới hạn. Nếu ứng dụng trọng yếu vẫn truy cập được, kích hoạt đường disable thủ công được phê duyệt với application owner/SOC.
-5. **Bảo vệ thứ tự sự kiện:** mọi job cũ phải kiểm tra trạng thái lifecycle mới nhất và không được phép ghi `active=true` sau Terminated.
-6. **Đối soát thực tế:** kiểm tra account inactive, role/grant không còn hợp lệ, token/session đã xử lý, tài khoản cục bộ và hệ thống không hỗ trợ SCIM.
-7. **Bàn giao dữ liệu theo quy định:** chuyển ownership tài liệu, workflow hoặc dữ liệu qua quy trình ủy quyền; không giữ tài khoản Leaver hoạt động chỉ vì cần bàn giao.
-8. **Ghi audit và ngoại lệ:** mỗi app còn fail phải có owner, hạn khắc phục và biện pháp giảm rủi ro; không ghi “Leaver fully offboarded” khi chưa đủ bằng chứng.
+1. **Validate Leaver command:** exact subject ID, authoritative source, effective time, urgent vs scheduled.
+2. **Prioritize blocking entry points:** disable or block sign-in at IdP, VPN, PAM, and organization-managed central access points. For urgent Leavers, do not wait for SaaS SCIM recovery before blocking other paths.
+3. **Revoke independent access paths:** revoke sessions/refresh tokens where supported, API tokens, personal access tokens, SSH keys, admin rights, and local accounts per inventory. Locking SSO does not automatically end application sessions.
+4. **Handle failed SCIM/API targets:** retain `PENDING_REVOKE` or `EXCEPTION_OPEN`, perform bounded retries. If a critical app remains accessible, trigger an approved manual disablement path with the app owner/SOC.
+5. **Enforce event ordering:** all old jobs must check the latest lifecycle state and must never write `active=true` after Terminated.
+6. **Reconcile actual state:** verify inactive account, invalid roles/grants removed, tokens/sessions handled, local accounts, and non-SCIM systems.
+7. **Hand over data per policy:** transfer document, workflow, or data ownership via authorized delegation; do not keep a Leaver account active just for handover.
+8. **Log audit and exceptions:** every failed app needs an owner, remediation deadline, and risk mitigation; never record "Leaver fully offboarded" without sufficient evidence.
 
-### 12.3. Ví dụ SCIM disable dạng PATCH
+### 12.3. SCIM Disable PATCH Example
 
 ~~~http
 PATCH /scim/v2/Users/target-user-84 HTTP/1.1
@@ -399,133 +399,133 @@ Content-Type: application/scim+json
 }
 ~~~
 
-Ví dụ là **minh họa cấu trúc SCIM 2.0**, không phải chỉ dẫn gửi tới một hệ thống thật. Trường `active` thể hiện trạng thái người dùng ở resource SCIM, nhưng khả năng ứng dụng chặn phiên hiện tại, xóa token hoặc xử lý quyền kế thừa **phụ thuộc vendor**. Phải kiểm chứng riêng ở đích.
+This example **illustrates SCIM 2.0 structure**, not an instruction to send directly to a live system. The `active` field reflects user state on the SCIM resource, while whether an app terminates live sessions, clears tokens, or handles inherited permissions **depends on the vendor**. Verify separately at the target.
 
-### 12.4. Không đồng nhất disable, delete và retain
+### 12.4. Do Not Conflate Disable, Delete, and Retain
 
-- **Disable/deactivate:** ngừng khả năng truy cập, thường giữ account để lưu lịch sử.
-- **Revoke grants/tokens:** gỡ quyền và đường truy cập còn hiệu lực, có thể phải thực hiện riêng với disable.
-- **Delete/erase:** xóa resource/dữ liệu theo chính sách giữ lại, pháp lý và quyền riêng tư; không mặc định áp dụng ngay trong Leaver.
+- **Disable/deactivate:** halts access capability, typically keeping the account to preserve history.
+- **Revoke grants/tokens:** removes active permissions and access paths, which may require separate execution from disablement.
+- **Delete/erase:** deletes resources/data under retention, legal, and privacy policies; do not apply by default immediately upon Leaver.
 
-Không dùng DELETE bừa bãi như biện pháp sửa 409 hoặc deprovision khi chưa hiểu hậu quả lưu trữ và phụ thuộc của ứng dụng.
+Do not use DELETE indiscriminately as a workaround for 409 or deprovisioning without understanding storage consequences and application dependencies.
 
-## 13. SOP-X01 — Tài khoản dịch vụ và workload identity
+## 13. SOP-X01 — Service Accounts and Workload Identities
 
-Tài khoản phi con người cũng có provisioning lifecycle: tạo identity, cấp role/trust, thiết lập secret/certificate, rotate, đổi owner và thu hồi. Failure có thể khiến job production không chạy hoặc giữ bí mật/quyền quá lâu.
+Non-human accounts also have a provisioning lifecycle: create identity, grant roles/trust, establish secrets/certificates, rotate, transfer owners, and revoke. Failures can break production jobs or leave secrets/permissions exposed too long.
 
-1. Xác định **owner kỹ thuật và owner nghiệp vụ**, mục đích, hệ thống phụ thuộc, môi trường, phạm vi quyền và deadline.
-2. Phân biệt tài khoản workload với tài khoản cá nhân của nhân viên; không gắn quyền admin cá nhân để chạy script.
-3. Với lỗi tạo hoặc cập nhật, kiểm tra trust relationship, service principal, quyền cloud IAM, vault secret version, tên resource và quota.
-4. Nếu phải rotate secret/certificate, cập nhật mọi workload instance theo kế hoạch change, tránh vô tình vô hiệu hóa phiên bản đang chạy trước khi ứng dụng sẵn sàng.
-5. Khi owner nghỉ việc, chuyển owner và rà lại các grant/credential; đồng thời thu hồi mọi đường truy cập cá nhân của Leaver. Không xóa service account production chỉ vì người tạo đã nghỉ.
-6. Khi workload ngừng hoạt động, kiểm tra không còn dependency rồi disable identity, trust, role, secret, khóa và quyền trong dịch vụ đích; ghi bằng chứng.
-7. Ưu tiên **managed identity** hoặc **workload federation/credential ngắn hạn** khi nền tảng hỗ trợ để giảm rủi ro khóa tĩnh.
+1. Identify **technical and business owners**, purpose, dependent systems, environments, permission scope, and deadlines.
+2. Separate workload accounts from personal employee accounts; never attach personal admin privileges to run scripts.
+3. For creation or update errors, inspect trust relationships, service principals, cloud IAM permissions, vault secret versions, resource names, and quotas.
+4. When rotating secrets/certificates, update every workload instance per change plans, avoiding accidentally invalidating active versions before apps are ready.
+5. When an owner leaves, transfer ownership and re-review grants/credentials; simultaneously revoke all personal access paths of the Leaver. Never delete a production service account solely because its creator left.
+6. When a workload is retired, verify zero dependencies remain, then disable identities, trusts, roles, secrets, keys, and target permissions; record evidence.
+7. Prefer **managed identities** or **workload federation / short-lived credentials** when platform-supported to reduce static key risks.
 
-**Ví dụ:** bộ triển khai CI/CD báo 403 sau khi rotate connector credential. Không nâng scope admin ngay; xác định action cần thực hiện, policy của service principal, secret version và quyền đã được phê duyệt. Sau sửa, kiểm thử hành động tối thiểu trong đúng môi trường và đối chiếu audit.
+**Example:** a CI/CD deployer returns 403 after rotating connector credentials. Do not immediately escalate to admin scope; inspect required actions, service principal policy, secret version, and approved permissions. After fixing, test the minimal action in the proper environment and reconcile audits.
 
-## 14. Phục hồi an toàn khi nhiều bước chỉ thành công một phần
+## 14. Safe Recovery When Multi-Step Workflows Partially Succeed
 
-IAM workflow thường không có giao dịch phân tán ACID giữa IdP, các SaaS và cloud IAM. Vì vậy cần mô hình **partial success** và **compensating action** có xét rủi ro.
+IAM workflows rarely have distributed ACID transactions across IdPs, SaaS apps, and cloud IAM. Hence a model of **partial success** and risk-aware **compensating actions** is needed.
 
-### 14.1. Vì sao không luôn rollback?
+### 14.1. Why Not Always Rollback?
 
-- Với **Joiner**, tạo account A thành công nhưng B lỗi: có thể giữ account A ở mức quyền đã duyệt, chặn activation theo policy hoặc đưa vào trạng thái chờ; không nhất thiết xóa A ngay.
-- Với **Mover**, đã gỡ quyền cũ nhưng chưa cấp quyền mới: có thể gây gián đoạn, song tự cấp lại quyền nhạy cảm cũ có thể vi phạm SoD.
-- Với **Leaver**, đã khóa IdP nhưng SCIM app lỗi: **không rollback việc khóa IdP** để làm đồng bộ “đẹp trạng thái”. Tiếp tục chặn các lối vào khác và xử lý app lỗi.
+- For **Joiner**, creating Account A succeeded while B failed: keep Account A at approved permissions, block activation per policy, or place in pending; no need to immediately delete A.
+- For **Mover**, old permissions were removed while new ones failed: may cause disruption, yet blindly re-granting sensitive old permissions risks SoD violations.
+- For **Leaver**, IdP locked while SaaS SCIM failed: **never rollback the IdP lock** just to make states look "consistent." Keep blocking other entry points and remediate the failing app.
 
-Do đó, hướng xử lý nên là **roll forward tới desired state hợp lệ** hoặc compensating action **được owner phê duyệt**. Không đặt quy tắc hoàn tác tự động mọi thay đổi khi một target thất bại.
+Therefore, the strategy should be **roll forward to a valid desired state** or **owner-approved** compensating actions. Never establish rules that automatically undo all changes when one target fails.
 
-### 14.2. Sơ đồ xử lý nhiều target
+### 14.2. Multi-Target Processing Diagram
 
 ~~~mermaid
 flowchart TD
-    A[Sự kiện JML hợp lệ] --> B[Tính desired state và delta]
-    B --> C[Gửi lệnh tới từng target]
-    C --> D{Target phản hồi}
+    A[Valid JML Event] --> B[Compute desired state and delta]
+    B --> C[Send commands to each target]
+    C --> D{Target response}
     D -->|Success| E[Readback actual state]
-    D -->|Timeout| F[Unknown: truy vấn trạng thái trước retry]
-    D -->|Transient| G[Backoff và retry có giới hạn]
-    D -->|Permanent / Policy| H[Blocked, sửa nguồn và approval]
+    D -->|Timeout| F[Unknown: query state before retry]
+    D -->|Transient| G[Backoff and bounded retry]
+    D -->|Permanent / Policy| H[Blocked, fix source and approval]
     E --> I{Actual = desired?}
-    I -->|Có| J[Target VERIFIED]
-    I -->|Không| K[Drift ticket / reconcile]
+    I -->|Yes| J[Target VERIFIED]
+    I -->|No| K[Drift ticket / reconcile]
     F --> E
     G --> C
     H --> K
     K --> B
-    J --> L{Tất cả target bắt buộc verified?}
-    L -->|Có| M[Đóng event + audit]
-    L -->|Chưa| N[Giữ mở, owner + deadline + giám sát]
+    J --> L{All mandatory targets verified?}
+    L -->|Yes| M[Close event + audit]
+    L -->|Not yet| N[Keep open, owner + deadline + monitoring]
 ~~~
 
-Sơ đồ là logic khái niệm. Với Leaver, **không** chờ bước cuối của mọi target mới bắt đầu chặn đường truy cập trọng yếu.
+This diagram is conceptual logic. For Leavers, **do not** wait until the final step across all targets before blocking critical access paths.
 
-## 15. Cơ chế kỹ thuật giúp ngăn lỗi lặp
+## 15. Technical Mechanisms to Prevent Repeat Failures
 
-### 15.1. Event version và thứ tự
+### 15.1. Event Versioning and Ordering
 
-Sự kiện có thể trùng hoặc đến sai thứ tự. Khi xử lý, cần ghi `source_version` hoặc sequence có ngữ nghĩa rõ ràng, kiểm tra latest state và giữ **fence** để một Mover cũ không ghi đè Leaver mới. Không chỉ dựa trên timestamp do client tự khai nếu không có cơ chế xác nhận thứ tự.
+Events may arrive duplicated or out of order. Processing must record `source_version` or a clearly defined sequence, check latest state, and maintain a **fence** so an older Mover cannot overwrite a newer Leaver. Do not rely solely on client-asserted timestamps without an ordering guarantee.
 
-### 15.2. Idempotency và unique mapping
+### 15.2. Idempotency and Unique Mapping
 
-Sử dụng `event_id` để chống xử lý trùng và `subject_id`/`externalId` để đối chiếu danh tính. Trước POST create lại khi timeout, GET/search theo khóa được chuẩn hóa; trước PATCH phải đọc resource/version nếu yêu cầu. Tránh retry “tạo user” vô hạn khiến nhiều account trùng hoặc grant chồng.
+Use `event_id` to prevent duplicate processing and `subject_id`/`externalId` to match identities. Before resending POST create after a timeout, GET/search by normalized keys; before PATCH, read the resource/version if required. Avoid infinite "create user" retries that spawn duplicate accounts or stacked grants.
 
-### 15.3. Queue, dead-letter và backpressure
+### 15.3. Queues, Dead-Letter Queues, and Backpressure
 
-Khi ứng dụng đích giới hạn API, giới hạn số worker đồng thời cho từng tenant, ưu tiên Leaver nhạy cảm theo chính sách, tôn trọng `Retry-After` và backoff có jitter. Sự kiện vượt retry budget vào **dead-letter queue (DLQ)** có cảnh báo owner và deadline; không để DLQ trở thành nơi lãng quên.
+When target apps rate-limit APIs, bound concurrent workers per tenant, prioritize sensitive Leavers per policy, honor `Retry-After`, and apply jittered backoff. Events exceeding the retry budget move to a **dead-letter queue (DLQ)** with owner alerts and deadlines; never let a DLQ become a graveyard.
 
-### 15.4. Reconciliation định kỳ và theo sự kiện
+### 15.4. Periodic and Event-Driven Reconciliation
 
-Kết hợp event-driven provisioning với scheduled reconciliation, đặc biệt ở hệ thống cho phép admin sửa quyền cục bộ. Chạy đối soát sau những đợt thay đổi role, connector recovery, SCIM outage và thời điểm Leaver. Với app không hỗ trợ API đọc quyền, cần checklist xác nhận thủ công và người chịu trách nhiệm.
+Combine event-driven provisioning with scheduled reconciliation, especially in systems allowing admins to edit permissions locally. Run reconciliation after role catalog updates, connector recoveries, SCIM outages, and Leaver events. For apps lacking API read support, require manual confirmation checklists and accountable owners.
 
-### 15.5. Bảo vệ connector credential
+### 15.5. Protecting Connector Credentials
 
-Credential của SCIM/API connector có thể là quyền quản trị trên nhiều người dùng. Lưu trong vault, áp quyền tối thiểu, rotation có kiểm soát, giám sát đăng nhập và tránh log secret. Các lỗi 401/403 phải xử lý qua owner và change management; không dùng token cá nhân của một người vận hành làm giải pháp lâu dài.
+SCIM/API connector credentials often carry administrative power over many users. Store them in a vault, enforce least privilege, run controlled rotations, monitor logins, and keep secrets out of logs. Handle 401/403 errors via owners and change management; never use an operator's personal token as a long-term fix.
 
-### 15.6. Rate limit, timeout và circuit breaker
+### 15.6. Rate Limits, Timeouts, and Circuit Breakers
 
-Giới hạn request theo target/tenant, đặt timeout rõ ràng, ngắt tạm các luồng không khẩn cấp khi đích mất ổn định và duy trì hàng đợi phục hồi có thứ tự. Với Leaver, cần đường chặn truy cập thay thế qua owner hoặc IAM/SOC theo chính sách khi target không đáp ứng.
+Limit requests per target/tenant, enforce explicit timeouts, temporarily trip non-urgent flows when targets destabilize, and maintain ordered recovery queues. For Leavers, ensure alternate access-blocking channels through owners or IAM/SOC per policy when targets are unresponsive.
 
-## 16. Mẫu runbook xử lý từng mức ưu tiên
+## 16. Runbook Templates by Priority Level
 
-Các mức dưới đây chỉ để minh họa; tổ chức phải tự định nghĩa SLA/SLO theo loại dữ liệu, nền tảng và rủi ro.
+Levels below are illustrative only; organizations must define their own SLAs/SLOs based on data classification, platforms, and risk.
 
-| Mức tham khảo | Tình huống | Hướng xử lý |
+| Reference Level | Scenario | Handling Direction |
 |---|---|---|
-| **P0** | Leaver khẩn cấp còn truy cập tài nguyên trọng yếu; job cũ tái kích hoạt user đã nghỉ | Chặn lối vào, chuyển IAM/SOC, xác minh độc lập và theo dõi mọi target |
-| **P1** | Leaver thất bại deprovision ở ứng dụng quan trọng; Mover giữ admin cũ trái SoD | Thu hồi quyền theo đường thay thế có kiểm soát, owner xử lý ngay theo SLA |
-| **P2** | Joiner thiếu quyền mặc định ở app làm gián đoạn công việc | Sửa dữ liệu/connector, retry có kiểm chứng, cập nhật ticket |
-| **P3** | Drift ít nhạy cảm được phát hiện trong review nhưng chưa gây ảnh hưởng | Lập kế hoạch đối soát, thu hồi và xác nhận theo deadline |
+| **P0** | Urgent Leaver still accesses critical resources; old job reactivates departed user | Block entry points, escalate IAM/SOC, verify independently, and track all targets |
+| **P1** | Leaver deprovision failed at key app; Mover retains old admin violating SoD | Revoke via controlled alternate path, owner resolves immediately per SLA |
+| **P2** | Joiner missing default app permissions disrupting work | Fix data/connector, verified retry, update ticket |
+| **P3** | Low-sensitivity drift detected in review with no impact | Schedule reconciliation, revoke, and confirm by deadline |
 
-### Checklist thao tác tại thời điểm incident
+### Incident-Time Operations Checklist
 
-1. **Phát hiện:** xác định event và target fail, loại JML, số user/ứng dụng ảnh hưởng.
-2. **Triage:** đánh giá quyền tồn dư, SoD, đặc quyền và khả năng truy cập thực tế.
-3. **Contain:** với Leaver hoặc thừa quyền, chặn các đường vào có thể kiểm soát ngay.
-4. **Diagnose:** đối chiếu source/approval, connector log, request ID, API response và actual state.
-5. **Repair:** sửa source/mapping/policy/credential, retry idempotent hoặc dùng đường thủ công phê duyệt.
-6. **Verify:** đối chiếu account/role/grant và session/token liên quan ở từng target.
-7. **Close:** audit đầy đủ; mọi ngoại lệ còn tồn tại có owner, mức rủi ro, deadline và biện pháp kiểm soát.
+1. **Detect:** identify failed event and target, JML type, affected users/apps.
+2. **Triage:** assess residual access, SoD, privileges, and actual reachability.
+3. **Contain:** for Leaver or excess rights, immediately block controllable entry paths.
+4. **Diagnose:** inspect source/approvals, connector logs, request IDs, API responses, and actual state.
+5. **Repair:** fix source/mapping/policy/credentials, run idempotent retry, or use approved manual paths.
+6. **Verify:** reconcile accounts/roles/grants and relevant sessions/tokens at each target.
+7. **Close:** complete audit; any remaining exceptions have owners, risk levels, deadlines, and compensating controls.
 
-## 17. Audit, metrics và tiêu chí đóng sự cố
+## 17. Audit, Metrics, and Incident Closure Criteria
 
-### 17.1. Các chỉ số vận hành
+### 17.1. Operational Metrics
 
-| Metric | Ý nghĩa và cách dùng |
+| Metric | Meaning and Usage |
 |---|---|
-| **Provisioning success rate** | Tỷ lệ target đạt VERIFIED, tách Joiner/Mover/Leaver |
-| **Time to verified provisioning** | Độ trễ từ thời điểm có hiệu lực tới lúc tất cả target bắt buộc xác minh |
-| **Deprovisioning latency** | Độ trễ từ Leaver có hiệu lực đến khi chặn và xác nhận đường truy cập |
-| **Unknown/partial-success count** | Số job mất phản hồi hoặc chỉ thành công một phần cần đối soát |
-| **Retry backlog / DLQ age** | Sự kiện đang đợi phục hồi và thời gian chờ |
-| **Drift count/age** | Số quyền actual khác desired và tuổi tồn dư, phân nhóm mức nhạy cảm |
-| **Orphan account count** | Account không còn liên kết chủ thể/sponsor có thẩm quyền |
-| **Unauthorized privilege regrant** | Quyền bị cấp lại không đúng policy do retry/thứ tự event |
-| **Manual exception closure** | Số tác vụ thủ công được xác minh tại đích, không chỉ marked done |
+| **Provisioning success rate** | Ratio of targets reaching VERIFIED, split by Joiner/Mover/Leaver |
+| **Time to verified provisioning** | Latency from effective time until all mandatory targets verify |
+| **Deprovisioning latency** | Latency from Leaver effective time until access paths are blocked and confirmed |
+| **Unknown/partial-success count** | Number of lost-response or partially succeeded jobs needing reconciliation |
+| **Retry backlog / DLQ age** | Events awaiting recovery and wait duration |
+| **Drift count/age** | Permissions where actual differs from desired and residual age, segmented by sensitivity |
+| **Orphan account count** | Accounts lacking authoritative subject/sponsor links |
+| **Unauthorized privilege regrant** | Permissions wrongly re-granted due to retries/event ordering |
+| **Manual exception closure** | Manual tasks verified at the target, not merely marked done |
 
-Nếu đo SLA, cần phân biệt thời điểm phát sự kiện, `effective_at` và thời điểm target verified; không tính một lần 200 OK là hoàn thành. Đối với sự kiện Leaver có nhiều hệ thống, có thể đo riêng thời gian **chặn lối vào trọng yếu** và thời gian **thu hồi toàn bộ quyền** để thấy rủi ro trong khoảng trống.
+When measuring SLAs, distinguish event emission time, `effective_at`, and target verification time; never count a `200 OK` as completion. For multi-system Leaver events, measure time to **block critical entry paths** separately from time to **revoke all permissions** to expose gap risk.
 
-### 17.2. Audit record tối thiểu
+### 17.2. Minimum Audit Record
 
 ~~~yaml
 ticket_id: IAM-PROVISION-EXAMPLE-402
@@ -557,62 +557,62 @@ exceptions: []
 completed_at: "2026-11-24T09:07:00+07:00"
 ~~~
 
-Mẫu trên là **giả lập**, không chứa bí mật. Trong vận hành, evidence phải truy được từ sự kiện và phê duyệt đến hành động từng target, phản hồi, readback, quyền hiệu lực và ngoại lệ. Phân quyền xem log, bảo vệ dữ liệu cá nhân và lưu giữ theo quy định của tổ chức.
+The sample above is **mock data** and contains no secrets. In operations, evidence must trace from events and approvals to per-target actions, responses, readbacks, effective access, and exceptions. Enforce log viewing permissions, personal data protection, and retention per organizational rules.
 
-### 17.3. Tiêu chí nghiệm thu
+### 17.3. Acceptance Criteria
 
-| Câu hỏi | Joiner | Mover | Leaver |
+| Question | Joiner | Mover | Leaver |
 |---|:---:|:---:|:---:|
-| Đã xác định đúng chủ thể, nguồn, phiên bản và thời điểm? | ✓ | ✓ | ✓ |
-| Đã áp policy RBAC/ABAC và approval cần thiết? | ✓ | ✓ | Theo phạm vi |
-| Account IdP/SCIM ở trạng thái mong muốn? | ✓ | ✓ | ✓ |
-| Quyền cấp mới được kiểm chứng tại target? | ✓ | ✓ | Không áp dụng |
-| Quyền cũ không hợp lệ đã bị gỡ? | Theo trường hợp | ✓ | ✓ |
-| Quyền trực tiếp, role kế thừa và local grant được đối chiếu? | ✓ | ✓ | ✓ |
-| Token/session/secret/PAM được xử lý khi cần? | Theo chính sách | Theo rủi ro | ✓ |
-| Mọi target bắt buộc có bằng chứng VERIFIED? | ✓ | ✓ | ✓ |
-| Ngoại lệ còn mở có owner, hạn chót và biện pháp kiểm soát? | ✓ | ✓ | ✓ |
+| Subject, source, version, and time accurately identified? | ✓ | ✓ | ✓ |
+| Necessary RBAC/ABAC policies and approvals applied? | ✓ | ✓ | Per scope |
+| IdP/SCIM accounts in desired state? | ✓ | ✓ | ✓ |
+| Newly granted permissions verified at target? | ✓ | ✓ | N/A |
+| Invalid old permissions removed? | As applicable | ✓ | ✓ |
+| Direct rights, inherited roles, and local grants reconciled? | ✓ | ✓ | ✓ |
+| Tokens/sessions/secrets/PAM handled where needed? | Per policy | Per risk | ✓ |
+| Every mandatory target has VERIFIED evidence? | ✓ | ✓ | ✓ |
+| Open exceptions have owner, deadline, and controls? | ✓ | ✓ | ✓ |
 
-## 18. Tình huống luyện tập
+## 18. Practice Scenarios
 
-### Tình huống A — Joiner SCIM POST timeout
+### Scenario A — Joiner SCIM POST Timeout
 
-HR xác nhận Joiner và IdP tạo tài khoản thành công. Connector gọi POST user tới ứng dụng SaaS rồi timeout. Không rõ SaaS đã tạo user hay chưa.
+HR confirms a Joiner and the IdP creates the account successfully. The connector sends a POST user request to a SaaS app and times out. Unclear whether SaaS created the user.
 
-**Hướng xử lý:** đánh dấu target `UNKNOWN`; truy vấn app bằng mapping/ID bền vững. Nếu đã có user đúng, kiểm tra nhóm/role và chuyển sang VERIFY. Nếu chưa có, retry theo cơ chế idempotent. Nếu trùng email với người khác, dừng để xác minh identity mapping. Không liên tục POST mới gây user trùng.
+**Approach:** mark target `UNKNOWN`; query the app by managed mapping/persistent ID. If the exact user exists, verify groups/roles and move to VERIFY. If absent, retry idempotently. If email collides with someone else, stop to verify identity mapping. Never repeatedly POST new requests creating duplicate users.
 
-### Tình huống B — Mover cấp Finance thành công nhưng không gỡ Support
+### Scenario B — Mover Finance Grant Succeeded, Support Removal Failed
 
-Ứng dụng Finance trả 200, ứng dụng Support trả 503 khi revoke role. Người dùng đã chuyển sang Finance nhưng vẫn xem được dữ liệu Support.
+The Finance app returns 200; the Support app returns 503 during role revocation. The user moved to Finance yet can still view Support data.
 
-**Hướng xử lý:** coi Mover chưa VERIFIED, ưu tiên giảm quyền tồn dư, retry revoke có giới hạn và dùng đường thu hồi do owner phê duyệt khi cần; kiểm tra phiên/token cũ và actual access. Không rollback quyền Finance đã phê duyệt chỉ để làm sự kiện “đồng nhất”.
+**Approach:** treat Mover as not VERIFIED, prioritize reducing residual access, perform bounded revoke retries, and use owner-approved removal paths when needed; inspect stale sessions/tokens and actual access. Do not rollback approved Finance permissions just to make the event look "consistent."
 
-### Tình huống C — Leaver SCIM 429 và có local token
+### Scenario C — Leaver SCIM 429 With Local Token
 
-Một nhà thầu hết hạn hợp đồng. SCIM trả 429 khi disable SaaS, trong khi app vẫn chấp nhận API token do nhà thầu tạo.
+A contractor's contract ends. SCIM returns 429 on SaaS disablement, while the app still accepts a contractor-created API token.
 
-**Hướng xử lý:** block IdP/VPN/PAM và thu hồi token trực tiếp ở SaaS theo đường quản trị được ủy quyền; đánh dấu target chờ thu hồi, retry theo `Retry-After`, kiểm chứng account inactive và token bị từ chối. Báo đầy đủ ngoại lệ tới IAM/SOC; không đánh dấu offboarding xong khi token còn dùng được.
+**Approach:** block IdP/VPN/PAM and revoke the token directly in SaaS via authorized admin channels; mark target pending revocation, retry per `Retry-After`, verify inactive account and rejected token. Report full exceptions to IAM/SOC; never mark offboarding done while the token works.
 
-### Tình huống D — Event Mover cũ bật lại Leaver
+### Scenario D — Stale Mover Event Re-Enables Leaver
 
-Nguồn HR phát Mover version 17 rồi Leaver version 18. Connector bị lỗi và retry event 17 sau khi đã xử lý version 18, vô tình đặt user active.
+HR emitted Mover version 17 followed by Leaver version 18. The connector failed and retried event 17 after processing version 18, accidentally setting the user active.
 
-**Hướng xử lý:** chặn truy cập ngay, điều tra log và sửa version guard/ordering để không áp event cũ lên trạng thái Terminated. Đối soát toàn bộ grant đã tái kích hoạt và kiểm tra các tài khoản tương tự trước khi đóng incident.
+**Approach:** immediately block access, inspect logs, and fix the version guard/ordering so stale events cannot apply over Terminated states. Reconcile all reactivated grants and inspect similar accounts before closing the incident.
 
-### Tình huống E — Service account mất quyền sau rotation
+### Scenario E — Service Account Loses Permissions After Rotation
 
-Credential connector vừa rotate, job provisioning cloud IAM trả 403. Chủ ứng dụng đề nghị dùng tài khoản admin cá nhân để chạy lại.
+Connector credentials just rotated; the cloud IAM provisioning job returns 403. The app owner suggests running it with a personal admin account.
 
-**Hướng xử lý:** từ chối cách chạy làm mất truy vết và tăng quyền tùy tiện; kiểm tra service identity, secret version, scope và permission theo chính sách; sửa credential hoặc role tối thiểu được phê duyệt. Sau đó retry và xác minh trạng thái đích bằng service identity có owner.
+**Approach:** reject approaches that lose accountability and arbitrarily escalate privileges; check service identity, secret version, scope, and permissions per policy; fix credentials or minimum approved roles. Then retry and verify target state using an owned service identity.
 
-## 19. Những nguyên tắc vận hành cần ghi nhớ
+## 19. Operational Principles to Remember
 
-1. **Provisioning failure là chênh lệch giữa desired state và actual state**, bao gồm cả thiếu quyền lẫn thừa quyền.
-2. **Một phản hồi API thành công chưa chứng minh quyền hiệu lực đúng**; phải đọc lại và kiểm chứng ở ứng dụng đích.
-3. **JML quyết định thứ tự ưu tiên:** Joiner thường bị thiếu quyền, Mover phải vừa cấp mới vừa thu hồi cũ, Leaver phải chặn truy cập và xử lý quyền tồn dư.
-4. **Retry phải idempotent và bảo vệ phiên bản sự kiện:** timeout là trạng thái chưa rõ, sự kiện cũ không được kích hoạt lại người đã nghỉ việc.
-5. **Sửa đúng nguồn có thẩm quyền:** HR sửa trạng thái nhân sự, IAM sửa policy/mapping, application owner xử lý tài khoản/quyền đích theo phê duyệt.
-6. **Quyền đặc quyền và service account cần owner riêng:** bảo vệ connector secret, PAM, API token và quyền cục bộ ngoài SSO.
-7. **Đóng sự cố bằng bằng chứng:** có thể truy vết sự kiện, quyết định, thao tác, kết quả kiểm chứng và mọi ngoại lệ đang mở.
+1. **Provisioning failure is a gap between desired state and actual state**, covering both missing and excessive permissions.
+2. **A successful API response does not prove accurate effective access**; always read back and verify at target applications.
+3. **JML dictates priority order:** Joiners usually lack permissions, Movers must both grant new and revoke old, and Leavers must block access and eliminate residual rights.
+4. **Retries must be idempotent and version-guarded:** timeouts mean unknown state, and stale events must never reactivate departed personnel.
+5. **Fix at the right authoritative source:** HR fixes personnel state, IAM fixes policies/mappings, and application owners handle target accounts/permissions per approvals.
+6. **Privileged access and service accounts require dedicated owners:** protect connector secrets, PAM, API tokens, and local non-SSO permissions.
+7. **Close incidents with evidence:** trace events, decisions, operations, verification results, and any open exceptions.
 
-Một quy trình xử lý provisioning failure hiệu quả giúp IAM không chỉ “đẩy” lệnh cấp/thu hồi quyền mà còn **chứng minh hệ thống đã đạt trạng thái truy cập đúng với vòng đời danh tính hiện tại**. Điều đó bảo vệ người dùng hợp lệ khi Joiner/Mover và giảm thời gian quyền tồn dư ở Leaver.
+An effective provisioning failure workflow ensures IAM not only "pushes" grant/revoke commands, but **proves the system reached an access state matching the current identity lifecycle**. This protects legitimate users during Joiner/Mover transitions and minimizes residual access exposure during Leavers.

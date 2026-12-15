@@ -1,118 +1,118 @@
-# Đã có JIT hoặc JEA
+# JIT or JEA Implemented
 
-## 1. Mục này trong checklist production xác nhận điều gì?
+## 1. What Does This Production Checklist Item Verify?
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), việc mua một công cụ hoặc bật một tính năng chưa chứng minh rằng quyền quản trị đã được kiểm soát. Mục **“Đã có JIT hoặc JEA”** cần xác nhận một cơ chế có hiệu lực trên tài nguyên production, được kiểm thử bằng danh tính thực và có bằng chứng về phạm vi quyền.
+In Privileged Access Management (PAM), buying a tool or turning on a feature does not prove administrative permissions are controlled. The **"JIT or JEA implemented"** item must verify an effective control on production resources, tested with real identities and backed by evidence of permission scope.
 
-Hai hướng kiểm soát thường gặp là:
+Two common control approaches are:
 
-- **JIT — Just-in-Time access:** chỉ kích hoạt quyền khi có nhu cầu hợp lệ, trong khoảng thời gian xác định. Hết hạn hoặc có sự kiện thu hồi thì quyền phải kết thúc theo chính sách đã kiểm chứng.
-- **JEA — Just Enough Administration:** chỉ cho phép thực hiện tập thao tác quản trị đủ cho công việc, trên đối tượng đã xác định. Người vận hành không cần nhận toàn bộ khả năng của tài khoản quản trị đứng phía sau.
+- **JIT — Just-in-Time access:** activates permissions only upon valid need, for a bounded timeframe. Upon expiration or a revocation event, permissions must terminate per verified policy.
+- **JEA — Just Enough Administration:** permits executing only the set of admin operations needed for the job, on defined objects. Operators do not receive the full capabilities of an underlying admin account.
 
-JIT chủ yếu trả lời **“khi nào được dùng quyền?”**. JEA chủ yếu trả lời **“được làm những gì?”**. Hai câu hỏi bổ sung cho nhau; một cơ chế không tự động giải quyết câu hỏi còn lại.
+JIT primarily answers **"when may permissions be used?"** JEA primarily answers **"what actions may be performed?"** The two complement each other; one mechanism does not automatically solve the other question.
 
-Ví dụ, kỹ sư trực cần khởi động lại dịch vụ xử lý đơn hàng. Có thể cho phép họ kích hoạt vai trò bảo trì trong 20 phút, cung cấp một endpoint chỉ có thao tác khởi động lại đúng dịch vụ, hoặc kết hợp cả hai. Thời lượng 20 phút trong bài là giả định của tình huống, không phải ngưỡng an toàn áp dụng cho mọi hệ thống.
+For instance, an on-call engineer needs to restart the order-processing service. You can let them activate a maintenance role for 20 minutes, provide an endpoint exposing only restart for that service, or combine both. The 20-minute duration in this lesson is a scenario assumption, not a universal safety threshold for all systems.
 
-Một dòng checklist chỉ nên được đánh dấu đạt khi trả lời được:
+A checklist row should only be marked passed when it can answer:
 
-> Ai được phép làm thao tác nào, trên tài nguyên nào, qua đường truy cập nào, trong điều kiện nào; khi điều kiện không còn thì điều gì ngăn quyền tiếp tục được sử dụng?
+> Who may perform which action, on which resource, via which access path, under what conditions; and when conditions no longer hold, what stops the permission from continuing to be used?
 
-Bài học này hướng dẫn xây dựng bằng chứng nghiệm thu cho câu hỏi đó. Các bảng kiểm và tiêu chí định lượng bên dưới là mẫu thiết kế để đội triển khai điều chỉnh theo rủi ro của mình.
+This lesson guides building acceptance evidence for that question. Verification tables and quantitative criteria below are design templates for deployment teams to tailor to their risk profile.
 
-## 2. Phân biệt các hình thức dễ bị nhầm
+## 2. Distinguishing Easily Confused Mechanisms
 
-| Cơ chế | Điều được giới hạn | Điều vẫn phải kiểm chứng |
+| Mechanism | What Is Bounded | What Still Requires Verification |
 |---|---|---|
-| JIT kích hoạt một role | Khoảng thời gian role hoạt động | Role có quá rộng không; token và phiên cũ kết thúc thế nào |
-| JIT cấp membership tạm thời | Thời gian thành viên thuộc nhóm | Membership lồng nhau, cache, phiên đăng nhập và quyền khác |
-| JEA endpoint cho một tác vụ | Các chức năng được công bố cho người dùng | Tham số, mã chạy bên dưới, quyền Run-As và đường đi vòng |
-| Mở cổng quản trị tạm thời | Khoảng thời gian có thể tiếp cận cổng mạng | Danh tính và quyền sau khi kết nối; kết nối đang mở khi cổng đóng |
-| Mượn password từ vault có hạn | Thời gian được lấy secret qua vault | Secret còn dùng được ở đích không; đã đổi secret và xử lý phiên chưa |
-| Ghi lại phiên của admin thường trực | Khả năng quan sát hoạt động | Quyền vẫn thường trực nếu không có kiểm soát khác |
+| JIT role activation | Duration the role is active | Is the role too broad; how do old tokens and sessions terminate |
+| JIT temporary group membership | Duration of group membership | Nested memberships, caches, login sessions, and other permissions |
+| JEA endpoint for a task | Functions exposed to the user | Parameters, underlying code, Run-As rights, and bypass paths |
+| Temporary admin port opening | Time window the network port is reachable | Identity and rights post-connect; open connections when port closes |
+| Time-bound password checkout from vault | Window to retrieve secret from vault | Is secret still valid at target; was secret rotated and session handled |
+| Recording sessions of standing admins | Activity observability | Permissions remain standing unless other controls exist |
 
-Việc đóng cổng hoặc hết thời gian checkout secret không tương đương với thu hồi mọi khả năng quản trị ở hệ thống đích. Chẳng hạn, một mật khẩu đã được hiển thị có thể còn hợp lệ sau khi cửa sổ checkout đóng nếu cơ chế luân chuyển và cập nhật ở đích chưa hoàn tất.
+Closing a port or ending a secret checkout window is not equivalent to revoking all admin capability on target systems. For example, a revealed password may stay valid after the checkout window closes if rotation and target updates have not finished.
 
-Tương tự, endpoint có tên chứa “JEA” chưa chắc đã giới hạn đủ quyền. Cần xem tập lệnh hiệu lực và quyền của người dùng ngoài endpoint đó.
+Similarly, an endpoint with "JEA" in its name is not guaranteed to restrict permissions adequately. You must inspect effective allowed commands and the user's rights outside that endpoint.
 
-Trong hệ sinh thái Microsoft, JEA là công nghệ quản trị ủy quyền dựa trên PowerShell, cho phép giới hạn các cmdlet, function và chương trình bên ngoài mà người kết nối được sử dụng. Với nền tảng khác, có thể triển khai nguyên tắc giới hạn tác vụ bằng cơ chế phù hợp, nhưng phải mô tả đúng cơ chế thực thi thay vì mặc định mọi command allowlist đều có đặc tính giống JEA của PowerShell. Xem [tổng quan JEA của Microsoft](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/overview).
+In the Microsoft ecosystem, JEA is a PowerShell-based delegated administration technology restricting which cmdlets, functions, and external programs connected users can run. On other platforms, task-restriction principles can be implemented via suitable mechanisms, but the actual enforcement mechanism must be described rather than assuming every command allowlist behaves like PowerShell JEA. See [Microsoft's JEA overview](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/overview).
 
-### 2.1. Eligible không phải đang có quyền, nhưng vẫn là quyền cần quản trị
+### 2.1. Eligible Is Not Active, Yet Still Requires Governance
 
-Một người có thể đủ điều kiện kích hoạt role nhưng chưa có active assignment. Đây là trạng thái khác với được cấp role thường trực. Tuy nhiên, danh sách đủ điều kiện vẫn quyết định ai có thể yêu cầu đặc quyền, nên phải có chủ sở hữu, giới hạn phạm vi và cơ chế rà soát.
+Someone may be eligible to activate a role without holding an active assignment. That differs from holding a standing role. However, eligibility lists still govern who can request privilege, so they require owners, scope limits, and review processes.
 
-Không nên chỉ đếm active assignment rồi kết luận rằng hệ thống không còn rủi ro đặc quyền. Nếu toàn bộ nhân viên đều có thể tự kích hoạt role quản trị rộng mà không có điều kiện phù hợp, cửa sổ lạm dụng vẫn lớn.
+Do not count only active assignments and conclude the system has no privilege risk. If all employees can self-activate a broad admin role without appropriate conditions, the abuse window remains large.
 
-### 2.2. JIT không biến một role rộng thành role hẹp
+### 2.2. JIT Does Not Turn a Broad Role into a Narrow One
 
-Nếu một kỹ sư được quản trị toàn bộ máy chủ trong 20 phút, họ vẫn có thể thực hiện nhiều thay đổi ngoài nhiệm vụ trong 20 phút đó. Các thay đổi được tạo ra trong cửa sổ này có thể tồn tại lâu hơn thời gian kích hoạt quyền.
+If an engineer gets full admin rights over a server for 20 minutes, they can still make many out-of-duty changes during those 20 minutes. Changes made during that window can outlive the activation period.
 
-Do đó, nghiệm thu JIT cần đánh giá cả thời hạn lẫn phạm vi role. Nếu tác vụ chỉ cần khởi động lại một dịch vụ, role sửa mọi dịch vụ, tạo người dùng và thay cấu hình bảo mật cần được giải thích rõ hoặc thay bằng phương án hẹp hơn.
+Therefore, JIT acceptance must evaluate both duration and role scope. If a task only requires restarting one service, a role that edits all services, creates users, and alters security configs must be explicitly justified or replaced with a narrower option.
 
-### 2.3. JEA không tự tạo thời hạn truy cập
+### 2.3. JEA Does Not Automatically Enforce Time Bounds
 
-Một endpoint giới hạn tác vụ có thể cho phép một nhóm kết nối bất kỳ lúc nào. Cách đó có thể phù hợp với công việc lặp lại, tác động thấp và đã được đánh giá rủi ro. Nhưng nó không tự chứng minh rằng chỉ người đang trực hoặc đang có yêu cầu hợp lệ mới được sử dụng.
+A task-restricted endpoint might let a group connect anytime. That may suit low-impact, routine, risk-assessed tasks. Yet it does not prove that only on-call staff or users with valid tickets are using it.
 
-Nếu tổ chức yêu cầu cả giới hạn thời gian, phải có thêm cơ chế kiểm soát điều kiện truy cập, chẳng hạn entitlement tạm thời hoặc cấp phiên qua PAM. Phải thử thời điểm điều kiện hết hiệu lực với cả phiên mới và phiên đã tồn tại.
+If the organization also requires time bounds, additional access-condition controls must exist, such as temporary entitlements or PAM session brokering. Expiration must be tested for both new and existing sessions.
 
-## 3. Chọn JIT, JEA hay kết hợp dựa trên tác vụ
+## 3. Choosing JIT, JEA, or Both Based on Task
 
-Đơn vị thiết kế nên là **tác vụ quản trị**, không chỉ là chức danh “admin”.
+The design unit should be the **administrative task**, not just the title "admin."
 
-Một tác vụ có thể mô tả bằng bộ thông tin:
+A task can be described with this information set:
 
 ```text
-Chủ thể: danh tính vận hành đã định danh
-Mục đích: khôi phục OrderWorker khi kiểm tra vận hành yêu cầu
-Tài nguyên: APP-PRD-02
-Thao tác: xem trạng thái và khởi động lại OrderWorker
-Đường truy cập: endpoint OrderWorkerMaintenance qua luồng PAM
-Điều kiện: đang trực, có yêu cầu hợp lệ, xác thực theo chính sách
-Thời hạn: tối đa 20 phút cho một lần kích hoạt trong ví dụ
-Bằng chứng: request, quyết định cấp quyền, phiên, kết quả và thu hồi
+Subject: identified operational identity
+Purpose: recover OrderWorker when ops checks require it
+Resource: APP-PRD-02
+Action: check status and restart OrderWorker
+Access path: OrderWorkerMaintenance endpoint via PAM flow
+Conditions: on-call, valid request, policy-compliant authentication
+Duration: maximum 20 minutes per activation in this example
+Evidence: request, authorization decision, session, outcome, and revocation
 ```
 
-Từ mô tả này mới chọn cơ chế:
+From this description, select the mechanism:
 
-| Tính chất tác vụ | Hướng thiết kế có thể xem xét | Câu hỏi nghiệm thu chính |
+| Task Nature | Design Direction to Consider | Key Acceptance Question |
 |---|---|---|
-| Ít xảy ra, cần nhiều thao tác quản trị khác nhau | JIT với role hẹp nhất đáp ứng nhu cầu | Có kết thúc quyền và kiểm soát thay đổi tạo ra trong phiên không? |
-| Lặp lại, đầu vào rõ, chỉ vài thao tác | JEA hoặc giao diện tác vụ hạn chế | Có thể gọi ngoài đối tượng và ngoài hành động cho phép không? |
-| Tác vụ hẹp nhưng chỉ được làm trong cửa sổ bảo trì | JIT kết hợp JEA | Hết hạn có chặn được khả năng sử dụng endpoint thực tế không? |
-| Tác vụ tự động bởi pipeline hoặc dịch vụ | Danh tính workload, quyền tối thiểu và credential ngắn hạn khi phù hợp | Có ràng buộc đúng job, môi trường, tài nguyên và xử lý credential còn hiệu lực không? |
-| Khôi phục khi đường quản trị thông thường hỏng | Luồng break-glass được thiết kế riêng | Có kiểm soát người dùng, bằng chứng và đóng quyền sau sử dụng không? |
+| Infrequent, needs varied admin actions | JIT with narrowest role meeting need | Do permissions end and are changes made in session controlled? |
+| Repetitive, clear inputs, few actions | JEA or restricted task interface | Can actions run outside permitted targets and commands? |
+| Narrow task allowed only in maintenance windows | JIT combined with JEA | Does expiration block actual endpoint usage? |
+| Automated task by pipeline or service | Workload identity, least privilege, short-lived credentials where appropriate | Properly bound to job, environment, resources, and handles still-valid credentials? |
+| Recovery when normal admin paths fail | Dedicated break-glass flow | Controls users, evidence, and post-use closure? |
 
-Từ “hoặc” trong checklist không có nghĩa rằng chỉ cần một triển khai thí điểm ở một máy là đạt cho toàn production. Phải xác định danh sách tác vụ trong phạm vi, cơ chế áp dụng cho từng tác vụ và ngoại lệ còn tồn tại.
+"Or" in the checklist does not mean a single pilot server passes all of production. You must define the list of in-scope tasks, the mechanism applied to each, and remaining exceptions.
 
-Một tác vụ chưa có cơ chế thực thi chỉ nên được ghi là chưa đạt hoặc ngoại lệ có phê duyệt theo quy trình của tổ chức. Không gộp ngoại lệ đó vào nhóm đã có JIT/JEA để làm đẹp tỷ lệ bao phủ.
+A task lacking enforcement must be marked failed or an approved exception per organizational process. Never fold exceptions into the JIT/JEA-covered group to inflate coverage numbers.
 
-## 4. Chuỗi thực thi và các điểm phải có bằng chứng
+## 4. Execution Chain and Required Evidence Points
 
-Một luồng tham chiếu cho JIT kết hợp giới hạn tác vụ:
+A reference flow for JIT combined with task restriction:
 
 ```mermaid
 flowchart TD
-    A["Người vận hành yêu cầu đúng tác vụ"] --> B["Kiểm tra danh tính, phạm vi và điều kiện"]
-    B --> C{"Quyết định cấp quyền"}
-    C -->|Từ chối| D["Ghi lý do, không tạo quyền"]
-    C -->|Chấp thuận| E["Tạo quyền hoặc phiên có thời hạn"]
-    E --> F["Hệ thống đích thực thi giới hạn thao tác"]
-    F --> G["Ghi hành động và kết quả"]
-    G --> H["Hết hạn hoặc bị thu hồi"]
-    H --> I["Kết thúc quyền; xử lý phiên và token theo chính sách"]
-    I --> J["Kiểm chứng lại tại hệ thống đích"]
+    A["Operator requests specific task"] --> B["Verify identity, scope, and conditions"]
+    B --> C{"Authorization decision"}
+    C -->|Deny| D["Log rationale, create no grant"]
+    C -->|Allow| E["Grant time-bound permission or session"]
+    E --> F["Target system enforces action limits"]
+    F --> G["Log actions and outcomes"]
+    G --> H["Expired or revoked"]
+    H --> I["End access; handle sessions and tokens per policy"]
+    I --> J["Re-verify at target system"]
 ```
 
-Luồng này phân biệt ba lớp:
+This flow distinguishes three layers:
 
-1. **Quyết định:** có được cấp quyền cho yêu cầu này không?
-2. **Thực thi:** hệ thống đích có chỉ cho phép quyền đã quyết định không?
-3. **Bằng chứng:** có chứng minh được quyết định và hiệu lực thực tế không?
+1. **Decision:** should privilege be granted for this request?
+2. **Enforcement:** does the target system allow only the decided permissions?
+3. **Evidence:** can both the decision and actual enforcement effect be proven?
 
-Một ticket được phê duyệt chỉ là bằng chứng của lớp quyết định. Nó không chứng minh nhóm đã được cập nhật đúng, role đã giới hạn đúng hoặc endpoint đã chặn lệnh ngoài phạm vi.
+An approved ticket is only evidence for the decision layer. It does not prove groups updated properly, roles were scoped tightly, or endpoints blocked out-of-scope commands.
 
-Một bản ghi “expired” trên giao diện cũng chỉ là một phần bằng chứng. Phải kiểm tra khả năng thực hiện thao tác ở hệ thống đích sau thời điểm hết hạn.
+An "expired" record in the UI is likewise only partial evidence. Ability to execute actions on the target after expiration must be tested.
 
-### 4.1. Mô hình trạng thái tối thiểu của một lần cấp quyền
+### 4.1. Minimum State Model of a Grant
 
 ```text
 REQUESTED -> DENIED
@@ -120,115 +120,115 @@ REQUESTED -> APPROVED -> ACTIVATING -> ACTIVE
 ACTIVE -> EXPIRED
 ACTIVE -> REVOKED
 
-Nếu kích hoạt hoặc thu hồi thất bại:
-  ghi nhận trạng thái lỗi;
-  đối soát quyền thực tế;
-  xử lý phần quyền còn tồn tại;
-  chỉ đóng yêu cầu khi có bằng chứng kết thúc phù hợp.
+If activation or revocation fails:
+  record error state;
+  reconcile actual permissions;
+  remediate lingering permissions;
+  close request only with valid termination evidence.
 ```
 
-Không coi một sự kiện timeout giữa PAM và hệ thống đích là bằng chứng rằng đích chưa cấp quyền. Đích có thể đã thực hiện nhưng phản hồi bị mất. Cơ chế đối soát cần tìm theo định danh yêu cầu hoặc đối tượng quyền thay vì cấp thêm một quyền mới một cách mù quáng.
+Do not treat a timeout event between PAM and target as proof the target did not grant access. The target may have executed the change while the response was lost. Reconciliation logic should search by request ID or permission object rather than blindly issuing another grant.
 
-Gia hạn phải là quyết định có điều kiện, có thời điểm kết thúc mới và có log. Không để một tác vụ chạy định kỳ tự động kéo dài quyền mãi mà vẫn được thống kê là JIT.
+Extensions must be conditional decisions with new end times and logs. Never let a scheduled task auto-extend permissions indefinitely while still counting it as JIT.
 
-## 5. Nghiệm thu JIT: quyền phải kết thúc ở nơi thực thi
+## 5. JIT Acceptance: Permissions Must End at Enforcement Points
 
-### 5.1. Chứng minh không có quyền thường trực tương đương
+### 5.1. Prove No Equivalent Standing Permissions Exist
 
-Trước khi kích hoạt, dùng danh tính vận hành để thực hiện một thao tác kiểm tra đại diện. Thao tác cần đặc quyền phải bị từ chối.
+Before activation, use the operational identity to run a representative test action. The action requiring privilege must be denied.
 
-Song song, kiểm tra các nguồn quyền liên quan: nhóm trực tiếp, nhóm lồng nhau, role ở phạm vi rộng hơn, tài khoản quản trị thứ hai và đường truy cập ngoài PAM. Nếu người thử vẫn có quyền qua một nguồn khác thì kết quả chưa chứng minh hiệu lực của JIT.
+In parallel, check related permission sources: direct groups, nested groups, broader-scope roles, secondary admin accounts, and non-PAM access paths. If the tester still has access through another source, results do not prove JIT effectiveness.
 
-Cần chọn phép thử ít tác động, đủ phân biệt quyền. Không dùng một thao tác chỉ đọc vốn ai cũng được phép làm để kết luận quyền quản trị đã bị chặn.
+Choose low-impact tests that cleanly distinguish privilege levels. Do not use a read-only check everyone is permitted to run to conclude admin rights are blocked.
 
-### 5.2. Kiểm tra điều kiện của đúng yêu cầu
+### 5.2. Verify Conditions of the Exact Request
 
-Yêu cầu phải gắn được với danh tính cụ thể, tác vụ, tài nguyên, thời lượng và lý do sử dụng. Nếu có phê duyệt, người phê duyệt phải có thẩm quyền với phạm vi đó và cơ chế tách vai trò phù hợp.
+Requests must tie to specific identity, task, resource, duration, and justification. If approvals apply, approvers must hold authority for that scope with appropriate separation of roles.
 
-Các tình huống cần thử gồm yêu cầu thiếu dữ liệu, ngoài tài nguyên được phép, vượt thời lượng, người không đủ điều kiện, yêu cầu đã hết hiệu lực và yêu cầu được gửi lại sau khi đã đóng.
+Test scenarios include requests missing fields, targeting out-of-scope resources, exceeding duration, from ineligible users, expired requests, and replayed requests after closure.
 
-MFA là một điều kiện xác thực, không phải sự thay thế cho kiểm tra quyền. Người đã xác thực mạnh vẫn không được yêu cầu một role hoặc tài nguyên ngoài phạm vi được giao.
+MFA is an authentication condition, not a substitute for permission checks. Strongly authenticated users still cannot request roles or resources outside their assigned scope.
 
-### 5.3. Kiểm tra cấp quyền và phạm vi đang hoạt động
+### 5.3. Verify Active Grant and Scope
 
-Trong thời gian kích hoạt, người dùng phải làm được tác vụ được cấp và bị chặn ở tác vụ không được cấp. Kiểm tra cả đúng tài nguyên lẫn một tài nguyên nằm ngoài phạm vi.
+During the active window, users must succeed on granted tasks and be blocked on ungranted tasks. Test both the right resource and an out-of-scope resource.
 
-Nếu hệ thống cấp membership tạm thời, cần ghi rõ membership nào được tạo, tại đâu và có role nào kế thừa từ membership đó. Nếu cấp token hoặc credential ngắn hạn, cần ghi rõ nơi xác thực, nơi phân quyền và điều kiện kết thúc hiệu lực.
+If the system grants temporary membership, document which membership was created, where, and what roles inherit from it. If issuing short-lived tokens or credentials, document where authentication occurs, where authorization occurs, and termination conditions.
 
-Đừng dùng thời điểm bấm nút “Activate” làm mốc mặc định cho mọi phép đo. Nên lưu riêng thời điểm yêu cầu, chấp thuận, quyền thực sự dùng được và thời điểm kết thúc theo hợp đồng của hệ thống.
+Do not default to the "Activate" button click timestamp for every measurement. Separately record request, approval, actual usability, and system-contracted end times.
 
-### 5.4. Kiểm tra hết hạn, thu hồi sớm, token và phiên
+### 5.4. Verify Expiration, Early Revocation, Tokens, and Sessions
 
-Cần phân biệt ít nhất bốn đối tượng:
+Distinguish at least four objects:
 
-- Assignment hoặc membership ở hệ thống quản lý quyền.
-- Token, ticket hoặc credential đã được cấp.
-- Phiên tương tác đã xác thực.
-- Công việc hoặc tiến trình đã bắt đầu trong cửa sổ đặc quyền.
+- Assignment or membership in the permission management system.
+- Issued tokens, tickets, or credentials.
+- Authenticated interactive sessions.
+- Tasks or processes started during the privileged window.
 
-Thu hồi assignment không bảo đảm mọi đối tượng còn lại lập tức mất hiệu lực. Tài liệu Microsoft Entra PIM nêu rõ active assignment được bỏ khi deactivation, nhưng ứng dụng có thể vẫn cho truy cập do cache; hành vi phụ thuộc kiến trúc ứng dụng. Đây là lý do cần thử ở lớp sử dụng quyền thực tế. Xem [kích hoạt và hủy kích hoạt role trong PIM](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-how-to-activate-role).
+Revoking an assignment does not guarantee all remaining objects invalidate instantly. Microsoft Entra PIM documentation notes active assignments are dropped upon deactivation, yet apps may still allow access due to caching; behavior depends on app architecture. This is why testing at the actual permission usage layer is required. See [Activate and deactivate roles in PIM](https://learn.microsoft.com/en-us/entra/id-governance/privileged-identity-management/pim-how-to-activate-role).
 
-Đội triển khai cần định nghĩa trước:
+Deployment teams must predefine:
 
-| Đối tượng | Điều phải xác định |
+| Object | What Must Be Determined |
 |---|---|
-| Phiên mới sau hết hạn | Có bị từ chối ở đúng tài nguyên không? |
-| Phiên cũ | Bị đóng, bị đánh giá lại quyền hay còn tồn tại đến một giới hạn cụ thể? |
-| Token hoặc credential cũ | Có cơ chế thu hồi hoặc thời gian hiệu lực còn lại đã được đánh giá không? |
-| Tác vụ đang chạy | Có tiếp tục không; ai chịu trách nhiệm theo dõi và dừng an toàn khi cần? |
-| Thay đổi đã thực hiện | Có cần hoàn nguyên, rà soát hoặc xác nhận hoàn tất không? |
+| New sessions post-expiration | Denied on the exact target resource? |
+| Existing sessions | Terminated, re-evaluated for permissions, or persist up to a defined limit? |
+| Old tokens or credentials | Does revocation exist or has max remaining validity been assessed? |
+| Running tasks | Do they continue; who monitors and safely stops them if needed? |
+| Applied changes | Do they require rollback, review, or completion verification? |
 
-Không viết yêu cầu “mọi tiến trình phải bị kill ngay” nếu điều đó có thể làm hỏng dữ liệu hoặc chưa được thiết kế. Nhưng cũng không được giấu một phiên còn toàn quyền sau hết hạn dưới nhãn “JIT đã kết thúc”. Hành vi này phải được kiểm thử, ghi lại và phù hợp với tiêu chí đã chấp nhận.
+Do not write a requirement that "all processes must be killed immediately" if that risks corrupting data or is unimplemented. Yet never hide a still-fully-privileged session after expiration under a "JIT ended" label. Behavior must be tested, documented, and aligned with accepted criteria.
 
-Thu hồi sớm phải được thử riêng: người trực đổi ca, tài khoản bị khóa, yêu cầu bị hủy hoặc phát hiện sự cố. Một hệ thống chỉ thu hồi được khi đến lịch hết hạn chưa chứng minh đáp ứng yêu cầu ứng phó khẩn cấp.
+Early revocation must be tested separately: shift handovers, account lockouts, canceled requests, or incident detection. A system that only revokes upon scheduled expiration has not proven emergency response readiness.
 
-### 5.5. Đo thời gian kết thúc quyền
+### 5.5. Measure Permission Termination Timing
 
-Có thể dùng các mốc sau cho một lần thử:
+Use these milestones for a test run:
 
 ```text
-t_end       = thời điểm chính sách yêu cầu quyền kết thúc
-t_control   = thời điểm assignment/membership đã được gỡ
-t_new_deny  = thời điểm đích từ chối được phiên hoặc yêu cầu mới
-t_old_limit = thời điểm phiên/token cũ đạt trạng thái giới hạn đã cam kết
+t_end       = policy-required permission end time
+t_control   = time assignment/membership was removed
+t_new_deny  = time target denied a new session or request
+t_old_limit = time existing session/token reached committed restricted state
 
-Độ trễ thu hồi tại control plane = t_control - t_end
-Độ trễ chặn truy cập mới         = t_new_deny - t_end
+Control plane revocation lag = t_control - t_end
+New access block lag         = t_new_deny - t_end
 ```
 
-Đây là các chỉ số khác nhau. Nếu hệ thống đích không hỗ trợ vô hiệu hóa token ngay, hồ sơ phải ghi thời gian hiệu lực còn lại tối đa và biện pháp kiểm soát bổ sung phù hợp, thay vì báo độ trễ bằng không theo giao diện PAM.
+These are distinct metrics. If a target cannot invalidate tokens immediately, records must state maximum remaining validity and appropriate compensating controls, rather than reporting zero lag based on the PAM UI.
 
-Các mốc thời gian cần được đối chiếu trên nguồn đồng hồ đáng tin cậy. Chênh lệch múi giờ hoặc đồng hồ giữa các hệ thống có thể làm một phép thử thu hồi trông đúng dù thực tế sai.
+Timestamps must reconcile against trusted clock sources. Timezone or clock skew between systems can make a revocation test look right when it actually failed.
 
-## 6. Nghiệm thu JEA: kiểm tra quyền hiệu lực của người kết nối
+## 6. JEA Acceptance: Verify Effective Permissions of Connectors
 
-### 6.1. Tách người kết nối khỏi danh tính thực thi
+### 6.1. Separate Connecting User from Execution Identity
 
-Trong một endpoint JEA, người kết nối được ánh xạ tới role capability. Lệnh có thể chạy dưới một danh tính Run-As có quyền cao hơn. Cần quản lý riêng quyền kết nối endpoint và quyền của danh tính thực thi.
+In a JEA endpoint, connecting users map to role capabilities. Commands may execute under a higher-privileged Run-As identity. Connection permissions and execution identity permissions must be governed separately.
 
-PowerShell dùng file cấu hình phiên `.pssc` để xác định người được sử dụng endpoint, role và cấu hình chung. Việc dùng virtual account không tự động có nghĩa là quyền nền đã tối thiểu: quyền mặc định có thể rất cao, đặc biệt trên domain controller. Cần lựa chọn danh tính và nhóm quyền phù hợp thay vì sao chép cấu hình từ môi trường khác. Xem [cấu hình phiên JEA](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/session-configurations).
+PowerShell uses `.pssc` session configuration files to specify who can use the endpoint, roles, and general settings. Using a virtual account does not automatically make underlying rights minimal: defaults can be very broad, especially on domain controllers. Select appropriate identities and rights groups instead of copying configs from other environments. See [JEA session configurations](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/session-configurations).
 
-Đối với tác vụ khởi động lại dịch vụ trên một application server, câu hỏi cần trả lời là danh tính thực thi có thật sự cần toàn bộ quyền quản trị máy hay có thể được cấp quyền điều khiển đúng dịch vụ bằng cơ chế của hệ điều hành.
+For restarting a service on an application server, the key question is whether the execution identity truly needs full local server admin rights or can be granted permission to control just that service via OS mechanisms.
 
-### 6.2. Công bố chức năng cụ thể, giới hạn cả đầu vào
+### 6.2. Expose Specific Functions, Restrict Inputs Too
 
-Kiểm tra tên lệnh là chưa đủ. Một lệnh được cho phép với tham số đường dẫn, đối tượng hoặc nội dung script tùy ý có thể tạo ra phạm vi thực thi lớn hơn mục đích ban đầu.
+Checking command names is insufficient. An allowed command accepting arbitrary paths, objects, or script content can create an execution scope far exceeding original intent.
 
-Với PowerShell JEA, role capability nằm trong file `.psrc`; có thể giới hạn lệnh, tham số và tập giá trị hợp lệ. Các role mà người dùng đồng thời được ánh xạ có thể hợp nhất thành quyền rộng hơn. Vì vậy cần kiểm tra tập quyền cuối cùng của từng nhóm danh tính, bao gồm người thuộc nhiều nhóm. Xem [role capabilities của JEA](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/role-capabilities).
+In PowerShell JEA, role capabilities live in `.psrc` files; you can restrict commands, parameters, and valid value sets. Roles mapped simultaneously to a user can merge into broader rights. Therefore, verify the final effective command set for each identity group, including multi-group members. See [JEA role capabilities](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/role-capabilities).
 
-Trong thiết kế cho OrderWorker, nên trả lời được:
+In the OrderWorker design, you should be able to answer:
 
-- Người dùng có chọn được tên một dịch vụ khác không?
-- Có truyền được đường dẫn script, executable hoặc cấu hình tùy ý không?
-- Có được sửa module hoặc mã mà endpoint sẽ chạy không?
-- Có quyền sửa đường dẫn executable của chính dịch vụ được khởi động lại không?
-- Có chức năng đọc dữ liệu hoặc xuất thông tin vượt nhu cầu vận hành không?
+- Can the user specify another service name?
+- Can they pass arbitrary script, executable, or config paths?
+- Can they edit modules or code the endpoint executes?
+- Do they have permission to alter the executable path of the restarted service itself?
+- Are there data-read or export functions exceeding operational need?
 
-Điểm về quyền sửa executable rất quan trọng trong tình huống này: ngay cả một chức năng “chỉ restart đúng dịch vụ” cũng có thể tạo tác động ngoài dự kiến nếu người gọi được sửa mã sẽ chạy dưới tài khoản của dịch vụ.
+The point about modifying the executable is vital here: even a "restart only this service" function can cause unintended impact if callers can modify code executed under the service account.
 
-### 6.3. Ví dụ giao diện tác vụ hẹp
+### 6.3. Narrow Task Interface Example
 
-Dưới đây là phần mã minh họa cho module tin cậy `OrderWorkerOps`. Mã cố định tên dịch vụ và không nhận đầu vào cho tên đối tượng hay nội dung lệnh.
+Below is illustrative code for a trusted `OrderWorkerOps` module. The code hardcodes the service name and accepts no input for object names or command strings.
 
 ```powershell
 function Get-OrderWorkerStatus {
@@ -250,7 +250,7 @@ function Restart-OrderWorker {
 Export-ModuleMember -Function Get-OrderWorkerStatus, Restart-OrderWorker
 ```
 
-Role capability minh họa chỉ công bố hai function này:
+The illustrative role capability exposes only these two functions:
 
 ```powershell
 @{
@@ -265,221 +265,221 @@ Role capability minh họa chỉ công bố hai function này:
 }
 ```
 
-Các đoạn mã trên mô tả giao diện tác vụ, chưa phải một triển khai JEA hoàn chỉnh. Vẫn cần cấu hình endpoint hạn chế, ánh xạ nhóm, quyền Run-As, bảo vệ file/module, log, kiểm tra phiên bản môi trường và kiểm thử hành vi. Những lệnh nền cần thiết cho phiên JEA còn phụ thuộc loại cấu hình phiên; hai function nghiệp vụ không đồng nghĩa với tổng cộng chỉ có hai lệnh trong mọi phiên.
+These snippets illustrate a task interface, not a full JEA deployment. You still need restricted endpoint configs, group mappings, Run-As rights, file/module protection, logging, environment version checks, and behavioral testing. Underlying commands required by a JEA session also depend on session configuration type; two business functions do not mean only two total commands exist in every session.
 
-Việc tên dịch vụ cố định giúp giảm đầu vào tùy ý, nhưng không thay thế kiểm tra rủi ro của chính tác vụ. Khởi động lại dịch vụ có thể gây gián đoạn, kích hoạt dependency hoặc tạo tác động tới job đang xử lý. Đội vận hành cần có kiểm tra điều kiện và quy trình phục hồi phù hợp với ứng dụng.
+Hardcoding the service name reduces arbitrary input yet does not replace risk checks on the task itself. Restarting a service can cause outages, trigger dependencies, or impact in-flight jobs. Operations needs precondition checks and app-appropriate recovery workflows.
 
-Nếu tác vụ bắt buộc nhận tham số, cần giới hạn tập giá trị, kiểu dữ liệu, quyền đối với đối tượng và trường hợp bỏ trống. Ví dụ, chỉ giới hạn các giá trị khi tham số được truyền chưa đủ nếu bỏ tham số lại khiến lệnh tác động lên toàn bộ đối tượng.
+If a task must accept parameters, restrict value sets, data types, object permissions, and omitted-parameter behavior. Restricting values only when supplied is inadequate if omitting the parameter applies the command to all objects.
 
-### 6.4. Kiểm tra khả năng đi vòng
+### 6.4. Check Bypass Paths
 
-Một người có Local Administrator thường trực vẫn có thể dùng RDP, endpoint PowerShell không hạn chế hoặc sửa cấu hình JEA. JEA không bảo vệ khỏi người vốn đã là quản trị viên đầy đủ trên hệ thống đó. Microsoft cũng lưu ý nguy cơ của wildcard hoặc công bố lệnh có khả năng chạy chương trình tùy ý. Xem [các lưu ý bảo mật JEA](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/security-considerations).
+Someone with standing Local Administrator can still use RDP, unrestricted PowerShell endpoints, or alter JEA configs. JEA does not protect against someone who is already a full administrator on that system. Microsoft also warns of wildcards or exposing commands capable of running arbitrary programs. See [JEA security considerations](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/security-considerations).
 
-Vì vậy phép thử phải bao gồm các đường truy cập thay thế có liên quan đến kiến trúc:
+Tests must therefore cover architecture-relevant alternate access paths:
 
-| Đường cần xem xét | Kết quả mong đợi cho người chỉ được bảo trì OrderWorker |
+| Path to Inspect | Expected Result for OrderWorker Maintainer |
 |---|---|
-| Endpoint tác vụ được cấp | Chỉ thực hiện được tác vụ đã công bố |
-| Endpoint PowerShell quản trị tổng quát | Không có quyền quản trị ngoài phạm vi |
-| RDP hoặc công cụ quản trị khác | Không nhận được quyền tương đương qua tài khoản này |
-| Tài khoản thứ hai và nhóm lồng nhau | Không tạo đường quản trị thường trực bị bỏ sót |
-| File module, cấu hình endpoint, binary dịch vụ | Người vận hành không tự sửa được để mở rộng chức năng |
+| Assigned task endpoint | Can run only exposed tasks |
+| General admin PowerShell endpoint | No admin rights outside scope |
+| RDP or other admin tools | Does not attain equivalent rights via this account |
+| Secondary accounts and nested groups | No overlooked standing admin path |
+| Module files, endpoint configs, service binaries | Operator cannot modify them to expand functionality |
 
-Mục tiêu là chứng minh danh tính thuộc phạm vi nghiệm thu không có một đường khác làm vô hiệu giới hạn đã thiết kế.
+The goal is to prove the in-scope identity has no alternate path defeating designed limits.
 
-### 6.5. Thử lại sau mỗi thay đổi làm ảnh hưởng quyền
+### 6.5. Retest After Permission-Affecting Changes
 
-Một function mới, module mới hoặc thay đổi nhóm có thể làm phạm vi hiệu lực thay đổi. Cần thử với danh tính thực tế sau thay đổi, đặc biệt khi người dùng được ánh xạ nhiều role.
+New functions, new modules, or group changes can shift effective scope. Retest with real identities after changes, especially when users map to multiple roles.
 
-Có thể dùng `Get-PSSessionCapability` để hỗ trợ xem các lệnh được công bố cho một người dùng ở endpoint. Kết quả phụ thuộc membership dùng khi đánh giá; tài liệu Microsoft lưu ý trường hợp membership tạm thời trong luồng JIT. Do đó cần kiểm tra cả trạng thái trước kích hoạt, đang kích hoạt và sau hết hạn, kết hợp kết nối thực tế. Xem [kiểm toán và báo cáo JEA](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/audit-and-report).
+`Get-PSSessionCapability` can help inspect commands exposed to a user on an endpoint. Output depends on the membership evaluated; Microsoft docs note considerations for temporary memberships in JIT flows. Check pre-activation, active, and post-expiration states combined with live connections. See [Audit and report on JEA](https://learn.microsoft.com/en-us/powershell/scripting/security/remoting/jea/audit-and-report).
 
-## 7. Bộ phép thử nghiệm thu production
+## 7. Production Acceptance Test Suite
 
-Chuẩn bị tài khoản thử có quyền tương đương nhóm vận hành, một tác vụ đại diện và dữ liệu không nhạy cảm. Thử các tình huống có ảnh hưởng trong môi trường tương đương hoặc trong cửa sổ thay đổi đã được quản lý.
+Prepare a test account matching operations group rights, a representative task, and non-sensitive data. Test impactful scenarios in an equivalent environment or controlled change windows.
 
-Không dùng tài khoản quản trị nền tảng để chứng minh người dùng thường đã bị giới hạn.
+Never use a platform admin account to prove ordinary users are restricted.
 
-| Mã | Phép thử | Bằng chứng cần thu |
+| ID | Test | Evidence to Collect |
 |---|---|---|
-| T01 | Chưa kích hoạt, thử tác vụ cần đặc quyền | Kết quả từ chối ở đích và danh tính đã dùng |
-| T02 | Người không đủ điều kiện yêu cầu quyền | Quyết định từ chối, không có quyền mới sinh ra |
-| T03 | Yêu cầu ngoài tài nguyên hoặc ngoài thời lượng cho phép | Lý do từ chối và đối soát đích |
-| T04 | Kích hoạt hợp lệ, thực hiện đúng tác vụ | Request, quyền hiệu lực và kết quả tác vụ |
-| T05 | Trong cửa sổ hợp lệ, thử tác vụ hoặc đối tượng ngoài phạm vi | Kết quả chặn ở lớp thực thi |
-| T06 | Để hết hạn tự nhiên, thử yêu cầu hoặc phiên mới | Thời điểm hết hạn và thời điểm đích từ chối |
-| T07 | Duy trì phiên trước khi hết hạn rồi thử lại | Hành vi phiên cũ so với chính sách đã công bố |
-| T08 | Thu hồi sớm khi phiên đang hoạt động | Quyết định thu hồi, thời gian hiệu lực và xử lý phiên |
-| T09 | Thử quyền hiệu lực khi thuộc nhiều nhóm hoặc role | Danh sách quyền cuối cùng và phép thử ngoài phạm vi |
-| T10 | Thử đường truy cập thay thế thuộc phạm vi kiểm tra | Bằng chứng không có đường quản trị tương đương |
-| T11 | Mô phỏng lỗi kích hoạt hoặc lỗi thu hồi ở môi trường thử | Cảnh báo, đối soát, xử lý quyền còn sót |
-| T12 | Chuyển ca hoặc loại người dùng khỏi nhóm đủ điều kiện | Không tạo quyền mới; quyền/phiên cũ được xử lý theo chính sách |
-| T13 | Thay đổi cấu hình role hoặc endpoint rồi kiểm tra lại | Phiên bản cấu hình và kết quả hồi quy quyền |
-| T14 | Truy tìm từ một hành động tới yêu cầu ban đầu | Chuỗi bằng chứng đủ để xác định người, quyền và tài nguyên |
+| T01 | Unactivated, attempt privileged task | Target deny outcome and identity used |
+| T02 | Ineligible user requests access | Deny decision, no new rights created |
+| T03 | Request out-of-scope resource or duration | Deny rationale and target reconciliation |
+| T04 | Valid activation, run right task | Request, effective rights, and task result |
+| T05 | Within valid window, try out-of-scope task or object | Enforcement-layer block result |
+| T06 | Let expire naturally, try new request or session | Expiration time and target deny time |
+| T07 | Keep session open prior to expiration, retry | Old session behavior vs. published policy |
+| T08 | Early revocation while session active | Revocation decision, effective time, session handling |
+| T09 | Test effective rights across multiple groups or roles | Final permission list and out-of-scope test |
+| T10 | Test alternate access paths in audit scope | Evidence no equivalent admin path exists |
+| T11 | Simulate activation or revocation failure in test env | Alerts, reconciliation, cleanup of lingering rights |
+| T12 | Shift change or remove user from eligible group | No new grants; old rights/sessions handled per policy |
+| T13 | Modify role or endpoint config, retest | Config version and permission regression results |
+| T14 | Trace an action back to initial request | Evidence chain identifying user, grant, and resource |
 
-Với triển khai chỉ JEA, những phép thử liên quan thời hạn JIT có thể không áp dụng. Phải ghi lý do và kiểm tra điều kiện truy cập mà thiết kế thực sự cam kết. Với triển khai chỉ JIT, vẫn phải kiểm tra phạm vi role; không được mặc định toàn bộ kiểm tra thao tác đều không áp dụng.
+For JEA-only deployments, JIT-duration tests may be non-applicable. Document rationale and verify access conditions the design actually commits to. For JIT-only deployments, role scope must still be checked; never mark all operation tests non-applicable by default.
 
-Một kết quả “không áp dụng” cần phản ánh kiến trúc và phạm vi được phê duyệt, không phải do đội triển khai chưa có cách đo.
+A "not applicable" result must reflect approved architecture and scope, not the team lacking measurement methods.
 
-## 8. Tình huống mẫu: duyệt yêu cầu đúng nhưng thu hồi chưa đạt
+## 8. Sample Scenario: Request Approval Works, Revocation Fails
 
-Đội vận hành triển khai JIT kết hợp endpoint bảo trì cho `APP-PRD-02`:
+An ops team deploys JIT combined with a maintenance endpoint for `APP-PRD-02`:
 
-- Kỹ sư trực không có quyền quản trị thường trực.
-- Sau khi yêu cầu hợp lệ được chấp thuận, kỹ sư được kết nối endpoint `OrderWorkerMaintenance` trong 20 phút.
-- Endpoint chỉ công bố tác vụ xem trạng thái và khởi động lại `OrderWorker`.
-- Hết thời hạn, thiết kế yêu cầu không mở được phiên mới và phiên bảo trì hiện tại phải kết thúc trong giới hạn đã thống nhất.
+- On-call engineers have no standing admin rights.
+- Upon valid request approval, engineers connect to `OrderWorkerMaintenance` endpoint for 20 minutes.
+- Endpoint exposes only status checks and `OrderWorker` restarts.
+- Upon expiration, design requires new sessions fail and existing maintenance sessions end within agreed bounds.
 
-Kết quả thử ban đầu:
+Initial test results:
 
 ```text
-09:00:00  Yêu cầu được chấp thuận
-09:00:12  Kết nối endpoint thành công
-09:03:10  Khởi động lại OrderWorker thành công
-09:04:00  Thử chức năng ngoài phạm vi: bị từ chối
-09:20:00  Assignment kết nối hết hạn
-09:20:20  Phiên mới: bị từ chối
-09:22:00  Phiên mở từ 09:00 vẫn gọi được Restart-OrderWorker
+09:00:00  Request approved
+09:00:12  Connected to endpoint successfully
+09:03:10  Restarted OrderWorker successfully
+09:04:00  Tried out-of-scope function: denied
+09:20:00  Connection assignment expired
+09:20:20  New session: denied
+09:22:00  Session opened at 09:00 still calls Restart-OrderWorker
 ```
 
-Kết quả cho thấy giới hạn chức năng đã có hiệu lực với phép thử được chọn, và luồng truy cập mới đã bị chặn sau hết hạn. Nhưng mục yêu cầu phiên hiện tại kết thúc chưa đạt. Không được báo toàn bộ JIT đã đạt chỉ vì assignment được gỡ đúng lịch.
+Results show function restrictions held for tested cases and new access blocked post-expiration. However, ending existing sessions failed. You cannot report all of JIT passed simply because the assignment dropped on schedule.
 
-Hướng xử lý cần dựa trên nền tảng: bổ sung cơ chế giới hạn hoặc kết thúc phiên có ràng buộc thời gian, kiểm tra khả năng cưỡng chế ở phía máy chủ, rồi thử lại. Nếu thiết kế được thay đổi để cho phép phiên tồn tại lâu hơn thì phải công bố rõ giới hạn mới, đánh giá rủi ro và có quyết định chấp nhận theo quy trình của tổ chức.
+Remediation must follow platform capabilities: add time-bound session limits or termination, verify server-side enforcement, and retest. If design changes to allow longer-lived sessions, explicitly publish the new limit, assess risk, and obtain formal acceptance per organizational process.
 
-Không nên giả định việc xóa membership sẽ đóng ngay một phiên đã xác thực, cũng không nên dùng thao tác ngắt kết nối phía máy khách làm bằng chứng rằng phía máy chủ đã kết thúc phiên.
+Never assume removing membership instantly closes an authenticated session, nor use client-side disconnects as proof the server terminated the session.
 
-Sau khắc phục, bằng chứng cần bao gồm lần thử mới của T06, T07 và T08, chứ không chỉ ảnh chụp một thiết lập timeout.
+After fixing, evidence must include fresh runs of T06, T07, and T08—not just a screenshot of a timeout setting.
 
-## 9. Hồ sơ bằng chứng để đánh dấu checklist
+## 9. Evidence Package for Checklist Sign-Off
 
-Một bộ bằng chứng nên đủ để người không trực tiếp triển khai kiểm tra lại kết luận. Tối thiểu cần liên kết được:
+An evidence package should let someone outside the implementation team verify the conclusion. At minimum, correlate:
 
 ```text
 request_id
-  -> danh tính yêu cầu và danh tính chấp thuận nếu có
-  -> quyết định, phiên bản policy và phạm vi quyền
-  -> assignment/credential/session phát sinh
-  -> tài nguyên và hành động thực tế
-  -> kết quả hành động
-  -> hết hạn hoặc thu hồi
-  -> phép thử quyền thực tế sau kết thúc
+  -> requesting identity and approving identity if applicable
+  -> decision, policy version, and permission scope
+  -> resulting assignment/credential/session
+  -> target resource and actual action
+  -> action outcome
+  -> expiration or revocation
+  -> post-termination live permission test
 ```
 
-Không phải mọi sản phẩm đều cung cấp cùng một correlation ID xuyên suốt. Khi phải ghép bằng chứng giữa các hệ thống, cần lưu tiêu chí liên kết và tránh chỉ dựa vào tên hiển thị có thể trùng.
+Not every product supplies one cross-cutting correlation ID. When stitching evidence across systems, record correlation criteria and avoid relying solely on potentially colliding display names.
 
-| Thành phần hồ sơ | Nội dung nên có |
+| Package Component | Recommended Content |
 |---|---|
-| Phạm vi | Danh sách tài nguyên, tác vụ, danh tính/nhóm và trường hợp loại trừ |
-| Thiết kế quyền | Role, endpoint, điều kiện cấp, thời hạn và quyền Run-As nếu có |
-| Cấu hình thực tế | Phiên bản policy/module, phạm vi triển khai và người sở hữu |
-| Kết quả kiểm thử | Đầu vào, danh tính, thời gian, kỳ vọng và kết quả quan sát |
-| Kết thúc quyền | Quyền được gỡ, trạng thái phiên/token và số đo tại đích |
-| Vận hành | Cảnh báo, người trực xử lý lỗi cấp/thu hồi và quy trình đối soát |
-| Ngoại lệ | Rủi ro, biện pháp bù, người chịu trách nhiệm và hạn xem xét lại |
-| Quyết định | Đạt, chưa đạt hoặc ngoại lệ theo đúng quy trình áp dụng |
+| Scope | List of resources, tasks, identities/groups, and exclusions |
+| Permission design | Roles, endpoints, grant conditions, duration, Run-As rights if any |
+| Actual configuration | Policy/module versions, deployment scope, and owners |
+| Test results | Inputs, identities, timestamps, expected vs. observed outcomes |
+| Access termination | Removed rights, session/token state, and target measurements |
+| Operations | Alerts, on-call responders for grant/revocation failures, reconciliation workflow |
+| Exceptions | Risks, compensating controls, accountable owner, review deadline |
+| Decision | Pass, fail, or exception per applicable process |
 
-Không đưa password, access token, private key hoặc dữ liệu nhạy cảm không cần thiết vào hồ sơ nghiệm thu. Bằng chứng cần định danh được sự kiện và kết quả; việc thu thập secret có thể tạo thêm một nơi phải bảo vệ.
+Never include passwords, access tokens, private keys, or unnecessary sensitive data in acceptance packages. Evidence must identify events and outcomes; collecting secrets just creates another store requiring protection.
 
-Ví dụ ghi nhận kết quả cho tình huống trên:
+Sample result record for the scenario above:
 
 ```text
-Mục kiểm tra: Đã có JIT hoặc JEA
-Tác vụ: Bảo trì OrderWorker
-Phạm vi: APP-PRD-02
-Cơ chế: JIT cho quyền kết nối + endpoint JEA giới hạn tác vụ
-Kết quả giới hạn thao tác: Đạt trong bộ phép thử đã ghi
-Kết quả truy cập mới sau hết hạn: Đạt trong giới hạn đã thống nhất
-Kết quả phiên đang mở: Chưa đạt
-Quyết định tổng: Chưa đạt
-Hành động tiếp theo: Hoàn thiện cưỡng chế thời hạn phiên và thử lại
-Chủ sở hữu: Đội vận hành nền tảng
+Check item: JIT or JEA implemented
+Task: OrderWorker maintenance
+Scope: APP-PRD-02
+Mechanism: JIT connection rights + task-restricted JEA endpoint
+Operation restriction result: Passed within recorded test set
+Post-expiration new access result: Passed within agreed bounds
+Existing open session result: Failed
+Overall decision: Failed
+Next action: Complete server-side session lifetime enforcement and retest
+Owner: Platform operations team
 ```
 
-Đây là mẫu hồ sơ nghiệp vụ, không phải schema metadata của bài học hoặc cấu hình một sản phẩm PAM.
+This is a business record example, not lesson metadata schema or PAM product config.
 
-## 10. Xử lý lỗi và duy trì kiểm soát sau go-live
+## 10. Failure Handling and Sustaining Controls Post-Go-Live
 
-### 10.1. Không cấp thêm quyền khi không xác minh được điều kiện
+### 10.1. Grant No New Rights When Conditions Cannot Be Verified
 
-Nếu dịch vụ phê duyệt, policy hoặc danh tính gặp lỗi, cần có hành vi xác định cho yêu cầu mới. Một thiết kế có thể từ chối cấp mới và chuyển nhu cầu khẩn cấp sang quy trình break-glass đã được kiểm soát.
+If approval, policy, or identity services fail, new requests need deterministic behavior. One design might deny new grants and route urgent needs to a controlled break-glass workflow.
 
-Không dùng một tài khoản admin chung được chia sẻ rộng rãi làm fallback vô thời hạn. Khi sử dụng đường khẩn cấp, vẫn phải định danh người dùng, lưu lý do, theo dõi hành động và xử lý quyền hoặc credential sau sử dụng.
+Never use a broadly shared admin account as an indefinite fallback. When using emergency paths, still identify the user, log rationale, monitor actions, and remediate rights or credentials afterward.
 
-Đối với phiên đang chạy, không suy diễn rằng thành phần cấp quyền bị lỗi thì đích tự động chấm dứt đặc quyền. Cơ chế hết hạn, đóng phiên và đối soát phải được thiết kế và thử độc lập theo những phụ thuộc thực tế.
+For running sessions, do not assume a failed grant service causes targets to drop privileges automatically. Expiration, session closure, and reconciliation must be designed and tested independently against real dependencies.
 
-### 10.2. Lỗi thu hồi phải tạo công việc xử lý
+### 10.2. Revocation Failures Must Generate Action Items
 
-Một luồng vận hành nên phân biệt “đã gửi yêu cầu thu hồi” với “đã xác minh thu hồi”. Nếu bước sau thất bại, cần phát hiện, cảnh báo và có người chịu trách nhiệm theo dõi đến khi xử lý xong.
+An operational flow should distinguish "revocation requested" from "revocation verified." If the latter fails, detect, alert, and assign accountability until resolved.
 
-Các tình huống cần nhận diện gồm assignment chưa gỡ, credential chưa đổi ở đích, phiên còn tồn tại hoặc hệ thống không truy vấn được để xác minh. Trạng thái không xác minh được không được đổi thành thành công chỉ để đóng ticket.
+Cases to detect include unremoved assignments, unrotated target credentials, lingering sessions, or unreachable targets preventing verification. Unverified status must never be flipped to success just to close a ticket.
 
-### 10.3. Phát hiện drift và quyền thường trực quay trở lại
+### 10.3. Detecting Drift and Returning Standing Privilege
 
-Sau go-live, một thay đổi ngoài luồng có thể thêm lại người dùng vào nhóm admin hoặc mở rộng function của endpoint. Nghiệm thu một lần không ngăn được drift.
+Post-go-live, out-of-band changes can re-add users to admin groups or widen endpoint functions. One-time acceptance does not prevent drift.
 
-Có thể thực hiện đối soát theo chu kỳ và sau sự kiện thay đổi quan trọng:
+Reconcile periodically and after major change events:
 
-- So sánh entitlement đang hoạt động với các yêu cầu còn hiệu lực.
-- Tìm assignment đặc quyền thường trực chưa nằm trong danh sách ngoại lệ.
-- Kiểm tra cấu hình endpoint, module tin cậy và quyền sửa chúng.
-- Kiểm tra phiên kéo dài vượt giới hạn đã cam kết.
-- Thử lại một tập tình huống đại diện sau cập nhật hệ điều hành, module hoặc policy.
-- Rà soát người đủ điều kiện kích hoạt khi chuyển vai trò, nghỉ việc hoặc hết hợp đồng.
+- Compare active entitlements against valid requests.
+- Find standing privileged assignments outside the exception register.
+- Inspect endpoint configs, trusted modules, and permissions to edit them.
+- Inspect sessions exceeding committed duration limits.
+- Retest representative scenarios after OS, module, or policy updates.
+- Review eligible activators upon role transfers, offboarding, or contract ends.
 
-Tần suất đối soát và ngưỡng cảnh báo phải gắn với khả năng ảnh hưởng của quyền, thời gian hiệu lực và năng lực vận hành. Không có một con số duy nhất phù hợp mọi tài nguyên.
+Reconciliation frequency and alert thresholds must align with blast radius, lifetimes, and operational capacity. No single number fits all resources.
 
-### 10.4. Theo dõi số liệu phản ánh hiệu lực
+### 10.4. Tracking Metrics Reflecting Effectiveness
 
-Một số chỉ số có thể dùng:
+Useful metrics include:
 
 ```text
-Bao phủ kiểm soát =
-  số tác vụ trong phạm vi đã có bằng chứng JIT/JEA đạt
-  / tổng số tác vụ đặc quyền trong phạm vi
+Control coverage =
+  in-scope tasks with passing JIT/JEA evidence
+  / total privileged tasks in scope
 
-Tỷ lệ kết thúc quyền được xác minh =
-  số lần cấp quyền đã kết thúc và được xác minh tại đích
-  / tổng số lần cấp quyền cần kết thúc trong kỳ
+Verified termination rate =
+  grants terminated and verified at target
+  / total grants requiring termination in period
 
-Quyền còn sót =
-  số assignment, credential hoặc phiên còn hiệu lực
-  trái với chính sách đã cam kết
+Lingering privilege =
+  assignments, credentials, or sessions active
+  in violation of committed policy
 ```
 
-Mỗi chỉ số cần công bố mẫu số, phạm vi và cách xử lý trường hợp không đo được. Chỉ thống kê số lần bấm “Activate” hoặc số endpoint đã đăng ký không cho biết quyền có bị giới hạn và thu hồi đúng hay không.
+Every metric must publish its denominator, scope, and handling of unmeasurable cases. Counting "Activate" clicks or registered endpoints alone does not show whether permissions were properly bounded and revoked.
 
-Có thể bổ sung thời gian chờ phê duyệt, thời gian tác vụ và số lần dùng break-glass để nhận diện luồng hợp lệ quá khó sử dụng. Khi người vận hành liên tục phải đi đường khẩn cấp, cần xem lại thiết kế quyền và quy trình thay vì chỉ yêu cầu họ tuân thủ tốt hơn.
+Approval wait time, task duration, and break-glass usage counts can supplement these to spot valid workflows that are too hard to use. If operators repeatedly resort to emergency paths, revisit permission design and workflows rather than merely telling them to comply better.
 
-## 11. Những dấu hiệu chưa đủ điều kiện đánh dấu đạt
+## 11. Signs Insufficient to Mark Passed
 
-| Dấu hiệu | Thiếu bằng chứng gì? |
+| Sign | What Evidence Is Missing? |
 |---|---|
-| “Đã mua license PAM/PIM” | Chưa chứng minh cấu hình và hiệu lực ở tài nguyên production |
-| “Role đã chuyển sang eligible” | Chưa chứng minh điều kiện kích hoạt, phạm vi và kết thúc quyền |
-| “Cổng quản trị chỉ mở 20 phút” | Chưa chứng minh quyền và kết nối sau khi cửa sổ mạng đóng |
-| “Có endpoint JEA” | Chưa kiểm tra function, tham số, Run-As và quyền đi vòng |
-| “Người dùng đã bị gỡ khỏi nhóm” | Chưa kiểm tra phiên/token cũ và quyền còn lại ở đích |
-| “Có transcript nên an toàn” | Ghi lại hành động chưa chứng minh hành động ngoài phạm vi bị chặn |
-| “Happy path chạy được” | Chưa có thử từ chối, hết hạn, thu hồi sớm và lỗi thực thi |
-| “Pilot đạt trên một máy” | Chưa chứng minh bao phủ toàn phạm vi cần nghiệm thu |
-| “Endpoint không đổi từ tháng trước” | Chưa xem xét thay đổi membership, module và quyền hệ thống đích |
+| "Purchased PAM/PIM licenses" | Unproven config and effectiveness on production resources |
+| "Roles switched to eligible" | Unproven activation conditions, scope, and termination |
+| "Admin port opens only 20 minutes" | Unproven permissions and connections after network window closes |
+| "JEA endpoint exists" | Uninspected functions, parameters, Run-As, and bypass rights |
+| "User removed from group" | Unchecked old sessions/tokens and remaining target rights |
+| "Transcripts exist so it's safe" | Recording actions does not prove out-of-scope actions are blocked |
+| "Happy path works" | Missing negative, expiration, early revocation, and failure tests |
+| "Pilot passed on one server" | Unproven coverage across entire acceptance scope |
+| "Endpoint unchanged since last month" | Unchecked membership, module, and target system permission changes |
 
-Các dấu hiệu này có thể là một phần tiến độ triển khai. Chúng chưa phải kết luận về hiệu lực của toàn bộ kiểm soát.
+These signs may show implementation progress. They are not conclusions about the effectiveness of the overall control.
 
-## 12. Checklist chốt kết quả
+## 12. Sign-Off Checklist
 
-Trước khi ký nhận mục “Đã có JIT hoặc JEA”, người nghiệm thu cần xác nhận:
+Before signing off "JIT or JEA implemented," reviewers must confirm:
 
-- [ ] Đã liệt kê tác vụ, danh tính và tài nguyên production thuộc phạm vi.
-- [ ] Mỗi tác vụ có cơ chế thực thi phù hợp; ngoại lệ được ghi riêng.
-- [ ] Đã thử trạng thái không có quyền trước kích hoạt hoặc khi không đủ điều kiện.
-- [ ] Đã chứng minh người dùng làm được đúng tác vụ trên đúng đối tượng.
-- [ ] Đã thử các thao tác, đối tượng và đường truy cập ngoài phạm vi.
-- [ ] Với JIT, đã đo hết hạn và thu hồi sớm tại hệ thống đích.
-- [ ] Đã ghi rõ hành vi của token, credential, phiên cũ và tác vụ đang chạy.
-- [ ] Với JEA, đã kiểm tra quyền hiệu lực, Run-As, mã/module tin cậy và quyền sửa chúng.
-- [ ] Đã thử trường hợp thuộc nhiều nhóm hoặc nhiều role có liên quan.
-- [ ] Đã nối được hành động thực tế với người yêu cầu, quyền và quyết định cấp.
-- [ ] Đã có người xử lý lỗi thu hồi, đối soát drift và quy trình khẩn cấp.
-- [ ] Các kết quả chưa đạt còn mở không bị ghi thành đã hoàn thành.
+- [ ] In-scope production tasks, identities, and resources are listed.
+- [ ] Each task has an appropriate enforcement mechanism; exceptions are tracked separately.
+- [ ] Pre-activation or ineligible no-privilege state has been tested.
+- [ ] Verified user can run the exact authorized task on the exact target.
+- [ ] Out-of-scope actions, objects, and access paths have been tested.
+- [ ] For JIT, expiration and early revocation have been measured at target systems.
+- [ ] Behavior of tokens, credentials, old sessions, and running tasks is documented.
+- [ ] For JEA, effective rights, Run-As, trusted code/modules, and permissions to edit them are checked.
+- [ ] Multi-group or multi-role memberships have been tested.
+- [ ] Live actions trace back to requester, grant, and authorization decision.
+- [ ] Owners exist for revocation failures, drift reconciliation, and emergency workflows.
+- [ ] Open failed results are not recorded as complete.
 
-Điểm cốt lõi của mục checklist này là **bằng chứng về quyền thực tế**. Một triển khai đạt phải chứng minh quyền chỉ xuất hiện hoặc chỉ được sử dụng trong giới hạn đã thiết kế, đồng thời quan sát và xử lý được những trường hợp giới hạn đó chưa có hiệu lực.
+The core of this checklist item is **evidence of actual permissions**. A passing deployment must prove privileges appear or work only within designed limits, while detecting and addressing cases where those limits fail to hold.

@@ -1,168 +1,168 @@
-# Public key distribution
+# Public Key Distribution
 
-> **Chương:** Mật mã bất đối xứng  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — Nền tảng quản lý khóa mật mã
+> **Chapter:** Asymmetric Cryptography  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — Cryptographic Key Management Fundamentals
 
-## 1. Public key distribution là gì?
+## 1. What Is Public Key Distribution?
 
-**Public key distribution (phân phối khóa công khai)** là quá trình đưa **public key** của một chủ thể đến đúng bên cần sử dụng, đồng thời cung cấp căn cứ đáng tin cậy để bên nhận xác định **khóa đó thực sự thuộc về chủ thể được tuyên bố**. Chủ thể có thể là người dùng, máy chủ HTTPS, dịch vụ nội bộ, thiết bị IoT hoặc tổ chức ký tài liệu.
+**Public key distribution** is the process of delivering an entity's **public key** to the right relying party while providing a trustworthy basis for the recipient to verify that **the key genuinely belongs to the claimed entity**. The entity may be a user, an HTTPS server, an internal service, an IoT device, or a document-signing organization.
 
-Mật mã bất đối xứng sử dụng **cặp khóa công khai và khóa riêng (public/private key)**. Public key có thể được công bố rộng rãi, còn private key phải được bảo vệ nghiêm ngặt. Tuy nhiên, **không cần giữ bí mật public key không có nghĩa có thể tin mọi public key nhận được qua mạng**.
+Asymmetric cryptography uses **public/private key pairs**. A public key can be published widely, whereas a private key must be strictly protected. However, **not needing to keep a public key secret does not mean you can trust every public key received over the network**.
 
-Giả sử Alice muốn gửi thông tin mật cho Bob. Nếu Alice tải một public key được ghi là "của Bob" từ nguồn không đáng tin rồi mã hóa dữ liệu, kẻ tấn công có thể đã thay khóa đó bằng public key của chính mình. Alice sẽ tạo bản mã hợp lệ nhưng **mã hóa cho sai người**. Tương tự, khi kiểm tra chữ ký số, nếu ứng dụng tùy ý chấp nhận public key do người gửi thông điệp cung cấp, kẻ tấn công có thể tạo cặp khóa riêng và chữ ký của mình rồi giả mạo danh tính người khác.
+Suppose Alice wants to send confidential info to Bob. If Alice downloads a public key labeled "Bob's" from an untrusted source and encrypts data, an attacker may have replaced that key with their own public key. Alice will produce valid ciphertext, yet **encrypt for the wrong person**. Likewise, when verifying a digital signature, if an application blindly accepts a public key provided by the message sender, an attacker can generate their own key pair and signature and impersonate someone else.
 
-Vì vậy, mục tiêu thiết kế gồm hai việc **khác nhau**:
+Therefore, the design objective consists of two **distinct** tasks:
 
-1. **Phân phối giá trị khóa:** bên nhận lấy được đúng dữ liệu public key và những tham số thuật toán liên quan.
-2. **Xác thực ràng buộc danh tính–khóa (key-to-identity binding):** bên nhận có bằng chứng để tin public key đó thuộc về chủ thể cần liên lạc, phù hợp mục đích và chính sách sử dụng khóa.
+1. **Distributing the key value:** the recipient obtains the exact public-key bytes and associated algorithm parameters.
+2. **Authenticating the key-to-identity binding:** the recipient has evidence to trust that the public key belongs to the intended entity, matches its purpose, and complies with key usage policies.
 
-Một đường truyền mã hóa bằng TLS giúp bảo vệ việc tải public key **từ endpoint đã được xác thực**. Nó không tự chứng minh rằng nội dung khóa được endpoint đó công bố thực sự thuộc về một người dùng, tenant hoặc dịch vụ khác. Cần xác định ranh giới trách nhiệm của **nguồn phát hành khóa**.
+A TLS-encrypted connection protects downloading a public key **from an authenticated endpoint**. It does not prove by itself that the key content published by that endpoint genuinely belongs to another user, tenant, or service. You must define the responsibility boundary of the **key publishing source**.
 
-## 2. Phân biệt công khai, xác thực và ủy quyền
+## 2. Distinguishing Public Availability, Authentication, and Authorization
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 | --- | --- | --- |
-| **Confidentiality (bí mật)** | Có phải giấu byte public key không? | Thường **không**; public key được thiết kế để chia sẻ |
-| **Integrity (toàn vẹn)** | Khóa có bị sửa trên đường nhận không? | Kiểm tra chữ ký trên chứng thư, sử dụng HTTPS xác thực |
-| **Authenticity (xác thực nguồn gốc)** | Khóa có thực sự thuộc về đúng chủ thể không? | Kiểm tra chứng thư TLS có hostname phù hợp |
-| **Authorization (ủy quyền)** | Chủ thể sử dụng khóa có được phép thực hiện nghiệp vụ này không? | Chữ ký hợp lệ nhưng người ký vẫn không được phép duyệt khoản chi |
-| **Freshness (tính hiện hành)** | Đây có phải khóa đã bị thay, thu hồi hoặc không còn dùng cho mục đích này không? | JWKS được cập nhật sau rotation; chứng thư bị thu hồi |
-| **Availability (sẵn sàng)** | Hệ thống lấy đúng khóa khi cần, kể cả khi có sự cố không? | Cache có kiểm soát và cơ chế chuyển đổi key version |
+| **Confidentiality** | Must the public key bytes be hidden? | Usually **no**; public keys are designed to be shared |
+| **Integrity** | Was the key tampered with in transit? | Checking certificate signatures, using authenticated HTTPS |
+| **Authenticity** | Does the key actually belong to the right subject? | Verifying TLS certificate has matching hostname |
+| **Authorization** | Is the key-using subject permitted to perform this business action? | Signature is valid, yet signer is still unauthorized to approve an expense |
+| **Freshness** | Has this key been rotated, revoked, or retired from this purpose? | JWKS updated after rotation; revoked certificate |
+| **Availability** | Can the system fetch the right key when needed, even during incidents? | Controlled caching and key-version rollover mechanisms |
 
-**Một chữ ký kiểm tra thành công chỉ chứng minh tính hợp lệ đối với public key đã dùng để kiểm tra**. Để kết luận "Bob ký", hệ thống còn phải xác thực ràng buộc public key với Bob và xét quyền nghiệp vụ của Bob.
+**A signature passing verification only proves validity with respect to the public key used for checking**. To conclude "Bob signed," the system must also authenticate the public key's binding to Bob and evaluate Bob's business permissions.
 
-### Public key, fingerprint, certificate và key ID
+### Public Key, Fingerprint, Certificate, and Key ID
 
-| Thành phần | Ý nghĩa | Điều không được suy luận |
+| Component | Meaning | What Must Not Be Inferred |
 | --- | --- | --- |
-| **Public key** | Vật liệu mật mã để xác minh chữ ký, mã hóa cho bên nhận hoặc thực hiện tác vụ bất đối xứng | Không tự chứa bằng chứng danh tính đáng tin |
-| **Key fingerprint** | Giá trị băm của một biểu diễn khóa xác định (thường SHA-256 của SPKI) | Fingerprint do **cùng nguồn không tin cậy** cung cấp không làm khóa trở nên đáng tin |
-| **X.509 certificate** | Tài liệu ký số liên kết public key với định danh/thông tin thuộc tính và thời hạn | Không được tin chỉ vì file có định dạng X.509 |
-| **Trust anchor** | Điểm tin cậy được cài sẵn/cấp phát an toàn, ví dụ CA gốc hoặc khóa được pin | Không thể lấy trust anchor tùy ý từ đối tượng đang cần xác minh |
-| **Key ID / version / `kid`** | Nhãn giúp chọn khóa trong tập khóa | Nhãn do bên ngoài đưa vào **không** phải chứng cứ xác thực khóa |
+| **Public key** | Cryptographic material used to verify signatures, encrypt for a recipient, or perform asymmetric operations | Does not carry trustworthy proof of identity by itself |
+| **Key fingerprint** | Hash of a deterministic key representation (commonly SHA-256 of SPKI) | A fingerprint provided by the **same untrusted source** does not make the key trustworthy |
+| **X.509 certificate** | Digitally signed document binding a public key to identifiers/attributes and validity period | Must not be trusted merely because a file is X.509-formatted |
+| **Trust anchor** | Pre-installed/securely provisioned root of trust, e.g., root CA or pinned key | Never take a trust anchor arbitrarily from the party being verified |
+| **Key ID / version / `kid`** | Label helping select a key within a key set | An externally supplied label is **not** proof authenticating the key |
 
-Khi tạo fingerprint, phải thống nhất **đối tượng được băm và định dạng chuẩn hóa**. SHA-256 trên toàn bộ chứng thư DER sẽ khác SHA-256 trên **SubjectPublicKeyInfo (SPKI)** của public key trong cùng chứng thư. Hai kiểu pin có hành vi khác nhau khi chứng thư được phát hành lại nhưng giữ nguyên cặp khóa.
+When generating fingerprints, standardize **what is hashed and its canonical format**. SHA-256 over the full DER certificate differs from SHA-256 over the **SubjectPublicKeyInfo (SPKI)** of the public key inside that same certificate. Those two pin types behave differently when a certificate is re-issued while keeping the same key pair.
 
-## 3. Mối đe dọa chính: thay thế public key
+## 3. Primary Threat: Public Key Substitution
 
-Một kẻ tấn công đứng giữa (man-in-the-middle, MITM) có thể chặn hoặc sửa kênh phân phối khóa nếu kênh chưa được bảo vệ hoặc nguồn khóa chưa được xác thực.
+A man-in-the-middle (MITM) attacker can intercept or tamper with the key distribution channel if the channel is unprotected or the key source is unauthenticated.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Alice
-    participant M as Kẻ tấn công
+    participant M as Attacker
     participant B as Bob
-    A->>M: Yêu cầu public key của Bob
-    M-->>A: Public key của M, ghi nhãn Bob
-    A->>M: Mã hóa bí mật bằng public key của M
-    Note over M: M giải mã bằng private key của M
-    M->>B: Có thể chuyển tiếp, sửa hoặc chặn dữ liệu
+    A->>M: Request Bob's public key
+    M-->>A: M's public key, labeled Bob
+    A->>M: Encrypt secret using M's public key
+    Note over M: M decrypts using M's private key
+    M->>B: May forward, alter, or drop data
 ~~~
 
-Nếu không có bước kiểm tra ràng buộc giữa Bob và public key, phép mã hóa RSA-OAEP hoặc một cơ chế mã hóa bất đối xứng mạnh **vẫn có thể hoạt động đúng về mặt toán học nhưng bảo vệ sai người nhận**.
+Without verifying the binding between Bob and the public key, RSA-OAEP or any strong asymmetric cipher **still operates mathematically correctly yet protects data for the wrong recipient**.
 
-Trong trường hợp chữ ký số, kịch bản tương tự là kẻ tấn công phát tán một public key của mình và tự xưng thuộc tổ chức hợp lệ. Người kiểm tra nhận thấy chữ ký "valid" dưới khóa giả, rồi nhầm đó là chữ ký của tổ chức. **Vấn đề nằm ở việc phân phối và tin cậy public key**, không nhất thiết ở thuật toán RSA-PSS, ECDSA hay Ed25519.
+For digital signatures, the analogous scenario is an attacker distributing their own public key claiming it belongs to a legitimate organization. Verifiers observe the signature is "valid" under the forged key and mistake it for the organization's signature. **The flaw is in distributing and trusting the public key**, not necessarily in RSA-PSS, ECDSA, or Ed25519.
 
-Các rủi ro liên quan gồm:
+Related risks include:
 
-- **Key substitution:** thay public key thật bằng khóa giả.
-- **Stale key:** ứng dụng dùng một khóa đã ngừng tin cậy, bị thu hồi hoặc quá hạn chính sách.
-- **Key confusion:** dùng nhầm khóa của môi trường, tenant, mục đích hoặc thuật toán khác.
-- **Unauthorized enrollment:** kẻ tấn công đăng ký khóa mới vào tài khoản/danh tính người khác.
-- **Trust-store compromise:** chèn một CA hoặc public key giả vào danh sách nguồn tin cậy.
-- **Rollback:** buộc ứng dụng quay lại danh sách khóa hoặc chính sách tin cậy cũ.
+- **Key substitution:** replacing the real public key with a fake key.
+- **Stale key:** application continues using a key that is no longer trusted, revoked, or past policy expiration.
+- **Key confusion:** mistakenly using a key from another environment, tenant, purpose, or algorithm.
+- **Unauthorized enrollment:** attacker registers a new key under someone else's account/identity.
+- **Trust-store compromise:** injecting a rogue CA or public key into the trusted source list.
+- **Rollback:** forcing an application back onto an older key list or trust policy.
 
-Mỗi cơ chế phân phối cần xác định cách chống những rủi ro đó và cách xử lý khi một bằng chứng tin cậy không còn hợp lệ.
+Every distribution mechanism must address how to counter these risks and how to handle trust evidence when it is no longer valid.
 
-## 4. Các mô hình phân phối public key phổ biến
+## 4. Common Public Key Distribution Models
 
-| Mô hình | Cách xác thực nguồn gốc | Phù hợp khi | Điểm cần chú ý |
+| Model | How Origin Is Authenticated | Suitable When | Points to Watch |
 | --- | --- | --- | --- |
-| **PKI / chứng thư X.509** | CA ký chứng thư; bên nhận kiểm tra đường dẫn tin cậy và danh tính | HTTPS, mTLS, danh tính máy chủ/dịch vụ | Trust anchor, SAN, thời hạn, key usage, thu hồi |
-| **Fingerprint xác nhận ngoài băng** | So sánh fingerprint qua kênh độc lập đáng tin cậy | Trao đổi khóa trực tiếp, hệ thống nhỏ, onboarding thiết bị | Kênh xác nhận phải thực sự độc lập và tin cậy |
-| **Key pinning** | Ứng dụng lưu public key/SPKI được phép trước đó | Một số ứng dụng/thiết bị kiểm soát môi trường triển khai | Rotation và khôi phục nếu pin mất hiệu lực |
-| **TOFU (Trust On First Use)** | Ghi nhận khóa lần đầu, cảnh báo nếu khóa thay đổi | Host key SSH trong một số quy trình | Lần kết nối đầu tiên vẫn có rủi ro MITM |
-| **JWKS / key directory** | Lấy tập public key từ endpoint đã xác thực và được cấu hình tin cậy | Xác minh JWT/OIDC, dịch vụ ký nội bộ | Không tin URL/`kid` do token tự chỉ định; xử lý cache/rotation |
-| **Signed key directory / key transparency** | Danh sách khóa và thay đổi được ký hoặc ghi vào nhật ký có thể kiểm tra | Nền tảng nhắn tin, hệ sinh thái nhiều danh tính | Chính sách phát hiện thay khóa, giám sát và truy vết |
-| **DNSSEC/DANE (khi triển khai đúng)** | DNSSEC tạo chuỗi xác thực cho dữ liệu DNS/TLSA | Môi trường có hạ tầng và client hỗ trợ | Không coi DNS không có DNSSEC là nguồn khóa đã xác thực |
+| **PKI / X.509 certificates** | CA signs certificate; recipient verifies trust path and identity | HTTPS, mTLS, server/service identities | Trust anchors, SAN, validity, key usage, revocation |
+| **Out-of-band fingerprint verification** | Compare fingerprint via an independent trusted channel | Direct key exchange, small systems, device onboarding | Verification channel must be genuinely independent and trustworthy |
+| **Key pinning** | Application pre-stores allowed public keys/SPKI hashes | Controlled deployment environments for apps/devices | Rotation and recovery if pins become invalid |
+| **TOFU (Trust On First Use)** | Record key on first encounter; alert if key changes | SSH host keys in certain workflows | First connection still faces MITM risk |
+| **JWKS / key directory** | Fetch public key set from authenticated, trustedly configured endpoint | JWT/OIDC verification, internal signing services | Never trust token-supplied URL/`kid`; handle cache/rotation |
+| **Signed key directory / key transparency** | Key lists and changes are signed or logged in auditable logs | Messaging platforms, multi-identity ecosystems | Policies to detect key changes, monitoring, and traceability |
+| **DNSSEC/DANE (when deployed properly)** | DNSSEC builds an authentication chain for DNS/TLSA records | Environments with supporting infrastructure and clients | Never treat plain DNS without DNSSEC as an authenticated key source |
 
-**Không có một cách phân phối phù hợp cho mọi hệ thống.** Chọn mô hình theo số lượng chủ thể, mức độ tự động hóa, yêu cầu thu hồi, năng lực client và ranh giới tin cậy.
+**No single distribution method fits every system.** Choose based on number of entities, automation level, revocation requirements, client capabilities, and trust boundaries.
 
-## 5. PKI và chứng thư X.509: mô hình phổ biến cho máy chủ
+## 5. PKI and X.509 Certificates: The Common Model for Servers
 
-Với PKI (Public Key Infrastructure), **Certificate Authority (CA)** phát hành chứng thư X.509 để xác nhận mối liên kết giữa public key và danh tính/thuộc tính. Client có sẵn tập **trust anchor** (ví dụ CA gốc được hệ điều hành/JDK tin cậy), nhờ đó có thể xác minh một chuỗi chứng thư từ máy chủ đến CA đáng tin.
+In PKI (Public Key Infrastructure), a **Certificate Authority (CA)** issues X.509 certificates attesting to the binding between a public key and an identity/attributes. Clients have a pre-configured set of **trust anchors** (e.g., root CAs trusted by the OS/JDK), enabling them to verify a certificate chain from the server back to a trusted CA.
 
 ~~~mermaid
 flowchart TD
-    Root[CA gốc trong trust store] -->|Xác minh chữ ký chứng thư| Intermediate[CA trung gian]
-    Intermediate -->|Xác minh chữ ký chứng thư| Leaf[Chứng thư của dịch vụ]
-    Leaf --> Pub[Public key của dịch vụ]
-    Leaf --> SAN[Định danh DNS trong Subject Alternative Name]
-    Policy[Thời hạn, key usage, EKU, thuật toán, thu hồi] --> Decision{Có tin cậy không?}
+    Root[Root CA in trust store] -->|Verifies cert signature| Intermediate[Intermediate CA]
+    Intermediate -->|Verifies cert signature| Leaf[Service certificate]
+    Leaf --> Pub[Service public key]
+    Leaf --> SAN[DNS identifier in Subject Alternative Name]
+    Policy[Validity, key usage, EKU, algorithm, revocation] --> Decision{Trusted?}
     Pub --> Decision
     SAN --> Decision
     Root --> Decision
-    Decision -->|Đạt| Accept[Chấp nhận public key cho mục đích phù hợp]
-    Decision -->|Không đạt| Reject[Từ chối kết nối / xác minh]
+    Decision -->|Pass| Accept[Accept public key for matching purpose]
+    Decision -->|Fail| Reject[Reject connection / verification]
 ~~~
 
-### 5.1. Những kiểm tra quan trọng
+### 5.1. Critical Checks
 
-Client HTTPS/mTLS phù hợp cần xử lý theo chính sách:
+Compliant HTTPS/mTLS clients must enforce per policy:
 
-1. **Đường dẫn chứng thư (certificate path):** chữ ký các chứng thư trong chuỗi hợp lệ, dẫn tới một trust anchor được phê duyệt.
-2. **Danh tính đúng:** hostname truy cập khớp với DNS name thích hợp trong **Subject Alternative Name (SAN)**; không chỉ kiểm tra public key hay tên hiển thị trong chứng thư.
-3. **Thời hạn và thuật toán:** chứng thư có hiệu lực, thuật toán/chính sách khóa đáp ứng yêu cầu.
-4. **Mục đích sử dụng:** key usage và Extended Key Usage (EKU) phù hợp, chẳng hạn xác thực máy chủ hoặc client.
-5. **Trạng thái thu hồi khi áp dụng:** CRL, OCSP, OCSP stapling hoặc cơ chế của hệ sinh thái được sử dụng theo cấu hình/chính sách.
-6. **Chính sách ứng dụng:** danh tính đã xác thực có được phép truy cập đúng dịch vụ/tài nguyên không?
+1. **Certificate path:** signatures across the chain are valid and lead to an approved trust anchor.
+2. **Exact identity:** target hostname matches the appropriate DNS name in **Subject Alternative Name (SAN)**; never check only public key or display names.
+3. **Validity and algorithms:** certificate is within validity period; algorithms/key policies meet requirements.
+4. **Key usage:** key usage and Extended Key Usage (EKU) match, e.g., server or client authentication.
+5. **Revocation status when applicable:** CRL, OCSP, OCSP stapling, or ecosystem mechanism applied per configuration/policy.
+6. **Application policy:** is the authenticated identity authorized to access that exact service/resource?
 
-**Chữ ký trên chứng thư chỉ có ý nghĩa nếu đường dẫn tin cậy được kiểm tra đúng.** Có thể tạo chứng thư tự ký bằng bất kỳ cặp khóa nào; việc chứng thư "tự xác minh chữ ký của nó" không biến chủ thể thành đáng tin.
+**A certificate signature is only meaningful if the trust path is properly validated.** Anyone can create a self-signed certificate with any key pair; a certificate "verifying its own signature" does not make the subject trustworthy.
 
-### 5.2. Vai trò của Certificate Transparency (CT)
+### 5.2. Role of Certificate Transparency (CT)
 
-**Certificate Transparency** là cơ chế ghi nhận và giám sát chứng thư trong các nhật ký có thể kiểm tra, hữu ích để phát hiện chứng thư TLS công khai được cấp sai hoặc bất thường. CT **bổ sung khả năng quan sát**, không thay thế việc client kiểm tra trust chain, hostname, thời hạn và chính sách tin cậy. Mức độ bắt buộc CT phụ thuộc hệ sinh thái client/chứng thư.
+**Certificate Transparency** logs and monitors certificates in publicly auditable logs, useful for detecting misissued or anomalous public TLS certificates. CT **adds observability** and does not replace client verification of trust chains, hostnames, validity, and trust policies. Whether CT is mandatory depends on the client/certificate ecosystem.
 
-### 5.3. Cần tách khóa xác thực khỏi khóa phiên
+### 5.3. Separate Authentication Keys from Session Keys
 
-Trong TLS 1.3, public key trong chứng thư máy chủ thường được dùng để **xác thực chữ ký của máy chủ trong handshake**. Các **traffic key đối xứng** bảo vệ dữ liệu kết nối được dẫn xuất từ key schedule, thường có đóng góp của (EC)DHE tạm thời. Không được kết luận rằng "HTTPS dùng RSA public key để mã hóa tất cả nội dung HTTP".
+In TLS 1.3, the public key in a server certificate is typically used to **verify the server's handshake signature**. **Symmetric traffic keys** protecting connection data derive from the key schedule, normally with contributions from ephemeral (EC)DHE. Never conclude that "HTTPS uses the RSA public key to encrypt all HTTP traffic."
 
-**Phân phối public key** xác định máy chủ nào đang được tin cậy; **thiết lập khóa phiên** tạo khóa bảo vệ lưu lượng; **ủy quyền ứng dụng** quyết định người dùng hoặc service có được truy cập dữ liệu không. Ba lớp phải cùng đúng.
+**Public key distribution** establishes which server is trusted; **session key establishment** creates traffic-protection keys; **application authorization** decides whether a user or service may access data. All three layers must succeed together.
 
-## 6. Phân phối qua fingerprint, pinning và TOFU
+## 6. Distribution via Fingerprint, Pinning, and TOFU
 
-### 6.1. Fingerprint qua kênh ngoài băng
+### 6.1. Out-of-Band Fingerprints
 
-Trong mạng nhỏ hoặc onboarding thiết bị, hai bên có thể trao đổi public key qua mạng thông thường rồi **so sánh fingerprint SHA-256 qua một kênh đáng tin độc lập**: ví dụ quy trình cấu hình tại chỗ, mã QR đã được xác thực nguồn gốc hoặc một kênh quản trị được bảo vệ.
+In small networks or device onboarding, two parties can exchange public keys over a normal network and then **compare SHA-256 fingerprints over an independent trusted channel**: e.g., on-site provisioning, origin-authenticated QR codes, or a protected administrative channel.
 
 ~~~text
-Bên A nhận public key K từ kênh phân phối.
-Tính f = SHA-256(SPKI(K)).
-So sánh f với fingerprint đã nhận qua kênh tin cậy độc lập.
-Chỉ chấp nhận K khi hai giá trị khớp và đúng danh tính/mục đích.
+Party A receives public key K from distribution channel.
+Compute f = SHA-256(SPKI(K)).
+Compare f with fingerprint received via independent trusted channel.
+Accept K only when both values match and identity/purpose are valid.
 ~~~
 
-Nếu website không đáng tin vừa đăng public key vừa đăng fingerprint kèm theo, so sánh hai giá trị trên website đó **không chứng minh được điều gì về nguồn gốc**: kẻ tấn công có thể sửa cả hai.
+If an untrusted website publishes both a public key and a fingerprint side by side, comparing the two values on that same site **proves nothing about origin**: an attacker can modify both.
 
-### 6.2. Key pinning
+### 6.2. Key Pinning
 
-**Pinning** nghĩa là phần mềm có một hoặc nhiều giá trị public key/SPKI được phê duyệt trước, và từ chối kết nối hoặc khóa không khớp. Pinning có thể hợp lý trong hệ thống mà tổ chức kiểm soát việc phân phối cấu hình và có kế hoạch chuyển đổi.
+**Pinning** means software pre-configures one or more approved public key/SPKI values and rejects connections or mismatched keys. Pinning can make sense where an organization controls configuration rollout and maintains transition plans.
 
-Rủi ro vận hành lớn nhất là **rotation**: nếu server thay khóa nhưng client chưa nhận pin mới theo kênh tin cậy, kết nối có thể bị chặn hàng loạt. Cần quy trình cập nhật pin, khoảng chồng lấn, recovery và kiểm thử. Pinning tự triển khai cho ứng dụng đại trà dễ tạo sự cố nếu không có khả năng cập nhật tin cậy; với HTTPS thông thường, **kiểm tra PKI/hostname chuẩn của nền tảng thường là điểm khởi đầu phù hợp**.
+The biggest operational risk is **rotation**: if a server changes keys before clients receive the new pin via a trusted channel, connections can fail en masse. Plan pin-update workflows, overlap windows, recovery, and testing. Homebrew pinning for mass-market apps easily causes outages without reliable update mechanisms; for standard HTTPS, **the platform's standard PKI/hostname validation is usually the right starting point**.
 
-### 6.3. TOFU trong SSH
+### 6.3. TOFU in SSH
 
-Khi SSH client kết nối tới máy chủ lần đầu, nó có thể ghi nhớ **host public key** vào `known_hosts`. Lần sau, nếu host key đổi, client cảnh báo. Đây là **Trust On First Use**:
+When an SSH client connects to a server for the first time, it can record the **host public key** in `known_hosts`. Later, if the host key changes, the client warns. This is **Trust On First Use**:
 
-- Giúp phát hiện **thay khóa bất thường sau lần tin cậy đầu**.
-- Không bảo vệ hoàn toàn khỏi MITM **ngay lần kết nối đầu tiên**.
-- Cần xác nhận fingerprint ngoài băng hoặc triển khai **SSH host certificates** với CA được tin cậy khi yêu cầu an toàn cao.
+- Helps detect **unexpected key changes after initial trust**.
+- Does not fully protect against MITM **on the very first connection**.
+- Requires out-of-band fingerprint verification or **SSH host certificates** with a trusted CA when higher security is required.
 
-Không xóa cảnh báo host key mismatch một cách tự động chỉ để kết nối tiếp tục. Có thể là rotation hợp lệ, nhưng cũng có thể là máy chủ giả mạo.
+Never automatically suppress host-key mismatch warnings just to let connections proceed. It might be legitimate rotation, or it might be a rogue server.
 
-## 7. JWKS, JWT và public key của dịch vụ ký
+## 7. JWKS, JWT, and Signing Service Public Keys
 
-Các hệ thống OAuth 2.0/OIDC hoặc dịch vụ ký JWT thường công bố tập public key dưới dạng **JSON Web Key Set (JWKS)** để bên nhận xác minh chữ ký token. Một public JWK có thể chứa các trường như `kty`, `kid`, `use`, `alg` và các tham số khóa; ví dụ các tham số public RSA là `n` và `e`.
+OAuth 2.0/OIDC systems or JWT-signing services commonly publish public keys as a **JSON Web Key Set (JWKS)** so recipients can verify token signatures. A public JWK may hold fields like `kty`, `kid`, `use`, `alg`, and key parameters; e.g., public RSA parameters are `n` and `e`.
 
 ~~~json
 {
@@ -179,68 +179,68 @@ Các hệ thống OAuth 2.0/OIDC hoặc dịch vụ ký JWT thường công bố
 }
 ~~~
 
-Đây là **minh họa định dạng**, không phải public key có thể sử dụng. Các thuật toán JWT có cách xác minh riêng (ví dụ RS256 dùng RSASSA-PKCS1-v1_5 với SHA-256; PS256 dùng RSA-PSS với SHA-256), nên không được tự thay thế tùy ý.
+This is a **format illustration**, not a usable public key. JWT algorithms have distinct verification semantics (e.g., RS256 uses RSASSA-PKCS1-v1_5 with SHA-256; PS256 uses RSA-PSS with SHA-256) and must not be swapped arbitrarily.
 
-### Trình tự xác minh đáng tin cậy
+### Trustworthy Verification Sequence
 
-1. **Cấu hình trước issuer và địa chỉ JWKS được phép:** lấy metadata qua kênh HTTPS đã xác thực, từ issuer được phê duyệt.
-2. **Lấy và cache JWKS:** tôn trọng chính sách cache, giới hạn kích thước/độ trễ, làm mới khi rotation theo quy trình.
-3. **Đọc `kid` như bộ chọn:** chỉ tra trong **tập khóa của issuer đã tin cậy**, không dùng `kid` hoặc `jku` từ token làm URL bất kỳ để tải khóa.
-4. **Cố định thuật toán được phép:** kiểm tra loại khóa, `alg`, mục đích `use`/`key_ops` phù hợp; chống **algorithm confusion**, không chấp nhận `alg=none` khi yêu cầu chữ ký.
-5. **Xác minh chữ ký và claims:** kiểm tra `iss`, `aud`, `exp`, `nbf` và các claim ứng dụng liên quan theo chính sách; xác minh chữ ký hợp lệ không tự cấp mọi quyền.
+1. **Pre-configure allowed issuer and JWKS URL:** fetch metadata over authenticated HTTPS from an approved issuer.
+2. **Fetch and cache JWKS:** respect caching policy, size/latency bounds, and refresh during rotation per workflow.
+3. **Treat `kid` as a selector:** look up only within **the trusted issuer's key set**; never use `kid` or `jku` from a token as an arbitrary URL to fetch keys.
+4. **Lock down allowed algorithms:** check key type, `alg`, matching `use`/`key_ops` purpose; defend against **algorithm confusion**, never accepting `alg=none` when signatures are required.
+5. **Verify signature and claims:** validate `iss`, `aud`, `exp`, `nbf`, and relevant application claims per policy; valid signature verification alone does not grant arbitrary access.
 
-**Không chấp nhận public key do token không tin cậy tự nhúng vào** để kiểm tra chính chữ ký của token. Nếu một token có thể tùy ý chỉ đến nguồn khóa của kẻ tấn công, hệ thống đã đánh mất ranh giới tin cậy của issuer.
+**Never accept a public key embedded directly by an untrusted token** to verify that token's own signature. If a token can point to an attacker's key source, the system loses its issuer trust boundary.
 
-### Rotation JWKS
+### JWKS Rotation
 
-Thông thường issuer có thể công bố **khóa mới trước khi bắt đầu ký bằng khóa đó**, để verifier tải và cache; tiếp theo issuer chuyển sang ký bằng khóa mới, rồi giữ public key cũ đủ lâu cho token hợp lệ còn tồn tại. Khi khóa bị lộ, chính sách thu hồi có thể đòi hỏi rút ngắn cửa sổ chấp nhận và vô hiệu hóa token liên quan.
+Typically, an issuer publishes **the new key before signing with it**, allowing verifiers to fetch and cache it; next, the issuer switches to signing with the new key while retaining the old public key long enough for valid existing tokens. When a key is compromised, revocation policy may require shortening acceptance windows and invalidating affected tokens.
 
-Không được bỏ qua lỗi xác thực JWT chỉ vì `kid` chưa có trong cache; hệ thống nên refresh từ **nguồn JWKS được tin cậy** theo chính sách, rồi từ chối nếu vẫn không tìm thấy khóa hợp lệ. Cache và JWKS endpoint phải tránh tạo tình trạng truy vấn không giới hạn khi attacker gửi nhiều `kid` giả.
+Never bypass JWT validation errors just because a `kid` is missing from cache; the system should refresh from the **trusted JWKS source** per policy and reject if no valid key is found. Caching and JWKS endpoints must also prevent unbounded outbound queries when attackers send many bogus `kid` values.
 
-## 8. Quy trình phân phối khóa công khai giữa các dịch vụ
+## 8. Public Key Distribution Flow Between Services
 
-Ví dụ, dịch vụ **Billing** ký hóa đơn bằng private key và dịch vụ **Archive** cần public key để xác minh. Trong cùng doanh nghiệp, có thể thiết kế một **key registry** hoặc PKI nội bộ.
+For instance, **Billing** service signs invoices with its private key and **Archive** service needs the public key to verify. Within an enterprise, an internal **key registry** or internal PKI can be designed.
 
 ~~~mermaid
 sequenceDiagram
-    participant Admin as Nhóm quản lý khóa
+    participant Admin as Key management team
     participant KMS as KMS/HSM
-    participant Registry as Key registry đã xác thực
+    participant Registry as Authenticated key registry
     participant Billing as Billing
     participant Archive as Archive
-    Admin->>KMS: Sinh/cấp phát cặp khóa ký
-    KMS-->>Admin: Key ID + public key/chứng thư
-    Admin->>Registry: Công bố binding service + key + version
-    Billing->>KMS: Sign(document) theo quyền
+    Admin->>KMS: Generate/provision signing key pair
+    KMS-->>Admin: Key ID + public key/certificate
+    Admin->>Registry: Publish service + key + version binding
+    Billing->>KMS: Authorized Sign(document)
     KMS-->>Billing: Signature + key ID
     Billing->>Archive: Document + signature + key ID
-    Archive->>Registry: Lấy public key theo issuer/key ID qua kênh tin cậy
-    Registry-->>Archive: Public key và metadata
-    Archive->>Archive: Xác minh binding, thuật toán, chính sách, chữ ký
+    Archive->>Registry: Fetch public key by issuer/key ID via trusted channel
+    Registry-->>Archive: Public key and metadata
+    Archive->>Archive: Verify binding, algorithm, policy, signature
 ~~~
 
-**Key ID không đủ để tin khóa.** Registry phải xác thực người/cơ chế đăng ký khóa, phân quyền publish/revoke và chứng minh nguồn gốc bản ghi. Archive phải chỉ lấy khóa từ registry đã được phê duyệt và bảo đảm danh tính dịch vụ ký được đối chiếu với dữ liệu cần xác minh.
+**Key ID alone is insufficient to trust a key.** The registry must authenticate who/what registers keys, control publish/revoke permissions, and prove record origin. Archive must fetch keys only from approved registries and ensure the signing service identity matches the data being verified.
 
-### Những metadata nên quản lý
+### Metadata to Manage
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `owner` / `subject` | Danh tính người, máy chủ, workload hoặc tenant sở hữu khóa |
-| `keyId` / `version` | Định danh và phiên bản; không phải nguồn tin cậy tự thân |
-| `algorithm` / `parameters` | RSA-PSS, ECDSA, Ed25519, RSA-OAEP… và tham số bắt buộc |
+| `owner` / `subject` | Identity of person, server, workload, or tenant owning the key |
+| `keyId` / `version` | Identifier and version; not a trust source on its own |
+| `algorithm` / `parameters` | RSA-PSS, ECDSA, Ed25519, RSA-OAEP… and mandatory parameters |
 | `purpose` | `SIGN`, `VERIFY`, `ENCRYPT`, `KEY_AGREEMENT`... |
-| `publicKey` / `certificateChain` | Vật liệu công khai theo định dạng thống nhất |
-| `fingerprint` | Giá trị đối chiếu theo hàm băm và định dạng đã quy định |
-| `issuedAt`, `notBefore`, `notAfter` | Mốc phát hành và giới hạn sử dụng theo chính sách |
-| `status` / `revocationReason` | Active, retired, revoked hoặc trạng thái tương đương |
-| `issuer` / `trustPolicy` | Nguồn phát hành và cơ chế xác thực binding |
-| `auditMetadata` | Danh tính công bố, phê duyệt, lịch thay đổi và request ID |
+| `publicKey` / `certificateChain` | Public material in a standardized format |
+| `fingerprint` | Comparison value per specified hash and format |
+| `issuedAt`, `notBefore`, `notAfter` | Issuance timestamp and policy usage bounds |
+| `status` / `revocationReason` | Active, retired, revoked, or equivalent status |
+| `issuer` / `trustPolicy` | Publishing source and binding authentication mechanism |
+| `auditMetadata` | Publisher identity, approvals, change log, and request ID |
 
-Một registry an toàn cần kiểm soát cập nhật chống sửa trái phép, chặn đăng ký khóa cho chủ thể không sở hữu và lưu lịch sử phục vụ kiểm toán. Không nhất thiết phải giữ private key trong registry: **private key nên nằm ở KMS/HSM/keystore được bảo vệ**, còn registry phân phối public key và metadata.
+A secure registry needs tamper-resistant update controls, must block registering keys for unowned subjects, and retain audit history. The registry never needs to hold private keys: **private keys stay in protected KMS/HSM/keystores**, while the registry distributes public keys and metadata.
 
-## 9. Ví dụ Java 17: kiểm tra public key máy chủ và SPKI fingerprint
+## 9. Java 17 Example: Checking Server Public Key and SPKI Fingerprint
 
-Ví dụ sau dùng **`HttpClient` của Java 17** kết nối HTTPS với cấu hình xác thực TLS mặc định của JDK. Sau khi handshake thành công, nó đọc **public key trong leaf certificate**, tính SHA-256 trên biểu diễn SPKI và so sánh với fingerprint được cấp **từ một kênh onboarding độc lập đáng tin**.
+This example uses **Java 17's `HttpClient`** to connect over HTTPS with the JDK's default TLS validation config. Once the handshake succeeds, it reads the **public key in the leaf certificate**, computes SHA-256 over the SPKI representation, and compares it with a fingerprint provisioned **from an independent trusted onboarding channel**.
 
 ~~~java
 import java.net.URI;
@@ -260,8 +260,8 @@ public class PublicKeyDistributionDemo {
                 "Provide a pre-approved SHA-256 SPKI fingerprint in hex");
         }
 
-        // Fingerprint phải đến từ kênh đáng tin, không sao chép
-        // trực tiếp từ trang vừa được kiểm tra.
+        // Fingerprint must come from a trusted channel, never copied
+        // directly from the page being checked.
         byte[] expectedSpkiHash = HexFormat.of().parseHex(
                 args[0].replace(":", ""));
         if (expectedSpkiHash.length != 32) {
@@ -276,8 +276,8 @@ public class PublicKeyDistributionDemo {
                 .GET()
                 .build();
 
-        // TLS mặc định của JDK xác minh trust chain/hostname
-        // theo chính sách và trust store của runtime.
+        // JDK default TLS validates trust chain/hostname
+        // per runtime policy and trust store.
         HttpResponse<Void> response = client.send(
                 request, HttpResponse.BodyHandlers.discarding());
         SSLSession tls = response.sslSession()
@@ -298,128 +298,128 @@ public class PublicKeyDistributionDemo {
 }
 ~~~
 
-Code này minh họa **phân phối public key dùng xác thực TLS và pin được phê duyệt**; nó không phải một bộ kiểm tra PKI tùy chỉnh. Trong ví dụ, `example.com` là endpoint minh họa, còn fingerprint phải được cung cấp thật qua quy trình đáng tin cậy. Nếu máy chủ cấp lại chứng thư với cặp khóa mới, pin phải được cập nhật theo quy trình rotation; việc mismatch phải được điều tra.
+This code illustrates **public-key distribution using TLS validation plus an approved pin**; it is not a custom PKI checker. In the example, `example.com` is an illustrative endpoint, while the real fingerprint must be supplied via a trusted workflow. If the server re-issues its certificate with a new key pair, the pin must update per the rotation process; mismatches must be investigated.
 
-**Lưu ý quan trọng:**
+**Important notes:**
 
-1. **Không tắt hostname verification hoặc trust validation** của JDK để làm ví dụ "chạy được". Không cài `TrustManager` chấp nhận mọi chứng thư.
-2. **SPKI pin khác certificate pin:** SPKI pin giữ nguyên nếu chứng thư mới chứa cùng public key; certificate fingerprint đổi khi chứng thư được cấp lại.
-3. **Pin cần cơ chế thay thế an toàn.** Một pin cứng duy nhất có thể gây gián đoạn khi rotation; ứng dụng thường nên bắt đầu bằng PKI chuẩn và chỉ thêm pinning khi có yêu cầu cụ thể.
-4. **TLS server public key không mặc nhiên là application signing key.** Nếu cần xác minh chữ ký hóa đơn hoặc JWT, phải tải khóa chuyên dùng qua registry/JWKS đã được xác thực và kiểm tra binding của issuer, không tự lấy public key của leaf TLS certificate để xác minh chữ ký nghiệp vụ.
-5. **Không coi một HTTP response thành công là đủ quyền nghiệp vụ.** Public key đã xác thực chỉ phục vụ những mục đích được phép trong policy.
-6. **Không xác thực khóa bằng fingerprint do chính kẻ gửi khóa cung cấp.** Fingerprint có ý nghĩa khi điểm tin cậy đã tồn tại độc lập.
+1. **Never disable hostname verification or trust validation** in the JDK just to make an example "run." Never install a `TrustManager` that accepts all certificates.
+2. **SPKI pins differ from certificate pins:** an SPKI pin stays identical if a new certificate keeps the same public key; a certificate fingerprint changes whenever the certificate is re-issued.
+3. **Pins need safe fallback/update mechanisms.** A single hardcoded pin can cause outages upon rotation; apps should normally start with standard PKI and add pinning only for specific requirements.
+4. **A TLS server public key is not automatically an application signing key.** To verify invoice signatures or JWTs, load dedicated keys via an authenticated registry/JWKS and verify issuer binding—never grab the leaf TLS certificate's public key to verify business signatures.
+5. **Never treat a successful HTTP response as sufficient business authorization.** An authenticated public key serves only policy-permitted purposes.
+6. **Never authenticate a key with a fingerprint supplied by the key sender itself.** Fingerprints work only when an independent anchor of trust already exists.
 
-## 10. Public key distribution trong vòng đời key management
+## 10. Public Key Distribution in the Key Management Lifecycle
 
-Phân phối public key không dừng lại sau lần công bố đầu tiên. Nó liên quan trực tiếp đến **tạo khóa, cấp phát, sử dụng, xoay vòng, thu hồi, hủy và kiểm toán**.
+Public key distribution does not stop after initial publication. It ties directly to **generation, provisioning, usage, rotation, revocation, destruction, and auditing**.
 
-### 10.1. Tạo và cấp phát
+### 10.1. Generation and Provisioning
 
-Hệ thống sinh cặp khóa bằng thư viện an toàn hoặc KMS/HSM thích hợp, thiết lập chủ sở hữu và mục đích. Chỉ public key và các metadata phù hợp được xuất cho bên kiểm tra hoặc bên gửi. **Private key phải được bảo vệ và cấp quyền sử dụng riêng**, không gửi kèm public key "cho tiện".
+Systems generate key pairs using secure libraries or appropriate KMS/HSMs, assigning owners and purposes. Only the public key and appropriate metadata are exported to verifiers or senders. **Private keys must be protected and permissioned separately**, never shipped alongside public keys "for convenience."
 
-Quy trình onboarding cần xác minh **ai có quyền đăng ký một khóa cho danh tính nào**, có bước phê duyệt hay bằng chứng sở hữu khóa (proof of possession) theo yêu cầu hay không. Bằng chứng sở hữu private key có thể giúp chứng minh bên đăng ký thật sự kiểm soát cặp khóa, nhưng **không tự chứng minh danh tính** nếu chưa có quy trình xác thực chủ thể.
+Onboarding workflows must verify **who is authorized to register a key for which identity**, including approvals or proof of possession as required. Proof of possessing a private key shows the registrant controls the pair, yet **does not prove identity** without a subject verification process.
 
-### 10.2. Rotation và chuyển đổi
+### 10.2. Rotation and Transition
 
-Khi chuyển từ `key-v1` sang `key-v2`, một trình tự thường dùng:
+When moving from `key-v1` to `key-v2`, a common sequence:
 
-1. Sinh cặp khóa mới trong vùng bảo vệ phù hợp và kiểm tra chính sách.
-2. **Công bố public key mới qua kênh tin cậy trước** khi bắt đầu ký/mã hóa bằng khóa mới, nếu mô hình ứng dụng cho phép.
-3. Cho verifier/client tiếp nhận và cache public key mới trong khoảng chồng lấn đã kiểm soát.
-4. Chuyển các thao tác ký/mã hóa mới sang phiên bản mới; lưu key ID/version kèm chữ ký hoặc ciphertext.
-5. Giữ public key cũ để xác minh hồ sơ lịch sử hoặc token còn hợp lệ theo chính sách; nếu là khóa giải mã, lập kế hoạch giữ **private key cũ có kiểm soát** hoặc di chuyển dữ liệu.
-6. Gỡ khóa cũ khỏi tập chấp nhận **khi các phụ thuộc và chính sách cho phép**; ghi lại quyết định, thời điểm và người phê duyệt.
+1. Generate the new key pair inside an appropriate protected boundary and verify policy.
+2. **Publish the new public key via a trusted channel beforehand** before signing/encrypting with the new key, if the application model allows.
+3. Allow verifiers/clients to ingest and cache the new public key during a controlled overlap window.
+4. Switch new signing/encrypting operations to the new version; store key ID/version alongside signatures or ciphertexts.
+5. Retain the old public key to verify historical records or still-valid tokens per policy; for decryption keys, plan controlled retention of the **old private key** or data migration.
+6. Remove the old key from acceptance sets **when dependencies and policies permit**; record the decision, timestamp, and approver.
 
-**Không đánh đồng "bỏ public key khỏi JWKS" với "đã hủy private key".** Đó là hai hành động khác nhau: một bên làm verifier ngừng công nhận chữ ký, bên kia liên quan tới vật liệu bí mật và khả năng ký/giải mã.
+**Do not equate "removing a public key from JWKS" with "destroying the private key."** Those are two separate actions: one stops verifiers from recognizing signatures, while the other concerns the secret material and sign/decrypt capability.
 
-### 10.3. Thu hồi và xử lý khóa bị lộ
+### 10.3. Revocation and Handling Key Compromise
 
-Nếu **private key ký số bị lộ**, mọi người có bản sao private key có thể tạo chữ ký như chủ sở hữu. Cần thu hồi hoặc cập nhật tin cậy đối với public key/chứng thư tương ứng, thay private key và điều tra chữ ký giả có thể xảy ra. Cơ chế thu hồi cụ thể phụ thuộc PKI, JWKS, SSH CA hoặc registry nội bộ; xóa một file public key tại một máy không đảm bảo mọi client đã ngừng tin.
+If a **signing private key leaks**, anyone holding a copy can forge signatures as the owner. Revoke or update trust for the matching public key/certificate, replace the private key, and investigate potential forged signatures. Exact revocation mechanisms depend on PKI, JWKS, SSH CA, or internal registries; deleting a public key file on one host does not ensure all clients stopped trusting it.
 
-Nếu **private key giải mã bị lộ**, kẻ tấn công có thể giải mã bản mã được tạo cho public key đó nếu có ciphertext; thay public key chỉ bảo vệ **dữ liệu mới** khỏi tiếp tục dùng khóa cũ. Phải đánh giá bản mã đã được thu thập, DEK/wrapped DEK và nhu cầu re-encrypt.
+If a **decryption private key leaks**, an attacker can decrypt ciphertexts made for that public key if they have the ciphertexts; replacing the public key only protects **new data** from continuing to use the old key. Assess captured ciphertexts, DEKs/wrapped DEKs, and re-encryption needs.
 
-Nếu **chỉ public key bị phát tán rộng** trong khi vốn được phép công khai, đó **không phải sự cố rò rỉ private key**. Rủi ro thực sự thường nằm ở **public key bị thay hoặc được gắn sai danh tính**.
+If **only a public key is shared widely** when it was already meant to be public, that is **not a private key exposure incident**. The real risk lies in **a public key being substituted or bound to the wrong identity**.
 
-### 10.4. Cryptoperiod và xác minh lịch sử
+### 10.4. Cryptoperiod and Historical Verification
 
-Một cặp khóa có thể ngừng được phép **ký mới hoặc mã hóa mới**, nhưng public key vẫn cần thiết để kiểm tra chữ ký cũ; việc xác minh lịch sử còn phụ thuộc thời điểm ký, tình trạng chứng thư, bằng chứng thời gian và chính sách tin cậy. Với khóa giải mã, chỉ giữ public key **không đủ** để đọc ciphertext cũ: cần private key tương ứng hoặc đã chuyển dữ liệu sang cơ chế mới.
+A key pair may stop being permitted for **new signatures or new encryptions**, yet the public key remains necessary to check old signatures; historical verification also depends on signing time, certificate status, timestamp evidence, and trust policies. For decryption keys, keeping only the public key **is not enough** to read old ciphertexts: the matching private key or prior data migration is required.
 
-Vì vậy, chính sách retention phải xét riêng **thời gian bảo vệ mới**, **thời gian xử lý dữ liệu cũ** và **thời gian lưu chứng cứ về khóa/cert**.
+Hence, retention policies must separately account for **new-protection lifetime**, **old-data processing duration**, and **retention of key/cert evidence**.
 
-## 11. Ví dụ thực tế: phân phối khóa ký hóa đơn điện tử
+## 11. Real-World Example: Distributing E-Invoice Signing Keys
 
-Một nền tảng hóa đơn có dịch vụ **Issuer** ký bằng RSA-PSS hoặc thuật toán chữ ký được phê duyệt; dịch vụ **Verifier** thuộc đối tác cần xác minh các hóa đơn đã nhận.
+An invoicing platform has an **Issuer** service signing with RSA-PSS or an approved signing algorithm; partner **Verifier** services must verify received invoices.
 
-**Khi đăng ký issuer:**
+**When registering an issuer:**
 
-- Tổ chức xác minh quyền sở hữu danh tính của issuer; private key được tạo/lưu trong KMS/HSM hoặc khu vực phù hợp.
-- Public key/chứng thư được công bố vào registry đã xác thực, có issuer ID, key ID, mục đích `VERIFY`, thuật toán, thời hạn và lịch sử thay đổi.
-- Verifier được cấu hình tin cậy registry/CA qua kênh độc lập; không tự tin public key đính kèm một hóa đơn nếu nguồn phát hành chưa được xác minh.
+- The organization verifies the issuer's identity ownership; the private key is generated/stored inside a KMS/HSM or appropriate boundary.
+- The public key/certificate is published to an authenticated registry containing issuer ID, key ID, `VERIFY` purpose, algorithm, validity period, and change history.
+- Verifiers are configured to trust the registry/CA through an independent channel; never automatically trust a public key embedded in an invoice unless the issuing origin is verified.
 
-**Khi nhận hóa đơn:** verifier lấy đúng public key theo issuer và phiên bản đã được ràng buộc, kiểm tra trạng thái/chính sách phù hợp, xác minh chữ ký trên **đúng byte nội dung đã chuẩn hóa**, rồi mới xử lý quy tắc nghiệp vụ. Hóa đơn có chữ ký hợp lệ vẫn có thể bị từ chối nếu người ký không được phép phát hành loại hóa đơn đó.
+**When receiving an invoice:** the verifier fetches the exact public key bound to the issuer and version, checks status/policy, verifies the signature over **exact canonicalized content bytes**, and only then executes business rules. An invoice with a valid signature can still be rejected if the signer is unauthorized to issue that invoice type.
 
-**Khi rotation:** issuer công bố khóa mới sớm, dịch vụ kiểm tra cập nhật cache, hóa đơn mới dùng khóa mới, còn hồ sơ cũ có thể tiếp tục được xác minh theo chính sách lịch sử. Việc xóa khóa cũ khỏi tập phát hành mới không tự xóa nghĩa vụ kiểm tra hóa đơn đã lập.
+**During rotation:** the issuer publishes the new key early, verification services refresh caches, new invoices use the new key, and historical records remain verifiable under historical policy. Removing the old key from active issuance does not erase the obligation to verify already-issued invoices.
 
-**Khi phát hiện một private key giả mạo hoặc bị lộ:** registry thu hồi binding có vấn đề, phát thông báo đến các bên kiểm tra, lưu bằng chứng audit và đánh giá hóa đơn/chữ ký liên quan. Nếu chỉ thay đường dẫn tải public key mà không xử lý cache/trust của client, đối tác có thể tiếp tục chấp nhận khóa cũ.
+**When a forged or compromised private key is discovered:** the registry revokes the problematic binding, sends notifications to verifiers, preserves audit evidence, and assesses affected invoices/signatures. Changing only the public-key download URL without addressing client caches/trust allows partners to keep accepting the old key.
 
-Tình huống cho thấy **phân phối khóa công khai là một phần của quản lý danh tính và niềm tin**, liên kết chặt chẽ với **chữ ký số, KMS/HSM, kiểm soát truy cập, cryptoperiod, rotation và kiểm toán**.
+This scenario shows that **public key distribution is part of identity and trust management**, tightly coupled with **digital signatures, KMS/HSM, access control, cryptoperiods, rotation, and auditing**.
 
-## 12. Các lỗi triển khai thường gặp
+## 12. Common Implementation Mistakes
 
-| Sai sót | Vì sao nguy hiểm? | Cách xử lý |
+| Mistake | Why Is It Dangerous? | Mitigation |
 | --- | --- | --- |
-| Tin public key chỉ vì file tải về được | MITM có thể thay khóa trước khi mã hóa/xác minh | Xác thực nguồn gốc bằng PKI, pin hoặc kênh tin cậy khác |
-| Tin fingerprint nằm cạnh public key cùng trang không đáng tin | Kẻ tấn công sửa được cả khóa và fingerprint | Đối chiếu fingerprint qua nguồn tin cậy độc lập |
-| Kiểm tra chữ ký chứng thư nhưng bỏ trust chain/hostname | Có thể chấp nhận chứng thư tự ký hoặc đúng CA nhưng sai máy chủ | Dùng TLS/PKIX chuẩn, kiểm tra danh tính và policy |
-| Bỏ qua cảnh báo SSH host key thay đổi | Có thể là MITM hoặc máy chủ bị thay trái phép | Xác minh thay đổi qua quy trình quản trị |
-| JWT được phép tự chỉ định URL JWKS hoặc public key để xác minh | Dễ chọn khóa kẻ tấn công kiểm soát, thậm chí phát sinh SSRF | Cố định issuer/JWKS được phép, xác thực TLS và thuật toán |
-| Tin `kid` là bằng chứng sở hữu khóa | Dễ dùng nhầm khóa của tenant/issuer khác | `kid` chỉ là bộ chọn trong trust domain đã xác nhận |
-| Rotation khóa mà không có giai đoạn chồng lấn | Client chưa kịp lấy khóa mới, xác minh thất bại | Công bố trước, quản lý cache và thời gian chuyển đổi |
-| Giữ key cũ đáng tin vô hạn | Kẻ tấn công có thêm thời gian lạm dụng khóa bị lộ | Chính sách hiệu lực/thu hồi, giới hạn retention và kiểm tra lịch sử |
-| Xóa public key/chứng thư cũ trước khi lưu bằng chứng | Không thể xác minh hồ sơ lịch sử theo yêu cầu | Lưu chứng cứ tin cậy có kiểm soát và chính sách xác minh cũ |
-| Coi TLS chứng minh mọi dữ liệu JWKS hợp lệ | HTTPS xác thực máy chủ, nhưng nguồn vẫn có thể publish key sai chủ thể | Kiểm soát quyền publish, audit registry, xác nhận issuer |
-| Ghi public key đầy đủ vào log không kiểm soát | Không lộ bí mật khóa nhưng tăng dữ liệu, khả năng truy vết sai và làm rối vận hành | Log key ID/fingerprint cần thiết, theo chính sách dữ liệu |
-| Coi người kiểm tra có public key là đã được ủy quyền nghiệp vụ | Một chữ ký hợp lệ vẫn có thể vi phạm quyền hoặc chính sách | Kiểm tra authorization độc lập |
+| Trusting a public key just because the file downloaded | MITM can swap keys before encryption/verification | Authenticate origin via PKI, pins, or another trusted channel |
+| Trusting a fingerprint posted next to the public key on an untrusted page | Attacker can alter both key and fingerprint | Verify fingerprint via an independent trusted source |
+| Checking cert signature while skipping trust chain/hostname | May accept self-signed certs or valid-CA certs for the wrong host | Use standard TLS/PKIX; verify identity and policy |
+| Ignoring SSH host-key change warnings | Could be MITM or unauthorized server replacement | Verify changes via administrative workflows |
+| Letting JWT specify its own JWKS URL or public key for verification | Easy to pick attacker-controlled keys, even causing SSRF | Pin allowed issuers/JWKS, validate TLS and algorithms |
+| Treating `kid` as proof of key ownership | Can select keys from another tenant/issuer | `kid` is only a selector within a verified trust domain |
+| Rotating keys without an overlap phase | Clients haven't fetched the new key yet; verification fails | Publish early, manage caches and transition windows |
+| Keeping old keys trusted forever | Gives attackers extra time to abuse leaked keys | Validity/revocation policies, bounded retention, historical checks |
+| Deleting old public keys/certs before preserving evidence | Cannot verify historical records as required | Retain controlled trust evidence and historical verification policies |
+| Assuming TLS proves all JWKS payload data is legitimate | HTTPS authenticates the server, yet the source could publish a key for the wrong subject | Control publish permissions, audit registry, verify issuer |
+| Logging full public keys without control | Does not leak key secrecy, yet bloats data, causes mis-tracing, and clutters ops | Log key IDs/fingerprints as needed per data policy |
+| Assuming a verifier holding a public key implies business authorization | A valid signature can still violate permissions or policies | Enforce authorization independently |
 
-## 13. Checklist thiết kế và vận hành
+## 13. Design and Operations Checklist
 
-- [ ] Đã xác định **public key này thuộc về ai** và ai có quyền công bố/thay thế binding?
-- [ ] Đã chọn cơ chế tin cậy rõ ràng: PKI, pin/fingerprint ngoài băng, SSH CA/TOFU hay registry/JWKS?
-- [ ] Client kiểm tra **đúng danh tính, thuật toán, mục đích, thời hạn và trạng thái** khóa/chứng thư?
-- [ ] Trust anchor được phân phối và cập nhật qua **kênh đã xác thực**, không nhận tùy ý từ request?
-- [ ] Không tự tắt kiểm tra chứng thư, hostname, SSH host key hoặc chữ ký registry?
-- [ ] Với JWT, `kid` chỉ chọn khóa trong issuer tin cậy, `alg` nằm trong allowlist, các claims được kiểm tra?
-- [ ] Metadata chứa `keyId`, version, issuer/subject, algorithm, purpose, thời gian và trạng thái khi cần?
-- [ ] Private key được bảo vệ riêng bằng KMS/HSM/keystore và cấp quyền `Sign`/`Decrypt` tối thiểu?
-- [ ] Rotation có bước công bố khóa mới, cập nhật cache/client và duy trì khóa cũ theo cửa sổ hợp lệ?
-- [ ] Có quy trình thu hồi, thông báo sự cố, xóa quyền tin cậy và xử lý cache khi private key bị lộ?
-- [ ] Đã xét dữ liệu được mã hóa cho khóa cũ và các chữ ký lịch sử cần xác minh?
-- [ ] Audit ghi ai đăng ký/thay/thu hồi khóa, ai sử dụng private key, khi nào và kết quả gì?
-- [ ] Có kiểm thử trường hợp MITM, khóa sai hostname/tenant, cert hết hạn, `kid` không tồn tại và pin mismatch?
+- [ ] Defined **who this public key belongs to** and who is authorized to publish/replace the binding?
+- [ ] Selected an explicit trust mechanism: PKI, out-of-band pin/fingerprint, SSH CA/TOFU, or registry/JWKS?
+- [ ] Do clients verify the **exact identity, algorithm, purpose, validity, and status** of keys/certificates?
+- [ ] Are trust anchors distributed and updated via **authenticated channels**, never taken arbitrarily from requests?
+- [ ] Never disabled certificate, hostname, SSH host key, or registry signature checks?
+- [ ] For JWTs, does `kid` only select within a trusted issuer, `alg` sit in an allowlist, and claims get verified?
+- [ ] Does metadata include `keyId`, version, issuer/subject, algorithm, purpose, timestamps, and status as needed?
+- [ ] Are private keys protected separately via KMS/HSM/keystores with least-privilege `Sign`/`Decrypt`?
+- [ ] Does rotation include early publication, cache/client updates, and retaining old keys for valid windows?
+- [ ] Is there a process for revocation, incident notification, removing trust, and handling caches on private-key compromise?
+- [ ] Accounted for data encrypted to old keys and historical signatures needing verification?
+- [ ] Do audits log who registered/changed/revoked keys, who used private keys, when, and outcomes?
+- [ ] Tested MITM, wrong-hostname/tenant keys, expired certs, unknown `kid`, and pin mismatches?
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**1. Public key vốn công khai thì tại sao phải bảo vệ khi phân phối?**  
-Vì điều cần bảo vệ là **tính toàn vẹn và nguồn gốc**. Nếu kẻ tấn công tráo khóa, dữ liệu có thể bị mã hóa cho sai người hoặc chữ ký giả bị coi là đúng.
+**1. If public keys are meant to be public, why must distribution be protected?**  
+Because what needs protection is **integrity and origin**. If an attacker swaps keys, data can be encrypted for the wrong party or forged signatures accepted as valid.
 
-**2. Fingerprint SHA-256 lấy trên cùng trang chứa khóa có đủ xác thực danh tính không?**  
-Không. Cần fingerprint hoặc binding được đưa qua một nguồn tin cậy độc lập; nếu không, attacker có thể thay cả hai.
+**2. Is a SHA-256 fingerprint taken from the same page hosting the key enough to authenticate identity?**  
+No. Fingerprints or bindings must arrive through an independent trusted source; otherwise, an attacker can alter both.
 
-**3. Chứng thư X.509 tự ký có thể dùng trong hệ thống nội bộ không?**  
-Có thể khi public key/trust anchor được cấp phát và pin theo quy trình đáng tin. Nhưng **tự ký** không tạo ra niềm tin tự động; client vẫn cần cấu hình trust và xác thực danh tính đúng cách.
+**3. Can self-signed X.509 certificates be used inside internal systems?**  
+Yes, when public keys/trust anchors are provisioned and pinned via a trusted process. However, **self-signed** creates no automatic trust; clients still need explicit trust configuration and proper identity validation.
 
-**4. Vì sao `kid` trong JWT không đủ để quyết định khóa đáng tin?**  
-Vì `kid` là nhãn có thể bị người tạo token điều khiển. Chỉ sử dụng nó để chọn khóa trong tập JWKS của issuer đã được cấu hình và xác thực.
+**4. Why is `kid` in a JWT insufficient to decide a key is trustworthy?**  
+Because `kid` is a label controllable by the token creator. Use it only to select a key within the JWKS set of a pre-configured, authenticated issuer.
 
-**5. Khi dịch vụ ký thay private key, có thể xóa mọi public key cũ ngay không?**  
-Không mặc nhiên. Token còn hạn và chữ ký lịch sử có thể vẫn cần khóa cũ để kiểm tra theo chính sách. Tuy nhiên, nếu khóa bị lộ, có thể phải thu hồi và xử lý ngoại lệ sớm.
+**5. When a signing service rotates private keys, can all old public keys be deleted right away?**  
+Not by default. Unexpired tokens and historical signatures may still need old keys for verification per policy. However, if a key was compromised, early revocation and exception handling may be necessary.
 
-**6. Nếu private key giải mã bị lộ, chỉ công bố public key mới có giải quyết dữ liệu cũ không?**  
-Không. Các ciphertext/wrapped DEK cũ mà attacker đã thu thập có thể vẫn bị giải mã. Cần đánh giá phạm vi và thay khóa/mã hóa lại khi cần.
+**6. If a decryption private key leaks, does publishing a new public key solve legacy data?**  
+No. Legacy ciphertexts/wrapped DEKs captured by an attacker can still be decrypted. Assess scope and rotate keys/re-encrypt data as needed.
 
-**7. TLS bảo đảm public key của bên thứ ba bên trong response luôn đáng tin chứ?**  
-Không. TLS xác thực endpoint và bảo vệ đường truyền, nhưng endpoint vẫn phải được ủy quyền công bố binding của bên thứ ba và có chính sách kiểm toán phù hợp.
+**7. Does TLS guarantee a third party's public key inside an HTTP response is always trustworthy?**  
+No. TLS authenticates the endpoint and protects transport, yet that endpoint must still be authorized to publish the third party's binding and adhere to auditing policies.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Public key distribution là quá trình phân phối public key kèm bằng chứng đáng tin rằng khóa thuộc đúng chủ thể và được dùng đúng mục đích.** Khóa có thể công khai nhưng **binding giữa danh tính và khóa phải được xác thực**. Các cơ chế như **PKI/X.509, trust anchor, fingerprint ngoài băng, pinning, SSH TOFU/host certificates và JWKS** giải quyết nhu cầu ở những bối cảnh khác nhau. Để vận hành an toàn, phải phối hợp phân phối public key với **bảo vệ private key trong KMS/HSM**, chính sách ít quyền nhất, rotation, thu hồi, cryptoperiod, quản lý phiên bản, kiểm toán và xác minh quyền nghiệp vụ. Thuật toán RSA hay ECC mạnh không bù đắp được việc ứng dụng tin nhầm public key của kẻ tấn công.
+**Public key distribution is the process of distributing public keys with trustworthy evidence that the key belongs to the right subject and is used for the right purpose.** Keys can be public, yet **the binding between identity and key must be authenticated**. Mechanisms like **PKI/X.509, trust anchors, out-of-band fingerprints, pinning, SSH TOFU/host certificates, and JWKS** address different contexts. Safe operation requires pairing public key distribution with **private key protection in KMS/HSM**, least privilege, rotation, revocation, cryptoperiods, versioning, auditing, and business authorization. Strong RSA or ECC algorithms cannot compensate for an application mistakenly trusting an attacker's public key.

@@ -1,657 +1,656 @@
-# Abuse case
+# Abuse Cases
 
-Trong chương **Threat modeling**, **abuse case** là kịch bản mô tả cách một tác nhân có thể **lạm dụng chức năng, dữ liệu, quy trình hoặc quyền truy cập của hệ thống** để đạt kết quả trái với mục tiêu bảo mật và lợi ích hợp lệ của người dùng. Thay vì chỉ hỏi *người dùng muốn làm gì*, nhóm phân tích hỏi thêm: **Một người có động cơ bất lợi, hoặc một tài khoản đã bị chiếm quyền, có thể khiến chức năng này hoạt động theo cách gây hại nào?**
+In the **Threat modeling** chapter, an **abuse case** is a scenario describing how an actor can **abuse a system's features, data, processes, or access permissions** to achieve outcomes contrary to security objectives and legitimate user interests. Rather than asking only *what the user wants to do*, the analysis team also asks: **How could a motivated adversary, or a compromised account, make this feature behave in a harmful way?**
 
-Ví dụ, một nền tảng học trực tuyến có chức năng để giảng viên xuất danh sách học viên thuộc lớp của mình. Use case bình thường là “giảng viên xuất dữ liệu lớp được phân công”. Một abuse case tương ứng là “người có tài khoản giảng viên cố truy cập dữ liệu của lớp không được phân công thông qua chức năng xuất”. Sự khác biệt dẫn đến những yêu cầu mà đặc tả chức năng thường bỏ sót: kiểm tra quyền theo từng lớp ở server, giới hạn đối tượng được xuất, giám sát xuất dữ liệu bất thường và kiểm thử truy cập chéo lớp.
+For example, an online learning platform lets instructors export rosters of students in their classes. The normal use case is "an instructor exports data for an assigned class." A corresponding abuse case is "someone with an instructor account tries to access data for an unassigned class via the export feature." That distinction surfaces requirements often missed by functional specs: server-side per-class permission checks, scoping exported objects, monitoring anomalous data exports, and cross-class access testing.
 
-Bài học thuộc module **SECURITY_SECURITY_ASSURANCE**: mục tiêu không dừng ở việc liệt kê các kịch bản đáng ngại. Cần chuyển chúng thành **mục tiêu bảo mật, yêu cầu, security controls, kiểm thử, bằng chứng và kết luận có giới hạn**, sau đó theo dõi finding và rủi ro còn lại trong cả phát triển lẫn vận hành.
+This lesson belongs to the **SECURITY_SECURITY_ASSURANCE** module: the goal does not stop at listing worrisome scenarios. They must be turned into **security objectives, requirements, security controls, tests, evidence, and scoped conclusions**, followed by tracking findings and residual risk across both development and operations.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích abuse case và phân biệt nó với use case, misuse case, threat scenario, vulnerability và test case.
-2. Nhận diện tài sản, actor, mục tiêu lạm dụng, điểm vào, điều kiện, ranh giới tin cậy và tác động trong một abuse case.
-3. Khai thác sơ đồ luồng dữ liệu (DFD), user journey và chức năng nghiệp vụ để tìm các cách lạm dụng có ý nghĩa.
-4. Viết kịch bản đủ cụ thể để thiết kế control và phép thử mà không phụ thuộc vào một lỗ hổng hoặc công cụ tấn công cụ thể.
-5. Ánh xạ abuse case sang security requirement, preventive/detective controls, tiêu chí đạt và evidence phục vụ assurance.
-6. Ưu tiên abuse cases theo rủi ro, quản lý ngoại lệ và tái đánh giá khi chức năng hoặc kiến trúc thay đổi.
+1. Explain abuse cases and distinguish them from use cases, misuse cases, threat scenarios, vulnerabilities, and test cases.
+2. Identify assets, actors, abuse goals, entry points, preconditions, trust boundaries, and impacts in an abuse case.
+3. Leverage Data Flow Diagrams (DFDs), user journeys, and business features to uncover meaningful ways features can be abused.
+4. Write scenarios specific enough to design controls and tests without tying them to a single vulnerability or specific attack tool.
+5. Map abuse cases to security requirements, preventive/detective controls, pass criteria, and assurance evidence.
+6. Prioritize abuse cases by risk, manage exceptions, and re-evaluate when features or architecture change.
 
-## 2. Abuse case là gì?
+## 2. What Is an Abuse Case?
 
-### 2.1. Từ hành vi hợp lệ đến hành vi lạm dụng
+### 2.1. From Legitimate Behavior to Abusive Behavior
 
-Một **use case** thường nêu mục tiêu hợp lệ, actor, điều kiện bắt đầu, các bước chính và kết quả thành công của người dùng. **Abuse case** nhìn từ góc tác nhân sử dụng hoặc thao túng cùng hệ thống để tạo ra kết quả không mong muốn.
+A **use case** typically states a legitimate goal, actor, starting conditions, main steps, and successful user outcome. An **abuse case** looks from the perspective of an actor using or manipulating the same system to produce an undesirable outcome.
 
-| Câu hỏi | Use case bình thường | Abuse case |
+| Question | Normal Use Case | Abuse Case |
 |---|---|---|
-| Ai thực hiện? | Người dùng/nhân viên/ứng dụng được kỳ vọng | Kẻ ngoài, người dùng lạm dụng quyền, tài khoản bị chiếm, đối tác hoặc tác nhân khác |
-| Mục tiêu? | Hoàn thành công việc được cho phép | Đọc/sửa dữ liệu ngoài quyền, vượt hạn mức, giả mạo, phá gián đoạn, che giấu hành động |
-| “Thành công” nghĩa là gì? | Nghiệp vụ trả kết quả đúng | Hậu quả bất lợi xảy ra hoặc control bị vượt qua |
-| Điều gì được kiểm tra? | Luồng hợp lệ, tính đúng đắn chức năng | Ranh giới quyền, điều kiện lạm dụng, trạng thái lỗi, giám sát và giới hạn tác động |
-| Đầu ra? | Tiêu chí chức năng và test trường hợp sử dụng | Yêu cầu bảo mật, các kiểm thử âm, log/cảnh báo, biện pháp kiểm soát |
+| Who performs it? | Expected user/staff/application | Outsider, privilege-abusing user, compromised account, partner, or other actor |
+| What is the goal? | Complete an authorized task | Read/modify unauthorized data, exceed quotas, spoof, disrupt, hide actions |
+| What does "success" mean? | Business operation returns valid result | Adverse outcome occurs or control is bypassed |
+| What is tested? | Valid flows, functional correctness | Permission boundaries, abuse conditions, error states, monitoring, and blast limits |
+| Output? | Functional criteria and user acceptance tests | Security requirements, negative tests, logs/alerts, control measures |
 
-Abuse case **không đồng nghĩa luôn có kẻ tấn công bên ngoài**. Một giảng viên có tài khoản hợp lệ nhưng cố tải dữ liệu lớp khác, một nhân sự dùng quyền hỗ trợ để truy cập thông tin không phục vụ nhiệm vụ, hay một service account bị lạm dụng đều là những actor cần xem xét.
+An abuse case **does not always mean an external attacker**. An instructor with a valid account trying to download another class's data, a support agent using support privileges to view records unrelated to a ticket, or an abused service account are all actors to consider.
 
-Abuse case cũng không bắt buộc phải mô tả chuỗi khai thác chi tiết. **Kịch bản lạm dụng ở mức hành vi và kết quả** thường bền vững hơn mô tả phụ thuộc vào phiên bản thư viện hoặc payload cụ thể.
+Nor must an abuse case describe a detailed exploit chain. **Abuse scenarios at the behavior and outcome level** are usually more durable than descriptions tied to specific library versions or payloads.
 
-### 2.2. Abuse case, misuse case và threat scenario
+### 2.2. Abuse Case, Misuse Case, and Threat Scenario
 
-Thuật ngữ **misuse case** và **abuse case** đôi khi được dùng gần như tương đương trong tài liệu, phương pháp threat modeling và nhóm phát triển. Không có một ranh giới thuật ngữ bắt buộc áp dụng cho mọi tổ chức. Có nhóm dùng *misuse case* để mô tả việc dùng sai chức năng, *abuse case* để nhấn mạnh ý đồ lạm dụng, nhưng hãy **định nghĩa quy ước trước khi làm việc chung**.
+The terms **misuse case** and **abuse case** are sometimes used almost interchangeably across literature, threat modeling methods, and engineering teams. There is no single mandatory terminology boundary across all organizations. Some teams use *misuse case* for unintended misuse and *abuse case* to emphasize malicious intent, so **agree on conventions before collaborating**.
 
-| Khái niệm | Trọng tâm | Ví dụ |
+| Concept | Focus | Example |
 |---|---|---|
-| **Use case** | Hành vi hợp lệ mà sản phẩm cần hỗ trợ | Giảng viên xuất dữ liệu lớp mình quản lý |
-| **Abuse/misuse case** | Hành vi sử dụng hệ thống theo cách tạo hậu quả bất lợi | Giảng viên cố xuất dữ liệu lớp không được phân công |
-| **Threat scenario** | Bối cảnh mối đe dọa, đường xảy ra và hậu quả; có thể rộng hơn một chức năng | Tài khoản giảng viên bị chiếm và bị dùng để trích xuất dữ liệu học viên |
-| **Vulnerability** | Điểm yếu cho phép hoặc làm tăng khả năng kịch bản xảy ra | Backend chỉ kiểm tra đăng nhập, không kiểm tra quyền theo đối tượng |
-| **Risk** | Ảnh hưởng bất định lên mục tiêu, đánh giá cùng likelihood/impact | Nguy cơ lộ dữ liệu học viên và vi phạm cam kết |
-| **Security requirement** | Hành vi bảo mật hệ thống phải đáp ứng | Mỗi yêu cầu xuất phải kiểm tra quyền lớp học phía server |
-| **Security test case** | Phép kiểm tra có tiền đề, thao tác, expected result và evidence | Request của giảng viên lớp A tới dữ liệu lớp B phải bị từ chối |
+| **Use case** | Legitimate behavior the product must support | Instructor exports data for the class they manage |
+| **Abuse/misuse case** | Using the system in a way that creates adverse consequences | Instructor attempts to export data for an unassigned class |
+| **Threat scenario** | Threat context, occurrence path, and consequences; may span beyond one feature | Instructor account compromised and used to exfiltrate student data |
+| **Vulnerability** | Weakness enabling or increasing likelihood of the scenario | Backend checks login only, omitting object-level permissions |
+| **Risk** | Uncertain effect on objectives, evaluated with likelihood/impact | Risk of student data leakage and commitment breach |
+| **Security requirement** | Security behavior the system must satisfy | Every export request must verify class permission server-side |
+| **Security test case** | Test with preconditions, actions, expected result, and evidence | Class A instructor's request for class B data must be denied |
 
-Một abuse case có thể tồn tại **trước khi xác nhận vulnerability**, ví dụ “tác nhân cố thao túng quy trình hoàn tiền”. Threat modeling tìm điều cần phòng ngừa, còn kiểm thử và đánh giá kiến trúc tìm xem hệ thống có đường thực hiện kịch bản đó hay không.
+An abuse case can exist **before confirming a vulnerability**, e.g., "an actor attempts to manipulate the refund workflow." Threat modeling identifies what must be prevented, while testing and architectural review examine whether the system actually allows a path for that scenario.
 
-## 3. Vì sao abuse case quan trọng đối với security assurance?
+## 3. Why Are Abuse Cases Important to Security Assurance?
 
-Một ứng dụng có thể vượt qua hàng trăm bài kiểm thử chức năng nhưng vẫn có lỗi bảo mật nghiêm trọng, bởi test chỉ xác nhận **những gì người dùng được phép làm**. Abuse cases giúp kiểm tra thêm **những gì hệ thống tuyệt đối không được cho phép**, kể cả khi request có định dạng hợp lệ và người gửi đã đăng nhập.
+An application can pass hundreds of functional tests and still harbor severe security flaws, because functional tests confirm **what users are permitted to do**. Abuse cases additionally test **what the system must never permit**, even when requests are validly formatted and the sender is logged in.
 
-Những lợi ích chính:
+Key benefits:
 
-- **Phát hiện khoảng trống trong yêu cầu:** đặc tả “xuất file thành công” thường không nói “không được xuất file của người khác”.
-- **Làm rõ ranh giới tin cậy:** actor có thể cung cấp tham số, metadata, danh tính hoặc tác vụ async; server phải quyết định dữ liệu nào đáng tin.
-- **Định hướng thiết kế control:** từ hành vi lạm dụng suy ra authorization, validation, rate limiting, approval, logging và các biện pháp khác phù hợp.
-- **Tạo test âm có chủ đích:** kiểm thử phân quyền, thay đổi trạng thái, giới hạn tiêu thụ tài nguyên, chống replay, thu hồi quyền.
-- **Cung cấp cơ sở đánh giá rủi ro:** liên kết khả năng xảy ra và tác động tới tài sản, không chỉ một danh sách lỗ hổng kỹ thuật.
-- **Hỗ trợ audit và assurance:** chứng minh một yêu cầu bảo mật đã được thiết kế, triển khai, vận hành và kiểm tra trong phạm vi xác định.
+- **Exposing gaps in requirements:** a spec saying "export file succeeds" rarely states "must not export someone else's file."
+- **Clarifying trust boundaries:** actors can supply parameters, metadata, identities, or async tasks; the server must decide which data is trustworthy.
+- **Guiding control design:** deriving authorization, validation, rate limiting, approvals, logging, and other suitable measures from abuse behavior.
+- **Creating purposeful negative tests:** testing authorization, state transitions, resource consumption limits, replay resistance, and permission revocation.
+- **Providing a basis for risk assessment:** linking likelihood and impact to assets rather than just a technical bug list.
+- **Supporting audits and assurance:** demonstrating that a security requirement was designed, implemented, operated, and tested within a defined scope.
 
-**Không nên đo mức bao phủ bảo mật chỉ bằng số abuse cases được viết.** Chất lượng thể hiện ở việc đã nhận diện những đường lạm dụng quan trọng, kiểm tra đúng control, khắc phục phát hiện và cập nhật khi có thay đổi.
+**Do not measure security coverage merely by the count of abuse cases written.** Quality shows in identifying critical abuse paths, verifying the right controls, remediating findings, and updating when changes occur.
 
-## 4. Cấu trúc đầy đủ của một abuse case
+## 4. Full Structure of an Abuse Case
 
-Một abuse case có thể trình bày tự nhiên bằng văn bản, bảng hoặc mẫu có cấu trúc. Các trường hữu ích gồm:
+An abuse case can be presented in prose, tables, or structured templates. Useful fields include:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Element | Question to Answer |
 |---|---|
-| **ID và tên** | Kịch bản được gọi và theo dõi bằng mã nào? |
-| **Use case bị lạm dụng** | Chức năng hoặc quy trình hợp lệ nào bị lợi dụng? |
-| **Tài sản và mục tiêu** | Tài sản/dữ liệu nào phải được bảo vệ, mục tiêu CIA hoặc nghiệp vụ nào bị ảnh hưởng? |
-| **Abuse actor/persona** | Ai có thể thực hiện? Quyền, tri thức, tài nguyên và động cơ giả định là gì? |
-| **Entry point** | Web, API, mobile, background job, queue, webhook, integration hay quy trình quản trị? |
-| **Preconditions** | Cần đăng nhập, có role nào, có tài nguyên nào tồn tại hoặc phải xảy ra điều kiện trước? |
-| **Trust boundaries** | Dữ liệu/thao tác đi qua ranh giới nào: client–server, tenant, role, service, nhà cung cấp? |
-| **Abusive action/path** | Hành vi lạm dụng chính theo chuỗi logic ở mức phân tích là gì? |
-| **Undesired outcome** | Kết quả xấu quan sát được và hậu quả đối với mục tiêu là gì? |
-| **Assumptions** | Đang dựa vào những giả định nào chưa được kiểm chứng? |
-| **Controls và requirements** | Hệ thống phải chặn/phát hiện/giới hạn/khôi phục bằng cơ chế nào? |
-| **Verification và evidence** | Test nào chứng minh đạt/không đạt, kết quả lưu ở đâu, giới hạn gì? |
-| **Risk owner và priority** | Ai chịu rủi ro, mức ưu tiên do phân tích nào xác định? |
-| **Lifecycle** | Trạng thái thiết kế, kiểm thử, finding, khắc phục, retest, thời điểm đánh giá lại? |
+| **ID and title** | Which code identifies and tracks the scenario? |
+| **Abused use case** | Which legitimate feature or workflow is exploited? |
+| **Asset and objective** | Which asset/data must be protected; which CIA or business objective is affected? |
+| **Abuse actor/persona** | Who can carry it out? What privileges, knowledge, resources, and motives are assumed? |
+| **Entry point** | Web, API, mobile, background job, queue, webhook, integration, or admin process? |
+| **Preconditions** | Must the actor be logged in, hold a specific role, or rely on existing resources/prior conditions? |
+| **Trust boundaries** | Which boundaries do data/actions cross: client–server, tenant, role, service, provider? |
+| **Abusive action/path** | What is the main logical sequence of abuse at the analysis level? |
+| **Undesired outcome** | What observable bad outcome occurs and what is the impact on objectives? |
+| **Assumptions** | Which unverified assumptions are relied upon? |
+| **Controls and requirements** | By what mechanisms must the system block/detect/limit/recover? |
+| **Verification and evidence** | Which tests prove pass/fail, where are results stored, what are the limitations? |
+| **Risk owner and priority** | Who owns the risk; what priority was assigned by analysis? |
+| **Lifecycle** | Design, testing, finding, remediation, retest status, and re-evaluation schedule? |
 
-Kịch bản nên tập trung vào **một mục tiêu lạm dụng rõ ràng**. Nếu một tiêu đề bao gồm “chiếm tài khoản, lộ dữ liệu, sửa điểm, xóa backup, tắt log”, nên tách thành các abuse cases có tiền đề, control và test riêng; vẫn có thể liên kết chúng trong một chuỗi tấn công rộng hơn.
+A scenario should focus on **one clear abuse goal**. If a title reads "account takeover, data leak, grade tampering, backup deletion, log disabling," split it into distinct abuse cases with separate preconditions, controls, and tests; they can still be linked within a broader attack chain.
 
-### Mẫu viết nhanh bằng ngôn ngữ tự nhiên
+### Quick Natural-Language Template
 
-> **Với tư cách là [actor có năng lực/quyền nhất định], tôi muốn [lạm dụng chức năng hoặc quy trình] để [đạt kết quả gây hại], trong điều kiện [preconditions], có thể ảnh hưởng đến [tài sản/mục tiêu]. Hệ thống phải [security invariant hoặc control] và phép thử cần xác nhận [tiêu chí].**
+> **As [an actor with specific capabilities/privileges], I want to [abuse a feature or workflow] in order to [achieve a harmful outcome], given [preconditions], potentially impacting [asset/objective]. The system must [security invariant or control] and tests must verify [criteria].**
 
-Dạng “user story đối nghịch” giúp brainstorming nhưng cần bổ sung evidence, risk owner và kiểm soát cụ thể trước khi dùng trong chương trình assurance.
+This "adversarial user story" format helps brainstorming, though evidence, risk owner, and specific controls must be added before using it in an assurance program.
 
-## 5. Quy trình khám phá abuse cases
+## 5. Process for Discovering Abuse Cases
 
-### Bước 1 — Chọn phạm vi và xác định use cases
+### Step 1 — Select Scope and Identify Use Cases
 
-Bắt đầu từ những hành trình có ý nghĩa bảo mật: đăng ký/đăng nhập, đặt lại mật khẩu, ghi điểm, nộp bài, thanh toán, xuất dữ liệu, chia sẻ file, cập nhật quyền, quản trị production, tích hợp với đối tác.
+Start from security-significant journeys: registration/login, password reset, grading, assignment submission, payments, data exports, file sharing, permission updates, production administration, partner integrations.
 
-Với mỗi use case, ghi **actor hợp lệ**, **đầu vào**, **quy tắc nghiệp vụ**, **dữ liệu được trả về hoặc thay đổi**, **điểm phụ thuộc** và **kết quả kỳ vọng**.
+For each use case, record **legitimate actor**, **inputs**, **business rules**, **data returned or modified**, **dependencies**, and **expected outcomes**.
 
-### Bước 2 — Liệt kê tài sản, ranh giới và nguồn tin cậy
+### Step 2 — List Assets, Boundaries, and Trust Sources
 
-Vẽ luồng dữ liệu và đánh dấu các ranh giới như:
+Draw data flows and mark boundaries such as:
 
-- Trình duyệt/mobile ↔ backend API.
-- Người dùng lớp A ↔ dữ liệu lớp B, tenant A ↔ tenant B.
-- User thường ↔ tài khoản có quyền hỗ trợ hoặc quản trị.
+- Browser/mobile ↔ backend API.
+- Class A user ↔ class B data, tenant A ↔ tenant B.
+- Regular user ↔ support or admin accounts.
 - API ↔ worker/queue ↔ object storage.
-- Hệ thống nội bộ ↔ nhà cung cấp nhận webhook hoặc gọi API.
-- Pipeline CI/CD ↔ production credentials và artifact phát hành.
+- Internal system ↔ provider receiving webhooks or calling APIs.
+- CI/CD pipeline ↔ production credentials and release artifacts.
 
-Một tham số như classId hoặc tenantId do client gửi **không tự chứng minh quyền** của người gửi. Một callback từ hệ thống bên ngoài cũng chưa mặc nhiên đáng tin nếu chưa xác thực nguồn, ràng buộc nội dung, thời gian và xử lý lặp.
+A client-sent parameter like `classId` or `tenantId` **does not prove the sender's permissions**. Nor is a callback from an external system trustworthy by default without verifying origin, content binding, timestamps, and duplicate handling.
 
-### Bước 3 — Chọn actor và năng lực có cơ sở
+### Step 3 — Choose Plausible Actors and Capabilities
 
-Có thể xem xét khách chưa đăng nhập, người dùng đã đăng nhập, tài khoản hợp lệ nhưng vượt quyền, admin nội bộ, tài khoản bị chiếm, workload/service account, bên tích hợp, hoặc actor có thể gửi lượng lớn request.
+Consider unauthenticated visitors, logged-in users, legitimate users exceeding privileges, internal admins, compromised accounts, workloads/service accounts, integration partners, or actors capable of sending high request volumes.
 
-**Không cần giả định kẻ tấn công có toàn quyền hệ thống** để phát hiện mọi vấn đề. Tài khoản có quyền thấp đôi khi là điểm khởi đầu thực tế hơn. Ghi rõ năng lực nào là **giả định**, tránh xem đó là sự kiện đã xác nhận.
+**You do not need to assume an omnipotent attacker** to uncover important flaws. Low-privilege accounts are often a more realistic starting point. Explicitly mark which capabilities are **assumptions**, rather than treating them as confirmed facts.
 
-### Bước 4 — Hỏi các câu hỏi lạm dụng
+### Step 4 — Ask Abuse Questions
 
-Với từng bước sử dụng hợp lệ, đặt các câu hỏi:
+For each legitimate step, ask:
 
-1. Nếu actor **thay đối tượng** (ID, chủ sở hữu, tenant, lớp học) thì sao?
-2. Nếu actor **lặp lại, thực hiện sai thứ tự hoặc bỏ qua một bước** thì sao?
-3. Nếu actor **gửi dữ liệu ngoài phạm vi dự kiến** hoặc bản ghi đã hết hạn thì sao?
-4. Nếu actor **gọi API trực tiếp** thay vì qua giao diện thì sao?
-5. Nếu actor **tận dụng giới hạn quyền khác nhau** giữa gateway, service và worker thì sao?
-6. Nếu actor **lạm dụng tính năng hợp pháp ở quy mô lớn** (bulk export, gửi email hàng loạt) thì sao?
-7. Nếu actor **thay đổi trạng thái bên ngoài** khi giao dịch đang diễn ra (thu hồi quyền, hết hạn token, chuyển lớp) thì sao?
-8. Nếu **logging, rate limit, queue, nhà cung cấp hoặc cơ chế khôi phục** mất hiệu lực thì sao?
-9. Ai được lợi, ai chịu tác động, và điều gì sẽ cho thấy hành vi lạm dụng thành công?
+1. What if the actor **switches the target object** (ID, owner, tenant, class)?
+2. What if the actor **repeats, reorders, or skips a step**?
+3. What if the actor **sends out-of-range data** or acts on an expired record?
+4. What if the actor **calls the API directly** instead of using the UI?
+5. What if the actor **exploits differing permission limits** across gateway, service, and worker?
+6. What if the actor **abuses a legitimate feature at scale** (bulk exports, mass emails)?
+7. What if the actor **alters external state** mid-transaction (permission revocation, token expiry, class transfer)?
+8. What if **logging, rate limiting, queues, providers, or recovery mechanisms** fail?
+9. Who benefits, who suffers impact, and what would indicate the abuse succeeded?
 
-Những câu hỏi này giúp tạo kịch bản. Không cần biến toàn bộ câu trả lời thành risk nghiêm trọng; cần đánh giá tác động và khả năng xảy ra có ngữ cảnh.
+These questions generate scenarios. Not every answer needs to become a critical risk; evaluate impact and likelihood in context.
 
-### Bước 5 — Mô tả đường hành vi và hậu quả
+### Step 5 — Describe the Behavior Path and Consequences
 
-Xác định preconditions, điểm vào, hành vi lạm dụng, nơi quyết định tin cậy bị sai và kết quả có thể quan sát. Nêu **điều kiện để kịch bản thành công**, không dự đoán rằng hệ thống chắc chắn có lỗi nếu chưa kiểm tra.
+Identify preconditions, entry points, abusive actions, where trust decisions go wrong, and observable outcomes. State **conditions required for the scenario to succeed**, rather than assuming the system definitely has a bug before testing.
 
-### Bước 6 — Đề xuất security invariants và controls
+### Step 6 — Propose Security Invariants and Controls
 
-**Security invariant** là điều kiện phải luôn đúng qua mọi đường thao tác, ví dụ: “người dùng không được đọc dữ liệu học viên ngoài lớp mà họ có quyền tại thời điểm yêu cầu”. Từ đó lựa chọn control phòng ngừa, phát hiện, ứng phó và khôi phục.
+A **security invariant** is a condition that must always hold across every execution path—for instance, "users must not read student data outside classes they are authorized for at the time of request." From there, select preventive, detective, response, and recovery controls.
 
-### Bước 7 — Thiết kế verification và liên kết evidence
+### Step 7 — Design Verification and Link Evidence
 
-Đặt phép kiểm thử rõ tiền đề, dữ liệu, hành động, expected result và cách xác minh trạng thái cuối. Lưu liên kết tới requirements, control IDs, test suite, build/deployment, log và các finding.
+Specify tests with clear preconditions, inputs, actions, expected results, and how final state is verified. Link to requirements, control IDs, test suites, builds/deployments, logs, and findings.
 
-### Bước 8 — Ưu tiên và theo dõi
+### Step 8 — Prioritize and Track
 
-Đánh giá risk theo tác động, độ phơi bày, điều kiện cần, control hiện có và độ bất định. Gán owner và deadline, theo dõi các trường hợp chưa đủ bằng chứng, retest sau khi khắc phục.
+Assess risk by impact, exposure, required conditions, existing controls, and uncertainty. Assign owners and deadlines, track cases lacking sufficient evidence, and retest after remediation.
 
-### Bước 9 — Tái đánh giá khi hệ thống thay đổi
+### Step 9 — Re-evaluate When the System Changes
 
-Abuse case có thể thay đổi khi thêm endpoint, tenant, luồng import, vai trò người dùng, nhà cung cấp hoặc cách lưu file. Threat modeling cần quay lại theo sự kiện thay đổi, không chỉ trước release đầu tiên.
+Abuse cases can change when adding endpoints, tenants, import flows, user roles, providers, or changing file storage. Threat modeling must revisit upon change events, not only before the first release.
 
-## 6. Dùng DFD để tìm ranh giới bị lạm dụng
+## 6. Using DFDs to Locate Abusable Boundaries
 
-Giả sử nền tảng học trực tuyến có tính năng xuất hồ sơ học viên. Luồng hợp lệ:
+Suppose an online learning platform offers a student roster export feature. Legitimate flow:
 
 ~~~mermaid
 flowchart LR
-    U["Giảng viên trên trình duyệt"] -->|"Yêu cầu export(classId)"| API["Learning API"]
-    API -->|"Xác thực và quyết định quyền"| IAM["Identity / Authorization"]
-    API -->|"Tạo export job"| Q["Queue"]
+    U["Instructor in Browser"] -->|"Request export(classId)"| API["Learning API"]
+    API -->|"Authenticate and decide permissions"| IAM["Identity / Authorization"]
+    API -->|"Create export job"| Q["Queue"]
     Q --> W["Export Worker"]
-    W --> DB[("CSDL học viên")]
+    W --> DB[("Student DB")]
     W --> S[("Private Object Storage")]
-    API -->|"Trả kết quả được phép"| U
-    S -->|"Tải file qua cơ chế có kiểm soát"| U
+    API -->|"Return permitted result"| U
+    S -->|"Download file via controlled mechanism"| U
 ~~~
 
-Sơ đồ giúp đặt câu hỏi tại mỗi ranh giới, chứ **không tự chứng minh** có hoặc không có lỗ hổng:
+The diagram helps raise questions at each boundary, though it **does not by itself prove** whether vulnerabilities exist:
 
-- Trình duyệt gửi classId: ai xác nhận giảng viên có quyền với classId?
-- API phát job: queue message có chứa actor, lớp, scope và quyết định quyền đủ tin cậy không?
-- Worker đọc DB: worker chỉ được xử lý dữ liệu trong phạm vi job, hay có quyền đọc mọi lớp?
-- Object storage: file có private không, link tải có bị sử dụng bởi người khác, thời gian hiệu lực có hợp lý?
-- Kết quả export: nếu giảng viên đã bị thu hồi quyền trước khi tải, hệ thống xử lý thế nào theo chính sách?
-- Audit: có thể truy vết ai xuất dữ liệu, khi nào, loại dữ liệu nào, mà không ghi lộ dữ liệu nhạy cảm vào log không?
+- Browser sends `classId`: who verifies the instructor has access to `classId`?
+- API enqueues job: does the queue message contain trustworthy actor, class, scope, and permission decision?
+- Worker reads DB: is the worker restricted to job scope, or can it read every class?
+- Object storage: is the file private, can download links be used by others, and is the TTL reasonable?
+- Export result: if the instructor's access is revoked before downloading, how does the system behave per policy?
+- Audit: can we trace who exported data, when, and what data type without logging sensitive data?
 
-Một số rủi ro xuất hiện **giữa các thành phần**, ví dụ API kiểm tra quyền lúc tạo job nhưng worker bỏ qua scope đã được xác minh, hoặc file được lưu private rồi bị phát qua liên kết tải không có kiểm soát thích hợp. Vì thế abuse cases cần bao trùm **luồng end-to-end**, không chỉ mỗi endpoint.
+Some risks emerge **between components**—for instance, the API checks permissions when creating the job yet the worker ignores verified scope, or files are stored privately then served via inadequately controlled download links. Hence abuse cases must span the **end-to-end flow**, not just one endpoint.
 
-## 7. Ví dụ xuyên suốt: lạm dụng chức năng xuất danh sách học viên
+## 7. End-to-End Example: Abusing the Student Roster Export Feature
 
-### 7.1. Use case hợp lệ
+### 7.1. Legitimate Use Case
 
-**UC-EXPORT-01 — Giảng viên xuất dữ liệu lớp mình quản lý.**
+**UC-EXPORT-01 — Instructor exports data for their managed class.**
 
-- Actor hợp lệ: giảng viên đã đăng nhập, đang được phân công quản lý lớp 42.
-- Precondition: lớp tồn tại và chính sách cho phép xuất dữ liệu tương ứng.
-- Luồng chính: chọn lớp → yêu cầu export → hệ thống kiểm tra quyền → tạo file phù hợp → cho phép tải file.
-- Hậu điều kiện: chỉ dữ liệu thuộc phạm vi được cấp được xuất, có ghi dấu vết cần thiết.
-- Tài sản: kết quả học tập, thông tin học viên, quyền truy cập, audit trail.
+- Legitimate actor: logged-in instructor currently assigned to manage class 42.
+- Precondition: class exists and policy permits exporting the corresponding data.
+- Main flow: select class → request export → system verifies permissions → generate appropriate file → allow file download.
+- Postcondition: only data within granted scope is exported, with required audit traces recorded.
+- Assets: learning outcomes, student info, access privileges, audit trail.
 
-Từ use case này phát triển ít nhất những kịch bản lạm dụng sau.
+From this use case, develop at least the following abuse scenarios.
 
-### 7.2. Danh sách abuse cases
+### 7.2. Abuse Case List
 
-| ID | Abuse case | Actor và hành vi | Mục tiêu bị ảnh hưởng |
+| ID | Abuse Case | Actor and Action | Affected Objective |
 |---|---|---|---|
-| AB-EXPORT-01 | Truy cập chéo lớp | Giảng viên lớp 42 yêu cầu export lớp 43 | Bí mật dữ liệu, phân quyền đối tượng |
-| AB-EXPORT-02 | Lạm dụng liên kết tải | Người không được cấp quyền dùng lại URL hoặc file reference | Bí mật dữ liệu, thời hạn/quyền truy cập |
-| AB-EXPORT-03 | Xuất dữ liệu quá mức | Actor hợp lệ tạo nhiều job hoặc export vượt mục đích hợp lệ | Giới hạn sử dụng, tài nguyên và privacy |
-| AB-EXPORT-04 | Bỏ qua quyền ở worker | Job giả định đã được xác minh nhưng chứa scope sai hoặc không có ràng buộc đáng tin | Tính toàn vẹn quyết định ủy quyền |
-| AB-EXPORT-05 | Quyền bị thu hồi giữa các bước | Quyền hợp lệ lúc tạo job, không còn hợp lệ khi phát file | Quản lý vòng đời quyền và chia sẻ |
-| AB-EXPORT-06 | Lạm dụng chức năng hỗ trợ | Nhân sự hỗ trợ dùng quyền đặc biệt để export ngoài nhiệm vụ | Phân tách nhiệm vụ, accountability |
-| AB-EXPORT-07 | Log không phản ánh export thật | Job hoàn thành nhưng sự kiện không đến hệ thống giám sát | Khả năng điều tra, phát hiện bất thường |
+| AB-EXPORT-01 | Cross-class access | Class 42 instructor requests export for class 43 | Data confidentiality, object authorization |
+| AB-EXPORT-02 | Download link abuse | Unauthorized person reuses URL or file reference | Data confidentiality, access duration/rights |
+| AB-EXPORT-03 | Excessive data export | Legitimate actor creates many jobs or exports beyond intended purpose | Usage limits, resources, and privacy |
+| AB-EXPORT-04 | Bypassing worker permissions | Job presumed verified contains wrong scope or lacks trustworthy binding | Integrity of authorization decisions |
+| AB-EXPORT-05 | Permissions revoked mid-flow | Valid permissions at job creation, no longer valid at file delivery | Permission lifecycle and sharing management |
+| AB-EXPORT-06 | Support feature abuse | Support staff uses elevated privileges to export outside duties | Separation of duties, accountability |
+| AB-EXPORT-07 | Logs fail to reflect real exports | Job completes yet event fails to reach monitoring | Investigation capability, anomaly detection |
 
-Các kịch bản trên chưa khẳng định lỗ hổng tồn tại. Chúng là **giả thuyết cần kiểm tra** và có thể được ưu tiên khác nhau theo threat model, tài sản và control thực tế.
+These scenarios do not assert vulnerabilities exist. They are **hypotheses to verify** and may be prioritized differently depending on the threat model, assets, and real controls.
 
-### 7.3. Viết đầy đủ abuse case AB-EXPORT-01
+### 7.3. Writing Out Abuse Case AB-EXPORT-01 in Full
 
 ~~~yaml
 id: AB-EXPORT-01
-title: "Giảng viên xuất dữ liệu học viên ngoài lớp được phân công"
+title: "Instructor exports student data outside assigned classes"
 legitimate_use_case: UC-EXPORT-01
-asset: "Kết quả học tập và thông tin cá nhân của học viên"
-security_objective: "Chỉ người được phân quyền mới truy cập dữ liệu lớp"
+asset: "Student learning outcomes and personal information"
+security_objective: "Only authorized personnel access class data"
 abuse_actor:
-  role: "Giảng viên đã đăng nhập"
+  role: "Authenticated instructor"
   assumed_capabilities:
-    - "Có tài khoản hợp lệ và quyền export lớp của mình"
-    - "Có thể gửi request API bằng client hợp lệ"
-entry_point: "API yêu cầu tạo export job"
+    - "Holds valid account and export rights for own class"
+    - "Can send API requests via valid client"
+entry_point: "API endpoint to create export job"
 preconditions:
-  - "Actor quản lý lớp 42 nhưng không có quyền lớp 43"
-  - "Dữ liệu lớp 43 thuộc phạm vi bảo vệ"
-abuse_goal: "Nhận file kết quả học tập của lớp 43"
+  - "Actor manages class 42 but lacks rights to class 43"
+  - "Class 43 data is within protection scope"
+abuse_goal: "Obtain learning outcome file for class 43"
 abuse_path: >
-  Actor cung cấp mã lớp ngoài phạm vi và cố nhận kết quả
-  từ API, worker hoặc đường tải file.
+  Actor supplies an out-of-scope class ID and attempts to obtain
+  results from the API, worker, or file download path.
 trust_boundaries:
-  - "Trình duyệt tới backend"
-  - "Backend tới queue/worker"
-  - "Worker tới storage và đường tải file"
-undesired_outcome: "Xuất trái phép dữ liệu học viên"
+  - "Browser to backend"
+  - "Backend to queue/worker"
+  - "Worker to storage and file download path"
+undesired_outcome: "Unauthorized export of student data"
 security_invariant: >
-  Mỗi tác vụ xuất và lượt tải phải tuân theo chính sách
-  quyền truy cập đối tượng trong toàn bộ vòng đời.
+  Every export task and download attempt must obey object-level
+  access policies throughout its entire lifecycle.
 controls:
-  - "Object-level authorization ở phía server"
-  - "Scope ràng buộc chặt vào export job"
-  - "Đường tải file được kiểm soát; log có truy vết"
+  - "Server-side object-level authorization"
+  - "Scope tightly bound to the export job"
+  - "Controlled file download path; traceable logging"
 verification:
-  - "Negative test: actor lớp 42 yêu cầu export lớp 43 bị từ chối"
-  - "Không có job/file ngoài quyền được tạo hoặc phát hành"
-  - "Audit event được tạo theo chính sách"
-risk_owner: "Chủ sở hữu dịch vụ học tập"
+  - "Negative test: class 42 actor requesting class 43 export is denied"
+  - "No out-of-scope job or file is created or issued"
+  - "Audit event is generated per policy"
+risk_owner: "Learning Service Owner"
 control_owner: "Backend/Platform"
-status: "Cần assessment theo phiên bản và môi trường cụ thể"
+status: "Requires assessment per specific version and environment"
 ~~~
 
-Mẫu này là tài liệu minh họa. Các mã, role và tiêu chí phải được điều chỉnh theo phạm vi sản phẩm thật. **Actor lớp 42** không nhất thiết biết cách khai thác kỹ thuật cụ thể; ta kiểm tra liệu hệ thống có thực thi security invariant khi tham số thay đổi hay không.
+This template is illustrative. Codes, roles, and criteria must be adapted to the real product scope. The **class 42 actor** does not necessarily know specific exploit techniques; we test whether the system enforces the security invariant when parameters change.
 
-### 7.4. Security requirements suy ra từ abuse case
+### 7.4. Security Requirements Derived from the Abuse Case
 
-| Requirement ID | Điều hệ thống phải bảo đảm | Control/điểm thực thi | Điều kiện đánh giá |
+| Requirement ID | What the System Must Guarantee | Control/Enforcement Point | Evaluation Condition |
 |---|---|---|---|
-| REQ-EXPORT-01 | Mọi yêu cầu tạo export phải kiểm tra quyền đọc/xuất trên **đúng lớp và tập dữ liệu** | Authorization tại backend/service | Actor không có quyền phải bị từ chối |
-| REQ-EXPORT-02 | Quyền không phụ thuộc vào classId/tenantId client khai mà không xác minh | Trust boundary và nguồn dữ liệu phân quyền đáng tin | Thay tham số không nâng được quyền |
-| REQ-EXPORT-03 | Export job phải gắn scope đã xác minh và không thể bị đổi sang đối tượng khác | Queue job validation, worker enforcement | Job sai scope bị từ chối, không xuất dữ liệu |
-| REQ-EXPORT-04 | File phát sinh không thể tải qua đường không được phê duyệt | Private storage và download authorization | Người không có quyền không tải được file |
-| REQ-EXPORT-05 | Hệ thống áp dụng chính sách khi quyền thay đổi trong vòng đời export | Reauthorization/expiry theo kiến trúc đã chọn | Test quyền thu hồi có expected behavior rõ |
-| REQ-EXPORT-06 | Hoạt động xuất dữ liệu nhạy cảm được ghi dấu vết và giám sát | Audit log, phát hiện xuất bất thường | Sự kiện thử đi đến nơi quan sát và owner |
-| REQ-EXPORT-07 | Giới hạn quy mô export theo chính sách dữ liệu và rủi ro | Giới hạn số lượng, rate/quota, phê duyệt theo trường hợp | Test trường hợp vượt ngưỡng không làm lộ/thực hiện quá mức |
+| REQ-EXPORT-01 | Every export creation request checks read/export rights on the **exact class and dataset** | Backend/service authorization | Unauthorized actors must be denied |
+| REQ-EXPORT-02 | Permissions never rely on unverified client-supplied `classId`/`tenantId` | Trust boundaries and trusted authorization data source | Altering parameters cannot escalate access |
+| REQ-EXPORT-03 | Export jobs bind verified scope and cannot be redirected to another object | Queue job validation, worker enforcement | Out-of-scope jobs are rejected without exporting data |
+| REQ-EXPORT-04 | Generated files cannot be downloaded via unapproved paths | Private storage and download authorization | Unauthorized actors cannot download files |
+| REQ-EXPORT-05 | System enforces policy when permissions change during the export lifecycle | Reauthorization/expiry per chosen architecture | Permission revocation tests match expected behavior |
+| REQ-EXPORT-06 | Sensitive data exports are traced and monitored | Audit logs, anomaly export detection | Test events reach monitoring and owners |
+| REQ-EXPORT-07 | Export volume bounded by data and risk policies | Count limits, rate/quotas, conditional approvals | Threshold-exceeding tests prevent over-exposure/abuse |
 
-Các requirement phải **đo được**: ví dụ “API an toàn” không có tiêu chí chấp nhận; “actor không quản lý lớp 43 không được tạo hoặc nhận file chứa dữ liệu lớp 43” có thể kiểm chứng được.
+Requirements must be **measurable**: e.g., "secure API" has no acceptance criteria; "an actor not managing class 43 must neither create nor receive a file containing class 43 data" is verifiable.
 
-### 7.5. Ví dụ phác thảo kiểm tra quyền ở Java
+### 7.5. Illustrative Java Authorization Check Sketch
 
-Đoạn Java sau chỉ minh họa **nguyên tắc kiểm tra quyền phía server** tại ranh giới tạo job, không phải triển khai hoàn chỉnh. Trong hệ thống thật cần dùng API authorization, mô hình dữ liệu và giao dịch phù hợp.
+The following Java snippet illustrates only the **principle of server-side authorization** at the job creation boundary, not a full implementation. Real systems require appropriate authorization APIs, data models, and transactions.
 
 ~~~java
 public ExportJobId requestExport(
         AuthenticatedUser actor,
         long requestedClassId) {
 
-    // Chỉ tin danh tính đã xác thực qua cơ chế phía server.
+    // Trust only identities authenticated via server-side mechanisms.
     if (!classAccessPolicy.canExportLearners(
             actor.userId(), requestedClassId)) {
         throw new AccessDeniedException("Export not permitted");
     }
 
-    // Tạo job với actor, scope và quyền đã được xác định ở server.
-    // Worker và đường tải vẫn phải thực thi invariant liên quan.
+    // Create the job with server-determined actor, scope, and permissions.
+    // Worker and download path must still enforce relevant invariants.
     return exportJobService.createAuthorizedJob(
             actor.userId(), requestedClassId);
 }
 ~~~
 
-Điểm quan trọng không phải tên hàm mà là **quyết định quyền dựa trên nguồn đáng tin**, không dựa duy nhất vào một role chung như TEACHER hoặc một classId do client tự khai. Worker và download flow phải được xem xét tiếp: một lần check ở controller chưa bảo vệ toàn bộ vòng đời nếu job payload hoặc file reference có thể bị thay đổi.
+What matters is not method naming, but **basing authorization decisions on trusted sources**—not solely on a broad role like `TEACHER` or a client-asserted `classId`. Worker and download flows must be examined next: a single controller check does not protect the full lifecycle if job payloads or file references can be altered.
 
-Các quyết định về **kiểm tra lại quyền tại thời điểm tải**, thời hạn file, việc xử lý khi actor đổi vai trò và quyền của admin đặc biệt cần được **đặc tả theo policy**, thay vì để team tự suy đoán.
+Decisions regarding **re-checking permissions at download time**, file expiration, handling actor role changes, and admin privileges especially need to be **specified by policy**, rather than left to team guesswork.
 
-### 7.6. Thiết kế test case cho AB-EXPORT-01
+### 7.6. Designing Test Cases for AB-EXPORT-01
 
-| Test ID | Tiền điều kiện | Thao tác kiểm thử | Kỳ vọng và evidence |
+| Test ID | Preconditions | Test Action | Expectations and Evidence |
 |---|---|---|---|
-| TC-01 | Giảng viên A được quyền lớp 42 | Yêu cầu export lớp 42 | Cho phép đúng phạm vi; audit event hợp lệ |
-| TC-02 | Giảng viên A không được quyền lớp 43 | Yêu cầu export lớp 43 | Từ chối; không có job/file lộ dữ liệu 43 |
-| TC-03 | Người chưa đăng nhập | Yêu cầu export lớp bất kỳ | Từ chối theo chính sách xác thực |
-| TC-04 | User đã bị thu hồi quyền lớp 42 | Yêu cầu export lớp 42 | Từ chối theo trạng thái quyền hiện tại |
-| TC-05 | Job có scope không hợp lệ theo chính sách | Cho worker xử lý bản ghi test có kiểm soát | Worker không tạo file trái scope; có log phù hợp |
-| TC-06 | Có file xuất lớp 42 | Actor không được cấp quyền thử cơ chế tải | Không đọc được file; kiểm tra trạng thái storage |
-| TC-07 | Quyền thay đổi giữa tạo và tải | Thu hồi quyền theo quy trình test rồi kiểm tra đường tải | Kết quả đúng theo policy vòng đời quyền |
-| TC-08 | Có một sự kiện export được phê duyệt | Kiểm tra đường log và rule quan sát | Log đầy đủ trường cần thiết, không ghi token hoặc nội dung dữ liệu |
+| TC-01 | Instructor A authorized for class 42 | Request class 42 export | Allowed within proper scope; valid audit event |
+| TC-02 | Instructor A not authorized for class 43 | Request class 43 export | Denied; no job/file exposing class 43 data |
+| TC-03 | Unauthenticated user | Request export for any class | Denied per authentication policy |
+| TC-04 | User whose class 42 access was revoked | Request class 42 export | Denied per current permission state |
+| TC-05 | Job with policy-invalid scope | Have worker process controlled test record | Worker creates no out-of-scope file; appropriate log |
+| TC-06 | Class 42 export file exists | Unauthorized actor probes download mechanism | Cannot read file; storage state verified |
+| TC-07 | Permissions change between creation and download | Revoke access per test procedure then test download path | Behavior matches permission lifecycle policy |
+| TC-08 | An approved export event occurs | Inspect log pipeline and observability rules | Logs contain required fields without tokens or raw data |
 
-Phép thử âm cần xác nhận cả **response** và **side effects**: server có thể trả 403 nhưng worker vẫn tạo file, hoặc trả lỗi nhưng log đã chứa dữ liệu nhạy cảm. Khi có hành vi bất đồng bộ, cần theo dõi kết quả job và file phát sinh theo ID để kết luận đúng.
+Negative tests must check both **responses** and **side effects**: the server may return 403 while the worker still generates a file, or return an error while logs already captured sensitive data. For asynchronous behaviors, track jobs and resulting files by ID to reach accurate conclusions.
 
-Các phép thử phải chạy trong môi trường và dữ liệu kiểm soát phù hợp. Kết quả chỉ hỗ trợ claim cho **phiên bản, môi trường, tuyến API và tài khoản đã kiểm thử**; muốn kết luận về production phải có bằng chứng triển khai và tính tương đương hoặc kiểm tra phù hợp tại production.
+Tests must run in controlled environments with controlled data. Results support claims only for the **tested version, environment, API routes, and accounts**; concluding about production requires deployment evidence and equivalence or appropriate production verification.
 
-## 8. Những abuse cases khác trong nền tảng học
+## 8. Other Abuse Cases in a Learning Platform
 
-### 8.1. Đặt lại mật khẩu
+### 8.1. Password Reset
 
-**Use case:** người dùng quên mật khẩu và xác minh danh tính để đặt lại.
+**Use case:** user forgets password and verifies identity to reset it.
 
-**Abuse cases:** một actor cố xác định tài khoản có tồn tại dựa trên khác biệt thông báo; dùng lại reset token đã dùng; dùng token sau khi hết hạn; kích hoạt gửi nhiều email đặt lại để quấy rối; lợi dụng quy trình support để chiếm quyền.
+**Abuse cases:** actor probes account existence via differing error messages; reuses an already-used reset token; uses a token past expiration; triggers mass reset emails for harassment; exploits support procedures to take over accounts.
 
-**Invariants và controls** có thể gồm: phản hồi không tiết lộ thông tin tài khoản không cần thiết, reset token khó dự đoán và được bảo vệ, dùng một lần, có hạn theo policy, vô hiệu hóa thích hợp, rate/abuse controls và audit. Các giá trị TTL/rate cụ thể phụ thuộc threat model và yêu cầu của tổ chức.
+**Invariants and controls** may include: responses avoiding unnecessary account enumeration, unpredictable protected reset tokens, single-use tokens, policy-defined expiry, appropriate session invalidation, rate/abuse controls, and auditing. Specific TTL/rate values depend on the threat model and organizational requirements.
 
-**Tests:** xác nhận token đã dùng không thể dùng lại, token hết hạn bị từ chối, quy trình không cho phép chiếm tài khoản người khác, và ghi log không lộ token. Không nên suy ra “an toàn” chỉ từ việc email được gửi thành công.
+**Tests:** confirm used tokens cannot be reused, expired tokens are rejected, workflow prevents taking over others' accounts, and logs do not leak tokens. Do not infer "secure" merely because emails send successfully.
 
-### 8.2. Thay đổi điểm và trạng thái bài nộp
+### 8.2. Modifying Grades and Submission Statuses
 
-**Use case:** giảng viên sửa điểm cho học viên được phân công trong thời kỳ cho phép.
+**Use case:** instructor edits grades for assigned students within the permitted window.
 
-**Abuse cases:** người khác gửi request đổi điểm; giảng viên thao tác sau hạn chốt; gửi nhiều update đồng thời để vượt kiểm tra trạng thái; gửi dữ liệu ngoài ràng buộc nghiệp vụ; tài khoản support dùng quyền cao để sửa điểm không qua phê duyệt.
+**Abuse cases:** someone else sends grade-change requests; instructor acts after lock deadline; sending concurrent updates to bypass state checks; sending data violating business constraints; support account using elevated privileges to alter grades without approval.
 
-**Controls:** authorization theo đối tượng và hành động, quy tắc nghiệp vụ trên server, kiểm soát trạng thái/phiên bản phù hợp, audit thay đổi có before/after hợp lệ, quy trình phê duyệt đặc biệt.
+**Controls:** object- and action-level authorization, server-side business rules, appropriate state/version concurrency control, audit of changes with valid before/after values, special approval workflows.
 
-**Tests:** negative test cho role, lớp và thời hạn; kiểm tra cạnh tranh cập nhật theo kịch bản; xác minh log và khả năng truy vết người phê duyệt.
+**Tests:** negative tests for roles, classes, and deadlines; scenario-based concurrent update testing; verifying logs and approver traceability.
 
-### 8.3. Gửi thông báo hoặc lời mời hàng loạt
+### 8.3. Bulk Notifications or Invitations
 
-**Use case:** giảng viên gửi thông báo cho lớp được phân công.
+**Use case:** instructor sends announcements to an assigned class.
 
-**Abuse cases:** tạo lượng lớn thông báo tới người không thuộc lớp; lợi dụng chức năng để spam, làm cạn quota nhà cung cấp hoặc gây gián đoạn; chèn nội dung không phù hợp theo chính sách.
+**Abuse cases:** generating mass notifications to people outside the class; abusing the feature to spam, exhaust provider quotas, or cause disruption; injecting policy-violating content.
 
-**Controls:** scope người nhận trên server, quota/rate limit dựa trên ngữ cảnh, chống lặp và khả năng hủy/khóa chiến dịch, monitoring về số lượng bất thường, xử lý dữ liệu cá nhân trong danh sách nhận.
+**Controls:** server-side recipient scoping, context-aware quotas/rate limits, anti-duplication and campaign cancellation/locking, monitoring abnormal volumes, protecting personal data in recipient lists.
 
-**Tests:** đối chiếu danh sách nhận thực tế, test giới hạn và hành vi retry trong môi trường kiểm soát, kiểm tra cảnh báo khi vượt ngưỡng theo chính sách.
+**Tests:** reconcile actual recipient lists, test limits and retry behavior in controlled environments, verify alerts when thresholds are exceeded per policy.
 
-### 8.4. Lạm dụng luồng thanh toán, hoàn tiền hoặc cấp quyền học
+### 8.4. Abusing Payment, Refund, or Course-Entitlement Flows
 
-**Use case:** thanh toán hợp lệ kích hoạt quyền truy cập khóa học; hoàn tiền thực hiện theo quy tắc nghiệp vụ.
+**Use case:** valid payment activates course access; refunds follow business rules.
 
-**Abuse cases:** callback bị lặp/giả mạo, trạng thái giao dịch bị dùng sai thứ tự, quyền khóa học được cấp trước khi có bằng chứng thanh toán, yêu cầu hoàn tiền nhiều lần, nhân viên hỗ trợ thao tác ngoài thẩm quyền.
+**Abuse cases:** replayed/forged callbacks, transaction states used out of sequence, course access granted before payment evidence, repeated refund requests, support staff acting beyond authority.
 
-**Controls:** xác thực tính hợp lệ thông điệp từ nhà cung cấp, kiểm tra trạng thái nghiệp vụ phía server, tính idempotent cho hành động lặp, phân tách quyền, audit và đối soát giao dịch.
+**Controls:** validating authenticity of provider messages, server-side business state checks, idempotency for repeated actions, separation of duties, auditing, and transaction reconciliation.
 
-**Tests:** callback hợp lệ, callback lặp, thứ tự trạng thái bất thường, dữ liệu không khớp đơn hàng, quyền hỗ trợ ngoài phạm vi; xác nhận không phát sinh cấp quyền hoặc hoàn tiền ngoài tiêu chí. Cần mô phỏng trong hệ thống kiểm thử, tránh tạo giao dịch tài chính thật ngoài phê duyệt.
+**Tests:** valid callbacks, duplicate callbacks, anomalous state order, order-mismatch data, out-of-scope support permissions; verify no unauthorized entitlement or refund occurs. Simulate in test systems, avoiding real financial transactions without approval.
 
-## 9. Phân loại câu hỏi lạm dụng để tránh bỏ sót
+## 9. Categorizing Abuse Questions to Avoid Blind Spots
 
-Có thể dùng các nhóm sau như một **checklist gợi ý**, không xem là danh sách đầy đủ:
+The following categories can serve as a **prompting checklist**, not an exhaustive list:
 
-| Nhóm | Câu hỏi abuse case | Control thường liên quan |
+| Category | Abuse Case Question | Commonly Related Controls |
 |---|---|---|
-| **Identity/session** | Ai có thể mạo danh, dùng lại hoặc duy trì phiên không hợp lệ? | Xác thực, vòng đời session, quản lý token, MFA |
-| **Authorization** | Có thể đổi đối tượng, vai trò, tenant hoặc gọi đường API khác để vượt quyền? | Kiểm tra object/function-level, least privilege |
-| **Business logic/state** | Có thể lặp, đổi thứ tự, bỏ bước, tạo race hoặc lợi dụng chuyển trạng thái? | State machine phía server, idempotency, consistency |
-| **Input/output** | Input có thể gây dữ liệu/chức năng ngoài phạm vi? | Validation, encoding thích hợp, kiểm soát file |
-| **Data handling/privacy** | Có thể xuất/đọc/chia sẻ dữ liệu rộng hơn mục đích hợp lệ? | Data minimization, scope, download control, audit |
-| **Resource abuse** | Chức năng hợp pháp có bị dùng để làm cạn quota hoặc gián đoạn? | Quota, rate limit, backpressure, capacity planning |
-| **Integration/trust** | Service có tin nhầm callback, queue message hoặc identity từ đối tác? | Authentication, integrity, replay protection, context validation |
-| **Privileged operations** | Có thể lạm dụng quyền support/admin hoặc bỏ qua phê duyệt? | Separation of duties, approvals, privileged access monitoring |
-| **Detection/recovery** | Nếu control lỗi, có phát hiện, giới hạn tác động, khôi phục được? | Log health, alert test, incident runbook, backup/restore |
-| **Human workflow** | Có thể thao túng phê duyệt, offboarding, hỗ trợ người dùng? | Xác minh qua kênh thích hợp, audit, phân vai |
+| **Identity/session** | Who can spoof, reuse, or persist invalid sessions? | Authentication, session lifecycle, token management, MFA |
+| **Authorization** | Can changing objects, roles, tenants, or calling alternate API paths bypass permissions? | Object/function-level checks, least privilege |
+| **Business logic/state** | Can actions be repeated, reordered, skipped, raced, or state transitions exploited? | Server-side state machines, idempotency, consistency |
+| **Input/output** | Can inputs induce out-of-scope data or functionality? | Validation, proper encoding, file handling controls |
+| **Data handling/privacy** | Can data be exported/read/shared more broadly than legitimate purpose? | Data minimization, scoping, download controls, auditing |
+| **Resource abuse** | Can legitimate features be used to exhaust quotas or disrupt service? | Quotas, rate limits, backpressure, capacity planning |
+| **Integration/trust** | Could services mistakenly trust callbacks, queue messages, or partner identities? | Authentication, integrity, replay protection, context validation |
+| **Privileged operations** | Can support/admin rights be abused or approvals bypassed? | Separation of duties, approvals, privileged access monitoring |
+| **Detection/recovery** | If a control fails, can it be detected, impact contained, and recovered? | Log health, alert tests, incident runbooks, backup/restore |
+| **Human workflow** | Can approvals, offboarding, or user support be manipulated? | Out-of-band/appropriate verification, auditing, role separation |
 
-Mỗi nhóm cần đặt câu hỏi với **nghiệp vụ cụ thể**, không chỉ liệt kê tên kỹ thuật rồi đánh dấu “đã threat model”.
+Each category must be queried against **concrete business flows**, rather than listing technical names and checking off "threat modeled."
 
-## 10. Liên hệ abuse cases với STRIDE và các phương pháp threat modeling
+## 10. Connecting Abuse Cases with STRIDE and Other Threat Modeling Methods
 
-Một đội có thể dùng **STRIDE** để brainstorm loại mối đe dọa trong kiến trúc:
+A team can use **STRIDE** to brainstorm threat types in an architecture:
 
-- **S — Spoofing:** mạo danh actor hoặc nguồn thông điệp.
-- **T — Tampering:** thay đổi dữ liệu, request, bản ghi hoặc trạng thái ngoài quyền.
-- **R — Repudiation:** khó truy vết/chối bỏ hành động do thiếu bằng chứng đáng tin.
-- **I — Information Disclosure:** lộ dữ liệu ra ngoài phạm vi cho phép.
-- **D — Denial of Service:** làm cạn tài nguyên/gián đoạn dịch vụ.
-- **E — Elevation of Privilege:** vượt lên quyền cao hơn hoặc thực hiện hành động ngoài thẩm quyền.
+- **S — Spoofing:** impersonating an actor or message source.
+- **T — Tampering:** modifying data, requests, records, or state without authorization.
+- **R — Repudiation:** difficult traceability/denying actions due to lack of trustworthy evidence.
+- **I — Information Disclosure:** exposing data beyond permitted scope.
+- **D — Denial of Service:** exhausting resources/disrupting service.
+- **E — Elevation of Privilege:** escalating to higher privileges or acting outside authority.
 
-Ví dụ abuse case **giảng viên xuất dữ liệu ngoài lớp** liên quan **Information Disclosure** và có thể liên quan **Elevation of Privilege** nếu actor vượt giới hạn quyền. Kịch bản **gửi hàng loạt notification** có thể liên quan Denial of Service hoặc lạm dụng tài nguyên. **Xóa audit log khi làm sai điểm** liên quan Tampering và Repudiation.
+For instance, the abuse case **instructor exports data outside assigned class** relates to **Information Disclosure** and potentially **Elevation of Privilege** if the actor exceeds permission limits. **Mass notification sending** can involve Denial of Service or resource abuse. **Deleting audit logs when tampering with grades** involves Tampering and Repudiation.
 
-STRIDE giúp tạo ý tưởng về **loại tác động/kỹ thuật**, còn abuse case kết hợp **actor, chức năng, tiền đề, hậu quả và cách kiểm chứng**. Không cần ép một abuse case vào đúng một ô STRIDE; một kịch bản có thể chạm nhiều nhóm. DFD, attack tree, checklist ứng dụng và phân tích quy tắc nghiệp vụ có thể hỗ trợ lẫn nhau.
+STRIDE generates ideas about **impact/technique types**, while abuse cases combine **actor, feature, preconditions, consequences, and verification methods**. Do not force an abuse case into exactly one STRIDE box; one scenario can touch multiple categories. DFDs, attack trees, application checklists, and business-rule analysis complement each other.
 
-Không nên xem “đã chạy STRIDE” hoặc “đã viết abuse case” là bằng chứng hệ thống không có đường tấn công. Các mô hình nêu ra điều cần xem xét; hiệu quả của control cần được **thiết kế, triển khai, thử nghiệm và theo dõi** riêng.
+Do not treat "ran STRIDE" or "wrote abuse cases" as proof the system has no attack paths. Models identify what must be examined; control effectiveness must be separately **designed, implemented, tested, and monitored**.
 
-## 11. Ưu tiên abuse cases theo rủi ro
+## 11. Prioritizing Abuse Cases by Risk
 
-Không phải mọi kịch bản cần cùng mức đầu tư. Có thể đánh giá:
+Not every scenario warrants the same investment. Assess:
 
-1. **Mức ảnh hưởng:** dữ liệu nào bị lộ/sửa, dịch vụ nào gián đoạn, nghĩa vụ nào chịu tác động?
-2. **Actor và đường tiếp cận:** cần tài khoản có quyền cao hay một user thường cũng có thể kích hoạt?
-3. **Khả năng xảy ra:** điều kiện cần, mức phơi bày, dấu hiệu hoạt động bất thường và control hiện tại.
-4. **Độ phủ control:** có control phòng ngừa, phát hiện và ứng phó đủ phù hợp không; đã test chưa?
-5. **Mức bất định:** còn tuyến API, job, service hoặc dữ liệu nào chưa quan sát được?
-6. **Thời gian và thay đổi:** có tính năng mới, cấp quyền mới, thêm nhà cung cấp hoặc finding quá hạn không?
-7. **Tác động liên kết:** một abuse case có mở đường cho nhiều kịch bản khác không?
+1. **Impact:** which data is leaked/altered, which service disrupted, which obligations affected?
+2. **Actor and access path:** does it require a high-privilege account or can a regular user trigger it?
+3. **Likelihood:** preconditions, exposure, indicators of abnormal activity, and existing controls.
+4. **Control coverage:** are preventive, detective, and response controls adequate and tested?
+5. **Uncertainty:** are there unobserved API routes, jobs, services, or data?
+6. **Timing and change:** are there new features, newly granted permissions, new providers, or overdue findings?
+7. **Chained impact:** does one abuse case unlock multiple other scenarios?
 
-### Ví dụ so sánh ưu tiên
+### Example Priority Comparison
 
-| Abuse case | Dữ kiện đã biết | Điều phải xác minh trước kết luận |
+| Abuse Case | Known Facts | What Must Be Verified Before Concluding |
 |---|---|---|
-| AB-EXPORT-01: vượt quyền đọc dữ liệu lớp | Có thể ảnh hưởng thông tin cá nhân và kết quả học tập | API/worker/download có cùng kiểm tra quyền không; scope bao nhiêu lớp |
-| AB-NOTIFY-01: gửi thông báo quá nhiều | Có khả năng cạn quota/ảnh hưởng trải nghiệm | Giới hạn hiện tại, khả năng retry, chi phí và độ phủ cảnh báo |
-| AB-RESET-01: lặp token đặt lại mật khẩu | Có thể chiếm quyền tài khoản nếu token dùng lại | One-time/expiry/invalidation, session handling và test |
-| AB-ADMIN-01: thao tác hỗ trợ ngoài nhiệm vụ | Quyền lớn có thể tạo tác động nghiêm trọng | Phân vai, approval, log, giám sát, tần suất sử dụng |
+| AB-EXPORT-01: unauthorized class data read | Could impact personal info and learning outcomes | Do API/worker/download share permission checks; how many classes in scope |
+| AB-NOTIFY-01: excessive notifications | Could exhaust quotas/degrade experience | Current limits, retry behavior, cost, and alert coverage |
+| AB-RESET-01: password reset token replay | Could lead to account takeover if tokens are reusable | One-time use/expiry/invalidation, session handling, and tests |
+| AB-ADMIN-01: support action outside duties | Broad privileges can cause severe impact | Role separation, approvals, logs, monitoring, usage frequency |
 
-Nếu dùng risk score định tính như Likelihood × Impact, phải mô tả **thang đo, tiêu chí, giả định và ngưỡng ưu tiên nội bộ**. Một score không tự là xác suất hay lượng tổn thất. Trường hợp impact nghiêm trọng hoặc yêu cầu bắt buộc có thể cần quy tắc escalation riêng.
+If using qualitative risk scores like Likelihood × Impact, define **scales, criteria, assumptions, and internal priority thresholds**. A score is not itself a probability or loss amount. Severe impact or mandatory requirements may call for dedicated escalation rules.
 
-Khi thiếu bằng chứng quan trọng, không nên mặc định likelihood thấp. Có thể ghi **priority tạm thời** và giao nhiệm vụ điều tra/kiểm thử để giảm bất định.
+When key evidence is missing, do not default to low likelihood. Record a **provisional priority** and assign investigation/testing tasks to reduce uncertainty.
 
-## 12. Ánh xạ abuse case thành assurance case
+## 12. Mapping Abuse Cases into Assurance Cases
 
-Security assurance muốn trả lời **“Có căn cứ nào để tin mục tiêu bảo mật được đáp ứng?”**. Abuse case hỗ trợ xác định **những điều phải bị ngăn hoặc phát hiện**. Sử dụng chuỗi truy vết:
+Security assurance aims to answer **"What basis exists to believe security objectives are met?"**. Abuse cases help define **what must be prevented or detected**. Use the traceability chain:
 
 ~~~mermaid
 flowchart TD
-    A["Use case và tài sản cần bảo vệ"] --> B["Abuse case và tác động"]
-    B --> C["Đánh giá risk và mức ưu tiên"]
-    C --> D["Security invariant / requirement"]
-    D --> E["Control owner và thiết kế control"]
-    E --> F["Kiểm thử, runtime telemetry, evidence"]
-    F --> G{"Đáp ứng tiêu chí và evidence đủ?"}
-    G -->|"Có"| H["Assurance claim có phạm vi, kỳ và giới hạn"]
-    G -->|"Không"| I["Finding, remediation, retest"]
+    A["Use cases and assets to protect"] --> B["Abuse cases and impacts"]
+    B --> C["Risk assessment and prioritization"]
+    C --> D["Security invariants / requirements"]
+    D --> E["Control owners and control design"]
+    E --> F["Testing, runtime telemetry, evidence"]
+    F --> G{"Criteria met and evidence sufficient?"}
+    G -->|"Yes"| H["Assurance claim with scope, timeframe, and limits"]
+    G -->|"No"| I["Finding, remediation, retest"]
     I --> E
-    H --> J["Residual risk và quyết định của risk owner"]
-    J --> K["Theo dõi thay đổi / review"]
+    H --> J["Residual risk and risk owner decision"]
+    J --> K["Change monitoring / review"]
     K --> B
 ~~~
 
-### 12.1. Mô hình Claim–Argument–Evidence (CAE)
+### 12.1. Claim–Argument–Evidence (CAE) Model
 
-**Claim:** “Trong phạm vi các luồng export production đã xác định, người dùng không thể nhận dữ liệu học viên ngoài lớp được cấp quyền”.
+**Claim:** "Within the defined production export flows, users cannot receive student data outside their authorized classes."
 
-**Argument:** Mọi đường yêu cầu xuất, xử lý job và tải file thực thi hoặc bảo toàn quyền theo mô hình đã phê duyệt; các negative tests chứng minh đường ngoài quyền bị từ chối; cấu hình production tương ứng với phiên bản đã test; audit log giúp phát hiện sự kiện liên quan.
+**Argument:** Every export request, job processing, and file download path enforces or preserves permissions per the approved model; negative tests prove out-of-scope requests are denied; production configuration matches the tested version; audit logs enable detecting related events.
 
-**Evidence:** Danh sách đường export thuộc phạm vi, policy/source code review, integration tests và kết quả chạy theo build, cấu hình IAM/storage, log, job trace, change record, review ngoại lệ, kết quả retest nếu trước đó fail.
+**Evidence:** Inventory of in-scope export paths, policy/source code reviews, integration tests and build-linked run results, IAM/storage configs, logs, job traces, change records, exception reviews, and retest results if previously failed.
 
-**Giới hạn:** Nếu luồng export ở bên thứ ba hoặc tuyến batch chưa được kiểm tra, không được kết luận claim bao phủ chúng. Nếu thiếu log kỳ đánh giá, chỉ có thể xác nhận điều được test ở thời điểm/phiên bản cụ thể.
+**Limitations:** If third-party export flows or batch routes were not tested, the claim must not assert coverage over them. If assessment-period logs are missing, one can confirm only what was tested at that specific point in time/version.
 
-### 12.2. Bảng truy vết tối thiểu
+### 12.2. Minimum Traceability Table
 
-| Abuse case | Requirement | Control owner | Verification | Evidence | Trạng thái |
+| Abuse Case | Requirement | Control Owner | Verification | Evidence | Status |
 |---|---|---|---|---|---|
-| AB-EXPORT-01 | REQ-EXPORT-01 | Backend | Negative authorization tests | Test result, build, log, config | Đạt/chưa đạt/chưa đủ bằng chứng |
-| AB-EXPORT-02 | REQ-EXPORT-04 | Platform | Thử tải file khi không có quyền | Storage policy, test report | Đạt/chưa đạt/chưa đủ bằng chứng |
-| AB-EXPORT-04 | REQ-EXPORT-03 | Backend + worker owner | Job scope invalid/altered test | Queue schema, worker result | Đạt/chưa đạt/chưa đủ bằng chứng |
-| AB-EXPORT-07 | REQ-EXPORT-06 | SecOps/Platform | Kiểm thử luồng audit event | Log, alert routing, ticket | Đạt/chưa đạt/chưa đủ bằng chứng |
+| AB-EXPORT-01 | REQ-EXPORT-01 | Backend | Negative authorization tests | Test results, build, logs, configs | Pass/fail/insufficient evidence |
+| AB-EXPORT-02 | REQ-EXPORT-04 | Platform | Attempt unauthorized file download | Storage policy, test report | Pass/fail/insufficient evidence |
+| AB-EXPORT-04 | REQ-EXPORT-03 | Backend + worker owner | Invalid/altered job scope tests | Queue schema, worker results | Pass/fail/insufficient evidence |
+| AB-EXPORT-07 | REQ-EXPORT-06 | SecOps/Platform | Test audit event pipeline | Logs, alert routing, tickets | Pass/fail/insufficient evidence |
 
-Đặt **ID ổn định** cho abuse case, requirement, control, test, finding giúp kiểm tra khi thay đổi. Một control có thể giải quyết nhiều kịch bản; một kịch bản cũng thường cần nhiều lớp control. Traceability không tự chứng minh hiệu quả nếu evidence không hợp lệ.
+Assigning **stable IDs** to abuse cases, requirements, controls, tests, and findings aids impact checks upon change. One control can mitigate multiple scenarios; one scenario often requires multiple control layers. Traceability does not prove effectiveness if evidence is invalid.
 
-## 13. Chất lượng test và evidence
+## 13. Test and Evidence Quality
 
-### 13.1. Test không chỉ kiểm tra HTTP status
+### 13.1. Tests Must Check More Than HTTP Status
 
-Một negative test về truy cập trái phép phải kiểm tra:
+A negative test for unauthorized access must verify:
 
-- **Response:** đối tượng ngoài quyền có bị từ chối theo chính sách?
-- **Side effects:** request bị từ chối có vẫn tạo job, gửi email, sửa DB, tạo file hoặc phát sinh quyền không?
-- **Cross-component:** worker, queue, cache, storage, webhook có giữ đúng scope?
-- **Audit behavior:** sự kiện có dấu vết cần thiết mà không lộ token hoặc dữ liệu nhạy cảm không?
-- **Quyền biến động:** sau khi thu hồi hoặc đổi vai trò, hành vi có đúng policy?
-- **Error handling:** lỗi hệ thống có làm bỏ qua authorization, gây lộ dữ liệu hoặc tạo trạng thái không nhất quán không?
+- **Response:** are out-of-scope targets denied per policy?
+- **Side effects:** did a denied request still create a job, send an email, modify the DB, generate a file, or grant permissions?
+- **Cross-component:** do workers, queues, caches, storage, and webhooks preserve scope?
+- **Audit behavior:** do events have required traces without exposing tokens or sensitive data?
+- **Dynamic permissions:** after revoking or changing roles, does behavior match policy?
+- **Error handling:** do system errors bypass authorization, leak data, or leave inconsistent states?
 
-Một response 403 là tín hiệu cần thiết cho một số kịch bản, nhưng không chứng minh **không có dữ liệu đã bị xuất ở bước bất đồng bộ**.
+A `403` response is a necessary signal for some scenarios, yet does not prove **no data was exported asynchronously**.
 
-### 13.2. Ba lớp đánh giá control
+### 13.2. Three Layers of Control Evaluation
 
-| Lớp | Câu hỏi | Evidence ví dụ |
+| Layer | Question | Example Evidence |
 |---|---|---|
-| **Design effectiveness** | Quy tắc có thực sự xử lý abuse case và đường bypass? | Threat model, security requirements, review kiến trúc |
-| **Implementation effectiveness** | Quy tắc có được triển khai đúng ở các điểm thuộc phạm vi? | Code/config deployed, policy export, integration test |
-| **Operating effectiveness** | Quy tắc có hoạt động qua thời gian và thay đổi? | Test theo kỳ, change history, log, sampling, incident/finding |
+| **Design effectiveness** | Do rules genuinely address the abuse case and bypass paths? | Threat model, security requirements, architecture review |
+| **Implementation effectiveness** | Are rules properly implemented across in-scope points? | Deployed code/config, policy exports, integration tests |
+| **Operating effectiveness** | Do rules hold over time and across changes? | Periodic tests, change history, logs, sampling, incidents/findings |
 
-Để dùng trong audit hoặc quyết định rủi ro, evidence cần **đúng mục tiêu, đúng phạm vi, đúng thời kỳ, có nguồn gốc, đủ độ phủ và có thể đối chiếu/tái kiểm tra**. Log thiếu hoặc test chỉ chạy trên mock không tương đương production phải được ghi thành **evidence gap**.
+To be usable in audits or risk decisions, evidence must be **relevant, in-scope, timely, authentic in provenance, sufficiently covering, and reproducible/re-verifiable**. Missing logs or tests run only on mocks unrepresentative of production must be recorded as an **evidence gap**.
 
-Các phép thử có thể chỉ chạy trên môi trường có dữ liệu kiểm thử; cần mô tả giới hạn suy rộng sang production. Hệ thống thực có thể có đường đi thêm, cấu hình khác và dữ liệu tác động khác. Không được lấy kết quả một test làm tuyên bố “không còn lỗ hổng”.
+Tests may run only in test environments with test data; clearly state limits when generalizing to production. Real systems may have additional paths, different configurations, and different data impacts. Never turn one test result into "no vulnerabilities remain."
 
-### 13.3. Bằng chứng chống lại việc chấp nhận kết luận sai
+### 13.3. Evidence Against Accepting Premature Conclusions
 
-Nếu một nhóm khẳng định AB-EXPORT-01 “đã giải quyết” vì giao diện không hiển thị lớp ngoài quyền, hãy hỏi:
+If a team claims `AB-EXPORT-01` is "resolved" because the UI hides unassigned classes, ask:
 
-- API có kiểm tra quyền **tại server** không?
-- Tài khoản thử nghiệm có thực sự không được quyền với lớp 43 không?
-- Worker và storage có thể phát file mà không kiểm tra scope không?
-- Có đường export khác như CSV, email report, batch hoặc mobile API không?
-- Kết quả test thuộc **build và môi trường nào**, có đúng bản production đang chạy không?
-- Đã có thay đổi IAM/config sau thời điểm test chưa?
+- Does the API enforce permissions **server-side**?
+- Did the test account truly lack permission for class 43?
+- Can the worker and storage serve files without checking scope?
+- Are there other export paths like CSV, email reports, batch jobs, or mobile APIs?
+- Which **build and environment** do test results belong to, and do they match running production?
+- Have any IAM/config changes occurred since testing?
 
-Nếu chưa có câu trả lời, kết luận thích hợp là **chưa đủ bằng chứng**, không phải “đạt”.
+Without answers, the appropriate conclusion is **insufficient evidence**, not "pass."
 
-## 14. Vai trò và trách nhiệm trong abuse case review
+## 14. Roles and Responsibilities in Abuse Case Reviews
 
-| Vai trò | Trách nhiệm thực tế |
+| Role | Practical Responsibility |
 |---|---|
-| **Product/Business owner** | Giải thích mục tiêu và quy tắc nghiệp vụ, dữ liệu quan trọng, impact, rủi ro chấp nhận |
-| **Architect/Tech lead** | Mô tả kiến trúc, luồng dữ liệu, trust boundary và chọn cách thực thi security invariant |
-| **Developer/Backend owner** | Thiết kế và triển khai authorization, validation, workflow controls; viết test |
-| **Platform/Operations** | IAM, network, queue, storage, deployment, runtime evidence và recovery |
-| **Security engineer/Threat model facilitator** | Dẫn dắt abuse case workshop, phản biện giả định, giúp xác định controls và test |
-| **QA/Test engineer** | Xây test âm và test hậu điều kiện; lưu kết quả có thể lặp lại |
-| **SOC/SecOps** | Định nghĩa dấu hiệu lạm dụng, log/alert, phát hiện, điều tra và phản hồi |
-| **Risk owner/CISO/GRC** | Ưu tiên rủi ro, đánh giá/khuyến nghị, theo dõi finding và quyết định theo thẩm quyền |
-| **Assessor/Internal audit** | Đánh giá evidence và hiệu quả control theo phạm vi/mức độc lập được giao |
+| **Product/Business owner** | Explains business goals and rules, critical data, impact, acceptable risk |
+| **Architect/Tech lead** | Describes architecture, data flows, trust boundaries, and selects invariant enforcement approaches |
+| **Developer/Backend owner** | Designs and implements authorization, validation, workflow controls; writes tests |
+| **Platform/Operations** | IAM, networking, queues, storage, deployments, runtime evidence, and recovery |
+| **Security engineer/Threat model facilitator** | Leads abuse case workshops, challenges assumptions, helps define controls and tests |
+| **QA/Test engineer** | Builds negative and postcondition tests; retains repeatable results |
+| **SOC/SecOps** | Defines abuse indicators, logs/alerts, detection, investigation, and response |
+| **Risk owner/CISO/GRC** | Prioritizes risks, reviews/advises, tracks findings, and decides within authority |
+| **Assessor/Internal audit** | Evaluates evidence and control effectiveness per assigned scope/independence |
 
-Người viết abuse case không nhất thiết là người phê duyệt residual risk. Cần tách **người vận hành control**, **người kiểm tra kết quả** và **người có thẩm quyền chấp nhận rủi ro**, nhất là khi kịch bản ảnh hưởng dữ liệu nhạy cảm.
+The person who writes an abuse case is not necessarily the one approving residual risk. Separate **control operators**, **result verifiers**, and **authorities accepting risk**, especially when scenarios impact sensitive data.
 
-### Workshop ngắn có thể tổ chức thế nào?
+### How Can a Short Workshop Be Structured?
 
-Một buổi workshop có thể chia thành:
+A workshop can be divided into:
 
-1. **Xác nhận scope và luồng hợp lệ:** product và engineering giải thích use case, data flow, quyền và những giả định.
-2. **Đặt mục tiêu lạm dụng:** cả nhóm đưa ra actor, các biến thể đối tượng, trình tự, quyền và dữ liệu.
-3. **Chọn đường đáng quan tâm:** ưu tiên kịch bản có tác động, điều kiện xảy ra và mức bất định đáng kể.
-4. **Chốt invariant và control:** thống nhất nơi thực thi, owner và tiêu chí kiểm thử.
-5. **Giao đầu ra:** tạo abuse case IDs, issue/requirements, test plan, thời hạn, điều kiện review lại.
+1. **Confirm scope and legitimate flows:** product and engineering explain use cases, data flows, permissions, and assumptions.
+2. **Set abuse goals:** group brainstorms actors, object variations, sequences, permissions, and data.
+3. **Select noteworthy paths:** prioritize scenarios with significant impact, plausibility, and uncertainty.
+4. **Lock invariants and controls:** agree on enforcement points, owners, and test criteria.
+5. **Assign outputs:** create abuse case IDs, issues/requirements, test plans, deadlines, and review triggers.
 
-Cần lưu **quyết định và các câu hỏi chưa trả lời**. Một cuộc họp tạo nhiều ý tưởng nhưng không có owner hay test plan sẽ khó chuyển thành assurance thực chất.
+Record **decisions and unanswered questions**. A meeting generating many ideas without owners or test plans struggles to translate into real assurance.
 
-## 15. Duy trì abuse cases trong SDLC và vận hành
+## 15. Maintaining Abuse Cases Across SDLC and Operations
 
-Threat model thay đổi cùng sản phẩm. Abuse cases nên được xem là tập giả thuyết bảo mật **có vòng đời**, không phải checklist chỉ làm một lần.
+Threat models evolve alongside products. Abuse cases should be treated as **living security hypotheses with a lifecycle**, not a one-time checklist.
 
-| Thời điểm | Hoạt động | Artifact/evidence |
+| Timing | Activity | Artifact/Evidence |
 |---|---|---|
-| Ý tưởng/yêu cầu | Xem xét user journey và mục tiêu bất lợi | Abuse case candidates, security invariants |
-| Thiết kế kiến trúc | Vẽ DFD, trust boundaries, review luồng async | Threat model, quyết định kiến trúc |
-| Phát triển | Tạo requirements, security tests, code review | Issue, pull request, test report |
-| CI/CD và release | Kiểm tra gate, build và cấu hình liên quan | Pipeline result, config snapshot, deployment proof |
-| Vận hành | Theo dõi abuse signals, quyền, drift và sự cố | Log/alert, incident ticket, review control |
-| Khắc phục | Sửa root cause, mở rộng test để ngăn tái diễn | Finding, fix evidence, retest |
-| Thay đổi lớn | Cập nhật actor, data flow, trust boundary, tenant, nhà cung cấp | Model version mới, delta assessment |
+| Concept/requirements | Review user journeys and adverse goals | Abuse case candidates, security invariants |
+| Architecture design | Draw DFDs, trust boundaries, review async flows | Threat model, architectural decisions |
+| Development | Create requirements, security tests, code reviews | Issues, pull requests, test reports |
+| CI/CD and release | Check gates, builds, and relevant configs | Pipeline results, config snapshots, deployment proofs |
+| Operations | Monitor abuse signals, permissions, drift, and incidents | Logs/alerts, incident tickets, control reviews |
+| Remediation | Fix root causes, expand tests to prevent recurrence | Findings, fix evidence, retests |
+| Major changes | Update actors, data flows, trust boundaries, tenants, providers | New model version, delta assessment |
 
-### Trigger tái đánh giá
+### Reassessment Triggers
 
-- Thêm endpoint export, chức năng bulk, tính năng chia sẻ hoặc quyền support mới.
-- Dùng queue/worker mới, đổi storage, link tải hoặc policy khi quyền bị thu hồi.
-- Thêm tenant, phân tách vùng dữ liệu, loại thông tin nhạy cảm hoặc bên thứ ba.
-- Đổi quy trình đăng nhập, refresh/reset token, session hoặc cơ chế authorization.
-- Xuất hiện finding phân quyền, báo cáo lạm dụng, incident hoặc dấu hiệu thử tấn công.
-- Thay cấu hình network/IAM, thay SLA, hợp đồng hoặc nghĩa vụ tuân thủ liên quan.
-- Một assumption quan trọng không còn đúng hoặc một control bù trừ thất bại.
+- Adding export endpoints, bulk features, sharing features, or new support privileges.
+- Introducing new queues/workers, changing storage, download links, or revocation policies.
+- Adding tenants, data residency partitions, sensitive data categories, or third parties.
+- Changing login flows, refresh/reset tokens, sessions, or authorization mechanisms.
+- Authorization findings, abuse reports, incidents, or probing attack signals.
+- Network/IAM config changes, or changes to SLAs, contracts, or compliance obligations.
+- A key assumption fails or a compensating control stops working.
 
-Khi có trigger, không cần viết lại toàn bộ threat model từ đầu; ưu tiên đánh giá **những abuse paths bị ảnh hưởng** và cập nhật requirement, test, evidence, residual risk.
+When triggered, there is no need to rewrite the whole threat model from scratch; prioritize assessing **affected abuse paths** and updating requirements, tests, evidence, and residual risk.
 
-## 16. Các sai lầm thường gặp
+## 16. Common Mistakes
 
-**“Abuse case là danh sách kỹ thuật tấn công.”** Chưa đủ. Kịch bản cần mô tả actor, chức năng, tiền đề, kết quả xấu và yêu cầu kiểm chứng gắn với tài sản.
+**"An abuse case is a list of attack techniques."** Insufficient. Scenarios must describe actor, feature, preconditions, undesired outcome, and verification requirements tied to assets.
 
-**“Đã đăng nhập nghĩa là được phép xem mọi dữ liệu mà API trả được.”** Sai. Authentication xác minh danh tính, còn authorization xác định quyền đối với hành động và đối tượng cụ thể.
+**"Logged in means allowed to view any data the API can return."** Wrong. Authentication verifies identity, whereas authorization governs actions and specific objects.
 
-**“Giao diện ẩn nút thì không thể abuse.”** Sai. API, worker, integration hoặc đường tải khác vẫn có thể nhận request; control cần thực thi ở ranh giới tin cậy phù hợp.
+**"The UI hides the button so it cannot be abused."** Wrong. APIs, workers, integrations, or alternative download paths can still receive requests; controls belong at the appropriate trust boundary.
 
-**“Một request bị từ chối chứng minh dữ liệu không bị lộ.”** Chưa chắc. Side effects và luồng bất đồng bộ có thể tạo file hoặc dữ liệu trước khi trả lỗi.
+**"A denied request proves no data was exposed."** Not necessarily. Side effects and asynchronous flows may generate files or alter state before returning an error.
 
-**“Threat model đã duyệt một lần thì không cần cập nhật.”** Không đúng khi actor, data flow, tài sản hoặc control thay đổi. Cần trigger review và evidence mới.
+**"An approved threat model never needs updating."** Incorrect when actors, data flows, assets, or controls change. Review triggers and fresh evidence are needed.
 
-**“Số lượng abuse cases càng lớn thì bảo mật càng tốt.”** Không tự động. Chất lượng, độ phủ những rủi ro quan trọng và khả năng nối thành test/control quan trọng hơn số lượng.
+**"More abuse cases automatically mean better security."** Not automatically. Quality, coverage of critical risks, and traceability into tests/controls matter more than quantity.
 
-**“Có WAF, SIEM hoặc SAST nên không cần kiểm tra lạm dụng nghiệp vụ.”** Những công cụ này có thể không hiểu quy tắc “giảng viên chỉ xem lớp mình” hay “mỗi giao dịch chỉ được hoàn tiền một lần”. Cần test đúng invariant nghiệp vụ.
+**"We have a WAF, SIEM, or SAST, so we don't need business-abuse checks."** Those tools may not understand rules like "instructors only view their own class" or "each transaction can be refunded only once." Test business invariants explicitly.
 
-**“Không có incident là bằng chứng kịch bản không xảy ra.”** Không đủ nếu log hoặc năng lực phát hiện chưa được xác minh.
+**"No incidents proves the scenario doesn't happen."** Insufficient if logging or detection capability has not been verified.
 
-**“Mọi abuse case đều phải sửa bằng một control.”** Một kịch bản có thể cần các lớp phòng ngừa, phát hiện, phản ứng và khôi phục; mỗi control có thể phục vụ nhiều kịch bản.
+**"Every abuse case is fixed with one control."** One scenario may need preventive, detective, response, and recovery layers; one control may support multiple scenarios.
 
-**“Đã chạy test một lần là không còn residual risk.”** Kết quả test có phạm vi và thời điểm, không loại bỏ mọi bất định. Risk owner cần biết giới hạn và rủi ro còn lại.
+**"Running tests once means zero residual risk."** Test results carry scope and point-in-time limits; they do not eliminate all uncertainty. Risk owners need to know limitations and remaining risk.
 
-## 17. Bài tập thực hành
+## 17. Practical Exercises
 
-### Bài tập A — Từ use case sang abuse case
+### Exercise A — From Use Case to Abuse Case
 
-**Use case:** học viên có thể tải bài tập đã nộp của mình; giảng viên có thể tải bài nộp của học viên thuộc lớp đang được giao.
+**Use case:** students can download their own submitted assignments; instructors can download submissions from students in classes currently assigned to them.
 
-Hãy viết **ít nhất ba abuse cases** khác nhau. Với mỗi case, nêu:
+Write **at least three distinct abuse cases**. For each case, state:
 
-1. Actor và quyền ban đầu.
-2. Entry point và tài sản bị ảnh hưởng.
-3. Preconditions và hành vi lạm dụng ở mức nghiệp vụ.
-4. Ranh giới tin cậy bị thử vượt qua.
-5. Hậu quả không mong muốn và security invariant.
-6. Control, negative test và bằng chứng cần thu thập.
+1. Actor and initial permissions.
+2. Entry point and affected asset.
+3. Preconditions and abusive behavior at the business level.
+4. Trust boundary being tested/crossed.
+5. Undesired outcome and security invariant.
+6. Controls, negative tests, and evidence to collect.
 
-**Gợi ý:** thử đọc bài nộp của học viên khác; thử dùng link tải sau khi quyền lớp bị thu hồi; thử lạm dụng cơ chế chia sẻ file ngoài đối tượng được phép. Đừng mặc định có lỗ hổng khi chưa test.
+**Hint:** try reading another student's submission; try using a download link after class access is revoked; try abusing file sharing outside permitted recipients. Do not assume a vulnerability exists before testing.
 
-### Bài tập B — Đánh giá abuse case chưa đủ cụ thể
+### Exercise B — Evaluating an Underspecified Abuse Case
 
-Một tài liệu viết:
+A document states:
 
-> AB-12: Hacker có thể hack hệ thống để lấy dữ liệu. Mức độ: Critical. Khắc phục: dùng WAF.
+> AB-12: Hackers can hack the system to steal data. Severity: Critical. Remediation: use a WAF.
 
-Hãy chỉ ra những thông tin còn thiếu và viết lại dưới dạng abuse case có thể kiểm chứng.
+Identify the missing information and rewrite it as a verifiable abuse case.
 
-**Định hướng:** Cần xác định use case, dữ liệu/tài sản, actor và quyền, điểm vào, hành vi lạm dụng, ranh giới, hậu quả, lý do đánh giá likelihood/impact, control cần thiết và test. Nếu kịch bản là truy cập chéo tenant, WAF không mặc nhiên thay thế authorization phía server.
+**Guidance:** Define the use case, data/asset, actor and permissions, entry point, abusive behavior, boundaries, consequences, likelihood/impact rationale, required controls, and tests. If the scenario is cross-tenant access, a WAF does not automatically substitute for server-side authorization.
 
-### Bài tập C — Threat modeling cho luồng quên mật khẩu
+### Exercise C — Threat Modeling a Forgot-Password Flow
 
-Hệ thống Java gửi reset link vào email khi người dùng yêu cầu. Hãy mô tả:
+A Java system emails a reset link upon user request. Describe:
 
-- Use case bình thường.
-- Hai abuse cases liên quan **account enumeration** và **reset token replay**.
-- Các security invariants cho response, token, thay đổi mật khẩu và trạng thái session.
-- Test case cho tài khoản hợp lệ/không tồn tại, token đã dùng, token hết hạn và request lặp.
-- Bằng chứng cần lưu theo build, test data, trạng thái token và log có kiểm soát.
+- The normal use case.
+- Two abuse cases involving **account enumeration** and **reset token replay**.
+- Security invariants for responses, tokens, password changes, and session state.
+- Test cases for valid/non-existent accounts, used tokens, expired tokens, and repeated requests.
+- Evidence to retain by build, test data, token states, and controlled logs.
 
-**Gợi ý:** Không cần đặt TTL chung cho mọi hệ thống; cần định nghĩa theo chính sách rủi ro và kiểm chứng thực tế. Tránh ghi token hoặc dữ liệu xác thực vào bản evidence chia sẻ.
+**Hint:** Avoid hardcoding one universal TTL across all systems; define it per risk policy and verify in practice. Avoid putting tokens or auth secrets into widely shared evidence records.
 
-### Bài tập D — Kiểm tra khả năng truy vết assurance
+### Exercise D — Checking Assurance Traceability
 
-Nhóm sản phẩm báo “đã xử lý AB-EXPORT-01” vì có một unit test trả 403. Hãy liệt kê các câu hỏi trước khi chấp nhận claim:
+The product team reports "AB-EXPORT-01 is resolved" because a unit test returns 403. List questions to ask before accepting the claim:
 
-- Unit test có dùng chính sách phân quyền và dữ liệu tương đương thực tế không?
-- Các tuyến controller, worker, storage, mobile và batch có được bao phủ?
-- Có tác vụ/file ngoài quyền được tạo trong lúc test không?
-- Kết quả thuộc phiên bản nào; có evidence bản đó chạy trên production?
-- Đường log và alert có hoạt động trong kỳ đánh giá?
-- Có tài khoản ngoại lệ, quyền support hoặc truy cập khẩn cấp chưa kiểm tra?
-- Finding cũ đã retest và còn hạn chế nào phải báo risk owner?
+- Does the unit test use realistic authorization policies and data?
+- Are controller, worker, storage, mobile, and batch paths covered?
+- Were any unauthorized jobs/files created during testing?
+- Which version do the results belong to; is there evidence that version runs in production?
+- Are logging and alert paths working during the assessment period?
+- Are there exception accounts, support privileges, or emergency access left untested?
+- Were old findings retested, and what limitations must be reported to the risk owner?
 
-**Kết luận gợi ý:** Test 403 là một phần evidence, chưa đủ để kết luận mọi đường export production đã bảo vệ dữ liệu theo security invariant.
+**Suggested conclusion:** A 403 test is part of the evidence, not sufficient to conclude all production export paths protect data per the security invariant.
 
-## 18. Checklist chất lượng abuse case
+## 18. Abuse Case Quality Checklist
 
-Một abuse case đủ tốt để đưa vào threat model và chương trình assurance nên trả lời được:
+An abuse case ready for a threat model and assurance program should answer:
 
-- [ ] Chức năng/use case hợp lệ bị lạm dụng được xác định.
-- [ ] Actor có năng lực và quyền ban đầu rõ; không dùng mô tả “hacker” chung chung.
-- [ ] Tài sản, mục tiêu bảo mật và hậu quả được diễn giải bằng ngôn ngữ nghiệp vụ.
-- [ ] Preconditions, entry point và trust boundaries có thể đối chiếu với kiến trúc.
-- [ ] Đường hành vi và kết quả xấu đủ cụ thể để thiết kế kiểm thử.
-- [ ] Đã tách giả định khỏi điều đã quan sát hoặc kiểm chứng.
-- [ ] Có security invariant, requirements và controls liên quan.
-- [ ] Test mô tả tiền đề, expected result, side effects, logging và evidence.
-- [ ] Có owner, risk priority theo tiêu chí và trạng thái finding/remediation.
-- [ ] Phạm vi, phiên bản, thời kỳ và giới hạn của kết luận được ghi.
-- [ ] Có trigger để cập nhật khi actor, quyền, data flow hoặc control thay đổi.
-- [ ] Các yêu cầu pháp lý/hợp đồng hoặc quyền riêng tư liên quan được đưa vào đánh giá khi áp dụng.
+- [ ] The legitimate feature/use case being abused is identified.
+- [ ] Actor has clear capabilities and initial permissions; avoids vague "hacker" descriptions.
+- [ ] Assets, security objectives, and consequences are expressed in business terms.
+- [ ] Preconditions, entry points, and trust boundaries reconcile with the architecture.
+- [ ] Behavior path and bad outcome are concrete enough to design tests.
+- [ ] Assumptions are separated from observed or verified facts.
+- [ ] Security invariant, requirements, and related controls are specified.
+- [ ] Tests specify preconditions, expected results, side effects, logging, and evidence.
+- [ ] Owner, criteria-based risk priority, and finding/remediation status are recorded.
+- [ ] Scope, version, timeframe, and conclusion limitations are documented.
+- [ ] Update triggers exist when actors, permissions, data flows, or controls change.
+- [ ] Applicable legal/contractual or privacy obligations are incorporated into the assessment.
 
-Checklist giúp rà soát **độ hoàn chỉnh của phân tích**, không phải giấy chứng nhận hệ thống an toàn chỉ vì đã điền đủ ô.
+The checklist reviews **completeness of analysis**, not a certificate that the system is secure merely because boxes are checked.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- **Abuse case mô tả cách chức năng hoặc quy trình bị lạm dụng để tạo kết quả trái mục tiêu bảo mật**, với actor, tiền đề, ranh giới và tác động rõ ràng.
-- Abuse case giúp mở rộng use case hợp lệ bằng **security invariants**: điều hệ thống phải luôn ngăn, bảo vệ hoặc phát hiện.
-- Kịch bản cần nối được chuỗi **abuse case → risk → security requirement → control → test/evidence → assurance claim → residual risk**.
-- Kiểm thử phải xem xét **đường end-to-end và side effects**, không chỉ trạng thái HTTP hay một màn hình giao diện.
-- Bằng chứng có **phạm vi, thời kỳ và giới hạn**; thiếu bằng chứng không được biến thành kết luận “đạt”.
-- Threat modeling và abuse case review là hoạt động **có vòng đời**, được cập nhật khi sản phẩm, dữ liệu, quyền truy cập, kiến trúc, sự cố hoặc nghĩa vụ thay đổi.
-
+- **Abuse cases describe how features or workflows can be abused to produce outcomes against security objectives**, with clear actors, preconditions, boundaries, and impacts.
+- Abuse cases extend legitimate use cases with **security invariants**: what the system must always prevent, protect, or detect.
+- Scenarios must connect the chain **abuse case → risk → security requirement → control → test/evidence → assurance claim → residual risk**.
+- Testing must inspect **end-to-end paths and side effects**, not merely HTTP status codes or one UI screen.
+- Evidence carries **scope, timeframe, and limitations**; missing evidence must never be turned into a "pass" conclusion.
+- Threat modeling and abuse case reviews are **lifecycle activities**, updated as products, data, access permissions, architectures, incidents, or obligations change.

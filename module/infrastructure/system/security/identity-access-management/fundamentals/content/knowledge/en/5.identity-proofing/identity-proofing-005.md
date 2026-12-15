@@ -1,253 +1,253 @@
-# Attribute validation
+# Attribute Validation
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong identity proofing, người đăng ký cung cấp nhiều thuộc tính như họ tên, ngày sinh, địa chỉ, mã nhân viên hoặc quan hệ với một tổ chức. Dữ liệu có vẻ hợp lý chưa đủ để hệ thống tin và sử dụng cho việc ghi danh. **Attribute validation** giúp đánh giá một giá trị thuộc tính có được nguồn phù hợp xác nhận hay không, trong phạm vi và thời điểm nào.
+In identity proofing, registrants provide many attributes such as full name, date of birth, address, employee ID, or affiliation with an organization. Plausible-looking data is not enough for the system to trust and use for enrollment. **Attribute validation** evaluates whether an attribute value is confirmed by an appropriate source, within what scope, and at what time.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểm tra thuộc tính với kiểm tra định dạng và xác minh người đang đăng ký.
-- Chọn nguồn phù hợp cho từng loại thuộc tính thay vì tin mọi dữ liệu từ cùng một nơi.
-- Xử lý kết quả khớp, không khớp, chưa đủ kết luận và lỗi truy vấn nguồn.
-- Lưu nguồn gốc, thời điểm và phạm vi của quyết định mà không sao chép dữ liệu nhạy cảm không cần thiết.
-- Sử dụng thuộc tính đã được kiểm tra trong IAM, đồng thời giữ riêng quyết định xác thực và cấp quyền.
+- Distinguish attribute checking from format checking and verifying the person registering.
+- Select appropriate sources for each attribute type rather than trusting all data from the same place.
+- Handle match, mismatch, inconclusive, and source query error outcomes.
+- Record provenance, timestamps, and decision scope without copying unnecessary sensitive data.
+- Use validated attributes in IAM while keeping authentication and authorization decisions separate.
 
-## 1. Thuộc tính, giá trị và lời khai
+## 1. Attributes, Values, and Claims
 
-**Thuộc tính danh tính** là đặc điểm hoặc thông tin gắn với một chủ thể trong một ngữ cảnh. Ví dụ:
+An **identity attribute** is a characteristic or piece of information associated with a subject in a context. For example:
 
-- Họ tên và ngày sinh phục vụ phân biệt các hồ sơ con người.
-- Địa chỉ liên hệ phục vụ một mục đích nghiệp vụ cụ thể.
-- Mã nhân viên và trạng thái quan hệ lao động phục vụ hệ thống nội bộ.
-- Tổ chức và đơn vị công tác phục vụ mô hình quản lý tài khoản doanh nghiệp.
+- Full name and date of birth serve to distinguish human records.
+- Contact address serves a specific business purpose.
+- Employee ID and employment relationship status serve internal systems.
+- Organization and department serve enterprise account management models.
 
-Cần phân biệt ba thành phần:
+Three components must be distinguished:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| Tên thuộc tính | `employmentStatus` | Hệ thống đang cần biết điều gì |
-| Giá trị được khai | `ACTIVE` | Người đăng ký hoặc một hệ thống nói thuộc tính có giá trị nào |
-| Cơ sở chấp nhận | Hồ sơ nhân sự được phép cung cấp dữ liệu, kiểm tra tại một thời điểm xác định | Vì sao bên sử dụng có thể tin giá trị đó cho mục đích cụ thể |
+| Attribute name | `employmentStatus` | What the system needs to know |
+| Declared value | `ACTIVE` | What the registrant or a system says the attribute's value is |
+| Acceptance basis | HR record authorized to provide data, checked at a specific time | Why the relying party can trust that value for a specific purpose |
 
-Một trường được điền đầy đủ mới tạo ra dữ liệu đầu vào. Khi applicant tự nhập “đang là nhân viên”, đó là **lời khai về một thuộc tính**, chưa phải kết quả kiểm tra.
+A filled-in field only creates input data. When an applicant enters "currently an employee" on their own, that is a **claim about an attribute**, not a check result.
 
-Attribute validation là quá trình đối chiếu hoặc kiểm tra giá trị đó bằng nguồn, bằng chứng và quy tắc phù hợp. Mục tiêu là đưa ra kết luận có căn cứ: chấp nhận được, không khớp hoặc chưa đủ thông tin để kết luận.
+Attribute validation is the process of cross-checking or verifying that value using appropriate sources, evidence, and rules. The goal is to reach a well-founded conclusion: acceptable, mismatched, or insufficient information to conclude.
 
-Không phải mọi thuộc tính đều cần kiểm tra theo cùng một cách. Một tên hiển thị có thể cho phép tự khai; trạng thái nhân viên dùng để mở quyền nội bộ cần cơ sở đáng tin cậy hơn. Mức kiểm tra phải gắn với mục đích sử dụng và hậu quả khi chấp nhận sai.
+Not every attribute needs to be checked in the same way. A display name might be allowed as self-asserted; employee status used to open internal access requires a more trustworthy basis. The level of checking must tie to the usage purpose and consequences of erroneous acceptance.
 
-## 2. Phân biệt các loại kiểm tra
+## 2. Distinguishing Types of Checks
 
-| Hoạt động | Câu hỏi chính | Ví dụ | Điều chưa chứng minh được |
+| Activity | Primary Question | Example | What Remains Unproven |
 |---|---|---|---|
-| Kiểm tra định dạng | Giá trị có đúng kiểu và cấu trúc không? | Ngày hợp lệ theo định dạng đã quy định | Ngày sinh đó thực sự thuộc về applicant |
-| Chuẩn hóa | Các biểu diễn có thể được so sánh theo quy tắc nào? | Đưa ngày về cách biểu diễn thống nhất | Hai hồ sơ chắc chắn là cùng một người |
-| Attribute validation | Giá trị có được nguồn phù hợp hỗ trợ hoặc xác nhận không? | Đối chiếu trạng thái nhân viên với hệ thống nhân sự | Người đang thao tác chính là nhân viên trong hồ sơ |
-| Kiểm tra bằng chứng | Bằng chứng được sử dụng có đáng tin cậy không? | Kiểm tra nguồn phát hành, tính toàn vẹn và nội dung liên quan | Người đang cầm bằng chứng là chủ thể được mô tả |
-| Xác minh mối liên hệ với applicant | Applicant có phải người mà hồ sơ hoặc bằng chứng nói đến không? | Thực hiện bước xác minh phù hợp để gắn người đăng ký với danh tính được khai | Chủ thể được cấp mọi quyền trong ứng dụng |
-| Authentication | Người truy cập có kiểm soát authenticator đã gắn với tài khoản không? | Đăng nhập bằng passkey đã đăng ký | Mọi thuộc tính ngoài đời của tài khoản đều đúng |
-| Authorization | Chủ thể có được thực hiện hành động này không? | Cho đọc hồ sơ nhân sự của chính mình | Quyết định này đúng cho mọi tài nguyên và mọi thời điểm |
+| Format check | Does the value follow the required type and structure? | Valid date per defined format | That the birth date actually belongs to the applicant |
+| Normalization | By what rules can representations be compared? | Converting dates to a uniform representation | That two records definitely belong to the same person |
+| Attribute validation | Is the value supported or confirmed by an appropriate source? | Cross-checking employee status with the HR system | That the person operating the session is the employee in the record |
+| Evidence checking | Is the evidence used trustworthy? | Checking issuing source, integrity, and relevant content | That the person holding the evidence is the described subject |
+| Verifying link to applicant | Is the applicant the person to whom the record or evidence refers? | Performing an appropriate verification step to bind the registrant to the claimed identity | That the subject is granted all permissions in the application |
+| Authentication | Does the accessing party control the authenticator bound to the account? | Signing in with a registered passkey | That all real-world attributes of the account are true |
+| Authorization | Is the subject allowed to perform this action? | Allowing read access to one's own HR profile | That this decision holds for all resources and all times |
 
-Các hoạt động có thể được kết hợp trong một luồng, nhưng cần giữ rõ ý nghĩa của kết quả. Kiểm tra bằng chứng và kiểm tra thuộc tính cũng có thể hỗ trợ nhau: bằng chứng đáng tin cung cấp dữ liệu để đối chiếu thuộc tính; đối chiếu nguồn phù hợp giúp đánh giá nội dung của bằng chứng.
+Activities can be combined in one flow, but the meaning of results must stay clear. Evidence checking and attribute checking can also support each other: trustworthy evidence provides data to cross-check attributes; cross-checking appropriate sources helps evaluate evidence content.
 
-### Ví dụ: email đã được xác nhận
+### Example: Confirmed Email
 
-Applicant nhập địa chỉ email và mở liên kết gửi tới hộp thư đó. Hệ thống có cơ sở cho rằng người thực hiện đang kiểm soát hộp thư tại thời điểm kiểm tra.
+An applicant enters an email address and opens a link sent to that mailbox. The system has basis to believe the actor controlled the mailbox at the time of checking.
 
-Kết quả này không tự xác nhận họ tên, tuổi, quan hệ lao động hay quyền đại diện tổ chức. Hộp thư có tên miền công ty cũng chưa đủ để kết luận tài khoản thuộc một nhân viên đang làm việc; tài khoản có thể dành cho cộng tác viên, được dùng chung hoặc chưa được thu hồi đúng lúc.
+This result does not automatically confirm full name, age, employment relationship, or authority to represent an organization. A mailbox with a company domain is also insufficient to conclude the account belongs to an active employee; the account could be for a contractor, shared, or not yet revoked on time.
 
-Vì vậy, nên ghi nhận đúng điều đã kiểm tra, chẳng hạn “đã xác nhận quyền kiểm soát email”, thay vì dùng nhãn chung “danh tính đã xác minh”.
+Therefore, record strictly what was checked, such as "email control confirmed", instead of using a generic label like "identity verified".
 
-## 3. Nguồn phù hợp phụ thuộc vào từng thuộc tính
+## 3. Appropriate Sources Depend on Each Attribute
 
-Một nguồn có thể đáng tin cậy cho thuộc tính A nhưng không có thẩm quyền xác nhận thuộc tính B.
+A source can be trustworthy for attribute A yet hold no authority to confirm attribute B.
 
-### 3.1. Nguồn có thẩm quyền trong phạm vi nghiệp vụ
+### 3.1. Authoritative Source Within Business Scope
 
-Đây là nguồn chịu trách nhiệm phát hành hoặc duy trì thông tin liên quan trong một phạm vi xác định. Ví dụ, hệ thống nhân sự của tổ chức có thể là nguồn quyết định cho mã nhân viên, đơn vị công tác và trạng thái quan hệ lao động của tổ chức đó.
+This is a source responsible for issuing or maintaining relevant information within a defined scope. For example, an organization's HR system can be the authoritative source for employee IDs, departments, and employment relationship status within that organization.
 
-Điều này không có nghĩa hệ thống nhân sự có thẩm quyền xác nhận mọi thông tin khác. Một địa chỉ liên hệ trong hồ sơ nhân sự có thể chỉ do nhân viên tự cập nhật và chưa trải qua kiểm tra độc lập.
+This does not mean the HR system has authority to confirm all other information. A contact address in an HR profile might simply be self-updated by the employee without independent verification.
 
-### 3.2. Nguồn bổ trợ đáng tin cậy
+### 3.2. Trusted Supplemental Source
 
-Một nguồn có thể cung cấp thông tin hữu ích nhưng không trực tiếp quản lý thuộc tính gốc. Khi dùng nguồn bổ trợ, cần biết dữ liệu đến từ đâu, được kiểm tra như thế nào, cập nhật bao lâu và có phù hợp với quần thể người dùng của dịch vụ không.
+A source can provide useful information without directly managing the original attribute. When using a supplemental source, know where the data came from, how it was checked, how often it updates, and whether it covers the service's user population.
 
-Hai nguồn bổ trợ cùng sao chép dữ liệu từ một hệ thống gốc không tạo thành hai xác nhận độc lập. Nếu dữ liệu gốc sai hoặc cũ, cả hai có thể cùng lặp lại sai sót đó.
+Two supplemental sources copying data from the same origin system do not form two independent confirmations. If the origin data is wrong or stale, both may repeat that error.
 
-### 3.3. Thông tin tự khai
+### 3.3. Self-Asserted Information
 
-Thông tin tự khai có ích để bắt đầu tìm hồ sơ hoặc phục vụ các chức năng không cần độ tin cậy cao. Tuy nhiên, không nên biến nó thành thuộc tính đã được xác nhận chỉ vì người dùng đã đăng nhập hoặc trường dữ liệu được lưu trong cơ sở dữ liệu nội bộ.
+Self-asserted information is useful for initiating record lookups or serving functions not needing high trust. However, do not turn it into a confirmed attribute simply because the user signed in or the field is stored in an internal database.
 
-Ví dụ, người dùng tự nhập chức danh “quản trị viên” vào hồ sơ cá nhân không được làm phát sinh vai trò quản trị hệ thống.
+For example, a user entering the title "administrator" in a personal profile must not give rise to a system administrator role.
 
-### 3.4. Thuộc tính từ nhà cung cấp danh tính
+### 3.4. Attributes from an Identity Provider
 
-Trong SSO hoặc liên kết danh tính, ứng dụng có thể nhận các thuộc tính từ nhà cung cấp danh tính. Cần kiểm tra cả hai lớp:
+In SSO or identity federation, applications can receive attributes from an identity provider. Both layers must be checked:
 
-1. **Thông điệp có hợp lệ không?** Đến từ nhà phát hành đã được cấu hình tin cậy, dành cho bên nhận phù hợp và đáp ứng các kiểm tra của giao thức.
-2. **Thuộc tính có ý nghĩa tin cậy nào?** Nhà phát hành đã xác minh nội dung đó bằng quy trình nào và có được tổ chức cho phép làm nguồn của thuộc tính đó không?
+1. **Is the message valid?** Comes from a configured trusted issuer, intended for the appropriate recipient, and passes protocol checks.
+2. **What trust semantics do the attributes carry?** Through what process did the issuer verify that content, and is it authorized by the organization as a source for that attribute?
 
-Chữ ký hợp lệ bảo vệ nguồn phát hành và tính toàn vẹn của thông điệp. Chữ ký không tự bảo đảm mọi thuộc tính bên trong đều đã được đối chiếu với nguồn ngoài đời, cũng không bảo đảm giá trị luôn còn đúng sau thời điểm phát hành.
+A valid signature protects the issuing source and message integrity. A signature does not automatically guarantee all attributes inside were cross-checked against real-world sources, nor that values remain true after issuance.
 
-## 4. Sáu chiều cần đánh giá khi kiểm tra thuộc tính
+## 4. Six Dimensions to Evaluate When Checking Attributes
 
-### 4.1. Ý nghĩa và phạm vi
+### 4.1. Meaning and Scope
 
-Hai trường có cùng tên chưa chắc có cùng nghĩa. `address` có thể là nơi cư trú, địa chỉ nhận thư hoặc địa chỉ làm việc. `employeeStatus` có thể biểu diễn trạng thái hợp đồng, trạng thái hồ sơ hoặc khả năng đăng nhập.
+Two fields with the same name do not necessarily share the same meaning. `address` could be residential, mailing, or work address. `employeeStatus` could represent contract status, record status, or login capability.
 
-Trước khi đối chiếu, cần xác định đúng ý nghĩa nghiệp vụ. Một kết quả khớp trên trường sai nghĩa không đáp ứng yêu cầu kiểm tra.
+Before cross-checking, determine the exact business meaning. A match on a field with the wrong meaning does not meet verification requirements.
 
-### 4.2. Nguồn gốc và thẩm quyền
+### 4.2. Provenance and Authority
 
-Nguồn nào đang xác nhận giá trị? Nguồn đó chịu trách nhiệm cho thuộc tính trong tổ chức và phạm vi nào? Dữ liệu được lấy trực tiếp, từ bản sao được kiểm soát hay từ nội dung người dùng tự tải lên?
+Which source is confirming the value? For which organization and scope is that source responsible for the attribute? Was data obtained directly, from a controlled replica, or from user-uploaded content?
 
-Không nên coi ảnh chụp một trang hiển thị kết quả là tương đương với phản hồi trực tiếp từ hệ thống nguồn. Kênh truyền và cách kiểm tra tính toàn vẹn ảnh hưởng đến mức tin cậy của kết quả.
+Do not treat a screenshot of a page showing a result as equivalent to a direct response from the source system. Transmission channels and integrity checks affect result confidence.
 
-### 4.3. Tính hiện thời
+### 4.3. Currency (Freshness)
 
-Cần phân biệt:
+Distinguish between:
 
-- Thời điểm ứng dụng nhận hoặc kiểm tra dữ liệu.
-- Thời điểm nguồn cập nhật dữ liệu.
-- Thời điểm giá trị có hiệu lực, nếu thuộc tính có hiệu lực theo thời gian.
+- Time the application received or checked the data.
+- Time the source updated the data.
+- Time the value takes effect, if the attribute is time-bounded.
 
-Một truy vấn thành công lúc 10 giờ không chứng minh bản ghi đã được cập nhật lúc 10 giờ. Người sẽ bắt đầu làm việc vào tuần tới có thể đã có hồ sơ nhân sự nhưng chưa đáp ứng điều kiện quyền dành cho nhân viên hiện tại.
+A successful query at 10:00 AM does not prove the record was updated at 10:00 AM. Someone starting work next week may already have an HR record yet not satisfy access conditions reserved for current employees.
 
-Không có một thời hạn làm mới phù hợp cho mọi thuộc tính. Ngày sinh thường ít thay đổi hơn đơn vị công tác; trạng thái tài khoản hoặc quan hệ lao động có thể cần được cập nhật gần thời điểm ra quyết định truy cập.
+No single refresh period fits every attribute. Date of birth changes less frequently than department; account status or employment relationship may need refreshing close to access decision time.
 
-### 4.4. Mức độ khớp và chất lượng dữ liệu
+### 4.4. Match Quality and Data Quality
 
-Kết quả khớp cần dựa trên quy tắc đã xác định, không chỉ dựa vào cảm giác “trông giống nhau”. Cần xem xét khả năng thiếu trường, lỗi nhập liệu, tên có dấu, nhiều thành phần tên hoặc cách viết địa chỉ khác nhau.
+Match results must rely on defined rules rather than a feeling of "looks similar". Consider missing fields, input typos, accented names, multi-part names, or varying address formats.
 
-Khớp chính xác cũng chưa chắc là đủ nếu thuộc tính không có khả năng phân biệt chủ thể. Nhiều người có thể có cùng họ tên và ngày sinh. Không nên mặc định tổ hợp hai trường đó là mã định danh duy nhất.
+Even an exact match is not necessarily enough if the attribute cannot distinguish subjects. Many people share the same full name and date of birth. Do not assume that combination of two fields is a unique identifier.
 
-### 4.5. Liên kết với đúng hồ sơ
+### 4.5. Linkage to the Right Application
 
-Phản hồi xác nhận một thuộc tính phải thuộc về đúng hồ sơ đang được xử lý. Cần ràng buộc yêu cầu và kết quả với mã hồ sơ đăng ký, chủ thể tham chiếu, tổ chức và lần kiểm tra liên quan.
+A response confirming an attribute must belong to the exact application being processed. Bind requests and results to the registration application ID, reference subject, organization, and relevant check attempt.
 
-Ngay cả khi đã tìm đúng bản ghi nguồn, hệ thống vẫn cần bước phù hợp để xác minh applicant là người gắn với bản ghi đó. Kiểm tra tính đúng đắn của dữ liệu và chứng minh người đang đăng ký là chủ thể của dữ liệu là hai yêu cầu liên quan nhưng khác nhau.
+Even after locating the right source record, the system still needs an appropriate step to verify the applicant is the person tied to that record. Checking data correctness and proving the registrant is the data's subject are two related yet distinct requirements.
 
-### 4.6. Mức cần thiết cho mục đích sử dụng
+### 4.6. Necessity for the Intended Purpose
 
-Chỉ thu thập và kiểm tra những thuộc tính cần cho quyết định. Nếu dịch vụ chỉ cần xác nhận người dùng thuộc tổ chức được phép tham gia, việc thu thập thêm địa chỉ nhà hoặc bản sao bằng chứng không liên quan có thể làm tăng rủi ro mà không cải thiện quyết định.
+Collect and check only attributes needed for the decision. If a service only needs to confirm a user belongs to an eligible organization, collecting home addresses or unrelated evidence copies can increase risk without improving decisions.
 
-Một thiết kế phù hợp thường cung cấp kết quả hoặc thuộc tính tối thiểu cần thiết cho ứng dụng nghiệp vụ, đồng thời bảo vệ dữ liệu gốc ở phạm vi hạn chế hơn.
+An appropriate design typically supplies the minimal required results or attributes to business applications while protecting raw data within a more restricted scope.
 
-## 5. Luồng attribute validation trong identity proofing
+## 5. Attribute Validation Flow in Identity Proofing
 
 ```mermaid
 flowchart TD
-    A[Applicant cung cấp thuộc tính] --> B[Xác định mục đích và thuộc tính cần kiểm tra]
-    B --> C[Kiểm tra kiểu dữ liệu và chuẩn hóa theo quy tắc]
-    C --> D[Chọn nguồn phù hợp cho từng thuộc tính]
-    D --> E[Truy vấn hoặc kiểm tra qua kênh được bảo vệ]
-    E --> F[Kiểm tra nguồn, liên kết hồ sơ và tính hiện thời]
-    F --> G[Đối chiếu theo chính sách]
-    G --> H{Kết quả}
-    H -->|Khớp| I[Ghi kết quả và phạm vi chấp nhận]
-    H -->|Không khớp| J[Bổ sung hoặc xem xét theo quy trình]
-    H -->|Chưa đủ kết luận| J
-    H -->|Nguồn không khả dụng| K[Chờ hoặc dùng phương án dự phòng đã quy định]
-    I --> L[Tiếp tục các bước xác minh và ghi danh còn lại]
+    A[Applicant provides attributes] --> B[Determine purpose and attributes to check]
+    B --> C[Check data types and normalize per rules]
+    C --> D[Select appropriate source per attribute]
+    D --> E[Query or check via protected channel]
+    E --> F[Check source, application binding, and currency]
+    F --> G[Cross-check per policy]
+    G --> H{Result}
+    H -->|Match| I[Record result and acceptance scope]
+    H -->|Mismatch| J[Supplement or review per process]
+    H -->|Inconclusive| J
+    H -->|Source unavailable| K[Wait or use defined fallback plan]
+    I --> L[Continue remaining verification and enrollment steps]
 ```
 
-### Bước 1: Định nghĩa chính sách trước khi so sánh
+### Step 1: Define Policy Before Comparing
 
-Với mỗi thuộc tính, chính sách cần làm rõ:
+For each attribute, policy must clarify:
 
-- Mục đích sử dụng và hậu quả nếu chấp nhận sai.
-- Nguồn được phép cung cấp dữ liệu và phạm vi tin cậy.
-- Cách liên kết hồ sơ đăng ký với bản ghi nguồn.
-- Quy tắc so sánh, yêu cầu về tính hiện thời và cách xử lý thiếu dữ liệu.
-- Điều kiện cần người xem xét hoặc cần một phương án xác minh khác.
+- Intended usage and consequences of erroneous acceptance.
+- Sources authorized to supply data and trust scope.
+- How registration applications link to source records.
+- Comparison rules, currency requirements, and missing-data handling.
+- Conditions requiring human review or an alternative verification method.
 
-Không nên để nhân viên hỗ trợ tự quyết từng trường hợp mà không có tiêu chí hoặc quyền xử lý được phân công.
+Support staff should not decide cases ad hoc without criteria or assigned handling authority.
 
-### Bước 2: Kiểm tra đầu vào và chuẩn hóa có kiểm soát
+### Step 2: Controlled Input Validation and Normalization
 
-Chuẩn hóa giúp giảm khác biệt về cách biểu diễn, nhưng không được làm mất ý nghĩa quan trọng.
+Normalization reduces representation differences, but must not discard critical meaning.
 
-| Loại dữ liệu | Cách xử lý hữu ích | Điều cần tránh |
+| Data Type | Useful Handling | What to Avoid |
 |---|---|---|
-| Ngày | Quy định định dạng đầu vào rõ ràng và kiểm tra ngày hợp lệ | Tự đoán ngày/tháng khi biểu diễn có thể hiểu theo nhiều cách |
-| Họ tên | Hỗ trợ Unicode và quy tắc so sánh phù hợp với đối tượng người dùng | Xóa mọi dấu hoặc bỏ thành phần tên rồi tự kết luận hai người là một |
-| Mã nhân viên | Kiểm tra theo đặc tả của hệ thống phát hành và phạm vi tổ chức | Xóa số 0 đầu hoặc đổi kiểu dữ liệu làm biến đổi mã |
-| Địa chỉ | Phân biệt loại địa chỉ và chuẩn hóa theo cấu trúc dữ liệu đã chọn | Coi mọi cách viết gần giống là cùng nơi cư trú |
-| Email | Kiểm tra cấu trúc và xử lý theo chính sách của hệ thống liên quan | Tự bỏ dấu chấm hoặc phần sau dấu cộng cho mọi nhà cung cấp |
+| Dates | Specify clear input formats and validate legitimate dates | Guessing day/month when representation is ambiguous |
+| Full names | Support Unicode and comparison rules suited to user population | Stripping all diacritics or dropping name parts and concluding two people are one |
+| Employee ID | Validate per issuing system spec and organizational scope | Dropping leading zeros or changing data types in ways that alter IDs |
+| Addresses | Distinguish address types and normalize per chosen data structure | Treating any similar-looking spelling as the same residence |
+| Emails | Validate structure and handle per policies of involved systems | Automatically removing dots or plus-tags for every provider |
 
-Nếu cần giữ dữ liệu trước và sau chuẩn hóa để giải trình, việc lưu giữ vẫn phải theo mục đích và thời gian cần thiết. Không phải bản ghi nào cũng cần sao chép nguyên đầu vào vào log.
+If data before and after normalization must be kept for accountability, retention must still follow purpose and needed duration. Not every record needs raw inputs copied into logs.
 
-### Bước 3: Kiểm tra nguồn và đối chiếu
+### Step 3: Source Verification and Cross-Checking
 
-Máy chủ thực hiện hoặc kiểm soát bước lấy kết quả. Nếu tích hợp với dịch vụ ngoài, cần kiểm tra nguồn phản hồi, tính toàn vẹn và việc phản hồi thuộc đúng yêu cầu đã gửi.
+The server executes or controls result retrieval. When integrating external services, verify the response source, integrity, and that the response belongs to the exact request sent.
 
-Không nhận một tham số do trình duyệt tự khai như `attributeValidated=true` làm bằng chứng thành công. Cũng không cho applicant tùy ý chọn một hồ sơ nguồn khác bằng cách thay mã trong yêu cầu.
+Do not accept a browser-declared parameter like `attributeValidated=true` as proof of success. Also do not allow an applicant to arbitrarily pick a different source record by altering an ID in the request.
 
-Quy tắc so sánh có thể khác nhau theo từng trường. Một mã được hệ thống nguồn phát hành thường cần so sánh theo đặc tả chính xác; họ tên có thể cần xử lý khác biệt cách biểu diễn. Nếu dùng so khớp gần đúng, phải có ngưỡng, cơ chế xử lý không chắc chắn và kiểm soát phù hợp. Điểm tương đồng không tự trở thành bằng chứng chắc chắn rằng hai hồ sơ thuộc cùng người.
+Comparison rules may differ by field. An ID issued by a source system usually requires exact comparison per specification; full names may need to handle representation variations. If fuzzy matching is used, thresholds, uncertainty handling, and appropriate controls are required. Similarity scores do not automatically become definitive proof that two records belong to the same person.
 
-### Bước 4: Ghi kết quả theo từng thuộc tính
+### Step 4: Record Results per Attribute
 
-Kết quả cần đủ chi tiết để không biến “một số trường đạt” thành “toàn bộ danh tính đạt”. Ví dụ, trạng thái quan hệ lao động có thể được nguồn nhân sự xác nhận trong khi địa chỉ liên hệ vẫn là thông tin tự khai.
+Results must be granular enough not to turn "some fields passed" into "entire identity passed". For instance, employment status may be confirmed by HR while contact address remains self-asserted.
 
-Những trạng thái minh họa sau giúp giữ đúng ý nghĩa:
+The following illustrative statuses help preserve accurate meaning:
 
-| Kết quả | Cách hiểu | Hướng xử lý thường gặp |
+| Result | Interpretation | Common Next Action |
 |---|---|---|
-| `MATCH` | Giá trị đáp ứng quy tắc đối chiếu trong phạm vi đã định | Tiếp tục nếu những điều kiện bắt buộc khác cũng đáp ứng |
-| `MISMATCH` | Có khác biệt theo quy tắc và nguồn đang sử dụng | Yêu cầu sửa, bổ sung hoặc xem xét theo chính sách |
-| `INCONCLUSIVE` | Dữ liệu hoặc mức phân biệt chưa đủ để kết luận | Bổ sung cơ sở hoặc chọn phương án phù hợp khác |
-| `SOURCE_UNAVAILABLE` | Không lấy được kết quả đáng tin từ nguồn | Chờ, thử lại có kiểm soát hoặc dùng phương án dự phòng đã quy định |
+| `MATCH` | Value meets cross-checking rules within defined scope | Continue if other mandatory conditions are also met |
+| `MISMATCH` | Discrepancy exists per rules and source in use | Request correction, supplement, or review per policy |
+| `INCONCLUSIVE` | Data or distinguishing power is insufficient to conclude | Supplement basis or choose another suitable method |
+| `SOURCE_UNAVAILABLE` | Unable to obtain trustworthy result from source | Wait, controlled retry, or use defined fallback plan |
 
-Đây là tên trạng thái minh họa, không phải tập trạng thái bắt buộc. Trường hợp nguồn không có bản ghi cũng cần được diễn giải theo độ bao phủ và ý nghĩa phản hồi của nguồn. “Không tìm thấy” không tự đồng nghĩa thông tin người dùng là giả.
+These are illustrative status names, not a mandatory status set. Cases where the source has no record must also be interpreted per source coverage and response semantics. "Not found" does not automatically mean user info is fake.
 
-### Bước 5: Ra quyết định cho bước kế tiếp
+### Step 5: Decide the Next Step
 
-Kết quả đối chiếu là đầu vào của quá trình proofing. Nếu thuộc tính bắt buộc chưa đủ cơ sở, không được mặc nhiên chuyển thành đạt chỉ để hoàn tất luồng.
+Cross-check results are inputs to proofing. If a mandatory attribute lacks sufficient basis, do not silently flip it to passed just to finish the flow.
 
-Hệ thống có thể giữ hồ sơ ở trạng thái chờ, yêu cầu bổ sung hoặc chuyển xử lý thủ công. Một dịch vụ cho phép chức năng giới hạn trước khi hoàn tất phải quy định rõ phạm vi đó; sự cố truy vấn nguồn không được tự mở quyền vốn yêu cầu kết quả kiểm tra thành công.
+The system can keep the application pending, request supplementation, or route to manual handling. A service permitting limited functionality before completion must clearly define that scope; source query failures must never open permissions that require successful check results.
 
-## 6. Ví dụ: kiểm tra thuộc tính trong cổng nhân viên
+## 6. Example: Checking Attributes in an Employee Portal
 
-Giả sử cổng nội bộ cần ghi danh nhân viên mới và có hệ thống nhân sự làm nguồn cho quan hệ lao động. Người đăng ký khai tên, mã nhân viên và email liên hệ.
+Suppose an internal portal needs to enroll new employees and uses an HR system as the source for employment relationships. The registrant enters name, employee ID, and contact email.
 
-### 6.1. Xác định đúng dữ liệu cần sử dụng
+### 6.1. Identify the Exact Data Needed
 
-| Thuộc tính hoặc điều kiện | Nguồn/cơ chế kiểm tra | Phạm vi kết luận |
+| Attribute or Condition | Source/Checking Mechanism | Scope of Conclusion |
 |---|---|---|
-| Mã nhân viên thuộc tổ chức | Hệ thống nhân sự trong tổ chức tương ứng | Bản ghi mã đó tồn tại và liên kết với hồ sơ nguồn cụ thể |
-| Tên theo hồ sơ nhân sự | Đối chiếu với hồ sơ nguồn đã liên kết | Giá trị khai phù hợp với dữ liệu nhân sự theo quy tắc so sánh |
-| Quan hệ lao động đang hiệu lực | Trạng thái và thời gian hiệu lực tại nguồn nhân sự | Hồ sơ đáp ứng điều kiện quan hệ lao động tại thời điểm đánh giá |
-| Quyền kiểm soát email | Hoàn thành thử thách gửi tới hộp thư | Người thực hiện kiểm soát hộp thư trong lần kiểm tra |
-| Đơn vị công tác | Nguồn nhân sự được tổ chức chỉ định | Đơn vị công tác theo dữ liệu nguồn tại thời điểm liên quan |
+| Employee ID belongs to organization | HR system in corresponding organization | Record for that ID exists and links to a specific source record |
+| Name per HR record | Cross-check against linked source record | Declared value matches HR data per comparison rules |
+| Active employment relationship | Status and effective dates at HR source | Record meets employment conditions at evaluation time |
+| Email control | Completing challenge sent to mailbox | Actor controlled the mailbox during the check |
+| Department | Organization-designated HR source | Department per source data at relevant time |
 
-Việc applicant biết một mã nhân viên hợp lệ chưa chứng minh applicant là người gắn với mã đó. Nếu có lời mời ghi danh liên kết sẵn với hồ sơ nhân sự, hệ thống cần bảo vệ lời mời và kiểm tra mối liên hệ đó; không chỉ tin mã nhân viên được gõ lại trên giao diện.
+An applicant knowing a valid employee ID does not prove the applicant is the person tied to that ID. If an enrollment invitation is pre-linked to the HR record, the system must protect the invitation and check that link—not merely trust an employee ID retyped in the UI.
 
-### 6.2. Trường hợp khớp nhưng chưa thể hoàn tất ghi danh
+### 6.2. Matching Yet Not Ready to Complete Enrollment
 
-Tên và mã nhân viên khớp với nguồn. Tuy nhiên, applicant chưa hoàn thành bước xác minh mối liên hệ với danh tính trong hồ sơ, hoặc chưa đăng ký authenticator theo chính sách.
+Name and employee ID match the source. However, the applicant has not completed verifying their link to the identity in the record, or has not registered an authenticator per policy.
 
-Hệ thống nên ghi nhận các thuộc tính đã đạt yêu cầu đối chiếu và tiếp tục những bước còn thiếu. Không nên kích hoạt tài khoản sử dụng bình thường chỉ vì một dịch vụ đối chiếu trả về thành công.
+The system should record that those attributes passed cross-checking and continue with remaining missing steps. Do not activate the account for normal use just because a cross-check service returned success.
 
-### 6.3. Trường hợp tên khác cách biểu diễn
+### 6.3. Differing Name Representations
 
-Nguồn nhân sự lưu tên có dấu, còn applicant nhập tên không dấu. Đây có thể là khác biệt nhập liệu, cũng có thể dẫn đến nhầm người nếu chỉ so sánh gần đúng.
+The HR source stores names with diacritics, while the applicant enters a name without diacritics. This could be an input difference, or it could cause misidentification if matched only approximately.
 
-Hệ thống áp dụng quy tắc đã định và sử dụng thêm cơ sở phù hợp. Nếu chưa đủ phân biệt, hồ sơ cần được bổ sung hoặc xem xét. Không tự sửa tên trong nguồn nhân sự để làm kết quả khớp.
+The system applies defined rules and uses appropriate additional basis. If distinguishing power is insufficient, the application needs supplementation or review. Do not modify the name in the HR source to make the result match.
 
-### 6.4. Trường hợp nhân viên chưa đến ngày bắt đầu
+### 6.4. Employee Prior to Start Date
 
-Nguồn có hồ sơ và mã nhân viên hợp lệ, nhưng quan hệ lao động có hiệu lực từ tuần sau. Tùy chính sách, người đó có thể được dùng một số chức năng chuẩn bị onboarding, còn quyền nội bộ chính thức chỉ có hiệu lực từ ngày bắt đầu.
+The source has a valid record and employee ID, but employment takes effect next week. Depending on policy, that person may use certain onboarding preparation features while official internal permissions take effect only on the start date.
 
-Điều này cho thấy “thuộc tính có bản ghi hợp lệ” và “điều kiện cấp quyền đang được đáp ứng” là hai kết luận khác nhau.
+This shows that "attribute has a valid record" and "access-granting conditions are currently satisfied" are two distinct conclusions.
 
-### 6.5. Trường hợp nguồn nhân sự bị gián đoạn
+### 6.5. HR Source Outage
 
-Không truy vấn được nguồn là lỗi vận hành, chưa phải kết luận applicant khai sai. Hồ sơ có thể chờ kiểm tra lại hoặc được chuyển sang phương án dự phòng có kiểm soát.
+Being unable to query the source is an operational error, not a conclusion that the applicant declared false info. The application can wait for re-checking or move to a controlled fallback plan.
 
-Nếu nguồn không khả dụng, không tự cấp vai trò `employee` dựa trên tên miền email. Phương án dự phòng phải bảo đảm mức kiểm soát phù hợp với quyết định cần thực hiện.
+If the source is unavailable, do not automatically grant the `employee` role based on email domain. Fallback plans must maintain controls appropriate for the decision being made.
 
-## 7. Mô hình hóa kết quả và nguồn gốc
+## 7. Modeling Results and Provenance
 
-Ví dụ dưới đây dùng mã và thời điểm giả để minh họa cấu trúc kết quả. Dữ liệu không phải định dạng giao thức hay tiêu chuẩn bắt buộc.
+The example below uses dummy IDs and timestamps to illustrate result structure. The data is not a protocol format or mandatory standard.
 
 ```json
 {
@@ -277,119 +277,119 @@ Ví dụ dưới đây dùng mã và thời điểm giả để minh họa cấu
 }
 ```
 
-Một số điểm thiết kế cần giữ rõ:
+Design points to keep clear:
 
-- `applicationId` gắn quyết định với đúng hồ sơ; `organizationId` giúp xác định phạm vi tổ chức.
-- `validationPolicyId` cho biết kết quả được đánh giá theo bộ quy tắc nào.
-- `sourceId` và mã tham chiếu hỗ trợ truy vết nguồn; bản thân những mã này vẫn cần được kiểm soát truy cập.
-- `sourceUpdatedAt` khác `checkedAt`. Chỉ lưu thời điểm cập nhật nguồn nếu nguồn thực sự cung cấp và định nghĩa ý nghĩa của nó.
-- `effectiveFrom` minh họa thuộc tính có thời điểm hiệu lực; nếu có thời điểm kết thúc hiệu lực, quyết định cũng phải xét đến.
-- Kết luận cấp tổng thể chỉ nói những thuộc tính bắt buộc đã đáp ứng chính sách; nó không tự xác nhận mọi thuộc tính khác hoặc hoàn tất toàn bộ identity proofing.
+- `applicationId` binds the decision to the exact application; `organizationId` establishes organizational scope.
+- `validationPolicyId` indicates which rule set evaluated the result.
+- `sourceId` and reference IDs support source traceability; those IDs themselves still require access controls.
+- `sourceUpdatedAt` differs from `checkedAt`. Store source update timestamps only if the source actually provides and defines their meaning.
+- `effectiveFrom` illustrates an attribute with an effective timestamp; if an expiration timestamp exists, decisions must evaluate it too.
+- The overall conclusion states only that mandatory attributes satisfied policy; it does not automatically confirm all other attributes or complete all identity proofing.
 
-Ứng dụng không nhất thiết phải sao chép toàn bộ giá trị nguồn vào kết quả. Có thể lưu kết luận cùng tham chiếu được bảo vệ, hoặc chỉ truyền thuộc tính tối thiểu mà bên nhận cần. Khả năng giải trình và nhu cầu lưu giữ phải được cân đối với việc giảm dữ liệu nhạy cảm.
+Applications do not necessarily have to copy all source values into results. One can store conclusions with protected references, or pass only minimal attributes needed by the recipient. Accountability and retention needs must be balanced against minimizing sensitive data.
 
-## 8. Logic quyết định minh họa
+## 8. Illustrative Decision Logic
 
-Đoạn giả mã sau cho thấy cách giữ riêng lỗi nguồn, kết quả không khớp và tiến độ proofing. Nó không phải mã triển khai hoàn chỉnh.
+The pseudocode below shows how to keep source errors, mismatches, and proofing progress separate. It is not complete implementation code.
 
 ```text
-kiemTraThuocTinh(hoSo, chinhSach):
-    xacNhanYeuCauThuocDungHoSoVaToChuc()
-    danhSachKetQua = []
+validateAttributes(application, policy):
+    confirmRequestBelongsToRightApplicationAndOrg()
+    results = []
 
-    voi moi thuocTinhBatBuoc trong chinhSach:
-        nguon = chonNguonDuocPhep(thuocTinhBatBuoc)
-        phanHoi = truyVanNguon(nguon, thamChieuDaDuocKiemSoat)
+    for each requiredAttribute in policy:
+        source = selectAuthorizedSource(requiredAttribute)
+        response = querySource(source, controlledReference)
 
-        neu khongNhanDuocPhanHoiDangTinCay(phanHoi):
-            ghiKetQua(SOURCE_UNAVAILABLE)
-            tiepTucThuocTinhKeTiep()
+        if not receivedTrustworthyResponse(response):
+            recordResult(SOURCE_UNAVAILABLE)
+            continueNextAttribute()
 
-        neu khongGanDuocVoiDungHoSo(phanHoi):
-            dungXuLyVaGhiNhanSuCoLienKet()
+        if cannotBindToRightApplication(response):
+            stopProcessingAndLogLinkageIncident()
 
-        neu duLieuKhongDuHoacKhongDapUngYeuCauHienThoi(phanHoi):
-            ghiKetQua(INCONCLUSIVE)
-            tiepTucThuocTinhKeTiep()
+        if insufficientDataOrFailsCurrency(response):
+            recordResult(INCONCLUSIVE)
+            continueNextAttribute()
 
-        ghiKetQua(doiChieuTheoQuyTac(hoSo, phanHoi, chinhSach))
+        recordResult(crossCheckByRules(application, response, policy))
 
-    neu moiThuocTinhBatBuocDeuDat(danhSachKetQua):
-        traVe(ATTRIBUTES_VALIDATED)
+    if allRequiredAttributesPassed(results):
+        return(ATTRIBUTES_VALIDATED)
 
-    traVe(quyetDinhXuLyTiepTheoChinhSach(danhSachKetQua))
+    return(decideNextHandlingPerPolicy(results))
 ```
 
-Trong triển khai thực tế, cần bảo đảm việc ghi kết quả và chuyển bước không bị sai khi có yêu cầu gửi lại hoặc xử lý đồng thời. Callback cũ hoặc kết quả của một lần kiểm tra khác không được áp dụng nhầm sang hồ sơ hiện tại.
+In real implementations, ensure result recording and step transitions do not break under retried requests or concurrency. Stale callbacks or results from another check attempt must not mistakenly apply to the current application.
 
-Khi có kết quả `ATTRIBUTES_VALIDATED`, luồng ghi danh vẫn phải đánh giá những điều kiện còn lại như xác minh applicant, gắn authenticator và kích hoạt tài khoản theo chính sách. Đây không phải tín hiệu trực tiếp để cấp mọi quyền nghiệp vụ.
+Upon reaching `ATTRIBUTES_VALIDATED`, the enrollment flow must still evaluate remaining conditions such as verifying the applicant, binding authenticators, and activating the account per policy. This is not a direct signal to grant all business permissions.
 
-## 9. Sử dụng thuộc tính sau khi ghi danh
+## 9. Using Attributes After Enrollment
 
-### 9.1. Thuộc tính có vòng đời
+### 9.1. Attributes Have Lifecycles
 
-Một giá trị đã được kiểm tra có thể thay đổi. Nhân viên chuyển phòng ban, thay đổi tên, đổi địa chỉ hoặc kết thúc quan hệ lao động. Hệ thống cần biết thuộc tính nào cần cập nhật theo sự kiện, thuộc tính nào cần làm mới và bên nào chịu trách nhiệm sửa nguồn gốc.
+A checked value can change. Employees transfer departments, change names, change addresses, or end employment. Systems need to know which attributes require event-driven updates, which require refreshing, and who is responsible for correcting origin sources.
 
-Khi có tranh chấp hoặc sai dữ liệu, người dùng cần một đường xử lý phù hợp. Sửa giá trị trong một ứng dụng con không bảo đảm các hệ thống khác nhận được giá trị đúng nếu nguồn được chỉ định vẫn giữ dữ liệu cũ.
+When data is disputed or wrong, users need an appropriate resolution path. Editing a value in a downstream app does not guarantee other systems receive the right value if the designated origin source still holds stale data.
 
-### 9.2. RBAC và ABAC
+### 9.2. RBAC and ABAC
 
-Trong RBAC, thuộc tính đã được kiểm tra có thể là đầu vào để đề xuất hoặc gán vai trò theo chính sách. Trong ABAC, thuộc tính có thể được dùng trực tiếp làm điều kiện của quyết định truy cập.
+In RBAC, validated attributes can serve as inputs to suggest or assign roles per policy. In ABAC, attributes can be used directly as conditions for access decisions.
 
-Ví dụ, phòng ban của người dùng có thể góp phần xác định phạm vi tài liệu được đọc. Tuy nhiên, chính sách vẫn cần xác định ai được đọc loại tài liệu nào và khi nào. Thuộc tính `department=Finance` không tự có nghĩa người dùng được xem mọi dữ liệu tài chính.
+For instance, a user's department may help define the scope of readable documents. However, policy still needs to specify who may read which document types and when. `department=Finance` does not automatically mean the user may view all financial data.
 
-Không để người dùng chỉnh sửa thuộc tính hồ sơ cá nhân rồi hệ thống tự coi giá trị đó là nguồn cấp quyền đáng tin cậy. Các thuộc tính ảnh hưởng đặc quyền cần có nguồn cập nhật và quyền thay đổi được kiểm soát.
+Do not let users edit personal profile attributes and have the system automatically treat those values as trusted privilege sources. Attributes affecting privileges need controlled update sources and modification rights.
 
-### 9.3. SSO, token và phiên
+### 9.3. SSO, Tokens, and Sessions
 
-Token hoặc phiên có thể giữ một bản chụp thuộc tính tại thời điểm phát hành. Nếu trạng thái công việc hoặc quyền thay đổi sau đó, bản chụp có thể cũ dù token vẫn hợp lệ về kỹ thuật.
+Tokens or sessions may capture a snapshot of attributes at issuance time. If job status or permissions change later, that snapshot can be stale even while the token remains technically valid.
 
-Thiết kế phải xác định cách xử lý thay đổi: thời hạn phù hợp, làm mới dữ liệu, đánh giá lại từ máy chủ, thu hồi phiên hoặc cơ chế đồng bộ theo sự kiện tùy kiến trúc. Với quyết định nhạy cảm, không nên mặc định tin vô thời hạn một thuộc tính được đưa vào phiên từ lúc ghi danh.
+Designs must define how changes are handled: appropriate lifetimes, data refreshes, server-side re-evaluation, session revocation, or event-driven synchronization depending on architecture. For sensitive decisions, do not implicitly trust indefinitely an attribute placed in a session at enrollment time.
 
-MFA có thể tăng độ tin cậy vào việc người truy cập kiểm soát phương tiện xác thực phù hợp. MFA không tự sửa một thuộc tính sai hoặc làm mới một quan hệ lao động đã hết hiệu lực.
+MFA increases confidence that the accessing party controls an appropriate authenticator. MFA does not automatically fix a wrong attribute or renew an expired employment relationship.
 
-### 9.4. Danh tính workload
+### 9.4. Workload Identities
 
-Với danh tính workload, những thuộc tính như môi trường chạy, dự án sở hữu và chủ thể vận hành cũng cần nguồn đáng tin cậy. Nhãn do workload tự gửi lên không nên tự động được dùng để cấp quyền đặc biệt.
+For workload identities, attributes such as runtime environment, owning project, and operating subject also need trusted sources. Labels self-reported by a workload should not automatically grant special privileges.
 
-Nguồn xác nhận thường thuộc hệ thống cấp phát, nền tảng chạy hoặc cơ chế chứng thực phù hợp, thay vì quy trình thu thập bằng chứng dành cho con người. Nguyên tắc chung vẫn giữ nguyên: biết ai xác nhận thuộc tính, xác nhận trong phạm vi nào và dữ liệu có đủ hiện thời để sử dụng không.
+Confirmation sources typically belong to provisioning systems, runtime platforms, or appropriate attestation mechanisms, rather than human evidence-collection workflows. The general principle holds: know who confirms the attribute, in what scope, and whether data is fresh enough to use.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Vì sao nguy hiểm | Hướng thiết kế phù hợp |
+| Mistake | Why It Is Dangerous | Appropriate Design Direction |
 |---|---|---|
-| Coi kiểm tra định dạng là xác nhận nội dung | Dữ liệu giả vẫn có thể đúng mẫu | Giữ riêng kết quả định dạng và kết quả đối chiếu nguồn |
-| Dùng một cờ `verified` cho mọi thuộc tính | Bên nhận không biết trường nào được kiểm tra và bằng cách nào | Lưu phạm vi, nguồn và thời điểm theo thuộc tính hoặc nhóm kiểm tra rõ ràng |
-| Tin mọi trường từ nhà cung cấp SSO như nhau | Một số trường có thể chỉ là thông tin tự khai | Xác định ý nghĩa và quy trình của từng thuộc tính nhận được |
-| Tự gộp tài khoản theo tên hoặc email | Có thể gắn nhầm danh tính và quyền | Dùng liên kết chủ thể được kiểm soát cùng quy trình liên kết tài khoản phù hợp |
-| Coi hai bản sao cùng nguồn là hai xác nhận độc lập | Không giảm được rủi ro sai từ nguồn gốc | Theo dõi nguồn gốc và mức độc lập của các nguồn |
-| Coi lỗi mạng là thông tin giả | Từ chối sai người dùng do sự cố vận hành | Tách lỗi nguồn khỏi kết quả đối chiếu nghiệp vụ |
-| Coi không tìm thấy bản ghi là bằng chứng gian lận | Nguồn có thể thiếu dữ liệu hoặc chưa đồng bộ | Đánh giá độ bao phủ và có đường bổ sung hoặc xem xét |
-| Đọc thuộc tính từ trình duyệt để cấp vai trò | Applicant có thể tự sửa yêu cầu | Máy chủ lấy hoặc kiểm tra dữ liệu từ nguồn được phép |
-| Ghi nguyên dữ liệu nhạy cảm vào log | Làm tăng bề mặt lộ lọt | Ghi kết quả, mã lý do và tham chiếu tối thiểu cần thiết |
-| Dùng kết quả một lần cho mọi quyết định sau này | Thuộc tính động có thể đã thay đổi | Quản lý thời điểm hiệu lực và chính sách làm mới |
+| Treating format checking as content confirmation | Fake data can still fit templates | Keep format check results separate from source cross-check results |
+| Using one `verified` flag for all attributes | Recipients do not know which fields were checked or how | Store scope, source, and timestamps per attribute or clear check group |
+| Trusting all fields from an SSO provider equally | Some fields may only be self-asserted | Identify semantics and process of each received attribute |
+| Auto-merging accounts by name or email | Can attach wrong identity and permissions | Use controlled subject links and proper account-linking flows |
+| Treating two copies of the same source as two independent confirmations | Does not reduce risk of origin source error | Track provenance and degree of source independence |
+| Treating network errors as fake info | Falsely rejects users due to operational outages | Separate source errors from business cross-check outcomes |
+| Treating record-not-found as proof of fraud | Source may lack coverage or lag synchronization | Evaluate coverage and provide supplement or review paths |
+| Reading browser attributes to grant roles | Applicants can tamper with requests | Server retrieves or verifies data from authorized sources |
+| Writing raw sensitive data into logs | Expands exposure surface | Log outcomes, reason codes, and minimal required references |
+| Reusing a one-time result for all later decisions | Dynamic attributes may have changed | Manage effective windows and refresh policies |
 
-## 11. Kiểm toán, bảo vệ dữ liệu và xử lý ngoại lệ
+## 11. Auditing, Data Protection, and Exception Handling
 
-Một quyết định kiểm tra thuộc tính cần đủ dấu vết để giải thích:
+An attribute check decision needs enough trail to explain:
 
-- Đã kiểm tra thuộc tính nào của hồ sơ nào và trong tổ chức nào.
-- Dùng nguồn và chính sách nào.
-- Kết quả là khớp, không khớp, chưa đủ kết luận hay không lấy được dữ liệu.
-- Khi nào truy vấn, khi nào quyết định và ai hoặc dịch vụ nào thực hiện.
-- Có xử lý thủ công hoặc ngoại lệ nào, do ai có thẩm quyền phê duyệt.
+- Which attribute of which application and in which organization was checked.
+- Which source and policy were used.
+- Whether the result was match, mismatch, inconclusive, or unavailable.
+- When the query happened, when the decision happened, and which person or service executed it.
+- Any manual handling or exceptions, and who with authority approved them.
 
-Không cần đưa mật khẩu, OTP, token truy cập, ảnh bằng chứng hoặc toàn bộ phản hồi chứa dữ liệu cá nhân vào log để đạt mục tiêu trên. Trường hợp cần giữ bằng chứng phục vụ xử lý, dữ liệu phải có kiểm soát đọc, bảo vệ tính toàn vẹn và thời gian lưu phù hợp với mục đích.
+Passwords, OTPs, access tokens, evidence photos, or full responses containing personal data do not need to be placed in logs to meet this goal. Where evidence must be kept for processing, data must have read controls, integrity protection, and purpose-aligned retention periods.
 
-Kênh tra cứu thuộc tính cũng cần được bảo vệ. Nếu bất kỳ ai có thể gửi tên hoặc mã nhân viên rồi nhận phản hồi chi tiết, hệ thống có thể trở thành công cụ dò tìm sự tồn tại hoặc thông tin của người khác. Cần giới hạn truy vấn theo hồ sơ, phân quyền bên truy vấn, kiểm soát tần suất và mức thông tin trả về.
+Attribute lookup channels also need protection. If anyone can send a name or employee ID and receive detailed responses, the system can become an enumeration tool probing others' existence or details. Restrict queries by application, authorize callers, control request rates, and limit returned details.
 
-Đối với người xem xét thủ công, quyền truy cập bằng chứng và quyền sửa kết luận cần phù hợp với nhiệm vụ. Một ngoại lệ cần lý do và dấu vết, không nên chỉ là thao tác sửa trực tiếp cơ sở dữ liệu để làm mọi trường chuyển sang “đạt”. Quyền xử lý ngoại lệ cũng không mặc nhiên bao gồm quyền cấp đặc quyền nghiệp vụ.
+For manual reviewers, evidence access and conclusion-editing rights must fit their duties. An exception requires a reason and audit trail—not just a direct database edit turning all fields to "passed". Exception-handling rights also do not implicitly include rights to grant business privileges.
 
-## 12. Những điểm cần ghi nhớ
+## 12. Key Takeaways
 
-- Attribute validation đánh giá giá trị thuộc tính dựa trên nguồn và quy tắc phù hợp với mục đích sử dụng.
-- Đúng định dạng, kiểm soát email và đăng nhập thành công không tự xác nhận toàn bộ danh tính ngoài đời.
-- Độ tin cậy phụ thuộc vào ý nghĩa thuộc tính, nguồn gốc, tính hiện thời, chất lượng đối chiếu và liên kết với đúng hồ sơ.
-- Kết quả không khớp, chưa đủ kết luận và nguồn không khả dụng cần được giữ riêng để xử lý đúng.
-- Thuộc tính đã được kiểm tra là đầu vào cho identity proofing và các chính sách IAM; nó không thay thế xác minh applicant, authentication hoặc authorization.
-- Các thuộc tính có vòng đời. Quyền hiện tại cần dựa trên dữ liệu đủ tin cậy và đủ hiện thời cho quyết định đang thực hiện.
+- Attribute validation evaluates attribute values using sources and rules suited to the intended purpose.
+- Valid formats, email control, and successful sign-ins do not automatically confirm full real-world identity.
+- Trust depends on attribute semantics, provenance, currency, match quality, and binding to the right application.
+- Mismatched, inconclusive, and source-unavailable results must be kept separate for proper handling.
+- Validated attributes are inputs to identity proofing and IAM policies; they do not replace applicant verification, authentication, or authorization.
+- Attributes have lifecycles. Current permissions must rely on data trustworthy and fresh enough for the decision being made.

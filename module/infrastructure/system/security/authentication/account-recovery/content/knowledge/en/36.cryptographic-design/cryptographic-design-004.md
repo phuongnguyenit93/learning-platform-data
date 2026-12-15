@@ -1,184 +1,184 @@
 # Key management boundary
 
-## 1. Ranh giới quản lý khóa là gì?
+## 1. What is a key management boundary?
 
-Trong một hệ thống khôi phục tài khoản, **key management boundary** là ranh giới xác định thành phần nào được quản lý hoặc sử dụng khóa mật mã, được thực hiện thao tác gì, trên dữ liệu nào và trong điều kiện nào.
+In an account recovery system, a **key management boundary** defines which components are allowed to manage or use cryptographic keys, which operations they may perform, on what data, and under what conditions.
 
-Ranh giới này bao gồm cả:
+This boundary encompasses:
 
-- Nơi vật liệu khóa được tạo, lưu và xử lý.
-- Danh tính dịch vụ hoặc con người có quyền gọi thao tác mật mã.
-- Quyền thay đổi chính sách, cấp quyền và vòng đời khóa.
-- Những dữ liệu nhạy cảm đi ra khỏi thành phần giữ khóa.
-- Cách phát hiện, giới hạn và xử lý việc sử dụng khóa sai mục đích.
+- Where key material is generated, stored, and processed.
+- Which service or human identities are permitted to invoke cryptographic operations.
+- Authority to modify policies, grant permissions, and manage key lifecycles.
+- What sensitive data leaves the component holding the key.
+- How misuse of keys is detected, constrained, and handled.
 
-Một khóa nằm trong KMS hoặc HSM có thể khó bị trích xuất hơn khóa nằm trong file cấu hình. Tuy nhiên, nếu một ứng dụng bị chiếm quyền vẫn gọi được giải mã hoặc ký tùy ý, kẻ tấn công có thể sử dụng khóa mà không cần lấy được các byte của khóa.
+A key residing in a KMS or HSM may be harder to extract than a key in a configuration file. However, if a compromised application can still invoke arbitrary decryption or signing calls, an attacker can use the key without ever obtaining the key's bytes.
 
-Vì vậy, cần phân biệt:
+Therefore, we must distinguish:
 
 ```text
-không đọc được vật liệu khóa
-    khác với
-không sử dụng được quyền của khóa
+unable to read key material
+    is different from
+unable to exercise the key's privileges
 ```
 
-OWASP khuyến nghị xác định các thành phần xử lý vật liệu khóa, giới hạn quyền theo nhu cầu và phân tách mục đích sử dụng khóa. Xem [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html).
+OWASP recommends identifying components that handle key material, restricting permissions on a need-to-know basis, and separating key usage purposes. See [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html).
 
-Các thành phần và tên khóa trong bài là một thiết kế tham khảo cho khôi phục tài khoản. Chúng giúp làm rõ trách nhiệm, không phải sơ đồ triển khai bắt buộc cho mọi sản phẩm.
+The components and key names in this article serve as a reference design for account recovery. They clarify responsibilities rather than prescribing a mandatory deployment diagram for every product.
 
-## 2. Phân biệt khóa hệ thống, token và khóa của người dùng
+## 2. Distinguishing system keys, tokens, and user keys
 
-Một luồng khôi phục có nhiều loại bí mật với chủ sở hữu và vòng đời khác nhau.
+A recovery flow involves several types of secrets with different owners and lifecycles.
 
-| Loại dữ liệu | Ví dụ | Chủ thể quản lý và mục đích |
+| Data type | Example | Managing principal and purpose |
 | --- | --- | --- |
-| Token khôi phục | Bí mật dùng một lần trong liên kết | Dịch vụ cấp cho một yêu cầu và phạm vi cụ thể |
-| Khóa tạo bộ kiểm chứng | Khóa HMAC cho verifier | Hệ thống dùng để kiểm chứng bí mật token |
-| Khóa mã hóa payload gửi | Khóa bảo vệ token trong outbox | Hệ thống dùng để giữ bí mật trong thời gian chuyển thông điệp |
-| Khóa ký assertion khôi phục | Private key của bên phát hành | Hệ thống dùng để xác thực nguồn một quyền hoặc kết quả |
-| Khóa bảo vệ khóa dữ liệu | KEK bảo vệ DEK | Hạ tầng quản lý khóa dùng cho envelope encryption |
-| Khóa riêng của passkey | Khóa do authenticator quản lý | Thuộc cơ chế xác thực của người dùng, không phải khóa mã hóa token của backend |
+| Recovery token | Single-use secret in a link | Issued by a service for a specific request and scope |
+| Verifier-generation key | HMAC key for verifiers | Used by the system to verify token secrets |
+| Delivery-payload encryption key | Key protecting tokens in an outbox | Used by the system to maintain confidentiality while messages are in transit |
+| Recovery assertion signing key | Issuer's private key | Used by the system to authenticate the origin of a grant or result |
+| Data-key-wrapping key | KEK protecting DEKs | Key management infrastructure used for envelope encryption |
+| Passkey private key | Key managed by an authenticator | Belongs to the user's authentication mechanism, not a backend token encryption key |
 
-Token dùng một lần không phải khóa chủ của dịch vụ. Xóa token không có nghĩa đã xóa khóa bảo vệ các token khác; luân chuyển khóa cũng không tự đánh dấu mọi token cũ đã dùng.
+A single-use token is not a service master key. Deleting a token does not mean keys protecting other tokens have been deleted; rotating a key does not automatically mark old tokens as used.
 
-Khôi phục mật khẩu của người dùng không được tự cấp quyền quản trị KMS. Tương tự, một nhân viên hỗ trợ khôi phục tài khoản không nên mặc nhiên có khả năng lấy khóa ký hoặc giải mã toàn bộ payload khôi phục.
+Recovering a user's password must not implicitly grant KMS administration privileges. Likewise, an account recovery support agent should not by default be able to obtain signing keys or decrypt all recovery payloads.
 
-Với passkey, backend không dùng token khôi phục để tái tạo private key của người dùng. Luồng có thể cho phép đăng ký phương thức thay thế hoặc tiếp tục bằng một cơ chế khôi phục phù hợp của nền tảng, theo bằng chứng và chính sách tương ứng.
+For passkeys, the backend does not use a recovery token to reconstruct the user's private key. The flow may permit registering an alternative method or continuing through an appropriate platform recovery mechanism, subject to corresponding proof and policy.
 
-## 3. Ba ranh giới cần xem xét riêng
+## 3. Three boundaries to examine separately
 
-### Ranh giới vật liệu khóa
+### Key material boundary
 
-Câu hỏi là: **các byte khóa bí mật có xuất hiện trong tiến trình nào?**
+The question is: **in which processes do the secret key bytes appear?**
 
-Một thao tác ký bằng khóa không xuất được có thể diễn ra trong HSM. Ứng dụng gửi dữ liệu, nhận chữ ký và không thấy private key.
+A signing operation with a non-exportable key can occur inside an HSM. The application sends data, receives a signature, and never sees the private key.
 
-Trong envelope encryption, khóa bảo vệ có thể nằm trong KMS, nhưng DEK dạng rõ có thể được trả về để ứng dụng mã hóa dữ liệu cục bộ. Khi đó, bộ nhớ ứng dụng nằm trong phạm vi cần bảo vệ đối với DEK.
+In envelope encryption, the wrapping key may reside in a KMS, while the plaintext DEK is returned so the application can encrypt data locally. In that case, application memory falls within the scope requiring protection for the DEK.
 
-Ví dụ, API `GenerateDataKey` thông thường của AWS KMS trả về cả bản plaintext của data key và bản được mã hóa. Điều này khác với việc mọi khóa luôn ở bên trong KMS. Xem [AWS KMS — GenerateDataKey](https://docs.aws.amazon.com/kms/latest/APIReference/API_GenerateDataKey.html).
+For example, the standard AWS KMS `GenerateDataKey` API returns both a plaintext copy and an encrypted copy of the data key. This differs from all keys always remaining inside KMS. See [AWS KMS — GenerateDataKey](https://docs.aws.amazon.com/kms/latest/APIReference/API_GenerateDataKey.html).
 
-Không nên mô tả kiến trúc là “khóa không bao giờ ra ngoài KMS” nếu DEK plaintext thực tế được ứng dụng sử dụng.
+Do not describe an architecture as "keys never leave KMS" if plaintext DEKs are actually used by the application.
 
-### Ranh giới quyền gọi thao tác
+### Operation invocation boundary
 
-Câu hỏi là: **ai được yêu cầu khóa thực hiện việc gì?**
+The question is: **who is allowed to ask the key to perform what operation?**
 
-Quyền đọc ciphertext khác quyền giải mã. Quyền kiểm tra chữ ký bằng public key khác quyền tạo chữ ký. Quyền kiểm tra MAC trong một giao diện được kiểm soát cũng khác việc giữ trực tiếp khóa MAC.
+Permission to read ciphertext differs from permission to decrypt. Permission to verify signatures using a public key differs from permission to sign. Permission to verify a MAC via a controlled interface also differs from holding the raw MAC key directly.
 
-Nếu verifier giữ raw key HMAC trong tiến trình, việc gọi nó là dịch vụ “chỉ kiểm tra” không ngăn tiến trình tự tính MAC. Muốn giới hạn ở mức thao tác, cần một cơ chế thực thi quyền phù hợp, chẳng hạn dịch vụ mật mã cung cấp thao tác kiểm chứng riêng và không cấp thao tác tạo MAC cho bên đó.
+If a verifier holds the raw HMAC key in-process, labeling it a "verify-only" service does not prevent the process from computing MACs itself. Enforcing restrictions at the operation level requires an appropriate permission-enforcing mechanism—such as a cryptographic service that exposes a verification operation without granting MAC-generation calls to that caller.
 
-### Ranh giới quyết định nghiệp vụ
+### Business decision boundary
 
-Câu hỏi là: **ai được quyết định rằng một tài khoản có thể được khôi phục?**
+The question is: **who decides that an account can be recovered?**
 
-Một phép giải mã thành công chỉ chứng minh dữ liệu có thể được mở với khóa và ngữ cảnh phù hợp. Nó không chứng minh người yêu cầu đủ bằng chứng danh tính.
+Successful decryption only proves the data could be opened under the matching key and context. It does not prove the requester provided sufficient identity evidence.
 
-Một chữ ký hợp lệ chứng minh tính toàn vẹn và nguồn theo cấu hình tin cậy. Bên nhận vẫn phải kiểm tra tài khoản, tenant, mục đích, thời hạn, trạng thái dùng một lần và các điều kiện khôi phục.
+A valid signature proves integrity and origin under trusted configuration. The recipient must still check the account, tenant, purpose, expiration, single-use state, and recovery conditions.
 
-Cả ba ranh giới cần khớp nhau. Tách vật liệu khóa ra khỏi ứng dụng nhưng để API ký tự do dữ liệu do client chọn vẫn có thể cấp cho client một quyền nguy hiểm.
+All three boundaries must align. Separating key material from the application while letting an API arbitrarily sign client-chosen data can still hand the client a dangerous privilege.
 
-## 4. Phân tách quyền sử dụng và quyền quản trị
+## 4. Separating usage permissions from administrative permissions
 
-Có thể chia quyền thành hai nhóm:
+Permissions can be divided into two groups:
 
-| Nhóm | Ví dụ | Rủi ro nếu cấp quá rộng |
+| Group | Examples | Risk if granted too broadly |
 | --- | --- | --- |
-| Sử dụng khóa | Encrypt, Decrypt, Sign, Verify, GenerateMac, VerifyMac, tạo data key | Đọc bí mật hoặc tạo dữ liệu được hệ thống tin cậy |
-| Quản trị khóa | Sửa policy, tạo grant, đổi alias, vô hiệu hóa, lập lịch xóa | Mở rộng quyền hoặc làm dịch vụ mất khả năng sử dụng dữ liệu |
+| Key usage | Encrypt, Decrypt, Sign, Verify, GenerateMac, VerifyMac, generate data keys | Reading secrets or forging data trusted by the system |
+| Key administration | Edit policies, create grants, change aliases, disable, schedule deletion | Expanding permissions or causing the service to lose access to data |
 
-Tên thao tác cụ thể phụ thuộc sản phẩm và loại khóa. Không phải hệ thống quản lý khóa nào cũng hỗ trợ mọi phép toán trong bảng.
+Exact operation names depend on the product and key type. Not every key management system supports every operation listed in the table.
 
-AWS KMS phân biệt các quyền quản trị và các quyền sử dụng khóa trong mô hình key policy. Xem [AWS KMS — Default key policy](https://docs.aws.amazon.com/kms/latest/developerguide/key-policy-default.html).
+AWS KMS distinguishes administrative permissions from key usage permissions in its key policy model. See [AWS KMS — Default key policy](https://docs.aws.amazon.com/kms/latest/developerguide/key-policy-default.html).
 
-Tuy nhiên, quyền quản trị có thể tạo ra quyền sử dụng gián tiếp. Nếu một người không có quyền Decrypt nhưng được tự sửa policy để cấp Decrypt cho chính mình, ranh giới phân tách chưa ngăn được đường leo thang đó.
+However, administrative permissions can indirectly create usage permissions. If someone without Decrypt permission can edit the policy to grant Decrypt to themselves, the separation boundary fails to block that escalation path.
 
-Thiết kế cần xem xét cả:
+The design should also examine:
 
-- Ai được sửa policy hoặc tạo quyền ủy nhiệm?
-- Ai được thay đổi danh tính mà workload sử dụng?
-- Ai được triển khai mã chạy dưới danh tính có quyền giải mã?
-- Ai được đổi key alias hoặc registry để ứng dụng dùng khóa khác?
-- Ai có thể mở một đường truy cập khẩn cấp và đường đó được giới hạn ra sao?
+- Who can edit policies or create delegation grants?
+- Who can change the identity a workload runs under?
+- Who can deploy code running under an identity with decryption privileges?
+- Who can change key aliases or registries so an application uses a different key?
+- Who can open an emergency access path and how is that path constrained?
 
-Một quy trình phê duyệt thay đổi, vai trò tách biệt và audit độc lập có thể hỗ trợ kiểm soát các đường này. Chỉ có hai tên vai trò khác nhau chưa chứng minh có hai miền quyền độc lập.
+A change-approval workflow, segregated roles, and independent auditing can help control these paths. Having two different role names does not by itself prove two independent privilege domains exist.
 
-## 5. Một sơ đồ trách nhiệm cho khôi phục tài khoản
+## 5. A responsibility diagram for account recovery
 
-Thiết kế minh họa:
+Illustrative design:
 
 ```text
-Người dùng
+User
     |
     v
-Recovery API ------> Quy trình xác minh và quyết định khôi phục
+Recovery API ------> Verification and recovery decision workflow
     |                                  |
     v                                  v
-Token issuer --------------------> Kho token và trạng thái
+Token issuer --------------------> Token and state store
     |
     v
-Payload gửi được mã hóa ----------> Delivery worker ------> Kênh gửi
+Encrypted delivery payload --------> Delivery worker ------> Delivery channel
                                          |
                                          v
-                                  Dịch vụ mật mã/KMS
+                                  Crypto service / KMS
 
-Token redeemer ------------------> Kho verifier và trạng thái hiện hành
+Token redeemer ------------------> Verifier and current state store
 ```
 
-Một ma trận quyền có thể bắt đầu như sau:
+A permission matrix can start as follows:
 
-| Thành phần | Quyền cần thiết trong mô hình | Quyền không nên có mặc định |
+| Component | Required permissions in the model | Permissions it should not have by default |
 | --- | --- | --- |
-| Recovery API công khai | Tiếp nhận yêu cầu, gọi nghiệp vụ đã giới hạn | Ký hoặc giải mã dữ liệu tùy ý theo body |
-| Token issuer | Tạo token và verifier, ghi quyền đã được phê duyệt | Sửa policy khóa hoặc lấy mọi khóa khác |
-| Token redeemer | Kiểm chứng token, kiểm tra quyền và hoàn tất đúng thao tác | Đọc lại mọi token plaintext đã phát hành |
-| Delivery worker | Giải mã payload của công việc được giao và gửi đến đích đã ràng buộc | Ký assertion khôi phục hoặc thay bằng chứng danh tính |
-| Người đọc backup | Đọc dữ liệu backup theo nhiệm vụ | Đồng thời có quyền giải mã mọi payload |
-| Quản trị khóa | Quản lý vòng đời theo quy trình được kiểm soát | Tự động có quyền thao tác credential của người dùng |
-| Nhân viên hỗ trợ | Thực hiện nhánh hỗ trợ được cấp quyền | Export khóa hoặc xem raw token hàng loạt |
+| Public Recovery API | Accept requests, invoke scoped business workflows | Arbitrarily sign or decrypt data from request bodies |
+| Token issuer | Create tokens and verifiers, record approved grants | Modify key policies or retrieve unrelated keys |
+| Token redeemer | Verify tokens, check grants, and complete the exact action | Read back all issued plaintext tokens |
+| Delivery worker | Decrypt payloads for assigned jobs and deliver to bound destinations | Sign recovery assertions or alter identity proof |
+| Backup reader | Read backup data per role | Simultaneously decrypt all payloads |
+| Key administrator | Manage lifecycles under controlled workflows | Automatically hold permissions to manipulate user credentials |
+| Support staff | Execute authorized support flows | Export keys or view raw tokens in bulk |
 
-Đây là điểm bắt đầu để phân tích, không phải một policy có thể sao chép nguyên xi. Một ứng dụng nhỏ có thể gộp một số thành phần, nhưng cần hiểu phạm vi ảnh hưởng tăng lên khi gộp quyền.
+This is an analytical starting point, not a copy-paste policy. A small application may combine some components, provided the increased blast radius of merging permissions is understood.
 
-Delivery worker được phép thấy token để gửi thì bản thân nó là một thành phần được tin cậy đối với token đó. Giới hạn quyền KMS không làm mất khả năng nhìn thấy plaintext mà nghiệp vụ đã yêu cầu worker xử lý. Cần tiếp tục giới hạn công việc, thời hạn token, đích gửi và quyền truy cập dữ liệu.
+A delivery worker permitted to see tokens in order to send them is itself a trusted component with respect to those tokens. KMS permission limits do not eliminate plaintext visibility that business logic requires the worker to handle. Jobs, token lifetimes, destinations, and data access must still be restricted.
 
-## 6. Tách khóa theo mục đích, môi trường và phạm vi
+## 6. Separating keys by purpose, environment, and scope
 
-Không dùng một khóa chung cho mọi chức năng chỉ vì cả hệ thống cùng gọi là “authentication”.
+Do not use one shared key across all functions simply because the entire system is called "authentication".
 
-Một nhóm khóa tham khảo:
+A reference set of keys:
 
 ```text
 K_recovery_verifier_prod
-    tạo hoặc kiểm tra verifier token
+    create or check token verifiers
 
 K_recovery_delivery_prod
-    mã hóa payload chờ gửi
+    encrypt outbound delivery payloads
 
 K_recovery_assertion_signing_prod
-    ký assertion khôi phục có phạm vi rõ ràng
+    sign clearly scoped recovery assertions
 
 K_recovery_wrapping_prod
-    bảo vệ khóa dữ liệu theo kiến trúc envelope
+    protect data keys under envelope encryption
 ```
 
-Nếu không dùng một chức năng, không cần tạo thêm khóa chỉ để đủ danh sách. Chẳng hạn, token opaque ngẫu nhiên được kiểm chứng bằng hàm băm có thể không cần khóa HMAC cho verifier.
+If a function is not used, there is no need to create extra keys just to fill out a list. For instance, opaque random tokens verified via hashing may not need an HMAC key for verifiers.
 
-Các khóa của môi trường thử nghiệm cần tách khỏi production. Một workload thử nghiệm không được có khả năng dùng khóa production hoặc tạo ra token được production chấp nhận.
+Test-environment keys must be isolated from production. A test workload must never be able to use production keys or produce tokens accepted by production.
 
-Phân tách theo tenant cũng là một lựa chọn:
+Per-tenant separation is another option:
 
-| Cách tổ chức | Lợi ích | Điều phải đánh giá |
+| Organization approach | Benefit | Trade-offs to evaluate |
 | --- | --- | --- |
-| Một khóa cho nhiều tenant | Quản lý ít đối tượng hơn | Quyền dùng khóa có thể ảnh hưởng nhiều tenant |
-| Khóa riêng cho tenant hoặc nhóm tenant | Giới hạn phạm vi một số sự cố và thao tác vòng đời | Chi phí vận hành, quota, registry và quyền truy cập |
-| Khóa chung nhưng ràng buộc ngữ cảnh và policy | Có thể giới hạn thao tác theo điều kiện | Hiệu quả phụ thuộc nguồn ngữ cảnh và quyền thực tế của principal |
+| One key for multiple tenants | Fewer objects to manage | Key usage permissions may span multiple tenants |
+| Dedicated keys per tenant or tenant group | Limits blast radius of certain incidents and lifecycle operations | Operational cost, quotas, registries, and access permissions |
+| Shared key with context and policy constraints | Can constrain operations conditionally | Effectiveness depends on context source and actual principal permissions |
 
-Khóa riêng không tự tạo cô lập nếu cùng một principal có quyền dùng tất cả khóa. Ngược lại, một trường `tenantId` trong request không tự tạo cô lập nếu principal được tự chọn mọi tenant.
+Dedicated keys do not create isolation if the same principal can use every key. Conversely, a `tenantId` field in a request does not create isolation if the principal can freely choose any tenant.
 
-Nếu cần dẫn xuất các khóa con, phải dùng cơ chế KDF được thiết kế và quản lý đúng, với phân tách miền rõ ràng. Không tự tạo khóa mới bằng cách nối tên tenant vào khóa cũ hoặc cắt một đoạn chuỗi bí mật.
+If subkeys must be derived, use a properly designed and managed KDF mechanism with explicit domain separation. Do not invent new keys by appending a tenant name to an old key or slicing part of a secret string.
 
-## 7. Dùng ngữ cảnh để giới hạn thao tác, không chỉ để ghi nhãn
+## 7. Using context to constrain operations, not merely as labels
 
-Một lệnh giải mã nên được gắn với mục đích và ngữ cảnh mong đợi, ví dụ:
+A decryption call should be bound to an expected purpose and context, for example:
 
 ```json
 {
@@ -189,28 +189,28 @@ Một lệnh giải mã nên được gắn với mục đích và ngữ cảnh 
 }
 ```
 
-Đây là dữ liệu minh họa, không chứa token, OTP hoặc email người dùng.
+This is illustrative data and contains no tokens, OTPs, or user email addresses.
 
-Ngữ cảnh có hai vai trò cần phân biệt:
+Context serves two distinct roles:
 
-1. **Ràng buộc mật mã:** ciphertext không được chấp nhận nếu ngữ cảnh được xác thực không khớp.
-2. **Điều kiện cấp quyền:** principal chỉ được gọi thao tác khi điều kiện policy phù hợp.
+1. **Cryptographic binding:** ciphertext is rejected if the authenticated context does not match.
+2. **Authorization condition:** the principal is permitted to invoke the operation only when policy conditions match.
 
-Ở AWS KMS, encryption context của thao tác với khóa mã hóa đối xứng được gắn với ciphertext và có thể được dùng trong policy hoặc grant. Context không được mã hóa và có thể xuất hiện trong log, nên không chứa bí mật. Cơ chế này không áp dụng nguyên xi cho khóa bất đối xứng hoặc HMAC của KMS. Xem [AWS KMS — Encryption context](https://docs.aws.amazon.com/kms/latest/developerguide/encrypt_context.html).
+In AWS KMS, the encryption context of a symmetric encryption key operation is bound to the ciphertext and can be referenced in policies or grants. Context is not encrypted and may appear in logs, so it must not contain secrets. This mechanism does not apply identically to asymmetric or KMS HMAC keys. See [AWS KMS — Encryption context](https://docs.aws.amazon.com/kms/latest/developerguide/encrypt_context.html).
 
-Với chữ ký hoặc MAC, nếu cần ràng buộc tenant và mục đích trong dữ liệu được xác thực, phải định nghĩa chúng trong thông điệp theo giao thức phù hợp, đồng thời kiểm soát quyền gọi riêng.
+For signatures or MACs, if tenant and purpose must be bound in authenticated data, define them in the message according to the protocol while controlling invocation permissions separately.
 
-### Ngữ cảnh do ai xác định?
+### Who determines the context?
 
-Nếu một worker có quyền giải mã cho mọi tenant và được tự đặt `tenantRef`, thêm trường này chưa ngăn worker bị chiếm quyền đọc dữ liệu của các tenant khác.
+If a worker can decrypt for every tenant and is allowed to supply `tenantRef` itself, adding that field does not stop a compromised worker from reading other tenants' data.
 
-Ngữ cảnh phải được đối chiếu với nguồn tin cậy: danh tính workload, công việc được giao, quyền truy cập bản ghi và các điều kiện policy tương ứng. Những phần client được phép nhập không được tự nâng thành thuộc tính cấp quyền.
+Context must be validated against trusted sources: workload identity, assigned job, record access permissions, and corresponding policy conditions. Inputs writable by the client must not be elevated into authorization attributes.
 
-AAD hoặc encryption context không thay thế authorization. Một ciphertext thuộc đúng tenant vẫn không có nghĩa mọi người dùng trong tenant được phép giải mã nó.
+AAD or encryption context does not replace authorization. Ciphertext belonging to the right tenant still does not mean every user in that tenant is permitted to decrypt it.
 
-## 8. Thiết kế giao diện mật mã theo nghiệp vụ
+## 8. Designing business-oriented cryptographic interfaces
 
-Một giao diện quá rộng có thể biến dịch vụ thành nơi giải mã hộ người gửi:
+An overly broad interface can turn a service into a decryption oracle for callers:
 
 ```text
 POST /crypto/decrypt
@@ -220,157 +220,157 @@ POST /crypto/decrypt
     destination
 ```
 
-Nếu API chỉ chuyển các trường đó đến KMS bằng danh tính đặc quyền của ứng dụng, người gọi có thể lợi dụng quyền của ứng dụng. Vấn đề này vẫn tồn tại dù KMS xác thực workload chính xác.
+If an API simply forwards those fields to KMS under the application's privileged identity, callers can abuse the application's permissions. This problem persists even when KMS authenticates the workload accurately.
 
-Một giao diện phù hợp hơn với việc gửi token có thể nhận **định danh công việc đã được cấp quyền**, rồi tự xác định dữ liệu và khóa cần dùng.
+An interface better suited to token delivery might accept an **authorized job identifier**, and determine the data and key internally.
 
-Mã giả:
+Pseudocode:
 
 ```text
 deliverRecoveryMessage(jobId, authenticatedWorkload):
-    xác thực workload và quyền nhận công việc
-    job = đọc công việc từ kho có thẩm quyền
+    authenticate workload and permission to receive the job
+    job = read job from authoritative store
 
-    kiểm tra job thuộc phạm vi được giao cho workload
-    kiểm tra request còn cho phép gửi
-    kiểm tra tenant, account, purpose và thời hạn
-    kiểm tra đích gửi đã được ràng buộc theo chính sách
+    verify job belongs to the scope assigned to the workload
+    verify request is still permitted to be sent
+    verify tenant, account, purpose, and expiration
+    verify destination is bound according to policy
 
-    keyReference = chọn từ registry tin cậy của ứng dụng
-    expectedContext = dựng từ dữ liệu máy chủ đã xác minh
+    keyReference = select from application's trusted registry
+    expectedContext = build from verified server-side data
 
-    plaintext = giải mã payload bằng keyReference và expectedContext
-    gửi đến đích của job
-    kết thúc vòng đời plaintext và payload theo retention
+    plaintext = decrypt payload using keyReference and expectedContext
+    send to job's destination
+    end plaintext and payload lifecycle per retention policy
 ```
 
-Các trường `keyReference`, tenant và đích gửi không được thay thế bằng giá trị tùy ý trong request.
+The `keyReference`, tenant, and destination fields must never be overridden by arbitrary values in the request.
 
-API cũng không trả plaintext token cho trình duyệt chỉ vì công việc gửi tồn tại. Nếu có công cụ hỗ trợ, nó nên hiển thị trạng thái và định danh truy vết phù hợp, thay vì mở một chức năng xem mọi bí mật.
+Nor should the API return the plaintext token to a browser merely because a delivery job exists. If a support tool exists, it should display status and appropriate trace identifiers rather than opening a viewer for all secrets.
 
-### Không để registry trở thành đường chọn khóa tùy ý
+### Do not let the registry become an arbitrary key-selection path
 
-Token hoặc envelope có thể chứa `kid` hay phiên bản khóa. Đây là dữ liệu dùng để tìm trong tập cấu hình được chấp nhận, không phải quyền lựa chọn bất kỳ khóa nào.
+A token or envelope may carry a `kid` or key version. That is data used to look up within an accepted configuration set, not permission to select any key.
 
-Bên nhận cần đối chiếu:
+The recipient must verify:
 
 ```text
-issuer dự kiến
-+ môi trường
-+ mục đích khóa
-+ thuật toán được cho phép
-+ tập khóa/phiên bản được chấp nhận
+expected issuer
++ environment
++ key purpose
++ allowed algorithm
++ accepted key/version set
 ```
 
-Không diễn giải `kid` thành đường dẫn file hoặc URL tùy ý do người gửi kiểm soát. Không thử lần lượt mọi khóa của hệ thống đến khi một khóa cho kết quả thành công.
+Do not interpret `kid` as an arbitrary file path or sender-controlled URL. Do not try every key in the system sequentially until one succeeds.
 
-Alias có thể thay đổi theo nhà cung cấp. Cần phân biệt tên logic của khóa, định danh tài nguyên và phiên bản vật liệu khóa thực tế, rồi thiết kế cách đọc dữ liệu cũ phù hợp với semantics của nền tảng.
+Aliases behave differently across providers. Distinguish the logical key name, resource identifier, and actual key material version, and design legacy-data reading around the platform's semantics.
 
-## 9. Ranh giới quản lý khóa trong phát hành và kiểm chứng token
+## 9. Key management boundaries in token issuance and verification
 
-### Với token opaque
+### For opaque tokens
 
-Một token ngẫu nhiên được ràng buộc bằng bản ghi phía máy chủ. Nếu dùng HMAC để lưu verifier, quyền tạo HMAC không tự tạo ra một token được chấp nhận nếu kẻ gọi không thể tạo bản ghi cấp quyền hợp lệ.
+A random token is bound by a server-side record. If HMAC is used to store the verifier, permission to compute HMAC does not automatically create an accepted token if the caller cannot create a valid grant record.
 
-Tuy nhiên, nếu cùng principal có thể tạo verifier, ghi tùy ý account ID và đánh dấu request đã được phê duyệt, nó có thể vượt qua nhiều lớp kiểm soát. Phải xét tổ hợp quyền trên cả KMS, database và dịch vụ quyết định.
+However, if the same principal can create verifiers, arbitrarily write account IDs, and mark requests approved, it can bypass multiple controls. Examine combined permissions across KMS, databases, and decision services.
 
-### Với token hoặc assertion tự chứa có chữ ký
+### For signed self-contained tokens or assertions
 
-Một private key ký thường có ảnh hưởng trực tiếp đến khả năng tạo thông điệp được các bên nhận tin cậy. Dịch vụ có quyền ký cần giới hạn dữ liệu được ký, issuer, audience, purpose và quy trình cấp quyền.
+A signing private key directly affects the ability to forge messages trusted by recipients. Services authorized to sign must restrict signed data, issuer, audience, purpose, and issuance workflows.
 
-Một dịch vụ kiểm tra chữ ký có thể chỉ cần public key. Đây là một lợi ích phân tách quyền: kiểm chứng không đòi hỏi giữ khả năng tạo chữ ký.
+A signature-verifying service may only need the public key. That is a privilege-separation advantage: verification does not require holding the ability to create signatures.
 
-Dù chữ ký hợp lệ, endpoint vẫn kiểm tra phạm vi, thời gian và các trạng thái bắt buộc. Một khóa đang hoạt động không biến mọi claim được ký thành quyền khôi phục hợp lệ.
+Even with a valid signature, the endpoint must still check scope, time bounds, and required state. An active key does not turn every signed claim into a valid recovery grant.
 
-### Với MAC đối xứng
+### For symmetric MACs
 
-Nếu một bên giữ trực tiếp khóa MAC dùng chung, nó có thể tạo MAC theo thuật toán. Muốn giới hạn ở “chỉ kiểm tra” cần một ranh giới dịch vụ hoặc module thực thi quyền đó; đặt tên phương thức `verifyOnly` trong cùng tiến trình giữ raw key không đủ.
+If a party holds the shared MAC key directly, it can compute MACs mathematically. Enforcing a "verify-only" restriction requires a service or module boundary enforcing that permission; naming a method `verifyOnly` inside a process holding the raw key is insufficient.
 
-Chọn chữ ký hay MAC cần dựa trên mô hình tin cậy và yêu cầu của giao thức. Không thay thuật toán chỉ để tránh thiết kế quyền truy cập.
+Choosing signatures versus MACs should be driven by the trust model and protocol requirements. Do not switch algorithms just to avoid designing access controls.
 
-## 10. Vòng đời khóa phải đi cùng vòng đời quyền khôi phục
+## 10. Key lifecycle must track recovery privilege lifecycle
 
-### Tạo và đưa khóa vào sử dụng
+### Creation and activation
 
-Khóa cần có chủ thể chịu trách nhiệm, mục đích, môi trường, thuật toán và quy tắc sử dụng rõ ràng. Workload dùng danh tính của chính nó để truy cập, thay vì dùng chung một credential quản trị dài hạn.
+A key needs an accountable owner, purpose, environment, algorithm, and explicit usage rules. Workloads use their own identities to access keys rather than sharing a long-lived administrative credential.
 
-Không đóng gói khóa thật trong repository hoặc image để các instance đều có thể chạy. Việc dùng secret manager hay KMS cần đi cùng chính sách giới hạn principal được truy cập.
+Do not package real keys into repositories or images so every instance can run. Using a secret manager or KMS must accompany policies restricting which principals have access.
 
-### Luân chuyển thông thường
+### Routine rotation
 
-Một kế hoạch có thể chuyển việc ký hoặc mã hóa mới sang khóa mới, trong khi chỉ cho phép một tập thao tác có giới hạn với khóa cũ để xử lý dữ liệu còn cần.
+A rotation plan can shift new signing or encryption to a new key while allowing only a limited set of operations on the old key to process data that still needs it.
 
-Cần phân biệt:
+Distinguish:
 
-- Khóa còn được dùng để phát hành quyền mới không?
-- Khóa còn được phép giải mã payload cũ không?
-- Public key cũ còn được dùng để kiểm tra dữ liệu nào?
-- Các token gắn với khóa cũ còn được hệ thống chấp nhận không?
+- Is the key still used to issue new grants?
+- Is the key still permitted to decrypt legacy payloads?
+- Which data can an old public key still verify?
+- Are tokens bound to the old key still accepted by the system?
 
-Đổi khóa hiện hành không tự làm token cũ hết hạn. Việc chấp nhận quyền cũ là quyết định của dịch vụ khôi phục.
+Changing the active key does not automatically expire old tokens. Continuing to accept legacy grants is a decision of the recovery service.
 
-### Khi principal hoặc khóa bị nghi lộ
+### When a principal or key is suspected of compromise
 
-Xử lý cần xem xét cả quyền gọi lẫn vật liệu khóa:
+Response must address both invocation permissions and key material:
 
 ```text
-principal bị chiếm quyền
-    -> chặn khả năng tiếp tục dùng quyền
-    -> xác định dữ liệu/thao tác đã bị tác động
-    -> xử lý token, request và credential có nguy cơ
+compromised principal
+    -> block ability to continue exercising permissions
+    -> identify affected data and operations
+    -> handle at-risk tokens, requests, and credentials
 
-khóa bị lộ
-    -> dừng tạo dữ liệu mới dưới khóa đó
-    -> áp dụng kế hoạch thay khóa và xử lý dữ liệu cũ
-    -> vô hiệu hóa quyền có nguy cơ khi chính sách yêu cầu
+compromised key
+    -> stop generating new data under that key
+    -> apply rotation plan and handle legacy data
+    -> revoke at-risk grants when policy requires
 ```
 
-Không chỉ đổi credential workload rồi coi các token đã bị đọc là an toàn trở lại. Kẻ tấn công có thể giữ raw token hoặc chữ ký đã tạo trước khi bị chặn.
+Do not simply rotate workload credentials and treat previously read tokens as safe again. An attacker may retain raw tokens or signatures generated before being blocked.
 
-Vô hiệu hóa một khóa trong KMS cũng không xóa các DEK đã được cache hoặc các bí mật đã rời khỏi dịch vụ. Phạm vi và thời gian giữ cache khóa cần được tính vào hợp đồng ứng phó sự cố.
+Disabling a key in KMS also does not purge cached DEKs or secrets that already left the service. Key cache scope and duration must be factored into incident response contracts.
 
-### Mất khả dụng và khôi phục
+### Outages and recovery
 
-Nếu KMS không sẵn sàng, không tự chuyển sang một khóa debug trong source hoặc cho phép khôi phục thiếu bước kiểm chứng.
+If KMS is unavailable, do not fall back to a debug key in source code or allow recovery while skipping verification steps.
 
-Hệ thống cần chính sách retry có giới hạn, thông báo phù hợp và phương án tiếp tục được thiết kế trước. Nhánh hỗ trợ khẩn cấp vẫn phải giữ bằng chứng, phạm vi quyền và audit.
+The system needs bounded retry policies, appropriate user notices, and pre-designed continuation paths. Emergency support branches must still preserve evidence, privilege scope, and auditing.
 
-Khả năng phục hồi khóa cũng phải phù hợp với dữ liệu. Payload khôi phục ngắn hạn có thể được hủy và phát hành lại theo quy trình, trong khi dữ liệu lưu trữ dài hạn có yêu cầu khác. Không giữ mọi khóa mãi mãi chỉ vì chưa phân loại nhu cầu.
+Key recoverability must also match the data. Short-lived recovery payloads can be canceled and reissued through the workflow, whereas long-term archived data has different requirements. Do not keep every key forever simply because needs have not been classified.
 
-## 11. Những thành phần thường bị bỏ sót khỏi ranh giới
+## 11. Elements commonly overlooked outside the boundary
 
-### Pipeline triển khai
+### Deployment pipelines
 
-Một principal chỉ có quyền triển khai mã vẫn có thể gây ảnh hưởng lớn nếu nó thay được chương trình chạy dưới danh tính có quyền ký hoặc giải mã.
+A principal authorized only to deploy code can still cause major impact if it can replace the program running under an identity permitted to sign or decrypt.
 
-Cần coi quyền sửa mã, cấu hình runtime, service account và cơ chế triển khai là các đường có thể dẫn tới quyền sử dụng khóa. Tách tài khoản database với KMS không đủ nếu cùng một credential CI quản trị toàn bộ hai phía.
+Treat code-modification permissions, runtime configuration, service accounts, and deployment mechanisms as paths capable of reaching key usage privileges. Separating database and KMS accounts is not enough if a single CI credential administers both sides.
 
-### Bộ nhớ và công cụ chẩn đoán
+### Memory and diagnostic tools
 
-DEK, token đã giải mã và kết quả ký có thể xuất hiện trong heap dump, core dump, log request hoặc công cụ theo dõi lỗi.
+DEKs, decrypted tokens, and signing results can appear in heap dumps, core dumps, request logs, or error-tracking tools.
 
-Một hệ thống không export được khóa gốc vẫn có thể lộ dữ liệu đã giải mã. Cần hạn chế thu thập và truy cập các bản chẩn đoán có chứa bí mật, đồng thời giảm thời gian giữ plaintext.
+A system with non-exportable root keys can still leak decrypted data. Restrict collection and access to diagnostics containing secrets, and minimize plaintext retention time.
 
-### Backup và môi trường khôi phục sự cố
+### Backups and disaster recovery environments
 
-Người đọc backup không nên mặc nhiên có quyền unwrap mọi DEK. Môi trường phục hồi cần danh tính và phạm vi quyền riêng phù hợp với nhiệm vụ.
+Backup readers should not automatically be permitted to unwrap all DEKs. Recovery environments need dedicated identities and privilege scopes suited to the task.
 
-Khôi phục database cũ có thể đưa lại token hoặc trạng thái trước khi thu hồi. Khôi phục quyền truy cập khóa không được tự khôi phục hiệu lực nghiệp vụ của các token đó.
+Restoring an old database backup can resurrect tokens or pre-revocation state. Restoring key access must never automatically restore the business validity of those tokens.
 
-### Nhà cung cấp kênh gửi
+### Delivery channel providers
 
-Kênh email hoặc SMS nhận nội dung token theo nhu cầu chuyển thông điệp. Nó trở thành một phần của phạm vi tin cậy đối với bí mật đã chuyển, dù không có quyền quản lý khóa của backend.
+Email or SMS providers receive token contents to fulfill message delivery. They become part of the trust scope for the delivered secret, even without access to backend key management.
 
-Cần biết dữ liệu nào rời khỏi hệ thống, được giữ bao lâu và ai có thể truy cập. Mã hóa tại database không che token khỏi bên được giao nhiệm vụ gửi plaintext đó.
+Know what data leaves the system, how long it is retained, and who can access it. Database encryption does not hide tokens from the party tasked with delivering that plaintext.
 
-## 12. Ghi nhận và đối chiếu ranh giới
+## 12. Recording and reconciling boundaries
 
-Audit nên liên kết được thao tác dùng khóa với một hành động cụ thể:
+Audit records should link key usage operations to a specific action:
 
 ```text
 workloadIdentity
 logicalKeyPurpose
-keyReference hoặc phiên bản phù hợp
+keyReference or applicable version
 operation
 recoveryRequestRef
 tokenRecordRef
@@ -379,23 +379,23 @@ timestamp
 result
 ```
 
-Không đưa raw key, DEK plaintext, token, OTP hoặc toàn bộ payload giải mã vào log.
+Do not put raw keys, plaintext DEKs, tokens, OTPs, or full decrypted payloads into logs.
 
-Một lệnh KMS thành công chỉ chứng minh principal được policy cho phép gọi thao tác. Nó không chứng minh yêu cầu khôi phục ban đầu là hợp lệ. Muốn điều tra đầy đủ, cần nối được audit khóa với quyết định nghiệp vụ và trạng thái request.
+A successful KMS call only proves the principal was permitted by policy to invoke the operation. It does not prove the original recovery request was valid. Full investigation requires linking key audits to business decisions and request states.
 
-Các tình huống minh họa để xác định ranh giới:
+Illustrative scenarios for defining boundaries:
 
-| Tình huống | Bảo đảm cần có trong thiết kế |
+| Scenario | Required design assurance |
 | --- | --- |
-| Người đọc database lấy được ciphertext | Không mặc nhiên có quyền giải mã |
-| Delivery worker yêu cầu ký assertion | Bị giới hạn bởi quyền và mục đích khóa |
-| Token redeemer chỉ cần kiểm chứng | Không mặc nhiên được đọc lại mọi token plaintext |
-| Quản trị viên sửa policy để tự cấp quyền | Được xem là đường thay đổi đặc quyền, có kiểm soát tương ứng |
-| Workload thử nghiệm chọn khóa production | Không vượt qua ranh giới môi trường |
-| Request tự chọn tenant trong context | Không được coi là bằng chứng quyền của tenant đó |
-| Client gửi URL hoặc đường dẫn trong kid | Không khiến dịch vụ tải khóa tùy ý |
-| KMS bị gián đoạn | Không tự bỏ điều kiện bảo mật hoặc dùng khóa tạm không được quản lý |
-| Principal bị thu hồi nhưng còn cache DEK | Được tính vào phạm vi sự cố và thời gian chấp nhận rủi ro |
-| Backup cũ được phục hồi | Không hồi sinh quyền khôi phục đã kết thúc |
+| Database reader obtains ciphertext | Does not implicitly gain decryption permission |
+| Delivery worker requests signing an assertion | Blocked by key permissions and purpose |
+| Token redeemer only needs verification | Cannot by default read back all plaintext tokens |
+| Administrator edits policy to grant self-access | Treated as a privilege-change path with matching controls |
+| Test workload selects a production key | Does not cross environment boundaries |
+| Request specifies tenant in context | Not treated as proof of authorization for that tenant |
+| Client sends URL or path in kid | Does not cause the service to load arbitrary keys |
+| KMS experiences an outage | Does not drop security checks or fall back to unmanaged temporary keys |
+| Principal revoked while DEKs remain cached | Included in incident blast radius and risk-acceptance window |
+| Old backup restored | Does not resurrect ended recovery grants |
 
-Ranh giới quản lý khóa có giá trị khi **vật liệu khóa, quyền gọi thao tác, quyền đổi chính sách và quyết định khôi phục được gắn với trách nhiệm rõ ràng**. Việc đặt khóa trong một kho chuyên dụng là một phần của thiết kế; khả năng sử dụng khóa thực tế và tác động nghiệp vụ của nó cần được giới hạn xuyên suốt hệ thống.
+A key management boundary has value when **key material, operation invocation permissions, policy-change permissions, and recovery decisions are tied to clear accountability**. Placing keys in a dedicated store is one part of the design; the practical ability to use keys and their business impact must be constrained across the entire system.

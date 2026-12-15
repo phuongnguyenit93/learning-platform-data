@@ -1,348 +1,348 @@
 # Security administrator identity
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Trong chương **Danh tính đặc quyền**, *security administrator identity* là danh tính được cấp quyền quản trị các cơ chế bảo mật trong một phạm vi xác định. Danh tính này có thể thay đổi cách hệ thống bảo vệ tài nguyên, quyết định truy cập, phát hiện sự kiện hoặc lưu bằng chứng.
+In the **Privileged Identities** chapter, a *security administrator identity* is an identity granted administrative rights over security mechanisms within a defined scope. This identity can alter how systems protect resources, make access decisions, detect events, or store evidence.
 
-Vì vậy, PAM cần quản lý không chỉ tài khoản quản trị máy chủ hay cơ sở dữ liệu, mà cả những danh tính có thể thay đổi chính các lớp bảo vệ đó. Một thay đổi nhỏ trong chính sách xác thực, cấu hình giám sát hoặc quyền truy cập vault có thể tác động đến nhiều tài khoản và dịch vụ khác.
+Accordingly, PAM must govern not only server or database admin accounts, but also identities able to alter those protective layers themselves. A small edit to authentication policies, monitoring setups, or vault access permissions can impact many other accounts and services.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện danh tính quản trị bảo mật dựa trên quyền thực tế.
-- Phân biệt vai trò này với phân tích an ninh, quản trị hệ thống và kiểm toán.
-- Lập phạm vi quyền theo chức năng, tài nguyên, môi trường và nguồn cấp quyền.
-- Áp dụng least privilege, JIT/JEA, quản lý credential và tách trách nhiệm.
-- Thiết kế chuỗi bằng chứng cho thay đổi bảo mật và xử lý khi danh tính bị nghi xâm nhập.
+- Identify security administrator identities based on actual permissions.
+- Distinguish this role from security analysis, system administration, and auditing.
+- Scope privileges by function, resource, environment, and permission source.
+- Apply least privilege, JIT/JEA, credential management, and separation of duties.
+- Design an evidence chain for security changes and handle suspected identity compromise.
 
-## 2. Khái niệm: danh tính có khả năng thay đổi cơ chế bảo vệ
+## 2. Concept: an identity capable of altering protective mechanisms
 
-### 2.1. Danh tính, tài khoản và vai trò là những lớp khác nhau
+### 2.1. Identity, account, and role are distinct layers
 
-**Danh tính** biểu diễn một người hoặc một workload. **Tài khoản** là cách hệ thống nhận diện chủ thể đó để xác thực và gắn quyền. **Vai trò** là một cách tập hợp hoặc cấp quyền; một danh tính có thể nhận nhiều vai trò qua nhiều nguồn.
+An **identity** represents a person or workload. An **account** is how the system identifies that subject to authenticate and attach permissions. A **role** is a way of grouping or granting permissions; one identity can receive multiple roles from multiple sources.
 
-Trong bài này, security administrator identity được hiểu theo khả năng thực tế, không phải một tên vai trò cố định của sản phẩm. Hai nền tảng cùng có vai trò mang tên “Security Administrator” vẫn có thể cho phép những hành động rất khác nhau.
+In this lesson, security administrator identity is defined by actual capability, not a fixed product role name. Two platforms both featuring a role named "Security Administrator" can still permit very different actions.
 
-Các chức năng có thể thuộc phạm vi quản trị bảo mật gồm:
+Functions falling within security administration scope can include:
 
-- Thay đổi chính sách xác thực hoặc điều kiện truy cập.
-- Cấu hình quy tắc bảo vệ, phát hiện và phản ứng của công cụ bảo mật.
-- Thay đổi chính sách truy cập một vùng của vault hoặc nền tảng PAM.
-- Quản lý cấu hình thu thập log và chuyển tiếp sự kiện.
-- Thiết lập chính sách quản lý khóa, chứng thư hoặc phương thức xác thực trong phạm vi được giao.
+- Modifying authentication policies or access conditions.
+- Configuring protection, detection, and response rules of security tools.
+- Editing access policies for a vault partition or PAM platform.
+- Managing log collection and event forwarding configurations.
+- Setting policies for managing keys, certificates, or authentication methods within assigned scope.
 
-Không phải một danh tính quản trị bảo mật phải có toàn bộ các quyền trên. Tập quyền cần phụ thuộc vào nhiệm vụ và ranh giới quản trị cụ thể.
+Not every security administrator identity needs all permissions above. The permission set should depend on specific tasks and governance boundaries.
 
-### 2.2. Tại sao đây là danh tính đặc quyền?
+### 2.2. Why is this a privileged identity?
 
-Đặc quyền của danh tính này thể hiện ở khả năng tác động đến các điều kiện mà những danh tính khác phải tuân theo.
+This identity's privilege lies in its ability to affect conditions that other identities must obey.
 
-| Khả năng | Tác động cần đánh giá |
+| Capability | Impact to evaluate |
 | --- | --- |
-| Sửa chính sách xác thực | Có thể thay đổi ai đăng nhập được và cần bằng chứng xác thực nào |
-| Sửa chính sách phân quyền | Có thể làm tăng hoặc giảm khả năng truy cập của chủ thể khác |
-| Sửa quy tắc phát hiện | Có thể thay đổi sự kiện nào được chú ý hoặc bỏ sót |
-| Sửa cơ chế thu thập log | Có thể làm thay đổi độ đầy đủ của bằng chứng |
-| Quản lý ngoại lệ bảo vệ | Có thể mở một khoảng giảm bảo vệ cho tài nguyên |
-| Quản lý cấu hình PAM hoặc vault | Có thể ảnh hưởng đến cách credential được cấp và quyền quản trị được sử dụng |
+| Edit authentication policies | Can change who can log in and what authentication proof is required |
+| Edit authorization policies | Can increase or decrease other subjects' access capabilities |
+| Edit detection rules | Can change which events are surfaced or missed |
+| Edit log collection mechanisms | Can alter completeness of evidence |
+| Manage protection exceptions | Can open a window of reduced protection for resources |
+| Manage PAM or vault configuration | Can affect how credentials are issued and admin rights exercised |
 
-Một quyền cấu hình không trực tiếp đọc dữ liệu nghiệp vụ vẫn có thể gián tiếp tạo điều kiện để dữ liệu bị truy cập. Ngược lại, không nên kết luận mọi quyền cấu hình đều tương đương toàn quyền hệ thống: cần xác định đường tác động và những ràng buộc thực sự còn hiệu lực.
+A configuration permission that does not directly read business data can still indirectly enable data access. Conversely, do not assume every configuration permission equals full system control: identify the actual impact path and constraints that remain in force.
 
-### 2.3. Quyền đọc cũng cần phân loại
+### 2.3. Read permissions must also be classified
 
-Một chuyên viên có quyền đọc log có thể thấy dữ liệu nhạy cảm, nhưng điều đó không tự khiến họ trở thành người quản trị cấu hình bảo mật. Cần phân biệt quyền đọc dữ liệu, quyền quản lý dữ liệu và quyền thay đổi cơ chế bảo vệ.
+An analyst with permission to read logs may see sensitive data, yet that does not automatically make them an administrator of security configurations. Distinguish data-read rights, data-management rights, and rights to modify protective mechanisms.
 
-Mỗi loại vẫn có thể là đặc quyền trong ngữ cảnh phù hợp. Việc phân loại giúp chọn đúng biện pháp kiểm soát thay vì gom tất cả vào nhãn “security”.
+Each type can still be privileged in the right context. Classification helps select proper controls rather than lumping everything under a "security" label.
 
-## 3. Phân biệt với các danh tính liên quan
+## 3. Distinguishing from related identities
 
-| Danh tính hoặc nhiệm vụ | Trọng tâm | Điều cần phân biệt |
+| Identity or task | Focus | Distinction to maintain |
 | --- | --- | --- |
-| Security analyst | Phân tích sự kiện, đánh giá cảnh báo, hỗ trợ điều tra | Không mặc nhiên cần sửa chính sách hoặc xóa bằng chứng |
-| Security administrator | Cấu hình và quản lý một tập cơ chế bảo mật | Không mặc nhiên cần quản trị mọi tài nguyên nghiệp vụ |
-| System administrator | Vận hành hệ điều hành, dịch vụ hoặc hạ tầng | Có thể tác động đến lớp bảo mật tại chỗ; cần kiểm tra quyền giao nhau |
-| IAM administrator | Quản lý danh tính, vai trò hoặc chính sách truy cập | Có thể là một phần của quản trị bảo mật, tùy mô hình tổ chức |
-| Auditor hoặc reviewer | Xem bằng chứng và đánh giá kiểm soát | Thường cần tính độc lập với người thay đổi chính kiểm soát đó |
-| Emergency privileged identity | Khôi phục quyền kiểm soát trong tình huống khẩn cấp | Có điều kiện sử dụng riêng, không thay thế danh tính quản trị thường lệ |
-| Security automation identity | Tự động hóa thao tác bảo mật | Cần quyền riêng theo workload, không dùng credential cá nhân của người quản trị |
+| Security analyst | Analyze events, triage alerts, support investigations | Does not inherently need to edit policies or delete evidence |
+| Security administrator | Configure and manage a set of security controls | Does not inherently need to administer all business resources |
+| System administrator | Operate OS, services, or infrastructure | May touch local security layers; inspect overlapping permissions |
+| IAM administrator | Manage identities, roles, or access policies | May overlap security administration depending on org model |
+| Auditor or reviewer | Inspect evidence and evaluate controls | Generally requires independence from those changing the control itself |
+| Emergency privileged identity | Regain control in emergencies | Has separate usage conditions; does not replace routine admin identities |
+| Security automation identity | Automate security operations | Needs dedicated workload permissions, not an admin's personal credentials |
 
-Các nhiệm vụ có thể giao nhau, đặc biệt trong nhóm nhỏ. Tuy nhiên, việc một người làm nhiều nhiệm vụ không có nghĩa mọi tài khoản hoặc phiên của họ đều cần tập quyền hợp nhất.
+Tasks may overlap, especially in small teams. However, one person performing multiple tasks does not mean every account or session of theirs needs a merged permission set.
 
-Ví dụ, một người có thể phân tích cảnh báo bằng tài khoản làm việc thông thường, sau đó kích hoạt một quyền quản trị riêng để thay đổi quy tắc đã được duyệt. Cách tách này giúp giảm thời gian đặc quyền tồn tại và làm rõ mục đích sử dụng.
+For example, a person may triage alerts using a standard work account, then activate a separate admin permission to apply an approved rule change. This separation reduces how long privilege persists and clarifies usage intent.
 
-## 4. Kiểm kê quyền theo chức năng và tài nguyên
+## 4. Inventorying permissions by function and resource
 
-### 4.1. Bắt đầu từ nhiệm vụ cụ thể
+### 4.1. Start from concrete tasks
 
-Thay vì mô tả “được quản trị hệ thống bảo mật”, hãy xác định chức năng cần thiết: sửa quy tắc nào, trên hệ thống nào, cho nhóm tài nguyên nào và trong môi trường nào.
+Instead of describing "administer security system", define needed functions: edit which rule, on which system, for which resource group, and in which environment.
 
-Ví dụ:
+Examples:
 
-| Nhiệm vụ | Quyền cần xem xét | Quyền không tự suy ra từ nhiệm vụ |
+| Task | Permissions to evaluate | Permissions not implied by task |
 | --- | --- | --- |
-| Điều chỉnh một quy tắc phát hiện cho dịch vụ A | Đọc và sửa quy tắc được giao; kiểm tra kết quả áp dụng | Tắt toàn bộ giám sát hoặc xóa lịch sử sự kiện |
-| Sửa chính sách truy cập của phân vùng vault A | Quản lý chính sách đúng phân vùng | Đọc mọi giá trị bí mật trong vault |
-| Cập nhật cấu hình chuyển tiếp log | Sửa cấu hình trên các nguồn được giao | Thay chính sách lưu giữ của mọi kho bằng chứng |
-| Quản lý chính sách xác thực của một miền | Sửa các chính sách được ủy quyền | Tự gán toàn quyền hoặc thay phương thức xác thực của mọi người dùng |
-| Quản lý chính sách vòng đời khóa | Thực hiện các thao tác quản lý được giao | Dùng khóa để giải mã dữ liệu nếu nghiệp vụ không yêu cầu |
+| Tune a detection rule for service A | Read and edit assigned rule; check enforcement outcome | Disable all monitoring or wipe event history |
+| Edit access policy for vault partition A | Manage policy for that exact partition | Read every secret value inside the vault |
+| Update log forwarding config | Edit settings on assigned sources | Alter retention policies of all evidence stores |
+| Manage auth policies for one domain | Edit delegated policies | Self-grant full rights or alter auth methods for all users |
+| Manage key lifecycle policies | Perform delegated management operations | Use keys to decrypt data if business need does not require |
 
-Khả năng tách các quyền trên phụ thuộc vào nền tảng. Nếu sản phẩm gộp nhiều quyền trong cùng vai trò, phải nhận diện phần quyền vượt nhu cầu và chọn cơ chế bổ sung hoặc chấp nhận ngoại lệ có trách nhiệm rõ ràng.
+How finely these rights separate depends on the platform. When a product bundles multiple rights into one role, identify excess permissions and apply compensating mechanisms or explicit, accountable exceptions.
 
-### 4.2. Kiểm tra nguồn quyền và quyền hiệu lực
+### 4.2. Inspect permission sources and effective permissions
 
-Danh tính có thể nhận quyền qua cấp trực tiếp, thành viên nhóm, vai trò kế thừa, chính sách tài nguyên hoặc ủy quyền. Quyền hiệu lực còn phụ thuộc vào điều kiện truy cập và trạng thái phiên.
+An identity may gain permissions through direct grants, group membership, inherited roles, resource policies, or delegation. Effective permissions also depend on access conditions and session state.
 
-Một bản kiểm kê hữu ích cần giải thích được chuỗi:
+A useful inventory must explain the chain:
 
-> Danh tính → tài khoản → nhóm hoặc vai trò → chính sách → hành động → tài nguyên → điều kiện hiệu lực.
+> Identity -> account -> group or role -> policy -> actions -> resources -> effective conditions.
 
-Không nên chỉ dựa vào tên vai trò. Một người có vai trò tưởng như hẹp nhưng có quyền sửa nhóm quản trị hoặc thay cấu hình tác vụ chạy bằng danh tính mạnh hơn vẫn cần được xem xét về đường mở rộng quyền.
+Do not rely solely on role names. Someone with a seemingly narrow role who can edit admin groups or alter configs of tasks running under a stronger identity still requires review for privilege-expansion paths.
 
-Cũng phải xác định ai có thể sửa chính các chính sách giới hạn người quản trị. Nếu danh tính được cấp quyền tự loại bỏ mọi ràng buộc của nó, cơ chế giới hạn trên giấy có thể không đạt mục tiêu.
+Identify also who can edit the policies constraining the administrator. If a privileged identity can remove all of its own constraints, on-paper limits may fail their objective.
 
-### 4.3. Bản ghi kiểm kê tối thiểu
+### 4.3. Minimum inventory record
 
-| Trường | Nội dung cần ghi |
+| Field | Content to record |
 | --- | --- |
-| Danh tính và loại chủ thể | Cá nhân hoặc workload; tài khoản được dùng tại hệ thống đích |
-| Chủ sở hữu | Người hoặc nhóm chịu trách nhiệm về nhu cầu và vòng đời |
-| Chức năng | Thao tác quản trị bảo mật cụ thể |
-| Phạm vi | Tài nguyên, miền quản trị và môi trường |
-| Nguồn quyền | Vai trò, nhóm, chính sách, cơ chế kích hoạt |
-| Trạng thái | Thường trực, đủ điều kiện hay đang hiệu lực |
-| Điều kiện | Thời hạn, phê duyệt, xác thực và đường truy cập |
-| Credential | Loại phương tiện, nơi quản lý theo tham chiếu; không lưu giá trị bí mật |
-| Bằng chứng | Nguồn ghi nhận cấp quyền, thay đổi cấu hình và kết quả |
-| Rà soát, thu hồi | Người xác nhận nhu cầu và cách kết thúc quyền, phiên, credential |
+| Identity and subject type | Human or workload; account used on target system |
+| Owner | Person or group accountable for need and lifecycle |
+| Function | Specific security administration operations |
+| Scope | Resources, admin domain, and environment |
+| Permission source | Role, group, policy, activation mechanism |
+| State | Standing, eligible, or active |
+| Conditions | Duration, approval, authentication, and access path |
+| Credential | Material type, reference to custody location; do not store secret values |
+| Evidence | Sources recording grants, config edits, and outcomes |
+| Review, revocation | Person confirming need and how permissions, sessions, and credentials terminate |
 
-## 5. Tách trách nhiệm để tránh tự kiểm soát toàn bộ vòng đời
+## 5. Separation of duties to avoid self-governing the whole lifecycle
 
-### 5.1. Vì sao phải tách?
+### 5.1. Why separate?
 
-Nếu cùng một danh tính có thể tự xin quyền, tự duyệt, thay chính sách bảo mật và xóa bằng chứng về thay đổi đó, việc phát hiện sai sót hoặc lạm dụng sẽ khó hơn.
+If the same identity can request access, approve it, alter security policies, and delete evidence of that edit, detecting mistakes or abuse becomes much harder.
 
-Tách trách nhiệm nhằm tạo điểm kiểm tra độc lập ở những bước quan trọng. Các cặp cần xem xét gồm:
+Separation of duties aims to place independent checkpoints at critical steps. Pairs to examine include:
 
-- Người đề xuất và người phê duyệt thay đổi nhạy cảm.
-- Người thay đổi quy tắc và người xác nhận tác động thực tế.
-- Người quản trị nguồn log và người quản lý kho bằng chứng.
-- Người quản lý chính sách vault và người có quyền nhận bí mật, nếu nền tảng cho phép tách.
-- Người quản trị cơ chế cấp quyền và người rà soát kết quả cấp quyền.
+- Proposer vs. approver of sensitive changes.
+- Rule editor vs. verifier of actual impact.
+- Log-source administrator vs. evidence-store manager.
+- Vault policy manager vs. secret-retrieval permission holder, when platform permits separation.
+- Privilege-grant mechanism admin vs. reviewer of grant outcomes.
 
-Không phải mọi thao tác đều cần hai người cùng thực hiện. Mức độ tách nên phù hợp với tác động của thao tác, khả năng tự động kiểm tra và quy mô tổ chức.
+Not every operation requires two people executing simultaneously. Separation depth should fit operation impact, automated verification capability, and org size.
 
-### 5.2. Phê duyệt cần ràng buộc với nội dung được duyệt
+### 5.2. Approvals must bind to approved content
 
-Một quyết định “được thay cấu hình” là quá chung. Cần xác định đối tượng, thay đổi dự kiến, lý do, thời hạn và tiêu chí xác nhận kết quả.
+A decision saying "allowed to edit config" is too vague. Specify target object, intended change, reason, duration, and verification criteria.
 
-Nếu người thực hiện đổi tài nguyên hoặc mở rộng phạm vi sau khi được duyệt, phải đánh giá lại theo chính sách. Nếu không, phê duyệt dễ trở thành một thủ tục không còn gắn với thao tác thực tế.
+If the implementer changes resources or widens scope after approval, re-evaluate per policy. Otherwise, approval becomes a formality detached from actual operations.
 
-### 5.3. Hiểu giới hạn của việc tách quyền
+### 5.3. Understanding limits of permission separation
 
-Tách quyền ở giao diện một công cụ có thể chưa đủ nếu một danh tính khác có toàn quyền trên máy chủ, kho dữ liệu hoặc nền tảng bên dưới. Người có quyền tại lớp hạ tầng có thể có khả năng thay đổi cấu hình hoặc bằng chứng ngoài giao diện đã giới hạn.
+Separating rights inside a tool's UI may be insufficient if another identity holds full control over the underlying host, datastore, or platform. Someone with infrastructure-layer rights may alter configs or evidence outside the constrained interface.
 
-Do đó, cần xác định ranh giới tin cậy và những chủ thể còn có khả năng vượt qua nó. Mục tiêu là biết giới hạn thực tế và bảo vệ các điểm có tác động lớn, thay vì khẳng định có tính độc lập tuyệt đối chỉ từ sơ đồ vai trò.
+Thus, map trust boundaries and subjects still able to cross them. The goal is knowing real limits and protecting high-impact points rather than claiming absolute independence solely from a role diagram.
 
-## 6. Áp dụng PAM cho danh tính quản trị bảo mật
+## 6. Applying PAM to security administrator identities
 
-### 6.1. Tách danh tính sử dụng thông thường và danh tính quản trị
+### 6.1. Separating standard usage and administrative identities
 
-Với con người, nên dùng tài khoản có thể quy trách nhiệm và tách hoạt động quản trị khỏi công việc thông thường theo khả năng của nền tảng. Việc đọc thư, duyệt nội dung không liên quan hoặc dùng ứng dụng thường ngày bằng tài khoản đang mang đặc quyền làm tăng cơ hội phơi lộ quyền đó.
+For humans, use accountable accounts and separate administrative activity from routine work according to platform capability. Reading email, browsing unrelated content, or using daily apps under an account carrying standing privilege increases exposure risk.
 
-Tài khoản tách biệt không thay thế cho giới hạn quyền. Vẫn cần kiểm soát nhóm, vai trò, phương thức khôi phục xác thực và người có khả năng thay credential của tài khoản quản trị.
+Separate accounts do not substitute for permission bounds. Still govern groups, roles, authentication recovery methods, and who can reset credentials of the admin account.
 
-### 6.2. Xác thực và điểm truy cập phù hợp
+### 6.2. Appropriate authentication and entry points
 
-Cần áp dụng phương thức xác thực mạnh phù hợp với nền tảng, bảo vệ phương tiện xác thực và hạn chế điểm truy cập quản trị theo mức độ nhạy cảm. Máy trạm hoặc broker quản trị cần đủ tin cậy để không làm lộ credential và phiên.
+Apply strong authentication suited to the platform, safeguard authentication material, and restrict admin entry points per sensitivity. Admin workstations or brokers must be trustworthy enough not to leak credentials and sessions.
 
-Đường khôi phục tài khoản cũng cần được bảo vệ. Nếu một tài khoản quản trị được xác thực rất chặt nhưng một chủ thể ít quyền hơn có thể tùy ý thay phương thức xác thực của nó, chuỗi kiểm soát có điểm yếu cần xử lý.
+Account recovery paths also require protection. If an admin account uses strict authentication yet a lower-privileged subject can arbitrarily alter its authentication method, the control chain has a gap requiring remediation.
 
-### 6.3. JIT giới hạn thời gian quyền hiệu lực
+### 6.3. JIT bounds effective privilege duration
 
-Một người có thể đủ điều kiện nhận quyền quản trị bảo mật nhưng chỉ kích hoạt khi có nhiệm vụ. Yêu cầu kích hoạt cần gắn với chức năng, tài nguyên, thời lượng và các điều kiện phù hợp.
+A person may be eligible for security admin permissions yet activate them only when a task exists. Activation requests should tie to function, resource, duration, and suitable conditions.
 
-Ví dụ, người quản trị được sửa quy tắc của dịch vụ A trong 25 phút theo một thay đổi đã duyệt. Con số này chỉ minh họa, không phải thời hạn chuẩn. Thời lượng thực tế phải đủ cho nhiệm vụ và phù hợp với mức độ tác động.
+For instance, an administrator can edit service A's rules for 25 minutes under an approved change. This number is purely illustrative, not a universal standard. Actual duration must suffice for the task and fit impact severity.
 
-Khi thời hạn kết thúc, cần kiểm tra cơ chế thu hồi của nền tảng. Gỡ vai trò không mặc nhiên chấm dứt token hoặc phiên đã được tạo. Cổng PAM hiển thị “expired” chưa chứng minh hệ thống đích đã từ chối mọi thao tác tiếp theo.
+When duration expires, check platform revocation mechanics. Removing a role does not inherently kill already-created tokens or sessions. A PAM portal showing "expired" does not prove the target system rejected subsequent actions.
 
-### 6.4. JEA giới hạn chức năng và phạm vi
+### 6.4. JEA bounds function and scope
 
-Just-enough administration giới hạn những gì có thể thực hiện cho nhiệm vụ. Trong ví dụ trên, người quản trị chỉ cần sửa quy tắc được giao, không cần vô hiệu hóa toàn bộ công cụ hoặc thay quyền truy cập mọi dự án.
+Just-enough administration limits what can be done for the task. In the example above, the admin needs only to edit the assigned rule, not disable the entire tool or alter access across every project.
 
-Cơ chế thực hiện có thể là vai trò hẹp, API được kiểm soát hoặc cổng thay đổi chỉ chấp nhận một tập thao tác và tham số nhất định. Những đường truy cập khác cũng phải được kiểm kê; một giao diện giới hạn không có nhiều ý nghĩa nếu cùng người vẫn có credential toàn quyền để đi đường khác.
+Enforcement mechanisms can be narrow roles, controlled APIs, or change gateways accepting only defined actions and parameters. Other access paths must also be inventoried; a constrained UI means little if the same person holds full-privilege credentials to use another path.
 
-### 6.5. Vault và luân chuyển credential
+### 6.5. Vault and credential rotation
 
-Credential đặc quyền cần được quản lý theo vòng đời rõ ràng. Vault có thể hỗ trợ bảo quản, cấp phát và theo dõi truy xuất; luân chuyển credential xử lý việc thay giá trị xác thực theo chính sách hoặc khi có nguy cơ lộ.
+Privileged credentials must follow clear lifecycles. Vaults support custody, issuance, and retrieval tracking; credential rotation replaces authentication material on schedule or upon exposure risk.
 
-Tuy nhiên, cất credential trong vault không tự làm hẹp quyền của tài khoản. Thay bí mật cũng không tự xóa vai trò hoặc chấm dứt mọi phiên. Cần phối hợp quản lý credential với quyền và trạng thái sử dụng thực tế.
+However, placing credentials in a vault does not narrow an account's permissions. Changing secrets also does not strip roles or end all sessions. Coordinate credential management with actual permissions and usage states.
 
-Nếu người quản trị bảo mật cũng quản trị vault, phải đánh giá quyền đó có cho phép họ tự mở rộng truy cập bí mật hay không. Không nên suy ra quyền đọc bí mật chỉ từ nhu cầu quản lý chính sách nếu hai khả năng có thể tách được.
+If security administrators also administer the vault, evaluate whether that right lets them expand their own secret access. Never infer secret-reading rights solely from policy-management needs if the two capabilities can be separated.
 
-## 7. Quản trị bảo mật bằng tự động hóa
+## 7. Security administration via automation
 
-Một pipeline hoặc tác vụ tự động có thể cập nhật quy tắc, đồng bộ cấu hình hoặc triển khai chính sách. Danh tính của tác vụ đó cũng cần được coi là danh tính đặc quyền nếu có khả năng thay đổi cơ chế bảo vệ.
+A pipeline or automated job may update rules, sync configurations, or deploy policies. That job's identity must also be treated as a privileged identity if capable of altering protective mechanisms.
 
-Không nên dùng credential cá nhân của một người quản trị làm danh tính lâu dài cho workload. Cần có chủ sở hữu, danh tính riêng theo phạm vi và phương thức cấp credential phù hợp; có thể dùng credential ngắn hạn khi nền tảng hỗ trợ và kiểm tra điều kiện cấp mới.
+Never use an admin's personal credential as a long-lived identity for a workload. Establish an owner, scoped identity, and appropriate credential issuance; prefer short-lived credentials where infrastructure supports them and verify renewal conditions.
 
-Các câu hỏi cần trả lời gồm:
+Questions to answer include:
 
-- Workload nào được phép thực hiện thay đổi và trong môi trường nào?
-- Ai được sửa mã, tham số hoặc nguồn cấu hình của tác vụ?
-- Quy trình nào xác nhận nội dung thay đổi được phép triển khai?
-- Credential có bị lộ trong log hoặc đầu ra của tác vụ không?
-- Khi tác vụ bị hủy, quyền, token và kết nối còn hiệu lực được xử lý ra sao?
-- Làm thế nào nối người duyệt, phiên bản thay đổi, lần chạy và hành động tại đích?
+- Which workload is permitted to apply changes and in which environment?
+- Who can edit the job's code, parameters, or configuration sources?
+- Which workflow verifies change payloads are authorized for deployment?
+- Can credentials leak into job logs or outputs?
+- When a job is canceled, how are remaining permissions, tokens, and connections handled?
+- How are approver, change version, run, and target action correlated?
 
-Một quy trình không có thao tác người dùng trực tiếp vẫn cần bằng chứng. Bản ghi phiên tương tác không thể thay thế log API, danh tính workload và kết quả triển khai trong trường hợp này.
+A process lacking direct human interaction still requires evidence. Interactive session recordings cannot replace API logs, workload identities, and deployment outcomes in this scenario.
 
-## 8. Ví dụ xuyên suốt: điều chỉnh quy tắc phát hiện
+## 8. End-to-end example: tuning a detection rule
 
-### 8.1. Bối cảnh và nhu cầu
+### 8.1. Context and need
 
-Một quy tắc phát hiện tạo nhiều cảnh báo trùng cho dịch vụ A. Nhóm phân tích đề xuất điều chỉnh một tham số để giảm trùng lặp, đồng thời vẫn nhận diện được hành vi cần phát hiện.
+A detection rule produces many duplicate alerts for service A. Analysts propose tuning a parameter to reduce noise while still detecting the target behavior.
 
-Nhu cầu là thay đổi đúng quy tắc và đánh giá tác động. Nhu cầu này không tự kéo theo quyền tắt toàn bộ thu thập sự kiện, sửa chính sách lưu giữ log hoặc cấp thêm vai trò quản trị.
+The need is altering that exact rule and assessing impact. This need does not imply rights to disable all event collection, edit log retention policies, or grant extra admin roles.
 
-### 8.2. Phân chia công việc
+### 8.2. Division of labor
 
-| Chủ thể | Nhiệm vụ | Phạm vi quyền |
+| Actor | Duty | Permission scope |
 | --- | --- | --- |
-| Chuyên viên phân tích | Mô tả vấn đề và tiêu chí kiểm tra | Xem dữ liệu được giao, đề xuất thay đổi |
-| Người phê duyệt | Đánh giá nội dung và tác động | Duyệt thay đổi trong phạm vi được giao |
-| Người quản trị bảo mật | Áp dụng thay đổi đã duyệt | Sửa đúng quy tắc, có giới hạn thời gian |
-| Danh tính triển khai, nếu dùng | Đưa phiên bản cấu hình vào hệ thống | Chỉ triển khai cấu hình thuộc phạm vi |
-| Người rà soát | Đối chiếu kết quả và bằng chứng | Xem phiên bản, log và kết quả kiểm tra |
+| Analyst | Describe issue and test criteria | View assigned data, propose change |
+| Approver | Assess payload and impact | Approve change within assigned scope |
+| Security administrator | Apply approved change | Edit exact rule, time-bound |
+| Deployment identity, if used | Push config version into system | Deploy only in-scope configs |
+| Reviewer | Reconcile outcomes and evidence | View versions, logs, and test results |
 
-Một người có thể đảm nhận nhiều nhiệm vụ nếu tổ chức cho phép, nhưng cần nhận diện các trường hợp thiếu kiểm tra độc lập và có biện pháp phù hợp.
+One person may fill multiple duties if organizational policy permits, but cases lacking independent checks must be identified with suitable safeguards.
 
-### 8.3. Ràng buộc thay đổi với yêu cầu
+### 8.3. Binding changes to requests
 
-Đặc tả dưới đây là mã giả để minh họa, không phải cấu hình triển khai:
+The specification below is illustrative pseudocode, not deployment configuration:
 
 ```text
-Yêu cầu:
-  loại_thay_đổi = điều_chỉnh_quy_tắc_phát_hiện
-  tài_nguyên = quy_tắc_được_giao_cho_dịch_vụ_A
-  môi_trường = sản_xuất
-  phiên_bản_hiện_tại = phiên_bản_đã_được_đối_chiếu
-  nội_dung_mới = thay_đổi_đã_được_duyệt
-  thời_hạn = giới_hạn_được_chấp_nhận
+Request:
+  change_type = tune_detection_rule
+  resource = rule_assigned_to_service_A
+  environment = production
+  current_version = reconciled_version
+  new_content = approved_change
+  duration = accepted_bound
 
-Chỉ cho phép khi:
-  danh_tính có tư_cách_thực_hiện trong phạm_vi này
-  phê_duyệt còn_hợp_lệ và khớp nội_dung_thay_đổi
-  quyền đã_kích_hoạt và chưa_hết_hạn
-  tài_nguyên vẫn khớp phiên_bản cần thay_đổi
+Allow only when:
+  identity is eligible within this scope
+  approval is valid and matches change_content
+  permission is activated and not expired
+  resource still matches version_to_change
 
-Sau khi áp dụng:
-  ghi danh_tính, mã_yêu_cầu, phiên_bản và kết_quả
-  kiểm_tra hệ_thống đã_nhận cấu_hình mới
-  đánh_giá theo tiêu_chí đã_định
-  hoàn_tác nếu cần theo phương_án đã_chuẩn_bị
-  kết_thúc quyền và xác_nhận trạng_thái_thu_hồi
+After applying:
+  record identity, request_id, version, and outcome
+  verify system accepted new configuration
+  evaluate against defined criteria
+  roll back if needed per prepared plan
+  terminate permission and confirm revocation_status
 ```
 
-Kiểm tra phiên bản giúp tránh ghi đè một thay đổi khác vừa xảy ra sau khi nội dung được duyệt. Xác nhận hệ thống nhận cấu hình giúp phân biệt “đã gửi yêu cầu” với “đã áp dụng thành công”.
+Version checking avoids overwriting another change that landed after content approval. Confirming the system accepted the config distinguishes "request sent" from "successfully applied".
 
-### 8.4. Kiểm tra kết quả và hoàn tác
+### 8.4. Verifying outcomes and rollback
 
-Tiêu chí thành công không chỉ là số cảnh báo giảm. Cần kiểm tra việc giảm cảnh báo có phù hợp với mục tiêu và còn duy trì khả năng phát hiện theo tiêu chí được xác định hay không.
+Success criteria go beyond falling alert counts. Check whether the drop matches objectives and retains detection capability against defined criteria.
 
-Nếu cần hoàn tác, phải biết phiên bản trước, điều kiện thực hiện và ai có quyền quyết định. Kết thúc cửa sổ thay đổi không nên làm mất khả năng phục hồi cấu hình khi một lỗi vừa được phát hiện; phương án xử lý tiếp phải có thẩm quyền và ghi nhận rõ.
+If rollback is needed, know the prior version, trigger conditions, and who decides. Closing a change window should not eliminate the ability to restore config when a fault is just discovered; follow-up handling requires authority and clear logging.
 
-Sau cùng, đối chiếu log thay đổi, kết quả triển khai, hoạt động liên quan và trạng thái quyền. Không nên đóng yêu cầu chỉ vì người thực hiện đã thoát giao diện quản trị.
+Finally, reconcile change logs, deployment outcomes, related activity, and permission status. Do not close requests merely because the operator exited the management UI.
 
-## 9. Bằng chứng cho kiểm toán và ứng phó sự cố
+## 9. Evidence for audit and incident response
 
-Một chuỗi bằng chứng cần nối từ người chịu trách nhiệm đến thay đổi và kết quả thực tế:
+An evidence chain must link accountable people through changes to actual outcomes:
 
-> Yêu cầu → đánh giá và phê duyệt → kích hoạt quyền → danh tính thực thi → thay đổi tại đích → kiểm tra kết quả → thu hồi.
+> Request -> review and approval -> privilege activation -> executing identity -> target change -> outcome verification -> revocation.
 
-| Nhóm bằng chứng | Nội dung |
+| Evidence group | Content |
 | --- | --- |
-| Nhu cầu | Mã yêu cầu, lý do, tài nguyên và môi trường |
-| Quyết định | Người hoặc chính sách phê duyệt, phạm vi và phiên bản nội dung |
-| Cấp quyền | Nguồn quyền, thời điểm kích hoạt, thời hạn và kết quả |
-| Thực thi | Người khởi tạo, danh tính tại đích, hành động và kết quả |
-| Cấu hình | Phiên bản trước và sau, đối tượng thay đổi, xác nhận áp dụng |
-| Kiểm tra | Kết quả đối chiếu tiêu chí và hoàn tác nếu có |
-| Kết thúc | Thu hồi quyền, xử lý phiên hoặc token, lỗi cần tiếp tục xử lý |
+| Need | Request ID, rationale, resource, and environment |
+| Decision | Approving person or policy, scope, and content version |
+| Privilege grant | Permission source, activation time, duration, and outcome |
+| Execution | Initiator, target identity, action, and outcome |
+| Configuration | Before/after versions, modified object, confirmation of application |
+| Verification | Evaluation against criteria and rollback if any |
+| Closure | Privilege revocation, session or token handling, open errors needing follow-up |
 
-Bản ghi “đăng nhập thành công” không cho biết người dùng đã sửa chính sách nào. Bản ghi “cập nhật thành công” cũng chưa cho biết ai yêu cầu và nội dung đó có được duyệt hay không.
+A "login succeeded" record does not indicate which policy the user edited. An "update succeeded" record likewise does not show who requested it or whether that content was approved.
 
-Nếu cấu hình hoặc log chứa bí mật, cần lưu bằng chứng bằng hình thức phù hợp mà không sao chép giá trị nhạy cảm. Không ghi mật khẩu, token hoặc khóa vào ticket, log tác vụ và bản chụp dùng cho kiểm toán.
+If configs or logs contain secrets, retain evidence in a suitable form without copying sensitive values. Never put passwords, tokens, or keys into tickets, job logs, or audit snapshots.
 
-Nguồn bằng chứng cần được bảo vệ khỏi việc sửa hoặc xóa trái phép. Nếu người quản trị được phép thay cấu hình thu thập log, cần đánh giá cơ chế nào giúp phát hiện thay đổi đó và nguồn nào còn độc lập để đối chiếu.
+Evidence sources must be protected from unauthorized edits or deletion. If administrators can alter log-collection configs, evaluate which mechanisms detect that change and which independent sources remain for cross-checking.
 
-## 10. Vòng đời của danh tính quản trị bảo mật
+## 10. Lifecycle of a security administrator identity
 
-### 10.1. Tạo và cấp tư cách
+### 10.1. Provisioning and eligibility
 
-Chủ sở hữu xác nhận nhiệm vụ, tài nguyên và tập quyền cần có. Việc cấp tư cách kích hoạt hoặc quyền thường trực phải có căn cứ, có thể truy vết và được kiểm tra với những quyền sẵn có của chủ thể.
+Owners confirm tasks, resources, and required permission sets. Granting activation eligibility or standing permissions must be justified, traceable, and checked against existing privileges held by the subject.
 
-Một quyền ít nhạy cảm riêng lẻ có thể trở nên quan trọng khi kết hợp với quyền khác. Ví dụ, quyền sửa cấu hình tác vụ và quyền yêu cầu chạy tác vụ bằng danh tính mạnh cần được xem xét cùng nhau.
+A low-sensitivity permission in isolation can become critical when combined with another permission. For example, editing job configs and triggering jobs under a powerful identity must be assessed together.
 
-### 10.2. Rà soát trong quá trình sử dụng
+### 10.2. Ongoing reviews during use
 
-Cần đối chiếu nhu cầu hiện tại với quyền thực tế: người đó còn phụ trách miền quản trị không, quyền có được sử dụng đúng mục đích không, nhóm hoặc chính sách nào đã làm phạm vi rộng thêm.
+Compare current needs against actual permissions: is the person still covering the admin domain, are privileges used for intended purposes, which groups or policies widened scope?
 
-Những sự kiện như thay công cụ, mở rộng môi trường, thay nhóm trực hoặc đổi chủ sở hữu dịch vụ có thể làm kết quả rà soát cũ không còn phù hợp. Với workload, cần kiểm tra nó còn hoạt động và ai đang kiểm soát cấu hình triển khai.
+Events like tooling changes, environment expansion, on-call rotations, or service-owner shifts can invalidate old review results. For workloads, check if still active and who controls deployment configs.
 
-### 10.3. Đổi nhiệm vụ hoặc chấm dứt sử dụng
+### 10.3. Role changes or termination of use
 
-Thu hồi phải xem xét cả quyền trực tiếp, nhóm, tư cách kích hoạt, credential, phương thức khôi phục, token và phiên liên quan. Xóa một vai trò hiển thị không đủ nếu chủ thể vẫn nhận quyền tương đương từ nguồn khác.
+Revocation must inspect direct grants, groups, activation eligibility, credentials, recovery methods, tokens, and related sessions. Removing one visible role is insufficient if the subject retains equivalent access from another source.
 
-Với credential của workload, cần phối hợp với chủ sở hữu dịch vụ để chuyển đổi hoặc kết thúc đúng cách. Việc xử lý vòng đời phải bảo đảm công việc hợp lệ còn được vận hành mà không duy trì quyền của danh tính đã hết nhu cầu.
+For workload credentials, coordinate with service owners to transition or terminate cleanly. Lifecycle handling must keep valid workloads running without preserving permissions for identities whose need has ended.
 
-## 11. Khi danh tính bị nghi xâm nhập
+## 11. When an identity is suspected of compromise
 
-Danh tính quản trị bảo mật bị chiếm đoạt có thể làm thay đổi lớp bảo vệ hoặc bằng chứng, nên quá trình ứng phó cần xem cả hành động trên tài nguyên và thay đổi trong cơ chế kiểm soát.
+A compromised security administrator identity can alter protective layers or evidence, so response must inspect both resource actions and changes inside control mechanisms.
 
-Những việc cần đưa vào kế hoạch ứng phó gồm:
+Items to include in response plans:
 
-1. Xác định phạm vi quyền và các nguồn cấp quyền của danh tính.
-2. Lưu bằng chứng cần thiết từ những nguồn còn đủ tin cậy.
-3. Cô lập hoặc thu hồi khả năng truy cập theo cơ chế của nền tảng, gồm phiên và credential liên quan.
-4. Rà soát thay đổi chính sách, quy tắc, ngoại lệ, phương thức xác thực và quyền đã cấp thêm.
-5. Kiểm tra các danh tính, tác vụ hoặc credential khác có thể đã được tạo để duy trì truy cập.
-6. Khôi phục cấu hình từ nguồn đã xác minh và xác nhận lại hoạt động bảo vệ, thu thập log.
-7. Theo dõi việc tái diễn và giải quyết nguyên nhân gốc của việc mất quyền kiểm soát.
+1. Determine permission scope and grant sources of the identity.
+2. Preserve necessary evidence from remaining trustworthy sources.
+3. Isolate or revoke access per platform mechanics, including related sessions and credentials.
+4. Review changes to policies, rules, exceptions, authentication methods, and added privileges.
+5. Hunt for other identities, jobs, or credentials possibly created for persistence.
+6. Restore configurations from verified sources and re-verify protection and log collection.
+7. Monitor for recurrence and remediate the root cause of lost control.
 
-Thay mật khẩu riêng lẻ chưa đủ nếu phiên vẫn hoạt động hoặc một vai trò khác đã được tạo. Tương tự, khôi phục giao diện quản trị không chứng minh rằng mọi thay đổi trong cơ chế phát hiện đã được xử lý.
+Changing a password alone is insufficient if sessions stay alive or another role was created. Likewise, restoring an admin UI does not prove all changes inside detection mechanisms were addressed.
 
-Khi công cụ quản trị hoặc danh tính thông thường không còn đáng tin, cần dùng kế hoạch phục hồi và đường truy cập khẩn cấp đã được chuẩn bị. Việc thu hồi không nên vô tình loại bỏ mọi đường quản trị hợp lệ trước khi có phương án phục hồi phù hợp.
+When normal admin tools or identities are no longer trustworthy, execute prepared recovery plans and emergency access paths. Revocation must not accidentally eliminate every valid admin path before an appropriate recovery option is ready.
 
-## 12. Sai lầm thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Vấn đề | Hướng điều chỉnh |
+| Mistake | Issue | Correction direction |
 | --- | --- | --- |
-| Ai thuộc nhóm bảo mật cũng nhận toàn quyền | Chức danh bị dùng thay cho phân tích nhiệm vụ | Cấp theo chức năng, tài nguyên và môi trường |
-| Chuyên viên phân tích luôn có quyền sửa hoặc xóa log | Quyền quan sát bị gộp với quyền thay đổi bằng chứng | Tách khả năng theo nhu cầu và mô hình sản phẩm |
-| Người sửa kiểm soát có thể tự duyệt mọi thay đổi | Thiếu điểm kiểm tra độc lập | Ràng buộc phê duyệt và rà soát với tác động thực tế |
-| Quyền quản trị vault đồng nghĩa đọc mọi bí mật | Phạm vi credential vượt nhu cầu cấu hình | Tách quyền chính sách và quyền nhận bí mật khi có thể |
-| Đã có JIT nên có thể cấp toàn quyền | Thời gian ngắn vẫn có thể gây tác động lớn | Kết hợp JIT với least privilege và JEA |
-| Dùng credential cá nhân cho tự động hóa | Khó tách trách nhiệm và xử lý khi nhân sự đổi vai trò | Dùng danh tính workload có chủ sở hữu và phạm vi riêng |
-| Chỉ ghi hình phiên | Bỏ sót API, tác vụ tự động và nội dung cấu hình | Liên kết dữ liệu phiên với log tại đích và phiên bản thay đổi |
-| Gỡ vai trò là coi như đã thu hồi hoàn toàn | Phiên, token hoặc nguồn quyền khác có thể còn | Xác nhận cơ chế và trạng thái quyền hiệu lực |
-| Người quản trị có thể xóa toàn bộ dấu vết | Thiếu nguồn đối chiếu đáng tin | Bảo vệ bằng chứng và đánh giá quyền ở cả lớp hạ tầng |
+| Everyone on the security team gets full admin rights | Job title substitutes for task analysis | Grant by function, resource, and environment |
+| Analysts always hold rights to edit or delete logs | Observation rights merged with evidence-modification rights | Separate capabilities by need and product model |
+| Control editors can self-approve all changes | Lacks independent verification checkpoint | Bind approvals and reviews to real impact |
+| Vault admin rights equal reading all secrets | Credential reach exceeds config needs | Separate policy rights from secret retrieval where possible |
+| Having JIT means full rights are safe | Short windows can still inflict large impact | Combine JIT with least privilege and JEA |
+| Using personal credentials for automation | Blurs accountability and breaks on staff role shifts | Use workload identities with distinct owners and scopes |
+| Recording only interactive sessions | Misses APIs, automated tasks, and config payloads | Link session data with target logs and change versions |
+| Removing a role means full revocation | Sessions, tokens, or other grant sources may remain | Confirm enforcement mechanics and effective permission state |
+| Admins can wipe all audit traces | Lacks trustworthy cross-check source | Protect evidence and assess infrastructure-layer permissions too |
 
-## 13. Bài tập vận dụng
+## 13. Applied exercise
 
-Một tổ chức cấp cùng một vai trò rộng cho mọi thành viên nhóm bảo mật. Vai trò đó cho phép xem cảnh báo, sửa quy tắc, thay chính sách truy cập vault và quản lý kho log. Một pipeline cập nhật quy tắc dùng token của trưởng nhóm. Mỗi lần thay đổi chỉ có bản ghi đăng nhập, không lưu phiên bản cấu hình hoặc yêu cầu liên quan.
+An organization grants the same broad role to every member of the security team. That role allows viewing alerts, editing rules, altering vault access policies, and managing the log store. A rule-update pipeline uses the team lead's token. Each change records only a login event without saving config versions or related requests.
 
-Hãy phân tích:
+Analyze:
 
-1. Những chức năng đặc quyền nào đang bị gộp chung?
-2. Nhiệm vụ nào của chuyên viên phân tích không đòi hỏi toàn bộ vai trò hiện tại?
-3. Cần tách danh tính con người và workload như thế nào?
-4. JIT/JEA có thể giới hạn điều gì và còn cần kiểm soát nào khác?
-5. Những bằng chứng nào cần bổ sung để nối yêu cầu, người duyệt, lần triển khai và kết quả?
-6. Nếu token pipeline bị lộ, chỉ đổi token có giải quyết được mọi thay đổi đã xảy ra không?
+1. Which privileged functions are currently bundled together?
+2. Which analyst tasks do not require the entire current role?
+3. How should human and workload identities be separated?
+4. What can JIT/JEA restrict and what other controls are still needed?
+5. What evidence must be added to connect request, approver, deployment run, and outcome?
+6. If the pipeline token leaks, does rotating the token alone resolve all changes that already happened?
 
-**Định hướng trả lời:** tách nhu cầu quan sát, sửa cấu hình, quản lý chính sách truy cập và quản lý bằng chứng. Dùng danh tính workload riêng cho pipeline, giới hạn phạm vi và kiểm soát người được sửa quy trình triển khai. Gắn kích hoạt quyền với thay đổi đã duyệt, lưu phiên bản và kết quả tại đích. Khi token bị lộ, cần xử lý cả phiên, quyền và các thay đổi đã tạo trong thời gian bị ảnh hưởng, thay vì chỉ thay phương tiện xác thực.
+**Answer guidance:** separate needs for observation, configuration edits, access-policy administration, and evidence administration. Use a dedicated workload identity for the pipeline, bound scope, and govern who edits deployment workflows. Tie privilege activation to approved changes, saving versions and target outcomes. When a token leaks, handle sessions, permissions, and changes made during the exposure window rather than merely swapping authentication material.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-Security administrator identity có thể thay đổi cách hệ thống bảo vệ tài nguyên và quan sát hoạt động. Vì thế, quản lý danh tính này đòi hỏi phạm vi quyền rõ, khả năng quy trách nhiệm và kiểm tra các quan hệ có thể làm mở rộng quyền.
+Security administrator identities can alter how systems protect resources and observe activity. Managing them therefore demands clear permission scope, accountability, and checking relationships that can expand privileges.
 
-Hãy bắt đầu từ chức năng cần thực hiện, giới hạn tài nguyên và thời gian, quản lý credential theo vòng đời, rồi nối toàn bộ thay đổi với bằng chứng tại đích. Tách trách nhiệm và bảo vệ nguồn bằng chứng giúp cơ chế PAM vẫn có thể giải thích, kiểm toán và phục hồi khi một danh tính quản trị bảo mật bị sử dụng sai hoặc bị chiếm đoạt.
+Start from the function to perform, bound resources and time, govern credentials across their lifecycle, and link every change to target evidence. Separating duties and protecting evidence sources ensure PAM mechanisms remain explainable, auditable, and recoverable when a security administrator identity is misused or compromised.

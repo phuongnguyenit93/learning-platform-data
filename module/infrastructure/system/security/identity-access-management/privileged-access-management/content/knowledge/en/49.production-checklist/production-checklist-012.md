@@ -1,118 +1,118 @@
-# Đã có alert SOC
+# SOC Alerts Enabled
 
-## 1. Ý nghĩa của tiêu chí trong checklist production
+## 1. Meaning of the Criterion in the Production Checklist
 
-Một hệ thống Privileged Access Management (PAM) có thể đã quản lý tài khoản đặc quyền, cấp quyền just-in-time (JIT), luân chuyển credential và ghi lại phiên quản trị nhưng vẫn để một hoạt động nguy hiểm kéo dài nếu không có người nhận biết và xử lý. Tiêu chí **“Đã có alert SOC”** xác nhận rằng những tín hiệu quan trọng đã được chuyển thành cảnh báo có thể vận hành bởi Security Operations Center (SOC).
+A Privileged Access Management (PAM) system may manage privileged accounts, grant just-in-time (JIT) access, rotate credentials, and record admin sessions—yet still allow dangerous activity to persist unnoticed if nobody receives and acts on signals. The **"SOC alerts enabled"** criterion confirms that critical signals have been converted into actionable alerts for the Security Operations Center (SOC).
 
-Đây là tiêu chí về cả kỹ thuật và trách nhiệm vận hành. Một rule được bật trong công cụ giám sát chưa đủ để đánh dấu hoàn thành. Cần chứng minh rằng hoạt động được quan sát, dữ liệu đến nơi, rule đánh giá đúng, cảnh báo được gửi đến đúng ca trực và người tiếp nhận có thể tra cứu bằng chứng để quyết định bước tiếp theo.
+This criterion spans both technical setup and operational accountability. Enabling a rule in a monitoring tool is insufficient to mark complete. You must prove activity is observed, data arrives, rules evaluate accurately, alerts reach the right shift, and responders can inspect evidence to decide next steps.
 
-Trong phạm vi PAM, alert SOC phải giúp trả lời những câu hỏi thực tế:
+Within PAM scope, SOC alerts must help answer practical questions:
 
-- Ai đang sử dụng quyền đặc biệt, bằng danh tính nào và trên tài sản nào?
-- Hành động có nằm trong phạm vi được phê duyệt, đúng thời gian và đúng mục đích không?
-- Có dấu hiệu lạm dụng tài khoản quản trị, credential dịch vụ, quyền quản trị PAM hoặc đường truy cập ngoài PAM không?
-- Nếu hoạt động đáng ngờ xảy ra, ai tiếp nhận và có thể thực hiện biện pháp gì?
-- Nếu luồng giám sát bị hỏng, tổ chức có biết rằng mình đang mất khả năng quan sát không?
+- Who is using special privileges, under which identity, and on which asset?
+- Is the action within approved scope, timing, and purpose?
+- Are there signs of abuse of admin accounts, service credentials, PAM admin rights, or non-PAM access paths?
+- When suspicious activity occurs, who receives it and what actions can they take?
+- If the monitoring pipeline breaks, does the organization know it lost visibility?
 
-Mục tiêu của bài học là xây dựng một cổng nghiệm thu có bằng chứng cho tiêu chí này. Các giá trị thời gian, mức ưu tiên và tên rule trong bài là ví dụ thiết kế; đội vận hành cần chốt chúng theo mức độ quan trọng của hệ thống và năng lực trực của mình.
+This lesson aims to build an evidence-backed acceptance gate for this criterion. Durations, priorities, and rule names here are design examples; operations teams must finalize them based on system criticality and staffing capacity.
 
-## 2. Phân biệt event, log, alert và incident
+## 2. Distinguishing Event, Log, Alert, and Incident
 
-Các khái niệm này liên quan nhưng không thay thế nhau.
+These concepts relate to each other without replacing one another.
 
-| Khái niệm | Vai trò | Ví dụ trong PAM | Điều chưa được bảo đảm |
+| Concept | Role | Example in PAM | What Remains Unproven |
 | --- | --- | --- | --- |
-| Event | Một việc đã xảy ra tại nguồn | Bắt đầu phiên SSH, cấp lease JIT, đọc secret | Dữ liệu đã được gửi đi |
-| Log | Bản ghi của event hoặc trạng thái hệ thống | Audit record về việc thay đổi chính sách vault | Có rule phát hiện và có người xử lý |
-| Alert | Kết quả phát hiện cần được xem xét | Dùng tài khoản khẩn cấp trên máy chủ trọng yếu | Đã xác nhận có sự cố |
-| Incident | Hồ sơ xử lý một tình huống theo quy trình sự cố | Tài khoản quản trị bị chiếm dụng và truy cập trái phép | Mọi alert cùng loại đều là sự cố |
+| Event | Something that happened at source | SSH session started, JIT lease granted, secret read | That data was shipped |
+| Log | Record of an event or system state | Audit record of vault policy modification | That a detection rule and responder exist |
+| Alert | Detection output needing review | Emergency account used on critical server | That an incident is confirmed |
+| Incident | Case tracking response per incident workflow | Admin account compromised and accessed without authorization | That every alert of this type is an incident |
 
-Một lần đăng nhập quản trị thành công thường là event cần lưu. Nó có thể tạo alert nếu gắn với điều kiện rủi ro, như danh tính không được phép, tài sản không thuộc phạm vi cấp quyền hoặc phiên diễn ra sau khi quyền đã hết hạn.
+A successful admin login is normally an event to retain. It may generate an alert if paired with risk conditions, such as an unpermitted identity, out-of-scope asset, or session occurring past permission expiration.
 
-Ngược lại, một lần dùng tài khoản break-glass thường cần thông báo cho SOC ngay cả khi đó là hoạt động hợp lệ. Giá trị của cảnh báo nằm ở việc có người kiểm tra lý do, phạm vi, thời gian sử dụng và công việc hậu kiểm. Không cần đợi chứng minh hành vi độc hại mới thông báo.
+Conversely, any use of a break-glass account typically alerts the SOC even when legitimate. The alert's value lies in someone verifying rationale, scope, usage duration, and post-use audit tasks—without waiting to prove malice first.
 
-Không đồng nhất alert với cơ chế chặn. PAM có thể từ chối một yêu cầu vi phạm chính sách và đồng thời phát cảnh báo. SOC cũng cần nhận biết một số hành động đã bị chặn, đặc biệt khi có nhiều lần thử hoặc tài sản đích rất nhạy cảm.
+Do not equate alerting with blocking. PAM can deny a policy-violating request and simultaneously emit an alert. SOC also needs visibility into certain blocked attempts, especially repeated probes or highly sensitive targets.
 
-## 3. Chuỗi cảnh báo phải được nghiệm thu từ đầu đến cuối
+## 3. Alert Pipeline Must Be Accepted End-to-End
 
-Một luồng phổ biến có hình dạng sau:
+A common pipeline looks like:
 
 ```mermaid
 flowchart LR
-    A["PAM và hệ thống đích"] --> B["Thu thập và chuyển log"]
-    B --> C["Chuẩn hóa và làm giàu"]
-    C --> D["Rule phát hiện"]
-    D --> E["Hàng đợi SOC và thông báo"]
-    E --> F["Tiếp nhận, điều tra, phản ứng"]
-    F --> G["Bằng chứng và cải tiến"]
-    B --> H["Giám sát sức khỏe telemetry"]
+    A["PAM and target systems"] --> B["Log collection and forwarding"]
+    B --> C["Normalization and enrichment"]
+    C --> D["Detection rules"]
+    D --> E["SOC queue and notifications"]
+    E --> F["Triage, investigation, response"]
+    F --> G["Evidence and tuning"]
+    B --> H["Telemetry health monitoring"]
     C --> H
     D --> H
     E --> H
-    H --> I["Cảnh báo mất khả năng giám sát"]
+    H --> I["Visibility loss alert"]
 ```
 
-Không bắt buộc phải dùng cùng một kiến trúc hoặc sản phẩm. Một tổ chức có thể dùng SIEM để thu thập và tương quan, SOAR để điều phối, hệ thống ticket để quản lý ca và một kênh paging cho cảnh báo khẩn cấp. Điều cần kiểm chứng là từng mắt xích thực sự hoạt động.
+Using one exact architecture or product is not mandatory. An organization might use SIEM for collection/correlation, SOAR for orchestration, ticketing for case tracking, and paging for urgent alerts. What must be verified is that every link actually works.
 
-Một cách kiểm thử yếu là gửi một thông báo thử vào nhóm chat rồi kết luận “SOC đã nhận alert”. Cách đó chỉ chứng minh một phần đường thông báo. Nó không chứng minh PAM sinh event, parser giữ đúng danh tính, rule có nhìn thấy event hay hồ sơ điều tra có liên kết đúng phiên.
+A weak test sends a test ping into a chat channel and concludes "SOC receives alerts." That proves only part of the notification path. It does not prove PAM emits events, parsers preserve identities, rules see events, or investigation cases link the right sessions.
 
-Nghiệm thu đầy đủ cần tạo một hành động thử được cho phép tại nguồn, theo dõi hành động ấy qua toàn bộ chuỗi, xác nhận người trực nhận được và kiểm tra bằng chứng mà họ sử dụng để xử lý.
+Full acceptance requires triggering an authorized test action at the source, tracing it across the entire chain, confirming on-duty receipt, and inspecting the evidence responders use to act.
 
-## 4. Xác định phạm vi trước khi viết rule
+## 4. Define Scope Before Writing Rules
 
-### 4.1. Phạm vi tài sản và đường truy cập
+### 4.1. Asset and Access-Path Scope
 
-Phạm vi phải bắt đầu từ tài sản và quyền cần bảo vệ, không chỉ từ những log hiện dễ lấy.
+Scope must start from assets and privileges needing protection, not just logs currently easy to grab.
 
-Ví dụ một đợt triển khai bao gồm:
+An example rollout scope includes:
 
-- Vault lưu credential quản trị của hệ thống production.
-- Tài khoản quản trị của chính nền tảng PAM.
-- Phiên SSH và RDP đi qua session broker.
-- Quyền quản trị cloud được cấp trong thời gian ngắn.
-- Service account và workload được phép lấy secret.
-- Tài khoản break-glass dùng khi đường truy cập thông thường không hoạt động.
+- Vault storing production admin credentials.
+- Admin accounts of the PAM platform itself.
+- SSH and RDP sessions through the session broker.
+- Short-lived cloud admin privileges.
+- Service accounts and workloads permitted to fetch secrets.
+- Break-glass accounts used when normal access paths fail.
 
-Với mỗi nhóm, cần ghi rõ cách quan sát. Log PAM có thể mô tả yêu cầu cấp quyền nhưng không đủ để chứng minh mọi hành động thực tế tại máy chủ đích. Một đường đăng nhập trực tiếp có thể bỏ qua broker, nên việc phát hiện bypass thường cần thêm log từ máy chủ, hệ thống định danh, cloud control plane hoặc thiết bị mạng phù hợp.
+Document how each group is observed. PAM logs may capture grant requests yet lack proof of every target-side action. Direct logins can bypass brokers, so detecting bypasses often requires host, identity system, cloud control plane, or network logs.
 
-Không có log đích không có nghĩa là không tồn tại truy cập ngoài PAM. Nếu một đường truy cập trọng yếu chưa được quan sát, cần thể hiện đó là khoảng trống trong phạm vi nghiệm thu.
+Absence of target logs does not mean non-PAM access doesn't exist. If a critical access path lacks visibility, record it as an acceptance scope gap.
 
-### 4.2. Phân biệt ba nhóm tín hiệu
+### 4.2. Distinguish Three Signal Categories
 
-**Nhóm sử dụng quyền:** ai xin quyền, ai được cấp, ai bắt đầu phiên, lấy secret hoặc dùng credential ở đâu.
+**Privilege usage signals:** who requested access, who approved, who started sessions, where secrets were fetched or credentials used.
 
-**Nhóm thay đổi kiểm soát:** ai thêm quản trị viên PAM, đổi policy, giảm yêu cầu phê duyệt, thay đích gửi audit hoặc can thiệp vào ghi hình phiên.
+**Control modification signals:** who added PAM admins, edited policies, relaxed approvals, changed audit destinations, or tampered with session recording.
 
-**Nhóm sức khỏe giám sát:** log ngừng đến, parser lỗi, rule bị tắt, hàng đợi bị dồn hoặc kênh thông báo không hoạt động.
+**Monitoring health signals:** logs stopped arriving, parser errors, disabled rules, queued backlogs, or broken notification channels.
 
-Chỉ theo dõi nhóm đầu sẽ bỏ sót khả năng một người có quyền cao thay đổi chính lớp kiểm soát. Chỉ theo dõi event nghiệp vụ mà không kiểm tra sức khỏe luồng dữ liệu cũng khiến “không có cảnh báo” bị hiểu sai thành “không có vấn đề”.
+Monitoring only the first group misses someone with high rights altering the control layer itself. Monitoring business events without pipeline health checks turns "no alerts" into a false assumption of "no problems."
 
-## 5. Danh mục cảnh báo PAM tối thiểu theo rủi ro
+## 5. Minimum Risk-Based PAM Alert Catalog
 
-Bảng dưới là điểm bắt đầu để thiết kế coverage. Không phải mọi môi trường đều có đủ các tính năng hoặc nguồn dữ liệu này; mỗi hàng phải được ánh xạ sang phạm vi thực tế.
+The table below is a starting point for coverage design. Not every environment has all these features or data sources; map every row to real scope.
 
-| Tình huống | Tín hiệu và ngữ cảnh cần có | Hướng xử lý ban đầu |
+| Scenario | Required Signals & Context | Initial Handling Direction |
 | --- | --- | --- |
-| Sử dụng break-glass | Danh tính, tài khoản khẩn cấp, tài sản, thời điểm, lý do hoặc mã sự cố nếu có | Xác nhận người sử dụng, nhu cầu khẩn cấp và phạm vi; theo dõi hậu kiểm |
-| Thay đổi quyền quản trị PAM | Audit thay đổi nhóm, vai trò, người thực hiện và đối tượng được cấp | Kiểm tra phê duyệt và phân tách trách nhiệm; đánh giá khả năng bị chiếm quyền |
-| Giảm hoặc tắt kiểm soát | Thay policy MFA, phê duyệt, ghi phiên hoặc chuyển log | Xác minh thay đổi hợp lệ; xác định thời gian và tài sản mất bảo vệ |
-| Sử dụng quyền ngoài phạm vi JIT | Event truy cập đích, danh tính, lease, tài sản và khoảng hiệu lực | Kiểm tra lease và độ trễ dữ liệu; xác minh hành động có thực sự ngoài quyền |
-| Truy cập trực tiếp bỏ qua đường quản lý | Log đăng nhập đích và bản ghi phiên hoặc ngoại lệ được duyệt | Xác nhận đường truy cập, nguồn mạng và phạm vi ngoại lệ |
-| Truy xuất secret bất thường | Danh tính người hoặc workload, secret reference, số lần và tập tài sản | Kiểm tra hành vi công việc; đánh giá lộ credential hoặc mở rộng phạm vi |
-| Lỗi luân chuyển credential kéo dài | Kết quả rotate, tài khoản, lần thành công gần nhất và mức quan trọng | Chuyển PAM/SRE xử lý; đánh giá rủi ro credential cũ và sự cố ứng dụng |
-| Nhiều lần truy cập bị từ chối | Kết quả xác thực hoặc phân quyền, danh tính, nguồn và mục tiêu | Phân biệt lỗi cấu hình, tác vụ cũ và hành vi dò quyền |
-| Dùng tài khoản đã offboard hoặc thu hồi | Log sử dụng và trạng thái vòng đời danh tính | Xác minh thu hồi trên mọi hệ thống; đánh giá phiên hoặc credential còn hiệu lực |
-| Mất audit hoặc ghi phiên | Health event, trạng thái collector, lỗi ghi hoặc mất heartbeat | Khôi phục quan sát; xác định cửa sổ thiếu bằng chứng và phạm vi ảnh hưởng |
+| Break-glass usage | Identity, emergency account, asset, timestamp, rationale or incident ID if any | Confirm user, emergency need, and scope; track post-use review |
+| PAM admin permission changes | Group/role change audit, actor, and recipient | Check approval and separation of duties; assess potential takeover |
+| Weakening or disabling controls | MFA policy, approval, session recording, or log-forwarding changes | Verify valid change; determine duration and unprotected assets |
+| Access outside JIT scope | Target access event, identity, lease, asset, and validity window | Check lease and ingestion lag; verify whether action genuinely exceeded rights |
+| Direct access bypassing managed paths | Target login logs plus session records or approved exceptions | Confirm path, network source, and exception bounds |
+| Anomalous secret retrieval | Human or workload identity, secret reference, count, and asset set | Check job behavior; assess credential leak or scope creep |
+| Prolonged credential rotation failures | Rotation results, account, last success, and criticality | Route to PAM/SRE; assess stale credential risk and app impact |
+| Repeated access denials | Auth/authz outcome, identity, source, and target | Separate misconfigs, stale jobs, and privilege probing |
+| Usage of offboarded or revoked accounts | Usage logs and identity lifecycle status | Verify revocation across all systems; check active sessions or credentials |
+| Loss of audit or session recording | Health events, collector status, write errors, or missed heartbeats | Restore visibility; identify blind window and affected scope |
 
-Mỗi cảnh báo cần có lý do nghiệp vụ. Ví dụ, lấy nhiều secret có thể là tác vụ triển khai được phê duyệt, còn một lần đọc secret đặc biệt nhạy cảm bằng danh tính sai có thể đáng chú ý hơn. Không dùng số lượng làm tiêu chí duy nhất khi mức nhạy cảm và phạm vi quyền khác nhau.
+Every alert needs business rationale. Fetching many secrets may be an approved deployment task, while one read of a highly sensitive secret by the wrong identity may deserve higher scrutiny. Never use raw volume as the sole trigger when sensitivity and scopes vary.
 
-Đối với command analytics, tránh chỉ dùng danh sách tên lệnh nguy hiểm. Ý nghĩa của một lệnh còn phụ thuộc tham số, quyền hiệu lực, tài sản đích và mục đích phiên. Một chuỗi văn bản giống lệnh có thể chỉ xuất hiện trong tài liệu được mở trong phiên, trong khi hành động tương đương có thể được thực hiện bằng công cụ khác.
+For command analytics, avoid relying solely on a list of "dangerous command names." A command's meaning depends on arguments, effective permissions, target asset, and session intent. A command-like string might merely appear inside a doc opened in session, while an equivalent action runs via a different binary.
 
-## 6. Chuẩn hóa dữ liệu để SOC điều tra được
+## 6. Normalize Data So SOC Can Investigate
 
-### 6.1. Các trường định danh và thời gian
+### 6.1. Identity and Timing Fields
 
-Một bản ghi hữu ích nên cho phép nối các giai đoạn của cùng hoạt động mà không đưa credential thật vào hệ thống giám sát.
+A useful record lets responders stitch phases of the same activity without feeding real credentials into monitoring tools.
 
 ```json
 {
@@ -133,55 +133,55 @@ Một bản ghi hữu ích nên cho phép nối các giai đoạn của cùng ho
 }
 ```
 
-Dữ liệu trên là minh họa schema nội bộ, không phải payload hay API của một sản phẩm cụ thể.
+This payload illustrates an internal schema, not an API or format of a specific product.
 
-Các định danh có vai trò khác nhau:
+Identifiers serve distinct roles:
 
-- `actor_id` chỉ người hoặc workload thực hiện yêu cầu.
-- `privileged_account_id` chỉ tài khoản đặc quyền được dùng tại đích.
-- `session_id` nối event với phiên được quản lý.
-- `request_id` nối với hồ sơ yêu cầu và phê duyệt.
-- `lease_id` nối với phạm vi quyền tạm thời.
-- `asset_id` giữ sự nhất quán khi hostname hoặc địa chỉ mạng thay đổi.
+- `actor_id` identifies the human or workload making the request.
+- `privileged_account_id` identifies the privileged account used at the target.
+- `session_id` ties events to a managed session.
+- `request_id` ties to request and approval records.
+- `lease_id` ties to temporary permission scope.
+- `asset_id` preserves consistency when hostnames or network addresses change.
 
-Không được suy ra danh tính con người chỉ từ tài khoản dùng chung. Cần chuỗi liên kết từ người đăng nhập vào PAM, yêu cầu được duyệt, credential hoặc quyền được cấp, đến phiên ở đích. Nếu chuỗi bị thiếu, alert phải thể hiện tình trạng chưa xác định thay vì gắn nhầm một người.
+Never infer human identity solely from a shared account. Preserve the link chain from the PAM login user, approved request, issued credential or grant, to the target session. If the chain breaks, alerts must display an indeterminate status rather than misattributing a person.
 
-### 6.2. Event time, ingest time và dữ liệu đến muộn
+### 6.2. Event Time, Ingest Time, and Late-Arriving Data
 
-`event_time` mô tả khi hoạt động xảy ra tại nguồn; `ingest_time` mô tả khi hệ thống thu thập tiếp nhận. Chênh lệch giữa chúng giúp nhận biết độ trễ nhưng cũng chịu ảnh hưởng của sai lệch đồng hồ.
+`event_time` records when activity occurred at source; `ingest_time` records when the collector received it. Their difference highlights pipeline lag, though clock skew also affects it.
 
-Rule tương quan cần xác định rõ dùng mốc nào, cho phép trễ bao lâu và xử lý event đến sai thứ tự thế nào. Ví dụ event bắt đầu phiên có thể đến trước bản ghi cấp lease. Nếu lập tức kết luận “không có phê duyệt” chỉ vì bản ghi chưa tới, SOC sẽ nhận nhiều cảnh báo sai.
+Correlation rules must specify which timestamp is used, how much lateness is tolerated, and how out-of-order events are handled. For instance, a session-start event can arrive before the lease-grant record. Immediately alerting "unapproved access" just because the lease record is in transit floods SOC with false alarms.
 
-Một thiết kế có thể tạo trạng thái chờ bổ sung ngữ cảnh trong một khoảng thời gian hữu hạn. Khi hết thời gian mà vẫn thiếu dữ liệu, tình huống phải được chuyển thành cảnh báo hoặc lỗi chất lượng dữ liệu theo chính sách đã chốt. Không để trạng thái chờ kéo dài vô hạn.
+A design may hold a pending context-enrichment state for a bounded window. Once time expires with data still missing, convert it into an alert or data-quality finding per agreed policy. Never let pending states hang indefinitely.
 
-### 6.3. Làm giàu thông tin một cách có kiểm soát
+### 6.3. Controlled Enrichment
 
-SOC cần biết độ quan trọng của tài sản, chủ sở hữu, loại danh tính, thời gian cấp quyền và mã thay đổi liên quan. Những thông tin này thường đến từ inventory, hệ thống quản lý danh tính hoặc quản lý thay đổi.
+SOC needs asset criticality, owner, identity type, grant window, and linked change IDs. This typically comes from inventories, identity systems, or change management.
 
-Giá trị “có ticket” không tự chứng minh hành động được phép. Cần kiểm tra ticket đúng người, đúng tài sản, đúng hành động, đúng thời gian và đã được phê duyệt. Một mã ticket tồn tại nhưng hết hiệu lực không phải lý do để bỏ qua alert.
+"Ticket present" does not prove an action was authorized. Check that the ticket matches the right person, asset, action, timeframe, and approval status. An existing yet expired ticket ID is not a reason to suppress alerts.
 
-Nếu nguồn làm giàu bị lỗi hoặc dữ liệu quá cũ, cần đánh dấu rõ mức độ tin cậy. Không chuyển một giá trị thiếu thành `approved=true` hoặc tự gán một lease bất kỳ cho phiên.
+If enrichment fails or data goes stale, flag confidence clearly. Never turn missing values into `approved=true` or arbitrarily attach a lease to a session.
 
-## 7. Thiết kế rule thành một đơn vị có thể vận hành
+## 7. Design Rules as Operable Units
 
-Một rule sẵn sàng production cần nhiều hơn biểu thức điều kiện. Hồ sơ rule nên có:
+A production-ready rule needs more than a query expression. Rule documentation should lock down:
 
-| Thành phần | Nội dung cần chốt |
+| Component | Details to Lock Down |
 | --- | --- |
-| Định danh | Rule ID ổn định, phiên bản và tên dễ hiểu |
-| Mục tiêu | Rủi ro mà rule muốn phát hiện |
-| Nguồn dữ liệu | Nguồn bắt buộc, trường cần có và cách kiểm tra chất lượng |
-| Logic | Điều kiện, cửa sổ thời gian, tương quan và cách xử lý dữ liệu thiếu |
-| Phạm vi | Tài sản, môi trường, loại danh tính và đường truy cập |
-| Ưu tiên | Mức ảnh hưởng, mức khẩn cấp và lý do |
-| Điều phối | Nhóm nhận, lịch trực, kênh chính, kênh dự phòng và escalation |
-| Điều tra | Runbook, truy vấn liên quan và liên kết bằng chứng |
-| Kiểm thử | Positive, negative, boundary, delayed và failure cases |
-| Quản lý vòng đời | Owner, ngày review, lịch sử thay đổi và tiêu chí ngừng dùng |
+| Identity | Stable rule ID, version, and readable name |
+| Objective | Risk the rule aims to detect |
+| Data sources | Required sources, mandatory fields, and quality checks |
+| Logic | Conditions, time windows, correlations, and missing-data handling |
+| Scope | Assets, environments, identity types, and access paths |
+| Priority | Impact, urgency, and rationale |
+| Routing | Receiving team, shift schedules, primary/backup channels, escalation |
+| Investigation | Runbook, related queries, and evidence links |
+| Testing | Positive, negative, boundary, delayed, and failure cases |
+| Lifecycle | Owner, review date, change history, and retirement criteria |
 
-### 7.1. Ví dụ logic phát hiện truy cập ngoài lease
+### 7.1. Logic Example for Detecting Out-of-Lease Access
 
-Pseudocode sau diễn đạt ý tưởng nghiệp vụ; không thể dán trực tiếp vào SIEM.
+The pseudocode below expresses business logic; it cannot be pasted directly into a SIEM.
 
 ```text
 when a successful privileged action is observed on an in-scope asset:
@@ -216,37 +216,37 @@ when a successful privileged action is observed on an in-scope asset:
         emit an alert with the original event and comparison evidence
 ```
 
-Một phiên bắt đầu trong thời gian lease không đồng nghĩa mọi hành động sau đó đều còn được phép. Cần hiểu sản phẩm thực thi hết hạn ra sao, phiên có bị đóng không, credential đã lấy có còn dùng được không và hệ thống đích có quan sát được hành động tiếp theo không.
+A session started inside a lease window does not mean all subsequent actions stay authorized. Know how the product enforces expiration, whether sessions close, whether retrieved credentials keep working, and whether targets observe subsequent commands.
 
-Khi nguồn dữ liệu chỉ có event bắt đầu phiên, rule chỉ có thể kết luận trong phạm vi event đó. Không ghi trong tên hoặc mô tả rule rằng nó đã kiểm soát mọi lệnh sau hết hạn nếu không có dữ liệu và cơ chế tương ứng.
+When data sources supply only session-start events, the rule can conclude only within that event's scope. Never name or describe a rule as catching all post-expiry commands without corresponding data and enforcement.
 
-### 7.2. Mức ưu tiên và khả năng tiếp nhận
+### 7.2. Priority and Response Capacity
 
-Severity thể hiện đánh giá mức nghiêm trọng theo quy ước của tổ chức; priority quyết định thứ tự và cách xử lý trong vận hành. Có thể dùng cùng một thang đo, nhưng phải giải thích rõ cách ánh xạ.
+Severity expresses impact rating per organizational convention; priority governs triage order and operational handling. One scale may serve both, provided mapping is explicit.
 
-Một lần sử dụng break-glass trên tài sản trọng yếu có thể cần paging ngay dù chưa có dấu hiệu độc hại. Một lỗi rotate của tài khoản ít nhạy cảm có thể đi vào hàng đợi xử lý trong giờ làm việc, trong khi cùng lỗi đó trên tài khoản phục hồi trọng yếu có thể cần ưu tiên cao hơn.
+Break-glass use on a critical asset may require immediate paging even without malicious signs. A rotation failure on a low-sensitivity account might queue for business hours, while the same failure on a critical recovery account needs higher priority.
 
-Nếu không có SOC trực liên tục, không được thiết kế thời gian tiếp nhận như thể luôn có người trực. Cần nêu rõ khoảng thời gian được bao phủ, người on-call và cơ chế báo động ngoài giờ. Khoảng không có người chịu trách nhiệm là một phần của quyết định go-live.
+Without 24/7 SOC staffing, do not design SLAs as if responders are always seated. State covered hours, on-call rotations, and off-hours paging mechanics. Uncovered hours form part of the go-live decision.
 
-### 7.3. Gom nhóm, chống trùng và ngoại lệ
+### 7.3. Grouping, Deduplication, and Exceptions
 
-Retry của collector hoặc replay sau gián đoạn có thể đưa cùng event vào nhiều lần. Cần phân biệt khử trùng theo event ID với gom nhiều event thành một ca điều tra.
+Collector retries or outage replays can deliver identical events repeatedly. Distinguish event-ID deduplication from grouping multiple events into one investigation case.
 
-Khóa gom nhóm có thể gồm rule ID, danh tính và tài sản trong một cửa sổ phù hợp. Không nên gom mọi tài khoản trên toàn môi trường vào một alert kéo dài cả ngày vì một tình huống mới có thể bị che khuất. Khi tín hiệu mới nghiêm trọng hơn, alert đã gom cần được nâng ưu tiên hoặc thông báo lại theo thiết kế.
+Grouping keys may combine rule ID, identity, and asset within a suitable window. Never collapse every account across an entire environment into one all-day alert where new incidents get buried. When a newer signal is more severe, grouped alerts must escalate priority or re-notify per design.
 
-Ngoại lệ phải có owner, lý do, phạm vi và ngày hết hạn. Một change window có thể điều chỉnh cách thông báo cho hoạt động đã biết, nhưng không nên vô hiệu hóa toàn bộ cảnh báo về việc tắt audit hoặc thay quyền quản trị PAM.
+Exceptions need owners, rationales, scopes, and expiration dates. A change window may tune notification behavior for known work, yet should never mute all alerts on disabling audits or changing PAM admin rights.
 
-Ngoại lệ có hiệu lực không đồng nghĩa log bị xóa. Dữ liệu gốc, lý do áp dụng ngoại lệ và kết quả đánh giá phải còn phục vụ hậu kiểm.
+Active exceptions do not mean deleting logs. Raw data, exception rationale, and evaluation outcomes must survive for post-audit.
 
-## 8. Nội dung cảnh báo: đủ để hành động, hạn chế lộ dữ liệu
+## 8. Alert Payloads: Actionable Yet Minimizing Data Exposure
 
-Một alert tốt nên có phần tóm tắt dễ đọc và phần bằng chứng có cấu trúc.
+A good alert provides a readable summary alongside structured evidence.
 
 ```yaml
 alert_id: alert-demo-104
 rule_id: PAM-UNSCOPED-ACCESS
 rule_version: "1.0"
-title: Truy cập đặc quyền chưa khớp phạm vi cấp quyền
+title: Privileged access outside granted scope
 priority: high
 first_event_time: "2026-06-15T02:10:00Z"
 detected_at: "2026-06-15T02:10:25Z"
@@ -261,260 +261,260 @@ runbook_id: RB-PAM-ACCESS-01
 test_marker: false
 ```
 
-Đây là ví dụ nội dung alert, không phải bằng chứng rằng một sự cố đã được xác nhận.
+This is an example alert payload, not proof of a confirmed incident.
 
-Thông báo gửi đến kênh chat hoặc paging chỉ cần thông tin tối thiểu để người trực nhận biết mức khẩn cấp và mở hồ sơ an toàn. Chi tiết nhạy cảm nên được truy cập qua liên kết yêu cầu xác thực và phân quyền, không qua đường dẫn công khai hoặc URL chứa token sử dụng dài hạn.
+Messages sent to chat or paging tools need only minimal details so responders grasp urgency and open the case safely. Sensitive details belong behind authenticated, authorized links—never public URLs or links embedding long-lived tokens.
 
-Không đưa password, private key, access token, nội dung secret hoặc toàn bộ bản ghi phiên vào thông báo. Command line cũng có thể chứa dữ liệu nhạy cảm, nên cần chính sách lọc và quyền xem phù hợp. Việc lọc dữ liệu không được làm mất hết dấu vết cần thiết để điều tra; có thể giữ bằng chứng gốc trong nơi lưu trữ hạn chế truy cập và chỉ đưa tham chiếu vào alert.
+Keep passwords, private keys, access tokens, secret contents, and full session transcripts out of notification payloads. Command lines can also hold sensitive data, requiring filtering policies and proper view controls. Filtering must not erase investigation trails; retain raw evidence in restricted stores and put only references in alerts.
 
-SOC có thể cần quyền xem audit và bản ghi phiên nhưng không mặc nhiên cần quyền đọc mọi secret hoặc sửa policy PAM. Thiết kế quyền điều tra theo least privilege và ghi audit cho chính việc truy cập bằng chứng.
+SOC may need rights to view audits and session recordings without automatically needing rights to read all secrets or edit PAM policies. Design investigation rights per least privilege and audit evidence access itself.
 
-## 9. Runbook và trách nhiệm xử lý
+## 9. Runbooks and Response Accountability
 
-### 9.1. Những bước người trực cần thực hiện
+### 9.1. Steps Responders Must Execute
 
-Một runbook cho cảnh báo truy cập ngoài phạm vi có thể gồm:
+A runbook for an out-of-scope access alert may include:
 
-1. Xác minh alert có phải bài kiểm thử đã được đăng ký hay không; vẫn lưu kết quả kiểm thử.
-2. Kiểm tra nguồn dữ liệu, thời gian event và chất lượng ánh xạ danh tính.
-3. Đối chiếu yêu cầu, phê duyệt, lease và ngoại lệ theo thời điểm hành động.
-4. Xác định tài sản, quyền hiệu lực, phiên liên quan và hoạt động trước/sau.
-5. Liên hệ owner hoặc người thực hiện qua kênh xác minh đã định, không chỉ tin lời xác nhận trong một tin nhắn không kiểm chứng.
-6. Đánh giá mức ảnh hưởng và quyết định có mở hoặc nâng cấp incident.
-7. Thực hiện biện pháp trong phạm vi được ủy quyền, hoặc chuyển cho người có thẩm quyền.
-8. Lưu bằng chứng, quyết định, thời gian và công việc khắc phục.
+1. Verify whether the alert stems from a registered test; still record test outcomes.
+2. Check data sources, event timestamps, and identity-mapping quality.
+3. Reconcile requests, approvals, leases, and exceptions at the action timestamp.
+4. Identify assets, effective permissions, linked sessions, and before/after actions.
+5. Contact owners or actors via verified channels rather than trusting an unverified chat reply.
+6. Assess blast radius and decide whether to open or escalate an incident.
+7. Execute authorized containment actions or escalate to authorized leads.
+8. Save evidence, decisions, timestamps, and remediation tasks.
 
-Runbook phải nêu tình huống thiếu dữ liệu. Nếu không đọc được hồ sơ phê duyệt, người trực cần biết cách escalation thay vì đóng alert là false positive.
+Runbooks must address missing data. If approval records are unreadable, responders need escalation steps rather than closing the alert as a false positive.
 
-### 9.2. Ai được phép phản ứng?
+### 9.2. Who May Respond?
 
-| Vai trò | Trách nhiệm chính | Quyền cần được chốt trước |
-| --- | --- | --- |
-| SOC ca trực | Tiếp nhận, xác minh sơ bộ, bảo toàn liên kết bằng chứng | Xem audit, tạo incident và kích hoạt escalation |
-| Detection owner | Duy trì rule, xử lý lỗi logic và chất lượng dữ liệu | Sửa rule qua quy trình thay đổi được kiểm soát |
-| PAM owner | Kiểm tra lease, phiên, vault và policy | Thu hồi hoặc điều chỉnh trong phạm vi vận hành |
-| System/application owner | Đánh giá tác động tại tài sản và dịch vụ | Phối hợp cô lập, phục hồi hoặc đổi credential |
-| Incident lead | Điều phối sự cố có ảnh hưởng lớn | Quyết định phản ứng theo thẩm quyền đã quy định |
+| Role | Primary Responsibility | Pre-Agreed Permissions |
+|---|---|---|
+| On-duty SOC | Intake, initial triage, preserve evidence links | View audits, create incidents, trigger escalations |
+| Detection owner | Maintain rules, fix logic and data-quality issues | Edit rules via controlled change workflow |
+| PAM owner | Inspect leases, sessions, vaults, and policies | Revoke or adjust within operational bounds |
+| System/app owner | Assess asset and service impact | Coordinate isolation, recovery, or credential rotation |
+| Incident lead | Coordinate major incidents | Authorize response per delegated authority |
 
-Không phải cảnh báo nào cũng nên tự động kết thúc phiên hoặc vô hiệu hóa tài khoản. Biện pháp đó có thể làm gián đoạn xử lý sự cố, tác vụ production hoặc khả năng phục hồi. Tự động hóa phản ứng chỉ nên bật khi đã xác định rõ phạm vi, điều kiện, tác động, cơ chế phê duyệt nếu cần và cách khôi phục.
+Not every alert warrants auto-killing sessions or disabling accounts. Such actions can disrupt incident response, production jobs, or recovery. Enable automated responses only after locking scope, conditions, impact, approvals if needed, and rollback plans.
 
-Thu hồi lease không luôn vô hiệu hóa credential đã bị lấy ra. Chấm dứt phiên trên broker không luôn đóng mọi kết nối trực tiếp. Runbook phải kiểm tra hiệu lực thực tế tại đích và xem xét luân chuyển credential hoặc thu hồi token phù hợp.
+Revoking a lease does not always invalidate already-extracted credentials. Killing a broker session does not always close direct connections. Runbooks must verify actual target-side state and consider credential rotation or token revocation.
 
-## 10. Kiểm thử nghiệm thu trước go-live
+## 10. Pre-Go-Live Acceptance Testing
 
-### 10.1. Chuẩn bị một đợt kiểm thử có kiểm soát
+### 10.1. Prepare a Controlled Test Run
 
-Trước khi thử, xác định tài khoản và tài sản được phép dùng, người chịu trách nhiệm, khung giờ, thao tác, giới hạn tác động và cách dừng. Không tạo hành vi phá hoại hoặc dùng credential production không cần thiết chỉ để kích hoạt rule.
+Before testing, define authorized accounts and assets, owners, test windows, actions, blast limits, and stop criteria. Never run destructive actions or use unnecessary production secrets just to fire rules.
 
-Gắn mã kiểm thử đủ để nối bằng chứng nhưng không để mọi event mang mã ấy tự động bị bỏ qua. SOC cần biết đó là bài kiểm thử khi triage; luồng cảnh báo vẫn phải chạy qua các bước đang được nghiệm thu.
+Tag tests clearly enough to correlate evidence without letting tagged events silently drop. SOC must know it is a test during triage, while the alert pipeline still runs through the exact steps under acceptance.
 
-Chốt trước các mốc cần ghi:
+Lock milestones to record upfront:
 
-- Thời điểm hành động tại nguồn.
-- Thời điểm collector và hệ thống giám sát nhận dữ liệu.
-- Thời điểm rule tạo alert.
-- Thời điểm thông báo được gửi hoặc delivery được xác nhận nếu kênh hỗ trợ.
-- Thời điểm người trực acknowledge và bắt đầu triage.
-- Thời điểm hoàn thành xử lý bài thử.
+- Timestamp of action at source.
+- Timestamp collector and monitoring received data.
+- Timestamp rule emitted alert.
+- Timestamp notification sent or delivery confirmed if supported.
+- Timestamp responder acknowledged and began triage.
+- Timestamp test handling finished.
 
-Một phản hồi HTTP thành công từ webhook có thể chỉ chứng minh hệ thống trung gian đã nhận thông điệp. Không dùng nó thay cho bằng chứng người có trách nhiệm đã thấy và tiếp nhận.
+An HTTP 200 webhook response proves only that an intermediary received a payload. Never substitute it for proof that an accountable responder saw and acknowledged the alert.
 
-### 10.2. Ma trận kiểm thử tham khảo
+### 10.2. Reference Test Matrix
 
-| Ca thử | Hành động hoặc điều kiện | Kết quả cần quan sát |
-| --- | --- | --- |
-| Positive | Dùng tài khoản break-glass trong phạm vi kiểm thử | Alert đến đúng hàng đợi, đúng mức ưu tiên; người trực xác minh theo runbook |
-| Negative | Phiên hợp lệ, đúng người, đúng tài sản, đúng lease | Không tạo alert vi phạm phạm vi; audit vẫn đầy đủ |
-| Boundary | Event trước, tại và sau mốc hết hạn lease | Kết quả đúng quy ước thời gian đã định; không lệch múi giờ |
-| Late arrival | Bản ghi lease đến sau event truy cập | Xử lý trong allowance; không bỏ qua vô hạn hoặc kết luận sai chắc chắn |
-| Missing context | Nguồn phê duyệt hoặc làm giàu không khả dụng | Hiển thị tình trạng thiếu ngữ cảnh và chuyển đúng luồng xử lý |
-| Duplicate | Gửi lại cùng event do retry | Không tạo nhiều ca vô ích; vẫn lưu dấu vết tiếp nhận theo thiết kế |
-| Repeated activity | Nhiều event khác nhau cùng danh tính | Gom nhóm đúng; hoạt động mới hoặc tăng mức nguy hiểm vẫn được nhận biết |
-| Pipeline failure | Gián đoạn một nguồn hoặc collector trong môi trường thử | Health alert xuất hiện; xác định được cửa sổ mất quan sát |
-| Delivery failure | Kênh thông báo chính bị lỗi trong bài thử được duyệt | Có phát hiện lỗi, retry hữu hạn hoặc kênh dự phòng; không mất alert âm thầm |
-| Outside hours | Kích hoạt thử theo lịch trực đã thống nhất | Đúng người on-call nhận và acknowledge |
-| Evidence access | Người trực mở audit hoặc phiên liên quan | Truy cập đúng bằng chứng với quyền được cấp, không lộ secret |
-| Recovery | Luồng dữ liệu được khôi phục và replay | Không mất event, không bão cảnh báo trùng; phân biệt event cũ và hoạt động mới |
+| Test Case | Action or Condition | Observable Outcome |
+|---|---|---|
+| Positive | Use break-glass account within test scope | Alert lands in right queue, right priority; responder verifies per runbook |
+| Negative | Valid session, right user, right asset, right lease | No out-of-scope violation alert fires; audit stays complete |
+| Boundary | Events before, at, and after lease expiration | Matches defined time rules; no timezone skew |
+| Late arrival | Lease record arrives after access event | Handled within allowance; neither hangs indefinitely nor makes false certainty |
+| Missing context | Approval or enrichment source unavailable | Displays missing-context status and routes properly |
+| Duplicate | Resend identical event due to retry | No useless duplicate cases; receipt trail retained per design |
+| Repeated activity | Multiple distinct events for one identity | Groups properly; new or escalating risk still surfaced |
+| Pipeline failure | Interrupt one source or collector in test env | Health alert fires; visibility-loss window identified |
+| Delivery failure | Primary notification channel fails in approved test | Failure detected, bounded retry or backup channel triggers; no silent loss |
+| Outside hours | Trigger test per agreed on-call schedule | Right on-call person receives and acknowledges |
+| Evidence access | Responder opens linked audit or session | Accesses right evidence under granted permissions, no secret leaks |
+| Recovery | Data stream restored and replayed | No lost events, no duplicate alert storms; old vs. new activity distinguished |
 
-Kiểm thử rule bằng event mô phỏng có ích cho logic nhưng không thay thế toàn bộ kiểm thử tại nguồn. Nếu chỉ replay dữ liệu vào SIEM, một lỗi export của PAM vẫn có thể bị bỏ sót.
+Testing rules with simulated events verifies logic yet cannot replace source-level testing. Replaying data directly into SIEM can still miss PAM export failures.
 
-Tương tự, thử thành công trên một loại máy chủ không tự chứng minh coverage cho mọi tài sản. Cần chọn mẫu đại diện cho các connector, vùng mạng, loại danh tính, đường truy cập và mức quan trọng thực sự khác nhau.
+Likewise, passing on one server class does not prove coverage across all assets. Sample across distinct connectors, network zones, identity types, access paths, and criticality tiers.
 
-### 10.3. Đánh giá thời gian theo từng đoạn
+### 10.3. Evaluate Latency Stage by Stage
 
-Có thể dùng các phép đo sau:
+Measure using:
 
 ```text
-Độ trễ tiếp nhận = ingest_time - event_time
-Độ trễ phát hiện = alert_created_at - event_time
-Độ trễ gửi thông báo = notification_sent_at - alert_created_at
-Thời gian tiếp nhận của con người = acknowledged_at - notification_sent_at
-Thời gian đến hành động = first_response_action_at - event_time
+Ingest latency = ingest_time - event_time
+Detection latency = alert_created_at - event_time
+Notification latency = notification_sent_at - alert_created_at
+Human acknowledgment time = acknowledged_at - notification_sent_at
+Time to action = first_response_action_at - event_time
 ```
 
-Chỉ diễn giải những giá trị này khi các hệ thống dùng đồng hồ được kiểm soát và ý nghĩa timestamp đã rõ. Số âm hoặc dao động bất thường cần được điều tra trước khi tổng hợp thành chỉ số.
+Interpret these numbers only when systems run controlled clocks and timestamp semantics are clear. Investigate negative numbers or wild swings before aggregating metrics.
 
-Ví dụ một tổ chức có thể đặt mục tiêu cảnh báo khẩn được tạo trong vòng hai phút và người on-call tiếp nhận trong năm phút tiếp theo. Đây là mục tiêu minh họa, không phải chuẩn bắt buộc. Với tác vụ rủi ro cao, tổng thời gian đến phản ứng mới là thông tin quan trọng; rule chạy nhanh nhưng không có người nhận vẫn không đáp ứng nhu cầu.
+For example, an organization might target creating urgent alerts within two minutes and on-call acknowledgment within five more minutes. These are illustrative targets, not mandatory standards. For high-risk actions, total time to response matters most; a fast rule with nobody acknowledging fails operational need.
 
-Không dùng một lần thử đẹp nhất làm đại diện cho khả năng vận hành. Cần quan sát cả khi tải cao, chuyển ca, dữ liệu đến muộn và kênh chính bị gián đoạn theo phạm vi nghiệm thu.
+Never let one best-case run represent operational readiness. Observe under high load, shift handovers, delayed data, and primary-channel outages within acceptance scope.
 
-## 11. Giám sát chính luồng giám sát
+## 11. Monitoring the Monitoring Pipeline Itself
 
-Một vấn đề thường gặp là dashboard không có alert nhưng thực tế collector đã ngừng gửi log. Vì vậy cần có tín hiệu về khả năng quan sát, tách khỏi số lượng cảnh báo nghiệp vụ.
+A common pitfall is a dashboard showing zero alerts while collectors actually stopped shipping logs. Visibility health signals must therefore be tracked separately from business alert counts.
 
-Các kiểm tra nên bao gồm:
+Checks should cover:
 
-- Thời điểm event hoặc heartbeat gần nhất của từng nguồn trong phạm vi.
-- Độ trễ thu thập, số event bị loại và lỗi parser.
-- Sự thay đổi bất thường về lượng log theo đặc điểm hoạt động của nguồn.
-- Hàng đợi tồn đọng, retry và giới hạn lưu trữ.
-- Rule bị tắt, thay cấu hình, lỗi thực thi hoặc không được đánh giá.
-- Kết quả gửi thông báo, lỗi xác thực connector và người nhận không còn hợp lệ.
-- Khả năng mở bằng chứng sau thay đổi quyền hoặc thời hạn lưu trữ.
+- Latest event or heartbeat timestamp per in-scope source.
+- Collection lag, dropped events, and parser errors.
+- Anomalous volume shifts relative to source behavioral baselines.
+- Queued backlogs, retries, and storage limits.
+- Disabled rules, config edits, execution errors, or skipped evaluations.
+- Notification delivery outcomes, connector auth errors, and invalid recipients.
+- Evidence readability after permission or retention changes.
 
-Với một hệ thống ít hoạt động, việc không có event nghiệp vụ trong một giờ có thể bình thường. Dùng heartbeat hoặc cơ chế kiểm tra chủ động phù hợp sẽ đáng tin cậy hơn việc luôn áp một ngưỡng “phải có log mỗi phút”.
+For quiet systems, zero business events over an hour may be normal. Heartbeats or active health probes are more reliable than forcing a universal "at least one log per minute" threshold.
 
-Kênh báo lỗi cho giám sát không nên hoàn toàn phụ thuộc vào đúng thành phần đang bị kiểm tra. Nếu SIEM ngừng hoạt động, một rule chỉ chạy bên trong SIEM có thể không thông báo được sự cố đó. Cần xác định cơ chế kiểm tra và đường báo động bổ sung theo mức quan trọng của dịch vụ.
+Monitoring failure alerts must not depend wholly on the component being monitored. If SIEM goes down, a rule running strictly inside SIEM cannot report that outage. Define external checks and supplemental alerting commensurate with service criticality.
 
-Khi phát hiện mất log, công việc không dừng ở khôi phục kết nối. Phải xác định khoảng thời gian bị mù, tài sản liên quan, dữ liệu có thể replay và những hành động đặc quyền cần hậu kiểm. Nếu không thể phục hồi bằng chứng, ghi rõ giới hạn đó trong hồ sơ.
+Upon detecting log loss, work does not end at reconnecting pipelines. Pinpoint the blind window, affected assets, replayable data, and privileged actions requiring post-audit. If evidence cannot be recovered, document that limit in records.
 
-## 12. Giảm nhiễu mà vẫn giữ tín hiệu cần thiết
+## 12. Reducing Noise Without Losing Necessary Signal
 
-Rule nhiều false positive làm mất thời gian triage; rule im lặng do ngoại lệ quá rộng làm mất khả năng phát hiện. Cả hai đều cần được kiểm soát bằng dữ liệu và lý do rõ ràng.
+Noisy rules waste triage time; rules silenced by overly broad exceptions lose detection capability. Both require governance with clear data and rationale.
 
-Khi một alert bị đánh giá là nhiễu, cần phân loại nguyên nhân:
+When an alert is deemed noisy, classify the cause:
 
-| Nguyên nhân | Hướng điều chỉnh |
-| --- | --- |
-| Parser hoặc ánh xạ danh tính sai | Sửa dữ liệu đầu vào, kiểm thử lại dữ liệu lịch sử có liên quan |
-| Lease đến muộn | Điều chỉnh cơ chế tương quan và allowance có giới hạn |
-| Tác vụ tự động hợp lệ chưa được mô hình hóa | Bổ sung danh tính workload, phạm vi và lịch hoạt động chính xác |
-| Ngưỡng chưa phù hợp với tài sản | Phân nhóm theo mức quan trọng và baseline có cơ sở |
-| Ngoại lệ nghiệp vụ thật | Ghi owner, phạm vi, lý do và ngày hết hạn |
-| Runbook khó dùng hoặc thiếu quyền xem | Sửa điều kiện vận hành, không chỉ hạ severity |
-| Rule trùng mục tiêu với rule khác | Rà soát coverage và điều phối alert, lưu quyết định thay đổi |
+| Cause | Tuning Direction |
+|---|---|
+| Wrong parser or identity mapping | Fix input data and retest relevant historical data |
+| Late-arriving leases | Tune correlation logic and bounded allowances |
+| Legitimate unmodeled automation | Add exact workload identity, scope, and schedule |
+| Thresholds unfit for asset | Group by criticality and justified baselines |
+| True business exception | Record owner, scope, rationale, and expiration |
+| Hard-to-use runbook or missing view rights | Fix operational conditions instead of merely lowering severity |
+| Duplicate target with another rule | Review coverage, consolidate alerts, log change decision |
 
-Không whitelist toàn bộ nhóm quản trị viên chỉ vì họ thường xuyên tạo alert. Họ chính là các danh tính có khả năng gây tác động lớn khi bị chiếm dụng hoặc sử dụng sai quyền.
+Never whitelist entire admin groups simply because they trigger frequent alerts. Those identities carry the highest blast radius when compromised or misused.
 
-Mỗi thay đổi rule hoặc ngoại lệ cần có phiên bản, người review và kết quả regression test cho các ca quan trọng. Khi thay đổi PAM, connector, schema event, cơ chế JIT hoặc inventory, phải xem xét lại những rule phụ thuộc vào chúng.
+Every rule or exception edit needs versioning, review, and regression tests on critical cases. When changing PAM, connectors, event schemas, JIT mechanics, or inventories, re-evaluate dependent rules.
 
-Một rule không phát alert trong thời gian dài chưa đủ để kết luận hoạt động tốt. Cần biết rule còn chạy, nguồn còn đến và một ca positive có kiểm soát vẫn kích hoạt được nó.
+A rule emitting zero alerts over long spans does not prove good health. Verify the rule still runs, sources still feed it, and controlled positive tests still trigger it.
 
-## 13. Bộ bằng chứng để đánh dấu hoàn thành
+## 13. Evidence Package for Completion Sign-Off
 
-Cổng nghiệm thu nên tạo ra một bộ bằng chứng có thể truy vết, thay vì chỉ có ảnh chụp nút bật rule.
+The acceptance gate should produce a traceable evidence package rather than a screenshot of an enabled rule switch.
 
-Một hồ sơ tối thiểu có thể gồm:
+A minimum package may contain:
 
-1. Danh sách tài sản, loại danh tính, đường truy cập và nguồn dữ liệu thuộc phạm vi.
-2. Ma trận rủi ro đến rule, chỉ rõ những khoảng trống hoặc phạm vi loại trừ.
-3. Rule ID, phiên bản, cấu hình ưu tiên và nhóm sở hữu.
-4. Lịch trực, nhóm nhận, escalation và kết quả thử kênh dự phòng.
-5. Runbook cùng bằng chứng người trực có quyền mở audit và phiên liên quan.
-6. Test ID, thao tác thử, timestamp, event ID, alert ID và mã hồ sơ xử lý.
-7. Kết quả positive, negative, boundary và các failure case quan trọng.
-8. Chỉ số độ trễ, acknowledge và kết quả phản ứng của bài thử.
-9. Danh sách ngoại lệ, owner, thời hạn và biện pháp bù đã được chấp thuận.
-10. Người nghiệm thu, ngày nghiệm thu, phiên bản hệ thống và lịch kiểm tra lại.
+1. List of in-scope assets, identity types, access paths, and data sources.
+2. Risk-to-rule mapping matrix highlighting coverage gaps or exclusions.
+3. Rule IDs, versions, priority configs, and owning teams.
+4. Shift schedules, receiving teams, escalations, and backup channel test results.
+5. Runbooks plus proof responders can open linked audits and sessions.
+6. Test IDs, test actions, timestamps, event IDs, alert IDs, and case IDs.
+7. Outcomes for positive, negative, boundary, and critical failure tests.
+8. Latency, acknowledgment, and response outcomes from drills.
+9. Exception list, owners, deadlines, and approved compensating controls.
+10. Reviewer, sign-off date, system versions, and retest schedule.
 
-Ví dụ một bản ghi nghiệm thu:
+Sample acceptance record:
 
 ```text
-Tiêu chí: Đã có alert SOC cho sử dụng break-glass
-Phạm vi: Tài khoản khẩn cấp của nhóm máy chủ production đã kê khai
-Rule: PAM-BREAKGLASS-USE, phiên bản 1.3
-Bài thử: TEST-PAM-SOC-014
-Event nguồn: evt-demo-4821
+Criterion: SOC alerts enabled for break-glass use
+Scope: Inventoried emergency accounts for production server group
+Rule: PAM-BREAKGLASS-USE, version 1.3
+Test: TEST-PAM-SOC-014
+Source event: evt-demo-4821
 Alert: alert-demo-104
-Hồ sơ xử lý: case-demo-031
-Kết quả: Đúng danh tính, tài sản, thời gian; liên kết bằng chứng truy cập được
-Thông báo: Ca trực chính nhận; kênh dự phòng đã được thử riêng
-Tiếp nhận: Có acknowledge của người được phân công
-Runbook: Đã xác minh người dùng và ghi kế hoạch hậu kiểm
-Ngoại lệ còn mở: Không có trong phạm vi nghiệm thu này
-Người nghiệm thu: Đại diện SOC và PAM owner
+Handling case: case-demo-031
+Outcome: Accurate identity, asset, time; evidence links accessible
+Notification: Primary shift received; backup channel tested separately
+Acknowledgment: Assigned responder acknowledged
+Runbook: Verified user and logged post-use audit plan
+Open exceptions: None in this acceptance scope
+Reviewer: SOC representative and PAM owner
 ```
 
-Các mã trên chỉ minh họa cách ghi bằng chứng. Một hồ sơ thật phải trỏ tới kết quả thật, có quyền truy cập phù hợp và được giữ theo chính sách lưu trữ của tổ chức.
+These IDs illustrate evidence formatting only. Real records must point to real outputs with proper access controls, retained per organizational retention policy.
 
-## 14. Checklist go-live cho “Đã có alert SOC”
+## 14. Go-Live Checklist for "SOC Alerts Enabled"
 
-### 14.1. Dữ liệu và coverage
+### 14.1. Data and Coverage
 
-- [ ] Có phạm vi tài sản, danh tính và đường truy cập cần bảo vệ.
-- [ ] Nguồn PAM và nguồn đích cần thiết đã được thu thập.
-- [ ] Các trường danh tính, tài sản, session, request và lease được kiểm tra theo khả năng của từng nguồn.
-- [ ] Thời gian event, thời gian tiếp nhận và múi giờ được xử lý nhất quán.
-- [ ] Rủi ro trọng yếu có rule hoặc biện pháp thay thế được ghi rõ.
-- [ ] Khoảng trống coverage không bị che bởi nhãn hoàn thành chung.
+- [ ] Scope of protected assets, identities, and access paths defined.
+- [ ] Necessary PAM and target sources collected.
+- [ ] Identity, asset, session, request, and lease fields verified per source capability.
+- [ ] Event time, ingest time, and timezones handled consistently.
+- [ ] Critical risks have documented rules or compensating measures.
+- [ ] Coverage gaps not masked by a blanket completion label.
 
-### 14.2. Phát hiện và điều phối
+### 14.2. Detection and Routing
 
-- [ ] Rule có ID, phiên bản, owner, mức ưu tiên và điều kiện dữ liệu thiếu.
-- [ ] Có cách xử lý event đến muộn, trùng lặp và hoạt động lặp lại.
-- [ ] Ngoại lệ có phạm vi, owner và thời hạn.
-- [ ] Alert đến đúng hàng đợi và nhóm trực.
-- [ ] Kênh khẩn cấp, escalation và đường dự phòng đã được thử.
-- [ ] Có cơ chế nhận biết lỗi rule, collector và thông báo.
+- [ ] Rules have IDs, versions, owners, priorities, and missing-data rules.
+- [ ] Late-arriving, duplicate, and repeated events handled properly.
+- [ ] Exceptions have scopes, owners, and expirations.
+- [ ] Alerts land in the right queues and on-call teams.
+- [ ] Emergency channels, escalations, and backup paths tested.
+- [ ] Mechanisms exist to detect rule, collector, and delivery failures.
 
-### 14.3. Con người và phản ứng
+### 14.3. People and Response
 
-- [ ] Có lịch trực hoặc on-call phù hợp với thời gian cần bảo vệ.
-- [ ] Người nhận có thể acknowledge và được theo dõi khi quá hạn.
-- [ ] Runbook có bước xác minh, phân loại, escalation và lưu bằng chứng.
-- [ ] Quyền xem bằng chứng đáp ứng nhu cầu điều tra.
-- [ ] Quyền thu hồi, đóng phiên, đổi credential hoặc cô lập được xác định trước.
-- [ ] Biện pháp phản ứng đã xét tác động đến dịch vụ và khả năng phục hồi.
+- [ ] Shift or on-call schedules cover required protection windows.
+- [ ] Recipients can acknowledge and overdue alerts escalate.
+- [ ] Runbooks cover verification, triage, escalation, and evidence retention.
+- [ ] Evidence viewing rights support investigation needs.
+- [ ] Authority for revocation, session closure, credential rotation, or isolation predefined.
+- [ ] Response actions weigh service impact and recoverability.
 
-### 14.4. Nghiệm thu và duy trì
+### 14.4. Acceptance and Maintenance
 
-- [ ] Đã thử từ hành động tại nguồn đến người nhận cuối cùng.
-- [ ] Có ca positive, negative và boundary phù hợp.
-- [ ] Đã thử mất dữ liệu và hỏng kênh thông báo theo kế hoạch.
-- [ ] Có kết quả độ trễ và acknowledge đối chiếu với mục tiêu đã thống nhất.
-- [ ] Có bộ bằng chứng và người chịu trách nhiệm nghiệm thu.
-- [ ] Có lịch review, kiểm thử lại và theo dõi ngoại lệ hết hạn.
+- [ ] Tested end-to-end from source action to final responder.
+- [ ] Positive, negative, and boundary cases verified.
+- [ ] Data loss and notification-channel failure tests executed as planned.
+- [ ] Latency and acknowledgment results compared against agreed targets.
+- [ ] Evidence package and accountable acceptance lead assigned.
+- [ ] Review schedules, retests, and exception expirations tracked.
 
-Nếu một đường truy cập production trọng yếu chưa tạo được alert hoặc không có ai chịu trách nhiệm tiếp nhận, tiêu chí chưa đạt cho phạm vi đó. Nếu tổ chức cho phép go-live có điều kiện, quyết định phải ghi rõ rủi ro còn mở, người chấp thuận, biện pháp bù và hạn khắc phục; không đổi tên khoảng trống thành “đã hoàn thành”.
+If a critical production access path fails to alert or lacks accountable intake, the criterion fails for that scope. Where organizational process allows conditional go-live, records must state open risks, risk acceptors, compensating controls, and remediation deadlines—never renaming gaps as "complete."
 
-## 15. Tình huống thực hành
+## 15. Practice Scenario
 
-Một nhóm đã đưa broker SSH vào production. Dashboard SIEM hiển thị log đăng nhập, rule “truy cập quản trị” được bật và webhook thử gửi thành công. Nhóm muốn đánh dấu “Đã có alert SOC”.
+A team puts an SSH broker into production. The SIEM dashboard shows login logs, an "admin access" rule is enabled, and a test webhook sent cleanly. The team wants to mark "SOC alerts enabled."
 
-Trong bài thử sử dụng break-glass ngoài giờ, event có trong kho log nhưng không tạo paging. Điều tra cho thấy rule chỉ lọc phiên đi qua broker, trong khi tài khoản khẩn cấp đi trực tiếp đến máy chủ. Nhóm chat nhận webhook thử không gắn với lịch on-call. SOC cũng không có quyền xem audit của máy chủ đích.
+During an off-hours break-glass test, the event lands in the log store yet triggers no paging. Investigation finds the rule filters only brokered sessions while emergency accounts connect directly to hosts. The chat channel receiving the test webhook is disconnected from on-call schedules. SOC also lacks access to target host audits.
 
-Ba vấn đề khác nhau cần được giải quyết:
+Three distinct problems need fixing:
 
-1. **Coverage:** bổ sung nguồn và logic phù hợp cho đường break-glass, nối được danh tính sử dụng với tài khoản và tài sản.
-2. **Điều phối:** chốt hàng đợi, người trực, escalation và thử thông báo ngoài giờ từ một event thật.
-3. **Khả năng điều tra:** cấp quyền xem bằng chứng phù hợp và thử runbook với người trực thực tế.
+1. **Coverage:** add proper sources and logic for break-glass paths, linking human users to accounts and assets.
+2. **Routing:** lock queues, responders, escalations, and test off-hours paging using a real event.
+3. **Investigability:** grant proper evidence read rights and walk the runbook with real on-call responders.
 
-Sau khi sửa, nhóm thực hiện lại ca positive, một ca phiên hợp lệ và một ca gián đoạn collector. Việc nghiệm thu dựa trên event ID, alert ID, thời điểm người trực nhận, kết quả mở bằng chứng và hồ sơ xử lý. Không dùng lại kết quả webhook thử trước đó để thay cho bằng chứng mới.
+Post-fix, the team reruns a positive case, a valid-session case, and a collector-outage case. Acceptance relies on event IDs, alert IDs, responder receipt times, evidence retrieval checks, and case records—never reusing the prior test webhook result.
 
-### Bài tập tự kiểm tra
+### Self-Check Exercises
 
-**Câu 1:** Một rule không phát alert trong ba mươi ngày có chứng minh môi trường an toàn không?
+**Question 1:** Does a rule firing zero alerts in thirty days prove the environment is safe?
 
-Không. Cần xác minh nguồn dữ liệu còn hoạt động, rule còn được đánh giá và ca positive có kiểm soát vẫn được phát hiện. Sự im lặng có thể do không có hành vi phù hợp, nhưng cũng có thể do luồng giám sát bị hỏng.
+No. Confirm sources still feed data, rules still evaluate, and controlled positive tests still fire. Silence can mean zero matching activity, or a broken monitoring pipeline.
 
-**Câu 2:** Có mã change ticket trong yêu cầu lấy secret thì có nên tự động bỏ qua alert không?
+**Question 2:** Should presence of a change ticket ID in a secret-fetch request automatically suppress alerts?
 
-Không chỉ dựa trên sự tồn tại của mã. Cần đối chiếu người thực hiện, tài sản, hành động, thời gian và trạng thái phê duyệt. Những tín hiệu về can thiệp audit hoặc mở rộng quyền vẫn có thể cần được xem xét dù đang trong change window.
+Never on ticket existence alone. Reconcile actor, asset, action, timeframe, and approval status. Signals of audit tampering or privilege expansion may still require review inside change windows.
 
-**Câu 3:** SOC nhận alert sau vài giây nhưng không có ai acknowledge ngoài giờ. Tiêu chí đã đạt chưa?
+**Question 3:** SOC receives alerts in seconds, yet nobody acknowledges off-hours. Does the criterion pass?
 
-Chưa đạt nếu phạm vi bảo vệ yêu cầu phản ứng ngoài giờ. Đường chuyển thông báo hoạt động không thay thế trách nhiệm tiếp nhận, escalation và khả năng hành động.
+No, if protected scope requires off-hours response. Working alert transport does not replace acknowledgment ownership, escalations, and ability to act.
 
-**Câu 4:** Rule phát hiện không tìm thấy lease, nhưng API cung cấp thông tin lease đang lỗi. Có thể khẳng định truy cập trái phép không?
+**Question 4:** Detection rule finds no lease, yet the lease API is down. Can unauthorized access be confirmed?
 
-Chưa đủ căn cứ. Cần hiển thị tình trạng không xác minh được quyền, đánh giá rủi ro và chuyển xử lý theo runbook. Không biến việc thiếu dữ liệu thành bằng chứng chắc chắn về vi phạm hoặc thành mặc định được phép.
+Insufficient basis. Surface indeterminate authorization status, assess risk, and route per runbook. Never turn missing data into definitive proof of violation or default permission.
 
-**Câu 5:** Vì sao cần kiểm thử hỏng collector và hỏng kênh gửi alert?
+**Question 5:** Why test both collector outages and alert-delivery outages?
 
-Hai lỗi này tạo ra những khoảng mù khác nhau. Hỏng collector làm rule thiếu dữ liệu; hỏng kênh gửi khiến alert có thể đã tồn tại nhưng người trực không biết. Nghiệm thu phải kiểm tra khả năng nhận biết và khắc phục cả hai.
+These create different blind spots. Broken collectors starve rules of data; broken delivery leaves existing alerts unseen by responders. Acceptance must verify detecting and recovering both.
 
-## 16. Điều kiện chốt tiêu chí
+## 16. Closure Conditions
 
-Có thể đánh dấu “Đã có alert SOC” khi tổ chức chứng minh được một chuỗi hoàn chỉnh: hoạt động đặc quyền trọng yếu sinh dữ liệu phù hợp, rule chuyển dữ liệu thành cảnh báo đúng ngữ cảnh, cảnh báo đến người chịu trách nhiệm, người đó điều tra được và biết cách phản ứng trong thẩm quyền.
+"SOC alerts enabled" can be checked off when the organization proves a complete chain: critical privileged activity emits suitable telemetry, rules turn telemetry into context-rich alerts, alerts reach accountable people, and responders can investigate and act within authority.
 
-Bằng chứng phải bao phủ cả tình huống hoạt động bình thường lẫn hỏng đường giám sát. Rule, lịch trực, quyền xem bằng chứng, runbook và cơ chế health check cần được duy trì cùng nhau khi PAM hoặc hạ tầng thay đổi. Tiêu chí này xác nhận khả năng phát hiện và tiếp nhận đã được nghiệm thu trong phạm vi công bố; nó không thay thế việc kiểm kê quyền, least privilege, JIT/JEA, vault, rotation hoặc các lớp kiểm soát phòng ngừa khác.
+Evidence must cover both normal operation and monitoring-path failures. Rules, shift schedules, evidence permissions, runbooks, and health checks must be maintained together as PAM or infrastructure evolves. This criterion confirms detection and intake are accepted within published scope; it does not replace privilege inventory, least privilege, JIT/JEA, vaulting, rotation, or other preventive controls.

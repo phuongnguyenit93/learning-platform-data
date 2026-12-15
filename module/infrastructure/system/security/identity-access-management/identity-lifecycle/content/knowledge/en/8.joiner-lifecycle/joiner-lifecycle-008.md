@@ -1,152 +1,152 @@
-# Cấp credential trong Joiner lifecycle
+# Credential Issuance in the Joiner Lifecycle
 
-Trong **Identity and Access Management (IAM)**, **credential** là dữ liệu hoặc phương tiện được sử dụng trong cơ chế chứng thực để chứng minh quyền kiểm soát một danh tính hoặc tài khoản. Credential có thể là mật khẩu, khóa riêng gắn với passkey, chứng thư số, khóa API hoặc bí mật ứng dụng. **Cấp credential** trong giai đoạn **Joiner** là tổ chức việc đăng ký, phát hành, bàn giao hoặc kích hoạt phương tiện chứng thực cho chủ thể mới, sao cho đúng người hoặc đúng workload nhận được phương tiện phù hợp, tại thời điểm được phép.
+In **Identity and Access Management (IAM)**, a **credential** is data or an artifact used in an authentication mechanism to prove control over an identity or account. A credential may be a password, a private key tied to a passkey, a digital certificate, an API key, or an application secret. **Credential issuance** during the **Joiner** phase means organizing the registration, issuance, delivery, or activation of authentication means for a new subject so that the right person or workload receives the appropriate artifact at the permitted time.
 
-Đây là một bước của mô hình vòng đời **Joiner–Mover–Leaver (JML)**. Một danh tính đã được xác minh, một tài khoản đã được tạo và quyền đã được phê duyệt vẫn chưa đủ để truy cập an toàn nếu credential được gửi nhầm người, kích hoạt quá sớm, bị lưu lộ hoặc không thể thu hồi. Ngược lại, **có credential hợp lệ không đồng nghĩa được phép truy cập mọi tài nguyên**: hệ thống vẫn cần xác thực qua **IdP/SSO** và phân quyền theo **RBAC/ABAC** tại ứng dụng.
+This is a step within the **Joiner–Mover–Leaver (JML)** lifecycle model. A verified identity, a created account, and approved permissions are still insufficient for secure access if credentials are sent to the wrong person, activated prematurely, exposed in storage, or impossible to revoke. Conversely, **holding a valid credential does not mean access to every resource is allowed**: the system still requires authentication via **IdP/SSO** and authorization via **RBAC/ABAC** at the application.
 
-## 1. Credential, authenticator, session và quyền khác nhau thế nào?
+## 1. How Do Credential, Authenticator, Session, and Permission Differ?
 
-| Khái niệm | Chức năng | Ví dụ |
-| --- | --- | --- |
-| **Identity** | Biểu diễn người hoặc workload mà tổ chức quản lý | Nhân viên có mã `EMP-2048` |
-| **Account** | Tài khoản cụ thể tại IdP hoặc ứng dụng | `linh@company.example` |
-| **Credential** | Thông tin chứng thực hoặc thành phần mật mã dùng trong quá trình xác thực | Mật khẩu, khóa riêng, client secret |
-| **Authenticator** | Phương tiện hoặc cơ chế người dùng kiểm soát để xác thực | Passkey trên thiết bị, khóa bảo mật FIDO2, ứng dụng TOTP |
-| **Access token/session** | Đại diện cho quyền truy cập hoặc trạng thái xác thực đã thiết lập trong một khoảng thời gian | OAuth access token, cookie phiên |
-| **Role/entitlement** | Tập quyền hoặc hành động được cấp | `ticket-reader`, quyền gọi API báo cáo |
+| Concept | Function | Example |
+|---|---|---|
+| **Identity** | Represents a person or workload managed by the organization | Employee with ID `EMP-2048` |
+| **Account** | Specific account at the IdP or application | `linh@company.example` |
+| **Credential** | Authentication data or cryptographic material used during verification | Password, private key, client secret |
+| **Authenticator** | Device or mechanism controlled by the user to authenticate | Passkey on device, FIDO2 security key, TOTP app |
+| **Access token/session** | Represents access rights or an established authenticated state over a period | OAuth access token, session cookie |
+| **Role/entitlement** | Granted set of permissions or actions | `ticket-reader`, permission to call reporting API |
 
-Các thuật ngữ có thể được sản phẩm dùng khác nhau. Ví dụ passkey là thông tin xác thực dựa trên cặp khóa công khai/riêng: phía dịch vụ lưu khóa công khai, còn khóa riêng do authenticator quản lý. **Không nên coi access token, mật khẩu và vai trò là cùng một loại đối tượng** chỉ vì tất cả có thể ảnh hưởng đến việc truy cập.
+Products may use terminology differently. For example, a passkey is a credential based on a public/private key pair: the service stores the public key while the authenticator manages the private key. **Do not treat access tokens, passwords, and roles as the same type of object** simply because all of them affect access.
 
-## 2. Những loại credential thường được cấp
+## 2. Types of Credentials Commonly Issued
 
-| Chủ thể / mục đích | Phương thức | Điểm cần lưu ý |
-| --- | --- | --- |
-| Nhân viên đăng nhập hằng ngày | Passkey/FIDO2 hoặc mật khẩu kết hợp MFA | Chống phishing, quy trình đăng ký và khôi phục an toàn |
-| Người dùng cần thiết bị vật lý | Khóa bảo mật phần cứng | Bàn giao đúng người, quản lý thất lạc và khóa dự phòng |
-| Ứng dụng doanh nghiệp cũ | Mật khẩu ban đầu hoặc liên kết kích hoạt có thời hạn | Bắt buộc thay đổi khi phù hợp, không phát qua kênh không bảo vệ |
-| Dịch vụ gọi API | Workload federation, chứng thư hoặc khóa mật mã | Danh tính dịch vụ riêng, phạm vi quyền tối thiểu, xoay vòng |
-| Hệ thống không hỗ trợ định danh workload hiện đại | API key/client secret | Lưu ở secret manager, không nhúng mã nguồn và có hạn/chu kỳ đổi |
-| Tài khoản có quyền cao | Authenticator kháng phishing và cơ chế kiểm soát đặc quyền | Xác thực mạnh, cấp quyền theo nhu cầu và giám sát |
+| Subject / Purpose | Mechanism | Key Considerations |
+|---|---|---|
+| Employee daily login | Passkey/FIDO2 or password combined with MFA | Phishing resistance, secure enrollment and recovery workflows |
+| Users needing physical devices | Hardware security key | Hand over to right person, manage loss and backup keys |
+| Legacy enterprise apps | Initial password or time-bound activation link | Force change when appropriate, never deliver over unprotected channels |
+| API-calling services | Workload federation, certificates, or cryptographic keys | Separate service identity, least-privilege scope, rotation |
+| Systems lacking modern workload identity | API key / client secret | Store in secret manager, never embed in source code, set expiry/rotation cadence |
+| High-privilege accounts | Phishing-resistant authenticators and privilege controls | Strong auth, on-demand access, and monitoring |
 
-**Ưu tiên credential chống phishing** khi hệ thống hỗ trợ và mức rủi ro phù hợp. Trong môi trường sử dụng passkey, khóa riêng thường không được hệ thống IAM phát và gửi trực tiếp cho người dùng; thay vào đó, người dùng **đăng ký authenticator** qua một quy trình đã xác minh và hệ thống lưu thông tin khóa công khai tương ứng.
+**Prefer phishing-resistant credentials** when supported by systems and appropriate to risk. In passkey environments, the private key is usually not generated and mailed directly by IAM to the user; instead, the user **enrolls an authenticator** through a verified workflow and the system stores the corresponding public key info.
 
-## 3. Điều kiện trước khi cấp credential
+## 3. Prerequisites Before Credential Issuance
 
-Quy trình Joiner cần có những điều kiện đầu vào rõ ràng:
+The Joiner workflow requires clear input prerequisites:
 
-1. **Nguồn có thẩm quyền:** HRIS hoặc hệ thống hợp đồng xác nhận người mới, trạng thái quan hệ, ngày bắt đầu và chủ sở hữu.
-2. **Identity proofing/enrollment:** kiểm tra danh tính người nhận theo mức bảo đảm cần thiết; liên kết đúng tài khoản với người hoặc workload.
-3. **Trạng thái tài khoản:** IdP hoặc ứng dụng có tài khoản đúng chủ thể, ở trạng thái cho phép đăng ký credential theo chính sách.
-4. **Phạm vi quyền:** RBAC/ABAC và phê duyệt quyền đã được đánh giá riêng; cấp credential không làm phát sinh đặc quyền ngoài ý muốn.
-5. **Ngày hiệu lực:** phân biệt ngày chuẩn bị tài khoản với ngày người mới được phép đăng nhập hoặc truy cập tài nguyên.
-6. **Kênh bàn giao:** có cách xác minh người nhận, ngăn phát lại liên kết kích hoạt và tránh lộ bí mật qua email, log hoặc hệ thống hỗ trợ.
-7. **Cơ chế phục hồi:** xác định cách xử lý thiết bị mất, credential thất lạc hoặc lần đăng ký ban đầu bị gián đoạn.
+1. **Authoritative source:** HRIS or contract system confirms the newcomer, relationship status, start date, and owner.
+2. **Identity proofing/enrollment:** verify the recipient's identity to the required assurance level; link the right account to the person or workload.
+3. **Account state:** IdP or application has an account for the right subject in a state permitting credential enrollment per policy.
+4. **Access scope:** RBAC/ABAC and access approvals are evaluated independently; issuing credentials does not create unintended privileges.
+5. **Effective date:** separate account preparation date from the date the newcomer is allowed to log in or access resources.
+6. **Delivery channel:** verify the recipient, prevent replay of activation links, and avoid exposing secrets via email, logs, or support tickets.
+7. **Recovery mechanism:** define how to handle lost devices, misplaced credentials, or interrupted initial enrollment.
 
-Nếu dữ liệu người nhận và tài khoản không khớp, không nên “cấp tạm” credential và dự định sửa identity sau. Lỗi liên kết ở giai đoạn này có thể dẫn đến một người kiểm soát tài khoản của người khác.
+If recipient data and account mismatch, do not "temporarily issue" credentials planning to fix the identity later. Misbinding at this stage can hand someone control of another person's account.
 
-## 4. Quy trình cấp credential cho human identity
+## 4. Credential Issuance Workflow for Human Identities
 
 ```mermaid
 flowchart TD
-    A[HR xác nhận Joiner và ngày hiệu lực] --> B[Proofing và liên kết đúng identity]
-    B --> C[Tạo tài khoản IdP hoặc ứng dụng]
-    C --> D[Chọn loại authenticator theo chính sách]
-    D --> E[Khởi tạo luồng đăng ký có bảo vệ]
-    E --> F[Người nhận xác minh và đăng ký authenticator]
-    F --> G[Kiểm tra binding và xác thực thử]
-    G --> H{Đăng ký hợp lệ?}
-    H -->|Không| I[Hủy luồng lỗi, xác minh bổ sung]
+    A[HR confirms Joiner and effective date] --> B[Proofing and linking right identity]
+    B --> C[Create IdP or application account]
+    C --> D[Select authenticator type per policy]
+    D --> E[Initiate protected enrollment flow]
+    E --> F[Recipient verifies and enrolls authenticator]
+    F --> G[Verify binding and test authentication]
+    G --> H{Enrollment valid?}
+    H -->|No| I[Cancel faulty flow, additional verification]
     I --> E
-    H -->|Có| J[Kích hoạt đúng thời điểm và ghi audit]
+    H -->|Yes| J[Activate on time and record audit]
 ```
 
-### Bước 1 — Chọn cơ chế theo đối tượng và rủi ro
+### Step 1 — Select Mechanism by Subject and Risk
 
-Người dùng thông thường có thể được yêu cầu dùng passkey hoặc MFA phù hợp. Người có quyền quản trị, xử lý dữ liệu nhạy cảm hoặc truy cập từ xa cần yêu cầu xác thực mạnh hơn theo chính sách. Không dùng cùng một mật khẩu khởi tạo chung cho nhiều nhân viên.
+Standard users may be required to use passkeys or appropriate MFA. Users holding admin privileges, handling sensitive data, or accessing remotely require stronger authentication per policy. Never use the same shared initial password for multiple employees.
 
-### Bước 2 — Mời đăng ký theo kênh được kiểm soát
+### Step 2 — Invite Enrollment via Controlled Channel
 
-Lời mời đăng ký phải được gắn với **đúng identity, đúng tài khoản, thời hạn ngắn và mục đích cụ thể**. Một liên kết kích hoạt nên giới hạn số lần sử dụng, được bảo vệ khi truyền và vô hiệu hóa sau khi hoàn thành hoặc quá hạn. Người dùng cần được hướng dẫn nhận biết yêu cầu giả mạo.
+Enrollment invitations must bind to the **right identity, right account, short lifespan, and specific purpose**. An activation link should limit use count, be protected in transit, and invalidate after completion or expiry. Users should be trained to spot spoofed requests.
 
-Không gửi mật khẩu vĩnh viễn, khóa riêng hoặc mã khôi phục trong email thông thường. Nếu quy trình legacy buộc dùng mật khẩu tạm, cần kiểm soát lần đăng nhập đầu tiên, buộc đổi mật khẩu khi thích hợp và không tiết lộ cùng một bí mật qua nhiều kênh thiếu bảo vệ.
+Never send permanent passwords, private keys, or recovery codes in regular email. If legacy workflows force temporary passwords, control first login, force password change as appropriate, and never expose the same secret across multiple unprotected channels.
 
-### Bước 3 — Gắn authenticator với tài khoản
+### Step 3 — Bind Authenticator to Account
 
-Đăng ký passkey hoặc khóa bảo mật cần ràng buộc thao tác với phiên enrollment đã được bảo vệ. Hệ thống lưu định danh đăng ký và thông tin khóa công khai cần thiết, xác nhận người dùng hoàn tất thử thách mật mã và không tin một phản hồi thành công từ giao diện mà thiếu xác minh phía máy chủ.
+Passkey or security key registration must bind the operation to a protected enrollment session. The system stores the credential ID and required public key info, verifies the user completed the cryptographic challenge, and never trusts a UI success response without server-side verification.
 
-Với TOTP, mã bí mật dùng để thiết lập phải được bảo vệ trong suốt quá trình phát hành và lưu trữ. TOTP có thể tăng bảo mật so với mật khẩu đơn lẻ nhưng **không có tính kháng phishing như FIDO2/WebAuthn**; cần lựa chọn theo mức rủi ro và khả năng hệ thống.
+For TOTP, the setup secret must be protected throughout issuance and storage. TOTP improves security over passwords alone, yet **lacks phishing resistance like FIDO2/WebAuthn**; select based on risk level and system capability.
 
-### Bước 4 — Xác nhận, kích hoạt và kiểm toán
+### Step 4 — Verify, Activate, and Audit
 
-Sau khi đăng ký, cần xác minh phương thức xác thực hoạt động, trạng thái tài khoản đúng và thời điểm kích hoạt được tôn trọng. Audit nên ghi identity/account, loại authenticator, thời điểm đăng ký, phương thức kiểm chứng, trạng thái thành công/thất bại và mã yêu cầu tương quan; **không lưu mật khẩu, mã OTP, mã khôi phục, private key hoặc token thô trong log**.
+After enrollment, verify that the auth method works, account status is accurate, and activation timing is respected. Audits should record identity/account, authenticator type, enrollment timestamp, verification method, success/failure status, and correlation ID; **never store passwords, OTPs, recovery codes, private keys, or raw tokens in logs**.
 
-Việc kiểm tra quyền nghiệp vụ vẫn do ứng dụng hoặc bộ thực thi chính sách đảm nhiệm. Ví dụ Linh đăng nhập SSO thành công với khóa bảo mật, nhưng chỉ được truy cập ticket thuộc nhóm đã giao.
+Business authorization checks remain the responsibility of the application or policy enforcement point. For example, Linh logs in via SSO with a security key, yet can only access tickets belonging to the assigned team.
 
-## 5. Credential cho service account và workload identity
+## 5. Credentials for Service Accounts and Workload Identities
 
-Các workload không có người cầm thiết bị để nhập OTP. Do đó, Joiner của **service identity** cần tập trung vào xác minh nguồn triển khai, chủ sở hữu, môi trường và mục đích gọi API.
+Workloads do not have humans holding devices to type OTPs. Therefore, Joiner for **service identities** must focus on verifying deployment source, owner, environment, and API calling purpose.
 
-Một quy trình thích hợp gồm:
+An appropriate workflow includes:
 
-- Tạo danh tính workload riêng, không dùng tài khoản cá nhân của kỹ sư triển khai.
-- Xác minh nguồn triển khai đáng tin cậy, gắn danh tính vào môi trường chạy hoặc workload cụ thể.
-- Ưu tiên **workload identity federation** và credential ngắn hạn khi nền tảng hỗ trợ, tránh bí mật tĩnh tồn tại lâu dài.
-- Nếu buộc sử dụng client secret, API key hoặc chứng thư, phát hành qua secret manager hoặc PKI được quản lý, giới hạn phạm vi, quyền truy cập và thời hạn.
-- Ghi chủ sở hữu, ứng dụng được phép gọi, kế hoạch xoay vòng và cơ chế thu hồi khi dịch vụ ngừng hoạt động.
+- Create a dedicated workload identity; never use an engineer's personal account.
+- Verify trusted deployment sources, binding the identity to a specific runtime environment or workload.
+- Prefer **workload identity federation** and short-lived credentials where platforms support them, avoiding long-lived static secrets.
+- If client secrets, API keys, or certificates are unavoidable, issue via secret manager or managed PKI, restricting scope, access permissions, and lifespan.
+- Record owner, authorized target apps, rotation plan, and revocation mechanism when the service is retired.
 
-Ví dụ dịch vụ `nightly-report` chỉ cần đọc dữ liệu báo cáo. Dịch vụ được cấp một định danh riêng để nhận token có audience và scope phù hợp, không cần quyền `database-admin`. Nếu sử dụng khóa API dài hạn, khóa phải được lưu trong secret manager, có khả năng xoay vòng mà không làm gián đoạn không cần thiết và được thu hồi khi ứng dụng ngừng chạy.
+For example, service `nightly-report` only needs to read report data. The service receives a dedicated identity to obtain tokens with matching audience and scope, without needing `database-admin`. If long-lived API keys are used, they must sit in a secret manager, support rotation without unnecessary disruption, and be revoked when the app stops running.
 
-**Credential kỹ thuật không tương đương entitlement:** một workload có chứng thư hợp lệ vẫn chỉ được phép thực hiện những API mà RBAC/ABAC hoặc chính sách tương ứng cho phép.
+**Technical credentials do not equal entitlements:** a workload holding a valid certificate is still allowed to invoke only APIs permitted by RBAC/ABAC or relevant policies.
 
-## 6. Liên hệ IdP, SSO, SCIM và RBAC/ABAC
+## 6. Relationship with IdP, SSO, SCIM, and RBAC/ABAC
 
-| Thành phần | Vai trò liên quan đến cấp credential | Giới hạn |
-| --- | --- | --- |
-| Nguồn HR/đối tác | Xác nhận chủ thể và sự kiện Joiner | Không trực tiếp chứng minh mọi credential đã bàn giao đúng |
-| Identity proofing/enrollment | Thiết lập căn cứ danh tính và binding ban đầu | Không thay thế xác thực tại mỗi phiên |
-| **IdP** | Quản lý đăng ký authenticator, xác thực và đôi khi phiên SSO | Không tự cho phép mọi tài nguyên của ứng dụng |
-| **SSO** | Truyền kết quả đăng nhập đến ứng dụng được liên kết | Ứng dụng vẫn phải thực thi phân quyền |
-| **SCIM/connector** | Tạo/cập nhật/vô hiệu hóa tài khoản và nhóm theo tích hợp | SCIM không phải giao thức vận chuyển mật khẩu hay private key an toàn cho mọi ứng dụng |
-| **RBAC/ABAC** | Xác định quyền dựa trên vai trò và ngữ cảnh | Đăng ký credential thành công không đồng nghĩa được cấp đặc quyền |
-| Audit/IGA | Theo dõi enrollment, cấp quyền, rà soát và thu hồi | Không lưu bí mật vào nhật ký |
+| Component | Role Related to Credential Issuance | Limitations |
+|---|---|---|
+| HR / partner source | Confirms subject and Joiner event | Does not directly prove all credentials were delivered safely |
+| Identity proofing/enrollment | Establishes identity basis and initial binding | Does not replace authentication on every session |
+| **IdP** | Manages authenticator enrollment, authentication, and sometimes SSO sessions | Does not automatically authorize all app resources |
+| **SSO** | Conveys login outcome to federated apps | Apps must still enforce authorization |
+| **SCIM/connector** | Creates/updates/disables accounts and groups per integration | SCIM is not a secure password or private-key transport protocol for every app |
+| **RBAC/ABAC** | Determines access based on roles and context | Successful credential enrollment does not grant privileges |
+| Audit/IGA | Tracks enrollment, access grants, reviews, and revocation | Must not log secrets |
 
-Một ứng dụng hỗ trợ SSO chưa chắc hỗ trợ SCIM; ứng dụng hỗ trợ SCIM chưa chắc dùng cùng authenticator với IdP. Thiết kế Joiner cần biết rõ ranh giới của từng hệ thống và trách nhiệm vận hành credential cục bộ nếu ứng dụng chưa tích hợp xác thực tập trung.
+An app supporting SSO may not support SCIM; an app supporting SCIM may not use the same authenticators as the IdP. Joiner design must clarify each system's boundaries and operational accountability for local credentials if an app lacks centralized auth integration.
 
-## 7. Quản lý credential sau Joiner: Mover và Leaver
+## 7. Managing Credentials Post-Joiner: Mover and Leaver
 
-**Mover:** khi người dùng chuyển bộ phận, danh tính và credential thường có thể giữ nguyên nếu không phát sinh rủi ro, nhưng **role và quyền truy cập** phải thay đổi. Tuy nhiên, khi chuyển sang tài khoản đặc quyền, thay yếu tố xác thực, đổi thiết bị hoặc xuất hiện sự cố, IAM có thể yêu cầu xác thực tăng cường, đăng ký authenticator mới hoặc xoay vòng credential liên quan.
+**Mover:** when a user changes departments, identity and credentials can usually stay unchanged if no new risk arises, whereas **roles and access permissions** must change. However, when moving to privileged accounts, changing auth factors, switching devices, or encountering incidents, IAM may require step-up authentication, enrolling new authenticators, or rotating related credentials.
 
-**Leaver:** khi quan hệ kết thúc, việc chỉ xóa role là không đủ nếu tài khoản hoặc credential vẫn có đường truy cập khác. Cần vô hiệu hóa tài khoản, thu hồi authenticator/credential áp dụng, kết thúc phiên, xử lý refresh token, token ứng dụng và các tài khoản cục bộ. Một số access token không thể bị thu hồi trước khi hết hạn nếu kiến trúc không hỗ trợ; cần kiểm tra thời điểm quyền thực sự mất hiệu lực tại ứng dụng.
+**Leaver:** when a relationship ends, simply removing roles is insufficient if the account or credentials retain other access paths. Disable the account, revoke applicable authenticators/credentials, terminate sessions, handle refresh tokens, app tokens, and local accounts. Some access tokens cannot be revoked prior to expiry if architecture lacks support; check when permissions actually become ineffective at the application.
 
-**Người quay lại tổ chức:** không nên tự động kích hoạt lại credential hoặc quyền cũ. Phải đánh giá quan hệ hiện tại, tình trạng tài khoản, nhu cầu xác minh lại, cơ chế phục hồi và bộ quyền mới.
+**Returning personnel:** never automatically reactivate old credentials or permissions. Evaluate the current relationship, account condition, re-verification needs, recovery mechanisms, and new permission set.
 
-## 8. Rủi ro thường gặp và kiểm soát
+## 8. Common Risks and Controls
 
-| Rủi ro | Hậu quả | Kiểm soát |
-| --- | --- | --- |
-| Phát credential cho sai người | Chiếm quyền tài khoản ngay từ Joiner | Proofing, binding người nhận và tài khoản |
-| Gửi bí mật qua email/chat thông thường | Rò rỉ credential, khó truy vết | Enrollment bảo vệ, secret manager và giới hạn thời hạn |
-| Dùng mật khẩu chung mặc định | Một bí mật lộ ảnh hưởng nhiều người | Mỗi tài khoản có phương thức riêng, chống reuse |
-| Kích hoạt trước ngày bắt đầu | Người chưa đủ điều kiện có thể truy cập | Kiểm soát trạng thái account và ngày hiệu lực |
-| Thiếu MFA cho quyền nhạy cảm | Rủi ro phishing và chiếm tài khoản | Authenticator kháng phishing và chính sách xác thực |
-| Không có phương án khôi phục | Người dùng bị khóa hoặc help desk bỏ qua xác minh | Quy trình khôi phục có kiểm soát, thiết bị dự phòng |
-| Dùng khóa dịch vụ lâu dài | Lộ bí mật khó phát hiện và thu hồi | Credential ngắn hạn, federation, xoay vòng |
-| Không thu hồi khi Leaver | Credential hoặc token vẫn được sử dụng | Đối soát hệ thống đích, thu hồi phiên/token khi hỗ trợ |
+| Risk | Consequence | Control |
+|---|---|---|
+| Issuing credentials to wrong person | Account takeover right from Joiner | Proofing, recipient-to-account binding |
+| Sending secrets via regular email/chat | Credential leakage, hard to trace | Protected enrollment, secret manager, and time limits |
+| Using shared default passwords | One leaked secret compromises many users | Unique method per account, anti-reuse |
+| Activating before start date | Ineligible person gains access | Account status and effective-date controls |
+| Missing MFA for sensitive access | Phishing and account compromise risk | Phishing-resistant authenticators and auth policy |
+| Lacking recovery path | Users locked out or helpdesk bypasses verification | Controlled recovery workflow, backup devices |
+| Using long-lived service keys | Hard-to-detect and hard-to-revoke leaks | Short-lived credentials, federation, rotation |
+| Failing to revoke on Leaver | Credentials or tokens remain usable | Target system reconciliation, session/token revocation where supported |
 
-Các chỉ số vận hành hữu ích gồm tỷ lệ Joiner đăng ký authenticator thành công, thời gian từ tạo account đến xác thực sẵn sàng, số lời mời kích hoạt quá hạn, số tài khoản không có MFA phù hợp, số credential dịch vụ không có owner và thời gian thu hồi sau Leaver.
+Useful operational metrics include rate of Joiners successfully enrolling authenticators, time from account creation to auth readiness, expired activation invitations, accounts missing appropriate MFA, ownerless service credentials, and revocation latency post-Leaver.
 
-## 9. Tình huống thực hành
+## 9. Practical Scenarios
 
-**Tình huống A – Người mới được cấp mật khẩu:** Help desk gửi mật khẩu ban đầu qua email cá nhân và không buộc đổi. Có an toàn không? **Không phù hợp với thông lệ bảo vệ credential.** Nên dùng luồng kích hoạt được bảo vệ, xác minh đúng người nhận và phương thức xác thực mạnh.
+**Scenario A – Newcomer issued a password:** Help desk sends an initial password to a personal email without forcing a change. Is this safe? **Not aligned with credential protection practices.** Use a protected activation flow, verify the right recipient, and require strong authentication.
 
-**Tình huống B – Có passkey nhưng chưa có quyền:** Lan đăng ký passkey thành công, đăng nhập SSO được nhưng không xem được ticket. Có phải lỗi cấp credential không? **Chưa chắc.** Credential phục vụ xác thực; cần kiểm tra quyền RBAC/ABAC và provisioning tại ứng dụng.
+**Scenario B – Has passkey but lacks access:** Lan successfully enrolls a passkey and logs in via SSO, yet cannot view tickets. Is this a credential issuance failure? **Not necessarily.** Credentials handle authentication; inspect RBAC/ABAC permissions and application provisioning.
 
-**Tình huống C – Dịch vụ cần API:** Kỹ sư đề nghị dùng token cá nhân để chạy tác vụ báo cáo liên tục. Có nên chấp thuận? **Không.** Nên cấp service/workload identity riêng với owner, quyền tối thiểu và cơ chế credential phù hợp.
+**Scenario C – Service needs an API:** An engineer proposes using a personal token to run a continuous reporting job. Should this be approved? **No.** Issue a dedicated service/workload identity with an owner, least privilege, and appropriate credential mechanism.
 
-**Tình huống D – Nhân viên nghỉ việc:** IdP đã khóa tài khoản nhưng access token cũ vẫn gọi được API. Leaver đã hoàn tất chưa? **Chưa.** Cần kiểm tra cơ chế thu hồi hoặc hết hạn token ở hệ thống đích và quyền thực tế còn hiệu lực.
+**Scenario D – Departing employee:** The IdP locked the account, yet an old access token can still call the API. Is Leaver complete? **No.** Check token revocation or expiration mechanisms on the target system and remaining effective permissions.
 
-**Tình huống E – Mất khóa bảo mật:** Nhân viên mới làm mất khóa ngay sau đăng ký. Có nên cấp lại chỉ qua cuộc gọi không xác minh? **Không.** Cần quy trình phục hồi xác minh danh tính theo rủi ro, vô hiệu hóa đăng ký cũ khi cần và ghi audit.
+**Scenario E – Lost security key:** A new employee loses their hardware key right after registration. Should a replacement be issued over an unverified phone call? **No.** Require a risk-appropriate identity verification recovery flow, disable the old registration as needed, and record an audit.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Cấp credential** trong Joiner lifecycle là quá trình đưa chủ thể đã được xác minh đến trạng thái có phương thức xác thực phù hợp, được liên kết với đúng tài khoản và kích hoạt đúng thời điểm. Cần ưu tiên credential chống phishing hoặc credential workload ngắn hạn khi khả thi, bảo vệ luồng đăng ký/bàn giao, quản lý phục hồi và kiểm toán. **IdP/SSO** phục vụ xác thực, **SCIM** hỗ trợ vòng đời tài khoản, **RBAC/ABAC** kiểm soát quyền; khi **Mover/Leaver**, tổ chức phải rà soát hoặc thu hồi credential, phiên và quyền tương ứng để hạn chế truy cập tồn dư.
+**Credential issuance** in the Joiner lifecycle is the process of bringing a verified subject to a state with appropriate authentication means, bound to the right account and activated at the right time. Prefer phishing-resistant credentials or short-lived workload credentials where feasible, protect enrollment/handover flows, manage recovery, and audit. **IdP/SSO** handles authentication, **SCIM** supports account lifecycle, **RBAC/ABAC** controls permissions; upon **Mover/Leaver**, organizations must review or revoke corresponding credentials, sessions, and permissions to limit residual access.

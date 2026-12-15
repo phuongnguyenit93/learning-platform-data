@@ -1,242 +1,242 @@
 # Authentication boundary
 
-## 1. Ranh giới xác thực là gì?
+## 1. What is an authentication boundary?
 
-**Authentication boundary** là ranh giới mà tại đó một thành phần quyết định có chấp nhận một bằng chứng danh tính và tạo ra ngữ cảnh đã xác thực để sử dụng hay không. Trước ranh giới, các dữ liệu như tên người dùng, token, cookie, header hoặc chứng thư chỉ là đầu vào cần kiểm tra. Sau khi vượt qua kiểm tra theo hợp đồng, hệ thống mới được dùng danh tính cùng các điều kiện tin cậy đã xác định.
+An **authentication boundary** is the boundary at which a component decides whether to accept a piece of identity evidence and establish an authenticated context for use. Before the boundary, data such as usernames, tokens, cookies, headers, or certificates are merely inputs to be checked. Only after passing checks per contract may the system use the identity along with the defined trust conditions.
 
-Ví dụ, một API nhận request có header `Authorization`. Sự hiện diện của header không chứng minh người gọi đã được xác thực. API hoặc thành phần được nó tin cậy phải xác minh loại credential, nguồn phát hành, đối tượng nhận, hiệu lực và các ràng buộc cần thiết trước khi tạo security context.
+For example, an API receives a request with an `Authorization` header. The presence of the header does not prove the caller is authenticated. The API or a component it trusts must verify the credential type, issuer, audience, validity, and required constraints before creating a security context.
 
-Ranh giới xác thực là một ranh giới **logic và thẩm quyền tin cậy**, không chỉ là đường mạng. Nó có thể nằm ở IdP, callback SSO, gateway, bộ lọc bảo mật trong service, một endpoint quản trị hoặc một consumer nhận message. Cùng một request có thể đi qua nhiều ranh giới, mỗi nơi kiểm tra một loại bằng chứng khác nhau.
+An authentication boundary is a **logical and trust-authority boundary**, not merely a network line. It can sit at an IdP, an SSO callback, a gateway, a security filter in a service, an admin endpoint, or a message consumer. A single request may cross multiple boundaries, each checking a different kind of evidence.
 
-Điểm quan trọng là nhận diện chính xác **điều gì đã được xác thực, bởi ai, cho bên nhận nào và còn hiệu lực đến đâu**. Câu “request đã qua nội bộ” hoặc “người dùng đã đăng nhập ở đâu đó” không trả lời đủ các câu hỏi này.
+What matters is identifying accurately **what has been authenticated, by whom, for which recipient, and up to what validity**. Saying "the request came internally" or "the user already logged in somewhere" does not answer these questions sufficiently.
 
-## 2. Phân biệt với các ranh giới liên quan
+## 2. Distinguishing from related boundaries
 
-| Khái niệm | Câu hỏi chính | Không tự chứng minh |
-| --- | --- | --- |
-| Ranh giới mạng | Gói tin đi từ vùng mạng nào sang vùng nào? | Caller có danh tính hợp lệ |
-| Ranh giới xác thực | Bằng chứng danh tính nào được chấp nhận? | Danh tính đó có quyền thực hiện thao tác |
-| Ranh giới phân quyền | Subject có được làm hành động này trên tài nguyên này không? | Credential ban đầu đã được kiểm tra đúng |
-| Ranh giới phiên | Trạng thái đăng nhập được tạo, tiếp tục và kết thúc thế nào? | Người dùng vừa xác thực lại cho thao tác nhạy cảm |
-| Ranh giới quản trị | Ai có quyền thay đổi trust, credential hoặc phương thức xác thực? | Thay đổi được yêu cầu là hợp lệ chỉ vì tài khoản đã đăng nhập |
+| Concept | Core question | Does not prove on its own |
+|---|---|---|
+| Network boundary | From which network zone to which zone did packets travel? | That the caller has a valid identity |
+| Authentication boundary | Which identity evidence is accepted? | That the identity has permission to perform the operation |
+| Authorization boundary | Is the subject allowed to perform this action on this resource? | That the initial credential was checked properly |
+| Session boundary | How is login state created, continued, and terminated? | That the user recently re-authenticated for a sensitive operation |
+| Administrative boundary | Who has permission to change trust, credentials, or auth methods? | That the requested change is valid merely because the account is logged in |
 
-Xác thực và phân quyền thường nằm cạnh nhau nhưng cần tách trách nhiệm. Một người dùng có token hợp lệ cho API vẫn có thể bị từ chối khi sửa tài nguyên của tenant khác. Ngược lại, kiểm tra `role=admin` từ một payload chưa được xác minh không tạo ra quyết định quyền đáng tin cậy.
+Authentication and authorization often sit next to each other yet require separated responsibilities. A user holding a valid API token can still be denied when modifying another tenant's resource. Conversely, checking `role=admin` from an unverified payload does not produce a trustworthy permission decision.
 
-Transport được bảo vệ cũng không thay thế mọi xác thực. TLS có thể bảo vệ kênh và xác thực server; mTLS có thể xác thực danh tính đầu cuối của kết nối theo cấu hình trust. Điều đó chưa tự xác định người dùng cuối đang được đại diện, cũng chưa cấp quyền cho mọi hành động của ứng dụng.
+A protected transport does not replace all authentication either. TLS can protect the channel and authenticate the server; mTLS can authenticate the connection endpoint identity per trust configuration. That neither identifies the represented end user nor authorizes every application action.
 
-## 3. Một hợp đồng ranh giới cần nêu những gì?
+## 3. What must a boundary contract state?
 
-Mỗi authentication boundary nên có hợp đồng rõ giữa thành phần nhận và các bên cung cấp bằng chứng.
+Each authentication boundary should have a clear contract between the receiving component and evidence-providing parties.
 
-| Thành phần hợp đồng | Ví dụ câu hỏi cần trả lời |
-| --- | --- |
-| Bên nhận | Đây là callback đăng nhập, API tài nguyên hay endpoint quản trị? |
-| Loại bằng chứng | Session cookie, access token, assertion, chứng thư hay credential workload? |
-| Nguồn tin cậy | Issuer, IdP, CA, session store hoặc proxy nào được cấu hình tin cậy? |
-| Phạm vi sử dụng | Credential dành cho client, API, tenant hoặc môi trường nào? |
-| Kiểm tra bắt buộc | Tính toàn vẹn, thời hạn, ràng buộc giao dịch, trạng thái và các điều kiện của giao thức |
-| Ngữ cảnh đầu ra | Subject, namespace, actor, phương thức/độ mới xác thực và phạm vi liên quan |
-| Hành vi lỗi | Từ chối hay yêu cầu xác thực bổ sung; phân biệt thiếu credential với lỗi phụ thuộc |
-| Vòng đời | Tạo, thay thế, hết hạn, thu hồi, logout và xử lý credential cũ |
-| Chủ sở hữu | Nhóm nào quản trị cấu hình, vận hành và xử lý sự cố? |
+| Contract element | Example questions to answer |
+|---|---|
+| Recipient | Is this a login callback, resource API, or admin endpoint? |
+| Evidence type | Session cookie, access token, assertion, certificate, or workload credential? |
+| Trust source | Which issuer, IdP, CA, session store, or proxy is configured as trusted? |
+| Usage scope | For which client, API, tenant, or environment is the credential intended? |
+| Mandatory checks | Integrity, lifetime, transaction bindings, status, and protocol conditions |
+| Output context | Subject, namespace, actor, authentication method/freshness, and relevant scope |
+| Failure behavior | Deny or require additional auth; distinguish missing credential from dependency error |
+| Lifecycle | Creation, replacement, expiration, revocation, logout, and handling old credentials |
+| Owner | Which team administers configuration, operations, and incident response? |
 
-Không chọn nguồn tin cậy chỉ từ dữ liệu do request tự khai. Ví dụ, đọc `iss` chưa xác minh có thể phục vụ định tuyến đến một cấu hình **đã được cho phép**, nhưng không được biến mọi issuer hoặc URL khóa được gửi vào thành một nguồn tin cậy mới.
+Do not select a trust source solely from self-declared request data. For example, reading an unverified `iss` can serve to route to an **already-permitted** configuration, but must not turn any submitted issuer or key URL into a new trust source.
 
-Cũng cần quy định xử lý khi có nhiều credential cùng xuất hiện. Nếu request mang cả cookie và bearer token, không để hệ thống âm thầm chọn danh tính có quyền cao hơn hoặc ghép thuộc tính từ hai danh tính. Cách chọn hoặc từ chối phải rõ theo từng endpoint.
+Handling multiple simultaneous credentials must also be specified. If a request carries both a cookie and a bearer token, do not let the system silently pick the higher-privileged identity or merge attributes from two identities. Selection or rejection behavior must be explicit per endpoint.
 
-## 4. Từ đầu vào chưa tin cậy đến security context
+## 4. From untrusted input to security context
 
-Một đường xử lý khái niệm:
+A conceptual processing path:
 
 ```text
-Request chưa tin cậy
-  → xác định hợp đồng của endpoint và loại credential được phép
-  → phân tích đầu vào theo định dạng được hỗ trợ
-  → xác minh credential bằng nguồn trust đã cấu hình
-  → kiểm tra phạm vi, hiệu lực và ràng buộc cần thiết
-  → tạo security context có ngữ nghĩa rõ
-  → kiểm tra quyền trên hành động/tài nguyên thực tế
-  → thực thi và ghi bằng chứng cần thiết
+Untrusted request
+  → determine endpoint contract and allowed credential types
+  → parse input in supported format
+  → verify credential against configured trust sources
+  → check scope, validity, and required constraints
+  → create security context with clear semantics
+  → check permissions on actual action/resource
+  → enforce and record required evidence
 ```
 
-### 4.1. Parse không có nghĩa là verify
+### 4.1. Parsing does not mean verifying
 
-Giải mã JWT để đọc JSON chỉ cho biết payload có thể phân tích được. Nó không chứng minh chữ ký đúng, token được phát cho API này hoặc còn được phép sử dụng. Tương tự, đọc được một SAML assertion hoặc một session ID không có nghĩa nội dung đã được chấp nhận.
+Decoding a JWT to read JSON only shows the payload can be parsed. It does not prove the signature is valid, the token was issued for this API, or it is still allowed for use. Likewise, reading a SAML assertion or a session ID does not mean its content has been accepted.
 
-Thành phần bảo mật phải kiểm tra theo loại credential và giao thức thực tế. Không tự viết một bộ kiểm tra chung chỉ dựa vào `sub` và `exp` rồi dùng cho mọi ID token, access token và assertion.
+Security components must verify according to the actual credential type and protocol. Do not write a single generic checker relying only on `sub` and `exp` and reuse it across all ID tokens, access tokens, and assertions.
 
-### 4.2. Danh tính cần có namespace
+### 4.2. Identity needs a namespace
 
-Một chuỗi subject chỉ có ý nghĩa trong namespace của nguồn phát hành hoặc hệ thống quản lý tương ứng. Cùng một `sub` từ hai issuer khác nhau không mặc định chỉ cùng người.
+A subject string only has meaning within the namespace of the issuing source or corresponding management system. The same `sub` from two different issuers does not by default indicate the same person.
 
-Khi liên kết tài khoản, phải dựa vào nguồn đã được tin cậy và mapping có kiểm soát. Email hoặc tên hiển thị thường không đủ làm bằng chứng để gộp hai tài khoản. Một lỗi mapping ở ranh giới xác thực có thể làm người dùng nhận được tài khoản hoặc lịch sử của người khác.
+When linking accounts, rely on trusted sources and controlled mapping. Email or display name is usually insufficient evidence to merge two accounts. A mapping error at an authentication boundary can give a user someone else's account or history.
 
-### 4.3. Security context không phải bản sao toàn bộ credential
+### 4.3. Security context is not a copy of the entire credential
 
-Ngữ cảnh sau xác thực nên chứa các thông tin đã kiểm tra và cần thiết cho xử lý: tham chiếu subject, nguồn phát hành, loại principal, phạm vi tenant được xác minh khi có, thông tin độ mới/mức bảo đảm được hỗ trợ và quan hệ đại diện nếu có.
+Post-authentication context should hold verified information needed for processing: subject reference, issuer, principal type, verified tenant scope when applicable, supported freshness/assurance info, and delegation relationships if any.
 
-Không cần lưu raw token, mật khẩu hoặc toàn bộ hồ sơ vào mọi đối tượng context. Một claim đã được ký cũng chỉ đáng tin trong phạm vi ý nghĩa mà issuer được phép khẳng định; chẳng hạn một IdP đối tác không tự có thẩm quyền cấp role quản trị nội bộ.
+There is no need to store raw tokens, passwords, or full profiles in every context object. Even a signed claim is only trustworthy within the scope of meaning the issuer is authorized to assert; for example, a partner IdP does not inherently have authority to grant internal admin roles.
 
-Security context phải gắn với đúng request hoặc tác vụ. Không dùng biến toàn cục, trạng thái thread chưa được dọn hoặc cache chỉ theo URL khiến danh tính của request trước bị tái sử dụng cho request sau.
+Security context must be bound to the exact request or task. Do not use global variables, uncleaned thread-local state, or URL-only caches that cause a previous request's identity to be reused on a later request.
 
-## 5. Ranh giới đăng nhập và ranh giới sử dụng phiên
+## 5. Login boundary and session usage boundary
 
-### 5.1. Xác thực ban đầu
+### 5.1. Initial authentication
 
-Ở luồng đăng nhập, hệ thống kiểm tra bằng chứng mà người dùng cung cấp hoặc điều phối xác thực với IdP. Điều này có thể gồm nhiều bước và MFA theo yêu cầu. Chỉ khi flow đạt kết quả hợp lệ mới tạo trạng thái phiên đã xác thực.
+In the login flow, the system checks evidence provided by the user or orchestrates authentication with the IdP. This may involve multiple steps and MFA as required. Only when the flow reaches a valid result is an authenticated session state created.
 
-Không tạo phiên có quyền đầy đủ khi mới xác minh xong một bước nếu flow còn yêu cầu yếu tố khác. Trạng thái tạm như “đã nhập đúng mật khẩu, còn chờ MFA” phải khác với trạng thái đăng nhập hoàn tất và không được đi vào các endpoint được bảo vệ như một session đầy đủ.
+Do not create a full-privilege session after verifying only one step if the flow still requires another factor. Intermediate states such as "correct password entered, awaiting MFA" must be distinct from completed login and must not access protected endpoints as a full session.
 
-### 5.2. Xác minh phiên trên request tiếp theo
+### 5.2. Session verification on subsequent requests
 
-Ở request sau, ứng dụng thường không hỏi lại mật khẩu mà kiểm tra session credential. Ranh giới lúc này chấp nhận bằng chứng về một phiên đã được thiết lập, theo các điều kiện hết hạn, thu hồi và ràng buộc của phiên.
+On subsequent requests, the application typically checks a session credential rather than asking for the password again. The boundary now accepts evidence of an established session, subject to expiration, revocation, and session bindings.
 
-Session cookie vẫn là đầu vào từ client. Nếu hệ thống dùng session store, cần xác định session có tồn tại, còn hiệu lực và gắn với trạng thái tài khoản nào. Nếu dùng token phiên tự chứa, cần hiểu cơ chế xác minh và giới hạn thu hồi của thiết kế đó.
+Session cookies remain client-supplied input. If using a session store, determine whether the session exists, is still valid, and which account state it is tied to. If using self-contained session tokens, understand the verification mechanism and revocation limits of that design.
 
-Tạo hoặc nâng cấp phiên cần xử lý nguy cơ session fixation theo thiết kế của framework. Các thuộc tính bảo vệ cookie và chống CSRF cho thao tác phù hợp cũng là phần của đường bảo vệ phiên; chúng không được thay thế bằng câu “cookie được tạo sau khi đăng nhập”.
+Creating or upgrading a session must address session fixation risks per framework design. Cookie protection attributes and CSRF defenses for applicable operations are also part of the session protection path; they cannot be replaced by saying "the cookie was created after login."
 
-### 5.3. Xác thực mới hơn cho thao tác nhạy cảm
+### 5.3. Fresher authentication for sensitive operations
 
-Một phiên hợp lệ từ nhiều giờ trước có thể đủ để đọc trang thông thường nhưng không đủ để thêm phương thức MFA, đổi địa chỉ khôi phục hoặc tạo credential đặc quyền. Endpoint nhạy cảm có thể yêu cầu xác thực lại hoặc step-up theo chính sách.
+A valid session from several hours ago may suffice for reading ordinary pages yet not suffice for adding an MFA method, changing recovery addresses, or creating privileged credentials. Sensitive endpoints may require re-authentication or step-up per policy.
 
-Kiểm tra độ mới và mức bảo đảm từ dữ liệu đã được xác minh hoặc trạng thái server đáng tin cậy. Không tin một field `mfa=true` do client gửi. Có hai phương thức đã đăng ký không đồng nghĩa cả hai vừa được sử dụng trong giao dịch hiện tại.
+Check freshness and assurance level from verified data or trusted server state. Do not trust an `mfa=true` field sent by the client. Having two registered methods does not mean both were just used in the current transaction.
 
-Ranh giới xác thực không nhất thiết yêu cầu người dùng nhập lại credential ở mọi service hop. Nó yêu cầu mỗi bên nhận có bằng chứng phù hợp với mức tin cậy và hành động của mình; trải nghiệm SSO có thể được giữ khi các ràng buộc đó vẫn đáp ứng.
+An authentication boundary does not necessarily require users to re-enter credentials at every service hop. It requires each recipient to hold evidence suited to its trust level and action; SSO UX can be preserved while those constraints remain satisfied.
 
-## 6. Ranh giới federation: từ IdP sang ứng dụng
+## 6. Federation boundary: from IdP to application
 
-Khi dùng SSO, có hai việc khác nhau:
+With SSO, two distinct things occur:
 
-1. IdP xác thực người dùng theo chính sách của nó.
-2. Ứng dụng xác minh kết quả do IdP cung cấp và quyết định có tạo phiên cục bộ hay không.
+1. The IdP authenticates the user according to its policy.
+2. The application verifies the result provided by the IdP and decides whether to create a local session.
 
-MFA thành công tại IdP không tự làm callback bất kỳ trở thành hợp lệ tại ứng dụng. RP/SP phải kiểm tra trust, bên nhận, tính toàn vẹn, thời hạn và các ràng buộc tương quan theo flow được hỗ trợ.
+Successful MFA at the IdP does not automatically make any callback valid at the application. The RP/SP must check trust, audience, integrity, lifetime, and correlation bindings per supported flow.
 
 ```text
-Người dùng ── bằng chứng đăng nhập ──> IdP
-                                         │
-                         kết quả theo giao thức
-                                         │
-                                         v
-                             Ranh giới tại RP/SP
-                                         │
-                      xác minh + mapping + tạo phiên
+User ── login evidence ──> IdP
+                            │
+                protocol-compliant result
+                            │
+                            v
+                 Boundary at RP/SP
+                            │
+          verify + map + establish session
 ```
 
-Với OIDC, cần phân biệt các vai trò của ID token, access token và các cơ chế ràng buộc giao dịch như `state`, `nonce`, PKCE theo flow và thư viện thực tế. Không coi các cơ chế này là một field chung có thể tùy ý thay thế nhau; cũng không dùng ID token của một ứng dụng làm bằng chứng truy cập mọi API.
+With OIDC, distinguish the roles of ID tokens, access tokens, and transaction-binding mechanisms like `state`, `nonce`, and PKCE according to the actual flow and library. Do not treat these mechanisms as one generic field that can be arbitrarily swapped; nor use an application's ID token as evidence to access every API.
 
-Với SAML, xác minh assertion phải theo profile/flow được hỗ trợ, gồm các điều kiện trust và ràng buộc liên quan. Không chấp nhận assertion chỉ vì có tên người dùng hoặc vì được gửi tới một URL callback được biết trước.
+With SAML, assertion verification must follow the supported profile/flow, including trust conditions and relevant bindings. Do not accept an assertion merely because it contains a username or was posted to a known callback URL.
 
-Lỗi kiểm tra tương quan, chữ ký hoặc audience phải chặn việc tạo security context. Không chuyển sang mapping tài khoản theo email như một đường dự phòng khi việc xác minh giao thức thất bại.
+Failures in correlation, signature, or audience checks must block creating a security context. Do not fall back to mapping accounts by email when protocol verification fails.
 
-## 7. Ranh giới giữa gateway và service
+## 7. Boundary between gateway and service
 
-### 7.1. Gateway xác thực, service nhận assertion nội bộ
+### 7.1. Gateway authenticates, service accepts internal assertion
 
-Một mô hình phổ biến là gateway xác minh credential bên ngoài rồi chuyển ngữ cảnh danh tính đến service. Service vẫn cần biết vì sao nó có thể tin thông tin đó.
+A common pattern is a gateway verifying external credentials and forwarding identity context to services. Services still need to know why they can trust that information.
 
-Các điều kiện thiết kế thường cần có:
+Typical design conditions required:
 
-- Chỉ các proxy/gateway được cho phép mới có thể đưa assertion danh tính vào đường sử dụng tương ứng.
-- Kênh hoặc thông điệp giữa gateway và service được bảo vệ để service xác thực nguồn và tính toàn vẹn theo thiết kế.
-- Dữ liệu danh tính từ phía ngoài không được giữ nguyên như một assertion nội bộ đáng tin cậy.
-- Service không có đường đi vòng có thể truy cập mà bỏ qua cơ chế xác minh.
-- Assertion có phạm vi bên nhận, thời hạn và ngữ nghĩa rõ nếu kiến trúc dùng dạng assertion riêng.
+- Only permitted proxies/gateways can inject identity assertions onto the corresponding path.
+- Channels or messages between gateway and service are protected so the service verifies origin and integrity per design.
+- External identity data is not preserved as a trusted internal assertion.
+- Services have no accessible bypass paths skipping the verification mechanism.
+- Assertions have clear audience, lifetime, and semantics if the architecture uses a custom assertion format.
 
-Không đủ nếu chỉ đổi tên header thành `X-Authenticated-User`. Client có thể gửi cùng tên header nếu hệ thống không loại bỏ hoặc xử lý nó đúng tại ranh giới. Một service công khai nhận trực tiếp header đó còn có thể bị giả mạo dù đường chính qua gateway là an toàn.
+Simply renaming a header to `X-Authenticated-User` is insufficient. Clients can send the same header name if the system fails to strip or handle it properly at the boundary. A service exposed directly accepting that header can still be spoofed even when the main gateway path is secure.
 
-### 7.2. Service tự xác minh credential
+### 7.2. Service verifies credentials itself
 
-Một lựa chọn khác là gateway thực hiện kiểm tra ban đầu và service vẫn tự xác minh token dành cho mình. Cách này có thể giảm phụ thuộc vào việc truyền principal qua header, nhưng đòi hỏi cấu hình trust, audience và xử lý vòng đời nhất quán.
+Another option is the gateway performing initial checks while services still independently verify tokens intended for them. This can reduce dependence on passing principals via headers, yet requires consistent trust configuration, audience handling, and lifecycle management.
 
-Không mặc định token hợp lệ tại gateway cũng hợp lệ cho mọi service. Credential phải phù hợp với bên nhận và loại sử dụng đã thiết kế. Mỗi service còn phải kiểm tra quyền tài nguyên, tenant và điều kiện nghiệp vụ sau khi có danh tính hợp lệ.
+Do not assume a token valid at the gateway is valid for every service. Credentials must fit the recipient and intended usage. Each service must also check resource permissions, tenants, and business conditions once a valid identity exists.
 
-### 7.3. Ranh giới mạng không thay thế hợp đồng
+### 7.3. Network boundaries do not replace contracts
 
-Network policy có thể giúp hạn chế đường đi vòng, nhưng cấu hình mạng sai hoặc một service nội bộ bị chiếm quyền vẫn là tình huống cần xét. Nên xác định cả ai được kết nối lẫn ai được phép khẳng định danh tính, thay vì dùng một trong hai làm bằng chứng cho toàn bộ chuỗi.
+Network policies help restrict bypass paths, yet misconfiguration or a compromised internal service remains a scenario to consider. Define both who may connect and who may assert identity, rather than using either alone as proof for the entire chain.
 
-Nếu hệ thống dùng proxy để cung cấp thông tin client certificate hoặc địa chỉ nguồn, các header chuyển tiếp cũng phải có quy tắc trust. Địa chỉ IP được chuyển trong header không tự là danh tính người dùng hoặc bằng chứng xác thực mạnh.
+If using a proxy to supply client certificate details or source addresses, forwarded headers also need trust rules. An IP address forwarded in a header is neither a user identity nor strong authentication evidence.
 
-## 8. Ranh giới service-to-service và quan hệ đại diện
+## 8. Service-to-service boundaries and delegation relationships
 
-### 8.1. Danh tính workload khác với danh tính người dùng
+### 8.1. Workload identity differs from user identity
 
-Một service có thể chứng minh nó là `report-service` bằng credential workload. Điều đó cho biết caller là workload nào theo nguồn tin cậy, không tự cho biết người dùng nào yêu cầu báo cáo hoặc workload có được đại diện người đó hay không.
+A service can prove it is `report-service` using a workload credential. That tells which workload the caller is per trusted source, not automatically which user requested the report or whether the workload is authorized to represent that user.
 
-Nếu hành động chạy trong ngữ cảnh người dùng, thiết kế cần biểu diễn cả subject và actor, cùng phạm vi delegation nếu có. Không cho caller gửi một `userId` tùy ý trong body rồi coi đó là chủ thể đã xác thực.
+If an action runs in a user context, the design must represent both subject and actor, plus delegation scope if any. Do not allow callers to send an arbitrary `userId` in the body and treat it as an authenticated subject.
 
 ```text
-Người dùng → service A → service B
+User → service A → service B
 
-Tại B cần phân biệt:
+At B, distinguish:
   actor: workload A
-  subject: người dùng được đại diện, nếu có bằng chứng hợp lệ
-  quyền: thao tác B được phép thực hiện trong quan hệ đó
+  subject: represented user, if valid evidence exists
+  permissions: operations B is permitted to execute in that relationship
 ```
 
-Nếu đây là job nền của hệ thống, có thể không có người dùng cuối. Khi đó cần mô hình quyền workload phù hợp, thay vì gán tùy tiện một tài khoản quản trị cá nhân làm subject cho mọi tác vụ.
+If this is a system background job, there may be no end user. Then an appropriate workload permission model is needed, rather than arbitrarily assigning a personal admin account as the subject for every task.
 
-### 8.2. Không chuyển trust vượt phạm vi
+### 8.2. Do not transfer trust beyond scope
 
-Service A được phép đọc hồ sơ không tự được quyền tạo một assertion rằng người dùng là quản trị viên để service B chấp nhận. Khả năng phát hành hoặc đại diện danh tính phải được cấp rõ và giới hạn theo bên nhận, hành động và ngữ cảnh.
+Service A being permitted to read profiles does not automatically authorize it to mint an assertion claiming a user is an administrator for service B to accept. The ability to issue or represent identity must be explicitly granted and bounded by recipient, action, and context.
 
-Cơ chế token dành cho downstream hoặc credential workload cần tuân theo hợp đồng được hỗ trợ. Không chuyển một token mang audience của A sang B chỉ vì B cũng hiểu JWT, và không cấp một secret chung toàn năng cho tất cả service để đơn giản hóa xác thực.
+Token mechanisms for downstream calls or workload credentials must follow supported contracts. Do not forward a token bearing A's audience to B just because B also understands JWT, and do not issue one omnipotent shared secret to all services to simplify authentication.
 
-### 8.3. Xác thực workload cũng có vòng đời
+### 8.3. Workload authentication also has a lifecycle
 
-Khóa, chứng thư và token của workload có nguồn cấp, thời hạn và cơ chế thu hồi/luân chuyển. Chấp nhận mọi chứng thư ký bởi một CA mà không kiểm tra danh tính và chính sách phù hợp có thể mở rộng trust ngoài phạm vi dự kiến.
+Workload keys, certificates, and tokens have issuers, lifetimes, and revocation/rotation mechanisms. Accepting any certificate signed by a CA without checking specific identity and appropriate policy can expand trust beyond intended bounds.
 
-Khi credential hết hạn hoặc nguồn xác minh lỗi, không chuyển sang một danh tính mặc định nhiều quyền hơn. Hành vi lỗi phải được thiết kế rõ như với người dùng.
+When credentials expire or verification sources fail, do not fall back to a higher-privileged default identity. Failure behavior must be designed clearly just as for human users.
 
-## 9. Ranh giới bất đồng bộ và kết nối tồn tại lâu
+## 9. Asynchronous boundaries and long-lived connections
 
-### 9.1. Message và job nền
+### 9.1. Messages and background jobs
 
-Broker xác thực producer không tự chứng minh mọi trường `subject`, `role` hoặc `tenant` trong message là đúng. Consumer cần biết producer được phép khẳng định ngữ cảnh nào và cách bảo vệ thông điệp, phạm vi người nhận cùng vòng đời xử lý.
+A broker authenticating a producer does not automatically prove every `subject`, `role`, or `tenant` field inside the message is accurate. Consumers need to know which context the producer is permitted to assert, and how message integrity, recipient scope, and processing lifecycle are protected.
 
-Với job được đưa vào hàng đợi, có thể có khoảng cách dài giữa lúc yêu cầu được tạo và lúc thực thi. Cần xác định quyền được kiểm tra lúc nào, có cần kiểm tra lại trước tác động không, và điều gì xảy ra nếu người dùng đã bị vô hiệu hóa hoặc mất quyền trong thời gian chờ.
+For queued jobs, a long gap may exist between request creation and execution. Determine when permissions are checked, whether re-checks are required before effects occur, and what happens if the user was disabled or lost permissions while waiting.
 
-Không nhét refresh token hoặc credential cá nhân vào message để consumer có thể hoạt động lâu dài. Có thể truyền tham chiếu công việc và ngữ cảnh tối thiểu được bảo vệ, rồi dùng danh tính workload cùng cơ chế ủy quyền phù hợp tại lúc xử lý.
+Do not embed refresh tokens or personal credentials inside messages so consumers can act long-term. Pass job references and protected minimal context, then use workload identity and appropriate delegation mechanisms at processing time.
 
-### 9.2. WebSocket và stream
+### 9.2. WebSockets and streams
 
-Xác thực lúc mở kết nối không tự bảo đảm một kết nối kéo dài vô hạn còn đáp ứng điều kiện truy cập. Thiết kế cần xét thời hạn credential, trạng thái session, thu hồi và quyền cho từng loại thông điệp hoặc tài nguyên được đăng ký theo dõi.
+Authenticating upon opening a connection does not automatically guarantee an indefinitely long connection continues to meet access conditions. Designs must consider credential expiration, session status, revocation, and permissions per message type or subscribed resource.
 
-Nếu cho phép cập nhật credential trên kết nối, việc cập nhật cũng là một ranh giới xác thực cần được kiểm tra. Không cho client thay subject bằng một thông điệp tùy ý sau khi kết nối đã được chấp nhận.
+If updating credentials over the connection is supported, that update is also an authentication boundary to verify. Do not let clients switch subjects via an arbitrary message after the connection has been accepted.
 
-## 10. Những đường có thể làm thay đổi danh tính
+## 10. Paths that can alter identity
 
-### 10.1. Khôi phục và đăng ký phương thức xác thực
+### 10.1. Recovery and authenticator enrollment
 
-Endpoint đặt lại mật khẩu, thêm passkey, thay MFA hoặc đổi thông tin khôi phục có thể quyết định ai kiểm soát tài khoản về sau. Chúng cần mức xác minh và chống lạm dụng phù hợp, không được xem là các chức năng hồ sơ ít nhạy cảm.
+Endpoints for resetting passwords, adding passkeys, changing MFA, or modifying recovery details can decide who controls the account afterward. They require appropriate verification and anti-abuse controls, and must not be treated as low-sensitivity profile features.
 
-Một luồng khôi phục yếu có thể vượt qua độ mạnh của xác thực chính. Cần giới hạn hiệu lực bằng chứng khôi phục, ràng buộc đúng mục tiêu và ngăn tái sử dụng theo thiết kế. Không ghi vật liệu khôi phục hoặc token xác nhận vào log.
+A weak recovery flow can bypass the strength of primary authentication. Limit recovery evidence lifetimes, bind them to the right target, and prevent reuse per design. Do not log recovery material or confirmation tokens.
 
-### 10.2. Liên kết tài khoản và federation mới
+### 10.2. Account linking and new federation
 
-Thêm một IdP hoặc liên kết tài khoản làm thay đổi nguồn có thể được dùng để đăng nhập. Việc này cần bằng chứng quyền kiểm soát và quy tắc liên kết phù hợp với rủi ro, thay vì chỉ trùng email là tự ghép.
+Adding an IdP or linking accounts alters which sources can be used to sign in. This requires proof of control and risk-appropriate linking rules, rather than auto-merging merely because emails match.
 
-Đổi tenant, chuyển tài khoản hoặc nâng quyền không được thực hiện bằng cách sửa một field trong security context do client điều khiển. Nếu người dùng lựa chọn tenant, server phải xác minh lựa chọn đó phù hợp với membership/quyền; lựa chọn là đầu vào, không phải bằng chứng.
+Switching tenants, switching accounts, or elevating privileges must not happen by modifying a client-controlled field in the security context. If a user selects a tenant, the server must verify that choice against membership/permissions; selection is input, not evidence.
 
-### 10.3. Quản trị trust
+### 10.3. Trust administration
 
-Thay issuer được tin cậy, client registration, CA hoặc khóa xác minh là thay đổi authentication boundary. Quyền thực hiện thay đổi phải được bảo vệ, kiểm soát và audit vì có thể làm một nguồn mới được chấp nhận cho nhiều tài khoản.
+Changing trusted issuers, client registrations, CAs, or verification keys alters the authentication boundary. Permissions to make changes must be protected, controlled, and audited because they can cause a new source to be accepted for many accounts.
 
-Luân chuyển khóa cần xử lý vòng đời tin cậy, cache và vật liệu bị thu hồi. Không tự tải hoặc tin khóa từ một địa chỉ tùy ý trong credential chưa xác minh để làm cho việc xác minh “thành công”.
+Key rotation must address trust lifecycles, caches, and revoked material. Do not fetch or trust keys from an arbitrary address in an unverified credential just to make verification "succeed."
 
-## 11. Lỗi, quan sát và bảo vệ dữ liệu
+## 11. Errors, observability, and data protection
 
-### 11.1. Không có bằng chứng hợp lệ thì không tạo danh tính có quyền
+### 11.1. Without valid evidence, do not create a privileged identity
 
-Thiếu credential, credential không hợp lệ, không đủ độ mới và lỗi phụ thuộc là các tình huống khác nhau. Hệ thống cần phân biệt để xử lý đúng, nhưng không được coi lỗi xác minh là thành công hoặc gán một principal mặc định nhiều quyền.
+Missing credentials, invalid credentials, insufficient freshness, and dependency failures are distinct scenarios. Systems must differentiate them for proper handling, and must never treat verification failure as success or assign a higher-privileged default principal.
 
-Với HTTP API, phản hồi thường phân biệt chưa xác thực/credential không được chấp nhận với đã xác thực nhưng không đủ quyền. Tuy nhiên mã trả cụ thể phụ thuộc giao thức và chính sách che giấu tài nguyên; lỗi hạ tầng cũng không nên bị ghi nội bộ như “người dùng nhập sai mật khẩu”. Quan trọng là giữ được ngữ nghĩa chính xác trong dữ liệu vận hành.
+For HTTP APIs, responses typically distinguish unauthenticated/rejected credentials from authenticated but unauthorized. However, exact status codes depend on protocol and resource-hiding policies; infrastructure errors should not be logged internally as "user entered wrong password" either. Maintaining accurate semantics in operational data is key.
 
-Thông báo cho client nên đủ để xử lý an toàn, không tiết lộ secret, chi tiết trust nhạy cảm hoặc việc tồn tại của tài khoản ngoài phạm vi cần thiết. Nhóm hỗ trợ có thể dùng mã tham chiếu để tra cứu sự kiện đã được phân quyền.
+Messages to clients should suffice for safe handling without disclosing secrets, sensitive trust details, or account existence unnecessarily. Support teams can use reference codes to look up authorized event logs.
 
-### 11.2. Ghi rõ ranh giới nào đưa ra kết quả
+### 11.2. Record which boundary produced the outcome
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```json
 {
@@ -252,34 +252,34 @@ Một sự kiện minh họa:
 }
 ```
 
-Sự kiện không cần raw token, authorization code, cookie, mật khẩu hoặc MFA secret. Nếu có thông tin đọc từ credential chưa được chấp nhận để chẩn đoán, cần đánh dấu rõ đó là dữ liệu chưa xác minh, lọc và giới hạn trước khi ghi; không dùng nó làm định danh đáng tin trong audit.
+Events do not need raw tokens, authorization codes, cookies, passwords, or MFA secrets. If information is read from a rejected credential for diagnostics, mark it clearly as unverified data, sanitize and bound it before logging; never use it as a trusted identifier in audits.
 
-Metric nên dùng nhãn hữu hạn như dịch vụ, loại ranh giới và kết quả. User ID, email, request ID hoặc token không phù hợp làm nhãn tổng hợp. Cần nhìn cả số lần thành công, từ chối và lỗi phụ thuộc để phát hiện sự cố hoặc đường bypass.
+Metrics should use bounded labels such as service, boundary type, and outcome. User ID, email, request ID, or tokens are unsuitable as aggregation labels. Monitor successes, rejections, and dependency errors together to spot incidents or bypass paths.
 
-## 12. Tình huống minh họa: header danh tính vượt ranh giới
+## 12. Illustrative scenario: identity header crossing a boundary
 
-Một cổng học có gateway xác minh token rồi gửi `X-Authenticated-User` đến course service. Ban đầu, service chỉ đọc header để tạo principal. Đường chính hoạt động, nhưng một endpoint nội bộ vẫn có thể được gọi trực tiếp từ một workload không được phép khẳng định danh tính người dùng.
+A learning portal has a gateway that verifies tokens and sends `X-Authenticated-User` to the course service. Initially, the service simply read the header to build a principal. The primary path worked, yet an internal endpoint could still be called directly by a workload not authorized to assert user identities.
 
-Sai sót nằm ở ranh giới giữa gateway và service: service chưa xác minh nguồn assertion và đường đi vòng. Việc gateway đã xác thực người dùng trên một số request không bảo vệ request không đi qua cơ chế đó.
+The flaw lay at the boundary between gateway and service: the service did not verify the assertion origin or bypass paths. The fact that the gateway authenticated users on some requests did not protect requests bypassing that mechanism.
 
-Thiết kế được làm rõ: service chỉ chấp nhận assertion theo hợp đồng từ nguồn được phép qua đường được bảo vệ, hoặc tự xác minh credential dành cho nó. Gateway loại bỏ dữ liệu danh tính giả mạo từ phía ngoài và không cho một header do client gửi trở thành assertion nội bộ. Các đường nội bộ và job cũng có cơ chế xác thực tương ứng.
+The design was clarified: the service only accepts contracted assertions from permitted sources over protected paths, or verifies credentials meant for it directly. The gateway strips forged external identity data and prevents client-sent headers from becoming internal assertions. Internal paths and jobs also receive corresponding authentication mechanisms.
 
-Sau khi tạo được principal đáng tin, service vẫn kiểm tra tenant và quyền trên khóa học. Một caller hợp lệ không được thay subject bằng body `userId`, cũng không được dùng role của ứng dụng khác để vượt quyền.
+After establishing a trusted principal, the service still checks tenant and course permissions. A valid caller cannot swap the subject via a `userId` in the body, nor use another application's role to escalate privileges.
 
-Các kiểm tra cần chứng minh cả hai phía: request hợp lệ được xử lý; header giả mạo, credential sai audience, caller không được phép và tài nguyên thuộc tenant khác đều bị xử lý đúng. Chỉ kiểm tra “đăng nhập thành công” không phát hiện được lỗ hổng ranh giới này.
+Tests must verify both sides: valid requests succeed; forged headers, wrong-audience credentials, unauthorized callers, and cross-tenant resources are handled properly. Testing only "login succeeded" will not uncover this boundary flaw.
 
-## 13. Những câu hỏi cần trả lời khi thiết kế
+## 13. Questions to answer during design
 
-| Câu hỏi | Ý nghĩa |
-| --- | --- |
-| Đầu vào nào còn do bên ngoài điều khiển? | Ngăn dữ liệu tự khai bị nâng thành danh tính đã xác thực |
-| Thành phần nào được phép xác minh hoặc khẳng định danh tính? | Xác định cơ quan có thẩm quyền và phạm vi trust |
-| Credential có dành cho bên nhận này không? | Tránh dùng sai token, môi trường hoặc audience |
-| Subject, actor và tenant được xác định từ đâu? | Ngăn trộn danh tính, đại diện tùy ý và truy cập chéo tenant |
-| Có đường truy cập nào bỏ qua ranh giới không? | Bao phủ endpoint nội bộ, batch, message và đường dữ liệu khác |
-| Khi nào cần xác thực lại hoặc step-up? | Đáp ứng độ mới và mức bảo đảm cho thao tác nhạy cảm |
-| Phiên/credential hết hạn hoặc bị thu hồi được xử lý thế nào? | Giữ ý nghĩa xác thực xuyên suốt vòng đời |
-| Có gì xảy ra khi nguồn xác minh không sẵn sàng? | Tránh chuyển lỗi phụ thuộc thành truy cập được phép |
-| Dữ liệu nào được đưa vào context, log và downstream? | Giảm rò rỉ credential và thuộc tính danh tính |
+| Question | Significance |
+|---|---|
+| Which inputs remain externally controlled? | Prevents self-declared data from being elevated to verified identity |
+| Which components are permitted to verify or assert identity? | Defines authoritative parties and trust scope |
+| Is the credential intended for this recipient? | Avoids misusing tokens, environments, or audiences |
+| Where are subject, actor, and tenant determined? | Prevents mixing identities, arbitrary delegation, and cross-tenant access |
+| Do any access paths bypass the boundary? | Covers internal endpoints, batches, messages, and alternate data paths |
+| When is re-authentication or step-up required? | Satisfies freshness and assurance for sensitive operations |
+| How are expired or revoked sessions/credentials handled? | Preserves authentication meaning across the lifecycle |
+| What happens when verification sources are unavailable? | Avoids turning dependency failures into permitted access |
+| What data enters context, logs, and downstream calls? | Reduces leakage of credentials and identity attributes |
 
-Authentication boundary rõ ràng giúp hệ thống biết chính xác khi nào một khẳng định danh tính được chấp nhận và phạm vi tin cậy của nó. Từ đó, phiên, delegation và kiểm soát quyền có thể dựa trên ngữ cảnh đã xác minh thay vì những giả định về mạng, header hoặc việc đăng nhập ở một nơi khác.
+A clear authentication boundary lets the system know precisely when an identity assertion is accepted and its trust scope. From there, sessions, delegation, and access controls can rest on verified context rather than assumptions about networks, headers, or having signed in elsewhere.

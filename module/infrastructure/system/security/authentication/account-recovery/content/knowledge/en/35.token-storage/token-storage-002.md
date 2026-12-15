@@ -1,46 +1,46 @@
 # Token lookup strategy
 
-## 1. Tra cứu token là tìm ứng viên, chưa phải cấp quyền
+## 1. Token lookup finds a candidate, not authorization
 
-Trong khôi phục tài khoản, **token lookup strategy** là cách máy chủ tìm bản ghi tương ứng với token người dùng trình bày. Một chiến lược tốt phải tìm nhanh, không cần lưu bí mật token ở dạng rõ và không vô tình cho phép một token tác động tới sai tài khoản hoặc sai mục đích.
+In account recovery, a **token lookup strategy** is how the server locates the record corresponding to a token presented by a user. A good strategy must look up quickly, avoid storing the token secret in plaintext, and never accidentally allow a token to affect the wrong account or wrong purpose.
 
-Có ba câu hỏi riêng biệt:
+There are three separate questions:
 
-1. **Lookup:** token này có thể thuộc bản ghi nào?
-2. **Verification:** bí mật được trình bày có khớp với thông tin xác minh đã lưu không?
-3. **Authorization và consumption:** bản ghi ấy còn cho phép thực hiện hành động này không, và request có giành được quyền sử dụng một lần không?
+1. **Lookup:** Which record could this token belong to?
+2. **Verification:** Does the presented secret match the stored verification data?
+3. **Authorization and consumption:** Does that record still permit this action, and did the request win the single-use claim?
 
-Ví dụ, tìm được một bản ghi có selector trùng không có nghĩa người gửi biết phần bí mật. Ngay cả khi bí mật khớp, token có thể đã hết hạn, bị thu hồi, đã sử dụng hoặc thuộc một recovery flow bị hủy.
+For example, finding a record with a matching selector does not mean the sender knows the secret portion. Even when the secret matches, the token may be expired, revoked, already used, or belong to a canceled recovery flow.
 
 ```text
 Input
-  → kiểm tra định dạng
-  → tìm bản ghi ứng viên
-  → xác minh bí mật
-  → kiểm tra account, tenant, flow, purpose và trạng thái
-  → tiêu thụ nguyên tử cùng hành động được cấp phép
+  → validate format
+  → find candidate record
+  → verify secret
+  → check account, tenant, flow, purpose, and state
+  → atomically consume alongside the authorized action
 ```
 
-Token đặt lại mật khẩu cần được sinh an toàn, gắn với người dùng, lưu an toàn, có thời hạn và dùng một lần. Đây là những yêu cầu được nêu trong [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). Cách tra cứu trong bài này là thiết kế minh họa để thực hiện các yêu cầu ấy, không phải schema bắt buộc của OWASP.
+Password reset tokens need to be securely generated, bound to the user, securely stored, time-limited, and single-use. These requirements are stated in the [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html). The lookup approaches in this article are illustrative designs to satisfy those requirements, not a mandatory OWASP schema.
 
-## 2. Chọn chiến lược theo loại bí mật
+## 2. Choosing a strategy by secret type
 
-Không thể quyết định cách lưu và tìm chỉ bằng việc trường dữ liệu được đặt tên là `token`.
+Storage and lookup cannot be decided merely because a data field is named `token`.
 
-| Loại dữ liệu | Đặc điểm | Hướng tra cứu thường phù hợp |
+| Data type | Characteristics | Typically suitable lookup direction |
 | --- | --- | --- |
-| Token ngẫu nhiên dài từ CSPRNG | Không gian đoán đủ lớn nếu sinh và giữ bí mật đúng | Digest có index hoặc selector + verifier |
-| Mã ngắn như OTP | Có ít giá trị có thể thử | Xác định challenge/flow trước, rồi xác minh mã và giới hạn lần thử |
-| Backup code | Dùng một lần; entropy phụ thuộc cách sinh | Tìm trong đúng tập mã của tài khoản, bảo vệ verifier theo entropy |
-| Token có chữ ký như JWT | Có thể xác minh cấu trúc và chữ ký, nhưng vẫn có vòng đời | Kiểm tra đầy đủ token và tra trạng thái nếu cần thu hồi hoặc dùng một lần |
+| Long random token from CSPRNG | Guessing space is large enough if generated and kept secret properly | Indexed digest or selector + verifier |
+| Short code such as OTP | Few possible values to try | Identify challenge/flow first, then verify code and rate-limit attempts |
+| Backup code | Single-use; entropy depends on generation | Search within the exact account's code set, protect verifier according to entropy |
+| Signed token such as JWT | Structure and signature can be verified, yet still has a lifecycle | Fully validate token and check state if revocation or single-use is needed |
 
-Token JWT có chữ ký không tự giải quyết bài toán dùng một lần. Nếu hệ thống cần biết `jti` đã được sử dụng chưa hoặc recovery flow đã bị thu hồi chưa, vẫn cần trạng thái phía máy chủ.
+A signed JWT does not solve the single-use problem on its own. If the system needs to know whether `jti` has already been used or whether the recovery flow has been revoked, server-side state is still required.
 
-Bài này chủ yếu dùng ví dụ token khôi phục **ngẫu nhiên đủ mạnh**. Các lựa chọn hash nhanh trong ví dụ không được áp dụng máy móc cho mật khẩu người dùng hoặc mã sáu chữ số.
+This article mainly uses the example of a **sufficiently strong random** recovery token. The fast-hash choices in the examples must not be applied mechanically to user passwords or six-digit codes.
 
-### 2.1. Tránh lưu token rõ chỉ để tìm dễ
+### 2.1. Avoid storing plaintext tokens just for easy lookup
 
-Thiết kế sau thuận tiện nhưng làm bản sao cơ sở dữ liệu trở thành kho quyền khôi phục còn hiệu lực:
+The following design is convenient, but turns a database copy into a store of still-valid recovery authority:
 
 ```sql
 SELECT *
@@ -48,62 +48,62 @@ FROM recovery_token
 WHERE raw_token = :presented_token;
 ```
 
-Mã hóa dữ liệu khi lưu trữ hoặc mã hóa ổ đĩa không thay thế việc giảm bí mật trong bảng. Nếu một ứng dụng hoặc bản dump đọc được token rõ, kẻ tấn công có thể thử trình lại chúng.
+Encryption at rest or disk encryption does not replace minimizing secrets in the table. If an application or a dump can read plaintext tokens, an attacker can try presenting them again.
 
-Một thiết kế verifier không cần khôi phục token gốc chỉ để so sánh. Máy chủ biến đổi đầu vào bằng quy tắc đã chọn và đối chiếu với dữ liệu đã lưu.
+A verifier design does not need to recover the original token just to compare. The server transforms the input using a chosen rule and compares it against the stored data.
 
-Không đưa token rõ vào index, log SQL, tracing, khóa cache hoặc thông báo lỗi. Việc bảng chính chỉ giữ digest sẽ không có nhiều ý nghĩa nếu tầng proxy vẫn ghi toàn bộ URL chứa token.
+Do not place plaintext tokens in indexes, SQL logs, tracing, cache keys, or error messages. Keeping only digests in the primary table means little if the proxy tier still logs full URLs containing tokens.
 
-## 3. Phương án A: tra cứu trực tiếp bằng digest
+## 3. Option A: direct lookup by digest
 
-Giả sử máy chủ sinh 32 byte ngẫu nhiên bằng CSPRNG và biểu diễn thành chuỗi base64url theo một định dạng cố định. Đây là tham số minh họa của thiết kế.
+Suppose the server generates 32 random bytes using a CSPRNG and encodes them into a base64url string in a fixed format. This is an illustrative parameter of the design.
 
-Khi cấp token:
+When issuing the token:
 
 ```text
-secret = CSPRNG(32 byte)
+secret = CSPRNG(32 bytes)
 token_to_user = base64url_without_padding(secret)
 lookup_digest = SHA-256(secret)
 
-Lưu:
+Store:
   lookup_digest
   account_id, recovery_flow_id, purpose
   expires_at, consumed_at, revoked_at
 ```
 
-Khi nhận token:
+When receiving the token:
 
 ```text
-Giải mã nghiêm ngặt theo đúng định dạng đã cấp.
-Tính SHA-256 trên cùng biểu diễn byte.
-Tra cứu bằng lookup_digest có index.
-Kiểm tra toàn bộ điều kiện sử dụng trước khi thay đổi tài khoản.
+Decode strictly according to the issued format.
+Compute SHA-256 over the same byte representation.
+Look up using an indexed lookup_digest.
+Check all usage conditions before modifying the account.
 ```
 
-Cơ sở của lựa chọn hash nhanh ở đây là bí mật có entropy cao, không phải vì SHA-256 làm mọi loại đầu vào khó đoán. Nếu đầu vào chỉ có một triệu giá trị, hash vẫn cho phép thử hết không gian nhỏ ấy khi kẻ tấn công có bản dump.
+The rationale for choosing a fast hash here is that the secret has high entropy, not because SHA-256 makes every kind of input hard to guess. If the input only has one million values, a hash still allows exhausting that small space when an attacker holds a dump.
 
-### 3.1. Digest có khóa
+### 3.1. Keyed digest
 
-Một lựa chọn khác là:
+Another option is:
 
 ```text
 lookup_digest = HMAC-SHA-256(K_lookup, encode(context, secret))
 ```
 
-Trong đó:
+Where:
 
-- `K_lookup` là khóa do máy chủ quản lý, tách khỏi dữ liệu token.
-- `context` có thể gồm loại token, tenant và mục đích theo quy tắc cố định.
-- `encode` phải có cách phân định trường rõ ràng, chẳng hạn tiền tố độ dài; không nối chuỗi tùy ý gây nhập nhằng.
-- Bản ghi có phiên bản khóa để hỗ trợ vòng đời khóa.
+- `K_lookup` is a server-managed key kept separate from token data.
+- `context` may include token type, tenant, and purpose under a fixed rule.
+- `encode` must clearly delimit fields, such as length prefixing; avoid arbitrary string concatenation that introduces ambiguity.
+- Records carry a key version to support the key lifecycle.
 
-HMAC giúp tách khả năng kiểm tra bí mật khỏi việc chỉ sở hữu bản dump nếu khóa không bị lộ cùng dữ liệu. Nếu cả ứng dụng và khóa đều bị chiếm quyền, không được coi đây là lớp bảo vệ còn nguyên vẹn.
+HMAC helps separate the ability to verify secrets from merely possessing a dump, provided the key is not leaked alongside the data. If both the application and the key are compromised, do not treat this as an intact layer of protection.
 
-Máy chủ phải tính digest từ token nhận được. Một endpoint chấp nhận `lookup_digest` do client gửi thay cho bí mật sẽ biến digest lưu trong cơ sở dữ liệu thành một bearer token khác.
+The server must compute the digest from the received token. An endpoint that accepts a client-supplied `lookup_digest` instead of the secret turns the digest stored in the database into another bearer token.
 
-### 3.2. Index và tính duy nhất
+### 3.2. Indexes and uniqueness
 
-Một mẫu truy vấn cho thiết kế HMAC có phiên bản khóa:
+A query pattern for a key-versioned HMAC design:
 
 ```sql
 SELECT id, account_id, recovery_flow_id,
@@ -115,28 +115,28 @@ WHERE tenant_id = :tenant_id
   AND lookup_digest = :computed_digest;
 ```
 
-Có thể đặt unique constraint trên cùng bộ trường nếu đó là hợp đồng định danh của thiết kế. Trường digest nên là kiểu byte hoặc biểu diễn cố định có so sánh chính xác; không dùng quy tắc collation bỏ qua hoa thường cho dữ liệu mật mã.
+A unique constraint can be placed on the same tuple of fields if that is the design's identity contract. The digest column should be a byte type or fixed representation with exact comparison; do not use case-insensitive collation rules for cryptographic data.
 
-Theo [tài liệu PostgreSQL về unique indexes](https://www.postgresql.org/docs/18/indexes-unique.html), unique constraint có thể áp dụng cho một cột hoặc tổ hợp nhiều cột. Tính duy nhất giúp ngăn dữ liệu mơ hồ; nó không tự thực hiện việc kiểm tra quyền khôi phục.
+According to [PostgreSQL documentation on unique indexes](https://www.postgresql.org/docs/18/indexes-unique.html), a unique constraint can apply to a single column or a combination of columns. Uniqueness prevents ambiguous data; it does not perform recovery authorization checks on its own.
 
-## 4. Phương án B: selector để tìm, verifier để chứng minh
+## 4. Option B: selector for lookup, verifier for proof
 
-Một token có thể gồm hai phần độc lập:
+A token can consist of two independent parts:
 
 ```text
 r1.<selector>.<verifier>
 ```
 
-Ví dụ thiết kế:
+Design example:
 
-- `r1` xác định phiên bản định dạng.
-- Selector là 16 byte ngẫu nhiên, dùng làm khóa tìm bản ghi.
-- Verifier là 32 byte ngẫu nhiên khác, dùng làm bí mật cấp quyền.
-- Hai phần được mã hóa base64url theo quy tắc cố định.
+- `r1` identifies the format version.
+- Selector is 16 random bytes, used as the record lookup key.
+- Verifier is another 32 random bytes, used as the authorizing secret.
+- Both parts are base64url-encoded under a fixed rule.
 
-Selector không được coi là bí mật đủ để khôi phục tài khoản. Lộ selector có thể làm lộ khả năng liên kết hoạt động hoặc giúp kẻ tấn công tập trung lần thử, nhưng không được tự cho phép đặt lại mật khẩu.
+The selector must not be treated as a secret sufficient for account recovery. Leaking the selector might expose activity correlation or help an attacker focus attempts, but it must never allow resetting a password on its own.
 
-Khi cấp token, máy chủ lưu selector và thông tin xác minh verifier, không lưu verifier rõ:
+When issuing the token, the server stores the selector and verification info for the verifier, not the plaintext verifier:
 
 ```text
 verifier_mac =
@@ -148,32 +148,32 @@ verifier_mac =
   )
 ```
 
-Công thức là mô hình minh họa. Định dạng `encode`, phiên bản và cách quản lý khóa cần được định nghĩa nhất quán trong triển khai.
+The formula is an illustrative model. The `encode` format, versioning, and key management must be defined consistently in the implementation.
 
-Khi sử dụng:
+When redeeming:
 
-1. Parse token và lấy selector.
-2. Tìm đúng một bản ghi ứng viên bằng selector.
-3. Lấy phiên bản khóa và ngữ cảnh từ bản ghi đã lưu.
-4. Tính MAC từ verifier người dùng trình và ngữ cảnh ấy.
-5. So sánh MAC với giá trị đã lưu bằng hàm so sánh có thời gian không phụ thuộc vị trí byte khác nhau.
-6. Chỉ khi khớp mới tiếp tục xét quyền và trạng thái.
+1. Parse the token and extract the selector.
+2. Locate the single candidate record using the selector.
+3. Read the key version and context from the stored record.
+4. Compute the MAC from the user-presented verifier and that context.
+5. Compare the MAC against the stored value using a comparison function whose timing does not depend on the position of the differing byte.
+6. Only upon a match, proceed to check authorization and state.
 
-Không nhận `account_id` do client cung cấp để thay thế account của bản ghi. Nếu endpoint có account hoặc tenant trong ngữ cảnh, phải đối chiếu chúng với bản ghi đã tìm được.
+Do not accept a client-supplied `account_id` to override the record's account. If the endpoint has an account or tenant in its context, it must verify them against the retrieved record.
 
-### 4.1. Vì sao không quét mọi hash?
+### 4.1. Why not scan every hash?
 
-Nếu mỗi token được lưu bằng một hàm có salt riêng, cùng đầu vào không tạo ra cùng chuỗi hash. Không thể tự tạo một hash duy nhất từ input rồi dùng phép bằng để tìm trực tiếp mọi bản ghi.
+If each token is stored using a function with its own salt, the same input does not produce the same hash string. You cannot compute a single hash from the input and use equality to query across all records directly.
 
-Một cách làm sai là đọc tất cả token còn hiệu lực và lần lượt chạy hàm xác minh tốn CPU cho từng hàng. Khi dữ liệu tăng, mỗi request không hợp lệ cũng có thể khiến máy chủ thực hiện nhiều phép tính đắt tiền.
+An anti-pattern is reading all active tokens and running a CPU-expensive verification function row by row. As data grows, every invalid request can force the server to perform many costly computations.
 
-Selector tách việc tìm hàng khỏi việc xác minh bí mật. Sau khi tìm đúng một ứng viên, máy chủ có thể dùng cơ chế verifier phù hợp với loại bí mật mà không cần quét toàn bảng.
+A selector decouples finding the row from verifying the secret. After locating a single candidate, the server can apply the verifier mechanism suited to the secret type without scanning the whole table.
 
-Với token ngẫu nhiên đủ mạnh, HMAC hoặc digest có thể phù hợp theo mô hình đe dọa. Với bí mật entropy thấp, cần lựa chọn cách lưu chống tấn công ngoại tuyến tương ứng; không mặc định cứ có selector thì một hash nhanh đã đủ an toàn.
+For sufficiently strong random tokens, HMAC or a digest may fit depending on the threat model. For low-entropy secrets, an appropriate offline-resistant storage method must be chosen; do not assume that having a selector makes a fast hash safe enough.
 
-## 5. Schema và truy vấn minh họa
+## 5. Illustrative schema and queries
 
-Schema PostgreSQL dưới đây dành cho phương án selector + verifier MAC với token ngẫu nhiên dài:
+The PostgreSQL schema below is for the selector + verifier MAC option with long random tokens:
 
 ```sql
 CREATE TABLE recovery_token (
@@ -196,9 +196,9 @@ CREATE TABLE recovery_token (
 );
 ```
 
-Các quan hệ tới account, tenant và recovery flow cần được bảo vệ bằng ràng buộc hoặc logic giao dịch phù hợp với hệ thống thực tế. Schema này minh họa dữ liệu lookup; nó không thay toàn bộ mô hình nghiệp vụ của module.
+Relationships to account, tenant, and recovery flow need to be protected with constraints or transactional logic suited to the actual system. This schema illustrates lookup data; it does not replace the module's full domain model.
 
-Selector có unique constraint toàn bảng nên truy vấn không được chọn ngẫu nhiên giữa nhiều ứng viên:
+Because the selector has a table-wide unique constraint, the query cannot arbitrarily pick among multiple candidates:
 
 ```sql
 SELECT id, selector, verifier_mac, mac_key_version,
@@ -210,27 +210,27 @@ WHERE selector = :decoded_selector
   AND purpose = 'PASSWORD_RESET';
 ```
 
-Tenant và purpose không phải các quyền mà token được tự khai báo. Endpoint xác định mục đích được phép; tenant được lấy hoặc đối chiếu qua ngữ cảnh định tuyến đã xác minh.
+Tenant and purpose are not permissions that a token declares for itself. The endpoint determines the allowed purpose; the tenant is derived or verified through a validated routing context.
 
-Unique selector giúp đơn giản hóa đường tìm kiếm. Nếu sinh selector trùng trong lúc cấp token, tạo giá trị mới; không cập nhật bản ghi cũ để “tái sử dụng” selector.
+A unique selector simplifies the lookup path. If a duplicate selector is generated during token issuance, generate a new value; do not update an old record to “reuse” a selector.
 
-Không dùng `LIKE`, tìm theo tiền tố hoặc cắt ngắn verifier để tăng tốc. Truy vấn cần tìm chính xác ứng viên và xác minh toàn bộ bí mật. Việc selector là một phần công khai có thể tìm được không làm giảm yêu cầu bảo vệ verifier.
+Do not use `LIKE`, prefix matching, or verifier truncation to speed up queries. Queries must locate the exact candidate and verify the full secret. The fact that the selector is a searchable public part does not relax protection requirements for the verifier.
 
-### 5.1. Đặt index theo câu hỏi thực tế
+### 5.1. Adding indexes for real queries
 
-Ngoài index cho lookup, hệ thống có thể cần:
+Besides the lookup index, the system may need:
 
-- Index trên `expires_at` để dọn dữ liệu theo lô.
-- Index theo account và purpose để thu hồi token liên quan.
-- Index theo recovery flow để quản lý vòng đời một quy trình.
+- An index on `expires_at` for batch cleanup.
+- An index by account and purpose to revoke related tokens.
+- An index by recovery flow to manage a process's lifecycle.
 
-Không thêm mọi tổ hợp cột một cách máy móc. Index làm tăng chi phí ghi và dung lượng; index phục vụ cleanup không nhất thiết thay được index phục vụ tra cứu token.
+Do not add every column combination mechanically. Indexes increase write cost and storage size; a cleanup index does not necessarily substitute for a token lookup index.
 
-Với index nhiều cột, thứ tự cột ảnh hưởng cách thu hẹp phạm vi tìm. Xem [tài liệu PostgreSQL về multicolumn indexes](https://www.postgresql.org/docs/18/indexes-multicolumn.html). Thiết kế cần dựa trên đúng điều kiện truy vấn; không giả định rằng có index ở đâu đó thì mọi đường lookup đều hiệu quả.
+For multi-column indexes, column order affects how the search range is narrowed. See [PostgreSQL documentation on multicolumn indexes](https://www.postgresql.org/docs/18/indexes-multicolumn.html). Design must be based on actual query predicates; do not assume that having an index somewhere makes every lookup path efficient.
 
-## 6. Từ lookup tới tiêu thụ token
+## 6. From lookup to token consumption
 
-Một quy trình xử lý có thể được mô tả như sau:
+A processing flow can be described as follows:
 
 ```text
 validateInputFormat(request.token)
@@ -238,31 +238,31 @@ validateInputFormat(request.token)
 parts = decodeStrictly(request.token)
 candidate = findBySelector(parts.selector, expectedTenant, expectedPurpose)
 
-if candidate không tồn tại:
-    từ chối theo thông báo chung
+if candidate does not exist:
+    reject with generic message
 
 key = allowedKeyRegistry.get(candidate.macKeyVersion)
-if key không sử dụng được:
-    không cấp quyền; xử lý lỗi vận hành phù hợp
+if key is unusable:
+    grant no permission; handle operational error appropriately
 
 computedMac = mac(key, storedContext(candidate), parts.verifier)
 if not constantTimeEquals(computedMac, candidate.verifierMac):
-    ghi nhận lần thử phù hợp và từ chối
+    record attempt appropriately and reject
 
 BEGIN
-    Kiểm tra lại token, account và recovery flow có liên quan.
-    Xác nhận version và các ràng buộc không đổi sau khi xác minh.
-    Xác nhận chưa hết hạn, chưa dùng, chưa thu hồi.
-    Xác nhận bằng chứng và điều kiện rủi ro bắt buộc.
+    Recheck the token, account, and related recovery flow.
+    Confirm version and constraints have not changed after verification.
+    Confirm not expired, not used, and not revoked.
+    Confirm required evidence and risk conditions.
 
-    Tiêu thụ token bằng cập nhật có điều kiện.
-    Thực hiện hành động được cho phép trong cùng giao dịch
-      khi dữ liệu nằm trong cùng cơ sở dữ liệu.
-    Ghi audit/outbox nếu có.
+    Consume the token via conditional update.
+    Perform the permitted action in the same transaction
+      when the data resides in the same database.
+    Write audit/outbox if applicable.
 COMMIT
 ```
 
-Một câu lệnh tiêu thụ minh họa sau khi verifier đã được xác minh:
+An illustrative consumption statement after the verifier has been verified:
 
 ```sql
 UPDATE recovery_token
@@ -280,140 +280,140 @@ WHERE id = :verified_token_id
 RETURNING id;
 ```
 
-Nếu không cập nhật đúng một hàng, không được đổi mật khẩu hoặc tạo quyền khôi phục mới. Nếu thay đổi nghiệp vụ bắt buộc thất bại, giao dịch phải rollback cả trạng thái tiêu thụ.
+If exactly one row is not updated, do not change the password or create new recovery authority. If the mandatory business change fails, the transaction must roll back the consumption state as well.
 
-Cột version chỉ giúp khi mọi thay đổi có liên quan tới việc xác minh token đều tuân theo quy tắc cập nhật version. Nó không tự bảo vệ trạng thái nằm ở bảng account hoặc recovery flow; các đối tượng ấy cần khóa hoặc kiểm tra version riêng theo thiết kế.
+The `version` column only helps when every modification relevant to token verification follows the version-update rule. It does not automatically protect state stored in the account or recovery flow tables; those objects require their own locking or version checks per design.
 
-Request có thể đã lookup thành công nhưng thua một request khác ở lúc tiêu thụ. Vì vậy, kết quả đọc trước đó không được cache thành một quyết định cho phép sử dụng lại.
+A request may succeed at lookup yet lose to another request at consumption time. Therefore, an earlier read result must not be cached as a reusable authorization decision.
 
-## 7. Parse đầu vào và tránh tạo nhiều biểu diễn cho cùng bí mật
+## 7. Input parsing and avoiding multiple representations for the same secret
 
-Đường lookup thường là endpoint công khai, nên cần giới hạn công việc trước khi truy cập kho dữ liệu hoặc gọi dịch vụ khóa.
+The lookup path is typically a public endpoint, so work must be bounded before accessing the data store or calling a key service.
 
-Đối với định dạng `r1.selector.verifier`, máy chủ cần quy định rõ:
+For the `r1.selector.verifier` format, the server must clearly specify:
 
-- Tổng độ dài tối đa và số đoạn chính xác.
-- Bộ ký tự được chấp nhận.
-- Phiên bản định dạng được hỗ trợ.
-- Có cho phép padding hay không.
-- Số byte của từng đoạn sau giải mã.
-- Cách xử lý các biểu diễn base64url không chuẩn.
+- Maximum total length and exact number of segments.
+- Accepted character set.
+- Supported format versions.
+- Whether padding is permitted.
+- Byte length of each segment after decoding.
+- How non-canonical base64url encodings are handled.
 
-Không tùy ý chuyển token sang chữ thường, cắt mất ký tự, bỏ khoảng trắng bên trong hoặc giải mã URL nhiều lần. Những thao tác này có thể làm token khác nhau bị gộp thành một giá trị hoặc làm các tầng proxy và ứng dụng hiểu đầu vào khác nhau.
+Do not arbitrarily lowercase tokens, truncate characters, strip internal whitespace, or URL-decode multiple times. These operations can collapse different tokens into one value or cause proxies and applications to interpret input differently.
 
-Một lựa chọn đơn giản là chỉ chấp nhận biểu diễn chuẩn mà máy chủ đã cấp: giải mã, kiểm tra độ dài rồi mã hóa lại theo quy tắc cố định để đối chiếu. Nếu cần hỗ trợ thêm biểu diễn vì tương thích, quy tắc phải được xác định nhất quán ở mọi đường xử lý.
+A simple option is to accept only the canonical representation issued by the server: decode, check length, and re-encode under a fixed rule to compare. If additional representations must be supported for compatibility, the rule must be defined consistently across every processing path.
 
-Truy vấn phải dùng tham số ràng buộc. Không nối selector hoặc token vào chuỗi SQL. Lỗi parse phải được xử lý có giới hạn, không tạo stack trace chứa token gốc trong log.
+Queries must use bound parameters. Never concatenate selectors or tokens into SQL strings. Parse errors must be handled with bounds, without producing stack traces containing the raw token in logs.
 
-## 8. Mã ngắn và backup code cần chiến lược riêng
+## 8. Short codes and backup codes need dedicated strategies
 
-### 8.1. Không tìm tài khoản chỉ bằng một OTP
+### 8.1. Do not look up an account solely by an OTP
 
-Một mã sáu chữ số có thể xuất hiện đồng thời trong nhiều challenge. Không được làm:
+A six-digit code can appear simultaneously across multiple challenges. Do not do:
 
 ```text
-Tìm bản ghi có code = "123456"
-Lấy tài khoản đầu tiên tìm thấy
-Cho phép đặt lại mật khẩu của tài khoản ấy
+Find record where code = "123456"
+Take the first account found
+Allow resetting that account's password
 ```
 
-Thay vào đó, cần xác định challenge hoặc recovery flow bằng một định danh được ràng buộc với ngữ cảnh, rồi kiểm tra mã trong đúng bản ghi:
+Instead, identify the challenge or recovery flow via a context-bound identifier, and then check the code against that exact record:
 
 ```text
-challenge_id → một challenge cụ thể
+challenge_id → one specific challenge
 challenge → account, tenant, flow, purpose
-submitted_code → xác minh bí mật của challenge đó
+submitted_code → verify that challenge's secret
 ```
 
-Challenge ID cũng không tự cấp quyền. Nó chỉ giúp xác định nơi cần kiểm tra mã.
+A challenge ID does not grant authority on its own either. It only identifies where the code should be checked.
 
-Với mã ngắn, kẻ có bản dump có thể thử hết không gian đầu vào nếu thông tin xác minh cho phép. Salt riêng không làm số giá trị có thể thử trở nên lớn hơn; một hash nhanh có salt vẫn có thể bị dò hết khi không gian mã nhỏ.
+With short codes, an attacker holding a dump can exhaust the input space if the verification data allows it. A per-record salt does not make the number of tryable values larger; a fast salted hash can still be exhausted when the code space is small.
 
-Cần chọn cách bảo vệ verifier theo mô hình đe dọa, tách khóa nếu dùng cơ chế có khóa và áp dụng giới hạn lần thử trực tuyến. Nếu loại bí mật hoặc yêu cầu áp dụng đòi hỏi password hashing có salt và chi phí tính toán, có thể tìm challenge trước rồi xác minh đúng một verifier; không vì khó index mà chuyển sang lưu mã rõ.
+Choose verifier protection suited to the threat model, separate keys if using a keyed mechanism, and enforce online attempt limits. If the secret type or requirements call for salted, computationally expensive password hashing, locate the challenge first and then verify a single verifier; do not fall back to storing plaintext codes just because indexing is hard.
 
-Các bộ đếm thất bại cần được cập nhật nguyên tử. Giới hạn theo IP riêng lẻ không đủ khi kẻ tấn công phân tán request; cũng cần xét challenge, account hoặc các phạm vi phù hợp khác. Không vô tình khóa một tài khoản chỉ vì người lạ gửi yêu cầu khôi phục tới nó.
+Failure counters must be updated atomically. Limiting by IP alone is insufficient when an attacker distributes requests; challenge, account, or other appropriate scopes must also be considered. Do not inadvertently lock out an account just because a stranger sends recovery requests to it.
 
-### 8.2. Backup code không phải mọi mã đều giống nhau
+### 8.2. Backup codes are not all alike
 
-Nếu backup code được sinh dài và ngẫu nhiên, cách bảo vệ có thể khác một mã ngắn dễ nhập tay. Cần đánh giá entropy thực tế, không suy từ số ký tự hiển thị nếu một phần chỉ là dấu phân cách hoặc thông tin công khai.
+If backup codes are generated long and randomly, protection can differ from a short code meant for easy manual entry. Evaluate actual entropy rather than inferring from displayed character count if part of it is just separators or public metadata.
 
-Có thể dùng code ID hoặc selector để tìm một mã, hoặc kiểm tra trong một tập nhỏ có giới hạn của đúng tài khoản sau khi đã xác định ngữ cảnh. Không quét backup code của toàn bộ người dùng.
+A code ID or selector can be used to locate a code, or verification can check within a small bounded set belonging to the exact account after context has been established. Do not scan backup codes across all users.
 
-Sau khi xác minh thành công, backup code vẫn phải được tiêu thụ nguyên tử. Việc tìm đúng verifier không cho phép mã được sử dụng lần thứ hai.
+After successful verification, the backup code must still be consumed atomically. Locating the right verifier does not allow the code to be used a second time.
 
-## 9. Xoay khóa, cache và các bản sao dữ liệu
+## 9. Key rotation, caches, and data replicas
 
-### 9.1. Phiên bản khóa khác phiên bản định dạng
+### 9.1. Key version differs from format version
 
-`r1` có thể mô tả cách parse token, còn `mac_key_version` mô tả khóa dùng để tạo MAC. Hai khái niệm cần được quản lý riêng.
+`r1` may describe how to parse the token, whereas `mac_key_version` describes the key used to generate the MAC. The two concepts must be managed separately.
 
-Với selector + verifier, máy chủ tìm bản ghi trước và đọc phiên bản khóa từ dữ liệu được quản lý. Phiên bản đó phải thuộc danh sách cho phép. Không biến một chuỗi do client hoặc bản ghi bất thường cung cấp thành đường dẫn tùy ý tới secret manager.
+With selector + verifier, the server locates the record first and reads the key version from managed data. That version must belong to an allowlist. Never turn a client-supplied string or anomalous record value into an arbitrary path to the secret manager.
 
-Với lookup bằng HMAC trên toàn token, cần biết khóa nào để tính giá trị tìm kiếm. Có thể:
+With full-token HMAC lookup, the server needs to know which key to use to compute the search value. Options include:
 
-- Dùng một định danh phiên bản công khai trong định dạng token và kiểm tra nó theo danh sách cho phép.
-- Thử một số lượng nhỏ, cố định các khóa đang được chấp nhận trong giai đoạn chuyển tiếp.
+- Including a public version identifier in the token format and validating it against an allowlist.
+- Trying a small, fixed number of currently accepted keys during a transition period.
 
-Không thử toàn bộ lịch sử khóa hoặc quét toàn bộ token khi lookup không khớp. Không fallback sang token rõ hay một thuật toán yếu hơn chỉ để “tìm cho ra”.
+Do not try the entire key history or scan all tokens when a lookup fails to match. Never fall back to plaintext tokens or a weaker algorithm just to “make the lookup work.”
 
-Từ MAC cũ, máy chủ không thể tự tính MAC mới cho cùng bí mật khi không có bí mật gốc. Vì vậy, kế hoạch xoay khóa cần tính đến thời hạn token: giữ khóa cũ trong phạm vi chuyển tiếp được cho phép, thu hồi token liên quan hoặc chuyển đổi khi người dùng thực sự trình bí mật qua một thao tác được kiểm soát.
+From an old MAC, the server cannot compute a new MAC for the same secret without the original secret. Therefore, key rotation plans must account for token lifetimes: keep old keys for an allowed transition window, revoke affected tokens, or migrate when the user actually presents the secret in a controlled operation.
 
-Xoay khóa khẩn cấp sau sự cố có thể buộc vô hiệu hóa token đang chờ. Không tiếp tục nhận khóa bị đánh giá là đã lộ chỉ để tránh người dùng phải khởi động lại quy trình.
+Emergency rotation after an incident may force invalidating pending tokens. Do not keep accepting a key assessed as compromised merely to spare users from restarting the flow.
 
-### 9.2. Cache không được trở thành nguồn cấp quyền độc lập
+### 9.2. Cache must not become an independent source of authority
 
-Một cache có thể giữ ánh xạ selector tới token ID để giảm chi phí tìm. Tuy nhiên:
+A cache may hold a selector-to-token-ID mapping to reduce lookup cost. However:
 
-- Không dùng token rõ làm cache key.
-- Không coi một cache hit là bằng chứng verifier đã khớp.
-- Không dùng một kết quả `ACTIVE` cũ để bỏ qua trạng thái tiêu thụ hiện tại.
-- Kết quả chấp nhận cuối phải dựa trên trạng thái có thẩm quyền và thao tác nguyên tử.
-- Cache miss không phải bằng chứng một tài khoản không tồn tại.
+- Do not use plaintext tokens as cache keys.
+- Do not treat a cache hit as proof that the verifier matched.
+- Do not use a stale `ACTIVE` result to bypass current consumption state.
+- Final acceptance must rely on authoritative state and an atomic operation.
+- A cache miss is not proof that an account does not exist.
 
-Nếu dùng Redis làm kho trạng thái chính, thiết kế cần xác định tính nguyên tử của thao tác kiểm tra và tiêu thụ, chính sách mất dữ liệu, replication và failover. Chỉ đặt TTL trên một khóa không tự bảo đảm mã dùng một lần qua mọi tình huống.
+If Redis is used as the primary state store, the design must specify the atomicity of check-and-consume operations, data-loss policy, replication, and failover. Merely setting a TTL on a key does not guarantee single-use semantics across all scenarios.
 
-### 9.3. Replica và backup có thể mang trạng thái cũ
+### 9.3. Replicas and backups can carry stale state
 
-Read replica bị trễ có thể chưa thấy token vừa được cấp hoặc vẫn thấy token chưa tiêu thụ. Không đưa ra quyết định cuối chỉ dựa vào trạng thái đọc từ replica.
+A lagging read replica might not yet see a newly issued token or might still show a token as unconsumed. Do not make final decisions solely from state read off a replica.
 
-Tra cứu trên replica nếu có cần có chính sách nhất quán rõ ràng; thao tác xác nhận và tiêu thụ phải chống được dữ liệu cũ. Không retry bằng cách bỏ các điều kiện trạng thái sau khi thấy kết quả giữa các node khác nhau.
+Lookups on replicas, if any, require a clear consistency policy; confirmation and consumption operations must resist stale data. Do not retry by dropping state predicates after seeing differing results across nodes.
 
-Một bản backup được phục hồi cũng có thể làm sống lại trạng thái “chưa dùng” của token đã được tiêu thụ. Kế hoạch phục hồi cần xác định cách vô hiệu hóa quyền khôi phục cũ, chẳng hạn khóa/epoch còn hiệu lực được quản lý nhất quán hoặc thu hồi toàn bộ token đang chờ khi phù hợp. Chỉ khôi phục bảng rồi tin mọi trạng thái cũ có thể tạo đường replay.
+A restored backup can also resurrect the “unused” state of an already-consumed token. The recovery plan must specify how to invalidate old recovery authority, such as a consistently managed valid key/epoch or revoking all pending tokens where appropriate. Simply restoring a table and trusting all old state can create a replay path.
 
-## 10. Phản hồi, quan sát vận hành và lựa chọn thiết kế
+## 10. Responses, observability, and design choices
 
-### 10.1. Lookup thất bại không được làm lộ bí mật
+### 10.1. Failed lookups must not leak secrets
 
-Các trường hợp selector không có, verifier sai, token hết hạn, đã dùng hoặc bị thu hồi có thể được phân loại nội bộ. Response công khai không cần tiết lộ tài khoản, thời gian sử dụng hoặc trạng thái thiết bị tương ứng.
+Cases such as missing selector, wrong verifier, expired token, already used, or revoked can be classified internally. Public responses need not reveal the corresponding account, consumption time, or device status.
 
-Dùng hàm so sánh phù hợp cho verifier giúp giảm rò rỉ từ phép so sánh, nhưng không tự làm toàn bộ endpoint có thời gian tuyệt đối bằng nhau. Truy vấn cơ sở dữ liệu, cache, gọi dịch vụ khóa và các nhánh xử lý vẫn ảnh hưởng độ trễ. Cần thiết kế đường lỗi nhất quán, chống lạm dụng và tránh công bố thêm thông tin không cần thiết.
+Using an appropriate comparison function for verifiers reduces leaks from the comparison itself, but does not automatically make the whole endpoint take strictly equal time. Database queries, caches, key-service calls, and execution branches still affect latency. Error paths must be designed consistently, with abuse controls, and avoid disclosing unnecessary details.
 
-Không dùng sleep dài như giải pháp duy nhất cho chênh lệch thời gian. Nó có thể biến endpoint thành nơi giữ tài nguyên rẻ cho kẻ tấn công.
+Do not use long sleeps as the sole mitigation for timing differences. That can turn the endpoint into a cheap resource-exhaustion vector for attackers.
 
-### 10.2. Dữ liệu phục vụ vận hành
+### 10.2. Operational telemetry
 
-Có thể quan sát:
+Useful signals to observe:
 
-- Độ trễ lookup và số lượng ứng viên trả về.
-- Tỷ lệ lỗi định dạng, không có bản ghi hoặc verifier không khớp.
-- Lỗi lấy khóa và tỷ lệ dùng phiên bản khóa cũ.
-- Số lần tiêu thụ xung đột sau khi lookup đã thành công.
-- Tốc độ cleanup và kích thước index.
+- Lookup latency and number of candidates returned.
+- Rates of format errors, missing records, or verifier mismatches.
+- Key retrieval errors and usage rate of old key versions.
+- Number of consumption conflicts after a successful lookup.
+- Cleanup throughput and index size.
 
-Không đưa token, verifier, mã OTP hoặc toàn bộ MAC vào log và metric label. Dùng correlation ID hoặc token record ID nội bộ khi cần điều tra, với quyền truy cập và thời hạn lưu phù hợp.
+Do not put tokens, verifiers, OTP codes, or full MACs into logs and metric labels. Use correlation IDs or internal token record IDs when investigation is needed, with appropriate access controls and retention periods.
 
-Bản ghi hết hạn có thể được dọn theo lô, nhưng cleanup không thay kiểm tra `expires_at` trên đường sử dụng. Một hàng vẫn tồn tại trong bảng không có nghĩa token còn hiệu lực.
+Expired records can be cleaned up in batches, but cleanup does not replace checking `expires_at` on the redemption path. A row still existing in the table does not mean the token is valid.
 
-### 10.3. Bảng quyết định
+### 10.3. Decision table
 
-| Điều kiện | Lựa chọn đáng cân nhắc | Điểm phải giữ |
+| Condition | Options to consider | Invariants to preserve |
 | --- | --- | --- |
-| Token dài, ngẫu nhiên; cần thiết kế đơn giản | Digest có index | Parse nhất quán, không chấp nhận digest thay bí mật, kiểm tra trạng thái |
-| Muốn tách khóa tìm kiếm và bí mật | Selector + verifier | Selector không cấp quyền, xác minh toàn bộ verifier |
-| Cần tách khả năng xác minh khỏi bản dump | Cơ chế có khóa được quản lý riêng | Vòng đời khóa, danh sách phiên bản được phép, không fallback yếu |
-| Mã ngắn hoặc backup code entropy thấp | Tìm đúng challenge/tập mã trước rồi xác minh | Bảo vệ chống dò ngoại tuyến và giới hạn lần thử trực tuyến |
-| Nhiều instance hoặc có cache | Kho trạng thái có quyết định tiêu thụ nhất quán | Không cấp quyền từ cache hit hoặc bản sao cũ |
+| Long, random token; simple design needed | Indexed digest | Canonical parsing, never accept digest instead of secret, check state |
+| Want to decouple lookup key and secret | Selector + verifier | Selector grants no authority, verify full verifier |
+| Need to separate verification capability from dumps | Separately managed keyed mechanism | Key lifecycle, allowed version list, no weak fallback |
+| Short code or low-entropy backup code | Locate exact challenge/code set first, then verify | Offline guessing protection and online attempt limits |
+| Multiple instances or caching | State store with consistent consumption decision | Never authorize from cache hit or stale copy |
 
-Ví dụ, request chứa selector S và verifier V có thể tìm được bản ghi của tài khoản A. Nếu V sai, không có quyền nào được cấp. Nếu V đúng nhưng token đã dùng, cũng không có quyền mới. Chỉ khi bí mật khớp, mọi ràng buộc còn hợp lệ và cập nhật tiêu thụ thành công thì hành động được token cho phép mới được commit.
+For example, a request containing selector S and verifier V may locate a record for account A. If V is wrong, no authority is granted. If V is right but the token is already used, no new authority is granted either. Only when the secret matches, all constraints remain valid, and the consumption update succeeds is the token-authorized action committed.
 
-Thiết kế lookup đạt mục tiêu khi việc tìm ứng viên đủ rẻ để vận hành, dữ liệu lưu không trở thành bí mật có thể trình lại và mọi kết quả tìm kiếm vẫn phải đi qua quyết định cấp quyền chính xác.
+A lookup design meets its goal when candidate retrieval is cheap enough to operate, stored data does not become a replayable secret, and every lookup result still passes through an accurate authorization decision.

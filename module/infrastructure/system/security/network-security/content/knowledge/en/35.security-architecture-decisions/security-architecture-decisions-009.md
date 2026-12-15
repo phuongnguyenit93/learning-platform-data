@@ -1,92 +1,92 @@
-# Khi nào dùng managed service trong kiến trúc bảo mật mạng?
+# When to Use Managed Services in Network Security Architecture?
 
-## 1. Bài toán kiến trúc: mua năng lực vận hành hay tự sở hữu toàn bộ?
+## 1. Architectural Question: Buy Operational Capability or Own Everything?
 
-Một doanh nghiệp cần bảo vệ dịch vụ Internet, mạng nội bộ, DNS, VPN, danh tính kết nối, IDS/IPS và workloads trên cloud. Đội ngũ có thể **tự triển khai và vận hành** firewall, WAF, DNS, PKI, SIEM, VPN concentrator hoặc thuê một **managed service** từ nhà cung cấp. Câu hỏi đúng không phải "managed service có bảo mật hơn không?" mà là: **trong bối cảnh cụ thể, phương án nào đạt mục tiêu kiểm soát rủi ro, độ sẵn sàng, khả năng kiểm chứng và tổng chi phí ở mức chấp nhận được?**
+An enterprise must protect Internet-facing services, internal networks, DNS, VPNs, connection identities, IDS/IPS, and cloud workloads. Teams can **self-deploy and operate** firewalls, WAFs, DNS, PKI, SIEM, and VPN concentrators, or rent a **managed service** from a provider. The right question is not “is a managed service more secure?”, but rather: **in this specific context, which option achieves our risk-control, availability, verifiability, and total-cost objectives at an acceptable level?**
 
-Managed service giúp chuyển giao một phần công việc như provisioning, patching, capacity management, scaling, giám sát, phản ứng sự cố, nâng phiên bản hoặc backup. Nhưng việc thuê quản lý **không chuyển giao toàn bộ trách nhiệm**: tổ chức vẫn phải quyết định ai được truy cập, dữ liệu nào được bảo vệ, cấu hình rule gì, phát hiện thất bại bằng cách nào, ai được phép thay đổi chính sách và làm gì khi nhà cung cấp gặp sự cố.
+Managed services offload portions of work such as provisioning, patching, capacity management, scaling, monitoring, incident response, upgrades, or backups. Yet outsourcing management **does not transfer full accountability**: the organization still must decide who gets access, which data is protected, which rules apply, how failures are detected, who may alter policies, and what happens during a provider outage.
 
-Ngược lại, tự vận hành cho phép kiểm soát sâu hệ thống, vị trí đặt dữ liệu và quy trình, nhưng đòi hỏi kỹ năng, đội trực, khả năng cập nhật bảo mật, quy trình thay đổi và năng lực ứng cứu. Một thiết bị mua đứt **không tự trở thành giải pháp bảo mật** nếu thiếu người trực cảnh báo hoặc không duy trì cấu hình đúng.
+Conversely, self-managing grants deep control over systems, data placement, and workflows, yet demands engineering skill, on-call staffing, security patching, change rigor, and incident response capacity. An appliance bought outright **does not automatically become a security solution** without operators watching alerts or maintaining proper configurations.
 
-### 1.1. Những câu hỏi bài học phải trả lời
+### 1.1. Questions This Lesson Must Answer
 
-1. **Năng lực nào là khác biệt cốt lõi?** Tổ chức cần tự sở hữu policy/telemetry/crypto keys hay chỉ cần kết quả bảo vệ có thể kiểm chứng?
-2. **Rủi ro lớn nhất là gì?** DDoS volumetric, bot/HTTP abuse, lateral movement, DNS poisoning, CA/key compromise, identity misuse, mất telemetry, nhà cung cấp outage?
-3. **Yêu cầu kỹ thuật ra sao?** Độ trễ, throughput, số rule/policy, multi-region, IPv6, traffic inspection, certificate/mTLS, NAT, VPN, failover, data retention?
-4. **Ai thực sự trực vận hành?** Có chuyên gia 24/7 cho triage, tuning, patch, rotation, incident response và change review không?
-5. **Ranh giới tin cậy nằm ở đâu?** Nhà cung cấp có đọc plaintext, metadata, khóa riêng, logs, danh tính hoặc quản trị mạng?
-6. **Có thể chứng minh hệ thống hoạt động đúng không?** Có audit trail, export logs, synthetic checks, negative tests, SLA/SLO và thực nghiệm failover không?
-7. **Nếu vendor tăng giá, đổi chính sách hoặc gặp sự cố thì sao?** Có khả năng di chuyển, tắt service, truy hồi cấu hình/chứng cứ, khôi phục policy không?
+1. **Which capabilities are core differentiators?** Does the organization need direct ownership of policies/telemetry/crypto keys, or only verifiable protection outcomes?
+2. **What are the top risks?** Volumetric DDoS, bot/HTTP abuse, lateral movement, DNS poisoning, CA/key compromise, identity misuse, telemetry loss, or provider outages?
+3. **What are technical requirements?** Latency, throughput, rule/policy counts, multi-region, IPv6, traffic inspection, certificates/mTLS, NAT, VPN, failover, data retention?
+4. **Who truly runs operations?** Are 24/7 specialists available for triage, tuning, patching, rotation, incident response, and change reviews?
+5. **Where do trust boundaries lie?** Can the provider read plaintext, metadata, private keys, logs, identities, or manage network routes?
+6. **Can we prove the system works properly?** Are audit trails, log exports, synthetic checks, negative tests, SLA/SLOs, and failover drills available?
+7. **What if the vendor hikes prices, changes policies, or suffers an outage?** Can we migrate, shut off the service, recover configs/evidence, and restore policies?
 
-### 1.2. Mục tiêu học tập
+### 1.2. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **self-managed, cloud-managed, managed platform, MSP/MSSP, SaaS security service, co-managed và outsourced operations**.
-- Áp dụng **shared responsibility**, xác định bên chịu trách nhiệm chính, bên thực thi và cách xác minh từng security control.
-- Đánh giá managed firewall/WAF, DDoS protection, DNS, PKI, VPN/ZTNA, IDS/IPS, telemetry/SIEM, cloud network và Kubernetes/mesh.
-- So **TCO, đơn vị chi phí, SLA, SLO, RTO/RPO, blast radius, latency và giới hạn dịch vụ** một cách định lượng có điều kiện.
-- Sử dụng **hard gates + ma trận trọng số + kịch bản rủi ro + pilot có tiêu chí thoát** để đưa ra quyết định.
-- Thiết kế observability, incident response, vendor access governance, private connectivity, key custody và **exit strategy** trước khi ký hợp đồng.
-- Viết **Architecture Decision Record (ADR)** rõ phương án chọn, giả định, trade-off, bằng chứng, rủi ro còn lại và thời điểm xem xét lại.
+- Distinguish **self-managed, cloud-managed, managed platform, MSP/MSSP, SaaS security service, co-managed, and outsourced operations**.
+- Apply **shared responsibility**, identifying primary accountable owners, executors, and verification methods for every security control.
+- Evaluate managed firewalls/WAFs, DDoS protection, DNS, PKI, VPN/ZTNA, IDS/IPS, telemetry/SIEM, cloud networking, and Kubernetes/mesh.
+- Compare **TCO, pricing units, SLAs, SLOs, RTO/RPO, blast radius, latency, and service limits** quantitatively under explicit conditions.
+- Combine **hard gates + weighted matrices + risk scenarios + exit-criteria pilots** to make decisions.
+- Design observability, incident response, vendor access governance, private connectivity, key custody, and an **exit strategy** before signing contracts.
+- Author an **Architecture Decision Record (ADR)** clarifying selected options, assumptions, trade-offs, evidence, residual risks, and review triggers.
 
-Bài thuộc chương **Quyết định kiến trúc bảo mật mạng** của module **SECURITY_NETWORK_SECURITY**: gắn các lớp bảo vệ như segmentation, firewall, VPN, IDS/IPS, DNS, wireless, cloud network và phân tích lưu lượng với quyết định kiến trúc thực tế.
+This lesson belongs to the **Network Security Architecture Decisions** chapter of the **SECURITY_NETWORK_SECURITY** module, tying defensive layers—segmentation, firewalls, VPNs, IDS/IPS, DNS, wireless, cloud networking, and traffic analysis—into real architectural decisions.
 
-> **Nguyên tắc:** các cấu hình, bảng giá, SLO và ví dụ trong bài là mô hình học tập, **không phải cam kết hiện hành của nhà cung cấp hoặc giá chào hàng thật**. Trước khi triển khai, phải đối chiếu điều khoản, loại dịch vụ, khu vực, policy và tài liệu cập nhật của đơn vị liên quan. Không chạy thử nghiệm quét/stress, chặn mạng hoặc đổi routing trên production khi chưa được phê duyệt.
+> **Principle:** configurations, pricing tables, SLOs, and examples in this lesson are educational models, **not active vendor commitments or real price quotes**. Prior to deployment, check current contracts, service tiers, regions, policies, and documentation from relevant vendors. Never run scanning/stress tests, network blocks, or routing changes in production without formal approval.
 
-## 2. Managed service nghĩa là gì, và không nghĩa là gì?
+## 2. What Managed Service Means—and Does Not Mean
 
-### 2.1. Những mô hình vận hành
+### 2.1. Operational Models
 
-| Mô hình | Ai vận hành hạ tầng/platform? | Ai xác định security policy? | Ví dụ theo khái niệm |
+| Model | Who operates infra/platform? | Who defines security policy? | Conceptual examples |
 |---|---|---|---|
-| **Self-managed** | Đội nội bộ quản lý phần lớn vòng đời | Đội nội bộ | Tự triển khai firewall/Suricata, resolver DNS, VPN gateway |
-| **Managed infrastructure** | Provider vận hành hạ tầng nền | Khách hàng và provider tùy control | Cloud networking, managed load balancer |
-| **Managed security platform** | Provider cập nhật/scale platform | Khách hàng cấu hình policy/intent | Managed WAF, DDoS edge, cloud firewall |
-| **MSP — Managed Service Provider** | Bên thứ ba vận hành hệ IT theo hợp đồng | Có thể chia sẻ | Network operations, VPN infrastructure administration |
-| **MSSP — Managed Security Service Provider** | Bên thứ ba giám sát/điều hành security functions | Phân vai detection, escalation, response | Managed SOC, alert triage, IDS/IPS monitoring |
-| **Co-managed** | Đội nội bộ và nhà cung cấp cùng thực hiện | Phải tách vai chi tiết | Nhà cung cấp vận hành sensor, SOC nội bộ duyệt containment |
-| **SaaS control** | Provider quản lý application stack và platform | Khách hàng quản lý tenant, identity, policy, dữ liệu | SaaS DNS security, cloud SWG, managed telemetry |
+| **Self-managed** | Internal team manages most of lifecycle | Internal team | Self-hosted firewall/Suricata, DNS resolver, VPN gateway |
+| **Managed infrastructure** | Provider operates underlying infra | Customer and provider depending on control | Cloud networking, managed load balancer |
+| **Managed security platform** | Provider updates/scales platform | Customer configures policy/intent | Managed WAF, DDoS edge, cloud firewall |
+| **MSP — Managed Service Provider** | Third party operates IT systems under contract | May be shared | Network operations, VPN infra administration |
+| **MSSP — Managed Security Service Provider** | Third party monitors/operates security functions | Splits detection, escalation, and response roles | Managed SOC, alert triage, IDS/IPS monitoring |
+| **Co-managed** | Internal team and provider execute together | Must specify granular role split | Provider runs sensors; internal SOC approves containment |
+| **SaaS control** | Provider manages app stack and platform | Customer manages tenant, identity, policy, data | SaaS DNS security, cloud SWG, managed telemetry |
 
-**Cloud-hosted không tự đồng nghĩa managed**: một VM tự cài OpenVPN hoặc firewall trên cloud vẫn là **self-managed workload**, dù cloud provider quản lý máy chủ vật lý. Một sản phẩm bán theo thuê bao cũng chưa chắc kèm nhân sự trực phản ứng sự cố.
+**Cloud-hosted does not automatically mean managed**: a VM running self-installed OpenVPN or a firewall remains a **self-managed workload**, even though the cloud provider manages physical servers. Subscription software likewise does not guarantee 24/7 incident responders.
 
-### 2.2. Phân biệt product, platform và dịch vụ có người trực
+### 2.2. Distinguish Product, Platform, and Staffed Operations
 
-Một managed WAF có thể tự cập nhật signature/rule sets và scale edge capacity, nhưng **không mặc nhiên có SOC 24/7 phân tích false positive** hoặc người thực hiện emergency exception thay khách hàng. Một MSSP có thể tiếp nhận alerts, nhưng **không có quyền quyết định cô lập host** nếu hợp đồng chưa giao quyền đó.
+A managed WAF may auto-update signature/rule sets and scale edge capacity, yet **does not automatically include a 24/7 SOC analyzing false positives** or staff enacting emergency exceptions for customers. An MSSP may receive alerts yet **lacks authority to isolate hosts** unless the contract explicitly grants that permission.
 
-Đừng viết ADR "vendor chịu trách nhiệm bảo mật" theo kiểu chung chung. Phải tách:
+Never write vague ADRs stating “vendor owns security.” Separate:
 
-- **Ownership:** ai là accountable owner cho rủi ro kinh doanh?
-- **Implementation:** ai cấu hình rules, certificates, service accounts, access policy?
-- **Operations:** ai patch, scale, trực sự cố, backup, rotation và kiểm tra định kỳ?
-- **Evidence:** ai phát hiện misconfiguration, xuất log, cung cấp audit trail, xác nhận control?
-- **Escalation:** ai phê duyệt emergency change, contact path, time-to-acknowledge?
-- **Recovery:** ai khôi phục service, rollback, thông báo khách hàng và giữ bằng chứng?
+- **Ownership:** who is accountable for business risk?
+- **Implementation:** who configures rules, certificates, service accounts, and access policies?
+- **Operations:** who patches, scales, staffs on-call, backs up, rotates, and runs routine checks?
+- **Evidence:** who catches misconfigurations, exports logs, provides audit trails, and verifies controls?
+- **Escalation:** who approves emergency changes, contact paths, and time-to-acknowledge?
+- **Recovery:** who restores services, rolls back, notifies customers, and preserves evidence?
 
-### 2.3. "Managed" không bằng "zero configuration"
+### 2.3. “Managed” Does Not Equal “Zero Configuration”
 
-Nhà cung cấp có thể quản lý platform nhưng khách hàng vẫn phải thiết lập **DNS delegation, firewall rules, WAF policies, CA trust, OAuth/SSO, private routes, resource permissions, SIEM export, application onboarding và failover**. Cấu hình sai ở tenant có thể vô hiệu lợi ích của dịch vụ được quản lý.
+Providers may run the platform while customers still configure **DNS delegation, firewall rules, WAF policies, CA trust, OAuth/SSO, private routes, resource permissions, SIEM exports, app onboarding, and failover**. Tenant misconfiguration can nullify the value of a managed service.
 
-## 3. Shared responsibility: ranh giới không thể mơ hồ
+## 3. Shared Responsibility: Boundaries Cannot Be Ambiguous
 
-### 3.1. Bảng trách nhiệm mẫu
+### 3.1. Illustrative Responsibility Table
 
-| Công việc / control | Provider thường có thể chịu | Khách hàng vẫn cần kiểm soát/xác minh |
+| Work / control | Provider commonly handles | Customer must still control/verify |
 |---|---|---|
-| Datacenter/physical network | Physical access, thiết bị nền | Chọn region/availability, đánh giá phụ thuộc |
-| Managed firewall platform | Lifecycle service, appliance patching, scaling theo gói | Policy, rule review, subnet zones, risk acceptance |
-| WAF threat intelligence rules | Managed rule feeds/update mechanisms | Tuning, exceptions, app-specific rules, false-positive testing |
-| DDoS edge mitigation | Detection/filtering/capacity theo contract | Origin bypass defense, incident workflow, service health SLO |
-| DNS authoritative availability | Cluster/anycast/zone serving service | Records/TTL/delegation/DNSSEC/key ownership/zone changes |
-| VPN/ZTNA platform | Gateway updates, uptime/availability | IdP, user/device access, conditional access, resource authorization |
-| Managed PKI | Certificate issuance/renew service tùy sản phẩm | Domain validation/authorization, private-key custody, SAN/use, deployment |
-| Managed IDS/IPS/SOC | Sensor platform, detection content, monitoring theo scope | Asset inventory, ground truth, incident severity, containment approval |
-| Telemetry/SIEM backend | Ingestion/index/query platform | Log sources, retention, access, detection quality, evidence preservation |
-| Compliance attestations | Provider chứng minh control trong phạm vi của họ | Tổ chức chứng minh end-to-end control và xử lý dữ liệu đúng mục đích |
+| Datacenter/physical network | Physical access, underlying hardware | Region/availability choices, dependency assessment |
+| Managed firewall platform | Service lifecycle, appliance patching, scaling per tier | Policies, rule reviews, subnet zones, risk acceptance |
+| WAF threat-intel rules | Managed rule feeds/update pipelines | Tuning, exceptions, app-specific rules, false-positive tests |
+| DDoS edge mitigation | Detection/filtering/capacity per contract | Origin-bypass defenses, incident workflows, service health SLOs |
+| Authoritative DNS availability | Cluster/anycast/zone serving | Records/TTLs/delegation/DNSSEC/key ownership/zone edits |
+| VPN/ZTNA platform | Gateway updates, uptime/availability | IdP, user/device access, conditional access, resource authz |
+| Managed PKI | Cert issuance/renewal per product | Domain validation/auth, private-key custody, SANs/usage, deployment |
+| Managed IDS/IPS/SOC | Sensor platform, detection content, scoped monitoring | Asset inventory, ground truth, severity, containment approvals |
+| Telemetry/SIEM backend | Ingestion/indexing/query platform | Log sources, retention, access, detection quality, evidence preservation |
+| Compliance attestations | Provider attests controls within their boundary | Organization proves end-to-end controls and proper data handling |
 
-**Đây là mẫu khái niệm, không phải hợp đồng chuẩn.** Chi tiết có thể đảo khác giữa các sản phẩm. Ví dụ provider có thể quản lý khóa khi dùng managed certificate, nhưng khách hàng có thể buộc phải **sở hữu khóa trong HSM riêng** theo compliance. Đọc từng dịch vụ, service tier, add-on và điều khoản xử lý sự cố.
+**This is a conceptual sample, not a universal contract.** Specifics flip across products: a provider might hold managed cert keys, whereas compliance may force customers to **hold keys in dedicated HSMs**. Inspect exact service docs, tiers, add-ons, and incident clauses.
 
-### 3.2. Trust boundary đi qua đâu?
+### 3.2. Where Do Trust Boundaries Run?
 
 ~~~mermaid
 flowchart LR
@@ -100,154 +100,154 @@ flowchart LR
     P --> L
 ~~~
 
-Điểm đáng xem:
+Key planes to inspect:
 
-1. **Data plane:** packet/HTTP payload đi qua đâu, ai có thể terminate TLS hoặc nhìn plaintext?
-2. **Control plane:** ai có quyền thay DNS records, WAF rules, routing, TLS certificates hoặc khóa?
-3. **Management plane:** ai truy cập dashboard/API và bằng SSO/MFA/PAM nào?
-4. **Observability plane:** raw logs/flow records lưu ở đâu, có đủ để IR không và ai được truy cập?
-5. **Key plane:** TLS private keys, DNSSEC keys, API tokens, VPN credentials thuộc ai?
+1. **Data plane:** where do packets/HTTP payloads flow; who terminates TLS or reads plaintext?
+2. **Control plane:** who holds rights to edit DNS records, WAF rules, routing, TLS certs, or keys?
+3. **Management plane:** who accesses dashboards/APIs, and via what SSO/MFA/PAM?
+4. **Observability plane:** where are raw logs/flows stored; do they suffice for IR and who accesses them?
+5. **Key plane:** who holds TLS private keys, DNSSEC keys, API tokens, and VPN credentials?
 
-### 3.3. Provider compromise cũng là threat scenario
+### 3.3. Provider Compromise Is Also a Threat Scenario
 
-Mọi quyền mà nhà cung cấp có — chỉnh rule, thay route, cập nhật policy, đọc logs, terminate TLS, deploy code hoặc truy cập khóa — đều tạo **supply-chain và privileged-access exposure**. Kiểm soát phù hợp có thể gồm least privilege, SSO/MFA, scoped service accounts, approval flow, immutable audit, dual control, key custody separation và khả năng thu hồi kết nối nhà cung cấp.
+Every right a provider holds—editing rules, shifting routes, updating policies, reading logs, terminating TLS, deploying code, or accessing keys—creates **supply-chain and privileged-access exposure**. Appropriate controls include least privilege, SSO/MFA, scoped service accounts, approval flows, immutable audits, dual control, separated key custody, and ability to sever provider access.
 
-Một provider có chứng nhận compliance vẫn có thể gặp outage hoặc compromise; khách hàng phải **thiết kế với khả năng provider không khả dụng hoặc control plane bị thay đổi ngoài ý muốn**.
+Even a certified provider can suffer outages or breaches; customers must **architect for unavailable providers or unexpected control-plane changes**.
 
-## 4. Khi nào managed service thường là lựa chọn mạnh?
+## 4. When Are Managed Services Typically a Strong Option?
 
-Những dấu hiệu dưới đây là **lý do để đưa managed option vào shortlist**, chưa phải kết luận mua ngay.
+The signs below justify **shortlisting a managed option**, not buying immediately.
 
-### 4.1. Nhu cầu hạ tầng thay đổi nhanh và quy mô lớn
+### 4.1. Rapidly Shifting, Large-Scale Infrastructure Needs
 
-- Dịch vụ Internet có traffic biến động lớn theo giờ/sự kiện; cần edge scale hoặc multi-region.
-- Nhiều endpoints/regions khiến self-hosted appliances cần capacity planning, HA clustering và vận hành 24/7.
-- WAF/DDoS/DNS cần **global placement, low-latency routing và threat feeds** mà tổ chức nhỏ khó tự xây đủ.
-- Onboarding hàng trăm/một nghìn workloads đòi automation, API, IAM và fleet certificate rotation.
+- Internet services face sharp hourly/event traffic spikes needing edge scale or multi-region reach.
+- Numerous endpoints/regions would force self-hosted appliances into heavy capacity planning, HA clustering, and 24/7 ops.
+- WAF/DDoS/DNS require **global placement, low-latency routing, and threat feeds** difficult for small teams to build.
+- Onboarding hundreds or thousands of workloads demands automation, APIs, IAM, and fleet cert rotation.
 
-Không suy "managed luôn có unlimited capacity": các dịch vụ có **quotas, rate limits, vùng hỗ trợ, bandwidth tiers, contract fair-use, packet inspection limits** và những kiểu tấn công chưa nằm trong phạm vi bảo vệ.
+Never assume “managed always means unlimited capacity”: services enforce **quotas, rate limits, supported regions, bandwidth tiers, fair-use clauses, packet-inspection caps**, and out-of-scope attack types.
 
-### 4.2. Đội ngũ không đủ năng lực vận hành chuyên biệt
+### 4.2. Teams Lack Specialized 24/7 Operational Capacity
 
-Đội nội bộ có thể đủ chuyên môn thiết kế rules nhưng không thể **trực 24/7, duy trì detector, ứng cứu tức thời hoặc nâng phiên bản firewall**. Managed operations hỗ trợ lấp khoảng trống này nếu có **runbook, service-level commitments và escalation** thực sự.
+Internal teams may excel at designing rules yet lack bandwidth for **24/7 shifts, detector tuning, immediate response, or firewall upgrades**. Managed operations bridge that gap if backed by real **runbooks, service commitments, and escalations**.
 
-Tuy nhiên cần giữ **internal owner hiểu hệ thống và có quyền audit**. Nếu không ai nội bộ biết policy hoạt động thế nào, việc thuê ngoài có thể khiến tổ chức phụ thuộc hoàn toàn khi provider gặp sự cố.
+Still retain an **internal owner who understands the system and holds audit rights**. If nobody inside understands how policies operate, outsourcing creates total helplessness during provider failures.
 
-### 4.3. Tính chuẩn hóa cao và dễ mô tả interface
+### 4.3. High Standardization and Clean Technical Interfaces
 
-Managed phù hợp hơn khi control có **hợp đồng kỹ thuật rõ**: DNS authoritative availability, certificate issuance/rotation, common WAF patterns, DDoS mitigation hoặc metrics ingestion. Khi business logic quá đặc thù, một managed product đóng có thể không hỗ trợ những điều kiện cần.
+Managed fits best where controls follow **clear technical contracts**: authoritative DNS availability, cert issuance/rotation, common WAF patterns, DDoS mitigation, or metrics ingestion. Where business logic is highly bespoke, closed managed products may fail required conditions.
 
-### 4.4. Có thể xác minh độc lập
+### 4.4. Independently Verifiable Outcomes
 
-Tổ chức có khả năng chạy **synthetic user journeys, allowed/denied flow tests, config export, rule diff, audit trail, control-plane health và DR drills**. Mua dịch vụ dễ nhưng không đo được kết quả là một **black box**, không đạt mục tiêu kiến trúc.
+The organization can run **synthetic user journeys, allow/deny flow tests, config exports, rule diffs, audit trails, control-plane checks, and DR drills**. Buying a convenient service whose outcomes cannot be measured creates a **black box** failing architectural goals.
 
-### 4.5. Chi phí tổng hợp và rủi ro thấp hơn khả năng tự vận hành
+### 4.5. Lower Total Cost and Better Risk Profile Than Self-Hosting
 
-Managed đáng xem khi subscription + integration + traffic/log costs + retained staffing + vendor risk **thấp hơn hoặc dễ kiểm soát hơn** chi phí triển khai/vận hành tự quản lý cho cùng security outcome.
+Managed makes sense when subscriptions + integration + traffic/log fees + retained staff + vendor risk are **lower or more controllable** than self-managed deployment/ops costs for equivalent security outcomes.
 
-Một sản phẩm free/open-source **không đồng nghĩa zero TCO**: còn có nhân sự, patching, HA, storage, threat intel, observability, incident response, kiểm toán và downtime.
+A free/open-source tool **never equals zero TCO**: staffing, patching, HA, storage, threat intel, observability, incident response, audits, and downtime still cost real money.
 
-## 5. Khi nào không nên hoặc chưa nên dùng managed service?
+## 5. When Should You Avoid or Delay Managed Services?
 
-### 5.1. Không đáp ứng hard requirements
+### 5.1. Failing Hard Requirements
 
-Một dịch vụ có thể có uptime và features hấp dẫn nhưng **không được phép chọn** nếu vi phạm điều kiện bắt buộc:
+A service with attractive uptime and features **must not be selected** if it violates mandatory constraints:
 
-- Dữ liệu hoặc lưu lượng không được phép **rời một khu vực/jurisdiction, trust zone hoặc hệ thống cách ly**.
-- Nhà cung cấp không cho phép tổ chức giữ **quyền kiểm soát khóa mã hóa** theo yêu cầu.
-- Không đáp ứng **thẩm quyền audit, forensic export, evidence retention hoặc legal hold**.
-- Kiểm soát phải chạy **offline/air-gapped** và vẫn hoạt động khi kết nối Internet/provider control plane mất.
-- Giao thức/thiết bị yêu cầu chuyên biệt, không tương thích proxy, TLS inspection hay cloud routing.
-- Không có SLA, hỗ trợ kỹ thuật, quyền truy cập hoặc điều khoản xử lý sự cố đủ mức đã duyệt.
-- Quy định hợp đồng/đối tác không cho phép bên thứ ba truy cập metadata hoặc plaintext của hệ thống.
+- Data or traffic cannot **leave a specific jurisdiction, trust zone, or isolated system**.
+- The provider forbids the organization from retaining required **encryption key custody**.
+- Fails **audit authority, forensic exports, evidence retention, or legal hold**.
+- Controls must run **offline/air-gapped** and survive lost Internet or provider control planes.
+- Specialized protocols/devices break under proxies, TLS inspection, or cloud routing.
+- Lacks approved SLAs, support, access rights, or incident clauses.
+- Partner/regulatory contracts bar third-party access to system metadata or plaintext.
 
-**Hard gate không phải điểm số.** Một managed solution trượt điều kiện pháp lý hoặc an toàn bắt buộc không được chọn chỉ vì rẻ hoặc tổng điểm tính năng cao.
+**Hard gates are not scores.** A managed option failing mandatory legal or safety conditions cannot be chosen merely for low price or high feature ratings.
 
-### 5.2. Latency và kết nối đặc thù
+### 5.2. Latency and Specialized Connectivity
 
-Một managed secure web gateway/proxy nằm xa users/servers có thể làm tăng **round-trip time, jitter, TLS handshake overhead hoặc detour traffic**. Với network control công nghiệp, truyền thông thời gian thực, hệ thống xử lý cực thấp độ trễ hoặc uplink không ổn định, tự kiểm soát tại site/hybrid có thể phù hợp hơn.
+A managed secure web gateway/proxy placed far from users/servers adds **round-trip time, jitter, TLS handshake overhead, or traffic hairpins**. For industrial network controls, real-time media, ultra-low-latency systems, or flaky uplinks, local/hybrid controls often fit better.
 
-Không kết luận chỉ từ khoảng cách địa lý: hiệu năng còn phụ thuộc peering, route selection, congestion, CDN placement, protocol và client behavior. **Đo ở user vantage với tải/đường đi đại diện**, không lấy marketing latency làm số liệu sản xuất.
+Never judge by map distance alone: real latency depends on peering, routing, congestion, CDN PoPs, protocols, and client behavior. **Measure from user vantage points under representative load and paths**, never treating marketing latency as production truth.
 
-### 5.3. Khả năng tùy chỉnh/giải thích không đủ
+### 5.3. Insufficient Customizability or Explainability
 
-Tổ chức có thể cần:
+An organization may need:
 
-- Rules theo deep protocol/industrial network không có trong managed product.
-- Truy cập raw PCAP hay inline packet context để kiểm thử/điều tra.
-- Tùy chỉnh detector/IPS signatures hoặc inline fail-open/fail-closed theo safety requirements.
-- Tích hợp policy-as-code cụ thể, approval và promotion workflow.
-- Chạy OS/network agent hoặc crypto primitive chưa được nhà cung cấp hỗ trợ.
+- Deep protocol or industrial rules unavailable in managed products.
+- Raw PCAPs or inline packet context for testing/investigation.
+- Custom detector/IPS signatures or safety-aligned inline fail-open/fail-closed tuning.
+- Specific policy-as-code integrations, approvals, and promotion workflows.
+- OS/network agents or cryptographic primitives unsupported by the vendor.
 
-Nếu managed platform **chỉ cung cấp kết luận "blocked" mà không có rule ID, reason, source identity hoặc export khả dụng**, khó chứng minh kiểm soát đã hoạt động đúng.
+If a managed platform **reports only “blocked” without rule IDs, reasons, source identities, or usable exports**, proving control effectiveness becomes difficult.
 
-### 5.4. Vendor concentration risk
+### 5.4. Vendor Concentration Risk
 
-Khi một bên đồng thời cung cấp **DNS, CDN/WAF, DDoS mitigation, IAM, certificate issuance và log storage**, một outage/control-plane compromise có thể ảnh hưởng nhiều lớp bảo vệ cùng lúc. Mua nhiều tên sản phẩm từ **cùng hạ tầng/control plane** chưa tạo độc lập thực sự.
+When one vendor supplies **DNS, CDN/WAF, DDoS mitigation, IAM, cert issuance, and log storage**, a single outage or control-plane breach strikes multiple defensive layers at once. Buying several product names backed by **the same infrastructure/control plane** does not create true independence.
 
-Cần phân tích **correlated failure domains**, shared dependency, regional footprint, IAM/root credential và recovery options. Đôi khi kiến trúc hai providers còn tốn chi phí/vận hành nhiều hơn và gây lệch policy, nên đa nhà cung cấp cũng không mặc nhiên an toàn.
+Analyze **correlated failure domains**, shared dependencies, regional footprints, IAM/root credentials, and recovery paths. Multi-provider designs sometimes add cost/ops load and policy skew, so multi-vendor is not automatically safer either.
 
-### 5.5. Năng lực nội bộ mạnh với hạ tầng ổn định
+### 5.5. Strong Internal Teams with Stable Infrastructure
 
-Nếu đội nội bộ đã có firewall team/SOC 24/7, nền tảng HA được tự động hóa, security updates đúng hạn, DR được kiểm thử và policy chất lượng cao, thì **self-managed có thể hợp lý** về khả năng kiểm soát và chi phí. Đừng chuyển sang managed chỉ vì nhãn "cloud-native".
+If internal teams already run a 24/7 firewall/SOC group, automated HA platforms, timely patching, tested DR, and clean policies, **self-managed can win** on control and cost. Never switch to managed solely for the “cloud-native” label.
 
-### 5.6. Không thể thực hiện exit
+### 5.6. Inability to Execute an Exit
 
-Nếu hệ thống phụ thuộc **API độc quyền, rule language khó chuyển đổi, identity format riêng, logs không export hoặc dữ liệu không thể xóa/di chuyển**, tổ chức có thể mất quyền thương lượng và khả năng khôi phục khi nhà cung cấp thay đổi. Nếu **exit cost/timeline vượt risk appetite**, cần thiết kế adapter, chuẩn hóa export và diễn tập từ sớm hoặc chọn phương án khác.
+If systems depend on **proprietary APIs, untranslatable rule DSLs, custom identity formats, unexportable logs, or undeletable/immovable data**, the org loses leverage and recovery options if the vendor shifts terms. If **exit cost/timeline exceeds risk appetite**, build adapters, standardized exports, and early exit drills—or choose another option.
 
-## 6. Từ yêu cầu bảo mật đến tiêu chí quyết định đo được
+## 6. Turning Security Needs into Measurable Decision Criteria
 
-### 6.1. Chuyển mong muốn thành kiểm chứng
+### 6.1. Translating Vague Wishes into Verifiable Criteria
 
-| Mong muốn mơ hồ | Tiêu chí đủ cụ thể để đánh giá |
+| Vague wish | Specific criteria to evaluate |
 |---|---|
-| "Chống DDoS tốt" | Traffic scenarios được định nghĩa, protection scope L3/L4/L7, origin bypass controls, detection/mitigation visibility và khả năng thử nghiệm được cấp phép |
-| "WAF thông minh" | Coverage theo route, rule IDs, false-positive review, exception TTL, synthetic positive/negative tests |
-| "DNS ổn định" | Availability SLI từ nhiều regions, query correctness, delegation/DNSSEC, control-plane outage procedures |
-| "VPN bảo mật" | MFA/device posture, least privilege, session revocation, split tunnel/IPv6 policy, auth and app-level tests |
-| "Đủ compliance" | Data classification, jurisdiction, sub-processors, access/audit/retention mapping tới controls liên quan |
-| "SOC xử lý nhanh" | 24/7 coverage, measurable triage/notification/escalation times, verified incident exercises |
-| "Chi phí thấp" | 3-year TCO với scenarios peak traffic, log growth, incident response, egress, support, exit |
-| "Có thể chuyển provider" | Export config/policy/logs, portability proof, cutover/rollback rehearsal, contract deletion obligation |
+| “Strong DDoS defense” | Defined traffic scenarios, L3/L4/L7 scope, origin-bypass controls, detection/mitigation visibility, authorized testing |
+| “Smart WAF” | Route coverage, rule IDs, false-positive reviews, exception TTLs, synthetic positive/negative tests |
+| “Reliable DNS” | Multi-region availability SLIs, query accuracy, delegation/DNSSEC, control-plane outage procedures |
+| “Secure VPN” | MFA/device posture, least privilege, session revocation, split-tunnel/IPv6 policies, auth and app tests |
+| “Compliant” | Data classification, jurisdiction, sub-processors, access/audit/retention mapped to controls |
+| “Fast SOC” | 24/7 coverage, measurable triage/notification/escalation times, verified incident drills |
+| “Low cost” | 3-year TCO across peak traffic, log growth, IR, egress, support, and exit |
+| “Switchable provider” | Config/policy/log exports, portability proof, cutover/rollback drills, contractual deletion |
 
-### 6.2. Ưu tiên theo rủi ro kinh doanh
+### 6.2. Prioritize by Business Risk
 
-Đối với mỗi use case, mô tả **assets, threat actors, attack paths, impact và risk acceptance**. Ví dụ DDoS trước public API có thể gây ngừng kinh doanh, trong khi IDS cho mạng lab có thể chấp nhận log trễ và downtime nhiều hơn.
+For each use case, state **assets, threat actors, attack paths, impact, and risk acceptance**. DDoS on a public API can halt revenue, whereas lab-network IDS tolerates log lag and longer downtime.
 
-Đừng cho cả hai bài toán cùng một weight/SLA chỉ vì dùng chung thuật ngữ "bảo mật mạng".
+Never assign identical weights/SLAs merely because both share the label “network security.”
 
-### 6.3. Biến kiểm thử thành điều kiện phê duyệt
+### 6.3. Make Testing an Approval Gate
 
-Một security architecture option chỉ nên qua vòng pilot khi có:
+A security architecture option passes pilot review only when backed by:
 
-1. **Pass/fail criteria** gắn với business/application.
-2. **Positive control**: lưu lượng được phép vẫn chạy đúng.
-3. **Negative control**: lưu lượng trái policy bị chặn tại đúng PEP.
-4. **Measurement validity**: logs và metrics có mẫu số/timestamp/vantage tin cậy.
-5. **Change/rollback plan**: có cách khôi phục an toàn khi rule gây outage.
-6. **Data handling**: biết plaintext/metadata/key được xử lý ở đâu và bởi ai.
-7. **Ownership**: RACI, on-call/escalation, bản ghi risk acceptance.
+1. **Pass/fail criteria** tied to business/applications.
+2. **Positive controls:** permitted traffic still runs cleanly.
+3. **Negative controls:** out-of-policy traffic blocks at the exact PEP.
+4. **Measurement validity:** logs/metrics hold reliable denominators, timestamps, and vantage points.
+5. **Change/rollback plans:** safe recovery if rules cause outages.
+6. **Data handling:** where plaintext, metadata, and keys sit and who accesses them.
+7. **Ownership:** RACI, on-call/escalation, and documented risk acceptance.
 
-## 7. Hard gates: lọc trước khi tính điểm
+## 7. Hard Gates: Filtering Before Scoring
 
-### 7.1. Mẫu cổng đánh giá
+### 7.1. Evaluation Gate Template
 
-| Gate | Câu hỏi | Khi không đạt |
+| Gate | Question | If failed |
 |---|---|---|
-| **G1 — Legal/data residency** | Dữ liệu/logs, keys và truy cập bên thứ ba đáp ứng quy định? | Không chọn cho workload đó |
-| **G2 — Security ownership** | Có quyền audit, export, review policies và chứng minh control? | Không chọn nếu là yêu cầu bắt buộc |
-| **G3 — Network compatibility** | Protocol, IPv6, VPN/PKI, latency và traffic paths hỗ trợ? | Thiết kế lại/hybrid hoặc loại |
-| **G4 — Availability/failover** | Dependency, outage mode, SLO/RTO/RPO phù hợp hệ trọng yếu? | Loại hoặc bổ sung control độc lập |
-| **G5 — Incident operations** | Có báo sự cố, log preservation, support và contact 24/7 nếu cần? | Loại hoặc ký service tier phù hợp |
-| **G6 — Identity/key governance** | SSO/MFA/PAM/SCIM, key custody, break-glass, offboarding khả thi? | Loại nếu không giảm được rủi ro |
-| **G7 — Budget/exit viability** | TCO worst-case và exit/rollback nằm trong giới hạn? | Chọn option khác hoặc thay scope |
+| **G1 — Legal/data residency** | Do data/logs, keys, and third-party access meet rules? | Disqualify for that workload |
+| **G2 — Security ownership** | Can we audit, export, review policies, and prove controls? | Disqualify if mandatory |
+| **G3 — Network compatibility** | Are protocols, IPv6, VPN/PKI, latency, and paths supported? | Redesign/hybrid or disqualify |
+| **G4 — Availability/failover** | Do dependencies, fail modes, SLO/RTO/RPO fit critical systems? | Disqualify or add independent controls |
+| **G5 — Incident operations** | Are incident alerts, log retention, support, and 24/7 contacts adequate? | Disqualify or buy matching tier |
+| **G6 — Identity/key governance** | Are SSO/MFA/PAM/SCIM, key custody, break-glass, and offboarding feasible? | Disqualify unless risk mitigated |
+| **G7 — Budget/exit viability** | Do worst-case TCO and exit/rollback stay within bounds? | Pick another option or narrow scope |
 
-Mỗi gate phải có **owner, evidence reference, PASS/FAIL/UNKNOWN và expiration date**. `UNKNOWN` không được tự coi là PASS; nếu thiếu bằng chứng, yêu cầu demo/contract hoặc pilot. Một gate có thể không áp dụng với hệ thống nhất định; ghi **N/A cùng lý do**, không loại tùy tiện.
+Each gate needs an **owner, evidence reference, PASS/FAIL/UNKNOWN status, and expiration date**. `UNKNOWN` never defaults to PASS; demand demos, contracts, or pilots for missing proof. If a gate genuinely does not apply, record **N/A with rationale** rather than silently dropping it.
 
-### 7.2. Ví dụ policy-as-intent
+### 7.2. Policy-as-Intent Example
 
 ~~~yaml
-# MẪU QUYẾT ĐỊNH, không phải tệp triển khai.
+# DECISION TEMPLATE, not a deployment manifest.
 use_case: public-api-waf
 criticality: high
 hard_gates:
@@ -269,77 +269,77 @@ hard_gates:
 decision: do-not-approve-until-required-gates-pass
 ~~~
 
-## 8. Ma trận chấm điểm có trọng số: dùng sau hard gates
+## 8. Weighted Scoring Matrix: Use Only After Hard Gates
 
-### 8.1. Công thức
+### 8.1. Formula
 
-Khi các phương án đều **đạt hard gates**, có thể đánh giá theo tiêu chí có trọng số:
+Once candidates **pass all hard gates**, score across weighted criteria:
 
 \[
 S(o)=\sum_{i=1}^{n} w_i\,r_i(o),
 \qquad \sum_{i=1}^{n}w_i=1
 \]
 
-Trong đó \(o\) là phương án, \(w_i\) là trọng số, \(r_i\) là điểm **đã chuẩn hóa** (ví dụ 1–5, càng cao càng tốt). Điểm giúp **so sánh có hệ thống**, không thay risk acceptance hoặc bằng chứng kỹ thuật.
+Where \(o\) is the option, \(w_i\) is the weight, and \(r_i\) is the **normalized rating** (e.g., 1–5, higher is better). Scores provide **structured comparison**, never replacing risk acceptance or engineering evidence.
 
-### 8.2. Bộ tiêu chí tham khảo
+### 8.2. Reference Criteria Set
 
-| Tiêu chí | Trọng số minh họa | Định nghĩa 5 điểm |
+| Criterion | Illustrative weight | 5-point definition |
 |---|---:|---|
-| Security coverage & auditability | 25% | Controls phù hợp threat model, đo được, có evidence và tuning |
-| Availability & resilience | 20% | SLO/DR/bypass/incident behavior đã chứng minh qua pilot |
-| Operations capability | 15% | Đội trực, patch/scale/on-call, escalation rõ và đủ quyền |
-| Performance & compatibility | 15% | Latency/pps/throughput/protocols đạt requirement ở peak |
-| TCO & predictability | 15% | Có dự toán và worst-case margin kiểm chứng, exit cost rõ |
-| Portability & control | 10% | Policy/log export, open interfaces, reversible cutover |
-| **Tổng** | **100%** | |
+| Security coverage & auditability | 25% | Controls match threat model, measurable, backed by evidence and tuning |
+| Availability & resilience | 20% | SLO/DR/bypass/incident behavior proven in pilot |
+| Operations capability | 15% | Clear staffing, patching/scaling/on-call, escalation, and privileges |
+| Performance & compatibility | 15% | Latency/pps/throughput/protocols meet peak requirements |
+| TCO & predictability | 15% | Validated forecasts, worst-case margins, clear exit cost |
+| Portability & control | 10% | Policy/log exports, open interfaces, reversible cutover |
+| **Total** | **100%** | |
 
-### 8.3. Ví dụ điểm **giả định** sau khi PASS tất cả gates
+### 8.3. Hypothetical Score Example After Passing All Gates
 
-| Tiêu chí | Weight | Self-managed | Managed A | Hybrid |
+| Criterion | Weight | Self-managed | Managed A | Hybrid |
 |---|---:|---:|---:|---:|
-| Security coverage | 0,25 | 3 | 4 | 4 |
-| Availability | 0,20 | 3 | 5 | 4 |
-| Operations | 0,15 | 2 | 4 | 4 |
-| Performance | 0,15 | 5 | 3 | 4 |
-| TCO | 0,15 | 3 | 4 | 3 |
-| Portability | 0,10 | 5 | 2 | 4 |
-| **Weighted score (1–5)** | **1,00** | **3,35** | **3,85** | **3,85** |
+| Security coverage | 0.25 | 3 | 4 | 4 |
+| Availability | 0.20 | 3 | 5 | 4 |
+| Operations | 0.15 | 2 | 4 | 4 |
+| Performance | 0.15 | 5 | 3 | 4 |
+| TCO | 0.15 | 3 | 4 | 3 |
+| Portability | 0.10 | 5 | 2 | 4 |
+| **Weighted score (1–5)** | **1.00** | **3.35** | **3.85** | **3.85** |
 
-Các con số do bài học **tự đặt để minh họa cách tính**, không đại diện nhà cung cấp nào. Ví dụ self-managed:
+Numbers are **invented solely to illustrate arithmetic**, representing no real vendor. Self-managed example:
 
 \[
-0{,}25(3)+0{,}20(3)+0{,}15(2)+0{,}15(5)+0{,}15(3)+0{,}10(5)=3{,}35.
+0.25(3)+0.20(3)+0.15(2)+0.15(5)+0.15(3)+0.10(5)=3.35.
 \]
 
-Với những con số giả định trên, **managed A và hybrid cùng đạt 3,85** nhưng có điểm mạnh khác nhau; tổng điểm bằng nhau không có nghĩa mức rủi ro tương đồng. Cần phân tích độ nhạy, uncertainty và risk appetite.
+Under these hypothetical inputs, **Managed A and Hybrid tie at 3.85** with distinct strengths; equal totals never imply equal risk profiles. Run sensitivity analysis on uncertain weights and risk appetite.
 
-### 8.4. Không dùng score để che hard gate
+### 8.4. Never Let High Scores Mask Failed Hard Gates
 
-Nếu Managed A **không cho xuất logs trong thời hạn điều tra bắt buộc**, nó **không đạt G2/G5** dù được 4,7/5 ở các tiêu chí còn lại. Phải loại hoặc đưa ra một kiến trúc bù trừ đạt gate trước khi so điểm.
+If Managed A **blocks log exports within mandatory investigation windows**, it **fails G2/G5** even if it scores 4.7/5 everywhere else. Disqualify it or build a compliant compensating architecture before scoring.
 
-### 8.5. Sensitivity analysis
+### 8.5. Sensitivity Analysis
 
-Thử thay trọng số availability từ 20% lên 35% với việc giảm các trọng số khác theo ưu tiên kinh doanh, hoặc tăng TCO trong kịch bản traffic/log growth. Nếu phương án thắng liên tục thay đổi theo các giả định dễ dịch chuyển, **ADR phải ghi quyết định là conditional và yêu cầu đo thêm**.
+Try shifting availability weight from 20% to 35% (reducing others proportionally), or raising TCO under traffic/log growth scenarios. If the winning option keeps flipping under plausible shifts, **the ADR must mark the decision conditional and require further measurement**.
 
-Không tự coi điểm số có hai chữ số sau dấu phẩy là độ chính xác thực: mức tin cậy của **dữ liệu và cách gán điểm** quan trọng hơn tính toán.
+Never treat two-decimal scores as physical precision: **data confidence and rating rigor** matter far more than arithmetic.
 
-## 9. Total Cost of Ownership: so chi phí vận hành đúng cách
+## 9. Total Cost of Ownership: Comparing Operational Costs Fairly
 
-### 9.1. Những nhóm chi phí không được bỏ sót
+### 9.1. Cost Categories Never to Omit
 
-| Nhóm | Self-managed thường có | Managed service thường có |
+| Category | Self-managed typically incurs | Managed service typically incurs |
 |---|---|---|
-| Initial implementation | Thiết bị, license, HA setup, CI/CD, hardening, integration | Onboarding, DNS/routing changes, migration, identity/agent integration |
-| Infrastructure | Servers/VMs, rack, links, storage, appliance lifecycle | Platform subscription, traffic/request/seat/event-based charges |
-| Operations | FTE, 24/7 on-call, patching, rules, capacity, renewals | Retained FTE, provider management, change reviews, incident coordination |
-| Telemetry | SIEM/logging pipelines, PCAP, storage, backups, retention | Ingest/export, query, log storage, egress, data processing fees |
-| Resilience | Secondary sites, HA, DR tests, overprovisioning | Higher service tier, multiple regions/providers, failover orchestration |
-| Security compliance | Audit, pen-test, rule review, vulnerability handling | Vendor due diligence, audit artifacts, data processing agreements, compliance gap controls |
-| Incident response | Forensics staff/tools, downtime, external responders | Retainer, premium response, support tier, customer-owned recovery |
-| Change/exit | Hardware refresh, migration of automation/operating procedures | Policy export, data retrieval, DNS/cert migration, provider lock-in, deletion verification |
+| Initial implementation | Hardware, licenses, HA setup, CI/CD, hardening, integration | Onboarding, DNS/routing edits, migration, identity/agent setup |
+| Infrastructure | Servers/VMs, racks, circuits, storage, hardware refresh | Platform subscriptions, traffic/request/seat/event billing |
+| Operations | FTEs, 24/7 on-call, patching, rules, capacity, renewals | Retained FTEs, vendor management, change reviews, incident coordination |
+| Telemetry | SIEM/log pipelines, PCAPs, storage, backups, retention | Ingest/export, query, log storage, egress, data-processing fees |
+| Resilience | Secondary sites, HA, DR drills, overprovisioning | Higher service tiers, multi-region/vendor, failover orchestration |
+| Security compliance | Audits, pen tests, rule reviews, vuln management | Vendor due diligence, audit artifacts, DPAs, compliance gap controls |
+| Incident response | Forensics staff/tools, downtime, external IR | Retainers, premium response, support tiers, customer-owned recovery |
+| Change/exit | Hardware refreshes, automation/SOP migration | Policy exports, data retrieval, DNS/cert migration, lock-in, deletion proof |
 
-### 9.2. Mô hình so sánh theo chu kỳ
+### 9.2. Multi-Year Comparison Model
 
 \[
 \begin{aligned}
@@ -351,115 +351,115 @@ TCO_{\mathrm{managed}} &= Subscription + Usage + Integration + RetainedStaff\\
 \end{aligned}
 \]
 
-**Đừng cộng một khoản hai lần:** ví dụ `Infra` đã bao gồm HA thì không thêm HA/DR nữa; `Subscription` đã bao gồm SOC response thì không tính lại như premium support. Chọn **horizon 3–5 năm** phù hợp vòng đời thiết bị/hợp đồng, dùng NPV khi so dòng tiền dài hạn và lãi suất chiết khấu đáng kể.
+**Never double-count line items:** if `Infra` already covers HA, omit separate `HA/DR`; if `Subscription` includes SOC response, omit redundant `PremiumSupport`. Use a **3–5 year horizon** matching asset/contract lifecycles, applying NPV discounting when long cash flows and discount rates matter.
 
-### 9.3. Ví dụ số **giả định** (đơn vị: triệu đồng/năm)
+### 9.3. Hypothetical Numeric Example (Units: Million VND/Year)
 
-| Khoản | Self-managed | Managed |
+| Line item | Self-managed | Managed |
 |---|---:|---:|
-| Đầu tư/setup chia đều 3 năm | 120 | 40 |
-| Staff trực tiếp giữ lại | 360 | 120 |
-| Infrastructure + HA/DR | 180 | 0 (bao gồm subscription theo giả định) |
+| Setup/capex amortized over 3 years | 120 | 40 |
+| Retained direct staff | 360 | 120 |
+| Infrastructure + HA/DR | 180 | 0 (assumed inside subscription) |
 | Licenses/subscription | 75 | 350 |
 | Usage-based traffic/logging/egress | 50 | 180 |
 | Security audit/support/IR reserve | 65 | 70 |
-| **Tổng dự toán/năm** | **850** | **760** |
+| **Estimated annual total** | **850** | **760** |
 
-Trong kịch bản cơ sở, managed thấp hơn **90 triệu đồng/năm**. Nhưng nếu peak traffic/log export tăng làm usage cost tăng thêm **150 triệu đồng/năm**, managed thành **910 triệu đồng/năm**, cao hơn self-managed **60 triệu**. Đổi lại có thể là năng lực DDoS/availability tốt hơn; phải xét **rủi ro còn lại và outcome**, không chỉ chi phí.
+In the base scenario, managed is **90 million VND/year** cheaper. Yet if peak traffic/log exports push usage fees up by **150 million VND/year**, managed climbs to **910 million VND/year**—**60 million** above self-managed. In exchange, it may offer stronger DDoS/availability capacity; weigh **residual risk and outcomes**, not cost alone.
 
-Các số này **không phải báo giá**, và không bao gồm thuế, tỷ giá, giá vốn, lợi ích vô hình, NPV hay giá trị kỳ vọng của outage nếu các khoản đó chưa được mô hình hóa. Đừng lấy chúng làm ngân sách thật.
+These numbers are **not price quotes**, omitting taxes, FX, cost of capital, intangibles, NPV, and unmodeled outage expectations. Never use them as real budgets.
 
-### 9.4. Dự báo biến động và "bill shock"
+### 9.4. Forecasting Variance and “Bill Shock”
 
-Một dịch vụ có thể thu phí theo:
+Services may meter by:
 
-- **Requests / WAF inspections:** traffic bot/attack tăng cũng có thể ảnh hưởng lượng request tính phí tùy điều khoản.
-- **Bandwidth / egress:** số GB qua CDN/proxy/tunnel, routing giữa regions.
-- **Log ingest / retention / query:** log verbosity, security events trong attack, giữ logs cho IR.
-- **Endpoint/users/seats:** devices tăng, MDM/EDR integration, contractor accounts.
-- **Keys/certificates:** số cert issued/renewed, HSM operations, CA signing requests.
-- **Protected IPs / rules / private tunnels:** scale theo topology.
-- **Premium support/response:** severity, service tier, 24/7 analyst coverage.
+- **Requests / WAF inspections:** bot/attack spikes can inflate billable requests depending on contract terms.
+- **Bandwidth / egress:** GB through CDNs/proxies/tunnels and inter-region routing.
+- **Log ingest / retention / query:** verbosity, security floods during attacks, IR retention holds.
+- **Endpoints/users/seats:** device growth, MDM/EDR links, contractor accounts.
+- **Keys/certificates:** issued/renewed certs, HSM ops, CA signings.
+- **Protected IPs / rules / private tunnels:** scaling with topology.
+- **Premium support/response:** severity tiers, 24/7 analyst coverage.
 
-Kiểm tra **pricing units, minimum commitments, burst tiers, included quotas, overage alerts, data-export charges và renewal terms**. Không giả định DDoS mitigation miễn phí mọi loại attack traffic hoặc giá "per request" áp y hệt cho requests bị chặn.
+Check **pricing units, minimum commitments, burst tiers, included quotas, overage alerts, data-export charges, and renewal terms**. Never assume DDoS mitigation waives all attack traffic or bills blocked requests identically.
 
-### 9.5. Giá của một sự cố có xác suất
+### 9.5. Probabilistic Incident Cost
 
-Chi phí kỳ vọng của gián đoạn có thể mô hình hóa sơ bộ:
+Expected disruption loss can be roughly framed as:
 
 \[
 E[\mathrm{loss}]=\sum_j P(\mathrm{incident}_j)\times Impact_j.
 \]
 
-Đây là một công cụ ra quyết định, **không phải xác suất đáng tin nếu không có dữ liệu**. Dùng các kịch bản lower/base/upper bound, nêu assumptions và confidence. Managed có thể đắt hơn phí định kỳ nhưng giảm rủi ro outage nghiêm trọng; cũng có thể tạo correlated provider failure mới.
+This aids structured thinking—it is **not reliable probability without historical data**. Build low/base/upper bounds, stating assumptions and confidence. Managed options may cost more regularly while curbing catastrophic outage losses, yet can also introduce new correlated vendor-failure risk.
 
-## 10. SLA, SLO, RTO, RPO: hợp đồng không thay phép đo
+## 10. SLA, SLO, RTO, RPO: Contracts Never Replace Measurement
 
-### 10.1. Định nghĩa đúng
+### 10.1. Accurate Definitions
 
-| Khái niệm | Câu hỏi | Cách dùng |
+| Concept | Question | Practical use |
 |---|---|---|
-| **SLA** | Provider cam kết điều gì và có remedy nào nếu vi phạm? | Contractual measure, exclusions, support credits |
-| **SLI** | Mình đo thực tế user/business success thế nào? | Synthetic và real traffic, eligibility/time window |
-| **SLO** | Mức mục tiêu nội bộ cho user journey là bao nhiêu? | Error budget, incident priorities, release risk |
-| **RTO** | Sau gián đoạn, cần phục hồi chức năng trong bao lâu? | DR plan, cutover/rollback deadline |
-| **RPO** | Có thể mất bao nhiêu dữ liệu/trạng thái đã lưu? | Backup/config/log replication, data recovery |
-| **MTTR** | Thời gian trung bình khắc phục/khôi phục theo định nghĩa nào? | Metric vận hành, cần chỉ rõ population/window |
-| **MTTD/MTTA** | Mất bao lâu phát hiện và thừa nhận/cấp người xử lý? | SOC escalation và response workflow |
+| **SLA** | What does the provider promise and what remedies apply on breach? | Contractual terms, exclusions, support credits |
+| **SLI** | How do we measure actual user/business success? | Synthetic and live traffic, eligibility/time windows |
+| **SLO** | What internal target applies to user journeys? | Error budgets, incident priorities, release gates |
+| **RTO** | How fast must functionality restore after disruption? | DR plans, cutover/rollback deadlines |
+| **RPO** | How much saved data/state can be lost? | Backup/config/log replication, data recovery |
+| **MTTR** | Mean time to repair/restore under which exact definition? | Operational metric; specify sample population/window |
+| **MTTD/MTTA** | How long to detect and acknowledge/assign? | SOC escalation and response workflows |
 
-**SLA credit không trả lại toàn bộ thiệt hại kinh doanh.** Ví dụ provider có SLA 99,95% ở scope của họ, nhưng client vẫn không dùng được API vì DNS delegate sai hoặc origin down. SLI của người dùng có thể thấp hơn dù provider vẫn đáp ứng SLA theo hợp đồng.
+**SLA credits never reimburse full business losses.** A provider may hit 99.95% edge SLA while users still cannot hit your API due to bad DNS delegation or a dead origin. User SLIs can fail while the vendor contractually meets its SLA.
 
-### 10.2. Ví dụ availability và error budget
+### 10.2. Availability and Error Budget Example
 
-Nếu một dịch vụ đặt **SLO 99,9% time-based** trong 30 ngày (43.200 phút), ngân sách gián đoạn theo mô hình đó là:
+For a **99.9% time-based SLO** over 30 days (43,200 minutes), allowed downtime budget is:
 
 \[
-(1-0{,}999)\times 43.200=43{,}2\ \text{phút}.
+(1-0.999)\times 43{,}200=43.2\ \text{minutes}.
 \]
 
-Không tự áp 43,2 phút vào **request-based SLO** hoặc một SLA tính monthly billing periods với exclusions khác. Đọc chính xác definitions về planned maintenance, partial outages, dependencies, minimum volume, no-data và service credits.
+Never apply 43.2 minutes blindly to a **request-based SLO** or monthly billing SLAs carrying distinct exclusions. Read exact definitions of planned maintenance, partial outages, dependencies, minimum volume, no-data gaps, and service credits.
 
-### 10.3. Fail-open hay fail-closed?
+### 10.3. Fail-Open or Fail-Closed?
 
-Một managed security service outage đặt tổ chức trước lựa chọn:
+A managed security outage forces a choice:
 
-| Thành phần | Fail-open: có thể tiếp tục lưu lượng | Fail-closed: có thể chặn lưu lượng |
+| Component | Fail-open: traffic continues | Fail-closed: traffic blocks |
 |---|---|---|
-| Secure web gateway/SWG | Người dùng đi thẳng Internet, **mất inspection** | Giảm rủi ro bypass nhưng làm việc bị gián đoạn |
-| WAF/edge proxy | Bypass WAF sang origin nếu có route | Ngăn access, có thể gây outage toàn site |
-| Identity-aware proxy | Bỏ qua check sẽ phá zero-trust | Deny khi không verify được identity |
-| Private PKI/OCSP | Soft fail khi revocation service unavailable có thể được một số client cho phép | Hard fail làm nhiều clients bị từ chối |
-| DNS security | Dùng resolver fallback không filter có thể làm giảm protection | Chặn phân giải/ứng dụng nếu không có resolver |
+| Secure web gateway/SWG | Users hit Internet directly, **losing inspection** | Cuts bypass risk yet disrupts work |
+| WAF/edge proxy | Bypass WAF to origin if reachable | Blocks access, risks full site outage |
+| Identity-aware proxy | Skipping checks breaks Zero Trust | Denies when identity cannot verify |
+| Private PKI/OCSP | Soft-fail when revocation is unreachable may pass some clients | Hard-fail denies many clients |
+| DNS security | Unfiltered fallback resolvers weaken protection | Breaks resolution/apps without resolvers |
 
-**Đây là các trade-offs chứ không phải cấu hình chung.** Với giao dịch nhạy cảm, fail-open có thể vi phạm hard gate; với safety-critical systems, fail-closed ở một gateway có thể tạo nguy hiểm. Quyết định theo **threat model, safety, business criticality và chính sách**; diễn tập hậu quả thực tế.
+**These are trade-offs, not universal defaults.** For sensitive transactions, fail-open violates hard gates; for safety-critical systems, gateway fail-closed can create physical hazards. Decide by **threat model, safety, business criticality, and policy**, then drill real consequences.
 
-### 10.4. Hợp đồng cần ghi chi tiết
+### 10.4. Contract Details Worth Demanding
 
-Không chỉ hỏi "uptime 99,9%?" mà còn:
+Look beyond “99.9% uptime?” and ask:
 
-1. **Measurement boundary:** tính tại provider edge, customer tenant hay end-to-end?
-2. **Coverage:** region, IPv4/IPv6, DNS/API/control plane/data plane có nằm trong SLA không?
-3. **Exclusions:** attack traffic, customer misconfiguration, maintenance, dependencies?
-4. **Remedy:** service credit, escalation, exit rights, data return, incident notice?
-5. **Support:** response targets và quyền kích hoạt emergency action khi attack đang diễn ra?
-6. **Resilience:** multi-AZ/region, control-plane outage handling, key/certificate renewal?
-7. **Evidence:** audit/log export, logs retention, forensic preservation, data deletion?
+1. **Measurement boundary:** measured at provider edge, customer tenant, or end-to-end?
+2. **Coverage:** are all regions, IPv4/IPv6, DNS/API/control plane/data plane covered?
+3. **Exclusions:** attack traffic, customer misconfigs, maintenance, third-party dependencies?
+4. **Remedies:** service credits, escalations, exit rights, data return, incident notices?
+5. **Support:** response targets and authority to trigger emergency actions mid-attack?
+6. **Resilience:** multi-AZ/region, control-plane outage behavior, key/cert renewals?
+7. **Evidence:** audit/log exports, retention, forensic holds, data deletion?
 
-## 11. Phụ thuộc mới: provider control plane, connectivity và identity
+## 11. New Dependencies: Provider Control Plane, Connectivity, and Identity
 
-### 11.1. Managed solution cũng cần hoạt động khi control plane hỏng
+### 11.1. Managed Solutions Must Survive Control-Plane Outages
 
-Đánh giá khác nhau giữa:
+Evaluate separately:
 
-- **Data plane failure:** traffic không được phục vụ hoặc inspection không hoạt động.
-- **Control plane failure:** không đổi rule/DNS/cert/identity được, nhưng data plane có thể vẫn chạy với cấu hình hiện tại.
-- **Management plane failure:** dashboard/API/SSO không truy cập được, không thể xem hoặc can thiệp.
-- **Logging/telemetry failure:** hệ thống có thể chạy nhưng SOC bị mù.
-- **Billing/quota suspension:** tài nguyên bị giới hạn hoặc chính sách sử dụng thay đổi theo contract.
+- **Data plane failure:** traffic drops or inspection halts.
+- **Control plane failure:** cannot update rules/DNS/certs/identities, though existing data planes may keep running.
+- **Management plane failure:** dashboards/APIs/SSO unreachable; cannot inspect or intervene.
+- **Logging/telemetry failure:** traffic runs while SOC goes blind.
+- **Billing/quota suspension:** resources throttled or policies altered per contract terms.
 
-Một dịch vụ cam kết "multi-region" chưa chắc **control plane, audit export và identity provider** cũng đa vùng/độc lập.
+A “multi-region” service claim does not guarantee **control planes, audit exports, and identity providers** are equally multi-region or independent.
 
-### 11.2. Bản đồ phụ thuộc
+### 11.2. Dependency Map
 
 ~~~mermaid
 flowchart TD
@@ -474,131 +474,131 @@ flowchart TD
     ORIGIN --> DB["Backend and data"]
 ~~~
 
-Nếu Identity Provider mất và đội vận hành không thể đăng nhập provider console, vấn đề có thể trở nên nguy hiểm đúng lúc cần thay WAF rule. Thiết kế **break-glass access** phải vừa tồn tại vừa được bảo vệ (hardware MFA, restricted approvals, immutable audit), không chỉ là một tài khoản shared-admin với mật khẩu không kiểm soát.
+If your Identity Provider fails and ops cannot log into the vendor console right when an emergency WAF rule is needed, outages compound. Design **break-glass access** that both exists and stays locked down (hardware MFA, scoped approvals, immutable audits)—never an unmonitored shared-admin password.
 
-### 11.3. Failure-mode matrix
+### 11.3. Failure-Mode Matrix
 
-| Sự cố | Ảnh hưởng khả dĩ | Bằng chứng/test cần |
+| Failure | Possible impact | Required evidence/tests |
 |---|---|---|
-| Provider edge region down | Route failover, latency/outage | Multi-vantage synthetic, region cutover tabletop |
-| Control plane/API down | Rules không deploy, cert rotation trễ | Read-only status + change freeze/runbook |
-| SSO federation down | Team không vào console | Break-glass drill với audit |
-| Log export pipeline down | Mất điều tra/chứng minh policy | Freshness/no-data alerts và buffer plan |
-| Managed CA renewal fails | Cert hết hạn gây TLS outage | Served-cert expiry & renewal failure alerts |
-| Quota/rate limit exceeded | Requests/detections/logs bị drop hoặc tăng phí | Controlled capacity estimates, overage alarms |
-| Region data residency drift | Compliance violation | Contract, region config, data location evidence |
-| Provider config compromise | Rule allow rộng, route/cert bị sửa | IaC drift detection, immutable audit, scoped roles |
-| DNS delegation wrong | User không resolve đúng dù edge healthy | DNS integrity monitoring, rollback procedure |
-| Provider termination/change of terms | Không đủ thời gian di chuyển | Tested export/exit plan, notice period |
+| Provider edge region down | Route failover, latency/outage | Multi-vantage synthetic probes, region cutover tabletop |
+| Control plane/API down | Rules frozen, cert rotations stall | Read-only status + change-freeze runbooks |
+| SSO federation down | Team locked out of console | Audited break-glass drills |
+| Log export pipeline down | Blind forensics/compliance gap | Freshness/no-data alerts and buffering plans |
+| Managed CA renewal fails | Expired certs trigger TLS outages | Served-cert expiry & renewal-failure alerts |
+| Quota/rate limit hit | Requests/detections/logs drop or incur overages | Controlled capacity estimates, overage alarms |
+| Regional data-residency drift | Compliance breach | Contracts, region configs, data-location proof |
+| Provider config compromise | Overbroad rules, altered routes/certs | IaC drift detection, immutable audits, scoped roles |
+| Wrong DNS delegation | Users fail resolution despite healthy edge | DNS integrity monitoring, rollback procedures |
+| Provider termination/term change | Insufficient migration runway | Tested export/exit plans, notice periods |
 
-**Không suy cả provider bị lỗi từ một client timeout.** Kiểm tra DNS, proxy, firewall, origin, identity, route và phép đo độc lập để xác định fault domain.
+**Never blame the entire provider from one client timeout.** Check DNS, proxies, firewalls, origins, identities, routes, and independent probes to isolate the fault domain.
 
-## 12. Observability và quyền kiểm toán là tiêu chí chọn nhà cung cấp
+## 12. Observability and Audit Rights as Selection Criteria
 
-### 12.1. Tối thiểu cần quan sát gì?
+### 12.1. Minimum Signals Needed
 
-Đối với WAF/firewall:
+For WAFs/firewalls:
 
-- Source/destination zone hoặc identity theo khả năng, action ALLOW/DENY, rule ID, policy version, UTC.
-- Traffic counts/bytes/requests, blocked vs allowed, false-positive indicators, config change audit.
-- Session/NAT/flow mapping nếu cần quy kết endpoint theo thời gian.
+- Source/destination zones or identities where available, ALLOW/DENY actions, rule IDs, policy versions, UTC timestamps.
+- Traffic counts/bytes/requests, blocked vs. allowed, false-positive signals, config-change audits.
+- Session/NAT/flow mappings if tracing endpoints over time.
 
-Đối với DNS:
+For DNS:
 
-- Query health/latency/rcode, zone/delegation changes, DNSSEC validation/serving context.
-- Logs theo tenant và mục đích, hạn chế raw query names nếu chứa dữ liệu cá nhân.
+- Query health/latency/rcodes, zone/delegation changes, DNSSEC validation/serving context.
+- Tenant/purpose-scoped logs, masking raw query names if they carry personal data.
 
-Đối với ZTNA/VPN:
+For ZTNA/VPN:
 
-- User/device identity, connection/session IDs, policy decision, resource accessed.
-- MFA/device posture evidence và revocation outcomes.
+- User/device identities, connection/session IDs, policy decisions, accessed resources.
+- MFA/device posture evidence and revocation outcomes.
 
-Đối với IDS/IPS/SOC:
+For IDS/IPS/SOC:
 
-- Detection provenance, sensor mode, confidence, rule/signature version, actual enforcement action.
-- Triage/escalation timestamps, ticket owner, incident disposition, evidence retention.
+- Detection provenance, sensor modes, confidence, rule/signature versions, actual enforcement actions.
+- Triage/escalation timestamps, ticket owners, incident dispositions, evidence retention.
 
-### 12.2. Telemetry có thể mất đúng lúc bị tấn công
+### 12.2. Telemetry Often Drops Right When Attacks Hit
 
-Trong DDoS/HTTP flood hoặc sự cố provider, logs có thể **sampling, rate limiting, delayed ingestion hoặc dropped events**. Đừng coi số "0 alerts" là không có traffic xấu khi collector đã down. Cần:
+During DDoS/HTTP floods or provider outages, logs face **sampling, rate limits, ingest lag, or dropped events**. Never read “0 alerts” as clean traffic if collectors died. Require:
 
-1. Cơ chế **no-data/heartbeat** riêng.
-2. Biết **sampling semantics** và total counts trước sampling.
-3. Có **raw export hoặc forensics access** trong các cửa sổ incident.
-4. Gắn **timestamp UTC, timezone, request IDs và control version**.
-5. Có retention phù hợp IR và quyền truy cập giới hạn cho dữ liệu nhạy cảm.
+1. Dedicated **no-data/heartbeat** alerts.
+2. Explicit **sampling semantics** and pre-sampling totals.
+3. **Raw exports or forensics access** during incident windows.
+4. **UTC timestamps, timezones, request IDs, and control versions**.
+5. IR-aligned retention and restricted access for sensitive fields.
 
-### 12.3. Kiểm soát việc mở plaintext
+### 12.3. Controlling Plaintext Exposure
 
-Một managed WAF/SWG/TLS inspection service có thể terminate TLS và nhìn thấy HTTP headers/body; đây là **trust boundary mới**, có nguy cơ ghi nhận cookies, bearer tokens, PII. Khi evaluation:
+A managed WAF/SWG/TLS inspection service terminates TLS and views HTTP headers/bodies—creating a **new trust boundary** exposed to logging cookies, bearer tokens, and PII. During evaluation:
 
-- Xác định dữ liệu nào được inspect, lưu log, sample và chia sẻ với sub-processors.
-- Kiểm tra **encrypted at rest/in transit, key custody, role-based access, tenant isolation**.
-- Xây chính sách **redaction, data minimization, retention và legal hold**.
-- Không triển khai interception trái phép, không bỏ certificate pinning hoặc xác minh server identity.
-- Nếu không cần plaintext, ưu tiên metadata/endpoint telemetry và explicit privacy-preserving policies.
+- Specify exactly which data gets inspected, logged, sampled, and shared with sub-processors.
+- Verify **encryption at rest/in transit, key custody, RBAC, and tenant isolation**.
+- Define **redaction, data minimization, retention, and legal holds**.
+- Never perform unauthorized interception, strip certificate pinning, or skip server identity checks.
+- Where plaintext is unneeded, favor metadata/endpoint telemetry and privacy-preserving policies.
 
-### 12.4. Phải tự kiểm chứng control từ hai phía
+### 12.4. Verify Controls Independently from Both Sides
 
-Ví dụ managed WAF báo blocked 1.000 requests nhưng người dùng hợp lệ cũng không đăng nhập được. SOC cần so **client synthetic success, WAF rule IDs, origin application errors và sampled requests**; không coi "nhiều blocks" tự động là hiệu quả.
+Suppose a managed WAF boasts 1,000 blocked requests while valid users cannot check out. SOC must cross-check **synthetic client success, WAF rule IDs, origin app errors, and sampled requests**—never treating high block counts as automatic success.
 
-Với IDS out-of-band, `alert count` **không đồng nghĩa packets đã bị chặn**. Với DDoS mitigation, `clean traffic passed` không tự chứng minh frontend TLS/certificate hoặc backend application còn đáp ứng.
+On out-of-band IDS, `alert count` **does not mean packets dropped**. In DDoS mitigation, `clean traffic passed` does not prove frontend TLS certs or backend apps remain responsive.
 
-## 13. Managed firewall và network segmentation: khi nào nên thuê?
+## 13. Managed Firewalls and Segmentation: When to Rent?
 
-### 13.1. Các lựa chọn
+### 13.1. Options
 
-- **Virtual/physical firewall tự quản lý:** đội nội bộ tự cài/patch/scale/rule management.
-- **Cloud-native managed firewall:** cloud vận hành network enforcement service, khách hàng xác định policy/rules/route.
-- **Provider-managed appliance:** nhà cung cấp vận hành thiết bị/firewall theo hợp đồng MSP/MSSP.
-- **Distributed host/CNI policies:** mỗi workload/Pod có policy, đôi khi được managed orchestration hỗ trợ.
+- **Self-managed virtual/physical firewalls:** internal team installs, patches, scales, and manages rules.
+- **Cloud-native managed firewalls:** cloud runs enforcement service; customer writes policies/rules/routes.
+- **Provider-managed appliances:** MSP/MSSP operates firewall appliances under contract.
+- **Distributed host/CNI policies:** per-workload/Pod policies, optionally aided by managed orchestration.
 
-### 13.2. Khi managed mạnh
+### 13.2. Where Managed Excels
 
-Managed firewall có lợi khi tổ chức cần **auto scale across cloud networks, patching không sở hữu appliance, traffic inspection theo tập trung, triển khai multi-AZ và tích hợp API/IaC**. Nhưng phải kiểm tra:
+Managed firewalls shine for **cloud-network autoscaling, appliance-free patching, centralized inspection, multi-AZ deployment, and API/IaC integration**. Yet verify:
 
-1. **Topology/route insertion:** tất cả paths được yêu cầu có thực sự đi qua firewall?
-2. **East–west vs north–south:** firewall có quan sát lateral traffic hay chỉ Internet egress?
-3. **Stateful semantics:** đang-established sessions có chịu rule mới không?
-4. **NAT/routing:** source identity/port mappings có bị mất hoặc cần flow logs bổ sung?
-5. **IPv6, UDP/QUIC, VPN, private connectivity:** có coverage tương đương IPv4/TCP không?
-6. **PPS/conntrack/throughput:** giới hạn có thể đến trước bps capacity.
-7. **Failover/fail-open/closed:** traffic flow khi managed enforcement unavailable ra sao?
-8. **Rule change rollback:** ai có quyền emergency deploy, có diff/audit không?
+1. **Topology/route insertion:** do all required paths genuinely traverse the firewall?
+2. **East–west vs. north–south:** does it observe lateral traffic or only Internet egress?
+3. **Stateful semantics:** do already-established sessions obey updated rules?
+4. **NAT/routing:** are source identity/port mappings obscured or logged separately?
+5. **IPv6, UDP/QUIC, VPN, private links:** is coverage equal to IPv4/TCP?
+6. **PPS/conntrack/throughput:** limits often hit before raw bps capacity.
+7. **Failover/fail-open/closed:** how does traffic behave if managed enforcement drops?
+8. **Rule-change rollback:** who deploys emergency fixes, with diffs/audits?
 
-### 13.3. Khi self-managed/hybrid có ưu thế
+### 13.3. Where Self-Managed/Hybrid Wins
 
-Nếu môi trường có **giao thức OT chuyên biệt, nội mạng cách ly, network taps/PCAP bắt buộc, low-latency deterministic paths hoặc team firewall chuyên sâu**, tự quản lý hoặc hybrid có thể đem lại khả năng kiểm soát lớn hơn.
+Environments with **niche OT protocols, air-gapped internal networks, mandatory taps/PCAPs, deterministic low-latency paths, or deep in-house firewall teams** often gain greater control self-managed or hybrid.
 
-**Không dùng managed firewall để thay toàn bộ segmentation design.** Nếu các subnet/Pod cùng trust zone được phép giao tiếp ngang, một firewall ở public edge sẽ không tự ngăn lateral movement.
+**Never replace full segmentation design with a single managed firewall.** If subnets/Pods inside a trust zone talk freely, a perimeter firewall will not stop lateral movement.
 
-### 13.4. Test để quyết định
+### 13.4. Decision Tests
 
-| Kiểm thử | Nguồn được phép → đích | Kỳ vọng |
+| Test | Authorized source → target | Expected |
 |---|---|---|
-| Positive user path | Approved client → API | ALLOW, TLS và app success |
-| Negative lateral path | Unauthorized workload → DB | DENY ở đúng policy point |
-| IPv6 parity | Unauthorized IPv6 client → protected service | DENY theo intent |
-| Egress restriction | Restricted subnet → unapproved destination | DENY, có rule/flow evidence |
-| Failure mode | Tabletop/sandbox provider edge unavailable | Behavior/rollback tương thích yêu cầu |
-| Auditability | Policy change → event/log export | Operator, policy version, timestamp đầy đủ |
+| Positive user path | Approved client → API | ALLOW, TLS and app success |
+| Negative lateral path | Unauthorized workload → DB | DENY at exact policy point |
+| IPv6 parity | Unauthorized IPv6 client → protected service | DENY per intent |
+| Egress restriction | Restricted subnet → unapproved target | DENY with rule/flow evidence |
+| Failure mode | Tabletop/sandbox provider edge down | Behavior/rollback matches requirements |
+| Auditability | Policy edit → event/log export | Complete operator, policy version, timestamp |
 
-Test phải ở lab/canary/authorized maintenance, không tạo production outage chỉ để chứng minh một case.
+Run tests in lab/canary/approved maintenance—never trigger production outages just to prove a test case.
 
-## 14. Managed WAF, bot protection và API security
+## 14. Managed WAF, Bot Protection, and API Security
 
-### 14.1. Vì sao nhiều đội chọn managed WAF?
+### 14.1. Why Many Teams Pick Managed WAF
 
-WAF cần **tuning nhanh theo application routes, cập nhật rule/signature sets, scaling trước traffic spike và quản trị false positives**. Managed WAF phù hợp khi:
+WAFs need **rapid tuning around app routes, updated signature sets, surge scaling, and false-positive management**. Managed WAF fits when:
 
-- Ứng dụng public, nhiều releases/ngôn ngữ/framework, traffic phức tạp.
-- Đội không đủ nguồn lực vận hành WAF rules 24/7 và DDoS L7 triage.
-- Edge/CDN placement mang lợi ích latency/availability thực sự được đo.
-- API policies, JWT auth checks, rate limiting hoặc bot signals được hỗ trợ **đúng yêu cầu**.
+- Public apps span frequent releases/frameworks with complex traffic.
+- Teams lack 24/7 WAF rule tuning and L7 DDoS triage staff.
+- Edge/CDN PoPs deliver measurable latency/availability wins.
+- API policies, JWT checks, rate limits, or bot signals match **exact requirements**.
 
-Không suy WAF giải quyết authorization vulnerabilities, insecure deserialization, business logic abuse hoặc insider misuse. WAF là **control bổ trợ**, không thay code/API security, identity và least privilege.
+Never assume a WAF fixes broken authorization, insecure deserialization, business-logic abuse, or insider misuse. WAFs are **supplemental controls**, never substitutes for secure code/APIs, identity, and least privilege.
 
-### 14.2. Phân tích trust boundary khi TLS termination
+### 14.2. Analyzing Trust Boundaries at TLS Termination
 
 ~~~mermaid
 flowchart LR
@@ -609,41 +609,41 @@ flowchart LR
     SOC["Customer SOC"] -. "Rules, logs and exception review" .-> WAF
 ~~~
 
-Cần xem WAF **đọc plaintext ở edge**, secrets/logged headers, PII handling, TLS certificate/private key custody, inspection exceptions và strict validation **edge → origin**. Nếu WAF đúng nhưng origin vẫn public và chấp nhận direct traffic bypass, attacker có thể tránh control.
+Inspect **edge plaintext reading**, logged secrets/headers, PII handling, TLS cert/private-key custody, inspection exclusions, and strict **edge → origin** validation. If a WAF is pristine yet the origin remains publicly reachable directly, attackers bypass the WAF effortlessly.
 
-### 14.3. Managed rule tuning phải thuộc workflow
+### 14.3. Managed Rule Tuning Belongs in Workflows
 
-- Mỗi rule/exception có **owner, scope, reason, test evidence và expiry/TTL**.
-- Triển khai canary hoặc monitor-only trước blocking khi có thể.
-- Chạy positive tests cho user hợp lệ và negative tests cho mẫu request sai chính sách trong lab.
-- Ghi 403/429, block action và **user impact**, không lấy số blocks làm KPI duy nhất.
-- Kết hợp alert nếu **origin request rate lệch so edge rate** hoặc direct-origin path xuất hiện.
+- Every rule/exception needs an **owner, scope, rationale, test evidence, and expiry/TTL**.
+- Roll out in canary or monitor-only before blocking whenever feasible.
+- Run positive tests for valid users and negative tests for bad request samples in lab.
+- Track 403/429s, block actions, and **user impact**—never treat block counts as the sole KPI.
+- Alert if **origin request rates diverge from edge rates** or direct-origin hits appear.
 
-### 14.4. Khi self-managed tốt hơn
+### 14.4. When Self-Managed Is Better
 
-Khi app ở private network, traffic thấp, quy tắc API đặc thù, có team bảo mật ứng dụng mạnh, hoặc chi phí per request/log rất cao và không cần global edge, reverse proxy/WAF self-managed có thể hợp lý. Tuy nhiên phải chứng minh **patch, rule feeds, high availability, operational ownership và emergency response**.
+For private-network apps, low volume, highly bespoke API rules, strong AppSec teams, or steep per-request/log fees without global edge needs, self-managed reverse proxies/WAFs can win—provided you sustain **patching, rule feeds, HA, ownership, and emergency response**.
 
-### 14.5. Kết luận riêng cho WAF
+### 14.5. Specific Takeaway for WAFs
 
-Chọn managed khi nó giảm **rủi ro vận hành/tuning/scale** và có **proof of end-to-end effectiveness**, không chỉ vì "có AI". Yêu cầu vendor chứng minh các tình huống app thực tế, không dùng demo traffic do họ tự chọn làm nguồn duy nhất.
+Pick managed when it cuts **ops/tuning/scaling risk** with **proven end-to-end effectiveness**—not just “AI-powered” branding. Make vendors prove real app scenarios rather than cherry-picked demo traffic.
 
-## 15. Managed DDoS mitigation: lợi thế dung lượng không loại bỏ rủi ro thiết kế
+## 15. Managed DDoS Mitigation: Capacity Advantages Do Not Erase Design Risks
 
-### 15.1. DDoS cần nhìn nhiều tầng
+### 15.1. DDoS Requires Multi-Layer Thinking
 
 - **L3/L4 volumetric:** bandwidth/pps, reflection/amplification, SYN/UDP floods.
-- **L7:** HTTP/API floods, expensive routes, bots, cache bypass.
-- **Control-plane/identity exhaustion:** login, rate limiting, session creation hoặc backend dependencies.
+- **L7:** HTTP/API floods, expensive routes, bots, cache-busting.
+- **Control-plane/identity exhaustion:** logins, rate limiters, session creation, backend dependencies.
 
-Một DDoS protection vendor có hạ tầng mạng lớn có thể hấp thụ traffic tốt hơn một site nhỏ, nhưng cần kiểm tra **coverage, upstream paths, integration, activation time, mitigation behavior và application false positives**.
+Large DDoS vendors absorb floods better than small sites, yet check **coverage, upstream paths, integration, activation times, mitigation behavior, and app false positives**.
 
-### 15.2. Khi managed DDoS thường đáng ưu tiên
+### 15.2. When Managed DDoS Usually Takes Priority
 
-Đặc biệt với public Internet service, khi một attack vượt khả năng ingress link của site, **on-prem appliance nằm sau link không thể tự cứu đường truyền đã bão hòa**. Upstream/edge mitigation là phương án cần đưa vào thiết kế, có thể qua provider-managed service.
+For public Internet services, once a flood saturates a site's ingress circuit, **an on-prem appliance behind that link cannot save a clogged pipe**. Upstream/edge mitigation belongs in the design, often via a provider-managed service.
 
-Tuy nhiên phải xác định: traffic có **thực sự qua mitigation network** hay attacker có thể gửi thẳng tới origin IP/alternate ISP? Đường bypass có thể làm cơ chế edge vô hiệu, ngay cả khi WAF/DDoS vendor báo đang mitigate.
+Verify whether traffic **truly routes through the mitigation network** or attackers can hit origin IPs/alternate ISPs directly. Bypass routes render edge scrubbing useless even while vendor dashboards look healthy.
 
-### 15.3. Bản thiết kế cần kiểm tra
+### 15.3. Design Pattern to Verify
 
 ~~~text
 Internet
@@ -662,346 +662,346 @@ Unprotected direct-to-origin path:
   MUST be blocked unless explicitly approved
 ~~~
 
-Các yếu tố quyết định:
+Key decision factors:
 
-1. **Traffic steering:** DNS, BGP, tunnel hoặc cloud integration, tùy dịch vụ.
-2. **Time to mitigate:** detection, escalation, automatic vs on-demand routing.
-3. **False positives:** legitimate clients có được phục vụ không?
-4. **Capacity and quotas:** contract coverage, overages, protected IPs, network limits.
-5. **Application health:** WAF/edge success không đồng nghĩa API/business success.
-6. **Incident support:** ai được quyền kích hoạt mode, đưa IOC/rule, rollback?
-7. **Visibility:** upstream offered traffic, dropped/allowed, clean throughput và attack timelines.
+1. **Traffic steering:** DNS, BGP, tunnels, or cloud integration depending on service.
+2. **Time to mitigate:** detection, escalation, always-on vs. on-demand routing.
+3. **False positives:** do legitimate clients stay served?
+4. **Capacity and quotas:** contract limits, overages, protected IPs, network caps.
+5. **App health:** edge mitigation green does not prove APIs/business flows work.
+6. **Incident support:** who toggles modes, injects IOCs/rules, and rolls back?
+7. **Visibility:** offered upstream traffic, dropped/allowed splits, clean throughput, attack timelines.
 
-### 15.4. Không tự làm stress test lên Internet
+### 15.4. Never Run DIY Stress Tests Over the Public Internet
 
-Kiểm thử DDoS thường cần **provider-sanctioned exercise** hoặc lab traffic generator được giới hạn, không chạy floods tự phát trên production, public IP hoặc hệ thống bên thứ ba. Trong ADR, có thể dùng **capacity evidence, contract, provider exercise reports và controlled functional tests**; không buộc phải phát sinh real attack traffic để chứng minh mọi claim.
+DDoS tests generally require **provider-sanctioned exercises** or scoped lab traffic generators—never unapproved floods against production, public IPs, or third parties. ADRs can rely on **capacity proof, contracts, vendor exercise reports, and controlled functional checks** without staging live public floods.
 
-### 15.5. Managed hay hybrid?
+### 15.5. Managed or Hybrid?
 
-Một lựa chọn thường gặp là **upstream managed volumetric mitigation + app-specific rate limiting/WAF + origin access control do khách hàng sở hữu**. Nó phân công đúng tầng: provider có capacity, tổ chức có business context và authorization. Cần quản trị rule conflicts và đảm bảo logs cross-layer correlate được.
+A common pattern is **upstream managed volumetric scrubbing + customer-owned app rate limiting/WAF + origin access controls**. It splits layers cleanly: providers supply capacity while the org supplies business context and authorization. Manage rule conflicts and ensure cross-layer log correlation.
 
-## 16. Managed DNS và DNS security: tách authoritative, recursive, filtering
+## 16. Managed DNS and DNS Security: Separate Authoritative, Recursive, and Filtering
 
-### 16.1. Ba loại dịch vụ khác nhau
+### 16.1. Three Distinct Services
 
-| Loại | Chức năng | Quyết định managed dựa vào |
+| Type | Function | Managed decision drivers |
 |---|---|---|
-| **Authoritative DNS** | Phục vụ records cho zones doanh nghiệp | Global availability, anycast, DNSSEC, automation, delegation |
-| **Recursive resolver** | Phân giải thay client | Privacy, caching, validation, resolver placement |
-| **DNS security/filtering** | Chính sách deny/sinkhole/observe domains | Device/user identity, policy controls, threat intel, logs |
+| **Authoritative DNS** | Serves records for corporate zones | Global availability, anycast, DNSSEC, automation, delegation |
+| **Recursive resolver** | Resolves queries for clients | Privacy, caching, validation, resolver placement |
+| **DNS security/filtering** | Policies to block/sinkhole/monitor domains | Device/user identity, policy controls, threat intel, logs |
 
-Đây là những **trust boundaries khác nhau**. Một managed authoritative DNS không tự bảo vệ nhân viên khỏi phishing domains; một DNS filtering service không tự bảo đảm public zone/delegation đúng.
+These are **different trust boundaries**. Managed authoritative DNS never stops employees from visiting phishing sites; DNS filtering never guarantees public zone delegation works.
 
-### 16.2. Khi managed authoritative DNS phù hợp
+### 16.2. When Managed Authoritative DNS Fits
 
-Nhiều zones/regions, yêu cầu availability cao, tích hợp API/IaC, certificate challenges và geo/health routing có thể khiến managed DNS phù hợp. Nhưng cần:
+Multiple zones/regions, high availability, API/IaC integration, cert challenges, and geo/health routing favor managed DNS. Yet verify:
 
-- **Registrar/account takeover defense**, domain lock, MFA, change approval, DNSSEC lifecycle.
-- Rõ quyền **zone export**, DNS record portability, TTL changes/negative caching, rollback.
-- SOA/NS/delegation drift và phục hồi khi control plane unavailable.
-- Multi-provider DNS nếu được chọn phải có **record synchronization, DNSSEC signing consistency và testing**; không tự cho rằng hai providers có cùng zone data.
+- **Registrar/account takeover defenses**, domain locks, MFA, change approvals, DNSSEC lifecycles.
+- **Zone export** rights, record portability, TTL edits/negative caching, rollback.
+- SOA/NS/delegation drift and recovery when control planes drop.
+- Multi-provider DNS if chosen needs **record sync, DNSSEC signing consistency, and testing**—never assume two vendors hold identical zones automatically.
 
-### 16.3. Khi managed recursive/filtering phù hợp
+### 16.3. When Managed Recursive/Filtering Fits
 
-Tổ chức có endpoints phân tán, remote work, nhiều thiết bị và cần policy theo **device/user/identity** có thể dùng managed DNS security. Phải kiểm tra:
+Organizations with distributed endpoints, remote work, diverse devices, and **device/user/identity** policy needs benefit from managed DNS security. Verify:
 
-- Resolver thực sự được sử dụng hay browser/OS dùng DoH/DoT ngoài policy?
-- Split-horizon/private domains và VPN routing có đúng?
-- IPv4/IPv6 resolver paths, failover và captive portal behavior?
-- False positives có làm app/updater/medical device ngừng hoạt động?
-- Resolver queries/logs có chứa dữ liệu nhạy cảm, được giữ ở đâu?
-- Một DNS block có được bypass khi app dùng IP literal, cached address hoặc non-DNS channels?
+- Are endpoints using the resolver, or bypassing via external browser/OS DoH/DoT?
+- Do split-horizon/private domains and VPN routing resolve accurately?
+- Do IPv4/IPv6 resolver paths, failover, and captive portals work?
+- Do false positives break apps, updaters, or medical/OT devices?
+- Where are sensitive query logs stored and who views them?
+- Can apps bypass DNS blocks via IP literals, cached entries, or non-DNS channels?
 
-### 16.4. Khi self-managed đáng cân nhắc
+### 16.4. When Self-Managed Warrants Consideration
 
-Nội mạng **air-gapped/OT**, private split-horizon phức tạp, custom DNS policy, data residency chặt hoặc team đã vận hành reliable authoritative/recursive infrastructure. Tuy vậy self-managed resolver cần **DNSSEC validation, patching, logging, capacity, cache poisoning defense và HA**; một VM DNS duy nhất là single point of failure.
+**Air-gapped/OT** internals, complex private split-horizon setups, custom DNS policies, strict data residency, or seasoned DNS ops teams. Self-managed still requires **DNSSEC validation, patching, logging, capacity, cache-poisoning defenses, and HA**; a single DNS VM is a glaring SPOF.
 
-### 16.5. Kiểm thử không chỉ bằng NXDOMAIN
+### 16.5. Test Beyond NXDOMAIN
 
-**Truy vấn hợp lệ** phải resolve chính xác/đúng TTL và DNSSEC policy; **domain bị cấm** phải bị xử lý đúng theo sản phẩm (NXDOMAIN, refused, block page/sinkhole, v.v.). Không suy mọi `NXDOMAIN` là policy deny: có thể tên không tồn tại thật.
+**Valid queries** must resolve accurately per TTL and DNSSEC policy; **blocked domains** must return product-expected verdicts (NXDOMAIN, REFUSED, sinkhole/block page, etc.). Never treat every `NXDOMAIN` as a policy block—the domain might genuinely not exist.
 
-## 17. Managed PKI và certificate lifecycle
+## 17. Managed PKI and Certificate Lifecycles
 
-### 17.1. Các tầng trong PKI
+### 17.1. PKI Layers
 
-- **Public certificate issuance/renewal:** CA public, ACME/certificate manager.
-- **Private CA:** cấp certificate cho workloads, devices, mTLS identities.
-- **Key management/HSM:** sinh/lưu private keys, signing operations, rotation.
-- **Certificate deployment:** LB/ingress, service mesh, VPN appliances, endpoints.
-- **Trust distribution:** browser/OS/Java/IoT roots, policy và revocation.
+- **Public cert issuance/renewal:** public CAs, ACME/cert managers.
+- **Private CA:** issuing certs to workloads, devices, mTLS identities.
+- **Key management/HSM:** generating/storing private keys, signing, rotation.
+- **Certificate deployment:** LBs/ingresses, service meshes, VPN appliances, endpoints.
+- **Trust distribution:** browser/OS/Java/IoT root stores, policies, revocation.
 
-Managed issuance có thể **giảm lỗi renewal**, nhưng không tự thay **SAN/hostname validation, origin TLS verification, client truststore, key custody và CA trust governance**.
+Managed issuance **cuts renewal outages**, yet never replaces **SAN/hostname validation, origin TLS verification, client truststores, key custody, or CA trust governance**.
 
-### 17.2. Khi chọn managed PKI
+### 17.2. When to Pick Managed PKI
 
-Chọn shortlist khi có nhiều certs/short-lived workload identities, cần rotation automation, audit issuance, CA availability và fleet management. Một private CA managed có thể giảm burden vận hành CA servers nhưng tổ chức vẫn phải:
+Shortlist when managing many certs/short-lived workload identities requiring rotation automation, issuance audits, CA availability, and fleet tracking. Even with a managed private CA, the org must:
 
-1. Xác định **ai được cấp certificate cho tên/danh tính nào**.
-2. Kiểm soát enrollment/authentication, template/EKU, SAN, issuance approval.
-3. Quản lý **CA root trust** trên client; không mặc định trust mọi certificate do cùng CA phát hành cho mọi service.
-4. Xác định **private-key exportability**, provider access, HSM boundary và backup/DR.
-5. Chuẩn bị revocation/expiry/issuer change, OCSP/CRL availability nếu có.
-6. Giữ logs và quy trình key compromise/incident response.
+1. Define **who gets certificates for which names/identities**.
+2. Control enrollment auth, templates/EKUs, SANs, issuance approvals.
+3. Govern **client CA root trust**—never blindly trust every cert from a shared CA for every service.
+4. Confirm **private-key exportability**, provider access, HSM boundaries, backups/DR.
+5. Prepare revocation/expiry/issuer-rotation and OCSP/CRL availability.
+6. Maintain logs and key-compromise incident playbooks.
 
-### 17.3. Khi tự quản lý PKI hoặc hybrid
+### 17.3. When Self-Managed PKI or Hybrid Fits
 
-Nếu yêu cầu **offline root CA, sovereign key custody, dedicated HSM hoặc protocol/certificate profile đặc biệt**, tổ chức có thể giữ root HSM offline/self-managed và dùng managed intermediates/deployment cho một số workloads. Nhưng trust split này tăng complexity: ai ký, ai revoke, ai backup key material, ai vận hành overlap trust khi thay root?
+If mandates require **offline root CAs, sovereign key custody, dedicated HSMs, or specialized cert profiles**, keep offline/self-managed roots while using managed intermediates/issuance for workloads. Remember trust splits add complexity: who signs, revokes, backs up keys, and manages trust overlaps on root rotation?
 
-**Đừng chuyển toàn bộ CA private keys qua nhà cung cấp chỉ vì API dễ dùng** nếu không có đánh giá legal, encryption/key custody và khả năng revocation khi thoát dịch vụ.
+**Never hand all CA private keys to a vendor purely for API convenience** without checking legal, key-custody, and exit-revocation impacts.
 
-### 17.4. Test vận hành
+### 17.4. Operational Tests
 
-- Issuance chỉ cho identity được phê duyệt; unauthorized CSR/enrollment bị reject.
-- Đúng `SAN`, `EKU`, validity và certificate policy.
-- TLS endpoints **thực sự serve certificate mới**, không chỉ certificate đã được cấp.
-- Client truststores/Java/mesh identities xác minh đúng chain.
-- Rotation trong controlled pilot không tạo downtime ngoài SLO.
-- Renewal/control plane unavailable có **expiry/continuity strategy**.
-- Revoke/retire/incident response không để credentials cũ dùng ngoài policy.
+- Issuance succeeds solely for vetted identities; unauthorized CSRs fail.
+- Correct `SAN`, `EKU`, validity periods, and certificate policies.
+- TLS endpoints **actually serve the new cert**, not just hold it in a vault.
+- Client truststores/Java/mesh identities validate chains properly.
+- Pilot rotations incur zero SLO-breaching downtime.
+- Renewal/control-plane outages have **expiry/continuity fallbacks**.
+- Revocation/retire/IR flows stop old credentials from exceeding policy.
 
-## 18. Managed VPN, ZTNA và SASE/SSE
+## 18. Managed VPN, ZTNA, and SASE/SSE
 
-### 18.1. Phân biệt network access và application access
+### 18.1. Distinguish Network Access from Application Access
 
-**VPN** thường tạo network tunnel hoặc secure access path. **ZTNA** thường gắn quyền truy cập ứng dụng với identity, device posture và policy context thay vì đưa user vào cả một mạng rộng. **SSE/SASE** là nhóm kiến trúc/sản phẩm kết hợp nhiều chức năng truy cập/bảo vệ; **tên thương mại không bảo đảm** từng control được triển khai đúng.
+**VPNs** typically build network tunnels or IP paths. **ZTNA** binds app access to identity, device posture, and policy context rather than dropping users onto broad networks. **SSE/SASE** bundles multiple access/security tools; **marketing labels never guarantee** individual controls are configured safely.
 
-### 18.2. Khi managed access service có lợi
+### 18.2. Where Managed Access Services Help
 
-- Remote workforce rộng, nhiều quốc gia, thiết bị managed/unmanaged và công ty có contractors.
-- Đội nội bộ không muốn duy trì VPN gateways/PoPs, patching, license và capacity 24/7.
-- Cần tích hợp IdP, MFA, device posture, conditional access và per-app policy tập trung.
-- Có private apps trên multi-cloud, branch sites, on-prem và muốn nhất quán access controls.
+- Distributed remote workforces across countries, managed/unmanaged gear, and contractors.
+- Internal teams prefer not running 24/7 VPN gateways/PoPs, patching, licensing, and capacity.
+- Need centralized IdP, MFA, device posture, conditional access, and per-app policies.
+- Private apps span multi-cloud, branches, and on-prem needing uniform access controls.
 
-Nhưng cần đánh giá **network path, last-mile latency, tunneling overhead, split tunnel/always-on policy, DNS routing, IPv6, client device compatibility và agent update lifecycle**.
+Still evaluate **network paths, last-mile latency, tunnel overhead, split/always-on rules, DNS routing, IPv6, client compatibility, and agent update lifecycles**.
 
-### 18.3. Những điều managed access không tự giải quyết
+### 18.3. What Managed Access Does Not Solve Automatically
 
-| Rủi ro | Điều cần làm |
+| Risk | Action required |
 |---|---|
-| Stolen identity/session | MFA, phishing-resistant factors khi phù hợp, session revocation, detection |
-| Overbroad app policy | Least privilege theo resource/action; review entitlements |
-| Compromised device | Device posture/EDR, managed/unmanaged device policy |
-| Alternate direct path | Firewall/segmentation ngăn VPN/ZTNA bypass |
-| DNS split-horizon lỗi | Resolver routing, private names, DoH/IPv6 coverage |
-| Control-plane outage | Session behavior, break-glass, recovery plan |
-| Privacy/location data | Data minimization, log access, contract/data residency |
-| Legacy OT/industrial protocols | Vendor support, latency, protocol and safety assessment |
+| Stolen identity/session | MFA, phishing-resistant factors where appropriate, session revocation, detection |
+| Overbroad app policy | Resource/action least privilege; entitlement reviews |
+| Compromised device | Device posture/EDR, managed vs. unmanaged policies |
+| Alternate direct path | Firewalls/segmentation preventing VPN/ZTNA bypass |
+| Broken split-horizon DNS | Resolver routing, private names, DoH/IPv6 coverage |
+| Control-plane outage | Session continuity behavior, break-glass, recovery plans |
+| Privacy/location data | Data minimization, log access controls, data-residency terms |
+| Legacy OT/industrial protocols | Vendor support, latency, protocol and safety assessments |
 
-### 18.4. Bảng phép thử
+### 18.4. Test Matrix
 
-1. Authorized user + compliant device → **đúng một ứng dụng**: ALLOW.
-2. Same user → ứng dụng không có entitlement: DENY.
-3. Revoked user/device credential → mất quyền theo session policy, cả existing sessions khi yêu cầu.
-4. Direct-to-app IP không qua access broker → DENY ngoài approved bypass.
-5. IPv6/alternate NIC/split tunnel không tạo đường vào private network trái policy.
-6. IdP outage/control plane down → behavior đúng fail-closed hoặc continuity policy.
-7. Latency/time-to-connect từ vùng người dùng thực tế đạt SLO.
+1. Authorized user + compliant device → **only entitled app**: ALLOW.
+2. Same user → unentitled app: DENY.
+3. Revoked user/device credential → loses access per session policy, including active sessions if required.
+4. Direct-to-app IP skipping access broker → DENY outside approved bypasses.
+5. IPv6/secondary NIC/split tunnel opens no out-of-policy private network path.
+6. IdP/control-plane outage → behaves per fail-closed or continuity policy.
+7. Real-location latency/time-to-connect meets SLOs.
 
-**VPN tunnel up không đồng nghĩa ứng dụng thành công**. Giám sát nên đo identity-aware synthetic journey, không chỉ gateway heartbeat.
+**VPN tunnel up does not mean apps work.** Monitor identity-aware synthetic journeys, not just gateway heartbeats.
 
-### 18.5. Khi self-managed VPN phù hợp
+### 18.5. When Self-Managed VPN Fits
 
-Khi lượng users ổn định, địa điểm cố định, có đội operations giàu kinh nghiệm và yêu cầu network isolation/sovereign key custody mạnh, self-managed VPN có thể tối ưu. Tuy nhiên phải duy trì **key lifecycle, MFA, patching, high availability, client distribution, tunnel routes và on-call**. Không giữ VPN concentrator cũ chưa vá chỉ vì "nằm trong mạng nội bộ".
+With stable user bases, fixed sites, experienced ops staff, and strict network isolation/sovereign key needs, self-managed VPNs can excel—provided you sustain **key lifecycles, MFA, patching, HA, client rollouts, tunnel routes, and on-call**. Never leave an unpatched legacy VPN concentrator running just because it sits “on-prem.”
 
-## 19. Managed IDS/IPS, SOC và telemetry/SIEM
+## 19. Managed IDS/IPS, SOC, and Telemetry/SIEM
 
-### 19.1. Detection vs prevention
+### 19.1. Detection vs. Prevention
 
-- **IDS out-of-band** phát hiện hoặc cảnh báo; không tự chặn packets.
-- **IPS inline** có thể block/drop/reject theo policy và mode.
-- **SOC/MSSP** phân tích, tương quan, escalates và đôi khi thực thi containment nếu được giao quyền.
-- **SIEM/log platform** lưu/tìm kiếm/correlate events; không bảo đảm alerts chính xác khi log sources thiếu.
+- **Out-of-band IDS** detects and alerts; it never blocks packets on its own.
+- **Inline IPS** can block/drop/reject per policy and mode.
+- **SOC/MSSP** analyzes, correlates, escalates, and occasionally contains if delegated authority.
+- **SIEM/log platforms** ingest/search/correlate events; alerts fail if log sources go missing.
 
-Một MSSP có SOC 24/7 nhưng không có quyền vào firewall **không thể cam kết chặn attack trong 5 phút** trừ khi contract có integration/approved runbook và người nhận xử lý kịp thời.
+An MSSP running a 24/7 SOC without firewall write access **cannot promise 5-minute attack blocking** without pre-built integrations, approved runbooks, and responsive internal approvers.
 
-### 19.2. Khi managed SOC/IDS hấp dẫn
+### 19.2. When Managed SOC/IDS Appeals
 
-- Volume alerts nhiều, không đủ người vận hành 24/7.
-- Cần threat intel/detection engineering và triage expertise.
-- Nhiều nguồn dữ liệu cloud, endpoint, firewall, DNS, IAM, VPN.
-- Cần chuẩn hóa incident handling, alert severity và escalation.
+- High alert volumes without 24/7 internal analysts.
+- Need threat intel, detection engineering, and triage expertise.
+- Diverse telemetry across cloud, endpoints, firewalls, DNS, IAM, and VPNs.
+- Need standardized incident handling, severity tiers, and escalation.
 
-Nhưng phải đòi **định nghĩa dịch vụ chính xác**: số lượng use cases, phạm vi assets/log sources, giờ trực, detection engineering, triage, proactive hunt, IR assistance, access to raw evidence và data location.
+Demand **exact service definitions**: use-case counts, covered assets/log sources, shift hours, detection engineering, triage, proactive hunting, IR support, raw evidence access, and data storage locations.
 
-### 19.3. RACI cho một sự cố
+### 19.3. Incident RACI
 
-| Hoạt động | MSSP/SOC thuê ngoài | Đội nội bộ/owner |
+| Activity | Outsourced MSSP/SOC | Internal team/owner |
 |---|---|---|
-| Receive/deduplicate events | Có thể chịu trách nhiệm chính | Xác minh nguồn/log coverage |
-| Triage và severity | Có thể thực hiện | Cung cấp business context, accept severity/escalation |
-| Containment proposal | Đưa khuyến nghị và IOC | Phê duyệt risk và production impact |
-| Execute firewall/EDR action | Chỉ nếu được cấp quyền rõ | Trách nhiệm kiểm soát hiệu lực và rollback |
-| Preserve forensic evidence | Theo hợp đồng/scope | Quản lý privacy/legal hold, chain of custody |
-| Recovery/rebuild | Có thể hỗ trợ | System/application owner quyết định và thực hiện |
-| Post-incident improvements | Đề xuất detection content | Chốt risk treatment, owner và budget |
+| Receive/deduplicate events | May hold primary execution | Verifies source/log coverage |
+| Triage and severity | Can execute | Supplies business context; accepts severity/escalation |
+| Containment proposal | Recommends actions and IOCs | Approves risk and production impact |
+| Execute firewall/EDR action | Only if explicitly authorized | Owns efficacy verification and rollback |
+| Preserve forensic evidence | Per contract/scope | Governs privacy/legal hold, chain of custody |
+| Recovery/rebuild | May assist | System/app owner decides and executes |
+| Post-incident improvements | Suggests detection updates | Finalizes risk treatment, owners, and budgets |
 
-Đây là phân vai ví dụ; hợp đồng phải cụ thể hóa **người trực, thời hạn escalation và quyền tương tác khi khẩn cấp**.
+This illustrates one split; contracts must pin down **named duty roles, escalation timers, and emergency interaction rights**.
 
-### 19.4. Những tiêu chí kỹ thuật ít được hỏi
+### 19.4. Rarely Asked Technical Questions
 
-1. Provider có nhận **raw logs** hay chỉ vendor-normalized events? Có mất field trọng yếu như NAT port, process ID, rule ID?
-2. Detection logic có thể được **review/export/test** hay là black box?
-3. Data retention đủ incident discovery window không? Có sampling/ingest delays không?
-4. Alert "resolved" có nghĩa issue đã xử lý hay chỉ ticket đã đóng?
-5. Có incident drill để đo **TTD/notification/escalation/containment** không?
-6. Cách provider bảo vệ **customer logs có PII/secrets** và tenant isolation?
-7. Khi ngừng hợp đồng, có **full log export/detection rules/playbooks** cần để tiếp tục vận hành không?
+1. Does the provider ingest **raw logs** or only vendor-normalized events? Are key fields like NAT ports, process IDs, or rule IDs dropped?
+2. Can detection logic be **reviewed/exported/tested**, or is it a black box?
+3. Does data retention cover typical incident dwell times? Are there sampling/ingest lags?
+4. Does alert “resolved” mean the threat was remediated or merely the ticket closed?
+5. Are drills run to measure **TTD/notification/escalation/containment**?
+6. How does the vendor protect **customer logs holding PII/secrets** and enforce tenant isolation?
+7. On exit, do we receive **full log exports, detection rules, and playbooks** needed to keep running?
 
-### 19.5. Đừng đánh giá SOC chỉ bằng số alerts
+### 19.5. Never Judge a SOC by Alert Volume Alone
 
-SOC có nhiều alerts chưa chắc tốt; alert fatigue và false positives làm response chậm. Cần đo **coverage, actionable detections, time-to-detect, response outcomes, false negative scenarios, customer impact và missing telemetry**. Tổ chức vẫn phải sở hữu threat model và tài sản ưu tiên.
+Floods of alerts aren't good; alert fatigue and false positives slow real response. Measure **coverage, actionable detections, time-to-detect, response outcomes, false-negative gaps, business impact, and missing telemetry**. The organization always owns its threat model and asset priorities.
 
-## 20. Cloud network, Kubernetes, service mesh và wireless: hybrid thường thiết thực
+## 20. Cloud Networks, Kubernetes, Service Mesh, and Wireless: Hybrid Is Often Practical
 
-### 20.1. Cloud networking và managed Kubernetes
+### 20.1. Cloud Networking and Managed Kubernetes
 
-Cloud provider thường quản lý phần physical fabric và cung cấp VPC/VNet, managed LB/NAT, DNS hoặc Kubernetes control plane. Nhưng khách hàng vẫn chịu trách nhiệm **subnets, routes, network ACL/security groups, identities, endpoint configurations, NetworkPolicy semantics và workloads** theo service.
+Cloud providers typically run physical fabrics and offer VPCs/VNets, managed LBs/NATs, DNS, or Kubernetes control planes. Yet customers still own **subnets, routes, network ACLs/security groups, identities, endpoint configs, NetworkPolicy semantics, and workloads** per service.
 
-**Managed Kubernetes control plane không đồng nghĩa toàn bộ cluster an toàn**: node images, CNI, Pod identities, admission, service mesh mTLS, secrets, ingress và logging có thể vẫn do khách hàng quản lý hoặc thêm add-on riêng.
+**A managed Kubernetes control plane does not make the cluster secure by default**: node images, CNIs, Pod identities, admission controls, service mesh mTLS, secrets, ingresses, and logging often remain customer-managed or require add-ons.
 
-### 20.2. Khi nào ưu tiên managed control
+### 20.2. When to Favor Managed Controls
 
-Managed control phù hợp khi **API declarative, auto scaling, regional availability, integration với platform identities, supported CNI/mesh capabilities và upgrade support** giúp giảm operational burden có chứng cứ. Ngược lại, nếu cần custom dataplane kernel modules, nonstandard CNI, offline root CA, deterministic latency hoặc node-level packet capture, có thể cần self-managed hoặc specialized hybrid.
+Managed controls work well when **declarative APIs, autoscaling, regional availability, platform identity integration, supported CNI/mesh capabilities, and upgrade tooling** demonstrably cut operational load. Conversely, custom dataplane kernel modules, nonstandard CNIs, offline root CAs, deterministic latency, or node-level packet captures may warrant self-managed or tailored hybrid models.
 
-### 20.3. Service mesh mTLS
+### 20.3. Service Mesh mTLS
 
-Một managed service mesh có thể hỗ trợ **workload certificate rotation, proxy lifecycle, mTLS policy và telemetry**. Nhưng:
+A managed service mesh automates **workload cert rotation, proxy lifecycles, mTLS policies, and telemetry**. Still:
 
-- Một Pod có thể dùng **plaintext fallback** nếu policy permissive; phải test thực tế.
-- `NetworkPolicy` có **allow rules cộng dồn**, nên tạo policy deny riêng không phủ quyết allow khác.
-- Workload identity hợp lệ **không tự cho phép mọi operation**; authorization vẫn cần thiết.
-- Sidecar/ambient dataplane có resource costs (CPU/memory/latency), failure domains và version skew.
-- Provider quản lý control plane nhưng khách hàng có thể còn phải patch ingress gateways, proxies hoặc nodes.
+- Pods may fall back to **plaintext** under permissive modes; verify live behavior.
+- `NetworkPolicy` **allow rules union additively**, so one narrow deny never overrides another allow.
+- Valid workload identity **does not authorize every operation**; app-level authorization remains essential.
+- Sidecars/ambient dataplanes add CPU/memory/latency costs, failure domains, and version skew.
+- Providers run control planes while customers may still patch ingress gateways, proxies, or nodes.
 
-### 20.4. Managed wireless security
+### 20.4. Managed Wireless Security
 
-Managed WLAN/controller có thể giảm gánh nặng AP firmware, RF configuration, RADIUS integration và fleet inventory. Nhưng tổ chức cần quản trị:
+Managed WLAN/controllers ease AP firmware, RF tuning, RADIUS hooks, and fleet inventories. Yet organizations must still govern:
 
-- WPA2/3-Enterprise/802.1X, credential/certificate lifecycle và NAC policy.
-- Guest/corporate/IoT segmentation, VLAN, mDNS/bonjour exceptions.
-- Rogue AP detection và site-specific radio/coverage issues.
-- Cloud controller outage, local survivability, captive portal behavior.
-- Privacy/location telemetry và management roles.
+- WPA2/3-Enterprise/802.1X, credential/cert lifecycles, and NAC policies.
+- Guest/corporate/IoT segmentation, VLANs, mDNS/Bonjour exceptions.
+- Rogue AP detection and site-specific RF/coverage gaps.
+- Cloud controller outages, local survivability, captive portal behavior.
+- Location/privacy telemetry and admin roles.
 
-Một cloud-managed AP vẫn có thể mở **guest-to-corporate lateral path** nếu VLAN/firewall policy sai. Physical coverage/safety và endpoint trust không thể thuê ngoài hoàn toàn.
+Cloud-managed APs still open **guest-to-corporate lateral paths** if VLAN/firewall rules are wrong. Physical RF coverage/safety and endpoint trust cannot be fully outsourced.
 
-### 20.5. OT/air-gapped systems
+### 20.5. OT/Air-Gapped Systems
 
-Trong OT/critical infrastructure, yêu cầu safety, deterministic traffic, vendor protocol và downtime constraints có thể khiến **local enforcement/self-managed hoặc hybrid** phù hợp hơn cloud-only managed path. Nếu dùng managed monitoring, ưu tiên **passive sensor, local buffering, one-way transfer/approved boundary và vendor safety playbook** khi cần; tránh chèn inline proxy vào control loop mà không đánh giá an toàn.
+In OT/critical infrastructure, safety mandates, deterministic timing, proprietary vendor protocols, and strict outage windows often favor **local self-managed enforcement or hybrid** over cloud-only inline paths. For managed monitoring, prefer **passive sensors, local buffering, one-way transfers/controlled boundaries, and vendor safety playbooks**—never insert inline proxies into control loops without safety sign-off.
 
-Không đồng nhất **"air-gapped"** với không có nguy cơ: removable media, maintenance paths, vendor access và configuration drift vẫn tạo risk. Nhưng yêu cầu offline có thể là hard gate loại nhiều managed SaaS.
+Never equate **“air-gapped”** with zero risk: removable media, maintenance laptops, vendor remote paths, and config drift remain vectors. Still, offline requirements act as hard gates disqualifying most cloud-reliant SaaS tools.
 
-## 21. Governance, compliance và dữ liệu xuyên biên giới
+## 21. Governance, Compliance, and Cross-Border Data
 
-### 21.1. Data residency không đơn giản là chọn một region
+### 21.1. Data Residency Is More Than Picking One Region
 
-Khi dùng managed service, dữ liệu có thể xuất hiện ở:
+With managed services, data can surface across:
 
-- **Data plane:** HTTP body/headers, packet metadata, DNS queries, VPN flows.
-- **Logs/telemetry:** request IDs, user IDs, IP addresses, URLs, error payloads.
-- **Backups/DR:** replicas, cold storage, snapshots và disaster recovery sites.
-- **Support/ticketing:** log bundles gửi cho vendor support ở khu vực khác.
-- **Control plane/analytics:** config, metadata, metrics, threat intelligence processing.
-- **Sub-processors:** các bên xử lý phụ được vendor sử dụng theo hợp đồng.
+- **Data plane:** HTTP bodies/headers, packet metadata, DNS queries, VPN flows.
+- **Logs/telemetry:** request IDs, user IDs, IPs, URLs, error payloads.
+- **Backups/DR:** replicas, cold archives, snapshots, DR sites.
+- **Support/ticketing:** diagnostic bundles sent to vendor support in other regions.
+- **Control plane/analytics:** configs, metadata, metrics, threat-intel processing.
+- **Sub-processors:** downstream vendors contracted by the provider.
 
-Một lựa chọn `Region A` cho data plane **không tự chứng minh mọi log, backup và support access đều ở Region A**. Cần data flow map, contract, vendor disclosures và evidence. **Tuân thủ pháp luật luôn phụ thuộc jurisdiction, loại dữ liệu và thời điểm**; đội pháp lý/compliance cần xác nhận yêu cầu hiện hành thay vì áp một câu chung cho mọi doanh nghiệp.
+Selecting `Region A` for the data plane **never proves all logs, backups, and support sessions stay in Region A**. Map full data flows, contracts, vendor disclosures, and evidence. **Legal compliance always depends on jurisdiction, data class, and current law**; legal/compliance teams must validate active rules rather than applying generic boilerplate.
 
-### 21.2. Những bằng chứng cần khi due diligence
+### 21.2. Due Diligence Evidence
 
-| Chủ đề | Câu hỏi | Evidence cần review |
+| Topic | Question | Evidence to review |
 |---|---|---|
-| Shared responsibility | Ai cấu hình, patch, giám sát, ứng cứu? | Service scope/RACI |
-| Audit and certifications | Kiểm soát nào được kiểm toán và trong kỳ nào? | SOC reports/ISO certificates và phạm vi liên quan |
-| Data access | Nhân viên vendor có quyền vào tenant/logs/keys không? | RBAC/PAM/support access policies |
-| Encryption and keys | Ai giữ/rotate/revoke private keys, backup keys? | Architecture/key custody docs |
-| Data processing | Logs/packet contents được lưu đâu, bao lâu? | DPA, retention, sub-processor list |
-| Incident notification | Thời hạn và kênh thông báo sự cố/vi phạm? | Contract clauses, escalation paths |
-| DR/security testing | Có chứng minh failover và vulnerability management? | Redacted audit/exercise reports, support test |
-| Export/exit | Lấy lại policy/logs/config và xóa dữ liệu thế nào? | Export API/docs, deletion attestation |
+| Shared responsibility | Who configures, patches, monitors, responds? | Service scope/RACI |
+| Audits and certifications | Which controls were audited and for what period? | SOC reports/ISO certs matching exact scope |
+| Data access | Can vendor staff view tenants/logs/keys? | RBAC/PAM/support access policies |
+| Encryption and keys | Who holds/rotates/revokes private keys and backup keys? | Architecture/key-custody docs |
+| Data processing | Where are logs/packets stored and for how long? | DPA, retention schedules, sub-processor lists |
+| Incident notification | Timelines and channels for breach/incident notices? | Contract clauses, escalation paths |
+| DR/security testing | Are failovers and vuln management proven? | Redacted audit/exercise reports, test evidence |
+| Export/exit | How are policies/logs/configs exported and data wiped? | Export APIs/docs, deletion attestations |
 
-Một chứng nhận chung của provider **không chứng minh tenant đã bật logging, MFA, encryption, least privilege hoặc segmentation đúng**. Phải có **customer-side control evidence**.
+A provider's general compliance certificate **never proves your tenant enabled logging, MFA, encryption, least privilege, or segmentation properly**. Collect **customer-side control evidence**.
 
-### 21.3. Quy định về quyền tiếp cận metadata và plaintext
+### 21.3. Governing Metadata and Plaintext Access
 
-Ngay cả khi vendor không giải mã HTTP, DNS query logs, network flow, user connection timing và địa chỉ IP có thể là dữ liệu nhạy cảm trong bối cảnh cụ thể. Định nghĩa:
+Even without HTTP decryption, DNS queries, flow records, connection timing, and IPs can be sensitive in context. Define:
 
-- Mục đích thu, data minimization, masking/pseudonymization.
-- Chính sách truy cập, log review, retention, incident preservation.
-- Quyền user/tenant, xử lý yêu cầu dữ liệu theo pháp luật.
-- Đường truyền encrypted và quản lý key.
-- Giới hạn vendor support access, approvals và audit trail.
+- Collection purpose, data minimization, masking/pseudonymization.
+- Access policies, log reviews, retention, incident holds.
+- User/tenant rights and lawful data-request handling.
+- Encrypted transport and key management.
+- Vendor support access limits, approvals, and audit trails.
 
-Tránh dùng "dịch vụ không lưu dữ liệu" như một bảo đảm khi chưa xác minh **logs mặc định, abuse detection, analytics và support diagnostics**.
+Never accept “our service stores no data” without checking **default logs, abuse detection, analytics, and support diagnostics**.
 
-### 21.4. Phê duyệt rủi ro còn lại
+### 21.4. Approving Residual Risk
 
-Không có phương án rủi ro bằng không. ADR nên nêu **residual risks, likelihood/impact theo phương pháp tổ chức, owner, mitigation và ngày đánh giá lại**. Risk acceptance phải do **người có thẩm quyền chịu tác động** phê duyệt, không chỉ kỹ sư lập sơ đồ.
+Zero-risk options do not exist. ADRs should state **residual risks, likelihood/impact per org methodology, owners, mitigations, and review dates**. Risk acceptance must be signed by **authorized business-risk bearers**, not solely engineers drawing diagrams.
 
-## 22. Contract và vận hành: yêu cầu điều khoản có thể kiểm thử
+## 22. Contracts and Operations: Demand Testable Terms
 
-### 22.1. Contract phải đi cùng operating model
+### 22.1. Contracts Must Match Operating Models
 
-Một hợp đồng "24/7 managed security" dễ gây hiểu nhầm nếu không quy định:
+A “24/7 managed security” contract invites confusion unless it specifies:
 
-- Ai nhận alert khi 02:00, thời gian phản hồi **bằng đơn vị nào**?
-- Ai gọi điện/bật escalation khi severity tăng?
-- Ai được sửa firewall/WAF rule, revoke certificate, isolate endpoint?
-- Nếu vendor đề xuất thay đổi gây outage, ai phê duyệt và rollback?
-- Nếu SIEM logs mất, ai chịu trách nhiệm phục hồi chain of custody?
-- Nếu phát hiện compromise của vendor account, ai khóa access và thông báo?
-- Nếu nhà cung cấp ngừng hoạt động trong một vùng, có runbook chuyển hướng không?
+- Who receives an alert at 02:00, and response time **in exact units**?
+- Who calls/escalates when severity rises?
+- Who edits firewall/WAF rules, revokes certs, or isolates endpoints?
+- If the vendor proposes a breaking change, who approves and rolls back?
+- If SIEM logs drop, who restores chain of custody?
+- If a vendor account is breached, who cuts access and notifies?
+- If one vendor region drops, is there a traffic-steering runbook?
 
-### 22.2. RACI cụ thể theo hoạt động
+### 22.2. Activity-Level RACI
 
-Trong RACI, **R** = thực hiện, **A** = chịu trách nhiệm cuối cùng, **C** = được tham vấn, **I** = được thông báo. Một hoạt động nên có **một accountable owner rõ**, tránh nhiều người tưởng người khác chịu trách nhiệm.
+In RACI, **R** = Responsible, **A** = Accountable, **C** = Consulted, **I** = Informed. Each activity needs **one unambiguous A** so teams don't assume the other side owns it.
 
-| Hoạt động | Customer security | Customer platform/app | Provider |
+| Activity | Customer security | Customer platform/app | Provider |
 |---|---|---|---|
-| Define security objectives/risk acceptance | **A** | C | C |
-| Configure application-specific WAF policy | A | **R** | C/R theo contract |
+| Define security goals/risk acceptance | **A** | C | C |
+| Configure app-specific WAF policies | A | **R** | C/R per contract |
 | Patch managed WAF infrastructure | I | I | **A/R** |
-| Monitor user-visible application SLI | A | **R** | C |
-| Respond to provider platform incident | C | I | **A/R** |
-| Approve production firewall exception | **A** | C | R nếu được giao |
-| Preserve managed logs for IR | **A** | I | R theo service agreement |
-| Certificate issuance/rotation | A | R | R cho phần service-managed |
-| Validate end-to-end authorization | A | **R** | C |
-| Plan/test vendor exit | **A** | **R** | C/R về export |
+| Monitor user-visible app SLIs | A | **R** | C |
+| Respond to provider platform incidents | C | I | **A/R** |
+| Approve production firewall exceptions | **A** | C | R if delegated |
+| Preserve managed logs for IR | **A** | I | R per agreement |
+| Certificate issuance/rotation | A | R | R for managed portions |
+| Verify end-to-end authorization | A | **R** | C |
+| Plan/test vendor exit | **A** | **R** | C/R for exports |
 
-Bảng chỉ là mô hình học tập: trước ký, tổ chức phải **tùy chỉnh trách nhiệm và thẩm quyền**. Một bên thứ ba không thể thực hiện thay đổi nếu chưa được giao role/permission.
+This table is a study model: prior to signing, **tailor duties and permissions**. A third party cannot execute changes without granted roles/permissions.
 
-### 22.3. Những điều khoản đáng yêu cầu
+### 22.3. Clauses Worth Requesting
 
-1. **Detailed scope:** regions, devices, protected endpoints, protocol/version, performance limits.
-2. **SLA definitions:** data/control plane, measurements, exclusions, service credits.
-3. **Incident notice:** categories, timeline, escalation, breach notification obligations.
-4. **Data ownership/access:** raw logs, policy config, evidence exports, retention/legal hold.
-5. **Security commitments:** vulnerability handling, patch SLAs, sub-processors, secure access.
-6. **Change management:** planned maintenance, emergency update rights, rollback responsibilities.
-7. **Cost protections:** quota visibility, burst/overage thresholds, renewal conditions.
-8. **Exit rights:** export formats, transition support, deletion, key destruction, notice.
-9. **Dispute/review:** audit rights, service review, controls that may change.
+1. **Detailed scope:** regions, devices, protected endpoints, protocols/versions, performance caps.
+2. **SLA definitions:** data/control planes, measurement rules, exclusions, service credits.
+3. **Incident notices:** categories, deadlines, escalation, breach obligations.
+4. **Data ownership/access:** raw logs, policy configs, evidence exports, retention/legal holds.
+5. **Security commitments:** vuln handling, patch SLAs, sub-processors, secure access.
+6. **Change management:** planned maintenance, emergency update rights, rollback duties.
+7. **Cost protections:** quota visibility, burst/overage caps, renewal terms.
+8. **Exit rights:** export formats, transition support, deletion, key destruction, notice windows.
+9. **Dispute/review:** audit rights, service reviews, modifiable controls.
 
-Không tự giả định vendor sẽ đồng ý tất cả điều khoản: cần **review pháp lý/mua sắm** và quyết định trade-off nếu một điều kiện không thương lượng được.
+Never assume a vendor accepts every clause: engage **legal/procurement reviews** and weigh trade-offs if terms are non-negotiable.
 
-## 23. Lock-in và exit strategy: thiết kế trước khi cần rời đi
+## 23. Lock-In and Exit Strategy: Design Before You Need to Leave
 
-### 23.1. Những kiểu lock-in
+### 23.1. Types of Lock-In
 
-| Loại | Ví dụ | Cách giảm |
+| Type | Example | Mitigation |
 |---|---|---|
-| **Policy language** | WAF rules/managed detections chỉ hỗ trợ DSL riêng | Policy intent chuẩn hóa, test cases độc lập |
-| **Control-plane API** | IaC resources không có mapping sang provider khác | Abstraction/adapters và versioned IaC |
-| **Data/logging** | Export bị giới hạn, field schema độc quyền | Normalize logs ở customer-controlled pipeline |
-| **Identity** | User/device/service identity chỉ vendor hiểu | Federation, standard identity mapping, export |
-| **Network routing** | Proprietary tunnels, DNS zone/vendor routing features | Document failover, alternate connectivity |
-| **PKI/keys** | Non-exportable keys hoặc CA trust riêng | Key custody decision, planned reissuance/overlap |
-| **Operations knowledge** | SOP/changepolicy chỉ nằm ở vendor | Customer-owned runbooks, drills, joint reviews |
-| **Commercial** | Minimum volume/long commitment/exit fees | Contract negotiation và reserve budget |
+| **Policy language** | WAF rules/detections locked in proprietary DSLs | Standardize policy intent, independent test suites |
+| **Control-plane API** | IaC resources unmappable to other vendors | Abstraction/adapters and versioned IaC |
+| **Data/logging** | Restricted exports, proprietary field schemas | Normalize logs in customer-owned pipelines |
+| **Identity** | User/device/service IDs understood only by vendor | Federation, standard identity mapping, exports |
+| **Network routing** | Proprietary tunnels, vendor-specific DNS steering | Document failover and alternate links |
+| **PKI/keys** | Non-exportable keys or private CA trust | Explicit key-custody choices, planned reissuance/overlaps |
+| **Operational knowledge** | SOPs/change runbooks live solely with vendor | Customer-owned runbooks, drills, joint reviews |
+| **Commercial** | Minimum commits/multi-year lock/exit penalties | Contract negotiation and reserve budgets |
 
-Lock-in không luôn xấu: một dịch vụ tích hợp có thể cải thiện reliability và security. Nhưng **giá trị của sự tích hợp phải bù được rủi ro mất khả năng thay đổi**, được ghi rõ trong ADR.
+Lock-in isn't inherently evil: tight integration boosts reliability and security. Yet **integration value must outweigh lost switching agility**, documented clearly in the ADR.
 
-### 23.2. Exit plan tối thiểu
+### 23.2. Minimum Exit Plan
 
 ~~~mermaid
 flowchart TD
@@ -1009,73 +1009,73 @@ flowchart TD
     B --> C["Build target provider or self-managed equivalent"]
     C --> D["Pilot parallel route and compare decisions"]
     D --> E{"Security and SLO equivalence?"}
-    E -- "Không" --> FIX["Fix policy/telemetry/identity gaps"]
+    E -- "No" --> FIX["Fix policy/telemetry/identity gaps"]
     FIX --> D
-    E -- "Có" --> F["Approved cutover with rollback"]
+    E -- "Yes" --> F["Approved cutover with rollback"]
     F --> G["Revoke vendor access, rotate credentials"]
     G --> H["Confirm data deletion, retention and evidence custody"]
 ~~~
 
-### 23.3. Phải trả lời "di chuyển cái gì?"
+### 23.3. Answer “What Exactly Moves?”
 
-Với managed WAF:
+For managed WAFs:
 
-- Domain/DNS delegation, certificates/CA, edge-to-origin trust, routes/allowlists.
-- Rules, exceptions, rate limits, bot policies và false-positive regressions.
-- Logs/indicators, incident history, alert connectors, billing/cutover.
+- Domain/DNS delegation, certs/CAs, edge-to-origin trust, routes/allowlists.
+- Rules, exceptions, rate limits, bot policies, false-positive regressions.
+- Logs/indicators, incident history, alert hooks, billing/cutover.
 
-Với managed SOC/SIEM:
+For managed SOC/SIEM:
 
 - Log sources/collectors, normalization, detection rules, dashboards/playbooks.
-- Case records, chain of custody, legal hold, retention, query/export APIs.
-- Analyst escalation contacts, service roles và SSO.
+- Case records, chain of custody, legal holds, retention, query/export APIs.
+- Analyst escalation contacts, service roles, SSO.
 
-Với managed PKI:
+For managed PKI:
 
-- Root/intermediate trust, issuance policy, key custody, certificate inventory.
-- Client truststore migration, revocation, overlap trust window và reissuance plan.
-- TLS/mTLS application reconfiguration, cert expiration and rollback.
+- Root/intermediate trust, issuance policies, key custody, certificate inventories.
+- Client truststore migrations, revocation, trust-overlap windows, reissuance plans.
+- TLS/mTLS app reconfigs, cert expirations, rollback.
 
-### 23.4. Những rủi ro khi "dual run"
+### 23.4. Risks of “Dual Run”
 
-Chạy hai WAF/DNS/identity systems cùng lúc có thể gây **policy divergence, double logging/charges, certificate mismatches và race conditions**. Dual run phải có **scope, decision authority và cutover criteria**; không tự cho hai nguồn policy đồng thời được quyền chỉnh cùng một route.
+Running two WAF/DNS/identity systems concurrently risks **policy divergence, double logging/billing, cert mismatches, and race conditions**. Dual runs require clear **scope, decision authority, and cutover criteria**; never let two policy engines mutate the same route simultaneously.
 
-### 23.5. Exit rehearsal
+### 23.5. Exit Rehearsal
 
-Để đánh giá portability thực, thử trong lab:
+To prove real portability, test in a lab:
 
-1. Export một policy bundle được phép.
-2. Triển khai vào test target **không dùng secrets production**.
-3. So kết quả ALLOW/DENY với bộ regression tests.
-4. Tái dựng log schema/correlation IDs.
-5. Kiểm tra DNS/TLS/app success và rollback.
-6. Ghi time/cost/data gaps và owner của các thiếu sót.
+1. Export an authorized policy bundle.
+2. Deploy to an alternate target **without production secrets**.
+3. Compare ALLOW/DENY results against regression suites.
+4. Reconstruct log schemas/correlation IDs.
+5. Verify DNS/TLS/app success and rollback.
+6. Log time/cost/data gaps and assign gap owners.
 
-Nếu migration không thể mô phỏng dù với một ứng dụng mẫu, **"có API export" chưa phải bằng chứng có thể rời provider**.
+If migration fails even on one sample app, **“having an export API” is not proof you can leave the vendor**.
 
-## 24. Mẫu Architecture Decision Record (ADR)
+## 24. Architecture Decision Record (ADR) Template
 
-ADR là tài liệu có thể kiểm toán giải thích **vì sao chọn phương án**, không phải quảng cáo nhà cung cấp.
+An ADR is an auditable record explaining **why an option was chosen**, never a vendor sales brochure.
 
-### 24.1. Cấu trúc gợi ý
+### 24.1. Suggested Structure
 
 ~~~markdown
-# ADR-NETSEC-009: Managed WAF cho Public API (ví dụ)
+# ADR-NETSEC-009: Managed WAF for Public API (Example)
 
 ## Status
-PROPOSED — chưa phê duyệt, không phải production decision.
+PROPOSED — unapproved, not a production decision.
 
 ## Context
-- Dịch vụ: public API, multi-region, yêu cầu user-facing SLO.
-- Rủi ro: HTTP abuse, false-positive blocks, DDoS L7, origin bypass.
-- Giới hạn: latency, privacy, authorized regions, incident logging.
+- Service: public API, multi-region, strict user-facing SLOs.
+- Risks: HTTP abuse, false-positive blocks, L7 DDoS, origin bypass.
+- Constraints: latency, privacy, authorized regions, incident logging.
 
 ## Options
 1. Self-managed ingress WAF + internal on-call.
 2. Managed edge WAF + private origin protections.
 3. Hybrid edge WAF + app authorization/rate-limit controls.
 
-## Hard gates
+## Hard Gates
 - Data/location/access policy: PENDING.
 - Origin TLS identity and bypass prevention: PENDING.
 - Audit logs with rule IDs and export: PENDING.
@@ -1086,50 +1086,50 @@ PROPOSED — chưa phê duyệt, không phải production decision.
 - 3-year TCO sensitivity: PENDING.
 - Vendor contract/RACI review: PENDING.
 
-## Proposed decision
+## Proposed Decision
 Conditional shortlist; do not go live until hard gates PASS.
 
 ## Consequences
-- Gains: edge capacity, managed rule feed, simpler patch operations.
+- Gains: edge capacity, managed rule feed, simpler patching.
 - Costs/risks: TLS termination at provider, per-request pricing,
   correlated provider outage, false positives, API and policy lock-in.
 
 ## Owners / Review
 - Security owner, application owner, platform owner.
-- Review after pilot, at renewal and after material incident.
+- Review post-pilot, at renewal, and after material incidents.
 ~~~
 
-### 24.2. ADR cần làm rõ 5 điều
+### 24.2. Five Things an ADR Must Clarify
 
-1. **Giả định nào có thể sai?** Ví dụ traffic growth, latency, provider visibility.
-2. **Bằng chứng nào sẽ làm đổi quyết định?** Gate fail, TCO overrun, missing log export.
-3. **Những phương án nào bị loại và tại sao?** Không dựng đối thủ rơm.
-4. **Ai chịu rủi ro còn lại?** Có người phê duyệt, ngày rà soát, mitigation.
-5. **Làm thế nào rút lại quyết định?** Rollback và exit rõ ràng.
+1. **Which assumptions could break?** E.g., traffic growth, latency, vendor visibility.
+2. **Which evidence would reverse the decision?** Gate fails, TCO overruns, missing log exports.
+3. **Which options were rejected and why?** No strawmen.
+4. **Who bears residual risk?** Named approvers, review dates, mitigations.
+5. **How do we reverse the decision?** Explicit rollback and exit paths.
 
-### 24.3. Quy tắc cập nhật
+### 24.3. Update Rules
 
-ADR không bất biến khi:
+An ADR is never permanent when:
 
-- Dịch vụ mở thêm region, sensitive data hoặc customer segment.
-- Threat landscape/risk appetite thay đổi.
-- Provider đổi service scope, ownership, pricing hoặc policy.
-- Một outage/incident cho thấy giả định sai.
-- New managed capability xuất hiện hoặc self-managed team trưởng thành.
+- Services add regions, sensitive data, or new customer tiers.
+- Threat landscapes or risk appetites shift.
+- Providers change scope, ownership, pricing, or policies.
+- An outage/incident invalidates assumptions.
+- New managed capabilities emerge or internal teams mature.
 
-Thay vì viết đè lịch sử, tạo **revision/superseding ADR** và liên kết evidence để người kiểm toán có thể hiểu quyết định ở từng thời điểm.
+Instead of overwriting history, write a **revision/superseding ADR** linking evidence so auditors understand choices at each point in time.
 
-## 25. Case study 1 — Public commerce API: managed WAF/DDoS hay tự vận hành?
+## 25. Case Study 1 — Public Commerce API: Managed WAF/DDoS or Self-Managed?
 
-### 25.1. Bối cảnh giả định
+### 25.1. Hypothetical Context
 
-Một nền tảng commerce có public API phục vụ nhiều khu vực. Traffic tăng đột ngột trong chiến dịch khuyến mại; đội nội bộ có hai kỹ sư infrastructure, chưa duy trì WAF rules hoặc đội trực chống DDoS chuyên trách. Sự cố trước đây từng làm nghẽn uplink origin. Doanh nghiệp cần bảo vệ đăng nhập, checkout và API nhưng cũng có yêu cầu **privacy và strict TLS verification**.
+A commerce platform runs a multi-region public API. Traffic spikes sharply during promos; internal ops has two infra engineers and lacks dedicated WAF rule maintainers or DDoS responders. Prior incidents saturated the origin uplink. The company needs login, checkout, and API defenses alongside **privacy and strict TLS verification**.
 
-Thông số dưới đây **chỉ minh họa**:
+**Illustrative** specs:
 
 ~~~text
-Service: commerce-api.example.test (mô phỏng)
-Traffic profile: highly variable, peak season significant
+Service: commerce-api.example.test (simulated)
+Traffic profile: highly variable, major seasonal peaks
 Threat concerns: volumetric DDoS + L7 abuse + checkout bot traffic
 Business SLI: eligible checkout success and p99 latency
 Current on-call: limited, no dedicated DDoS upstream capacity
@@ -1138,27 +1138,27 @@ Compliance: logs must be restricted and exportable
 Decision deadline: after controlled pilot, not today
 ~~~
 
-### 25.2. Phương án so sánh
+### 25.2. Comparing Options
 
-| Phương án | Ưu điểm | Rủi ro |
+| Option | Pros | Risks |
 |---|---|---|
-| Self-managed WAF ở origin | App-specific tuning/control; có thể giảm phí per request | Không cứu uplink khi volumetric DDoS đã bão hòa; operational burden cao |
-| Managed edge WAF/DDoS | Upstream capacity, edge placement, vendor patch/rule feeds | TLS termination trust, false positives, origin bypass, usage costs |
-| Hybrid: managed edge + private origin/app controls | Provider hấp thụ edge volumetric, customer giữ authz/business policies | Cần phối hợp hai control planes, log correlation và kiểm thử policy |
+| Self-managed WAF at origin | App-specific tuning/control; potential lower per-req fees | Cannot save saturated uplink under volumetric DDoS; heavy ops burden |
+| Managed edge WAF/DDoS | Upstream capacity, edge PoPs, vendor patching/feeds | TLS termination trust, false positives, origin bypass, usage fees |
+| Hybrid: managed edge + private origin/app controls | Provider absorbs edge floods; customer retains authz/business rules | Must coordinate two control planes, log correlation, policy tests |
 
-### 25.3. Hard gates trước pilot
+### 25.3. Pre-Pilot Hard Gates
 
-1. Allowed data regions / log retention / vendor support access đáp ứng privacy requirement.
-2. Edge→origin **strict certificate and hostname validation**, không tắt vì private CA.
-3. Origin chỉ nhận lưu lượng từ **đường được phê duyệt**, không public direct bypass.
-4. WAF rules và block decisions có **rule ID, UTC time, export/API**, hỗ trợ forensic.
-5. Có workflow emergency rule disable/rollback với **owner + audit + TTL**.
-6. Có contractual cost ceiling/overage visibility và capacity assumptions khi peak.
-7. Service SLO được đo **end-to-end**, không chỉ vendor edge response.
+1. Allowed data regions / log retention / vendor support access meet privacy mandates.
+2. Edge→origin **strict cert and hostname validation**—never disabled for private CAs.
+3. Origin accepts traffic solely via **approved paths**, blocking public direct bypasses.
+4. WAF rules and blocks record **rule IDs, UTC times, and export/APIs** for forensics.
+5. Emergency rule disable/rollback workflow includes **owner + audit + TTL**.
+6. Contractual cost ceilings/overage visibility and peak capacity terms exist.
+7. Service SLOs measure **end-to-end**, not vendor edge status alone.
 
-Nếu bất cứ hard gate bắt buộc nào FAIL, không chọn managed edge bằng cách **cộng thêm điểm throughput** để bù.
+If any mandatory hard gate FAILS, never approve managed edge by **padding throughput points**.
 
-### 25.4. Pilot kiến trúc
+### 25.4. Pilot Architecture
 
 ~~~mermaid
 flowchart LR
@@ -1170,18 +1170,18 @@ flowchart LR
     DNS["Managed DNS or current resolver"] --> EDGE
 ~~~
 
-Điều cần đo:
+Measurements needed:
 
-- **Positive:** hợp lệ checkout/login/API từ các vùng, IPv4/IPv6 và client runtime.
-- **Negative:** unauthorized direct-to-origin, denied admin route, bot/rate-limit examples trong lab.
-- **TLS:** client→edge và edge→origin verification độc lập; không chỉ kiểm "HTTPS padlock".
-- **Performance:** client p95/p99, error rate/availability và origin processing; so trước/sau cùng tải hợp lệ.
-- **Operations:** simulate rule false positive, approval/rollback/audit và vendor escalation.
-- **Cost:** requests/log ingest/egress ở bình thường + peak, không giả định traffic attack luôn miễn phí.
+- **Positive:** valid checkout/login/API across regions, IPv4/IPv6, client runtimes.
+- **Negative:** unauthorized direct-to-origin, denied admin routes, lab bot/rate-limit samples.
+- **TLS:** independent client→edge and edge→origin verification; look past the browser padlock.
+- **Performance:** client p95/p99, error/availability rates, origin load under identical valid traffic.
+- **Operations:** simulate false-positive blocks, approval/rollback/audit, and vendor escalation.
+- **Cost:** requests/log ingest/egress at base + peak—never assume attack traffic is free.
 
-### 25.5. Quyết định có điều kiện
+### 25.5. Conditional Decision
 
-Nếu pilot đạt hard gates, managed edge+hybrid controls có thể là **phương án hợp lý** vì thiếu năng lực upstream/24x7 nội bộ. Tuy nhiên, ADR phải ghi:
+If the pilot passes hard gates, managed edge + hybrid controls can be a **sound option** given limited upstream/24×7 internal capacity. Still record:
 
 ~~~text
 Decision: CONDITIONAL HYBRID (training scenario)
@@ -1192,28 +1192,28 @@ Go-live gate: positive/negative TLS+policy tests, log export, rollback drill
 Review trigger: major traffic change, false-positive incident, renewal
 ~~~
 
-**Bài học:** managed mạnh khi mang lại năng lực không thể sao chép dễ bằng nội bộ, nhưng **security outcome phụ thuộc origin, app và khả năng kiểm chứng độc lập**.
+**Takeaway:** managed shines when supplying capabilities hard to replicate internally, yet **security outcomes depend on origins, apps, and independent verification**.
 
-## 26. Case study 2 — OT plant: managed cloud inspection có hợp lý không?
+## 26. Case Study 2 — OT Plant: Does Managed Cloud Inspection Make Sense?
 
-### 26.1. Bối cảnh giả định
+### 26.1. Hypothetical Context
 
-Một nhà máy có vùng điều khiển vận hành 24/7, các PLC/gateway sử dụng giao thức chuyên biệt và quy trình bảo trì rất hạn chế. Một nhà cung cấp đề xuất đưa **toàn bộ traffic OT qua cloud security inspection proxy** để nâng khả năng phát hiện. Đội OT lo ngại latency/deterministic timing, vendor protocol support và phụ thuộc Internet.
+A factory operates a 24/7 control zone where PLCs/gateways use specialized protocols under tight maintenance windows. A vendor proposes routing **all OT traffic through a cloud security inspection proxy** to raise visibility. OT teams worry about deterministic latency, protocol fidelity, and Internet dependency.
 
-### 26.2. Hard gates quan trọng hơn marketing features
+### 26.2. Hard Gates Trump Marketing Features
 
-| Gate | Yêu cầu | Kết quả giả định với cloud-only inline |
+| Gate | Requirement | Hypothetical outcome for cloud-only inline |
 |---|---|---|
-| Safety | Không gây gián đoạn control loops | **UNKNOWN/khó chứng minh** |
-| Offline survivability | Vẫn điều khiển được khi Internet down | **FAIL** nếu mọi traffic phải qua cloud |
-| Protocol fidelity | Không biến đổi traffic công nghiệp | **UNKNOWN** |
-| Low latency/jitter | Đạt worst-case deterministic requirement | **UNKNOWN** |
-| Evidence/privacy | Logs được bảo vệ trong vùng yêu cầu | **UNKNOWN** |
-| OT owner approval | Có đánh giá hazard và vendor support | **PENDING** |
+| Safety | Zero disruption to control loops | **UNKNOWN/hard to prove** |
+| Offline survivability | Keep controlling when Internet drops | **FAIL** if all traffic detours through cloud |
+| Protocol fidelity | No mangling industrial traffic | **UNKNOWN** |
+| Low latency/jitter | Meet worst-case deterministic bounds | **UNKNOWN** |
+| Evidence/privacy | Logs stay inside required zones | **UNKNOWN** |
+| OT owner sign-off | Hazard assessment and vendor support | **PENDING** |
 
-Với những điều kiện giả định, **không được chọn cloud-only inline** chỉ vì nó chấm cao trong bảng SOC features. Cần thiết kế khác hoặc cung cấp bằng chứng mới để giải quyết hard gates.
+Under these conditions, **never choose cloud-only inline** just for high SOC feature scores. Redesign or supply fresh evidence clearing every hard gate.
 
-### 26.3. Phương án hybrid có thể thử
+### 26.3. Viable Hybrid Pattern to Test
 
 ~~~mermaid
 flowchart LR
@@ -1225,55 +1225,55 @@ flowchart LR
     OTO["OT owner / safety lead"] -. "Approvals and safety review" .-> LOCAL
 ~~~
 
-Trong mô hình này, **critical control traffic không phụ thuộc live cloud inspection**. Một local passive sensor hoặc approved OT monitoring stack có thể gửi **metadata/event summaries** qua boundary được kiểm soát tới managed SOC, nhưng phải kiểm tra network isolation, data sensitivity, buffering và failover.
+Here, **critical control traffic never depends on live cloud inspection**. Local passive sensors or approved OT stacks ship **metadata/event summaries** across a controlled boundary to a managed SOC, verifying isolation, sensitivity, buffering, and failover.
 
-### 26.4. Kiểm thử cần thiết
+### 26.4. Required Tests
 
-- Network control loops không bị thêm inline dependency ngoài thiết kế.
-- Khi mất Internet/SOC service, thiết bị vẫn vận hành theo safety requirements; logs local được buffer theo capacity policy.
-- Traffic monitoring **không phát sinh active scans** hoặc gửi payload ngoài scope.
-- Cảnh báo IDS out-of-band được phân biệt với enforcement của local firewall.
-- Các updates của sensor/service có approval và rollback với OT safety lead.
-- Data leakage/supply-chain risks của management connection được kiểm soát.
+- Control loops gain zero unintended inline dependencies.
+- During Internet/SOC outages, devices meet safety rules; local logs buffer within capacity.
+- Monitoring **triggers zero active scans** or out-of-scope payloads.
+- Out-of-band IDS alerts remain distinct from local firewall enforcement.
+- Sensor/service updates require OT safety-lead approval and rollback.
+- Management-link data leaks and supply-chain risks stay controlled.
 
-### 26.5. Kết luận giả định
+### 26.5. Hypothetical Conclusion
 
-**Self-managed local enforcement + managed SOC cho telemetry chọn lọc** có thể hợp lý hơn cloud inline trong use case này, *nếu* toàn bộ hard gates đạt. Không coi đây là thiết kế chuẩn cho mọi OT: từng plant/process có hazard analysis, vendor constraints và architecture khác.
+**Self-managed local enforcement + managed SOC for selective telemetry** may fit far better than cloud inline—*if* all hard gates pass. Never treat this as a universal OT template; every plant carries unique hazard analyses, vendor limits, and architectures.
 
-**Bài học:** với hệ safety-critical, **offline survivability và tác động vật lý** có thể là hard gate quan trọng hơn subscription cost hay số detection signatures.
+**Lesson:** for safety-critical systems, **offline survivability and physical impact** outweigh subscription cost or signature counts.
 
-## 27. Case study 3 — SaaS SOC/SIEM với data residency và khó thoát dịch vụ
+## 27. Case Study 3 — SaaS SOC/SIEM with Data Residency and Hard Exit
 
-### 27.1. Bối cảnh giả định
+### 27.1. Hypothetical Context
 
-Một tổ chức có khoảng vài trăm endpoints, network firewalls, VPN và cloud workloads, đội SOC nội bộ chỉ trực giờ hành chính. Managed SOC/SIEM được đề xuất để giám sát 24/7. Tuy nhiên logs chứa **user identifiers, DNS query names, VPN source addresses và incident artifacts**; quy định nội bộ yêu cầu những loại dữ liệu nhất định chỉ được lưu trong approved jurisdiction.
+An organization runs several hundred endpoints, network firewalls, VPNs, and cloud workloads with an internal SOC staffing business hours only. A managed SOC/SIEM is proposed for 24/7 coverage. Logs hold **user identifiers, DNS queries, VPN source IPs, and incident artifacts**; internal rules mandate certain data stay inside approved jurisdictions.
 
-Provider A có detection contents tốt nhưng không cung cấp raw event export đầy đủ; provider B hỗ trợ export nhưng dữ liệu phân tích đi qua region chưa rõ. Self-managed SIEM có kiểm soát log tốt nhưng quá tải nhân lực.
+Provider A offers strong detection content without full raw event exports; Provider B supports exports yet routes analytics through unclear regions. Self-managed SIEM gives strong log control yet overwhelms staff.
 
-### 27.2. Ma trận bằng chứng
+### 27.2. Evidence Matrix
 
 | Requirement | Provider A | Provider B | Self-managed |
 |---|---|---|---|
-| 24/7 triage | Có theo đề xuất, cần kiểm chứng | Có theo đề xuất | Thiếu người hiện tại |
-| Residency/processor mapping | Cần DPA cụ thể | **UNKNOWN** cho analytics path | Kiểm soát nội bộ thuận tiện hơn |
-| Raw log/evidence export | **Không đủ** theo giả định | Có nhưng cần pilot | Do nội bộ quản lý |
-| Rule/detection portability | Proprietary/unknown | Có mapping một phần | Có thể tự version |
-| Incident escalations | Chưa diễn tập | Chưa diễn tập | Biết owner nhưng thiếu on-call |
-| 3-year TCO/worst-case | Chưa tính | Chưa tính | Chưa tính personnel growth |
+| 24/7 triage | Proposed, needs verification | Proposed | Currently understaffed |
+| Residency/processor map | Needs explicit DPA | **UNKNOWN** for analytics path | Internal control easier |
+| Raw log/evidence export | **Insufficient** per premise | Available, needs pilot | Internally owned |
+| Rule/detection portability | Proprietary/unknown | Partial mapping | Self-versioned |
+| Incident escalations | Undrilled | Undrilled | Clear owners, lacks on-call |
+| 3-year worst-case TCO | Uncalculated | Uncalculated | Uncalculated staff growth |
 
-Không có căn cứ để kết luận ngay "mua Provider A" hay "tự vận hành rẻ hơn".
+Neither “buy Provider A” nor “self-host is cheaper” is substantiated yet.
 
-### 27.3. Hướng giải quyết
+### 27.3. Path Forward
 
-1. **Đóng hard gates**: kiểm tra pháp lý/jurisdiction/processor path cho logs, audit và export/retention.
-2. Thử **minimization/pseudonymization** tại customer-controlled collectors nếu hợp lệ và không phá điều tra.
-3. Yêu cầu provider có **raw export, detection provenance, case retention/chain of custody**.
-4. Thiết kế **customer-owned canonical log pipeline** hoặc durable copy theo data policy, không cho provider là bản chứng cứ duy nhất.
-5. Diễn tập **alert triage → notify customer → authorization → containment → evidence preservation**.
-6. Tính **log growth/egress/retention costs**, SOC retained FTE và exit expense.
-7. Nếu data cannot leave approved zone, cân nhắc **local SIEM + MSSP remote analysis đúng phạm vi** hoặc regional managed platform có bằng chứng residency.
+1. **Close hard gates:** confirm legal/jurisdiction/processor paths for logs, audits, exports, and retention.
+2. Test **minimization/pseudonymization** on customer collectors if lawful and forensically sound.
+3. Require **raw exports, detection provenance, case retention/chain of custody**.
+4. Maintain a **customer-owned canonical log pipeline** or durable copy per data policy—never let the vendor hold the sole copy.
+5. Drill **alert triage → customer notice → authorization → containment → evidence hold**.
+6. Model **log growth/egress/retention fees**, retained SOC FTEs, and exit costs.
+7. If data cannot leave approved zones, consider **local SIEM + scoped remote MSSP analysis** or regional platforms with proven residency.
 
-### 27.4. Exit test của một detection
+### 27.4. Detection Exit Test
 
 ~~~text
 Input:
@@ -1295,17 +1295,17 @@ If export insufficient:
   Portability gate remains FAIL/UNKNOWN; do not approve until resolved.
 ~~~
 
-### 27.5. Kết luận giả định
+### 27.5. Hypothetical Conclusion
 
-Một lựa chọn **hybrid SOC** có thể kết hợp đội managed 24/7 với **customer-owned log/evidence boundary**, nếu data flows và rights phù hợp. Nếu không có cách export/keep evidence theo yêu cầu, provider bị loại cho use case đó dù detection marketing hấp dẫn.
+A **hybrid SOC** pairing 24/7 managed analysts with a **customer-owned log/evidence boundary** works if data flows and rights align. If evidence exports fail requirements, disqualify the provider regardless of detection marketing.
 
-**Bài học:** đừng chọn managed SOC bằng số lượng signatures hoặc khẩu hiệu "AI SOC". Chọn bằng **detection coverage, incident outcomes, dữ liệu thuộc quyền ai và có thể tiếp tục điều tra khi hợp đồng kết thúc hay không**.
+**Lesson:** never buy managed SOCs by signature counts or “AI SOC” slogans. Choose by **detection coverage, incident outcomes, data ownership, and ability to keep investigating after contracts end**.
 
-## 28. Runbook 10 bước quyết định và triển khai managed service
+## 28. 10-Step Runbook to Decide and Deploy Managed Services
 
-Runbook này áp dụng cho các lựa chọn **managed/self-managed/hybrid** liên quan bảo mật mạng. Không thực thi production changes như một phần của nghiên cứu thị trường; mọi network changes phải theo phê duyệt và change-control của tổ chức.
+This runbook governs **managed/self-managed/hybrid** network security choices. Never execute production changes as market research; follow organizational approvals and change control.
 
-### Bước 1 — Xác định business outcome và ranh giới
+### Step 1 — Define Business Outcomes and Boundaries
 
 ~~~text
 Decision ID: ADR-NETSEC-009
@@ -1319,20 +1319,20 @@ Dependencies: DNS, IAM, VPN, TLS, cloud, monitoring, support
 Risk acceptance authority: documented
 ~~~
 
-Một quyết định thiếu **business context** có thể dẫn tới mua platform rất mạnh nhưng đặt sai điểm network enforcement.
+Decisions lacking **business context** easily buy powerful platforms placed at the wrong enforcement point.
 
-### Bước 2 — Liệt kê phương án thật sự khả thi
+### Step 2 — List Genuinely Viable Options
 
-Ít nhất:
+At minimum:
 
-1. **Self-managed:** công cụ hiện hữu + năng lực vận hành/đầu tư cần bổ sung.
-2. **Managed A:** service tier và vùng triển khai cụ thể.
-3. **Hybrid/co-managed:** managed capacity/platform với customer-owned policy/telemetry hoặc ngược lại.
-4. **Do nothing/keep current:** làm baseline, nhưng phải ghi **rủi ro không thay đổi**.
+1. **Self-managed:** existing tools + required staffing/infra investments.
+2. **Managed A:** specific service tier and deployment regions.
+3. **Hybrid/co-managed:** managed capacity/platform with customer-owned policy/telemetry or vice versa.
+4. **Status quo:** baseline, documenting **risk of doing nothing**.
 
-Không so managed product đầy đủ với self-managed bản tối thiểu chưa có HA/24x7 nếu business requirement cần HA/24x7 ở cả hai.
+Never compare a full-featured managed tier against a bare-bones self-managed setup lacking HA/24×7 if business needs demand HA/24×7 from both.
 
-### Bước 3 — Vẽ trust, control và data flows
+### Step 3 — Diagram Trust, Control, and Data Flows
 
 ~~~mermaid
 flowchart TD
@@ -1345,39 +1345,39 @@ flowchart TD
     EVID --> SOC["SOC and incident commander"]
 ~~~
 
-Đánh dấu ở từng hop:
+At every hop, mark:
 
-- Traffic có plaintext không; ai có quyền đọc?
-- Có TLS termination/re-encryption và strict hostname/CA validation không?
-- Ai có quyền chỉnh rule, DNS records, identity entitlements, routes và certificates?
-- Nếu control plane unavailable, data plane có hoạt động/fail theo policy không?
-- Lưu logs ở đâu, giữ bao lâu và có xuất ngay khi IR cần không?
+- Is traffic plaintext; who can read it?
+- Are TLS termination/re-encryption and strict hostname/CA validation enforced?
+- Who edits rules, DNS records, identity entitlements, routes, and certs?
+- If control planes fail, does the data plane obey policy?
+- Where do logs live, for how long, and can IR pull them immediately?
 
-### Bước 4 — Áp hard gates
+### Step 4 — Apply Hard Gates
 
-Mỗi option ghi `PASS`, `FAIL`, `PENDING` hoặc `N/A + reason` cho legal/data, trust/key, coverage, availability, observability, response và exit. Những điều kiện **bắt buộc** còn PENDING thì **chưa approve production deployment**.
+Mark each option `PASS`, `FAIL`, `PENDING`, or `N/A + reason` across legal/data, trust/keys, coverage, availability, observability, response, and exit. Any mandatory gate left `PENDING` **blocks production approval**.
 
-### Bước 5 — Tính TCO với rủi ro
+### Step 5 — Calculate Risk-Aware TCO
 
-Dùng ít nhất:
+Model at least:
 
-- **Base**: traffic/log/seat bình thường.
-- **Peak**: seasonal demand và attack/incident data volume theo contract.
-- **Failure**: outage, premium response, failover, retained on-call và IR.
-- **Exit**: export/policy translation/cert rotation/cutover/retention.
+- **Base:** normal traffic/log/seat volume.
+- **Peak:** seasonal surges and attack/incident data volumes per contract.
+- **Failure:** outages, premium response, failover, retained on-call, IR.
+- **Exit:** exports/rule translation/cert rotations/cutover/retention.
 
-Giữ currency, horizon, unit prices, rate assumptions, tax/discount conventions nhất quán. Nếu không có giá/contract thật, ghi **estimate/unknown**, không tự đặt "giá thực tế".
+Keep currency, horizons, unit prices, rate assumptions, and tax/discount rules uniform. Where real quotes/contracts lack figures, write **estimate/unknown** instead of inventing numbers.
 
-### Bước 6 — Chấm điểm và kiểm tra độ nhạy
+### Step 6 — Score and Sensitivity-Test
 
-Chọn weights theo business criticality, ghi nguồn điểm (vendor demo/independent tests/internal measurements). Nếu một option chỉ dẫn đầu khi giả định ít chắc chắn, yêu cầu **pilot để giảm uncertainty**.
+Set weights by business criticality, citing score sources (vendor demos/independent tests/internal runs). If one candidate leads solely on shaky assumptions, run a **pilot to shrink uncertainty**.
 
-### Bước 7 — Pilot giới hạn, có positive/negative tests
+### Step 7 — Scoped Pilot with Positive/Negative Tests
 
-Ví dụ:
+Example:
 
 ~~~yaml
-# Test plan mẫu, không apply vào system.
+# Sample test plan; do not apply blindly to production.
 pilot:
   allowed_assets:
     - application-lab
@@ -1401,120 +1401,120 @@ pilot:
   result: pending-execution
 ~~~
 
-**Không tạo tải DDoS hoặc cố tình outage trên production**. Những tính năng gây thay đổi mạng cần sandbox/canary, maintenance window và phê duyệt. Có thể dùng **contractual evidence, architecture review và disaster tabletop** thay cho fault injection rủi ro cao.
+**Never generate DDoS floods or intentional production outages.** Network-altering tests belong in sandboxes/canaries under maintenance windows and approvals. Use **contract evidence, architecture reviews, and DR tabletops** instead of risky live fault injection.
 
-### Bước 8 — Chốt RACI, hợp đồng và SOP
+### Step 8 — Finalize RACI, Contracts, and SOPs
 
-Trước go-live, xác định:
+Before go-live, lock down:
 
-- Rule owner, security accountable owner, application owner.
-- Nhiệm vụ provider patch/scale/monitor và support tier.
-- On-call pager/escalation khi provider security incident hoặc false positive.
-- IAM/SSO/MFA/PAM, service accounts, emergency/break-glass.
-- Audit/log retention, raw export, chain of custody và privacy review.
-- Policy-as-code/version control/change approval, TTL exceptions, rollback.
-- Chi phí/quotas/renewal, exit notices và data deletion requirements.
+- Rule owners, security accountable owners, app owners.
+- Provider patch/scale/monitoring duties and support tiers.
+- On-call paging/escalation for vendor security incidents or false positives.
+- IAM/SSO/MFA/PAM, service accounts, break-glass.
+- Audit/log retention, raw exports, chain of custody, privacy reviews.
+- Policy-as-code/versioning/change approvals, TTL exceptions, rollbacks.
+- Cost/quotas/renewals, exit notices, data deletion clauses.
 
-### Bước 9 — Rollout theo canary, kiểm chứng độc lập
+### Step 9 — Canary Rollout and Independent Verification
 
 ~~~mermaid
 flowchart TD
     G["Gates approved + pilot passed"] --> CAN["Canary rollout limited routes/users"]
     CAN --> TEST["Positive/negative tests + user-visible SLI"]
     TEST --> Q{"Healthy and policy correct?"}
-    Q -- "Không" --> RB["Approved rollback or safe bypass per policy"]
-    Q -- "Có" --> SCALE["Expand to approved traffic segments"]
+    Q -- "No" --> RB["Approved rollback or safe bypass per policy"]
+    Q -- "Yes" --> SCALE["Expand to approved traffic segments"]
     SCALE --> OBS["Monitor control/data/logging planes"]
     OBS --> RET["Periodic drift, TCO, contract and exit review"]
 ~~~
 
-Không bật **unrestricted bypass** khi managed security fails trừ khi threat model cho phép và có compensating controls. Rollback phải được thiết kế trước, không quyết định tùy hứng giữa outage.
+Never flip on **unrestricted bypasses** when managed controls fail unless the threat model permits it with compensating controls. Pre-design rollbacks rather than improvising mid-outage.
 
-### Bước 10 — Review định kỳ và khi có trigger
+### Step 10 — Periodic and Trigger-Driven Reviews
 
-Một ADR phải được đánh giá lại khi:
+Re-evaluate ADRs upon:
 
-- New regulatory/data classification requirements.
-- Major traffic/region/protocol expansion.
-- Provider outage, compromise, service deprecation hoặc pricing change.
-- Significant false positives/negative detection coverage.
-- Internal team capabilities hoặc system architecture thay đổi.
-- Contract renewal, DR test hoặc failed exit rehearsal.
+- New regulatory/data-classification rules.
+- Major traffic/region/protocol growth.
+- Provider outages, breaches, deprecations, or price hikes.
+- Material false positives or detection gaps.
+- Changes in internal skills or system architecture.
+- Contract renewals, DR tests, or failed exit drills.
 
-Ghi **decision history, những giả định đã thay và evidence mới**, tránh mặc định "đã mua thì luôn đúng".
+Preserve **decision history, changed assumptions, and fresh evidence**—never assume “bought once, right forever.”
 
-## 29. Ma trận 50 trường hợp kiểm thử lựa chọn managed service
+## 29. Matrix of 50 Test Cases for Selecting Managed Services
 
-Các test dưới đây là **kế hoạch kiểm chứng**, không phải kết quả thực nghiệm. Chạy positive/negative network flows trong lab/canary được cấp phép; các kịch bản outage/DDoS/compromise nên dùng **tabletop, config review, contract evidence hoặc diễn tập do provider phê duyệt** thay vì gây hại cho production.
+These tests form a **verification plan**, not empirical results. Run positive/negative network flows in authorized labs/canaries; assess outages/DDoS/breaches via **tabletops, config reviews, contracts, or vendor-sanctioned drills** rather than harming production.
 
-| ID | Kiểm thử / mục tiêu | Evidence hoặc phương pháp | Điều kiện PASS |
+| ID | Test / objective | Evidence or method | PASS criteria |
 |---|---|---|---|
-| **GATE-01** | Data residency hợp lệ | Data-flow map, DPA, region/sub-processor scope | Không có path trái hard requirement |
-| **GATE-02** | Key custody đáp ứng yêu cầu | HSM/KMS/CA access & export model | Không cấp quyền key trái chính sách |
-| **GATE-03** | Audit/forensic export được hỗ trợ | Demo xuất evidence theo incident window | Có source fields/timestamps cần thiết |
-| **GATE-04** | Network/protocol compatibility | API/IPv6/UDP/OT/mesh matrix | Phạm vi bắt buộc được hỗ trợ |
-| **GATE-05** | Availability/failure mode phù hợp | Architecture review/tabletop DR | RTO/SLO/fail mode không trái policy |
-| **GATE-06** | Support/incident escalation đủ | Contract, contact drill | Có owner, severity, response scope rõ |
-| **GATE-07** | Identity governance/SSO/PAM | Tenant role & break-glass review | Least privilege/MFA/audit áp được |
-| **GATE-08** | Exit thực tế khả thi | Test export/cutover/retention | Không có blocker ở requirement bắt buộc |
-| **SEC-01** | Allowed network flow | Approved client → app/API | ALLOW + TLS/app success |
-| **SEC-02** | Unauthorized lateral flow | Lab non-entitled identity → service | DENY ở đúng PEP |
-| **SEC-03** | WAF false-positive protection | Benign test transaction + policy changes | Legitimate traffic vẫn thành công |
-| **SEC-04** | WAF/APIs reject disallowed action | Safe lab negative input + audit logs | DENY đúng rule, không chỉ server outage |
-| **SEC-05** | Direct-origin bypass prevented | Authorized lab request tới origin path | DENY ngoài approved edge route |
-| **SEC-06** | Strict TLS identity across segments | Client→edge và edge→origin checks | SAN/CA/trust chain đạt cả hai |
-| **SEC-07** | IPv6/network route parity | IPv4/IPv6 test from permitted vantage | Không có unprotected alternate path |
-| **SEC-08** | mTLS/workload authz boundaries | Approved vs unapproved test principals | Identity hợp lệ vẫn bị giới hạn role |
-| **SEC-09** | DNS security coverage & bypass | Resolver/DoH/IPv6 config audit | DNS policy applied trong modeled paths |
-| **SEC-10** | Vendor privileged access monitored | Scoped role change, audit trail | Phê duyệt, MFA, log và revocation hoạt động |
-| **OPS-01** | Patch lifecycle rõ | Vendor/customer RACI and patch record | Không có critical owner gap |
-| **OPS-02** | 24/7 support thực thi | Tabletop escalation outside business hours | Contact/ack/escalation theo agreement |
-| **OPS-03** | Policy change reproducibility | IaC/API config diff and rollback | Có version, operator và approval |
-| **OPS-04** | Rule false-positive rollback | Simulated blocked legitimate request | Restore theo thời gian/RBAC quy định |
-| **OPS-05** | Incident triage có chất lượng | Synthetic multi-source event | Dùng asset context, không chỉ raw alert count |
-| **OPS-06** | IPS detection vs blocking đúng | Sensor mode and PEP logs | Phân biệt detect-only với enforce |
-| **OPS-07** | Containment authorization rõ | Tabletop host/flow isolate request | Không action ngoài delegated authority |
-| **OPS-08** | Certificate/PKI renewal continuity | Controlled renewal and served-cert probe | Cert mới serve và trusted trước expiry |
-| **OPS-09** | Provider control plane down | Tabletop with blocked management API | Có continuity/response plan |
-| **OPS-10** | Identity provider outage recovery | Break-glass drill with proper audit | Access emergency vẫn least privilege |
-| **TCO-01** | Baseline cost đủ thành phần | 3-year self/managed/hybrid model | Staff/infra/support/logs/integration có đủ |
-| **TCO-02** | Peak traffic scenario | Cost worksheet with peak assumptions | Overage/rate units được định nghĩa |
-| **TCO-03** | Log storage/egress growth | Forecast retention/incident spikes | Có alert/cap hoặc risk reserve |
-| **TCO-04** | SLA exclusion impact | Contract review + business SLO comparison | Hiểu chênh lệch SLA vs user SLI |
-| **TCO-05** | Weighted-score sensitivity | Change weights/uncertain scores | Decision không dựa precision giả |
-| **TCO-06** | Failure and exit cost | DR/IR/contract/transition costing | Rủi ro chi phí còn lại có owner |
-| **EXIT-01** | Policy/rule export format | Export lab rules to neutral schema | Cần đủ conditions/actions/version |
-| **EXIT-02** | Logs/evidence export | Retrieve sample raw+normalized records | Không mất identifiers/UTC dùng cho IR |
-| **EXIT-03** | Identity federation portability | Move approved test identity to alternate | Roles/policy mapped and verified |
-| **EXIT-04** | DNS/certificate cutover readiness | Lab route and TLS handshake regression | Hostname/CA/TTL/rollback phù hợp |
-| **EXIT-05** | Key management separation | KMS/HSM/CA exit plan tabletop | No orphaned trust/secrets; new keys ready |
-| **EXIT-06** | Dual-run consistency | Compare same allowed/denied test set | Không policy divergence không giải thích |
-| **EXIT-07** | Data deletion/retention after exit | Contract/audit deletion process | Có confirmation và legal hold exceptions |
-| **OBS-01** | End-to-end synthetic coverage | Multi-region/identity client probes | Đo đúng business flow, không chỉ edge UP |
-| **OBS-02** | No-data health | Simulate missing telemetry in lab | UNKNOWN/coverage alert, không false-green |
-| **OBS-03** | WAF/firewall rule evidence | Review allow/deny events | Có rule ID, action, actor, UTC, source |
-| **OBS-04** | NAT/VPN/source attribution | Sample mapping records and timestamps | Truy ra đúng asset theo time window |
-| **OBS-05** | Logging privacy | Redaction/retention/access review | Không leak raw tokens/PII ngoài scope |
-| **OBS-06** | Independent validation | Compare vendor and customer telemetry | Có thể phát hiện false positives/missing requests |
-| **OBS-07** | Outage blast radius | Fault-tree/tabletop provider dependency | Common control-plane risk có mitigation |
-| **OBS-08** | Capacity limits & sampling | Load profile review, vendor metrics | Biết pps/bps/conntrack/log drop thresholds |
-| **OBS-09** | ADR evidence handoff | Independent security/owner review | Quyết định, alternatives, risks, owners rõ |
+| **GATE-01** | Valid data residency | Data-flow maps, DPAs, region/sub-processor scope | Zero paths violate hard requirements |
+| **GATE-02** | Key custody meets mandates | HSM/KMS/CA access & export models | No out-of-policy key rights |
+| **GATE-03** | Audit/forensic export supported | Demo evidence export within IR window | Required source fields/timestamps intact |
+| **GATE-04** | Network/protocol compatibility | API/IPv6/UDP/OT/mesh matrix | All mandatory scopes supported |
+| **GATE-05** | Availability/fail mode fits | Architecture review/DR tabletop | RTO/SLO/fail modes comply with policy |
+| **GATE-06** | Adequate support/escalation | Contracts, contact drills | Clear owners, severities, response scopes |
+| **GATE-07** | Identity governance/SSO/PAM | Tenant role & break-glass reviews | Least privilege/MFA/auditing enforced |
+| **GATE-08** | Exit practically feasible | Test export/cutover/retention | Zero blockers on mandatory needs |
+| **SEC-01** | Permitted network flow | Approved client → app/API | ALLOW + TLS/app success |
+| **SEC-02** | Unauthorized lateral flow | Lab unentitled identity → service | DENY at exact PEP |
+| **SEC-03** | WAF false-positive protection | Benign test transactions + policy edits | Legitimate traffic succeeds |
+| **SEC-04** | WAF/APIs reject disallowed actions | Safe lab negative inputs + audits | DENY by right rule, not server crash |
+| **SEC-05** | Direct-origin bypass blocked | Authorized lab hit to origin path | DENY outside approved edge route |
+| **SEC-06** | Strict TLS identity across legs | Client→edge and edge→origin checks | SAN/CA/trust chains pass on both |
+| **SEC-07** | IPv6/route parity | IPv4/IPv6 tests from valid vantages | No unprotected side paths |
+| **SEC-08** | mTLS/workload authz bounds | Approved vs. unapproved test principals | Valid identity still role-constrained |
+| **SEC-09** | DNS coverage & bypass checks | Resolver/DoH/IPv6 config audits | DNS policies enforce on modeled paths |
+| **SEC-10** | Vendor privileged access monitored | Scoped role edit, audit trail | Approvals, MFA, logs, revocation work |
+| **OPS-01** | Patch lifecycle clear | Vendor/customer RACI and patch logs | Zero critical ownership gaps |
+| **OPS-02** | 24/7 support responsive | Off-hours escalation tabletop | Contacts/acks/escalations meet contract |
+| **OPS-03** | Policy-change reproducibility | IaC/API config diffs and rollbacks | Versioned, attributed, approved |
+| **OPS-04** | False-positive rule rollback | Simulated block on legitimate request | Restores within RBAC/time targets |
+| **OPS-05** | Quality incident triage | Synthetic multi-source events | Uses asset context, not raw alert count |
+| **OPS-06** | IPS detection vs. blocking clear | Sensor modes and PEP logs | Distinguishes detect-only from enforce |
+| **OPS-07** | Containment authority clear | Host/flow isolation request tabletop | Zero actions outside delegated rights |
+| **OPS-08** | Cert/PKI renewal continuity | Controlled renewal and served-cert probes | New cert served & trusted pre-expiry |
+| **OPS-09** | Provider control plane down | Blocked management API tabletop | Continuity/response plans exist |
+| **OPS-10** | IdP outage recovery | Audited break-glass drill | Emergency access remains least privilege |
+| **TCO-01** | Complete baseline costing | 3-year self/managed/hybrid models | Staff/infra/support/logs/integration included |
+| **TCO-02** | Peak traffic scenario | Cost sheet with peak assumptions | Overage/rate units defined |
+| **TCO-03** | Log storage/egress growth | Retention/incident spike forecasts | Alerts/caps or risk reserves exist |
+| **TCO-04** | SLA exclusion impact | Contract review vs. business SLOs | SLA vs. user-SLI gaps understood |
+| **TCO-05** | Weighted-score sensitivity | Vary weights/uncertain scores | Decisions do not hinge on false precision |
+| **TCO-06** | Failure and exit costing | DR/IR/contract/transition estimates | Residual cost risks have owners |
+| **EXIT-01** | Policy/rule export format | Export lab rules to neutral schema | Retains conditions/actions/versions |
+| **EXIT-02** | Logs/evidence export | Pull sample raw+normalized records | Preserves IR identifiers/UTC |
+| **EXIT-03** | Identity federation portability | Move approved test identity to alternate | Roles/policies mapped and verified |
+| **EXIT-04** | DNS/cert cutover readiness | Lab route and TLS regressions | Hostnames/CAs/TTLs/rollbacks clean |
+| **EXIT-05** | Key-management separation | KMS/HSM/CA exit plan tabletop | No orphaned trust/secrets; new keys ready |
+| **EXIT-06** | Dual-run consistency | Compare identical allow/deny test sets | Zero unexplained policy divergence |
+| **EXIT-07** | Post-exit data deletion/retention | Contract/audit deletion process | Confirmations and legal-hold exceptions |
+| **OBS-01** | End-to-end synthetic coverage | Multi-region/identity client probes | Measures business flows, not just edge UP |
+| **OBS-02** | No-data health | Simulate missing telemetry in lab | UNKNOWN/coverage alert, no false green |
+| **OBS-03** | WAF/firewall rule evidence | Inspect allow/deny events | Rule ID, action, actor, UTC, source present |
+| **OBS-04** | NAT/VPN/source attribution | Sample mappings and timestamps | Traces back to exact asset in window |
+| **OBS-05** | Logging privacy | Redaction/retention/access review | No raw tokens/PII leaked out of scope |
+| **OBS-06** | Independent validation | Compare vendor vs. customer telemetry | Spots false positives/dropped requests |
+| **OBS-07** | Outage blast radius | Fault-tree/tabletop provider dependency | Shared control-plane risks mitigated |
+| **OBS-08** | Capacity limits & sampling | Load profiles, vendor metrics | Knows pps/bps/conntrack/log-drop caps |
+| **OBS-09** | ADR evidence handoff | Independent security/owner review | Decision, alternatives, risks, owners clear |
 
-### 29.1. PASS, FAIL, INCONCLUSIVE và N/A
+### 29.1. PASS, FAIL, INCONCLUSIVE, and N/A
 
-**PASS**: test được tiến hành trong phạm vi, evidence đủ từ đúng enforcement/observation point, outcome phù hợp policy và có người chịu trách nhiệm xác minh.
+**PASS**: executed in scope, sufficient evidence from exact enforcement/observation point, behavior matches policy, verified by accountable owner.
 
-**FAIL**: hard gate bắt buộc không đạt, đường trái phép vẫn ALLOW, endpoint hợp lệ bị chặn ngoài ý định, không thể export evidence theo yêu cầu, cost/DR/exit vượt risk tolerance hoặc thiếu permission cho một control thiết yếu.
+**FAIL**: mandatory hard gate missed, unauthorized path ALLOWed, valid endpoint misblocked, required evidence unexportable, cost/DR/exit exceeds tolerance, or essential control lacks permissions.
 
-**INCONCLUSIVE**: không đủ logs, target down, test không vào đúng route, vendor claim chưa kiểm chứng, missing contract terms hoặc chưa biết sampling/clock skew. Không tự chuyển `UNKNOWN` thành PASS.
+**INCONCLUSIVE**: insufficient logs, target down, traffic missed route, unverified vendor claim, missing contract terms, or unknown sampling/clock skew. Never promote `UNKNOWN` to PASS.
 
-**N/A**: chỉ khi tiêu chí thật sự không áp dụng và có **lý do đã được owner duyệt**; ví dụ HTTP/3 tests không áp dụng cho dịch vụ chỉ hỗ trợ MQTT/TCP, nhưng IPv6 có thể vẫn liên quan.
+**N/A**: only when genuinely inapplicable with **owner-approved rationale**—e.g., HTTP/3 tests do not apply to an MQTT/TCP-only service, though IPv6 may still matter.
 
-### 29.2. Phân biệt bằng chứng kỹ thuật và bằng chứng hợp đồng
+### 29.2. Distinguish Technical Evidence from Contractual Evidence
 
-Một pilot cho thấy **TLS và app hoạt động** chưa chứng minh vendor đảm bảo đúng **service credit, breach notification hoặc data deletion** trong hợp đồng. Ngược lại có hợp đồng cam kết log export không chứng minh API export trả **đầy đủ trường cần thiết**. Phải dùng hai loại chứng cứ độc lập.
+A pilot proving **TLS and apps work** never proves contractual **service credits, breach notices, or data deletion**. Conversely, a contract promising log exports never proves the export API returns **all required fields**. Verify both independently.
 
-### 29.3. Mẫu kết quả kiểm thử
+### 29.3. Sample Test Result Template
 
 ~~~yaml
 test_id: EXIT-02
@@ -1541,288 +1541,287 @@ evidence_required:
 result: INCONCLUSIVE_UNTIL_TESTED
 ~~~
 
-Không ghi kết quả PASS khi mẫu mới là template. Không chép raw log chứa credentials hoặc dữ liệu nhân sự vào bài học/ADR công khai.
+Never mark PASS on an unexecuted template. Never paste raw logs holding credentials or HR data into public lessons/ADRs.
 
-## 30. Bài tập áp dụng và đáp án gợi ý
+## 30. Applied Exercises and Suggested Answers
 
-### Bài 1 — Cloud-hosted có luôn managed không?
+### Exercise 1 — Is Cloud-Hosted Always Managed?
 
-Doanh nghiệp tự cài và patch firewall trên một VM cloud. Nhà cung cấp quản lý datacenter vật lý. Đây có phải managed firewall đầy đủ?
+An enterprise installs and patches its own firewall on a cloud VM while the provider runs the physical datacenter. Is this a full managed firewall?
 
-**Đáp án:** không. Đây thường là **self-managed firewall workload trên cloud infrastructure**. Provider quản lý hạ tầng bên dưới, customer vẫn patch/config/HA/monitor/firewall rule.
+**Answer:** no. This is a **self-managed firewall workload on cloud infrastructure**. The vendor manages underlying hardware; the customer still owns patching, configs, HA, monitoring, and rules.
 
-### Bài 2 — MSSP có tự được cô lập endpoint?
+### Exercise 2 — Can an MSSP Isolate Endpoints Autonomously?
 
-Hợp đồng ghi "24/7 SOC monitoring", không có delegated containment permissions. MSSP phát hiện host đáng ngờ. Họ có mặc nhiên được quyền isolate host sản xuất không?
+The contract covers “24/7 SOC monitoring” without delegated containment rights. The MSSP spots a suspicious host. May they isolate the production host automatically?
 
-**Đáp án:** không. Cần quy định **quyền thực thi và phê duyệt** rõ, kênh escalation và emergency runbook. SOC monitoring không tự tương đương containment authority.
+**Answer:** no. Explicit **execution and approval authority**, escalation channels, and emergency runbooks are required. SOC monitoring does not imply containment rights.
 
-### Bài 3 — SLA vs user SLO
+### Exercise 3 — SLA vs. User SLO
 
-Provider edge có SLA 99,95% nhưng origin API bị lỗi vì DB down. Khách hàng thấy API availability 96%. Provider có mặc nhiên vi phạm SLA edge?
+The provider edge hits a 99.95% SLA while the origin API fails due to a down DB, leaving users at 96% API availability. Did the provider breach its edge SLA?
 
-**Đáp án:** không. Phải xem boundary/terms của SLA; **user SLI** có thể fail do dependency ngoài scope provider.
+**Answer:** no. Check SLA boundaries/terms; **user SLIs** can fail from dependencies outside provider scope.
 
-### Bài 4 — Time-based budget
+### Exercise 4 — Time-Based Budget
 
-SLO 99,9% time-based trong 30 ngày (43.200 phút) cho phép bao nhiêu phút gián đoạn theo mô hình đơn giản?
+Under a simple model, how many minutes of outage does a 99.9% time-based SLO permit over 30 days (43,200 minutes)?
 
-**Đáp án:** \((1-0{,}999)\times43.200=43{,}2\) phút. Không trộn với request-based error budget.
+**Answer:** \((1-0.999)\times 43{,}200=43.2\) minutes. Do not confuse with request-based error budgets.
 
-### Bài 5 — Hard gate
+### Exercise 5 — Hard Gates
 
-Provider A có tổng score 4,8/5 nhưng không cho export logs trong kỳ legal hold bắt buộc. Provider B score 3,9/5 và đáp ứng gate. Có thể chọn A vì điểm cao hơn không?
+Provider A scores 4.8/5 overall yet cannot export logs during a mandatory legal hold. Provider B scores 3.9/5 and clears the gate. Can you pick A for its higher score?
 
-**Đáp án:** không nếu log export là **hard gate**. A phải sửa điều khoản/thiết kế để đạt gate trước khi vào vòng so điểm.
+**Answer:** no, if log export is a **hard gate**. Provider A must fix its terms/design to pass the gate before entering scoring.
 
-### Bài 6 — Weighted score
+### Exercise 6 — Weighted Score
 
-Với weights security 50%, availability 30%, TCO 20%, một option đạt 4, 5, 3 điểm trên thang 1–5. Điểm tổng là bao nhiêu?
+With weights security 50%, availability 30%, TCO 20%, an option scores 4, 5, and 3 on a 1–5 scale. What is the weighted total?
 
-**Đáp án:** \(0{,}5(4)+0{,}3(5)+0{,}2(3)=4{,}1\). Cần nêu rằng weight và điểm do decision owners đặt, không phải chứng minh phương án thật.
+**Answer:** \(0.5(4)+0.3(5)+0.2(3)=4.1\). Note that weights and ratings come from decision owners, not empirical proof.
 
-### Bài 7 — TCO tăng đột biến
+### Exercise 7 — Sudden TCO Spike
 
-Managed A dự toán 760 triệu/năm, self-managed 850 triệu. Usage/egress của managed tăng thêm 150 triệu do peak. So sánh lại.
+Managed A estimates 760M/year versus self-managed 850M. Peak usage/egress pushes managed up by 150M. Re-compare.
 
-**Đáp án:** managed thành **910 triệu/năm**, cao hơn self-managed **60 triệu** trong scenario này. Kết luận còn phụ thuộc security outcome và expected losses.
+**Answer:** managed becomes **910M/year**, costing **60M more** than self-managed in this scenario. Final choice still depends on security outcomes and expected losses.
 
-### Bài 8 — Volumetric DDoS tại on-prem
+### Exercise 8 — Volumetric DDoS On-Prem
 
-Một firewall on-prem đủ CPU/pps nhưng uplink Internet chỉ 1 Gbit/s và đang bị flood vượt capacity. Tăng số core firewall có chắc giải quyết được không?
+An on-prem firewall has ample CPU/pps, yet its 1 Gbit/s Internet link is flooded past capacity. Will adding firewall CPU cores fix it?
 
-**Gợi ý:** không. Đường truyền bị nghẽn **trước firewall**; nên đánh giá upstream/cloud/ISP mitigation và origin route protection.
+**Hint:** no. The link saturates **ahead of the firewall**; evaluate upstream/cloud/ISP scrubbing and origin route protection.
 
-### Bài 9 — Managed WAF bảo vệ đúng domain nhưng origin mở
+### Exercise 9 — Managed WAF Protects Domain While Origin Stays Open
 
-Public site qua WAF báo 100% traffic được lọc, nhưng attacker vẫn truy cập được origin public IP. Điều gì sai trong kiến trúc?
+A public site's WAF reports 100% filtered traffic, yet attackers hit the origin's public IP directly. What architectural flaw exists?
 
-**Đáp án:** tồn tại **direct-to-origin bypass**; cần enforce origin chỉ nhận approved path và xác minh route/TLS, không chỉ tin dashboard edge.
+**Answer:** a **direct-to-origin bypass** exists; enforce origin acceptance solely from approved paths and verify routing/TLS rather than trusting edge dashboards alone.
 
-### Bài 10 — False positive
+### Exercise 10 — False Positives
 
-WAF managed chặn 10.000 bot requests nhưng 5% người dùng hợp lệ không checkout được. Có được coi WAF thành công chỉ vì số block lớn?
+A managed WAF blocks 10,000 bot requests while 5% of valid shoppers fail checkout. Can the WAF be declared successful based on large block counts?
 
-**Đáp án:** không. Cần đo eligible-user success, rule IDs và false-positive impact, rollback/tuning hẹp.
+**Answer:** no. Measure eligible-user success, rule IDs, and false-positive impact, then tune or roll back narrowly.
 
-### Bài 11 — DNS authoritative và DNS security
+### Exercise 11 — Authoritative DNS vs. DNS Security
 
-Doanh nghiệp mua managed authoritative DNS. Nó có mặc nhiên ngăn máy nhân viên truy cập phishing sites không?
+A company buys managed authoritative DNS. Does that automatically stop employee laptops from visiting phishing domains?
 
-**Đáp án:** không. Authoritative hosting khác **recursive DNS filtering**; cần thiết kế endpoint/resolver security riêng.
+**Answer:** no. Authoritative hosting differs from **recursive DNS filtering**; design endpoint/resolver security separately.
 
-### Bài 12 — DoH
+### Exercise 12 — DoH
 
-Network team triển khai DNS filtering nhưng browsers dùng DoH ngoài tổ chức. Filter logs ghi rất ít queries. Có thể kết luận người dùng không truy vấn domain nào không?
+Network teams deploy DNS filtering while browsers use external DoH. Filter logs show very few queries. Can you conclude users aren't querying domains?
 
-**Gợi ý:** không. Kiểm tra managed browser/resolver policy, encrypted DNS paths, cache và logging coverage.
+**Hint:** no. Inspect managed browser/resolver policies, encrypted DNS paths, caches, and logging coverage.
 
-### Bài 13 — Managed PKI
+### Exercise 13 — Managed PKI
 
-Provider tự renew certificate, nhưng LB vẫn trình cert cũ đã hết hạn. Managed issuance có đủ để nói mTLS/HTTPS healthy không?
+The provider auto-renews a cert, yet the load balancer keeps serving the expired cert. Does managed issuance prove mTLS/HTTPS is healthy?
 
-**Đáp án:** không. Phải test **served cert** và đường trust/rotation/reload ở đúng TLS termination point.
+**Answer:** no. Probe the **served certificate** and verify trust/rotation/reloads at the actual TLS termination point.
 
-### Bài 14 — Client certificate và authorization
+### Exercise 14 — Client Certificates and Authorization
 
-Hai microservices có client cert từ cùng CA. Service A có được gọi mọi API của Service B chỉ vì mTLS PASS không?
+Two microservices hold client certs from the same CA. May Service A invoke every API on Service B merely because mTLS passes?
 
-**Đáp án:** không. Identity được xác minh chưa thay business authorization; cần resource/action policies.
+**Answer:** no. Verified identity does not replace business authorization; enforce resource/action policies.
 
-### Bài 15 — Managed VPN
+### Exercise 15 — Managed VPN
 
-VPN tunnel healthy nhưng ứng dụng private không gọi được do route/ACL sai. Có thể báo private access SLI 100% không?
+VPN tunnels look healthy yet private apps fail due to wrong routes/ACLs. Can you report 100% private-access SLI?
 
-**Đáp án:** không. Cần synthetic **application journey** từ approved identity và xem DNS/routes/firewall/app outcome.
+**Answer:** no. Run synthetic **application journeys** from approved identities checking DNS, routes, firewalls, and app outcomes.
 
-### Bài 16 — SOC báo alert nhưng không chặn
+### Exercise 16 — SOC Sends Alerts Without Blocking
 
-MSSP dùng IDS passive, gửi 200 alerts. Có thể kết luận 200 packets độc hại đã bị chặn không?
+An MSSP runs passive IDS and sends 200 alerts. Can you conclude 200 malicious packets were blocked?
 
-**Đáp án:** không. IDS detection-only khác IPS inline. Xác minh sensor mode và independent PEP actions.
+**Answer:** no. Detect-only IDS differs from inline IPS. Check sensor modes and independent PEP actions.
 
-### Bài 17 — Data residency
+### Exercise 17 — Data Residency
 
-Provider có tùy chọn "store data in Region X", nhưng support tickets chứa unredacted customer logs được xử lý ở region khác. Có thể đánh dấu residency PASS không?
+A provider offers “store data in Region X,” yet support tickets carrying unredacted customer logs get handled in another region. Does residency pass?
 
-**Gợi ý:** chưa. Phải xét **toàn bộ data flows, support access, backups, sub-processors và contract** theo yêu cầu áp dụng.
+**Hint:** not yet. Evaluate **all data flows, support access, backups, sub-processors, and contracts** against applicable mandates.
 
-### Bài 18 — Control plane outage
+### Exercise 18 — Control-Plane Outage
 
-WAF edge vẫn phục vụ traffic nhưng provider API không hoạt động, đội SOC không deploy emergency rule được. Những năng lực nào bị ảnh hưởng?
+The edge WAF keeps serving traffic while the provider API goes down, blocking SOC from deploying an emergency rule. Which capability failed?
 
-**Gợi ý:** **control-plane/change management** bị ảnh hưởng dù data plane có thể đang up; cần continuity, escalation và risk acceptance.
+**Hint:** **control-plane/change management** failed even while the data plane stayed up; prepare continuity, escalations, and risk acceptance.
 
-### Bài 19 — Fail-open
+### Exercise 19 — Fail-Open
 
-Khi cloud SWG outage, client tự truy cập Internet trực tiếp để tránh outage. Hành vi này luôn tốt không?
+When a cloud SWG fails, clients fall back directly to the Internet to stay online. Is this always desirable?
 
-**Đáp án:** không. Có thể bypass inspection/zero trust; cần quyết định fail-open/closed theo threat model và business/safety requirements.
+**Answer:** no. It can bypass inspection and Zero Trust; align fail-open/closed choices to threat models and business/safety mandates.
 
-### Bài 20 — Vendor concentration
+### Exercise 20 — Vendor Concentration
 
-DNS, WAF, DDoS, logging và identity console đều phụ thuộc cùng một provider control plane. Có thể gọi đây là năm lớp độc lập không?
+DNS, WAF, DDoS, logging, and identity consoles all share one provider control plane. Are these five independent layers?
 
-**Đáp án:** không. Có **correlated failure domain**; cần fault tree, exit/failover và phân tích common dependencies.
+**Answer:** no. They share a **correlated failure domain**; analyze fault trees, exit/failover, and common dependencies.
 
-### Bài 21 — Multi-provider DNS
+### Exercise 21 — Multi-Provider DNS
 
-Hai DNS providers phục vụ cùng zone nhưng automation chỉ cập nhật một bên. Đây là high availability tốt không?
+Two DNS vendors serve the same zone while automation updates only one. Is this solid high availability?
 
-**Gợi ý:** chưa. Record divergence, DNSSEC signing/delegation consistency và stale routes có thể tạo outages; cần đồng bộ/test.
+**Hint:** not yet. Record divergence, DNSSEC signing/delegation consistency, and stale routes can cause outages; sync and test both.
 
-### Bài 22 — OT offline hard gate
+### Exercise 22 — OT Offline Hard Gate
 
-Managed proxy yêu cầu mọi PLC traffic đi qua cloud, trong khi plant phải tiếp tục vận hành khi Internet down. Có nên chấp nhận vì vendor có nhiều signatures?
+A managed proxy forces all PLC traffic through the cloud while the plant must keep running if Internet drops. Should you accept it for its rich signatures?
 
-**Đáp án:** không nếu offline survivability là hard gate; xem local enforcement/passive sensor và approved telemetry hybrid.
+**Answer:** no if offline survivability is a hard gate; use local enforcement/passive sensors and approved hybrid telemetry.
 
-### Bài 23 — Exit thực chất
+### Exercise 23 — Real Exit
 
-Managed WAF cung cấp API export ra JSON nhưng rules dùng DSL độc quyền, không thể import vào target khác và không có regression suite. Có thể ghi "portable" không?
+A managed WAF exports rules as JSON using a proprietary DSL unimportable elsewhere and lacking regression tests. Can you label it “portable”?
 
-**Đáp án:** chưa. Cần policy intent mapping, lab import, ALLOW/DENY comparison và cutover/rollback test.
+**Answer:** not yet. Require policy-intent mapping, lab imports, ALLOW/DENY comparisons, and cutover/rollback tests.
 
-### Bài 24 — No-data
+### Exercise 24 — No-Data
 
-Provider SOC dashboard báo zero incidents nhưng log forwarder đã ngừng từ ba ngày trước. Có nên coi hệ thống an toàn?
+A provider SOC dashboard shows zero incidents while the log forwarder died three days ago. Is the system safe?
 
-**Đáp án:** không. Cần telemetry coverage/heartbeat, `UNKNOWN`, alert mất dữ liệu và điều tra lỗ hổng quan sát.
+**Answer:** no. Demand telemetry coverage/heartbeats, `UNKNOWN` states, data-loss alerts, and blind-spot investigations.
 
-### Bài 25 — Kiến trúc tổng hợp
+### Exercise 25 — Comprehensive Architecture
 
-Một doanh nghiệp có **public API**, **nhân viên remote**, **factory OT** và **cloud/Kubernetes microservices**. Hãy xây ADR cho managed vs self-managed vs hybrid với:
+An enterprise operates a **public API**, **remote staff**, **factory OT**, and **cloud/Kubernetes microservices**. Draft an ADR across managed vs. self-managed vs. hybrid featuring:
 
-- Ít nhất **7 hard gates**.
-- **6 tiêu chí chấm điểm** và nguồn evidence.
-- TCO 3 năm với 3 kịch bản base/peak/outage.
-- **4 positive flows và 6 negative flows**.
-- RACI và on-call/escalation.
-- Một **exit drill** với logs/rules/trust và hồi quy an ninh.
+- At least **7 hard gates**.
+- **6 scoring criteria** and evidence sources.
+- 3-year TCO across base/peak/outage scenarios.
+- **4 positive flows and 6 negative flows**.
+- RACI and on-call/escalation.
+- An **exit drill** covering logs/rules/trust and security regressions.
 
-**Gợi ý:** public API có thể shortlist managed edge DDoS/WAF, remote access cân nhắc managed ZTNA với IdP/least privilege của khách hàng, OT ưu tiên local safety controls, cloud workloads dùng cloud-managed infrastructure nhưng kiểm soát NetworkPolicy/mTLS/app authz nội bộ. Mọi lựa chọn phải **PASS hard gates và được kiểm chứng theo đúng workload**, không kết luận chung một provider tốt cho mọi hệ thống.
+**Hint:** the public API can shortlist managed edge DDoS/WAF; remote access can weigh managed ZTNA tied to customer IdP/least privilege; OT favors local safety controls; cloud workloads can use cloud-managed infra while controlling internal NetworkPolicy/mTLS/app authz. Every choice must **PASS hard gates and be verified per workload**—never assume one provider fits all.
 
-## 31. Checklist quyết định managed vs self-managed vs hybrid
+## 31. Decision Checklist: Managed vs. Self-Managed vs. Hybrid
 
-### 31.1. Context và threat model
+### 31.1. Context and Threat Model
 
-- [ ] Có **business service owner, security accountable owner, criticality, scope và ADR ID**.
-- [ ] Đã xác định **assets, user journeys, threats, data sensitivity, network trust zones và attack paths**.
-- [ ] Đã mô hình hóa **east–west, north–south, edge, VPN, DNS, IPv4/IPv6, cloud/OT paths**.
-- [ ] Có **SLI/SLO/RTO/RPO** hoặc yêu cầu availability/safety phù hợp với loại dịch vụ.
-- [ ] Đã phân biệt **managed infrastructure, managed security platform, MSSP, SaaS và co-managed**.
-- [ ] Biết ai **sở hữu policy, quyết định risk acceptance, cấp quyền, deploy và rollback**.
+- [ ] Named **business service owner, security accountable owner, criticality, scope, and ADR ID**.
+- [ ] Identified **assets, user journeys, threats, data sensitivity, network trust zones, and attack paths**.
+- [ ] Modeled **east–west, north–south, edge, VPN, DNS, IPv4/IPv6, and cloud/OT paths**.
+- [ ] Defined **SLI/SLO/RTO/RPO** or availability/safety mandates suited to the service.
+- [ ] Distinguished **managed infra, managed security platform, MSSP, SaaS, and co-managed**.
+- [ ] Clarified who **owns policy, approves risk acceptance, grants rights, deploys, and rolls back**.
 
-### 31.2. Hard gates
+### 31.2. Hard Gates
 
-- [ ] Data residency, contract, privacy, sub-processors và support access đáp ứng **quy định áp dụng**.
-- [ ] Protocol/traffic/throughput/pps/latency/IPv6 requirements được hỗ trợ.
-- [ ] Đã kiểm tra nhà cung cấp có đáp ứng **offline survivability/safety** nếu bắt buộc.
-- [ ] Key/certificate custody, CA trust, SSO/MFA/PAM và break-glass phù hợp.
-- [ ] Raw audit/flow logs, source IDs, rule IDs và forensic evidence export đáp ứng kỳ hạn điều tra.
-- [ ] Provider data/control/management plane outage behavior được phân tích.
-- [ ] Hỗ trợ incident escalation, bảo quản bằng chứng và thông báo sự cố đáp ứng yêu cầu.
-- [ ] Quyền kiểm toán và phạm vi certifications phù hợp **đúng sản phẩm/region** chứ không chỉ tổ chức provider.
-- [ ] TCO/contract/exit không vượt risk appetite hoặc có risk acceptance chính thức.
-- [ ] `PENDING/UNKNOWN` cho gate bắt buộc không được tự coi như `PASS`.
+- [ ] Data residency, contracts, privacy, sub-processors, and support access meet **applicable regulations**.
+- [ ] Protocol/traffic/throughput/pps/latency/IPv6 requirements are supported.
+- [ ] Verified whether **offline survivability/safety** mandates are met where required.
+- [ ] Key/cert custody, CA trust, SSO/MFA/PAM, and break-glass fit needs.
+- [ ] Raw audit/flow logs, source IDs, rule IDs, and forensic exports meet investigation windows.
+- [ ] Analyzed provider data/control/management-plane outage behaviors.
+- [ ] Incident escalation, evidence preservation, and breach-notice terms meet requirements.
+- [ ] Audit rights and certification scope cover **the exact product/region**, not merely the vendor org.
+- [ ] TCO/contracts/exit fit risk appetite or carry formal risk acceptance.
+- [ ] Mandatory gates marked `PENDING/UNKNOWN` are never treated as `PASS`.
 
-### 31.3. Technical coverage và bảo mật vận hành
+### 31.3. Technical Coverage and Operational Security
 
-- [ ] Firewall/IPS/WAF enforcement được xác minh tại **đúng PEP**, không chỉ UI configured.
-- [ ] Lưu lượng được phép **vẫn chạy**, trái policy **thực sự bị từ chối** bằng evidence phù hợp.
-- [ ] Có kiểm soát **direct-to-origin bypass, alternative route, IPv6, VPN/DoH/QUIC paths** theo threat model.
-- [ ] TLS, certificate SAN/CA, edge→origin verification và mTLS identity đúng từng segment.
-- [ ] Application authorization riêng không bị nhầm với network access hoặc mTLS authentication.
-- [ ] IDS detect-only không bị báo thành enforcement, WAF block counts không bị nhầm hiệu quả kinh doanh.
-- [ ] DNS authoritative/recursive/filtering được phân biệt, có trust/logging/false-positive coverage.
-- [ ] Managed PKI không bỏ qua **issued vs served cert, expiry, rotation và client truststore**.
-- [ ] Cloud/Kubernetes/service mesh coverage được xác minh trên thực tế, không chỉ resource YAML tồn tại.
-- [ ] Không để provider privileges hoặc tenant support sessions vượt least privilege.
+- [ ] Firewall/IPS/WAF enforcement verified at **exact PEPs**, not just UI configs.
+- [ ] Permitted traffic **works** while out-of-policy flows are **genuinely denied** with evidence.
+- [ ] Guarded against **direct-to-origin bypasses, alternate routes, IPv6, and VPN/DoH/QUIC paths** per threat model.
+- [ ] TLS, cert SAN/CA, edge→origin validation, and mTLS identities match every segment.
+- [ ] App authorization is never conflated with network reachability or mTLS authentication.
+- [ ] Detect-only IDS is never reported as blocking; WAF block counts never substitute for business outcomes.
+- [ ] Separated authoritative/recursive/filtering DNS with trust, logging, and false-positive checks.
+- [ ] Managed PKI tracks **issued vs. served certs, expiry, rotation, and client truststores**.
+- [ ] Cloud/Kubernetes/mesh coverage verified live, not merely via existing YAML files.
+- [ ] Vendor privileges and tenant support sessions obey least privilege.
 
-### 31.4. Performance, resilience, monitoring
+### 31.4. Performance, Resilience, and Monitoring
 
-- [ ] Có baseline cho **latency p95/p99, successful throughput, errors và user-visible availability**.
-- [ ] Có đo packet rate/connection rate/conntrack/queue và capacity, không chỉ bps.
-- [ ] Fail-open/closed và bypass policy được mô tả trước, có compensating controls khi cần.
-- [ ] Provider multi-region/failover claims có evidence/thí nghiệm không gây hại.
-- [ ] Đã phân tích **common dependencies/correlated failure domains** và vendor concentration.
-- [ ] Có alert **no-data/telemetry coverage**, tránh dashboard xanh giả khi logs mất.
-- [ ] Audit và incident events có timestamp UTC, source/identity, policy revision và correlation.
-- [ ] Có export logs để **SOC nội bộ kiểm chứng độc lập**, không chỉ provider summary.
-- [ ] Có plan khi SSO/control plane/log plane hoặc certificate renewal unavailable.
+- [ ] Baselined **p95/p99 latency, goodput, errors, and user-visible availability**.
+- [ ] Measured packet rates/connection rates/conntrack/queues and capacity—not bps alone.
+- [ ] Defined fail-open/closed and bypass rules upfront, adding compensating controls where needed.
+- [ ] Multi-region/failover vendor claims backed by safe evidence/testing.
+- [ ] Analyzed **common dependencies/correlated failure domains** and vendor concentration.
+- [ ] Alerted on **no-data/telemetry gaps** to prevent false-green dashboards when logs drop.
+- [ ] Audit/incident events carry UTC timestamps, sources/identities, policy revisions, and correlation IDs.
+- [ ] Exported logs enable **independent internal SOC verification**, beyond vendor summaries.
+- [ ] Planned continuity when SSO/control planes/log planes or cert renewals fail.
 
-### 31.5. TCO và commercial risk
+### 31.5. TCO and Commercial Risk
 
-- [ ] So same-scope **self-managed, managed, hybrid và baseline status quo**.
-- [ ] Dự toán 3–5 năm bao gồm staff, patch/HA/DR, licenses, support, integration, telemetry và IR.
-- [ ] Managed usage units/quotas/overages, log export và network egress costs được đọc trong contract.
-- [ ] Có các kịch bản **base/peak/incident/failure/exit**, không dùng duy nhất con số bình quân.
-- [ ] Nêu assumptions, currency, inflation/tax/NPV khi cần và tránh double counting.
-- [ ] Chấm điểm chỉ **sau hard gates** và sensitivity analysis đã được xem xét.
-- [ ] SLA/SLO và service credit có boundary/exclusions rõ; không suy credit bù outage hoàn toàn.
+- [ ] Compared equal-scope **self-managed, managed, hybrid, and status-quo baselines**.
+- [ ] 3–5 year forecasts include staff, patching/HA/DR, licenses, support, integration, telemetry, and IR.
+- [ ] Verified managed billing units/quotas/overages, log exports, and network egress fees in contracts.
+- [ ] Modeled **base/peak/incident/failure/exit** scenarios rather than single averages.
+- [ ] Stated assumptions, currency, inflation/tax/NPV where relevant, avoiding double-counting.
+- [ ] Scored only **after hard gates**, paired with sensitivity analysis.
+- [ ] Clarified SLA/SLO and credit boundaries/exclusions without assuming credits cover outages.
 
-### 31.6. Vendor governance, portability và IR
+### 31.6. Vendor Governance, Portability, and IR
 
-- [ ] Hợp đồng có RACI/SLAs với **incident severity, notification, triage, remediation, escalation**.
-- [ ] Có role-based control và audit cho rule changes, certificate/key actions, routing và DNS.
-- [ ] Policy-as-code hoặc config export được **version và review** với approval/rollback.
-- [ ] Có TTL/owner cho exceptions và emergency changes; không để bypass tồn tại vô thời hạn.
-- [ ] Có kế hoạch **vendor compromise**: revoke support access, rotate credentials, verify rules/routes.
-- [ ] Có **exit plan** cho DNS, WAF rules, security policies, logs, identity, certificates và monitoring.
-- [ ] Đã diễn tập một **policy/log export → target import → regression tests**.
-- [ ] Có retention, key/data deletion and legal hold handling sau khi kết thúc hợp đồng.
-- [ ] Có ngày review ADR, trigger xem lại và owner cho residual risks.
+- [ ] Contracts establish RACI/SLAs with **incident severity, notices, triage, remediation, escalation**.
+- [ ] Enforced RBAC and audits on rule edits, cert/key actions, routing, and DNS.
+- [ ] Policy-as-code or config exports are **versioned and reviewed** with approvals/rollbacks.
+- [ ] Exceptions and emergency edits carry TTLs/owners—no indefinite bypasses.
+- [ ] Prepared **vendor compromise** plans: revoke support access, rotate credentials, audit rules/routes.
+- [ ] Prepared **exit plans** for DNS, WAF rules, security policies, logs, identities, certs, and monitoring.
+- [ ] Rehearsed **policy/log export → target import → regression tests**.
+- [ ] Defined post-contract retention, key/data destruction, and legal holds.
+- [ ] Set ADR review dates, triggers, and residual-risk owners.
 
-### 31.7. Dấu hiệu không nên ký go-live
+### 31.7. Red Flags Blocking Go-Live
 
-Một option **chưa đủ điều kiện triển khai** khi có một trong những tình huống nghiêm trọng:
+An option is **unfit for production rollout** whenever:
 
-- Không có cơ sở xử lý/chuyển dữ liệu hợp pháp theo yêu cầu đã xác định.
-- Không ai chịu trách nhiệm xử lý một firewall rule sai vào giờ cao điểm.
-- Nhà cung cấp chỉ có "green dashboard" mà không cung cấp logs cần cho IR.
-- Dịch vụ không có cách khôi phục khi control plane/SSO bị lỗi, dù hệ thống là critical.
-- Muốn đưa dịch vụ online phải **tắt TLS certificate verification** hoặc mở origin trực tiếp.
-- Chưa biết billing units trong trường hợp attack traffic spike.
-- Không có phương án thu hồi vendor access/khôi phục policies sau compromise.
-- Không xuất được config/identities/evidence theo yêu cầu bắt buộc.
-- Chưa kiểm tra positive and negative flows từ đúng user/route/identity.
+- No lawful basis exists for required data processing/transfers.
+- Nobody owns fixing a bad firewall rule during peak traffic.
+- The vendor offers only a “green dashboard” without IR-usable logs.
+- Critical systems lack recovery when control planes/SSO fail.
+- Going live requires **disabling TLS certificate validation** or exposing origins directly.
+- Billing units under attack-traffic surges remain unknown.
+- No mechanism exists to revoke vendor access or restore policies post-breach.
+- Required configs/identities/evidence cannot be exported.
+- Positive and negative flows from real users/routes/identities remain untested.
 
-**Kết luận:** Managed service nên được chọn **khi dịch vụ mang lại năng lực bảo mật và vận hành mà tổ chức khó hoặc không hợp lý khi tự xây**, đồng thời **hard gates, chất lượng kiểm soát, quan sát, chi phí và quyền rút lui** đều đáp ứng bằng chứng. Self-managed phù hợp hơn khi cần kiểm soát sâu, vận hành offline, giao thức đặc thù và có đội ngũ đủ năng lực; hybrid thường hữu ích để kết hợp capacity/automation của provider với **policy, dữ liệu, danh tính và trách nhiệm rủi ro** do khách hàng giữ. Không có một nhãn "managed" nào thay được **threat model, shared responsibility, kiểm thử ALLOW/DENY và ADR có chủ sở hữu**.
+**Conclusion:** choose managed services **when they deliver security and operational capabilities difficult or uneconomical to build internally**, while **hard gates, control quality, observability, cost, and exit rights** are proven with evidence. Self-managed fits best when deep control, offline operation, niche protocols, and strong internal staffing exist; hybrid pairs provider capacity/automation with **customer-held policies, data, identities, and risk ownership**. No “managed” label ever replaces **threat models, shared responsibility, ALLOW/DENY testing, and owned ADRs**.
 
-## 32. Tài liệu chuẩn và đọc thêm
+## 32. Reference Standards and Further Reading
 
-Các tài liệu sau là **nguồn tham khảo định hướng phương pháp**; không thay hợp đồng, tài liệu phiên bản hiện hành của dịch vụ cụ thể hoặc đánh giá pháp lý theo địa phương. Mỗi provider có service scopes và trách nhiệm khác nhau.
+The following documents serve as **methodological references**; they do not substitute for contracts, current product documentation, or local legal assessments. Providers vary in scope and duties.
 
-### 32.1. Quản trị rủi ro, zero trust, shared responsibility
+### 32.1. Risk Governance, Zero Trust, and Shared Responsibility
 
-- [NIST Cybersecurity Framework (CSF) 2.0](https://www.nist.gov/cyberframework): quản trị rủi ro, xác định, bảo vệ, phát hiện, ứng phó và khôi phục.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): kiểm soát kỹ thuật và quy trình cho hệ thống thông tin.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): policy decision/enforcement, identity và least privilege.
-- [NIST SP 800-30 Rev. 1 — Guide for Conducting Risk Assessments](https://csrc.nist.gov/pubs/sp/800/30/r1/final): đánh giá threat/likelihood/impact và giới hạn của nhận định rủi ro.
-- [Cloud Security Alliance — Cloud Controls Matrix](https://cloudsecurityalliance.org/research/cloud-controls-matrix): đối chiếu kiểm soát cloud và shared responsibility.
-- [AWS — Shared Responsibility Model](https://aws.amazon.com/compliance/shared-responsibility-model/): ví dụ cách nhà cung cấp cloud phân chia trách nhiệm theo dịch vụ.
-- [Microsoft Azure — Shared responsibility in the cloud](https://learn.microsoft.com/en-us/azure/security/fundamentals/shared-responsibility): kiểm soát và trách nhiệm khác nhau giữa các mô hình cloud.
-- [Google Cloud — Shared responsibility and shared fate](https://cloud.google.com/architecture/framework/security/shared-responsibility-shared-fate): mô hình trách nhiệm và thực thi bảo mật cloud.
+- [NIST Cybersecurity Framework (CSF) 2.0](https://www.nist.gov/cyberframework): risk governance, identify, protect, detect, respond, and recover.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): technical and procedural controls for information systems.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): policy decision/enforcement, identity, and least privilege.
+- [NIST SP 800-30 Rev. 1 — Guide for Conducting Risk Assessments](https://csrc.nist.gov/pubs/sp/800/30/r1/final): evaluating threats/likelihood/impact and assessment limits.
+- [Cloud Security Alliance — Cloud Controls Matrix](https://cloudsecurityalliance.org/research/cloud-controls-matrix): mapping cloud controls and shared responsibility.
+- [AWS — Shared Responsibility Model](https://aws.amazon.com/compliance/shared-responsibility-model/): example cloud division of duties by service.
+- [Microsoft Azure — Shared responsibility in the cloud](https://learn.microsoft.com/en-us/azure/security/fundamentals/shared-responsibility): varying controls and responsibilities across cloud models.
+- [Google Cloud — Shared responsibility and shared fate](https://cloud.google.com/architecture/framework/security/shared-responsibility-shared-fate): cloud security responsibility and execution models.
 
-### 32.2. Mạng, DDoS, DNS, certificate và telemetry
+### 32.2. Networking, DDoS, DNS, Certificates, and Telemetry
 
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): nguyên tắc lập chính sách và vận hành firewall; đọc cùng hướng dẫn hiện hành.
-- [NIST SP 800-52 Rev. 2 — Guidelines for TLS Implementations](https://csrc.nist.gov/pubs/sp/800/52/r2/final): TLS configuration và policy assessment.
-- [NIST SP 800-81 Rev. 2 — Secure Domain Name System (DNS) Deployment Guide](https://csrc.nist.gov/pubs/sp/800/81/r2/final): DNS deployment/trust và vận hành.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS handshake, peer authentication và protected transport.
-- [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525): hostname/certificate identity verification.
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): cách enforcement và giới hạn CNI/NetworkPolicy.
-- [OWASP — Web Application Firewall](https://owasp.org/www-community/Web_Application_Firewall): vai trò của WAF trong defense-in-depth.
-- [Prometheus — Monitoring Distributed Systems / SRE](https://sre.google/sre-book/monitoring-distributed-systems/): mô hình availability, latency, traffic, errors và monitoring quality.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): firewall policy and ops principles; read alongside current guidance.
+- [NIST SP 800-52 Rev. 2 — Guidelines for TLS Implementations](https://csrc.nist.gov/pubs/sp/800/52/r2/final): TLS configuration and policy checks.
+- [NIST SP 800-81 Rev. 2 — Secure Domain Name System (DNS) Deployment Guide](https://csrc.nist.gov/pubs/sp/800/81/r2/final): DNS deployment, trust, and operations.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS handshakes, peer authentication, protected transport.
+- [RFC 9525 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525): hostname/certificate identity validation.
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): CNI/NetworkPolicy enforcement and limits.
+- [OWASP — Web Application Firewall](https://owasp.org/www-community/Web_Application_Firewall): role of WAFs in defense-in-depth.
+- [Prometheus — Monitoring Distributed Systems / SRE](https://sre.google/sre-book/monitoring-distributed-systems/): availability, latency, traffic, errors, and monitoring quality.
 
-### 32.3. Vận hành, sự cố, chi phí, hợp đồng và portability
+### 32.3. Operations, Incidents, Cost, Contracts, and Portability
 
-- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): incident coordination và recovery planning.
-- [NIST SP 800-137 — Information Security Continuous Monitoring](https://csrc.nist.gov/pubs/sp/800/137/final): đo và giám sát security controls.
-- [NIST SP 800-86 — Integrating Forensic Techniques into Incident Response](https://csrc.nist.gov/pubs/sp/800/86/final): thu thập/chứng minh evidence và chain of custody.
-- [FinOps Foundation — Framework](https://www.finops.org/framework/): quản trị chi phí cloud/usage, ownership và tối ưu theo mục tiêu.
-- [OpenTelemetry — Concepts](https://opentelemetry.io/docs/concepts/): telemetry portability và cấu trúc dữ liệu quan sát.
-- [CISA — Zero Trust Maturity Model](https://www.cisa.gov/zero-trust-maturity-model): định hướng tổ chức bảo vệ identity, networks, workloads và data.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): structured evidence, bảo vệ dữ liệu và logging security.
-- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): bảo vệ và rotation keys/tokens/credentials.
-
+- [NIST SP 800-61 Rev. 3 — Incident Response Recommendations](https://csrc.nist.gov/pubs/sp/800/61/r3/final): incident coordination and recovery planning.
+- [NIST SP 800-137 — Information Security Continuous Monitoring](https://csrc.nist.gov/pubs/sp/800/137/final): measuring and monitoring security controls.
+- [NIST SP 800-86 — Integrating Forensic Techniques into Incident Response](https://csrc.nist.gov/pubs/sp/800/86/final): evidence collection/verification and chain of custody.
+- [FinOps Foundation — Framework](https://www.finops.org/framework/): cloud/usage cost governance, ownership, and goal-aligned optimization.
+- [OpenTelemetry — Concepts](https://opentelemetry.io/docs/concepts/): telemetry portability and observability data structures.
+- [CISA — Zero Trust Maturity Model](https://www.cisa.gov/zero-trust-maturity-model): enterprise guidance across identity, networks, workloads, and data.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): structured evidence, data protection, and logging security.
+- [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): securing and rotating keys/tokens/credentials.

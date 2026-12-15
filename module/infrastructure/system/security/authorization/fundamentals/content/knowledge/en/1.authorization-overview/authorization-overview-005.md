@@ -1,98 +1,98 @@
-# Authorization so với entitlement
+# Authorization vs. Entitlement
 
-## 1. Vì sao cần phân biệt hai khái niệm?
+## 1. Why Distinguish the Two Concepts?
 
-Trong một hệ thống, câu hỏi **"người dùng đã được cấp quyền gì?"** khác với câu hỏi **"yêu cầu cụ thể này có được phép thực hiện ngay bây giờ không?"**.
+In a system, the question **"what permissions has the user been granted?"** differs from the question **"is this specific request allowed to be executed right now?"**.
 
-- **Entitlement** mô tả quyền lợi, năng lực hoặc đặc quyền đã được **cấp cho một chủ thể hay một phạm vi**: người dùng thuộc nhóm quản trị, nhân viên có quyền xem báo cáo, tenant đã mua tính năng xuất dữ liệu, hoặc một tài khoản có quyền truy cập một đối tượng cụ thể.
-- **Authorization (phân quyền/ra quyết định cấp quyền)** là quá trình **đánh giá một yêu cầu truy cập** theo chính sách và dữ kiện hiện tại để quyết định cho phép hay từ chối, sau đó thực thi quyết định đó.
+- **Entitlement** describes a right, capability, or privilege that has been **granted to a subject or scope**: a user belongs to the admin group, an employee has permission to view reports, a tenant purchased the data export feature, or an account has access to a specific object.
+- **Authorization** is the process of **evaluating an access request** against policies and current facts to decide whether to allow or deny, and then enforcing that decision.
 
-Ví dụ, công ty đã mua gói có tính năng xuất báo cáo (tenant có entitlement `reports.export`). Nhân viên An có vai trò `analyst`. Tuy nhiên, An vẫn không được xuất một báo cáo thuộc công ty khác, một báo cáo chưa được phê duyệt hoặc một báo cáo đòi hỏi xác thực đa yếu tố khi phiên đăng nhập của An chưa đáp ứng điều kiện. **Có entitlement không có nghĩa mọi yêu cầu sử dụng entitlement đều được cho phép.**
+For example, a company purchased a plan with the report export feature (the tenant has entitlement `reports.export`). Employee An has the `analyst` role. However, An still cannot export a report belonging to another company, an unapproved report, or a report requiring multi-factor authentication when An's login session does not meet that condition. **Having an entitlement does not mean every request using that entitlement is allowed.**
 
-Trong module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, phân biệt này là cơ sở để thiết kế quyền theo **chủ thể – hành động – tài nguyên – ngữ cảnh**, kết hợp RBAC, ABAC, quyền cấp đối tượng và ranh giới tenant, đồng thời thực thi và kiểm toán quyết định ở server.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, this distinction forms the basis for designing permissions around **subject – action – resource – context**, combining RBAC, ABAC, object-level permissions, and tenant boundaries, while enforcing and auditing decisions on the server.
 
-## 2. Định nghĩa và vị trí trong hệ thống
+## 2. Definitions and Role in the System
 
-| Khía cạnh | Entitlement | Authorization |
+| Aspect | Entitlement | Authorization |
 | --- | --- | --- |
-| Câu hỏi chính | Chủ thể hoặc tenant **đã được cấp những quyền/năng lực nào**? | Chủ thể **có được thực hiện hành động này** trên tài nguyên này, trong ngữ cảnh này không? |
-| Bản chất | Trạng thái được cấp, gán hoặc thu hồi; thường được lưu và quản trị | Quyết định áp dụng chính sách cho **một yêu cầu cụ thể** |
-| Đầu vào thường gặp | Quy trình cấp quyền, nhóm, vai trò, ACL, gói dịch vụ, phê duyệt | Danh tính đã xác thực, entitlement, chính sách, thuộc tính tài nguyên, tenant, thời điểm, mức bảo đảm phiên |
-| Đầu ra | Tập quyền, vai trò, quyền lợi tính năng hoặc quan hệ truy cập đang có hiệu lực | `ALLOW` hoặc `DENY` (có thể kèm lý do, nghĩa vụ, điều kiện) |
-| Thay đổi khi nào? | Khi cấp mới, nâng cấp gói, luân chuyển, hết hạn hoặc thu hồi quyền | Khi **mỗi yêu cầu** được đánh giá; kết quả có thể đổi ngay cả khi entitlement không đổi |
-| Vị trí điển hình | Quản lý danh tính và quyền truy cập (IAM/IGA), hệ thống thuê bao, cơ sở dữ liệu quyền | Middleware/API/service, policy decision point (PDP), policy enforcement point (PEP) |
+| Core question | Which permissions/capabilities **have been granted** to the subject or tenant? | Is the subject **allowed to perform this action** on this resource, in this context? |
+| Nature | A state that is granted, assigned, or revoked; typically stored and governed | A decision applying policy to **a specific request** |
+| Common inputs | Provisioning workflows, groups, roles, ACLs, service plans, approvals | Authenticated identity, entitlements, policies, resource attributes, tenant, timestamp, session assurance level |
+| Output | Set of active roles, permissions, feature rights, or access relationships | `ALLOW` or `DENY` (optionally with reasons, obligations, conditions) |
+| When does it change? | Upon new grants, plan upgrades, transfers, expiration, or revocation | Whenever **each request** is evaluated; the outcome can change even when entitlements do not |
+| Typical location | Identity and access governance (IAM/IGA), subscription systems, permission databases | Middleware/API/service, policy decision point (PDP), policy enforcement point (PEP) |
 
-**Authentication (xác thực)** là bước khác: xác minh chủ thể là ai hoặc phiên có hợp lệ hay không. Xác thực thành công chỉ cung cấp danh tính đáng tin cậy làm đầu vào; không tự động cấp quyền truy cập.
+**Authentication** is a separate step: verifying who the subject is or whether the session is valid. Successful authentication only provides a trusted identity as an input; it does not automatically grant access.
 
-Một số thuật ngữ liên quan:
+Related terminology:
 
-- **Permission** là quyền thực hiện một hành động trên loại hoặc phạm vi tài nguyên, chẳng hạn `report:read` hay `report:export`.
-- **Role** là tập trách nhiệm/quyền thường dùng trong RBAC, như `viewer`, `analyst`, `admin`; việc **gán vai trò** là một dạng entitlement.
-- **Entitlement** có thể là một permission, vai trò, quyền trên đối tượng, quan hệ thành viên hoặc quyền sử dụng tính năng của sản phẩm. Trong quản trị truy cập, thuật ngữ này thường chỉ **quyền đã được cấp**; trong SaaS, nó còn chỉ **năng lực mà gói thuê bao cho phép**. Phải xác định rõ nghĩa trong mô hình dữ liệu và API của từng hệ thống.
-- **Policy** là quy tắc đánh giá, ví dụ: "Analyst chỉ xuất báo cáo đã chốt trong tenant của mình khi có MFA". Entitlement là một trong những dữ kiện mà policy có thể sử dụng.
+- **Permission** is the right to perform an action on a resource type or scope, such as `report:read` or `report:export`.
+- **Role** is a bundle of responsibilities/permissions commonly used in RBAC, such as `viewer`, `analyst`, `admin`; **role assignment** is one form of entitlement.
+- **Entitlement** can be a permission, role, object-level right, membership relationship, or product feature entitlement. In access governance, the term usually means **granted rights**; in SaaS, it also refers to **capabilities enabled by a subscription plan**. Its exact meaning must be clearly defined in each system's data model and APIs.
+- **Policy** is an evaluation rule, e.g., "Analysts may only export finalized reports in their tenant when MFA is present". Entitlement is one of the facts a policy may use.
 
-> Mẹo ghi nhớ: entitlement trả lời **"được cấp gì?"**; authorization trả lời **"yêu cầu này có được phép không?"**. Một policy rất đơn giản có thể chỉ kiểm tra entitlement, nhưng quyết định vẫn phải được kiểm tra và thực thi tại điểm truy cập.
+> Memory tip: entitlement answers **"what was granted?"**; authorization answers **"is this request permitted?"**. A very simple policy may only check an entitlement, yet the decision must still be evaluated and enforced at the access point.
 
-## 3. Luồng từ quyền được cấp đến quyết định ở runtime
+## 3. Flow from Granted Rights to Runtime Decisions
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu: chủ thể + hành động + tài nguyên"] --> B["Xác thực phiên và xác định tenant đáng tin cậy"]
-    B --> C["Tải role / entitlement / quan hệ đã cấp"]
-    C --> D["Tải thuộc tính tài nguyên và ngữ cảnh"]
-    D --> E{"Đánh giá policy"}
-    E --> H["Ghi nhận quyết định kiểm toán"]
-    H -->|ALLOW| F["Server thực thi hành động"]
-    H -->|DENY| G["Server từ chối truy cập"]
+    A["Request: subject + action + resource"] --> B["Authenticate session and verify trusted tenant"]
+    B --> C["Load granted roles / entitlements / relationships"]
+    C --> D["Load resource attributes and context"]
+    D --> E{"Evaluate policy"}
+    E --> H["Record audit decision"]
+    H -->|ALLOW| F["Server executes action"]
+    H -->|DENY| G["Server denies access"]
 ```
 
-Để tránh nhầm lẫn, hãy tách hai nhóm hoạt động:
+To avoid confusion, separate two groups of activities:
 
-1. **Cấp và quản lý entitlement (provisioning/governance):** quản trị viên gán vai trò, hệ thống đồng bộ nhóm từ nhà cung cấp danh tính, người quản lý phê duyệt quyền truy cập hoặc hệ thống thuê bao cập nhật tính năng. Trạng thái này cần chủ sở hữu, phạm vi, ngày hết hạn và cơ chế thu hồi.
-2. **Đánh giá và thực thi authorization (runtime):** khi một API được gọi, server xác định chủ thể, hành động, đối tượng đích và ngữ cảnh; tra cứu những entitlement liên quan; áp dụng chính sách; rồi thực sự chặn hoặc cho phép thao tác. Việc chỉ ẩn nút trên giao diện không thay thế bước này.
+1. **Granting and managing entitlements (provisioning/governance):** admins assign roles, systems sync groups from identity providers, managers approve access requests, or subscription systems update features. This state requires an owner, scope, expiration date, and revocation mechanism.
+2. **Evaluating and enforcing authorization (runtime):** when an API is called, the server identifies the subject, action, target object, and context; looks up relevant entitlements; applies policies; and actually blocks or allows the operation. Simply hiding a button in the UI does not replace this step.
 
-Trong kiến trúc có PDP/PEP, **PDP** tính quyết định theo chính sách; **PEP** bảo đảm hành động không được thực hiện nếu chưa nhận quyết định cho phép. Hai chức năng có thể nằm trong cùng service ở hệ thống nhỏ, hoặc tách thành thành phần riêng ở hệ thống lớn.
+In a PDP/PEP architecture, the **PDP** computes decisions according to policies; the **PEP** ensures an action is not performed without receiving an allow decision. Both functions can live in the same service in small systems, or be split into separate components in large systems.
 
-## 4. Ví dụ thực tế: xuất báo cáo trong SaaS đa tenant
+## 4. Practical Example: Report Export in a Multi-Tenant SaaS
 
-Giả sử ứng dụng quản lý báo cáo có dữ liệu sau:
+Suppose a report management application has the following data:
 
-| Thành phần | Giá trị minh họa | Ý nghĩa |
+| Component | Illustrative value | Meaning |
 | --- | --- | --- |
-| Chủ thể | An, thành viên tenant `T_A` | Danh tính đã được xác thực |
-| Entitlement của tenant | `reports.export` | Gói dịch vụ cho phép **tenant** dùng tính năng xuất báo cáo |
-| Entitlement của người dùng | Vai trò `analyst` tại `T_A` | Vai trò cho phép thực hiện hành động `report:export` theo bảng phân quyền |
-| Tài nguyên | Báo cáo `R17`, thuộc `T_A`, trạng thái `finalized` | Tài nguyên cần được kiểm tra ở mức đối tượng |
-| Ngữ cảnh | Phiên đã MFA | Điều kiện bảo mật cho thao tác nhạy cảm |
+| Subject | An, member of tenant `T_A` | Authenticated identity |
+| Tenant entitlement | `reports.export` | Service plan allows the **tenant** to use report export |
+| User entitlement | Role `analyst` in `T_A` | Role permits performing `report:export` according to the permission matrix |
+| Resource | Report `R17`, belongs to `T_A`, status `finalized` | Resource to be checked at the object level |
+| Context | MFA-verified session | Security condition for sensitive operation |
 
-Chính sách minh họa là:
+Illustrative policy:
 
 ```text
-ALLOW export(report) KHI VÀ CHỈ KHI:
-  người dùng là thành viên còn hiệu lực của tenant đang làm việc
-  AND tenant có entitlement "reports.export"
-  AND vai trò người dùng tại tenant cho phép "report:export"
+ALLOW export(report) IF AND ONLY IF:
+  user is an active member of the active tenant
+  AND tenant has entitlement "reports.export"
+  AND user's role in the tenant permits "report:export"
   AND report.tenantId == tenant.id
   AND report.status == "finalized"
-  AND phiên đã đáp ứng MFA
-NGƯỢC LẠI: DENY
+  AND session satisfies MFA
+OTHERWISE: DENY
 ```
 
-Với **cùng một người dùng và cùng entitlement**, kết quả thay đổi theo yêu cầu:
+With the **same user and same entitlements**, the outcome changes by request:
 
-| Tình huống | Kết quả | Vì sao? |
+| Scenario | Result | Why? |
 | --- | --- | --- |
-| An xuất `R17` trong `T_A`, báo cáo đã chốt, MFA hợp lệ | `ALLOW` | Tất cả điều kiện đều đạt |
-| An thử xuất báo cáo `R90` thuộc `T_B` | `DENY` | Vi phạm ranh giới tenant, dù tên vai trò giống nhau |
-| An xuất `R18` ở trạng thái `draft` | `DENY` | Chính sách trạng thái tài nguyên chưa cho phép |
-| An xuất `R17` sau khi phiên không còn đáp ứng MFA | `DENY` | Ngữ cảnh bảo mật không đáp ứng |
-| Tenant `T_A` ngừng gói có `reports.export` | `DENY` | Entitlement tính năng đã bị thu hồi |
+| An exports `R17` in `T_A`, report finalized, valid MFA | `ALLOW` | All conditions satisfied |
+| An tries to export report `R90` belonging to `T_B` | `DENY` | Violates tenant boundary, even with identical role name |
+| An exports `R18` in `draft` status | `DENY` | Resource state policy disallows |
+| An exports `R17` after session no longer satisfies MFA | `DENY` | Security context not met |
+| Tenant `T_A` cancels plan containing `reports.export` | `DENY` | Feature entitlement revoked |
 
-Ở đây tồn tại **hai lớp entitlement khác nhau**: quyền sử dụng tính năng của **tenant** và quyền hành động của **người dùng trong tenant**. Cả hai vẫn chưa đủ nếu tài nguyên hoặc ngữ cảnh không đáp ứng. Không được lấy entitlement của tenant làm bằng chứng rằng mọi thành viên của tenant đều có quyền xuất mọi báo cáo.
+Here, **two distinct layers of entitlement** exist: the **tenant's** feature entitlement and the **user's** action entitlement within the tenant. Neither is sufficient on its own if the resource or context does not satisfy conditions. A tenant entitlement must never be treated as proof that every member of the tenant has permission to export every report.
 
-### Mẫu thực thi ở server
+### Server-Side Enforcement Pattern
 
-Đoạn TypeScript sau minh họa **hàm quyết định thuần** và nơi kiểm tra trong API. Các hàm truy cập dữ liệu/phiên là giao diện giả định để tập trung vào logic bảo mật:
+The TypeScript snippet below illustrates a **pure decision function** and API checkpoint. Data/session access functions are hypothetical interfaces to focus on security logic:
 
 ```ts
 type Role = "viewer" | "analyst" | "admin";
@@ -104,7 +104,7 @@ type ExportContext = {
   mfaVerified: boolean;
 };
 
-// Mọi điều kiện phải đạt; thiếu dữ liệu sẽ mặc định từ chối.
+// Every condition must pass; missing data defaults to deny.
 function canExportReport(ctx: ExportContext): boolean {
   const { tenant, membership, report, mfaVerified } = ctx;
   if (!membership || !report) return false;
@@ -123,10 +123,10 @@ function canExportReport(ctx: ExportContext): boolean {
 
 async function handleExportReport(request: Request, reportId: string) {
   const session = await requireAuthenticatedSession(request);
-  // Xác minh tenant đang chọn dựa trên phiên và membership tại server.
+  // Verify selected tenant based on session and membership on the server.
   const tenant = await getVerifiedActiveTenant(session);
   const membership = await getMembership(session.userId, tenant.id);
-  // Truy vấn có điều kiện tenant để tránh lộ/đọc nhầm đối tượng của tenant khác.
+  // Query with tenant condition to avoid exposing/misreading another tenant's object.
   const report = await findReport({ id: reportId, tenantId: tenant.id });
 
   const allowed = canExportReport({
@@ -148,50 +148,50 @@ async function handleExportReport(request: Request, reportId: string) {
 }
 ```
 
-Các thuộc tính tin cậy (`session.userId`, tenant hợp lệ, membership, entitlement, trạng thái báo cáo) phải được xác thực hoặc truy vấn từ nguồn phía server. ID báo cáo do client gửi **chỉ là yêu cầu chọn đối tượng**, không phải bằng chứng về quyền. Trong triển khai thực tế, cần kiểm soát thay đổi quyền và trạng thái giữa lúc kiểm tra và thực thi đối với thao tác nhạy cảm; có thể sử dụng giao dịch hoặc kiểm tra lại ở sát thời điểm ghi/thực thi.
+Trusted attributes (`session.userId`, valid tenant, membership, entitlements, report status) must be authenticated or queried from server-side sources. A client-sent report ID **is only a request to select an object**, not proof of permission. In real implementations, changes in permissions and state between check and execution must be controlled for sensitive operations; transactions or re-checking close to write/execution time may be used.
 
-## 5. Liên hệ với RBAC, ABAC, ACL và tenant
+## 5. Relation to RBAC, ABAC, ACL, and Tenants
 
-| Cách tiếp cận | Entitlement được biểu diễn thế nào? | Authorization cần xét thêm gì? |
+| Approach | How is entitlement represented? | What else must authorization examine? |
 | --- | --- | --- |
-| **RBAC** (Role-Based Access Control) | Gán role `editor` cho người dùng, role có permission `document:update` | Người dùng đang ở đúng tenant/phạm vi áp dụng role? Tài liệu có cho sửa ở trạng thái hiện tại? |
-| **ABAC** (Attribute-Based Access Control) | Entitlement như nhóm hoặc cấp truy cập có thể là một thuộc tính đầu vào; các thuộc tính như phòng ban không mặc nhiên là entitlement | Đối chiếu thuộc tính chủ thể, hành động, tài nguyên và ngữ cảnh, như `department`, `classification`, giờ truy cập |
-| **ACL / quyền cấp đối tượng** | Danh sách quyền `read`/`write` được gán trực tiếp cho một chủ thể hoặc nhóm trên `document-123` | Xác minh đúng đối tượng, hành động, hiệu lực quyền và các ràng buộc bổ sung |
-| **Multi-tenancy** | Membership, vai trò trong tenant và entitlement tính năng theo tenant | Bảo đảm mọi truy vấn/tác vụ chỉ tác động dữ liệu thuộc tenant được xác minh; không tin `tenantId` do client tự khai |
+| **RBAC** (Role-Based Access Control) | Assign role `editor` to user; role has permission `document:update` | Is the user in the right tenant/scope for the role? Does the document allow editing in its current state? |
+| **ABAC** (Attribute-Based Access Control) | Entitlements like groups or clearance levels can be input attributes; attributes like department are not implicitly entitlements | Match attributes of subject, action, resource, and context, such as `department`, `classification`, access hours |
+| **ACL / object-level permissions** | List of `read`/`write` permissions assigned directly to a subject or group on `document-123` | Verify the exact object, action, permission validity, and additional constraints |
+| **Multi-tenancy** | Membership, tenant-scoped roles, and per-tenant feature entitlements | Ensure every query/job only touches data belonging to the verified tenant; do not trust client-declared `tenantId` |
 
-Không có một cách lưu entitlement duy nhất. Có hệ thống lưu cặp `(subject, permission)`, có hệ thống lưu role rồi suy ra permission, có hệ thống lưu quan hệ `(subject, relation, resource)` hoặc quyền sản phẩm `(tenant, feature)`. Cần **chuẩn hóa ý nghĩa, phạm vi và nguồn sự thật** trước khi xây policy; chẳng hạn `admin` ở tenant A không đồng nghĩa `admin` toàn hệ thống.
+There is no single way to store entitlements. Some systems store `(subject, permission)` pairs, some store roles and derive permissions, some store `(subject, relation, resource)` tuples or product rights `(tenant, feature)`. You must **standardize meaning, scope, and source of truth** before writing policies; for instance, `admin` in tenant A is not synonymous with system-wide `admin`.
 
-## 6. Cấp quyền, thu hồi, cache và kiểm toán
+## 6. Provisioning, Revocation, Caching, and Auditing
 
-Sự tách biệt giữa entitlement và authorization tác động trực tiếp đến vòng đời bảo mật:
+The separation between entitlement and authorization directly impacts the security lifecycle:
 
-1. **Cấp quyền tối thiểu:** entitlement chỉ nên được cấp cho đúng vai trò, tenant, tài nguyên hoặc thời hạn cần thiết. Quy trình cấp quyền nên có người sở hữu và phê duyệt khi cần.
-2. **Thu hồi có hiệu lực:** khi nhân viên rời nhóm, tài khoản mất quyền hoặc gói dịch vụ hết hạn, authorization phải sớm phản ánh thay đổi. Nếu dùng JWT mang role/permission hoặc cache entitlement, cần tính tới độ trễ thu hồi, thời gian sống, phiên bản quyền và cơ chế làm mất hiệu lực cache.
-3. **Mặc định từ chối:** thiếu membership, không tải được policy cần thiết, không tìm thấy tài nguyên hoặc thiếu thông tin bắt buộc thì trả `DENY` theo chính sách an toàn; lỗi hạ tầng cần được ghi nhận và xử lý thích hợp, không biến thành mặc định cho phép.
-4. **Kiểm toán hai sự kiện khác nhau:** log **thay đổi entitlement** (ai cấp/thu hồi quyền, cho ai, phạm vi nào, khi nào, lý do/phê duyệt) và log **quyết định authorization** (chủ thể, hành động, tài nguyên, tenant, thời điểm, quyết định, policy/version và mã lý do phù hợp). Không đưa token, bí mật hoặc dữ liệu nhạy cảm không cần thiết vào log.
-5. **Kiểm tra ở mọi đường truy cập:** API REST/GraphQL, job nền, tải file, truy vấn danh sách, export hàng loạt và thao tác trên từng bản ghi đều cần chính sách tương ứng; bộ lọc ở UI chỉ cải thiện trải nghiệm.
+1. **Least-privilege provisioning:** entitlements should only be granted for the exact role, tenant, resource, or duration needed. Provisioning workflows should have owners and approvals where required.
+2. **Effective revocation:** when an employee leaves a group, an account loses permissions, or a service plan expires, authorization must reflect the change promptly. If using JWTs carrying roles/permissions or entitlement caches, account for revocation latency, lifetimes, permission versions, and cache invalidation mechanisms.
+3. **Deny by default:** missing membership, inability to load required policies, nonexistent resources, or missing mandatory information returns `DENY` under a safe policy; infrastructure failures should be logged and handled appropriately, never turning into default allow.
+4. **Audit two distinct events:** log **entitlement changes** (who granted/revoked rights, for whom, what scope, when, reason/approval) and log **authorization decisions** (subject, action, resource, tenant, timestamp, decision, policy/version, and appropriate reason code). Do not include tokens, secrets, or unnecessary sensitive data in logs.
+5. **Check at every access path:** REST/GraphQL APIs, background jobs, file downloads, list queries, bulk exports, and single-record operations all need corresponding policies; UI filters only improve user experience.
 
-Với API, `401 Unauthorized` thường báo **chưa xác thực hợp lệ**; `403 Forbidden` báo **đã xác thực nhưng bị từ chối quyền**. Một hệ thống có thể dùng `404 Not Found` để hạn chế lộ sự tồn tại của tài nguyên thuộc phạm vi khác, miễn là lựa chọn này nhất quán với thiết kế API.
+For APIs, `401 Unauthorized` typically signals **lack of valid authentication**; `403 Forbidden` signals **authenticated but denied permission**. A system may use `404 Not Found` to limit disclosing the existence of resources in another scope, provided this choice is consistent with API design.
 
-## 7. Những sai lầm dễ gây lỗ hổng truy cập
+## 7. Mistakes That Easily Cause Access Vulnerabilities
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ kiểm tra `isAuthenticated` | Người đã đăng nhập xem/sửa được tài nguyên không thuộc quyền | Kiểm tra chủ thể + hành động + tài nguyên + ngữ cảnh ở server |
-| Có `reports.export` ở tenant thì cho mọi nhân viên xuất | Entitlement sản phẩm bị đánh đồng với permission của từng người | Kết hợp entitlement tenant, membership, role và điều kiện đối tượng |
-| Tin role, `tenantId` hoặc `isAdmin` trong request do client tự đặt | Vượt quyền hoặc truy cập chéo tenant | Suy ra phạm vi đáng tin cậy từ phiên đã xác thực và dữ liệu phía server |
-| Chỉ khóa endpoint `/reports/export`, bỏ qua `/reports/{id}` hoặc đường tải file trực tiếp | Lộ dữ liệu do kiểm tra quyền không đầy đủ | Dùng điểm thực thi chung, kiểm tra quyền theo đối tượng trên mọi đường đi |
-| Dùng entitlement/role trong token sống quá lâu mà không có chiến lược thu hồi | Quyền đã thu hồi vẫn sử dụng được | Thiết kế hạn dùng phù hợp, phiên bản quyền, tái tra cứu hoặc vô hiệu hóa |
-| Xem `DENY` là lỗi giao diện cần bỏ qua | Phá cơ chế kiểm soát khi xử lý ngoại lệ | Định nghĩa rõ `DENY` và lỗi policy; không thực thi hành động khi chưa `ALLOW` |
+| Only checking `isAuthenticated` | Logged-in users view/edit resources not belonging to them | Check subject + action + resource + context on the server |
+| Tenant has `reports.export` so every employee can export | Product entitlement equated with individual user permission | Combine tenant entitlement, membership, role, and object conditions |
+| Trusting client-supplied role, `tenantId`, or `isAdmin` in request | Privilege escalation or cross-tenant access | Derive trusted scope from authenticated session and server-side data |
+| Locking `/reports/export` only, skipping `/reports/{id}` or direct file download paths | Data leakage due to incomplete permission checks | Use shared enforcement points, check object-level permissions on every path |
+| Using long-lived roles/entitlements in tokens without revocation strategy | Revoked permissions remain usable | Design appropriate lifetimes, permission versioning, re-lookups, or invalidation |
+| Treating `DENY` as a UI error to ignore | Breaks control mechanism during exception handling | Clearly define `DENY` and policy errors; do not execute actions without `ALLOW` |
 
-Điểm đặc biệt nguy hiểm là **Broken Object Level Authorization (BOLA/IDOR)**: endpoint kiểm tra một người có permission `read` nhưng không kiểm tra **đối tượng cụ thể** mà người đó đang yêu cầu. Ví dụ, thay `reportId=R17` bằng `reportId=R90` trong URL vẫn trả dữ liệu từ tenant khác. Entitlement có thể hoàn toàn đúng, nhưng quyết định authorization đã thiếu ràng buộc đối tượng.
+Especially dangerous is **Broken Object Level Authorization (BOLA/IDOR)**: an endpoint checks whether a person has `read` permission, but fails to check the **specific object** they are requesting. For example, changing `reportId=R17` to `reportId=R90` in the URL still returns data from another tenant. Entitlements may be completely accurate, yet the authorization decision omitted object binding.
 
-## 8. Tự kiểm tra hiểu biết
+## 8. Check Your Understanding
 
-Hãy xác định trong ba tình huống sau dữ kiện nào là entitlement và quyết định authorization phải dựa vào điều gì:
+In the following three scenarios, identify which facts are entitlements and what the authorization decision must rely on:
 
-1. **Người dùng có role `editor`, nhưng tài liệu bị khóa.** Role `editor` là entitlement; authorization cần xét thêm trạng thái khóa và phải từ chối thao tác sửa nếu policy không cho phép.
-2. **Tenant đã mua tính năng SSO, nhưng một tài khoản khách mời muốn sửa cấu hình SSO.** Gói có SSO là entitlement của tenant; authorization quản trị cấu hình còn phải kiểm tra quyền quản trị của tài khoản, tenant và ngữ cảnh cần thiết.
-3. **Người dùng từng được cấp quyền tải hóa đơn, sau đó bị rút khỏi tenant.** Quyền hoặc membership đã cấp là dữ liệu entitlement; khi membership không còn hiệu lực, authorization phải từ chối ngay cả khi trình duyệt còn hiển thị nút tải.
+1. **A user has the `editor` role, but the document is locked.** The `editor` role is an entitlement; authorization must additionally evaluate the lock status and deny the edit operation if policy forbids it.
+2. **A tenant purchased the SSO feature, yet a guest account tries to edit the SSO configuration.** The SSO-enabled plan is a tenant entitlement; authorization to manage the configuration must also check the account's admin permissions, tenant, and required context.
+3. **A user was once granted permission to download invoices, then removed from the tenant.** Granted permissions or memberships are entitlement data; once membership is no longer active, authorization must deny even if the browser still displays the download button.
 
-Khi thiết kế một chức năng mới, hãy tự trả lời bốn câu: **ai** thực hiện, **hành động gì**, **trên đối tượng nào**, **trong ngữ cảnh nào**. Sau đó xác định entitlement nào là đầu vào, policy nào tạo quyết định và vị trí server nào chắc chắn thực thi quyết định ấy. Đó là ranh giới thực tế giữa **quyền được cấp** và **quyền truy cập được cho phép**.
+When designing a new feature, answer four questions: **who** acts, **what action**, **on which object**, **in what context**. Then determine which entitlements are inputs, which policy produces the decision, and where on the server that decision is guaranteed to be enforced. That is the practical boundary between **granted rights** and **permitted access**.

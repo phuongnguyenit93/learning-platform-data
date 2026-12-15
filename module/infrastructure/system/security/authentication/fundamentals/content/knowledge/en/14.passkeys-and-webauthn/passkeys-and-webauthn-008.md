@@ -1,514 +1,514 @@
-# Passkey sync và device — Đồng bộ passkey và xác thực giữa các thiết bị
+# Passkey Sync and Devices — Syncing Passkeys and Cross-Device Authentication
 
-> **Chương:** Passkey và WebAuthn  
-> **Chủ đề:** Passkey sync và device  
-> **Phạm vi:** Security Authentication Fundamentals — cách passkey được gắn với authenticator, đồng bộ giữa thiết bị, sử dụng thiết bị khác để đăng nhập, quản lý vòng đời credential và đánh giá ranh giới tin cậy.
+> **Chapter:** Passkeys and WebAuthn  
+> **Topic:** Passkey Sync and Devices  
+> **Scope:** Security Authentication Fundamentals — how passkeys bind to authenticators, sync across devices, authenticate across devices, credential lifecycle management, and trust boundary evaluation.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **passkey đồng bộ (syncable passkey)**, **passkey gắn với thiết bị (device-bound passkey)** và **xác thực liên thiết bị (cross-device authentication)**.
-2. Mô tả vai trò của credential ID, khóa công khai, khóa riêng, authenticator, relying party và nhà cung cấp đồng bộ.
-3. Giải thích các cờ WebAuthn **Backup Eligibility (BE)** và **Backup State (BS)** ở mức mà relying party có thể quan sát.
-4. Đánh giá đánh đổi giữa khả năng phục hồi, tính tiện dụng, chống phishing, bảo vệ khóa và mức kiểm soát thiết bị.
-5. Thiết kế chính sách đăng ký, đăng nhập, thu hồi và khôi phục passkey khi người dùng thêm, mất hoặc thay thiết bị.
-6. Xác định các kiểm tra cần có ở server để tránh nhầm việc đồng bộ credential với việc chuyển giao danh tính hoặc quyền truy cập.
+1. Distinguish **syncable passkeys**, **device-bound passkeys**, and **cross-device authentication**.
+2. Describe the roles of credential ID, public key, private key, authenticator, relying party, and sync provider.
+3. Explain the WebAuthn **Backup Eligibility (BE)** and **Backup State (BS)** flags to the extent observable by a relying party.
+4. Evaluate trade-offs among recoverability, usability, phishing resistance, key protection, and device control.
+5. Design policies for registering, signing in with, revoking, and recovering passkeys when users add, lose, or replace devices.
+6. Identify required server-side checks to avoid confusing credential syncing with transferring identity or access rights.
 
-## 1. Passkey sync và device là vấn đề gì?
+## 1. What Is the Passkey Sync and Device Problem?
 
-Passkey là credential dựa trên mật mã khóa công khai, được dùng qua các giao thức như **FIDO2/WebAuthn**. Khi đăng ký, relying party (RP) lưu credential ID và khóa công khai. Authenticator giữ khóa riêng và dùng nó để ký challenge mới khi người dùng đăng nhập. Khóa riêng không cần được gửi tới website.
+Passkeys are credentials based on public-key cryptography, used through protocols like **FIDO2/WebAuthn**. Upon registration, the relying party (RP) stores the credential ID and public key. The authenticator retains the private key and uses it to sign fresh challenges when the user signs in. The private key does not need to be sent to the website.
 
-Khi người dùng có nhiều thiết bị, có hai nhu cầu khác nhau:
+When users own multiple devices, two distinct needs arise:
 
-- **Dùng cùng một passkey trên nhiều thiết bị:** người dùng đăng ký credential có khả năng sao lưu/đồng bộ qua hệ sinh thái của nhà cung cấp passkey. Credential có thể xuất hiện trên nhiều thiết bị đã được liên kết với tài khoản đồng bộ.
-- **Dùng một thiết bị để đăng nhập trên thiết bị khác:** ví dụ điện thoại có passkey giúp đăng nhập vào website đang mở trên laptop. Đây là cross-device authentication; khóa riêng vẫn được sử dụng bởi authenticator trên điện thoại.
+- **Using the same passkey on multiple devices:** the user registers a credential capable of backing up/syncing through a passkey provider's ecosystem. The credential can appear across multiple devices linked to the sync account.
+- **Using one device to sign in on another device:** for example, a phone holding a passkey helps sign into a website open on a laptop. This is cross-device authentication; the private key is still used by the authenticator on the phone.
 
-Hai cách này thường bị gọi chung là “đăng nhập từ thiết bị khác”, nhưng mô hình khóa và ranh giới tin cậy khác nhau. **Đồng bộ passkey** liên quan vòng đời bản sao credential giữa các thiết bị. **Cross-device authentication** là cách một thiết bị authenticator thực hiện một lần xác thực cho client ở thiết bị khác.
+Both approaches are often casually lumped together as "signing in from another device," yet their key models and trust boundaries differ. **Passkey syncing** concerns the lifecycle of credential copies across devices. **Cross-device authentication** is how an authenticator device performs a single authentication for a client on another device.
 
-### Ba khái niệm cần tách biệt
+### Three Concepts to Separate
 
-| Khái niệm | Điều gì xảy ra? | Ví dụ |
+| Concept | What Happens? | Example |
 | --- | --- | --- |
-| **Device-bound passkey** | Credential gắn với authenticator/thiết bị và không được thiết kế để đồng bộ sang thiết bị khác | Passkey trên khóa bảo mật phần cứng hoặc authenticator thiết bị không backup |
-| **Synced passkey** | Credential đủ điều kiện backup và được nhà cung cấp đồng bộ tới các thiết bị thuộc cùng hệ sinh thái/tài khoản | Passkey được đồng bộ giữa điện thoại, tablet và laptop của cùng người dùng |
-| **Cross-device authentication** | Thiết bị đang mở website yêu cầu một authenticator ở thiết bị khác thực hiện WebAuthn | Laptop hiển thị QR, người dùng dùng điện thoại quét để đăng nhập |
+| **Device-bound passkey** | Credential is tied to an authenticator/device and is not designed to sync to other devices | Passkey on a hardware security key or non-backed-up device authenticator |
+| **Synced passkey** | Credential is backup-eligible and synced by a provider to devices belonging to the same ecosystem/account | Passkey synced between the same user's phone, tablet, and laptop |
+| **Cross-device authentication** | Device running the website asks an authenticator on another device to perform WebAuthn | Laptop shows a QR code; user scans it with their phone to sign in |
 
-Một người dùng có thể vừa có passkey đồng bộ, vừa có khóa bảo mật device-bound, đồng thời sử dụng điện thoại để xác thực cho laptop. Không nên gộp tất cả thành một thuộc tính “passkey trên thiết bị”.
+A single user can simultaneously hold synced passkeys, a device-bound security key, and use their phone to authenticate their laptop. Never collapse all of these into a single property like "passkey on device."
 
-## 2. Thành phần của một passkey
+## 2. Components of a Passkey
 
-Trong một credential WebAuthn:
+Inside a WebAuthn credential:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Relying Party (RP)** | Website/dịch vụ yêu cầu đăng ký và xác thực; được định danh bằng RP ID |
-| **Authenticator** | Thiết bị hoặc phần mềm bảo vệ khóa riêng và thực hiện thao tác xác thực |
-| **Credential ID** | Định danh credential được gửi trong assertion để RP tìm bản ghi tương ứng |
-| **Private key** | Khóa riêng được authenticator giữ và sử dụng để ký; không gửi cho RP |
-| **Public key** | Khóa công khai RP lưu khi đăng ký và dùng để kiểm tra chữ ký |
-| **User handle** | Định danh nội bộ do RP cung cấp để liên kết credential với tài khoản |
-| **Challenge** | Giá trị mới do RP tạo cho từng lần đăng nhập, giúp chống replay |
-| **Sync provider** | Hệ sinh thái/quản lý credential có thể backup và phân phối passkey tới các thiết bị đã liên kết |
+| **Relying Party (RP)** | Website/service requesting registration and authentication; identified by RP ID |
+| **Authenticator** | Device or software protecting the private key and performing authentication operations |
+| **Credential ID** | Credential identifier sent in assertions so the RP can look up the matching record |
+| **Private key** | Private key held and used by the authenticator to sign; never sent to the RP |
+| **Public key** | Public key stored by the RP at registration and used to verify signatures |
+| **User handle** | Internal identifier provided by the RP to link a credential to an account |
+| **Challenge** | Fresh value generated by the RP for each sign-in attempt, preventing replay |
+| **Sync provider** | Ecosystem/credential manager able to back up and distribute passkeys to linked devices |
 
-RP thường không cần biết private key được lưu trong chip bảo mật cụ thể nào để xác minh assertion. Nó cần kiểm tra đúng credential, chữ ký, challenge, origin, RP ID và chính sách user verification.
+The RP typically does not need to know which specific secure chip stores the private key in order to verify an assertion. It needs to verify the right credential, signature, challenge, origin, RP ID, and user verification policy.
 
-### Passkey thường là discoverable credential
+### Passkeys Are Typically Discoverable Credentials
 
-Passkey thường được tạo dưới dạng **discoverable credential** (trước đây hay gọi là resident credential), cho phép authenticator tìm credential phù hợp với RP mà không cần RP gửi trước danh sách credential ID. Điều này hỗ trợ luồng đăng nhập không cần nhập username: authenticator cung cấp thông tin định danh/credential phù hợp trong assertion.
+Passkeys are usually created as **discoverable credentials** (formerly often called resident credentials), allowing the authenticator to locate credentials matching an RP without the RP sending a credential ID list upfront. This supports username-less sign-in flows: the authenticator supplies the matching identity/credential info in the assertion.
 
-Discoverable không đồng nghĩa với đồng bộ. Một discoverable credential có thể là device-bound hoặc syncable, tùy authenticator và chính sách backup.
+Discoverable is not synonymous with synced. A discoverable credential can be either device-bound or syncable, depending on the authenticator and backup policy.
 
-## 3. Device-bound passkey
+## 3. Device-Bound Passkeys
 
-**Device-bound passkey** là credential gắn với một authenticator cụ thể và không được thiết kế để backup/đồng bộ theo cơ chế passkey sync. Khóa riêng thường được bảo vệ bởi phần cứng hoặc vùng bảo mật của thiết bị, tùy nền tảng.
+A **device-bound passkey** is a credential tied to a specific authenticator and not designed to back up/sync via passkey syncing mechanisms. The private key is typically protected by hardware or a device security enclave, depending on the platform.
 
-Ví dụ:
+Examples:
 
-- Passkey được tạo trên khóa bảo mật FIDO2 có khả năng lưu credential nhưng không cung cấp backup/sync.
-- Credential nền tảng được chính sách thiết bị doanh nghiệp giữ cố định trên thiết bị được quản lý.
-- Một authenticator có khả năng lưu khóa không xuất được và không hỗ trợ chuyển credential sang thiết bị khác.
+- A passkey created on a FIDO2 security key that supports storing credentials without providing backup/sync.
+- A platform credential kept pinned to a managed device by enterprise device policy.
+- An authenticator holding non-exportable keys without cross-device credential transfer support.
 
-### Ưu điểm
+### Advantages
 
-- **Giảm phạm vi sao chép credential:** khóa riêng không được đồng bộ sang nhiều thiết bị theo cơ chế passkey sync.
-- **Kiểm soát thiết bị:** tổ chức có thể quản lý thiết bị, khóa bảo mật, vòng đời và thu hồi vật lý theo chính sách.
-- **Phù hợp một số yêu cầu assurance:** khi cần chứng minh credential được gắn với authenticator cụ thể hoặc thiết bị được quản lý, device-bound có thể phù hợp hơn.
+- **Limits credential replication scope:** private keys are not synced across multiple devices via passkey sync mechanisms.
+- **Device control:** organizations can govern devices, security keys, lifecycles, and physical revocation per policy.
+- **Suited to certain assurance requirements:** when proof is needed that credentials reside on specific authenticators or managed devices, device-bound can be a better fit.
 
-### Hạn chế
+### Limitations
 
-- Mất hoặc hỏng thiết bị có thể làm người dùng mất credential.
-- Cần thiết lập nhiều authenticator dự phòng hoặc quy trình khôi phục đủ an toàn.
-- Chi phí cấp phát, hỗ trợ, thay thế và kiểm kê thiết bị có thể cao.
-- Thiết bị bị chiếm quyền vẫn có thể bị lạm dụng trong thời gian attacker kiểm soát phiên hoặc khả năng sử dụng authenticator.
+- Losing or damaging the device can cause the user to lose the credential.
+- Requires provisioning multiple backup authenticators or a sufficiently secure recovery workflow.
+- Device provisioning, support, replacement, and inventory costs can be high.
+- A compromised device can still be abused while an attacker controls the session or can trigger the authenticator.
 
-**Device-bound không có nghĩa là tuyệt đối an toàn.** Nếu malware điều khiển trình duyệt hoặc kẻ tấn công lấy được session sau đăng nhập, việc private key không sync không tự bảo vệ mọi request tiếp theo.
+**Device-bound does not mean unconditionally secure.** If malware controls the browser or an attacker steals a post-login session, keeping the private key un-synced does not protect subsequent requests.
 
-## 4. Synced passkey — passkey có khả năng đồng bộ
+## 4. Synced Passkeys — Syncable Passkeys
 
-**Synced passkey** là passkey được tạo trong một hệ sinh thái có khả năng backup và phân phối credential tới các thiết bị khác thuộc tài khoản/nhóm thiết bị được phép. Nhà cung cấp có thể sử dụng mã hóa đầu cuối và cơ chế xác minh thiết bị để bảo vệ dữ liệu đồng bộ; chi tiết cụ thể phụ thuộc nền tảng, cấu hình và chính sách của nhà cung cấp.
+A **synced passkey** is a passkey created within an ecosystem capable of backing up and distributing credentials to other devices belonging to an authorized account/device group. Providers may use end-to-end encryption and device verification mechanisms to protect synced data; exact details depend on the platform, configuration, and provider policy.
 
-Ví dụ về trải nghiệm:
+Example user experience:
 
-1. Người dùng tạo passkey trên điện thoại.
-2. Nhà cung cấp passkey lưu bản backup được bảo vệ trong hệ sinh thái của người dùng.
-3. Người dùng đăng nhập tài khoản đồng bộ trên tablet mới và hoàn thành điều kiện bảo mật của nhà cung cấp.
-4. Passkey trở nên khả dụng trên tablet; người dùng có thể xác thực với cùng RP mà không phải đăng ký một credential mới tại website.
+1. The user creates a passkey on their phone.
+2. The passkey provider stores a protected backup inside the user's ecosystem.
+3. The user signs into their sync account on a new tablet and completes the provider's security checks.
+4. The passkey becomes available on the tablet; the user can authenticate to the same RP without registering a new credential on the website.
 
-### Lợi ích
+### Benefits
 
-- Người dùng có thể đăng nhập từ nhiều thiết bị mà không phải nhớ mật khẩu.
-- Mất một thiết bị không nhất thiết đồng nghĩa mất mọi passkey.
-- Giảm số lần phải dùng quy trình recovery riêng của từng website.
-- Hỗ trợ trải nghiệm passwordless trên nhiều nền tảng và form factor.
+- Users can sign in from multiple devices without remembering passwords.
+- Losing one device does not necessarily mean losing all passkeys.
+- Reduces how often users must invoke per-website recovery flows.
+- Enables passwordless experiences across diverse platforms and form factors.
 
-### Đánh đổi
+### Trade-Offs
 
-- Tài khoản đồng bộ trở thành một phần quan trọng của mô hình tin cậy.
-- Khả năng khôi phục tài khoản sync provider có thể ảnh hưởng tới khả năng lấy lại passkey.
-- Thiết bị mới được thêm vào hệ sinh thái có thể làm mở rộng nơi credential khả dụng.
-- Chính sách backup, mã hóa, recovery và xác minh thiết bị không giống nhau giữa các nhà cung cấp.
-- RP không nhất thiết quan sát được chi tiết cách nhà cung cấp bảo vệ backup hoặc ai đang kiểm soát tài khoản đồng bộ.
+- The sync account becomes a vital component of the trust model.
+- Recovery options on the sync provider account affect who can regain access to passkeys.
+- Adding new devices to the ecosystem expands where the credential is available.
+- Backup, encryption, recovery, and device verification policies vary across providers.
+- The RP cannot necessarily inspect how a provider secures backups or who currently controls the sync account.
 
-Không nên suy luận rằng mọi synced passkey đều được bảo vệ giống nhau chỉ vì cùng dùng WebAuthn. **WebAuthn định nghĩa cách RP và authenticator trao đổi bằng chứng; chính sách đồng bộ và khôi phục thuộc hệ sinh thái authenticator/provider.**
+Never assume all synced passkeys share identical protections simply because they all use WebAuthn. **WebAuthn defines how the RP and authenticator exchange proofs; sync and recovery policies belong to the authenticator/provider ecosystem.**
 
-## 5. Backup Eligibility (BE) và Backup State (BS)
+## 5. Backup Eligibility (BE) and Backup State (BS)
 
-WebAuthn có hai cờ trong authenticator data liên quan trạng thái backup của credential:
+WebAuthn defines two flags in authenticator data relating to a credential's backup status:
 
-- **BE — Backup Eligibility:** cho biết credential có đủ điều kiện để được backup hay không.
-- **BS — Backup State:** cho biết credential hiện đang ở trạng thái đã được backup hay chưa.
+- **BE — Backup Eligibility:** indicates whether the credential is eligible to be backed up.
+- **BS — Backup State:** indicates whether the credential is currently backed up.
 
-Các cờ này giúp RP hiểu một phần đặc tính backup của credential mà authenticator báo trong ceremony. Chúng **không cung cấp toàn bộ thông tin** về nhà cung cấp sync, vị trí lưu backup, chất lượng mã hóa hoặc mức bảo vệ tài khoản đồng bộ.
+These flags give the RP partial visibility into the backup characteristics reported by the authenticator during a ceremony. They **do not provide full information** about the sync provider, backup storage location, encryption quality, or sync account protection.
 
-| BE | BS | Diễn giải khái quát |
+| BE | BS | General Interpretation |
 | --- | --- | --- |
-| 0 | 0 | Credential không đủ điều kiện backup; trạng thái không backup |
-| 1 | 0 | Credential đủ điều kiện backup nhưng hiện chưa báo trạng thái đã backup |
-| 1 | 1 | Credential đủ điều kiện backup và hiện báo đã backup |
+| 0 | 0 | Credential is not eligible for backup; not backed up |
+| 1 | 0 | Credential is eligible for backup, currently reporting not backed up |
+| 1 | 1 | Credential is eligible for backup and currently reporting backed up |
 
-Trong mô hình WebAuthn, BE được thiết lập khi credential được tạo và không được thay đổi trong vòng đời credential; BS có thể phản ánh trạng thái backup hiện tại. Tổ hợp BE=0, BS=1 là trạng thái không hợp lệ theo ý nghĩa của các cờ.
+In the WebAuthn model, BE is set when the credential is created and must remain immutable over the credential's lifetime; BS can reflect current backup status. The combination BE=0, BS=1 is invalid under the semantics of the flags.
 
-### RP nên sử dụng BE/BS như thế nào?
+### How Should RPs Use BE/BS?
 
-1. Đọc cờ từ authenticator data sau khi xác minh assertion đúng giao thức.
-2. Ghi nhận trạng thái cùng credential và sự kiện đăng ký/xác thực.
-3. Dùng thông tin đó làm **một tín hiệu trong policy**, ví dụ phân biệt credential có thể backup với credential không backup.
-4. Không tự suy ra rằng BE=1 nghĩa là credential chắc chắn đang nằm trên cloud; hãy xét BS và ngữ cảnh.
-5. Không tự suy ra rằng BE=0 đảm bảo thiết bị chưa từng bị xâm phạm hoặc không thể bị sao chép bằng mọi hình thức.
-6. Không xem BE/BS là bằng chứng về chất lượng mã hóa, bảo mật tài khoản sync provider hoặc mức kiểm soát thiết bị.
+1. Read the flags from authenticator data after verifying the assertion per protocol.
+2. Record the states alongside the credential and registration/authentication events.
+3. Use that information as **one signal in policy**, e.g., distinguishing backup-eligible credentials from non-backup credentials.
+4. Do not assume BE=1 means the credential definitely resides in the cloud; consider BS and context.
+5. Do not assume BE=0 guarantees the device has never been compromised or cannot be cloned by any means.
+6. Do not treat BE/BS as proof of encryption quality, sync provider account security, or device management level.
 
-### Ví dụ quyết định chính sách
+### Example Policy Decision
 
-Một ứng dụng ngân hàng có thể:
+A banking application might:
 
-- Cho phép synced passkey để đăng nhập thông thường.
-- Yêu cầu step-up hoặc authenticator device-bound cho một số thao tác quản trị rủi ro cao, nếu mô hình assurance của tổ chức yêu cầu.
-- Ghi nhận BE/BS như metadata để hỗ trợ phân tích và phát hiện thay đổi.
-- Không từ chối mọi credential BE=1 theo mặc định nếu chưa có yêu cầu rủi ro hoặc tuân thủ rõ ràng.
+- Allow synced passkeys for routine sign-in.
+- Require step-up or a device-bound authenticator for certain high-risk administrative actions, if required by the organization's assurance model.
+- Record BE/BS as metadata to aid analytics and change detection.
+- Avoid rejecting all BE=1 credentials by default unless backed by clear risk or compliance requirements.
 
-Đây là ví dụ chính sách. Việc một credential backup-eligible có đủ assurance hay không phải được đánh giá trong toàn bộ hồ sơ xác thực, không chỉ bằng một bit.
+This is a policy example. Whether a backup-eligible credential provides sufficient assurance must be evaluated across the full authentication profile, not from a single bit.
 
-## 6. Sync passkey và cross-device authentication không giống nhau
+## 6. Passkey Sync and Cross-Device Authentication Are Different
 
-Hai cơ chế có thể cùng xuất hiện trong trải nghiệm người dùng nhưng giải quyết hai vấn đề riêng:
+Both mechanisms may appear in the user experience, yet they solve two separate problems:
 
-| Tiêu chí | Passkey sync | Cross-device authentication |
+| Criterion | Passkey Sync | Cross-Device Authentication |
 | --- | --- | --- |
-| Mục đích | Làm credential khả dụng trên nhiều thiết bị | Dùng authenticator ở thiết bị khác để hoàn tất một lần đăng nhập |
-| Khóa riêng | Có thể được backup/phân phối theo cơ chế sync provider | Vẫn được dùng tại authenticator thiết bị đang giữ credential |
-| Thiết bị mới | Credential có thể được khôi phục/đồng bộ khi thiết bị tham gia hệ sinh thái | Thiết bị mới có thể chỉ là client yêu cầu đăng nhập, không cần lưu passkey |
-| Ví dụ | Passkey trên điện thoại đồng bộ sang tablet | Laptop hiển thị QR, điện thoại xác thực cho laptop |
-| Ranh giới tin cậy chính | Tài khoản sync provider, backup, recovery và các thiết bị liên kết | Ghép nối phiên, xác minh thiết bị gần đó, kênh truyền và authenticator |
+| Purpose | Make credentials available across multiple devices | Use an authenticator on another device to complete a single login |
+| Private key | Can be backed up/distributed per sync provider mechanism | Remains used on the authenticator device holding the credential |
+| New device | Credential can be recovered/synced when device joins the ecosystem | New device can act merely as the client requesting login, without storing the passkey |
+| Example | Passkey on phone syncs to tablet | Laptop shows QR code, phone authenticates for laptop |
+| Primary trust boundary | Sync provider account, backups, recovery, and linked devices | Session pairing, proximity verification, transport channel, and authenticator |
 
-### Cross-device flow bằng điện thoại
+### Cross-Device Flow Using a Phone
 
-Một kịch bản thường gặp:
+A common scenario:
 
-1. Người dùng mở trang đăng nhập trên laptop.
-2. Browser/RP khởi tạo WebAuthn request và cung cấp challenge.
-3. Giao diện đề xuất dùng thiết bị khác và hiển thị QR.
-4. Người dùng quét QR bằng điện thoại có authenticator/passkey.
-5. Cơ chế hybrid transport có thể dùng Bluetooth Low Energy (BLE) để hỗ trợ xác minh khoảng cách/proximity, cùng kênh liên lạc được bảo vệ để phối hợp phiên.
-6. Điện thoại hiển thị thông tin website/yêu cầu và thực hiện user verification theo policy.
-7. Authenticator trên điện thoại ký challenge; assertion được chuyển về luồng đăng nhập trên laptop.
-8. RP xác minh assertion như một WebAuthn response bình thường rồi quyết định tạo phiên.
+1. User opens the login page on a laptop.
+2. Browser/RP initiates a WebAuthn request and supplies a challenge.
+3. Interface offers using another device and displays a QR code.
+4. User scans the QR code with a phone holding the authenticator/passkey.
+5. Hybrid transport may use Bluetooth Low Energy (BLE) to help verify proximity, alongside a protected communication channel coordinating the session.
+6. Phone displays website/request context and performs user verification per policy.
+7. Phone's authenticator signs the challenge; the assertion is relayed back to the laptop's login flow.
+8. RP verifies the assertion like a standard WebAuthn response and decides whether to issue a session.
 
-**Private key không cần được sao chép sang laptop.** Laptop là client nhận kết quả của ceremony; điện thoại là authenticator tạo assertion.
+**The private key never needs to be copied to the laptop.** The laptop acts as the client receiving the ceremony result; the phone acts as the authenticator producing the assertion.
 
-### Sơ đồ luồng khái quát
+### Conceptual Flow Diagram
 
 `````````mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant L as Laptop / Browser
     participant RP as Website / RP
-    participant P as Điện thoại / Authenticator
-    U->>L: Chọn đăng nhập bằng thiết bị khác
-    L->>RP: Yêu cầu WebAuthn
-    RP-->>L: Challenge và RP context
-    L-->>U: Hiển thị QR
-    U->>P: Quét QR
-    P->>P: Xác minh ngữ cảnh RP và thiết lập liên kết hybrid
-    P->>U: User verification trên điện thoại
-    U-->>P: Hoàn tất xác minh
-    P->>P: Ký challenge bằng passkey
-    P-->>L: Chuyển assertion qua phiên cross-device
-    L->>RP: Gửi assertion
-    RP->>RP: Kiểm tra chữ ký, challenge, origin/RP ID và policy
-    RP-->>L: Hoàn tất login nếu hợp lệ
+    participant P as Phone / Authenticator
+    U->>L: Choose sign in with another device
+    L->>RP: Request WebAuthn
+    RP-->>L: Challenge and RP context
+    L-->>U: Display QR code
+    U->>P: Scan QR code
+    P->>P: Verify RP context and establish hybrid link
+    P->>U: User verification on phone
+    U-->>P: Complete verification
+    P->>P: Sign challenge with passkey
+    P-->>L: Transfer assertion over cross-device session
+    L->>RP: Submit assertion
+    RP->>RP: Verify signature, challenge, origin/RP ID, and policy
+    RP-->>L: Complete login if valid
 `````````
 
-Chi tiết giao thức hybrid có thể khác theo trình duyệt, hệ điều hành và authenticator. QR/BLE là một phần của cơ chế phối hợp và proximity; chúng không thay thế kiểm tra chữ ký WebAuthn tại RP.
+Hybrid protocol details can vary by browser, operating system, and authenticator. QR/BLE are part of coordination and proximity verification; they do not replace WebAuthn signature verification at the RP.
 
-## 7. Mô hình tin cậy của sync provider
+## 7. Trust Model of the Sync Provider
 
-Với synced passkey, RP cần hiểu rằng có thêm một thành phần trong chuỗi tin cậy: **dịch vụ quản lý credential và tài khoản đồng bộ**.
+With synced passkeys, the RP must recognize an additional component in the trust chain: **the credential management service and sync account**.
 
-Các câu hỏi cần đặt ra:
+Questions to ask:
 
-- Người dùng xác thực thế nào khi truy cập tài khoản sync provider?
-- Việc thêm thiết bị mới có cần xác minh thiết bị hiện có, passkey, khóa khôi phục hoặc yếu tố tăng cường không?
-- Backup có được mã hóa đầu cuối không? Ai có thể khôi phục khóa mã hóa?
-- Nhà cung cấp có thể đọc credential hay chỉ phân phối ciphertext? Cam kết này dựa trên tài liệu/chính sách nào?
-- Khi người dùng mất toàn bộ thiết bị, cơ chế recovery có thể mở lại passkey bằng cách nào?
-- Thiết bị cũ bị mất có thể bị loại khỏi tài khoản đồng bộ và ngừng truy cập backup ra sao?
-- Người dùng có nhận thông báo khi thiết bị mới tham gia hoặc credential được khôi phục không?
+- How do users authenticate when accessing the sync provider account?
+- Does adding a new device require verifying an existing device, passkey, recovery key, or step-up factor?
+- Are backups end-to-end encrypted? Who can recover the encryption keys?
+- Can the provider read credentials or only distribute ciphertext? What documentation/policies back this claim?
+- If a user loses all devices, how can recovery restore passkeys?
+- How can a lost old device be removed from the sync account and cut off from backup access?
+- Are users notified when a new device joins or credentials are restored?
 
-### Tài khoản sync provider là một điểm tập trung rủi ro
+### The Sync Provider Account Is a Concentration of Risk
 
-Nếu attacker chiếm tài khoản đồng bộ, họ có thể tìm cách lấy quyền truy cập tới passkey backup hoặc thêm thiết bị mới, tùy mô hình bảo vệ của provider. Do đó:
+If an attacker compromises the sync account, they may attempt to gain access to passkey backups or add a new device, depending on the provider's protection model. Accordingly:
 
-- Bảo vệ tài khoản sync provider bằng phương thức chống phishing và recovery mạnh.
-- Bật thông báo đăng nhập/thiết bị mới nếu nền tảng hỗ trợ.
-- Xem xét thu hồi thiết bị đã mất khỏi hệ sinh thái đồng bộ.
-- Không dùng kênh recovery yếu hơn mức bảo vệ mà ứng dụng yêu cầu cho tài khoản đích.
-- Có thể yêu cầu step-up tại RP trước hành động rủi ro cao, ngay cả khi passkey được đồng bộ.
+- Protect the sync provider account with phishing-resistant authentication and strong recovery.
+- Enable new login/device alerts if supported by the platform.
+- Consider removing lost devices from the sync ecosystem.
+- Never use a recovery channel weaker than the protection level the application requires for the target account.
+- Require step-up authentication at the RP before high-risk actions, even when passkeys are synced.
 
-RP thường **không có khả năng tự kiểm toán** quá trình backup nội bộ của provider. Hệ thống cần tránh tuyên bố mức đảm bảo vượt quá bằng chứng thực tế mà giao thức cung cấp.
+The RP usually **cannot independently audit** a provider's internal backup processes. Systems should avoid claiming assurance levels beyond what the protocol actually proves.
 
-## 8. Chọn synced hay device-bound?
+## 8. Choosing Synced vs. Device-Bound
 
-Không có lựa chọn phù hợp cho mọi hệ thống. Quyết định cần dựa trên mức rủi ro, khả năng quản lý thiết bị, nhu cầu khôi phục và chi phí hỗ trợ.
+No single choice fits every system. Decisions must weigh risk level, device management capabilities, recovery needs, and support costs.
 
-| Tiêu chí | Synced passkey | Device-bound passkey |
+| Criterion | Synced Passkey | Device-Bound Passkey |
 | --- | --- | --- |
-| Tiện lợi nhiều thiết bị | Cao trong hệ sinh thái hỗ trợ | Cần đăng ký credential riêng trên thiết bị khác |
-| Phục hồi khi mất thiết bị | Có thể dễ hơn nếu còn tài khoản/thiết bị sync hợp lệ | Cần authenticator dự phòng hoặc recovery riêng |
-| Phụ thuộc provider | Có; chính sách sync/recovery là một phần trust model | Thường ít phụ thuộc sync provider |
-| Kiểm soát thiết bị | Phụ thuộc khả năng quản lý thiết bị của provider/tổ chức | Có thể gắn với thiết bị/khóa bảo mật cụ thể |
-| Phạm vi credential | Có thể mở rộng qua nhiều thiết bị đã liên kết | Hạn chế ở authenticator đã đăng ký |
-| Vận hành doanh nghiệp | Thuận tiện cho BYOD nhưng cần policy rõ | Có thể phù hợp thiết bị được quản lý và yêu cầu phần cứng |
-| Rủi ro khi account sync bị chiếm | Có thể ảnh hưởng nhiều passkey | Không có đường sync này, nhưng thiết bị riêng vẫn có thể bị chiếm |
+| Multi-device convenience | High within supporting ecosystems | Must register separate credentials on other devices |
+| Recovery on device loss | Potentially easier if valid sync account/device remains | Requires backup authenticator or dedicated recovery |
+| Provider dependency | Yes; sync/recovery policy is part of trust model | Generally less dependent on sync providers |
+| Device control | Depends on provider/organizational device management | Can bind to specific devices/security keys |
+| Credential scope | Can span multiple linked devices | Restricted to registered authenticators |
+| Enterprise operations | Convenient for BYOD, requires clear policies | Suits managed devices and hardware requirements |
+| Risk on sync account takeover | Can affect multiple passkeys | Lacks that sync path, though individual devices can still be compromised |
 
-### Ví dụ theo bối cảnh
+### Context Examples
 
-**Ứng dụng tiêu dùng:** Người dùng thay điện thoại thường xuyên, cần khả năng đăng nhập từ laptop/tablet. Synced passkey có thể cải thiện trải nghiệm và giảm lockout; cần truyền thông rõ cách bảo vệ tài khoản đồng bộ.
+**Consumer applications:** Users frequently replace phones and need access from laptops/tablets. Synced passkeys improve UX and reduce lockouts; communicate clearly how to protect sync accounts.
 
-**Cổng quản trị doanh nghiệp:** Tổ chức quản lý thiết bị, yêu cầu khóa bảo mật phần cứng hoặc credential device-bound cho nhóm admin. Cần quy trình cấp khóa dự phòng và offboarding.
+**Enterprise admin portals:** Organizations manage devices and require hardware security keys or device-bound credentials for admins. Backup key issuance and offboarding workflows are needed.
 
-**Tài khoản rủi ro cao:** Có thể chấp nhận synced passkey cho login thường, nhưng yêu cầu step-up khác cho chuyển tiền, thay đổi recovery hoặc thêm authenticator. Chính sách phải căn cứ mô hình đe dọa, không chỉ tên loại credential.
+**High-risk accounts:** May accept synced passkeys for routine login, while requiring a different step-up method for wire transfers, changing recovery options, or adding authenticators. Policy must follow the threat model, not just credential category labels.
 
-## 9. Đăng ký passkey và lưu metadata ở RP
+## 9. Registering Passkeys and Storing Metadata at the RP
 
-Dù passkey có sync hay không, RP vẫn thực hiện WebAuthn registration và lưu thông tin credential đã được xác minh.
+Whether a passkey syncs or not, the RP still runs WebAuthn registration and stores verified credential info.
 
-### Registration flow
+### Registration Flow
 
-1. Xác định tài khoản và xác minh người dùng hiện có đủ quyền đăng ký authenticator mới.
-2. Tạo challenge ngẫu nhiên, một lần, gắn với tài khoản, RP ID và transaction.
-3. Cung cấp yêu cầu WebAuthn với user verification policy phù hợp.
-4. Authenticator tạo credential; nếu hỗ trợ backup, credential có thể báo BE tương ứng trong authenticator data.
-5. RP xác minh client data, challenge, origin, RP ID hash, attestation theo policy và cấu trúc credential.
-6. Lưu credential ID, public key, user handle, transports/metadata cần thiết, thời điểm đăng ký và các cờ backup được xác minh.
-7. Thông báo đăng ký và cho người dùng quản lý tên thiết bị/credential theo trải nghiệm sản phẩm.
+1. Identify the account and verify the user currently has permission to enroll a new authenticator.
+2. Generate a random, single-use challenge bound to the account, RP ID, and transaction.
+3. Supply WebAuthn options with the appropriate user verification policy.
+4. Authenticator creates the credential; if backup is supported, it may report corresponding BE in authenticator data.
+5. RP verifies client data, challenge, origin, RP ID hash, attestation per policy, and credential structure.
+6. Store credential ID, public key, user handle, necessary transports/metadata, registration time, and verified backup flags.
+7. Notify of registration and let the user manage device/credential names per product UX.
 
-### Dữ liệu nên lưu
+### Data to Store
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Credential ID | Tìm credential khi assertion tới |
-| User/account reference | Liên kết credential với tài khoản nội bộ |
-| Public key và algorithm | Kiểm tra chữ ký |
-| User handle | Ánh xạ định danh theo WebAuthn |
-| BE / BS đã xác minh | Ghi nhận trạng thái backup mà authenticator báo |
-| Sign counter/metadata liên quan | Hỗ trợ đánh giá hành vi authenticator theo giới hạn của cơ chế |
-| Created at / last used at | Quản lý vòng đời và hiển thị thiết bị |
-| Display name / label | Giúp người dùng nhận biết credential; không phải bằng chứng mật mã |
-| Revocation state | Chặn credential đã bị thu hồi |
+| Credential ID | Locate credential when an assertion arrives |
+| User/account reference | Link credential to internal account |
+| Public key and algorithm | Verify signatures |
+| User handle | Identifier mapping per WebAuthn |
+| Verified BE / BS | Record backup state reported by authenticator |
+| Sign counter/related metadata | Help evaluate authenticator behavior within mechanism limits |
+| Created at / last used at | Lifecycle management and device visibility |
+| Display name / label | Help user identify credentials; not cryptographic proof |
+| Revocation state | Block revoked credentials |
 
-Không lưu private key. Không đặt tên thiết bị do client cung cấp thành căn cứ tin cậy cho authorization. Metadata như model, platform, transport hoặc attestation cần được xử lý theo mục đích và quyền riêng tư; không phải trường nào cũng chứng minh danh tính phần cứng.
+Never store private keys. Never treat client-supplied device names as trust anchors for authorization. Metadata such as model, platform, transport, or attestation must be handled per purpose and privacy rules; not every field proves hardware identity.
 
-## 10. Đăng nhập bằng synced passkey
+## 10. Signing In with a Synced Passkey
 
-Quá trình assertion về cơ bản vẫn là WebAuthn:
+The assertion flow remains standard WebAuthn:
 
-1. RP tạo challenge mới, gắn với transaction và thời hạn.
-2. Browser gọi WebAuthn API để yêu cầu credential phù hợp với RP.
-3. Authenticator/provider tìm passkey có thể dùng trên thiết bị hiện tại.
-4. Người dùng thực hiện user verification theo policy.
-5. Authenticator ký challenge bằng private key.
-6. Browser gửi assertion tới RP.
-7. RP xác minh chữ ký, challenge, origin, RP ID, credential ID, UP/UV và trạng thái account/credential.
-8. RP áp dụng risk policy, sau đó tạo session nếu mọi điều kiện đạt.
+1. RP generates a fresh challenge bound to a transaction and expiration.
+2. Browser calls the WebAuthn API requesting credentials matching the RP.
+3. Authenticator/provider locates usable passkeys on the current device.
+4. User completes user verification per policy.
+5. Authenticator signs the challenge using the private key.
+6. Browser sends the assertion to the RP.
+7. RP verifies signature, challenge, origin, RP ID, credential ID, UP/UV, and account/credential status.
+8. RP applies risk policy, then creates a session if all conditions pass.
 
-Đối với RP, **không cần biết người dùng đã khôi phục passkey từ backup lúc nào** để kiểm tra chữ ký. Nhưng policy có thể xem xét BE/BS và các tín hiệu bổ sung nếu có yêu cầu.
+For the RP, **it does not need to know when the user restored the passkey from backup** in order to verify the signature. However, policy may inspect BE/BS and additional signals if required.
 
-### Những kiểm tra không được bỏ qua
+### Non-Skippable Checks
 
-- Challenge mới, ngẫu nhiên và chỉ tiêu thụ một lần.
-- Origin chính xác và RP ID hash phù hợp.
-- Chữ ký được xác minh bằng public key đã lưu.
-- Credential ID thuộc đúng tài khoản hoặc user handle đã được xác định.
-- UP/UV đáp ứng policy.
-- Account đang active và credential chưa revoke.
-- Nếu cần assurance bổ sung, yêu cầu step-up hoặc kiểm tra lại tại thao tác nhạy cảm.
+- Challenge is fresh, random, and consumed only once.
+- Exact origin and matching RP ID hash.
+- Signature verified using the stored public key.
+- Credential ID belongs to the right account or resolved user handle.
+- UP/UV satisfy policy.
+- Account is active and credential is unrevoked.
+- If extra assurance is needed, require step-up or re-verification at sensitive operations.
 
-**Đồng bộ không làm mất ràng buộc RP ID.** Một passkey đồng bộ vẫn được dùng để ký assertion dành cho RP hợp lệ; website giả không thể chỉ lấy một assertion bất kỳ rồi dùng cho website thật nếu verifier kiểm tra origin, RP ID và challenge đúng.
+**Syncing does not break RP ID binding.** A synced passkey is still used to sign assertions intended for valid RPs; a fake website cannot just take an arbitrary assertion and replay it against the real site if the verifier properly checks origin, RP ID, and challenge.
 
-## 11. Cross-device authentication: thiết kế an toàn
+## 11. Cross-Device Authentication: Secure Design
 
-Cross-device authentication thường dùng cơ chế hybrid để phối hợp browser trên máy tính với authenticator trên điện thoại.
+Cross-device authentication typically relies on hybrid mechanisms coordinating a desktop browser with a phone authenticator.
 
-### Thành phần rủi ro
+### Risk Components
 
-- QR có thể bị chụp hoặc chuyển tiếp; phải ràng buộc phiên và challenge đúng.
-- Kênh BLE/proximity có thể không khả dụng hoặc bị gây nhiễu; không nên coi BLE đơn lẻ là bằng chứng danh tính.
-- Người dùng có thể bị dụ quét QR do attacker tạo trên một website giả.
-- Thông tin RP hiển thị trên điện thoại phải rõ ràng để người dùng biết đang xác thực cho dịch vụ nào.
-- Một assertion hợp lệ vẫn cần được kiểm tra tại RP; không tin client desktop tự báo “điện thoại đã xác thực”.
+- QR codes could be photographed or relayed; session and challenge binding must be enforced.
+- BLE/proximity channels may be unavailable or interfered with; BLE alone must never be treated as identity proof.
+- Users might be tricked into scanning an attacker-generated QR code on a phishing site.
+- RP information displayed on the phone must be clear so users know which service they are authenticating to.
+- A valid assertion must still be verified at the RP; never trust a desktop client self-reporting "phone authenticated."
 
-### Nguyên tắc bảo vệ
+### Protective Principles
 
-1. Challenge được tạo bởi RP và gắn với phiên đăng nhập cụ thể.
-2. Mã QR/handshake phải khó đoán, có thời hạn và không thể dùng lại.
-3. Thiết bị authenticator cần kiểm tra ngữ cảnh RP, không chỉ ký một yêu cầu mù.
-4. Dùng giao thức hybrid chuẩn được nền tảng hỗ trợ; không tự thiết kế QR token và BLE handshake thay cho WebAuthn hybrid.
-5. Sau khi assertion quay lại, RP xác minh như WebAuthn bình thường.
-6. Hủy phiên chờ nếu người dùng cancel, hết hạn hoặc bắt đầu giao dịch mới.
+1. Challenges are generated by the RP and bound to a specific login session.
+2. QR codes/handshakes must be unpredictable, time-limited, and non-reusable.
+3. The authenticator device must inspect the RP context rather than blindly signing a request.
+4. Use standard platform-supported hybrid protocols; never invent custom QR tokens and BLE handshakes in place of WebAuthn hybrid.
+5. Once the assertion returns, the RP verifies it just like regular WebAuthn.
+6. Cancel pending sessions if the user cancels, times out, or starts a new transaction.
 
-## 12. Vòng đời: thêm, mất, thay và thu hồi thiết bị
+## 12. Lifecycle: Adding, Losing, Replacing, and Revoking Devices
 
-Passkey có thể xuất hiện trên nhiều thiết bị, nhưng RP vẫn cần quản lý **credential registration** và trạng thái tài khoản.
+Passkeys may appear across multiple devices, yet the RP still must manage **credential registrations** and account state.
 
-| Sự kiện | Việc người dùng/provider thực hiện | Việc RP nên thực hiện |
+| Event | What User/Provider Does | What the RP Should Do |
 | --- | --- | --- |
-| Thêm thiết bị sync mới | Xác thực tài khoản provider và đáp ứng policy thiết bị | Có thể không cần đăng ký credential mới nếu credential đã sync; theo dõi tín hiệu đăng nhập và risk |
-| Đăng ký passkey mới trên thiết bị | Thực hiện WebAuthn registration mới | Lưu credential ID/public key mới, audit và thông báo |
-| Mất một thiết bị | Khóa/xóa thiết bị khỏi tài khoản provider hoặc MDM | Đánh giá session, credential và nguy cơ; revoke credential cụ thể nếu cần |
-| Mất tài khoản sync provider | Khôi phục theo quy trình của provider | Có thể yêu cầu recovery tại RP; không giả định credential vẫn khả dụng |
-| Thay điện thoại | Đồng bộ passkey hoặc đăng ký credential mới | Cung cấp quản lý credential, thông báo và phương án dự phòng |
-| Nhân viên nghỉ việc | Thu hồi thiết bị/quyền tổ chức và tài khoản sync được quản lý nếu có | Disable account, revoke session/token/credential theo phạm vi |
-| Credential nghi bị lộ | Thu hồi hoặc ngừng sử dụng credential | Chặn assertion từ credential ID đó và yêu cầu đăng ký lại |
-| Tài khoản bị disable | Trạng thái tài khoản không còn được phép sử dụng | Từ chối login/refresh/API kể cả passkey còn hợp lệ về chữ ký |
+| Adding a new synced device | Authenticates to provider account and satisfies device policy | May not need to register a new credential if already synced; monitor login signals and risk |
+| Registering a new passkey on a device | Completes a new WebAuthn registration | Store new credential ID/public key, audit, and notify |
+| Losing one device | Locks/removes device from provider account or MDM | Assess sessions, credentials, and exposure; revoke specific credentials if needed |
+| Losing sync provider account | Recovers via provider workflow | May require recovery at the RP; do not assume credentials stay available |
+| Replacing a phone | Syncs passkeys or registers new credentials | Provide credential management, notifications, and backup options |
+| Employee offboarding | Revokes org devices/access and managed sync accounts if any | Disable account, revoke sessions/tokens/credentials within scope |
+| Suspected compromised credential | Revokes or stops using credential | Block assertions from that credential ID and require re-registration |
+| Account disabled | Account status no longer permitted to operate | Reject logins/refreshes/APIs even if passkey signatures remain valid |
 
-### Một thiết bị mất không nhất thiết đồng nghĩa phải xóa mọi passkey
+### One Lost Device Does Not Always Require Deleting All Passkeys
 
-Nếu passkey được đồng bộ, người dùng có thể còn thiết bị khác hoặc cơ chế phục hồi hợp lệ. Nhưng nếu thiết bị bị mất khi đang mở khóa hoặc có session hoạt động, cần đánh giá:
+If passkeys are synced, the user may still have another device or valid recovery path. However, if a device was lost while unlocked or holding active sessions, evaluate:
 
-- Session của RP trên thiết bị đó còn tồn tại không?
-- Thiết bị có được bảo vệ bằng screen lock và user verification không?
-- Tài khoản sync provider có thể bị truy cập từ thiết bị mất không?
-- Có cần revoke credential, session hoặc thiết bị ở provider?
-- Có dấu hiệu attacker đã thêm authenticator mới hoặc đổi kênh recovery không?
+- Do RP sessions on that device still exist?
+- Was the device protected by a screen lock and user verification?
+- Can the sync provider account be accessed from the lost device?
+- Should credentials, sessions, or the device at the provider be revoked?
+- Are there signs an attacker added a new authenticator or changed recovery channels?
 
-Không nên xóa credential ở RP một cách tự động chỉ vì người dùng đổi điện thoại; cần xác định credential nào bị ảnh hưởng và giữ trải nghiệm recovery an toàn.
+Do not automatically wipe all credentials at the RP just because a user switched phones; identify affected credentials and maintain a secure recovery experience.
 
-## 13. Khôi phục tài khoản và ranh giới yếu nhất
+## 13. Account Recovery and the Weakest Boundary
 
-Passkey giảm phụ thuộc mật khẩu nhưng không loại bỏ account recovery. Người dùng có thể mất mọi thiết bị, mất quyền truy cập tài khoản sync provider hoặc cần thay đổi thiết bị trong môi trường doanh nghiệp.
+Passkeys reduce password dependence without eliminating account recovery. Users can lose all devices, lose access to their sync provider account, or need device transitions in enterprise settings.
 
-Một recovery flow cần trả lời:
+A recovery flow must answer:
 
-- Ai có quyền yêu cầu recovery và xác minh bằng chứng gì?
-- Có thiết bị/passkey dự phòng không?
-- Tài khoản sync provider có cơ chế khôi phục riêng? Mức bảo vệ của nó là gì?
-- Nếu phải nhờ hỗ trợ, nhân viên hỗ trợ có thể bị social engineering không?
-- Sau recovery, session/token cũ có bị thu hồi không?
-- Các passkey và authenticator cũ được giữ, disable hay revoke theo điều kiện nào?
-- Có thông báo qua kênh độc lập khi thêm passkey hoặc khôi phục quyền truy cập không?
+- Who can request recovery, and what proof verifies them?
+- Are backup devices/passkeys available?
+- Does the sync provider account have its own recovery? What is its protection level?
+- If support assistance is required, can support staff be socially engineered?
+- After recovery, are old sessions/tokens revoked?
+- Under what conditions are old passkeys and authenticators kept, disabled, or revoked?
+- Are notifications sent via an independent channel when passkeys are added or access is recovered?
 
-### Quy trình phục hồi tham khảo
+### Reference Recovery Workflow
 
-1. Người dùng khai báo mất thiết bị hoặc mất quyền truy cập.
-2. Hệ thống kiểm tra các authenticator dự phòng hoặc recovery method đã đăng ký.
-3. Nếu cần recovery thủ công, áp dụng xác minh phù hợp với mức rủi ro và chính sách tổ chức; không dựa duy nhất vào thông tin công khai/dễ đoán.
-4. Đánh giá dấu hiệu chiếm tài khoản, thay đổi email/phone gần đây, thiết bị mới và session bất thường.
-5. Thu hồi session/token và credential bị nghi lộ.
-6. Cho phép đăng ký passkey mới sau khi đã xác minh đủ quyền.
-7. Thông báo, ghi audit và áp dụng thời gian chờ/giới hạn giao dịch nếu policy yêu cầu.
+1. User reports device loss or loss of access.
+2. System checks for registered backup authenticators or recovery methods.
+3. If manual recovery is required, apply verification commensurate with risk and organizational policy; never rely solely on public/guessable details.
+4. Check for signs of account takeover, recent email/phone changes, unfamiliar devices, and anomalous sessions.
+5. Revoke suspected compromised sessions/tokens and credentials.
+6. Allow registering a new passkey only after verifying sufficient authority.
+7. Notify, write audit logs, and enforce cool-down periods or transaction limits if required by policy.
 
-**Recovery phải mạnh tương xứng với login.** Nếu đăng nhập yêu cầu passkey nhưng recovery chỉ cần mã email dễ bị chiếm, attacker có thể đi vòng qua toàn bộ lợi ích chống phishing.
+**Recovery must be as strong as login.** If login demands a passkey yet recovery only needs an easily hijacked email code, an attacker can bypass all phishing-resistance protections.
 
-## 14. Rủi ro bảo mật và cách giảm thiểu
+## 14. Security Risks and Mitigations
 
-| Rủi ro | Mô tả | Kiểm soát |
+| Risk | Description | Control |
 | --- | --- | --- |
-| **Sync account takeover** | Attacker chiếm tài khoản provider có quyền truy cập backup | Bảo vệ account provider, MFA chống phishing, cảnh báo thiết bị mới, recovery chặt |
-| **Device compromise** | Malware hoặc người khác kiểm soát thiết bị đã mở khóa | Screen lock, user verification, cập nhật thiết bị, session protection và revoke |
-| **Cross-device phishing** | Người dùng quét QR từ trang giả hoặc chấp nhận nhầm RP | Hiển thị RP context, challenge binding, hybrid flow chuẩn |
-| **Credential confusion** | RP gắn credential ID vào sai user hoặc tenant | Ràng buộc user handle/account, kiểm tra credential ownership |
-| **Replay** | Assertion/challenge cũ được gửi lại | Challenge single-use, expiry và transaction binding |
-| **Session theft** | Attacker lấy cookie/token sau khi passkey login thành công | Cookie an toàn, chống XSS/CSRF, TTL, revoke và reauthentication |
-| **Weak recovery** | Hỗ trợ hoặc email fallback làm yếu assurance | Step-up/recovery policy, audit, thông báo và kiểm soát thủ công |
-| **Stale credential state** | RP chưa biết credential đã revoke hoặc account bị disable | Trạng thái có thẩm quyền, propagation và kiểm tra tại resource API |
-| **Misuse of BE/BS** | Dùng backup flags như bằng chứng tuyệt đối về bảo mật provider | Xem đây là tín hiệu; không suy diễn quá mức |
-| **Device inventory drift** | Tổ chức không biết thiết bị nào còn thuộc người dùng/nhân viên | Quản lý lifecycle, offboarding, device inventory và audit |
+| **Sync account takeover** | Attacker compromises provider account holding backup access | Protect provider account, phishing-resistant MFA, new-device alerts, strict recovery |
+| **Device compromise** | Malware or another person controls an unlocked device | Screen lock, user verification, device patching, session protection, and revocation |
+| **Cross-device phishing** | User scans QR from fake site or approves wrong RP | Display RP context, challenge binding, standard hybrid flow |
+| **Credential confusion** | RP binds credential ID to wrong user or tenant | Bind user handle/account; verify credential ownership |
+| **Replay** | Old assertions/challenges are resubmitted | Single-use challenges, expirations, and transaction binding |
+| **Session theft** | Attacker steals cookie/token after successful passkey login | Hardened cookies, XSS/CSRF defenses, TTL, revocation, and reauthentication |
+| **Weak recovery** | Support or email fallback degrades assurance | Step-up/recovery policy, audit, notifications, and manual controls |
+| **Stale credential state** | RP unaware credential was revoked or account disabled | Authoritative state, propagation, and checks at resource APIs |
+| **Misuse of BE/BS** | Using backup flags as absolute proof of provider security | Treat as signals; avoid over-extrapolation |
+| **Device inventory drift** | Organization loses track of which devices belong to users/staff | Lifecycle management, offboarding, device inventory, and auditing |
 
-### Phishing resistance không phụ thuộc vào sync
+### Phishing Resistance Does Not Depend on Syncing
 
-Passkey đồng bộ và device-bound passkey đều có thể sử dụng WebAuthn để ràng buộc assertion với RP ID/origin. Vì vậy, **syncable không tự động đồng nghĩa phishing-vulnerable**, và device-bound không tự động đồng nghĩa phishing-resistant hơn. Khả năng chống phishing đến từ giao thức, kiểm tra origin/RP ID, challenge và cách triển khai verifier.
+Both synced passkeys and device-bound passkeys can use WebAuthn to bind assertions to the RP ID/origin. Therefore, **syncable does not automatically mean phishing-vulnerable**, and device-bound does not automatically mean more phishing-resistant. Phishing resistance stems from the protocol, origin/RP ID verification, challenges, and verifier implementation.
 
-Điểm khác biệt giữa hai loại chủ yếu liên quan **khả năng backup, phân phối khóa, ranh giới thiết bị và khôi phục**. Hãy đánh giá các thuộc tính này riêng thay vì dùng một nhãn duy nhất để kết luận an toàn.
+The difference between the two mainly concerns **backup capability, key distribution, device boundaries, and recovery**. Evaluate these attributes independently rather than relying on a single label to conclude safety.
 
-## 15. Chính sách cho doanh nghiệp
+## 15. Enterprise Policies
 
-Doanh nghiệp cần cân bằng trải nghiệm passwordless với quản trị thiết bị, offboarding, compliance và khả năng phục hồi.
+Enterprises must balance passwordless convenience with device governance, offboarding, compliance, and recoverability.
 
-### Mẫu chính sách theo nhóm
+### Sample Policy by Group
 
-| Nhóm tài khoản | Chính sách passkey có thể cân nhắc | Kiểm soát bổ sung |
+| Account Group | Candidate Passkey Policy | Additional Controls |
 | --- | --- | --- |
-| Nhân viên phổ thông | Cho phép synced passkey trên hệ sinh thái được phê duyệt | Quản lý account sync, recovery và thông báo thiết bị mới |
-| Quản trị viên hệ thống | Yêu cầu authenticator mạnh; có thể yêu cầu device-bound/security key theo risk policy | Hai authenticator dự phòng, step-up, phê duyệt thay đổi đặc quyền |
-| Nhà thầu/BYOD | Cho phép thiết bị cá nhân theo điều kiện | Giới hạn tenant/resource, thời hạn membership, revoke khi hợp đồng kết thúc |
-| Workload/service account | Dùng credential máy như chứng chỉ hoặc khóa dịch vụ | Không dùng passkey người dùng thay cho workload identity |
-| Tài khoản break-glass | Có credential dự phòng riêng, lưu giữ và giám sát đặc biệt | Kiểm soát nhiều người, alert ngay khi sử dụng, diễn tập định kỳ |
+| General employees | Allow synced passkeys on approved ecosystems | Govern sync accounts, recovery, and new-device notifications |
+| System administrators | Require strong authenticators; may mandate device-bound/security keys per risk policy | Two backup authenticators, step-up, approvals for privileged changes |
+| Contractors/BYOD | Allow personal devices conditionally | Restrict tenants/resources, membership expiry, revoke at contract end |
+| Workload/service accounts | Use machine credentials such as certificates or service keys | Never use user passkeys in place of workload identities |
+| Break-glass accounts | Dedicated backup credentials with special storage and monitoring | Multi-party control, immediate alerts upon use, periodic drills |
 
 ### Offboarding
 
-Khi nhân viên rời tổ chức:
+When an employee leaves the organization:
 
-1. Disable tài khoản nội bộ tại nguồn có thẩm quyền.
-2. Thu hồi session/token và các credential thuộc phạm vi tổ chức.
-3. Thu hồi membership, quyền truy cập ứng dụng, API key và delegated access.
-4. Nếu thiết bị được tổ chức quản lý, xử lý theo MDM/device lifecycle.
-5. Nếu passkey đồng bộ qua tài khoản cá nhân, không mặc định doanh nghiệp có quyền xóa credential khỏi tài khoản cá nhân; thay vào đó, chặn tài khoản nội bộ và revoke credential tại RP theo policy.
-6. Kiểm tra propagation tới các resource API và lưu audit.
+1. Disable the internal account at the authoritative source.
+2. Revoke sessions/tokens and organization-scoped credentials.
+3. Revoke memberships, app access, API keys, and delegated access.
+4. If the device is organization-managed, handle via MDM/device lifecycle.
+5. If passkeys synced via a personal account, do not assume the enterprise can erase credentials from the personal account; instead, block the internal account and revoke credentials at the RP per policy.
+6. Verify propagation to resource APIs and preserve audit logs.
 
-**Disable account tại RP vẫn cần thiết**, kể cả khi người dùng còn giữ passkey trong tài khoản đồng bộ cá nhân. Passkey chứng minh quyền sử dụng credential; trạng thái tài khoản nội bộ quyết định nó còn được chấp nhận cho dịch vụ hay không.
+**Disabling the account at the RP remains essential**, even if the user retains a passkey in a personal sync account. The passkey proves authority to use a credential; internal account status determines whether it is still accepted by the service.
 
-## 16. Kiểm thử và đo lường
+## 16. Testing and Metrics
 
-### Kiểm thử chức năng
+### Functional Testing
 
-| Trường hợp | Cách thử | Kết quả kỳ vọng |
+| Case | How to Test | Expected Result |
 | --- | --- | --- |
-| Đăng ký device-bound credential | Tạo passkey trên authenticator không backup | RP lưu credential/public key và BE theo dữ liệu xác minh |
-| Đăng ký backup-eligible credential | Tạo passkey trên authenticator có hỗ trợ backup | RP xác minh và lưu BE/BS được báo |
-| Đăng nhập từ thiết bị sync khác | Dùng credential đã đồng bộ | Assertion hợp lệ được chấp nhận; không yêu cầu đăng ký lại nếu cùng credential |
-| Cross-device login | Laptop hiển thị QR, điện thoại xác thực | Assertion gắn đúng challenge/RP được xác minh |
-| Challenge hết hạn | Gửi assertion sau TTL | Từ chối |
-| Replay assertion | Gửi lại assertion đã dùng | Từ chối |
-| Sai RP ID/origin | Dùng response từ miền khác | Từ chối |
-| Credential thuộc user khác | Thử gắn credential ID vào account khác | Từ chối hoặc không tìm thấy credential phù hợp |
-| Credential revoked | Thu hồi rồi đăng nhập lại | Từ chối credential |
-| Account disabled | Passkey vẫn ký được nhưng account disabled | Không cấp session/token |
-| Thiết bị mất | Thu hồi session/credential theo kịch bản | Truy cập bị chặn theo SLA |
-| Recovery | Mất thiết bị chính, dùng phương thức dự phòng | Chỉ khôi phục sau khi policy đạt; audit và notification |
-| BE/BS transition | Quan sát assertion từ credential backup-eligible qua các trạng thái | Ghi nhận trạng thái đúng; không tự gán mức assurance tuyệt đối |
-| Provider unavailable | Mất kết nối hệ sinh thái sync | Hành vi lỗi rõ; không fallback sang luồng yếu ngoài policy |
+| Register device-bound credential | Create passkey on non-backup authenticator | RP stores credential/public key and verified BE |
+| Register backup-eligible credential | Create passkey on backup-capable authenticator | RP verifies and records reported BE/BS |
+| Sign in from another synced device | Use synced credential | Valid assertion accepted; no re-registration needed if same credential |
+| Cross-device login | Laptop displays QR, phone authenticates | Assertion bound to right challenge/RP verified |
+| Expired challenge | Submit assertion after TTL | Reject |
+| Replay assertion | Resubmit already-used assertion | Reject |
+| Wrong RP ID/origin | Submit response from another domain | Reject |
+| Credential belongs to another user | Attempt to attach credential ID to another account | Reject or fail to find matching credential |
+| Revoked credential | Revoke then try signing in again | Reject credential |
+| Disabled account | Passkey can still sign, yet account is disabled | Do not issue session/token |
+| Lost device | Revoke sessions/credentials per scenario | Access blocked within SLA |
+| Recovery | Lose primary device, use backup method | Recover only after policy passes; audit and notify |
+| BE/BS transition | Observe assertions from backup-eligible credentials across states | Record states accurately; avoid assigning absolute assurance |
+| Provider unavailable | Sync ecosystem unreachable | Clear error behavior; never fall back to weak flows outside policy |
 
-### Chỉ số vận hành
+### Operational Metrics
 
-- **Passkey adoption:** số tài khoản có ít nhất một passkey / tổng tài khoản trong phạm vi.
-- **Synced vs device-bound distribution:** số credential theo BE/BS đã xác minh, phân đoạn theo policy và thời gian.
-- **Cross-device completion rate:** tỷ lệ giao dịch hybrid hoàn tất trên số giao dịch bắt đầu.
-- **Credential revocation latency:** thời gian từ khi revoke tới khi RP từ chối assertion.
-- **Recovery rate and abuse:** số recovery hợp lệ, thất bại, ngoại lệ và sự cố chiếm tài khoản.
-- **Post-disable acceptance:** số request được chấp nhận sau khi tài khoản đã disable theo mốc hiệu lực.
-- **Authentication friction:** thời gian hoàn tất, lỗi thiết bị, tỷ lệ bỏ dở và số lần hỗ trợ.
+- **Passkey adoption:** accounts with at least one passkey / total accounts in scope.
+- **Synced vs. device-bound distribution:** credentials by verified BE/BS, segmented by policy and time.
+- **Cross-device completion rate:** ratio of completed hybrid transactions to initiated transactions.
+- **Credential revocation latency:** time from revocation to when the RP rejects assertions.
+- **Recovery rate and abuse:** valid recoveries, failures, exceptions, and account takeover incidents.
+- **Post-disable acceptance:** requests accepted after an account was disabled past effective timestamp.
+- **Authentication friction:** completion time, device errors, abandonment rate, and support tickets.
 
-Không nên tối ưu riêng adoption hoặc completion rate. Nếu recovery yếu hoặc mọi tài khoản quản trị đều được phép dùng phương thức dự phòng kém hơn, tỷ lệ sử dụng passkey cao không đủ chứng minh assurance.
+Do not optimize adoption or completion rate in isolation. If recovery is weak or every admin account can fall back to an inferior method, high passkey usage alone does not prove assurance.
 
-## 17. Tình huống thiết kế: nhân viên đổi điện thoại và đăng nhập laptop
+## 17. Design Scenario: Employee Replaces Phone and Signs In on Laptop
 
-Lan có passkey đồng bộ trong tài khoản của nhà cung cấp nền tảng. Cô dùng passkey trên điện thoại để đăng nhập cổng nội bộ từ laptop. Một tuần sau, điện thoại bị mất và Lan chuyển sang điện thoại mới.
+Lan has a synced passkey in her platform provider account. She uses the passkey on her phone to sign into an internal portal from her laptop. A week later, her phone is lost and Lan switches to a new phone.
 
-### Phân tích
+### Analysis
 
-1. Lần đăng nhập trên laptop là **cross-device authentication**: laptop là client; điện thoại thực hiện assertion.
-2. Việc passkey khả dụng trên điện thoại mới là **passkey sync/recovery** trong hệ sinh thái provider.
-3. RP kiểm tra assertion, challenge, origin/RP ID, credential ID, user verification và trạng thái tài khoản; RP không cần nhận private key.
-4. Khi mất điện thoại, cần thu hồi session trên thiết bị cũ và đánh giá nguy cơ truy cập tài khoản sync provider.
-5. Nếu Lan còn thiết bị sync khác hoặc recovery hợp lệ, cô có thể lấy lại passkey theo quy trình provider; RP vẫn cần theo dõi đăng nhập bất thường.
-6. Nếu cổng nội bộ đã disable tài khoản Lan, passkey đồng bộ còn hợp lệ vẫn không được cấp session.
+1. The laptop sign-in is **cross-device authentication**: the laptop is the client; the phone produces the assertion.
+2. The passkey becoming available on the new phone is **passkey sync/recovery** inside the provider ecosystem.
+3. The RP checks the assertion, challenge, origin/RP ID, credential ID, user verification, and account status; the RP does not need the private key.
+4. When the phone is lost, revoke sessions on the old device and evaluate sync provider account exposure.
+5. If Lan still has another synced device or valid recovery, she can retrieve the passkey per the provider's workflow; the RP still needs to monitor anomalous logins.
+6. If the internal portal has disabled Lan's account, the still-valid synced passkey must not be granted a session.
 
-### Quyết định thiết kế
+### Design Decisions
 
-- Cổng nội bộ cho phép synced passkey cho đăng nhập thường, nhưng yêu cầu step-up với thao tác thay đổi thông tin thanh toán.
-- Admin có thêm security key device-bound dự phòng.
-- Mất thiết bị kích hoạt thu hồi session và quy trình thông báo; không tự động xóa mọi credential của người dùng.
-- RP ghi nhận BE/BS như metadata nhưng không tuyên bố biết chính xác chất lượng mã hóa backup của provider.
-- Account status được kiểm tra tại token issuer và resource API.
+- The internal portal allows synced passkeys for normal sign-in, while requiring step-up for updating payout information.
+- Admins also hold a backup device-bound security key.
+- Device loss triggers session revocation and a notification workflow without automatically wiping all of the user's credentials.
+- The RP records BE/BS as metadata without claiming exact knowledge of the provider's backup encryption quality.
+- Account status is enforced at both the token issuer and resource APIs.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- **Khái niệm:** Đã phân biệt synced passkey, device-bound passkey và cross-device authentication chưa?
-- **Authenticator:** Ai giữ private key? Khóa được backup, đồng bộ hay giữ cố định ở đâu?
-- **WebAuthn:** RP có kiểm tra challenge, origin, RP ID, chữ ký, credential ownership, UP/UV và trạng thái account không?
-- **Backup flags:** Có đọc BE/BS đúng từ authenticator data? Có tránh suy luận quá mức về sync provider không?
-- **Provider:** Tài khoản sync provider, thêm thiết bị và recovery được bảo vệ thế nào?
-- **Thiết bị:** Có inventory, screen lock, device management, remote revoke hoặc quy trình xử lý thiết bị mất không?
-- **Cross-device:** QR/handshake có ràng buộc phiên, hết hạn, chống replay và hiển thị RP context không?
-- **Recovery:** Người dùng mất mọi thiết bị có phương án phục hồi đủ mạnh? Có thông báo và thu hồi session cũ không?
-- **Authorization:** Tài khoản disabled hoặc thiếu quyền có bị chặn dù assertion đúng không?
-- **Doanh nghiệp:** Có offboarding, tenant isolation, break-glass và phân biệt tài khoản cá nhân/tổ chức không?
-- **Monitoring:** Có theo dõi adoption, BE/BS, revocation latency, recovery abuse và post-disable acceptance không?
-- **Testing:** Đã kiểm thử synced, device-bound, hybrid flow, mất thiết bị, replay, sai origin, disable và provider outage chưa?
+- **Concepts:** Are synced passkeys, device-bound passkeys, and cross-device authentication clearly distinguished?
+- **Authenticators:** Who holds the private key? Where are keys backed up, synced, or pinned?
+- **WebAuthn:** Does the RP verify challenge, origin, RP ID, signature, credential ownership, UP/UV, and account status?
+- **Backup flags:** Are BE/BS read properly from authenticator data? Are over-inferences about sync providers avoided?
+- **Provider:** How are sync provider accounts, device additions, and recovery protected?
+- **Devices:** Is there inventory, screen lock, device management, remote revocation, or a lost-device workflow?
+- **Cross-device:** Are QR/handshakes session-bound, time-limited, replay-resistant, and displaying RP context?
+- **Recovery:** Do users who lose all devices have a sufficiently strong recovery path? Are notifications sent and old sessions revoked?
+- **Authorization:** Are disabled accounts or unauthorized requests blocked even when assertions are valid?
+- **Enterprise:** Are offboarding, tenant isolation, break-glass, and personal vs. org account separation covered?
+- **Monitoring:** Are adoption, BE/BS, revocation latency, recovery abuse, and post-disable acceptance tracked?
+- **Testing:** Have synced, device-bound, hybrid flows, lost devices, replay, wrong origin, disabled accounts, and provider outages been tested?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Synced passkey khác device-bound passkey ở khả năng backup và ranh giới tin cậy nào?
-2. Vì sao cross-device authentication không đồng nghĩa private key được chuyển từ điện thoại sang laptop?
-3. BE và BS biểu thị điều gì? Vì sao RP không thể dùng chúng để kết luận nhà cung cấp sync có mã hóa đầu cuối?
-4. Một discoverable credential có nhất thiết là synced passkey không?
-5. Passkey đồng bộ có thể chống phishing không? Điều gì trong WebAuthn tạo ra khả năng đó?
-6. Nếu tài khoản sync provider bị chiếm, những tài sản và luồng nào có thể bị ảnh hưởng?
-7. Tổ chức nên xử lý thế nào khi nhân viên rời công ty nhưng passkey được lưu trong tài khoản cá nhân?
-8. Tại sao account disabled vẫn phải bị từ chối dù assertion WebAuthn có chữ ký hợp lệ?
+1. How do synced passkeys differ from device-bound passkeys in backup capability and trust boundaries?
+2. Why does cross-device authentication not mean the private key moves from phone to laptop?
+3. What do BE and BS indicate? Why can't an RP use them to conclude a sync provider uses end-to-end encryption?
+4. Must a discoverable credential necessarily be a synced passkey?
+5. Can synced passkeys resist phishing? What in WebAuthn creates that capability?
+6. If a sync provider account is compromised, which assets and flows can be affected?
+7. How should an organization handle an employee departing when passkeys were saved in a personal account?
+8. Why must a disabled account still be rejected even if the WebAuthn assertion has a valid signature?
 
-## Kết luận
+## Conclusion
 
-**Passkey sync và device là hai khía cạnh của vòng đời credential và cách người dùng truy cập từ nhiều thiết bị.** Device-bound passkey gắn với authenticator cụ thể và thường cần dự phòng riêng; synced passkey tăng khả năng sử dụng và phục hồi nhưng đưa tài khoản đồng bộ cùng cơ chế backup vào mô hình tin cậy; cross-device authentication cho phép một thiết bị ký challenge cho phiên đăng nhập đang mở ở thiết bị khác mà không cần chuyển private key sang client. RP vẫn phải xác minh WebAuthn đúng chuẩn, hiểu giới hạn của BE/BS, quản lý trạng thái credential/account, bảo vệ session và thiết kế recovery đủ mạnh. Lựa chọn phù hợp phụ thuộc mức rủi ro, khả năng quản lý thiết bị và nhu cầu phục hồi của hệ thống.
+**Passkey sync and devices represent two aspects of the credential lifecycle and how users access services across multiple devices.** Device-bound passkeys tie to specific authenticators and typically require dedicated backups; synced passkeys improve usability and recoverability while introducing the sync account and backup mechanism into the trust model; cross-device authentication lets one device sign a challenge for a login open on another device without copying the private key to the client. The RP must still perform standard WebAuthn verification, respect the limits of BE/BS, govern credential/account status, protect sessions, and design commensurate recovery. The right choice depends on risk level, device manageability, and the system's recovery requirements.

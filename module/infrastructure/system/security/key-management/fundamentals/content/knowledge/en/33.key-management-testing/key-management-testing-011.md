@@ -1,60 +1,60 @@
 # Test certificate renewal
 
-Test certificate renewal là quá trình xác minh việc cấp, triển khai và chuyển sang chứng thư số mới diễn ra đúng identity, đúng key, đúng trust chain và không làm gián đoạn dịch vụ. Một lần renewal thành công không chỉ có nghĩa CA đã phát hành file certificate mới. Ứng dụng phải nạp đúng certificate/private key, client phải xác minh được chain và hostname, mTLS phải giữ đúng identity, trạng thái thu hồi phải phù hợp và các kết nối mới phải thực sự dùng certificate mới.
+Test certificate renewal is the process of verifying that issuing, deploying, and transitioning to a new digital certificate proceeds with the right identity, right key, right trust chain, and zero service disruption. A successful renewal does not merely mean the CA issued a new certificate file. The application must load the matching certificate/private key, clients must validate the chain and hostname, mTLS must preserve the right identity, revocation state must be accurate, and new connections must actually serve the new certificate.
 
-Certificate renewal cũng cần được phân biệt với key rotation. Renewal có thể dùng lại key pair hiện tại hoặc tạo key pair mới rồi gửi CSR mới. Nếu chỉ đổi certificate mà không đổi private key, rủi ro khi private key cũ đã lộ vẫn còn. Ngược lại, đổi key pair mà không cập nhật certificate, trust store, pinning hoặc consumer có thể làm TLS handshake thất bại.
+Certificate renewal must also be distinguished from key rotation. Renewal may reuse the current key pair or generate a new key pair and submit a new CSR. Replacing only the certificate without rotating the private key leaves residual risk if the old private key was exposed. Conversely, changing the key pair without updating certificates, trust stores, pinning, or consumers can break TLS handshakes.
 
-Trong quản lý khóa mật mã, kiểm thử renewal phải bao phủ cả PKI lifecycle và vận hành ứng dụng: CSR, CA policy, certificate profile, chain validation, SAN/EKU/key usage, validity, clock skew, secret/key storage, reload, rollout, revocation, monitoring và rollback. Bài học này đưa ra chiến lược test từ unit tới production canary, ví dụ Java, test matrix và cách xử lý các lỗi thường gặp.
+In cryptographic key management, renewal testing must cover both the PKI lifecycle and application operations: CSR, CA policy, certificate profile, chain validation, SAN/EKU/key usage, validity, clock skew, secret/key storage, reload, rollout, revocation, monitoring, and rollback. This lesson presents a testing strategy from unit tests to production canaries, Java examples, a test matrix, and ways to avoid common mistakes.
 
-## 1. Mục tiêu của kiểm thử certificate renewal
+## 1. Objectives of certificate renewal testing
 
-Một quy trình renewal được kiểm thử tốt phải chứng minh:
+A well-tested renewal workflow must prove:
 
-- Certificate mới được cấp cho đúng subject/SAN và đúng workload identity.
-- CSR được tạo từ key pair dự kiến; private key tương ứng vẫn nằm trong security boundary.
-- CA phát hành certificate theo profile được duyệt, với algorithm và extensions hợp lệ.
-- Certificate chain đi tới trust anchor mà client dự kiến tin cậy.
-- Hostname verification, EKU, key usage, validity và policy constraints đều đạt.
-- Ứng dụng nạp đúng certificate và private key, không nhầm file hoặc version.
-- TLS/mTLS handshake mới thành công sau khi rollout.
-- Kết nối hiện hữu, connection pool và session resumption được xử lý theo thiết kế.
-- Renewal không tạo khoảng trống giữa certificate cũ và mới.
-- Certificate cũ chỉ bị revoke/retire khi consumer đã chuyển, trừ trường hợp compromise cần containment ngay.
-- Monitoring phát hiện renewal trễ, lỗi cấp phát, reload thất bại và certificate sắp hết hạn.
-- Audit lưu được serial, fingerprint, issuer, validity, key reference và deployment reference mà không lộ private key.
+- The new certificate is issued for the exact subject/SAN and workload identity.
+- The CSR is created from the intended key pair; the corresponding private key remains inside its security boundary.
+- The CA issues the certificate per approved profile, with valid algorithms and extensions.
+- The certificate chain leads to the trust anchor clients are expected to trust.
+- Hostname verification, EKU, key usage, validity, and policy constraints all pass.
+- The application loads the matching certificate and private key without mixing files or versions.
+- Fresh TLS/mTLS handshakes succeed after rollout.
+- Existing connections, connection pools, and session resumption are handled as designed.
+- Renewal introduces no gap between the old and new certificates.
+- The old certificate is revoked/retired only after consumers migrate, except during compromise requiring immediate containment.
+- Monitoring detects delayed renewals, issuance failures, reload failures, and expiring certificates.
+- Audits record serial, fingerprint, issuer, validity, key reference, and deployment reference without leaking the private key.
 
-Kiểm thử cần xác nhận cả đường thành công và đường thất bại. Một CA API trả HTTP 200 hoặc một file `.crt` mới xuất hiện chưa đủ để chứng minh dịch vụ đang sử dụng certificate đó.
+Tests must verify both success and failure paths. A CA API returning HTTP 200 or a new `.crt` file appearing on disk does not prove the service is serving that certificate.
 
-## 2. Certificate renewal và key rotation khác nhau thế nào?
+## 2. How certificate renewal and key rotation differ
 
-Certificate là chứng thư ràng buộc public key với identity và được CA ký. Private key là material dùng để chứng minh quyền sở hữu key pair, ví dụ ký handshake hoặc ký dữ liệu. Renewal thay certificate; key rotation thay key pair/material. Hai hoạt động có thể được thực hiện cùng lúc hoặc độc lập.
+A certificate binds a public key to an identity and is signed by a CA. A private key is the material used to prove possession of the key pair, such as signing handshakes or data. Renewal replaces the certificate; key rotation replaces the key pair/material. The two activities may occur together or independently.
 
-| Kịch bản | Certificate | Key pair | Rủi ro cần kiểm thử |
+| Scenario | Certificate | Key pair | Risks to test |
 |---|---|---|---|
-| Renew same key | Certificate mới, public key giữ nguyên | Tái sử dụng private/public key | Nếu private key cũ compromise, renewal không khắc phục được |
-| Renew with new key | Certificate mới, public key mới | Tạo key pair mới | Phải cập nhật keystore, HSM reference, pinning và consumer |
-| CA/intermediate change | Issuer/chain thay đổi | Có thể giữ hoặc đổi key | Client phải tin chain mới trước khi deploy |
-| Identity/SAN change | Subject/SAN/extensions thay đổi | Có thể giữ hoặc đổi key | Có thể đổi phạm vi identity được xác thực |
-| Emergency replacement | Certificate mới, có thể key mới | Thường tạo key pair mới khi key compromise | Cần revoke certificate cũ và xử lý consumer khẩn cấp |
+| Renew same key | New certificate, public key unchanged | Reuses private/public key | If old private key is compromised, renewal does not remediate it |
+| Renew with new key | New certificate, new public key | Generates new key pair | Must update keystore, HSM reference, pinning, and consumers |
+| CA/intermediate change | Issuer/chain changes | Key may stay or change | Clients must trust new chain prior to deployment |
+| Identity/SAN change | Subject/SAN/extensions change | Key may stay or change | May alter the authenticated identity scope |
+| Emergency replacement | New certificate, possibly new key | Typically generates new key pair on key compromise | Must revoke old certificate and handle urgent consumer updates |
 
-Renewal cùng key có thể giảm thay đổi kỹ thuật nhưng kéo dài vòng đời private key. Với certificate có giá trị cao, nên đánh giá tạo key pair mới theo cryptoperiod và policy. Nếu private key bị nghi lộ, không được coi renewal cùng key là biện pháp khắc phục.
+Renewing with the same key reduces technical churn while extending private key lifetime. For high-value certificates, evaluate generating a new key pair per cryptoperiod and policy. If a private key is suspected exposed, never treat same-key renewal as remediation.
 
-## 3. Các thành phần trong renewal workflow
+## 3. Components in the renewal workflow
 
-Một workflow thường gồm các bước:
+A typical workflow includes these steps:
 
-1. Scheduler phát hiện certificate sắp hết hạn hoặc có yêu cầu thay đổi.
-2. Workload identity xác thực với CA/ACME service hoặc certificate management platform.
-3. Key pair được tạo trong HSM, KMS, keystore hoặc runtime phù hợp.
-4. CSR được tạo và ký bằng private key tương ứng.
-5. CA xác minh quyền sở hữu domain/identity và áp dụng issuance policy.
-6. CA phát hành leaf certificate cùng intermediate chain.
-7. Certificate được kiểm tra profile, chain, validity và key match.
-8. Certificate/key được ghi vào secret store, keystore hoặc HSM reference.
-9. Ứng dụng nạp cấu hình mới và reload TLS context.
-10. Health check xác minh handshake với certificate mới.
-11. Consumer và client được theo dõi trong giai đoạn overlap.
-12. Certificate cũ được retire hoặc revoke theo policy.
+1. Scheduler detects an approaching expiration or change request.
+2. Workload identity authenticates to the CA/ACME service or certificate management platform.
+3. Key pair is generated in the appropriate HSM, KMS, keystore, or runtime.
+4. CSR is created and signed with the corresponding private key.
+5. CA verifies domain/identity ownership and applies issuance policy.
+6. CA issues the leaf certificate along with the intermediate chain.
+7. Certificate is checked for profile, chain, validity, and key match.
+8. Certificate/key is written to secret store, keystore, or HSM reference.
+9. Application loads the new config and reloads the TLS context.
+10. Health check verifies handshake using the new certificate.
+11. Consumers and clients are monitored during the overlap window.
+12. Old certificate is retired or revoked per policy.
 
 ```mermaid
 flowchart TD
@@ -73,273 +73,273 @@ flowchart TD
     L -->|Yes| N[Retire or revoke old certificate]
 ```
 
-Test nên gắn correlation ID giữa scheduler, CSR, CA issuance, secret version, deployment và handshake. Nhờ đó có thể truy vết từ yêu cầu renewal tới certificate thực tế được client nhìn thấy.
+Tests should attach a correlation ID across scheduler, CSR, CA issuance, secret version, deployment, and handshake. This traces from the renewal request to the certificate actually observed by clients.
 
-## 4. Xác định certificate profile trước khi test
+## 4. Defining the certificate profile before testing
 
-Không thể xác minh renewal nếu không biết certificate nào được mong đợi. Mỗi profile nên xác định:
+You cannot verify renewal without knowing what certificate is expected. Each profile should define:
 
-- Identity/subject và SAN được phép.
-- Loại certificate: server TLS, client mTLS, code signing, document signing, CA hoặc service identity.
-- Issuer/CA và trust anchor dự kiến.
-- Key algorithm, key size/curve và signature algorithm.
-- Key Usage (KU) và Extended Key Usage (EKU).
-- Basic Constraints, path length và name constraints nếu có.
-- Validity period, renewal window và overlap duration.
-- Certificate policy OID, name constraints hoặc profile-specific extension.
-- Key storage: HSM, KMS, PKCS#11, PKCS#12 hoặc protected keystore.
-- Private key exportability và key ownership.
-- Revocation mechanism: CRL, OCSP, stapling hoặc policy khác.
-- Client population, pinning behavior và trust store distribution.
+- Permitted identity/subject and SANs.
+- Certificate type: server TLS, client mTLS, code signing, document signing, CA, or service identity.
+- Expected issuer/CA and trust anchor.
+- Key algorithm, key size/curve, and signature algorithm.
+- Key Usage (KU) and Extended Key Usage (EKU).
+- Basic Constraints, path length, and name constraints if applicable.
+- Validity period, renewal window, and overlap duration.
+- Certificate policy OIDs, name constraints, or profile-specific extensions.
+- Key storage: HSM, KMS, PKCS#11, PKCS#12, or protected keystore.
+- Private key exportability and key ownership.
+- Revocation mechanism: CRL, OCSP, stapling, or other policy.
+- Client population, pinning behavior, and trust store distribution.
 
-Profile phải đến từ nguồn cấu hình được quản lý và có version. Không lấy SAN hoặc EKU mong đợi từ certificate mới rồi dùng chính nó làm expected value; cách đó chỉ kiểm tra certificate tự nhất quán, không kiểm tra đúng policy.
+The profile must come from a managed, versioned configuration source. Never extract expected SAN or EKU from the newly issued certificate and treat it as the expected baseline; that only checks self-consistency, not policy compliance.
 
-## 5. Kiểm thử CSR
+## 5. Testing the CSR
 
-CSR (Certificate Signing Request) chứa public key, subject và các thuộc tính yêu cầu; CSR được ký bằng private key tương ứng để chứng minh người yêu cầu sở hữu private key. CA vẫn phải áp dụng policy riêng và không bắt buộc chấp nhận mọi extension do CSR yêu cầu.
+A CSR (Certificate Signing Request) contains the public key, subject, and requested attributes; the CSR is signed by the corresponding private key to prove proof-of-possession. The CA must still apply its own policy and is not obligated to accept every extension requested in the CSR.
 
-Các kiểm tra cần có:
+Required checks:
 
-- CSR parse được và chữ ký CSR hợp lệ.
-- Public key trong CSR đúng algorithm, key size/curve và profile.
-- Subject/SAN đúng identity được phê duyệt.
-- Không có SAN wildcard hoặc DNS/IP ngoài scope.
-- Requested extensions không mở rộng quyền ngoài policy.
-- CSR được tạo bởi workload identity được phép yêu cầu certificate.
-- Private key tương ứng được giữ trong boundary dự kiến.
-- CSR không chứa dữ liệu nhạy cảm trong subject/attributes không cần thiết.
-- CSR ID/request ID được liên kết với issuance event.
+- CSR parses cleanly and its CSR signature is valid.
+- Public key in the CSR matches the approved algorithm, key size/curve, and profile.
+- Subject/SANs match the approved identity.
+- No out-of-scope wildcard SANs or DNS/IP entries.
+- Requested extensions do not widen permissions outside policy.
+- CSR was created by a workload identity permitted to request the certificate.
+- Corresponding private key stays inside the intended boundary.
+- CSR contains no unnecessary sensitive data in subject/attributes.
+- CSR ID/request ID links to the issuance event.
 
-Với ACME, cần kiểm thử challenge flow như HTTP-01, DNS-01 hoặc TLS-ALPN-01 tùy thiết kế. Challenge thành công chứng minh control của domain theo cơ chế đó, không thay thế việc kiểm tra certificate profile và key custody.
+With ACME, test the challenge flow such as HTTP-01, DNS-01, or TLS-ALPN-01 per design. Passing a challenge proves domain control under that mechanism, not certificate profile compliance or key custody.
 
-## 6. Kiểm tra key pair có khớp certificate
+## 6. Checking that the key pair matches the certificate
 
-Certificate chứa public key. Ứng dụng phải nạp private key tương ứng. Nếu file certificate mới đi cùng private key cũ hoặc alias keystore bị trỏ nhầm, TLS handshake có thể thất bại hoặc hệ thống dùng identity không đúng.
+The certificate holds the public key. The application must load the matching private key. If a new certificate file is paired with an old private key or a keystore alias points to the wrong entry, TLS handshakes can fail or the system may present the wrong identity.
 
-Kiểm tra bằng cách xác minh public key từ certificate tương ứng với key pair. Với RSA, có thể so sánh modulus/exponent nếu API phù hợp; cách tổng quát hơn là dùng private key ký một challenge test và xác minh bằng public key trong certificate. Với HSM non-exportable key, thực hiện sign operation trong HSM và verify bằng public key đã cấp; không export private key để so sánh.
+Verify by confirming the certificate's public key corresponds to the key pair. For RSA, modulus/exponent can be compared where appropriate; a more general method uses the private key to sign a test challenge and verifies with the public key in the certificate. For non-exportable HSM keys, execute the sign operation inside the HSM and verify with the issued public key; never export the private key for comparison.
 
-Không ghi private key, encoded key bytes hoặc challenge chứa dữ liệu nghiệp vụ vào log. Test challenge nên là dữ liệu ngẫu nhiên giả lập, có request ID và được loại khỏi production payload.
+Do not log private keys, encoded key bytes, or challenges containing business data. Test challenges should be synthetic random bytes carrying a request ID and kept out of production payloads.
 
-## 7. Kiểm tra certificate fields
+## 7. Checking certificate fields
 
-Sau khi nhận certificate, kiểm tra ít nhất:
+Upon receiving a certificate, inspect at least:
 
-| Trường | Kiểm tra |
+| Field | Check |
 |---|---|
-| Serial number | Có giá trị hợp lệ và không trùng trong phạm vi issuer theo CA policy |
-| Issuer | Đúng CA/intermediate được phê duyệt |
-| Subject | Đúng profile; không dùng subject thay cho SAN trong hostname verification hiện đại |
-| Subject Alternative Name | Chứa DNS/IP/URI identity cần thiết và không chứa identity thừa |
-| Not Before / Not After | Nằm trong validity window và đủ overlap |
-| Public key | Đúng algorithm, key size/curve và khớp private key |
-| Signature algorithm | Được policy cho phép; không dùng thuật toán yếu/deprecated |
-| Key Usage | Phù hợp mục đích, ví dụ digitalSignature hoặc keyEncipherment theo profile |
-| Extended Key Usage | Có serverAuth/clientAuth/codeSigning đúng use case |
-| Basic Constraints | Leaf certificate phải là CA:FALSE nếu profile yêu cầu |
-| Certificate Policies | OID/profile đúng nếu tổ chức sử dụng |
-| Authority/Subject Key Identifier | Liên kết đúng issuer/subject key theo chain |
-| CRL Distribution Points / AIA | URL và thông tin revocation/issuer hợp lệ theo profile |
+| Serial number | Valid value and unique within issuer scope per CA policy |
+| Issuer | Approved CA/intermediate |
+| Subject | Matches profile; do not rely on Subject instead of SAN for modern hostname verification |
+| Subject Alternative Name | Contains required DNS/IP/URI identities and no extraneous identities |
+| Not Before / Not After | Falls within validity window with sufficient overlap |
+| Public key | Matches algorithm, key size/curve, and private key |
+| Signature algorithm | Policy-approved; no weak/deprecated algorithms |
+| Key Usage | Matches purpose, e.g., digitalSignature or keyEncipherment per profile |
+| Extended Key Usage | Has serverAuth/clientAuth/codeSigning matching use case |
+| Basic Constraints | Leaf certificate must be CA:FALSE if required by profile |
+| Certificate Policies | Correct OID/profile if used by the organization |
+| Authority/Subject Key Identifier | Links issuer/subject keys accurately across the chain |
+| CRL Distribution Points / AIA | Valid revocation/issuer URLs and info per profile |
 
-Không phải mọi certificate cần tất cả extension. Expected profile phải quy định extension nào bắt buộc, cấm hoặc tùy chọn. Kiểm tra cả trường hợp extension bị thiếu và trường hợp có extension thừa.
+Not every certificate needs every extension. The expected profile must specify which extensions are mandatory, prohibited, or optional. Test both missing extensions and unexpected extra extensions.
 
-## 8. SAN, hostname và identity verification
+## 8. SAN, hostname, and identity verification
 
-Với TLS server, client xác minh hostname/SAN của certificate phải khớp hostname kết nối. Certificate có chain hợp lệ nhưng SAN sai vẫn phải bị từ chối.
+For TLS servers, clients verify that the certificate's hostname/SAN matches the connected hostname. A certificate with a valid chain but wrong SAN must still be rejected.
 
-Test các trường hợp:
+Test these cases:
 
-- DNS SAN khớp hostname chính xác.
-- Wildcard chỉ khớp đúng phạm vi label theo quy tắc hostname verification.
-- Hostname không khớp phải thất bại.
-- IP address connection yêu cầu IP SAN phù hợp, không dùng DNS SAN thay thế.
-- SNI chọn đúng certificate khi một listener phục vụ nhiều hostname.
-- Không fallback sang certificate mặc định sai identity khi SNI lạ.
-- IDN/punycode được xử lý nhất quán nếu hệ thống hỗ trợ.
-- Subject CN không được dùng để bỏ qua SAN mismatch trong client hiện đại.
+- DNS SAN matches the exact hostname.
+- Wildcards match only within valid label boundaries per hostname verification rules.
+- Mismatched hostnames must fail.
+- IP address connections require matching IP SANs, not DNS SANs.
+- SNI selects the right certificate when a listener serves multiple hostnames.
+- No fallback to a default wrong-identity certificate on unknown SNI.
+- IDN/punycode handled consistently if supported.
+- Subject CN cannot override a SAN mismatch in modern clients.
 
-Với client certificate mTLS, server cần xác minh identity theo SAN/URI/DNS hoặc mapping được policy quy định. Không chỉ kiểm tra certificate được CA tin cậy; một certificate hợp lệ của workload khác không được phép truy cập service hiện tại.
+For mTLS client certificates, servers must verify identity via SAN/URI/DNS or policy-defined mappings. Do not check only CA trust; a valid certificate belonging to a different workload must not gain access to the current service.
 
-## 9. Kiểm tra EKU, Key Usage và algorithm constraints
+## 9. Checking EKU, Key Usage, and algorithm constraints
 
-Certificate phải được cấp cho đúng mục đích:
+Certificates must be issued strictly for their intended purpose:
 
-- `serverAuth` cho TLS server khi profile yêu cầu.
-- `clientAuth` cho TLS client/mTLS.
-- `codeSigning` cho ký mã theo profile.
-- CA certificate phải có Basic Constraints `CA:TRUE` và KU phù hợp, ví dụ `keyCertSign`/`cRLSign`.
-- Leaf certificate không được có quyền CA nếu không được thiết kế làm CA.
+- `serverAuth` for TLS servers when required by profile.
+- `clientAuth` for TLS clients/mTLS.
+- `codeSigning` for code signing per profile.
+- CA certificates must carry Basic Constraints `CA:TRUE` and appropriate KU such as `keyCertSign`/`cRLSign`.
+- Leaf certificates must not have CA authority unless explicitly designed as a CA.
 
-Kiểm tra key algorithm, key size, curve, signature hash và parameter theo crypto policy hiện hành. Ví dụ RSA key quá ngắn, SHA-1 signature hoặc curve không được phép cần bị từ chối. Không hardcode một danh sách thuật toán cho mọi tổ chức; dùng policy được quản lý, version hóa và kiểm tra cả JDK/provider thực tế.
+Verify key algorithm, key size, curve, signature hash, and parameters against current crypto policy. For instance, overly short RSA keys, SHA-1 signatures, or disallowed curves must be rejected. Do not hardcode a single algorithm list for all organizations; use a managed, versioned policy and test against the actual JDK/provider.
 
-## 10. Chain validation và trust store
+## 10. Chain validation and trust stores
 
-Client xác minh certificate path từ leaf qua intermediate tới trust anchor. Chain có thể được gửi kèm leaf và intermediate; trust anchor thường được cấu hình riêng trong trust store. Không nên tin một root chỉ vì server gửi nó trong handshake.
+Clients validate the certificate path from leaf through intermediate(s) to a trust anchor. The chain may be sent alongside leaf and intermediate; trust anchors are typically configured separately in a trust store. Never trust a root merely because the server sends it during handshake.
 
-Test cần xác minh:
+Tests must verify:
 
-- Leaf được ký bởi intermediate dự kiến.
-- Intermediate chain dẫn tới trust anchor mà client tin cậy.
-- Intermediate có Basic Constraints và path length phù hợp.
-- Name constraints và policy constraints được tuân thủ.
-- Certificate hết hạn hoặc chưa có hiệu lực bị từ chối.
-- Chain thiếu intermediate được xử lý đúng theo thiết kế; không phụ thuộc cache ngẫu nhiên.
-- Chain sai thứ tự hoặc có certificate không liên quan không được chọn nhầm.
-- Root/CA mới được phân phối tới client trước khi server chuyển certificate nếu trust anchor thay đổi.
-- Trust store không vô tình thêm root không được phê duyệt.
+- Leaf is signed by the expected intermediate.
+- Intermediate chain leads to a client-trusted trust anchor.
+- Intermediates have appropriate Basic Constraints and path length.
+- Name constraints and policy constraints are honored.
+- Expired or not-yet-valid certificates are rejected.
+- Chains missing an intermediate are handled per design, without relying on accidental caches.
+- Misordered chains or chains with unrelated certificates are not misselected.
+- New roots/CAs are distributed to clients before servers switch certificates if the trust anchor changes.
+- Trust stores do not inadvertently add unapproved roots.
 
-Nếu CA/intermediate thay đổi, cần test cả client cũ chưa nhận trust update và client mới đã nhận trust update. Giai đoạn overlap phải đủ để cập nhật trust store trước khi server bắt đầu dùng chain mới.
+If the CA/intermediate changes, test both older clients without the trust update and newer clients with the trust update. The overlap window must be long enough to update trust stores before servers begin serving the new chain.
 
-## 11. Validity period và kiểm tra thời gian
+## 11. Validity period and time checks
 
-Certificate có `NotBefore` và `NotAfter`. Renewal cần bảo đảm certificate mới có hiệu lực trước khi certificate cũ hết hạn, có overlap đủ dài và không bị từ chối vì clock skew.
+Certificates have `NotBefore` and `NotAfter`. Renewal must ensure the new certificate becomes valid before the old one expires, provides adequate overlap, and is not rejected due to clock skew.
 
-Test cần bao phủ:
+Tests must cover:
 
-- Certificate mới có `NotBefore` không nằm quá xa trong tương lai.
-- Client/server clock lệch trong giới hạn đã định.
-- Renewal trigger chạy trước ngưỡng cảnh báo và trước thời điểm hết hạn.
-- Scheduler xử lý daylight saving/timezone đúng; thời gian nên lưu và so sánh theo UTC.
-- Certificate hết hạn bị từ chối sau `NotAfter` theo policy.
-- Certificate chưa có hiệu lực bị từ chối trước `NotBefore`.
-- Retry hoặc CA delay không tạo khoảng trống giữa certificate cũ và mới.
-- Certificate mới có validity period không vượt giới hạn CA policy.
+- New certificate's `NotBefore` is not too far in the future.
+- Client/server clock skew within defined limits.
+- Renewal trigger fires before alert thresholds and before expiration.
+- Scheduler handles daylight saving/timezones properly; store and compare times in UTC.
+- Expired certificates are rejected past `NotAfter` per policy.
+- Not-yet-valid certificates are rejected prior to `NotBefore`.
+- Retries or CA delays do not create a gap between old and new certificates.
+- New certificate's validity period does not exceed CA policy limits.
 
-Không thay đổi clock production để test expiry. Dùng test CA cấp certificate thời hạn ngắn, clock abstraction trong unit test hoặc isolated environment có thời gian được kiểm soát. Không cấp certificate production với `NotBefore` tùy ý để bù clock skew.
+Never alter production clocks to test expiry. Use a test CA issuing short-lived certificates, clock abstractions in unit tests, or isolated environments with controlled clocks. Never issue production certificates with arbitrary backdated `NotBefore` values to compensate for clock skew.
 
-## 12. Overlap window và zero-downtime rollout
+## 12. Overlap window and zero-downtime rollout
 
-Renewal an toàn thường cần giai đoạn certificate cũ và mới cùng hợp lệ. Với thay CA, trust store mới phải được phân phối trước khi server chuyển sang chain mới. Với thay key pair, consumer cần xác minh certificate mới và mapping identity trước khi traffic chuyển.
+Safe renewal typically requires an overlap window where both old and new certificates are valid. When changing CAs, distribute the new trust store before servers switch to the new chain. When changing key pairs, ensure consumers validate the new certificate and identity mapping before shifting traffic.
 
-Quy trình overlap gợi ý:
+Recommended overlap flow:
 
-1. Phát hành certificate mới và xác minh profile/chain.
-2. Cập nhật trust store trước nếu issuer/intermediate/root thay đổi.
-3. Đưa certificate mới vào keystore/secret version mới.
-4. Reload TLS context hoặc rollout instance mới.
-5. Kiểm tra handshake từ client representative và từng trust domain.
-6. Theo dõi certificate serial/fingerprint thực tế trên các connection mới.
-7. Chờ consumer/instance cũ chuyển hết trong overlap window.
-8. Retire certificate cũ; revoke nếu policy yêu cầu hoặc có compromise.
+1. Issue the new certificate and verify its profile/chain.
+2. Update trust stores first if issuer/intermediate/root changed.
+3. Place the new certificate into a new keystore/secret version.
+4. Reload TLS context or roll out new instances.
+5. Verify handshakes from representative clients across each trust domain.
+6. Monitor observed certificate serials/fingerprints on new connections.
+7. Wait for legacy consumers/instances to migrate within the overlap window.
+8. Retire the old certificate; revoke if required by policy or compromise.
 
-Không xóa certificate cũ ngay sau khi file mới được tạo. Các client, load balancer, proxy, connection pool hoặc instance cũ có thể vẫn dùng certificate cũ. Nhưng cũng không giữ certificate cũ vô thời hạn; xác định deadline và điều kiện hoàn tất overlap.
+Do not delete the old certificate right after creating the new file. Legacy clients, load balancers, proxies, connection pools, or older instances may still rely on it. Yet do not keep the old certificate indefinitely either; set a deadline and completion criteria for overlap.
 
-## 13. Atomic deployment và TLS reload
+## 13. Atomic deployment and TLS reload
 
-Một lỗi vận hành phổ biến là cập nhật certificate và private key bằng hai thao tác riêng. Trong khoảng giữa hai thao tác, ứng dụng có thể đọc certificate mới với private key cũ hoặc keystore đang ghi dở.
+A common operational bug is updating certificate and private key in two separate operations. Between the two steps, the application may load the new certificate paired with the old private key or a half-written keystore.
 
-Kiểm soát triển khai:
+Deployment controls:
 
-- Ghi certificate, chain và key reference vào version mới; không ghi đè từng file đang được process sử dụng.
-- Kiểm tra cặp certificate/private key trước khi publish version.
-- Dùng atomic rename/swap hoặc secret version pointer để chuyển đồng bộ.
-- Chỉ reload sau khi toàn bộ material đã sẵn sàng và checksum/metadata được xác minh.
-- Nếu reload thất bại, giữ TLS context cũ hoạt động và phát alert.
-- Xác minh mỗi instance đã nạp fingerprint mới; không chỉ kiểm tra file trên disk.
-- Với rolling deployment, theo dõi tỷ lệ instance dùng certificate cũ/mới.
-- Với Java process, xác minh framework/server có hỗ trợ hot reload; thay file không tự làm `SSLContext` đang chạy cập nhật.
+- Write certificate, chain, and key reference to a new version; never overwrite files actively read by processes.
+- Verify certificate/private key pairing before publishing the version.
+- Use atomic rename/swap or a secret version pointer for synchronized cutover.
+- Reload only after all material is ready and checksums/metadata are verified.
+- If reload fails, keep the old TLS context active and raise an alert.
+- Verify each instance loaded the new fingerprint; do not check only files on disk.
+- During rolling deployments, track the percentage of instances serving old vs. new certificates.
+- For Java processes, verify whether the framework/server supports hot reload; replacing a file on disk does not automatically refresh a running `SSLContext`.
 
-Nếu không thể reload TLS context an toàn, có thể dùng rolling restart với readiness gate. Thiết kế phải bảo đảm đủ capacity trong lúc từng instance khởi động lại.
+If TLS context cannot be reloaded safely, use a rolling restart with readiness gates. Ensure sufficient capacity remains available as each instance restarts.
 
-## 14. Kiểm thử TLS handshake sau renewal
+## 14. Testing TLS handshakes after renewal
 
-TLS smoke test cần thực hiện kết nối mới sau khi certificate được triển khai. Kiểm tra tối thiểu:
+TLS smoke tests must establish fresh connections after deploying the certificate. Verify at minimum:
 
-- TLS version và cipher suite theo policy.
-- TLS 1.2/1.3 được bật hoặc tắt đúng profile; không vô tình bật protocol cũ để tương thích certificate mới.
-- Signature scheme và certificate key type được client/server thương lượng tương thích, đặc biệt khi đổi RSA sang ECDSA/EdDSA.
-- SNI và hostname verification.
-- Certificate leaf, serial, fingerprint và chain mà server thực sự gửi.
-- Trust store của client có CA cần thiết.
-- EKU/KU và algorithm constraints được chấp nhận.
-- Client certificate và server-side authorization trong mTLS.
-- Session resumption không giữ identity/certificate cũ ngoài thiết kế.
-- TLS termination ở load balancer, ingress, service mesh và backend đều được cập nhật đúng.
-- Kết nối mới từ các client runtime khác nhau nếu hệ sinh thái có nhiều JDK/OS.
+- TLS version and cipher suites match policy.
+- TLS 1.2/1.3 enabled or disabled per profile; never accidentally enable legacy protocols for new certificate compatibility.
+- Signature schemes and certificate key types negotiate cleanly between client and server, especially when switching RSA to ECDSA/EdDSA.
+- SNI and hostname verification.
+- Leaf certificate, serial, fingerprint, and chain actually sent by the server.
+- Client trust store contains the required CA.
+- EKU/KU and algorithm constraints are accepted.
+- Client certificate and server-side authorization in mTLS.
+- Session resumption does not retain old identities/certificates outside design.
+- TLS termination at load balancers, ingress, service mesh, and backends are all updated accurately.
+- Fresh connections from diverse client runtimes if the ecosystem spans multiple JDKs/OSes.
 
-Một kết nối đã tồn tại trước renewal có thể tiếp tục dùng session cũ; nó không chứng minh certificate mới đã được nạp. Phải mở connection mới hoặc kiểm tra TLS session metadata sau reload.
+A connection opened prior to renewal may continue using an old session; it does not prove the new certificate was loaded. Open a new connection or inspect TLS session metadata after reload.
 
-## 15. Kiểm thử mTLS hai chiều
+## 15. Testing two-way mTLS
 
-Với mTLS, cả client và server đều trình certificate. Renewal có thể diễn ra ở một phía hoặc cả hai phía.
+With mTLS, both client and server present certificates. Renewal may occur on one side or both sides.
 
-| Phía | Kiểm tra khi renewal |
+| Side | Checks on renewal |
 |---|---|
-| Server certificate | Client tin chain, hostname/SAN đúng, EKU serverAuth và validity đạt |
-| Client certificate | Server tin chain, SAN/URI identity đúng, EKU clientAuth và mapping principal đúng |
-| Server trust store | Tin CA phát hành client certificate mới và không mở rộng trust ngoài policy |
-| Client trust store | Tin CA phát hành server certificate mới |
-| Authorization | Certificate hợp lệ nhưng identity không nằm trong allowlist vẫn bị từ chối |
-| Revocation | Certificate cũ bị revoke theo đúng thời điểm và policy |
-| Mixed fleet | Client/server cũ và mới tương tác được trong overlap đã thiết kế |
+| Server certificate | Client trusts chain, hostname/SAN matches, EKU serverAuth and validity pass |
+| Client certificate | Server trusts chain, SAN/URI identity matches, EKU clientAuth and principal mapping pass |
+| Server trust store | Trusts CA issuing new client certificates without broadening trust outside policy |
+| Client trust store | Trusts CA issuing new server certificates |
+| Authorization | Valid certificate whose identity is not on the allowlist is still denied |
+| Revocation | Old certificate revoked per schedule and policy |
+| Mixed fleet | Old and new clients/servers interoperate during the designed overlap |
 
-Test certificate hợp lệ nhưng thuộc workload khác để xác nhận authorization không chỉ dựa trên CA trust. Với mTLS, “certificate được tin cậy” không đồng nghĩa “principal được phép gọi API”.
+Test a valid certificate belonging to a different workload to confirm authorization does not rely solely on CA trust. In mTLS, "trusted certificate" does not mean "principal authorized to call API."
 
-## 16. Kiểm thử OCSP, CRL và revocation
+## 16. Testing OCSP, CRL, and revocation
 
-Renewal và revocation có quan hệ nhưng là hai hành động khác nhau. Certificate cũ thường được giữ hợp lệ trong overlap, sau đó có thể hết hạn tự nhiên hoặc được revoke theo policy. Nếu key compromise, revocation có thể cần thực hiện ngay và không chờ overlap.
+Renewal and revocation are related yet distinct actions. The old certificate typically stays valid during overlap, then expires naturally or is revoked per policy. On key compromise, revocation may need to occur immediately without waiting for overlap.
 
-Test các trường hợp:
+Test cases:
 
-- OCSP responder trả `good`, `revoked` và `unknown`.
-- CRL mới được tải và áp dụng; CRL hết hạn hoặc không thể tải được xử lý theo policy.
-- OCSP stapling cung cấp response hợp lệ, đúng certificate/issuer và còn hiệu lực.
-- Client xử lý OCSP timeout theo hard-fail/soft-fail policy đã định.
-- Certificate cũ bị revoke sau khi consumer chuyển; client mới từ chối theo policy.
-- Certificate mới không bị revoke nhầm do serial/issuer mapping sai.
-- Cache OCSP/CRL không giữ trạng thái cũ vượt quá freshness policy.
-- Revocation endpoint và network dependency có monitoring.
+- OCSP responder returning `good`, `revoked`, and `unknown`.
+- Fresh CRL fetched and applied; expired or unreachable CRL handled per policy.
+- OCSP stapling providing a valid, current response for the exact certificate/issuer.
+- Client handling OCSP timeouts per defined hard-fail/soft-fail policy.
+- Old certificate revoked after consumer cutover; new clients reject per policy.
+- New certificate not accidentally revoked due to serial/issuer mapping errors.
+- OCSP/CRL caches do not retain stale statuses past freshness policy.
+- Revocation endpoints and network dependencies have monitoring.
 
-Hard-fail hay soft-fail là quyết định theo threat model và yêu cầu nghiệp vụ. Không thay đổi policy này ngầm trong lúc renewal để “làm handshake chạy được”.
+Hard-fail vs. soft-fail is a threat-model and business-requirement decision. Never silently weaken this policy during renewal just to "make handshakes work."
 
-## 17. Kiểm thử automation và scheduler
+## 17. Testing automation and schedulers
 
-Renewal tự động cần được test như một workflow có state, retry và idempotency.
+Automated renewal must be tested as a stateful workflow with retries and idempotency.
 
-- Trigger đúng khi còn đủ thời gian trước expiry.
-- Không phát hành nhiều certificate ngoài ý muốn khi scheduler chạy lặp.
-- Retry có exponential backoff/jitter và giới hạn số lần.
-- CA rate limit, challenge failure và API outage không làm mất certificate cũ.
-- Renewal job có workload identity riêng và scope issuance đúng.
-- Job không log CSR/private key/password/token.
-- Job ghi lại CSR ID, issuance ID, certificate serial/fingerprint và secret version.
-- Concurrent renewal không ghi đè version mới hơn bằng version cũ.
-- Scheduler restart hoặc leader failover không bỏ lỡ renewal window.
-- Alert được tạo khi renewal chưa hoàn tất trước deadline.
+- Triggers when sufficient lead time remains before expiry.
+- Does not issue duplicate certificates unnecessarily on repeated scheduler runs.
+- Retries use exponential backoff/jitter and bounded retry counts.
+- CA rate limits, challenge failures, and API outages do not wipe the old certificate.
+- Renewal job runs with a dedicated workload identity and scoped issuance permissions.
+- Job logs no CSR private material, private keys, passwords, or tokens.
+- Job records CSR ID, issuance ID, certificate serial/fingerprint, and secret version.
+- Concurrent renewals cannot overwrite a newer version with an older version.
+- Scheduler restarts or leader failover do not miss renewal windows.
+- Alerts fire when renewal has not completed before the deadline.
 
-Renewal nên có state machine như `DUE`, `REQUESTED`, `ISSUED`, `VALIDATED`, `DEPLOYED`, `VERIFIED`, `RETIRED` và `FAILED`. State transition phải idempotent; không chuyển `DEPLOYED` chỉ vì secret store đã nhận file.
+Renewal should implement a state machine such as `DUE`, `REQUESTED`, `ISSUED`, `VALIDATED`, `DEPLOYED`, `VERIFIED`, `RETIRED`, and `FAILED`. State transitions must be idempotent; never transition to `DEPLOYED` merely because the secret store accepted a file.
 
-## 18. Kiểm thử lỗi CA và dependency
+## 18. Testing CA and dependency failures
 
-Mô phỏng các tình huống:
+Simulate these scenarios:
 
-- CA API timeout hoặc trả lỗi 5xx.
-- ACME challenge thất bại do DNS/HTTP propagation.
-- CA rate limit hoặc quota hết.
-- CSR sai chữ ký, sai SAN hoặc algorithm không được phép.
-- Issuance trả chain thiếu intermediate hoặc sai issuer.
-- Secret Manager/KMS không khả dụng khi lưu certificate/key reference.
-- HSM không tạo được key hoặc ký CSR.
-- Network partition giữa renewal agent và CA.
-- Clock skew làm certificate mới chưa có hiệu lực.
-- CA phát certificate gần hết hạn hoặc validity ngoài profile.
+- CA API timeout or 5xx error.
+- ACME challenge failure due to DNS/HTTP propagation.
+- CA rate limit or quota exhaustion.
+- CSR with invalid signature, wrong SAN, or disallowed algorithm.
+- Issuance returning a chain missing intermediates or wrong issuer.
+- Secret Manager/KMS unavailable when storing certificate/key reference.
+- HSM failing to generate a key or sign the CSR.
+- Network partition between renewal agent and CA.
+- Clock skew making the new certificate not yet valid.
+- CA issuing a near-expiry certificate or validity outside profile.
 
-Khi dependency lỗi, hệ thống phải giữ certificate hiện tại hoạt động trong thời gian còn hợp lệ, retry theo policy và phát alert đủ sớm. Không tiếp tục sử dụng certificate đã hết hạn chỉ vì CA outage; nếu không còn đường hợp lệ, kích hoạt incident/contingency đã phê duyệt.
+When dependencies fail, the system must keep the current valid certificate active, retry per policy, and alert early. Never keep using an expired certificate merely because of a CA outage; if no valid path remains, trigger approved incident/contingency procedures.
 
-## 19. Kiểm thử rollback
+## 19. Testing rollback
 
-Rollback cần phụ thuộc nguyên nhân:
+Rollback depends on the root cause:
 
-- Nếu certificate mới sai SAN/chain hoặc TLS reload lỗi, có thể chuyển về version cũ nếu certificate cũ còn hợp lệ và không compromise.
-- Nếu key mới bị nghi lộ, không quay lại key cũ nếu key cũ cũng có nguy cơ hoặc đã bị compromise.
-- Nếu CA/intermediate mới không được client tin, có thể quay lại chain cũ trong overlap nếu trust cũ vẫn hợp lệ.
-- Nếu certificate cũ đã bị revoke, rollback sang certificate cũ có thể không hoạt động và không được coi là phương án mặc định.
-- Nếu private key cũ bị compromise, phải ưu tiên containment và replacement dù có thể gây gián đoạn.
+- If the new certificate has a wrong SAN/chain or TLS reload failed, revert to the old version if the old certificate remains valid and uncompromised.
+- If the new key is suspected exposed, do not revert to the old key if the old key is also at risk or compromised.
+- If the new CA/intermediate is untrusted by clients, revert to the old chain during overlap if old trust remains valid.
+- If the old certificate was already revoked, rolling back to it may fail and must not be assumed a default option.
+- If the old private key was compromised, prioritize containment and replacement even at the cost of disruption.
 
-Test rollback bằng staging CA và test identity. Xác minh rollback không làm alias/version pointer trỏ tới key không khớp certificate, không ghi đè audit evidence và không khôi phục certificate đã revoke.
+Test rollbacks using a staging CA and test identities. Confirm rollback does not point alias/version pointers to a key mismatching the certificate, overwrite audit evidence, or restore a revoked certificate.
 
-## 20. Java: kiểm tra validity, SAN và EKU
+## 20. Java: checking validity, SAN, and EKU
 
-Java `X509Certificate` cung cấp API để kiểm tra validity và extension của certificate. Đoạn mã sau minh họa các kiểm tra profile cơ bản; chain validation và hostname verification vẫn cần được thực hiện riêng.
+Java `X509Certificate` provides APIs to inspect certificate validity and extensions. The snippet below illustrates basic profile checks; chain validation and hostname verification still require separate execution.
 
 ```java
 import java.security.cert.X509Certificate;
@@ -384,13 +384,13 @@ public final class CertificateProfileCheck {
 }
 ```
 
-Ví dụ chỉ kiểm tra DNS SAN exact match, không xử lý wildcard, IDN hoặc hostname matching đầy đủ. Production nên dùng hostname verifier/TLS stack đã được chuẩn hóa thay vì tự viết thuật toán hostname verification. EKU OID `1.3.6.1.5.5.7.3.1` là serverAuth; clientAuth có OID `1.3.6.1.5.5.7.3.2`. Certificate không có EKU có semantics phụ thuộc profile/PKI policy; không tự coi là hợp lệ nếu profile yêu cầu EKU rõ ràng.
+This example checks only exact DNS SAN matches and does not handle wildcards, IDN, or full hostname matching. Production should use standardized hostname verifiers/TLS stacks rather than writing custom hostname matching logic. EKU OID `1.3.6.1.5.5.7.3.1` is serverAuth; clientAuth has OID `1.3.6.1.5.5.7.3.2`. Semantics of certificates omitting EKU depend on profile/PKI policy; never assume validity if the profile explicitly requires EKU.
 
-Ví dụ dùng pattern matching cho `instanceof`, cần Java 16 trở lên.
+The example uses pattern matching for `instanceof`, requiring Java 16 or later.
 
-## 21. Java: xác minh public key và private key tương ứng
+## 21. Java: verifying matching public and private keys
 
-Với key không exportable trong HSM, có thể yêu cầu HSM ký một challenge test rồi xác minh bằng public key trong certificate. Ví dụ dưới đây minh họa verify chữ ký RSA SHA-256; phần gọi HSM được biểu diễn qua interface.
+For non-exportable keys in an HSM, request the HSM to sign a test challenge and verify with the certificate's public key. The example below illustrates verifying an RSA SHA-256 signature; HSM calls are represented through an interface.
 
 ```java
 import java.security.Signature;
@@ -421,11 +421,11 @@ public final class KeyPairMatchCheck {
 }
 ```
 
-Đoạn mã giả định RSA và `SHA256withRSA`; với RSA-PSS, ECDSA hoặc Ed25519 cần dùng đúng algorithm và parameters theo certificate/key profile. Challenge phải là dữ liệu test ngẫu nhiên, không chứa secret hoặc payload nghiệp vụ. Không log challenge nếu policy yêu cầu giữ sạch audit; log kết quả, key reference, certificate fingerprint và operation ID.
+This snippet assumes RSA and `SHA256withRSA`; for RSA-PSS, ECDSA, or Ed25519, use the exact algorithm and parameters matching the certificate/key profile. Challenges must be random test bytes containing no secrets or business payloads. Do not log the challenge if policy requires clean audits; log the result, key reference, certificate fingerprint, and operation ID.
 
-## 22. Java: kiểm tra certificate path
+## 22. Java: checking certificate path
 
-Chain validation phải dựa trên trust anchor được cấu hình độc lập. Ví dụ khái niệm:
+Chain validation must rely on an independently configured trust anchor. Conceptual example:
 
 ```java
 import java.security.cert.CertPath;
@@ -456,15 +456,15 @@ public final class CertificatePathCheck {
 }
 ```
 
-Đây là ví dụ rút gọn. `CertPath` phải chứa đúng leaf/intermediate theo thứ tự phù hợp; trust anchor được provision từ nguồn tin cậy. Khi `revocationEnabled=true`, runtime cần có cơ chế CRL/OCSP và network/config tương ứng; trong test nên cung cấp revocation data deterministic hoặc cấu hình PKIXRevocationChecker rõ ràng. Không tắt revocation chỉ để test pass nếu production yêu cầu kiểm tra thu hồi.
+This is a condensed example. `CertPath` must contain leaf/intermediate certificates in the proper order; the trust anchor is provisioned from a trusted source. When `revocationEnabled=true`, the runtime requires CRL/OCSP mechanisms and matching network/configuration; tests should provide deterministic revocation data or configure `PKIXRevocationChecker` explicitly. Never disable revocation just to pass tests if production requires revocation checking.
 
-Đoạn mã dùng `Set.of`, có từ Java 9. Trong test PKIX, phải kiểm soát nguồn CRL/OCSP để kết quả lặp lại được; không phụ thuộc trạng thái responder công khai đang thay đổi ngoài ý muốn.
+This code uses `Set.of`, available since Java 9. In PKIX tests, control CRL/OCSP sources so outcomes are repeatable; never depend on public responder states that shift unexpectedly.
 
-## 23. Java: kiểm thử TLS handshake bằng trust store
+## 23. Java: testing TLS handshake with a trust store
 
-Kiểm tra certificate object riêng lẻ không chứng minh TLS listener đã reload certificate mới. Cần integration test mở kết nối mới tới endpoint test và kiểm tra certificate peer thực tế.
+Inspecting an individual certificate object does not prove the TLS listener reloaded the new certificate. Integration tests must open a fresh connection to a test endpoint and inspect the actual peer certificate.
 
-Ví dụ định hướng với Java `HttpsURLConnection`:
+Directional example using Java `HttpsURLConnection`:
 
 ```java
 import javax.net.ssl.HttpsURLConnection;
@@ -506,180 +506,180 @@ public final class TlsRenewalSmokeTest {
 }
 ```
 
-`CertificateFingerprints.sha256` là helper cần triển khai bằng `MessageDigest` trên DER encoding của certificate; không phải API JDK dựng sẵn. `approvedContext` phải được tạo từ trust store được phê duyệt. Không cài trust-all `TrustManager` hoặc hostname verifier luôn trả `true` để smoke test thành công. Dùng endpoint test và mở connection mới sau reload; nếu có load balancer nhiều node, lặp test qua từng node/zone hoặc kiểm tra deployment telemetry.
+`CertificateFingerprints.sha256` is a helper to implement using `MessageDigest` over the certificate's DER encoding; it is not a built-in JDK API. `approvedContext` must be built from an approved trust store. Never install a trust-all `TrustManager` or always-true hostname verifier to make smoke tests pass. Target a test endpoint and open a new connection post-reload; behind multi-node load balancers, repeat checks across each node/zone or verify deployment telemetry.
 
-## 24. Kiểm thử keystore, secret store và HSM reference
+## 24. Testing keystores, secret stores, and HSM references
 
-Renewal có thể phát hành certificate đúng nhưng lưu sai nơi hoặc ứng dụng nạp nhầm version. Cần kiểm tra:
+Renewal may issue the right certificate yet store it in the wrong place or cause applications to load the wrong version. Check:
 
-- Keystore format đúng (`PKCS12`, HSM/PKCS#11 hoặc store được chọn).
-- Alias mới đúng và không ghi đè alias khác.
-- Certificate chain đầy đủ và đúng thứ tự.
-- Private key entry có thể thực hiện operation nhưng không bị export ngoài policy.
-- Keystore password/secret reference được lấy qua secret store, không hardcode hoặc log.
-- Secret version/keystore version được cập nhật atomically.
-- HSM key handle, partition, label và object attributes đúng.
-- Backup/restore path của keystore hoặc HSM object đã được kiểm thử.
-- Quyền filesystem/secret API chỉ cho workload cần thiết.
-- File tạm và artifact build không giữ bản private key ngoài policy.
+- Right keystore format (`PKCS12`, HSM/PKCS#11, or chosen store).
+- Right new alias without overwriting other aliases.
+- Complete certificate chain in the right order.
+- Private key entry executes operations without being exportable outside policy.
+- Keystore password/secret references retrieved from secret store, never hardcoded or logged.
+- Secret version/keystore version updated atomically.
+- Accurate HSM key handle, partition, label, and object attributes.
+- Keystore or HSM object backup/restore paths tested.
+- Filesystem/secret API permissions restricted to required workloads.
+- Temporary files and build artifacts retain no private keys outside policy.
 
-Nếu certificate được lưu trong Secret Manager, test version promotion, IAM access, reload và rollback. Nếu private key ở HSM, certificate file có thể được phân phối riêng nhưng key reference phải trỏ đúng object trong đúng partition.
+When certificates are stored in Secret Manager, test version promotion, IAM access, reload, and rollback. When private keys reside in an HSM, certificate files may be distributed separately, but key references must point to the exact object in the right partition.
 
-## 25. Kiểm thử certificate pinning và client compatibility
+## 25. Testing certificate pinning and client compatibility
 
-Một số client pin public key, certificate fingerprint hoặc CA. Renewal có thể làm client từ chối certificate mới dù chain hợp lệ.
+Some clients pin public keys, certificate fingerprints, or CAs. Renewal can cause clients to reject the new certificate despite a valid chain.
 
-Test cần xác định:
+Tests must identify:
 
-- Client pin leaf certificate, SPKI/public key hay CA/intermediate.
-- Renewal cùng key có giữ pin hay không; renewal với key mới có yêu cầu pin overlap.
-- Pin set mới được phân phối trước khi server chuyển certificate.
-- Có backup pin/secondary pin và expiry/retirement policy không.
-- Mobile app, embedded client hoặc partner integration có lịch phát hành riêng không.
-- Certificate transparency hoặc policy kiểm tra issuer có ảnh hưởng issuance không.
-- Client cũ không hỗ trợ algorithm/chain mới được phát hiện trước cutover.
+- Whether clients pin leaf certificate, SPKI/public key, or CA/intermediate.
+- Whether same-key renewal preserves the pin; new-key renewal requires pin overlap.
+- New pin sets are distributed before servers switch certificates.
+- Backup/secondary pins and expiry/retirement policies exist.
+- Mobile apps, embedded clients, or partner integrations have independent release schedules.
+- Certificate transparency or issuer validation policies affect issuance.
+- Legacy clients incompatible with new algorithms/chains are identified prior to cutover.
 
-Không dùng certificate pinning như thay thế trust chain/hostname verification. Pinning policy cần có cơ chế update và recovery để tránh lockout toàn bộ client khi certificate đổi.
+Do not use certificate pinning as a substitute for trust chain/hostname verification. Pinning policies need update and recovery mechanisms to avoid locking out all clients upon certificate changes.
 
-## 26. Kiểm thử observability và alert
+## 26. Testing observability and alerting
 
-Renewal pipeline cần phát event đủ để vận hành mà không lộ key material.
+The renewal pipeline should emit operational events without leaking key material.
 
-Các event hữu ích:
+Useful events:
 
-- `certificate_renewal_due` và `certificate_renewal_started`.
-- `csr_created` với CSR ID và key reference.
-- `certificate_issued` với issuer, serial, fingerprint, SAN summary và validity.
-- `certificate_validation_failed` với reason code.
-- `certificate_deployed` với secret/keystore version và deployment ID.
-- `tls_context_reloaded` và `tls_handshake_verified`.
-- `old_certificate_retired` hoặc `certificate_revoked`.
-- `renewal_failed` với dependency/error class và retry count.
+- `certificate_renewal_due` and `certificate_renewal_started`.
+- `csr_created` with CSR ID and key reference.
+- `certificate_issued` with issuer, serial, fingerprint, SAN summary, and validity.
+- `certificate_validation_failed` with reason code.
+- `certificate_deployed` with secret/keystore version and deployment ID.
+- `tls_context_reloaded` and `tls_handshake_verified`.
+- `old_certificate_retired` or `certificate_revoked`.
+- `renewal_failed` with dependency/error class and retry count.
 
-Không log private key, CSR private material, keystore password, token, HSM PIN hoặc secret payload. CSR là public-key request nhưng có thể chứa metadata nhạy cảm; log reference/fingerprint và identity summary theo policy thay vì toàn bộ CSR.
+Do not log private keys, CSR private material, keystore passwords, tokens, HSM PINs, or secret payloads. A CSR is a public-key request but may contain sensitive metadata; log references/fingerprints and identity summaries per policy rather than the entire CSR.
 
-Alert nên phát khi còn đủ thời gian xử lý: renewal chưa bắt đầu trước threshold, CA issuance thất bại nhiều lần, certificate mới chưa deploy, instance còn dùng serial cũ sau deadline, chain/hostname test fail hoặc certificate production sắp hết hạn.
+Alerts should fire while time remains to act: renewal not started before threshold, repeated CA issuance failures, new certificate not deployed, instances still serving old serials past deadline, chain/hostname test failures, or production certificates nearing expiration.
 
-## 27. Test matrix cho certificate renewal
+## 27. Certificate renewal test matrix
 
-| Nhóm | Trường hợp thành công | Trường hợp phải thất bại |
+| Category | Passing case | Failing case to reject |
 |---|---|---|
-| CSR | Chữ ký hợp lệ, đúng key/profile | CSR signature sai, key yếu hoặc SAN ngoài scope |
-| Issuance | CA cấp đúng issuer/profile | CA sai issuer, thiếu extension hoặc validity quá dài |
-| Identity | SAN/URI đúng | Hostname/SAN/tenant identity không khớp |
-| Key match | Private key ký được challenge tương ứng | Certificate ghép với private key khác |
-| Chain | Leaf/intermediate tới trust anchor | Thiếu intermediate, root không tin hoặc chain sai |
-| Validity | NotBefore/NotAfter đúng overlap | Chưa có hiệu lực, hết hạn hoặc clock skew ngoài giới hạn |
-| Usage | KU/EKU phù hợp | Thiếu serverAuth/clientAuth hoặc leaf có CA:TRUE trái policy |
-| Algorithm | Algorithm/key size/curve được duyệt | SHA-1, key size yếu hoặc curve bị cấm |
-| Revocation | OCSP/CRL trạng thái đúng | Certificate revoked hoặc status unknown theo hard-fail policy |
-| TLS | Kết nối mới thấy fingerprint mới | Hostname mismatch, trust fail, wrong SNI hoặc cipher bị cấm |
-| mTLS | Hai phía xác minh đúng identity | Client cert hợp lệ nhưng sai workload identity |
-| Deployment | Atomic update/reload thành công | Reload fail, file pair mismatch hoặc instance stale |
-| Automation | Retry/idempotency đúng | Duplicate issuance, race hoặc renewal miss deadline |
-| Rollback | Quay lại cert cũ còn hợp lệ khi phù hợp | Cố rollback cert đã revoked/compromised |
-| Observability | Event/alert đầy đủ và không chứa secret | Missing event, stale telemetry hoặc secret trong log |
+| CSR | Valid signature, right key/profile | Invalid CSR signature, weak key, or out-of-scope SAN |
+| Issuance | CA issues right issuer/profile | Wrong CA issuer, missing extensions, or excessive validity |
+| Identity | Matching SAN/URI | Mismatched hostname/SAN/tenant identity |
+| Key match | Private key signs matching challenge | Certificate paired with different private key |
+| Chain | Leaf/intermediate chains to trust anchor | Missing intermediate, untrusted root, or broken chain |
+| Validity | NotBefore/NotAfter satisfy overlap | Not yet valid, expired, or excessive clock skew |
+| Usage | Matching KU/EKU | Missing serverAuth/clientAuth or leaf carrying CA:TRUE against policy |
+| Algorithm | Approved algorithm/key size/curve | SHA-1, weak key size, or banned curve |
+| Revocation | Valid OCSP/CRL status | Revoked certificate or unknown status under hard-fail policy |
+| TLS | Fresh connection observes new fingerprint | Hostname mismatch, trust failure, wrong SNI, or banned cipher |
+| mTLS | Both sides verify exact identity | Valid client cert with wrong workload identity |
+| Deployment | Atomic update/reload succeeds | Reload failure, file pair mismatch, or stale instance |
+| Automation | Proper retry/idempotency | Duplicate issuance, race condition, or missed renewal deadline |
+| Rollback | Reverts to valid old cert when appropriate | Attempting to rollback to revoked/compromised cert |
+| Observability | Complete events/alerts with no secrets | Missing events, stale telemetry, or secrets in logs |
 
-Test matrix cần được chạy trên các JDK/runtime, TLS terminator, load balancer, proxy và client quan trọng thực tế. Một test pass trên JVM developer không chứng minh mọi consumer production tương thích.
+Run the test matrix across real target JDKs/runtimes, TLS terminators, load balancers, proxies, and major clients. Passing on a developer's JVM does not guarantee compatibility across all production consumers.
 
-## 28. Quy trình test theo tầng
+## 28. Tiered testing workflow
 
-### 28.1. Unit test
+### 28.1. Unit tests
 
-Kiểm tra parser, certificate profile validator, validity window, SAN/EKU/KU, key reference mapping, state machine và retry policy bằng fixture/test certificate. Dùng clock abstraction để test thời gian mà không sửa system clock.
+Test parsers, certificate profile validators, validity windows, SAN/EKU/KU, key reference mappings, state machines, and retry policies using fixture/test certificates. Use clock abstractions to test timing without altering system clocks.
 
-### 28.2. PKI integration test
+### 28.2. PKI integration tests
 
-Dùng test CA hoặc isolated PKI để phát hành CSR, xác minh issuance profile, chain, revocation response và certificate version. Không dùng production CA để tạo certificate giả hoặc test negative issuance nếu có thể tránh.
+Use a test CA or isolated PKI to submit CSRs and verify issuance profiles, chains, revocation responses, and certificate versions. Avoid using the production CA to generate dummy certificates or test negative issuance whenever possible.
 
-### 28.3. Application integration test
+### 28.3. Application integration tests
 
-Đưa certificate mới vào keystore/secret store/HSM test partition, reload TLS context và xác minh listener dùng fingerprint mới. Kiểm tra connection pool, mTLS, hostname và client compatibility.
+Place the new certificate into a test keystore/secret store/HSM test partition, reload the TLS context, and verify the listener presents the new fingerprint. Test connection pools, mTLS, hostnames, and client compatibility.
 
 ### 28.4. Failure injection
 
-Mô phỏng CA timeout, HSM unavailable, secret store lỗi, bad chain, wrong key, expired cert, reload failure, stale node và revocation endpoint outage. Xác minh certificate cũ vẫn hoạt động trong overlap khi an toàn và alert được gửi.
+Simulate CA timeouts, HSM unavailability, secret store errors, bad chains, wrong keys, expired certs, reload failures, stale nodes, and revocation endpoint outages. Verify the old certificate stays active during overlap when safe and alerts are emitted.
 
 ### 28.5. Staging canary
 
-Triển khai lên một nhóm nhỏ với test identity hoặc workload staging. Kiểm tra TLS handshake từ client đại diện, theo dõi serial/fingerprint, error rate và expiry. Chỉ mở rộng khi tất cả gate đạt.
+Deploy to a small subset with test identities or staging workloads. Verify TLS handshakes from representative clients, monitor serials/fingerprints, error rates, and expirations. Expand rollout only when all gates pass.
 
 ### 28.6. Production verification
 
-Chỉ thực hiện smoke test an toàn sau khi change được duyệt. Không tạo certificate test, revoke certificate thật hoặc sửa clock production. Xác minh connection mới, telemetry, rollout coverage và old-cert retirement theo policy.
+Run only safe smoke tests after change approval. Never create test certificates, revoke real certificates, or alter production clocks. Verify fresh connections, telemetry, rollout coverage, and old-cert retirement per policy.
 
-## 29. Tình huống thực tế: renewal thành công ở CA nhưng TLS vẫn dùng certificate cũ
+## 29. Real-world scenario: CA renewal succeeds yet TLS still serves old certificate
 
-Một Java service dùng PKCS12 keystore và TLS termination trong process. Renewal job tạo CSR, CA phát certificate mới và secret store lưu version mới. Tuy nhiên, ứng dụng chỉ đọc keystore khi startup; job cập nhật file trên disk nhưng không reload `SSLContext`. Dashboard renewal báo `ISSUED` và `DEPLOYED` dựa trên việc file tồn tại, trong khi các connection mới vẫn nhận certificate cũ.
+A Java service uses a PKCS12 keystore with in-process TLS termination. A renewal job generates a CSR, the CA issues a new certificate, and the secret store saves the new version. However, the application reads the keystore only at startup; the job updates the file on disk without reloading `SSLContext`. The renewal dashboard reports `ISSUED` and `DEPLOYED` based on file existence, while new connections continue receiving the old certificate.
 
-Nhóm bổ sung state riêng `VALIDATED`, `STORED`, `RELOADED` và `HANDSHAKE_VERIFIED`. Sau khi lưu version mới, deployment gọi reload API đã được kiểm thử hoặc rolling restart có readiness gate. Smoke test mở connection mới, xác minh SAN/chain và so fingerprint với expected certificate. Alert phát nếu serial cũ còn được quan sát sau deadline.
+The team adds distinct states `VALIDATED`, `STORED`, `RELOADED`, and `HANDSHAKE_VERIFIED`. After saving the new version, deployment invokes a tested reload API or performs a rolling restart with readiness gates. Smoke tests open fresh connections, verify SAN/chain, and compare fingerprints against the expected certificate. Alerts trigger if the old serial is still observed past the deadline.
 
-Nhóm cũng giữ certificate cũ trong overlap window để rollback khi certificate mới sai profile. Khi mọi instance và client đã chuyển, certificate cũ được retire theo policy. Nhờ vậy, trạng thái renewal phản ánh certificate thực sự được phục vụ, không chỉ artifact đã phát hành.
+The team also maintains the old certificate during an overlap window to support rollback if the new certificate has a wrong profile. Once all instances and clients transition, the old certificate is retired per policy. Thus, renewal status reflects the certificate actually served rather than merely the issued artifact.
 
-## 30. Lỗi thường gặp khi test certificate renewal
+## 30. Common mistakes when testing certificate renewal
 
-- **Chỉ kiểm tra CA issuance thành công:** chưa chứng minh ứng dụng dùng certificate mới.
-- **Nhầm renewal với key rotation:** renewal cùng key không xử lý private key compromise.
-- **Không kiểm tra SAN:** chain hợp lệ nhưng hostname sai vẫn bị chấp nhận ở test không đúng.
-- **Bỏ qua EKU/KU:** certificate có thể được dùng sai mục đích.
-- **Tin root do server gửi:** trust anchor phải đến từ trust store được quản lý.
-- **Không test client cũ:** pinning hoặc trust store chưa cập nhật gây outage.
-- **Không mở connection mới:** connection cũ không chứng minh TLS context đã reload.
-- **Ghi đè cert và key riêng rẽ:** tạo trạng thái mismatch tạm thời.
-- **Revoke cert cũ quá sớm:** consumer chưa chuyển xong sẽ thất bại.
-- **Giữ cert cũ vô thời hạn:** làm tăng bề mặt tấn công và khó kiểm soát lifecycle.
-- **Tắt revocation check để test pass:** che lỗi OCSP/CRL và thay đổi security semantics.
-- **Dùng trust-all TrustManager:** làm vô hiệu kiểm tra chain.
-- **Không kiểm tra clock:** NotBefore/NotAfter có thể làm handshake fail.
-- **Không test HSM key reference:** certificate đúng nhưng private key handle sai partition.
-- **Log CSR/keystore/secret:** tạo thêm bản sao metadata hoặc credential nhạy cảm.
-- **Không test rollback:** có thể quay lại certificate đã revoked hoặc key compromised.
-- **Không kiểm tra toàn fleet:** một node hoặc load balancer vẫn có thể phục vụ certificate cũ.
+- **Testing only CA issuance success:** does not prove the application serves the new certificate.
+- **Confusing renewal with key rotation:** same-key renewal does not remediate private key compromise.
+- **Skipping SAN checks:** valid chains with wrong hostnames still slip through flawed tests.
+- **Ignoring EKU/KU:** certificates can be misused outside intended purposes.
+- **Trusting roots sent by servers:** trust anchors must come from managed trust stores.
+- **Skipping legacy clients:** pinning or un-updated trust stores cause outages.
+- **Not opening fresh connections:** existing connections do not prove TLS context reloaded.
+- **Overwriting cert and key separately:** creates transient mismatch states.
+- **Revoking old certs too early:** consumers that have not migrated fail.
+- **Retaining old certs indefinitely:** expands attack surface and complicates lifecycle management.
+- **Disabling revocation checks to pass tests:** masks OCSP/CRL bugs and alters security semantics.
+- **Using trust-all TrustManagers:** invalidates chain verification.
+- **Ignoring clocks:** NotBefore/NotAfter mismatches can break handshakes.
+- **Not testing HSM key references:** right certificate paired with private key handle in wrong partition.
+- **Logging CSRs/keystores/secrets:** creates extra copies of sensitive metadata or credentials.
+- **Skipping rollback testing:** risks reverting to revoked certificates or compromised keys.
+- **Not checking the whole fleet:** a single node or load balancer may still serve the old certificate.
 
-## 31. Checklist test certificate renewal
+## 31. Certificate renewal testing checklist
 
-- [ ] Certificate profile và expected identity/SAN được version hóa.
-- [ ] Renewal và key rotation được phân biệt rõ; quyết định reuse/new key có approval.
-- [ ] CSR signature, public key, SAN và requested extensions được kiểm tra.
-- [ ] CA issuance đúng issuer, serial, validity và profile.
-- [ ] Certificate key pair match với private key/ HSM handle.
-- [ ] SAN, hostname, SNI, EKU, KU và Basic Constraints đúng.
-- [ ] Algorithm, key size/curve và signature parameters đáp ứng crypto policy.
-- [ ] Chain validation đi tới trust anchor được phê duyệt.
-- [ ] NotBefore/NotAfter, clock skew, renewal window và overlap được kiểm thử.
-- [ ] OCSP/CRL, stapling, hard-fail/soft-fail và cache được kiểm tra.
-- [ ] Trust store/pinning của consumer được cập nhật trước khi cần.
-- [ ] Certificate và key được lưu version hóa, atomic và đúng access control.
-- [ ] TLS context reload hoặc rolling restart đã được kiểm thử.
-- [ ] Handshake mới xác minh fingerprint/serial, hostname và chain.
-- [ ] mTLS client/server identity và authorization được kiểm tra hai chiều.
-- [ ] Connection pool, session resumption, load balancer và mọi instance đã chuyển.
-- [ ] CA/HSM/Secret Manager failure, retry, idempotency và deadline alert được kiểm tra.
-- [ ] Rollback chỉ dùng certificate cũ còn hợp lệ và không compromise.
-- [ ] Certificate cũ chỉ retire/revoke theo overlap và incident policy.
-- [ ] Audit/metrics có issuance, deployment, reload và handshake evidence mà không lộ secret.
+- [ ] Certificate profiles and expected identities/SANs are versioned.
+- [ ] Renewal and key rotation are explicitly distinguished; reuse/new-key decisions are approved.
+- [ ] CSR signatures, public keys, SANs, and requested extensions are verified.
+- [ ] CA issuance matches expected issuer, serial, validity, and profile.
+- [ ] Certificate key pair matches the private key/HSM handle.
+- [ ] SAN, hostname, SNI, EKU, KU, and Basic Constraints are accurate.
+- [ ] Algorithms, key sizes/curves, and signature parameters comply with crypto policy.
+- [ ] Chain validation leads to approved trust anchors.
+- [ ] NotBefore/NotAfter, clock skew, renewal windows, and overlap are tested.
+- [ ] OCSP/CRL, stapling, hard-fail/soft-fail, and caching are tested.
+- [ ] Consumer trust stores/pinning are updated before needed.
+- [ ] Certificates and keys are stored versioned, atomically, and with proper access control.
+- [ ] TLS context reload or rolling restarts are tested.
+- [ ] Fresh handshakes verify fingerprint/serial, hostname, and chain.
+- [ ] mTLS client/server identities and authorization are tested bidirectionally.
+- [ ] Connection pools, session resumption, load balancers, and all instances have migrated.
+- [ ] CA/HSM/Secret Manager failures, retries, idempotency, and deadline alerts are tested.
+- [ ] Rollback uses only valid, uncompromised old certificates.
+- [ ] Old certificates are retired/revoked per overlap and incident policy.
+- [ ] Audits/metrics capture issuance, deployment, reload, and handshake evidence without leaking secrets.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-check questions
 
-1. Certificate renewal khác key rotation như thế nào?
-2. Vì sao renewal dùng lại private key không xử lý được key compromise?
-3. CSR chứng minh điều gì và CA còn phải kiểm tra gì?
-4. Vì sao SAN quan trọng hơn việc chỉ so sánh Subject CN cho hostname verification?
-5. EKU và Key Usage kiểm soát những mục đích nào?
-6. Vì sao server không thể tự làm client tin root certificate chỉ bằng cách gửi root trong handshake?
-7. Chain validation khác hostname verification như thế nào?
-8. NotBefore, NotAfter và clock skew ảnh hưởng renewal ra sao?
-9. Overlap window giúp tránh downtime như thế nào?
-10. Vì sao cập nhật file keystore không đảm bảo Java TLS context đã reload?
-11. Cần kiểm tra gì sau khi đổi certificate trong mTLS?
-12. OCSP và CRL có vai trò gì trong certificate revocation?
-13. Hard-fail và soft-fail revocation checking là quyết định gì?
-14. Vì sao cần test pinning và client compatibility trước cutover?
-15. Renewal scheduler cần idempotency và retry như thế nào?
-16. Khi CA outage, hệ thống nên xử lý certificate cũ ra sao?
-17. Khi nào rollback certificate cũ là không an toàn?
-18. Làm sao xác minh HSM private key tương ứng với certificate mà không export key?
-19. Những event nào nên được ghi để audit renewal mà không lộ secret?
-20. Bằng chứng nào chứng minh toàn bộ fleet đã phục vụ certificate mới?
+1. How does certificate renewal differ from key rotation?
+2. Why does renewing with the same private key fail to remediate key compromise?
+3. What does a CSR prove, and what must the CA still verify?
+4. Why are SANs more important than merely comparing Subject CN for hostname verification?
+5. What purposes do EKU and Key Usage control?
+6. Why can't a server make a client trust a root certificate merely by sending the root in the handshake?
+7. How does chain validation differ from hostname verification?
+8. How do NotBefore, NotAfter, and clock skew affect renewal?
+9. How does an overlap window help avoid downtime?
+10. Why does updating a keystore file on disk not guarantee the Java TLS context has reloaded?
+11. What must be checked after replacing a certificate in mTLS?
+12. What roles do OCSP and CRL play in certificate revocation?
+13. What kind of decision are hard-fail vs. soft-fail revocation checks?
+14. Why must pinning and client compatibility be tested before cutover?
+15. What idempotency and retry properties does a renewal scheduler need?
+16. During a CA outage, how should the system handle the existing certificate?
+17. When is rolling back to an old certificate unsafe?
+18. How do you verify an HSM private key matches a certificate without exporting the key?
+19. Which events should be logged to audit renewal without exposing secrets?
+20. What evidence proves the entire fleet is serving the new certificate?
 
-Test certificate renewal phải chứng minh trọn chuỗi từ CSR và CA issuance tới key match, trust validation, TLS reload và handshake thực tế. Khi phân biệt renewal với key rotation, kiểm tra profile và revocation, triển khai theo overlap/atomic rollout, xác minh từng client và theo dõi fingerprint trên toàn fleet, tổ chức có thể thay certificate đúng hạn mà không làm suy yếu key custody hoặc gây gián đoạn dịch vụ.
+Test certificate renewal must prove the entire chain from CSR and CA issuance to key matching, trust validation, TLS reload, and live handshakes. By distinguishing renewal from key rotation, verifying profiles and revocation, rolling out atomically with overlap, validating every client, and tracking fingerprints across the entire fleet, organizations can replace certificates on schedule without weakening key custody or causing service disruption.

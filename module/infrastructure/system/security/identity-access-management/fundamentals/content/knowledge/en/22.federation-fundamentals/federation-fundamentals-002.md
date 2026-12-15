@@ -1,136 +1,136 @@
 # Identity Provider
 
-## 1. Identity Provider là gì?
+## 1. What Is an Identity Provider?
 
-**Identity Provider — IdP** là bên cung cấp thông tin danh tính trong một quan hệ liên kết danh tính. Trong luồng đăng nhập liên kết, IdP xác thực người dùng hoặc dựa vào một phiên xác thực còn hợp lệ, rồi phát hành bằng chứng để ứng dụng tiếp nhận biết người dùng là ai cùng những thuộc tính được cho phép chia sẻ.
+An **Identity Provider — IdP** is the party that provides identity information in an identity federation relationship. In a federated sign-in flow, the IdP authenticates the user or relies on a still-valid authentication session, and then issues evidence so the receiving application knows who the user is along with the attributes permitted to be shared.
 
-Ví dụ, nhân viên đăng nhập vào hệ thống danh tính của công ty rồi mở ứng dụng quản lý chi phí. Ứng dụng không cần nhận mật khẩu công ty của nhân viên. Thay vào đó, nó tiếp nhận và kiểm tra bằng chứng do IdP đáng tin cậy phát hành, liên kết danh tính đó với ngữ cảnh sử dụng trong ứng dụng và tạo phiên riêng.
+For example, an employee signs in to the company's identity system and then opens an expense management application. The application does not need to receive the employee's corporate password. Instead, it receives and verifies evidence issued by a trusted IdP, links that identity to the application's usage context, and creates its own session.
 
-IdP là một vai trò trong kiến trúc, không nhất thiết là một máy chủ duy nhất. Một nền tảng có thể đồng thời cung cấp nhiều vai trò; ngược lại, xác thực, directory, quản lý chính sách và phát hành bằng chứng có thể nằm ở nhiều thành phần phối hợp.
+An IdP is an architectural role, not necessarily a single server. One platform may simultaneously provide multiple roles; conversely, authentication, directory, policy management, and evidence issuance may reside across multiple coordinating components.
 
-Trong IAM, IdP giúp tập trung các kiểm soát như chính sách đăng nhập, MFA và quản lý quan hệ tin cậy. Tuy nhiên, ứng dụng vẫn phải kiểm tra bằng chứng đúng cách và thực thi quyền truy cập của mình.
+In IAM, an IdP helps centralize controls such as sign-in policies, MFA, and trust relationship management. However, the application still must verify the evidence properly and enforce its own access permissions.
 
-## 2. Những thành phần cần phân biệt
+## 2. Components to Distinguish
 
-| Thành phần | Trách nhiệm chính | Quan hệ với IdP |
+| Component | Primary Responsibility | Relationship to the IdP |
 |---|---|---|
-| Nguồn danh tính hoặc directory | Lưu tài khoản, thuộc tính, nhóm hoặc trạng thái danh tính | Có thể cung cấp dữ liệu cho IdP |
-| IdP | Xác thực và cung cấp bằng chứng về danh tính trong federation | Là bên phát hành được bên tiếp nhận tin cậy theo cấu hình |
-| Service Provider — SP | Cung cấp dịch vụ và sử dụng kết quả xác thực liên kết | Thuật ngữ thường gặp trong SAML |
-| Relying Party — RP | Dựa vào thông tin từ bên cung cấp danh tính | Trong OIDC, là ứng dụng client sử dụng kết quả xác thực |
-| Authorization Server | Phát hành token phục vụ cấp quyền truy cập theo OAuth | Có thể cùng nền tảng với IdP nhưng là vai trò cần phân biệt |
-| Resource Server | Tiếp nhận yêu cầu truy cập tài nguyên được bảo vệ, thường là API | Kiểm tra access token theo mô hình được triển khai |
+| Identity source or directory | Stores accounts, attributes, groups, or identity state | May supply data to the IdP |
+| IdP | Authenticates and provides identity evidence in federation | The issuer trusted by receiving parties per configuration |
+| Service Provider — SP | Provides services and consumes federated authentication results | Terminology commonly used in SAML |
+| Relying Party — RP | Relies on information from the identity provider | In OIDC, the client application consuming authentication results |
+| Authorization Server | Issues tokens for access authorization under OAuth | May share a platform with the IdP, but is a distinct role |
+| Resource Server | Receives requests to access protected resources, typically an API | Verifies access tokens per the deployed model |
 
-Một directory không tự trở thành IdP chỉ vì nó có danh sách người dùng. Cần có cơ chế xác thực, phát hành và tiếp nhận bằng chứng cùng một quan hệ tin cậy phù hợp.
+A directory does not automatically become an IdP merely because it holds a list of users. Authentication, evidence issuance and reception mechanisms, and an appropriate trust relationship are required.
 
-Tương tự, một ứng dụng có trang đăng nhập cục bộ không tự trở thành IdP cho các ứng dụng khác. Nó chỉ đóng vai trò IdP khi thực sự cung cấp chức năng danh tính liên kết và có các bên tiếp nhận được cấu hình để tin cậy.
+Similarly, an application with a local sign-in page does not automatically become an IdP for other applications. It acts as an IdP only when it actually provides federated identity capabilities and has receiving parties configured to trust it.
 
-### IdP không nhất thiết là nguồn gốc của mọi danh tính
+### An IdP Is Not Necessarily the Origin of Every Identity
 
-IdP có thể xác thực dựa trên directory nội bộ, cơ sở dữ liệu tài khoản hoặc một IdP ở phía trước nó. Trong mô hình identity broker, một bên trung gian tiếp nhận danh tính từ nhiều tổ chức rồi cung cấp thông tin cho các ứng dụng phía sau.
+An IdP may authenticate against an internal directory, an account database, or an upstream IdP. In an identity broker model, an intermediary party receives identities from multiple organizations and then supplies information to downstream applications.
 
-Khi đó, cần biết ai xác thực ban đầu, thuộc tính đến từ đâu và chính sách nào đã được áp dụng. Việc đi qua một broker không tự làm mọi nguồn danh tính có cùng độ tin cậy hoặc cùng mức bảo đảm xác thực.
+In that case, it is necessary to know who performed the initial authentication, where attributes originated, and which policies were applied. Passing through a broker does not automatically give every identity source the same trustworthiness or the same authentication assurance level.
 
-## 3. Quan hệ tin cậy quan trọng hơn việc đọc được token
+## 3. Trust Relationships Matter More Than Being Able to Read a Token
 
-Federation cho phép ứng dụng dựa vào một bên khác để biết danh tính. Đây là sự chuyển giao một phần trách nhiệm xác thực qua một ranh giới tin cậy.
+Federation allows an application to rely on another party to know an identity. This is a delegation of part of the authentication responsibility across a trust boundary.
 
-Ứng dụng phải biết trước những thông tin như:
+The application must know in advance information such as:
 
-- Bên phát hành nào được chấp nhận.
-- Ứng dụng được đăng ký với định danh nào và địa chỉ nhận phản hồi nào.
-- Khóa hoặc metadata nào được dùng để kiểm tra bằng chứng.
-- Những điều kiện thời gian, giao dịch và đối tượng nhận phải được kiểm tra.
-- Thuộc tính nào được phép sử dụng và dùng cho mục đích gì.
+- Which issuers are accepted.
+- Which identifier the application is registered with and which callback address receives responses.
+- Which keys or metadata are used to verify evidence.
+- Which time, transaction, and recipient conditions must be verified.
+- Which attributes are permitted to be used and for what purpose.
 
-Trong OIDC, bên cung cấp danh tính thường được gọi là **OpenID Provider — OP**. Trong SAML, IdP và SP trao đổi thông tin dựa trên định danh, endpoint và cấu hình tin cậy tương ứng. Thuật ngữ có khác nhưng nguyên tắc chung là bên tiếp nhận phải xác minh đúng nguồn và đúng ngữ cảnh.
+In OIDC, the identity-providing party is commonly called the **OpenID Provider — OP**. In SAML, the IdP and SP exchange information based on their respective identifiers, endpoints, and trust configurations. Terminology differs, but the general principle is that the receiving party must verify the right source and the right context.
 
-Có thể tách việc tiếp nhận thành ba câu hỏi:
+Acceptance can be separated into three questions:
 
-| Câu hỏi | Ví dụ kiểm tra |
+| Question | Verification Example |
 |---|---|
-| Ai đã phát hành bằng chứng này? | Kiểm tra chữ ký và đối chiếu issuer được cấu hình |
-| Bằng chứng có dành cho ứng dụng và giao dịch này không? | Kiểm tra audience, đích nhận và liên kết với yêu cầu theo giao thức |
-| Bằng chứng còn hợp lệ và đủ cho mục đích sử dụng không? | Kiểm tra thời gian, chống phát lại và yêu cầu xác thực liên quan |
+| Who issued this evidence? | Verify signature and match against configured issuer |
+| Is the evidence intended for this application and transaction? | Verify audience, receiving destination, and binding to the request per protocol |
+| Is the evidence still valid and sufficient for the intended use? | Verify timestamps, replay protection, and relevant authentication requirements |
 
-Một token giải mã được hoặc có cấu trúc đúng chưa đáp ứng ba câu hỏi đó. Chữ ký hợp lệ cũng chưa đủ nếu ứng dụng chấp nhận sai issuer hoặc một token được phát hành cho ứng dụng khác.
+A token that can be decoded or is well-formed does not answer those three questions. A valid signature is also insufficient if the application accepts the wrong issuer or a token issued for another application.
 
-Metadata và khóa công khai phải đến từ nguồn tin cậy đã được cấu hình. Không lấy một URL khóa bất kỳ từ dữ liệu do bên không tin cậy gửi rồi coi mọi chữ ký kiểm tra thành công tại đó là hợp lệ.
+Metadata and public keys must come from a configured trusted source. Do not take an arbitrary key URL from data sent by an untrusted party and treat any signature verified against it as valid.
 
-## 4. IdP làm gì trong một lần đăng nhập?
+## 4. What Does an IdP Do During a Sign-In?
 
-Luồng sau minh họa một ứng dụng web sử dụng OIDC Authorization Code Flow. Đây là trình tự khái niệm; việc triển khai cần dùng thư viện giao thức phù hợp và kiểm tra đầy đủ các điều kiện của luồng.
+The following flow illustrates a web application using the OIDC Authorization Code Flow. This is a conceptual sequence; implementation requires using an appropriate protocol library and verifying all flow conditions.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng và trình duyệt
-    participant A as Ứng dụng RP
+    participant U as User and Browser
+    participant A as Application RP
     participant I as IdP / OpenID Provider
-    U->>A: Mở trang cần đăng nhập
-    A->>A: Tạo giao dịch đăng nhập và dữ liệu liên kết
-    A-->>U: Chuyển tới endpoint đăng nhập của IdP
-    U->>I: Gửi yêu cầu xác thực qua trình duyệt
-    I->>I: Kiểm tra phiên, chính sách và MFA nếu cần
-    I-->>U: Chuyển về redirect URI đã đăng ký với authorization code
-    U->>A: Gửi code và thông tin phản hồi
-    A->>I: Đổi code theo cấu hình client và PKCE
-    I-->>A: Trả ID token và token liên quan theo yêu cầu hợp lệ
-    A->>A: Kiểm tra kết quả, ánh xạ danh tính và tạo phiên ứng dụng
-    A-->>U: Cho tiếp tục sử dụng theo quyền tại ứng dụng
+    U->>A: Open page requiring sign-in
+    A->>A: Create sign-in transaction and correlation data
+    A-->>U: Redirect to IdP sign-in endpoint
+    U->>I: Send authentication request via browser
+    I->>I: Check session, policy, and MFA if needed
+    I-->>U: Redirect to registered redirect URI with authorization code
+    U->>A: Send code and response parameters
+    A->>I: Exchange code per client configuration and PKCE
+    I-->>A: Return ID token and related tokens for valid request
+    A->>A: Verify result, map identity, and create application session
+    A-->>U: Allow continued use according to application permissions
 ```
 
-Các điểm cần hiểu:
+Points to understand:
 
-1. Ứng dụng khởi tạo một giao dịch đăng nhập và lưu dữ liệu cần để đối chiếu phản hồi. Không tiếp nhận một kết quả rời rạc rồi tự coi là kết quả của lần đăng nhập hiện tại.
-2. Người dùng nhập thông tin xác thực tại bên chịu trách nhiệm xác thực, thường là IdP trong luồng này. Ứng dụng RP không cần nhận mật khẩu IdP.
-3. Nếu phiên IdP đủ điều kiện, IdP có thể không yêu cầu nhập lại mật khẩu. Nếu chính sách hoặc yêu cầu của ứng dụng đòi hỏi, IdP có thể yêu cầu xác thực mới hoặc tăng cường.
-4. Authorization code được đổi theo cơ chế của client. Client bí mật phải bảo vệ credential nếu dùng; client công khai không được coi một secret nhúng trong ứng dụng là bí mật.
-5. Ứng dụng kiểm tra ID token và kết quả giao dịch trước khi tạo phiên cục bộ. Các kiểm soát liên quan gồm issuer, audience, chữ ký, thời gian và những ràng buộc của luồng như state, nonce và PKCE theo cách chúng được sử dụng.
-6. Sau xác thực, ứng dụng vẫn quyết định người dùng được xem hoặc thực hiện hành động nào.
+1. The application initiates a sign-in transaction and stores data needed to match the response. It must not accept a detached result and treat it as the result of the current sign-in.
+2. The user enters authentication credentials at the party responsible for authentication, typically the IdP in this flow. The RP application does not need to receive the IdP password.
+3. If the IdP session qualifies, the IdP may not require re-entering the password. If policy or the application's request demands it, the IdP may require fresh or stepped-up authentication.
+4. The authorization code is exchanged according to the client's mechanism. Confidential clients must protect credentials if used; public clients must not treat a secret embedded in the application as confidential.
+5. The application verifies the ID token and transaction result before creating a local session. Relevant controls include issuer, audience, signature, timestamps, and flow bindings such as state, nonce, and PKCE according to how they are used.
+6. After authentication, the application still decides what the user is permitted to view or perform.
 
-State, nonce và PKCE có mục đích khác nhau trong việc bảo vệ giao dịch; không dùng một trường rồi mặc định đã thay thế mọi kiểm tra còn lại. Chi tiết triển khai thuộc hợp đồng giao thức và thư viện đang dùng, không nên tự suy ra bằng cách chỉ giải mã một JWT.
+State, nonce, and PKCE serve different purposes in protecting the transaction; do not use one field and assume it replaces all other checks. Implementation details belong to the protocol contract and the library in use, and should not be inferred simply by decoding a JWT.
 
-Với SAML, IdP có thể cung cấp assertion và phản hồi xác thực cho SP theo binding và cấu hình được triển khai. SP kiểm tra chữ ký, bên phát hành, đối tượng nhận, điều kiện và liên kết giao dịch phù hợp trước khi tạo phiên. Không áp dụng nguyên xi cách xử lý token OIDC cho SAML.
+With SAML, the IdP can provide assertions and authentication responses to the SP according to the deployed binding and configuration. The SP verifies the signature, issuer, intended recipient, conditions, and appropriate transaction binding before creating a session. OIDC token handling rules must not be applied verbatim to SAML.
 
-## 5. IdP phát hành thông tin gì?
+## 5. What Information Does an IdP Issue?
 
-Bằng chứng danh tính có thể chứa định danh chủ thể và các thuộc tính được chia sẻ. Trong OIDC, những thông tin này thường được biểu diễn bằng **claim** trong ID token hoặc qua cơ chế được giao thức cho phép. Trong SAML, assertion có thể chứa thông tin chủ thể, xác thực và các attribute tương ứng.
+Identity evidence can contain a subject identifier and shared attributes. In OIDC, this information is typically represented as **claims** in an ID token or via mechanisms allowed by the protocol. In SAML, an assertion may contain subject, authentication, and corresponding attribute information.
 
-Các nhóm thông tin thường gặp gồm:
+Common groups of information include:
 
-| Nhóm | Ví dụ | Lưu ý khi sử dụng |
+| Group | Example | Notes on Use |
 |---|---|---|
-| Bên phát hành | Issuer hoặc định danh IdP | Phải đối chiếu với quan hệ tin cậy đã cấu hình |
-| Chủ thể | Subject identifier | Chỉ có ý nghĩa trong phạm vi và hợp đồng định danh liên quan |
-| Đối tượng nhận | Audience | Không dùng bằng chứng dành cho bên khác |
-| Điều kiện thời gian | Thời điểm phát hành, hết hạn hoặc thời gian xác thực | Các mốc có ý nghĩa khác nhau |
-| Thuộc tính hồ sơ | Tên, email, đơn vị | Có thể thay đổi; không mặc định là định danh bất biến |
-| Ngữ cảnh xác thực | Phương thức hoặc mức bảo đảm theo thỏa thuận | Cần hiểu đúng ngữ nghĩa và chính sách của issuer |
-| Thuộc tính phục vụ chính sách | Nhóm hoặc vai trò được phép chia sẻ | Không tự đồng nghĩa với quyền quản trị tại mọi ứng dụng |
+| Issuer | Issuer or IdP identifier | Must be matched against the configured trust relationship |
+| Subject | Subject identifier | Meaningful only within the relevant scope and identifier contract |
+| Audience | Audience | Do not use evidence intended for another party |
+| Time conditions | Issuance time, expiration time, or authentication time | Each timestamp has a distinct meaning |
+| Profile attributes | Name, email, department | Can change; not assumed to be immutable identifiers |
+| Authentication context | Method or assurance level per agreement | Requires proper understanding of the issuer's semantics and policies |
+| Policy attributes | Groups or roles permitted to be shared | Not automatically synonymous with administrative rights in every application |
 
-Thông tin nhận được chỉ đáng tin trong giới hạn của nguồn và quy trình đã thỏa thuận. Việc có một email trong token không tự chứng minh người dùng đã trải qua kiểm chứng danh tính ở mức cao. Xác thực tài khoản, xác minh địa chỉ email và kiểm chứng danh tính thực là những khái niệm khác nhau.
+Received information is only trustworthy within the bounds of the agreed source and process. Having an email in a token does not automatically prove the user underwent high-assurance identity proofing. Account authentication, email address verification, and real-world identity proofing are different concepts.
 
-### Chữ ký và mã hóa có mục đích khác nhau
+### Signatures and Encryption Have Different Purposes
 
-Chữ ký hỗ trợ xác minh tính toàn vẹn và nguồn phát hành theo khóa tin cậy. Nó không làm nội dung tự trở thành bí mật. Một ID token JWT được ký nhưng không mã hóa có thể có phần payload đọc được.
+A signature supports verifying integrity and issuing source against a trusted key. It does not make the content secret. A signed but unencrypted JWT ID token can have a readable payload.
 
-Chỉ gửi những thuộc tính cần thiết cho bên nhận, bảo vệ kênh truyền và lưu trữ phù hợp, tránh đưa token nguyên vẹn vào URL hoặc log không được kiểm soát. Khi sử dụng mã hóa ở cấp thông điệp, vẫn phải kiểm tra đầy đủ những điều kiện hợp lệ khác.
+Send only necessary attributes to the recipient, protect transport and storage appropriately, and avoid putting intact tokens into URLs or uncontrolled logs. When message-level encryption is used, all other validity conditions must still be verified.
 
-### ID token khác access token
+### ID Tokens Differ from Access Tokens
 
-ID token phục vụ client trong việc nhận biết kết quả xác thực người dùng. Access token phục vụ truy cập tài nguyên theo mô hình cấp quyền và các điều kiện mà resource server chấp nhận.
+An ID token serves the client in learning the result of user authentication. An access token serves resource access according to the authorization model and the conditions accepted by the resource server.
 
-Không gửi ID token như bearer token tới một API chỉ vì nó có chữ ký và tên người dùng. API cần loại bằng chứng được thiết kế cho nó, với đúng issuer, audience và quyền hoặc điều kiện truy cập liên quan.
+Do not send an ID token as a bearer token to an API just because it has a signature and a username. An API needs the type of evidence designed for it, with the right issuer, audience, and relevant permissions or access conditions.
 
-OAuth cung cấp cơ chế cấp quyền truy cập; riêng việc nhận được một access token không tự tạo thành một giao thức đăng nhập cho ứng dụng. OIDC bổ sung lớp danh tính trên nền OAuth để đáp ứng mục đích xác thực.
+OAuth provides an access authorization mechanism; receiving an access token alone does not constitute a sign-in protocol for an application. OIDC adds an identity layer on top of OAuth for authentication purposes.
 
-## 6. Ánh xạ danh tính bên ngoài vào ứng dụng
+## 6. Mapping External Identities into the Application
 
-Sau khi xác minh bằng chứng, ứng dụng cần biết danh tính liên kết tương ứng với đối tượng nội bộ nào. Đây là nơi sai sót có thể dẫn đến truy cập nhầm tài khoản hoặc nhầm tổ chức.
+After verifying the evidence, the application must know which internal object the federated identity corresponds to. This is where mistakes can lead to accessing the wrong account or the wrong organization.
 
-Trong OIDC, ứng dụng thường dùng cặp **issuer và subject**, tức `iss` và `sub`, để phân biệt danh tính bên ngoài. Một `sub` đơn lẻ không có tính duy nhất trên mọi issuer. Cách cấp subject cũng có thể khiến cùng người dùng có các subject khác nhau giữa những client hoặc ngữ cảnh khác nhau.
+In OIDC, applications typically use the **issuer and subject** pair, namely `iss` and `sub`, to distinguish external identities. A single `sub` is not unique across all issuers. How subjects are assigned can also cause the same user to have different subjects across different clients or contexts.
 
-Ví dụ ánh xạ nội bộ minh họa:
+Illustrative internal mapping example:
 
 ```yaml
 internalUserId: user-842
@@ -141,129 +141,129 @@ organizationId: organization-a
 accountState: ACTIVE
 ```
 
-Đây là ví dụ dữ liệu, không phải cấu hình hay schema bắt buộc của một sản phẩm. Ứng dụng chỉ sử dụng issuer và subject sau khi đã kiểm tra bằng chứng. Tổ chức hoặc tenant nội bộ cũng phải được xác định theo cấu hình và chính sách tin cậy, không chỉ lấy từ một tham số trình duyệt.
+This is a data example, not a required product configuration or schema. The application uses issuer and subject only after verifying the evidence. The internal organization or tenant must also be determined according to trust configuration and policy, rather than taken solely from a browser parameter.
 
-### Không dùng email để tự ghép mọi tài khoản
+### Do Not Use Email to Automatically Merge Every Account
 
-Email có thể thay đổi, được tái cấp hoặc có ngữ nghĩa khác giữa các nguồn danh tính. Hai issuer cùng phát hành một email không có nghĩa hai tài khoản có cùng mức tin cậy hay cùng chủ thể theo chính sách của ứng dụng.
+Email addresses can change, be reassigned, or have different semantics across identity sources. Two issuers sending the same email does not mean the two accounts carry the same trust level or represent the same subject under application policy.
 
-Nếu cần liên kết một tài khoản đang tồn tại với danh tính từ IdP mới, phải có quy trình chứng minh quyền kiểm soát và thẩm quyền phù hợp. Không tự ghép vào tài khoản đặc quyền chỉ vì chuỗi email trùng nhau.
+If an existing account needs to be linked to an identity from a new IdP, there must be a process proving control and proper authority. Do not automatically merge into a privileged account merely because email strings match.
 
-Trong SAML, định danh liên kết có thể dựa vào NameID hoặc attribute theo thỏa thuận. Không mặc định mọi NameID đều bất biến hoặc có thể dùng như một định danh toàn cục. Hợp đồng tích hợp cần xác định phạm vi, tính ổn định và cách xử lý thay đổi hoặc tái sử dụng định danh.
+In SAML, federated identification can rely on NameID or attributes as agreed. Do not assume every NameID is immutable or usable as a global identifier. The integration contract must define scope, stability, and how identifier changes or reuse are handled.
 
-### Federation không tự tạo đầy đủ vòng đời tài khoản
+### Federation Does Not Automatically Provide the Full Account Lifecycle
 
-Ứng dụng có thể tạo hồ sơ khi đăng nhập lần đầu, thường gọi là just-in-time provisioning, hoặc nhận tài khoản và thuộc tính qua một quy trình cấp phát riêng. Những cơ chế như SCIM có thể hỗ trợ quản lý vòng đời nhưng có phạm vi khác với bằng chứng đăng nhập.
+An application may create a profile upon first sign-in, often called just-in-time provisioning, or receive accounts and attributes through a separate provisioning workflow. Mechanisms like SCIM can support lifecycle management, but have a different scope than sign-in evidence.
 
-Cho phép một issuer xác thực người dùng không có nghĩa mọi người thuộc issuer đều được tạo tài khoản và nhận quyền mặc định rộng. Cần kiểm soát điều kiện gia nhập, tổ chức, trạng thái và quyền khởi tạo.
+Allowing an issuer to authenticate users does not mean everyone belonging to that issuer gets an account created and receives broad default permissions. Entry conditions, organization, status, and initial permissions must be controlled.
 
-## 7. Ranh giới giữa xác thực tập trung và phân quyền
+## 7. Boundary Between Centralized Authentication and Authorization
 
-IdP có thể phát hành nhóm, vai trò hoặc thuộc tính để ứng dụng sử dụng làm đầu vào. Ứng dụng vẫn chịu trách nhiệm quyết định ý nghĩa của các thông tin đó đối với tài nguyên của mình.
+An IdP may issue groups, roles, or attributes for the application to use as inputs. The application remains responsible for deciding what that information means for its own resources.
 
-Ví dụ, nhóm `finance-employees` có thể giúp xác định nhân viên tài chính. Nó không tự đồng nghĩa với quyền duyệt thanh toán, đọc mọi hồ sơ nhân sự hoặc quản trị production.
+For example, the `finance-employees` group can help identify finance staff. It does not automatically mean permission to approve payments, read all HR records, or administer production.
 
-Một ứng dụng cần xác định:
+An application must define:
 
-- Claim nào được chấp nhận từ issuer nào.
-- Claim được ánh xạ sang role nội bộ nào.
-- Phạm vi tài nguyên hoặc tenant nào được phép.
-- Các điều kiện bổ sung như trạng thái tài khoản, thời hạn hoặc phân tách nhiệm vụ.
-- Cách cập nhật và thu hồi khi thuộc tính hoặc quan hệ tin cậy thay đổi.
+- Which claims are accepted from which issuers.
+- Which internal roles a claim maps to.
+- Which resource or tenant scopes are permitted.
+- Additional conditions such as account status, duration, or separation of duties.
+- How updates and revocations occur when attributes or trust relationships change.
 
-Đối với ứng dụng nhiều tenant, chấp nhận chữ ký của một nền tảng danh tính chưa đủ để chấp nhận mọi tổ chức dùng nền tảng đó. Cần kiểm tra đúng issuer, tenant và quan hệ khách hàng được cho phép theo mô hình tích hợp.
+For multi-tenant applications, accepting the signature of an identity platform is not enough to accept every organization using that platform. The right issuer, tenant, and permitted customer relationship must be checked according to the integration model.
 
-Không tin một vai trò `admin` từ bất kỳ IdP nào rồi ánh xạ trực tiếp thành quản trị toàn hệ thống. Phạm vi tin cậy đối với thuộc tính cần được thiết kế riêng với việc chấp nhận danh tính.
+Do not trust an `admin` role from any IdP and map it directly to system-wide administration. The trust scope for attributes must be designed separately from accepting the identity.
 
-## 8. MFA, SSO và phiên có giới hạn gì?
+## 8. What Limitations Do MFA, SSO, and Sessions Have?
 
-### Mức xác thực phải đáp ứng yêu cầu của ứng dụng
+### Authentication Level Must Meet Application Requirements
 
-IdP có thể áp dụng MFA, kiểm soát đăng nhập theo rủi ro hoặc phương thức xác thực khác. Tuy nhiên, việc “đăng nhập qua IdP” không tự chứng minh người dùng đã dùng MFA, vừa xác thực lại hay sử dụng phương thức chống lừa đảo.
+An IdP may enforce MFA, risk-based sign-in controls, or other authentication methods. However, "signing in via an IdP" does not automatically prove the user used MFA, just re-authenticated, or used a phishing-resistant method.
 
-Ứng dụng nhạy cảm cần có yêu cầu rõ và kiểm tra kết quả theo ngữ nghĩa đã thỏa thuận với IdP. Ngữ cảnh hoặc phương thức xác thực có thể được truyền bằng những trường thích hợp của giao thức, nhưng chỉ đọc tên trường hoặc một nhãn chung là chưa đủ.
+Sensitive applications need clear requirements and must check results according to semantics agreed upon with the IdP. Authentication context or methods can be conveyed through appropriate protocol fields, but merely reading a field name or a generic label is not enough.
 
-Cần phân biệt thời điểm phát hành token với thời điểm người dùng thực sự xác thực. Một token mới có thể được phát hành từ phiên IdP đã tồn tại; không coi nó là bằng chứng người dùng vừa nhập lại credential.
+Token issuance time must be distinguished from when the user actually authenticated. A new token can be issued from an existing IdP session; do not treat it as proof that the user just re-entered credentials.
 
-### Phiên IdP và phiên ứng dụng độc lập
+### IdP Sessions and Application Sessions Are Independent
 
-Khi đăng nhập thành công, trình duyệt có thể có phiên tại IdP và một phiên khác tại ứng dụng. SSO tận dụng phiên IdP để giảm số lần người dùng phải xác thực lại khi vào các ứng dụng liên kết.
+Upon successful sign-in, the browser may hold a session at the IdP and another session at the application. SSO leverages the IdP session to reduce how often users must re-authenticate when entering federated applications.
 
 ```text
-Phiên tại IdP
-  -> hỗ trợ đăng nhập ứng dụng A
-       -> phiên riêng của A
-  -> hỗ trợ đăng nhập ứng dụng B
-       -> phiên riêng của B
+Session at IdP
+  -> supports sign-in to application A
+       -> A's own session
+  -> supports sign-in to application B
+       -> B's own session
 ```
 
-Hết hạn phiên A không nhất thiết làm hết phiên B. Đăng xuất cục bộ khỏi A không nhất thiết chấm dứt phiên IdP. Khi quay lại A, phiên IdP còn hợp lệ có thể cho phép tạo một phiên A mới.
+Expiring session A does not necessarily expire session B. Signing out locally from A does not necessarily terminate the IdP session. When returning to A, a still-valid IdP session may allow creating a new session A.
 
-Single Logout, khi được hỗ trợ và tích hợp, cần được thiết kế cùng cách xử lý lỗi và giới hạn thực tế. Không mặc định một nút đăng xuất đã thu hồi mọi token, mọi phiên và mọi credential ở tất cả hệ thống.
+Single Logout, when supported and integrated, must be designed alongside error handling and practical limitations. Do not assume a sign-out button revokes every token, every session, and every credential across all systems.
 
-### Vô hiệu hóa danh tính không tự thu hồi tức thì mọi truy cập
+### Disabling an Identity Does Not Automatically Revoke All Access Immediately
 
-Chặn đăng nhập tại IdP thường giúp ngăn những lần đăng nhập mới theo quan hệ đó. Phiên cục bộ của ứng dụng hoặc token đã phát hành có thể còn hiệu lực tùy kiến trúc.
+Blocking sign-in at the IdP usually helps prevent new sign-ins under that relationship. Local application sessions or already-issued tokens may remain valid depending on the architecture.
 
-Quy trình nghỉ việc và ứng phó sự cố cần phối hợp trạng thái tài khoản, thu hồi phiên hoặc token khi cơ chế hỗ trợ, deprovisioning tại ứng dụng và đối soát quyền còn tồn tại. Không chỉ dựa vào một cờ “disabled” ở IdP để tuyên bố mọi hệ thống đã chặn truy cập.
+Offboarding and incident response workflows need to coordinate account status, session or token revocation where supported, deprovisioning at the application, and reconciliation of remaining permissions. Do not rely solely on a "disabled" flag at the IdP to claim all systems have blocked access.
 
-## 9. Quản lý khóa và vận hành IdP
+## 9. Key Management and IdP Operations
 
-Khóa ký của IdP là tài sản nhạy cảm vì các bên tiếp nhận dựa vào nó để kiểm tra bằng chứng. Khóa riêng cần được bảo vệ; khóa công khai có thể được phân phối cho các bên xác minh qua cơ chế tin cậy phù hợp.
+The IdP's signing key is a sensitive asset because receiving parties rely on it to verify evidence. Private keys must be protected; public keys can be distributed to verifying parties through appropriate trust mechanisms.
 
-Trong OIDC, JWKS có thể cung cấp tập khóa công khai. Việc nhìn thấy một `kid` chưa biết không phải lý do tự tin một khóa bất kỳ. Ứng dụng cần tìm khóa theo nguồn đã cấu hình, kiểm soát việc tải lại và từ chối nếu không xác minh được hợp lệ.
+In OIDC, JWKS can provide a set of public keys. Seeing an unknown `kid` is not a reason to trust an arbitrary key. The application needs to look up keys from the configured source, control reloading, and reject if valid verification fails.
 
-Khi xoay khóa, các bên cần phối hợp để bằng chứng hợp lệ đang còn thời hạn được xử lý theo kế hoạch, đồng thời ngăn việc chấp nhận khóa ngoài chính sách. Khi khóa bị lộ, quy trình ứng phó có thể cần loại bỏ tin cậy khẩn cấp và xử lý bằng chứng hoặc phiên liên quan; đây khác với xoay khóa thông thường.
+During key rotation, parties must coordinate so valid, unexpired evidence is processed as planned while preventing acceptance of out-of-policy keys. When a key is compromised, incident response may require emergency trust removal and handling of related evidence or sessions; this differs from routine key rotation.
 
-Những phần vận hành cần được quản lý gồm:
+Operational areas requiring management include:
 
-| Phạm vi | Rủi ro nếu thiếu kiểm soát |
+| Scope | Risk If Controls Are Lacking |
 |---|---|
-| Tài khoản quản trị IdP | Kẻ chiếm được quyền có thể thay đổi chính sách hoặc quan hệ tin cậy |
-| Đăng ký client và redirect URI | Phản hồi đăng nhập có thể đi sai ứng dụng hoặc sai đích |
-| Thay đổi mapping thuộc tính | Người dùng có thể nhận sai role hoặc sai tenant |
-| Quản lý khóa và metadata | Từ chối đăng nhập hợp lệ hoặc chấp nhận bằng chứng không phù hợp |
-| Đồng bộ trạng thái tài khoản | Người đã rời tổ chức có thể còn truy cập |
-| Audit và giám sát | Khó phát hiện thay đổi cấu hình, đăng nhập bất thường hoặc lỗi tích hợp |
+| IdP administrative accounts | An attacker gaining control can alter policies or trust relationships |
+| Client registration and redirect URIs | Sign-in responses can go to the wrong application or wrong destination |
+| Attribute mapping changes | Users can receive the wrong roles or wrong tenant |
+| Key and metadata management | Valid sign-ins rejected or improper evidence accepted |
+| Account status synchronization | Departed personnel may retain access |
+| Auditing and monitoring | Difficult to detect configuration changes, anomalous sign-ins, or integration errors |
 
-IdP có thể là điểm tập trung quan trọng về cả an toàn lẫn tính sẵn sàng. Cần kế hoạch dự phòng và khôi phục được kiểm thử. Khi IdP lỗi, các phiên ứng dụng đã tồn tại có thể tiếp tục tùy chính sách, nhưng lần đăng nhập mới hoặc thao tác cần xác thực tăng cường có thể thất bại.
+An IdP can be a critical focal point for both security and availability. Tested fallback and recovery plans are necessary. When an IdP fails, existing application sessions may continue depending on policy, but new sign-ins or actions requiring step-up authentication may fail.
 
-Không xử lý sự cố bằng cách bỏ kiểm tra chữ ký, chấp nhận mọi issuer hoặc tạo đường đăng nhập quản trị không kiểm soát. Nếu tổ chức có cơ chế truy cập khẩn cấp, cơ chế đó cần phạm vi, chủ sở hữu, kiểm soát và bằng chứng sử dụng riêng.
+Do not handle incidents by disabling signature checks, accepting any issuer, or creating uncontrolled administrative sign-in paths. If an organization has an emergency access mechanism, that mechanism needs its own scope, owner, controls, and usage evidence.
 
-## 10. Ví dụ: nhân viên truy cập ứng dụng quản lý chi phí
+## 10. Example: Employee Accessing an Expense Management Application
 
-Công ty A có IdP cho nhân viên và một ứng dụng quản lý chi phí đóng vai trò RP. Lan mở ứng dụng để xem yêu cầu hoàn tiền của mình.
+Company A has an IdP for employees and an expense management application acting as an RP. Lan opens the application to view her reimbursement requests.
 
-1. RP chuyển trình duyệt của Lan tới đúng IdP đã cấu hình, trong một giao dịch đăng nhập được liên kết.
-2. IdP kiểm tra trạng thái tài khoản và yêu cầu xác thực phù hợp. Nếu cần, Lan hoàn thành MFA tại IdP.
-3. RP nhận kết quả qua luồng đã đăng ký, hoàn tất trao đổi và kiểm tra bằng chứng.
-4. RP ánh xạ issuer và subject đã xác minh sang hồ sơ nội bộ của Lan.
-5. RP tạo phiên ứng dụng, nhưng quyền mặc định chỉ cho Lan xem những hồ sơ thuộc phạm vi được phép.
-6. Để duyệt yêu cầu của người khác, RP cần vai trò nghiệp vụ riêng và các điều kiện phân quyền; đăng nhập thành công không đủ.
-7. Nếu Lan chuyển bộ phận, quyền trong ứng dụng được cập nhật theo quy trình vòng đời. Nếu Lan nghỉ việc, cần xử lý cả IdP lẫn phiên và tài khoản liên quan ở ứng dụng.
+1. The RP redirects Lan's browser to the right configured IdP within a correlated sign-in transaction.
+2. The IdP checks account status and appropriate authentication requirements. If necessary, Lan completes MFA at the IdP.
+3. The RP receives the result via the registered flow, completes the exchange, and verifies the evidence.
+4. The RP maps the verified issuer and subject to Lan's internal profile.
+5. The RP creates an application session, but default permissions allow Lan only to view records within her permitted scope.
+6. To approve others' requests, the RP requires a dedicated business role and authorization conditions; successful sign-in is not enough.
+7. If Lan transfers departments, application permissions are updated per lifecycle workflows. If Lan leaves the company, both the IdP and related sessions and accounts at the application must be handled.
 
-Nếu một tài khoản từ IdP của công ty B có email hiển thị giống Lan, RP không được ghép hai tài khoản chỉ dựa trên chuỗi email. Nó phải tuân theo quan hệ tin cậy và quy trình liên kết danh tính.
+If an account from company B's IdP has a display email matching Lan's, the RP must not merge the two accounts based solely on the email string. It must follow the trust relationship and identity linking workflow.
 
-Nếu RP nhận một token hợp lệ dành cho một ứng dụng khác, nó vẫn phải từ chối dùng token đó để thiết lập phiên cho ứng dụng quản lý chi phí. Kiểm tra “chữ ký đúng” không thay thế kiểm tra audience và ngữ cảnh giao dịch.
+If the RP receives a valid token intended for another application, it must still refuse to use that token to establish a session for the expense management application. A "valid signature" check does not replace audience and transaction context checks.
 
-## 11. Những hiểu nhầm thường gặp
+## 11. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| IdP là nơi lưu mọi dữ liệu người dùng | IdP có thể sử dụng nhiều nguồn; không nhất thiết là nguồn gốc của mọi thuộc tính |
-| Dùng chung IdP nghĩa là dùng chung mật khẩu giữa các ứng dụng | Ứng dụng liên kết có thể dựa vào bằng chứng mà không nhận mật khẩu IdP |
-| Có chữ ký là có thể tin mọi nội dung | Cần đúng nguồn, đối tượng nhận, điều kiện và ngữ nghĩa thuộc tính |
-| Email trùng nhau nghĩa là cùng tài khoản | Cần định danh liên kết và quy trình nối tài khoản an toàn |
-| Đăng nhập qua IdP đồng nghĩa đã có quyền | Phân quyền vẫn cần được áp dụng tại đúng tài nguyên và phạm vi |
-| Có SSO nghĩa là đăng xuất hoặc vô hiệu hóa một nơi sẽ kết thúc mọi phiên | Các phiên và token có vòng đời riêng, cần cơ chế phối hợp |
-| OAuth và OIDC có cùng mục đích đăng nhập | OAuth phục vụ cấp quyền; OIDC bổ sung lớp danh tính cho xác thực |
-| ID token dùng được cho mọi API | API cần loại token đúng với mô hình bảo vệ và audience của nó |
+| The IdP stores all user data | The IdP may use multiple sources; it is not necessarily the origin of every attribute |
+| Sharing an IdP means sharing passwords across applications | Federated applications can rely on evidence without receiving the IdP password |
+| Having a signature means all content can be trusted | Requires the right source, recipient, conditions, and attribute semantics |
+| Matching emails mean the same account | Requires federated identifiers and a secure account-linking process |
+| Signing in via IdP equals having permission | Authorization still must be enforced at the proper resources and scopes |
+| Having SSO means signing out or disabling in one place ends all sessions | Sessions and tokens have separate lifecycles, requiring coordinated mechanisms |
+| OAuth and OIDC share the same sign-in purpose | OAuth serves authorization; OIDC adds an identity layer for authentication |
+| An ID token works for any API | APIs require token types matching their protection model and audience |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Directory khác IdP ở những trách nhiệm nào?
-2. Vì sao một ứng dụng vẫn phải kiểm tra audience khi chữ ký token hợp lệ?
-3. Vì sao issuer và subject cần được xét cùng nhau khi ánh xạ tài khoản OIDC?
-4. Một phiên IdP còn hợp lệ có thể ảnh hưởng thế nào tới việc đăng nhập lại sau khi đăng xuất cục bộ?
-5. Vì sao chặn tài khoản tại IdP chưa đủ để xác nhận deprovisioning toàn bộ ứng dụng?
-6. Trong ví dụ quản lý chi phí, bên nào quyết định Lan được duyệt yêu cầu hoàn tiền của ai?
+1. In what responsibilities does a directory differ from an IdP?
+2. Why must an application still check the audience when a token signature is valid?
+3. Why must issuer and subject be evaluated together when mapping OIDC accounts?
+4. How can a still-valid IdP session affect signing back in after a local sign-out?
+5. Why is blocking an account at the IdP insufficient to confirm deprovisioning across all applications?
+6. In the expense management example, which party decides whose reimbursement requests Lan is allowed to approve?

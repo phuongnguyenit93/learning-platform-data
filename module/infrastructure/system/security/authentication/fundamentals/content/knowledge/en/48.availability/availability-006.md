@@ -1,65 +1,65 @@
-# Dependency outage
+# Dependency Outage
 
-**Dependency outage** là tình trạng một dịch vụ mà luồng xác thực phụ thuộc vào không thể đáp ứng đúng chức năng, độ trễ hoặc mức sẵn sàng đã cam kết. Sự cố có thể nằm ở identity provider, kho tài khoản, session store, MFA provider, token endpoint, KMS/HSM, DNS, mạng, hệ thống gửi email/SMS hoặc chính dịch vụ nội bộ. Khi một dependency ngừng hoạt động, người dùng có thể không đăng nhập được, không refresh được token, không hoàn tất MFA, không khôi phục được tài khoản hoặc không thể kết thúc phiên theo cách mong đợi.
+A **dependency outage** is a condition in which a service that an authentication flow depends on fails to deliver its committed functionality, latency, or availability. The failure may occur in the identity provider, account store, session store, MFA provider, token endpoint, KMS/HSM, DNS, network, email/SMS delivery systems, or internal services themselves. When a dependency goes down, users may fail to sign in, refresh tokens, complete MFA, recover accounts, or terminate sessions as expected.
 
-Khả năng sẵn sàng của xác thực không chỉ là giữ trang login hoạt động. Hệ thống phải duy trì đúng ranh giới bảo mật khi một thành phần lỗi: không cấp quyền trái phép để giữ trải nghiệm, không làm mất khả năng thu hồi credential, không tạo retry storm và không khiến một lỗi cục bộ lan thành outage toàn hệ thống. Mỗi luồng cần có chính sách rõ về timeout, retry, fallback, cache, fail-open/fail-closed và phục hồi.
+Authentication availability is not just keeping the login page up. The system must preserve trust boundaries when a component fails: never grant unauthorized access for UX convenience, never lose the ability to revoke credentials, never trigger retry storms, and never let a localized failure cascade into a system-wide outage. Every flow needs explicit policies for timeouts, retries, fallbacks, caching, fail-open/fail-closed behavior, and recovery.
 
-Bài học thuộc module **SECURITY_AUTHENTICATION_FUNDAMENTALS**. Module giúp người học hiểu xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản; đồng thời mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn. Trong chương **Availability**, bài này tập trung vào Dependency outage và cách giữ luồng xác thực an toàn khi dịch vụ phụ thuộc gặp sự cố.
+This lesson belongs to the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module. The module helps learners understand identity authentication from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery, while modeling trust boundaries, preventing phishing, replay, and login abuse, and designing secure authentication flows. Within the **Availability** chapter, this lesson focuses on dependency outages and keeping authentication flows secure when dependent services fail.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Vẽ dependency graph cho login, MFA, token issuance, token refresh, session validation và account recovery.
-2. Phân biệt lỗi của authentication dependency với lỗi của ứng dụng hoặc resource API.
-3. Xác định dependency critical, optional, synchronous và asynchronous trong từng luồng.
-4. Đặt timeout, retry, exponential backoff, jitter, circuit breaker và bulkhead phù hợp.
-5. Quyết định khi nào dùng cache, offline verification hoặc degraded mode mà không vượt ranh giới bảo mật.
-6. Phân biệt fail-closed, fail-open và graceful degradation theo loại hành động.
-7. Thiết kế fallback cho MFA, identity provider, token endpoint, session store và KMS/HSM.
-8. Định nghĩa SLI/SLO, error budget, RTO, RPO và dependency availability target.
-9. Xây dựng incident response, failover, recovery và reconciliation sau outage.
-10. Kiểm thử dependency failure, retry storm, stale cache, split brain, key rotation và phục hồi dịch vụ.
+1. Draw dependency graphs for login, MFA, token issuance, token refresh, session validation, and account recovery.
+2. Distinguish authentication dependency failures from application or resource API failures.
+3. Identify critical, optional, synchronous, and asynchronous dependencies per flow.
+4. Configure appropriate timeouts, retries, exponential backoff, jitter, circuit breakers, and bulkheads.
+5. Decide when to use caching, offline verification, or degraded mode without crossing security boundaries.
+6. Distinguish fail-closed, fail-open, and graceful degradation by action type.
+7. Design fallbacks for MFA, identity providers, token endpoints, session stores, and KMS/HSM.
+8. Define SLIs/SLOs, error budgets, RTOs, RPOs, and dependency availability targets.
+9. Build incident response, failover, recovery, and post-outage reconciliation.
+10. Test dependency failures, retry storms, stale caches, split-brain, key rotation, and service recovery.
 
-## 2. Dependency outage trong xác thực là gì?
+## 2. What Is a Dependency Outage in Authentication?
 
-Một authentication flow thường đi qua nhiều thành phần. Mỗi thành phần có thể hoạt động riêng lẻ nhưng tổng thể vẫn thất bại nếu một dependency quan trọng không đáp ứng.
+An authentication flow typically traverses multiple components. Each component may appear healthy individually while the end-to-end flow fails if a critical dependency stops responding.
 
-Ví dụ, một lần đăng nhập bằng password và MFA có thể cần:
-- Web/mobile client và DNS để tìm đúng endpoint.
-- API gateway hoặc load balancer để nhận request.
-- Identity service để điều phối xác thực.
-- Account database hoặc credential store để tra password verifier.
-- Password hashing service/runtime để xác minh password.
-- MFA provider hoặc TOTP verification service.
-- Session store để tạo session.
-- KMS/HSM để dùng encryption/signing key.
-- Event pipeline để ghi audit event quan trọng.
-- Email/SMS/push provider nếu flow gửi challenge hoặc thông báo.
+For example, a password-and-MFA login may require:
+- Web/mobile client and DNS to locate the right endpoint.
+- API gateway or load balancer to accept requests.
+- Identity service to orchestrate authentication.
+- Account database or credential store to look up password verifiers.
+- Password hashing service/runtime to verify passwords.
+- MFA provider or TOTP verification service.
+- Session store to create sessions.
+- KMS/HSM to use encryption/signing keys.
+- Event pipeline to record critical audit events.
+- Email/SMS/push provider if the flow sends challenges or notifications.
 
-Nếu một dependency không sẵn sàng, hệ thống phải biết luồng nào bị ảnh hưởng và hành động nào có thể tiếp tục an toàn.
+If a dependency is unavailable, the system must know which flows are impacted and which actions can safely continue.
 
-### 2.1. Không phải mọi dependency có cùng mức criticality
+### 2.1. Not All Dependencies Share the Same Criticality
 
-| Dependency | Luồng thường phụ thuộc | Ảnh hưởng khi outage |
+| Dependency | Commonly Dependent Flows | Outage Impact |
 | --- | --- | --- |
-| Identity provider / federation | SSO, external login | Không thể hoàn tất login mới qua provider đó. |
-| Account/credential database | Password verification, account state | Không thể xác minh credential hoặc trạng thái tài khoản. |
-| MFA service/provider | OTP, push, SMS, challenge | Người dùng không hoàn tất được factor tương ứng. |
-| Token endpoint | Authorization code exchange, refresh | Không cấp hoặc làm mới token được. |
-| JWKS/metadata endpoint | JWT signature verification, OIDC discovery | Có thể xác minh bằng cache hợp lệ; key mới có thể chưa dùng được. |
-| Session store | Tạo, đọc, revoke session | Có thể không xác định được session hiện tại hoặc không tạo phiên mới. |
-| KMS/HSM | Decrypt secret, sign token/assertion | Không thể thực hiện thao tác mật mã cần key. |
-| DNS/network/TLS | Kết nối tới dependency | Nhiều dependency có thể cùng mất kết nối. |
-| Email/SMS provider | Recovery, notification, OTP delivery | Một số flow bị chậm hoặc không thể hoàn tất. |
-| Audit/event pipeline | Audit, detection, investigation | Có thể thiếu bằng chứng nếu event không được buffer bền vững. |
-| Time service | Token expiry, TOTP, certificate validity | Clock skew có thể làm xác minh sai hoặc tạo quyết định không nhất quán. |
+| Identity provider / federation | SSO, external login | New logins through that provider cannot complete. |
+| Account/credential database | Password verification, account state | Credentials or account status cannot be verified. |
+| MFA service/provider | OTP, push, SMS, challenges | Users cannot complete the corresponding factor. |
+| Token endpoint | Authorization code exchange, refresh | Cannot issue or refresh tokens. |
+| JWKS/metadata endpoint | JWT signature verification, OIDC discovery | Valid cached keys may verify; new keys may be unusable. |
+| Session store | Create, read, revoke sessions | Current sessions may be unverifiable or new ones uncreatable. |
+| KMS/HSM | Decrypt secrets, sign tokens/assertions | Cryptographic operations requiring keys fail. |
+| DNS/network/TLS | Connectivity to dependencies | Multiple dependencies may lose connectivity simultaneously. |
+| Email/SMS provider | Recovery, notifications, OTP delivery | Certain flows stall or fail to complete. |
+| Audit/event pipeline | Auditing, detection, investigation | Evidence may be lost unless durably buffered. |
+| Time service | Token expiry, TOTP, certificate validity | Clock skew causes mis-validation or inconsistent decisions. |
 
-Một dependency có thể critical cho một hành động nhưng optional cho hành động khác. Ví dụ, email provider không cần cho passkey login thông thường, nhưng có thể cần cho một recovery flow. Đừng gắn một nhãn criticality duy nhất cho cả hệ thống; hãy đánh giá theo từng use case.
+A dependency may be critical for one action and optional for another. For example, an email provider is unnecessary for normal passkey logins, yet essential for an email-link recovery flow. Never assign a single criticality label across the entire system; assess per use case.
 
-### 2.2. Dependency graph
+### 2.2. Dependency Graph
 
-Sơ đồ minh họa các phụ thuộc của login và các luồng liên quan:
+Diagram illustrating dependencies across login and related flows:
 
 ~~~mermaid
 flowchart TD
@@ -82,162 +82,162 @@ flowchart TD
     TOK --> EVT
 ~~~
 
-Sơ đồ này không có nghĩa mọi login đều gọi mọi dependency. Login bằng passkey nội bộ có thể không cần external IdP; JWT resource server có thể xác minh chữ ký bằng JWKS cache mà không gọi token endpoint. Hãy vẽ graph theo flow thực tế, đánh dấu các cạnh synchronous và asynchronous, đồng thời xác định điểm nào nằm trong critical path.
+This diagram does not imply every login calls every dependency. A local passkey login may not need an external IdP; a JWT resource server may verify signatures via JWKS caches without calling the token endpoint. Draw graphs for actual flows, mark synchronous versus asynchronous edges, and identify the critical path.
 
-### 2.3. Synchronous và asynchronous dependency
+### 2.3. Synchronous vs. Asynchronous Dependencies
 
-- **Synchronous:** request phải chờ kết quả dependency trước khi tiếp tục, ví dụ password verifier lookup hoặc MFA verification.
-- **Asynchronous:** hệ thống có thể ghi event vào durable queue rồi xử lý sau, ví dụ analytics hoặc một số notification.
-- **Conditionally synchronous:** chỉ cần khi policy/flow được kích hoạt, ví dụ step-up MFA hoặc external federation.
-- **Background reconciliation:** xử lý trạng thái sau sự cố, ví dụ đối soát event, cập nhật cache hoặc retry notification.
+- **Synchronous:** the request must wait for the dependency result before proceeding, such as password verifier lookups or MFA verification.
+- **Asynchronous:** the system writes an event to a durable queue for later processing, such as analytics or certain notifications.
+- **Conditionally synchronous:** needed only when triggered by policy/flow, such as step-up MFA or external federation.
+- **Background reconciliation:** post-incident state processing, such as reconciling events, refreshing caches, or retrying notifications.
 
-Đẩy một thao tác sang queue không tự động làm nó optional. Nếu đó là audit bắt buộc trước một hành động đặc quyền, hệ thống cần xác nhận durable write trước khi commit hoặc có cơ chế transaction/outbox đủ tin cậy.
+Pushing an operation onto a queue does not automatically make it optional. If an audit record is mandatory before a privileged action, the system must confirm a durable write before commit or use a reliable transaction/outbox mechanism.
 
-## 3. Failure mode và blast radius
+## 3. Failure Modes and Blast Radius
 
-Dependency outage có nhiều dạng hơn một server tắt hẳn:
+Dependency outages take more forms than a completely dead server:
 
-- **Unavailable:** connection refused, DNS failure, service không có instance khỏe.
-- **Slow / degraded:** phản hồi rất chậm, timeout, queue backlog hoặc throughput giảm.
-- **Partial failure:** một region, tenant, account shard hoặc một endpoint lỗi.
-- **Incorrect response:** dữ liệu sai, key metadata cũ, status không nhất quán hoặc response bị lỗi định dạng.
-- **Overloaded:** dependency vẫn sống nhưng không xử lý được tải hiện tại.
-- **Network partition:** một số thành phần không thể liên lạc với nhau dù mỗi phía vẫn hoạt động.
-- **Credential/configuration failure:** client secret, certificate, trust bundle hoặc permission bị hết hạn/sai.
-- **Capacity exhaustion:** connection pool, thread pool, file descriptor, database connection hoặc quota cạn.
-- **Dependency chain failure:** lỗi ở một dịch vụ làm nhiều service phía sau cùng timeout.
+- **Unavailable:** connection refused, DNS failure, no healthy instances.
+- **Slow / degraded:** high latency, timeouts, queue backlogs, or reduced throughput.
+- **Partial failure:** a single region, tenant, account shard, or endpoint fails.
+- **Incorrect response:** corrupt data, stale key metadata, inconsistent status, or malformed responses.
+- **Overloaded:** the dependency is alive but cannot handle current load.
+- **Network partition:** components cannot reach one another even though each side remains running.
+- **Credential/configuration failure:** expired or mismatched client secrets, certificates, trust bundles, or permissions.
+- **Capacity exhaustion:** depleted connection pools, thread pools, file descriptors, database connections, or quotas.
+- **Dependency chain failure:** a failure in one service causes multiple upstream services to time out together.
 
-Một outage ngắn của dịch vụ MFA có thể gây login failure; nếu client retry liên tục, tải tăng thêm và làm dịch vụ phục hồi chậm hơn. Một lỗi DNS có thể đồng thời ảnh hưởng IdP, KMS và event broker, khiến đội vận hành nhầm là nhiều dịch vụ độc lập bị lỗi.
+A brief MFA outage can cause login failures; if clients retry aggressively, load rises further and slows recovery. A DNS failure can affect the IdP, KMS, and event broker simultaneously, leading operators to mistake a single root cause for multiple independent failures.
 
-### 3.1. Failure mode matrix
+### 3.1. Failure Mode Matrix
 
-| Failure mode | Dấu hiệu | Rủi ro chính |
+| Failure Mode | Symptoms | Primary Risk |
 | --- | --- | --- |
-| Timeout tăng | p95/p99 latency tăng, request pending | Thread/connection bị giữ, retry chồng lặp. |
-| DNS không phân giải | NXDOMAIN, SERVFAIL, resolver timeout | Nhiều dependency cùng mất kết nối. |
-| KMS unavailable | Sign/decrypt operation lỗi | Không thể ký token hoặc giải mã shared secret. |
-| Session store partition | Một số node không đọc được session | Login/logout và revoke không nhất quán. |
-| IdP outage | OIDC callback/token exchange thất bại | SSO login bị gián đoạn. |
-| MFA delivery outage | Challenge không tới người dùng | Người dùng không hoàn tất factor. |
-| Token endpoint outage | Refresh request lỗi | App đang có access token còn hạn vẫn có thể hoạt động một thời gian. |
-| JWKS rotation mismatch | Unknown key ID hoặc key cache cũ | Token mới không xác minh được; token không tin cậy không được chấp nhận. |
-| Audit queue full | Event không thể ghi bền vững | Thiếu audit evidence hoặc backpressure. |
-| Clock skew | TOTP/token/certificate validity lệch | False rejection hoặc kiểm tra thời hạn sai. |
+| Rising timeouts | p95/p99 latency spikes, pending requests | Threads/connections held; cascading retries. |
+| DNS resolution failure | NXDOMAIN, SERVFAIL, resolver timeouts | Many dependencies lose connectivity together. |
+| KMS unavailable | Sign/decrypt operations fail | Cannot sign tokens or decrypt shared secrets. |
+| Session store partition | Some nodes cannot read sessions | Inconsistent logins, logouts, and revocations. |
+| IdP outage | OIDC callbacks/token exchanges fail | SSO logins disrupted. |
+| MFA delivery outage | Challenges fail to reach users | Users cannot complete factors. |
+| Token endpoint outage | Refresh requests fail | Apps holding unexpired access tokens can still operate briefly. |
+| JWKS rotation mismatch | Unknown key IDs or stale key caches | New tokens fail verification; untrusted tokens must still be rejected. |
+| Audit queue full | Events cannot persist durably | Lost audit evidence or backpressure. |
+| Clock skew | TOTP/token/certificate validity diverges | False rejections or skewed expiry enforcement. |
 
-### 3.2. Blast radius
+### 3.2. Blast Radius
 
-Đánh giá outage theo:
-- Số lượng người dùng, tenant, region và client bị ảnh hưởng.
-- Luồng nào bị lỗi: login mới, refresh, API access, logout, recovery hay admin action.
-- Quyền và dữ liệu nào có thể bị tác động.
-- Có dependency dùng chung giữa nhiều service không.
-- Có fallback nào đang được sử dụng và thời gian dữ liệu có thể stale.
-- Có nguy cơ lỗi lan sang hệ thống khác do retry hoặc failover không.
+Assess outages across:
+- Number of affected users, tenants, regions, and clients.
+- Which flows fail: new logins, refreshes, API access, logouts, recovery, or admin actions.
+- Which privileges and data may be impacted.
+- Whether dependencies are shared across multiple services.
+- Which fallbacks are active and how long data may remain stale.
+- Whether failures could spread to other systems via retries or failover.
 
-Không kết luận “authentication down” chỉ từ một endpoint login. Cần đo riêng login, token refresh, session validation, logout, MFA enrollment và account recovery.
+Never conclude "authentication is down" from a single login endpoint. Measure login, token refresh, session validation, logout, MFA enrollment, and account recovery separately.
 
-## 4. Phân loại dependency theo critical path
+## 4. Classifying Dependencies on the Critical Path
 
-Với mỗi use case, liệt kê dependency cần thiết và điều kiện để có thể tiếp tục.
+For each use case, list required dependencies and conditions for continuing safely.
 
-Ví dụ:
+Examples:
 
-| Use case | Critical dependency | Có thể degraded như thế nào? |
+| Use Case | Critical Dependencies | How Can It Degrade Safely? |
 | --- | --- | --- |
-| Password login | Account store, password verifier, policy engine, session/token issuer | Chỉ dùng cache nếu freshness và revocation policy cho phép; không bỏ qua password verification. |
-| Passkey login | WebAuthn verifier, credential store, challenge/state store, session issuer | Không thể bỏ challenge/origin/signature checks; có thể fallback sang factor khác đã đăng ký. |
-| MFA login | Factor verifier hoặc provider, transaction state | Chỉ fallback sang factor thay thế đã được xác minh và policy cho phép. |
-| SSO login | Trusted IdP, callback validation, token exchange | Dùng IdP khác đã cấu hình hoặc local credential nếu tài khoản hỗ trợ. |
-| API access với JWT | Signature verification key, issuer/audience/time checks, authorization data | Dùng JWKS cache còn hợp lệ; không bỏ signature/claim validation. |
-| API access với opaque token | Introspection endpoint hoặc trạng thái token cache | Có thể dùng cache ngắn theo policy; nếu không đủ freshness thì từ chối. |
-| Refresh token | Authorization server/token endpoint, client binding | Giữ access token còn hạn; chờ retry an toàn hoặc yêu cầu đăng nhập lại. |
-| Logout/revocation | Session/token store và issuer revocation endpoint | Chặn local session ngay; remote revoke có thể pending và cần retry. |
-| Account recovery | Recovery service, account store, verified delivery/factor | Có thể cho người dùng bắt đầu yêu cầu nhưng không hoàn tất nếu không xác minh được. |
-| Admin credential change | Identity store, MFA/step-up, durable audit | Thường fail-closed nếu không thể xác minh actor hoặc ghi audit bắt buộc. |
+| Password login | Account store, password verifier, policy engine, session/token issuer | Use caches only if freshness and revocation policies allow; never skip password verification. |
+| Passkey login | WebAuthn verifier, credential store, challenge/state store, session issuer | Cannot skip challenge/origin/signature checks; may fall back to another registered factor. |
+| MFA login | Factor verifier or provider, transaction state | Fall back only to a verified, policy-permitted alternative factor. |
+| SSO login | Trusted IdP, callback validation, token exchange | Use another configured IdP or local credentials if the account supports them. |
+| API access with JWT | Signature verification keys, issuer/audience/time checks, authorization data | Use valid JWKS caches; never skip signature/claim validation. |
+| API access with opaque token | Introspection endpoint or token status cache | Short-lived cache per policy; deny if freshness is insufficient. |
+| Refresh token | Authorization server/token endpoint, client binding | Keep unexpired access tokens; wait for safe retry or require re-login. |
+| Logout/revocation | Session/token store and issuer revocation endpoint | Block local session immediately; remote revoke may stay pending and retry. |
+| Account recovery | Recovery service, account store, verified delivery/factor | May let users initiate requests, but never complete without verification. |
+| Admin credential change | Identity store, MFA/step-up, durable audit | Typically fail-closed if actor cannot be verified or mandatory audit cannot persist. |
 
-Criticality không chỉ là “có cần cho request thành công không”. Cần hỏi thêm: nếu dependency mất, có cách tiếp tục mà vẫn giữ được authentication assurance, authorization và revocation semantics không?
+Criticality is not merely "is it needed for the request to succeed?" Also ask: if the dependency disappears, can execution continue while preserving authentication assurance, authorization, and revocation semantics?
 
-## 5. Fail-closed, fail-open và graceful degradation
+## 5. Fail-Closed, Fail-Open, and Graceful Degradation
 
-### 5.1. Fail-closed
+### 5.1. Fail-Closed
 
-Khi không thể xác minh một điều kiện bảo mật cần thiết, hệ thống từ chối hành động. Ví dụ:
-- Không thể xác minh password hoặc passkey assertion.
-- Không thể kiểm tra MFA bắt buộc.
-- Không xác minh được chữ ký token.
-- Không thể xác định account bị disabled hay credential đã revoked trong một hành động nhạy cảm.
-- Không thể xác thực administrator trước khi thay recovery factor.
-- Không thể ghi audit bắt buộc cho một hành động đặc quyền nếu policy yêu cầu durable audit trước commit.
+When a required security condition cannot be verified, the system denies the action. Examples:
+- Cannot verify password or passkey assertion.
+- Cannot verify mandatory MFA.
+- Cannot verify token signature.
+- Cannot determine whether an account is disabled or credentials are revoked for a sensitive action.
+- Cannot authenticate an administrator before changing a recovery factor.
+- Cannot write mandatory audits for a privileged action if policy requires durable audit prior to commit.
 
-Fail-closed có thể làm giảm availability, nhưng tránh biến lỗi dependency thành cấp quyền ngoài ý muốn.
+Fail-closed may reduce availability, yet prevents dependency errors from turning into unintended access grants.
 
-### 5.2. Fail-open
+### 5.2. Fail-Open
 
-Hệ thống tiếp tục hành động dù một dependency bảo mật không phản hồi. Điều này có thể phù hợp với một số chức năng không nhạy cảm hoặc tín hiệu phụ, nhưng nguy hiểm nếu áp dụng cho credential verification, MFA bắt buộc, authorization hoặc revocation.
+The system proceeds even when a security dependency fails to respond. This may be acceptable for non-sensitive functions or secondary signals, but is dangerous for credential verification, mandatory MFA, authorization, or revocation.
 
-Ví dụ không nên fail-open:
-- MFA provider timeout nên tự động bỏ qua MFA.
-- KMS không ký được token nên dùng một khóa mặc định hardcoded.
-- Session store không đọc được nên coi mọi session là active.
-- Introspection timeout nên mặc định opaque token còn active.
-- Recovery email không gửi được nên bỏ qua recovery proof.
+Examples of unsafe fail-open behavior:
+- MFA provider times out, so MFA is automatically skipped.
+- KMS cannot sign tokens, so a hardcoded default key is used.
+- Session store is unreadable, so all sessions are assumed active.
+- Introspection times out, so opaque tokens are assumed active.
+- Recovery email cannot be sent, so recovery proof is skipped.
 
-Nếu cân nhắc fail-open, cần chứng minh hành động vẫn được bảo vệ bởi một cơ chế độc lập có mức assurance tương đương, phạm vi hẹp, thời gian ngắn và có audit.
+If fail-open is ever considered, prove the action remains protected by an independent mechanism with equivalent assurance, narrow scope, short duration, and auditing.
 
-### 5.3. Graceful degradation
+### 5.3. Graceful Degradation
 
-Graceful degradation giữ lại phần chức năng an toàn khi một dependency lỗi. Ví dụ:
-- Nếu một IdP ngoài bị lỗi, vẫn cho phép login bằng passkey/password nội bộ đã đăng ký nếu policy cho phép.
-- Nếu token endpoint tạm lỗi, app tiếp tục dùng access token đã được cấp và còn hạn; không kéo dài expiry.
-- Nếu JWKS endpoint không truy cập được, resource server dùng key cache còn trong freshness window đã định nghĩa.
-- Nếu một kênh MFA không khả dụng, cho phép factor thay thế đã enroll và được policy chấp nhận.
-- Nếu email notification chậm, vẫn ghi audit event và xếp hàng gửi lại; không bỏ qua proof của recovery.
-- Nếu analytics pipeline lỗi, buffer hoặc bỏ telemetry không thiết yếu; audit đặc quyền vẫn phải theo durability policy.
+Graceful degradation preserves safe functionality when a dependency fails. Examples:
+- If an external IdP fails, still allow logins with registered local passkeys/passwords if policy permits.
+- If the token endpoint fails briefly, apps continue using already-issued unexpired access tokens without extending expiry.
+- If the JWKS endpoint is unreachable, resource servers use cached keys within the defined freshness window.
+- If one MFA channel is unavailable, permit another enrolled, policy-approved factor.
+- If email notifications slow down, record audit events and queue notifications for retry without skipping recovery proofs.
+- If the analytics pipeline fails, buffer or drop non-essential telemetry; privileged audits must still follow durability policy.
 
-Graceful degradation phải có giới hạn rõ: loại người dùng, hành động, thời gian, assurance và dữ liệu được phép truy cập. Không biến chế độ tạm thời thành policy lâu dài.
+Graceful degradation requires explicit bounds: user classes, actions, duration, assurance, and permitted data. Never turn temporary modes into permanent policies.
 
-### 5.4. Decision matrix
+### 5.4. Decision Matrix
 
-| Hành động | Dependency bảo mật không sẵn sàng | Quyết định thường phù hợp |
+| Action | Security Dependency Unavailable | Typical Appropriate Decision |
 | --- | --- | --- |
-| Login bằng password khi credential store lỗi | Không xác minh được password | Fail-closed. |
-| Login có MFA bắt buộc nhưng provider chính lỗi | Không xác minh factor | Dùng factor thay thế đã enroll hoặc từ chối. |
-| API với JWT đã xác minh và còn hạn | Token signature/claims vẫn kiểm tra được bằng key cache hợp lệ | Tiếp tục theo cache policy và authorization hiện hành. |
-| API với opaque token, introspection lỗi | Không biết token active hay revoked | Dùng cache rất ngắn nếu policy cho phép; nếu không, fail-closed. |
-| Refresh token endpoint lỗi | Không cấp token mới | Giữ access token còn hạn; không tự gia hạn. |
-| Logout local khi remote revoke lỗi | Không liên hệ được issuer | Chặn local session, ghi revoke pending và retry an toàn. |
-| Password reset/recovery proof không kiểm tra được | Không xác minh quyền sở hữu account | Fail-closed cho bước hoàn tất. |
-| Analytics pipeline lỗi | Telemetry không thiết yếu | Degrade hoặc buffer. |
-| Admin thay MFA/recovery factor, audit store lỗi | Không đảm bảo audit bắt buộc | Thường fail-closed hoặc yêu cầu quy trình break-glass có kiểm soát. |
+| Password login when credential store fails | Cannot verify password | Fail-closed. |
+| Login requiring MFA when primary provider fails | Cannot verify factor | Use enrolled alternative factor or deny. |
+| API with verified unexpired JWT | Signature/claims still verifiable via valid cached key | Continue per cache policy and current authorization. |
+| API with opaque token, introspection down | Unknown whether token is active or revoked | Very short cache if policy allows; otherwise fail-closed. |
+| Refresh token endpoint down | Cannot issue new tokens | Keep unexpired access tokens; do not extend expiry. |
+| Local logout when remote revoke fails | Cannot reach issuer | Block local session, record pending revoke, and retry safely. |
+| Password reset/recovery proof unverifiable | Cannot prove account ownership | Fail-closed on completion. |
+| Analytics pipeline down | Non-essential telemetry | Degrade or buffer. |
+| Admin modifies MFA/recovery factor, audit store down | Mandatory audit unguaranteed | Usually fail-closed or require controlled break-glass procedure. |
 
-## 6. Timeout, retry và exponential backoff
+## 6. Timeouts, Retries, and Exponential Backoff
 
-Timeout phải nhỏ hơn thời gian tổng mà request có thể chiếm trong critical path. Nếu một request login có ngân sách 3 giây, không thể cho từng dependency timeout 5 giây rồi kỳ vọng login hoàn thành trong 3 giây.
+Timeouts must be shorter than the total time budget a request may occupy on the critical path. If a login request has a 3-second budget, individual dependencies cannot have 5-second timeouts and still finish in 3 seconds.
 
-### 6.1. Timeout budget
+### 6.1. Timeout Budgets
 
-Xác định:
-- End-to-end deadline của request.
+Specify:
+- End-to-end request deadline.
 - Connect timeout.
 - Read/response timeout.
 - Queue wait timeout.
-- Thời gian còn lại cho bước tiếp theo.
-- Số lần retry tối đa.
+- Remaining time for subsequent steps.
+- Maximum retry count.
 
-Truyền deadline/cancellation xuống các dependency để request đã hết thời gian không tiếp tục giữ connection hoặc thực hiện công việc không còn cần thiết. Không dùng timeout vô hạn cho authentication request.
+Propagate deadlines/cancellations to dependencies so already-timed-out requests stop holding connections or executing wasted work. Never use infinite timeouts on authentication requests.
 
-### 6.2. Retry có kiểm soát
+### 6.2. Controlled Retries
 
-Retry phù hợp với lỗi transient như connection reset hoặc 503, nhưng phải xét tính idempotent:
-- Không retry password hashing local như một lời giải cho database outage.
-- Không blind-retry refresh token nếu rotation có thể đã commit ở server.
-- Không retry recovery completion hoặc thay đổi credential nếu request có thể đã commit mà response bị mất, trừ khi có idempotency key/transaction semantics.
-- Không retry vô hạn khi nhận 401/403 hoặc lỗi credential/configuration.
-- Tôn trọng Retry-After nếu dependency trả về.
+Retries fit transient faults such as connection resets or `503`, subject to idempotency:
+- Never retry local password hashing as a workaround for a database outage.
+- Never blind-retry refresh tokens when rotation may already have committed server-side.
+- Never retry recovery completion or credential changes if the request might have committed and lost its response, unless idempotency keys/transaction semantics exist.
+- Never infinitely retry `401`/`403` or credential/configuration errors.
+- Respect `Retry-After` if returned by the dependency.
 
-### 6.3. Exponential backoff và jitter
+### 6.3. Exponential Backoff and Jitter
 
-Một chiến lược minh họa:
+Illustrative strategy:
 
 ~~~text
 for attempt in 1..maxAttempts:
@@ -260,27 +260,27 @@ for attempt in 1..maxAttempts:
 return dependencyUnavailable
 ~~~
 
-Backoff giảm tần suất retry; jitter tránh nhiều client retry đồng loạt sau khi dependency phục hồi. Đặt retry budget tổng thể và giới hạn số request retry ở mọi tầng. Nếu gateway, service và SDK đều retry ba lần, một request có thể tạo nhiều lần gọi downstream hơn dự kiến.
+Backoff reduces retry frequency; jitter prevents clients from retrying simultaneously once a dependency recovers. Enforce overall retry budgets and cap retries across all layers. If the gateway, service, and SDK each retry three times, one request can trigger far more downstream calls than intended.
 
-### 6.4. Retry storm
+### 6.4. Retry Storms
 
-Retry storm xảy ra khi nhiều client cùng retry dependency đang quá tải, làm tải tăng thêm và kéo dài outage. Biện pháp:
+Retry storms happen when many clients retry an overloaded dependency simultaneously, amplifying load and prolonging the outage. Countermeasures:
 - Exponential backoff + jitter.
-- Retry budget theo service/client.
-- Circuit breaker.
-- Rate limit và load shedding.
-- Bulkhead/connection pool riêng.
-- Giảm fan-out trong request critical path.
-- Không retry lỗi không thể phục hồi bằng retry.
+- Per-service/client retry budgets.
+- Circuit breakers.
+- Rate limiting and load shedding.
+- Separate bulkheads/connection pools.
+- Reduced fan-out on the request critical path.
+- Never retrying non-recoverable errors.
 
-## 7. Circuit breaker, bulkhead và load shedding
+## 7. Circuit Breakers, Bulkheads, and Load Shedding
 
-### 7.1. Circuit breaker
+### 7.1. Circuit Breakers
 
-Circuit breaker ngăn gọi một dependency liên tục khi nó đang lỗi:
-- **Closed:** request được phép đi qua; theo dõi failure/latency.
-- **Open:** tạm ngừng gọi dependency và trả lỗi nhanh hoặc dùng fallback đã định nghĩa.
-- **Half-open:** cho một số probe giới hạn để kiểm tra dependency đã phục hồi chưa.
+Circuit breakers stop repeatedly calling a failing dependency:
+- **Closed:** requests pass through; failures/latency are tracked.
+- **Open:** halt calls to the dependency and fail fast or apply a defined fallback.
+- **Half-open:** permit limited probes to test whether the dependency has recovered.
 
 ~~~mermaid
 stateDiagram-v2
@@ -291,451 +291,451 @@ stateDiagram-v2
     HalfOpen --> Open: Probe fails
 ~~~
 
-Circuit breaker không phải cache và không tự tạo fallback. Khi breaker open, caller phải có hành vi được thiết kế: dùng dữ liệu cache hợp lệ, chuyển sang provider khác đã tin cậy hoặc trả lỗi có kiểm soát. Không chuyển sang bỏ qua authentication.
+A circuit breaker is not a cache and does not invent fallbacks. When open, callers must execute a designed behavior: use valid cached data, fail over to another trusted provider, or return a controlled error. Never switch to bypassing authentication.
 
-### 7.2. Bulkhead
+### 7.2. Bulkheads
 
-Bulkhead cô lập tài nguyên để một dependency lỗi không chiếm hết thread, connection hoặc worker của service:
-- Connection pool riêng cho IdP, KMS, session store và notification.
-- Giới hạn concurrent request tới MFA provider.
-- Queue riêng cho email/SMS thay vì dùng chung worker với login.
-- Giới hạn số tác vụ recovery nền.
-- Tách critical authentication path khỏi analytics/telemetry.
+Bulkheads isolate resources so one failing dependency does not exhaust all threads, connections, or workers:
+- Dedicated connection pools for IdP, KMS, session store, and notifications.
+- Bounded concurrent requests to MFA providers.
+- Dedicated queues for email/SMS instead of sharing workers with login.
+- Limits on background recovery tasks.
+- Separate critical authentication paths from analytics/telemetry.
 
-Nếu SMS provider treo, worker gửi SMS không nên chiếm hết thread phục vụ password verification.
+If an SMS provider hangs, SMS workers must not exhaust threads serving password verification.
 
-### 7.3. Load shedding
+### 7.3. Load Shedding
 
-Khi quá tải, hệ thống có thể từ chối sớm request ít ưu tiên để bảo vệ chức năng cốt lõi:
-- Giới hạn login attempt theo account/client/source/risk.
-- Ưu tiên session validation hoặc token operations quan trọng theo policy.
-- Tạm hoãn analytics và notification không thiết yếu.
-- Trả 429/503 có Retry-After phù hợp.
-- Không tăng tài nguyên vô hạn hoặc tiếp tục nhận request mà service không thể xử lý.
+Under overload, systems can reject lower-priority requests early to protect core functionality:
+- Rate limit login attempts by account/client/source/risk.
+- Prioritize session validation or critical token operations per policy.
+- Defer non-essential analytics and notifications.
+- Return `429`/`503` with an appropriate `Retry-After`.
+- Never scale resources unboundedly or keep accepting requests the service cannot handle.
 
-Load shedding phải công bằng và không tạo đường vòng cho attacker. Không dùng một IP đơn lẻ làm tiêu chí duy nhất vì NAT/VPN và botnet.
+Load shedding must be fair and not create bypasses for attackers. Never use a single IP as the sole criterion because of NATs/VPNs and botnets.
 
-## 8. Cache và offline verification
+## 8. Caching and Offline Verification
 
-Cache có thể tăng availability nhưng tạo rủi ro stale data. Cần xác định dữ liệu nào được cache, freshness window, invalidation, nguồn gốc và hành vi khi quá hạn.
+Caching increases availability but introduces stale-data risk. Specify which data is cached, freshness windows, invalidation, provenance, and expiration behavior.
 
-### 8.1. JWKS và JWT verification
+### 8.1. JWKS and JWT Verification
 
-Resource server có thể xác minh JWT access token offline bằng public key đã cache. Nếu JWKS endpoint tạm lỗi:
-- Dùng key cache đã lấy từ issuer tin cậy, còn trong freshness window.
-- Kiểm tra signature, issuer, audience, expiry, not-before và token profile như bình thường.
-- Chỉ chấp nhận key ID đã biết và key algorithm được cho phép.
-- Không chấp nhận token chỉ vì JWKS fetch lỗi.
-- Nếu token dùng key mới chưa có trong cache, không thể xác minh an toàn; trả lỗi tạm thời hoặc thử refresh JWKS theo policy.
-- Khi cache vượt max-stale, quyết định fail-closed cho resource/action cần đảm bảo trust freshness.
+Resource servers can verify JWT access tokens offline with cached public keys. If the JWKS endpoint temporarily fails:
+- Use cached keys fetched from a trusted issuer within the freshness window.
+- Validate signature, issuer, audience, expiry, not-before, and token profile as usual.
+- Accept only known key IDs and permitted algorithms.
+- Never accept tokens merely because JWKS fetch failed.
+- If a token uses a new uncached key, safe verification is impossible; return a temporary error or attempt a policy-bounded JWKS refresh.
+- Once caches exceed `max-stale`, fail closed for resources/actions needing guaranteed trust freshness.
 
-JWKS cache cần xử lý key rotation. Cache quá ngắn có thể làm API phụ thuộc IdP thường xuyên; cache quá dài làm key bị thu hồi/rotation chậm được nhận biết. Định nghĩa TTL, max-stale, refresh-ahead và cách xử lý unknown kid.
+JWKS caches must handle key rotation. Too-short caches increase real-time IdP dependence; too-long caches delay recognition of revoked/rotated keys. Define TTL, `max-stale`, refresh-ahead, and unknown `kid` behavior.
 
-### 8.2. Introspection và opaque token
+### 8.2. Introspection and Opaque Tokens
 
-Opaque access token thường cần introspection hoặc trạng thái tập trung. Nếu introspection outage:
-- Cache kết quả active/inactive trong thời gian ngắn theo risk.
-- Không biến timeout thành active.
-- Cache inactive có thể tiếp tục từ chối trong một khoảng ngắn an toàn.
-- Cache active phải có TTL phù hợp với revocation SLA.
-- Với API nhạy cảm, fail-closed khi không kiểm tra được trạng thái mới nhất.
+Opaque access tokens usually require introspection or centralized state. During an introspection outage:
+- Cache `active`/`inactive` results briefly per risk.
+- Never convert timeouts into `active`.
+- Cached `inactive` results may continue denying safely for a short window.
+- Cached `active` results must have TTLs aligned with the revocation SLA.
+- For sensitive APIs, fail closed when the latest state cannot be verified.
 
-### 8.3. Account và authorization cache
+### 8.3. Account and Authorization Caches
 
-Cache account status, role hoặc membership có thể khiến tài khoản đã disabled vẫn truy cập hoặc quyền đã bị thu hồi vẫn còn. Cần:
-- TTL ngắn hơn với quyền nhạy cảm.
-- Version/epoch để invalidate cache.
-- Event-driven invalidation có retry và reconciliation.
-- Recheck online cho hành động đặc quyền.
-- Không dùng stale account state vô thời hạn.
+Caching account status, roles, or memberships can let disabled accounts keep access or revoked permissions linger. Requirements:
+- Shorter TTLs for sensitive privileges.
+- Versions/epochs to invalidate caches.
+- Event-driven invalidation with retries and reconciliation.
+- Online re-checks for privileged actions.
+- Never rely on stale account state indefinitely.
 
-### 8.4. Cache không phải nguồn chân lý
+### 8.4. Caches Are Not the Source of Truth
 
-Cache là bản sao có thời hạn. Khi cache và source of truth không đồng bộ, phải biết bên nào thắng và trong bao lâu. Ghi rõ max-stale, consistency model và cách xử lý khi không thể xác minh freshness.
+A cache is a time-bounded copy. When cache and source of truth diverge, define which wins and for how long. Document `max-stale`, consistency models, and handling when freshness cannot be verified.
 
-## 9. Availability của từng authentication dependency
+## 9. Availability per Authentication Dependency
 
-### 9.1. External Identity Provider
+### 9.1. External Identity Providers
 
-Khi IdP ngoài outage:
-- Không khởi tạo login mới qua provider đang lỗi nếu không thể xác minh callback/token.
-- Dùng local passkey/password hoặc IdP dự phòng chỉ khi đã đăng ký, liên kết identity an toàn và policy cho phép.
-- Cache discovery metadata/JWKS theo chuẩn và freshness policy; không dùng endpoint do client tùy ý cung cấp.
-- Giữ transaction state/nonce đúng thời hạn; không replay callback sau outage.
-- Không tự tạo local account mới chỉ vì provider trả lỗi.
-- Thông báo trạng thái gián đoạn rõ ràng và cung cấp đường hỗ trợ phù hợp.
+When an external IdP suffers an outage:
+- Do not initiate new logins via the broken provider if callbacks/tokens cannot be verified.
+- Use local passkeys/passwords or a backup IdP only when pre-registered, securely linked, and permitted by policy.
+- Cache discovery metadata/JWKS per standards and freshness policies; never use arbitrary client-supplied endpoints.
+- Enforce transaction `state`/`nonce` lifetimes; never replay callbacks after outages.
+- Never auto-create local accounts just because the provider errored.
+- Clearly communicate disruption status and offer appropriate support channels.
 
-IdP dự phòng cần được thiết kế trước: mapping subject, account linking, assurance, MFA policy, issuer trust và account recovery. Không chuyển tự động sang một IdP khác chỉ vì nó phản hồi nhanh hơn.
+Backup IdPs must be designed upfront: subject mapping, account linking, assurance, MFA policies, issuer trust, and account recovery. Never switch automatically to another IdP merely because it answers faster.
 
-### 9.2. Account database và credential store
+### 9.2. Account Databases and Credential Stores
 
-Nếu credential database không sẵn sàng:
-- Không thể xác minh password hoặc account state một cách đáng tin.
-- Không dùng password hash cache cũ làm bằng chứng account vẫn active nếu policy không cho phép.
-- Có thể failover sang replica đồng bộ/được kiểm soát nếu đảm bảo consistency và freshness.
-- Hạn chế retry và connection pool để không làm database quá tải.
-- Không cho phép login bằng một default account hoặc bypass credential verification.
+If the credential database is unavailable:
+- Passwords or account status cannot be reliably verified.
+- Never use stale password hash caches as proof an account remains active unless policy permits.
+- Fail over to synchronous/controlled replicas if consistency and freshness are guaranteed.
+- Cap retries and connection pools to avoid overloading the database.
+- Never allow login via a default account or bypass credential verification.
 
-Nếu database read-only nhưng đọc được dữ liệu nhất quán, một số flow chỉ đọc có thể tiếp tục; thay đổi password, enroll factor, recovery và revoke có thể phải tạm dừng.
+If the database is read-only yet readable consistently, some read-only flows may proceed; password changes, factor enrollments, recovery, and revocations may have to pause.
 
-### 9.3. MFA provider
+### 9.3. MFA Providers
 
-Nếu push/SMS provider lỗi:
-- Cho phép TOTP/passkey/security key đã enroll nếu policy chấp nhận.
-- Không tự động bỏ qua MFA.
-- Không gửi vô hạn challenge mới.
-- Có rate limit, resend cooldown và thông báo trạng thái.
-- Nếu factor duy nhất không khả dụng, dừng flow và dùng account recovery có xác minh.
-- Không chuyển sang email link yếu hơn chỉ vì email provider đang hoạt động, trừ khi policy assurance cho phép.
+If push/SMS providers fail:
+- Allow enrolled TOTP/passkeys/security keys if policy accepts them.
+- Never silently skip MFA.
+- Never send unbounded new challenges.
+- Enforce rate limits, resend cooldowns, and status messages.
+- If the only factor is unavailable, halt the flow and route to verified account recovery.
+- Never drop to weaker email links simply because the email provider is up, unless assurance policy permits.
 
-Tách outage của delivery provider khỏi verifier. Ví dụ SMS gateway lỗi không nhất thiết làm TOTP verifier lỗi; passkey local có thể vẫn hoạt động.
+Separate delivery provider outages from verifiers. For example, an SMS gateway outage does not break TOTP verifiers; local passkeys can remain functional.
 
-### 9.4. Token endpoint và refresh token
+### 9.4. Token Endpoints and Refresh Tokens
 
-Nếu token endpoint outage:
-- Access token còn hạn có thể tiếp tục dùng theo audience/scope và resource server policy.
-- Không kéo dài exp hoặc sửa claim ở client.
-- Không gửi refresh token tới resource server.
-- Dùng backoff/jitter và single-flight để tránh nhiều refresh request.
-- Xử lý timeout mơ hồ theo contract của issuer, đặc biệt khi refresh token rotation.
-- Khi access token hết hạn, yêu cầu retry sau hoặc login lại nếu không thể refresh an toàn.
+If the token endpoint suffers an outage:
+- Unexpired access tokens may continue being used per audience/scope and resource server policy.
+- Never extend `exp` or tamper with claims on the client.
+- Never send refresh tokens to resource servers.
+- Use backoff/jitter and single-flight to avoid concurrent refresh calls.
+- Handle ambiguous timeouts per issuer contract, especially with refresh token rotation.
+- Once access tokens expire, prompt retry later or re-login if safe refresh is impossible.
 
-### 9.5. Session store
+### 9.5. Session Stores
 
-Nếu session store lỗi:
-- Không mặc định session không tìm thấy nghĩa là active.
-- Không tạo session giả hoặc dùng session ID mặc định.
-- Có thể failover sang replica/quorum theo consistency policy.
-- Nếu session validation không thể hoàn tất, từ chối request cần authentication.
-- Với logout, chặn local session và ghi revoke pending nếu remote store/IdP không truy cập được.
-- Khi store phục hồi, đối soát session revoke, expiry và rotation để không hồi sinh phiên cũ.
+If the session store fails:
+- Never assume an unfound session is active.
+- Never fabricate sessions or fall back to default session IDs.
+- Fail over to replicas/quorums per consistency policy.
+- If session validation cannot complete, reject requests requiring authentication.
+- On logout, block local sessions and record pending revocations if remote stores/IdPs are unreachable.
+- When the store recovers, reconcile revocations, expiries, and rotations so old sessions are not resurrected.
 
 ### 9.6. KMS/HSM
 
-Nếu KMS/HSM lỗi:
-- Không dùng hardcoded fallback key hoặc key không rõ nguồn.
-- Dừng thao tác cần decrypt/sign nếu không có key operation hợp lệ.
-- Có thể tiếp tục xác minh JWT bằng public key đã cache; việc ký token mới có thể vẫn không khả dụng.
-- Cache public key khác với cache private key; không export private signing key chỉ để tăng availability.
-- Dùng multi-region KMS/HSM hoặc key replica theo thiết kế, có policy và audit.
-- Theo dõi quota, throttling, latency và certificate/key expiry.
+If KMS/HSM fails:
+- Never use hardcoded fallback keys or untrusted keys.
+- Stop operations requiring decrypt/sign if no valid key operation exists.
+- JWT verification may continue using cached public keys; minting new tokens may remain unavailable.
+- Caching public keys differs from caching private keys; never export private signing keys just to boost availability.
+- Use multi-region KMS/HSM or key replicas by design, with policy and auditing.
+- Monitor quotas, throttling, latency, and certificate/key expiries.
 
-### 9.7. Email/SMS và account recovery
+### 9.7. Email/SMS and Account Recovery
 
-Nếu email/SMS provider outage:
-- Cho phép bắt đầu recovery request và trả thông báo trung tính nếu policy cho phép.
-- Không đánh dấu recovery hoàn tất trước khi proof được xác minh.
-- Xếp hàng notification với TTL, retry budget và idempotency.
-- Cung cấp factor recovery thay thế đã đăng ký, nếu assurance tương đương.
-- Không chuyển sang support override không có xác minh độc lập.
-- Giám sát queue backlog và thông báo khi delivery bị chậm.
+If email/SMS providers suffer an outage:
+- Allow initiating recovery requests with neutral messages if policy permits.
+- Never mark recovery complete before proofs are verified.
+- Queue notifications with TTLs, retry budgets, and idempotency.
+- Offer alternative registered recovery factors of equivalent assurance.
+- Never fall back to support overrides without independent verification.
+- Monitor queue backlogs and alert when delivery is delayed.
 
-### 9.8. Audit/event pipeline
+### 9.8. Audit/Event Pipelines
 
-Nếu event pipeline không sẵn sàng:
-- Phát event vào durable local buffer/outbox khi có thể.
-- Phân loại event bắt buộc trước commit và event telemetry có thể trễ.
-- Không làm login path phụ thuộc SIEM analytics nếu event đã được ghi bền vững ở audit buffer.
-- Với admin action, factor reset hoặc recovery thay đổi có rủi ro cao, cần audit durable theo policy trước commit.
-- Sau phục hồi, replay và deduplicate; ghi nhận coverage gap nếu có event mất.
+If event pipelines are unavailable:
+- Buffer events to a durable local store/outbox where possible.
+- Separate events required before commit from deferrable telemetry.
+- Never make the login path depend on SIEM analytics if events already persist durably in an audit buffer.
+- For high-risk admin actions, factor resets, or recovery changes, enforce durable audits per policy before commit.
+- Upon recovery, replay and deduplicate; document coverage gaps if any events were lost.
 
-## 10. Degraded mode có kiểm soát
+## 10. Controlled Degraded Mode
 
-Degraded mode là chế độ vận hành được thiết kế trước cho tình huống dependency lỗi. Mỗi mode cần có:
-- Trigger và điều kiện kích hoạt.
-- Dependency nào đang lỗi.
-- User/client/tenant/action nào được áp dụng.
-- Cơ chế thay thế và assurance tương đương.
-- Thời gian tối đa và điều kiện tự tắt.
-- Audit event cho việc kích hoạt/tắt.
-- Owner có quyền phê duyệt.
-- Metric để theo dõi số người dùng và hành động bị ảnh hưởng.
+Degraded mode is a pre-designed operating state for dependency failures. Each mode requires:
+- Triggers and activation conditions.
+- Which dependency is failing.
+- Applicable users/clients/tenants/actions.
+- Alternative mechanisms and equivalent assurance.
+- Maximum duration and auto-exit conditions.
+- Audit events for activation/deactivation.
+- An owner authorized to approve.
+- Metrics tracking affected users and actions.
 
-Ví dụ:
-- External IdP A outage: cho phép local passkey login đối với account đã liên kết và policy đã xác nhận.
-- Push provider outage: cho phép TOTP hoặc security key đã enroll; không bỏ MFA.
-- Token endpoint outage: chỉ tiếp tục API request bằng access token chưa hết hạn.
-- Notification provider outage: queue notification; không bỏ recovery proof.
-- Analytics outage: tắt dashboard enrichment; giữ audit event bền vững.
+Examples:
+- External IdP A outage: allow local passkey login for already-linked accounts under confirmed policy.
+- Push provider outage: permit enrolled TOTP or security keys; never skip MFA.
+- Token endpoint outage: continue API requests only with unexpired access tokens.
+- Notification provider outage: queue notifications; never skip recovery proofs.
+- Analytics outage: disable dashboard enrichment; keep durable audit events.
 
-Không để degraded mode chạy vô thời hạn. Đặt expiry/lease và yêu cầu re-evaluation. Khi dependency phục hồi, chuyển về normal mode và xác minh mọi trạng thái phát sinh trong degraded mode.
+Never run degraded modes indefinitely. Set expiries/leases and require re-evaluation. Upon dependency recovery, return to normal mode and reconcile all state produced during degraded mode.
 
-## 11. Circuit breaker và fallback không được tạo bypass
+## 11. Circuit Breakers and Fallbacks Must Not Create Bypasses
 
-Fallback phải được đánh giá theo mức assurance và authorization. Ví dụ:
-- Passkey có thể là fallback tốt nếu đã enroll và RP ID/origin/challenge validation vẫn đầy đủ.
-- TOTP có thể là fallback nếu factor đã enroll và policy chấp nhận, nhưng không tương đương mọi mức phishing resistance.
-- Email recovery link thường không tương đương MFA mạnh.
-- SMS OTP có rủi ro SIM swap và không nên tự động thay thế factor chống phishing.
-- Admin break-glass account cần bảo vệ riêng, phê duyệt, thời hạn, MFA và audit độc lập.
+Fallbacks must be evaluated for assurance and authorization. Examples:
+- Passkeys can be a strong fallback if pre-enrolled and RP ID/origin/challenge checks remain intact.
+- TOTP can serve as a fallback if enrolled and accepted by policy, though it is not equivalent to all levels of phishing resistance.
+- Email recovery links are generally not equivalent to strong MFA.
+- SMS OTP carries SIM-swap risks and should not automatically replace phishing-resistant factors.
+- Admin break-glass accounts require separate protections, approvals, expiries, MFA, and independent auditing.
 
-Một fallback chỉ hợp lệ nếu nó đã được thiết kế, đăng ký, kiểm thử và policy chấp nhận trước outage. Không tạo phương thức xác thực mới trong lúc incident mà chưa đánh giá rủi ro.
+A fallback is valid only if designed, registered, tested, and policy-approved prior to the outage. Never invent new authentication methods during an incident without risk assessment.
 
-## 12. Multi-region, failover và consistency
+## 12. Multi-Region, Failover, and Consistency
 
-Multi-region có thể tăng availability nhưng tạo bài toán consistency:
-- Session store có thể replication asynchronous; revoke ở region A chưa đến region B.
-- Token family state có thể bị ghi đồng thời ở hai region.
-- KMS key replica cần cùng trust policy và audit.
-- DNS failover có thể chuyển client tới region có state cũ.
-- IdP callback/redirect URI phải được đăng ký cho endpoint failover.
-- Clock skew giữa region ảnh hưởng expiry, TOTP và certificate validation.
+Multi-region deployments improve availability yet introduce consistency challenges:
+- Session stores may replicate asynchronously; a revocation in region A may lag reaching region B.
+- Token family state may suffer concurrent writes across regions.
+- KMS key replicas require identical trust policies and auditing.
+- DNS failover may route clients to a region holding stale state.
+- IdP callbacks/redirect URIs must be registered for failover endpoints.
+- Clock skew across regions affects expiry, TOTP, and certificate validation.
 
-### 12.1. Active-active và active-passive
+### 12.1. Active-Active vs. Active-Passive
 
-| Mô hình | Ưu điểm | Rủi ro/chi phí |
+| Model | Advantages | Risks / Costs |
 | --- | --- | --- |
-| Active-active | Phục vụ nhiều region, chịu lỗi một vùng tốt hơn | Conflict, replication lag, token/session state consistency phức tạp. |
-| Active-passive | Mô hình write owner rõ hơn, dễ kiểm soát một số state | Failover có thể lâu; standby phải được cập nhật và kiểm thử. |
-| Regional isolation | Giới hạn blast radius theo tenant/region | Người dùng di chuyển region có thể cần routing/session strategy rõ. |
+| Active-active | Serves multiple regions, better single-region fault tolerance | Conflicts, replication lag, complex token/session consistency. |
+| Active-passive | Clearer write ownership, easier control of certain state | Longer failover possible; standby must stay updated and tested. |
+| Regional isolation | Limits blast radius by tenant/region | Mobile/roaming users need explicit routing/session strategies. |
 
-Không chọn active-active chỉ vì muốn “HA”. Với refresh token rotation, recovery code consume và session revoke, cần atomicity hoặc consistency guarantees phù hợp để tránh token bị dùng hai lần ở hai region.
+Do not pick active-active merely for "HA." Refresh token rotation, recovery code consumption, and session revocation require atomicity or consistency guarantees so tokens cannot be used twice across regions.
 
-### 12.2. Revocation consistency
+### 12.2. Revocation Consistency
 
-Đối với session/token revoke:
-- Định nghĩa maximum revocation propagation delay.
-- Dùng version/epoch hoặc revocation event có thể đối soát.
-- Xác định failover region có thể chấp nhận stale state trong bao lâu.
-- Với admin/high-risk API, có thể cần online check hoặc fail-closed nếu state không fresh.
-- Sau failover, đối soát revoke/rotation trước khi nhận toàn bộ traffic.
+For session/token revocation:
+- Define maximum revocation propagation delay.
+- Use versions/epochs or reconcilable revocation events.
+- Define how long a failover region may accept stale state.
+- Admin/high-risk APIs may require online checks or fail closed when state is not fresh.
+- After failover, reconcile revocations/rotations before taking full traffic.
 
-Availability không có nghĩa chấp nhận credential đã bị thu hồi vô thời hạn.
+Availability does not mean accepting revoked credentials indefinitely.
 
-## 13. SLO, SLI, error budget, RTO và RPO
+## 13. SLOs, SLIs, Error Budgets, RTOs, and RPOs
 
-### 13.1. SLI/SLO
+### 13.1. SLIs/SLOs
 
-Không dùng một SLO duy nhất cho mọi authentication flow. Đo riêng:
-- Login success availability, loại trừ credential sai của người dùng.
-- MFA challenge/verification availability theo factor.
-- Token endpoint success rate và latency.
+Do not apply one SLO across all authentication flows. Measure separately:
+- Login success availability, excluding user-entered bad credentials.
+- MFA challenge/verification availability by factor.
+- Token endpoint success rate and latency.
 - Session validation availability.
 - Logout/revocation propagation latency.
 - Account recovery completion availability.
 - Audit event durability/ingestion latency.
 
-Một SLI cần định nghĩa numerator, denominator, exclusion, measurement window và source. Ví dụ login availability không nên tính password sai là outage; nhưng timeout do credential database phải tính là dependency failure.
+An SLI must define numerator, denominator, exclusions, measurement window, and source. For instance, login availability should not count wrong passwords as outages, whereas credential database timeouts must count as dependency failures.
 
-### 13.2. Error budget
+### 13.2. Error Budgets
 
-Error budget biểu thị mức lỗi cho phép trong SLO window. Khi budget bị tiêu hao nhanh:
-- Hạn chế release thay đổi auth critical path.
-- Ưu tiên reliability work.
-- Giảm retry amplification và fan-out.
-- Tạm hoãn tính năng không thiết yếu.
-- Review dependency provider và capacity.
+Error budgets represent allowable failures within an SLO window. When a budget burns rapidly:
+- Restrict releases touching the auth critical path.
+- Prioritize reliability engineering.
+- Reduce retry amplification and fan-out.
+- Defer non-essential features.
+- Review dependency providers and capacity.
 
-Không dùng error budget để hợp thức hóa bỏ qua kiểm tra bảo mật. SLO availability và security policy là hai ràng buộc cần cùng đáp ứng.
+Never use error budgets to justify skipping security checks. Availability SLOs and security policies are dual constraints that must both be satisfied.
 
-### 13.3. RTO và RPO
+### 13.3. RTO and RPO
 
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục dịch vụ sau outage.
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể mất theo thời gian khi khôi phục.
+- **RTO (Recovery Time Objective):** target time to restore service after an outage.
+- **RPO (Recovery Point Objective):** maximum data loss measured in time acceptable during recovery.
 
-Với authentication, RPO đặc biệt quan trọng cho:
+For authentication, RPO is especially critical for:
 - Password/credential changes.
 - Factor enrollment/removal.
 - Session/token revocation.
 - Recovery code consumption.
 - Refresh token rotation lineage.
-- Audit record của hành động đặc quyền.
+- Audit records of privileged actions.
 
-Nếu restore database từ snapshot cũ làm sống lại refresh token đã revoke hoặc recovery code đã dùng, hệ thống có thể mở lại quyền truy cập. Cần revocation ledger hoặc reconciliation với state có thẩm quyền sau restore.
+If restoring a database from an old snapshot resurrects revoked refresh tokens or used recovery codes, the system can reopen access. Use revocation ledgers or authoritative reconciliation after restores.
 
-## 14. Monitoring và alert cho dependency outage
+## 14. Monitoring and Alerting for Dependency Outages
 
-Theo dõi cả dependency và tác động lên authentication flow:
-- Availability, latency p50/p95/p99 và error rate của mỗi dependency.
-- Connection pool, thread pool, queue depth, retry count và circuit breaker state.
-- DNS resolution, TLS handshake, certificate expiry và clock drift.
-- KMS/HSM quota, throttling, sign/decrypt latency.
-- IdP/JWKS/token endpoint failure và key cache age.
-- MFA delivery delay, challenge failure và resend count.
-- Session store read/write/revoke error và replication lag.
-- Refresh success, invalid_grant, reuse detection và token endpoint timeout.
-- Audit event drop, queue backlog và end-to-end durability.
-- Tỷ lệ login/recovery bị ảnh hưởng theo region, client, tenant và auth method.
+Track both dependencies and their impact on authentication flows:
+- Availability, p50/p95/p99 latency, and error rates per dependency.
+- Connection pools, thread pools, queue depth, retry counts, and circuit breaker states.
+- DNS resolution, TLS handshakes, certificate expiries, and clock drift.
+- KMS/HSM quotas, throttling, sign/decrypt latency.
+- IdP/JWKS/token endpoint failures and key cache age.
+- MFA delivery delays, challenge failures, and resend counts.
+- Session store read/write/revoke errors and replication lag.
+- Refresh successes, `invalid_grant`, reuse detections, and token endpoint timeouts.
+- Audit event drops, queue backlogs, and end-to-end durability.
+- Fraction of affected logins/recoveries by region, client, tenant, and auth method.
 
-Alert nên phản ánh tác động. Ví dụ, “MFA SMS provider latency tăng” hữu ích hơn “login success giảm” nếu có thể xác định dependency. Alert cần owner, severity, runbook và điều kiện clear. Tránh tạo một alert cho mỗi request lỗi; aggregate theo service, region và time window.
+Alerts should reflect actionable impact. For example, "MFA SMS provider latency elevated" is more useful than "login success dropped" when pinpointing the dependency. Alerts need owners, severities, runbooks, and clearing criteria. Avoid per-request alerts; aggregate by service, region, and time window.
 
-## 15. Incident response khi dependency outage
+## 15. Incident Response for Dependency Outages
 
-Một quy trình phản ứng điển hình:
+A typical response workflow:
 
-1. **Detect:** xác nhận SLI/alert và phạm vi lỗi.
-2. **Triage:** xác định dependency, flow, region, tenant và user impact.
-3. **Contain:** giảm retry, mở circuit breaker, load shed hoặc cô lập dependency lỗi.
-4. **Choose mode:** áp dụng degraded mode đã phê duyệt; không bỏ kiểm tra bảo mật.
-5. **Communicate:** thông báo đúng phạm vi, trạng thái và hướng xử lý cho người dùng/đội vận hành.
-6. **Recover:** failover hoặc phục hồi dependency theo runbook.
-7. **Reconcile:** đối soát token rotation, session revoke, recovery state, event buffer và transaction chưa rõ kết quả.
-8. **Validate:** kiểm tra login, MFA, token, session, logout, recovery và audit.
-9. **Close:** tắt degraded mode, đóng breaker có kiểm soát, cập nhật status page và lưu timeline.
-10. **Learn:** post-incident review, root cause, contributing factors và action items.
+1. **Detect:** confirm SLIs/alerts and error scope.
+2. **Triage:** identify affected dependencies, flows, regions, tenants, and user impact.
+3. **Contain:** curb retries, open circuit breakers, shed load, or isolate failing dependencies.
+4. **Choose mode:** apply pre-approved degraded mode without dropping security checks.
+5. **Communicate:** report accurate scope, status, and guidance to users/operators.
+6. **Recover:** fail over or restore the dependency per runbook.
+7. **Reconcile:** reconcile token rotations, session revocations, recovery state, event buffers, and ambiguous transactions.
+8. **Validate:** verify login, MFA, tokens, sessions, logout, recovery, and audits.
+9. **Close:** exit degraded mode, close breakers safely, update status pages, and save timelines.
+10. **Learn:** post-incident review, root cause, contributing factors, and action items.
 
-### 15.1. Không làm tình hình xấu hơn
+### 15.1. Do Not Make Things Worse
 
-Trong incident:
-- Không tăng retry count chỉ để “thử thêm”.
-- Không tắt MFA hoặc signature validation để khôi phục login.
-- Không thay signing key thủ công nếu chưa hiểu key trust/rotation.
-- Không failover sang database replica có thể thiếu revocation state mà không đánh giá.
-- Không xóa queue/dead-letter trước khi lưu evidence.
-- Không tuyên bố remote logout/revoke thành công nếu mới chỉ xóa local state.
-- Không tắt audit cho hành động đặc quyền nếu chưa có phương án thay thế được phê duyệt.
+During an incident:
+- Do not raise retry counts just to "try harder."
+- Do not disable MFA or signature validation to restore logins.
+- Do not manually swap signing keys without understanding key trust/rotation.
+- Do not fail over to database replicas that may lack revocation state without assessment.
+- Do not purge queues/dead-letters before preserving evidence.
+- Do not report remote logout/revoke succeeded if only local state was cleared.
+- Do not turn off audits for privileged actions without an approved substitute.
 
-### 15.2. Phục hồi sau outage
+### 15.2. Post-Outage Recovery
 
-Sau khi dependency trở lại:
-- Tăng traffic dần, theo dõi error rate và saturation.
-- Kiểm tra circuit breaker half-open/closed đúng trạng thái.
-- Drain queue có giới hạn để tránh gây tải đột biến.
-- Replay event và deduplicate.
-- Đối soát trạng thái token/session/recovery với nguồn chân lý.
-- Làm mới cache có kiểm soát và kiểm tra key rotation.
-- Xác nhận retry pending không tạo tác dụng phụ lặp.
-- Tắt degraded mode và ghi event về việc chuyển trạng thái.
-- Kiểm tra user/account bị khóa tạm hoặc cần re-authentication.
+Once dependencies return:
+- Ramp traffic gradually, watching error rates and saturation.
+- Confirm circuit breakers transition properly through half-open/closed.
+- Drain queues at bounded rates to avoid traffic spikes.
+- Replay and deduplicate events.
+- Reconcile token/session/recovery state against sources of truth.
+- Refresh caches safely and verify key rotations.
+- Confirm pending retries do not trigger duplicate side effects.
+- Exit degraded mode and emit an audit event for the state transition.
+- Check users/accounts temporarily locked or requiring re-authentication.
 
-## 16. Bài thực hành: Dependency outage tại StudyHub
+## 16. Practice Exercise: Dependency Outage at StudyHub
 
-**Bối cảnh:** StudyHub có web app và mobile app, Identity Service, Account DB, Session Store, Token Service, MFA Service, External IdP, KMS/HSM và Audit Pipeline. Access token JWT sống 10 phút; refresh token rotation bật. Một số tài khoản quản trị bắt buộc MFA. Course API xác minh JWT bằng JWKS cache; một số API quản trị dùng introspection để kiểm tra trạng thái token/session mới nhất.
+**Context:** StudyHub operates web and mobile apps, an Identity Service, Account DB, Session Store, Token Service, MFA Service, External IdP, KMS/HSM, and an Audit Pipeline. JWT access tokens live for 10 minutes; refresh token rotation is enabled. Certain admin accounts mandate MFA. The Course API verifies JWTs with a JWKS cache; certain admin APIs use introspection to check live token/session status.
 
-Trong một incident giả định:
-- External IdP chậm và thỉnh thoảng timeout.
-- MFA push provider không gửi challenge đúng hạn.
-- Token endpoint tăng 5xx.
-- Session Store có replication lag giữa hai region.
-- Audit pipeline backlog tăng.
-- KMS/HSM vẫn hoạt động nhưng latency cao.
+In a simulated incident:
+- The External IdP is slow and intermittently timing out.
+- The MFA push provider fails to deliver challenges on time.
+- The token endpoint sees elevated 5xx errors.
+- The Session Store experiences replication lag between two regions.
+- Audit pipeline backlogs are growing.
+- KMS/HSM remains operational but exhibits high latency.
 
-### 16.1. Nhiệm vụ thiết kế
+### 16.1. Design Tasks
 
-Hãy xác định:
-1. Dependency nào nằm trong critical path của từng login flow.
-2. Người dùng đăng nhập local bằng passkey có bị ảnh hưởng bởi External IdP không.
-3. Người dùng đang có access token còn hạn có tiếp tục gọi Course API được không.
-4. Course API dùng JWKS cache xử lý thế nào nếu endpoint JWKS không phản hồi.
-5. API quản trị dùng introspection xử lý ra sao khi Token Service timeout.
-6. MFA push provider lỗi thì factor thay thế nào được phép dùng.
-7. Refresh token timeout có thể gây rotation ambiguity ra sao.
-8. Session Store replication lag ảnh hưởng logout/revocation ở region khác thế nào.
-9. Audit event nào phải durable trước khi admin thay recovery factor.
-10. KMS latency cao thì request nào được timeout/circuit-break và request nào có thể chờ.
-11. Degraded mode nào được kích hoạt, owner và expiry ra sao.
-12. RTO/RPO và SLO nào cần đo trong incident.
+Determine:
+1. Which dependencies sit on the critical path of each login flow.
+2. Whether local passkey users are impacted by the External IdP.
+3. Whether users with unexpired access tokens can keep calling the Course API.
+4. How the Course API using JWKS caches handles an unresponsive JWKS endpoint.
+5. How admin APIs using introspection behave when the Token Service times out.
+6. Which alternative MFA factors are permitted when the push provider fails.
+7. How refresh token timeouts create rotation ambiguity.
+8. How Session Store replication lag impacts cross-region logout/revocation.
+9. Which audit events must persist durably before an admin modifies a recovery factor.
+10. Under high KMS latency, which requests should time out/circuit-break and which may wait.
+11. Which degraded modes are activated, with what owners and expiries.
+12. Which RTOs/RPOs and SLOs must be measured during the incident.
 
-### 16.2. Bảng quyết định degraded mode
+### 16.2. Degraded Mode Decision Table
 
-Điền một bảng tương tự:
+Complete a table similar to:
 
-| Dependency lỗi | Flow bị ảnh hưởng | Fallback được phép | Hành động phải từ chối | Max degraded window |
+| Failing Dependency | Affected Flow | Permitted Fallback | Actions That Must Be Denied | Max Degraded Window |
 | --- | --- | --- | --- | --- |
-| External IdP | SSO login | Local passkey đã đăng ký và policy cho phép | Không bỏ callback/issuer/signature validation | Theo IdP recovery policy |
-| Push MFA | MFA challenge | TOTP/security key đã enroll | Không bỏ MFA bắt buộc | Theo risk policy |
-| Token endpoint | Refresh | Dùng access token còn hạn | Không kéo dài expiry hoặc replay refresh token mơ hồ | Tới access token expiry |
-| Session Store | Session validation/revoke | Replica/cache trong freshness bound | Không coi session unknown là active | Theo revocation SLA |
-| KMS/HSM | Sign/decrypt | Public-key verification cache nếu hợp lệ | Không dùng key mặc định hoặc bỏ ký | Theo key operation policy |
-| Audit pipeline | Audit/telemetry | Durable outbox cho event critical | Không commit privileged action nếu audit bắt buộc chưa durable | Theo audit SLO |
+| External IdP | SSO login | Registered local passkeys if policy permits | Never skip callback/issuer/signature validation | Per IdP recovery policy |
+| Push MFA | MFA challenge | Enrolled TOTP/security keys | Never bypass mandatory MFA | Per risk policy |
+| Token endpoint | Refresh | Use unexpired access tokens | Never extend expiry or replay ambiguous refresh tokens | Until access token expiry |
+| Session Store | Session validation/revoke | Replica/cache within freshness bounds | Never treat unknown sessions as active | Per revocation SLA |
+| KMS/HSM | Sign/decrypt | Valid public-key verification cache | Never use default keys or skip signing | Per key operation policy |
+| Audit pipeline | Audit/telemetry | Durable outbox for critical events | Never commit privileged actions if mandatory audit is not durable | Per audit SLO |
 
-### 16.3. Bộ ca kiểm thử chấp nhận
+### 16.3. Acceptance Test Suite
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 | --- | --- |
-| External IdP timeout | SSO flow dừng an toàn; local auth chỉ hoạt động nếu đã cấu hình. |
-| MFA push provider outage | Factor thay thế đã enroll có thể dùng theo policy; không tự bỏ MFA. |
-| Token endpoint 503 | Retry có backoff/jitter; access token còn hạn vẫn theo policy. |
-| Refresh timeout sau khi server có thể rotate | Client không blind-retry refresh token cũ. |
-| JWKS endpoint outage với key cache còn fresh | JWT được xác minh bình thường bằng key đã tin cậy. |
-| JWT có kid chưa biết khi JWKS outage | Không chấp nhận token; trả lỗi tạm thời phù hợp. |
-| JWKS cache vượt max-stale | Hành động yêu cầu trust freshness fail-closed. |
-| Introspection outage | Không mặc định opaque token active; cache/fail-closed theo policy. |
-| Session Store một region partition | Không tạo session giả; revoke propagation lag được cảnh báo. |
-| Logout khi remote revoke unavailable | Local session bị chặn; remote revoke pending được ghi nhận. |
-| KMS throttling | Circuit breaker/timeout bảo vệ runtime; không fallback key hardcoded. |
-| Audit queue đầy | Event critical được buffer hoặc hành động đặc quyền bị chặn theo policy. |
-| Analytics pipeline outage | Login path không bị phụ thuộc vào analytics không thiết yếu. |
-| Retry storm | Backoff, jitter, retry budget và load shedding giới hạn amplification. |
-| Dependency phục hồi | Traffic tăng dần; queue replay không tạo tải đột biến. |
-| Restore snapshot cũ | Token/session/recovery đã revoke hoặc consumed không bị hồi sinh. |
-| Degraded mode hết hạn | Tự tắt hoặc yêu cầu re-approval; event chuyển trạng thái được audit. |
-| Admin action trong outage | Actor được xác minh và audit durable theo policy; nếu không thì từ chối. |
-| Multi-region token rotation | Một refresh token không được chấp nhận đồng thời ở hai region trái policy. |
-| Clock skew | Token/TOTP/certificate validation dùng thời gian đáng tin và phát hiện drift. |
+| External IdP timeout | SSO flow halts safely; local auth works only if configured. |
+| MFA push provider outage | Enrolled alternative factors work per policy; MFA never skipped. |
+| Token endpoint 503 | Retries use backoff/jitter; unexpired access tokens follow policy. |
+| Refresh timeout after possible server rotation | Client does not blind-retry the old refresh token. |
+| JWKS endpoint outage with fresh key cache | JWTs verify normally using trusted keys. |
+| JWT with unknown `kid` during JWKS outage | Token rejected; appropriate temporary error returned. |
+| JWKS cache past `max-stale` | Actions needing trust freshness fail closed. |
+| Introspection outage | Never assume opaque tokens active; cache/fail-closed per policy. |
+| Session Store single-region partition | No fake sessions minted; revocation propagation lag alerted. |
+| Logout when remote revoke unavailable | Local session blocked; pending remote revoke recorded. |
+| KMS throttling | Circuit breakers/timeouts protect runtime; no hardcoded fallback keys. |
+| Audit queue full | Critical events buffered or privileged actions blocked per policy. |
+| Analytics pipeline outage | Login path does not depend on non-essential analytics. |
+| Retry storm | Backoff, jitter, retry budgets, and load shedding curb amplification. |
+| Dependency recovery | Traffic ramps gradually; queue replay avoids spikes. |
+| Old snapshot restored | Revoked/consumed tokens, sessions, and recovery codes do not resurrect. |
+| Degraded mode expires | Auto-exits or requires re-approval; state transition audited. |
+| Admin action during outage | Actor verified and durable audit per policy; otherwise denied. |
+| Multi-region token rotation | One refresh token is not accepted concurrently across regions contrary to policy. |
+| Clock skew | Token/TOTP/certificate validation uses trusted time and detects drift. |
 
-### 16.4. Câu hỏi tự đánh giá
+### 16.4. Self-Assessment Questions
 
-1. Vì sao dependency outage có thể làm giảm security chứ không chỉ availability?
-2. Fail-closed khác graceful degradation như thế nào?
-3. Khi nào một JWT resource server có thể tiếp tục hoạt động dù IdP outage?
-4. Vì sao opaque token introspection timeout không nên mặc định là active?
-5. Refresh token rotation tạo vấn đề gì khi response bị mất?
-6. Circuit breaker khác retry và cache ở điểm nào?
-7. Retry storm hình thành ra sao và jitter giúp gì?
-8. Vì sao session revocation cần consistency giữa các region?
-9. Tại sao không nên tự động bỏ MFA khi provider chính lỗi?
-10. KMS/HSM outage có thể ảnh hưởng sign và verify khác nhau thế nào?
-11. Audit event nào cần durable trước khi thực hiện admin action?
-12. RTO và RPO ảnh hưởng credential lifecycle như thế nào?
-13. Sau khi restore backup, cần đối soát những trạng thái nào để tránh hồi sinh token?
-14. Làm thế nào kiểm thử degraded mode mà không làm giảm kiểm soát production?
+1. Why can a dependency outage reduce security rather than just availability?
+2. How does fail-closed differ from graceful degradation?
+3. When can a JWT resource server continue operating despite an IdP outage?
+4. Why must an opaque token introspection timeout never default to `active`?
+5. What problem does refresh token rotation create when a response is lost?
+6. How do circuit breakers differ from retries and caches?
+7. How do retry storms form and how does jitter help?
+8. Why does session revocation require cross-region consistency?
+9. Why should MFA never be automatically dropped when the primary provider fails?
+10. How can a KMS/HSM outage affect signing versus verification differently?
+11. Which audit events must be durable before executing admin actions?
+12. How do RTO and RPO shape credential lifecycles?
+13. After restoring a backup, which states must be reconciled to avoid resurrecting tokens?
+14. How do you test degraded modes without weakening production controls?
 
-**Tiêu chí hoàn thành:** Người học có thể lập dependency graph theo flow, phân loại criticality và failure mode, chọn timeout/retry/circuit breaker/cache/fallback đúng, giải thích fail-open/fail-closed, định nghĩa SLO/RTO/RPO và thiết kế recovery có đối soát để hệ thống không cấp quyền trái phép hoặc hồi sinh credential đã thu hồi.
+**Completion Criteria:** Learners can construct flow-specific dependency graphs, classify criticality and failure modes, choose proper timeouts/retries/circuit breakers/caches/fallbacks, explain fail-open/fail-closed, define SLOs/RTOs/RPOs, and design reconciled recovery so systems neither grant unauthorized access nor resurrect revoked credentials.
 
-## 17. Các lỗi thiết kế phổ biến
+## 17. Common Design Mistakes
 
-- **Một timeout quá dài cho mọi dependency:** request treo và giữ cạn tài nguyên.
-- **Retry không giới hạn:** tạo retry storm và khuếch đại outage.
-- **Mọi tầng đều retry:** một request sinh nhiều request downstream ngoài dự tính.
-- **Fail-open cho MFA hoặc token validation:** dependency outage trở thành bypass authentication.
-- **Dùng cache vô thời hạn:** account disabled hoặc token revoked vẫn được chấp nhận.
-- **Cache JWKS không có max-stale:** key cũ có thể được tin quá lâu.
-- **Introspection timeout mặc định active:** không xác minh được trạng thái nhưng vẫn cấp quyền.
-- **Circuit breaker không có fallback policy:** breaker open nhưng caller vẫn xử lý sai.
-- **Fallback sang factor yếu hơn không được phê duyệt:** giảm assurance trong lúc incident.
-- **Không single-flight refresh:** nhiều request cùng dùng refresh token cũ.
-- **Failover sang replica stale:** token/session đã revoke có thể sống lại.
-- **Không đối soát sau restore:** recovery code đã dùng hoặc token đã revoke được phục hồi.
-- **Dùng KMS key hardcoded khi KMS lỗi:** tạo trust root không được quản lý.
-- **Dùng chung pool cho notification và login:** một provider chậm làm cạn tài nguyên authentication.
-- **Không đo revocation propagation:** logout thành công ở một node nhưng nơi khác vẫn nhận token.
-- **Audit phụ thuộc SIEM online:** outage analytics làm mất bằng chứng của privileged action.
-- **Degraded mode không có expiry:** tạm thời trở thành cấu hình yếu kéo dài.
-- **Không kiểm thử partial failure:** chỉ test service down hoàn toàn, bỏ qua timeout, lag và split brain.
+- **One overly long timeout for all dependencies:** hanging requests exhaust resources.
+- **Unbounded retries:** create retry storms and amplify outages.
+- **Every layer retrying:** one request multiplies unexpectedly downstream.
+- **Fail-open for MFA or token validation:** dependency outages turn into authentication bypasses.
+- **Indefinite caching:** disabled accounts or revoked tokens remain accepted.
+- **JWKS caches without `max-stale`:** old keys stay trusted far too long.
+- **Introspection timeouts defaulting to active:** granting access without verifying state.
+- **Circuit breakers without fallback policies:** breaker opens yet callers behave unsafely.
+- **Unapproved weaker factor fallbacks:** lowering assurance during incidents.
+- **Missing single-flight refresh:** concurrent requests reuse old refresh tokens.
+- **Failover to stale replicas:** revoked tokens/sessions resurrect.
+- **Skipping post-restore reconciliation:** used recovery codes or revoked tokens return.
+- **Hardcoded KMS fallback keys:** creating unmanaged trust roots.
+- **Shared pools for notifications and login:** one slow provider starves authentication.
+- **Not measuring revocation propagation:** logout succeeds on one node while others accept the token.
+- **Audits tied to online SIEM:** analytics outages lose privileged-action evidence.
+- **Non-expiring degraded modes:** temporary relaxations become permanent weaknesses.
+- **Skipping partial failure tests:** testing only total outages while ignoring timeouts, lag, and split-brain.
 
-## 18. Vận hành và cải tiến độ tin cậy
+## 18. Operations and Reliability Improvement
 
-Sau mỗi outage, cần review:
-- Dependency graph có phản ánh đúng critical path không?
-- Timeout budget có hợp lý không?
-- Retry amplification có làm tăng tải không?
-- Circuit breaker mở/đóng có đúng không?
-- Cache freshness và revocation SLA có đáp ứng không?
-- Degraded mode có giữ assurance không?
-- Có event loss hoặc audit gap không?
-- RTO/RPO có đạt không?
-- Failover có tạo state conflict không?
-- Runbook có đủ thông tin và owner không?
-- Người dùng nhận thông báo chính xác không?
-- Có action item giảm blast radius hoặc dependency count không?
+After every outage, review:
+- Does the dependency graph match the actual critical path?
+- Were timeout budgets appropriate?
+- Did retry amplification add load?
+- Did circuit breakers open and close properly?
+- Were cache freshness and revocation SLAs met?
+- Did degraded mode preserve assurance?
+- Were there any event losses or audit gaps?
+- Were RTO/RPO met?
+- Did failover introduce state conflicts?
+- Did runbooks have sufficient detail and owners?
+- Did users receive accurate notifications?
+- Are there action items to shrink blast radius or dependency count?
 
-Ưu tiên loại bỏ dependency không cần thiết khỏi critical path, giảm fan-out, tách workload, dùng provider redundancy đã kiểm thử và tự động hóa reconciliation. Thêm một provider dự phòng cũng tạo thêm credential, trust relationship, contract, quota và failure mode; cần đánh giá tổng thể thay vì chỉ đếm số nhà cung cấp.
+Prioritize removing unnecessary dependencies from the critical path, reducing fan-out, isolating workloads, using tested provider redundancy, and automating reconciliation. Adding a backup provider also adds credentials, trust relationships, contracts, quotas, and failure modes; evaluate holistically rather than merely counting providers.
 
-## 19. Tài liệu tham khảo và hướng đọc tiếp
+## 19. References and Further Reading
 
-- **Google SRE Workbook / Site Reliability Engineering:** SLI, SLO, error budget, incident response và graceful degradation.
-- **AWS Well-Architected Reliability Pillar:** fault isolation, retry with backoff, health checks và recovery.
-- **Microsoft Azure Well-Architected Reliability:** availability zones, circuit breaker, retry và failover.
-- **OWASP Authentication Cheat Sheet:** authentication controls và xử lý credential.
-- **OWASP OAuth 2.0 Cheat Sheet:** token handling, validation và refresh token protection.
-- **RFC 6749 — OAuth 2.0 Authorization Framework:** token endpoint và refresh grant.
+- **Google SRE Workbook / Site Reliability Engineering:** SLIs, SLOs, error budgets, incident response, and graceful degradation.
+- **AWS Well-Architected Reliability Pillar:** fault isolation, retry with backoff, health checks, and recovery.
+- **Microsoft Azure Well-Architected Reliability:** availability zones, circuit breakers, retries, and failover.
+- **OWASP Authentication Cheat Sheet:** authentication controls and credential handling.
+- **OWASP OAuth 2.0 Cheat Sheet:** token handling, validation, and refresh token protection.
+- **RFC 6749 — OAuth 2.0 Authorization Framework:** token endpoints and refresh grants.
 - **RFC 7009 — OAuth 2.0 Token Revocation:** revocation semantics.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** kiểm tra trạng thái token.
-- **OpenID Connect Core:** discovery, JWKS và identity provider flow.
-- **NIST SP 800-34 — Contingency Planning Guide:** contingency, recovery planning và testing.
-- **Cloud KMS/HSM provider reliability documentation:** regional availability, key replication, quota và disaster recovery.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** checking token status.
+- **OpenID Connect Core:** discovery, JWKS, and identity provider flows.
+- **NIST SP 800-34 — Contingency Planning Guide:** contingency, recovery planning, and testing.
+- **Cloud KMS/HSM provider reliability documentation:** regional availability, key replication, quotas, and disaster recovery.
 
-Khi triển khai thật, hãy kiểm tra semantics của framework, IdP, KMS và cloud provider cụ thể. Fallback, cache TTL, timeout và SLO phải dựa trên threat model, dữ liệu đo được và policy của sản phẩm; ví dụ trong bài là điểm bắt đầu để thiết kế, không phải cấu hình production áp dụng máy móc.
+In real implementations, inspect the semantics of your specific framework, IdP, KMS, and cloud provider. Fallbacks, cache TTLs, timeouts, and SLOs must derive from your threat model, measured data, and product policies; examples in this lesson are design starting points, not production configs to apply blindly.
 
-**Kết luận:** Dependency outage là bài toán đồng thời về availability và security. Hệ thống xác thực bền vững cần biết dependency nào nằm trong critical path, đặt timeout/retry có giới hạn, cô lập lỗi, dùng cache có freshness bound, chỉ degraded theo policy đã phê duyệt và giữ khả năng revoke credential. Khi phục hồi, phải đối soát session, token, recovery state và audit event trước khi coi hệ thống đã trở lại bình thường.
+**Conclusion:** Dependency outages are simultaneously an availability and a security challenge. Resilient authentication systems know which dependencies sit on the critical path, enforce bounded timeouts/retries, isolate faults, bound caches by freshness, degrade strictly under approved policies, and preserve credential revocation. Upon recovery, reconcile sessions, tokens, recovery state, and audit events before declaring the system back to normal.

@@ -1,36 +1,36 @@
-# Thêm monitoring cho dự án HMAC Request Authentication
+# Adding Monitoring to an HMAC Request Authentication Project
 
-## 1. Bối cảnh thực hành và mục tiêu
+## 1. Practice Context and Goals
 
-Trong dự án `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, client gửi HTTP request đã ký bằng HMAC với shared secret. Server dựng lại **canonical request** từ method, URI/query, những header được ký và/hoặc body digest theo hợp đồng; tra key tương ứng, xác minh MAC, kiểm tra timestamp/nonce để ngăn replay, sau đó tạo authenticated principal. **Authorization** quyết định principal có được thực hiện thao tác trên tenant/resource hay không.
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` project, clients send HTTP requests signed using HMAC with a shared secret. The server reconstructs the **canonical request** from the method, URI/query, signed headers, and/or body digest per contract; looks up the corresponding key; verifies the MAC; validates the timestamp/nonce to prevent replay; and creates an authenticated principal. **Authorization** decides whether the principal is permitted to execute the operation on the tenant/resource.
 
-Sau khi chức năng ký và xác minh chạy đúng, dự án cần **monitoring** để trả lời: tại sao đối tác bị `401`, có phải SDK ký sai canonical URI sau gateway, lỗi có tập trung ở một signature version/key rotation, replay store có quá tải, hay một request có MAC đúng đang bị từ chối phân quyền? Monitoring phải hỗ trợ phát hiện sự cố sớm mà **không biến logs/metrics/traces thành kênh rò rỉ shared secret, raw signature hoặc dữ liệu khách hàng**.
+Once signing and verification work properly, the project needs **monitoring** to answer: why are partners getting `401`, is the SDK signing the wrong canonical URI behind a gateway, are errors concentrated on one signature version or key rotation, is the replay store overloaded, or is a request with a valid MAC being denied at authorization? Monitoring must support rapid incident detection **without turning logs, metrics, or traces into a leakage channel for shared secrets, raw signatures, or customer data**.
 
-Trong bài thực hành này, ta bổ sung một lớp quan sát cho luồng HMAC của ứng dụng Java Spring Boot, dùng **Micrometer + Prometheus** làm ví dụ cho metrics, structured logs để tra cứu sự cố, OpenTelemetry/Micrometer Tracing nếu hệ thống đã sử dụng tracing, và quy trình xây dashboard/alert có kiểm thử. Những công cụ này là lựa chọn minh họa; điều cốt lõi là **hợp đồng dữ liệu quan sát**, không phụ thuộc một vendor.
+In this lab, we add an observability layer to the Spring Boot Java application's HMAC flow, using **Micrometer + Prometheus** as the metrics example, structured logs for incident investigation, OpenTelemetry/Micrometer Tracing if tracing is already enabled, and a tested dashboard/alert workflow. These tools are illustrative choices; the core requirement is the **observability data contract**, independent of any single vendor.
 
-### Đầu ra cần hoàn thành
+### Deliverables to Complete
 
-1. Có danh mục **authentication outcomes** nhất quán để phân biệt request hợp lệ, bad MAC, timestamp lệch, nonce replay, key bị revoke, version không được phép, lỗi gateway và lỗi hạ tầng.
-2. Có counter, latency histogram, dependency metrics và structured logs **không chứa secret**; không có nhãn Prometheus lấy từ input vô hạn như raw nonce hoặc key ID giả.
-3. Có dashboard phân biệt tổng lưu lượng, lỗi của request bị từ chối, khả năng phục vụ client hợp lệ, sức khỏe nonce store và tương thích sau key rotation.
-4. Có alert và runbook cho các lỗi đáng xử lý: lỗi xác minh gia tăng, replay bất thường, latency/timeout của replay store, key provider lỗi, tỷ lệ xác thực hợp lệ suy giảm.
-5. Có **integration test** chứng minh observability đi theo kết quả xác thực thật, kể cả request bị replay, body bị sửa, proxy rewrite và authorization từ chối.
+1. A consistent catalog of **authentication outcomes** distinguishing valid requests, bad MACs, skewed timestamps, nonce replays, revoked keys, disallowed versions, gateway mismatches, and infrastructure errors.
+2. Counters, latency histograms, dependency metrics, and structured logs **containing no secrets**; zero Prometheus labels sourced from unbounded inputs like raw nonces or forged key IDs.
+3. Dashboards separating total traffic, rejected requests, legitimate client availability, nonce store health, and post-rotation compatibility.
+4. Alerts and runbooks for actionable failures: surging verification errors, anomalous replays, replay store latency/timeouts, key provider failures, and dropping valid-authentication rates.
+5. **Integration tests** proving telemetry reflects real authentication outcomes, including replayed requests, tampered bodies, proxy rewrites, and authorization denials.
 
-**Giới hạn của bài:** monitoring không thay thế việc xác minh MAC bằng phép so sánh an toàn, chống replay nguyên tử, quản lý key hay phân quyền. Không dùng dashboard như bằng chứng duy nhất rằng hệ thống an toàn; test bảo mật vẫn phải khẳng định các bất biến của verifier.
+**Scope limitation:** monitoring never replaces constant-time MAC verification, atomic replay defense, key management, or authorization. Never rely on a dashboard alone as proof of security; security tests must still verify verifier invariants.
 
-## 2. Vẽ ranh giới quan sát trước khi thêm instrument
+## 2. Drawing Observability Boundaries Before Instrumenting
 
-Một request có thể thất bại ở nhiều vị trí khác nhau. Cần quan sát ở đúng lớp để phân biệt **không xác thực được**, **đã xác thực nhưng không có quyền**, **bị rate limit** và **dependency không khả dụng**.
+A request can fail at many points. Instrument at the right layer to distinguish **unauthenticated**, **authenticated yet unauthorized**, **rate-limited**, and **dependency unavailable**.
 
 ```mermaid
 flowchart TD
-    A[Ingress / API Gateway] --> B[Giới hạn size, rate và parse request]
-    B --> C[Chọn HMAC profile và tra key]
-    C --> D[Kiểm tra key state, timestamp, body digest]
-    D --> E[Canonicalize và kiểm tra HMAC]
+    A[Ingress / API Gateway] --> B[Size limits, rate limits, request parsing]
+    B --> C[Select HMAC profile and look up key]
+    C --> D[Check key state, timestamp, body digest]
+    D --> E[Canonicalize and verify HMAC]
     E --> F[Atomic nonce registration]
     F --> G[Authenticated principal]
-    G --> H[Authorization theo tenant/resource]
+    G --> H[Authorization by tenant/resource]
     H --> I[Business handler]
     B -. request metrics .-> M[(Metrics / Logs / Traces)]
     C -. auth outcomes .-> M
@@ -41,66 +41,66 @@ flowchart TD
     H -. authz result .-> M
 ```
 
-Ví dụ MAC đúng nhưng principal không được phép gọi `POST /v1/payments`: lớp authentication ghi **`authenticated`**, còn authorization ghi **`denied`**; HTTP trả `403`. Không biến `403` thành `bad_mac` và không tính thiếu quyền thành lỗi kiểm tra HMAC.
+For example, when the MAC is valid yet the principal lacks permission to invoke `POST /v1/payments`: the authentication layer records **`authenticated`**, while authorization records **`denied`**; HTTP returns `403`. Never turn `403` into `bad_mac`, and never count missing permissions as an HMAC verification failure.
 
-**Đặc điểm của HMAC:** server có thể phải tra key theo ID công khai trước khi kiểm tra MAC. Thời điểm này **key ID và client ID do request khai vẫn chưa đáng tin**; chỉ ghi metric theo nhãn hữu hạn hoặc theo danh tính đã được registry xác thực. Có thể ghi correlation ID được ingress tạo và lọc ký tự cho điều tra, nhưng không cho bất kỳ dữ liệu từ header chưa xác thực tự sinh ra một chuỗi tag mới vô hạn.
+**HMAC characteristic:** the server may have to look up a key by a public ID before checking the MAC. At that moment, **client-supplied key ID and client ID are still untrusted**; emit metrics only with finite labels or verified registry identities. You may record a character-filtered correlation ID generated by ingress for investigations, but never let unverified header values dynamically create unbounded tag series.
 
-### 2.1. Danh sách quyết định có thể quan sát
+### 2.1. List of Observable Decisions
 
-| Lớp | `decision` / `reason` gợi ý | Ý nghĩa | Có tạo principal? |
+| Layer | Suggested `decision` / `reason` | Meaning | Principal Created? |
 | --- | --- | --- | --- |
-| Parse/contract | `rejected/malformed_request` | Header thiếu/trùng, signature encoding sai, URI/query không hợp lệ. | Không |
-| Version policy | `rejected/unsupported_profile`, `rejected/profile_denied` | Profile không hỗ trợ hoặc không được phép với key/client. | Không |
-| Key lookup | `rejected/credential_denied` | Key không có, đã revoke, hết hạn hoặc không thuộc phạm vi. | Không |
-| Timestamp | `rejected/timestamp_invalid` | Thời gian quá cũ hoặc quá xa tương lai. | Không |
-| Body | `rejected/body_digest_mismatch` | Digest khai báo không khớp byte body thực. | Không |
-| HMAC | `rejected/bad_mac` | MAC đã decode hợp lệ về hình thức nhưng không đúng. | Không |
-| Replay | `rejected/replay` | MAC đúng nhưng nonce đã được sử dụng. | Không |
-| Dependency | `error/nonce_store_unavailable`, `error/key_store_unavailable` | Không thể bảo đảm quyết định xác thực; fail-closed. | Không |
-| Authentication | `authenticated/none` | Key, profile, digest, MAC, timestamp và replay đều hợp lệ. | Có |
-| Authorization | `allowed` / `denied` | Quyền của principal trên operation/tenant/resource. | Principal đã có |
+| Parse/contract | `rejected/malformed_request` | Missing/duplicate header, bad signature encoding, invalid URI/query. | No |
+| Version policy | `rejected/unsupported_profile`, `rejected/profile_denied` | Profile unsupported or disallowed for key/client. | No |
+| Key lookup | `rejected/credential_denied` | Key missing, revoked, expired, or out of scope. | No |
+| Timestamp | `rejected/timestamp_invalid` | Timestamp too old or too far in the future. | No |
+| Body | `rejected/body_digest_mismatch` | Declared digest disagrees with actual body bytes. | No |
+| HMAC | `rejected/bad_mac` | Formally valid MAC fails verification. | No |
+| Replay | `rejected/replay` | Valid MAC, yet nonce already spent. | No |
+| Dependency | `error/nonce_store_unavailable`, `error/key_store_unavailable` | Cannot guarantee authentication safety; fail closed. | No |
+| Authentication | `authenticated/none` | Key, profile, digest, MAC, timestamp, and replay all pass. | Yes |
+| Authorization | `allowed` / `denied` | Principal permissions on operation/tenant/resource. | Principal already exists |
 
-Từ chối vì header quá lớn có thể diễn ra **trước HMAC filter** ở gateway/container. Do đó, metric của gateway và metric authentication filter sẽ không có cùng mẫu số. Dashboard cần hiển thị cả hai tầng để không kết luận nhầm rằng lượng request xấu đã giảm trong khi thực tế chúng bị chặn sớm hơn.
+Rejections for oversized headers may occur **before the HMAC filter** at the gateway or container. Hence gateway metrics and authentication filter metrics will have different denominators. Dashboards should display both layers so drops aren't mistaken for fewer bad requests when traffic was simply blocked earlier.
 
-### 2.2. Một request, một kết quả authentication
+### 2.2. One Request, One Authentication Outcome
 
-Thiết kế một điểm kết thúc duy nhất để ghi `hmac_auth_attempts_total` cho **mỗi request đi vào HMAC verifier**, với quyết định cuối cùng trước khi tạo principal: `authenticated`, `rejected` hoặc `error`. Tránh vừa ghi `bad_mac` trong catch block rồi lại ghi `rejected` ở filter finally, khiến số request bị đếm đôi.
+Design a single exit point to record `hmac_auth_attempts_total` for **each request entering the HMAC verifier**, capturing its final decision before creating a principal: `authenticated`, `rejected`, or `error`. Avoid emitting `bad_mac` in a catch block and then also `rejected` in a `finally` block, double-counting the request.
 
-Nếu cần quan sát từng bước trung gian, dùng metric khác như `hmac_key_lookup_duration_seconds`, `hmac_canonical_duration_seconds`, `hmac_nonce_reserve_duration_seconds` và `hmac_nonce_reserve_total`; không cộng những counter bước này rồi gọi là số request. Một attempt có thể đi qua nhiều bước nhưng chỉ có **một decision cuối cùng**.
+If intermediate steps need visibility, use separate metrics such as `hmac_key_lookup_duration_seconds`, `hmac_canonical_duration_seconds`, `hmac_nonce_reserve_duration_seconds`, and `hmac_nonce_reserve_total`; never sum intermediate step counters and call them total requests. An attempt can traverse multiple steps yet has only **one final decision**.
 
-## 3. Thiết kế metric contract và cardinality
+## 3. Designing the Metric Contract and Cardinality
 
-| Tên metric Prometheus minh họa | Kiểu | Nhãn giới hạn | Mục đích |
+| Illustrative Prometheus Metric | Type | Bounded Labels | Purpose |
 | --- | --- | --- | --- |
-| `hmac_auth_attempts_total` | Counter | `decision`, `reason`, `profile` | Kết quả cuối cùng của mỗi authentication attempt. |
-| `hmac_auth_verify_duration_seconds` | Histogram/Timer | `decision`, `profile` | Độ trễ toàn bộ verifier, đo cả MAC và replay store trên đường thực tế. |
-| `hmac_nonce_reserve_total` | Counter | `result` = `reserved/replay/error` | Theo dõi kết quả ghi nonce nguyên tử sau MAC hợp lệ. |
-| `hmac_nonce_reserve_duration_seconds` | Histogram/Timer | `result` | Độ trễ của replay store, gồm cả timeout. |
-| `hmac_key_lookup_total` | Counter | `result` = `found/denied/error` | Chẩn đoán key provider/cache, tránh phân biệt key ID qua public response. |
-| `hmac_key_lookup_duration_seconds` | Histogram/Timer | `result` | Phát hiện nghẽn secret manager hoặc database. |
-| `hmac_authz_decisions_total` | Counter | `decision` = `allowed/denied`, `route_template` | Theo dõi phân quyền sau xác thực, tách khỏi lỗi MAC. |
-| `hmac_signature_profile_accepted_total` | Counter | `profile` | Đếm request được xác thực theo version để theo dõi migration. |
-| `hmac_request_rejected_total` (nếu cần) | Counter | `stage`, `reason` | Trạng thái bị chặn tại gateway/filter; không cộng đè với attempts mà không định nghĩa. |
+| `hmac_auth_attempts_total` | Counter | `decision`, `reason`, `profile` | Final outcome of every authentication attempt. |
+| `hmac_auth_verify_duration_seconds` | Histogram/Timer | `decision`, `profile` | Full verifier latency, including MAC and replay store on real path. |
+| `hmac_nonce_reserve_total` | Counter | `result` = `reserved/replay/error` | Tracks atomic nonce writes after valid MACs. |
+| `hmac_nonce_reserve_duration_seconds` | Histogram/Timer | `result` | Replay store latency, including timeouts. |
+| `hmac_key_lookup_total` | Counter | `result` = `found/denied/error` | Diagnoses key provider/cache without leaking key IDs publicly. |
+| `hmac_key_lookup_duration_seconds` | Histogram/Timer | `result` | Surfaces secret manager or database bottlenecks. |
+| `hmac_authz_decisions_total` | Counter | `decision` = `allowed/denied`, `route_template` | Tracks post-authentication authorization separately from MAC errors. |
+| `hmac_signature_profile_accepted_total` | Counter | `profile` | Counts authenticated traffic by version during migrations. |
+| `hmac_request_rejected_total` (if needed) | Counter | `stage`, `reason` | Blocks at gateway/filter; do not conflate with attempts without clear definition. |
 
-Các tên metric là **hợp đồng ví dụ**. Trong Java Micrometer, meter tên `hmac.auth.attempts` thường được exporter Prometheus biểu diễn dạng `hmac_auth_attempts_total`; tên histogram/units phụ thuộc registry và cấu hình hiện tại. Kiểm tra endpoint thực `/actuator/prometheus` trước khi chép các query PromQL của bài.
+These metric names are an **illustrative contract**. In Java Micrometer, a meter named `hmac.auth.attempts` is typically exported to Prometheus as `hmac_auth_attempts_total`; exact histogram naming and units depend on the active registry and configuration. Inspect `/actuator/prometheus` before copying PromQL queries verbatim.
 
-### Quy tắc chọn label
+### Label Selection Rules
 
-- **Cho phép:** tập nhỏ, định nghĩa bằng enum/allowlist: `decision`, `reason`, `profile` (ví dụ `hmac-v1`/`hmac-v2`/`other`), `route_template` có số lượng hữu hạn, `component`, `environment` hoặc `region` với danh sách kiểm soát.
-- **Không dùng làm nhãn:** raw nonce, timestamp, signature, shared secret, key ID tự khai, client ID chưa xác thực, raw URI có query, user ID, IP từng request, request ID và exception message. Dữ liệu đó có thể tạo hàng triệu time series hoặc lộ thông tin.
-- **Client-specific troubleshooting:** dùng logs có kiểm soát truy cập sau khi danh tính đã xác thực; nếu cần metric theo client, chỉ dùng cohort hữu hạn do operator cấu hình và giới hạn số lượng theo chính sách.
-- **Reason không lấy nguyên văn exception:** ánh xạ exception vào một enum hữu hạn. Tránh `reason=redis connection timeout to host ...` hoặc `reason=unknown-key-{input}`.
-- **Profile chưa xác thực:** ánh xạ tới profile allowlist có giới hạn hoặc `other`; không lấy trực tiếp chuỗi `X-HMAC-Version` làm tag.
+- **Allowed:** small sets defined via enums/allowlists: `decision`, `reason`, `profile` (e.g., `hmac-v1`/`hmac-v2`/`other`), finite `route_template`, `component`, `environment`, or controlled `region`.
+- **Forbidden as labels:** raw nonces, timestamps, signatures, shared secrets, self-declared key IDs, unverified client IDs, raw URIs with queries, user IDs, per-request IPs, request IDs, and exception messages. Those can create millions of time series or leak data.
+- **Client-specific troubleshooting:** rely on access-controlled logs after identity verification; if per-client metrics are needed, use operator-configured finite cohorts capped by policy.
+- **Never copy raw exception strings into `reason`:** map exceptions to a finite enum. Avoid `reason=redis connection timeout to host ...` or `reason=unknown-key-{input}`.
+- **Unverified profiles:** map against a bounded profile allowlist or `other`; never copy raw `X-HMAC-Version` strings directly into tags.
 
-Nếu metric có 3 decisions × 10 reasons × 3 profiles = 90 tổ hợp nhãn lý thuyết, đây là con số còn kiểm soát được trước khi xét instance/job/region. Nếu thêm một triệu nonce ngẫu nhiên, cardinality trở thành rủi ro vận hành ngay cả khi traffic hoàn toàn bị từ chối.
+With 3 decisions × 10 reasons × 3 profiles = 90 theoretical label combinations, cardinality stays controlled before multiplying by instance/job/region. Adding a million random nonces turns cardinality into an operational outage even when all traffic is rejected.
 
-## 4. Gắn metrics vào Spring Boot bằng Micrometer
+## 4. Instrumenting Spring Boot with Micrometer
 
-Với Spring Boot Actuator và Micrometer, có thể dùng `MeterRegistry` để tạo counter và timer. Đối với Prometheus, cần cấu hình exporter tương ứng và endpoint scrape **chỉ cho hệ thống giám sát đáng tin cậy**. Không để endpoint chứa thông tin nội bộ truy cập tự do từ Internet, và không sử dụng metric labels chứa secret.
+With Spring Boot Actuator and Micrometer, use `MeterRegistry` to register counters and timers. Expose the Prometheus scrape endpoint **only to trusted monitoring infrastructure**. Never expose internal metrics endpoints publicly on the Internet, and never put secrets into metric labels.
 
-### 4.1. Lớp instrumentation không phụ thuộc implementation verifier
+### 4.1. Verifier-Agnostic Instrumentation Class
 
-Ví dụ Java 17+ sau sử dụng enum và allowlist để kiểm soát label. Nó **không** tự tạo authentication result; kết quả phải được lấy từ verifier thực sau khi kiểm tra MAC và replay, không dựa vào HTTP status ở phía ngoài.
+The Java 17+ example below uses enums and an allowlist to constrain labels. It **does not** produce authentication results itself; results must come from the real verifier after MAC and replay checks, never from outer HTTP status codes.
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -142,7 +142,7 @@ public final class HmacAuthMetrics {
             Reason reason,
             Duration elapsed) {
 
-        // Profile do caller khai báo chưa đáng tin: chỉ cho tag hữu hạn.
+        // Caller-declared profile is untrusted: restrict to finite tags.
         String profile = requestedProfile != null
                 && APPROVED_PROFILES.contains(requestedProfile)
                 ? requestedProfile
@@ -150,7 +150,7 @@ public final class HmacAuthMetrics {
         String decisionTag = decision.name().toLowerCase(java.util.Locale.ROOT);
         String reasonTag = reason.name().toLowerCase(java.util.Locale.ROOT);
 
-        // Mỗi attempt chỉ gọi đúng một lần tại điểm quyết định cuối.
+        // Call exactly once per attempt at the final decision point.
         Counter.builder("hmac.auth.attempts")
                 .description("HMAC authentication decisions")
                 .tags("decision", decisionTag, "reason", reasonTag,
@@ -168,14 +168,14 @@ public final class HmacAuthMetrics {
 }
 ```
 
-`MeterRegistry` quản lý việc đăng ký đồng nhất các meter theo tên/tags. Không nên đăng ký meter từ chuỗi tự do hoặc gắn ID chưa được chặn vào tag. Trong dự án thực, áp dụng thêm `MeterFilter` và cấu hình giới hạn cardinality ở registry/scrape pipeline như hàng rào thứ hai; kiểm soát ở nguồn instrument vẫn là yếu tố chính.
+`MeterRegistry` manages deduplicated registration by meter name and tags. Never register meters from arbitrary strings or inject unbounded IDs into tags. In real projects, add `MeterFilter` cardinality caps in the registry/scrape pipeline as a second line of defense; controlling inputs at the instrumentation source remains primary.
 
-### 4.2. Đặt instrumentation tại ranh giới xác thực
+### 4.2. Placing Instrumentation at the Authentication Boundary
 
-Giả sử một `HmacAuthenticationService` trả về một kết quả có cấu trúc và không ném secret vào exception. Ta muốn ghi nhận đúng một kết quả cuối; khi lỗi hạ tầng, không được coi kết quả là authentication thành công:
+Suppose an `HmacAuthenticationService` returns a structured result without embedding secrets in exceptions. We want to record exact one final outcome; on infrastructure errors, never mark the attempt authenticated:
 
 ```java
-// Pseudocode tích hợp: result/exception types thuộc dự án cụ thể.
+// Integration pseudocode: result and exception types are project-specific.
 long started = System.nanoTime();
 HmacAuthMetrics.Decision decision = HmacAuthMetrics.Decision.ERROR;
 HmacAuthMetrics.Reason reason = HmacAuthMetrics.Reason.INTERNAL_ERROR;
@@ -191,7 +191,7 @@ try {
     }
     return result;
 } catch (NonceStoreUnavailableException ex) {
-    // Xử lý lỗi fail-closed ở error handler; không tạo principal.
+    // Handle fail-closed error in error handler; create no principal.
     reason = HmacAuthMetrics.Reason.NONCE_STORE_UNAVAILABLE;
     throw ex;
 } catch (CredentialStoreUnavailableException ex) {
@@ -207,16 +207,16 @@ try {
 }
 ```
 
-Đây là **pseudocode** minh họa vị trí instrumentation, chưa phải đoạn code có thể copy nguyên vào Spring Security. Phải tránh tính cả thời gian downstream business, không vô tình gọi `authenticate` hai lần khi filter được dispatch lại, và ánh xạ mọi nhánh exception thành một decision duy nhất. Nếu filter trả kết quả trước replay guard thì không được ghi `authenticated` quá sớm. Nên giữ decision/result dạng enum trong ứng dụng để metrics, logs và error mapping sử dụng cùng một taxonomy.
+This is **pseudocode** illustrating placement, not code to paste verbatim into Spring Security. Exclude downstream business handler execution from the timer, avoid invoking `authenticate` twice across filter dispatches, and map every exception branch to a single decision. Never record `authenticated` before the replay guard completes. Keep decision/reason enums unified across metrics, logs, and error mapping.
 
-Đối với Spring Security Servlet, đặt instrumentation xung quanh authentication filter/provider thực tế, kiểm soát filter ordering và xử lý request body có giới hạn. Với WebFlux, dùng `WebFilter`/`ReactiveAuthenticationManager` tương ứng; đo thời gian tại **thời điểm publisher kết thúc** thay vì chỉ lúc tạo `Mono`, vì publisher xử lý bất đồng bộ. Chú ý giải phóng `DataBuffer` và không kéo toàn bộ body vào memory chỉ để gắn metric.
+In Spring Security Servlet, wrap the actual authentication filter/provider, manage filter order, and bound request body reads. In WebFlux, instrument the `WebFilter`/`ReactiveAuthenticationManager`; measure elapsed time when the **publisher terminates** rather than when constructing the `Mono`, since execution is asynchronous. Properly release `DataBuffer`s and never buffer full bodies solely for metrics.
 
-### 4.3. Theo dõi nonce store và key provider riêng
+### 4.3. Tracking the Nonce Store and Key Provider Separately
 
-Một metric tổng `hmac_auth_verify_duration_seconds` có thể tăng do canonicalization tốn CPU, key lookup hoặc Redis chậm. Bổ sung timer cho từng dependency giúp xác định nguyên nhân:
+An overall `hmac_auth_verify_duration_seconds` spike could stem from CPU-heavy canonicalization, key lookup latency, or slow Redis. Separate dependency timers isolate the bottleneck:
 
 ```java
-// Pseudocode: đặt quanh thao tác reserve thực tế, sau khi HMAC hợp lệ.
+// Pseudocode: wrap the actual atomic reserve call, post-MAC verification.
 long start = System.nanoTime();
 String resultTag = "error";
 try {
@@ -233,13 +233,13 @@ try {
 }
 ```
 
-Trường hợp lỗi hạ tầng chưa biết thao tác ghi đã được thực hiện hay chưa phải **fail-closed** theo contract. Metric `error` biểu thị kết quả quan sát được của caller, không chứng minh Redis chắc chắn chưa ghi. Một request bị từ chối do `bad_mac` **không được gọi nonce store**; dashboard có thể kiểm tra dấu hiệu thao tác reserve bất thường so với số request có MAC hợp lệ.
+When infrastructure errors leave the write outcome unknown, **fail closed** per contract. The `error` metric reflects the caller's observed failure, not proof that Redis definitely skipped the write. A request rejected with `bad_mac` **must never invoke the nonce store**; dashboards can cross-check unexpected reserve counts against valid-MAC volume.
 
-## 5. Structured logging: điều tra được mà không làm lộ secret
+## 5. Structured Logging: Actionable Without Leaking Secrets
 
-Metrics giúp biết *đang có bao nhiêu lỗi*; log giúp tái dựng *một request đi qua hệ thống như thế nào*. Mỗi authentication decision nên có **một sự kiện log có cấu trúc** với các trường đã được cho phép.
+Metrics tell you *how many failures exist*; logs help reconstruct *how a single request traversed the system*. Emit **one structured log event** per authentication decision containing only approved fields.
 
-Ví dụ log giả lập, đã loại bỏ dữ liệu nhạy cảm:
+Illustrative sanitized log example:
 
 ```json
 {
@@ -256,17 +256,17 @@ Ví dụ log giả lập, đã loại bỏ dữ liệu nhạy cảm:
 }
 ```
 
-`request_id` và `trace_id` có thể là duy nhất **trong log và trace**, nhưng tuyệt đối không dùng làm tag của counter/histogram. Nếu correlation ID đến từ client hoặc proxy, phải xác thực/giới hạn chiều dài và ký tự, hoặc sinh lại từ ingress đáng tin để ngăn log injection. `route_template` do router xác định, không dùng raw path/query có ID/token.
+`request_id` and `trace_id` may be unique **inside logs and traces**, yet must never become counter/histogram tags. If correlation IDs come from clients or proxies, validate/bound length and characters, or regenerate them at trusted ingress to stop log injection. `route_template` comes from the router, never raw paths/queries holding IDs or tokens.
 
-Những dữ liệu **không ghi trong logs/traces/metrics**: shared secret, nội dung key store, header `X-HMAC-Signature`, raw nonce, nguyên canonical request chứa path/query nhạy cảm, Authorization, body thanh toán, session/token, dữ liệu PII. Không bật mặc định HTTP header/body capture của instrumentation/collector cho endpoint có chữ ký; kiểm tra cả logs lỗi từ exception và HTTP access logs của reverse proxy. Nếu cần debug byte-level canonicalization, dùng fixture với secret và dữ liệu giả trong staging, hoặc một cơ chế audit đặc biệt có phê duyệt và retention ngắn.
+Data to **exclude from logs, traces, and metrics**: shared secrets, key store contents, `X-HMAC-Signature` headers, raw nonces, full canonical requests with sensitive paths/queries, Authorization headers, payment bodies, sessions/tokens, and PII. Never enable default HTTP header/body capture in collectors/instrumentation on signed endpoints; audit exception error logs and reverse-proxy HTTP access logs too. To debug byte-level canonicalization, use dummy secrets and dummy fixtures in staging, or an approved short-retention audit mechanism.
 
-### Log event phụ thuộc vào độ tin cậy của danh tính
+### Trust-Aware Event Logging
 
-Trước khi HMAC hợp lệ, không tin `X-Client-Id` và key ID do request gửi. Log thất bại nên dùng correlation ID, route class, reason và profile đã được kiểm soát; tránh đưa key ID thô thành trường index không giới hạn. Sau khi HMAC hợp lệ, có thể ghi principal/cohort đã được registry xác định nếu chính sách dữ liệu cho phép, đồng thời áp quyền truy cập và retention. Không in secret khi key lookup thành công, và không log chi tiết “key tồn tại” ra phản hồi HTTP công khai.
+Before HMAC validation passes, do not trust `X-Client-Id` or key IDs sent on the request. Failure logs should record correlation ID, route class, reason, and controlled profile; avoid indexing raw unverified key IDs without bounds. After HMAC validation passes, you may log the registry-resolved principal/cohort if data policies allow, subject to access control and retention. Never print secrets on successful key lookups, and never reveal "key exists" in public HTTP error responses.
 
-## 6. Distributed tracing qua proxy, verifier và replay store
+## 6. Distributed Tracing Across Proxy, Verifier, and Replay Store
 
-Với hệ thống có gateway, tracing giúp xác định request bị thay đổi/đi qua hop nào, có chậm ở key provider hay nonce store. Cần tạo span/child span cho các bước *đo được* mà không nhân bản signature vào attributes:
+In gateway architectures, tracing pinpoints which hop altered a request or whether latency comes from the key provider or nonce store. Add spans/child spans for measurable steps without copying signatures into span attributes:
 
 ```text
 trace: inbound POST /v1/orders
@@ -284,29 +284,29 @@ trace: inbound POST /v1/orders
   authorization.check (decision=denied)
 ```
 
-**Không** dùng span attributes như `nonce`, `signature`, `secret`, `raw_query`, `full_key_id_from_request`, `body_hash` nếu dữ liệu có thể tiết lộ nội dung hoặc sinh vô số giá trị. Có thể dùng low-cardinality fields như `profile`, `result`, `route_template`. Trace sampling thích hợp giảm overhead và tránh xuất toàn bộ luồng dữ liệu, nhưng sampling có thể làm mất một số sự kiện an ninh; audit sự kiện quan trọng cần thiết kế riêng.
+**Never** attach span attributes like `nonce`, `signature`, `secret`, `raw_query`, `full_key_id_from_request`, or `body_hash` when they could expose payloads or generate unbounded values. Low-cardinality fields like `profile`, `result`, and `route_template` are safe. Trace sampling lowers overhead and avoids exporting full streams, though sampling can drop rare security events; critical security audits require dedicated unsampled logging.
 
-Khi so sánh canonicalization qua proxy, đừng xuất byte canonical của request production vào span. Dùng **golden vector** không nhạy cảm để kiểm tra signer và verifier, hoặc log mã phân loại lỗi và vị trí hop ở mức metadata. Nếu đang nghi ngờ `X-Forwarded-Host` hoặc URI rewrite, kiểm tra cấu hình trusted proxy và các contract test end-to-end trước khi nới quy tắc ký.
+When comparing canonicalization across proxies, never dump production canonical bytes into spans. Use non-sensitive **golden vectors** to compare signer and verifier, or log only failure reason codes and hop metadata. If suspecting `X-Forwarded-Host` or URI rewrites, check trusted proxy configuration and end-to-end contract tests before relaxing signing rules.
 
-## 7. Dashboard monitoring đề xuất
+## 7. Recommended Monitoring Dashboard
 
-Thiết kế dashboard phục vụ hai nhóm: vận hành API/SRE và điều tra lỗi xác thực. Những panel dưới đây là các chỉ số cần có, không mặc định cho rằng mọi ứng dụng đã có sẵn cùng tên metric.
+Design dashboards for two audiences: API/SRE operations and authentication failure triage. The panels below list essential views without assuming every application uses identical metric names.
 
-| Panel | Nội dung | Giá trị khi xử lý sự cố |
+| Panel | Contents | Incident Response Value |
 | --- | --- | --- |
-| 1. Ingress vs authentication | Gateway RPS, HMAC auth attempt RPS, request chặn sớm | Nhận ra lượng request bị filter/gateway loại trước bước ký. |
-| 2. Authentication outcome | Authenticated/rejected/error theo thời gian và profile | Phân biệt lỗi client với lỗi hạ tầng. |
-| 3. Rejection reasons | `bad_mac`, `timestamp_invalid`, `replay`, `credential_denied`, `profile_denied` | Tìm nhóm nguyên nhân chính khi tăng `401`. |
-| 4. HMAC latency | p50/p95/p99 authentication end-to-end; body/canonical/MAC nếu có | Thấy ảnh hưởng lên latency request hợp lệ. |
-| 5. Dependency health | Nonce reserve latency/error; key lookup latency/error | Chỉ rõ Redis, DB hoặc secret manager chậm/lỗi. |
-| 6. Replay correctness | Nonce `reserved/replay/error`, failover event, TTL/eviction | Phát hiện race hoặc nguy cơ mất replay state. |
-| 7. Migration/rotation | Accepted traffic theo signature profile/cohort, key state theo nguồn quản trị | Kiểm chứng client chuyển profile/key trước khi ngừng hỗ trợ version cũ. |
-| 8. Authorization | Allowed/denied theo route template (sau auth) | Không gộp `403` với lỗi MAC. |
-| 9. Resource & SLO | CPU/GC, queue, pool, RPS hợp lệ, latency của synthetic client | Xác định overload và khả năng phục vụ traffic đúng. |
+| 1. Ingress vs. authentication | Gateway RPS, HMAC auth attempt RPS, early-dropped requests | Spots requests blocked at filters/gateway before signing checks. |
+| 2. Authentication outcome | Authenticated/rejected/error over time by profile | Separates client failures from infrastructure outages. |
+| 3. Rejection reasons | `bad_mac`, `timestamp_invalid`, `replay`, `credential_denied`, `profile_denied` | Pinpoints primary driver when `401`s spike. |
+| 4. HMAC latency | End-to-end p50/p95/p99 authentication; body/canonical/MAC if split | Shows latency impact on legitimate traffic. |
+| 5. Dependency health | Nonce reserve latency/errors; key lookup latency/errors | Highlights slow or failing Redis, DB, or secret manager. |
+| 6. Replay correctness | Nonce `reserved/replay/error`, failover events, TTL/evictions | Detects races or potential replay-state loss. |
+| 7. Migration/rotation | Accepted traffic by profile/cohort; key states from admin source | Confirms clients migrated profiles/keys before deprecating old ones. |
+| 8. Authorization | Allowed/denied by route template (post-auth) | Keeps `403`s separate from MAC failures. |
+| 9. Resource & SLO | CPU/GC, queues, pools, valid RPS, synthetic client latency | Detects overload and true serving health. |
 
-### 7.1. Ví dụ PromQL với bộ metric trên
+### 7.1. Sample PromQL Queries for These Metrics
 
-**RPS theo kết quả xác thực** (Counter từ `hmac.auth.attempts`):
+**RPS by authentication decision** (Counter from `hmac.auth.attempts`):
 
 ```promql
 sum by (decision) (
@@ -314,7 +314,7 @@ sum by (decision) (
 )
 ```
 
-**Số request bị từ chối vì MAC sai trong 5 phút**:
+**Requests rejected for bad MAC over 5 minutes**:
 
 ```promql
 sum(
@@ -324,7 +324,7 @@ sum(
 )
 ```
 
-**Tỷ lệ bad MAC trên toàn bộ auth attempts trong một cửa sổ có lưu lượng**:
+**Bad MAC ratio over all auth attempts in a traffic-bearing window**:
 
 ```promql
 sum(increase(hmac_auth_attempts_total{reason="bad_mac"}[5m]))
@@ -332,9 +332,9 @@ sum(increase(hmac_auth_attempts_total{reason="bad_mac"}[5m]))
 clamp_min(sum(increase(hmac_auth_attempts_total[5m])), 1)
 ```
 
-Tỷ lệ này phản ánh **mọi attempts**, kể cả attacker; tăng bad MAC có thể là tấn công, key rotation lỗi hoặc SDK ký sai. Nó **không phải availability SLO của client hợp lệ**. Cần panel riêng cho synthetic client có MAC đúng hoặc cohort đã xác thực; không đưa tỷ lệ 401 do abuse vào SLO availability như thể đó là lỗi phục vụ.
+This ratio covers **all attempts**, including attackers; rising `bad_mac` may reflect attacks, broken key rotation, or buggy SDKs. It is **not legitimate client availability SLO**. Create a separate panel for valid-MAC synthetic probes or verified cohorts; never roll attacker-driven `401`s into availability SLOs as service failures.
 
-**p99 thời gian verifier**, khi Timer xuất histogram `_bucket`:
+**Verifier p99 latency**, when the Timer exports `_bucket` histograms:
 
 ```promql
 histogram_quantile(
@@ -345,29 +345,29 @@ histogram_quantile(
 )
 ```
 
-**Số lỗi nonce store trong 5 phút**, tương ứng `result=error`:
+**Nonce store errors over 5 minutes**, matching `result=error`:
 
 ```promql
 sum(increase(hmac_nonce_reserve_total{result="error"}[5m]))
 ```
 
-Khi muốn có p99 riêng cho request đã được xác thực, thêm filter `decision="authenticated"`. Cần kiểm tra exporter thực tế và cấu hình histogram; nếu chưa bật histogram, không thể dùng `histogram_quantile` trên metric `_bucket` chưa tồn tại. Đối với tỷ lệ trên số mẫu rất nhỏ, sử dụng ngưỡng số lượng tối thiểu và thời gian quan sát đủ dài trước khi alert.
+To compute p99 specifically for authenticated requests, filter by `decision="authenticated"`. Verify your exporter and histogram settings first; if histograms aren't enabled, `histogram_quantile` cannot query missing `_bucket` series. For ratios over tiny sample counts, enforce a minimum volume threshold and sustained evaluation window before alerting.
 
-## 8. Alert và runbook liên kết hành động
+## 8. Actionable Alerts and Runbooks
 
-Một alert tốt phải nói rõ **đang có tín hiệu gì, ai cần xem và có hành động an toàn nào**. Các ngưỡng dưới đây là ví dụ để luyện thiết kế; phải thay bằng baseline/SLO và capacity của môi trường thật.
+A good alert clarifies **what signal fired, who investigates, and what safe actions apply**. Thresholds below are practice examples; calibrate them against real environment baselines, SLOs, and capacity.
 
-| Alert đề xuất | Điều kiện minh họa | Mức xử lý / hành động |
+| Suggested Alert | Illustrative Condition | Severity / Action |
 | --- | --- | --- |
-| `HmacBadMacSpike` | Số `bad_mac` trong 5 phút vượt baseline đáng kể và vượt ngưỡng số lượng tối thiểu | Kiểm tra phiên bản SDK, key rotation, gateway rewrite, khả năng abuse; không log secret để debug. |
-| `HmacNonceStoreUnavailable` | Có `nonce reserve error` kéo dài hoặc timeout tăng | Ưu tiên cao: kiểm tra Redis/DB, fail-closed, mức ảnh hưởng tới traffic hợp lệ. |
-| `HmacKeyProviderErrors` | Key lookup error tăng liên tục | Kiểm tra secret manager/DB, cache, rotation và chính sách retry có giới hạn. |
-| `HmacReplaySpike` | `replay` tăng bất thường theo baseline | Kiểm tra client retry nguyên request, nonce generator, nhiều replica, khả năng tấn công phát lại. |
-| `HmacValidTrafficLatency` | Synthetic signer hoặc cohort hợp lệ có p99 vượt SLO đã chốt | Kiểm tra body hashing, canonicalization, key/nonce store và pool. |
-| `HmacLegacyProfileTraffic` | Client còn gửi profile cũ sát mốc cutoff | Liên hệ owner để nâng signer; xác nhận policy thực sự chặn profile cũ sau mốc. |
-| `HmacAuthDecisionTelemetryMissing` | Metric auth attempts đột ngột mất khi gateway còn traffic tương ứng | Kiểm tra scrape, filter bypass, deployment, telemetry pipeline. |
+| `HmacBadMacSpike` | 5m `bad_mac` count significantly exceeds baseline and min-count floor | Check SDK versions, key rotation, gateway rewrites, potential abuse; never log secrets to debug. |
+| `HmacNonceStoreUnavailable` | Sustained `nonce reserve error` or surging timeouts | High priority: inspect Redis/DB, verify fail-closed, assess impact on valid traffic. |
+| `HmacKeyProviderErrors` | Continuous rise in key lookup errors | Check secret manager/DB, caches, rotation, and bounded retry policies. |
+| `HmacReplaySpike` | Unusual surge in `replay` vs. baseline | Check client retries of exact requests, nonce generators, multi-replica state, potential replay attacks. |
+| `HmacValidTrafficLatency` | Synthetic signer or valid cohort p99 breaches agreed SLO | Check body hashing, canonicalization, key/nonce stores, and thread/connection pools. |
+| `HmacLegacyProfileTraffic` | Clients still sending old profiles near cutoff | Contact owners to upgrade signers; confirm policy blocks old profile post-cutoff. |
+| `HmacAuthDecisionTelemetryMissing` | Auth attempt metrics vanish while gateway still sees matching traffic | Check scraping, filter bypasses, recent deploys, telemetry pipeline. |
 
-### 8.1. Ví dụ rule cảnh báo Prometheus
+### 8.1. Sample Prometheus Alerting Rules
 
 ```yaml
 groups:
@@ -379,79 +379,79 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "HMAC replay store có lỗi khi đăng ký nonce"
-          description: "Kiểm tra store, fail-closed và traffic hợp lệ"
+          summary: "HMAC replay store failing nonce registrations"
+          description: "Check store health, fail-closed behavior, and valid traffic"
       - alert: HmacBadMacSpike
         expr: sum(increase(hmac_auth_attempts_total{reason="bad_mac"}[5m])) > 300
         for: 3m
         labels:
           severity: warning
         annotations:
-          summary: "Số request HMAC có bad MAC tăng"
-          description: "Kiểm tra SDK/contract/gateway và lưu lượng bất thường"
+          summary: "Spike in HMAC requests with bad MAC"
+          description: "Check SDK/contract/gateway changes and anomalous traffic"
 ```
 
-Các biểu thức là **rule ví dụ**; giá trị `300` và cửa sổ thời gian cần được hiệu chỉnh từ lưu lượng thật. `for` là thời gian biểu thức phải liên tục đúng theo cách Prometheus đánh giá, không phải chu kỳ gửi thông báo. Cảnh báo theo nguyên nhân nên có owner/on-call, route đến dashboard và hướng dẫn xử lý trong runbook; cấu hình nhóm/giảm noise để không tạo bão cảnh báo.
+These expressions are **example rules**; tune `300` and window lengths to real traffic. `for` specifies how long the expression must evaluate true in Prometheus, not notification frequency. Alerts should carry owners/on-call routing, dashboard links, and runbook steps, with grouping/suppression to prevent alert storms.
 
-### 8.2. Runbook: bad MAC tăng ngay sau deployment
+### 8.2. Runbook: Bad MAC Spikes Right After Deployment
 
-1. Xác định thời điểm, signature profile, bản triển khai verifier/gateway/SDK và route bị ảnh hưởng. Đối chiếu `bad_mac` với `profile_denied`, `timestamp_invalid` và `body_digest_mismatch`.
-2. Kiểm tra health của key provider, nonce store; xem liệu có dùng nhầm key ID/secret sau rotation hay không. Không xuất plaintext secret vào log.
-3. Tái hiện bằng **golden vector** không nhạy cảm: so sánh từng byte canonical request, method/path/query/header, body digest và encoding signature. Lưu ý biến đổi ở TLS termination/reverse proxy.
-4. Chạy contract test qua ingress public với timestamp/nonce mới; kiểm tra request hợp lệ có tạo principal và request lỗi bị từ chối, cùng replay guard hoạt động.
-5. Nếu cần rollback, chỉ rollback code/config/profile trong phạm vi chính sách đã phê duyệt. Không thêm fallback `if v2 MAC fails -> try v1`, không bỏ ký header/body hoặc tắt nonce store.
-6. Xác nhận tỷ lệ thành công của client hợp lệ và latency quay lại SLO; lưu bằng chứng và thêm case lỗi vào regression suite.
+1. Identify timestamp, signature profile, verifier/gateway/SDK deployment revisions, and affected routes. Cross-check `bad_mac` against `profile_denied`, `timestamp_invalid`, and `body_digest_mismatch`.
+2. Check health of the key provider and nonce store; verify whether a rotation mixed up key IDs or secrets. Never print plaintext secrets to logs.
+3. Reproduce with a non-sensitive **golden vector**: compare canonical request bytes, method/path/query/headers, body digest, and signature encoding. Watch for transformations at TLS termination or reverse proxies.
+4. Run contract tests through public ingress with fresh timestamps/nonces; verify valid requests create principals, tampered ones fail, and the replay guard works.
+5. If rolling back, roll back code/config/profile strictly within approved policy. Never add `if v2 MAC fails -> try v1` fallbacks, drop signed headers/body, or disable the nonce store.
+6. Confirm legitimate client success rate and latency return to SLO; archive evidence and add the failure mode to regression tests.
 
-### 8.3. Runbook: replay hoặc nonce store lỗi
+### 8.3. Runbook: Replay Spikes or Nonce Store Errors
 
-Khi `replay` tăng, tìm dấu hiệu client retry cùng signed request và nonce, nhiều process dùng nonce generator trùng nhau, hoặc attack/replay cùng request trên nhiều node. Đừng kết luận replay protection hoạt động chỉ vì số `401` tăng; cần test với **MAC đúng** và một nonce gửi song song để khẳng định chỉ một lần được authenticated.
+When `replay` surges, check for clients retrying the exact signed request and nonce, multiple processes sharing a broken nonce generator, or an attack replaying one request across nodes. Never assume replay protection works merely because `401`s rose; test with a **valid MAC** and one nonce sent concurrently to verify at most one succeeds.
 
-Khi store trả timeout/error, chính sách phải **fail-closed**: request chưa được xác minh đầy đủ không đi vào nghiệp vụ. Theo dõi Redis `SET NX`/SQL conditional insert, connection pool, memory/eviction, replica lag và failover. Redis có thể mất một write đã ACK khi failover với replication bất đồng bộ; chỉ nhìn metric error của caller không chứng minh replay state không bị mất. Đánh giá threat model, durability và hành vi đa vùng khi thiết kế cảnh báo.
+When the store times out or errors, policy must **fail closed**: unverified requests never enter business logic. Monitor Redis `SET NX`/SQL conditional inserts, connection pools, memory/evictions, replica lag, and failovers. Redis can lose acknowledged writes during asynchronous-replication failovers; checking caller error metrics alone does not prove replay state stayed intact. Account for your threat model, durability, and multi-region semantics when designing alerts.
 
-## 9. Đảm bảo thông tin quan sát không che khuất rủi ro bảo mật
+## 9. Ensuring Observability Never Masks Security Risks
 
-### 9.1. Chống nhầm HMAC authentication với authorization
+### 9.1. Preventing Confusion Between HMAC Authentication and Authorization
 
-Trong Spring Security, HMAC verifier có thể authenticated thành công, nhưng controller hoặc authorization filter vẫn trả `403` cho tenant khác. Hãy ghi `hmac_auth_attempts_total{decision="authenticated",reason="none"}` và `hmac_authz_decisions_total{decision="denied",...}` ở hai tầng riêng. Không dựa duy nhất vào HTTP response status để suy luận kết quả MAC; `401`, `403` và `429` là các tình huống khác nhau.
+In Spring Security, the HMAC verifier may authenticate successfully while a controller or authorization filter returns `403` for another tenant. Record `hmac_auth_attempts_total{decision="authenticated",reason="none"}` and `hmac_authz_decisions_total{decision="denied",...}` at two distinct layers. Never infer MAC results solely from HTTP status codes; `401`, `403`, and `429` are completely different conditions.
 
-### 9.2. Key rotation và profile migration
+### 9.2. Key Rotation and Profile Migration
 
-Trong quá trình rotation, nhiều key ID active có thể cùng thuộc một principal. Theo dõi **số client đã chuyển** thông qua registry/management plane và lượng traffic v1/v2 được xác thực, tránh in raw key ID làm tag. Để kiểm chứng cutoff, gửi request **MAC v1 đúng** từ client v2-only và xác nhận verifier từ chối theo policy, trong khi metrics phản ánh `profile_denied`. Monitoring thấy không còn traffic v1 **không chứng minh** server đã chặn v1.
+During rotation, multiple active key IDs may belong to one principal. Track **migrated clients** via the registry/management plane and authenticated v1/v2 traffic volumes without tagging raw key IDs. To verify cutoffs, send a request with a **valid v1 MAC** from a v2-only client and confirm the verifier rejects per policy while metrics record `profile_denied`. Seeing zero v1 traffic in monitoring **does not prove** the server actively blocks v1.
 
-### 9.3. Proxy/gateway và dữ liệu được ký
+### 9.3. Proxy/Gateway vs. Signed Data
 
-Với signed URI/header/body, proxy có thể rewrite path, chuẩn hóa query, thay `Host`/`Forwarded` hoặc biến đổi body. Xem telemetry ở cả gateway và verifier nhưng không log nội dung thô nhạy cảm. Một lỗi `bad_mac` có thể đến từ khác biệt canonicalization, không phải key bị lộ. Fix phải dựa trên contract version, golden vectors và test qua gateway, không chấp nhận nhiều biến thể “thử đến khi khớp”.
+With signed URI/header/body, proxies can rewrite paths, normalize queries, alter `Host`/`Forwarded`, or modify bodies. Inspect telemetry at both gateway and verifier without logging sensitive raw payloads. A `bad_mac` spike often indicates a canonicalization mismatch rather than a leaked key. Fix via contract versions, golden vectors, and gateway tests—never by accepting multiple variants in a "try until one matches" loop.
 
-### 9.4. Giới hạn chi phí giám sát
+### 9.4. Bounding Telemetry Overhead
 
-Không tạo một log stack trace lớn cho mỗi MAC sai trong lúc bị quét; dùng sampling/rate limit log hợp lý và giữ aggregate counter chính xác. Trace sampling giảm chi phí nhưng không nên xóa hoàn toàn bằng chứng của sự cố nghiêm trọng. Giám sát CPU/heap, event-loop lag (WebFlux), thread pool (Servlet), queue, storage và collector drop: telemetry bị quá tải có thể làm request hợp lệ chậm hơn. Luôn bảo đảm instrumentation failure **không thay đổi quyết định xác thực**.
+Do not log huge stack traces for every bad MAC during a scan; apply sensible log sampling/rate limiting while keeping aggregate counters accurate. Trace sampling cuts overhead yet must not erase evidence of serious incidents. Monitor CPU/heap, WebFlux event-loop lag, Servlet thread pools, queues, storage, and collector drops: overloaded telemetry can slow down valid requests. Always guarantee that instrumentation failures **never alter authentication decisions**.
 
-## 10. Kịch bản kiểm thử monitoring trong dự án
+## 10. Project Monitoring Test Scenarios
 
-Để kiểm chứng instrumentation, thực thi test ở ranh giới HTTP thực của ứng dụng với clock điều khiển được, key test, fixed golden vector và nonce store test/Redis phù hợp. Không chạy load abuse trên production hay dịch vụ bên thứ ba.
+To verify instrumentation, run tests at the real HTTP application boundary with a controllable clock, test keys, fixed golden vectors, and test/Redis nonce stores. Never run abuse load against production or third-party services.
 
-| Case | Request và tình huống | Authentication / authorization kỳ vọng | Telemetry kỳ vọng |
+| Case | Request & Scenario | Expected Authn / Authz | Expected Telemetry |
 | --- | --- | --- | --- |
-| T01 | MAC đúng, timestamp hợp lệ, nonce mới, key active | Authenticated và có thể được authorization cho phép | +1 `authenticated/none`, timer ghi một lần, nonce `reserved`. |
-| T02 | Sửa một byte body nhưng giữ digest/signature | Rejected | +1 `body_digest_mismatch`, không tăng nonce reserve. |
-| T03 | Key tồn tại, MAC sai nhưng header đúng định dạng | Rejected | +1 `bad_mac`; log không chứa raw signature/secret. |
-| T04 | Signature thiếu, quá ngắn hoặc Base64url lỗi | Rejected | +1 `malformed_request`, không nổ cardinality. |
-| T05 | Timestamp ngoài cửa sổ | Rejected | +1 `timestamp_invalid`, không ghi nonce. |
-| T06 | Gửi lại request có MAC hợp lệ và nonce đã dùng | Rejected replay | +1 `replay` và nonce reserve `replay`. |
-| T07 | Gửi cùng valid signed request tới nhiều replica đồng thời | Tối đa một authenticated | Một nonce `reserved`, còn lại `replay`; metric đếm đúng mỗi attempt. |
-| T08 | Key bị revoke hoặc profile không thuộc allowlist | Rejected dù MAC có thể đúng | `credential_denied` hoặc `profile_denied` theo policy; không lộ key status qua public error. |
-| T09 | Nonce store timeout sau MAC đúng | Error fail-closed | `nonce_store_unavailable`, nonce reserve `error`, không tạo principal. |
-| T10 | Key provider timeout | Error fail-closed | `key_store_unavailable` và key lookup `error`. |
-| T11 | MAC đúng, principal thiếu quyền tenant B | Authenticated rồi authorization denied | HMAC `authenticated` và authz `denied`, response `403` theo contract. |
-| T12 | Request qua gateway bị rewrite path/query so với contract | Rejected theo HMAC | `bad_mac` hoặc lỗi phù hợp, trace route class; không dump canonical request production. |
-| T13 | Version/profile lạ do client gửi | Rejected | `unsupported_profile`, tag profile quy về `other`; không sinh time series mới theo giá trị lạ. |
-| T14 | Nhiều request có nonce/key ID ngẫu nhiên và MAC sai với tải cho phép | Rejected/rate-limited | Cardinality bounded, log throttling; không phát sinh entry nonce từ MAC sai. |
-| T15 | Rotate key từ cũ sang mới trong cửa sổ cho phép | Các key đúng policy được nhận, key retire bị chặn | Dashboard profile/credential lifecycle phản ánh cutoff, không cần tag per raw key ID. |
-| T16 | Telemetry backend tạm gián đoạn | Auth hoạt động theo chính sách an toàn vốn có | Không thay đổi xác minh HMAC, có chỉ số collector/export drop để điều tra. |
+| T01 | Valid MAC, valid timestamp, fresh nonce, active key | Authenticated and potentially authorized | +1 `authenticated/none`, timer recorded once, nonce `reserved`. |
+| T02 | Modify one body byte keeping old digest/signature | Rejected | +1 `body_digest_mismatch`, no nonce reserve increment. |
+| T03 | Existing key, wrong MAC, valid header format | Rejected | +1 `bad_mac`; logs omit raw signature/secret. |
+| T04 | Missing, truncated, or malformed Base64url signature | Rejected | +1 `malformed_request`, zero cardinality explosion. |
+| T05 | Timestamp outside window | Rejected | +1 `timestamp_invalid`, nonce not recorded. |
+| T06 | Replay request with valid MAC and spent nonce | Rejected replay | +1 `replay` and nonce reserve `replay`. |
+| T07 | Same valid signed request sent to multiple replicas concurrently | At most one authenticated | One nonce `reserved`, others `replay`; counters match exact attempt count. |
+| T08 | Revoked key or disallowed profile | Rejected even if MAC is valid | `credential_denied` or `profile_denied` per policy; no key status leaked publicly. |
+| T09 | Nonce store times out after valid MAC | Error fail-closed | `nonce_store_unavailable`, nonce reserve `error`, no principal created. |
+| T10 | Key provider times out | Error fail-closed | `key_store_unavailable` and key lookup `error`. |
+| T11 | Valid MAC, principal lacks tenant B access | Authenticated then authorization denied | HMAC `authenticated` and authz `denied`, `403` per contract. |
+| T12 | Request path/query rewritten by gateway vs. contract | Rejected by HMAC | `bad_mac` or appropriate error, route class traced; no production canonical dumps. |
+| T13 | Unknown version/profile sent by client | Rejected | `unsupported_profile`, profile tag collapses to `other`; no new time series for arbitrary values. |
+| T14 | Burst of random nonces/key IDs with bad MACs within test rate | Rejected/rate-limited | Bounded cardinality, log throttling; no nonce entries created from bad MACs. |
+| T15 | Rotate old key to new within overlap window | Policy-valid keys accepted, retired key blocked | Profile/credential lifecycle dashboards reflect cutoff without per-raw-keyId tags. |
+| T16 | Telemetry backend temporarily down | Auth continues enforcing safe policies | HMAC verification unchanged; collector/export drop metrics aid diagnosis. |
 
-### 10.1. Test Micrometer bằng `SimpleMeterRegistry`
+### 10.1. Testing Micrometer with `SimpleMeterRegistry`
 
-Đây là test tập trung vào **kết quả ghi metrics**, không phải test đúng sai của HMAC. Trong dự án thật, kết hợp thêm integration test gửi request qua verifier thực để bảo đảm mã instrumentation nhận đúng decision:
+This test focuses on **metric recording**, not HMAC correctness. In a real project, combine it with integration tests sending requests through the real verifier so instrumentation accurately reflects verifier decisions:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -481,46 +481,46 @@ class HmacAuthMetricsTest {
 }
 ```
 
-Test trên chỉ chứng minh label profile lạ bị gom thành `other` trong helper. Một kiểm thử end-to-end cần đo **số lần gọi record** bằng registry sau khi gửi một request và xác nhận tổng attempt chỉ tăng **1**, không phải hai lần do filter/exception handler cùng ghi. Đồng thời phải kiểm tra log được xuất không chứa secret hay signature; test có thể dùng test appender/lần bắt output log có lọc fixture giả.
+This verifies only that unknown profile labels collapse to `other` inside the helper. End-to-end tests must check **invocation counts** on the registry after one request to confirm total attempts increment by **1**, not twice across filters and exception handlers. Also verify emitted logs contain zero secrets or signatures using a test appender over dummy fixtures.
 
-### 10.2. Kiểm chứng dashboard và alert
+### 10.2. Validating Dashboards and Alerts
 
-1. Tạo ít nhất một request hợp lệ và một request có MAC sai, xác nhận metric xuất hiện ở endpoint scrape trong staging, với tên thực tế khớp dashboard.
-2. Gây một lỗi nonce store test (không ảnh hưởng production); kiểm tra error counter tăng, request vẫn fail-closed và alert mô phỏng có thể chuyển sang firing theo cấu hình.
-3. Tạo synthetic signer với secret test và nonce mới định kỳ để đo availability/latency của đường xác thực **hợp lệ**. Không dùng một signed request cố định liên tục vì sau lần đầu nó trở thành replay.
-4. Kiểm tra tag budget bằng cách gửi nhiều version/key ID/nonce giả khác nhau; số lượng time series của instrumentation mới vẫn hữu hạn.
-5. Kiểm tra log/trace scrub: query, MAC, raw nonce, secret và payload nhạy cảm không bị thu thập qua middleware, exception hoặc tracing automatic instrumentation.
+1. Send at least one valid request and one bad-MAC request; confirm metrics appear on the staging scrape endpoint with exact names matching dashboards.
+2. Inject a test nonce-store fault (without impacting production); confirm error counters rise, requests fail closed, and simulated alerts transition to firing per config.
+3. Run a periodic synthetic signer using a test secret and fresh nonces to measure **valid-request** availability and latency. Never reuse a fixed signed request repeatedly, as it becomes a replay after the first call.
+4. Test tag budgets by sending varied fake versions, key IDs, and nonces; verify total active time series remain bounded.
+5. Verify log/trace scrubbing: ensure queries, MACs, raw nonces, secrets, and sensitive payloads are never captured by middleware, exceptions, or automatic tracing instrumentation.
 
-## 11. Bài tập áp dụng: phát hiện lỗi sau khi nâng cấp gateway
+## 11. Applied Exercise: Diagnosing a Failure After a Gateway Upgrade
 
-**Bối cảnh:** API `POST /v1/orders` dùng HMAC-SHA-256, ký method, canonical URI, signed headers, digest byte JSON body, timestamp và nonce. Hệ thống có ba replica Spring Boot, Redis replay store và gateway vừa thay đổi quy tắc chuẩn hóa path. Một số client nhận `401`, trong khi các client khác vẫn hoạt động bình thường.
+**Scenario:** `POST /v1/orders` uses HMAC-SHA-256 signing method, canonical URI, signed headers, JSON body byte digest, timestamp, and nonce. The deployment has three Spring Boot replicas, a Redis replay store, and a gateway whose path normalization rules were just changed. Some clients receive `401`, while others continue succeeding normally.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Gắn instrument `hmac.auth.attempts` và `hmac.auth.verify.duration` xung quanh verifier; bảo đảm mỗi HTTP attempt có một final auth decision.
-2. Gắn nonce reserve counter/timer cho Redis, key lookup counter/timer và authorization decision counter riêng; các metric chỉ dùng enum/label hữu hạn.
-3. Thêm structured log một sự kiện cho từng request với request/trace ID an toàn, route template, version, decision, reason và duration; kiểm tra không lộ secret, signature, raw nonce, body hay raw query.
-4. Dựng dashboard hiển thị RPS, reason distribution, p99 cho traffic hợp lệ, lỗi nonce/key store và profile migration. So sánh trước/sau deploy gateway.
-5. Chạy golden vector có URI chứa `%2F` và query thay đổi thứ tự qua gateway; ghi lại đường đi, đối chiếu canonical bytes **trong fixture test** và sửa đúng chỗ lệch contract.
-6. Gửi lại signed request hợp lệ, rồi gửi 32 request cùng nonce song song qua ba replica để kiểm tra replay guard và số lượng metric; xác nhận không có hai request authenticated.
-7. Cố ý cho principal A truy cập tenant B với MAC đúng; xác nhận metric authentication là `authenticated` còn authorization là `denied`.
-8. Mô phỏng Redis timeout để kiểm tra alert và fail-closed; kết thúc bài bằng báo cáo SLO, nguyên nhân, remediation và bằng chứng telemetry.
+1. Instrument `hmac.auth.attempts` and `hmac.auth.verify.duration` around the verifier, ensuring every HTTP attempt records exact one final auth decision.
+2. Add Redis nonce reserve counters/timers, key lookup counters/timers, and separate authorization decision counters using strictly finite enums/labels.
+3. Add one structured log event per request with safe request/trace IDs, route template, version, decision, reason, and duration; verify zero leakage of secrets, signatures, raw nonces, bodies, or raw queries.
+4. Build a dashboard showing RPS, reason distribution, p99 for valid traffic, nonce/key store errors, and profile migrations. Compare before and after the gateway deploy.
+5. Replay golden vectors containing `%2F` and reordered query params through the gateway; trace the path, compare canonical bytes **in fixture tests**, and fix the contract divergence.
+6. Resend a valid signed request, then fire 32 parallel requests with the same nonce across all three replicas to verify the replay guard and metric counts; confirm zero double authentications.
+7. Deliberately send a valid-MAC request for principal A targeting tenant B; confirm authentication records `authenticated` while authorization records `denied`.
+8. Simulate a Redis timeout to validate alerts and fail-closed behavior; conclude with an SLO, root-cause, remediation, and telemetry evidence report.
 
-**Câu hỏi tự đánh giá:** vì sao một đợt tăng `bad_mac` có thể là lỗi gateway mà chưa chắc là key bị lộ? Vì sao `trace_id` phù hợp với log nhưng không phù hợp làm Prometheus label? Vì sao `401`, `403` và `503` cần phân biệt? Vì sao request có MAC đúng nhưng replay phải bị tính vào `rejected` thay vì `authenticated`? Có thể dùng tỷ lệ 401 của mọi nguồn Internet làm availability SLO cho client hợp lệ không?
+**Self-check questions:** why can a `bad_mac` spike point to a gateway bug rather than a leaked key? Why is `trace_id` appropriate for logs yet dangerous as a Prometheus label? Why must `401`, `403`, and `503` be distinguished? Why must a valid-MAC replay be counted as `rejected` rather than `authenticated`? Can an aggregate 401 rate across all Internet traffic serve as the availability SLO for legitimate clients?
 
-## 12. Checklist hoàn thành monitoring
+## 12. Monitoring Completion Checklist
 
-- [ ] Đã xác định một contract telemetry rõ giữa ingress, HMAC verifier, nonce store, key provider và authorization.
-- [ ] Mỗi authentication attempt có đúng **một** decision cuối và một lần ghi counter; time measurement không tính nhầm business handler.
-- [ ] Reason/profile/route labels lấy từ enum hoặc allowlist; không dùng nonce, signature, secret, raw key ID hay request ID làm metric label.
-- [ ] Có metric riêng cho key lookup, MAC/auth duration, nonce reserve, authorization và lỗi dependency.
-- [ ] Structured logs/traces mang correlation ID hợp lệ nhưng không ghi raw canonical request, body nhạy cảm hay HMAC material.
-- [ ] Dashboard phân biệt traffic bị từ chối, traffic hợp lệ, gateway drops, latency và các nhóm lỗi.
-- [ ] Có alert/runbook cho bad MAC tăng, replay spike, store unavailable và migration/key rotation.
-- [ ] Nonce chỉ được ghi sau MAC đúng; lỗi store fail-closed và telemetry failure không đổi kết quả xác thực.
-- [ ] Golden vectors và integration tests bao phủ proxy rewrite, body digest, timestamp, nonce replay và version policy.
-- [ ] Authorization theo tenant/resource có metric và test riêng; authenticated không đồng nghĩa allowed.
-- [ ] Có test cardinality bounded, scrub logs, endpoint scrape và dashboard/alert trong staging.
-- [ ] Có kết quả thực hành, baseline SLO, owner xử lý và hướng dẫn dùng telemetry để điều tra lỗi.
+- [ ] Defined a clear telemetry contract spanning ingress, HMAC verifier, nonce store, key provider, and authorization.
+- [ ] Every authentication attempt records exact **one** final decision and one counter increment; timing excludes business handlers.
+- [ ] Reason, profile, and route labels come strictly from enums or allowlists; never label by nonce, signature, secret, raw key ID, or request ID.
+- [ ] Separate metrics exist for key lookup, MAC/auth duration, nonce reservation, authorization, and dependency errors.
+- [ ] Structured logs/traces include sanitized correlation IDs without raw canonical requests, sensitive bodies, or HMAC material.
+- [ ] Dashboards separate rejected traffic, valid traffic, gateway drops, latency, and error categories.
+- [ ] Alerts and runbooks cover bad-MAC spikes, replay spikes, unavailable stores, and key rotation/migrations.
+- [ ] Nonces are recorded only after valid MACs; store errors fail closed, and telemetry outages never alter auth decisions.
+- [ ] Golden vectors and integration tests cover proxy rewrites, body digests, timestamps, nonce replays, and version policies.
+- [ ] Tenant/resource authorization has separate metrics and tests; authenticated never implies allowed.
+- [ ] Bounded cardinality, log scrubbing, scrape endpoints, and dashboards/alerts verified in staging.
+- [ ] Practical results, SLO baselines, owners, and telemetry-driven troubleshooting guide documented.
 
-**Kết luận:** thêm monitoring vào dự án xác thực HMAC nghĩa là đo được **kết quả xác thực, nguyên nhân từ chối, độ trễ và sức khỏe các dependency** mà vẫn bảo vệ secret và dữ liệu request. Một hệ thống quan sát tốt giúp truy nguyên lỗi canonicalization qua proxy, kiểm chứng quá trình key rotation và phát hiện replay/nonce store bất thường; các quyết định bảo mật vẫn phải dựa trên MAC, timestamp/nonce, policy key/version và authorization đúng hợp đồng.
+**Conclusion:** Adding monitoring to an HMAC authentication project means measuring **authentication outcomes, rejection reasons, latency, and dependency health** while protecting secrets and request payloads. Good observability pinpoints proxy canonicalization mismatches, verifies key rotation cutovers, and detects replay or nonce-store anomalies—while security decisions still rest strictly on MACs, timestamps/nonces, key/version policies, and contract-compliant authorization.

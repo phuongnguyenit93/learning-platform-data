@@ -1,216 +1,216 @@
-# Template injection surface: kiểm kê và bảo vệ bề mặt template injection
+# Template injection surface: inventorying and protecting the template injection surface
 
-**Template injection** xảy ra khi dữ liệu không đáng tin cậy bị đưa vào vị trí mà bộ máy template diễn giải như mã hoặc biểu thức của template. Thay vì chỉ hiển thị nội dung người dùng gửi, ứng dụng có thể phân tích cú pháp và đánh giá nội dung đó trong một ngữ cảnh có quyền truy cập đến dữ liệu, đối tượng hoặc chức năng của ứng dụng. Tùy engine, cấu hình và quyền của tiến trình, hậu quả có thể gồm lộ dữ liệu, đọc nội dung ngoài dự kiến, thay đổi đầu ra, truy cập đối tượng nội bộ hoặc thực thi hành động nguy hiểm.
+**Template injection** occurs when untrusted data is placed into a position where a template engine interprets it as template code or expressions. Instead of merely rendering user-submitted content, the application parses and evaluates that content in a context with access to application data, objects, or functions. Depending on the engine, configuration, and process privileges, consequences can include data exposure, unintended content reads, altered output, access to internal objects, or execution of dangerous actions.
 
-Trong quản lý bề mặt tấn công, **template injection surface** là tập hợp các điểm nhận, lưu trữ, lựa chọn, biên dịch hoặc render template cùng dữ liệu được đưa vào quá trình đó. Bề mặt này không chỉ nằm trong trang web. Nó có thể xuất hiện ở email, báo cáo PDF, hóa đơn, thông báo, CMS, trang preview, hệ thống hỗ trợ khách hàng, theme, công cụ tự động hóa hoặc ứng dụng phía trình duyệt.
+In attack surface management, the **template injection surface** is the set of points that receive, store, select, compile, or render templates along with the data passed into that process. This surface is not limited to web pages. It can appear in emails, PDF reports, invoices, notifications, CMS platforms, preview pages, customer support systems, themes, automation tools, or browser-side applications.
 
-Kiểm kê cần trả lời: template đến từ đâu, ai có thể sửa nội dung, engine nào xử lý, dữ liệu nào được truyền vào context, helper/filter nào được bật, đầu ra đi đến đâu và tiến trình render có thể truy cập tài nguyên gì. Phân biệt rõ dữ liệu được render như một giá trị với nội dung được dùng làm template source; đây là ranh giới quan trọng nhất khi đánh giá rủi ro.
+Inventorying must answer: where do templates originate, who can edit their content, which engine processes them, what data is passed into the context, which helpers/filters are enabled, where does the output go, and what resources can the rendering process access. Clearly distinguish data rendered as a value from content used as template source; this is the most critical boundary when assessing risk.
 
-## 1. Template injection là gì?
+## 1. What is template injection?
 
-Template engine giúp tách cấu trúc trình bày khỏi dữ liệu. Một template cố định có thể chứa chỗ đặt biến, điều kiện, vòng lặp hoặc thành phần dùng lại. Khi render, engine thay biến bằng dữ liệu và tạo ra HTML, văn bản, email, tài liệu hoặc định dạng khác.
+Template engines separate presentation structure from data. A fixed template may contain variable placeholders, conditionals, loops, or reusable components. During rendering, the engine substitutes variables with data to produce HTML, text, emails, documents, or other formats.
 
-Ví dụ một template email có sẵn:
+Example of a pre-defined email template:
 
 ```text
-Xin chào {{ customer_name }},
-Đơn hàng {{ order_number }} đã được tiếp nhận.
+Hello {{ customer_name }},
+Order {{ order_number }} has been received.
 ```
 
-Ứng dụng dự kiến truyền `customer_name` và `order_number` dưới dạng dữ liệu. Nếu người dùng kiểm soát giá trị của `customer_name`, giá trị đó phải được xử lý như nội dung dữ liệu. Rủi ro xuất hiện khi ứng dụng ghép dữ liệu người dùng vào chuỗi template rồi yêu cầu engine biên dịch chuỗi mới, khiến nội dung đó được diễn giải như cú pháp template.
+The application expects to pass `customer_name` and `order_number` as data. If users control the value of `customer_name`, that value must be treated strictly as data content. Risk arises when the application concatenates user data into a template string and asks the engine to compile that new string, causing the data to be interpreted as template syntax.
 
 ### 1.1. Server-side template injection (SSTI)
 
-**SSTI** xảy ra khi dữ liệu không đáng tin cậy ảnh hưởng đến nội dung template source được xử lý ở phía máy chủ. Engine có thể đánh giá biểu thức trong tiến trình ứng dụng. Mức độ tác động phụ thuộc vào engine, sandbox, quyền truy cập của context, helper được đăng ký và quyền hệ điều hành của tiến trình render.
+**SSTI** occurs when untrusted data influences template source processed on the server. The engine can evaluate expressions inside the application process. Impact severity depends on the engine, sandbox, context access rights, registered helpers, and OS privileges of the rendering process.
 
-SSTI có thể dẫn đến:
+SSTI can lead to:
 
-- Tiết lộ dữ liệu được đưa vào template context hoặc đối tượng có thể truy cập.
-- Truy cập thông tin cấu hình, dữ liệu nội bộ hoặc nội dung không dành cho người dùng.
-- Gọi helper hoặc chức năng ngoài dự kiến.
-- Tạo đầu ra sai lệch, giả mạo nội dung email hoặc báo cáo.
-- Trong cấu hình nguy hiểm, thực thi thao tác với quyền của tiến trình render.
+- Disclosing data placed in the template context or reachable objects.
+- Accessing configuration details, internal data, or content not intended for the user.
+- Invoking unintended helpers or functions.
+- Producing falsified outputs, forged email content, or manipulated reports.
+- In dangerous configurations, executing operations with the rendering process's privileges.
 
-Không phải mọi SSTI đều dẫn đến thực thi lệnh hệ điều hành. Cần đánh giá khả năng thực tế dựa trên engine và quyền của nó, không suy luận mức độ nghiêm trọng chỉ từ việc một biểu thức được đánh giá.
+Not every SSTI leads to OS command execution. Assess actual capabilities based on the engine and its privileges rather than inferring severity solely from the fact that an expression was evaluated.
 
 ### 1.2. Client-side template injection
 
-**Client-side template injection** xảy ra khi dữ liệu không đáng tin cậy được đưa vào template source và biên dịch trong trình duyệt hoặc môi trường client. Một số framework hoặc thư viện template cũ có thể đánh giá biểu thức trong chuỗi template. Tùy công nghệ và ngữ cảnh, lỗi có thể dẫn đến đọc dữ liệu trên trang, thao tác DOM hoặc thực thi script.
+**Client-side template injection** occurs when untrusted data is placed into template source and compiled inside a browser or client environment. Some legacy frameworks or template libraries can evaluate expressions embedded in template strings. Depending on the technology and context, this can lead to reading page data, DOM manipulation, or script execution.
 
-Đây là rủi ro khác với việc hiển thị một chuỗi có ký tự đặc biệt trong giao diện. Nếu dữ liệu được gán như text node bằng API DOM an toàn, nó thường được xử lý như văn bản. Nếu dữ liệu được đưa vào hàm compile/template parser hoặc API diễn giải HTML, nó có thể trở thành cú pháp thực thi.
+This differs from displaying a string containing special characters in the UI. If data is assigned as a text node via safe DOM APIs, it is generally treated as plain text. If data is passed to a compile/template parser function or an HTML-interpreting API, it can become executable syntax.
 
-### 1.3. Phân biệt template injection với XSS và HTML injection
+### 1.3. Distinguishing template injection from XSS and HTML injection
 
-Ba khái niệm có liên quan nhưng không đồng nghĩa:
+The three concepts are related but not synonymous:
 
-| Loại | Ranh giới bị vi phạm | Ví dụ tác động |
+| Type | Violated boundary | Example impact |
 |---|---|---|
-| Template injection | Dữ liệu không tin cậy bị diễn giải thành cú pháp template | Engine đánh giá biểu thức hoặc truy cập context ngoài dự kiến |
-| Cross-site scripting (XSS) | Nội dung không tin cậy được trình duyệt diễn giải thành script | Script chạy trong origin của ứng dụng |
-| HTML injection | Nội dung không tin cậy làm thay đổi cấu trúc HTML | Chèn phần tử hoặc nội dung giao diện ngoài dự kiến |
+| Template injection | Untrusted data is interpreted as template syntax | Engine evaluates expressions or accesses unintended context |
+| Cross-site scripting (XSS) | Untrusted content is interpreted by the browser as script | Script executes in the application's origin |
+| HTML injection | Untrusted content alters HTML structure | Injects unexpected UI elements or content |
 
-Template injection có thể tạo điều kiện dẫn đến XSS ở client hoặc lộ dữ liệu/thực thi ở server, nhưng không phải mọi trường hợp đều có cùng chuỗi tác động. Autoescape HTML giúp giảm một số nguy cơ XSS khi render giá trị, nhưng không sửa được lỗi SSTI nếu dữ liệu đã trở thành template source.
+Template injection can enable XSS on the client or data leakage/execution on the server, yet not every case follows the same impact chain. HTML autoescape reduces certain XSS risks when rendering values, but cannot fix SSTI if data has already become template source.
 
-## 2. Vì sao cần kiểm kê bề mặt template?
+## 2. Why inventory the template surface?
 
-Template thường được tạo và chỉnh sửa bởi nhiều nhóm. Developer quản lý template trong repository; marketing chỉnh sửa nội dung email; quản trị viên tùy biến trang; tenant có thể tự tạo mẫu thông báo; hệ thống hỗ trợ cho phép nhân viên thêm đoạn văn bản. Những khả năng này mở rộng số nguồn có thể ảnh hưởng đến template.
+Templates are often created and edited by multiple teams. Developers maintain templates in repositories; marketing edits email content; administrators customize pages; tenants may author custom notification templates; support systems let staff insert text snippets. These capabilities expand the number of sources influencing templates.
 
-Kiểm kê giúp tổ chức:
+Inventorying helps organizations:
 
-- Tìm nơi template được tạo, lưu, chọn, biên dịch và render.
-- Phân biệt template do developer quản lý với template người dùng hoặc tenant có thể chỉnh sửa.
-- Xác định dữ liệu và đối tượng được đưa vào context.
-- Phát hiện engine, plugin, helper hoặc extension có quyền vượt nhu cầu.
-- Kiểm tra autoescape, contextual encoding và cơ chế sandbox.
-- Liên kết đầu ra template với người nhận, trình duyệt, hệ thống email hoặc downstream processor.
-- Ưu tiên xử lý template có thể truy cập dữ liệu nhạy cảm hoặc tạo nội dung gửi đến nhiều người.
-- Theo dõi thay đổi engine, cấu hình, quyền chỉnh sửa và template source.
+- Locate where templates are created, stored, selected, compiled, and rendered.
+- Distinguish developer-managed templates from user- or tenant-editable templates.
+- Identify data and objects passed into the context.
+- Detect engines, plugins, helpers, or extensions with privileges exceeding operational needs.
+- Verify autoescaping, contextual encoding, and sandboxing mechanisms.
+- Link template outputs to recipients, browsers, email systems, or downstream processors.
+- Prioritize templates capable of accessing sensitive data or generating content sent to many recipients.
+- Track changes to engines, configurations, editing permissions, and template sources.
 
-Một template chỉ được nhân viên nội bộ chỉnh sửa vẫn cần kiểm soát. Tài khoản biên tập có thể bị chiếm, quyền có thể được cấp quá rộng hoặc nội dung có thể được đồng bộ từ hệ thống bên ngoài. Phân loại theo nguồn và quyền thực tế thay vì chỉ dựa vào nhãn “internal”.
+Even templates edited solely by internal staff require controls. Editor accounts can be compromised, privileges may be overly broad, or content may be synced from external systems. Classify by actual source and effective permissions rather than relying on an "internal" label.
 
-## 3. Các điểm vào thường gặp
+## 3. Common entry points
 
-Template injection surface có thể nằm trong chức năng sản phẩm, công cụ vận hành hoặc pipeline nội dung.
+The template injection surface can reside in product features, operational tools, or content pipelines.
 
-| Điểm vào | Ví dụ | Điều cần kiểm tra |
+| Entry point | Example | What to inspect |
 |---|---|---|
-| Trang preview | Xem trước email, hóa đơn hoặc nội dung CMS | Dữ liệu preview có bị ghép vào template source không? |
-| Custom template | Người dùng tạo mẫu email, báo cáo hoặc thông báo | Ai được chỉnh sửa và engine cho phép cú pháp nào? |
-| CMS và theme | Theme, layout, snippet hoặc widget | Quyền xuất bản, include và quyền truy cập tài nguyên |
-| Email notification | Tên người dùng, ghi chú, nội dung đơn hàng | Template source cố định hay được xây dựng từ dữ liệu? |
-| PDF/report generator | Báo cáo, hóa đơn, phiếu giao hàng | Engine HTML/PDF và các helper được bật |
-| Helpdesk/support | Mẫu trả lời, macro, nội dung ticket | Nhân viên có thể chèn biểu thức hay nội dung động không? |
-| Localization | File ngôn ngữ có placeholder hoặc markup | Ai có quyền sửa và placeholder được xử lý ra sao? |
-| Automation/workflow | Mẫu thông báo hoặc script-like expression | Biến context và quyền của worker |
-| Client-side framework | Template compile động trong trình duyệt | Dữ liệu có được dùng làm template source không? |
-| File-based template | Template lấy từ object storage hoặc thư mục dùng chung | Đường dẫn, quyền ghi, symlink và kiểm soát thay đổi |
-| Tenant customization | Mỗi tenant có mẫu riêng | Tách biệt tenant, quyền và context giữa các tenant |
+| Preview pages | Previewing emails, invoices, or CMS content | Is preview data concatenated into template source? |
+| Custom templates | Users creating email, report, or notification templates | Who may edit, and what syntax does the engine permit? |
+| CMS and themes | Themes, layouts, snippets, or widgets | Publishing rights, includes, and resource access permissions |
+| Email notifications | Usernames, notes, order details | Is template source fixed or built from data? |
+| PDF/report generators | Reports, invoices, shipping labels | HTML/PDF engine and enabled helpers |
+| Helpdesk/support | Reply templates, macros, ticket content | Can staff insert expressions or dynamic content? |
+| Localization | Language files with placeholders or markup | Who can edit, and how are placeholders processed? |
+| Automation/workflow | Notification templates or script-like expressions | Context variables and worker privileges |
+| Client-side frameworks | Templates compiled dynamically in the browser | Is data used as template source? |
+| File-based templates | Templates loaded from object storage or shared folders | Paths, write permissions, symlinks, and change control |
+| Tenant customization | Per-tenant custom templates | Isolation of tenants, permissions, and contexts |
 
-Không phải mọi nội dung tùy biến đều là template injection. Một trường chỉ lưu văn bản và được render như text có thể không đi qua template parser. Cần theo dõi luồng dữ liệu đến điểm compile/render để xác định ranh giới thật.
+Not all customizable content constitutes template injection. A field storing plain text and rendered strictly as text may never pass through a template parser. Trace dataflow to the compile/render point to determine the real boundary.
 
-## 4. Kiểm kê engine, phiên bản và cấu hình
+## 4. Inventorying engines, versions, and configurations
 
-Mỗi hệ thống render cần có bản ghi về engine và cấu hình đang chạy. Cùng một template source có thể có hành vi khác nhau giữa các engine hoặc phiên bản.
+Every rendering system needs a record of its running engine and configuration. The same template source can behave differently across engines or versions.
 
-Các công nghệ thường gặp gồm:
+Common technologies include:
 
-- **Server-side:** Jinja/Jinja2, Django Templates, Twig, FreeMarker, Velocity, Thymeleaf, Pebble, Handlebars phía server, EJS, Pug và các engine riêng của nền tảng.
-- **Client-side:** Handlebars, Mustache, AngularJS template compiler, Vue/React rendering patterns và các thư viện template phía trình duyệt.
-- **Tài liệu/email:** engine của CMS, nền tảng marketing, hệ thống báo cáo, PDF renderer và công cụ tự động hóa.
+- **Server-side:** Jinja/Jinja2, Django Templates, Twig, FreeMarker, Velocity, Thymeleaf, Pebble, server-side Handlebars, EJS, Pug, and proprietary platform engines.
+- **Client-side:** Handlebars, Mustache, AngularJS template compiler, Vue/React rendering patterns, and browser-side template libraries.
+- **Documents/emails:** CMS engines, marketing platforms, reporting systems, PDF renderers, and automation tools.
 
-Danh sách trên chỉ là ví dụ; không nên suy ra engine chỉ từ phần mở rộng file hoặc cú pháp nhìn thấy trong template. Một số nền tảng bọc engine hoặc dùng cú pháp tương tự nhưng có cơ chế thực thi khác.
+This list is illustrative; never infer the engine solely from file extensions or syntax visible in a template. Some platforms wrap engines or use similar syntax with different execution mechanics.
 
-### 4.1. Trường cần ghi nhận
+### 4.1. Fields to record
 
-| Nhóm | Trường inventory | Câu hỏi cần trả lời |
+| Group | Inventory field | Questions to answer |
 |---|---|---|
-| Engine | Tên, phiên bản, package, runtime | Engine nào thực sự render template? |
-| Cấu hình | Autoescape, loader, sandbox, extension, strict mode | Engine được cấu hình ra sao? |
-| Nguồn template | Repository, database, CMS, object storage, người dùng | Ai có thể thay đổi source? |
-| Điểm render | Service, route, job, worker, client code | Template được xử lý ở đâu? |
-| Context | Object, biến, helper, filter, global | Template có thể truy cập dữ liệu nào? |
-| Quyền | Process identity, filesystem, network, secrets | Render worker có thể làm gì? |
-| Đầu ra | HTML, email, PDF, text, JSON, client DOM | Ai hoặc hệ thống nào tiêu thụ đầu ra? |
-| Kiểm soát | Encoding, sandbox, allowlist, isolation, limits | Cách giảm tác động khi template không tin cậy? |
-| Ownership | Owner team, editor, approver, operator | Ai chịu trách nhiệm? |
-| Vòng đời | Trạng thái, lịch rà soát, phiên bản | Template còn được dùng không? |
+| Engine | Name, version, package, runtime | Which engine actually renders the template? |
+| Configuration | Autoescape, loader, sandbox, extensions, strict mode | How is the engine configured? |
+| Template source | Repository, database, CMS, object storage, user | Who can alter the source? |
+| Render point | Service, route, job, worker, client code | Where is the template processed? |
+| Context | Objects, variables, helpers, filters, globals | What data can the template access? |
+| Privileges | Process identity, filesystem, network, secrets | What can the render worker do? |
+| Output | HTML, email, PDF, text, JSON, client DOM | Who or what system consumes the output? |
+| Controls | Encoding, sandbox, allowlists, isolation, limits | How is impact reduced for untrusted templates? |
+| Ownership | Owner team, editor, approver, operator | Who is accountable? |
+| Lifecycle | Status, review schedule, version | Is the template still in use? |
 
-### 4.2. Cấu hình cần chú ý
+### 4.2. Configurations to watch
 
-Rà soát các thiết lập cho phép template truy cập đối tượng, gọi helper, include file, import module, truy cập biến toàn cục hoặc mở rộng cú pháp. Kiểm tra autoescape có được bật theo loại đầu ra không; một số engine không bật mặc định hoặc chỉ bật trong một số loader.
+Review settings enabling templates to access objects, call helpers, include files, import modules, access global variables, or extend syntax. Check whether autoescape is enabled for the output type; some engines do not enable it by default or enable it only on certain loaders.
 
-Ghi nhận extension/plugin tùy chỉnh, global function, filter, test và helper. Một helper có thể truy cập database, filesystem, HTTP client hoặc dịch vụ nội bộ; nếu template không tin cậy có thể gọi helper này, phạm vi tác động tăng đáng kể.
+Record custom extensions/plugins, global functions, filters, tests, and helpers. A helper may access databases, filesystems, HTTP clients, or internal services; if untrusted templates can call it, blast radius expands sharply.
 
-Không coi sandbox của engine là ranh giới bảo mật duy nhất. Sandbox có thể có giới hạn hoặc khác biệt giữa phiên bản; cần kết hợp process isolation, quyền tối thiểu, giới hạn tài nguyên và context tối thiểu.
+Do not rely on an engine's sandbox as the sole security boundary. Sandboxes can have limitations or behavioral differences across versions; combine process isolation, least privilege, resource limits, and minimal contexts.
 
-## 5. Truy vết nguồn template và luồng dữ liệu
+## 5. Tracing template sources and dataflows
 
-Để đánh giá chính xác, hãy lập luồng từ nguồn đầu vào đến template source, context, engine và nơi tiêu thụ kết quả.
+To assess accurately, map the flow from input sources to template source, context, engine, and output consumers.
 
-Một luồng cơ bản:
+A basic flow:
 
 ```mermaid
 flowchart LR
-    USER[Người dùng / CMS editor] --> INPUT[Form hoặc API]
-    INPUT --> STORE[Template source hoặc dữ liệu]
+    USER[User / CMS editor] --> INPUT[Form or API]
+    INPUT --> STORE[Template source or data]
     STORE --> ENGINE[Template engine]
     CONTEXT[Render context] --> ENGINE
     CONFIG[Engine config / helpers] --> ENGINE
     ENGINE --> OUTPUT[HTML / Email / PDF / Text]
     OUTPUT --> CONSUMER[Browser / Mailbox / Downstream]
-    ENGINE --> LOG[Log và telemetry]
+    ENGINE --> LOG[Logs and telemetry]
 ```
 
-Sơ đồ cần phân biệt hai luồng:
+The diagram must distinguish two flows:
 
-1. **Template source:** cú pháp được engine phân tích và đánh giá.
-2. **Template data/context:** giá trị được truyền vào các placeholder hoặc biến đã định nghĩa.
+1. **Template source:** syntax parsed and evaluated by the engine.
+2. **Template data/context:** values passed into defined placeholders or variables.
 
-Rủi ro SSTI thường xuất hiện khi dữ liệu không tin cậy đi vào luồng thứ nhất. Dữ liệu ở luồng thứ hai vẫn cần encoding theo ngữ cảnh đầu ra để tránh XSS, HTML injection hoặc lỗi định dạng, nhưng không nên được biên dịch lại thành template source.
+SSTI risk typically arises when untrusted data enters the first flow. Data in the second flow still requires output-context encoding to prevent XSS, HTML injection, or formatting bugs, yet should never be recompiled into template source.
 
-### 5.1. Nguồn dữ liệu có thể kiểm soát
+### 5.1. Controllable data sources
 
-Xác định liệu template source hoặc lựa chọn template có thể bị ảnh hưởng bởi:
+Determine whether template source or template selection can be influenced by:
 
-- Query parameter, request body, header hoặc cookie.
-- Tên người dùng, mô tả, ghi chú, bình luận hoặc nội dung ticket.
-- Trường custom field, tên tenant hoặc cấu hình do khách hàng nhập.
-- Nội dung CMS, bản dịch, theme, macro hoặc mẫu email.
-- Tệp được tải lên, đồng bộ từ object storage hoặc lấy từ repository bên ngoài.
-- Sự kiện webhook, message queue hoặc dữ liệu từ hệ thống đối tác.
+- Query parameters, request bodies, headers, or cookies.
+- Usernames, descriptions, notes, comments, or ticket content.
+- Custom fields, tenant names, or customer-entered configurations.
+- CMS content, translations, themes, macros, or email templates.
+- Uploaded files, items synced from object storage, or fetched from external repositories.
+- Webhook events, message queues, or partner system data.
 
-Một nguồn có thể được xem là tin cậy ở bước đầu nhưng bị thay đổi qua quy trình khác. Ví dụ, dữ liệu được nhân viên duyệt vẫn có thể chứa nội dung do khách hàng gửi. Ghi nhận nguồn gốc và ai có quyền sửa trước khi render.
+A source may appear trusted initially yet be altered by another workflow. For example, staff-approved data might still contain customer-submitted content. Record provenance and who can modify it prior to rendering.
 
-### 5.2. Template selection và đường dẫn
+### 5.2. Template selection and paths
 
-Ngay cả khi template source không do người dùng nhập trực tiếp, một tham số có thể quyết định template nào được tải. Nếu tên template hoặc đường dẫn được ghép từ input, cần giới hạn bằng định danh allowlist thay vì dùng path tùy ý. Xem xét directory traversal, template include, loader precedence và khả năng một tenant chọn template của tenant khác.
+Even when template source is not directly user-entered, a parameter may decide which template is loaded. If template names or paths are concatenated from input, restrict them using allowlisted identifiers rather than arbitrary paths. Examine directory traversal, template includes, loader precedence, and whether one tenant can select another tenant's template.
 
-Không cho phép client truyền tên file tuyệt đối hoặc đường dẫn filesystem làm template identifier. Dùng ID template được server ánh xạ sang nguồn đã đăng ký, kiểm tra quyền trên từng template và tenant.
+Never allow clients to pass absolute filenames or filesystem paths as template identifiers. Use server-mapped template IDs pointing to registered sources, checking per-template and per-tenant permissions.
 
-## 6. Template context và phạm vi quyền
+## 6. Template context and privilege scope
 
-Template context là tập dữ liệu và đối tượng engine cung cấp trong lúc render. Context càng rộng thì hậu quả khi template source bị kiểm soát càng lớn.
+The template context is the set of data and objects the engine exposes during rendering. The broader the context, the larger the consequences if template source is compromised.
 
-Ví dụ context quá rộng có thể bao gồm:
+Examples of overly broad contexts include:
 
-- Toàn bộ request hoặc session object.
-- Đối tượng user có phương thức hoặc quan hệ dữ liệu mở rộng.
-- Database client, ORM session hoặc repository.
-- Configuration object, environment variables hoặc secret store.
-- File handle, filesystem helper hoặc HTTP client.
-- Service container, dependency injection container hoặc application object.
-- Đối tượng có thể gọi chức năng quản trị hoặc thực hiện thay đổi trạng thái.
+- Entire request or session objects.
+- User objects carrying methods or broad data relationships.
+- Database clients, ORM sessions, or repositories.
+- Configuration objects, environment variables, or secret stores.
+- File handles, filesystem helpers, or HTTP clients.
+- Service containers, dependency injection containers, or application objects.
+- Objects capable of invoking admin functions or mutating state.
 
-Nên tạo một view model nhỏ, chỉ chứa trường cần thiết cho template. Ví dụ email thông báo đơn hàng chỉ cần tên hiển thị, mã đơn và trạng thái đã được xác nhận; không cần đưa toàn bộ đối tượng khách hàng, session hoặc database connection vào context.
+Create a small view model containing only fields needed by the template. For example, an order notification email needs only display name, order reference, and confirmed status; there is no need to place the full customer object, session, or database connection into the context.
 
-### 6.1. Nguyên tắc tối thiểu
+### 6.1. Minimization principles
 
-- Chỉ truyền giá trị dữ liệu cần render, không truyền service hoặc object có quyền.
-- Ưu tiên kiểu dữ liệu đơn giản và bất biến.
-- Không đưa secret, token, cookie, password hoặc private key vào context.
-- Không cung cấp helper có thể đọc file, gọi mạng, truy vấn tùy ý hoặc thay đổi dữ liệu nếu không cần.
-- Giới hạn biến toàn cục, include và khả năng truy cập thuộc tính.
-- Tách context giữa tenant và giữa các loại template.
-- Tách worker render khỏi tiến trình ứng dụng chính khi template không đáng tin cậy.
+- Pass only data values needed for rendering; never pass services or privileged objects.
+- Prefer simple, immutable data types.
+- Never place secrets, tokens, cookies, passwords, or private keys into the context.
+- Do not expose helpers capable of reading files, making network calls, running arbitrary queries, or mutating data unless required.
+- Restrict global variables, includes, and property traversal.
+- Separate contexts across tenants and template types.
+- Isolate rendering workers from the main application process when handling untrusted templates.
 
-Việc đặt tên biến khó đoán hoặc ẩn thuộc tính không phải biện pháp bảo vệ. Cần kiểm soát khả năng truy cập thực tế và quyền của đối tượng được truyền.
+Using obscure variable names or hiding attributes is not a security control. Control actual reachability and permissions of passed objects.
 
-## 7. Biện pháp phòng chống SSTI
+## 7. Measures to prevent SSTI
 
-Biện pháp cốt lõi là giữ template source cố định hoặc chỉ cho phép người có thẩm quyền quản lý source đã được rà soát; dữ liệu người dùng phải được truyền như biến và không được biên dịch lại.
+The core defense is keeping template source fixed or allowing only authorized personnel to manage reviewed sources; user data must be passed as variables and never recompiled.
 
-### 7.1. Không ghép input vào template source
+### 7.1. Never concatenate input into template source
 
-Mẫu nguy hiểm về mặt thiết kế:
+Dangerous design pattern:
 
 ```python
-# Không an toàn: dữ liệu đầu vào được ghép vào template source.
-template_source = "Xin chào " + user_supplied_name
+# Unsafe: input data is concatenated into template source.
+template_source = "Hello " + user_supplied_name
 template = environment.from_string(template_source)
 output = template.render()
 ```
 
-Mẫu an toàn hơn dùng template cố định và truyền input như dữ liệu:
+Safer pattern using a fixed template and passing input as data:
 
 ```python
 from jinja2 import Environment, FileSystemLoader, select_autoescape
@@ -224,131 +224,131 @@ template = environment.get_template("welcome.html")
 output = template.render(display_name=user_supplied_name)
 ```
 
-Template `welcome.html` là tài sản do ứng dụng quản lý; `display_name` là dữ liệu. Autoescape giúp mã hóa giá trị khi render vào ngữ cảnh HTML theo khả năng của engine. Nó không thay thế encoding theo ngữ cảnh JavaScript, CSS, URL hoặc thuộc tính đặc biệt, và không sửa được trường hợp input đã bị dùng làm template source.
+The `welcome.html` template is an application-managed asset; `display_name` is data. Autoescape encodes values rendered into HTML contexts according to the engine's capabilities. It does not substitute for encoding in JavaScript, CSS, URL, or special attribute contexts, and cannot fix cases where input became template source.
 
-### 7.2. Không biên dịch lại đầu ra hoặc dữ liệu người dùng
+### 7.2. Never recompile rendered output or user data
 
-Tránh các chuỗi xử lý trong đó đầu ra đã render được đưa trở lại engine như template mới. Không dùng nội dung người dùng làm tên template, cú pháp include, expression, tên helper hoặc đoạn code của engine. Nếu sản phẩm có tính năng tạo template động, hãy xem đó là một chức năng thực thi ngôn ngữ có rủi ro riêng và áp dụng kiến trúc cô lập.
+Avoid pipelines where rendered output is fed back into the engine as a new template. Never use user content as template names, include directives, expressions, helper names, or engine code snippets. If the product offers dynamic template authoring, treat it as a code-execution feature with its own risk profile and apply an isolated architecture.
 
-### 7.3. Kiểm soát template loader
+### 7.3. Control template loaders
 
-Loader nên đọc từ vị trí được quản lý và có quyền chỉ đọc đối với tiến trình render. Giới hạn đường dẫn theo một tập template đã đăng ký; không cho phép input điều khiển đường dẫn file, URL include hoặc nguồn template tùy ý. Với template lưu trong database, cần phân quyền chỉnh sửa, lịch sử phiên bản, phê duyệt và audit.
+Loaders should read from managed locations with read-only permissions for the rendering process. Restrict paths to a registered set of templates; never let input control file paths, include URLs, or arbitrary template sources. For database-stored templates, enforce edit permissions, version history, approvals, and auditing.
 
-### 7.4. Cấu hình autoescape và output encoding
+### 7.4. Configure autoescape and output encoding
 
-Bật autoescape theo loại đầu ra HTML/XML khi engine hỗ trợ. Kiểm tra các filter hoặc helper có thể tắt escape như `safe`, `raw`, `noescape` hoặc chức năng tương đương. Chỉ đánh dấu nội dung là HTML an toàn khi đã được tạo bởi nguồn tin cậy hoặc qua sanitizer phù hợp với chính sách.
+Enable autoescape for HTML/XML outputs wherever the engine supports it. Inspect filters or helpers that disable escaping such as `safe`, `raw`, `noescape`, or equivalents. Mark content as safe HTML only when produced by a trusted source or passed through a policy-compliant sanitizer.
 
-Autoescape thường không bảo vệ mọi ngữ cảnh. Ví dụ, chèn dữ liệu vào JavaScript inline, CSS, URL hoặc thuộc tính HTML có quy tắc riêng. Ưu tiên không nhúng dữ liệu động vào các ngữ cảnh khó mã hóa; dùng JSON serializer và API DOM an toàn khi cần chuyển dữ liệu sang client.
+Autoescape often does not protect every context. For example, inserting data into inline JavaScript, CSS, URLs, or HTML attributes follows distinct rules. Prefer avoiding embedding dynamic data in hard-to-encode contexts; use JSON serialization and safe DOM APIs when passing data to the client.
 
-### 7.5. Giảm quyền và cô lập render worker
+### 7.5. Reduce privileges and isolate render workers
 
-Nếu template do khách hàng hoặc người dùng chỉnh sửa là tính năng bắt buộc:
+If customer- or user-editable templates are a mandatory feature:
 
-- Chọn engine được thiết kế cho template không tin cậy và giới hạn ngôn ngữ biểu thức.
-- Bật sandbox/strict mode phù hợp, nhưng không coi sandbox là biện pháp duy nhất.
-- Chỉ truyền view model tối thiểu; không đưa service, secret hoặc object có quyền vào context.
-- Chạy render trong worker hoặc container riêng với user không đặc quyền.
-- Giới hạn CPU, bộ nhớ, thời gian, kích thước đầu ra và số lần render đồng thời.
-- Hạn chế hoặc vô hiệu hóa network egress và truy cập filesystem không cần thiết.
-- Dùng filesystem read-only và thư mục tạm riêng có thời hạn.
-- Tách tenant và không chia sẻ context hoặc cache giữa khách hàng.
-- Theo dõi timeout, lỗi, truy cập helper và mức sử dụng tài nguyên.
-- Có quy trình kiểm duyệt, versioning, rollback và vô hiệu hóa template.
+- Select an engine designed for untrusted templates with a restricted expression language.
+- Enable appropriate sandbox/strict modes, without relying on sandboxing alone.
+- Pass only a minimal view model; omit services, secrets, and privileged objects.
+- Run rendering inside dedicated workers or containers as an unprivileged user.
+- Limit CPU, memory, time, output size, and concurrent renders.
+- Restrict or disable unnecessary network egress and filesystem access.
+- Use read-only filesystems and isolated, short-lived temporary directories.
+- Separate tenants and never share contexts or caches across customers.
+- Monitor timeouts, errors, helper invocations, and resource usage.
+- Maintain moderation, versioning, rollback, and template kill-switch workflows.
 
-## 8. Bảo vệ client-side template
+## 8. Protecting client-side templates
 
-Ở phía trình duyệt, tránh biên dịch template từ chuỗi có chứa dữ liệu không tin cậy. Ưu tiên template được đóng gói trong mã ứng dụng và truyền dữ liệu qua binding hoặc text node theo cơ chế framework.
+In the browser, avoid compiling templates from strings containing untrusted data. Prefer templates bundled with application code and pass data via framework bindings or text nodes.
 
-Các biện pháp cần xem xét:
+Measures to consider:
 
-- Không dùng hàm compile/evaluate template với chuỗi do người dùng kiểm soát.
-- Tránh API chèn HTML thô như `innerHTML` nếu chỉ cần hiển thị văn bản.
-- Dùng `textContent`, framework binding an toàn hoặc DOM API phù hợp.
-- Không dùng filter/helper tắt escaping cho nội dung chưa được tin cậy.
-- Rà soát plugin, directive và custom component có thể diễn giải biểu thức.
-- Loại bỏ cơ chế template compiler động không cần thiết trong production.
-- Dùng CSP như một lớp giảm thiểu bổ sung, không thay thế việc loại bỏ template compilation không an toàn.
-- Cập nhật framework và thư viện template, đồng thời rà soát cấu hình legacy.
+- Never invoke template compile/evaluate functions on user-controlled strings.
+- Avoid raw HTML insertion APIs such as `innerHTML` when displaying plain text.
+- Use `textContent`, safe framework bindings, or appropriate DOM APIs.
+- Never apply escape-disabling filters/helpers to untrusted content.
+- Review plugins, directives, and custom components capable of interpreting expressions.
+- Strip unnecessary dynamic template compilers in production builds.
+- Use CSP as a supplementary mitigation, not a replacement for eliminating unsafe template compilation.
+- Keep frameworks and template libraries updated and review legacy configurations.
 
-Nếu người dùng được phép viết nội dung rich text, dùng sanitizer được duy trì với allowlist phần tử/thuộc tính phù hợp. Sanitization HTML và phòng chống template injection là hai nhiệm vụ riêng; sanitizer không nên được dùng để biến một template source tùy ý thành an toàn.
+If users are allowed to author rich text, use a maintained sanitizer with an allowlist of elements and attributes. HTML sanitization and template injection prevention are distinct responsibilities; sanitizers should not be relied upon to make arbitrary template source safe.
 
-## 9. Template bên thứ ba, CMS và quy trình biên tập
+## 9. Third-party templates, CMS, and editorial workflows
 
-Template có thể được lưu trong CMS, nền tảng marketing hoặc dịch vụ SaaS. Khi đó, bề mặt tấn công bao gồm tài khoản biên tập, API quản lý template, quyền publish, connector đồng bộ và cơ chế preview.
+Templates may reside in a CMS, marketing platform, or SaaS service. In such cases, the attack surface includes editor accounts, template management APIs, publish permissions, sync connectors, and preview mechanisms.
 
-Cần xác minh:
+Verify:
 
-- Ai có quyền tạo, sửa, preview, publish và rollback template.
-- Có phân tách người viết và người phê duyệt cho template nhạy cảm không.
-- Template có thể truy cập biến nào và helper nào.
-- Nền tảng có sandbox hoặc giới hạn ngôn ngữ không.
-- Có audit lịch sử chỉnh sửa và danh tính người publish không.
-- Nội dung template có được đồng bộ qua API hoặc webhook không.
-- Tenant có thể truy cập template hoặc dữ liệu của tenant khác không.
-- Khi ngừng tích hợp, quyền API và token quản lý template có được thu hồi không.
+- Who is authorized to create, edit, preview, publish, and roll back templates.
+- Whether author and approver roles are separated for sensitive templates.
+- Which variables and helpers templates can access.
+- Whether the platform enforces sandboxing or language restrictions.
+- Whether edit histories and publisher identities are audited.
+- Whether template content is synced over APIs or webhooks.
+- Whether a tenant can access another tenant's templates or data.
+- Whether template management API keys and tokens are revoked upon offboarding integrations.
 
-Template email hoặc thông báo có thể gửi đến số lượng lớn người nhận. Một thay đổi sai có thể làm lộ dữ liệu cá nhân, giả mạo nội dung hoặc tạo liên kết không mong muốn. Nên có preview với dữ liệu giả lập, kiểm tra recipient scope và phê duyệt trước khi publish các mẫu quan trọng.
+Email or notification templates can be sent to massive recipient lists. A bad change can expose personal data, spoof content, or inject unintended links. Require previews with mock data, recipient scope checks, and approvals prior to publishing critical templates.
 
-## 10. Phát hiện và kiểm tra template injection có phạm vi
+## 10. Scoped detection and testing of template injection
 
-Việc discovery nên bắt đầu bằng rà soát mã nguồn, cấu hình và quyền thay đổi template. Kiểm tra runtime chỉ được thực hiện trên ứng dụng, tenant và môi trường được phê duyệt.
+Discovery should begin with reviews of source code, configurations, and template modification rights. Runtime testing must be performed strictly on approved applications, tenants, and environments.
 
-### 10.1. Rà soát tĩnh
+### 10.1. Static review
 
-Tìm các điểm tạo hoặc biên dịch template động, ví dụ:
+Locate dynamic template creation or compilation points, such as:
 
-- Hàm `from_string`, `compile`, `render_template_string` hoặc API tương đương.
-- Hàm compile/evaluate phía client.
-- Nơi nối chuỗi request, CMS field hoặc database content vào template source.
-- Dynamic template name, include, import hoặc loader path.
-- Filter tắt escape, helper tùy chỉnh và object được thêm vào context.
-- Đường dẫn upload hoặc database record được dùng làm template.
+- Calls to `from_string`, `compile`, `render_template_string`, or equivalent APIs.
+- Client-side template compile/evaluate functions.
+- Places concatenating request data, CMS fields, or database content into template source.
+- Dynamic template names, includes, imports, or loader paths.
+- Escape-disabling filters, custom helpers, and objects added to context.
+- Upload paths or database records used as templates.
 
-Tên hàm khác nhau giữa các engine. Rà soát cần theo luồng dữ liệu và điểm diễn giải thực tế, không chỉ dựa trên một danh sách từ khóa.
+Function names vary across engines. Reviews must follow dataflows and actual interpretation points rather than relying solely on a keyword list.
 
-### 10.2. Rà soát cấu hình và quyền
+### 10.2. Configuration and privilege review
 
-Kiểm tra engine version, autoescape, sandbox, extension, loader, process identity, filesystem, network egress, secret access và quyền chỉnh sửa template. Đối chiếu cấu hình triển khai với cấu hình được tài liệu hóa; môi trường staging và production có thể khác nhau.
+Check engine version, autoescape, sandbox, extensions, loader, process identity, filesystem, network egress, secret access, and template edit permissions. Reconcile deployed configurations against documented baselines; staging and production environments may diverge.
 
-### 10.3. Kiểm tra runtime an toàn
+### 10.3. Safe runtime checks
 
-Trong môi trường thử nghiệm được phê duyệt, có thể dùng một marker biểu thức vô hại, chẳng hạn phép tính số học đơn giản, để xác minh dữ liệu có bị engine đánh giá hay chỉ được hiển thị như văn bản. Marker phải không truy cập đối tượng, file, mạng hoặc chức năng hệ thống. Không dùng payload nhằm đọc secret, truy cập filesystem hoặc thực thi lệnh để kiểm tra production.
+In approved test environments, a harmless expression marker—such as simple arithmetic—can verify whether data is evaluated by the engine or displayed strictly as text. Markers must not access objects, files, networks, or system capabilities. Never use payloads aimed at reading secrets, accessing filesystems, or executing commands against production.
 
-Một quy trình kiểm tra có phạm vi:
+A scoped testing workflow:
 
-1. Xác nhận ứng dụng, endpoint, tenant, engine và môi trường.
-2. Xác định nguồn input, template source và context theo code/config.
-3. Kiểm tra quyền sửa template và quy trình publish.
-4. Xác minh autoescape, loader, helper, sandbox và process permissions.
-5. Nếu cần runtime test, dùng marker vô hại trong staging và dữ liệu giả lập.
-6. So sánh đầu ra để xác định dữ liệu được render hay được diễn giải thành cú pháp.
-7. Kiểm tra log, lỗi và output có làm lộ context hoặc cấu hình không.
-8. Ghi bằng chứng đã làm sạch, giới hạn kiểm tra và owner xử lý.
+1. Confirm application, endpoint, tenant, engine, and environment.
+2. Identify input sources, template sources, and contexts from code/configs.
+3. Verify template edit rights and publish workflows.
+4. Confirm autoescape, loaders, helpers, sandboxes, and process permissions.
+5. If runtime testing is needed, use harmless markers in staging with mock data.
+6. Compare outputs to determine whether data is rendered or interpreted as syntax.
+7. Check whether logs, errors, and outputs disclose contexts or configurations.
+8. Record sanitized evidence, testing boundaries, and remediation owners.
 
-Không thử nghiệm trên template gửi đến khách hàng thật, không đưa nội dung kiểm tra vào email hàng loạt và không chạy thử biểu thức có thể truy cập hệ thống. Nếu phát hiện dấu hiệu SSTI trong production, dừng kiểm tra chủ động và chuyển phát hiện qua quy trình ứng phó.
+Never test on templates sent to real customers, never inject test content into bulk emails, and never test expressions capable of accessing system resources. If signs of SSTI appear in production, halt active testing and escalate through incident response.
 
-## 11. Ưu tiên rủi ro và hướng xử lý
+## 11. Risk prioritization and remediation direction
 
-Mức độ rủi ro phụ thuộc vào khả năng kiểm soát template source, engine capabilities, context, process privileges, người nhận đầu ra và phạm vi triển khai.
+Risk severity depends on controllability of template source, engine capabilities, context, process privileges, output recipients, and deployment scope.
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential impact | Initial remediation direction |
 |---|---|---|
-| Request input được ghép vào template source | SSTI hoặc client-side template injection | Dùng template cố định và truyền input như biến dữ liệu |
-| Người dùng có thể chọn đường dẫn template tùy ý | Nạp template ngoài phạm vi hoặc truy cập template khác | Dùng template ID allowlist và kiểm tra quyền |
-| Context chứa service, config hoặc secret | Template có thể truy cập dữ liệu/quyền không cần thiết | Dùng view model tối thiểu và loại bỏ object có quyền |
-| Sandbox tắt hoặc cấu hình rộng | Template không tin cậy có thể truy cập chức năng ngoài dự kiến | Giới hạn engine và cô lập worker theo nhiều lớp |
-| Autoescape tắt hoặc bị vô hiệu hóa tùy tiện | Đầu ra HTML có thể tạo XSS | Bật escaping phù hợp và rà soát filter raw/safe |
-| Template tenant dùng chung context/cache | Có thể rò rỉ dữ liệu chéo tenant | Tách context, cache key, storage và quyền theo tenant |
-| Template editor có quyền publish không kiểm soát | Nội dung độc hại có thể được gửi đến nhiều người | Phân tách quyền, approval, audit và rollback |
-| Render worker có quyền filesystem/network rộng | Sự cố template có thể lan sang tài nguyên khác | Least privilege, network restriction và process isolation |
-| Engine/plugin lỗi thời | Lỗi đã biết hoặc hành vi không còn được hỗ trợ | Cập nhật, kiểm tra tương thích và quản lý dependency |
-| Log/preview chứa dữ liệu context nhạy cảm | Rò rỉ thông tin cá nhân hoặc bí mật | Redact, giảm dữ liệu và giới hạn quyền truy cập |
+| Request input concatenated into template source | SSTI or client-side template injection | Use fixed templates and pass input as data variables |
+| Users can choose arbitrary template paths | Loading out-of-scope or cross-tenant templates | Use template ID allowlists and enforce authorization |
+| Context contains services, configs, or secrets | Template can access unnecessary data/privileges | Use minimal view models and remove privileged objects |
+| Sandbox disabled or broadly configured | Untrusted templates access unintended functions | Restrict engine and isolate workers across layers |
+| Autoescape disabled or bypassed arbitrarily | HTML output can enable XSS | Enable contextual escaping and audit `raw`/`safe` filters |
+| Tenant templates share context/cache | Cross-tenant data leakage | Isolate contexts, cache keys, storage, and permissions per tenant |
+| Template editors hold unchecked publish rights | Malicious content sent to broad audiences | Separate privileges, add approvals, auditing, and rollback |
+| Render worker holds broad filesystem/network rights | Template incidents pivot to other resources | Least privilege, network restrictions, and process isolation |
+| Outdated engine/plugins | Known flaws or unsupported behavior | Update, test compatibility, and manage dependencies |
+| Logs/previews contain sensitive context data | Exposure of personal info or secrets | Redact, minimize data, and restrict access |
 
-Ưu tiên cao khi người ngoài có thể kiểm soát template source, engine có khả năng truy cập đối tượng nhạy cảm hoặc worker chạy với quyền rộng. Template do người dùng chỉnh sửa nhưng chỉ có ngôn ngữ biểu thức giới hạn, context tối thiểu và worker cô lập có thể có mức rủi ro thấp hơn; cần xác minh bằng cấu hình và kiểm thử.
+Prioritize highly when external parties can control template source, the engine can reach sensitive objects, or workers run with broad privileges. User-editable templates using a restricted expression language, minimal context, and isolated workers carry lower risk; confirm via configuration and testing.
 
-## 12. Ví dụ bản ghi template injection surface
+## 12. Sample template injection surface record
 
-Ví dụ dưới đây mô tả template email dùng Jinja2. Các giá trị chỉ nhằm minh họa cấu trúc inventory.
+The example below describes an email template using Jinja2. Values are solely for illustrating inventory structure.
 
 ```yaml
 template_surface:
@@ -396,58 +396,58 @@ template_surface:
     validation_status: owner-confirmed
 ```
 
-Khi xác minh, cần kiểm tra template source thực sự được tải từ repository đã quản lý, request input chỉ được truyền vào biến, context không chứa đối tượng có quyền và worker chỉ truy cập dịch vụ cần thiết. Trường `autoescape: enabled-for-html` không chứng minh mọi vị trí đầu ra đều an toàn; cần xem xét ngữ cảnh cụ thể và filter được dùng.
+During verification, confirm that template source actually loads from the managed repository, request inputs pass strictly as variables, context excludes privileged objects, and the worker reaches only needed services. `autoescape: enabled-for-html` alone does not prove every output position is safe; examine specific contexts and applied filters.
 
-## 13. Kiểm soát vòng đời và theo dõi thay đổi
+## 13. Lifecycle control and change monitoring
 
-Template source, engine và quyền biên tập thay đổi theo quá trình phát triển và vận hành. Cần gắn kiểm kê vào quy trình tạo, chỉnh sửa, preview, publish và ngừng template.
+Template sources, engines, and editing permissions evolve over development and operations. Tie inventorying into template creation, editing, preview, publishing, and retirement workflows.
 
-Một vòng đời tham khảo:
+A reference lifecycle:
 
-1. **Đăng ký:** xác định mục đích, owner, engine, nguồn template và đầu ra.
-2. **Thiết kế:** xác định context, helper, quyền, encoding và mức tin cậy của người chỉnh sửa.
-3. **Rà soát:** kiểm tra source, loader, autoescape, sandbox và phụ thuộc.
-4. **Phê duyệt:** xác nhận thay đổi template quan trọng và phạm vi người nhận.
-5. **Phát hành:** lưu phiên bản, checksum hoặc revision, triển khai theo quy trình.
-6. **Vận hành:** theo dõi lỗi render, timeout, thay đổi quyền và đầu ra bất thường.
-7. **Rà soát định kỳ:** xác nhận template còn cần thiết, owner và quyền editor.
-8. **Ngừng sử dụng:** vô hiệu hóa template, thu hồi quyền, xóa nguồn theo chính sách và cập nhật phụ thuộc.
+1. **Register:** identify purpose, owner, engine, template source, and output.
+2. **Design:** define context, helpers, permissions, encoding, and editor trust level.
+3. **Review:** inspect source, loader, autoescape, sandbox, and dependencies.
+4. **Approve:** sign off on critical template changes and recipient scope.
+5. **Release:** store version, checksum, or revision and deploy via pipeline.
+6. **Operate:** monitor render errors, timeouts, permission changes, and anomalous outputs.
+7. **Periodic review:** confirm the template is still needed, along with owner and editor rights.
+8. **Retire:** disable template, revoke rights, remove source per policy, and update dependencies.
 
-Các thay đổi cần theo dõi gồm engine hoặc plugin mới, thay đổi phiên bản, tắt autoescape, thêm helper, mở rộng context, thay loader, cho phép template source từ database, thêm editor, thay đổi quyền worker hoặc mở network egress.
+Changes to monitor include new engines or plugins, version upgrades, disabling autoescape, adding helpers, expanding contexts, changing loaders, storing template sources in databases, adding editors, changing worker privileges, or opening network egress.
 
-Chỉ số theo dõi có thể gồm:
+Tracking metrics can include:
 
-- Tỷ lệ template có owner và nguồn source được xác nhận.
-- Số điểm render nhận template source có thể bị người dùng kiểm soát.
-- Tỷ lệ engine có phiên bản và cấu hình được quản lý.
-- Số template có context chứa object hoặc helper đặc quyền.
-- Tỷ lệ HTML template bật autoescape và được kiểm tra theo ngữ cảnh.
-- Số template do tenant chỉnh sửa có sandbox/isolation cùng giới hạn tài nguyên.
-- Số thay đổi template production có approval và audit.
-- Thời gian xử lý template hoặc engine mới phát hiện ngoài inventory.
+- Percentage of templates with verified owners and sources.
+- Count of render points accepting potentially user-controlled template source.
+- Percentage of engines with managed versions and configurations.
+- Count of templates with contexts exposing privileged objects or helpers.
+- Percentage of HTML templates with autoescape enabled and context-checked.
+- Count of tenant-editable templates with sandboxing/isolation and resource limits.
+- Count of production template changes backed by approvals and audits.
+- Time to handle newly discovered uninventoried templates or engines.
 
-Chỉ số cần có phạm vi và mẫu số rõ ràng. Nếu danh mục chưa bao phủ email, PDF, CMS và client-side renderer, tỷ lệ template đã rà soát không đại diện cho toàn bộ hệ thống.
+Metrics require explicit scope and denominators. If the catalog omits emails, PDFs, CMS, and client-side renderers, the percentage of reviewed templates does not represent the whole system.
 
-## 14. Checklist kiểm kê template injection surface
+## 14. Template injection surface inventory checklist
 
-- [ ] Đã tìm template ở web, email, PDF, CMS, report, workflow và client-side.
-- [ ] Mỗi template có engine, phiên bản, nguồn, owner và điểm render.
-- [ ] Đã phân biệt template source với dữ liệu truyền vào context.
-- [ ] Request input hoặc nội dung tenant không được ghép trực tiếp vào template source.
-- [ ] Template selection và loader path được giới hạn bằng ID/allowlist.
-- [ ] Context chỉ chứa dữ liệu cần thiết, không có secret hoặc object có quyền.
-- [ ] Helper, filter, extension, global và include được rà soát.
-- [ ] Autoescape và output encoding phù hợp với HTML/XML hoặc ngữ cảnh đầu ra.
-- [ ] Filter tắt escape và nội dung HTML tùy biến có kiểm soát riêng.
-- [ ] Template không tin cậy được cô lập bằng sandbox và process-level controls.
-- [ ] Render worker chạy với quyền tối thiểu, giới hạn tài nguyên và network phù hợp.
-- [ ] Template tenant được tách storage, context, cache và quyền.
-- [ ] Quyền editor, preview, publish và rollback được phân tách, có audit.
-- [ ] Engine, plugin và dependency được cập nhật, theo dõi phiên bản.
-- [ ] Kiểm thử runtime chỉ dùng marker vô hại trong môi trường được phê duyệt.
-- [ ] Log, preview và output không làm lộ secret hoặc dữ liệu context ngoài nhu cầu.
-- [ ] Thay đổi engine, context, helper, loader và quyền được rà soát định kỳ.
+- [ ] Located templates across web, email, PDF, CMS, reports, workflows, and client-side.
+- [ ] Each template lists engine, version, source, owner, and render point.
+- [ ] Separated template source from data passed into context.
+- [ ] Request input or tenant content is never concatenated directly into template source.
+- [ ] Template selection and loader paths are restricted by IDs/allowlists.
+- [ ] Context holds only necessary data, excluding secrets and privileged objects.
+- [ ] Helpers, filters, extensions, globals, and includes have been reviewed.
+- [ ] Autoescape and output encoding match HTML/XML or target output contexts.
+- [ ] Escape-disabling filters and custom HTML content have dedicated controls.
+- [ ] Untrusted templates are isolated via sandboxes and process-level controls.
+- [ ] Render workers run with least privilege, resource limits, and restricted networking.
+- [ ] Tenant templates isolate storage, contexts, caches, and permissions.
+- [ ] Editor, preview, publish, and rollback rights are separated and audited.
+- [ ] Engines, plugins, and dependencies are updated and version-tracked.
+- [ ] Runtime tests use only harmless markers in approved environments.
+- [ ] Logs, previews, and outputs do not leak unnecessary secrets or context data.
+- [ ] Changes to engines, contexts, helpers, loaders, and permissions are periodically reviewed.
 
-## Kết luận
+## Conclusion
 
-Template injection surface bao gồm mọi nơi template được tạo, lưu, chọn, biên dịch và render, cùng dữ liệu và quyền mà engine có thể truy cập. Ranh giới quan trọng là phân biệt template source với dữ liệu đầu vào: giữ source cố định, truyền dữ liệu qua biến và mã hóa đầu ra theo ngữ cảnh giúp ngăn dữ liệu bị diễn giải thành cú pháp. Với template do người dùng hoặc tenant chỉnh sửa, cần giới hạn ngôn ngữ, context và helper, đồng thời cô lập worker bằng quyền tối thiểu và giới hạn tài nguyên. Khi inventory ghi rõ engine, nguồn, điểm render, context, đầu ra và owner, tổ chức có thể ưu tiên xử lý các đường template có khả năng ảnh hưởng đến dữ liệu hoặc hệ thống quan trọng.
+The template injection surface encompasses everywhere templates are authored, stored, selected, compiled, and rendered, plus the data and privileges accessible to the engine. The critical boundary separates template source from input data: keeping sources fixed, passing data via variables, and applying contextual output encoding prevent data from being interpreted as syntax. For user- or tenant-editable templates, restrict language capabilities, contexts, and helpers while isolating workers with least privilege and resource limits. When the inventory captures engine, source, render point, context, output, and owner, organizations can prioritize hardening template paths affecting critical data or systems.

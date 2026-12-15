@@ -1,122 +1,122 @@
-# Identity proofing retention — Quản lý thời hạn lưu dữ liệu xác minh danh tính
+# Identity proofing retention — Managing retention periods for identity proofing data
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Identity Proofing** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, retention là chính sách và cơ chế quyết định dữ liệu xác minh danh tính được giữ ở đâu, để làm gì, trong bao lâu và kết thúc vòng đời bằng cách nào.
+In the **Identity Proofing** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, retention is the policy and mechanism deciding where identity proofing data is kept, for what purpose, for how long, and how its lifecycle ends.
 
-Khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, recovery có thể phát sinh ảnh giấy tờ, dữ liệu trích xuất, selfie, video, kết quả đối sánh, quyết định xét duyệt và audit. Những dữ liệu này giúp giải quyết một yêu cầu nhạy cảm, đồng thời tạo thêm rủi ro nếu bị thu thập quá mức hoặc giữ lại không có điểm kết thúc.
+When a user loses their password, MFA, passkey, or authentication device, recovery may generate document photos, extracted data, selfies, videos, matching results, review decisions, and audit records. These items help resolve a sensitive request while creating additional risk if over-collected or kept without an end point.
 
-Bài học tập trung vào thiết kế retention có thể thực thi: phân loại dữ liệu, xác định mốc thời gian, kiểm soát ngoại lệ, xóa trên nhiều hệ thống và kiểm chứng trạng thái hoàn tất. Các mô hình và mã giả là ví dụ thiết kế, không phải lịch lưu bắt buộc cho mọi tổ chức.
+This lesson focuses on enforceable retention design: classifying data, defining timelines, controlling exceptions, deleting across multiple systems, and verifying completion status. Models and pseudocode are design examples, not mandatory retention schedules for every organization.
 
-Nguyên tắc trung tâm là: **giữ đúng dữ liệu cần cho mục đích được chấp nhận, bảo vệ nó trong suốt thời gian lưu, rồi xử lý hết hạn trên mọi nơi thuộc phạm vi trách nhiệm.**
+The central principle is: **keep the right data needed for an accepted purpose, protect it throughout its retention period, and execute end-of-life disposition everywhere within the scope of responsibility.**
 
-## 2. Retention khác với hiệu lực bằng chứng và quyền truy cập
+## 2. Retention differs from evidence validity and access permissions
 
-### 2.1. Các loại thời hạn cần tách biệt
+### 2.1. Lifetimes that must be separated
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| Retention của dữ liệu | Dữ liệu được phép hoặc cần giữ đến khi nào? | Ảnh giấy tờ thuộc lịch lưu của loại hồ sơ |
-| Hiệu lực của proof hoặc challenge | Output còn được chấp nhận cho bước xác minh không? | Mã gửi cho một attempt đã hết hạn |
-| Độ mới của kết quả xác minh | Kết quả cũ có đủ cho quyết định hiện tại không? | Hồ sơ đã proofing từ trước cần đánh giá lại |
-| Thời hạn của recovery grant | Quyền khôi phục còn được sử dụng không? | Grant chỉ cho đăng ký lại MFA |
-| Hiệu lực của session | Session còn được phép truy cập không? | Phiên bị thu hồi sau recovery |
-| Thời hạn của URL tải bằng chứng | Link còn mở được đối tượng không? | URL ký tạm thời hết hạn |
+| Data retention | Until when is data permitted or required to be kept? | Document photo follows the retention schedule of that case type |
+| Proof or challenge validity | Is the output still accepted for a verification step? | Code sent for an attempt has expired |
+| Verification result freshness | Is an old result sufficient for the current decision? | Previously proofed record requires re-evaluation |
+| Recovery grant lifetime | Can the recovery permission still be used? | Grant strictly for re-enrolling MFA |
+| Session validity | Is the session still permitted access? | Session revoked after recovery |
+| Evidence download URL lifetime | Can the link still open the object? | Temporary signed URL expired |
 
-Ảnh còn nằm trong storage không có nghĩa proof từ ảnh đó còn đủ để cấp quyền hôm nay. URL hết hạn không có nghĩa object đã bị xóa. Grant đã dùng không có nghĩa mọi dữ liệu của case phải lập tức biến mất.
+A photo still residing in storage does not mean proof from that photo suffices to grant rights today. An expired URL does not mean the object was deleted. A consumed grant does not mean all case data must vanish immediately.
 
-Một thiết kế dùng chung trường `expires_at` cho tất cả các ý nghĩa trên dễ dẫn đến giữ dữ liệu quá lâu hoặc cấp quyền sai.
+A design reusing one `expires_at` field for all of the above meanings easily leads to retaining data too long or granting permissions wrongly.
 
-### 2.2. Mã hóa và giới hạn truy cập không thay thế lịch xóa
+### 2.2. Encryption and access limits do not replace deletion schedules
 
-Mã hóa giúp bảo vệ nội dung. Phân quyền giới hạn người được đọc. Retention quyết định lý do và thời gian tiếp tục giữ nội dung.
+Encryption protects content. Authorization restricts who can read it. Retention determines why and for how long content continues to be kept.
 
-“Đã mã hóa” không tự tạo căn cứ giữ ảnh giấy tờ vô thời hạn. “Chỉ nhân viên an ninh đọc được” cũng chưa mô tả khi nào dữ liệu hết mục đích.
+“Encrypted” does not create a basis for keeping document photos forever. “Readable only by security staff” also fails to describe when data outlives its purpose.
 
-Ngược lại, đặt lịch xóa không thay thế kiểm soát truy cập trong thời gian chờ. Một ảnh dự kiến xóa ngày mai vẫn cần được bảo vệ ngay hôm nay.
+Conversely, scheduling deletion does not replace access controls in the meantime. A photo scheduled for deletion tomorrow still needs protection today.
 
-## 3. Căn cứ xây dựng chính sách
+## 3. Basis for building retention policies
 
-### 3.1. Không có một số ngày chung cho mọi dữ liệu proofing
+### 3.1. There is no universal day count for all proofing data
 
-Thời hạn phải được xác định theo mục đích, loại dữ liệu, profile proofing, yêu cầu áp dụng và mô hình dịch vụ. Bài không đưa một mốc 30, 90 hay 365 ngày như quy tắc phổ quát.
+Periods must be determined by purpose, data category, proofing profile, applicable requirements, and service model. This lesson does not prescribe 30, 90, or 365 days as a universal rule.
 
-NIST SP 800-63A-4 yêu cầu quy trình được tài liệu hóa về lưu giữ, bảo vệ và xóa dữ liệu cá nhân, nhạy cảm và sinh trắc học; nội dung này cũng cần xét khi dịch vụ ngừng hoặc chuyển giao hoạt động. [NIST SP 800-63A-4 — Identity Service Documentation and Records](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#identity-service-documentation-and-records)
+NIST SP 800-63A-4 requires documented procedures for retaining, protecting, and disposing of personal, sensitive, and biometric data; this also covers service termination or transfer. [NIST SP 800-63A-4 — Identity Service Documentation and Records](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#identity-service-documentation-and-records)
 
-Trong triển khai, đội sản phẩm, an ninh, vận hành và bộ phận phụ trách yêu cầu pháp lý hoặc hồ sơ cần thống nhất một lịch có chủ sở hữu. Không để developer tự chọn thời hạn chỉ vì bucket có sẵn cấu hình lifecycle.
+In implementation, product, security, operations, and legal or records teams must agree on an owned schedule. Do not let a developer pick a duration simply because a bucket has a default lifecycle option.
 
-### 3.2. Mục đích phải cụ thể và kiểm tra được
+### 3.2. Purposes must be specific and verifiable
 
-Một mục đích có thể là:
+A purpose might be:
 
-- Hoàn tất case recovery đang xử lý.
-- Giải quyết một khoảng thời gian khiếu nại được chính sách xác định.
-- Chứng minh căn cứ của quyết định proofing bằng record tối thiểu.
-- Xử lý một cuộc điều tra có phạm vi và thẩm quyền.
-- Duy trì dữ liệu bắt buộc của profile đang áp dụng.
+- Completing an active recovery case.
+- Resolving an appeal window defined by policy.
+- Substantiating a proofing decision with a minimal record.
+- Supporting a scoped, authorized investigation.
+- Maintaining mandatory data under an active profile.
 
-“Có thể hữu ích sau này” chưa phải mô tả đủ cụ thể cho lịch lưu. Nếu muốn dùng dữ liệu cho mục đích khác như huấn luyện mô hình, đó là một quyết định xử lý riêng cần được đánh giá; không tự có quyền chỉ vì dữ liệu đã nằm trong hệ thống.
+“Might be useful later” is not a sufficiently specific description for a retention schedule. Using data for another purpose such as model training is a separate processing decision requiring evaluation; permission does not arise automatically just because data resides in the system.
 
-### 3.3. Xung đột yêu cầu phải được giải quyết rõ
+### 3.3. Conflicting requirements must be resolved explicitly
 
-Có thể tồn tại một yêu cầu giữ tối thiểu và một giới hạn thời gian lưu theo mục đích hoặc quy tắc khác. Nếu hai yêu cầu xung đột, hệ thống cần báo để chủ chính sách giải quyết.
+A minimum retention requirement and a maximum retention limit from purpose or another rule may coexist. When two requirements conflict, the system must flag it for policy owners to resolve.
 
-Không luôn lấy thời hạn dài nhất cho mọi loại dữ liệu mà bỏ qua giới hạn tương ứng. Cũng không lấy thời hạn ngắn nhất rồi xóa cả hồ sơ phải được bảo toàn.
+Do not blindly pick the longest duration for all data categories while ignoring corresponding limits. Nor should you pick the shortest duration and delete records that must be preserved.
 
-Kết quả phải trở thành một chính sách có phiên bản, phạm vi và lý do được phê duyệt, thay vì logic tùy ý trong một cron job.
+The outcome must become a versioned policy with approved scope and rationale, rather than arbitrary logic buried in a cron job.
 
-## 4. Lập danh mục dữ liệu và các bản sao
+## 4. Inventorying data and all copies
 
-### 4.1. Một case có nhiều nhóm dữ liệu
+### 4.1. One case involves multiple data categories
 
-| Nhóm dữ liệu | Vai trò | Câu hỏi retention |
+| Data category | Role | Retention question |
 | --- | --- | --- |
-| Ảnh hoặc bản quét giấy tờ gốc | Evidence đầu vào | Có cần giữ toàn bộ sau quyết định không? |
-| Ảnh crop, thumbnail, bản tăng chất lượng | Dẫn xuất phục vụ xử lý | Có hết hạn cùng nguồn không? |
-| OCR và thuộc tính trích xuất | Dữ liệu phục vụ validation | Trường nào cần tiếp tục giữ? |
-| Selfie, video và mẫu sinh trắc học | Verification hoặc mục đích được chấp nhận | Loại mẫu nào được lưu theo profile? |
-| Template hoặc embedding | Dữ liệu dẫn xuất có thể phục vụ đối sánh | Có còn khả năng liên kết hoặc nhận diện không? |
-| Kết quả của provider | Căn cứ kỹ thuật và quyết định | Có chứa dữ liệu thô không cần thiết không? |
-| Record quyết định proofing | Giải thích kết quả và profile | Có thể giữ record tối thiểu thay ảnh không? |
-| Consent và phiên bản notice | Ghi nhận điều đã được thông báo hoặc chấp thuận | Cần giữ những trường nào? |
-| Audit truy cập và thay đổi | Điều tra, phát hiện lạm dụng | Cần lịch lưu độc lập nào? |
-| Upload chưa hoàn tất | Dữ liệu tạm | Ai dọn nếu không có case hoàn chỉnh? |
+| Original document photos or scans | Input evidence | Is full retention needed after the decision? |
+| Cropped images, thumbnails, enhanced versions | Processing derivatives | Do they expire alongside the source? |
+| OCR and extracted attributes | Validation data | Which fields need continued retention? |
+| Selfies, videos, and biometric samples | Verification or accepted purpose | Which sample types are stored per profile? |
+| Templates or embeddings | Derived data usable for matching | Are they still linkable or identifying? |
+| Provider results | Technical and decision basis | Do they contain unnecessary raw data? |
+| Proofing decision records | Explain outcomes and profile | Can minimal records be kept instead of photos? |
+| Consent and notice versions | Record what was disclosed or accepted | Which fields must be retained? |
+| Access and change audit logs | Investigation, abuse detection | What independent retention schedule is needed? |
+| Incomplete uploads | Temporary data | Who cleans up without a completed case? |
 
-Không nên gắn một TTL chung vào case rồi cho rằng mọi thành phần có cùng nhu cầu. Ảnh gốc có thể hết mục đích trước record quyết định; mẫu sinh trắc học phục vụ một profile có thể có điều kiện khác.
+Do not attach one blanket TTL to the case and assume every component shares the same need. Original photos may lose purpose before decision records; biometric samples serving a profile may carry different conditions.
 
-### 4.2. Tìm dữ liệu ở ngoài database nghiệp vụ
+### 4.2. Finding data outside the business database
 
-Phạm vi cần kiểm kê có thể bao gồm:
+Inventory scope may include:
 
 ~~~text
-object storage và các object version
-database, read replica và history table
-cache, search index và vector store
-temporary upload và nơi xử lý OCR
-queue, retry payload và dead-letter queue
-logs, traces, crash dump và APM
-provider và các bên xử lý tiếp
-ticket, bản xuất và công cụ hỗ trợ
-backup, snapshot và bản restore thử nghiệm
+object storage and object versions
+databases, read replicas, and history tables
+caches, search indexes, and vector stores
+temporary uploads and OCR processing areas
+queues, retry payloads, and dead-letter queues
+logs, traces, crash dumps, and APM
+providers and downstream processors
+tickets, exports, and support tools
+backups, snapshots, and test restores
 ~~~
 
-Nếu dữ liệu nhạy cảm được đưa vào telemetry hoặc ticket, đó là một bản sao cần quản lý, không phải lý do để loại khỏi phạm vi retention.
+If sensitive data enters telemetry or tickets, that is a copy requiring governance, not a reason to exclude it from retention scope.
 
-Cách tốt hơn thường là không tạo bản sao không cần thiết ngay từ đầu: queue chỉ mang reference, log chỉ ghi mã sự kiện và nhân viên dùng viewer có quyền thay vì tải ảnh về máy.
+A better approach is avoiding unnecessary copies from the start: queues carry references only, logs record event codes only, and staff use authorized viewers instead of downloading photos locally.
 
-### 4.3. Dữ liệu dẫn xuất không tự trở thành vô danh
+### 4.3. Derived data does not automatically become anonymous
 
-Bỏ họ tên nhưng giữ mã hồ sơ có thể nối về tài khoản vẫn là dữ liệu có thể liên kết. Băm số giấy tờ cũng không tự làm dữ liệu vô danh, nhất là khi miền giá trị có thể bị dò hoặc còn bảng đối chiếu.
+Removing full names while keeping a case ID linkable back to an account remains linkable data. Hashing document numbers also does not automatically anonymize data, especially when the value space is guessable or lookup tables remain.
 
-Template sinh trắc học, embedding và các tín hiệu chống gian lận cần được đánh giá theo khả năng sử dụng và liên kết thực tế. Không phân loại chúng là “chỉ dữ liệu kỹ thuật” để giữ mãi.
+Biometric templates, embeddings, and anti-fraud signals must be assessed by actual usability and linkability. Do not label them “technical data only” to keep forever.
 
-Dữ liệu thống kê chỉ nên được xem là đã vô danh sau khi có đánh giá phù hợp về khả năng tái nhận diện và các dữ liệu có thể kết hợp.
+Statistical data should only be treated as anonymized after an appropriate assessment of re-identification risk and combinable datasets.
 
-## 5. Tách evidence thô khỏi record quyết định
+## 5. Separating raw evidence from decision records
 
-### 5.1. Không cần sao chép toàn bộ ảnh vào audit
+### 5.1. Do not copy whole photos into audit logs
 
-Một record quyết định tối thiểu có thể chứa:
+A minimal decision record might contain:
 
 ~~~text
 assessment_reference
@@ -133,32 +133,32 @@ authorized_decision_maker_reference
 retention_policy_reference
 ~~~
 
-Những trường nào thực sự cần phải do chính sách quy định. Mã tài khoản và reference vẫn cần phân quyền, lịch lưu và bảo vệ; tối thiểu không đồng nghĩa công khai.
+Which fields are genuinely necessary must be specified by policy. Account IDs and references still require authorization, retention schedules, and protection; minimal does not mean public.
 
-NIST mô tả các thông tin cần duy trì trong subscriber account, gồm record bước proofing, mức đạt và consent liên quan; việc chấm dứt tài khoản phải đi cùng xử lý dữ liệu theo chính sách lưu và tiêu hủy đã tài liệu hóa. [NIST SP 800-63A-4 — Subscriber Accounts](https://pages.nist.gov/800-63-4/sp800-63a/accounts/)
+NIST describes information to maintain in subscriber accounts, including proofing step records, achieved levels, and related consents; account termination must accompany data handling under documented retention and destruction policies. [NIST SP 800-63A-4 — Subscriber Accounts](https://pages.nist.gov/800-63-4/sp800-63a/accounts/)
 
-### 5.2. Xóa ảnh không được sửa lịch sử quyết định
+### 5.2. Deleting photos must not rewrite decision history
 
-Nếu ảnh đã được xử lý hết vòng đời đúng chính sách, record có thể phản ánh:
+If photos completed end-of-life disposition per policy, the record can reflect:
 
 ~~~text
 proofing_decision = PASSED_UNDER_PROFILE_P
 raw_evidence_availability = PURGED_UNDER_POLICY_V
 ~~~
 
-Không đổi kết quả lịch sử thành “chưa từng proofing” chỉ để giải thích ảnh không còn. Cũng không tuyên bố có thể thực hiện lại validation trên một file đã bị xóa.
+Do not alter historical results to “never proofed” just to explain why photos are gone. Also do not claim validation can be re-run on a deleted file.
 
-Khi cần proofing mới, hệ thống yêu cầu thu thập lại qua context và quyền phù hợp. Kết quả cũ không tự trở thành một grant recovery mới.
+When fresh proofing is needed, the system requires re-collection through proper context and authorization. Old results do not automatically turn into a new recovery grant.
 
-### 5.3. Có profile cần giữ một loại dữ liệu cụ thể
+### 5.3. Some profiles require keeping specific data types
 
-Không thể đặt quy tắc “mọi sinh trắc học đều xóa ngay sau đối sánh” rồi vẫn tuyên bố đáp ứng mọi profile. SP 800-63A-4 có yêu cầu thu thập và lưu mẫu sinh trắc học tại IAL3 cho các mục đích được nêu trong tiêu chuẩn. [NIST SP 800-63A-4 — IAL3 Attribute Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial/#attribute-requirements)
+One cannot enforce a rule that “all biometrics are deleted immediately after matching” and still claim compliance with every profile. SP 800-63A-4 includes requirements to collect and retain biometric samples at IAL3 for purposes stated in the standard. [NIST SP 800-63A-4 — IAL3 Attribute Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial/#attribute-requirements)
 
-Điều này không tạo quyền giữ tất cả ảnh, video và dẫn xuất vô thời hạn. Cần xác định chính xác dữ liệu, mục đích và lịch áp dụng.
+This does not grant permission to keep all photos, videos, and derivatives indefinitely. Exact data, purpose, and applicable schedules must be defined.
 
-## 6. Biểu diễn lịch lưu theo loại dữ liệu và sự kiện
+## 6. Representing retention schedules by data category and event
 
-### 6.1. Một quy tắc retention cần những thành phần nào?
+### 6.1. What components does a retention rule need?
 
 ~~~text
 RetentionRule
@@ -175,28 +175,28 @@ RetentionRule
     owner
 ~~~
 
-Các giá trị có thể là khoảng thời gian hoặc điều kiện kết thúc được quy định rõ. Nếu dùng điều kiện như “đến khi chấm dứt quan hệ dịch vụ”, cần có sự kiện và cơ chế thực sự ghi nhận điều đó.
+Values can be durations or clearly specified end conditions. Using a condition like “until service relationship ends” requires an event and mechanism actually recording it.
 
-Không dùng giá trị null như một cách ngầm giữ vĩnh viễn. Nếu thiếu rule, cần chặn cấu hình hoặc tạo ngoại lệ có chủ sở hữu để xử lý.
+Never use `null` as an implicit way to retain forever. Missing rules must block configuration or require an owned exception to resolve.
 
-### 6.2. Chọn anchor đúng nghĩa
+### 6.2. Choosing meaningful anchors
 
-Các anchor có thể là:
+Anchors can be:
 
-- Upload được tiếp nhận.
-- Attempt bị bỏ dở hoặc hết hạn.
-- Case được quyết định.
-- Case được đóng sau xử lý khiếu nại.
-- Tài khoản chấm dứt.
-- Một hold được giải phóng.
+- Upload accepted.
+- Attempt abandoned or expired.
+- Case decided.
+- Case closed after appeals handling.
+- Account terminated.
+- A hold released.
 
-Không tự reset thời hạn mỗi lần có người mở viewer, retry API hoặc chỉnh nhãn nội bộ. Nếu hoạt động đó không phải sự kiện được policy định nghĩa, nó không tạo mục đích lưu mới.
+Do not reset the timer every time someone opens a viewer, retries an API, or edits an internal tag. If an activity is not a policy-defined event, it creates no new retention purpose.
 
-Case không bao giờ đóng cũng cần cơ chế xử lý: thời hạn case, review định kỳ và đường kết thúc cho hồ sơ bỏ dở. Nếu chỉ tính từ case_closed_at nhưng case luôn OPEN, dữ liệu có thể bị giữ vô hạn do lỗi nghiệp vụ.
+Cases that never close also need handling: case expiration, periodic review, and termination paths for abandoned records. Measuring only from `case_closed_at` when a case stays `OPEN` can retain data indefinitely due to a business-logic bug.
 
-### 6.3. Phân biệt đủ điều kiện xóa và đã xóa
+### 6.3. Distinguishing eligible for deletion from deleted
 
-Một record dữ liệu có thể lưu:
+A data record may store:
 
 ~~~text
 retention_anchor_at
@@ -211,11 +211,11 @@ backup_disposition_state
 disposition_completed_at
 ~~~
 
-Tên trường tùy sản phẩm. Chúng cần làm rõ thời điểm dự kiến, tiến độ xử lý và phạm vi đã hoàn tất.
+Field names vary by product. They must clarify scheduled time, processing progress, and completed scope.
 
-Scheduler chạy mỗi đêm có thể tạo độ trễ sau thời điểm đến hạn. Độ trễ cần được xác định và đo; không nói “xóa đúng hạn” chỉ vì đã đưa item vào queue.
+Nightly schedulers can introduce lag past the due date. Lag must be defined and measured; do not claim “deleted on time” simply because an item was enqueued.
 
-### 6.4. Ví dụ cấu hình khái niệm
+### 6.4. Conceptual configuration example
 
 ~~~yaml
 policy_id: proofing-recovery-evidence
@@ -243,15 +243,15 @@ hold:
   periodic_review_required: true
 ~~~
 
-Đây là mô hình học tập. Các duration là placeholder cho giá trị đã được phê duyệt, không phải tên cấu hình của một sản phẩm có sẵn.
+This is a learning model. Durations are placeholders for approved values, not configuration names of an off-the-shelf product.
 
-Quy tắc cho ảnh gốc không được áp dụng máy móc lên dữ liệu thuộc một yêu cầu profile hoặc mục đích khác còn hiệu lực.
+Rules for original photos must not be applied mechanically to data belonging to another active profile requirement or purpose.
 
-## 7. Hold và ngoại lệ lưu giữ
+## 7. Holds and retention exceptions
 
-### 7.1. Hold phải có phạm vi và thẩm quyền
+### 7.1. Holds require scope and authority
 
-Một legal hold hoặc hold điều tra được áp dụng hợp lệ có thể tạm dừng xử lý một số dữ liệu. Record hold nên chỉ ra:
+A validly applied legal or investigative hold can pause disposition of certain data. A hold record should specify:
 
 ~~~text
 hold_reference
@@ -264,97 +264,97 @@ release_condition
 released_at
 ~~~
 
-Chi tiết nhạy cảm của cuộc điều tra có thể được giữ ở hệ thống có quyền hạn khác. Không đưa toàn bộ nội dung vào metadata mà mọi nhân viên hỗ trợ đều đọc được.
+Sensitive details of an investigation can reside in a system with separate permissions. Do not place full details in metadata readable by every support agent.
 
-Không cho bất kỳ nhân viên nào nhập ghi chú “fraud” để giữ toàn bộ hồ sơ vô thời hạn.
+Do not let any staff member enter a “fraud” note to hold entire records indefinitely.
 
-### 7.2. Hold không mở rộng mọi quyền sử dụng
+### 7.2. Holds do not expand usage permissions
 
-Dữ liệu đang được giữ cho một vụ việc không tự được dùng cho marketing, huấn luyện mô hình hoặc hỗ trợ không liên quan.
+Data held for an incident does not automatically become usable for marketing, model training, or unrelated support.
 
-Hold cũng không có nghĩa mọi credential và session của tài khoản phải tiếp tục có hiệu lực. Quyết định lưu bằng chứng và quyết định thu hồi quyền truy cập là hai việc khác nhau.
+A hold also does not mean all credentials and sessions of the account must stay valid. Retaining evidence and revoking access rights are two separate decisions.
 
-### 7.3. Giải phóng hold phải quay lại lịch xử lý
+### 7.3. Releasing a hold must return to the disposition schedule
 
-Khi hold kết thúc, scheduler cần đánh giá lại dữ liệu đã quá hạn. Không mặc định bắt đầu lại toàn bộ retention từ ngày release nếu policy không quy định như vậy.
+When a hold ends, the scheduler must re-evaluate past-due data. Do not restart the full retention period from the release date by default unless policy specifies so.
 
-Nếu một phần dữ liệu có nhiều mục đích hợp lệ, hệ thống cần xác định phần nào còn cần giữ. Một hold cho một ảnh không tự kéo dài mọi bản xuất hoặc mọi hồ sơ của cùng người.
+If a piece of data serves multiple valid purposes, the system must determine which parts still require retention. A hold on one photo does not automatically extend all exports or all cases of the same person.
 
-## 8. Bảo vệ dữ liệu trong thời gian còn lưu
+## 8. Protecting data while still retained
 
-### 8.1. Truy cập theo nhiệm vụ và trạng thái
+### 8.1. Access by task and status
 
-Nhân viên hỗ trợ thường chỉ cần biết case đang chờ gì; họ không nhất thiết cần tải toàn bộ giấy tờ.
+Support staff often only need to know what a case is waiting on; they do not necessarily need to download all documents.
 
-Viewer evidence có thể yêu cầu:
+An evidence viewer may require:
 
-- Quyền phù hợp với tenant và loại case.
-- Một nhiệm vụ đang được giao.
-- Lý do truy cập nếu cần.
-- Context xác thực đáp ứng chính sách.
-- Ghi audit thao tác xem hoặc xuất.
-- Giới hạn thời gian truy cập.
+- Permissions matching tenant and case type.
+- An actively assigned task.
+- An access reason where needed.
+- An authentication context satisfying policy.
+- Audit logging of view or export actions.
+- Time-limited access.
 
-Link ký tạm thời cần phù hợp mục đích và có thời hạn. Tuy nhiên, một URL đã phát hành có thể có hành vi thu hồi phụ thuộc cơ chế storage; không giả định xóa quyền trong ứng dụng luôn làm URL cũ mất hiệu lực ngay.
+Temporary signed links must fit purpose and expiration. However, revocation behavior of an already-issued URL depends on the storage mechanism; do not assume removing application permissions immediately invalidates old URLs.
 
-### 8.2. Hạn chế bản sao do vận hành tạo ra
+### 8.2. Limiting operationally created copies
 
-Tránh gửi ảnh giấy tờ vào chat nội bộ, email hỗ trợ hoặc công cụ theo dõi lỗi. Nếu quy trình cho phép xuất, cần biết bản xuất đi đâu, ai sở hữu và vòng đời ra sao.
+Avoid sending document photos into internal chat, support emails, or issue trackers. If workflows allow exports, know where exports go, who owns them, and their lifecycle.
 
-Dữ liệu proofing không nên được dùng nguyên trạng trong môi trường phát triển hoặc demo. Một bản backup được restore để kiểm tra cũng cần chính sách truy cập và xử lý riêng.
+Proofing data should not be used verbatim in development or demo environments. A backup restored for inspection also needs its own access and handling policy.
 
-Mã hóa và quản lý khóa phải đi cùng kiểm soát người được giải mã. Quyền đọc storage không nên mặc nhiên kéo theo quyền mở mọi evidence.
+Encryption and key management must accompany controls over who can decrypt. Storage read permissions should not implicitly grant decryption rights for all evidence.
 
-## 9. Pipeline xóa có thể kiểm chứng
+## 9. Verifiable deletion pipeline
 
-### 9.1. Vòng đời minh họa của dữ liệu
+### 9.1. Illustrative data lifecycle
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> RETAINED
-    RETAINED --> ELIGIBLE_FOR_DISPOSITION: Đến hạn theo policy
-    ELIGIBLE_FOR_DISPOSITION --> ON_HOLD: Có hold hợp lệ
-    ON_HOLD --> ELIGIBLE_FOR_DISPOSITION: Giải phóng và đánh giá lại
-    ELIGIBLE_FOR_DISPOSITION --> PURGE_PENDING: Tạo kế hoạch xử lý
-    PURGE_PENDING --> PURGING: Kiểm tra lại điều kiện
-    PURGING --> PARTIALLY_PURGED: Chưa xong mọi hệ thống
-    PARTIALLY_PURGED --> PURGING: Retry có kiểm soát
-    PURGING --> PURGED_WITHIN_DECLARED_SCOPE: Đủ xác nhận theo phạm vi
+    RETAINED --> ELIGIBLE_FOR_DISPOSITION: Due per policy
+    ELIGIBLE_FOR_DISPOSITION --> ON_HOLD: Valid hold exists
+    ON_HOLD --> ELIGIBLE_FOR_DISPOSITION: Released and re-evaluated
+    ELIGIBLE_FOR_DISPOSITION --> PURGE_PENDING: Create disposition plan
+    PURGE_PENDING --> PURGING: Re-check conditions
+    PURGING --> PARTIALLY_PURGED: Incomplete across all systems
+    PARTIALLY_PURGED --> PURGING: Controlled retry
+    PURGING --> PURGED_WITHIN_DECLARED_SCOPE: Confirmed within scope
     PURGED_WITHIN_DECLARED_SCOPE --> [*]
 ~~~
 
-Một trạng thái duy nhất `deleted = true` khó thể hiện trường hợp storage chính đã xóa nhưng provider vẫn đang xử lý.
+A single `deleted = true` state struggles to represent cases where primary storage is deleted yet the provider is still processing.
 
-Tên cuối dùng phạm vi được công bố vì không phải mọi hệ thống đều hỗ trợ xóa tức thì từng item trong backup. Phần còn lại phải có chính sách và trạng thái rõ, không bị giấu dưới chữ “đã xóa”.
+The final state specifies declared scope because not every system supports instant item-level deletion inside backups. Remaining parts must have clear policies and statuses, never hidden under the word “deleted”.
 
-### 9.2. Các bước thực hiện
+### 9.2. Execution steps
 
-1. Xác định asset đến hạn và rule có hiệu lực.
-2. Nạp quyền sở hữu, liên kết dữ liệu và hold hiện tại.
-3. Tạo kế hoạch xóa có định danh và phiên bản.
-4. Ngăn hoặc điều phối các thao tác có thể tạo thêm bản sao trong phạm vi đang xóa.
-5. Xử lý storage chính, dẫn xuất, cache, index và các nơi đã kiểm kê.
-6. Yêu cầu bên xử lý thực hiện và thu nhận trạng thái phù hợp.
-7. Theo dõi backup theo chính sách đã định.
-8. Đối soát kết quả, ghi receipt tối thiểu và cảnh báo phần quá hạn.
+1. Identify due assets and active rules.
+2. Load ownership, data links, and current holds.
+3. Create a versioned, identified disposition plan.
+4. Prevent or coordinate operations that could create extra copies within the scope being deleted.
+5. Process primary storage, derivatives, caches, indexes, and inventoried locations.
+6. Request execution from processors and collect appropriate statuses.
+7. Track backups per defined policy.
+8. Reconcile outcomes, record minimal receipts, and alert on overdue items.
 
-Không coi một HTTP 202 từ provider là xác nhận mọi bản sao đã bị purge. Cần hiểu chính xác hợp đồng của API: đã tiếp nhận yêu cầu, đã lên lịch hay đã hoàn tất trong phạm vi nào.
+Do not treat an HTTP 202 from a provider as confirmation that all copies were purged. Understand the exact API contract: accepted, scheduled, or completed within what scope.
 
-### 9.3. Chống race với upload, review và hold mới
+### 9.3. Preventing races with uploads, reviews, and new holds
 
-Một hold có thể được tạo sau khi scheduler chọn asset. Một worker OCR có thể tạo thumbnail sau khi ảnh gốc đã bị xóa.
+A hold might be created after the scheduler selects an asset. An OCR worker might generate a thumbnail after the original photo was deleted.
 
-Cần điều phối các điểm có tác dụng bằng version, trạng thái và cơ chế đồng thời phù hợp:
+Coordinate impactful points using versions, statuses, and proper concurrency controls:
 
-- Upload và callback phải kiểm tra case hoặc asset còn nhận dữ liệu không.
-- Worker tạo dẫn xuất phải tôn trọng generation và trạng thái disposition.
-- Worker xóa kiểm tra lại hold trước bước không thể đảo ngược.
-- Tạo hold và tiến hành xóa cần có quy tắc tuyến tính hóa rõ trong hệ thống có thẩm quyền.
-- Kết quả đến muộn không được làm dữ liệu đã purge sống lại.
+- Uploads and callbacks must check whether the case or asset still accepts data.
+- Derivative-creating workers must respect generation and disposition state.
+- Deletion workers re-check holds before irreversible steps.
+- Hold creation and deletion progression require clear linearization rules in the authoritative system.
+- Late results must not resurrect purged data.
 
-Không thể bảo đảm toàn bộ dịch vụ ngoài cùng tham gia một database transaction. Cần xác định điểm chấp nhận, trạng thái trung gian và cách bù hoặc từ chối khi không còn đủ điều kiện.
+Not every external service can join a single database transaction. Define acceptance points, intermediate states, and compensation or rejection when conditions are no longer met.
 
-### 9.4. Mã giả khái niệm
+### 9.4. Conceptual pseudocode
 
 ~~~text
 disposeProofingAsset(assetReference, expectedGeneration):
@@ -383,84 +383,84 @@ disposeProofingAsset(assetReference, expectedGeneration):
         keepPartialStateAndScheduleRetryOrEscalation(plan)
 ~~~
 
-Mã giả mô tả trách nhiệm, không phải mã production đầy đủ. Một lỗi xóa không được làm hệ thống đánh dấu thành công rồi bỏ asset khỏi mọi lần quét tiếp theo.
+This pseudocode describes responsibilities, not full production code. A deletion failure must not cause the system to mark success and exclude the asset from all subsequent scans.
 
-### 9.5. Retry phải an toàn
+### 9.5. Retries must be safe
 
-Lệnh xóa cần idempotent hoặc có cơ chế nhận biết lần xử lý cũ. “Object không tồn tại” có thể là kết quả phù hợp nếu đúng object, đúng version và đúng phạm vi đã được xác định.
+Deletion commands must be idempotent or recognize prior execution. “Object not found” can be an acceptable outcome if the exact object, version, and scope were verified.
 
-Không dùng một path do client gửi để worker xóa tùy ý. Registry server phải xác định tài nguyên được phép xử lý.
+Never let a worker delete arbitrary paths sent by a client. The server registry must determine resources permitted for processing.
 
-Nếu có deduplication hoặc object dùng chung, phải kiểm tra các liên kết còn hiệu lực trước khi xóa nội dung vật lý. Không để purge của một case làm mất bằng chứng đang cần cho case khác, hoặc dùng chung object giữa tenant mà không có ranh giới an toàn.
+If deduplication or shared objects exist, verify remaining active links before deleting physical content. Do not let one case's purge destroy evidence still needed by another case, or share objects across tenants without safe boundaries.
 
-## 10. Soft delete, object version, backup và khóa mã hóa
+## 10. Soft delete, object versions, backups, and encryption keys
 
-### 10.1. Soft delete mới chỉ là thay đổi khả năng nhìn thấy
+### 10.1. Soft delete only changes visibility
 
-Ẩn một hàng khỏi truy vấn thông thường không xóa nội dung trong database, history table, replica hoặc backup.
+Hiding a row from standard queries does not delete content in the database, history tables, replicas, or backups.
 
-Với object storage có versioning, thao tác xóa object hiện tại có thể vẫn để lại version cũ. Cần hiểu cơ chế storage được dùng và kiểm tra những version thuộc phạm vi xử lý.
+For versioned object storage, deleting the current object may leave prior versions intact. Understand the storage mechanism in use and verify which versions fall within processing scope.
 
-Một lifecycle rule là một thành phần triển khai, không thay thế registry, hold và đối soát kết quả.
+A lifecycle rule is an implementation component, not a substitute for registries, holds, and outcome reconciliation.
 
-### 10.2. Backup cần một hợp đồng thực tế
+### 10.2. Backups need a realistic contract
 
-Có hệ thống không xóa được từng bản ghi khỏi backup bất biến ngay lập tức. Chính sách phải mô tả:
+Some systems cannot delete individual records from immutable backups immediately. Policy must specify:
 
-- Backup được giữ trong bao lâu.
-- Ai có quyền restore và vào môi trường nào.
-- Dữ liệu đã hết mục đích được hạn chế sử dụng ra sao.
-- Cách bảo đảm yêu cầu xóa được áp dụng lại sau restore.
-- Khi nào bản backup hết vòng đời và được tiêu hủy.
-- Phạm vi nào chưa thể được xác nhận là purge tức thời.
+- How long backups are retained.
+- Who has permission to restore and into which environments.
+- How data past its purpose is restricted from use.
+- How deletion requirements are re-applied after restore.
+- When backup media reaches end-of-life and is destroyed.
+- Which scope cannot yet be confirmed as immediately purged.
 
-Không dùng câu “backup là ngoại lệ” để bỏ qua toàn bộ vòng đời. Cũng không hứa xóa mọi bản sao ngay khi kiến trúc không thể thực hiện.
+Do not use “backups are an exception” to ignore the entire lifecycle. Nor promise instant deletion of all copies when the architecture cannot deliver it.
 
-### 10.3. Restore không được phục hồi quyền đọc dữ liệu đã xóa
+### 10.3. Restores must not restore read access to deleted data
 
-Một bản snapshot cũ có thể chứa asset mà hệ thống đang chạy đã purge. Quy trình restore cần đối soát lịch sử disposition hoặc tombstone được bảo vệ trước khi mở dữ liệu cho luồng nghiệp vụ.
+An old snapshot may contain assets the live system already purged. Restore procedures must reconcile against a protected disposition history or tombstone before exposing data to business flows.
 
-Tombstone chỉ cần thông tin tối thiểu để thực thi việc ngăn phục hồi, có quyền truy cập và vòng đời của riêng nó. Không sao chép toàn bộ ảnh hoặc số giấy tờ vào tombstone.
+Tombstones need only minimal data to enforce non-resurrection, with their own access controls and lifecycle. Never copy entire photos or document numbers into tombstones.
 
-Nếu registry xóa cũng được restore về thời điểm cũ mà không có nguồn đối soát tin cậy, cơ chế chống phục hồi có thể bị vô hiệu.
+If the deletion registry itself is restored to an earlier point without a trusted reconciliation source, non-resurrection controls can be defeated.
 
-### 10.4. Crypto-erasure cần điều kiện, không chỉ gọi xóa khóa
+### 10.4. Crypto-erasure requires conditions, not just calling key deletion
 
-Phá hủy vật liệu khóa có thể là một phần của xử lý dữ liệu nếu thiết kế mã hóa, phạm vi khóa và mọi bản sao khóa đáp ứng mục tiêu đã xác định.
+Destroying key material can be part of data disposal if encryption design, key scope, and all key copies meet defined goals.
 
-Cần xét:
+Consider:
 
-- Khóa có được dùng chung với dữ liệu còn phải giữ không?
-- Có bản sao khóa hoặc khả năng khôi phục khóa không?
-- Có plaintext trong cache, export hoặc hệ thống khác không?
-- Backup có giữ khóa hoặc bản dữ liệu giải mã được bằng khóa khác không?
-- Bước xóa khóa đã hoàn tất theo cơ chế quản lý khóa hay mới được lên lịch?
+- Is the key shared with data that still must be retained?
+- Are there key copies or key recovery capabilities?
+- Is plaintext present in caches, exports, or other systems?
+- Do backups retain keys or data decryptable by other keys?
+- Has key destruction completed in the key management mechanism, or was it only scheduled?
 
-Không kết luận dữ liệu đã không thể phục hồi chỉ vì một khóa có nhãn “disabled”. Vô hiệu tạm thời và tiêu hủy là hai trạng thái khác nhau.
+Do not conclude data is unrecoverable solely because a key is labeled “disabled”. Temporary disabling and destruction are two different states.
 
-## 11. Nhà cung cấp proofing và bên xử lý tiếp
+## 11. Proofing providers and downstream processors
 
-### 11.1. Xóa ở ứng dụng chưa đủ
+### 11.1. Deleting in the application is not enough
 
-Provider có thể giữ dữ liệu thô, dẫn xuất, kết quả, log và dữ liệu ở các bên xử lý tiếp. Tích hợp cần biết những gì được gửi đi và nghĩa vụ xử lý của từng bên.
+Providers may hold raw data, derivatives, results, logs, and data at subprocessors. Integration must account for what is sent and each party's handling obligations.
 
-Các câu hỏi cần giải quyết trước khi đưa vào vận hành:
+Questions to resolve before production launch:
 
-- Provider giữ từng loại dữ liệu cho mục đích nào?
-- Có cấu hình retention theo tenant, profile hoặc case không?
-- API xóa bao quát loại dữ liệu và bản sao nào?
-- Những phần nào có lịch độc lập hoặc hạn chế xóa?
-- Có được dùng cho mục đích bổ sung không?
-- Kết quả xóa được xác nhận bằng trạng thái hoặc bằng chứng gì?
-- Khi chấm dứt hợp đồng hoặc chuyển provider, dữ liệu được xử lý ra sao?
+- For what purpose does the provider keep each data category?
+- Are retention settings configurable per tenant, profile, or case?
+- Which data categories and copies does the deletion API cover?
+- Which parts have independent schedules or deletion restrictions?
+- Can data be used for secondary purposes?
+- What status or proof confirms deletion completion?
+- Upon contract termination or provider switch, how is data handled?
 
-Những điểm này phải được phản ánh vào chính sách của sản phẩm. Không công bố thời hạn ngắn hơn thực tế chỉ vì database của ứng dụng đã xóa trước provider.
+These details must be reflected in the product's policy. Do not publish shorter retention timelines than reality simply because the application database deletes earlier than the provider.
 
-### 11.2. Lỗi provider là một trạng thái cần theo dõi
+### 11.2. Provider errors are states requiring tracking
 
-Nếu API xóa không khả dụng, hệ thống cần giữ kế hoạch ở trạng thái chưa hoàn tất, retry có giới hạn lưu lượng và escalations theo mục tiêu xử lý.
+If the deletion API is unavailable, the system must keep the plan incomplete, retry with rate limits, and escalate per handling targets.
 
-Receipt của ứng dụng nên phân biệt:
+Application receipts should distinguish:
 
 ~~~text
 application_active_storage = PURGED
@@ -469,43 +469,43 @@ provider_completion = PENDING
 backup_scope = SCHEDULED_UNDER_POLICY
 ~~~
 
-Không cần đưa những chi tiết hạ tầng này vào mọi màn hình người dùng. Nhưng đội vận hành phải thấy đủ để không trả lời sai phạm vi đã xử lý.
+No need to expose these infrastructure details on every user screen. Yet operations teams must see enough not to misstate the processed scope.
 
-## 12. Yêu cầu xóa, thông báo và sinh trắc học
+## 12. Deletion requests, notices, and biometrics
 
-### 12.1. Xác minh quyền yêu cầu nhưng tránh vòng lặp bất khả thi
+### 12.1. Verifying request authority while avoiding impossible loops
 
-Một người dùng đang recovery có thể không còn phương tiện xác thực thông thường. Không nên mặc định yêu cầu đúng phương tiện đã mất như con đường duy nhất để tiếp nhận yêu cầu về dữ liệu.
+A user undergoing recovery may lack standard authentication factors. Do not require the exact lost factor as the sole path to accept data requests by default.
 
-Cần có quy trình xác minh quyền phù hợp với rủi ro. Đồng thời, người ngoài không được chỉ biết email là xóa được bằng chứng của người khác hoặc phá hồ sơ điều tra.
+A risk-appropriate verification workflow is needed. At the same time, outsiders must not be able to delete someone else's evidence or destroy investigative records merely by knowing an email.
 
-Mức xác minh, ngoại lệ và những phần chưa thể xóa phải có căn cứ, thẩm quyền và thông báo phù hợp với yêu cầu áp dụng.
+Verification levels, exceptions, and items not yet deletable must have basis, authority, and notices aligned with applicable requirements.
 
-### 12.2. Phân biệt điều người dùng yêu cầu và phạm vi có thể thực hiện
+### 12.2. Distinguishing what users request from executable scope
 
-Một yêu cầu có thể dẫn đến:
+A request may result in:
 
-- Xóa dữ liệu đã hết mục đích.
-- Giới hạn xử lý trong khi giải quyết yêu cầu.
-- Giữ một số record tối thiểu theo căn cứ còn hiệu lực.
-- Giải thích dữ liệu thuộc hold hoặc lịch khác.
-- Thu thập lại bằng chứng nếu người dùng tiếp tục một quy trình cần dữ liệu đã xóa.
+- Deleting data whose purpose has ended.
+- Restricting processing while resolving the request.
+- Retaining certain minimal records under valid basis.
+- Explaining data covered by holds or separate schedules.
+- Re-collecting evidence if the user resumes a workflow requiring the deleted data.
 
-Không cam kết giữ nguyên mọi chức năng proofing sau khi loại bỏ dữ liệu mà một profile bắt buộc cần duy trì. Cũng không dùng điều đó để tự mở rộng phạm vi giữ sang mọi loại dữ liệu.
+Do not promise full proofing functionality remains intact after removing data a mandatory profile requires maintaining. Nor use that as a pretext to expand retention across all data categories.
 
-### 12.3. Đặc biệt rõ ràng với dữ liệu sinh trắc học
+### 12.3. Extra clarity for biometric data
 
-Trong SP 800-63A-4, CSP dùng sinh trắc học phải công khai thông tin sử dụng, có quy trình xóa và thời hạn lưu mặc định; việc xử lý yêu cầu xóa còn xét các giới hạn áp dụng. Các yêu cầu này cần được đọc cùng profile cụ thể. [NIST SP 800-63A-4 — Requirements for the Use of Biometrics](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-the-use-of-biometrics)
+In SP 800-63A-4, CSPs using biometrics must publish usage disclosures, maintain a deletion process, and define default retention periods; handling deletion requests also considers applicable constraints. These requirements must be read alongside the specific profile. [NIST SP 800-63A-4 — Requirements for the Use of Biometrics](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/#requirements-for-the-use-of-biometrics)
 
-Thông báo không nên chỉ nói “lưu an toàn”. Người tham gia cần hiểu loại dữ liệu, mục đích, lịch hoặc điều kiện lưu, cách yêu cầu xử lý và những giới hạn liên quan.
+Notices should not merely say “stored securely”. Participants need to understand data categories, purposes, schedules or retention conditions, how to request handling, and relevant limitations.
 
-Lưu một bản consent không tự cho phép dùng dữ liệu cho mọi mục đích tương lai.
+Storing a consent record does not authorize using data for every future purpose.
 
-## 13. Audit việc xóa và quan sát vận hành
+## 13. Auditing deletion and operational observability
 
-### 13.1. Bằng chứng xóa không nên trở thành bản sao evidence
+### 13.1. Deletion proof must not become an evidence copy
 
-Một receipt tối thiểu có thể chứa:
+A minimal receipt may contain:
 
 ~~~text
 disposition_plan_reference
@@ -520,104 +520,104 @@ remaining_scope_and_reason
 authorized_exception_reference_if_any
 ~~~
 
-Không chèn nội dung OCR, ảnh hoặc token truy cập vào receipt chỉ để chứng minh đã xóa chúng.
+Never embed OCR text, photos, or access tokens into the receipt just to prove they were deleted.
 
-Audit vẫn cần integrity, phân quyền và lịch lưu của chính nó. OWASP lưu ý việc xử lý log phải bao quát cả log tạm, bản sao, bản trích xuất và backup, cùng các yêu cầu retention tương ứng. [OWASP Logging Cheat Sheet — Disposal of Logs](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#disposal-of-logs)
+Audit records still require integrity, authorization, and their own retention schedule. OWASP notes log disposal must cover temporary logs, copies, extracts, and backups along with corresponding retention requirements. [OWASP Logging Cheat Sheet — Disposal of Logs](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#disposal-of-logs)
 
-### 13.2. Đo những gì có thể làm lộ khoảng trống
+### 13.2. Measuring what reveals gaps
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-- Số asset quá hạn nhưng chưa hoàn tất disposition.
-- Thời gian từ đến hạn đến khi purge ở từng hệ thống.
-- Số bản sao không có owner hoặc retention rule.
-- Số kế hoạch đang partial và lý do.
-- Số hold quá ngày review.
-- Tỷ lệ yêu cầu provider chưa được xác nhận hoàn tất.
-- Số lần phát hiện dữ liệu đã xóa xuất hiện sau restore.
-- Số truy cập evidence sau khi case đóng hoặc quá hạn.
+- Number of overdue assets with incomplete disposition.
+- Time from due date to purge across each system.
+- Number of copies lacking an owner or retention rule.
+- Number of partial plans and their reasons.
+- Number of holds past their review date.
+- Percentage of provider requests lacking completion confirmation.
+- Instances where deleted data reappeared after restore.
+- Evidence accesses after case closure or expiration.
 
-Không dùng riêng “số lệnh DELETE đã gửi” làm thước đo thành công. Một lệnh được gửi không chứng minh nội dung ở mọi phạm vi đã được xử lý.
+Do not use “number of DELETE commands sent” alone as a success metric. Sending a command does not prove content across every scope was disposed of.
 
-### 13.3. Thay chính sách cần đánh giá ảnh hưởng
+### 13.3. Policy changes require impact assessment
 
-Khi rút ngắn retention, cần lập kế hoạch xử lý các asset tồn đọng. Khi kéo dài, cần căn cứ và quyền phù hợp, không chỉ đổi một tham số rồi giữ toàn bộ dữ liệu cũ.
+When shortening retention, plan disposition of backlogged assets. When extending, establish proper basis and authority rather than changing a parameter to hold all old data.
 
-Policy version giúp giải thích quyết định nhưng không có nghĩa chính sách cũ luôn tiếp tục áp dụng mãi. Cần định nghĩa rule chuyển tiếp và phạm vi đánh giá lại.
+Policy versions explain past decisions, yet do not mean old policies apply forever. Define transition rules and re-evaluation scope.
 
-Đợt triển khai cần có đối soát và khả năng dừng lỗi, vì thao tác purge thực tế thường không thể đảo ngược bằng cách đổi cấu hình.
+Rollouts need reconciliation and error-halting capability, because actual purges are typically irreversible via config changes.
 
-## 14. Ví dụ xuyên suốt
+## 14. End-to-end examples
 
-### 14.1. Hoàn tất recovery sau khi mất điện thoại
+### 14.1. Completing recovery after losing a phone
 
-Minh gửi giấy tờ và selfie để phục vụ một case đăng ký lại MFA.
+Minh submits a document and selfie for an MFA re-enrollment case.
 
-Khi case hoàn tất, hệ thống đánh giá từng nhóm dữ liệu theo lịch tương ứng. Ảnh gốc và crop có thể đến hạn trước record quyết định. Nếu provider vẫn đang giữ bản sao, trạng thái không được ghi là mọi phạm vi đã purge.
+Once the case completes, the system evaluates each data category against its schedule. Original photos and crops may reach end-of-life before the decision record. If the provider still holds copies, status must not claim all scopes are purged.
 
-Việc giữ record quyết định tối thiểu không cho phép dùng lại grant enrollment đã tiêu thụ.
+Keeping a minimal decision record does not allow reusing the consumed enrollment grant.
 
-### 14.2. Case bị bỏ dở sau upload
+### 14.2. Case abandoned after upload
 
-Lan tải ảnh rồi không hoàn tất quy trình. Nếu lịch chỉ bắt đầu khi case đóng, dữ liệu có thể bị mắc kẹt.
+Lan uploads photos and then abandons the workflow. If the schedule starts only upon case closure, data can get stuck.
 
-Hệ thống cần có chính sách cho upload tạm và hồ sơ bỏ dở, rồi xử lý chúng ngay cả khi không có kết quả proofing. Không giữ ảnh chỉ vì chưa từng đạt trạng thái thành công.
+The system needs policies for temporary uploads and abandoned cases, disposing of them even without a proofing outcome. Do not retain photos solely because they never reached a completed state.
 
-### 14.3. Hold áp dụng cho một phần hồ sơ
+### 14.3. Hold applied to part of a case
 
-Một vụ việc cần giữ một số asset của Hà để điều tra. Hold có phạm vi và người có thẩm quyền, được review theo lịch.
+An incident requires retaining some of Ha's assets for investigation. The hold has defined scope, an authorized issuer, and scheduled review.
 
-Các dữ liệu không thuộc phạm vi hold vẫn được đánh giá bình thường. Hết hold, hệ thống quay lại quyết định disposition theo rule áp dụng, không tự giữ thêm toàn bộ một chu kỳ mới.
+Data outside hold scope continues normal evaluation. Once the hold ends, the system returns to disposition decisions under applicable rules without automatically granting a full new cycle.
 
-### 14.4. Restore làm xuất hiện dữ liệu đã purge
+### 14.4. Restore resurfaces purged data
 
-Đội vận hành restore snapshot trước thời điểm xóa dữ liệu của Phúc.
+Operations restores a snapshot taken before Phuc's data was deleted.
 
-Trước khi cho ứng dụng truy cập, quy trình đối soát với nguồn disposition tin cậy và áp dụng lại các hạn chế hoặc xóa cần thiết. Môi trường restore không trở thành đường đọc lại evidence đã hết vòng đời.
+Before exposing data to the application, the workflow reconciles against a trusted disposition source and re-applies needed restrictions or deletions. Restored environments must not become a backdoor to read end-of-life evidence.
 
-### 14.5. Provider đã nhận nhưng chưa hoàn tất yêu cầu xóa
+### 14.5. Provider accepted but has not completed deletion request
 
-Ứng dụng xóa object nội bộ và provider trả trạng thái đã tiếp nhận.
+The application deletes internal objects and the provider returns an accepted status.
 
-Kế hoạch giữ trạng thái partial, chờ kết quả đúng hợp đồng và cảnh báo nếu quá mục tiêu. Nhân viên không được diễn giải “accepted” thành “mọi dữ liệu đã bị xóa”.
+The plan remains partial, awaits completion per contract, and alerts if targets are exceeded. Staff must not interpret “accepted” as “all data has been deleted”.
 
-## 15. Tình huống cần kiểm chứng khi triển khai
+## 15. Verification scenarios during implementation
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| URL ký đã hết hạn nhưng object còn tồn tại | Không báo object đã purge |
-| Grant recovery hết hạn | Không dùng nó để suy retention của evidence |
-| Case không bao giờ đóng | Có cơ chế cho hồ sơ bỏ dở và dữ liệu tạm |
-| Nhân viên mở viewer nhiều lần | Không tự kéo dài retention nếu không có rule |
-| Xóa ảnh gốc nhưng còn thumbnail hoặc OCR | Chưa hoàn tất phạm vi đã định |
-| Object storage có version cũ | Xử lý các version thuộc phạm vi |
-| Xóa soft-delete ở database | Không tự coi nội dung vật lý đã hết |
-| Hold xuất hiện trong lúc worker xử lý | Có điểm điều phối và kiểm tra trước bước không đảo ngược |
-| Callback tạo dẫn xuất đến sau purge | Không làm dữ liệu sống lại |
-| Provider chỉ trả accepted | Tiếp tục theo dõi kết quả hoàn tất |
-| Provider lỗi hoặc một location thất bại | Giữ trạng thái partial và retry hoặc escalation |
-| Retry cùng kế hoạch xóa | Không gây tác động ngoài đúng asset và scope |
-| Object dùng chung còn liên kết hợp lệ | Không xóa nội dung đang cần cho scope khác |
-| Backup bất biến còn dữ liệu | Theo chính sách riêng, không hứa purge tức thời |
-| Restore từ snapshot cũ | Áp dụng disposition trước khi phục vụ dữ liệu |
-| Khóa chỉ bị disable | Không suy thành crypto-erasure hoàn tất |
-| Có plaintext hoặc bản sao khóa khác | Chưa chứng minh mọi bản dữ liệu không thể khôi phục |
-| Hash hoặc embedding còn khả năng nối về người | Không tự phân loại vô danh |
-| Profile cần giữ dữ liệu cụ thể | Không tự xóa rồi vẫn tuyên bố đáp ứng profile |
-| Yêu cầu xóa từ người chưa được xác minh | Không cho phá hồ sơ người khác |
-| Người dùng mất phương tiện xác thực | Có đường xử lý yêu cầu phù hợp, không chỉ một bước bất khả thi |
-| Kiểm tra log, queue và ticket | Không có bản sao evidence ngoài kiểm kê |
-| Audit việc xóa | Không chứa chính dữ liệu cần xóa |
+| Signed URL expired while object still exists | Do not report object as purged |
+| Recovery grant expired | Do not use it to infer evidence retention |
+| Case never closes | Mechanism exists for abandoned cases and temporary data |
+| Staff open viewer multiple times | Does not auto-extend retention without a rule |
+| Original photo deleted yet thumbnails or OCR remain | Declared scope incomplete |
+| Object storage has old versions | Handle versions within scope |
+| Database soft-delete executed | Do not treat physical content as gone |
+| Hold appears while worker is processing | Coordination point and re-check exist before irreversible step |
+| Derivative-creating callback arrives after purge | Does not resurrect data |
+| Provider returns accepted only | Continue tracking completion result |
+| Provider errors or one location fails | Keep partial state and retry or escalate |
+| Retry same deletion plan | No side effects outside exact asset and scope |
+| Shared object still has valid links | Do not delete content needed for another scope |
+| Immutable backups still hold data | Follow separate policy; do not promise instant purge |
+| Restore from old snapshot | Apply disposition before serving data |
+| Key is only disabled | Do not infer crypto-erasure completed |
+| Plaintext or other key copies exist | Data unrecoverability unproven |
+| Hash or embedding still linkable to person | Do not auto-classify as anonymous |
+| Profile requires keeping specific data | Do not auto-delete and still claim profile compliance |
+| Deletion request from unverified caller | Do not allow destroying someone else's case |
+| User lost authentication factors | Appropriate request-handling path exists, not an impossible step |
+| Inspect logs, queues, and tickets | No evidence copies outside inventory |
+| Deletion audit records | Contain none of the data meant to be deleted |
 
-Bảng là tiêu chí để đội triển khai kiểm chứng, không phải xác nhận một hệ thống cụ thể đã được kiểm thử.
+This table serves as criteria for the implementation team to verify, not confirmation that any specific system has been tested.
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key takeaways
 
-- Retention là vòng đời dữ liệu, khác với TTL của token, độ mới proofing và hiệu lực session.
-- Lập lịch theo loại dữ liệu, mục đích và sự kiện; không chỉ theo một cột của case.
-- Kiểm kê dữ liệu thô, dẫn xuất, provider, log, bản xuất và backup.
-- Giữ record quyết định tối thiểu khi có căn cứ, không mặc định giữ toàn bộ evidence.
-- Hold cần phạm vi, thẩm quyền và review; không tạo quyền sử dụng không liên quan.
-- Một request xóa hoặc cờ soft-delete chưa chứng minh purge hoàn tất.
-- Theo dõi trạng thái từng nơi, xử lý retry và ngăn dữ liệu sống lại sau callback hoặc restore.
-- Chỉ công bố mức hoàn tất mà hệ thống có căn cứ xác nhận.
+- Retention is data lifecycle, distinct from token TTL, proofing freshness, and session validity.
+- Schedule by data category, purpose, and event; not just by a single case column.
+- Inventory raw data, derivatives, providers, logs, exports, and backups.
+- Keep minimal decision records when justified, not entire evidence bundles by default.
+- Holds need scope, authority, and review; they create no unrelated usage rights.
+- A deletion request or soft-delete flag does not prove purge completion.
+- Track status per location, handle retries, and prevent data resurrection via callbacks or restores.
+- Claim only the completion scope that the system has verifiable basis to confirm.

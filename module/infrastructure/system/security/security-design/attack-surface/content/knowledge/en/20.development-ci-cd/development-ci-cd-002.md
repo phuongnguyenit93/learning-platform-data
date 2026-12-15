@@ -1,32 +1,32 @@
 # Pull request
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể xác định các điểm có thể bị khai thác trong vòng đời pull request (PR); đánh giá độ tin cậy của source branch, fork, contributor, workflow và runner; thiết kế branch protection, review và approval phù hợp; giới hạn quyền của CI token, secrets và deployment identity; đồng thời bảo vệ dependency, cache, artifact và kết quả kiểm thử. Bạn cũng sẽ biết cách kiểm soát mã không đáng tin trong pipeline, phát hiện thay đổi workflow nhạy cảm, điều tra sự cố và kiểm thử PR security trong phạm vi được phê duyệt.
+After this lesson, you can identify exploitable points across the pull request (PR) lifecycle; evaluate the trustworthiness of source branches, forks, contributors, workflows, and runners; design appropriate branch protection, review, and approval controls; restrict permissions for CI tokens, secrets, and deployment identities; and protect dependencies, caches, artifacts, and test results. You will also learn how to control untrusted code in pipelines, detect sensitive workflow modifications, investigate incidents, and test PR security within an approved scope.
 
-## 1. Pull request là gì và vì sao thuộc attack surface?
+## 1. What is a pull request and why is it part of the attack surface?
 
-**Pull request (PR)** là đề xuất đưa thay đổi từ một branch hoặc repository nguồn vào branch đích. PR thường kích hoạt các hoạt động như checkout mã, chạy build/test, lint, SAST, secret scanning, dependency scanning, tạo artifact, review và cuối cùng là merge.
+A **pull request (PR)** is a proposal to merge changes from a source branch or repository into a target branch. PRs typically trigger activities such as checking out code, running builds/tests, linting, SAST, secret scanning, dependency scanning, generating artifacts, reviewing, and ultimately merging.
 
-PR là một ranh giới tin cậy quan trọng vì nội dung thay đổi có thể đến từ contributor bên ngoài, fork, bot, dependency update hoặc tài khoản nội bộ bị chiếm. Khi CI chạy mã từ PR, mã đó có thể thực thi trong môi trường runner với quyền truy cập file, network, token, cache và secrets mà workflow được cấp.
+A PR is a critical trust boundary because change content can originate from external contributors, forks, bots, dependency updates, or compromised internal accounts. When CI executes code from a PR, that code can run inside a runner environment with access to the files, network, tokens, caches, and secrets granted to the workflow.
 
-Các thành phần thuộc PR attack surface gồm:
+Components of the PR attack surface include:
 
-- Repository, branch nguồn, branch đích và fork.
-- Người tạo PR, reviewer, CODEOWNERS, bot và service identity.
-- Workflow CI, action/plugin, script build và test.
-- Runner, container, VM, workspace và cache.
-- Token/API credential, secret, OIDC identity và deployment environment.
-- Dependency, package registry, submodule và Git LFS.
-- Artifact, test report, coverage, build provenance và attestation.
-- Required status checks, branch protection, merge queue và bypass permission.
-- Webhook, repository app, integration và notification.
+- Repositories, source branches, target branches, and forks.
+- PR authors, reviewers, CODEOWNERS, bots, and service identities.
+- CI workflows, actions/plugins, build scripts, and test scripts.
+- Runners, containers, VMs, workspaces, and caches.
+- Tokens/API credentials, secrets, OIDC identities, and deployment environments.
+- Dependencies, package registries, submodules, and Git LFS.
+- Artifacts, test reports, coverage, build provenance, and attestations.
+- Required status checks, branch protections, merge queues, and bypass permissions.
+- Webhooks, repository apps, integrations, and notifications.
 
-Một PR nhỏ vẫn có thể thay đổi workflow, dependency, test script hoặc cấu hình build để chiếm runner. Vì vậy, review cần đánh giá cả mã ứng dụng lẫn cách pipeline xử lý mã đó.
+Even a small PR can modify workflows, dependencies, test scripts, or build configurations to compromise a runner. Therefore, reviews must evaluate both application code and how the pipeline processes that code.
 
-## 2. Luồng PR và các trust boundary
+## 2. PR flow and trust boundaries
 
-Một quy trình thường gặp:
+A typical workflow:
 
 ```mermaid
 flowchart TD
@@ -43,153 +43,153 @@ flowchart TD
     B --> D[Trusted build and deployment]
 ```
 
-Các ranh giới tin cậy quan trọng:
+Key trust boundaries:
 
-- **Contributor → repository:** ai được mở PR, sửa branch và thay workflow?
-- **Fork → base repository:** mã từ fork được chạy với quyền nào?
-- **PR code → CI runner:** script và dependency có thể thực thi lệnh gì?
-- **Runner → secrets/token:** workflow có thể đọc hoặc sử dụng credential nào?
-- **Workflow → artifact/cache:** dữ liệu do PR tạo ra có được workflow đặc quyền tin cậy không?
-- **Review → merge:** approval có gắn với đúng commit cuối cùng không?
-- **Merged code → deployment:** chỉ mã từ branch/release đáng tin mới được triển khai chứ?
+- **Contributor -> repository:** who can open PRs, edit branches, and modify workflows?
+- **Fork -> base repository:** with what permissions does code from a fork execute?
+- **PR code -> CI runner:** what commands can scripts and dependencies execute?
+- **Runner -> secrets/tokens:** which credentials can the workflow read or use?
+- **Workflow -> artifacts/cache:** does a privileged workflow trust data generated by a PR?
+- **Review -> merge:** is approval bound to the exact final commit?
+- **Merged code -> deployment:** is only code from trusted branches/releases deployed?
 
-Không coi việc PR được tạo trong repository nội bộ là bằng chứng rằng mã an toàn. Tài khoản nội bộ có thể bị chiếm; branch có thể chứa mã do bên thứ ba đóng góp; dependency script cũng có thể thực thi trong CI.
+Do not treat the fact that a PR was created within an internal repository as proof that the code is safe. Internal accounts can be compromised; branches may contain third-party contributions; dependency scripts can also execute in CI.
 
-## 3. Inventory PR security
+## 3. PR security inventory
 
-Lập inventory cho repository và pipeline để biết ai có thể thay đổi gì, mã được thực thi ở đâu và quyền nào được cấp.
+Build an inventory of repositories and pipelines to understand who can change what, where code executes, and which permissions are granted.
 
-| Trường | Nội dung cần ghi nhận |
+| Field | Information to record |
 |---|---|
-| Repository | Tên, owner, visibility và mức độ quan trọng |
-| Target branch | Branch được bảo vệ và branch release |
-| PR sources | Internal branch, fork, bot hoặc automation |
-| Contributors | Quyền tạo branch, push, approve và merge |
-| Review policy | CODEOWNERS, số approval, stale approval và dismissal |
-| Workflow triggers | `pull_request`, `pull_request_target`, `workflow_run`, push hoặc trigger khác |
-| Workflow permissions | Token scope, job permissions và secret access |
-| Runner | Hosted/self-hosted, ephemeral/persistent, labels và network access |
-| Secrets/identity | Repository/org/environment secret, OIDC role và token lifetime |
-| Dependencies | Registry, lockfile, action, submodule và native tool |
-| Cache/artifacts | Key, scope, retention, provenance và consumer workflow |
-| Required checks | Check name, source workflow/app và merge policy |
-| Merge/deploy | Merge queue, bypass, environment approval và deployment identity |
-| Audit | PR event, review, workflow, permission và branch changes |
-| Owner | Repository, platform/security và application team |
+| Repository | Name, owner, visibility, and criticality |
+| Target branch | Protected branches and release branches |
+| PR sources | Internal branches, forks, bots, or automation |
+| Contributors | Permissions to create branches, push, approve, and merge |
+| Review policy | CODEOWNERS, approval counts, stale approvals, and dismissal |
+| Workflow triggers | `pull_request`, `pull_request_target`, `workflow_run`, push, or other triggers |
+| Workflow permissions | Token scope, job permissions, and secret access |
+| Runner | Hosted/self-hosted, ephemeral/persistent, labels, and network access |
+| Secrets/identity | Repository/org/environment secrets, OIDC roles, and token lifetimes |
+| Dependencies | Registries, lockfiles, actions, submodules, and native tools |
+| Cache/artifacts | Keys, scopes, retention, provenance, and consumer workflows |
+| Required checks | Check names, source workflows/apps, and merge policies |
+| Merge/deploy | Merge queues, bypasses, environment approvals, and deployment identities |
+| Audit | PR events, reviews, workflows, permissions, and branch changes |
+| Owner | Repository, platform/security, and application teams |
 
-Nguồn khám phá gồm repository settings, branch/ruleset configuration, CODEOWNERS, workflow YAML, runner group, environment policy, organization permissions, audit log, dependency manifest và CI execution history. Kiểm kê cả repository template và reusable workflow vì một cấu hình sai có thể ảnh hưởng nhiều dự án.
+Discovery sources include repository settings, branch/ruleset configurations, CODEOWNERS, workflow YAML, runner groups, environment policies, organization permissions, audit logs, dependency manifests, and CI execution histories. Also inventory repository templates and reusable workflows because a single misconfiguration can impact multiple projects.
 
-## 4. Xác định độ tin cậy của PR source
+## 4. Determining the trustworthiness of PR sources
 
-PR có thể đến từ branch cùng repository, fork công khai, fork riêng, bot hoặc hệ thống tự động. Mỗi nguồn có trust level và quyền khác nhau.
+PRs may come from branches in the same repository, public forks, private forks, bots, or automated systems. Each source has a different trust level and permission set.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Contributor có quyền ghi vào repository hay chỉ có quyền tạo fork?
-- Ai kiểm soát branch nguồn và commit được đề xuất?
-- Có commit từ nhiều tác giả hoặc bot trong cùng PR không?
-- PR có thay đổi workflow, build script, dependency hoặc test fixture không?
-- Có submodule, Git LFS pointer hoặc package được tải từ nguồn mới không?
-- CI có chạy mã trước khi review hay trước khi approval không?
-- Mã từ fork có thể truy cập runner persistent hoặc network nội bộ không?
+- Does the contributor have write access to the repository or only permission to fork?
+- Who controls the source branch and proposed commits?
+- Are there commits from multiple authors or bots within the same PR?
+- Does the PR modify workflows, build scripts, dependencies, or test fixtures?
+- Are submodules, Git LFS pointers, or packages fetched from new sources?
+- Does CI execute code before review or before approval?
+- Can code from a fork access persistent runners or internal networks?
 
-### 4.1. Fork và mã không đáng tin
+### 4.1. Forks and untrusted code
 
-Fork có thể do bất kỳ người nào kiểm soát. Mã trong fork phải được coi là không đáng tin ngay cả khi PR được mở bởi contributor quen thuộc. CI nên chạy với quyền tối thiểu, không có production secret, không có quyền ghi repository và không có đường mạng đến hệ thống nội bộ nhạy cảm.
+A fork can be controlled by anyone. Code in a fork must be treated as untrusted even if the PR is opened by a familiar contributor. CI should run with minimal permissions, no production secrets, no repository write access, and no network path to sensitive internal systems.
 
-Một workflow test thông thường có thể cần đọc source và chạy test. Điều đó không có nghĩa nó cần quyền tạo release, sửa branch, đọc deployment key hoặc truy cập cloud production.
+A normal test workflow may need to read source code and run tests. That does not mean it needs permission to create releases, modify branches, read deployment keys, or access production cloud environments.
 
-### 4.2. Bot và dependency update
+### 4.2. Bots and dependency updates
 
-Bot như dependency updater hoặc release automation vẫn là identity có quyền. Kiểm tra app installation permission, token scope, repository selection và khả năng bot sửa workflow hoặc lockfile. PR do bot tạo cần review theo policy; không tự động tin mọi dependency update chỉ vì tác giả là bot.
+Bots such as dependency updaters or release automation are still privileged identities. Inspect app installation permissions, token scopes, repository selection, and whether bots can modify workflows or lockfiles. Bot-created PRs require policy-driven reviews; do not automatically trust every dependency update solely because the author is a bot.
 
-### 4.3. PR nội bộ
+### 4.3. Internal PRs
 
-PR từ branch cùng repository có thể được chạy với quyền khác PR từ fork tùy nền tảng và cấu hình. Không dùng nhãn “internal” để bỏ qua review. Tài khoản có quyền push có thể bị chiếm hoặc bị lạm dụng; workflow và runner vẫn cần least privilege.
+PRs from branches in the same repository may run with different permissions than PRs from forks depending on the platform and configuration. Do not use the "internal" label to skip reviews. Accounts with push access can be compromised or abused; workflows and runners still require least privilege.
 
-## 5. Branch protection và merge policy
+## 5. Branch protection and merge policies
 
-Branch protection hoặc repository ruleset giúp bảo đảm thay đổi chỉ được merge khi đáp ứng điều kiện đã định.
+Branch protection or repository rulesets ensure changes are merged only when defined conditions are met.
 
-Các kiểm soát thường cần:
+Controls typically needed:
 
-- Yêu cầu pull request thay cho push trực tiếp vào branch quan trọng.
-- Số lượng approval phù hợp với mức rủi ro.
-- CODEOWNERS review cho thư mục workflow, IAM, deployment, security policy và thành phần nhạy cảm.
-- Dismiss stale approvals khi commit mới được thêm.
-- Yêu cầu approval từ người khác với người tạo hoặc người push cuối nếu nền tảng hỗ trợ.
-- Yêu cầu status check đáng tin cậy trước merge.
-- Yêu cầu branch cập nhật với base hoặc dùng merge queue.
-- Chặn force push và xóa branch bảo vệ.
-- Giới hạn quyền bypass cho admin, bot và automation.
-- Yêu cầu signed commit/tag nếu phù hợp với chính sách provenance.
+- Require pull requests instead of direct pushes to critical branches.
+- Require an approval count commensurate with risk level.
+- Require CODEOWNERS review for workflow, IAM, deployment, security policy, and sensitive component directories.
+- Dismiss stale approvals when new commits are added.
+- Require approval from someone other than the author or last pusher if supported by the platform.
+- Require trusted status checks before merging.
+- Require branches to be up to date with the base branch or use a merge queue.
+- Block force pushes and deletion of protected branches.
+- Restrict bypass permissions for admins, bots, and automation.
+- Require signed commits/tags if aligned with provenance policy.
 
-### 5.1. Approval phải gắn với commit được merge
+### 5.1. Approvals must bind to the merged commit
 
-Nếu reviewer phê duyệt một commit nhưng contributor tiếp tục push thay đổi quan trọng, approval cũ có thể không còn phản ánh nội dung cuối cùng. Dùng stale approval dismissal hoặc yêu cầu review lại sau thay đổi. Kiểm tra nền tảng xử lý approval của người push cuối và các trường hợp rebase/squash như thế nào.
+If a reviewer approves a commit and the contributor pushes significant follow-up changes, the old approval may no longer reflect the final content. Use stale approval dismissal or require re-review after changes. Check how the platform handles approvals by the last pusher and rebase/squash scenarios.
 
 ### 5.2. CODEOWNERS
 
-CODEOWNERS giúp định tuyến review đến người hiểu rõ phần code hoặc cấu hình. Cần bảo vệ chính file CODEOWNERS và bảo đảm ruleset thực sự yêu cầu review từ code owner. Chỉ thêm tên vào file mà không bật enforcement không tạo ra gate bắt buộc.
+CODEOWNERS routes reviews to people who understand specific code or configurations. Protect the CODEOWNERS file itself and ensure rulesets actually enforce code owner reviews. Merely adding names to the file without enabling enforcement creates no mandatory gate.
 
-Đặt owner cho:
+Assign owners for:
 
-- CI workflow, reusable workflow và action pinning.
+- CI workflows, reusable workflows, and action pinning.
 - Build/release/deploy scripts.
-- IaC, IAM policy, secret handling và network configuration.
-- Authentication, authorization và cryptography.
-- Database migration, data export và backup logic.
-- Dependency policy, package publishing và artifact signing.
+- IaC, IAM policies, secret handling, and network configurations.
+- Authentication, authorization, and cryptography.
+- Database migrations, data exports, and backup logic.
+- Dependency policies, package publishing, and artifact signing.
 
-### 5.3. Bypass và emergency merge
+### 5.3. Bypasses and emergency merges
 
-Quyền bypass có thể vô hiệu hóa các điều kiện review/check. Giới hạn người hoặc role được bypass; yêu cầu lý do, ticket và audit; cảnh báo mọi lần sử dụng. Emergency merge cần có review sau sự kiện và không được biến thành con đường triển khai thông thường.
+Bypass permissions can nullify review/check conditions. Restrict which users or roles can bypass; require justification, tickets, and auditing; alert on every usage. Emergency merges require post-event review and must not become a routine deployment path.
 
-## 6. Review nội dung PR
+## 6. Reviewing PR content
 
-Review cần tập trung vào tác động bảo mật và thay đổi trust boundary, không chỉ kiểm tra code style.
+Reviews must focus on security impact and trust boundary changes, not just code style.
 
-Reviewer nên chú ý:
+Reviewers should pay attention to:
 
-- Thay đổi authentication, authorization, session hoặc tenant boundary.
-- Thêm endpoint, listener, port, webhook hoặc egress destination.
-- Thay đổi secret, token, key, certificate hoặc IAM permission.
-- Thêm dependency, package registry, action hoặc native binary.
-- Thay đổi workflow trigger, job permission, runner label hoặc environment.
-- Thay đổi test script, build hook, post-install script hoặc shell command.
-- Thay đổi Dockerfile, base image, build context hoặc entrypoint.
-- Thêm upload/download, archive extraction, file parser hoặc deserializer.
-- Thay đổi logging, tracing, telemetry hoặc data retention.
-- Thay đổi artifact path, cache key, signing và release process.
+- Changes to authentication, authorization, sessions, or tenant boundaries.
+- Added endpoints, listeners, ports, webhooks, or egress destinations.
+- Changes to secrets, tokens, keys, certificates, or IAM permissions.
+- Added dependencies, package registries, actions, or native binaries.
+- Changes to workflow triggers, job permissions, runner labels, or environments.
+- Changes to test scripts, build hooks, post-install scripts, or shell commands.
+- Changes to Dockerfiles, base images, build contexts, or entrypoints.
+- Added uploads/downloads, archive extraction, file parsers, or deserializers.
+- Changes to logging, tracing, telemetry, or data retention.
+- Changes to artifact paths, cache keys, signing, and release processes.
 
-### 6.1. Đánh giá diff theo ngữ cảnh
+### 6.1. Evaluating diffs in context
 
-Một diff nhỏ có thể kích hoạt script lớn hoặc thay đổi dependency được chạy ở build time. Xem các file được tham chiếu, package scripts, reusable workflow và action version. Kiểm tra lockfile cùng manifest; chỉ review `package.json` hoặc `pyproject.toml` mà bỏ qua lockfile có thể không thấy dependency graph thực tế.
+A small diff can trigger large scripts or alter dependencies executed at build time. Inspect referenced files, package scripts, reusable workflows, and action versions. Review lockfiles alongside manifests; reviewing only `package.json` or `pyproject.toml` while ignoring the lockfile may miss the actual dependency graph.
 
-### 6.2. Generated file và binary
+### 6.2. Generated files and binaries
 
-Binary, generated file, vendored code và minified asset khó review bằng diff văn bản. Yêu cầu provenance, checksum, source mapping hoặc quy trình tái tạo. Không chấp nhận binary mới chỉ vì PR có file source đi kèm; cần xác minh artifact được tạo từ source nào và bằng toolchain nào.
+Binaries, generated files, vendored code, and minified assets are difficult to review via text diffs. Require provenance, checksums, source mapping, or reproducible processes. Do not accept a new binary merely because the PR includes accompanying source files; verify which source and toolchain produced the artifact.
 
 ### 6.3. Review automation
 
-AI reviewer, bot comment và static analyzer có thể hỗ trợ phát hiện vấn đề nhưng không nên tự động cấp approval cho thay đổi đặc quyền nếu chưa có policy và kiểm chứng phù hợp. Người review chịu trách nhiệm đánh giá nội dung cuối cùng và bằng chứng kiểm thử.
+AI reviewers, bot comments, and static analyzers can assist in spotting issues, but should not automatically grant approval for privileged changes without appropriate policy and verification. Human reviewers remain responsible for assessing the final content and test evidence.
 
-## 7. CI workflow và quyền token
+## 7. CI workflows and token permissions
 
-CI workflow thường dùng token để checkout source, đọc metadata, tải artifact, cập nhật status hoặc tương tác repository. Token có quyền vượt nhu cầu có thể biến một PR độc hại thành đường chiếm repository.
+CI workflows typically use tokens to check out source, read metadata, download artifacts, update statuses, or interact with the repository. Over-privileged tokens can turn a malicious PR into a repository takeover path.
 
-Nguyên tắc:
+Principles:
 
-- Đặt permission mặc định ở mức tối thiểu, ví dụ chỉ đọc nội dung repository nếu job chỉ cần checkout/test.
-- Cấp quyền ghi riêng ở job cần publish comment, update release hoặc deploy.
-- Không dùng token có quyền admin hoặc organization-wide cho workflow test.
-- Tách workflow kiểm thử PR khỏi workflow release/deployment.
-- Giới hạn token theo repository, environment, audience và thời gian.
-- Không truyền token vào process hoặc action không cần thiết.
-- Không in token, header authorization hoặc secret ra log.
-- Review quyền của reusable workflow và action được gọi.
+- Set default permissions to the minimum, such as read-only repository contents if the job only needs checkout/test.
+- Grant write permissions separately only in jobs that need to publish comments, update releases, or deploy.
+- Do not use tokens with admin or organization-wide permissions for test workflows.
+- Separate PR testing workflows from release/deployment workflows.
+- Scope tokens by repository, environment, audience, and lifetime.
+- Do not pass tokens to unnecessary processes or actions.
+- Do not print tokens, authorization headers, or secrets to logs.
+- Review permissions of invoked reusable workflows and actions.
 
-Ví dụ cấu hình minh họa với GitHub Actions:
+Illustrative configuration example using GitHub Actions:
 
 ```yaml
 name: pull-request-checks
@@ -209,45 +209,45 @@ jobs:
         run: ./scripts/test.sh
 ```
 
-`<REVIEWED_FULL_COMMIT_SHA>` là placeholder, cần thay bằng full commit SHA đã review và xác minh từ action upstream. Không dùng chuỗi placeholder như giá trị triển khai thực tế. Cú pháp và quyền cụ thể phụ thuộc nền tảng CI; áp dụng cùng nguyên tắc least privilege ở hệ thống tương ứng.
+`<REVIEWED_FULL_COMMIT_SHA>` is a placeholder that must be replaced with the full commit SHA reviewed and verified from the upstream action. Do not use the placeholder string as an actual deployment value. Exact syntax and permissions depend on the CI platform; apply the same least-privilege principle in the corresponding system.
 
-### 7.1. Pin action và reusable workflow
+### 7.1. Pinning actions and reusable workflows
 
-Tag như `@v1` có thể được cập nhật để trỏ đến commit khác. Pin action hoặc reusable workflow bằng immutable commit SHA khi nền tảng hỗ trợ; ghi lại nguồn, version và lý do nâng cấp. Theo dõi security advisory và review diff của action trước khi cập nhật.
+Tags like `@v1` can be updated to point to different commits. Pin actions or reusable workflows by immutable commit SHA when supported by the platform; document the source, version, and upgrade rationale. Monitor security advisories and review action diffs before updating.
 
-Pinning không tự chứng minh code an toàn. Cần kiểm tra repository nguồn, maintainer, quyền action yêu cầu, script chạy và dependency của action.
+Pinning alone does not prove code is safe. Inspect the source repository, maintainers, permissions requested by the action, executed scripts, and action dependencies.
 
-### 7.2. Tránh quyền ghi trong workflow không tin cậy
+### 7.2. Avoiding write permissions in untrusted workflows
 
-Workflow xử lý PR từ fork không nên có `contents: write`, `packages: write`, quyền tạo release hoặc quyền truy cập environment production. Nếu cần comment/status, dùng cơ chế riêng với permission hẹp và không thực thi mã PR trong job giữ token ghi.
+Workflows handling PRs from forks should not have `contents: write`, `packages: write`, release creation permissions, or access to production environments. If commenting/status updates are needed, use a separate mechanism with narrow permissions and do not execute PR code in the job holding write tokens.
 
-## 8. Rủi ro của `pull_request_target` và workflow đặc quyền
+## 8. Risks of `pull_request_target` and privileged workflows
 
-Một số nền tảng có trigger chạy workflow theo ngữ cảnh base repository nhưng nhận event từ PR, ví dụ `pull_request_target` trong GitHub Actions. Trigger này có thể chạy với quyền và secret của repository đích tùy cấu hình.
+Some platforms provide triggers that execute workflows in the context of the base repository while receiving events from a PR, such as `pull_request_target` in GitHub Actions. Depending on configuration, this trigger can run with the permissions and secrets of the target repository.
 
-Rủi ro xuất hiện khi workflow đặc quyền checkout hoặc thực thi mã từ PR/fork. Một script build, test, package hook hoặc action trong mã không tin cậy có thể đọc token/secret và gửi ra ngoài.
+Risk arises when a privileged workflow checks out or executes code from a PR/fork. A build script, test, package hook, or action within untrusted code can read tokens/secrets and exfiltrate them.
 
-Nguyên tắc:
+Principles:
 
-- Không checkout rồi chạy code từ fork trong workflow có secret hoặc token ghi.
-- Không chạy `npm install`, build script, test script hoặc Makefile do PR kiểm soát trong job đặc quyền.
-- Không truyền PR title, branch name, commit message hoặc payload event trực tiếp vào shell command.
-- Nếu cần comment hoặc label PR, chỉ xử lý metadata đã validate; không thực thi source code PR trong job đó.
-- Tách job xử lý mã không tin cậy khỏi job dùng token có quyền ghi.
-- Review mọi thay đổi trigger, permission, checkout ref và artifact handoff.
+- Do not check out and run code from forks inside workflows that hold secrets or write tokens.
+- Do not run `npm install`, build scripts, test scripts, or Makefiles controlled by a PR inside a privileged job.
+- Do not pass PR titles, branch names, commit messages, or event payloads directly into shell commands.
+- If commenting on or labeling a PR is necessary, process only validated metadata; do not execute PR source code in that job.
+- Separate jobs processing untrusted code from jobs using write-privileged tokens.
+- Review every change to triggers, permissions, checkout refs, and artifact handoffs.
 
-Không phải mọi workflow dùng trigger này đều nguy hiểm; rủi ro phụ thuộc vào việc workflow sử dụng context, token, secret và mã PR như thế nào. Cần review toàn bộ luồng dữ liệu và quyền runtime.
+Not every workflow using this trigger is dangerous; risk depends on how the workflow uses contexts, tokens, secrets, and PR code. Review the full data flow and runtime permissions.
 
-### 8.1. Shell injection từ metadata PR
+### 8.1. Shell injection from PR metadata
 
-PR title, branch name, commit message và tên file có thể chứa ký tự điều khiển shell. Tránh chèn expression trực tiếp vào script:
+PR titles, branch names, commit messages, and filenames can contain shell control characters. Avoid interpolating expressions directly into scripts:
 
 ```yaml
-# Không an toàn: dữ liệu PR được nội suy trực tiếp vào shell script
+# Unsafe: PR data is interpolated directly into the shell script
 - run: echo "${{ github.event.pull_request.title }}"
 ```
 
-Đưa dữ liệu vào environment variable rồi sử dụng như một biến được quote phù hợp:
+Pass the data into an environment variable and use it as a properly quoted variable:
 
 ```yaml
 - name: Print pull request title
@@ -256,368 +256,368 @@ PR title, branch name, commit message và tên file có thể chứa ký tự đ
   run: printf '%s\n' "$PR_TITLE"
 ```
 
-Đây là ví dụ cho shell kiểu POSIX. Với PowerShell hoặc shell khác, dùng cú pháp quote tương ứng. Không dùng `eval` hoặc nối chuỗi để tạo command từ metadata PR.
+This example is for POSIX-style shells. For PowerShell or other shells, use the corresponding quoting syntax. Do not use `eval` or string concatenation to build commands from PR metadata.
 
-## 9. Secrets và credential trong CI
+## 9. Secrets and credentials in CI
 
-PR code có thể thực thi lệnh tùy ý trong runner. Nếu job cung cấp secret, mã PR có thể đọc secret từ environment, file, process memory hoặc credential helper và gửi ra network.
+PR code can execute arbitrary commands inside a runner. If a job provides secrets, PR code can read them from the environment, files, process memory, or credential helpers and send them over the network.
 
-Kiểm soát:
+Controls:
 
-- Không cấp production secret cho job chạy mã từ fork hoặc contributor chưa tin cậy.
-- Tách secret test giả lập khỏi secret production.
-- Dùng short-lived credential và workload identity/OIDC khi phù hợp.
-- Ràng buộc OIDC trust theo repository, branch/tag, workflow, environment và audience.
-- Không cho mọi branch hoặc mọi PR assume deployment role.
-- Chỉ expose secret trong step thực sự cần, không ở toàn job nếu có thể.
-- Mask log là lớp hỗ trợ, không phải cơ chế ngăn mã đọc secret.
-- Rotate secret nếu có khả năng đã bị truy cập trong runner.
-- Không đưa secret vào artifact, cache, test report hoặc crash dump.
+- Do not provide production secrets to jobs running code from forks or untrusted contributors.
+- Separate mock test secrets from production secrets.
+- Use short-lived credentials and workload identity/OIDC where appropriate.
+- Bind OIDC trust to repository, branch/tag, workflow, environment, and audience.
+- Do not allow every branch or every PR to assume deployment roles.
+- Expose secrets only in steps that strictly need them, rather than job-wide if possible.
+- Log masking is a supporting layer, not a mechanism that prevents code from reading secrets.
+- Rotate secrets if there is any possibility they were accessed inside a runner.
+- Do not place secrets in artifacts, caches, test reports, or crash dumps.
 
-### 9.1. OIDC và cloud role
+### 9.1. OIDC and cloud roles
 
-OIDC giúp workflow lấy credential ngắn hạn thay cho lưu access key dài hạn. Nhưng trust policy phải giới hạn identity claim cụ thể. Nếu mọi branch hoặc workflow đều có thể assume role production, OIDC chỉ thay đổi cách cấp credential chứ không giảm quyền.
+OIDC enables workflows to obtain short-lived credentials instead of storing long-lived access keys. However, trust policies must restrict specific identity claims. If any branch or workflow can assume a production role, OIDC only changes how credentials are issued without reducing privilege.
 
-Tách role cho test, staging và production. Deployment role chỉ nên được cấp cho workflow chạy từ branch/tag/environment đã được bảo vệ và đáp ứng approval. Kiểm tra `sub`, `aud` và claim mà provider hỗ trợ.
+Separate roles for test, staging, and production. Deployment roles should only be granted to workflows running from protected branches/tags/environments that satisfy approvals. Check `sub`, `aud`, and claims supported by the provider.
 
 ### 9.2. Secret scanning
 
-Secret scanning có thể phát hiện token hoặc private key trong diff và lịch sử repository. Kết hợp push protection, pre-commit scan và CI scan. Khi phát hiện secret, revoke/rotate trước, sau đó mới xử lý lịch sử Git nếu cần. Xóa secret khỏi diff không làm credential cũ mất hiệu lực.
+Secret scanning can detect tokens or private keys in diffs and repository history. Combine push protection, pre-commit scans, and CI scans. When a secret is detected, revoke/rotate first, then remediate Git history if necessary. Deleting a secret from a diff does not invalidate the old credential.
 
-## 10. Runner isolation và thực thi mã không tin cậy
+## 10. Runner isolation and untrusted code execution
 
-Runner là môi trường thực thi code và thường có quyền đọc workspace, cache, token và network. Self-hosted runner persistent có nguy cơ bị nhiễm bẩn giữa các job nếu không được làm sạch và tái tạo.
+A runner is a code execution environment and often has access to workspaces, caches, tokens, and networks. Persistent self-hosted runners risk cross-job contamination if not cleaned and recreated.
 
-Biện pháp:
+Controls:
 
-- Ưu tiên runner ephemeral cho PR không tin cậy.
-- Tách runner group theo trust level và repository.
-- Không chạy PR công khai trên runner có quyền truy cập production network hoặc secret.
-- Không để runner không tin cậy dùng chung host, workspace hoặc Docker socket với job đặc quyền.
-- Hủy VM/container sau job và xóa workspace/cache tạm thời.
-- Giới hạn outbound network theo dependency cần thiết.
-- Không mount host credential, cloud metadata hoặc socket quản trị vào job.
-- Cập nhật runner image và kiểm soát toolchain.
-- Giới hạn CPU, memory, disk, process và job duration.
-- Audit runner registration, label và permission thay đổi.
+- Prefer ephemeral runners for untrusted PRs.
+- Separate runner groups by trust level and repository.
+- Do not run public PRs on runners with access to internal production networks or secrets.
+- Do not let untrusted runners share hosts, workspaces, or Docker sockets with privileged jobs.
+- Destroy VMs/containers after jobs and purge temporary workspaces/caches.
+- Restrict outbound network access to necessary dependencies.
+- Do not mount host credentials, cloud metadata, or administrative sockets into jobs.
+- Update runner images and control toolchains.
+- Limit CPU, memory, disk, processes, and job duration.
+- Audit runner registrations, labels, and permission changes.
 
-### 10.1. Container không tự tạo sandbox mạnh
+### 10.1. Containers do not automatically create a strong sandbox
 
-Chạy job trong container không tự bảo đảm cô lập nếu container dùng privileged mode, host networking, hostPath rộng, Docker socket hoặc credential của host. Đánh giá kernel boundary, user namespace, capability, seccomp/AppArmor và quyền mount theo nền tảng.
+Running jobs in containers does not guarantee isolation if containers use privileged mode, host networking, broad hostPath mounts, Docker sockets, or host credentials. Evaluate kernel boundaries, user namespaces, capabilities, seccomp/AppArmor, and mount permissions per platform.
 
-### 10.2. Runner persistence và cross-job contamination
+### 10.2. Runner persistence and cross-job contamination
 
-Một job có thể để lại file, process nền, credential helper hoặc thay đổi toolchain cho job tiếp theo. Với runner persistent, cần cleanup và kiểm tra integrity sau mỗi job; tuy nhiên, runner dùng cho mã không tin cậy nên được tái tạo từ image sạch trước khi chạy workload tin cậy.
+A job can leave behind files, background processes, credential helpers, or toolchain modifications for subsequent jobs. For persistent runners, perform cleanup and integrity checks after each job; however, runners executing untrusted code should be recreated from a clean image before running trusted workloads.
 
-## 11. Cache poisoning và artifact handoff
+## 11. Cache poisoning and artifact handoff
 
-CI cache giúp tăng tốc build nhưng có thể trở thành kênh truyền dữ liệu giữa job hoặc branch. Nếu job không tin cậy ghi cache mà job đặc quyền đọc lại, attacker có thể thay package, binary hoặc script được sử dụng ở bước sau.
+CI caches speed up builds, but they can become a data channel between jobs or branches. If an untrusted job writes to a cache that a privileged job later reads, an attacker can substitute packages, binaries, or scripts used in subsequent steps.
 
-Kiểm soát cache:
+Cache controls:
 
-- Tách cache theo repository, branch và trust level.
-- Không để job PR ghi cache được job release/production tin cậy dùng trực tiếp.
-- Dùng cache key bao gồm lockfile/toolchain và version phù hợp.
-- Không cache secret, credential hoặc file chứa token.
-- Xác minh artifact/cache trước khi sử dụng ở workflow đặc quyền.
-- Có thể bỏ qua cache cho job nhạy cảm nếu không thể bảo đảm provenance.
+- Separate caches by repository, branch, and trust level.
+- Do not allow PR jobs to write caches directly consumed by trusted release/production jobs.
+- Use cache keys incorporating lockfiles/toolchains and appropriate versions.
+- Do not cache secrets, credentials, or files containing tokens.
+- Verify artifacts/caches before use in privileged workflows.
+- Skip caching for sensitive jobs if provenance cannot be assured.
 
-### 11.1. Artifact do PR tạo
+### 11.1. Artifacts produced by PRs
 
-Build artifact, test report, coverage và package có thể chứa dữ liệu do PR kiểm soát. Workflow sau không nên tải artifact rồi thực thi chỉ vì artifact được upload từ cùng repository.
+Build artifacts, test reports, coverage, and packages can contain PR-controlled data. Subsequent workflows should not download and execute artifacts merely because they were uploaded from the same repository.
 
-Gắn artifact với run ID, commit SHA, workflow identity và source branch. Kiểm tra provenance và checksum; chỉ promotion artifact được tạo từ source đã được merge vào branch bảo vệ và qua pipeline tin cậy.
+Bind artifacts to run ID, commit SHA, workflow identity, and source branch. Verify provenance and checksums; promote only artifacts created from source merged into protected branches through trusted pipelines.
 
-### 11.2. Test report và HTML artifact
+### 11.2. Test reports and HTML artifacts
 
-HTML report hoặc log có thể chứa script/markup do test output tạo. Khi xem artifact, dùng viewer an toàn hoặc tải về môi trường cô lập; không host HTML không tin cậy dưới origin có cookie/token đặc quyền. Redact secret và dữ liệu cá nhân trước khi upload.
+HTML reports or logs may contain scripts/markup generated by test output. When viewing artifacts, use a safe viewer or download into an isolated environment; do not host untrusted HTML under an origin holding privileged cookies/tokens. Redact secrets and personal data before uploading.
 
-## 12. Dependency và package supply chain trong PR
+## 12. Dependencies and package supply chain in PRs
 
-PR có thể thêm dependency mới, thay lockfile, đổi package source hoặc thêm script cài đặt. Package có thể chạy code ở install/build time hoặc cung cấp mã độc khi ứng dụng import.
+PRs can add new dependencies, modify lockfiles, change package sources, or add install scripts. Packages can execute code at install/build time or introduce malicious code when imported by the application.
 
 Review:
 
-- Package name, namespace, maintainer và registry.
-- Version, lockfile, checksum/integrity field và transitive dependency.
-- Install/post-install/build script và native binary.
-- License, support status và security advisory.
-- Typosquatting, dependency confusion và package takeover risk.
-- Registry URL, mirror và fallback behavior.
-- Submodule, Git URL, LFS pointer và vendored source.
-- Thay đổi package manager hoặc toolchain.
+- Package names, namespaces, maintainers, and registries.
+- Versions, lockfiles, checksum/integrity fields, and transitive dependencies.
+- Install/post-install/build scripts and native binaries.
+- Licenses, support status, and security advisories.
+- Typosquatting, dependency confusion, and package takeover risks.
+- Registry URLs, mirrors, and fallback behavior.
+- Submodules, Git URLs, LFS pointers, and vendored source.
+- Package manager or toolchain changes.
 
-### 12.1. Lockfile và reproducible build
+### 12.1. Lockfiles and reproducible builds
 
-Lockfile giúp cố định dependency graph nhưng không tự bảo đảm package an toàn. Kiểm tra package nguồn, integrity hash và khả năng tái lập. Build production nên dùng dependency đã được xác minh và registry được quản lý.
+Lockfiles pin the dependency graph, but do not by themselves guarantee package safety. Verify package sources, integrity hashes, and reproducibility. Production builds should use verified dependencies and managed registries.
 
-### 12.2. Dependency update PR
+### 12.2. Dependency update PRs
 
-Bot tạo PR cập nhật dependency vẫn có thể kéo theo thay đổi behavior hoặc mã độc nếu upstream bị compromise. Chạy test, scan, review release note và kiểm tra diff của dependency quan trọng. Với thư viện authentication, cryptography, parser, build plugin và CI action, cần review sâu hơn.
+Dependency update PRs generated by bots can still pull in behavioral changes or malicious code if upstream is compromised. Run tests, scan, review release notes, and inspect diffs of critical dependencies. For authentication, cryptography, parser, build plugin, and CI action libraries, conduct deeper reviews.
 
-## 13. Required checks và tính toàn vẹn của merge gate
+## 13. Required checks and merge gate integrity
 
-Required status check chỉ hữu ích nếu check đó đến từ workflow/app đáng tin, chạy trên commit cần merge và không thể bị giả mạo hoặc bỏ qua.
+Required status checks are only useful if they originate from trusted workflows/apps, run on the commit to be merged, and cannot be spoofed or bypassed.
 
-Kiểm tra:
+Verify:
 
-- Check name có ổn định và không bị trùng giữa workflow không?
-- Nguồn phát check là GitHub App, CI integration hay workflow nào?
-- Check có chạy trên đúng head/base/merge commit không?
-- Workflow có bị PR thay đổi để luôn báo success không?
-- Có cách tạo status check cùng tên từ nguồn khác không?
-- Admin/bot có thể bypass required check không?
-- Check có bị bỏ qua do path filter hoặc điều kiện `if` không?
-- Check security scan có fail closed khi tool hoặc service lỗi không?
+- Are check names stable and free from collisions across workflows?
+- Is the check emitter a GitHub App, CI integration, or specific workflow?
+- Does the check run on the exact head/base/merge commit?
+- Can the workflow be modified by a PR to always report success?
+- Is there any way to emit a status check with the same name from another source?
+- Can admins/bots bypass required checks?
+- Can checks be skipped via path filters or `if` conditions?
+- Do security scan checks fail closed when a tool or service errors?
 
-Đừng chỉ dựa vào tên check như `security-scan`. Ràng buộc check với nguồn đáng tin và xác minh nó chạy trên đúng revision. Nếu workflow kiểm thử nằm trong chính PR, contributor có thể thay đổi workflow; cần một gate độc lập hoặc policy được bảo vệ cho các kiểm tra bắt buộc.
+Do not rely solely on a check name like `security-scan`. Bind checks to trusted sources and verify they run on the exact revision. If test workflows reside within the PR itself, contributors can alter those workflows; an independent gate or protected policy is needed for mandatory checks.
 
-### 13.1. Path filter và file nhạy cảm
+### 13.1. Path filters and sensitive files
 
-Path filter có thể bỏ qua workflow khi PR chỉ thay file được coi là không quan trọng. Attacker có thể lợi dụng việc phân loại sai hoặc thay workflow config để né kiểm tra. Thay đổi `.github/workflows`, reusable workflow, Dockerfile, build script, IaC và policy cần được kiểm tra bởi gate đáng tin ngay cả khi các job thông thường bị skip.
+Path filters can skip workflows when a PR only modifies files considered non-critical. Attackers can exploit misclassification or workflow config edits to evade checks. Changes to `.github/workflows`, reusable workflows, Dockerfiles, build scripts, IaC, and policies must be verified by a trusted gate even when regular jobs are skipped.
 
-## 14. Merge queue và kiểm tra merge result
+## 14. Merge queues and checking merge results
 
-Khi nhiều PR cùng cập nhật một branch, mỗi PR có thể pass check riêng nhưng tổ hợp merge cuối cùng lại gây lỗi hoặc thay đổi behavior. Merge queue tạo một candidate merge và chạy check trên kết quả đó trước khi cập nhật branch đích.
+When multiple PRs update a branch concurrently, each PR may pass checks individually while the final combined merge causes errors or alters behavior. A merge queue creates a merge candidate and runs checks on that result before updating the target branch.
 
-Kiểm soát:
+Controls:
 
-- Required check phải hỗ trợ và chạy trên merge group/candidate commit.
-- Không bỏ qua security check khi merge queue chạy.
-- Revalidate approval và branch policy theo semantics của nền tảng.
-- Không dùng artifact từ PR khác nếu không xác minh commit/provenance.
-- Theo dõi queue bypass và merge ngoài queue.
+- Required checks must support and run on merge group/candidate commits.
+- Do not skip security checks when the merge queue runs.
+- Revalidate approvals and branch policies per platform semantics.
+- Do not reuse artifacts from another PR without verifying commits/provenance.
+- Monitor queue bypasses and out-of-queue merges.
 
-Merge queue giảm rủi ro integration conflict nhưng không thay thế review, test và provenance.
+Merge queues reduce integration conflict risk, but do not replace review, testing, and provenance.
 
-## 15. Build provenance, artifact signing và release
+## 15. Build provenance, artifact signing, and release
 
-Sau merge, pipeline tin cậy nên tạo artifact từ commit đã được chấp nhận, ghi nhận source và build environment. Artifact cần có checksum hoặc chữ ký/attestation phù hợp để downstream xác minh.
+After merging, a trusted pipeline should build artifacts from accepted commits, recording source and build environment details. Artifacts need checksums or appropriate signatures/attestations for downstream verification.
 
-Thông tin provenance có thể gồm:
+Provenance information may include:
 
-- Repository và commit SHA.
-- Workflow identity và run ID.
+- Repository and commit SHA.
+- Workflow identity and run ID.
 - Builder image/toolchain version.
 - Dependency lockfile/SBOM reference.
-- Build parameters và source branch/tag.
+- Build parameters and source branch/tag.
 - Artifact digest.
-- Chữ ký hoặc attestation từ identity được kiểm soát.
+- Signature or attestation from a controlled identity.
 
-Không promotion artifact chỉ dựa trên tên file hoặc tag mutable. Dùng digest bất biến và xác minh attestation theo policy. Signing key không nên có sẵn trong job chạy mã PR không tin cậy.
+Do not promote artifacts based solely on filenames or mutable tags. Use immutable digests and verify attestations per policy. Signing keys should not be available in jobs executing untrusted PR code.
 
-## 16. Deployment gate và environment protection
+## 16. Deployment gates and environment protection
 
-PR test không nên có quyền triển khai production. Tách CI validation khỏi CD release/deployment.
+PR tests should not have permission to deploy to production. Separate CI validation from CD release/deployment.
 
-Các kiểm soát:
+Controls:
 
-- Deployment chỉ chạy từ branch/tag/release đã được bảo vệ.
-- Environment production yêu cầu approval hoặc policy phù hợp.
-- OIDC role ràng buộc workflow, branch, environment và audience.
-- Artifact được lấy từ trusted build, xác minh digest/provenance trước deploy.
-- Không rebuild từ source không xác định trong bước deploy.
-- Deployment identity có quyền tối thiểu và tách theo môi trường.
-- Có audit cho approval, role assumption, artifact promotion và rollout.
-- Có rollback và kiểm tra sau deploy.
+- Deployments run only from protected branches/tags/releases.
+- Production environments require approvals or appropriate policies.
+- OIDC roles bind workflow, branch, environment, and audience.
+- Artifacts are fetched from trusted builds, verifying digests/provenance prior to deploy.
+- Do not rebuild from unspecified sources during the deploy step.
+- Deployment identities have minimal permissions and are separated by environment.
+- Audits exist for approvals, role assumptions, artifact promotion, and rollouts.
+- Rollback plans and post-deploy verification exist.
 
-Approval ở environment không cứu được một workflow đã thực thi mã độc trước khi chờ approval. Cần xem thứ tự step, job dependency và nơi secret được cấp; không để job chạy code PR giữ sẵn credential production rồi mới chờ người phê duyệt.
+Environment approvals cannot save a workflow that already executed malicious code before waiting for approval. Inspect step order, job dependencies, and where secrets are provisioned; do not allow jobs running PR code to hold production credentials while awaiting approval.
 
-## 17. Webhook và automation liên quan PR
+## 17. PR-related webhooks and automation
 
-Repository app, webhook và automation có thể tự động gắn label, tạo comment, chạy scan, merge hoặc publish. Mỗi integration cần identity và quyền riêng.
+Repository apps, webhooks, and automation can automatically apply labels, post comments, run scans, merge, or publish. Each integration needs its own identity and permissions.
 
-Kiểm soát:
+Controls:
 
-- Chỉ cấp app permission cần thiết và giới hạn repository được cài.
-- Xác minh webhook signature và chống replay.
-- Không thực thi command từ PR title, branch name, comment hoặc label mà không validate.
-- Giới hạn bot token và thời hạn credential.
-- Audit thao tác auto-merge, label, approval và release.
-- Không để một bot có quyền merge mọi PR chỉ vì nó cập nhật metadata.
-- Kiểm tra app installation và webhook secret khi offboard integration.
+- Grant only necessary app permissions and limit installed repositories.
+- Verify webhook signatures and prevent replays.
+- Do not execute commands from PR titles, branch names, comments, or labels without validation.
+- Limit bot tokens and credential lifetimes.
+- Audit auto-merge, labeling, approval, and release actions.
+- Do not give a bot permission to merge every PR merely because it updates metadata.
+- Review app installations and webhook secrets when offboarding integrations.
 
-## 18. Static analysis, secret scanning và security test
+## 18. Static analysis, secret scanning, and security testing
 
-PR là thời điểm tốt để phát hiện lỗi trước khi merge. Các kiểm tra có thể gồm:
+PRs are a prime opportunity to detect defects before merging. Checks may include:
 
-- SAST và rule kiểm tra insecure coding pattern.
-- Secret scanning và push protection.
-- Dependency/SCA và license scan.
-- IaC/container/Kubernetes manifest scan.
-- DAST hoặc API test trong môi trường preview cô lập.
-- Test authentication/authorization và tenant isolation.
-- Fuzzing có giới hạn cho parser hoặc protocol ở môi trường test.
-- SBOM và provenance validation.
+- SAST and rules checking for insecure coding patterns.
+- Secret scanning and push protection.
+- Dependency/SCA and license scanning.
+- IaC/container/Kubernetes manifest scanning.
+- DAST or API testing in isolated preview environments.
+- Authentication/authorization and tenant isolation tests.
+- Bounded fuzzing for parsers or protocols in test environments.
+- SBOM and provenance validation.
 
-Các công cụ scan cần chạy với quyền tối thiểu và xử lý kết quả không đáng tin. Một PR có thể thay đổi config scanner, ignore file hoặc workflow để làm giảm coverage. Bảo vệ policy/rule set, yêu cầu review cho suppression và ghi lý do/expiry cho exception.
+Scan tools must run with least privilege and treat outputs as untrusted. A PR can modify scanner configs, ignore files, or workflows to reduce coverage. Protect policies/rulesets, require review for suppressions, and record reasons/expiries for exceptions.
 
-### 18.1. Fail open hay fail closed
+### 18.1. Fail open vs. fail closed
 
-Nếu scanner không khả dụng, timeout hoặc trả kết quả không xác định, quyết định có cho merge hay không cần được định nghĩa theo mức rủi ro. Với gate bắt buộc cho secret, dependency critical hoặc policy bảo vệ production, không nên âm thầm coi lỗi scanner là pass. Nếu cần exception khẩn cấp, yêu cầu owner, lý do, thời hạn và audit.
+If a scanner is unavailable, times out, or returns an indeterminate result, the decision to allow merging must be defined by risk level. For mandatory gates covering secrets, critical dependencies, or production protection policies, scanner errors should not silently pass. If an emergency exception is required, require an owner, justification, expiration, and audit trail.
 
-### 18.2. False positive và suppression
+### 18.2. False positives and suppressions
 
-Suppression cần gắn với finding cụ thể, người phê duyệt, lý do và ngày hết hạn. Tránh ignore toàn bộ thư mục hoặc rule rộng chỉ để làm pipeline xanh. Review định kỳ exception và kiểm tra suppression không che lấp thay đổi mới.
+Suppressions must bind to specific findings, approvers, justifications, and expiration dates. Avoid ignoring entire directories or broad rules solely to turn pipelines green. Periodically review exceptions and verify suppressions do not mask newly introduced changes.
 
-## 19. Audit và phát hiện hành vi bất thường
+## 19. Auditing and detecting anomalous behavior
 
-Ghi nhận các sự kiện:
+Log the following events:
 
-- PR được mở, sửa, đóng, reopen hoặc merge.
-- Contributor, reviewer, approver và actor bypass.
-- Force push, branch protection/ruleset/CODEOWNERS thay đổi.
-- Workflow file, reusable workflow hoặc action thay đổi.
-- Permission/token/secret/environment thay đổi.
-- Runner registration, label, image và group thay đổi.
-- Dependency, lockfile, registry và package source thay đổi.
-- Required check, merge queue và deployment gate thay đổi.
-- Artifact được upload, tải, ký, promote hoặc deploy.
-- Bot/app installation, permission và webhook configuration thay đổi.
+- PR opened, edited, closed, reopened, or merged.
+- Contributors, reviewers, approvers, and bypass actors.
+- Force pushes, branch protection/ruleset/CODEOWNERS changes.
+- Workflow files, reusable workflows, or action changes.
+- Permission/token/secret/environment changes.
+- Runner registrations, labels, images, and group changes.
+- Dependency, lockfile, registry, and package source changes.
+- Required checks, merge queues, and deployment gate changes.
+- Artifacts uploaded, downloaded, signed, promoted, or deployed.
+- Bot/app installations, permissions, and webhook configuration changes.
 
-Các tín hiệu đáng chú ý:
+Notable signals:
 
-- PR sửa workflow rồi workflow mới được chạy với quyền rộng.
-- Fork PR cố truy cập secret hoặc metadata service.
-- Runner job có outbound đến destination không thuộc baseline.
-- PR thay đổi CODEOWNERS, branch protection hoặc scanner suppression.
-- Required check bị bỏ qua, đổi nguồn hoặc luôn báo pass.
-- Artifact được tạo từ branch/commit không được merge nhưng đưa vào release.
-- Deployment role được assume từ workflow/branch không dự kiến.
-- Bypass được sử dụng ngoài incident/change window.
+- PR modifies a workflow and the new workflow executes with broad permissions.
+- Fork PR attempts to access secrets or metadata services.
+- Runner job makes outbound connections to destinations outside baseline.
+- PR modifies CODEOWNERS, branch protection, or scanner suppressions.
+- Required check is skipped, changes source, or always reports pass.
+- Artifact created from an unmerged branch/commit enters a release.
+- Deployment role is assumed from an unexpected workflow/branch.
+- Bypass used outside an incident/change window.
 
-Liên kết repository audit, CI log, runner telemetry, identity provider, cloud audit và artifact registry để điều tra. Không lưu token, secret hoặc payload nhạy cảm nguyên dạng trong audit log.
+Correlate repository audits, CI logs, runner telemetry, identity providers, cloud audits, and artifact registries for investigations. Do not store raw tokens, secrets, or sensitive payloads in audit logs.
 
-## 20. Kiểm thử PR security có kiểm soát
+## 20. Controlled PR security testing
 
-Kiểm thử cần xác định repository, branch, fork/test account, workflow, runner group, secrets giả, artifact và môi trường. Không dùng PR thử nghiệm để truy cập production secret, network nội bộ hoặc runner của dự án khác.
+Testing must define the repository, branch, fork/test accounts, workflows, runner groups, mock secrets, artifacts, and environments. Do not use test PRs to access production secrets, internal networks, or another project's runners.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. **Xác nhận scope:** ghi repository, target branch, CI provider, runner và owner.
-2. **Review repository policy:** kiểm tra branch protection, CODEOWNERS, approval, bypass và required checks.
-3. **Review workflow trigger:** xác định trigger nào chạy cho fork/internal PR và context/permission tương ứng.
-4. **Review token permission:** xác minh job chỉ có quyền tối thiểu; dùng token giả trong test.
-5. **Review secret exposure:** xác minh PR untrusted không nhận production secret hoặc deployment identity.
-6. **Review runner isolation:** xác minh ephemeral runner, network egress, workspace cleanup và runner group separation.
-7. **Review shell input:** dùng chuỗi test vô hại trong PR title/branch metadata để xác minh không bị thực thi như command.
-8. **Review action/dependency:** kiểm tra immutable pin, lockfile, registry, provenance và advisory.
-9. **Review cache/artifact:** xác minh artifact/cache từ PR không được workflow đặc quyền tin cậy trực tiếp.
-10. **Review required checks:** xác minh check đến từ nguồn tin cậy và chạy trên đúng commit/merge candidate.
-11. **Review deployment:** xác minh PR không thể assume production role hoặc deploy ngoài environment gate.
-12. **Kiểm tra audit:** xác minh review, bypass, workflow permission và artifact promotion được ghi nhận.
-13. **Retest:** xác minh policy sau thay đổi bằng PR test account và runner cô lập.
+1. **Confirm scope:** record repository, target branch, CI provider, runners, and owners.
+2. **Review repository policies:** check branch protection, CODEOWNERS, approvals, bypasses, and required checks.
+3. **Review workflow triggers:** determine which triggers execute for fork/internal PRs and their corresponding contexts/permissions.
+4. **Review token permissions:** verify jobs hold least privilege; use mock tokens in tests.
+5. **Review secret exposure:** verify untrusted PRs do not receive production secrets or deployment identities.
+6. **Review runner isolation:** verify ephemeral runners, network egress, workspace cleanup, and runner group separation.
+7. **Review shell inputs:** use harmless test strings in PR title/branch metadata to verify they are not executed as commands.
+8. **Review actions/dependencies:** check immutable pinning, lockfiles, registries, provenance, and advisories.
+9. **Review caches/artifacts:** verify artifacts/caches from PRs are not directly trusted by privileged workflows.
+10. **Review required checks:** verify checks originate from trusted sources and run on the exact commit/merge candidate.
+11. **Review deployments:** verify PRs cannot assume production roles or deploy outside environment gates.
+12. **Verify auditing:** confirm reviews, bypasses, workflow permissions, and artifact promotions are logged.
+13. **Retest:** verify policies after changes using PR test accounts and isolated runners.
 
-Ưu tiên review cấu hình, test repository riêng và credential giả. Không cố lấy secret thật, phá runner, gửi dữ liệu ra ngoài hoặc bypass branch protection trên repository production nếu chưa có phê duyệt cụ thể. Nếu cần thử tình huống độc hại, dùng fork/repository sandbox và network egress được giới hạn.
+Prioritize configuration reviews, dedicated test repositories, and mock credentials. Do not attempt to retrieve real secrets, compromise runners, exfiltrate data, or bypass branch protection on production repositories without explicit approval. If testing malicious scenarios is necessary, use sandbox forks/repositories and restricted network egress.
 
-## 21. Ghi nhận phát hiện và ưu tiên xử lý
+## 21. Documenting findings and prioritizing remediation
 
-Một finding PR security nên ghi repository, branch/PR context, workflow/job, runner, permission, secret/identity, artifact hoặc check liên quan, bằng chứng và owner. Không đưa token, secret hoặc dữ liệu nội bộ vào báo cáo.
+A PR security finding should document the repository, branch/PR context, workflow/job, runner, permissions, secret/identity, related artifacts or checks, evidence, and owner. Do not include tokens, secrets, or internal data in reports.
 
-| Phát hiện | Tác động có thể có | Hướng khắc phục |
+| Finding | Potential impact | Remediation direction |
 |---|---|---|
-| PR từ fork chạy với secret production | Đánh cắp credential và chiếm hệ thống | Tách workflow, bỏ secret và dùng test credential |
-| Workflow dùng `pull_request_target` rồi chạy code PR | Mã không tin cậy chạy với quyền base repo | Chỉ xử lý metadata; tách job đặc quyền |
-| Token CI có quyền ghi rộng | Sửa branch, release hoặc workflow | Least privilege theo job |
-| Self-hosted runner persistent chạy fork PR | Chiếm runner và pivot vào network | Runner ephemeral, tách trust group và giới hạn egress |
-| Action dùng tag mutable | Thay đổi code chạy trong CI ngoài review | Pin full commit SHA và review update |
-| Cache/artifact PR được job release tin cậy | Cache poisoning hoặc artifact substitution | Provenance, scope separation và digest verification |
-| Required check do workflow PR kiểm soát | Bỏ qua gate bằng sửa workflow | Gate độc lập và source binding |
-| Approval không bị stale khi có commit mới | Merge code chưa được review | Dismiss stale approval và review lại |
-| OIDC role trust quá rộng | PR branch assume deployment role | Ràng buộc claim, branch, workflow và environment |
-| Suppression scanner không có owner/expiry | Lỗ hổng bị che giấu lâu dài | Exception có scope, approval và thời hạn |
+| Fork PR runs with production secrets | Credential theft and system compromise | Separate workflows, remove secrets, and use test credentials |
+| Workflow uses `pull_request_target` and runs PR code | Untrusted code runs with base repo permissions | Process metadata only; separate privileged jobs |
+| CI token has broad write permissions | Modify branches, releases, or workflows | Job-level least privilege |
+| Persistent self-hosted runner executes fork PRs | Runner takeover and network pivoting | Ephemeral runners, separate trust groups, and restrict egress |
+| Actions use mutable tags | Code running in CI changes outside review | Pin full commit SHAs and review updates |
+| PR cache/artifact trusted by release jobs | Cache poisoning or artifact substitution | Provenance, scope separation, and digest verification |
+| Required check controlled by PR workflow | Bypass gates by editing workflow | Independent gates and source binding |
+| Approvals not dismissed on new commits | Merge unreviewed code | Dismiss stale approvals and re-review |
+| OIDC role trust too broad | PR branches assume deployment roles | Bind claims, branch, workflow, and environment |
+| Scanner suppressions lack owner/expiry | Vulnerabilities masked long-term | Scoped, approved, time-bound exceptions |
 
-Ưu tiên theo quyền CI, khả năng truy cập secret/network, độ tin cậy của source, mức quan trọng branch và khả năng phát hành artifact. Một workflow có quyền deploy production trên runner persistent có blast radius lớn hơn job lint chạy trên runner cô lập không có secret.
+Prioritize by CI privilege, secret/network accessibility, source trust, branch criticality, and ability to release artifacts. A workflow with production deploy permissions on a persistent runner has a larger blast radius than a lint job on an isolated runner without secrets.
 
-## 22. Ví dụ: bảo vệ PR cho dịch vụ SaaS
+## 22. Example: securing PRs for a SaaS service
 
-Một repository SaaS nhận PR từ nhân viên và contributor bên ngoài. CI cần chạy unit test, SAST và dependency scan. Sau merge vào `main`, pipeline tạo artifact và deploy staging; production cần approval riêng.
+A SaaS repository receives PRs from employees and external contributors. CI must run unit tests, SAST, and dependency scans. After merging into `main`, the pipeline builds artifacts and deploys to staging; production requires separate approval.
 
-Thiết kế kiểm soát:
+Control design:
 
-- `main` yêu cầu PR, CODEOWNERS review cho workflow/IaC/auth code và hai approval cho thay đổi nhạy cảm.
-- Stale approval bị hủy khi có commit mới; force push và bypass bị giới hạn.
-- Workflow PR dùng token chỉ đọc, không nhận production secret và chạy trên runner ephemeral.
-- Action/reusable workflow được pin full commit SHA đã review.
-- PR fork không chạy trong self-hosted runner có quyền truy cập network nội bộ.
-- Job test không được dùng cache ghi bởi job PR khác trust level.
-- Artifact PR chỉ phục vụ kiểm tra; release pipeline build lại từ commit đã merge hoặc xác minh provenance trước promotion.
-- OIDC staging role chỉ chấp nhận workflow/branch đã xác định; production role yêu cầu environment protection.
-- Required security checks chạy từ workflow/gate được bảo vệ, không thể bị PR thay đổi để bỏ qua.
-- Audit ghi nhận review, bypass, token permission, artifact digest và deployment approval.
+- `main` requires PRs, CODEOWNERS review for workflows/IaC/auth code, and two approvals for sensitive changes.
+- Stale approvals are dismissed on new commits; force pushes and bypasses are restricted.
+- PR workflows use read-only tokens, receive no production secrets, and run on ephemeral runners.
+- Actions/reusable workflows are pinned to reviewed full commit SHAs.
+- Fork PRs do not run on self-hosted runners with internal network access.
+- Test jobs cannot read caches written by PR jobs of different trust levels.
+- PR artifacts are for validation only; the release pipeline rebuilds from merged commits or verifies provenance prior to promotion.
+- OIDC staging role accepts only defined workflows/branches; production role requires environment protection.
+- Required security checks run from protected workflows/gates and cannot be altered by PRs to bypass.
+- Audit logs capture reviews, bypasses, token permissions, artifact digests, and deployment approvals.
 
-Trong review, nhóm phát hiện workflow dùng `pull_request_target` để đọc PR title và gọi shell command, đồng thời checkout source của fork. Họ tách công việc: job đặc quyền chỉ đọc metadata đã validate và tạo comment; job chạy test dùng trigger PR với quyền read-only, không có secret và runner ephemeral. Nhóm cũng pin action theo SHA và chặn artifact từ PR được dùng trực tiếp cho release.
+During review, the team found a workflow using `pull_request_target` to read the PR title into a shell command while also checking out fork source. They split the work: the privileged job only reads validated metadata and posts comments; the test job uses the PR trigger with read-only permissions, no secrets, and ephemeral runners. The team also pinned actions by SHA and blocked PR artifacts from direct release use.
 
-Sau thay đổi, nhóm dùng repository sandbox để kiểm tra fork PR, shell metadata, token scope, runner cleanup, required check và OIDC claim. Họ xác minh production secret không xuất hiện trong environment, log, cache hoặc artifact.
+After the changes, the team used a sandbox repository to test fork PRs, shell metadata, token scopes, runner cleanup, required checks, and OIDC claims. They verified production secrets did not appear in the environment, logs, caches, or artifacts.
 
-## 23. Theo dõi thay đổi PR security
+## 23. Monitoring changes to PR security
 
-PR attack surface thay đổi khi thêm contributor, repository app, workflow, runner, dependency, secret, environment hoặc branch rule. Nên theo dõi:
+The PR attack surface changes whenever contributors, repository apps, workflows, runners, dependencies, secrets, environments, or branch rules are added. Monitor:
 
-- Repository visibility, fork policy và permission của collaborator.
-- Branch protection, ruleset, CODEOWNERS, approval và bypass.
-- Workflow trigger, job permission, action pin và reusable workflow.
-- Secret, OIDC trust policy, environment protection và deployment role.
-- Runner image, group, label, persistence và network egress.
-- Dependency, lockfile, package registry, submodule và build tool.
-- Cache key/scope, artifact retention và provenance.
-- Required check source, merge queue và path filter.
-- Scanner config, suppression và exception expiry.
-- Bot/app installation, webhook secret và permission.
+- Repository visibility, fork policies, and collaborator permissions.
+- Branch protections, rulesets, CODEOWNERS, approvals, and bypasses.
+- Workflow triggers, job permissions, action pins, and reusable workflows.
+- Secrets, OIDC trust policies, environment protections, and deployment roles.
+- Runner images, groups, labels, persistence, and network egress.
+- Dependencies, lockfiles, package registries, submodules, and build tools.
+- Cache keys/scopes, artifact retention, and provenance.
+- Required check sources, merge queues, and path filters.
+- Scanner configs, suppressions, and exception expiries.
+- Bot/app installations, webhook secrets, and permissions.
 
-Đưa policy và workflow vào version control, review thay đổi đặc quyền bằng owner phù hợp và dùng policy-as-code để chặn cấu hình nguy hiểm. Exception cần owner, lý do, thời hạn và cảnh báo trước khi hết hạn.
+Place policies and workflows under version control, have privileged changes reviewed by appropriate owners, and use policy-as-code to block dangerous configurations. Exceptions require owners, justifications, expiries, and pre-expiration alerts.
 
-Chỉ số hữu ích:
+Useful metrics:
 
-- Tỷ lệ repository quan trọng có branch protection và CODEOWNERS enforcement.
-- Tỷ lệ PR từ fork chạy với quyền read-only và không có secret.
-- Tỷ lệ action/reusable workflow được pin immutable.
-- Tỷ lệ runner cho PR không tin cậy là ephemeral và isolated.
-- Số workflow có quyền ghi/deploy vượt nhu cầu.
-- Số required check không có trusted source binding.
-- Số cache/artifact cross-trust được dùng mà không xác minh provenance.
-- Số exception/suppression quá hạn.
-- Số bypass và deployment từ workflow/branch ngoài baseline.
+- Percentage of critical repositories with branch protection and CODEOWNERS enforcement.
+- Percentage of fork PRs running with read-only permissions and no secrets.
+- Percentage of actions/reusable workflows immutably pinned.
+- Percentage of runners for untrusted PRs that are ephemeral and isolated.
+- Number of workflows with unnecessary write/deploy permissions.
+- Number of required checks lacking trusted source binding.
+- Number of cross-trust caches/artifacts used without provenance verification.
+- Number of overdue exceptions/suppressions.
+- Number of bypasses and out-of-baseline workflow/branch deployments.
 
-## 24. Những hiểu lầm thường gặp
+## 24. Common misconceptions
 
-- **“PR chỉ là diff nên không thể thực thi mã.”** CI có thể chạy script, package hook và test do PR kiểm soát.
-- **“PR nội bộ luôn đáng tin.”** Tài khoản hoặc branch nội bộ có thể bị chiếm.
-- **“Mask secret trong log là đủ.”** Mã chạy trong runner có thể đọc secret và gửi qua network.
-- **“`pull_request_target` chỉ là trigger khác.”** Nó có thể chạy trong context base repository có quyền cao; checkout/execute mã PR tạo rủi ro.
-- **“Container runner là sandbox hoàn chỉnh.”** Privileged mode, host mount và Docker socket có thể phá ranh giới.
-- **“Action dùng tag version là bất biến.”** Tag có thể thay đổi; immutable SHA giúp cố định code được chạy.
-- **“Bot dependency update đáng tin.”** Bot có thể đề xuất package hoặc version độc hại.
-- **“Required check có tên đúng là đủ.”** Cần xác minh nguồn check và commit mà nó kiểm tra.
-- **“Approval cũ vẫn hợp lệ sau mọi commit mới.”** Thay đổi mới có thể chưa được reviewer xem.
-- **“Artifact cùng repository luôn đáng tin.”** Artifact có thể được tạo từ PR không tin cậy hoặc cache bị đầu độc.
-- **“OIDC loại bỏ mọi rủi ro credential.”** Trust policy rộng vẫn cho workflow không tin cậy lấy role.
-- **“Merge queue thay thế review.”** Nó kiểm tra integration result, không đánh giá ý nghĩa bảo mật của thay đổi.
-- **“Scanner pass nghĩa code an toàn.”** Scanner có giới hạn và policy có thể bị thay đổi hoặc suppression.
+- **"A PR is just a diff, so it cannot execute code."** CI can execute scripts, package hooks, and tests controlled by the PR.
+- **"Internal PRs are always trustworthy."** Internal accounts or branches can be compromised.
+- **"Masking secrets in logs is enough."** Code executing on a runner can read secrets and send them over the network.
+- **"`pull_request_target` is just another trigger."** It can run in the high-privilege base repository context; checking out/executing PR code creates risk.
+- **"Container runners are complete sandboxes."** Privileged mode, host mounts, and Docker sockets can break boundaries.
+- **"Actions using version tags are immutable."** Tags can move; immutable SHAs lock down the executed code.
+- **"Dependency update bots are trustworthy."** Bots can propose malicious packages or versions.
+- **"Having the right name for a required check is enough."** You must verify the check source and the commit it inspects.
+- **"Old approvals remain valid after any new commit."** New changes may not have been seen by reviewers.
+- **"Artifacts from the same repository are always trustworthy."** Artifacts may come from untrusted PRs or poisoned caches.
+- **"OIDC eliminates all credential risks."** Broad trust policies still let untrusted workflows obtain roles.
+- **"Merge queues replace reviews."** They verify integration results, not the security meaning of changes.
+- **"Scanner pass means the code is safe."** Scanners have limitations, and policies can be altered or suppressed.
 
-## 25. Checklist pull request security review
+## 25. Pull request security review checklist
 
-- [ ] Repository, branch đích, fork policy và contributor permission đã được inventory chưa?
-- [ ] PR có review phù hợp, CODEOWNERS enforcement và stale approval handling không?
-- [ ] Bypass/force push có bị giới hạn và audit không?
-- [ ] Workflow trigger có phân biệt fork/internal PR và trust context không?
-- [ ] `pull_request_target` hoặc workflow đặc quyền có tránh checkout/execute mã PR không?
-- [ ] CI token chỉ có permission tối thiểu theo job không?
-- [ ] PR không tin cậy không nhận production secret hoặc deployment identity chứ?
-- [ ] OIDC trust policy có ràng buộc repository, branch, workflow, environment và audience không?
-- [ ] Runner cho PR không tin cậy có ephemeral, isolated và không truy cập network/credential nhạy cảm không?
-- [ ] Shell command không nội suy trực tiếp PR title, branch, commit message hoặc comment không?
-- [ ] Action/reusable workflow được pin immutable và có review nguồn không?
-- [ ] Dependency, lockfile, package registry, submodule và native artifact được kiểm tra không?
-- [ ] Cache/artifact từ PR có bị tách khỏi job release đặc quyền và xác minh provenance không?
-- [ ] Required checks có trusted source, chạy trên đúng commit và không bị path filter bỏ qua không?
-- [ ] Merge queue kiểm tra candidate merge và không bỏ qua security gate không?
-- [ ] Artifact release có digest/provenance/signature và được promotion từ source tin cậy không?
-- [ ] Deployment chỉ chạy từ branch/tag/environment được bảo vệ và có approval cần thiết không?
-- [ ] Secret scanning, SAST, SCA, IaC và container checks được bảo vệ khỏi suppression trái phép không?
-- [ ] Audit ghi nhận PR, review, workflow, runner, token, bypass và deployment không?
-- [ ] Kiểm thử dùng sandbox, test secret và runner cô lập trong scope được phê duyệt chưa?
+- [ ] Have repositories, target branches, fork policies, and contributor permissions been inventoried?
+- [ ] Do PRs have appropriate reviews, CODEOWNERS enforcement, and stale approval handling?
+- [ ] Are bypasses/force pushes restricted and audited?
+- [ ] Do workflow triggers distinguish fork/internal PRs and trust contexts?
+- [ ] Do `pull_request_target` or privileged workflows avoid checking out/executing PR code?
+- [ ] Do CI tokens have least-privilege permissions per job?
+- [ ] Do untrusted PRs receive no production secrets or deployment identities?
+- [ ] Do OIDC trust policies bind repository, branch, workflow, environment, and audience?
+- [ ] Are runners for untrusted PRs ephemeral, isolated, and blocked from sensitive networks/credentials?
+- [ ] Do shell commands avoid directly interpolating PR titles, branches, commit messages, or comments?
+- [ ] Are actions/reusable workflows immutably pinned and source-reviewed?
+- [ ] Are dependencies, lockfiles, package registries, submodules, and native artifacts inspected?
+- [ ] Are caches/artifacts from PRs separated from privileged release jobs and provenance-verified?
+- [ ] Do required checks have trusted sources, run on the exact commit, and avoid being skipped by path filters?
+- [ ] Do merge queues check merge candidates without bypassing security gates?
+- [ ] Do release artifacts have digests/provenance/signatures and get promoted from trusted sources?
+- [ ] Do deployments run only from protected branches/tags/environments with required approvals?
+- [ ] Are secret scanning, SAST, SCA, IaC, and container checks protected against unauthorized suppression?
+- [ ] Do audit logs capture PRs, reviews, workflows, runners, tokens, bypasses, and deployments?
+- [ ] Does testing use sandboxes, test secrets, and isolated runners within an approved scope?
 
-## Kết luận
+## Conclusion
 
-Pull request là điểm giao nhau giữa mã nguồn chưa được tin cậy, review, CI runner, credential, dependency và quy trình phát hành. Khi phân loại trust của source, bảo vệ branch và approval, giới hạn quyền workflow, cô lập runner, giữ secrets ngoài job không tin cậy, xác minh dependency/cache/artifact và ràng buộc required checks với nguồn đáng tin, đội ngũ có thể giảm nguy cơ chiếm CI, đánh cắp credential, đầu độc artifact và đưa thay đổi chưa được kiểm tra vào production.
+The pull request is the intersection of untrusted source code, reviews, CI runners, credentials, dependencies, and release workflows. By classifying source trust, protecting branches and approvals, restricting workflow permissions, isolating runners, keeping secrets out of untrusted jobs, verifying dependencies/caches/artifacts, and binding required checks to trusted sources, teams can reduce the risk of CI takeover, credential theft, artifact poisoning, and unverified changes reaching production.

@@ -1,157 +1,157 @@
-# Thu hồi quyền sau Access recertification: từ quyết định rà soát đến quyền truy cập đã được chặn
+# Post-Review Access Revocation in Access Recertification: From Review Decision to Blocked Access
 
-**Thu hồi quyền** (*access revocation*) trong **Access recertification** là quá trình biến một quyết định rà soát rằng **một entitlement không còn được phép duy trì** thành các thay đổi có hiệu lực trên **account, role, group, policy, credential hoặc session** tại hệ thống đích, rồi **kiểm chứng** rằng đường truy cập không còn căn cứ đã thật sự bị chặn. Đây không phải việc đổi một ô trong bảng chứng nhận từ `KEEP` sang `REVOKE` và cũng không phải chỉ gỡ dấu tick trên giao diện quản trị.
+**Access revocation** in **Access recertification** is the process of turning a review decision stating that **an entitlement is no longer permitted to remain** into effective changes across **accounts, roles, groups, policies, credentials, or sessions** at the target system, and then **verifying** that the unjustified access path is genuinely blocked. It is not merely flipping a cell in a certification table from `KEEP` to `REVOKE` or unchecking a box in an administrative UI.
 
-Ví dụ, đợt rà soát quý phát hiện Lan vẫn thuộc nhóm `production-deployers` dù đã chuyển từ Operations sang Finance. Application owner quyết định **REVOKE**. IAM phải xác định đúng **person identity → target account → group/role grant**, gỡ membership ở **nguồn có thẩm quyền**, đối soát việc quyền được đồng bộ xuống ứng dụng, và kiểm tra những đường cấp khác (role trực tiếp, nhóm lồng nhau, session, API token) nếu mục tiêu là loại bỏ toàn bộ quyền triển khai production. Chỉ khi các tiêu chí kiểm chứng được đáp ứng, quyết định mới nên được ghi nhận là **revocation verified**.
+For example, a quarterly review finds Lan still in group `production-deployers` despite transferring from Operations to Finance. The application owner selects **REVOKE**. IAM must resolve the exact **person identity → target account → group/role grant**, remove membership at the **authoritative source**, reconcile synchronization down to the application, and inspect other grant paths (direct roles, nested groups, sessions, API tokens) if the goal is removing all production deployment access. Only when verification criteria are satisfied should the decision be recorded as **revocation verified**.
 
-Bài thuộc chương **Access recertification** của module **Security — Identity and Access Management (IAM) — Identity Lifecycle**. Trọng tâm là quản lý vòng đời **Joiner–Mover–Leaver (JML)**, kết hợp **HRIS, IdP, SSO, SCIM provisioning, RBAC/ABAC, PAM, tài khoản dịch vụ, audit và giảm quyền truy cập tồn dư**. Mục tiêu sau bài học là phân biệt **review decision** với **thực thi thu hồi**, chọn đúng phạm vi, thiết kế quy trình không cấp nhầm/thu hồi nhầm, xử lý kết quả bất đồng bộ và chứng minh *actual effective access*.
+This lesson belongs to the **Access recertification** chapter of module **Security — Identity and Access Management (IAM) — Identity Lifecycle**. The focus is **Joiner–Mover–Leaver (JML)** lifecycle management, integrating **HRIS, IdP, SSO, SCIM provisioning, RBAC/ABAC, PAM, service accounts, auditing, and reducing residual access**. After this lesson, you will be able to distinguish a **review decision** from **revocation execution**, choose the right scope, design workflows that avoid wrongful grants/revocations, handle asynchronous outcomes, and prove *actual effective access*.
 
-> **Nguyên tắc:** `REVOKE` trong kết quả recertification là **yêu cầu thay đổi trạng thái quyền**. `SCIM PATCH 200`, `group removed` hoặc `account disabled` là những bằng chứng trung gian. **Hoàn tất** phải dựa trên quyền hiệu lực tại target và các điều kiện kiểm chứng được định nghĩa cho loại quyền đó.
+> **Principle:** `REVOKE` in recertification results is a **request to change access state**. `SCIM PATCH 200`, `group removed`, or `account disabled` are intermediate evidence. **Completion** must rest on effective access at the target and verification criteria defined for that access type.
 
-## 1. Access recertification và ý nghĩa của quyết định thu hồi
+## 1. Access Recertification and the Meaning of a Revocation Decision
 
-**Access recertification**, còn gọi là **access review** hoặc **access certification**, là hoạt động người có thẩm quyền xác nhận những quyền đã cấp **có còn phù hợp với nhiệm vụ, quan hệ lao động/hợp đồng, phạm vi tài nguyên và chính sách hay không**. Kết quả có thể phát sinh lệnh giữ, thu hồi, giảm phạm vi, yêu cầu bổ sung bằng chứng hoặc xử lý ngoại lệ.
+**Access recertification**, also called **access review** or **access certification**, is the activity where an authorized party confirms whether granted access **remains appropriate for duties, employment/contract relationships, resource scope, and policies**. Outcomes may trigger commands to retain, revoke, narrow scope, request more evidence, or process an exception.
 
-### 1.1. Phân biệt các quyết định
+### 1.1. Distinguishing Decisions
 
-| Quyết định review | Ý nghĩa nghiệp vụ | Tác động kỹ thuật phù hợp |
+| Review Decision | Business Meaning | Appropriate Technical Impact |
 | --- | --- | --- |
-| **KEEP / CERTIFY** | Quyền vẫn có căn cứ tại thời điểm review. | Không tự mở rộng quyền; ghi chứng cứ, có thể đặt lần review kế tiếp. |
-| **REVOKE** | Một grant/entitlement không còn được duy trì. | Lập kế hoạch gỡ đúng grant/đường cấp quyền và kiểm chứng. |
-| **MODIFY / REDUCE** | Cần quyền hẹp hơn hoặc thời hạn ngắn hơn. | Cấp cấu hình hẹp đúng policy, thu hồi phần rộng dư thừa, verify. |
-| **CONDITIONAL KEEP** | Chỉ được giữ khi đáp ứng điều kiện bổ sung. | Theo policy: áp điều kiện/approval/time-box, nếu không đạt thì thu hồi. |
-| **DEFER / NEEDS_INFO** | Chưa có đủ dữ liệu để đưa ra kết luận hợp lệ. | Giữ trạng thái review chưa hoàn tất; xử lý theo risk, không coi mặc định là KEEP. |
-| **EXCEPTION APPROVED** | Được phép giữ một quyền ngoài baseline trong giới hạn cụ thể. | Gắn owner, scope, expiry, compensating controls và kỳ rà soát; không giữ vĩnh viễn. |
+| **KEEP / CERTIFY** | Access remains justified at review time. | Do not auto-expand access; record evidence, optionally schedule next review. |
+| **REVOKE** | A grant/entitlement is no longer retained. | Plan removal of the right grant/grant path and verify. |
+| **MODIFY / REDUCE** | Narrower access or shorter duration is needed. | Provision policy-compliant narrow configuration, revoke excess broad portion, verify. |
+| **CONDITIONAL KEEP** | Retained only if additional conditions are met. | Per policy: apply conditions/approvals/time-box; if unmet, revoke. |
+| **DEFER / NEEDS_INFO** | Insufficient data to reach a valid conclusion. | Keep review incomplete; handle per risk, never default to KEEP. |
+| **EXCEPTION APPROVED** | Out-of-baseline retention permitted within explicit bounds. | Attach owner, scope, expiry, compensating controls, and review cycle; never permanent. |
 
-Tên trạng thái thực tế tùy IGA/product. **Không giả định mọi phần mềm hỗ trợ cùng các từ khóa hay điều kiện xử lý.** Một doanh nghiệp có thể định nghĩa chính sách “không phản hồi sau SLA” dẫn tới escalated review hoặc hạn chế quyền, nhưng không nên suy diễn mọi timeout đều là Approve hay Revoke không qua owner được chỉ định.
+Actual status names vary by IGA/product. **Do not assume every product supports the same keywords or processing rules.** An enterprise may define a policy where “no response after SLA” triggers escalated review or access restriction, but never assume every timeout is an Approve or Revoke bypassing designated owners.
 
-### 1.2. Review khác revoke và khác deprovisioning account
+### 1.2. Review vs. Revoke vs. Account Deprovisioning
 
-| Hoạt động | Đối tượng | Ví dụ |
+| Activity | Object | Example |
 | --- | --- | --- |
-| **Review** | Quyết định có còn căn cứ cho quyền. | Manager đánh giá Lan có cần `report:export` không. |
-| **Entitlement revocation** | Gỡ hoặc giảm một grant cụ thể. | Gỡ Lan khỏi `finance-exporters`. |
-| **Account deactivation** | Chặn account truy cập ứng dụng. | `User.active=false` hoặc trạng thái khóa target. |
-| **Session/token revocation** | Chặn đường truy cập đã có hiệu lực trước thay đổi. | Kết thúc PAM session, revoke refresh token. |
-| **Identity offboarding** | Đóng các đường truy cập cần thu hồi khi Leaver. | Disable IdP, target, local accounts, privileged sessions và credential. |
-| **Reconciliation** | So desired access với actual access và giải thích sai lệch. | Phát hiện role vẫn tồn tại qua direct grant. |
+| **Review** | Decision on whether justification remains for access. | Manager evaluates if Lan still needs `report:export`. |
+| **Entitlement revocation** | Removing or reducing a specific grant. | Removing Lan from `finance-exporters`. |
+| **Account deactivation** | Blocking an account from entering the application. | `User.active=false` or target lock state. |
+| **Session/token revocation** | Blocking access paths active prior to the change. | Ending PAM sessions, revoking refresh tokens. |
+| **Identity offboarding** | Closing all access paths required upon Leaver. | Disabling IdP, target, local accounts, privileged sessions, and credentials. |
+| **Reconciliation** | Comparing desired access against actual access and explaining drift. | Discovering a role still exists via a direct grant. |
 
-**Thu hồi một role không đồng nghĩa xóa account.** Một nhân viên còn làm việc có thể mất quyền `ProductionAdmin` nhưng vẫn cần SSO và các quyền đọc hợp lệ. Ngược lại, Leaver có thể cần chặn mọi access path ngay cả khi một đợt recertification định kỳ chưa diễn ra.
+**Revoking one role does not mean deleting the account.** An active employee may lose `ProductionAdmin` while still needing SSO and valid read access. Conversely, a Leaver may require blocking every access path even before any periodic recertification runs.
 
-## 2. Đối tượng thu hồi: điều gì thực sự cần biến mất?
+## 2. Revocation Target: What Must Actually Disappear?
 
-Một review row thường là biểu diễn rút gọn của nhiều quan hệ kỹ thuật. Trước khi thực thi `REVOKE`, phải xác định row đang mô tả:
+A review row is often a shorthand representation of several technical relationships. Before executing `REVOKE`, determine whether the row describes:
 
-| Loại đối tượng | Ví dụ | Thao tác thu hồi có thể cần |
+| Object Type | Example | Potential Revocation Actions |
 | --- | --- | --- |
-| **User–role assignment** | Lan → `ERP_PaymentApprover`. | Gỡ assignment ở app/IGA/connector có thẩm quyền. |
-| **Group membership** | Lan thuộc `ops-prod-deployers`. | Gỡ membership trong IdP hoặc SCIM target đúng nơi quản lý. |
-| **Inherited permission** | `ReportEditor >= ReportReader`. | Gỡ senior role nếu không còn căn cứ; không xóa global hierarchy tùy tiện. |
-| **Direct/resource grant** | Lan được `project-owner` trên `project-alpha`. | Gỡ grant tại cloud/resource policy. |
-| **Delegation/exception** | Quyền export theo dự án 14 ngày. | Hủy delegation hoặc để expiry được enforced, verify. |
-| **PAM/JIT eligibility** | Được phép yêu cầu `DBAdmin`. | Gỡ eligibility; kiểm tra activation đang mở. |
-| **Active privileged session** | SSH/DB session qua PAM. | Kết thúc/giới hạn phiên theo khả năng target. |
-| **Local account** | `lan-db-admin` không quản lý bằng SSO. | Disable/deprovision local account theo quyết định. |
-| **Token/credential** | PAT, API key, SSH key, certificate. | Revoke/rotate hoặc hạ scope với bằng chứng. |
-| **Service/workload grant** | Job `billing-etl` có quyền read-all. | Thu hẹp workload role/dataset, không nhầm vòng đời với chủ sở hữu là người. |
+| **User–role assignment** | Lan → `ERP_PaymentApprover`. | Remove assignment at authoritative app/IGA/connector. |
+| **Group membership** | Lan belongs to `ops-prod-deployers`. | Remove membership in IdP or SCIM target at the authoritative source. |
+| **Inherited permission** | `ReportEditor >= ReportReader`. | Remove senior role if unjustified; do not arbitrarily delete global hierarchy. |
+| **Direct/resource grant** | Lan holds `project-owner` on `project-alpha`. | Remove grant at cloud/resource policy. |
+| **Delegation/exception** | 14-day project export privilege. | Cancel delegation or enforce expiry, verify. |
+| **PAM/JIT eligibility** | Allowed to request `DBAdmin`. | Remove eligibility; check open activations. |
+| **Active privileged session** | SSH/DB session via PAM. | Terminate/restrict session per target capability. |
+| **Local account** | `lan-db-admin` not managed by SSO. | Disable/deprovision local account per decision. |
+| **Token/credential** | PAT, API key, SSH key, certificate. | Revoke/rotate or narrow scope with evidence. |
+| **Service/workload grant** | Job `billing-etl` has read-all access. | Narrow workload role/dataset; do not confuse its lifecycle with a human owner. |
 
-### 2.1. Thu hồi đúng grant không đồng nghĩa cắt mọi quyền tương đương
+### 2.1. Revoking the Exact Grant Does Not Mean Cutting All Equivalent Access
 
-Giả sử Lan nhận `report:read` qua:
-- Một role trực tiếp `ReportReader` từ dự án A.
-- Một role senior `ReportEditor` thuộc assignment B.
-- Một group `all-finance-staff` có quyền đọc báo cáo chung.
+Suppose Lan receives `report:read` via:
+- A direct `ReportReader` role from project A.
+- A senior `ReportEditor` role under assignment B.
+- Group `all-finance-staff` holding general report read rights.
 
-Reviewer chọn REVOKE **grant dự án A**. Việc gỡ đúng grant có thể thành công, nhưng Lan vẫn có `report:read` qua B hoặc group chung — và điều đó **có thể hợp lệ** nếu những assignment kia còn căn cứ. Không được gỡ mọi nguồn bằng mọi giá khi review chỉ yêu cầu xóa **một đường cấp**.
+The reviewer chooses REVOKE on **project A's grant**. Removing that exact grant succeeds, yet Lan can still read reports via B or the general group—and that **may be valid** if those assignments retain justification. Do not strip every source indiscriminately when the review only asked to remove **one grant path**.
 
-Ngược lại, nếu quyết định là **“Lan không còn được truy cập báo cáo X qua bất kỳ đường nào”**, phải truy vết và xử lý **tất cả các đường cho phép** hành động đó. **Phạm vi thu hồi phải được diễn đạt rõ**: grant-specific hay effective-access-specific.
+Conversely, if the decision is **“Lan must no longer access report X through any path,”** trace and remediate **every path permitting** that action. **Revocation scope must be explicit**: grant-specific or effective-access-specific.
 
-### 2.2. Không dùng tên hiển thị làm khóa
+### 2.2. Never Use Display Name as a Key
 
-Một identity có thể có:
+An identity may have:
 - IAM identity: `person-2048`.
 - IdP account: `idp-user-581`.
-- SCIM User.id tại app: `u-9008`.
+- App SCIM `User.id`: `u-9008`.
 - Local privileged account: `lan-admin-2`.
-- Tên hiển thị/email: có thể thay đổi hoặc tái sử dụng.
+- Display name/email: mutable or reusable.
 
-Lệnh gỡ quyền phải dùng **target ID/account binding** đã xác minh cùng **tenant, provider, nguồn grant**; không chọn account đầu tiên trùng email. Một lỗi identity correlation trong thu hồi có thể **khóa nhầm người**, gây gián đoạn và vẫn để lại quyền của người cần thu hồi.
+Removal commands must use verified **target ID/account binding** along with **tenant, provider, and grant source**; never pick the first account matching an email. An identity correlation bug during revocation can **lock out the wrong person**, causing disruption while leaving the intended person's access intact.
 
-## 3. Vì sao quyền tồn dư dễ xuất hiện sau kỳ rà soát?
+## 3. Why Does Residual Access Easily Persist After a Review Cycle?
 
-Quyền tồn dư (*residual access*) có thể tồn tại vì một hoặc nhiều lý do:
+**Residual access** can remain for one or more reasons:
 
-1. **Decision chỉ được ghi tại IGA**, chưa tạo remediation ticket/connector job.
-2. **Connector lỗi hoặc bị giới hạn quyền**, không xóa được group/role ở target.
-3. **Grant nằm ngoài IAM**, như direct role tại app hoặc tài khoản local.
-4. **Role hierarchy/nested group** còn đường kế thừa khác.
-5. **Dữ liệu recertification là snapshot cũ**; target/HRIS thay đổi khi reviewer xem.
-6. **Session/token/credential còn hiệu lực** sau khi group/role đã gỡ.
-7. **Đồng bộ bất đồng bộ** giữa IdP, SCIM target và authorization cache.
-8. **Exception/JIT/delegation** chưa hết hạn hoặc được cấp lại.
-9. **Owner không rõ** khiến quyết định không có executor hoặc không có người nhận lỗi.
-10. **Đóng ticket sớm** khi lệnh API trả 200, không có readback.
+1. **Decision recorded only in IGA**, with no remediation ticket/connector job created.
+2. **Connector failed or lacked permissions** to remove groups/roles at the target.
+3. **Grants sit outside IAM**, such as app-direct roles or local accounts.
+4. **Role hierarchies/nested groups** provide another inheritance path.
+5. **Recertification data came from a stale snapshot**; target/HRIS changed while the reviewer viewed it.
+6. **Sessions/tokens/credentials remain valid** after groups/roles are removed.
+7. **Asynchronous sync** between IdP, SCIM target, and authorization caches.
+8. **Exceptions/JIT/delegations** have not expired or were re-granted.
+9. **Unclear ownership** leaves the decision with no executor or accountability.
+10. **Premature ticket closure** upon HTTP 200 without readback.
 
-Vì vậy cần **một vòng khép kín**: *Review → Revocation plan → Execute → Readback → Verify effective access → Close or remediate*.
+Therefore a **closed loop** is required: *Review → Revocation plan → Execute → Readback → Verify effective access → Close or remediate*.
 
-## 4. Nguồn dữ liệu đầu vào trước khi thu hồi
+## 4. Input Data Sources Before Revocation
 
-Trước khi dùng lệnh gỡ, IAM/IGA phải có **evidence** từ những nguồn có thẩm quyền:
+Before issuing removal commands, IAM/IGA must have **evidence** from authoritative sources:
 
-| Nguồn | Cung cấp gì? | Giới hạn |
+| Source | What It Provides | Limitation |
 | --- | --- | --- |
-| **HRIS/contractor registry** | Employment status, manager, department, end date, assignment. | Có thể chưa chứa entitlement tại từng ứng dụng. |
-| **IAM identity registry** | Person identity và mapping tới IdP/target accounts. | Binding thiếu hoặc stale cần review thủ công. |
-| **IdP/directory** | Groups, app assignments, SSO state. | Không bao gồm mọi local/direct grant của app. |
-| **SCIM target** | User/Group theo provider capability. | Không chuẩn hóa mọi role/PAM session/entitlement. |
-| **Application/cloud/DB IAM API** | Roles, resource policies, local accounts. | API/permission model riêng; cần target owner. |
-| **PAM/session/credential registry** | Eligibility, activation, session, credential checkout. | Không chắc kiểm soát mọi đường trực tiếp ngoài PAM. |
-| **Approval/review system** | Review decision, certifier authority, snapshot/version. | Không thay thế bằng chứng target đã thu hồi. |
-| **Audit/activity logs** | Usage, last used, hành động và bất thường. | Không hoạt động trong kỳ không tự chứng minh quyền không cần thiết. |
+| **HRIS/contractor registry** | Employment status, manager, department, end date, assignment. | May not hold app-level entitlements. |
+| **IAM identity registry** | Person identity and mappings to IdP/target accounts. | Missing or stale bindings need manual review. |
+| **IdP/directory** | Groups, app assignments, SSO state. | Excludes some app local/direct grants. |
+| **SCIM target** | User/Group per provider capability. | Does not standardize all roles/PAM sessions/entitlements. |
+| **Application/cloud/DB IAM API** | Roles, resource policies, local accounts. | Proprietary API/permission models; requires target owner. |
+| **PAM/session/credential registry** | Eligibility, activations, sessions, credential checkouts. | May not control every direct path outside PAM. |
+| **Approval/review system** | Review decision, certifier authority, snapshot/version. | Does not replace target revocation evidence. |
+| **Audit/activity logs** | Usage, last used, actions, and anomalies. | Inactivity in period does not prove access is unneeded. |
 
-### 4.1. Snapshot review và trạng thái hiện hành
+### 4.1. Review Snapshot vs. Current State
 
-Đợt review có thể tạo snapshot ngày 01/11, reviewer quyết định ngày 10/11, nhưng account đã chuyển vai trò ngày 05/11 hoặc có một grant mới ngày 09/11. Nếu làm theo snapshot mà không kiểm tra state mới có thể:
-- Gỡ một quyền **đã được approve hợp lệ bởi assignment mới**.
-- Xóa group mà ứng dụng đã thay đổi ID/owner.
-- Bỏ sót direct grant phát sinh sau snapshot.
-- Re-add quyền cũ khi reconciliation không kiểm soát nguồn.
+A review cycle may take a snapshot on 01/11, the reviewer decides on 10/11, yet the account changed roles on 05/11 or received a new grant on 09/11. Acting strictly from the snapshot without checking new state can:
+- Remove access **validly approved by a new assignment**.
+- Delete a group whose ID/owner changed in the app.
+- Miss direct grants created after the snapshot.
+- Re-add old access when reconciliation ignores the source.
 
-**Phải phân biệt:** `reviewSnapshotAt`, `decisionAt`, `executedAt`, `verifiedAt` và `effectiveAt`. Nếu có thay đổi quan trọng giữa các mốc, cần **revalidate phạm vi** hoặc escalated review theo policy.
+**Distinguish:** `reviewSnapshotAt`, `decisionAt`, `executedAt`, `verifiedAt`, and `effectiveAt`. If major changes occur between milestones, **revalidate scope** or escalate review per policy.
 
-### 4.2. Người duyệt có thẩm quyền
+### 4.2. Authorized Reviewers
 
-- Manager xác nhận người còn cần quyền cho công việc không.
-- App/resource owner xác nhận role và scope đúng không.
-- Data owner xác nhận access tới dữ liệu nhạy cảm.
-- Security/IGA xác nhận SoD, đặc quyền và policy.
+- Manager confirms whether the person still needs access for work.
+- App/resource owner confirms role and scope accuracy.
+- Data owner confirms access to sensitive data.
+- Security/IGA confirms SoD, privileges, and policy.
 
-Không để beneficiary **tự chứng nhận** quyền nhạy cảm của mình nếu chính sách yêu cầu reviewer độc lập. Hai account của cùng một người không phải hai approver khác nhau. Cần có **delegation/alternate approver** rõ khi owner vắng mặt.
+Do not let a beneficiary **self-certify** sensitive privileges when policy requires an independent reviewer. Two accounts of the same human are not two distinct approvers. Define clear **delegation/alternate approvers** when owners are away.
 
-## 5. Quyết định REVOKE phải cụ thể đến đâu?
+## 5. How Specific Must a REVOKE Decision Be?
 
-Một quyết định có thể ở ba độ chi tiết:
+A decision can operate at three levels of granularity:
 
-| Granularity | Ví dụ | Lưu ý |
+| Granularity | Example | Note |
 | --- | --- | --- |
-| **Account-level** | “Không còn được vào ERP”. | Có thể cần disable account, sessions, local login, API tokens. |
-| **Entitlement-level** | “Gỡ role `InvoiceApprover` trên ERP”. | Không được disable toàn account nếu còn role hợp lệ. |
-| **Effective-permission-level** | “Không còn `payment:approve` trong tenant-vn qua bất kỳ đường nào”. | Phải kiểm tra mọi assigned/inherited/direct grant. |
+| **Account-level** | “No longer permitted in ERP”. | May require disabling account, sessions, local login, API tokens. |
+| **Entitlement-level** | “Remove `InvoiceApprover` role on ERP”. | Must not disable the whole account if valid roles remain. |
+| **Effective-permission-level** | “No longer hold `payment:approve` in tenant-vn via any path”. | Must check all assigned/inherited/direct grants. |
 
-Quyết định phải có **beneficiary, target, permission/role/group, scope, source và effective deadline**. Nếu reviewer chỉ nhìn một nhãn “Finance” không rõ role nào, hệ thống phải bổ sung thông tin chứ không tự mở rộng phạm vi thu hồi.
+Decisions must include **beneficiary, target, permission/role/group, scope, source, and effective deadline**. If a reviewer only sees a label “Finance” without knowing which role, the system must enrich context rather than expanding revocation scope arbitrarily.
 
-### 5.1. REVOKE và REDUCE khác nhau
+### 5.1. REVOKE vs. REDUCE
 
-- **REVOKE:** loại bỏ grant/đường quyền không còn căn cứ.
-- **REDUCE:** thay grant rộng bằng cấu hình hẹp hơn.
+- **REVOKE:** eliminates an entitlement/access path that no longer has a basis.
+- **REDUCE:** replaces a broad grant with a narrower configuration.
 
-Ví dụ role `GlobalReportExporter` có thể được giảm xuống `FinanceReportReader` trong tenant-vn. Một cutover an toàn cần **bảo đảm quyền hẹp hợp lệ tồn tại**, sau đó thu hồi role rộng và chứng minh việc đọc hợp lệ vẫn hoạt động trong khi export-all đã bị chặn. Không “rollback” bằng cách cấp lại GlobalAdmin vĩnh viễn nếu cấu hình hẹp thiếu một permission.
+For example, `GlobalReportExporter` can be reduced to `FinanceReportReader` in `tenant-vn`. A safe cutover ensures **the valid narrow entitlement exists**, then revokes the broad role and proves valid reads still work while export-all is blocked. Never “roll back” by permanently re-granting GlobalAdmin if the narrow configuration missed one permission.
 
-### 5.2. Exception phải có cấu trúc
+### 5.2. Exceptions Must Be Structured
 
-Một quyền được reviewer đánh dấu REVOKE nhưng còn cần 7 ngày để bàn giao chỉ có thể được giữ khi chính sách chấp nhận **exception có owner, lý do, scope, approval, thời hạn, compensating controls**. Không chuyển quyết định thành KEEP vĩnh viễn chỉ vì application owner hứa sẽ xử lý sau.
+Access marked REVOKE by a reviewer yet still needed for a 7-day handover can be retained only if policy allows an **exception with owner, rationale, scope, approval, expiration, and compensating controls**. Never turn the decision into a permanent KEEP just because the app owner promises to handle it later.
 
-## 6. End-to-end workflow từ chứng nhận đến thu hồi
+## 6. End-to-End Workflow from Certification to Revocation
 
 ~~~mermaid
 flowchart TD
@@ -161,64 +161,64 @@ flowchart TD
     V --> G["Discover direct + indirect grant paths"]
     G --> P["Plan scoped revocation and impact"]
     P --> A{"Approval/SoD/ownership checks required?"}
-    A -->|Chưa đạt/không rõ| Q["Escalate, manual review or containment"]
-    A -->|Đạt| X["Execute via IdP / SCIM / app API / PAM / manual"]
+    A -->|Unmet/unclear| Q["Escalate, manual review or containment"]
+    A -->|Passed| X["Execute via IdP / SCIM / app API / PAM / manual"]
     X --> R["Readback actual account/role/group/credential state"]
     R --> E{"Effective access matches desired?"}
-    E -->|Có| F["VERIFIED + immutable audit"]
-    E -->|Không| M["REMEDIATION_REQUIRED with owner/SLA"]
+    E -->|Yes| F["VERIFIED + immutable audit"]
+    E -->|No| M["REMEDIATION_REQUIRED with owner/SLA"]
     M --> X
     Q --> P
 ~~~
 
-Lưu ý: đây là đường tham khảo. Một **Leaver khẩn hoặc quyền nguy hiểm đang vi phạm policy** có thể cần chặn trước theo nguồn có thẩm quyền, **không chờ một approval cấp quyền mới**. Điều kiện approval trong sơ đồ là **phê duyệt có liên quan đến thay đổi/ngoại lệ nhạy cảm**, không phải một quyền veto tùy tiện chống lại revocation bắt buộc.
+Note: this is a reference path. An **urgent Leaver or dangerous out-of-policy access** may require immediate blocking via an authoritative source **without waiting for a new grant approval**. The approval gate in the diagram refers to **approvals tied to sensitive changes/exceptions**, not an arbitrary veto against mandatory revocation.
 
-### 6.1. Bước 1 — Chốt quyết định và phạm vi
+### 6.1. Step 1 — Lock Decision and Scope
 
-Lưu:
-- Campaign/review ID và decision ID.
-- Reviewer identity, authority và timestamp.
-- Beneficiary IAM identity, target account binding.
-- Grant/role/group ID, tenant và scope.
-- Decision: REVOKE hoặc REDUCE, effective deadline.
-- Business reason và risk severity.
-- Policy version và yêu cầu xác minh.
-- Owner/connector chịu trách nhiệm thực hiện.
+Record:
+- Campaign/review ID and decision ID.
+- Reviewer identity, authority, and timestamp.
+- Beneficiary IAM identity and target account binding.
+- Grant/role/group ID, tenant, and scope.
+- Decision: REVOKE or REDUCE, effective deadline.
+- Business rationale and risk severity.
+- Policy version and verification requirements.
+- Accountable execution owner/connector.
 
-### 6.2. Bước 2 — Tính current desired state
+### 6.2. Step 2 — Compute Current Desired State
 
-Kết hợp review decision với:
+Combine the review decision with:
 - Current HR/JML status.
-- Các assignment đang có hiệu lực.
-- Approval/exception còn hợp lệ.
+- Active valid assignments.
+- Active valid approvals/exceptions.
 - Role hierarchy/ABAC scope.
-- Các nguồn grant được phép.
+- Permitted grant sources.
 - System owner/automation guardrails.
 
-**Không cho phép một batch cũ ghi đè desired state mới** mà không reconcile. Đặc biệt, một quyền được review REVOKE ở project cũ có thể được approve lại trong assignment mới với scope khác — cần phân biệt rõ grant source.
+**Never allow a stale batch to overwrite newer desired state** without reconciling. In particular, an entitlement marked REVOKE in an old project may have been re-approved under a new assignment with a different scope—distinguish grant sources clearly.
 
-### 6.3. Bước 3 — Thực thi, readback và đóng
+### 6.3. Step 3 — Execute, Readback, and Close
 
-Thực thi ở **nguồn có quyền quản lý grant**, nhận target response, rồi đọc lại để kiểm tra. Nếu quyền đã mất do workflow khác, vẫn cần chứng minh trạng thái đích và ghi **ALREADY_COMPLIANT** hoặc kết quả phù hợp, tránh gửi thao tác phá hủy không cần thiết.
+Execute at the **source authoritative for managing the grant**, capture the target response, and read back to verify. If access already disappeared via another workflow, still prove target state and record **ALREADY_COMPLIANT** or the appropriate outcome, avoiding unnecessary destructive operations.
 
-**Không đồng nhất request accepted với effective revocation**. Với quyền admin hoặc dữ liệu nhạy cảm, cần kiểm tra cả **khả năng thực hiện hành động thực tế** ở scope mà review yêu cầu.
+**Do not equate request accepted with effective revocation.** For admin rights or sensitive data, also check **actual action capability** within the scope required by the review.
 
-## 7. Thu hồi group membership tại IdP/SCIM
+## 7. Revoking Group Membership at IdP/SCIM
 
-Một trường hợp phổ biến là reviewer quyết định User không còn nên thuộc một **group ứng dụng**.
+A common case is a reviewer deciding a User should no longer belong to an **application group**.
 
-### 7.1. Tìm đúng Group và User trước PATCH
+### 7.1. Locate the Exact Group and User Before PATCH
 
-IAM có thể biết:
+IAM may know:
 - `targetGroupId = g-prod-23`.
 - `targetUserId = u-9008`.
 - Group display name `ops-prod-deployers`.
 
-Dùng **ID đã xác minh tại đúng SCIM service provider/tenant**, không mặc định IAM person ID là SCIM User.id. Nếu chưa có ID, phải tra target theo cơ chế được hỗ trợ, đánh giá uniqueness/source; không tự gỡ “người đầu tiên trùng email”.
+Use **verified IDs at the right SCIM service provider/tenant**, never assuming the IAM person ID equals the SCIM `User.id`. If an ID is missing, look up the target via supported mechanisms, validating uniqueness/source; never remove “the first person matching email.”
 
-### 7.2. PATCH Group remove member
+### 7.2. PATCH Group Remove Member
 
-Ví dụ **SCIM 2.0** nếu provider hỗ trợ PATCH:
+Example in **SCIM 2.0** if the provider supports PATCH:
 
 ~~~http
 PATCH /scim/v2/Groups/g-prod-23 HTTP/1.1
@@ -239,36 +239,36 @@ Accept: application/scim+json
 }
 ~~~
 
-Ở đây:
-- `/Groups/g-prod-23` là **Group cần sửa**.
-- `members[value eq "u-9008"]` là **SCIM PATCH valuePath** chọn một member theo target User ID.
-- `remove` yêu cầu gỡ membership.
-- Hỗ trợ, mã response và hành vi khi member không tồn tại có thể khác nhau theo provider.
-- Sau thao tác, cần **GET lại Group/membership** và đối soát quyền tại ứng dụng.
+Here:
+- `/Groups/g-prod-23` is the **Group to update**.
+- `members[value eq "u-9008"]` is a **SCIM PATCH valuePath** selecting one member by target User ID.
+- `remove` requests membership removal.
+- Support, response codes, and behavior when the member is absent vary by provider.
+- Afterwards, **GET the Group/membership again** and reconcile permissions at the application.
 
-**SCIM không chuẩn hóa đầy đủ mọi semantics role hierarchy, dynamic group hoặc quyền đặc biệt của từng sản phẩm.** Một PATCH Group thành công không bảo đảm local role, personal access token hoặc session cũ đều mất quyền.
+**SCIM does not standardize all role hierarchy semantics, dynamic groups, or product-specific privileges.** A successful Group PATCH does not guarantee local roles, personal access tokens, or old sessions lost access.
 
-### 7.3. Phân biệt IdP group và target group
+### 7.3. Distinguishing IdP Group vs. Target Group
 
-| Nguồn | Gỡ ở đâu? | Điều cần kiểm tra |
+| Source | Where to Remove? | What to Check |
 | --- | --- | --- |
-| **Group authoritative tại IdP** | IdP/directory, rồi chờ connector provisioning. | IdP membership, target membership, session/claim. |
-| **SCIM Group target authoritative** | Target API/SCIM theo hợp đồng. | Target Group ID, member list, local role mapping. |
-| **Dynamic group** | Policy/attributes tạo điều kiện membership. | Source attribute/rule; gỡ manual có thể bị tự thêm lại. |
-| **Nested group** | Group con/cha hoặc app membership engine. | Đường kế thừa effective; gỡ một nhánh có đủ không. |
-| **Direct role tại app** | App-specific admin/API. | SCIM Group readback không thay thế app role readback. |
+| **IdP-authoritative group** | IdP/directory, then await connector provisioning. | IdP membership, target membership, sessions/claims. |
+| **SCIM target-authoritative group** | Target API/SCIM per contract. | Target Group ID, member list, local role mapping. |
+| **Dynamic group** | Policy/attributes generating membership criteria. | Source attributes/rules; manual removal may auto-re-add. |
+| **Nested group** | Child/parent groups or app membership engine. | Effective inheritance path; is removing one branch enough? |
+| **App-direct role** | App-specific admin/API. | SCIM Group readback does not replace app role readback. |
 
-**Nguồn có thẩm quyền phải rõ.** Nếu IdP là source và connector mỗi đêm đồng bộ, gỡ trực tiếp ở target có thể bị **re-provision**. Sửa đúng source, theo dõi downstream và kiểm tra drift.
+**Authoritative source must be clear.** If the IdP is the source and a nightly connector syncs, removing directly at the target may get **re-provisioned**. Fix the right source, monitor downstream, and check for drift.
 
-## 8. Thu hồi role, direct grant và quyền kế thừa RBAC
+## 8. Revoking Roles, Direct Grants, and RBAC Inherited Access
 
-### 8.1. Role trực tiếp
+### 8.1. Direct Roles
 
-Khi review nói “gỡ `ProductionOperator` khỏi Lan”, thao tác thông thường là **xóa User–Role Assignment** của Lan trong scope xác định. Không phải xóa **role definition** `ProductionOperator` khỏi toàn bộ hệ thống — điều đó có thể làm nhiều người khác mất quyền.
+When a review says “remove `ProductionOperator` from Lan,” the usual operation is **deleting Lan's User–Role Assignment** in the specified scope. Never delete the `ProductionOperator` **role definition** system-wide—that would strip access from many other people.
 
-### 8.2. Role hierarchy làm quyền tồn tại gián tiếp
+### 8.2. Role Hierarchies Keep Access Alive Indirectly
 
-Giả sử:
+Suppose:
 
 ~~~text
 PlatformAdmin >= PlatformOperator >= PlatformViewer
@@ -280,27 +280,27 @@ User assignments:
 IncidentResponder >= PlatformViewer
 ~~~
 
-Gỡ `PlatformAdmin` sẽ loại quyền operator kế thừa nếu không còn đường khác, nhưng Lan có thể vẫn có `PlatformViewer` qua `IncidentResponder`. Nếu mục tiêu chỉ REVOKE `PlatformAdmin`, quyền xem qua incident role có thể vẫn hợp lệ. Nếu mục tiêu **không còn bất kỳ production access**, phải rà soát cả incident role, direct grants và policy khác.
+Removing `PlatformAdmin` strips inherited operator rights if no other path remains, yet Lan may still keep `PlatformViewer` via `IncidentResponder`. If the goal was only to REVOKE `PlatformAdmin`, viewer rights via the incident role may remain valid. If the goal is **no production access at all**, check the incident role, direct grants, and other policies too.
 
-### 8.3. Không sửa cạnh hierarchy toàn cục để thu hồi một User
+### 8.3. Do Not Edit Global Hierarchy Edges to Revoke One User
 
-Thay đổi `Senior >= Junior` ảnh hưởng **mọi user có Senior hoặc ancestor roles**, có thể gây overgrant/overrevoke hàng loạt. Review cấp User thường nên thực hiện ở **assignment/grant source**. Sửa toàn bộ hierarchy chỉ khi có **role design change** được đánh giá riêng, approved impact analysis và target verification.
+Changing `Senior >= Junior` affects **every user with Senior or ancestor roles**, risking mass over-grant or over-revocation. User-level reviews should usually execute at the **assignment/grant source**. Modify global hierarchy only under a separately evaluated **role design change** with approved impact analysis and target verification.
 
-### 8.4. Direct/resource policy grants
+### 8.4. Direct/Resource Policy Grants
 
-Các nền tảng cloud/DB/Kubernetes có thể chứa quyền:
-- IAM resource policy.
-- Database GRANT.
-- Kubernetes RoleBinding/ClusterRoleBinding.
-- Delegated permission hoặc impersonation.
-- Owner privilege đối với resource.
-- Service principal role assignment.
+Cloud/DB/Kubernetes platforms can hold privileges via:
+- IAM resource policies.
+- Database GRANTs.
+- Kubernetes RoleBindings/ClusterRoleBindings.
+- Delegated permissions or impersonation.
+- Owner privileges on resources.
+- Service principal role assignments.
 
-Không phải tất cả các quyền trên đều thể hiện thành SCIM Group. Cần provider-specific inventory, executor có thẩm quyền và readback đúng resource/namespace.
+Not all of these map to SCIM Groups. Provider-specific inventories, authorized executors, and namespace/resource-scoped readback are required.
 
-## 9. ABAC, dynamic entitlement và điều kiện theo ngữ cảnh
+## 9. ABAC, Dynamic Entitlements, and Contextual Conditions
 
-**ABAC** quyết định access dựa trên **subject, resource, action, environment attributes**. Người dùng có thể còn role `ReportReader` nhưng bị từ chối đọc dữ liệu cũ sau Mover nhờ condition `subject.department == resource.department`.
+**ABAC** decides access based on **subject, resource, action, and environment attributes**. A user may retain `ReportReader` yet be denied reading old data after Mover due to `subject.department == resource.department`.
 
 ~~~text
 allowRead =
@@ -311,227 +311,227 @@ allowRead =
     AND subject.clearanceRank >= resource.classificationRank
 ~~~
 
-**Đây là pseudocode**, không phải định dạng SCIM/OPA/Cedar/XACML bắt buộc. Các thuộc tính cần được lấy từ nguồn đáng tin.
+**This is pseudocode**, not a mandatory SCIM/OPA/Cedar/XACML format. Attributes must come from trustworthy sources.
 
-### 9.1. Tại sao ABAC Deny chưa phải là thu hồi entitlement?
+### 9.1. Why ABAC Deny Is Not Entitlement Revocation
 
-Một role vẫn tồn tại tại target, có thể được ứng dụng khác sử dụng không áp cùng policy; token cũ có thể mang claim của bộ phận cũ. Khi recertification xác định **role không còn căn cứ**, phải **deprovision role/group** chứ không chỉ dựa vào một condition đang từ chối.
+A role remaining at the target may be used by another application lacking the same policy; old tokens may still hold claims of the prior department. When recertification determines a **role lacks justification**, **deprovision the role/group** rather than relying solely on a currently denying condition.
 
-### 9.2. Không tự xóa thuộc tính HRIS để chặn quyền
+### 9.2. Do Not Fake HRIS Attributes to Block Access
 
-Nếu muốn thu hồi quyền vào một ứng dụng, đừng sửa `department` giả từ Finance thành Unknown hoặc xóa manager ID để làm policy Deny. Cần sửa **grant/assignment** đúng nguồn, hoặc áp account lock/deny policy phù hợp với quyết định đã được duyệt.
+To revoke access to an app, never forge `department` from Finance to Unknown or wipe a manager ID to trigger a policy Deny. Modify the **grant/assignment** at the proper source, or apply an account lock/deny policy matching the approved decision.
 
-Dữ liệu HRIS phải phản ánh **thực tế nhân sự**, không bị dùng như “công tắc quyền” ngoài quản trị.
+HRIS data must reflect **HR truth**, not be abused as an ungoverned “permission toggle.”
 
-## 10. Session, SSO và token sau khi thu hồi
+## 10. Sessions, SSO, and Tokens After Revocation
 
-**IdP/SSO** có thể chặn đăng nhập mới, nhưng **application session, OAuth access token, refresh token, PAT, SSH key hoặc certificate** có thể còn khả dụng.
+**IdP/SSO** can block new logins, while **application sessions, OAuth access tokens, refresh tokens, PATs, SSH keys, or certificates** may remain usable.
 
-### 10.1. Mốc thời gian ví dụ
+### 10.1. Example Timeline
 
 ~~~text
-08:00  User nhận access token có quyền production, exp=09:00
-08:10  Reviewer quyết định REVOKE production access
-08:12  IAM gỡ group ở IdP
-08:14  SCIM target đã gỡ membership
-08:15  Resource server chỉ kiểm JWT signature/exp từ token cũ
-09:00  Access token hết hạn nếu không có kiểm soát khác
+08:00  User obtains access token with production privileges, exp=09:00
+08:10  Reviewer decides REVOKE production access
+08:12  IAM removes group at IdP
+08:14  SCIM target removes membership
+08:15  Resource server checks only JWT signature/exp from old token
+09:00  Access token expires if no other control exists
 
-08:14 đến 09:00: có thể tồn tại residual access
-nếu ứng dụng không đánh giá lại quyền hoặc có cơ chế chặn khác.
+08:14 to 09:00: residual access may exist
+unless the application re-evaluates rights or enforces blocking.
 ~~~
 
-Token được ký hợp lệ chứng minh issuer đã phát hành nó; **không chứng minh quyền vẫn được phép ở thời điểm hiện tại**. Cần hiểu kiến trúc thực tế: short-lived tokens, introspection, revocation, session invalidation, forced reauthentication hoặc policy check mỗi request theo khả năng.
+A validly signed token proves the issuer minted it; **it does not prove access remains permitted at the current instant**. Understand actual architecture: short-lived tokens, introspection, revocation, session invalidation, forced reauthentication, or per-request policy evaluation as supported.
 
-### 10.2. Các lớp cần kiểm tra khi recertify privileged access
+### 10.2. Layers to Check When Recertifying Privileged Access
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| IdP/directory | Group/role/assignment đã gỡ chưa? |
-| Application | Local role/entitlement có còn không? |
-| PAM | Eligibility/JIT activation đã revoke? |
-| Session | Phiên SSH/RDP/DB/admin UI có còn cho thao tác? |
-| OAuth tokens | Access/refresh tokens hoặc token grants còn hợp lệ? |
-| API key/PAT | Credential cá nhân có còn scope nhạy cảm? |
-| Direct resource policy | Có đường quyền ngoài IAM không? |
-| Effective-access test | Hành động bị cấm có thật sự bị chặn? |
+| IdP/directory | Have groups/roles/assignments been removed? |
+| Application | Do local roles/entitlements remain? |
+| PAM | Have eligibility/JIT activations been revoked? |
+| Session | Do SSH/RDP/DB/admin UI sessions still permit actions? |
+| OAuth tokens | Are access/refresh tokens or grants still valid? |
+| API key/PAT | Do personal credentials retain sensitive scopes? |
+| Direct resource policy | Are there access paths outside IAM? |
+| Effective-access test | Are disallowed actions genuinely blocked? |
 
-Không phải mọi sản phẩm hỗ trợ hủy mọi JWT ngay. Phải đặt **revocation SLA** theo rủi ro và có containment khi không thể đạt hạn yêu cầu.
+Not all products support immediate cancellation of every JWT. Set risk-based **revocation SLAs** and containment where immediate revocation is infeasible.
 
-### 10.3. Không nhầm ID token và access token
+### 10.3. Do Not Confuse ID Tokens with Access Tokens
 
-Trong OIDC, **ID token** dành cho xác thực ở relying party, còn **OAuth access token** dành cho truy cập resource server. Khi kiểm tra quyền API, không được dùng ID token như credential thay access token. Kiểm chứng token cần issuer, audience, signature, expiration, binding và chính sách phù hợp.
+In OIDC, an **ID token** is for authentication at the relying party, while an **OAuth access token** is for accessing the resource server. When verifying API access, never accept an ID token as a substitute credential for an access token. Token validation must check issuer, audience, signature, expiration, binding, and policy.
 
-## 11. Thu hồi qua PAM/JIT và đặc quyền
+## 11. Revocation Across PAM/JIT and High Privileges
 
-**Privileged Access Management (PAM)** có thể quản lý eligibility, activation, credential vault và brokered session. Khi reviewer REVOKE một quyền admin:
+**Privileged Access Management (PAM)** may govern eligibility, activations, credential vaults, and brokered sessions. When a reviewer selects REVOKE on an admin right:
 
-1. Gỡ **standing privileged grant** hoặc role rộng không còn cần.
-2. Gỡ **PAM eligibility** để user không xin lại activation trái policy.
-3. Thu hồi **JIT activation** còn mở nếu không hợp lệ.
-4. Kết thúc hoặc giới hạn **privileged sessions** theo khả năng.
-5. Đánh giá credential đã checkout, token/SSH key hoặc local admin account ngoài PAM.
-6. Kiểm tra **privileged action thực tế** đã bị chặn.
-7. Ghi owner, reason, timestamp và remediation nếu còn residual access.
+1. Remove **standing privileged grants** or unneeded broad roles.
+2. Remove **PAM eligibility** so the user cannot request out-of-policy re-activation.
+3. Revoke open **JIT activations** if invalid.
+4. Terminate or restrict **privileged sessions** as supported.
+5. Inspect checked-out credentials, tokens/SSH keys, or local admin accounts outside PAM.
+6. Verify **actual privileged actions** are blocked.
+7. Record owner, reason, timestamp, and remediation if residual access persists.
 
-### 11.1. JIT expiry khác revocation verified
+### 11.1. JIT Expiry vs. Verified Revocation
 
-Một JIT grant có `expiresAt=10:45` nhưng session kéo dài tới 11:00 vẫn thực thi `service:restart` thì **chưa đạt mục tiêu** nếu policy yêu cầu hết quyền lúc 10:45. Cần verify target enforcement chứ không chỉ state của ticket hoặc PAM UI.
+A JIT grant with `expiresAt=10:45` where a session continues until 11:00 executing `service:restart` has **not met the objective** if policy requires access to cease at 10:45. Verify target enforcement rather than only ticket or PAM UI status.
 
-### 11.2. Break-glass
+### 11.2. Break-Glass
 
-Account break-glass có thể cần tồn tại để khôi phục khi IdP/PAM lỗi. Recertification phải đánh giá:
-- Vì sao cần, ai là owner.
-- Những người có khả năng dùng và cơ chế bảo vệ credential.
+Break-glass accounts may need to remain available for recovery when IdP/PAM fails. Recertification must evaluate:
+- Why needed, who owns it.
+- Who can use it and credential custody controls.
 - Scope, alerting, logging, rotation, post-use review.
-- Đường truy cập có phụ thuộc thành phần sẽ bị sự cố không.
-- Mức quyền rộng nào có căn cứ, ngoại lệ có thời hạn/kỳ kiểm tra hay không.
+- Whether its access path depends on components subject to the outage.
+- Which broad privileges are justified, and whether time-bound exceptions/review cycles exist.
 
-**Không tự xóa break-glass account** chỉ vì ít dùng trong log, nhưng cũng không dùng “emergency” làm lý do giữ GlobalAdmin thường trực không kiểm soát.
+**Never auto-delete a break-glass account** just because logs show rare usage, nor use “emergency” as an excuse for unchecked standing GlobalAdmin.
 
-## 12. Joiner: sửa grant sai trong đợt rà soát đầu tiên
+## 12. Joiner: Fixing Erroneous Grants in the First Review Cycle
 
-Trong **Joiner**, HRIS/sponsor xác nhận identity và assignment có hiệu lực. Quyền baseline có thể provision tự động theo RBAC/ABAC; các quyền nhạy cảm cần approval.
+In **Joiner**, HRIS/sponsors confirm identity and effective assignments. Baseline access can provision automatically via RBAC/ABAC; sensitive access requires approval.
 
-Một review đầu kỳ có thể phát hiện:
-- Tài khoản bị tạo trong sai tenant.
-- Role `Admin` được gán thay `Viewer`.
-- Quyền pre-start/onboarding vẫn còn sau ngày bắt đầu.
-- Group cấp cho nhân viên trước đó được tái sử dụng.
-- Account target trùng email nhưng không phải cùng người.
+An initial review may uncover:
+- Account created in the wrong tenant.
+- `Admin` role assigned instead of `Viewer`.
+- Pre-start/onboarding permissions remaining after start date.
+- Group assigned to an earlier employee reused.
+- Target account matching email yet belonging to a different person.
 
-**Cách xử lý:** xác minh person–target binding, thu hồi grant sai theo nguồn có thẩm quyền, không khóa nhầm account dùng chung hoặc xóa toàn bộ user khi chỉ cần gỡ một role. Nếu identity liên kết sai, ưu tiên **identity correlation review và containment** trước thao tác phá hủy.
+**How to handle:** verify person–target binding, revoke the erroneous grant at the authoritative source, and avoid locking shared accounts or deleting the entire user when only one role needs removal. If identity correlation is wrong, prioritize **identity correlation review and containment** before destructive operations.
 
-### 12.1. Pre-start và quyền có hiệu lực
+### 12.1. Pre-Start vs. Effective Access
 
-Account có thể được tạo sớm để đăng ký MFA, nhưng production entitlements phải tuân thủ `effectiveFrom` và approval. Một review thấy role production active trước start date là cơ sở để **chặn/sửa entitlement sớm**, ngay cả khi nhân viên vẫn sẽ đến làm.
+An account may be created early for MFA enrollment, yet production entitlements must obey `effectiveFrom` and approvals. A review finding active production roles prior to start date warrants **blocking/fixing premature entitlements**, even if the employee is still joining.
 
-## 13. Mover: kiểm soát privilege accumulation
+## 13. Mover: Controlling Privilege Accumulation
 
-**Mover** là khi nhân viên đổi vai trò, phòng ban, vị trí hoặc dự án. Tình huống điển hình là **quyền mới được thêm, quyền cũ không được gỡ**.
+**Mover** occurs when an employee changes role, department, location, or project. The classic failure is **new access added while old access stays**.
 
 ### 13.1. KEEP / REMOVE / GRANT / REVIEW
 
-| Loại | Ví dụ | Xử lý |
+| Category | Example | Handling |
 | --- | --- | --- |
-| **KEEP** | `AllEmployees`. | Giữ nếu vẫn hợp lệ. |
-| **REMOVE** | `OpsProductionOperator`. | Deprovision theo effectiveAt và verify. |
-| **GRANT** | `FinanceReportReader`. | Cấp sau policy/approval/SoD. |
-| **REVIEW** | `CloudAdmin`, JIT exception, quyền hỗ trợ dự án. | Kiểm tra scope, expiration và owner. |
+| **KEEP** | `AllEmployees`. | Retain if still valid. |
+| **REMOVE** | `OpsProductionOperator`. | Deprovision per `effectiveAt` and verify. |
+| **GRANT** | `FinanceReportReader`. | Provision after policy/approval/SoD. |
+| **REVIEW** | `CloudAdmin`, JIT exception, project support rights. | Inspect scope, expiration, and owner. |
 
-Một quyết định REVOKE của campaign có thể trùng với **Mover event**. Cần tránh hai job xung đột và ghi được source event cho mỗi thay đổi.
+A campaign REVOKE decision may overlap with a **Mover event**. Prevent conflicting jobs and record the source event for each change.
 
-### 13.2. Không chờ role mới được approve mới gỡ role cũ
+### 13.2. Do Not Wait for New Role Approval to Remove Old Roles
 
-Nếu quyền Operations đã hết căn cứ, IAM phải xử lý thu hồi theo policy **độc lập** với việc quyền Finance mới đang chờ phê duyệt. Việc bàn giao trong 7 ngày, nếu được phép, phải là **exception có owner, quyền hẹp và hạn**, không phải giữ `OpsAdmin` vô thời hạn.
+If Operations access has lost its basis, IAM must execute revocation per policy **independently** of pending Finance approvals. A 7-day handover, if allowed, must be an **exception with owner, narrow scope, and expiry**, not keeping `OpsAdmin` indefinitely.
 
-### 13.3. SoD khi chuyển nhiệm vụ
+### 13.3. SoD When Changing Duties
 
-Chuyển từ tạo thanh toán sang phê duyệt đòi hỏi xem `payment:create` và `payment:approve` có xung đột qua **role hierarchy, direct grants hoặc group**. Trước khi kích hoạt role mới, cần theo policy **thu hồi và xác minh quyền cũ**, hoặc có compensating controls/exception riêng khi được phép.
+Moving from payment creation to approval requires checking whether `payment:create` and `payment:approve` conflict via **role hierarchy, direct grants, or groups**. Before activating the new role, **revoke and verify old privileges** per policy, or enforce explicit compensating controls/exceptions where allowed.
 
-## 14. Leaver: không để campaign trì hoãn offboarding
+## 14. Leaver: Never Let Campaigns Delay Offboarding
 
-Khi HRIS/contractor source xác nhận **Leaver** có hiệu lực, mục tiêu là chặn các đường truy cập phải bị chặn **đúng SLA**, không chờ kỳ recertification tiếp theo hay người rà soát bấm nút.
+When HRIS/contractor sources confirm an effective **Leaver**, the goal is blocking required access paths **within SLA**, without waiting for the next recertification cycle or a reviewer click.
 
-### 14.1. Hai workflow liên quan nhưng khác trigger
+### 14.1. Two Related Workflows with Different Triggers
 
-- **Scheduled recertification**: rà soát các quyền đã cấp theo kỳ hoặc dựa trên risk.
-- **Event-driven deprovisioning**: xử lý ngay khi JML state yêu cầu, nhất là Leaver và Mover nhạy cảm.
+- **Scheduled recertification**: periodic or risk-based review of granted entitlements.
+- **Event-driven deprovisioning**: immediate execution when JML state demands, especially Leavers and sensitive Movers.
 
-Kết quả recertification có thể phát hiện lỗi offboarding cũ, nhưng **không thay thế nguồn Leaver có thẩm quyền**.
+Recertification may catch past offboarding failures, yet **never replaces authoritative Leaver sources**.
 
-### 14.2. Leaver có thể có nhiều account
+### 14.2. Leavers Can Have Multiple Accounts
 
-| Loại | Kiểm soát |
+| Type | Control |
 | --- | --- |
-| IdP SSO account | Chặn login mới theo policy. |
-| SCIM User/Group ở SaaS | Disable account/gỡ entitlements và readback. |
+| IdP SSO account | Block new sign-ins per policy. |
+| SCIM User/Group in SaaS | Disable account/remove entitlements and readback. |
 | Local app account | Disable independent login/credentials. |
-| Privileged account | Revoke admin role, PAM eligibility và sessions. |
-| OAuth tokens/PAT/API keys | Revoke/expire theo khả năng hệ thống. |
-| SSH keys/certificates | Thu hồi, rotate hoặc chặn theo risk. |
-| Delegations/temporary grants | Hủy grant còn active. |
-| Service/workload ownership | Bàn giao owner, revoke quyền quản lý cá nhân. |
+| Privileged account | Revoke admin roles, PAM eligibility, and sessions. |
+| OAuth tokens/PATs/API keys | Revoke/expire per system capability. |
+| SSH keys/certificates | Revoke, rotate, or block per risk. |
+| Delegations/temporary grants | Cancel active grants. |
+| Service/workload ownership | Hand over owner, revoke personal management rights. |
 
-**Không xóa ngay mọi tài khoản dịch vụ** mà người nghỉ từng quản lý nếu workload vẫn phục vụ doanh nghiệp. Thu hồi quyền **cá nhân**, đánh giá credential bị lộ, chuyển owner và review quyền workload.
+**Do not immediately delete every service account** the departed person managed if the workload still serves the business. Revoke **personal** access, assess exposed credentials, transfer ownership, and review workload privileges.
 
-## 15. Service account và non-human identity trong recertification
+## 15. Service Accounts and Non-Human Identities in Recertification
 
-**Service accounts, workload identities, service principals và automation identities** có thể không có nhân sự HR tương ứng nhưng lại giữ quyền rất rộng. Đợt review cần có **owner/team và mục đích sử dụng**.
+**Service accounts, workload identities, service principals, and automation identities** may lack an HR employee counterpart while holding broad access. Reviews require an **owner/team and business purpose**.
 
-### 15.1. Những câu hỏi review riêng cho workload
+### 15.1. Workload-Specific Review Questions
 
-1. Workload còn chạy và có mục đích kinh doanh được xác nhận không?
-2. Owner team/sponsor hiện là ai?
-3. Quyền đã cấp có rộng hơn resource/action thật sự dùng không?
-4. Có long-lived secret, PAT hoặc admin role không cần thiết?
-5. Có thể dùng workload identity federation/managed identity hoặc credential ngắn hạn không?
-6. Tài khoản có bị bỏ rơi khi người owner cũ nghỉ việc không?
-7. Có phương án rollback và kiểm thử không làm gián đoạn nghiệp vụ?
+1. Is the workload still running with a confirmed business purpose?
+2. Who is the current owner team/sponsor?
+3. Are granted permissions broader than actually used resources/actions?
+4. Are there unneeded long-lived secrets, PATs, or admin roles?
+5. Can workload identity federation/managed identities or short-lived credentials be used?
+6. Was the account abandoned when a former owner left?
+7. Is there a rollback and test plan that avoids business disruption?
 
-### 15.2. Ví dụ giảm quyền workload
+### 15.2. Example: Reducing Workload Access
 
 ~~~text
 Workload: billing-etl
-Current: DatabaseSuperuser trên toàn DB
+Current: DatabaseSuperuser across entire DB
 Actual job:
-  - SELECT view hóa đơn của tenant-vn
-  - INSERT bảng summary
-  - Không tạo schema/user, không đọc secret khác
+  - SELECT invoice views of tenant-vn
+  - INSERT summary table
+  - No schema/user creation, no reading other secrets
 
 Recertification decision: REDUCE
 Desired:
-  - SELECT đúng view/tenant hợp lệ
-  - INSERT đúng bảng
-  - Không DDL, không manage roles, không read-all
-  - Credential trust/owner/expiry rõ
+  - SELECT on exact valid views/tenant
+  - INSERT on exact table
+  - No DDL, no role management, no read-all
+  - Clear credential trust/owner/expiry
 ~~~
 
-Không xóa account đang chạy chỉ vì phát hiện overprivilege. Có thể **provision quyền hẹp trước**, kiểm thử tác vụ hợp lệ, rồi thu hồi superuser và xác minh không còn quyền ngoài scope.
+Do not delete a running account simply upon finding overprivilege. **Provision narrow access first**, test valid job operations, then revoke superuser and verify out-of-scope access fails.
 
-### 15.3. Shared accounts
+### 15.3. Shared Accounts
 
-Với một account `root`/`Administrator` được nhiều người dùng, review row theo “owner account” chưa đủ xác định người đang thực sự sử dụng. Cần IAM-person binding qua PAM/session broker, credential rotation, audit và đánh giá chuyển sang named privileged accounts.
+For a `root`/`Administrator` account used by multiple people, a review row listing “account owner” is insufficient to identify actual operators. Require IAM-person binding via PAM/session brokers, credential rotation, auditing, and migration toward named privileged accounts.
 
-## 16. Exception, appeal và quyền bị tranh chấp
+## 16. Exceptions, Appeals, and Disputed Entitlements
 
-Một reviewer có thể đánh dấu REVOKE nhưng beneficiary cho rằng quyền vẫn cần. Quy trình hợp lý không phải tự động bỏ decision; thay vào đó cần:
+A reviewer may mark REVOKE while the beneficiary argues access is still needed. Proper procedure is not silently dropping the decision; instead:
 
-- Lưu review decision và căn cứ.
-- Cho owner/bên liên quan nộp **appeal/new access request** với business justification.
-- Re-evaluate eligibility, least privilege, SoD và risk.
-- Phê duyệt exception theo thẩm quyền, scope, effective time và compensating controls.
-- Quy định thời điểm revocation có thể tạm hoãn **nếu chính sách cho phép**.
-- Ghi audit ai đã cho giữ quyền và vì sao.
-- Khi exception hết hạn, revoke và readback.
+- Preserve the review decision and rationale.
+- Allow the owner/stakeholder to submit an **appeal/new access request** with business justification.
+- Re-evaluate eligibility, least privilege, SoD, and risk.
+- Approve an exception per authority, scope, effective time, and compensating controls.
+- Define when revocation may pause **if policy allows**.
+- Audit who allowed retention and why.
+- When the exception expires, revoke and readback.
 
-**Với Leaver hoặc quyền nguy hiểm đang bị lạm dụng, không trì hoãn containment chỉ vì có appeal đang chờ**, trừ trường hợp được quản trị rõ theo chính sách áp dụng.
+**For Leavers or dangerous privileges under abuse, do not delay containment merely because an appeal is pending**, unless explicitly governed under applicable policy.
 
-### 16.1. Quyền cần thiết nhưng reviewer không đủ dữ liệu
+### 16.1. Needed Access Where Reviewer Lacks Data
 
-Có thể yêu cầu bằng chứng, escalated review hoặc safe temporary limitation. Không suy `KEEP` từ việc reviewer không trả lời, đặc biệt với quyền admin. Với quyền có tác động lớn, có thể áp **giới hạn/disable tạm** khi nguồn authority đủ căn cứ và policy cho phép, đồng thời bảo vệ tính sẵn sàng nghiệp vụ.
+Request evidence, escalate review, or apply safe temporary limitation. Never infer `KEEP` from reviewer non-response, especially for admin rights. For high-impact privileges, **temporary restriction/disabling** may apply when authority and policy permit while safeguarding availability.
 
-## 17. Thiết kế state machine để không đóng sớm
+## 17. Designing a State Machine to Prevent Premature Closure
 
-Một revocation record nên phản ánh các giai đoạn kỹ thuật:
+A revocation record should reflect technical stages:
 
-| State | Ý nghĩa | Không được hiểu là |
+| State | Meaning | Must Not Be Interpreted As |
 | --- | --- | --- |
-| `REVIEW_DECIDED_REVOKE` | Certifier đã quyết định loại quyền. | Target đã gỡ. |
-| `PENDING_SCOPE_VALIDATION` | Chưa xác minh identity, target và nguồn grant. | Có thể xóa theo email ngay. |
-| `READY_FOR_EXECUTION` | Desired state, scope và owner đã được xác định. | Quyền đã mất. |
-| `REVOKING` | Đang thực thi trên IdP/SCIM/app/PAM. | API result cuối cùng. |
-| `PENDING_PROPAGATION` | Source đã gỡ, chờ sync/cache/target. | Được Verified ngay. |
-| `PENDING_RECONCILIATION` | Chờ readback và kiểm tra effective access. | Mọi đường đã chặn. |
-| `VERIFIED_REVOKED` | Các tiêu chí thu hồi bắt buộc đã được xác minh. | Mọi access khác của user đều phải mất. |
-| `ALREADY_COMPLIANT` | Target đã không còn grant lúc kiểm tra. | Không cần chứng minh state. |
-| `REMEDIATION_REQUIRED` | Còn quyền hoặc lỗi cần owner xử lý. | Decision được phép bỏ qua. |
-| `EXCEPTION_ACTIVE` | Exception có authority, scope/time hợp lệ. | Giữ quyền vĩnh viễn. |
-| `SUPERSEDED` | Quyết định bị thay thế theo quy trình có audit. | Một batch cũ được tiếp tục chạy tùy ý. |
+| `REVIEW_DECIDED_REVOKE` | Certifier decided to remove access. | Target removed. |
+| `PENDING_SCOPE_VALIDATION` | Identity, target, and grant source not yet verified. | Safe to delete by email immediately. |
+| `READY_FOR_EXECUTION` | Desired state, scope, and owner defined. | Access gone. |
+| `REVOKING` | Executing on IdP/SCIM/app/PAM. | Final API outcome. |
+| `PENDING_PROPAGATION` | Source updated, awaiting sync/cache/target. | Immediately Verified. |
+| `PENDING_RECONCILIATION` | Awaiting readback and effective-access checks. | All paths blocked. |
+| `VERIFIED_REVOKED` | Required revocation criteria verified. | All other user access removed. |
+| `ALREADY_COMPLIANT` | Target already lacked grant when checked. | No need to prove state. |
+| `REMEDIATION_REQUIRED` | Access remains or error needs owner action. | Decision safely ignored. |
+| `EXCEPTION_ACTIVE` | Exception has valid authority and scope/time. | Permanent retention. |
+| `SUPERSEDED` | Decision replaced via audited process. | Old batch free to keep running. |
 
-Đây là **mô hình minh họa**, không phải bộ status chuẩn của SCIM hay IGA. Một sản phẩm có thể có state khác nhưng cần **phân biệt quyết định, thực thi và verification**.
+This is an **illustrative model**, not a standard SCIM or IGA status set. Products may use other states, yet must **distinguish decision, execution, and verification**.
 
-### 17.1. Sơ đồ chuyển trạng thái
+### 17.1. State Transition Diagram
 
 ~~~mermaid
 stateDiagram-v2
@@ -549,36 +549,36 @@ stateDiagram-v2
     VERIFIED_REVOKED --> [*]
 ~~~
 
-### 17.2. Đóng campaign khác đóng remediation
+### 17.2. Campaign Closure vs. Remediation Closure
 
-Một campaign recertification có thể **hoàn tất tất cả decisions**, nhưng còn 12 revocation tasks chưa Verified. Báo cáo cần tách:
+A recertification campaign may have **completed all decisions**, while 12 revocation tasks remain unverified. Reporting must separate:
 - `reviewCompletionRate`.
 - `revocationExecutionRate`.
 - `verifiedClosureRate`.
 - `overdueResidualAccessCount`.
 
-Không tuyên bố “100% access certified” như bằng chứng 100% quyền đã được thu hồi đúng hạn.
+Never claim “100% access certified” as evidence that 100% of unneeded access was revoked on time.
 
-## 18. Idempotency, concurrency và xử lý sự kiện đua
+## 18. Idempotency, Concurrency, and Race-Condition Handling
 
-Các hệ thống IdP, SCIM và application API thường bất đồng bộ. Một thao tác thu hồi cần có khả năng **retry an toàn**, chống ghi nhầm hoặc thay đổi quyền ngoài ý định.
+IdP, SCIM, and application APIs are often asynchronous. Revocation operations must support **safe retries**, preventing mis-writes or unintended permission changes.
 
-### 18.1. Tình huống dễ sai
+### 18.1. Error-Prone Scenarios
 
-| Tình huống | Hậu quả | Kiểm soát |
+| Scenario | Consequence | Control |
 | --- | --- | --- |
-| Connector timeout sau khi target đã gỡ membership. | Retry có thể báo lỗi không tồn tại. | Readback state trước retry; coi target đã đúng là success theo workflow. |
-| Một reviewer REVOKE trong khi manager approve quyền mới khác. | Gỡ nhầm assignment mới hợp lệ hoặc quyền bị thêm lại. | Phân biệt grant source và policy version; re-evaluate desired state. |
-| Mover event và campaign cùng thu hồi group. | Hai job cạnh tranh hoặc gửi patch lặp. | Idempotency key, target state reconciliation. |
-| Group thay đổi membership đồng thời. | PUT snapshot cũ xóa member người khác. | PATCH chọn phần tử, concurrency/ETag nếu hỗ trợ. |
-| Account email được tái sử dụng. | Thu hồi nhầm người mới. | Stable target ID và authoritative identity binding. |
-| Leaver tới hạn khi exception đang pending. | Người đã nghỉ vẫn giữ role. | JML state thắng theo policy; containment và hủy task cũ. |
-| Directory sync tự thêm user lại vào dynamic group. | Quyền trở lại sau một giờ. | Sửa nguồn policy/attribute; theo dõi re-grant. |
-| Reviewer sửa quyết định sau khi lệnh chạy. | Workflow mâu thuẫn. | Immutable decision events, supersede + new grant request. |
+| Connector timeout after target removed membership. | Retry may fail with not-found. | Readback state before retry; treat compliant target as workflow success. |
+| One reviewer REVOKEs while a manager approves a different new request. | Wrongly removes new valid assignment or re-adds old one. | Separate grant sources and policy versions; re-evaluate desired state. |
+| Mover event and campaign revoke same group concurrently. | Two competing jobs or duplicate patches. | Idempotency key, target state reconciliation. |
+| Group membership changes concurrently. | Stale snapshot PUT deletes someone else's member. | Targeted element PATCH, concurrency/ETag if supported. |
+| Account email gets reused. | Revokes wrong new user. | Stable target ID and authoritative identity binding. |
+| Leaver reaches cutoff while exception pending. | Departed user keeps role. | JML state prevails per policy; containment and cancel stale task. |
+| Directory sync re-adds user to dynamic group. | Access returns an hour later. | Fix policy/attribute source; monitor re-grants. |
+| Reviewer edits decision after command ran. | Conflicting workflow state. | Immutable decision events, supersede + new grant request. |
 
-### 18.2. Nguyên tắc desired-state reconciliation
+### 18.2. Desired-State Reconciliation Principle
 
-Một vòng lặp khái niệm:
+Conceptual loop:
 
 ~~~text
 for each revocationTask:
@@ -603,61 +603,61 @@ for each revocationTask:
         record REMEDIATION_REQUIRED with owner and deadline
 ~~~
 
-Đây là **pseudocode ý tưởng**, không phải thuật toán có thể chạy trực tiếp. Nhiều target không cung cấp API để liệt kê mọi credential/session hoặc test mọi permission; phải thiết kế evidence phù hợp từng hệ thống, không giả vờ kiểm chứng tuyệt đối.
+This is **conceptual pseudocode**, not directly runnable code. Many targets lack APIs to list every credential/session or test every permission; design evidence suited to each system without pretending absolute verification.
 
-### 18.3. Không dùng PUT mảng group từ snapshot cũ
+### 18.3. Never Use PUT of a Group Array from a Stale Snapshot
 
-Nếu group có 50 thành viên và một reviewer yêu cầu gỡ 1 người, gửi `PUT Group` thay toàn bộ `members` bằng dữ liệu snapshot cũ có thể xóa nhầm người mới hoặc thêm lại người vừa được gỡ. Nếu provider hỗ trợ, dùng **PATCH targeted remove**; khi phải replace, cần **version/If-Match, reconciliation và readback**.
+If a group has 50 members and a reviewer requests removing 1 person, sending `PUT Group` replacing all `members` from an old snapshot can delete newly added members or re-add someone just removed. Where supported, use **targeted PATCH remove**; when replacement is unavoidable, enforce **version/`If-Match`, reconciliation, and readback**.
 
-### 18.4. Không retry vô hạn
+### 18.4. Do Not Retry Infinitely
 
-Với `401/403` cần kiểm tra credential/scope; `429` cần backoff và rate limits; timeout/5xx cần kiểm tra trạng thái target trước retry. Có **retry budget, idempotency, dead-letter/remediation queue** và owner escalation.
+For `401/403`, check credentials/scope; for `429`, apply backoff and rate limits; for timeouts/5xx, read back target state before retrying. Maintain **retry budgets, idempotency, dead-letter/remediation queues**, and owner escalation.
 
-## 19. Kiểm chứng quyền đã mất: đọc gì và thử gì?
+## 19. Verifying Access Is Gone: What to Read and What to Test
 
-### 19.1. Hai lớp kiểm chứng
+### 19.1. Two Verification Layers
 
-**Configuration readback**: grant/account/group/token state trên target phản ánh desired state.
+**Configuration readback**: grant/account/group/token state on the target reflects desired state.
 
-**Effective-access verification**: một hành động **trước đây được cấp** nay **bị từ chối đúng theo policy**, không phải chỉ mất trong UI.
+**Effective-access verification**: an action **previously granted** is now **denied per policy**, not merely hidden in the UI.
 
-| Loại quyền | Readback thích hợp | Kiểm chứng bổ sung |
+| Access Type | Appropriate Readback | Additional Verification |
 | --- | --- | --- |
-| SCIM Group member | `GET /Groups/{id}` và members tương ứng. | App role mapping/effective permission. |
-| IdP group | Group membership ở IdP và target sync. | Claim/session mới, app access. |
-| Local app role | App-specific permission API/admin state. | Từ chối hành động ngoài scope. |
-| Cloud resource grant | IAM policy/role binding hiệu lực. | Resource-level authorization test được phép. |
-| PAM/JIT | Eligibility, activation, session state. | Admin action không còn hoạt động sau revocation. |
-| API key/PAT | Credential state/revocation log. | Test an toàn với key đã được chỉ định, nếu policy cho phép. |
-| Workload role | Service principal/DB grants và owner. | Job hợp lệ còn hoạt động, hành động quá quyền bị từ chối. |
+| SCIM Group member | `GET /Groups/{id}` and corresponding members. | App role mapping/effective permission. |
+| IdP group | Group membership at IdP and target sync. | New claims/sessions, app access. |
+| Local app role | App-specific permission API/admin state. | Denial of out-of-scope actions. |
+| Cloud resource grant | Effective IAM policy/role bindings. | Authorized resource-level authorization test. |
+| PAM/JIT | Eligibility, activation, session state. | Admin action fails after revocation. |
+| API key/PAT | Credential state/revocation log. | Safe test with designated key, if policy allows. |
+| Workload role | Service principal/DB grants and owner. | Valid job still works, overprivileged actions denied. |
 
-**Không thử đăng nhập trái phép, lấy credential của người khác hoặc gửi request phá hủy chỉ để “kiểm chứng”.** Sử dụng sandbox, tài khoản kiểm thử được ủy quyền, policy simulation, log target và negative tests có kiểm soát. Với quyền sản xuất nhạy cảm, chọn bằng chứng phù hợp để không gây gián đoạn hay rò rỉ dữ liệu.
+**Never attempt unauthorized logins, take someone else's credentials, or send destructive requests just to “verify.”** Use sandboxes, authorized test accounts, policy simulation, target logs, and controlled negative tests. For sensitive production privileges, choose evidence that avoids outages or data leaks.
 
-### 19.2. Kiểm tra cả positive và negative
+### 19.2. Test Both Positive and Negative Cases
 
-Khi hạ `GlobalAdmin` xuống `ReportReader`:
-- **Positive:** user vẫn đọc được báo cáo thuộc scope hợp lệ.
-- **Negative:** không thể sửa role, không đọc được dữ liệu ngoài tenant và không thực hiện hành động admin.
-- **Session:** token/phiên cũ không cho bypass quyết định thu hồi.
-- **Timing:** quyền phải bị chặn trước SLA/effective deadline.
+When downgrading `GlobalAdmin` to `ReportReader`:
+- **Positive:** user can still read reports within valid scope.
+- **Negative:** cannot edit roles, cannot read out-of-tenant data, and cannot run admin actions.
+- **Session:** old tokens/sessions cannot bypass the revocation decision.
+- **Timing:** access must be blocked before SLA/effective deadline.
 
-Một quy trình chỉ kiểm tra `403` tăng lên có thể gây **over-revocation** và gián đoạn nhiệm vụ hợp lệ.
+A check looking only for increased `403` responses risks **over-revocation** and breaking legitimate duties.
 
-## 20. Audit evidence và truy vết quyết định
+## 20. Audit Evidence and Decision Traceability
 
-Mỗi revocation task nên có thể giải thích:
+Every revocation task should explain:
 
-- **Ai** quyết định REVOKE và theo authority nào?
-- **Quyền gì** trong tenant/resource nào?
-- **Tại sao** không còn căn cứ: Mover, Leaver, stale entitlement, SoD, privilege risk?
-- **Khi nào** quyết định và mốc phải hoàn tất?
-- **Nguồn grant nào** được sửa?
-- **Executor/connector** nào đã thực thi?
-- **Target** báo gì, có lỗi/propagation delay không?
-- **Actual effective access** đã khớp policy chưa?
-- **Nếu chưa**, owner/remediation/SLA là gì?
+- **Who** decided REVOKE and under what authority?
+- **Which access** in which tenant/resource?
+- **Why** justification ended: Mover, Leaver, stale entitlement, SoD, privilege risk?
+- **When** decided and due?
+- **Which grant source** was modified?
+- **Which executor/connector** executed it?
+- **What did the target report**, and were there errors/propagation delays?
+- **Does actual effective access** now match policy?
+- **If not**, who is the owner, what is the remediation, and what is the SLA?
 
-### 20.1. JSON audit record minh họa
+### 20.1. Illustrative JSON Audit Record
 
 ~~~json
 {
@@ -696,146 +696,145 @@ Mỗi revocation task nên có thể giải thích:
 }
 ~~~
 
-**Đây là schema nội bộ minh họa**, không phải chuẩn audit của SCIM/IGA. Trường `effectiveAccess` chỉ được ghi là Verified khi có evidence theo thiết kế. Không ghi access token, password, OTP, private key, secrets hoặc PII không cần thiết vào event.
+**This is an illustrative internal schema**, not a standard SCIM/IGA audit format. `effectiveAccess` may be marked Verified only when designed evidence exists. Never write access tokens, passwords, OTPs, private keys, secrets, or unnecessary PII into events.
 
-### 20.2. SoD và tính toàn vẹn log
+### 20.2. SoD and Log Integrity
 
-Người quản trị quyền không nên tùy tiện thay review decision hoặc xóa log sau khi cấp quyền cho mình. Cần phân tách approver/executor/auditor khi rủi ro yêu cầu, bảo vệ immutable/event history, audit trail của delegation và exceptional overrides.
+An access administrator must not arbitrarily alter review decisions or delete logs after granting themselves access. Separate approver/executor/auditor per risk, protect immutable/event history, and audit delegations and exceptional overrides.
 
-## 21. Metrics và cách đo closure thực chất
+## 21. Metrics and Measuring True Closure
 
-| Chỉ số | Định nghĩa gợi ý | Cạm bẫy |
+| Metric | Suggested Definition | Pitfall |
 | --- | --- | --- |
-| **Review completion rate** | Review rows có decision hợp lệ / tổng rows cần review. | Không đo đã thu hồi. |
-| **Revoke decision rate** | Decisions REVOKE / quyết định hoàn tất. | Cao chưa chắc tốt; phụ thuộc chất lượng baseline. |
-| **Execution success rate** | Tasks có thao tác target thành công / tasks cần chạy. | HTTP 200 không chứng minh quyền mất. |
-| **Verified revocation rate** | Tasks đã qua readback và kiểm chứng / tasks cần revoke. | Không đếm `ALREADY_COMPLIANT` nếu chưa có evidence. |
-| **Revocation latency** | Từ effective due time đến khi actual access chặn theo policy. | Không lấy thời điểm reviewer bấm nút làm thời điểm đã chặn. |
-| **Overdue privileged revocations** | Đặc quyền vượt SLA chưa Verified. | Cần phân tầng risk/containment. |
-| **Re-grant recurrence** | Grants bị revoke nhưng xuất hiện lại trái desired state. | Có thể do dynamic group hoặc source mapping sai. |
-| **Access drift count** | Grants hiện tại ngoài desired state sau review. | Không bỏ direct grants, nested/privileged roles. |
-| **Incorrect revocation incidents** | Gỡ nhầm người/quyền hợp lệ. | Không chỉ tối ưu số lượt REVOKE. |
-| **Unowned service identities** | Non-human accounts không có owner hợp lệ. | Không đồng nghĩa nên xóa hết workloads. |
-| **Unverified session/token residual** | Token/phiên còn khả dụng sau revoke deadline. | Không chỉ kiểm tra login IdP. |
-| **Exception overdue count** | Quyền ngoại lệ vượt expiry chưa được xử lý. | Không biến exception thành quyền thường trực. |
+| **Review completion rate** | Review rows with valid decisions / total rows to review. | Does not measure revocation. |
+| **Revoke decision rate** | REVOKE decisions / completed decisions. | High is not inherently better; depends on baseline quality. |
+| **Execution success rate** | Tasks with successful target operation / tasks to run. | HTTP 200 does not prove access ended. |
+| **Verified revocation rate** | Tasks with readback and verification / tasks to revoke. | Do not count `ALREADY_COMPLIANT` without evidence. |
+| **Revocation latency** | From effective due time until actual access blocked per policy. | Do not use reviewer click time as blocked time. |
+| **Overdue privileged revocations** | Privileges past SLA not yet Verified. | Must stratify risk/containment. |
+| **Re-grant recurrence** | Revoked grants reappearing against desired state. | Could stem from dynamic groups or broken source mapping. |
+| **Access drift count** | Current grants outside desired state post-review. | Do not omit direct grants or nested/privileged roles. |
+| **Incorrect revocation incidents** | Wrongful removal of valid users/access. | Do not optimize solely for REVOKE count. |
+| **Unowned service identities** | Non-human accounts lacking valid owners. | Does not imply deleting all workloads. |
+| **Unverified session/token residual** | Tokens/sessions usable past revoke deadline. | Do not check IdP login alone. |
+| **Exception overdue count** | Exception rights past expiry still unresolved. | Do not let exceptions become standing rights. |
 
-### 21.1. Phân biệt SLA và thời gian chờ kỹ thuật
+### 21.1. Distinguishing SLAs and Technical Wait Times
 
-Có thể theo dõi riêng:
-- `decisionToExecution` — reviewer chọn REVOKE tới khi connector gửi lệnh.
-- `executionToPropagation` — source cập nhật tới target sync.
-- `propagationToVerification` — target cập nhật tới khi kiểm chứng.
-- `deadlineToClosure` — quyền đã bị chặn đúng hạn hay chưa.
+Track separately:
+- `decisionToExecution` — reviewer picks REVOKE until connector sends command.
+- `executionToPropagation` — source update until target sync.
+- `propagationToVerification` — target update until verification.
+- `deadlineToClosure` — whether access was blocked on time.
 
-Đặc quyền cao hoặc Leaver thường cần **SLA chặt hơn** entitlement đọc ít nhạy cảm; không có một ngưỡng thời gian đúng cho mọi doanh nghiệp. **Yêu cầu tổ chức và khả năng target** phải quyết định deadline và containment.
+High privileges or Leavers typically need **tighter SLAs** than low-sensitivity read entitlements; there is no single threshold valid for every enterprise. **Organizational requirements and target capabilities** must drive deadlines and containment.
 
-## 22. Tình huống xuyên suốt: quyết định REVOKE sau Mover
+## 22. End-to-End Scenario: REVOKE Decision After Mover
 
-**Bối cảnh:** Doanh nghiệp dùng HRIS, IAM/IGA, IdP/SSO và ứng dụng Analytics hỗ trợ SCIM. Lan có IAM identity `person-2048`, account Analytics `u-9008`. Trước đây Lan thuộc Operations và có membership `ops-prod-deployers`. HRIS đã ghi nhận Lan chuyển Finance, nhưng kỳ review phát hiện group cũ vẫn còn.
+**Context:** An enterprise uses HRIS, IAM/IGA, IdP/SSO, and a SCIM-capable Analytics app. Lan has IAM identity `person-2048` and Analytics account `u-9008`. Previously Lan was in Operations and held membership in `ops-prod-deployers`. HRIS recorded Lan moving to Finance, yet the review cycle found the old group still active.
 
-### 22.1. Review decision
+### 22.1. Review Decision
 
-App owner nhìn:
-- Lan hiện ở Finance.
-- Grant `ops-prod-deployers` không còn assignment Operations hợp lệ.
-- Role có permission triển khai production.
-- Không có exception handover còn hiệu lực.
+The app owner sees:
+- Lan is now in Finance.
+- Grant `ops-prod-deployers` no longer has a valid Operations assignment.
+- The role carries production deployment permissions.
+- No active handover exception exists.
 
-App owner quyết định **REVOKE**, gắn decision ID, target Group ID và deadline theo risk.
+The app owner picks **REVOKE**, attaching decision ID, target Group ID, and a risk-based deadline.
 
-### 22.2. Lập kế hoạch
+### 22.2. Planning
 
-IAM xác minh:
-- `person-2048` liên kết với `u-9008` đúng target/tenant.
-- Grant được quản lý bởi SCIM/IdP nào.
-- Có direct cloud role hoặc nested group nào cho deploy không?
-- Có PAM JIT activation, access token/SSH key đang hiệu lực không?
-- Có Finance entitlement nào vẫn cần giữ?
+IAM verifies:
+- `person-2048` binds to `u-9008` in the right target/tenant.
+- Which SCIM/IdP source manages the grant.
+- Whether any direct cloud role or nested group also grants deploy access.
+- Whether any PAM JIT activation, access token, or SSH key is active.
+- Which Finance entitlements still need retention.
 
-Mục tiêu: **mất production deploy**, **giữ Finance report read**.
+Goal: **lose production deploy**, **keep Finance report read**.
 
-### 22.3. Thực thi
+### 22.3. Execution
 
-Connector gỡ membership theo source có thẩm quyền, không dùng snapshot PUT toàn bộ Group. Nếu dynamic group rule vẫn còn cho Lan vào nhóm, phải sửa **attribute/policy source** đúng quy trình. Không xóa nhóm của cả đội.
+The connector removes membership at the authoritative source rather than sending a full-group snapshot PUT. If a dynamic group rule still puts Lan into the group, fix the **attribute/policy source** properly. Never delete the entire team's group.
 
-### 22.4. Xác minh
+### 22.4. Verification
 
-- IdP/source group không còn Lan.
-- SCIM target Group membership absent.
-- App/cloud effective deploy permission không còn qua đường khác.
-- Token/session/PAM grants được kiểm tra theo risk.
-- Lan vẫn dùng được Finance Reader đúng scope.
-- Evidence có owner/timestamp, remediation mở nếu có drift.
+- IdP/source group no longer contains Lan.
+- SCIM target Group membership is absent.
+- Effective app/cloud deploy permission no longer exists via other paths.
+- Tokens/sessions/PAM grants are checked per risk.
+- Lan can still use Finance Reader within scope.
+- Evidence has owner/timestamp; remediation opens if drift exists.
 
-### 22.5. Nếu quyền xuất hiện lại
+### 22.5. If Access Reappears
 
-Hai ngày sau, reconciliation phát hiện direct grant `production:deploy` được cấp lại bởi automation cũ. Đây là **re-grant recurrence**, không thể sửa bằng cách lặp mãi PATCH Group. Cần tìm **source automation/policy mapping**, ngăn tiếp tục provision trái desired state và audit tại sao role được thêm lại.
+Two days later, reconciliation detects direct grant `production:deploy` was re-added by legacy automation. This is **re-grant recurrence**, unfixable by endlessly repeating Group PATCHes. Locate the **source automation/policy mapping**, stop out-of-policy provisioning, and audit why the role was re-added.
 
-### 22.6. Bài học
+### 22.6. Lesson
 
-**Review đúng không đủ nếu enforcement sai.** Grant source, identity binding, role hierarchy, session/token và automation re-grant phải được xét đồng bộ để quyền đã bị thu hồi **không tự xuất hiện lại**.
+**A right review is insufficient if enforcement is flawed.** Grant source, identity binding, role hierarchy, sessions/tokens, and automation re-grants must be examined together so revoked access **does not reappear on its own**.
 
-## 23. Checklist vận hành và bài tập tự kiểm tra
+## 23. Operational Checklist and Self-Check Exercises
 
-### 23.1. Checklist đóng một quyết định REVOKE
+### 23.1. Checklist to Close a REVOKE Decision
 
-- [ ] Decision có campaign ID, reviewer authority, scope, timestamp và reason.
-- [ ] Biết chính xác beneficiary IAM identity và target account/tenant.
-- [ ] Phân biệt grant-specific revoke với effective-access revoke.
-- [ ] Kiểm tra review snapshot và các HR/JML assignments hiện hành.
-- [ ] Tìm direct role/group, nested/dynamic membership, role hierarchy và resource policy.
-- [ ] Kiểm tra quyền hợp lệ từ assignment khác trước khi gỡ.
-- [ ] Dùng đúng source of authority để không bị re-provision.
-- [ ] Nếu là REDUCE, quyền hẹp hợp lệ được provision/test trước cutover khi phù hợp.
-- [ ] Xét privileged/PAM eligibility, activation và active sessions.
-- [ ] Xét OAuth/PAT/API keys, local accounts, credential và IdP/SSO sessions theo risk.
-- [ ] SCIM/API operation có quyền, target ID, idempotency và concurrency safeguards.
-- [ ] Không coi connector HTTP 200 là bằng chứng quyền đã mất.
-- [ ] Readback tài nguyên và check effective permission ở target.
-- [ ] Positive tests bảo vệ quyền hợp lệ; negative tests chặn action không còn căn cứ.
-- [ ] Khi target lỗi, có owner, retry budget, containment và remediation SLA.
-- [ ] Mover revoke track không chờ grant track; Leaver xử lý theo authoritative event ngay.
-- [ ] Exception có approver, scope, expiration và audit, không giữ vô hạn.
-- [ ] Service/workload identity có owner/lifecycle riêng, không bị xóa vì owner người nghỉ.
-- [ ] Ghi đủ decision, source, executor, action, evidence và verified timestamp.
-- [ ] Chỉ đánh dấu `VERIFIED_REVOKED` khi tiêu chí required target state đã đạt.
-- [ ] Reconciliation sau review phát hiện direct grants và re-grant recurrence.
+- [ ] Decision includes campaign ID, reviewer authority, scope, timestamp, and reason.
+- [ ] Exact beneficiary IAM identity and target account/tenant are known.
+- [ ] Grant-specific revocation is distinguished from effective-access revocation.
+- [ ] Review snapshot and current HR/JML assignments are checked.
+- [ ] Direct roles/groups, nested/dynamic memberships, role hierarchies, and resource policies are traced.
+- [ ] Valid privileges from other assignments are checked before removal.
+- [ ] Authoritative source is used so access is not re-provisioned.
+- [ ] For REDUCE, valid narrow access is provisioned/tested before cutover where appropriate.
+- [ ] Privileged/PAM eligibility, activations, and active sessions are assessed.
+- [ ] OAuth/PATs/API keys, local accounts, credentials, and IdP/SSO sessions are assessed per risk.
+- [ ] SCIM/API calls use verified authorization, target ID, idempotency, and concurrency guards.
+- [ ] Connector HTTP 200 is not treated as proof access ended.
+- [ ] Resource readback and effective permission checks run at target.
+- [ ] Positive tests protect valid rights; negative tests block unjustified actions.
+- [ ] On target failure, owner, retry budget, containment, and remediation SLA exist.
+- [ ] Mover revoke track does not wait on grant track; Leaver executes immediately per authoritative event.
+- [ ] Exceptions have approver, scope, expiration, and audit, never indefinite.
+- [ ] Service/workload identities follow separate owners/lifecycles and are not deleted because human owner left.
+- [ ] Decision, source, executor, action, evidence, and verified timestamp are recorded.
+- [ ] `VERIFIED_REVOKED` is marked only when required target state criteria pass.
+- [ ] Post-review reconciliation detects direct grants and re-grant recurrence.
 
-### 23.2. Bài tập A — Thu hồi role nhưng giữ quyền đọc hợp lệ
+### 23.2. Exercise A — Revoke Role While Keeping Valid Read Access
 
-Lan có `ReportReader` trực tiếp từ project A và `ReportEditor` từ project B, trong khi Editor kế thừa Reader. Reviewer REVOKE grant project A. Sau thao tác, Lan vẫn đọc được báo cáo. Đây có phải lỗi không? Hãy phân biệt **grant-specific** và **effective-access-specific** revocation.
+Lan holds direct `ReportReader` from project A and `ReportEditor` from project B, where Editor inherits Reader. A reviewer REVOKEs project A's grant. Afterwards, Lan can still read reports. Is this an error? Distinguish **grant-specific** vs. **effective-access-specific** revocation.
 
-### 23.3. Bài tập B — SCIM Group PATCH không giải quyết quyền direct
+### 23.3. Exercise B — SCIM Group PATCH Does Not Resolve Direct Access
 
-IdP đã gỡ group `ops-prod-deployers`, SCIM target báo membership absent, nhưng Lan vẫn deploy production qua cloud resource policy. Hãy liệt kê những **grant paths** cần kiểm tra và target evidence để đóng task.
+IdP removed `ops-prod-deployers` and the SCIM target reports membership absent, yet Lan still deploys to production via a cloud resource policy. List the **grant paths** to inspect and target evidence needed to close the task.
 
-### 23.4. Bài tập C — JWT cũ sau revoke
+### 23.4. Exercise C — Stale JWT After Revoke
 
-Một access token chứa role `ReportExporter` có thời hạn còn 40 phút. IAM đã gỡ role tại target nhưng resource server chỉ kiểm chữ ký/`exp`. Vì sao decision REVOKE chưa thành công theo nghĩa **effective-access revocation**? Thiết kế biện pháp ngắn hạn và lâu dài.
+An access token containing role `ReportExporter` has 40 minutes remaining. IAM removed the role at the target, yet the resource server checks only signature/`exp`. Why has the REVOKE decision not succeeded in terms of **effective-access revocation**? Design short-term and long-term controls.
 
-### 23.5. Bài tập D — Mover và review snapshot cũ
+### 23.5. Exercise D — Mover and Stale Review Snapshot
 
-Campaign chốt dữ liệu đầu tháng, reviewer REVOKE quyền `project-alpha:read` vì người dùng chuyển bộ phận. Trong lúc chờ, người dùng được approve một assignment mới hợp lệ vào project-alpha. Làm sao thu hồi **grant cũ** mà không xóa quyền mới đúng căn cứ?
+A campaign snaps data at the start of the month, and a reviewer REVOKEs `project-alpha:read` due to a department transfer. Meanwhile, the user receives approval for a valid new assignment in project-alpha. How do you revoke the **old grant** without deleting the justified new access?
 
-### 23.6. Bài tập E — Leaver không chờ quarterly review
+### 23.6. Exercise E — Leaver Does Not Wait for Quarterly Review
 
-HRIS phát Leaver có hiệu lực ngay trong khi kỳ review kết thúc tháng sau. IAM nên kích hoạt những bước nào? Tại sao không được chờ reviewer xác nhận lại để disable IdP, local account và PAM sessions?
+HRIS emits an immediate Leaver while the review period ends next month. Which steps must IAM trigger? Why must it not wait for reviewer re-confirmation to disable IdP, local accounts, and PAM sessions?
 
-### 23.7. Bài tập F — Service account owner nghỉ
+### 23.7. Exercise F — Service Account Owner Leaves
 
-Workload `billing-etl` giữ quyền `DatabaseSuperuser`. Owner nhân viên nghỉ việc nhưng dịch vụ còn chạy. Hãy thiết kế cách **bàn giao owner, kiểm tra credential exposure, giảm quyền DB đúng bảng và scope, test job hợp lệ, rồi revoke admin**.
+Workload `billing-etl` holds `DatabaseSuperuser`. Its employee owner leaves, yet the service keeps running. Design how to **hand over ownership, check credential exposure, narrow DB rights to the exact tables and scope, test valid jobs, and then revoke admin**.
 
-### 23.8. Bài tập G — Dynamic group tự thêm quyền
+### 23.8. Exercise G — Dynamic Group Re-Adds Access
 
-Reviewer quyết định REVOKE, connector gỡ membership, nhưng ngày hôm sau IdP dynamic rule thêm user lại vì `department=Operations` đã cũ. Nguồn nào phải được cập nhật? Ai có trách nhiệm điều tra stale attribute và re-provision?
+A reviewer decides REVOKE and the connector removes membership, yet the next day an IdP dynamic rule re-adds the user because `department=Operations` is stale. Which source must be updated? Who is responsible for investigating stale attributes and re-provisioning?
 
-### 23.9. Bài tập H — PUT snapshot cũ làm hỏng group
+### 23.9. Exercise H — Stale Snapshot PUT Corrupts Group
 
-Connector lấy danh sách 50 member lúc 09:00, reviewer muốn gỡ một người, rồi gửi PUT danh sách 49 member lúc 09:20. Trong khoảng đó owner đã thêm hai thành viên hợp lệ. Vì sao thao tác có thể làm mất membership của người khác? Cách dùng PATCH, ETag/If-Match và readback ra sao?
+The connector fetches 50 members at 09:00, a reviewer wants to remove one person, and it sends a PUT with 49 members at 09:20. Meanwhile, the owner added two valid members. Why can that operation wipe out others' memberships? How should PATCH, ETag/`If-Match`, and readback be used?
 
-### 23.10. Bài tập I — Đo chất lượng campaign
+### 23.10. Exercise I — Measuring Campaign Quality
 
-Một campaign có 100% rows đã được reviewer quyết định, nhưng chỉ 80% REVOKE tasks có target readback và 10 quyền đặc biệt đã quá hạn. Có thể báo cáo “đã thu hồi 100% quyền không cần thiết” không? Hãy thiết kế dashboard riêng cho **decision, execution, verification và overdue residual access**.
+A campaign has 100% of rows decided by reviewers, yet only 80% of REVOKE tasks have target readback and 10 high privileges are overdue. Can “100% of unnecessary access revoked” be reported? Design separate dashboards for **decision, execution, verification, and overdue residual access**.
 
-**Điểm cần ghi nhớ:** **Thu hồi quyền trong Access recertification** là quá trình **khép kín** từ quyết định của certifier tới **đúng grant/đường cấp quyền** tại target, không phải thao tác đánh dấu trong bảng review. Phải xác minh **identity/account binding, role/group/direct grants, RBAC inheritance, ABAC context, IdP/SSO, SCIM, PAM, credential/session/token và tình trạng JML hiện hành**, tránh xóa nhầm quyền hợp lệ hoặc để nguồn khác tự cấp lại quyền đã bị thu hồi. Chỉ khi **desired state khớp actual effective access** theo tiêu chí phù hợp và có **readback, audit cùng remediation ownership**, quyết định REVOKE mới được xem là hoàn tất.
-
+**Key Takeaway:** **Access revocation in Access recertification** is a **closed-loop** process from the certifier's decision to the **exact grant/grant path** at the target, not a checkbox action in a review table. Verify **identity/account binding, role/group/direct grants, RBAC inheritance, ABAC context, IdP/SSO, SCIM, PAM, credentials/sessions/tokens, and current JML status**, avoiding wrongful removal of valid rights or re-provisioning from other sources. Only when **desired state matches actual effective access** per appropriate criteria—supported by **readback, audit, and remediation ownership**—is a REVOKE decision considered complete.

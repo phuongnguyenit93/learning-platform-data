@@ -1,113 +1,113 @@
-# Giảm cache payload: tối thiểu hóa dữ liệu lưu tạm trong toàn bộ vòng đời
+# Reducing Cache Payloads: Minimizing Cached Data Across the Entire Lifecycle
 
-## 1. Vì sao phải giảm cache payload?
+## 1. Why Must Cache Payloads Be Minimized?
 
-Trong chương **Minimization lưu trữ**, **giảm cache payload** là quá trình **tránh lưu, giảm thành phần và rút ngắn thời gian tồn tại của dữ liệu nằm trong bộ nhớ đệm** khi dữ liệu đó không cần thiết cho mục đích cải thiện hiệu năng hoặc trải nghiệm. “Payload” ở đây là **giá trị dữ liệu được lưu trong cache**, có thể là toàn bộ HTTP response, JSON object, kết quả truy vấn, file, token, ảnh, chuỗi văn bản hay một phần nội dung đã xử lý.
+In the **Storage Minimization** chapter, **reducing cache payloads** is the practice of **avoiding storing, minimizing components, and shortening the lifetime of data held in caches** when that data is unnecessary for performance or user experience. Here, "payload" means the **data value stored in a cache**—whether full HTTP responses, JSON objects, query results, files, tokens, images, text strings, or processed content fragments.
 
-Cache thường được xem là một biện pháp tối ưu hóa: giảm số lần truy vấn database, tăng tốc API, phân phối nội dung gần người sử dụng. Nhưng một cache có thể **nhân bản dữ liệu nhạy cảm** sang bộ nhớ ứng dụng, Redis, cache của gateway, CDN, trình duyệt, service worker, đĩa cục bộ, snapshot hoặc backup. Nếu thiết kế không kiểm soát, dữ liệu đã được giới hạn ở database lại xuất hiện ở những nơi có **quyền đọc, phạm vi người nhận hoặc thời hạn giữ khác**.
+Caches are commonly viewed as an optimization: reducing database queries, accelerating APIs, and serving content closer to users. Yet a cache can **duplicate sensitive data** into application memory, Redis, gateway caches, CDNs, browsers, service workers, local disks, snapshots, or backups. Without governance, data tightly restricted in the database reappears in places with **different read permissions, recipient scopes, or retention limits**.
 
-Ví dụ, API cần hiển thị trạng thái của một đơn hàng cho nhân viên hỗ trợ. Nếu cache lưu nguyên đối tượng OrderEntity gồm tên người nhận, điện thoại, địa chỉ, lịch sử mua và ghi chú tự do, trong khi UI chỉ cần **mã đơn và trạng thái hiện tại**, cache đã tạo bản sao chứa nhiều dữ liệu hơn mục đích truy cập. Trường hợp nguy hiểm hơn là cache key chỉ dùng mã đơn nên một người hoặc tenant khác có thể nhận payload được cache cho người có quyền cao hơn.
+For example, an API displays an order's status to a support agent. If the cache stores the entire `OrderEntity`—including recipient name, phone number, address, purchase history, and free-text notes—when the UI only needs the **order ID and current status**, the cache creates a copy holding far more data than the access purpose justifies. Worse still, if the cache key uses only the order ID, another user or tenant could receive a payload cached for a higher-privileged actor.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, giảm cache payload liên hệ trực tiếp tới **kiểm kê nơi dữ liệu tồn tại, phân loại mức nhạy cảm, mục đích xử lý, quyền truy cập, giới hạn trường/bản ghi, masking, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử**.
+Within module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, cache payload reduction connects directly to **inventorying where data resides, sensitivity classification, processing purpose, access control, field/record limits, masking, retention, deletion, and protecting logs, copies, and test data**.
 
-> **Nguyên tắc cốt lõi:** Dữ liệu không được đưa vào cache thì không thể bị lộ **từ chính cache đó**. Khi cache thật sự cần thiết, chỉ lưu **đúng dữ liệu, đúng phạm vi, đúng người có quyền, trong khoảng thời gian cần thiết và tại những điểm có thể quản trị được**.
+> **Core principle:** Data never placed in a cache cannot leak **from that cache**. When caching is genuinely required, store only **the right data, in the right scope, for authorized readers, for the required duration, and in governable locations**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện cache payload và các nơi tạo bản sao ngoài database chính.
-2. Phân biệt giảm dữ liệu cache với masking, mã hóa, TTL, eviction và xóa dữ liệu.
-3. Thiết kế cache theo **purpose-to-field mapping**, phân loại nhãn và mô hình đe dọa.
-4. Lựa chọn giữa **không cache**, **cache metadata**, **cache projection tối thiểu** và **cache dữ liệu chi tiết có kiểm soát**.
-5. Bảo vệ cache key, chống lộ dữ liệu giữa user/tenant, xử lý dữ liệu đã bị thu hồi quyền hoặc sửa đổi.
-6. Áp dụng HTTP Cache-Control, ứng dụng/Redis cache, invalidation và retention một cách có căn cứ.
-7. Kiểm tra bằng test tự động, data map và bằng chứng vận hành thay vì chỉ dựa trên cấu hình TTL.
+1. Identify cache payloads and locations creating copies outside the primary database.
+2. Distinguish cache data minimization from masking, encryption, TTL, eviction, and deletion.
+3. Design caches using **purpose-to-field mapping**, label classification, and threat models.
+4. Choose among **no cache**, **metadata cache**, **minimal projection cache**, and **controlled detailed data cache**.
+5. Protect cache keys, prevent cross-user/cross-tenant leakage, and handle revoked permissions or modified records.
+6. Apply HTTP `Cache-Control`, application/Redis caches, invalidation, and retention with justification.
+7. Verify via automated tests, data maps, and operational evidence rather than relying solely on TTL settings.
 
-## 2. Cache khác gì nguồn dữ liệu chính, log và backup?
+## 2. How Do Caches Differ From Primary Data Sources, Logs, and Backups?
 
-**Cache** thường là dữ liệu được lưu nhằm tăng tốc hoặc giảm chi phí truy xuất, về mặt kiến trúc thường **có thể tạo lại từ nguồn đáng tin hơn**. Tuy nhiên, không phải mọi hệ thống cache đều chỉ chứa dữ liệu tạm đơn giản. Có nơi dùng Redis cho session, token, queue hoặc dữ liệu trạng thái quan trọng; nếu Redis là nguồn duy nhất của thông tin nghiệp vụ, không thể áp nguyên tắc “xóa cache không ảnh hưởng gì” mà chưa phân tích kiến trúc.
+A **cache** typically stores data to speed up or lower the cost of retrieval, and architecturally **can usually be rebuilt from a more authoritative source**. However, not every caching system holds only simple ephemeral data. Some systems use Redis for sessions, tokens, queues, or critical state; if Redis is the sole source of business information, you cannot apply "clearing cache hurts nothing" without architectural analysis.
 
-| Loại lưu trữ | Vai trò điển hình | Điểm cần kiểm tra về minimization |
-| --- | --- | --- |
-| **Database nguồn** | Lưu dữ liệu nghiệp vụ và trạng thái được quản trị. | Những trường nào cần lưu, mục đích và retention ra sao? |
-| **Application in-memory cache** | Giữ kết quả tính hoặc truy vấn trong tiến trình. | Payload có chứa dữ liệu cá nhân, sống tới khi nào, có phân tách theo quyền? |
-| **Distributed cache (Redis...)** | Chia sẻ kết quả cache giữa nhiều instance. | Ai đọc Redis, có persistence/replica/backup và key nhạy cảm không? |
-| **HTTP cache / reverse proxy / CDN** | Lưu response nhằm phân phối hoặc giảm tải. | Response nào có thể được shared cache dùng lại cho người khác? |
-| **Browser cache / service worker** | Giữ tài nguyên hoặc nội dung phía người dùng. | Tài khoản dùng chung thiết bị, đăng xuất, offline và dữ liệu cũ được xử lý thế nào? |
-| **Log/tracing** | Chẩn đoán hoặc kiểm toán hoạt động. | Có ghi payload cache hit/miss, cache key hoặc response body không? |
-| **Backup/snapshot** | Phục hồi trạng thái theo kế hoạch. | Có vô tình chứa cache payload và giữ lâu hơn cache chính không? |
-| **Export/test dataset** | Chia sẻ hoặc thử nghiệm chức năng. | Có tạo bản sao từ cache chứa trường không cần thiết không? |
+| Storage Type | Typical Role | Minimization Checks |
+|---|---|---|
+| **Source database** | Stores governed business data and state. | Which fields need storage, what purpose, and what retention? |
+| **Application in-memory cache** | Holds computed or queried results in process. | Does payload hold personal data, how long does it live, is it permission-isolated? |
+| **Distributed cache (Redis, etc.)** | Shares cached results across instances. | Who reads Redis; are there persistence/replicas/backups and sensitive keys? |
+| **HTTP cache / reverse proxy / CDN** | Stores responses to distribute or offload traffic. | Which responses could shared caches serve to others? |
+| **Browser cache / service worker** | Retains resources or content client-side. | How are shared devices, logout, offline access, and stale data handled? |
+| **Logs/tracing** | Diagnoses or audits operations. | Are cache hit/miss payloads, cache keys, or response bodies logged? |
+| **Backups/snapshots** | Restores state per recovery plan. | Do they accidentally capture cache payloads longer than primary caches? |
+| **Exports/test datasets** | Shares or tests features. | Are copies created from caches carrying excess fields? |
 
-**Cache không đồng nghĩa dữ liệu vô hại.** Một bản cache tồn tại chỉ 30 giây vẫn có thể gây sự cố nghiêm trọng nếu cho người không đúng quyền đọc. Ngược lại, một cache số lượng đơn tổng hợp theo tỉnh có thể có tác động thấp hơn nhiều, nhưng vẫn cần xem khả năng suy luận từ các nhóm nhỏ.
+**Caching does not imply harmless data.** A cache entry living only 30 seconds can still cause a serious incident if served to an unauthorized reader. Conversely, caching province-level monthly order counts may carry much lower impact, yet still warrants checking small-group inference risks.
 
-## 3. Những đường làm cache payload bị phơi lộ
+## 3. Paths That Expose Cache Payloads
 
-Muốn giảm payload đúng chỗ, trước hết cần biết dữ liệu xuất hiện ở đâu:
+To minimize payloads in the right places, first trace where data appears:
 
-1. **Người dùng hoặc service gọi API:** application load entity từ database.
-2. **Tầng dịch vụ tạo cache entry:** cache toàn bộ entity hay projection?
-3. **Gateway/CDN có cache response:** có lưu nhầm response dành riêng cho người dùng?
-4. **Trình duyệt/service worker giữ bản phản hồi:** có khả năng đọc lại trên thiết bị dùng chung?
-5. **Redis được snapshot, sao chép hoặc export:** bản sao có giữ dữ liệu lâu hơn TTL?
-6. **Log ghi khóa, giá trị và lỗi cache:** debugging có tái lưu thông tin nhạy cảm?
-7. **Ứng dụng khác truy cập chung namespace:** có thể đoán key hoặc đọc nhầm tenant?
-8. **Dữ liệu nguồn được sửa hoặc xóa:** cache cũ có còn được phục vụ?
+1. **User or service calls API:** application loads entity from the database.
+2. **Service layer creates cache entry:** caches the whole entity or a projection?
+3. **Gateway/CDN caches response:** accidentally stores a user-specific response?
+4. **Browser/service worker holds response:** readable again on a shared device?
+5. **Redis is snapshotted, replicated, or exported:** do copies retain data past TTL?
+6. **Logs record cache keys, values, and errors:** does debugging re-persist sensitive info?
+7. **Other apps share a namespace:** can keys be guessed or read cross-tenant?
+8. **Source data is updated or deleted:** is stale cache data still served?
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng / service"] --> G["Gateway / CDN"]
-    G --> A["API và kiểm tra quyền"]
+    U["User / service"] --> G["Gateway / CDN"]
+    G --> A["API and authorization check"]
     A --> C[("Application cache")]
     C --> R[("Redis / distributed cache")]
-    A --> D[("Database nguồn")]
+    A --> D[("Source database")]
     D --> A
     A --> H["HTTP response"]
     H --> B[("Browser / service worker")]
     R -. "Replica / persistence" .-> S[("Snapshot / backup")]
     A -. "Telemetry" .-> L[("Log / trace")]
-    R -. "Vận hành" .-> O["Admin / monitoring tools"]
-    D --> E["Cập nhật / retention / xóa"]
-    E --> I["Invalidation + đối soát bản sao"]
+    R -. "Operations" .-> O["Admin / monitoring tools"]
+    D --> E["Update / retention / deletion"]
+    E --> I["Invalidation + copy reconciliation"]
     I --> C
     I --> R
     I --> G
     I --> B
 ~~~
 
-Sơ đồ chỉ là kiến trúc minh họa; không phải hệ thống nào cũng dùng mọi lớp. **Data map thực tế** phải nêu lớp cache có thật, loại payload, owner, người được đọc, cách làm mới, thời hạn giữ, cơ chế xóa và giới hạn kỹ thuật. Trình duyệt hoặc CDN bên ngoài có thể **không hỗ trợ xóa chủ động mọi bản đã phân phối**.
+This diagram illustrates a sample architecture; not every system uses every layer. A **real data map** must specify actual cache layers, payload types, owners, readers, refresh mechanics, retention limits, deletion paths, and technical limits. Browsers or external CDNs may **not support active purging of every distributed copy**.
 
-## 4. Đánh giá có nên cache hay không
+## 4. Evaluating Whether to Cache at All
 
-Không nên bắt đầu bằng câu hỏi “TTL đặt bao nhiêu?”, mà bằng câu hỏi **“cache giá trị này có thật sự cần không?”**.
+Do not start by asking "what should the TTL be?" Start by asking **"is caching this value truly necessary?"**.
 
-### Quy trình quyết định
+### Decision Process
 
-1. **Mục đích hiệu năng:** cache đang giải quyết truy vấn đắt, tải cao, độ trễ hay khả năng chịu lỗi nào?
-2. **Tập trường cần thiết:** người nhận và chức năng cần những thuộc tính nào?
-3. **Tác động nếu lộ:** dữ liệu có nhận diện cá nhân, secret, hồ sơ nhạy cảm hoặc khả năng liên kết không?
-4. **Tần suất thay đổi:** kết quả có dễ lỗi thời, nhất là quyền truy cập và trạng thái đơn?
-5. **Nơi lưu và người quản trị:** cache dùng riêng một phiên người dùng hay chia sẻ nhiều tenant?
-6. **Chi phí không cache:** có thể truy vấn lại, tính toán trước dữ liệu tổng hợp hoặc dùng index/query tốt hơn không?
-7. **Giới hạn vòng đời:** có thể xóa hoặc hết hiệu lực khi mục đích kết thúc và quyền bị thu hồi không?
+1. **Performance purpose:** which expensive query, high load, latency, or resilience issue does caching solve?
+2. **Required field set:** which attributes do the recipient and feature actually need?
+3. **Exposure impact:** does data contain personal identifiers, secrets, sensitive records, or linkability?
+4. **Change frequency:** will results go stale easily, especially permissions and order states?
+5. **Storage location and operators:** is the cache per-user session or multi-tenant shared?
+6. **Cost of not caching:** can you re-query, precompute aggregates, or improve indexes/queries instead?
+7. **Lifecycle bounds:** can entries be purged or invalidated when purposes end or access is revoked?
 
-| Chiến lược | Khi có thể phù hợp | Điều kiện trọng tâm |
-| --- | --- | --- |
-| **Không cache payload** | Secret, thông tin cực nhạy cảm, dữ liệu truy cập hiếm hoặc có quyền thay đổi nhanh. | Chấp nhận chi phí truy vấn; cải thiện hiệu năng bằng phương pháp không nhân bản dữ liệu nhạy cảm. |
-| **Chỉ cache metadata không nhạy cảm** | Cache trạng thái tổng quát, mã lỗi, khả năng phục vụ, cấu hình công khai. | Metadata vẫn phải được đánh giá khả năng liên kết và quyền. |
-| **Cache projection tối thiểu** | UI thường xuyên cần một vài trường, truy vấn nguồn đắt. | Trường/hàng đúng purpose; key tách phạm vi; TTL/invalidation đúng ngữ cảnh. |
-| **Cache kết quả tổng hợp** | Dashboard cần tổng số hoặc tỷ lệ. | Không lưu bảng nguồn chi tiết; xét nhóm nhỏ, bộ lọc và cập nhật chỉ số. |
-| **Cache dữ liệu chi tiết có bảo vệ** | Có nhu cầu hiệu năng đã chứng minh và không có phương án nhẹ hơn. | Phân loại, quyền, mã hóa khi thích hợp, khóa tách biệt, TTL ngắn và kiểm thử sự cố. |
+| Strategy | When Appropriate | Core Conditions |
+|---|---|---|
+| **Do not cache payload** | Secrets, ultra-sensitive data, rarely accessed data, or rapidly changing permissions. | Accept query cost; optimize via methods that avoid duplicating sensitive data. |
+| **Cache non-sensitive metadata only** | General statuses, error codes, availability flags, public configs. | Metadata still requires linkability and permission review. |
+| **Cache minimal projection** | UI frequently needs a few fields; source queries are costly. | Purpose-aligned fields/rows; scoped keys; context-appropriate TTL/invalidation. |
+| **Cache aggregate results** | Dashboards need totals or ratios. | Do not store granular source tables; check small groups, filters, and metric freshness. |
+| **Cache protected detailed data** | Proven performance need with no lighter alternative. | Classification, permissions, encryption where appropriate, isolated keys, short TTL, incident tests. |
 
-**Không cache** là lựa chọn kỹ thuật hợp lệ. Một cơ sở dữ liệu được đánh index đúng, phép projection ở SQL hoặc dữ liệu tính sẵn không chứa định danh có thể đáp ứng nhu cầu mà không cần sao chép toàn bộ hồ sơ vào một cache chung.
+**Not caching** is a valid engineering choice. A properly indexed database, SQL projection, or precomputed identifier-free summary can satisfy needs without copying full profiles into a shared cache.
 
-## 5. Giảm cache payload bằng field projection
+## 5. Reducing Cache Payloads With Field Projection
 
-**Field projection** là chỉ lấy và lưu các thuộc tính thực sự dùng cho một trường hợp cụ thể.
+**Field projection** retrieves and caches only attributes genuinely used for a specific case.
 
-### Ví dụ sai: cache toàn bộ OrderEntity
+### Bad Example: Caching the Whole OrderEntity
 
-Giả sử OrderEntity có các trường:
+Suppose `OrderEntity` has:
 
 ~~~text
 order_ref
@@ -123,9 +123,9 @@ delivery_status
 last_updated_at
 ~~~
 
-UI tổng quan đơn chỉ cần **order_ref, delivery_status và last_updated_at**. Nếu cache cả OrderEntity, một lỗi ở cache hoặc việc mở quyền sai có thể làm lộ nhiều trường không liên quan tới UI.
+The order overview UI only needs **order_ref, delivery_status, and last_updated_at**. Caching the whole `OrderEntity` means a cache bug or overbroad permission leak exposes many fields unrelated to the UI.
 
-### Ví dụ đúng hướng: DTO tối thiểu
+### Better Example: Minimal DTO
 
 ~~~json
 {
@@ -135,13 +135,13 @@ UI tổng quan đơn chỉ cần **order_ref, delivery_status và last_updated_a
 }
 ~~~
 
-**Cần phân biệt hai lớp:** cache DTO tối thiểu **không tự loại bỏ dữ liệu thừa khỏi database nguồn**, nhưng ngăn việc nhân bản nhiều trường vào cache. Để đạt minimization tại cache, service nên tạo DTO từ phép truy vấn chỉ lấy trường cần thiết, thay vì đọc nguyên entity rồi vô tình serialize toàn bộ đối tượng.
+**Distinguish two layers:** caching a minimal DTO **does not remove excess data from the source database**, yet prevents duplicating extra fields into the cache. To minimize at the cache, build the DTO from a query selecting only needed fields instead of loading the full entity and accidentally serializing everything.
 
-### SQL projection minh họa
+### Illustrative SQL Projection
 
 ~~~sql
--- Tên bảng/cột giả định. Thao tác thực tế vẫn phải kiểm tra
--- quyền truy cập theo đơn và tenant ở tầng tin cậy.
+-- Hypothetical table/column names. Real execution must still enforce
+-- per-order and tenant authorization in a trusted layer.
 SELECT
     order_ref,
     delivery_status,
@@ -151,39 +151,39 @@ WHERE tenant_ref = :authorized_tenant_ref
   AND order_ref = :authorized_order_ref;
 ~~~
 
-Kết quả chỉ gồm ba cột; điều kiện tenant và order phải được xác minh từ danh tính/quyền thực, **không tin tenant_ref do client tự khai**. Nếu cache cho từng quyền truy cập khác nhau, phải đánh giá khóa cache và việc xác thực lại ở mỗi lần dùng.
+The result returns only three columns; tenant and order predicates must be verified from trusted identity/permissions—**never trust client-supplied `tenant_ref`**. If caching per varying access levels, assess cache keys and re-authorization on every use.
 
-### Loại bỏ trường không đủ nếu vẫn cache quá nhiều hàng
+### Dropping Fields Is Not Enough If Too Many Rows Are Cached
 
-Một cache chỉ chứa **status** nhưng lưu trạng thái của hàng triệu đơn và để người đọc đoán order_ref có thể vẫn làm lộ hoạt động nghiệp vụ. Cần giới hạn cả **row scope**, khả năng liệt kê và quyền truy vấn.
+A cache holding only **status** for millions of orders that lets callers guess `order_ref` can still expose business activity. Constrain **row scope**, enumeration risk, and query permissions too.
 
-## 6. Cache-aside, read-through và write-through: điểm phát sinh dữ liệu thừa
+## 6. Cache-Aside, Read-Through, and Write-Through: Where Excess Data Originates
 
-Các mô hình cache khác nhau quyết định lúc dữ liệu được tạo bản sao:
+Different caching patterns dictate when copies are created:
 
-| Mô hình | Luồng cơ bản | Rủi ro dữ liệu thừa |
-| --- | --- | --- |
-| **Cache-aside** | Ứng dụng đọc cache; nếu miss, đọc DB và tự ghi cache. | Dễ cache nguyên entity vì thuận tiện ở tầng service. |
-| **Read-through** | Tầng cache tự load dữ liệu khi miss. | Loader có thể lấy quá nhiều trường hoặc không nhận đủ ngữ cảnh quyền. |
-| **Write-through** | Ghi dữ liệu qua cache và nguồn theo thiết kế. | Dễ nhân bản bản ghi đầy đủ, tăng số điểm cần xóa/kiểm soát. |
-| **Write-behind / write-back** | Ghi cache trước, nguồn cập nhật bất đồng bộ. | Không phải chỉ cache tối ưu; có thể giữ trạng thái chưa bền vững, cần thiết kế nhất quán và bảo vệ riêng. |
+| Pattern | Basic Flow | Excess-Data Risk |
+|---|---|---|
+| **Cache-aside** | App checks cache; on miss, reads DB and populates cache. | Tempting to cache entire entities for convenience in the service layer. |
+| **Read-through** | Cache layer loads data itself on miss. | Loaders may fetch too many fields or lack full authorization context. |
+| **Write-through** | Writes pass through cache and source by design. | Easily duplicates full records, increasing deletion/control points. |
+| **Write-behind / write-back** | Writes cache first; source updates asynchronously. | Not merely an optimization cache; can hold unpersisted state needing dedicated consistency and protection. |
 
-Không nên chọn chính sách xóa cache chỉ dựa vào tên mô hình. Nếu một tầng là **nguồn duy nhất của dữ liệu chưa flush**, xóa hoặc giảm payload có thể gây mất dữ liệu nghiệp vụ. Trước khi tối thiểu hóa, phải xác nhận **cache có thể tái tạo** hay đang kiêm trách nhiệm lưu trữ chính.
+Never choose a cache deletion policy solely by pattern name. If a layer is the **only copy of unflushed data**, deleting or trimming payloads risks business data loss. Before minimizing, confirm whether **the cache is rebuildable** or doubles as primary storage.
 
-### Thứ tự thao tác an toàn
+### Safe Action Sequence
 
-1. Xác định lớp tạo entry và nơi load dữ liệu.
-2. Đặt mục đích cho từng cache namespace.
-3. Tạo projection riêng, không cache entity dùng cho nhiều mục đích.
-4. Kiểm tra quyền và phạm vi trước khi load hoặc phục vụ entry.
-5. Xác định cách invalidation khi nguồn/nhãn/quyền thay đổi.
-6. Ràng buộc TTL và giám sát, đối soát bản sao.
+1. Identify which layer creates entries and where data is loaded.
+2. Assign a purpose to each cache namespace.
+3. Build dedicated projections; avoid caching multi-purpose entities.
+4. Enforce authorization and scope before loading or serving entries.
+5. Define invalidation when source data, labels, or permissions change.
+6. Bound TTLs, monitor, and reconcile copies.
 
-## 7. Cache key cũng có thể là dữ liệu nhạy cảm
+## 7. Cache Keys Can Be Sensitive Data Too
 
-Người phát triển thường chỉ quan tâm **cache value**, nhưng **cache key** có thể chứa email, số điện thoại, token, URL có query string, địa chỉ hoặc mã tham chiếu dễ liên kết.
+Developers often focus only on **cache values**, yet **cache keys** can contain emails, phone numbers, tokens, query-string URLs, addresses, or easily linkable references.
 
-### Ví dụ key không phù hợp
+### Unsuitable Key Examples
 
 ~~~text
 customer:nguoimau@example.invalid:profile
@@ -192,59 +192,59 @@ auth-token:EXAMPLE-TOKEN-VALUE:result
 GET:/orders?phone=0000000000&address=...
 ~~~
 
-Ngay cả khi value đã được masking, người có quyền xem danh sách key, metrics, dump hoặc log cache có thể thấy thông tin nhạy cảm. **Không đưa access token hoặc mật khẩu vào key**, kể cả khi chỉ dùng để “phân biệt user”.
+Even when values are masked, anyone inspecting key lists, metrics, dumps, or cache logs can see sensitive info. **Never put access tokens or passwords in keys**, even just to "distinguish users."
 
-### Hướng thiết kế tốt hơn
+### Better Design Approaches
 
-- Dùng **opaque internal reference** được cấp cho use case, không dùng giá trị nhận diện trực tiếp khi không cần.
-- Đặt **namespace** theo nhóm tài sản/mục đích và phiên bản schema.
-- Với hệ đa tenant, bao gồm **phạm vi tenant** trong danh tính cache nếu dữ liệu không được dùng chung.
-- Với kết quả phụ thuộc quyền, không dùng chung entry giữa những người có phạm vi truy cập khác nhau.
-- Không ghi raw key vào log/metrics nếu key vẫn có thể liên kết với cá nhân; dùng loại cache, mã lỗi và số liệu tổng hợp.
-- Tránh key được ghép từ chuỗi người dùng chưa kiểm tra, có thể gây collision hoặc tạo nhiều entry không kiểm soát.
+- Use **opaque internal references** scoped to the use case, avoiding direct identifiers when unneeded.
+- **Namespace** keys by asset group/purpose and schema version.
+- In multi-tenant systems, include **tenant scope** in cache identity if data is not shared.
+- For permission-dependent results, never share entries across actors with differing access scopes.
+- Never log raw keys into logs/metrics if keys link to individuals; record cache type, error codes, and aggregate metrics.
+- Avoid keys built from unvalidated user strings, which invite collisions or unbounded cache entry creation.
 
-**Băm key không tự động làm dữ liệu ẩn danh.** Email/điện thoại có không gian dự đoán được, nên một hàm băm thông thường có thể bị dò. Khi cần biểu diễn định danh dạng khó đảo ngược cho một use case có quyền, có thể đánh giá **HMAC có khóa quản lý an toàn**, nhưng cần xem khả năng liên kết, xoay khóa, tính nhất quán và nghĩa vụ xử lý. Giải pháp tốt nhất nhiều khi là **không dùng dữ liệu nhận diện làm key ngay từ đầu**.
+**Hashing keys does not automatically anonymize data.** Emails/phones have predictable domains, letting plain hashes be brute-forced. When an irreversible identifier representation is needed for an authorized use case, evaluate **keyed HMAC with managed keys**, considering linkability, key rotation, consistency, and obligations. Often the best approach is **not using identifying data in keys at all**.
 
-## 8. Chống lộ giữa người dùng và tenant
+## 8. Preventing Cross-User and Cross-Tenant Exposure
 
-Một lỗi cache nghiêm trọng là **cache entry được tạo cho actor có quyền cao nhưng sau đó được trả cho actor không có quyền**.
+A severe cache bug occurs when a **cache entry created for a higher-privileged actor is returned to an unauthorized actor**.
 
-### Tình huống
+### Scenario
 
-Một endpoint trả chi tiết đơn:
+An endpoint returns order details:
 
 ~~~text
 GET /orders/ORD-EXAMPLE-42
 ~~~
 
-Tài khoản A được phép xem đơn thuộc tenant A, backend lưu response vào cache với key chỉ gồm **order_ref**. Tài khoản B ở tenant B gọi cùng URL và nhận cache hit. Nếu tầng ứng dụng **bỏ qua authorization khi cache hit**, B có thể thấy thông tin của A.
+Account A is authorized to view tenant A's order; the backend caches the response keyed solely by **order_ref**. Account B in tenant B requests the same URL and gets a cache hit. If the app **skips authorization on cache hit**, B sees A's data.
 
-### Nguyên tắc phòng ngừa
+### Prevention Principles
 
-1. **Xác thực và kiểm tra authorization trên mỗi yêu cầu** tại điểm phù hợp; không được giả định cache hit tự tạo quyền.
-2. **Key phản ánh đúng phạm vi tái sử dụng** (tenant, purpose, loại dữ liệu, phiên bản) nếu entry không công khai chung.
-3. **Không cache output đã cá nhân hóa ở shared cache** khi không thể chứng minh cách tách biệt người dùng và quyền.
-4. **Không cho user tùy ý chọn key hoặc tenant** mà không xác thực.
-5. **Khi quyền bị thu hồi**, phải bảo đảm entry cũ không cho phép bypass quyền; invalidation là biện pháp bổ sung, không thay authorization.
-6. **Kiểm thử với hai user/tenant khác quyền**, bao gồm cùng order_ref giả và các trường hợp đổi vai trò, đổi quyền giữa các lần gọi.
+1. **Authenticate and authorize on every request** at the proper boundary; never treat a cache hit as authorization.
+2. **Reflect reuse scope in keys** (tenant, purpose, data type, version) for non-public entries.
+3. **Never cache personalized outputs in shared caches** unless user and permission isolation is proven.
+4. **Never let users pick arbitrary keys or tenants** unauthenticated.
+5. **On permission revocation**, ensure stale entries cannot bypass checks; invalidation supplements authorization rather than replacing it.
+6. **Test with two differently privileged users/tenants**, including colliding fake `order_ref`s and role/permission changes between calls.
 
-### Permission snapshot có thể lỗi thời
+### Permission Snapshots Can Go Stale
 
-Không nên cache boolean **isAuthorized=true** lâu hơn thời gian quyền có thể thay đổi, rồi dùng nó như nguồn quyết định vĩnh viễn. Chính sách có thể cần xác thực lại từ nguồn quyền hiện hành, dùng version/quyền được kiểm soát hoặc thời hạn rất ngắn; lựa chọn tùy hệ thống nhưng phải có phép kiểm thử khi thu hồi quyền.
+Never cache `isAuthorized=true` longer than permissions may change and treat it as permanent truth. Policies may require re-checking live authorization sources, controlled permission versions, or ultra-short windows; design depends on the system, but revocation must be tested.
 
-## 9. HTTP caching: phân biệt no-store, private và no-cache
+## 9. HTTP Caching: Distinguishing `no-store`, `private`, and `no-cache`
 
-Cache không chỉ ở Redis. **Trình duyệt, proxy và CDN** có thể lưu response theo HTTP caching semantics. Với API trả thông tin nhạy cảm cá nhân, phải chủ động xác định response có được lưu hay không và bởi lớp nào.
+Caches are not just Redis. **Browsers, proxies, and CDNs** can store responses under HTTP caching semantics. For APIs returning personal sensitive data, explicitly control whether and by which layer responses may be cached.
 
-| Chỉ thị HTTP | Ý nghĩa khái quát | Lưu ý về dữ liệu nhạy cảm |
-| --- | --- | --- |
-| **Cache-Control: no-store** | Chỉ thị các cache tuân thủ không lưu response/request theo quy tắc tương ứng. | Phù hợp để yêu cầu không lưu response nhạy cảm; không bảo đảm xóa các bản đã lưu trước đó hoặc ngăn chụp màn hình. |
-| **Cache-Control: private** | Chỉ cho private cache lưu, không cho shared cache lưu response theo chỉ thị. | **Không có nghĩa không lưu**; browser cache vẫn có thể giữ dữ liệu. |
-| **Cache-Control: no-cache** | Có thể lưu nhưng cần revalidate trước khi tái sử dụng. | **Không có nghĩa không lưu** payload. |
-| **Cache-Control: max-age=N** | Đặt độ tươi trong N giây cho cache theo ngữ cảnh. | Chỉ dùng khi response phù hợp phạm vi và người nhận. |
-| **Vary: ...** | Phân biệt biến thể response theo header được chỉ định. | Không thay thế authorization; không dựa một mình vào Vary để cách ly dữ liệu riêng tư. |
+| HTTP Directive | General Meaning | Sensitive-Data Note |
+|---|---|---|
+| **Cache-Control: no-store** | Instructs compliant caches not to store the response/request per HTTP rules. | Appropriate to request not storing sensitive responses; does not erase previously stored copies or stop screenshots. |
+| **Cache-Control: private** | Allows only private caches, forbidding shared caches from storing responses. | **Does not mean do not store**; browser caches may still retain data. |
+| **Cache-Control: no-cache** | May be stored, but requires revalidation before reuse. | **Does not mean do not store** the payload. |
+| **Cache-Control: max-age=N** | Sets freshness lifetime of N seconds in context. | Use only when response suits the scope and recipients. |
+| **Vary: ...** | Separates cached variants by named headers. | Does not replace authorization; never rely solely on `Vary` to isolate private data. |
 
-### Ví dụ response nhạy cảm không nên lưu
+### Example Sensitive Response That Should Not Be Cached
 
 ~~~http
 HTTP/1.1 200 OK
@@ -254,7 +254,7 @@ Cache-Control: no-store
 {"order_ref":"ORD-DEMO-0042","recipient_phone":"0000000000"}
 ~~~
 
-### Ví dụ response công khai có thể cache
+### Example Public Cacheable Response
 
 ~~~http
 HTTP/1.1 200 OK
@@ -264,93 +264,93 @@ Cache-Control: public, max-age=300
 {"product_category":"office","display_name":"San pham mau"}
 ~~~
 
-**Đây là ví dụ định hướng**, không phải policy mặc định. Phải xem response thật có tính cá nhân hóa, cookie, header xác thực, nhãn đã phê duyệt và các điểm CDN/proxy. Cache response được tạo bởi request có Authorization chịu quy tắc HTTP riêng; không tự tin rằng một header hoặc cấu hình toàn cục sẽ an toàn cho mọi endpoint.
+**These are directional examples**, not blanket defaults. Inspect real responses for personalization, cookies, auth headers, approved labels, and CDN/proxy hops. Caching responses to requests carrying `Authorization` follows specific HTTP rules; never assume one header or global rule secures every endpoint.
 
-### Các nhầm lẫn phổ biến
+### Common Confusions
 
-- **no-cache không phải no-store**: revalidation vẫn có thể dùng dữ liệu được lưu.
-- **private không phải không lưu**: trình duyệt người dùng vẫn có thể lưu.
-- **max-age=0 không phải lệnh xóa dữ liệu**: chỉ làm response hết độ tươi theo cơ chế cache.
-- **Xóa entry ở Redis không xóa browser cache**: nhiều lớp cache có vòng đời riêng.
-- **Đăng xuất không tự xóa mọi cache**: nhất là service worker, tệp offline và cache do ứng dụng tự quản lý.
+- **`no-cache` is not `no-store`**: revalidation can still reuse stored data.
+- **`private` is not do-not-store**: user browsers can still persist responses.
+- **`max-age=0` is not a delete command**: it merely marks responses stale under cache rules.
+- **Clearing Redis does not clear browser caches**: separate cache layers have independent lifecycles.
+- **Logout does not auto-clear all caches**: especially service workers, offline files, and app-managed storage.
 
-Khi thay policy từ cho cache sang no-store, cần đánh giá **entry cũ đã phát tán**. Header mới chỉ ảnh hưởng những response và cache hành xử theo chỉ thị tương ứng; không có khả năng thu hồi mọi bản copy trong quá khứ.
+When tightening policy from cacheable to `no-store`, evaluate **already distributed stale entries**. New headers govern subsequent compliant caches/responses, without recalling past copies.
 
-## 10. Browser và service worker: dữ liệu còn trên thiết bị
+## 10. Browsers and Service Workers: Data Persisting on Devices
 
-Một web app có thể dùng HTTP cache, Cache API của service worker, IndexedDB, local storage hoặc cơ chế offline riêng. Chúng **không hoàn toàn giống nhau**: Cache-Control của network response không tự kiểm soát mọi thao tác lưu thủ công trong IndexedDB hoặc storage của ứng dụng.
+A web app may use the HTTP cache, service worker Cache API, IndexedDB, local storage, or custom offline storage. They **do not behave identically**: network `Cache-Control` headers do not automatically govern manual writes to IndexedDB or app storage.
 
-### Câu hỏi cần đưa vào inventory
+### Inventory Questions to Ask
 
-- Ứng dụng có lưu JSON cá nhân hóa ở Cache API hoặc IndexedDB không?
-- Có cache một trang chứa thông tin liên hệ và cho hiển thị khi offline không?
-- Khi đổi tài khoản trên thiết bị chung, dữ liệu tài khoản trước có còn trong local cache không?
-- Logout có xử lý dữ liệu tạm do app quản lý không và có giới hạn kỹ thuật gì?
-- Khi người dùng xóa hồ sơ hoặc bị thu hồi quyền, ứng dụng còn hiển thị bản cũ offline không?
-- Bản cache frontend có chứa mã bí mật hoặc token mà ứng dụng không cần giữ không?
+- Does the app store personalized JSON in the Cache API or IndexedDB?
+- Are pages holding contact details cached and shown offline?
+- When switching accounts on a shared device, does the prior account's data stay in local cache?
+- Does logout clear app-managed temporary data, and what technical limits exist?
+- When a user deletes a profile or loses access, does the app still display stale offline copies?
+- Do frontend caches hold secrets or tokens the app does not need to keep?
 
-### Thiết kế an toàn hơn
+### Safer Design
 
-**Không đưa dữ liệu cá nhân nhạy cảm vào cache offline** nếu chức năng không thật sự cần. Với offline use case có căn cứ, lưu projection tối thiểu, tách dữ liệu theo tài khoản và hạn chế thời gian, bảo vệ bằng biện pháp nền tảng phù hợp, có cơ chế xóa tại chỗ khi logout/đổi tài khoản nếu khả thi.
+**Keep sensitive personal data out of offline caches** unless genuinely required by the feature. For justified offline use cases, store minimal projections, isolate per account, bound duration, apply platform protections, and wipe locally on logout/account switch where feasible.
 
-Tuy nhiên, xóa ở ứng dụng **không bảo đảm tuyệt đối** loại mọi bản còn trong snapshot thiết bị hoặc dữ liệu do người dùng đã sao chép. Cần mô tả rõ phạm vi khả năng kiểm soát và không đưa cam kết xóa vượt năng lực kỹ thuật.
+Still, app-level wiping **does not strictly guarantee** removing copies from device snapshots or user-copied files. State control boundaries honestly and never make erasure promises beyond technical capability.
 
-## 11. TTL, eviction và invalidation: ba cơ chế khác nhau
+## 11. TTL, Eviction, and Invalidation: Three Distinct Mechanisms
 
-Trong cache, các khái niệm sau **không thể thay thế nhau**:
+In caching, these concepts **do not substitute for each other**:
 
-| Cơ chế | Mục đích chính | Không bảo đảm điều gì? |
-| --- | --- | --- |
-| **TTL (time to live)** | Đặt thời hạn hiệu lực/tồn tại logic của entry. | Không bảo đảm dữ liệu đã biến mất tức thì khỏi mọi bản sao, snapshot hoặc backup. |
-| **Eviction** | Loại entry theo giới hạn dung lượng/chính sách bộ nhớ. | Không phải lịch retention đáng tin; entry nhạy cảm có thể bị giữ lâu hoặc bị loại sớm bất ngờ. |
-| **Invalidation** | Đánh dấu/xóa entry khi dữ liệu nguồn, quyền hoặc logic thay đổi. | Không tự xóa mọi lớp cache ngoài phạm vi của cơ chế invalidation. |
-| **Purge** | Chủ động làm sạch theo khóa, namespace hoặc quy trình. | Không chứng minh xóa vật lý khỏi replica/backup không được kiểm soát. |
-| **Retention/deletion** | Chính sách xử lý dữ liệu khi hết mục đích/nghĩa vụ. | Không hoàn thành chỉ bằng cấu hình TTL của một cache. |
+| Mechanism | Primary Purpose | What Does It Not Guarantee? |
+|---|---|---|
+| **TTL (time to live)** | Sets logical validity/lifetime of an entry. | Does not guarantee immediate disappearance from all copies, snapshots, or backups. |
+| **Eviction** | Drops entries based on capacity limits/memory policies. | Not a reliable retention schedule; sensitive entries may linger or vanish unpredictably. |
+| **Invalidation** | Marks/removes entries when source data, permissions, or logic change. | Does not automatically clear cache layers outside the invalidation scope. |
+| **Purge** | Actively clears by key, namespace, or workflow. | Does not prove physical erasure from ungoverned replicas/backups. |
+| **Retention/deletion** | Policy governing data when purposes/obligations end. | Not satisfied merely by configuring a single cache TTL. |
 
-### Ví dụ invalidation cần thiết
+### Why Invalidation Matters
 
-Nhân viên cập nhật số điện thoại người nhận. Nếu cache giá trị cũ còn phục vụ, hệ thống có thể dùng dữ liệu sai hoặc gửi nhầm thông tin. Nếu quyền truy cập hồ sơ bị thu hồi, cache cũ không được cho phép người đã mất quyền tiếp tục đọc.
+An agent updates a recipient's phone number. If stale cache values keep serving, the system may process wrong data or misroute messages. If profile access is revoked, stale caches must not let the revoked user keep reading.
 
-### TTL nên chọn thế nào?
+### How to Choose TTL
 
-Chọn TTL dựa trên **mục đích và độ tươi chấp nhận được**, mức nhạy cảm, tần suất thay đổi, khả năng invalidation và chi phí đọc lại. Không có một TTL “an toàn” mặc định cho mọi cache. Một cache 30 giây vẫn có thể rò rỉ dữ liệu ngay khi được truy cập sai; một cache 10 phút của số liệu công khai có thể hoàn toàn phù hợp.
+Choose TTL based on **purpose and acceptable staleness**, sensitivity, change rate, invalidation capability, and re-read cost. No single TTL is universally "safe." A 30-second cache can leak immediately if mis-authorized; a 10-minute cache of public stats may be entirely appropriate.
 
-### Cache expiration không đồng nghĩa secure deletion
+### Cache Expiration Does Not Equal Secure Deletion
 
-Ở những hệ thống như Redis, entry hết TTL có thể bị xử lý theo cơ chế chủ động/lười và được thay đổi cấu trúc bộ nhớ tùy runtime. Bản persistence, replica, snapshot hoặc backup có thể đã lưu nội dung trước khi entry hết hạn. **TTL không phải bằng chứng dữ liệu đã bị xóa khỏi toàn bộ hạ tầng**.
+In systems like Redis, TTL-expired entries may be reclaimed actively or lazily with runtime-dependent memory layouts. Persistence files, replicas, snapshots, or backups may have captured content prior to expiry. **TTL is not proof data was erased from the entire infrastructure.**
 
-Khi có yêu cầu xóa theo policy, cần phối hợp owner cache, backup, nền tảng lưu và quy trình khôi phục. Không tự hứa “xóa sạch khỏi mọi ổ đĩa” chỉ vì gửi lệnh xóa một key.
+For policy-driven deletion requests, coordinate cache owners, backups, storage platforms, and recovery workflows. Never promise "wiped from every disk" merely for issuing a key delete.
 
-## 12. Redis và distributed cache: giảm payload trước khi cấu hình giữ dữ liệu
+## 12. Redis and Distributed Caches: Minimize Payloads Before Configuring Persistence
 
-### 12.1. Những kiểm soát cần xem
+### 12.1. Controls to Review
 
-1. **Namespace theo purpose:** cache trạng thái đơn, cấu hình công khai, phiên truy cập và dữ liệu tạm không nên trộn với nhau.
-2. **Value projection:** tránh serialize nguyên entity hoặc response không cần.
-3. **Key không chứa secret/thông tin nhận diện thô:** dùng tham chiếu nội bộ có kiểm soát.
-4. **Phân quyền và kết nối an toàn:** hạn chế client, lệnh quản trị, network và quyền đọc theo nhu cầu.
-5. **TTL/invalidation:** có lịch cho từng namespace; xử lý thay đổi dữ liệu và quyền.
-6. **Persistence/replication:** xác định Redis có bật RDB/AOF, replica hay backup không.
-7. **Quyền giám sát:** dashboard, dump, slowlog, tracing và công cụ vận hành có thể thấy key/value ở mức nào?
-8. **Môi trường thử nghiệm:** không copy snapshot Redis sản xuất sang dev/staging không được bảo vệ.
+1. **Namespace by purpose:** never mix order-status caches, public configs, sessions, and temp data.
+2. **Value projection:** avoid serializing whole entities or responses unnecessarily.
+3. **Keys free of secrets/raw identifiers:** use controlled internal references.
+4. **Access control and secure transport:** restrict clients, admin commands, networks, and read rights per need.
+5. **TTL/invalidation:** per-namespace schedules; handle data and permission changes.
+6. **Persistence/replication:** check whether Redis enables RDB/AOF, replicas, or backups.
+7. **Operational visibility:** how much key/value content can dashboards, dumps, slowlogs, tracing, and admin tools see?
+8. **Test environments:** never copy production Redis snapshots to unprotected dev/staging.
 
-### 12.2. Tại sao tăng RAM không giải quyết minimization?
+### 12.2. Why Adding RAM Does Not Solve Minimization
 
-Một cache lớn giữ nhiều object hơn có thể giúp hit rate, nhưng cũng tăng **khối lượng dữ liệu nằm ngoài database nguồn**. Cần cân đối hiệu năng với phạm vi ảnh hưởng khi cache bị truy cập trái quyền. Nếu hit rate chỉ tăng nhờ giữ nhiều dữ liệu cá nhân không cần thiết, hãy xem lại cách cache, projection và phân tầng dữ liệu trước khi mở rộng dung lượng.
+Larger caches holding more objects can boost hit rates while expanding **data stored outside the source database**. Balance performance against exposure impact upon unauthorized cache reads. If hit rate relies on keeping excess personal data, revisit caching logic, projections, and tiering before scaling memory.
 
-### 12.3. Những hiểu nhầm cần tránh
+### 12.3. Misconceptions to Avoid
 
-- Mã hóa khi truyền không xóa dữ liệu thừa trong cache.
-- Mã hóa khi lưu không biến người có quyền giải mã thành người được phép dùng dữ liệu cho mọi mục đích.
-- Đặt maxmemory + LRU không phải chính sách xóa khi hết mục đích.
-- Xóa key trong instance chính không chứng minh tất cả bản backup và bản xuất đã được xử lý.
-- Redis là “cache” theo tên không có nghĩa mọi dữ liệu ở đó đều có thể xóa mà không ảnh hưởng giao dịch đang xử lý.
+- Encryption in transit does not remove excess data in caches.
+- Encryption at rest does not grant decryption holders permission to use data for any purpose.
+- `maxmemory` + LRU is not an end-of-purpose deletion policy.
+- Deleting keys in the primary instance does not prove backups and exports were handled.
+- Calling Redis a "cache" does not mean everything in it can be wiped without breaking in-flight transactions.
 
-## 13. Ví dụ Spring Boot: chỉ cache dữ liệu tổng hợp cần thiết
+## 13. Spring Boot Example: Caching Only Required Aggregated Data
 
-Giả sử một hệ thống Spring Boot cần hiển thị **số lượt giao đúng hạn theo tỉnh/tháng**. Không cần cache danh sách từng khách hàng nếu UI chỉ dùng số đếm.
+Suppose a Spring Boot system displays **monthly on-time deliveries by province**. Caching individual customer lists is unnecessary if the UI uses only counts.
 
-### 13.1. DTO theo mục đích
+### 13.1. Purpose-Aligned DTO
 
 ~~~java
 public record DeliveryKpi(
@@ -361,7 +361,7 @@ public record DeliveryKpi(
 ) {}
 ~~~
 
-### 13.2. Service chỉ cache kết quả tổng hợp
+### 13.2. Service Caching Only Aggregated Results
 
 ~~~java
 import org.springframework.cache.annotation.Cacheable;
@@ -385,8 +385,8 @@ public class DeliveryKpiService {
         String provinceCode,
         String month
     ) {
-        // Các tham số phải được kiểm tra và tenantRef phải xuất phát
-        // từ context đáng tin; không tin tenant từ request tùy ý.
+        // Parameters must be validated and tenantRef derived from
+        // trusted context; never trust arbitrary client-supplied tenants.
         return repository.summarizeForAuthorizedTenant(
             tenantRef, provinceCode, month
         );
@@ -394,9 +394,9 @@ public class DeliveryKpiService {
 }
 ~~~
 
-**Lưu ý quan trọng về ví dụ:** Repository và chính sách tenant được giả định; đây là code minh họa thiết kế chứ không phải một hệ thống hoàn chỉnh có thể chạy độc lập. Nếu người gọi **không được phép truy cập báo cáo của tenant**, quyền đó phải được kiểm tra **trước khi phương thức cache có thể trả hit**, ví dụ tại API/service authorization đặt ở đường gọi phù hợp. Key chứa tenant giúp tách namespace nhưng **không tự đảm bảo authorization**. Nếu quyền xem phụ thuộc cả vai trò hoặc nhóm nhỏ, phải đánh giá lại việc cache chung theo tenant.
+**Important note on the example:** Repository and tenant policies are hypothetical; this code illustrates design rather than a standalone complete system. If a caller **lacks permission to view a tenant's report**, authorization must run **before the cacheable method can return a hit**, e.g., at the API/service authorization layer on the call path. Tenant-prefixed keys separate namespaces yet **do not enforce authorization**. If view rights also depend on roles or small-group thresholds, re-evaluate tenant-wide shared caching.
 
-### 13.3. Ví dụ TTL cho Redis cache
+### 13.3. Redis Cache TTL Example
 
 ~~~java
 import java.time.Duration;
@@ -425,9 +425,9 @@ public class CacheConfigurationExample {
 }
 ~~~
 
-**TTL năm phút chỉ là con số minh họa** và không nên áp toàn cục cho mọi namespace nếu có loại dữ liệu cần thời gian khác. Trong thực tế cần kiểm tra serializer, quyền Redis, version Spring Data Redis, cơ chế invalidation và khả năng stale data. Ví dụ giả định dự án có cấu hình Spring Cache và Redis cần thiết. Nó **không bảo đảm không lộ dữ liệu giữa tenant**, không xóa backup và không tự đáp ứng retention.
+**A five-minute TTL is purely illustrative** and should not be applied globally if namespaces need different lifetimes. In practice, check serializers, Redis ACLs, Spring Data Redis version, invalidation hooks, and staleness tolerance. The snippet assumes Spring Cache and Redis configuration exist; it **does not guarantee cross-tenant isolation**, clear backups, or satisfy retention alone.
 
-### 13.4. Với response nhạy cảm, có thể chủ động không cho HTTP cache
+### 13.4. Actively Disabling HTTP Caching for Sensitive Responses
 
 ~~~java
 import org.springframework.http.CacheControl;
@@ -451,8 +451,8 @@ public class OrderContactControllerExample {
     public ResponseEntity<OrderContactDto> contact(
         @PathVariable String orderRef
     ) {
-        // contactService phải tự kiểm tra danh tính, quyền,
-        // tenant, mục đích và phạm vi dữ liệu theo chính sách.
+        // contactService must verify identity, permissions,
+        // tenant, purpose, and data scope per policy.
         OrderContactDto data = contactService.getForCurrentActor(orderRef);
         return ResponseEntity.ok()
             .cacheControl(CacheControl.noStore())
@@ -461,82 +461,82 @@ public class OrderContactControllerExample {
 }
 ~~~
 
-Các kiểu **AuthorizedOrderContactService** và **OrderContactDto** là thành phần giả định, không có trong ví dụ đầy đủ. Mục đích là minh họa việc **không đưa response chứa thông tin liên hệ vào HTTP cache theo chỉ thị**. Header này **không xóa** mọi bản mà ứng dụng, proxy hoặc client đã lưu trái phép hoặc từ trước, và không thay thế phân quyền.
+**AuthorizedOrderContactService** and **OrderContactDto** are hypothetical components omitted from the full listing. The goal is illustrating **directing HTTP caches not to store contact responses**. This header **does not delete** copies previously or illicitly saved by apps, proxies, or clients, and does not replace authorization.
 
-## 14. Cập nhật, thu hồi quyền và xóa: phối hợp với cache
+## 14. Updates, Permission Revocation, and Deletion: Coordinating With Caches
 
-### 14.1. Khi dữ liệu nguồn đổi
+### 14.1. When Source Data Changes
 
-Ví dụ số điện thoại hoặc địa chỉ giao được sửa. Nếu cache chứa những trường đó, phải xác định cơ chế **invalidate theo event/cập nhật, version key, TTL hoặc phối hợp**. Không nên dựa hoàn toàn vào TTL dài cho dữ liệu cần chính xác tức thời.
+Suppose a recipient phone number or address is edited. If caches hold those fields, implement **event/update invalidation, versioned keys, TTL, or combinations**. Do not rely solely on long TTLs for data needing immediate accuracy.
 
-### 14.2. Khi quyền truy cập bị thu hồi
+### 14.2. When Access Permissions Are Revoked
 
-Việc có cache hit **không phải lý do bỏ qua authorization**. Nếu hệ thống cache kết quả theo người dùng, phải xem cách vô hiệu hóa hoặc từ chối sau khi quyền đổi. Không để một quyết định ALLOWED trước đây trở thành quyền truy cập vĩnh viễn.
+A cache hit **never excuses skipping authorization**. If caching per-user results, plan how to invalidate or reject after role changes. Never let an earlier `ALLOWED` result grant permanent access.
 
-### 14.3. Khi dữ liệu hết retention hoặc có yêu cầu xử lý
+### 14.3. When Data Reaches End of Retention or Deletion Requests
 
-Một quy trình có thể bao gồm:
+A workflow may include:
 
-1. Xác định **asset_ref, purpose, subject/tenant scope** và những nơi dữ liệu có mặt.
-2. Xử lý dữ liệu nguồn theo lịch và điều kiện được duyệt.
-3. Invalidate/purge cache thuộc phạm vi do tổ chức kiểm soát, gồm namespace và key liên quan.
-4. Điều chỉnh hoặc xóa các bản dẫn xuất, search index, export và dữ liệu offline nếu thuộc phạm vi/cơ chế kiểm soát.
-5. Áp lịch quản lý backup/snapshot và quy tắc xử lý khi khôi phục.
-6. Ghi **bằng chứng tối thiểu** về tác vụ, trạng thái, lỗi và ngoại lệ hợp lệ.
-7. Rà soát các đường cache mới để tránh dữ liệu bị tạo lại từ một nguồn còn tồn tại trái chính sách.
+1. Identify **asset_ref, purpose, subject/tenant scope**, and where data resides.
+2. Disposition source data per approved schedule and conditions.
+3. Invalidate/purge organization-controlled caches across relevant namespaces and keys.
+4. Update or remove derived copies, search indexes, exports, and offline data within controllable scope.
+5. Apply backup/snapshot lifecycle schedules and post-restore handling rules.
+6. Record **minimal evidence** of tasks, statuses, errors, and valid exceptions.
+7. Audit new cache paths to prevent re-populating data from lingering non-compliant sources.
 
-**Không tự xóa toàn bộ hệ thống backup** để xử lý một entry hết hạn nếu điều đó trái kiến trúc phục hồi hoặc nghĩa vụ khác; cần phương án được phê duyệt để hạn chế sử dụng dữ liệu đã hết mục đích và xử lý sau khi restore.
+**Never wipe an entire backup system** to clear one expired entry if doing so breaks recovery architecture or other obligations; use approved plans to restrict expired data use and reconcile after restores.
 
-### 14.4. Xóa theo subject khó khi key không truy vết được
+### 14.4. Subject-Based Deletion Fails When Keys Are Untraceable
 
-Nếu cache key là một hash không quản lý ánh xạ, tổ chức có thể **không tìm được các entry liên quan tới một cá nhân cần xử lý**. Cần cân bằng minimization của key với khả năng thực hiện xóa có mục tiêu: có thể dùng **namespace, index tham chiếu hạn chế quyền hoặc cơ chế version/purge theo nhóm** nếu thật sự cần. Tránh xây một reverse index chứa toàn bộ dữ liệu cá nhân thô chỉ để xóa cache.
+If cache keys are unmapped hashes, the organization may be **unable to locate entries linked to a subject**. Balance key minimization with targeted deletion feasibility: use **namespaces, access-restricted reference indexes, or group versioning/purges** when genuinely required. Avoid building a reverse index holding full raw personal data solely to delete caches.
 
-## 15. Cache payload liên quan tới label như thế nào?
+## 15. How Do Cache Payloads Relate to Labels?
 
-Một tài sản đã được gắn nhãn **Confidential** ở database không tự làm các bản sao trong cache được phân loại hoặc bảo vệ tương đương. Khi tạo cache value, cần đánh giá **nội dung thật được lưu và đối tượng có thể đọc**.
+A database asset labeled **Confidential** does not automatically guarantee equivalent classification or protection on cache copies. When creating cache values, assess **actual stored content and potential readers**.
 
-| Loại payload cache | Nhận định minh họa | Control cần cân nhắc |
-| --- | --- | --- |
-| Danh mục sản phẩm đã phê duyệt công khai. | Có thể phù hợp cache rộng với thời hạn hợp lý. | Đảm bảo đúng phiên bản và không nhầm dữ liệu chưa công bố. |
-| Số lượt giao đúng hạn theo tỉnh/tháng. | Có thể ít nhạy cảm hơn hồ sơ cá nhân nhưng cần xét nhóm nhỏ. | Cache số tổng hợp, giới hạn filter và đánh giá khả năng suy luận. |
-| Trạng thái của một đơn cụ thể. | Có thể liên kết hoạt động nghiệp vụ. | Phân quyền theo đơn/tenant, key tách phạm vi, TTL/invalidation. |
-| Tên, điện thoại, địa chỉ và ghi chú của khách. | Có thể gây ảnh hưởng riêng tư khi lộ. | Ưu tiên không cache nếu không cần; nếu cần, projection, quyền và giữ ngắn. |
-| Token, khóa bí mật hoặc session credential. | Thường có hậu quả lớn nếu bị lộ. | Tránh cache ngoài cơ chế quản lý credential được thiết kế riêng; không ghi vào key/log. |
-| Lịch sử truy cập/audit chi tiết. | Có thể tiết lộ hành vi người dùng và quản trị. | Hạn chế sao chép, phân quyền, retention và kiểm tra aggregate impact. |
+| Cache Payload Type | Illustrative Assessment | Controls to Consider |
+|---|---|---|
+| Approved public product catalog. | Suitable for broad caching with reasonable lifetime. | Ensure correct version and exclude unpublished items. |
+| Monthly on-time deliveries by province. | Typically less sensitive than profiles, yet check small groups. | Cache aggregates, bound filters, assess inference risk. |
+| Status of a specific order. | Linkable to business activity. | Order/tenant authorization, scoped keys, TTL/invalidation. |
+| Customer name, phone, address, and notes. | High privacy impact if exposed. | Prefer not caching; if required, project, authorize, keep brief. |
+| Tokens, secret keys, or session credentials. | Severe impact if leaked. | Avoid caching outside dedicated credential stores; omit from keys/logs. |
+| Detailed access/audit history. | Reveals user and admin behavior. | Limit copying, restrict access, set retention, check aggregate impact. |
 
-Không phải mọi dữ liệu có nhãn cao đều phải bị cấm cache trong mọi kiến trúc, cũng không phải dữ liệu ít trường thì tự nhiên ít nhạy cảm. Phải xét **mục đích hiệu năng, tác động khi tiết lộ, quy mô, quyền và các bản sao**.
+Not all high-label data is banned from caching in every architecture, nor are few-field values automatically low-sensitivity. Weigh **performance purpose, disclosure impact, scale, permissions, and copies**.
 
-## 16. Data minimization theo mục đích ở cache
+## 16. Purpose-Driven Data Minimization in Caches
 
-Giả sử một hệ thống bán hàng có bốn use case:
+Suppose an e-commerce system has four use cases:
 
-- **UC1:** trang danh mục công khai trả tên, mô tả, giá đã công bố.
-- **UC2:** trang trạng thái đơn cho người được phân quyền.
-- **UC3:** bộ phận hỗ trợ xem thông tin giao nhận khi xử lý yêu cầu cụ thể.
-- **UC4:** dashboard tổng số đơn theo tỉnh/tháng.
+- **UC1:** public catalog page returning published names, descriptions, prices.
+- **UC2:** order status page for authorized actors.
+- **UC3:** support view showing delivery contact while handling a specific ticket.
+- **UC4:** dashboard showing monthly orders by province.
 
-### Ma trận quyết định cache
+### Cache Decision Matrix
 
-| Use case | Payload cần | Chiến lược cache khởi đầu | Điều kiện |
-| --- | --- | --- | --- |
-| **UC1 – Danh mục công khai** | Các trường đã công bố. | Có thể cache HTTP/CDN với TTL phù hợp. | Không đưa giá nội bộ hoặc dữ liệu cá nhân vào response công khai. |
-| **UC2 – Trạng thái đơn** | order_ref, status, updated_at. | Cache projection ngắn nếu có nhu cầu thật. | Authorization mỗi request, key có phạm vi tenant, invalidation cập nhật. |
-| **UC3 – Liên hệ giao nhận** | Trường cần cho case được phân công. | Ưu tiên không cache/shared-cache; nếu cần thì cách ly và kiểm soát chặt. | Không dùng shared HTTP cache; không lưu secret hoặc ghi chú thừa. |
-| **UC4 – KPI tỉnh/tháng** | Mã tỉnh, tháng, các số đếm. | Cache kết quả tổng hợp. | Kiểm soát nhóm nhỏ, quyền báo cáo, độ tươi và nguồn tính. |
+| Use Case | Needed Payload | Initial Cache Strategy | Conditions |
+|---|---|---|---|
+| **UC1 – Public catalog** | Published fields. | HTTP/CDN caching with suitable TTL. | Exclude internal prices or personal data from public responses. |
+| **UC2 – Order status** | `order_ref`, `status`, `updated_at`. | Short projection cache if truly needed. | Authorize every request, tenant-scope keys, invalidate on update. |
+| **UC3 – Delivery contact** | Fields needed for assigned case. | Prefer no cache/shared cache; if needed, isolate and tightly control. | No shared HTTP cache; omit secrets or excess notes. |
+| **UC4 – Province/month KPI** | Province code, month, counts. | Cache aggregate results. | Small-group checks, report permissions, freshness, calculation source. |
 
-### Vì sao không dùng chung một cache DTO?
+### Why Not Share One Cache DTO?
 
-Nếu mọi endpoint đều cache **CustomerFullProfile**, UC2 và UC4 vô tình nhân bản email, địa chỉ và lịch sử mua chỉ vì UC3 có thể cần đọc một số thông tin. Nên thiết kế **DTO và cache namespace theo purpose**, không tái sử dụng toàn bộ object vì thuận tiện.
+If every endpoint caches **CustomerFullProfile**, UC2 and UC4 inadvertently duplicate emails, addresses, and purchase histories just because UC3 might read some of them. Design **purpose-specific DTOs and cache namespaces** instead of reusing full objects for convenience.
 
-### Cân bằng kết quả nghiệp vụ và minimization
+### Balancing Business Correctness and Minimization
 
-Với dashboard có yêu cầu phản ánh số liệu gần thời gian thực, TTL quá dài có thể khiến quyết định dựa vào dữ liệu sai. Với trạng thái đơn, invalidation theo sự kiện có thể quan trọng hơn TTL. **Giảm cache payload phải đi cùng tính toàn vẹn và độ tươi của thông tin**, không chỉ giảm số byte.
+For near-real-time dashboards, overly long TTLs lead to decisions on stale numbers. For order statuses, event-driven invalidation may matter more than TTL. **Cache payload reduction must uphold data integrity and freshness**, not merely shrink bytes.
 
-## 17. Log, tracing, observability: không biến việc sửa lỗi cache thành bản sao khác
+## 17. Logs, Tracing, and Observability: Avoid Turning Cache Debugging Into Another Copy
 
-Cache miss/hit, serialization error, timeout và invalidation cần được theo dõi. Tuy nhiên, hệ thống không cần ghi nguyên payload để biết cache hoạt động tốt hay không.
+Cache hits/misses, serialization errors, timeouts, and invalidations require monitoring. However, systems do not need raw payloads to track cache health.
 
-### Ghi gì là đủ?
+### What Is Enough to Log?
 
 ~~~json
 {
@@ -549,53 +549,53 @@ Cache miss/hit, serialization error, timeout và invalidation cần được the
 }
 ~~~
 
-Không ghi **customer_email, token, nguyên cache key có PII, value JSON hoặc body request** trong log thông thường. Nếu cần điều tra một lỗi hiếm, nên có quy trình tăng mức chẩn đoán **có quyền, thời hạn và kiểm soát phạm vi**, không để bật debug toàn payload vĩnh viễn.
+Never log **customer_email, tokens, PII-bearing cache keys, JSON values, or request bodies** in routine logs. If investigating a rare bug, use an **authorized, time-bounded, scoped diagnostic escalation** rather than leaving full-payload debugging enabled permanently.
 
-### Các nguồn dữ liệu phát sinh ngoài ý muốn
+### Unintended Data Sources
 
-- Stack trace của serializer có thể chứa nội dung value nếu exception message nhúng data.
-- Metrics có nhãn **cache_key** hoặc **user_id** có thể tạo danh sách định danh ngoài mục đích.
-- Tracing tự động có thể ghi query string, header xác thực hoặc request/response body.
-- Lệnh debug hoặc màn hình quản trị Redis có thể hiển thị key/value cho người không cần đọc.
-- Dead-letter queue hoặc bản dump tiến trình có thể lưu dữ liệu đang nằm trong cache.
+- Serializer stack traces embedding value contents inside exception messages.
+- Metrics labeled with **`cache_key`** or **`user_id`** creating unauthorized identifier lists.
+- Auto-tracing capturing query strings, auth headers, or request/response bodies.
+- Redis admin screens or debug commands exposing keys/values to unnecessary viewers.
+- Dead-letter queues or process dumps holding in-flight cached objects.
 
-**Giới hạn truy cập vào công cụ vận hành** cần được xem là một phần của policy cache. Một dashboard giám sát hit rate không cần quyền đọc toàn bộ customer profile.
+**Restricting access to operational tools** must be part of cache policy. A hit-rate monitoring dashboard does not need permission to read full customer profiles.
 
-## 18. Test và staging: cache giả nhưng điều kiện phải thật
+## 18. Test and Staging: Fake Caches With Real Conditions
 
-Không nên lấy Redis snapshot chứa dữ liệu khách hàng sản xuất rồi dùng làm fixture trong dev/staging. Bản sao có thể chứa cả những trường đang được cố loại bỏ khỏi cache mới, cộng với lịch sử quyền và token hết hiệu lực hoặc còn hiệu lực.
+Never take production Redis snapshots containing customer data and use them as dev/staging fixtures. Copies can preserve fields already slated for removal alongside active or expired tokens and historical permissions.
 
-### Dữ liệu kiểm thử phù hợp
+### Appropriate Test Data
 
-- Tạo **đơn, khách, tenant và địa chỉ giả**, không dùng thông tin thật.
-- Tạo hai tenant có mã đơn **giống nhau** để kiểm tra tách key và authorization.
-- Thử user từng có quyền rồi bị thu hồi khi entry vẫn tồn tại.
-- Thử đổi địa chỉ/trạng thái và kiểm tra cache invalidation.
-- Thử response chứa chuỗi đánh dấu giả; tìm chuỗi đó trong log, metrics và snapshot kiểm thử.
-- Thử API nhạy cảm với gateway/browser-cache giả, kiểm tra Cache-Control.
-- Thử Redis TTL và quy trình restore bằng dữ liệu giả, không tuyên bố TTL là xóa vật lý.
-- Thử payload lớn hoặc trường mới để phát hiện serialize nguyên entity.
+- Generate **synthetic orders, customers, tenants, and addresses**, never real info.
+- Create two tenants sharing **identical order IDs** to test key isolation and authorization.
+- Test users who held permissions and were revoked while cache entries persist.
+- Test address/status edits to verify cache invalidation.
+- Test responses with synthetic marker strings and search logs, metrics, and snapshots for leaks.
+- Test sensitive APIs with mock gateways/browser caches to confirm `Cache-Control`.
+- Test Redis TTL and restore flows with fake data without claiming TTL equals physical erasure.
+- Test large payloads or new fields to catch accidental whole-entity serialization.
 
-### Ma trận kiểm thử kỹ thuật
+### Technical Test Matrix
 
-| Nhóm | Tình huống thử | Kết quả mong đợi |
-| --- | --- | --- |
-| **Field minimization** | Load OrderEntity giả có 11 trường; gọi API chỉ cần 3 trường. | Cache value chỉ có 3 trường được phép, không serialize nguyên entity. |
-| **Row scope** | User chỉ được xem một đơn được phân công. | Cache không cho truy vấn hoặc liệt kê đơn khác. |
-| **Cross-tenant** | Tenant A và B có cùng order_ref. | Không phục vụ data A cho B dù cache hit. |
-| **Revocation** | Thu hồi quyền user sau khi có entry. | User bị từ chối ở request tiếp theo theo chính sách. |
-| **Data update** | Đổi delivery_status, entry trước đó còn TTL. | Trạng thái hiển thị theo độ tươi yêu cầu/invalidation. |
-| **Sensitive HTTP response** | Gọi endpoint thông tin liên hệ. | Có chỉ thị không lưu phù hợp và không đưa vào shared cache của hệ thống kiểm thử. |
-| **Cache key** | Đầu vào email/phone giả được đưa vào flow. | Không có raw email/phone/token trong key, log hoặc tên metric. |
-| **Cache miss logging** | Kích hoạt serializer error bằng fixture. | Log chỉ chứa metadata chẩn đoán cần thiết, không dump payload. |
-| **TTL** | Đợi entry giả hết hạn theo cấu hình thử. | Không phục vụ entry hết hiệu lực, đồng thời hiểu đây chưa là bằng chứng xóa từ backup. |
-| **Deletion** | Xử lý subject/order đã hết mục đích. | Entry thuộc phạm vi kiểm soát được invalidate/purge, ghi trạng thái và ngoại lệ. |
-| **Restore** | Khôi phục snapshot có entry giả đã hết hạn hoặc bị thu hồi. | Có đối soát, không phục vụ quyền/dữ liệu cũ trái policy. |
-| **Schema change** | Thêm trường recipient_phone vào entity. | Contract test ngăn cache projection tự xuất hiện trường đó. |
-| **Logout/offline** | Đổi tài khoản trên thiết bị thử có service worker. | Không lộ dữ liệu tài khoản trước qua luồng cache của ứng dụng. |
-| **Bypass UI** | Gọi API trực tiếp để lấy payload. | Authorization áp độc lập với UI và cache. |
+| Category | Test Scenario | Expected Outcome |
+|---|---|---|
+| **Field minimization** | Load fake `OrderEntity` with 11 fields; call API needing 3 fields. | Cached value holds only the 3 allowed fields; no full-entity serialization. |
+| **Row scope** | User permitted to view only one assigned order. | Cache prevents querying or enumerating other orders. |
+| **Cross-tenant** | Tenants A and B share `order_ref`. | Never serves A's data to B despite cache hit. |
+| **Revocation** | Revoke user permissions after entry is cached. | Next request denied per current policy. |
+| **Data update** | Update `delivery_status` while prior entry has remaining TTL. | Displayed status meets freshness/invalidation requirements. |
+| **Sensitive HTTP response** | Call contact-info endpoint. | Includes appropriate no-store directive; excluded from test shared cache. |
+| **Cache key** | Pass fake email/phone inputs through flow. | No raw email/phone/token in keys, logs, or metric names. |
+| **Cache miss logging** | Trigger serializer error via fixture. | Logs hold diagnostic metadata only; no payload dump. |
+| **TTL** | Wait for fake entry to expire per test config. | Expired entry not served, recognizing this does not prove backup deletion. |
+| **Deletion** | Process subject/order whose purpose ended. | Controllable entries invalidated/purged; states and exceptions recorded. |
+| **Restore** | Restore snapshot holding fake expired or revoked entries. | Reconciles state; never serves stale permissions/data against policy. |
+| **Schema change** | Add `recipient_phone` to entity. | Contract tests block new field from appearing in cache projection. |
+| **Logout/offline** | Switch accounts on test device with service worker. | Prior account data not exposed through app cache flows. |
+| **UI bypass** | Call API directly for payload. | Authorization enforced independently of UI and cache. |
 
-### Acceptance criteria dạng Gherkin
+### Gherkin Acceptance Criteria
 
 ~~~gherkin
 Feature: Storage minimization for cached payloads
@@ -628,116 +628,116 @@ Feature: Storage minimization for cached payloads
     And the application's shared response cache does not store that payload
 ~~~
 
-Những kịch bản này là **yêu cầu cần kiểm thử**, không phải kết quả đã chạy. Phải kiểm tra cache thực tế, quyền, nội dung serialized value và các lớp trung gian, không chỉ phản hồi của service.
+These scenarios are **requirements to test**, not executed results. Verify actual caches, authorization, serialized contents, and intermediate layers—not merely service return values.
 
-## 19. Đo hiệu quả: tối ưu hit rate không phải mục tiêu duy nhất
+## 19. Measuring Effectiveness: Hit Rate Is Not the Sole Goal
 
-Nếu chỉ đo **cache hit ratio**, đội phát triển có thể cố giữ càng nhiều dữ liệu càng tốt. Một thiết kế minimization cần đánh giá hiệu năng **cùng với phạm vi phơi lộ và khả năng kiểm soát vòng đời**.
+Measuring only **cache hit ratio** incentivizes teams to retain as much data as possible. A minimization design balances performance **with exposure scope and lifecycle controllability**.
 
-| Chỉ số | Mục đích theo dõi | Cần tránh |
-| --- | --- | --- |
-| **Cache payload bytes / entry** | Phát hiện object đang lớn dần do có trường mới. | Xem giảm byte là đủ dù vẫn chứa secret hoặc dữ liệu rất nhạy cảm. |
-| **Sensitive-field incidence** | Tỷ lệ entry chứa các trường thuộc nhóm không được phép cache. | Thu thập chính giá trị nhạy cảm vào metric để đo. |
-| **Namespace purpose coverage** | Bao nhiêu namespace có owner, mục đích, nhãn, TTL và invalidation? | Chỉ quản lý Redis mà quên browser/CDN/app cache. |
-| **Cache hit/miss và latency** | Kiểm tra minimization có ảnh hưởng trải nghiệm trong giới hạn chấp nhận không. | Tăng payload chỉ để tối đa hit rate. |
-| **Stale response incidence** | Phát hiện trạng thái/ quyền cũ được dùng sai. | Coi TTL nhỏ là không thể có dữ liệu stale. |
-| **Cross-tenant authorization failures** | Phát hiện lỗ hổng cách ly và kiểm tra quyền. | Dùng số sự cố ít làm bằng chứng hệ thống an toàn tuyệt đối. |
-| **Invalidation completion** | Theo dõi xử lý cập nhật, thu hồi quyền và xóa. | Coi đã xóa key là xong toàn bộ bản sao. |
-| **Unexpected persistence copies** | Biết namespace có mặt trong snapshot/backup/test hay không. | Bỏ qua cấu hình persistence của distributed cache. |
-| **Audit leakage findings** | Phát hiện cache value/key lọt vào log/trace/ticket. | Ghi lại nguyên dữ liệu để “chứng minh” đã rò rỉ. |
+| Metric | Tracking Goal | What to Avoid |
+|---|---|---|
+| **Cache payload bytes / entry** | Detect objects growing from new fields. | Treating byte drops as enough while secrets or ultra-sensitive data stay. |
+| **Sensitive-field incidence** | Share of entries holding disallowed-cache field groups. | Collecting raw sensitive values inside metrics to measure. |
+| **Namespace purpose coverage** | Namespaces with owners, purposes, labels, TTLs, and invalidation. | Managing only Redis while ignoring browser/CDN/app caches. |
+| **Cache hit/miss and latency** | Confirm minimization keeps UX within acceptable limits. | Bloating payloads just to maximize hit rate. |
+| **Stale response incidence** | Detect misused stale statuses/permissions. | Assuming short TTLs prevent stale data. |
+| **Cross-tenant authorization failures** | Catch isolation and authorization gaps. | Treating low incident counts as absolute safety proof. |
+| **Invalidation completion** | Track update, revocation, and deletion propagation. | Treating key deletion as clearing all copies. |
+| **Unexpected persistence copies** | Identify namespaces in snapshots/backups/tests. | Ignoring distributed cache persistence configs. |
+| **Audit leakage findings** | Spot cache keys/values leaking into logs/traces/tickets. | Re-logging raw data just to "prove" a leak. |
 
-**KPI tốt cần gắn với hành động:** nếu payload tăng sau một thay đổi schema, đội phụ trách cache phải được báo để xem vì sao. Nếu cache cho một nhóm không còn mục đích, nên dừng ghi entry mới, xóa bản thuộc phạm vi và cập nhật inventory.
+**Good KPIs trigger action:** if payload size grows after a schema change, alert the cache owner to investigate. If a cache group's purpose ends, stop writing new entries, clear scoped copies, and update the inventory.
 
-## 20. Những sai lầm phổ biến khi giảm cache payload
+## 20. Common Mistakes in Reducing Cache Payloads
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
-| --- | --- | --- |
-| Cache nguyên entity cho tiện. | Nhân bản nhiều trường không phục vụ use case. | DTO/projection riêng theo mục đích. |
-| Nghĩ Redis chỉ là bộ nhớ tạm nên không nhạy cảm. | Có thể có replica, RDB/AOF, dump, backup và quyền quản trị. | Inventory toàn bộ lớp lưu, quyền và persistence. |
-| Dùng email/token làm cache key. | Key xuất hiện trong log, metrics, dump và có thể đoán. | Tham chiếu nội bộ có kiểm soát; không dùng secret. |
-| Chỉ thêm tenant vào key rồi bỏ authorization. | Phân tách tên key không phải kiểm tra quyền. | Authorization ở tầng tin cậy trên mọi request. |
-| Dùng no-cache khi muốn không lưu. | no-cache cho phép lưu để revalidate. | Chọn no-store khi mục tiêu là yêu cầu không lưu. |
-| Dùng private rồi coi browser không lưu. | Private cache có thể vẫn lưu. | Đánh giá thiết bị và dữ liệu; no-store nếu cần. |
-| TTL 60 giây được hiểu là xóa sạch. | Dữ liệu có thể còn trong bản sao hoặc backup. | TTL + invalidation + retention + backup/restore policy. |
-| LRU được coi là lịch lưu giữ. | Eviction không bảo đảm xóa khi hết mục đích. | Đặt lịch và cơ chế xóa phù hợp. |
-| Cache kết quả authorization lâu. | Người bị thu hồi quyền vẫn có thể nhận data. | Kiểm tra quyền hiện tại và invalidation/version. |
-| File gốc xóa nhưng cache vẫn còn. | Bản sao có thể tiếp tục phục vụ dữ liệu hết mục đích. | Kết nối workflow xóa với các lớp cache và kiểm chứng. |
-| Dùng log raw key/value để debug. | Log trở thành kho dữ liệu nhạy cảm thứ cấp. | Metadata tối thiểu, quyền và giới hạn thời gian debug. |
-| Chỉ tối ưu backend Redis. | CDN, browser, service worker, gateway vẫn lưu response. | Data map xuyên suốt đường dữ liệu. |
-| Copy Redis snapshot sản xuất sang staging. | Chuyển dữ liệu thật tới nơi ít bảo vệ. | Tạo fixture nhân tạo và kiểm thử chính sách. |
-| Mã hóa là đủ để cache mọi thứ. | Dữ liệu thừa vẫn tồn tại và người có khóa có thể đọc. | Giảm payload trước, bảo vệ sau, kiểm tra mục đích. |
-| Hạ nhãn vì cache chỉ giữ vài trường. | Một trường có thể rất nhạy cảm hoặc có thể liên kết lại. | Đánh giá impact của chính payload và đối tượng có thể đọc. |
-| Cắt dữ liệu làm sai báo cáo. | Minimization không bảo vệ tính toàn vẹn của kết quả. | Xác định đúng dữ liệu tối thiểu để tính chỉ số. |
+| Mistake | Why Dangerous | Fix |
+|---|---|---|
+| Caching whole entities for convenience. | Duplicates fields unrelated to the use case. | Purpose-specific DTOs/projections. |
+| Thinking Redis is ephemeral, thus non-sensitive. | Replicas, RDB/AOF, dumps, backups, and admin access exist. | Inventory all storage layers, permissions, and persistence. |
+| Using emails/tokens as cache keys. | Keys surface in logs, metrics, dumps, and can be guessed. | Controlled internal references; never use secrets. |
+| Putting tenant in key and skipping authorization. | Key namespacing is not access control. | Enforce authorization in trusted layer on every request. |
+| Using `no-cache` when intending no storage. | `no-cache` allows storing for revalidation. | Use `no-store` when prohibiting storage. |
+| Using `private` and assuming browsers don't store. | Private caches may still persist responses. | Evaluate devices and data; use `no-store` if needed. |
+| Treating a 60-second TTL as full erasure. | Data persists in replicas or backups. | TTL + invalidation + retention + backup/restore policy. |
+| Treating LRU as a retention schedule. | Eviction does not guarantee deletion when purpose ends. | Configure explicit schedules and deletion hooks. |
+| Caching authorization outcomes long-term. | Revoked users keep receiving data. | Check live permissions and invalidation/versioning. |
+| Deleting source files while caches persist. | Copies keep serving expired data. | Wire deletion workflows to cache layers and verify. |
+| Logging raw keys/values for debugging. | Logs become a secondary sensitive store. | Minimal metadata, permissions, and time-boxed debug. |
+| Optimizing only backend Redis. | CDNs, browsers, service workers, gateways still cache responses. | End-to-end data maps across all hops. |
+| Copying prod Redis snapshots to staging. | Moves real data to weaker environments. | Generate synthetic fixtures and policy tests. |
+| Treating encryption as license to cache anything. | Excess data persists and key holders can read it. | Minimize payloads first, protect next, verify purpose. |
+| Downgrading labels because caches hold few fields. | Single fields can still be critical or re-linkable. | Assess impact of actual payload and potential readers. |
+| Cutting data and corrupting reports. | Minimization must preserve output integrity. | Define exact minimal data needed for accurate metrics. |
 
-## 21. Bài tập thực hành: giảm payload của hệ thống đặt lịch
+## 21. Practice Exercise: Reducing Cache Payloads in a Booking System
 
-**Bối cảnh.** Một hệ thống đặt lịch dịch vụ có bảng Appointment gồm:
+**Context.** A service booking platform has an `Appointment` table with:
 
-- appointment_ref, tenant_ref, service_type, location_code, appointment_time, status;
-- customer_name, contact_email, contact_phone, home_address, free_text_note;
-- created_at, updated_at và thông tin tác vụ hỗ trợ.
+- `appointment_ref`, `tenant_ref`, `service_type`, `location_code`, `appointment_time`, `status`;
+- `customer_name`, `contact_email`, `contact_phone`, `home_address`, `free_text_note`;
+- `created_at`, `updated_at`, and support task details.
 
-Hiện tại:
+Currently:
 
-1. Redis cache toàn bộ Appointment theo key **appointment_ref**, TTL 24 giờ.
-2. API **/appointments/{ref}/status** trả JSON có cả customer_name, contact_email và free_text_note mặc dù UI chỉ hiển thị thời gian và trạng thái.
-3. Gateway cho phép lưu response HTTP theo cấu hình mặc định, không phân biệt dữ liệu cá nhân.
-4. Nhóm debug ghi nguyên key và JSON value mỗi khi cache miss.
-5. Khi lịch bị hủy, nguồn được cập nhật nhưng cache không bị invalidate.
-6. Snapshot Redis sản xuất được sao chép sang staging mỗi tuần.
+1. Redis caches the entire `Appointment` keyed by **`appointment_ref`**, 24-hour TTL.
+2. API **`/appointments/{ref}/status`** returns JSON containing `customer_name`, `contact_email`, and `free_text_note` even though the UI shows only time and status.
+3. The gateway caches HTTP responses under default settings, ignoring personal data.
+4. Debug tooling logs the full key and JSON value on every cache miss.
+5. When bookings cancel, the source updates while caches are not invalidated.
+6. Production Redis snapshots are copied to staging weekly.
 
-### Yêu cầu
+### Tasks
 
-1. Xác định **ít nhất tám điểm có thể gây lưu thừa hoặc phơi lộ dữ liệu**, kể cả cache key và các bản sao.
-2. Xây **purpose-to-field mapping** cho màn hình trạng thái, thông báo nhắc lịch và tác vụ hỗ trợ; trường nào thật sự cần ở từng nơi?
-3. Đề xuất **DTO cache trạng thái tối thiểu** và quyết định có cache số liên hệ hay không.
-4. Thiết kế cache key có phạm vi tenant/actor hoặc một phương án không cache phù hợp; giải thích vì sao **key không tự tạo authorization**.
-5. Đề xuất TTL/invalidation khi cập nhật giờ, hủy lịch, thu hồi quyền hoặc xóa dữ liệu, và chỉ ra hạn chế của TTL.
-6. Chọn HTTP Cache-Control phù hợp cho endpoint nhạy cảm; giải thích khác biệt giữa **no-store**, **private** và **no-cache**.
-7. Viết data map có API, Redis, gateway/CDN, browser, log, snapshot, staging và backup; đánh dấu lớp nào tổ chức kiểm soát được.
-8. Thiết kế ít nhất **tám phép kiểm thử** về field projection, hai tenant có cùng reference, đổi quyền, cache stale, raw payload trong log, response headers, snapshot restore và retention.
-9. Đề xuất metrics kết hợp **hit rate, payload bytes, dữ liệu nhạy cảm bị cache, invalidation và scan của log** mà không thu thêm dữ liệu cá nhân thật.
-10. So sánh hai kiến trúc: **(A) cache cả hồ sơ 24 giờ** và **(B) cache trạng thái tối thiểu trong thời hạn ngắn có invalidation**, nêu đánh đổi hiệu năng, tính toàn vẹn và phạm vi lộ lọt.
+1. Identify **at least eight sources of over-retention or exposure**, including cache keys and copies.
+2. Build a **purpose-to-field mapping** for the status screen, reminder notifications, and support tasks; which fields are truly needed in each?
+3. Propose a **minimal status-cache DTO** and decide whether to cache contact numbers.
+4. Design tenant/actor-scoped cache keys or a fitting no-cache design; explain why **keys do not enforce authorization**.
+5. Propose TTL/invalidation for time updates, cancellations, permission revocations, or deletions, noting TTL limitations.
+6. Choose HTTP `Cache-Control` for sensitive endpoints; explain differences among **`no-store`**, **`private`**, and **`no-cache`**.
+7. Draw a data map spanning API, Redis, gateway/CDN, browser, logs, snapshots, staging, and backups; mark organization-controlled layers.
+8. Design at least **eight tests** covering field projection, two tenants with colliding references, role changes, stale caches, raw payloads in logs, response headers, snapshot restores, and retention.
+9. Propose metrics combining **hit rate, payload bytes, cached sensitive data, invalidation, and log scans** without collecting real personal data.
+10. Compare two architectures: **(A) cache full profile 24 hours** vs. **(B) short-lived minimal status cache with invalidation**, detailing trade-offs in performance, integrity, and exposure scope.
 
-### Hướng giải tham khảo
+### Reference Solution Guide
 
-**Các vấn đề nổi bật:** cache nguyên entity, key chỉ gồm appointment_ref có thể trùng phạm vi, endpoint trả trường thừa, HTTP cache không được đánh giá, log dump payload, TTL quá dài cho trạng thái thay đổi, thiếu invalidation, dữ liệu sản xuất lan sang staging và bản snapshot tiếp tục tồn tại.
+**Key issues:** caching full entities, `appointment_ref`-only keys risking scope collision, endpoints returning excess fields, unreviewed HTTP caching, logs dumping payloads, excessive TTL for mutable state, missing invalidation, production data leaking to staging, and persisting snapshots.
 
-Một DTO trạng thái có thể chỉ cần **appointment_ref, appointment_time, status, updated_at**, cộng thông tin dịch vụ/địa điểm nếu giao diện thật sự hiển thị. Trường liên hệ dùng cho mục đích nhắc lịch không tự thuộc response status và không cần nhân bản trong cùng cache. Nếu service muốn gửi lời nhắc, nên tạo một luồng riêng có quyền, phạm vi và retention tương ứng; việc có thể cache hay không phải được thẩm định theo use case.
+A status DTO may need only **`appointment_ref`, `appointment_time`, `status`, `updated_at`**, plus service/location details if the UI actually displays them. Contact fields used for reminders do not belong in status responses and should not be duplicated in the same cache. Reminder services should use a separate, appropriately permissioned, scoped, and retained flow; whether to cache at all requires use-case evaluation.
 
-Nên **authorization trên mọi request**, dùng key cách ly phạm vi dữ liệu nếu cache được chia sẻ, và đặt invalidation khi trạng thái thay đổi. API có payload nhạy cảm nên tránh shared HTTP cache bằng cấu hình thích hợp; khi yêu cầu không lưu, dùng **no-store** theo ngữ cảnh. Log chỉ chứa namespace, kết quả hit/miss, duration và mã tương quan. Test dùng hai tenant giả, tài khoản giả và các chuỗi đánh dấu không phải dữ liệu khách thật. Snapshot staging phải được thay bằng fixture hoặc cơ chế tạo dữ liệu test có kiểm soát.
+Enforce **authorization on every request**, isolate data scopes in keys for shared caches, and invalidate on status changes. Sensitive APIs should block shared HTTP caching via proper headers; when storage must be prevented, apply **`no-store`** in context. Logs record only namespace, hit/miss outcome, duration, and correlation ID. Tests use two synthetic tenants, fake accounts, and non-customer marker strings. Staging snapshots must be replaced by synthetic fixtures or controlled test generators.
 
-### Bảng so sánh minh họa
+### Illustrative Comparison Table
 
-| Yếu tố | A: Cache toàn hồ sơ | B: Cache projection theo purpose |
-| --- | --- | --- |
-| **Khối lượng dữ liệu nhạy cảm trong cache** | Nhiều trường không phục vụ trang status. | Chỉ trường cần hiển thị/truy vấn. |
-| **Tác động khi Redis bị lộ** | Có thể lộ liên hệ, địa chỉ, ghi chú và lịch sử. | Thường giảm phần thông tin có thể lộ; vẫn phải xét khả năng liên kết. |
-| **Nguy cơ stale** | TTL dài, thiếu invalidation. | Có cơ chế cập nhật và kiểm tra độ tươi theo mục đích. |
-| **Hiệu năng** | Có thể tái sử dụng ở nhiều màn hình nhưng dễ mở rộng dữ liệu thừa. | Cần quản lý nhiều projection/cache namespace, nhưng rõ trách nhiệm. |
-| **Xóa và quản trị** | Nhiều trường và bản sao cần xử lý. | Dễ giới hạn phạm vi, song vẫn cần backup/restore policy. |
+| Factor | A: Cache Full Profile | B: Purpose-Aligned Projection Cache |
+|---|---|---|
+| **Sensitive data volume in cache** | Many fields irrelevant to the status page. | Only fields needed for display/queries. |
+| **Impact if Redis is compromised** | Exposes contacts, addresses, notes, and history. | Typically cuts exposed info; still assess linkability. |
+| **Staleness risk** | Long TTL, missing invalidation. | Explicit update hooks and purpose-fit freshness checks. |
+| **Performance** | Reusable across screens, yet encourages bloat. | Requires managing distinct projections/namespaces, with clear ownership. |
+| **Deletion and governance** | Many fields and copies to track. | Easier to bound scope; still requires backup/restore policies. |
 
-**Không nên tuyên bố B an toàn tuyệt đối.** Nếu key sai, quyền bị bỏ qua, log lộ dữ liệu hoặc báo cáo từ projection cho phép suy luận thông tin cá nhân, hệ thống vẫn có rủi ro. Thiết kế B có lợi khi **phạm vi dữ liệu tối thiểu được kiểm tra thật và control hoạt động ở mọi lớp**.
+**Never declare B 100% immune.** Misconfigured keys, skipped authorization, log leaks, or inference from projection reports still pose risks. Design B succeeds only when **minimal data scope is genuinely verified and controls operate across every layer**.
 
-## 22. Checklist áp dụng giảm cache payload
+## 22. Cache Payload Reduction Checklist
 
-1. **Có biết cache ở đâu không?** In-memory, Redis, gateway, CDN, browser, service worker, snapshot và staging đã được kiểm kê?
-2. **Mục đích cache đã rõ chưa?** Cache để giải quyết độ trễ/tải nào, có phương án không cache tốt hơn không?
-3. **Payload có tối thiểu không?** Có cache DTO/projection đúng trường thay vì nguyên entity?
-4. **Đã giới hạn hàng và độ chi tiết chưa?** Có lộ cả tập khách hàng hoặc nhóm nhỏ dễ suy luận?
-5. **Cache key có nhạy cảm không?** Có email, điện thoại, token, URL query hoặc mã liên kết quá rộng?
-6. **Tenant/user/purpose có được phân tách không?** Cache hit có thể trả sai đối tượng không?
-7. **Authorization có chạy đúng không?** Không dùng cache key hoặc cache hit như bằng chứng đã được phép?
-8. **HTTP caching đã cấu hình rõ chưa?** Có phân biệt no-store, private, no-cache và response công khai?
-9. **Có quản lý offline/browser cache không?** Logout, đổi tài khoản, service worker và dữ liệu đã thu hồi được xử lý ra sao?
-10. **TTL và invalidation có được thử không?** Quyền, trạng thái và nội dung đổi có tạo stale data không?
-11. **Có hiểu persistence và backup không?** TTL/eviction không được xem là xóa khỏi mọi bản sao?
-12. **Retention và xóa gắn data map chưa?** Nguồn, cache, index, log, backup/restore và export có kế hoạch?
-13. **Có quản lý log/metrics không?** Không ghi raw key/value, secret, contact data hoặc body request?
-14. **Test/staging có dùng dữ liệu giả không?** Không copy snapshot sản xuất trái phạm vi?
-15. **Nhãn và purpose được đánh giá không?** Có xét confidentiality impact và aggregate impact của cache thật?
-16. **Cache có phải nguồn duy nhất của dữ liệu không?** Không xóa mù quáng dữ liệu đang giữ vai trò nghiệp vụ quan trọng?
-17. **Có ca kiểm thử cross-tenant, revocation, stale và restore không?** Kết quả được đo ở cache/response thực tế?
-18. **Có owner và metric không?** Payload tăng, quyền thay, namespace mới hoặc TTL đổi có kích hoạt review?
+1. **Do you know where caches live?** Inventoried in-memory, Redis, gateways, CDNs, browsers, service workers, snapshots, and staging?
+2. **Is the cache purpose clear?** Which latency/load issue does it solve, and is a no-cache option better?
+3. **Is the payload minimal?** Caching purpose-fit DTOs/projections instead of whole entities?
+4. **Are rows and granularity bounded?** Avoided exposing full customer sets or inferable small groups?
+5. **Are cache keys sensitive?** Free of emails, phones, tokens, URL queries, or overly broad linkable IDs?
+6. **Are tenants/users/purposes isolated?** Can cache hits leak across boundaries?
+7. **Does authorization run properly?** Never treating cache keys or hits as proof of access?
+8. **Is HTTP caching explicitly configured?** Distinguished `no-store`, `private`, `no-cache`, and public responses?
+9. **Are offline/browser caches managed?** Handled logout, account switching, service workers, and revoked access?
+10. **Are TTLs and invalidation tested?** Do permission, status, and content edits avoid stale exposure?
+11. **Are persistence and backups understood?** Not mistaking TTL/eviction for erasure from all copies?
+12. **Are retention and deletion mapped?** Covered source, cache, indexes, logs, backups/restores, and exports?
+13. **Are logs/metrics governed?** Never recording raw keys/values, secrets, contact data, or request bodies?
+14. **Do test/staging use synthetic data?** Blocked copying production snapshots out of scope?
+15. **Are labels and purposes assessed?** Evaluated confidentiality and aggregate impacts of actual caches?
+16. **Is the cache the sole data source?** Avoided blindly wiping caches holding critical operational state?
+17. **Do tests cover cross-tenant, revocation, staleness, and restore?** Verified against real caches/responses?
+18. **Are owners and metrics defined?** Do payload growth, permission changes, new namespaces, or TTL edits trigger reviews?
 
-**Giảm cache payload là một biện pháp tối thiểu hóa ở tầng lưu trữ: không nhân bản những gì không cần, chỉ cache đúng dữ liệu cho đúng mục đích, hạn chế thời gian và số người có thể tiếp cận.** TTL, mã hóa và nhãn phân loại là các kiểm soát hỗ trợ chứ không thay cho việc **giảm payload ngay từ nguồn**. Khi kết hợp projection, authorization, cache key phù hợp, HTTP caching, invalidation, retention/xóa và quản trị log, backup, test, tổ chức có thể cải thiện hiệu năng mà không vô tình biến cache thành kho dữ liệu nhạy cảm thứ hai.
+**Reducing cache payloads is storage-layer minimization: avoid duplicating what is unneeded, cache only the right data for the right purpose, and bound duration and access.** TTLs, encryption, and classification labels are supporting controls rather than substitutes for **minimizing payloads at the source**. Combining projections, authorization, safe cache keys, HTTP caching rules, invalidation, retention/deletion, and log/backup/test governance lets organizations improve performance without turning caches into secondary sensitive data stores.

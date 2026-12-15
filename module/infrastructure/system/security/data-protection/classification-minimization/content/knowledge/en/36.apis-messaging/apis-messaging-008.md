@@ -1,16 +1,16 @@
-# Header minimization — Tối thiểu hóa dữ liệu trong HTTP và message headers
+# Header minimization — Minimizing data in HTTP and message headers
 
-## 1. Header minimization là gì?
+## 1. What is header minimization?
 
-**Header minimization** là nguyên tắc **chỉ tạo, chấp nhận, truyền, sử dụng, ghi log và lưu những header thực sự cần cho một mục đích xử lý đã xác định**. Điều này áp dụng cho HTTP request/response headers, metadata ở API gateway/reverse proxy, headers trong message broker và các context được truyền tự động giữa microservices.
+**Header minimization** is the principle of **creating, accepting, transmitting, using, logging, and retaining only the headers strictly needed for a defined processing purpose**. This applies to HTTP request/response headers, metadata at API gateways and reverse proxies, headers in message brokers, and context propagated automatically between microservices.
 
-Header là metadata nhưng không đồng nghĩa “không phải dữ liệu cá nhân”. `Authorization` có thể mang credential; `Cookie` mang session identifier; `X-Forwarded-For` có IP; `Referer` có URL/query; `baggage` có custom tracing values; một header tùy biến có thể chứa email, ID khách, JWT hoặc dữ liệu thanh toán. Những giá trị này có thể bị ghi vào **proxy logs, APM traces, CDN, WAF, analytics, error reporting, queues và external SaaS** dù body đã được masking.
+Headers are metadata, yet that does not mean “not personal data.” `Authorization` can carry credentials; `Cookie` holds session identifiers; `X-Forwarded-For` carries IPs; `Referer` holds URLs/queries; `baggage` carries custom tracing values; and custom headers can hold emails, customer IDs, JWTs, or payment data. These values can end up in **proxy logs, APM traces, CDNs, WAFs, analytics, error reporting, queues, and external SaaS** even when the body has been masked.
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, chủ đề nằm ở giao điểm của **data inventory, classification, purpose limitation, access minimization, masking/redaction, retention, deletion, logging/telemetry, cloud/SaaS và bảo vệ bản sao**. Mục tiêu không phải “xóa càng nhiều header càng tốt”: loại header bảo mật hoặc protocol-required có thể làm ứng dụng kém an toàn hay không tương thích. Mục tiêu là **đúng header, đúng giá trị, đúng chiều, đúng hop, đúng recipient và đúng thời hạn**.
+Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, this topic sits at the intersection of **data inventory, classification, purpose limitation, access minimization, masking/redaction, retention, deletion, logging/telemetry, cloud/SaaS, and copy protection**. The goal is not “delete as many headers as possible”: stripping security or protocol-required headers can make an application less secure or break compatibility. The goal is **the right header, the right value, the right direction, the right hop, the right recipient, and the right lifespan**.
 
-### 1.1. Một ví dụ mở đầu
+### 1.1. Introductory example
 
-Giả sử ứng dụng gửi request từ browser tới API gateway:
+Suppose an application sends a request from a browser to an API gateway:
 
 ~~~http
 GET /api/orders/summary HTTP/1.1
@@ -24,66 +24,66 @@ baggage: user.email=demo%40example.invalid,experiment=checkout-v3
 traceparent: 00-0123456789abcdef0123456789abcdef-0123456789abcdef-01
 ~~~
 
-Các giá trị đều là **ví dụ tổng hợp**, không phải credentials thật. API chỉ cần xác thực actor, xác định tenant từ nguồn tin cậy, phục vụ báo cáo tổng hợp và liên kết trace kỹ thuật. Việc chuyển tiếp `X-Customer-Email`, `X-Debug-Context`, `analytics_id` hoặc PII trong `baggage` tới mọi backend có thể **không cần thiết** và tạo nhiều bản sao phát sinh.
+These values are **synthetic examples**, not real credentials. The API only needs to authenticate the actor, resolve the tenant from a trusted source, serve an aggregate report, and correlate technical traces. Forwarding `X-Customer-Email`, `X-Debug-Context`, `analytics_id`, or PII inside `baggage` to every backend service is **unnecessary** and spawns derived copies.
 
-Một thiết kế có kiểm soát có thể:
+A controlled design can:
 
-- Xác thực `Authorization` ở gateway; chỉ chuyển **service identity hoặc context quyền đã được xác minh** tới service cần, theo cơ chế đáng tin.
-- Không tin `X-Tenant-Id` do client tự khai; resolve tenant scope từ authenticated account/authorization.
-- Không ghi token/cookie/raw `Referer` hoặc `baggage` vào logs/traces.
-- Chỉ chuyển trace context hợp lệ khi thực sự cần distributed tracing; không nhét thông tin người dùng vào trace identifiers.
-- Không chuyển tracking cookies từ domain web tới backend không sử dụng.
-- Không để debug headers mang hồ sơ cá nhân qua môi trường production.
+- Verify `Authorization` at the gateway; pass only a **verified service identity or authorization context** to services that need it via a trusted mechanism.
+- Distrust client-supplied `X-Tenant-Id`; resolve tenant scope from the authenticated account/authorization decision.
+- Exclude tokens, cookies, raw `Referer`, and `baggage` from logs and traces.
+- Forward valid trace context only where distributed tracing is genuinely needed; never embed user info into trace identifiers.
+- Avoid forwarding web tracking cookies to backend services that do not use them.
+- Prevent debug headers carrying personal profiles from entering production environments.
 
-### 1.2. Kết quả học tập
+### 1.2. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **header minimization**, **header filtering**, **masking/redaction**, **protocol validation** và **security headers**.
-2. Lập inventory header theo **nguồn → giá trị → phân loại → mục đích → recipient/hop → retention**.
-3. Thiết kế allowlist/denylist, trust boundary và giá trị tối thiểu cho HTTP inbound/outbound.
-4. Giảm disclosure trong `Authorization`, `Cookie`, `Set-Cookie`, `Referer`, `X-Forwarded-*`, tracing `baggage` và custom headers.
-5. Tránh nhầm header client tự khai với actor/tenant/role đã được xác thực.
-6. Tách **end-to-end**, **hop-by-hop**, **application**, **security**, **diagnostic** và **messaging** metadata.
-7. Áp dụng tối thiểu hóa headers ở Spring Boot, API gateway, reverse proxy và Kafka/message processing.
-8. Bảo vệ logs, APM, error handlers, exports và các bản sao của headers.
-9. Kiểm thử forwarding, correctness, security controls, multi-tenant isolation và schema drift.
-10. Thiết kế policy/versioning, audit và quy trình kiểm soát thay đổi mà không phá tính tương thích.
+1. Distinguish **header minimization**, **header filtering**, **masking/redaction**, **protocol validation**, and **security headers**.
+2. Inventory headers along **source → value → classification → purpose → recipient/hop → retention**.
+3. Design allowlists/denylists, trust boundaries, and minimal values for inbound and outbound HTTP.
+4. Reduce disclosure across `Authorization`, `Cookie`, `Set-Cookie`, `Referer`, `X-Forwarded-*`, tracing `baggage`, and custom headers.
+5. Avoid confusing client-asserted headers with authenticated actor, tenant, or role claims.
+6. Separate **end-to-end**, **hop-by-hop**, **application**, **security**, **diagnostic**, and **messaging** metadata.
+7. Implement header minimization in Spring Boot, API gateways, reverse proxies, and Kafka/message processing.
+8. Protect logs, APM, error handlers, exports, and stored header copies.
+9. Test forwarding, correctness, security controls, multi-tenant isolation, and schema drift.
+10. Design policies, versioning, audits, and change controls without breaking compatibility.
 
-## 2. Header là dữ liệu gì? Phân loại theo vai trò và rủi ro
+## 2. What kind of data are headers? Classification by role and risk
 
-Một header có thể cần cho giao thức, cần cho bảo mật, cần cho nghiệp vụ hoặc chỉ xuất hiện vì framework/SDK tự thêm. Việc cần giữ hay bỏ phụ thuộc vào **hướng request/response**, **hop**, **mục đích** và **hệ thống đang đọc**.
+A header may be required by protocol, needed for security, needed by business logic, or added automatically by a framework/SDK. Keeping or dropping it depends on **request/response direction**, **hop**, **purpose**, and the **reading system**.
 
-| Nhóm | Ví dụ | Tại sao có | Rủi ro cần xem |
+| Category | Examples | Why present | Risks to review |
 |---|---|---|---|
-| **Routing/protocol** | `Host`, `:authority`, `Content-Type`, `Accept` | Định tuyến/định dạng | Mất có thể phá giao thức; giá trị có thể bị lợi dụng |
-| **Authentication** | `Authorization`, `Proxy-Authorization`, `Cookie` | Xác thực phiên/credentials | Token/session bị lộ, chuyển nhầm recipient |
-| **Session/state** | `Set-Cookie`, custom session header | Duy trì trạng thái | Persistent IDs, tracking, CSRF nếu cấu hình sai |
-| **Security response** | `Strict-Transport-Security`, `Content-Security-Policy`, `X-Content-Type-Options` | Hạn chế rủi ro browser | Gỡ sai gây giảm an toàn |
-| **Caching** | `Cache-Control`, `Vary`, `ETag`, `If-None-Match` | Cache và conditional requests | Shared cache cross-user, linkable identifiers |
-| **Proxy/client IP** | `Forwarded`, `X-Forwarded-For`, `X-Real-IP` | Routing/original client info | IP cá nhân, spoofing, chain không đáng tin |
-| **Navigation origin** | `Origin`, `Referer` | CORS/CSRF/origin context | URL/query tiết lộ dữ liệu |
-| **Tracing** | `traceparent`, `tracestate`, `baggage`, `X-Request-ID` | Correlation/observability | Trace linkage, PII trong baggage |
-| **Localization** | `Accept-Language`, `User-Agent` | Trải nghiệm/client adaptation | Fingerprinting nếu thu/giữ quá mức |
-| **Business context** | `X-Tenant-Id`, `X-Account-Email`, `X-Role` | Routing/quyền tùy biến | Impersonation, ID lộ qua nhiều hops |
-| **Debug/infrastructure** | `Server`, `X-Powered-By`, `X-Debug-*`, `Via` | Chẩn đoán hoặc mặc định framework | Thông tin topology, nội dung nhạy cảm |
-| **Message transport** | Kafka record headers, AMQP properties, CloudEvents attributes | Routing/idempotency/trace | Raw identity, DLQ và retention kéo dài |
+| **Routing/protocol** | `Host`, `:authority`, `Content-Type`, `Accept` | Routing and framing | Dropping breaks protocol; values can be abused |
+| **Authentication** | `Authorization`, `Proxy-Authorization`, `Cookie` | Session/credential auth | Token/session leaks, forwarding to wrong recipients |
+| **Session/state** | `Set-Cookie`, custom session headers | Maintaining state | Persistent IDs, tracking, CSRF if misconfigured |
+| **Security response** | `Strict-Transport-Security`, `Content-Security-Policy`, `X-Content-Type-Options` | Browser hardening | Stripping weakens security |
+| **Caching** | `Cache-Control`, `Vary`, `ETag`, `If-None-Match` | Caching and conditional requests | Cross-user shared caches, linkable identifiers |
+| **Proxy/client IP** | `Forwarded`, `X-Forwarded-For`, `X-Real-IP` | Routing / client origin info | Personal IP, spoofing, untrusted chains |
+| **Navigation origin** | `Origin`, `Referer` | CORS/CSRF/origin context | URLs/queries leaking sensitive data |
+| **Tracing** | `traceparent`, `tracestate`, `baggage`, `X-Request-ID` | Correlation/observability | Trace linkage, PII inside baggage |
+| **Localization** | `Accept-Language`, `User-Agent` | Client adaptation/UX | Fingerprinting when overly collected/retained |
+| **Business context** | `X-Tenant-Id`, `X-Account-Email`, `X-Role` | Custom routing/permissions | Impersonation, IDs leaked across hops |
+| **Debug/infrastructure** | `Server`, `X-Powered-By`, `X-Debug-*`, `Via` | Diagnostics or framework defaults | Topology leakage, sensitive internals |
+| **Message transport** | Kafka record headers, AMQP properties, CloudEvents attributes | Routing/idempotency/tracing | Raw identities, DLQs, extended retention |
 
-### 2.1. Phân loại **giá trị**, không chỉ tên header
+### 2.1. Classify **values**, not just header names
 
-`X-Correlation-Id` có thể là UUID random với retention ngắn, hoặc một hệ thống lại nhét `email+order_id` vào chuỗi đó. Cùng tên header nhưng mức độ nhạy cảm khác hẳn. Cần **contract về kiểu, length, charset, format, source và phép biến đổi**, không chỉ list tên được phép.
+`X-Correlation-Id` might be a short-retention random UUID, or another system might pack `email+order_id` into it. Same header name, vastly different sensitivity. Define a **contract for type, length, charset, format, source, and allowed transforms**, not merely a list of allowed names.
 
-### 2.2. Không mặc định X-headers đáng tin
+### 2.2. Never assume `X-` headers are trustworthy
 
-Tên bắt đầu `X-` không làm header an toàn hay có thẩm quyền. `X-Tenant-Id: 42` do browser gửi là **client input**. Nếu backend dựa vào nó để authorize tenant, attacker có thể đổi header để truy cập dữ liệu ngoài scope. Tenant/role/purpose phải lấy từ **authenticated identity và trusted authorization decision**, không từ text tùy ý trong request.
+An `X-` prefix does not make a header safe or authoritative. `X-Tenant-Id: 42` sent by a browser is **client input**. If the backend authorizes tenants from it, an attacker can change the header to read out-of-scope data. Tenant, role, and purpose must come from **authenticated identity and trusted authorization decisions**, not arbitrary request strings.
 
-### 2.3. Metadata cũng có vòng đời
+### 2.3. Metadata also has a lifecycle
 
-Một header value có thể tồn tại ngắn trên đường truyền nhưng bị copy vào access log, APM span, failed message queue, replay archive hoặc third-party CDN logs. Xem xét **nơi lưu sau khi đọc** quan trọng không kém việc có forward header đó hay không.
+A header value may exist briefly on the wire yet be copied into access logs, APM spans, failed message queues, replay archives, or third-party CDN logs. Tracking **where headers are stored after being read** matters just as much as deciding whether to forward them.
 
-## 3. Tại sao tối thiểu hóa headers là kiểm soát bảo vệ dữ liệu?
+## 3. Why is header minimization a data protection control?
 
-Headers thường được framework, proxies, SDK và logging middleware xử lý **trước** code nghiệp vụ. Một API có thể lọc response body rất tốt nhưng vẫn rò thông tin qua header:
+Headers are often handled by frameworks, proxies, SDKs, and logging middleware **before** business code runs. An API may filter its response body well yet still leak data via headers:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -94,64 +94,64 @@ X-Debug-Session: synthetic-session-secret
 Set-Cookie: tracking_token=synthetic-persistent-id; Path=/
 ~~~
 
-Ngay cả khi JSON body chỉ trả tổng số đơn, các response headers trên vẫn mang dữ liệu không cần cho báo cáo. Việc lưu response nguyên bản trong APM, API tester, HAR file hoặc support screenshot tiếp tục phát tán headers.
+Even when the JSON body returns only order totals, those response headers carry data unneeded for reporting. Saving raw responses in APM, API clients, HAR files, or support screenshots continues spreading those headers.
 
-### 3.1. Các tác động chính
+### 3.1. Key impacts
 
-1. **Thu thập thừa:** SDK/proxy thêm nhiều trường chưa có business necessity.
-2. **Chia sẻ thừa:** Header được forward qua microservices, API gateway hoặc vendor.
-3. **Quyền vượt phạm vi:** Backend tin actor/tenant/role do client tự khai.
-4. **Ghi log thừa:** Request/response dump chứa cookies, tokens, IP, tracing baggage.
-5. **Thời hạn không tương xứng:** Header bị lưu trong long-lived DLQ, SIEM, backups.
-6. **Liên kết danh tính:** Stable IDs đi qua mọi service dù chỉ cần aggregate.
-7. **Rò cấu trúc nội bộ:** Server banners, debug headers hoặc stack metadata.
-8. **Sai bảo mật do xóa quá mức:** Loại bỏ headers chống cache, HSTS, CSP, CORS hoặc nội dung phục vụ validation.
+1. **Excess collection:** SDKs/proxies attach fields without business necessity.
+2. **Excess sharing:** Headers get forwarded across microservices, API gateways, or vendors.
+3. **Out-of-scope privilege:** Backends trust client-asserted actor/tenant/role headers.
+4. **Excess logging:** Request/response dumps capture cookies, tokens, IPs, and trace baggage.
+5. **Disproportionate lifespan:** Headers linger inside long-lived DLQs, SIEMs, and backups.
+6. **Identity linkage:** Stable IDs traverse every service even when only aggregates are needed.
+7. **Internal topology leaks:** Server banners, debug headers, or stack metadata leak out.
+8. **Security regressions from over-stripping:** Removing anti-cache, HSTS, CSP, CORS, or content-validation headers breaks protection.
 
-### 3.2. Tối thiểu hóa không phải giảm kích thước cho bằng được
+### 3.2. Minimization does not mean shrinking bytes at any cost
 
-Giảm 20 byte `X-Content-Type-Options: nosniff` nhưng tăng nguy cơ trình duyệt xử lý sai nội dung không phải thành công. Chi phí network có thể là lợi ích phụ; tiêu chí chính là **mục đích được phép, dữ liệu tối thiểu, bảo mật, tương thích và kiểm chứng**.
+Shaving 20 bytes by dropping `X-Content-Type-Options: nosniff` while exposing browsers to MIME-sniffing risks is not a win. Bandwidth savings are a secondary benefit; primary criteria are **approved purpose, minimal data, security, compatibility, and verifiability**.
 
-## 4. Mô hình dữ liệu: purpose × hop × recipient × header × retention
+## 4. Data model: purpose × hop × recipient × header × retention
 
-Một chính sách “chỉ giữ 15 headers” không đủ khi cùng header có thể cần ở một hop nhưng nguy hiểm ở hop khác.
+A rule saying “keep only 15 headers” fails when a header is needed at one hop yet dangerous at another.
 
-| Chiều | Câu hỏi |
+| Dimension | Questions |
 |---|---|
-| **Entry point** | Browser, mobile SDK, service, webhook hay producer nào gửi? |
-| **Direction** | Request inbound, outbound, response hay message publish/consume? |
+| **Entry point** | Browser, mobile SDK, service, webhook, or producer? |
+| **Direction** | Inbound request, outbound call, response, or message publish/consume? |
 | **Hop** | Client → edge, edge → gateway, gateway → service, service → partner? |
 | **Purpose** | Authentication, tracing, cache control, negotiation, reporting? |
-| **Classification** | Header chứa public metadata, personal data hay secret? |
-| **Actor/tenant** | Ai đã được xác thực, dữ liệu thuộc scope nào? |
-| **Need-to-know recipient** | Service nào thực sự cần đọc giá trị? |
-| **Transformation** | Keep, omit, normalize, replace, bound, tokenize, reject? |
-| **Logging** | Có được log tên/header value, format đã giảm hay không? |
-| **Retention** | Proxy logs/APM/DLQ/vendor giữ bao lâu theo policy? |
-| **Failure mode** | Nếu header thiếu/không hợp lệ: reject, default hay review? |
-| **Contract/version** | Ai sở hữu, ai duyệt, thay đổi có ảnh hưởng API consumers? |
+| **Classification** | Does the header contain public metadata, personal data, or secrets? |
+| **Actor/tenant** | Who is authenticated, and what scope owns the data? |
+| **Need-to-know recipient** | Which service genuinely needs to read the value? |
+| **Transformation** | Keep, omit, normalize, replace, bound, tokenize, or reject? |
+| **Logging** | May name/value be logged, or only a reduced format? |
+| **Retention** | How long do proxy logs, APM, DLQs, or vendors retain it under policy? |
+| **Failure mode** | When missing/invalid: reject, default, or route for review? |
+| **Contract/version** | Who owns and approves it; do changes affect API consumers? |
 
-### 4.1. Ví dụ ma trận HTTP ingress
+### 4.1. HTTP ingress matrix example
 
-| Header | Edge cần | App cần | External vendor cần | Xử lý |
+| Header | Needed by edge | Needed by app | Needed by external vendor | Handling |
 |---|---|---|---|---|
-| `Host` / `:authority` | Có | Theo routing | Theo protocol tới đích khác | Giữ/chuẩn hóa đúng protocol |
-| `Authorization` | Auth gateway | Chỉ nếu downstream xác thực hợp lệ | Không mặc định | Verify, replace with scoped service auth |
-| `Cookie` | Web session | Chỉ session cookie cần | Không mặc định | Filter theo tên và scope |
-| `X-Customer-Email` | Không | Không cho báo cáo | Không | Drop/reject theo contract |
-| `X-Tenant-Id` client | Không tin | Không tin | Không | Derive từ trusted authz |
-| `traceparent` | Tracing | Có nếu approved | Tùy recipient policy | Validate format, not user ID |
-| `baggage` | Không mặc định | Chỉ approved keys | Không mặc định | Allowlist keys và values |
-| `Accept-Language` | Có thể | Nếu localize output | Không mặc định | Coarsen/validate khi cần |
-| `Referer` | Có thể cho CSRF/telemetry | Không cần raw query | Không | Không log raw; policy-by-use |
-| `X-Debug-Profile` | Không | Không | Không | Strip; monitor unexpected |
+| `Host` / `:authority` | Yes | Per routing | Per protocol to distinct host | Preserve/normalize per protocol |
+| `Authorization` | Auth gateway | Only if downstream validly authenticates | Never by default | Verify; replace with scoped service auth |
+| `Cookie` | Web session | Required session cookie only | Never by default | Filter by cookie name and scope |
+| `X-Customer-Email` | No | Not for reporting | No | Drop/reject per contract |
+| Client `X-Tenant-Id` | Untrusted | Untrusted | No | Derive from trusted authz |
+| `traceparent` | Tracing | Yes if approved | Per recipient policy | Validate format, no user IDs |
+| `baggage` | Not by default | Approved keys only | Never by default | Allowlist keys and values |
+| `Accept-Language` | Possibly | If localizing output | Never by default | Coarsen/validate as needed |
+| `Referer` | Possibly for CSRF/telemetry | Raw query unneeded | No | Never log raw; purpose-scoped policy |
+| `X-Debug-Profile` | No | No | No | Strip; monitor unexpected appearances |
 
-**Lưu ý:** `Authorization` không phải lúc nào gateway cũng có thể tiêu thụ/loại bỏ; ví dụ end-to-end auth, signed requests, mTLS hoặc delegated tokens có semantics riêng. Quyết định theo kiến trúc, không áp “strip all Authorization” trên mọi route.
+**Note:** `Authorization` cannot always be consumed and stripped at the gateway; end-to-end auth, signed requests, mTLS, or delegated tokens follow specific semantics. Decide per architecture rather than blindly applying “strip all Authorization” to every route.
 
-### 4.2. Không tự thêm PII để giảm số lượng headers
+### 4.2. Never pack PII together just to reduce header count
 
-Gộp email, tenant, role, segment và order ID vào một header `X-Context` không làm giảm rủi ro. Nó chỉ khiến payload khó audit và dễ bị log trọn. Nên giữ context nhỏ, có cấu trúc, trusted và đúng recipients.
+Combining email, tenant, role, segment, and order ID into a single `X-Context` header does not lower risk. It only makes payloads harder to audit and easier to log wholesale. Keep context small, structured, trusted, and scoped to proper recipients.
 
-## 5. Kiến trúc tham chiếu: tối thiểu hóa tại mỗi trust boundary
+## 5. Reference architecture: minimizing at every trust boundary
 
 ~~~mermaid
 flowchart TD
@@ -170,26 +170,26 @@ flowchart TD
   I -.-> L["Message logs / archives<br/>retention + copy controls"]
 ~~~
 
-### 5.1. Ingress và egress là hai quyết định khác nhau
+### 5.1. Ingress and egress are distinct decisions
 
-- **Ingress:** nhận gì, validate gì, loại các headers do client không được quyền khai, giới hạn kích thước/số lượng, canonicalize theo protocol.
-- **Egress:** forward gì tới từng downstream service, thay credentials/identity theo đúng trust model, drop metadata không cần.
-- **Response:** header nào cần cho browser/cache/security, cái nào lộ dữ liệu hoặc topology.
-- **Messaging:** những message attributes/headers nào thật sự cần consumer; tránh copy cả HTTP request context qua broker.
+- **Ingress:** what to accept, what to validate, removing unauthorized client claims, bounding size/count, canonicalizing per protocol.
+- **Egress:** what to forward to each downstream service, swapping credentials/identities per trust model, dropping unneeded metadata.
+- **Response:** which headers browsers/caches/security require versus what leaks data or topology.
+- **Messaging:** which message attributes/headers consumers truly need; avoid copying entire HTTP request contexts onto brokers.
 
-### 5.2. Defense in depth, không tin proxy đầu tiên là đủ
+### 5.2. Defense in depth—do not rely solely on the edge proxy
 
-Nếu app service có thể bị gọi trực tiếp không qua gateway, nó vẫn phải verify authz/trust assumptions. Một upstream gateway xóa `X-Role` không giúp nếu attacker có direct service endpoint và tự thêm header. Nên thiết kế **network access restrictions, service identity (ví dụ mTLS khi phù hợp), boundary ownership, consistent auth context và runtime tests**.
+If a service can be reached directly bypassing the gateway, it must still verify authorization and trust assumptions. Having an upstream gateway strip `X-Role` helps nothing if an attacker reaches the backend directly and injects the header. Implement **network access restrictions, service identity (e.g., mTLS where suitable), boundary ownership, consistent auth context, and runtime tests**.
 
-### 5.3. Quyền sử dụng header không bằng quyền lưu header
+### 5.3. Permission to read a header is not permission to store it
 
-Application có thể cần đọc bearer token để xác thực nhưng **không cần ghi token vào log**. Proxy có thể cần IP cho rate limiting/security trong phạm vi policy nhưng không cần forward IP tới recommender. Tách rõ **processing**, **forwarding**, **logging**, **retention**.
+An application may read a bearer token for authentication yet **must never write that token to logs**. A proxy may inspect client IP for rate limiting under policy without forwarding that IP to a recommendation engine. Separate **processing**, **forwarding**, **logging**, and **retention**.
 
-## 6. Allowlist, denylist và canonicalization
+## 6. Allowlists, denylists, and canonicalization
 
-### 6.1. Ưu tiên allowlist ở boundary có hợp đồng rõ
+### 6.1. Prefer allowlists at well-defined contracts
 
-Khi tạo outbound HTTP request tới một service cụ thể, chọn explicit header set. Copy nguyên toàn bộ inbound headers như `headers.addAll(incomingHeaders)` là anti-pattern nếu không biết những gì sẽ được chuyển đi.
+When making an outbound HTTP call to a specific service, construct an explicit header set. Copying all inbound headers via `headers.addAll(incomingHeaders)` is an anti-pattern when outbound exposure isn't bounded.
 
 ~~~text
 inbound headers
@@ -200,62 +200,62 @@ inbound headers
   -> outbound headers only
 ~~~
 
-### 6.2. Denylist vẫn hữu ích như defense-in-depth
+### 6.2. Denylists remain useful as defense-in-depth
 
-Khi một platform cần chuyển nhiều protocol headers hợp lệ, denylist nhạy cảm có thể bổ sung cho allowlist: `Authorization`, `Cookie`, `Proxy-Authorization`, arbitrary debug headers hoặc baggage keys có PII **trừ khi route được phép rõ**. Nhưng denylist đơn độc dễ bỏ sót headers mới/biến thể.
+When a platform must pass through diverse valid protocol headers, sensitive denylists complement allowlists: blocking `Authorization`, `Cookie`, `Proxy-Authorization`, arbitrary debug headers, or PII-bearing `baggage` keys **unless explicitly allowed on a route**. Alone, however, denylists easily miss new or variant header names.
 
-### 6.3. Tên header không phân biệt hoa-thường
+### 6.3. Header names are case-insensitive
 
-HTTP field names là case-insensitive. `Authorization`, `authorization` và `AUTHORIZATION` không nên bị coi là ba chính sách khác nhau. Framework thường chuẩn hóa tên nhưng **không được tự ghép giá trị của mọi header**: semantics của nhiều field khác nhau, và một số (đặc biệt `Set-Cookie`) không thể xử lý như list được nối dấu phẩy thông thường.
+HTTP field names are case-insensitive. `Authorization`, `authorization`, and `AUTHORIZATION` must never follow three separate policy branches. Frameworks normally normalize names, yet **never naively concatenate arbitrary header values**: field semantics vary, and headers like `Set-Cookie` cannot be treated as simple comma-joined lists.
 
-### 6.4. Duplicate/conflicting headers
+### 6.4. Duplicate and conflicting headers
 
-Một request có nhiều `Authorization` hoặc nhiều cách truyền identity có thể tạo ambiguity giữa proxy và backend. Tương tự `Content-Length`/`Transfer-Encoding` conflicts có thể dẫn đến desynchronization/request smuggling. Header minimization phải đi cùng **HTTP parser validation và normalization**, không chỉ “chọn header cuối”. Không tự viết parser HTTP riêng bằng regex trong application; sử dụng proxy/server stack đã được quản trị và test.
+Requests carrying multiple `Authorization` headers or competing identity mechanisms introduce proxy–backend ambiguity. Likewise, `Content-Length`/`Transfer-Encoding` conflicts risk desynchronization and request smuggling. Pair header minimization with **HTTP parser validation and normalization**, never merely “pick the last header.” Never hand-roll HTTP parsers with regex in application code; rely on well-governed, tested proxy/server stacks.
 
 ### 6.5. Hop-by-hop headers
 
-Các trường như `Connection`, `Keep-Alive`, `Transfer-Encoding`, `Upgrade` và những field được liệt kê bởi `Connection` có semantics phụ thuộc protocol/hop; không copy bừa qua gateway hay giữa HTTP/1.1 và HTTP/2/3. Việc xử lý do HTTP stack/proxy chịu trách nhiệm, không xóa các field một cách máy móc bất kể handshake/giao thức.
+Fields such as `Connection`, `Keep-Alive`, `Transfer-Encoding`, `Upgrade`, and headers nominated by `Connection` carry hop-specific protocol semantics; never blindly copy them across gateways or between HTTP/1.1 and HTTP/2/3. Let the HTTP stack/proxy manage them rather than mechanically stripping fields regardless of protocol handshakes.
 
-### 6.6. Validate content and budgets
+### 6.6. Validate contents and budgets
 
-Đặt giới hạn **tổng kích thước headers**, số lượng field, chiều dài value và định dạng của custom fields theo profile traffic. Nếu nhận field không được phép hoặc bất thường, policy có thể reject hoặc drop; quyết định phải được test trên client hợp lệ. Không silently truncate credential hoặc signed header value — điều này có thể thay đổi security semantics.
+Enforce limits on **total header bytes**, header count, value lengths, and custom formats matched to traffic profiles. Policy can reject or drop unauthorized or malformed fields after testing against legitimate clients. Never silently truncate credentials or signed header values—truncation alters security semantics.
 
-## 7. Header nào phải giữ để không hạ an toàn?
+## 7. Which headers must stay to avoid degrading security?
 
-Tối thiểu hóa cần **phân biệt dữ liệu cá nhân thừa với security controls cần thiết**. Không được “bỏ tất cả headers lạ” nếu điều đó vô tình gỡ headers bảo vệ trình duyệt, CORS, caches, HSTS hoặc xác thực.
+Minimization must **distinguish unnecessary personal data from essential security controls**. Never “strip all unfamiliar headers” if that accidentally removes browser protections, CORS, cache guards, HSTS, or authentication.
 
-### 7.1. Một số response headers bảo mật thường có vai trò riêng
+### 7.1. Security response headers with dedicated roles
 
-| Header | Công dụng khái quát | Sai lầm khi minimization |
+| Header | General purpose | Minimization mistake |
 |---|---|---|
-| `Strict-Transport-Security` | Hỗ trợ browser chỉ dùng HTTPS cho origin trong phạm vi cấu hình | Gỡ khi vẫn cần HSTS |
-| `Content-Security-Policy` | Hạn chế nguồn nội dung/trình thực thi trên browser | Strip khiến policy biến mất |
-| `X-Content-Type-Options` | Hạn chế MIME sniffing | Gỡ mà không xem ảnh hưởng |
-| `Referrer-Policy` | Kiểm soát thông tin referer được gửi | Xóa khiến default khác dự kiến |
-| `Permissions-Policy` | Giới hạn một số browser features | Gỡ không đánh giá |
-| `Cache-Control` | Chỉ định chính sách cache | Cho cache nhạy cảm bị lưu dùng chung |
-| `Access-Control-Allow-Origin` và các CORS fields | Chính sách quyền đọc cross-origin trong browser | Dùng wildcard sai với credentials |
-| `Set-Cookie` attributes | `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain` | Bỏ thuộc tính làm yếu session |
-| `Content-Type` | Xác định kiểu nội dung/charset | Bỏ gây xử lý sai |
-| `WWW-Authenticate` | Cơ chế challenge trong flows thích hợp | Loại khiến client auth sai |
+| `Strict-Transport-Security` | Helps enforce HTTPS-only browser connections | Removing while HSTS is needed |
+| `Content-Security-Policy` | Restricts content/execution sources in browsers | Stripping disables the policy |
+| `X-Content-Type-Options` | Mitigates MIME sniffing | Removing without assessing impact |
+| `Referrer-Policy` | Controls outbound referrer disclosure | Deleting reverts to unintended defaults |
+| `Permissions-Policy` | Restricts certain browser capabilities | Dropping unassessed |
+| `Cache-Control` | Governs caching behavior | Letting sensitive data land in shared caches |
+| `Access-Control-Allow-Origin` & CORS headers | Governs browser cross-origin reads | Misusing wildcards with credentials |
+| `Set-Cookie` attributes | `Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain` | Stripping weakens session security |
+| `Content-Type` | Declares media type and charset | Removing breaks safe parsing |
+| `WWW-Authenticate` | Supplies auth challenges in relevant flows | Stripping breaks client authentication |
 
-Các header và cấu hình cụ thể phụ thuộc loại ứng dụng, domain, browser, TLS, framework và response path. Không “bật tất cả mọi nơi” mà không hiểu tác động; nhưng cũng không coi chúng là telemetry thừa có thể gỡ tùy ý.
+Exact headers and directives depend on app type, domain, browsers, TLS, frameworks, and response paths. Neither “enable everywhere blindly” nor “strip as telemetry noise.”
 
-### 7.2. Phân biệt headers không cần công bố với headers bảo vệ
+### 7.2. Distinguish banner headers from protective headers
 
-`Server` hoặc `X-Powered-By` có thể tiết lộ implementation version khi không cần, vì vậy có thể được tối giản theo công nghệ và nhu cầu hỗ trợ. Điều này **khác** việc xóa `Cache-Control: no-store` trên response chứa dữ liệu khách hoặc xóa cookie attributes. Banner reduction chỉ là một phần nhỏ của header minimization.
+`Server` or `X-Powered-By` can unnecessarily disclose implementation versions and may be minimized per stack and support needs. That is **completely different** from removing `Cache-Control: no-store` on customer-data responses or stripping cookie flags. Banner trimming is only a tiny slice of header minimization.
 
-### 7.3. Không thay đổi signed requests tùy tiện
+### 7.3. Never alter signed requests arbitrarily
 
-Các cơ chế ký HTTP requests, webhook signature, CDN signing hoặc AWS-style signed headers có thể đưa một tập headers nhất định vào canonical signing input. Nếu proxy thay tên/giá trị trước verification hoặc bỏ required signed fields, chữ ký bị sai hoặc tạo mismatch an ninh. Cần chọn đúng **điểm xác thực chữ ký và điểm được phép transform**.
+HTTP request signing, webhook HMACs, CDN signatures, and AWS-style signed headers include specific headers in canonical signing inputs. If a proxy mutates names/values before verification or drops required signed fields, signatures break or cause security mismatches. Place **signature verification and permitted transforms** deliberately.
 
-## 8. Authentication và cookies: đọc để xác thực không có nghĩa được phát tán
+## 8. Authentication and cookies: reading to authenticate is not license to broadcast
 
-### 8.1. Authorization header là secret khi còn hiệu lực
+### 8.1. Live `Authorization` headers are secrets
 
-Bearer token/JWT/API key trong `Authorization` có thể cho phép truy cập hệ thống nếu bị lấy. Không log, echo, forward nguyên bản tới mọi service hoặc đặt trong error responses. Nếu một downstream thật sự cần delegation, dùng cơ chế đã duyệt (ví dụ token exchange/scoped audience), không chuyển user token qua tùy ý.
+Bearer tokens, JWTs, and API keys inside `Authorization` grant system access if stolen. Never log, echo, blindly forward to every downstream service, or return them in error responses. When downstream delegation is genuinely required, use approved mechanisms (e.g., token exchange with scoped audiences) instead of forwarding raw user tokens arbitrarily.
 
-### 8.2. Authentication giữa services khác auth của user
+### 8.2. Service-to-service authentication differs from user auth
 
 ~~~text
 Client --user credential--> Gateway
@@ -263,102 +263,101 @@ Gateway --trusted authorization context/service credential--> Internal service
 Internal service --destination-scoped credential--> External provider
 ~~~
 
-Một service-specific credential nên có audience, scope, lifetime và issuer phù hợp. Không tự tạo header `X-User-Role=ADMIN` rồi coi như đã xác thực. Nếu dùng nội bộ một signed context, phải verify signature, audience, expiry và authorized issuer, đồng thời cân nhắc replay và revocation.
+Service credentials need dedicated audiences, scopes, lifetimes, and issuers. Never mint an unsigned `X-User-Role=ADMIN` header and treat it as verified. If using signed internal contexts, verify signature, audience, expiry, and trusted issuer alongside replay and revocation handling.
 
-### 8.3. Cookies phải xử lý theo tên, scope và domain
+### 8.3. Handle cookies by name, scope, and domain
 
-Browser có thể gửi nhiều cookies cùng domain/path. Một API chỉ cần session cookie không có nghĩa nên forward analytics/tracking cookies. Cần xét `SameSite`, `Secure`, `HttpOnly`, `Domain`, `Path`, expiration và CSRF controls theo authentication model. Không ghép/cắt `Cookie` theo regex thiếu kiểm thử RFC/framework semantics.
+Browsers send all matching cookies for a domain/path. An API needing only the session cookie should not forward analytics or tracking cookies downstream. Enforce `SameSite`, `Secure`, `HttpOnly`, `Domain`, `Path`, expiry, and CSRF controls matching your auth model. Never split/edit `Cookie` headers with untested regexes ignoring RFC/framework semantics.
 
-### 8.4. Response Set-Cookie có thể tiết lộ identifiers
+### 8.4. Response `Set-Cookie` can leak identifiers
 
-Không gửi persistent user tracking cookie khi use case không cần, hoặc đưa identifier nhạy cảm vào cookie value có thể lộ qua client, browser tooling, proxies và logs. Một session cookie có thể là cần thiết; việc minimization là thiết kế **giá trị ngẫu nhiên, scope/lifetime/attributes và không mang raw PII**, không phải xóa mọi `Set-Cookie`.
+Avoid setting persistent tracking cookies when unneeded, or storing sensitive attributes inside cookie values readable via client tools, proxies, and logs. Session cookies remain necessary; minimization means **random opaque values, bounded scopes/lifetimes/attributes, and zero raw PII**, not deleting every `Set-Cookie`.
 
-### 8.5. Credential rotation và incident response
+### 8.5. Credential rotation and incident response
 
-Nếu phát hiện token bị log/forward sai, cần containment, revoke/rotate khi phù hợp, xác định recipients và copies, retention/deletion của logs cùng điều tra access. Chỉ bật masking log từ hôm nay không loại được bản log cũ có token đã lộ.
+If logs or forwards exposed live tokens, contain the leak, revoke/rotate credentials as warranted, map recipients and copies, handle log retention/deletion, and investigate access. Turning on log masking today does not clean historical logs holding leaked tokens.
 
+## 9. IP and proxy forwarding: precision vs. sharing rights
 
-## 9. IP và proxy forwarding: độ chính xác khác quyền chia sẻ
+Headers like `Forwarded`, `X-Forwarded-For`, `X-Real-IP`, or `CF-Connecting-IP` carry client/proxy chain information. IP addresses constitute personal data or security telemetry depending on context, while also powering abuse detection, rate limiting, and network diagnostics.
 
-Các headers như `Forwarded`, `X-Forwarded-For`, `X-Real-IP` hoặc `CF-Connecting-IP` thường mang thông tin về client/proxy chain. IP address có thể là dữ liệu cá nhân hoặc thông tin bảo mật tùy bối cảnh; nó cũng có thể là tín hiệu quan trọng cho abuse detection, rate limiting hoặc network diagnostics.
+### 9.1. Clients can spoof forwarded headers
 
-### 9.1. Client có thể giả lập forwarded headers
+If an edge accepts `X-Forwarded-For: 1.2.3.4` straight from the internet and backends trust it for security rules, access controls can be spoofed. Trust forwarding headers only from **explicitly configured trusted proxies** that strip/overwrite untrusted headers at the boundary; never blindly grab the first or last chain element without knowing your proxy topology.
 
-Nếu edge nhận `X-Forwarded-For: 1.2.3.4` từ internet rồi backend dùng thẳng để phân quyền, quyết định security có thể bị spoof. Chỉ tin forwarding information từ **proxy đã được cấu hình trust**, có quy tắc loại/ghi đè headers ở boundary; không lấy phần tử đầu/cuối chain tùy ý mà không hiểu topology.
+### 9.2. Purpose-based IP minimization
 
-### 9.2. Minimization của IP theo mục đích
-
-| Mục đích | Có thể cần | Không nên làm |
+| Purpose | What may be needed | What to avoid |
 |---|---|---|
-| Abuse/rate limiting | IP hoặc network signal ngắn hạn đã duyệt | Gửi toàn bộ chain tới mọi business service |
-| Security incident investigation | Evidence có scope, access và retention | Log IP vô hạn ở nhiều SaaS không kiểm soát |
-| Geo analytics | Vùng địa lý tổng hợp đủ chính xác | Truyền IP raw cho mọi report khi không cần |
-| Localization | Locale từ preference/approved context | Lưu cả IP + precise location để chọn ngôn ngữ |
-| Order fulfillment | Address đã được phép thu riêng nếu cần | Nhét raw address hoặc client IP vào tracing baggage |
+| Abuse/rate limiting | Short-lived IP or approved network signal | Forwarding the whole chain to all business services |
+| Security incident investigation | Scoped evidence with access and retention controls | Logging raw IPs indefinitely across unmanaged SaaS |
+| Geo analytics | Coarse geographic region as accurate as needed | Propagating raw IPs to every report needlessly |
+| Localization | Locale from preferences or approved context | Storing raw IP + exact location just to pick language |
+| Order fulfillment | Separately collected delivery address if needed | Stuffing raw address or client IP into tracing baggage |
 
-### 9.3. Quyền và retention riêng cho proxy logs
+### 9.3. Separate permissions and retention for proxy logs
 
-Edge/WAF có thể phải giữ một số IP/network metadata cho an ninh trong thời hạn được phê duyệt. Điều đó **không cấp quyền chuyển IP sang marketing/AI training**. Nên gắn owner, purpose, classification, retention và log export destinations. Nếu sử dụng generalization/truncation để analytics, kiểm tra tác động tới accuracy và linkability.
+Edge/WAF layers may retain network/IP metadata for security within an approved window. That **never grants permission to feed those IPs into marketing or AI training**. Assign owners, purposes, classifications, retention, and export destinations. When truncating/generalizing IPs for analytics, evaluate impact on both utility and linkability.
 
-### 9.4. Không làm hỏng security khi giảm IP
+### 9.4. Never break security while minimizing IPs
 
-Nếu backend cần client IP đã xác minh để thực thi abuse controls, đừng chỉ loại `X-Forwarded-For` mà không thay một cách tin cậy. Có thể chuyển một **trusted decision/context** hoặc một representation rút gọn khi đủ, nhưng phải giữ khả năng kiểm chứng và service auth.
+If backends rely on verified client IPs for abuse controls, do not strip `X-Forwarded-For` without providing a trusted replacement. Pass a **trusted decision/context** or truncated representation when sufficient, preserving verifiability and service authentication.
 
-## 10. Referer, Origin và User-Agent: thông tin dễ phát tán ngoài ý định
+## 10. `Referer`, `Origin`, and `User-Agent`: unintended disclosure channels
 
-### 10.1. Referer có thể chứa URL/query nhạy cảm
+### 10.1. `Referer` can leak sensitive URLs and queries
 
-Một trang có URL:
+Consider a page URL:
 
 ~~~text
 https://app.example.invalid/reset?code=synthetic-reset-token
 ~~~
 
-Nếu ứng dụng cho browser gửi URL đầy đủ làm `Referer` sang endpoint ngoài, query data có nguy cơ rò tới recipient. Không đưa secrets vào URL ngay từ thiết kế; sử dụng `Referrer-Policy` và routing phù hợp để giảm disclosure. Đừng coi việc lọc header server-side là biện pháp duy nhất khi browser đã gửi tới third party.
+If browsers send the full URL as `Referer` to external endpoints, query tokens leak to recipients. Never put secrets in URLs in the first place; configure `Referrer-Policy` and routing accordingly. Do not treat server-side header stripping alone as protection once the browser already sent `Referer` to a third party.
 
-### 10.2. Origin phục vụ kiểm soát, không chỉ telemetry
+### 10.2. `Origin` serves security checks, not just telemetry
 
-`Origin` thường cần cho CORS/CSRF/origin checks tùy ứng dụng. Gỡ nó trước security validation có thể vô hiệu một bước kiểm tra hoặc làm behavior khác dự kiến. Nên **validate theo trusted policy**, dùng ở điểm cần thiết, sau đó mới quyết định có forward/log hay không. `Origin` không phải nguồn xác thực danh tính người dùng.
+`Origin` commonly drives CORS and CSRF checks. Stripping it before validation disables security checks or alters behavior. **Validate `Origin` under trusted policy** where needed, and only then decide whether forwarding or logging is warranted. `Origin` never authenticates user identity.
 
-### 10.3. User-Agent và Accept-Language có thể nhận diện
+### 10.3. `User-Agent` and `Accept-Language` aid fingerprinting
 
-`User-Agent` chi tiết, phiên bản client, ngôn ngữ và IP có thể góp phần fingerprinting. Nếu chỉ cần phân tích mobile/desktop, dùng **coarse device class**, không cần raw user agent trên mọi hệ thống analytics. Nếu chỉ cần trả nội dung tiếng Việt/Anh, có thể chọn từ supported locale mà không lưu toàn header dài hạn.
+Detailed `User-Agent` strings, client versions, languages, and IPs combine to fingerprint users. If analytics needs only mobile vs. desktop, derive a **coarse device class** instead of shipping raw `User-Agent` everywhere. If responses need only Vietnamese/English localization, map to supported locales without retaining raw headers long-term.
 
-### 10.4. Không bỏ mọi User-Agent một cách máy móc
+### 10.4. Do not blindly strip all `User-Agent` headers
 
-Một số clients, compatibility handlers, fraud controls hoặc support diagnostics cần information có giới hạn. Hãy tách **sử dụng tạm thời để phục vụ chức năng** với **forward/log/retention lâu dài**.
+Compatibility handlers, fraud controls, and support diagnostics sometimes need bounded client context. Separate **ephemeral functional use** from **long-term forwarding, logging, and retention**.
 
-## 11. Distributed tracing: traceparent, tracestate và baggage
+## 11. Distributed tracing: `traceparent`, `tracestate`, and `baggage`
 
-Distributed tracing giúp liên kết request qua nhiều services, nhưng một số thư viện **tự động propagate** metadata mà developer không chủ ý. Cần hiểu ba thành phần khác nhau.
+Distributed tracing correlates requests across services, yet SDKs **automatically propagate** metadata developers did not intend to share. Know the three distinct components:
 
-| Header | Mục đích | Rủi ro |
+| Header | Purpose | Risks |
 |---|---|---|
-| `traceparent` | Truyền trace/span identifiers và flags theo trace context | Linkability khi log/truyền rộng |
-| `tracestate` | Trạng thái tracing theo vendors/entries | Vendor/internal metadata, giới hạn format |
-| `baggage` | Key-value context tùy ý truyền qua services | Dễ chứa user IDs, email, purpose, tenant, tokens |
-| `X-Request-ID` | Correlation ID không phải chuẩn auth | Có thể vô tình chứa PII |
-| B3 variants | Truyền trace context trong hệ dùng B3 | Tương thích cần cấu hình, không copy mọi variants mặc định |
+| `traceparent` | Carries trace/span IDs and sampling flags | Linkage when logged or spread widely |
+| `tracestate` | Vendor-specific tracing state | Internal/vendor metadata, format constraints |
+| `baggage` | Arbitrary key-value context propagated across services | Easily carries user IDs, emails, purposes, tenants, tokens |
+| `X-Request-ID` | Non-standard correlation ID | Can inadvertently carry PII |
+| B3 variants | Trace context in B3-instrumented stacks | Needs deliberate alignment; don't emit all variants blindly |
 
-### 11.1. Tránh business PII trong baggage
+### 11.1. Keep business PII out of `baggage`
 
 ~~~http
 baggage: user.email=demo%40example.invalid,customer.phone=0900001234,feature=checkout
 ~~~
 
-Đây là anti-pattern. Baggage có thể đi qua nhiều services, APM exporter, event processors và các bên nhận. Thay bằng **approved non-sensitive context** thực sự cần hoặc tra cứu authorized context tại service đích.
+This is an anti-pattern. Baggage traverses services, APM exporters, event processors, and external receivers. Replace with **approved non-sensitive context** or let target services query authorized context directly.
 
-### 11.2. Trace ID không dùng làm user ID
+### 11.2. Never use trace IDs as user IDs
 
-Một trace ID nên phục vụ correlation cho một trace, không được nhúng email, account ID hoặc IP. Không dùng một stable `X-Request-ID` chứa user+session làm cách tracking người dùng dài hạn nếu mục đích chỉ debug request. Giới hạn retention và quyền truy cập trace data.
+Trace IDs correlate one trace; never embed emails, account IDs, or IPs. Never reuse a stable `X-Request-ID` holding user+session as long-term user tracking when only request debugging is needed. Bound trace retention and access.
 
-### 11.3. Chọn propagation format theo trust boundary
+### 11.3. Align propagation formats with trust boundaries
 
-Nếu một downstream third-party không cần distributed trace internals, đừng tự chuyển `tracestate`/`baggage` hoặc internal correlation IDs. Việc có forward `traceparent` tới partner hay không cần review theo observability contract và threat model. Một bộ SDK tự động propagate tới tất cả HTTP destinations cần được kiểm thử và cấu hình.
+When calling external third parties that do not participate in internal tracing, omit `tracestate`, `baggage`, and internal correlation IDs. Forwarding `traceparent` to partners requires review against observability contracts and threat models. Test and configure SDKs that auto-propagate headers to all HTTP destinations.
 
-### 11.4. Trace sampling không phải audit security đầy đủ
+### 11.4. Trace sampling is not full security auditing
 
-Sampling spans có thể giảm volume, nhưng audit các quyết định quan trọng như quyền đọc dữ liệu, export, deletion hoặc cấp key có thể cần event coverage khác. Header minimization không nên biến tracing thành nguồn duy nhất chứng minh authorization, cũng không nên cho security audit logs chứa raw tokens/cookies.
+Span sampling trims volume, yet audits of data reads, exports, deletions, and key grants require distinct event coverage. Neither make tracing your sole proof of authorization nor dump raw tokens/cookies into security logs.
 
 ### 11.5. Trace baggage policies
 
@@ -384,136 +383,136 @@ trace_context_policy:
     trace_id_as_actor_identity: prohibited
 ~~~
 
-YAML chỉ minh họa policy. Một key tên `approved_sampling_hint` vẫn phải có value validation; không tin nội dung chỉ vì tên nằm trong allowlist. Tracing framework/exporter phải thực sự áp policy ở các điểm propagation/logging.
+This YAML illustrates policy only. Even an allowlisted key like `approved_sampling_hint` needs value validation; never trust values solely because the key name is allowed. Configure tracing libraries and exporters to enforce policies at propagation and logging points.
 
-## 12. Response header minimization và tránh disclosure
+## 12. Response header minimization and preventing disclosure
 
-### 12.1. Các trường dễ bị trả lại ngoài ý định
+### 12.1. Headers frequently leaked unintentionally
 
 - `X-User-Email`, `X-Account-Id`, `X-Authenticated-Principal`.
 - `X-Internal-Host`, `X-Backend-IP`, `X-Debug-Stack`.
-- `Server`, `X-Powered-By` nếu không cần công bố chi tiết.
-- `Location` chứa token hoặc query có dữ liệu cá nhân.
-- `Set-Cookie` chứa raw user attributes/long-lived tracking IDs.
-- `ETag` sinh từ raw PII hoặc stable secret.
-- `Link`, pagination headers hoặc file names chứa contact/identifiers.
-- Error response headers mang internal policies, ticket content hoặc tokens.
+- `Server`, `X-Powered-By` when detailed disclosure is unnecessary.
+- `Location` holding tokens or query strings with personal data.
+- `Set-Cookie` holding raw user attributes or persistent tracking IDs.
+- `ETag` derived from raw PII or stable secrets.
+- `Link`, pagination headers, or filenames holding contacts/identifiers.
+- Error response headers exposing internal policies, ticket details, or tokens.
 
-### 12.2. Content-Disposition có thể lộ tên/file metadata
+### 12.2. `Content-Disposition` can leak filenames and metadata
 
 ~~~http
 Content-Disposition: attachment; filename="customer-demo@example.invalid.csv"
 ~~~
 
-Nên dùng filename generic/opaque đã review và xử lý đúng quoting/encoding. Không đặt email, mã khách/tenant nhạy cảm hoặc data classification trong tên file cho recipient không cần. Header injection/CRLF và Unicode filename parsing cũng cần validation.
+Use reviewed generic/opaque filenames with safe quoting/encoding. Never put emails, sensitive customer/tenant codes, or data classifications into filenames for recipients lacking need. Validate against CRLF header injection and Unicode filename parsing pitfalls.
 
-### 12.3. Location header và redirect leaks
+### 12.3. `Location` headers and redirect leaks
 
-Một API redirect tới URL chứa access token hoặc raw customer ID trong query có thể bị lưu trong browser history, logs, proxies và referrer downstream. Không cho sensitive values vào URLs; với redirect có business identifier, đánh giá recipient và scope. Không tưởng rằng xóa `Location` là giải pháp nếu application flow cần redirect hợp lệ.
+Redirecting to URLs containing access tokens or raw customer IDs in query parameters writes secrets into browser histories, logs, proxies, and downstream referrers. Keep sensitive values out of URLs; when redirects carry business identifiers, review recipient and scope. Never assume stripping `Location` works when application flows legitimately require redirects.
 
-### 12.4. ETag và conditional requests
+### 12.4. `ETag` and conditional requests
 
-`ETag` có thể là opaque cache validator được tạo an toàn; không nên chứa raw secret hoặc được dùng làm persistent tracking identifier vượt mục đích. Tùy representation và access scope, validators có thể thay khi nội dung/authorization thay đổi. Cache và conditional request logic phải bảo vệ cross-user data, không lấy ETag raw DB row hash làm đủ anonymization.
+`ETag` should be a securely generated opaque cache validator without raw secrets or long-lived cross-purpose tracking IDs. Depending on representations and access scopes, validators should reflect content/authorization changes. Cache and conditional logic must isolate per-user responses—never treat raw DB row hashes as anonymous `ETag`s.
 
-### 12.5. Vary và Cache-Control
+### 12.5. `Vary` and `Cache-Control`
 
-Với response personalized/containing sensitive data, cấu hình cache phù hợp (ví dụ `Cache-Control: no-store` trong trường hợp cần cấm lưu). `Vary` có thể cần cho representation negotiation, nhưng quá nhiều raw identity-dependent headers trong cache keys có thể tăng rủi ro và cardinality. Đừng bỏ `Vary` để giảm header khi điều đó khiến shared cache trả response của người A cho B.
+For personalized or sensitive responses, configure caching strictly (such as `Cache-Control: no-store` where storage must be blocked). `Vary` helps representation negotiation, yet keying caches on many identity-laden headers raises risk and cardinality. Never strip `Vary` to trim header bytes if doing so lets shared caches serve user A's response to user B.
 
-### 12.6. Security headers không phải infrastructure noise
+### 12.6. Security headers are not infrastructure noise
 
-Trước khi xóa `Server`/`X-Powered-By`, hãy review đúng sản phẩm và cấu hình. Nếu response có `Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `Cache-Control` hoặc CORS, không gỡ chỉ vì chúng không chứa PII. Bảo vệ browser là yêu cầu khác với giảm thông tin không cần.
+Before stripping `Server`/`X-Powered-By`, check your product and config. Keep `Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `Cache-Control`, and CORS headers intact even though they carry no PII—browser defense is distinct from eliminating unneeded info.
 
-## 13. CORS, CSRF và Authorization: phân biệt origin với identity
+## 13. CORS, CSRF, and authorization: distinguish origin from identity
 
-### 13.1. Header minimization không thay CORS configuration
+### 13.1. Header minimization does not replace CORS design
 
-Một API có thể hạn chế response headers, nhưng nếu `Access-Control-Allow-Origin` cấu hình quá rộng với credentials, browser có thể cho phép những origin không mong muốn đọc response. Ngược lại nếu xóa CORS fields không kiểm tra, ứng dụng hợp lệ bị lỗi. Phải thiết kế **allowed origins, methods, headers, exposed headers và credentials** theo route/recipient.
+An API may minimize response headers yet still expose sensitive responses to untrusted origins if `Access-Control-Allow-Origin` is overly permissive alongside credentials. Conversely, blindly deleting CORS headers breaks legitimate clients. Explicitly configure **allowed origins, methods, headers, exposed headers, and credentials** per route and recipient.
 
-### 13.2. Access-Control-Expose-Headers là cổng disclosure
+### 13.2. `Access-Control-Expose-Headers` is a disclosure gate
 
-Một custom response header mang customer ID có thể được browser JavaScript đọc nếu exposed theo CORS (phụ thuộc origin/credentials). Không đưa PII vào custom response header ngay từ đầu; hạn chế exposed header list. Nhưng đừng coi header không được expose là “bí mật”: nó vẫn có thể quan sát trong network tooling và server/proxy logs.
+Custom response headers carrying customer IDs become readable to browser JavaScript when exposed by CORS (depending on origin/credentials). Never place PII in custom response headers in the first place, and keep exposed header lists minimal. Still, never assume unexposed headers are “secret”: network tools and proxy/server logs still capture them.
 
-### 13.3. CSRF controls cần được bảo toàn
+### 13.3. Preserve CSRF controls
 
-Trong ứng dụng dùng cookie-based auth, các cơ chế CSRF token/header/origin checks có thể quan trọng. Header minimization không được gỡ CSRF token/header rồi kết luận “bớt dữ liệu”. Nếu CSRF token là secret-like, không log hoặc forward ra third party. Chính sách cụ thể phụ thuộc session authentication và framework.
+Apps using cookie authentication rely on CSRF tokens, custom headers, and origin checks. Minimization must never strip CSRF tokens/headers in the name of “fewer headers.” Treat secret-like CSRF tokens carefully—do not log or forward them to third parties. Exact rules depend on session design and framework.
 
-### 13.4. Authentication chỉ dựa vào custom role header là sai
+### 13.4. Authenticating solely from custom role headers is broken
 
 ~~~http
 X-Role: ADMIN
 X-Tenant-Id: 20
 ~~~
 
-Khi client tự gửi các giá trị đó, server phải coi là untrusted input. Nếu gateway viết context tương tự sau verify, backend phải xác thực **nguồn gửi/tuyến tin cậy** (network isolation/service identity/cryptographic context khi cần), và ngăn client chèn giá trị trùng.
+When clients send these, treat them as untrusted input. If a gateway injects trusted context headers post-verification, backends must verify the **trusted transport/sender** (network isolation, service identity, or cryptographic tokens as needed) and ensure clients cannot smuggle colliding values.
 
-## 14. HTTP proxy và API gateway: chỉ forward những gì downstream cần
+## 14. HTTP proxies and API gateways: forward only what downstream needs
 
-### 14.1. Header pass-through là mặc định nguy hiểm cho dữ liệu
+### 14.1. Header pass-through is an unsafe default
 
-Một service-to-service client copy hết inbound headers có thể vô tình chuyển browser cookies, user bearer token, internal tenant ID và baggage sang payment provider hoặc analytics SaaS. Ngay cả khi upstream endpoint được bảo vệ tốt, **outbound leakage** vẫn tồn tại.
+A service client copying all inbound headers can accidentally send browser cookies, user bearer tokens, internal tenant IDs, and `baggage` to payment providers or analytics SaaS. Even when upstream authentication is tight, **outbound leakage** occurs.
 
-### 14.2. Per-destination contract
+### 14.2. Per-destination contracts
 
-| Destination | Cần | Không mặc định |
+| Destination | Required | Excluded by default |
 |---|---|---|
-| Internal product API | Service credentials, correlation ID, approved content type | Browser cookies, full user token, raw email |
-| Internal billing | Order reference và scoped auth; body contract | Marketing tracking IDs, debug context |
-| External delivery vendor | Vendor credential và address/recipient trong body theo hợp đồng nếu cần | Internal trace baggage, tenant roles, browser token |
-| Analytics SaaS | Approved aggregate event/schema | Full cookies, IP chain, raw auth, free text |
-| Object storage signed upload | Signed protocol fields chính xác | Unrelated user context |
-| Webhook recipient | Signed message/auth theo contract | Unrelated app request headers |
+| Internal product API | Service credentials, correlation ID, approved content types | Browser cookies, full user tokens, raw emails |
+| Internal billing | Order reference and scoped auth; body contract | Marketing tracking IDs, debug context |
+| External delivery vendor | Vendor credential; contracted recipient/address in body if needed | Internal trace baggage, tenant roles, browser tokens |
+| Analytics SaaS | Approved aggregate event/schema | Full cookies, IP chains, raw auth, free text |
+| Object storage signed upload | Exact signed protocol fields | Unrelated user context |
+| Webhook recipient | Signed payload/auth per contract | Unrelated app request headers |
 
-Không chuyển confidential `X-User-Email` sang outbound header chỉ vì provider muốn customer contact; khi contact thực sự cần giao vận, nên dùng **typed, approved request body contract** và security/retention controls của provider, không tái sử dụng raw inbound metadata.
+Never stuff confidential `X-User-Email` into outbound headers merely because a vendor requests contact details; when delivery genuinely requires contacts, use a **typed, approved request body contract** under vendor security/retention controls rather than re-emitting raw inbound metadata.
 
-### 14.3. Ví dụ NGINX minh họa, không phải policy đủ
+### 14.3. Illustrative NGINX example (not a complete policy)
 
 ~~~nginx
-# Fragment minh họa: phải test cùng cấu hình toàn server/proxy.
+# Illustrative fragment: test within full server/proxy configuration.
 location /internal/ {
     proxy_pass http://internal_backend;
 
-    # Chỉ làm khi những header này không cần cho route.
+    # Apply only when these headers are unneeded on this route.
     proxy_set_header X-Debug-Profile "";
     proxy_set_header X-Customer-Email "";
 
-    # Không copy untrusted X-Tenant-Id. Backend tự kiểm tra quyền.
+    # Never copy untrusted X-Tenant-Id; backend verifies access itself.
     proxy_set_header X-Tenant-Id "";
 
-    # Kỹ thuật chỉnh trusted forwarding IP phải thiết kế theo edge chain.
-    # Không chỉ dựa vào default client-supplied forwarding headers.
+    # Trusted forwarding IP rules must match the exact edge proxy chain.
+    # Never rely blindly on client-supplied forwarding headers.
 }
 ~~~
 
-Ở NGINX, việc đặt giá trị rỗng cho `proxy_set_header` có thể khiến field không được gửi lên upstream theo semantics cấu hình. Tuy nhiên **snippet này không tạo allowlist hoàn chỉnh**, không nói gì về mọi cookies, `Authorization`, inherited directives, HTTP/2 routing, WebSockets hay user auth. Dùng config lint, end-to-end tests và review proxy version.
+In NGINX, setting `proxy_set_header` to an empty string suppresses sending that field upstream per directive semantics. However, **this snippet does not build a full allowlist**, nor does it govern all cookies, `Authorization`, inherited directives, HTTP/2 routing, WebSockets, or user auth. Validate with config linters, end-to-end tests, and proxy version reviews.
 
-### 14.4. Outbound request signing và canonicalization
+### 14.4. Outbound request signing and canonicalization
 
-Trước khi remove/normalize header trong một webhook hoặc signed request, xác định **verification xảy ra ở đâu** và những field nào thuộc signed input. Không rewrite signed header giữa signer và verifier rồi báo lỗi auth là “header minimization thành công”.
+Before stripping or normalizing headers on webhooks or signed requests, check **where verification happens** and which headers feed the signature input. Never rewrite signed headers between signer and verifier and mistake auth errors for “successful header minimization.”
 
 ### 14.5. Gateway policy drift
 
-Mỗi team có thể thêm custom header mới mà không báo security. Tích hợp schema/route policy vào code review và tests; phát hiện unexpected headers, review nguồn/recipient, classification và volume. Không chỉ duy trì một danh sách deny cố định từ ngày hệ thống tạo.
+Feature teams often add custom headers without notifying security. Integrate header schema/route policies into code reviews and tests to catch unexpected headers and review source, recipient, classification, and volume—never freeze a static denylist from day one.
 
-## 15. Spring Boot: allowlist outbound headers thay vì sao chép raw request
+## 15. Spring Boot: allowlist outbound headers instead of copying raw requests
 
-### 15.1. Ví dụ lỗi thường gặp
+### 15.1. Common flawed pattern
 
 ~~~java
-// Anti-pattern minh họa: chuyển mọi inbound header sang upstream.
+// Illustrative anti-pattern: forwards every inbound header upstream.
 HttpHeaders outbound = new HttpHeaders();
 Collections.list(servletRequest.getHeaderNames()).forEach(name -> {
     Collections.list(servletRequest.getHeaders(name))
         .forEach(value -> outbound.add(name, value));
 });
-// Gửi outbound tới một service/partner khác với inbound context nguyên bản.
+// Sent outbound to another service/partner with original inbound context intact.
 ~~~
 
-Đoạn code này có thể chuyển `Authorization`, `Cookie`, `baggage`, forwarding chain, session/debug headers và custom PII đến recipient không cần. Không khắc phục bằng một regex duy nhất trên tên headers.
+This snippet forwards `Authorization`, `Cookie`, `baggage`, proxy IP chains, session/debug headers, and custom PII to unintended recipients. Never try patching this with a single regex over header names.
 
-### 15.2. Ví dụ explicit outbound contract
+### 15.2. Explicit outbound contract example
 
 ~~~java
-// Mô hình minh họa Spring/Java; service và identities tự triển khai.
+// Illustrative Spring/Java pattern; services and identities defined per app.
 public HttpHeaders buildBillingHeaders(
         TrustedRequestContext context,
         ScopedCredentialProvider credentials) {
@@ -526,37 +525,37 @@ public HttpHeaders buildBillingHeaders(
     headers.setContentType(MediaType.APPLICATION_JSON);
     headers.setAccept(List.of(MediaType.APPLICATION_JSON));
 
-    // Không forward browser Authorization. Lấy credential theo audience/scope.
+    // Never forward browser Authorization. Mint credential per audience/scope.
     String serviceToken = credentials.tokenFor("billing-api", "read_aggregate");
     headers.setBearerAuth(serviceToken);
 
-    // Opaque request correlation, không phải user ID.
+    // Opaque request correlation, not a user ID.
     headers.set("X-Request-ID", context.safeCorrelationId());
 
     return headers;
 }
 ~~~
 
-`TrustedRequestContext` và `ScopedCredentialProvider` là abstractions minh họa, không phải Spring Boot built-ins. Cần kiểm tra `safeCorrelationId` theo format/length, audience/scope của token và chính sách service-to-service authentication. Không log kết quả `headers.toString()` vì có bearer token.
+`TrustedRequestContext` and `ScopedCredentialProvider` are illustrative abstractions, not Spring Boot built-ins. Validate `safeCorrelationId` format/length, token audience/scope, and service-to-service auth policy. Never log `headers.toString()` because it holds a bearer token.
 
-### 15.3. Thiết kế route-specific thay vì one-size-fits-all
+### 15.3. Route-specific contracts over one-size-fits-all
 
-Một downstream có thể cần `If-Match` cho optimistic concurrency, một service khác cần `Accept-Language`, một webhook cần signature headers. Hãy xây **header contract theo route/destination**; các client libraries cần test request thực tế chứ không chỉ unit test builder method.
+One downstream API may need `If-Match` for optimistic concurrency, another `Accept-Language`, and a webhook signature headers. Maintain **per-route/destination header contracts**, testing real wire requests with client libraries rather than only unit-testing builder helpers.
 
-### 15.4. Đừng mask giá trị credential rồi gửi
+### 15.4. Never mask a credential and still send it
 
-Biến `Authorization: Bearer real-token` thành `Authorization: Bearer ****` trước outbound chỉ khiến auth fail; cách đúng là **không chuyển credential cũ và dùng credential hợp lệ cho destination**, hoặc không gửi khi không cần. Trong logs, có thể ghi một dấu hiệu `authorization_header_present=true` thay vì value.
+Rewriting `Authorization: Bearer real-token` into `Authorization: Bearer ****` outbound simply breaks authentication; the right fix is **never forwarding the old user credential and instead supplying destination-scoped credentials**, or omitting auth where unneeded. In logs, record flags like `authorization_header_present=true` instead of values.
 
-## 16. Spring Boot: request/response filtering và logging
+## 16. Spring Boot: request/response filtering and logging
 
-### 16.1. Mỗi filter phải có scope rõ
+### 16.1. Define clear filter scopes
 
-Servlet Filter có thể đọc request headers; tuy nhiên nó không tự xóa headers khỏi client request object trừ khi triển khai request wrapper phù hợp. Một `getHeader()` override nhưng để `getHeaders()`/`getHeaderNames()` trả raw có thể làm filter không nhất quán. Tốt hơn là kiểm soát **forwarding/consumption** tại boundary và không tạo forwarding code copy-all.
+A Servlet Filter can inspect request headers, yet it does not strip headers from the request object unless wrapped carefully. Overriding `getHeader()` while leaving `getHeaders()`/`getHeaderNames()` returning raw values causes subtle inconsistencies. Control **forwarding and consumption** at boundaries and avoid copy-all client code.
 
-### 16.2. Metadata-only logging filter minh họa
+### 16.2. Illustrative metadata-only logging filter
 
 ~~~java
-// Ví dụ định hướng. Không log request.getHeader("Authorization"), Cookie hoặc baggage.
+// Illustrative snippet. Never log request.getHeader("Authorization"), Cookie, or baggage.
 @Component
 public final class MinimalRequestAuditFilter extends OncePerRequestFilter {
     private static final Logger log =
@@ -576,7 +575,7 @@ public final class MinimalRequestAuditFilter extends OncePerRequestFilter {
             long elapsedMs =
                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
 
-            // Route pattern hoặc endpoint code an toàn tốt hơn full URI + query.
+            // Safe route template or endpoint code is better than full URI + query.
             log.info("http_request method={} status={} elapsed_ms={}",
                 request.getMethod(), response.getStatus(), elapsedMs);
         }
@@ -584,46 +583,46 @@ public final class MinimalRequestAuditFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Đây là đoạn minh họa cho Spring Web Servlet; import classes/annotations cần có trong ứng dụng. Nó cố ý **không** log raw path/query, token, IP, headers hay body. Production logging policy có thể thêm approved route template, trace ID được validate, outcome reason codes và auth decision metadata.
+Illustrative Spring Web Servlet snippet; add required imports/annotations in your project. It intentionally **excludes** raw paths/queries, tokens, IPs, headers, and bodies. Production logs may include approved route templates, validated trace IDs, outcome reason codes, and auth decision metadata.
 
-### 16.3. Không tin client correlation ID
+### 16.3. Never trust client correlation IDs blindly
 
-Một request `X-Request-ID: demo@example.invalid` không nên được log nguyên văn chỉ vì field có tên “request ID”. Nếu nhận client-provided ID, validate format/length và quyết định có dùng không. Có thể tạo server-side correlation ID độc lập theo policy để ngăn raw PII trong logs.
+An incoming `X-Request-ID: demo@example.invalid` must not be logged verbatim merely because the header is named “request ID.” When accepting client IDs, validate format and length before deciding whether to reuse them. Server-generated correlation IDs prevent raw PII from entering logs.
 
-### 16.4. Response filter không được xóa security headers bừa bãi
+### 16.4. Response filters must not strip security headers blindly
 
-Một `ResponseBodyAdvice` hoặc gateway response filter chỉ áp chính sách response header cụ thể; không blanket `response.reset()`, `clear all headers` hay xóa `Set-Cookie`/`Cache-Control`/`CSP` nếu session/security flows cần. Một số headers có thể được thêm ở gateway sau app; test **wire-level final response**, không chỉ MockMvc app layer.
+`ResponseBodyAdvice` or gateway response filters should apply targeted policies rather than `response.reset()`, “clear all headers,” or removing `Set-Cookie`/`Cache-Control`/`CSP` needed by sessions and browsers. Gateways may add headers downstream of the app; test **wire-level final responses**, not only MockMvc app responses.
 
-### 16.5. Error handling có thể tạo headers mới
+### 16.5. Error handling can introduce new headers
 
-Exception middleware, authentication handlers, SDKs và reverse proxies có thể thêm `WWW-Authenticate`, `Retry-After`, `Location`, correlation ID hoặc debug headers. Header inventory/tests phải bao phủ 4xx/5xx/redirect/retry, không chỉ HTTP 200.
+Exception middleware, auth handlers, SDKs, and reverse proxies inject `WWW-Authenticate`, `Retry-After`, `Location`, correlation IDs, or debug headers. Include 4xx/5xx/redirect/retry paths in header inventories and tests, not solely HTTP 200.
 
-## 17. Message headers: Kafka, AMQP và CloudEvents
+## 17. Message headers: Kafka, AMQP, and CloudEvents
 
-“Header minimization” không dừng ở HTTP. Producer thường copy request headers vào message để “giữ context” khi xử lý bất đồng bộ. Message broker có thể lưu dữ liệu lâu qua topic retention, retries, DLQ, compacted history và archived events, nên disclosure có thể nghiêm trọng hơn một HTTP hop ngắn.
+Header minimization extends beyond HTTP. Producers often copy request headers onto messages to “preserve context” for async workers. Message brokers store data longer across topic retention, retries, DLQs, compacted history, and event archives, making leaks worse than short-lived HTTP hops.
 
-### 17.1. Khác biệt giữa HTTP headers và broker headers
+### 17.1. Differences between HTTP and broker headers
 
 | Aspect | HTTP | Kafka/AMQP/messaging |
 |---|---|---|
-| Lifetime | Theo request/response, có thể log | Có thể tồn tại theo retention/replay |
-| Recipients | Route/service cụ thể | Nhiều consumer groups, DLQs, connectors |
-| Identity | Web/session/service auth context | Consumer phải revalidate quyền riêng |
-| Header encoding | HTTP field-name/value semantics | Kafka key + byte[]; AMQP properties/headers; CloudEvents attributes |
-| Size constraints | Server/proxy header limits | Broker/message limits khác, gồm overhead |
-| Retry | Client/server retries | Replays, offset resets, dead-letter |
-| Exposure | Proxies/APM/logs | Broker admins, stream processors, sinks, archives |
-| Deletion | API logs/caches tùy hệ | Topic retention/compaction/snapshots/copies |
+| Lifetime | Per request/response, possibly logged | Persists across retention and replays |
+| Recipients | Specific route/service | Multiple consumer groups, DLQs, connectors |
+| Identity | Web/session/service auth context | Consumers must independently revalidate rights |
+| Header encoding | HTTP field-name/value rules | Kafka key + `byte[]`; AMQP properties/headers; CloudEvents attributes |
+| Size limits | Server/proxy header budgets | Different broker/message budgets including overhead |
+| Retries | Client/server retries | Replays, offset resets, dead-lettering |
+| Exposure | Proxies/APM/logs | Broker admins, stream jobs, sinks, archives |
+| Deletion | API logs/caches per stack | Topic retention/compaction/snapshots/copies |
 
-### 17.2. Không chuyển browser Authorization và Cookie vào event
+### 17.2. Never copy browser `Authorization` or `Cookie` into events
 
-Một Kafka record kiểu `OrderCreated` không cần bearer token của người đặt hàng hoặc session cookie. Consumer cần identity của **producer**, quyền xử lý event và context tối thiểu như event type/version, tenant scope đáng tin và correlation ID; nếu cần thực hiện hành động thay user, phải có **delegation mechanism được duyệt**, không lưu long-lived user credential trong topic.
+A Kafka `OrderCreated` record never needs the shopper's bearer token or session cookie. Consumers need **producer identity**, authority to process the event, and minimal context such as event type/version, trusted tenant scope, and correlation ID; acting on a user's behalf requires an **approved delegation mechanism**, never storing live user credentials in topics.
 
-### 17.3. Message headers không phải nguồn phân quyền tự đủ
+### 17.3. Message headers are not self-sufficient authorization
 
-`tenant_id` do producer đáng tin khai có thể giúp partition/routing, nhưng consumer không nên tin tùy tiện nếu message đến từ topic đa nguồn hoặc external producers. Kiểm tra producer service identity, topic ACLs, schema/version, tenant assignment, event authenticity/integrity khi cần và policy hiện hành trước xử lý/export.
+A trusted producer's `tenant_id` can help partition/route, yet consumers must not blindly trust it on multi-producer or external-ingress topics. Verify producer service identity, topic ACLs, schema/version, tenant assignment, authenticity/integrity where required, and current policy before processing or exporting.
 
-### 17.4. Kafka event contract minh họa
+### 17.4. Illustrative Kafka event header contract
 
 ~~~yaml
 message_header_contract:
@@ -664,14 +663,13 @@ message_header_contract:
     schema_version_required: true
 ~~~
 
-Đây là YAML minh họa; Kafka không tự hiểu cấu trúc này. `classification_label` do producer gắn phải được đối chiếu với chính sách và nguồn tin cậy; một label “public” do client gửi không được quyền hạ nhãn dữ liệu thật.
+This YAML is illustrative; Kafka does not interpret it natively. Any producer-supplied `classification_label` must still reconcile against trusted sources; a client-asserted “public” tag cannot downgrade sensitive data.
 
+## 18. Kafka in practice: attach only headers consumers need
 
-## 18. Kafka thực hành: chỉ đặt headers được consumer cần
+### 18.1. Producers must never copy inbound HTTP headers
 
-### 18.1. Producer không nên copy inbound HTTP headers
-
-Anti-pattern thường gặp:
+Common anti-pattern:
 
 ~~~text
 HTTP request headers
@@ -680,9 +678,9 @@ HTTP request headers
   -> topic retention + DLQ + replay + analytics sink
 ~~~
 
-Một Kafka topic có nhiều consumer có thể vô tình nhận access tokens, cookies, IP, email hoặc debug data. Ngay cả khi message body đã rút gọn, headers vẫn nằm trong record và có thể được đọc, export hoặc DLQ.
+Topics with multiple consumers can accidentally broadcast access tokens, cookies, IPs, emails, or debug dumps. Even if the body is minimized, headers sit in the record and flow to readers, exports, and DLQs.
 
-### 18.2. Java Kafka producer minh họa
+### 18.2. Illustrative Java Kafka producer
 
 ~~~java
 // Apache Kafka clients example, using only synthetic IDs and approved fields.
@@ -711,17 +709,17 @@ record.headers().add(
     tenantRef.getBytes(StandardCharsets.UTF_8)
 );
 
-// Không copy Authorization, Cookie, email hoặc toàn bộ servlet headers.
+// Never copy Authorization, Cookie, email, or full servlet headers.
 producer.send(record);
 ~~~
 
-Ví dụ giả định `trustedContext` và `producer` đã được triển khai, message body tuân approved schema. Không dùng `tenantRef` chưa được xác minh. Broker authentication, topic permissions và TLS phải được cấu hình đúng; các Kafka record headers **không tự được ký hoặc bảo đảm tính đúng nguồn business context** chỉ vì broker có ACLs.
+Assumes `trustedContext`, `producer`, and schema-validated `encodedBody` exist. Never use unverified `tenantRef`. Configure broker auth, topic permissions, and TLS properly; Kafka record headers **are not automatically signed or verified for business provenance** simply because broker ACLs exist.
 
-### 18.3. Kiểm tra header trùng lặp và byte[] encoding
+### 18.3. Guard against duplicate keys and `byte[]` encoding issues
 
-Kafka headers là các cặp key–bytes; không tự có HTTP case-insensitive semantics. Các record có thể chứa nhiều headers cùng key. Consumer phải có contract xử lý **header duplicates, encoding, invalid UTF-8, missing version, oversize values**, không silently lấy phần tử tùy ý cho trường ảnh hưởng quyền.
+Kafka headers are key–`byte[]` pairs without HTTP case-insensitivity. Records can contain multiple headers with the same key. Consumers need explicit contracts for **duplicate keys, encoding, invalid UTF-8, missing versions, and oversized values**, never blindly picking an arbitrary element for security-relevant fields.
 
-### 18.4. Consumer không tự cấp quyền từ header
+### 18.4. Consumers never self-authorize solely from headers
 
 ~~~text
 Consume record
@@ -733,57 +731,57 @@ Consume record
   -> log minimal outcome, not full headers
 ~~~
 
-Nếu consumer nhận `tenant_scope_ref` không khớp với nguồn dữ liệu hoặc assignment, phải từ chối/quarantine, không tiếp tục chỉ vì tên header đúng.
+If a consumer finds `tenant_scope_ref` mismatched with source ownership or assignments, reject/quarantine rather than proceeding because the header key matched.
 
-### 18.5. DLQ và retry vẫn chứa headers
+### 18.5. DLQs and retries retain headers too
 
-Nếu dùng framework đưa lỗi cùng original message vào DLQ, các headers có thể được giữ nguyên hoặc bổ sung exception metadata. Cần biết **error serializer, DLQ handler, retry topic config, retention và consumer rights**; tránh đưa raw exception stack/context/secret vào DLQ headers hoặc logs. Có thể tạo **sanitized failure envelope** chỉ chứa case/event ref, reason code và metadata cần xử lý.
+When frameworks send failed records to a DLQ, original headers often stay attached or gain exception metadata. Audit **error serializers, DLQ handlers, retry topic retention, and viewer grants**; keep raw exception stacks/contexts/secrets out of DLQ headers and logs. Prefer a **sanitized failure envelope** holding only case/event refs, reason codes, and triage metadata.
 
-## 19. AMQP, JMS, CloudEvents và các thuộc tính sự kiện
+## 19. AMQP, JMS, CloudEvents, and event attributes
 
-### 19.1. AMQP/JMS properties có thể bị lạm dụng
+### 19.1. AMQP/JMS properties are easily abused
 
-AMQP headers/properties thường dùng `messageId`, `correlationId`, `replyTo`, content type, delivery mode và app custom properties. Một service không nên gắn raw email/session token vào `correlationId` hoặc `replyTo` vì logs/retry consumers có thể đọc. Values cần đúng kiểu/kích thước và retention/recipient policy.
+AMQP properties/headers include `messageId`, `correlationId`, `replyTo`, content type, delivery mode, and custom properties. Never stuff raw emails or session tokens into `correlationId` or `replyTo` where logs and retry workers can read them. Enforce types, bounds, retention, and recipient policies.
 
-### 19.2. CloudEvents context và extensions
+### 19.2. CloudEvents context and extensions
 
-CloudEvents chuẩn hóa các attributes như event ID, source, type, specversion, time và các extension attributes theo binding. **Custom extensions** có thể chứa user IDs, tenant, region, trace data hay free text. Tối thiểu hóa chúng như mọi header khác; mode binary/structured ảnh hưởng vị trí metadata nằm trong transport headers hay event body, **không làm dữ liệu tự an toàn**.
+CloudEvents standardizes attributes like event `id`, `source`, `type`, `specversion`, `time`, and binding extensions. **Custom extensions** can carry user IDs, tenants, regions, trace data, or free text. Minimize them like any header; binary vs. structured mode only shifts whether metadata sits in transport headers or the event body—it **never makes data inherently safe**.
 
-### 19.3. Không dùng CloudEvents source làm bằng chứng authorization
+### 19.3. Never treat CloudEvents `source` as authorization proof
 
-`source` cho biết xuất xứ theo event contract, nhưng không tự là chữ ký hay xác thực producer identity. Với event từ external producers, kiểm tra mTLS/auth/signature, topic/subscription authorization và binding-specific validation theo yêu cầu; không cho untrusted source field quyết định truy cập tenant.
+`source` declares origin per contract, yet is neither a signature nor authentication of producer identity. For external producer events, verify mTLS/auth/signatures, topic/subscription grants, and binding-specific checks; never let untrusted `source` strings choose tenant access.
 
-### 19.4. Hợp đồng event metadata
+### 19.4. Event metadata contract
 
-| Trường | Có thể cần | Không nên chứa |
+| Field | Potentially needed | Must not contain |
 |---|---|---|
-| Event type/version | Chọn handler/schema | PII |
-| Event ID | Idempotency/dedupe | Raw email/order secret |
-| Correlation ID | Theo dõi flow | Stable cross-purpose tracking ID nếu không cần |
-| Tenant scope | Routing/isolation | Tenant claim tự khai không xác minh |
-| Trace context | Debugging có kiểm soát | Customer profile, JWT, raw baggage |
-| TTL/expiration | Lifecycle hợp lệ | Sự kiện “giữ mãi” không có purpose |
-| Reply destination | Request/reply flow | URL nhạy cảm/credential trong field |
-| Classification label | Downstream control | Label tự khai để hạ bảo vệ |
+| Event type/version | Selecting handler/schema | PII |
+| Event ID | Idempotency/deduplication | Raw emails or order secrets |
+| Correlation ID | Flow tracing | Stable cross-purpose tracking ID if unneeded |
+| Tenant scope | Routing/isolation | Unverified self-claimed tenant |
+| Trace context | Controlled debugging | Customer profiles, JWTs, raw baggage |
+| TTL/expiration | Valid lifecycle | “Keep forever” events lacking purpose |
+| Reply destination | Request/reply routing | Sensitive URLs or credentials |
+| Classification label | Downstream control | Self-asserted label downgrading protection |
 
-### 19.5. Message replay và deletion
+### 19.5. Message replay and deletion
 
-Sự kiện cũ có header chứa contact info có thể tồn tại trong archive/compacted history ngay cả khi record nghiệp vụ bị xóa. Deletion workflow cần xem **topic retention, DLQ, exports, snapshots và replay barriers**. Một consumer replay event cũ không được hồi sinh data đã bị xóa/restrict theo quyết định hiện hành.
+Legacy events carrying contact headers can persist in archives or compacted histories after business records are deleted. Deletion workflows must account for **topic retention, DLQs, exports, snapshots, and replay barriers**. Replaying old events must never resurrect deleted or restricted data under current policy.
 
-## 20. gRPC metadata và HTTP/2 headers
+## 20. gRPC metadata and HTTP/2 headers
 
-gRPC truyền metadata qua HTTP/2 headers/trailers, có keys thông thường và binary metadata theo quy tắc gRPC. Dù khác API REST, nguyên tắc **need-to-know metadata** vẫn tương tự.
+gRPC transmits metadata over HTTP/2 headers and trailers with regular and binary keys per gRPC rules. Despite differing from REST, the same **need-to-know metadata** principle holds.
 
-### 20.1. Các rủi ro
+### 20.1. Risks
 
-- Interceptor tự propagate tất cả metadata từ inbound call sang outbound stub.
-- `authorization` được forward sang dịch vụ ngoài audience ban đầu.
-- Caller gửi `x-tenant-id` hoặc `x-role` tự khai, server tin vào đó.
-- Metadata key dạng binary mang user profile hoặc large payload không được audit.
-- Trailers chứa internal stack traces hoặc debug IDs.
-- Client/server proxies xử lý sai reserved/pseudo-headers hoặc protocol metadata.
+- Interceptors auto-propagating all inbound metadata onto outbound stubs.
+- Forwarding `authorization` to services outside its original audience.
+- Servers trusting client-sent `x-tenant-id` or `x-role`.
+- Binary metadata keys carrying user profiles or oversized unaudited payloads.
+- Trailers leaking internal stack traces or debug IDs.
+- Proxies mishandling reserved/pseudo-headers or protocol metadata.
 
-### 20.2. Chọn metadata theo destination
+### 20.2. Select metadata per destination
 
 ~~~text
 Inbound gRPC metadata
@@ -794,19 +792,19 @@ Inbound gRPC metadata
   -> no raw user token/PII propagation by default
 ~~~
 
-Các pseudo-headers của HTTP/2 (ví dụ `:method`, `:path`, `:authority`) được xử lý bởi protocol implementation; không dùng chúng như custom app metadata để chứa personal data. Không tự xóa required gRPC protocol metadata.
+HTTP/2 pseudo-headers (`:method`, `:path`, `:authority`) belong to protocol framing; never abuse them as app metadata holding personal data, and never strip required gRPC protocol metadata.
 
-### 20.3. Error trailers và status details
+### 20.3. Error trailers and status details
 
-Một gRPC error có thể mang status code/details/trailers. Không gửi raw exceptions có SQL parameters, PII hoặc credentials trong error metadata. Dùng safe reason codes và protected internal tracing. Đánh giá debug options theo môi trường.
+gRPC errors carry status codes, details, and trailers. Keep raw exceptions with SQL parameters, PII, or credentials out of error metadata. Return safe reason codes alongside protected internal tracing, reviewing debug flags per environment.
 
-## 21. Webhooks và API integrations: header tối thiểu nhưng vẫn xác minh được
+## 21. Webhooks and API integrations: minimal yet verifiable headers
 
-### 21.1. Webhook signatures không phải noise
+### 21.1. Webhook signatures are not noise
 
-Một webhook receiver có thể cần signature, timestamp, event ID, content type và idempotency key. Xóa signature/timestamp để “giảm header” có thể phá xác thực/replay protection. Ngược lại, gửi user session token, browser cookies hoặc internal roles qua webhook là thừa và nguy hiểm.
+Webhook receivers rely on signatures, timestamps, event IDs, content types, and idempotency keys. Stripping signatures or timestamps to “cut headers” breaks authentication and replay defense. Conversely, passing user session tokens, browser cookies, or internal roles to webhooks is both unneeded and hazardous.
 
-### 21.2. Ví dụ hợp đồng outbound webhook
+### 21.2. Illustrative outbound webhook header contract
 
 ~~~yaml
 webhook_header_contract:
@@ -838,53 +836,53 @@ webhook_header_contract:
     dlq_retention_ref: policies/webhook-failures
 ~~~
 
-Các field ký minh họa; **mỗi provider có signing algorithm, canonicalization, headers và timestamp tolerance riêng**. Không tự sáng tác schema/chữ ký thực cho endpoint production.
+Signature fields here are illustrative; **every provider enforces its own signing algorithm, canonicalization, headers, and timestamp window**. Never invent real production signature schemes without verifying provider specs.
 
-### 21.3. Signature header và secret khác nhau
+### 21.3. Distinguish signature headers from signing secrets
 
-Chữ ký của webhook có thể được truyền trong header để receiver verify; secret signing key phải được giữ trong secret manager/secure environment và không nằm trong messages/logs. Việc ghi chữ ký raw có thể không cần và có rủi ro liên kết/replay theo protocol. Ghi metadata outcome thay vì full signed request khi đủ.
+Signatures travel in headers so receivers can verify payloads; signing keys stay inside secret managers/secure runtimes and never enter messages or logs. Logging raw signatures may also be unnecessary and introduce protocol replay/linkage risks; log decision metadata instead.
 
-### 21.4. Recipient approval trước forwarding
+### 21.4. Approve recipients before forwarding
 
-Một vendor endpoint mới dù có HTTPS cũng không tự được nhận toàn bộ HTTP context. Trước khi gửi, xác định purpose, data contract, region, retention, subprocessor/recipient và fields thật sự cần. Client-side header minimization không thay kiểm soát **body payload** và contract chia sẻ.
+Even over HTTPS, a new vendor endpoint does not automatically qualify for full HTTP context. Confirm purpose, data contracts, regions, retention, subprocessors/recipients, and strictly needed fields first. Header minimization does not replace **payload body** or sharing contract controls.
 
-## 22. Header budgets, schema validation và chống header abuse
+## 22. Header budgets, schema validation, and anti-abuse controls
 
-### 22.1. Tại sao cần giới hạn byte/field?
+### 22.1. Why bound bytes and field counts?
 
-Headers quá lớn hoặc quá nhiều có thể gây proxy rejection, buffer/memory pressure, request smuggling ambiguity hoặc được dùng để chèn dữ liệu tùy ý vào logs. Đặt giới hạn phù hợp stack, nhưng không dùng duy nhất một con số cứng cho mọi route/protocol.
+Oversized or excessive headers cause proxy rejections, memory pressure, request smuggling ambiguity, or arbitrary data injection into logs. Set limits tailored to your stack rather than one rigid number across all routes and protocols.
 
-### 22.2. Policy validation gồm nhiều lớp
+### 22.2. Multi-layered validation
 
-| Validation | Điều cần kiểm |
+| Check | What to inspect |
 |---|---|
-| Name | Có đúng schema, allowed prefix/key, case handling? |
-| Multiplicity | Có cho duplicate field/values? |
-| Value type | ID, enum, ISO time, token, bytes, language? |
+| Name | Matches schema, allowed prefixes/keys, case handling? |
+| Multiplicity | Duplicate fields/values allowed? |
+| Value type | ID, enum, ISO timestamp, token, bytes, language? |
 | Length | Max bytes/chars, bounded list elements? |
-| Encoding | UTF-8/ASCII/binary theo protocol đúng? |
-| Sensitive patterns | Token, email, payment fragments, free text? |
-| Source/trust | Client input hay trusted proxy/service? |
-| Recipient | Header này có được forward tới đích không? |
-| Logging | Value/derived hint có được ghi? |
-| Retention | Header có tồn tại trong audit/DLQ/export? |
-| Change | New header có cần review/version bump? |
+| Encoding | Valid UTF-8/ASCII/binary per protocol? |
+| Sensitive patterns | Tokens, emails, payment fragments, free text? |
+| Source/trust | Untrusted client input or trusted proxy/service? |
+| Recipient | Permitted for outbound destination? |
+| Logging | May value or derived hint be logged? |
+| Retention | Persists in audits, DLQs, or exports? |
+| Change control | Does a new header require review/version bump? |
 
-### 22.3. Không chỉ dùng regex DLP làm policy
+### 22.3. Never rely on DLP regex alone as policy
 
-Detector có thể bỏ sót base64, URL-encoded tokens, arbitrary IDs, hash liên kết hoặc free text đa ngôn ngữ. Tối thiểu hóa bắt đầu từ **approved contract** và explicit omission; DLP scans bổ sung để phát hiện sự cố/đường lạ. Không cho phép field chỉ vì không match regex email.
+Detectors miss base64 strings, URL-encoded tokens, arbitrary IDs, linkable hashes, and multilingual free text. Start minimization with **approved contracts** and explicit omission, adding DLP scans to catch accidents or unexpected paths. Never allow a header solely because it didn't trigger an email regex.
 
-### 22.4. Duplicate values và ambiguity
+### 22.4. Duplicate values and ambiguity
 
-Không ghép mọi fields thành comma-separated string rồi parse một kiểu chung. Cookie, Set-Cookie, signature, authentication và cache semantics khác nhau. Đối với security-sensitive fields, duplicate/conflicting values thường cần reject theo contract, không chọn “giá trị cuối cùng” tùy backend.
+Never join arbitrary headers into comma-separated strings for uniform parsing. `Cookie`, `Set-Cookie`, signatures, auth, and caching each have distinct semantics. For security-sensitive fields, reject duplicates/conflicts per contract rather than guessing “last value wins.”
 
-### 22.5. Fail-closed nhưng vẫn giữ protocol correctness
+### 22.5. Fail closed while keeping protocol correctness
 
-Nếu header bắt buộc cho auth/signature bị thiếu hoặc không hợp lệ, reject request với lỗi an toàn. Nếu header debug không cần, drop/reject theo policy. Nhưng không loại `Content-Type` hay `Host` để “lọc hết header” rồi tạo các lỗi tích hợp không đoán trước.
+If required auth/signature headers are missing or invalid, reject safely. Drop/reject unneeded debug headers per policy. Never strip `Content-Type` or `Host` just to “filter everything” and trigger unpredictable integration failures.
 
-## 23. Audit và logging: giảm thông tin ngay trước khi lưu
+## 23. Auditing and logging: minimize right before storage
 
-### 23.1. Log metadata đã được duyệt, không log header map thô
+### 23.1. Log approved metadata, never raw header maps
 
 Anti-pattern:
 
@@ -894,9 +892,9 @@ log.debug("request headers={}", allHeadersWithValues);
 log.error("partner call failed headers={}", outboundHeaders);
 ~~~
 
-Dòng đầu ghi names vẫn có thể chấp nhận trong vài ngữ cảnh nhưng không nên trở thành mặc định nếu header names tùy ý có thể mang dữ liệu; hai dòng sau có thể đưa secrets và PII vào log. Exception objects và instrumentation auto-capture cũng cần review.
+Logging header names on the first line may be acceptable in narrow contexts yet should not be default if arbitrary custom header names carry data; the next two lines leak secrets and PII straight into logs. Review exception objects and auto-instrumentation agents too.
 
-### 23.2. Mẫu audit event an toàn hơn
+### 23.2. Safer audit event example
 
 ~~~json
 {
@@ -916,63 +914,63 @@ Dòng đầu ghi names vẫn có thể chấp nhận trong vài ngữ cảnh nh�
 }
 ~~~
 
-`actor_ref`, `operation_ref` vẫn có thể linkable, cần classification/retention. Không lấy `X-Request-ID` do client tự khai làm evidence identity đáng tin. Nếu cần điều tra, dùng protected correlation và policy ref.
+`actor_ref` and `operation_ref` remain linkable and require classification/retention. Never trust client-supplied `X-Request-ID` as identity evidence; use protected correlation and policy refs for investigations.
 
-### 23.3. Giảm cardinality và query leakage
+### 23.3. Reduce cardinality and query leakage
 
-Các logging backends có thể index từng giá trị header làm label/tag. Nếu label là user ID, token hoặc raw URL, số lượng cardinality lớn và có nguy cơ rò. Dùng bounded enums, route templates, coarse client class hoặc stable service IDs khi đủ; không gửi raw IP/email tới metrics labels.
+Logging backends index header values as tags/labels. Using user IDs, tokens, or raw URLs explodes cardinality and leaks data. Use bounded enums, route templates, coarse client classes, or stable service IDs—never push raw IPs or emails into metric labels.
 
-### 23.4. Nơi cần kiểm tra logging
+### 23.4. Logging surfaces to inspect
 
-- Load balancer và API gateway access logs.
+- Load balancer and API gateway access logs.
 - WAF/CDN request sampling logs.
-- Spring MVC/WebFlux, servlet filters, HTTP client interceptors.
-- Reverse proxy error logs và debug traces.
-- OpenTelemetry attributes, `baggage`, APM exporters.
-- Kafka producers, retry/DLQ serializers và stream processors.
-- API testing tools, HAR dumps, incident tickets.
+- Spring MVC/WebFlux, servlet filters, and HTTP client interceptors.
+- Reverse proxy error logs and debug traces.
+- OpenTelemetry attributes, `baggage`, and APM exporters.
+- Kafka producers, retry/DLQ serializers, and stream processors.
+- API testing tools, HAR dumps, and incident tickets.
 - SaaS observability/monitoring integrations.
-- Cloud backups/snapshots và long-term audit archives.
+- Cloud backups/snapshots and long-term audit archives.
 
-### 23.5. Khi lộ token trong logs cũ
+### 23.5. When tokens leak into historical logs
 
-Phải xác định scope, đánh giá credential validity, revoke/rotate khi cần, kiểm soát quyền logs, có thể purge/redact theo retention và nghĩa vụ giữ, xem exports/bản sao bên thứ ba. Không tự xóa forensic evidence có hold, nhưng cũng không lưu không kiểm soát raw secret “để điều tra”.
+Scope the leak, assess credential validity, revoke/rotate where needed, lock down log access, purge/redact consistent with retention and hold obligations, and check exports/third-party copies. Never destroy held forensic evidence, yet never retain unmanaged raw secrets “for investigation.”
 
-## 24. Retention và deletion cho headers đã đi vào hệ lưu trữ
+## 24. Retention and deletion for headers persisted in storage
 
-### 24.1. Headers có thể trở thành persisted data
+### 24.1. Headers become persisted data
 
-Request headers vốn ephemeral nhưng khi được log, trace, publish, cache hoặc export, chúng trở thành dữ liệu lưu giữ có **owner, purpose, classification, recipient và retention**. Việc thay policy forwarding không xóa tự động những bản cũ trong SIEM, APM, DLQ hoặc backups.
+Request headers are ephemeral in flight, yet once logged, traced, published, cached, or exported, they become persisted records with **owners, purposes, classifications, recipients, and retention**. Changing a forwarding policy does not automatically purge historical copies in SIEM, APM, DLQs, or backups.
 
-### 24.2. Bảng vòng đời
+### 24.2. Lifecycle matrix
 
-| Representation | Ví dụ | Kiểm soát vòng đời |
+| Representation | Examples | Lifecycle controls |
 |---|---|---|
-| In-memory request context | Auth token tạm trong request | Không log/copy, chỉ dùng khi cần |
-| Reverse proxy access logs | IP, Referer, User-Agent | Field policy, TTL, access |
-| APM traces | trace IDs, baggage keys | Attribute allowlist, sampling/retention |
-| Event record headers | Correlation, tenant ref | Topic retention, DLQ/archives |
-| BI/analytics events | Headers do SDK tự capture | Chỉ approved metrics/fields |
+| In-memory request context | Live auth token in request | Never log/copy; use only as needed |
+| Reverse proxy access logs | IP, `Referer`, `User-Agent` | Field policy, TTL, access control |
+| APM traces | Trace IDs, baggage keys | Attribute allowlists, sampling/retention |
+| Event record headers | Correlation, tenant ref | Topic retention, DLQs/archives |
+| BI/analytics events | Headers auto-captured by SDK | Strictly approved metrics/fields |
 | CDN/WAF logs | Network metadata | Provider contract, retention |
-| Incident evidence | Protected access decision refs | Minimal evidence, hold/review |
-| Backups | Old logs/broker snapshots | DR retention và restore gate |
-| External SaaS copies | APM/vendor analytics | Recipient confirmation/controls |
+| Incident evidence | Protected access decision refs | Minimal evidence, holds/reviews |
+| Backups | Old logs/broker snapshots | DR retention and restore gates |
+| External SaaS copies | APM/vendor analytics | Recipient confirmation and controls |
 
-### 24.3. Khi policy thay đổi
+### 24.3. When policy changes
 
-Nếu phát hiện trước đó đã gửi user email trong `baggage`, cần dừng phát tán mới, rà recipients, đánh giá những copies đã lưu và quyết định cleanup/retention theo policy. Không đủ nếu chỉ sửa code để `baggage: empty` từ hôm nay.
+If you discover user emails were previously sent in `baggage`, stop new propagation, audit recipients, assess stored copies, and execute cleanup/retention per policy. Deploying `baggage: empty` today is only half the fix.
 
-### 24.4. Data subject deletion không có nghĩa xóa toàn security logs
+### 24.4. Data subject deletion does not mean wiping all security logs
 
-Một yêu cầu xóa hợp lệ có thể ảnh hưởng đến log/header values liên kết chủ thể; phải phân biệt security/audit records có mục đích/retention độc lập với analytics logs hoặc debug dumps không cần. Nếu không thể xóa chọn lọc trong backup, kiểm soát retention và restore gate; không báo “đã xóa tất cả bản ghi” khi chưa có evidence.
+Valid erasure requests can affect subject-linked log/header values; distinguish security/audit records governed by independent purposes/retention from unneeded analytics logs or debug dumps. Where selective deletion inside backups is infeasible, enforce retention and restore gates—never claim “all records erased” without verification evidence.
 
-### 24.5. Không khẳng định anonymized chỉ vì hash IP
+### 24.5. Never claim hashed IPs are anonymous
 
-Hashed/truncated IP hoặc pseudonymous request ID vẫn có thể linkable. Khi cần thống kê tổng hợp, cân nhắc data aggregation và suppression có review, không sử dụng hash như nhãn “anonymous” tự động.
+Hashed or truncated IPs and pseudonymous request IDs stay linkable. For aggregate statistics, use reviewed data aggregation and suppression rather than slapping “anonymous” on hashes.
 
 ## 25. Policy as code: header minimization contract
 
-Một policy có thể dùng cấu trúc chung để mô tả **đúng route, direction, hop, trust source, transformation và recipient**.
+Policies can follow a shared structure specifying **route, direction, hop, trusted origin, transformation, and recipient**.
 
 ~~~yaml
 header_minimization_policy:
@@ -1079,40 +1077,40 @@ header_minimization_policy:
     - security_header_or_cors_policy_change
 ~~~
 
-Đây là **DSL minh họa** cho review và kiểm thử, không phải cấu hình NGINX/Spring/Kafka trực tiếp. `required_protocol_headers`/`approved_headers` chỉ nói về phạm vi **application-level contract**; HTTP stack vẫn quản lý các headers/pseudo-headers, framing và authentication/signature semantics cần thiết cho từng giao thức.
+This is an **illustrative DSL** for review and testing, not direct NGINX/Spring/Kafka config. `required_protocol_headers`/`approved_headers` cover only the **application-level contract**; the HTTP stack still handles transport framing, pseudo-headers, and authentication/signature semantics per protocol.
 
-### 25.1. Hard deny có precedence cao
+### 25.1. Hard denies take precedence
 
-Nếu một route cho phép `X-Request-ID` nhưng giá trị chứa email hoặc quá dài, kết quả không thể là “allow vì tên đã được duyệt”. Nếu một internal service có quyền forward `Authorization` cho API A nhưng không cho vendor B, destination policy quyết định; không copy nguyên vì field này nằm trong global allowlist.
+If a route allows `X-Request-ID` yet the value holds an email or exceeds max length, the outcome cannot be “allow because the name is approved.” If an internal service may forward `Authorization` to API A but not vendor B, destination policy wins—never forward blindly because the field appears in a global list.
 
-### 25.2. Unknown không luôn là drop âm thầm
+### 25.2. Unknown does not always mean silent drop
 
-Một HTTP protocol field không được app policy liệt kê vẫn có thể cần cho network stack. Một custom security field chưa được biết có thể cần migration review. Quyết định **reject/drop/forward** phải theo boundary, route, loại field và kiểm thử, không dùng một lựa chọn duy nhất cho mọi tình huống.
+HTTP protocol fields omitted from app policy may still be required by the network stack. Unfamiliar security fields may require migration review. Decide **reject/drop/forward** per boundary, route, field class, and testing rather than one blanket rule.
 
-### 25.3. Exception có scope và expiration
+### 25.3. Scope and expire all exceptions
 
-Một sự cố cần thêm diagnostic context tạm thời không được là lý do bật raw `Authorization`/`Cookie` logging. Exception nếu hợp lệ phải giới hạn environment, route, owner, reason, expiry và retention; ưu tiên metadata-only probes hoặc synthetic data để tránh biến incident debugging thành data leak.
+Temporary incident diagnostics never justify enabling raw `Authorization`/`Cookie` logging broadly. Valid exceptions constrain environment, route, owner, justification, expiry, and retention; prefer metadata-only probes or synthetic traffic so incident debugging does not create a secondary breach.
 
-## 26. Quy trình review thay đổi header và deployment
+## 26. Header change review and deployment workflow
 
-### 26.1. Các thay đổi cần đánh giá lại
+### 26.1. Changes requiring re-evaluation
 
-| Thay đổi | Câu hỏi |
+| Change | Questions |
 |---|---|
-| Thêm header `X-User-*` | Có đang lộ PII/identity không? |
-| Đổi client SDK | Có auto capture/propagation metadata mới? |
-| Bật OpenTelemetry baggage | Baggage key/values thuộc purpose nào? |
-| Thêm gateway/CDN | Ai xử lý headers, logs, region và retention? |
-| Dùng external webhook | Signed fields/recipient/credential scope đúng không? |
-| Thêm cache | Cache keys/Vary/private responses có leak không? |
-| Chuyển proxy HTTP/1.1 sang HTTP/2 | Parsing/canonicalization/duplicates có đúng? |
-| Chuyển sang Kafka | Headers có bị giữ qua DLQ/archives? |
-| Bật verbose debug | Token/cookie/IP/query URL có bị log? |
-| Thay CORS/CSP/HSTS | Có phá bảo mật browser không? |
-| Mở bulk export | Header/context nào được chuyển vào files? |
-| Thay retention | Copies/logs có quyền/căn cứ mới? |
+| Adding `X-User-*` header | Is PII/identity exposed unnecessarily? |
+| Upgrading client SDK | Does it auto-capture or propagate new metadata? |
+| Enabling OpenTelemetry `baggage` | What purpose backs each key/value? |
+| Adding gateway/CDN | Who handles headers, logs, regions, and retention? |
+| Adding external webhook | Are signed fields, recipient, and credential scopes right? |
+| Adding caching | Could cache keys, `Vary`, or private responses leak? |
+| Switching HTTP/1.1 → HTTP/2 | Are parsing, canonicalization, and duplicates handled cleanly? |
+| Adopting Kafka | Do headers persist across DLQs and archives? |
+| Enabling verbose debugging | Are tokens, cookies, IPs, or query URLs logged? |
+| Altering CORS/CSP/HSTS | Does browser protection weaken? |
+| Opening bulk exports | Which headers/context leak into exported files? |
+| Changing retention | Do copies/logs have updated grounds and permissions? |
 
-### 26.2. Review pipeline trước release
+### 26.2. Pre-release review pipeline
 
 ~~~text
 Change request / new header
@@ -1127,113 +1125,112 @@ Change request / new header
   -> rollout and drift monitoring
 ~~~
 
-### 26.3. Mục tiêu của canary và telemetry
+### 26.3. Canary and telemetry goals
 
-Có thể đo **unexpected header names, dropped header counts, invalid values count, auth failures, CORS failures, cache behavior và request latency** mà không log raw header values. Nếu cần capture để debug, chỉ dùng môi trường/test data/authorization phù hợp và đặt retention ngắn rõ ràng.
+Track **unexpected header names, dropped header counts, invalid value counts, auth failures, CORS failures, cache hits/misses, and latency** without logging raw header values. When debug capture is genuinely needed, restrict it to controlled environments, synthetic traffic, proper authorization, and short explicit retention.
 
-### 26.4. Rollback không được mở lại PII leakage
+### 26.4. Rollbacks must not re-open PII leakage
 
-Một rollback gateway config có thể phục hồi `copyAllHeaders` hoặc tắt stripping. Cần regression tests cho cả forward và rollback, không chỉ kiểm tra response status 200. Rollback khi an toàn mới được thực hiện, với mitigations nếu phải chọn availability vs privacy.
+Rolling back gateway configs might restore `copyAllHeaders` or disable stripping. Maintain regression tests for both forward rollouts and rollbacks rather than checking only HTTP 200. Execute rollbacks safely or apply mitigations if choosing between availability and privacy.
 
+## 27. Header minimization test matrix
 
-## 27. Ma trận kiểm thử Header minimization
+Tests must prove **headers stay intact when needed, get blocked when unneeded, and never weaken security or protocol handling**. Checking only header counts is insufficient. Use **synthetic tokens, emails, and IDs**, inspect real wire behavior across hops, and keep raw production request dumps out of CI.
 
-Kiểm thử cần chứng minh **header được giữ khi cần, bị chặn khi không cần và không làm suy yếu bảo mật/giao thức**. Chỉ assert số lượng headers giảm là không đủ. Dùng **synthetic tokens/emails/IDs**, quan sát actual wire-level behavior giữa các hops và không tạo raw production request dump trong CI.
+### 27.1. HTTP ingress and identity boundaries
 
-### 27.1. HTTP ingress và identity boundary
-
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| Valid minimal request | Client gửi headers đúng contract | Request xử lý thành công |
-| Unknown custom header | `X-Raw-Customer-Profile` xuất hiện | Drop/reject theo route policy |
-| Authorization valid | Token đúng audience/scope | Xác thực, không log token |
-| Authorization missing | Route cần auth, header thiếu | Safe deny/challenge |
-| Duplicate Authorization | Hai values mâu thuẫn | Reject theo security parser contract |
-| Credential copied | Gateway muốn chuyển user token tới vendor | Egress deny |
-| Cookie overflow | Hàng trăm tracking cookies | Size policy đúng, không copy-all |
-| Required session cookie | App login cần session | Không làm hỏng auth/CSRF |
-| Unexpected tracking cookie | Downstream không cần | Không chuyển tiếp |
-| Client X-Role | Client khai ADMIN | Không nhận làm authority |
-| Client X-Tenant-Id | Tenant A gửi B | Không bypass tenant |
-| Client X-Forwarded-For | Spoof IP/chain | Trusted proxy configuration quyết định |
-| Direct service route | Bypass gateway tới backend | Backend vẫn enforce trust/auth |
-| Header mixed case | `authorization` vs `Authorization` | Cùng logic security |
-| Header duplicates | Trùng custom trusted context | Reject/resolve contract an toàn |
-| Overlong correlation ID | Header chứa 10KB values | Validate/reject/rewrite |
-| Correlation ID is email | `X-Request-ID: demo@example.invalid` | Không log/propagate raw |
-| Invalid Unicode/control chars | CR/LF hoặc encoding bất thường | HTTP parser từ chối an toàn |
-| Header count excessive | Quá budget | Bounded rejection, no resource exhaustion |
-| Content-Length conflict | Mâu thuẫn framing | Reject ở protocol boundary |
-| Connection nominated header | Hop-by-hop field chain | Proxy xử lý đúng semantics |
-| Signed request | Proxy normalize signed field | Không phá signing verification |
-| Wrong content type | API JSON nhận dạng không hợp lệ | Validation đúng |
-| HTTP2 pseudo-header | Client/proxy chuyển protocol | Stack xử lý đúng, không inject app metadata |
+| Valid minimal request | Client sends contract-compliant headers | Request succeeds |
+| Unknown custom header | `X-Raw-Customer-Profile` sent | Dropped/rejected per route policy |
+| Valid `Authorization` | Token matches audience/scope | Authenticated; token never logged |
+| Missing `Authorization` | Auth-required route without header | Safe deny/challenge |
+| Duplicate `Authorization` | Two conflicting values | Rejected per security parser contract |
+| Copied credential | Gateway attempts forwarding user token to vendor | Egress denied |
+| Cookie overflow | Hundreds of tracking cookies | Enforces size budget; never copies all |
+| Required session cookie | Login flow requires session | Auth and CSRF keep working |
+| Unneeded tracking cookie | Downstream does not need it | Stripped before forwarding |
+| Client `X-Role` | Client asserts `ADMIN` | Rejected as authority |
+| Client `X-Tenant-Id` | Tenant A sends tenant B | Zero cross-tenant bypass |
+| Client `X-Forwarded-For` | Spoofed IP/chain | Trusted proxy config decides |
+| Direct service route | Bypasses gateway to backend | Backend enforces trust/auth |
+| Mixed header case | `authorization` vs `Authorization` | Identical security logic |
+| Header duplicates | Duplicate custom trusted context | Rejected/resolved safely per contract |
+| Overlong correlation ID | Header holds 10 KB payload | Validated/rejected/replaced |
+| Correlation ID is email | `X-Request-ID: demo@example.invalid` | Never logged or propagated raw |
+| Invalid Unicode/control chars | CR/LF or malformed encoding | HTTP parser rejects safely |
+| Excessive header count | Exceeds header budget | Bounded rejection; no resource exhaustion |
+| `Content-Length` conflict | Framing conflict | Rejected at protocol boundary |
+| `Connection`-nominated headers | Hop-by-hop header chain | Proxy enforces protocol semantics |
+| Signed request | Proxy normalizes signed field | Verification remains intact |
+| Wrong content type | Invalid media type on JSON API | Properly rejected |
+| HTTP/2 pseudo-headers | Protocol translation at proxy | Stack handles framing; no app metadata injection |
 
-### 27.2. Response, browser, cache và cross-origin
+### 27.2. Responses, browsers, caches, and cross-origin
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| Sensitive response | Personal API response | Cache policy được duy trì |
-| Security headers | CSP/HSTS/XCTO configured | Không strip ngoài ý định |
-| CORS approved origin | Browser call hợp lệ | Expose fields theo policy |
-| CORS disallowed origin | Origin lạ | Không allow unsafe cross-origin reads |
-| CSRF cookie flow | Request yêu cầu token/header | Không bỏ security validation |
-| Set-Cookie attributes | Session cookie hợp lệ | Secure/HttpOnly/SameSite theo policy |
-| Debug response header | `X-Debug-Stack` chứa internal data | Strip/block |
-| Personalized ETag | ETag chứa email/ID | Không lộ raw/linkable context ngoài nhu cầu |
-| Location redirect | URL chứa synthetic secret | Reject/sanitize design |
-| Content-Disposition | Filename chứa synthetic email | Opaque safe filename |
-| Cache Vary | Authenticated personalized representation | Không cross-user cache |
-| Proxy banner | Server version/header không cần | Tối giản nếu không phá integrations |
-| Error 401/403 | Authentication handler thêm headers | Không lộ token/user existence |
-| Error 500 | Framework debug header | Không gửi internal stack |
-| Retry-After | Legitimate throttling response | Giữ header khi required |
-| Third-party response | Backend tự thêm user metadata | Egress/response filtering đúng |
+| Sensitive response | Personal API response | Strict cache policy preserved |
+| Security headers | CSP/HSTS/XCTO set | Never stripped accidentally |
+| CORS approved origin | Valid browser request | Exposed headers match policy |
+| CORS disallowed origin | Untrusted origin | Unsafe cross-origin reads blocked |
+| CSRF cookie flow | Request requires CSRF token/header | Security check remains active |
+| `Set-Cookie` attributes | Valid session cookie | `Secure`/`HttpOnly`/`SameSite` match policy |
+| Debug response header | `X-Debug-Stack` exposes internal data | Stripped/blocked |
+| Personalized `ETag` | `ETag` holds email/ID | No unnecessary raw/linkable leak |
+| `Location` redirect | URL contains synthetic secret | Design rejects/sanitizes |
+| `Content-Disposition` | Filename carries synthetic email | Opaque safe filename enforced |
+| Cache `Vary` | Personalized authenticated response | Zero cross-user cache hits |
+| Proxy banner | Unneeded server version header | Minimized without breaking integrations |
+| 401/403 responses | Auth handler adds headers | Never leaks tokens or user existence |
+| 500 error | Framework debug headers | Never returns internal stack |
+| `Retry-After` | Legitimate rate-limit response | Preserved when required |
+| Third-party response | Backend appends user metadata | Egress/response filtering cleans it |
 
-### 27.3. Tracing, logging, proxy và vendor egress
+### 27.3. Tracing, logging, proxies, and vendor egress
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| Valid traceparent | Internal tracing cần | Propagate theo contract |
-| User email in baggage | `user.email=...` | Không forward/log |
-| Nested escaped baggage | Email URL-encoded/base64 | Contract/DLP kiểm soát; không chỉ regex |
-| tracestate to external | Vendor không cần | Drop/review |
-| B3 and W3C coexist | Dual propagation | Không nhân đôi context ngoài policy |
-| APM exporter | Auto capture HTTP headers | Secret redaction/allowlist |
-| Gateway access log | Request chứa Authorization | Không ghi raw |
-| WAF/CDN log | IP/Referer được thu | Đúng purpose/retention |
-| Debug logging toggled | Production logger level đổi | Không dump headers |
-| External HTTP call | Code `addAll(incoming)` | Static/integration test fail |
+| Valid `traceparent` | Internal tracing needed | Propagates per contract |
+| User email in `baggage` | `user.email=...` | Neither forwarded nor logged |
+| Encoded/escaped `baggage` | URL-encoded/base64 email | Caught by contracts/DLP beyond simple regex |
+| `tracestate` outbound | External vendor needs none | Dropped/reviewed |
+| B3 and W3C coexist | Dual propagation | No duplicated out-of-policy context |
+| APM exporter | Auto-captures HTTP headers | Secrets redacted/allowlisted |
+| Gateway access log | Request holds `Authorization` | Raw credential excluded |
+| WAF/CDN logs | IPs/`Referer` collected | Matches purpose/retention |
+| Debug logging toggled | Production log level raised | Headers still not dumped |
+| External HTTP call | Code runs `addAll(incoming)` | Static/integration tests fail |
 | Recipient changed | Billing → analytics SaaS | Destination contract re-evaluated |
-| Internal service credential | User token đổi thành service token | Đúng audience và không log |
-| Proxy misconfiguration | Header filter chỉ chạy một route | Canary detect uncovered route |
-| Header policy outage | Không load approved policy | Không fallback copy-all |
-| Client locale | Accept-Language quá chi tiết | Chỉ xử lý/giữ mức cần |
-| Header schema drift | SDK thêm new tracking header | Review/block unexpected value |
+| Internal service credential | User token swapped for service token | Proper audience; unlogged |
+| Proxy misconfiguration | Header filter scoped to one route | Canary catches uncovered routes |
+| Header policy outage | Policy fails to load | Never fails open to copy-all |
+| Client locale | Overly granular `Accept-Language` | Normalized/kept only as needed |
+| Header schema drift | SDK adds new tracking header | Unexpected values flagged/blocked |
 
-### 27.4. Message brokers, retries, DLQ và lifecycle
+### 27.4. Message brokers, retries, DLQs, and lifecycles
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| Kafka approved headers | Event type/version/correlation | Producer tạo đúng key/value schema |
-| Kafka raw HTTP copy | `Cookie` trong message headers | Test fail |
-| Kafka duplicate tenant ref | Hai headers mâu thuẫn | Reject/quarantine |
-| Kafka invalid encoding | Header byte[] không parse được | Không diễn giải thành authorized scope |
-| Kafka unknown header | Producer thêm `x-email` | Contract reject/drop |
-| Kafka client ID spoof | Tenant claim không khớp producer | No authorization bypass |
-| AMQP correlation | Value chứa customer email | Không forward/log raw |
-| CloudEvents extension | Custom attribute chứa PII | Review/deny |
-| DLQ exception headers | Retry framework thêm stack/raw request | Sanitization test |
-| Replay old event | Bản cũ chứa deleted subject | Deletion barrier/authorization |
-| Topic retention | Header data quá hạn | Lifecycle cleanup theo policy |
-| New consumer | Vendor sink subscribe topic | Recipient review |
-| Webhook signature | Header ký cần được giữ | Verification succeeds |
-| Webhook raw session | Client cookie bị forward | Block |
+| Kafka approved headers | Event type/version/correlation | Producer follows key/value schema |
+| Kafka raw HTTP copy | `Cookie` inside message headers | Test fails |
+| Kafka duplicate tenant ref | Conflicting tenant headers | Rejected/quarantined |
+| Kafka invalid encoding | Unparseable header `byte[]` | Never treated as authorized scope |
+| Kafka unknown header | Producer injects `x-email` | Contract drops/rejects |
+| Kafka client ID spoof | Tenant claim mismatches producer | Zero authorization bypass |
+| AMQP correlation | Value contains customer email | Never forwarded or logged raw |
+| CloudEvents extension | Custom attribute holds PII | Reviewed/denied |
+| DLQ exception headers | Retry framework appends stack/raw request | Sanitization test passes |
+| Replay old event | Legacy record involves deleted subject | Deletion barrier/auth blocks |
+| Topic retention | Header data past expiry | Lifecycle cleanup enforced |
+| New consumer | Vendor sink subscribes to topic | Recipient review triggered |
+| Webhook signature | Signing headers required | Verification passes |
+| Webhook raw session | Client cookie forwarded | Blocked |
 | gRPC metadata | Arbitrary baggage/tenant header | Trusted context, explicit propagation |
-| gRPC trailers | Error contains synthetic SQL/PII | Sanitized error |
-| Archive/backups | Old raw-header copies | Report remaining copies truthfully |
+| gRPC trailers | Error includes synthetic SQL/PII | Sanitized error returned |
+| Archives/backups | Legacy raw-header copies | Remaining copies reported honestly |
 
-### 27.5. Fixture kiểm thử minh họa
+### 27.5. Illustrative test fixture
 
 ~~~yaml
 header_minimization_fixture:
@@ -1261,9 +1258,9 @@ header_minimization_fixture:
     security_response_headers_preserved: true
 ~~~
 
-Fixture dùng giá trị tổng hợp; không đưa production HAR file, token, session cookie hoặc dữ liệu khách thật vào CI. Test E2E cần quan sát **raw wire headers trong môi trường cô lập**, sau đó chỉ lưu kết quả/allowed metadata vào artifacts.
+Fixtures use synthetic values; never check production HAR files, tokens, session cookies, or real customer data into CI. E2E tests observe **wire-level headers in an isolated environment** and save only pass/fail results and allowed metadata to artifacts.
 
-### 27.6. Bất biến triển khai
+### 27.6. Implementation invariants
 
 ~~~text
 for each inbound_boundary:
@@ -1289,13 +1286,13 @@ for each log_or_archive:
     assert old_copies_are_accounted_for_when_policy_changes()
 ~~~
 
-Đây là pseudo-invariants, không phải API có sẵn. Mỗi hệ thống cần chuyển thành unit, integration, gateway config và synthetic end-to-end tests với endpoint/security context thực.
+These are pseudo-invariants, not built-in APIs. Translate them into unit, integration, gateway config, and synthetic end-to-end tests matched to your endpoints and security architecture.
 
-## 28. Case study: giảm headers trong hệ thương mại đa tenant
+## 28. Case study: header minimization in a multi-tenant commerce platform
 
-### 28.1. Bối cảnh
+### 28.1. Context
 
-Một nền tảng thương mại có các tenants A/B, web/mobile apps, API gateway, order service, billing, delivery vendor, support SaaS, Kafka event broker, OpenTelemetry collector, CDN và security logging.
+A commerce platform operates tenants A and B, web/mobile apps, an API gateway, order service, billing, delivery vendor, support SaaS, Kafka event broker, OpenTelemetry collector, CDN, and security logging.
 
 ~~~mermaid
 flowchart TD
@@ -1312,7 +1309,7 @@ flowchart TD
   I -.-> L["Backup/retention"]
 ~~~
 
-Đội sản phẩm đề nghị “copy request headers sang mọi downstream để debug thuận tiện”. Một synthetic request đến từ tenant A:
+Product engineering proposed “copying request headers everywhere downstream for easier debugging.” A synthetic request arrives from tenant A:
 
 ~~~http
 POST /api/orders/submit HTTP/1.1
@@ -1328,65 +1325,65 @@ traceparent: 00-0123456789abcdef0123456789abcdef-0123456789abcdef-01
 Content-Type: application/json
 ~~~
 
-### 28.2. Mười tình huống
+### 28.2. Ten scenarios
 
-**A — Spoof tenant:** Frontend gửi `X-Tenant-Id: TENANT-TEST-B` dù user xác thực ở tenant A. Order API dùng header đó cho DB filter.
+**A — Tenant spoofing:** Frontend sends `X-Tenant-Id: TENANT-TEST-B` while authenticated under tenant A. Order API filters DB queries using that header.
 
-**B — Forward token:** Service billing nhận toàn bộ `Authorization` của browser; trong khi billing API có service authentication riêng.
+**B — Token forwarding:** Billing receives the full browser `Authorization` header even though billing has dedicated service authentication.
 
-**C — Support SaaS:** Gateway chuyển `Cookie`, `X-Customer-Email` và `X-Phone` tới support integration dù chỉ cần ticket category.
+**C — Support SaaS:** Gateway forwards `Cookie`, `X-Customer-Email`, and `X-Phone` to support integration needing only the ticket category.
 
-**D — Tracing baggage:** OpenTelemetry auto propagates `customer.email` qua nhiều microservices và vendor egress; APM giữ logs lâu.
+**D — Tracing baggage:** OpenTelemetry auto-propagates `customer.email` across microservices and external vendors; APM retains trace logs long-term.
 
-**E — Kafka header copy:** Producer đưa toàn bộ HTTP headers vào `OrderCreated` rồi topic được lưu và replay nhiều lần.
+**E — Kafka header copy:** Producer dumps all HTTP headers into `OrderCreated`, which persists in topics and gets replayed repeatedly.
 
-**F — DLQ:** Consumer lỗi, DLQ record giữ original headers cùng exception chứa token.
+**F — DLQ:** Consumer crashes, and DLQ records keep original headers alongside exceptions containing tokens.
 
-**G — CDN cache:** Response order summary chứa customer context trong custom headers và thiếu cache restrictions.
+**G — CDN cache:** Order summary responses emit customer context in custom headers without cache restrictions.
 
-**H — Redirect:** API redirect với `Location` chứa access token trong query và browser gửi `Referer` tới external image service.
+**H — Redirects:** An API redirects with a `Location` holding an access token in the query string, and the browser leaks `Referer` to an external image host.
 
-**I — Security regression:** Đội platform xóa toàn bộ response headers để “minimize”, làm mất CSP, CORS và `Cache-Control`.
+**I — Security regression:** Platform team wipes all response headers to “minimize,” breaking CSP, CORS, and `Cache-Control`.
 
-**J — Incident retention:** Sau khi phát hiện token log leak, team chỉ tắt logging mới mà không kiểm tra SIEM, APM, Kafka archive và SaaS copies cũ.
+**J — Incident retention:** After detecting token leaks in logs, the team only turns off new logging without checking SIEM, APM, Kafka archives, or legacy SaaS copies.
 
-### 28.3. Bài tập người học
+### 28.3. Learner exercises
 
-1. Phân loại từng inbound header theo sensitivity, trust và purpose.
-2. Với A, thiết kế trusted actor/tenant resolution và negative test.
-3. Với B, nêu chiến lược scoped service credential và audience restriction.
-4. Với C, lập per-recipient header contract cho support SaaS.
-5. Với D, thiết kế baggage allowlist và APM attribute policy.
-6. Với E, đề xuất Kafka typed header schema và body contract không chép HTTP headers.
-7. Với F, thiết kế sanitized DLQ envelope và retention.
-8. Với G, phân biệt output masking với cache/session security.
-9. Với H, sửa kiến trúc tránh secrets trong URLs; không chỉ remove `Referer`.
-10. Với I, xác định những security/protocol headers cần giữ và test browser behavior.
-11. Với J, lập copy inventory, credential rotation/containment và evidence plan.
-12. Viết policy YAML cho 3 destinations: billing, delivery vendor, Kafka.
-13. Xây ma trận hop × header × transform × recipient × retention.
-14. Phân biệt request ID được client gửi với trusted authorization claim.
-15. Viết Java/Spring Boot outbound header builder theo route, không copy-all.
-16. Thiết kế audit event ghi category và policy version thay vì raw headers.
-17. Nêu 15 negative tests: duplicate headers, wrong tenant, PII baggage, DLQ, signed webhook, headers trên 4xx/5xx và CDN cache.
-18. Xác định những bản sao cũ không bị xóa chỉ vì đã deploy policy mới.
+1. Classify each inbound header by sensitivity, trust, and purpose.
+2. For A, design trusted actor/tenant resolution and a negative test.
+3. For B, define scoped service credentials and audience restrictions.
+4. For C, design a per-recipient header contract for the support SaaS.
+5. For D, create a `baggage` allowlist and APM attribute policy.
+6. For E, design a typed Kafka header schema and body contract without copying HTTP headers.
+7. For F, design a sanitized DLQ envelope and retention policy.
+8. For G, distinguish output masking from cache/session security.
+9. For H, redesign URLs to eliminate secrets rather than merely dropping `Referer`.
+10. For I, identify mandatory security/protocol headers and browser test cases.
+11. For J, build a copy inventory, credential rotation/containment plan, and verification evidence.
+12. Draft YAML policy across 3 destinations: billing, delivery vendor, and Kafka.
+13. Construct a hop × header × transform × recipient × retention matrix.
+14. Distinguish client-sent request IDs from trusted authorization claims.
+15. Write a per-route Java/Spring Boot outbound header builder without copy-all.
+16. Design an audit event recording categories and policy versions instead of raw headers.
+17. List 15 negative tests: duplicate headers, wrong tenants, PII baggage, DLQs, signed webhooks, 4xx/5xx headers, and CDN caches.
+18. Identify historical copies not erased merely by deploying the new policy.
 
-### 28.4. Hướng giải tham khảo
+### 28.4. Reference guidance
 
-| Case | Vấn đề | Quyết định |
+| Case | Problem | Decision |
 |---|---|---|
-| A | Tin client tenant header | Resolve trusted scope từ authz, deny B |
-| B | Forward user credential sai audience | Service token theo destination |
-| C | Gửi contact/cookie thừa | Explicit header+body contract, omit tracking |
-| D | PII trong baggage | Baggage allowlist, log/trace minimization |
-| E | Header data đi vào broker retention | Typed event metadata, không copy HTTP |
-| F | DLQ giữ secrets | Sanitized failure envelope, controlled retention |
-| G | Personalized header/cache leak | Omit customer context, correct cache policy |
-| H | Secret trong URL/Referer | Remove secret from URL design, referrer controls |
-| I | Xóa security headers bừa | Preserve CSP, CORS, cache controls and test |
-| J | Chỉ sửa future flow | Contain/review old logs, archives and vendor copies |
+| A | Trusted client tenant header | Resolve scope from trusted authz; deny B |
+| B | Forwarded user credential to wrong audience | Issue destination-scoped service tokens |
+| C | Forwarded unnecessary contacts/cookies | Explicit header + body contract; drop tracking |
+| D | PII in `baggage` | Baggage allowlist and log/trace minimization |
+| E | HTTP headers persisted in broker retention | Typed event metadata; never copy HTTP headers |
+| F | DLQ retained secrets | Sanitized failure envelopes and bounded retention |
+| G | Personalized headers/cache leak | Drop customer context; fix cache policies |
+| H | Secrets in URLs/`Referer` | Remove secrets from URLs; enforce `Referrer-Policy` |
+| I | Blindly wiped security headers | Keep CSP, CORS, cache controls, and test |
+| J | Fixed future flows only | Contain/review old logs, archives, and vendor copies |
 
-### 28.5. Bài nộp policy tối thiểu
+### 28.5. Minimal policy submission example
 
 ~~~yaml
 case_study_header_policy:
@@ -1447,28 +1444,28 @@ case_study_header_policy:
     response_cache_cors_tests: required
 ~~~
 
-### 28.6. Tiêu chí đạt
+### 28.6. Pass criteria
 
-Bài làm đạt phải xác định được **giá trị nào thực sự cần tại mỗi hop**, không tin actor/tenant từ client, không làm yếu headers bảo mật, không cho headers chứa PII/credentials đi vào Kafka/vendor/logging ngoài scope, và biết xử lý **các bản sao đã phát sinh trước khi thay đổi**.
+Passing work identifies **which values are genuinely needed at each hop**, never trusts client actor/tenant headers, preserves security headers, blocks PII/credentials from leaking into Kafka/vendors/logs out of scope, and accounts for **historical copies created before policy rollout**.
 
-## 29. Runbook khi headers làm lộ dữ liệu hoặc phá an toàn
+## 29. Runbook when headers expose data or break security
 
-### 29.1. Triage tình huống
+### 29.1. Incident triage
 
-| Tình huống | Ví dụ | Xử lý đầu tiên |
+| Situation | Example | Immediate action |
 |---|---|---|
-| Raw token trong logs | Access log chứa Authorization | Restrict access, đánh giá revoke/rotation |
-| PII forwarding | Vendor nhận email/baggage ngoài contract | Stop flow, assess recipients/copies |
-| Tenant spoofing | X-Tenant-Id bypass | Block route/credentials, investigate affected reads |
-| Security header stripped | CSP/HSTS/Cache-Control biến mất | Restore safe config, assess exposure |
-| DLQ secret payload | Kafka retry chứa session | Quarantine, sanitize, retention review |
-| Proxy parsing conflict | Duplicate/framing ambiguity | Reject/upgrade/configure parser safely |
-| Debug header exposure | Response chứa stack/internal host | Remove, review logs/caches |
-| CORS/cache issue | Shared cache returns other user data | Contain edge/response routes, investigate |
-| Signed webhook broken | Proxy removed signed header | Restore contract and verify auth before retry |
-| Data return from archives | Old event replay forwards PII | Replay barrier/consumer policy |
+| Raw tokens in logs | Access logs capture `Authorization` | Restrict log access; evaluate revoke/rotation |
+| PII forwarding | Vendor gets out-of-contract emails/`baggage` | Halt flow; assess recipients and copies |
+| Tenant spoofing | `X-Tenant-Id` bypasses isolation | Block route/credentials; audit affected reads |
+| Security header stripped | CSP/HSTS/`Cache-Control` missing | Restore safe config; assess exposure |
+| DLQ secret payload | Kafka retries store session tokens | Quarantine, sanitize, review retention |
+| Proxy parsing conflict | Duplicate/framing ambiguity | Reject, upgrade, or harden parser |
+| Debug header exposure | Response leaks stack/internal hosts | Strip header; inspect logs/caches |
+| CORS/cache leak | Shared cache serves another user's data | Contain edge/routes; investigate |
+| Broken signed webhook | Proxy stripped signed header | Restore contract; verify auth before retry |
+| Archive resurrection | Replayed old event forwards PII | Enforce replay barriers/consumer policies |
 
-### 29.2. Quy trình xử lý
+### 29.2. Response workflow
 
 ~~~text
 detect unexpected/sensitive header propagation
@@ -1484,105 +1481,105 @@ detect unexpected/sensitive header propagation
   -> verify effective policy and monitor drift
 ~~~
 
-Không gọi mọi unexpected header là dữ liệu đã bị lộ cho attacker; phải phân biệt **request bị chặn, header tới service nội bộ, đã vào logs, đã tới vendor hoặc đã được tải**. Nhưng không coi vấn đề là nhỏ chỉ vì header không xuất hiện trong JSON body.
+Never assume every unexpected header leaked to attackers; distinguish **blocked requests, internal-only deliveries, logged copies, vendor deliveries, and downloads**. Yet never dismiss a leak as minor merely because the data stayed out of the JSON body.
 
-### 29.3. Không tạo thêm bản sao nhạy cảm khi điều tra
+### 29.3. Avoid creating sensitive copies during investigations
 
-Một HAR dump/HTTP debug capture chứa token có thể giúp điều tra nhưng cũng tạo một bản sao nguy hiểm mới. Ưu tiên protected capture có scope, scrub secrets trước khi phổ biến, evidence refs, access restrictions và retention. Không paste raw Authorization/Cookie headers vào ticket/chat công khai.
+HAR dumps or HTTP debug captures holding tokens help triage yet create new risky copies. Use scoped protected captures, scrub secrets before sharing, log evidence refs, enforce access limits, and bound retention—never paste raw `Authorization`/`Cookie` headers into public tickets or chat.
 
-### 29.4. Khi minimization làm ứng dụng lỗi
+### 29.4. When minimization breaks application flows
 
-Nếu vừa đổi header policy và signed webhook, CORS, authentication hay cache bắt đầu fail, kiểm tra actual wire request/response bằng synthetic fixtures. Không bật lại `copy-all headers` trên mọi route để chữa nhanh; xác định **đúng required field** và cấp exception có scope/version/expiry nếu thật cần.
+If a header policy update breaks signed webhooks, CORS, authentication, or caching, inspect wire-level requests/responses with synthetic fixtures. Never re-enable `copy-all headers` globally as a quick fix; isolate the **exact required field** and issue a scoped, versioned, expiring exception if genuinely needed.
 
-## 30. Những sai lầm thường gặp
+## 30. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| “Header là metadata nên không có PII” | Cookies, IP, email, token đi khắp nơi | Value-level data classification |
-| Giảm số header là mục tiêu duy nhất | Gỡ CSP/CORS/cache security | Purpose + protocol/security requirements |
-| Copy toàn bộ inbound headers sang outbound | Credential/data leakage | Explicit per-destination allowlist |
-| Chỉ strip request, quên response | Custom response PII | Response contract + tests |
-| Chỉ strip ở gateway, backend vẫn public | Bypass direct route | Service auth và defense in depth |
-| Tin `X-Tenant-Id` | Cross-tenant access | Trusted identity and scope |
-| Tin `X-Role=ADMIN` | Role spoofing | Authorization engine |
-| Trust `X-Forwarded-For` từ internet | IP spoofing | Configured trusted proxies |
-| Log raw `Authorization` để debug | Credential compromise | Metadata-only logs |
-| Log all cookies | Session/tracking leaks | No raw cookie logging |
-| Hash IP rồi gọi anonymous | Linkability còn | Threat model/aggregate |
-| Baggage dùng làm business profile | PII auto-propagate | Approved baggage keys only |
-| Correlation ID chứa email | Logs/traces có PII | Random/bounded opaque ID |
-| Remove Origin trước CSRF | Validation bị phá | Validate then forward/log by purpose |
-| Gỡ Set-Cookie attributes | Session yếu hơn | Preserve security attributes |
-| Gỡ Cache-Control/Vary | Cross-user cache leak | Per-route cache controls |
-| Cho raw ETag hoặc filename chứa email | Header leak | Opaque identifiers |
-| CORS expose mọi custom header | Browser reads unnecessary info | Scoped exposed headers |
-| Denylist duy nhất | Header mới bypass | Allowlist contracts + drift tests |
-| Case-sensitive header check | Bypass bằng hoa-thường | Protocol-aware normalization |
-| Ghép mọi duplicate header | Ambiguous auth/Set-Cookie | Field-specific parsing |
-| Client-defined GUC/context | Tenant spoof | Trusted server policy |
-| Copy HTTP headers vào Kafka | DLQ/archive chứa tokens | Typed message metadata |
-| Consumer tin tenant header tự khai | Cross-tenant event processing | Producer identity/policy |
-| DLQ lưu toàn raw exception | Secret leakage | Sanitized failure envelope |
-| Loại webhook signature | Mất authenticity | Preserve signed contract |
-| Strip signed fields khi proxy | Auth fail/security mismatch | Verify then transform appropriately |
-| Debug logs được bật toàn cục | Raw headers lưu dài | Controlled diagnostics |
-| Chỉ test 200 OK | 4xx/redirect vẫn leak | All status-path tests |
-| Giữ raw Referer/URL query | Token/PII trong logs | URL design + Referrer-Policy |
-| Xóa vendor link = xóa copies | Old data remains | Recipient deletion tracking |
-| Deploy filter mới là xóa log cũ | Historical copies còn | Retention/deletion reconciliation |
-| Không test proxy HTTP versions | Parser differences | Integration/protocol tests |
-| Không có owner/header schema | Drift khó phát hiện | Versioned contract governance |
-| Fail-open copy-all khi policy lỗi | Lộ data trong sự cố | Safe failure behavior |
+| “Headers are metadata so no PII” | Cookies, IPs, emails, tokens spread widely | Value-level data classification |
+| Treating header count reduction as sole goal | Strips CSP/CORS/cache controls | Align with purpose + protocol/security needs |
+| Copying all inbound headers outbound | Credential and data leakage | Explicit per-destination allowlists |
+| Filtering requests only, forgetting responses | Custom response PII leaks | Response contracts + tests |
+| Stripping only at gateway while backend stays exposed | Direct route bypasses edge | Service auth and defense in depth |
+| Trusting client `X-Tenant-Id` | Cross-tenant access | Trusted identity and scope |
+| Trusting `X-Role=ADMIN` | Role spoofing | Authorization engine |
+| Trusting `X-Forwarded-For` from internet | IP spoofing | Configured trusted proxies |
+| Logging raw `Authorization` to debug | Credential compromise | Metadata-only logs |
+| Logging all cookies | Session/tracking leaks | Zero raw cookie logging |
+| Hashing IPs and calling them anonymous | Remains linkable | Threat modeling / aggregation |
+| Using `baggage` as a business profile | Auto-propagates PII | Approved `baggage` keys only |
+| Putting emails in correlation IDs | Logs/traces capture PII | Random/bounded opaque IDs |
+| Stripping `Origin` before CSRF | Breaks origin validation | Validate first, then scope forward/log |
+| Stripping `Set-Cookie` attributes | Weakens sessions | Preserve security attributes |
+| Dropping `Cache-Control`/`Vary` | Cross-user cache leaks | Per-route cache controls |
+| Letting `ETag` or filenames carry emails | Header leaks | Opaque identifiers |
+| Exposing all custom headers in CORS | Browsers read excess context | Scoped exposed header lists |
+| Denylist-only filtering | New headers bypass | Allowlist contracts + drift tests |
+| Case-sensitive header rules | Bypassed via casing | Protocol-aware normalization |
+| Merging arbitrary duplicate headers | Broken auth/`Set-Cookie` | Field-specific parsing |
+| Client-supplied GUC/context headers | Tenant spoofing | Trusted server policy |
+| Copying HTTP headers to Kafka | DLQs/archives retain tokens | Typed message metadata |
+| Consumer trusting self-asserted tenant header | Cross-tenant event processing | Producer identity/policy |
+| DLQ saving raw exceptions | Secret leakage | Sanitized failure envelopes |
+| Dropping webhook signatures | Breaks authenticity | Preserve signed contracts |
+| Proxy mutating signed fields | Auth failure/mismatch | Verify first, then transform safely |
+| Enabling verbose debug logs globally | Raw headers stored long-term | Controlled diagnostics |
+| Testing only 200 OK | 4xx/redirects still leak | Test all status paths |
+| Logging raw `Referer`/query strings | Tokens/PII in logs | Clean URLs + `Referrer-Policy` |
+| Deleting vendor link = copies erased | Historical copies remain | Recipient deletion tracking |
+| Deploying new filter deletes old logs | Legacy copies linger | Retention/deletion reconciliation |
+| Skipping multi-HTTP-version proxy tests | Parser discrepancies | Integration/protocol tests |
+| Lacking owners/header schemas | Hard-to-spot drift | Versioned contract governance |
+| Failing open to copy-all on policy error | Data leaks during outages | Safe fail-closed behavior |
 
-## 31. Checklist triển khai Header minimization
+## 31. Header minimization implementation checklist
 
-- [ ] Có inventory cho HTTP request, response, proxy, tracing, broker và gRPC metadata.
-- [ ] Header values được phân loại, không chỉ tên header.
-- [ ] Có mục đích và recipient cụ thể cho từng header cần forward.
-- [ ] Có policy theo ingress, internal egress, external egress, response và messaging.
-- [ ] Chỉ thu/đọc những headers cần cho mục đích hiện tại.
-- [ ] Không chuyển Authorization/Cookie/user token tới recipients không cần.
-- [ ] Authenticated actor/tenant/role đến từ nguồn đáng tin.
-- [ ] Proxy forwarding/IP chain chỉ tin từ trusted infrastructure.
-- [ ] Header names được xử lý case-insensitive theo HTTP semantics.
-- [ ] Duplicate/conflicting security headers bị xử lý theo parser contract.
-- [ ] Không tự viết HTTP framing parser bằng regex.
-- [ ] Không copy-all headers qua application HTTP clients.
-- [ ] Không strip hop-by-hop/protocol-required headers bằng logic tùy tiện.
-- [ ] Không phá signed requests/webhooks khi normalize hoặc filter.
-- [ ] Giữ security response headers cần theo route: CSP/HSTS/XCTO/Referrer-Policy.
-- [ ] Giữ CORS/CSRF/session security controls phù hợp.
-- [ ] `Cache-Control`/`Vary` bảo vệ personalized responses.
-- [ ] `Location`, `Content-Disposition`, `ETag` không chứa raw secrets/PII ngoài scope.
-- [ ] Request IDs và trace IDs là bounded opaque values, không chứa user identity.
-- [ ] Tracing `baggage` có allowlist và validation, mặc định không chép PII.
-- [ ] APM/tracing exporters không tự lưu raw auth/cookie/baggage.
-- [ ] `Referer`/`Origin`/`User-Agent` được xử lý theo purpose và policy.
-- [ ] IP/forwarding data chỉ sử dụng/ghi lưu đúng security/analytics purpose.
-- [ ] Spring Boot filter và HTTP client thực sự áp policy, không chỉ log config.
-- [ ] Header contracts có version/owner và schema drift detection.
-- [ ] Kafka producers không copy HTTP header maps sang record headers.
-- [ ] Broker consumer verify identity/purpose; không tin headers tự khai.
-- [ ] DLQ/retry topics không ghi raw exceptions, tokens hay HTTP context.
-- [ ] AMQP/JMS/CloudEvents extensions có approved schema và retention.
-- [ ] gRPC metadata/interceptors không phát tán arbitrary client context.
-- [ ] Webhook auth/signature headers được duy trì đúng contract.
-- [ ] External vendor/partner headers đã có recipient/purpose review.
-- [ ] Không log raw request/response headers trong proxy, app, WAF, APM, SIEM.
-- [ ] Monitoring dùng counts/categories/policy versions, không raw values.
-- [ ] Test wrong tenant, spoofed role, duplicate Authorization, tracing baggage và oversize values.
-- [ ] Test proxy/HTTP versions, direct-backend bypass và signed requests.
-- [ ] Test response headers trên 2xx/3xx/4xx/5xx và browser cache behavior.
-- [ ] Test Kafka/AMQP DLQ headers, replay và external consumer recipients.
-- [ ] Có retention cho logs, traces, broker archives, backups và vendor copies.
-- [ ] Có quy trình xử lý khi đã lưu token/cookie/PII trong lịch sử.
-- [ ] Có canary và rollback tests không tái bật copy-all.
-- [ ] Exceptions có owner, scope, reason, expiry và review trigger.
-- [ ] Security, privacy, platform và application owners cùng đánh giá những thay đổi lớn.
+- [ ] Inventoried HTTP request, response, proxy, tracing, broker, and gRPC metadata.
+- [ ] Header values—not just header names—are classified.
+- [ ] Each forwarded header has a documented purpose and recipient.
+- [ ] Separate policies cover ingress, internal egress, external egress, responses, and messaging.
+- [ ] Collect/read only headers required for the active purpose.
+- [ ] `Authorization`, `Cookie`, and user tokens are never forwarded to unneeded recipients.
+- [ ] Authenticated actor, tenant, and roles derive from trusted sources.
+- [ ] Proxy forwarding/IP chains are trusted solely from configured infrastructure.
+- [ ] Header names are evaluated case-insensitively per HTTP rules.
+- [ ] Duplicate or conflicting security headers are handled strictly per parser contracts.
+- [ ] No hand-rolled regex HTTP framing parsers exist in application code.
+- [ ] Application HTTP clients never copy-all inbound headers blindly.
+- [ ] Hop-by-hop or protocol-required headers are not stripped arbitrarily.
+- [ ] Signed requests and webhooks stay valid through normalization/filtering.
+- [ ] Required security response headers remain per route: CSP, HSTS, XCTO, `Referrer-Policy`.
+- [ ] CORS, CSRF, and session security controls remain intact.
+- [ ] `Cache-Control` and `Vary` protect personalized responses from shared caches.
+- [ ] `Location`, `Content-Disposition`, and `ETag` contain no out-of-scope secrets or PII.
+- [ ] Request IDs and trace IDs are bounded opaque values without user identities.
+- [ ] Tracing `baggage` enforces allowlists and validation, dropping PII by default.
+- [ ] APM and tracing exporters do not auto-capture raw auth, cookies, or baggage.
+- [ ] `Referer`, `Origin`, and `User-Agent` follow purpose and policy.
+- [ ] IP/forwarding data is used and stored strictly per security/analytics purpose.
+- [ ] Spring Boot filters and HTTP clients enforce policies in runtime, not just configs.
+- [ ] Header contracts track versions, owners, and schema drift detection.
+- [ ] Kafka producers never copy HTTP header maps into record headers.
+- [ ] Broker consumers verify producer identity/purpose rather than self-asserted headers.
+- [ ] DLQs and retry topics exclude raw exceptions, tokens, and HTTP contexts.
+- [ ] AMQP, JMS, and CloudEvents extensions carry approved schemas and retention.
+- [ ] gRPC metadata and interceptors block spreading arbitrary client context.
+- [ ] Webhook auth and signature headers follow provider contracts accurately.
+- [ ] External vendor/partner headers undergo recipient/purpose review.
+- [ ] Raw request/response headers are excluded from proxy, app, WAF, APM, and SIEM logs.
+- [ ] Monitoring tracks counts, categories, and policy versions—never raw values.
+- [ ] Tests cover wrong tenants, spoofed roles, duplicate `Authorization`, tracing `baggage`, and oversized values.
+- [ ] Tests cover proxy/HTTP versions, direct-backend bypasses, and signed requests.
+- [ ] Tests inspect response headers across 2xx/3xx/4xx/5xx and browser cache behavior.
+- [ ] Tests cover Kafka/AMQP DLQ headers, replays, and external consumer recipients.
+- [ ] Retention policies cover logs, traces, broker archives, backups, and vendor copies.
+- [ ] Incident procedures address historical tokens, cookies, and PII already stored in logs.
+- [ ] Canary and rollback tests ensure rollbacks never re-enable copy-all.
+- [ ] Exceptions require owners, scope, justification, expiry, and review triggers.
+- [ ] Security, privacy, platform, and app owners jointly review major changes.
 
-## 32. Tổng kết: tối thiểu hóa header là giảm dữ liệu tại điểm chuyển tiếp
+## 32. Summary: header minimization means trimming data at every handoff
 
-Header minimization không chỉ là xóa `Server` hoặc `X-Powered-By`. Nó bảo đảm **metadata và credentials không bị chuyển sang một dịch vụ, hàng đợi, trình quan sát hay bên nhận nếu họ không cần chúng cho mục đích được duyệt**. Trong kiến trúc phân tán, việc lọc phải diễn ra ở **mọi trust boundary** và theo **semantics thực của HTTP/gRPC/message transport**.
+Header minimization goes well beyond hiding `Server` or `X-Powered-By`. It ensures **metadata and credentials are never sent to a service, queue, telemetry collector, or recipient unless required for an approved purpose**. In distributed architectures, filtering must operate at **every trust boundary** and respect the **true protocol semantics of HTTP, gRPC, and message brokers**.
 
 ~~~text
 Data classification and purpose
@@ -1595,11 +1592,4 @@ Data classification and purpose
   -> synthetic tests, audit, drift detection and change review
 ~~~
 
-**Điểm cần ghi nhớ:** *Chỉ gửi, công bố, xử lý hoặc lưu header khi thật sự cần.* Header chứa email, token, cookie, IP, trace baggage hay user context có thể tạo bản sao nguy hiểm dù body đã masking. Không tin custom identity headers từ client; không copy tất cả request headers sang service hoặc broker. Đồng thời **không gỡ những header bắt buộc cho xác thực, chữ ký, cache đúng, CORS/CSRF và an toàn trình duyệt**. Một thiết kế tốt kết hợp **classification, allowlist theo destination, trusted authorization, logging minimization, message retention, kiểm thử đối kháng và báo cáo có bằng chứng**, nhất quán với toàn bộ vòng đời bảo vệ dữ liệu.
-
-
-
-
-
-
-
+**Key takeaway:** *Emit, disclose, process, or retain a header only when genuinely needed.* Headers carrying emails, tokens, cookies, IPs, trace baggage, or user contexts spawn risky copies even when message bodies are masked. Never trust custom identity headers from clients, and never copy all request headers across services or brokers. At the same time, **never strip headers essential for authentication, signatures, accurate caching, CORS/CSRF, or browser defense**. Sound engineering combines **classification, destination allowlists, trusted authorization, logging minimization, message retention, adversarial tests, and evidence-backed reporting**, consistent with the entire data protection lifecycle.

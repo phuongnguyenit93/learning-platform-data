@@ -1,14 +1,14 @@
-# Policy decision point
+# Policy Decision Point
 
-## 1. PDP trả lời câu hỏi phân quyền nào?
+## 1. What Authorization Question Does a PDP Answer?
 
-**Policy decision point (PDP)** là thành phần đánh giá chính sách áp dụng cho một yêu cầu truy cập và trả về quyết định phân quyền. Trong nền tảng IAM, câu hỏi của PDP có dạng: “Danh tính này có được thực hiện hành động này trên tài nguyên này, với ngữ cảnh hiện tại hay không?”.
+A **Policy Decision Point (PDP)** is the component that evaluates applicable policies for an access request and returns an authorization decision. In an IAM platform, the PDP's question takes the form: "Is this identity permitted to perform this action on this resource, given the current context?"
 
-Ví dụ, một người dùng đã đăng nhập vào cổng tài liệu không đương nhiên được đọc mọi báo cáo. Hệ thống còn phải xét người dùng thuộc tổ chức nào, tài liệu thuộc dự án nào, tài khoản còn hoạt động không và phiên đăng nhập có đáp ứng yêu cầu bảo đảm hay không. PDP là nơi tập hợp các điều kiện đó thành một quyết định có thể giải thích và kiểm tra.
+For example, a user logged into a document portal is not automatically allowed to read every report. The system must still check which organization the user belongs to, which project the document belongs to, whether the account is active, and whether the login session meets assurance requirements. The PDP is where those conditions come together into an explainable and testable decision.
 
-ABAC đánh giá các thuộc tính của chủ thể, đối tượng, thao tác và có thể cả môi trường theo chính sách. Đây là cơ sở để một PDP đưa ra quyết định chi tiết hơn việc chỉ kiểm tra tên vai trò. [NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final)
+ABAC evaluates attributes of subjects, objects, operations, and possibly environments against policies. This is the basis enabling a PDP to make finer-grained decisions than checking role names alone. [NIST SP 800-162](https://csrc.nist.gov/pubs/sp/800/162/upd2/final)
 
-Một cách biểu diễn khái niệm:
+A conceptual representation:
 
 ```text
 decision = evaluate(
@@ -20,195 +20,195 @@ decision = evaluate(
 )
 ```
 
-Ký hiệu này không quy định thư viện, giao thức hay sản phẩm. Một PDP có thể là hàm trong ứng dụng, thư viện nhúng, tiến trình bên cạnh dịch vụ hoặc dịch vụ từ xa. Điều cốt lõi là trách nhiệm đánh giá được xác định rõ.
+This notation prescribes no library, protocol, or product. A PDP can be a function inside an application, an embedded library, a sidecar process beside a service, or a remote service. What is essential is clearly defined evaluation responsibility.
 
-Sau bài học, người học cần giải thích được luồng từ yêu cầu đến quyết định, phân biệt PDP với điểm thực thi, thiết kế đầu vào đáng tin cậy và nhận ra những trường hợp quyết định đúng vẫn có thể dẫn đến truy cập sai khi tích hợp.
+After this lesson, learners should be able to explain the flow from request to decision, distinguish the PDP from enforcement points, design trustworthy inputs, and recognize cases where a right decision can still lead to wrong access during integration.
 
-## 2. Ví dụ xuyên suốt: đọc báo cáo của dự án
+## 2. End-to-End Example: Reading a Project Report
 
-Giả sử một nền tảng SaaS lưu báo cáo nội bộ. Hệ thống có nhiều tenant; mỗi tenant có nhiều dự án. Chính sách minh họa cho hành động `report:read` yêu cầu:
+Suppose a SaaS platform stores internal reports. The system has multiple tenants; each tenant has multiple projects. The illustrative policy for action `report:read` requires:
 
-- Tài khoản của chủ thể đang hoạt động.
-- Tenant đang được chủ thể sử dụng trùng tenant của báo cáo.
-- Chủ thể có tư cách thành viên đang hiệu lực trong dự án chứa báo cáo.
-- Với báo cáo được gắn nhãn `restricted`, phiên phải có mức bảo đảm được hệ thống chấp nhận cho dữ liệu đó.
+- Subject's account is active.
+- The tenant currently used by the subject matches the report's tenant.
+- The subject holds active membership in the project containing the report.
+- For reports labeled `restricted`, the session must hold an assurance level accepted by the system for that data.
 
-Các điều kiện này là quy tắc của ví dụ, không phải một chuẩn phân quyền chung cho mọi tổ chức. Đặc biệt, “mức bảo đảm đủ” phải được định nghĩa trong chính sách xác thực của hệ thống; không suy ra chỉ từ việc client gửi `mfa=true`.
+These conditions are rules of the example, not a universal authorization standard for all organizations. In particular, "sufficient assurance level" must be defined in the system's authentication policy; never infer it solely from the client sending `mfa=true`.
 
-Xét dữ liệu:
+Consider the data:
 
 ```text
-Chủ thể:       user-42
-Tenant chọn:   tenant-a
-Tài khoản:     ACTIVE
-Dự án hiện có: project-9
-Mức phiên:     HIGH
+Subject:          user-42
+Selected tenant:  tenant-a
+Account:          ACTIVE
+Current projects: project-9
+Session level:    HIGH
 
-Báo cáo:       report-730
-Tenant:        tenant-a
-Dự án:         project-9
-Nhãn:          restricted
+Report:           report-730
+Tenant:           tenant-a
+Project:          project-9
+Label:            restricted
 ```
 
-PDP có thể cho phép đọc báo cáo này. Nếu thay tài nguyên thành báo cáo thuộc `tenant-b`, kết quả phải thay đổi dù người dùng vẫn có cùng vai trò và cùng phiên đăng nhập.
+The PDP can permit reading this report. If the resource changes to a report belonging to `tenant-b`, the outcome must change even though the user keeps the same role and login session.
 
-Điều cần quan sát là **quyết định gắn với một yêu cầu cụ thể**. Quyền đọc `report-730` không tự động cho phép sửa báo cáo, đọc mọi báo cáo của dự án hoặc tải bản xuất dữ liệu tổng hợp.
+Notice that **the decision binds to a specific request**. Permission to read `report-730` does not automatically allow editing the report, reading every report in the project, or downloading aggregated data exports.
 
-Ngay cả khi hai endpoint cùng trả nội dung báo cáo, hệ thống phải quyết định chúng có cùng ý nghĩa bảo mật hay không. `report:read` và `report:export` có thể cần chính sách khác nhau vì bản xuất dễ sao chép và chứa nhiều dữ liệu hơn.
+Even when two endpoints both return report contents, the system must decide whether they share the same security meaning. `report:read` and `report:export` may need different policies because exports are easily copied and hold more data.
 
-## 3. PDP nằm giữa những thành phần nào?
+## 3. Which Components Does the PDP Sit Between?
 
-Bốn vai trò thường gặp trong kiến trúc dựa trên chính sách là:
+Four common roles in policy-based architectures are:
 
-| Thành phần | Câu hỏi chính | Ví dụ trong nền tảng báo cáo |
+| Component | Key question | Example in reporting platform |
 |---|---|---|
-| PAP — Policy Administration Point | Chính sách được tạo và quản lý ở đâu? | Kho policy cùng quy trình phê duyệt và phát hành |
-| PIP — Policy Information Point | Thuộc tính phục vụ đánh giá lấy từ đâu? | Nguồn trạng thái tài khoản, tư cách thành viên, metadata báo cáo |
-| PDP — Policy Decision Point | Yêu cầu cụ thể có thỏa chính sách không? | Bộ đánh giá trả quyết định cho `report:read` |
-| PEP — Policy Enforcement Point | Quyết định được áp dụng tại đâu? | Service chặn hoặc cho phép đọc nội dung báo cáo |
+| PAP — Policy Administration Point | Where are policies authored and managed? | Policy repository with approval and release workflows |
+| PIP — Policy Information Point | Where do attributes for evaluation come from? | Account state sources, memberships, report metadata |
+| PDP — Policy Decision Point | Does the specific request satisfy policies? | Evaluator returning decisions for `report:read` |
+| PEP — Policy Enforcement Point | Where is the decision applied? | Service blocking or allowing reading report contents |
 
-PDP đánh giá; PEP gửi yêu cầu quyết định và thực thi kết quả; PIP cung cấp thuộc tính; PAP tạo chính sách. Đây là cách phân chia vai trò trong kiến trúc XACML. [OASIS XACML 3.0, thuật ngữ](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html)
+The PDP evaluates; the PEP requests decisions and enforces outcomes; the PIP supplies attributes; the PAP creates policies. This is the role division in XACML architecture. [OASIS XACML 3.0, Terminology](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html)
 
-Không nhất thiết mỗi vai trò tương ứng một máy chủ. Trong một ứng dụng nhỏ, PEP và PDP có thể là hai lớp trong cùng tiến trình; PIP có thể là adapter đến cơ sở dữ liệu hiện có. Tách trách nhiệm giúp kiểm thử và quản trị, ngay cả khi chưa tách triển khai.
+Each role does not have to correspond to a separate server. In a small application, PEP and PDP can be two layers in the same process; PIP can be an adapter to an existing database. Separating responsibilities aids testing and governance, even before splitting deployments.
 
-### 3.1. Xác thực và quyết định truy cập
+### 3.1. Authentication and Access Decisions
 
-Bộ xác thực xác minh danh tính và tạo ngữ cảnh danh tính được chấp nhận. PDP dùng ngữ cảnh đó cùng các thuộc tính khác để đánh giá quyền trên tài nguyên.
+Authentication verifies identity and establishes an accepted identity context. The PDP uses that context alongside other attributes to evaluate permissions on resources.
 
-Token có chữ ký hợp lệ vẫn chưa chứng minh người dùng được đọc báo cáo bất kỳ. Ngược lại, PDP cũng không nên tự tin tưởng một chuỗi `userId` do trình duyệt gửi rồi xem đó là danh tính đã xác thực.
+A token with a valid signature still does not prove the user may read an arbitrary report. Conversely, the PDP must never trust a `userId` string sent by a browser and treat it as an authenticated identity.
 
-Trong SSO hoặc OAuth/OIDC, claim từ token có thể trở thành một phần đầu vào. Việc dùng claim nào, tin cậy issuer nào, yêu cầu audience nào và chấp nhận độ cũ bao lâu cần được xác định trước khi sử dụng claim để phân quyền. PDP không tự biến token dành cho ứng dụng khác thành bằng chứng hợp lệ.
+In SSO or OAuth/OIDC, token claims can become part of inputs. Which claims to use, which issuers to trust, which audiences to require, and how much staleness to tolerate must be defined before using claims for authorization. A PDP does not automatically turn a token issued for another application into valid evidence.
 
-### 3.2. PDP không thay PEP bảo vệ đường truy cập
+### 3.2. A PDP Does Not Replace PEP Path Protection
 
-Giả sử PDP trả `DENY` nhưng controller vẫn đọc nội dung và trả về trước khi kiểm tra kết quả. Chính sách có thể hoàn toàn đúng, còn hệ thống vẫn rò rỉ dữ liệu.
+Suppose the PDP returns `DENY` yet the controller reads contents and returns them before checking the outcome. The policy may be completely right, while the system still leaks data.
 
-Một ví dụ khác: API HTTP có PEP nhưng tác vụ nền đọc trực tiếp cùng dữ liệu không có kiểm tra tương đương. Kẻ gọi được tác vụ nền có thể đi vòng qua điểm thực thi của HTTP.
+Another example: an HTTP API has a PEP, yet a background job reads the exact same data directly without equivalent checks. Anyone able to invoke the background job can bypass the HTTP enforcement point.
 
-Vì vậy, phải xác định đường nào thực sự chạm tài nguyên: API, hàng đợi, xử lý nền, công cụ quản trị và giao tiếp giữa dịch vụ. Mỗi đường cần điểm kiểm soát phù hợp với danh tính và hành động của nó.
+Therefore, enumerate all paths actually touching resources: APIs, queues, background workers, admin tools, and service-to-service calls. Every path needs controls suited to its identity and action.
 
-## 4. Chất lượng đầu vào quyết định chất lượng kết quả
+## 4. Input Quality Determines Output Quality
 
-Một PDP có thể tính toán chính xác trên dữ liệu sai. Để tránh điều đó, hợp đồng đầu vào cần chỉ rõ nguồn nào được phép khẳng định từng thuộc tính.
+A PDP can compute accurately on wrong data. To avoid this, the input contract must specify which source is authorized to assert each attribute.
 
-| Dữ liệu | Nguồn phù hợp trong ví dụ | Rủi ro nếu lấy trực tiếp từ người gọi |
+| Data | Appropriate source in example | Risk if taken directly from caller |
 |---|---|---|
-| Danh tính chủ thể | Ngữ cảnh xác thực đã được backend kiểm tra | Giả mạo `userId` của người khác |
-| Trạng thái tài khoản | Nguồn quản lý vòng đời danh tính | Tài khoản bị khóa vẫn tự khai `ACTIVE` |
-| Tenant có thể sử dụng | Quan hệ tenant đã được backend xác minh | Chọn tenant không thuộc quyền sử dụng |
-| Dự án của báo cáo | Metadata tài nguyên từ nguồn quản lý báo cáo | Khai báo dự án mà mình đang là thành viên |
-| Tư cách thành viên | Nguồn quản lý thành viên dự án | Tự thêm membership vào request |
-| Mức bảo đảm phiên | Ngữ cảnh xác thực và quy tắc ánh xạ của hệ thống | Tự gửi cờ MFA hoặc nhãn phiên mạnh |
-| Thời điểm đánh giá | Đồng hồ và ngữ cảnh máy chủ được quản lý | Dời thời gian để lọt vào khoảng được phép |
+| Subject identity | Backend-verified authentication context | Spoofing another person's `userId` |
+| Account status | Identity lifecycle management source | Locked account self-declares `ACTIVE` |
+| Usable tenant | Backend-verified tenant relationship | Picking a tenant outside authorized scope |
+| Report's project | Resource metadata from report-managing source | Declaring a project the caller is a member of |
+| Membership | Project membership management source | Adding membership into the request |
+| Session assurance | Authentication context and system mapping rules | Self-sending MFA flags or strong-session labels |
+| Evaluation time | Managed server clock and context | Shifting time to fall inside allowed window |
 
-Việc PEP đã xác thực với PDP không có nghĩa mọi thuộc tính PEP gửi đều đúng. Nếu PEP sao chép tenant, ownership hoặc vai trò từ body do người dùng điều khiển, quyết định vẫn có thể dựa trên dữ liệu không có thẩm quyền. [OWASP, Request-Time Data](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Policy_And_Data_Distribution_Cheat_Sheet.html#request-time-data)
+That the PEP authenticated to the PDP does not mean every attribute sent by the PEP is accurate. If the PEP copies tenant, ownership, or roles from a user-controlled body, decisions can still rely on unauthoritative data. [OWASP, Request-Time Data](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Policy_And_Data_Distribution_Cheat_Sheet.html#request-time-data)
 
-Trong thiết kế minh họa, frontend chỉ cung cấp mã báo cáo cần truy cập. Backend định danh người dùng từ phiên đã kiểm tra, lấy metadata báo cáo từ kho nội bộ và lấy membership từ nguồn được chỉ định. Client không gửi một bộ thuộc tính đầy đủ rồi yêu cầu backend đánh giá nguyên trạng.
+In the illustrative design, the frontend only provides the report code to access. The backend identifies the user from the verified session, fetches report metadata from internal storage, and fetches membership from designated sources. Clients do not send a full attribute set expecting the backend to evaluate it as-is.
 
-### 4.1. Chuẩn hóa trước khi đánh giá
+### 4.1. Normalize Before Evaluation
 
-Cần thống nhất định danh hành động và tài nguyên. Nếu PEP gửi `READ_REPORT`, policy chờ `report:read`, còn một PEP khác gửi `GET`, hệ thống có thể đánh giá sai phạm vi hoặc không tìm thấy policy.
+Unify action and resource identifiers. If one PEP sends `READ_REPORT`, the policy expects `report:read`, and another PEP sends `GET`, the system can evaluate the wrong scope or fail to find a policy.
 
-Một hợp đồng có thể quy định:
+A contract might specify:
 
 ```text
-subject.id:       ID nội bộ ổn định
-subject.issuer:   miền phát hành danh tính đã chấp nhận
+subject.id:       stable internal ID
+subject.issuer:   accepted identity issuing domain
 resource.type:    report
-resource.id:      ID chuẩn của báo cáo
+resource.id:      canonical report ID
 action:           report:read
-tenantId:         tenant nội bộ đã xác minh
-schemaVersion:    phiên bản hợp đồng đầu vào
+tenantId:         verified internal tenant
+schemaVersion:    input contract version
 ```
 
-Nếu hệ thống có nhiều miền danh tính, không mặc định cùng chuỗi `sub` từ hai issuer là cùng một người. Có thể ánh xạ cặp issuer và subject vào một ID nội bộ, sau đó dùng ID nội bộ xuyên suốt quyết định.
+If the system has multiple identity domains, do not assume identical `sub` strings from two issuers refer to the same person. Map `(issuer, subject)` pairs to an internal ID, then use that internal ID throughout decisions.
 
-Chuẩn hóa cũng bao gồm kiểu dữ liệu. Chuỗi `"false"` không phải boolean `false`; danh sách dự án rỗng khác với không tải được danh sách. Một schema được kiểm tra rõ giúp phát hiện lỗi thay vì âm thầm diễn giải theo giá trị mặc định.
+Normalization also covers data types. String `"false"` is not boolean `false`; an empty project list differs from failing to load the list. An explicitly validated schema catches errors instead of silently falling back to defaults.
 
-### 4.2. Độ mới là một thuộc tính của bằng chứng
+### 4.2. Freshness Is a Property of Evidence
 
-Tài khoản được tải từ nguồn tin cậy nhưng cách đây nhiều giờ có thể không còn phản ánh trạng thái hiện tại. Membership cũng có thể đã bị thu hồi sau khi phiên được cấp.
+An account loaded from a trusted source hours ago may no longer reflect current status. Membership can also be revoked after a session was issued.
 
-Trong ví dụ này, mỗi snapshot thuộc tính nên có thời điểm quan sát hoặc phiên bản phù hợp. Hệ thống đặt yêu cầu độ mới theo hành động: đọc tài liệu thông thường và phê duyệt cấp quyền đặc biệt có thể có ngân sách độ cũ khác nhau.
+In this example, each attribute snapshot should carry an observation timestamp or appropriate version. The system sets freshness requirements per action: reading ordinary documents and approving privileged grants may have different staleness budgets.
 
-Các con số cụ thể phải đến từ yêu cầu sản phẩm. Không có TTL phổ quát làm mọi quyết định vừa nhanh, vừa luôn phản ánh thu hồi ngay lập tức.
+Concrete numbers must come from product requirements. There is no universal TTL making every decision both fast and reflective of instant revocation.
 
-## 5. Một lần đánh giá diễn ra như thế nào?
+## 5. How Does an Evaluation Proceed?
 
-Luồng minh họa khi người dùng gọi API đọc báo cáo:
+Illustrative flow when a user calls the report-read API:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant P as Report service / PEP
-    participant A as Nguồn thuộc tính
+    participant A as Attribute source
     participant D as PDP
-    participant R as Kho báo cáo
+    participant R as Report store
 
-    U->>P: Yêu cầu đọc report-730
-    P->>P: Kiểm tra ngữ cảnh xác thực
-    P->>A: Lấy thuộc tính có thẩm quyền
-    A-->>P: Chủ thể, membership, metadata
-    P->>D: Yêu cầu quyết định đã chuẩn hóa
-    D->>D: Đánh giá snapshot policy đang hiệu lực
-    D-->>P: Kết quả và thông tin quyết định
-    alt Được phép và đáp ứng điều kiện thực thi
-        P->>R: Đọc đúng tài nguyên đã đánh giá
-        R-->>P: Nội dung báo cáo
-        P-->>U: Trả nội dung được phép
-    else Không có quyết định cho phép hợp lệ
-        P-->>U: Chặn truy cập theo hợp đồng API
+    U->>P: Request to read report-730
+    P->>P: Check authentication context
+    P->>A: Fetch authoritative attributes
+    A-->>P: Subject, membership, metadata
+    P->>D: Normalized decision request
+    D->>D: Evaluate active policy snapshot
+    D-->>P: Outcome and decision info
+    alt Permitted and enforcement conditions met
+        P->>R: Read exact evaluated resource
+        R-->>P: Report content
+        P-->>U: Return permitted content
+    else No valid permit decision
+        P-->>U: Block access per API contract
     end
 ```
 
-Ở sơ đồ này, PEP lấy thuộc tính rồi gửi cho PDP. Một thiết kế khác cho phép PDP tự truy vấn PIP hoặc dùng bản sao dữ liệu đã đồng bộ. Cần chọn rõ cách nào chịu trách nhiệm lấy và xác minh từng thuộc tính, tránh hai phía cùng nghĩ phía kia đã làm.
+In this diagram, the PEP fetches attributes and sends them to the PDP. Another design lets the PDP query the PIP directly or use synced data replicas. Define clearly which side fetches and verifies each attribute so neither assumes the other did it.
 
-Bên trong PDP, một chu trình khái niệm gồm:
+Inside the PDP, a conceptual cycle includes:
 
-1. Kiểm tra hợp đồng request và các thuộc tính cần thiết.
-2. Xác định bộ policy áp dụng cho loại tài nguyên và hành động.
-3. Đánh giá điều kiện với snapshot policy và dữ liệu đã chọn.
-4. Kết hợp kết quả theo thuật toán đã công bố.
-5. Trả quyết định cùng thông tin đủ để PEP thực thi và vận hành truy vết.
+1. Validate request contract and required attributes.
+2. Identify policy set applicable to resource type and action.
+3. Evaluate conditions against selected policy snapshot and data.
+4. Combine outcomes per published algorithm.
+5. Return decision plus info sufficient for PEP enforcement and operational tracing.
 
-Thứ tự kiểm tra nội bộ có thể thay đổi theo engine. Điều cần giữ là kết quả có ngữ nghĩa được định nghĩa, không phụ thuộc ngẫu nhiên vào thứ tự tải file hoặc thứ tự trả về từ cơ sở dữ liệu.
+Internal evaluation order can vary by engine. What must hold is that outcomes have defined semantics, never depending arbitrarily on file-load order or database return order.
 
-PDP không nên tạo tác dụng nghiệp vụ như thay đổi membership hay cập nhật báo cáo trong lúc đánh giá. Giữ bước đánh giá tách khỏi bước thay đổi dữ liệu giúp dễ thử lại, giải thích và kiểm tra hơn.
+The PDP should not produce business side effects like modifying membership or updating reports during evaluation. Keeping evaluation separated from data mutation makes retries, explainability, and testing easier.
 
-## 6. Kết quả PDP không phải lúc nào cũng là một boolean
+## 6. PDP Outcomes Are Not Always Booleans
 
-XACML phân biệt bốn kết quả ở giao diện quyết định: `Permit`, `Deny`, `NotApplicable` và `Indeterminate`. Chúng lần lượt biểu đạt cho phép, từ chối, không có policy áp dụng và không thể đánh giá ra kết quả xác định. [OASIS XACML 3.0, mục 5.53](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html)
+XACML distinguishes four outcomes at the decision interface: `Permit`, `Deny`, `NotApplicable`, and `Indeterminate`. They express allow, refuse, no applicable policy, and inability to evaluate a deterministic outcome, respectively. [OASIS XACML 3.0, Section 5.53](https://docs.oasis-open.org/xacml/3.0/xacml-3.0-core-spec-os-en.html)
 
-Bảng sau dùng tên viết hoa cho hợp đồng minh họa của bài:
+The table below uses uppercase names for this lesson's illustrative contract:
 
-| Kết quả | Ý nghĩa trong hợp đồng minh họa | Xử lý tại PEP bảo vệ báo cáo |
+| Outcome | Meaning in illustrative contract | Handling at report-protecting PEP |
 |---|---|---|
-| `PERMIT` | Policy cho phép đúng yêu cầu đã đánh giá | Chỉ tiếp tục nếu điều kiện thực thi cũng được đáp ứng |
-| `DENY` | Policy xác định không cho phép | Chặn đọc nội dung |
-| `NOT_APPLICABLE` | Không có policy áp dụng để cấp quyền cho yêu cầu | Chặn vì không có căn cứ cấp quyền |
-| `INDETERMINATE` | Thiếu dữ liệu bắt buộc hoặc có lỗi đánh giá | Chặn và ghi nhận nguyên nhân kỹ thuật |
+| `PERMIT` | Policy permits the exact evaluated request | Proceed only if enforcement conditions are also met |
+| `DENY` | Policy determines not permitted | Block reading content |
+| `NOT_APPLICABLE` | No applicable policy grants permission for request | Block due to lacking grant basis |
+| `INDETERMINATE` | Missing required data or evaluation error | Block and record technical reason |
 
-Đây là lựa chọn thực thi thiên về từ chối của ví dụ. Không phải mọi sản phẩm đều xuất bốn enum này; có sản phẩm trả boolean, một tài liệu JSON hoặc một cấu trúc khác. Adapter tích hợp phải ánh xạ theo hợp đồng thực tế.
+This is the example's deny-biased enforcement choice. Not every product emits these four enums; some return booleans, JSON documents, or other structures. Integration adapters must map per actual contracts.
 
-Không đồng nhất “nhận HTTP 200 từ PDP” với `PERMIT`. HTTP 200 có thể chỉ chứng minh lời gọi đánh giá đã được xử lý. Nội dung trả về có thể là từ chối, không có kết quả hoặc có cấu trúc không như PEP kỳ vọng.
+Do not equate "receiving HTTP 200 from PDP" with `PERMIT`. HTTP 200 might only confirm the evaluation call was processed. The payload could be deny, not applicable, or shaped differently from what the PEP expects.
 
-Trong ví dụ này, response thiếu field quyết định, giá trị không nhận diện được, sai schema hoặc không khớp request đều không tạo quyền truy cập. PEP không dùng phép kiểm tra kiểu “khác DENY là được phép”.
+In this example, responses missing decision fields, having unrecognized values, failing schemas, or mismatched to the request grant no access. The PEP does not check "anything other than DENY is allowed."
 
-Cũng cần phân biệt một kết quả không xác định với lỗi vận chuyển. Khi PDP không phản hồi, PEP chưa nhận được `INDETERMINATE` từ PDP; PEP đang gặp lỗi gọi dịch vụ. Cả hai đều chặn hành động trong ví dụ, nhưng telemetry phải giữ được sự khác nhau để điều tra.
+Also distinguish an indeterminate outcome from a transport failure. When the PDP does not respond, the PEP did not receive `INDETERMINATE` from the PDP; the PEP encountered a service call failure. Both block the action in the example, yet telemetry must preserve the difference for investigations.
 
-### 6.1. Điều kiện bắt buộc đi kèm quyết định
+### 6.1. Mandatory Constraints Attached to Decisions
 
-Một hệ thống có thể trả quyết định cho phép kèm yêu cầu thực thi, chẳng hạn chỉ trả các trường đã được lọc hoặc bắt buộc ghi sự kiện kiểm toán trước khi phát hành dữ liệu.
+A system can return a permit decision accompanied by enforcement requirements, such as returning only filtered fields or mandating an audit event before releasing data.
 
-Nếu hợp đồng coi một yêu cầu đó là bắt buộc, PEP chỉ hoàn tất truy cập khi thực hiện được yêu cầu. Không hỗ trợ kiểu điều kiện bắt buộc không có nghĩa là được phép bỏ qua.
+If the contract treats such a requirement as mandatory, the PEP completes access only when it can fulfill that requirement. Not supporting a mandatory constraint type does not grant permission to ignore it.
 
-Cần phân biệt điều kiện bắt buộc với thông tin tư vấn. Trong bài, cấu trúc response minh họa không sử dụng cơ chế này; nếu mở rộng, hai phía phải thống nhất tên, kiểu dữ liệu, thời điểm thực hiện và cách xử lý lỗi trước khi bật policy tương ứng.
+Distinguish mandatory constraints from advisory info. In this lesson, the illustrative response structure does not use this mechanism; if extended, both sides must agree on names, data types, execution timing, and error handling before enabling corresponding policies.
 
-## 7. Thiết kế hợp đồng giữa PEP và PDP
+## 7. Designing the Contract Between PEP and PDP
 
-Hợp đồng minh họa dưới đây là JSON tự định nghĩa, không phải request/response XACML và không được đưa nguyên trạng vào API của một engine bất kỳ.
+The illustrative contract below is custom JSON, not an XACML request/response and not meant to be fed verbatim into an arbitrary engine API.
 
-### 7.1. Request đã được PEP xây dựng từ nguồn tin cậy
+### 7.1. Request Constructed by PEP from Trusted Sources
 
 ```json
 {
@@ -238,13 +238,13 @@ Hợp đồng minh họa dưới đây là JSON tự định nghĩa, không ph�
 }
 ```
 
-Các trường phiên bản ở đây được nguồn dữ liệu hoặc thành phần thu thập đáng tin cậy cung cấp. Người dùng không được chọn một `membershipRevision` cũ rồi yêu cầu hệ thống đánh giá quyền đã bị thu hồi.
+Version fields here are supplied by trusted data sources or collection components. Users must not pick an old `membershipRevision` and ask the system to evaluate revoked permissions.
 
-Trường `observedAt` cho biết thời điểm snapshot minh họa được thu thập, không tự chứng minh tất cả nguồn có cùng độ mới. Nếu tài khoản, membership và metadata có cơ chế cập nhật riêng, thiết kế thực tế cần theo dõi độ mới riêng cho những nguồn ảnh hưởng đến quyền.
+`observedAt` indicates when the illustrative snapshot was gathered, without proving all sources share identical freshness. If account, membership, and metadata update separately, real designs must track freshness separately for sources affecting permissions.
 
-Chỉ gửi thuộc tính cần thiết. Ví dụ, PDP cần biết tài khoản đang hoạt động và mức bảo đảm phiên, nhưng không cần nhận mật khẩu, khóa MFA, toàn bộ access token hoặc toàn bộ hồ sơ nhân sự.
+Send only needed attributes. For instance, the PDP needs to know the account is active and session assurance level, not passwords, MFA keys, full access tokens, or full HR profiles.
 
-### 7.2. Response có đủ ngữ cảnh để sử dụng đúng
+### 7.2. Response Carrying Enough Context for Accurate Use
 
 ```json
 {
@@ -265,17 +265,17 @@ Chỉ gửi thuộc tính cần thiết. Ví dụ, PDP cần biết tài khoản
 }
 ```
 
-PEP cần kiểm tra response thuộc đúng request đang chờ, đúng chủ thể, tài nguyên và hành động. Trong giao thức bất đồng bộ hoặc xử lý theo lô, việc ghép sai kết quả giữa hai request có thể biến một quyết định đúng thành hành động sai.
+The PEP must verify the response belongs to the pending request, matching subject, resource, and action. In asynchronous protocols or batch processing, mismatched outcomes between two requests can turn a right decision into a wrong action.
 
-Việc lặp lại `resourceId` trong JSON không tạo bảo vệ mật mã. Nếu truyền qua mạng, kênh và danh tính của bên trả lời phải được bảo vệ phù hợp; nếu lưu quyết định để dùng về sau, cần một thiết kế riêng về toàn vẹn, thời hạn và chống tái sử dụng.
+Repeating `resourceId` in JSON does not provide cryptographic protection. Over networks, transport channels and responder identity must be appropriately protected; if decisions are persisted for later reuse, a dedicated design for integrity, expiration, and replay protection is needed.
 
-`decisionId` phục vụ liên kết log, không phải một vé cấp quyền độc lập. Không cung cấp API “đưa bất kỳ decisionId từng PERMIT nào để đọc tài nguyên tùy chọn”.
+`decisionId` serves log correlation, not as a standalone access ticket. Do not expose an API "present any past PERMIT decisionId to read arbitrary resources."
 
-`reasonCode` nên là mã ổn định cho vận hành. Thông tin trả về người dùng có thể ít chi tiết hơn để không tiết lộ tenant khác, tên dự án bí mật hoặc điều kiện nội bộ. Quyết định truy cập và mức độ giải thích cho từng đối tượng là hai lựa chọn cần được quản lý riêng.
+`reasonCode` should be a stable code for operations. User-facing messages can be less detailed to avoid leaking other tenants, secret project names, or internal conditions. Access decisions and explanation granularity per audience are two separate choices to manage.
 
-### 7.3. Danh tính dịch vụ gọi PDP
+### 7.3. Identity of the Service Calling the PDP
 
-Trong hệ thống nhiều dịch vụ, cần phân biệt:
+In multi-service systems, distinguish:
 
 ```text
 caller service: report-service
@@ -284,52 +284,52 @@ resource:       report-730
 action:         report:read
 ```
 
-`report-service` là workload được phép gửi yêu cầu đánh giá trong phạm vi nhất định. `user-42` là người dùng mà thao tác đang được thực hiện thay mặt. Chúng có thể cùng xuất hiện trong một request nhưng không thay thế nhau.
+`report-service` is the workload authorized to send evaluation requests within a defined scope. `user-42` is the user on whose behalf the operation runs. Both may appear in one request yet do not substitute for each other.
 
-Nếu service bất kỳ được phép khẳng định mọi subject hoặc mọi tenant, API quyết định có thể bị dùng để thăm dò dữ liệu hoặc khai thác quan hệ tin cậy quá rộng. Trong thiết kế minh họa, quyền gọi PDP của dịch vụ cần gắn với namespace tài nguyên và nguồn thuộc tính mà nó có thẩm quyền cung cấp.
+If any service is allowed to assert any subject or tenant, the decision API can be abused to probe data or exploit overly broad trust relationships. In the illustrative design, a service's PDP call permissions should bind to the resource namespaces and attribute sources it is authorized to supply.
 
-Với tác vụ chạy thuần dưới danh tính workload, chủ thể có thể là workload. Policy khi đó đánh giá danh tính workload và quyền của tác vụ; không bịa một người dùng để khớp với hợp đồng chỉ hỗ trợ con người.
+For tasks running purely under workload identity, the subject can be the workload. Policies then evaluate workload identity and task permissions; do not fabricate a fake human user to fit a human-only contract.
 
-## 8. Từ yêu cầu nghiệp vụ đến logic đánh giá
+## 8. From Business Requirements to Evaluation Logic
 
-Chính sách minh họa có thể được mô tả bằng mã giả:
+The illustrative policy can be described in pseudocode:
 
 ```text
-Nếu request hoặc thuộc tính bắt buộc không hợp lệ:
+If request or required attributes are invalid:
     INDETERMINATE
 
-Nếu loại tài nguyên hoặc hành động nằm ngoài phạm vi policy:
+If resource type or action falls outside policy scope:
     NOT_APPLICABLE
 
-Nếu tài khoản không ACTIVE:
+If account is not ACTIVE:
     DENY
 
-Nếu tenant của chủ thể khác tenant của báo cáo:
+If subject tenant differs from report tenant:
     DENY
 
-Nếu không có membership hiệu lực trong dự án của báo cáo:
+If no valid membership in the report's project:
     DENY
 
-Nếu báo cáo restricted và mức phiên không HIGH:
+If report is restricted and session level is not HIGH:
     DENY
 
-Còn lại:
+Otherwise:
     PERMIT
 ```
 
-Thứ tự này là một phần thiết kế minh họa. Nó giúp kết quả có nguyên nhân xác định, nhưng không tự trở thành thuật toán kết hợp policy theo một chuẩn nào.
+This ordering is part of the illustrative design. It gives outcomes deterministic reasons, without becoming a standardized policy combining algorithm.
 
-Khi hệ thống có nhiều policy, phải định nghĩa cách hợp nhất rõ ràng. Ví dụ: một policy nghiệp vụ cho phép thành viên dự án đọc báo cáo; một quy tắc tổ chức chặn mọi tài khoản bị đình chỉ. Nếu engine dừng ngay ở policy cho phép đầu tiên, quy tắc đình chỉ có thể không được xét như dự định.
+When a system has multiple policies, define combining explicitly. For instance, a business policy allows project members to read reports; an org rule blocks all suspended accounts. If the engine stops at the first permitting policy, the suspension rule might not run as intended.
 
-Có thể thiết kế quy tắc chặn bắt buộc ở tầng ngoài rồi mới đánh giá policy nghiệp vụ. Cũng có thể dùng thuật toán kết hợp được engine hỗ trợ và kiểm thử theo đúng ngữ nghĩa của engine. Không tự suy ra rằng mọi thuật toán có chữ “deny” đều xử lý lỗi và policy không áp dụng giống nhau.
+Blocking guardrails can be designed in an outer layer before business policies are evaluated. Alternatively, use an engine-supported combining algorithm and test against the engine's exact semantics. Do not assume every algorithm with "deny" in its name handles errors and inapplicable policies identically.
 
-Trong ví dụ này, các điều kiện đều là điều kiện bắt buộc trong một policy duy nhất. Không có quy tắc “admin luôn được phép” nằm trước kiểm tra tenant. Nếu sản phẩm cần quyền hỗ trợ xuyên tenant, hãy mô hình hóa thành quyền riêng với phạm vi và điều kiện được phê duyệt, thay vì dùng một nhánh bỏ qua mọi ràng buộc.
+In this example, all conditions are mandatory within one policy. There is no "admin is always allowed" rule sitting ahead of tenant checks. If the product needs cross-tenant support access, model it as a dedicated permission with approved scope and conditions, rather than a branch bypassing all guardrails.
 
-## 9. Ví dụ bộ đánh giá thuần theo cú pháp Java
+## 9. Pure Evaluator Example in Java Syntax
 
-Đoạn Java sau minh họa phần lõi quyết định. Nó dùng `record`, không gọi mạng và không truy cập cơ sở dữ liệu. Các đối tượng đầu vào phải là snapshot nội bộ đã được kiểm tra nguồn và độ mới ở lớp thu thập thuộc tính.
+The Java snippet below illustrates the core decision logic. It uses `record`, makes no network calls, and accesses no databases. Input objects must be internal snapshots whose sources and freshness were checked in the attribute-collection layer.
 
-Đây không phải lớp xác thực, một PDP server hoàn chỉnh hay bộ thực thi chuẩn XACML. Mã tập trung vào việc tách kết quả quyết định khỏi hành động đọc dữ liệu.
+This is not an authentication layer, a full PDP server, or an XACML standard implementation. The code focuses on separating decision outcomes from data-reading actions.
 
 ```java
 import java.util.Set;
@@ -449,231 +449,231 @@ public final class ReportPolicyDecisionPoint {
 }
 ```
 
-Tập `activeProjectIds` phải được tạo từ membership đang hiệu lực của đúng tenant được chọn. Danh sách rỗng là một snapshot hợp lệ và dẫn tới từ chối khi cần membership; lỗi lấy membership phải được biểu diễn thành lỗi thu thập dữ liệu, không giả thành snapshot rỗng nếu cần phân biệt để vận hành.
+`activeProjectIds` must be built from active memberships in the exact selected tenant. An empty list is a valid snapshot leading to denial when membership is required; failure to fetch membership must be represented as a data-collection error rather than faking an empty snapshot if operational distinction is needed.
 
-Trước khi gọi evaluator, lớp tạo snapshot cần sao chép collection thành dữ liệu không đổi, chẳng hạn bằng `Set.copyOf` sau khi kiểm tra dữ liệu. `record` chỉ làm các tham chiếu thành phần không thể gán lại; nó không tự làm collection được tham chiếu trở thành bất biến.
+Before calling the evaluator, the snapshot-building layer should copy collections into unmodifiable data, such as via `Set.copyOf` after validation. `record` only makes component references non-reassignable; it does not automatically make referenced collections immutable.
 
-Mã này cũng không tự xác minh ngữ nghĩa của `HIGH`. Lớp xác thực phải ánh xạ bằng chứng phiên sang mức bảo đảm đã được định nghĩa. Cho phép trình duyệt chọn enum `HIGH` sẽ phá vỡ giả định tin cậy của ví dụ.
+This code also does not verify the semantics of `HIGH`. Authentication layers must map session evidence to defined assurance levels. Letting browsers choose the `HIGH` enum breaks the trust assumptions of the example.
 
-### 9.1. PEP dùng quyết định ở thời điểm nào?
+### 9.1. When Does the PEP Use the Decision?
 
-Mã giả tích hợp tại service:
+Integration pseudocode in the service:
 
 ```text
-principal = xác_thực_và_lấy_chủ_thể()
-metadata = lấy_metadata_báo_cáo(reportId)
-snapshot = thu_thập_thuộc_tính_đáng_tin_cậy(principal, metadata)
+principal = authenticate_and_resolve_subject()
+metadata = load_report_metadata(reportId)
+snapshot = collect_trusted_attributes(principal, metadata)
 
 decision = pdp.evaluate(snapshot, action = "report:read")
 
-nếu decision không phải PERMIT hợp lệ cho request này:
-    kết_thúc_mà_không_đọc_hoặc_trả_nội_dung()
+if decision is not a valid PERMIT for this request:
+    terminate_without_reading_or_returning_content()
 
-content = đọc_nội_dung_khi_metadata_vẫn_khớp(metadata.version)
-nếu metadata đã thay đổi:
-    tải_lại_và_đánh_giá_lại_trong_giới_hạn_được_định_nghĩa()
+content = read_content_while_metadata_still_matches(metadata.version)
+if metadata changed:
+    reload_and_reevaluate_within_defined_bounds()
 
-trả_về_nội_dung()
+return_content()
 ```
 
-Việc lấy metadata tối thiểu có thể cần xảy ra trước khi biết quyền truy cập. Hoạt động này là thao tác nội bộ của backend, không có nghĩa metadata được công bố cho người gọi. Điểm thực thi vẫn phải chặn việc trả nội dung, metadata nhạy cảm và tác dụng phụ trước khi được phép.
+Reading minimal metadata may need to occur before permissions are known. That activity is an internal backend operation and does not mean metadata is disclosed to callers. Enforcement points must still block returning content, sensitive metadata, and side effects prior to authorization.
 
-## 10. Quyết định có thể hết phù hợp trước khi được dùng
+## 10. Decisions Can Become Stale Before Use
 
-Xét chuỗi sự kiện:
+Consider this sequence of events:
 
 ```text
-T1: PEP lấy report-730, project-9, version=12.
-T2: PDP cho phép user-42 đọc theo version=12.
-T3: Báo cáo được chuyển sang project-18, version=13.
-T4: PEP đọc nội dung mới nhưng vẫn sử dụng quyết định ở T2.
+T1: PEP reads report-730, project-9, version=12.
+T2: PDP permits user-42 to read per version=12.
+T3: Report is moved to project-18, version=13.
+T4: PEP reads new content yet still uses T2 decision.
 ```
 
-Quyết định tại T2 có thể đúng với snapshot của nó. Vấn đề nằm ở việc thao tác T4 không còn khớp tài nguyên đã được đánh giá. Đây là một dạng khoảng cách giữa lúc kiểm tra và lúc sử dụng, thường gọi là TOCTOU.
+The decision at T2 may have been valid for its snapshot. The problem is that the T4 operation no longer matches the evaluated resource. This is a form of gap between check time and use time, commonly called TOCTOU.
 
-Trong ví dụ báo cáo, có thể dùng đọc có điều kiện theo version, snapshot giao dịch phù hợp hoặc cơ chế kiểm tra lại trạng thái trước khi phát hành nội dung. Cách chọn phụ thuộc nơi metadata và nội dung được lưu, cũng như tính nhất quán mà kho dữ liệu bảo đảm.
+In the report example, version-conditional reads, suitable transactional snapshots, or re-checking state before releasing content can be used. The choice depends on where metadata and content live and what consistency guarantees the data store provides.
 
-Một câu lệnh kiểm tra version ở database không tự khóa trạng thái membership nằm ở hệ thống khác. Nếu yêu cầu bao gồm thu hồi quyền gần tức thì, phải tính cả độ mới và sự phối hợp của những nguồn đó.
+A database version-check statement does not automatically lock membership state living in another system. If requirements include near-immediate permission revocation, account for freshness and coordination across those sources too.
 
-Với hành động ghi, điểm kiểm tra còn phải gắn với thao tác commit. Ví dụ, quyền phê duyệt báo cáo có thể chỉ hợp lệ khi báo cáo vẫn ở trạng thái `PENDING`. Sau khi PDP cho phép, câu lệnh cập nhật vẫn cần ràng buộc trạng thái và version dự kiến, hoặc một cơ chế tương đương.
+For write actions, checks must also tie to the commit operation. For instance, invoice-approval permission may be valid only while the report remains `PENDING`. After the PDP permits, the update statement still needs to bind expected state and version, or an equivalent mechanism.
 
-Đánh giá lại vô hạn khi có xung đột cũng không phải giải pháp. Hệ thống nên có giới hạn thử lại và trả kết quả có thể xử lý khi trạng thái liên tục thay đổi.
+Infinite re-evaluation on conflict is also not a solution. Systems should bound retries and return a handleable outcome when state changes continuously.
 
-## 11. Cache quyết định và thu hồi quyền
+## 11. Decision Caching and Permission Revocation
 
-Cache giúp giảm số lần đánh giá, nhưng biến một quyết định tại một thời điểm thành kết quả được dùng lại. Muốn dùng lại an toàn trong phạm vi thiết kế, phải biết điều gì có thể làm kết quả thay đổi.
+Caching reduces evaluation frequency, yet turns a point-in-time decision into a reused result. To reuse safely within design scope, know what can change the result.
 
-Ví dụ, khóa cache chỉ gồm `userId + reportId` là thiếu. Cùng người dùng và báo cáo nhưng hành động khác nhau có thể có quyền khác nhau. Phiên mới, tenant khác, membership bị thu hồi hoặc policy vừa được thay cũng có thể thay đổi kết quả.
+For example, a cache key containing only `userId + reportId` is incomplete. The same user and report can have different permissions for different actions. New sessions, different tenants, revoked memberships, or newly updated policies can also change outcomes.
 
-Trong hệ thống minh họa, tập phụ thuộc cần xem xét gồm:
+In the illustrative system, dependencies to consider include:
 
 ```text
-Danh tính và tenant đã chọn
-Hành động và định danh tài nguyên
-Trạng thái và phiên bản tài nguyên
-Trạng thái tài khoản và membership
-Ngữ cảnh phiên liên quan đến policy
-Phiên bản policy thực sự được đánh giá
-Độ mới của các thuộc tính bắt buộc
+Identity and selected tenant
+Action and resource identifier
+Resource state and version
+Account status and membership
+Policy-relevant session context
+Actual policy version evaluated
+Freshness of required attributes
 ```
 
-Không nhất thiết nhét toàn bộ những trường này thành một chuỗi khóa dài. Có thể dùng revision, cơ chế invalidation hoặc một giới hạn sử dụng lại phù hợp. Nhưng mọi yếu tố ảnh hưởng quyền phải được xử lý bằng một cơ chế rõ ràng; bỏ qua yếu tố đó không làm nó ngừng ảnh hưởng đến quyết định.
+You do not necessarily have to pack all these fields into one long key string. Revisions, invalidation mechanisms, or bounded reuse windows can be used. However, every factor affecting permissions must be handled explicitly; omitting a factor does not stop it from affecting the decision.
 
-### 11.1. TTL không đồng nghĩa thời gian thu hồi
+### 11.1. TTL Does Not Equal Revocation Time
 
-Giả sử, chỉ để minh họa:
+Suppose, purely for illustration:
 
 ```text
-00 giây: Membership bị thu hồi ở nguồn chính.
-29 giây: Bản sao membership vẫn cũ; PDP tạo một PERMIT mới.
-30 giây: Bản sao mới nhận được việc thu hồi.
-89 giây: PERMIT được cache ở giây 29 hết TTL 60 giây.
+00s: Membership revoked at primary source.
+29s: Membership replica still stale; PDP generates a new PERMIT.
+30s: Replica receives the revocation.
+89s: PERMIT cached at 29s expires its 60-second TTL.
 ```
 
-Dù cache quyết định có TTL 60 giây, quyền có thể được sử dụng gần 89 giây sau lúc thu hồi trong tình huống này, nếu không có invalidation hoặc kiểm tra bổ sung.
+Even with a 60-second decision cache TTL, permissions could be used nearly 89 seconds after revocation in this scenario without invalidation or extra checks.
 
-Khi phân tích yêu cầu thu hồi, phải tính độ trễ cập nhật thuộc tính, độ cũ của snapshot, thời gian giữ quyết định và thời điểm PEP thực thi. Các giá trị trên chỉ là dữ liệu của ví dụ, không phải cấu hình đề xuất.
+When analyzing revocation requirements, sum attribute propagation delay, snapshot staleness, decision retention time, and PEP enforcement timing. Numbers above are example data, not recommended configurations.
 
-Cache `DENY` cũng cần quản lý. Sau khi cấp membership, một kết quả từ chối cũ có thể tiếp tục chặn người dùng hợp lệ. Đây là lỗi về tính sẵn sàng và trải nghiệm, dù không cấp thêm quyền.
+`DENY` caches also need governance. After granting membership, an old cached denial can continue blocking valid users. This is an availability and UX bug, even though it grants no extra permissions.
 
-### 11.2. Cache không phù hợp với mọi hành động
+### 11.2. Caching Does Not Suit Every Action
 
-Một quyết định đọc ít nhạy cảm có thể cho phép dùng lại trong giới hạn đã định nghĩa. Hành động cấp đặc quyền, thu hồi quyền hoặc xuất dữ liệu lớn có thể cần đánh giá sát thời điểm thực thi hơn.
+A low-sensitivity read decision may allow reuse within defined bounds. Privilege-granting, permission-revoking, or bulk data-export actions may need evaluation closer to execution time.
 
-Không nên lấy một TTL dùng cho endpoint đọc rồi áp dụng mặc định cho mọi API. Tài nguyên có nhiều bản ghi và hành động chạy lâu còn cần xác định quyền tại lúc bắt đầu, trong quá trình xử lý và tại lúc phát hành kết quả.
+Do not take a TTL used for read endpoints and apply it by default to all APIs. Multi-record resources and long-running actions also need authorization checks at start time, during processing, and upon releasing results.
 
-Một quyết định cho phép tạo công việc xuất báo cáo cũng không tự động cho phép mọi người tải file kết quả. Đường tải file là một đường truy cập cần danh tính, phạm vi và kiểm soát riêng.
+A decision permitting creation of a report-export job also does not automatically let anyone download the output file. File download paths are separate access paths needing their own identity, scope, and controls.
 
-## 12. Chọn vị trí triển khai PDP
+## 12. Choosing Where to Deploy the PDP
 
-Có thể tách việc quản lý policy tập trung khỏi nơi đánh giá request. OPA, chẳng hạn, hỗ trợ mô hình sidecar hoặc node agent và mô hình dịch vụ tập trung, với khác biệt về độ trễ, tài nguyên và phụ thuộc mạng. [OPA, How to Deploy OPA](https://www.openpolicyagent.org/docs/deploy)
+Centralized policy administration can be separated from where requests are evaluated. OPA, for example, supports sidecar or node-agent models as well as centralized service models, trading off latency, resources, and network dependencies. [OPA, How to Deploy OPA](https://www.openpolicyagent.org/docs/deploy)
 
-Các lựa chọn cho hệ thống báo cáo có thể được phân tích như sau:
+Options for the reporting system can be analyzed as follows:
 
-| Lựa chọn | Lợi ích có thể đạt | Vấn đề phải giải quyết |
+| Option | Potential benefits | Issues to address |
 |---|---|---|
-| Thư viện nhúng trong service | Gọi trực tiếp, ít chi phí giao tiếp | Đồng bộ phiên bản thư viện, policy và dữ liệu giữa các instance |
-| PDP bên cạnh ứng dụng | Tách tiến trình, đánh giá gần PEP | Vòng đời sidecar, readiness và độ mới dữ liệu cục bộ |
-| Dịch vụ PDP dùng chung | Tập trung vận hành điểm đánh giá | Độ trễ mạng, phân vùng sự cố và năng lực phục vụ |
-| Policy quản lý tập trung, đánh giá phân tán | Quản trị thống nhất với quyết định gần ứng dụng | Phát hiện instance chậm cập nhật và kiểm soát phiên bản |
+| Embedded library in service | Direct calls, low communication overhead | Syncing library versions, policies, and data across instances |
+| PDP beside the application | Process isolation, evaluation close to PEP | Sidecar lifecycle, readiness, and local data freshness |
+| Shared PDP service | Centralized operation of decision point | Network latency, fault isolation, and serving capacity |
+| Centrally managed policy, distributed evaluation | Unified governance with decisions near app | Detecting slow-updating instances and version control |
 
-Đây là các hướng thiết kế, không phải xếp hạng chất lượng. Một hệ thống nhỏ có thể bắt đầu bằng lớp evaluator thuần và một quy trình phát hành policy rõ ràng. Việc thêm dịch vụ từ xa chỉ có ích khi giải quyết được nhu cầu cụ thể.
+These are design directions, not a quality ranking. A small system can start with a pure evaluator class and a clean policy release process. Adding a remote service pays off only when solving concrete needs.
 
-Đặt PDP gần PEP không loại bỏ phụ thuộc vào dữ liệu từ xa. Nếu evaluator vẫn phải truy vấn membership qua mạng cho mọi request, thời gian lấy thuộc tính có thể chiếm phần lớn độ trễ dù bước tính policy rất nhanh.
+Placing the PDP near the PEP does not eliminate remote data dependencies. If the evaluator still queries membership over the network on every request, attribute-fetching time can dominate latency even when policy computation is fast.
 
-Với luồng tuần tự, có thể phân tích gần đúng:
+For sequential flows, an approximate breakdown is:
 
 ```text
-Thời gian phân quyền =
-    lấy thuộc tính
-    + giao tiếp với PDP
-    + đánh giá
-    + kiểm tra và thực thi điều kiện
+Authorization time =
+    attribute retrieval
+    + PDP communication
+    + evaluation
+    + condition checking and enforcement
 ```
 
-Đây là mô hình phân tích cho một request, không phải công thức cam kết hiệu năng. Cần đo theo phân vị, tỉ lệ lỗi, loại hành động và trạng thái cache; giá trị trung bình có thể che các lần đánh giá chậm gây ảnh hưởng người dùng.
+This is an analytical model for a single request, not a performance guarantee formula. Measure percentiles, error rates, action types, and cache states; averages can hide slow evaluations hurting users.
 
-## 13. Lỗi vận hành phải có hành vi xác định
+## 13. Operational Failures Must Have Deterministic Behavior
 
-Trong thiết kế bảo vệ báo cáo, chỉ một quyết định cho phép hợp lệ mới mở đường đọc nội dung. Bảng dưới mô tả hành vi dự kiến của ví dụ:
+In the report-protecting design, only a valid permit decision opens the path to reading content. The table below describes expected behavior of the example:
 
-| Tình huống | Hành vi dự kiến | Dấu vết cần phân biệt |
+| Scenario | Expected behavior | Traces to distinguish |
 |---|---|---|
-| PDP trả `DENY` | Chặn truy cập | Từ chối theo policy |
-| PDP trả `NOT_APPLICABLE` | Chặn truy cập | Thiếu policy áp dụng hoặc hành động ngoài phạm vi |
-| Thuộc tính bắt buộc không có | Không cấp quyền | Thiếu bằng chứng đầu vào |
-| PDP timeout hoặc mất kết nối | Không cấp quyền cho request đó | Lỗi gọi dịch vụ |
-| Response sai schema hoặc không khớp request | Không sử dụng response | Lỗi hợp đồng hoặc tương quan |
-| Snapshot vượt độ cũ được phép | Không dùng snapshot để cấp quyền | Vi phạm yêu cầu độ mới |
-| PEP không làm được điều kiện bắt buộc | Không phát hành nội dung được bảo vệ | Lỗi thực thi điều kiện |
+| PDP returns `DENY` | Block access | Policy-based denial |
+| PDP returns `NOT_APPLICABLE` | Block access | Missing applicable policy or out-of-scope action |
+| Required attribute absent | Do not grant permission | Missing input evidence |
+| PDP times out or loses connection | Do not grant permission for request | Service call error |
+| Response violates schema or mismatches request | Do not use response | Contract or correlation error |
+| Snapshot exceeds allowed staleness | Do not use snapshot to grant permission | Freshness requirement violation |
+| PEP cannot fulfill mandatory condition | Do not release protected content | Condition enforcement error |
 
-Cách báo lỗi HTTP cho client là hợp đồng API riêng. Một lần từ chối quyền và một sự cố phụ thuộc có thể cần mã phản hồi khác nhau. Không để nhu cầu trả một mã HTTP “đẹp” làm thay đổi hành vi bảo vệ tài nguyên.
+How HTTP errors are reported to clients is a separate API contract. Permission denials and dependency outages may require distinct status codes. Never let a desire to return a "clean" HTTP status alter resource-protection behavior.
 
-### 13.1. Phân biệt lỗi phát hành policy và lỗi đánh giá
+### 13.1. Distinguishing Policy Publishing Failures from Evaluation Failures
 
-Nếu hệ thống quản lý policy tạm gián đoạn nhưng PDP vẫn có snapshot đã xác minh và còn đáp ứng yêu cầu hiệu lực, evaluator có thể tiếp tục hoạt động theo thiết kế. Đây là tình huống khác với PDP không có policy hợp lệ hoặc thiếu dữ liệu bắt buộc.
+If policy administration is temporarily down while the PDP retains a verified snapshot still meeting validity requirements, the evaluator can keep running per design. This differs from a PDP lacking valid policies or missing required data.
 
-Trong hệ thống minh họa, việc khởi động phải kiểm tra policy cần thiết đã được tải và dữ liệu đã đạt mức sẵn sàng. Một tiến trình còn sống chưa đủ để nhận request bảo vệ dữ liệu.
+In the illustrative system, startup must check that necessary policies are loaded and data has reached readiness. An alive process alone is insufficient to accept data-protecting requests.
 
-Nếu bản cập nhật policy lỗi, có thể giữ bản cũ trong giới hạn được cho phép. Nhưng cần theo dõi revision thực sự đang hoạt động và quy định khi nào bản cũ không còn được chấp nhận. “Có một bản policy trong bộ nhớ” không chứng minh bản đó phù hợp với yêu cầu hiện tại.
+If a policy update fails, the old version can be retained within permitted bounds. However, track the actually active revision and define when an old version ceases to be acceptable. "Having a policy in memory" does not prove that policy fits current requirements.
 
-### 13.2. Retry và circuit breaker
+### 13.2. Retries and Circuit Breakers
 
-Retry lời gọi đánh giá cần có giới hạn thời gian và số lần. Khi PDP đang quá tải, retry vô hạn có thể nhân tải lên cả PEP, PDP và nguồn thuộc tính.
+Retries on evaluation calls need time and count bounds. When the PDP is overloaded, unbounded retries can amplify load across PEP, PDP, and attribute sources.
 
-Nếu sử dụng circuit breaker, trạng thái mở mạch phải có hành vi rõ cho từng nhóm hành động. Không được để thư viện dự phòng trả mặc định `true` chỉ để giữ API thành công.
+If using a circuit breaker, open-circuit states must have explicit behavior per action group. Never let fallback libraries return `true` by default just to keep the API succeeding.
 
-Đánh giá policy thuần có thể được gọi lại mà không tạo tác dụng nghiệp vụ. Tuy vậy, log đánh giá có thể có nhiều bản ghi cho một request. Nên dùng correlation ID và phân biệt số lần thử với một lần thực thi nghiệp vụ thực sự.
+Pure policy evaluation can be retried without creating business side effects. Still, evaluation logs may record multiple entries per request. Use correlation IDs and separate attempt counts from actual business executions.
 
-## 14. Phát hành policy và truy vết quyết định
+## 14. Publishing Policies and Tracing Decisions
 
-Một lỗi trong policy dùng chung có thể ảnh hưởng nhiều dịch vụ. Trong thiết kế minh họa, mỗi lần phát hành cần có revision nhận diện được, hợp đồng thuộc tính tương ứng và bằng chứng kiểm tra trước khi kích hoạt.
+A bug in a shared policy can affect multiple services. In the illustrative design, each release needs an identifiable revision, corresponding attribute contract, and test evidence prior to activation.
 
-Việc phê duyệt có thể được tổ chức giống thay đổi mã nguồn: xem diff, kiểm tra cú pháp, chạy các tình huống cho phép và từ chối, rồi quan sát khi triển khai. Nội dung kiểm tra phải phản ánh yêu cầu nghiệp vụ, không chỉ xác nhận engine chạy được.
+Approvals can be structured like source code changes: inspect diffs, check syntax, run allow and deny scenarios, and observe rollout. Test content must reflect business requirements, not merely confirm the engine runs.
 
-Ở môi trường có nhiều PDP instance, cần biết instance nào đang dùng revision nào. Hai instance cùng báo khỏe nhưng dùng hai revision có thể cho kết quả khác nhau. Rollout có chủ ý có thể chấp nhận sự khác biệt đó trong phạm vi đã định; hệ thống phải quan sát được nó.
+In environments with multiple PDP instances, know which instance runs which revision. Two healthy-reporting instances running two revisions can yield different outcomes. Intentional rollouts may tolerate that difference within defined scope; the system must observe it.
 
-Quay lại revision policy trước cũng không tự quay lại dữ liệu thành viên trước. Khi điều tra hoặc tái hiện, cần xem policy, schema và snapshot thuộc tính đã thực sự dùng cùng nhau.
+Rolling back to a prior policy revision does not roll back membership data. When investigating or replaying, inspect the policy, schema, and attribute snapshot actually used together.
 
-### 14.1. Phân biệt log đánh giá và log thực thi
+### 14.1. Separating Evaluation Logs from Enforcement Logs
 
-Một log quyết định hữu ích cho ví dụ có thể chứa:
+A useful decision log for the example might contain:
 
 ```text
 requestId
 decisionId
 callerService
-subjectId hoặc định danh được bảo vệ phù hợp
+subjectId or appropriately protected identifier
 tenantId
-resourceType và resourceId
+resourceType and resourceId
 action
-effect và reasonCode
+effect and reasonCode
 policyRevision
-phiên bản hoặc mốc quan sát dữ liệu cần thiết
-thời gian đánh giá và trạng thái cache
+necessary data versions or observation timestamps
+evaluation duration and cache status
 ```
 
-PEP cần ghi nhận kết quả thực thi tương ứng. `PERMIT` ở PDP chưa chứng minh báo cáo đã được đọc thành công. Request có thể bị hủy, kho dữ liệu có thể lỗi hoặc version tài nguyên có thể thay đổi trước khi đọc.
+The PEP must record corresponding enforcement outcomes. `PERMIT` at the PDP does not prove the report was successfully read. The request could cancel, the data store could fail, or the resource version could change before reading.
 
-Ngược lại, thấy một sự kiện đọc dữ liệu mà không có dấu vết đánh giá tương ứng có thể gợi ý đường truy cập chưa được bảo vệ hoặc cơ chế quan sát chưa đầy đủ. Điều tra cần phân biệt hai khả năng này thay vì kết luận ngay.
+Conversely, seeing a data-read event without a corresponding evaluation trace may suggest an unprotected access path or incomplete observability. Investigation should distinguish these two possibilities rather than jumping to conclusions.
 
-Không đưa mật khẩu, token nguyên vẹn hoặc nội dung báo cáo vào log quyết định chỉ để “đủ ngữ cảnh”. Nếu cần tái hiện, phải thiết kế cách lưu bằng chứng tối thiểu, bảo vệ truy cập và thời hạn lưu phù hợp. Một tập revision chỉ hỗ trợ tái hiện khi hệ thống còn khả năng truy xuất những snapshot tương ứng.
+Do not place passwords, raw tokens, or report contents into decision logs just for "full context." If replay is needed, design minimal evidence retention with access protections and suitable retention windows. A revision set supports replay only while the system can still retrieve corresponding snapshots.
 
-## 15. Những tình huống cần dùng để kiểm tra thiết kế
+## 15. Scenarios Needed to Verify the Design
 
-Bảng này là tập tình huống học tập cho policy báo cáo, không phải kết quả chạy kiểm thử của một hệ thống thực tế:
+This table is a learning scenario set for the report policy, not test results from a production system:
 
-| Tình huống | Kết quả kỳ vọng của ví dụ | Điều cần quan sát tại PEP |
+| Scenario | Expected outcome in example | What to observe at PEP |
 |---|---|---|
-| Tài khoản hoạt động, cùng tenant, có membership, phiên HIGH | `PERMIT` | Chỉ đọc báo cáo đã được đánh giá |
-| Chủ thể thuộc tenant-a, báo cáo thuộc tenant-b | `DENY` | Không trả metadata hoặc nội dung nhạy cảm |
-| Cùng tenant nhưng không có membership dự án | `DENY` | Không lấy vai trò tổng quát để bỏ qua membership |
-| Membership đã bị thu hồi và snapshot đã cập nhật | `DENY` | Cache không tiếp tục cho phép ngoài giới hạn |
-| Báo cáo restricted, phiên STANDARD | `DENY` | Luồng tăng cường xác thực phải tạo ngữ cảnh mới rồi đánh giá lại |
-| Tài khoản SUSPENDED dù có membership | `DENY` | Không cho phép vì một điều kiện khác đúng |
-| Hành động `report:delete` gửi đến policy chỉ hỗ trợ đọc | `NOT_APPLICABLE` | Không xem “không áp dụng” là được phép |
-| Thiếu classification bắt buộc | `INDETERMINATE` | Không mặc định thành nhãn ít nhạy cảm |
-| PDP không phản hồi | Lỗi gọi dịch vụ, không có quyết định hợp lệ | Không đọc hoặc phát hành dữ liệu |
-| Response thuộc request của người dùng khác | Không sử dụng kết quả | Không ghép nhầm quyết định |
-| Báo cáo đổi project sau khi được cho phép | Cần xử lý xung đột và đánh giá lại | Không dùng quyền theo metadata cũ cho trạng thái mới |
-| Đã được phép đọc một báo cáo, sau đó gọi API liệt kê | Cần đánh giá quyền của thao tác liệt kê | Không suy rộng quyền trên một đối tượng thành quyền toàn bộ tập |
+| Active account, same tenant, membership present, HIGH session | `PERMIT` | Only evaluated report is read |
+| Subject in tenant-a, report in tenant-b | `DENY` | No metadata or sensitive content returned |
+| Same tenant, missing project membership | `DENY` | Do not use general role to bypass membership |
+| Membership revoked and snapshot updated | `DENY` | Cache does not continue allowing past bounds |
+| Restricted report, STANDARD session | `DENY` | Step-up flow must build new context and re-evaluate |
+| SUSPENDED account despite membership | `DENY` | Do not permit because another condition holds |
+| Action `report:delete` sent to read-only policy | `NOT_APPLICABLE` | Do not treat "not applicable" as permitted |
+| Missing required classification | `INDETERMINATE` | Do not default to a less sensitive label |
+| PDP unresponsive | Service call error, no valid decision | Do not read or release data |
+| Response belongs to another user's request | Do not use result | No mismatched decision binding |
+| Report changes project after being permitted | Handle conflict and re-evaluate | Do not apply old-metadata permission to new state |
+| Permitted to read one report, then calls list API | Evaluate permission for list operation | Do not generalize single-object permission to whole set |
 
-Một ca kiểm tra đầy đủ cần quan sát cả kết quả engine lẫn tác dụng tại điểm thực thi. Chỉ xác nhận `effect=DENY` mà không kiểm tra dữ liệu có được trả về hay không sẽ bỏ sót lỗi tích hợp quan trọng.
+A complete test case must observe both engine outcomes and side effects at the enforcement point. Asserting `effect=DENY` without checking whether data was returned misses critical integration bugs.
 
-Với API danh sách, cần có thiết kế riêng cho lọc dữ liệu và phân trang theo quyền. Lấy toàn bộ báo cáo, tính tổng toàn bộ rồi chỉ lọc nội dung trả về có thể vẫn tiết lộ số lượng hoặc metadata của tài nguyên không được phép xem.
+For list APIs, a dedicated design is needed for permission-based filtering and pagination. Fetching all reports, computing total counts, and filtering only returned content can still leak counts or metadata of unauthorized resources.
 
-## 16. Các nhầm lẫn cần nhận ra khi đọc một thiết kế PDP
+## 16. Misconceptions to Spot When Reading a PDP Design
 
-**“PDP là máy chủ trung tâm duy nhất.”** PDP là một vai trò quyết định. Việc quản lý policy và việc đánh giá request có thể nằm ở các vị trí khác nhau.
+**"The PDP is a single central server."** The PDP is a decision role. Policy administration and request evaluation can sit in different places.
 
-**“Đã có role trong token thì không cần đánh giá tài nguyên.”** Role chỉ là một phần dữ liệu phân quyền. Tenant, quan hệ với tài nguyên, hành động và trạng thái hiện tại vẫn có thể quyết định kết quả.
+**"Having a role in the token removes the need for resource evaluation."** Roles are just part of authorization data. Tenant, resource relationships, action, and current state can still decide the outcome.
 
-**“Hàm đánh giá đúng thì hệ thống đã an toàn.”** Còn phải kiểm tra nguồn thuộc tính, phạm vi policy, hợp đồng response, đường thực thi và khoảng thời gian từ quyết định đến thao tác.
+**"A correct evaluation function means the system is secure."** You must also inspect attribute sources, policy scope, response contracts, enforcement paths, and the window between decision and operation.
 
-**“Đặt PDP ở gateway là đủ.”** Gateway có thể kiểm tra quyền thô theo endpoint, nhưng service quản lý tài nguyên thường có dữ liệu cần thiết để kiểm tra quyền trên đối tượng. Đường gọi nội bộ cũng cần được xem xét.
+**"Putting a PDP at the gateway is enough."** Gateways can check coarse endpoint permissions, while resource-owning services usually hold the data needed for per-object checks. Internal call paths must also be examined.
 
-**“Một PERMIT dùng được cho mọi thao tác tiếp theo.”** Quyết định có phạm vi và giả định cụ thể. Muốn tái sử dụng phải có thiết kế cache hoặc cơ chế cấp quyền tách biệt với các giới hạn được xác định.
+**"One PERMIT works for all subsequent operations."** Decisions have specific scope and assumptions. Reuse requires dedicated caching designs or delegation mechanisms with defined bounds.
 
-**“Khi có lỗi cứ cho đi qua để bảo đảm sẵn sàng.”** Trong hệ thống báo cáo của bài, lỗi không tạo ra căn cứ cấp quyền. Khả năng phục vụ cần được cải thiện bằng triển khai, dữ liệu và ngân sách thời gian phù hợp với yêu cầu sản phẩm.
+**"On errors, let it pass to ensure availability."** In this lesson's reporting system, errors create no basis for permission. Availability must be improved through deployments, data, and latency budgets fitting product requirements.
 
-Khi đọc hoặc thiết kế một luồng IAM, hãy lần theo một thao tác cụ thể từ danh tính đã xác thực, qua bằng chứng thuộc tính và phiên bản policy, đến quyết định rồi tới tài nguyên thực sự được đọc hoặc thay đổi. Cách lần theo đó giúp xác định chính xác PDP đang bảo đảm điều gì và PEP còn phải thực hiện điều gì để hoàn tất quyền truy cập.
+When reading or designing an IAM flow, trace one concrete operation from verified identity, through attribute evidence and policy version, to the decision, and finally to the actual resource read or modified. That trace reveals exactly what the PDP guarantees and what the PEP must still enforce to complete access.

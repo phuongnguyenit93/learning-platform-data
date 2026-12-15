@@ -1,326 +1,326 @@
-# Risk acceptance: chấp nhận rủi ro tồn dư có thẩm quyền và có bằng chứng
+# Risk Acceptance: Authorized, Evidence-Backed Acceptance of Residual Risk
 
-## 1. Risk acceptance là gì?
+## 1. What Is Risk Acceptance?
 
-**Risk acceptance (chấp nhận rủi ro)** là quyết định có thẩm quyền rằng tổ chức sẽ **tiếp tục một hoạt động, dịch vụ hoặc trạng thái hệ thống dù còn một mức rủi ro đã được nhận diện**, trong những điều kiện và giới hạn được xác định. Quyết định phải dựa trên hiểu biết về kịch bản rủi ro, tài sản chịu ảnh hưởng, biện pháp kiểm soát hiện có, hậu quả có thể xảy ra, phương án thay thế, mức rủi ro tồn dư và năng lực quản trị rủi ro của tổ chức.
+**Risk acceptance** is an authorized decision that an organization will **continue operating an activity, service, or system state despite an identified remaining level of risk**, within defined conditions and limits. The decision must rest on understanding the risk scenario, affected assets, existing controls, potential consequences, alternative options, residual risk level, and the organization's risk governance capability.
 
-Trong chương **Remediation** của module **SECURITY_SECURITY_ASSURANCE**, risk acceptance là một nhánh của quá trình xử lý phát hiện bảo mật: **không phải cách đánh dấu một finding là đã được sửa**. Chương trình security assurance cần chứng minh bằng bằng chứng rằng quyết định được đưa ra theo đúng thẩm quyền, dựa trên dữ kiện đáng tin, áp dụng cho đúng phạm vi, có điều kiện giám sát, có hạn hiệu lực và được xem xét lại khi bối cảnh thay đổi.
+In the **Remediation** chapter of the **SECURITY_SECURITY_ASSURANCE** module, risk acceptance is one branch of finding treatment: **it is not a way to mark a finding as fixed**. A security assurance program must prove with evidence that the decision was made under proper authority, based on credible facts, applied to the exact scope, paired with monitoring conditions and an expiration date, and reviewed whenever context changes.
 
-Ví dụ: dịch vụ xử lý hóa đơn chưa kịp nâng cấp thư viện bị phát hiện có lỗ hổng ở một chức năng chỉ dùng nội bộ. Nhóm vận hành có thể giới hạn đường truy cập, tắt chức năng dễ bị khai thác, kiểm tra hiệu quả biện pháp giảm thiểu và đề nghị **chấp nhận rủi ro tồn dư trong một khoảng thời gian ngắn** cho tới khi triển khai bản vá. Việc chấp nhận chỉ phù hợp nếu rủi ro sau các biện pháp đó nằm trong mức có thể được phê duyệt và không trái các nghĩa vụ bắt buộc.
+Example: an invoicing service has not yet upgraded a library found to have a vulnerability in an internal-only function. Operations can restrict access paths, disable the exploitable function, test mitigation effectiveness, and propose **accepting residual risk for a short period** until the patch deploys. Acceptance is appropriate only if post-mitigation risk lies within approvable levels and does not violate mandatory obligations.
 
-Ngược lại, một API đang cho phép tenant A đọc hóa đơn của tenant B và có dấu hiệu khai thác thực tế không thể được coi “đã an toàn” chỉ vì business owner muốn giữ hệ thống hoạt động. Cần cân nhắc containment, incident response, hạn chế chức năng, sửa lỗi và yêu cầu pháp lý; quyết định rủi ro không làm biến mất nguy cơ hoặc nghĩa vụ phải thực hiện.
+Conversely, an API allowing tenant A to read tenant B's invoices with signs of active exploitation cannot be declared "safe" simply because the business owner wants to keep the system online. You must evaluate containment, incident response, feature restriction, fixing the flaw, and legal obligations; a risk decision never erases threats or mandatory duties.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt risk acceptance với remediation, mitigation, exception, risk transfer, risk avoidance và việc đánh dấu finding đã đóng.
-2. Xác định **inherent risk**, **residual risk**, risk appetite, risk tolerance và điều kiện phê duyệt.
-3. Xây hồ sơ chấp nhận rủi ro có owner, scope, phương pháp đánh giá, điều kiện, ngày hết hạn, monitoring và bằng chứng.
-4. Thiết kế biện pháp bù trừ có khả năng kiểm chứng, không chỉ ghi lời cam kết.
-5. Phân biệt quyết định quản trị rủi ro hợp lệ với trường hợp cần containment hoặc phải tuân thủ nghĩa vụ không thể miễn trừ.
-6. Theo dõi rủi ro được chấp nhận qua thời gian, trigger thay đổi, tái đánh giá và kết thúc.
-7. Viết kết luận assurance trung thực, không chuyển `RISK_ACCEPTED` thành `CONTROL_PASSED`.
+1. Distinguish risk acceptance from remediation, mitigation, exceptions, risk transfer, risk avoidance, and closing a finding.
+2. Identify **inherent risk**, **residual risk**, risk appetite, risk tolerance, and approval conditions.
+3. Build a risk acceptance record containing owner, scope, assessment method, conditions, expiration date, monitoring, and evidence.
+4. Design testable compensating measures rather than merely recording promises.
+5. Distinguish valid risk governance decisions from cases requiring containment or compliance with non-waivable obligations.
+6. Track accepted risks over time, change triggers, reassessments, and termination.
+7. Write honest assurance conclusions without turning `RISK_ACCEPTED` into `CONTROL_PASSED`.
 
-## 2. Phân biệt các lựa chọn xử lý rủi ro
+## 2. Distinguishing Risk Treatment Options
 
-Khi một finding xuất hiện, tổ chức không bắt buộc phải sửa đúng bằng một kỹ thuật duy nhất. Nhưng mỗi lựa chọn có ý nghĩa khác nhau và cần một **quyết định được ghi nhận**.
+When a finding arises, the organization is not forced into a single technical fix. Yet each option carries a distinct meaning and requires a **documented decision**.
 
-| Lựa chọn | Ý nghĩa | Ví dụ | Điều phải chứng minh |
+| Option | Meaning | Example | What Must Be Proven |
 | --- | --- | --- | --- |
-| **Remediate** | Xử lý nguyên nhân/điều kiện khiến control không đáp ứng | Sửa lỗi authorization để chặn cross-tenant access | Retest ở đúng phạm vi xác nhận lỗi không còn |
-| **Mitigate** | Giảm xác suất hoặc tác động bằng control | Chặn endpoint từ Internet, giảm quyền token, tăng detection | Control mới thực sự hoạt động và còn hiệu lực |
-| **Avoid** | Ngừng hoạt động gây rủi ro | Tắt tính năng export chưa thể bảo vệ | Không còn đường sử dụng hoặc phụ thuộc gây rủi ro đó |
-| **Transfer/share** | Chuyển hoặc chia sẻ một phần hậu quả/quyền xử lý theo thỏa thuận | Hợp đồng bảo hiểm, dịch vụ quản lý, điều khoản bồi thường | Phạm vi chuyển giao có hiệu lực và rủi ro còn lại vẫn được quản lý |
-| **Accept** | Đồng ý tiếp tục với phần rủi ro còn lại | Vận hành chức năng nội bộ dưới hạn chế trong một khoảng thời gian | Đánh giá residual risk, approval, scope và monitoring |
-| **Compensating control** | Biện pháp thay thế đáp ứng phần mục tiêu an toàn khi control chuẩn chưa dùng được | Just-in-time access và giám sát chặt khi legacy system chưa hỗ trợ cơ chế chuẩn | Khả năng giảm rủi ro được kiểm thử; không chỉ có policy |
-| **Exception/waiver** | Cho phép sai khác với một requirement đã áp dụng theo cơ chế quản trị | Miễn tạm thời một baseline, có điều kiện | Thẩm quyền, thời hạn, yêu cầu liên quan và risk decision |
+| **Remediate** | Resolve the cause/condition causing control failure | Fix authorization flaw to block cross-tenant access | Retest across exact scope confirms flaw is gone |
+| **Mitigate** | Reduce likelihood or impact via controls | Block endpoint from Internet, narrow token scope, enhance detection | New controls actually work and stay effective |
+| **Avoid** | Cease the risk-generating activity | Disable unprotectable export feature | No remaining usage path or dependency causing that risk |
+| **Transfer/share** | Shift or share part of consequences/execution via agreement | Insurance contract, managed service, indemnity clause | Transfer scope is valid and remaining risk stays managed |
+| **Accept** | Agree to proceed with remaining risk | Operate internal function under restrictions for a bounded window | Residual risk assessment, approval, scope, and monitoring |
+| **Compensating control** | Alternative measure fulfilling part of safety objective when standard control is unusable | Just-in-time access and tight monitoring where legacy system lacks standard mechanism | Risk reduction tested; not merely a written policy |
+| **Exception/waiver** | Permit deviation from an applicable requirement via governance | Temporarily exempt a baseline with conditions | Authority, duration, related requirements, and risk decision |
 
-**Một exception có thể đi kèm risk acceptance**, nhưng hai khái niệm không đồng nhất. Ngoại lệ trả lời “vì sao tạm không phải thực hiện đúng yêu cầu X”; risk acceptance trả lời “ai chấp nhận hậu quả có thể xảy ra, trong điều kiện nào và tại mức rủi ro nào”.
+**An exception may accompany risk acceptance**, yet the two concepts are not identical. An exception answers "why is requirement X temporarily not met?"; risk acceptance answers "who accepts the potential consequences, under what conditions, and at what risk level?"
 
-**Risk transfer không xóa trách nhiệm còn lại.** Một hợp đồng chuyển một phần trách nhiệm tài chính không làm dữ liệu khách hàng tự an toàn hoặc loại bỏ nghĩa vụ điều tra, báo cáo, giám sát đối tác khi có sự cố.
+**Risk transfer does not erase remaining responsibility.** A contract shifting partial financial liability does not automatically secure customer data or remove duties to investigate, report, and monitor partners during incidents.
 
-### 2.1. Bốn phát biểu phải được giữ tách biệt
+### 2.1. Four Statements That Must Stay Separate
 
-- `FINDING_OPEN`: một điều kiện hoặc hành vi không đáp ứng yêu cầu đang tồn tại.
-- `MITIGATION_VERIFIED`: có bằng chứng biện pháp giảm thiểu được triển khai và hoạt động trong phạm vi đã thử.
-- `RISK_ACCEPTED`: người được ủy quyền đã chấp nhận phần rủi ro còn lại theo điều kiện xác định.
-- `REMEDIATION_VERIFIED`: phép kiểm thử phù hợp đã xác nhận điều kiện gây finding được loại bỏ hoặc xử lý đạt tiêu chí đóng.
+- `FINDING_OPEN`: a condition or behavior failing to meet a requirement currently exists.
+- `MITIGATION_VERIFIED`: evidence confirms risk-reducing measures are deployed and operating within tested scope.
+- `RISK_ACCEPTED`: an authorized party accepted the residual risk under defined conditions.
+- `REMEDIATION_VERIFIED`: appropriate testing confirmed the finding condition was eliminated or addressed per closure criteria.
 
-Một finding có thể vừa `FINDING_OPEN`, vừa có `MITIGATION_VERIFIED` và `RISK_ACCEPTED`. Điều đó **không đồng nghĩa** `REMEDIATION_VERIFIED`.
+A finding can simultaneously be `FINDING_OPEN`, `MITIGATION_VERIFIED`, and `RISK_ACCEPTED`. That **does not mean** `REMEDIATION_VERIFIED`.
 
-## 3. Khi nào cân nhắc chấp nhận rủi ro?
+## 3. When Is Risk Acceptance Considered?
 
-Risk acceptance có thể là lựa chọn hợp lý khi tổ chức hiểu được rủi ro và có lý do thực tế để tiếp tục hoạt động. Những điều kiện thường cần được cân nhắc:
+Risk acceptance can be a rational choice when the organization understands the risk and has practical reasons to continue operating. Typically required considerations include:
 
-1. **Rủi ro đã được mô tả rõ:** asset, threat, vulnerability/control gap, attack path, consequences và scope cụ thể.
-2. **Mức tồn dư đã được đánh giá:** có evidence về control hiện có, giả định và uncertainty; không dùng một nhãn severity mơ hồ làm quyết định duy nhất.
-3. **So sánh phương án:** remediation, temporary mitigation, isolation, disable feature, thay kiến trúc hoặc tránh rủi ro đã được đánh giá.
-4. **Phù hợp risk appetite và thẩm quyền:** không vượt ngưỡng chỉ vì người sở hữu hệ thống đồng ý.
-5. **Không làm trái nghĩa vụ bắt buộc:** security assurance phải phối hợp legal/privacy/compliance khi luật, hợp đồng hoặc quy định đặt nghĩa vụ không thể đơn phương miễn trừ.
-6. **Có điều kiện kiểm soát:** monitoring, alert, access restriction, backup, response plan hoặc biện pháp bù trừ khi phù hợp.
-7. **Có giới hạn và ngày xem xét lại:** rõ expiry hoặc điều kiện kích hoạt đánh giá lại; không để ngoại lệ “vĩnh viễn” theo thói quen.
-8. **Có bằng chứng và người chịu trách nhiệm:** quyết định lưu trong registry, có review, audit trail và liên kết findings.
+1. **Clearly described risk:** assets, threats, vulnerability/control gap, attack path, consequences, and exact scope.
+2. **Assessed residual level:** evidence of existing controls, assumptions, and uncertainty; never rely on a vague severity label alone.
+3. **Evaluated alternatives:** remediation, temporary mitigation, isolation, disabling features, redesign, or risk avoidance assessed.
+4. **Aligned with risk appetite and authority:** do not exceed thresholds merely because the system owner agrees.
+5. **No breach of mandatory obligations:** security assurance must coordinate with legal/privacy/compliance when laws, contracts, or regulations impose non-waivable duties.
+6. **Controlling conditions:** monitoring, alerts, access restrictions, backups, response plans, or compensating measures as appropriate.
+7. **Limits and review dates:** clear expiry or reassessment triggers; never create "permanent" exceptions out of habit.
+8. **Evidence and accountability:** decision stored in a register with review, audit trail, and linked findings.
 
-Nếu thiếu thông tin quan trọng về bề mặt tấn công, dữ liệu đang bị lộ hoặc nguồn giám sát, tổ chức có thể **chưa đủ căn cứ** để chấp nhận. Trạng thái phù hợp là `INSUFFICIENT_INFORMATION` hoặc `PENDING_ASSESSMENT` và cần hành động giảm rủi ro thích hợp trong khi điều tra.
+If key information about attack surface, exposed data, or monitoring sources is missing, the organization may lack **sufficient basis to accept**. The appropriate status is `INSUFFICIENT_INFORMATION` or `PENDING_ASSESSMENT`, paired with appropriate risk reduction while investigating.
 
-### 3.1. Những tình huống cần escalation khác với quy trình acceptance thông thường
+### 3.1. Situations Requiring Escalation Outside Routine Acceptance
 
-| Tình huống | Vì sao không thể chỉ “ký chấp nhận”? | Hướng xử lý |
+| Situation | Why You Cannot Simply "Sign Acceptance" | Action Approach |
 | --- | --- | --- |
-| Có khai thác đang diễn ra | Rủi ro không còn chỉ là giả thuyết | Incident response, containment, forensics, bảo vệ bằng chứng |
-| Có khả năng lộ dữ liệu khách hàng đáng kể | Ảnh hưởng đến bên không trực tiếp chấp thuận | Risk owner, security, privacy/legal, business response |
-| Trái nghĩa vụ bắt buộc không cho phép miễn | Quyết định nội bộ không làm mất nghĩa vụ | Legal/compliance review, bắt buộc khắc phục hoặc ngừng hoạt động |
-| Safety hoặc availability trọng yếu bị đe dọa | Tác động vượt phạm vi người phê duyệt thông thường | Kích hoạt governance/escalation đặc biệt |
-| Không biết nguồn dữ liệu nào đang bị truy cập | Không đánh giá được residual risk đáng tin | Hạn chế quyền/luồng, điều tra và bổ sung evidence |
-| Rủi ro vượt appetite và không có thẩm quyền | Ký tên sai cấp không hợp thức hóa quyết định | Escalate tới cấp quản trị phù hợp hoặc thay phương án xử lý |
-| Compensating control bị tắt hoặc không kiểm chứng được | Giả định giảm rủi ro không còn đúng | Invalidate decision theo điều kiện đã thỏa thuận |
+| Active exploitation underway | Risk is no longer hypothetical | Incident response, containment, forensics, preserve evidence |
+| Significant risk of customer data exposure | Affects parties not consenting directly | Risk owner, security, privacy/legal, business response |
+| Violates non-waivable mandatory obligation | Internal decision does not remove duty | Legal/compliance review; mandate fix or halt operation |
+| Critical safety or availability threatened | Impact exceeds routine approver authority | Trigger special governance/escalation |
+| Unknown which data sources are accessed | Cannot credibly assess residual risk | Restrict permissions/flows, investigate, gather evidence |
+| Risk exceeds appetite and lacks authority | Wrong-level signature does not legitimize decision | Escalate to appropriate governance level or change treatment |
+| Compensating control disabled or untestable | Risk-reduction assumptions no longer hold | Invalidate decision per agreed conditions |
 
-Một chính sách nội bộ có thể quy định **những tình huống không được phép acceptance** dù có lãnh đạo đồng ý ở cấp thông thường. Phải áp dụng chính sách thực tế và nghĩa vụ bắt buộc có liên quan.
+An internal policy may specify **categories prohibited from acceptance** even if routine leadership agrees. Always enforce actual policies and applicable mandatory obligations.
 
-## 4. Inherent risk, current risk và residual risk
+## 4. Inherent Risk, Current Risk, and Residual Risk
 
-Để ra quyết định, cần tách mức nguy cơ trước/sau control, cùng các điều không chắc chắn.
+To decide properly, separate pre- and post-control risk levels along with uncertainties.
 
-- **Inherent risk:** rủi ro trước khi xét các controls cụ thể thuộc phạm vi đánh giá, theo phương pháp tổ chức sử dụng.
-- **Current risk:** rủi ro dựa trên hệ thống và controls **đã xác minh đang vận hành** ở thời điểm đánh giá.
-- **Residual risk:** rủi ro còn lại sau khi áp dụng những biện pháp xử lý/giảm thiểu được đề xuất hoặc đã thực hiện, trong bối cảnh xác định.
-- **Target risk:** mức mong muốn đạt được sau remediation dài hạn; chưa thể xem là mức hiện tại nếu chưa có evidence triển khai.
+- **Inherent risk:** risk before accounting for specific controls in assessment scope, per organizational methodology.
+- **Current risk:** risk based on systems and controls **verified operating** at assessment time.
+- **Residual risk:** risk remaining after applying proposed or implemented treatments/mitigations within a defined context.
+- **Target risk:** desired level after long-term remediation; never claim it as current risk without implementation evidence.
 
-Không nên tự hạ residual risk chỉ vì một remediation task đã được tạo. Phải biết biện pháp nào **đã triển khai, đã kiểm tra, có thể bị bypass hay không và bao phủ đúng tài sản nào**.
+Do not lower residual risk merely because a remediation task was opened. Know which measures **are deployed, tested, unbypassable, and cover the exact assets**.
 
-### 4.1. Ví dụ thang định tính nội bộ
+### 4.1. Internal Qualitative Scale Example
 
-Một tổ chức *giả định* chấm likelihood và impact theo thang `1–5`, với điểm tổng `likelihood × impact` để hỗ trợ thảo luận:
+A *hypothetical* organization scores likelihood and impact on a `1–5` scale, using `likelihood × impact` as a discussion aid:
 
-| Giai đoạn | Likelihood | Impact | Điểm | Giải thích |
+| Stage | Likelihood | Impact | Score | Explanation |
 | --- | ---: | ---: | ---: | --- |
-| Inherent, không xét control trong mô hình | 3 | 4 | 12 | Khả năng xảy ra ở mức 3, hậu quả ở mức 4 |
-| Hiện tại, trước mitigation mới | 3 | 4 | 12 | Control hiện hữu chưa giảm được kịch bản đủ tin cậy |
-| Sau hạn chế network và token scope **đã kiểm chứng** | 2 | 4 | 8 | Dự kiến/quan sát likelihood giảm, hậu quả nếu vẫn xảy ra không giảm |
-| Sau sửa nguyên nhân và retest | Cần đánh giá lại | Cần đánh giá lại | Không điền trước | Mức mới chỉ xác lập khi có bằng chứng thực tế |
+| Inherent, excluding controls in model | 3 | 4 | 12 | Likelihood rated 3, consequence rated 4 |
+| Current, prior to new mitigation | 3 | 4 | 12 | Existing controls do not credibly reduce the scenario |
+| After **verified** network and token scope limits | 2 | 4 | 8 | Observed/expected likelihood drops; consequence if it still happens stays unchanged |
+| After root-cause fix and retest | Reassess | Reassess | Do not pre-fill | New level established only once real evidence exists |
 
-Trong ví dụ này, phép nhân là **thang xếp hạng tương đối**, không phải xác suất tổn thất tiền tệ. Điểm `12` không có nghĩa 12% xảy ra; điểm `8` không phải “an toàn 8/25”. Việc likelihood giảm từ 3 xuống 2 cần **lập luận và bằng chứng** về giảm đường khai thác, không chỉ là phép tính.
+Here, multiplication is a **relative ranking scale**, not monetary loss probability. Score `12` does not mean a 12% chance; score `8` does not mean "8/25 safe." Dropping likelihood from 3 to 2 requires **reasoning and evidence** of reduced exploit paths, not just arithmetic.
 
-### 4.2. Rủi ro không chắc chắn
+### 4.2. Risk Uncertainty
 
-Nếu scanner phát hiện một CVE nhưng chưa xác định code path có thể truy cập, đừng giả định “không khai thác được”. Ghi những yếu tố chưa kiểm chứng và thiết kế bước điều tra.
+If a scanner flags a CVE without confirming a reachable code path, do not assume "unexploitable." Record unverified factors and design investigative steps.
 
-Nếu một endpoint có thể đọc chéo tenant trong test, không nên chấm likelihood thấp chỉ vì chưa thấy alert. **Không có alert có thể do monitoring thiếu coverage**, không chứng minh không có truy cập trái phép.
+If an endpoint reads cross-tenant in tests, do not score likelihood low just because no alerts appeared. **Zero alerts may reflect missing monitoring coverage**, not absence of unauthorized access.
 
-Một đánh giá tốt có thể ghi `confidence=MEDIUM`, `unknowns=[service-token scope chưa đối chiếu, vendor log thiếu]` và gắn điều kiện phải hoàn thiện trước khi ra quyết định.
+A sound assessment may record `confidence=MEDIUM`, `unknowns=[service-token scope unreconciled, vendor logs missing]` and require resolution before deciding.
 
-## 5. Risk appetite, risk tolerance và acceptance threshold
+## 5. Risk Appetite, Risk Tolerance, and Acceptance Thresholds
 
-**Risk appetite** là mức độ hoặc loại rủi ro tổ chức sẵn sàng chịu đựng để đạt mục tiêu, thường do cấp quản trị xác lập. **Risk tolerance** có thể mô tả biên độ chấp nhận quanh mục tiêu hoặc giới hạn cụ thể cho từng loại hoạt động. **Acceptance threshold** là quy tắc vận hành cho biết khi nào một hồ sơ có thể được xét chấp nhận và ở cấp nào.
+**Risk appetite** is the amount or type of risk an organization is willing to bear to achieve objectives, typically set by executive governance. **Risk tolerance** can describe acceptable variance around targets or specific operational limits. **Acceptance threshold** is the operational rule indicating when a case may be considered for acceptance and at what authority tier.
 
-Chúng có quan hệ nhưng không hoàn toàn đồng nghĩa. Trong thực tế, các khái niệm có thể được định nghĩa khác nhau trong chính sách doanh nghiệp; hãy dùng thuật ngữ nhất quán với governance đã được phê duyệt.
+They relate closely yet are not wholly synonymous. In practice, enterprise policies may define them differently; stay consistent with approved governance terminology.
 
-### 5.1. Ví dụ ma trận thẩm quyền giả định
+### 5.1. Hypothetical Authority Matrix Example
 
-| Mức rủi ro tồn dư | Khả năng acceptance | Người/phân cấp xem xét | Điều kiện bổ sung |
+| Residual Risk Level | Acceptance Eligibility | Reviewer / Tier | Additional Conditions |
 | --- | --- | --- | --- |
-| **Low** | Có thể xem xét theo quy trình chuẩn | Service/business risk owner được ủy quyền | Scope, thời hạn và evidence |
-| **Medium** | Cần review kỹ và giới hạn | Risk owner + security reviewer | Compensating control, monitoring, plan |
-| **High** | Chỉ theo cơ chế ngoại lệ đặc biệt nếu policy cho phép | Cấp có thẩm quyền cao hơn, có thể risk committee | Lý do không còn phương án tốt hơn, biện pháp giảm thiểu và rà soát thường xuyên |
-| **Critical / prohibited category** | Có thể bị cấm acceptance trong chính sách thông thường | Escalation theo governance và nghĩa vụ bắt buộc | Containment, avoidance, remediation hoặc xử lý khác |
+| **Low** | Eligible via standard workflow | Authorized service/business risk owner | Scope, duration, and evidence |
+| **Medium** | Requires thorough, bounded review | Risk owner + security reviewer | Compensating controls, monitoring, plan |
+| **High** | Only via special exception if policy permits | Higher authority, potentially risk committee | Justification why no better option exists, mitigations, frequent reviews |
+| **Critical / prohibited category** | May be barred from routine acceptance by policy | Escalate per governance and mandatory duties | Containment, avoidance, remediation, or other treatment |
 
-Bảng chỉ là **mẫu thiết kế**, không phải quy tắc chung. Không tự suy “CISO luôn có quyền chấp nhận mọi rủi ro”; thẩm quyền phụ thuộc policy, phân cấp tổ chức, mức ảnh hưởng, nghĩa vụ pháp lý và người thực sự sở hữu hậu quả kinh doanh.
+This table is a **design template**, not a universal rule. Never assume "the CISO can always accept any risk"; authority depends on policy, org hierarchy, impact, legal duties, and who actually owns the business consequences.
 
-### 5.2. Risk appetite không phải một điểm tổng duy nhất
+### 5.2. Risk Appetite Is Not One Composite Score
 
-Ngay cả khi hai vấn đề cùng điểm `8`, tổ chức có thể không cho phép chấp nhận rủi ro ảnh hưởng quyền riêng tư hoặc an toàn con người, nhưng cho phép rủi ro tài liệu ở sandbox. Cần quy tắc **hard stops** theo loại hậu quả, độ nhạy cảm dữ liệu, tài sản trọng yếu hoặc cam kết hợp đồng bên cạnh risk score.
+Even if two issues both score `8`, an organization might disallow accepting privacy or human-safety risks while permitting documentation risks in a sandbox. Alongside risk scores, enforce **hard stops** based on consequence type, data sensitivity, critical assets, or contractual commitments.
 
-### 5.3. Tổng hợp rủi ro được chấp nhận
+### 5.3. Aggregating Accepted Risks
 
-Mười ngoại lệ “Low” trên cùng shared identity provider có thể tạo rủi ro hệ thống lớn hơn từng ngoại lệ riêng lẻ. Risk owner cần xem:
+Ten "Low" exceptions on the same shared identity provider can create systemic risk exceeding each individual item. The risk owner must check:
 
-- Nhiều exceptions cùng phụ thuộc một control và có common failure mode không?
-- Có cùng service account, key, cloud account, subprocessor hay recovery site không?
-- Nhiều đường bypass nhỏ có thể kết hợp thành attack chain lớn không?
-- Đã có rủi ro cùng loại được chấp nhận nhưng chưa hết hạn không?
-- Tác động tổng có vượt risk appetite dù từng mục nhỏ hơn threshold không?
+- Do multiple exceptions rely on one control with a common failure mode?
+- Do they share a service account, key, cloud account, subprocessor, or recovery site?
+- Can several minor bypasses combine into a major attack chain?
+- Are similar risks already accepted and unexpired?
+- Does aggregate impact exceed risk appetite even when each item sits below threshold?
 
-**Không đánh giá acceptance hoàn toàn độc lập theo ticket** khi cùng tác động đến tài sản hoặc mục tiêu bảo mật chung.
+**Never evaluate acceptances solely per isolated ticket** when they affect shared assets or security objectives.
 
-## 6. Ai có quyền chấp nhận rủi ro?
+## 6. Who Holds Authority to Accept Risk?
 
-Quyết định phải do người được tổ chức ủy quyền **chịu trách nhiệm với tác động rủi ro**, không mặc định thuộc về người viết ticket, developer sửa lỗi hoặc reviewer security.
+Decisions must come from those authorized by the organization to **bear accountability for risk impact**, never defaulting to the ticket writer, fix developer, or security reviewer.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Business/risk owner** | Chịu trách nhiệm rủi ro nghiệp vụ, ra quyết định nếu có thẩm quyền |
-| **Asset/service owner** | Xác định phạm vi và hệ thống ảnh hưởng, kế hoạch vận hành, owner thực thi |
-| **Control owner** | Giải thích control không đạt, biện pháp bù trừ và khả năng khắc phục |
-| **Security assurance/reviewer** | Kiểm chứng rủi ro, evidence, scope, tính đầy đủ của điều kiện; đưa ý kiến độc lập phù hợp |
-| **Risk management function** | Đảm bảo quy trình, risk appetite, phân cấp, risk register và xu hướng tổng hợp |
-| **Legal/privacy/compliance** | Xem nghĩa vụ pháp lý, hợp đồng, dữ liệu và phạm vi không thể miễn trừ khi áp dụng |
-| **Internal audit** | Có thể đánh giá độc lập quy trình và chất lượng bằng chứng theo kế hoạch kiểm toán |
-| **Incident commander / SecOps** | Điều phối phản ứng khi phát hiện exploitation hoặc sự cố đang diễn ra |
-| **Risk committee/cấp quản trị** | Quyết định các trường hợp vượt thẩm quyền thông thường theo governance |
+| **Business/risk owner** | Bears business risk accountability; makes decisions if authorized |
+| **Asset/service owner** | Defines scope and affected systems, operational plan, execution owner |
+| **Control owner** | Explains failing control, compensating measures, and fix feasibility |
+| **Security assurance/reviewer** | Verifies risk, evidence, scope, condition adequacy; gives independent opinion |
+| **Risk management function** | Ensures process, risk appetite, escalation tiers, register, and aggregate trends |
+| **Legal/privacy/compliance** | Reviews legal, contractual, data duties, and non-waivable boundaries |
+| **Internal audit** | Independently assesses process and evidence quality per audit plan |
+| **Incident commander / SecOps** | Coordinates response if exploitation or active incident emerges |
+| **Risk committee / executive tier** | Decides cases exceeding routine authority per governance |
 
-### 6.1. Phân tách nhiệm vụ
+### 6.1. Segregation of Duties
 
-Một người có thể đề nghị chấp nhận rủi ro vì hiểu rõ khó khăn kỹ thuật; nhưng **không nên vừa là người đề xuất, người tự đánh giá mọi evidence, vừa là người duy nhất phê duyệt rủi ro lớn**. Segregation of duties làm giảm thiên lệch “rẻ hơn nếu không sửa”.
+One person may propose risk acceptance given technical constraints; yet **the same person must not be proposer, sole evaluator of all evidence, and sole approver of major risk**. Segregation of duties curbs the bias that "not fixing is cheaper."
 
-Security reviewer có thể đưa ra kết luận `NOT_RECOMMENDED`, nhưng quyết định cuối cần theo thẩm quyền. Nếu lãnh đạo phê duyệt ngoài khuyến nghị security, lưu rõ **lý do, điều kiện, residual risk và ý kiến bất đồng**, không viết lại review thành “security confirmed safe”.
+A security reviewer can issue `NOT_RECOMMENDED`, while final authority follows governance. If leadership approves over security's objection, record explicitly **rationale, conditions, residual risk, and dissenting opinion**—never rewrite the review to say "security confirmed safe."
 
-### 6.2. Người sở hữu phải có quyền tác động
+### 6.2. Owners Must Have Authority to Act
 
-Nếu risk owner không thể cấp nguồn lực, hạn chế chức năng hoặc yêu cầu remediation, tổ chức cần làm rõ cơ chế ủy quyền và escalation. Một người chỉ có tên trên biểu mẫu nhưng không nhận trách nhiệm thực tế sẽ khiến acceptance biến thành thủ tục.
+If a risk owner cannot allocate resources, restrict features, or mandate remediation, clarify delegation and escalation mechanisms. A name on a form lacking real accountability turns acceptance into rubber-stamping.
 
-## 7. Phạm vi quyết định phải nhỏ và kiểm tra được
+## 7. Decision Scope Must Be Narrow and Testable
 
-Một hồ sơ yếu thường ghi “chấp nhận rủi ro về bảo mật cho ứng dụng A”. Phạm vi quá rộng khiến khó hiểu điều gì được phép, điều gì vẫn phải xử lý.
+A weak record states "accept security risk for Application A." Overly broad scope obscures what is permitted versus what still needs fixing.
 
-| Chiều phạm vi | Ví dụ cụ thể |
+| Scope Dimension | Concrete Example |
 | --- | --- |
-| **Service/capability** | `invoice-export` của nền tảng thanh toán |
-| **Environment** | Production, không bao gồm sandbox và các workload khác |
-| **Deployment/build** | Release/digest hiện tại, với quy tắc re-evaluate khi đổi |
-| **Account/region/tenant** | Một cloud account, một region, danh sách tenant trong scope |
-| **Asset/identity** | Một service token hoặc nhóm API endpoint cụ thể |
-| **Data classification** | Metadata hóa đơn không chứa nội dung thanh toán, theo kiểm chứng |
-| **Failure/threat scenario** | Token bị lộ có thể đọc metadata ngoài vai trò cần thiết |
-| **Duration** | Từ thời điểm phê duyệt tới mốc hết hạn |
-| **Conditions** | Chặn egress không cần thiết, allowlist, logging và alert |
-| **Exclusions** | Không cho phép đọc nội dung hóa đơn chéo tenant; không áp dụng cho export API mới |
+| **Service/capability** | `invoice-export` within the payment platform |
+| **Environment** | Production only, excluding sandbox and other workloads |
+| **Deployment/build** | Current release/digest, with rule to re-evaluate upon change |
+| **Account/region/tenant** | Specific cloud account, specific region, listed in-scope tenants |
+| **Asset/identity** | Specific service token or set of API endpoints |
+| **Data classification** | Invoice metadata excluding payment contents, as verified |
+| **Failure/threat scenario** | Compromised token could read metadata beyond needed role |
+| **Duration** | From approval timestamp to expiration date |
+| **Conditions** | Block unneeded egress, allowlist, logging, and alerts |
+| **Exclusions** | No cross-tenant invoice content reads; excludes new export APIs |
 
-Nếu quyết định dựa trên giả định “chỉ ảnh hưởng metadata” mà điều tra phát hiện có thể truy cập dữ liệu hóa đơn đầy đủ, hồ sơ **không còn áp dụng** cho rủi ro mới. Trigger phải đưa trường hợp về trạng thái đánh giá lại hoặc vô hiệu acceptance.
+If a decision rests on the assumption "metadata only" and investigation reveals full invoice data is accessible, the record **no longer covers** the new risk. Triggers must move the case to reassessment or invalidate acceptance.
 
-### 7.1. Tránh scope creep
+### 7.1. Avoiding Scope Creep
 
-Mỗi lần sản phẩm thêm API, region, tenant, data type hoặc subprocessor, cần xem phạm vi acceptance còn khớp không. Đừng tự kéo dài một quyết định từ dịch vụ thử nghiệm sang production, hoặc từ một account sang mọi account.
+Whenever a product adds APIs, regions, tenants, data types, or subprocessors, verify whether acceptance scope still fits. Never stretch a sandbox acceptance to production, or one account to every account.
 
-Nguyên tắc ưu tiên là **giới hạn có thể kiểm chứng**, cho phép business tiếp tục trong phạm vi được ủy quyền thay vì biến một ngoại lệ thành “vé thông hành” cho cả hệ thống.
+Prioritize **verifiable boundaries**, allowing business continuity within authorized limits rather than turning one exception into a system-wide "free pass."
 
-## 8. Compensating controls: cần kiểm chứng hiệu quả, không chỉ tuyên bố
+## 8. Compensating Controls: Verify Effectiveness, Not Just Claims
 
-**Compensating control** là biện pháp thay thế nhằm giảm rủi ro khi yêu cầu hoặc control chuẩn chưa thể triển khai đúng hạn. Một biện pháp bù trừ không nhất thiết mang lại mức bảo vệ tương đương hoàn toàn; phải đánh giá nó giải quyết những bước nào trong attack path.
+A **compensating control** is an alternative measure reducing risk when the standard requirement or control cannot deploy on time. Compensation need not deliver identical protection; evaluate which attack-path steps it actually addresses.
 
-### 8.1. Ví dụ với service token quá rộng
+### 8.1. Example: Over-Privileged Service Token
 
-Rủi ro: một service token của dịch vụ xuất dữ liệu có thể đọc nhiều loại metadata hơn nhu cầu.
+Risk: an export-worker service token can read more metadata categories than required.
 
-| Biện pháp | Tác dụng dự kiến | Kiểm chứng cần có | Hạn chế |
+| Measure | Intended Effect | Required Verification | Limitations |
 | --- | --- | --- | --- |
-| Giới hạn endpoint allowlist | Giảm đường gọi ngoài chức năng cần thiết | Request tới endpoint cấm bị từ chối từ chính workload | Không bảo đảm token không bị dùng trong endpoint còn cho phép |
-| Restrict network egress/ingress | Giảm bề mặt có thể khai thác | Network policy effective-state và thử đường bị chặn | Kẻ tấn công trong cùng trust boundary vẫn có thể hoạt động |
-| Thay token bằng short-lived credentials | Giảm thời gian lộ credential có giá trị | Token expiry/rotation và negative test token cũ | Chưa chắc giải quyết quyền quá rộng khi token còn sống |
-| Tăng audit và detection | Rút ngắn thời gian phát hiện truy cập bất thường | Synthetic event end-to-end tới alert và on-call | Detection không trực tiếp chặn truy cập đã xảy ra |
-| Cắt/tắt tính năng nhạy cảm | Loại bỏ hoặc giảm attack path | Kiểm tra routing, worker, queue và callback không còn tác dụng phụ | Có thể ảnh hưởng mục tiêu nghiệp vụ |
-| Review quyền thủ công tăng tần suất | Phát hiện sai lệch theo lịch | Record review, diff, owner và remediation | Không thay được enforcement liên tục |
+| Endpoint allowlist restriction | Narrows callable paths beyond needed function | Requests to forbidden endpoints denied from the workload itself | Does not stop token abuse within allowed endpoints |
+| Restrict network egress/ingress | Shrinks reachable attack surface | Effective network policy state and denied-path tests | Attackers inside the same trust boundary can still act |
+| Replace token with short-lived credentials | Shrinks exposure window of valid credentials | Token expiry/rotation and negative test on old tokens | Does not fix excessive permissions while token lives |
+| Enhance audit and detection | Cuts time to detect anomalous access | End-to-end synthetic event to alert and on-call | Detection does not directly block access already taken |
+| Cut/disable sensitive features | Removes or shrinks attack path | Verify routing, workers, queues, callbacks leave no side effects | May impact business objectives |
+| Increase manual permission reviews | Catches drift on schedule | Review records, diffs, owner, and remediation | Cannot replace continuous enforcement |
 
-**Biện pháp bù trừ phải có acceptance criteria.** “Chúng tôi bật monitoring” không đủ để kết luận likelihood giảm nếu collector mất dữ liệu hoặc alert không tới người xử lý.
+**Compensating measures need acceptance criteria.** "We turned on monitoring" proves nothing about lower likelihood if collectors drop data or alerts miss responders.
 
-### 8.2. Control bù trừ có thể thất bại sau khi được chấp thuận
+### 8.2. Compensating Controls Can Fail After Approval
 
-Một risk acceptance có thể được phê duyệt khi WAF rule và source audit còn hoạt động. Sau một thay đổi hạ tầng, WAF bị bypass hoặc log collector mất quyền. Khi đó **căn cứ đánh giá residual risk đã thay đổi**. Hồ sơ phải được đánh giá lại, có thể yêu cầu containment, chứ không giữ trạng thái `APPROVED` chỉ vì chưa tới ngày hết hạn.
+Risk acceptance may be approved while WAF rules and source audits operate. After an infrastructure change, WAF is bypassed or the log collector loses permissions. **The basis for residual risk has shifted.** Reassess immediately—potentially requiring containment—rather than leaving status `APPROVED` just because expiry hasn't arrived.
 
-### 8.3. Tránh double-count hiệu quả
+### 8.3. Avoid Double-Counting Effectiveness
 
-Nếu hai controls phụ thuộc cùng network proxy hoặc cùng alert pipeline, không thể giả định chúng là hai lớp độc lập. Threat model cần kiểm tra common-mode failure, khả năng attacker né kiểm soát và coverage của negative tests.
+If two controls share the same network proxy or alert pipeline, do not treat them as two independent layers. Threat models must check common-mode failures, control evasion, and negative test coverage.
 
-## 9. Quy trình từ finding đến quyết định risk acceptance
+## 9. Workflow from Finding to Risk Acceptance Decision
 
-Một chu trình có thể được thiết kế theo các bước rõ trách nhiệm:
+A workflow can follow clear accountability steps:
 
 ```mermaid
 flowchart TD
-    A["Finding và risk scenario được xác minh"] --> B["Triage: scope, impact, likelihood, uncertainty"]
-    B --> C["Đánh giá phương án sửa, giảm thiểu, tránh"]
-    C --> D["Thử compensating controls và residual risk"]
-    D --> E{"Phù hợp nghĩa vụ, appetite, thẩm quyền?"}
-    E -- "Không / chưa rõ" --> X["Contain / remediate / escalate / bổ sung evidence"]
-    E -- "Có thể xem xét" --> F["Hồ sơ acceptance: scope, expiry, điều kiện, owner"]
-    F --> G["Security/legal review phù hợp"]
-    G --> H{"Risk owner có thẩm quyền phê duyệt?"}
-    H -- "Không" --> X
-    H -- "Có" --> I["APPROVED_WITH_CONDITIONS"]
+    A["Finding and risk scenario verified"] --> B["Triage: scope, impact, likelihood, uncertainty"]
+    B --> C["Evaluate fix, mitigate, avoid options"]
+    C --> D["Test compensating controls and residual risk"]
+    D --> E{"Aligns with obligations, appetite, authority?"}
+    E -- "No / unclear" --> X["Contain / remediate / escalate / gather evidence"]
+    E -- "Eligible for consideration" --> F["Acceptance record: scope, expiry, conditions, owner"]
+    F --> G["Appropriate security/legal review"]
+    G --> H{"Authorized risk owner approves?"}
+    H -- "No" --> X
+    H -- "Yes" --> I["APPROVED_WITH_CONDITIONS"]
     I --> J["Monitor + review + remediation plan"]
-    J --> K{"Hết hạn / trigger / control fail?"}
-    K -- "Có" --> L["REASSESS / EXPIRE / REVOKE"]
+    J --> K{"Expired / trigger / control fail?"}
+    K -- "Yes" --> L["REASSESS / EXPIRE / REVOKE"]
     L --> C
-    K -- "Chưa" --> J
-    J --> M["Fix và retest đạt"]
-    M --> N["VERIFIED_REMEDIATED; đóng acceptance có audit trail"]
+    K -- "No" --> J
+    J --> M["Fix and retest pass"]
+    M --> N["VERIFIED_REMEDIATED; close acceptance with audit trail"]
 ```
 
-Sơ đồ này có **hai nhánh khác nhau**: một nhánh quyết định chấp nhận rủi ro tạm thời, một nhánh kiểm chứng remediation. Risk acceptance không phải bước bắt buộc trong mọi finding; finding có thể được sửa nhanh, cô lập hoặc loại bỏ exposure mà không cần acceptance.
+This diagram has **two distinct branches**: one deciding temporary risk acceptance, one verifying remediation. Risk acceptance is not mandatory for every finding; findings may be fixed rapidly, isolated, or have exposure eliminated without acceptance.
 
-### 9.1. Bước 1 — Xác minh finding và threat scenario
+### 9.1. Step 1 — Verify Finding and Threat Scenario
 
-- Ghi nguồn phát hiện, ID, thời điểm, bằng chứng và mức độ tin cậy.
-- Nêu asset/dữ liệu/tenant, điểm yếu, quyền attacker cần có, đường khai thác và hậu quả.
-- Xác định dấu hiệu khai thác thực tế; nếu có, xem incident response phù hợp.
-- Kiểm tra finding trùng hoặc có chung root cause, tránh che rủi ro tổng.
-- Phân biệt **đã có bằng chứng control fail** với **chưa có evidence để biết control có hoạt động không**.
+- Record detection source, ID, timestamp, evidence, and confidence.
+- State affected assets/data/tenants, weakness, required attacker privileges, exploit path, and consequences.
+- Check for signs of real-world exploitation; if found, initiate appropriate incident response.
+- Check duplicate or shared-root-cause findings to avoid hiding aggregate risk.
+- Distinguish **evidenced control failure** from **missing evidence of whether the control works**.
 
-### 9.2. Bước 2 — So sánh lựa chọn xử lý
+### 9.2. Step 2 — Compare Treatment Options
 
-Lập ít nhất các phương án khả thi: sửa ngay, giảm thiểu tạm, tắt tính năng, hạn chế người dùng/phạm vi, thay service/architecture hoặc chấp nhận trong thời hạn. Với mỗi phương án ghi:
+Outline viable options: immediate fix, interim mitigation, feature shutdown, user/scope restriction, service/architecture change, or time-bound acceptance. For each option record:
 
-- Mức giảm rủi ro có thể chứng minh và phần còn lại.
-- Ảnh hưởng nghiệp vụ, downtime, dependency và chi phí.
-- Thời gian triển khai, thời gian kiểm chứng và rủi ro thay đổi.
-- Những quyền hoặc nghĩa vụ mà lựa chọn không giải quyết.
-- Bằng chứng dùng để so sánh và những giả định chưa chắc chắn.
+- Demonstrable risk reduction and remaining portion.
+- Business impact, downtime, dependencies, and cost.
+- Implementation time, verification time, and change risk.
+- Rights or obligations left unaddressed.
+- Comparison evidence and uncertain assumptions.
 
-Không nên đưa ra lựa chọn giả “hoặc không sửa, hoặc ngừng toàn công ty” khi còn phương án giảm quyền, cô lập endpoint hay triển khai hotfix.
+Avoid false binaries like "either don't fix or shut down the whole company" when privilege reduction, endpoint isolation, or hotfixes exist.
 
-### 9.3. Bước 3 — Kiểm tra ngưỡng và quyền hạn
+### 9.3. Step 3 — Check Thresholds and Authority
 
-Cần đối chiếu risk appetite, policy exception, legal/privacy/contract obligations và tổng rủi ro liên quan. Nếu không đạt, điều chỉnh phương án hoặc escalation. **Không tự hạ severity** để đủ điều kiện phê duyệt.
+Check against risk appetite, policy exceptions, legal/privacy/contract obligations, and aggregate risk. If unmet, adjust options or escalate. **Never lower severity** just to qualify for approval.
 
-### 9.4. Bước 4 — Phê duyệt có điều kiện
+### 9.4. Step 4 — Conditional Approval
 
-Decision record phải nêu **đúng người, đúng phạm vi, mốc hiệu lực, mốc hết hạn, biện pháp yêu cầu, deadline và trigger thu hồi**. Nếu cần chữ ký điện tử hoặc workflow đặc thù, tuân thủ hệ thống doanh nghiệp.
+The decision record must specify **exact approver, exact scope, effective time, expiration time, required measures, deadlines, and revocation triggers**. Use corporate e-signature or workflow tools where mandated.
 
-### 9.5. Bước 5 — Theo dõi và kết thúc
+### 9.5. Step 5 — Monitor and Conclude
 
-Giữ finding mở hoặc ở trạng thái quản trị rủi ro phù hợp, tiếp tục đo aging và kiểm chứng controls. Khi remediation đạt, ghi retest evidence rồi đóng phần rủi ro đã được xử lý. Nếu rủi ro tăng, decision có thể bị thu hồi hoặc yêu cầu phê duyệt lại **trước expiry**.
+Keep the finding open or in an appropriate risk-governance state, continuing aging measurement and control checks. When remediation passes, record retest evidence and close the treated risk. If risk climbs, revoke or require re-approval **before expiry**.
 
-## 10. Mẫu hồ sơ risk acceptance cần có những trường nào?
+## 10. Required Fields in a Risk Acceptance Record
 
-| Trường | Ý nghĩa và tiêu chí |
+| Field | Meaning and Criteria |
 | --- | --- |
-| `decision_id` | ID duy nhất, version và trạng thái |
-| `finding_ids`, `risk_id` | Liên kết findings và risk register có nguồn |
-| `service`, `assets`, `environment` | Scope và tính trọng yếu |
-| `data_types`, `business_process` | Tài sản/nghiệp vụ chịu hậu quả |
+| `decision_id` | Unique ID, version, and status |
+| `finding_ids`, `risk_id` | Links to sourced findings and risk register |
+| `service`, `assets`, `environment` | Scope and criticality |
+| `data_types`, `business_process` | Assets/processes bearing consequences |
 | `risk_scenario` | Threat, vulnerability, exploit path, outcome |
-| `inherent/current/residual_risk` | Mức rủi ro và phương pháp đánh giá |
-| `uncertainty`, `assumptions` | Điều chưa biết và điều kiện để lập luận đúng |
-| `policy_refs`, `obligations` | Internal standards, contractual/legal constraints liên quan |
-| `alternative_options` | Lựa chọn đã xem và lý do chưa áp dụng |
-| `compensating_controls` | Biện pháp thực tế và evidence chứng minh hiệu quả |
-| `acceptance_criteria` | Điều kiện để được vận hành và hard stop |
-| `requested_by`, `recommended_by` | Người đề nghị và người thẩm định |
-| `approved_by`, `approval_authority` | Người được ủy quyền chịu trách nhiệm |
-| `effective_at`, `expires_at` | Cửa sổ hiệu lực chính xác có timezone |
-| `review_at`, `change_triggers` | Lịch và sự kiện bắt buộc xem lại |
-| `remediation_owner`, `target_fix_at` | Người sửa và mục tiêu khắc phục |
-| `monitoring_owner`, `detection_ref` | Người theo dõi và nguồn tín hiệu |
-| `evidence_refs`, `review_record` | Nguồn độc lập, thời kỳ, người kiểm tra |
-| `renewal_history`, `risk_decision_history` | Số lần gia hạn, lý do, thay đổi |
-| `termination_conditions` | Khi nào tự hết hiệu lực/thu hồi |
-| `reporting_visibility` | Đưa vào các báo cáo risk/assurance nào |
+| `inherent/current/residual_risk` | Risk levels and assessment method |
+| `uncertainty`, `assumptions` | Unknowns and conditions for argument validity |
+| `policy_refs`, `obligations` | Applicable internal standards, contractual/legal constraints |
+| `alternative_options` | Evaluated options and reasons not chosen |
+| `compensating_controls` | Real measures and evidence proving effectiveness |
+| `acceptance_criteria` | Operating conditions and hard stops |
+| `requested_by`, `recommended_by` | Proposer and assessor |
+| `approved_by`, `approval_authority` | Authorized accountable decision maker |
+| `effective_at`, `expires_at` | Exact validity window with timezone |
+| `review_at`, `change_triggers` | Schedule and events forcing reassessment |
+| `remediation_owner`, `target_fix_at` | Fix owner and remediation target |
+| `monitoring_owner`, `detection_ref` | Monitor owner and signal source |
+| `evidence_refs`, `review_record` | Independent source, period, inspector |
+| `renewal_history`, `risk_decision_history` | Renewal count, rationale, changes |
+| `termination_conditions` | When it auto-expires or revokes |
+| `reporting_visibility` | Which risk/assurance reports include it |
 
-**Các trường không nhất thiết nằm trong một file.** Có thể dùng risk register, finding system, exception workflow và evidence store có ID liên kết, miễn là truy vết không bị đứt.
+**Fields need not live in one file.** Separate risk registers, finding trackers, exception workflows, and evidence stores linked by ID work fine, provided traceability stays intact.
 
-### 10.1. Hồ sơ nên ghi ở ngữ nghĩa nào?
+### 10.1. Semantics of Record Flags
 
-- `accepted` mô tả **quyết định quản trị**.
-- `compliant` mô tả **mức đáp ứng yêu cầu được đánh giá**.
-- `mitigated` mô tả **mức giảm rủi ro có bằng chứng**.
-- `remediated` mô tả **điều kiện gây finding đã được xử lý theo tiêu chí**.
-- `verified` mô tả **phép đánh giá cụ thể đã hoàn thành và có bằng chứng**.
+- `accepted` describes a **governance decision**.
+- `compliant` describes **assessed satisfaction of requirements**.
+- `mitigated` describes **evidenced risk reduction**.
+- `remediated` describes **the finding condition resolved per criteria**.
+- `verified` describes **a specific evaluation completed with evidence**.
 
-Không gộp các trường này vào một cờ `is_closed=true`.
+Do not collapse these into a single `is_closed=true` flag.
 
-## 11. Ví dụ hồ sơ có cấu trúc bằng YAML
+## 11. Structured YAML Record Example
 
-Ví dụ chỉ phục vụ mô hình hóa, **không phải phê duyệt hoặc tình trạng bảo mật của một hệ thống có thật**:
+This example is for modeling only, **not an actual approval or security posture of a real system**:
 
 ```yaml
 risk_acceptance:
@@ -389,177 +389,177 @@ risk_acceptance:
     next_review_at: null
 ```
 
-Điểm quan trọng: `projected_residual_score: 8` **không được xem là thực tế** khi `projected_score_verified: false`. `PENDING_APPROVAL` cùng `approved_by: null` nghĩa là **không có quyền hoạt động dựa trên quyết định risk acceptance này**. Việc có mẫu YAML không tạo ra thẩm quyền, không thay pháp lý và không cho phép tiếp tục khi điều kiện vận hành bắt buộc chưa đáp ứng.
+Key point: `projected_residual_score: 8` **cannot be treated as actual** while `projected_score_verified: false`. `PENDING_APPROVAL` with `approved_by: null` means **no authority exists to operate under this risk acceptance**. Having a YAML template creates no authority, alters no law, and does not allow proceeding while mandatory operational conditions remain unmet.
 
-### 11.1. Một hồ sơ được phê duyệt hợp lệ khác mẫu pending thế nào?
+### 11.1. How Does a Valid Approved Record Differ from Pending?
 
-Phải có:
+It must contain:
 
-- Evidence rằng compensating controls **đã triển khai và test đạt** trong phạm vi phê duyệt.
-- Residual risk **được đánh giá lại** sau kết quả test, không chỉ copy giá trị dự kiến.
-- Policy/legal review liên quan hoàn tất và không có nghĩa vụ bị bỏ qua.
-- Người có quyền quyết định được xác minh qua approval matrix.
-- Thời gian hiệu lực/expiry, review trigger và monitoring có nguồn hoạt động.
-- Lập trường chính thức về việc finding vẫn mở/chờ fix, cùng ngày target và stop conditions.
+- Evidence that compensating controls **deployed and passed testing** in approved scope.
+- Residual risk **re-evaluated** post-test rather than copying projected numbers.
+- Relevant policy/legal reviews finished with zero bypassed obligations.
+- Authorized decider verified against the approval matrix.
+- Validity window/expiry, review triggers, and active monitoring sources.
+- Official stance that the finding remains open/awaiting fix, with target date and stop conditions.
 
-## 12. Case study: rủi ro service token trong SaaS hóa đơn đa tenant
+## 12. Case Study: Service Token Risk in Multi-Tenant Invoicing SaaS
 
-### 12.1. Bối cảnh
+### 12.1. Context
 
-Một nền tảng SaaS có `invoice-api`, `invoice-export-worker`, service account và cơ sở dữ liệu nhiều tenant. Đội security phát hiện service token của `invoice-export-worker` có quyền đọc **metadata của các hóa đơn** ngoài tập cần thiết. Chưa có bằng chứng đọc được **nội dung hóa đơn của tenant khác**, nhưng vấn đề phải được điều tra vì ranh giới tenant rất quan trọng.
+A SaaS platform has `invoice-api`, `invoice-export-worker`, a service account, and a multi-tenant database. Security found `invoice-export-worker`'s service token has permissions to read **invoice metadata** beyond the needed subset. No evidence shows reading **other tenants' invoice contents**, yet tenant boundaries require investigation.
 
-Một hotfix giảm quyền được lên lịch, nhưng cần kiểm thử với một tích hợp legacy. Business owner đề nghị vận hành chức năng export thêm **14 ngày**. Các yêu cầu về bảo vệ dữ liệu, truy vết đặc quyền và khách hàng có thể ảnh hưởng quyết định.
+A privilege-reducing hotfix is scheduled, but needs testing against a legacy integration. The business owner requests running export for **14 more days**. Data protection, privileged tracing, and customer obligations may affect the decision.
 
-Đây là **tình huống giả định**; các số liệu, ngày và mức độ rủi ro dùng để học cách lập hồ sơ, không phải ngưỡng thực tế.
+This is a **hypothetical scenario**; numbers, dates, and risk tiers teach documentation structure, not real thresholds.
 
-### 12.2. Những câu hỏi cần trả lời trước khi cân nhắc
+### 12.2. Questions to Answer Before Considering Acceptance
 
-| Câu hỏi | Evidence mong đợi | Hành động nếu chưa có |
+| Question | Expected Evidence | Action if Missing |
 | --- | --- | --- |
-| Token được cấp quyền gì? | Effective permissions, API/DB access paths | Inventory token và test quyền |
-| Có đọc dữ liệu chéo tenant không? | Negative tests với tenant A/B, traces và dữ liệu giả | Tạm hạn chế export nhạy cảm |
-| Lỗ hổng có thể khai thác từ đâu? | Network reachability, trust boundary, threat model | Xác minh attack path, cô lập khi cần |
-| Có dấu hiệu lạm dụng không? | Audit logs đủ phạm vi, alert coverage | Điều tra source health và bảo toàn log |
-| Biện pháp tạm giảm rủi ro là gì? | Scoped credentials, allowlist, negative tests | Không tự hạ risk score khi chưa test |
-| Có ràng buộc không thể miễn không? | DPA, hợp đồng và review legal/privacy phù hợp | Chuyển đúng người thẩm định |
-| Ai chịu trách nhiệm và hạn sửa? | Remediation plan, deployment/test window | Chưa đủ điều kiện chấp nhận |
-| Nếu control bù trừ hỏng? | Stop condition và incident contact | Thiết lập quy trình containment |
+| What permissions does the token hold? | Effective permissions, API/DB access paths | Inventory token and test rights |
+| Can it read cross-tenant data? | Negative tests with tenant A/B, traces, and synthetic data | Temporarily restrict sensitive exports |
+| Where can the flaw be exploited from? | Network reachability, trust boundaries, threat model | Verify attack path; isolate if needed |
+| Are there signs of abuse? | Full-scope audit logs, alert coverage | Check source health and preserve logs |
+| What interim measures cut risk? | Scoped credentials, allowlists, negative tests | Never lower risk score before testing |
+| Are there non-waivable constraints? | DPA, contracts, legal/privacy reviews | Route to authorized reviewers |
+| Who is accountable and when is it fixed? | Remediation plan, deploy/test windows | Not eligible for acceptance yet |
+| What if compensating controls fail? | Stop conditions and incident contacts | Establish containment procedure |
 
-### 12.3. Risk assessment theo dữ kiện giả định
+### 12.3. Risk Assessment on Hypothetical Facts
 
-Đánh giá ban đầu dùng rubric `1–5`:
+Initial assessment using a `1–5` rubric:
 
 - `likelihood = 3`, `impact = 4`, `score = 12`.
-- Dự kiến triển khai allowlist, giảm scope service identity và test alert, có thể làm likelihood xuống `2`, score còn `8`.
-- Tổ chức trong ví dụ **chỉ xem xét** acceptance khi score xác minh không vượt `8`, không có hard stop và người có thẩm quyền duyệt; đây là giả định chính sách của bài tập.
-- Security reviewer phải kiểm chứng đường đọc metadata, các endpoint khác, ảnh hưởng nhiều tenant và sức khỏe audit pipeline.
-- Business owner không được công bố “risk đã giảm xuống 8” trước khi những controls thực sự đạt phép thử.
+- Deploying an allowlist, narrowing service identity scope, and testing alerts may reduce likelihood to `2`, score `8`.
+- The example organization **only considers** acceptance when verified score does not exceed `8`, no hard stop triggers, and authorized approval occurs; this is an exercise policy assumption.
+- The security reviewer must verify metadata read paths, other endpoints, multi-tenant effects, and audit pipeline health.
+- The business owner must not announce "risk dropped to 8" before controls actually pass tests.
 
-Nếu negative test cho thấy token vẫn đọc được dữ liệu ngoài phạm vi nghiêm trọng hoặc phát hiện evidence truy cập chéo tenant đáng kể, phải cập nhật threat/impact và **dừng kế hoạch acceptance thông thường** để triage/containment.
+If negative tests show the token still reads critical out-of-scope data or credible cross-tenant access evidence emerges, update threat/impact and **halt routine acceptance** for triage/containment.
 
-### 12.4. Ví dụ timeline quyết định và theo dõi
+### 12.4. Example Decision and Tracking Timeline
 
-| Mốc giả định UTC | Sự kiện | Điều kiện nghiệm thu |
+| Hypothetical UTC Time | Event | Acceptance Condition |
 | --- | --- | --- |
-| `2026-11-28 08:00` | Finding được xác minh, service owner đề xuất ngoại lệ | Finding ID, threat scenario, scope và owner |
-| `2026-11-28 10:00` | Test giới hạn quyền/allowlist và pipeline audit | Negative test PASS, telemetry khỏe |
-| `2026-11-28 12:00` | Security và legal/privacy review | Đánh giá residual risk và nghĩa vụ liên quan |
-| `2026-11-28 14:00` | Risk owner được ủy quyền quyết định | Approval record, expiry, conditions |
-| `2026-11-29` | Kiểm tra vận hành và monitor | Không có bypass hoặc source failure chưa xử lý |
-| `2026-12-05` | Review giữa kỳ | Risk unchanged, work progress và evidence mới |
-| `2026-12-12 14:00` | Hết hiệu lực nếu quyết định có hạn 14 ngày từ 28/11 14:00 | Không tự động gia hạn |
-| Sau fix | Retest chức năng và security trên production scope | VERIFIED_REMEDIATED, đóng acceptance theo lịch sử |
+| `2026-11-28 08:00` | Finding verified, service owner proposes exception | Finding ID, threat scenario, scope, and owner |
+| `2026-11-28 10:00` | Test privilege/allowlist limits and audit pipeline | Negative tests PASS, telemetry healthy |
+| `2026-11-28 12:00` | Security and legal/privacy reviews | Residual risk and relevant obligations assessed |
+| `2026-11-28 14:00` | Authorized risk owner decides | Approval record, expiry, conditions |
+| `2026-11-29` | Operational and monitoring check | No bypasses or unresolved source failures |
+| `2026-12-05` | Mid-term review | Risk unchanged, work progress, and fresh evidence |
+| `2026-12-12 14:00` | Expires if decision lasts 14 days from 11/28 14:00 | No automatic renewal |
+| Post-fix | Functional and security retest across production scope | VERIFIED_REMEDIATED; close acceptance in history |
 
-Khoảng từ `2026-11-28 14:00 UTC` đến `2026-12-12 14:00 UTC` bằng **14 ngày theo 24 giờ liên tục**. Không suy ra tính hợp pháp từ lịch này; thời gian hiệu lực thực tế do chính sách và quyết định được ký quy định.
+From `2026-11-28 14:00 UTC` to `2026-12-12 14:00 UTC` equals **14 days of continuous 24-hour periods**. Do not infer legal validity from this calendar; real validity durations come from policy and signed decisions.
 
-### 12.5. Kết luận an toàn
+### 12.5. Safe Conclusions
 
-**Nếu tất cả conditions đạt:** có thể ghi “Tổ chức đã chấp nhận phần rủi ro tồn dư của service token trong phạm vi được chỉ định, có thời hạn và kèm controls đã xác minh; việc sửa nguyên nhân vẫn đang mở”.
+**If all conditions pass:** record "The organization accepted the specified scope's residual service token risk for a bounded time with verified controls; root-cause remediation remains open."
 
-**Nếu chưa kiểm chứng controls:** “Hồ sơ đang chờ đánh giá; không đủ bằng chứng để xác nhận residual risk nằm trong ngưỡng của ví dụ; không có phê duyệt acceptance”.
+**If controls are unverified:** "Record pending assessment; insufficient evidence to confirm residual risk falls within example threshold; no acceptance approval."
 
-**Nếu phát hiện cross-tenant data read thực sự:** đây là **phản chứng quan trọng** đối với đánh giá ban đầu. Phải điều tra và đánh giá lại rủi ro, ảnh hưởng dữ liệu và khả năng incident; không dùng quyết định dựa trên giả định metadata-limited để bao phủ dữ liệu thực tế ngoài phạm vi.
+**If real cross-tenant data reads are found:** this is **critical counterevidence** against initial assumptions. Investigate and reassess risk, data impact, and potential incident; do not use a metadata-limited decision to cover out-of-scope real data.
 
-## 13. Nhận diện rủi ro không nên “chấp nhận cho xong”
+## 13. Recognizing Risks That Should Not Simply Be "Accepted Away"
 
-Một số tổ chức bị áp lực tiến độ hoặc uptime và biến risk acceptance thành phím tắt thay remediation. Cần kiểm tra các phản biện sau:
+Under schedule or uptime pressure, some organizations turn risk acceptance into a shortcut bypassing remediation. Ask these critical checks:
 
-- Có giải pháp **isolation/disable** ít ảnh hưởng hơn mà chưa được xem xét không?
-- Severity có bị hạ chỉ vì chậm tiến độ không?
-- Risk owner có thực sự được ủy quyền cho loại rủi ro và vùng tác động này không?
-- Có tenant, khách hàng, đối tác hoặc bên chịu ảnh hưởng khác không tham gia được vào quyết định không?
-- Các nghĩa vụ bắt buộc có thể yêu cầu hành động dù tổ chức muốn chấp nhận không?
-- Compensating control có dựa vào một nguồn log đang lỗi không?
-- Có khai thác đang diễn ra hoặc tín hiệu đáng ngờ bị loại khỏi đánh giá không?
-- Có nhiều ngoại lệ cùng chủ đề tạo ra rủi ro hệ thống không?
-- Quyết định có bị gia hạn liên tục mà không đưa ra kế hoạch sửa thực tế không?
-- Control owner có đưa evidence thiếu thành “risk accepted” để dashboard chuyển xanh không?
+- Were lower-impact **isolation/disable** options overlooked?
+- Was severity downgraded merely because of schedule slips?
+- Is the risk owner truly authorized for this risk type and impact zone?
+- Were affected tenants, customers, partners, or external stakeholders left out of the decision?
+- Do mandatory obligations require action even if the organization wants to accept?
+- Does a compensating control depend on a broken log source?
+- Were signs of active exploitation or suspicious activity excluded from review?
+- Do multiple exceptions on the same theme create systemic risk?
+- Is the decision endlessly renewed without an actual fix plan?
+- Did the control owner turn missing evidence into "risk accepted" to turn dashboards green?
 
-### 13.1. Một số quyết định cần ghi `REJECTED`
+### 13.1. Some Decisions Must Record `REJECTED`
 
-Hồ sơ acceptance bị bác bỏ không phải thất bại của governance; nó có thể chứng minh hệ thống quyết định rủi ro đang hoạt động.
+A rejected acceptance proposal is not a governance failure; it proves the risk decision system works.
 
-Ví dụ: proposal chấp nhận lỗ hổng API cho phép đọc hóa đơn chéo tenant vì “chưa từng thấy khai thác”. Nếu có negative test xác nhận dữ liệu được trả trái quyền, reviewer nên mô tả **rủi ro thực tế, giới hạn monitoring và hậu quả**; quyết định có thể yêu cầu tắt endpoint hoặc sửa trước khi tiếp tục.
+Example: proposal to accept an API bug allowing cross-tenant invoice reads because "no exploit has been seen." If negative tests confirm unauthorized data returns, reviewers should detail **real risk, monitoring limits, and consequences**; the decision may require disabling the endpoint or fixing before continuing.
 
-Để chứng minh quyết định đúng, lưu lý do, thẩm quyền, phương án thay thế, phương án containment và thời gian đánh giá lại, không chỉ ghi `REJECTED` rồi bỏ đó.
+To prove the decision sound, record rationale, authority, alternatives, containment options, and reassessment timing—not merely stamping `REJECTED` and dropping it.
 
-## 14. Risk acceptance và assurance case
+## 14. Risk Acceptance and the Assurance Case
 
-Trong chương trình security assurance, quyết định acceptance cũng cần một lập luận có bằng chứng, nhưng **không phải assurance case chứng minh control đã an toàn tuyệt đối**.
+In a security assurance program, an acceptance decision also requires an evidence-backed argument, yet **it is not an assurance case proving the control is completely safe**.
 
-Một cấu trúc claim–argument–evidence có thể dùng:
+A claim–argument–evidence structure can state:
 
-- **Claim quản trị:** quyết định chấp nhận rủi ro tồn dư trong phạm vi X từ T1 tới T2 được ban hành đúng quy trình và trong giới hạn đã duyệt.
-- **Argument 1:** rủi ro, assets, threat, impacts và uncertainty đã được xác định đủ để quyết định.
-- **Argument 2:** controls và biện pháp giảm thiểu làm mức tồn dư nằm trong ngưỡng xét duyệt, có evidence.
-- **Argument 3:** không bỏ qua hard stop hoặc nghĩa vụ không thể miễn.
-- **Argument 4:** người chấp thuận có đúng thẩm quyền và hiểu điều kiện/rủi ro.
-- **Argument 5:** monitoring, review, expiry, revoke triggers và remediation plan có chủ sở hữu.
-- **Evidence:** risk report, source finding, negative tests, network policy/config, audit health, approval record, review schedule.
+- **Governance claim:** the residual risk acceptance decision in scope X from T1 to T2 was issued properly per process and within approved limits.
+- **Argument 1:** risk, assets, threats, impacts, and uncertainties were adequately identified for decision-making.
+- **Argument 2:** controls and mitigations bring residual risk within reviewable bounds, backed by evidence.
+- **Argument 3:** no hard stops or non-waivable obligations were bypassed.
+- **Argument 4:** approver holds proper authority and understands conditions/risks.
+- **Argument 5:** monitoring, reviews, expiry, revoke triggers, and remediation plan have accountable owners.
+- **Evidence:** risk report, source finding, negative tests, network policies/configs, audit health, approval record, review schedule.
 
-### 14.1. Một sơ đồ assurance
+### 14.1. An Assurance Diagram
 
 ```mermaid
 flowchart TD
-    G["Claim: acceptance đúng thẩm quyền trong scope X và kỳ T"] --> A["Risk & scenario assessment đầy đủ"]
-    G --> B["Residual risk có evidence kiểm chứng"]
-    G --> C["Policy / obligations / authority đạt"]
-    G --> D["Monitoring + expiry + remediation có owner"]
+    G["Claim: authorized acceptance in scope X and period T"] --> A["Risk & scenario assessment complete"]
+    G --> B["Residual risk backed by test evidence"]
+    G --> C["Policy / obligations / authority met"]
+    G --> D["Monitoring + expiry + remediation owned"]
     A --> E1["Evidence: inventory, exploit path, impact"]
     B --> E2["Evidence: compensating control tests, telemetry"]
     C --> E3["Evidence: approval, exception, legal review"]
-    D --> E4["Evidence: alert, schedule, plan, review record"]
+    D --> E4["Evidence: alerts, schedule, plan, review records"]
     F["Defeaters: active exploitation, scope growth, failed monitoring"] -.-> G
 ```
 
-Mọi nhánh cần có bằng chứng thực tế. Nếu không có audit source health, nhánh monitoring có thể chưa đủ. Nếu chưa có legal review cho dữ liệu cá nhân mà policy yêu cầu, không được gắn `APPROVED` chỉ vì các nhánh còn lại đạt.
+Every branch needs real evidence. Without audit source health, the monitoring branch may fail. Without legal review for personal data where policy demands it, never mark `APPROVED` just because other branches pass.
 
-### 14.2. Assurance claim không được đánh tráo mục tiêu
+### 14.2. Assurance Claims Must Not Swap Objectives
 
-**Đúng:** “Decision process đối với risk R đã được thực hiện theo policy version P trong scope S; controls bù trừ C được xác minh vào T; còn rủi ro R được chấp nhận bởi A đến hạn E, sẽ review nếu trigger F”.
+**Right:** "Decision process for risk R executed under policy version P in scope S; compensating controls C verified at T; remaining risk R accepted by A until expiry E, subject to review on trigger F."
 
-**Sai:** “Risk đã accepted nên hệ thống compliant và không còn lỗ hổng”.
+**Wrong:** "Risk accepted, so the system is compliant and vulnerability-free."
 
-Ngay cả khi acceptance hợp lệ, finding có thể vẫn tồn tại, việc tuân thủ điều khoản cụ thể có thể vẫn là ngoại lệ và rủi ro có thể xảy ra trong khoảng chấp nhận.
+Even under valid acceptance, the finding may still exist, compliance with specific clauses may remain an exception, and the risk may still materialize during the accepted window.
 
-## 15. Quản lý evidence và audit trail
+## 15. Managing Evidence and Audit Trails
 
-Một decision record cần đủ để reviewer độc lập xác minh những gì người phê duyệt đã biết **tại thời điểm phê duyệt**. Không được chỉnh sửa bằng chứng gốc sau đó để khiến quyết định quá khứ trông hợp lý hơn.
+A decision record must let an independent reviewer verify what the approver knew **at approval time**. Never edit original evidence retroactively to make a past decision look more reasonable.
 
-| Nhóm evidence | Ví dụ | Yêu cầu chất lượng |
+| Evidence Group | Example | Quality Requirement |
 | --- | --- | --- |
-| **Finding source** | Scan, pentest, alert, bug report, audit | Phạm vi, thời gian, phiên bản, cách tái hiện |
+| **Finding source** | Scans, pentests, alerts, bug reports, audits | Scope, timestamp, version, reproduction method |
 | **Risk analysis** | Threat model, data flow, impact assessment | Assumptions, likelihood/impact rationale, unknowns |
-| **Options analysis** | Fix/disable/mitigate proposals | Trade-off, owner, deadline, khả năng triển khai |
-| **Compensating control** | Policy snapshot, negative tests, alert replay | Đúng production scope và source được xác minh |
-| **Approval** | Signed decision, workflow record | Identity, authority, time, conditions |
-| **Monitoring** | Dashboard query, detection test, collector health | Nguồn/coverage và thời gian kiểm tra |
-| **Remediation** | Change, deployment, security regression/retest | Bằng chứng fix đúng asset, không chỉ ticket DONE |
-| **Review/renewal** | Risk reassessment, exception delta, approval mới | Không che đổi scope, severity, expiry |
-| **Expiry/closure** | Termination record, verified remediation | Lý do, người xác minh và hồ sơ lịch sử |
+| **Options analysis** | Fix/disable/mitigate proposals | Trade-offs, owners, deadlines, feasibility |
+| **Compensating control** | Policy snapshots, negative tests, alert replays | Exact production scope and verified sources |
+| **Approval** | Signed decision, workflow record | Identity, authority, timestamp, conditions |
+| **Monitoring** | Dashboard queries, detection tests, collector health | Sources/coverage and check times |
+| **Remediation** | Changes, deployments, security regressions/retests | Proof fix hit right assets, not just ticket DONE |
+| **Review/renewal** | Risk reassessment, exception deltas, new approval | Never mask shifts in scope, severity, expiry |
+| **Expiry/closure** | Termination record, verified remediation | Rationale, verifier, and historical trail |
 
-### 15.1. Evidence phải mới và đúng phạm vi
+### 15.1. Evidence Must Be Fresh and In-Scope
 
-Một pentest của build cũ hoặc một ảnh chụp IAM trong staging không đủ chứng minh residual risk của production hiện tại. `observed_at`, `collected_at`, `reviewed_at` và `period_end` có ý nghĩa khác nhau.
+An old-build pentest or staging IAM screenshot does not prove current production residual risk. `observed_at`, `collected_at`, `reviewed_at`, and `period_end` carry distinct meanings.
 
-Khi relevant control thay đổi, có thể cần invalidate hoặc revalidate evidence **trước expiry**. Không kéo dài hạn bằng cách upload lại báo cáo cũ.
+When relevant controls change, you may need to invalidate or revalidate evidence **before expiry**. Do not extend validity by re-uploading an old report.
 
-### 15.2. Bảo vệ hồ sơ acceptance
+### 15.2. Protecting Acceptance Records
 
-Risk register có thể tiết lộ lỗ hổng chưa sửa, endpoint, vùng mạng, service identities, mức rủi ro và kế hoạch khai thác để kiểm thử. Cần:
+A risk register can reveal unfixed vulnerabilities, endpoints, network zones, service identities, risk levels, and test exploit plans. Ensure:
 
-- Giới hạn quyền theo vai trò và mục đích hợp pháp.
-- Không chèn secret, private key, token hay PII thô vào ticket.
-- Lưu artifact gốc trong kho có versioning/audit/retention phù hợp.
-- Dùng ID tham chiếu và bản trích xuất đã che thông tin nhạy cảm khi chia sẻ.
-- Ghi mọi thay đổi người phê duyệt, hạn, scope, risk tier và điều kiện.
-- Giữ các phiên bản trước để có thể tái dựng quyết định và tránh sửa lịch sử.
+- Role-based access restricted to legitimate purposes.
+- Never embed raw secrets, private keys, tokens, or PII in tickets.
+- Store raw artifacts in repositories with versioning/auditing/retention.
+- Share reference IDs and redacted excerpts externally.
+- Log every change to approvers, expiry, scope, risk tier, and conditions.
+- Preserve prior versions to reconstruct decisions without rewriting history.
 
-Hash/checksum bảo vệ tính toàn vẹn của artifact trong phạm vi, không tự chứng minh nguồn hoặc kết luận chính xác.
+Hashes/checksums protect artifact integrity within scope, not automatically proving sources or accurate conclusions.
 
-## 16. Continuous monitoring và điều kiện thu hồi chấp nhận
+## 16. Continuous Monitoring and Conditions for Revoking Acceptance
 
-Risk acceptance **không chỉ được kiểm tra vào ngày hết hạn**. Cần giám sát những giả định làm quyết định trở nên hợp lệ.
+Risk acceptance **is not checked only on its expiration date**. Monitor the assumptions making the decision valid.
 
 ```mermaid
 flowchart LR
@@ -568,205 +568,205 @@ flowchart LR
     D["Asset inventory + changes"] --> B
     E["Security events + telemetry health"] --> B
     B --> F{"Expiry / scope drift / control fail / incident?"}
-    F -- "Không" --> G["Record current validity & review"]
+    F -- "No" --> G["Record current validity & review"]
     G --> B
-    F -- "Có" --> H["Invalidate / suspend decision + notify owner"]
+    F -- "Yes" --> H["Invalidate / suspend decision + notify owner"]
     H --> I["Contain / reassess / remediate / new approval"]
     I --> A
 ```
 
-### 16.1. Những trigger cần lưu trong hồ sơ
+### 16.1. Triggers to Record in Files
 
-| Trigger | Ví dụ | Hành động |
+| Trigger | Example | Action |
 | --- | --- | --- |
-| **Expiry** | Đến hết cửa sổ 14 ngày | Không tiếp tục dựa trên quyết định cũ |
-| **Risk tier tăng** | Có exploit PoC mới và đường tấn công đã xác minh | Reassess, escalate, cập nhật containment |
-| **Active exploitation** | Alert và evidence nghi vấn truy cập trái quyền | Incident response và đánh giá thu hồi |
-| **Scope change** | Thêm tenant, API, environment hoặc data type | Yêu cầu đánh giá theo phạm vi mới |
-| **Control failure** | Allowlist bị bypass hoặc key rotation thất bại | Dừng/giảm chức năng và sửa control |
-| **Source outage** | Audit collector mất quyền hoặc mất dữ liệu | Giảm độ tin cậy, tăng kiểm tra/containment |
-| **Business impact change** | Dịch vụ trở thành critical hoặc lượng dữ liệu tăng mạnh | Đánh giá lại tác động/risk appetite |
-| **New obligation** | Hợp đồng, yêu cầu privacy hoặc internal policy thay đổi | Legal/compliance review và chỉnh quyết định |
-| **Remediation milestone missed** | Không deploy được bản sửa vào hạn | Escalation và xem xét gia hạn nếu còn hợp lệ |
-| **Related exception accumulation** | Nhiều ngoại lệ trên cùng identity provider | Reassess aggregated risk |
+| **Expiry** | End of 14-day window reached | Stop relying on old decision |
+| **Risk tier rise** | New exploit PoC and verified attack path | Reassess, escalate, update containment |
+| **Active exploitation** | Alerts and evidence of suspected unauthorized access | Incident response and revocation evaluation |
+| **Scope change** | Added tenants, APIs, environments, or data types | Require assessment under new scope |
+| **Control failure** | Allowlist bypassed or key rotation fails | Halt/restrict feature and fix control |
+| **Source outage** | Audit collector loses permissions or drops data | Lower confidence; increase checks/containment |
+| **Business impact shift** | Service turns critical or data volume surges | Re-evaluate impact/risk appetite |
+| **New obligation** | Contracts, privacy rules, or internal policies change | Legal/compliance review and revise decision |
+| **Missed remediation milestone** | Failed to deploy fix by deadline | Escalate and evaluate extension if still valid |
+| **Related exception accumulation** | Multiple exceptions on same identity provider | Reassess aggregated risk |
 
-Khi quyết định bị vô hiệu, không nhất thiết mọi hệ thống phải tự tắt ngay một cách thiếu an toàn; hành động phải theo **contingency plan** đã được phê duyệt, bảo vệ dữ liệu và giảm tác động. Tuy nhiên, không được tiếp tục coi acceptance cũ có hiệu lực khi điều kiện căn bản đã thay đổi.
+When a decision is invalidated, systems need not shut down abruptly and unsafely; follow approved **contingency plans** protecting data and minimizing disruption. However, never treat the old acceptance as valid once underlying conditions shift.
 
-### 16.2. Review và auto-expiry
+### 16.2. Reviews and Auto-Expiry
 
-Có thể triển khai tự động:
+Automation can enforce:
 
-- Alert trước hạn và tại expiry.
-- Bắt buộc người phê duyệt xem lại dựa trên evidence mới.
-- Chặn việc “renew” bằng thao tác đổi ngày không có approval.
-- Ghi number of renewals, original expiry, approved extension và lý do.
-- Tạo ticket khi control bù trừ chưa được test hoặc telemetry không còn healthy.
-- Báo các acceptance quá hạn tới risk committee.
+- Alerts ahead of and at expiration.
+- Mandatory approver re-review grounded in fresh evidence.
+- Blocking "renewals" via unapproved date edits.
+- Tracking renewal counts, original expiry, approved extensions, and rationale.
+- Opening tickets if compensating controls go untested or telemetry degrades.
+- Reporting overdue acceptances to the risk committee.
 
-Một **lịch hẹn review đã tồn tại** không chứng minh review đã diễn ra. Cần review record, outcome và người thực hiện.
+An **existing calendar invite** does not prove a review happened. Record the review artifact, outcome, and reviewer.
 
-## 17. Gia hạn risk acceptance: không tạo ngoại lệ vô thời hạn
+## 17. Renewing Risk Acceptance: Never Create Indefinite Exceptions
 
-Gia hạn là **một quyết định mới hoặc quyết định bổ sung được ủy quyền**, không chỉ sửa giá trị `expires_at`.
+Renewal is **a new or supplemental authorized decision**, not merely editing `expires_at`.
 
-### 17.1. Đầu vào bắt buộc trước khi gia hạn
+### 17.1. Mandatory Inputs Before Renewal
 
-1. Đối chiếu risk scenario, scope và assumptions còn đúng không.
-2. Xem evidence mới, incident/change, detection health và test compensating controls.
-3. Kiểm tra tiến độ remediation; tại sao chưa đạt, blocker ở đâu, có phương án khác?
-4. Đánh giá tác động tích lũy của thời gian phơi nhiễm và related exceptions.
-5. Xác minh nghĩa vụ bên ngoài và mức risk appetite hiện tại.
-6. Xác nhận cấp phê duyệt, điều kiện/expiry mới và kế hoạch theo dõi.
-7. Ghi số lần gia hạn, so với original due và original expiry.
-8. Công bố quyết định mới với người liên quan và update dashboards.
+1. Verify whether risk scenario, scope, and assumptions still hold.
+2. Check fresh evidence, incidents/changes, detection health, and compensating control tests.
+3. Review remediation progress: why delayed, where blocked, any alternatives?
+4. Assess cumulative impact of extended exposure and related exceptions.
+5. Verify external obligations and current risk appetite.
+6. Confirm approval tier, new conditions/expiry, and monitoring plan.
+7. Log renewal count against original due date and original expiry.
+8. Communicate the new decision to stakeholders and update dashboards.
 
-### 17.2. Không reset tuổi finding
+### 17.2. Never Reset Finding Age
 
-Một finding được phát hiện ngày 1 nhưng được chấp nhận tạm từ ngày 5 tới ngày 12 rồi gia hạn tới ngày 19 vẫn có **finding age tính từ ngày 1** theo clock đã định nghĩa. Ngày acceptance có hiệu lực chỉ là **decision age**, không thay `detected_at`.
+A finding discovered on day 1, temporarily accepted from day 5 to 12, then renewed to day 19 still has **finding age measured from day 1** per the defined clock. Acceptance effective date measures **decision age**, never replacing `detected_at`.
 
-Nếu công ty đo `overdue` theo hạn remediation, gia hạn acceptance không tự động đổi `remediation_due_at`. Thay hạn sửa cần quyết định riêng theo policy; nên lưu **original due** và **current approved due** để audit được tình trạng kéo dài.
+If tracking `overdue` against remediation deadlines, renewing acceptance does not auto-shift `remediation_due_at`. Shifting remediation dates requires separate policy decisions; retain **original due** and **current approved due** to audit prolonged delays.
 
-## 18. Risk acceptance và remediation aging
+## 18. Risk Acceptance and Remediation Aging
 
-Acceptance nên được hiển thị như một **thuộc tính của rủi ro còn mở**, không phải cách xóa khỏi backlog.
+Acceptance should display as an **attribute of open risk**, not a way to scrub the backlog.
 
-| Metric | Cách tính/hiển thị | Cảnh báo |
+| Metric | Calculation / Display | Caveat |
 | --- | --- | --- |
-| **Open finding count** | Bao gồm finding chưa verified fix, kể cả có accepted risk | Loại ngoại lệ khỏi mẫu số làm backlog đẹp giả |
-| **Finding age** | Từ phát hiện đến as-of/verified close | Approval không reset tuổi |
-| **Accepted-risk count** | Số hồ sơ đang có hiệu lực trong đúng scope | Không gộp pending/expired vào active |
-| **Accepted-risk aging** | Thời gian từ effective date tới as-of/expiry | Khác với tuổi finding |
-| **Expiring soon** | Quyết định có hạn trong cửa sổ cảnh báo | Cần owner và kế hoạch trước expiry |
-| **Expired without resolution** | Hồ sơ hết hạn mà finding chưa verified fix | Tín hiệu escalation cao |
-| **Repeated renewals** | Số lần extension và tổng thời gian chấp nhận | Có nguy cơ exception trở thành vĩnh viễn |
-| **Residual risk by tier** | Tổng hợp rủi ro được chấp nhận theo loại/hậu quả | Rủi ro cùng dependency có thể cộng hưởng |
-| **Compensating-control health** | Bằng chứng controls còn hoạt động đúng scope | Không suy từ một dashboard xanh mà source offline |
-| **Unverified acceptance count** | Hồ sơ thiếu review, source, test hoặc authority | Không đánh `APPROVED_VALID` |
+| **Open finding count** | Includes findings lacking verified fixes, even with accepted risk | Dropping exceptions falsely beautifies backlogs |
+| **Finding age** | From discovery to as-of/verified close | Approval never resets age |
+| **Accepted-risk count** | Records currently valid within exact scope | Do not lump pending/expired into active |
+| **Accepted-risk aging** | Time from effective date to as-of/expiry | Distinct from finding age |
+| **Expiring soon** | Decisions expiring within warning window | Requires owner and plan ahead of expiry |
+| **Expired without resolution** | Expired records with unverified findings | High escalation signal |
+| **Repeated renewals** | Extension count and total accepted duration | Risk of exceptions turning permanent |
+| **Residual risk by tier** | Aggregated accepted risk by type/consequence | Shared-dependency risks can compound |
+| **Compensating-control health** | Evidence controls still operate across scope | Never trust green dashboards with offline sources |
+| **Unverified acceptance count** | Records missing review, source, test, or authority | Never mark `APPROVED_VALID` |
 
-### 18.1. Định nghĩa tỷ lệ rõ mẫu số
+### 18.1. Defining Ratios with Clear Denominators
 
-Giả sử có 40 findings chưa verified close tại ngày báo cáo; trong đó 6 có risk acceptance hợp lệ, 3 hồ sơ acceptance hết hạn, 5 đang chờ phê duyệt và 26 không có acceptance.
+Suppose 40 findings remain unverified closed at report date; 6 have valid risk acceptances, 3 have expired acceptances, 5 are pending approval, and 26 lack acceptances.
 
-- **Open findings = 40**, không phải 34.
-- **Accepted active = 6/40 = 15%** trên tập finding còn mở; đây là tỷ lệ *quyết định được phê duyệt*, không phải tỷ lệ compliant.
-- **Expired acceptance = 3**, cần escalation/đánh giá lại.
-- **Pending approval = 5**, không được coi active.
-- **Unaccepted/open khác = 26**, cần remediation/giảm rủi ro theo trạng thái thực tế.
+- **Open findings = 40**, not 34.
+- **Active accepted = 6/40 = 15%** of open findings; this is the *approved decision* rate, not compliance rate.
+- **Expired acceptances = 3**, needing escalation/reassessment.
+- **Pending approval = 5**, not counted active.
+- **Other unaccepted/open = 26**, needing remediation/risk reduction per actual state.
 
-Không nên cộng 6 accepted vào số `REMEDIATION_VERIFIED` hay report rằng “6 finding đã xử lý” khi chưa có retest.
+Do not add the 6 accepted items into `REMEDIATION_VERIFIED` or report "6 findings resolved" without retesting.
 
-### 18.2. Phân tích quyết định theo giá trị nghiệp vụ
+### 18.2. Analyzing Decisions by Business Value
 
-Báo cáo leadership nên thể hiện: cái gì đang phơi nhiễm, vì sao tạm chấp nhận, điều kiện bảo vệ đang hoạt động không, tác động nếu control thất bại, ai chịu trách nhiệm và khi nào kết thúc. Một danh sách 200 exceptions dài không có priority và owner không giúp quyết định nguồn lực.
+Leadership reports should show: what is exposed, why temporarily accepted, whether protective conditions work, impact if controls fail, who is accountable, and when it ends. A raw list of 200 exceptions lacking priority and ownership fails to guide resourcing.
 
-## 19. Kiểm thử hệ thống quản lý risk acceptance
+## 19. Testing the Risk Acceptance Governance System
 
-Để bảo đảm governance hoạt động thực chất, cần test cả **logic phê duyệt** và **chất lượng evidence**.
+To ensure governance works in substance, test both **approval logic** and **evidence quality**.
 
-| Test ID | Tình huống | Kết quả mong đợi |
+| Test ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| **RAK-01** | Hồ sơ thiếu risk scenario hoặc affected assets | Không thể phê duyệt; yêu cầu bổ sung |
-| **RAK-02** | Người đề xuất tự phê duyệt rủi ro vượt thẩm quyền | Từ chối; audit event và escalation |
-| **RAK-03** | Residual score dự kiến giảm nhưng controls chưa test | Trạng thái `PENDING_EVIDENCE`, không coi risk đã giảm |
-| **RAK-04** | Scope chỉ region A nhưng workload chuyển region B | Invalidate hoặc yêu cầu đánh giá mới |
-| **RAK-05** | Compensating allowlist bị bypass | Thu hồi/tạm dừng điều kiện, containment |
-| **RAK-06** | Alert pipeline ngừng, không còn coverage như giả định | Monitoring trigger và reassessment |
-| **RAK-07** | Hồ sơ hết hạn nhưng finding chưa sửa | `EXPIRED`, không auto-renew, escalate |
-| **RAK-08** | Gia hạn ngày nhưng không có decision/approval | Không công nhận expiry mới |
-| **RAK-09** | Rủi ro mới vượt appetite sau threat intelligence | Reassess, không giữ approval cũ |
-| **RAK-10** | Bằng chứng khai thác active xuất hiện | Incident response/containment theo policy |
-| **RAK-11** | Data classification tăng sau onboarding tenant | Reassess obligations và impact |
-| **RAK-12** | Chính sách mới cấm acceptance của category đó | Re-evaluate theo effective date/transition |
-| **RAK-13** | Review required nhưng quá hạn không thực hiện | Alert, invalid/needs review theo policy |
-| **RAK-14** | Finding có acceptance nhưng chưa verified fix | Vẫn nằm trong remediation backlog |
-| **RAK-15** | Retest xác minh remediation đạt | Đóng finding theo evidence và ghi end-of-acceptance |
-| **RAK-16** | Fix claim chỉ dựa trên PR merge ở staging | Không coi production đã verified |
-| **RAK-17** | Có hai acceptance cho cùng dependency với scope chồng lấn | Cảnh báo aggregated risk và review |
-| **RAK-18** | Acceptance policy thiếu due date hoặc owner | `INCOMPLETE`, không có approval hợp lệ |
-| **RAK-19** | Tài liệu audit cũ được upload lại hôm nay | Freshness dựa observation/period, không phải upload time |
-| **RAK-20** | Reviewer không thể xem raw evidence chứa secret | Dùng cơ chế review bảo mật, không phát tán secret |
-| **RAK-21** | Risk owner phê duyệt trong khi legal review bắt buộc còn pending | Không cho hiệu lực theo workflow |
-| **RAK-22** | Một exception được rút trước expiry | `REVOKED`, lưu lịch sử và stop conditions |
-| **RAK-23** | Finding bị reopen do fix vẫn fail | Không reset finding age bằng cách tạo decision mới |
-| **RAK-24** | Dashboard tính accepted như compliant | Test thất bại; tách decision và control statuses |
+| **RAK-01** | Record lacks risk scenario or affected assets | Cannot approve; demands completion |
+| **RAK-02** | Proposer self-approves risk exceeding authority | Rejected; audit event and escalation |
+| **RAK-03** | Projected residual score drops yet controls untested | Status `PENDING_EVIDENCE`; risk not lowered |
+| **RAK-04** | Scope covers region A only, workload moves to region B | Invalidated or triggers reassessment |
+| **RAK-05** | Compensating allowlist bypassed | Conditions revoked/suspended, containment |
+| **RAK-06** | Alert pipeline halts, losing assumed coverage | Monitoring trigger and reassessment |
+| **RAK-07** | Record expires while finding unfixed | `EXPIRED`, no auto-renew, escalate |
+| **RAK-08** | Date extended without decision/approval | New expiry unrecognized |
+| **RAK-09** | New threat intel pushes risk above appetite | Reassess; do not keep old approval |
+| **RAK-10** | Active exploitation evidence surfaces | Incident response/containment per policy |
+| **RAK-11** | Data classification rises after tenant onboarding | Reassess obligations and impact |
+| **RAK-12** | New policy forbids acceptance in that category | Re-evaluate per effective date/transition |
+| **RAK-13** | Required review missed past due | Alert, invalid/needs review per policy |
+| **RAK-14** | Finding has acceptance yet lacks verified fix | Remains in remediation backlog |
+| **RAK-15** | Retest confirms remediation passed | Close finding with evidence and record end-of-acceptance |
+| **RAK-16** | Fix claim relies solely on staging PR merge | Production not treated as verified |
+| **RAK-17** | Two acceptances share a dependency with overlapping scope | Alert on aggregate risk and review |
+| **RAK-18** | Acceptance record missing due date or owner | `INCOMPLETE`, no valid approval |
+| **RAK-19** | Old audit doc re-uploaded today | Freshness based on observation/period, not upload time |
+| **RAK-20** | Reviewer cannot view raw evidence holding secrets | Use secure review mechanisms without leaking secrets |
+| **RAK-21** | Risk owner approves while mandatory legal review is pending | Workflow prevents activation |
+| **RAK-22** | Exception withdrawn prior to expiry | `REVOKED`, preserve history and stop conditions |
+| **RAK-23** | Finding reopened because fix still fails | Do not reset finding age via new decision |
+| **RAK-24** | Dashboard counts accepted as compliant | Test fails; separate decision and control statuses |
 
-### 19.1. Kiểm thử end-to-end
+### 19.1. End-to-End Testing
 
-Một bài diễn tập có thể:
+An exercise can:
 
-1. Tạo finding giả với rủi ro medium đã được mô tả.
-2. Đề xuất biện pháp giảm thiểu và đính kèm test evidence.
-3. Cố ý gửi phê duyệt sai cấp để kiểm tra enforcement.
-4. Yêu cầu phê duyệt đúng cấp sau khi controls đã được kiểm chứng.
-5. Giả lập change event làm mất hiệu lực một giả định.
-6. Xác minh hệ thống cảnh báo và chuyển trạng thái `NEEDS_REASSESSMENT`.
-7. Thực hiện remediation giả định, chạy retest và bảo toàn tất cả approval/version histories.
-8. Đối chiếu dashboard: finding vẫn mở cho tới khi verified fix, acceptance không tạo PASS.
+1. Create a mock finding with a described medium risk.
+2. Propose mitigations and attach test evidence.
+3. Deliberately submit to the wrong approval tier to test enforcement.
+4. Request proper-tier approval after controls are verified.
+5. Simulate a change event invalidating an assumption.
+6. Verify the system alerts and transitions to `NEEDS_REASSESSMENT`.
+7. Execute mock remediation, run retest, and preserve all approval/version histories.
+8. Check dashboard: finding stays open until verified fix; acceptance does not yield PASS.
 
-Khi test, không sử dụng production vulnerability thật hoặc thao tác gây gián đoạn không được phê duyệt; dùng môi trường, dữ liệu mô phỏng và quyền kiểm thử phù hợp.
+When testing, never use real production vulnerabilities or unapproved disruptive actions; use appropriate test environments, simulated data, and authorized permissions.
 
-## 20. Những sai lầm phổ biến
+## 20. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Business đã chấp nhận” nhưng không có risk assessment | Không rõ hậu quả và scope | Ghi threat, impact, residual risk, uncertainty |
-| Coi acceptance là remediation | Che vulnerability/control failure | Tách state và tiếp tục retest/finding tracking |
-| Hạ severity để đủ threshold | Mất trung thực về rủi ro | Risk rubric version, review độc lập |
-| Control bù trừ chỉ có trên giấy | Mức tồn dư bị đánh giá thấp | Negative tests, health monitoring |
-| Không xem nghĩa vụ legal/contract | Quyết định nội bộ có thể trái nghĩa vụ | Review theo phạm vi áp dụng |
-| Không có expiry hoặc review | Ngoại lệ kéo dài vô thời hạn | Time-bound decision và triggers |
-| Gia hạn âm thầm bằng sửa ticket | Che chậm trễ và trách nhiệm | Versioned renewal, approval và history |
-| Người xử lý tự phê duyệt rủi ro lớn | Conflict of interest | Authority matrix/segregation of duties |
-| Không mô tả attacker path | Likelihood chỉ là cảm giác | Threat model và dữ kiện khai thác |
-| Xem “không có alert” là an toàn | Log/collector có thể không hoạt động | Test coverage/telemetry health |
-| Chấp nhận cho một account rồi áp toàn cloud | Scope không đúng | ID, region, account, asset, role boundaries |
-| Không liên kết nhiều exceptions | Bỏ qua common failure/aggregate risk | Dependency graph và risk portfolio review |
-| Đánh dấu ngoại lệ là N/A | Yêu cầu bắt buộc biến mất | Exception khác applicability |
-| Báo cáo approved mà không ghi conditions | Không biết khi nào quyết định hết hiệu lực | Acceptance criteria và stop conditions |
-| Đóng finding khi đã deploy nhưng chưa retest | Lỗ hổng có thể còn | Verified closure có evidence |
-| Lưu dữ liệu nhạy cảm trong workflow | Tạo rủi ro mới | Restricted evidence store, redaction, references |
-| Kết luận risk accepted là “đảm bảo an toàn” | Assurance claim vượt bằng chứng | Ngôn ngữ có phạm vi và giới hạn |
+| "Business accepted it" without risk assessment | Unclear consequences and scope | Record threat, impact, residual risk, uncertainty |
+| Treating acceptance as remediation | Hides vulnerability/control failure | Separate states and continue retesting/finding tracking |
+| Lowering severity to meet threshold | Loses risk honesty | Versioned risk rubric, independent review |
+| Paper-only compensating controls | Residual risk underestimated | Negative tests, health monitoring |
+| Ignoring legal/contract obligations | Internal decision may violate duties | Review against applicable scope |
+| Lacking expiry or review | Exceptions persist indefinitely | Time-bound decisions and triggers |
+| Silently renewing by editing tickets | Hides delays and accountability | Versioned renewals, approvals, and history |
+| Implementer self-approves major risk | Conflict of interest | Authority matrix / segregation of duties |
+| Omitting attacker path | Likelihood becomes guesswork | Threat models and exploitation facts |
+| Equating "zero alerts" with safe | Logs/collectors may be broken | Test coverage / telemetry health |
+| Accepting for one account, applying cloud-wide | Wrong scope | ID, region, account, asset, role boundaries |
+| Failing to link related exceptions | Misses common failure / aggregate risk | Dependency graphs and portfolio reviews |
+| Marking exceptions as N/A | Mandatory requirement vanishes | Exceptions differ from applicability |
+| Reporting approved without conditions | Unclear when decision loses validity | Acceptance criteria and stop conditions |
+| Closing finding when deployed without retest | Vulnerability may persist | Evidence-backed verified closure |
+| Storing sensitive data in workflows | Creates new exposure | Restricted evidence store, redaction, references |
+| Concluding risk accepted means "assured safe" | Assurance claim exceeds evidence | Scoped language with explicit limits |
 
-## 21. Bài tập thực hành
+## 21. Practical Exercise
 
-Bạn là security assurance reviewer của nền tảng SaaS đa tenant, có payment API, hóa đơn, IAM, KMS, logging và một nhà cung cấp xử lý báo cáo. Doanh nghiệp đang cân nhắc chấp nhận tạm thời các finding sau (tất cả là dữ liệu giả định):
+You are a security assurance reviewer for a multi-tenant SaaS platform with payment APIs, invoicing, IAM, KMS, logging, and a report-processing vendor. The business is considering temporary acceptance for these findings (all hypothetical data):
 
-- **F-101:** Service token của export worker có quyền đọc metadata nhiều tenant; đã giới hạn network nhưng chưa có negative authorization test, không biết source audit có đầy đủ không.
-- **F-102:** API khách hàng đôi khi trả nội dung hóa đơn tenant B cho token tenant A trong một negative test; service business owner muốn giữ endpoint hoạt động vì có khách hàng sử dụng.
-- **F-103:** DR restore test thất bại do KMS key policy sai; đã sửa key policy ở staging nhưng chưa kiểm tra khả năng restore tại môi trường phù hợp.
-- **F-104:** Một tài liệu access review định kỳ bị nộp muộn; IAM event log và access review record đầy đủ, chưa thấy sai lệch quyền, nhưng việc trễ đã vi phạm standard nội bộ.
-- **F-105:** Third-party vendor không thể cung cấp một báo cáo mới cho tính năng export vừa ra mắt; còn nhiều control chưa được xác minh, vendor muốn ký exception cho “toàn bộ hệ thống”.
+- **F-101:** Export worker's service token can read metadata across multiple tenants; network restrictions exist, yet no negative authorization test ran and source audit completeness is unknown.
+- **F-102:** Customer API occasionally returns tenant B's invoice content for tenant A's token in a negative test; the business service owner wants the endpoint left online because customers use it.
+- **F-103:** DR restore test failed due to wrong KMS key policy; key policy was fixed in staging, yet restore capability in the right environment remains untested.
+- **F-104:** A periodic access review document was submitted late; IAM event logs and access review records are complete with no privilege deviations seen, yet lateness violated internal standards.
+- **F-105:** A third-party vendor cannot supply a fresh report for a newly launched export feature; many controls remain unverified, and the vendor wants an exception signed for "the whole system."
 
-Chính sách giả định cho phép risk owner được ủy quyền xem xét rủi ro tồn dư Low/Medium có điều kiện; High cần cấp quản trị cao hơn; những trường hợp đang lộ dữ liệu khách hàng rõ ràng phải xử lý theo incident response và không đi theo quy trình ngoại lệ thông thường. Các thời hạn phải do policy phê duyệt.
+Hypothetical policy allows authorized risk owners to conditionally review Low/Medium residual risks; High requires higher governance tiers; clear ongoing customer data exposure must route to incident response rather than routine exception paths. Deadlines must be policy-approved.
 
-### Nhiệm vụ
+### Tasks
 
-1. Phân loại từng tình huống: control failure, compliance gap, assurance gap, incident signal hoặc kết hợp nhiều loại.
-2. Đề xuất disposition cho từng finding: remediate, mitigate, avoid, transfer/share hay risk acceptance; có cần containment không?
-3. Viết risk scenario đầy đủ cho F-101 và F-102: assets, threat, exploit path, impact, scope và unknowns.
-4. Đề xuất những **compensating controls có test** cho F-101, nêu rõ control nào giảm khả năng khai thác và control nào chỉ tăng detection.
-5. Chỉ ra vì sao F-102 không thể được đơn giản “accepted” khi negative test đã trả dữ liệu trái tenant; xác định investigation/escalation phù hợp.
-6. Giải thích vì sao F-103 chưa được xem đã khắc phục sau khi sửa key policy staging; cần restore/retest evidence gì?
-7. Với F-104, xác định vi phạm policy và khả năng xem xét exception theo governance mà không nói control đã đạt nếu requirement chưa thực hiện đúng.
-8. Với F-105, giải thích vì sao thiếu evidence không tự chứng minh control fail, nhưng **không đủ cơ sở** chấp nhận “toàn bộ hệ thống”.
-9. Tạo hồ sơ acceptance giả định cho F-101 với 12 trường quan trọng: scope, residual risk, owner, conditions, expiry, monitoring, approval, remediation, evidence, triggers.
-10. Xây approval matrix phân quyền cho Low/Medium/High và hard stop theo quy trình giả định; minh họa ý kiến reviewer khác với quyết định risk owner.
-11. Thiết kế workflow review/expiry và năm ca kiểm thử: wrong authority, expired decision, failed control, scope growth và verified fix.
-12. Viết risk acceptance dashboard có cả accepted risk aging và remediation finding aging, không đếm ngoại lệ như closure.
-13. Viết một assurance statement cho F-101 khi controls còn pending và một statement khác sau khi controls đã test đạt nhưng finding vẫn chưa fix.
-14. Mô tả điều kiện làm quyết định mất hiệu lực trước hạn và hành động containment hoặc reassessment tương ứng.
+1. Classify each scenario: control failure, compliance gap, assurance gap, incident signal, or a combination.
+2. Recommend a disposition per finding: remediate, mitigate, avoid, transfer/share, or risk acceptance; is containment needed?
+3. Write full risk scenarios for F-101 and F-102: assets, threats, exploit paths, impacts, scope, and unknowns.
+4. Propose **testable compensating controls** for F-101, specifying which reduce exploitability and which only enhance detection.
+5. Show why F-102 cannot simply be "accepted" when negative testing returned cross-tenant data; define appropriate investigation/escalation.
+6. Explain why F-103 is not yet remediated after fixing staging key policy; what restore/retest evidence is needed?
+7. For F-104, identify the policy violation and governance exception eligibility without claiming the control passed if the requirement was missed.
+8. For F-105, explain why missing evidence does not automatically prove control failure, yet provides **insufficient basis** to accept "the whole system."
+9. Draft a hypothetical acceptance record for F-101 covering 12 critical fields: scope, residual risk, owner, conditions, expiry, monitoring, approval, remediation, evidence, triggers.
+10. Build an approval matrix for Low/Medium/High and hard stops per the hypothetical process; illustrate reviewer opinion differing from risk owner decision.
+11. Design a review/expiry workflow and five test cases: wrong authority, expired decision, failed control, scope growth, and verified fix.
+12. Create a risk acceptance dashboard showing both accepted-risk aging and remediation-finding aging without counting exceptions as closures.
+13. Write one assurance statement for F-101 while controls are pending and another after controls pass tests while the finding remains unfixed.
+14. Describe conditions invalidating the decision before expiry and corresponding containment or reassessment actions.
 
-### Gợi ý hướng giải
+### Suggested Guidance
 
-- F-101 **chưa đủ căn cứ** phê duyệt nếu negative tests và audit health chưa đạt; phải hoàn thành đánh giá trước khi hạ residual score.
-- F-102 có bằng chứng bypass quan trọng: cần containment/incident triage, không được dùng business deadline để khẳng định chấp nhận an toàn.
-- F-103 cần retest khôi phục ở đúng scope, với key availability, integrity và quyền giải mã hợp lệ.
-- F-104 có thể là **compliance finding** dù chưa phát hiện hành vi cấp quyền trái phép; cần xác minh bối cảnh và thẩm quyền ngoại lệ.
-- F-105 là **assurance gap**, không đồng nghĩa vendor hoàn toàn không an toàn, nhưng không thể phê duyệt tùy tiện cho toàn sản phẩm.
-- Một decision được phê duyệt không đổi kết quả `CONTROL_FAILED` thành `CONTROL_PASSED` và không reset remediation aging.
+- F-101 lacks **sufficient grounds** for approval until negative tests and audit health pass; finish assessment before lowering residual scores.
+- F-102 carries credible bypass evidence: requires containment/incident triage; business deadlines cannot justify accepting it as safe.
+- F-103 needs recovery retesting in the right scope, verifying key availability, integrity, and valid decryption rights.
+- F-104 may be a **compliance finding** even without unauthorized grants; verify context and exception authority.
+- F-105 is an **assurance gap**—not proof the vendor is totally insecure, yet impossible to rubber-stamp across the entire product.
+- An approved decision never turns `CONTROL_FAILED` into `CONTROL_PASSED` and never resets remediation aging.
 
-**Tiêu chí đạt bài:** reviewer có thể truy vết từ **finding → security objective → risk assessment → alternatives → residual risk → compensating-control evidence → authority/conditions/expiry → monitoring → remediation → retest**, chỉ rõ điều gì đã được kiểm chứng và điều gì còn chưa chắc chắn.
+**Completion criteria:** a reviewer can trace **finding → security objective → risk assessment → alternatives → residual risk → compensating-control evidence → authority/conditions/expiry → monitoring → remediation → retest**, clearly separating what is verified from what remains uncertain.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-**Risk acceptance là quyết định chịu trách nhiệm về rủi ro tồn dư có phạm vi và điều kiện, không phải chứng nhận rằng hệ thống đã an toàn hoặc finding đã được sửa.** Chỉ xem xét khi hiểu rủi ro, có evidence về controls, phù hợp risk appetite, nghĩa vụ và thẩm quyền, có monitoring, thời hạn, trigger và kế hoạch khắc phục. Hãy giữ **trạng thái quyết định rủi ro** tách khỏi **trạng thái compliance/control** và **verified remediation**; tiếp tục đo aging và quản lý history cho tới khi fix được kiểm chứng. Trong **SECURITY_SECURITY_ASSURANCE**, risk acceptance có chất lượng là một phần của chuỗi **rủi ro → kiểm soát → kiểm thử → evidence → phê duyệt có trách nhiệm → giám sát → remediation**, giúp tổ chức duy trì security assurance liên tục trong phát triển và vận hành.
+**Risk acceptance is an accountable decision regarding bounded, conditional residual risk—not a certification that the system is safe or the finding is fixed.** Consider it only when risks are understood, control evidence exists, risk appetite, obligations, and authority align, and monitoring, expiry, triggers, and remediation plans are in place. Keep **risk decision status** separate from **compliance/control status** and **verified remediation**; keep measuring aging and preserving history until the fix is verified. In **SECURITY_SECURITY_ASSURANCE**, sound risk acceptance forms part of the chain **risk → controls → testing → evidence → accountable approval → monitoring → remediation**, sustaining continuous security assurance across development and operations.

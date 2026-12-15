@@ -1,167 +1,167 @@
-# Cloud key management trong Security Assurance
+# Cloud Key Management in Security Assurance
 
-## 1. Vì sao quản lý khóa trên cloud cần được bảo đảm?
+## 1. Why Does Cloud Key Management Require Assurance?
 
-Mã hóa dữ liệu chỉ đáng tin cậy khi **khóa mã hóa** được tạo, sử dụng, cấp quyền, luân chuyển, giám sát và hủy theo chính sách phù hợp. Một cơ sở dữ liệu được bật tùy chọn *encryption at rest* vẫn có thể gặp rủi ro nếu mọi quản trị viên đều có quyền giải mã, khóa có thể bị xóa khiến dữ liệu không thể khôi phục, hoặc hệ thống đang sử dụng khóa khác với khóa được phê duyệt.
+Data encryption is only trustworthy when **encryption keys** are created, used, authorized, rotated, monitored, and destroyed according to appropriate policies. A database with *encryption at rest* enabled can still be at risk if every administrator holds decryption permissions, if a key can be deleted rendering data unrecoverable, or if the system is using a key other than the approved one.
 
-**Cloud key management** là việc quản lý các khóa mật mã trong môi trường cloud, thường thông qua dịch vụ Key Management Service (KMS), hardware security module (HSM) hoặc hệ thống khóa bên ngoài. Trong phạm vi **Cloud assurance** của module **SECURITY_SECURITY_ASSURANCE**, mục tiêu là tạo được **kết luận có bằng chứng** rằng việc quản lý khóa đáp ứng mục tiêu bảo mật: bảo vệ tính bí mật và toàn vẹn, giảm rủi ro lạm dụng quyền, duy trì khả năng truy xuất dữ liệu hợp lệ, đồng thời hỗ trợ kiểm thử, audit và khắc phục phát hiện trong suốt vòng đời hệ thống.
+**Cloud key management** is the management of cryptographic keys in a cloud environment, typically via a Key Management Service (KMS), hardware security module (HSM), or external key system. Within the **Cloud assurance** scope of module **SECURITY_SECURITY_ASSURANCE**, the goal is to produce **evidence-based conclusions** that key management meets security objectives: protecting confidentiality and integrity, reducing privilege-abuse risks, preserving authorized data accessibility, while supporting testing, auditing, and finding remediation throughout the system lifecycle.
 
-Cần phân biệt ba câu hỏi:
+Three questions must be distinguished:
 
-1. **Policy/intent:** tổ chức yêu cầu dùng loại khóa nào, trong vùng nào, với ai được phép sử dụng?
-2. **Effective configuration:** key hiện có trạng thái, cấu hình, chính sách cấp quyền và liên kết tới tài nguyên như thế nào?
-3. **Actual operation:** ứng dụng/dịch vụ có thực sự mã hóa bằng khóa dự kiến, chỉ danh tính được ủy quyền mới có thể giải mã và sự kiện sử dụng khóa có được ghi nhận không?
+1. **Policy/intent:** what key type, in which region, and with whom authorized to use it does the organization require?
+2. **Effective configuration:** what are the key's current state, settings, authorization policies, and bindings to resources?
+3. **Actual operation:** are applications/services actually encrypting with the intended key, can only authorized identities decrypt, and are key-usage events recorded?
 
-Chẳng hạn, thông báo “rotation enabled” cho một khóa **không chứng minh** dữ liệu cũ đã được mã hóa lại; một chính sách KMS hạn chế quyền cũng **không tự chứng minh** mọi bản sao dữ liệu đang dùng đúng khóa. Assurance phải gắn **control → tài sản/khóa → phương pháp kiểm tra → dữ liệu gốc → kết luận → finding và lần kiểm tra lại**.
+For instance, a notice that "rotation is enabled" for a key **does not prove** old data has been re-encrypted; a restrictive KMS policy **does not automatically prove** all data copies are using the right key. Assurance must connect **control → asset/key → verification method → raw data → conclusion → finding and retest**.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích các thành phần của quản lý khóa cloud và ranh giới trách nhiệm giữa khách hàng với nhà cung cấp.
-- Mô hình hóa vòng đời khóa và xác định rủi ro tại các bước tạo, cấp quyền, sử dụng, rotation, vô hiệu hóa và xóa.
-- Định nghĩa baseline kiểm soát khóa với tiêu chí có thể đo được cho từng loại workload.
-- Thu thập bằng chứng từ KMS, IAM, nhật ký truy cập và tài nguyên mã hóa; đánh giá giới hạn của từng nguồn.
-- Xây dựng quy trình phát hiện sai lệch, quản lý ngoại lệ, xử lý sự cố và kiểm chứng sau khắc phục.
+- Explain the components of cloud key management and responsibility boundaries between customer and provider.
+- Model the key lifecycle and identify risks across creation, authorization, usage, rotation, disabling, and deletion.
+- Define a key control baseline with measurable criteria per workload type.
+- Collect evidence from KMS, IAM, access logs, and encrypted resources; assess limitations of each source.
+- Build workflows for drift detection, exception management, incident response, and post-remediation verification.
 
-## 2. Các khái niệm và ranh giới kỹ thuật
+## 2. Concepts and Technical Boundaries
 
-| Khái niệm | Vai trò | Cần lưu ý khi assurance |
+| Concept | Role | Assurance considerations |
 |---|---|---|
-| **KMS** | Dịch vụ quản lý khóa và cung cấp thao tác mật mã, chính sách truy cập, quản lý vòng đời | Phải xác minh key metadata, IAM/key policy, trạng thái key, log và các dịch vụ đang dùng khóa |
-| **HSM** | Phần cứng/chế độ vận hành có ranh giới bảo vệ khóa mật mã | Cần xác định mức đảm bảo/cấu hình thực tế, trách nhiệm quản trị; không mặc định KMS nào cũng đáp ứng cùng yêu cầu HSM |
-| **Key Encryption Key (KEK)** | Khóa dùng để bọc/giải bọc khóa dữ liệu; thường là key được quản lý bằng KMS | Kiểm tra quyền sử dụng key và dữ liệu nào phụ thuộc vào nó |
-| **Data Encryption Key (DEK)** | Khóa dùng mã hóa dữ liệu ứng dụng, thường là khóa đối xứng | Không lưu bản plaintext DEK lâu dài, không log/đẩy vào repository; xem cách lưu DEK đã bọc |
-| **Envelope encryption** | Mã hóa dữ liệu bằng DEK, rồi bọc DEK bằng KEK/KMS | Xác minh cả metadata của DEK bọc, key reference và phép giải mã hợp lệ |
-| **Key ID / key version** | Định danh khóa logic và phiên bản vật liệu khóa (cách biểu diễn tùy nhà cung cấp) | Khi rotation cần xác định dữ liệu mới/cũ dùng phiên bản nào, cách decrypt dữ liệu lịch sử |
-| **Customer-managed key** | Khóa do khách hàng quản lý chính sách, vòng đời hoặc các quyền cho phép, tùy dịch vụ | Cho phép kiểm soát nhiều hơn nhưng tăng trách nhiệm quản trị, backup/recovery và tránh mất dữ liệu |
-| **Provider-managed key** | Khóa do nhà cung cấp/dịch vụ quản lý theo mô hình được cung cấp | Không suy ra quyền sửa policy, xem log hay tự chọn lịch rotation giống customer-managed key |
-| **BYOK / External key** | Khóa/vật liệu nguồn bên ngoài hoặc cơ chế phụ thuộc dịch vụ quản lý khóa bên ngoài | Cần làm rõ nơi lưu/truy xuất vật liệu khóa, độ sẵn sàng, độ trễ và cách chứng minh kiểm soát |
-| **Secret / certificate** | Mật khẩu, API token, chứng thư hoặc khóa TLS có quy trình quản lý liên quan | Không đánh đồng vòng đời secret/certificate với vòng đời khóa mã hóa dữ liệu trong KMS |
+| **KMS** | Service managing keys and providing cryptographic operations, access policies, and lifecycle management | Must verify key metadata, IAM/key policies, key state, logs, and services using the key |
+| **HSM** | Hardware/operating mode providing a protection boundary for cryptographic keys | Must determine actual assurance level/configuration and administrative responsibilities; do not assume all KMS offerings satisfy identical HSM requirements |
+| **Key Encryption Key (KEK)** | Key used to wrap/unwrap data keys; typically a key managed by KMS | Check key usage permissions and which data depends on it |
+| **Data Encryption Key (DEK)** | Key used to encrypt application data, typically a symmetric key | Never persist plaintext DEK long-term, never log/push to repositories; check how wrapped DEK is stored |
+| **Envelope encryption** | Encrypting data with a DEK, then wrapping the DEK with a KEK/KMS | Verify wrapped DEK metadata, key reference, and valid decryption flow |
+| **Key ID / key version** | Logical key identifier and key material version (representation varies by provider) | During rotation, determine which version new/old data uses and how historical data is decrypted |
+| **Customer-managed key** | Key whose policies, lifecycle, or allowed permissions are managed by the customer, depending on service | Offers greater control but increases governance, backup/recovery, and data-loss prevention responsibilities |
+| **Provider-managed key** | Key managed by the provider/service under its provided model | Do not assume policy editing, log access, or rotation scheduling match customer-managed keys |
+| **BYOK / External key** | Externally sourced key/material or mechanism relying on an external key management service | Must clarify where key material is stored/retrieved, availability, latency, and how controls are proven |
+| **Secret / certificate** | Passwords, API tokens, certificates, or TLS keys with related management workflows | Do not equate secret/certificate lifecycles with data-encryption key lifecycles in KMS |
 
-**Khóa đối xứng** thường phục vụ mã hóa/giải mã dữ liệu (ví dụ qua AES với mode phù hợp). **Khóa bất đối xứng** được dùng cho ký/xác minh hoặc mã hóa/giải mã tùy thuật toán và mục đích đã tạo. Không nên áp cùng một chính sách rotation hay cùng một phép thử cho cả hai; với khóa ký, việc thay khóa còn liên quan phân phối khóa công khai, chuỗi tin cậy và khả năng xác minh chữ ký cũ.
+**Symmetric keys** are typically used for data encryption/decryption (e.g., via AES with an appropriate mode). **Asymmetric keys** are used for signing/verification or encryption/decryption depending on the algorithm and created purpose. You should not apply the same rotation policy or the same test to both; for signing keys, key replacement also involves public-key distribution, trust chains, and verifying older signatures.
 
-Một **alias** hoặc tên thân thiện không nhất thiết là một phiên bản vật liệu khóa. Alias có thể trỏ sang khóa khác sau thay đổi: evidence nên giữ định danh khóa thực tế, không chỉ ghi alias.
+An **alias** or friendly name is not necessarily a specific version of key material. An alias can point to a different key after a change: evidence should retain the actual key identifier, not just the alias.
 
-### Trách nhiệm chia sẻ trên cloud
+### Shared Responsibility in the Cloud
 
-Nhà cung cấp thường chịu trách nhiệm nhiều lớp bảo vệ hạ tầng KMS, còn khách hàng chịu trách nhiệm chọn loại khóa, cấu hình policy, định danh nào được dùng khóa, gắn khóa với dữ liệu, giám sát hoạt động và quản lý vòng đời. Mức phân chia thay đổi theo sản phẩm và chế độ quản lý khóa.
+Providers typically handle many layers protecting KMS infrastructure, while customers are responsible for choosing key types, configuring policies, deciding which identities may use keys, binding keys to data, monitoring activity, and managing lifecycles. The split varies by product and key management mode.
 
-Ví dụ với database được quản lý: nhà cung cấp có thể thực hiện mã hóa storage, nhưng khách hàng vẫn phải xác định **instance và backup/snapshot nào đang dùng loại khóa nào**, quyền quản trị khóa và điều gì xảy ra khi khóa bị vô hiệu hóa. Với application-level encryption, khách hàng còn chịu trách nhiệm luồng xử lý DEK, bộ nhớ, cache, metadata bản mã và cách ứng dụng gọi KMS.
+For example, with a managed database: the provider may perform storage encryption, yet the customer must still determine **which instances and backups/snapshots use which key type**, key administrative rights, and what happens if the key is disabled. With application-level encryption, the customer is also responsible for DEK handling flows, memory, caches, ciphertext metadata, and how the application calls KMS.
 
-## 3. Envelope encryption: khóa nào bảo vệ dữ liệu nào?
+## 3. Envelope Encryption: Which Key Protects Which Data?
 
-Trong nhiều kiến trúc, không dùng trực tiếp KMS cho từng kilobyte dữ liệu. Ứng dụng sử dụng DEK để mã hóa dữ liệu và dùng KEK được quản lý bởi KMS để bảo vệ DEK. Mô hình minh họa:
+In many architectures, KMS is not called directly for every kilobyte of data. The application uses a DEK to encrypt data and uses a KMS-managed KEK to protect the DEK. Illustrative model:
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng / workload identity"] -->|"1. Yêu cầu tạo/sử dụng DEK"| K["KMS / KEK"]
-    K -->|"2. DEK plaintext tạm thời + DEK đã bọc"| A
-    A -->|"3. Mã hóa dữ liệu bằng DEK"| C["Ciphertext dữ liệu"]
-    A -->|"4. Lưu DEK đã bọc"| W["Wrapped DEK + key reference"]
-    C --> S["Kho dữ liệu"]
+    A["Application / workload identity"] -->|"1. Request to generate/use DEK"| K["KMS / KEK"]
+    K -->|"2. Temporary plaintext DEK + wrapped DEK"| A
+    A -->|"3. Encrypt data with DEK"| C["Data ciphertext"]
+    A -->|"4. Store wrapped DEK"| W["Wrapped DEK + key reference"]
+    C --> S["Data store"]
     W --> S
-    S -->|"5. Đọc ciphertext và wrapped DEK"| A
-    A -->|"6. Giải bọc DEK có kiểm soát"| K
+    S -->|"5. Read ciphertext and wrapped DEK"| A
+    A -->|"6. Controlled DEK unwrapping"| K
 ```
 
-Sơ đồ giản lược để giải thích **trust boundary**: plaintext DEK chỉ nên tồn tại tạm thời tại thành phần có thẩm quyền thực hiện mã hóa/giải mã; không đưa vào log, Git, ticket hoặc bộ evidence. Nếu một dịch vụ cloud tự quản lý envelope encryption, ứng dụng có thể không bao giờ thấy plaintext DEK; phải xác minh qua cấu hình và audit của dịch vụ đó.
+This simplified diagram explains **trust boundaries**: plaintext DEKs should exist only temporarily within the authorized component performing encryption/decryption; never place them in logs, Git, tickets, or evidence packages. If a cloud service manages envelope encryption internally, the application may never see plaintext DEKs; verify this through the service's configuration and audits.
 
-**Các giả định cần được kiểm chứng:**
+**Assumptions to verify:**
 
-- Danh tính workload được phép gọi đúng thao tác mã hóa/giải mã trên **đúng key** trong account/project/subscription và region được phê duyệt.
-- Những principal không được ủy quyền không có đường cấp quyền khác qua key policy, IAM, grants/role assignments hoặc quyền quản trị gián tiếp.
-- Ciphertext gắn được với key ID/version hoặc thông tin cần cho giải mã hợp lệ về sau.
-- Plaintext DEK không được ghi bền vững, rò rỉ qua logging/debug/tracing hoặc phơi bày cho thành phần không cần thiết.
-- KMS và kết nối tới KMS có cơ chế vận hành, giám sát và phục hồi phù hợp với mục tiêu sẵn sàng.
+- The workload identity is permitted to invoke the exact encrypt/decrypt operations on the **exact key** in the approved account/project/subscription and region.
+- Unauthorized principals have no alternate grant paths via key policies, IAM, grants/role assignments, or indirect administrative privileges.
+- Ciphertext can be linked to the key ID/version or metadata needed for subsequent valid decryption.
+- Plaintext DEKs are not persisted durably, leaked via logging/debug/tracing, or exposed to unnecessary components.
+- KMS and connectivity to KMS have operational, monitoring, and recovery mechanisms aligned with availability objectives.
 
-Khi cần ràng buộc thêm ngữ cảnh bản mã (ví dụ tenant/resource), một số KMS và thuật toán hỗ trợ **authenticated encryption context/associated data**. Đây thường là metadata phải khớp khi giải mã và có thể xuất hiện trong log: không đặt secret hay dữ liệu cá nhân nhạy cảm vào giá trị ngữ cảnh. Phải kiểm tra tính năng và semantics của provider/thuật toán thực tế.
+When additional ciphertext context binding is needed (e.g., tenant/resource), some KMS offerings and algorithms support **authenticated encryption context / associated data**. This is typically metadata that must match upon decryption and may appear in logs: never put secrets or sensitive personal data into context values. Verify features and semantics of the actual provider/algorithm.
 
-## 4. Vòng đời khóa và mục tiêu assurance ở mỗi giai đoạn
+## 4. Key Lifecycle and Assurance Objectives at Each Stage
 
-Một khóa không chỉ có trạng thái “enabled”. Cần xem cả các quyết định quản trị, liên kết với dữ liệu lịch sử và tác động khi thay đổi trạng thái.
+A key is more than an "enabled" state. You must examine governance decisions, links to historical data, and the impact of state changes.
 
-| Giai đoạn | Hoạt động | Câu hỏi kiểm chứng |
+| Stage | Activities | Verification questions |
 |---|---|---|
-| **Thiết kế** | Chọn mục tiêu, thuật toán, key origin, phân vùng/region, chủ sở hữu và thời gian lưu | Quyết định có dựa trên phân loại dữ liệu và threat model không? |
-| **Tạo/nhập khóa** | KMS/HSM tạo key hoặc nhập vật liệu khóa theo quy trình được duyệt | Key có đúng loại, mục đích sử dụng và nơi lưu vật liệu không? |
-| **Kích hoạt/gán** | Cấp quyền, liên kết dịch vụ/app với key | Principal và resource thực tế có khớp thiết kế không? |
-| **Sử dụng** | Encrypt/decrypt, wrap/unwrap, sign/verify tùy key | Quyền có tối thiểu, thao tác có được ghi nhận theo yêu cầu không? |
-| **Rotation** | Tạo key version mới, thay key reference hoặc chính sách dùng khóa cho dữ liệu mới | Có bản kế hoạch, điều kiện hỗ trợ và bằng chứng sử dụng key mới không? |
-| **Tạm ngừng/thu hồi** | Disable key, thu hồi grants/quyền, cô lập workload khi có sự cố | Đã đánh giá tác động tới dữ liệu, backup, queue và DR chưa? |
-| **Lưu giữ/phục hồi** | Giữ khả năng giải mã dữ liệu cũ, bảo vệ key version cũ | Restore thực tế có thành công trong RTO/RPO và vùng/tenant cần thiết không? |
-| **Xóa/hủy** | Lên lịch xóa, hết thời gian chờ, hủy vật liệu theo policy | Đã chứng minh không còn phụ thuộc và có phê duyệt phù hợp chưa? |
+| **Design** | Select purpose, algorithm, key origin, region placement, owner, and retention | Are decisions based on data classification and threat modeling? |
+| **Creation / import** | KMS/HSM generates key or imports key material per approved workflow | Does the key have the right type, usage purpose, and material storage location? |
+| **Activation / binding** | Grant permissions, bind services/apps to the key | Do actual principals and resources match the design? |
+| **Usage** | Encrypt/decrypt, wrap/unwrap, sign/verify depending on key | Are permissions least-privilege, and are operations logged as required? |
+| **Rotation** | Create new key version, update key reference, or update key-use policy for new data | Is there a plan, supported conditions, and evidence of new key usage? |
+| **Suspension / revocation** | Disable key, revoke grants/permissions, isolate workloads during incidents | Has impact on data, backups, queues, and DR been assessed? |
+| **Retention / recovery** | Preserve ability to decrypt old data, protect old key versions | Do actual restores succeed within RPO/RTO and across needed regions/tenants? |
+| **Deletion / destruction** | Schedule deletion, wait through pending window, destroy material per policy | Have zero remaining dependencies been proven and proper approvals obtained? |
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu, phân loại dữ liệu"] --> B["Tạo/nhập khóa và phê duyệt"]
-    B --> C["Kích hoạt, cấp quyền, gắn tài nguyên"]
-    C --> D["Sử dụng và giám sát"]
-    D --> E{"Thay đổi nhu cầu / rủi ro?"}
-    E -->|"Rotation / re-encryption"| F["Tạo phiên bản/khóa mới, di trú dữ liệu"]
+    A["Requirements, data classification"] --> B["Key creation/import and approval"]
+    B --> C["Activate, authorize, bind resources"]
+    C --> D["Usage and monitoring"]
+    D --> E{"Need / risk change?"}
+    E -->|"Rotation / re-encryption"| F["Create new version/key, migrate data"]
     F --> D
-    E -->|"Sự cố / cần cô lập"| G["Thu hồi quyền hoặc disable có kiểm soát"]
-    G --> H{"Cần phục hồi?"}
-    H -->|"Có"| C
-    H -->|"Không, hết phụ thuộc"| I["Phê duyệt và lên lịch hủy"]
-    I --> J["Hủy + lưu hồ sơ"]
+    E -->|"Incident / isolation needed"| G["Revoke permissions or controlled disable"]
+    G --> H{"Recovery needed?"}
+    H -->|"Yes"| C
+    H -->|"No, no dependencies remain"| I["Approve and schedule destruction"]
+    I --> J["Destroy + archive records"]
 ```
 
-**Rotation không đồng nghĩa mã hóa lại toàn bộ dữ liệu.** Tùy thiết kế, KMS giữ vật liệu phiên bản cũ để giải mã bản mã cũ, còn hoạt động mã hóa mới dùng phiên bản mới. Nếu tổ chức yêu cầu loại bỏ phụ thuộc vào vật liệu khóa cũ, cần một kế hoạch **re-encryption / rewrap / migrate** riêng và phép thử đọc dữ liệu cũ.
+**Rotation does not equate to re-encrypting all data.** Depending on design, KMS retains old version material to decrypt older ciphertexts while new encryption operations use the new version. If an organization requires eliminating dependency on older key material, a separate **re-encryption / rewrap / migration** plan and historical-data read tests are required.
 
-**Disable và delete** có tác động khác nhau: disable có thể đảo ngược nếu cơ chế cloud cho phép; xóa sau thời gian chờ có thể không thể phục hồi. Kết quả “khóa đã xóa” không chứng minh dữ liệu cũng đã được xóa an toàn nếu còn plaintext hoặc bản sao được mã hóa bằng khóa khác. Ngược lại, xóa khóa khi còn dữ liệu phụ thuộc có thể dẫn đến mất dữ liệu không thể đảo ngược.
+**Disabling and deleting** have different impacts: disabling may be reversible if allowed by cloud mechanisms; deletion after a waiting window may be irreversible. Observing "key deleted" does not prove data was securely erased if plaintext or copies encrypted with another key remain. Conversely, deleting a key while dependent data exists can cause irreversible data loss.
 
-## 5. Threat model cho cloud key management
+## 5. Threat Model for Cloud Key Management
 
-Security assurance nên bắt đầu từ các mối đe dọa có ý nghĩa với workload, thay vì chỉ bật tất cả tính năng có sẵn.
+Security assurance should start from threats meaningful to the workload rather than simply toggling on every available feature.
 
-| Kịch bản rủi ro | Tác động | Kiểm soát cần kiểm chứng |
+| Risk scenario | Impact | Controls to verify |
 |---|---|---|
-| Principal quá rộng được phép `Decrypt` hoặc thao tác tương đương | Lộ dữ liệu dù storage đã được mã hóa | Key policy/IAM/grants/conditions có hiệu lực; thử truy cập âm tính có kiểm soát |
-| Một người vừa sửa key policy vừa có thể dùng key và xóa log | Vượt qua phê duyệt, giảm khả năng truy vết | Phân tách trách nhiệm, hạn chế quyền escalation, audit lưu ở vùng có kiểm soát độc lập |
-| Alias hoặc resource được chuyển sang key khác | Dữ liệu mới không dùng key được phê duyệt | Đối chiếu key ID thực tế của tài nguyên và cấu hình theo baseline |
-| Khóa nằm sai region/account/project | Vi phạm nơi lưu dữ liệu, tăng khó khăn DR | Định danh vùng, tenant, dự án, policy data residency và danh mục tài sản |
-| KMS key disable/delete khi dữ liệu còn phụ thuộc | Mất khả năng đọc database, snapshot hoặc backup | Kiểm kê phụ thuộc, phê duyệt nhiều bước, kiểm tra khôi phục, cảnh báo thao tác nguy hiểm |
-| Rotation mất tương thích | Ứng dụng không giải mã dữ liệu cũ hoặc xác minh chữ ký cũ | Thử đọc dữ liệu lịch sử, versioning và kế hoạch chuyển đổi |
-| Plaintext DEK bị log hoặc giữ lâu trong bộ nhớ/cache | Lộ khóa và dữ liệu liên quan | Code/config review, kiểm soát secret/logging, thử nghiệm theo threat model |
-| Nhật ký KMS thiếu/không tới nơi tập trung | Không thể phát hiện sử dụng bất thường hay điều tra sự cố | Cấu hình data-plane audit, thời gian nhận log, cảnh báo mất log |
-| Key store bên ngoài/KMS bị gián đoạn | Ngưng mã hóa/giải mã, tăng thời gian phục hồi | Thiết kế retry/timeout/cache được xét rủi ro, kiểm thử gián đoạn và runbook |
+| Overly broad principal allowed `Decrypt` or equivalent operation | Data exposure despite storage encryption | Effective key policies/IAM/grants/conditions; controlled negative access tests |
+| Same person can edit key policies, use the key, and delete logs | Bypasses approvals, reduces traceability | Separation of duties, restrict escalation rights, store audits in an independently controlled location |
+| Alias or resource switched to a different key | New data does not use the approved key | Reconcile actual key IDs on resources and configs against the baseline |
+| Key resides in wrong region/account/project | Violates data residency, complicates DR | Identify regions, tenants, projects, data residency policies, and asset inventories |
+| KMS key disabled/deleted while data still depends on it | Loss of ability to read databases, snapshots, or backups | Dependency inventory, multi-step approvals, recovery tests, alerts on dangerous operations |
+| Incompatible rotation | Applications fail to decrypt old data or verify old signatures | Historical data read tests, versioning, and transition plans |
+| Plaintext DEK logged or retained long in memory/cache | Exposure of key and related data | Code/config reviews, secret/logging controls, threat-model-based tests |
+| KMS logs missing or not reaching central store | Inability to detect anomalous use or investigate incidents | Data-plane audit configuration, log delivery latency, log-loss alerts |
+| External key store / KMS outage | Encryption/decryption halts, longer recovery times | Risk-reviewed retry/timeout/cache design, outage tests, and runbooks |
 
-Phân biệt **quyền quản lý** (`create`, `update policy`, `disable`, `schedule deletion`) và **quyền sử dụng vật liệu khóa** (`encrypt`, `decrypt`, `sign`, `verify`, `generate data key`). Một user không được cấp `Decrypt` trực tiếp vẫn có thể tạo đường truy cập nếu có quyền sửa key policy, tạo grant hoặc gán role cho chính mình. Việc rà soát phải đi đến **effective permissions**, kể cả kế thừa và cấp quyền gián tiếp.
+Distinguish **management permissions** (`create`, `update policy`, `disable`, `schedule deletion`) from **key-material usage permissions** (`encrypt`, `decrypt`, `sign`, `verify`, `generate data key`). A user without direct `Decrypt` permission can still create an access path if allowed to modify key policies, create grants, or assign roles to themselves. Reviews must reach **effective permissions**, including inherited and indirect grants.
 
-## 6. Baseline các security control cho khóa cloud
+## 6. Security Control Baseline for Cloud Keys
 
-Ví dụ bộ control minh họa, cần điều chỉnh theo nền tảng và yêu cầu dữ liệu thực tế:
+Illustrative control set, requiring adjustment for the actual platform and data requirements:
 
-| Control ID | Yêu cầu có thể đo | Bằng chứng/kiểm tra | Giới hạn thường gặp |
+| Control ID | Measurable requirement | Evidence / verification | Common limitations |
 |---|---|---|---|
-| `KEY-01 Inventory` | Mỗi key thuộc phạm vi có owner, purpose, môi trường, region và tài sản phụ thuộc | Danh mục key/API metadata, tags, CMDB, map resource-to-key | Tag đẹp không chứng minh mọi tài sản đều được ghi nhận |
-| `KEY-02 Approved crypto` | Thuật toán, key type, key size/origin và cấu hình đáp ứng baseline theo mục đích sử dụng | Key metadata, tài liệu yêu cầu, thuộc tính crypto của workload | Chỉ nhìn tên dịch vụ không chứng minh thuật toán thực tế của toàn luồng dữ liệu |
-| `KEY-03 Least privilege` | Chỉ principal được phê duyệt mới dùng/đổi key; quyền admin và data-plane được tách theo chính sách | Key policy, IAM/grant/role assignment, effective access analysis, thử truy cập | Policy ở một lớp có thể bị thay đổi/bổ sung bởi lớp khác |
-| `KEY-04 Correct binding` | Workload và tài nguyên trong phạm vi thực sự sử dụng key được phê duyệt | Metadata resource, key ID/version, output API, phép thử đọc/ghi khi phù hợp | Một tùy chọn default encryption không chứng minh mọi dữ liệu lịch sử đã dùng key |
-| `KEY-05 Rotation` | Mỗi loại key có lịch/trigger rotation được phê duyệt và triển khai | Metadata rotation, lịch sử thay đổi version/ID, evidence kiểm thử dữ liệu cũ | Rotation flag không chứng minh migration/re-encryption |
-| `KEY-06 Safe deactivation` | Disable/delete có review, kiểm kê phụ thuộc, thời gian chờ và phục hồi phù hợp | Approval, policy guardrails, alerts, runbook, kết quả thử restore | Nhiều thao tác phụ thuộc provider và có thể không khôi phục được sau hủy |
-| `KEY-07 Auditability` | Hoạt động sử dụng và quản trị khóa trọng yếu được ghi, lưu, giám sát theo chính sách | Cấu hình audit, sự kiện thử nghiệm, độ trễ nhận log, SIEM alert | Không phải mọi event được ghi mặc định ở mọi cloud/service |
-| `KEY-08 Resilience` | RTO/RPO và kịch bản sự cố KMS/key store được kiểm chứng | Dependency inventory, kế hoạch DR, thử failover/restore | Key multi-region/backup không tự bảo đảm dữ liệu khôi phục được |
-| `KEY-09 Drift & exceptions` | Sai lệch policy/key binding được phát hiện, xử lý và ngoại lệ có hạn | Kết quả scanner, change history, finding, exception register | “Accepted risk” không biến trạng thái không tuân thủ thành `PASS` |
+| `KEY-01 Inventory` | Every in-scope key has an owner, purpose, environment, region, and dependent assets | Key inventory/API metadata, tags, CMDB, resource-to-key map | Clean tags do not prove all assets are recorded |
+| `KEY-02 Approved crypto` | Algorithm, key type, key size/origin, and settings meet baseline for the intended use | Key metadata, requirement docs, workload crypto attributes | Service names alone do not prove actual algorithms across the entire data flow |
+| `KEY-03 Least privilege` | Only approved principals use/modify keys; admin and data-plane rights separated per policy | Key policies, IAM/grant/role assignments, effective access analysis, access tests | Policies at one layer can be altered/augmented by another layer |
+| `KEY-04 Correct binding` | In-scope workloads and resources actually use the approved key | Resource metadata, key ID/version, API output, read/write tests where appropriate | A default encryption flag does not prove historical data uses the key |
+| `KEY-05 Rotation` | Each key type has an approved and implemented rotation schedule/trigger | Rotation metadata, version/ID change history, historical-data test evidence | Rotation flag does not prove migration/re-encryption |
+| `KEY-06 Safe deactivation` | Disable/delete requires review, dependency inventory, waiting window, and appropriate recovery | Approvals, policy guardrails, alerts, runbooks, restore test results | Many actions depend on provider behavior and may be unrecoverable post-destruction |
+| `KEY-07 Auditability` | Key usage and critical key administration are logged, stored, and monitored per policy | Audit configuration, test events, log delivery latency, SIEM alerts | Not all events are logged by default across all clouds/services |
+| `KEY-08 Resilience` | RTO/RPO and KMS/key-store outage scenarios are verified | Dependency inventory, DR plans, failover/restore tests | Multi-region keys/backups do not guarantee data is recoverable |
+| `KEY-09 Drift & exceptions` | Policy/key-binding deviations are detected and handled; exceptions are time-bound | Scanner results, change history, findings, exception register | "Accepted risk" does not change a non-compliant status to `PASS` |
 
-Đối với tiêu chuẩn phải dùng module mật mã có chứng nhận hoặc mức đảm bảo cụ thể, phải kiểm tra **mô hình triển khai, phiên bản, phạm vi chứng nhận và chế độ vận hành được áp dụng**. Không suy ra chứng nhận từ tên thương mại “HSM” hay “KMS”.
+For standards requiring certified cryptographic modules or specific assurance levels, verify the **exact deployment model, version, certification scope, and operating mode applied**. Do not infer certification from commercial names like "HSM" or "KMS."
 
-## 7. Kiểm soát quyền truy cập và tách biệt trách nhiệm
+## 7. Access Control and Separation of Duties
 
-Quyền sử dụng khóa thường được quyết định qua nhiều lớp: IAM, resource/key policy, role assignment, grants, service identity, network boundary, điều kiện theo workload và cơ chế của nhà cung cấp. Cần xác nhận **kết quả kết hợp**, không đánh giá một JSON policy đơn lẻ rồi suy ra toàn bộ quyền.
+Key usage permissions are often determined across multiple layers: IAM, resource/key policies, role assignments, grants, service identities, network boundaries, workload conditions, and provider mechanisms. You must confirm the **combined outcome**, rather than evaluating one JSON policy in isolation and extrapolating total permissions.
 
-### Phân vai tham khảo
+### Reference Role Separation
 
-| Vai trò | Quyền cần thiết | Quyền nên hạn chế |
+| Role | Required permissions | Permissions to restrict |
 |---|---|---|
-| Security governance | Duyệt baseline, ngoại lệ, chính sách vòng đời; xem báo cáo | Trực tiếp decrypt dữ liệu sản xuất khi không có nhiệm vụ |
-| Key administrator | Tạo key, áp policy theo quy trình, cấu hình rotation và theo dõi trạng thái | Data decrypt tùy yêu cầu phân tách trách nhiệm; tự duyệt thao tác hủy |
-| Workload/service identity | Encrypt/decrypt/generate data key với đúng key và điều kiện ứng dụng | Sửa policy, tạo grant ngoài phạm vi, disable/delete key |
-| Auditor/read-only collector | Xem metadata, policy hiệu lực, trạng thái, log cần thiết | Sử dụng key để decrypt hoặc điều chỉnh policy |
-| Break-glass | Quyền khẩn cấp có giới hạn, xác thực mạnh và ghi log | Quyền thường trực, không có hậu kiểm và thời hạn |
+| Security governance | Approve baselines, exceptions, lifecycle policies; view reports | Direct decryption of production data when not required by duties |
+| Key administrator | Create keys, apply policies per process, configure rotation, monitor status | Data decryption depending on SoD requirements; self-approving destruction |
+| Workload/service identity | Encrypt/decrypt/generate data keys with exact key and app conditions | Modifying policies, creating out-of-scope grants, disabling/deleting keys |
+| Auditor / read-only collector | View metadata, effective policies, status, required logs | Using keys to decrypt or modifying policies |
+| Break-glass | Limited emergency rights, strong authentication, and logging | Standing privileges without post-use audit and expiration |
 
-Ví dụ minh họa ở mức khái niệm:
+Conceptual illustration:
 
 ```text
 Principal: service-role/payment-api-prod
@@ -173,127 +173,127 @@ Owner: payments-platform
 Approval: SEC-ARCH-091, review date: scheduled
 ```
 
-Khi kiểm toán, cần truy ngược mọi cơ chế có thể mở rộng quyền: quyền admin trên account, khả năng giả mạo/assume workload role, cấu hình trust, cross-account grants, machine identity, inherited roles và key policy. Các tên action và các cơ chế áp dụng khác nhau giữa AWS, Azure, Google Cloud; nội dung ví dụ trên chỉ là mô hình kiểm soát, không phải policy có thể áp dụng nguyên văn.
+When auditing, trace back every mechanism that can expand permissions: account admin rights, ability to impersonate/assume workload roles, trust configurations, cross-account grants, machine identities, inherited roles, and key policies. Exact action names and enforcement mechanisms differ across AWS, Azure, and Google Cloud; the example above is a control model, not a verbatim applicable policy.
 
-**Phép thử âm tính** (negative test) nên sử dụng danh tính thử nghiệm được phép, tài nguyên thử và thao tác không gây rủi ro. Kiểm tra người không có quyền `Decrypt` thực sự bị từ chối; đồng thời kiểm tra workload hợp lệ không bị khóa sau khi siết policy. Không dùng key dữ liệu production hoặc thử disable/delete key chỉ để chứng minh control nếu không có kế hoạch triển khai được phê duyệt.
+**Negative tests** should use authorized test identities, test resources, and non-destructive operations. Verify that unauthorized users are actually denied `Decrypt`; simultaneously verify that legitimate workloads are not locked out after tightening policies. Do not use production data keys or test disabling/deleting keys solely to generate evidence unless there is an approved rollout plan.
 
-## 8. Rotation, re-encryption và key version
+## 8. Rotation, Re-Encryption, and Key Versions
 
-Đánh giá rotation cần phân biệt các cơ chế:
+Assessing rotation requires distinguishing mechanisms:
 
-1. **Automatic key material rotation**: dịch vụ giữ key logic nhưng tự cập nhật vật liệu/phiên bản (nếu loại key được hỗ trợ); thông thường bản mã cũ vẫn giải được bằng vật liệu cũ được lưu trong dịch vụ.
-2. **Manual key replacement**: tạo key mới, chuyển alias/reference hoặc cập nhật cấu hình resource; cần thử ứng dụng, dữ liệu cũ và quá trình cutover.
-3. **DEK rotation/rewrap**: tạo DEK mới hoặc bọc lại DEK cũ bằng KEK khác. **Rewrap** không nhất thiết mã hóa lại plaintext dữ liệu; phải xác định mục tiêu thay đổi vật liệu DEK hay chỉ đổi lớp bảo vệ DEK.
-4. **Full re-encryption**: giải mã và mã hóa lại dữ liệu bằng khóa mới, có thể cần xử lý bản sao, backup, cache, version và giao dịch đang chạy.
+1. **Automatic key material rotation**: the service keeps the logical key while updating underlying material/versions automatically (if supported for that key type); older ciphertexts typically remain decryptable using old material retained in the service.
+2. **Manual key replacement**: creating a new key, switching aliases/references, or updating resource configs; requires testing applications, old data, and the cutover process.
+3. **DEK rotation/rewrap**: generating a new DEK or re-wrapping an existing DEK with a different KEK. **Rewrap** does not necessarily re-encrypt plaintext data; distinguish whether the goal is changing DEK material or only changing the DEK protection layer.
+4. **Full re-encryption**: decrypting and re-encrypting data with a new key, potentially requiring handling copies, backups, caches, versions, and in-flight transactions.
 
-| Kết luận muốn chứng minh | Bằng chứng tối thiểu |
+| Conclusion to prove | Minimum evidence |
 |---|---|
-| Key hỗ trợ và bật automatic rotation | Loại key, API metadata, phiên bản/cấu hình và trạng thái rotation |
-| Dữ liệu mới đang dùng khóa/phiên bản mong muốn | Metadata đối tượng mới, key reference, phép thử ghi và đọc có kiểm soát |
-| Dữ liệu cũ vẫn dùng được sau rotation | Tập mẫu dữ liệu lịch sử, phép thử decrypt/restore hợp lệ |
-| Dữ liệu cũ không còn phụ thuộc vật liệu cũ | Kế hoạch migration, inventory và kiểm tra trạng thái sau re-encryption/rewrap; không chỉ nhìn rotation flag |
-| Key cũ có thể ngừng dùng an toàn | Danh sách phụ thuộc đầy đủ, thử khôi phục, phê duyệt và giám sát sau cutover |
+| Key supports and enables automatic rotation | Key type, API metadata, version/configuration, and rotation status |
+| New data uses the intended key/version | Metadata of new objects, key reference, controlled read and write tests |
+| Old data remains usable after rotation | Sample historical dataset, valid decrypt/restore tests |
+| Old data no longer depends on old material | Migration plan, inventory, and status checks after re-encryption/rewrap; do not rely solely on rotation flag |
+| Old key can be safely retired | Complete dependency list, recovery tests, approvals, and post-cutover monitoring |
 
-Rotation định kỳ **không thay thế** phản ứng khi nghi ngờ lộ khóa. Sự cố có thể cần cô lập quyền, thu hồi grant, thay key, tái mã hóa dữ liệu, điều tra phạm vi phơi nhiễm và cập nhật chứng cứ theo quy trình incident response.
+Periodic rotation **does not replace** response when key compromise is suspected. An incident may require isolating permissions, revoking grants, replacing keys, re-encrypting data, investigating exposure scope, and updating evidence under incident response procedures.
 
-## 9. Vận hành, sao lưu và khả năng khôi phục
+## 9. Operations, Backups, and Recoverability
 
-Khả năng sẵn sàng của dữ liệu phụ thuộc vào **cả dữ liệu mã hóa và khả năng dùng key tương ứng**. Snapshot còn tồn tại không đồng nghĩa khôi phục được nếu KMS key đã bị xóa, không sẵn có ở vùng khôi phục hoặc role của dịch vụ backup không có quyền decrypt/rewrap.
+Data availability depends on **both encrypted data and the ability to use the corresponding key**. An existing snapshot does not equate to recoverability if the KMS key was deleted, is unavailable in the recovery region, or the backup service role lacks decrypt/rewrap permissions.
 
-Với mỗi lớp dữ liệu quan trọng, cần trả lời:
+For each critical data tier, answer:
 
-- Khóa nào (ID/version/region/tenant) đang bảo vệ database, disk, object, snapshot và các bản sao?
-- RTO/RPO được xác định ra sao? Khi KMS, HSM hoặc external key store mất kết nối, ứng dụng xử lý thế nào?
-- Khóa/metadata cần cho recovery có sẵn ở vùng/site dự phòng không? Cơ chế multi-region hoặc replication thực tế hỗ trợ loại key này ở mức nào?
-- Ai có quyền restore và dùng key ở recovery account; quyền này có thể kiểm tra mà không mở rộng cho toàn bộ vận hành không?
-- Đã thử khôi phục cả bản dữ liệu cũ sau rotation và sau thay đổi policy chưa?
-- Với imported material hoặc external key, ai giữ bản dự phòng theo quy định và rủi ro mất vật liệu được xử lý ra sao?
+- Which key (ID/version/region/tenant) protects the database, disk, objects, snapshots, and replicas?
+- How are RTO/RPO defined? When KMS, HSM, or external key stores lose connectivity, how does the application behave?
+- Are keys/metadata needed for recovery available in the backup region/site? To what extent does multi-region or replication support this key type?
+- Who holds restore and key-usage permissions in the recovery account; can these rights be verified without broadening access to all operations?
+- Has restoring both older post-rotation data and post-policy-change data been tested?
+- For imported material or external keys, who holds compliant backups and how is material-loss risk handled?
 
-### Quy trình an toàn trước khi disable/delete
+### Safety Checklist Before Disabling/Deleting
 
-Một danh sách kiểm tra có thể bao gồm: xác nhận owner và phê duyệt; liệt kê mọi resource/backup còn phụ thuộc; kiểm tra kế hoạch di trú; thử restore với data set đại diện; đánh giá thời gian chờ xóa và phương án hủy yêu cầu nếu được hỗ trợ; thiết lập cảnh báo; quan sát hậu thay đổi. Không thể xem thao tác “scheduled deletion” là kết thúc an toàn khi chưa xác nhận ràng buộc dữ liệu.
+A checklist may include: confirming owner and approvals; listing all dependent resources/backups; verifying migration plans; test-restoring representative datasets; evaluating deletion waiting periods and cancellation procedures if supported; setting up alerts; and observing post-change behavior. Never treat "scheduled deletion" as a safe end state without confirming data constraints.
 
-Khi buộc phải vô hiệu hóa key để xử lý sự cố, cần phối hợp chủ hệ thống, ứng cứu sự cố, bảo mật và vận hành. **Kết quả assurance** phải phản ánh cả mục tiêu giảm truy cập trái phép lẫn rủi ro tính sẵn sàng, không chỉ việc trạng thái key đã chuyển từ enabled sang disabled.
+When a key must be disabled during an incident, coordinate system owners, incident responders, security, and operations. **Assurance conclusions** must reflect both unauthorized-access reduction and availability risks, not merely that the key state changed from enabled to disabled.
 
-## 10. Thu thập bằng chứng kiểm tra key trên cloud
+## 10. Collecting Key Verification Evidence in the Cloud
 
-Một bộ bằng chứng tốt gồm ít nhất bốn nguồn hỗ trợ nhau:
+A sound evidence package includes at least four mutually supporting sources:
 
-- **Key metadata:** ID/ARN hoặc tên đầy đủ, loại key, mục đích, trạng thái, nguồn vật liệu, vùng, owner, ngày tạo/rotation nếu áp dụng.
-- **Effective access:** IAM, key policy, grants/role bindings, điều kiện và đường leo thang quyền có liên quan.
-- **Resource binding:** metadata của đúng database/disk/bucket/object/backup đang dùng khóa; xác nhận khóa tại thời điểm đo.
-- **Runtime và audit:** sự kiện sử dụng/quản trị khóa, thay đổi policy, rotation, lỗi truy cập và kết quả kiểm thử được phép.
+- **Key metadata:** ID/ARN or full name, key type, purpose, state, material origin, region, owner, creation/rotation dates if applicable.
+- **Effective access:** IAM, key policies, grants/role bindings, conditions, and relevant privilege escalation paths.
+- **Resource binding:** metadata of the exact database/disk/bucket/object/backup using the key; confirming the key at measurement time.
+- **Runtime and audit:** key usage/administration events, policy changes, rotations, access errors, and authorized test results.
 
-Không nên chỉ chạy một lệnh rồi đưa kết luận cho toàn bộ key estate. Một số thông số rotation chỉ có cho **loại key cụ thể**; lỗi “unsupported operation” cần được phân loại theo khả năng áp dụng của key, không tự động gán là `FAIL`.
+Do not run a single command and draw conclusions for the entire key estate. Some rotation parameters exist only for **specific key types**; "unsupported operation" errors must be classified by key applicability rather than automatically marked `FAIL`.
 
-### 10.1. Ví dụ AWS KMS (lệnh quan sát)
+### 10.1. AWS KMS Example (Read-Only Observation Commands)
 
-Các ví dụ dưới đây dùng AWS CLI trong tài khoản được ủy quyền, thay giá trị minh họa bằng định danh của tổ chức. Không chứa thao tác tạo, disable hay xóa key.
+The examples below use the AWS CLI in an authorized account; replace illustrative values with your organization's identifiers. Contains no key creation, disabling, or deletion operations.
 
 ```bash
-# Xác định tài khoản/định danh thực thi và vùng dự kiến
+# Identify execution account/identity and target region
 aws sts get-caller-identity
 
-# Key metadata và trạng thái hiện tại
+# Key metadata and current state
 aws kms describe-key --key-id alias/app-data-prod --region ap-southeast-1
 
-# Key policy hiện có (cần quyền đọc tương ứng)
+# Existing key policy (requires corresponding read permission)
 aws kms get-key-policy \
   --key-id alias/app-data-prod --policy-name default \
   --region ap-southeast-1
 
-# Tags phục vụ inventory/owner, nếu có
+# Tags for inventory/ownership, if present
 aws kms list-resource-tags --key-id alias/app-data-prod \
   --region ap-southeast-1
 
-# Chỉ sử dụng khi loại key cho phép kiểm tra rotation bằng API này
+# Use only when key type supports checking rotation via this API
 aws kms get-key-rotation-status --key-id alias/app-data-prod \
   --region ap-southeast-1
 ```
 
-**Diễn giải:** `describe-key` và `get-key-policy` mô tả một phần cấu hình; muốn xác nhận đường cấp quyền hiệu lực, cần xét identity policy, grants, role assumption, điều kiện và account policy. `get-key-rotation-status` không áp dụng giống nhau cho tất cả key type, key origin và chế độ quản lý. Kết quả API còn phải đối chiếu **tài nguyên đang dùng key ID nào**; alias không phải bằng chứng rằng một object hay database thực sự được mã hóa bằng key đó.
+**Interpretation:** `describe-key` and `get-key-policy` describe only part of the configuration; to confirm effective grant paths, you must inspect identity policies, grants, role assumptions, conditions, and account policies. `get-key-rotation-status` does not apply identically across all key types, key origins, and management modes. API outputs must also be reconciled against **which key ID the resource actually uses**; an alias is not proof that an object or database is genuinely encrypted with that key.
 
-Đối với audit, có thể thu lịch sử sự kiện được cấu hình trong CloudTrail/hệ thống SIEM và kiểm tra event của một thao tác được phê duyệt. Cần xác minh **event selectors, nguồn log, vùng lưu, độ trễ và retention**; không được mặc định mọi lần sử dụng key đã được ghi hoặc đưa vào hệ thống tập trung.
+For auditing, collect configured event history in CloudTrail/SIEM and verify an event from an approved operation. Check **event selectors, log sources, storage regions, latency, and retention**; never assume every key usage is logged or delivered centrally.
 
-### 10.2. Ví dụ Google Cloud KMS (lệnh quan sát)
+### 10.2. Google Cloud KMS Example (Read-Only Observation Commands)
 
 ```bash
-# Key metadata trong key ring và location cụ thể
+# Key metadata within a specific key ring and location
 gcloud kms keys describe app-data \
   --keyring=prod-ring --location=asia-southeast1 \
   --project=example-security-project
 
-# Các phiên bản và trạng thái của key
+# Key versions and statuses
 gcloud kms keys versions list \
   --key=app-data --keyring=prod-ring \
   --location=asia-southeast1 --project=example-security-project
 
-# IAM policy ở cấp key (cần kiểm tra thêm quyền được kế thừa)
+# IAM policy at the key level (must also inspect inherited permissions)
 gcloud kms keys get-iam-policy app-data \
   --keyring=prod-ring --location=asia-southeast1 \
   --project=example-security-project
 ```
 
-**Diễn giải:** policy ở cấp key không tự cho thấy đầy đủ quyền kế thừa từ project/folder/organization; cần phân tích cấu trúc quyền thực tế. Khi thu audit log, kiểm tra cấu hình và khả năng truy cập **Data Access logs**/Admin Activity phù hợp với tổ chức; thiếu một event chưa chứng minh thao tác không diễn ra.
+**Interpretation:** key-level policies alone do not reveal inherited permissions from projects/folders/organizations; analyze the actual permission hierarchy. When collecting audit logs, verify configuration and accessibility of **Data Access logs**/Admin Activity appropriate to the organization; missing an event does not prove an operation did not occur.
 
-### 10.3. Ví dụ Azure Key Vault (lệnh quan sát)
+### 10.3. Azure Key Vault Example (Read-Only Observation Commands)
 
 ```bash
-# Key metadata, thuộc tính và phiên bản hiện hành
+# Key metadata, attributes, and current version
 az keyvault key show \
   --vault-name example-prod-vault --name app-data
 
-# Đặc điểm vault, gồm chế độ phân quyền nếu thuộc tính có sẵn
+# Vault properties, including authorization mode if attribute is available
 az keyvault show --name example-prod-vault
 ```
 
-**Diễn giải:** cần xác định cấu hình vault/managed HSM, key versions, RBAC hoặc access policy được sử dụng, role assignments có hiệu lực, quyền tại subscription/resource group và diagnostic settings cho audit. Trạng thái key trong vault là một lớp evidence; phải đối chiếu mã định danh key được tham chiếu bởi storage/database/app thật sự. Tính năng và lệnh cụ thể thay đổi theo loại dịch vụ, phiên bản và chế độ sử dụng.
+**Interpretation:** identify the vault/managed HSM configuration, key versions, RBAC or access policy model in use, effective role assignments, subscription/resource-group permissions, and diagnostic settings for auditing. Key state inside the vault is one layer of evidence; you must reconcile against the key identifier referenced by the actual storage/database/application. Specific features and commands vary by service type, version, and usage mode.
 
-**Mẫu bảo mật khi chạy các lệnh:** sử dụng tài khoản chỉ đọc, chọn đúng subscription/project/account và region, lưu cả kết quả lỗi, timestamp và phiên bản CLI. Không in ra secret, plaintext key hoặc thông tin khách hàng để tạo bằng chứng. Các định danh trong ví dụ là giả định, không phải tài nguyên tồn tại.
+**Security practices when running commands:** use read-only accounts, select the right subscription/project/account and region, and save error outputs, timestamps, and CLI versions. Never print secrets, plaintext keys, or customer data to generate evidence. Identifiers in examples are hypothetical, not existing resources.
 
-## 11. Thiết kế record bằng chứng cho key assurance
+## 11. Designing Evidence Records for Key Assurance
 
-Ví dụ bản ghi YAML **mô phỏng** cho một key dùng bởi dịch vụ dữ liệu production:
+Illustrative **simulated** YAML record for a key used by a production data service:
 
 ```yaml
 assessment_id: cloud-key-assurance-20261128-01
@@ -330,121 +330,121 @@ evidence:
 owner: data-platform
 ```
 
-Đây là **bản ghi minh họa**, không phản ánh một cloud resource đã được đo. Việc khai báo `PASS` trong ví dụ chỉ có nghĩa **control KEY-04 về key binding** đã đạt theo quy tắc và nguồn dữ liệu được nêu. Không nên dùng kết quả đó để khẳng định IAM least privilege, logging, recovery hay tính toàn vẹn của mọi backup cũng đạt.
+This is an **illustrative record**, not reflecting a measured cloud resource. Declaring `PASS` in the example means only that **control KEY-04 on key binding** passed according to the stated rule and data source. Do not use that result to claim IAM least privilege, logging, recovery, or backup integrity also passed.
 
-### Trường dữ liệu evidence quan trọng
+### Important Evidence Data Fields
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question to answer |
 |---|---|
-| `control_id` + `baseline_version` | Tiêu chí nào được dùng để so sánh? |
-| `asset_id`/`resource_id` + provider/account/region | Chính xác khóa/tài nguyên nào, trong môi trường nào? |
-| `key_id` + `key_version` (nếu áp dụng) | Key nào thực sự được dùng? Thay alias có ảnh hưởng gì? |
-| `collector_identity` + method/tool version | Ai/agent nào thu thập, dùng cách và quyền nào? |
-| `collected_at_utc` + `observed_at_utc` | Trạng thái có mới và thuộc cùng lần đánh giá không? |
-| `expected`, `observed`, error/API status | Dữ liệu gốc cho kết luận là gì? |
-| `raw_evidence_ref` + hash/manifest | Có thể truy hồi đúng bản và phát hiện bị sửa không? |
-| `result` + `limitations` + `finding_id` | Kết luận có giới hạn nào và ai xử lý sai lệch? |
+| `control_id` + `baseline_version` | Which criteria were used for comparison? |
+| `asset_id`/`resource_id` + provider/account/region | Which exact key/resource, and in which environment? |
+| `key_id` + `key_version` (if applicable) | Which key is actually in use? Does changing an alias affect it? |
+| `collector_identity` + method/tool version | Who/what agent collected it, using what method and permissions? |
+| `collected_at_utc` + `observed_at_utc` | Is the state fresh and from the same assessment run? |
+| `expected`, `observed`, error/API status | What raw data supports the conclusion? |
+| `raw_evidence_ref` + hash/manifest | Can the exact copy be retrieved and tampering detected? |
+| `result` + `limitations` + `finding_id` | What limitations apply to the conclusion and who handles deviations? |
 
-Có thể dùng checksum và kho có versioning/audit trail để bảo vệ tính toàn vẹn. **Checksum không xác thực nguồn gốc** nếu manifest cũng có thể bị sửa; cần bảo vệ danh tính collector, kênh chuyển, quyền ghi và lịch sử truy cập. Bản export policy/log có thể tiết lộ tên tài nguyên, role và cấu trúc hệ thống; lưu ở nơi phân quyền phù hợp, có thời hạn retention và cơ chế loại bỏ dữ liệu nhạy cảm.
+Checksums and versioned/audit-trailed repositories can protect integrity. **A checksum does not authenticate provenance** if the manifest itself can also be altered; protect collector identities, transfer channels, write permissions, and access histories. Policy/log exports can reveal resource names, roles, and system structure; store them with appropriate access controls, retention limits, and sensitive-data redaction.
 
-## 12. Quy trình assurance từ baseline tới finding
+## 12. Assurance Workflow from Baseline to Finding
 
 ```mermaid
 flowchart LR
-    A["Inventory keys + dữ liệu phụ thuộc"] --> B["Baseline/Threat model<br/>và control theo vai trò"]
-    B --> C["Thu metadata + access + binding + audit"]
-    C --> D{"Evidence đủ và còn mới?"}
-    D -- "Không" --> E["INCONCLUSIVE<br/>bổ sung phép đo"]
+    A["Inventory keys + dependent data"] --> B["Baseline/Threat model<br/>and role-based controls"]
+    B --> C["Collect metadata + access + binding + audit"]
+    C --> D{"Evidence sufficient and fresh?"}
+    D -- "No" --> E["INCONCLUSIVE<br/>add measurements"]
     E --> C
-    D -- "Có" --> F{"Đáp ứng tiêu chí?"}
-    F -- "Có" --> G["PASS<br/>lưu bằng chứng, theo dõi drift"]
-    F -- "Không" --> H["FAIL<br/>finding, owner, ưu tiên"]
-    H --> I["Sửa policy/key binding<br/>theo change control"]
+    D -- "Yes" --> F{"Meets criteria?"}
+    F -- "Yes" --> G["PASS<br/>store evidence, monitor drift"]
+    F -- "No" --> H["FAIL<br/>finding, owner, priority"]
+    H --> I["Fix policy/key binding<br/>under change control"]
     I --> C
-    G --> J["Đo lại sau thay đổi<br/>hoặc theo chu kỳ"]
+    G --> J["Re-measure after change<br/>or periodically"]
     J --> C
 ```
 
-**Bước 1 — Inventory và rủi ro.** Liệt kê key, alias, type, origin, region, owner, trạng thái, tài nguyên/dữ liệu phụ thuộc, key phục vụ DR hoặc backup. Đối chiếu giữa inventory cloud và asset inventory để phát hiện tài nguyên chưa khai báo.
+**Step 1 — Inventory and risk.** List keys, aliases, types, origins, regions, owners, states, dependent resources/data, and keys supporting DR or backups. Reconcile cloud inventory against asset inventory to catch undeclared resources.
 
-**Bước 2 — Gán baseline.** Ví dụ key của dữ liệu thanh toán production cần customer-managed key ở vùng được duyệt, phân tách quyền admin/decrypt, logging và lịch rotation theo chính sách. Các tiêu chí về key origin, HSM và thời hạn sẽ phụ thuộc threat model, compliance và ứng dụng.
+**Step 2 — Assign baseline.** For example, production payment data keys require customer-managed keys in approved regions, separation of admin/decrypt rights, logging, and policy-driven rotation schedules. Criteria on key origin, HSM, and lifetimes depend on threat models, compliance, and applications.
 
-**Bước 3 — Thu raw evidence.** Lấy metadata KMS, IAM/key policy/grants, effective permissions khi có khả năng phân tích, metadata tài nguyên và audit event. Gắn asset ID, timestamp UTC, collector identity, output/API status và phiên bản tool. Lưu riêng dữ liệu thô và bản normalized assessment.
+**Step 3 — Collect raw evidence.** Gather KMS metadata, IAM/key policies/grants, effective permissions where analyzable, resource metadata, and audit events. Attach asset IDs, UTC timestamps, collector identities, API output/status, and tool versions. Store raw data separately from normalized assessments.
 
-**Bước 4 — Đưa kết luận chính xác.** Dùng `PASS` khi đạt tiêu chí và có bằng chứng hợp lệ; `FAIL` khi quan sát sai; `INCONCLUSIVE` nếu thiếu quyền, dữ liệu cũ, log không có hoặc loại key không hỗ trợ phương pháp đo; `NOT_APPLICABLE` khi control không áp dụng và có lý do. Ngoại lệ được phê duyệt phải theo dõi riêng, không biến `FAIL` thành `PASS`.
+**Step 4 — Draw exact conclusions.** Use `PASS` when criteria are met with valid evidence; `FAIL` when observations violate criteria; `INCONCLUSIVE` if missing permissions, stale data, absent logs, or unsupported key types prevent measurement; `NOT_APPLICABLE` when the control does not apply with rationale. Approved exceptions must be tracked separately, never turning `FAIL` into `PASS`.
 
-**Bước 5 — Khắc phục và kiểm chứng.** Tạo finding có owner, hạn, rủi ro, kế hoạch thay đổi, bằng chứng trước/sau; kiểm tra tác động tới service và backup. Đóng finding sau khi có phép đo mới đáp ứng tiêu chí, kể cả kiểm thử hành vi khi control đòi hỏi.
+**Step 5 — Remediate and verify.** Create findings with owners, deadlines, risks, change plans, and before/after evidence; check impacts on services and backups. Close findings only after new measurements satisfy criteria, including behavioral tests when required by the control.
 
-**Bước 6 — Theo dõi liên tục.** Quét sau tạo key, cập nhật policy/IAM, thay alias, đổi key binding, rotation, thay key state, thay cấu hình logging và trong chu kỳ phù hợp với mức rủi ro. Cảnh báo khi thiếu dữ liệu khảo sát hoặc evidence quá tuổi.
+**Step 6 — Continuous monitoring.** Scan after key creation, policy/IAM updates, alias switches, key-binding changes, rotations, key-state transitions, logging configuration changes, and on risk-based cycles. Alert on missing survey data or stale evidence.
 
-### Kiểm tra ở ba mức
+### Checking at Three Levels
 
-- **Declared:** tiêu chí trong policy và IaC, thiết kế/key ownership đã được phê duyệt.
-- **Effective:** IAM/key policy, resource binding và key state thực tế trong cloud.
-- **Behavioral:** workload hợp lệ mã hóa/giải mã thành công; danh tính không được phép bị từ chối; recovery được kiểm thử khi cần.
+- **Declared:** criteria in policies and IaC, approved design/key ownership.
+- **Effective:** actual IAM/key policies, resource bindings, and key states in the cloud.
+- **Behavioral:** authorized workloads encrypt/decrypt successfully; unauthorized identities are denied; recovery is tested where required.
 
-Phép thử hành vi cần giới hạn phạm vi, dùng dữ liệu kiểm thử và được phê duyệt. Tránh chủ động vô hiệu hóa/xóa key production hoặc làm phát sinh bản mã chứa dữ liệu nhạy cảm chỉ để tạo evidence.
+Behavioral tests must be scope-limited, use test data, and be authorized. Avoid proactively disabling/deleting production keys or generating ciphertexts containing sensitive data just to produce evidence.
 
-## 13. Case study: "Encryption enabled" nhưng dùng sai key
+## 13. Case Study: "Encryption Enabled" Yet Using the Wrong Key
 
-**Bối cảnh.** Công ty vận hành database đặt hàng production; control `KEY-04` yêu cầu database và các snapshot quan trọng sử dụng customer-managed key `key-orders-prod-001`. Dashboard báo “Encryption at rest: enabled”. Key metadata của `key-orders-prod-001` cho thấy key enabled, rotation theo chính sách và không có finding IAM.
+**Context.** A company operates a production ordering database; control `KEY-04` requires the database and critical snapshots to use customer-managed key `key-orders-prod-001`. The dashboard reports "Encryption at rest: enabled." Key metadata for `key-orders-prod-001` shows the key is enabled, rotating per policy, and free of IAM findings.
 
-**Phát hiện.** Phép đọc metadata database cho thấy instance sử dụng khóa do dịch vụ cloud quản lý. Một snapshot tạo trước đó gắn với key khác. Không có bằng chứng cho thấy dữ liệu và snapshot đều dùng `key-orders-prod-001` như yêu cầu.
+**Finding.** Reading database metadata reveals the instance uses a cloud-service-managed key. A previously created snapshot is bound to yet another key. There is no evidence that both data and snapshots use `key-orders-prod-001` as required.
 
-**Đánh giá.**
+**Assessment.**
 
-- “Encryption enabled” có thể chứng minh tính năng mã hóa lưu trữ đang bật, nhưng **không đủ** để chứng minh *đúng customer-managed key* được dùng.
-- Metadata của `key-orders-prod-001` thể hiện trạng thái của key, không thể thay thế resource binding.
-- Kết quả `KEY-04 = FAIL` cho các tài nguyên không dùng key dự kiến; nếu không truy xuất được thông tin snapshot thì kết quả kiểm tra snapshot là `INCONCLUSIVE` cho đến khi có bằng chứng.
-- Không nên tắt key cũ hoặc thay đổi resource ngay: cần kiểm tra khả năng đổi key sau khi tạo tài nguyên, cách snapshot/backup hoạt động và kế hoạch di trú của từng dịch vụ.
+- "Encryption enabled" can prove storage encryption is turned on, but is **insufficient** to prove *the right customer-managed key* is used.
+- Metadata of `key-orders-prod-001` shows the state of the key, not resource binding.
+- Result is `KEY-04 = FAIL` for resources not using the intended key; if snapshot metadata cannot be retrieved, snapshot check results are `INCONCLUSIVE` until evidence is obtained.
+- Do not immediately disable the old key or alter the resource: check whether the service supports key changes post-creation, how snapshots/backups behave, and each service's migration plan.
 
-**Khắc phục có kiểm soát.** Tạo finding gắn database/snapshot ID, owner, vùng, baseline và raw API evidence; phê duyệt phương án di trú theo khả năng của dịch vụ; thử trên môi trường đại diện; xác minh đọc/ghi và restore sau chuyển đổi; đánh giá chi phí/gián đoạn và phương án rollback. Với snapshot cũ, chọn phương án copy/re-encryption theo tính năng thực tế của cloud và chính sách giữ dữ liệu.
+**Controlled remediation.** Create a finding tied to database/snapshot IDs, owner, region, baseline, and raw API evidence; approve a migration plan per service capabilities; test in a representative environment; verify read/write and restore post-switch; evaluate cost/downtime and rollback options. For older snapshots, choose copy/re-encryption approaches matching cloud features and data-retention policies.
 
-**Đóng hồ sơ.** Thu metadata instance và snapshot mới sau thay đổi, xác nhận đúng key ID, thử restore bằng principal được ủy quyền, xác nhận logging hoạt động; lưu evidence trước/sau và ticket. Đánh giá lại KEY-03 (least privilege), KEY-06 (deactivation) và KEY-08 (resilience) nếu việc di trú thay đổi key dependency hay quyền sử dụng.
+**Closure.** Collect new instance and snapshot metadata after changes, confirm exact key IDs, test restore with an authorized principal, verify logging works; archive before/after evidence and tickets. Reassess KEY-03 (least privilege), KEY-06 (deactivation), and KEY-08 (resilience) if migration alters key dependencies or usage permissions.
 
-Bài học ở đây là **một kiểm soát đạt ở lớp KMS không bảo đảm tài nguyên phụ thuộc đạt**. Kết luận assurance phải dựa trên đúng đối tượng và đúng tiêu chí.
+The lesson here is that **passing a control at the KMS layer does not guarantee dependent resources pass**. Assurance conclusions must match the exact object and exact criterion.
 
-## 14. Những sai lầm phổ biến
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Xem `encryption enabled` là bằng chứng đúng customer key | Bỏ qua resource dùng key khác | Đối chiếu key ID/version ở từng resource, backup và snapshot |
-| Chỉ xem policy trực tiếp trên key | Bỏ qua IAM kế thừa, role assumption hoặc grants | Phân tích đường cấp quyền hiệu lực và principal thực tế |
-| Bật automatic rotation rồi tuyên bố dữ liệu cũ đã re-encrypt | Hiểu sai phạm vi bảo vệ của rotation | Tách rotation, rewrap và full re-encryption; đo dữ liệu lịch sử |
-| Gộp key admin với data decrypt cho mọi người | Tăng nguy cơ lạm dụng quyền và leo thang | Phân tách trách nhiệm theo rủi ro; rà soát quyền gián tiếp |
-| Xóa key ngay sau khi thay alias | Mất khả năng đọc ciphertext, backup cũ | Inventory phụ thuộc và kiểm thử restore trước khi ngừng key |
-| Mặc định audit được ghi đầy đủ | Mất dấu hoạt động quan trọng | Kiểm tra event selectors, diagnostic settings, độ phủ và cảnh báo mất log |
-| Chỉ dùng ảnh màn hình/key alias | Không biết nguồn/thời điểm/key ID thật | Lưu raw API output, UTC, account/region, key ID và checksum |
-| Biến scanner timeout thành `PASS` | Thổi phồng tỷ lệ tuân thủ | Trả `INCONCLUSIVE` với lỗi và lên lịch thu thập lại |
-| Xuất plaintext DEK để chứng minh tính đúng | Tạo lỗ hổng mới và làm lộ vật liệu khóa | Thu metadata, ciphertext thử và trạng thái thao tác an toàn |
-| Coi ngoại lệ đã duyệt như control đạt | Che khuất rủi ro chưa khắc phục | Giữ `FAIL` và theo dõi `exception_id`, owner, thời hạn riêng |
+| Treating `encryption enabled` as proof of the right customer key | Overlooks resources using other keys | Reconcile key ID/version on every resource, backup, and snapshot |
+| Inspecting only direct key policies | Misses inherited IAM, role assumptions, or grants | Analyze effective grant paths and actual principals |
+| Enabling automatic rotation and claiming old data is re-encrypted | Misunderstands rotation protection scope | Separate rotation, rewrap, and full re-encryption; measure historical data |
+| Combining key admin and data decrypt for everyone | Increases privilege abuse and escalation risk | Separate duties by risk; review indirect permissions |
+| Deleting old keys right after switching aliases | Loses ability to read old ciphertexts and backups | Inventory dependencies and test restores before retiring keys |
+| Assuming audits are fully logged | Loses visibility of critical activity | Check event selectors, diagnostic settings, coverage, and log-loss alerts |
+| Using only screenshots / key aliases | Unclear provenance/timestamp/real key ID | Save raw API outputs, UTC timestamps, account/region, key ID, and checksums |
+| Turning scanner timeouts into `PASS` | Inflates compliance metrics artificially | Return `INCONCLUSIVE` with errors and schedule recollection |
+| Exporting plaintext DEKs to prove correctness | Introduces new vulnerabilities and exposes key material | Collect metadata, test ciphertexts, and safe operation statuses |
+| Treating approved exceptions as passing controls | Masks unremediated risk | Keep `FAIL` and track `exception_id`, owner, and expiration separately |
 
-## 15. Bài tập áp dụng: đánh giá kho lưu trữ dữ liệu khách hàng
+## 15. Applied Exercise: Assessing a Customer Data Storage Repository
 
-**Đề bài.** Một bucket object storage lưu dữ liệu khách hàng phải dùng customer-managed key theo baseline, chỉ workload ứng dụng production được sử dụng `Decrypt`, các thao tác quản trị key cần được ghi log; dữ liệu phải khôi phục được sau rotation hoặc lỗi vùng. Có 30 bucket thuộc phạm vi, trong đó scanner đọc được đầy đủ 24 bucket, 4 bucket không truy cập được metadata, 2 bucket chưa có owner.
+**Prompt.** An object storage bucket holding customer data must use a customer-managed key per baseline, only the production application workload may invoke `Decrypt`, and key administration actions must be logged; data must be recoverable after rotation or regional outage. Thirty buckets are in scope; the scanner fully reads 24 buckets, cannot access metadata for 4 buckets, and 2 buckets lack an owner.
 
-Thiết kế một **assurance package** gồm:
+Design an **assurance package** containing:
 
-1. **Inventory:** key, account/project/subscription, region, owner, data classification, bucket và backup/snapshot liên quan.
-2. **Control statements:** tiêu chí đo được cho key binding, quyền decrypt, logging, rotation và recovery.
-3. **Evidence:** API/CLI metadata key và bucket, effective access, cấu hình log, event test, kết quả thử restore bằng dữ liệu mẫu, method/version/timestamp.
-4. **Decision logic:** `PASS`/`FAIL`/`INCONCLUSIVE`/`NOT_APPLICABLE` với rule version và cách xử lý khi thiếu metadata.
-5. **Finding và ngoại lệ:** chủ sở hữu, mức rủi ro, deadline, phê duyệt, biện pháp bù trừ và kiểm chứng sau xử lý.
-6. **Coverage:** số đối tượng trong phạm vi, số đã đo đủ, số chưa đánh giá, độ tuổi evidence và tỷ lệ đạt trên tập có kết luận hợp lệ.
+1. **Inventory:** keys, accounts/projects/subscriptions, regions, owners, data classifications, buckets, and related backups/snapshots.
+2. **Control statements:** measurable criteria for key binding, decrypt permissions, logging, rotation, and recovery.
+3. **Evidence:** key and bucket API/CLI metadata, effective access, log configurations, test events, sample-data restore results, and collection method/version/timestamp.
+4. **Decision logic:** `PASS`/`FAIL`/`INCONCLUSIVE`/`NOT_APPLICABLE` with rule versions and handling for missing metadata.
+5. **Findings and exceptions:** owner, risk level, deadline, approvals, compensating measures, and post-remediation verification.
+6. **Coverage:** count of in-scope objects, count fully measured, count unassessed, evidence age, and pass rate over valid concluded items.
 
-**Phân tích nhanh:** 24/30 bucket được thu thập đầy đủ nghĩa là độ phủ kết quả đầy đủ là **80%**. Bốn bucket thiếu quyền và hai bucket thiếu owner vẫn thuộc tập phải xử lý; không thể kết luận toàn bộ 30 bucket đạt chỉ vì dashboard báo tốt ở 24 bucket.
+**Quick analysis:** 24/30 buckets fully collected means full-result coverage is **80%**. The four permission-blocked buckets and two unowned buckets still belong to the population requiring action; you cannot declare all 30 buckets compliant simply because the dashboard looks green across 24 buckets.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao bản ghi key “enabled” không đủ chứng minh dữ liệu thực sự được mã hóa bằng key đó?
-2. Vai trò có quyền thay key policy nhưng không được cấp `Decrypt` trực tiếp còn tạo ra rủi ro gì?
-3. Rotation khác rewrap và full re-encryption ở điểm nào? Kiểm thử nào cần cho dữ liệu cũ?
-4. Một key đã đổi alias sang key mới, nhưng snapshot lịch sử vẫn dùng key cũ. Có thể hủy key cũ ngay không?
-5. Nếu hệ thống audit không thu được sự kiện sử dụng key do cấu hình log chưa bật, nên đưa ra trạng thái assurance nào?
-6. Khi dữ liệu được sao chép sang vùng dự phòng, phải bổ sung những bằng chứng nào về key availability và quyền restore?
+1. Why is a key record showing "enabled" insufficient to prove data is actually encrypted with that key?
+2. What risk remains from a role authorized to modify key policies even if not directly granted `Decrypt`?
+3. How does rotation differ from rewrap and full re-encryption? What tests are needed for old data?
+4. A key switched its alias to a new key, yet historical snapshots still use the old key. Can the old key be destroyed immediately?
+5. If the audit system fails to capture key-usage events because logging was not enabled, what assurance status should be assigned?
+6. When data is replicated to a disaster-recovery region, what additional evidence is required regarding key availability and restore permissions?
 
-## 16. Tiêu chí hoàn thành đánh giá Cloud key management
+## 16. Completion Criteria for Cloud Key Management Assessment
 
-Một lượt đánh giá đáng tin cậy phải xác định được **khóa nào bảo vệ dữ liệu nào, theo policy phiên bản nào, principal nào có thể sử dụng hoặc quản trị khóa, khóa đang ở trạng thái gì, thao tác có được ghi nhận và khả năng phục hồi ra sao**. Bằng chứng phải có asset/key ID, account/region, thời điểm UTC, nguồn thu thập, giá trị quan sát, giới hạn phép thử, kết luận và liên kết tới finding/ticket.
+A reliable assessment must determine **which key protects which data, under which policy version, which principals can use or administer the key, the key's state, whether operations are logged, and what recoverability looks like**. Evidence must include asset/key IDs, account/region, UTC timestamps, collection sources, observed values, test limitations, conclusions, and links to findings/tickets.
 
-Khi chưa có dữ liệu đủ tin cậy, cần công bố **khoảng trống bằng chứng** thay vì tuyên bố đạt. Khi phát hiện lệch chuẩn, phải theo dõi tới lần kiểm tra lại có bằng chứng. Đó là cách quản lý khóa cloud chuyển từ một cấu hình vận hành đơn lẻ thành **security assurance liên tục, có thể audit và có thể bảo vệ được kết luận**.
+When trustworthy data is lacking, declare **evidence gaps** instead of claiming compliance. When deviations are detected, track them through to an evidence-backed retest. That is how cloud key management transforms from an isolated operational setting into **continuous, auditable, and defensible security assurance**.

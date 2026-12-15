@@ -1,222 +1,222 @@
-# Tỷ lệ deprovisioning đúng hạn trong IAM
+# On-Time Deprovisioning Rate in IAM
 
-**Tỷ lệ deprovisioning đúng hạn** (*on-time deprovisioning rate*) đo tỷ lệ nghĩa vụ **thu hồi quyền truy cập hoặc vô hiệu hóa danh tính/tài khoản** đã được thực hiện và xác minh trước hoặc đúng hạn cam kết. Đây là một chỉ số trọng yếu trong **IAM metrics**, vì một tài khoản không còn được phép truy cập nhưng vẫn sử dụng được có thể trở thành nguồn rủi ro bảo mật dù các quy trình nhân sự và cấp phát tài khoản đang vận hành bình thường.
+**On-time deprovisioning rate** measures the proportion of **access revocation or identity/account disablement** obligations executed and verified on or before the committed deadline. This is a critical metric in **IAM metrics**, because an account that is no longer authorized to access systems yet remains usable can become a source of security risk even when HR and account provisioning workflows are operating normally.
 
-Trong module **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE**, việc đo chỉ số này gắn với vòng đời **Joiner–Mover–Leaver (JML)**: khi nhân viên gia nhập có thể cần hủy quyền tạm, khi đổi vai trò phải thu hồi quyền cũ, khi nghỉ việc phải chặn truy cập phù hợp thời điểm hiệu lực. Đối tượng còn gồm nhà thầu, đối tác, tài khoản dịch vụ và danh tính workload. Thực thi liên quan đến **Identity Provider (IdP)**, **Single Sign-On (SSO)**, **System for Cross-domain Identity Management (SCIM)**, chính sách **RBAC/ABAC**, nhật ký kiểm toán và đối soát quyền truy cập tồn dư.
+In the **SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE** module, measuring this metric ties to the **Joiner–Mover–Leaver (JML)** lifecycle: during onboarding temporary access may need cancellation, upon role change old permissions must be revoked, and upon departure access must be blocked in line with the effective timestamp. Subjects also include contractors, partners, service accounts, and workload identities. Execution involves the **Identity Provider (IdP)**, **Single Sign-On (SSO)**, **System for Cross-domain Identity Management (SCIM)**, **RBAC/ABAC** policies, audit logs, and residual access reconciliation.
 
-Sau bài học, người học có thể xác định **điều gì phải thu hồi**, **khi nào nghĩa vụ đến hạn**, **bằng chứng nào xác nhận đã thu hồi**, và **cách tính tỷ lệ tránh bỏ sót những ca đã quá hạn nhưng còn mở**.
+After this lesson, learners can identify **what must be revoked**, **when an obligation becomes due**, **what evidence confirms revocation**, and **how to calculate the rate without omitting overdue open cases**.
 
-## 1. Deprovisioning là gì?
+## 1. What is deprovisioning?
 
-**Deprovisioning** là quá trình chấm dứt hoặc giảm những khả năng truy cập không còn được cho phép của một chủ thể số. Tùy tình huống, quá trình có thể bao gồm:
+**Deprovisioning** is the process of terminating or reducing access capabilities that are no longer authorized for a digital subject. Depending on the situation, the process may include:
 
-- Vô hiệu hóa một identity ở IdP hoặc đình chỉ đăng nhập.
-- Khóa/xóa account tại ứng dụng đích thông qua SCIM, API, tác vụ quản trị hoặc quy trình thủ công có xác minh.
-- Gỡ nhóm, vai trò, policy và entitlement theo **Role-Based Access Control (RBAC)** hoặc **Attribute-Based Access Control (ABAC)**.
-- Thu hồi phiên truy cập, refresh token, credential, khóa API, chứng chỉ hoặc bí mật liên quan khi chính sách yêu cầu.
-- Hủy quyền tạm, quyền đặc quyền, quyền được ủy quyền và liên kết truy cập với hệ thống khác.
-- Lưu bằng chứng phục vụ kiểm toán, đối soát hệ thống đích và xác định phần truy cập còn tồn dư.
+- Disabling an identity in the IdP or suspending sign-in.
+- Locking/deleting accounts at target applications via SCIM, APIs, administrative tasks, or verified manual procedures.
+- Removing groups, roles, policies, and entitlements under **Role-Based Access Control (RBAC)** or **Attribute-Based Access Control (ABAC)**.
+- Revoking active sessions, refresh tokens, credentials, API keys, certificates, or related secrets when policy requires.
+- Canceling temporary access, privileged access, delegated permissions, and cross-system access links.
+- Retaining evidence for auditing, target system reconciliation, and identifying remaining residual access.
 
-**Không đồng nhất deprovisioning với xóa dữ liệu người dùng.** Có thể cần bảo toàn hồ sơ, hộp thư, dữ liệu nghiệp vụ hoặc nhật ký kiểm toán theo chính sách lưu giữ. Mục tiêu của deprovisioning là **chấm dứt quyền không còn hợp lệ**; xóa identity hoặc dữ liệu là bước vòng đời riêng, chịu chính sách lưu giữ và quyền riêng tư.
+**Do not equate deprovisioning with deleting user data.** Profiles, mailboxes, business data, or audit logs may need to be preserved under retention policies. The goal of deprovisioning is **terminating invalid permissions**; deleting identities or data is a separate lifecycle step governed by retention and privacy policies.
 
-Cũng không nên kết luận đã thu hồi đầy đủ chỉ vì:
+Nor should full revocation be concluded solely because of:
 
-| Sự kiện quan sát được | Có thể đã xảy ra | Vì sao chưa đủ kết luận? |
+| Observed event | What may have happened | Why is it insufficient to conclude? |
 |---|---|---|
-| HRIS đánh dấu nhân viên đã nghỉ | Trạng thái nhân sự thay đổi | IdP và ứng dụng đích có thể chưa nhận sự kiện |
-| IdP chuyển identity sang `disabled` | Đăng nhập mới qua IdP bị chặn theo cấu hình | Phiên cũ, tài khoản ứng dụng cục bộ hoặc token đã cấp có thể còn hiệu lực |
-| SSO thực hiện logout | Một số phiên đăng nhập đã kết thúc | Ứng dụng khác hoặc token không kiểm tra phiên tập trung có thể vẫn hoạt động |
-| SCIM/API trả `200`, `204` hoặc chấp nhận job | Lệnh thu hồi đã được tiếp nhận/thực thi ở một tầng | Cần kiểm tra trạng thái mục tiêu, xử lý bất đồng bộ và khả năng truy cập thực tế |
-| Ticket chuyển trạng thái `Closed` | Công việc hành chính đã được đóng | Thời điểm đóng ticket không tự chứng minh tài khoản/entitlement đã bị thu hồi |
-| Mỗi target bắt buộc được xác minh không còn quyền thuộc phạm vi | Nghĩa vụ đã đạt tiêu chí nghiệm thu | Có thể ghi mốc `verified_at` làm thời điểm hoàn tất |
+| HRIS marks employee as departed | HR status changed | IdP and target applications may not have received the event yet |
+| IdP switches identity to `disabled` | New logins via IdP are blocked per configuration | Existing sessions, local application accounts, or issued tokens may remain valid |
+| SSO performs logout | Some login sessions ended | Other applications or tokens not checking centralized sessions may still work |
+| SCIM/API returns `200`, `204`, or accepts job | Revocation command was accepted/executed at one layer | Target state, asynchronous processing, and actual usability must be checked |
+| Ticket transitions to `Closed` | Administrative task was closed | Ticket closure time does not by itself prove the account/entitlement was revoked |
+| Every mandatory target is verified to no longer hold in-scope permissions | Obligation met acceptance criteria | `verified_at` timestamp can be recorded as completion time |
 
-Nguyên tắc kiểm soát là: **đo thời điểm hoàn tất đã xác minh, theo phạm vi thu hồi được xác định trước**. Tổ chức có thể có các giai đoạn thu hồi khác nhau, ví dụ khóa truy cập khẩn cấp trước rồi dọn các bản ghi còn lại sau; mỗi giai đoạn có thể mang deadline riêng.
+The control principle is: **measure verified completion time against a predefined revocation scope**. An organization may have different revocation phases—for instance, locking urgent access first and cleaning up remaining records later; each phase may carry its own deadline.
 
-## 2. Xác định đơn vị đếm: ca nghiệp vụ hay nghĩa vụ thu hồi?
+## 2. Defining the counting unit: business case or revocation obligation?
 
-Số liệu sẽ sai nếu vừa đếm theo nhân viên vừa đếm theo ứng dụng mà không công bố quy ước. Hai đơn vị thường gặp:
+Metrics will be wrong if you mix counting by employee and by application without publishing a convention. Two common units:
 
-| Đơn vị đếm | Điều kiện đúng hạn | Phù hợp để theo dõi |
+| Counting unit | On-time condition | Suitable for tracking |
 |---|---|---|
-| **Ca JML** (`case_id`) | Toàn bộ nghĩa vụ **bắt buộc** của ca đã hoàn tất trong thời hạn áp dụng cho từng nghĩa vụ | Chất lượng xử lý một ca nghỉ việc/chuyển vai trò từ đầu đến cuối |
-| **Nghĩa vụ thu hồi** (`obligation_id`) | Một mục thu hồi cụ thể đã xác minh trước hoặc đúng `due_at` của mục đó | SLA theo hệ thống đích, loại quyền, mức độ khẩn cấp |
+| **JML case** (`case_id`) | All **mandatory** obligations of the case completed within the deadline applicable to each obligation | End-to-end handling quality of a departure/role-change case |
+| **Revocation obligation** (`obligation_id`) | A specific revocation item verified on or before its `due_at` | SLA by target system, permission type, and urgency level |
 
-Giả sử một ca Leaver cần khóa IdP, gỡ quyền CRM và thu hồi khóa API. Hai mục đầu đúng hạn, khóa API trễ. Nếu ba nghĩa vụ đều hợp lệ và cùng nằm trong kỳ: **tỷ lệ theo nghĩa vụ là 2/3**, còn **ca Leaver đầu cuối chưa đạt đúng hạn** vì tồn tại một mục bắt buộc trễ. Phải công bố rõ cấp đo và không lấy 2/3 để khẳng định ca nghỉ việc đã hoàn tất an toàn.
+Suppose a Leaver case requires locking the IdP, removing CRM permissions, and revoking an API key. The first two items are on time, while the API key is late. If all three obligations are eligible and fall in the period: **the obligation-level rate is 2/3**, while **the end-to-end Leaver case failed on-time completion** because one mandatory item was late. The measurement level must be clearly stated, and 2/3 must not be used to claim the departure case was safely completed.
 
-Trong bài này, tỷ lệ chính được tính **theo nghĩa vụ thu hồi có ID riêng**. Khi trình bày số liệu ở cấp ca JML, nêu công thức riêng và không trộn mẫu số với số obligation.
+In this article, the primary rate is calculated **per uniquely identified revocation obligation**. When presenting metrics at the JML case level, state a separate formula and do not mix its denominator with the obligation count.
 
-### Thế nào là một nghĩa vụ hợp lệ?
+### What constitutes an eligible obligation?
 
-Một nghĩa vụ deprovisioning cần chỉ rõ:
+A deprovisioning obligation needs to specify:
 
-1. **Chủ thể:** `identity_id` của người dùng, nhà thầu, service account hoặc workload.
-2. **Tài nguyên:** ứng dụng/tài khoản/nhóm/vai trò/token cần thu hồi; có thể định danh bằng `target_id` và `entitlement_id`.
-3. **Hành động yêu cầu:** vô hiệu hóa, xóa tư cách thành viên nhóm, thu hồi credential hoặc biện pháp khác.
-4. **Nguyên nhân:** Leaver, Mover, hết hạn hợp đồng, kết thúc quyền tạm, sự cố hoặc thay đổi chủ sở hữu service.
-5. **Mốc hiệu lực và deadline:** khi nào quyền không còn hợp lệ và việc thu hồi phải được xác minh muộn nhất lúc nào.
-6. **Tiêu chí nghiệm thu:** bằng chứng nào chứng tỏ quyền đã không còn khả dụng theo thiết kế của hệ thống đích.
+1. **Subject:** `identity_id` of the user, contractor, service account, or workload.
+2. **Resource:** application/account/group/role/token to be revoked; identifiable via `target_id` and `entitlement_id`.
+3. **Required action:** disablement, group membership removal, credential revocation, or other measure.
+4. **Cause:** Leaver, Mover, contract expiration, temporary access end, incident, or service owner change.
+5. **Effective milestone and deadline:** when permissions cease to be valid and by when revocation must be verified at the latest.
+6. **Acceptance criteria:** what evidence proves the permission is no longer usable per target system design.
 
-Các thao tác retry của cùng một obligation không tạo thêm obligation mới. Nếu một quyền có hai bước kỹ thuật liên tiếp, ví dụ thu hồi session rồi vô hiệu hóa account, có thể biểu diễn thành một nghĩa vụ gồm hai điều kiện bắt buộc hoặc hai nghĩa vụ có deadline riêng. Cách chọn phải được chuẩn hóa **trước** khi kỳ đo diễn ra.
+Retries of the same obligation do not create new obligations. If one permission involves two sequential technical steps—for example, revoking sessions then disabling the account—it can be represented as one obligation with two mandatory conditions or two obligations with separate deadlines. The choice must be standardized **before** the measurement period begins.
 
-## 3. Mốc bắt đầu và deadline của SLA
+## 3. SLA start milestones and deadlines
 
-**Service Level Agreement (SLA)** của deprovisioning định nghĩa thời hạn thu hồi. Không tồn tại một con số phút/giờ chung phù hợp cho mọi hệ thống. Với ca nhạy cảm, tổ chức có thể yêu cầu ngừng khả năng truy cập ngay khi sự kiện có hiệu lực; với thao tác dọn dẹp không ảnh hưởng truy cập, thời hạn có thể khác.
+The deprovisioning **Service Level Agreement (SLA)** defines the revocation time limit. There is no single number of minutes/hours suitable for every system. For sensitive cases, an organization may require blocking access capability immediately when the event takes effect; for cleanup operations that do not affect access, the time limit may differ.
 
-Nên ghi riêng các mốc sau:
+Store these milestones separately:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `source_event_at` | Thời điểm sự kiện được ghi ở nguồn có thẩm quyền, ví dụ HRIS |
-| `effective_at` | Thời điểm thay đổi quyền/nghỉ việc có hiệu lực theo nghiệp vụ |
-| `received_at` | Thời điểm nền tảng IAM nhận sự kiện; hữu ích để đo độ trễ tích hợp |
-| `eligible_at` | Thời điểm nghĩa vụ đã có đủ dữ liệu để xử lý, nếu SLA định nghĩa mốc này |
-| `sla_policy_id`, `sla_version` | Quy tắc tạo deadline và phân loại mức rủi ro tại thời điểm áp dụng |
-| `due_at` | Hạn cuối phải hoàn tất nghĩa vụ, đã tính theo quy tắc SLA |
-| `verified_at` | Mốc kiểm chứng thu hồi thực tế; để trống khi chưa hoàn tất |
-| `snapshot_at` | Thời điểm chốt báo cáo để xét nghĩa vụ đã đến hạn và còn mở |
+| `source_event_at` | Time the event was recorded at the authoritative source, e.g., HRIS |
+| `effective_at` | Time the permission/departure change takes effect operationally |
+| `received_at` | Time the IAM platform received the event; useful for measuring integration latency |
+| `eligible_at` | Time the obligation had sufficient data to process, if the SLA defines this milestone |
+| `sla_policy_id`, `sla_version` | Rules for generating deadlines and risk-tier classification at the time applied |
+| `due_at` | Final deadline to complete the obligation, computed per SLA rules |
+| `verified_at` | Actual revocation verification timestamp; blank when not yet completed |
+| `snapshot_at` | Reporting cutoff timestamp for evaluating due and still-open obligations |
 
-Đối với Leaver có ngày nghỉ việc đã biết trước, hệ thống có thể **chuẩn bị** tác vụ trước `effective_at` nhưng không nên vô hiệu hóa quyền phục vụ công việc trước thời điểm cho phép. Nếu chính sách yêu cầu chặn truy cập tại 18:00, có thể thiết lập `due_at = effective_at` cho hành động khóa truy cập cốt lõi. Với một lớp nghiệp vụ khác có thời gian đáp ứng được cho phép, deadline có thể được tính sau `effective_at` theo quy tắc đã phê duyệt.
+For a Leaver with a known departure date in advance, the system can **prepare** tasks before `effective_at` but should not disable work-required permissions before the authorized time. If policy requires blocking access at 18:00, `due_at = effective_at` can be set for core access-locking actions. For another operational tier with an allowed response window, the deadline can be calculated after `effective_at` per approved rules.
 
-**Ví dụ giả định về SLA 15 phút:** Một nhân viên nghỉ việc hiệu lực lúc **18:00**; chính sách cho phép tối đa 15 phút để xác minh vô hiệu hóa truy cập ở các mục được xác định, nên `due_at = 18:15`. IdP được xác minh đã khóa lúc 18:03, CRM lúc 18:11, nhưng token riêng của một ứng dụng vẫn dùng được đến 18:17. Nghĩa vụ thu hồi token **trễ 2 phút**, dù ticket và hai thao tác còn lại đã xong trước 18:15.
+**Hypothetical example of a 15-minute SLA:** An employee departure takes effect at **18:00**; policy allows at most 15 minutes to verify access disablement across designated items, so `due_at = 18:15`. The IdP is verified locked at 18:03 and CRM at 18:11, but an application-specific token remains usable until 18:17. The token revocation obligation is **2 minutes late**, even though the ticket and the other two actions finished before 18:15.
 
-Việc nguồn HRIS phát sự kiện muộn không nên làm biến mất vi phạm SLA. Cần tách **độ trễ phát hiện/tiếp nhận** khỏi **độ trễ xử lý**. Nếu chính sách thực sự bắt đầu từ `received_at`, phải ghi rõ như vậy trong SLA; nếu cam kết là ngừng truy cập tại thời điểm nghỉ việc có hiệu lực, không thể tự lùi deadline tới khi hệ thống IAM nhận thông báo. Cần quản lý múi giờ, lịch làm việc và quy tắc tính ngày nghỉ; với yêu cầu thu hồi khẩn cấp, thường không nên áp dụng mặc nhiên lịch giờ hành chính.
+Late emission of events by the HRIS source should not erase SLA breaches. Separate **detection/ingestion latency** from **processing latency**. If policy truly starts from `received_at`, state that explicitly in the SLA; if the commitment is to stop access when departure takes effect, you cannot unilaterally push the deadline out until the IAM system receives notification. Manage time zones, work calendars, and holiday calculation rules; for urgent revocation requests, standard business-hour calendars usually should not apply by default.
 
-Các khoảng tạm dừng đồng hồ SLA, ngoại lệ theo pháp lý hay thay đổi phạm vi phải có quy định được phê duyệt, dấu thời gian và bằng chứng. Không thay `due_at` sau khi phát hiện trễ chỉ để cải thiện chỉ số.
+SLA clock pauses, legal holds/exceptions, or scope changes must have approved rules, timestamps, and evidence. Never alter `due_at` after discovering a breach just to improve metrics.
 
-## 4. Công thức tỷ lệ deprovisioning đúng hạn
+## 4. On-time deprovisioning rate formula
 
-Để các nghĩa vụ còn mở và đã trễ không bị bỏ sót, nên chọn **cohort theo ngày đến hạn** (*due-date cohort*) và chốt số liệu tại thời điểm `snapshot_at`.
+To ensure open and overdue obligations are not omitted, select a **due-date cohort** and cut off metrics at `snapshot_at`.
 
-Gọi:
+Let:
 
-- **E**: tập nghĩa vụ hợp lệ trong phạm vi đo, có `due_at` thuộc kỳ báo cáo và đã đến hạn tại `snapshot_at`.
-- **T**: những nghĩa vụ thuộc E đã được xác minh hoàn tất với `verified_at <= due_at`.
-- **L**: những nghĩa vụ thuộc E được xác minh **sau** deadline hoặc vẫn **chưa được xác minh** khi đã quá hạn.
+- **E**: set of eligible in-scope obligations whose `due_at` falls in the reporting period and are already due at `snapshot_at`.
+- **T**: obligations in E verified complete with `verified_at <= due_at`.
+- **L**: obligations in E verified **after** the deadline or still **unverified** past the deadline.
 
-Khi E được phân loại đầy đủ và không trùng lặp, ta có:
+When E is completely and non-redundantly classified, we have:
 
 \[
-\boxed{\text{Tỷ lệ deprovisioning đúng hạn} =
+\boxed{\text{On-time deprovisioning rate} =
 \frac{|T|}{|E|}\times100\%}
 \]
 
 \[
-\text{Tỷ lệ trễ hạn} = \frac{|L|}{|E|}\times100\%
+\text{Late rate} = \frac{|L|}{|E|}\times100\%
 \]
 
-Nếu không có nghĩa vụ hợp lệ đến hạn (`|E| = 0`), hãy hiển thị **N/A**, không mặc định 100%. Một nghĩa vụ vừa quá hạn vừa đang mở vẫn nằm trong E và thuộc L. Nghĩa vụ được hoàn tất sau deadline **vẫn là trễ** trong phân loại lịch sử.
+If there are no eligible due obligations (`|E| = 0`), display **N/A**, do not default to 100%. An obligation that is both overdue and open remains in E and belongs to L. An obligation completed after the deadline **remains late** in historical classification.
 
-### Cách loại trừ minh bạch
+### Transparent exclusions
 
-Một nghĩa vụ có thể không thuộc mẫu số nếu được xác nhận **không còn phát sinh hợp lệ** trước khi có nghĩa vụ thực hiện, ví dụ yêu cầu Mover bị hủy trước ngày hiệu lực hoặc phát hiện mục trùng được chứng minh bằng khóa liên kết. Việc loại trừ phải dựa trên chính sách, người duyệt và sự kiện kiểm toán. Không thể tùy tiện loại các ca lỗi, ca đã trễ rồi bị đóng, hoặc ca còn chờ xử lý thủ công.
+An obligation can be excluded from the denominator if confirmed **no longer validly arising** before execution is required—for instance, a Mover request cancelled before its effective date or a duplicate item proven via linking keys. Exclusions must be based on policy, an approver, and an audit event. Failed cases, cases closed after already breaching, or cases awaiting manual processing cannot be arbitrarily excluded.
 
-Nghĩa vụ **chưa đến deadline** không nằm trong cohort đã đến hạn, kể cả nếu đã hoàn tất sớm. Có thể lập dashboard riêng để xem tiến độ dự kiến trong tương lai.
+Obligations **not yet at their deadline** are not in the due cohort, even if completed early. A separate dashboard can be built to view upcoming projected progress.
 
-### Ví dụ tính toán
+### Calculation example
 
-Một kỳ theo dõi có **125 nghĩa vụ** được xem xét tại thời điểm chốt:
+A tracking period has **125 obligations** examined at the cutoff time:
 
-| Trạng thái | Số nghĩa vụ | Xử lý trong phép tính |
+| Status | Obligations | Handling in calculation |
 |---|---:|---|
-| Hoàn tất và xác minh đúng hạn | 80 | Thuộc E và T |
-| Hoàn tất sau deadline | 20 | Thuộc E và L |
-| Đã quá deadline nhưng còn mở | 10 | Thuộc E và L |
-| Hủy/loại trừ hợp lệ theo quy tắc và có bằng chứng | 5 | Không thuộc E |
-| Chưa đến deadline tại thời điểm chốt | 10 | Chưa thuộc E |
-| **Tổng** | **125** | **E = 110, T = 80** |
+| Completed and verified on time | 80 | In E and T |
+| Completed after deadline | 20 | In E and L |
+| Past deadline and still open | 10 | In E and L |
+| Validly cancelled/excluded per rules with evidence | 5 | Not in E |
+| Not yet due at cutoff time | 10 | Not yet in E |
+| **Total** | **125** | **E = 110, T = 80** |
 
-Tỷ lệ deprovisioning đúng hạn là:
+The on-time deprovisioning rate is:
 
 \[
-\frac{80}{80+20+10}\times100\% \approx 72{,}73\%.
+\frac{80}{80+20+10}\times100\% \approx 72.73\%.
 \]
 
-Tỷ lệ trễ hạn tương ứng là **27,27%**. Nếu chỉ xét 100 nghĩa vụ đã hoàn tất, con số sẽ thành 80% và **che mất 10 nghĩa vụ đã trễ nhưng còn truy cập có nguy cơ tồn dư**.
+The corresponding late rate is **27.27%**. Counting only the 100 completed obligations would yield 80% and **hide the 10 overdue obligations that still carry residual access risk**.
 
-Để báo cáo dễ kiểm chứng, luôn hiển thị cạnh phần trăm các nhóm **đúng hạn, hoàn tất muộn, quá hạn còn mở, chưa đến hạn, loại trừ có lý do**.
+To make reports easily verifiable, always display alongside the percentage the counts for **on time, completed late, overdue open, not yet due, and justified exclusions**.
 
-## 5. Ý nghĩa theo vòng đời Joiner–Mover–Leaver
+## 5. Meaning across the Joiner–Mover–Leaver lifecycle
 
-### Joiner: thu hồi quyền khởi tạo hoặc quyền tạm đã hết hạn
+### Joiner: revoking initial or temporary permissions that expired
 
-Giai đoạn Joiner tập trung vào cấp phát, nhưng đôi khi phải thu hồi tài khoản dùng để onboarding, quyền truy cập tạm hoặc lời mời chưa được xác nhận khi thời hạn hiệu lực kết thúc. Các nghĩa vụ này chỉ nên được đưa vào KPI deprovisioning nếu phạm vi được quy định rõ.
+The Joiner phase focuses on provisioning, but sometimes onboarding accounts, temporary access, or unconfirmed invitations must be revoked when validity windows expire. These obligations should only be included in the deprovisioning KPI if scope is clearly defined.
 
-### Mover: thu hồi quyền của vai trò cũ
+### Mover: revoking old role permissions
 
-Khi nhân viên chuyển phòng ban, việc **cấp đúng hạn quyền mới** và **thu hồi đúng hạn quyền cũ** là hai cam kết khác nhau. RBAC/ABAC có thể tính lại nhóm/role theo chức danh, đơn vị, dự án hoặc độ nhạy dữ liệu.
+When an employee transfers departments, **granting new permissions on time** and **revoking old permissions on time** are two separate commitments. RBAC/ABAC can recompute groups/roles by job title, unit, project, or data sensitivity.
 
-Ví dụ, nhân viên rời nhóm hỗ trợ khách hàng để sang nhóm phân tích. Họ có thể được cấp quyền báo cáo lúc 09:00 đúng SLA provisioning; quyền xuất dữ liệu khách hàng của nhóm cũ phải được gỡ theo SLA deprovisioning. Nếu quyền cũ vẫn tồn tại, quy trình Mover chưa an toàn ngay cả khi mọi quyền mới đã được cấp.
+For example, an employee leaves Customer Support to join Analytics. They may receive reporting permissions at 09:00 within the provisioning SLA; the old team's customer-data export permission must be removed per the deprovisioning SLA. If the old permission persists, the Mover workflow is not safe even if all new permissions were granted.
 
-Cần phân biệt **thu hồi entitlement** với **xóa identity**: cùng một người và một định danh chuẩn tiếp tục tồn tại; chỉ những quyền không còn phù hợp bị xóa.
+Distinguish **entitlement revocation** from **identity deletion**: the same person and canonical identifier continue to exist; only permissions no longer appropriate are removed.
 
-### Leaver: chấm dứt quyền khi quan hệ kết thúc
+### Leaver: terminating access when the relationship ends
 
-Leaver có thể là nhân viên nghỉ việc, nhà thầu hết hạn hợp đồng hoặc đối tác kết thúc hợp tác. Nguồn có thẩm quyền phải gửi thông tin thời điểm hiệu lực và phạm vi; IAM lập danh sách mục đích thu hồi theo ứng dụng, tài khoản và quyền.
+A Leaver may be a departing employee, a contractor whose contract expired, or a partner ending collaboration. The authoritative source must send the effective timestamp and scope; IAM builds the revocation target list by application, account, and permission.
 
-Các mục thường cần đối soát:
+Items typically requiring reconciliation:
 
-- Vô hiệu hóa identity tại IdP và truy cập cục bộ ngoài SSO.
-- Hủy phiên/refresh token và các cơ chế xác thực còn được chấp nhận.
-- Khóa/xóa account đích qua SCIM/API hay quản trị thủ công có bằng chứng.
-- Thu hồi vai trò đặc quyền, quyền ủy quyền, mật khẩu dùng chung đã bị lộ cho chủ thể, API key và credential khác trong phạm vi liên quan.
-- Chuyển giao quyền sở hữu tài nguyên/dữ liệu nghiệp vụ cho người được chỉ định, tránh xóa dữ liệu không đúng chính sách.
+- Disabling the identity in the IdP and local access outside SSO.
+- Terminating sessions/refresh tokens and still-accepted authentication mechanisms.
+- Locking/deleting target accounts via SCIM/API or documented manual administration.
+- Revoking privileged roles, delegated permissions, shared passwords exposed to the subject, API keys, and other in-scope credentials.
+- Transferring ownership of business resources/data to a designated person, avoiding improper data deletion.
 
-Một danh sách đích không đầy đủ làm KPI **cao giả tạo**: nếu chỉ đo ba ứng dụng dễ tích hợp và bỏ ứng dụng legacy còn quyền cục bộ, tỷ lệ có thể đạt 100% trong khi quyền tồn dư vẫn tồn tại. Việc xác định phạm vi phải dựa vào **inventory ứng dụng và mối liên hệ identity–account**.
+An incomplete target list makes the KPI **artificially high**: if you measure only three easy-to-integrate apps and omit legacy apps with local permissions, the rate can reach 100% while residual access persists. Scope determination must rely on **application inventory and identity–account mappings**.
 
-### Danh tính dịch vụ, bot và workload
+### Service, bot, and workload identities
 
-Deprovisioning cũng áp dụng khi một workload ngừng chạy, dịch vụ bị loại bỏ, service account đổi chủ hoặc credential bị thay thế. Ngoài khóa account, có thể phải thu hồi service principal, token, chứng chỉ, khóa API, secret và role cloud theo nguyên tắc quyền tối thiểu. Mỗi danh tính phi con người cần owner chịu trách nhiệm và quy trình kết thúc vòng đời.
+Deprovisioning also applies when a workload is decommissioned, a service is retired, a service account changes owner, or credentials are rotated. Beyond locking accounts, you may need to revoke service principals, tokens, certificates, API keys, secrets, and cloud roles under least privilege. Each non-human identity needs an accountable owner and an end-of-lifecycle process.
 
-Cần bảo đảm việc thu hồi quyền cũ không làm hỏng dịch vụ còn hoạt động: xác minh thành phần phụ thuộc, lên lịch cắt chuyển credential an toàn và áp dụng deadline theo mức rủi ro. Không lấy việc dịch vụ chưa có owner làm lý do để bỏ nghĩa vụ khỏi mẫu số một cách âm thầm.
+Ensure revoking old permissions does not break active services: verify dependencies, schedule safe credential cutovers, and apply risk-based deadlines. Do not use a service lacking an owner as an excuse to silently drop the obligation from the denominator.
 
-## 6. Quy trình đo và bằng chứng hoàn tất
+## 6. Measurement workflow and completion evidence
 
-Một luồng dữ liệu vận hành có thể mô tả như sau:
+An operational data flow can be described as follows:
 
 ```mermaid
 flowchart TD
-    A[HRIS / nguồn đối tác / registry workload] --> B[Phát hiện sự kiện JML hoặc hết hạn]
-    B --> C[Đối chiếu identity và inventory account/quyền]
-    C --> D[Lập nghĩa vụ thu hồi và deadline có version]
+    A[HRIS / partner source / workload registry] --> B[Detect JML event or expiration]
+    B --> C[Reconcile identity and account/permission inventory]
+    C --> D[Create revocation obligation and versioned deadline]
     D --> E[IdP / RBAC-ABAC / SSO]
-    E --> F[SCIM / API / xử lý ứng dụng đích]
-    F --> G{Đã xác minh tất cả điều kiện bắt buộc?}
-    G -->|Chưa| H[Retry / escalation / điều tra tồn dư]
+    E --> F[SCIM / API / target application handling]
+    F --> G{All mandatory conditions verified?}
+    G -->|No| H[Retry / escalation / residual investigation]
     H --> F
-    G -->|Có| I[Ghi verified_at và bằng chứng]
-    D --> J[(Kho event và snapshot SLA)]
+    G -->|Yes| I[Record verified_at and evidence]
+    D --> J[(SLA event and snapshot store)]
     I --> J
-    J --> K[Dashboard on-time / overdue / audit]
+    J --> K[On-time / overdue / audit dashboard]
 ```
 
-Trong thực tế, **khóa IdP**, **thu hồi phiên/token**, **gỡ entitlement** và **khóa account ứng dụng** có thể diễn ra song song. Sơ đồ thể hiện luồng nghiệp vụ, không ép buộc các bước phải chạy tuần tự. Hệ thống nên xác định các bước cần thiết cho từng loại target trước khi thực thi.
+In practice, **IdP locking**, **session/token revocation**, **entitlement removal**, and **application account locking** can occur in parallel. The diagram illustrates the business flow and does not force steps to run sequentially. The system should determine the required steps for each target type prior to execution.
 
-Đề xuất một số trường dữ liệu cho mỗi nghĩa vụ:
+Recommended fields per obligation:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `obligation_id`, `case_id`, `identity_id` | Chống đếm trùng, nhóm các obligation thuộc cùng ca JML |
-| `case_kind`, `identity_type` | Phân loại Mover/Leaver/expiry và human/service/workload |
-| `target_system`, `account_id`, `entitlement_id`, `action` | Truy vết chính xác quyền hoặc tài khoản cần thu hồi |
-| `effective_at`, `received_at`, `due_at` | Phân tích độ trễ nguồn, deadline và khoảng thời gian xử lý |
-| `sla_policy_id`, `sla_version`, `risk_tier` | Tái lập quy tắc deadline và kiểm tra nhóm rủi ro |
-| `verification_method`, `verified_at`, `evidence_ref` | Dấu vết xác minh trạng thái ở ứng dụng đích |
-| `state`, `exception_code`, `exception_approved_by` | Quản lý trạng thái, ngoại lệ được phép, lý do loại trừ |
-| `owner_team`, `correlation_id` | Điều phối xử lý lỗi và tìm sự kiện xuyên hệ thống |
+| `obligation_id`, `case_id`, `identity_id` | Prevent double counting, group obligations belonging to the same JML case |
+| `case_kind`, `identity_type` | Classify Mover/Leaver/expiry and human/service/workload |
+| `target_system`, `account_id`, `entitlement_id`, `action` | Trace exact permission or account to revoke |
+| `effective_at`, `received_at`, `due_at` | Analyze source latency, deadline, and processing duration |
+| `sla_policy_id`, `sla_version`, `risk_tier` | Reproduce deadline rules and examine risk tiers |
+| `verification_method`, `verified_at`, `evidence_ref` | Audit trail verifying state at the target application |
+| `state`, `exception_code`, `exception_approved_by` | Manage status, authorized exceptions, exclusion reasons |
+| `owner_team`, `correlation_id` | Coordinate error handling and cross-system event lookup |
 
-**Bằng chứng xác minh** có thể là kết quả đọc lại trạng thái `active=false` của account đích, không còn membership trong nhóm, credential đã bị revoke, hoặc kiểm tra kỹ thuật được ủy quyền theo hợp đồng của hệ thống. Tùy tính năng ứng dụng, không thể bảo đảm mọi token truy cập đã phát hành đều bị chặn ngay: token tự chứa có thể còn hiệu lực tới khi hết hạn nếu bên nhận không hỗ trợ kiểm tra trạng thái/revocation. Trong trường hợp đó, tiêu chí hoàn tất và rủi ro còn lại phải phản ánh rõ khả năng của hệ thống, đồng thời ưu tiên biện pháp chặn thực sự nếu SLA yêu cầu.
+**Verification evidence** can be a readback result showing `active=false` on the target account, absence of group membership, revoked credentials, or an authorized technical check per the system's contract. Depending on application capabilities, it is not always guaranteed that all issued access tokens are blocked immediately: self-contained tokens may remain valid until expiration if the relying party does not support status/revocation checks. In that case, completion criteria and residual risk must clearly reflect system capabilities while prioritizing real blocking measures if the SLA demands them.
 
-Giữ sự kiện **bất biến theo thời gian**, kể cả các lần thử lỗi và retry. Cần chống trùng sự kiện từ HRIS/SCIM, nhận diện các yêu cầu bị mất, đồng bộ clock và hạn chế quyền truy cập log chứa dữ liệu cá nhân. Bằng chứng kiểm toán được lưu theo chính sách và tách khỏi bản ghi identity đã xóa để không làm mất dấu vết xử lý sự cố.
+Keep events **time-immutable**, including failed attempts and retries. Deduplicate HRIS/SCIM events, detect lost requests, synchronize clocks, and restrict access to logs containing personal data. Audit evidence is retained per policy and separated from deleted identity records so incident handling trails are not lost.
 
-## 7. SQL: tính tỷ lệ theo nghĩa vụ đã đến hạn
+## 7. SQL: calculating the rate by due obligations
 
-Giả sử có bảng PostgreSQL `iam_deprovision_obligation_snapshot`, mỗi hàng là **một obligation duy nhất tại một `snapshot_at`**. Các cột gồm:
+Suppose there is a PostgreSQL table `iam_deprovision_obligation_snapshot`, where each row is **one unique obligation at one `snapshot_at`**. Columns include:
 
 - `obligation_id`, `case_kind`, `snapshot_at`, `due_at`, `verified_at`.
-- `eligible_for_sla` là cờ đã được xác định bằng chính sách có bằng chứng, không thể tự đổi khi quá hạn.
-- `verified_at` chỉ được ghi khi hoàn tất kiểm tra bắt buộc, có dấu vết ở hệ thống đích.
+- `eligible_for_sla` is a policy-determined flag backed by evidence, not modifiable once overdue.
+- `verified_at` is populated only when mandatory checks complete with target-system trail.
 
-Ví dụ thống kê các obligation có **deadline trong tháng 11/2026** và **đã đến hạn trước hoặc đúng 14:00 ngày 23/11/2026 theo giờ Việt Nam**:
+Example aggregating obligations with **deadlines in November 2026** and **due on or before 14:00 on November 23, 2026, Vietnam time**:
 
 ```sql
 WITH due_obligations AS (
@@ -266,87 +266,87 @@ FROM classified
 ORDER BY case_kind;
 ```
 
-**Giả định cần giữ:** bảng snapshot phải là ảnh chụp nhất quán **as-of** thời điểm báo cáo. Nếu chỉ có bảng trạng thái hiện hành, việc truy vấn lại tháng cũ có thể dùng `verified_at` hoặc quy tắc loại trừ bị sửa sau kỳ chốt. Để đối soát lịch sử, dựng ảnh chụp từ event log (bao gồm các thay đổi hợp lệ về deadline, loại trừ và bằng chứng) hoặc lưu snapshot theo mốc.
+**Assumptions to uphold:** the snapshot table must be a consistent **as-of** snapshot at the reporting timestamp. With only a current-state table, re-querying past months may use `verified_at` or exclusion rules altered after cutoff. For historical reconciliation, build snapshots from event logs (including valid changes to deadlines, exclusions, and evidence) or save periodic snapshots.
 
-Truy vấn trên đã tính các ca quá hạn còn mở vào mẫu số và xem hoàn tất muộn là trễ. Khi muốn tỷ lệ **theo ca JML**, phải nhóm tất cả obligation bắt buộc của từng `case_id` rồi kết luận ca đúng hạn chỉ khi **tất cả** mục đúng hạn; không dùng phép đếm `DISTINCT case_id` tùy tiện trên các nghĩa vụ đã hoàn thành vì sẽ bỏ sót các mục trễ của cùng ca.
+The query above includes overdue open cases in the denominator and treats late completions as late. When a **JML-case-level** rate is desired, group all mandatory obligations of each `case_id` and conclude the case is on time only if **all** items are on time; do not arbitrarily count `DISTINCT case_id` over completed obligations, as that omits late items within the same case.
 
-## 8. Kiểm tra chất lượng dữ liệu và tránh KPI ảo
+## 8. Data quality checks and avoiding phantom KPIs
 
-Độ tin cậy của tỷ lệ phụ thuộc mạnh vào khả năng đối chiếu dữ liệu nguồn với thực tế quyền truy cập.
+The reliability of the rate depends heavily on reconciling source data with actual access permissions.
 
-| Kiểm tra | Dấu hiệu bất thường | Cách xử lý |
+| Check | Anomaly sign | Remediation |
 |---|---|---|
-| Event Leaver trong HRIS nhưng không có nghĩa vụ tương ứng | Bỏ sót ca, KPI cao giả | Đối chiếu HRIS với identity inventory và kế hoạch deprovision |
-| Account tại ứng dụng đích không ánh xạ identity chuẩn | Có thể bỏ sót quyền khi Leaver | Điều tra owner, tài khoản cục bộ, shared account và các ngoại lệ |
-| IdP đã disable nhưng account đích còn active | SCIM lỗi/chậm hoặc có đường đăng nhập khác | Xác minh từng target và khắc phục truy cập tồn dư |
-| `verified_at` có trước thời điểm gửi tác vụ mà không có giải thích | Sai clock, dữ liệu nhập tay hoặc ánh xạ event sai | Kiểm tra đồng bộ thời gian, nguồn bằng chứng, timestamp |
-| Trùng `obligation_id` cùng snapshot | Tính trùng sau retry hoặc import | Thiết lập ràng buộc khóa duy nhất và idempotency |
-| `due_at` bị thay đổi không có lịch sử | SLA bị điều chỉnh sau khi trễ | Ghi deadline ban đầu, phiên bản chính sách và phê duyệt |
-| Số nghĩa vụ giảm bất thường sau một đợt tích hợp | Có thể mất target khỏi inventory | Đối chiếu CMDB, danh mục ứng dụng và account thực tế |
-| Nhiều nghĩa vụ có `verified_at` đúng giờ đóng ticket | Có thể dùng thời gian hành chính làm bằng chứng | Yêu cầu sự kiện xác minh trạng thái hệ thống đích |
+| Leaver event in HRIS without corresponding obligation | Missed cases, artificially high KPI | Reconcile HRIS against identity inventory and deprovision plans |
+| Target application account not mapped to canonical identity | Permissions may be missed on Leaver | Investigate owners, local accounts, shared accounts, and exceptions |
+| IdP disabled yet target account still active | SCIM error/lag or alternate login path | Verify each target and remediate residual access |
+| `verified_at` precedes task dispatch time without explanation | Clock skew, manual data entry, or wrong event mapping | Check time sync, evidence source, and timestamps |
+| Duplicate `obligation_id` in same snapshot | Double counting after retries or imports | Enforce unique key constraints and idempotency |
+| `due_at` modified without history | SLA adjusted after becoming late | Record initial deadline, policy version, and approvals |
+| Obligation count drops unexpectedly after an integration | Targets may have been lost from inventory | Reconcile CMDB, application catalog, and actual accounts |
+| Many obligations have `verified_at` matching ticket close time | Administrative time may be used as evidence | Require target system state verification events |
 
-Không chỉ xem **tổng số obligation đúng hạn**. Một nghĩa vụ thu hồi tài khoản có quyền cao bị trễ có thể tạo rủi ro lớn hơn nhiều nghĩa vụ cấp thấp. Nên phân tách theo **mức rủi ro, loại tài khoản, hệ thống và phương thức xác minh**, đồng thời giữ một định nghĩa KPI nhất quán cho từng nhóm.
+Do not look solely at **total on-time obligations**. One delayed high-privilege account revocation can create greater risk than many low-tier obligations. Break down by **risk tier, account type, system, and verification method**, while keeping one consistent KPI definition per group.
 
-Cần theo dõi riêng các trường hợp danh tính đã bị khóa nhưng **token cũ còn hiệu lực**, tài khoản cục bộ không phụ thuộc SSO, quyền cloud inherited, secret dùng chung và liên kết bên thứ ba. Đây là các nguồn phổ biến của **residual access** mà một dashboard chỉ dựa trên trạng thái IdP có thể bỏ sót.
+Separately track cases where the identity is locked yet **old tokens remain valid**, local accounts independent of SSO, inherited cloud permissions, shared secrets, and third-party links. These are common sources of **residual access** that a dashboard relying solely on IdP state will miss.
 
-## 9. Kết hợp tỷ lệ đúng hạn với các chỉ số vận hành khác
+## 9. Combining on-time rate with other operational metrics
 
-Một tỷ lệ on-time duy nhất không cho biết **độ nghiêm trọng** hay **nguyên nhân** của các ca trễ. Nên hiển thị bên cạnh:
+A single on-time rate does not reveal the **severity** or **root cause** of late cases. Display alongside:
 
-| Chỉ số | Câu hỏi quản trị |
+| Metric | Governance question |
 |---|---|
-| **Overdue-open count** | Có bao nhiêu nghĩa vụ đang quá hạn nhưng chưa xác minh hoàn tất? |
-| **Time to revoke (p50/p95)** | Mất bao lâu từ mốc bắt đầu SLA tới khi đã xác minh thu hồi? |
-| **Late exposure duration** | Các nghĩa vụ trễ kéo dài bao lâu sau deadline đến khi đã chặn truy cập? |
-| **Coverage of required targets** | Bao nhiêu account/entitlement thuộc inventory đã được đưa vào phạm vi deprovision? |
-| **Identity–account mapping coverage** | Có bao nhiêu account được ánh xạ tới identity/owner chịu trách nhiệm? |
-| **Privileged access revocation on-time** | Quyền quản trị/đặc quyền được thu hồi đúng hạn ở mức nào? |
-| **SCIM/API failure và retry** | Connector nào khiến nghĩa vụ trễ hoặc không có bằng chứng? |
-| **Unverified completion count** | Bao nhiêu tác vụ tự báo thành công nhưng thiếu xác minh tại hệ thống đích? |
+| **Overdue-open count** | How many obligations are overdue and not yet verified complete? |
+| **Time to revoke (p50/p95)** | How long does it take from SLA start to verified revocation? |
+| **Late exposure duration** | How long do late obligations persist past the deadline until access is blocked? |
+| **Coverage of required targets** | How many inventory accounts/entitlements are included in deprovisioning scope? |
+| **Identity–account mapping coverage** | How many accounts are mapped to an accountable identity/owner? |
+| **Privileged access revocation on-time** | How timely is administrative/privileged access revoked? |
+| **SCIM/API failures and retries** | Which connectors cause delays or lack evidence? |
+| **Unverified completion count** | How many tasks self-report success yet lack target system verification? |
 
-Phân vị thời gian chỉ trên những nghĩa vụ đã hoàn tất có thể che mất nhóm còn mở lâu ngày. Vì vậy, cần hiển thị **số lượng quá hạn còn mở** và độ trễ của nhóm này, thay vì công bố p95 độc lập.
+Percentiles computed only on completed obligations can hide groups stuck open for a long time. Therefore, display **overdue-open counts** and their delays instead of publishing p95 in isolation.
 
-**SLA** là cam kết xử lý theo từng loại nghĩa vụ; **SLO** là mục tiêu tổng hợp, ví dụ *“ít nhất 98% nghĩa vụ thu hồi chuẩn đến hạn trong tháng được xác minh đúng hạn”*. Mức 98% chỉ là ví dụ minh họa; các nghĩa vụ cấp cao có thể cần mục tiêu và thời hạn nghiêm ngặt hơn theo đánh giá rủi ro.
+**SLA** is the processing commitment per obligation type; **SLO** is an aggregate target, e.g., *"at least 98% of standard revocation obligations due in the month are verified on time."* The 98% figure is illustrative only; high-tier obligations may require stricter targets and windows per risk assessment.
 
-Nếu có 200 nghĩa vụ hợp lệ đến hạn trong kỳ và SLO = 98%, tối đa **4 nghĩa vụ** được trễ để vẫn đạt ngưỡng. Nhưng đạt tỷ lệ tổng thể không có nghĩa một nghĩa vụ quyền quản trị trễ là chấp nhận được; các nghĩa vụ rủi ro cao cần cảnh báo và cơ chế escalation riêng.
+If there are 200 eligible due obligations in the period and SLO = 98%, at most **4 obligations** may be late to still meet the threshold. Yet meeting the overall rate does not mean one late privileged-permission obligation is acceptable; high-risk obligations require separate alerting and escalation mechanisms.
 
-Cảnh báo nên phát sinh khi nghĩa vụ sắp đến hạn mà vẫn thiếu bằng chứng, khi đã quá hạn, khi IdP và ứng dụng đích không khớp trạng thái, hoặc khi deprovision của các quyền nhạy cảm thất bại. Mỗi cảnh báo nên kèm `obligation_id`, owner, deadline, hệ thống đích, trạng thái xác minh và liên kết log được phân quyền.
+Alerts should trigger when obligations approach due time without evidence, when overdue, when IdP and target application states mismatch, or when sensitive permission deprovisioning fails. Each alert should carry `obligation_id`, owner, deadline, target system, verification status, and authorized log links.
 
-## 10. Những sai lầm thường gặp
+## 10. Common mistakes
 
-1. **Chỉ đếm những nghĩa vụ đã hoàn tất:** bỏ qua các nghĩa vụ đã quá hạn còn mở nên tỷ lệ bị cao giả.
-2. **Lấy thời điểm gửi lệnh SCIM làm lúc hoàn tất:** kết quả cuối ở hệ thống đích có thể chưa áp dụng hoặc quyền vẫn còn hiệu lực.
-3. **Xem khóa IdP là toàn bộ deprovisioning:** account cục bộ, phiên cũ, refresh token hoặc credential độc lập có thể còn dùng được.
-4. **Đổi mẫu số từ ca Leaver sang từng account mà không ghi rõ:** mất khả năng so sánh các kỳ.
-5. **Tự loại ca khó hoặc ca xử lý thủ công:** che đi các ứng dụng legacy gây rủi ro lớn.
-6. **Bỏ qua Mover:** tài khoản vẫn hợp lệ nhưng quyền cũ có thể không còn phù hợp, gây tích tụ đặc quyền.
-7. **Không tính danh tính phi con người:** service account, workload, khóa API và cert cũ tiếp tục tồn tại.
-8. **Điều chỉnh deadline sau khi trễ:** làm mất ý nghĩa của cam kết và dấu vết kiểm toán.
-9. **Coi xóa dữ liệu là mục tiêu thu hồi:** có thể vi phạm chính sách lưu trữ hoặc làm mất bằng chứng cần giữ.
-10. **Chỉ xem tổng tỷ lệ:** một số ít quyền đặc quyền thu hồi muộn vẫn tạo rủi ro nghiêm trọng dù KPI tổng thể cao.
+1. **Counting only completed obligations:** ignores overdue open obligations, artificially inflating the rate.
+2. **Using SCIM command dispatch time as completion:** the final result on the target system may not yet be applied or permissions may remain usable.
+3. **Treating IdP lock as complete deprovisioning:** local accounts, old sessions, refresh tokens, or independent credentials can still work.
+4. **Switching denominators from Leaver cases to accounts without stating it:** breaks period-to-period comparability.
+5. **Arbitrarily excluding hard or manual cases:** hides legacy applications that pose high risk.
+6. **Ignoring Movers:** accounts remain valid yet old permissions may no longer fit, causing privilege creep.
+7. **Omitting non-human identities:** old service accounts, workloads, API keys, and certificates continue to exist.
+8. **Adjusting deadlines after breaching:** destroys the meaning of commitments and audit trails.
+9. **Treating data deletion as the revocation goal:** can violate retention policies or destroy needed evidence.
+10. **Looking only at the overall rate:** a handful of late privileged revocations still pose severe risk despite a high aggregate KPI.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-**Tình huống 1.** Có 60 nghĩa vụ đã đến hạn: 42 xác minh đúng hạn, 8 xác minh muộn, 10 vẫn chưa xong. Tỷ lệ deprovisioning đúng hạn là bao nhiêu?
+**Scenario 1.** There are 60 due obligations: 42 verified on time, 8 verified late, and 10 still unfinished. What is the on-time deprovisioning rate?
 
-**Đáp án:** `42 / (42 + 8 + 10) × 100% = 70%`. Mười nghĩa vụ còn mở và quá hạn vẫn thuộc mẫu số.
+**Answer:** `42 / (42 + 8 + 10) × 100% = 70%`. The ten overdue open obligations remain in the denominator.
 
-**Tình huống 2.** Một ca Leaver có ba target bắt buộc. IdP và CRM đã disable đúng hạn nhưng quyền trên một ứng dụng cũ trễ. Tỷ lệ theo nghĩa vụ là bao nhiêu? Ca Leaver có đúng hạn không?
+**Scenario 2.** A Leaver case has three mandatory targets. The IdP and CRM were disabled on time, but permissions on a legacy app were late. What is the obligation-level rate? Is the Leaver case on time?
 
-**Đáp án:** Nếu mỗi target là một nghĩa vụ và cùng thuộc kỳ, tỷ lệ là `2/3 ≈ 66,67%`. Ca tổng thể **không đúng hạn** do còn mục bắt buộc trễ.
+**Answer:** If each target is an obligation in the same period, the rate is `2/3 ≈ 66.67%`. The overall case is **not on time** because a mandatory item was late.
 
-**Tình huống 3.** IdP trả `disabled` lúc 17:55 nhưng ứng dụng đã phát token có hạn dùng đến 18:30, không kiểm tra trạng thái token khi nhận request. Deadline chặn truy cập là 18:00. Có thể tự đánh dấu tất cả quyền đã được thu hồi đúng hạn không?
+**Scenario 3.** The IdP returns `disabled` at 17:55, but the application had issued a token valid until 18:30 and does not check token status on incoming requests. The access-blocking deadline is 18:00. Can all permissions be automatically marked as revoked on time?
 
-**Đáp án:** **Không.** Phải kiểm tra tiêu chí thu hồi áp dụng cho ứng dụng và khả năng sử dụng token. Nếu quyền truy cập theo token vẫn còn được chấp nhận, chưa đủ bằng chứng rằng khả năng truy cập đã chấm dứt trước deadline.
+**Answer:** **No.** You must check the revocation criteria applicable to the application and token usability. If token-based access is still accepted, there is insufficient evidence that access capability terminated before the deadline.
 
-**Tình huống 4.** Người dùng đổi bộ phận; quyền mới đã cấp đúng hạn, quyền cũ ở hệ thống báo cáo vẫn còn. KPI nào cần phản ánh vấn đề?
+**Scenario 4.** A user transfers departments; new permissions are granted on time, while old permissions in a reporting system remain. Which KPI should reflect the problem?
 
-**Đáp án:** **Deprovisioning đúng hạn cho quyền cũ** và chỉ số quyền tồn dư. Provisioning quyền mới là cam kết khác và không thay thế kiểm tra thu hồi.
+**Answer:** **On-time deprovisioning for old permissions** and residual access metrics. Provisioning new permissions is a separate commitment and does not substitute for revocation verification.
 
-**Tình huống 5.** Một service account bị gỡ khỏi ứng dụng nhưng khóa API vẫn còn dùng được. Có thể tính nghĩa vụ “thu hồi toàn bộ truy cập của service account” là hoàn tất không?
+**Scenario 5.** A service account is removed from an application, yet its API key remains usable. Can the obligation "revoke all access of the service account" be counted as complete?
 
-**Đáp án:** **Không** nếu việc thu hồi khóa API là điều kiện bắt buộc của nghĩa vụ. Cần xác minh vô hiệu hóa credential, xác định owner và theo dõi deadline đã cam kết.
+**Answer:** **No**, if revoking the API key is a mandatory condition of the obligation. Credential disablement must be verified, an owner identified, and the committed deadline tracked.
 
-## Ghi nhớ
+## Key takeaways
 
-**Tỷ lệ deprovisioning đúng hạn** bằng **số nghĩa vụ thu hồi hợp lệ đã đến hạn và được xác minh hoàn tất đúng hạn chia cho tổng số nghĩa vụ hợp lệ đã đến hạn**. Đo đúng đòi hỏi chốt đơn vị đếm, nguồn sự kiện, deadline, tiêu chí nghiệm thu, lịch sử trạng thái và kiểm tra những ca **đã quá hạn nhưng còn mở**. Trong IAM Lifecycle, KPI cần bao phủ Mover, Leaver, người dùng bên ngoài và danh tính dịch vụ; đối soát IdP/SSO/SCIM với quyền thực tế ở ứng dụng đích; kết hợp RBAC/ABAC, kiểm toán và chỉ số **residual access** để phát hiện những quyền đáng lẽ đã bị thu hồi nhưng vẫn tồn tại.
+**On-time deprovisioning rate** equals **eligible due revocation obligations verified complete on time divided by total eligible due obligations**. Accurate measurement requires locking down counting units, event sources, deadlines, acceptance criteria, state history, and tracking **overdue open** cases. In the IAM Lifecycle, the KPI must cover Movers, Leavers, external users, and service identities; reconcile IdP/SSO/SCIM with actual permissions in target applications; and combine RBAC/ABAC, audits, and **residual access** metrics to uncover permissions that should have been revoked yet persist.

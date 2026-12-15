@@ -1,272 +1,272 @@
-# Highly sensitive: phân loại và bảo vệ dữ liệu đặc biệt nhạy cảm
+# Highly sensitive: classifying and protecting highly sensitive data
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **highly sensitive** (dữ liệu có mức độ nhạy cảm rất cao) như một mức phân loại trong chính sách nội bộ, phân biệt mức nhạy cảm với **loại dữ liệu** và yêu cầu pháp lý cụ thể.
-2. Đánh giá tác động nếu dữ liệu bị lộ, sửa đổi, sử dụng sai hoặc không còn khả dụng để xác định mức bảo vệ phù hợp.
-3. Nhận biết dữ liệu có khả năng được phân vào mức cao nhất như bí mật xác thực, khóa ký, hồ sơ cá nhân có nguy cơ gây hại lớn, cũng như các trường hợp cần xét ngữ cảnh trước khi kết luận.
-4. Áp dụng phân quyền tối thiểu, cô lập, mã hóa, masking, giới hạn chia sẻ, giảm thu thập, retention và xóa theo rủi ro thực tế.
-5. Thiết kế nhãn, metadata, quy trình phê duyệt và kiểm thử để bảo vệ dữ liệu xuyên suốt API, database, log, bản sao, dữ liệu kiểm thử và tập dữ liệu dẫn xuất.
-6. Phân tích một tình huống có dữ liệu nhạy cảm rất cao, chứng minh chính sách được thực thi thay vì chỉ gắn một nhãn.
+1. Explain **highly sensitive** as a classification level in an internal policy, distinguishing sensitivity level from **data category** and specific legal requirements.
+2. Assess impact if data is leaked, altered, misused, or becomes unavailable to determine appropriate protection levels.
+3. Recognize data likely belonging to the highest tier—such as authentication secrets, signing keys, and personal records carrying major harm risk—as well as cases requiring contextual review before concluding.
+4. Apply least privilege, isolation, encryption, masking, sharing limits, collection reduction, retention, and deletion based on real risk.
+5. Design labels, metadata, approval workflows, and tests to protect data across APIs, databases, logs, copies, test data, and derived datasets.
+6. Analyze a scenario involving highly sensitive data and prove the policy is enforced rather than merely attaching a label.
 
-> **Ý chính:** Nhãn **HIGHLY_SENSITIVE** phải dẫn đến các quyết định bảo vệ có thể kiểm tra: **ai được xử lý, cho mục đích gì, dùng những trường nào, ở đâu, trong bao lâu, chia sẻ thế nào và xóa ra sao**.
+> **Core idea:** The **HIGHLY_SENSITIVE** label must drive verifiable protection decisions: **who may process it, for what purpose, using which fields, where, for how long, how it is shared, and how it is deleted**.
 
-Bài học thuộc phần **Phân loại mức độ** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Mục tiêu chung của module là thiết kế chính sách phân loại và tối thiểu hóa từ kiểm kê, gắn nhãn, xác định mục đích và phạm vi chia sẻ tới masking, retention, xóa, bảo vệ log, bản sao và dữ liệu kiểm thử trong toàn bộ vòng đời.
+This lesson belongs to the **Classification Levels** section of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The overall module goal is designing classification and minimization policies from inventory, labeling, defining purpose and sharing scope, to masking, retention, deletion, and protecting logs, copies, and test data across the full lifecycle.
 
-## 1. Highly sensitive là gì?
+## 1. What is Highly sensitive?
 
-**Highly sensitive** là cách một tổ chức gọi nhóm dữ liệu mà việc truy cập trái phép, tiết lộ, sửa đổi, sử dụng sai hoặc mất khả năng sử dụng **có thể tạo tác động đặc biệt nghiêm trọng**, hoặc đòi hỏi biện pháp bảo vệ chặt theo chính sách và yêu cầu áp dụng.
+**Highly sensitive** is what an organization calls the data group whose unauthorized access, disclosure, modification, misuse, or unavailability **could create particularly severe impact**, or require tight safeguards under policy and applicable requirements.
 
-Đây là **tên mức phân loại minh họa**, không phải một mức bắt buộc hay có định nghĩa giống nhau trong mọi tiêu chuẩn và hệ thống pháp luật. Một tổ chức có thể gọi mức cao nhất là **RESTRICTED**, **TOP SECRET**, **CRITICAL** hoặc tên khác. Điều quan trọng là **định nghĩa rõ tiêu chí và xử lý nhất quán**, không phải chọn tên có vẻ mạnh.
+This is an **illustrative classification level name**, not a mandatory tier or one defined identically across every standard and legal system. An organization may name its highest tier **RESTRICTED**, **TOP SECRET**, **CRITICAL**, or something else. What matters is **clearly defining criteria and handling data consistently**, rather than choosing an intimidating name.
 
-Ví dụ: một **khóa riêng dùng để ký giao dịch** có thể cho phép kẻ tấn công giả mạo các giao dịch khi bị lộ; vì vậy thường cần kiểm soát ở mức rất cao. Trong khi đó, một email liên hệ đã được công khai hợp pháp trong một tài liệu có mục đích phù hợp không mặc nhiên phải mang cùng mức với khóa ký. Đánh giá dựa trên **dữ liệu, bối cảnh, khả năng khai thác và tác động**, thay vì chỉ nhìn từ khóa trong tên cột.
+For example: a **private key used to sign transactions** can allow an attacker to forge transactions if leaked; thus it typically demands very high controls. Meanwhile, a contact email legitimately published in a document for an appropriate purpose does not automatically carry the same tier as a signing key. Evaluation relies on **data, context, exploitability, and impact**, rather than merely scanning for keywords in column names.
 
-### 1.1. Ba khái niệm khác nhau
+### 1.1. Three distinct concepts
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Answers the question | Example |
 |---|---|---|
-| **Data category** – loại dữ liệu | Đây là dữ liệu gì? | HEALTH_INFORMATION, AUTHENTICATION_SECRET, PERSONAL_CONTACT |
-| **Sensitivity/classification level** – mức phân loại | Rủi ro và mức bảo vệ cần thiết là gì? | INTERNAL, CONFIDENTIAL, HIGHLY_SENSITIVE |
-| **Handling requirements** – quy tắc xử lý | Hệ thống phải làm gì để bảo vệ? | Truy cập theo nhiệm vụ, dùng secret manager, hạn chế export, audit, xóa đúng chính sách |
+| **Data category** | What kind of data is this? | HEALTH_INFORMATION, AUTHENTICATION_SECRET, PERSONAL_CONTACT |
+| **Sensitivity / classification level** | What is the risk and required protection level? | INTERNAL, CONFIDENTIAL, HIGHLY_SENSITIVE |
+| **Handling requirements** | What must the system do to protect it? | Task-based access, use secret manager, restrict exports, audit, delete per policy |
 
-Một cột có nhãn **data_category=HEALTH_INFORMATION** giúp nhận diện loại thông tin, nhưng mức phân loại vẫn phải xét nội dung, tác động, khả năng nhận diện, số lượng bản ghi và nơi xử lý. Một mã phân loại **HIGHLY_SENSITIVE** cũng không tự mã hóa hoặc chặn truy cập dữ liệu nếu chưa có kiểm soát thực thi.
+A column tagged **data_category=HEALTH_INFORMATION** helps identify the information type, yet its classification level must still account for content, impact, identifiability, record volume, and processing location. A classification code of **HIGHLY_SENSITIVE** likewise does not automatically encrypt or block access unless enforcement controls exist.
 
-### 1.2. Phân biệt với “sensitive personal data” trong pháp luật
+### 1.2. Distinguishing from legal "sensitive personal data"
 
-Một số khuôn khổ pháp lý định nghĩa **dữ liệu cá nhân nhạy cảm**, **nhóm dữ liệu đặc biệt** hoặc những loại dữ liệu chịu điều kiện xử lý bổ sung. Đó là khái niệm pháp lý có phạm vi và nghĩa vụ riêng.
+Some legal frameworks define **sensitive personal data**, **special categories of data**, or data types subject to additional processing conditions. Those are legal concepts with specific scopes and obligations.
 
-**HIGHLY_SENSITIVE trong bảng phân loại nội bộ không đồng nhất tự động với các danh mục pháp lý đó**:
+**HIGHLY_SENSITIVE in an internal classification scheme is not automatically identical to those legal categories**:
 
-- Một khóa API quản trị có thể là **HIGHLY_SENSITIVE** do rủi ro hệ thống, dù không phải thông tin cá nhân.
-- Một loại dữ liệu chịu quy định riêng có thể cần bước đánh giá pháp lý bổ sung **bất kể** nhãn nội bộ của nó.
-- Cùng loại dữ liệu cá nhân có thể có tác động khác nhau khi đứng riêng, khi ghép tập, khi được công khai có kiểm soát hoặc khi thuộc một nhóm dễ bị tổn thương.
+- An administrative API key can be **HIGHLY_SENSITIVE** due to system risk, even though it is not personal information.
+- A regulated data type may require an additional legal review step **regardless** of its internal label.
+- The same type of personal data can carry different impacts when standalone, when aggregated, when released under controlled disclosure, or when concerning vulnerable groups.
 
-Nên lưu **cờ loại dữ liệu và yêu cầu áp dụng** tách khỏi **mức độ nhạy cảm**, để không bỏ sót nghĩa vụ và không suy luận sai từ một nhãn duy nhất.
+Store **data category flags and applicable requirements** separately from **sensitivity level**, so obligations are never missed and wrong inferences are not drawn from a single label.
 
-## 2. Đặt Highly sensitive trong thang phân loại
+## 2. Placing Highly sensitive in a classification scale
 
-Một taxonomy minh họa bốn mức:
+An illustrative four-level taxonomy:
 
-| Mức | Mô tả ngắn | Ví dụ tùy bối cảnh | Cách xử lý điển hình |
+| Level | Short description | Context-dependent examples | Typical handling |
 |---|---|---|---|
-| **PUBLIC** | Đã được phê duyệt phát hành công khai | Hướng dẫn sử dụng website đã duyệt | Bảo vệ tính toàn vẹn, quy trình phát hành |
-| **INTERNAL** | Dùng trong tổ chức, không tự công khai | Tài liệu vận hành nội bộ không có thông tin nhạy cảm cao | Xác thực, quyền theo nhu cầu công việc |
-| **CONFIDENTIAL** | Tiết lộ hoặc sử dụng sai có thể gây thiệt hại đáng kể | Hồ sơ đơn hàng có địa chỉ và email cá nhân | Quyền theo vai trò/mục đích, mã hóa, masking, audit |
-| **HIGHLY_SENSITIVE** | Tiết lộ, thay đổi hoặc khai thác sai có thể gây tác động rất nghiêm trọng | Bí mật ký giao dịch, dữ liệu định danh đặc biệt có rủi ro cao | Quyền cực hẹp, cô lập, quản lý khóa/bí mật chuyên dụng, kiểm soát xuất và giám sát tăng cường |
+| **PUBLIC** | Approved for public release | Approved website user guides | Integrity protection, release workflow |
+| **INTERNAL** | Internal organizational use, not public by default | Internal operational docs without high-sensitivity info | Authentication, business-need permissions |
+| **CONFIDENTIAL** | Disclosure or misuse could cause significant harm | Order records with personal addresses and emails | Role/purpose-based permissions, encryption, masking, audit |
+| **HIGHLY_SENSITIVE** | Disclosure, alteration, or misuse could cause very severe impact | Transaction signing secrets, high-risk identity records | Ultra-narrow permissions, isolation, dedicated key/secret management, export controls, enhanced monitoring |
 
-Thang trên **không phải** công thức pháp lý hoặc chuẩn phổ quát. Tên mức, số mức và giới hạn cụ thể phải được định nghĩa trong **classification policy** của từng tổ chức.
+The scale above is **not** a legal formula or universal standard. Level names, tier counts, and exact boundaries must be defined in each organization's **classification policy**.
 
-### 2.1. Tăng mức bảo vệ có nghĩa gì?
+### 2.1. What does raising the protection level mean?
 
-Mức cao hơn phải dẫn đến các yêu cầu rõ ràng hơn. Chẳng hạn:
+A higher tier must translate into clearer requirements. For instance:
 
-- Ít vai trò và hệ thống được phép đọc bản rõ hơn.
-- Chỉ mở quyền trong tác vụ/mục đích cụ thể, theo bản ghi, thời gian hoặc môi trường.
-- Giảm nơi lưu và nơi nhân bản; có thể phải dùng **secret manager, HSM, vùng dữ liệu cô lập** hoặc cơ chế chuyên dụng phù hợp loại dữ liệu.
-- Chặn hoặc yêu cầu phê duyệt đối với export hàng loạt và chia sẻ ngoài tổ chức.
-- Mã hóa và quản lý khóa với mức kiểm soát tương xứng.
-- Giám sát, audit và xử lý bất thường hiệu quả hơn.
-- Giữ trong thời hạn được chứng minh cần thiết; quản trị việc xóa, vô hiệu hóa, thu hồi hoặc luân chuyển bí mật khi phù hợp.
+- Fewer roles and systems allowed to read plaintext.
+- Access opened only for specific tasks/purposes, scoped by record, time, or environment.
+- Fewer storage and duplication locations; potentially requiring **secret managers, HSMs, isolated data zones**, or specialized data-type mechanisms.
+- Blocking or requiring approval for bulk exports and external sharing.
+- Encryption and key management with commensurate controls.
+- More effective monitoring, auditing, and anomaly handling.
+- Retaining only for a justified necessary period; governing deletion, invalidation, revocation, or secret rotation where appropriate.
 
-Không có nghĩa hệ thống phải dùng tất cả các cơ chế có thể có cho mọi trường. **Loại dữ liệu và mối đe dọa** quyết định biện pháp phù hợp: khóa ký cần quản lý khóa chuyên dụng; hồ sơ khách cần kiểm soát truy cập và giới hạn hiển thị; dữ liệu dùng cho thống kê có thể được tổng hợp trước khi chia sẻ.
+This does not mean systems must apply every conceivable mechanism to every field. **Data type and threats** dictate appropriate controls: signing keys require dedicated key management; customer records require access controls and display limits; data used for statistics can be aggregated before sharing.
 
-### 2.2. Mức cao nhất có bắt buộc cho cả bảng?
+### 2.2. Must the highest tier apply to the entire table?
 
-Một bảng gồm **order_id**, tên sản phẩm, địa chỉ giao và token thanh toán có thể chứa các trường có rủi ro khác nhau. Tùy cách lưu, kiểm soát và khả năng tách dữ liệu:
+A table containing **order_id**, product name, delivery address, and payment token may hold fields with different risks. Depending on storage, controls, and data separation capability:
 
-- Kho chứa dữ liệu nhạy cảm nhất có thể cần **mức bảo vệ hệ thống tương xứng** để tránh bị truy cập qua đường vòng.
-- Các cột có thể mang **nhãn riêng** để masking, cấp quyền và export chính xác.
-- Một dịch vụ báo cáo chỉ cần **tập dữ liệu dẫn xuất**, không nên được cấp quyền đọc toàn bộ bảng chỉ vì có vài trường mức thấp.
+- Stores holding the most sensitive data may need **commensurate system-level protection** to prevent side-channel access.
+- Columns may carry **individual labels** for accurate masking, authorization, and exports.
+- A reporting service needing only a **derived dataset** should not receive read permission to the entire table just because a few columns are low-tier.
 
-Khi payload chứa nhiều mức mà không tách an toàn được, thường áp dụng **mức bảo vệ đủ cho phần nhạy cảm nhất** trong payload. Nếu đã loại bỏ các phần nhạy cảm bằng biến đổi có kiểm chứng, có thể **đánh giá lại** tập dẫn xuất, nhưng không tự hạ mức chỉ vì đổi tên tệp hoặc mã hóa.
+When a payload mixes multiple tiers that cannot be safely separated, apply **protection sufficient for the most sensitive part** of the payload. If sensitive parts have been removed via verifiable transformations, the derived set can be **re-evaluated**, but never downgrade merely by renaming a file or encrypting it.
 
-## 3. Tiêu chí xác định dữ liệu Highly sensitive
+## 3. Criteria for identifying Highly sensitive data
 
-Việc phân loại cần căn cứ vào **hậu quả hợp lý có thể xảy ra** và hoàn cảnh xử lý, không phải cảm giác rằng dữ liệu nghe có vẻ riêng tư.
+Classification must rest on **reasonably foreseeable consequences** and processing circumstances, not a gut feeling that data sounds private.
 
-### 3.1. Các chiều đánh giá
+### 3.1. Assessment dimensions
 
-| Chiều đánh giá | Câu hỏi | Dấu hiệu cần cân nhắc mức rất cao |
+| Dimension | Question | Signs warranting a very high tier |
 |---|---|---|
-| **Confidentiality** – bí mật | Nếu bị lộ, ai có thể bị hại và bằng cách nào? | Lộ danh tính người dễ bị tổn thương, bí mật xác thực hoặc dữ liệu có thể dẫn tới tổn hại nghiêm trọng |
-| **Integrity** – toàn vẹn | Nếu bị sửa, hậu quả gì có thể xảy ra? | Giả mạo thanh toán, thay thông tin y tế quan trọng hoặc định đoạt quyền lợi sai |
-| **Availability** – sẵn sàng | Nếu mất hoặc không truy cập được, tác động đến dịch vụ là gì? | Gián đoạn hoạt động thiết yếu hoặc hệ thống an toàn quan trọng |
-| **Exploitability** – khả năng bị lợi dụng | Người nhận trái phép có thể dùng dữ liệu ngay hay cần thêm điều kiện? | Khóa có quyền mạnh, token còn hiệu lực, dữ liệu định danh dễ bị giả mạo |
-| **Linkability** – khả năng liên kết | Kết hợp với dữ liệu khác có tái nhận diện được không? | Dataset có định danh ổn định và đặc tính cá nhân hiếm |
-| **Scale** – quy mô | Bao nhiêu người, giao dịch hoặc hệ thống bị ảnh hưởng? | Bộ dữ liệu lớn hoặc quyền truy cập hàng loạt |
-| **Context and expectation** – bối cảnh | Dữ liệu được thu vì mục đích gì, người liên quan kỳ vọng gì? | Sử dụng khác mục đích gây hậu quả lớn, người liên quan khó tự bảo vệ |
-| **Legal/contractual duties** | Có nghĩa vụ hoặc hạn chế chuyên biệt? | Dữ liệu thuộc nhóm chịu điều kiện bảo vệ cao theo quy định áp dụng |
-| **Recipients and exposure** | Dữ liệu sẽ đi qua ai và hệ thống nào? | Nhiều bên ngoài, môi trường kiểm soát yếu hoặc nguy cơ xuất dữ liệu lớn |
-| **Recovery potential** | Có thể thu hồi, thay thế hay khắc phục sau lộ lọt không? | Bí mật đã bị dùng, thông tin cá nhân khó thay đổi, hậu quả có thể kéo dài |
+| **Confidentiality** | If leaked, who could be harmed and how? | Exposing vulnerable identities, authentication secrets, or data leading to severe harm |
+| **Integrity** | If altered, what consequences could follow? | Forging payments, altering critical medical info, or corrupting vital entitlement decisions |
+| **Availability** | If lost or inaccessible, what is the service impact? | Disrupting essential operations or critical safety systems |
+| **Exploitability** | Can an unauthorized recipient use the data immediately or are extra conditions needed? | High-privilege keys, active tokens, easily spoofed identity data |
+| **Linkability** | Can joining with other data re-identify individuals? | Datasets with stable identifiers and rare personal traits |
+| **Scale** | How many people, transactions, or systems are affected? | Large datasets or bulk access privileges |
+| **Context and expectation** | Why was data collected, and what do subjects expect? | Secondary use causing major harm; subjects unable to protect themselves |
+| **Legal / contractual duties** | Are there specialized obligations or restrictions? | Data under heightened protection rules per applicable regulations |
+| **Recipients and exposure** | Who and which systems will the data pass through? | Multiple external parties, weak control environments, or bulk export risk |
+| **Recovery potential** | Can compromised values be revoked, replaced, or remediated? | Secrets already used, immutable personal traits, long-lasting harm |
 
-Tác động có thể nghiêm trọng **ngay cả khi xác suất một sự cố chưa được đánh giá là cao**. Việc ước lượng rủi ro và thang phân loại phải dùng tiêu chí tổ chức đã ban hành. Không kết luận “an toàn” chỉ vì chưa có sự cố trước đó.
+Impact can be severe **even when incident probability is not rated high**. Risk estimation and classification scales must follow published organizational criteria. Never conclude "safe" merely because no prior incident has occurred.
 
-### 3.2. Ví dụ tình huống để phân loại
+### 3.2. Scenario examples for classification
 
-| Tài sản | Mức cần xem xét | Lý do và giới hạn |
+| Asset | Level to consider | Rationale and boundaries |
 |---|---|---|
-| Private key ký token hoặc giao dịch ở môi trường production | Thường **HIGHLY_SENSITIVE** | Có thể bị lợi dụng để giả mạo; lưu trong hệ quản lý khóa/bí mật chuyên dụng |
-| Mật khẩu bản rõ | Cần biện pháp rất cao; **không nên lưu** | Thiết kế đúng thường tránh giữ mật khẩu bản rõ; dùng cơ chế xác thực và lưu trữ an toàn phù hợp |
-| Khóa API có quyền quản trị hệ thống | Thường **HIGHLY_SENSITIVE** | Rủi ro chiếm quyền, cần scope hẹp, quản lý và luân chuyển bí mật |
-| Hồ sơ sức khỏe định danh của nhiều người | Có thể **HIGHLY_SENSITIVE** | Tác động riêng tư lớn; đánh giá theo nội dung, mục đích, rủi ro và yêu cầu áp dụng |
-| Danh sách người đang ở nơi trú ẩn an toàn | Có thể **HIGHLY_SENSITIVE** | Địa điểm/vị trí kết hợp danh tính có thể gây nguy hại |
-| Email khách hàng phục vụ gửi hóa đơn | Thường cần bảo vệ, mức cụ thể tùy bối cảnh | Không mặc nhiên là mức cao nhất chỉ vì là dữ liệu cá nhân |
-| Báo cáo tổng số đơn theo tháng ở nhóm đủ lớn | Có thể thấp hơn sau đánh giá | Phải xem thông tin kinh doanh bí mật và nguy cơ tái nhận diện |
-| Mã tham chiếu nội bộ | Tùy tính năng và cách tra cứu | Nếu mã mở truy cập không xác thực tới hồ sơ, rủi ro có thể tăng |
-| Bản export chứa email, địa chỉ và lịch sử giao dịch hàng loạt | Có thể tăng mức bảo vệ | Quy mô, mức liên kết và khả năng khai thác cao hơn từng trường |
+| Private key signing tokens or transactions in production | Usually **HIGHLY_SENSITIVE** | Can be abused for impersonation; store in dedicated key/secret management |
+| Plaintext passwords | Needs very high controls; **do not store** | Sound design avoids retaining plaintext passwords; use appropriate secure authentication storage |
+| API key with system admin privileges | Usually **HIGHLY_SENSITIVE** | Takeover risk; requires narrow scope, secret management, and rotation |
+| Identifiable health records of many individuals | Potentially **HIGHLY_SENSITIVE** | Major privacy impact; assess by content, purpose, risk, and applicable requirements |
+| List of individuals at safe shelters | Potentially **HIGHLY_SENSITIVE** | Location/address combined with identity can cause physical harm |
+| Customer email for sending invoices | Usually needs protection; exact tier depends on context | Not automatically highest tier merely because it is personal data |
+| Monthly order count report over sufficiently large groups | Potentially lower after evaluation | Must check confidential business info and re-identification risk |
+| Internal reference code | Depends on feature and lookup path | If the code grants unauthenticated profile access, risk increases |
+| Bulk export with emails, addresses, and transaction histories | May warrant higher protection tier | Scale, linkability, and exploitability exceed single fields |
 
-**Không gán cứng mọi loại dữ liệu vào một mức duy nhất.** Tổ chức có thể đặt mức tối thiểu theo loại dữ liệu, sau đó **nâng mức theo tác động và ngữ cảnh**. Việc hạ mức phải có căn cứ, quy trình phê duyệt và bằng chứng kiểm tra.
+**Do not hard-bind every data type to one permanent tier.** An organization may set a baseline minimum by data type, then **elevate based on impact and context**. Downgrading requires justification, an approval workflow, and verification evidence.
 
-## 4. Tình huống làm mức nhạy cảm tăng lên
+## 4. Situations that raise sensitivity levels
 
-### 4.1. Dữ liệu tập hợp
+### 4.1. Aggregated volume
 
-Một email riêng lẻ thường có rủi ro khác với **danh sách hàng triệu email liên kết địa chỉ, lịch sử đơn và sự kiện đăng nhập**. Quy mô khiến khả năng lừa đảo, theo dõi và khai thác hàng loạt tăng đáng kể.
+A single email typically carries different risk than **a list of millions of emails linked with addresses, order histories, and login events**. Scale significantly increases phishing, tracking, and mass exploitation potential.
 
-### 4.2. Kết hợp và suy luận
+### 4.2. Combination and inference
 
-Một bảng chứa số đơn theo khu vực có thể ít nhạy cảm. Nếu kết hợp **thời gian, vị trí chính xác, định danh người và dữ liệu dịch vụ**, tổ chức có thể suy ra thói quen hoặc đặc điểm cá nhân nhạy cảm. **Dataset sau JOIN cần đánh giá lại** thay vì sao chép nhãn cũ theo thói quen.
+A table containing order counts by region may be low sensitivity. If joined with **timestamps, precise locations, user identifiers, and service records**, the organization can infer sensitive personal habits or traits. **Datasets produced after a JOIN must be re-evaluated** rather than copying old labels out of habit.
 
-### 4.3. Quyền truy cập đi kèm dữ liệu
+### 4.3. Access privileges attached to data
 
-Một token chỉ dành cho đọc tài liệu thử và một token có quyền xóa production không có tác động tương đương. **Scope, thời hạn sống, môi trường và quyền có thể khai thác** ảnh hưởng mức bảo vệ.
+A token restricted to reading sample documentation and a token authorized to delete production do not have equivalent impact. **Scope, lifetime, environment, and exploitable privileges** affect protection requirements.
 
-### 4.4. Chuyển hệ thống và người nhận
+### 4.4. System and recipient transitions
 
-Một trường dữ liệu lưu trong vùng hạn chế có thể chịu rủi ro mới nếu xuất sang laptop, bảng tính, đối tác hoặc công cụ quan sát. **Classification không tự đổi chỉ vì vị trí**, nhưng đánh giá rủi ro, kiểm soát và quyết định cho phép chia sẻ phải được xem lại.
+A field stored in a restricted zone may incur new risks if exported to laptops, spreadsheets, partners, or observability tools. **Classification does not change automatically by location**, yet risk assessments, controls, and sharing authorizations must be reviewed.
 
-### 4.5. Dữ liệu đã biến đổi
+### 4.5. Transformed data
 
-**Masking, hashing, tokenization, encryption, aggregation** có tác dụng khác nhau:
+**Masking, hashing, tokenization, encryption, and aggregation** have distinct effects:
 
-- **Masking:** giảm phần nhìn thấy nhưng có thể vẫn lưu bản rõ ở nguồn.
-- **Hashing:** dữ liệu có tính dự đoán hoặc tập giá trị nhỏ có thể bị suy đoán/đối chiếu; việc hash không mặc nhiên làm dữ liệu vô danh.
-- **Tokenization:** giảm xuất hiện dữ liệu gốc ở một số hệ thống, nhưng kho ánh xạ vẫn nhạy cảm.
-- **Encryption:** bảo vệ tính bí mật nếu khóa được quản lý đúng; dữ liệu giải mã được vẫn có nội dung nhạy cảm.
-- **Aggregation:** có thể giảm khả năng nhận diện nhưng nhóm nhỏ và dữ liệu hiếm có thể vẫn làm lộ cá nhân.
+- **Masking:** reduces visible characters, though plaintext may still sit at the source.
+- **Hashing:** predictable inputs or small value domains can be guessed/matched; hashing does not automatically make data anonymous.
+- **Tokenization:** reduces exposure of raw data in some systems, yet the mapping store remains sensitive.
+- **Encryption:** protects confidentiality if keys are properly managed; decrypted data remains sensitive in content.
+- **Aggregation:** can reduce identifiability, yet small groups and rare traits can still expose individuals.
 
-Do đó, **không tự động hạ nhãn HIGHLY_SENSITIVE** sau một phép biến đổi khi chưa có review về khả năng tái tạo, liên kết, quyền giải mã và mục đích xuất dữ liệu.
+Therefore, **never automatically downgrade HIGHLY_SENSITIVE** after a transformation without reviewing reconstructability, linkability, decryption permissions, and output purpose.
 
-## 5. Quy trình phân loại mức Highly sensitive
+## 5. Classification workflow for the Highly sensitive level
 
-Một quy trình có thể bắt đầu từ phát hiện tự động, nhưng quyết định cần đủ bằng chứng và thẩm quyền.
+A workflow may begin with automated discovery, yet decisions require solid evidence and authority.
 
 ~~~mermaid
 flowchart TD
-    A["Kiểm kê asset, nguồn và mục đích"] --> B["Phát hiện dữ liệu, bí mật và đặc tính nhạy cảm"]
-    B --> C["Đánh giá tác động, khả năng khai thác, quy mô và yêu cầu"]
-    C --> D{"Có thuộc mức HIGHLY_SENSITIVE?"}
-    D -- "Chưa đủ bằng chứng" --> E["Giới hạn an toàn và chuyển owner review"]
-    D -- "Có" --> F["Phê duyệt mức và lý do"]
-    D -- "Không" --> G["Áp mức phù hợp có bằng chứng"]
+    A["Inventory assets, sources, and purposes"] --> B["Detect data, secrets, and sensitive traits"]
+    B --> C["Assess impact, exploitability, scale, and requirements"]
+    C --> D{"Belongs to HIGHLY_SENSITIVE?"}
+    D -- "Insufficient evidence" --> E["Apply safe restriction and route to owner review"]
+    D -- "Yes" --> F["Approve level and rationale"]
+    D -- "No" --> G["Apply evidence-backed appropriate level"]
     E --> C
-    F --> H["Gắn nhãn asset/field, purpose và policy ID"]
+    F --> H["Tag asset/field, purpose, and policy ID"]
     G --> H
-    H --> I["Thực thi access, masking, storage, sharing, retention"]
-    I --> J["Kiểm thử và audit đường dữ liệu thật"]
-    J --> K{"Nguồn, quyền, mục đích hoặc xử lý thay đổi?"}
-    K -- "Có" --> C
-    K -- "Không" --> J
+    H --> I["Enforce access, masking, storage, sharing, retention"]
+    I --> J["Test and audit actual data paths"]
+    J --> K{"Source, permissions, purpose, or processing changed?"}
+    K -- "Yes" --> C
+    K -- "No" --> J
 ~~~
 
-### Bước 1 — Kiểm kê dữ liệu và hệ thống
+### Step 1 — Inventory data and systems
 
-Xác định asset ID, owner, nơi lưu, các trường, nguồn, mục đích xử lý, bên nhận và bản sao. Đừng bỏ qua API, event, cache, log, backup, staging, export hoặc bộ dữ liệu thử.
+Identify asset IDs, owners, storage locations, fields, sources, processing purposes, recipients, and copies. Do not omit APIs, events, caches, logs, backups, staging, exports, or test datasets.
 
-### Bước 2 — Nhận diện loại dữ liệu và tác động
+### Step 2 — Identify data types and impact
 
-Dùng schema, tài liệu nghiệp vụ, data discovery/DLP hoặc kiểm tra mẫu có kiểm soát. Phát hiện cột tên **token**, **secret**, **health** chỉ là tín hiệu; cần xem **nội dung và tác dụng thực tế**. Tránh ghi giá trị bí mật thật vào hồ sơ phân loại.
+Use schemas, business docs, data discovery/DLP, or controlled sample checks. Finding columns named **token**, **secret**, or **health** is only a signal; inspect **actual content and function**. Avoid recording real secret values in classification records.
 
-### Bước 3 — Ra quyết định
+### Step 3 — Make the decision
 
-Data owner và các vai trò liên quan đánh giá hậu quả lộ/sửa/mất dữ liệu, quy mô, khả năng khắc phục, mục đích, yêu cầu áp dụng và khả năng tái nhận diện. Ghi **lý do, phiên bản quy tắc, người phê duyệt và ngày rà soát**.
+Data owners and relevant roles assess consequences of disclosure/alteration/loss, scale, recoverability, purpose, applicable requirements, and re-identifiability. Record **rationale, rule version, approver, and review date**.
 
-### Bước 4 — Gắn nhãn
+### Step 4 — Apply labels
 
-Nhãn có thể đặt ở dataset/table/column, object storage hoặc catalog. Gắn mức nhạy cảm cùng **data_category**, **purpose**, **retention_policy_id** và **review_state**; không dùng một tag tùy ý để thay thế toàn bộ quyết định.
+Labels can be placed at dataset/table/column, object storage, or catalog level. Attach sensitivity level alongside **data_category**, **purpose**, **retention_policy_id**, and **review_state**; do not rely on an arbitrary tag to replace the full decision.
 
-### Bước 5 — Gắn kiểm soát thực thi
+### Step 5 — Bind enforcement controls
 
-Áp dụng danh tính, vai trò, mục đích, phạm vi bản ghi và thời điểm; bảo vệ nơi lưu và bí mật; giới hạn bên nhận, export, log, test và backup. Kiểm soát nên được đặt ở các đường có thể tiếp cận dữ liệu, kể cả SQL và job nền.
+Enforce identity, role, purpose, record scope, and timing; secure storage and secrets; restrict recipients, exports, logs, testing, and backups. Controls should sit on every path that can reach the data, including SQL and background jobs.
 
-### Bước 6 — Kiểm tra và rà soát
+### Step 6 — Verify and review
 
-Rà soát sau khi có cột mới, thay quyền, thay nhà cung cấp, ghép dataset, thay mục đích hoặc yêu cầu retention/xóa. Một nhãn lâu ngày không được kiểm tra có thể gây cả **bảo vệ thiếu** lẫn **ngăn sử dụng quá mức**.
+Re-evaluate after new columns, permission changes, vendor changes, dataset joins, purpose shifts, or retention/deletion updates. An unreviewed stale label can cause both **under-protection** and **excessive blockage**.
 
-## 6. Chính sách bảo vệ tương ứng với Highly sensitive
+## 6. Protection policy corresponding to Highly sensitive
 
-Một chính sách cần chuyển được từ nhãn sang hành động của hệ thống.
+A policy must translate from a label into system actions.
 
-| Lớp kiểm soát | Yêu cầu cần xem xét với HIGHLY_SENSITIVE | Cách kiểm chứng |
+| Control layer | Requirements to consider for HIGHLY_SENSITIVE | How to verify |
 |---|---|---|
-| **Thu thập** | Chỉ thu trường thực sự cần cho mục đích rõ; tránh dữ liệu bản rõ khi có phương án thay thế | Review biểu mẫu, API contract, SDK và payload |
-| **Phân quyền** | Least privilege, quyền theo tác vụ/mục đích/bản ghi, quyền tạm thời khi phù hợp | Kiểm thử allow/deny, kiểm tra service account |
-| **Xác thực** | Phương thức xác thực phù hợp mức rủi ro cho người và workload có quyền nhạy cảm | Kiểm tra cấu hình và luồng vượt quyền |
-| **Lưu trữ** | Mã hóa phù hợp, phân tách quyền, quản lý khóa, bảo vệ vùng lưu | Cấu hình kho lưu, KMS/secret manager, review quyền |
-| **Truyền dữ liệu** | Kênh xác thực và mã hóa, đúng bên nhận, chỉ trường cần thiết | Trace luồng dữ liệu, contract tests |
-| **Masking** | Không trả bản rõ trừ tác vụ cần; không coi che giao diện là đủ | Kiểm thử API, SQL, BI, export |
-| **Chia sẻ** | Phê duyệt bên nhận/mục đích, field allowlist, giới hạn số lượng và thời gian | Đối chiếu hợp đồng và payload thực tế |
-| **Export** | Hạn chế hoặc cần phê duyệt theo rủi ro; có audit và kiểm soát đầu ra | Thử xuất hàng loạt trái phép |
-| **Log/monitoring** | Không ghi bí mật/bản rõ thừa; audit thao tác đủ để điều tra | Kiểm tra log, trace, lỗi và redaction |
-| **Backup** | Bảo vệ tương xứng bản gốc, quyền restore và hạn lưu rõ | Kiểm tra snapshot, restore và reconciliation |
-| **Test/dev** | Synthetic data mặc định; ngoại lệ dữ liệu thật được phê duyệt và kiểm soát | Kiểm tra nguồn, trường và quyền môi trường |
-| **Retention/xóa** | Theo từng mục đích/loại tài sản; thu hồi hoặc hủy bí mật khi phù hợp | Tác vụ xóa, bằng chứng, xử lý bản sao |
-| **Ứng phó sự cố** | Phát hiện lộ lọt, cô lập, thu hồi credential/khóa, đánh giá tác động theo quy trình | Diễn tập với dữ liệu giả và log kiểm tra |
+| **Collection** | Collect only fields strictly needed for clear purpose; avoid plaintext when alternatives exist | Review forms, API contracts, SDKs, and payloads |
+| **Authorization** | Least privilege; permissions by task/purpose/record; temporary access when appropriate | Allow/deny tests, inspect service accounts |
+| **Authentication** | Risk-appropriate authentication for users and workloads with sensitive access | Check configs and privilege-escalation paths |
+| **Storage** | Appropriate encryption, privilege separation, key management, store isolation | Store configs, KMS/secret manager, permission reviews |
+| **Data transit** | Authenticated and encrypted channels, right recipients, only needed fields | Trace data flows, contract tests |
+| **Masking** | Do not return plaintext except for required tasks; UI masking alone is insufficient | Test APIs, SQL, BI, exports |
+| **Sharing** | Approve recipients/purposes, field allowlists, limit volume and duration | Reconcile agreements and actual payloads |
+| **Export** | Restrict or require risk-based approval; audit and control outputs | Attempt unauthorized bulk exports |
+| **Logs / monitoring** | Never log excess secrets/plaintext; audit actions enough to investigate | Check logs, traces, errors, and redaction |
+| **Backup** | Protection matching source, restore permissions, clear retention limits | Check snapshots, restores, and reconciliation |
+| **Test / dev** | Synthetic data by default; real-data exceptions approved and controlled | Inspect sources, fields, and environment permissions |
+| **Retention / deletion** | By purpose/asset type; revoke or destroy secrets where appropriate | Deletion jobs, evidence, copy handling |
+| **Incident response** | Detect leaks, contain, revoke credentials/keys, assess impact per workflow | Drills with mock data and audit logs |
 
-Mã hóa, quyền, audit và retention bổ sung cho nhau. **Chỉ bật encryption-at-rest không đủ** nếu một tài khoản ứng dụng được phép giải mã và trả về hàng triệu bản ghi.
+Encryption, permissions, audits, and retention complement one another. **Turning on encryption-at-rest alone is insufficient** if an application account is allowed to decrypt and return millions of records.
 
-### 6.1. Với bí mật xác thực: ưu tiên không lưu nếu không cần
+### 6.1. For authentication secrets: prefer not storing when unnecessary
 
-Đối với mật khẩu người dùng, thường cần cơ chế xác thực an toàn và **lưu bộ xác minh mật khẩu bằng hàm băm mật khẩu có khả năng chống đoán phù hợp**, thay vì lưu hoặc xuất mật khẩu bản rõ. Với token có thể thu hồi, cân nhắc hạn sống, scope và quy trình thu hồi; với khóa ký, cân nhắc hạ tầng quản lý khóa và quyền sử dụng khóa tách khỏi khả năng đọc khóa.
+For user passwords, secure authentication mechanisms and **storing password verifiers using an appropriate brute-force-resistant password hashing algorithm** are generally needed instead of storing or outputting plaintext passwords. For revocable tokens, consider lifetimes, scopes, and revocation workflows; for signing keys, consider key management infrastructure and usage permissions separated from key reading.
 
-Không áp cùng một kỹ thuật cho mọi dữ liệu: không thể hash một địa chỉ giao hàng nếu ứng dụng thực sự phải giải mã địa chỉ để giao; khi đó cần quản lý quyền, kênh truyền, retention và giới hạn người nhận.
+Do not apply the same technique to every data item: a shipping address cannot be hashed if the application genuinely must decrypt it to deliver; instead, manage permissions, transit channels, retention, and recipient limits.
 
-### 6.2. Cô lập không nhất thiết có nghĩa là database riêng
+### 6.2. Isolation does not necessarily mean a separate database
 
-Tùy rủi ro và hạ tầng, có thể tách bằng:
+Depending on risk and infrastructure, separation can use:
 
-- Kho bí mật hoặc kho khóa chuyên dụng.
-- Schema/table/service có quyền độc lập.
-- View theo mục đích và cấp quyền từng cột/bản ghi.
-- Hạ tầng xử lý có ranh giới môi trường rõ.
-- Kho dữ liệu tổng hợp phục vụ BI để tránh cấp quyền bản rõ.
-- Service account tách biệt và không có quyền export mặc định.
+- Dedicated secret stores or key vaults.
+- Schemas/tables/services with independent permissions.
+- Purpose-specific views and column/row-level permissions.
+- Processing infrastructure with clear environment boundaries.
+- Aggregated data stores for BI to avoid granting plaintext permissions.
+- Isolated service accounts without default export privileges.
 
-Chọn cơ chế dựa trên **khả năng chặn đường truy cập không được phép**, không chỉ độ đẹp của sơ đồ kiến trúc.
+Choose mechanisms based on **ability to block unauthorized access paths**, not merely how clean an architecture diagram looks.
 
-## 7. Data minimization vẫn áp dụng cho dữ liệu cực kỳ nhạy cảm
+## 7. Data minimization still applies to ultra-sensitive data
 
-Cách giảm rủi ro đầu tiên thường là **không thu hoặc không chuyển dữ liệu không cần thiết**.
+The first line of risk reduction is often **not collecting or transferring unnecessary data**.
 
-| Nhu cầu | Thiết kế thu/quyền quá mức | Phương án phù hợp hơn |
+| Need | Over-collecting / over-permissioned design | Better approach |
 |---|---|---|
-| Xác minh người dùng đạt ngưỡng tuổi | Giữ ngày sinh và toàn bộ ảnh giấy tờ trong mọi dịch vụ | Dùng kết quả đạt ngưỡng hoặc bằng chứng tối thiểu nếu phù hợp |
-| Giao đơn hàng | Đưa địa chỉ và số liên hệ vào mọi sự kiện của hệ thống | Chỉ truyền cho tác vụ giao hàng được phê duyệt |
-| Thống kê giao dịch | Cấp quyền đọc toàn bộ bảng khách hàng và thanh toán | Tạo tập tổng hợp/đã giảm nhận diện theo nhu cầu |
-| Xác thực API | Ghi API key vào log để debug | Ghi định danh khóa an toàn và kết quả xác thực |
-| Chẩn đoán lỗi thanh toán | Lưu request nguyên văn chứa credential | Ghi mã lỗi, trạng thái, trace ID được kiểm soát |
-| Test tính tiền | Copy production DB với dữ liệu nhạy cảm | Dùng bộ dữ liệu giả có các trường hợp biên |
-| Kiểm tra quyền truy cập | Cho nhân viên support tải cả kho dữ liệu | Giới hạn những bản ghi được phân công, masking mặc định |
+| Verify user meets age threshold | Keeping birthdate and full ID images across all services | Pass threshold result or minimal evidence where appropriate |
+| Deliver orders | Including address and contact phone in every system event | Transmit only to approved delivery tasks |
+| Transaction statistics | Granting read access to entire customer and payment tables | Create aggregated/de-identified sets per need |
+| API authentication | Logging API keys for debugging | Log safe key identifier and auth outcome |
+| Diagnose payment errors | Storing raw requests containing credentials | Log error codes, statuses, controlled trace IDs |
+| Test billing | Copying production DB with sensitive data | Use mock datasets covering edge cases |
+| Check access rights | Letting support staff download entire data stores | Restrict to assigned records, masked by default |
 
-**Phân loại mức cao không hợp thức hóa việc giữ dữ liệu vô hạn.** Ngược lại, mức cao khiến việc kiểm tra necessity, sharing và retention càng quan trọng. Cần phân biệt **dữ liệu cần để xử lý** với **dữ liệu cần hiển thị bản rõ**, và **cần giữ phục vụ nghiệp vụ** với **cần giữ do căn cứ riêng**.
+**High classification does not legitimize indefinite retention.** On the contrary, high sensitivity makes checking necessity, sharing, and retention even more critical. Distinguish **data needed for processing** from **data needed for plaintext display**, and **business retention needs** from **retention required by separate legal basis**.
 
-### 7.1. Tối thiểu hóa theo bên nhận
+### 7.1. Recipient-based minimization
 
-Một nhà cung cấp dịch vụ chỉ nên nhận dữ liệu tối thiểu để thực hiện hợp đồng. Ví dụ, cổng giao hàng có thể cần địa chỉ của **đơn được chỉ định** nhưng không cần mã khóa thanh toán hay ghi chú hỗ trợ chứa thông tin nhạy cảm khác.
+A service provider should receive only the minimum data to fulfill its contract. For example, a delivery gateway may need the address of **assigned orders**, not payment tokens or support notes holding unrelated sensitive info.
 
-Trước khi gửi, đặt các câu hỏi:
+Before sending, ask:
 
-1. Bên nhận có mục đích và phạm vi được duyệt không?
-2. Có thể thay trường bản rõ bằng mã tham chiếu hoặc kết quả biến đổi không?
-3. Có cần toàn bộ dataset hay chỉ những bản ghi được giao?
-4. Họ sẽ lưu trong bao lâu, sao chép ở đâu và xóa thế nào?
-5. Quyền truy cập và log bên nhận có đủ bảo vệ mức tương ứng không?
+1. Does the recipient have an approved purpose and scope?
+2. Can plaintext fields be replaced with reference IDs or transformed outputs?
+3. Do they need the whole dataset or only assigned records?
+4. How long will they store it, where will they copy it, and how will they delete it?
+5. Are the recipient's access permissions and logs protected at a commensurate level?
 
-## 8. Mẫu metadata gắn nhãn Highly sensitive
+## 8. Metadata template for labeling Highly sensitive
 
-Metadata có cấu trúc giúp các hệ thống thống nhất chính sách. Dưới đây là ví dụ về **một asset là khóa ký**, chỉ ghi thông tin mô tả; không chứa bí mật thật:
+Structured metadata helps systems unify policies. Below is an example for **a signing key asset**, containing descriptive metadata only and no real secrets:
 
 ~~~yaml
 asset_id: security.transaction_signing_key
@@ -295,11 +295,11 @@ review_triggers:
   - PERMISSION_CHANGE
 ~~~
 
-Trong thiết kế này, ứng dụng có thể được phép **yêu cầu dịch vụ ký thực hiện thao tác ký** mà **không được đọc giá trị khóa riêng**. Đây là ví dụ về giảm dữ liệu và giảm quyền ở mức kiến trúc.
+In this design, the application may be allowed to **ask the signing service to perform a signing operation** without **reading the raw private key value**. This illustrates architectural data and privilege minimization.
 
-Các ID và trạng thái trên chỉ minh họa cấu trúc; chính sách thực phải định nghĩa rõ điều kiện, người phê duyệt, thời hạn và cơ chế thực thi.
+The IDs and states above only illustrate structure; real policies must clearly define conditions, approvers, durations, and enforcement mechanisms.
 
-### 8.1. Metadata cho trường thông tin cá nhân nhạy cảm cao
+### 8.1. Metadata for a highly sensitive personal data field
 
 ~~~yaml
 asset_id: assistance.cases.sensitive_note
@@ -322,35 +322,35 @@ retention_policy_id: RET_SENSITIVE_CASE_NOTE_V1
 review_state: APPROVED
 ~~~
 
-Một trường ghi chú tự do có thể chứa nhiều thông tin hơn dự kiến. Ngoài nhãn, phải thiết kế **hạn chế trường nhập, hướng dẫn người dùng, redaction, kiểm tra log, quyền hiển thị và xóa**. Không nên đợi tới sau khi thu mới phát hiện hệ thống đã lưu nhiều thông tin không cần.
+A free-text note field can accumulate more information than intended. Beyond labeling, design **input restrictions, user guidance, redaction, log checks, display permissions, and deletion**. Do not wait until after collection to discover the system stored excess information.
 
-### 8.2. Nhãn cần được bảo vệ khỏi sửa trái phép
+### 8.2. Labels must be protected from unauthorized alteration
 
-Nếu người có quyền đọc dữ liệu cũng có thể đổi **HIGHLY_SENSITIVE** thành **PUBLIC**, cơ chế tự động dựa vào nhãn có thể bị vô hiệu. Hệ thống nên:
+If someone with read access can also change **HIGHLY_SENSITIVE** to **PUBLIC**, label-driven automation can be defeated. Systems should:
 
-- Hạn chế quyền sửa classification và policy.
-- Ghi lịch sử phiên bản, người sửa, lý do, ngày hiệu lực.
-- Yêu cầu review thích hợp khi hạ mức hoặc mở rộng bên nhận.
-- Xử lý dữ liệu chưa có nhãn hoặc nhãn hết hiệu lực theo **mặc định an toàn**.
-- Kiểm tra việc lan truyền nhãn qua bản sao và tập dẫn xuất.
+- Restrict permissions to edit classifications and policies.
+- Record version history, editor, rationale, and effective date.
+- Require proper review when downgrading or expanding recipients.
+- Handle unlabeled or expired-label data with **safe defaults**.
+- Verify label propagation across copies and derived datasets.
 
-Nhãn **APPROVED** trong một tệp cấu hình chỉ có ý nghĩa nếu truy vết được tới quyết định hợp lệ; không coi nó là bằng chứng phê duyệt tự thân.
+An **APPROVED** label in a config file is only meaningful if traceable to a valid decision; never treat it as self-proving approval.
 
-## 9. Truy cập và hiển thị dữ liệu Highly sensitive
+## 9. Accessing and displaying Highly sensitive data
 
-### 9.1. Quyền theo mục đích, vai trò và bản ghi
+### 9.1. Permissions by purpose, role, and record
 
-Một nhân viên có vai trò **SUPPORT** không nhất thiết được xem mọi hồ sơ nhạy cảm. Cần kết hợp:
+An employee with a **SUPPORT** role should not automatically view every sensitive case. Combine:
 
-- Danh tính người dùng hoặc workload được xác thực.
-- Vai trò và **nhiệm vụ đang được giao**.
-- Mục đích đã được phê duyệt.
-- Bản ghi cụ thể thuộc phạm vi phụ trách.
-- Loại hành động: đọc, sửa, export, xóa, chia sẻ.
-- Điều kiện thời gian/môi trường và mức phân loại.
-- Những bước tăng cường như phê duyệt đặc biệt, xác thực mạnh hoặc truy cập tạm khi phù hợp.
+- Authenticated user or workload identity.
+- Role and **active assigned task**.
+- Approved purpose.
+- Specific records within assigned scope.
+- Action type: read, edit, export, delete, share.
+- Time/environment conditions and classification level.
+- Enhanced steps like special approval, strong authentication, or temporary access where appropriate.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ~~~text
 function readSensitiveCase(actor, caseId, purpose, operation):
@@ -380,180 +380,180 @@ function readSensitiveCase(actor, caseId, purpose, operation):
     return DENY
 ~~~
 
-Đây là mô hình logic; kiểm soát thực tế phải dựa vào dữ liệu vai trò và workflow đáng tin cậy ở phía server. Không chấp nhận **purpose** do client tự khai là bằng chứng đủ để cấp quyền.
+This is a logical model; real controls must rely on trusted server-side role and workflow data. Never accept a client-supplied **purpose** as sufficient proof to grant access.
 
-### 9.2. Masking, redaction và tokenization
+### 9.2. Masking, redaction, and tokenization
 
-| Biện pháp | Phù hợp khi nào | Giới hạn |
+| Measure | When suitable | Limitations |
 |---|---|---|
-| **Masking khi hiển thị** | Người xem chỉ cần nhận biết một phần thông tin | API/DB vẫn có bản rõ; không được lộ qua export |
-| **Redaction** | Đầu ra hoặc log không cần thông tin nhạy cảm | Phải kiểm tra mọi đường tạo đầu ra và khả năng khôi phục |
-| **Tokenization** | Dịch vụ chỉ cần mã tham chiếu, còn dữ liệu gốc ở vùng kiểm soát | Kho ánh xạ token vẫn phải bảo vệ |
-| **Aggregation** | Phân tích chỉ cần thống kê theo nhóm | Nhóm nhỏ hoặc kết hợp nguồn có thể tái nhận diện |
-| **Encryption** | Bảo vệ dữ liệu khi lưu/chuyển | Người/ứng dụng có quyền giải mã vẫn cần giới hạn |
-| **Hashing phù hợp mục đích** | Kiểm tra giá trị mà không cần lưu bản gốc trong một số bài toán | Không thay thế mọi loại kiểm soát, đặc biệt khi dữ liệu dễ đoán |
+| **Display masking** | Viewers only need partial recognition | API/DB still hold plaintext; must not leak via export |
+| **Redaction** | Outputs or logs do not need sensitive details | Must verify all output paths and reversibility |
+| **Tokenization** | Services only need reference codes while raw data stays in controlled zone | Token mapping store must still be protected |
+| **Aggregation** | Analytics only need group statistics | Small groups or joined sources can re-identify |
+| **Encryption** | Protecting data at rest/in transit | Users/apps with decryption access still need limits |
+| **Purpose-appropriate hashing** | Checking values without storing originals in some cases | Does not replace all controls, especially for guessable data |
 
-**Không dùng masking để thay thế việc loại bỏ dữ liệu không cần thiết.** Nếu bộ phận báo cáo chỉ cần tổng số, tốt hơn là **không cung cấp cột ghi chú nhạy cảm** vào pipeline ấy.
+**Do not use masking to replace removing unneeded data.** If reporting only needs total counts, it is better **not to feed sensitive note columns** into that pipeline at all.
 
-## 10. Vòng đời bảo vệ dữ liệu: từ thu thập đến xóa
+## 10. Protection lifecycle: from collection to deletion
 
-### 10.1. Thu thập và kiểm tra đầu vào
+### 10.1. Collection and input validation
 
-- Xác định mục đích cụ thể trước khi yêu cầu trường nhạy cảm.
-- Chỉ thu tại thời điểm cần, không mặc định đặt tất cả trường là bắt buộc.
-- Với file upload/ghi chú tự do, cân nhắc hướng dẫn giới hạn nội dung và kiểm soát dữ liệu ngoài dự kiến.
-- Tránh đưa bí mật vào URL, query string hoặc các tham số dễ bị log.
-- Kiểm tra SDK, telemetry và công cụ hỗ trợ có thu thêm thông tin không.
+- Define specific purpose before requesting sensitive fields.
+- Collect only when needed; do not mark all fields mandatory by default.
+- For file uploads/free-text notes, consider content limits and handling unexpected data.
+- Avoid putting secrets in URLs, query strings, or easily logged parameters.
+- Check whether SDKs, telemetry, and support tools collect extra information.
 
-### 10.2. Xử lý và chia sẻ
+### 10.2. Processing and sharing
 
-- Lập data flow map thể hiện nguồn, service, kho lưu, event, bên nhận và điểm giải mã.
-- Chỉ cấp quyền thao tác theo purpose và bản ghi; chặn truy vấn hàng loạt không phù hợp.
-- Đưa trường tối thiểu vào event và API; không serialize toàn bộ object nghiệp vụ vì tiện.
-- Kiểm tra khả năng lan truyền tới BI, công cụ phân tích, đối tác và job nền.
-- Nếu mục đích thay đổi, xem lại necessity, classification và điều kiện xử lý trước khi mở luồng mới.
+- Build a data flow map showing sources, services, stores, events, recipients, and decryption points.
+- Authorize actions by purpose and record; block improper bulk queries.
+- Put minimal fields in events and APIs; do not serialize whole business objects for convenience.
+- Check propagation into BI, analytics tools, partners, and background jobs.
+- If purpose changes, re-review necessity, classification, and processing conditions before opening new flows.
 
 ### 10.3. Retention
 
-**Retention** trả lời dữ liệu cần được giữ **đến khi nào** theo từng mục đích, nghĩa vụ và chính sách. Nhãn HIGHLY_SENSITIVE không tự quy định dữ liệu phải bị xóa sau một số ngày cố định.
+**Retention** answers **until when** data must be kept per purpose, obligation, and policy. The HIGHLY_SENSITIVE label does not mandate deletion after a fixed day count.
 
-Cần xác định:
+Determine:
 
-- Điểm bắt đầu tính hạn: khi thu, khi hoàn thành đơn, khi kết thúc trường hợp, khi token hết hạn?
-- Mục đích nào vẫn còn hiệu lực và dữ liệu nào thực sự cần giữ?
-- Có lý do giữ hạn chế như điều tra/tranh chấp/nghĩa vụ cụ thể không?
-- Quyền đọc dữ liệu lưu hạn chế có khác dữ liệu đang hoạt động không?
-- Nơi nào có bản sao và chính sách từng nơi?
-- Nếu có ngoại lệ tạm giữ, ai duyệt, kéo dài đến khi nào và có kiểm tra lại không?
+- Retention clock start: upon collection, order completion, case closure, or token expiration?
+- Which purposes remain active and which data is genuinely needed?
+- Are there legal-hold restrictions such as investigation/dispute/specific obligations?
+- Do read permissions on restricted archive data differ from active data?
+- Where do copies exist and what policy governs each location?
+- If a temporary hold exception exists, who approved it, until when, and is it re-reviewed?
 
-### 10.4. Xóa, thu hồi và hủy bí mật
+### 10.4. Deletion, revocation, and secret destruction
 
-Dữ liệu cá nhân, khóa và token có cơ chế kết thúc khác nhau:
+Personal data, keys, and tokens have distinct termination mechanisms:
 
-- **Dữ liệu hồ sơ:** xóa hoặc biến đổi phù hợp khi không còn căn cứ giữ; kiểm tra bảng phụ, bản xuất và dữ liệu dẫn xuất.
-- **Token phiên:** cho hết hạn, thu hồi hoặc vô hiệu hóa theo vòng đời xác thực.
-- **API key:** vô hiệu hóa/luân chuyển khi hết nhu cầu hoặc nghi bị lộ, đồng thời xử lý những bản sao đã được phép lưu.
-- **Khóa mật mã:** áp dụng quy trình quản lý, thu hồi/hủy/luân chuyển phù hợp với yêu cầu vận hành và dữ liệu còn cần giải mã.
-- **Backup:** xử lý qua chính sách giữ, kiểm soát restore và cơ chế đảm bảo dữ liệu đã hết căn cứ không được đưa trở lại sử dụng trái quy định.
+- **Case records:** delete or transform appropriately when retention basis ends; verify secondary tables, exports, and derived data.
+- **Session tokens:** expire, revoke, or invalidate per authentication lifecycle.
+- **API keys:** deactivate/rotate when no longer needed or suspected exposed, while handling authorized stored copies.
+- **Cryptographic keys:** follow management, revocation/destruction/rotation workflows aligned with operational needs and data still requiring decryption.
+- **Backups:** handle via retention policies, restore controls, and mechanisms ensuring expired data does not return to unauthorized active use.
 
-Không khẳng định **DELETE ở database chính** xóa tức thời mọi bản sao. Cần bằng chứng thực thi, cơ chế retry và xử lý ngoại lệ ở từng nơi.
+Never claim **DELETE on the primary database** erases all copies instantaneously. Execution evidence, retry mechanisms, and per-location exception handling are needed.
 
-## 11. Highly sensitive trong log, backup, test và AI
+## 11. Highly sensitive in logs, backups, testing, and AI
 
-### 11.1. Log, trace và giám sát
+### 11.1. Logs, traces, and monitoring
 
-Một lỗi thường gặp là hệ thống bảo vệ khóa trong secret manager nhưng ghi **giá trị khóa hoặc token** vào log khi gặp lỗi. Khi đó kho log trở thành bản sao bí mật ngoài ý muốn.
+A common mistake is securing keys in a secret manager yet writing **key or token values** to logs on errors. The log store then becomes an unintended copy of the secret.
 
-Thiết kế log nên:
+Log design should:
 
-- Ghi **loại sự kiện, thời điểm, kết quả, trace ID, mã lỗi** và định danh an toàn nếu cần.
-- **Không ghi** mật khẩu, private key, token truy cập, nội dung hồ sơ nhạy cảm hoặc request body đầy đủ theo mặc định.
-- Thực thi redaction ở middleware, application, collector và nơi lưu phù hợp.
-- Giới hạn người đọc, thời gian giữ và khả năng export log.
-- Có kiểm thử với dữ liệu giả để phát hiện giá trị nhạy cảm lọt vào log.
+- Record **event type, timestamp, outcome, trace ID, error code**, and safe identifiers if needed.
+- **Never log** passwords, private keys, access tokens, sensitive case contents, or full request bodies by default.
+- Enforce redaction at middleware, application, collector, and storage points as appropriate.
+- Restrict log readers, retention duration, and log export capabilities.
+- Test with mock data to catch sensitive values slipping into logs.
 
-Audit quyền truy cập bản ghi nhạy cảm có thể cần **ai thực hiện thao tác gì và khi nào**, nhưng không có nghĩa audit log phải chứa toàn bộ **giá trị** dữ liệu bị truy cập.
+Auditing access to sensitive records may require **who performed what action and when**, but does not mean audit logs must hold the full accessed **values**.
 
-### 11.2. Backup và phục hồi
+### 11.2. Backups and recovery
 
-Backup chứa bản sao dữ liệu HIGHLY_SENSITIVE phải được bảo vệ tương xứng, kể cả quyền truy cập, mã hóa, quản lý khóa, vị trí lưu và chu kỳ giữ. Quyền **restore** có thể tạo bản sao mới nên phải được kiểm soát và ghi nhận.
+Backups holding copies of HIGHLY_SENSITIVE data must receive commensurate protection, including access controls, encryption, key management, storage location, and retention cycles. **Restore** permissions can create fresh copies and must be controlled and audited.
 
-Kiểm thử phục hồi cần xem dữ liệu đã hết hạn hoặc thuộc diện xóa được xử lý theo chính sách sau khi hệ thống khởi động lại. Bản backup cũ không nên trở thành con đường âm thầm khôi phục quyền dùng dữ liệu đã bị thu hồi.
+Recovery testing must verify expired or deletion-eligible data is handled per policy after systems restart. Old backups must not become a silent backdoor restoring rights to use revoked data.
 
-### 11.3. Staging và dữ liệu kiểm thử
+### 11.3. Staging and test data
 
-Việc sao chép production sang staging có thể đưa dữ liệu đặc biệt nhạy cảm tới môi trường có nhiều tài khoản, công cụ debug hoặc nhà thầu. Cần ưu tiên **synthetic data** có cấu trúc và phân bố phục vụ test. Nếu dùng dữ liệu thật là cần thiết và phù hợp điều kiện xử lý, phải có ngoại lệ được duyệt, giới hạn trường, môi trường, quyền, thời hạn và quy trình xóa rõ.
+Copying production to staging exposes highly sensitive data to environments with broad accounts, debug tools, or contractors. Prefer **synthetic data** matching structures and distributions needed for tests. If real data is strictly necessary and meets processing conditions, require an approved exception, field reduction, environment controls, permissions, duration limits, and clear deletion procedures.
 
-**Pseudonymization** hoặc đổi tên khách hàng không tự đảm bảo dữ liệu đã vô danh nếu còn khóa ánh xạ hoặc khả năng liên kết.
+**Pseudonymization** or swapping customer names does not guarantee anonymity if mapping keys or linkable attributes persist.
 
-### 11.4. Phân tích và AI
+### 11.4. Analytics and AI
 
-Mục đích huấn luyện, đánh giá hoặc chạy suy luận AI có thể tạo đường dữ liệu mới. Một tập ghi chú nhạy cảm có thể xuất hiện trong prompt, vector store, dataset, checkpoint, log phản hồi hoặc báo cáo đánh giá.
+AI training, evaluation, or inference purposes can create new data paths. A set of sensitive notes can appear in prompts, vector stores, datasets, checkpoints, feedback logs, or evaluation reports.
 
-Cần hỏi:
+Ask:
 
-1. Có cần bản rõ hoặc từng cá nhân cho mục đích này không?
-2. Có thể dùng synthetic, dữ liệu tổng hợp hoặc tập đã giảm nhận diện không?
-3. Hệ thống/nhà cung cấp nào nhận và lưu dữ liệu?
-4. Dữ liệu có được dùng lại cho huấn luyện hoặc mục đích riêng ngoài phạm vi?
-5. Có thể khôi phục hoặc suy luận thông tin nhạy cảm từ embedding/đầu ra không?
-6. Retention, quyền và xóa các dữ liệu phát sinh được quản lý thế nào?
+1. Are plaintext or individual-level data needed for this purpose?
+2. Can synthetic, aggregated, or de-identified datasets be used?
+3. Which systems/vendors receive and store the data?
+4. Will the data be reused for training or secondary purposes out of scope?
+5. Can sensitive info be reconstructed or inferred from embeddings/outputs?
+6. How are retention, permissions, and deletion managed for generated artifacts?
 
-Không mặc định embedding hoặc prompt đã masking là dữ liệu công khai. Tập dẫn xuất cần đánh giá lại rủi ro và chính sách xử lý.
+Never treat masked prompts or embeddings as public data by default. Derived datasets require re-assessing risks and handling policies.
 
-## 12. Ví dụ kiến trúc: bảo vệ dữ liệu nhạy cảm trong nền tảng giao dịch
+## 12. Architecture example: protecting sensitive data in a transaction platform
 
-Giả sử dịch vụ thương mại điện tử cần xác nhận thanh toán, ký sự kiện giao dịch và tạo báo cáo vận hành. Hệ thống có thông tin đơn, địa chỉ giao, tham chiếu thanh toán và **khóa ký giao dịch**.
+Suppose an e-commerce service must confirm payments, sign transaction events, and produce operational reports. The system handles order info, delivery addresses, payment references, and **transaction signing keys**.
 
-Các luồng dưới đây chỉ là kiến trúc minh họa để phân biệt nơi nào nên xử lý dữ liệu:
+The flows below are an illustrative architecture distinguishing where data should be processed:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] -->|"Dữ liệu đơn tối thiểu"| API["Checkout API"]
-    subgraph APP["Vùng ứng dụng"]
+    U["User"] -->|"Minimal order data"| API["Checkout API"]
+    subgraph APP["Application zone"]
         API --> O["Order Service"]
         O --> DB[("Orders DB")]
         O --> SIG["Signing Adapter"]
         O --> EVT["Event Bus"]
-        O --> LOG["Log / Trace đã lọc"]
+        O --> LOG["Filtered Logs / Traces"]
     end
-    subgraph SEC["Vùng quản lý khóa"]
+    subgraph SEC["Key management zone"]
         KMS["Key Service / HSM"]
     end
-    subgraph REPORT["Vùng báo cáo"]
-        AGG["Aggregation Job"] --> BI[("Kho báo cáo")]
+    subgraph REPORT["Reporting zone"]
+        AGG["Aggregation Job"] --> BI[("Reporting Store")]
     end
-    subgraph BACK["Vùng backup"]
-        B[("Backup có kiểm soát")]
+    subgraph BACK["Backup zone"]
+        B[("Controlled Backup")]
     end
-    SIG -->|"Yêu cầu ký, không nhận raw private key"| KMS
-    KMS -->|"Chữ ký / kết quả"| SIG
-    DB -->|"Trường cần cho tổng hợp"| AGG
-    DB -->|"Snapshot theo chính sách"| B
-    EVT -->|"Event với field allowlist"| C["Consumer được phép"]
+    SIG -->|"Signing request, no raw private key"| KMS
+    KMS -->|"Signature / result"| SIG
+    DB -->|"Fields needed for aggregation"| AGG
+    DB -->|"Policy-driven snapshot"| B
+    EVT -->|"Event with field allowlist"| C["Authorized Consumer"]
 ~~~
 
-Các điểm cần chú ý:
+Points to note:
 
-- **Private key:** giữ trong dịch vụ quản lý khóa; workload gọi thao tác ký với quyền phù hợp, không cần lấy khóa bản rõ.
-- **Orders DB:** phân loại riêng trường liên hệ, địa chỉ, tham chiếu thanh toán; áp chính sách đọc theo bản ghi.
-- **Event Bus:** chỉ gửi thông tin cần cho consumer, không tự serialize cả hồ sơ khách.
-- **BI:** dùng kết quả đã được đánh giá; không mặc định nhận trường nhạy cảm từng người.
-- **Log:** có redaction và kiểm tra dữ liệu bị ghi ở mọi tầng.
-- **Backup:** bảo vệ và giữ/xóa theo chính sách, có điều kiện restore và reconciliation.
+- **Private key:** kept in the key management service; workloads call signing operations with proper permissions without retrieving raw key material.
+- **Orders DB:** classify contact, address, and payment reference fields separately; enforce record-scoped read policies.
+- **Event Bus:** send only details needed by consumers; do not serialize full customer profiles.
+- **BI:** use evaluated outputs; do not receive per-person sensitive fields by default.
+- **Logs:** apply redaction and inspect logged data at every layer.
+- **Backups:** protect and retain/delete per policy, with restore conditions and reconciliation.
 
-Sơ đồ không thay thế cấu hình thực tế. Để khẳng định kiểm soát có hiệu lực, cần kiểm tra schema payload, quyền KMS, IAM, SQL, log collector và đường xuất dữ liệu.
+Diagrams do not replace live configuration. Confirming controls are effective requires checking payload schemas, KMS, IAM, and SQL permissions, log collectors, and egress paths.
 
-### 12.1. Ma trận phân loại và kiểm soát
+### 12.1. Classification and control matrix
 
-| Tài sản | Category | Mức gợi ý | Purpose | Kiểm soát trọng tâm |
+| Asset | Category | Suggested tier | Purpose | Core controls |
 |---|---|---|---|---|
-| transaction_signing_key | CRYPTOGRAPHIC_KEY | HIGHLY_SENSITIVE | TRANSACTION_SIGNING | Không export raw key, giới hạn thao tác ký, rotation/audit |
-| payment_provider_credential | AUTHENTICATION_SECRET | HIGHLY_SENSITIVE | PAYMENT_INTEGRATION | Secret manager, scope hẹp, không log |
-| orders.shipping_address | PERSONAL_LOCATION | CONFIDENTIAL hoặc cao hơn theo tác động | PHYSICAL_DELIVERY | Chỉ xử lý đúng đơn, masking và hạn chế chia sẻ |
-| orders.payment_reference | TRANSACTION_REFERENCE | Theo tác động và khả năng truy xuất | PAYMENT_CONFIRMATION | Không coi mã tham chiếu là vô hại khi nó có thể truy vấn giao dịch |
-| daily_order_count | AGGREGATED_METRIC | Phân loại sau đánh giá | OPERATIONS_REPORTING | Kiểm tra nhóm nhỏ, quyền báo cáo |
-| log.auth_error | SECURITY_EVENT | Theo nội dung thực tế | INCIDENT_DIAGNOSTICS | Không chứa secret, audit và TTL |
-| order_db_backup | BACKUP_DATA | Bảo vệ theo nội dung nguồn | DISASTER_RECOVERY | Mã hóa, kiểm soát restore, retention |
+| transaction_signing_key | CRYPTOGRAPHIC_KEY | HIGHLY_SENSITIVE | TRANSACTION_SIGNING | No raw key export, restrict sign operations, rotation/audit |
+| payment_provider_credential | AUTHENTICATION_SECRET | HIGHLY_SENSITIVE | PAYMENT_INTEGRATION | Secret manager, narrow scope, no logging |
+| orders.shipping_address | PERSONAL_LOCATION | CONFIDENTIAL or higher per impact | PHYSICAL_DELIVERY | Process only assigned orders, masking, limit sharing |
+| orders.payment_reference | TRANSACTION_REFERENCE | Per impact and queryability | PAYMENT_CONFIRMATION | Do not treat reference IDs as harmless if they query transactions |
+| daily_order_count | AGGREGATED_METRIC | Classify post-assessment | OPERATIONS_REPORTING | Check small groups, reporting permissions |
+| log.auth_error | SECURITY_EVENT | Per actual content | INCIDENT_DIAGNOSTICS | Exclude secrets, audit and TTL |
+| order_db_backup | BACKUP_DATA | Protect per source content | DISASTER_RECOVERY | Encryption, restore controls, retention |
 
-### 12.2. Một kịch bản tấn công cần ngăn
+### 12.2. An attack scenario to prevent
 
-**Tình huống:** một service account báo cáo có quyền đọc toàn bộ Orders DB, và middleware ghi request body khi API lỗi. Kẻ tấn công chiếm được tài khoản báo cáo và cố truy vấn hàng loạt các bản ghi có địa chỉ; đồng thời logs chứa token thanh toán.
+**Scenario:** a reporting service account has read permission across the entire Orders DB, and middleware logs request bodies on API errors. An attacker compromises the reporting account and attempts bulk queries of records with addresses; meanwhile, logs contain payment tokens.
 
-Hệ thống bảo vệ cần:
+The protective system must:
 
-1. Cắt quyền của service báo cáo tới các cột không cần và chuyển sang tập tổng hợp.
-2. Giới hạn truy vấn theo purpose và quyền service account.
-3. Không lưu token nguyên văn trong log, rà soát các bản đã ghi và nơi xuất log.
-4. Giám sát truy xuất bất thường; có quy trình thu hồi credential, đánh giá tác động và khắc phục.
-5. Kiểm tra những bản sao trong backup, BI và staging chịu ảnh hưởng.
-6. Cập nhật data map, classification và kiểm thử để tránh lỗi tái diễn.
+1. Strip reporting service permissions from unneeded columns and switch to aggregated datasets.
+2. Restrict queries by purpose and service account scope.
+3. Never store raw tokens in logs; audit existing logged records and log export destinations.
+4. Monitor anomalous queries; maintain workflows to revoke credentials, assess impact, and remediate.
+5. Check affected copies in backups, BI, and staging.
+6. Update data maps, classifications, and tests to prevent recurrence.
 
-Đặt nhãn **HIGHLY_SENSITIVE** trên khóa thanh toán nhưng để log chứa khóa hoặc token vẫn là thất bại về bảo vệ.
+Placing a **HIGHLY_SENSITIVE** label on payment keys while letting logs capture keys or tokens is still a protection failure.
 
-## 13. Kiểm thử chính sách cho dữ liệu Highly sensitive
+## 13. Policy testing for Highly sensitive data
 
-### 13.1. Kiểm thử quyền và đường truy cập
+### 13.1. Permission and access path tests
 
 ~~~text
 GIVEN asset.classification = HIGHLY_SENSITIVE
@@ -574,7 +574,7 @@ WHEN  actor requests a sensitive case note
 THEN  deny, regardless of broad SUPPORT role
 ~~~
 
-### 13.2. Kiểm thử không để rò dữ liệu sang luồng phụ
+### 13.2. Non-leakage tests into side channels
 
 ~~~text
 GIVEN a controlled fake secret value is present in a test request
@@ -590,9 +590,9 @@ WHEN  source and field checks run
 THEN  it contains no unapproved production HIGHLY_SENSITIVE records
 ~~~
 
-Dùng **giá trị giả có thể nhận diện trong môi trường thử** để kiểm tra rò rỉ, không đưa bí mật production thật vào test hoặc kết quả kiểm thử.
+Use **identifiable dummy values in test environments** to test for leaks; never put real production secrets into tests or test outputs.
 
-### 13.3. Kiểm thử retention và thay đổi phân loại
+### 13.3. Retention and reclassification tests
 
 ~~~text
 GIVEN a sensitive temporary token has expired
@@ -611,76 +611,76 @@ THEN  output receives a documented classification decision
 AND   its access policy matches the assessed re-identification risk
 ~~~
 
-### 13.4. Chỉ số chất lượng
+### 13.4. Quality metrics
 
-| Chỉ số | Điều phản ánh |
+| Metric | Reflects |
 |---|---|
-| Tỷ lệ asset HIGHLY_SENSITIVE có owner và quyết định phân loại đã duyệt | Mức quản trị |
-| Tỷ lệ trường/bản ghi có policy thực thi ở mọi đường đọc | Khả năng chặn truy cập ngoài phạm vi |
-| Số secret hoặc trường nhạy cảm phát hiện ở log/test/export | Khả năng rò rỉ và thu thập thừa |
-| Số tài khoản có quyền đọc hoặc export bản rõ | Bề mặt tiếp cận dữ liệu |
-| Tỷ lệ bản sao/derived dataset có lineage và nhãn hợp lệ | Mức bao phủ vòng đời |
-| Tỷ lệ tác vụ xóa/thu hồi hoàn thành đúng chính sách | Hiệu lực retention và kết thúc mục đích |
-| Số trường hợp hạ mức hoặc thêm bên nhận chưa được review | Rủi ro thay đổi chính sách |
-| Thời gian phát hiện và xử lý truy cập bất thường | Năng lực giám sát và phản ứng |
+| % of HIGHLY_SENSITIVE assets with owner and approved classification decision | Governance coverage |
+| % of fields/records with policy enforced across all read paths | Out-of-scope access blocking |
+| Count of secrets or sensitive fields found in logs/test/exports | Leakage and over-collection |
+| Count of accounts permitted to read or export plaintext | Data exposure surface |
+| % of copies/derived datasets with lineage and valid labels | Lifecycle coverage |
+| % of deletion/revocation tasks completed per policy | Retention and end-of-purpose effectiveness |
+| Count of unreviewed downgrades or newly added recipients | Policy drift risk |
+| Time to detect and respond to anomalous access | Monitoring and response capability |
 
-Không lấy số lượng nhãn đã gắn làm thước đo duy nhất. **Một nhãn đúng nhưng không được policy engine sử dụng** không ngăn được xuất dữ liệu ngoài mục đích.
+Do not use count of applied labels as the sole metric. **An accurate label ignored by the policy engine** does not block out-of-purpose exports.
 
-## 14. Những sai lầm thường gặp
+## 14. Common mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Coi HIGHLY_SENSITIVE là mức chuẩn bắt buộc cho mọi tổ chức | Nhầm thuật ngữ hoặc áp chính sách sai | Định nghĩa taxonomy và mapping theo tổ chức |
-| Dựa chỉ vào tên cột để phân loại | Bỏ sót secret hoặc gán quá mức dữ liệu giả | Xét nội dung, mục đích, tác động và bối cảnh |
-| Cho rằng mọi dữ liệu cá nhân đều có mức giống nhau | Không phản ánh rủi ro và khả năng tái nhận diện | Dùng loại dữ liệu kết hợp mức tác động |
-| Gắn nhãn mà không áp quyền | SQL, export và API vẫn có thể đọc bản rõ | Thực thi policy ở mọi điểm truy cập |
-| Mã hóa xong là hạ nhãn | Dữ liệu có thể giải mã hoặc khóa bị lộ | Giữ phân loại theo nội dung, đánh giá khả năng giải mã |
-| Dùng masking UI làm kiểm soát chính | API, warehouse, export vẫn có bản rõ | Giới hạn quyền server và field projection |
-| Lưu token hoặc private key trong log | Tạo bản sao bí mật ở kho dễ truy cập | Không log bí mật, redaction và quét kiểm tra |
-| Copy production vào test mặc định | Nhân rộng dữ liệu rất nhạy cảm | Synthetic data, ngoại lệ có phê duyệt |
-| Tự động hạ mức sau khi tổng hợp | Nhóm nhỏ có thể tái nhận diện | Đánh giá tập dẫn xuất trước khi công bố |
-| Cấp quyền export cho cả vai trò | Có thể rò rỉ hàng loạt | Quyền theo purpose và hành động, phê duyệt riêng |
-| Giữ backup vô hạn | Dữ liệu cũ tiếp tục tồn tại ngoài mục đích | Có retention, quản lý restore và xóa theo chính sách |
-| Tin nhãn thiếu là PUBLIC | Dữ liệu mới không được bảo vệ | Mặc định an toàn và đưa vào review |
-| Cho người dùng tự hạ nhãn | Lách kiểm soát tự động | Hạn chế quyền sửa, approval và audit |
-| Retention ID có sẵn nên tưởng đã xóa | Dữ liệu vẫn nằm trong bản sao | Có job, kiểm tra và bằng chứng thực thi |
+| Treating HIGHLY_SENSITIVE as a mandatory standard for all orgs | Terminology confusion or wrong policies | Define org-specific taxonomy and mappings |
+| Classifying solely by column name | Misses secrets or over-labels dummy data | Examine content, purpose, impact, and context |
+| Assuming all personal data shares one level | Fails to reflect risk and re-identifiability | Pair data category with impact level |
+| Labeling without enforcing permissions | SQL, exports, and APIs can still read plaintext | Enforce policies at every access point |
+| Downgrading immediately after encryption | Data can be decrypted or keys compromised | Keep classification by content; assess decryption scope |
+| Relying on UI masking as primary control | APIs, warehouses, exports still hold plaintext | Restrict server permissions and field projection |
+| Storing tokens or private keys in logs | Creates secret copies in broadly readable stores | Never log secrets; apply redaction and scans |
+| Copying production to test by default | Spreads ultra-sensitive data | Synthetic data; approved exceptions only |
+| Auto-downgrading after aggregation | Small groups can still re-identify | Assess derived sets before publication |
+| Granting export permissions to entire roles | Risk of bulk leakage | Permissions by purpose and action; separate approval |
+| Retaining backups indefinitely | Old data persists past its purpose | Enforce retention, manage restores, and delete per policy |
+| Treating missing labels as PUBLIC | New data goes unprotected | Safe defaults and route to review |
+| Allowing users to self-downgrade labels | Bypasses automated controls | Restrict edit rights, require approval and audit |
+| Assuming a retention ID means data was deleted | Data remains in copies | Jobs, verification, and execution evidence |
 
-## 15. Bài tập tình huống
+## 15. Scenario exercise
 
-Một nền tảng dịch vụ tài chính giả định có các tài sản:
+A hypothetical financial services platform holds these assets:
 
-- **A:** khóa riêng dùng ký giao dịch, lưu trong một tệp cấu hình trên server.
-- **B:** mã tham chiếu giao dịch và trạng thái thanh toán trong Order DB.
-- **C:** tập hồ sơ khách hàng có dữ liệu định danh và ghi chú hỗ trợ rất riêng tư.
-- **D:** báo cáo tổng số giao dịch theo ngày.
-- **E:** log ứng dụng có mã lỗi nhưng cũng chứa token truy cập do debug.
-- **F:** snapshot production dùng cho QA với nhiều tài khoản phát triển có quyền đọc.
+- **A:** private key used to sign transactions, stored in a config file on the server.
+- **B:** transaction reference IDs and payment statuses in the Order DB.
+- **C:** customer profile dataset with identifiers and highly private support notes.
+- **D:** daily total transaction count report.
+- **E:** application logs containing error codes plus access tokens captured during debug.
+- **F:** production snapshot used for QA with broad read access for developer accounts.
 
-Một nhóm vận hành muốn gắn nhãn HIGHLY_SENSITIVE cho tất cả các tài sản trên để “cho chắc chắn”.
+An operations team wants to label all of the above HIGHLY_SENSITIVE "just to be safe."
 
-### 15.1. Yêu cầu
+### 15.1. Requirements
 
-1. Đánh giá **mức phân loại đề xuất** của từng tài sản, lý do và thông tin còn thiếu để ra quyết định.
-2. Chỉ ra ít nhất **ba hành động phải xử lý ngay về thiết kế** mà không cần đợi gắn nhãn mọi tài sản.
-3. Đề xuất kiểm soát cho A, C, E và F theo nguyên tắc least privilege và data minimization.
-4. Xác định dữ liệu nào cần đưa vào báo cáo D, có thể giữ mức nhạy cảm thấp hơn sau đánh giá không và vì sao.
-5. Mô tả cách bảo đảm **classification**, **data category**, **purpose** và **retention** không bị gộp thành một nhãn duy nhất.
-6. Đề xuất các kiểm thử để xác nhận chính sách hoạt động.
+1. Assess the **recommended classification level** for each asset, rationale, and missing info needed to decide.
+2. Identify at least **three immediate design actions** that must be taken without waiting for all assets to be labeled.
+3. Propose controls for A, C, E, and F following least privilege and data minimization.
+4. Determine what data is needed in report D and whether it can hold a lower sensitivity tier post-assessment, and why.
+5. Describe how to ensure **classification**, **data category**, **purpose**, and **retention** are not collapsed into one label.
+6. Propose tests to confirm the policy works.
 
-### 15.2. Gợi ý lời giải
+### 15.2. Suggested solution guide
 
-| Tài sản | Đánh giá minh họa | Hành động ưu tiên |
+| Asset | Illustrative assessment | Priority action |
 |---|---|---|
-| **A. Khóa ký** | HIGHLY_SENSITIVE do nguy cơ giả mạo giao dịch; việc lưu trong config cần xem lại ngay | Chuyển sang dịch vụ quản lý khóa phù hợp, tách quyền ký và quyền đọc raw key, luân chuyển/thu hồi theo chính sách |
-| **B. Tham chiếu giao dịch** | Tùy việc mã có thể tra cứu/cấp quyền ra sao; không tự đồng mức với khóa ký | Xem quyền và khả năng truy vấn, phân loại theo tác động |
-| **C. Hồ sơ cá nhân rất nhạy cảm** | Có thể HIGHLY_SENSITIVE; cần đánh giá loại dữ liệu, số lượng, hậu quả khi lộ | Kiểm soát từng bản ghi, masking, giới hạn mục đích, retention và chia sẻ |
-| **D. Tổng hợp giao dịch** | Có thể mức thấp hơn sau đánh giá; xem bí mật kinh doanh và nhóm nhỏ | Chỉ xuất dữ liệu cần, rà soát nguy cơ tái nhận diện và quyền |
-| **E. Log có token** | Log đang trở thành bản sao chứa bí mật | Ngừng ghi token, redaction, rà soát log cũ, thời hạn và quyền đọc |
-| **F. Snapshot production trong QA** | Chứa dữ liệu tương ứng nguồn, mở thêm bề mặt rủi ro | Ưu tiên synthetic data; kiểm soát và xóa snapshot, xem quyền và mục đích |
+| **A. Signing key** | HIGHLY_SENSITIVE due to transaction forgery risk; config storage needs immediate remediation | Move to suitable key management service, separate signing from raw key read, rotate/revoke per policy |
+| **B. Transaction reference** | Depends on lookup/privilege scope; not automatically equal to signing key | Inspect permissions and queryability; classify by impact |
+| **C. Highly sensitive profiles** | Potentially HIGHLY_SENSITIVE; assess data types, volume, leak consequences | Record-level controls, masking, purpose limits, retention, and sharing rules |
+| **D. Transaction aggregates** | Potentially lower post-assessment; check trade secrets and small groups | Output only needed data; review re-identification risk and permissions |
+| **E. Logs with tokens** | Logs have become a secret-holding copy | Stop logging tokens, redact, inspect old logs, enforce TTL and read limits |
+| **F. Production snapshot in QA** | Matches source sensitivity, expands attack surface | Prefer synthetic data; control and purge snapshot; review permissions and purpose |
 
-Ba hành động ưu tiên có thể là: **ngừng ghi token vào log**, **đưa khóa ký ra khỏi tệp cấu hình và kiểm soát quyền**, **ngừng sao chép production không cần thiết sang môi trường thử**. Đây là cải tiến kiểm soát thực tế, không phụ thuộc vào việc đã hoàn tất đặt tên mức phân loại hay chưa.
+Three priority actions could be: **stop logging tokens**, **remove the signing key from config files and restrict permissions**, and **stop unnecessary production copies to test environments**. These are practical control improvements that do not wait on finalizing label naming.
 
-### 15.3. Ví dụ kiểm thử
+### 15.3. Sample tests
 
 ~~~text
 GIVEN signing_key is HIGHLY_SENSITIVE
@@ -700,25 +700,25 @@ WHEN  purpose is DAILY_TRANSACTION_COUNT
 THEN  access is denied and only aggregation fields are returned
 ~~~
 
-Các ví dụ chỉ minh họa cách định nghĩa tiêu chí. Trong hệ thống thật, quyết định mức độ nhạy cảm và yêu cầu bổ sung phải do owner có thẩm quyền duyệt, dựa trên rủi ro và nghĩa vụ áp dụng.
+These examples only illustrate how to define criteria. In real systems, sensitivity decisions and additional requirements must be approved by an authorized owner based on risk and applicable obligations.
 
-## 16. Checklist triển khai Highly sensitive
+## 16. Highly sensitive implementation checklist
 
-- [ ] Taxonomy xác định rõ HIGHLY_SENSITIVE hoặc mức tương ứng, với tiêu chí tác động và ví dụ.
-- [ ] Asset nhạy cảm được kiểm kê ở mức phù hợp: hệ thống, dataset, column, secret, payload và bản dẫn xuất.
-- [ ] Phân biệt **loại dữ liệu**, **mức phân loại** và **điều kiện/biện pháp xử lý**.
-- [ ] Có owner, reason code, trạng thái, phiên bản và lịch sử quyết định.
-- [ ] Mỗi trường được đánh giá necessity theo mục đích, thao tác, bên nhận và điều kiện.
-- [ ] Quyền truy cập bản rõ theo least privilege, phạm vi bản ghi và môi trường; có kiểm thử từ chối.
-- [ ] Khóa, credential và token được quản lý theo đặc tính riêng, không được xuất/log trái phạm vi.
-- [ ] Mã hóa, quyền quản lý khóa và bảo vệ nơi lưu được kiểm chứng.
-- [ ] API, event, export và BI có field allowlist, masking/projection theo mục đích.
-- [ ] Log, trace, APM và error response không chứa dữ liệu nhạy cảm không cần thiết.
-- [ ] Backup, restore, cache, queue, test và bản xuất nằm trong data map.
-- [ ] Có retention, cơ chế xóa, thu hồi hoặc hủy bí mật tương ứng, cùng bằng chứng thực thi.
-- [ ] Tập dữ liệu dẫn xuất được đánh giá lại khi ghép nguồn, tổng hợp hoặc hạ mức.
-- [ ] Thay đổi mục đích, bên nhận, quyền, schema hoặc nhà cung cấp kích hoạt review.
-- [ ] Có giám sát, audit, kiểm thử đường vòng và quy trình ứng phó khi có rò rỉ.
-- [ ] Nhãn thiếu hoặc hết hiệu lực dẫn tới review và xử lý mặc định an toàn.
+- [ ] Taxonomy clearly defines HIGHLY_SENSITIVE or equivalent tier, with impact criteria and examples.
+- [ ] Sensitive assets are inventoried at proper granularity: systems, datasets, columns, secrets, payloads, and derived sets.
+- [ ] Distinguishes **data category**, **classification level**, and **handling conditions/controls**.
+- [ ] Records owner, reason code, status, version, and decision history.
+- [ ] Every field has necessity evaluated by purpose, operation, recipient, and condition.
+- [ ] Plaintext access follows least privilege, record scope, and environment; denial tests exist.
+- [ ] Keys, credentials, and tokens are managed per their nature, never exported/logged out of scope.
+- [ ] Encryption, key management permissions, and storage isolation are verified.
+- [ ] APIs, events, exports, and BI use field allowlists and purpose-based masking/projection.
+- [ ] Logs, traces, APM, and error responses exclude unneeded sensitive data.
+- [ ] Backups, restores, caches, queues, test data, and exports appear in the data map.
+- [ ] Retention, deletion, revocation, or secret destruction mechanisms exist with execution evidence.
+- [ ] Derived datasets are re-evaluated when joining sources, aggregating, or downgrading.
+- [ ] Changes in purpose, recipients, permissions, schemas, or vendors trigger review.
+- [ ] Monitoring, auditing, bypass testing, and leak incident response plans are in place.
+- [ ] Missing or expired labels trigger review and safe default handling.
 
-**Ghi nhớ:** **Highly sensitive** là mức phân loại nhằm thể hiện **tác động đặc biệt nghiêm trọng nếu dữ liệu bị xử lý sai**. Tác dụng thật của mức này đến từ **quyết định có căn cứ và kiểm soát hiệu lực xuyên vòng đời**: chỉ thu dữ liệu cần, giới hạn quyền và mục đích, bảo vệ nơi lưu/truyền, giảm hiển thị/chia sẻ, kiểm soát log, backup, test, retention và xóa. Nhãn chỉ là tín hiệu để con người và hệ thống áp dụng chính sách đúng, không phải biện pháp bảo vệ tự thân.
+**Remember:** **Highly sensitive** is a classification level representing **particularly severe impact if data is mishandled**. Its real value comes from **justified decisions and effective lifecycle-wide controls**: collect only needed data, restrict permissions and purpose, protect storage/transit, minimize display/sharing, and govern logs, backups, tests, retention, and deletion. A label is only a signal for humans and systems to enforce the right policy—not a protective control by itself.

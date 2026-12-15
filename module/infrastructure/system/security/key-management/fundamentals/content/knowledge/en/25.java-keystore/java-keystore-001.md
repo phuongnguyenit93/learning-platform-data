@@ -1,48 +1,48 @@
-# KeyStore trong Java
+# KeyStore in Java
 
-**Java KeyStore** là API và mô hình lưu trữ mà Java cung cấp để quản lý các đối tượng mật mã như private key, secret key, certificate và certificate chain. Ứng dụng có thể tra cứu entry theo alias, nạp hoặc lưu một kho khóa, lấy khóa khi được phép và cung cấp certificate cho các thành phần TLS hoặc chữ ký số.
+**Java KeyStore** is the API and storage model provided by Java to manage cryptographic objects such as private keys, secret keys, certificates, and certificate chains. An application can look up an entry by alias, load or store a keystore, retrieve keys when authorized, and supply certificates to TLS or digital signature components.
 
-java.security.KeyStore là lớp API chuẩn của Java Cryptography Architecture (JCA). Nó không đồng nghĩa với một định dạng file duy nhất. Một KeyStore có thể được triển khai bởi provider đọc file PKCS#12/JKS, tích hợp kho chứng thư của hệ điều hành hoặc giao tiếp với HSM qua PKCS#11. Vì vậy, khi thiết kế cần xác định cả loại keystore, provider và nơi vật liệu khóa thực sự được lưu.
+`java.security.KeyStore` is the standard API class of the Java Cryptography Architecture (JCA). It is not synonymous with a single file format. A KeyStore can be implemented by a provider that reads PKCS#12/JKS files, integrates with the operating system's certificate store, or communicates with an HSM over PKCS#11. Therefore, when designing, you need to determine the keystore type, the provider, and where the key material is actually stored.
 
-Bài học thuộc phạm vi **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** và chương **Java KeyStore**. Nội dung kết nối API Java với vòng đời khóa mật mã: tạo, cấp phát, lưu trữ, sử dụng, backup, xoay vòng, thu hồi và hủy; đồng thời xét mật mã đối xứng, bất đối xứng, chữ ký số, certificate/PKI, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán.
+This lesson belongs to **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** and the **Java KeyStore** chapter. The content connects the Java API with the cryptographic key lifecycle: generation, provisioning, storage, usage, backup, rotation, revocation, and destruction; while also covering symmetric cryptography, asymmetric cryptography, digital signatures, certificates/PKI, KMS/HSM, envelope encryption, access control, and auditing.
 
-## 1. Vì sao Java cần KeyStore?
+## 1. Why does Java need KeyStore?
 
-Ứng dụng Java có thể cần private key để chứng minh danh tính trong TLS, secret key để mã hóa dữ liệu hoặc certificate để xác minh đối tác. Nếu khóa được đặt trực tiếp trong source code, file cấu hình hoặc tài nguyên đóng gói cùng ứng dụng, rất khó kiểm soát việc phân phối, quyền sử dụng, backup và thay thế khóa.
+A Java application may need a private key to prove its identity in TLS, a secret key to encrypt data, or a certificate to verify a peer. If keys are placed directly in source code, configuration files, or resources packaged with the application, it is very difficult to control distribution, usage permissions, backup, and key replacement.
 
-KeyStore tạo ra một giao diện có cấu trúc để ứng dụng:
+KeyStore creates a structured interface for applications to:
 
-- Lưu các key entry và certificate entry dưới những alias có thể tra cứu.
-- Đọc certificate và certificate chain mà không cần tự phân tích định dạng file.
-- Lấy private key hoặc secret key theo cơ chế bảo vệ của provider.
-- Thêm, thay thế hoặc xóa entry khi được cấp quyền.
-- Nạp và lưu kho khóa thông qua API thống nhất.
-- Tích hợp với KeyManagerFactory, TrustManagerFactory, TLS và các API mật mã khác.
+- Store key entries and certificate entries under look-up aliases.
+- Read certificates and certificate chains without needing to parse file formats manually.
+- Retrieve private keys or secret keys according to the provider's protection mechanism.
+- Add, replace, or delete entries when authorized.
+- Load and store the keystore through a unified API.
+- Integrate with `KeyManagerFactory`, `TrustManagerFactory`, TLS, and other cryptographic APIs.
 
-Ví dụ, một Java HTTPS server cần certificate để gửi danh tính và private key để ký phần handshake. Ứng dụng có thể dùng KeyStore để cung cấp cặp thông tin này cho JSSE. Nếu private key nằm trong HSM, Java có thể nhận một key object hoặc handle do provider cung cấp và yêu cầu HSM ký mà không xuất private key dạng rõ.
+For example, a Java HTTPS server needs a certificate to present its identity and a private key to sign the handshake. The application can use KeyStore to provide this pair of information to JSSE. If the private key resides in an HSM, Java can obtain a key object or handle provided by the provider and request the HSM to sign without exporting the private key in plaintext.
 
-KeyStore giúp quản lý và truy cập entry; nó không tự động tạo ra toàn bộ chính sách quản trị khóa. Việc xác minh danh tính, phân quyền, backup, rotation, audit và destruction vẫn cần được thiết kế cùng provider và hệ thống vận hành.
+KeyStore helps manage and access entries; it does not automatically create an entire key governance policy. Identity verification, authorization, backup, rotation, auditing, and destruction still need to be designed together with the provider and operational systems.
 
-## 2. KeyStore nằm ở đâu trong JCA?
+## 2. Where does KeyStore sit in JCA?
 
-Java Cryptography Architecture (JCA) định nghĩa các API mật mã và cơ chế provider. Ứng dụng gọi API chuẩn; provider cung cấp phần triển khai cụ thể.
+The Java Cryptography Architecture (JCA) defines cryptographic APIs and the provider mechanism. Applications call the standard API; the provider supplies the concrete implementation.
 
-Với KeyStore, các thành phần chính là:
+For KeyStore, the main components are:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| KeyStore | API thao tác với kho khóa và các entry. |
-| Provider | Triển khai một loại keystore hoặc kết nối đến backend cụ thể. |
-| KeyStoreSpi | Giao diện triển khai phía provider cho các thao tác của KeyStore. |
-| ProtectionParameter | Cung cấp cơ chế bảo vệ khi đọc hoặc ghi entry. |
-| KeyManagerFactory | Tạo key manager dùng private key/certificate trong TLS. |
-| TrustManagerFactory | Tạo trust manager dùng certificate đáng tin để xác minh đối tác. |
+| KeyStore | API for operating on the keystore and its entries. |
+| Provider | Implements a keystore type or connects to a specific backend. |
+| KeyStoreSpi | Provider-side implementation interface for KeyStore operations. |
+| ProtectionParameter | Provides the protection mechanism when reading or writing entries. |
+| KeyManagerFactory | Creates key managers using private keys/certificates in TLS. |
+| TrustManagerFactory | Creates trust managers using trusted certificates to verify peers. |
 
-Luồng tổng quát:
+General flow:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Java"] --> B["KeyStore API"]
+    A["Java Application"] --> B["KeyStore API"]
     B --> C["JCA Provider"]
     C --> D["PKCS12 / JKS file"]
     C --> E["OS Certificate Store"]
@@ -51,44 +51,44 @@ flowchart TD
     B --> H["Key / Certificate Entry"]
 ~~~
 
-Ứng dụng có thể gọi KeyStore.getInstance("PKCS12") mà không cần tự viết bộ đọc PKCS#12. Provider được Java lựa chọn theo loại và cấu hình bảo mật. Khi cần provider cụ thể, ứng dụng có thể truyền đối tượng Provider hoặc tên provider vào getInstance.
+An application can call `KeyStore.getInstance("PKCS12")` without writing a PKCS#12 parser itself. The provider is selected by Java based on the type and security configuration. When a specific provider is needed, the application can pass a `Provider` object or provider name to `getInstance`.
 
-## 3. Các loại entry trong KeyStore
+## 3. Types of entries in KeyStore
 
-Java định nghĩa ba loại entry phổ biến:
+Java defines three common entry types:
 
-| Entry | Nội dung | Mục đích |
+| Entry | Contents | Purpose |
 |---|---|---|
-| PrivateKeyEntry | Private key cùng certificate chain tương ứng | TLS, ký số và xác thực danh tính. |
-| SecretKeyEntry | Secret key như AES hoặc HMAC key | Mã hóa, giải mã hoặc tạo/kiểm tra MAC. |
-| TrustedCertificateEntry | Một certificate công khai được lưu làm certificate đáng tin | Trust anchor hoặc certificate phục vụ xác minh. |
+| PrivateKeyEntry | A private key together with its corresponding certificate chain | TLS, digital signing, and identity authentication. |
+| SecretKeyEntry | A secret key such as an AES or HMAC key | Encryption, decryption, or MAC generation/verification. |
+| TrustedCertificateEntry | A public certificate stored as a trusted certificate | Trust anchor or certificate used for verification. |
 
-PrivateKeyEntry thường cần một certificate chain. Phần tử đầu tiên là certificate của chủ thể gắn với private key; các phần tử tiếp theo là certificate CA cấp trên cần thiết để xây dựng đường dẫn tin cậy. Chain không nhất thiết chứa root certificate nếu root đã có trong trust store của bên kiểm tra.
+A `PrivateKeyEntry` typically requires a certificate chain. The first element is the subject's certificate associated with the private key; subsequent elements are the higher-level CA certificates needed to build the trust path. The chain does not necessarily need to contain the root certificate if the root is already present in the verifier's trust store.
 
-TrustedCertificateEntry chỉ chứa certificate, không có private key. Việc thêm một certificate vào trust store thể hiện quyết định tin cậy của ứng dụng hoặc tổ chức; phải xác minh nguồn gốc certificate trước khi thêm.
+A `TrustedCertificateEntry` contains only a certificate, without a private key. Adding a certificate to a trust store represents a trust decision by the application or organization; the certificate's origin must be verified before adding it.
 
-Khả năng lưu SecretKeyEntry phụ thuộc loại keystore và provider. Không phải mọi định dạng đều hỗ trợ mọi loại entry. Ví dụ, HSM có thể giới hạn thuật toán, thuộc tính exportability hoặc thao tác theo policy thiết bị.
+The ability to store a `SecretKeyEntry` depends on the keystore type and provider. Not every format supports every entry type. For example, an HSM may restrict algorithms, exportability attributes, or operations according to device policy.
 
-## 4. Các loại KeyStore và provider
+## 4. KeyStore types and providers
 
-Loại keystore xác định cách dữ liệu được lưu hoặc cách Java kết nối đến backend:
+The keystore type determines how data is stored or how Java connects to the backend:
 
-| Type | Mô tả | Lưu ý |
+| Type | Description | Notes |
 |---|---|---|
-| PKCS12 | Container tiêu chuẩn có thể chứa private key, certificate và chain | Thường là lựa chọn phù hợp cho triển khai mới và trao đổi giữa nền tảng. |
-| JKS | Định dạng Java KeyStore lịch sử | Thường gặp trong hệ thống Java cũ; cân nhắc chuyển sang PKCS12 khi phù hợp. |
-| JCEKS | Định dạng Java cũ có hỗ trợ secret key entry | Kiểm tra yêu cầu tương thích và chính sách của runtime/provider. |
-| PKCS11 | Giao diện đến token/HSM thông qua provider PKCS11 | Không nhất thiết là file; việc load/store phụ thuộc thiết bị và provider. |
-| Windows-MY, Windows-ROOT | Tích hợp kho certificate Windows qua provider tương ứng | Phụ thuộc hệ điều hành, tài khoản và quyền truy cập. |
-| KeychainStore | Tích hợp Keychain trên một số runtime/nền tảng Apple | Phụ thuộc provider và môi trường chạy. |
+| PKCS12 | Standard container that can hold private keys, certificates, and chains | Usually the suitable choice for new deployments and cross-platform exchange. |
+| JKS | Historical Java KeyStore format | Commonly found in legacy Java systems; consider migrating to PKCS12 when appropriate. |
+| JCEKS | Legacy Java format that supports secret key entries | Check compatibility requirements and runtime/provider policies. |
+| PKCS11 | Interface to a token/HSM via a PKCS11 provider | Not necessarily a file; load/store behavior depends on the device and provider. |
+| Windows-MY, Windows-ROOT | Integrates with Windows certificate stores via the corresponding provider | Depends on the operating system, account, and access permissions. |
+| KeychainStore | Integrates with Keychain on certain Apple runtimes/platforms | Depends on the provider and runtime environment. |
 
-JDK 9 trở lên thường đặt PKCS12 làm loại keystore mặc định, nhưng thuộc tính keystore.type có thể được cấu hình lại. Do đó, nên chỉ định rõ type thay vì phụ thuộc KeyStore.getDefaultType() trong ứng dụng cần hành vi nhất quán.
+JDK 9 and later generally set PKCS12 as the default keystore type, though the `keystore.type` property can be reconfigured. Therefore, you should explicitly specify the type instead of relying on `KeyStore.getDefaultType()` in applications that require consistent behavior.
 
-Định dạng và provider là hai khái niệm riêng. PKCS12 nói về định dạng container; provider quyết định cách Java triển khai API cho định dạng đó. PKCS11 thường chỉ một giao diện tới thiết bị hoặc token mật mã, không phải file PKCS11 để sao chép qua filesystem.
+Format and provider are two distinct concepts. PKCS12 refers to the container format; the provider determines how Java implements the API for that format. PKCS11 typically refers to an interface to a cryptographic device or token, not a PKCS11 file to be copied across the filesystem.
 
-## 5. Tạo một KeyStore instance
+## 5. Creating a KeyStore instance
 
-Lấy instance theo type:
+Obtaining an instance by type:
 
 ~~~java
 import java.security.KeyStore;
@@ -96,19 +96,19 @@ import java.security.KeyStore;
 KeyStore keyStore = KeyStore.getInstance("PKCS12");
 ~~~
 
-Nếu cần chọn provider cụ thể:
+If you need to select a specific provider:
 
 ~~~java
 KeyStore keyStore = KeyStore.getInstance("PKCS12", "SUN");
 ~~~
 
-Tên provider phải tồn tại trong runtime và hỗ trợ type được yêu cầu. Không nên hardcode tên provider một cách tùy tiện giữa các nền tảng; hãy kiểm tra môi trường triển khai và tài liệu JDK/provider.
+The provider name must exist in the runtime and support the requested type. Do not arbitrarily hardcode provider names across platforms; check the deployment environment and JDK/provider documentation.
 
-Có thể liệt kê provider hỗ trợ một service/type bằng Security.getProviders() và kiểm tra Provider.getServices(). Khi không tìm thấy provider phù hợp, getInstance có thể ném NoSuchAlgorithmException hoặc NoSuchProviderException tùy overload.
+You can list providers supporting a service/type using `Security.getProviders()` and inspect `Provider.getServices()`. When no suitable provider is found, `getInstance` may throw `NoSuchAlgorithmException` or `NoSuchProviderException` depending on the overload.
 
-## 6. Nạp KeyStore từ file
+## 6. Loading a KeyStore from a file
 
-Để mở keystore hiện có, tạo instance rồi gọi load với input stream và mật khẩu:
+To open an existing keystore, create an instance and call `load` with an input stream and password:
 
 ~~~java
 import java.io.InputStream;
@@ -124,21 +124,21 @@ try {
     try (InputStream input = Files.newInputStream(path)) {
         keyStore.load(input, storePassword);
     }
-    // Chỉ sử dụng entry sau khi load thành công.
+    // Only use entries after load succeeds.
 } finally {
     java.util.Arrays.fill(storePassword, '\0');
 }
 ~~~
 
-passwordProvider trong ví dụ đại diện cho thành phần lấy bí mật từ secret manager hoặc cơ chế xác thực được quản lý. Đây không phải API Java có sẵn. Không ghi mật khẩu trực tiếp trong source code, repository, command line hoặc log.
+`passwordProvider` in the example represents a component that retrieves secrets from a secret manager or managed authentication mechanism. It is not a built-in Java API. Never write passwords directly in source code, repositories, command lines, or logs.
 
-load có thể thất bại do file không tồn tại, định dạng không đúng, mật khẩu sai, dữ liệu bị hỏng hoặc provider không hỗ trợ thao tác. Ứng dụng cần phân loại lỗi và không tiếp tục như thể keystore đã được nạp thành công.
+`load` can fail due to a missing file, invalid format, wrong password, corrupted data, or an unsupported operation by the provider. The application must classify the error and not proceed as if the keystore had been loaded successfully.
 
-Đóng InputStream sau khi load là cần thiết. KeyStore không giữ trách nhiệm đóng stream mà caller cung cấp.
+Closing the `InputStream` after `load` is necessary. `KeyStore` is not responsible for closing streams supplied by the caller.
 
-## 7. Tạo một KeyStore rỗng
+## 7. Creating an empty KeyStore
 
-Với các loại keystore dạng file, có thể tạo store rỗng bằng cách gọi load(null, password). Sau đó thêm entry rồi ghi ra file bằng store.
+For file-based keystore types, you can create an empty store by calling `load(null, password)`. Then add entries and write to a file using `store`.
 
 ~~~java
 import java.io.OutputStream;
@@ -155,7 +155,7 @@ try {
     KeyStore trustStore = KeyStore.getInstance("PKCS12");
     trustStore.load(null, password);
 
-    // Thêm TrustedCertificateEntry trước khi lưu.
+    // Add TrustedCertificateEntry before saving.
     try (OutputStream output = Files.newOutputStream(
             path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
         trustStore.store(output, password);
@@ -165,13 +165,13 @@ try {
 }
 ~~~
 
-CREATE_NEW giúp ví dụ không ghi đè một file đã tồn tại. Trong quy trình cập nhật store đang được sử dụng, nên ghi ra file tạm có quyền truy cập chặt, xác minh kết quả rồi thay thế theo cơ chế atomic move khi filesystem hỗ trợ. Không ghi trực tiếp lên file production đang được tiến trình khác sử dụng nếu chưa có kế hoạch đồng bộ và rollback.
+`CREATE_NEW` prevents the example from overwriting an existing file. In a workflow that updates a store currently in use, write to a temporary file with strict permissions, verify the result, and then replace it via an atomic move when supported by the filesystem. Do not write directly to a production file currently used by another process without synchronization and a rollback plan.
 
-Đối với HSM/PKCS11, load(null, pin) thường được dùng để đăng nhập hoặc mở phiên làm việc với token. Ý nghĩa cụ thể tùy provider. Không được suy luận rằng mọi provider đều tạo một keystore file rỗng khi truyền null.
+For HSM/PKCS11, `load(null, pin)` is typically used to log in or open a session with the token. Exact semantics depend on the provider. Do not infer that every provider creates an empty keystore file when passed `null`.
 
-## 8. Đọc alias và kiểm tra loại entry
+## 8. Reading aliases and checking entry types
 
-Sau khi nạp thành công, có thể kiểm tra entry:
+After loading successfully, you can inspect an entry:
 
 ~~~java
 if (keyStore.containsAlias("api-signing")) {
@@ -180,25 +180,25 @@ if (keyStore.containsAlias("api-signing")) {
 }
 ~~~
 
-Các phương thức hữu ích:
+Useful methods:
 
-| Phương thức | Kết quả |
+| Method | Result |
 |---|---|
-| aliases() | Enumeration các alias trong store. |
-| containsAlias(alias) | Kiểm tra alias có tồn tại. |
-| size() | Số entry. |
-| isKeyEntry(alias) | Kiểm tra alias là key entry. |
-| isCertificateEntry(alias) | Kiểm tra alias là trusted certificate entry. |
-| entryInstanceOf(alias, type) | Kiểm tra entry có thuộc loại cụ thể. |
-| getCertificate(alias) | Lấy certificate gắn với alias nếu có. |
-| getCertificateChain(alias) | Lấy certificate chain của key entry nếu có. |
-| getCertificateAlias(cert) | Tìm alias chứa certificate tương ứng. |
+| aliases() | Enumeration of aliases in the store. |
+| containsAlias(alias) | Checks whether the alias exists. |
+| size() | Number of entries. |
+| isKeyEntry(alias) | Checks whether the alias is a key entry. |
+| isCertificateEntry(alias) | Checks whether the alias is a trusted certificate entry. |
+| entryInstanceOf(alias, type) | Checks whether the entry belongs to a specific type. |
+| getCertificate(alias) | Retrieves the certificate associated with the alias, if any. |
+| getCertificateChain(alias) | Retrieves the certificate chain of a key entry, if any. |
+| getCertificateAlias(cert) | Finds the alias containing the matching certificate. |
 
-Alias là định danh trong phạm vi một keystore/provider. Cùng một alias ở hai file hoặc hai HSM khác nhau có thể trỏ đến hai khóa hoàn toàn khác nhau. Hệ thống cần quản lý cả type, provider, môi trường, key ID và version; không dùng alias đơn lẻ làm định danh toàn cục.
+An alias is an identifier scoped to a single keystore/provider. The same alias in two different files or two different HSMs can point to completely different keys. The system needs to manage type, provider, environment, key ID, and version together; do not use a standalone alias as a global identifier.
 
-## 9. Lấy private key và certificate
+## 9. Retrieving a private key and certificate
 
-Đối với PrivateKeyEntry, ứng dụng có thể lấy private key bằng getKey và certificate bằng getCertificate:
+For a `PrivateKeyEntry`, the application can retrieve the private key with `getKey` and the certificate with `getCertificate`:
 
 ~~~java
 import java.security.Key;
@@ -235,13 +235,13 @@ try {
 }
 ~~~
 
-Không gọi privateKey.getEncoded() chỉ để kiểm tra khóa và không in private key ra log. Với key object từ HSM, getEncoded() thường trả về null nếu khóa không exportable; ứng dụng nên dùng object đó trực tiếp qua Signature, Cipher hoặc API tương ứng mà provider hỗ trợ.
+Do not call `privateKey.getEncoded()` just to inspect the key and do not log private keys. For a key object from an HSM, `getEncoded()` typically returns `null` if the key is non-exportable; the application should use that object directly through `Signature`, `Cipher`, or the corresponding API supported by the provider.
 
-getCertificateChain(alias) có thể trả về null nếu alias không phải private key entry hoặc không có chain. Với certificate chain hợp lệ, phần tử đầu tiên thường là certificate của subject, sau đó là các issuer certificate theo thứ tự xây dựng chain.
+`getCertificateChain(alias)` may return `null` if the alias is not a private key entry or has no chain. For a valid certificate chain, the first element is usually the subject's certificate, followed by issuer certificates in chain-building order.
 
-## 10. Sử dụng Entry API và ProtectionParameter
+## 10. Using the Entry API and ProtectionParameter
 
-Ngoài getKey, Java có API tổng quát getEntry và setEntry. API này làm rõ loại entry và cơ chế bảo vệ:
+In addition to `getKey`, Java provides the general `getEntry` and `setEntry` APIs. This API makes the entry type and protection mechanism explicit:
 
 ~~~java
 KeyStore.ProtectionParameter protection =
@@ -253,7 +253,7 @@ try {
     if (entry instanceof KeyStore.PrivateKeyEntry privateEntry) {
         PrivateKey privateKey = privateEntry.getPrivateKey();
         Certificate[] chain = privateEntry.getCertificateChain();
-        // Sử dụng key object; không export vật liệu khóa.
+        // Use the key object; do not export key material.
     }
 } finally {
     ((KeyStore.PasswordProtection) protection).destroy();
@@ -261,15 +261,15 @@ try {
 }
 ~~~
 
-PasswordProtection là một implementation của ProtectionParameter dùng mật khẩu để bảo vệ entry. Provider có thể hỗ trợ thêm cơ chế bảo vệ khác, ví dụ callback hoặc xác thực token. Cần kiểm tra tài liệu provider và semantics của từng loại store.
+`PasswordProtection` is an implementation of `ProtectionParameter` that uses a password to protect an entry. Providers may support additional protection mechanisms, such as callbacks or token authentication. Check the provider documentation and the semantics of each store type.
 
-Đoạn mã trên là phần thân của một phương thức có khai báo xử lý ngoại lệ phù hợp, vì destroy() có thể ném DestroyFailedException. Trong ứng dụng thật, phải bảo đảm việc xóa mật khẩu vẫn được thử thực hiện ngay cả khi thao tác lấy entry thất bại.
+The snippet above is the body of a method with appropriate exception handling declarations, because `destroy()` can throw `DestroyFailedException`. In real applications, ensure that password clearing is still attempted even if retrieving the entry fails.
 
-Mật khẩu store và mật khẩu entry không phải lúc nào cũng có thể tách biệt theo cùng một cách. Một số định dạng/provider hỗ trợ mật khẩu riêng cho từng private key entry; một số triển khai PKCS12 yêu cầu hoặc xử lý mật khẩu entry theo quy tắc riêng. Không giả định hành vi giống nhau giữa JKS, PKCS12 và HSM.
+The store password and entry password cannot always be separated in the same way. Some formats/providers support a separate password for each private key entry; some PKCS12 implementations require or handle entry passwords according to specific rules. Do not assume identical behavior across JKS, PKCS12, and HSM.
 
-## 11. Thêm certificate đáng tin cậy
+## 11. Adding a trusted certificate
 
-setCertificateEntry thêm một certificate entry không chứa private key. Đây là thao tác thường dùng để xây dựng trust store:
+`setCertificateEntry` adds a certificate entry without a private key. This is a common operation for building a trust store:
 
 ~~~java
 import java.io.InputStream;
@@ -290,11 +290,11 @@ try (InputStream input = Files.newInputStream(certificatePath)) {
 keyStore.setCertificateEntry("organization-root-ca", rootCertificate);
 ~~~
 
-Thêm certificate vào trust store là quyết định tin cậy. Trước khi thêm, cần xác minh fingerprint, nguồn phân phối, subject, issuer, Basic Constraints, Key Usage và chính sách CA. Không tự động tin mọi certificate được tải từ một endpoint hoặc đính kèm trong email.
+Adding a certificate to a trust store is a trust decision. Before adding, verify the fingerprint, distribution source, subject, issuer, Basic Constraints, Key Usage, and CA policy. Do not automatically trust any certificate downloaded from an endpoint or attached in an email.
 
-## 12. Thêm private key cùng certificate chain
+## 12. Adding a private key with a certificate chain
 
-setKeyEntry lưu một private key cùng certificate chain:
+`setKeyEntry` stores a private key together with a certificate chain:
 
 ~~~java
 keyStore.setKeyEntry(
@@ -304,19 +304,19 @@ keyStore.setKeyEntry(
         certificateChain);
 ~~~
 
-Trong đó:
+Where:
 
-- privateKey là private key phù hợp với public key trong certificate đầu tiên.
-- entryPassword là mật khẩu bảo vệ entry theo semantics của provider.
-- certificateChain là chain bắt đầu bằng certificate của private key, sau đó là certificate issuer theo thứ tự.
+- `privateKey` is the private key matching the public key in the first certificate.
+- `entryPassword` is the password protecting the entry according to provider semantics.
+- `certificateChain` is the chain starting with the private key's certificate, followed by issuer certificates in order.
 
-Phải xác minh private key tương ứng với public key trong leaf certificate. Một cách kiểm tra là ký một challenge ngẫu nhiên bằng private key rồi xác minh chữ ký bằng public key trong certificate, dùng thuật toán và padding phù hợp. Không nên dựa vào việc alias có tồn tại hoặc thuật toán trùng nhau để kết luận hai khóa là một cặp.
+You must verify that the private key corresponds to the public key in the leaf certificate. One way to check is to sign a random challenge with the private key and verify the signature with the public key in the certificate, using the appropriate algorithm and padding. Do not rely on alias existence or matching algorithm names to conclude that two keys form a pair.
 
-Với private key non-exportable trong HSM, không nhất thiết có thể gọi setKeyEntry để sao chép khóa sang một file keystore. Ứng dụng cần dùng provider/handle mà HSM cung cấp và giữ key object trong backend được quản lý.
+For a non-exportable private key in an HSM, you cannot necessarily call `setKeyEntry` to copy the key to a file keystore. The application must use the provider/handle supplied by the HSM and keep the key object in the managed backend.
 
-## 13. Lưu KeyStore ra file
+## 13. Saving a KeyStore to a file
 
-Sau khi thay đổi entry, store ghi nội dung keystore ra OutputStream:
+After modifying entries, `store` writes the keystore contents to an `OutputStream`:
 
 ~~~java
 try (OutputStream output = Files.newOutputStream(
@@ -327,25 +327,25 @@ try (OutputStream output = Files.newOutputStream(
 }
 ~~~
 
-Đối với file có private key hoặc secret key, cần:
+For files containing private keys or secret keys, you must:
 
-- Giới hạn quyền đọc/ghi theo service identity và quản trị viên được ủy quyền.
-- Không đặt file trong thư mục public, web root, artifact công khai hoặc repository.
-- Bảo vệ thiết bị lưu trữ và bản backup.
-- Không lưu mật khẩu cạnh file với cùng quyền truy cập.
-- Ghi file tạm trong cùng filesystem, kiểm tra store sau khi ghi rồi thay thế theo cách atomic khi cập nhật.
-- Giữ audit về người thay đổi và lý do thay đổi, không ghi mật khẩu hoặc vật liệu khóa.
+- Restrict read/write permissions to the service identity and authorized administrators.
+- Never place the file in public directories, web roots, public artifacts, or repositories.
+- Protect storage devices and backups.
+- Never store passwords next to the file with the same access permissions.
+- Write to a temporary file on the same filesystem, verify the store after writing, and replace atomically when updating.
+- Maintain an audit trail of who made changes and why, without logging passwords or key material.
 
-store chỉ chứng minh provider đã ghi dữ liệu theo giao diện. Nó không tự chứng minh file đã được backup an toàn, quyền truy cập đúng hoặc bản sao cũ đã bị xóa.
+`store` only proves that the provider wrote data through the interface. It does not by itself prove that the file was backed up securely, permissions are correct, or old copies have been removed.
 
-## 14. KeyStore và TrustStore trong TLS
+## 14. KeyStore and TrustStore in TLS
 
-Trong Java Secure Socket Extension (JSSE), hai kho thường được dùng theo hai mục đích:
+In Java Secure Socket Extension (JSSE), two stores are typically used for two distinct purposes:
 
-- KeyStore chứa private key và certificate của chính ứng dụng khi cần xác thực danh tính.
-- TrustStore chứa certificate/trust anchor dùng để xác minh certificate của đối tác.
+- `KeyStore` contains the application's own private key and certificate when identity authentication is required.
+- `TrustStore` contains certificates/trust anchors used to verify the peer's certificate.
 
-KeyManagerFactory đọc key entries để chọn danh tính TLS. TrustManagerFactory đọc trusted certificates để xây dựng chính sách xác minh certificate.
+`KeyManagerFactory` reads key entries to select the TLS identity. `TrustManagerFactory` reads trusted certificates to build the certificate validation policy.
 
 ~~~mermaid
 flowchart TD
@@ -353,17 +353,17 @@ flowchart TD
     A --> C["TrustManagerFactory"]
     B --> D["KeyStore: private key + certificate"]
     C --> E["TrustStore: trusted CA certificates"]
-    D --> F["Xác thực danh tính của ứng dụng"]
-    E --> G["Xác minh danh tính đối tác"]
+    D --> F["Authenticate application identity"]
+    E --> G["Verify peer identity"]
 ~~~
 
-Một ứng dụng TLS server thường cần KeyStore để chứng minh danh tính server. Một TLS client thường cần TrustStore để xác minh server. Với mutual TLS, cả hai phía có thể cần key entry của chính mình và trust anchors để xác minh certificate của bên kia.
+A TLS server application typically needs a KeyStore to prove server identity. A TLS client typically needs a TrustStore to verify the server. With mutual TLS, both sides may need their own key entry as well as trust anchors to verify the other party's certificate.
 
-Không tắt hostname verification hoặc cài trust-all TrustManager để bỏ qua lỗi certificate. Nếu kết nối thất bại, hãy kiểm tra hostname/SAN, chain, thời hạn, trust anchor, trạng thái revocation và cấu hình provider.
+Never disable hostname verification or install a trust-all `TrustManager` to bypass certificate errors. If a connection fails, inspect hostname/SAN, chain, validity period, trust anchor, revocation status, and provider configuration.
 
-## 15. Ví dụ cấu hình SSLContext
+## 15. SSLContext configuration example
 
-Đoạn mã sau minh họa cách nạp identity store và trust store cho JSSE. Các biến đường dẫn và mật khẩu được cung cấp từ cấu hình/secret manager của ứng dụng:
+The following snippet illustrates how to load an identity store and trust store for JSSE. Path and password variables are supplied from the application's configuration/secret manager:
 
 ~~~java
 import java.io.InputStream;
@@ -399,13 +399,13 @@ sslContext.init(
         null);
 ~~~
 
-Đây là phần cấu hình nền tảng. Khi dùng SSLSocket hoặc SSLEngine, ứng dụng vẫn phải xác minh hostname theo đúng API/giao thức và đặt protocol/cipher policy phù hợp. Nếu client không cần certificate riêng, có thể không truyền key manager; với mutual TLS thì cần cấu hình identity entry tương ứng.
+This is the foundational configuration. When using `SSLSocket` or `SSLEngine`, the application still needs to verify the hostname according to the appropriate API/protocol and set an appropriate protocol/cipher policy. If a client does not need its own certificate, key managers can be omitted; for mutual TLS, the corresponding identity entry must be configured.
 
-## 16. Dùng KeyStore với HSM qua PKCS#11
+## 16. Using KeyStore with an HSM via PKCS#11
 
-PKCS#11 là giao diện chuẩn để ứng dụng truy cập token mật mã như HSM. Trên một số JDK, provider SunPKCS11 có thể được cấu hình để kết nối thư viện PKCS#11 của thiết bị.
+PKCS#11 is a standard interface for applications to access cryptographic tokens such as HSMs. On some JDKs, the `SunPKCS11` provider can be configured to connect to the device's PKCS#11 library.
 
-Ví dụ cấu hình provider có dạng:
+A provider configuration example looks like:
 
 ~~~text
 name = OrganizationHSM
@@ -413,7 +413,7 @@ library = /path/to/vendor-pkcs11-library
 slotListIndex = 0
 ~~~
 
-Ứng dụng có thể cấu hình provider rồi lấy KeyStore type PKCS11:
+The application can configure the provider and then obtain a KeyStore of type `PKCS11`:
 
 ~~~java
 import java.security.KeyStore;
@@ -432,139 +432,139 @@ KeyStore hsmKeyStore = KeyStore.getInstance("PKCS11", hsmProvider);
 char[] userPin = pinProvider.getPin();
 try {
     hsmKeyStore.load(null, userPin);
-    // Tra cứu alias và sử dụng key object do provider trả về.
+    // Look up aliases and use key objects returned by the provider.
 } finally {
     java.util.Arrays.fill(userPin, '\0');
 }
 ~~~
 
-Đường dẫn thư viện, slot, login role, PIN và thuật toán phải theo tài liệu HSM/provider thực tế. SunPKCS11 không có sẵn hoặc không hoạt động giống nhau trên mọi runtime; module hỗ trợ PKCS#11 phải có mặt và provider cần được cấu hình đúng.
+Library path, slot, login role, PIN, and algorithms must follow the actual HSM/provider documentation. `SunPKCS11` is not available or identical across all runtimes; the PKCS#11 support module must be present and the provider must be configured properly.
 
-Với token/HSM, load(null, pin) thường khởi tạo phiên hoặc đăng nhập vào token. store có thể không được hỗ trợ như cách ghi một file PKCS12. Việc tạo, backup, clone, restore và xóa khóa phải theo API và quy trình chính thức của thiết bị.
+With a token/HSM, `load(null, pin)` usually initializes a session or logs into the token. `store` may not be supported the way writing a PKCS12 file is. Key generation, backup, cloning, restoration, and deletion must follow the device's official API and procedures.
 
-## 17. Bảo vệ mật khẩu và vật liệu khóa
+## 17. Protecting passwords and key material
 
-Mật khẩu keystore bảo vệ container hoặc entry theo định dạng/provider. Nó không thay thế quyền filesystem, kiểm soát danh tính hay bảo vệ tiến trình đang sử dụng khóa.
+A keystore password protects the container or entry according to the format/provider. It does not replace filesystem permissions, identity controls, or protection of the process using the key.
 
-Các nguyên tắc cần áp dụng:
+Principles to apply:
 
-- Lấy password/PIN từ secret manager hoặc cơ chế xác thực được kiểm soát.
-- Dùng char[] khi API hỗ trợ và xóa mảng do ứng dụng sở hữu sau khi dùng.
-- Không hardcode password, PIN hoặc passphrase trong source code.
-- Không truyền secret trong command-line argument vì có thể xuất hiện trong process listing hoặc log.
-- Không in PrivateKey, SecretKey, encoded bytes hoặc nội dung PKCS12 ra log.
-- Hạn chế quyền đọc file keystore và quyền gọi thao tác ký/giải mã.
-- Tách quyền quản trị keystore khỏi quyền sử dụng khóa trong ứng dụng.
-- Cân nhắc HSM/KMS cho private key quan trọng và khóa không cần export.
+- Obtain passwords/PINs from a secret manager or controlled authentication mechanism.
+- Use `char[]` when supported by the API and zero out application-owned arrays after use.
+- Never hardcode passwords, PINs, or passphrases in source code.
+- Never pass secrets in command-line arguments, as they can appear in process listings or logs.
+- Never log `PrivateKey`, `SecretKey`, encoded bytes, or PKCS12 contents.
+- Restrict read permissions on keystore files and permissions to invoke signing/decryption operations.
+- Separate keystore administration permissions from application key usage permissions.
+- Consider an HSM/KMS for critical private keys and keys that must not be exported.
 
-Xóa mảng char[] chỉ làm sạch mảng đó do ứng dụng quản lý; JVM hoặc provider có thể đã tạo bản sao nội bộ. Đây là biện pháp giảm thời gian tồn tại của secret trong bộ nhớ, không phải bảo đảm zeroization tuyệt đối.
+Clearing a `char[]` array only scrubs that application-managed array; the JVM or provider may have created internal copies. This is a measure to reduce the lifetime of secrets in memory, not a guarantee of absolute zeroization.
 
-## 18. Phân quyền và kiểm soát sử dụng
+## 18. Authorization and usage control
 
-KeyStore API cung cấp thao tác, còn quyền thực tế phụ thuộc provider, hệ điều hành, IAM và thiết bị. Nên phân biệt:
+The KeyStore API provides operations, while actual permissions depend on the provider, operating system, IAM, and device. You should distinguish:
 
-| Quyền | Ví dụ thao tác | Chính sách |
+| Permission | Example operations | Policy |
 |---|---|---|
-| Discover | aliases, containsAlias, size | Cấp cho thành phần kiểm kê cần thiết. |
-| Read certificate | getCertificate, getCertificateChain | Có thể cấp rộng hơn nhưng phải bảo vệ tính toàn vẹn và nguồn gốc. |
-| Use key | getKey, ký, giải mã, wrap/unwrap | Giới hạn theo ứng dụng, tenant, purpose và resource. |
-| Import/create | setKeyEntry, setCertificateEntry | Chỉ cấp theo quy trình provisioning được duyệt. |
-| Modify | deleteEntry, thay thế entry, store | Tách khỏi quyền runtime thông thường. |
-| Export | Lấy encoded key hoặc xuất key package | Tắt mặc định; chỉ cho phép theo chính sách đặc biệt. |
-| Administer provider/token | Cấu hình HSM, slot, policy hoặc PIN | Tách biệt với quyền dùng khóa của ứng dụng. |
+| Discover | aliases, containsAlias, size | Grant to components that require inventory visibility. |
+| Read certificate | getCertificate, getCertificateChain | Can be granted more broadly, but integrity and provenance must be protected. |
+| Use key | getKey, sign, decrypt, wrap/unwrap | Scope by application, tenant, purpose, and resource. |
+| Import/create | setKeyEntry, setCertificateEntry | Grant only through approved provisioning workflows. |
+| Modify | deleteEntry, replace entry, store | Separate from normal runtime permissions. |
+| Export | Obtain encoded key or export key package | Disabled by default; permit only under special policy. |
+| Administer provider/token | Configure HSM, slot, policy, or PIN | Separate from application key-usage permissions. |
 
-Với khóa CA, code signing, ký giao dịch hoặc KEK quan trọng, cân nhắc dual control, quorum và audit bất biến. Ứng dụng runtime thường chỉ cần quyền ký hoặc giải mã trong phạm vi xác định, không cần quyền xóa, export hay thay đổi policy.
+For critical CA keys, code signing keys, transaction signing keys, or KEKs, consider dual control, quorum, and immutable auditing. Runtime applications typically only need signing or decryption permissions within a defined scope, without delete, export, or policy modification privileges.
 
-## 19. Backup và khôi phục KeyStore
+## 19. KeyStore backup and recovery
 
-Backup file keystore có thể chứa private key hoặc secret key. Nếu file và password cùng bị lộ, kẻ tấn công có thể lấy được khóa. Vì vậy:
+Keystore backup files can contain private keys or secret keys. If both the file and its password are exposed, an attacker can extract the keys. Therefore:
 
-- Xác định entry nào được phép backup; không export khóa non-exportable để né policy.
-- Mã hóa backup bằng cơ chế được phê duyệt và khóa bảo vệ độc lập.
-- Tách quyền tạo backup, đọc backup và restore.
-- Lưu bản sao trong miền lỗi độc lập khi yêu cầu DR cần.
-- Giữ metadata, alias, key ID/version và certificate chain để khôi phục đúng entry.
-- Không lưu password cạnh backup hoặc trong cùng ticket/log.
-- Kiểm thử restore trong môi trường cô lập và xác minh thao tác mật mã đầu cuối.
+- Determine which entries are permitted for backup; do not export non-exportable keys to bypass policy.
+- Encrypt backups with approved mechanisms and independent protection keys.
+- Separate permissions for creating backups, reading backups, and restoring.
+- Store copies in an independent fault domain when required by DR.
+- Retain metadata, aliases, key IDs/versions, and certificate chains to restore the exact entry.
+- Never store passwords alongside backups or in the same ticket/log.
+- Test restoration in an isolated environment and verify end-to-end cryptographic operations.
 
-Với HSM/KMS, backup có thể là blob được bọc hoặc cơ chế backup nội bộ. Không giả định sao chép file cấu hình hoặc provider reference là đã sao lưu vật liệu khóa. Phải kiểm tra quy trình backup/restore của nhà cung cấp, yêu cầu cùng security domain, thiết bị tương thích và quorum quản trị.
+With an HSM/KMS, backups may be wrapped blobs or internal backup mechanisms. Do not assume copying configuration files or provider references backs up key material. You must verify the vendor's backup/restore process, requirements for matching security domains, compatible devices, and administrative quorum.
 
-## 20. Xoay vòng, thu hồi và hủy entry
+## 20. Entry rotation, revocation, and destruction
 
-KeyStore không tự động xoay vòng khóa theo cryptoperiod. Ứng dụng và hệ thống quản lý phải tổ chức quá trình:
+KeyStore does not automatically rotate keys according to a cryptoperiod. Applications and management systems must orchestrate the process:
 
-1. Tạo key pair hoặc secret key mới theo policy.
-2. Thêm entry/phiên bản mới với alias hoặc key ID rõ ràng.
-3. Cấp certificate mới nếu khóa dùng cho PKI.
-4. Cập nhật ứng dụng để dùng khóa mới cho thao tác mới.
-5. Giữ khóa cũ trong phạm vi cần thiết để giải mã dữ liệu lịch sử hoặc xác minh chữ ký.
-6. Rewrap/re-encrypt dữ liệu nếu kế hoạch yêu cầu.
-7. Thu hồi certificate cũ khi cần.
-8. Xóa entry và xử lý mọi backup/replica theo quy trình destruction sau khi không còn phụ thuộc.
+1. Generate a new key pair or secret key according to policy.
+2. Add the new entry/version with a clear alias or key ID.
+3. Issue a new certificate if the key is used for PKI.
+4. Update the application to use the new key for new operations.
+5. Retain the old key to the extent needed to decrypt historical data or verify signatures.
+6. Rewrap/re-encrypt data if required by the plan.
+7. Revoke the old certificate when necessary.
+8. Delete the entry and handle all backups/replicas under the destruction procedure once no longer depended upon.
 
-deleteEntry(alias) loại bỏ entry khỏi keystore đang thao tác. Nó không chứng minh mọi bản sao vật lý, file backup, snapshot hoặc HSM backup blob đã bị xóa. Tương tự, revoke certificate không tự động hủy private key.
+`deleteEntry(alias)` removes the entry from the active keystore being operated on. It does not prove that all physical copies, backup files, snapshots, or HSM backup blobs have been deleted. Similarly, revoking a certificate does not automatically destroy the private key.
 
-Nếu private key bị compromise, phải cô lập việc sử dụng, thu hồi certificate, cấp key pair mới và xử lý bản sao cũ theo incident response. Không restore một entry bị lộ rồi tiếp tục dùng nó chỉ vì file keystore mới đã được tạo.
+If a private key is compromised, isolate usage, revoke the certificate, issue a new key pair, and handle old copies according to incident response. Do not restore a compromised entry and continue using it simply because a new keystore file was created.
 
-## 21. Lỗi thường gặp khi dùng Java KeyStore
+## 21. Common mistakes when using Java KeyStore
 
-- Dựa vào default keystore type thay vì chỉ định rõ PKCS12/JKS/PKCS11.
-- Lưu password trong source code, file cấu hình hoặc command line.
-- Coi file PKCS12 có mật khẩu là an toàn tuyệt đối.
-- Nhầm key store với trust store.
-- Thêm certificate vào trust store mà không xác minh fingerprint và nguồn gốc.
-- Giả định mọi provider hỗ trợ cùng loại entry và semantics mật khẩu.
-- Cho rằng load(null, password) luôn có cùng ý nghĩa với mọi backend.
-- Dùng getEncoded() hoặc log key object để debug.
-- Cấp quyền export cho ứng dụng chỉ cần ký hoặc giải mã.
-- Ghi đè keystore đang dùng mà không có cập nhật nguyên tử và rollback.
-- Dùng alias làm định danh duy nhất mà không gắn với provider/version.
-- Xóa alias rồi cho rằng mọi bản backup của key material đã biến mất.
-- Không kiểm thử certificate chain, hostname hoặc trạng thái revocation khi cấu hình TLS.
-- Chỉ backup file cấu hình PKCS11 mà không có kế hoạch khôi phục HSM.
+- Relying on the default keystore type instead of explicitly specifying PKCS12/JKS/PKCS11.
+- Storing passwords in source code, configuration files, or command lines.
+- Treating a password-protected PKCS12 file as completely secure.
+- Confusing a key store with a trust store.
+- Adding certificates to a trust store without verifying fingerprints and provenance.
+- Assuming every provider supports the same entry types and password semantics.
+- Assuming `load(null, password)` always has the same meaning across all backends.
+- Calling `getEncoded()` or logging key objects for debugging.
+- Granting export permissions to applications that only need signing or decryption.
+- Overwriting an active keystore without atomic updates and rollback.
+- Using an alias as the sole identifier without binding it to provider/version.
+- Deleting an alias and assuming all backup copies of the key material have vanished.
+- Failing to test certificate chains, hostnames, or revocation status when configuring TLS.
+- Backing up only the PKCS11 configuration file without an HSM recovery plan.
 
-## 22. Ví dụ thực tế: Java service dùng TLS và ký dữ liệu
+## 22. Practical example: Java service using TLS and data signing
 
-Một service Java có hai nhu cầu:
+A Java service has two requirements:
 
-- Cung cấp HTTPS và chứng minh danh tính máy chủ.
-- Ký một thông điệp nghiệp vụ để hệ thống khác xác minh.
+- Serve HTTPS and prove server identity.
+- Sign business messages so other systems can verify them.
 
-Thiết kế có thể gồm:
+The design can include:
 
-1. Tạo TLS key pair riêng, cấp certificate có SAN đúng hostname.
-2. Giữ private key TLS trong PKCS12 được bảo vệ hoặc HSM.
-3. Giữ certificate CA tin cậy của đối tác trong trust store.
-4. Dùng KeyManagerFactory để JSSE truy cập identity entry và TrustManagerFactory để xác minh đối tác.
-5. Tạo key pair ký nghiệp vụ riêng, với alias và policy tách biệt khỏi TLS key.
-6. Dùng Signature cùng private key ký nghiệp vụ; bên nhận xác minh bằng public key/certificate tương ứng.
-7. Ghi audit cho operation, key ID, version, workload và kết quả, không ghi vật liệu khóa.
-8. Theo dõi thời hạn certificate, lên kế hoạch rotation và kiểm thử backup/restore.
+1. Generate a dedicated TLS key pair and issue a certificate with the correct SAN for the hostname.
+2. Keep the TLS private key in a protected PKCS12 store or HSM.
+3. Keep trusted partner CA certificates in the trust store.
+4. Use `KeyManagerFactory` so JSSE accesses the identity entry and `TrustManagerFactory` to verify peers.
+5. Generate a separate business signing key pair, with an alias and policy distinct from the TLS key.
+6. Use `Signature` with the business signing private key; recipients verify using the corresponding public key/certificate.
+7. Log audit records for operation, key ID, version, workload, and outcome, without logging key material.
+8. Monitor certificate expiration, schedule rotation, and test backup/restore.
 
-Không nên tái sử dụng private key TLS cho ký nghiệp vụ chỉ để giảm số lượng khóa. Mỗi key nên có mục đích, quyền, cryptoperiod và blast radius phù hợp.
+Do not reuse the TLS private key for business signing merely to reduce the number of keys. Each key should have an appropriate purpose, permissions, cryptoperiod, and blast radius.
 
-## 23. Checklist triển khai
+## 23. Deployment checklist
 
-Trước khi đưa Java KeyStore vào production, hãy xác nhận:
+Before taking Java KeyStore into production, verify:
 
-- [ ] Đã chọn type và provider rõ ràng, tương thích runtime.
-- [ ] Đã phân biệt file keystore, OS store và HSM/KMS backend.
-- [ ] Đã phân loại PrivateKeyEntry, SecretKeyEntry và TrustedCertificateEntry.
-- [ ] Đã xác định alias, key ID, version, owner và purpose.
-- [ ] Đã xác minh private key khớp certificate và chain đúng thứ tự.
-- [ ] Đã xác minh certificate/trust anchor trước khi thêm vào trust store.
-- [ ] Password/PIN lấy từ nguồn bí mật được quản lý và không hardcode.
-- [ ] File permissions, IAM và quyền provider được giới hạn.
-- [ ] Ứng dụng chỉ có quyền dùng khóa cần thiết; export/delete/admin tách riêng.
-- [ ] Không log password, private key bytes hoặc secret key.
-- [ ] TLS có hostname verification và trust validation đúng.
-- [ ] Backup/restore phù hợp backend, có kiểm thử và quorum nếu cần.
-- [ ] Rotation giữ được khả năng đọc dữ liệu cũ trong thời gian cần thiết.
-- [ ] Revocation và destruction được quản lý như các quy trình riêng.
-- [ ] Audit có thể truy vết người dùng, operation, key ID/version và kết quả.
+- [ ] Type and provider are explicitly chosen and compatible with the runtime.
+- [ ] File keystores, OS stores, and HSM/KMS backends are properly distinguished.
+- [ ] `PrivateKeyEntry`, `SecretKeyEntry`, and `TrustedCertificateEntry` are properly classified.
+- [ ] Alias, key ID, version, owner, and purpose are defined.
+- [ ] Private key matches the certificate and the chain is in the proper order.
+- [ ] Certificates/trust anchors are verified before adding to the trust store.
+- [ ] Passwords/PINs come from a managed secret source and are not hardcoded.
+- [ ] File permissions, IAM, and provider permissions are restricted.
+- [ ] Applications only have required key-usage permissions; export/delete/admin are separated.
+- [ ] Passwords, private key bytes, or secret keys are never logged.
+- [ ] TLS has proper hostname verification and trust validation.
+- [ ] Backup/restore matches the backend, is tested, and uses quorum if needed.
+- [ ] Rotation preserves the ability to read old data for the required retention window.
+- [ ] Revocation and destruction are managed as separate procedures.
+- [ ] Auditing can trace actor, operation, key ID/version, and outcome.
 
-## 24. Kết luận
+## 24. Conclusion
 
-java.security.KeyStore cung cấp một API thống nhất để ứng dụng Java lưu và truy cập key entry, certificate và trust material thông qua provider. Hiểu đúng type, entry, password protection, provider và backend giúp tránh nhầm lẫn giữa file keystore, trust store và HSM.
+`java.security.KeyStore` provides a unified API for Java applications to store and access key entries, certificates, and trust material through providers. Understanding types, entries, password protection, providers, and backends prevents confusion between file keystores, trust stores, and HSMs.
 
-Trong hệ thống thực tế, KeyStore cần được đặt trong một thiết kế quản lý khóa đầy đủ: định danh và phiên bản rõ ràng, quyền sử dụng tối thiểu, bảo vệ private key, backup/restore đã kiểm thử, rotation có kế hoạch, revocation/destruction có kiểm soát và audit đầy đủ. API chuẩn giúp ứng dụng tích hợp; mức bảo mật cuối cùng phụ thuộc vào provider, backend và cách tổ chức vận hành vòng đời khóa.
+In real-world systems, KeyStore must sit within a complete key management design: clear identifiers and versions, least-privilege usage permissions, private key protection, tested backup/restore, planned rotation, controlled revocation/destruction, and full auditing. The standard API simplifies application integration; the final security level depends on the provider, backend, and how the organization operates the key lifecycle.

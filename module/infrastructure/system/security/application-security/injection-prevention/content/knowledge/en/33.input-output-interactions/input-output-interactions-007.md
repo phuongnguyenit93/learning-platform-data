@@ -1,60 +1,60 @@
-# Không lưu raw data vô hạn — kiểm soát kích thước, thời hạn và cách tái sử dụng dữ liệu chưa tin cậy
+# Do Not Store Raw Data Indefinitely — Controlling Size, Retention, and Reuse of Untrusted Data
 
-> **Chương:** Input và output relationship  
-> **Bài học:** Không lưu raw data vô hạn  
-> **Phạm vi:** Application Security — Injection Prevention  
-> **Trọng tâm:** Dữ liệu thô từ người dùng, API, webhook, log, tệp hoặc hệ thống bên ngoài phải được tiếp nhận, lưu giữ, chuyển tiếp và xóa theo **giới hạn tài nguyên, mục đích, thời hạn và ranh giới tin cậy** rõ ràng; lưu vào database không làm dữ liệu trở nên đáng tin cậy.
+> **Chapter:** Input and output relationship  
+> **Lesson:** Do not store raw data indefinitely  
+> **Scope:** Application Security — Injection Prevention  
+> **Focus:** Raw data from users, APIs, webhooks, logs, files, or external systems must be ingested, retained, forwarded, and deleted under clear **resource limits, purpose, retention period, and trust boundaries**; storing data in a database does not make it trustworthy.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you can:
 
-1. Giải thích “raw data” trong hệ thống API/web và vì sao **không lưu vô hạn** bao gồm cả giới hạn **dung lượng**, **số bản sao** lẫn **thời gian lưu**.
-2. Phân biệt dữ liệu thô, dữ liệu đã parse, dữ liệu đã validate, bản ghi nghiệp vụ, dữ liệu đã rút gọn và thông tin audit.
-3. Xác định rủi ro **resource exhaustion**, **stored/second-order injection**, **log forging**, rò dữ liệu nhạy cảm, thao túng phân tích và chi phí lưu trữ dài hạn.
-4. Thiết kế **size caps, field limits, per-tenant quotas, retention/TTL, cleanup, deletion, legal hold** và quy tắc không lưu secrets không cần thiết.
-5. Hiểu vì sao dữ liệu trong DB, cache, object store hoặc audit log **không tự trở thành dữ liệu an toàn để đưa vào HTML, SQL, shell, CSV, template hoặc công cụ AI**.
-6. Biết khi nào phải giữ bản raw để xác minh chữ ký/điều tra và cách tách nó khỏi dữ liệu nghiệp vụ hoặc những giao diện hiển thị thông thường.
-7. Áp kiến trúc bounded ingestion với streaming, backpressure, atomic state transitions, outbox/queue và dọn dữ liệu có thể kiểm toán.
-8. Viết ví dụ minh họa bằng Node.js, Python, SQL và những policy cho log, object storage, webhook hoặc AI prompt.
-9. Kiểm thử request vượt quota, concurrent uploads, retention jobs, dữ liệu bị xóa và dữ liệu đã lưu được dùng lại ở những output contexts khác nhau.
+1. Explain "raw data" in API/web systems and why **not storing indefinitely** covers **size**, **copy count**, and **retention duration**.
+2. Distinguish raw data, parsed data, validated data, business records, truncated/summarized data, and audit information.
+3. Identify risks of **resource exhaustion**, **stored/second-order injection**, **log forging**, sensitive data leakage, analytics manipulation, and long-term storage costs.
+4. Design **size caps, field limits, per-tenant quotas, retention/TTL, cleanup, deletion, legal holds**, and policies against storing unnecessary secrets.
+5. Understand why data in a DB, cache, object store, or audit log **does not automatically become safe to pass into HTML, SQL, shell, CSV, templates, or AI tools**.
+6. Know when raw copies must be kept for signature verification/investigation and how to isolate them from business data or ordinary display interfaces.
+7. Apply bounded ingestion architectures with streaming, backpressure, atomic state transitions, outbox/queues, and auditable cleanup.
+8. Write illustrative examples in Node.js, Python, and SQL along with policies for logs, object storage, webhooks, or AI prompts.
+9. Test over-quota requests, concurrent uploads, retention jobs, deleted data, and stored data reused across different output contexts.
 
-## 1. “Không lưu raw data vô hạn” nghĩa là gì?
+## 1. What Does "Do Not Store Raw Data Indefinitely" Mean?
 
-**Raw data** là dữ liệu còn mang nguyên nội dung do một nguồn cung cấp, chưa hoặc không được chuyển thành biểu diễn nghiệp vụ đã kiểm chứng. Ví dụ:
+**Raw data** is data still carrying the original content supplied by a source, before or without being converted into a verified business representation. Examples:
 
-- Nội dung HTTP request body, query parameters, form fields.
-- JSON string, JSON object, XML document, webhook payload.
-- Bình luận, Markdown, rich text, tên tệp, đoạn prompt, thông tin tìm kiếm.
-- Bản upload, tệp nén, attachment hoặc kết quả trích xuất tài liệu.
+- HTTP request body contents, query parameters, form fields.
+- JSON strings, JSON objects, XML documents, webhook payloads.
+- Comments, Markdown, rich text, filenames, prompts, search queries.
+- Uploads, compressed archives, attachments, or document extraction results.
 - Raw application logs, error stacks, HTTP headers, callback URLs.
-- Nội dung phản hồi từ API bên thứ ba, queue messages hoặc AI tool outputs.
+- Third-party API responses, queue messages, or AI tool outputs.
 
-“Không lưu vô hạn” không chỉ nói về một cột `TEXT` có giới hạn ký tự. Nó đòi hỏi kiểm soát ít nhất ba chiều:
+"Do not store indefinitely" is not merely about putting a character limit on a `TEXT` column. It requires controlling at least three dimensions:
 
-| Chiều giới hạn | Câu hỏi thiết kế | Ví dụ minh họa |
+| Limit dimension | Design question | Illustrative example |
 | --- | --- | --- |
-| **Kích thước từng mục** | Mỗi request/value/object được lớn bao nhiêu? | Body JSON ≤ 64 KiB |
-| **Tổng khối lượng** | Một user/tenant/service có thể giữ bao nhiêu mục hoặc bytes? | Tối đa 5.000 records/tenant |
-| **Thời gian tồn tại** | Bản raw được giữ tới khi nào và vì mục đích gì? | Quarantine payload xóa sau 7 ngày |
+| **Per-item size** | How large may each request/value/object be? | JSON body ≤ 64 KiB |
+| **Total volume** | How many items or bytes may a user/tenant/service hold? | Max 5,000 records/tenant |
+| **Retention duration** | Until when and for what purpose is the raw copy kept? | Quarantine payload deleted after 7 days |
 
-Các con số là **ví dụ sản phẩm**, không phải ngưỡng bảo mật phổ quát. Chúng cần được xác định theo phân loại dữ liệu, nghiệp vụ, hợp đồng dịch vụ và ngân sách tài nguyên.
+These numbers are **product examples**, not universal security thresholds. They must be determined from data classification, business requirements, service agreements, and resource budgets.
 
-**Nguyên tắc:** Chỉ giữ nội dung thô khi thật sự cần, với **thời hạn và giới hạn đo được**; nếu đủ dùng metadata, dữ liệu đã parse hoặc thông tin tổng hợp, đừng lưu nguyên payload vô hạn.
+**Principle:** Keep raw content only when genuinely needed, with **measurable limits and lifetimes**; if metadata, parsed data, or aggregated info suffices, do not store full payloads indefinitely.
 
-## 2. Tại sao đây là bài học về phòng chống injection?
+## 2. Why Is This a Lesson on Injection Prevention?
 
-Một ứng dụng có thể nhận chuỗi đáng ngờ và không thực thi ngay. Vài ngày sau, một tính năng khác đọc chuỗi đó từ database rồi:
+An application may receive a suspicious string and not execute it immediately. Days later, another feature reads that string from the database and:
 
-- Nối vào HTML và tạo **stored XSS**.
-- Dùng làm SQL/NoSQL query fragment và tạo **second-order injection**.
-- Chèn vào lệnh shell của một batch job.
-- Gửi vào CSV được mở bằng spreadsheet, dẫn tới **formula injection**.
-- Ghi vào log line làm giả bản ghi hoặc che dấu sự kiện.
-- Dùng làm template/expression source.
-- Đưa vào LLM prompt hoặc tool arguments, làm mờ ranh giới giữa **data** và **instructions**.
+- Concatenates it into HTML, creating **stored XSS**.
+- Uses it as a SQL/NoSQL query fragment, creating **second-order injection**.
+- Inserts it into a batch job's shell command.
+- Outputs it into CSV opened in a spreadsheet, leading to **formula injection**.
+- Writes it into a log line, forging records or hiding events.
+- Uses it as template/expression source.
+- Inserts it into an LLM prompt or tool arguments, blurring the boundary between **data** and **instructions**.
 
-Dữ liệu có thể đi qua nhiều lớp:
+Data can pass through many layers:
 
 ```mermaid
 flowchart LR
@@ -70,67 +70,67 @@ flowchart LR
     H -->|Unsafe concatenation / eval| J[Stored injection]
 ```
 
-**Lưu trữ không xóa độ bất tín nhiệm của nội dung.** Nó chỉ trì hoãn thời điểm nội dung có thể được diễn giải sai ngữ cảnh.
+**Storage does not erase the untrusted nature of content.** It merely defers when the content might be misinterpreted in the wrong context.
 
-## 3. Phân biệt data, raw payload, record nghiệp vụ và audit metadata
+## 3. Distinguishing Data, Raw Payloads, Business Records, and Audit Metadata
 
-Ví dụ một webhook thanh toán nhận JSON:
+Example payment webhook receiving JSON:
 
 ```json
 {
   "eventId": "evt-481",
   "type": "invoice.paid",
   "invoiceId": "inv-42",
-  "note": "<b>Khách hàng đã thanh toán</b>"
+  "note": "<b>Customer has paid</b>"
 }
 ```
 
-Có ít nhất bốn dạng biểu diễn:
+There are at least four representations:
 
-| Biểu diễn | Nội dung | Cần giữ đến khi nào? |
+| Representation | Content | How long to retain? |
 | --- | --- | --- |
-| **Raw bytes** | Toàn bộ body gốc phục vụ verify/replay | Rất ngắn nếu có nhu cầu |
-| **Parsed message** | Object được JSON decoder tạo | Trong vòng xử lý request |
-| **Business record** | ID, trạng thái, số tiền, ghi chú theo schema | Theo retention nghiệp vụ |
-| **Audit event** | Event ID, outcome, timestamp, correlation | Theo retention kiểm toán |
+| **Raw bytes** | Complete original body for verification/replay | Very short if needed at all |
+| **Parsed message** | Object built by JSON decoder | Within request processing lifecycle |
+| **Business record** | ID, status, amount, note per schema | Per business retention policy |
+| **Audit event** | Event ID, outcome, timestamp, correlation | Per audit retention policy |
 
-Không phải mọi loại đều phải được copy vào DB, queue, log và analytics cùng một thời gian.
+Not every type must be copied into DB, queue, logs, and analytics for the exact same duration.
 
-Nếu chỉ cần cập nhật trạng thái hóa đơn, thông thường **event ID + loại sự kiện + kết quả xác minh** có ích hơn việc giữ cả raw HTTP body trong log vĩnh viễn.
+If only updating invoice status is needed, **event ID + event type + verification result** is usually far better than retaining the entire raw HTTP body in logs forever.
 
-### Dữ liệu đã validate không đồng nghĩa đã an toàn cho mọi output
+### Validated data does not mean safe for all outputs
 
-Ghi chú `<b>...` có thể hoàn toàn hợp lệ về độ dài/kiểu dữ liệu. Nó vẫn phải được **HTML-encode khi hiển thị như text**, hoặc sanitize nếu nghiệp vụ thực sự hỗ trợ rich HTML.
+The note `<b>...` may be completely valid in length and type. It must still be **HTML-encoded when rendered as text**, or sanitized if business rules genuinely support rich HTML.
 
-## 4. Threat model: ai điều khiển bytes, ai chịu chi phí?
+## 4. Threat Model: Who Controls Bytes, Who Bears the Cost?
 
-Các nguồn dữ liệu ít tin cậy gồm:
+Low-trust data sources include:
 
-- Người dùng đã login nhưng không được kiểm soát độ dài nội dung.
-- Client chưa xác thực ở public API.
-- Integration/webhook của đối tác.
-- Job import dữ liệu từ file, CSV, JSONL, XML.
-- Nhân viên được quyền nhập metadata nhưng không được quyền chạy code.
-- Bot hoặc compromised account gửi payload liên tục.
-- Search crawler/third-party API/AI output chứa nội dung ngoài ý định.
+- Logged-in users without content-length controls.
+- Unauthenticated clients on public APIs.
+- Partner integrations/webhooks.
+- File, CSV, JSONL, and XML import jobs.
+- Staff permitted to enter metadata but not execute code.
+- Bots or compromised accounts flooding payloads.
+- Search crawlers/third-party APIs/AI outputs containing unintended content.
 
-Các tài sản chịu tác động:
+Impacted assets:
 
-- CPU, RAM, disk, DB table/index, object-store quota.
-- Message queue lag, retry budget, downstream API billing.
-- Logs, monitoring pipeline, backup/snapshot và retention costs.
-- Các giao diện admin/report/preview nhận dữ liệu raw.
-- Secrets/PII được đưa vào logs hoặc backups.
-- Tính đúng đắn của business decisions khi chuỗi bị truncate/normalize tùy tiện.
+- CPU, RAM, disk, DB tables/indexes, object-store quotas.
+- Message queue lag, retry budgets, downstream API billing.
+- Logs, monitoring pipelines, backup/snapshot, and retention costs.
+- Admin/report/preview interfaces receiving raw data.
+- Secrets/PII entering logs or backups.
+- Correctness of business decisions when strings are arbitrarily truncated/normalized.
 
-**Một actor không cần gửi payload nguy hiểm về cú pháp** để gây DoS; họ có thể gửi rất nhiều payload hợp lệ với kích thước sát mức tối đa.
+**An actor does not need syntactically malicious payloads** to cause DoS; they can send high volumes of schema-valid payloads near maximum size.
 
-## 5. Giới hạn tại HTTP boundary trước khi JSON parse
+## 5. Limits at the HTTP Boundary Before JSON Parsing
 
 Anti-pattern:
 
 ```javascript
-// KHÔNG NÊN: đọc toàn bộ body không có bound rồi mới kiểm tra.
+// DO NOT: read entire body unbounded before checking size.
 let raw = "";
 for await (const chunk of req) {
   raw += chunk.toString("utf8");
@@ -138,41 +138,41 @@ for await (const chunk of req) {
 if (raw.length > 100_000) throw new Error("too large");
 ```
 
-Vấn đề:
+Problems:
 
-1. Toàn bộ bytes đã bị đọc và cấp phát bộ nhớ trước khi kiểm tra.
-2. `raw.length` là UTF-16 code units trong JavaScript, **không phải bytes thực đọc**.
-3. Lặp nối chuỗi gây allocations/copies.
-4. Request chunked không có `Content-Length` vẫn đi vào vòng đọc.
-5. Một request đã nén có thể rất nhỏ trên wire nhưng nở lớn khi decompress.
+1. All bytes have already been read and allocated in memory before checking.
+2. `raw.length` counts UTF-16 code units in JavaScript, **not actual bytes read**.
+3. Repeated string concatenation causes allocations/copies.
+4. Chunked requests without `Content-Length` still enter the read loop.
+5. A compressed request can be tiny on the wire yet expand massively upon decompression.
 
-Hướng đúng:
+Right direction:
 
-- Áp **body byte limit** ở proxy/gateway và app layer.
-- Đếm bytes thực nhận **trước parse**, không chỉ đọc header.
-- Nếu có request decompression, giới hạn cả **inflated bytes**.
-- Đặt parser max-depth/token/field limits phù hợp.
-- Rate/concurrency limits theo actor, không chỉ per request.
-- Kiểm tra content-type và tránh parse không cần thiết.
-- Không log nguyên body khi vượt giới hạn.
+- Enforce **body byte limits** at proxy/gateway and app layers.
+- Count actual bytes received **before parsing**, not just reading a header.
+- If supporting request decompression, also cap **inflated bytes**.
+- Set appropriate parser max-depth/token/field limits.
+- Apply rate/concurrency limits per actor, not just per request.
+- Check `Content-Type` and avoid unnecessary parsing.
+- Do not log the full body when limits are exceeded.
 
-**Kích thước request và thời gian giữ raw trong storage là hai quyết định riêng**; không dùng retention TTL để thay body cap.
+**Request size and raw storage lifetime are two separate decisions**; do not use retention TTL as a substitute for body caps.
 
-## 6. JSON fields: giới hạn đúng từng kiểu và từng đơn vị
+## 6. JSON Fields: Limit by Exact Type and Unit
 
-Một HTTP body nhỏ vẫn có thể chứa một field vượt chính sách, hoặc hàng nghìn chuỗi nhỏ gây work amplification.
+A small HTTP body can still contain one field exceeding policy, or thousands of tiny strings causing work amplification.
 
-Ví dụ:
+Example:
 
 ```json
 {
   "displayName": "Lan",
-  "note": "Thanh toán theo hợp đồng",
+  "note": "Payment per contract",
   "tags": ["finance", "approved"]
 }
 ```
 
-Một schema đề xuất:
+Proposed schema:
 
 ```json
 {
@@ -202,17 +202,17 @@ Một schema đề xuất:
 }
 ```
 
-**JSON Schema `maxLength` đo Unicode code points**; HTTP body cap đo bytes. Database/storage có thể có byte limits khác. Nếu normalize Unicode hoặc biến đổi giá trị sau validation, phải kiểm lại limits liên quan.
+**JSON Schema `maxLength` measures Unicode code points**; HTTP body caps measure bytes. Database/storage may enforce different byte limits. If Unicode normalization or transformation occurs after validation, recheck relevant limits.
 
-### Không âm thầm cắt dữ liệu nhạy cảm
+### Do not silently truncate sensitive data
 
-Với user ID, tenant ID, token, chữ ký, key hoặc giá trị dùng trong authorization, **vượt hạn mức phải reject**. Cắt chuỗi trước khi so sánh có thể tạo collision, nhầm identity hoặc sai audit.
+For user IDs, tenant IDs, tokens, signatures, keys, or authorization values, **exceeding limits must reject**. Truncating before comparison can cause collisions, mistaken identity, or corrupt audits.
 
-Với ghi chú text dài, UI có thể hiển thị bản preview rút gọn, nhưng không tự biến bản truncated thành **bản ghi nghiệp vụ gốc**.
+For long text notes, the UI may display a shortened preview, without silently turning the truncated preview into the **original business record**.
 
-## 7. Không giữ mọi bản sao của cùng một raw payload
+## 7. Do Not Keep Every Copy of the Same Raw Payload
 
-Một chuỗi có thể được sao chép qua:
+A string can be duplicated across:
 
 ```text
 Gateway request buffer
@@ -227,34 +227,34 @@ Gateway request buffer
   → Backup and snapshots
 ```
 
-Nếu payload 500 KiB xuất hiện 7 lần, tổng chi phí thường **lớn hơn nhiều** số byte ban đầu do indexes, replication, versioning, retries và log ingestion.
+If a 500 KiB payload appears 7 times, total cost is typically **much greater** than the initial bytes due to indexes, replication, versioning, retries, and log ingestion.
 
-Chính sách nên xác định:
+Policies should define:
 
-1. Bản raw nào thực sự cần.
-2. Mỗi hệ chỉ lưu **metadata hoặc ID tham chiếu** nếu đủ.
-3. TTL riêng cho cache, queue, DLQ, quarantine, logs và backup.
-4. Có giới hạn số retries, message age và dead-letter retention.
-5. Không ghi raw request/response vào tracing/observability mặc định.
-6. Không phát raw payload qua event bus nếu một tập thuộc tính tối thiểu đủ cho consumer.
-7. Có lifecycle inventory: dữ liệu tồn tại ở đâu, ai đọc, khi nào xóa.
+1. Which raw copies are actually necessary.
+2. Each system storing only **metadata or reference IDs** when sufficient.
+3. Dedicated TTLs for caches, queues, DLQs, quarantine, logs, and backups.
+4. Limits on retry counts, message age, and dead-letter retention.
+5. Not recording raw requests/responses in tracing/observability by default.
+6. Not broadcasting raw payloads over the event bus when minimal attributes suffice for consumers.
+7. A lifecycle inventory: where data lives, who reads it, and when it is deleted.
 
-**Data minimization giảm cả chi phí lẫn số đường dữ liệu có thể bị diễn giải sai**.
+**Data minimization reduces both cost and the number of paths where data can be misinterpreted**.
 
-## 8. Retention không giống backup và không giống delete ngay
+## 8. Retention Is Neither Backup Nor Immediate Deletion
 
-Một record có thể có:
+A record may have:
 
-- **Active retention:** được ứng dụng thường xuyên đọc.
-- **Quarantine retention:** chờ scan/triage, quyền truy cập hẹp.
-- **Forensic retention:** bằng chứng cần giữ có hạn và lý do.
-- **Backup retention:** bản sao theo chính sách khôi phục.
-- **Legal hold:** ngoại lệ có thẩm quyền để ngừng xóa trong một phạm vi.
-- **Tombstone/metadata retention:** giữ ID và trạng thái đã xóa để đồng bộ.
+- **Active retention:** regularly read by the application.
+- **Quarantine retention:** awaiting scanning/triage, narrow access permissions.
+- **Forensic retention:** evidence kept for a bounded period and documented reason.
+- **Backup retention:** copies per recovery policy.
+- **Legal hold:** authorized exception halting deletion within a defined scope.
+- **Tombstone/metadata retention:** keeping ID and deleted status for synchronization.
 
-Một API có thể ngừng cho người dùng tải record ngay sau khi delete request, nhưng bytes còn ở backup tới hết chu kỳ retention. **Không tuyên bố “đã xóa hoàn toàn mọi bản sao” nếu hệ thống chưa làm được**.
+An API can stop letting users download a record right after a delete request, while bytes remain in backups until the backup retention cycle expires. **Never claim "all copies permanently deleted" if the system cannot guarantee it**.
 
-### Mô hình trạng thái
+### State model
 
 ```mermaid
 stateDiagram-v2
@@ -271,48 +271,48 @@ stateDiagram-v2
     DELETED --> [*]
 ```
 
-Mỗi chuyển trạng thái cần **authorization, idempotency và audit** phù hợp. `HELD` chỉ dùng khi có căn cứ hợp lệ; không biến nó thành cách giữ mọi dữ liệu mãi mãi.
+Each state transition requires appropriate **authorization, idempotency, and auditing**. `HELD` is used only with valid grounds; do not turn it into a way to retain everything forever.
 
-## 9. Thiết kế retention matrix theo loại dữ liệu
+## 9. Designing a Retention Matrix by Data Type
 
-| Loại dữ liệu | Mục đích | Độ nhạy | Lưu thô? | Hạn mức/retention minh họa |
+| Data type | Purpose | Sensitivity | Store raw? | Illustrative limit/retention |
 | --- | --- | --- | --- | --- |
-| HTTP body của API profile | Validate và update | Có PII | Thông thường không | Chỉ trong request |
-| Webhook body đã verify | Chống replay/điều tra | Có thể nhạy | Có điều kiện | Ngày, không vô hạn |
-| Audit sự kiện approve | Truy vết quyết định | Nhạy | Không cần full payload | Theo chính sách audit |
-| Search term | Kết quả tìm kiếm | Có PII | Thường không | Request scope; metrics tổng hợp |
-| User comment | Nội dung nghiệp vụ | Có thể nhạy | Lưu text có kiểm soát | Theo lifecycle comment |
-| Multipart upload | Scan và xử lý | Cao | Có, trong quarantine | Bounded TTL + size |
-| Raw parser exception | Debug | Có thể lộ secrets | Không | Sanitized error code |
-| Prompt/LLM input | Sinh kết quả | Có thể nhạy | Có điều kiện | Token/byte cap + hạn mức hợp đồng |
-| DLQ payload | Khắc phục sự cố | Thường nhạy | Có điều kiện | Bounded messages + age |
-| Backup snapshot | Khôi phục | Cao | Có | Policy backup riêng |
+| Profile API HTTP body | Validate and update | Contains PII | Typically no | Request scope only |
+| Verified webhook body | Anti-replay/investigation | Possibly sensitive | Conditionally | Days, not indefinitely |
+| Approval audit event | Trace decision | Sensitive | Full payload unnecessary | Per audit policy |
+| Search term | Search results | Contains PII | Typically no | Request scope; aggregated metrics |
+| User comment | Business content | Possibly sensitive | Store text under controls | Per comment lifecycle |
+| Multipart upload | Scan and process | High | Yes, in quarantine | Bounded TTL + size |
+| Raw parser exception | Debugging | May leak secrets | No | Sanitized error code |
+| Prompt/LLM input | Generate output | Possibly sensitive | Conditionally | Token/byte cap + contract limits |
+| DLQ payload | Troubleshooting | Often sensitive | Conditionally | Bounded messages + age |
+| Backup snapshot | Recovery | High | Yes | Dedicated backup policy |
 
-**Không dùng con số retention trong bảng làm mặc định cho mọi tổ chức.** Cần dựa trên phân loại dữ liệu, nhu cầu thực, quy định áp dụng và chính sách đã phê duyệt.
+**Do not treat retention numbers in this table as defaults for every organization.** Base them on data classification, actual need, applicable regulations, and approved policies.
 
-## 10. Raw request logging là điểm rò rỉ phổ biến
+## 10. Raw Request Logging Is a Common Leak Point
 
 Anti-pattern:
 
 ```javascript
-// KHÔNG NÊN: log toàn bộ HTTP body, kể cả token/PII.
+// DO NOT: log entire HTTP body, including tokens/PII.
 logger.info({
   request: req.body,
   headers: req.headers
 });
 ```
 
-Rủi ro:
+Risks:
 
-- Access tokens/cookies/API keys trong log.
-- Tên, email, địa chỉ, file contents hoặc prompt nhạy cảm.
-- Log ingestion bill tăng theo input, tạo DoS thứ cấp.
-- Stored log injection/CRLF khi log viewer xử lý sai.
-- Rộng quyền xem log hơn quyền xem dữ liệu nghiệp vụ.
-- Thời gian lưu log khác retention của dữ liệu gốc.
-- Bản sao xuất hiện trong SIEM, APM, tracing và alert payload.
+- Access tokens/cookies/API keys in logs.
+- Names, emails, addresses, file contents, or sensitive prompts.
+- Log ingestion bills scaling with input, creating secondary DoS.
+- Stored log injection/CRLF if log viewers mishandle output.
+- Broader permissions to view logs than to view business data.
+- Log retention differing from original data retention.
+- Copies appearing in SIEM, APM, tracing, and alert payloads.
 
-Thay bằng structured metadata **do server sinh**:
+Replace with **server-generated** structured metadata:
 
 ```javascript
 logger.info({
@@ -326,22 +326,22 @@ logger.info({
 });
 ```
 
-`req.requestId`/`req.auth` ở đây là context **đã xác minh** được middleware tạo, không lấy user-provided IDs làm source of truth.
+`req.requestId`/`req.auth` here are **verified** contexts created by middleware, never taking user-supplied IDs as sources of truth.
 
-**Structured logging không tự giải quyết PII**: phải quyết định field nào được phép log, cách redaction, sampling và retention.
+**Structured logging does not automatically solve PII**: you must decide which fields may be logged, redaction rules, sampling, and retention.
 
-## 11. Input không tin cậy đi vào log cũng là một sink
+## 11. Untrusted Input Entering Logs Is Also a Sink
 
-Một request header có thể chứa CR/LF hoặc chuỗi điều khiển được serialize khác nhau tùy server; một field text có thể chứa newline dưới dạng JSON escapes.
+A request header can contain CR/LF or control sequences serialized differently across servers; a text field can contain newlines via JSON escapes.
 
-Không nên nối raw string vào log line:
+Do not concatenate raw strings into log lines:
 
 ```javascript
-// KHÔNG NÊN:
+// DO NOT:
 logger.warn("Invalid payload: " + rawInput);
 ```
 
-Tốt hơn:
+Better:
 
 ```javascript
 logger.warn({
@@ -353,51 +353,51 @@ logger.warn({
 });
 ```
 
-Không log raw input chỉ để “ngày mai dễ debug”, vì log có thể:
+Do not log raw input just so "debugging tomorrow is easier," because logs can:
 
-- Bị làm giả dòng/nhãn nếu viewer không escape.
-- Được index, search hoặc xuất CSV, rồi trở thành dữ liệu chưa tin cậy ở sink khác.
-- Chứa secrets/PII không được phân quyền chặt.
-- Bị lưu dài hơn dữ liệu gốc.
+- Have lines/labels forged if viewers do not escape.
+- Be indexed, searched, or exported to CSV, becoming untrusted data in another sink.
+- Contain secrets/PII without strict access controls.
+- Be retained longer than the original data.
 
-Nếu cần trích một đoạn để điều tra, phải có **quy trình redaction/permission/retention được duyệt**, không tự thêm `rawPayload` vào mọi event.
+If capturing an excerpt for investigation is necessary, follow an **approved redaction/permission/retention process**, rather than blindly attaching `rawPayload` to every event.
 
-## 12. Lưu raw data có mục đích hợp lệ
+## 12. Storing Raw Data for Legitimate Purposes
 
-Không phải lúc nào cũng phải bỏ raw payload. Một số trường hợp yêu cầu **fidelity**:
+Raw payloads do not always have to be discarded. Some scenarios require **fidelity**:
 
-- **Webhook signature verification:** HMAC/chữ ký thường dựa trên **exact original bytes** trước parse.
-- **Legal/forensic evidence:** Cần giữ payload nguyên vẹn theo quy trình chứng cứ.
-- **Debug/replay có kiểm soát:** Cần reproducer cho lỗi protocol/serializer.
-- **Compliance retention:** Có quy định cụ thể về hồ sơ gốc.
-- **Data pipeline reprocessing:** Cần raw event cho một khoảng thời gian ngắn để khôi phục lỗi ETL.
+- **Webhook signature verification:** HMAC/signatures typically depend on **exact original bytes** prior to parsing.
+- **Legal/forensic evidence:** Payload must remain intact per evidence procedures.
+- **Controlled debugging/replay:** Reproducer needed for protocol/serializer bugs.
+- **Compliance retention:** Specific regulations governing original records.
+- **Data pipeline reprocessing:** Short-term raw events needed for ETL failure recovery.
 
-Khi buộc phải lưu:
+When storing raw copies is unavoidable:
 
-1. Có **purpose** và owner rõ ràng.
-2. Đặt per-item size cap và TTL/retention.
-3. Tách restricted raw store khỏi business DB/ứng dụng hiển thị.
-4. Mã hóa và kiểm soát access theo role/service identity.
-5. Giữ content type, checksum, received timestamp, provenance.
-6. Không lưu credentials/sensitive headers ngoài phạm vi bắt buộc.
-7. Có revoke/delete/hold policy, audit và kiểm soát export.
-8. Chỉ render/download qua endpoint đã phân quyền.
-9. Không tự động parse/replay raw payload vào production.
-10. Không gắn nhãn “trusted” cho dữ liệu chỉ vì chữ ký nguồn đã đúng.
+1. Have an explicit **purpose** and owner.
+2. Enforce per-item size caps and TTL/retention.
+3. Isolate the restricted raw store from the business DB and ordinary UIs.
+4. Encrypt and restrict access by role/service identity.
+5. Preserve content type, checksum, received timestamp, and provenance.
+6. Never store credentials/sensitive headers beyond strict necessity.
+7. Maintain revoke/delete/hold policies, auditing, and export controls.
+8. Permit rendering/downloading only through authorized endpoints.
+9. Never automatically parse/replay raw payloads into production.
+10. Never mark data "trusted" solely because the source signature verified.
 
-**Verified origin** chứng minh nguồn hoặc tính toàn vẹn theo scheme, **không chứng minh mọi field an toàn khi được diễn giải bởi interpreter khác**.
+**Verified origin** proves source or integrity under a scheme; **it does not prove every field is safe when interpreted by another interpreter**.
 
-## 13. Webhook: xác minh chữ ký trên raw bytes rồi mới quyết định lưu
+## 13. Webhooks: Verify Signature on Raw Bytes Before Deciding to Store
 
-Quy trình:
+Workflow:
 
 ```mermaid
 flowchart TD
-    A[Webhook HTTP body] --> B[Byte limit trước parse]
-    B --> C[HMAC/signature verify trên raw bytes]
+    A[Webhook HTTP body] --> B[Byte limit before parse]
+    B --> C[HMAC/signature verify on raw bytes]
     C --> D{Valid signature + timestamp?}
-    D -->|Không| E[Reject + minimal audit]
-    D -->|Có| F[Parse with limits + schema]
+    D -->|No| E[Reject + minimal audit]
+    D -->|Yes| F[Parse with limits + schema]
     F --> G[Idempotency/replay check]
     G --> H[Business operation]
     H --> I[Minimal metadata audit]
@@ -405,38 +405,38 @@ flowchart TD
     J --> K[TTL purge]
 ```
 
-**Chỉ giữ raw bytes trong memory theo cap** khi cần verify. Sau khi xác minh và parse, đừng mặc định lưu whole request vào DB và queue.
+**Hold raw bytes in memory within a cap only** when needed for verification. After verifying and parsing, do not store the entire request in the DB and queues by default.
 
-Chữ ký phải được verify trên **byte sequence đúng protocol quy định**; parse JSON rồi serialize lại có thể thay whitespace, key order hoặc Unicode escaping, làm sai chữ ký.
+Signatures must be verified over the **exact byte sequence specified by the protocol**; parsing JSON and re-serializing can alter whitespace, key order, or Unicode escaping, invalidating the signature.
 
-### Không nhầm “signature verified” với “authorization granted”
+### Do not confuse "signature verified" with "authorization granted"
 
-Một webhook đã verify vẫn cần:
+A verified webhook still needs:
 
 - Event type allowlist.
-- Schema và field-length validation.
+- Schema and field-length validation.
 - Idempotency/replay protection.
-- Kiểm tra tài nguyên/tenant liên quan.
-- Không cho raw fields quyết định SQL, file paths, shell args hoặc HTML.
-- Quota và rate policy cho đối tác.
+- Resource/tenant validation.
+- Preventing raw fields from dictating SQL, file paths, shell args, or HTML.
+- Partner quotas and rate policies.
 
-## 14. Dữ liệu từ database vẫn có thể gây second-order injection
+## 14. Data from the Database Can Still Cause Second-Order Injection
 
-Một hệ thống ghi lại `searchQuery` để tạo báo cáo về sau:
+A system logs `searchQuery` to build reports later:
 
 ```text
-Ngày 1: Client gửi searchQuery
+Day 1: Client sends searchQuery
    ↓
-DB lưu raw searchQuery
+DB stores raw searchQuery
    ↓
-Ngày 10: Batch job đọc searchQuery
+Day 10: Batch job reads searchQuery
    ↓
-Batch nối vào SQL / shell / template source
+Batch concatenates into SQL / shell / template source
    ↓
 Stored/second-order injection
 ```
 
-**Trì hoãn nhiều ngày không làm mất taint của input.** Những field cần review:
+**A multi-day delay does not remove input taint.** Fields to review:
 
 - Names, notes, descriptions, titles.
 - Uploaded filenames.
@@ -447,70 +447,70 @@ Stored/second-order injection
 - Support ticket comments.
 - AI-generated summaries/tool outputs.
 
-Tại mỗi lần đọc lại, hãy hỏi **dữ liệu được đưa vào interpreter nào?** Nếu chỉ cần hiển thị, dùng HTML text escaping; nếu query DB, parameter binding; nếu gọi process, fixed executable/argv; nếu tạo CSV, dùng CSV writer và spreadsheet formula policy.
+On every read, ask **which interpreter receives the data?** If displaying, use HTML text escaping; if querying DB, parameter binding; if spawning a process, fixed executable/argv; if generating CSV, use a CSV writer and spreadsheet formula policy.
 
-## 15. Đừng dùng HTML encoding để “làm sạch” raw data trước khi lưu
+## 15. Do Not Use HTML Encoding to "Clean" Raw Data Before Storage
 
-Giả sử raw comment:
+Suppose a raw comment is:
 
 ```text
 Lan & bạn <b>học</b>
 ```
 
-Nếu lưu trong DB thành:
+If stored in the DB as:
 
 ```text
 Lan &amp; bạn &lt;b&gt;học&lt;/b&gt;
 ```
 
-hệ thống có thể gặp:
+the system can encounter:
 
-- Double encoding khi HTML template autoescape.
-- JSON API trả entity text thay vì comment gốc.
-- CSV/export/email plain-text bị sai.
-- Dev thêm `html.unescape` rồi vô tình đưa raw HTML vào `innerHTML`.
-- Search/index so sánh không nhất quán.
+- Double encoding when HTML templates autoescape.
+- JSON APIs returning entity text instead of the original comment.
+- Broken CSV/exports/plain-text emails.
+- Developers adding `html.unescape` and accidentally feeding raw HTML to `innerHTML`.
+- Inconsistent search/index matching.
 
-**Lưu dữ liệu đúng ngữ nghĩa trong phạm vi cần thiết**, không HTML-encode ở storage như một quy tắc chung.
+**Store semantically accurate data within necessary bounds**, without HTML-encoding at storage as a general rule.
 
-Ngược lại, điều này **không có nghĩa** giữ mọi bản raw vĩnh viễn. Tách:
+Conversely, this **does not mean** keeping every raw copy forever. Separate:
 
-- **Business text:** Giá trị cần cho tính năng, có loại, length, ownership và lifecycle.
-- **Transport raw bytes:** Chỉ giữ nếu cần debug/signature/evidence, với TTL riêng.
-- **Output representation:** Encode đúng HTML/CSV/JSON/SQL sink khi sử dụng.
+- **Business text:** values needed for features, with type, length, ownership, and lifecycle.
+- **Transport raw bytes:** kept only if required for debug/signature/evidence, with a dedicated TTL.
+- **Output representation:** encoded per HTML/CSV/JSON/SQL sink at use time.
 
-## 16. Tại output, không tin dữ liệu chỉ vì nguồn là “internal”
+## 16. At Output, Do Not Trust Data Just Because the Source Is "Internal"
 
-Những biểu diễn được coi là “internal” nhưng có nguồn gốc ngoài:
+Representations considered "internal" that still originate externally:
 
-- Nội dung trong DB đã được import.
-- Bản ghi cache từ API.
-- Payload trong message queue, kể cả DLQ.
-- Raw object từ bucket nội bộ.
-- Markdown đã qua một renderer khác.
-- Giá trị từ analytics/BI dashboard.
-- AI-generated note hoặc chatbot answer.
-- Dữ liệu support/admin tự nhập.
+- Imported DB contents.
+- Cache entries from APIs.
+- Payloads in message queues, including DLQs.
+- Raw objects from internal buckets.
+- Markdown passed through another renderer.
+- Values from analytics/BI dashboards.
+- AI-generated notes or chatbot answers.
+- Data entered by support/admin staff.
 
-Dữ liệu này có thể chuyển sang:
+This data may flow into:
 
-| Sink sau cùng | Bảo vệ phù hợp |
+| Final sink | Appropriate defense |
 | --- | --- |
-| HTML text | Autoescaping hoặc `textContent` |
-| Quoted HTML attribute | Attribute encoder + attribute name cố định |
+| HTML text | Autoescaping or `textContent` |
+| Quoted HTML attribute | Attribute encoder + fixed attribute name |
 | URL | URL parser + scheme/host policy |
 | SQL/NoSQL | Prepared statements/typed queries |
 | Shell | Fixed executable + argument array |
 | CSV | CSV writer + formula-injection policy |
-| Template/expression | Không compile untrusted source |
-| Log | Structured serialization, redaction và limits |
-| AI tool | Trust boundaries + authorization trước side effects |
+| Template/expression | Never compile untrusted source |
+| Log | Structured serialization, redaction, and limits |
+| AI tool | Trust boundaries + authorization before side effects |
 
-**String limits, TTL và redaction không thay thế những kỹ thuật bảo vệ theo ngữ cảnh này.**
+**String limits, TTLs, and redaction do not replace these contextual defenses.**
 
-## 17. Giới hạn dữ liệu nằm trong arrays, batches và collections
+## 17. Limiting Data Inside Arrays, Batches, and Collections
 
-Một request có thể có từng item nhỏ nhưng số lượng items cực lớn:
+A request may have small individual items yet an enormous item count:
 
 ```json
 {
@@ -521,26 +521,26 @@ Một request có thể có từng item nhỏ nhưng số lượng items cực l
 }
 ```
 
-Hạn mức nên bao phủ:
+Limits should cover:
 
-- `maxItems`/count của arrays.
+- Array `maxItems`/counts.
 - `maxProperties`/object shape.
-- Độ sâu JSON và số string tokens.
-- Tổng bytes input, không chỉ mỗi string.
-- Số DB writes, cache keys, queue messages.
-- Số API calls/notifications/jobs tạo ra từ một request.
-- Quota batch theo actor/tenant.
+- JSON nesting depth and string token counts.
+- Total input bytes, not just individual strings.
+- Number of DB writes, cache keys, queue messages.
+- Number of API calls/notifications/jobs spawned from a single request.
+- Batch quotas per actor/tenant.
 - Concurrency/backpressure.
 
-Nếu nhận 10.000 events trong một request rồi tạo một message cho mỗi item, **per-field `maxLength` không ngăn queue amplification**.
+If 10,000 events arrive in one request and spawn one message per item, **per-field `maxLength` does not prevent queue amplification**.
 
 ### Bulk APIs
 
-Một bulk operation nên có `maxBatchSize`, per-item validation, atomicity/idempotency policy, quota reservation và xử lý **partial failures** rõ. Không giữ cả batch raw khi chỉ cần metadata cho từng item.
+A bulk operation needs `maxBatchSize`, per-item validation, atomicity/idempotency policies, quota reservation, and explicit **partial failure** handling. Do not retain the whole raw batch when only per-item metadata is needed.
 
-## 18. Input lớn và dữ liệu được nhân bản qua retries
+## 18. Large Inputs and Data Duplicated via Retries
 
-Queue retries có thể biến một raw payload thành nhiều bản sao:
+Queue retries can turn one raw payload into many copies:
 
 ```text
 Input event
@@ -553,56 +553,56 @@ Input event
   → archive/backup
 ```
 
-Để không lưu vô hạn:
+To avoid indefinite storage:
 
-1. Giới hạn kích thước message và số lần retry.
-2. Có maximum message age/retry deadline.
-3. Dùng exponential backoff/jitter trong phạm vi được phép.
-4. Dead-letter queue có retention và quota riêng.
-5. Với dữ liệu lớn, queue chỉ mang **opaque object ID** và payload được lưu trong restricted storage có TTL.
-6. Consumer phải xác minh auth/service identity và schema, không tin “đã ở queue” là an toàn.
-7. Re-drive không được bỏ qua idempotency hoặc output-sink protections.
-8. Có metrics về retry attempts, DLQ age, expired objects và quota pressure.
+1. Cap message size and retry attempts.
+2. Enforce maximum message age/retry deadlines.
+3. Use exponential backoff/jitter within allowed limits.
+4. Give dead-letter queues dedicated retention and quotas.
+5. For large payloads, let queues carry only an **opaque object ID** while payloads sit in restricted storage with a TTL.
+6. Consumers must verify auth/service identity and schemas, never assuming "already in the queue" means safe.
+7. Re-drives must never bypass idempotency or output-sink protections.
+8. Emit metrics on retry attempts, DLQ age, expired objects, and quota pressure.
 
-**Không coi DLQ là kho lưu trữ lâu dài mặc định.** Đó là nơi xử lý lỗi có kiểm soát, có owner và lịch dọn.
+**Do not treat the DLQ as a default long-term archive.** It is a controlled error-handling area with an owner and cleanup schedule.
 
-## 19. Quota theo tenant và rate limits: kiểm soát tổng, không chỉ từng request
+## 19. Per-Tenant Quotas and Rate Limits: Control Totals, Not Only Single Requests
 
-Một request 32 KiB là nhỏ; nhưng một tenant gửi 100 request/giây liên tục có thể tiêu tốn hàng trăm GiB dữ liệu/tháng nếu mọi body được lưu.
+A 32 KiB request is small; yet a tenant sending 100 requests/second continuously can consume hundreds of GiB/month if every body is stored.
 
-Chính sách cần phân biệt:
+Policies must distinguish:
 
-| Loại quota | Cách đo | Mục tiêu |
+| Quota type | Measurement | Goal |
 | --- | --- | --- |
-| Per-request | Bytes, field length, items | Chặn payload vượt ngưỡng |
-| Rate | Request/giây/phút | Chặn flood vào API |
-| Concurrent work | Số task đang chạy | Chặn CPU/RAM/IO overload |
-| Per-tenant storage | Bytes và object count | Giữ cân bằng tài nguyên |
-| Per-user | Objects/bytes trong thời hạn | Chống một account abuse |
-| Per-feature | Attachment, comment, search, import | Phù hợp giá trị nghiệp vụ |
-| Queue/DLQ | Messages, age, bytes | Tránh backlog không giới hạn |
-| Retention | Độ tuổi bản raw | Dọn dữ liệu không còn cần |
-| Output/export | Response bytes, rows, time | Tránh amplification khi đọc |
+| Per-request | Bytes, field lengths, items | Reject oversized payloads |
+| Rate | Requests/sec/min | Block API floods |
+| Concurrent work | Active tasks | Prevent CPU/RAM/IO overload |
+| Per-tenant storage | Bytes and object count | Maintain resource fairness |
+| Per-user | Objects/bytes over window | Prevent single-account abuse |
+| Per-feature | Attachments, comments, searches, imports | Align with business value |
+| Queue/DLQ | Messages, age, bytes | Prevent unbounded backlogs |
+| Retention | Age of raw copies | Purge unneeded data |
+| Output/export | Response bytes, rows, duration | Prevent read amplification |
 
-**Không tin `tenantId` từ request body để tính quota**. Tenant/actor phải được lấy từ authenticated context hoặc service identity đã kiểm chứng.
+**Never trust `tenantId` from the request body for quota accounting**. Tenant/actor must come from authenticated context or verified service identity.
 
-### Quota reservation trước khi ghi
+### Quota reservation before writing
 
-Một flow mạnh:
+A strong flow:
 
-1. Xác thực caller và kiểm tra quyền tạo resource.
-2. Tính/bound bytes dự kiến; body streaming vẫn có hard cap.
-3. **Reserve quota** bằng thao tác đồng bộ/atomic.
-4. Ghi object trong khu vực private.
-5. Xác minh bytes thực và finalize quota.
-6. Nếu thất bại, rollback/reconcile reservation và cleanup object.
-7. Khi xóa object, giải phóng quota **chỉ khi trạng thái đã được kiểm chứng**.
+1. Authenticate caller and verify permission to create the resource.
+2. Compute/bound expected bytes; body streaming still enforces a hard cap.
+3. **Reserve quota** via synchronous/atomic operation.
+4. Write object in a private area.
+5. Verify actual bytes and finalize quota.
+6. On failure, roll back/reconcile reservation and clean up the object.
+7. On deletion, release quota **only after state is verified**.
 
-Chỉ `SELECT current_usage` rồi `INSERT object` ở hai request đồng thời có thể vượt quota nếu không có locking/conditional update.
+Doing `SELECT current_usage` then `INSERT object` across two concurrent requests can exceed quota without locking/conditional updates.
 
-## 20. Byte cap và timeout phải áp trước khi cấp phát dữ liệu lớn
+## 20. Byte Caps and Timeouts Must Apply Before Large Allocations
 
-Một API nhận payload dạng JSON nên có nhiều lớp:
+A JSON-accepting API should have multiple layers:
 
 ```mermaid
 flowchart TD
@@ -618,23 +618,23 @@ flowchart TD
     C --> J
 ```
 
-Đọc request body **sau** khi mọi middleware đã buffer không giới hạn sẽ quá muộn. Cần kiểm tra thứ tự middleware/decoder và đường direct-origin bypass.
+Checking request body size **after** middleware has buffered it unboundedly is too late. Verify middleware/decoder ordering and direct-origin bypass paths.
 
-### Giới hạn nén
+### Compression limits
 
-Nếu nhận `Content-Encoding: gzip`, compressed bytes có thể nhỏ hơn nhiều so với nội dung giải nén. Nếu hỗ trợ nén:
+If accepting `Content-Encoding: gzip`, compressed bytes can be far smaller than uncompressed content. If compression is supported:
 
-- Cap compressed bytes theo transport.
-- Cap **decompressed bytes** trước JSON parse.
-- Giới hạn CPU/time/compression ratio khi cần.
-- Không ghi expanded raw JSON vào logs.
-- Kiểm tra parser vẫn có depth/token limits.
+- Cap compressed bytes at transport level.
+- Cap **decompressed bytes** before JSON parsing.
+- Limit CPU/time/compression ratios where needed.
+- Never write expanded raw JSON to logs.
+- Ensure the parser still enforces depth/token limits.
 
-Không dựa duy nhất `Content-Length` vì request có thể chunked hoặc header thiếu.
+Do not rely solely on `Content-Length`, as requests may be chunked or omit the header.
 
-## 21. Node.js/Express: nhận JSON có giới hạn và lưu fields tối thiểu
+## 21. Node.js/Express: Bounded JSON Ingestion and Minimal Field Storage
 
-Ví dụ dùng Express và Ajv để nhận ghi chú nội bộ. Các service `requireAuthenticatedUser` và `notesService` là interfaces ứng dụng, không phải built-in:
+Example using Express and Ajv for internal notes. `requireAuthenticatedUser` and `notesService` are application interfaces, not built-in:
 
 ```javascript
 import express from "express";
@@ -642,12 +642,12 @@ import Ajv from "ajv";
 
 const app = express();
 
-// Body parser phải chạy TRƯỚC route nhận JSON.
+// Body parser must run BEFORE JSON-accepting routes.
 app.use(express.json({
   limit: "32kb",
   strict: true,
   type: "application/json",
-  inflate: false  // Từ chối request body compressed ở parser này.
+  inflate: false  // Reject compressed request bodies at this parser.
 }));
 
 const ajv = new Ajv({
@@ -687,7 +687,7 @@ app.post("/api/notes", requireAuthenticatedUser, async (req, res, next) => {
       body: req.body.body
     });
 
-    // Không log raw body hoặc clone request vào bảng audit.
+    // Do not log raw body or clone request into audit table.
     logger.info({
       event_type: "note.created",
       tenant_id: principal.tenantId,
@@ -712,23 +712,23 @@ app.use((err, _req, res, next) => {
 });
 ```
 
-Trong ví dụ, `inflate: false` là lựa chọn **không chấp nhận body compressed**. Nếu sản phẩm cần compression, chọn middleware có **inflated-size cap** thay vì đơn giản tin `limit` của proxy đo compressed bytes. Các limits cụ thể còn phải được xác nhận theo Express/body-parser version.
+In this example, `inflate: false` reflects choosing **not to accept compressed bodies**. If the product needs compression, select middleware enforcing an **inflated-size cap** rather than trusting a proxy `limit` measuring only compressed bytes. Specific limits must also be verified against the Express/body-parser version.
 
-**Điểm thiết kế:**
+**Design points:**
 
-- HTTP body cap **khác** Ajv field maxLength.
-- `additionalProperties: false` giúp ngăn client nhét thêm trường như `role`/`rawRequest`.
-- Không lưu `req.body` nguyên object vào cột `raw_payload`.
-- `title`/`body` vẫn là data chưa tin cậy khi render HTML, không dùng `innerHTML`.
-- AuthN/AuthZ và tenant quotas phải có trong `notesService`.
-- `logger` chỉ ghi metadata được allowlist.
-- Response không echo input khi validation fail.
+- HTTP body cap **differs** from Ajv field `maxLength`.
+- `additionalProperties: false` stops clients from injecting extra fields like `role`/`rawRequest`.
+- Never store the raw `req.body` object in a `raw_payload` column.
+- `title`/`body` remain untrusted data when rendered to HTML; do not use `innerHTML`.
+- AuthN/AuthZ and tenant quotas must be enforced inside `notesService`.
+- `logger` records only allowlisted metadata.
+- Responses do not echo input on validation failure.
 
-Đây là mẫu giáo dục, không phải endpoint production hoàn chỉnh: còn cần kiểm soát rate, concurrency, DB timeout, transaction và CSRF khi phù hợp.
+This is an educational example, not a complete production endpoint: rate controls, concurrency limits, DB timeouts, transactions, and CSRF where applicable are still needed.
 
-## 22. Node.js: webhook cần raw bytes để xác minh chữ ký, không nhất thiết lưu lâu
+## 22. Node.js: Webhooks Need Raw Bytes to Verify Signatures, Not Necessarily Long Retention
 
-Ví dụ tối giản một webhook dùng HMAC-SHA256. **Đây là minh họa một protocol giả định**: scheme chính thức của provider có thể có format, timestamp, canonicalization, algorithm và rotation rules khác; phải tuân theo spec của provider.
+Minimal webhook example using HMAC-SHA256. **This illustrates a hypothetical protocol**: an official provider scheme may have different formats, timestamps, canonicalization, algorithms, and rotation rules; follow the provider's spec.
 
 ```javascript
 import crypto from "node:crypto";
@@ -774,8 +774,8 @@ webhookApp.post(
       // Atomic idempotency + scoped business update.
       await paymentService.applyVerifiedEvent(validated.value);
 
-      // Lưu eventId/status/hash theo business need, KHÔNG
-      // mặc định lưu raw request body vô hạn.
+      // Store eventId/status/hash per business need, DO NOT
+      // store raw request body indefinitely by default.
       return res.sendStatus(204);
     } catch (err) {
       return next(err);
@@ -784,29 +784,29 @@ webhookApp.post(
 );
 ```
 
-Các thành phần `paymentWebhookSecret`, `validatePaymentEvent`, `paymentService` là ứng dụng cung cấp. Trong production còn cần:
+`paymentWebhookSecret`, `validatePaymentEvent`, and `paymentService` are application-provided. In production, also require:
 
-- Verify timestamp freshness/replay window theo provider.
+- Verifying timestamp freshness/replay window per provider.
 - Key rotation, secret storage, signature format validation.
-- Strict JSON size/depth/schema và UTF-8 policy.
-- Idempotency key có unique constraint.
+- Strict JSON size/depth/schema and UTF-8 policies.
+- Idempotency key backed by a unique constraint.
 - Mapping event→tenant/resource authorization.
-- Không lưu signature secret hoặc raw Authorization headers.
-- Đồng bộ state/transaction và xử lý retry responses theo provider.
-- **Đảm bảo `express.raw` nhận đúng original bytes**: nếu có middleware parse/alter body trước đó, signature có thể sai. Thứ tự route/middleware quan trọng.
-- Xử lý errors bằng status codes không lộ secret/stack.
+- Never storing signature secrets or raw `Authorization` headers.
+- State/transaction synchronization and handling retry responses per provider.
+- **Ensuring `express.raw` receives the exact original bytes**: if earlier middleware parses/alters the body, signature verification can fail. Route/middleware order matters.
+- Handling errors with status codes that leak neither secrets nor stack traces.
 
-**Điểm bài học:** Raw bytes là công cụ xác minh trong một bước cụ thể; điều đó không có nghĩa mọi request body phải được giữ lại trong storage không giới hạn.
+**Lesson point:** Raw bytes are a verification artifact in one specific step; that does not mean every request body must be retained in unbounded storage.
 
-## 23. Node.js: xử lý text và output vẫn phải theo sink
+## 23. Node.js: Handling Text and Output Still Depends on the Sink
 
-Một ghi chú lưu trong DB có nội dung:
+A note stored in the DB contains:
 
 ```text
-<b>Báo cáo</b> & lịch làm việc
+<b>Report</b> & work schedule
 ```
 
-Ghi chú có thể **hợp lệ** vì sản phẩm cho phép ký tự `<`/`>` trong text. Khi hiển thị:
+The note can be **valid** because the product permits `<`/`>` characters in text. When displaying:
 
 ```javascript
 const note = await api.getNote(noteId);
@@ -815,20 +815,20 @@ const paragraph = document.createElement("p");
 paragraph.textContent = note.body;
 ```
 
-Không nên:
+Avoid:
 
 ```javascript
-// KHÔNG AN TOÀN: data trong DB không tự trusted.
+// UNSAFE: data in the DB is not automatically trusted.
 paragraph.innerHTML = note.body;
 ```
 
-Khi tìm kiếm note trong DB, dùng parameterized query; khi export CSV, dùng CSV writer và formula policy; khi gửi email HTML, dùng template autoescape.
+When searching notes in the DB, use parameterized queries; when exporting CSV, use a CSV writer and formula policy; when sending HTML emails, use template autoescaping.
 
-**Retention, size cap và output encoding là các lớp bổ sung, không phải các lựa chọn thay nhau.**
+**Retention, size caps, and output encoding are complementary layers, not interchangeable alternatives.**
 
-## 24. SQL schema: tách business record khỏi restricted raw snapshot
+## 24. SQL Schema: Separating Business Records from Restricted Raw Snapshots
 
-Ví dụ PostgreSQL schema minh họa:
+Illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE business_notes (
@@ -863,19 +863,19 @@ CREATE INDEX raw_event_snapshots_expiry_idx
   WHERE legal_hold = FALSE AND status IN ('QUARANTINED', 'ACTIVE');
 ```
 
-**Schema chỉ là ví dụ.** Kích thước `octet_length` là **bytes theo biểu diễn DB**, không phải JSON Schema code points; app vẫn phải validate business length.
+**Schema is illustrative only.** `octet_length` measures **bytes in DB representation**, not JSON Schema code points; the app must still validate business lengths.
 
-Phân tách này giúp:
+This separation ensures:
 
-- Business DB không cần lưu mọi raw HTTP body.
-- Raw snapshot có purpose, TTL và trạng thái.
-- Dễ áp access policy riêng cho restricted store.
-- Cleanup queries tìm được các records quá hạn.
-- Không dùng blob/raw payload như một cột mặc định trong mọi business table.
+- Business DB does not need to retain every raw HTTP body.
+- Raw snapshots have explicit purpose, TTL, and status.
+- Separate access policies are easy to apply to the restricted store.
+- Cleanup queries efficiently locate expired records.
+- Blob/raw payloads do not become a default column on every business table.
 
-**Một cột `expires_at` không tự xóa dữ liệu.** Cần worker/lifecycle và test; backups, replicas và object versions có retention riêng.
+**An `expires_at` column does not delete data by itself.** A worker/lifecycle process and tests are required; backups, replicas, and object versions have their own retention.
 
-## 25. Atomic quota reservation: tránh race khi nhiều request cùng ghi
+## 25. Atomic Quota Reservation: Avoiding Races When Multiple Requests Write Simultaneously
 
 Anti-pattern:
 
@@ -883,12 +883,12 @@ Anti-pattern:
 Request A: SELECT used_bytes = 90
 Request B: SELECT used_bytes = 90
 Quota limit = 100
-A ghi 8 bytes
-B ghi 8 bytes
-Tổng = 106, quota bị vượt
+A writes 8 bytes
+B writes 8 bytes
+Total = 106, quota exceeded
 ```
 
-Một ví dụ SQL conditional update:
+Illustrative SQL conditional update:
 
 ```sql
 UPDATE tenant_storage_quota
@@ -899,32 +899,32 @@ WHERE tenant_id = :authenticated_tenant_id
 RETURNING tenant_id, reserved_bytes;
 ```
 
-Ứng dụng phải kiểm tra **có row được cập nhật không**. Parameters được bind bằng driver, không nối SQL string; `tenant_id` lấy từ authenticated context.
+The application must verify **whether a row was updated**. Parameters are bound by the driver, never concatenated into SQL strings; `tenant_id` comes from authenticated context.
 
-Cần thiết kế thêm:
+Additional design needs:
 
-1. Giới hạn per-item trước reservation.
-2. Transaction isolation/row locking semantics được xác nhận.
-3. Giới hạn số objects và concurrent requests, không chỉ bytes.
-4. Khi upload thành công, chuyển `reserved_bytes` sang `used_bytes` bằng thao tác atomic.
-5. Khi upload fail, giải phóng reservation hoặc dùng idempotent reconciliation.
-6. Không cho một reservation stale giữ quota mãi mãi: có TTL.
-7. Tránh double-release khi retry/duplicate cleanup.
-8. Nếu object compression/transform làm đổi size, finalize theo bytes đo được.
-9. Chặn integer overflow/negative sizes và account for metadata/index overhead khi cần.
+1. Per-item limits enforced before reservation.
+2. Verified transaction isolation/row-locking semantics.
+3. Caps on object counts and concurrent requests, not only bytes.
+4. When upload succeeds, atomically convert `reserved_bytes` into `used_bytes`.
+5. When upload fails, release reservation or run idempotent reconciliation.
+6. Prevent stale reservations from holding quota forever: enforce a TTL.
+7. Avoid double-releasing on retries/duplicate cleanups.
+8. If object compression/transformation alters size, finalize using measured bytes.
+9. Guard against integer overflows/negative sizes and account for metadata/index overhead when needed.
 
-**Không coi phép cộng và SELECT bên ngoài transaction là đủ** khi có parallel writes.
+**Do not treat external arithmetic and a `SELECT` outside a transaction as sufficient** under parallel writes.
 
-## 26. TTL cleanup: trạng thái, batch và idempotency
+## 26. TTL Cleanup: States, Batching, and Idempotency
 
-Một cleanup worker nên xử lý theo batches thay vì `DELETE FROM raw_data WHERE expires_at < now()` quét/xóa một kho lớn không kiểm soát.
+A cleanup worker should process in batches rather than running an unbounded `DELETE FROM raw_data WHERE expires_at < now()` across a massive store.
 
-Phân thành hai pha:
+Split into two phases:
 
-1. **Claim:** Chọn các records quá hạn, không legal hold, đổi trạng thái sang `DELETING` bằng atomic transaction.
-2. **Delete:** Xóa object bytes từ storage; sau đó đánh dấu `DELETED` hoặc xóa metadata theo retention riêng.
+1. **Claim:** Select expired records without legal hold and transition status to `DELETING` inside an atomic transaction.
+2. **Delete:** Delete object bytes from storage; then mark `DELETED` or purge metadata per separate retention policy.
 
-Pseudo SQL cho bước claim (PostgreSQL):
+Pseudo-SQL for the claim step (PostgreSQL):
 
 ```sql
 WITH expired AS (
@@ -944,58 +944,58 @@ WHERE s.id = expired.id
 RETURNING s.id, s.tenant_id, s.object_key;
 ```
 
-**Sau claim phải có lease/attempt metadata hoặc một recovery process** để xử lý worker crash khi record kẹt ở `DELETING`. Đồng thời:
+**After claiming, track lease/attempt metadata or a recovery process** to handle worker crashes leaving records stuck in `DELETING`. Also:
 
-- Xác minh `object_key` luôn do server tạo và scope đúng.
-- Không cho cleanup worker có quyền đọc/ghi rộng hơn nhu cầu.
-- Delete object phải **idempotent**; “not found” sau retry có thể là trạng thái chấp nhận được.
-- Nếu legal hold được áp đồng thời với cleanup, cần định nghĩa thứ tự ưu tiên và synchronization policy, không chỉ đọc một flag cũ rồi xóa.
-- Có batch-size, rate limit, timeout và metrics.
-- Xem xét versioned object storage, replicas, backup lifecycle.
-- Reconcile metadata và object store trong crash/failure cases.
-- Audit việc xóa nhưng **không ghi bản raw bị xóa vào audit**.
+- Verify `object_key` is always server-generated and properly scoped.
+- Grant the cleanup worker no broader read/write permissions than required.
+- Object deletion must be **idempotent**; "not found" on retry can be an acceptable outcome.
+- If a legal hold is applied concurrently with cleanup, define precedence and synchronization policies rather than reading a stale flag and deleting.
+- Enforce batch sizes, rate limits, timeouts, and metrics.
+- Account for versioned object storage, replicas, and backup lifecycles.
+- Reconcile metadata and object store in crash/failure cases.
+- Audit deletions **without recording the deleted raw payload in the audit log**.
 
-**Dữ liệu quá TTL vẫn là dữ liệu chưa tin cậy** cho đến khi bị xóa; không mở nó ra cho admin bằng raw HTML “để xem trước”.
+**Expired data remains untrusted data** until deleted; never open it for admins as raw HTML "to preview."
 
-## 27. Database queries: xóa dữ liệu đúng tenant và đúng chính sách
+## 27. Database Queries: Deleting Data for the Right Tenant and Policy
 
-Không bao giờ nhận một raw `tenantId` từ job payload rồi dùng như nguồn duy nhất để truy cập toàn bộ storage.
+Never accept a raw `tenantId` from a job payload as the sole authority to access the entire storage.
 
-Ví dụ một service được cấp quyền cleanup có thể làm việc theo database-level scope, nhưng phải:
+For instance, a service authorized for cleanup may operate across database-level scope, yet must:
 
-- Xác minh service principal và policy cho cleanup.
-- Xác minh object key/metadata integrity.
-- Không dùng user-controlled ID làm filesystem path.
-- Không dynamic SQL/table name từ input.
-- Dùng parameter binding cho timestamps, IDs, status.
-- Có audit actor/service identity và số bản ghi đã xóa.
-- Không trả payload/raw object trong logs.
+- Verify service principal and cleanup policy.
+- Verify object key/metadata integrity.
+- Never use a user-controlled ID as a filesystem path.
+- Never generate dynamic SQL/table names from input.
+- Use parameter binding for timestamps, IDs, and statuses.
+- Audit actor/service identity and deleted record counts.
+- Never emit raw payloads/objects into logs.
 
-Nếu ứng dụng hỗ trợ legal holds, phân biệt người có quyền **tạo**, **gia hạn**, **gỡ** hold. Một boolean trong DB không tự thể hiện cơ chế phê duyệt hoặc kiểm toán.
+If the application supports legal holds, separate permissions to **place**, **extend**, and **release** holds. A boolean column in the DB does not itself enforce approval workflows or auditing.
 
-## 28. Object storage: TTL lifecycle không thay ứng dụng kiểm soát quyền
+## 28. Object Storage: TTL Lifecycles Do Not Replace Application Access Control
 
-Khi lưu raw payload trong S3-compatible/object storage:
+When storing raw payloads in S3-compatible/object storage:
 
-- Bucket/object mặc định **private**.
-- Block public access/IAM least privilege.
-- Server-generated opaque keys, không dùng original filename hoặc user-provided paths.
-- Metadata chứa tenant/purpose/expiry/checksum/size, nhưng không đưa PII vào key.
-- Có lifecycle rules cho temporary/quarantine/raw snapshots.
-- Có reconciliation nếu DB record và object khác nhau.
-- Nếu versioning bật, xóa current version có thể **không xóa mọi versions**; phải hiểu lifecycle của noncurrent versions.
-- Nếu dùng object-lock/legal hold, delete semantics chịu ràng buộc riêng.
-- Download chỉ qua authorization hoặc short-lived signed URL.
-- Không log raw signed URLs; URL bearer capability có thể bị chia sẻ.
-- CDN cache/replication/backup có chính sách giữ bản sao khác.
-- Không cho public links tới untrusted HTML/SVG/active content.
-- Đặt storage byte quotas và per-object size caps; lifecycle alone không giới hạn ingest rate.
+- Buckets/objects are **private** by default.
+- Block public access and enforce IAM least privilege.
+- Server-generated opaque keys; never use original filenames or user-supplied paths.
+- Metadata records tenant/purpose/expiry/checksum/size, avoiding PII inside keys.
+- Configure lifecycle rules for temporary/quarantine/raw snapshots.
+- Run reconciliation if DB records and objects diverge.
+- If versioning is enabled, deleting the current version may **not delete all versions**; understand noncurrent-version lifecycles.
+- If using object locks/legal holds, deletion semantics obey dedicated constraints.
+- Downloads occur only via authorization or short-lived signed URLs.
+- Never log raw signed URLs; bearer capability URLs can be shared.
+- CDN caches/replication/backups carry distinct retention policies.
+- Never allow public links to untrusted HTML/SVG/active content.
+- Enforce storage byte quotas and per-object size caps; lifecycle rules alone do not throttle ingest rate.
 
-**Tên bucket là “private” không chứng minh private** nếu ACL/IAM/CDN mapping cấu hình sai.
+**Naming a bucket "private" does not prove it is private** if ACL/IAM/CDN mappings are misconfigured.
 
-## 29. Python: stream input với hard cap thay vì lưu nguyên vô hạn
+## 29. Python: Stream Input with a Hard Cap Instead of Storing Unboundedly
 
-Một backend nhận raw body/file có thể dùng streaming có giới hạn. Ví dụ Python helper đọc từ **binary stream**:
+A backend receiving raw bodies/files can use bounded streaming. Python helper reading from a **binary stream**:
 
 ```python
 from typing import BinaryIO
@@ -1007,7 +1007,7 @@ class PayloadTooLarge(Exception):
     pass
 
 def read_bounded(stream: BinaryIO, limit: int = MAX_RAW_BYTES) -> bytes:
-    # Helper cho body nhỏ, cần giữ bytes để verify signature.
+    # Helper for small bodies needing raw bytes to verify signatures.
     if limit <= 0:
         raise ValueError("limit must be positive")
 
@@ -1026,20 +1026,20 @@ def read_bounded(stream: BinaryIO, limit: int = MAX_RAW_BYTES) -> bytes:
     return b"".join(chunks)
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Giới hạn bytes **khi đọc**, không đọc vô hạn rồi mới `len`.
-- Bounded list có tổng tối đa `limit`, nhưng vẫn có memory overhead và phải chọn limit phù hợp.
-- Nếu cần stream file lớn, **đừng giữ toàn bộ bytes trong memory**; stream tới restricted/quarantine storage với byte cap và content validation.
-- Hàm không xử lý concurrency, timeout hoặc HTTP body lifecycle; framework/gateway vẫn cần chính sách tương ứng.
-- Với `gzip`, cap này áp trên stream **được truyền vào**; nếu stream đã inflate, nó áp inflated bytes, còn compressed cap cần ở lớp khác.
-- Không log exception cùng raw chunks.
+- Bounds bytes **while reading**, not reading unboundedly before checking `len`.
+- The bounded list holds at most `limit` bytes, still incurring memory overhead so `limit` must be chosen carefully.
+- For large files, **do not hold all bytes in memory**; stream to restricted/quarantine storage with byte caps and content validation.
+- This function does not handle concurrency, timeouts, or HTTP body lifecycle; frameworks/gateways still need corresponding policies.
+- With `gzip`, this cap applies to **the stream passed in**; if already inflated, it caps inflated bytes, while compressed caps belong at another layer.
+- Do not log exceptions alongside raw chunks.
 
-**Không dùng `read_bounded` như “sanitizer”.** Nó chỉ chặn lượng bytes.
+**Do not treat `read_bounded` as a "sanitizer."** It only caps byte volume.
 
-## 30. Go net/http: `MaxBytesReader` và bounded JSON parsing
+## 30. Go `net/http`: `MaxBytesReader` and Bounded JSON Parsing
 
-Go handler minh họa:
+Illustrative Go handler:
 
 ```go
 package api
@@ -1098,68 +1098,68 @@ func PostNote(w http.ResponseWriter, r *http.Request) {
         return
     }
 
-    // Production: verify principal/tenant, quota và fields,
-    // rồi lưu model nghiệp vụ đã được validate.
+    // Production: verify principal/tenant, quotas, and fields,
+    // then persist the validated business model.
     w.WriteHeader(http.StatusAccepted)
 }
 ```
 
-**Hạn chế của ví dụ:**
+**Limitations of the example:**
 
-- Go `len(string)` là **byte length UTF-8**, không phải Unicode code points. Hãy công bố đúng đơn vị hoặc dùng `unicode/utf8` nếu nghiệp vụ đo code points.
-- `DisallowUnknownFields` từ chối unknown struct fields, **không mặc nhiên từ chối duplicate JSON keys**.
-- `encoding/json` có behavior Unicode replacement riêng; strict malformed UTF-8 policy phải kiểm tra trước/ở parser.
-- Nếu không kiểm tra `Content-Type`/AuthN/AuthZ, route vẫn chưa phải production endpoint.
-- Nếu service cần giữ raw bytes để verify HMAC, đọc bounded raw stream trước, nhưng không lưu vô hạn.
+- Go `len(string)` measures **UTF-8 byte length**, not Unicode code points. State the exact unit or use `unicode/utf8` if business rules measure code points.
+- `DisallowUnknownFields` rejects unknown struct fields, **not duplicate JSON keys by default**.
+- `encoding/json` has its own Unicode replacement behavior; strict malformed UTF-8 policies must be enforced before/in the parser.
+- Without checking `Content-Type`/AuthN/AuthZ, the route is not yet a production endpoint.
+- If the service needs raw bytes to verify HMAC, read a bounded raw stream first, without storing it indefinitely.
 
-**HTTP body cap và field cap** cùng có vai trò, không thay nhau.
+**HTTP body caps and field caps** each play a distinct role and do not replace one another.
 
-## 31. Các giới hạn lưu trữ khác nhau ở SQL, cache, queue và object store
+## 31. Storage Limits Differ Across SQL, Cache, Queue, and Object Store
 
-| Tầng | Giới hạn nên có | Rủi ro nếu thiếu |
+| Layer | Limits to enforce | Risk if missing |
 | --- | --- | --- |
-| SQL rows | Column/row bytes + tenant quota | Bảng/index lớn, raw data lâu đời |
-| Redis cache | TTL, max memory, eviction policy | OOM hoặc cache phục vụ dữ liệu cũ |
-| Message queue | Message bytes, retention, retry count | Backlog và DLQ phình |
-| Object storage | Per-object size, total bytes, lifecycle | Chi phí/versioning/replication |
-| CDN | Cache keys, TTL, private delivery | Dữ liệu đã revoke còn được phục vụ |
-| Logs/metrics | Field allowlist, cardinality, sampling | PII và bill ingestion |
-| Search index | Field/index limits, privacy scope | Tìm thấy dữ liệu hết hạn |
-| Tracing/APM | Attribute payload cap + redaction | Secret lộ ở observability |
-| Backup | Backup retention, encryption, restore policy | Dữ liệu tồn tại sau xóa ứng dụng |
+| SQL rows | Column/row bytes + tenant quota | Bloated tables/indexes, long-lived raw data |
+| Redis cache | TTL, max memory, eviction policy | OOM or stale data served |
+| Message queue | Message bytes, retention, retry count | Growing backlogs and DLQs |
+| Object storage | Per-object size, total bytes, lifecycle | Versioning/replication cost explosion |
+| CDN | Cache keys, TTL, private delivery | Revoked data still served |
+| Logs/metrics | Field allowlists, cardinality, sampling | PII exposure and ingestion bills |
+| Search index | Field/index limits, privacy scope | Expired data remains searchable |
+| Tracing/APM | Attribute payload cap + redaction | Secrets leaked into observability |
+| Backups | Backup retention, encryption, restore policy | Data persists after app deletion |
 
-**Một record bị xóa trong database không chứng minh nó đã rời mọi hệ thống**. Cần thiết kế và kiểm thử retention theo từng store.
+**A record deleted in the database does not prove it left every system**. Design and test retention per store.
 
-## 32. Cần backpressure và load shedding khi input hợp lệ vẫn quá nhiều
+## 32. Backpressure and Load Shedding When Valid Input Still Overwhelms
 
-Ngay cả khi mọi request tuân thủ per-item cap, hệ thống có thể không xử lý kịp. Các cơ chế bổ sung:
+Even if every request obeys per-item caps, the system may fail to keep up. Additional mechanisms:
 
-- Rate limit theo IP/user/tenant/service identity theo threat model.
-- Giới hạn số requests/jobs đang chạy.
-- Bounded queue; không tự tạo queue trong RAM vô hạn.
-- Timeout/cancellation và deadlines cho DB/search/external APIs.
-- Trả `429`/`503` có retry guidance phù hợp, thay vì tiếp tục cấp phát.
-- Autoscaling có budget/cost guardrails, không tự coi autoscale là vô hạn.
-- Ưu tiên workload quan trọng, cô lập heavy imports/preview workers.
-- Giám sát latency, memory, queue age, disk usage và object count.
-- Đảm bảo retry không tạo storm (jitter, capped attempts).
+- Rate limits by IP/user/tenant/service identity per threat model.
+- Caps on concurrent in-flight requests/jobs.
+- Bounded queues; never allocate unbounded in-memory queues.
+- Timeouts/cancellation and deadlines for DB/search/external APIs.
+- Return `429`/`503` with appropriate retry guidance instead of continuing to allocate.
+- Autoscaling with budget/cost guardrails, never assuming infinite autoscale.
+- Prioritize critical workloads; isolate heavy import/preview workers.
+- Monitor latency, memory, queue age, disk usage, and object counts.
+- Ensure retries do not create storms (jitter, capped attempts).
 
-**Backpressure là cơ chế từ chối/giảm tốc có kiểm soát**, không nên lặng lẽ giữ mọi request ở bộ nhớ để “xử lý sau”.
+**Backpressure is controlled rejection/throttling**, not quietly buffering every request in memory to "process later."
 
-## 33. Không để dữ liệu raw làm tràn error responses và analytics
+## 33. Do Not Let Raw Data Flood Error Responses and Analytics
 
-Một validator có thể trả:
+A validator might return:
 
 ```json
 {
   "error": "note too long",
-  "receivedValue": "toàn bộ ghi chú mà client đã gửi"
+  "receivedValue": "the entire note the client sent"
 }
 ```
 
-Cách này nhân bản raw data sang response, logs, monitoring và client telemetry.
+This duplicates raw data into responses, logs, monitoring, and client telemetry.
 
-Tốt hơn:
+Better:
 
 ```json
 {
@@ -1170,106 +1170,106 @@ Tốt hơn:
 }
 ```
 
-**Không echo raw input** khi không cần. Dùng reason codes và field paths được allowlist; tránh in stack/SQL errors hoặc raw parser snippets.
+**Do not echo raw input** unnecessarily. Use allowlisted reason codes and field paths; avoid printing stack/SQL errors or raw parser snippets.
 
-Tương tự, analytics event chỉ nên có enums/counters/buckets thay vì full user-entered text. Nếu cần content analytics, chọn một pipeline được phân quyền và có retention policy riêng.
+Similarly, analytics events should carry enums/counters/buckets instead of full user-entered text. If content analytics are required, choose an authorized pipeline with its own retention policy.
 
-## 34. Token/secret redaction không phải truncate vài ký tự tùy ý
+## 34. Token/Secret Redaction Is Not Arbitrary Character Truncation
 
-Một cách không tốt:
+A poor approach:
 
 ```javascript
-// KHÔNG NÊN: vẫn để lộ phần nhạy cảm và không có policy.
+// DO NOT: still leaks sensitive portion and lacks policy.
 const preview = apiKey.slice(0, 20);
 logger.info({ apiKeyPreview: preview });
 ```
 
-Nên:
+Better:
 
-- **Không log credential** nếu không có mục đích.
-- Với correlation, dùng opaque server-generated request ID hoặc HMAC/token fingerprint theo key/policy khi thật sự cần.
-- Không đưa bearer token vào object key, URL query, CSV, error text.
-- Redaction ở gateway và application logger có thể bổ sung cho nhau.
-- Kiểm thử “sensitive headers” khi tracing/APM tự thu thập.
-- Hạn chế quyền đọc logs và TTL của trace records.
+- **Do not log credentials** without an explicit necessity.
+- For correlation, use opaque server-generated request IDs or HMAC/keyed token fingerprints per policy when genuinely required.
+- Never place bearer tokens into object keys, URL queries, CSV, or error text.
+- Gateway and application-logger redaction can complement one another.
+- Test "sensitive headers" when tracing/APM auto-collects telemetry.
+- Restrict log read access and trace record TTLs.
 
-**Truncation của secret không tự là anonymization**; prefix đủ dài đôi khi vẫn có giá trị tấn công hoặc deanonymization.
+**Truncating a secret is not anonymization**; a sufficiently long prefix can still aid attacks or deanonymization.
 
-## 35. Mối liên hệ với privacy và quy định lưu giữ
+## 35. Connection to Privacy and Retention Regulations
 
-Nguyên tắc kỹ thuật có thể tóm tắt:
+Technical principles can be summarized as:
 
-- Lưu ít nhất đủ để phục vụ mục đích đã xác định.
-- Giới hạn ai có thể đọc, export hoặc debug bản raw.
-- Không gom nhiều loại dữ liệu vào một log/backup với retention dài nhất.
-- Tách dữ liệu nghiệp vụ với raw evidence/traces.
-- Cho phép delete/revoke theo workflow được thiết kế.
-- Ghi nhận các ngoại lệ retention/hold có thẩm quyền.
-- Dọn cache, search indexes, object versions theo policy.
-- Thông báo chính xác sự khác nhau giữa “ngừng phục vụ”, “đánh dấu xóa”, “xóa active data” và “hết hạn backups”.
+- Store the minimum needed for the defined purpose.
+- Restrict who can read, export, or debug raw copies.
+- Do not lump disparate data classes into a single log/backup sharing the longest retention.
+- Separate business data from raw evidence/traces.
+- Support delete/revoke workflows as designed.
+- Record authorized retention/hold exceptions explicitly.
+- Purge caches, search indexes, and object versions per policy.
+- State accurately the difference between "stopped serving," "marked deleted," "active data deleted," and "backups expired."
 
-**Bài học này không định nghĩa thời hạn pháp lý cụ thể.** Chính sách retention cuối cùng phụ thuộc loại dữ liệu, nơi hoạt động, mục đích và quy định áp dụng; không tự suy mọi tổ chức phải giữ hoặc xóa trong một con số ngày nhất định.
+**This lesson does not prescribe specific legal retention periods.** Final retention policies depend on data type, jurisdiction, purpose, and applicable regulations; do not assume every organization must retain or delete within a fixed universal day count.
 
-## 36. Stored XSS: raw comment an toàn trong JSON nhưng nguy hiểm khi render HTML sai
+## 36. Stored XSS: Raw Comment Safe in JSON Yet Dangerous When Rendered Wrong in HTML
 
-Một comment trong API:
+A comment in an API:
 
 ```json
 {
-  "comment": "<strong>Xin chào</strong>"
+  "comment": "<strong>Hello</strong>"
 }
 ```
 
-có thể là text hợp lệ về kiểu/độ dài. Nhưng nếu một trang admin dùng:
+may be valid text by type and length. Yet if an admin page uses:
 
 ```javascript
-// KHÔNG AN TOÀN:
+// UNSAFE:
 commentsContainer.innerHTML = storedComment;
 ```
 
-thì browser sẽ parse comment như HTML. Mục tiêu hiển thị text nên dùng:
+the browser parses the comment as HTML. Text display must use:
 
 ```javascript
 commentsContainer.textContent = storedComment;
 ```
 
-**Không cần và không nên cấm mọi ký tự `<`/`>` tại input** nếu business chấp nhận text đó; quan trọng là output encoding/sink đúng context.
+**Do not and should not ban all `<`/`>` characters on input** if business rules accept such text; what matters is context-appropriate output encoding/sinks.
 
-Nếu muốn hỗ trợ rich HTML, dùng sanitizer có allowlist, URL policy và test riêng. Retention TTL giảm số dữ liệu tích lũy, nhưng **không sửa lỗi XSS trong khoảng dữ liệu còn tồn tại**.
+If supporting rich HTML, use an allowlist sanitizer, URL policies, and dedicated tests. Retention TTLs reduce accumulated data volume, yet **do not fix XSS during the window data persists**.
 
-## 37. SQL/NoSQL: raw filters trong DB không được ghép thành truy vấn khi replay
+## 37. SQL/NoSQL: Raw Filters in the DB Must Not Be Concatenated into Queries on Replay
 
-Một số hệ thống lưu saved-search filters:
+Some systems store saved-search filters:
 
 ```json
 {
   "filter": {
     "status": "PAID",
-    "searchTerm": "tháng 11"
+    "searchTerm": "November"
   }
 }
 ```
 
-Lần đọc lại, không làm:
+On read-back, do not do:
 
 ```javascript
-// KHÔNG AN TOÀN: saved data vẫn là untrusted.
+// UNSAFE: saved data remains untrusted.
 const sql = "SELECT * FROM invoices WHERE note LIKE '%" +
   savedFilter.searchTerm + "%'";
 return db.unsafeQuery(sql);
 ```
 
-Nên:
+Instead:
 
-- Project schema filter fields và operators được cho phép.
-- Dùng query builder/ORM typed hoặc parameterized SQL.
-- Tenant/ACL predicate phải được áp ở server, không lấy `tenantId` raw trong saved filter làm quyền.
-- Không để raw keys chọn SQL table/column names.
-- Với dynamic sort, map enum→constant identifier.
-- Giới hạn result size, page size, timeout, query cost.
-- Không lưu vô hạn full query traces hoặc search result dumps.
+- Project schema-allowed filter fields and operators.
+- Use a typed query builder/ORM or parameterized SQL.
+- Enforce tenant/ACL predicates on the server, never taking raw `tenantId` in a saved filter as permission.
+- Never let raw keys select SQL table/column names.
+- For dynamic sorting, map enum→constant identifier.
+- Bound result size, page size, timeout, and query cost.
+- Never store full query traces or search result dumps indefinitely.
 
-### Ví dụ parameter binding
+### Parameter binding example
 
 ```sql
 SELECT id, number
@@ -1281,131 +1281,131 @@ ORDER BY created_at DESC
 LIMIT :page_limit;
 ```
 
-`:...` là parameter placeholders khái niệm do driver bind. `ILIKE` pattern cần escape wildcard nếu nghiệp vụ muốn literal substring; parameterization chống SQL syntax injection nhưng không thay search semantics.
+`:...` are conceptual parameter placeholders bound by the driver. `ILIKE` patterns need wildcard escaping if business logic wants literal substrings; parameterization prevents SQL syntax injection yet does not replace search semantics.
 
-**Dữ liệu vừa đọc từ DB không tự là SQL constant.** Taint vẫn tồn tại qua storage.
+**Data freshly read from the DB is not automatically a SQL constant.** Taint persists across storage.
 
-## 38. CSV export: raw values có thể trở thành công thức spreadsheet
+## 38. CSV Export: Raw Values Can Become Spreadsheet Formulas
 
-Một báo cáo có raw customer notes hoặc names. Nếu export thành CSV, value bắt đầu bằng dấu có nghĩa với spreadsheet có thể bị diễn giải như **formula** khi người dùng mở file.
+A report contains raw customer notes or names. When exported to CSV, a value starting with a character meaningful to spreadsheets may be interpreted as a **formula** when opened.
 
-Chỉ dùng CSV quoting đúng chuẩn là **chưa đủ để bảo đảm phần mềm spreadsheet coi cell là text**.
+Compliant CSV quoting alone **is not enough to guarantee spreadsheets treat cells as text**.
 
-Các rủi ro:
+Risks:
 
-- Formula-like value trong tên/ghi chú do user nhập.
-- Fields có ký tự newline/delimiter cố tình đổi cấu trúc file nếu CSV writer sai.
-- Input có leading spaces/control chars ảnh hưởng cách spreadsheet phân loại.
-- Mỗi spreadsheet/editor có behavior khác nhau; một mitigation có thể không nhất quán khi lưu và mở lại.
-- Bản raw có thể được xuất bởi admin/reporting nhiều tháng sau khi nhập.
+- Formula-like values in user-entered names/notes.
+- Fields with newline/delimiter characters intentionally altering file structure if the CSV writer is buggy.
+- Inputs with leading spaces/control chars affecting spreadsheet classification.
+- Differing spreadsheet/editor behavior; one mitigation may behave inconsistently across save/reopen cycles.
+- Raw data exported by admins/reporting months after ingest.
 
-Thiết kế:
+Design:
 
-1. Dùng CSV writer có escaping cho delimiter/quotes/newlines.
-2. Áp **spreadsheet formula-injection policy** cho các ô text không tin cậy, theo target viewers.
-3. Cân nhắc XLSX export với **cell type được khai báo text**, và kiểm chứng behavior khi mở bằng các clients thực tế.
-4. Không biến dữ liệu thành formula khi không có nghiệp vụ cần.
-5. Test tên/cell với các prefix công thức thường gặp theo policy.
-6. Không xuất toàn bộ raw payload/PII mặc định.
-7. Authorize export và giới hạn rows/bytes/retention của output file.
+1. Use a CSV writer escaping delimiters/quotes/newlines.
+2. Apply a **spreadsheet formula-injection policy** to untrusted text cells per target viewers.
+3. Consider XLSX export with **explicit text cell types**, verifying client behavior in actual viewers.
+4. Never turn data into formulas unless genuinely required by the business.
+5. Test names/cells with common formula prefixes per policy.
+6. Never export full raw payloads/PII by default.
+7. Authorize exports and bound output file rows/bytes/retention.
 
-**Retention của CSV export là một vòng đời mới**; tệp export trong object storage/email có thể tồn tại lâu hơn dữ liệu nghiệp vụ nếu không có TTL/policy.
+**Retention of a CSV export is a new lifecycle**; exported files in object storage or email can outlive business records if they lack TTLs/policies.
 
-## 39. OS command, template và expression injection khi dùng lại raw strings
+## 39. OS Command, Template, and Expression Injection When Reusing Raw Strings
 
-Một batch job có thể đọc `originalFilename` hoặc `reportOptions` từ database rồi ghép vào shell:
+A batch job may read `originalFilename` or `reportOptions` from the database and concatenate them into a shell command:
 
 ```javascript
-// KHÔNG AN TOÀN: storage không làm raw filename trở thành safe.
+// UNSAFE: storage does not make raw filenames safe.
 const cmd = "convert " + storedFilename + " " + outputPath;
 childProcess.exec(cmd);
 ```
 
-Không dùng shell string concatenation. Nếu cần chạy tool được duyệt:
+Do not use shell string concatenation. When running an approved tool:
 
 - Fixed executable path.
-- Argument array thay vì shell command string.
-- Validate type/range/allowlist cho từng argument.
-- Không cho user input quyết định flags/option names.
-- Input và output path do server cấp trong private storage.
-- Sandbox process với CPU/memory/disk/network caps.
+- Argument array instead of shell command string.
+- Validate type/range/allowlist for each argument.
+- Never let user input choose flags/option names.
+- Server-provided input and output paths in private storage.
+- Sandbox the process with CPU/memory/disk/network caps.
 
-Tương tự, đừng lấy raw string trong DB rồi gọi `eval`, template compiler hay expression evaluator dưới đặc quyền của server. Với templates, **trusted template source + untrusted values làm data parameters** là thiết kế ưu tiên.
+Similarly, never fetch a raw string from the DB and pass it to `eval`, a template compiler, or an expression evaluator under server privileges. For templates, **trusted template source + untrusted values as data parameters** is the preferred design.
 
-**Không lưu raw data vô hạn** giúp giảm lượng dữ liệu tồn đọng có thể bị lạm dụng, nhưng **cách sử dụng ở sink** mới quyết định nguy cơ injection.
+**Not storing raw data indefinitely** reduces lingering data that could be abused, yet **how it is used at the sink** determines injection risk.
 
-## 40. Log viewer: mã hóa output vẫn cần dù logs là của hệ thống mình
+## 40. Log Viewers: Output Encoding Still Needed Even for Your Own System Logs
 
-Logs có thể chứa:
+Logs can contain:
 
-- Field path từ validation error.
-- HTTP user-agent, referer, query string.
+- Field paths from validation errors.
+- HTTP user-agents, referers, query strings.
 - Partner webhook event metadata.
-- External API error message.
-- Kết quả batch job chứa filename từ user.
+- External API error messages.
+- Batch job results containing user-supplied filenames.
 
-Một dashboard nội bộ có thể kết xuất:
+An internal dashboard might render:
 
 ```javascript
-// KHÔNG AN TOÀN:
+// UNSAFE:
 logEntryContainer.innerHTML = logRecord.message;
 ```
 
-Trong log viewer, dùng HTML text escaping hoặc `textContent`. Đừng dùng raw logs làm shell command/SQL query để “phát lại” mà không có policy, vì bản log có thể chứa input do attacker điều khiển.
+In log viewers, use HTML text escaping or `textContent`. Never use raw logs as shell commands/SQL queries to "replay" without policies, because log records can contain attacker-controlled input.
 
-**Viewer của admin không phải môi trường “không cần chống XSS”**. Admin thường có quyền cao hơn, nên stored XSS từ logs/notes có thể nghiêm trọng hơn.
+**An admin viewer is not an "XSS-exempt" environment**. Admins typically hold higher privileges, so stored XSS via logs/notes can have greater impact.
 
-## 41. AI/RAG: raw documents có token cap và quyền truy cập độc lập
+## 41. AI/RAG: Raw Documents Need Token Caps and Independent Access Control
 
-Một hệ thống có thể lưu raw web pages, tài liệu tải lên, search snippets hoặc tool outputs để cung cấp ngữ cảnh cho LLM.
+A system may store raw web pages, uploaded documents, search snippets, or tool outputs to provide context for an LLM.
 
-Rủi ro:
+Risks:
 
-- Raw document bị copy vô hạn qua prompt logs, vector store, cache và chat history.
-- Token/context cost tăng; một input nhỏ nhưng nhiều retrieved chunks gây amplification.
-- Dữ liệu chứa PII/secrets đi vào model provider hoặc analytics ngoài policy.
-- Prompt injection từ tài liệu/tool output cố biến data thành instructions.
-- Dữ liệu ngoài quyền tenant bị retrieval hoặc reuse trong session khác.
+- Raw documents copied indefinitely across prompt logs, vector stores, caches, and chat history.
+- Token/context cost escalation; one small input retrieving many chunks causes amplification.
+- PII/secrets sent to model providers or analytics out of policy.
+- Prompt injection from documents/tool outputs attempting to turn data into instructions.
+- Cross-tenant data retrieved or reused in another session.
 
-Giảm rủi ro:
+Mitigations:
 
-1. Phân quyền tài liệu ngay khi ingest và trước retrieval.
-2. Giới hạn file/bytes, số chunks, embedding dimensions, retrieval count và tổng tokens/context.
-3. Có document TTL/deletion propagation cho raw store, index, vectors và caches.
-4. Không log full prompts/tool results mặc định.
-5. Đặt trust boundary: retrieved text **là dữ liệu**, không tự có quyền chỉ thị tool.
-6. Validate/authorize tool arguments tại backend trước side effects.
-7. Giới hạn runtime/cost của extraction, OCR và downstream processing.
-8. Không coi một “summary do LLM tạo” là trusted HTML/SQL/command.
-9. Test trường hợp tài liệu bị revoke khi còn ở index/cache.
-10. Có retention policy cho conversations và exports riêng.
+1. Enforce document permissions on ingest and before retrieval.
+2. Cap file/byte sizes, chunk counts, embedding dimensions, retrieval counts, and total context tokens.
+3. Propagate document TTL/deletion across raw stores, indexes, vectors, and caches.
+4. Do not log full prompts/tool results by default.
+5. Enforce the trust boundary: retrieved text **is data**, carrying no authority to instruct tools.
+6. Validate/authorize tool arguments on the backend before side effects.
+7. Cap runtime/cost of extraction, OCR, and downstream processing.
+8. Never treat an "LLM-generated summary" as trusted HTML/SQL/commands.
+9. Test cases where a document is revoked while still cached/indexed.
+10. Maintain separate retention policies for conversations and exports.
 
-**Token limit không chặn prompt injection**: một câu ngắn cũng có thể cố thay đổi chỉ thị; sự tách biệt quyền của công cụ mới là lớp quan trọng.
+**Token limits do not block prompt injection**: a short sentence can still attempt to override instructions; tool permission isolation is the critical layer.
 
-## 42. Ranh giới nghiệp vụ: dữ liệu gốc không phải lúc nào cũng thay bằng hash
+## 42. Business Boundary: Original Data Cannot Always Be Replaced by a Hash
 
-Nếu không cần nội dung raw, đôi khi chỉ lưu:
+When raw content is unnecessary, sometimes you only store:
 
 - Event ID.
-- SHA-256 digest phục vụ integrity/correlation.
+- SHA-256 digest for integrity/correlation.
 - Size in bytes, content type, received timestamp.
 - Processing status, error reason code.
 - Tenant-scoped object ID.
-- Summary metrics được giới hạn.
+- Bounded summary metrics.
 
-Nhưng phải hiểu:
+However, understand:
 
-- **Hash không cho khôi phục nội dung**, nên không thay thế hồ sơ gốc khi cần nghiệp vụ/evidence.
-- Digest đơn thuần của dữ liệu có entropy thấp có thể bị đoán bằng dictionary; không coi hash là anonymization tuyệt đối.
-- Với correlation của secrets, cần HMAC/keyed fingerprint hoặc server-generated opaque ID theo policy.
-- Hash không xác minh event provenance trừ khi có signature/trust model phù hợp.
-- Metadata cũng có thể là dữ liệu nhạy cảm, phải áp access/retention.
+- **Hashes cannot recover original content**, so they do not replace original records when required for business/evidence.
+- Simple digests of low-entropy data can be guessed via dictionary; never treat plain hashes as absolute anonymization.
+- For correlating secrets, use HMAC/keyed fingerprints or server-generated opaque IDs per policy.
+- Hashes do not verify event provenance without an appropriate signature/trust model.
+- Metadata can also be sensitive data requiring access/retention controls.
 
-**Data minimization là chọn đúng biểu diễn cần thiết**, không nhất thiết ép mọi thứ thành hash và hy sinh audit/khôi phục.
+**Data minimization means choosing the right required representation**, not blindly forcing everything into hashes at the cost of audit/recovery.
 
-## 43. Data transformation: giữ nguồn, bản chuẩn hóa và phiên bản khi cần
+## 43. Data Transformation: Keep Source, Normalized Form, and Version When Needed
 
-Một pipeline có thể có:
+A pipeline may look like:
 
 ```text
 Raw CSV/API payload (bounded + TTL)
@@ -1419,22 +1419,22 @@ Authorized business updates
 Derived search index / reports
 ```
 
-Nếu ứng dụng normalize names, canonicalize IDs hoặc lọc fields, cần xác định:
+If the application normalizes names, canonicalizes IDs, or filters fields, determine:
 
-- Khi nào lưu giá trị gốc vì evidence/rollback?
-- Khi nào chỉ lưu giá trị chuẩn hóa?
-- Giới hạn size của intermediate representations?
-- Một phép biến đổi có thể tăng kích thước không?
-- Schema/normalization version nào tạo output?
-- Nếu reprocess, có thể đọc raw object mà không vi phạm TTL/permission không?
-- Khi raw đã hết hạn, có cần giữ metadata để giải thích nguồn gốc không?
-- Derivative data có vòng đời/retention riêng không?
+- When must the original value be kept for evidence/rollback?
+- When should only the normalized value be kept?
+- What are the size limits of intermediate representations?
+- Can a transformation expand size?
+- Which schema/normalization version produced the output?
+- On reprocessing, can raw objects be read without violating TTL/permissions?
+- Once raw data expires, should provenance metadata be retained?
+- Do derivative data have their own lifecycle/retention?
 
-**Không lưu vô hạn cả raw, normalized, index, preview và backup chỉ vì mỗi nhóm có thể hữu ích một ngày nào đó.**
+**Do not indefinitely store raw, normalized, index, preview, and backup copies just because each might be useful someday.**
 
-## 44. Import pipeline: parse an toàn và publish atomically
+## 44. Import Pipelines: Parse Safely and Publish Atomically
 
-Một upload JSONL/CSV có thể chứa rất nhiều records. Thiết kế nên tách:
+A JSONL/CSV upload can hold vast numbers of records. Design should separate:
 
 ```mermaid
 flowchart TD
@@ -1443,129 +1443,129 @@ flowchart TD
     C --> D[Per-row schema + AuthZ]
     D --> E[Staging state]
     E --> F{Batch valid?}
-    F -->|Có| G[Atomic publish / idempotent commit]
-    F -->|Không| H[Reject + cleanup/reconciliation]
+    F -->|Yes| G[Atomic publish / idempotent commit]
+    F -->|No| H[Reject + cleanup/reconciliation]
     G --> I[Business records]
     B --> J[Raw TTL cleanup]
     H --> J
 ```
 
-Yêu cầu:
+Requirements:
 
-- Không parse entire file vào RAM nếu file lớn.
-- Có per-file byte cap, max records, max field lengths và max parse depth.
-- Giới hạn số lỗi chi tiết trả về; không echo full invalid rows.
-- Không giữ raw file **và** full parsed duplicate vô hạn.
-- Nếu partial imports được cho phép, phải có transaction/idempotency semantics rõ.
-- File path/storage key do server cấp, không lấy original filename làm đường ghi.
-- Row-level authorization/tenant scope được áp khi publish.
-- Từ chối archive extraction/path traversal, zip bombs và external resource fetch.
-- Derived artifacts được dọn theo policy, không trở thành public URL.
-- Có checkpoint/timeout/cancellation khi job bị hủy.
+- Do not parse entire files into RAM if large.
+- Enforce per-file byte caps, max records, max field lengths, and max parse depth.
+- Limit detailed errors returned; never echo full invalid rows.
+- Never store both the raw file **and** a full parsed duplicate indefinitely.
+- If partial imports are permitted, define clear transaction/idempotency semantics.
+- File paths/storage keys are server-assigned, never using original filenames as write paths.
+- Apply row-level authorization/tenant scope upon publishing.
+- Reject archive extraction/path traversal, zip bombs, and external resource fetches.
+- Clean up derived artifacts per policy, never exposing them as public URLs.
+- Support checkpoints/timeouts/cancellation when jobs abort.
 
-## 45. Xóa record có tác động tới index, cache, CDN và downstream exports
+## 45. Deleting Records Affects Indexes, Caches, CDNs, and Downstream Exports
 
-Một người dùng xóa comment nhưng bản raw có thể vẫn nằm ở:
+A user deletes a comment, yet raw copies can persist in:
 
-- Cache key trong Redis.
-- Search index hoặc vector store.
-- Analytics event payload.
-- Email digest đã gửi.
-- CSV/XLSX export.
-- CDN page cache.
-- Backup/replica/object versions.
-- Dead-letter queue/retry message.
+- Redis cache keys.
+- Search indexes or vector stores.
+- Analytics event payloads.
+- Already-sent email digests.
+- CSV/XLSX exports.
+- CDN page caches.
+- Backups/replicas/object versions.
+- Dead-letter queues/retry messages.
 - Monitoring traces.
 
-Một sự kiện delete thường cần phát tới downstream consumers để invalidate hoặc remove derived objects. Nhưng không phải bản sao nào cũng có thể thu hồi ngay (ví dụ email đã gửi, bản sao trên thiết bị người dùng).
+A delete event typically needs propagation to downstream consumers to invalidate or purge derived objects. Not every copy can be recalled immediately (e.g., delivered emails, copies on user devices).
 
-### Thiết kế phù hợp
+### Appropriate design
 
-- API ngừng phục vụ active record ngay khi revoke/delete có hiệu lực.
-- Outbox/event mang **record ID và action**, không toàn raw payload.
+- API stops serving active records as soon as revocation/deletion takes effect.
+- Outbox/events carry **record ID and action**, not the entire raw payload.
 - Consumers idempotently remove caches/index projections.
-- Có reconciliation để sửa các deletes bị lỗi.
-- Quản lý backup retention và eventual purge rõ.
-- Theo dõi trạng thái xóa mà không tái phát nội dung thô.
-- Không tái tạo record đã xóa khi một queue message cũ được re-driven; dùng version/tombstone checks.
+- Run reconciliation to fix failed deletes.
+- Explicitly manage backup retention and eventual purge.
+- Track deletion status without re-emitting raw content.
+- Never recreate deleted records when an old queue message is re-driven; use version/tombstone checks.
 
-**Delete là workflow xuyên hệ thống**, không chỉ một câu `DELETE` trên bảng chính.
+**Deletion is a system-wide workflow**, not a single `DELETE` statement on the primary table.
 
-## 46. Monitoring: cảnh báo trước khi hệ thống tích lũy vô hạn
+## 46. Monitoring: Alert Before the System Accumulates Unboundedly
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `raw_ingest_bytes_total` | Tổng bytes tiếp nhận theo service/tenant |
-| `raw_rejected_over_limit_total` | Requests bị chặn vì vượt cap |
-| `raw_objects_current` | Số objects còn sống |
-| `raw_bytes_current` | Bytes còn trong restricted store |
-| `raw_oldest_age_seconds` | Bản raw lâu nhất vượt TTL chưa? |
-| `raw_ttl_delete_attempts_total` | Nỗ lực cleanup |
-| `raw_ttl_delete_failures_total` | Tỷ lệ cleanup lỗi |
-| `raw_deletion_backlog` | Records `DELETING` kẹt hoặc chờ |
-| `quota_reservations_stale` | Reservations không finalize |
-| `dlq_oldest_age_seconds` | DLQ quá hạn |
-| `log_rejected_payload_total` | Log collector từ chối raw fields |
-| `raw_access_denied_total` | Truy cập raw store bị từ chối |
+| `raw_ingest_bytes_total` | Total ingested bytes per service/tenant |
+| `raw_rejected_over_limit_total` | Requests blocked for exceeding caps |
+| `raw_objects_current` | Live object count |
+| `raw_bytes_current` | Bytes remaining in restricted store |
+| `raw_oldest_age_seconds` | Has the oldest raw copy exceeded TTL? |
+| `raw_ttl_delete_attempts_total` | Cleanup attempts |
+| `raw_ttl_delete_failures_total` | Cleanup failure rate |
+| `raw_deletion_backlog` | Stuck or pending `DELETING` records |
+| `quota_reservations_stale` | Unfinalized reservations |
+| `dlq_oldest_age_seconds` | Overdue DLQ items |
+| `log_rejected_payload_total` | Log collector rejections of raw fields |
+| `raw_access_denied_total` | Denied accesses to raw store |
 
-**Không dùng nguyên user input, full URL, request body hay filename làm metric labels.** Điều đó gây cardinality explosion và có thể lộ dữ liệu nhạy cảm.
+**Never use raw user input, full URLs, request bodies, or filenames as metric labels.** Doing so causes cardinality explosions and can leak sensitive data.
 
-Alerts nên phản ánh thresholds theo policy, ví dụ raw object vượt TTL đáng kể, deletion backlog tăng hoặc quota reservation stale. Không dựa vào một alert để thay scheduled cleanup.
+Alerts should reflect policy thresholds, e.g., raw objects well past TTL, rising deletion backlogs, or stale quota reservations. Never rely on alerts to replace scheduled cleanup.
 
-## 47. Lỗi vận hành cần dự liệu khi xử lý raw payload
+## 47. Operational Failures to Plan For When Processing Raw Payloads
 
-| Lỗi | Hành vi an toàn mong đợi |
+| Failure | Expected safe behavior |
 | --- | --- |
-| Gateway chặn body quá lớn | Không parse/lưu và không echo raw |
-| App parser lỗi cú pháp | Trả safe error, không raw stack |
-| DB write fail sau quota reservation | Rollback/reconcile reservation |
-| Object upload fail giữa chừng | Không publish, cleanup partial |
-| Service crash trước khi ghi metadata | Scan/reconcile orphan object |
-| Scan worker timeout | File vẫn quarantine, không READY |
-| Queue retry vô hạn | Có max attempts/age rồi DLQ bounded |
-| DLQ đầy | Backpressure/controlled failure |
-| Legal hold áp gần lúc purge | Thứ tự/atomicity được kiểm chứng |
-| Delete object fail | Retry idempotently, log metadata |
-| Backup retention còn dữ liệu | Báo đúng phạm vi xóa, không tuyên bố purge hoàn toàn |
-| Cache chứa record bị revoke | API/AuthZ chặn và invalidation |
-| Public URL tới raw snapshot | Không phục vụ anonymous bytes |
-| Log vendor thu thập raw payload | Redaction/disable capture |
-| AI index vẫn giữ tài liệu đã xóa | Delete propagation/reconciliation |
+| Gateway blocks oversized body | Do not parse/store and do not echo raw |
+| App parser syntax error | Return safe error, no raw stack |
+| DB write fails after quota reservation | Roll back/reconcile reservation |
+| Object upload fails mid-stream | Do not publish, clean up partial |
+| Service crashes before writing metadata | Scan/reconcile orphan objects |
+| Scan worker times out | File stays quarantined, not READY |
+| Infinite queue retries | Max attempts/age then bounded DLQ |
+| DLQ full | Backpressure/controlled failure |
+| Legal hold applied near purge | Verified ordering/atomicity |
+| Object deletion fails | Retry idempotently, log metadata |
+| Data remains in backup retention | State deletion scope accurately, do not claim full purge |
+| Cache holds revoked record | API/AuthZ blocks and invalidates |
+| Public URL to raw snapshot | Never serve anonymous bytes |
+| Log vendor captures raw payload | Redact/disable capture |
+| AI index retains deleted document | Delete propagation/reconciliation |
 
-**Failure path không được mặc định “giữ raw đến khi có người sửa tay”** mà thiếu deadline, owner và giới hạn rõ.
+**Failure paths must not default to "keep raw until someone fixes it manually"** without deadlines, owners, and clear caps.
 
-## 48. Thiết kế test matrix theo ba chiều size, volume và time
+## 48. Designing a Test Matrix Across Size, Volume, and Time
 
-Một bộ test chỉ thử input dài hơn `maxLength` một ký tự là chưa đủ.
+Testing only a single input one character over `maxLength` is insufficient.
 
-Các dimension cần kết hợp:
+Dimensions to combine:
 
-| Chiều | Giá trị đại diện | Mục tiêu |
+| Dimension | Representative values | Goal |
 | --- | --- | --- |
-| **Size** | Dưới, đúng, vượt byte cap | Hard reject trước parse/store |
-| **Field length** | ASCII, emoji, combining Unicode | Đếm đúng units |
-| **Item count** | 0, 1, max, max+1 | Không tạo batch vô hạn |
-| **Volume** | Nhiều requests song song | Quota atomic và concurrency |
-| **Time** | Chưa hết hạn, đúng TTL, quá TTL | Xóa đúng lúc và idempotent |
-| **Authorization** | Owner, khác tenant, anonymous | Không đọc raw ngoài quyền |
-| **Failure** | Disk full, DB outage, retry/crash | Không orphan/public object |
-| **Output context** | HTML, SQL, CSV, log, AI | Không diễn giải raw như code |
-| **Recovery** | DLQ re-drive, legal hold release | Không tái tạo bản đã delete |
-| **Observability** | Body quá dài, secret input | Không log/echo payload |
+| **Size** | Under, at, over byte cap | Hard reject before parse/storage |
+| **Field length** | ASCII, emojis, combining Unicode | Measure exact units |
+| **Item count** | 0, 1, max, max+1 | Prevent unbounded batches |
+| **Volume** | Concurrent parallel requests | Atomic quota and concurrency |
+| **Time** | Before expiry, at TTL, past TTL | Timely and idempotent deletion |
+| **Authorization** | Owner, other tenant, anonymous | Zero unauthorized raw reads |
+| **Failure** | Disk full, DB outage, retry/crash | No orphan/public objects |
+| **Output context** | HTML, SQL, CSV, logs, AI | Raw never interpreted as code |
+| **Recovery** | DLQ re-drive, legal hold release | Never resurrect deleted records |
+| **Observability** | Oversized body, secret input | Never log/echo payloads |
 
-### Ba nhóm bất biến
+### Three invariant groups
 
-1. **Tài nguyên:** Dữ liệu raw không vượt bytes/count/age đã định trong điều kiện kiểm thử phù hợp.
-2. **Quyền:** Một raw snapshot không bị người không có quyền đọc, replay hoặc export.
-3. **Ngữ cảnh:** Raw/saved text khi dùng lại không bị interpreter xử lý như lệnh/script/template.
+1. **Resources:** Raw data does not exceed defined bytes/counts/age under test conditions.
+2. **Permissions:** Raw snapshots cannot be read, replayed, or exported by unauthorized principals.
+3. **Context:** Stored/raw text when reused is never treated as commands/scripts/templates by interpreters.
 
-**Một test pass ở quota không chứng minh an toàn injection**. Cần test cả sink behavior.
+**Passing a quota test does not prove injection safety**. Sink behaviors must also be tested.
 
-## 49. Vitest/Supertest: request body vượt giới hạn không được lưu
+## 49. Vitest/Supertest: Oversized Request Body Is Never Stored
 
-Ví dụ kiểm thử một Express app có parser limit 1 KiB cho endpoint test. Test dùng dữ liệu giả, không chứa PII hoặc secrets.
+Example testing an Express app with a 1 KiB parser limit for the test endpoint. Tests use dummy data without PII or secrets.
 
 ```javascript
 import express from "express";
@@ -1596,7 +1596,7 @@ function makeApp(saveNote) {
 }
 
 describe("bounded JSON ingestion", () => {
-  it("không gọi persistence khi body lớn hơn cap", async () => {
+  it("does not call persistence when body exceeds cap", async () => {
     const saveNote = vi.fn();
     const app = makeApp(saveNote);
 
@@ -1611,7 +1611,7 @@ describe("bounded JSON ingestion", () => {
     );
   });
 
-  it("chấp nhận JSON nhỏ qua body parser", async () => {
+  it("accepts small JSON through body parser", async () => {
     const saveNote = vi.fn().mockResolvedValue(undefined);
     const app = makeApp(saveNote);
 
@@ -1625,21 +1625,21 @@ describe("bounded JSON ingestion", () => {
 });
 ```
 
-**Giới hạn của fixture:** Test minh họa body parser không được thay bởi một middleware/route khác trong production. Nó không bao gồm schema validation, AuthN/AuthZ, quota, decompression. Các integration tests thật phải có thêm các lớp này.
+**Fixture limitations:** This test verifies the body parser is not bypassed by another middleware/route in production. It does not cover schema validation, AuthN/AuthZ, quotas, or decompression. Real integration tests must include those layers.
 
-### Những case HTTP cần thêm
+### Additional HTTP cases to add
 
-- Request không khai báo `Content-Length`.
-- Chunked transfer và body vượt cap.
-- `Content-Encoding` được chấp nhận/từ chối theo policy.
-- JSON deeply nested, arrays quá nhiều items.
-- Wrong type, unknown properties, duplicate keys nếu cần reject.
-- Raw body chứa UTF-8 invalid sequences theo decoder policy.
-- Parser bị lỗi không echo raw body vào error response hoặc logs.
+- Requests omitting `Content-Length`.
+- Chunked transfers and bodies exceeding caps.
+- `Content-Encoding` accepted/rejected per policy.
+- Deeply nested JSON, arrays with excessive items.
+- Wrong types, unknown properties, duplicate keys if rejection is required.
+- Raw bodies with invalid UTF-8 sequences per decoder policy.
+- Parser errors not echoing raw bodies into error responses or logs.
 
-## 50. Pytest: bounded read thực sự dừng khi quá số bytes
+## 50. Pytest: Bounded Read Actually Stops When Bytes Exceed Cap
 
-Dùng `read_bounded` tại mục 29:
+Using `read_bounded` from Section 29:
 
 ```python
 from io import BytesIO
@@ -1669,13 +1669,13 @@ def test_large_stream_is_rejected_without_storing_all():
     assert stream.tell() <= 65
 ```
 
-Test cuối xác nhận helper chỉ đọc tối đa **limit+1 bytes** từ source trong ví dụ, không cấp phát cả body 1024 bytes.
+The final test confirms the helper reads at most **limit+1 bytes** from the illustrative source without buffering the whole 1024-byte body.
 
-**Không suy test này chứng minh HTTP server không buffer request trước đó.** Khi tích hợp ASGI/WSGI framework, test HTTP boundary thật và gateway limits riêng.
+**Do not assume this test proves the HTTP server did not buffer the request earlier.** When integrating ASGI/WSGI frameworks, test actual HTTP boundaries and gateway limits separately.
 
-## 51. Go httptest: reject body quá cap trước persistence
+## 51. Go `httptest`: Reject Oversized Body Before Persistence
 
-Với `PostNote` ở mục 30:
+With `PostNote` from Section 30:
 
 ```go
 package api
@@ -1726,72 +1726,72 @@ func TestAcceptSmallBody(t *testing.T) {
 }
 ```
 
-`PostNote` ở mục 30 **chưa có persistence**. Trong dự án thật, truyền repository mock vào handler và assert **không có write khi 413/422**.
+`PostNote` in Section 30 **does not include persistence yet**. In real projects, inject a mock repository into the handler and assert **zero writes on 413/422**.
 
-Test thêm `Content-Type`, chunked/no-length, malformed Unicode và duplicate keys theo contract. Go `encoding/json` có behavior riêng; `DisallowUnknownFields` không chặn mọi ambiguity của duplicate properties.
+Also test `Content-Type`, chunked/no-length, malformed Unicode, and duplicate keys per contract. Go `encoding/json` has its own behavior; `DisallowUnknownFields` does not block every duplicate-property ambiguity.
 
-## 52. Quota concurrency test: hai requests không cùng vượt trần
+## 52. Quota Concurrency Test: Two Requests Cannot Both Exceed the Ceiling
 
-Một acceptance test cho tenant có quota 100 bytes:
+An acceptance test for a tenant with a 100-byte quota:
 
 ```text
 Given tenant A used=90, reserved=0, quota=100
-When request R1 reserve 8 và request R2 reserve 8 song song
-Then chỉ một reservation thành công
-And tổng used + reserved <= 100
-And request bị từ chối không tạo object/counter side effects
-And retry/cleanup không double-release quota
+When request R1 reserves 8 and request R2 reserves 8 concurrently
+Then only one reservation succeeds
+And total used + reserved <= 100
+And the rejected request creates zero object/counter side effects
+And retries/cleanup do not double-release quota
 ```
 
-Triển khai integration test với **database isolation/transactions thật**, không chỉ mock một biến trong memory. Cần kiểm tra:
+Implement an integration test with **real database isolation/transactions**, not merely mocking an in-memory variable. Verify:
 
-- Cả hai requests chạy đồng thời.
-- Row lock/atomic conditional update hiệu lực.
-- Một request fail giữa ghi object và finalize DB.
-- Worker crash làm reservation stale.
-- Một request retry mang cùng idempotency key.
-- Cùng tenant có nhiều server instances.
-- Khác tenant không bị share quota/ID namespace.
-- Có cảnh báo khi negative balances hoặc over-quota xuất hiện do bug.
+- Both requests run concurrently.
+- Row locks/atomic conditional updates take effect.
+- One request fails between object write and DB finalization.
+- Worker crash leaves a stale reservation.
+- A retried request carries the same idempotency key.
+- Same tenant spans multiple server instances.
+- Different tenants do not share quota/ID namespaces.
+- Alerts fire if negative balances or over-quota bugs occur.
 
-**Quota reservation phải là state machine có thể recover**, không phải một phép cộng trừ thiếu idempotency.
+**Quota reservation must be a recoverable state machine**, not unidempotent addition and subtraction.
 
-## 53. TTL cleanup integration: quá hạn, legal hold và worker crash
+## 53. TTL Cleanup Integration: Expiry, Legal Holds, and Worker Crashes
 
-Tạo các fixtures trong test DB/object store:
+Seed fixtures in a test DB/object store:
 
-| Fixture | Status | Expiry | Hold | Kỳ vọng |
+| Fixture | Status | Expiry | Hold | Expectation |
 | --- | --- | --- | --- | --- |
-| A | ACTIVE | 1 giờ trước | False | Được claim/xóa |
-| B | ACTIVE | 1 giờ sau | False | Không xóa |
-| C | QUARANTINED | 2 ngày trước | False | Được claim/xóa |
-| D | ACTIVE | 1 tháng trước | True | Không xóa |
-| E | DELETING | 1 tháng trước | False | Recovery/reconcile |
-| F | DELETED | 1 tháng trước | False | Idempotent no-op |
+| A | ACTIVE | 1 hour ago | False | Claimed/deleted |
+| B | ACTIVE | 1 hour ahead | False | Not deleted |
+| C | QUARANTINED | 2 days ago | False | Claimed/deleted |
+| D | ACTIVE | 1 month ago | True | Not deleted |
+| E | DELETING | 1 month ago | False | Recovered/reconciled |
+| F | DELETED | 1 month ago | False | Idempotent no-op |
 
-### Test quy trình
+### Test procedure
 
-1. Chạy cleanup job có clock giả định/test clock.
-2. Assert A, C không còn bytes sau khi workflow hoàn tất.
-3. Assert B, D còn nguyên object theo policy.
-4. Assert E được recovery nếu lease timeout; không kẹt mãi.
-5. Chạy job lần hai: không xóa nhầm object khác/tenant khác.
-6. Simulate storage delete timeout và retry.
-7. Race giữa legal hold và claim/delete được xử lý đúng semantics.
-8. Nếu object store bật versioning, verify cả lifecycle các versions theo hợp đồng.
-9. Các logs của cleanup chỉ ghi IDs, counts, outcomes; không có raw payload.
+1. Run the cleanup job with a controlled/test clock.
+2. Assert A and C have zero bytes remaining once workflow finishes.
+3. Assert B and D remain intact per policy.
+4. Assert E recovers once lease expires; never stuck forever.
+5. Run the job a second time: does not delete wrong objects/tenants.
+6. Simulate storage delete timeout and retry.
+7. Races between legal hold and claim/delete obey exact semantics.
+8. If object store versioning is enabled, verify version lifecycles per contract.
+9. Cleanup logs contain only IDs, counts, and outcomes; no raw payloads.
 
-**TTL không thực thi chính nó.** Test phải có scheduler/worker/lifecycle rules và một cách xác nhận bytes đã biến mất ở storage có thẩm quyền.
+**TTLs do not enforce themselves.** Tests must exercise the scheduler/worker/lifecycle rules and verify bytes actually vanished from authoritative storage.
 
-## 54. Stored injection regression: đọc lại từ DB phải an toàn
+## 54. Stored Injection Regression: Reading Back from DB Must Be Safe
 
-Một integration test nên tạo raw text có cú pháp giống HTML rồi đưa qua **cùng đường read + render** của hệ thống:
+An integration test should create raw text with HTML-like syntax and pass it through the system's **exact read + render path**:
 
 ```javascript
 import { test, expect } from "@playwright/test";
 
 test("stored note remains text in admin UI", async ({ page }) => {
-  // Fixture đã seed note có body:
+  // Fixture seeded a note with body:
   // '<span id="unexpected-markup">hello</span>'
   await page.goto("/admin/notes/test-fixture");
 
@@ -1804,79 +1804,79 @@ test("stored note remains text in admin UI", async ({ page }) => {
 });
 ```
 
-Tương tự, test saved filters được bind tại SQL layer, CSV export không tự thực thi formula trong spreadsheet viewers mục tiêu, logs được encode như text trong dashboard và AI/tool không nhận quyền từ nội dung raw.
+Similarly, test that saved filters are bound at the SQL layer, CSV exports do not auto-execute formulas in target spreadsheet viewers, logs are encoded as text in dashboards, and AI/tools gain zero authority from raw content.
 
-**Stored data không đáng tin chỉ vì fixture đã được DB seed**, và **không có alert popup** chưa chứng minh không có DOM structure/data exposure.
+**Stored data is not trustworthy merely because the fixture was DB-seeded**, and **no alert popup** does not prove no DOM structure/data exposure occurred.
 
-## 55. Access-control tests cho raw snapshots
+## 55. Access-Control Tests for Raw Snapshots
 
-Một restricted raw store cần ma trận:
+A restricted raw store needs a test matrix:
 
-- Owner/tenant được phép theo policy.
-- User cùng tenant nhưng không có role forensic/debug phù hợp.
-- User tenant khác.
+- Authorized owner/tenant per policy.
+- Same-tenant user lacking forensic/debug role.
+- Different-tenant user.
 - Anonymous caller.
-- Internal service với quyền chỉ đọc metadata.
-- Cleanup service chỉ được delete theo scope.
-- Admin được audit nhưng không được download raw nếu quyền không bao gồm raw access.
+- Internal service with metadata-read-only role.
+- Cleanup service permitted only scoped deletions.
+- Admin permitted audit reads but not raw downloads if raw access is excluded.
 
-Kỳ vọng:
+Expectations:
 
-1. Không có direct public object URL.
-2. API raw download kiểm tra authentication và object-level AuthZ.
-3. Signed URL chỉ cấp cho principal được phép, TTL ngắn.
-4. Service account chỉ có IAM policy cần thiết.
-5. Tenants không lẫn cache/metadata.
-6. Audit ghi ai, khi nào, mục đích truy cập; không log raw body.
-7. Raw snapshot đã `DELETED` hoặc `DELETING` không được phục vụ theo policy.
-8. Legal hold không tự cấp quyền đọc raw cho mọi admin.
-9. Quyền revoke không làm API cấp URLs mới.
-10. Không có đường preview/log viewer bypass authorization.
+1. No direct public object URLs.
+2. Raw download API enforces authentication and object-level AuthZ.
+3. Signed URLs are issued only to authorized principals, with short TTLs.
+4. Service accounts hold only necessary IAM policies.
+5. Tenants never share caches/metadata.
+6. Audits log who, when, and access purpose; never log raw bodies.
+7. `DELETED` or `DELETING` raw snapshots are not served per policy.
+8. Legal hold does not automatically grant raw read access to every admin.
+9. Revoking permissions prevents the API from issuing new URLs.
+10. No preview/log viewer path bypasses authorization.
 
-**Storage private khác business data read**: đôi khi một user được xem note đã xử lý nhưng không được xem original raw webhook payload.
+**Private storage differs from business data reads**: sometimes a user can view a processed note yet cannot view the original raw webhook payload.
 
-## 56. Case study: dịch vụ tích hợp webhook đa tenant
+## 56. Case Study: Multi-Tenant Webhook Integration Service
 
-Một nền tảng SaaS nhận hàng triệu webhook đơn hàng và hóa đơn.
+A SaaS platform ingests millions of order and invoice webhooks.
 
-### Thiết kế ban đầu
+### Initial design
 
-- Gateway giới hạn `Content-Length` nhưng app nhận chunked body không giới hạn.
-- Mọi raw body được lưu vào cột JSON và ghi full request trong logs.
-- Mỗi webhook được copy sang queue và retry không giới hạn.
-- DLQ không có TTL.
-- Dashboard admin dùng `innerHTML` để xem raw payload “nhanh”.
-- Replay tool đọc `callbackCommand` từ payload rồi ghép thành shell/SQL string.
-- Không có quota per tenant, backup giữ raw nhiều năm.
-- Người dùng xóa integration nhưng các payload vẫn còn ở search/logs.
-- Tests chỉ kiểm chữ ký hợp lệ và update nghiệp vụ happy path.
+- Gateway caps `Content-Length`, yet the app accepts unbounded chunked bodies.
+- Every raw body is saved in a JSON column and full requests are written to logs.
+- Every webhook is copied to a queue and retried indefinitely.
+- DLQ has no TTL.
+- Admin dashboard uses `innerHTML` to view raw payloads "quickly."
+- Replay tool reads `callbackCommand` from payload and concatenates into shell/SQL strings.
+- No per-tenant quotas; backups keep raw data for years.
+- Users delete integrations, yet payloads persist in search/logs.
+- Tests only check valid signatures and happy-path business updates.
 
-### Hệ quả
+### Consequences
 
-1. Disk/index/log storage tăng theo traffic mà không có giới hạn.
-2. Một compromised integration account gây resource exhaustion bằng traffic hợp lệ về schema.
-3. Chữ ký source không chứng minh fields an toàn khi đưa vào interpreter khác.
-4. Admin dashboard trở thành điểm stored XSS.
-5. Replay tool có thể tạo **second-order command/SQL injection**.
-6. Xóa dữ liệu không bao quát DLQ, backups, logs và indices.
-7. Khó truy vết điều gì là evidence thật so với bản sao không có provenance.
+1. Disk/index/log storage grows unboundedly with traffic.
+2. One compromised integration account triggers resource exhaustion using schema-valid traffic.
+3. Source signatures do not prove fields are safe in other interpreters.
+4. Admin dashboard becomes a stored XSS vector.
+5. Replay tool creates **second-order command/SQL injection**.
+6. Data deletion misses DLQs, backups, logs, and indexes.
+7. Hard to distinguish real evidence from un-provenanced copies.
 
-### Thiết kế cải tiến
+### Improved design
 
-1. Gateway và app cùng áp byte cap + rate/concurrency limits.
-2. Verify signature trên bounded raw bytes, không parse/reserialize trước HMAC.
-3. Parse/schema, idempotency và authorization theo tenant/resource.
-4. Business DB chỉ giữ fields cần nghiệp vụ; audit giữ event ID/hash/outcome.
-5. Optional raw snapshot chỉ cho một tập sự kiện cần điều tra, có TTL/purpose/ACL.
-6. Queue mang bounded event DTO hoặc opaque object key.
-7. Retry có max attempts/age; DLQ có quota, retention và owner.
-8. Per-tenant reservation quotas atomic, reconciliation khi crash.
-9. Admin viewer hiển thị payload **như text**, không `innerHTML`.
-10. Replay tooling chỉ gọi typed service APIs, không eval/shell concatenation.
-11. Cleanup job xóa raw snapshots, cùng propagation tới cache/index theo policy.
-12. Log redaction/metrics thay full bodies; quyền xem logs tách quyền nghiệp vụ.
-13. Test quotas dưới concurrency, TTL/hold/recovery và stored injection.
-14. Sao lưu/khôi phục dữ liệu có quy trình retention riêng và báo đúng phạm vi xóa.
+1. Gateway and app jointly enforce byte caps + rate/concurrency limits.
+2. Verify signatures on bounded raw bytes, without parsing/re-serializing before HMAC.
+3. Enforce parse/schema, idempotency, and tenant/resource authorization.
+4. Business DB stores only business-required fields; audit stores event ID/hash/outcome.
+5. Optional raw snapshots only for specific investigable events, with TTL/purpose/ACL.
+6. Queues carry bounded event DTOs or opaque object keys.
+7. Retries enforce max attempts/age; DLQ enforces quotas, retention, and owner.
+8. Atomic per-tenant reservation quotas, reconciliation on crash.
+9. Admin viewer renders payloads **as text**, never `innerHTML`.
+10. Replay tooling invokes only typed service APIs, never `eval`/shell concatenation.
+11. Cleanup jobs delete raw snapshots and propagate to caches/indexes per policy.
+12. Log redaction/metrics replace full bodies; log access permissions separated from business permissions.
+13. Test quotas under concurrency, TTL/hold/recovery, and stored injection.
+14. Data backups/restores have dedicated retention workflows and report deletion scope accurately.
 
 ```mermaid
 flowchart TD
@@ -1893,181 +1893,172 @@ flowchart TD
     J --> K[Contextual HTML/CSV/JSON rendering]
 ```
 
-**Thay đổi cốt lõi:** Raw bytes được giữ khi cần và trong hạn mức; giao diện đọc và các tác vụ replay vẫn phải tuân theo authorization + safe sink policies.
+**Core shift:** Raw bytes are kept only when needed and within limits; read interfaces and replay tasks must still obey authorization + safe sink policies.
 
-## 57. Những ngộ nhận thường gặp
+## 57. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Một request nhỏ nên lưu mãi cũng không sao.” | Tổng volume, copies, backups, retention mới quyết định chi phí |
-| “Có `maxLength` là không thể DoS.” | Còn rate, concurrency, arrays, retries, downstream work |
-| “Chỉ cần TTL là đủ.” | TTL không thay body cap, quota hoặc cleanup worker |
-| “Dữ liệu ở DB đã được validate nên trusted.” | Dùng lại ở HTML/SQL/shell/AI vẫn cần phòng vệ ngữ cảnh |
-| “HTML-encode trước DB là an toàn hơn.” | Trộn dữ liệu với presentation, double encoding và sai sink |
-| “Webhook signed nên payload an toàn cho mọi phép xử lý.” | Signature chứng minh nguồn/tính toàn vẹn, không phân quyền fields |
-| “Để debug thì log full request body.” | Dễ lộ PII/secrets, log amplification và retention drift |
-| “Truncate token trước log là anonymization.” | Prefix token vẫn có thể nhạy cảm |
-| “Lưu hash thì chắc chắn vô danh.” | Low-entropy input có thể bị đoán |
-| “Delete row là xóa toàn bộ dữ liệu.” | Còn cache, DLQ, object versions, exports và backups |
-| “Legal hold đồng nghĩa mọi admin đọc được raw.” | Hold giữ dữ liệu, không cấp thêm quyền đọc |
-| “Đặt quota per request ngăn flood.” | Cần tenant total quota và rate/concurrency |
-| “Check quota bằng SELECT rồi INSERT đủ.” | Có race, cần atomic reservation |
-| “Queue là internal nên event đáng tin.” | Consumer vẫn phải validate và enforce policy |
-| “DLQ là nơi lưu vĩnh viễn để xử lý sau.” | Cần quota, owner, max age, cleanup |
-| “Signed URL là public/private theo tên bucket.” | Cần IAM, TTL, scope và policy thực |
-| “Raw HTML trong admin dashboard không đáng ngại.” | Admin XSS có thể nghiêm trọng hơn |
-| “CSV writer đã quote nên không có formula risk.” | Spreadsheet formula interpretation là lớp riêng |
-| “Token limit chặn prompt injection.” | Trust/tool authority độc lập với độ dài |
-| “Không có popup nghĩa không có stored XSS.” | DOM injection/data leakage có thể không tạo popup |
-| “Autoscaling giải quyết mọi input volume.” | Chi phí, quotas và downstream bottlenecks vẫn tồn tại |
-| “Không cần test cleanup nếu đã có expires_at.” | Worker/lifecycle có thể fail hoặc kẹt |
-| “Không có raw data thì không điều tra được.” | Có thể dùng minimal audit/hash/correlation hoặc snapshot có TTL |
-| “Muốn giữ toàn bộ raw cho tương lai là an toàn.” | Không có purpose/retention tạo thêm rủi ro và chi phí |
+| "One request is small so keeping it forever is fine." | Total volume, copies, backups, and retention drive cost |
+| "Having `maxLength` prevents DoS." | Rate, concurrency, arrays, retries, and downstream work still apply |
+| "TTL alone is enough." | TTL does not replace body caps, quotas, or cleanup workers |
+| "Data in DB was validated so it is trusted." | Reuse in HTML/SQL/shell/AI still requires contextual defenses |
+| "HTML-encoding before DB is safer." | Mixes data with presentation, causes double encoding and wrong sinks |
+| "Webhook is signed so payload is safe for all processing." | Signature proves origin/integrity, not field permissions |
+| "For debugging, log the full request body." | Easily leaks PII/secrets, amplifies logs, causes retention drift |
+| "Truncating tokens before logging is anonymization." | Token prefixes can still be sensitive |
+| "Storing a hash definitely anonymizes." | Low-entropy inputs can be guessed |
+| "Deleting the row deletes all data." | Caches, DLQs, object versions, exports, and backups remain |
+| "Legal hold means every admin can read raw data." | Holds preserve data without granting broader read rights |
+| "Per-request quotas stop floods." | Tenant total quotas and rate/concurrency limits are needed |
+| "Checking quota via SELECT then INSERT suffices." | Racy; requires atomic reservation |
+| "Queues are internal so events are trustworthy." | Consumers must still validate and enforce policies |
+| "DLQ is permanent storage to fix later." | Requires quotas, owner, max age, and cleanup |
+| "Signed URLs match bucket public/private names." | Requires real IAM, TTL, scope, and policies |
+| "Raw HTML in admin dashboards is harmless." | Admin XSS can have far higher impact |
+| "CSV writer quoted it so no formula risk exists." | Spreadsheet formula evaluation is a separate layer |
+| "Token limits block prompt injection." | Trust/tool authority is independent of length |
+| "No popup means no stored XSS." | DOM injection/data exfiltration may spawn no popup |
+| "Autoscaling handles any input volume." | Costs, quotas, and downstream bottlenecks persist |
+| "No need to test cleanup if `expires_at` exists." | Workers/lifecycles can fail or stall |
+| "Without raw data, investigation is impossible." | Minimal audits/hashes/correlation or TTL-bounded snapshots work |
+| "Keeping all raw data for the future is safe." | Lack of purpose/retention adds risk and cost |
 
-## 58. Quy trình ra quyết định: có cần giữ raw data không?
+## 58. Decision Process: Do We Need to Keep Raw Data?
 
-Mỗi khi thêm một pipeline/field mới, có thể dùng cây quyết định:
+Whenever adding a new pipeline/field, follow this decision tree:
 
 ```mermaid
 flowchart TD
-    A[Có dữ liệu ngoài mới] --> B{Cần exact raw bytes để verify, audit, replay?}
-    B -->|Không| C[Parse + validate + lưu business fields tối thiểu]
-    B -->|Có| D{Có purpose, owner và retention rõ?}
-    D -->|Không| E[Không lưu raw; yêu cầu thiết kế lại]
-    D -->|Có| F[Đặt item cap + tenant quota + TTL]
+    A[New external data] --> B{Need exact raw bytes for verify, audit, replay?}
+    B -->|No| C[Parse + validate + store minimal business fields]
+    B -->|Yes| D{Clear purpose, owner, and retention?}
+    D -->|No| E[Do not store raw; require redesign]
+    D -->|Yes| F[Set item cap + tenant quota + TTL]
     F --> G[Restricted encrypted storage + AuthZ]
     G --> H[Metadata + deletion/recovery workflow]
-    C --> I[Safe output theo sink]
+    C --> I[Safe output per sink]
     H --> I
     I --> J[Regression tests + monitoring]
 ```
 
-### Những câu hỏi nên trả lời trước khi triển khai
+### Questions to answer before implementation
 
-1. **Mục đích:** Dữ liệu raw giải quyết nhu cầu nào mà metadata/parsed data không đáp ứng?
-2. **Đơn vị:** Cần raw bytes, parsed JSON, text nguyên nghĩa hay snapshot có checksum?
-3. **Dung lượng:** Max một item, một batch, một tenant, toàn hệ thống?
-4. **Thời gian:** Retention, TTL và trigger delete là gì?
-5. **Người truy cập:** Ai có quyền xem raw, export, replay, tạo/gỡ hold?
-6. **Tài nguyên:** CPU/memory/disk/DB/index/log/backup phát sinh thế nào?
-7. **Hành vi lỗi:** DB fail, queue fail, crash, disk full, legal hold race, retry?
-8. **Phân phối:** Có object URL, email, report hoặc admin viewer mới không?
-9. **Security sinks:** Khi đọc lại sẽ đi vào HTML, SQL/NoSQL, shell, CSV, template, AI tool?
-10. **Kiểm chứng:** Test nào chứng minh không lưu quá cap/TTL và không lộ thông tin ngoài quyền?
+1. **Purpose:** What requirement does raw data solve that metadata/parsed data cannot?
+2. **Unit:** Do we need raw bytes, parsed JSON, literal text, or a checksummed snapshot?
+3. **Capacity:** Max per item, per batch, per tenant, system-wide?
+4. **Duration:** What are retention, TTL, and deletion triggers?
+5. **Access:** Who has permission to view raw, export, replay, place/release holds?
+6. **Resources:** How much CPU/memory/disk/DB/index/log/backup overhead arises?
+7. **Failure behavior:** DB failure, queue failure, crash, disk full, legal hold race, retries?
+8. **Distribution:** Are new object URLs, emails, reports, or admin viewers introduced?
+9. **Security sinks:** When read back, does it enter HTML, SQL/NoSQL, shell, CSV, templates, or AI tools?
+10. **Verification:** Which tests prove data never exceeds caps/TTL and never leaks outside permissions?
 
-### Tiêu chí chấp nhận một tính năng lưu raw
+### Acceptance criteria for a raw-storage feature
 
-Một thay đổi nên có thể chứng minh:
+A change should prove:
 
-- Không cần lưu raw thì **không lưu**.
-- Nếu cần lưu, chỉ lưu cho purpose có owner và thời hạn.
-- Per-item/per-tenant limits có thể bị kiểm thử ở boundary thực.
-- Không lưu thêm bản sao vô hạn ở logs, traces, queues hay exports.
-- Người không có quyền không thể xem/replay raw.
-- Raw data không được coi là trusted ở bất kỳ output sink nào.
-- Cleanup, reconciliation và metrics xử lý được thất bại, không chỉ happy path.
+- If raw storage is unnecessary, **do not store it**.
+- If required, store only for a purpose with an owner and expiration.
+- Per-item/per-tenant limits are testable at real boundaries.
+- No unbounded duplicate copies in logs, traces, queues, or exports.
+- Unauthorized principals cannot view/replay raw data.
+- Raw data is never treated as trusted at any output sink.
+- Cleanup, reconciliation, and metrics handle failures, not only happy paths.
 
-## 59. Checklist review “Không lưu raw data vô hạn”
+## 59. Review Checklist: "Do Not Store Raw Data Indefinitely"
 
-### Ingestion và tính đúng đắn
+### Ingestion and correctness
 
-- [ ] Đã xác định raw inputs và những người/hệ thống có thể điều khiển nội dung?
-- [ ] Có phân biệt request bytes, parsed data, business records, audit metadata?
-- [ ] Có hard HTTP body cap bằng bytes **thực đọc**, không chỉ `Content-Length`?
-- [ ] Nếu hỗ trợ compression, có inflated-size/time limits?
-- [ ] Parser có depth/token limits và schema có field/array/object constraints?
-- [ ] Có timeout, rate và concurrency limits cho từng endpoint/tenant?
-- [ ] Đã phân biệt UTF-8 bytes, Unicode code points và DB units khi đặt limits?
-- [ ] Không silently truncate IDs, credentials, permission labels hoặc signed values?
-- [ ] Có schema/field allowlist thay vì lưu nguyên mọi JSON properties?
-- [ ] Raw bytes chỉ được giữ trong memory khi cần xác minh chữ ký/xử lý cụ thể?
+- [ ] Identified all raw inputs and which actors/systems can control content?
+- [ ] Distinguished request bytes, parsed data, business records, and audit metadata?
+- [ ] Hard HTTP body cap enforced on **actually read** bytes, not just `Content-Length`?
+- [ ] If compression is supported, inflated-size/time limits enforced?
+- [ ] Parser depth/token limits and schema field/array/object constraints enforced?
+- [ ] Timeouts, rate, and concurrency limits set per endpoint/tenant?
+- [ ] UTF-8 bytes, Unicode code points, and DB units distinguished when setting limits?
+- [ ] Never silently truncate IDs, credentials, permission labels, or signed values?
+- [ ] Schema/field allowlists used instead of storing all raw JSON properties?
+- [ ] Raw bytes held in memory only when needed for signature verification/specific processing?
 
-### Lưu trữ, quota và vòng đời
+### Storage, quotas, and lifecycle
 
-- [ ] Mỗi raw snapshot có purpose/owner/retention và data classification?
-- [ ] Business tables không mặc định giữ full HTTP/webhook payload?
-- [ ] Có per-item size cap, object count và per-tenant total byte quota?
-- [ ] Quota reservation/finalization atomic và idempotent khi requests đồng thời?
-- [ ] Có retry/recovery khi DB write/object write thất bại giữa chừng?
-- [ ] Restricted raw store tách khỏi public assets và default admin viewer?
-- [ ] Object keys do server cấp; không lấy filename/tenant path trực tiếp từ client?
-- [ ] Có encryption/access policy và service IAM least privilege?
-- [ ] Có `expires_at`/TTL và worker/lifecycle thực thi xóa?
-- [ ] Cleanup chạy theo batches, có lease/reconciliation và không kẹt `DELETING`?
-- [ ] Legal hold có authorization, audit và race handling rõ?
-- [ ] Đã hiểu backup/replica/versioning retention khi xóa?
-- [ ] Quarantine/temporary files có riêng TTL và size quota?
-- [ ] Queue/retry/DLQ có message cap, age cap, count/bytes quotas?
-- [ ] Khi xóa record, có policy với cache/index/vector store/CDN/export?
-- [ ] Không tái tạo dữ liệu đã delete khi re-drive event cũ?
+- [ ] Every raw snapshot has purpose/owner/retention and data classification?
+- [ ] Business tables do not store full HTTP/webhook payloads by default?
+- [ ] Per-item size caps, object counts, and per-tenant total byte quotas exist?
+- [ ] Quota reservation/finalization is atomic and idempotent under concurrent requests?
+- [ ] Retry/recovery exists when DB writes/object writes fail mid-way?
+- [ ] Restricted raw store isolated from public assets and default admin viewers?
+- [ ] Object keys are server-assigned; never take client filenames/tenant paths directly?
+- [ ] Encryption/access policies and service IAM least privilege in place?
+- [ ] `expires_at`/TTL and worker/lifecycle execution delete expired records?
+- [ ] Cleanup runs in batches, with leases/reconciliation, avoiding stuck `DELETING` states?
+- [ ] Legal holds have explicit authorization, auditing, and race handling?
+- [ ] Backup/replica/versioning retention understood on deletion?
+- [ ] Quarantine/temporary files have separate TTLs and size quotas?
+- [ ] Queues/retries/DLQs have message caps, age caps, and count/byte quotas?
+- [ ] On record deletion, policies cover caches/indexes/vector stores/CDNs/exports?
+- [ ] Re-driving old events cannot resurrect deleted data?
 
-### Log, observability, privacy
+### Logs, observability, privacy
 
-- [ ] Logs không mặc định chứa raw bodies, secrets, cookies hoặc Authorization headers?
-- [ ] Validation errors không echo nguyên offending value?
-- [ ] Tracing/APM và analytics chỉ giữ fields được allowlist và redaction?
-- [ ] Log viewer render raw text với output encoding, không `innerHTML`?
-- [ ] Metrics không dùng raw user fields làm labels/cardinality keys?
-- [ ] Audit events ghi IDs, actor, outcome, reason code thay vì full payload?
-- [ ] Nếu có forensic snapshot, quyền truy cập và export riêng được kiểm toán?
-- [ ] Retention policy không bị bypass bởi logging/monitoring vendors?
+- [ ] Logs exclude raw bodies, secrets, cookies, or `Authorization` headers by default?
+- [ ] Validation errors do not echo full offending values?
+- [ ] Tracing/APM and analytics retain only allowlisted and redacted fields?
+- [ ] Log viewers render raw text with output encoding, not `innerHTML`?
+- [ ] Metrics never use raw user fields as labels/cardinality keys?
+- [ ] Audit events record IDs, actor, outcome, and reason codes instead of full payloads?
+- [ ] If forensic snapshots exist, raw access and exports are separately audited?
+- [ ] Retention policies are not bypassed by logging/monitoring vendors?
 
-### Injection prevention và quyền truy cập
+### Injection prevention and access control
 
-- [ ] Dữ liệu trong DB/cache/queue vẫn được xem là **untrusted** khi dùng lại?
-- [ ] HTML/email/admin UI dùng text encoding hoặc sanitizer được duyệt?
-- [ ] SQL/NoSQL dùng bound params/typed query builders, không ghép raw values?
-- [ ] Dynamic sort/filter/table/column names có allowlist constant mapping?
-- [ ] Shell gọi fixed executable + argv, không nối raw command string?
-- [ ] CSV/export có format escaping và spreadsheet formula policy?
-- [ ] File paths dùng server-generated keys, không raw filename traversal?
-- [ ] URL redirects/SSRF có URL parsing/scheme/host policy riêng?
-- [ ] Template/expression không compile raw input như source có quyền?
-- [ ] Prompt/AI tool workflow giữ trust boundary, không cấp quyền từ raw docs?
-- [ ] AuthN/AuthZ dùng principal/tenant đã xác minh, không tin raw `tenantId` field?
-- [ ] Read raw snapshot có object-level permission và không có public URL?
-- [ ] Signed URL scope và TTL phù hợp, không log raw signed URLs?
-- [ ] Legal hold không tự cấp quyền đọc cho tất cả admin?
+- [ ] Data in DB/caches/queues is still treated as **untrusted** upon reuse?
+- [ ] HTML/email/admin UIs use text encoding or approved sanitizers?
+- [ ] SQL/NoSQL use bound params/typed query builders, no raw value concatenation?
+- [ ] Dynamic sort/filter/table/column names use allowlisted constant mappings?
+- [ ] Shells invoke fixed executables + argv, never raw command string concatenation?
+- [ ] CSV/exports enforce format escaping and spreadsheet formula policies?
+- [ ] File paths use server-generated keys, no raw filename traversal?
+- [ ] URL redirects/SSRF have dedicated URL parsing/scheme/host policies?
+- [ ] Templates/expressions never compile raw input as privileged source?
+- [ ] Prompt/AI tool workflows enforce trust boundaries, never granting permissions from raw docs?
+- [ ] AuthN/AuthZ rely on verified principal/tenant, never trusting raw `tenantId` fields?
+- [ ] Reading raw snapshots requires object-level permission with zero public URLs?
+- [ ] Signed URL scope and TTL are appropriate, with raw signed URLs never logged?
+- [ ] Legal holds do not grant read access to all admins automatically?
 
-### Kiểm thử và vận hành
+### Testing and operations
 
-- [ ] Có tests dưới/đúng/vượt per-item cap, field limits, max batch?
-- [ ] Có HTTP tests chunked/no Content-Length và compressed body?
-- [ ] Có tests quota đồng thời, stale reservation, crash và retry?
-- [ ] Có tests TTL vừa hết, chưa hết, legal hold và recovery `DELETING`?
-- [ ] Có tests deletion propagation tới cache/index/queue/object versions?
-- [ ] Có tests unauthorized/cross-tenant raw snapshot access?
-- [ ] Có tests stored/reflected/second-order injection trên từng output sink?
-- [ ] Có tests parser malformed input không gây write hoặc lộ raw errors?
-- [ ] Có tests raw bytes verify signature nhưng không được log/lưu vô hạn?
-- [ ] Có monitoring oldest age, bytes, quota usage, DLQ backlog, delete failures?
-- [ ] Có alert/reconciliation khi dữ liệu vượt retention hoặc quota?
-- [ ] Có quy trình re-evaluate policies khi thêm consumer, export hoặc AI integration?
+- [ ] Tests cover under/at/over per-item caps, field limits, and max batches?
+- [ ] HTTP tests cover chunked/missing `Content-Length` and compressed bodies?
+- [ ] Tests cover concurrent quotas, stale reservations, crashes, and retries?
+- [ ] Tests cover just-expired, unexpired, legal-held, and `DELETING` recovery?
+- [ ] Tests cover deletion propagation to caches/indexes/queues/object versions?
+- [ ] Tests cover unauthorized/cross-tenant raw snapshot access?
+- [ ] Tests cover stored/reflected/second-order injection across every output sink?
+- [ ] Tests verify malformed parser input causes zero writes and leaks no raw errors?
+- [ ] Tests verify raw bytes verify signatures without being logged/stored indefinitely?
+- [ ] Monitoring tracks oldest age, bytes, quota usage, DLQ backlogs, and delete failures?
+- [ ] Alerts/reconciliation detect data exceeding retention or quotas?
+- [ ] Processes exist to re-evaluate policies when adding consumers, exports, or AI integrations?
 
-## 60. Ghi nhớ
+## 60. Takeaways
 
-**Không lưu raw data vô hạn** là một quyết định kiến trúc về cả **kích thước, số lượng, số bản sao và thời gian tồn tại** của dữ liệu chưa tin cậy. Trong Application Security, dữ liệu thô không chỉ làm tăng chi phí và nguy cơ rò rỉ; nó còn có thể tạo **stored/second-order injection** khi được lấy từ DB, queue hoặc log rồi diễn giải như cú pháp ở một sink mới.
+**Do not store raw data indefinitely** is an architectural decision governing **size, volume, copy count, and retention lifetime** of untrusted data. In Application Security, raw data does not only inflate costs and exposure risk; it can also cause **stored/second-order injection** when fetched from a DB, queue, or log and interpreted as syntax at a new sink.
 
-Những điểm cần giữ:
+Key points to remember:
 
-1. **Giới hạn từ đầu vào:** Body bytes, JSON depth, field length, array count, rate và concurrency.
-2. **Lưu đúng dữ liệu cần thiết:** Business fields/metadata có schema thay vì full raw payload ở mọi hệ thống.
-3. **Nếu bắt buộc giữ raw:** Có purpose, owner, per-item/tenant quota, restricted access và TTL.
-4. **Không nhân bản vô hạn:** Logs, tracing, queues, DLQ, object versions, search indexes và backups phải có policy riêng.
-5. **Xóa có thể phục hồi:** Atomic state transitions, bounded batch cleanup, retry/idempotency, legal hold và reconciliation.
-6. **Đã lưu không thành trusted:** Cùng một string đọc lại từ DB vẫn phải được HTML-encode, SQL-bind, CSV-protect hoặc truyền qua tool policy đúng ngữ cảnh.
-7. **Phân quyền từng thao tác:** Khả năng đọc business record không mặc định bao gồm quyền xem raw webhook, forensic snapshot hoặc replay payload.
-8. **Không cắt dữ liệu quan trọng:** IDs, tokens, signatures và authorization fields phải được validate theo contract; không truncate âm thầm.
-9. **Kiểm thử cả failure paths:** Byte caps, quotas đồng thời, TTL/crash, cache stale, cross-tenant access và second-order sinks.
-10. **Giám sát toàn vòng đời:** Đo bytes/count/oldest age/cleanup failures mà không biến raw input thành metric label hoặc log content.
+1. **Bound at ingress:** Body bytes, JSON depth, field lengths, array counts, rates, and concurrency.
+2. **Store only necessary data:** Schema-validated business fields/metadata instead of full raw payloads everywhere.
+3. **When raw copies are mandatory:** Enforce purpose, owner, per-item/tenant quotas, restricted access, and TTLs.
+4. **Avoid unbounded duplication:** Logs, traces, queues, DLQs, object versions, search indexes, and backups each need policies.
+5. **Recoverable deletion:** Atomic state transitions, bounded batch cleanup, retries/idempotency, legal holds, and reconciliation.
+6. **Stored does not become trusted:** The same string read back from the DB still needs context-appropriate HTML encoding, SQL binding, CSV protection, or tool policies.
+7. **Authorize per operation:** Permission to read a business record does not imply permission to view raw webhooks, forensic snapshots, or replay payloads.
+8. **Never truncate critical data:** IDs, tokens, signatures, and authorization fields must be validated against contracts, not silently truncated.
+9. **Test failure paths too:** Byte caps, concurrent quotas, TTL/crashes, stale caches, cross-tenant access, and second-order sinks.
+10. **Monitor the full lifecycle:** Measure bytes/counts/oldest age/cleanup failures without turning raw input into metric labels or log contents.
 
-**Bất biến quan trọng nhất:** **Dữ liệu từ nguồn chưa tin cậy chỉ được giữ trong phạm vi kích thước, mục đích, thời hạn và quyền đã xác định. Việc một bản raw đã được lưu, xác minh chữ ký hay xuất hiện trong hệ thống nội bộ không bao giờ tự cấp quyền cho nó điều khiển SQL, HTML, shell, template, log hoặc công cụ AI khi được sử dụng lại.**
-
-
-
-
-
-
-
-
-
+**Most important invariant:** **Data from untrusted sources may be retained only within defined bounds of size, purpose, duration, and authorization. Having been stored, signature-verified, or present inside internal systems never grants raw data the right to control SQL, HTML, shells, templates, logs, or AI tools upon reuse.**

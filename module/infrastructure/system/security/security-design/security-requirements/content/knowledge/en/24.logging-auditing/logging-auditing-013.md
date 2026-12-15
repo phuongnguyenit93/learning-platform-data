@@ -1,99 +1,99 @@
 # Audit record integrity
 
-## 1. Mục tiêu: có bằng chứng kiểm chứng được, không chỉ có log
+## 1. Goal: verifiable evidence, not merely logs
 
-Audit record integrity là thuộc tính giúp bảo vệ và kiểm chứng bản ghi kiểm toán trước việc sửa, chèn, thay thế hoặc xóa trái phép trong phạm vi đã xác định. Mục tiêu là có thể dựa vào dấu vết để tái dựng và đánh giá hoạt động, đồng thời biết khi nào bằng chứng không còn đủ tin cậy.
+Audit record integrity is the property protecting and verifying audit records against unauthorized modification, insertion, replacement, or deletion within a defined scope. The goal is enabling reliance on traces to reconstruct and evaluate activity while knowing when evidence is no longer sufficiently trustworthy.
 
-Một bảng tên `audit_log`, một checksum hoặc một dashboard không tự tạo ra thuộc tính này. Phải xác định ai có thể ghi, ai có thể thay đổi, điểm nào được bảo vệ, cách phát hiện sai lệch và những giới hạn còn lại.
+A table named `audit_log`, a checksum, or a dashboard does not create this property on its own. You must specify who may write, who may alter, what is protected, how discrepancies are detected, and what residual limits remain.
 
-Trong chương **Logging và audit**, yêu cầu cần nối được rủi ro với hành vi cụ thể:
+In the **Logging and Auditing** chapter, requirements must connect risks to concrete behaviors:
 
-- Bản ghi do nguồn nào phát ra và được chấp nhận bằng cách nào?
-- Nội dung nào được bảo vệ, dưới dạng byte hoặc cấu trúc nào?
-- Có phát hiện được mất bản ghi giữa chuỗi, cắt đoạn cuối hoặc replay không?
-- Ai được quản lý kho, khóa và công cụ kiểm chứng?
-- Khi không ghi hoặc không xác minh được, thao tác nghiệp vụ phải làm gì?
-- Bằng chứng xuất ra có đủ để bên được phép kiểm chứng độc lập không?
+- Which source emits records and how are they accepted?
+- What content is protected, in what byte or structural form?
+- Can missing mid-sequence records, tail truncation, or replays be detected?
+- Who manages stores, keys, and verification tools?
+- When writing or verification fails, what must business operations do?
+- Is exported evidence sufficient for authorized independent verification?
 
-Bài học dùng nền tảng học trực tuyến nhiều tenant làm ví dụ, với audit cho thay đổi quyền, xuất dữ liệu, sửa điểm và các thao tác đặc quyền. Các mã, ngưỡng và thời hạn là lựa chọn minh họa, không phải chuẩn bắt buộc cho mọi tổ chức.
+This lesson uses a multi-tenant online learning platform as an example, auditing privilege changes, data exports, grade edits, and privileged operations. Codes, thresholds, and durations are illustrative choices, not mandatory standards for every organization.
 
-## 2. Phân biệt những thuộc tính thường bị gộp chung
+## 2. Distinguishing properties that are often conflated
 
-| Thuộc tính | Câu hỏi cần trả lời | Giới hạn cần nhớ |
+| Property | Question to answer | Limit to remember |
 |---|---|---|
-| Toàn vẹn nội dung | Bản ghi có bị thay đổi so với đối tượng đã bảo vệ không? | Nội dung không đổi vẫn có thể là thông tin sai do nguồn phát ra |
-| Nguồn gốc | Có đủ căn cứ gắn bản ghi với nguồn được chấp nhận không? | Nguồn bị chiếm dụng có thể tạo bản ghi giả nhưng hợp lệ về cơ chế xác thực |
-| Tính đầy đủ trong phạm vi | Những sự kiện bắt buộc có được ghi và giữ đủ không? | Tập bản ghi có chữ ký hợp lệ chưa chứng minh không thiếu sự kiện chưa từng được tạo |
-| Thứ tự | Có xác định được quan hệ trước sau trong miền đã định không? | Timestamp không tự tạo thứ tự toàn cục giữa nhiều máy |
-| Tính sẵn dùng | Có lấy và kiểm chứng được khi điều tra không? | Chữ ký đúng nhưng mất khóa công khai, manifest hoặc công cụ vẫn gây khó kiểm chứng |
-| Truy trách nhiệm | Có liên kết được hành động với chủ thể và ngữ cảnh đáng tin không? | Tài khoản hoặc khóa dùng chung làm yếu khả năng quy trách nhiệm |
-| Chống chối bỏ theo mục tiêu cụ thể | Có bằng chứng đủ mạnh cho hành vi và bên liên quan không? | Chữ ký của dịch vụ không tự chứng minh một cá nhân đã hiểu và chấp nhận hành động |
+| Content integrity | Was the record altered compared to the protected object? | Unaltered content can still be false info emitted by the source |
+| Provenance | Is there sufficient basis binding the record to an accepted source? | A compromised source can generate forged records valid under auth checks |
+| In-scope completeness | Were mandatory events recorded and retained completely? | A set of validly signed records does not prove uncreated events are not missing |
+| Ordering | Can before/after relationships be determined within the defined domain? | Timestamps do not create global ordering across multiple machines |
+| Availability | Can records be retrieved and verified during investigations? | Valid signatures still hinder verification if public keys, manifests, or tools are lost |
+| Accountability | Can actions be linked to trusted subjects and contexts? | Shared accounts or keys weaken attribution |
+| Non-repudiation for specific goals | Is evidence strong enough for the action and parties involved? | Service signatures do not prove an individual understood and accepted the action |
 
-NIST SP 800-53 Rev. 5, kiểm soát AU-9, đặt trọng tâm vào bảo vệ thông tin cùng công cụ audit khỏi truy cập, sửa và xóa trái phép, đồng thời cảnh báo khi phát hiện các hành vi đó. Đây là cơ sở để viết yêu cầu bao phủ cả dữ liệu và cơ chế quản lý, không chỉ một cột hash. [NIST SP 800-53 Rev. 5: AU-9](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf)
+NIST SP 800-53 Rev. 5, control AU-9, focuses on protecting audit information and audit tools from unauthorized access, modification, and deletion, plus alerting when such actions are detected. This forms a basis for writing requirements covering both data and management mechanisms, not solely a hash column. [NIST SP 800-53 Rev. 5: AU-9](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-53r5.pdf)
 
-Không dùng từ “tamper-proof” như một bảo đảm tuyệt đối. Cần nêu rõ chống được những nhóm quyền nào và có thể phát hiện sai lệch nào khi giả định tin cậy còn đúng.
+Do not use "tamper-proof" as an absolute guarantee. Clearly state which privilege groups are resisted and which discrepancies can be detected while trust assumptions hold.
 
-## 3. Mô hình đe dọa và ranh giới tin cậy
+## 3. Threat model and trust boundaries
 
-### 3.1. Những hành vi cần xét
+### 3.1. Actions to evaluate
 
-| Mã rủi ro | Kịch bản | Hướng yêu cầu |
+| Risk ID | Scenario | Requirement direction |
 |---|---|---|
-| R-AI-01 | Tài khoản ứng dụng sửa hoặc xóa audit để che thay đổi quyền | Quyền append giới hạn; tách quyền sửa, xóa và quản lý kho |
-| R-AI-02 | Quản trị kho thay nội dung và tính lại checksum nằm cạnh dữ liệu | Điểm tin cậy hoặc bằng chứng được bảo vệ độc lập |
-| R-AI-03 | Bản ghi bị mất, bỏ qua hoặc cắt đoạn cuối | Sequence, checkpoint, giám sát nguồn và đối soát sự kiện bắt buộc |
-| R-AI-04 | Queue replay hoặc source gửi cùng ID với nội dung khác | Idempotency, phát hiện xung đột và không ghi đè âm thầm |
-| R-AI-05 | Dữ liệu đầu vào tạo bản ghi giả qua newline hoặc parser khác nhau | Schema, framing, encoding và quy tắc biểu diễn được kiểm soát |
-| R-AI-06 | Collector thay đổi nội dung trước khi niêm phong | Xác định đúng điểm bắt đầu bảo đảm; bảo vệ nguồn hoặc nêu giới hạn |
-| R-AI-07 | Khóa ký bị sử dụng trái phép hoặc verifier bị đổi cấu hình | Quản lý khóa, quyền ký và chính sách kiểm chứng có kiểm soát |
-| R-AI-08 | Audit dừng mà nghiệp vụ vẫn báo có bằng chứng đầy đủ | Hành vi lỗi theo loại thao tác, durable queue và cảnh báo mất bao phủ |
-| R-AI-09 | Export, redaction hoặc restore làm mất khả năng xác minh | Giữ liên kết với bản gốc, manifest và metadata tin cậy |
-| R-AI-10 | Dữ liệu nhạy cảm bị giữ bất biến quá lâu hoặc lộ khi kiểm chứng | Tối thiểu hóa trước niêm phong, quyền đọc và vòng đời theo mục đích |
+| R-AI-01 | App account alters or deletes audits to conceal privilege changes | Restricted append permissions; separate edit, delete, and store admin rights |
+| R-AI-02 | Store admin alters content and recomputes adjacent checksums | Trust anchor or independently protected evidence |
+| R-AI-03 | Records lost, skipped, or tail-truncated | Sequences, checkpoints, source monitoring, and mandatory event reconciliation |
+| R-AI-04 | Queue replays or source sends same ID with differing content | Idempotency, conflict detection, and zero silent overwrites |
+| R-AI-05 | Input data forges fake records via newlines or parser differences | Controlled schemas, framing, encoding, and representation rules |
+| R-AI-06 | Collector alters content before sealing | Define exact start of guarantee; protect sources or disclose limits |
+| R-AI-07 | Signing keys used without authorization or verifier configs altered | Controlled key management, signing rights, and verification policies |
+| R-AI-08 | Auditing halts while business ops report full evidence | Operation-type failure behavior, durable queues, and coverage-loss alerts |
+| R-AI-09 | Exports, redactions, or restores break verifiability | Preserve links to originals, manifests, and trusted metadata |
+| R-AI-10 | Sensitive data held immutable too long or leaked during verification | Minimize before sealing; read rights and purpose-bound lifecycles |
 
-### 3.2. Bảo đảm bắt đầu từ đâu?
+### 3.2. Where do guarantees start?
 
-Nếu collector ký nội dung sau khi nhận, chữ ký đó có thể chứng minh collector đã chấp nhận nội dung nào theo điều kiện được xác định. Nó không tự chứng minh nội dung chưa bị sửa ở ứng dụng trước khi tới collector.
+If the collector signs content after receipt, that signature proves what content the collector accepted under defined conditions. It does not prove content was unaltered inside the application before reaching the collector.
 
-Nếu nguồn ký trước khi gửi, cần bảo vệ khóa và đường ghi tại nguồn. Một ứng dụng bị chiếm dụng vẫn có thể dùng quyền ký hợp lệ để tạo sự kiện sai hoặc không tạo sự kiện. Cơ chế toàn vẹn không tự chứng minh tính trung thực của mọi hoạt động nghiệp vụ.
+If the source signs before sending, protect keys and write paths at the source. A compromised application can still use valid signing privileges to emit false events or omit events. Integrity mechanisms do not prove truthfulness of all business activities.
 
-Đặc tả phải ghi điểm bắt đầu, điểm kết thúc và miền quyền có thể cùng bị chiếm dụng. Một checkpoint ở cùng tài khoản có quyền sửa toàn bộ dữ liệu chưa chắc độc lập trước chính tài khoản đó.
+Specifications must document start points, end points, and privilege domains that could be compromised together. A checkpoint sitting under the same account able to edit all data may not be independent against that account.
 
-### 3.3. Bảo vệ nhiều lớp
+### 3.3. Layered protection
 
 ```mermaid
 flowchart LR
-    B[Thao tác nghiệp vụ] --> S[Tạo audit tối thiểu tại nguồn]
-    S --> Q[Outbox hoặc buffer bền vững được bảo vệ]
-    Q --> C[Xác minh nguồn, schema và chống replay]
-    C --> A[(Kho bản gốc có kiểm soát ghi)]
-    A --> P[Niêm phong và checkpoint theo profile]
-    P --> T[(Điểm tin cậy độc lập)]
-    A --> I[Chỉ mục truy vấn dẫn xuất]
-    A --> V[Công cụ kiểm chứng]
+    B[Business operation] --> S[Build minimal audit at source]
+    S --> Q[Protected durable outbox or buffer]
+    Q --> C[Verify source, schema, and anti-replay]
+    C --> A[(Write-controlled original store)]
+    A --> P[Seal and checkpoint per profile]
+    P --> T[(Independent trust anchor)]
+    A --> I[Derived query index]
+    A --> V[Verification tool]
     T --> V
-    V --> E[Bằng chứng và cảnh báo sai lệch]
+    V --> E[Evidence and discrepancy alerts]
 ```
 
-Sơ đồ không buộc mọi hệ thống cùng một công nghệ. Với từng mũi tên, cần biết đối tượng được bảo vệ, danh tính, quyền, hành vi lỗi và mức bằng chứng.
+This diagram does not force every system onto one technology. For each arrow, define the protected object, identity, permissions, failure behavior, and evidence level.
 
-Chỉ mục tìm kiếm có thể được tái tạo từ bản gốc nếu thiết kế hỗ trợ. Việc một dòng không xuất hiện trên dashboard chưa xác định nó bị xóa ở bản gốc, lỗi index hay do bộ lọc truy vấn; quy trình kiểm chứng cần phân biệt.
+Search indexes can be rebuilt from originals if design supports it. A line missing from a dashboard does not determine whether it was deleted from originals, failed indexing, or got filtered out; verification procedures must distinguish these.
 
-## 4. Đặc tả bản ghi và cách biểu diễn được bảo vệ
+## 4. Specifying records and protected representations
 
-### 4.1. Trường cần thiết phải gắn với ý nghĩa
+### 4.1. Required fields must bind to meaning
 
-Một profile audit có thể cần:
+An audit profile may require:
 
-- Định danh sự kiện, nguồn và miền sequence hoặc epoch.
-- Thời điểm sự kiện và thời điểm tiếp nhận, với chất lượng thời gian.
-- Chủ thể đã xác minh hoặc trạng thái danh tính, hành động và phạm vi tài nguyên.
-- Tenant, kết quả và mã lý do hữu hạn phù hợp quyền riêng tư.
-- Phiên bản schema, policy và các tham chiếu tương quan cần thiết.
-- Thông tin liên kết, xác thực toàn vẹn hoặc niêm phong theo profile.
+- Event ID, source, and sequence domain or epoch.
+- Event time and receipt time, with time quality.
+- Verified subject or identity state, action, and resource scope.
+- Tenant, outcome, and finite privacy-appropriate reason codes.
+- Schema version, policy version, and needed correlation references.
+- Linking info, integrity verification, or sealing per profile.
 
-Không lấy danh tính từ body hoặc claim chưa xác minh rồi ghi thành actor chắc chắn. Không dùng một message tự do chứa dữ liệu không tin cậy làm toàn bộ bản ghi audit.
+Never extract identities from bodies or unverified claims and record them as certain actors. Never let a free-form message holding untrusted data serve as the entire audit record.
 
-### 4.2. Ví dụ payload nghiệp vụ
+### 4.2. Business payload example
 
 ```json
 {
@@ -114,153 +114,153 @@ Không lấy danh tính từ body hoặc claim chưa xác minh rồi ghi thành 
 }
 ```
 
-Đây là fixture tổng hợp, chưa phải envelope mật mã hoàn chỉnh. `COMMITTED` chỉ được ghi khi có căn cứ giao dịch tương ứng; một yêu cầu đã tiếp nhận chưa đủ để khẳng định thay đổi đã thành công.
+This is a synthetic fixture, not a complete cryptographic envelope. `COMMITTED` is logged only with matching transactional basis; a received request does not prove the change succeeded.
 
-Trường `source_sequence` cần miền thứ tự rõ. Không so sánh sequence của hai producer độc lập như một thứ tự toàn cục. Sau restart hoặc đổi nguồn, epoch và liên kết tới trạng thái trước phải được quản lý, không reset về một chuỗi mới rồi che mất khoảng thiếu.
+`source_sequence` needs a clear ordering domain. Never compare sequences across two independent producers as a global order. After restarts or source changes, epochs and links to prior state must be managed rather than resetting to a fresh chain and hiding gaps.
 
-### 4.3. Quy định chính xác nội dung nào được xác minh
+### 4.3. Specifying exactly what content is verified
 
-Có hai hướng thiết kế thường gặp: bảo vệ các byte đã đóng khung chính xác hoặc bảo vệ một biểu diễn canonical theo profile. Dù chọn hướng nào cũng phải nêu encoding, kiểu dữ liệu, trường được bao phủ và cách xử lý dữ liệu không hợp lệ.
+Two common design directions exist: protecting exact framed bytes or protecting a canonical representation per profile. Whichever is chosen, document encoding, data types, covered fields, and invalid-data handling.
 
-Với JSON canonical, cần giải quyết thứ tự khóa, khoảng trắng, Unicode, biểu diễn số, null và khóa trùng theo cơ chế được chấp nhận. Không để bên ký hiểu một actor nhưng bên đọc lại hiểu actor khác vì parser xử lý khóa trùng khác nhau.
+For canonical JSON, resolve key ordering, whitespace, Unicode, number formatting, nulls, and duplicate keys via an accepted mechanism. Never let the signer read one `actor` while the reader sees another because parsers handle duplicate keys differently.
 
-Collector có thể thêm `received_at` hoặc metadata nguồn tiếp nhận, nhưng phải tách phần được nguồn xác thực khỏi phần bổ sung. Không trình bày toàn bộ envelope như đã được nguồn ký nếu một số trường được thêm sau đó.
+Collectors may add `received_at` or ingestion-source metadata, yet must separate source-authenticated portions from appended portions. Never present the entire envelope as source-signed if fields were added afterward.
 
-Nếu dùng bản gốc đã niêm phong và bản chuẩn hóa để tìm kiếm, giữ liên kết có thể kiểm chứng giữa chúng. Không ký một cách biểu diễn rồi âm thầm serialize lại thành nội dung khác mà vẫn coi chữ ký là bao phủ đúng bản đang đưa ra.
+If retaining sealed originals alongside normalized copies for search, keep verifiable links between them. Never sign one representation, silently re-serialize into differing content, and still claim the signature covers the displayed version.
 
-### 4.4. Chống chèn và giả mạo cấu trúc
+### 4.4. Preventing injection and structural spoofing
 
-Schema cần giới hạn kiểu, độ dài, trường tùy chọn và cấu trúc lồng. Chuỗi chứa newline phải được serializer cùng framing xử lý như dữ liệu, không tạo thêm một audit event giả.
+Schemas must bound types, lengths, optional fields, and nesting structures. Strings with newlines must be handled as data by serializers and framing without forging extra audit events.
 
-Không dùng log text ghép chuỗi để biểu diễn một sự kiện nhiều trường quan trọng. Ngay cả khi backend dùng JSON, giao diện hiển thị và export vẫn phải xử lý nội dung như dữ liệu, không thực thi HTML hoặc công thức ngoài ý muốn.
+Never use string-concatenated text logs to represent critical multi-field events. Even when backends use JSON, display UIs and exports must treat content as data without executing unintended HTML or formulas.
 
-## 5. Kiểm soát lưu trữ và giới hạn của cơ chế mật mã
+## 5. Storage controls and limits of cryptographic mechanisms
 
-### 5.1. Append-only và WORM cần nêu nhóm quyền chống lại
+### 5.1. Append-only and WORM must name resisted privilege groups
 
-Quyền append giúp tài khoản ứng dụng thêm bản ghi mà không sửa lịch sử. Nhưng một tài khoản quản trị cơ sở dữ liệu, tài khoản cloud hoặc công cụ retention có thể có quyền mạnh hơn nếu thiết kế chưa tách.
+Append permissions let app accounts add records without modifying history. Yet database admins, cloud accounts, or retention tools may hold stronger rights unless design separates them.
 
-Với cơ chế bất biến hoặc WORM, phải xác định thời hạn bảo vệ, chế độ cấu hình, các quyền có thể vượt qua và ảnh hưởng của thay lifecycle, xóa tài khoản, hủy khóa hoặc restore. Nhãn “immutable” của sản phẩm không tự chứng minh mọi quản trị viên đều không thể tác động.
+For immutable or WORM mechanisms, specify protection duration, configuration mode, privileges able to override it, and effects of lifecycle changes, account deletion, key destruction, or restores. A product's "immutable" label does not prove no admin can touch it.
 
-OWASP khuyến nghị phát hiện tampering, dùng lưu trữ chỉ đọc phù hợp và hạn chế, theo dõi truy cập vào log. Điều này hỗ trợ một thiết kế kết hợp ngăn thay đổi với phát hiện thay đổi, thay vì dựa vào một lớp duy nhất. [OWASP: Logging Cheat Sheet, Protection](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#protection)
+OWASP recommends tamper detection, appropriate read-only and restricted storage, and monitoring log access. This supports designs combining modification prevention with tamper detection rather than relying on one layer. [OWASP: Logging Cheat Sheet, Protection](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#protection)
 
-### 5.2. Checksum, MAC và chữ ký trả lời các câu hỏi khác nhau
+### 5.2. Checksums, MACs, and signatures answer different questions
 
-| Cơ chế | Có thể giúp | Điều không được suy ra |
+| Mechanism | Can help with | What must not be inferred |
 |---|---|---|
-| Hash của bản ghi | Đối chiếu với digest tham chiếu để phát hiện nội dung khác | Nếu cả dữ liệu và digest đều bị thay, chưa có nguồn tin cậy độc lập |
-| MAC với khóa bí mật | Kiểm tra tính toàn vẹn và nguồn trong nhóm bên giữ khóa | Mọi bên giữ khóa có thể tạo MAC, nên không tự quy trách nhiệm duy nhất |
-| Chữ ký số | Kiểm chứng bằng khóa công khai trong mô hình tin cậy đã chọn | Không tự chứng minh bản ghi đầy đủ, thời gian đúng hoặc hành động người dùng thực sự xảy ra |
-| Chuỗi liên kết hash | Làm lộ việc thay hoặc bỏ bản ghi trong phạm vi có điểm neo đáng tin | Không tự chống cắt đuôi hoặc tính lại toàn bộ chuỗi khi không có neo độc lập |
-| Kho bất biến | Hạn chế thay đổi trong phạm vi bảo vệ | Không bảo đảm dữ liệu đầu vào trung thực hoặc đầy đủ trước khi ghi |
+| Record hash | Compare against reference digest to detect differing content | If both data and digest are altered, no independent trust source exists |
+| Secret-key MAC | Verify integrity and origin among key-holding parties | Any key holder can forge MACs, so cannot attribute uniquely |
+| Digital signature | Verify via public key under chosen trust model | Does not prove completeness, accurate time, or human action actually occurred |
+| Hash chain | Exposes altered or dropped records within anchored bounds | Does not prevent tail truncation or full chain recomputation without independent anchors |
+| Immutable store | Restricts modifications within protected bounds | Does not ensure input data was truthful or complete prior to writing |
 
-Mã hóa thông thường bảo vệ bí mật, không tự tạo mọi thuộc tính toàn vẹn cần cho audit. Nếu sử dụng mã hóa có xác thực, vẫn cần nêu đối tượng được bao phủ, quản lý khóa và kiểm chứng thực tế. Không tự thiết kế thuật toán mật mã cho định dạng log.
+Standard encryption protects confidentiality, not automatically every integrity property audits need. If using authenticated encryption, specify covered objects, key management, and practical verification. Never invent custom cryptographic algorithms for log formats.
 
-RFC 5848 là một ví dụ tiêu chuẩn cho signed syslog, tách các mục tiêu như xác thực nguồn, toàn vẹn, chống replay, sequence và phát hiện thiếu thông điệp. Có thể dùng cách tách thuộc tính này khi lập yêu cầu, dù kiến trúc dự án không triển khai syslog-sign. [RFC 5848: Signed Syslog Messages](https://www.rfc-editor.org/pdfrfc/rfc5848.txt.pdf)
+RFC 5848 exemplifies a standard for signed syslog, separating goals like source authentication, integrity, replay resistance, sequencing, and missing-message detection. This property breakdown helps when writing requirements even if projects do not deploy syslog-sign. [RFC 5848: Signed Syslog Messages](https://www.rfc-editor.org/pdfrfc/rfc5848.txt.pdf)
 
-### 5.3. Hash chain cần điểm neo và kiểm tra liveness
+### 5.3. Hash chains require anchors and liveness checks
 
-Một mô hình minh họa có thể liên kết các bản ghi trong cùng stream:
+An illustrative model may link records within the same stream:
 
 ```text
 h_i = H(domain || stream_id || epoch || sequence_i || payload_i || h_previous)
 ```
 
-Đây là biểu diễn ý tưởng, không phải công thức triển khai đầy đủ. Cần dùng framing hoặc canonicalization không nhập nhằng, profile thuật toán được duyệt và điểm neo được xác thực.
+This is a conceptual sketch, not a complete implementation formula. Use unambiguous framing or canonicalization, approved algorithm profiles, and authenticated anchors.
 
-Nếu quản trị viên sửa toàn bộ payload rồi tính lại toàn bộ chuỗi, một chuỗi hash không có neo độc lập vẫn có thể tự khớp. Nếu họ xóa đoạn cuối, phần còn lại cũng có thể vẫn đúng về liên kết nội bộ.
+If an admin modifies payloads and recomputes the entire chain, an unanchored hash chain still self-validates. If they delete the tail, the remaining prefix also validates internally.
 
-Vì vậy, cần checkpoint chứa phạm vi, số lượng, sequence cuối và giá trị cam kết tương ứng, được bảo vệ ngoài miền có thể sửa dữ liệu. Đồng thời giám sát nguồn ngừng phát, checkpoint không tới hoặc đối soát nghiệp vụ thiếu sự kiện.
+Therefore, checkpoints containing scope, counts, final sequence, and corresponding commitments must be protected outside data-editable domains. Simultaneously monitor silent sources, missing checkpoints, or missing events in business reconciliation.
 
-Checkpoint chỉ chứng minh phạm vi mà nó bao phủ theo giả định đã đặt. Nó không tự chứng minh một hành động bị nguồn bỏ ghi đã từng xuất hiện trong chuỗi.
+Checkpoints prove only the scope they cover under stated assumptions. They cannot prove an action skipped by the emitter ever appeared in the chain.
 
-## 6. Ghi nhận bền vững, chống replay và phát hiện thiếu dữ liệu
+## 6. Durable recording, anti-replay, and missing-data detection
 
-### 6.1. Audit phải phản ánh đúng kết quả nghiệp vụ
+### 6.1. Audits must reflect accurate business outcomes
 
-Một hành động có thể có sự kiện tiếp nhận, thử thực hiện, commit hoặc thất bại. Không dùng cùng một sự kiện “đã thay đổi quyền” cho cả việc người dùng bấm nút và việc giao dịch thật sự hoàn tất.
+An action may have receipt, execution-attempt, commit, or failure events. Never reuse the same "permissions changed" event for both clicking a button and actual transaction completion.
 
-Nếu dữ liệu nghiệp vụ và outbox cùng nằm trong một ranh giới giao dịch phù hợp, có thể ghi chúng cùng commit để giảm nguy cơ nghiệp vụ thành công nhưng không có ý định phát audit bền vững. Tuy nhiên, lời gọi bên ngoài hoặc nhiều hệ thống độc lập cần mô hình trạng thái và đối soát riêng; một outbox không tự tạo giao dịch nguyên tử cho mọi tác động.
+If business data and outboxes share a suitable transaction boundary, committing them together reduces the risk of business success lacking durable audit intent. However, external calls or multiple independent systems need separate state models and reconciliation; an outbox does not make every side effect atomic.
 
-Nếu cần ghi cả lần thử bị từ chối hoặc giao dịch rollback, phải có thiết kế lưu bằng chứng phù hợp. Một event nằm trong chính transaction bị rollback sẽ không còn tồn tại chỉ vì mã đã gọi hàm log trước đó.
+If denied attempts or rolled-back transactions must also be logged, design suitable evidence storage. An event inside the rolled-back transaction itself will not survive merely because code called a log function beforehand.
 
-### 6.2. Hành vi khi audit không khả dụng
+### 6.2. Behavior when auditing is unavailable
 
-| Loại tình huống | Hành vi có thể được đặc tả |
+| Scenario type | Behavior that may be specified |
 |---|---|
-| Thao tác đặc quyền bắt buộc có audit bền vững | Chỉ cho hoàn tất khi đã ghi được audit hoặc outbox đúng điều kiện; nếu không, từ chối theo hợp đồng |
-| Đích trung tâm tạm mất nhưng nguồn còn buffer được chấp nhận | Giữ bền vững trong buffer được bảo vệ, có hạn và theo dõi độ trễ |
-| Buffer đầy hoặc không còn bảo đảm bảo vệ | Không ghi tạm sang vị trí quyền rộng; áp dụng hành vi nghiệp vụ và cảnh báo đã định |
-| Chưa xác minh được chữ ký hoặc checkpoint | Giữ trạng thái chưa xác minh trong vùng phù hợp; không trình bày như đã hợp lệ |
-| Dữ liệu sai schema hoặc xác minh thất bại | Không nhận vào tập bằng chứng đã kiểm chứng; tạo tín hiệu xử lý lỗi tối thiểu |
+| Privileged action requiring durable audit | Complete only when audit or outbox writes properly; otherwise deny per contract |
+| Central destination briefly down while source retains valid buffer | Write durably into protected, bounded buffer and track latency |
+| Buffer full or protection guarantees lost | Never spill temporarily to broad-permission locations; apply defined business behavior and alerts |
+| Signature or checkpoint unverified | Hold unverified status in appropriate area; never present as valid |
+| Schema-invalid or failed verification data | Exclude from verified evidence set; emit minimal error-handling signals |
 
-Không mặc định dừng mọi request chỉ vì mất log chẩn đoán thông thường. Cũng không mặc định tiếp tục thao tác đặc quyền thiếu bằng chứng bắt buộc. Yêu cầu phải phân loại theo tác động và loại audit.
+Do not halt every request by default merely because routine diagnostic logs drop. Nor continue privileged actions lacking mandatory evidence by default. Classify requirements by impact and audit type.
 
-### 6.3. ACK phải có ý nghĩa rõ ràng
+### 6.3. ACKs must carry unambiguous meaning
 
-Cần phân biệt “đã nhận qua mạng”, “đã ghi bền vững”, “đã xác minh nguồn”, “đã niêm phong” và “đã index”. Một ACK ở bộ nhớ tạm không chứng minh bản ghi có thể phục hồi sau crash.
+Distinguish "received over network," "durably written," "source verified," "sealed," and "indexed." An in-memory ACK does not prove crash survival.
 
-Nguồn chỉ được dọn buffer theo điều kiện được hợp đồng cho phép. Nếu ACK bị mất, nguồn có thể gửi lại; collector phải xử lý an toàn chứ không yêu cầu mạng có đặc tính exactly-once chưa được chứng minh.
+Sources clear buffers only under contract-permitted conditions. If ACKs drop, sources may retransmit; collectors must handle safely rather than demanding unproven exactly-once network semantics.
 
-Khả năng phục hồi cần xét cả dữ liệu đã ACK, khóa, manifest và metadata thứ tự. Nếu các thành phần này không cùng phục hồi được, không được báo audit vẫn nguyên vẹn chỉ vì tệp payload còn tồn tại.
+Recoverability must encompass ACKed data, keys, manifests, and ordering metadata. If those components cannot recover together, never report audits intact simply because payload files survived.
 
-### 6.4. Idempotency và xung đột nội dung
+### 6.4. Idempotency and content conflicts
 
-Có thể dùng khóa như `source_id + source_epoch + event_id` theo miền đã định. Khi nhận lại cùng khóa và cùng nội dung được bảo vệ, xử lý như retry theo hợp đồng, không tạo thêm một hành động nghiệp vụ giả.
+Use keys like `source_id + source_epoch + event_id` within a defined domain. Receiving the same key with identical protected content handles as a retry per contract without creating duplicate business actions.
 
-Nếu cùng khóa nhưng nội dung khác, đó là xung đột phải được phát hiện. Không dùng cơ chế upsert để ghi đè bản cũ rồi giữ một lịch sử trông có vẻ sạch.
+If the same key arrives with differing content, detect it as a conflict. Never upsert to overwrite the old record and keep a falsely clean history.
 
-Việc kiểm tra trùng và lưu trạng thái phải chịu được nhiều consumer cạnh tranh. Giữ bằng chứng tiếp nhận cần thiết mà không làm mất bản gốc hoặc làm người đọc hiểu một hành động đã xảy ra nhiều lần.
+Duplicate checks and state persistence must withstand concurrent consumers. Retain needed receipt evidence without losing originals or misleading readers into thinking one action happened multiple times.
 
-### 6.5. Sequence và đối soát sự kiện bắt buộc
+### 6.5. Sequences and mandatory event reconciliation
 
-Khoảng nhảy sequence có thể do mất dữ liệu, event trễ hoặc quy tắc cấp sequence. Cần xác định cửa sổ chờ, semantics của số đã cấp nhưng transaction không commit và khi nào chuyển thành cảnh báo thiếu.
+Sequence gaps may stem from lost data, delayed events, or sequence-issuance rules. Define wait windows, semantics for numbers issued to rolled-back transactions, and when missing-data alerts trigger.
 
-Sắp xếp theo timestamp không thay thế kiểm tra này. Hai sự kiện từ hai máy có thể không xác định được thứ tự tuyệt đối trong sai số đồng hồ; audit phải giữ nguồn, thời gian tiếp nhận và quan hệ tương quan thay vì tạo một timeline chắc chắn giả.
+Sorting by timestamp cannot replace this check. Two events from two machines may have indeterminate ordering within clock skew; audits must keep provenance, receipt times, and correlation links rather than constructing a false certain timeline.
 
-Đối soát với outbox, tập giao dịch hoặc nguồn điều khiển đáng tin cậy giúp phát hiện audit chưa được tạo hoặc chưa chuyển. Giá trị của đối soát vẫn phụ thuộc mô hình tin cậy: nếu cùng một quyền sửa được cả hai phía, nó chưa tạo ra bằng chứng độc lập trước quyền đó.
+Reconciling against outboxes, transaction sets, or trusted control sources detects uncreated or undelivered audits. Reconciliation value still depends on the trust model: if one privilege edits both sides, agreement yields no independent proof against that privilege.
 
-Heartbeat hoặc checkpoint đều đặn giúp phát hiện nguồn im lặng, nhưng một nguồn đang sống vẫn có thể bỏ ghi một loại hành động. Cần kết hợp sức khỏe pipeline với kiểm tra độ bao phủ các sự kiện bắt buộc.
+Regular heartbeats or checkpoints detect silent sources, yet a live source can still omit one action type. Combine pipeline health with coverage checks for mandatory events.
 
-## 7. Quản lý khóa và quy trình kiểm chứng
+## 7. Key management and verification workflows
 
-### 7.1. Tách trách nhiệm và quyền
+### 7.1. Separation of duties and permissions
 
-| Vai trò ví dụ | Quyền cần thiết | Giới hạn chính |
+| Example role | Needed permissions | Core limits |
 |---|---|---|
-| Nguồn nghiệp vụ | Tạo audit theo schema, gửi theo danh tính được cấp | Không sửa hoặc xóa lịch sử trung tâm |
-| Collector | Tiếp nhận, xác minh và ghi vùng được cấp | Không tự quản lý mọi khóa, checkpoint và retention |
-| Quản trị kho | Vận hành lưu trữ trong phạm vi đã duyệt | Không có đường âm thầm tính lại mọi bằng chứng độc lập |
-| Bên quản lý khóa | Quản lý quyền sử dụng, rotation và trạng thái tin cậy | Không mặc nhiên sửa payload hoặc đọc mọi dữ liệu audit |
-| Verifier | Đọc bằng chứng và metadata tin cậy theo quyền | Không cần khóa ký riêng để xác minh chữ ký công khai |
-| Điều tra viên hoặc kiểm toán | Truy vấn, xuất phạm vi được cấp | Không sửa bản gốc hoặc bỏ trạng thái xác minh thất bại |
+| Business source | Build audits per schema, send under granted identity | Cannot alter or delete central history |
+| Collector | Ingest, verify, and write to granted regions | Cannot single-handedly manage all keys, checkpoints, and retention |
+| Store admin | Operate storage within approved scope | No silent path to recompute all independent evidence |
+| Key custodian | Manage usage rights, rotations, and trust status | Cannot modify payloads or read all audits by default |
+| Verifier | Read evidence and trusted metadata per permission | Needs no private signing keys to verify public signatures |
+| Investigator or auditor | Query and export granted scope | Cannot edit originals or suppress failed verification statuses |
 
-Tách vai trò cần được thực thi ở hạ tầng, IAM, API và công cụ. Một sơ đồ tổ chức không đủ nếu cùng một tài khoản có quyền đổi kho, khóa, verifier và checkpoint.
+Role separation must be enforced across infrastructure, IAM, APIs, and tooling. An org chart is insufficient if one account controls store, keys, verifier, and checkpoints.
 
-### 7.2. Vòng đời khóa ảnh hưởng tới lịch sử
+### 7.2. Key lifecycle impacts history
 
-Phải xác định thuật toán và profile được chấp nhận, danh tính được ký hoặc tạo MAC, nơi giữ khóa, quyền gọi dịch vụ khóa và metadata phiên bản. Không tin thuật toán hoặc URL lấy khóa tùy ý do bản ghi tự khai.
+Specify accepted algorithms and profiles, signing or MAC identities, key storage locations, key-service call rights, and version metadata. Never trust arbitrary algorithms or key-fetch URLs declared by records themselves.
 
-Khóa ký không được ghi trong log, manifest hoặc export. Việc khóa không xuất được khỏi thiết bị hoặc dịch vụ bảo vệ là hữu ích, nhưng một bên có quyền gọi ký vẫn có thể yêu cầu ký dữ liệu sai nếu không bị giới hạn.
+Signing keys must not enter logs, manifests, or exports. Hardware/service-bound non-exportable keys help, yet anyone permitted to invoke signing can still sign false data if unconstrained.
 
-Rotation không tự làm mất khả năng xác minh bản cũ. Cần giữ metadata tin cậy và khóa công khai cần thiết, cùng chính sách đối với khóa đã nghỉ hoặc bị nghi lộ. Với MAC, verifier cần quyền bí mật tương ứng, nên phải xét khả năng giả mạo của bên giữ khóa.
+Rotations must not break verifying older records. Retain needed trust metadata and public keys, alongside policies for retired or suspected-compromised keys. With MACs, verifiers need shared secrets, so account for forgery risks by key holders.
 
-Khi có sự cố khóa, không dùng timestamp do chính bản ghi khai để kết luận chắc chắn nó được tạo trước sự cố. Cần xem checkpoint, nguồn thời gian hoặc bằng chứng độc lập trong mô hình tin cậy. Phải phân biệt chữ ký khớp về toán học với việc khóa còn được tin cậy cho phạm vi đó.
+During key incidents, never use record-supplied timestamps to prove records predated the compromise. Consult checkpoints, time sources, or independent evidence in the trust model. Distinguish mathematically matching signatures from keys remaining trusted for that scope.
 
-### 7.3. Trạng thái kiểm chứng cần phản ánh giới hạn
+### 7.3. Verification states must reflect limitations
 
-| Trạng thái ví dụ | Ý nghĩa |
+| Example status | Meaning |
 |---|---|
-| `VERIFIED` | Các kiểm tra được yêu cầu đã đạt trong phạm vi, profile và điểm tin cậy đã nêu |
-| `INVALID` | Có bằng chứng không khớp, như nội dung bị thay, chữ ký sai hoặc liên kết không hợp lệ |
-| `INCOMPLETE` | Thiếu thành phần hoặc khoảng dữ liệu được kỳ vọng theo bằng chứng phạm vi |
-| `UNVERIFIABLE` | Không đủ khóa, checkpoint, profile hoặc điều kiện tin cậy để kết luận |
+| `VERIFIED` | Required checks passed within stated scope, profile, and trust anchors |
+| `INVALID` | Mismatching evidence found, such as altered content, bad signature, or broken links |
+| `INCOMPLETE` | Expected components or data intervals missing per scope evidence |
+| `UNVERIFIABLE` | Insufficient keys, checkpoints, profiles, or trust conditions to conclude |
 
-`VERIFIED` không có nghĩa nguồn luôn nói thật hoặc mọi sự kiện nghiệp vụ đều đã được ghi. Kết quả cần đi kèm miền nguồn, epoch, khoảng sequence, checkpoint, phiên bản verifier và kiểm tra nào đã thực hiện.
+`VERIFIED` does not mean the source always told the truth or every business event was logged. Results must include source domain, epoch, sequence range, checkpoints, verifier version, and checks performed.
 
-Không coi thiếu khóa là chữ ký sai, cũng không coi thiếu bằng chứng là hợp lệ mặc định. Người dùng cần nhìn thấy phạm vi chưa kiểm chứng, không chỉ một biểu tượng màu xanh cho cả kho.
+Never treat missing keys as invalid signatures, nor missing evidence as valid by default. Users must see unverified scopes rather than one green badge for the entire store.
 
-### 7.4. Pseudocode kiểm chứng một đoạn audit
+### 7.4. Pseudocode for verifying an audit segment
 
 ```text
 function verifyAuditSegment(segment, trustedPolicy):
@@ -288,207 +288,207 @@ function verifyAuditSegment(segment, trustedPolicy):
     return VERIFIED with scope, checkpoint and verifier version
 ```
 
-Đây là mô tả yêu cầu, không phải thuật toán mật mã hoàn chỉnh. Các trạng thái phải dựa trên nguyên nhân cụ thể, không tùy ý chọn một giá trị để dashboard không báo lỗi.
+This is a requirement sketch, not a complete cryptographic algorithm. Statuses must stem from concrete causes rather than picking a value to keep dashboards error-free.
 
-Một verifier cần chạy được bằng bằng chứng cùng metadata được phép, không chỉ dựa vào một cột `is_valid` do cùng kho dữ liệu lưu. Công cụ và chính sách verifier cũng cần được quản lý thay đổi, kiểm thử và bảo vệ khỏi sửa trái phép.
+A verifier must run off evidence and permitted metadata rather than trusting an `is_valid` column stored by the same data store. Verifier tools and policies also require change management, testing, and tamper protection.
 
-## 8. Bộ yêu cầu có tiêu chí chấp nhận
+## 8. Requirements set with acceptance criteria
 
-| ID | Phát biểu yêu cầu mẫu | Tiêu chí chấp nhận và bằng chứng |
+| ID | Sample requirement statement | Acceptance criteria and evidence |
 |---|---|---|
-| REQ-AI-01 | Mỗi nhóm hành động phải có sự kiện bắt buộc, ý nghĩa kết quả, nguồn và ranh giới bảo đảm toàn vẹn đã định. | Đối chiếu hành động nghiệp vụ với audit; không dùng event tiếp nhận như bằng chứng commit. |
-| REQ-AI-02 | Bản ghi phải tuân schema cùng profile encoding hoặc canonicalization được chấp nhận, kể cả dữ liệu không tin cậy. | Thử Unicode, newline, số, khóa trùng và cấu trúc lồng; nguồn, verifier và viewer không hiểu khác nghĩa. |
-| REQ-AI-03 | Danh tính ứng dụng không được sửa, xóa hoặc thay chính sách bảo vệ lịch sử; quyền mạnh hơn phải có phạm vi rõ. | Thử append, update, delete, đổi lifecycle, quyền quản trị và trạng thái khóa theo ma trận danh tính. |
-| REQ-AI-04 | Bằng chứng toàn vẹn phải liên kết được với điểm tin cậy không cùng bị sửa trong mô hình đe dọa đã chọn. | Sửa dữ liệu cùng digest cục bộ, tính lại chuỗi hoặc thay manifest; verifier phát hiện sai lệch với neo đã bảo vệ. |
-| REQ-AI-05 | Cùng khóa idempotency với nội dung khác phải tạo xung đột, không ghi đè bản đã nhận. | Gửi lại cùng payload và payload thay đổi, gồm consumer đồng thời; kết quả đúng từng trường hợp. |
-| REQ-AI-06 | Pipeline phải phát hiện gap, cắt đuôi và nguồn dừng theo phạm vi cùng cửa sổ được xác định. | Bỏ bản giữa chuỗi, xóa đuôi và chặn nguồn; không báo đầy đủ chỉ vì phần còn lại tự khớp. |
-| REQ-AI-07 | Thao tác đặc quyền được chọn phải có audit hoặc outbox bền vững theo hợp đồng trước khi hoàn tất. | Tiêm lỗi commit, crash, mất ACK và đích trung tâm lỗi; không báo thành công có audit khi điều kiện chưa đạt. |
-| REQ-AI-08 | Khóa, profile và verifier phải được quản lý phiên bản, quyền và lịch sử tin cậy; không dùng tham số tự khai để bỏ xác minh. | Thử key lạ, thuật toán không được phép, khóa đã rotation và thiếu metadata; trạng thái kiểm chứng đúng. |
-| REQ-AI-09 | Kết quả xác minh phải tách VERIFIED, INVALID, INCOMPLETE và UNVERIFIABLE theo phạm vi rõ ràng. | Bộ fixture tương ứng cho từng trạng thái; giao diện, export và alert không đổi thiếu bằng chứng thành hợp lệ. |
-| REQ-AI-10 | Bản gốc phải giữ được liên kết với bản index, redaction hoặc export; bản dẫn xuất không được giả làm bản gốc đã ký. | Thay đổi bản trình bày; kiểm chứng đúng đối tượng và metadata biến đổi, không xác nhận sai chữ ký. |
-| REQ-AI-11 | Retention, sửa sai hợp lệ, ngoại lệ giữ bản và restore phải có quy tắc bảo toàn ý nghĩa bằng chứng. | Hết hạn, thêm bản đính chính và restore; không che gap trái phép hoặc làm sống lại quyền, cấu hình cũ. |
-| REQ-AI-12 | Truy cập và thay đổi cơ chế audit phải được kiểm soát, ghi nhận và cảnh báo qua đường có mức độc lập phù hợp. | Thử quản trị kho, khóa, verifier và export; không sửa được cả dữ liệu lẫn dấu vết giám sát ngoài phạm vi đã chấp nhận. |
-| REQ-AI-13 | Dữ liệu được niêm phong phải tối thiểu theo mục đích; không chứa credential hoặc payload không cần. | Fixture có token, mật khẩu và dữ liệu cá nhân; chúng không đi vào bản gốc hoặc bản sao ngoài profile. |
+| REQ-AI-01 | Each action group must have mandatory events, outcome semantics, sources, and defined integrity bounds. | Reconcile business actions with audits; never use receipt events as commit proof. |
+| REQ-AI-02 | Records must obey schemas and accepted encoding/canonicalization profiles, including untrusted data. | Test Unicode, newlines, numbers, duplicate keys, and nesting; source, verifier, and viewer agree on meaning. |
+| REQ-AI-03 | App identities must not alter, delete, or change protection policies on history; stronger rights need explicit scope. | Test append, update, delete, lifecycle edits, admin rights, and key states across identity matrix. |
+| REQ-AI-04 | Integrity evidence must link to trust anchors not co-editable within the chosen threat model. | Alter data plus local digests, recompute chains, or edit manifests; verifier detects mismatch against protected anchor. |
+| REQ-AI-05 | Identical idempotency keys with differing content must trigger conflict rather than overwriting prior receipts. | Replay same and altered payloads, including concurrent consumers; outcomes accurate per case. |
+| REQ-AI-06 | Pipelines must detect gaps, tail truncation, and halted sources within defined scopes and windows. | Drop mid-chain records, delete tails, and block sources; never report complete simply because remainder self-validates. |
+| REQ-AI-07 | Selected privileged actions must have durable audits or outboxes per contract before completion. | Inject commit errors, crashes, lost ACKs, and central outages; never report audited success when unmet. |
+| REQ-AI-08 | Keys, profiles, and verifiers must have version, permission, and trust-history management; self-declared parameters never skip checks. | Test unknown keys, disallowed algorithms, rotated keys, and missing metadata; verification statuses accurate. |
+| REQ-AI-09 | Verification outcomes must separate VERIFIED, INVALID, INCOMPLETE, and UNVERIFIABLE with explicit scope. | Matching fixtures per state; UIs, exports, and alerts never flip missing evidence to valid. |
+| REQ-AI-10 | Originals must retain links to indexes, redactions, or exports; derived copies never pose as signed originals. | Alter display copies; verify exact objects and transformation metadata without falsely validating signatures. |
+| REQ-AI-11 | Retention, valid corrections, holds, and restores must carry rules preserving evidence meaning. | Expiration, correction appends, and restores; never hide unauthorized gaps or revive stale privileges/configs. |
+| REQ-AI-12 | Access and changes to audit mechanisms must be controlled, logged, and alerted via paths with appropriate independence. | Test store, key, verifier, and export admins; cannot alter both data and monitoring trails outside accepted scope. |
+| REQ-AI-13 | Sealed data must be purpose-minimized, excluding credentials or unnecessary payloads. | Fixtures with tokens, passwords, and personal data never enter originals or copies outside profile. |
 
-Các câu “append-only”, “có chữ ký” hoặc “đã backup” phải được chuyển thành ca thử theo quyền và ranh giới thực tế. Tên tính năng không thay thế bằng chứng.
+Statements like "append-only," "signed," or "backed up" must become test cases based on real permissions and boundaries. Feature names do not replace evidence.
 
-## 9. Đo phát hiện và khả năng kiểm chứng
+## 9. Measuring detection and verifiability
 
-### 9.1. Tách các mốc quan sát
+### 9.1. Separating observation milestones
 
 ```text
-t_event    = thời điểm sự kiện theo nguồn đã xác định
- t_durable = thời điểm audit hoặc outbox đạt điều kiện bền vững
- t_sealed  = thời điểm phạm vi được niêm phong theo profile
- t_anchor  = thời điểm checkpoint được bảo vệ tại điểm tin cậy
- t_verify  = thời điểm kiểm chứng hoặc phát hiện sai lệch
+t_event    = event timestamp per defined source
+ t_durable = timestamp when audit or outbox meets durability conditions
+ t_sealed  = timestamp when scope is sealed per profile
+ t_anchor  = timestamp when checkpoint is protected at trust anchor
+ t_verify  = timestamp when verification completes or discrepancy is detected
 ```
 
-Các mốc phải có nguồn và chất lượng thời gian. Không suy ra thứ tự tuyệt đối giữa các nguồn độc lập chỉ từ timestamp, và không giấu thời gian chờ queue khi đo độ trễ kiểm chứng.
+Milestones need provenance and time quality. Never infer absolute ordering across independent sources from timestamps alone, and never hide queue wait times when measuring verification latency.
 
-### 9.2. Ngưỡng minh họa cần gắn với mô hình đe dọa
+### 9.2. Illustrative thresholds must bind to threat models
 
-Trên tải và môi trường tham chiếu được ghi rõ, một profile có thể yêu cầu:
+Under documented reference load and environment, a profile might require:
 
-- Checkpoint cho stream hoạt động được neo tối đa mỗi 60 giây.
-- Cảnh báo gap sau cửa sổ chờ event trễ 30 giây theo quy tắc nguồn.
-- Xác minh online các phần mới nhận với p95 không quá 5 giây sau khi đủ bằng chứng cần thiết.
-- Đợt kiểm tra định kỳ phát hiện sai lệch ở phạm vi được quét trong tối đa 15 phút theo lịch đã định.
+- Checkpoints for active streams anchored at most every 60 seconds.
+- Gap alerts after a 30-second late-event wait window per source rules.
+- Online verification of newly received segments at p95 ≤ 5 seconds once required evidence is ready.
+- Periodic audits detecting discrepancies across scanned scopes within 15 minutes per schedule.
 
-Các con số là ví dụ. Nếu nguy cơ sửa đoạn chưa được neo không chấp nhận được, cần neo hoặc bảo vệ sớm hơn; không dùng ngưỡng minh họa làm bảo đảm phổ quát.
+Numbers are examples. If modification risk in unanchored intervals is unacceptable, anchor or protect sooner; never treat illustrative thresholds as universal guarantees.
 
-Phải đo cửa sổ còn có thể thay đổi trước khi niêm phong hoặc neo. Một sự kiện đã vào index nhưng chưa đạt điểm bảo vệ cần thiết không được gắn cùng mức tin cậy với đoạn đã kiểm chứng đầy đủ.
+Measure the mutable window prior to sealing or anchoring. Events indexed yet lacking required protection milestones must not share the same trust badge as fully verified segments.
 
-### 9.3. Độ bao phủ và liveness
+### 9.3. Coverage and liveness
 
-Báo cáo nên nêu nguồn đang hoạt động, event bắt buộc, khoảng sequence đã kiểm chứng, checkpoint cuối, nguồn quá hạn và khoảng chưa đủ bằng chứng. Tổng số dòng audit không đủ để chứng minh độ bao phủ nghiệp vụ.
+Reports should state active sources, mandatory events, verified sequence ranges, latest checkpoints, overdue sources, and evidence-deficient intervals. Total audit line counts do not prove business coverage.
 
-Nếu một nguồn dừng, cần phân biệt shutdown có kiểm soát với mất bất thường. Một heartbeat còn tới không chứng minh mọi loại event đều đang được tạo đúng; cần đối soát theo phạm vi yêu cầu.
+When sources stop, distinguish controlled shutdowns from abnormal losses. Arriving heartbeats do not prove all event types emit accurately; reconcile within required scope.
 
-Không báo “không phát hiện sửa đổi” như “khẳng định không có sửa đổi” khi verifier đang dừng, thiếu khóa hoặc chỉ kiểm tra một phần dữ liệu.
+Never report "no tampering detected" as "confirmed untampered" when verifiers are stopped, keys missing, or only partial data was checked.
 
-## 10. Kiểm thử toàn vẹn bằng các thay đổi có chủ đích
+## 10. Testing integrity with deliberate alterations
 
-### 10.1. Dùng bản sao thử và điểm tin cậy được kiểm soát
+### 10.1. Using test copies and controlled trust anchors
 
-Bộ fixture cần có nhiều nguồn, epoch, sequence, bản ghi có Unicode, nội dung không tin cậy, đoạn đã niêm phong, checkpoint độc lập và các phiên bản khóa thử.
+Fixtures must cover multiple sources, epochs, sequences, Unicode records, untrusted content, sealed segments, independent checkpoints, and test key versions.
 
-Mọi phép sửa, xóa hoặc làm hỏng phải chạy trên dữ liệu thử hoặc bản sao được phép. Không phá bản audit duy nhất đang dùng làm bằng chứng thật để kiểm tra một yêu cầu.
+All tampering, deletions, or corruption tests must run on test data or authorized copies. Never destroy the sole real audit copy serving as actual evidence to test a requirement.
 
-Giá trị kỳ vọng phải được xác định độc lập với chính kết quả verifier đang thử. Nếu fixture, digest và cột `is_valid` cùng được tạo lại từ một dữ liệu đã sửa thì phép thử dễ tự xác nhận điều sai.
+Expected values must be determined independently of the verifier output under test. If fixtures, digests, and `is_valid` columns regenerate together from altered data, tests easily self-validate wrong outcomes.
 
-### 10.2. Ma trận ca thử
+### 10.2. Test case matrix
 
-| Ca thử | Thiết lập hoặc thao tác | Kết quả mong đợi |
+| Test case | Setup or action | Expected outcome |
 |---|---|---|
-| TC-AI-01 | Đổi một byte trong payload đã được bảo vệ | Xác minh phát hiện sai toàn vẹn; không nhận như bản gốc hợp lệ |
-| TC-AI-02 | Đổi actor, tenant, action hoặc outcome có ý nghĩa | Các trường thuộc phạm vi bảo vệ không thể bị đổi mà không bị phát hiện |
-| TC-AI-03 | Sửa dữ liệu cùng checksum cục bộ hoặc tính lại hash chain | Điểm neo độc lập phát hiện sai lệch trong phạm vi đã neo |
-| TC-AI-04 | Xóa một bản ghi giữa đoạn được kỳ vọng | Phát hiện gap hoặc liên kết không khớp; báo phạm vi ảnh hưởng |
-| TC-AI-05 | Xóa đuôi đã nằm trong checkpoint đáng tin cậy | Phát hiện thiếu so với phạm vi và sequence cuối được neo |
-| TC-AI-06 | Chặn nguồn hoặc không cho checkpoint mới tới | Báo mất liveness hoặc thiếu bằng chứng, không coi im lặng là đầy đủ |
-| TC-AI-07 | Gửi lại cùng event ID và cùng nội dung | Xử lý retry theo hợp đồng, không tạo thêm hành động nghiệp vụ giả |
-| TC-AI-08 | Cùng event ID nhưng nội dung khác, kể cả gửi đồng thời | Phát hiện xung đột, không upsert ghi đè lịch sử |
-| TC-AI-09 | Event đến trễ, đảo thứ tự hoặc restart với epoch mới | Xử lý đúng miền thứ tự, cửa sổ chờ và liên kết giữa epoch |
-| TC-AI-10 | JSON có khóa trùng, newline, số hoặc Unicode ở trường biên | Nguồn, verifier và viewer không diễn giải lệch; dữ liệu sai profile bị xử lý rõ |
-| TC-AI-11 | Crash trước và sau commit, mất ACK hoặc trung tâm mất kết nối | Bản đã được xác nhận bền vững không bị mất trong giả định; retry và audit nghiệp vụ đúng |
-| TC-AI-12 | Dùng tài khoản ứng dụng hoặc quản trị thử sửa, xóa, rút retention | Bị chặn theo nhóm quyền đã định; quyền vượt được nhận diện và có biện pháp tương ứng |
-| TC-AI-13 | Rotation khóa rồi kiểm chứng dữ liệu lịch sử | Dùng đúng metadata tin cậy; không mất khả năng xác minh chỉ vì khóa ký đã nghỉ |
-| TC-AI-14 | Thiếu khóa, thuật toán lạ, profile lạ hoặc khóa nghi bị lộ | Không mặc định hợp lệ; trạng thái và phạm vi đúng chính sách kiểm chứng |
-| TC-AI-15 | Export một phần hoặc tạo bản đã redaction | Không giả bản dẫn xuất là bản gốc đã ký; có manifest cùng bằng chứng cho phạm vi được cấp |
-| TC-AI-16 | Restore snapshot cũ, index hỏng hoặc metadata thiếu | Phân biệt lỗi index, thiếu bằng chứng và lỗi bản gốc; không âm thầm niêm phong lại thành hợp lệ |
-| TC-AI-17 | Loại bỏ dữ liệu theo retention hoặc thêm bản đính chính | Phạm vi còn giữ và lịch sử xử lý rõ, không che sửa trái phép bằng danh nghĩa sửa sai |
-| TC-AI-18 | Verifier hoặc đường cảnh báo lỗi | Không báo kiểm chứng đạt; có trạng thái suy giảm và cách phát hiện phù hợp |
-| TC-AI-19 | Fixture có credential, nội dung cá nhân và thông điệp tự do | Không đi vào bản gốc hoặc export ngoài profile; không dùng tính bất biến để giữ dư dữ liệu |
-| TC-AI-20 | Nguồn hợp lệ tạo event được ký nhưng không khớp hành động trong fixture | Báo cáo không đánh đồng chữ ký hợp lệ với sự thật nghiệp vụ; đối soát phản ánh giới hạn nguồn |
+| TC-AI-01 | Flip one byte in protected payload | Verification detects integrity failure; rejects as valid original |
+| TC-AI-02 | Alter meaningful actor, tenant, action, or outcome | Protected fields cannot change undetected |
+| TC-AI-03 | Alter data alongside local checksum or recompute hash chain | Independent anchor detects discrepancy within anchored scope |
+| TC-AI-04 | Delete one record mid-expected segment | Detects gap or broken link; reports affected scope |
+| TC-AI-05 | Delete tail already covered by trusted checkpoint | Detects shortfall against anchored scope and final sequence |
+| TC-AI-06 | Block source or prevent new checkpoints arriving | Reports liveness loss or missing evidence; never treats silence as complete |
+| TC-AI-07 | Resend same event ID and identical content | Handles retry per contract; creates no duplicate business action |
+| TC-AI-08 | Same event ID with differing content, including concurrent sends | Detects conflict; never upserts over history |
+| TC-AI-09 | Late, out-of-order events, or restart with new epoch | Handles ordering domains, wait windows, and cross-epoch links accurately |
+| TC-AI-10 | JSON with duplicate keys, newlines, numbers, or boundary Unicode | Source, verifier, and viewer never diverge; invalid profiles handled explicitly |
+| TC-AI-11 | Crashes pre-/post-commit, lost ACKs, or central disconnect | Confirmed-durable records survive per assumptions; retries and business audits accurate |
+| TC-AI-12 | Use app or admin accounts to attempt editing, deleting, or shortening retention | Blocked per defined role groups; escalated privileges detected and mitigated |
+| TC-AI-13 | Rotate keys then verify historical data | Uses accurate trust metadata; verification preserved across retired signing keys |
+| TC-AI-14 | Missing keys, unknown algorithms, unknown profiles, or suspected-compromised keys | Never defaults to valid; status and scope follow verification policy |
+| TC-AI-15 | Partial export or redacted copy creation | Derived copy never poses as signed original; manifest and evidence match granted scope |
+| TC-AI-16 | Restore old snapshot, corrupted index, or missing metadata | Separates index errors, missing evidence, and original errors; never silently re-seals as valid |
+| TC-AI-17 | Purge data per retention or append correction record | Retained scope and processing history clear; unauthorized edits never disguised as corrections |
+| TC-AI-18 | Verifier or alert path fails | Never reports verification passed; degradation status and detection exist |
+| TC-AI-19 | Fixtures with credentials, personal content, and free-form messages | Excluded from originals or out-of-profile exports; immutability never retains excess data |
+| TC-AI-20 | Valid source emits signed event contradicting fixture action | Reports do not equate valid signature with business truth; reconciliation surfaces source limits |
 
-### 10.3. Tiêu chí Given–When–Then
+### 10.3. Given–When–Then criteria
 
 ```gherkin
-Scenario: Tính lại chuỗi cục bộ không che được thay đổi đã được neo
-  Given stream-test-a có đoạn sequence 1 tới 100 đã được niêm phong
-    And checkpoint đáng tin cậy của đoạn được giữ ngoài miền sửa kho thử
-  When bản sao thử bị đổi payload ở sequence 42
-    And các hash cục bộ được tính lại để tự khớp
-  Then verifier phát hiện cam kết không khớp checkpoint
-    And kết quả không là VERIFIED cho đoạn được yêu cầu
-    And bằng chứng ghi rõ stream, epoch và phạm vi kiểm tra
-    And cảnh báo không chứa payload nhạy cảm không cần thiết
+Scenario: Recomputing local chain cannot hide anchored modifications
+  Given stream-test-a has sequences 1 to 100 sealed
+    And the trusted checkpoint for the segment resides outside the test store's edit domain
+  When the test copy's payload at sequence 42 is modified
+    And local hashes are recomputed to self-match
+  Then the verifier detects commitment mismatch against the checkpoint
+    And the outcome is not VERIFIED for the requested segment
+    And evidence states stream, epoch, and checked scope
+    And alerts contain no unnecessary sensitive payloads
 ```
 
-Cần thêm ca xóa checkpoint hoặc làm mất quyền truy cập điểm tin cậy. Kết quả có thể là `UNVERIFIABLE`, không được thay bằng việc tin lại digest trong chính kho bị sửa.
+Add cases deleting checkpoints or removing access to trust anchors. Outcomes may be `UNVERIFIABLE`, never falling back to trusting digests inside the altered store itself.
 
-### 10.4. Kiểm tra cả sự kiện không được ghi
+### 10.4. Testing unrecorded events too
 
-Ngoài làm hỏng bản ghi đã có, cần bỏ có chủ đích việc tạo hoặc chuyển một event bắt buộc trong fixture. Đối soát phải phát hiện trong phạm vi đã thiết kế, hoặc báo giới hạn nếu thiếu nguồn tham chiếu đáng tin.
+Beyond corrupting existing records, deliberately omit generating or sending a mandatory event in fixtures. Reconciliation must detect it within design scope, or report limits if lacking trusted reference sources.
 
-Đây là phép thử cho tính đầy đủ, không thể thay bằng việc mọi chữ ký còn lại đều hợp lệ. Bản ghi không từng tồn tại sẽ không tự để lại một chữ ký sai.
+This tests completeness and cannot be replaced by checking that all remaining signatures are valid. A record that never existed leaves no invalid signature behind.
 
-### 10.5. Báo cáo đúng mức kết luận
+### 10.5. Reporting accurate conclusion levels
 
-Báo cáo cần nêu phiên bản nguồn, định dạng, profile, khóa, verifier, checkpoint, miền quyền và cửa sổ dữ liệu. Nếu chỉ kiểm tra một sample, phải nói rõ đó là sample; không gắn nhãn toàn kho đã xác minh.
+Reports must specify source versions, formats, profiles, keys, verifiers, checkpoints, privilege domains, and data windows. If inspecting only a sample, state it is a sample rather than marking the entire store verified.
 
-Thử nghiệm đạt theo giả định nguồn chưa bị chiếm dụng không chứng minh an toàn khi nguồn và quyền ký cùng bị chiếm. Những phần ngoài mô hình đe dọa cần được ghi như giới hạn, không ẩn sau một chữ “integrity”.
+Passing tests assuming uncompromised sources does not prove security when sources and signing rights are compromised together. Out-of-threat-model areas must be listed as limits rather than hidden behind the word "integrity."
 
-## 11. Vòng đời bằng chứng, export và khôi phục
+## 11. Evidence lifecycle, exports, and recovery
 
-### 11.1. Sửa sai bằng lịch sử có truy vết
+### 11.1. Corrections via traceable history
 
-Một audit record có thể chứa thông tin sai do lỗi ứng dụng hoặc thao tác nghiệp vụ cần đính chính. Nếu mục tiêu là giữ lịch sử, cách thiết kế thường là thêm sự kiện sửa sai với tham chiếu bản gốc, lý do, chủ thể có quyền và kết quả điều chỉnh, thay vì cập nhật âm thầm bản cũ.
+An audit record may hold inaccurate details due to application bugs or business corrections. When preserving history, designs typically append a correction event referencing the original, reason, authorized subject, and adjustment outcome rather than silently updating old records.
 
-Bản trình bày có thể hiển thị trạng thái mới nhất nhưng phải cho người có quyền hiểu đâu là lịch sử và đâu là đính chính. Không cho một người sửa audit tự tạo bản đính chính để thay đổi ý nghĩa hành động mà không có quyền và bằng chứng.
+Display views may show latest status while letting authorized users distinguish original history from corrections. Never let audit editors create corrections altering action meaning without authority and evidence.
 
-Việc dữ liệu phải được xóa hoặc hạn chế theo bối cảnh áp dụng cần quy trình riêng. Không dùng “append-only” để biện minh giữ mọi payload vô hạn; hãy tối thiểu hóa trước niêm phong và thiết kế vòng đời phù hợp ngay từ đầu.
+Cases requiring deletion or restriction under applicable contexts need dedicated workflows. Never cite "append-only" to justify holding all payloads forever; minimize before sealing and design lifecycles from the start.
 
-### 11.2. Retention và loại bỏ hợp lệ
+### 11.2. Retention and valid disposal
 
-Cần xác định thời hạn theo loại sự kiện, mục đích, nghĩa vụ áp dụng và ngoại lệ giữ bản được duyệt. Cấu hình WORM hoặc retention phải tương thích những quyết định đó; thời hạn dài hơn không tự có nghĩa an toàn hơn.
+Define retention by event type, purpose, applicable obligations, and approved holds. WORM or retention configs must match those decisions; longer durations do not automatically mean better security.
 
-Khi loại bỏ đoạn hết hạn, cần lưu thông tin quản lý tối thiểu được phép để phân biệt phạm vi không còn giữ với mất dữ liệu trái phép. Không tự đổi mọi gap thành hợp lệ bằng một nhãn retention không có thẩm quyền.
+When disposing expired segments, keep minimal permitted management info distinguishing legitimately disposed intervals from unauthorized loss. Never turn arbitrary gaps into valid ones via unauthorized retention labels.
 
-Manifest, checkpoint và báo cáo phải mô tả đúng phần còn có thể kiểm chứng. Nếu payload đã được loại bỏ, không tiếp tục tuyên bố đã xác minh lại nội dung đầy đủ từ một digest không cho khôi phục nội dung.
+Manifests, checkpoints, and reports must accurately describe what remains verifiable. Once payloads are purged, never keep claiming full content re-verification from digests unable to reconstruct content.
 
-Hủy khóa mã hóa có thể ảnh hưởng nhiều đoạn hoặc nhiều tenant nếu dùng chung. Phải đánh giá phạm vi và phụ thuộc trước khi dùng như một cơ chế loại bỏ; xóa một tham chiếu khóa không tự chứng minh mọi bản dữ liệu và khóa sao lưu đã biến mất.
+Destroying encryption keys can affect multiple segments or tenants if shared. Assess scope and dependencies before using it as disposal; deleting a key reference does not prove all data copies and backup keys vanished.
 
-### 11.3. Gói bằng chứng cho bên được phép
+### 11.3. Evidence packages for authorized parties
 
-Một gói export kiểm chứng có thể cần bản ghi trong phạm vi được cấp, manifest, proof hoặc seal, profile biểu diễn, metadata nguồn và khóa công khai cần thiết, checkpoint cùng chỉ dẫn kiểm chứng.
+A verifiable export package may include records in granted scope, manifests, proofs or seals, representation profiles, source metadata, needed public keys, checkpoints, and verification instructions.
 
-Không đưa khóa ký riêng, khóa MAC bí mật hoặc dữ liệu tenant khác vào gói chỉ để thuận tiện. Nếu cần chứng minh một phần của chuỗi, thiết kế proof và bối cảnh xác minh phù hợp quyền, tránh phải giao cả lịch sử nhạy cảm ngoài phạm vi.
+Never include private signing keys, secret MAC keys, or other tenants' data merely for convenience. If proving only part of a chain, design scope-appropriate proofs and verification contexts to avoid handing over sensitive out-of-scope history.
 
-Bản redaction hoặc CSV phục vụ đọc là bản dẫn xuất. Nó có thể có manifest riêng liên kết với bản gốc nhưng không được trình bày như nội dung gốc chưa đổi vẫn giữ nguyên chữ ký. Phải nêu phép biến đổi và thuộc tính nào còn kiểm chứng được.
+Redacted copies or readable CSVs are derived artifacts. They may carry dedicated manifests linking to originals, never presented as unchanged originals holding valid signatures. State applied transformations and which properties remain verifiable.
 
-Quyền export, người thực hiện, phạm vi, thời điểm và digest của gói cần được ghi nhận theo chính sách. Khi bàn giao, có thể theo dõi người giữ và các bước xử lý để hỗ trợ chuỗi quản lý bằng chứng; việc ghi chuỗi quản lý không tự bù cho một bản gốc chưa từng được bảo vệ.
+Export permissions, actors, scopes, timestamps, and package digests require policy-compliant logging. Upon handoff, custodians and handling steps may be tracked for chain of custody; tracking custody does not make up for an unprotected original.
 
-### 11.4. Restore không được xóa ý nghĩa lịch sử
+### 11.4. Restores must not erase historical meaning
 
-Khôi phục phải giữ bản gốc, định danh nguồn, epoch, sequence, proof và liên kết checkpoint cần thiết. Không đổi thời điểm gốc thành thời điểm restore hoặc đánh số lại sự kiện cũ như thể chúng vừa xảy ra.
+Restores must preserve originals, source IDs, epochs, sequences, proofs, and needed checkpoint links. Never replace original timestamps with restore times or renumber old events as if just emitted.
 
-Metadata phục hồi được ghi riêng, theo nguồn và quyền có thẩm quyền. Sau restore, kiểm chứng lại phạm vi, đối chiếu checkpoint ngoài snapshot và xác định các đoạn mới hơn chưa có trong bản phục hồi.
+Recovery metadata is logged separately per authoritative source and rights. Post-restore, re-verify scope, reconcile external checkpoints, and identify newer intervals absent from the restored snapshot.
 
-Không ký lại toàn bộ dữ liệu chưa xác minh rồi gọi đó là lịch sử đã được chứng minh. Một seal mới chỉ có ý nghĩa theo hành động mới và điểm bắt đầu tin cậy mới; nó không sửa được khoảng mất bằng chứng trước đó.
+Never re-sign all unverified data and call it proven history. A new seal carries meaning only for the new action and new trust start point; it cannot heal earlier evidence gaps.
 
-Nếu index hỏng nhưng bản gốc còn tốt, có thể tái tạo bản truy vấn trong quy trình kiểm soát. Kết quả tìm kiếm cần giữ liên kết và trạng thái xác minh, không tự biến một bản index mới thành nguồn có thẩm quyền thay bản gốc.
+If indexes break while originals stay healthy, rebuild query views under controlled processes. Search results must retain links and verification status rather than letting a rebuilt index become authoritative over originals.
 
-### 11.5. Bảo vệ chính công cụ audit
+### 11.5. Protecting the audit tooling itself
 
-Thay cấu hình nguồn, dừng collector, rút retention, đổi quyền ký, đổi trust store hoặc tắt verifier đều có thể làm mất khả năng audit mà chưa sửa một payload nào.
+Altering source configs, stopping collectors, shortening retention, editing signing keys, altering trust stores, or disabling verifiers can blind auditing without editing a single payload.
 
-Những hành động đó cần quyền, phê duyệt theo rủi ro, audit và cảnh báo qua đường có mức độc lập phù hợp. Không tạo vòng ghi vô hạn để “audit mọi lần ghi audit”; cần xác định các hành động quản trị quan trọng và nguồn giám sát chịu trách nhiệm.
+Those actions require permissions, risk-based approvals, audits, and alerts via appropriately independent paths. Avoid infinite logging loops trying to "audit every audit write"; define critical admin actions and responsible monitoring sources.
 
-Khi công cụ kiểm chứng dừng, trạng thái phải thể hiện chưa được kiểm tra theo lịch. Không giữ biểu tượng đạt của lần trước như thể vẫn xác nhận dữ liệu mới.
+When verification tools halt, statuses must reflect unchecked schedules. Never keep a stale passing badge as if confirming fresh data.
 
-## 12. Truy vết yêu cầu từ rủi ro tới bằng chứng
+## 12. Requirement traceability from risks to evidence
 
-| Rủi ro | Yêu cầu liên quan | Quyết định kiến trúc | Bằng chứng chính | Chủ sở hữu ví dụ |
+| Risk | Related requirements | Architectural decisions | Key evidence | Example owners |
 |---|---|---|---|---|
-| R-AI-01, R-AI-02 | REQ-AI-03, REQ-AI-04, REQ-AI-12 | Quyền append giới hạn, tách quản trị và điểm neo độc lập | TC-AI-03, TC-AI-12 | Nhóm nền tảng, an toàn thông tin |
-| R-AI-03 | REQ-AI-01, REQ-AI-06, REQ-AI-07 | Outbox, sequence, checkpoint, liveness và đối soát | TC-AI-04 đến TC-AI-06, TC-AI-11 | Nhóm ứng dụng, logging |
-| R-AI-04 | REQ-AI-05 | Idempotency và xử lý xung đột không ghi đè | TC-AI-07, TC-AI-08 | Nhóm pipeline |
-| R-AI-05 | REQ-AI-02 | Schema, framing và profile biểu diễn chung | TC-AI-02, TC-AI-10 | Nhóm ứng dụng, verifier |
-| R-AI-06 | REQ-AI-01, REQ-AI-04, REQ-AI-09 | Ranh giới bảo đảm rõ và kết quả theo phạm vi | TC-AI-01, TC-AI-20 | Chủ sở hữu audit |
-| R-AI-07 | REQ-AI-08, REQ-AI-12 | Quản lý khóa, trust policy và công cụ kiểm chứng | TC-AI-13, TC-AI-14, TC-AI-18 | Nhóm khóa, an toàn thông tin |
-| R-AI-08 | REQ-AI-06, REQ-AI-07 | Điều kiện bền vững, trạng thái suy giảm và phản ứng nghiệp vụ | TC-AI-06, TC-AI-11, TC-AI-18 | Nhóm vận hành, nghiệp vụ |
-| R-AI-09 | REQ-AI-09 đến REQ-AI-11 | Bản gốc, bản dẫn xuất, manifest và restore có kiểm chứng | TC-AI-15 đến TC-AI-17 | Nhóm dữ liệu, điều tra |
-| R-AI-10 | REQ-AI-11, REQ-AI-13 | Tối thiểu hóa, quyền đọc và vòng đời trước khi khóa lưu trữ | TC-AI-17, TC-AI-19 | Chủ sở hữu dữ liệu, quyền riêng tư |
+| R-AI-01, R-AI-02 | REQ-AI-03, REQ-AI-04, REQ-AI-12 | Restricted append rights, separated admins, independent anchors | TC-AI-03, TC-AI-12 | Platform, infosec teams |
+| R-AI-03 | REQ-AI-01, REQ-AI-06, REQ-AI-07 | Outbox, sequences, checkpoints, liveness, reconciliation | TC-AI-04 to TC-AI-06, TC-AI-11 | Application, logging teams |
+| R-AI-04 | REQ-AI-05 | Idempotency and non-overwriting conflict handling | TC-AI-07, TC-AI-08 | Pipeline team |
+| R-AI-05 | REQ-AI-02 | Common schemas, framing, and representation profiles | TC-AI-02, TC-AI-10 | Application, verifier teams |
+| R-AI-06 | REQ-AI-01, REQ-AI-04, REQ-AI-09 | Explicit guarantee bounds and scoped outcomes | TC-AI-01, TC-AI-20 | Audit owner |
+| R-AI-07 | REQ-AI-08, REQ-AI-12 | Key management, trust policies, verification tooling | TC-AI-13, TC-AI-14, TC-AI-18 | Key management, infosec teams |
+| R-AI-08 | REQ-AI-06, REQ-AI-07 | Durability conditions, degradation states, business responses | TC-AI-06, TC-AI-11, TC-AI-18 | Operations, business teams |
+| R-AI-09 | REQ-AI-09 to REQ-AI-11 | Originals, derived copies, manifests, verified restores | TC-AI-15 to TC-AI-17 | Data, investigation teams |
+| R-AI-10 | REQ-AI-11, REQ-AI-13 | Minimization, read rights, lifecycle before sealing | TC-AI-17, TC-AI-19 | Data owners, privacy |
 
-Thay schema, thư viện serialize, collector, thuật toán, nguồn khóa, trust store, kho lưu hoặc quy tắc retention đều có thể đổi giả định kiểm chứng. Cần cập nhật quyết định thiết kế và ca thử liên quan trong vòng đời phát triển.
+Changing schemas, serialization libraries, collectors, algorithms, key sources, trust stores, storage, or retention rules can alter verification assumptions. Update design decisions and test cases throughout the development lifecycle.
 
-Một yêu cầu chỉ có giá trị khi có người chịu trách nhiệm cùng kết luận kiểm chứng có phạm vi. “Chữ ký hợp lệ” cần gắn với đối tượng, nguồn và điểm tin cậy cụ thể; “audit đầy đủ” cần gắn với tập hành động cùng nguồn đối soát đã xác định.
+A requirement has value only with assigned accountability and scoped verification results. "Valid signature" must bind to specific objects, sources, and trust anchors; "complete audit" must bind to defined action sets and reconciliation sources.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Một nền tảng học ghi thay đổi quyền vào bảng `audit_log` bằng cùng tài khoản có quyền sửa dữ liệu nghiệp vụ. Mỗi dòng có hash nằm ngay cạnh payload. Quản trị viên có thể update và delete. Không có sequence hoặc checkpoint; dashboard chỉ đếm số dòng. Collector ACK trước khi ghi xuống đĩa. Khi restore, hệ thống đổi timestamp của mọi dòng thành thời điểm hiện tại và tính lại hash. Export cho kiểm toán là CSV đã che dữ liệu nhưng vẫn được gắn nhãn “bản gốc đã ký”.
+A learning platform logs privilege changes into an `audit_log` table using the same account permitted to modify business data. Each row has a hash right next to the payload. Admins can update and delete rows. There are no sequences or checkpoints; dashboards merely count rows. Collectors ACK before writing to disk. During restores, the system overwrites all row timestamps with current time and recomputes hashes. Auditor exports are redacted CSVs still labeled "signed originals."
 
-Hãy lập đặc tả thay thế:
+Create a replacement specification covering:
 
-1. Phân biệt rủi ro toàn vẹn, nguồn gốc, đầy đủ, thứ tự và tính sẵn dùng.
-2. Xác định ranh giới bảo đảm cùng nhóm quyền có thể sửa nguồn, kho, khóa và verifier.
-3. Thiết kế schema, epoch, sequence, profile biểu diễn và cơ chế chống replay.
-4. Chọn cơ chế bảo vệ, điểm neo và liveness; giải thích cách phát hiện sửa giữa chuỗi, tính lại chuỗi và cắt đuôi.
-5. Viết ít nhất sáu yêu cầu có mã, hành vi khi lỗi, chủ sở hữu và tiêu chí nghiệm thu.
-6. Thiết kế ghi bền vững, ACK, retry và đối soát khi nghiệp vụ commit nhưng trung tâm audit tạm mất.
-7. Đề xuất vòng đời khóa, retention, đính chính, export và restore không làm sai lịch sử.
-8. Lập ma trận thử nghiệm có cả dữ liệu bị sửa, thành phần thiếu, nguồn bị chiếm và bản ghi chưa từng được tạo.
+1. Distinguish integrity, provenance, completeness, ordering, and availability risks.
+2. Define guarantee boundaries and privilege groups able to alter sources, stores, keys, and verifiers.
+3. Design schemas, epochs, sequences, representation profiles, and anti-replay mechanisms.
+4. Select protection mechanisms, anchors, and liveness; explain detecting mid-chain edits, chain recomputation, and tail truncation.
+5. Write at least six requirements with IDs, failure behaviors, owners, and acceptance criteria.
+6. Design durable recording, ACKs, retries, and reconciliation when business commits during central audit outages.
+7. Propose key lifecycles, retention, corrections, exports, and history-preserving restores.
+8. Build a test matrix covering altered data, missing components, compromised sources, and never-created records.
 
-Một thiết kế đáng tin phải nói rõ dữ liệu nào được bảo vệ, trước nhóm quyền nào, kiểm chứng bằng gì và giới hạn nào còn tồn tại. Khi các ràng buộc đó được nối với pipeline, quyền quản trị, vòng đời và bằng chứng, audit record integrity mới trở thành yêu cầu bảo mật có thể triển khai, đo lường và kiểm chứng.
+A trustworthy design clearly states which data is protected, against which privilege groups, how it is verified, and which limits remain. Connecting those constraints to pipelines, admin rights, lifecycles, and evidence turns audit record integrity into an implementable, measurable, and verifiable security requirement.

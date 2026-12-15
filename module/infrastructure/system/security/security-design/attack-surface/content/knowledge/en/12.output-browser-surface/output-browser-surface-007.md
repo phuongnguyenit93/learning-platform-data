@@ -1,33 +1,33 @@
-# Nội dung lưu trữ khi hiển thị trên trình duyệt (Stored output)
+# Stored Content Displayed in the Browser (Stored Output)
 
-Stored output là nội dung được ứng dụng lưu lại rồi hiển thị cho người dùng trong trình duyệt ở một thời điểm sau đó. Nội dung có thể đến từ biểu mẫu, bình luận, hồ sơ, tin nhắn, tên tệp, mô tả sản phẩm, CMS, ticket hỗ trợ, log vận hành hoặc dữ liệu đồng bộ từ hệ thống khác. Vì dữ liệu có thể được tạo bởi người dùng, nhân viên, đối tác hoặc tiến trình tự động, ứng dụng không được mặc định rằng nội dung đã lưu là an toàn để đưa vào HTML hoặc DOM.
+Stored output is content saved by an application and later displayed to users in the browser. Content can originate from forms, comments, profiles, messages, filenames, product descriptions, CMSs, support tickets, operational logs, or data synchronized from other systems. Because data may be created by users, staff, partners, or automated jobs, the application must never assume stored content is safe to place into HTML or the DOM.
 
-Rủi ro tiêu biểu là **stored cross-site scripting (stored XSS)**: dữ liệu có nội dung không an toàn được lưu, sau đó được đưa vào trang mà trình duyệt diễn giải như mã hoặc markup có thể thực thi. Khác với lỗi chỉ xuất hiện trong một request, nội dung độc hại có thể tồn tại lâu, được hiển thị cho nhiều người và xuất hiện trong nhiều màn hình, kể cả dashboard quản trị hoặc hệ thống hỗ trợ. Người xem có thể là người có quyền cao hơn người tạo nội dung, khiến tác động lan rộng.
+The quintessential risk is **stored cross-site scripting (stored XSS)**: unsafe content is persisted, then injected into a page where the browser interprets it as executable code or active markup. Unlike bugs confined to a single request, malicious content can persist long-term, be displayed to many people, and appear across multiple screens, including admin dashboards or support systems. Viewers may hold higher privileges than the content creator, amplifying blast radius.
 
-Bảo vệ stored output cần kết hợp kiểm soát nguồn dữ liệu, quy tắc lưu trữ, output encoding theo đúng ngữ cảnh, HTML sanitization khi nghiệp vụ thực sự cần rich text, API DOM an toàn, chính sách trình duyệt và kiểm thử tất cả nơi nội dung được hiển thị. Bài học này trình bày cách kiểm kê luồng dữ liệu lưu trữ, nhận diện điểm render, chọn cơ chế bảo vệ phù hợp và theo dõi thay đổi trong bề mặt browser.
+Protecting stored output requires combining data source controls, storage rules, context-aware output encoding, HTML sanitization when business logic truly requires rich text, safe DOM APIs, browser policies, and testing every screen where content is rendered. This lesson covers how to inventory stored data flows, identify rendering points, choose appropriate controls, and monitor changes in the browser surface.
 
-## 1. Stored output là gì?
+## 1. What Is Stored Output?
 
-Stored output là dữ liệu đã được ghi vào một kho hoặc hệ thống trung gian rồi được đọc lại để tạo giao diện hoặc tài liệu cho người dùng. Kho lưu trữ có thể là database, object storage, search index, cache, message store, CMS, log platform hoặc hệ thống của nhà cung cấp.
+Stored output is data written to a store or intermediary system and subsequently read back to construct UI or documents for users. The store may be a database, object storage, search index, cache, message store, CMS, log platform, or vendor system.
 
-Ví dụ:
+Examples:
 
-- Bình luận và đánh giá do khách hàng gửi.
-- Tên hiển thị, địa chỉ, mô tả hồ sơ và nội dung giới thiệu.
-- Nội dung bài viết, trang trợ giúp hoặc thông báo trong CMS.
-- Ticket, ghi chú nội bộ và tệp đính kèm trong hệ thống hỗ trợ.
-- Tên tệp, metadata ảnh, mô tả tài liệu và nội dung OCR.
-- Dữ liệu nhập từ CSV, webhook, API đối tác hoặc đồng bộ directory.
-- Log, audit event và thông tin lỗi được hiển thị trong dashboard.
-- Nội dung Markdown, HTML hoặc rich text được lưu để chỉnh sửa sau này.
+- Customer-submitted comments and reviews.
+- Display names, addresses, profile bios, and about sections.
+- Articles, help pages, and announcements in a CMS.
+- Tickets, internal notes, and attachments in a support system.
+- Filenames, image metadata, document descriptions, and OCR output.
+- Data imported from CSV, webhooks, partner APIs, or directory sync.
+- Logs, audit events, and error details rendered in dashboards.
+- Markdown, HTML, or rich-text content saved for later editing.
 
-Điểm chung là dữ liệu không nhất thiết được tạo bởi ứng dụng đáng tin cậy. Một bản ghi trong database chỉ chứng minh dữ liệu đã được lưu; nó không chứng minh dữ liệu an toàn khi trình duyệt diễn giải.
+The common thread is that data is not necessarily produced by a trusted application. A record sitting in a database only proves the data was saved; it does not prove the data is safe when interpreted by a browser.
 
-## 2. Stored XSS và các dạng lỗi liên quan
+## 2. Stored XSS and Related Flaws
 
-Stored XSS xảy ra khi ứng dụng lưu dữ liệu không tin cậy rồi hiển thị dữ liệu đó trong trình duyệt mà không áp dụng biện pháp phù hợp với ngữ cảnh. Trình duyệt có thể diễn giải nội dung như HTML, thuộc tính, URL hoặc JavaScript thay vì văn bản thuần.
+Stored XSS occurs when an application persists untrusted data and later displays it in the browser without applying context-appropriate protections. The browser can interpret the content as HTML, attributes, URLs, or JavaScript instead of plain text.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart TD
@@ -40,101 +40,101 @@ flowchart TD
     B --> X[Unexpected markup or script behavior]
 ~~~
 
-Các dạng liên quan:
+Related categories:
 
-- **Stored XSS:** dữ liệu được lưu và hiển thị sau đó.
-- **Reflected XSS:** dữ liệu từ request được phản hồi ngay trong response.
-- **DOM-based XSS:** JavaScript phía client đưa dữ liệu không tin cậy vào DOM sink nguy hiểm.
-- **HTML injection:** dữ liệu làm thay đổi cấu trúc hoặc giao diện HTML; không phải mọi HTML injection đều thực thi script nhưng vẫn có thể gây lừa đảo hoặc thay đổi nội dung.
-- **Template injection:** dữ liệu được xử lý như biểu thức hoặc cú pháp template thay vì giá trị.
-- **Unsafe URL rendering:** liên kết hoặc thuộc tính URL cho phép scheme hay destination ngoài chính sách.
-- **Content spoofing:** nội dung được hiển thị khiến người dùng hiểu sai nguồn, trạng thái hoặc hành động.
-- **CSV / spreadsheet formula injection:** dữ liệu lưu trữ được xuất ra bảng tính và có thể bị ứng dụng bảng tính diễn giải như công thức.
+- **Stored XSS:** data is stored and rendered later.
+- **Reflected XSS:** data from a request is echoed immediately in the response.
+- **DOM-based XSS:** client-side JavaScript passes untrusted data into a dangerous DOM sink.
+- **HTML injection:** data alters HTML structure or layout; not all HTML injection executes scripts, yet it can still enable phishing or content alteration.
+- **Template injection:** data is evaluated as template expressions or syntax rather than values.
+- **Unsafe URL rendering:** links or URL attributes permit out-of-policy schemes or destinations.
+- **Content spoofing:** rendered content misleads users about source, status, or action.
+- **CSV / spreadsheet formula injection:** stored data exported to spreadsheets can be interpreted by spreadsheet apps as formulas.
 
-Một lỗi stored output có thể không xuất hiện trên trang mà người tạo dữ liệu nhìn thấy. Nó có thể chỉ xảy ra ở màn hình quản trị, trang tìm kiếm, email preview, export, lịch sử hoạt động hoặc giao diện hỗ trợ.
+A stored output flaw may not appear on the page seen by the creator. It may manifest only on an admin screen, search page, email preview, export, activity history, or support interface.
 
-## 3. Xác định nguồn và mức độ tin cậy của dữ liệu
+## 3. Identifying Data Sources and Trust Levels
 
-Không nên phân loại dữ liệu chỉ theo vị trí lưu. Dữ liệu từ database nội bộ vẫn có thể bắt nguồn từ client hoặc đối tác; dữ liệu do nhân viên nhập cũng có thể chứa nội dung sao chép từ email hoặc website không đáng tin.
+Do not classify data solely by storage location. Data from an internal database can still originate from a client or partner; staff-entered data can also contain text copied from untrusted emails or websites.
 
-| Nguồn | Ví dụ | Cách xem xét |
+| Source | Example | How to evaluate |
 |---|---|---|
-| Người dùng cuối | Bình luận, tên, mô tả | Không tin cậy; giới hạn và kiểm tra theo nghiệp vụ |
-| Nhân viên | Ghi chú hỗ trợ, nội dung kiểm duyệt | Có thể chứa dữ liệu sao chép; không mặc định an toàn |
-| Đối tác | Webhook, feed, profile đồng bộ | Xác thực nguồn và schema; vẫn kiểm soát output |
-| CMS | Bài viết, banner, rich text | Xác định editor, workflow và quyền publish |
-| Import | CSV, XML, JSON, migration | Kiểm tra schema, encoding và nguồn gốc |
-| Hệ thống tự động | Log, alert, OCR, report | Chuỗi lỗi và metadata có thể chứa input không tin cậy |
-| Nhà cung cấp | Tên, trạng thái, URL, mô tả | Ghi provenance và kiểm soát khi hiển thị |
+| End users | Comments, names, descriptions | Untrusted; constrain and validate per business rules |
+| Staff | Support notes, moderation content | May contain copied data; do not assume safe by default |
+| Partners | Webhooks, feeds, synced profiles | Authenticate source and schema; still enforce output controls |
+| CMS | Articles, banners, rich text | Define editors, workflows, and publish permissions |
+| Imports | CSV, XML, JSON, migrations | Validate schema, encoding, and provenance |
+| Automated systems | Logs, alerts, OCR, reports | Error strings and metadata can contain untrusted input |
+| Vendors | Names, statuses, URLs, descriptions | Record provenance and enforce controls on display |
 
-Nên gắn metadata về nguồn, thời điểm nhập, actor hoặc integration, trạng thái kiểm duyệt và phiên bản quy tắc xử lý. Metadata giúp truy vết nhưng không thay thế encoding hoặc sanitization ở nơi render.
+Attach metadata regarding source, ingestion time, actor or integration, moderation status, and processing rule version. Metadata supports traceability, but does not replace encoding or sanitization at rendering time.
 
-## 4. Lập bản đồ stored output
+## 4. Mapping Stored Output
 
-Để tìm hết bề mặt, cần lần theo cả đường ghi và đường đọc. Chỉ kiểm tra biểu mẫu nhập liệu sẽ bỏ sót nơi dữ liệu được render lại.
+To uncover the entire surface, trace both write paths and read paths. Inspecting only input forms misses where data is re-rendered later.
 
-### 4.1. Nguồn dữ liệu và kho lưu trữ
+### 4.1. Data Sources and Stores
 
-Lập danh sách:
+List:
 
-- Form và API tạo hoặc cập nhật bản ghi.
-- CMS và workflow publish.
-- Import job, webhook và connector.
-- Database table, document store và object metadata.
-- Search index và cache.
-- Log platform, analytics và hệ thống ticket.
-- Replica, backup và kho lưu trữ lịch sử.
+- Forms and APIs that create or update records.
+- CMS and publish workflows.
+- Import jobs, webhooks, and connectors.
+- Database tables, document stores, and object metadata.
+- Search indexes and caches.
+- Log platforms, analytics, and ticketing systems.
+- Replicas, backups, and historical archives.
 
-### 4.2. Điểm hiển thị
+### 4.2. Display Points
 
-Tìm mọi nơi dữ liệu được đưa tới người dùng:
+Find every place data reaches users:
 
-- Trang chi tiết và danh sách.
-- Dashboard quản trị và màn hình moderation.
-- Trang tìm kiếm, autocomplete và filter result.
-- Tooltip, popover, toast và notification.
-- Modal, preview và rich text editor.
-- Email HTML và bản xem trước email.
-- Báo cáo, export, print view và tài liệu tải xuống.
-- Trang audit log, error console và support tool.
-- Ứng dụng mobile hoặc desktop dùng chung API.
+- Detail and list pages.
+- Admin dashboards and moderation screens.
+- Search pages, autocomplete, and filter results.
+- Tooltips, popovers, toasts, and notifications.
+- Modals, previews, and rich-text editors.
+- HTML emails and email preview views.
+- Reports, exports, print views, and downloadable documents.
+- Audit log pages, error consoles, and support tools.
+- Mobile or desktop apps sharing the same APIs.
 
-### 4.3. Ma trận luồng
+### 4.3. Flow Matrix
 
-| Trường dữ liệu | Nguồn | Kho | Điểm render | Ngữ cảnh output | Owner |
+| Data field | Source | Store | Render points | Output context | Owner |
 |---|---|---|---|---|---|
 | displayName | Profile form | User DB | Header, member list | HTML text | Account team |
-| commentBody | Comment API | Comment DB | Thread, moderation | Plain text hoặc rich HTML | Community team |
+| commentBody | Comment API | Comment DB | Thread, moderation | Plain text or rich HTML | Community team |
 | attachmentName | Upload | Object metadata | File list, download | HTML text, header | Document team |
 | supportNote | Agent console | Ticket DB | Ticket detail, admin view | HTML text | Support platform |
 | productDescription | CMS / partner feed | Catalog DB | Product page, search | Sanitized rich HTML | Commerce team |
 | eventMessage | Worker / webhook | Event store | Operations dashboard | HTML text | Platform team |
 
-Ma trận cần phản ánh các điểm render thực tế, không chỉ tên màn hình. Một trường có thể được hiển thị ở nhiều ứng dụng với các framework và ngữ cảnh khác nhau.
+The matrix should reflect actual rendering points, not just screen names. One field can be displayed across multiple applications with different frameworks and contexts.
 
-## 5. Nguyên tắc: encode khi xuất theo ngữ cảnh
+## 5. Principle: Context-Aware Encoding on Output
 
-Output encoding chuyển ký tự đặc biệt thành dạng mà parser của ngữ cảnh đích không diễn giải như cú pháp. Encoding phải phù hợp nơi dữ liệu được đưa vào.
+Output encoding converts special characters into forms that the destination context's parser does not interpret as syntax. Encoding must match where the data is placed.
 
-Không có một hàm encode chung dùng an toàn cho mọi nơi. HTML text, HTML attribute, JavaScript string, URL component và CSS có quy tắc khác nhau. Dùng sai encoder có thể để lại lỗ hổng hoặc làm hỏng dữ liệu.
+No single encoding function is safe everywhere. HTML text, HTML attributes, JavaScript strings, URL components, and CSS follow different rules. Using the wrong encoder can leave vulnerabilities or corrupt data.
 
-Nguyên tắc:
+Principles:
 
-1. Giữ dữ liệu dưới dạng giá trị, không ghép nó thành mã nguồn.
-2. Xác định chính xác ngữ cảnh render.
-3. Dùng template engine hoặc framework có auto-escaping.
-4. Tránh API đưa chuỗi vào HTML hoặc script thô.
-5. Nếu cần rich HTML, dùng sanitizer có cấu hình hẹp.
-6. Kiểm tra output sau khi đi qua mọi lớp template, component và DOM.
-7. Không encode trước rồi lưu lâu dài như thể đó là dữ liệu an toàn cho mọi ngữ cảnh.
+1. Keep data as values; do not concatenate it into source code.
+2. Identify the exact rendering context.
+3. Use template engines or frameworks with auto-escaping.
+4. Avoid APIs that insert strings into raw HTML or scripts.
+5. If rich HTML is required, use a tightly configured sanitizer.
+6. Verify output after passing through all template, component, and DOM layers.
+7. Do not pre-encode and persist long-term as if the data were safe for every context.
 
-Validation và output encoding giải quyết hai việc khác nhau. Validation kiểm tra dữ liệu có phù hợp với nghiệp vụ; encoding ngăn dữ liệu làm thay đổi cú pháp của ngữ cảnh render.
+Validation and output encoding solve two different problems. Validation checks whether data conforms to business rules; encoding prevents data from altering the syntax of the rendering context.
 
-## 6. HTML text context
+## 6. HTML Text Context
 
-Khi hiển thị văn bản trong phần nội dung của một phần tử HTML, dùng text binding hoặc cơ chế auto-escape của template. Các ký tự có ý nghĩa trong HTML như dấu nhỏ hơn, dấu lớn hơn và dấu ampersand cần được encode theo chuẩn của HTML text context.
+When displaying text inside the content of an HTML element, use text bindings or the template's auto-escape mechanism. Characters significant in HTML such as less-than, greater-than, and ampersand must be encoded per HTML text context standards.
 
-Ví dụ an toàn với DOM:
+Safe DOM example:
 
 ~~~javascript
 const label = document.createElement("span");
@@ -142,398 +142,397 @@ label.textContent = storedDisplayName;
 container.appendChild(label);
 ~~~
 
-textContent tạo nội dung văn bản. Trình duyệt không diễn giải chuỗi như markup HTML.
+textContent creates text content. The browser does not interpret the string as HTML markup.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ~~~javascript
 container.innerHTML = storedDisplayName;
 ~~~
 
-innerHTML yêu cầu trình duyệt parse chuỗi thành markup. Nếu dữ liệu có nguồn không tin cậy, nó có thể tạo element hoặc thuộc tính ngoài dự kiến.
+innerHTML instructs the browser to parse the string as markup. If the data has an untrusted origin, it can generate unintended elements or attributes.
 
-Trong server-side template, dùng cú pháp hiển thị biến đã bật auto-escaping. Tránh tắt escaping hoặc đánh dấu dữ liệu là safe chỉ để sửa lỗi hiển thị.
+In server-side templates, use variable-display syntax with auto-escaping enabled. Avoid disabling escaping or marking data as safe just to fix display formatting.
 
-## 7. HTML attribute context
+## 7. HTML Attribute Context
 
-Dữ liệu đặt trong thuộc tính HTML cần được encode theo ngữ cảnh attribute và luôn đặt trong dấu nháy theo cú pháp template an toàn.
+Data placed inside HTML attributes must be encoded for the attribute context and always enclosed in quotes using safe template syntax.
 
-Ví dụ, tên người dùng được đưa vào thuộc tính title nên được render qua binding hoặc template engine có escaping:
+For example, a username placed in a title attribute should be rendered via a binding or escaping template engine:
 
 ~~~html
 <span title="{{ escapedDisplayName }}">Profile</span>
 ~~~
 
-Không nối chuỗi tạo attribute bằng dữ liệu tùy ý. Tránh đưa dữ liệu không tin cậy vào các thuộc tính có hành vi đặc biệt như:
+Do not concatenate strings to build attributes from arbitrary data. Avoid putting untrusted data into attributes with special behavior such as:
 
-- `onerror`, `onclick` và các event handler khác.
-- `style` nếu dữ liệu có thể trở thành CSS.
-- `srcdoc` hoặc thuộc tính nhận HTML.
-- Thuộc tính điều khiển form hoặc navigation nếu không có allowlist.
+- `onerror`, `onclick`, and other event handlers.
+- `style` if data can become CSS.
+- `srcdoc` or attributes accepting HTML.
+- Attributes controlling forms or navigation without an allowlist.
 
-Ngay cả khi attribute được quote, việc dùng dữ liệu trong event handler hoặc thuộc tính đặc biệt vẫn cần thiết kế riêng. Không dùng HTML attribute encoder thay cho URL validation hoặc JavaScript encoding.
+Even when attributes are quoted, using data in event handlers or special attributes still requires dedicated design. Do not use an HTML attribute encoder in place of URL validation or JavaScript encoding.
 
-## 8. JavaScript context và dữ liệu cấu hình
+## 8. JavaScript Context and Configuration Data
 
-Không chèn trực tiếp dữ liệu lưu trữ vào inline script hoặc ghép nó vào đoạn JavaScript. Dữ liệu có thể phá vỡ chuỗi, cú pháp hoặc cấu trúc script.
+Do not insert stored data directly into inline scripts or concatenate it into JavaScript snippets. Data can break out of strings, syntax, or script structure.
 
-Tránh mẫu:
+Pattern to avoid:
 
 ~~~html
 <script>
-  const profileName = "DỮ_LIỆU_LƯU_TRỮ";
+  const profileName = "STORED_DATA";
 </script>
 ~~~
 
-Ưu tiên truyền dữ liệu qua cơ chế serialization an toàn do framework hỗ trợ, hoặc tải JSON qua API và parse thành dữ liệu. Nếu buộc phải nhúng JSON trong HTML, dùng serializer được thiết kế cho vị trí đó và xử lý an toàn các ký tự có thể kết thúc phần tử script theo quy tắc của framework.
+Prefer passing data through safe serialization mechanisms supported by the framework, or fetching JSON via an API and parsing it as data. If embedding JSON into HTML is unavoidable, use a serializer designed for that location and safely handle characters capable of closing script elements according to framework rules.
 
-Không dùng `eval`, `Function` hoặc template compiler để biến dữ liệu lưu trữ thành mã thực thi. Dữ liệu cấu hình cũng cần schema; không để bản ghi trong database tự định nghĩa script hoặc biểu thức có quyền của ứng dụng.
+Do not use `eval`, `Function`, or template compilers to turn stored data into executable code. Configuration data also requires a schema; never let database records define scripts or expressions running with application privileges.
 
-## 9. URL context và liên kết
+## 9. URL Context and Links
 
-Dữ liệu lưu trữ có thể được dùng làm `href`, `src`, `action` hoặc URL điều hướng. HTML encoding không đảm bảo URL an toàn vì scheme và destination có thể không phù hợp.
+Stored data may be used as `href`, `src`, `action`, or navigation URLs. HTML encoding does not ensure URL safety because schemes and destinations may be inappropriate.
 
-Kiểm soát:
+Controls:
 
-- Parse URL bằng thư viện chuẩn.
-- Chỉ cho phép scheme cần thiết, thường là HTTPS và các route tương đối đã định nghĩa.
-- Chặn scheme thực thi hoặc scheme không được nghiệp vụ hỗ trợ.
-- Dùng allowlist origin hoặc hostname cho liên kết ngoài.
-- Không kiểm tra URL bằng prefix chuỗi đơn giản.
-- Chuẩn hóa hostname và kiểm tra port theo chính sách.
-- Xác định rõ có cho phép URL protocol-relative hay không.
-- Mở liên kết ngoài với thuộc tính an toàn phù hợp, ví dụ `rel="noopener noreferrer"` khi dùng `target="_blank"`.
-- Hiển thị hostname hoặc nguồn để người dùng hiểu nơi họ sẽ đi tới.
+- Parse URLs with a standard library.
+- Allow only needed schemes, typically HTTPS and defined relative routes.
+- Block executable schemes or schemes unsupported by business logic.
+- Use origin or hostname allowlists for external links.
+- Do not validate URLs using simple string prefixes.
+- Normalize hostnames and check ports per policy.
+- Define explicitly whether protocol-relative URLs are allowed.
+- Open external links with appropriate safe attributes, such as `rel="noopener noreferrer"` when using `target="_blank"`.
+- Display the hostname or source so users understand where they are navigating.
 
-Với URL ảnh hoặc tài liệu, kiểm tra thêm loại nội dung, quyền truy cập và chính sách tải. Không để trường URL trong database trở thành cơ chế tùy ý tải tài nguyên từ mạng nội bộ.
+For image or document URLs, also check content types, access rights, and loading policies. Do not let a database URL field become an arbitrary mechanism to fetch resources from internal networks.
 
-## 10. CSS context và style attribute
+## 10. CSS Context and Style Attributes
 
-Dữ liệu lưu trữ không nên được ghép trực tiếp vào CSS, style block hoặc style attribute. CSS có cú pháp riêng và một số thuộc tính có thể tạo nội dung, tải tài nguyên hoặc che khuất giao diện.
+Stored data should not be concatenated directly into CSS, style blocks, or style attributes. CSS has its own syntax, and certain properties can generate content, load resources, or obscure UI elements.
 
-Ưu tiên:
+Prefer:
 
-- Chọn class từ allowlist thay vì nhận CSS tùy ý.
-- Ánh xạ màu hoặc kích thước qua enum hoặc giá trị đã kiểm tra.
-- Không ghép chuỗi vào style block.
-- Không dùng dữ liệu lưu trữ để tạo selector hoặc stylesheet.
-- Nếu sản phẩm cần theme tùy chỉnh, định nghĩa schema hẹp và chuyển thành style bằng API an toàn.
-- Kiểm tra URL trong CSS theo chính sách tài nguyên.
-- Giới hạn kích thước và số lượng tùy chọn style.
+- Selecting classes from an allowlist rather than accepting arbitrary CSS.
+- Mapping colors or dimensions via enums or validated values.
+- Never concatenating strings into style blocks.
+- Never using stored data to construct selectors or stylesheets.
+- If the product requires custom themes, defining a narrow schema and applying styles via safe APIs.
+- Validating URLs inside CSS per resource policy.
+- Limiting the size and number of style options.
 
-Không có một phép HTML escaping nào làm cho chuỗi CSS tùy ý trở nên an toàn.
+No HTML-escaping transformation makes an arbitrary CSS string safe.
 
-## 11. Khi nào cần HTML sanitization?
+## 11. When Is HTML Sanitization Needed?
 
-Nếu sản phẩm chỉ cần hiển thị văn bản thuần, dùng text rendering và không cho phép markup. Chỉ dùng HTML sanitization khi nghiệp vụ thực sự cần người dùng hoặc biên tập viên tạo rich text như đoạn văn, danh sách, liên kết hoặc định dạng cơ bản.
+If the product only needs to display plain text, use text rendering and disallow markup. Use HTML sanitization only when business requirements genuinely demand that users or editors create rich text such as paragraphs, lists, links, or basic formatting.
 
-Sanitizer loại bỏ hoặc chuẩn hóa phần markup không được phép theo allowlist. Nó khác với output encoding: sanitizer tạo ra một tập markup được chấp nhận; encoding biến nội dung thành văn bản trong một ngữ cảnh.
+A sanitizer strips or normalizes disallowed markup according to an allowlist. It differs from output encoding: a sanitizer produces an accepted subset of markup; encoding converts content into text within a context.
 
-### 11.1. Cấu hình allowlist
+### 11.1. Allowlist Configuration
 
-Một cấu hình rich text có thể chỉ cho phép:
+A rich-text configuration might permit only:
 
-- Paragraph và line break.
-- Heading ở mức được hỗ trợ.
-- Danh sách có thứ tự và không thứ tự.
-- Bold, italic và emphasis.
-- Link với scheme và thuộc tính được phép.
-- Hình ảnh nếu có yêu cầu rõ ràng và kiểm soát nguồn.
-- Table nếu editor và renderer hỗ trợ an toàn.
+- Paragraphs and line breaks.
+- Headings at supported levels.
+- Ordered and unordered lists.
+- Bold, italic, and emphasis.
+- Links with permitted schemes and attributes.
+- Images when explicitly required and source-controlled.
+- Tables if the editor and renderer support them safely.
 
-Không mặc định cho phép:
+Do not permit by default:
 
-- Script, iframe hoặc object.
-- Event handler attribute.
-- SVG hoặc MathML nếu chưa có nhu cầu và kiểm soát chuyên biệt.
-- Form, embedded document hoặc plugin content.
-- Style tùy ý.
-- URL scheme không an toàn.
-- Attribute không được nghiệp vụ sử dụng.
+- Scripts, iframes, or objects.
+- Event handler attributes.
+- SVG or MathML unless specifically required with specialized controls.
+- Forms, embedded documents, or plugin content.
+- Arbitrary styles.
+- Unsafe URL schemes.
+- Attributes unused by business logic.
 
-### 11.2. Chọn và vận hành sanitizer
+### 11.2. Selecting and Operating a Sanitizer
 
-- Dùng thư viện sanitizer được duy trì và cập nhật.
-- Cấu hình allowlist hẹp theo nhu cầu sản phẩm.
-- Dùng đúng phiên bản và API cho môi trường server hoặc browser.
-- Không tự viết sanitizer bằng regex.
-- Không bỏ qua sanitizer cho nội dung do nhân viên hoặc CMS tạo.
-- Kiểm thử các biến thể HTML lỗi cú pháp và encoding.
-- Re-sanitize dữ liệu cũ khi cập nhật thư viện hoặc policy nếu cần.
-- Ghi nhận phiên bản policy và provenance khi lưu nội dung rich text.
+- Use a maintained and actively updated sanitizer library.
+- Configure a tight allowlist suited to product needs.
+- Use the proper version and API for server or browser environments.
+- Never write regex-based sanitizers.
+- Never skip sanitization for staff- or CMS-created content.
+- Test malformed HTML and encoding variants.
+- Re-sanitize legacy data when updating libraries or policies if necessary.
+- Record policy version and provenance when storing rich-text content.
 
-Sanitizer không thay thế authorization, output encoding trong ngữ cảnh khác hoặc kiểm soát URL. Một HTML đã sanitize để hiển thị trong body không tự động an toàn khi đưa vào JavaScript, CSS hoặc attribute.
+Sanitizers do not replace authorization, output encoding in other contexts, or URL controls. HTML sanitized for display in the body is not automatically safe when placed inside JavaScript, CSS, or attributes.
 
-## 12. Markdown, editor và nội dung rich text
+## 12. Markdown, Editors, and Rich-Text Content
 
-Markdown thường được xem là văn bản dễ đọc, nhưng renderer có thể chuyển Markdown thành HTML. Một số parser cho phép raw HTML, link, image hoặc extension. Vì vậy, Markdown lưu trữ cũng là đầu vào không tin cậy khi render.
+Markdown is often viewed as readable text, yet renderers can convert Markdown into HTML. Some parsers permit raw HTML, links, images, or extensions. Consequently, stored Markdown is also untrusted input at render time.
 
-Cần:
+Requirements:
 
-- Chọn parser có hành vi rõ ràng và được duy trì.
-- Tắt raw HTML nếu sản phẩm không cần.
-- Sanitize HTML sau khi chuyển Markdown thành HTML nếu có raw HTML hoặc extension.
-- Kiểm soát scheme và destination của link/image.
-- Giới hạn extension, embed, shortcode và component tùy chỉnh.
-- Không render nội dung Markdown bằng cách ghép vào template hoặc script.
-- Kiểm tra preview, edit view, published view và notification.
-- Dùng cùng policy ở server và client hoặc xác định rõ nơi sanitizer có thẩm quyền.
+- Choose a parser with well-defined behavior that is actively maintained.
+- Disable raw HTML if the product does not require it.
+- Sanitize HTML after converting Markdown to HTML if raw HTML or extensions are enabled.
+- Control link/image schemes and destinations.
+- Restrict extensions, embeds, shortcodes, and custom components.
+- Do not render Markdown content by concatenating it into templates or scripts.
+- Audit preview views, edit views, published views, and notifications.
+- Enforce the same policy on server and client, or clearly designate where the authoritative sanitizer runs.
 
-WYSIWYG editor không bảo đảm dữ liệu đầu ra an toàn. Nội dung có thể được gửi bằng request thủ công hoặc được nhập từ một nguồn khác, bỏ qua giao diện editor.
+A WYSIWYG editor does not guarantee output safety. Content can be submitted via manual requests or imported from another source, bypassing the editor UI.
 
-## 13. Template engine và server-side rendering
+## 13. Template Engines and Server-Side Rendering
 
-Template engine giúp tách dữ liệu khỏi markup nhưng vẫn có thể tạo lỗ hổng nếu tắt auto-escaping, dùng cú pháp raw hoặc biên dịch template từ dữ liệu lưu trữ.
+Template engines help separate data from markup, yet can still introduce vulnerabilities if auto-escaping is disabled, raw syntax is used, or templates are compiled from stored data.
 
-Nguyên tắc:
+Principles:
 
-- Template là tài sản do ứng dụng quản lý, không phải nội dung người dùng.
-- Bật auto-escaping mặc định.
-- Dùng helper đã được kiểm chứng cho HTML, URL và JavaScript context.
-- Hạn chế raw HTML helper và yêu cầu review rõ ràng.
-- Không cho user chỉnh sửa template có quyền thực thi.
-- Tách template quản trị khỏi nội dung do người dùng tạo.
-- Kiểm thử partial, layout, email template và SSR.
-- Theo dõi thay đổi template như thay đổi mã nguồn.
+- Templates are application-managed assets, not user content.
+- Enable auto-escaping by default.
+- Use vetted helpers for HTML, URL, and JavaScript contexts.
+- Restrict raw HTML helpers and require explicit review.
+- Do not let users edit templates with execution capabilities.
+- Separate admin templates from user-generated content.
+- Test partials, layouts, email templates, and SSR.
+- Track template changes like source code changes.
 
-Server-side rendering và hydration có thể tạo nhiều lần diễn giải dữ liệu. Một giá trị được escape trong HTML ban đầu nhưng sau đó được frontend đưa vào `innerHTML` vẫn có thể trở thành lỗ hổng.
+Server-side rendering and hydration can cause content to be interpreted multiple times. A value escaped in initial HTML that is later passed by the frontend into `innerHTML` can still become a vulnerability.
 
-## 14. DOM sink và frontend framework
+## 14. DOM Sinks and Frontend Frameworks
 
-Stored output có thể được lấy từ API rồi đưa vào DOM. Cần phân loại sink theo cách chúng diễn giải dữ liệu.
+Stored output can be fetched from APIs and placed into the DOM. Classify sinks by how they interpret data.
 
-### 14.1. Sink cần tránh với dữ liệu không tin cậy
+### 14.1. Sinks to Avoid with Untrusted Data
 
-- `innerHTML` và `outerHTML`.
+- `innerHTML` and `outerHTML`.
 - `insertAdjacentHTML`.
 - `document.write`.
 - `srcdoc`.
-- `eval` và `Function`.
-- Framework escape bypass như raw HTML directive hoặc thuộc tính tương đương.
+- `eval` and `Function`.
+- Framework escape bypasses such as raw HTML directives or equivalent attributes.
 
-### 14.2. API ưu tiên
+### 14.2. Preferred APIs
 
-- `textContent` cho văn bản.
-- `createTextNode` để tạo text node.
-- `setAttribute` cho thuộc tính đã được allowlist và kiểm tra theo ngữ cảnh.
-- Property binding của framework có auto-escaping.
-- Component hiển thị rich text đã qua sanitizer.
-- Router và URL builder của framework thay vì ghép chuỗi URL.
+- `textContent` for text.
+- `createTextNode` to create text nodes.
+- `setAttribute` for allowlisted and context-validated attributes.
+- Framework property bindings with auto-escaping.
+- Components rendering rich text that has passed through a sanitizer.
+- Framework routers and URL builders rather than concatenating URL strings.
 
-Một số framework tự escape text interpolation nhưng cung cấp escape hatch cho raw HTML. Mọi vị trí sử dụng escape hatch cần có lý do, owner, sanitizer và test riêng.
+Some frameworks auto-escape text interpolation while providing escape hatches for raw HTML. Every escape hatch location must have a justification, owner, sanitizer, and dedicated test.
 
-## 15. Content type, MIME sniffing và tải tệp
+## 15. Content Types, MIME Sniffing, and File Downloads
 
-Nội dung được lưu có thể được phục vụ trực tiếp từ web server hoặc object storage. Nếu response có Content-Type không phù hợp, trình duyệt có thể diễn giải nội dung khác dự kiến.
+Stored content can be served directly from web servers or object storage. If a response has an inappropriate Content-Type, the browser may interpret content unexpectedly.
 
-Kiểm soát:
+Controls:
 
-- Đặt Content-Type chính xác dựa trên loại nội dung được xác minh.
-- Dùng `X-Content-Type-Options: nosniff` khi phù hợp.
-- Không phục vụ upload không tin cậy từ origin có quyền của ứng dụng nếu có thể tách origin.
-- Dùng `Content-Disposition: attachment` cho tệp cần tải xuống thay vì render inline.
-- Xác minh filename và loại bỏ ký tự điều khiển trong response header.
-- Giới hạn MIME type và extension theo nghiệp vụ; không tin Content-Type do client khai báo.
-- Lưu tệp upload ở vùng không thực thi.
-- Kiểm tra quyền truy cập và URL tải xuống.
-- Dùng domain riêng cho nội dung người dùng nếu kiến trúc hỗ trợ.
+- Set an accurate Content-Type based on verified content type.
+- Use `X-Content-Type-Options: nosniff` where appropriate.
+- Do not serve untrusted uploads from an origin holding application privileges when origins can be separated.
+- Use `Content-Disposition: attachment` for files meant to be downloaded rather than rendered inline.
+- Validate filenames and strip control characters from response headers.
+- Restrict MIME types and extensions per business logic; never trust client-declared Content-Type.
+- Store uploaded files in non-executable areas.
+- Enforce access control and download URL checks.
+- Use a separate domain for user content if the architecture supports it.
 
-Một file HTML hoặc SVG được lưu và phục vụ từ origin chính có thể chạy trong ngữ cảnh quyền của origin đó. Với loại tệp nguy cơ cao, cân nhắc tải dưới dạng attachment hoặc phục vụ từ origin tách biệt, không có cookie và quyền ứng dụng.
+An HTML or SVG file stored and served from the primary origin can execute within the privilege context of that origin. For high-risk file types, consider serving as attachments or from an isolated origin without application cookies and privileges.
 
-## 16. CSV và spreadsheet formula injection
+## 16. CSV and Spreadsheet Formula Injection
 
-Dữ liệu lưu trữ được xuất thành CSV hoặc bảng tính có thể bị ứng dụng bảng tính diễn giải như công thức nếu ô bắt đầu bằng ký tự có ý nghĩa đặc biệt. Điều này thường gặp với tên, ghi chú, comment, dữ liệu CRM và kết quả tìm kiếm.
+Stored data exported as CSV or spreadsheets can be interpreted by spreadsheet applications as formulas if a cell begins with characters carrying special meaning. This commonly affects names, notes, comments, CRM data, and search results.
 
-Kiểm soát:
+Controls:
 
-- Xác định trường nào có thể chứa dữ liệu do người dùng kiểm soát.
-- Xử lý giá trị bắt đầu bằng dấu bằng hoặc các ký tự mà spreadsheet có thể xem là công thức.
-- Áp dụng quy tắc an toàn theo định dạng và ứng dụng đích.
-- Quote và escape delimiter, quote và newline theo chuẩn CSV.
-- Không giả định chỉ quote ô là đủ để ngăn công thức.
-- Tách export dữ liệu thuần khỏi export có công thức được phê duyệt.
-- Kiểm thử trong các ứng dụng bảng tính mà người dùng thực tế sử dụng.
-- Ghi rõ định dạng và cảnh báo khi dữ liệu có thể được mở trong spreadsheet.
+- Identify which fields can hold user-controlled data.
+- Handle values starting with an equals sign or characters spreadsheets may treat as formulas.
+- Apply safety rules appropriate to the format and target application.
+- Quote and escape delimiters, quotes, and newlines per CSV standards.
+- Do not assume quoting cells alone is sufficient to prevent formulas.
+- Separate plain data exports from exports with approved formulas.
+- Test in the spreadsheet applications users actually rely on.
+- Document the format and warnings when data may be opened in spreadsheets.
 
-Việc thêm ký tự prefix để buộc giá trị thành text có thể ảnh hưởng dữ liệu hoặc khác nhau giữa các ứng dụng. Cần chọn cách xử lý có chủ đích và kiểm thử với công cụ đích.
+Prepending prefix characters to force text interpretation can affect data or behave differently across applications. Choose handling intentionally and test with target tools.
 
-## 17. Admin view, log và nội dung hiển thị cho người có quyền cao
+## 17. Admin Views, Logs, and Content Displayed to High-Privilege Users
 
-Các trang quản trị thường tập hợp dữ liệu từ nhiều nguồn và cho người dùng có quyền cao xem. Đây là mục tiêu hấp dẫn nếu nội dung lưu trữ có thể gây stored XSS.
+Admin pages frequently aggregate data from many sources and display it to high-privilege users. They are attractive targets if stored content can trigger stored XSS.
 
-Các nguồn cần chú ý:
+Sources to watch:
 
-- Tên người dùng và email.
-- Ghi chú hỗ trợ và ticket.
-- User-agent, Referer và request metadata.
-- Tên tệp, đường dẫn và nội dung lỗi.
-- Webhook payload và event description.
-- Nội dung report từ khách hàng.
-- Nội dung được nhập từ CRM hoặc hệ thống đối tác.
+- Usernames and email addresses.
+- Support notes and tickets.
+- User-Agent, Referer, and request metadata.
+- Filenames, paths, and error messages.
+- Webhook payloads and event descriptions.
+- Customer-submitted reports.
+- Data imported from CRMs or partner systems.
 
-Không giả định dữ liệu nội bộ hoặc log là đáng tin. Kẻ tấn công có thể kiểm soát một phần giá trị được ghi lại thông qua request. Khi admin mở dashboard, giá trị đó có thể được render.
+Do not assume internal data or logs are trusted. An attacker can control portions of logged values through requests. When an admin opens the dashboard, those values can be rendered.
 
-Áp dụng cùng output encoding và sanitization cho admin view. Giới hạn quyền truy cập, tách origin nếu phù hợp, không dùng raw HTML helper và kiểm thử bằng dữ liệu giả lập do người dùng kiểm soát.
+Apply the same output encoding and sanitization to admin views. Restrict access permissions, separate origins where appropriate, avoid raw HTML helpers, and test with simulated user-controlled data.
 
-## 18. Cache, CDN và nhiều bản sao nội dung
+## 18. Caching, CDNs, and Multiple Copies of Content
 
-Stored output có thể được cache tại browser, CDN, reverse proxy, API gateway hoặc service cache. Sau khi sửa nội dung hoặc cập nhật sanitizer, bản cache cũ có thể tiếp tục được hiển thị.
+Stored output can be cached at browsers, CDNs, reverse proxies, API gateways, or service caches. After editing content or updating a sanitizer, stale cached copies may continue to be served.
 
-Cần xác định:
+Determine:
 
-- Nội dung nào được cache và theo key nào?
-- Cache có phân tách theo tenant hoặc người dùng không?
-- Khi chỉnh sửa hoặc xóa nội dung, cache được purge ra sao?
-- Khi sanitizer policy thay đổi, dữ liệu cũ được xử lý lại thế nào?
-- Snapshot, search index và replica có giữ phiên bản cũ không?
-- Response riêng tư có bị cache công khai không?
-- Service worker hoặc offline cache có giữ nội dung cũ không?
+- What content is cached and under which keys?
+- Is caching isolated by tenant or user?
+- When content is edited or deleted, how are caches purged?
+- When sanitizer policy changes, how is legacy data reprocessed?
+- Do snapshots, search indexes, and replicas retain old versions?
+- Are private responses cached publicly?
+- Do service workers or offline caches hold stale content?
 
-Dùng version hoặc invalidation rõ ràng cho nội dung và policy. Không cache response chứa dữ liệu riêng tư ở nơi dùng chung nếu chưa có thiết kế kiểm soát. Khi xử lý stored XSS, cần xác định mọi bản sao nội dung và đường phân phối, không chỉ bản ghi chính trong database.
+Use explicit versioning or invalidation for content and policies. Do not cache responses containing private data in shared locations without controlled design. When remediating stored XSS, locate all copies and distribution paths of the content, not just the primary database record.
 
-## 19. Content Security Policy và Trusted Types
+## 19. Content Security Policy and Trusted Types
 
-Content Security Policy (CSP) là lớp phòng vệ bổ sung giúp giới hạn nguồn script, object, frame và một số hành vi trình duyệt. CSP không thay thế output encoding hoặc sanitization.
+Content Security Policy (CSP) is an additional defense layer restricting sources for scripts, objects, frames, and certain browser behaviors. CSP does not replace output encoding or sanitization.
 
-Một chính sách tốt nên:
+A strong policy should:
 
-- Ưu tiên nonce hoặc hash cho script cần thiết.
-- Tránh `unsafe-inline` và `unsafe-eval` nếu có thể.
-- Giới hạn `script-src`, `object-src`, `base-uri` và `frame-ancestors`.
-- Dùng report-only để quan sát trước khi enforce khi cần.
-- Theo dõi violation report và điều chỉnh có kiểm soát.
-- Tránh cho phép wildcard nguồn script rộng.
-- Kiểm tra mọi subdomain và third-party script có trong allowlist.
+- Prefer nonces or hashes for required scripts.
+- Avoid `unsafe-inline` and `unsafe-eval` whenever possible.
+- Restrict `script-src`, `object-src`, `base-uri`, and `frame-ancestors`.
+- Use report-only mode to observe before enforcing when needed.
+- Monitor violation reports and tune in a controlled manner.
+- Avoid broad script-source wildcards.
+- Audit all subdomains and third-party scripts in the allowlist.
 
-Trusted Types có thể giúp kiểm soát việc đưa chuỗi vào một số DOM sink nguy hiểm trong trình duyệt hỗ trợ. Khi bật, ứng dụng cần tạo policy hẹp và tránh policy biến mọi chuỗi thành trusted HTML. Kết hợp Trusted Types với sanitizer được duy trì và kiểm thử framework.
+Trusted Types can help control passing strings into certain dangerous DOM sinks in supporting browsers. When enabled, applications must create narrow policies and avoid policies converting every string into trusted HTML. Pair Trusted Types with a maintained sanitizer and framework testing.
 
-CSP hoặc Trusted Types có thể giảm tác động của một số lỗi, nhưng không làm cho việc đưa dữ liệu không tin cậy vào `innerHTML` trở thành thiết kế tốt.
+CSP or Trusted Types can reduce the impact of certain flaws, but do not make passing untrusted data into `innerHTML` a good design.
 
-## 20. Quy trình kiểm thử stored output
+## 20. Stored Output Testing Process
 
-Kiểm thử cần bao phủ cả đường ghi, kho lưu trữ, API đọc và mọi màn hình render. Dùng tài khoản, dữ liệu và môi trường được phép; không sử dụng dữ liệu khách hàng thật.
+Testing must cover write paths, data stores, read APIs, and every rendering screen. Use authorized accounts, data, and environments; do not use real customer data.
 
-### 20.1. Ma trận kiểm thử
+### 20.1. Test Matrix
 
-| Kịch bản | Kiểm tra | Kết quả mong đợi |
+| Scenario | Check | Expected result |
 |---|---|---|
-| Plain text | Lưu chuỗi có ký tự đặc biệt và xem lại | Hiển thị nguyên dạng văn bản |
-| HTML-like text | Lưu chuỗi giống markup | Không tạo element ngoài dự kiến |
-| Rich text | Dùng markup thuộc allowlist | Chỉ markup được phép được render |
-| Disallowed markup | Dùng tag hoặc attribute ngoài policy | Bị loại hoặc encode theo thiết kế |
-| URL field | Dùng scheme hoặc host ngoài allowlist | Link bị từ chối hoặc hiển thị như text |
-| Admin view | Xem nội dung do user tạo | Không thực thi nội dung |
-| Search result | Hiển thị snippet từ nội dung lưu trữ | Encoding nhất quán |
-| Markdown | Xem preview và published view | Raw HTML và link theo policy |
-| Attachment | Mở hoặc tải tệp | Content-Type và disposition đúng |
-| CSV export | Mở dữ liệu giả lập trong spreadsheet | Giá trị không bị diễn giải thành công thức ngoài ý muốn |
-| Cache | Sửa hoặc xóa nội dung rồi tải lại | Không còn bản nội dung cũ ngoài chính sách |
-| Multi-render | Cùng trường ở web, email và admin | Mỗi ngữ cảnh được bảo vệ riêng |
+| Plain text | Save string with special characters and view again | Displays verbatim as plain text |
+| HTML-like text | Save string resembling markup | Creates no unintended elements |
+| Rich text | Use markup on allowlist | Only permitted markup renders |
+| Disallowed markup | Use out-of-policy tags or attributes | Stripped or encoded per design |
+| URL field | Use out-of-allowlist scheme or host | Link rejected or displayed as text |
+| Admin view | View user-created content | Content does not execute |
+| Search results | Render snippets from stored content | Consistent encoding |
+| Markdown | Inspect preview and published view | Raw HTML and links comply with policy |
+| Attachments | Open or download file | Accurate Content-Type and disposition |
+| CSV export | Open simulated data in spreadsheet | Values not interpreted as unintended formulas |
+| Caching | Edit or delete content and reload | No out-of-policy stale content remains |
+| Multi-render | Same field on web, email, and admin | Each context protected independently |
 
-### 20.2. Kiểm tra code và cấu hình
+### 20.2. Code and Configuration Checks
 
-- Tìm `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write` và escape hatch của framework.
-- Rà soát template có raw output hoặc tắt auto-escaping.
-- Rà soát sanitizer, allowlist, version và nơi áp dụng.
-- Kiểm tra response Content-Type, CSP và `nosniff`.
-- Kiểm tra nơi log hoặc telemetry hiển thị dữ liệu do client kiểm soát.
-- Kiểm tra export CSV và file preview.
-- Kiểm tra cache invalidation khi nội dung hoặc policy thay đổi.
-- Xác minh test bao phủ admin view và các màn hình ít được sử dụng.
+- Locate `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, and framework escape hatches.
+- Audit templates with raw output or disabled auto-escaping.
+- Audit sanitizers, allowlists, versions, and application points.
+- Check response Content-Type, CSP, and `nosniff`.
+- Audit places where logs or telemetry render client-controlled data.
+- Check CSV exports and file previews.
+- Check cache invalidation when content or policies change.
+- Verify tests cover admin views and less-used screens.
 
-### 20.3. Giới hạn an toàn
+### 20.3. Safety Boundaries
 
-- Dùng chuỗi thử nghiệm vô hại trong môi trường kiểm soát.
-- Không thử thực thi mã trên trình duyệt người dùng thật.
-- Không đưa payload vào nội dung công khai hoặc hệ thống production nếu chưa được phê duyệt.
-- Không truy cập dữ liệu hoặc tài khoản ngoài phạm vi.
-- Không dùng script thu thập cookie hoặc token để chứng minh tác động.
-- Dừng khi phát hiện nội dung không thuộc phạm vi hoặc có nguy cơ ảnh hưởng người dùng.
-- Lưu screenshot, request ID và bằng chứng đã che dữ liệu nhạy cảm.
+- Use harmless test strings in controlled environments.
+- Never attempt code execution in real users' browsers.
+- Never insert payloads into public content or production systems without approval.
+- Never access out-of-scope data or accounts.
+- Never use scripts collecting cookies or tokens to prove impact.
+- Stop if out-of-scope content or user-impacting risk is discovered.
+- Capture screenshots, request IDs, and evidence with sensitive data redacted.
 
-## 21. Ứng phó khi phát hiện stored XSS
+## 21. Responding to Discovered Stored XSS
 
-Khi phát hiện nội dung lưu trữ có thể thực thi trong browser:
+When stored content capable of executing in the browser is detected:
 
-1. Xác định trường, nguồn, bản ghi và mọi điểm render bị ảnh hưởng.
-2. Xác định vai trò người xem và khả năng nội dung được hiển thị cho admin hoặc user khác.
-3. Tạm ngừng render nội dung nguy cơ hoặc chuyển sang hiển thị text an toàn theo quy trình.
-4. Xác định các bản sao trong cache, search index, email preview, export và replica.
-5. Thu thập bằng chứng cần thiết mà không mở nội dung nguy hiểm trong môi trường người dùng.
-6. Sửa output encoding, sanitizer hoặc DOM sink ở tất cả điểm render.
-7. Làm sạch hoặc vô hiệu hóa bản ghi đã lưu theo chính sách dữ liệu.
-8. Purge cache và xử lý các bản sao được phân phối.
-9. Rà soát CSP, session và dấu hiệu hoạt động bất thường nếu có khả năng script đã chạy.
-10. Thông báo owner và kích hoạt quy trình incident response phù hợp.
-11. Thêm regression test cho nguồn và tất cả điểm render.
-12. Rà soát dữ liệu cũ và dependency để ngăn tái phát.
+1. Identify affected fields, sources, records, and all rendering points.
+2. Identify viewer roles and whether content was shown to admins or other users.
+3. Temporarily suspend rendering risky content or switch to safe plain-text rendering per workflow.
+4. Locate copies in caches, search indexes, email previews, exports, and replicas.
+5. Collect necessary evidence without opening dangerous content in user environments.
+6. Fix output encoding, sanitizers, or DOM sinks across all rendering points.
+7. Clean or neutralize stored records according to data policy.
+8. Purge caches and address distributed copies.
+9. Review CSP, sessions, and indicators of anomalous activity if script execution was possible.
+10. Notify owners and trigger the appropriate incident response workflow.
+11. Add regression tests for the source and all rendering points.
+12. Audit legacy data and dependencies to prevent recurrence.
 
-Nếu có bằng chứng token hoặc session bị truy cập, xử lý theo quy trình thu hồi phiên và credential. Không mặc định chỉ xóa bản ghi là đủ vì nội dung có thể đã được cache hoặc hiển thị ở nhiều nơi.
+If there is evidence that tokens or sessions were accessed, follow session and credential revocation procedures. Do not assume deleting a single record suffices, since content may have been cached or displayed in multiple places.
 
-## 22. Sai lầm thường gặp
+## 22. Common Pitfalls
 
-**Tin dữ liệu đã nằm trong database.** Database không chứng minh nguồn dữ liệu đáng tin. Luôn encode hoặc sanitize theo ngữ cảnh khi render.
+**Trusting data already in the database.** The database does not prove the data source is trusted. Always encode or sanitize by context when rendering.
 
-**Chỉ kiểm tra form nhập.** Dữ liệu có thể đến từ API, import, webhook, CMS hoặc log. Kiểm soát ở mọi nguồn và mọi điểm hiển thị.
+**Validating only at input forms.** Data can arrive from APIs, imports, webhooks, CMSs, or logs. Control every source and every display point.
 
-**Dùng HTML escaping cho mọi ngữ cảnh.** JavaScript, URL, CSS và attribute có quy tắc riêng. Dùng encoder hoặc API đúng ngữ cảnh.
+**Using HTML escaping for every context.** JavaScript, URL, CSS, and attribute contexts have distinct rules. Use context-appropriate encoders or APIs.
 
-**Sanitize bằng regex.** HTML có parser và cú pháp phức tạp. Dùng sanitizer chuyên dụng được duy trì.
+**Sanitizing with regex.** HTML has complex parsers and syntax. Use a maintained dedicated sanitizer.
 
-**Đánh dấu nội dung là safe để giữ định dạng.** Escape hatch có thể bỏ qua bảo vệ mặc định. Chỉ dùng sau sanitization có cấu hình và review.
+**Marking content safe to keep formatting.** Escape hatches can bypass default protections. Use only after configured, reviewed sanitization.
 
-**Chỉ bảo vệ trang người dùng.** Admin dashboard, ticket và log có thể render cùng dữ liệu nhưng người xem có quyền cao hơn. Kiểm thử mọi view.
+**Protecting only user-facing pages.** Admin dashboards, tickets, and logs can render the same data while viewers hold higher privileges. Test every view.
 
-**Lưu dữ liệu đã HTML-encode rồi dùng ở nhiều nơi.** Cùng dữ liệu có thể được render trong HTML, email hoặc JSON. Lưu dạng dữ liệu chuẩn và encode ở điểm xuất phù hợp.
+**Storing HTML-encoded data and reusing it everywhere.** The same data may be rendered in HTML, emails, or JSON. Store canonical data and encode at each output point.
 
-**Cho Markdown raw HTML không giới hạn.** Renderer có thể tạo markup nguy hiểm. Tắt raw HTML hoặc sanitize output sau render.
+**Allowing unrestricted raw HTML in Markdown.** Renderers can emit dangerous markup. Disable raw HTML or sanitize post-render output.
 
-**Tin HttpOnly hoặc CSP giải quyết hoàn toàn XSS.** Đây là các lớp phòng vệ bổ sung. Cần xử lý nguồn và sink đúng cách.
+**Assuming HttpOnly or CSP completely solves XSS.** These are supplementary defense layers. Sources and sinks must still be handled properly.
 
-**Quên file, CSV và log.** Stored output không chỉ là trang web. Kiểm tra download, spreadsheet, preview và dashboard vận hành.
+**Forgetting files, CSVs, and logs.** Stored output is not limited to web pages. Inspect downloads, spreadsheets, previews, and operations dashboards.
 
-**Không purge cache sau khi sửa.** Nội dung cũ có thể tiếp tục được phục vụ. Xác định và xử lý mọi bản sao.
+**Skipping cache purges after fixes.** Stale content may continue to be served. Identify and clear all copies.
 
-## 23. Checklist rà soát stored output
+## 23. Stored Output Review Checklist
 
-- [ ] Đã lập inventory nguồn dữ liệu và mọi điểm render.
-- [ ] Đã ghi provenance, owner và trạng thái kiểm duyệt của nội dung.
-- [ ] Dữ liệu lưu trữ được xem là không tin cậy cho tới khi xử lý đúng.
-- [ ] Template bật auto-escaping.
-- [ ] HTML text dùng text binding hoặc encoder phù hợp.
-- [ ] Attribute được quote và encode đúng ngữ cảnh.
-- [ ] Dữ liệu không được ghép trực tiếp vào JavaScript hoặc CSS.
-- [ ] URL được parse và kiểm tra scheme, host, port theo allowlist.
-- [ ] DOM sink nguy hiểm được loại bỏ hoặc kiểm soát chặt.
-- [ ] Rich HTML dùng sanitizer được duy trì với allowlist hẹp.
-- [ ] Markdown và WYSIWYG được kiểm soát raw HTML, link và extension.
-- [ ] Admin view, search result, notification và preview được kiểm thử.
-- [ ] File upload được phục vụ với Content-Type và Content-Disposition phù hợp.
-- [ ] CSV export có kiểm soát formula injection.
-- [ ] CSP và Trusted Types được cấu hình như defense in depth.
-- [ ] Log và dashboard không render raw dữ liệu không tin cậy.
-- [ ] Cache, search index và replica có cơ chế invalidation.
-- [ ] Có regression test cho từng source-to-render path.
-- [ ] Có quy trình xử lý bản ghi nguy cơ và thu hồi session nếu cần.
-- [ ] Thay framework, sanitizer hoặc template kích hoạt rà soát lại.
+- [ ] Inventoried data sources and all rendering points.
+- [ ] Recorded content provenance, owner, and moderation status.
+- [ ] Stored data is treated as untrusted until properly processed.
+- [ ] Templates enable auto-escaping.
+- [ ] HTML text uses text bindings or appropriate encoders.
+- [ ] Attributes are quoted and contextually encoded.
+- [ ] Data is not concatenated directly into JavaScript or CSS.
+- [ ] URLs are parsed and validated by scheme, host, and port against an allowlist.
+- [ ] Dangerous DOM sinks are eliminated or strictly controlled.
+- [ ] Rich HTML uses a maintained sanitizer with a tight allowlist.
+- [ ] Markdown and WYSIWYG editors control raw HTML, links, and extensions.
+- [ ] Admin views, search results, notifications, and previews are tested.
+- [ ] File uploads are served with appropriate Content-Type and Content-Disposition.
+- [ ] CSV exports enforce formula injection controls.
+- [ ] CSP and Trusted Types are configured as defense in depth.
+- [ ] Logs and dashboards do not render raw untrusted data.
+- [ ] Caches, search indexes, and replicas have invalidation mechanisms.
+- [ ] Regression tests exist for each source-to-render path.
+- [ ] Procedures exist to handle risky records and revoke sessions if needed.
+- [ ] Changes to frameworks, sanitizers, or templates trigger re-review.
 
-## 24. Đầu ra cần có
+## 24. Required Deliverables
 
-Một hoạt động rà soát stored output nên tạo ra:
+A stored output review should produce:
 
-1. **Stored data inventory:** nguồn, kho lưu trữ, owner, provenance và loại nội dung.
-2. **Source-to-render map:** trường dữ liệu đi qua API, service, template và DOM sink nào.
-3. **Context matrix:** HTML text, attribute, JavaScript, URL, CSS, email, CSV và file response.
-4. **Encoding policy:** encoder hoặc safe API được dùng cho từng ngữ cảnh.
-5. **Sanitization policy:** rich text allowlist, sanitizer version và quy trình cập nhật.
-6. **DOM sink register:** vị trí raw HTML hoặc framework escape hatch, lý do và kiểm soát.
-7. **Browser security configuration:** CSP, Trusted Types, Content-Type và `nosniff`.
-8. **Cache and retention plan:** nơi có bản sao, invalidation và xử lý nội dung cũ.
-9. **Test evidence:** positive/negative cases cho user view, admin view, export và preview.
-10. **Incident procedure:** containment, làm sạch dữ liệu, purge cache, rà soát session và regression test.
-11. **Exception register:** nội dung HTML cần thiết, legacy renderer và kế hoạch khắc phục.
+1. **Stored data inventory:** sources, stores, owners, provenance, and content types.
+2. **Source-to-render map:** which APIs, services, templates, and DOM sinks each data field passes through.
+3. **Context matrix:** HTML text, attribute, JavaScript, URL, CSS, email, CSV, and file responses.
+4. **Encoding policy:** encoders or safe APIs used for each context.
+5. **Sanitization policy:** rich-text allowlists, sanitizer versions, and update workflows.
+6. **DOM sink register:** locations of raw HTML or framework escape hatches, justifications, and controls.
+7. **Browser security configuration:** CSP, Trusted Types, Content-Type, and `nosniff`.
+8. **Cache and retention plan:** where copies exist, invalidation, and handling legacy content.
+9. **Test evidence:** positive/negative cases for user views, admin views, exports, and previews.
+10. **Incident procedure:** containment, data cleanup, cache purge, session review, and regression tests.
+11. **Exception register:** required HTML content, legacy renderers, and remediation plans.
 
-Các đầu ra cần liên kết được dữ liệu với nguồn, kho lưu trữ, điểm render, ngữ cảnh trình duyệt và người chịu trách nhiệm. Khi một trường mới được thêm vào CMS, API hoặc dashboard, nhóm có thể xác định nơi dữ liệu được hiển thị và bảo vệ đúng ngữ cảnh.
+Deliverables must trace data to its source, store, rendering point, browser context, and accountable owner. Whenever a new field is added to a CMS, API, or dashboard, teams can identify where it is displayed and protect each context accurately.
 
-Stored output là bề mặt tấn công kéo dài theo vòng đời dữ liệu. Khi nội dung được xem là không tin cậy, output được encode theo ngữ cảnh, rich text được sanitize có chủ đích, DOM sink được kiểm soát và mọi điểm hiển thị đều được kiểm thử, tổ chức có thể giảm stored XSS, content spoofing và nguy cơ lạm dụng nội dung lưu trữ trong browser.
-
+Stored output is an attack surface spanning the entire data lifecycle. When stored content is treated as untrusted, output is contextually encoded, rich text is intentionally sanitized, DOM sinks are controlled, and every display point is tested, organizations can reduce stored XSS, content spoofing, and abuse of stored content in the browser.

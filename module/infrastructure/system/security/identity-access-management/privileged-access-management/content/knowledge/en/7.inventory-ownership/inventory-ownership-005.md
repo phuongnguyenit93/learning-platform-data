@@ -1,91 +1,91 @@
-# Associated group trong inventory và ownership của PAM
+# Associated Group in PAM Inventory and Ownership
 
-## 1. Associated group dùng để làm gì?
+## 1. What Is an Associated Group Used For?
 
-Trong bài này, **associated group** được hiểu là nhóm được liên kết với một bản ghi tài khoản, tài nguyên hoặc đối tượng quản lý trong inventory PAM nhằm biểu diễn một vai trò xác định. Vai trò đó có thể là chịu trách nhiệm về tài khoản, vận hành kỹ thuật, rà soát quyền hoặc tham gia một chính sách truy cập.
+In this lesson, an **associated group** is understood as a group linked to an account, resource, or managed object record in the PAM inventory to represent a defined role. That role may be account accountability, technical operations, access review, or participation in an access policy.
 
-Tên trường và cách triển khai tùy hệ thống. Không giả định associated group là một loại nhóm chuẩn chung, cũng không giả định việc thêm liên kết trong inventory tự cấp quyền ở tài nguyên đích.
+Field names and implementation details depend on the system. Do not assume an associated group is a universal standard group type, nor assume that adding a link in inventory automatically grants permissions on target resources.
 
-Ví dụ, bản ghi tài khoản dịch vụ svc-pay-deploy có thể liên kết với:
+For example, the service account record svc-pay-deploy can link to:
 
-- Nhóm Payment-Service-Owners: chịu trách nhiệm về nhu cầu tồn tại và mục đích sử dụng tài khoản.
-- Nhóm PAM-Operations: vận hành cơ chế lưu trữ và luân chuyển credential theo phạm vi được giao.
-- Nhóm Production-Access-Reviewers: rà soát tính phù hợp của quyền trong một quy trình đã định.
-- Nhóm Deploy-Job-Identity: có quan hệ cấp quyền với workload nếu chính sách thực tế quy định như vậy.
+- Payment-Service-Owners group: accountable for the account's need to exist and usage purpose.
+- PAM-Operations group: operates credential storage and rotation within assigned scope.
+- Production-Access-Reviewers group: reviews the appropriateness of privileges in a defined workflow.
+- Deploy-Job-Identity group: holds an authorization relationship with the workload if actual policy specifies so.
 
-Các liên kết này phục vụ những câu hỏi khác nhau. Nếu chỉ lưu một chuỗi tên nhóm mà không ghi vai trò, người đọc khó biết ai phải xử lý sự cố, ai được phê duyệt thay đổi và ai có thể sử dụng credential.
+These links serve different questions. If only a string of group names is stored without stating roles, readers struggle to know who must handle incidents, who may approve changes, and who may use credentials.
 
-Trong PAM, mục đích của associated group là giúp nối inventory với con người, đội vận hành và chính sách. Một liên kết có giá trị phải có chủ thể rõ ràng, phạm vi rõ ràng, bằng chứng và vòng đời được quản lý.
+In PAM, the purpose of associated groups is to connect inventory to people, operations teams, and policies. A valuable link must have a clear subject, clear scope, evidence, and managed lifecycle.
 
-Mục tiêu học tập:
+Learning objectives:
 
-1. Phân loại đúng các kiểu nhóm liên kết với tài khoản và tài nguyên.
-2. Phân biệt quan hệ ownership với quan hệ cấp quyền.
-3. Xây dựng bản ghi có định danh ổn định, vai trò và bằng chứng.
-4. Xử lý nhóm bị đổi tên, xóa, mất chủ sở hữu hoặc thay đổi thành viên.
-5. Dùng liên kết để hỗ trợ least privilege, JIT/JEA, vault, rotation, kiểm toán và ứng phó sự cố.
+1. Properly classify group types linked to accounts and resources.
+2. Distinguish ownership relationships from entitlement relationships.
+3. Build records with stable identifiers, roles, and evidence.
+4. Handle groups that are renamed, deleted, lose owners, or change membership.
+5. Use links to support least privilege, JIT/JEA, vault, rotation, audits, and incident response.
 
-## 2. Bốn câu hỏi cần tách riêng
+## 2. Four Questions to Keep Separate
 
-| Câu hỏi | Loại thông tin cần có |
+| Question | Required Information Type |
 |---|---|
-| Ai chịu trách nhiệm về lý do tồn tại của tài khoản? | Nhóm ownership và người đại diện chịu trách nhiệm |
-| Ai thực hiện công việc kỹ thuật liên quan? | Nhóm vận hành, phạm vi nhiệm vụ và quy trình |
-| Ai được sử dụng quyền hoặc credential? | Chính sách truy cập thực tế tại PAM và tài nguyên |
-| Ai đánh giá hoặc phê duyệt một yêu cầu? | Vai trò trong quy trình, điều kiện và cơ chế phân tách nhiệm vụ |
+| Who is accountable for why the account exists? | Ownership group and accountable representative |
+| Who performs related technical work? | Operations group, task scope, and procedures |
+| Who is permitted to use privileges or credentials? | Actual access policies at PAM and target resources |
+| Who evaluates or approves a request? | Role in the workflow, conditions, and separation-of-duties mechanisms |
 
-Một nhóm có thể tham gia nhiều vai trò nếu thiết kế cho phép. Tuy nhiên, phải ghi từng quan hệ riêng và đánh giá việc chồng vai trò. Không suy ra rằng người thuộc nhóm owner tự động được đọc secret, dùng tài khoản quản trị hoặc tự duyệt yêu cầu của mình.
+A group may participate in multiple roles if the design permits. However, each relationship must be recorded separately and role overlap evaluated. Do not infer that members of the owner group automatically get to read secrets, use administrative accounts, or self-approve their own requests.
 
-Tương tự, người quản trị vault có khả năng cấu hình một cơ chế không có nghĩa người đó phải được sử dụng mọi credential bên trong. Quyền cấu hình, quyền sử dụng, quyền phê duyệt và trách nhiệm nghiệp vụ cần được xem xét độc lập theo khả năng của nền tảng.
+Similarly, a vault administrator able to configure a mechanism is not entitled to use every credential inside it. Configuration rights, usage rights, approval authority, and business accountability must be evaluated independently according to platform capabilities.
 
-### 2.1. Liên kết không thay thế trách nhiệm cụ thể
+### 2.1. A Link Does Not Replace Concrete Accountability
 
-Gán tài khoản cho một nhóm có 200 thành viên nhưng không có người đại diện hoặc quy trình xử lý yêu cầu có thể chỉ tạo ra cảm giác rằng đã có owner.
+Assigning an account to a group with 200 members but no designated representative or request-handling process may merely create the illusion that an owner exists.
 
-Một mô hình thực tế cần biết:
+A practical model needs to know:
 
-- Nhóm nào nhận trách nhiệm chính.
-- Người hoặc vai trò nào đại diện cho nhóm tại thời điểm hiện tại.
-- Cách liên hệ và thời gian xử lý theo yêu cầu của tổ chức.
-- Ai thay thế khi đầu mối chính vắng mặt.
-- Ai tiếp nhận khi nhóm tái cơ cấu hoặc ngừng hoạt động.
+- Which group holds primary accountability.
+- Which person or role represents the group at the current time.
+- Contact methods and handling timeframes per organizational requirements.
+- Who substitutes when the primary contact is absent.
+- Who takes over if the group is restructured or dissolved.
 
-Không cần biến mọi thành viên thành chủ thể chịu trách nhiệm ngang nhau. Cần một cơ chế phân công rõ ràng và có thể vận hành.
+Not every member needs to become equally accountable. A clear and operational assignment mechanism is needed.
 
-## 3. Phân loại các quan hệ nhóm
+## 3. Classifying Group Relationships
 
-Các tên dưới đây là mô hình minh họa để biểu diễn rõ ý nghĩa. Chúng không phải tập giá trị bắt buộc của mọi sản phẩm.
+The names below are an illustrative model to express clear semantics. They are not a mandatory set of values across all products.
 
-| Kiểu quan hệ | Trách nhiệm hoặc ý nghĩa | Không được tự suy ra |
+| Relationship Type | Responsibility or Meaning | Must Not Be Inferred |
 |---|---|---|
-| ACCOUNTABLE_OWNER | Chịu trách nhiệm về mục đích, nhu cầu quyền và vòng đời đối tượng | Có quyền đăng nhập hay đọc secret |
-| TECHNICAL_CUSTODIAN | Thực hiện nhiệm vụ kỹ thuật được giao | Được quyết định mọi thay đổi nghiệp vụ |
-| CREDENTIAL_CUSTODIAN | Vận hành lưu trữ, cấp phát hoặc rotation theo chính sách | Được sử dụng credential ngoài nhiệm vụ |
-| ACCESS_REVIEWER | Tham gia rà soát quyền theo phạm vi | Có quyền phê duyệt mọi loại yêu cầu |
-| REQUEST_APPROVER | Tham gia quyết định cho yêu cầu cụ thể | Được tự phê duyệt hoặc được cấp quyền tại đích |
-| ACCESS_ENTITLEMENT | Nhóm có liên hệ với một cơ chế cấp quyền đã xác minh | Mọi thành viên luôn có quyền hoạt động |
-| SUPPORT_CONTACT | Đầu mối tiếp nhận yêu cầu hỗ trợ | Là owner hoặc chủ thể được cấp đặc quyền |
+| ACCOUNTABLE_OWNER | Accountable for purpose, privilege need, and object lifecycle | Has permission to log in or read secrets |
+| TECHNICAL_CUSTODIAN | Executes assigned technical tasks | May decide all business changes |
+| CREDENTIAL_CUSTODIAN | Operates storage, issuance, or rotation per policy | May use credentials outside tasks |
+| ACCESS_REVIEWER | Participates in reviewing privileges within scope | Has authority to approve all request types |
+| REQUEST_APPROVER | Participates in decisions for specific requests | May self-approve or hold privileges at target |
+| ACCESS_ENTITLEMENT | Group associated with a verified entitlement mechanism | All members always hold active privileges |
+| SUPPORT_CONTACT | Point of contact receiving support requests | Is the owner or a privileged principal |
 
-Một liên kết ACCESS_ENTITLEMENT cần có tham chiếu tới chính sách hoặc điểm gán quyền thật. Nếu chỉ biết nhóm “có liên quan” mà chưa xác định được cách cấp quyền, lưu trạng thái chờ xác minh thay vì khẳng định quyền hiệu lực.
+An ACCESS_ENTITLEMENT link must reference an actual policy or privilege-assignment point. If it is only known that a group is "related" without establishing how privileges are granted, store a pending-verification state rather than asserting effective privileges.
 
-Một danh sách thư hoặc nhóm hỗ trợ có thể hữu ích làm đầu mối trách nhiệm. Tuy nhiên, nó không nhất thiết là nhóm bảo mật có thể dùng để xác thực hoặc phân quyền. Loại nhóm và nguồn quản lý phải được ghi đúng.
+A mailing list or support group can be useful as an accountability contact. However, it is not necessarily a security group usable for authentication or authorization. Group type and authoritative source must be recorded accurately.
 
-### 3.1. Tách vai trò chính và vai trò bổ trợ
+### 3.1. Separating Primary and Supporting Roles
 
-Một tổ chức có thể quy định một nhóm owner chính cho mỗi tài khoản trong một phạm vi, kèm nhóm vận hành và đầu mối dự phòng. Đây là lựa chọn quản trị cần công bố, không phải quy luật kỹ thuật bắt buộc.
+An organization may mandate one primary owner group per account within a scope, alongside operations groups and backup contacts. This is a governance choice to publish, not an inherent technical law.
 
-Nếu dùng quy tắc một owner chính, phải xác định rõ khóa phạm vi:
+If using a single primary owner rule, clearly define the scope key:
 
 ~~~text
-Một owner chính cho:
-  tài khoản cụ thể + môi trường + phạm vi trách nhiệm.
+One primary owner for:
+  specific account + environment + accountability scope.
 ~~~
 
-Một danh tính dùng chung cho nhiều dịch vụ có thể khiến trách nhiệm khó phân chia. Khi đó cần mô hình liên kết nhiều dịch vụ, xác định bên chịu trách nhiệm cuối cùng hoặc xem xét tách danh tính; không chỉ ghi nhiều nhóm owner mà không có quy tắc phối hợp.
+An identity shared across multiple services can make accountability hard to divide. In that case, model multi-service links, designate an ultimate accountable party, or consider splitting identities; do not simply list multiple owner groups without coordination rules.
 
-### 3.2. Không dùng thứ tự danh sách làm ý nghĩa
+### 3.2. Do Not Use List Order as Meaning
 
-Mẫu mơ hồ:
+Ambiguous pattern:
 
 ~~~yaml
 associated_groups:
@@ -94,74 +94,74 @@ associated_groups:
   - Production-Reviewers
 ~~~
 
-Không thể biết nhóm đầu tiên có phải owner chính hay không, nhóm nào được sử dụng tài khoản và liên kết đã được xác nhận chưa.
+It is impossible to tell whether the first group is the primary owner, which group may use the account, and whether the links have been confirmed.
 
-Mô hình rõ hơn là lưu từng quan hệ với vai trò và phạm vi. Thứ tự hiển thị có thể thay đổi mà không làm thay đổi ý nghĩa quản trị.
+A clearer model stores each relationship with its role and scope. Display order can change without altering governance semantics.
 
-## 4. Định danh đúng đối tượng và nhóm
+## 4. Accurate Identification of Objects and Groups
 
-### 4.1. Định danh đối tượng inventory
+### 4.1. Identifying Inventory Objects
 
-Không dùng tên tài khoản làm khóa duy nhất. Ví dụ, tài khoản local-admin trên host-a và local-admin trên host-b là hai đối tượng khác nhau.
+Do not use account name as a unique key. For example, local-admin on host-a and local-admin on host-b are two distinct objects.
 
-Một khóa khái niệm có thể gồm:
+A conceptual key may consist of:
 
 ~~~text
 account_key = authority_namespace + immutable_account_id
 ~~~
 
-Nếu nguồn không có định danh bất biến phù hợp, cần khóa theo nguồn và phạm vi tài nguyên kèm cơ chế xử lý đổi tên, xóa và tạo lại. Phải ghi rõ giới hạn của cách nhận diện đó.
+If the source lacks a suitable immutable identifier, key by source and resource scope along with mechanisms to handle renames, deletions, and recreations. Document the limitations of that identification approach clearly.
 
-Với tài khoản dịch vụ, giữ tham chiếu tới workload hoặc ứng dụng sử dụng tài khoản. Với tài khoản quản trị cá nhân, giữ liên kết tới danh tính con người theo quy trình của tổ chức.
+For service accounts, retain references to the consuming workload or application. For individual administrative accounts, maintain links to the human identity per organizational procedures.
 
-### 4.2. Định danh nhóm
+### 4.2. Identifying Groups
 
-Nhóm nên được tham chiếu bằng:
+Groups should be referenced by:
 
 ~~~text
 group_key = group_authority_namespace + immutable_group_id
 ~~~
 
-Kèm theo tên hiển thị để con người đọc, nhưng tên không là căn cứ duy nhất để đồng bộ.
+Include a display name for human readability, though name alone is not the sole basis for synchronization.
 
-Hai nhóm có cùng tên ở hai miền hoặc tenant không được tự động gộp. Nhóm bị xóa rồi tạo lại cùng tên cũng không mặc nhiên kế thừa trách nhiệm hoặc quyền của nhóm cũ.
+Two groups sharing a name across two domains or tenants must not be automatically merged. A group deleted and recreated with the same name also does not implicitly inherit the accountability or privileges of the old group.
 
-### 4.3. Phạm vi của liên kết
+### 4.3. Scope of the Link
 
-Một nhóm có thể chịu trách nhiệm cho tài khoản ở môi trường thử nghiệm nhưng không phải ở sản xuất. Một nhóm vận hành có thể chỉ chịu trách nhiệm rotation, trong khi việc thay vai trò do nhóm khác quản lý.
+A group may be accountable for an account in a test environment but not in production. An operations group may be responsible only for rotation, while role changes are managed by another group.
 
-Mỗi liên kết cần trả lời:
+Each link must answer:
 
-- Áp dụng cho đối tượng nào?
-- Ở môi trường hoặc tài nguyên nào?
-- Với nhiệm vụ gì?
-- Trong khoảng thời gian nào?
-- Theo nguồn và quyết định nào?
+- Which object does it apply to?
+- In which environment or on which resources?
+- For what duties?
+- Over what timeframe?
+- Based on which source and decision?
 
-Không suy owner của tài khoản chỉ từ owner của máy chủ, người tạo tài khoản hoặc người đăng nhập gần nhất. Các dữ liệu đó là manh mối để xác minh; chúng chưa đủ để chuyển trách nhiệm.
+Do not infer an account's owner solely from the server owner, account creator, or most recent login. Those items are leads to verify; they are insufficient to transfer accountability.
 
-## 5. Mô hình bản ghi liên kết có thể kiểm toán
+## 5. Auditable Association Record Model
 
-### 5.1. Các trường cốt lõi
+### 5.1. Core Fields
 
-| Nhóm dữ liệu | Trường gợi ý | Mục đích |
+| Data Category | Suggested Fields | Purpose |
 |---|---|---|
-| Định danh | relation_id, object_reference, group_reference | Phân biệt liên kết và hai đầu quan hệ |
-| Ý nghĩa | relation_type, responsibility_scope | Tránh nhầm ownership với quyền sử dụng |
-| Nguồn | source_system, source_record, source_version | Truy nguồn và xử lý mâu thuẫn |
-| Trạng thái | proposed, verified, active, retiring, ended, unresolved | Theo dõi vòng đời thay vì chỉ có một cờ có/không |
-| Thời gian | valid_from, valid_until, last_confirmed_at | Biết liên kết có hiệu lực lúc nào và còn mới không |
-| Xác nhận | confirmed_by, decision_reference | Biết ai xác nhận theo thẩm quyền nào |
-| Liên hệ | representative_reference, support_route | Đưa công việc đến đúng người hoặc vai trò |
-| Độ đầy đủ | evidence_status, unresolved_reason | Không che giấu thiếu dữ liệu |
+| Identification | relation_id, object_reference, group_reference | Distinguish the link and both endpoints |
+| Semantics | relation_type, responsibility_scope | Avoid confusing ownership with usage rights |
+| Provenance | source_system, source_record, source_version | Trace sources and resolve conflicts |
+| State | proposed, verified, active, retiring, ended, unresolved | Track lifecycle instead of a single boolean flag |
+| Time | valid_from, valid_until, last_confirmed_at | Know when the link takes effect and if it is fresh |
+| Confirmation | confirmed_by, decision_reference | Know who confirmed under what authority |
+| Contact | representative_reference, support_route | Route work to the right person or role |
+| Completeness | evidence_status, unresolved_reason | Avoid hiding missing data |
 
-Tên trạng thái cần được thống nhất trong hệ thống. Nếu verified biểu thị “đã xác minh” còn active biểu thị “đang có hiệu lực”, phải biết hai khái niệm được kết hợp như thế nào; không dùng chúng thay thế tùy lúc.
+State names must be consistent across the system. If verified indicates "verified" while active indicates "currently in effect," know how the two concepts combine; do not swap them interchangeably.
 
-Không phải mọi trường đều phải nằm trong cùng một bảng. Có thể tách bản ghi quan hệ, lịch sử xác nhận và tham chiếu chính sách, miễn vẫn liên kết được bằng định danh ổn định.
+Not all fields must reside in a single table. Relationship records, confirmation history, and policy references may be separated, provided they still link via stable identifiers.
 
-### 5.2. Ví dụ một liên kết owner
+### 5.2. Example of an Owner Link
 
-Mẫu sau là dữ liệu inventory minh họa, không phải cấu hình để nạp trực tiếp vào sản phẩm PAM:
+The sample below is illustrative inventory data, not a configuration to load directly into a PAM product:
 
 ~~~json
 {
@@ -197,238 +197,238 @@ Mẫu sau là dữ liệu inventory minh họa, không phải cấu hình để 
 }
 ~~~
 
-Liên kết này xác định trách nhiệm; nó chưa chứa quyết định cho phép ai sử dụng credential. Nếu một quy trình cấp quyền sử dụng dữ liệu owner để chọn người duyệt, cần có cấu hình và kiểm soát riêng cho quy trình đó.
+This link defines accountability; it does not contain a decision permitting anyone to use credentials. If a provisioning workflow uses owner data to select approvers, dedicated configuration and controls are needed for that workflow.
 
-### 5.3. Liên kết tới chính sách truy cập phải tường minh
+### 5.3. Links to Access Policies Must Be Explicit
 
-Đối với ACCESS_ENTITLEMENT, nên giữ thêm:
+For ACCESS_ENTITLEMENT, additionally retain:
 
-- Policy ID hoặc assignment ID.
-- Phạm vi tài nguyên và tập thao tác.
-- Cơ chế kích hoạt, thời hạn hoặc điều kiện nếu có.
-- Nguồn xác nhận quan hệ giữa nhóm và chính sách.
-- Thời điểm đánh giá và giới hạn của bằng chứng.
+- Policy ID or assignment ID.
+- Resource scope and action set.
+- Activation mechanism, duration, or conditions if any.
+- Authoritative source confirming the relationship between group and policy.
+- Assessment timestamp and evidence limitations.
 
-Ví dụ, nhóm Deploy-Operators có thể đủ điều kiện yêu cầu một phiên JIT để sửa một deployment. Điều đó khác với quyền thường trực đọc mật khẩu tài khoản triển khai.
+For example, the Deploy-Operators group may be eligible to request a JIT session to fix a deployment. That differs from standing permission to read the deployment account's password.
 
-Không ghi “nhóm có access” nếu chưa rõ access là được xem bản ghi inventory, được gửi yêu cầu, được kích hoạt grant, được mở phiên hay được đọc secret.
+Do not record "group has access" without clarifying whether access means viewing inventory records, submitting requests, activating grants, opening sessions, or reading secrets.
 
-## 6. Nguồn dữ liệu và quy tắc đối soát
+## 6. Data Sources and Reconciliation Rules
 
-### 6.1. Mỗi nguồn có thể đáng tin cậy cho một loại thông tin
+### 6.1. Each Source Can Be Authoritative for One Type of Information
 
-| Nguồn | Thông tin thường cần xác minh tại nguồn đó |
+| Source | Information Typically Verified at That Source |
 |---|---|
-| Nguồn danh tính | Nhóm có tồn tại, định danh, loại nhóm và thành viên |
-| Danh mục dịch vụ | Dịch vụ, đơn vị chịu trách nhiệm và đầu mối vận hành |
-| Hệ thống PAM hoặc vault | Chính sách sử dụng credential, vai trò và cấu hình liên quan |
-| Tài nguyên đích | Quyền thực tế được gán hoặc thực thi tại đích |
-| Quy trình thay đổi hoặc xác nhận ownership | Ai đã chấp nhận trách nhiệm, phạm vi và thời điểm |
-| Hệ thống nhân sự hoặc tổ chức theo thẩm quyền | Trạng thái tổ chức hoặc người đại diện khi cần |
+| Identity source | Group existence, identifier, group type, and membership |
+| Service catalog | Service, accountable unit, and operational contacts |
+| PAM system or vault | Credential usage policies, roles, and related configuration |
+| Target resource | Actual permissions assigned or enforced at target |
+| Ownership change or confirmation workflow | Who accepted responsibility, scope, and timestamp |
+| Authoritative HR or org system | Organizational status or representatives when needed |
 
-Việc nguồn danh tính xác nhận nhóm tồn tại không chứng minh nhóm chấp nhận ownership. Ngược lại, một bản ghi owner trong danh mục dịch vụ chưa chứng minh nhóm có quyền truy cập ở máy chủ.
+An identity source confirming a group exists does not prove the group accepted ownership. Conversely, an owner record in a service catalog does not prove the group holds access rights on servers.
 
-Nên quy định nguồn có thẩm quyền theo từng thuộc tính. Không dùng một quy tắc “nguồn nào cập nhật sau cùng thì thắng” cho mọi loại dữ liệu.
+Designate authoritative sources per attribute. Do not apply a single "last-updated source wins" rule across all data types.
 
-### 6.2. Khi dữ liệu mâu thuẫn
+### 6.2. When Data Conflicts
 
-Ví dụ, danh mục dịch vụ nói Payment-Service-Owners là owner, còn bản ghi cũ trong vault ghi Legacy-Payment-Team.
+For example, the service catalog lists Payment-Service-Owners as owner, while an old vault record lists Legacy-Payment-Team.
 
-Quy trình xử lý nên:
+The handling process should:
 
-1. Giữ cả hai giá trị cùng nguồn và thời điểm quan sát.
-2. Xác định chúng nói về cùng đối tượng, cùng môi trường và cùng trách nhiệm hay không.
-3. Đối chiếu quyết định ownership có thẩm quyền.
-4. Yêu cầu xác minh theo quy trình đã thiết kế nếu mâu thuẫn chưa giải quyết được.
-5. Ghi kết luận, lý do và thời điểm cập nhật; giữ lịch sử cũ.
+1. Preserve both values along with their sources and observation timestamps.
+2. Determine whether they refer to the same object, environment, and responsibility.
+3. Cross-check the authoritative ownership decision.
+4. Request verification via the designed workflow if the conflict remains unresolved.
+5. Record the conclusion, rationale, and update timestamp; preserve old history.
 
-Có thể hai nhóm đang thực hiện hai vai trò khác nhau, không thực sự mâu thuẫn. Nếu một nhóm là owner nghiệp vụ và nhóm kia vận hành vault, nên biểu diễn hai quan hệ thay vì chọn một nhóm rồi xóa thông tin còn lại.
+Two groups might be fulfilling two different roles rather than truly conflicting. If one group is the business owner and the other operates the vault, model two relationships instead of picking one group and deleting the remaining info.
 
-### 6.3. Không tự chuyển thông tin suy đoán thành trách nhiệm
+### 6.3. Do Not Automatically Turn Inferred Data into Accountability
 
-Những tín hiệu sau chỉ nên tạo ứng viên xác minh:
+The following signals should only generate verification candidates:
 
-- Tên tài khoản chứa tiền tố giống tên đội.
-- Người tạo tài khoản là thành viên một nhóm.
-- Nhóm đăng nhập gần đây nhất.
-- Nhóm sở hữu máy chủ nơi tài khoản được tìm thấy.
-- Nhóm nằm trong một mô tả tự do hoặc tag do người dùng nhập.
+- Account name contains a prefix resembling a team name.
+- Account creator belongs to a group.
+- Most recently logged-in group.
+- Group owning the server where the account was found.
+- Group appearing in a free-text description or user-entered tag.
 
-Tên, tag và mô tả có thể sai hoặc bị thay đổi. Nếu thông tin này được dùng để tự động chọn người duyệt hoặc cấp quyền, sai lệch metadata có thể ảnh hưởng đến kiểm soát truy cập.
+Names, tags, and descriptions can be wrong or altered. If this data is used to automatically choose approvers or grant access, metadata drift can impact access control.
 
-Ứng viên chưa xác nhận nên có trạng thái proposed hoặc unresolved. Không hiển thị nó như ownership đã có hiệu lực.
+Unconfirmed candidates should carry a proposed or unresolved status. Do not display them as active, effective ownership.
 
-## 7. Quy trình thiết lập associated group
+## 7. Process for Establishing an Associated Group
 
-### Bước 1: Nhận diện đúng đối tượng
+### Step 1: Identify the Exact Subject
 
-Xác minh account ID, nguồn quản lý, tài nguyên và môi trường. Tránh liên kết nhầm hai tài khoản cùng tên hoặc hai nhóm cùng tên.
+Verify account ID, management source, resources, and environment. Avoid mislinking identically named accounts or identically named groups.
 
-Giữ rõ đối tượng được giao ownership là tài khoản, credential, tài nguyên hay dịch vụ. Owner của dịch vụ có thể liên quan tới tài khoản, nhưng sự liên hệ cần được xác nhận theo phạm vi quản trị.
+Keep clear whether ownership is assigned to an account, credential, resource, or service. A service owner may relate to an account, yet the link must be confirmed per governance scope.
 
-### Bước 2: Chọn loại quan hệ
+### Step 2: Select Relationship Type
 
-Xác định cần nhóm chịu trách nhiệm, nhóm kỹ thuật, nhóm rà soát hay nhóm tham gia cấp quyền. Nếu chưa biết mục đích, chưa nên tạo một liên kết chung không có kiểu.
+Determine whether an accountable group, technical group, reviewer group, or entitlement-participating group is needed. If the purpose is unknown, do not create a generic untyped link.
 
-Phạm vi nhiệm vụ phải đủ cụ thể để xử lý câu hỏi thực tế: ai xác nhận quyền vẫn cần, ai phối hợp rotation, ai xử lý account bị nghi lộ credential.
+The scope of duties must be concrete enough to handle practical questions: who confirms privileges are still needed, who coordinates rotation, and who handles suspected credential compromise.
 
-### Bước 3: Xác minh nhóm và khả năng vận hành
+### Step 3: Verify the Group and Operational Capability
 
-Kiểm tra nhóm tồn tại, đúng nguồn, đúng loại và có đầu mối chịu trách nhiệm. Nếu nhóm có trạng thái ngừng hoạt động, không đủ người xử lý hoặc không có đường liên hệ, liên kết có thể chưa đáp ứng yêu cầu vận hành.
+Check that the group exists, comes from the right source, has the right type, and has an accountable contact. If the group is inactive, understaffed, or lacks contact paths, the link may fail operational requirements.
 
-Không nhất thiết nhóm owner phải là nhóm có quyền bảo mật. Nhưng nếu dùng nó trong chính sách truy cập hoặc phê duyệt tự động, cần xác minh nó phù hợp với cơ chế đó.
+An owner group does not necessarily need to be a security-enabled group. However, if used in access policies or automated approvals, verify it suits that mechanism.
 
-### Bước 4: Xác nhận trách nhiệm và thẩm quyền
+### Step 4: Confirm Responsibility and Authority
 
-Bên xác nhận phải có thẩm quyền đối với loại quan hệ được tạo. Với owner, cần bằng chứng nhóm tiếp nhận trách nhiệm và phạm vi liên quan.
+The confirming party must hold authority for the relationship type being created. For owners, require evidence that the group accepts responsibility and the relevant scope.
 
-Việc tự gán mình làm owner không nên tự tạo quyền duyệt hoặc quyền đọc credential. Nếu hệ thống có liên kết giữa ownership và workflow, phải kiểm tra ai được thay đổi liên kết và cách ngăn thao tác đó trở thành đường tăng quyền.
+Assigning oneself as owner should not automatically grant approval rights or credential read access. If the system links ownership to workflows, check who may alter links and how to prevent that action from becoming a privilege escalation path.
 
-### Bước 5: Ghi liên kết và giới hạn tác động
+### Step 5: Record the Link and Bound Impact
 
-Lưu quan hệ, bằng chứng, thời điểm và trạng thái. Nếu việc ghi inventory có thể kích hoạt đồng bộ chính sách, phải có luồng rõ ràng: đề xuất, xác minh, áp dụng theo cơ chế có thẩm quyền và đối soát kết quả.
+Save the relationship, evidence, timestamp, and status. If writing to inventory can trigger policy sync, establish a clear flow: propose, verify, apply via authorized mechanisms, and reconcile outcomes.
 
-Không giả định rằng cập nhật một dòng inventory đã hoàn thành thay đổi ở mọi hệ thống liên quan. Giữ trạng thái metadata và trạng thái áp dụng chính sách riêng khi có độ trễ hoặc lỗi.
+Do not assume updating an inventory row completes changes across all related systems. Keep metadata state and policy-enforcement state separate when delays or failures occur.
 
-### Bước 6: Kiểm tra khả năng sử dụng trong quy trình
+### Step 6: Test Usability in Workflows
 
-Xác nhận yêu cầu được gửi tới đúng nhóm, đầu mối tiếp nhận còn hoạt động và các vai trò không bị hiểu nhầm. Đối chiếu rằng liên kết owner không vô tình trở thành quyền sử dụng tài khoản.
+Confirm requests route to the right group, receiving contacts remain active, and roles are not misunderstood. Cross-check that the owner link did not inadvertently grant account usage rights.
 
-Nếu không hoàn tất được, ghi vấn đề cụ thể và người xử lý; không đánh dấu “đã có owner hợp lệ” chỉ vì trường tên nhóm không còn rỗng.
+If steps cannot be completed, document the specific issue and assignee; do not mark "valid owner present" simply because the group name field is non-empty.
 
-## 8. Vòng đời và thay đổi nhóm liên kết
+## 8. Lifecycle and Changes of Associated Groups
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Proposed
-    Proposed --> Verified: Đủ bằng chứng và được xác nhận
-    Proposed --> Unresolved: Thiếu dữ liệu hoặc có mâu thuẫn
-    Verified --> Active: Đến thời điểm có hiệu lực
-    Active --> ReviewRequired: Có thay đổi cần rà soát
-    ReviewRequired --> Active: Xác nhận lại còn phù hợp
-    Active --> Retiring: Chuẩn bị chuyển trách nhiệm
-    Retiring --> Ended: Hoàn tất bàn giao và kết thúc
-    Unresolved --> Proposed: Bổ sung dữ liệu
+    Proposed --> Verified: Sufficient evidence and confirmed
+    Proposed --> Unresolved: Missing data or conflicting
+    Verified --> Active: Effective time reached
+    Active --> ReviewRequired: Change requiring review
+    ReviewRequired --> Active: Re-confirmed still appropriate
+    Active --> Retiring: Preparing responsibility transfer
+    Retiring --> Ended: Handover completed and closed
+    Unresolved --> Proposed: Data supplemented
     Ended --> [*]
 ~~~
 
-Đây là mô hình quản lý quan hệ, không phải vòng đời đăng nhập hoặc trạng thái bật/tắt tài khoản. Việc quan hệ chuyển sang ReviewRequired không tự có nghĩa tài khoản đã mất quyền tại đích.
+This is a relationship management model, not a login lifecycle or account enable/disable status. A relationship moving to ReviewRequired does not automatically mean the account lost target-side privileges.
 
-### 8.1. Nhóm đổi tên
+### 8.1. Group Renamed
 
-Nếu group ID và nguồn quản lý không đổi, đổi tên hiển thị thường không cần tạo một quan hệ ownership mới. Cập nhật tên và giữ dấu vết thay đổi theo cơ chế của nguồn.
+If group ID and management source remain unchanged, renaming the display name usually does not require creating a new ownership relationship. Update the name and keep the change trail per source mechanics.
 
-Tuy nhiên, đổi tên có thể đi cùng tái cơ cấu hoặc thay mục đích. Khi đó vẫn cần xác minh trách nhiệm, không chỉ đồng bộ chuỗi tên mới.
+However, renaming can accompany restructuring or mission changes. In that case, re-verify accountability rather than merely syncing the new name string.
 
-### 8.2. Nhóm bị xóa rồi tạo lại
+### 8.2. Group Deleted and Recreated
 
-Nhóm mới cùng tên nhưng khác định danh là một đối tượng mới. Không tự gắn lại các quan hệ owner hoặc policy cũ chỉ bằng tên.
+A new group with the same name but a different identifier is a new object. Do not automatically reattach old owner relationships or policies by name alone.
 
-Quan hệ cũ nên giữ bằng chứng lịch sử và trạng thái không còn phân giải hoặc đã kết thúc theo xác nhận. Quan hệ mới cần được thiết lập theo quy trình phù hợp.
+The old relationship should retain historical evidence and an unresolvable or confirmed-ended status. The new relationship must be established through the proper workflow.
 
-### 8.3. Nhóm không còn thành viên hoặc đầu mối
+### 8.3. Group Lacks Members or Contacts
 
-Một nhóm rỗng có thể không đáp ứng khả năng tiếp nhận công việc, nhưng phải xác minh nguồn đã đọc đầy đủ. Không kết luận rỗng khi truy vấn lỗi hoặc không đủ quyền xem thành viên.
+An empty group may fail to handle incoming work, yet verify the source was fully read first. Do not conclude a group is empty due to query failures or insufficient permissions to read members.
 
-Nhóm có thành viên cũng chưa chắc có người chịu trách nhiệm trực ca hay người đủ thẩm quyền xác nhận thay đổi. Cần kiểm tra theo nhiệm vụ của quan hệ, không chỉ số lượng thành viên.
+A group with members is also not guaranteed to have on-call coverage or someone authorized to confirm changes. Inspect against the relationship's duties, not merely member headcount.
 
-Nếu đây là nhóm owner của tài khoản quan trọng, tạo vấn đề cần xử lý và đường chuyển cấp. Không tự vô hiệu hóa tài khoản dịch vụ chỉ vì nhóm owner tạm thời không đủ thông tin.
+If this is the owner group for a critical account, create an action item and escalation path. Do not unilaterally disable a service account solely because the owner group temporarily lacks details.
 
-### 8.4. Chuyển ownership giữa hai đội
+### 8.4. Transferring Ownership Between Two Teams
 
-Một lần bàn giao cần làm rõ:
+A handover must clarify:
 
-1. Nhóm cũ và nhóm mới, định danh và phạm vi.
-2. Thời điểm chuyển trách nhiệm có hiệu lực.
-3. Tài khoản, credential, job và tài nguyên liên quan.
-4. Trách nhiệm xử lý yêu cầu đang mở hoặc sự cố đang diễn ra.
-5. Bằng chứng bên mới tiếp nhận và bên có thẩm quyền xác nhận.
-6. Những thay đổi chính sách truy cập phải thực hiện riêng, nếu có.
+1. Old and new groups, identifiers, and scope.
+2. Effective timestamp of responsibility transfer.
+3. Related accounts, credentials, jobs, and resources.
+4. Responsibility for handling open requests or ongoing incidents.
+5. Evidence of acceptance by the new party and confirmation by an authorized party.
+6. Access policy changes that must be executed separately, if any.
 
-Có thể có giai đoạn phối hợp hai nhóm. Nếu quy tắc yêu cầu một owner chính, cần ghi ai là owner chính trong từng khoảng thời gian; không để hai dòng active mâu thuẫn mà không có ý nghĩa rõ ràng.
+A dual-group transition period may exist. If rules require one primary owner, record who is primary owner during each interval; do not leave two conflicting active rows without clear semantics.
 
-Đừng mặc định bàn giao ownership phải cấp cho nhóm mới mọi quyền của nhóm cũ. Trước khi chuyển quyền, đối chiếu nhu cầu công việc và least privilege.
+Do not assume ownership handover grants the new group all privileges of the old group. Before transferring privileges, cross-check business need and least privilege.
 
-### 8.5. Thay đổi thành viên của nhóm
+### 8.5. Group Membership Changes
 
-Nếu nhóm được dùng cho cấp quyền hoặc phê duyệt, thay đổi thành viên có thể làm thay đổi ai được thực hiện các hành động đó. Tác động phụ thuộc chính sách và cơ chế thành viên của nền tảng.
+If a group is used for granting access or approvals, membership changes can alter who may perform those actions. Impact depends on platform policies and membership mechanics.
 
-Với nhóm chỉ phục vụ trách nhiệm inventory, thay đổi thành viên vẫn có thể làm đầu mối vận hành không còn phù hợp. Hai loại tác động nên được theo dõi riêng.
+For groups serving solely inventory accountability, membership changes can still leave operational contacts unsuitable. Both types of impact should be tracked separately.
 
-Nested group, nhóm động và thành viên bên ngoài có thể khiến danh sách người thực sự tham gia phức tạp hơn thành viên trực tiếp. Khi kết luận về người có quyền, cần kiểm kê đúng ngữ nghĩa đó; một liên kết group ID trong inventory chưa đủ.
+Nested groups, dynamic groups, and external members can make the effective participant list more complex than direct members. When concluding who holds privileges, inventory according to those exact semantics; a group ID link in inventory is insufficient.
 
-## 9. Ví dụ xuyên suốt: svc-pay-deploy
+## 9. End-to-End Example: svc-pay-deploy
 
-### 9.1. Tình huống
+### 9.1. Scenario
 
-svc-pay-deploy phục vụ pipeline triển khai payment-api ở production. Tài khoản cần cập nhật một deployment cụ thể; không có nhu cầu quản trị toàn cụm hoặc cho mọi thành viên đội ứng dụng xem credential.
+svc-pay-deploy serves the payment-api deployment pipeline in production. The account needs to update one specific deployment; there is no need for cluster-wide administration or for every app-team member to view credentials.
 
-Inventory cần thể hiện các quan hệ:
+Inventory must represent these relationships:
 
-| Nhóm | Vai trò liên kết | Phạm vi |
+| Group | Linked Role | Scope |
 |---|---|---|
-| Payment-Service-Owners | ACCOUNTABLE_OWNER | Mục đích tài khoản, nhu cầu quyền và vòng đời |
-| PAM-Credential-Operations | CREDENTIAL_CUSTODIAN | Vận hành lưu trữ và rotation theo cơ chế được giao |
-| Production-Access-Reviewers | ACCESS_REVIEWER | Rà soát quyền production của tài khoản |
-| Deployment-Workload-Operators | ACCESS_ENTITLEMENT | Liên kết tới chính sách đã xác minh cho công việc triển khai |
+| Payment-Service-Owners | ACCOUNTABLE_OWNER | Account purpose, privilege needs, and lifecycle |
+| PAM-Credential-Operations | CREDENTIAL_CUSTODIAN | Operating storage and rotation per assigned mechanisms |
+| Production-Access-Reviewers | ACCESS_REVIEWER | Reviewing the account's production privileges |
+| Deployment-Workload-Operators | ACCESS_ENTITLEMENT | Link to verified policy for deployment tasks |
 
-Một nhóm có thể không trực tiếp thực hiện mọi thao tác của vai trò liên kết. Ví dụ, credential có thể được cấp cho workload bằng cơ chế tự động; nhóm custodian chịu trách nhiệm vận hành cơ chế đó.
+A group may not directly perform every action of its linked role. For instance, credentials may be delivered to workloads automatically; the custodian group is responsible for operating that mechanism.
 
-### 9.2. Tách đường trách nhiệm và đường sử dụng
+### 9.2. Separating Accountability Paths from Usage Paths
 
 ~~~mermaid
 flowchart LR
-    O["Payment-Service-Owners"] -->|chịu trách nhiệm| A["Inventory: svc-pay-deploy"]
-    C["PAM-Credential-Operations"] -->|vận hành credential| A
-    R["Production-Access-Reviewers"] -->|rà soát quyền| A
-    A -->|tham chiếu| P["Chính sách triển khai đã xác minh"]
-    W["Workload đã xác thực"] -->|yêu cầu grant theo chính sách| P
-    P -->|giới hạn phạm vi và thời hạn| T["Deployment payment-api"]
+    O["Payment-Service-Owners"] -->|accountable for| A["Inventory: svc-pay-deploy"]
+    C["PAM-Credential-Operations"] -->|operates credentials| A
+    R["Production-Access-Reviewers"] -->|reviews privileges| A
+    A -->|references| P["Verified deployment policy"]
+    W["Authenticated workload"] -->|requests grant per policy| P
+    P -->|constrains scope and duration| T["Deployment payment-api"]
 ~~~
 
-Sơ đồ không biểu thị nhóm owner được đọc secret. Nếu trong thực tế có quyền đó, phải ghi bằng chính sách và bằng chứng riêng.
+The diagram does not indicate that the owner group can read secrets. If that right exists in practice, it must be documented with separate policy and evidence.
 
-### 9.3. Yêu cầu rotation
+### 9.3. Rotation Request
 
-Khi cần luân chuyển credential, liên kết nhóm giúp xác định:
+When credential rotation is needed, group links help identify:
 
-- Nhóm custodian vận hành quy trình rotation.
-- Nhóm owner phối hợp xác nhận nơi sử dụng và yêu cầu sẵn sàng của dịch vụ.
-- Workload hoặc pipeline nào cần cập nhật tham chiếu credential.
-- Ai theo dõi kết quả và xử lý lỗi.
+- The custodian group operating the rotation workflow.
+- The owner group coordinating confirmation of usage locations and service availability requirements.
+- Which workloads or pipelines need credential reference updates.
+- Who monitors outcomes and handles errors.
 
-Associated group không tự chứng minh tài khoản đã sẵn sàng rotation. Còn cần kiểm kê consumer, phương thức nhận credential, khả năng cập nhật và cách xử lý khi thay đổi chưa đồng bộ.
+Associated groups do not by themselves prove an account is rotation-ready. It is still necessary to inventory consumers, credential delivery methods, update capabilities, and handling for unsynchronized changes.
 
-Không đưa credential vào nội dung bàn giao ownership hoặc thông báo công việc. Dùng tham chiếu tới đối tượng được quản lý và kênh cấp phát phù hợp.
+Do not include credentials in ownership handovers or task notifications. Use references to managed objects and appropriate delivery channels.
 
-### 9.4. Yêu cầu truy cập khẩn cấp
+### 9.4. Emergency Access Request
 
-Một người thuộc Payment-Service-Owners yêu cầu mở phiên quản trị để xử lý sự cố. Hệ thống không nên cho phép chỉ vì người đó thuộc nhóm owner.
+A member of Payment-Service-Owners requests an administrative session to handle an incident. The system should not permit this solely because the user belongs to the owner group.
 
-Cần đánh giá chính sách truy cập khẩn cấp, danh tính, phạm vi thao tác, thời hạn và các điều kiện liên quan. Nếu người đó được phân công phê duyệt, vẫn cần xử lý xung đột khi họ chính là người yêu cầu.
+Emergency access policy, identity, action scope, duration, and related conditions must be evaluated. If that person is designated as an approver, conflicts must still be addressed when they are the requester.
 
-Khi cơ chế khẩn cấp phải dùng quyền rộng hơn bình thường, ghi lại phần bảo đảm giảm đi, cảnh báo và hoạt động rà soát sau sự kiện theo thiết kế của tổ chức.
+When emergency mechanisms require broader privileges than usual, record the reduced assurances, alerts, and post-event review activities per organizational design.
 
-### 9.5. Kết quả mong đợi
+### 9.5. Expected Outcome
 
-Từ một bản ghi inventory, người vận hành có thể trả lời:
+From a single inventory record, an operator can answer:
 
 ~~~text
-Ai chịu trách nhiệm về tài khoản?
-Ai phối hợp khi credential gặp vấn đề?
-Ai rà soát nhu cầu quyền?
-Chính sách nào cho phép sử dụng tài khoản hoặc grant?
-Phạm vi đó được xác nhận lần cuối khi nào?
-Còn liên kết nào chưa được xác minh?
+Who is accountable for the account?
+Who coordinates when credentials encounter issues?
+Who reviews privilege needs?
+Which policy permits using the account or grant?
+When was that scope last confirmed?
+Which links remain unverified?
 ~~~
 
-Không thể chỉ từ danh sách nhóm liên kết mà kết luận toàn bộ quyền hiệu lực của svc-pay-deploy. Cần đối chiếu quyền ở tài nguyên, đường thành viên, quyền kế thừa và grant đang hoạt động nếu liên quan.
+One cannot conclude all effective privileges of svc-pay-deploy from the list of associated groups alone. Target-side permissions, membership paths, inherited rights, and active grants must be cross-checked as relevant.
 
-## 10. Tự động hóa đồng bộ một cách có kiểm soát
+## 10. Controlled Synchronization Automation
 
-### 10.1. Tách phát hiện, đề xuất và áp dụng
+### 10.1. Separating Discovery, Proposals, and Application
 
-Một luồng khái niệm:
+A conceptual flow:
 
 ~~~text
 read_authoritative_records()
@@ -440,11 +440,11 @@ read_authoritative_records()
     → preserve_decision_and_evidence()
 ~~~
 
-Không dùng một chuỗi đồng bộ chung để biến mọi nhãn nhóm mới phát hiện thành quyền truy cập. Loại cập nhật được phép tự động phải được xác định theo vai trò, nguồn và phạm vi.
+Do not use one generic sync pipeline to turn every newly discovered group tag into access permissions. Which update types may run automatically must be defined by role, source, and scope.
 
-Ví dụ, cập nhật tên hiển thị từ nguồn nhóm có thẩm quyền khác với đổi nhóm owner. Đổi nhóm owner lại khác với thay nhóm được quyền đọc credential.
+For example, updating a display name from an authoritative group source differs from changing an owner group. Changing an owner group differs again from changing a group permitted to read credentials.
 
-### 10.2. Pseudocode xử lý một ứng viên
+### 10.2. Pseudocode for Processing a Candidate
 
 ~~~text
 process_candidate(candidate):
@@ -478,167 +478,167 @@ process_candidate(candidate):
     append_audit_event(candidate, evidence)
 ~~~
 
-Đoạn này chỉ mô tả luồng thiết kế. Các hàm như verify_source_and_responsibility phải kiểm tra bằng chứng và thẩm quyền thực sự; không được thay bằng phép kiểm tra “có tên nhóm là đủ”.
+This snippet only illustrates design flow. Functions like verify_source_and_responsibility must verify actual evidence and authority; never replace them with a "group name present is enough" check.
 
-Một liên kết owner tuy là metadata vẫn có thể ảnh hưởng việc chọn người duyệt hoặc chuyển giao công việc. Hệ thống phải biết các phụ thuộc đó khi phân loại tác động.
+Even as metadata, an owner link can affect approver selection or task routing. Systems must understand those dependencies when classifying impact.
 
-### 10.3. Tính lặp lại và xử lý lỗi
+### 10.3. Idempotency and Error Handling
 
-Đồng bộ cùng một dữ liệu không nên tạo nhiều liên kết active trùng nhau. Khóa chống trùng thường cần đối tượng, group ID, kiểu quan hệ, phạm vi và khoảng hiệu lực phù hợp.
+Syncing the same data should not create duplicate active links. Deduplication keys typically require object, group ID, relationship type, scope, and appropriate validity intervals.
 
-Nếu cập nhật inventory thành công nhưng cập nhật workflow thất bại, không báo đồng bộ toàn bộ đã hoàn tất. Giữ trạng thái lệch, bằng chứng và tác vụ xử lý.
+If the inventory update succeeds while the workflow update fails, do not report the entire sync as complete. Retain the discrepancy state, evidence, and remediation task.
 
-Nếu một nguồn tạm thời không đọc được, không xóa hàng loạt liên kết hiện có như thể chúng đã chấm dứt. Cần phân biệt “không còn tồn tại đã xác nhận” và “chưa quan sát lại được”.
+If a source is temporarily unreadable, do not bulk-delete existing links as if they ended. Distinguish "confirmed no longer exists" from "not yet re-observed."
 
-## 11. Rà soát định kỳ và chất lượng inventory
+## 11. Periodic Review and Inventory Quality
 
-### 11.1. Những gì cần xác nhận lại
+### 11.1. What Needs Re-Confirmation
 
-Rà soát không chỉ là hỏi nhóm còn tồn tại hay không. Với mỗi quan hệ quan trọng, cần xác nhận:
+Review is not merely asking whether the group still exists. For each critical relationship, re-confirm:
 
-1. Đúng đối tượng, nguồn danh tính và môi trường.
-2. Đúng loại trách nhiệm hoặc chính sách được liên kết.
-3. Nhóm còn nhận nhiệm vụ và có đầu mối vận hành.
-4. Phạm vi còn phù hợp với mục đích tài khoản.
-5. Không có xung đột owner chính hoặc chồng vai trò chưa xử lý.
-6. Bằng chứng còn đủ mới theo mức độ quan trọng của đối tượng.
-7. Các hệ thống phụ thuộc đang phản ánh cùng trạng thái đã được xác nhận.
+1. Exact object, identity source, and environment.
+2. Exact accountability type or linked policy.
+3. Group still accepts the duty and has operational contacts.
+4. Scope still aligns with account purpose.
+5. No unresolved primary owner conflicts or role overlaps.
+6. Evidence remains sufficiently fresh for the object's criticality.
+7. Dependent systems reflect the same confirmed state.
 
-Chu kỳ rà soát phụ thuộc mức độ nhạy cảm, tần suất thay đổi và quy trình tổ chức. Không có một khoảng thời gian chung phù hợp cho mọi tài khoản.
+Review intervals depend on sensitivity, change frequency, and organizational processes. No single interval suits all accounts.
 
-Ngoài lịch định kỳ, nên kích hoạt rà soát khi có sự kiện như bàn giao dịch vụ, tái cơ cấu đội, xóa nhóm, thay đầu mối, phát hiện quyền rộng hoặc sự cố credential.
+Beyond periodic schedules, trigger reviews on events such as service handovers, team reorganizations, group deletions, contact changes, discovered broad privileges, or credential incidents.
 
-### 11.2. Phân loại vấn đề cụ thể
+### 11.2. Specific Issue Classification
 
-| Trạng thái vấn đề | Ý nghĩa |
+| Issue Status | Meaning |
 |---|---|
-| Missing association | Chưa có quan hệ cần thiết theo chính sách inventory |
-| Unverified association | Có dữ liệu liên kết nhưng chưa đủ bằng chứng |
-| Unresolved group | Không phân giải được nhóm hoặc chưa đọc được nguồn |
-| Ownership conflict | Nhiều khai báo trách nhiệm mâu thuẫn trong cùng phạm vi |
-| Unreachable responsibility | Có tên nhóm nhưng không có đường tiếp nhận công việc phù hợp |
-| Stale confirmation | Lần xác nhận đã quá cũ theo yêu cầu áp dụng |
-| Policy mismatch | Liên kết và cấu hình truy cập hoặc workflow không thống nhất |
+| Missing association | Lacks a relationship required by inventory policy |
+| Unverified association | Link data exists, but evidence is insufficient |
+| Unresolved group | Unable to resolve group or read source |
+| Ownership conflict | Multiple conflicting accountability claims within the same scope |
+| Unreachable responsibility | Group name exists, but no suitable work-intake path exists |
+| Stale confirmation | Last confirmation is too old per applicable requirements |
+| Policy mismatch | Link and access or workflow configurations disagree |
 
-Không gộp tất cả thành “orphan account”. Một tài khoản không có owner đã xác minh khác với tài khoản có owner nhưng nguồn nhóm đang lỗi. Mỗi loại vấn đề cần cách xử lý khác nhau.
+Do not lump everything into "orphan account." An account lacking a verified owner differs from an account with an owner whose group source is failing. Each issue type requires different handling.
 
-Một tài khoản không có chủ sở hữu rõ ràng cũng chưa đủ căn cứ kết luận không còn sử dụng. Cần kiểm kê hoạt động và phụ thuộc trước khi thay đổi vòng đời tài khoản.
+An account without a clear owner is also insufficient grounds to conclude it is unused. Activity and dependencies must be inventoried before altering account lifecycles.
 
-### 11.3. Chỉ số nên theo dõi
+### 11.3. Metrics to Track
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Tỷ lệ tài khoản đặc quyền có owner đã xác minh | Chỉ tính những bản ghi đáp ứng tiêu chí bằng chứng và phạm vi |
-| Tỷ lệ liên kết phân giải được bằng định danh ổn định | Đo chất lượng liên kết tới nguồn nhóm |
-| Số vấn đề owner mâu thuẫn hoặc thiếu đầu mối | Phản ánh khả năng vận hành trách nhiệm |
-| Tỷ lệ lần rà soát hoàn tất đúng yêu cầu | Đo việc xác nhận lại, không chỉ việc gửi yêu cầu |
-| Thời gian xử lý bàn giao | Từ lúc phát sinh thay đổi tới lúc trách nhiệm mới có hiệu lực và được đối soát |
-| Số chênh lệch giữa inventory và chính sách | Làm rõ những trường hợp dữ liệu và cấu hình không thống nhất |
+| % of privileged accounts with verified owner | Counts only records meeting evidence and scope criteria |
+| % of links resolving via stable identifiers | Measures link quality to group sources |
+| Count of conflicting owners or missing contacts | Reflects operational viability of accountability |
+| % of reviews completed per requirements | Measures re-confirmation, not merely sending requests |
+| Handover turnaround time | From change occurrence until new responsibility is active and reconciled |
+| Discrepancy count between inventory and policies | Highlights cases where data and configs disagree |
 
-Nêu rõ mẫu số và phạm vi. Nếu chưa kiểm kê đủ tài khoản đặc quyền, tỷ lệ owner đầy đủ trong tập đã biết không chứng minh toàn bộ hệ thống đã được bao phủ.
+State the denominator and scope clearly. If privileged accounts are not yet fully inventoried, a high owner-completeness rate on the known subset does not prove the entire environment is covered.
 
-Việc một nhóm có nhiều thành viên không tự làm tăng chất lượng ownership. Chỉ số cần phản ánh trách nhiệm có thể thực thi, không khuyến khích gán tài khoản vào nhóm lớn cho đủ trường dữ liệu.
+A group having many members does not improve ownership quality. Metrics must reflect actionable accountability rather than incentivizing dumping accounts into large groups just to fill fields.
 
-## 12. Bằng chứng kiểm toán và điều tra sự cố
+## 12. Audit Evidence and Incident Investigation
 
-### 12.1. Giữ lịch sử thay vì chỉ trạng thái cuối
+### 12.1. Retain History Rather Than Only Final State
 
-Mỗi lần tạo, sửa hoặc kết thúc quan hệ nên có:
+Each link creation, edit, or termination should capture:
 
-- Giá trị trước và sau theo định danh.
-- Loại quan hệ và phạm vi bị tác động.
-- Chủ thể thực hiện và chủ thể xác nhận nếu có.
-- Lý do, quyết định hoặc hồ sơ tham chiếu.
-- Thời điểm có hiệu lực và thời điểm ghi nhận.
-- Kết quả đối soát với hệ thống phụ thuộc.
-- Ngoại lệ hoặc phần chưa hoàn tất.
+- Before and after values by identifier.
+- Relationship type and impacted scope.
+- Executing principal and confirming principal, if applicable.
+- Rationale, decision, or reference record.
+- Effective timestamp and recording timestamp.
+- Reconciliation outcomes with dependent systems.
+- Exceptions or incomplete items.
 
-Phân biệt thời điểm có hiệu lực với thời điểm nhập dữ liệu. Một lần bàn giao được nhập muộn không nên làm mất khả năng xác định ai chịu trách nhiệm vào thời điểm xảy ra sự cố.
+Distinguish effective timestamp from data-entry timestamp. A late-entered handover should not obscure who held accountability when an incident occurred.
 
-Lịch sử thay đổi thành viên nhóm cũng có thể cần thiết khi điều tra ai được phê duyệt hoặc sử dụng quyền trong quá khứ. Thành viên hiện tại không đủ để tái hiện thành viên ở thời điểm trước.
+Group membership change history may also be necessary when investigating who was authorized to approve or use privileges in the past. Current membership is insufficient to reconstruct past membership.
 
-### 12.2. Khi credential bị nghi lộ
+### 12.2. When Credential Compromise Is Suspected
 
-Associated group hỗ trợ tìm đúng bên phối hợp, nhưng cần đi cùng bằng chứng kỹ thuật:
+Associated groups help locate the right coordinating parties, paired with technical evidence:
 
 ~~~text
-Bản ghi tài khoản
-  → nhóm owner và nhóm custodian tại thời điểm sự cố
-  → consumer hoặc workload sử dụng
-  → credential hoặc grant liên quan
-  → phiên và tài nguyên đã truy cập
-  → hoạt động ứng phó và kết quả
+Account record
+  → owner group and custodian group at incident time
+  → consuming workloads or users
+  → related credentials or grants
+  → accessed sessions and resources
+  → response activities and outcomes
 ~~~
 
-Nhóm owner giúp xác định nhu cầu và ảnh hưởng nghiệp vụ. Nhóm custodian hỗ trợ thao tác theo cơ chế được giao. Người chỉ có vai trò nhận thông báo không tự trở thành người có thẩm quyền thu hồi, rotation hoặc truy cập secret.
+The owner group helps determine business need and impact. The custodian group assists with actions per assigned mechanisms. Parties holding notification-only roles do not automatically become authorized to revoke, rotate, or access secrets.
 
-Trong quy trình ứng phó khẩn cấp đã thiết kế, cần có đường thực hiện phù hợp khi nhóm owner không phản hồi. Khoảng trống liên hệ không nên dẫn đến việc chia sẻ credential qua kênh không được kiểm soát.
+Within designed emergency response procedures, provide an appropriate execution path when the owner group is unresponsive. Contact gaps should not lead to sharing credentials over uncontrolled channels.
 
-### 12.3. Bảo vệ chính dữ liệu liên kết
+### 12.3. Protecting the Association Data Itself
 
-Người có thể sửa associated group có thể gây tác động đáng kể nếu trường đó được dùng để chọn người duyệt hoặc xác định phạm vi quản lý.
+Anyone able to modify associated groups can cause significant impact if that field selects approvers or defines management scopes.
 
-Cần kiểm soát:
+Control:
 
-- Ai được đề xuất, xác nhận và áp dụng thay đổi.
-- Những trường nào chỉ nhận dữ liệu từ nguồn có thẩm quyền.
-- Những thay đổi nào cần đối soát với chính sách.
-- Cách phát hiện tự gán ownership hoặc sửa đầu mối bất thường.
-- Quyền xem và xuất cấu trúc nhóm, tài khoản và trách nhiệm.
+- Who may propose, confirm, and apply changes.
+- Which fields accept data solely from authoritative sources.
+- Which changes require reconciliation against policies.
+- How to detect anomalous self-assignment of ownership or contact edits.
+- Permissions to view and export group structures, accounts, and responsibilities.
 
-Bản ghi inventory không nên chứa mật khẩu, token hoặc private key. Liên kết tới đối tượng credential được quản lý là đủ cho mục đích kiểm kê và truy vết khi hệ thống hỗ trợ.
+Inventory records should not contain passwords, tokens, or private keys. Linking to managed credential objects is sufficient for inventory and traceability when supported by the system.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Chỉ lưu tên nhóm | Nhầm nhóm giữa nguồn hoặc sau khi tạo lại | Dùng định danh ổn định kèm nguồn |
-| Một trường nhóm cho mọi mục đích | Không biết ai chịu trách nhiệm và ai có quyền | Tách kiểu quan hệ và phạm vi |
-| Đồng nhất owner với người được sử dụng credential | Tạo quyền rộng hoặc gây hiểu nhầm | Đối chiếu chính sách truy cập riêng |
-| Gán nhóm nhưng không có người đại diện | Yêu cầu không được xử lý | Xác minh khả năng vận hành trách nhiệm |
-| Lấy người đăng nhập gần nhất làm owner | Gán trách nhiệm sai | Dùng tín hiệu đó làm ứng viên xác minh |
-| Đồng bộ tên nhóm thành quyền tự động | Metadata có thể tạo đường tăng quyền | Tách đề xuất và luồng thay đổi chính sách |
-| Nhóm bị xóa được nối lại theo tên | Chuyển trách nhiệm hoặc quyền sang đối tượng mới | Xác minh lại bằng group ID |
-| Lỗi nguồn bị hiểu thành nhóm không còn tồn tại | Xóa liên kết hoặc tác động dịch vụ sai | Giữ trạng thái chưa xác định |
-| Thêm owner mới nhưng không kết thúc owner cũ | Mâu thuẫn trách nhiệm | Quản lý khoảng hiệu lực và bàn giao |
-| Xóa liên kết là coi đã thu hồi quyền | Quyền ở PAM hoặc tài nguyên vẫn còn | Đối soát chính sách, grant và phiên liên quan |
+| Storing only group names | Confuses groups across sources or after recreation | Use stable identifiers with source |
+| One group field for all purposes | Unclear who is accountable vs. who has privileges | Separate relationship types and scopes |
+| Equating owners with credential users | Creates broad access or misunderstandings | Cross-check separate access policies |
+| Assigning a group without a representative | Requests go unhandled | Verify operational viability of accountability |
+| Treating most recent login user as owner | Misassigns accountability | Use that signal as a verification candidate |
+| Syncing group names into automatic rights | Metadata can become a privilege escalation path | Separate proposals from policy-change flows |
+| Reattaching deleted groups by name | Transfers accountability or rights to a new object | Re-verify via group ID |
+| Treating source failures as group deletion | Removes links or disrupts services erroneously | Retain undetermined state |
+| Adding new owner without ending old owner | Conflicting accountability | Manage validity intervals and handovers |
+| Deleting a link as equivalent to revoking rights | Privileges in PAM or target resources remain | Reconcile related policies, grants, and sessions |
 
-## 14. Bài tập áp dụng
+## 14. Applied Exercise
 
-Inventory có tài khoản svc-backup-prod với dữ liệu:
+Inventory contains account svc-backup-prod with the following data:
 
 ~~~text
-Owner group được ghi theo tên: Infrastructure-Team
-Nhóm vận hành vault: PAM-Custodians
-Nhóm rà soát quyền: Production-Reviewers
-Tài khoản được sử dụng bởi hai job backup ở production.
-Nhóm Infrastructure-Team cũ đã bị xóa.
-Một nhóm mới cùng tên vừa được tạo ở cùng nguồn.
-Chưa có bằng chứng nhóm mới tiếp nhận trách nhiệm.
+Owner group recorded by name: Infrastructure-Team
+Vault operations group: PAM-Custodians
+Access review group: Production-Reviewers
+Account is used by two backup jobs in production.
+The old Infrastructure-Team group was deleted.
+A new group with the same name was just created in the same source.
+No evidence exists that the new group accepted responsibility.
 ~~~
 
-Hãy thiết kế cách xử lý:
+Design the handling approach:
 
-1. Những liên kết nào có thể giữ nguyên và cần kiểm tra thêm?
-2. Vì sao không tự chuyển owner sang nhóm mới cùng tên?
-3. Cần bằng chứng nào để xác nhận ownership mới?
-4. Làm thế nào duy trì xử lý sự cố trong thời gian chưa có owner hợp lệ?
-5. Có nên vô hiệu hóa svc-backup-prod ngay chỉ vì vấn đề owner?
-6. Nếu nhóm owner mới cần sử dụng tài khoản, còn phải đánh giá những gì?
+1. Which links can remain intact and need further inspection?
+2. Why not automatically transfer ownership to the new group with the same name?
+3. What evidence is needed to confirm new ownership?
+4. How to maintain incident response while lacking a valid owner?
+5. Should svc-backup-prod be disabled immediately solely due to the owner issue?
+6. If the new owner group needs to use the account, what else must be evaluated?
 
-Hướng phân tích:
+Analysis guidance:
 
-- Quan hệ owner cũ cần được ghi nhận theo định danh và trạng thái lịch sử, không xóa dấu vết.
-- Nhóm mới là đối tượng mới; cần xác nhận phạm vi trách nhiệm và thẩm quyền.
-- Các liên kết custodian và reviewer không tự mất hiệu lực chỉ vì owner thay đổi, nhưng cần đối soát tính phù hợp.
-- Hai job backup là phụ thuộc quan trọng trước khi thay đổi vòng đời tài khoản hoặc credential.
-- Cần đầu mối tạm thời hoặc đường chuyển cấp theo quy trình đã định, với trách nhiệm và thời hạn rõ ràng.
-- Quyền sử dụng tài khoản của nhóm mới phải được đánh giá riêng theo nhu cầu, least privilege và JIT/JEA nếu phù hợp.
+- The old owner relationship must be recorded by identifier and historical state, without erasing traces.
+- The new group is a new object; accountability scope and authority must be confirmed.
+- Custodian and reviewer links do not automatically lose validity just because the owner changed, though suitability must be reconciled.
+- The two backup jobs are critical dependencies before changing account or credential lifecycles.
+- An interim contact or escalation path per defined procedures is needed, with clear responsibility and deadline.
+- The new group's permission to use the account must be evaluated separately per business need, least privilege, and JIT/JEA where appropriate.
 
-Có thể mở rộng bài tập bằng việc cho hai nhóm cùng khai báo owner chính ở cùng phạm vi. Hãy chỉ ra cách giữ bằng chứng, giải quyết mâu thuẫn và xác định thời điểm chuyển trách nhiệm mà không tự cấp quyền truy cập.
+You can extend the exercise by having two groups both claim primary ownership over the same scope. Show how to preserve evidence, resolve the conflict, and pinpoint when accountability transfers without automatically granting access rights.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-Associated group là liên kết có ý nghĩa giữa đối tượng inventory và một nhóm, phục vụ một trách nhiệm hoặc một quan hệ chính sách xác định. Chất lượng của liên kết nằm ở định danh, vai trò, phạm vi, bằng chứng và khả năng vận hành.
+An associated group is a meaningful link between an inventory object and a group, serving a defined accountability or policy relationship. The quality of the link lies in identification, role, scope, evidence, and operational viability.
 
-Trong PAM, biết nhóm nào “liên quan” chưa đủ. Cần biết ai chịu trách nhiệm, ai làm công việc kỹ thuật, ai được phê duyệt và ai có quyền sử dụng theo chính sách thực tế. Tách rõ các câu hỏi đó giúp quản lý tài khoản đặc quyền, credential và phiên truy cập một cách có thể kiểm toán.
+In PAM, knowing which group is "related" is not enough. You must know who is accountable, who performs technical work, who approves, and who has permission to use under actual policies. Keeping those questions separate enables auditable management of privileged accounts, credentials, and access sessions.

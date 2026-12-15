@@ -1,423 +1,423 @@
-# Kế hoạch cải tiến theo giai đoạn
+# Phased Improvement Plan
 
-## 1. Từ danh sách thiếu sót đến một lộ trình có thể thực hiện
+## 1. From a List of Gaps to an Executable Roadmap
 
-Một tổ chức có thể nhận ra đồng thời nhiều vấn đề về quyền riêng tư: chưa biết hết nơi lưu dữ liệu, thông báo chưa rõ, lựa chọn chưa được thực thi ở mọi đích, yêu cầu của chủ thể được xử lý thủ công và dữ liệu được giữ quá lâu. Nếu đưa tất cả vào một danh sách “cần cải thiện privacy”, chương trình rất dễ dừng ở tài liệu hoặc các việc nhỏ dễ hoàn thành.
+An organization may recognize multiple privacy problems simultaneously: incomplete knowledge of data storage locations, unclear notices, choices not enforced at all destinations, manual rights-request handling, and overly long retention. Dumping everything into one "improve privacy" backlog easily stalls at documentation or quick trivial fixes.
 
-**Kế hoạch cải tiến theo giai đoạn** chia công việc thành những phần có kết quả cụ thể, quan hệ phụ thuộc và điều kiện xác minh. Mục đích là giảm rủi ro đối với người có dữ liệu trong khi xây dựng khả năng kiểm soát lâu dài, từ xác định mục đích, giảm thu thập, sử dụng và chia sẻ đến lưu giữ, xóa và thực hiện các quyền liên quan.
+**A phased improvement plan** breaks work into deliverables with concrete outcomes, dependencies, and verification criteria. The goal is reducing risk to data subjects while building durable control capabilities—from purpose specification, collection minimization, use, and sharing to retention, deletion, and exercising related rights.
 
-Một giai đoạn không chỉ được xác định bằng thời gian. Nó cần trả lời:
+A phase is not defined solely by calendar time. It must answer:
 
-- Phạm vi hoạt động và người chịu ảnh hưởng là gì?
-- Vấn đề nào được giảm hoặc khả năng nào được tạo ra?
-- Ai có trách nhiệm, quyền quyết định và nguồn lực?
-- Phụ thuộc nào phải được giải quyết trước?
-- Bằng chứng nào cho thấy kết quả đã đạt?
-- Phần chưa giải quyết được quản lý thế nào?
+- What is the activity scope and who is affected?
+- Which risk is reduced or which capability is built?
+- Who holds responsibility, decision authority, and resources?
+- Which dependencies must be resolved first?
+- What evidence shows the outcome was achieved?
+- How are unresolved items managed?
 
-Bài học sử dụng ví dụ một nền tảng học tập. Các mốc thời gian minh họa là lựa chọn lập kế hoạch nội bộ, không phải thời hạn pháp lý. Nghĩa vụ, thời hạn và điều kiện xử lý cụ thể cần được xác định theo hoạt động và phạm vi áp dụng thực tế.
+This lesson uses a learning platform as an example. Illustrative timelines are internal planning choices, not legal deadlines. Specific obligations, timelines, and processing conditions must be determined by actual activities and applicable scope.
 
-## 2. Nguyên tắc tổ chức lộ trình
+## 2. Roadmap Structuring Principles
 
-### 2.1. Lấy hoạt động xử lý làm đơn vị thực hiện
+### 2.1. Use Processing Activities as the Unit of Execution
 
-Thay vì đặt mục tiêu chung “hoàn thiện toàn bộ privacy”, hãy chọn phạm vi như:
+Instead of setting a generic goal "complete all privacy," choose a scope like:
 
-> “Lịch sử học được dùng để gợi ý bài học cho tài khoản cá nhân, bao gồm sự kiện từ ứng dụng, dịch vụ gợi ý, kho phân tích và các bản xuất liên quan.”
+> "Learning history is used to recommend lessons for individual accounts, covering app events, recommendation service, analytics warehouse, and related exports."
 
-Đơn vị này giúp gắn mục đích với dữ liệu, người sở hữu, bên nhận, lựa chọn và cơ chế kết thúc lưu giữ. Từ một luồng thí điểm có thể mở rộng sang những hoạt động có đặc điểm tương tự.
+This unit connects purposes with data, owners, recipients, choices, and retention-termination mechanisms. From one pilot flow, you can expand to activities with similar characteristics.
 
-### 2.2. Giảm tác động đang xảy ra trước khi hoàn thiện hình thức
+### 2.2. Reduce Active Impact Before Perfecting Paperwork
 
-Nếu phát hiện dữ liệu đang truyền tới một bên ngoài phạm vi đã xác định, cần đánh giá và hạn chế tác động ngay khi thích hợp. Không chờ lập xong danh mục toàn tổ chức rồi mới xem xét luồng đó.
+If data is found flowing to a party outside defined scope, assess and restrict impact immediately as appropriate. Do not wait until an organization-wide inventory is finished before addressing that flow.
 
-Tương tự, một yêu cầu có thời hạn áp dụng không được trì hoãn chỉ vì lộ trình nội bộ chưa đến giai đoạn xây quy trình tương ứng. Kế hoạch cải tiến phải chạy cùng hoạt động đáp ứng nghĩa vụ hiện tại.
+Similarly, a requirement with an active deadline must not be delayed simply because the internal roadmap has not reached the phase for building the corresponding process. The improvement plan must run alongside meeting current obligations.
 
-### 2.3. Xây dựng bằng chứng từ sớm
+### 2.3. Build Evidence Early
 
-Không đợi cuối chương trình mới hỏi “làm sao biết đã tốt hơn?”. Ngay khi lập việc cần xác định tình huống kiểm tra, phạm vi bằng chứng và người chấp nhận kết quả.
+Do not wait until the end of the program to ask "how do we know it improved?". When creating tasks, define test scenarios, evidence scope, and acceptance sign-offs upfront.
 
-“Đã ban hành chính sách lưu giữ” là một đầu ra. “Dữ liệu đủ điều kiện trong các kho đã xác định được xử lý đúng, trường hợp lỗi được theo dõi” là một kết quả có thể kiểm chứng. Lộ trình cần cả hai nhưng không được đánh đồng chúng.
+"Published a retention policy" is an output. "Eligible data in defined stores is processed properly, with failures tracked" is a verifiable outcome. The roadmap needs both, without confusing one for the other.
 
-### 2.4. Cho phép các luồng tiến độ khác nhau
+### 2.4. Allow Different Flows to Progress at Different Speeds
 
-Một tổ chức có thể đã vận hành tốt quyền truy cập dữ liệu nhưng chưa kiểm soát chia sẻ với nhà cung cấp. Không cần coi toàn bộ tổ chức chỉ ở một “mức trưởng thành” duy nhất.
+An organization may already operate data access rights well while lacking controls over vendor sharing. There is no need to force the entire organization into one single "maturity level."
 
-Các giai đoạn dưới đây là cấu trúc tham khảo. Mỗi hoạt động có thể tiến khác nhau, miễn các rủi ro liên quan được quản lý và quyết định được giải thích rõ.
+The phases below serve as a reference structure. Each activity can progress at its own pace, provided related risks are managed and decisions clearly explained.
 
-## 3. Chuẩn bị: xác lập phạm vi, người sở hữu và điều kiện thành công
+## 3. Preparation: Establish Scope, Owners, and Success Criteria
 
-Trước khi chia giai đoạn, chuẩn bị một bản mô tả chương trình ngắn. Không cần một bộ hồ sơ lớn nhưng phải đủ để điều phối.
+Before dividing phases, prepare a concise program brief. You do not need massive documentation, just enough to coordinate.
 
-| Nội dung | Ví dụ trên nền tảng học tập |
+| Element | Learning platform example |
 |---|---|
-| Phạm vi ban đầu | Dữ liệu tài khoản, lịch sử học và tính năng gợi ý |
-| Đối tượng chịu ảnh hưởng | Người học cá nhân; xác định riêng vai trò quản trị nếu có |
-| Mục tiêu | Giảm dữ liệu thu không cần thiết; thực thi lựa chọn; xử lý lưu giữ rõ ràng |
-| Ranh giới | Nêu rõ hệ thống, kênh và bên nhận đang xét; ghi các phần chưa bao phủ |
-| Người bảo trợ | Người có quyền ưu tiên nguồn lực và giải quyết xung đột giữa nhóm |
-| Người điều phối | Theo dõi phụ thuộc, bằng chứng và quyết định; không thay mọi chủ hệ thống |
-| Nhóm thực thi | Sản phẩm, thiết kế, kỹ thuật, vận hành, hỗ trợ và phụ trách quyền riêng tư |
-| Tiêu chí thành công | Các kết quả quan sát được theo luồng, không chỉ số tài liệu hoàn thành |
-| Điều kiện xem xét lại | Thêm mục đích, dữ liệu, bên nhận, sự cố hoặc thay đổi lớn về sản phẩm |
+| Initial scope | Account data, learning history, and recommendation feature |
+| Affected groups | Individual learners; define admin roles separately if applicable |
+| Objectives | Minimize unnecessary collection; enforce choices; clarify retention handling |
+| Boundaries | State systems, channels, and recipients examined; note uncovered areas |
+| Sponsor | Person with authority to prioritize resources and resolve cross-team conflicts |
+| Coordinator | Tracks dependencies, evidence, and decisions; does not replace system owners |
+| Execution team | Product, design, engineering, ops, support, and privacy leads |
+| Success criteria | Observable outcomes per flow, not document completion counts |
+| Re-review triggers | Adding purposes, data, recipients, incidents, or major product changes |
 
-Cần ghi nhận cả năng lực thực tế: nguồn lực kỹ thuật, công cụ, quyền truy cập cần thiết và những hoạt động đang thuê ngoài. Một kế hoạch yêu cầu xóa ở kho của nhà cung cấp nhưng không có cơ chế liên hệ hoặc quyền thao tác là kế hoạch thiếu phụ thuộc.
+Record practical capabilities as well: engineering capacity, tooling, required access permissions, and outsourced operations. A plan requiring deletion at a vendor store without a contact mechanism or execution permissions is a plan missing dependencies.
 
-## 4. Chuyển phát hiện thành danh sách công việc có thể ưu tiên
+## 4. Turn Findings into a Prioritizable Backlog
 
-### 4.1. Mỗi việc phải gắn với một rủi ro hoặc một khả năng cần xây dựng
+### 4.1. Every Task Must Tie to a Risk or Capability to Build
 
-Một mục công việc tốt có cấu trúc như sau:
+A well-structured work item looks like:
 
 ```yaml
 id: PRIV-LEARNING-017
-scope: Luồng gợi ý bài học
-problem: Tác vụ đã xếp hàng chưa xét trạng thái tắt tại thời điểm thực thi
-impact: Có thể tiếp tục dùng lịch sử học ngoài phạm vi lựa chọn có hiệu lực
-owner: Nhóm dịch vụ gợi ý
-change: Bổ sung cơ chế kiểm tra trạng thái và xử lý tác vụ chờ
+scope: Lesson recommendation flow
+problem: Queued jobs do not check opt-out state at execution time
+impact: May continue using learning history outside effective choice scope
+owner: Recommendation service team
+change: Add state checks and handling for queued jobs
 acceptance:
-  - Tình huống tắt trước khi tác vụ chạy được xử lý đúng
-  - Tình huống không đọc được trạng thái có hành vi đã xác định
-  - Có bằng chứng kiểm tra các đích nằm trong phạm vi
+  - Opting out before job runs is handled properly
+  - Unreadable-state case has defined behavior
+  - Evidence exists verifying in-scope destinations
 ```
 
-Mẫu này chỉ minh họa cách ghi nhận. Tên nhóm, mã công việc và tiêu chí cụ thể phải được thay theo hệ thống thực tế.
+This template illustrates how to record items. Team names, IDs, and specific criteria must reflect actual systems.
 
-Các mục như “nâng cao nhận thức” hoặc “làm đúng privacy” cần được phân rã. Ví dụ, có thể đổi thành “nhóm hỗ trợ thực hiện được tác vụ tìm và chuyển yêu cầu xóa theo quy trình, không gửi dữ liệu cho người chưa được xác minh phù hợp”.
+Items like "raise awareness" or "do privacy right" must be decomposed. For example, rewrite as "support team can locate and route deletion requests per procedure without sending data to unverified requesters."
 
-### 4.2. Ưu tiên theo tác động, mức phơi lộ và tính cấp thiết
+### 4.2. Prioritize by Impact, Exposure, and Urgency
 
-Xem xét tối thiểu các chiều:
+Consider at least these dimensions:
 
-- Mức nghiêm trọng của tác động đối với người có dữ liệu.
-- Khả năng xảy ra và việc tác động đã xảy ra hay chưa.
-- Số lượng, nhóm người và hoàn cảnh có thể làm tăng tác động.
-- Loại dữ liệu, khả năng liên kết và phạm vi chia sẻ.
-- Thời gian vấn đề còn tiếp diễn nếu chưa sửa.
-- Nghĩa vụ, cam kết và thời hạn áp dụng đã xác định.
-- Phụ thuộc kỹ thuật và khả năng giảm tác động tạm thời.
+- Severity of impact on data subjects.
+- Likelihood of occurrence and whether impact is already happening.
+- Number of people, affected groups, and circumstances amplifying impact.
+- Data types, linkability, and sharing breadth.
+- Duration the issue persists if unfixed.
+- Identified obligations, commitments, and applicable deadlines.
+- Technical dependencies and ability to reduce impact temporarily.
 
-Có thể dùng thang mức định tính để giúp thảo luận nhất quán. Không nên coi một phép cộng điểm đơn giản là công cụ tự động chấp nhận mọi rủi ro. Một vấn đề có tác động nghiêm trọng không nhất thiết trở thành ưu tiên thấp chỉ vì ít người bị ảnh hưởng hoặc sửa tốn công.
+Qualitative scales can keep discussions consistent. Never treat a simple point sum as an automatic tool to accept any risk. A high-impact issue does not become low priority simply because fewer people are affected or fixing it is costly.
 
-Chi phí và độ khó giúp sắp lịch thực hiện sau khi đã hiểu rủi ro. Chúng không phải lý do duy nhất để gạt bỏ vấn đề nghiêm trọng.
+Cost and difficulty help schedule execution once risk is understood. They are never the sole reason to dismiss a severe issue.
 
-### 4.3. Phân biệt ba loại việc
+### 4.3. Distinguish Three Types of Work
 
-| Loại việc | Ví dụ | Vai trò trong kế hoạch |
+| Work type | Example | Role in plan |
 |---|---|---|
-| Hạn chế tác động hiện tại | Ngừng gửi một trường không cần thiết sang công cụ phân tích | Giảm mức phơi lộ trong lúc điều tra và sửa triệt để |
-| Khắc phục nguyên nhân | Sửa cấu hình SDK, hợp đồng dữ liệu và quy trình thay đổi | Tránh cùng lỗi tái xuất hiện |
-| Xây dựng nền tảng | Bản đồ dữ liệu, nguồn trạng thái lựa chọn, cơ chế xóa dùng chung | Giúp các hoạt động khác được kiểm soát với chi phí hợp lý |
+| Contain current impact | Stop sending an unnecessary field to analytics | Reduce exposure while investigating and fixing root causes |
+| Fix root causes | Update SDK configs, data contracts, and change workflows | Prevent the same defect from recurring |
+| Build foundations | Data map, choice state source, shared deletion mechanism | Enable governing other activities at reasonable cost |
 
-Cần cả ba loại. Chỉ làm việc nền tảng có thể kéo dài tác động đang xảy ra; chỉ xử lý tình huống đơn lẻ sẽ khiến tổ chức lặp lại cùng một lỗi.
+All three are needed. Doing only foundational work can prolong ongoing harm; fixing only isolated bugs leaves the organization repeating the same errors.
 
-## 5. Giai đoạn 0: xác định và hạn chế các vấn đề cấp thiết
+## 5. Phase 0: Identify and Contain Urgent Issues
 
-### Mục tiêu
+### Goal
 
-Biết những tác động cần xử lý ngay, có người điều phối và có biện pháp hạn chế phù hợp. Giai đoạn này không yêu cầu hiểu hoàn hảo mọi dữ liệu trước khi hành động.
+Know which impacts require immediate action, assign a coordinator, and apply appropriate containment. This phase does not require perfect knowledge of every data item before acting.
 
-### Công việc chính
+### Key Tasks
 
-1. Tập hợp các sự cố, phản hồi, yêu cầu đang chờ và phát hiện có sẵn.
-2. Xác định các luồng đang xử lý ngoài mục đích hoặc phạm vi đã biết, lỗi thực thi lựa chọn và các điểm tiết lộ đáng lo ngại.
-3. Đánh giá nhu cầu kích hoạt quy trình xử lý sự cố và nghĩa vụ liên quan theo bối cảnh.
-4. Áp dụng biện pháp giảm tác động có mục tiêu: hạn chế luồng xuất, loại trường không cần thiết, giới hạn truy cập hoặc dừng chức năng cụ thể khi thích hợp.
-5. Ghi nhận phần chưa biết, người phụ trách điều tra và thời điểm xem xét tiếp theo.
+1. Gather existing incidents, feedback, pending requests, and known findings.
+2. Identify flows processing outside known purposes or scope, choice-enforcement bugs, and concerning disclosures.
+3. Assess whether incident response and context-specific obligations must be triggered.
+4. Apply targeted impact-reduction measures: restrict exports, drop unnecessary fields, tighten access, or pause specific features as appropriate.
+5. Record unknowns, investigation owners, and next review dates.
 
-### Đầu ra tối thiểu
+### Minimal Outputs
 
-- Danh sách vấn đề cấp thiết cùng phạm vi đã biết.
-- Quyết định xử lý và người có trách nhiệm.
-- Biện pháp tạm thời, giới hạn của biện pháp và điều kiện thay thế hoặc gỡ bỏ.
-- Đường chuyển tiếp từ xử lý cấp thiết sang khắc phục nguyên nhân.
+- List of urgent issues with known scope.
+- Handling decisions and accountable owners.
+- Interim measures, their limitations, and conditions for replacement or removal.
+- Transition path from containment to root-cause remediation.
 
-### Điều kiện xác minh
+### Verification Criteria
 
-Không kết luận “đã an toàn” chỉ từ việc một công tắc đã tắt. Cần kiểm tra luồng thực tế đã thay đổi ở phạm vi dự kiến. Nếu vẫn chưa rõ một bên nhận hoặc một loại bản sao, phần đó phải được theo dõi riêng.
+Do not declare "safe" just because a switch was flipped. Verify the actual flow changed across the expected scope. If a recipient or copy type remains unclear, track that portion separately.
 
-Ví dụ, sau khi loại nội dung bài làm khỏi sự kiện phân tích, kiểm tra cả đường gửi thành công, báo lỗi và gửi lại. Nếu dữ liệu cũ đã được chuyển trước đó, cần đánh giá và xử lý theo phạm vi thích hợp; sửa luồng tương lai chưa tự giải quyết dữ liệu tồn tại.
+For instance, after removing assignment content from analytics events, inspect success, error, and retry paths. If legacy data was transferred earlier, assess and handle it within appropriate scope; fixing future flows does not automatically resolve existing data.
 
-## 6. Giai đoạn 1: làm rõ dữ liệu, mục đích và trách nhiệm
+## 6. Phase 1: Clarify Data, Purposes, and Accountability
 
-### Mục tiêu
+### Goal
 
-Có bức tranh đủ đáng tin cậy để ra quyết định cho phạm vi thí điểm, đồng thời biết rõ các điểm chưa bao phủ.
+Achieve a reliable enough picture for decisions on the pilot scope while clearly documenting uncovered areas.
 
-### Công việc chính
+### Key Tasks
 
-**Lập bản đồ theo luồng.** Bắt đầu từ nơi thu thập và theo dấu qua API, cơ sở dữ liệu, dịch vụ xử lý, hàng đợi, kho phân tích, bản xuất và bên nhận. Bao gồm dữ liệu vận hành quan trọng như log, vé hỗ trợ và bản sao thử nghiệm nếu chúng có dữ liệu cá nhân liên quan.
+**Flow-based mapping.** Start from collection and trace through APIs, databases, processing services, queues, analytics warehouses, exports, and recipients. Include critical operational data like logs, support tickets, and test copies if they hold relevant personal data.
 
-**Xác định mục đích và mức cần thiết.** Với mỗi nhóm dữ liệu, ghi lý do sử dụng. Đánh dấu trường thu vì mặc định công cụ hoặc “có thể cần sau này”. Cân nhắc giảm độ chi tiết, tần suất, thời gian lưu hoặc không thu.
+**Specify purposes and necessity.** For each data category, state why it is used. Flag fields collected by tool defaults or "might need later." Consider reducing granularity, frequency, retention, or not collecting.
 
-**Làm rõ cơ chế xử lý và các yêu cầu áp dụng.** Không mặc định mọi hoạt động đều dựa vào một ô đồng ý chung. Ghi những vấn đề cần đánh giá thêm và người chịu trách nhiệm giải quyết.
+**Clarify processing mechanisms and applicable requirements.** Do not assume every activity rests on one generic consent checkbox. Document items needing deeper evaluation and their resolution owners.
 
-**Chỉ định chủ sở hữu.** Mỗi kho, luồng và mục đích cần có nhóm chịu trách nhiệm vận hành. Người điều phối chương trình không thay thế vai trò của chủ hệ thống.
+**Assign owners.** Every store, flow, and purpose needs an operationally accountable group. The program coordinator does not replace system owners.
 
-### Đầu ra tối thiểu
+### Minimal Outputs
 
-- Bản đồ hoạt động xử lý trong phạm vi.
-- Danh sách mục đích, dữ liệu, bên nhận, nơi lưu và chủ sở hữu.
-- Các khoảng trống có mức ưu tiên và người xử lý.
-- Đường cơ sở của một số chỉ số cần thiết cho giai đoạn tiếp theo.
+- Map of processing activities in scope.
+- Lists of purposes, data, recipients, storage locations, and owners.
+- Prioritized gaps with remediation owners.
+- Baseline metrics needed for subsequent phases.
 
-### Điều kiện xác minh
+### Verification Criteria
 
-Chọn mẫu luồng thực tế để đối chiếu với bản đồ. Nếu công cụ phân tích đang nhận một trường không có trong danh mục, điều kiện “đã hiểu luồng” chưa đạt đối với phần đó.
+Sample real flows to cross-check against the map. If analytics receives a field absent from the catalog, the "flow understood" condition is not met for that part.
 
-Có thể chuyển sang cải tiến một luồng đã hiểu đủ mà vẫn tiếp tục khảo sát luồng khác. Cần ghi phạm vi rõ ràng; không dùng kết quả của một luồng để tuyên bố đã bao phủ toàn tổ chức.
+You may move to improving a well-understood flow while continuing discovery on another. State scope clearly; never use one flow's results to claim organization-wide coverage.
 
-## 7. Giai đoạn 2: xây dựng những kiểm soát vận hành nền tảng
+## 7. Phase 2: Build Foundational Operational Controls
 
-### Mục tiêu
+### Goal
 
-Làm cho các quyết định quan trọng về quyền riêng tư có thể thực thi trong sản phẩm và vận hành, thay vì chỉ tồn tại trong tài liệu.
+Make critical privacy decisions enforceable in products and operations rather than existing only on paper.
 
-### 7.1. Giảm thu thập và giới hạn sử dụng
+### 7.1. Collection Minimization and Use Limitation
 
-Loại các trường không có nhu cầu xác định, sửa cấu hình mặc định quá rộng và hạn chế các đường xuất không cần thiết. Với dữ liệu đang có, quyết định cách xử lý phù hợp với mục đích, yêu cầu áp dụng và rủi ro; không mặc định giữ mãi hoặc xóa tất cả cùng một cách.
+Remove fields without a clear need, fix overly broad defaults, and restrict unnecessary exports. For existing data, decide handling aligned with purpose, applicable requirements, and risk; do not default to keeping forever or deleting everything identically.
 
-Tạo cơ chế xem xét khi có đề xuất dùng lại dữ liệu cho mục đích mới. Quyền truy cập kỹ thuật không tự đồng nghĩa được sử dụng cho mọi mục đích.
+Create review gates when reusing data for new purposes. Technical access permissions do not automatically grant permission to use data for any purpose.
 
-### 7.2. Minh bạch và lựa chọn
+### 7.2. Transparency and Choices
 
-Đối chiếu thông báo với hoạt động thật. Đưa thông tin quan trọng vào đúng thời điểm, dùng ngôn ngữ phù hợp và làm rõ hệ quả của các phương án.
+Compare notices against real operations. Deliver key information at the right time, in suitable language, clarifying option consequences.
 
-Nếu có lựa chọn, xác định phạm vi và nơi thực thi. Kiểm tra lưu trạng thái, đồng bộ, tác vụ chờ và cách thay đổi lựa chọn. “Đã tắt” trên giao diện phải có ý nghĩa rõ ràng tại các đích liên quan.
+Where choices exist, define scope and enforcement points. Test state persistence, synchronization, queued tasks, and changing choices. "Off" in the UI must have clear meaning at related destinations.
 
-### 7.3. Lưu giữ và xóa
+### 7.3. Retention and Deletion
 
-Với từng nhóm dữ liệu, xác định thời điểm bắt đầu tính lưu, điều kiện kết thúc, hành động cần thực hiện và các ngoại lệ. Triển khai theo thứ tự ưu tiên, bao gồm các bản sao quan trọng và cách xử lý khi phục hồi.
+For each data category, define retention start triggers, termination conditions, actions required, and exceptions. Roll out by priority, covering critical copies and post-restore handling.
 
-Không chỉ tạo tác vụ định kỳ; cần có cách phát hiện thất bại, theo dõi phần quá hạn và xử lý dữ liệu tồn tại trước khi cơ chế mới được đưa vào sử dụng.
+Do not merely create scheduled jobs; implement failure detection, overdue tracking, and handling for data created before the new mechanism launched.
 
-### 7.4. Quyền của chủ thể dữ liệu
+### 7.4. Data Subject Rights
 
-Xây quy trình từ tiếp nhận đến kết quả: xác định yêu cầu, xác minh tương xứng, tìm dữ liệu, đánh giá cách xử lý, thực hiện, kiểm tra và phản hồi. Xác định quyền, điều kiện, ngoại lệ và thời hạn theo yêu cầu áp dụng.
+Build a process from intake to outcome: classify request, verify proportionately, locate data, assess handling, execute, verify, and respond. Determine rights, conditions, exceptions, and deadlines per applicable rules.
 
-Không nhất thiết tự động hóa mọi bước ngay. Một quy trình thủ công có phạm vi rõ, được bảo vệ và theo dõi được có thể là bước chuyển tiếp, miễn đủ khả năng đáp ứng nhu cầu và nghĩa vụ thực tế.
+Not every step needs immediate automation. A well-scoped, protected, trackable manual workflow can serve as an interim step provided it meets real needs and obligations.
 
-### 7.5. Chia sẻ và nhà cung cấp
+### 7.5. Sharing and Vendors
 
-Đối chiếu phạm vi dữ liệu truyền với mục đích cùng quan hệ giữa các bên. Xem xét cấu hình thực tế, khả năng kết thúc xử lý, hỗ trợ yêu cầu và cách xử lý thay đổi nhà cung cấp.
+Match transmitted data scope with purposes and party relationships. Review live configurations, end-of-processing capabilities, rights support, and handling vendor changes.
 
-### Đầu ra và điều kiện xác minh
+### Outputs and Verification Criteria
 
-| Năng lực | Đầu ra | Bằng chứng cần có |
+| Capability | Output | Required evidence |
 |---|---|---|
-| Tối thiểu hóa | Hợp đồng dữ liệu hoặc cấu hình đã giảm | Payload thực tế phù hợp ở các nhánh quan trọng |
-| Lựa chọn | Trạng thái có phạm vi, đường thay đổi và quy tắc thực thi | Tình huống thay đổi được kiểm tra tới đích |
-| Lưu giữ | Lịch lưu và cơ chế xử lý | Trường hợp đủ điều kiện được xử lý; lỗi được phát hiện |
-| Quyền của chủ thể | Quy trình, chủ sở hữu và công cụ tối thiểu | Diễn tập từ yêu cầu đến kết quả được xác minh |
-| Nhà cung cấp | Phạm vi đã xem xét và cấu hình tương ứng | Kiểm tra tích hợp, khả năng hỗ trợ và giới hạn còn lại |
+| Minimization | Reduced data contracts or configs | Actual payloads match across key paths |
+| Choices | Scoped state, change paths, and enforcement rules | Change scenarios tested through to destinations |
+| Retention | Retention schedules and processing mechanisms | Eligible cases processed; failures detected |
+| Subject rights | Procedures, owners, and minimal tooling | End-to-end drill from request to verified outcome |
+| Vendors | Reviewed scope and matching configs | Integration checks, support capability, and remaining limits |
 
-Không dùng một tỷ lệ hoàn thành chung để che phần quan trọng chưa hoạt động. Mỗi năng lực cần có trạng thái, bằng chứng và ngoại lệ riêng.
+Do not let a single overall completion rate hide a critical non-working piece. Each capability needs its own status, evidence, and exceptions.
 
-## 8. Giai đoạn 3: đưa Privacy by Design vào cách tạo và thay đổi sản phẩm
+## 8. Phase 3: Embed Privacy by Design into Product Creation and Change
 
-### Mục tiêu
+### Goal
 
-Ngăn những lỗi đã khắc phục quay lại và phát hiện rủi ro trước khi thay đổi trở nên tốn kém.
+Prevent fixed bugs from returning and detect risks before changes become expensive.
 
-### Công việc chính
+### Key Tasks
 
-**Sàng lọc từ lúc hình thành ý tưởng.** Khi đề xuất tính năng, hỏi về mục đích, dữ liệu, đối tượng chịu ảnh hưởng, bên nhận và phương án ít xâm phạm hơn. Những thay đổi có rủi ro đáng kể cần được đánh giá sâu hơn theo quy trình và yêu cầu áp dụng.
+**Screen from ideation.** When proposing features, ask about purpose, data, affected groups, recipients, and less intrusive options. Changes with significant risk require deeper assessment per applicable procedures and rules.
 
-**Đánh giá tác động khi thích hợp.** Việc xác định có bắt buộc một loại đánh giá cụ thể hay không cần dựa vào bối cảnh. Nội dung đánh giá nên hỗ trợ quyết định: tác động có thể xảy ra, tính cần thiết, phương án thay thế, biện pháp giảm rủi ro và rủi ro còn lại.
+**Run impact assessments when appropriate.** Determining whether a specific assessment type is mandatory must rely on context. Assessment content should support decisions: potential impacts, necessity, alternatives, mitigations, and residual risk.
 
-**Gắn trách nhiệm vào quy trình thay đổi.** Thêm trường, SDK, bên nhận, mục đích mới hoặc thay đổi thời gian lưu cần có điểm xem xét tương xứng. Không bắt mọi thay đổi nhỏ đi qua cùng một thủ tục nặng nề, nhưng cũng không bỏ qua các thay đổi làm tăng đáng kể phạm vi xử lý.
+**Embed accountability into change workflows.** Adding fields, SDKs, recipients, new purposes, or changing retention needs proportionate review gates. Do not force minor tweaks through heavy bureaucracy, yet do not skip changes that materially expand processing scope.
 
-**Tạo các cách triển khai có thể tái sử dụng.** Ví dụ: mẫu sự kiện hạn chế dữ liệu, thành phần lựa chọn có khả năng tiếp cận, cơ chế xóa theo vòng đời hoặc thư viện kiểm tra trạng thái tại điểm xử lý. Thành phần dùng chung vẫn cần cấu hình và kiểm tra theo mục đích cụ thể.
+**Build reusable implementation patterns.** Examples: data-minimized event templates, accessible choice components, lifecycle deletion mechanisms, or libraries checking state at processing points. Shared components still require configuration and testing per specific purpose.
 
-**Đào tạo theo vai trò.** Kỹ sư cần biết cách tránh đưa dữ liệu cá nhân vào log; người hỗ trợ cần biết xử lý yêu cầu và giao dữ liệu an toàn; nhóm sản phẩm cần biết xác định mục đích và lựa chọn. Một bài giảng chung không đủ thay thế tình huống công việc.
+**Role-based training.** Engineers must know how to keep personal data out of logs; support staff must know how to handle requests and deliver data safely; product teams must know how to define purposes and choices. One generic slide deck cannot replace job-specific scenarios.
 
-### Đầu ra tối thiểu
+### Minimal Outputs
 
-- Các tín hiệu yêu cầu xem xét và người có trách nhiệm.
-- Tiêu chí chấp nhận về quyền riêng tư trong thay đổi liên quan.
-- Mẫu thiết kế hoặc công cụ dùng chung cho những lỗi lặp lại.
-- Cách quản lý quyết định, rủi ro còn lại và điều kiện xem xét lại.
+- Review triggers and accountable roles.
+- Privacy acceptance criteria in relevant changes.
+- Reusable design patterns or shared tools for recurring issues.
+- Governance for decisions, residual risk, and re-review conditions.
 
-### Điều kiện xác minh
+### Verification Criteria
 
-Chọn một thay đổi thật và theo dấu từ đề xuất đến phát hành. Kiểm tra xem đánh giá có làm thay đổi thiết kế, cấu hình hoặc phạm vi dữ liệu hay không. Nếu chỉ có biểu mẫu được điền sau khi quyết định đã chốt, Privacy by Design chưa được tích hợp có hiệu lực.
+Pick a real change and trace it from proposal to release. Check whether reviews actually altered design, configuration, or data scope. If forms are merely filled out after decisions are locked, Privacy by Design is not yet effectively integrated.
 
-## 9. Giai đoạn 4: đo hiệu lực, diễn tập và cải tiến liên tục
+## 9. Phase 4: Measure Effectiveness, Drill, and Continuously Improve
 
-### Mục tiêu
+### Goal
 
-Biết kiểm soát nào đang hoạt động, điều gì suy giảm và chương trình cần ưu tiên tiếp theo ở đâu.
+Know which controls work, what is degrading, and where the program should focus next.
 
-### 9.1. Đo một số kết quả quan trọng
+### 9.1. Measure a Few Key Outcomes
 
-Không cần một dashboard với hàng chục chỉ số ngay từ đầu. Có thể bắt đầu bằng các câu hỏi:
+You do not need a dashboard with dozens of metrics right away. Start with questions:
 
-- Những luồng nào đã được đối chiếu với bản đồ thực tế?
-- Lựa chọn đã có hiệu lực tại những đích nào, còn đích nào chưa có bằng chứng?
-- Những dữ liệu đủ điều kiện kết thúc lưu giữ có được xử lý đúng không?
-- Có yêu cầu nào bị mắc ở một nhóm hoặc hệ thống không?
-- Những phát hiện rủi ro cao còn tồn tại bao lâu, có biện pháp tạm thời nào?
+- Which flows have been reconciled against the live map?
+- At which destinations are choices enforced, and which still lack evidence?
+- Is data eligible for retention expiration being processed properly?
+- Are requests stalling in a particular team or system?
+- How long have high-risk findings remained open, and what interim measures exist?
 
-Mỗi chỉ số phải ghi rõ phạm vi, mẫu số, thời gian và phần không quan sát được. Ví dụ, tỷ lệ thực thi đúng trong mẫu kiểm tra không có nghĩa mọi luồng chưa kiểm tra đều đúng.
+Every metric must specify scope, denominator, timeframe, and unobserved portions. For example, high accuracy in a tested sample does not mean untested flows are accurate.
 
-### 9.2. Diễn tập các tình huống làm lộ điểm yếu
+### 9.2. Drill Scenarios That Expose Weaknesses
 
-Các tình huống hữu ích gồm:
+Useful scenarios include:
 
-1. Người dùng đổi lựa chọn khi tác vụ xử lý đang chờ.
-2. Dịch vụ quản lý trạng thái tạm thời không khả dụng.
-3. Yêu cầu liên quan đến dữ liệu phải đi qua nhiều hệ thống.
-4. Nhà cung cấp chậm hỗ trợ hoặc thay đổi cấu hình.
-5. Khôi phục từ bản sao lưu có dữ liệu đã thuộc diện xử lý xóa.
-6. Rollback phần mềm sau khi đã thay đổi mô hình lựa chọn.
+1. User changes a choice while a processing job is queued.
+2. Preference state service becomes temporarily unavailable.
+3. Data-related request spanning multiple systems.
+4. Vendor is slow to respond or changes configurations.
+5. Restoring from a backup containing data marked for deletion.
+6. Rolling back software after changing the choice model.
 
-Mục tiêu không phải tạo lỗi cho đủ số lượng. Mỗi diễn tập cần có câu hỏi cụ thể, giới hạn tác động, quan sát và hành động khắc phục.
+The goal is not generating failures for volume's sake. Every drill needs a specific question, bounded blast radius, observation, and remediation actions.
 
-### 9.3. Tự động hóa sau khi đã hiểu quy trình
+### 9.3. Automate Once Processes Are Understood
 
-Tự động hóa hữu ích với tác vụ lặp lại như kiểm tra lược đồ sự kiện, phát hiện trường ngoài phạm vi hoặc theo dõi xử lý hết hạn. Nhưng tự động hóa một quy trình chưa rõ có thể mở rộng lỗi nhanh hơn.
+Automation helps repetitive work like checking event schemas, detecting out-of-scope fields, or monitoring expiration jobs. Yet automating an unclear process only scales mistakes faster.
 
-Trước khi mở rộng, cần biết điều kiện kích hoạt, nguồn dữ liệu, hành động, ngoại lệ và cách dừng hoặc sửa khi sai. Duy trì người sở hữu và kiểm tra mẫu phù hợp; một tác vụ tự chạy không tự chịu trách nhiệm cho kết quả.
+Before scaling, know triggers, data sources, actions, exceptions, and how to halt or fix errors. Keep human owners and appropriate spot checks; an automated job does not hold accountability for outcomes.
 
-## 10. Điều kiện chuyển giai đoạn và quản lý ngoại lệ
+## 10. Phase Gate Criteria and Exception Management
 
-Giai đoạn không phải phần thưởng cho việc làm xong đủ số đầu việc. Điều kiện chuyển nên dựa trên kết quả trong phạm vi đã định.
+Phases are not rewards for checking off enough tasks. Gate criteria should rest on outcomes within defined scope.
 
-| Chuyển tiếp | Câu hỏi quyết định |
+| Transition | Decision question |
 |---|---|
-| Từ xử lý cấp thiết sang xây nền tảng | Tác động đang xảy ra đã được kiểm soát đến đâu, điều gì còn cần xử lý ngay? |
-| Từ hiểu luồng sang triển khai kiểm soát | Đã biết đủ mục đích, dữ liệu, đích và chủ sở hữu để thiết kế đúng chưa? |
-| Từ thí điểm sang mở rộng | Bằng chứng cho thấy cơ chế hoạt động trong tình huống bình thường và các tình huống lỗi quan trọng chưa? |
-| Từ khắc phục sang vận hành thường xuyên | Có người sở hữu, giám sát, xử lý lỗi và điều kiện xem xét lại chưa? |
+| Containment to foundation | How well is ongoing impact controlled, and what still needs immediate action? |
+| Understanding flows to deploying controls | Do we know enough about purposes, data, destinations, and owners to design properly? |
+| Pilot to scale | Does evidence show mechanisms work in normal cases and key failure scenarios? |
+| Remediation to routine operations | Are owners, monitoring, error handling, and re-review triggers in place? |
 
-Không nhất thiết đợi mọi vấn đề trong tổ chức được giải quyết mới mở rộng một phần đã đủ bằng chứng. Tuy nhiên, không nên coi phần chưa biết hoặc chưa kiểm tra là mặc định đạt.
+You do not have to wait for every issue across the organization to be solved before scaling a well-evidenced piece. However, never treat unknown or untested areas as passing by default.
 
-Nếu có ngoại lệ, bản ghi cần nêu:
+If an exception exists, its record must state:
 
-- Phạm vi và lý do chưa đạt.
-- Tác động còn lại và biện pháp giảm tạm thời.
-- Người có thẩm quyền quyết định trong tổ chức.
-- Người thực hiện khắc phục và thời điểm xem xét lại.
-- Điều kiện làm ngoại lệ hết hiệu lực hoặc yêu cầu nâng mức xử lý.
+- Scope and reason it cannot be met yet.
+- Remaining impact and interim mitigations.
+- Authorized decision-maker within the organization.
+- Remediation owner and review date.
+- Conditions expiring the exception or requiring escalation.
 
-Quyết định nội bộ chấp nhận rủi ro không làm mất những nghĩa vụ đang áp dụng. Không dùng ngoại lệ để trì hoãn vô hạn một việc phải thực hiện.
+Internal risk-acceptance decisions do not extinguish applicable obligations. Never use exceptions to defer mandatory work indefinitely.
 
-## 11. Ví dụ kế hoạch khoảng 90 ngày cho một phạm vi thí điểm
+## 11. Example ~90-Day Plan for a Pilot Scope
 
-Giả sử nền tảng muốn cải tiến luồng gợi ý bài học và chia sẻ sự kiện liên quan. Nhóm có một người phụ trách sản phẩm, một nhóm kỹ thuật và hỗ trợ từ vận hành, thiết kế cùng phụ trách quyền riêng tư.
+Suppose the platform wants to improve the lesson recommendation flow and related event sharing. The team has a product lead, an engineering team, and support from ops, design, and privacy leads.
 
-Bảng sau chỉ minh họa cách sắp việc. Tổ chức cần điều chỉnh theo rủi ro, quy mô, yêu cầu áp dụng và nguồn lực. Một vấn đề cấp thiết không phải chờ đến tuần ghi trong bảng mới được xử lý.
+The table below illustrates scheduling only. Organizations must adapt to risk, scale, applicable requirements, and resources. Urgent issues never wait for the week listed in a table before being addressed.
 
-| Khoảng thời gian dự kiến | Trọng tâm | Kết quả mong đợi | Bằng chứng chính |
+| Target timeframe | Focus | Expected outcomes | Key evidence |
 |---|---|---|---|
-| Tuần 1 | Phạm vi, trách nhiệm, vấn đề cấp thiết | Có người quyết định; hạn chế luồng ngoài dự kiến đã phát hiện | Kiểm tra thay đổi luồng và bản ghi điều chưa biết |
-| Tuần 2–3 | Bản đồ dữ liệu và mục đích | Biết đường đi, nơi lưu, bên nhận và chủ sở hữu của luồng thí điểm | Đối chiếu các luồng thực tế với danh mục |
-| Tuần 3–6 | Giảm thu thập, sửa lựa chọn và thực thi | Dữ liệu không cần thiết giảm; thay đổi lựa chọn có hiệu lực tại các đích đã xác định | Payload, kiểm thử tác vụ và kiểm tra tích hợp |
-| Tuần 5–8 | Lưu giữ, quyền của chủ thể và bên nhận | Có cách xử lý dữ liệu tồn tại, yêu cầu và các phụ thuộc | Diễn tập, kết quả tác vụ và xác nhận phạm vi liên quan |
-| Tuần 7–10 | Tích hợp vào quy trình thay đổi | Tính năng mới không tự đưa lại trường và luồng đã loại | Theo dấu một thay đổi thật qua quy trình |
-| Tuần 10–13 | Xác minh, bàn giao, mở rộng | Kiểm soát có chủ sở hữu; chọn phạm vi tiếp theo | Báo cáo kết quả, ngoại lệ và quyết định mở rộng |
+| Week 1 | Scope, accountability, urgent issues | Decision-makers assigned; discovered unexpected flows restricted | Flow change checks and unknowns log |
+| Weeks 2–3 | Data map and purposes | Paths, stores, recipients, and owners known for pilot flow | Live flows cross-checked against catalog |
+| Weeks 3–6 | Minimize collection, fix choices & enforcement | Unnecessary data reduced; choice changes take effect at defined destinations | Payloads, job tests, and integration checks |
+| Weeks 5–8 | Retention, subject rights, and recipients | Ways to handle legacy data, requests, and dependencies | Drills, job outcomes, and scope confirmations |
+| Weeks 7–10 | Integrate into change workflows | New features do not reintroduce dropped fields or flows | Trace one real change through workflow |
+| Weeks 10–13 | Verify, hand over, scale | Controls have owners; next scope selected | Outcome report, exceptions, and scale decision |
 
-Các dòng có thể chồng lấn. Trong khi kỹ thuật sửa luồng lựa chọn, nhóm phụ trách có thể chuẩn bị quy trình yêu cầu và xem xét nhà cung cấp. Ngược lại, không thể xác minh xóa toàn bộ phạm vi khi chưa biết dữ liệu đã được sao chép tới đâu; đó là quan hệ phụ thuộc cần quản lý.
+Rows may overlap. While engineering fixes choice flows, the ops lead can prepare request workflows and vendor reviews. Conversely, you cannot verify full-scope deletion before knowing where data was copied; that is a dependency to manage.
 
-### Ví dụ một mục tiêu cụ thể
+### Example Concrete Objective
 
-> “Trong phạm vi dịch vụ gợi ý và kho phân tích đã xác định, thay đổi tắt gợi ý được lưu, truyền và thực thi theo thiết kế; có bằng chứng cho tác vụ đang chờ, tình huống đồng bộ lỗi và trạng thái sau phục hồi.”
+> "Within the defined recommendation service and analytics warehouse scope, turning off recommendations is saved, propagated, and enforced per design; evidence exists for queued jobs, sync failure scenarios, and post-restore state."
 
-Mục tiêu này tốt hơn “hoàn thành 100% consent” vì chỉ rõ kết quả, phạm vi và tình huống cần kiểm tra. Những thời gian đáp ứng cụ thể, nếu có, phải được xác định từ yêu cầu và khả năng vận hành thực tế rồi đưa vào tiêu chí chấp nhận.
+This objective is better than "achieve 100% consent" because it states concrete outcomes, scope, and test cases. Specific response times, if any, must come from requirements and operational capacity, then enter acceptance criteria.
 
-## 12. Theo dõi tiến độ mà không làm đẹp số liệu
+## 12. Track Progress Without Gaming Metrics
 
-### 12.1. Phân biệt trạng thái công việc và mức giảm rủi ro
+### 12.1. Distinguish Task Status from Risk Reduction
 
-Một đầu việc có thể đã triển khai nhưng chưa xác minh. Một biện pháp tạm thời có thể giảm tác động trước khi bản sửa hoàn tất. Vì vậy nên dùng các trạng thái rõ nghĩa, chẳng hạn:
+An item may be deployed yet unverified. An interim measure may lower impact before the final fix ships. Use clear statuses such as:
 
 ```text
-Đã ghi nhận
-  → đã đánh giá và phân công
-  → đang thực hiện
-  → đã triển khai, chờ xác minh
-  → đã xác minh trong phạm vi
-  → bàn giao vận hành
+Logged
+  → assessed and assigned
+  → in progress
+  → deployed, awaiting verification
+  → verified in scope
+  → handed over to operations
 ```
 
-Trạng thái “đã xác minh” phải có bằng chứng và phạm vi. Nếu xuất hiện thông tin mới làm bằng chứng không còn phù hợp, cần mở lại vấn đề hoặc tạo việc tiếp theo có liên kết.
+"Verified" requires evidence and scope. If new info invalidates prior evidence, reopen the issue or create a linked follow-up task.
 
-### 12.2. Tránh các thước đo dễ gây lệch mục tiêu
+### 12.2. Avoid Metrics That Distort Goals
 
-| Thước đo đơn lẻ dễ gây hiểu nhầm | Cách bổ sung hữu ích |
+| Single metric easily misread | Useful companion |
 |---|---|
-| Số tài liệu đã hoàn thành | Đối chiếu một mẫu nội dung với hành vi thực tế |
-| Tỷ lệ đồng ý tăng | Kiểm tra hiểu biết, tính tự nguyện và khớp ý định |
-| Số yêu cầu đã đóng | Kiểm tra kết quả thực hiện, phạm vi và cách phản hồi |
-| Số job xóa chạy thành công | Kiểm tra dữ liệu đủ điều kiện, kho liên quan và tác vụ lỗi |
-| Số người đã học đào tạo | Kiểm tra tác vụ hoặc tình huống theo vai trò |
-| Phần trăm đầu việc hoàn thành | Theo dõi riêng phát hiện có tác động cao và tuổi tồn tại |
+| Documents completed | Cross-check sample content against real behavior |
+| Rising opt-in rate | Check comprehension, voluntariness, and alignment with intent |
+| Closed requests | Check execution outcomes, scope, and response quality |
+| Successful deletion jobs | Check eligible data, relevant stores, and failed tasks |
+| Trained staff count | Test role-based tasks or scenarios |
+| Percentage of tasks done | Track high-impact findings and aging separately |
 
-Không nên chia một vấn đề thành nhiều việc nhỏ rồi coi phần trăm hoàn thành cao là rủi ro đã giảm tương ứng. Báo cáo cần nêu điều người có dữ liệu được bảo vệ tốt hơn và những vấn đề còn tiếp diễn.
+Do not split one problem into many tiny tasks and equate high completion percentage with equivalent risk reduction. Reporting must highlight how data subjects are better protected and which issues persist.
 
-### 12.3. Giữ việc đo lường phù hợp với privacy
+### 12.3. Keep Measurement Privacy-Aligned
 
-Không thu thêm hồ sơ chi tiết chỉ để có dashboard đẹp. Ưu tiên bằng chứng kiểm tra, số liệu tổng hợp và telemetry tối thiểu gắn với câu hỏi rõ ràng. Hạn chế quyền truy cập, thời gian lưu và khả năng liên kết dữ liệu nghiên cứu.
+Do not collect extra granular profiles just for a prettier dashboard. Prefer test evidence, aggregated metrics, and minimal telemetry tied to clear questions. Limit access, retention, and linkability of research data.
 
-Việc đo lựa chọn cũng cần được đánh giá về mục đích và cơ chế xử lý. Không tự gắn một công cụ theo dõi tùy chọn vào thao tác từ chối chính công cụ đó.
+Measuring choices must also be assessed for purpose and processing basis. Never attach an optional tracker to the act of opting out of that very tracker.
 
-## 13. Bàn giao để kế hoạch không kết thúc khi dự án đóng
+## 13. Hand Over So Plans Do Not Die When Projects Close
 
-Trước khi đánh dấu một giai đoạn hoặc luồng đã bàn giao, xác định:
+Before marking a phase or flow handed over, confirm:
 
-1. Ai vận hành kiểm soát hằng ngày?
-2. Cảnh báo hoặc dấu hiệu nào cho biết kiểm soát suy giảm?
-3. Ai xử lý khi tác vụ thất bại, dữ liệu ngoài phạm vi xuất hiện hoặc nhà cung cấp thay đổi?
-4. Tài liệu và cấu hình nào cần được cập nhật cùng thay đổi sản phẩm?
-5. Khi nào phải đánh giá lại mục đích, thông báo, lựa chọn, lưu giữ và các rủi ro?
-6. Những ngoại lệ nào còn mở và ai theo dõi?
+1. Who operates the control day-to-day?
+2. What alerts or signals show control degradation?
+3. Who acts when jobs fail, out-of-scope data appears, or vendors change?
+4. Which docs and configs must update alongside product changes?
+5. When must purposes, notices, choices, retention, and risks be reassessed?
+6. Which exceptions remain open and who tracks them?
 
-Một gói bàn giao ngắn có thể gồm bản đồ luồng, quyết định thiết kế, cách vận hành, bằng chứng kiểm tra gần nhất, danh sách ngoại lệ và người liên hệ theo vai trò. Tránh để hiểu biết chỉ nằm trong đầu một người hoặc trong chuỗi trao đổi khó tìm.
+A brief handover pack can include flow maps, design decisions, runbooks, latest test evidence, exception lists, and role-based contacts. Avoid keeping knowledge solely in one person's head or buried in hard-to-find threads.
 
-Khi mở rộng sang luồng tiếp theo, tái sử dụng cơ chế đã chứng minh phù hợp nhưng kiểm tra lại các giả định. Ví dụ, công cụ xử lý yêu cầu cho tài khoản cá nhân có thể cần điều chỉnh với tài khoản do trường học quản lý; quy trình xóa ở kho dữ liệu nội bộ không mặc định áp dụng nguyên trạng cho nhà cung cấp.
+When scaling to the next flow, reuse proven mechanisms while re-checking assumptions. For example, a rights tool for individual accounts may need adjustments for school-managed accounts; internal warehouse deletion procedures do not automatically apply verbatim to vendors.
 
-## 14. Những lỗi thường gặp khi lập lộ trình
+## 14. Common Mistakes in Roadmapping
 
-### Chọn ngày kết thúc trước khi biết phạm vi
+### Picking End Dates Before Knowing Scope
 
-Kế hoạch dễ trở thành lời hứa không có cơ sở. Hãy ghi các giả định về hệ thống, dữ liệu và nguồn lực, rồi cập nhật sau giai đoạn làm rõ. Việc cập nhật cần giải thích bằng thông tin mới và tác động, thay vì chỉ dời ngày.
+Plans easily become baseless promises. Record assumptions about systems, data, and capacity, then update after discovery. Updates should be explained by new findings and impact rather than silently slipping dates.
 
-### Dành toàn bộ giai đoạn đầu cho tài liệu
+### Spending the Entire First Phase on Documentation
 
-Tài liệu cần thiết nhưng không nên trì hoãn việc giảm một tác động đang xảy ra. Kết hợp khảo sát với các biện pháp có mục tiêu và kiểm tra được.
+Documentation matters, yet must not delay reducing active harm. Pair discovery with targeted, testable safeguards.
 
-### Tự động hóa trước khi làm rõ quyết định
+### Automating Before Clarifying Decisions
 
-Một job xóa không thể tự quyết định lịch lưu phù hợp; một cờ trạng thái không tự giải quyết phạm vi mục đích. Làm rõ điều kiện, ngoại lệ và người chịu trách nhiệm trước khi mở rộng tự động hóa.
+A deletion job cannot decide suitable retention schedules; a status flag cannot resolve purpose scope. Clarify conditions, exceptions, and owners before scaling automation.
 
-### Giao toàn bộ trách nhiệm cho một người
+### Dumping All Accountability on One Person
 
-Người điều phối không thể tự sửa mọi hệ thống hoặc thay nhóm sản phẩm quyết định mục đích. Mỗi phần việc cần có chủ sở hữu thực thi và người có thẩm quyền giải quyết vướng mắc.
+A coordinator cannot fix every system alone or decide product purposes for product teams. Each piece needs an execution owner and someone authorized to clear blockers.
 
-### Coi giai đoạn sau là lý do trì hoãn nghĩa vụ hiện tại
+### Using Future Phases to Defer Current Obligations
 
-Lộ trình cải tiến không đình chỉ yêu cầu đang áp dụng. Nếu một việc có thời hạn hoặc tác động cấp thiết, phải có cách đáp ứng trong quá trình chuyển tiếp.
+An improvement roadmap does not suspend applicable requirements. If something has an active deadline or urgent impact, handle it during transition.
 
-### Mở rộng khi chỉ có bằng chứng ở trường hợp thuận lợi
+### Scaling Based Only on Happy-Path Evidence
 
-Kiểm tra thêm những tình huống quan trọng như tác vụ chờ, lỗi đồng bộ, yêu cầu đi qua nhiều hệ thống và phục hồi. Phạm vi chưa kiểm tra cần được nêu rõ trong quyết định mở rộng.
+Also test critical edge cases like queued jobs, sync errors, multi-system requests, and restores. Untested scope must be disclosed in scaling decisions.
 
-### Chấp nhận ngoại lệ mà không có điểm xem xét lại
+### Accepting Exceptions Without Review Points
 
-Ngoại lệ lâu dài dễ trở thành thiết kế thực tế. Gắn từng ngoại lệ với người phụ trách, biện pháp tạm thời, điều kiện thay đổi và thời điểm đánh giá lại.
+Long-lived exceptions easily become the de facto design. Tie every exception to an owner, interim mitigation, change conditions, and reassessment date.
 
-## 15. Bài tập: lập kế hoạch cho một luồng dữ liệu
+## 15. Exercise: Build a Plan for One Data Flow
 
-Chọn một hoạt động xử lý thực tế hoặc giả định, chẳng hạn dùng lịch sử học để gợi ý bài hoặc chia sẻ thông tin đăng ký sự kiện với đối tác. Soạn kế hoạch ngắn theo các bước:
+Choose a real or hypothetical processing activity, such as using learning history to suggest lessons or sharing event registration info with a partner. Draft a brief plan following these steps:
 
-1. Xác định mục đích, đối tượng chịu ảnh hưởng và ranh giới hệ thống.
-2. Liệt kê các điểm chưa biết cần làm rõ trước khi thiết kế giải pháp.
-3. Chọn hai rủi ro ưu tiên và giải thích dựa trên tác động, mức phơi lộ cùng tính cấp thiết.
-4. Đề xuất một biện pháp giảm tác động tạm thời và một việc sửa nguyên nhân.
-5. Chia kế hoạch thành các giai đoạn có đầu ra, chủ sở hữu, phụ thuộc và điều kiện xác minh.
-6. Định nghĩa ba bằng chứng về hiệu lực; không chỉ dùng số tài liệu hoặc số tác vụ đã chạy.
-7. Nêu một ngoại lệ có thể xảy ra và cách quản lý trong thời gian chưa khắc phục.
-8. Mô tả cách bàn giao và điều kiện để mở rộng sang luồng khác.
+1. Define purpose, affected groups, and system boundaries.
+2. List unknowns needing clarification before designing solutions.
+3. Pick two priority risks and justify using impact, exposure, and urgency.
+4. Propose one temporary impact-reduction measure and one root-cause fix.
+5. Divide the plan into phases with outputs, owners, dependencies, and verification criteria.
+6. Define three effectiveness proofs; do not rely solely on doc counts or job runs.
+7. State one plausible exception and how to govern it while unresolved.
+8. Describe handover and criteria to expand to other flows.
 
-Một kế hoạch có giá trị khi từng giai đoạn làm giảm một rủi ro hoặc tạo ra một năng lực đã được kiểm chứng. Lịch trình giúp điều phối, còn quyết định chuyển giai đoạn cần dựa vào tác động, bằng chứng và trách nhiệm vận hành trong phạm vi cụ thể.
+A plan has value when every phase reduces a risk or builds a verified capability. Schedules aid coordination, while phase-gate decisions must rest on impact, evidence, and operational accountability within a concrete scope.

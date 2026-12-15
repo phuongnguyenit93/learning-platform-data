@@ -1,43 +1,43 @@
-# Owner versus administrator — Phân biệt chủ sở hữu và quản trị viên
+# Owner versus administrator — Distinguishing owners from administrators
 
-Trong học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, quyền truy cập phải được quyết định theo **chủ thể (subject), hành động (action), tài nguyên (resource) và ngữ cảnh (context)**. Việc một người đã đăng nhập, có vai trò quản trị hoặc đứng tên một tài liệu **chưa đủ** để kết luận người đó được thực hiện mọi thao tác. Bài **Owner versus administrator** thuộc chương **Ownership** làm rõ hai nguồn thẩm quyền thường bị đánh đồng: **quan hệ sở hữu một đối tượng** và **quyền quản trị một phạm vi hệ thống**.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, access decisions must evaluate **subject, action, resource, and context**. Merely being logged in, holding an administrative role, or being listed on a document is **never enough** to perform any arbitrary operation. The **Owner versus administrator** lesson in the **Ownership** chapter clarifies two frequently conflated sources of authority: **an ownership relationship on a specific object** and **administrative privileges over a system scope**.
 
-Ví dụ, Alice sở hữu tài liệu `doc_42` của `org_a`; Minh có vai trò `tenant_admin@org_a`. Theo một chính sách minh họa, Alice được sửa nội dung tài liệu, trong khi Minh được xử lý thành viên và chuyển người phụ trách khi chủ sở hữu rời tổ chức nhưng **không được mặc nhiên đọc nội dung riêng tư** của Alice. Ngược lại, Alice không thể thay role của những người trong tenant chỉ vì cô ấy sở hữu tài liệu.
+For example, Alice owns document `doc_42` in `org_a`; Minh holds `tenant_admin@org_a`. Under an illustrative policy, Alice may edit document contents, whereas Minh can manage members and reassign ownership when an owner leaves—yet **is not implicitly allowed to read Alice's private contents**. Conversely, Alice cannot alter tenant roles merely because she owns a document.
 
-> **Nguyên tắc:** **Owner** là một *quan hệ với tài nguyên cụ thể*; **administrator** là một *role/permission được gán theo phạm vi*. Chỉ chính sách của từng action mới quyết định hai nguồn thẩm quyền này mang lại quyền gì. Không suy diễn “owner = toàn quyền” hoặc “admin = mọi quyền trên mọi tenant”.
+> **Principle:** An **owner** is a *relationship to a specific resource*; an **administrator** is a *scoped role/permission assignment*. Only the policy for each specific action dictates what authority either source grants. Never infer "owner = all permissions" or "admin = all permissions across all tenants".
 
-## 1. Định nghĩa chính xác
+## 1. Exact definitions
 
-### Owner: chủ thể gắn với một đối tượng
+### Owner: a subject bound to a specific object
 
-**Owner** là subject được liên kết với resource bằng một quan hệ như `document:doc_42#owner@user:alice`. Trong một sản phẩm, quan hệ owner có thể cho phép đọc, sửa, chia sẻ hoặc đề xuất chuyển quyền sở hữu. Trong sản phẩm khác, owner chỉ là người chịu trách nhiệm nghiệp vụ mà **không** có quyền xóa hoặc thay nhãn bảo mật.
+An **owner** is a subject linked to a resource via a relation such as `document:doc_42#owner@user:alice`. In one product, the owner relation may enable reading, editing, sharing, or proposing ownership transfers. In another, the owner is merely the business-accountable person with **no** permission to delete or downgrade security labels.
 
-Các thông tin cần phân biệt:
+Attributes to distinguish:
 
-- `ownerId`: người hoặc principal đang sở hữu theo quan hệ **được server xác minh**.
-- `createdBy`: người tạo tài nguyên ban đầu. Đây là **dấu vết lịch sử**, không nhất thiết là owner hiện tại.
-- `lastModifiedBy`: người chỉnh sửa gần nhất, **không** suy ra quyền sở hữu.
-- `assigneeId`: người được giao xử lý công việc, có thể khác owner.
-- `tenantId`: phạm vi tổ chức chứa resource; không đồng nghĩa với ID của owner.
-- **Business owner** và **technical custodian**: có thể là hai vai trò khác nhau cần được mô hình hóa riêng.
+- `ownerId`: current owning user or principal per **server-verified** relation.
+- `createdBy`: initial creator of the resource. This is an **audit trail**, not necessarily the current owner.
+- `lastModifiedBy`: most recent editor; confers **no** ownership.
+- `assigneeId`: user assigned to handle a task; may differ from owner.
+- `tenantId`: organizational boundary containing the resource; distinct from the owner's ID.
+- **Business owner** vs. **technical custodian**: may be two distinct roles requiring separate modeling.
 
-Ví dụ sau khi Alice bàn giao tài liệu cho Lan, `createdBy=alice` vẫn giữ nguyên để kiểm toán, còn `ownerId=lan`. Kiểm tra quyền dựa trên `createdBy` thay vì `ownerId` có thể cho Alice tiếp tục sửa tài liệu không còn thuộc cô ấy.
+For instance, after Alice hands a document over to Lan, `createdBy=alice` stays intact for auditing while `ownerId=lan`. Checking permissions against `createdBy` instead of `ownerId` would let Alice continue editing a document she no longer owns.
 
-### Administrator: principal có đặc quyền theo phạm vi
+### Administrator: a principal with scoped privileges
 
-**Administrator** là role hoặc tập quyền được giao để thực hiện các **chức năng quản trị được phép**. Cần nói rõ đó là:
+An **administrator** is a role or permission set assigned to perform **authorized administrative functions**. Always specify which kind:
 
-- **Project admin:** quản trị một dự án và các resource nằm trong phạm vi dự án theo policy.
-- **Tenant admin:** quản trị thành viên, cấu hình, vòng đời tài nguyên của **một tenant**.
-- **Platform admin/operator:** vận hành hạ tầng hoặc tenant lifecycle theo phạm vi cấp quyền rõ ràng; không nhất thiết có quyền đọc nội dung khách hàng.
-- **Security/policy admin:** quản lý rule, grant hoặc cơ chế phê duyệt trong phạm vi được ủy quyền.
-- **Delegated admin:** được cấp một số thao tác như mời member hoặc khôi phục tài liệu, có giới hạn và thời hạn.
+- **Project admin:** administers a project and resources inside that project per policy.
+- **Tenant admin:** manages members, settings, and resource lifecycles of **one tenant**.
+- **Platform admin/operator:** operates infrastructure or tenant lifecycles within strict authorization scopes; does not automatically hold customer-content read rights.
+- **Security/policy admin:** manages rules, grants, or approval workflows within delegated scope.
+- **Delegated admin:** granted a subset of actions—such as inviting members or recovering documents—with bounded scope and expiration.
 
-Tên role `admin` **không biểu đạt đầy đủ scope**. Một người `tenant_admin@org_a` không tự là `tenant_admin@org_b`, và một service account quản lý cấu hình cũng không tự có quyền đọc dữ liệu riêng tư.
+The role name `admin` **does not express full scope**. Holding `tenant_admin@org_a` does not make someone `tenant_admin@org_b`, and a configuration-managing service account does not automatically read private data.
 
-## 2. Sở hữu, vai trò và phân quyền là các khái niệm khác nhau
+## 2. Ownership, roles, and permissions are distinct concepts
 
-Một hệ thống có thể biểu diễn:
+A system can represent:
 
 ```text
 SUBJECT:
@@ -60,102 +60,102 @@ RELATION:
   document:doc_42#owner@user:alice
 
 DECISION:
-  Permit khi owner relation + policy của update-content
-  + trạng thái resource/tenant + context đều hợp lệ.
+  Permit when owner relation + update-content policy
+  + resource/tenant state + context are all valid.
 ```
 
-Thay subject bằng `user:minh` có `tenant_admin@org_a` không tự làm quyết định thành Permit. Chính sách có thể cho Minh `document:read-metadata` và `document:transfer-owner`, nhưng không cho `document:update-content` nếu Minh không đồng thời là owner hoặc được cấp quyền nội dung rõ ràng.
+Swapping subject to `user:minh` holding `tenant_admin@org_a` does not automatically yield Permit. Policy may grant Minh `document:read-metadata` and `document:transfer-owner`, while denying `document:update-content` unless Minh is also owner or explicitly granted content access.
 
-### Đặt cạnh RBAC, ABAC, ACL và ReBAC
+### Alongside RBAC, ABAC, ACL, and ReBAC
 
-| Cơ chế | Dữ liệu quyết định | Ví dụ |
+| Mechanism | Decision input | Example |
 | --- | --- | --- |
-| **RBAC** | Role được gán theo phạm vi | `tenant_admin@org_a` được xử lý yêu cầu khôi phục tài liệu của org_a |
-| **ReBAC** | Quan hệ giữa subject–resource | `user:alice` là owner của `doc_42` |
-| **ACL/object grant** | Allow/deny trên đối tượng hoặc action | Lan được `document:read-content` trên `doc_42` |
-| **ABAC** | Thuộc tính người dùng, tài nguyên, môi trường | Document `restricted` yêu cầu clearance và MFA tương ứng |
-| **Tenant isolation** | Ranh giới tổ chức và membership | Role admin ở A không cấp quyền trên resource của B |
+| **RBAC** | Scoped role assignments | `tenant_admin@org_a` handles recovery requests in `org_a` |
+| **ReBAC** | Subject–resource relationships | `user:alice` owns `doc_42` |
+| **ACL/object grant** | Per-object/action allow/deny | Lan holds `document:read-content` on `doc_42` |
+| **ABAC** | User, resource, environment attributes | `restricted` document requires matching clearance and MFA |
+| **Tenant isolation** | Organizational and membership boundaries | Admin role in A grants no access to resources in B |
 
-Các cơ chế **kết hợp** theo policy; đừng để một cờ `isOwner` hoặc `isAdmin` ở client tự thay thế tất cả bước xác minh khác.
+These mechanisms **compose** under policy; never let a client-side `isOwner` or `isAdmin` flag substitute for all other checks.
 
-## 3. So sánh owner và administrator theo hành động
+## 3. Comparing owners and administrators per action
 
-Để có một ví dụ thống nhất, giả sử hệ thống quản lý tài liệu áp dụng chính sách sau. Đây là **chính sách minh họa**, không phải chuẩn bắt buộc cho mọi ứng dụng.
+To establish a concrete example, assume a document management system applies the following policy. This is an **illustrative policy**, not a mandatory standard for every application.
 
-| Action | Owner của document | Tenant admin cùng tenant nhưng không là owner | Điều kiện riêng |
+| Action | Document owner | Same-tenant admin who is not owner | Specific conditions |
 | --- | --- | --- | --- |
-| `document:read-metadata` | Được phép | Được phép | Phải có membership đúng tenant |
-| `document:read-content` | Được phép theo classification | **Không mặc định** | ACL hoặc quan hệ owner; clearance với restricted |
-| `document:update-content` | Được phép theo classification | **Không mặc định** | ACL update hoặc owner, trạng thái active |
-| `document:share` | Có thể cho phép với tài liệu internal | **Không mặc định** | Người nhận, action chia sẻ, scope phải hợp lệ |
-| `document:archive` | Có thể cho phép | Không mặc định | Guard trạng thái, retention/workflow |
-| `document:restore` | Không mặc định | Có thể cho phép | Tài liệu archived, có record phục hồi |
-| `document:transfer-owner` | Không tự chuyển đơn phương | Có thể cho phép trong phạm vi tenant | Người nhận hợp lệ, transaction, audit |
-| `document:delete-permanent` | Không mặc định | Không mặc định | Workflow riêng, retention/legal hold, phê duyệt |
-| `member:grant-role` | Không do ownership quyết định | Có thể theo scope và trần role | Action quản trị thành viên riêng |
-| `authorization-policy:update` | Không | Không mặc định | Security/policy admin có quyền tương ứng |
+| `document:read-metadata` | Allowed | Allowed | Must hold membership in exact tenant |
+| `document:read-content` | Allowed per classification | **Not by default** | ACL or owner relation; clearance for restricted |
+| `document:update-content` | Allowed per classification | **Not by default** | Update ACL or owner, active state |
+| `document:share` | May allow for internal docs | **Not by default** | Recipient, share action, scope must be valid |
+| `document:archive` | May allow | Not by default | State guard, retention/workflow |
+| `document:restore` | Not by default | May allow | Archived document, recovery record |
+| `document:transfer-owner` | Cannot transfer unilaterally | May allow within tenant | Eligible recipient, transaction, audit |
+| `document:delete-permanent` | Not by default | Not by default | Dedicated workflow, retention/legal hold, approval |
+| `member:grant-role` | Not determined by ownership | Allowed per scope and role ceiling | Separate member-governance action |
+| `authorization-policy:update` | No | Not by default | Security/policy admin with matching authority |
 
-**Ví dụ quan trọng:** một tenant admin được phép **quản lý vòng đời đối tượng** nhưng không có quyền xem nội dung bí mật. Việc quản trị có thể diễn ra thông qua metadata, workflow được phê duyệt và thao tác không đòi hỏi công bố nội dung.
+**Key takeaway:** a tenant admin may **manage object lifecycles** without permission to read confidential content. Governance can operate via metadata, approved workflows, and operations that never expose content.
 
-### Owner có được bỏ qua role không?
+### Can an owner bypass roles?
 
-Tùy policy. Một ứng dụng có thể định nghĩa owner như **nhánh allow riêng** cho `document:update-content`, nên một member có role `viewer` nhưng đang là owner vẫn được cập nhật tài liệu của mình. Ứng dụng khác có thể quy định cả owner cũng cần role `editor`. Không có câu trả lời mặc định.
+Depends on policy. One application may treat owner as a **separate allow branch** for `document:update-content`, allowing a member with `viewer` role to update documents they own. Another application may require even owners to hold `editor`. There is no single default.
 
-Trong ví dụ của bài, **owner là một nhánh allow riêng** cho một số action nội dung, nhưng vẫn phải có membership active, cùng tenant, không bị explicit deny và đáp ứng ABAC. Thiết kế này cần được tài liệu hóa, không xuất hiện ngẫu nhiên do viết `if (ownerId == userId) return true`.
+In this lesson's example, **owner is a separate allow branch** for certain content actions, yet still requires active membership, same tenant, zero explicit denies, and ABAC compliance. Document this intentionally rather than letting it emerge accidentally from `if (ownerId == userId) return true`.
 
-### Admin có được bỏ qua owner không?
+### Can an admin bypass owners?
 
-Tương tự, chỉ khi policy **cho phép tường minh**. Tenant admin có thể cần khôi phục tài liệu thuộc nhân viên đã rời công ty, nhưng không tự được đọc hoặc chia sẻ tài liệu ấy. Vai trò admin không phải “quyền kế thừa” của owner.
+Again, only when policy **explicitly permits it**. A tenant admin may need to recover a document belonging to a departed employee without automatically reading or sharing it. Admin roles are not an "inherited owner permission".
 
-## 4. Phân biệt nhiều loại ownership
+## 4. Distinguishing multiple kinds of ownership
 
-Trong thiết kế thực tế, từ “owner” có thể chỉ nhiều quan hệ:
+In real designs, the word "owner" covers distinct relationships:
 
-| Kiểu quan hệ | Ý nghĩa | Có thể gắn với permission nào |
+| Relation kind | Meaning | Appropriate permissions |
 | --- | --- | --- |
-| **Object owner** | Principal trực tiếp phụ trách đối tượng | Đọc/sửa/chia sẻ theo policy của object |
-| **Project owner** | Quản lý một project | Có thể quản lý thành viên/project, không tự đọc mọi document con |
-| **Tenant owner** | Chủ tài khoản đăng ký hoặc người chịu trách nhiệm tenant | Chức năng billing/tenant lifecycle, không nhất thiết quyền dữ liệu |
-| **Billing owner** | Người quản lý thanh toán | Chỉ quyền invoice/subscription cần thiết |
-| **Data steward** | Người phụ trách chất lượng/phân loại dữ liệu | Quyền classification/review theo policy |
-| **Custodian/operator** | Người vận hành hệ thống lưu trữ | Có thể backup/restore, không mặc định giải mã nội dung |
-| **Resource creator** | Principal tạo đối tượng ban đầu | Dấu vết audit, không tự giữ quyền mãi mãi |
+| **Object owner** | Principal directly responsible for an object | Read/edit/share per object policy |
+| **Project owner** | Manages a project | Manage project/members; does not automatically read all child docs |
+| **Tenant owner** | Account holder or primary tenant steward | Billing/tenant lifecycle; not necessarily data access |
+| **Billing owner** | Manages payments | Necessary invoice/subscription actions only |
+| **Data steward** | Governs data quality/classification | Classification/review permissions per policy |
+| **Custodian/operator** | Operates storage infrastructure | Backup/restore; does not implicitly decrypt content |
+| **Resource creator** | Initial creator principal | Audit trail; does not retain perpetual permissions |
 
-**Đừng đặt tất cả vào một trường `ownerId` rồi dùng chung mọi nghiệp vụ.** Nếu một người “sở hữu tenant” vì là người thanh toán, đó không tự là quyền xem hồ sơ nhân sự, dữ liệu khám bệnh hoặc tài liệu hạn chế của tenant.
+**Never collapse all of these into one `ownerId` column shared across workflows.** Someone who "owns the tenant" because they pay the bill does not automatically gain access to HR files, medical records, or restricted tenant documents.
 
-### Ownership theo nhóm hoặc nhiều người
+### Group or multi-person ownership
 
-Một tài nguyên có thể có:
+A resource can have:
 
-- **Một owner duy nhất**: `ownerId` trỏ vào một principal, có quy trình chuyển owner.
-- **Nhiều co-owner**: quan hệ `owner@user:A` và `owner@user:B`, quyền chuyển/loại owner cần rule đặc biệt.
-- **Owner là nhóm**: `owner@group:team`; phải tính group membership, tenant, thời hạn và revocation.
-- **Owner là tổ chức**: tenant là chủ tài sản, còn user chỉ là steward được ủy quyền.
+- **Single owner**: `ownerId` references one principal with an owner-transfer workflow.
+- **Multiple co-owners**: `owner@user:A` and `owner@user:B`; adding/removing owners requires dedicated rules.
+- **Group owner**: `owner@group:team`; must evaluate group membership, tenant, expiry, and revocation.
+- **Organization owner**: tenant owns the asset while users act as delegated stewards.
 
-Ví dụ code bên dưới **chủ ý dùng một owner là user** để minh họa rõ. Khi hệ thống có co-owner/group owner, không thể chỉ áp dụng phép so sánh một `ownerId`; phải dùng relation engine/schema với các rule nhất quán.
+The code example below **intentionally uses a single user owner** for clarity. When systems support co-owners or group owners, a single `ownerId` equality check is insufficient; use relation engines/schemas with consistent rules.
 
-## 5. Những giả định sai thường dẫn đến lỗ hổng
+## 5. False assumptions that cause vulnerabilities
 
-| Giả định sai | Rủi ro | Điều cần kiểm tra |
+| False assumption | Risk | What to verify |
 | --- | --- | --- |
-| “Creator vẫn là owner” | Người tạo vẫn sửa sau bàn giao | Owner relation hiện tại và phiên bản |
-| “Tenant admin xem được hết” | Lộ dữ liệu restricted/private | Action riêng, ACL và classification |
-| “Owner có thể tự xóa mọi thứ” | Mất dữ liệu đang retention/legal hold | Policy archive/delete riêng |
-| “Admin A có quyền trên B” | Cross-tenant BOLA | Membership đúng tenant của object |
-| “isOwner ở request body là đủ” | Caller tự nhận owner | Owner từ repository/relationship store |
-| “isAdmin trong token luôn hiện hành” | Quyền thu hồi nhưng token vẫn cho phép | Token validity, policy version, membership freshness |
-| “Cùng org thì có quyền nội dung” | Xem/sửa object của đồng nghiệp | Object permission, field permission |
-| “Có quyền đọc thì được share” | Leo thang và lan truyền dữ liệu | `document:share` riêng |
-| “Tự chuyển ownerId giống sửa title” | Chiếm quyền sở hữu hoặc lộ quyền | Workflow transfer + guard |
-| “Platform admin là superuser” | Vượt ranh giới khách hàng | Điều kiện support/break-glass rõ ràng |
+| "Creator stays owner" | Creator edits after handover | Current owner relation and version |
+| "Tenant admin sees everything" | Restricted/private data leaks | Dedicated actions, ACLs, and classification |
+| "Owner can delete anything" | Loss of records under retention/legal hold | Separate archive/delete policies |
+| "Admin A has authority over B" | Cross-tenant BOLA | Membership in the object's exact tenant |
+| "`isOwner` in request body suffices" | Caller claims ownership | Owner from repository/relationship store |
+| "`isAdmin` in token is always current" | Revoked privilege still accepted | Token validity, policy version, membership freshness |
+| "Same org means content access" | Reading/editing coworkers' objects | Object permissions, field permissions |
+| "Read access allows sharing" | Escalation and uncontrolled spread | Dedicated `document:share` |
+| "Changing `ownerId` is like editing title" | Hijacking ownership or leaking rights | Transfer workflow + guards |
+| "Platform admin is superuser" | Crossing customer boundaries | Explicit support/break-glass conditions |
 
-### Authentication không phải ownership
+### Authentication is not ownership
 
-Access token chứng minh principal sau khi đã xác thực; nó **không** chứng minh `document.ownerId` còn khớp actor ở thời điểm hiện tại. Đặc biệt với token sống lâu, owner, membership, group và grant có thể thay đổi trước khi token hết hạn.
+An access token proves the authenticated principal; it **does not** prove `document.ownerId` currently matches the actor. Especially with long-lived tokens, owners, memberships, groups, and grants can change before the token expires.
 
-## 6. Policy kết hợp: role, owner, tenant, ACL và ABAC
+## 6. Combined policy: roles, owners, tenants, ACLs, and ABAC
 
-Một mô hình minh họa cho `document:read-content`:
+Illustrative model for `document:read-content`:
 
 ```text
 Permit iff
@@ -172,7 +172,7 @@ Permit iff
 Tenant admin role by itself is NOT in the OR expression.
 ```
 
-Với `document:transfer-owner`:
+For `document:transfer-owner`:
 
 ```text
 Permit iff
@@ -187,76 +187,76 @@ Permit iff
 The owner alone is NOT granted unilateral transfer by this policy.
 ```
 
-Hai rule có thể cùng áp dụng trên một tài liệu mà vẫn cho kết quả khác nhau. **Không sử dụng một `isAdmin || isOwner` tổng quát cho mọi action**.
+Both rules can apply to the same document and yield different outcomes. **Never write one generic `isAdmin || isOwner` check across all actions.**
 
-### Sơ đồ đánh giá
+### Evaluation flow
 
 ```mermaid
 flowchart TD
-    A["Request actor + action + document ID"] --> B{"Xác thực actor?"}
-    B -->|Không| U["401 / dừng"]
-    B -->|Có| C["Repository/PIP tải document, tenant, owner thật"]
-    C --> D{"Dữ liệu tin cậy, membership đúng tenant?"}
-    D -->|Không hoặc lỗi| X["Deny/Indeterminate, không thực thi"]
-    D -->|Có| E{"Explicit deny hay ABAC chặn?"}
-    E -->|Có| X
-    E -->|Không| F{"Action yêu cầu?"}
-    F -->|read-content / update| G{"Owner hoặc ACL phù hợp?"}
+    A["Request actor + action + document ID"] --> B{"Actor authenticated?"}
+    B -->|No| U["401 / stop"]
+    B -->|Yes| C["Repository/PIP loads real document, tenant, owner"]
+    C --> D{"Trusted data, active membership in tenant?"}
+    D -->|No or error| X["Deny/Indeterminate, no execution"]
+    D -->|Yes| E{"Explicit deny or ABAC block?"}
+    E -->|Yes| X
+    E -->|No| F{"Requested action?"}
+    F -->|read-content / update| G{"Owner or eligible ACL?"}
     F -->|transfer-owner / restore| H{"Tenant admin + workflow?"}
-    F -->|grant-role / policy-update| K["Policy chức năng riêng"]
-    G -->|Có| P["Permit với guard"]
-    G -->|Không| X
-    H -->|Có| P
-    H -->|Không| X
-    K --> L{"Policy riêng Permit?"}
-    L -->|Có| P
-    L -->|Không| X
-    P --> M["PEP thực thi có transaction/audit"]
+    F -->|grant-role / policy-update| K["Dedicated functional policy"]
+    G -->|Yes| P["Permit with guards"]
+    G -->|No| X
+    H -->|Yes| P
+    H -->|No| X
+    K --> L{"Dedicated policy Permits?"}
+    L -->|Yes| P
+    L -->|No| X
+    P --> M["PEP executes with transaction/audit"]
 ```
 
-**PIP** cung cấp owner, tenant, membership, ACL và thuộc tính tài nguyên; **PDP** ra quyết định theo action; **PEP** enforce tại server. Các thông tin như owner name hay tenant ID trên giao diện không có thẩm quyền thay cho dữ liệu backend.
+The **PIP** supplies owner, tenant, membership, ACLs, and resource attributes; the **PDP** decides per action; the **PEP** enforces server-side. Client UI details such as owner names or tenant IDs hold zero authority over backend data.
 
-## 7. Chính sách deny, dữ liệu restricted và quyền override
+## 7. Deny policies, restricted data, and overrides
 
-**Explicit deny** có thể áp dụng trên một principal hoặc cả nhóm, action và resource. Trong chính sách minh họa này, deny hiệu lực sẽ **thắng** allow của owner hoặc admin.
+**Explicit deny** can apply to a principal or group, action, and resource. In this illustrative policy, an effective deny **overrides** owner or admin allows.
 
-Ví dụ:
+Example:
 
 ```text
-user:alice là owner doc_42
+user:alice owns doc_42
 ACL: deny document:read-content to user:alice
-=> Deny (theo deny-overrides của bài)
+=> Deny (under lesson's deny-overrides)
 
-user:minh là tenant_admin@org_a
+user:minh is tenant_admin@org_a
 ACL: deny document:transfer-owner to user:minh on doc_42
 => Deny
 ```
 
-Không phải mọi authorization engine đều có explicit deny hoặc áp dụng cùng thuật toán gộp rule. Nếu engine chỉ hỗ trợ allow relations, cần biểu diễn cấm truy cập bằng policy/condition phù hợp và **không tuyên bố deny-overrides tự hoạt động**.
+Not every authorization engine supports explicit deny or uses the same rule-combining algorithm. If an engine only supports allow relations, express prohibitions via appropriate policy conditions and **never assume deny-overrides works automatically**.
 
-### Classification và clearance
+### Classification and clearance
 
-Tài liệu `restricted` có thể yêu cầu clearance đã được phê duyệt ngay cả đối với owner. `tenant_admin` không tự vượt qua rule này. Ví dụ:
+`restricted` documents may require approved clearance even for the owner. `tenant_admin` does not bypass this rule. For example:
 
-| Principal | Document classification | Clearance của principal | Action `read-content` |
+| Principal | Document classification | Principal clearance | `read-content` action |
 | --- | --- | --- | --- |
-| Alice owner | internal | internal | Có thể Permit |
+| Alice owner | internal | internal | May Permit |
 | Alice owner | restricted | internal | Deny |
-| Alice owner | restricted | restricted | Có thể Permit nếu không bị deny |
-| Minh tenant admin, không có ACL | internal | restricted | **Deny** đối với content |
-| Minh tenant admin, được cấp ACL read | restricted | restricted | Có thể Permit theo ACL |
+| Alice owner | restricted | restricted | May Permit if not denied |
+| Minh tenant admin, no ACL | internal | restricted | **Deny** for content |
+| Minh tenant admin, granted read ACL | restricted | restricted | May Permit via ACL |
 
-Clearance là thuộc tính từ hệ thống định danh/quy trình được xác minh; không nhận `clearance="restricted"` từ body. Bảng không hàm ý rằng chỉ kiểm tra clearance là đủ: tài nguyên, role/owner, ACL, trạng thái và context vẫn phải hợp lệ.
+Clearance is an attribute from a verified identity/governance workflow; never accept `clearance="restricted"` from request bodies. The table does not imply checking clearance alone suffices: resource, role/owner, ACL, state, and context must still hold.
 
-### Break-glass có thể tồn tại nhưng phải riêng biệt
+### Break-glass may exist, yet must remain separate
 
-Một số sản phẩm cần cơ chế **truy cập khẩn cấp** cho hỗ trợ sự cố hoặc yêu cầu pháp lý. Không nên cài `if (isPlatformAdmin) return true`. Thay vào đó, xây **action/capability tường minh**, có lý do, phạm vi resource/tenant, thời hạn, xác thực tăng cường, phê duyệt theo mức rủi ro, cảnh báo và audit không thể tự xóa.
+Some products require **emergency access** for incident response or legal orders. Never implement `if (isPlatformAdmin) return true`. Instead, build an **explicit action/capability** with justification, resource/tenant scope, expiration, step-up authentication, risk-based approval, alerting, and tamper-resistant auditing.
 
-“Break-glass” chỉ áp dụng khi điều kiện đặc biệt được xác minh. Nó không mặc nhiên thay thế luật, hợp đồng, điều khoản riêng tư hay quy trình tuân thủ của sản phẩm.
+"Break-glass" applies strictly when exceptional conditions are verified. It does not automatically override laws, contracts, privacy terms, or compliance processes.
 
-## 8. Quyền quản trị phải có phạm vi rõ ràng
+## 8. Administrative permissions must have explicit scope
 
-Một principal có thể đồng thời có nhiều assignment:
+A principal may hold multiple assignments simultaneously:
 
 ```text
 user:minh
@@ -265,25 +265,25 @@ user:minh
   role = project_owner@org_a/project_7
 ```
 
-Khi xử lý `doc_b1` của `org_b`, server phải chọn **membership của org_b** chứ không chọn role cao nhất từ danh sách. `tenant_admin@org_a` không được chuyển owner tài liệu org_b.
+When handling `doc_b1` in `org_b`, the server must select **`org_b` membership** rather than picking the highest role from a flat list. `tenant_admin@org_a` cannot transfer owners of `org_b` documents.
 
-### Những câu hỏi phải trả lời cho mỗi admin role
+### Questions every admin role must answer
 
-1. Admin cấp **tenant, project, department, resource** hay global platform?
-2. Hành động nào được phép: manage members, restore, billing, share, export, audit, policy update?
-3. Có giới hạn loại object, classification hoặc trạng thái không?
-4. Admin được thay đổi role tới mức nào? Có được tự nâng quyền không?
-5. Có yêu cầu MFA, phê duyệt hai người hoặc căn cứ support ticket không?
-6. Quyền quản trị hết hạn/được thu hồi bằng cách nào; cache ra sao?
-7. Dữ liệu nào được phép đọc khi điều hành chức năng mà **không cần đọc content**?
+1. Is this admin scoped to **tenant, project, department, resource**, or global platform?
+2. Which actions are allowed: member management, restore, billing, sharing, export, auditing, policy updates?
+3. Are there constraints on object types, classifications, or states?
+4. How far can the admin modify roles? Can they self-escalate?
+5. Are MFA, dual approval, or a support ticket required?
+6. How do admin rights expire or get revoked; how are caches handled?
+7. Which metadata may be read while operating without **reading content**?
 
-Một role `tenant_admin` trong bảng nhân sự không tự trả lời hết các câu hỏi đó.
+A `tenant_admin` string in an HR table does not answer any of these questions by itself.
 
-## 9. Ownership không tự có hiệu lực ngoài tenant
+## 9. Ownership has no effect outside the tenant
 
-Giả sử Alice từng là owner của tài liệu trong org_a. Tài khoản Alice rời tenant, nhưng `ownerId` trên bản ghi chưa được cập nhật.
+Suppose Alice once owned a document in `org_a`. Alice's account leaves the tenant, yet `ownerId` on the record was not updated.
 
-**Theo policy minh họa, Alice không còn quyền đọc/sửa** vì membership active trong tenant là điều kiện bắt buộc, dù owner relation cũ còn đó.
+**Under the illustrative policy, Alice loses read/update access** because active membership in the tenant is mandatory, even though the old owner reference remains.
 
 ```text
 resource.tenantId = org_a
@@ -295,27 +295,27 @@ tenantMembershipActive = false
 => Deny
 ```
 
-Nếu sản phẩm thật sự cho người ngoài tổ chức đọc dữ liệu qua chia sẻ, cần **grant cross-tenant riêng** có audience, expiry, action và revoke. Không làm ngoại lệ bằng cách bỏ điều kiện tenant cho tất cả owner.
+If a product genuinely lets external users read shared data, build a dedicated **cross-tenant grant** with audience, expiry, actions, and revocation. Never make exceptions by removing tenant checks for all owners.
 
-### Platform operator không đồng nghĩa “owner của mọi tenant”
+### Platform operator is not "owner of every tenant"
 
-Một operator có thể có quyền `tenant:suspend` hoặc `tenant:restore-backup` nhưng không có `document:read-content`. Lưu trữ dữ liệu khách hàng và vận hành storage không có nghĩa operator có quyền đọc plain text của mọi tài liệu.
+An operator may hold `tenant:suspend` or `tenant:restore-backup` without holding `document:read-content`. Hosting customer data and operating storage does not grant operators plaintext read rights to every document.
 
-Để đáp ứng yêu cầu hỗ trợ cần quyền dữ liệu, thiết kế một **luồng hỗ trợ đã được phê duyệt**, tách biệt với quyền vận hành thông thường và không kéo quyền sang mọi tenant.
+To support data-access troubleshooting, design an **approved support workflow** separated from routine ops permissions and never spanning all tenants.
 
-## 10. Ví dụ TypeScript: policy owner khác admin
+## 10. TypeScript example: policy separating owner and admin
 
-Đây là **chính sách giả định dành cho bài học**, không phải mô hình có thể áp dụng nguyên xi cho mọi sản phẩm. Hệ thống:
+This is a **hypothetical teaching policy**, not a drop-in model for every product. The system:
 
-- Lấy document, owner, tenant và state từ repository server.
-- Tải membership của actor **trong tenant thật của document**; thiếu membership khác với lỗi PIP.
-- Dùng danh sách grant trực tiếp đầy đủ, bao gồm explicit deny; owner là quan hệ từ `document.ownerId`.
-- Dùng clearance `internal/restricted` với `read-content` và `update-content`.
-- Chỉ cho tenant admin `read-metadata`, `restore` và `transfer-owner` theo điều kiện state; admin **không tự có quyền content**.
-- Owner có thể read/update/archive với tài liệu active nếu ABAC thỏa; share chỉ với tài liệu internal.
-- `delete-permanent` cần workflow riêng, không Permit tại hàm này.
+- Loads document, owner, tenant, and state from the server repository.
+- Loads the actor's membership **in the document's real tenant**; missing membership differs from PIP errors.
+- Uses a complete list of direct grants including explicit denies; owner comes from `document.ownerId`.
+- Applies `internal/restricted` clearance to `read-content` and `update-content`.
+- Allows tenant admins only `read-metadata`, `restore`, and `transfer-owner` under state rules; admins **hold no automatic content rights**.
+- Owners can read/update/archive active documents if ABAC passes; share applies only to `internal` documents.
+- `delete-permanent` requires a separate workflow, never Permitted here.
 
-### Kiểu dữ liệu
+### Data types
 
 ```ts
 type Action =
@@ -381,9 +381,9 @@ type Decision =
   | { effect: "Indeterminate"; reason: "AUTHZ_FACTS_UNAVAILABLE" };
 ```
 
-**Giả định về trust boundary:** các kiểu TypeScript **không validate runtime**. `Actor` phải được xác thực ở server, `Membership` đến từ membership service, `Document` từ repository và `GrantSnapshot.kind="complete"` chỉ có ý nghĩa nếu PIP thực sự tải **tất cả grant liên quan** theo scope và version nhất quán. Không tạo các object này từ `request.body`.
+**Trust boundary assumption:** TypeScript types **do not validate at runtime**. `Actor` must be server-authenticated, `Membership` must come from the membership service, `Document` from the repository, and `GrantSnapshot.kind="complete"` is meaningful only if the PIP truly fetched **every relevant grant** within consistent scope and version. Never construct these objects from `request.body`.
 
-### Hàm quyết định
+### Decision function
 
 ```ts
 function decideDocumentAction(
@@ -409,7 +409,7 @@ function decideDocumentAction(
       m.tenantId !== doc.tenantId) {
     return { effect: "Deny", reason: "INACTIVE_OR_WRONG_TENANT" };
   }
-  // Phát hiện snapshot ACL trộn resource hoặc tenant.
+  // Detect ACL snapshots mixing resources or tenants.
   if (grants.entries.some(g =>
     g.tenantId !== doc.tenantId || g.resourceId !== doc.id
   )) {
@@ -432,7 +432,7 @@ function decideDocumentAction(
   const canUseRestricted =
     doc.classification !== "restricted" || m.clearance === "restricted";
 
-  // Chức năng này phải đi qua workflow riêng, không suy từ owner/admin.
+  // Must go through a separate workflow; never inferred from owner/admin.
   if (action === "document:delete-permanent") {
     return { effect: "Deny", reason: "WORKFLOW_REQUIRED" };
   }
@@ -453,13 +453,13 @@ function decideDocumentAction(
       : { effect: "Deny", reason: "NOT_AUTHORIZED" };
   }
 
-  // Các thao tác sau chỉ hợp lệ với tài liệu active.
+  // Subsequent operations apply only to active documents.
   if (doc.state !== "active") {
     return { effect: "Deny", reason: "RESTRICTED_OR_STATE" };
   }
 
   if (action === "document:transfer-owner") {
-    // Chưa bao gồm target-owner/workflow; PEP phải kiểm tra thêm.
+    // Excludes target-owner/workflow checks; PEP must verify additionally.
     return isTenantAdmin
       ? { effect: "Permit", reason: "TENANT_ADMIN" }
       : { effect: "Deny", reason: "NOT_AUTHORIZED" };
@@ -494,36 +494,36 @@ function decideDocumentAction(
       : { effect: "Deny", reason: "NOT_AUTHORIZED" };
   }
 
-  // Không có nhánh mặc định Permit cho action mới.
+  // No default Permit branch for new actions.
   return { effect: "Deny", reason: "NOT_AUTHORIZED" };
 }
 ```
 
-### Đọc kết quả từ ví dụ
+### Reading outcomes from the example
 
-| Actor và trạng thái | Action | Kết quả dự kiến |
+| Actor and state | Action | Expected outcome |
 | --- | --- | --- |
-| Alice owner `doc_42` internal, member active A | `read-content` | `Permit: OWNER` nếu không deny |
-| Minh admin A, không owner/ACL `doc_42` | `read-metadata` | `Permit: TENANT_ADMIN` |
-| Minh admin A, không owner/ACL `doc_42` | `read-content` | `Deny` |
-| Minh admin A, có grant read-content đúng doc | `read-content` | `Permit: OBJECT_GRANT` nếu clearance đủ |
-| Alice owner doc restricted, clearance internal | `read-content` | `Deny` do clearance |
-| Alice owner active, member A bị disable | `update-content` | `Deny` |
-| Admin org_a, doc ở org_b | `transfer-owner` | `Deny` |
-| Minh admin A, tài liệu A archived | `restore` | `Permit` nếu không deny |
-| Alice owner, tài liệu A archived | `restore` | `Deny` theo policy |
-| Alice owner, tài liệu A internal | `delete-permanent` | `Deny: WORKFLOW_REQUIRED` |
-| Minh admin A, tài liệu A internal | `delete-permanent` | `Deny: WORKFLOW_REQUIRED` |
-| Alice owner nhưng explicit deny read-content | `read-content` | `Deny` theo deny-overrides |
-| PIP lỗi khi tải membership hoặc grant | Bất kỳ action | `Indeterminate`, PEP không thực thi |
+| Alice owns internal `doc_42`, active member of A | `read-content` | `Permit: OWNER` if no deny |
+| Minh admin in A, non-owner/no ACL on `doc_42` | `read-metadata` | `Permit: TENANT_ADMIN` |
+| Minh admin in A, non-owner/no ACL on `doc_42` | `read-content` | `Deny` |
+| Minh admin in A, holds read-content grant on doc | `read-content` | `Permit: OBJECT_GRANT` if clearance suffices |
+| Alice owns restricted doc, internal clearance | `read-content` | `Deny` due to clearance |
+| Alice active owner, membership in A disabled | `update-content` | `Deny` |
+| Admin of `org_a`, doc in `org_b` | `transfer-owner` | `Deny` |
+| Minh admin in A, archived doc in A | `restore` | `Permit` if no deny |
+| Alice owner, archived doc in A | `restore` | `Deny` per policy |
+| Alice owner, internal doc in A | `delete-permanent` | `Deny: WORKFLOW_REQUIRED` |
+| Minh admin in A, internal doc in A | `delete-permanent` | `Deny: WORKFLOW_REQUIRED` |
+| Alice owner with explicit deny on `read-content` | `read-content` | `Deny` under deny-overrides |
+| PIP fails fetching membership or grants | Any action | `Indeterminate`; PEP refuses execution |
 
-**Những giới hạn cần nói rõ:** hàm chỉ xử lý **grant trực tiếp cho user**, không xử lý grant theo group/parent folder, co-owner, delegation hoặc cross-tenant share. Nếu sản phẩm dùng các quan hệ này, PIP/PDP phải đánh giá đầy đủ; không dùng mô hình giản lược và tuyên bố nó đã bao phủ ReBAC. Hàm cũng không tự xử lý legal hold, MFA, expiration của phiên, approval workflow hay việc owner thực sự là một service. Những điều kiện này phải được bổ sung bằng policy/guard thích hợp.
+**Limitations to state explicitly:** the function evaluates only **direct user grants**, omitting group/parent-folder grants, co-owners, delegations, or cross-tenant shares. If a product uses those relationships, PIP/PDP must evaluate them fully; never deploy a simplified model and claim it covers ReBAC. The function also omits legal holds, MFA, session expiry, approval workflows, and service owners; add appropriate policy/guards for those.
 
-**Độ tươi:** `grants.kind="complete"` và `membership.kind="found"` không có nghĩa chúng mới nhất mãi mãi. Cần revision, expiry và consistency model phù hợp; việc thay đổi owner/role có thể làm quyết định khác đi ngay sau khi đánh giá.
+**Freshness:** `grants.kind="complete"` and `membership.kind="found"` do not remain current forever. Use revisions, expirations, and consistency models; owner/role mutations can invalidate prior evaluations immediately.
 
-## 11. Thực thi tại PEP: không dùng `isOwner || isAdmin` chung
+## 11. Server-side PEP enforcement: avoid generic `isOwner || isAdmin`
 
-Giả sử API có:
+Suppose the API defines:
 
 ```text
 GET  /documents/:id/content         -> document:read-content
@@ -533,10 +533,10 @@ POST /documents/:id/transfer-owner  -> document:transfer-owner
 POST /documents/:id/restore         -> document:restore
 ```
 
-Mỗi route phải map **action cố định tại server**, không nhận `action` từ request body. PEP tải object thật, tenant, owner và các bằng chứng trước khi thực thi:
+Each route must bind a **fixed server-side action**, never reading `action` from the request body. The PEP loads the real object, tenant, owner, and evidence prior to executing:
 
 ```ts
-// Giả mã; Request, Reply, repositories và PDP do ứng dụng định nghĩa.
+// Pseudocode; Request, Reply, repositories, and PDP are app-defined.
 async function readDocumentContent(req: Request, reply: Reply) {
   const requestId = newTrustedRequestId();
   const principal = await authenticateRequest(req);
@@ -549,8 +549,8 @@ async function readDocumentContent(req: Request, reply: Reply) {
     return reply.status(404).send({ error: "NOT_FOUND", requestId });
   }
 
-  // Ví dụ giả định ID tài liệu duy nhất toàn cục.
-  // Với ID chỉ duy nhất trong tenant, phải dùng khóa (tenantId, docId).
+  // Example assumes globally unique document IDs.
+  // When IDs are tenant-scoped only, key by (tenantId, docId).
   let doc: Document | null;
   let m: Lookup<Membership>;
   let acl: GrantSnapshot;
@@ -583,7 +583,7 @@ async function readDocumentContent(req: Request, reply: Reply) {
     });
   }
   if (decision.effect !== "Permit") {
-    // Che giấu object private khi policy yêu cầu.
+    // Conceal private objects when required by policy.
     return reply.status(404).send({ error: "NOT_FOUND", requestId });
   }
 
@@ -595,24 +595,24 @@ async function readDocumentContent(req: Request, reply: Reply) {
 }
 ```
 
-Đây là **giả mã kiến trúc**, không phải code chạy độc lập. Một route production phải đảm bảo kết quả `documents.loadAuthorizedContent` vẫn là **đúng document và tenant**, xử lý lỗi audit/DB an toàn, và không trả field vượt quyền. Nếu cần tính nhất quán tức thời với revoke, việc load nội dung nên gắn với snapshot/guard hoặc tái xác minh ngay trước khi trả.
+This is **architectural pseudocode**, not standalone production code. A production route must ensure `documents.loadAuthorizedContent` returns the **exact document and tenant**, handle audit/DB errors safely, and avoid returning unauthorized fields. If strict revocation consistency is required, tie content loading to a snapshot/guard or revalidate right before responding.
 
-**Không làm thế này:**
+**Never write this:**
 
 ```ts
-// SAI: cùng một check được dùng cho mọi action!
+// WRONG: the same check reused across every action!
 if (document.ownerId === actor.id || actor.isAdmin) {
   return purgeOrShareOrRead(document);
 }
 ```
 
-Với chức năng `document:delete-permanent`, policy ở mục 10 không cấp quyền cho owner hoặc tenant admin đơn thuần. Gọi hàm đọc hoặc check `isAdmin` thay cho action-specific decision sẽ tạo **Broken Function Level Authorization (BFLA)**.
+For `document:delete-permanent`, section 10 grants permission to neither plain owners nor tenant admins. Substituting an `isAdmin` check for an action-specific decision causes **Broken Function Level Authorization (BFLA)**.
 
-## 12. Chuyển owner: workflow phải có quyền nguồn và đích
+## 12. Owner transfer: workflow requires both source and destination validation
 
-**Transfer ownership** là một thao tác có tác động lớn: một người mất quyền owner, người khác được thêm quyền owner, có thể thay khả năng đọc/sửa/share và các quyết định cache.
+**Transfer ownership** is a high-impact operation: one person loses owner rights, another gains them, altering read/edit/share access and cached decisions.
 
-Ví dụ Minh là tenant admin org_a, muốn chuyển `doc_42` từ Alice sang Lan khi Alice nghỉ việc:
+Suppose Minh (`tenant_admin` of `org_a`) transfers `doc_42` from Alice to Lan when Alice leaves:
 
 ```text
 POST /documents/doc_42/transfer-owner
@@ -621,22 +621,22 @@ POST /documents/doc_42/transfer-owner
 }
 ```
 
-`newOwnerId` chỉ là **tham số đề xuất**, không phải bằng chứng Lan đủ điều kiện. Server phải kiểm tra:
+`newOwnerId` is merely a **proposed parameter**, not proof Lan is eligible. The server must check:
 
-1. Actor được xác thực, có quyền `document:transfer-owner` trên **doc_42 tại tenant thật**.
-2. Document, current owner và tenant từ nguồn tin cậy; không tin `oldOwnerId` trong body.
-3. New owner là principal hợp lệ, active, có membership/điều kiện phù hợp tại **cùng tenant**, hoặc luồng chuyển tenant riêng nếu sản phẩm hỗ trợ.
-4. Tài liệu không bị khóa bởi retention/legal hold/workflow; việc chuyển owner không phá quy tắc classification hoặc separation of duties.
-5. Có xác nhận/chấp nhận của new owner hoặc phê duyệt khi chính sách yêu cầu.
-6. Thao tác ghi phải dùng transaction/version/lock phù hợp; kiểm tra lại quyền và owner hiện hành trước commit.
-7. Update relation/grant, audit, outbox và cache invalidation nhất quán; không để owner cũ có quyền từ cache quá cam kết thu hồi.
-8. Phản hồi không tiết lộ thông tin của tenant khác cho actor chưa có quyền.
+1. Actor is authenticated and holds `document:transfer-owner` on **`doc_42` in the real tenant**.
+2. Document, current owner, and tenant come from trusted sources; never trust `oldOwnerId` in body.
+3. New owner is a valid, active principal with eligible membership in the **same tenant**, or handled via a dedicated cross-tenant flow if supported.
+4. Document is not locked by retention/legal hold/workflow; transfer violates neither classification nor separation of duties.
+5. Recipient confirmation/acceptance or approval exists when mandated by policy.
+6. Write uses proper transactions/versions/locks; recheck permissions and current owner prior to commit.
+7. Update relations/grants, audits, outbox, and cache invalidation consistently; never let old owners retain cached access past revocation SLAs.
+8. Responses never disclose cross-tenant details to unauthorized actors.
 
-### Không cho mọi owner tự chọn người kế nhiệm
+### Do not let every owner unilaterally choose any successor
 
-Một ứng dụng có thể cho owner chuyển tài liệu theo cơ chế được phê duyệt. Nhưng đó là **quyền transfer** được định nghĩa riêng; không suy tự động từ `document:update-content`. Tương tự, tenant admin được chuyển owner không nhất thiết được tự cấp quyền đọc nội dung hoặc sửa ACL tùy ý.
+An application may permit owners to transfer documents under approved rules. That is a separately defined **transfer permission**, never automatically derived from `document:update-content`. Likewise, a tenant admin permitted to transfer ownership does not automatically gain content-read or arbitrary ACL-editing powers.
 
-### Sơ đồ giao dịch
+### Transaction sequence diagram
 
 ```mermaid
 sequenceDiagram
@@ -650,21 +650,21 @@ sequenceDiagram
     E->>T: Read/lock document, tenant, current owner
     E->>P: Check actor action + target owner eligibility
     P-->>E: Permit / Deny / Indeterminate
-    alt Permit và guard còn đúng
+    alt Permit and guards still hold
       E->>T: Update owner relation/version
       E->>O: Record audit + invalidate in same commit pattern
       T-->>E: Commit
       E-->>A: Success
-    else Không Permit hoặc conflict
-      E-->>A: Không thực thi, lỗi an toàn
+    else Not Permit or conflict
+      E-->>A: Refuse execution, safe error
     end
 ```
 
-Audit/outbox cần được ghi hoặc đảm bảo phát bền theo thiết kế transaction của hệ thống; không nên phát event “owner đã đổi” rồi database rollback.
+Audits/outbox must be persisted or reliably emitted according to the system's transactional design; never emit an "owner changed" event and then roll back the database.
 
-## 13. SQL và TOCTOU trong cập nhật owner
+## 13. SQL and TOCTOU in owner updates
 
-Một query **minh họa** để ràng buộc phiên bản và tenant:
+An **illustrative** query binding version and tenant:
 
 ```sql
 UPDATE documents
@@ -679,20 +679,20 @@ WHERE id = :document_id
 RETURNING id, tenant_id, owner_id, authz_version;
 ```
 
-Truy vấn này **chưa đủ để tự cấp quyền**. Phải có policy kiểm tra tenant admin, membership của người nhận, trạng thái và các nghĩa vụ workflow. `verified_tenant_id` và `verified_new_owner_id` phải đến từ bước server đã xác minh, không lấy trực tiếp làm quyền từ client.
+This query **cannot authorize on its own**. Policies must verify tenant admin rights, recipient membership, status, and workflow obligations. `verified_tenant_id` and `verified_new_owner_id` must originate from server-verified steps, never raw client permissions.
 
-**TOCTOU:** nếu role admin bị thu hồi sau `Permit` hoặc người nhận rời tenant trước commit, chỉ so `documents.authz_version` không phát hiện được. Các phương án có thể là:
+**TOCTOU:** if the admin role is revoked after `Permit` or the recipient leaves the tenant before commit, checking `documents.authz_version` alone will miss it. Options include:
 
-- Transaction/locking với snapshot nhất quán cho document và những quan hệ quyền liên quan.
-- Version/consistency token cho membership/ACL/owner và guard ở điểm commit.
-- Tái đánh giá ngay trước commit kết hợp với cơ chế cô lập DB đủ mạnh.
-- Giới hạn thời gian hiệu lực của quyết định/capability và cách thu hồi đã định.
+- Transactions/locking with consistent snapshots across documents and related permission tables.
+- Version/consistency tokens for memberships/ACLs/owners enforced at commit time.
+- Re-evaluating right before commit combined with strong DB isolation.
+- Bounded lifetimes for decisions/capabilities with defined revocation mechanisms.
 
-Đối với ứng dụng có nhiều service bất đồng bộ, cần định nghĩa **mức nhất quán và độ trễ thu hồi được chấp nhận**, thay vì hứa “recheck” chung chung nhưng vẫn có cửa sổ sai quyền.
+For applications spanning asynchronous services, specify **acceptable consistency guarantees and revocation lag**, rather than claiming a generic "recheck" while leaving a race window open.
 
-## 14. Chia sẻ, ủy quyền và ownership
+## 14. Sharing, delegation, and ownership
 
-**Share** không nhất thiết là **chuyển owner**:
+**Sharing** is not **transferring ownership**:
 
 ```text
 document:doc_42
@@ -702,58 +702,58 @@ Grant:
   grantee = lan
   action = document:read-content
   scope = doc_42
-  expiresAt = thời điểm có kiểm soát
+  expiresAt = controlled timestamp
 
-Sau share:
-  owner vẫn là alice
-  Lan được read-content trong giới hạn grant
-  Lan không tự được update/share/transfer-owner
+After share:
+  owner remains alice
+  Lan gets read-content within grant bounds
+  Lan does not gain update/share/transfer-owner
 ```
 
-Grant share phải có issuer đủ thẩm quyền, grantee, action, resource, tenant, expiry và khả năng thu hồi. Không mặc định “đã được share read” thành “được tạo share mới” hoặc “có quyền chủ sở hữu”.
+Share grants require an authorized issuer, grantee, action, resource, tenant, expiry, and revocability. Never assume "granted read share" means "allowed to re-share" or "holds ownership".
 
 ### Delegated administrator
 
-Tenant admin có thể ủy quyền `member:invite` cho nhân viên nhân sự trong bảy ngày. Đây là **grant action với scope và thời hạn**, không biến nhân viên đó thành owner của dữ liệu hay toàn quyền admin. Khi ủy quyền đặc quyền, cần ngăn tự nâng quyền, lan truyền grant vô hạn và cấp quyền vượt trần người ủy quyền.
+A tenant admin may delegate `member:invite` to an HR specialist for seven days. That is a **scoped, time-bounded action grant**, not data ownership or blanket admin rights. When delegating privileges, block self-escalation, unbounded re-delegation, and granting above the delegator's ceiling.
 
 ### Cross-tenant sharing
 
-Nếu Alice ở org_a được chia sẻ một document org_b, **đừng biến ngoại lệ này thành membership admin hoặc owner toàn org_b**. Kiểm tra grant đúng action/object, và phân biệt quyền đọc nội dung với quyền đổi owner hoặc di chuyển tài nguyên sang tenant khác.
+If Alice in `org_a` is shared a document from `org_b`, **never turn that exception into admin membership or ownership across `org_b`**. Enforce grants per exact action/object, and distinguish content read from changing owners or migrating resources across tenants.
 
-## 15. Khi owner vắng mặt, bị vô hiệu hóa hoặc tài nguyên “mồ côi”
+## 15. When owner is absent, disabled, or the resource is "orphaned"
 
-Tài liệu có thể:
+A document may:
 
-- Chưa có owner (`ownerId=null`) do tạo bằng service hoặc chưa được gán.
-- Có owner đã disable/xóa/rời tenant.
-- Có owner là service account được thay thế.
-- Có co-owner với quy tắc điều hành chưa rõ.
-- Có owner ID không tồn tại do hỏng dữ liệu.
+- Lack an owner (`ownerId=null`) due to service creation or unassigned creation.
+- Have a disabled, deleted, or departed owner.
+- Have a replaced service account owner.
+- Have co-owners with unclear governance rules.
+- Reference a nonexistent owner ID due to data corruption.
 
-**Không được** biến `ownerId=null` thành “mọi tenant admin là owner” hoặc “mọi user đều có quyền đọc”. Xử lý thông qua **quy trình tái gán owner**, có phân quyền, người nhận đủ điều kiện và audit.
+**Never** turn `ownerId=null` into "every tenant admin is owner" or "everyone can read". Handle via a **controlled owner-reassignment workflow** with authorization, eligible recipients, and auditing.
 
-### Một quy trình xử lý orphaned object minh họa
+### Illustrative orphaned-object workflow
 
-1. Service phát hiện owner không còn hợp lệ và **đánh dấu để review**.
-2. Tenant admin có `document:transfer-owner` hoặc nhóm stewardship đủ quyền nhận thông báo.
-3. Server xác minh object tenant, workflow/legal hold, candidate owner và quyền actor.
-4. Thay owner relation qua transaction có version guard.
-5. Vô hiệu cache, cập nhật index/ACL quan hệ nếu thiết kế yêu cầu.
-6. Audit người đề xuất, người phê duyệt, owner cũ/mới và kết quả commit.
+1. Service detects an invalid owner and **flags it for review**.
+2. Tenant admin holding `document:transfer-owner` or an authorized stewardship group is notified.
+3. Server verifies object tenant, workflow/legal hold, candidate owner, and actor permission.
+4. Update owner relation inside a version-guarded transaction.
+5. Invalidate caches and update relationship indexes/ACLs if design requires.
+6. Audit proposer, approver, old/new owner, and commit outcome.
 
-Với dữ liệu được mã hóa theo khóa của owner, transfer có thể yêu cầu **tái cấp key hoặc quy trình khôi phục riêng**. Chuyển trường `ownerId` không tự làm người nhận đọc được dữ liệu mã hóa, và admin cũng không mặc nhiên có khóa giải mã.
+When data is encrypted with owner-specific keys, transfer may require **re-keying or a dedicated recovery workflow**. Changing `ownerId` does not automatically let the recipient decrypt encrypted contents, nor do admins automatically hold decryption keys.
 
-## 16. Admin là actor đặc quyền: kiểm toán và quyền riêng tư
+## 16. Admin is a privileged actor: auditing and privacy
 
-Đặc quyền quản trị cần được quản trị như một **rủi ro riêng**, đặc biệt với chức năng như:
+Administrative privileges must be governed as a **dedicated risk**, especially for actions like:
 
-- Chuyển owner của tài liệu nhạy cảm.
-- Cấp role quản trị, thay policy hoặc hạ yêu cầu MFA.
-- Khôi phục/xóa tài liệu theo thời hạn retention.
-- Chạy export hàng loạt hoặc mở khóa dữ liệu.
-- Dùng cơ chế hỗ trợ/break-glass.
+- Transferring ownership of sensitive documents.
+- Granting admin roles, editing policies, or weakening MFA requirements.
+- Restoring/deleting documents under retention bounds.
+- Running bulk exports or unlocking data.
+- Using support/break-glass mechanisms.
 
-Một audit event minh họa:
+Illustrative audit event:
 
 ```json
 {
@@ -772,89 +772,89 @@ Một audit event minh họa:
 }
 ```
 
-Audit cần phân biệt **quyết định PDP** với **kết quả thật**: `Permit` không có nghĩa DB đã commit. Ghi phiên bản membership/grant khi cần để giải thích kết quả; hạn chế quyền đọc log theo tenant và nhiệm vụ. Không log access token, cookie, secret, nội dung tài liệu hoặc PII không cần thiết.
+Audits must separate **PDP decisions** from **actual outcomes**: `Permit` does not mean DB committed. Record membership/grant versions when needed for explainability; restrict log access by tenant and duty. Never log access tokens, cookies, secrets, document contents, or unnecessary PII.
 
-### Không cho admin tự xóa lịch sử của mình
+### Prevent admins from deleting their own history
 
-Nếu một admin có quyền chuyển owner hoặc dùng break-glass, việc người đó đồng thời có quyền xóa audit sẽ làm suy yếu truy vết. Có thể tách quyền vận hành với quyền quản lý log/retention, dùng append-only storage hoặc cơ chế tương đương theo yêu cầu tuân thủ.
+If an admin can transfer owners or use break-glass while also deleting audit logs, traceability collapses. Separate operational roles from log/retention management, using append-only storage or equivalent compliance controls.
 
-## 17. Response, cache và thời điểm thay quyền
+## 17. Responses, caches, and permission transition timing
 
-Quyền owner/admin có thể thay đổi theo thời gian:
+Owner/admin rights change over time:
 
-- Alice chuyển owner cho Lan.
-- Minh bị thu hồi `tenant_admin@org_a`.
-- Document chuyển tenant theo workflow được phép.
-- ACL deny được thêm hoặc grant read bị thu hồi.
-- Policy thay đổi cách dùng ownership với `restricted`.
-- Resource được archive hoặc restore.
+- Alice transfers ownership to Lan.
+- Minh's `tenant_admin@org_a` is revoked.
+- Document migrates across tenants under an authorized workflow.
+- An ACL deny is added or a read grant is revoked.
+- Policy changes how ownership applies to `restricted` data.
+- Resource is archived or restored.
 
-Vì vậy **decision cache** nên xét principal, action, resource ID/type, **tenant thật**, owner/grant/role version, policy version và context/expiry. Một `Permit` cũ của owner Alice không được dùng sau transfer vượt độ trễ thu hồi đã cam kết.
+Therefore, **decision caches** should account for principal, action, resource ID/type, **real tenant**, owner/grant/role version, policy version, and context/expiry. Alice's old `Permit` must not outlive committed revocation-latency bounds after transfer.
 
-### Dữ liệu response cũng có quyền riêng
+### Response data also has separate permissions
 
-- `GET /documents/:id/metadata` có thể cho tenant admin xem tên và trạng thái tối thiểu.
-- `GET /documents/:id/content` cần quyền nội dung riêng.
-- `GET /documents/:id/acl`, owner email, classification hoặc audit có thể yêu cầu action/field riêng.
-- Search, list, counts, export, thumbnail và file download phải áp dụng quyền tương ứng; không coi quyền đọc metadata là quyền tải content.
+- `GET /documents/:id/metadata` may let a tenant admin view minimal name and state.
+- `GET /documents/:id/content` requires dedicated content access.
+- `GET /documents/:id/acl`, owner email, classification, or audits may need distinct action/field permissions.
+- Search, lists, counts, exports, thumbnails, and file downloads must enforce matching permissions; metadata read never implies content download.
 
-Cache/CDN cho nội dung riêng tư phải tránh phục vụ response của owner cũ cho admin hoặc user khác. `Cache-Control: no-store` là một lựa chọn với API nhạy cảm, kết hợp key/permission guard và invalidation. Header/cache config không thay thế authorization ở server.
+Caches/CDNs for private content must never serve an old owner's cached response to an admin or another user. `Cache-Control: no-store` is a solid choice for sensitive APIs, paired with key/permission guards and invalidation. Cache headers never replace server-side authorization.
 
-### Job bất đồng bộ và khả năng tiếp tục thao tác
+### Async jobs and ongoing execution
 
-Nếu tenant admin enqueue transfer hàng loạt rồi bị thu hồi quyền trước khi worker chạy, worker cần **quy tắc thực thi**: tái đánh giá permission hoặc capability có scope/thời hạn/revoke phù hợp. Một `202 Accepted` không phải quyền vô hạn để thay owner của mọi tài liệu.
+If a tenant admin queues a bulk transfer and then loses permissions before workers run, workers require **execution rules**: re-evaluate permissions or enforce scoped/expiring/revocable capabilities. A `202 Accepted` response is not a permanent license to alter ownership across all documents.
 
-## 18. Ma trận kiểm thử owner versus administrator
+## 18. Owner versus administrator test matrix
 
-Tạo ít nhất hai tenant và các tài nguyên có owner khác nhau, document `internal`/`restricted`, một tài liệu archived và grant allow/deny. Dùng principal có role khác nhau; **đừng** chỉ test bằng admin.
+Create at least two tenants and resources with distinct owners, `internal`/`restricted` documents, an archived document, and allow/deny grants. Test across multiple roles; **never** test solely with admin accounts.
 
-| # | Tình huống | Kỳ vọng theo policy ví dụ |
+| # | Scenario | Expected under sample policy |
 | --- | --- | --- |
-| 1 | Alice owner active, member A, đọc nội dung internal | Permit nếu không deny |
-| 2 | Minh tenant admin A không owner/ACL, đọc metadata internal A | Permit |
-| 3 | Minh tenant admin A không owner/ACL, đọc nội dung internal A | Deny |
-| 4 | Minh admin A có grant read-content doc A | Có thể Permit |
-| 5 | Alice owner restricted nhưng clearance internal | Deny read-content |
-| 6 | Alice owner restricted có clearance restricted | Có thể Permit nếu không deny |
-| 7 | Minh admin A có clearance restricted nhưng không ACL/owner | Deny read-content |
-| 8 | Alice owner có explicit deny read-content | Deny |
-| 9 | Minh admin A bị explicit deny transfer-owner | Deny |
-| 10 | Alice là creator nhưng owner đã chuyển Lan | Alice không còn tự được quyền owner |
-| 11 | Alice owner doc A, membership A inactive | Deny |
-| 12 | Minh admin A gọi restore doc B | Deny do tenant mismatch |
-| 13 | Minh admin A restore doc A đang archived | Có thể Permit |
-| 14 | Alice owner doc A archived tự restore | Deny theo policy |
-| 15 | Alice owner doc A active muốn archive | Có thể Permit |
-| 16 | Minh admin A không owner muốn archive doc A | Deny theo policy |
-| 17 | Alice owner dùng endpoint delete-permanent | Deny; yêu cầu workflow riêng |
-| 18 | Minh admin A dùng endpoint delete-permanent | Deny; yêu cầu workflow riêng |
-| 19 | Alice owner tài liệu internal share read cho Lan | Permit nếu người nhận đủ điều kiện |
-| 20 | Alice owner restricted share tùy ý | Deny theo policy |
-| 21 | Lan nhận share read, gọi update/share | Deny nếu grant không bao gồm action |
-| 22 | Alice owner đổi `tenantId` trong PATCH thông thường | Không thay tenant |
-| 23 | Minh admin A chuyển owner doc A cho principal không thuộc A | Deny, không commit |
-| 24 | Minh admin A chuyển owner doc A cho Lan A hợp lệ | Có thể Permit sau workflow/guard |
-| 25 | Minh admin A bị thu hồi role trước commit transfer | Không commit trái quyền |
-| 26 | Alice cũ có cache Permit sau chuyển owner | Không được dùng quá hạn thu hồi |
-| 27 | User tự gửi `isAdmin=true` hoặc `ownerId=me` | Không tạo quyền |
-| 28 | PIP timeout khi lấy owner/membership/ACL | Indeterminate; PEP không thực thi |
-| 29 | Doc có `ownerId=null` | Không mặc định public hoặc mọi admin là owner |
-| 30 | Alice có owner role trên project A, doc B không thuộc project | Không suy quyền qua project A |
-| 31 | Minh admin A có role viewer B, gọi update doc B | Không dùng admin A để nâng quyền B |
-| 32 | Platform operator chạy export nội dung customer A | Không mặc định Permit |
-| 33 | Break-glass thiếu lý do hoặc phê duyệt | Không mở truy cập theo workflow |
-| 34 | API read-metadata trả luôn `content`/ACL | Test phát hiện field-level leak |
-| 35 | `GET /documents` count bao gồm tài liệu private ngoài quyền | Test phát hiện metadata leak |
-| 36 | Transfer owner cho user đã disable nhưng ID hợp lệ | Deny |
-| 37 | Job transfer đã enqueue nhưng actor bị revoke | Worker xử lý theo rule execute/revoke |
-| 38 | Audit transfer thành công ghi old/new owner và result | Có bằng chứng tối thiểu, không lộ dữ liệu |
-| 39 | Server trả `403` nhưng DB owner đã thay | Test fail: side effect trái quyền |
-| 40 | ACL và owner thay đổi đồng thời trước commit | Transaction/guard ngăn ghi sai |
+| 1 | Alice active owner, member of A, reads internal content | Permit if no deny |
+| 2 | Minh tenant admin A (non-owner/no ACL), reads internal metadata in A | Permit |
+| 3 | Minh tenant admin A (non-owner/no ACL), reads internal content in A | Deny |
+| 4 | Minh admin A holds `read-content` grant on doc A | May Permit |
+| 5 | Alice owns restricted doc yet holds internal clearance | Deny `read-content` |
+| 6 | Alice owns restricted doc and holds restricted clearance | May Permit if no deny |
+| 7 | Minh admin A holds restricted clearance yet lacks ACL/owner | Deny `read-content` |
+| 8 | Alice owner has explicit deny on `read-content` | Deny |
+| 9 | Minh admin A has explicit deny on `transfer-owner` | Deny |
+| 10 | Alice is creator, yet owner transferred to Lan | Alice no longer holds owner rights |
+| 11 | Alice owns doc A, membership in A inactive | Deny |
+| 12 | Minh admin A calls restore on doc B | Deny due to tenant mismatch |
+| 13 | Minh admin A restores archived doc A | May Permit |
+| 14 | Alice owns archived doc A and self-restores | Deny per policy |
+| 15 | Alice owns active doc A and archives it | May Permit |
+| 16 | Minh admin A (non-owner) archives doc A | Deny per policy |
+| 17 | Alice owner calls `delete-permanent` | Deny; requires dedicated workflow |
+| 18 | Minh admin A calls `delete-permanent` | Deny; requires dedicated workflow |
+| 19 | Alice owns internal doc, shares read with Lan | Permit if recipient eligible |
+| 20 | Alice shares restricted doc arbitrarily | Deny per policy |
+| 21 | Lan receives read share, calls update/share | Deny unless grant includes those actions |
+| 22 | Alice owner alters `tenantId` in regular PATCH | Tenant unchanged |
+| 23 | Minh admin A transfers doc A to out-of-tenant principal | Deny, no commit |
+| 24 | Minh admin A transfers doc A to eligible Lan in A | May Permit via workflow/guards |
+| 25 | Minh admin A loses role before transfer commits | Refuse unauthorized commit |
+| 26 | Former owner Alice hits cached Permit post-transfer | Refuse past revocation window |
+| 27 | User sends `isAdmin=true` or `ownerId=me` | Grants no permissions |
+| 28 | PIP times out fetching owner/membership/ACL | Indeterminate; PEP refuses execution |
+| 29 | Doc has `ownerId=null` | Never treat as public or all-admin-owned |
+| 30 | Alice holds owner role on project A; doc B is outside project | No rights inferred from project A |
+| 31 | Minh admin in A, viewer in B, calls update on doc B | Cannot use A's admin to escalate in B |
+| 32 | Platform operator exports customer A's content | Not Permitted by default |
+| 33 | Break-glass missing justification or approval | Refuses access per workflow |
+| 34 | `read-metadata` API also returns `content`/ACL | Test catches field-level leak |
+| 35 | `GET /documents` count includes unauthorized private docs | Test catches metadata leak |
+| 36 | Transfer owner to disabled user with valid ID | Deny |
+| 37 | Transfer job queued before actor revocation | Worker enforces execute/revoke rules |
+| 38 | Successful transfer audit logs old/new owner and outcome | Minimal evidence, zero data leaks |
+| 39 | Server returns `403` yet DB owner changed | Test fails: unauthorized side effect |
+| 40 | ACL and owner change concurrently before commit | Transaction/guard blocks stale write |
 
-### Test tích hợp minh họa
+### Illustrative integration tests
 
 ```ts
-// Giả mã test runner; không phải script chạy độc lập.
+// Test runner pseudocode; not a standalone runnable script.
 test("tenant admin cannot read content solely because admin", async () => {
   const response = await api.get("/documents/doc_42/content", {
     as: "minh_admin_org_a"
@@ -881,59 +881,59 @@ test("transfer requires admin action and eligible recipient", async () => {
 });
 ```
 
-Phải có **positive controls**: ví dụ Alice owner đọc được tài liệu internal của mình và Minh admin đủ điều kiện thực hiện transfer hợp lệ trong fixture. Nếu mọi request đều thất bại vì API không chạy, negative tests có thể pass giả. Cần assert **không có DB mutation, job, outbox, webhook, notification** khi request không được cấp quyền.
+Include **positive controls**: e.g., owner Alice reading her internal document and eligible admin Minh completing a valid transfer in the fixture. If every request fails because the API isn't running, negative tests pass falsely. Assert **zero DB mutations, jobs, outbox rows, webhooks, or notifications** when requests are unauthorized.
 
-## 19. Bài tập tình huống
+## 19. Case studies
 
-**Tình huống A — Admin và tài liệu mật.** Minh là `tenant_admin@org_a`, Alice là owner tài liệu restricted trong org_a. Minh có cần đọc content để chuyển người phụ trách khi Alice nghỉ việc không?
+**Scenario A — Admin and confidential documents.** Minh is `tenant_admin@org_a`; Alice owns a restricted document in `org_a`. Must Minh read the content to reassign stewardship when Alice leaves?
 
-**Đáp án:** Không mặc định. Policy có thể cho Minh chuyển owner qua metadata/workflow mà không cấp quyền content. Nếu nghiệp vụ thật cần đọc dữ liệu, phải có action/approval/clearance hoặc break-glass riêng, được kiểm toán.
+**Answer:** Not by default. Policy can let Minh transfer ownership via metadata/workflows without granting content access. If business operations genuinely require reading content, require a separate audited action, approval, clearance, or break-glass flow.
 
-**Tình huống B — Creator khác owner.** Alice tạo `doc_42`, sau đó owner được chuyển sang Lan. API `PATCH /documents/doc_42` vẫn kiểm tra `createdBy=alice`. Sai ở đâu?
+**Scenario B — Creator differs from owner.** Alice creates `doc_42`, then ownership transfers to Lan. `PATCH /documents/doc_42` still checks `createdBy=alice`. What is wrong?
 
-**Đáp án:** `createdBy` là lịch sử tạo, không phải quan hệ owner hiện tại. Server phải kiểm tra `ownerId`/relationship snapshot hiện hành và ACL; quyền của Alice có thể đã chấm dứt.
+**Answer:** `createdBy` is creation history, not current ownership. The server must check current `ownerId`/relationship snapshot and ACLs; Alice's permissions may have terminated.
 
-**Tình huống C — Owner rời tenant.** Alice vẫn là owner trong DB nhưng membership tại org_a bị disable. Có thể cho Alice đọc tài liệu theo `ownerId` không?
+**Scenario C — Owner leaves tenant.** Alice remains listed as owner in DB while her `org_a` membership is disabled. Should Alice still read the document via `ownerId`?
 
-**Đáp án:** Không theo chính sách minh họa, vì membership active cùng tenant là điều kiện bắt buộc. Nên dùng quy trình reassignment có quyền quản trị phù hợp.
+**Answer:** No under the illustrative policy, because active same-tenant membership is mandatory. Use an authorized administrative reassignment workflow.
 
-**Tình huống D — Admin nhiều tenant.** Minh là admin org_a, viewer org_b. Minh muốn chuyển owner tài liệu org_b. Được không?
+**Scenario D — Multi-tenant admin.** Minh is admin in `org_a` and viewer in `org_b`. Can Minh transfer ownership of an `org_b` document?
 
-**Đáp án:** Không. Phải kiểm tra quyền `document:transfer-owner` **tại tenant thật của tài liệu là org_b**, không lấy role mạnh nhất của Minh ở tenant khác.
+**Answer:** No. Check `document:transfer-owner` **in the document's real tenant (`org_b`)**, never borrowing Minh's stronger role from another tenant.
 
-**Tình huống E — Share biến thành owner?** Lan có grant `document:read-content` trên tài liệu của Alice. Lan gọi `document:share` để mời thêm người. Có được không?
+**Scenario E — Does a share become ownership?** Lan holds `document:read-content` on Alice's document and invokes `document:share` to invite others. Allowed?
 
-**Đáp án:** Không tự động. Quyền đọc không suy ra quyền chia sẻ, quyền update hoặc owner. Nếu muốn delegable sharing, phải có permission, trần ủy quyền, scope, expiry và audit riêng.
+**Answer:** Not automatically. Read access never implies share, update, or ownership. Delegable sharing requires separate permission, delegation ceilings, scopes, expiry, and auditing.
 
-**Tình huống F — Cập nhật trước khi deny.** Backend chuyển `ownerId` thành Lan rồi mới gọi PDP; PDP trả Deny và API trả `403`. Test chỉ assert status. Hệ thống có an toàn không?
+**Scenario F — Mutating before denying.** Backend updates `ownerId` to Lan and then calls PDP; PDP returns Deny and API responds `403`. Tests only assert status. Is it safe?
 
-**Đáp án:** Không. Side effect trái quyền đã xảy ra. Phải kiểm tra trước thao tác ghi và có transaction/guard, sau đó test owner, ACL/version, outbox/job **trước–sau**, không chỉ status.
+**Answer:** No. An unauthorized side effect already occurred. Evaluate before writing with transactions/guards, then assert owner, ACL/version, outbox/jobs **before–after**, not just HTTP status.
 
-**Tình huống G — Owner muốn xóa vĩnh viễn.** Alice là owner một hợp đồng còn thời hạn lưu bắt buộc; UI cho nút delete. Có nên `Permit` vì owner không?
+**Scenario G — Owner wants permanent deletion.** Alice owns a contract under mandatory retention; the UI shows a Delete button. Should it Permit because she is owner?
 
-**Đáp án:** Không. Owner không vượt qua retention/legal hold. Delete-permanent cần action và workflow riêng; UI chỉ là hiển thị, PEP tại server mới là nơi enforce.
+**Answer:** No. Ownership never overrides retention or legal holds. Permanent deletion requires a dedicated action and workflow; UI is just presentation, while server-side PEP enforces.
 
-## 20. Checklist triển khai
+## 20. Implementation checklist
 
-- [ ] `ownerId`/owner relation được tải từ repository/graph đáng tin, không lấy từ client?
-- [ ] Phân biệt `createdBy`, `assigneeId`, `tenant owner`, `data steward` và object owner?
-- [ ] Quyền owner được khai báo **theo action**, không có check `isOwner` cấp mọi quyền?
-- [ ] Vai trò admin luôn có scope tenant/project/platform và action cụ thể?
-- [ ] Admin không mặc định được đọc content private/restricted hoặc vượt tenant?
-- [ ] Có điều kiện membership active, tenant thật, object state và ABAC cho cả owner lẫn admin?
-- [ ] Quy tắc explicit deny/allow, classification/clearance và ngoại lệ được tài liệu hóa?
-- [ ] Transfer owner có action, scope, người nhận hợp lệ, phê duyệt khi cần và transaction?
-- [ ] Chuyển tenant, đổi owner, grant/share và delete-permanent là các workflow riêng?
-- [ ] Orphaned owner, owner rời tenant hoặc co-owner/group owner có cách xử lý an toàn?
-- [ ] PIP/PDP timeout, missing owner, ACL thiếu dữ liệu không biến thành `Permit`?
-- [ ] Revoke, role change, owner transfer invalidates/guards decision cache đúng cam kết?
-- [ ] DTO read/metadata/content/audit phân biệt field-level permission?
-- [ ] Break-glass/support có scope, thời hạn, xác thực mạnh, phê duyệt và audit độc lập?
-- [ ] Test gồm owner, non-owner admin, multi-tenant admin, recipient sai tenant và concurrency?
-- [ ] Khi Deny, kiểm chứng **không có DB mutation, job, outbox hay data leak**?
+- [ ] Load `ownerId`/owner relations from trusted repositories/graphs, never from clients.
+- [ ] Distinguish `createdBy`, `assigneeId`, `tenant owner`, `data steward`, and object owner.
+- [ ] Declare owner permissions **per action**, with zero catch-all `isOwner` checks.
+- [ ] Scope admin roles strictly by tenant/project/platform and specific actions.
+- [ ] Prevent admins from reading private/restricted content or crossing tenants by default.
+- [ ] Enforce active membership, real tenant, object state, and ABAC for both owners and admins.
+- [ ] Document explicit deny/allow precedence, classification/clearance, and exceptions.
+- [ ] Give owner transfers dedicated actions, scope, eligible recipients, approvals if needed, and transactions.
+- [ ] Keep tenant migration, owner change, share grants, and permanent deletion as separate workflows.
+- [ ] Safely handle orphaned owners, departed owners, and co-owners/group owners.
+- [ ] Ensure PIP/PDP timeouts, missing owners, or missing ACLs never turn into `Permit`.
+- [ ] Invalidate/guard decision caches on revocations, role changes, and transfers within SLAs.
+- [ ] Enforce field-level permissions across read/metadata/content/audit DTOs.
+- [ ] Enforce strict scope, expiration, strong auth, approval, and independent audits for break-glass/support.
+- [ ] Test owners, non-owner admins, multi-tenant admins, wrong-tenant recipients, and concurrency.
+- [ ] On Deny, verify **zero DB mutations, jobs, outbox rows, or data leaks**.
 
-## 21. Kết luận
+## 21. Conclusion
 
-**Owner versus administrator** là phân biệt hai nguồn quyền **khác bản chất**: owner gắn với **một resource**, còn administrator gắn với **một chức năng và phạm vi quản trị**. Một owner có thể được quyền đọc/sửa tài liệu nhưng không được cấp role; một tenant admin có thể quản lý nhân sự, khôi phục hoặc chuyển owner nhưng không tự có quyền xem nội dung riêng tư. Ngay cả khi một người đồng thời là owner và admin, quyết định vẫn phải xét đúng **action, tenant, trạng thái, ACL, classification và context**.
+**Owner versus administrator** separates two **fundamentally different** authority sources: an owner binds to **a specific resource**, whereas an administrator binds to **a governance function and scope**. An owner may read/edit documents without granting roles; a tenant admin may manage staff, restore, or transfer owners without reading private content. Even when one person is both owner and admin, decisions must still evaluate exact **action, tenant, state, ACL, classification, and context**.
 
-Thiết kế an toàn đòi hỏi policy tường minh, nguồn owner/membership đáng tin, **PEP ở server**, workflow riêng cho chuyển sở hữu/ủy quyền, transaction bảo vệ trước TOCTOU, cache/revocation, audit và negative tests. Không coi tên role `admin`, một cờ `isOwner` hoặc một ID người tạo là giấy phép bỏ qua **least privilege**, **deny by default**, quyền cấp đối tượng và **tenant isolation**.
+Secure design requires explicit policies, trusted owner/membership sources, **server-side PEPs**, dedicated transfer/delegation workflows, TOCTOU-safe transactions, cache/revocation handling, auditing, and negative tests. Never treat an `admin` role name, an `isOwner` flag, or a creator ID as a license to bypass **least privilege**, **deny by default**, object-level permissions, or **tenant isolation**.

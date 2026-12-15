@@ -1,563 +1,563 @@
 # Zero trust boundary
 
-## 1. Hiểu đúng zero trust boundary
+## 1. Understanding zero trust boundary properly
 
-**Zero trust** là cách tiếp cận thiết kế bảo mật trong đó quyền truy cập không được cấp mặc định chỉ vì chủ thể ở trong một mạng nội bộ, đã kết nối VPN hoặc đã vượt qua một cổng truy cập. Quyết định phải dựa trên danh tính, tài nguyên, hành động, chính sách và ngữ cảnh phù hợp.
+**Zero trust** is a security design approach in which access is not granted by default merely because a subject is on an internal network, connected over a VPN, or has passed through an access gateway. Decisions must be based on identity, resource, action, policy, and appropriate context.
 
-Trong bài, **zero trust boundary** chỉ ranh giới logic nơi một yêu cầu phải được đánh giá và thực thi quyền trước khi tác động đến tài nguyên. Đây không phải tên một thiết bị, một loại firewall hay một mức chứng nhận.
+In this lesson, **zero trust boundary** refers to the logical boundary where a request must be evaluated and permissions enforced before acting on a resource. It is not the name of an appliance, a type of firewall, or an assurance level.
 
-Ví dụ, một nhân viên đã đăng nhập từ văn phòng vẫn không tự có quyền đọc mọi hồ sơ dự án. Một worker có danh tính dịch vụ hợp lệ vẫn không tự có quyền xử lý mọi tài liệu được nhắc đến trong tác vụ.
+For example, an employee logged in from the office still does not automatically have permission to read every project record. A worker with a valid service identity still does not automatically have permission to process every document referenced in a job.
 
-Câu hỏi thiết kế là:
+The design question is:
 
-> Chủ thể nào được làm hành động gì trên tài nguyên nào, trong điều kiện nào, trong bao lâu và dựa vào bằng chứng nào?
+> Which subject is permitted to perform which action on which resource, under what conditions, for how long, and based on what evidence?
 
-Đối với thiết kế yêu cầu bảo mật, cần nối được:
+For security requirements design, the chain to connect is:
 
-**Tài sản và đe dọa → ranh giới cấp quyền → nguồn thông tin có thẩm quyền → quyết định có giới hạn → điểm thực thi → bằng chứng kiểm chứng.**
+**Assets and threats → authorization boundary → authoritative information sources → bounded decision → enforcement points → verification evidence.**
 
-Bài học giúp bạn nhận diện ranh giới đó, đặc tả hành vi bảo vệ và kiểm tra cả đường thông thường, thay đổi quyền, lỗi phụ thuộc và phục hồi. Các hệ thống, tên vai trò và thời hạn trong bài là giả định.
+This lesson helps you identify that boundary, specify protective behavior, and test normal paths, permission changes, dependency failures, and recovery. The systems, role names, and timeframes in this lesson are hypothetical.
 
-## 2. Ranh giới tin cậy thay đổi thế nào?
+## 2. How do trust boundaries change?
 
-### 2.1. Vị trí mạng không phải toàn bộ căn cứ cấp quyền
+### 2.1. Network location is not the entire basis for authorization
 
-Mạng nội bộ, VPN, phân đoạn mạng và kênh mã hóa vẫn có ích. Chúng giới hạn đường tiếp cận hoặc bảo vệ giao tiếp. Tuy nhiên, các thuộc tính đó chưa tự trả lời:
+Internal networks, VPNs, network segmentation, and encrypted channels remain useful. They limit reachability or protect communication. However, those properties do not by themselves answer:
 
-- Người hoặc dịch vụ đang yêu cầu là ai?
-- Có quyền trên đối tượng cụ thể không?
-- Có được thực hiện hành động này không?
-- Quyền và trạng thái hiện tại còn hợp lệ không?
-- Dữ liệu trả về có nằm trong phạm vi được phép không?
+- Who is the requesting user or service?
+- Do they have permission on the specific object?
+- Are they allowed to perform this action?
+- Are the permissions and current state still valid?
+- Is the returned data within the permitted scope?
 
-Một cấu hình cho phép “mọi địa chỉ thuộc dải mạng nội bộ đọc kho” có thể cấp quyền cho cả tài khoản hoặc tiến trình không có nhu cầu nghiệp vụ. Cần xem xét danh tính và hành động, ngoài điều kiện kết nối.
+A configuration allowing "any address in the internal subnet to read the store" can grant access to accounts or processes with no business need. Identity and action must be evaluated in addition to connectivity conditions.
 
-### 2.2. Tin cậy có phạm vi và thời hạn
+### 2.2. Trust has scope and expiration
 
-Zero trust không có nghĩa không bao giờ tin bất kỳ thuộc tính nào. Hệ thống vẫn cần nguồn có thẩm quyền để xác nhận danh tính, quyền và dữ liệu. Điểm quan trọng là sự tin cậy phải có căn cứ, phạm vi và điều kiện.
+Zero trust does not mean never trusting any attribute. Systems still need authoritative sources to confirm identities, permissions, and data. The key point is that trust must have basis, scope, and conditions.
 
-Ví dụ:
+For example:
 
-- Có thể tin một nguồn định danh đã được kiểm chứng để biết người gọi là ai.
-- Vẫn cần nguồn quyền để biết người đó được đọc dự án nào.
-- Có thể tin nguồn đánh giá thiết bị cho một thời điểm.
-- Vẫn phải kiểm tra độ mới của tín hiệu và chính sách áp dụng.
-- Có thể tin danh tính worker.
-- Vẫn cần xác định tác vụ cụ thể có nằm trong phạm vi được ủy quyền không.
+- A verified identity source can be trusted to know who the caller is.
+- A permission source is still needed to know which projects that person may read.
+- A device-posture source can be trusted for a point in time.
+- Signal freshness and applicable policy must still be checked.
+- A worker identity can be trusted.
+- Whether the specific job falls within the authorized scope must still be determined.
 
-Không gắn nhãn “trusted” cho cả một đối tượng rồi suy ra mọi thuộc tính của nó đều được phép.
+Do not label an entire object "trusted" and then infer that all of its attributes are allowed.
 
-### 2.3. Boundary là quan hệ truy cập, không chỉ đường bao mạng
+### 2.3. A boundary is an access relationship, not just a network perimeter
 
-Một ranh giới có thể xuất hiện ở:
+A boundary can appear at:
 
-| Quan hệ | Điều phải đánh giá |
+| Relationship | What must be evaluated |
 |---|---|
-| Thiết bị người dùng → API | Danh tính, phiên, điều kiện thiết bị và quyền nghiệp vụ |
-| API → dịch vụ dữ liệu | Danh tính dịch vụ, ngữ cảnh người dùng, tài nguyên và hành động |
-| API → worker | Phạm vi ủy quyền, thời hạn và trạng thái tác vụ |
-| Dịch vụ → kho dữ liệu | Quyền thao tác, phạm vi dữ liệu và đường truy cập |
-| Người quản trị → nguồn chính sách | Thẩm quyền thay đổi, xác thực tăng cường và dấu vết |
-| Hệ thống → nhà cung cấp | Trách nhiệm, nguồn danh tính, dữ liệu và quyền được chia sẻ |
-| Phục hồi → mở lại dịch vụ | Tính hợp lệ của quyền, cấu hình và trạng thái hiện hành |
+| User device → API | Identity, session, device posture, and business permissions |
+| API → data service | Service identity, user context, resource, and action |
+| API → worker | Authorization scope, expiration, and job state |
+| Service → data store | Operation permissions, data scope, and access paths |
+| Administrator → policy source | Change authority, step-up authentication, and audit trail |
+| System → provider | Responsibilities, identity source, data, and shared permissions |
+| Recovery → reopening service | Validity of permissions, configurations, and current state |
 
-Trong hệ thống nhiều tenant, ranh giới tenant tồn tại dù dữ liệu ở cùng máy hoặc cùng cơ sở dữ liệu. Trong một ứng dụng nội bộ, ranh giới dự án hoặc phạm vi công việc cũng có thể là ranh giới logic.
+In a multi-tenant system, tenant boundaries exist even if data resides on the same machine or in the same database. In an internal application, project boundaries or work scopes can also be logical boundaries.
 
-### 2.4. Bảo vệ theo tài nguyên và hành động
+### 2.4. Protecting by resource and action
 
-Được vào ứng dụng không có nghĩa được đọc mọi dữ liệu. Được đọc không có nghĩa được sửa, xuất hoặc quản trị.
+Entering the application does not mean reading all data. Reading does not mean modifying, exporting, or administering.
 
-Cần phân biệt tối thiểu:
+At a minimum, distinguish:
 
-- Chủ thể: người dùng, dịch vụ, tác vụ hoặc vai trò được ủy quyền.
-- Tài nguyên: hồ sơ, tệp, tập dữ liệu, chức năng hoặc cấu hình.
-- Hành động: đọc, sửa, tải, xuất, phê duyệt hoặc thay quyền.
-- Phạm vi: dự án, tenant, nhóm đối tượng và tập trường.
-- Điều kiện: thời điểm, trạng thái quyền, điều kiện thiết bị và phê duyệt liên quan.
+- Subject: user, service, job, or authorized role.
+- Resource: record, file, dataset, function, or configuration.
+- Action: read, modify, download, export, approve, or change permissions.
+- Scope: project, tenant, object group, and field set.
+- Conditions: timestamp, permission state, device posture, and related approvals.
 
-Nội dung công khai đã được phê duyệt có thể cho phép đọc không cần danh tính. Quyền sửa và quản trị nội dung đó vẫn cần chính sách riêng. Không biến zero trust thành yêu cầu đăng nhập cho mọi nội dung bất kể mục đích.
+Approved public content may allow reading without an identity. Modifying and administering that content still requires a separate policy. Do not turn zero trust into requiring login for every piece of content regardless of purpose.
 
-## 3. Mô hình quyết định và thực thi quyền
+## 3. Decision and enforcement model
 
-### 3.1. Các vai trò logic
+### 3.1. Logical roles
 
-Có thể tách các chức năng sau để phân tích. Chúng có thể được triển khai chung hoặc riêng, tùy kiến trúc.
+The following functions can be separated for analysis. They may be deployed together or separately depending on the architecture.
 
-| Chức năng | Trách nhiệm |
+| Function | Responsibility |
 |---|---|
-| Policy Enforcement Point — PEP | Chặn, cho phép hoặc giới hạn hành động theo quyết định |
-| Policy Decision Point — PDP | Đánh giá yêu cầu với chính sách và ngữ cảnh |
-| Policy Information Point — PIP | Cung cấp thuộc tính hoặc tín hiệu từ nguồn có thẩm quyền |
-| Policy Administration Point — PAP | Quản lý việc tạo, phê duyệt và phát hành chính sách |
+| Policy Enforcement Point (PEP) | Block, allow, or restrict actions per decision |
+| Policy Decision Point (PDP) | Evaluate requests against policies and context |
+| Policy Information Point (PIP) | Provide attributes or signals from authoritative sources |
+| Policy Administration Point (PAP) | Manage policy creation, approval, and publishing |
 
-Tên gọi giúp phân công trách nhiệm; không bắt buộc mỗi chức năng là một sản phẩm hoặc một dịch vụ mạng riêng.
+Names help assign responsibility; each function is not required to be a separate product or network service.
 
 ```mermaid
 flowchart LR
-    S["Chủ thể yêu cầu"] --> E["PEP: thực thi quyền"]
-    E -->|"Hành động được phép"| R["Tài nguyên"]
-    E -->|"Yêu cầu quyết định"| D["PDP: đánh giá chính sách"]
-    D -->|"Quyết định có phạm vi"| E
-    I["PIP: nguồn thuộc tính và tín hiệu"] --> D
-    A["PAP: quản trị chính sách"] --> D
+    S["Requesting subject"] --> E["PEP: enforce permissions"]
+    E -->|"Permitted action"| R["Resource"]
+    E -->|"Request decision"| D["PDP: evaluate policy"]
+    D -->|"Scoped decision"| E
+    I["PIP: attribute and signal sources"] --> D
+    A["PAP: policy administration"] --> D
 ```
 
-Yêu cầu quan trọng là PEP nằm trên đường thực sự có thể tác động đến tài nguyên. Nếu có đường đến kho không qua kiểm soát tương đương, sơ đồ chưa chứng minh thuộc tính bảo vệ đầu cuối.
+An essential requirement is that the PEP lies on every path that can actually affect the resource. If a path to the store lacks equivalent controls, the diagram does not prove end-to-end protection properties.
 
-### 3.2. Đầu vào của một quyết định
+### 3.2. Inputs to a decision
 
-Một quyết định có thể cần:
+A decision may need:
 
-| Nhóm đầu vào | Ví dụ | Nguồn cần xác minh |
+| Input group | Example | Source to verify |
 |---|---|---|
-| Chủ thể | Danh tính, trạng thái phiên, phương thức xác thực | Nguồn định danh và quản lý phiên |
-| Phạm vi nghiệp vụ | Dự án, tenant, vai trò và nhiệm vụ được giao | Nguồn quyền có thẩm quyền |
-| Tài nguyên | Chủ sở hữu, mức phân loại, quan hệ với dự án | Hệ thống quản lý tài nguyên |
-| Hành động | Đọc, sửa, xuất hoặc quản trị | Giao diện và ngữ nghĩa phía máy chủ |
-| Thiết bị | Trạng thái quản lý, tín hiệu bảo vệ và thời điểm đánh giá | Nguồn đánh giá thiết bị được chấp thuận |
-| Ngữ cảnh | Thời gian, phê duyệt, trạng thái sự cố hoặc tín hiệu bất thường | Nguồn được xác định trong chính sách |
-| Chính sách | Phiên bản, phạm vi và thời điểm hiệu lực | Cơ chế quản trị, phát hành chính sách |
+| Subject | Identity, session state, authentication method | Identity and session management source |
+| Business scope | Project, tenant, roles, and assigned tasks | Authoritative permission source |
+| Resource | Owner, classification level, project relationship | Resource management system |
+| Action | Read, modify, export, or administer | Server-side interface and semantics |
+| Device | Management state, protection signals, and assessment timestamp | Approved device-posture source |
+| Context | Time, approvals, incident state, or anomaly signals | Sources defined in policy |
+| Policy | Version, scope, and effective timestamp | Policy governance and publishing mechanism |
 
-Không phải mọi hành động đều dùng mọi tín hiệu. Tổ chức cần xác định tín hiệu nào thực sự cần cho quyết định và cách xử lý khi thiếu hoặc quá cũ.
+Not every action uses every signal. The organization must identify which signals are genuinely needed for a decision and how to handle missing or stale ones.
 
-Địa chỉ IP có thể là một tín hiệu ngữ cảnh nhưng không tự là danh tính hay vai trò. Header từ máy khách cũng không tự chứng minh thiết bị được quản lý hoặc người dùng thuộc một nhóm.
+An IP address can be a context signal, but is not by itself an identity or role. Client headers also do not by themselves prove a device is managed or a user belongs to a group.
 
-### 3.3. Đầu ra phải có giới hạn
+### 3.3. Outputs must be bounded
 
-Một quyết định không nên chỉ là “cho phép toàn bộ phiên” nếu yêu cầu thực tế hẹp hơn. Cần biết:
+A decision should not merely be "allow the whole session" when the actual need is narrower. It must specify:
 
-- Chủ thể và tài nguyên áp dụng.
-- Hành động, tập đối tượng và tập trường được phép.
-- Điều kiện còn phải duy trì.
-- Thời hạn hoặc thời điểm cần đánh giá lại.
-- Phiên bản chính sách và nguồn căn cứ liên quan.
-- Nghĩa vụ bổ sung, như ghi sự kiện hoặc che trường.
+- Applicable subject and resource.
+- Permitted actions, object set, and field set.
+- Conditions that must remain satisfied.
+- Expiration or re-evaluation point.
+- Policy version and relevant evidentiary source.
+- Additional obligations, such as logging events or masking fields.
 
-Ví dụ, cho phép xem trạng thái tài liệu không tự cho phép tải bản gốc hoặc xuất toàn bộ thư mục.
+For example, permitting viewing document status does not inherently permit downloading the original or exporting the whole folder.
 
-### 3.4. Đánh giá lại theo sự kiện và hành động
+### 3.4. Re-evaluating on events and actions
 
-Zero trust không tự yêu cầu xác thực đa yếu tố lại cho mỗi gói tin. Cần chọn thời điểm đánh giá phù hợp với tài nguyên, hành động và rủi ro.
+Zero trust does not inherently require multi-factor authentication on every packet. Choose evaluation points matching the resource, action, and risk.
 
-Các thời điểm có thể gồm:
+Points may include:
 
-- Bắt đầu phiên hoặc yêu cầu.
-- Thực hiện hành động nhạy cảm.
-- Tác vụ nền bắt đầu xử lý.
-- Quyền, thiết bị hoặc chính sách thay đổi.
-- Đến hạn của quyết định hoặc thông tin lưu đệm.
-- Trước khi mở lại dữ liệu sau phục hồi.
+- Start of a session or request.
+- Performing a sensitive action.
+- Background job starting execution.
+- Permission, device, or policy changes.
+- Expiration of a decision or cached entry.
+- Before reopening data after recovery.
 
-Thiết kế phải nêu rõ việc gì được kiểm tra lại và giới hạn thời gian quyền cũ còn dùng được.
+The design must specify what is re-checked and bound how long old permissions remain usable.
 
-## 4. Những thuộc tính cần bảo đảm tại boundary
+## 4. Properties to guarantee at boundaries
 
-### 4.1. Danh tính không thay cho quyền
+### 4.1. Identity does not substitute for permission
 
-Một token hợp lệ hoặc một kênh đã xác thực chỉ hỗ trợ nhận diện bên gọi theo phạm vi giao thức. Hệ thống vẫn cần quyền trên tài nguyên và hành động cụ thể.
+A valid token or authenticated channel only establishes the caller's identity within protocol scope. The system still needs permissions on the specific resource and action.
 
-Tương tự, xác thực dịch vụ không tự cho phép dịch vụ đọc mọi dữ liệu có thể tiếp cận về mặt kỹ thuật.
+Similarly, service authentication does not automatically allow a service to read all technically reachable data.
 
-### 4.2. Quyền tối thiểu và ngữ cảnh ủy quyền
+### 4.2. Least privilege and delegation context
 
-Khi dịch vụ thực hiện thay người dùng, cần phân biệt:
+When a service acts on behalf of a user, distinguish:
 
-- Dịch vụ nào đang thực hiện?
-- Người dùng hoặc quy trình nào khởi tạo?
-- Được làm gì trên dữ liệu nào?
-- Căn cứ và thời hạn còn hợp lệ không?
+- Which service is executing?
+- Which user or process initiated?
+- What may be done on which data?
+- Are the basis and expiration still valid?
 
-Worker không nên dùng quyền kỹ thuật rộng để biến mọi tham chiếu trong thông điệp thành quyền nghiệp vụ.
+A worker should not use broad technical rights to turn every reference in a message into a business permission.
 
-### 4.3. Không có đường đi vòng
+### 4.3. No bypass paths
 
-Cần kiểm tra API, đường tải, truy vấn trực tiếp, công cụ quản trị, bản sao đọc, tác vụ nền và phục hồi. Các đường có thể dùng cơ chế khác nhau nhưng phải giữ thuộc tính bảo vệ tương ứng.
+Check APIs, download paths, direct queries, admin tools, read replicas, background jobs, and recovery. Paths may use different mechanisms, but must preserve corresponding protection properties.
 
-Một gateway được cấu hình tốt chưa đủ nếu kho dữ liệu vẫn cho người dùng đọc trực tiếp ngoài phạm vi.
+A well-configured gateway is insufficient if the data store still lets users read directly out of scope.
 
-### 4.4. Quan sát được quyết định và sai lệch
+### 4.4. Observability of decisions and drift
 
-Cần biết ai yêu cầu, tài nguyên nào, hành động gì, kết quả và chính sách nào đã được dùng. Log không được trở thành bản sao đầy đủ của dữ liệu nhạy cảm.
+It is necessary to know who requested, which resource, which action, the outcome, and which policy was used. Logs must not become full copies of sensitive data.
 
-Quan sát hỗ trợ điều tra và điều chỉnh chính sách, nhưng không thay cho kiểm soát phòng ngừa. “Không có cảnh báo” cũng chưa chứng minh không có vi phạm nếu cơ chế phát hiện chưa được xác minh.
+Observability supports investigation and policy tuning, but does not replace preventive controls. "No alerts" also does not prove no violations occurred if detection mechanisms are unverified.
 
-## 5. Tình huống minh họa: cổng tài liệu nội bộ
+## 5. Illustrative scenario: internal document portal
 
-### 5.1. Bối cảnh và phân loại
+### 5.1. Context and classification
 
-Một tổ chức quản lý tài liệu theo dự án. Nhân viên làm việc tại văn phòng hoặc từ xa. Dịch vụ có API đọc, tải, xuất và worker xử lý nền.
+An organization manages documents by project. Employees work from the office or remotely. The service has read, download, and export APIs plus background processing workers.
 
-Tài liệu được chia theo quy ước minh họa:
+Documents are classified by illustrative convention:
 
-- **Công khai:** chỉ phiên bản đã được duyệt công bố.
-- **Nội bộ:** người có danh tính hợp lệ và quyền trên dự án mới được đọc.
-- **Hạn chế:** ngoài quyền dự án, cần đáp ứng điều kiện bổ sung được xác định trong chính sách.
+- **Public:** only versions approved for publication.
+- **Internal:** only people with valid identity and project permissions may read.
+- **Restricted:** in addition to project permissions, additional conditions defined in policy must be satisfied.
 
-Chủ sở hữu dữ liệu phê duyệt mục đích, tập trường, vai trò và nhóm người được sử dụng. Nhóm nền tảng và ứng dụng chịu trách nhiệm kỹ thuật theo phân công.
+Data owners approve purpose, field sets, roles, and authorized user groups. Platform and application teams hold technical responsibilities as assigned.
 
-Các nhãn này là quy ước của tình huống, không tự mang ý nghĩa của một hệ thống phân loại pháp lý.
+These labels are scenario conventions, not inherently carrying legal classification meaning.
 
-### 5.2. Kiến trúc và các boundary
+### 5.2. Architecture and boundaries
 
 ```mermaid
 flowchart LR
-    U["Thiết bị nhân viên"] --> A["API truy cập: PEP"]
-    A --> S["Dịch vụ tài liệu: PEP"]
-    S --> M[("Metadata và phạm vi dự án")]
-    S --> F[("Kho tệp")]
-    S --> Q[("Hàng đợi")]
-    Q --> W["Worker: kiểm tra phạm vi"]
+    U["Employee device"] --> A["Access API: PEP"]
+    A --> S["Document service: PEP"]
+    S --> M[("Metadata and project scope")]
+    S --> F[("File store")]
+    S --> Q[("Queue")]
+    Q --> W["Worker: scope check"]
     W --> M
     W --> F
-    S --> L[("Log kiểm toán")]
+    S --> L[("Audit log")]
     W --> L
 ```
 
-Sơ đồ mô tả quan hệ sử dụng chính. Nguồn danh tính, chính sách, tín hiệu thiết bị và đường quản trị được phân tích riêng theo mô hình quyết định ở phần trước. Kiến trúc thực tế cần thể hiện cả các đường phản hồi, cấu hình, sao lưu và phục hồi liên quan.
+The diagram depicts primary usage relationships. Identity sources, policies, device signals, and administrative paths are analyzed separately per the decision model above. Real architecture must also reflect related response paths, configurations, backups, and recovery.
 
-| Boundary | Quyết định cần thực hiện |
+| Boundary | Decision to enforce |
 |---|---|
-| Thiết bị → API | Danh tính, phiên, hành động, điều kiện thiết bị và quyền ban đầu |
-| API → dịch vụ tài liệu | Danh tính dịch vụ và quyền nghiệp vụ trên tài nguyên cụ thể |
-| Dịch vụ → worker | Người khởi tạo, phạm vi ủy quyền, thời hạn và trạng thái tác vụ |
-| Dịch vụ hoặc worker → kho | Danh tính được phép, thao tác và phạm vi dữ liệu |
-| Quản trị → chính sách | Thẩm quyền thay đổi, xác thực tăng cường và bằng chứng |
-| Phục hồi → mở dữ liệu | Chính sách hợp lệ và quyền hiện hành trước khi phục vụ |
+| Device → API | Identity, session, action, device posture, and initial permissions |
+| API → document service | Service identity and business permissions on the specific resource |
+| Service → worker | Initiator, authorization scope, expiration, and job state |
+| Service or worker → store | Permitted identity, operation, and data scope |
+| Administration → policy | Change authority, step-up auth, and evidence |
+| Recovery → opening data | Valid policy and current permissions before serving |
 
-### 5.3. Chính sách truy cập minh họa
+### 5.3. Illustrative access policy
 
-| Hành động | Điều kiện được chọn trong tình huống |
+| Action | Conditions chosen in the scenario |
 |---|---|
-| Đọc phiên bản tài liệu công khai | Đúng phiên bản đã duyệt; quyền sửa và quản trị vẫn tách riêng |
-| Đọc tài liệu nội bộ | Danh tính hợp lệ, có quyền đọc trong dự án và tài liệu thuộc phạm vi đó |
-| Đọc tài liệu Hạn chế | Các điều kiện đọc nội bộ cùng tín hiệu thiết bị được quản lý, được nguồn có thẩm quyền xác nhận không quá 15 phút |
-| Xuất tài liệu Hạn chế | Có quyền xuất riêng, đủ điều kiện thiết bị và bằng chứng xác thực đa yếu tố trong 10 phút gần nhất |
-| Thay đổi chính sách quyền | Vai trò quản trị được cấp, xác thực tăng cường, phê duyệt theo phạm vi và dấu vết |
-| Worker xử lý thay người dùng | Danh tính dịch vụ hợp lệ và quyết định ủy quyền cho đúng người khởi tạo, tài nguyên, hành động, thời hạn |
+| Read public document version | Exact approved version; edit and admin rights remain separate |
+| Read Internal document | Valid identity, project read permission, and document within that scope |
+| Read Restricted document | Internal read conditions plus managed-device signal verified by an authoritative source no older than 15 minutes |
+| Export Restricted document | Separate export permission, device posture met, and MFA evidence within the last 10 minutes |
+| Change permission policy | Granted admin role, step-up authentication, scoped approval, and audit trail |
+| Worker acting for user | Valid service identity and authorization decision for exact initiator, resource, action, and expiration |
 
-Các mốc 15 phút và 10 phút là giả định. Chúng không phải quy tắc mặc định của zero trust.
+The 15-minute and 10-minute marks are hypothetical. They are not default rules of zero trust.
 
-Nếu tín hiệu bắt buộc đã hết hiệu lực khi worker chạy, worker không được tái sử dụng nó vô thời hạn. Tác vụ phải lấy căn cứ mới hoặc chuyển sang trạng thái chờ, từ chối theo chính sách đã định nghĩa. Việc này có thể ảnh hưởng trải nghiệm và thời gian xử lý, nên cần được thiết kế từ đầu.
+If a mandatory signal has expired when the worker runs, the worker must not reuse it indefinitely. The job must fetch fresh basis, transition to waiting, or deny per defined policy. This can affect user experience and processing time, so it must be designed from the start.
 
-### 5.4. Những kịch bản đe dọa chính
+### 5.4. Key threat scenarios
 
-1. Nhân viên thuộc dự án A đổi mã tài liệu để đọc dự án B.
-2. Tài khoản ở trong VPN được cấp quyền rộng mà thiếu kiểm tra đối tượng.
-3. Máy khách tự khai trạng thái thiết bị tốt hoặc vai trò xuất.
-4. Worker dùng quyền lưu trữ để xử lý tham chiếu ngoài quyền người khởi tạo.
-5. Quyết định lưu đệm vẫn cho phép sau khi quyền hoặc trạng thái thiết bị đổi.
-6. Người dùng đọc kho trực tiếp, bỏ qua PEP.
-7. Phục hồi cấu hình cũ làm sống lại quyền hoặc tác vụ đã bị thu hồi.
+1. An employee in project A changes a document ID to read project B.
+2. An account on VPN receives broad permissions without object checks.
+3. Client self-asserts healthy device status or export role.
+4. Worker uses storage permissions to process references outside the initiator's rights.
+5. Cached decisions continue allowing after permissions or device state change.
+6. Users read the store directly, bypassing the PEP.
+7. Restoring old configuration revives revoked permissions or jobs.
 
-Mô hình cần xác định điều kiện và bằng chứng cho từng kịch bản; không mặc định chúng đã xảy ra.
+The model must identify conditions and evidence for each scenario; do not assume they have already occurred.
 
-## 6. Yêu cầu bảo mật có thể kiểm chứng
+## 6. Verifiable security requirements
 
-Có thể đặc tả theo khuôn:
+Specify using the template:
 
-> Với [boundary, tài nguyên và hành động], khi [điều kiện], [thành phần] phải [hành vi]. Giới hạn là [phạm vi hoặc thời gian]. Khi thiếu căn cứ, phải [phản ứng]. Bằng chứng gồm [đầu ra], đạt khi [kết quả].
+> At [boundary, resource, and action], when [condition], [component] must [behavior]. Limit is [scope or time]. When basis is missing, it must [response]. Evidence includes [outputs], passing when [outcome].
 
-### 6.1. Danh tính và nguồn ngữ cảnh
+### 6.1. Identity and context sources
 
-**ZT-ID-01 — Kiểm chứng danh tính.** API và dịch vụ phải kiểm chứng phiên hoặc thông tin xác thực theo giao thức được chọn, gồm nguồn có thẩm quyền, đối tượng nhận, hiệu lực và tính xác thực phù hợp. Danh tính dịch vụ phải được xác minh riêng với danh tính người dùng được ủy quyền.
+**ZT-ID-01 — Identity verification.** The API and services must verify sessions or credentials per chosen protocol, including authoritative issuer, audience, validity, and appropriate authenticity. Service identities must be verified separately from delegated user identities.
 
-**Kiểm chứng:** thử phiên hết hiệu lực, sai nguồn hoặc sai đối tượng nhận, danh tính dịch vụ không được phép và trường vai trò tự khai. Không được cấp quyền chỉ vì kết nối đến từ mạng nội bộ.
+**Verification:** test expired sessions, wrong issuer or wrong audience, unauthorized service identities, and self-asserted role fields. Do not grant permissions merely because the connection arrives from an internal network.
 
-**ZT-CONTEXT-01 — Tín hiệu có nguồn và độ mới.** Quyền dự án, phân loại tài liệu và tín hiệu thiết bị phải lấy từ nguồn được chỉ định. Với tài liệu Hạn chế, tín hiệu thiết bị quá 15 phút hoặc không xác minh được nguồn không đáp ứng điều kiện. Trường từ máy khách không được tự thay thế nguồn đó.
+**ZT-CONTEXT-01 — Signals with provenance and freshness.** Project permissions, document classification, and device posture signals must come from designated sources. For Restricted documents, device signals older than 15 minutes or from unverified sources do not meet conditions. Client fields must not substitute for those sources.
 
-**Kiểm chứng:** giả lập tín hiệu thiếu, cũ, không hợp lệ và giá trị do máy khách sửa. Đối chiếu phản ứng với chính sách từng hành động.
+**Verification:** simulate missing, stale, invalid signals, and client-modified values. Compare responses against per-action policies.
 
-Tín hiệu thiết bị là một căn cứ quyết định có giới hạn. Một báo cáo tốt chưa chứng minh thiết bị không thể bị xâm phạm.
+Device signals are a bounded decision basis. A healthy report does not prove a device cannot be compromised.
 
-### 6.2. Quyền theo tài nguyên và chống đường đi vòng
+### 6.2. Resource-level permissions and anti-bypass
 
-**ZT-AUTHZ-01 — Kiểm tra hành động và phạm vi.** Mỗi thao tác đọc, sửa, tải, xuất hoặc quản trị phải kiểm tra chủ thể, hành động, dự án, đối tượng và tập dữ liệu liên quan. Quyền đọc không bao gồm xuất hoặc sửa. Trường mới không tự xuất hiện trong đầu ra.
+**ZT-AUTHZ-01 — Action and scope checks.** Every read, modify, download, export, or admin operation must check subject, action, project, object, and related dataset. Read permission does not include export or modify. New fields do not automatically appear in outputs.
 
-**Kiểm chứng:** dùng dự án A và B với dữ liệu giả định; thử đổi mã, yêu cầu theo lô, quan hệ mở rộng, quyền chỉ đọc và tập trường ngoài phép. Kiểm tra nội dung phản hồi, không chỉ trạng thái trên giao diện.
+**Verification:** use projects A and B with synthetic data; test ID swapping, batch requests, extended relationships, read-only permissions, and disallowed field sets. Inspect response contents, not just UI state.
 
-**ZT-ENFORCE-01 — Mọi đường tác động đều có kiểm soát tương ứng.** Kho tệp và metadata chỉ nhận thao tác từ danh tính, đường kết nối được phép. Người dùng không có đường trực tiếp bỏ qua chính sách của thiết kế. Đường quản trị, bản sao đọc và công cụ hỗ trợ phải có phạm vi quyền riêng.
+**ZT-ENFORCE-01 — Every impact path has corresponding controls.** The file store and metadata store only accept operations from permitted identities and connection paths. Users have no direct path bypassing the design's policies. Admin paths, read replicas, and support tools must have separate permission scopes.
 
-**Kiểm chứng:** thử các danh tính người dùng, API, worker và quản trị trên từng đường đã kiểm kê. Một kết quả đúng tại gateway không đủ kết luận kho đã được bảo vệ.
+**Verification:** test user, API, worker, and admin identities on every inventoried path. A passing result at the gateway is insufficient to conclude the store is protected.
 
-### 6.3. Ủy quyền cho dịch vụ và tác vụ nền
+### 6.3. Delegation to services and background jobs
 
-**ZT-DELEGATE-01 — Không thay quyền người dùng bằng quyền dịch vụ.** Tác vụ phải ràng buộc người khởi tạo, dự án, tài nguyên, hành động, phiên bản dữ liệu cần thiết, mã tác vụ và thời hạn. Worker xác minh nguồn và ngữ cảnh trước khi thực hiện; quyết định hết hạn hoặc thiếu tín hiệu bắt buộc không được mặc định cho phép.
+**ZT-DELEGATE-01 — Do not substitute service rights for user rights.** Jobs must bind initiator, project, resource, action, required data version, job ID, and expiration. The worker verifies source and context before execution; expired decisions or missing mandatory signals must not default to allow.
 
-**Kiểm chứng:** thử tham chiếu ngoài dự án, sửa phạm vi sau khi xếp hàng, nguồn tác vụ không hợp lệ, nhận lặp và tín hiệu đã quá hạn. Kiểm tra dữ liệu thực sự được đọc, tạo và trả về.
+**Verification:** test out-of-project references, modifying scope after queuing, invalid job sources, redelivery, and expired signals. Check what data is actually read, created, and returned.
 
-Quyền lưu trữ rộng của worker không làm mọi thông điệp trong hàng đợi trở thành yêu cầu hợp lệ.
+Broad storage permissions on the worker do not make every message in the queue a valid request.
 
-### 6.4. Thời hạn quyết định, lưu đệm và thu hồi
+### 6.4. Decision expiration, caching, and revocation
 
-**ZT-POLICY-01 — Quyết định có phiên bản và giới hạn.** PEP phải biết phạm vi và phiên bản chính sách của quyết định đang dùng. Trong tình huống, quyết định lưu đệm có thời hạn tối đa 60 giây và không được vượt quá hạn còn lại của phiên, phê duyệt hoặc tín hiệu bắt buộc.
+**ZT-POLICY-01 — Versioned and bounded decisions.** PEPs must know the scope and policy version of decisions in use. In the scenario, cached decisions expire in at most 60 seconds and must not exceed remaining validity of the session, approval, or mandatory signals.
 
-Khóa lưu đệm phải phân biệt các thuộc tính ảnh hưởng quyết định, gồm chủ thể, hành động, tài nguyên, phạm vi và ngữ cảnh liên quan. Quyết định cho một tài liệu không được tự dùng cho tài liệu khác.
+Cache keys must distinguish attributes affecting decisions, including subject, action, resource, scope, and relevant context. A decision for one document must not apply to another document.
 
-**Kiểm chứng:** thử thay tài nguyên, hành động, dự án, phiên bản chính sách và độ mới tín hiệu trong khi còn bản lưu đệm. Bản quá hạn không được tự gia hạn bằng nguồn cũ.
+**Verification:** test changing resource, action, project, policy version, and signal freshness while cached entries exist. Expired entries must not auto-renew from stale sources.
 
-**ZT-REVOKE-01 — Giới hạn quyền cũ cho hành động mới.** Trong tối đa 5 phút từ khi hệ thống quản lý quyền tiếp nhận quyết định thu hồi hợp lệ, các yêu cầu mới và tác vụ mới bắt đầu không được cấp theo quyền cũ, kể cả dùng phiên hoặc token đã tồn tại.
+**ZT-REVOKE-01 — Bounding old permissions for new actions.** Within at most 5 minutes from when the permission management system receives a valid revocation decision, new requests and newly started jobs must not be granted under old permissions, even using existing sessions or tokens.
 
-Tình huống chọn cho phép lần tải đã được chấp nhận hoàn tất trong phạm vi ban đầu. Phần rủi ro của dữ liệu đang truyền hoặc đã nhận được ghi riêng; yêu cầu này không được diễn giải thành khả năng thu hồi mọi bản đã tải.
+The scenario chooses to let already-accepted downloads finish within their initial scope. Residual risk of in-transit or received data is documented separately; this requirement must not be interpreted as an ability to recall already-downloaded copies.
 
-**Kiểm chứng:** thu hồi khi tác vụ chờ và sau khi tệp đã tạo; thử yêu cầu mới bằng phiên cũ, kiểm tra mọi PEP cùng các mốc cập nhật. Đo đầu cuối, không chỉ nhìn thời hạn bộ nhớ đệm.
+**Verification:** revoke while jobs are queued and after files are created; test new requests with old sessions, check every PEP and update milestones. Measure end-to-end, not just cache TTL.
 
-### 6.5. Quan sát và quản trị chính sách
+### 6.5. Observability and policy administration
 
-**ZT-AUDIT-01 — Truy vết quyết định quan trọng.** Đọc tài liệu Hạn chế, xuất, thay quyền, tạo hoặc từ chối tác vụ phải có sự kiện với mã liên kết, danh tính, tài nguyên phù hợp, hành động, thời điểm, kết quả và phiên bản chính sách khi liên quan. Không ghi token, toàn bộ tài liệu hoặc dữ liệu thiết bị không cần thiết.
+**ZT-AUDIT-01 — Tracing critical decisions.** Reading Restricted documents, exporting, changing permissions, and creating or denying jobs must emit events with correlation ID, identity, relevant resource, action, timestamp, outcome, and policy version when relevant. Do not log tokens, entire documents, or unnecessary device data.
 
-Quyền sửa hoặc xóa log phải được phân công riêng. Nguồn gửi không được tự giả danh chủ thể bằng dữ liệu chưa xác minh.
+Permissions to edit or delete logs must be assigned separately. Senders must not spoof subjects using unverified data.
 
-**Kiểm chứng:** sinh chuỗi sự kiện hợp lệ, từ chối và lỗi; đối chiếu dữ liệu được ghi, khả năng liên kết và quyền kho log.
+**Verification:** generate valid, denied, and failed event sequences; inspect logged data, correlation capability, and log-store permissions.
 
-**ZT-ADMIN-01 — Bảo vệ nguồn quyết định.** Chỉ vai trò được cấp mới được thay nguồn danh tính, chính sách, khóa kiểm chứng hoặc quyền quản trị. Thay đổi phải có lý do, phiên bản, phê duyệt phù hợp và dấu vết. Không dùng tài khoản quản trị chung để thay cho danh tính có thể truy vết.
+**ZT-ADMIN-01 — Protecting decision sources.** Only granted roles may alter identity sources, policies, verification keys, or admin rights. Changes must have rationale, versioning, appropriate approvals, and audit trails. Do not use shared admin accounts in place of traceable identities.
 
-**Kiểm chứng:** thử vai trò không được phép, thay chính sách ngoài phạm vi và phát hành phiên bản không hợp lệ. Kiểm tra cả đường quản trị trực tiếp và cơ chế hoàn tác.
+**Verification:** test unauthorized roles, out-of-scope policy changes, and publishing invalid versions. Check both direct admin paths and rollback mechanisms.
 
-### 6.6. Phục hồi không khôi phục quyền mặc định
+### 6.6. Recovery without restoring default permissions
 
-**ZT-RECOVER-01 — Xác minh trạng thái trước mở dịch vụ.** Sau phục hồi, phải đối chiếu nguồn chính sách hợp lệ về quyền hiện hành, trạng thái thu hồi, hủy và hết hạn trước khi mở tài liệu hoặc chạy lại tác vụ. Nếu chưa đủ căn cứ, không tự cấp theo cấu hình cũ.
+**ZT-RECOVER-01 — Verifying state before reopening services.** After recovery, reconcile current permissions, revocations, cancellations, and expirations against valid policy sources before opening documents or re-running jobs. If basis is insufficient, do not automatically grant under old configurations.
 
-**Kiểm chứng:** phục hồi bản sao trước thời điểm thu hồi, hủy hoặc đổi dự án; thử phiên, tác vụ và đường tải cũ. Ghi rõ nguồn trạng thái hiện hành và điều kiện mở lại dịch vụ.
+**Verification:** restore a backup from before a revocation, cancellation, or project change; test old sessions, jobs, and download paths. Document current-state sources and conditions for reopening the service.
 
-## 7. Phân bổ kiểm soát xuyên suốt luồng
+## 7. Allocating controls across the flow
 
-Một thuộc tính đầu cuối thường cần nhiều nơi cùng thực hiện:
+An end-to-end property usually requires coordination across multiple places:
 
-| Thuộc tính | Phần việc cần phối hợp |
+| Property | Coordinated work |
 |---|---|
-| Chỉ đọc đúng phạm vi | Nguồn danh tính, nguồn quyền, metadata tài nguyên, PEP tại API và đường dữ liệu |
-| Tín hiệu còn hợp lệ | Nguồn cung cấp, mốc thời gian, bộ nhớ đệm, quyết định và điểm sử dụng |
-| Worker không vượt quyền | Nguồn tạo tác vụ, ràng buộc phạm vi, chính sách lúc chạy và quyền lưu trữ |
-| Thu hồi đúng hạn | Tiếp nhận quyết định, phân phối, hết hạn quyết định cũ và thực thi trên mọi đường |
-| Có bằng chứng | Sự kiện tại thành phần, liên kết yêu cầu và bảo vệ kho log |
-| Phục hồi giữ chính sách | Khôi phục phụ thuộc, đối chiếu quyền và kiểm tra trước khi mở dữ liệu |
+| Read only within scope | Identity source, permission source, resource metadata, PEPs at API and data paths |
+| Signals remain valid | Providers, timestamps, caches, decisions, and consumption points |
+| Worker stays within permissions | Job creator, scope binding, runtime policy checks, and storage rights |
+| Timely revocation | Decision receipt, propagation, stale-decision expiration, and enforcement on all paths |
+| Evidentiary trail | Component events, request correlation, and log-store protection |
+| Recovery preserves policies | Dependency restoration, permission reconciliation, and pre-open checks |
 
-Không nhất thiết gọi một PDP từ xa ở mọi bước. Có thể dùng logic cục bộ hoặc quyết định có thời hạn, nhưng phải chứng minh tính xác thực, phạm vi, độ mới và khả năng đáp ứng thu hồi.
+Calling a remote PDP at every step is not mandatory. Local logic or time-bounded decisions can be used, provided authenticity, scope, freshness, and revocation compliance are proven.
 
-Các lớp kiểm soát cùng dựa trên một thuộc tính chưa xác minh không tự tạo nhiều lớp bảo vệ độc lập.
+Control layers relying on the same unverified attribute do not create independent protective layers.
 
-## 8. Xử lý lỗi và cân bằng với sẵn sàng
+## 8. Error handling and balancing with availability
 
-### 8.1. Không dùng “cho phép khi lỗi” làm phương án mặc định
+### 8.1. Do not use "fail-open" as the default
 
-Nếu hệ thống không lấy được chính sách rồi cho phép mọi yêu cầu nội bộ, boundary đã mất tác dụng đúng lúc phụ thuộc gặp vấn đề.
+If the system fails to fetch policy and allows all internal requests, the boundary loses effect precisely when dependencies have issues.
 
-Cần đặc tả hành vi theo từng tình huống:
+Specify behavior per situation:
 
-| Tình huống | Phản ứng cần xác định |
+| Situation | Response to define |
 |---|---|
-| Nguồn danh tính không sẵn sàng | Phiên nào còn đủ căn cứ để dùng, khi nào phải dừng; không tự tạo danh tính hoặc bỏ xác minh |
-| PDP không sẵn sàng | Chỉ dùng quyết định lưu đệm còn hợp lệ trong phạm vi được phép; hết hạn thì không cấp quyền mới theo quyết định đó |
-| Tín hiệu thiết bị thiếu hoặc cũ | Không coi là tín hiệu tốt; thực hiện chính sách của hành động, gồm chờ, từ chối hoặc quy trình bổ sung đã duyệt |
-| Cập nhật thu hồi bị gián đoạn | Không tiếp tục cấp nếu không còn bảo đảm giới hạn thu hồi đã cam kết |
-| Metadata tài nguyên không xác minh được | Không tự coi tài nguyên là công khai hoặc thuộc phạm vi người gọi |
-| Đích log từ xa gặp lỗi | Áp dụng phương án ghi bền vững hoặc hạn chế thao tác theo chính sách; không âm thầm mất dấu vết bắt buộc |
-| Phiên bản chính sách không hợp lệ | Từ chối áp dụng và xử lý sai lệch; không tự chọn một bản tùy ý |
+| Identity source unavailable | Which sessions still have sufficient basis to use, when to stop; do not invent identities or skip verification |
+| PDP unavailable | Use only still-valid cached decisions within permitted scope; once expired, grant no new permissions under that decision |
+| Device signal missing or stale | Do not treat as healthy; enforce action policy, including waiting, denying, or approved supplemental workflows |
+| Revocation updates interrupted | Stop granting if committed revocation bounds can no longer be guaranteed |
+| Resource metadata unverifiable | Do not treat resource as public or within caller's scope |
+| Remote log destination failing | Apply durable logging fallback or restrict operations per policy; do not silently lose mandatory trails |
+| Invalid policy version | Refuse to apply and handle drift; do not pick an arbitrary version |
 
-Một quyết định lưu đệm “mới” vẫn có thể sai nếu nguồn phía sau đã quá cũ. Cần xem tính phù hợp của cả chuỗi nguồn, không chỉ thời gian lưu tại PEP.
+A "fresh" cached decision can still be wrong if upstream sources are stale. Evaluate freshness across the entire source chain, not just cache duration at the PEP.
 
-### 8.2. Thiết kế để giảm gián đoạn
+### 8.2. Designing to reduce disruption
 
-Có thể sử dụng dự phòng, phân phối chính sách, kiểm chứng cục bộ, lưu đệm có thời hạn và phục hồi phụ thuộc. Mỗi phương án cần được đánh giá về:
+Redundancy, policy distribution, local verification, bounded caching, and dependency recovery can be used. Evaluate each option for:
 
-- Tính xác thực và phiên bản của chính sách.
-- Độ mới của các thuộc tính bắt buộc.
-- Thời gian thu hồi đầu cuối.
-- Hành vi khi mạng bị phân tách.
-- Khả năng quan sát trạng thái không nhất quán.
-- Phạm vi chức năng còn được phép phục vụ.
+- Policy authenticity and versioning.
+- Freshness of mandatory attributes.
+- End-to-end revocation time.
+- Behavior under network partitions.
+- Observability of inconsistent states.
+- Scope of functions still allowed to serve.
 
-Không cần làm mọi chức năng dừng cùng nhau. Ví dụ, bản tài liệu công khai đã duyệt có thể có chính sách phục vụ riêng, trong khi hành động đọc tài liệu Hạn chế không đủ tín hiệu phải bị chặn.
+Not all functions need to stop together. For example, approved public documents may have a separate serving policy while reading Restricted documents lacking signals must be blocked.
 
-### 8.3. Truy cập khẩn cấp có boundary riêng
+### 8.3. Emergency access has its own boundary
 
-Một quy trình khẩn cấp có thể cần thiết để khôi phục hệ thống. Nó phải được thiết kế trước, thay vì trở thành cách tắt mọi PEP.
+An emergency procedure may be needed to restore the system. It must be designed beforehand rather than becoming a way to turn off all PEPs.
 
-Một đặc tả minh họa:
+An illustrative specification:
 
-> Chỉ vai trò xử lý sự cố được chỉ định mới được kích hoạt quyền khẩn cấp qua cơ chế xác minh đã duyệt. Mỗi lần phải gắn với mã sự cố, danh tính, lý do, tập tài nguyên và thời điểm hết hiệu lực. Quyền tối đa 30 phút, có dấu vết và thông báo; một người có thẩm quyền độc lập với người sử dụng phải hoàn tất rà soát trong 24 giờ từ lúc kích hoạt.
+> Only designated incident-response roles may activate emergency privileges via approved verification mechanisms. Each activation must bind to an incident ID, identity, rationale, resource set, and expiration timestamp. Privileges last at most 30 minutes, with audit trail and notification; an authorized person independent of the user must complete review within 24 hours of activation.
 
-Cần kiểm chứng nguồn xác minh, tự hết hạn, phạm vi và khả năng quan sát cả khi phụ thuộc chính không sẵn sàng. Quyền khẩn cấp không tự cho phép vượt mọi giới hạn dữ liệu hoặc nghĩa vụ bắt buộc.
+Verify authentication sources, auto-expiration, scope, and observability even when primary dependencies are unavailable. Emergency rights do not automatically permit bypassing all data limits or mandatory obligations.
 
-### 8.4. Bảo vệ đường quản trị và nguồn ngữ cảnh
+### 8.4. Protecting admin paths and context sources
 
-Một nguồn chính sách hoặc đánh giá thiết bị bị thay trái phép có thể làm nhiều quyết định cùng sai. Vì vậy, cần xét:
+An unauthorized change to a policy or device-assessment source can corrupt many decisions at once. Thus, examine:
 
-- Ai được thay nguồn thẩm quyền và cấu hình kiểm chứng.
-- Ai được phát hành, hoàn tác hoặc xóa chính sách.
-- Cách phát hiện cấu hình khác với bản đã duyệt.
-- Khả năng một quản trị viên tự mở quyền cho mình.
-- Tính toàn vẹn, độ mới và trách nhiệm của nguồn tín hiệu.
+- Who can alter authoritative sources and verification configs.
+- Who can publish, roll back, or delete policies.
+- How configs differing from approved versions are detected.
+- Whether an administrator can self-open permissions.
+- Integrity, freshness, and accountability of signal sources.
 
-Hoàn tác chính sách không được tự phục hồi tư cách thành viên hoặc quyền đã bị thu hồi chỉ vì chúng có trong trạng thái cũ. Cần phân biệt cấu hình được hoàn tác và trạng thái quyền hiện hành.
+Rolling back a policy must not restore revoked memberships or permissions merely because they existed in old state. Distinguish rolled-back configuration from current permission state.
 
-### 8.5. Giới hạn thu thập ngữ cảnh
+### 8.5. Limiting context collection
 
-Tín hiệu thiết bị, vị trí và hành vi có thể là dữ liệu nhạy cảm. Chỉ thu thập những thuộc tính cần cho chính sách, xác định người quản lý, người được đọc và thời hạn lưu.
+Device, location, and behavioral signals can be sensitive data. Collect only attributes needed for policy, identifying controllers, authorized readers, and retention periods.
 
-Không cần đưa toàn bộ dữ liệu thiết bị vào mỗi yêu cầu hoặc mọi log. Có thể dùng tham chiếu, kết quả thuộc tính và mốc thời gian phù hợp, miễn là vẫn đủ căn cứ kiểm chứng quyết định.
+Do not attach full device telemetry to every request or every log. Appropriate references, attribute outcomes, and timestamps suffice as long as decision verification remains possible.
 
-Một nhãn “rủi ro thấp” hoặc một điểm số tự động cũng cần nguồn, ý nghĩa và giới hạn. Không dùng nó như một lời bảo đảm chung cho mọi hành động.
+A "low risk" label or automated score also requires provenance, meaning, and limits. Do not use it as a blanket guarantee for all actions.
 
-## 9. Kiểm chứng zero trust boundary
+## 9. Verifying zero trust boundaries
 
-### 9.1. Ma trận yêu cầu và bằng chứng
+### 9.1. Requirements and evidence matrix
 
-| Kịch bản | Yêu cầu chính | Bằng chứng cần có |
+| Scenario | Primary requirements | Required evidence |
 |---|---|---|
-| Người ở VPN đọc tài liệu ngoài dự án | ZT-ID-01, ZT-AUTHZ-01 | Kết quả kiểm tra danh tính và quyền theo đối tượng, không cấp do vị trí mạng |
-| Máy khách tự khai thiết bị tốt hoặc vai trò xuất | ZT-CONTEXT-01, ZT-AUTHZ-01 | Nguồn thuộc tính được kiểm chứng và thử giá trị tự khai |
-| Tín hiệu bắt buộc hết hạn | ZT-CONTEXT-01, ZT-POLICY-01 | Mốc nguồn, thời hạn quyết định và hành vi từ chối hoặc chờ |
-| Quyết định cho tài liệu A bị dùng cho B | ZT-POLICY-01 | Kiểm thử khóa lưu đệm và ràng buộc tài nguyên, hành động |
-| Worker nhận tham chiếu ngoài quyền | ZT-DELEGATE-01 | Hợp đồng tác vụ, quyền dịch vụ, kiểm tra ngữ cảnh lúc thực hiện |
-| Quyền đã thu hồi nhưng phiên cũ còn dùng | ZT-REVOKE-01 | Đo thời gian trên mọi PEP và tác vụ mới bắt đầu |
-| Người dùng vào kho bằng đường khác | ZT-ENFORCE-01 | Cấu hình kho, danh tính và kiểm thử đường trực tiếp |
-| Thay nguồn chính sách trái phép | ZT-ADMIN-01 | Phê duyệt, phiên bản, log và thử vai trò không được phép |
-| Phục hồi làm xuất hiện quyền cũ | ZT-RECOVER-01 | Diễn tập, nguồn quyền hiện hành và thử phiên, tác vụ cũ |
-| Không nối được quyết định với hành động | ZT-AUDIT-01 | Chuỗi sự kiện có mã liên kết và thông tin chính sách phù hợp |
+| User on VPN reads out-of-project document | ZT-ID-01, ZT-AUTHZ-01 | Identity and object-permission check results, no grant by network location |
+| Client self-asserts healthy device or export role | ZT-CONTEXT-01, ZT-AUTHZ-01 | Verified attribute sources and testing self-asserted values |
+| Mandatory signal expires | ZT-CONTEXT-01, ZT-POLICY-01 | Source timestamps, decision expirations, and deny/wait behavior |
+| Decision for document A reused for B | ZT-POLICY-01 | Cache key tests and resource/action bindings |
+| Worker receives out-of-scope reference | ZT-DELEGATE-01 | Job contract, service rights, runtime context checks |
+| Revoked permission still used via old session | ZT-REVOKE-01 | Timing measurements across all PEPs and newly started jobs |
+| User enters store via another path | ZT-ENFORCE-01 | Store configs, identities, and direct-path testing |
+| Unauthorized policy-source change | ZT-ADMIN-01 | Approvals, versioning, logs, and unauthorized-role testing |
+| Recovery brings back old permissions | ZT-RECOVER-01 | Drills, current permission source, and testing old sessions/jobs |
+| Cannot link decisions to actions | ZT-AUDIT-01 | Correlated event chains and relevant policy metadata |
 
-Bảng là kế hoạch minh họa, không phải báo cáo rằng các yêu cầu đã đạt.
+The table is an illustrative plan, not a report that requirements have been met.
 
-### 9.2. Kiểm tra cả cho phép và từ chối
+### 9.2. Testing both allows and denials
 
-Chặn mọi yêu cầu không chứng minh hệ thống đáp ứng nghiệp vụ. Kế hoạch cần có:
+Blocking everything does not prove the system meets business needs. The plan must cover:
 
-1. Người có quyền nhận đúng tài liệu và tập trường.
-2. Người không đủ quyền bị chặn.
-3. Quyền đọc không tự thành quyền xuất hoặc quản trị.
-4. Thiếu hoặc quá hạn tín hiệu bắt buộc dẫn đến phản ứng đúng chính sách.
-5. Thay đổi quyền không bị phiên, token hay bản lưu đệm cũ vô hiệu hóa.
-6. Đường quản trị, kho và tác vụ nền không tạo ngoại lệ không được nêu.
-7. Log không sao chép nội dung nhạy cảm không cần thiết.
-8. Phục hồi giữ được giới hạn quyền hiện hành.
+1. Authorized users receive exact documents and field sets.
+2. Unauthorized users are blocked.
+3. Read permissions do not turn into export or admin rights.
+4. Missing or expired mandatory signals trigger policy-compliant responses.
+5. Permission changes are not defeated by old sessions, tokens, or caches.
+6. Admin, storage, and background paths create no undocumented exceptions.
+7. Logs do not copy unnecessary sensitive content.
+8. Recovery preserves current permission limits.
 
-Dữ liệu và tài khoản thử cần có kết quả mong đợi rõ ràng. Nên dùng dữ liệu giả định và kiểm tra nội dung thực tế nhận được, thay vì chỉ nhìn thông báo trên giao diện.
+Test data and accounts need clear expected results. Use synthetic data and inspect actual returned content rather than looking only at UI messages.
 
-### 9.3. Xem xét môi trường và phạm vi
+### 9.3. Examining environment and scope
 
-Bằng chứng phải ghi:
+Evidence must record:
 
-- Boundary, hành động và tài nguyên được kiểm chứng.
-- Nguồn danh tính, thuộc tính và chính sách sử dụng.
-- Phiên bản, cấu hình, thời hạn và mốc thời gian.
-- Môi trường, danh tính, dữ liệu thử và khác biệt so với sản xuất.
-- Kết quả, sai lệch, giả định và phần chưa kiểm tra.
-- Người thực hiện, người xem xét và quyết định tiếp theo.
+- Verified boundaries, actions, and resources.
+- Identity, attribute, and policy sources used.
+- Versions, configurations, expirations, and timestamps.
+- Environment, identities, test data, and differences from production.
+- Results, deviations, assumptions, and untested areas.
+- Executor, reviewer, and follow-up decisions.
 
-Một thử nghiệm tại API không tự bao phủ worker hoặc công cụ quản trị. Một báo cáo về dịch vụ danh tính không tự chứng minh chính sách tài liệu được cấu hình đúng.
+An API test does not automatically cover workers or admin tools. A report on the identity service does not prove document policies are configured correctly.
 
-Với tài nguyên có hậu quả lớn, cần cân nhắc xem xét độc lập và kiểm thử sâu hơn theo đe dọa. Mức đảm bảo đến từ lập luận và bằng chứng, không từ nhãn “zero trust”.
+For high-consequence resources, consider independent review and deeper threat-driven testing. Assurance comes from reasoning and evidence, not from a "zero trust" label.
 
-### 9.4. Điều kiện để kết luận
+### 9.4. Conditions for conclusions
 
-Có thể kết luận theo từng yêu cầu và phạm vi:
+Conclude per requirement and scope:
 
-- Có căn cứ đáp ứng với các giả định đã nêu.
-- Chưa đủ bằng chứng.
-- Không đáp ứng.
-- Cần kiểm chứng lại do thay đổi.
+- Substantiated with stated assumptions.
+- Insufficient evidence.
+- Not met.
+- Needs re-verification due to changes.
 
-Nếu một đường vẫn cho phép ngoài quyền nhưng được cấp có thẩm quyền chấp nhận tạm thời, cần giữ nguyên kết quả kỹ thuật. Chấp nhận rủi ro không biến đường đó thành boundary đã được chứng minh đáp ứng.
+If a path still allows out-of-scope access under temporary authorized acceptance, keep the technical result accurate. Risk acceptance does not turn that path into a proven compliant boundary.
 
-## 10. Áp dụng và duy trì trong vòng đời hệ thống
+## 10. Applying and maintaining across the system lifecycle
 
-### 10.1. Triển khai theo phạm vi rõ ràng
+### 10.1. Rolling out with clear scope
 
-Một trình tự thực hành:
+A practical sequence:
 
-1. Chọn tài nguyên và hành động có mục tiêu cụ thể.
-2. Kiểm kê chủ thể, danh tính, nguồn thuộc tính và các đường truy cập.
-3. Ghi chính sách hiện tại, quyền thực tế và các giả định dựa vào mạng.
-4. Mô tả boundary, PEP, quyết định và trách nhiệm.
-5. Đặc tả trường hợp hợp lệ, từ chối, lỗi, thay quyền và phục hồi.
-6. Chọn cơ chế, chuẩn bị bằng chứng và kiểm chứng trong phạm vi.
-7. Theo dõi sai lệch, tác động nghiệp vụ và rủi ro còn lại.
-8. Mở rộng khi đã hiểu phụ thuộc và khả năng vận hành.
+1. Select specific target resources and actions.
+2. Inventory subjects, identities, attribute sources, and access paths.
+3. Document current policies, actual permissions, and network-based assumptions.
+4. Describe boundaries, PEPs, decisions, and responsibilities.
+5. Specify valid, denied, failure, permission-change, and recovery cases.
+6. Choose mechanisms, prepare evidence, and verify within scope.
+7. Monitor drift, business impact, and residual risk.
+8. Expand once dependencies and operational capacity are understood.
 
-Việc đặt một PEP mới nhưng vẫn giữ đường cũ rộng quyền cần được ghi là trạng thái chuyển tiếp có rủi ro, người chịu trách nhiệm và thời hạn. Không tuyên bố hoàn tất chỉ vì đã lắp thêm một cổng.
+Placing a new PEP while keeping broad legacy paths must be recorded as a transitional state with risk, owner, and deadline. Do not declare completion just for adding a gateway.
 
-### 10.2. Phân công trách nhiệm
+### 10.2. Assigning responsibilities
 
-| Vai trò | Trách nhiệm điển hình |
+| Role | Typical responsibilities |
 |---|---|
-| Chủ sở hữu tài nguyên | Xác nhận mục đích, phân loại, người nhận và yêu cầu bảo vệ |
-| Chủ sở hữu chính sách | Phê duyệt quy tắc, nguồn thuộc tính và điều kiện thay đổi |
-| Nhóm định danh hoặc nguồn tín hiệu | Duy trì tính xác thực, độ mới và giao diện cung cấp |
-| Nhóm ứng dụng và nền tảng | Thực thi, quản lý danh tính dịch vụ, cấu hình và hành vi lỗi |
-| Nhóm vận hành | Theo dõi, xử lý sai lệch, phục hồi và quyền khẩn cấp |
-| Người kiểm chứng | Đánh giá hành vi, bằng chứng và giới hạn |
-| Người có thẩm quyền rủi ro | Quyết định phần tồn dư trong phạm vi được giao |
+| Resource owner | Confirm purpose, classification, recipients, and protection requirements |
+| Policy owner | Approve rules, attribute sources, and change conditions |
+| Identity or signal source team | Maintain authenticity, freshness, and delivery interfaces |
+| Application and platform teams | Enforce, manage service identities, configs, and failure behavior |
+| Operations team | Monitor, handle drift, recovery, and emergency privileges |
+| Verifier | Assess behavior, evidence, and limits |
+| Risk authority | Decide on residual risk within delegated scope |
 
-Vai trò có thể được kết hợp trong tổ chức nhỏ, nhưng xung đột như tự mở đặc quyền hoặc tự phê duyệt phần mình thay đổi cần được xử lý.
+Roles can combine in small organizations, yet conflicts such as self-opening privileges or self-approving one's own changes must be addressed.
 
-### 10.3. Sự kiện cần đánh giá lại
+### 10.3. Events requiring re-evaluation
 
-- Có API, đường tải, tích hợp hoặc bản sao mới.
-- Thay nguồn danh tính, quyền, thiết bị hoặc chính sách.
-- Đổi mô hình dự án, tenant hoặc mức phân loại.
-- Thay thời hạn token, tín hiệu, quyết định hoặc bộ nhớ đệm.
-- Thêm worker, quyền dịch vụ hoặc tác vụ bất đồng bộ.
-- Thay nguồn log, cấu hình quản trị hoặc phục hồi.
-- Có sự cố hoặc bằng chứng làm sai một giả định.
+- New API, download path, integration, or replica.
+- Changing identity, permission, device, or policy sources.
+- Changing project, tenant, or classification models.
+- Changing token, signal, decision, or cache expirations.
+- Adding workers, service permissions, or asynchronous jobs.
+- Changing log sources, admin configs, or recovery.
+- Incidents or evidence invalidating an assumption.
 
-Cần xác định bằng chứng nào còn phù hợp và phần nào phải làm lại. Không giữ kết luận cho đường mới chỉ vì nó nằm trong cùng mạng hoặc cùng nhóm phát triển.
+Determine which evidence remains valid and what must be redone. Do not keep conclusions for a new path just because it sits on the same network or comes from the same dev team.
 
-### 10.4. Chỉ số theo dõi
+### 10.4. Monitoring indicators
 
-Có thể theo dõi:
+Track:
 
-| Chỉ số | Điều cần ghi kèm |
+| Indicator | Accompanying details to record |
 |---|---|
-| Đường truy cập chưa có điểm thực thi phù hợp | Tài nguyên, chủ sở hữu và kế hoạch xử lý |
-| Quyết định dùng nguồn hoặc tín hiệu quá hạn | Nguồn thời gian, phạm vi ảnh hưởng và hành động |
-| Thời gian thu hồi thực tế | Mốc bắt đầu, các PEP và điều kiện lỗi |
-| Sai lệch quyền dịch vụ | Quyền thiết kế, quyền thực tế và phê duyệt |
-| Quyền khẩn cấp, ngoại lệ hết hạn | Người dùng, tài nguyên, thời hạn và kết quả rà soát |
-| Bằng chứng mất tính phù hợp sau thay đổi | Phiên bản, nguyên nhân và kế hoạch kiểm chứng lại |
+| Access paths lacking suitable enforcement points | Resource, owner, and remediation plan |
+| Decisions using expired sources or signals | Time source, blast scope, and action |
+| Actual revocation time | Start timestamp, PEPs, and failure conditions |
+| Service permission drift | Designed rights, actual rights, and approvals |
+| Expired emergency privileges or exceptions | User, resource, expiration, and review outcome |
+| Evidence invalidated after changes | Version, cause, and re-verification plan |
 
-Số lượng PEP hoặc tỷ lệ tài khoản bật xác thực đa yếu tố chỉ phản ánh một phần. Chúng không tự chứng minh mọi boundary đã đáp ứng.
+PEP counts or MFA-enabled account percentages reflect only part of the picture. They do not by themselves prove all boundaries are met.
 
-## 11. Những sai lầm thường gặp
+## 11. Common mistakes
 
-| Sai lầm | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Trong VPN thì được tin mọi hành động | Người hợp lệ hoặc tiến trình bị xâm phạm có phạm vi quá rộng | Kiểm tra quyền theo chủ thể, tài nguyên và hành động |
-| Zero trust nghĩa là bỏ kiểm soát mạng | Mở rộng đường tiếp cận không cần thiết | Giữ giới hạn kết nối như một lớp bổ sung |
-| Bắt xác thực lại mọi gói tin | Thiết kế khó vận hành mà không rõ mục tiêu | Chọn sự kiện, thời hạn và hành động cần đánh giá |
-| Token hợp lệ là đủ quyền | Đọc hoặc thao tác ngoài phạm vi | Tách xác thực khỏi phân quyền |
-| Chỉ có một gateway là đủ | Kho, worker hoặc quản trị tạo đường đi vòng | Kiểm kê mọi đường tác động và kiểm soát tương ứng |
-| Máy khách tự khai trạng thái thiết bị | Tín hiệu dễ bị giả | Xác minh nguồn và độ mới |
-| Một quyết định dùng cho mọi tài nguyên | Lưu đệm làm lan quyền | Ràng buộc khóa quyết định với các đầu vào ảnh hưởng |
-| Worker nội bộ được tin toàn bộ | Quyền dịch vụ thay quyền người khởi tạo | Ràng buộc phạm vi và hiệu lực ủy quyền |
-| Mất PDP thì mặc định cho phép | Mất boundary trong sự cố | Quy định lưu đệm, hết hạn và suy giảm theo chính sách |
-| Thu thập càng nhiều ngữ cảnh càng tốt | Tăng dữ liệu nhạy cảm và khó quản lý | Chỉ thu tín hiệu cần thiết, có quyền và thời hạn |
-| Hoàn tác hoặc phục hồi là giữ nguyên quyền cũ | Quyền đã thu hồi quay lại | Đối chiếu trạng thái hiện hành trước mở truy cập |
-| Có nhãn zero trust là đạt mức đảm bảo cao | Không có căn cứ cho từng yêu cầu | Lập luận và kiểm chứng theo phạm vi, phiên bản |
-| Log là đã chặn được vi phạm | Nhầm phát hiện với phòng ngừa | Giữ riêng tác dụng và kiểm chứng từng lớp |
+| Inside VPN means every action is trusted | Legitimate users or compromised processes have excessive scope | Check permissions per subject, resource, and action |
+| Zero trust means dropping network controls | Unnecessarily widens reachability | Retain connectivity limits as an additional layer |
+| Re-authenticating every packet | Hard to operate without clear objective | Choose events, expirations, and actions needing evaluation |
+| Valid token equals full permission | Reading or operating out of scope | Separate authentication from authorization |
+| One gateway is enough | Stores, workers, or admin create bypass paths | Inventory all impact paths and corresponding controls |
+| Client self-asserts device posture | Signals are easily forged | Verify provenance and freshness |
+| One decision serves all resources | Caching spreads permissions | Bind decision keys to influencing inputs |
+| Internal workers are fully trusted | Service rights substitute for initiator rights | Bind authorization scope and validity |
+| Missing PDP defaults to allow | Boundary vanishes during incidents | Specify caching, expiration, and degradation per policy |
+| Collecting as much context as possible | Increases sensitive data and management burden | Collect only needed signals with permissions and retention |
+| Rollback or recovery preserves old rights | Revoked permissions return | Reconcile current state before opening access |
+| Zero trust label implies high assurance | Lacks basis per requirement | Argue and verify by scope and version |
+| Logging means violations are blocked | Confuses detection with prevention | Keep purposes distinct and verify each layer |
 
-## 12. Bài tập thực hành
+## 12. Practice exercise
 
-Một cổng nội bộ có tài liệu công khai, tài liệu dự án và tài liệu Hạn chế. Nhân viên có thể truy cập từ văn phòng hoặc từ xa. Worker tạo bản xuất, còn nhóm hỗ trợ có quyền quản trị tạm thời.
+An internal portal has public documents, project documents, and Restricted documents. Employees access from office or remotely. Workers generate exports, while the support team holds temporary admin rights.
 
-Thực hiện:
+Tasks:
 
-1. Xác định chủ thể, tài nguyên, hành động và nguồn thuộc tính cho từng luồng.
-2. Vẽ PEP cùng nơi quyết định và quản trị chính sách.
-3. Giải thích vì sao vị trí văn phòng hoặc VPN chưa đủ làm căn cứ quyền.
-4. Viết chính sách cho đọc, xuất, quản trị và xử lý nền.
-5. Ghi độ mới cần thiết của tín hiệu, thời hạn quyết định và mục tiêu thu hồi.
-6. Đặc tả hành vi khi nguồn danh tính, chính sách hoặc thiết bị không sẵn sàng.
-7. Viết kiểm thử cho khác dự án, tín hiệu cũ, phiên sau thu hồi và đường kho trực tiếp.
-8. Bổ sung tình huống quyền khẩn cấp và phục hồi từ bản sao cũ.
-9. Lập bảng truy vết từ đe dọa đến boundary, yêu cầu, điểm thực thi và bằng chứng.
+1. Identify subjects, resources, actions, and attribute sources for each flow.
+2. Draw PEPs along with decision and policy-administration points.
+3. Explain why office location or VPN is insufficient as permission basis.
+4. Write policies for reading, exporting, administering, and background processing.
+5. Specify required signal freshness, decision expiration, and revocation target.
+6. Specify behavior when identity, policy, or device sources are unavailable.
+7. Write tests for cross-project access, stale signals, post-revocation sessions, and direct store paths.
+8. Add emergency privilege and old-backup recovery scenarios.
+9. Build a traceability table from threats to boundaries, requirements, enforcement points, and evidence.
 
-Tự đối chiếu:
+Self-check:
 
-- Có quyền nào được cấp chỉ vì “nội bộ” không?
-- Có thuộc tính nào được tin chỉ do máy khách gửi không?
-- Có quyết định nào sống lâu hơn nguồn căn cứ bắt buộc không?
-- Worker có sử dụng quyền rộng để thực hiện yêu cầu ngoài phạm vi không?
-- Có đường nào không nằm dưới kiểm soát tương ứng?
-- Kết luận có nói rõ phần đã kiểm chứng và giới hạn còn lại không?
+- Are any permissions granted merely for being "internal"?
+- Are any attributes trusted solely because the client sent them?
+- Do any decisions outlive their mandatory basis?
+- Do workers use broad rights to execute out-of-scope requests?
+- Are there paths lacking corresponding controls?
+- Do conclusions state clearly what was verified and remaining limits?
 
-Zero trust boundary có giá trị khi quyền được cấp rõ ràng, có giới hạn và được thực thi trên đường thực sự đến tài nguyên. Thiết kế cần giữ được các thuộc tính đó cả khi quyền thay đổi, phụ thuộc gặp lỗi và hệ thống được phục hồi.
+Zero trust boundary has value when permissions are explicitly granted, bounded, and enforced on the actual path to resources. Designs must preserve those properties when permissions change, dependencies fail, and systems recover.

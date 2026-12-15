@@ -1,35 +1,35 @@
-# Role hierarchy trong RBAC: kế thừa vai trò và kiểm soát quyền theo vòng đời danh tính
+# Role Hierarchy in RBAC: Role Inheritance and Access Control Across the Identity Lifecycle
 
-**Role hierarchy** (hệ phân cấp vai trò) là khả năng trong **Role-Based Access Control (RBAC)** cho phép một vai trò **cấp trên** (*senior role*) kế thừa các quyền được gán cho vai trò **cấp dưới** (*junior role*). Nhờ đó, tổ chức có thể xây dựng nhiều tầng quyền dùng chung thay vì lặp lại mọi permission ở từng role.
+**Role hierarchy** is a capability in **Role-Based Access Control (RBAC)** that allows a **senior role** to inherit permissions assigned to a **junior role**. This enables organizations to build layered shared permission sets rather than duplicating every permission on every role.
 
-Ví dụ, ứng dụng quản lý báo cáo có role `ReportReader` được phép xem báo cáo, `ReportEditor` được phép chỉnh sửa và kế thừa quyền đọc từ `ReportReader`. Nếu người dùng được gán `ReportEditor`, họ nhận quyền đọc một cách **gián tiếp** qua role hierarchy, dù không có bản ghi cấp `ReportReader` trực tiếp.
+For example, a reporting application has `ReportReader` allowed to view reports, and `ReportEditor` allowed to edit reports while inheriting read permissions from `ReportReader`. If a user is assigned `ReportEditor`, they receive read permissions **indirectly** via the role hierarchy, even without a direct `ReportReader` assignment record.
 
-Đây là một công cụ thiết kế quan trọng nhưng cũng là nguồn rủi ro. **Một cạnh kế thừa sai có thể mở rộng quyền cho mọi người đang giữ vai trò cấp trên**, kể cả các account không có yêu cầu nghiệp vụ cho quyền mới. Với những quyền nhạy cảm, hierarchy còn có thể gây xung đột **Segregation of Duties (SoD)**, ảnh hưởng đến **least privilege**, và khiến quy trình **Mover/Leaver** tưởng đã thu hồi một role nhưng quyền vẫn còn qua đường kế thừa khác.
+This is a valuable design tool as well as a source of risk. **One bad inheritance edge can expand access for everyone holding a senior role**, including accounts with no business justification for the new permission. For sensitive privileges, hierarchies can also create **Segregation of Duties (SoD)** conflicts, undermine **least privilege**, and cause **Mover/Leaver** processes to appear to have revoked a role while permissions remain through another inheritance path.
 
-Bài thuộc chương **RBAC** của module **quản lý vòng đời danh tính IAM (Identity and Access Management)** theo mô hình **Joiner–Mover–Leaver (JML)**. Nội dung kết nối **HRIS, IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư**. Sau bài, người học cần phân biệt **gán role**, **kế thừa permission**, **group membership** và **effective access**; đọc/thiết kế đồ thị role; kiểm tra SoD và xác minh thu hồi quyền trên ứng dụng đích.
+This lesson belongs to the **RBAC** chapter of the **IAM Identity Lifecycle Management** module under the **Joiner–Mover–Leaver (JML)** model. Content connects **HRIS, IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing residual access**. Afterward, learners should distinguish **role assignment**, **permission inheritance**, **group membership**, and **effective access**; read/design role graphs; check SoD; and verify permission revocation on target applications.
 
-> **Điểm cốt lõi:** Trong RBAC, cấp trên/cấp dưới nói về **quan hệ kế thừa quyền**, **không nhất thiết** nói về cấp bậc nhân sự, quản lý trực tiếp hay sơ đồ tổ chức. Muốn biết người dùng thật sự được làm gì, phải xét **tất cả đường cấp quyền và các điều kiện chính sách**.
+> **Core point:** In RBAC, senior/junior refers to **a permission inheritance relationship**, **not necessarily** HR rank, direct management, or an org chart. To know what a user can actually do, evaluate **all grant paths and policy conditions**.
 
-## 1. Các thành phần nền tảng của RBAC
+## 1. Foundational Components of RBAC
 
-Trong mô hình RBAC, các khái niệm chủ yếu gồm:
+In the RBAC model, primary concepts include:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| **User / subject** | Danh tính hoặc account được gán role. | `person-2048`, `erp-user-9008`. |
-| **Role** | Tập trách nhiệm/quyền được tổ chức thành một đơn vị quản trị. | `ReportReader`, `ReportEditor`. |
-| **Permission** | Quyền thực hiện một thao tác trên tài nguyên theo mô hình ứng dụng. | `report:read`, `report:update`. |
-| **User–Role Assignment (UA)** | Quan hệ gán một user vào role. | Lan → `ReportEditor`. |
-| **Permission–Role Assignment (PA)** | Quan hệ gán permission trực tiếp cho role. | `report:update` → `ReportEditor`. |
-| **Role hierarchy (RH)** | Quan hệ kế thừa giữa role senior và junior. | `ReportEditor` ≥ `ReportReader`. |
-| **Session / active roles** | Những role đang được kích hoạt cho một phiên theo mô hình/chính sách triển khai. | Một phiên chỉ kích hoạt vai trò được phép. |
-| **Effective permissions** | Tập quyền thực tế sau khi xét role trực tiếp, kế thừa và các điều kiện thực thi. | Lan có `report:read` và `report:update`. |
+| **User / subject** | Identity or account assigned roles. | `person-2048`, `erp-user-9008`. |
+| **Role** | Bundle of responsibilities/permissions organized as a governance unit. | `ReportReader`, `ReportEditor`. |
+| **Permission** | Right to perform an operation on a resource per app model. | `report:read`, `report:update`. |
+| **User–Role Assignment (UA)** | Relation assigning a user to a role. | Lan → `ReportEditor`. |
+| **Permission–Role Assignment (PA)** | Relation assigning permissions directly to a role. | `report:update` → `ReportEditor`. |
+| **Role hierarchy (RH)** | Inheritance relation between senior and junior roles. | `ReportEditor` ≥ `ReportReader`. |
+| **Session / active roles** | Roles activated for a session per deployment model/policy. | A session activates only permitted roles. |
+| **Effective permissions** | Actual permission set after evaluating direct roles, inheritance, and enforcement conditions. | Lan has `report:read` and `report:update`. |
 
-**Một role không đồng nhất với account, group, chức danh hoặc phòng ban.** `Finance Analyst` là một business role nếu được quản trị theo nghiệp vụ; `ERP_REPORT_READ` có thể là technical role bên trong ERP; `Finance Department` thường là một thuộc tính tổ chức. Hệ thống IAM có thể liên kết chúng nhưng không nên coi là một kiểu dữ liệu duy nhất.
+**A role is not identical to an account, group, job title, or department.** `Finance Analyst` is a business role when governed operationally; `ERP_REPORT_READ` may be a technical role inside the ERP; `Finance Department` is typically an organizational attribute. IAM may link them, yet should not treat them as one identical data type.
 
-### 1.1. Role trực tiếp và permission kế thừa
+### 1.1. Direct Roles and Inherited Permissions
 
-Giả sử:
+Suppose:
 
 ~~~text
 PA(ReportReader) = {report:read}
@@ -39,43 +39,43 @@ ReportEditor >= ReportReader
 UA(Lan) = {ReportEditor}
 ~~~
 
-Quyền effective của `ReportEditor` theo hierarchy này:
+Effective permissions of `ReportEditor` under this hierarchy:
 
 ~~~text
 Perm(ReportEditor) = PA(ReportEditor) ∪ PA(ReportReader)
                    = {report:update, report:read}
 ~~~
 
-Lan không cần một UA trực tiếp với `ReportReader` để được đọc báo cáo qua hierarchy. Vì vậy, khi kiểm toán, câu hỏi **“Lan được gán role nào?”** và **“Lan có quyền nào?”** có thể có câu trả lời khác.
+Lan does not need a direct UA to `ReportReader` to read reports through the hierarchy. Therefore, during audits, **"Which roles is Lan assigned?"** and **"Which permissions does Lan hold?"** can have different answers.
 
-### 1.2. Permission là gì trong triển khai thực tế?
+### 1.2. What Is a Permission in Real Implementations?
 
-Permission có thể là một cặp **operation–object**, một entitlement, scope tài nguyên, thao tác API hoặc chức năng UI được bảo vệ phía server. Ví dụ:
+A permission may be an **operation–object** pair, an entitlement, a resource scope, an API operation, or a server-protected UI action. Examples:
 
-- `report:read` — xem báo cáo thuộc phạm vi được duyệt.
-- `report:update` — chỉnh sửa báo cáo.
-- `payment:create` — tạo lệnh thanh toán.
-- `payment:approve` — phê duyệt thanh toán.
-- `user:manage` — quản trị user/role trong ứng dụng.
+- `report:read` — view reports within approved scope.
+- `report:update` — edit reports.
+- `payment:create` — create payment orders.
+- `payment:approve` — approve payments.
+- `user:manage` — administer users/roles in an app.
 
-**Permission name chỉ là nhãn** nếu không gắn với enforcement thực tế. Một nút UI bị ẩn không bảo đảm API phía sau từ chối thao tác. Khi hierarchy làm kế thừa permission, ứng dụng phải kiểm tra quyền tại tài nguyên/hành động cần bảo vệ.
+**A permission name is only a label** if unbound from real enforcement. A hidden UI button does not guarantee the backend API rejects the call. When hierarchies propagate permissions, apps must check access on the protected resource/action.
 
-## 2. Ngữ nghĩa senior role và junior role
+## 2. Semantics of Senior Roles and Junior Roles
 
-Trong role hierarchy, ký hiệu:
+In a role hierarchy, the notation:
 
 ~~~text
 Senior >= Junior
 ~~~
 
-được hiểu là **Senior kế thừa các permission của Junior**. Nếu:
+means **Senior inherits Junior's permissions**. If:
 
 ~~~text
 PlatformAdmin >= PlatformOperator
 PlatformOperator >= PlatformViewer
 ~~~
 
-thì `PlatformAdmin` kế thừa permission của cả `PlatformOperator` và `PlatformViewer` thông qua quan hệ **bắc cầu**.
+then `PlatformAdmin` inherits permissions from both `PlatformOperator` and `PlatformViewer` via **transitivity**.
 
 ~~~mermaid
 flowchart TD
@@ -86,32 +86,32 @@ flowchart TD
     A --> PA["manage platform settings"]
 ~~~
 
-**Cách đọc mũi tên:** role phía trên **nhận permission** của role phía dưới; đây **không** phải mũi tên quản lý nhân sự.
+**How to read the arrows:** the upper role **receives permissions** from the lower role; this is **not** an HR reporting arrow.
 
-### 2.1. Những thuộc tính toán học hữu ích
+### 2.1. Useful Mathematical Properties
 
-RBAC role hierarchy thường được mô hình bằng **quan hệ thứ tự bộ phận** (*partial order*) trên tập role:
+An RBAC role hierarchy is typically modeled as a **partial order** over the set of roles:
 
-| Thuộc tính | Diễn giải | Tác dụng |
+| Property | Interpretation | Effect |
 | --- | --- | --- |
-| **Phản xạ (reflexive)** | Một role được xem là bao gồm chính nó. | `R ≥ R`. |
-| **Phản đối xứng (antisymmetric)** | Nếu `A ≥ B` và `B ≥ A` thì chúng không phải hai role độc lập theo thứ tự bộ phận. | Tránh chu trình làm mất phân biệt vai trò. |
-| **Bắc cầu (transitive)** | Nếu `A ≥ B` và `B ≥ C` thì `A ≥ C`. | Quyền thừa hưởng qua nhiều tầng. |
+| **Reflexive** | A role is considered to include itself. | `R ≥ R`. |
+| **Antisymmetric** | If `A ≥ B` and `B ≥ A`, they are not two distinct roles in partial order. | Prevents cycles that collapse role distinctions. |
+| **Transitive** | If `A ≥ B` and `B ≥ C`, then `A ≥ C`. | Permissions inherit across multiple tiers. |
 
-Một tập cạnh trực tiếp thường được biểu diễn bằng **Directed Acyclic Graph (DAG)**. Khi dựng đồ thị dữ liệu, **không thêm chu trình** `A → B → C → A`. Chu trình có thể làm đồng nhất permission của nhiều vai trò, gây lỗi truy vấn hoặc phát sinh quyền không dự kiến.
+A set of direct edges is typically represented as a **Directed Acyclic Graph (DAG)**. When building the data graph, **do not introduce cycles** like `A → B → C → A`. Cycles can merge multiple roles' permissions, break queries, or generate unintended privileges.
 
-**Vai trò senior/junior là về quyền**, không có nghĩa một role junior luôn “được phép kích hoạt” trong phiên của user có senior theo mọi sản phẩm. Các triển khai khác nhau có ngữ nghĩa **role authorization** và **role activation** riêng, phải kiểm tra chính sách session và đặc tả ứng dụng.
+**Senior/junior roles concern permissions**, which does not mean a junior role is always "activatable" in a senior user's session across every product. Different implementations have distinct **role authorization** and **role activation** semantics; verify session policy and app specifications.
 
-### 2.2. Phân cấp tổng quát và phân cấp hạn chế
+### 2.2. General Hierarchy and Limited Hierarchy
 
-- **General role hierarchy:** một role có thể kế thừa nhiều role, và một role có thể được kế thừa bởi nhiều role khác — hỗ trợ **multiple inheritance**.
-- **Limited role hierarchy:** hạn chế cách kết nối, thường gần dạng cây để đơn giản hóa quản trị và tránh nhiều đường kế thừa.
+- **General role hierarchy:** a role may inherit multiple roles, and a role may be inherited by multiple roles—supporting **multiple inheritance**.
+- **Limited role hierarchy:** restricts connections, often resembling a tree to simplify governance and avoid multiple inheritance paths.
 
-**General hierarchy** linh hoạt hơn nhưng khó phân tích hơn: một permission có thể đến qua nhiều đường. **Limited hierarchy** dễ đọc nhưng có thể tạo nhiều role trùng lặp hoặc buộc thiết kế cứng hơn. Chọn theo khả năng engine, tính minh bạch, quy mô và yêu cầu SoD.
+**General hierarchies** are more flexible yet harder to analyze: a permission can arrive via several paths. **Limited hierarchies** are easier to read yet may duplicate roles or force rigid designs. Choose based on engine capability, transparency, scale, and SoD requirements.
 
-### 2.3. Role hierarchy không phải org chart
+### 2.3. A Role Hierarchy Is Not an Org Chart
 
-Sơ đồ tổ chức có thể là:
+An org chart might be:
 
 ~~~text
 Finance Director
@@ -121,38 +121,38 @@ Finance Manager
 Finance Analyst
 ~~~
 
-Không thể tự suy ra:
+You cannot automatically infer:
 
 ~~~text
 FinanceDirector >= FinanceManager >= FinanceAnalyst
 ~~~
 
-Tại sao? Director có thể có quyền xem tổng hợp hoặc phê duyệt, **không nên kế thừa quyền tự tạo giao dịch** của Analyst nếu điều đó vi phạm SoD. Role hierarchy chỉ được thêm sau khi **business owner xác nhận quan hệ tập quyền hợp lệ**.
+Why? The Director may need summary viewing or approval rights, and **should not inherit the Analyst's transaction-creation permissions** if that violates SoD. Role hierarchy edges must be added only after **business owners confirm valid permission inclusion**.
 
-## 3. Đồ thị kế thừa đơn và kế thừa nhiều nhánh
+## 3. Single-Chain and Multi-Branch Inheritance Graphs
 
-### 3.1. Kế thừa dạng chuỗi
+### 3.1. Chain Inheritance
 
-Ví dụ hệ thống quản lý tri thức:
+Example in a knowledge management system:
 
-| Role | Permission gán trực tiếp | Permission effective |
+| Role | Directly Assigned Permissions | Effective Permissions |
 | --- | --- | --- |
 | `KnowledgeViewer` | `article:read` | `article:read` |
 | `KnowledgeContributor` | `article:create` | `article:create` + `article:read` |
 | `KnowledgePublisher` | `article:publish` | `article:publish` + `article:create` + `article:read` |
 
-Khi có quan hệ:
+Given:
 
 ~~~text
 KnowledgePublisher >= KnowledgeContributor
 KnowledgeContributor >= KnowledgeViewer
 ~~~
 
-ta có thể không cần gán `article:read` lặp lại cho `KnowledgePublisher`. Nhưng nếu policy yêu cầu người duyệt **không được tự soạn rồi duyệt**, hierarchy trên có thể **không phù hợp** do SoD; cần tách role hoặc ràng buộc phiên/quy trình.
+we avoid repeating `article:read` on `KnowledgePublisher`. Yet if policy forbids an approver from **drafting and publishing the same item**, that hierarchy may be **unsuitable** due to SoD; split the roles or add session/workflow constraints.
 
-### 3.2. Multiple inheritance
+### 3.2. Multiple Inheritance
 
-Trong môi trường kỹ thuật, một role có thể thừa hưởng từ nhiều role:
+In engineering environments, one role may inherit from multiple roles:
 
 ~~~mermaid
 flowchart TD
@@ -163,7 +163,7 @@ flowchart TD
     L --> LP["release:coordinate"]
 ~~~
 
-Nếu:
+If:
 
 ~~~text
 PA(DeployViewer)        = {deployment:read}
@@ -171,16 +171,16 @@ PA(ChangeTicketReviewer)= {change-ticket:read}
 PA(ReleaseCoordinator)  = {release:coordinate}
 ~~~
 
-thì:
+then:
 
 ~~~text
 Perm(ReleaseCoordinator)
   = {deployment:read, change-ticket:read, release:coordinate}
 ~~~
 
-**Không phải mọi cặp vai trò đều so sánh được.** `DeployViewer` và `ChangeTicketReviewer` là hai vai trò **không có quan hệ kế thừa với nhau**; đó là thuộc tính bình thường của partial order.
+**Not every pair of roles is comparable.** `DeployViewer` and `ChangeTicketReviewer` are two roles **with no inheritance relation between them**; that is a normal property of a partial order.
 
-### 3.3. Quyền có thể đến từ nhiều đường
+### 3.3. A Permission Can Arrive via Multiple Paths
 
 ~~~mermaid
 flowchart TD
@@ -191,45 +191,45 @@ flowchart TD
     C --> R["incident:acknowledge"]
 ~~~
 
-Một permission như `logs:read` có thể đến từ hai nhánh. Nếu xóa cạnh `OpsLead >= ProductionViewer`, `OpsLead` **vẫn có `logs:read` qua `IncidentResponder`**. Vì thế **thu hồi một cạnh kế thừa không tự chứng minh một permission đã mất**. Phải tính lại toàn bộ đường quyền.
+A permission like `logs:read` can come from two branches. If you delete `OpsLead >= ProductionViewer`, `OpsLead` **still retains `logs:read` via `IncidentResponder`**. Therefore, **removing one inheritance edge does not prove a permission is gone**. Recompute all permission paths.
 
-### 3.4. Tránh kế thừa ngược chiều
+### 3.4. Avoiding Inverted Inheritance
 
-Giả sử role viewer chỉ đọc báo cáo, còn editor cần quyền sửa. Quan hệ hợp lý có thể là:
+Suppose viewer only reads reports, whereas editor needs modification rights. A sensible relation might be:
 
 ~~~text
 ReportEditor >= ReportViewer
 ~~~
 
-Quan hệ ngược:
+The inverted relation:
 
 ~~~text
 ReportViewer >= ReportEditor
 ~~~
 
-sẽ khiến người xem cũng có quyền sửa — một ví dụ đơn giản của **privilege escalation do thiết kế hierarchy sai**, không phải do một người bị cấp role admin trực tiếp.
+gives viewers edit permissions—a simple example of **privilege escalation from misdesigned hierarchy**, rather than anyone being directly granted an admin role.
 
-## 4. Cách tính effective permissions
+## 4. Computing Effective Permissions
 
-Với một role `r`:
-- `DirectPerm(r)` là permission gán trực tiếp vào role.
-- `JuniorClosure(r)` là tập gồm `r` và mọi role junior đi tới được qua các cạnh kế thừa.
-- `EffectivePerm(r)` là **hợp** permission gán cho mọi role trong closure.
+For a role `r`:
+- `DirectPerm(r)` is the set of permissions directly assigned to the role.
+- `JuniorClosure(r)` is the set consisting of `r` and all junior roles reachable via inheritance edges.
+- `EffectivePerm(r)` is the **union** of permissions assigned to every role in the closure.
 
 ~~~text
 EffectivePerm(r) = union(DirectPerm(j) for j in JuniorClosure(r))
 ~~~
 
-Với một user được gán các role trực tiếp:
+For a user with direct role assignments:
 
 ~~~text
 EffectivePerm(user) =
     union(EffectivePerm(r) for r in AssignedRoles(user))
 ~~~
 
-Đây là **mô hình RBAC cấp quyền cơ bản**. Trong hệ thống thực, **active roles**, SoD, điều kiện tài nguyên/đơn vị, thời hạn, trạng thái account, chính sách deny hoặc ABAC có thể tiếp tục giới hạn quyền effective được thực thi. **Không lấy phép hợp permission làm toàn bộ quyết định ALLOW cho mọi ứng dụng.**
+This is the **basic RBAC permission model**. In real systems, **active roles**, SoD, resource/unit conditions, durations, account status, deny policies, or ABAC may further restrict enforced effective permissions. **Do not treat the permission union as the complete ALLOW decision for every application.**
 
-### 4.1. Ví dụ dữ liệu policy minh họa
+### 4.1. Illustrative Policy Data Example
 
 ~~~yaml
 roleDefinitions:
@@ -264,7 +264,7 @@ scopePolicy:
   environment: production
 ~~~
 
-Đây là **schema YAML minh họa do tổ chức tự định nghĩa**, không phải định dạng chuẩn của SCIM, OIDC hay một sản phẩm IAM cụ thể. Với mô hình trên:
+This is an **organization-defined illustrative YAML schema**, not a standard format for SCIM, OIDC, or a specific IAM product. In this model:
 
 ~~~text
 FinancePowerUser inherits:
@@ -278,9 +278,9 @@ Effective permissions:
   export:restricted
 ~~~
 
-Tuy nhiên, `department: Finance` hay `environment: production` chỉ có tác dụng **nếu PDP/ứng dụng thực sự thực thi điều kiện tương ứng**. Không tự nghĩ rằng một dòng YAML metadata sẽ làm quyền tự bị giới hạn.
+However, `department: Finance` or `environment: production` only takes effect **if the PDP/application actually enforces those conditions**. Do not assume a line of YAML metadata limits access automatically.
 
-### 4.2. Pseudocode tính closure và phát hiện chu trình
+### 4.2. Pseudocode for Closure Calculation and Cycle Detection
 
 ~~~text
 function effectivePermissions(role, roleGraph, directPermissions):
@@ -309,78 +309,78 @@ function effectivePermissions(role, roleGraph, directPermissions):
     return resultPermissions
 ~~~
 
-Ý tưởng này duyệt đồ thị theo hướng **senior → junior**; dùng `visiting` để phát hiện chu trình trên đường đệ quy và `visited` để tránh tính lặp lại. Mỗi permission được hợp vào một tập nên không bị nhân đôi khi có multiple inheritance.
+This traverses the graph **senior → junior**, using `visiting` to detect cycles along the recursion path and `visited` to avoid redundant work. Each permission merges into a set so multiple inheritance causes no duplicates.
 
-**Đây chỉ là pseudocode**, chưa gồm mọi yêu cầu production: kiểm soát tenant, version policy, phân trang role, cache, thay đổi đồng thời, giới hạn độ sâu, role activation, SoD, deny policy, thuộc tính ABAC, thời gian và audit. Không dùng trực tiếp như authorization engine cho ứng dụng nhạy cảm.
+**This is only pseudocode**, omitting production requirements: tenant isolation, policy versioning, role pagination, caching, concurrency, depth limits, role activation, SoD, deny policies, ABAC attributes, time checks, and auditing. Do not drop it directly into a sensitive app as an authorization engine.
 
-### 4.3. Caching effective permissions
+### 4.3. Caching Effective Permissions
 
-Khi số lượng role hoặc user lớn, hệ thống có thể cache closure hoặc tập effective permissions. Cần thiết kế rõ:
-- **Cache key** gồm tenant, role-policy version, graph version và scope áp dụng.
-- Invalidation khi thêm/xóa cạnh hierarchy, đổi permission hoặc assignment.
-- Cách giảm độ trễ giữa chính sách mới và token/session/role cache cũ.
-- Cách xử lý lỗi cache hoặc nguồn graph không sẵn sàng.
-- Cách chứng minh **readback actual access** sau thu hồi.
+When role or user counts grow large, systems may cache closures or effective permission sets. Explicitly design:
+- **Cache keys** including tenant, role-policy version, graph version, and applicable scope.
+- Invalidation when adding/removing hierarchy edges or changing permissions/assignments.
+- Minimizing lag between new policy and stale tokens/sessions/role caches.
+- Handling cache errors or unavailable graph sources.
+- Proving **readback actual access** after revocation.
 
-Đặc biệt với Leaver hoặc thu hồi role admin, **đợi cache hết hạn theo mặc định có thể để lại quyền tồn dư không được phép**. Cần cơ chế revocation/check policy phù hợp rủi ro và ứng dụng.
+Especially for Leavers or admin role revocations, **waiting for default cache expiry can leave unauthorized residual access**. Choose revocation/check policies aligned with risk and application design.
 
-## 5. Role hierarchy và nguyên tắc least privilege
+## 5. Role Hierarchy and the Least Privilege Principle
 
-**Least privilege** đòi hỏi một chủ thể chỉ nhận những quyền cần thiết cho nhiệm vụ và khoảng thời gian hợp lệ. Hierarchy có thể giúp tập trung quyền phổ biến, nhưng cũng có thể mở rộng quyền quá mức.
+**Least privilege** requires a subject to receive only the access needed for their duties and valid timeframe. Hierarchies centralize shared permissions, yet can also over-broaden access.
 
-### 5.1. Kế thừa có thể làm thừa quyền
+### 5.1. Inheritance Can Cause Over-Privileging
 
-Giả sử một role `FinanceManager` nhận:
+Suppose `FinanceManager` receives:
 
 ~~~text
 FinanceManager >= FinanceAnalyst
 FinanceManager >= PaymentApprover
 ~~~
 
-Trong khi:
-- `FinanceAnalyst` có `payment:create`.
-- `PaymentApprover` có `payment:approve`.
+While:
+- `FinanceAnalyst` holds `payment:create`.
+- `PaymentApprover` holds `payment:approve`.
 
-Nếu chính sách SoD cấm một người vừa tạo vừa duyệt thanh toán, hierarchy này **làm phát sinh tổ hợp quyền xung đột**, dù người đó chỉ được gán **một** role trực tiếp là `FinanceManager`.
+If SoD policy forbids one person from both creating and approving payments, this hierarchy **generates a conflicting permission combination**, even though the person holds only **one** direct role: `FinanceManager`.
 
-**Không giải quyết bằng cách nói “Manager chắc phải có tất cả quyền của cấp dưới”.** Cần thiết kế lại các role, quan hệ kế thừa, workflow approval hoặc ràng buộc tách nhiệm vụ theo chính sách.
+**Do not resolve this by claiming "a Manager must obviously have every subordinate permission."** Redesign roles, inheritance edges, approval workflows, or segregation constraints per policy.
 
-### 5.2. Tách reusable role nhỏ và business role
+### 5.2. Separating Small Reusable Roles and Business Roles
 
-Một cách tiếp cận là:
+One approach:
 
-| Loại | Chức năng | Ví dụ |
+| Type | Function | Example |
 | --- | --- | --- |
-| **Technical permission role** | Gom các permission kỹ thuật ổn định trong ứng dụng. | `ERP_ReportReader`. |
-| **Business role** | Biểu đạt trách nhiệm công việc và ánh xạ sang role kỹ thuật được duyệt. | `FinanceAnalyst`. |
-| **Privileged role** | Quyền quản trị nhạy cảm có kiểm soát bổ sung. | `ERP_UserAdmin`. |
-| **Temporary/project role** | Quyền theo dự án hoặc có hạn sử dụng. | `AuditProjectReader_2026Q4`. |
+| **Technical permission role** | Groups stable technical permissions in an app. | `ERP_ReportReader`. |
+| **Business role** | Expresses job responsibilities and maps to approved technical roles. | `FinanceAnalyst`. |
+| **Privileged role** | Sensitive admin rights with extra controls. | `ERP_UserAdmin`. |
+| **Temporary/project role** | Project-bound or expiring access. | `AuditProjectReader_2026Q4`. |
 
-Không nhất thiết mọi loại role đều phải đặt chung vào một hierarchy. **Business role có thể dùng mapping/assignment policy** thay vì luôn làm “senior” của role kỹ thuật. Chọn cấu trúc mà owner có thể hiểu, rà soát và chứng minh được SoD.
+Not every role type belongs in a single hierarchy. **Business roles can use mapping/assignment policies** instead of always sitting as "seniors" over technical roles. Pick structures owners can understand, review, and verify for SoD.
 
-### 5.3. Độ rộng và độ sâu của hierarchy
+### 5.3. Breadth and Depth of Hierarchies
 
-- **Quá sâu:** khó truy vết lý do user có permission, hiệu ứng thay đổi lan xa.
-- **Quá rộng:** một senior role gom nhiều permission không liên quan, khó đảm bảo least privilege.
-- **Quá nhiều role tương tự:** tạo **role explosion**, khó governance và dễ chồng chéo.
-- **Cạnh không có owner:** một thay đổi nhỏ có thể cấp quyền sản xuất ngoài ý muốn.
+- **Too deep:** hard to trace why a user holds a permission; changes ripple widely.
+- **Too broad:** a senior role bundles unrelated permissions, undermining least privilege.
+- **Too many similar roles:** causes **role explosion**, harder governance, and overlaps.
+- **Ownerless edges:** small edits can unintentionally grant production access.
 
-Chỉ thêm quan hệ kế thừa khi thực sự có **quan hệ bao hàm quyền hợp lệ, tương đối ổn định và được chủ sở hữu phê duyệt**. Nếu một role chỉ chia sẻ vài permission với role khác nhưng có lifecycle khác nhau, có thể dùng role nhỏ tái sử dụng hoặc gán permission trực tiếp thay vì áp hierarchy cưỡng ép.
+Add inheritance edges only when there is **a valid, relatively stable permission-inclusion relationship approved by owners**. If roles merely share a few permissions while having distinct lifecycles, use small reusable roles or direct permission assignments instead of forcing inheritance.
 
-## 6. SoD với role hierarchy: xung đột khó thấy
+## 6. SoD with Role Hierarchies: Hidden Conflicts
 
-**Segregation of Duties (SoD)** hạn chế việc một chủ thể nắm hoặc đồng thời sử dụng những quyền xung đột theo chính sách. Hai kiểu thường được nhắc đến:
+**Segregation of Duties (SoD)** limits one subject from holding or simultaneously exercising conflicting rights per policy. Two commonly cited forms:
 
-| Kiểu | Mục tiêu | Ví dụ |
+| Type | Objective | Example |
 | --- | --- | --- |
-| **Static SoD (SSD)** | Ngăn một user được ủy quyền/gán tổ hợp role xung đột; phải tính đến hierarchy và chính sách cụ thể. | Không một người nào được nắm quyền tạo và phê duyệt cùng loại giao dịch ở phạm vi cấm. |
-| **Dynamic SoD (DSD)** | Ngăn việc kích hoạt/sử dụng tổ hợp role xung đột trong **cùng phiên/ngữ cảnh** theo mô hình triển khai. | Người có nhiều trách nhiệm được phép nhưng không kích hoạt hai role xung đột cùng lúc. |
+| **Static SoD (SSD)** | Prevent a user from being authorized/assigned conflicting role combinations; must account for hierarchies and policy. | No individual may hold creation and approval rights for the same transaction type in a forbidden scope. |
+| **Dynamic SoD (DSD)** | Prevent activating/using conflicting role combinations in the **same session/context** per deployment model. | Someone with multiple valid duties cannot activate two conflicting roles together. |
 
-**SoD thực tế** có thể còn yêu cầu kiểm tra **hai người khác nhau trên cùng giao dịch**, không thể giải quyết chỉ bằng tập role/phiên. Ví dụ, chính sách “người duyệt không được là người tạo chính khoản thanh toán này” cần kiểm tra **actor của giao dịch**, không chỉ tên role.
+**Real-world SoD** may also require **two distinct people on the same transaction**, which role/session sets alone cannot solve. For example, "the approver cannot be the creator of this exact payment" requires checking the **transaction actor**, not merely role names.
 
-### 6.1. Tại sao cần xét permission kế thừa?
+### 6.1. Why Evaluate Inherited Permissions?
 
-Giả sử:
+Suppose:
 
 ~~~text
 PaymentCreator   -> payment:create
@@ -389,72 +389,72 @@ FinanceSuperUser >= PaymentCreator
 FinanceSuperUser >= PaymentApprover
 ~~~
 
-Nếu engine SoD chỉ kiểm tra hai role **được gán trực tiếp**, user có `FinanceSuperUser` sẽ không bị phát hiện vì họ không có UA trực tiếp tới `PaymentCreator` và `PaymentApprover`. Nhưng effective permissions cho phép cả hai hành động.
+If the SoD engine inspects only **directly assigned** roles, a user holding `FinanceSuperUser` goes undetected because they have no direct UA to `PaymentCreator` and `PaymentApprover`. Yet effective permissions permit both actions.
 
-Kiểm tra SoD cần phân tích:
-1. Role gán trực tiếp.
-2. Closure của role hierarchy.
-3. Permission thực tế được kế thừa.
-4. Scope/tài nguyên/trạng thái nghiệp vụ có xung đột.
-5. Dynamic activation và kiểm tra transaction-level nếu chính sách yêu cầu.
+SoD checks must analyze:
+1. Directly assigned roles.
+2. Role hierarchy closure.
+3. Inherited actual permissions.
+4. Conflicting scopes/resources/business states.
+5. Dynamic activation and transaction-level checks if policy requires.
 
-### 6.2. Hierarchy và DSD
+### 6.2. Hierarchy and DSD
 
-DSD có thể cho phép user giữ hai role nhưng **không kích hoạt đồng thời**. Tuy nhiên, nếu một **senior role tự kế thừa cả hai tập permission**, chỉ giới hạn tên role được activate có thể **không đủ**: kích hoạt senior vẫn cho cả hai permission. Cần xác định **ngữ nghĩa role activation/inheritance** của hệ thống và xem có cần tách senior role hoặc enforcement bổ sung.
+DSD can let a user hold two roles without **activating them simultaneously**. However, if a **senior role inherits both permission sets**, restricting only activated role names may be **insufficient**: activating the senior role still grants both permissions. Clarify the system's **role activation/inheritance semantics** and determine whether to split the senior role or add enforcement.
 
-**Một policy SoD chỉ tồn tại trong bảng Excel/IGA nhưng không được engine thực thi tại ứng dụng** không phải bảo đảm kỹ thuật. Phải kiểm thử quyền hiệu lực với tình huống thực tế.
+**An SoD policy living only in an Excel sheet/IGA without backend enforcement at the application** is not a technical guarantee. Test effective permissions against realistic scenarios.
 
-### 6.3. Ví dụ ma trận SoD
+### 6.3. Sample SoD Matrix
 
-| Permission A | Permission B | Rủi ro | Kiểm soát |
+| Permission A | Permission B | Risk | Control |
 | --- | --- | --- | --- |
-| `payment:create` | `payment:approve` | Tự tạo và tự duyệt thanh toán. | Tách role/quyền; transaction check và approval độc lập. |
-| `user:create` | `audit-log:delete` | Có thể tạo account và xóa dấu vết. | Hạn chế quyền log, quản lý độc lập. |
-| `source:merge` | `release:approve` | Có thể tự thay đổi và tự phê duyệt release. | Quy trình four-eyes và policy branch/release. |
-| `vendor:update-bank` | `payment:release` | Có thể sửa thông tin thanh toán và xuất tiền. | SoD theo nghiệp vụ/tài nguyên. |
+| `payment:create` | `payment:approve` | Self-creating and self-approving payments. | Separate roles/permissions; transaction checks and independent approval. |
+| `user:create` | `audit-log:delete` | Can create accounts and erase tracks. | Restrict log permissions, separate management. |
+| `source:merge` | `release:approve` | Can self-modify and self-approve releases. | Four-eyes workflow and branch/release policy. |
+| `vendor:update-bank` | `payment:release` | Can alter banking details and disburse funds. | Business/resource-based SoD. |
 
-Ma trận chỉ là **ví dụ**, cần application/data owner xác định phạm vi, loại giao dịch và ngoại lệ. Không mặc nhiên mọi cặp quyền xung đột trong mọi tổ chức.
+This matrix is an **example**; application/data owners must define scope, transaction types, and exceptions. Never assume every pair conflicts in every organization.
 
-## 7. Role hierarchy và group nesting: giống nhưng không đồng nhất
+## 7. Role Hierarchy and Group Nesting: Similar but Not Identical
 
-Các hệ thống như directory/IdP có thể hỗ trợ **nhóm lồng nhau** (*nested groups*). Một nhóm có thể làm thành viên của nhóm khác, nhưng **ngữ nghĩa kế thừa quyền RBAC** không tự bằng **ngữ nghĩa membership của directory**.
+Systems like directories/IdPs may support **nested groups**. One group can be a member of another, yet **RBAC permission-inheritance semantics** do not automatically equal **directory membership semantics**.
 
-| Tiêu chí | RBAC role hierarchy | Directory/IdP group nesting |
+| Criterion | RBAC Role Hierarchy | Directory/IdP Group Nesting |
 | --- | --- | --- |
-| **Đối tượng** | Role và quan hệ kế thừa permission. | Group và quan hệ membership giữa group/user. |
-| **Hướng ngữ nghĩa** | Senior nhận permission của junior. | Thành viên nhóm con có thể được xem thuộc nhóm cha trong một số hệ thống. |
-| **Tính chuẩn hóa** | Mô hình RBAC xác định ngữ nghĩa permission inheritance. | Phụ thuộc directory, ứng dụng và hỗ trợ nested membership. |
-| **Vai trò trong SSO** | Có thể được ánh xạ thành claim/role theo tích hợp. | IdP có thể phát group claims, thường có giới hạn/cấu hình. |
-| **SoD** | Cần kiểm tra role và permission closure. | Danh sách group có thể chỉ là dữ liệu đầu vào cho policy. |
-| **Thay đổi vòng đời** | Sửa hierarchy/assignment ảnh hưởng effective rights. | Sửa group membership ảnh hưởng theo cơ chế đồng bộ của target. |
+| **Object** | Roles and permission inheritance relations. | Groups and group/user membership relations. |
+| **Semantic direction** | Senior receives junior permissions. | Subgroup members may count as parent group members in some systems. |
+| **Standardization** | RBAC model defines permission inheritance semantics. | Depends on directory, app, and nested-membership support. |
+| **Role in SSO** | Can map to claims/roles per integration. | IdP may emit group claims, often with size/config limits. |
+| **SoD** | Must evaluate role and permission closures. | Group lists may serve only as policy inputs. |
+| **Lifecycle changes** | Editing hierarchy/assignments affects effective rights. | Editing group membership takes effect per target sync mechanism. |
 
-### 7.1. SCIM 2.0 Group không phải chuẩn RBAC hierarchy
+### 7.1. SCIM 2.0 Groups Are Not an RBAC Hierarchy Standard
 
-**SCIM** chuẩn hóa tài nguyên **User/Group** và giao thức provisioning, nhưng **không định nghĩa một chuẩn chung cho mọi ứng dụng về senior/junior RBAC role hierarchy**. SCIM Group có thể có mảng `members` gồm user hoặc group nếu provider hỗ trợ; nhưng điều đó **không tự đảm bảo**:
-- Nhóm lồng nhau được tính thành effective membership.
-- Mọi role ứng dụng sẽ kế thừa permission theo mô hình RBAC.
-- SCIM sẽ biết toàn bộ permission trong ứng dụng.
-- Quyền sẽ mất ngay khi connector xóa membership.
+**SCIM** standardizes **User/Group** resources and provisioning protocols, yet **defines no cross-application standard for senior/junior RBAC role hierarchies**. A SCIM Group may contain a `members` array of users or groups if supported by the provider; however, that **does not guarantee**:
+- Nested groups are resolved into effective memberships.
+- Application roles inherit permissions under an RBAC model.
+- SCIM knows all permissions inside the app.
+- Access disappears immediately when a connector removes membership.
 
-Nếu ứng dụng dùng role riêng, IAM phải có **mapping rõ ràng** từ business role/technical role sang Group/entitlement/API phù hợp.
+If an app uses internal roles, IAM needs **clear mappings** from business/technical roles to appropriate Groups/entitlements/APIs.
 
-### 7.2. Ví dụ “có group nhưng không có quyền”
+### 7.2. Example: "In Group Yet Lacking Access"
 
-Một IdP phát claim nhóm `finance-portal-users` cho RP qua OIDC/SAML. Ứng dụng có thể xác thực user và tạo session nhưng vẫn thiếu role nội bộ `REPORT_READER`. Ngược lại, user bị gỡ khỏi group IdP nhưng app còn direct role hoặc session cũ.
+An IdP sends group claim `finance-portal-users` to an RP via OIDC/SAML. The app authenticates the user and creates a session yet lacks the internal `REPORT_READER` role. Conversely, a user is removed from the IdP group while the app retains a direct role or stale session.
 
-**SSO AuthN** xác minh người dùng, **SCIM provisioning** đồng bộ account/group, còn **RBAC engine/ứng dụng** áp dụng role hierarchy và permission. Không gộp ba lớp thành một kết quả “đăng nhập thành công”.
+**SSO AuthN** verifies the user, **SCIM provisioning** syncs accounts/groups, and the **RBAC engine/app** applies role hierarchies and permissions. Never collapse these three layers into one "login succeeded" conclusion.
 
-## 8. Kết hợp RBAC hierarchy với ABAC và điều kiện ngữ cảnh
+## 8. Combining RBAC Hierarchy with ABAC and Context Conditions
 
-Role hierarchy mô tả **permission nào có thể được thừa hưởng**. Nhưng nhiều ứng dụng cần xem thêm **phòng ban, tài nguyên, địa điểm, loại giao dịch, trạng thái account và thời gian** — đó là phạm vi của **Attribute-Based Access Control (ABAC)** hoặc các kiểm soát ngữ cảnh.
+Role hierarchies describe **which permissions may be inherited**. Yet many apps must also evaluate **department, resource, location, transaction type, account status, and time**—the domain of **Attribute-Based Access Control (ABAC)** or contextual controls.
 
-### 8.1. Ví dụ cùng permission, khác phạm vi dữ liệu
+### 8.1. Same Permission, Different Data Scope Example
 
-Giả sử `FinanceEditor >= FinanceReader` và cả hai cho phép thao tác trên báo cáo. Hai user cùng có `FinanceEditor` nhưng:
-- Lan có `department=VN-Finance`.
-- Mai có `department=SG-Finance`.
+Suppose `FinanceEditor >= FinanceReader` and both allow operations on reports. Two users hold `FinanceEditor`, yet:
+- Lan has `department=VN-Finance`.
+- Mai has `department=SG-Finance`.
 
-Nếu policy chỉ cho truy cập báo cáo có `resource.department == subject.department`, Lan và Mai **không có quyền đọc cùng một tập báo cáo**, dù role hierarchy giống nhau.
+If policy permits access only to reports where `resource.department == subject.department`, Lan and Mai **cannot read the same set of reports**, despite identical role hierarchies.
 
 ~~~text
 decision = (
@@ -466,133 +466,133 @@ decision = (
 )
 ~~~
 
-Đây là **pseudocode chính sách khái niệm**, không phải cú pháp chung của ABAC engine. Quy tắc phải thực sự được enforcement point kiểm tra ở server, không chỉ chứa trong claim tùy ý từ client.
+This is **conceptual policy pseudocode**, not generic ABAC engine syntax. Rules must actually be checked by server-side enforcement points, never relying on arbitrary client claims.
 
-### 8.2. Vai trò cấp cao không được bỏ qua data scope
+### 8.2. Senior Roles Must Not Bypass Data Scope
 
-Khi role senior kế thừa `report:read`, điều đó không mặc nhiên đồng nghĩa đọc **mọi báo cáo trong doanh nghiệp**. Cần mô hình rõ:
-- Permission định nghĩa loại hành động.
-- Role chỉ ra trách nhiệm hoặc quyền được phép xét.
-- Resource attributes và subject attributes giới hạn đối tượng dữ liệu.
-- Policy quyết định theo hoàn cảnh thực tế.
+When a senior role inherits `report:read`, that does not imply reading **every report in the enterprise**. Model clearly:
+- Permissions define action types.
+- Roles indicate responsibilities or eligible rights.
+- Resource and subject attributes constrain data objects.
+- Policy decides based on runtime context.
 
-**Một bẫy thiết kế:** dùng role `GlobalManager` kế thừa `RegionalManager` rồi mặc nhiên đổi điều kiện tài nguyên thành “global”. Phạm vi quyền cần được biểu diễn và phê duyệt rõ, không tự sinh do tên role.
+**Design trap:** creating `GlobalManager` inheriting `RegionalManager` and implicitly expanding resource conditions to "global." Access scopes must be explicitly represented and approved, never inferred from a role name.
 
-### 8.3. Deny policy và thứ tự đánh giá
+### 8.3. Deny Policies and Evaluation Order
 
-RBAC cơ bản thường hình dung permission được **cộng dồn** qua các vai trò. Nhưng sản phẩm có thể có **explicit deny**, attribute conditions, policy precedence hoặc conflict-resolution khác nhau. Khi có hai đường cấp và một deny:
-- Không tự giả định “allow luôn thắng”.
-- Không tự giả định “deny luôn thắng” nếu chưa biết policy engine cụ thể.
-- Phải kiểm tra logic policy/enforcement của ứng dụng và test tình huống.
+Basic RBAC commonly assumes permissions are **additive** across roles. Yet products may feature **explicit deny**, attribute conditions, policy precedence, or distinct conflict-resolution rules. When two grant paths and a deny meet:
+- Do not assume "allow always wins."
+- Do not assume "deny always wins" without checking the specific policy engine.
+- Inspect the app's policy/enforcement logic and test edge cases.
 
-Bài toán thu hồi quyền do hierarchy yêu cầu quan sát **effective access**, không chỉ hợp permission lý thuyết.
+Revocation under hierarchies requires observing **effective access**, not just theoretical permission unions.
 
-## 9. Role hierarchy trong Joiner: cấp đúng role nền tảng
+## 9. Role Hierarchy in Joiner: Granting Foundational Roles Right
 
-Joiner bắt đầu bằng **nguồn nhân sự hoặc sponsor có thẩm quyền**, proofing/enrollment đúng người và xác định quan hệ có hiệu lực. Sau đó IAM tính quyền cần có theo business role, assignment, nhóm dự án và chính sách.
+Joiner begins with an **authoritative HR or sponsor source**, accurate proofing/enrollment, and verified engagement dates. IAM then computes needed roles from business roles, assignments, project memberships, and policies.
 
 ~~~mermaid
 flowchart TD
-    H["HRIS / sponsor: Joiner"] --> I["Xác minh identity, employment, effective date"]
-    I --> R["Tính business roles và technical roles"]
-    R --> C["Tính hierarchy closure + effective permissions"]
-    C --> S{"Least privilege, SSD/SoD, approval đạt?"}
-    S -->|Không| Q["Chờ phê duyệt / sửa role design"]
-    S -->|Có| P["Provision account + role/group ở targets"]
-    P --> V["Readback entitlement và kiểm tra quyền thực tế"]
-    V --> A["Lưu audit và đăng ký access review/JML"]
+    H["HRIS / sponsor: Joiner"] --> I["Verify identity, employment, effective date"]
+    I --> R["Compute business roles and technical roles"]
+    R --> C["Compute hierarchy closure + effective permissions"]
+    C --> S{"Least privilege, SSD/SoD, approvals met?"}
+    S -->|No| Q["Await approval / fix role design"]
+    S -->|Yes| P["Provision account + roles/groups in targets"]
+    P --> V["Read back entitlements and test actual access"]
+    V --> A["Record audit and enroll in access review/JML"]
 ~~~
 
-### 9.1. Đừng cấp cả junior role chỉ vì senior đã có
+### 9.1. Avoid Redundantly Assigning Junior Roles Alongside Senior Ones
 
-Nếu `ReportEditor >= ReportReader`, gán cả hai role trực tiếp cho user có thể không cần thiết và làm rối nguồn quyền. Trong một số hệ thống, việc gán junior trực tiếp còn tạo **đường quyền độc lập**: khi gỡ `ReportEditor` lúc Mover, user vẫn giữ `ReportReader` do UA trực tiếp.
+If `ReportEditor >= ReportReader`, assigning both directly to a user may be unnecessary and muddy grant provenance. In some systems, direct junior assignment creates an **independent access path**: when `ReportEditor` is revoked on Mover, the user retains `ReportReader` via direct UA.
 
-Tuy nhiên, có thể có lý do nghiệp vụ hợp lệ để user giữ junior role độc lập (ví dụ một assignment khác cần quyền đọc). IAM phải ghi **grant source, owner và thời hạn** cho từng đường, không xóa bừa mọi role trùng permission.
+However, a valid business reason might exist for holding the junior role independently (e.g., another assignment needing read access). IAM must record **grant source, owner, and duration** for every path rather than blindly wiping overlapping roles.
 
-### 9.2. Kích hoạt đúng thời điểm
+### 9.2. Timely Activation
 
-Có thể chuẩn bị account trước ngày nhân viên vào làm theo policy; nhưng vai trò nhạy cảm và session AuthN/SSO chỉ được kích hoạt đúng điều kiện hiệu lực. Hierarchy không tự làm thay đổi mốc JML. Khi một senior role đã được cấp sớm, toàn bộ junior permissions có thể trở nên khả dụng nếu ứng dụng cho account active.
+Accounts may be pre-staged before a worker's start date per policy; yet sensitive roles and AuthN/SSO sessions should activate only once effective conditions hold. Hierarchies do not alter JML milestones. If a senior role is active early, all inherited junior permissions can become usable immediately if the app enables the account.
 
-**Ví dụ:** account được tạo trước 3 ngày để onboarding; nếu senior role `ProductionOperator` đã active, quyền thừa hưởng `ProductionViewer` và quyền trực tiếp thao tác sản xuất có thể có hiệu lực ngay. Giải pháp là thiết kế staged/disabled/account state, effectiveAt và verification phù hợp.
+**Example:** an account is created 3 days early for onboarding; if senior role `ProductionOperator` is already active, inherited `ProductionViewer` and direct production operations take effect at once. Solve this with staged/disabled account states, `effectiveAt`, and proper verification.
 
-## 10. Role hierarchy trong Mover: gỡ quyền cũ không chỉ sửa chức danh
+## 10. Role Hierarchy in Mover: Removing Old Access Beyond Job Titles
 
-Mover thường giữ nguyên identity/IdP account nhưng phải tính lại **desired access** theo vai trò mới, các assignment đồng thời, project có thời hạn và ngoại lệ đã phê duyệt.
+Movers normally retain the same identity/IdP account while **desired access** must be recomputed for the new role, concurrent assignments, time-bound projects, and approved exceptions.
 
-### 10.1. Ví dụ chuyển Operations → Finance
+### 10.1. Example Transferring Operations → Finance
 
-| Quyền/role | Trước Mover | Sau Mover mong muốn | Hành động |
+| Permission/Role | Before Mover | Desired After Mover | Action |
 | --- | --- | --- | --- |
-| `AllEmployees` | Có. | Giữ. | Không gỡ membership chung còn cần thiết. |
-| `ProductionOperator` (senior) | Có. | Không. | Thu hồi assignment senior và kiểm tra junior permissions. |
-| `ProductionViewer` qua hierarchy | Có, gián tiếp. | Không nếu không còn căn cứ. | Kiểm tra có đường cấp khác không, không chỉ kiểm tra UA. |
-| `FinanceReader` | Chưa có. | Có theo baseline/approval. | Cấp đúng role/tenant/data scope. |
-| `PaymentApprover` | Chưa có. | Chỉ nếu đủ approval và SoD. | Không tự cấp từ chức danh “Manager”. |
-| `IncidentResponder` (ngoại lệ) | Có, có hạn. | Có thể giữ tới khi hết hạn nếu hợp lệ. | Lưu owner, phạm vi và expiration. |
+| `AllEmployees` | Yes. | Keep. | Do not remove still-needed baseline membership. |
+| `ProductionOperator` (senior) | Yes. | No. | Revoke senior assignment and verify junior permissions. |
+| `ProductionViewer` via hierarchy | Yes, indirectly. | No, if unjustified. | Check whether another path exists; do not check UA alone. |
+| `FinanceReader` | No. | Yes, per baseline/approval. | Grant accurate role/tenant/data scope. |
+| `PaymentApprover` | No. | Only with approval and SoD. | Do not auto-grant from "Manager" title. |
+| `IncidentResponder` (exception) | Yes, time-bound. | May keep until expiry if valid. | Store owner, scope, and expiration. |
 
-**Nguyên tắc:** Mover không phải “thêm role mới rồi quên role cũ”. Phải tính **KEEP / REMOVE / GRANT** trên effective permissions, đánh giá SoD và kiểm tra ứng dụng đích.
+**Principle:** Mover is not "add new roles and forget old ones." Compute **KEEP / REMOVE / GRANT** over effective permissions, assess SoD, and verify target apps.
 
-### 10.2. Khi thu hồi senior role nhưng quyền vẫn còn
+### 10.2. When Revoking a Senior Role Leaves Permissions Behind
 
-Giả sử Lan có:
-- UA trực tiếp `ProductionOperator`.
-- UA trực tiếp `IncidentResponder`.
+Suppose Lan has:
+- Direct UA `ProductionOperator`.
+- Direct UA `IncidentResponder`.
 - `ProductionOperator >= ProductionViewer`.
 - `IncidentResponder >= ProductionViewer`.
 
-Thu hồi `ProductionOperator` **không làm Lan mất `ProductionViewer`**, vì còn đường qua `IncidentResponder`. Nếu policy Mover yêu cầu ngừng toàn bộ quyền production, phải xem `IncidentResponder` có còn hợp lệ hay không, xử lý ngoại lệ và mọi đường kế thừa.
+Revoking `ProductionOperator` **does not strip `ProductionViewer` from Lan**, because another path exists via `IncidentResponder`. If Mover policy requires ending all production access, check whether `IncidentResponder` remains valid and handle exceptions plus all inheritance paths.
 
-### 10.3. Kiểm tra thay đổi role hierarchy ảnh hưởng người không liên quan
+### 10.3. Checking Global Hierarchy Changes Affecting Unrelated Users
 
-Một thay đổi khác với Mover là quản trị viên **sửa cạnh hierarchy toàn cục**. Ví dụ thêm:
+Another Mover-adjacent risk occurs when an admin **edits a global hierarchy edge**, for instance adding:
 
 ~~~text
 FinancialAuditor >= PaymentApprover
 ~~~
 
-Điều này có thể làm **mọi user đang có `FinancialAuditor`** nhận quyền duyệt thanh toán. Quy trình phê duyệt phải tính **impact analysis toàn bộ người được ảnh hưởng**, không chỉ ticket người yêu cầu thay đổi cạnh.
+This could grant payment approval rights to **every user holding `FinancialAuditor`**. Approval workflows must run **full impact analysis across all affected holders**, not just the requester's ticket.
 
-## 11. Role hierarchy trong Leaver: đóng mọi đường truy cập
+## 11. Role Hierarchy in Leaver: Closing Every Access Path
 
-Khi HRIS/sponsor phát Leaver có hiệu lực, IAM phải nhận diện **mọi account và entitlement** của chủ thể, gồm role được gán trực tiếp, permission kế thừa, tài khoản local/privileged và quyền tạm.
+When HRIS/sponsors emit an effective Leaver, IAM must identify **all accounts and entitlements** belonging to the subject—direct roles, inherited permissions, local/privileged accounts, and temporary rights.
 
-Leaver thường cần kết hợp:
-1. **Chặn AuthN/account** ở IdP/ứng dụng theo policy và mốc hiệu lực.
-2. Thu hồi các UA hoặc group/entitlement tại target.
-3. Kiểm tra role hierarchy và các đường quyền khác nếu account không được xóa ngay.
-4. Thu hồi/kiểm soát session, token, API key và local credential khi phù hợp.
-5. Đối soát **effective access** trên các ứng dụng bắt buộc.
-6. Ghi bằng chứng, lỗi còn tồn tại và owner khắc phục.
+Leaver typically combines:
+1. **Blocking AuthN/accounts** at the IdP/apps per policy and effective time.
+2. Revoking UAs or groups/entitlements at targets.
+3. Inspecting role hierarchies and alternative grant paths if accounts are not deleted immediately.
+4. Revoking/constraining sessions, tokens, API keys, and local credentials where appropriate.
+5. Reconciling **effective access** across mandatory apps.
+6. Recording evidence, lingering errors, and remediation owners.
 
-**Chỉ gỡ một senior role chưa đủ để tuyên bố Leaver đã mất quyền.** Ngoài role khác, ứng dụng có thể duy trì session hoặc token đã phát hành trước đó. IdP disable cũng không nhất thiết chặn local login hoặc mọi API token của ứng dụng legacy.
+**Removing one senior role does not prove a Leaver lost access.** Besides other roles, apps may maintain live sessions or previously issued tokens. Disabling the IdP also does not necessarily stop local logins or API tokens in legacy apps.
 
-### 11.1. Rehire và hồi phục account
+### 11.1. Rehire and Account Restoration
 
-Với người tái tuyển, việc sử dụng lại identity/account cũ cần xác minh **person linking**, trạng thái lao động mới và chính sách. Không tự khôi phục role hierarchy assignment cũ vì employee number/email giống trước đây. Tính desired access từ **công việc hiện tại**, xét SoD và policy mới, sau đó provision/readback lại.
+For rehires, reusing an old identity/account requires verifying **person linking**, new employment status, and policy. Never automatically restore old role hierarchy assignments just because employee numbers or emails match. Compute desired access from **current duties**, evaluate SoD and current policies, then provision and read back.
 
-## 12. Tài khoản dịch vụ và role hierarchy
+## 12. Service Accounts and Role Hierarchies
 
-**Service account/workload identity** có thể dùng một số role kỹ thuật giống người dùng, nhưng vòng đời không hoàn toàn theo HR JML. Ví dụ một job `billing-etl` có role `DataExporter` kế thừa `DataReader` để đọc và xuất tập dữ liệu hợp lệ.
+**Service accounts/workload identities** may use technical roles similar to users, yet their lifecycles do not follow HR JML. For example, job `billing-etl` holds `DataExporter` inheriting `DataReader` to read and export authorized datasets.
 
-| Yếu tố | Ví dụ | Kiểm soát |
+| Factor | Example | Control |
 | --- | --- | --- |
-| Workload identity | `billing-etl` | Có ID, owner và mục đích rõ. |
-| Target account | `svc-billing-01` | Tách khỏi account cá nhân và HR employee identifier. |
-| Senior role | `DataExporter` | Xác minh mọi junior permission. |
-| Permission kế thừa | `data:read` | Giới hạn tài nguyên/tenant theo policy. |
-| Permission trực tiếp | `data:export` | Phê duyệt scope và giám sát dữ liệu. |
-| Credential | Workload federation, certificate hoặc secret được bảo vệ. | Rotation/revocation và audit phù hợp. |
-| Vòng đời | Owner chuyển vai trò, workload ngừng hoạt động. | Bàn giao owner, rà soát quyền, deprovision khi thật sự hết nhu cầu. |
+| Workload identity | `billing-etl` | Clear ID, owner, and purpose. |
+| Target account | `svc-billing-01` | Separated from personal accounts and HR employee IDs. |
+| Senior role | `DataExporter` | Verify all junior permissions. |
+| Inherited permission | `data:read` | Constrain resources/tenants per policy. |
+| Direct permission | `data:export` | Approve scope and monitor data. |
+| Credentials | Workload federation, certificates, or protected secrets. | Rotation/revocation and proper audit. |
+| Lifecycle | Owner changes roles, workload retires. | Transfer owner, review access, deprovision when truly unused. |
 
-**Không gỡ role của workload chỉ vì kỹ sư phụ trách nghỉ việc**, nếu dịch vụ còn cần chạy. Nhưng phải thu hồi quyền quản trị của cá nhân cũ, đánh giá credential mà họ từng biết hoặc có khả năng truy cập, chuyển owner và rà soát các quyền kế thừa của service account.
+**Do not remove a workload's roles merely because its owning engineer leaves**, if the service must keep running. However, revoke the leaver's admin permissions, assess credentials they knew or could access, transfer ownership, and review inherited service-account rights.
 
-### 12.1. Hạn chế dùng role người cho workload
+### 12.1. Avoiding Human Roles for Workloads
 
-Một role `HumanPlatformAdmin` có thể mang permission liên quan tới giao diện, quản lý người dùng hoặc audit không cần cho job. Gán role đó cho service account có thể tạo **đặc quyền dư thừa**, nhất là do senior role kế thừa quá nhiều junior roles. Nên thiết kế role phục vụ workload theo **tài nguyên và thao tác tối thiểu**, kèm scope/environment và giới hạn credential.
+A `HumanPlatformAdmin` role may carry UI, user-management, or audit permissions unnecessary for a job. Assigning it to a service account creates **excess privilege**, especially when senior roles inherit many junior roles. Design workload-specific roles around **minimum resources and operations**, with environment scopes and credential limits.
 
-## 13. IdP, SSO, SCIM và việc lan truyền role hierarchy
+## 13. IdP, SSO, SCIM, and Propagating Role Hierarchies
 
-Role hierarchy có thể được quản lý ở **IAM/IGA**, **directory/IdP**, **ứng dụng đích** hoặc một **authorization service**. Mỗi nơi có cách biểu diễn khác nhau.
+Role hierarchies may be managed in **IAM/IGA**, **directory/IdP**, **target applications**, or an **authorization service**. Each represents them differently.
 
 ~~~mermaid
 flowchart TD
@@ -600,89 +600,89 @@ flowchart TD
     IAM --> GRAPH["Role hierarchy + SoD policy + effective access"]
     GRAPH --> PROV["Provisioning mappings"]
     PROV --> IDP["IdP groups / app assignments"]
-    PROV --> APP["App roles / entitlement / SCIM Group"]
+    PROV --> APP["App roles / entitlements / SCIM Group"]
     IDP --> SSO["SSO: AuthN, MFA, claims"]
     SSO --> APP
-    APP --> PDP["RBAC/ABAC enforcement tại ứng dụng"]
+    APP --> PDP["RBAC/ABAC enforcement in application"]
     PDP --> AUDIT["Audit + reconciliation"]
     AUDIT --> IAM
 ~~~
 
-### 13.1. Quyền có thể được “expand” ở nhiều lớp
+### 13.1. Permissions Can Be "Expanded" at Multiple Layers
 
-| Lớp | Điều có thể xảy ra | Rủi ro cần kiểm tra |
+| Layer | What Can Happen | Risk to Check |
 | --- | --- | --- |
-| **IAM/IGA** | Tính quyền kế thừa rồi phát lệnh cấp role kỹ thuật. | Graph lỗi gây cấp nhiều entitlement ngoài ý muốn. |
-| **IdP/directory** | Group nesting hoặc app assignment tạo hiệu lực truy cập. | Không chắc ứng dụng xử lý nested group giống IdP. |
-| **SCIM connector** | Tạo/cập nhật User/Group tại target. | SCIM không chuẩn hóa mọi semantics hierarchy. |
-| **Ứng dụng** | Role nội bộ kế thừa permission theo policy riêng. | Mapping không nhất quán với IAM, direct grants bị bỏ sót. |
-| **SSO token/claim** | Token phản ánh một snapshot role/group khi phát hành. | Claim cũ có thể còn hiệu lực sau Mover/Leaver. |
-| **PDP/PEP** | Quyết định ALLOW/DENY theo permission và thuộc tính ngữ cảnh. | Cache hoặc kiểm tra không đủ dẫn đến residual access. |
+| **IAM/IGA** | Computes inherited access and emits technical role grants. | Bad graph grants many unintended entitlements. |
+| **IdP/directory** | Group nesting or app assignments produce effective access. | Unclear if app resolves nested groups like the IdP. |
+| **SCIM connector** | Creates/updates Users/Groups at target. | SCIM does not standardize all hierarchy semantics. |
+| **Application** | Internal roles inherit permissions per local policy. | Mapping diverges from IAM; direct grants missed. |
+| **SSO token/claim** | Token reflects a role/group snapshot at issuance. | Stale claims can remain valid after Mover/Leaver. |
+| **PDP/PEP** | Decides ALLOW/DENY per permissions and context attributes. | Caches or incomplete checks lead to residual access. |
 
-**Không có tiêu chuẩn SCIM chung cho “tạo cạnh Senior ≥ Junior”.** Một provider có thể dùng API riêng để quản lý role hierarchy, hoặc chỉ hỗ trợ flat groups. Khi tích hợp phải nêu rõ **nguồn sự thật của role graph**, mapping và cách kiểm chứng quyền thực tế.
+**There is no universal SCIM standard for "create a Senior ≥ Junior edge."** Providers may use proprietary APIs for role hierarchies or support flat groups only. Integrations must specify **the source of truth for the role graph**, mappings, and how actual access is verified.
 
-### 13.2. SSO không tự đánh giá role hierarchy
+### 13.2. SSO Does Not Evaluate Role Hierarchies by Itself
 
-**IdP/SSO** xác minh người dùng bằng OIDC/SAML và có thể phát group/role claims theo cấu hình. Ứng dụng phải kiểm tra issuer, audience, signature, thời gian và ánh xạ account, sau đó áp authorization theo policy có thẩm quyền.
+**IdP/SSO** verifies users via OIDC/SAML and can emit configured group/role claims. Applications must verify issuer, audience, signature, timestamps, and account mapping, then enforce authorization per authoritative policy.
 
-Một claim `roles=["ReportEditor"]` có thể là dữ liệu đầu vào; **nó không đảm bảo ReportEditor kế thừa gì** nếu ứng dụng không có graph tương ứng. Ngược lại, RP có thể nhận claim cũ khi hierarchy đã thay đổi. Cần xác định **ai tính effective permissions và khi nào chính sách được làm mới**.
+A claim `roles=["ReportEditor"]` is an input; **it does not guarantee what `ReportEditor` inherits** unless the app shares the corresponding graph. Conversely, an RP can receive stale claims after hierarchy changes. Define **who computes effective permissions and when policies refresh**.
 
-### 13.3. SCIM Group không tự biết SoD
+### 13.3. SCIM Groups Do Not Understand SoD
 
-SCIM có thể đồng bộ user/group memberships, nhưng **SoD và least privilege phải được áp dụng ở lớp ra quyết định và/hoặc enforcement**. Nếu IAM cấp hai nhóm xung đột vì graph mapping sai, API SCIM có thể trả thành công mà vẫn tạo rủi ro nghiệp vụ. Do đó, “provisioning success” không đồng nghĩa “policy compliant”.
+SCIM can sync user/group memberships, yet **SoD and least privilege must be enforced at the decision and/or enforcement layers**. If IAM grants two conflicting groups due to broken graph mappings, SCIM APIs may succeed while creating business risk. Thus, "provisioning success" does not equal "policy compliant."
 
-## 14. Thiết kế quản trị và phê duyệt thay đổi hierarchy
+## 14. Governance and Change Approval for Hierarchies
 
-Role hierarchy không nên được chỉnh như một bảng cấu hình tùy tiện. Nó là **chính sách ủy quyền** có tác động rộng. Mỗi role và cạnh cần metadata, owner và quy trình thay đổi.
+Role hierarchies must not be edited like casual configuration tables. They are **authorization policies** with broad impact. Every role and edge needs metadata, an owner, and change control.
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| **Role ID / namespace / tenant** | Định danh ổn định, tránh nhầm role trùng tên. |
-| **Role description / purpose** | Vì sao role tồn tại, nhiệm vụ nào được phục vụ. |
-| **Direct permission set** | Quyền gốc của role, nguồn công bố và chủ sở hữu. |
-| **Parent/child edges** | Quan hệ senior/junior, lý do kế thừa. |
-| **Business/application owner** | Người chịu trách nhiệm tính hợp lệ và phê duyệt. |
-| **Risk classification** | Role có đặc quyền, dữ liệu nhạy cảm hay SoD conflict không. |
-| **Policy version/effectiveAt** | Phiên bản graph và mốc bắt đầu có hiệu lực. |
-| **Approval and review refs** | Bằng chứng ai duyệt và kỳ rà soát. |
-| **Provisioning mappings** | Liên hệ với IdP groups, SCIM Groups, app roles. |
-| **Deprovisioning rules** | Cách thu hồi role và xác minh permission tại target. |
+| **Role ID / namespace / tenant** | Stable identifier avoiding name collisions. |
+| **Role description / purpose** | Why the role exists and which duties it serves. |
+| **Direct permission set** | Base permissions of the role, published source, and owner. |
+| **Parent/child edges** | Senior/junior relations and inheritance rationale. |
+| **Business/application owner** | Accountable party for validity and approval. |
+| **Risk classification** | Whether role involves privileges, sensitive data, or SoD conflicts. |
+| **Policy version/effectiveAt** | Graph version and activation timestamp. |
+| **Approval and review refs** | Evidence of approver and review cycle. |
+| **Provisioning mappings** | Links to IdP groups, SCIM Groups, app roles. |
+| **Deprovisioning rules** | How to revoke the role and verify target permissions. |
 
-### 14.1. Quy trình change management cho cạnh kế thừa
+### 14.1. Change Management Workflow for Inheritance Edges
 
-1. Tạo đề xuất `Senior >= Junior` với **business justification** và owner.
-2. Xác minh không có **chu trình**, không làm sai semantics hierarchy.
-3. Tính **permission delta** cho senior và tất cả **ancestor roles** có thể thừa hưởng từ senior sau thay đổi.
-4. Tính tập **user/service accounts** bị ảnh hưởng, kể cả indirect assignments và active sessions nếu liên quan.
-5. Chạy kiểm tra **least privilege, SSD/DSD/SoD, dữ liệu nhạy cảm và privilege escalation**.
-6. Đánh giá tác động tới môi trường/tenant, API/mapping, IdP groups và ứng dụng.
-7. Phê duyệt theo policy, đặc biệt role đặc quyền hoặc tài chính.
-8. Triển khai với **version, thời điểm hiệu lực và phương án rollback** được đánh giá.
-9. **Readback effective permissions/target entitlements**, không chỉ lưu graph thành công.
-10. Ghi audit, theo dõi sai lệch và lên lịch access review.
+1. Propose `Senior >= Junior` with **business justification** and owner.
+2. Verify no **cycles** exist and hierarchy semantics remain valid.
+3. Compute the **permission delta** for the senior role and all **ancestor roles** that may inherit from it post-change.
+4. Compute all affected **users/service accounts**, including indirect assignments and active sessions if relevant.
+5. Run checks for **least privilege, SSD/DSD/SoD, sensitive data, and privilege escalation**.
+6. Assess impact on environments/tenants, APIs/mappings, IdP groups, and applications.
+7. Approve per policy, especially for privileged or financial roles.
+8. Deploy with **versioning, effective time, and a tested rollback plan**.
+9. **Read back effective permissions/target entitlements**, rather than merely saving the graph.
+10. Audit, monitor drift, and schedule access reviews.
 
-### 14.2. Delta analysis có thể phát hiện thay đổi nguy hiểm
+### 14.2. Delta Analysis Detects Dangerous Changes
 
-Giả sử thêm cạnh:
+Suppose an edge is added:
 
 ~~~text
 OpsSupervisor >= CloudAdmin
 ~~~
 
-Nếu `CloudAdmin` có `iam:manage-users` và `cloud:full-access`, toàn bộ người có `OpsSupervisor` (hoặc role senior hơn) có thể nhận những quyền này. Trước khi phê duyệt, cần trả lời:
-- Có bao nhiêu user/service accounts chịu tác động?
-- Có quyền nhạy cảm mới nào và thuộc tenant nào?
-- Có SoD conflict hoặc vượt data scope không?
-- Session/token/role cache có cần cập nhật hoặc chặn không?
-- Khi rollback cạnh, app có thật sự bỏ permission đã được provision độc lập không?
+If `CloudAdmin` holds `iam:manage-users` and `cloud:full-access`, everyone holding `OpsSupervisor` (or more senior roles) can receive these rights. Before approving, answer:
+- How many users/service accounts are impacted?
+- Which new sensitive permissions are gained, and in which tenants?
+- Are there SoD conflicts or data-scope breaches?
+- Must sessions/tokens/role caches be refreshed or blocked?
+- If the edge is rolled back, will apps actually remove independently provisioned permissions?
 
-**Việc thêm một cạnh không chỉ ảnh hưởng hai role ở hai đầu cạnh**: quyền có thể lan qua **toàn bộ ancestor closure**.
+**Adding one edge affects more than the two endpoint roles**: permissions propagate through the **entire ancestor closure**.
 
-### 14.3. Version và rollback
+### 14.3. Versioning and Rollback
 
-Rollback một cạnh hierarchy không nhất thiết rollback **entitlement đã cấp riêng** hoặc session/tokens tại mọi target. Khi rollback, cần thực hiện reconciliation và kiểm tra quyền còn tồn dư.
+Rolling back a hierarchy edge does not necessarily roll back **separately provisioned entitlements** or sessions/tokens across targets. After rollback, run reconciliation and check for residual permissions.
 
-Một bản ghi thay đổi ví dụ:
+Sample change record:
 
 ~~~json
 {
@@ -703,28 +703,28 @@ Một bản ghi thay đổi ví dụ:
 }
 ~~~
 
-Đây là **JSON minh họa hệ thống quản trị policy**, không phải định dạng chuẩn RBAC/SCIM/OIDC. `PENDING_VERIFICATION` quan trọng: thay đổi graph đã lưu không đảm bảo các ứng dụng đích đã đồng bộ xong.
+This is **illustrative policy-governance JSON**, not a standard RBAC/SCIM/OIDC format. `PENDING_VERIFICATION` matters: saving a graph change does not guarantee target applications have finished syncing.
 
-## 15. Reconciliation: từ role assignment đến effective access
+## 15. Reconciliation: From Role Assignment to Effective Access
 
-**Desired state** là tập role/permission/constraints mà IAM cho rằng một identity **được phép có** theo thời điểm hiệu lực. **Actual state** là account, group, role, quyền và session/token **thực tế** tại các target.
+**Desired state** is the set of roles/permissions/constraints IAM deems an identity **allowed to hold** as of an effective time. **Actual state** is the **real** accounts, groups, roles, permissions, and sessions/tokens across targets.
 
-Các kiểm tra khác nhau:
+Distinct checks:
 
-| Kiểm tra | Câu hỏi | Nếu bỏ qua |
+| Check | Question | If Skipped |
 | --- | --- | --- |
-| **UA direct** | User đang được gán role nào trực tiếp? | Bỏ sót assignment không còn căn cứ. |
-| **Hierarchy graph** | Role senior kế thừa những junior roles nào? | Bỏ sót indirect permissions. |
-| **PA direct** | Role nào được gán permission cụ thể nào? | Không biết quyền lan từ đâu. |
-| **Effective permission** | User có thể thực hiện những hành động nào? | Đóng ticket khi quyền vẫn còn qua nhánh khác. |
-| **SoD/ABAC** | Có xung đột hoặc vượt tài nguyên/phạm vi không? | Tưởng hợp RBAC nhưng sai nghiệp vụ. |
-| **Target account/group** | SCIM/IdP/app có đồng bộ đúng không? | Sai lệch giữa IAM và ứng dụng. |
-| **Session/token/credential** | Quyền cũ còn khả dụng qua phiên/token đã cấp không? | Residual access sau Mover/Leaver. |
-| **Audit evidence** | Có thể chứng minh ai quyết định và kết quả nào không? | Khó điều tra và chứng minh tuân thủ. |
+| **Direct UA** | Which roles are directly assigned to the user? | Misses unjustified assignments. |
+| **Hierarchy graph** | Which junior roles does a senior role inherit? | Misses indirect permissions. |
+| **Direct PA** | Which specific permissions are assigned to each role? | Unknown where permissions propagate from. |
+| **Effective permission** | Which actions can the user actually perform? | Closes tickets while access persists via another branch. |
+| **SoD/ABAC** | Are there conflicts or resource/scope overruns? | Appears RBAC-compliant yet violates business rules. |
+| **Target account/group** | Are SCIM/IdP/app synced accurately? | Drift between IAM and applications. |
+| **Session/token/credential** | Can old access still be used via issued sessions/tokens? | Residual access after Mover/Leaver. |
+| **Audit evidence** | Can you prove who decided and what resulted? | Difficult investigation and compliance proof. |
 
-### 15.1. Không đồng nhất “đã gỡ role” với “đã mất permission”
+### 15.1. Do Not Equate "Role Removed" with "Permission Lost"
 
-Giả sử:
+Suppose:
 
 ~~~text
 AssignedRoles(Lan) = {RoleA, RoleB}
@@ -733,11 +733,11 @@ RoleB >= Viewer
 PA(Viewer) = {report:read}
 ~~~
 
-Gỡ `RoleA` vẫn để Lan có `report:read` qua `RoleB`. **Nếu quyền đọc vẫn hợp lệ vì RoleB** thì không cần gỡ. **Nếu policy yêu cầu mất hoàn toàn quyền**, phải xác minh RoleB có còn căn cứ hay không và xử lý phù hợp.
+Removing `RoleA` leaves Lan with `report:read` via `RoleB`. **If read access remains valid via `RoleB`**, nothing else needs removing. **If policy requires losing the permission completely**, verify whether `RoleB` remains justified and handle accordingly.
 
-### 15.2. Audit chứng minh đường cấp quyền
+### 15.2. Audit Proving the Grant Path
 
-Một bản ghi giải thích một permission nên có **đường nguồn**:
+A record explaining a permission should include its **provenance path**:
 
 ~~~text
 identity: person-2048
@@ -756,22 +756,22 @@ sourceEvent: HR-MOVER-2026-088
 verifiedAt: 2026-12-01T08:05:00+07:00
 ~~~
 
-Đây là **mô hình giải thích đường quyền**, không phải payload SCIM chuẩn. Nó giúp trả lời “vì sao user có quyền?”; trong kiểm toán phải bảo vệ dữ liệu cá nhân, không đưa credential/token vào bằng chứng.
+This is an **access-path explanation model**, not a standard SCIM payload. It answers "why does the user have this permission?"; protect personal data during audits and omit credentials/tokens from evidence.
 
-### 15.3. Độ trễ và eventual consistency
+### 15.3. Latency and Eventual Consistency
 
-Trong hệ thống phân tán, IAM có thể cập nhật hierarchy trước, SCIM connector cập nhật Group sau, ứng dụng refresh cache/token sau nữa. Workflow có thể cần các trạng thái:
-- `PLANNED` — quyết định đã duyệt.
-- `EXECUTING` — đang thay đổi graph/assignments.
-- `PENDING_RECONCILIATION` — chưa chứng minh target khớp.
-- `VERIFIED` — kiểm chứng đạt yêu cầu.
-- `REMEDIATION_REQUIRED` — quyền còn tồn dư hoặc đồng bộ lỗi.
+In distributed systems, IAM may update the hierarchy first, the SCIM connector updates Groups next, and the app refreshes caches/tokens later. Workflows may need states:
+- `PLANNED` — decision approved.
+- `EXECUTING` — updating graph/assignments.
+- `PENDING_RECONCILIATION` — target match not yet proven.
+- `VERIFIED` — verification passed.
+- `REMEDIATION_REQUIRED` — residual access or sync failure exists.
 
-Không đánh dấu `VERIFIED` chỉ vì API trả HTTP 200. Với quyền đặc quyền, cần giám sát thời gian thu hồi theo chính sách; một lỗi sync phải có owner và biện pháp giảm rủi ro.
+Never mark `VERIFIED` merely because an API returned HTTP 200. For privileged access, monitor revocation timelines per policy; sync failures require owners and risk mitigations.
 
-## 16. Tình huống thực tế: role hierarchy gây xung đột SoD
+## 16. Practical Scenario: Role Hierarchy Causing SoD Conflict
 
-**Bối cảnh:** Ứng dụng thanh toán nội bộ có role:
+**Context:** An internal payment application has roles:
 
 ~~~text
 PaymentViewer       -> payment:read
@@ -780,7 +780,7 @@ PaymentApprover     -> payment:approve
 FinanceTeamLead     -> finance:manage-workflow
 ~~~
 
-Một đề xuất role hierarchy:
+A proposed role hierarchy:
 
 ~~~text
 FinanceTeamLead >= PaymentViewer
@@ -788,131 +788,130 @@ FinanceTeamLead >= PaymentCreator
 FinanceTeamLead >= PaymentApprover
 ~~~
 
-### 16.1. Phân tích trước khi triển khai
+### 16.1. Pre-Deployment Analysis
 
-Nếu policy yêu cầu tách người tạo và người duyệt thanh toán, `FinanceTeamLead` kế thừa cả hai permission là **rủi ro SoD**. Không nên chấp nhận đề xuất chỉ vì tên “TeamLead” hàm ý quản lý cả nhóm.
+If policy requires separating payment creators from payment approvers, `FinanceTeamLead` inheriting both permissions poses an **SoD risk**. Do not accept the proposal merely because "TeamLead" implies overseeing the team.
 
-Phương án điều chỉnh có thể gồm:
-1. `FinanceTeamLead` chỉ kế thừa `PaymentViewer` cùng permission điều phối, **không** tự nhận create/approve.
-2. Gán `PaymentCreator` và `PaymentApprover` theo nhiệm vụ riêng, có ràng buộc SSD/DSD hoặc kiểm soát transaction-level phù hợp.
-3. Nếu lead cần phê duyệt tạm thời, dùng **role có thời hạn/JIT privileged access** theo policy với audit và kiểm tra xung đột.
-4. Ứng dụng kiểm tra **người tạo khác người duyệt** cho từng giao dịch, nếu đó là yêu cầu nghiệp vụ.
-5. Readback quyền và chạy tình huống kiểm thử trước production.
+Adjustments may include:
+1. `FinanceTeamLead` inherits only `PaymentViewer` plus orchestration permissions, **without** automatically receiving create/approve.
+2. Assign `PaymentCreator` and `PaymentApprover` by separate duty, with SSD/DSD or appropriate transaction-level controls.
+3. If the lead temporarily needs approval rights, use a **time-bound role / JIT privileged access** per policy with audit and conflict checks.
+4. The application checks **creator != approver** per transaction, if required by business rules.
+5. Read back permissions and run test cases before production.
 
-### 16.2. Kịch bản Mover
+### 16.2. Mover Scenario
 
-Lan đang có `PaymentCreator` và chuyển sang nhiệm vụ phê duyệt. IAM phải:
-- Xác minh HR/sponsor event và `effectiveAt`.
-- Gỡ quyền creator không còn hợp lệ và các đường kế thừa creator.
-- Kiểm tra transaction/case còn mở, role grants và session.
-- Chỉ cấp approver khi policy/SoD cho phép.
-- Xác minh application account không còn cho Lan tự tạo và tự duyệt giao dịch cùng phạm vi.
+Lan holds `PaymentCreator` and transitions to approval duties. IAM must:
+- Verify the HR/sponsor event and `effectiveAt`.
+- Revoke invalid creator rights and creator inheritance paths.
+- Check open transactions/cases, role grants, and sessions.
+- Grant approver only if policy/SoD permits.
+- Verify the app account no longer allows Lan to both create and approve transactions in the same scope.
 
-Việc chuyển role không thể được giải quyết bằng cách **gán cả hai role vào `FinanceTeamLead`** nếu policy SoD cấm.
+Role transitions cannot be solved by **bundling both roles into `FinanceTeamLead`** if SoD policy forbids it.
 
-### 16.3. Kịch bản Leaver
+### 16.3. Leaver Scenario
 
-Sau khi Lan nghỉ việc, IdP account bị disable nhưng Finance Portal vẫn có phiên cũ hoặc một tài khoản local. IAM cần chặn đường truy cập đó và thu hồi role/group trong target. **Role hierarchy analysis chỉ là một phần** của kiểm soát deprovisioning; vẫn phải đánh giá account, session và credential.
+After Lan leaves, the IdP account is disabled yet Finance Portal retains a live session or local account. IAM must block that path and revoke target roles/groups. **Role hierarchy analysis is only one part** of deprovisioning controls; accounts, sessions, and credentials still require evaluation.
 
-## 17. Chỉ số và cảnh báo cho role hierarchy
+## 17. Metrics and Alerts for Role Hierarchies
 
-| Chỉ số | Cách đo tham khảo | Rủi ro khi hiểu sai |
+| Metric | Reference Measurement | Risk of Misinterpretation |
 | --- | --- | --- |
-| **Unreviewed hierarchy edges** | Số cạnh senior–junior chưa có owner/approval hoặc quá hạn review. | Tưởng mọi cạnh do ứng dụng định nghĩa đều hợp chính sách. |
-| **Role hierarchy depth** | Số cạnh trên đường kế thừa dài nhất trong từng tenant/ứng dụng. | Không đồng nghĩa độ sâu lớn luôn xấu; cần xét khả năng giải thích. |
-| **Role fan-out** | Số junior roles hoặc permission mà một senior có thể kế thừa. | Chỉ đếm cạnh trực tiếp, bỏ qua transitive closure. |
-| **Permission overgrant count** | Permission effective ngoài desired state được phát hiện trong reconciliation. | Không tính direct grants hoặc token/session. |
-| **SoD violations via inheritance** | Trường hợp role closure tạo cặp permission/role xung đột. | Chỉ quét role gán trực tiếp. |
-| **Role change impact size** | Số identity/service accounts và entitlement bị tác động khi sửa một cạnh. | Bỏ qua ancestor roles và multiple inheritance. |
-| **Mover revocation latency** | Từ mốc quyền cũ phải hết tới lúc target effective access được xác minh đã mất. | Dùng thời điểm ticket được đóng làm mốc. |
-| **Leaver closure coverage** | Tỷ lệ account/đường truy cập phải chặn đã được kiểm chứng theo policy. | Coi disable IdP là đủ mọi target. |
-| **Hierarchy drift rate** | Chênh lệch giữa role graph/mapping mong muốn và quyền thực tế ở target. | Chỉ kiểm tra tên role, không kiểm tra permission. |
-| **Orphaned privileged roles** | Role/cạnh/assignment nhạy cảm không còn owner hoặc không có căn cứ. | Bỏ qua service accounts và ngoại lệ tạm thời. |
+| **Unreviewed hierarchy edges** | Senior–junior edges lacking owner/approval or overdue for review. | Assuming app-defined edges all comply with policy. |
+| **Role hierarchy depth** | Edges along the longest inheritance path per tenant/app. | Greater depth is not always bad; assess explainability. |
+| **Role fan-out** | Number of junior roles or permissions a senior role can inherit. | Counting only direct edges while ignoring transitive closure. |
+| **Permission overgrant count** | Effective permissions beyond desired state found in reconciliation. | Ignoring direct grants or tokens/sessions. |
+| **SoD violations via inheritance** | Cases where role closure creates conflicting permission/role pairs. | Scanning only directly assigned roles. |
+| **Role change impact size** | Identities/service accounts and entitlements affected by modifying one edge. | Ignoring ancestor roles and multiple inheritance. |
+| **Mover revocation latency** | From when old access should end to when target effective access is verified gone. | Using ticket closure time as the milestone. |
+| **Leaver closure coverage** | Proportion of accounts/access paths required to be blocked that are verified per policy. | Treating IdP disable as sufficient across all targets. |
+| **Hierarchy drift rate** | Divergence between desired role graph/mappings and actual target permissions. | Checking only role names, not permissions. |
+| **Orphaned privileged roles** | Sensitive roles/edges/assignments lacking owners or justification. | Overlooking service accounts and temporary exceptions. |
 
-Không có một ngưỡng fan-out/độ sâu chung phù hợp mọi hệ thống. Một role nhỏ nhưng có permission `iam:assign-admin` có thể rủi ro hơn role nhiều quyền chỉ đọc. Ưu tiên **độ nhạy permission và đường khai thác thực tế** trong đánh giá.
+No single universal fan-out or depth threshold fits every system. A small role carrying `iam:assign-admin` can be riskier than a large read-only role. Prioritize **permission sensitivity and actual exploit paths** in evaluations.
 
-### 17.1. Cảnh báo nên có
+### 17.1. Alerts to Have
 
-- Một cạnh mới khiến role phổ thông kế thừa permission admin hoặc quyền dữ liệu nhạy cảm.
-- Role graph có chu trình, role không có owner hoặc tham chiếu role đã bị xóa.
-- Một permission nhạy cảm lan tới nhiều account ngoài phạm vi được duyệt.
-- Mover hoàn tất tại HR/IGA nhưng target vẫn có quyền cũ.
-- Một user có quyền xung đột chỉ thông qua senior role.
-- Role được gỡ nhưng permission vẫn tồn tại qua cạnh khác hoặc direct grant.
-- Service account kế thừa quyền broad admin do thay đổi role graph.
-- Thay đổi policy không có version, approval hoặc kết quả readback.
+- A new edge causes a standard role to inherit admin or sensitive data permissions.
+- The role graph contains a cycle, an ownerless role, or a reference to a deleted role.
+- A sensitive permission propagates to accounts outside approved scope.
+- Mover completed in HR/IGA yet the target retains old permissions.
+- A user holds conflicting permissions solely through a senior role.
+- A role was removed yet permissions persist via another edge or direct grant.
+- A service account inherits broad admin access due to a role-graph edit.
+- Policy change lacks versioning, approval, or readback verification.
 
-## 18. Những sai lầm thiết kế thường gặp
+## 18. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Hướng khắc phục |
+| Mistake | Consequence | Remediation |
 | --- | --- | --- |
-| Coi role hierarchy là sơ đồ cấp bậc nhân sự. | Manager tự nhận quyền tạo giao dịch/đặc quyền không cần thiết. | Thiết kế theo permission inclusion và SoD. |
-| Đảo chiều senior/junior. | Viewer vô tình nhận quyền editor/admin. | Sơ đồ hướng rõ và kiểm thử effective permissions. |
-| Chỉ xét quyền trực tiếp của role. | Bỏ sót permission kế thừa. | Tính transitive closure, kiểm tra DAG. |
-| Cho phép chu trình role. | Permission phình ra hoặc mô hình trở nên không rõ nghĩa. | Từ chối cycle khi change validation. |
-| Không xét multiple inheritance. | Thu hồi một nhánh nhưng quyền vẫn còn qua nhánh khác. | Truy vết mọi đường cấp quyền. |
-| Chỉ chạy SSD trên role được gán trực tiếp. | Bỏ sót xung đột do senior role kế thừa. | SoD trên role closure/effective permissions theo policy. |
-| Coi DSD đủ khi senior role chứa cả hai permission xung đột. | Một role active vẫn cho phép hành động bị cấm. | Thiết kế lại role và enforcement ở transaction. |
-| Dùng group nesting như thay thế mặc định role hierarchy. | IdP và ứng dụng đánh giá membership khác nhau. | Định nghĩa mapping, khả năng target và readback. |
-| Coi SCIM User/Group mặc nhiên chuẩn hóa mọi role graph. | Đồng bộ group thành công nhưng role nội bộ sai. | Kiểm tra API/schema target và policy ownership. |
-| Dùng token claim cũ làm authority vĩnh viễn. | Quyền cũ tồn tại sau Mover/Leaver. | Session/token policy, refresh/revocation và application checks. |
-| Gán account nhân viên đã nghỉ việc vào role mới để “sửa login”. | Bypass lifecycle controls. | Xác minh HR status; không kích hoạt lại Leaver ngoài quy trình. |
-| Khi owner service account nghỉ việc thì xóa role workload tùy ý. | Gián đoạn hệ thống hoặc tồn dư secret. | Bàn giao owner, quyền cá nhân và workload lifecycle riêng. |
-| Thay cạnh hierarchy không có impact analysis. | Hàng loạt user nhận quyền mới. | Tính ancestor closure, review/approval và test. |
-| Đóng ticket khi graph được lưu mà không kiểm tra target. | Residual access hoặc provisioning drift. | Readback permission/group/role và effective access. |
+| Treating role hierarchy as an HR org chart. | Managers inherit unneeded transaction-creation/admin rights. | Design by permission inclusion and SoD. |
+| Inverting senior/junior direction. | Viewers accidentally receive editor/admin permissions. | Clear directional diagrams and effective-permission tests. |
+| Inspecting only direct role permissions. | Misses inherited permissions. | Compute transitive closure, validate DAG. |
+| Allowing role cycles. | Permissions balloon or model loses clarity. | Reject cycles during change validation. |
+| Ignoring multiple inheritance. | Revoking one branch leaves access via another. | Trace all grant paths. |
+| Running SSD only on directly assigned roles. | Misses conflicts inherited by senior roles. | Evaluate SoD over role closures/effective permissions per policy. |
+| Assuming DSD suffices when a senior role holds both conflicting permissions. | One active role still allows forbidden actions. | Redesign roles and enforce at transaction level. |
+| Using group nesting as a default substitute for role hierarchy. | IdP and app evaluate membership differently. | Define mappings, target capabilities, and readback. |
+| Assuming SCIM User/Group standardizes all role graphs. | Group sync succeeds while internal roles are wrong. | Inspect target APIs/schemas and policy ownership. |
+| Treating stale token claims as permanent authority. | Old access lingers after Mover/Leaver. | Session/token policies, refresh/revocation, and app checks. |
+| Assigning a terminated employee's account to a new role to "fix login." | Bypasses lifecycle controls. | Verify HR status; never reactivate Leavers out of band. |
+| Arbitrarily deleting workload roles when the service owner leaves. | System outage or lingering secrets. | Transfer ownership; manage personal access and workload lifecycle separately. |
+| Modifying hierarchy edges without impact analysis. | Masses of users gain new permissions. | Compute ancestor closure, review/approve, and test. |
+| Closing tickets once the graph saves without checking targets. | Residual access or provisioning drift. | Read back permissions/groups/roles and effective access. |
 
-## 19. Checklist thiết kế, vận hành và bài tập
+## 19. Design/Operations Checklist and Exercises
 
-### 19.1. Checklist trước khi đưa role hierarchy vào production
+### 19.1. Pre-Production Checklist for Role Hierarchies
 
-- [ ] Có **role ID, mô tả, owner và permission set** được công nhận cho từng role.
-- [ ] Xác định rõ chiều `Senior >= Junior`: **senior kế thừa permission của junior**.
-- [ ] Graph là DAG/partial order hợp lệ; không có chu trình hoặc quan hệ nhập nhằng.
-- [ ] Tính cả **transitive closure** và **multiple inheritance** khi xác định effective permissions.
-- [ ] Role hierarchy xuất phát từ **permission inclusion hợp lệ**, không sao chép org chart.
-- [ ] Mọi cạnh có business justification, approval, version và effectiveAt.
-- [ ] Đã phân tích số identity/account/permission chịu tác động khi thêm/gỡ cạnh.
-- [ ] Kiểm tra **least privilege, SSD/DSD/SoD** cả trên quyền kế thừa và hành động nghiệp vụ.
-- [ ] Không dùng senior role để bỏ qua transaction-level SoD khi cần.
-- [ ] Hiểu rõ role activation/session và thuật toán allow/deny của hệ thống thực.
-- [ ] Khi kết hợp ABAC, policy data scope và context được enforcement phía server.
-- [ ] Có mapping rõ IAM role ↔ IdP group ↔ SCIM Group ↔ app role/entitlement.
-- [ ] Không đồng nhất SSO AuthN, SCIM provisioning và authorization RBAC.
-- [ ] Joiner cấp đúng role theo identity/effective date; không tự gán trùng junior ngoài nhu cầu.
-- [ ] Mover tính KEEP/REMOVE/GRANT và kiểm tra quyền vẫn có qua đường khác.
-- [ ] Leaver chặn account và các đường session/token/local credential bắt buộc.
-- [ ] Service/workload identity có role, owner, secret và vòng đời riêng.
-- [ ] Reconciliation so sánh **desired vs actual effective access**, không chỉ role name.
-- [ ] Audit ghi role path, phiên bản policy, actor/approval, target và verification.
-- [ ] Có cảnh báo privilege escalation, SoD violation, orphaned role và lỗi đồng bộ.
+- [ ] Every role has a recognized **role ID, description, owner, and permission set**.
+- [ ] Direction `Senior >= Junior` is clear: **senior inherits junior's permissions**.
+- [ ] Graph is a valid DAG/partial order; no cycles or ambiguous relations.
+- [ ] Both **transitive closure** and **multiple inheritance** are evaluated when computing effective permissions.
+- [ ] Role hierarchy derives from **valid permission inclusion**, not copied org charts.
+- [ ] Every edge has business justification, approval, version, and `effectiveAt`.
+- [ ] Impacted identities/accounts/permissions are analyzed before adding/removing edges.
+- [ ] **Least privilege, SSD/DSD/SoD** are verified across both inherited rights and business actions.
+- [ ] Senior roles are not used to bypass transaction-level SoD where required.
+- [ ] Role activation/session behavior and real-system allow/deny algorithms are understood.
+- [ ] When combined with ABAC, data-scope and context policies are enforced server-side.
+- [ ] Clear mapping exists among IAM role ↔ IdP group ↔ SCIM Group ↔ app role/entitlement.
+- [ ] SSO AuthN, SCIM provisioning, and RBAC authorization are never conflated.
+- [ ] Joiner grants accurate roles per identity/effective date; avoid redundant junior grants.
+- [ ] Mover computes KEEP/REMOVE/GRANT and checks whether permissions persist via other paths.
+- [ ] Leaver blocks accounts and required session/token/local-credential paths.
+- [ ] Service/workload identities have dedicated roles, owners, secrets, and lifecycles.
+- [ ] Reconciliation compares **desired vs. actual effective access**, not just role names.
+- [ ] Audits log role paths, policy versions, actors/approvals, targets, and verification.
+- [ ] Alerts exist for privilege escalation, SoD violations, orphaned roles, and sync failures.
 
-### 19.2. Bài tập A — Kế thừa nhiều tầng
+### 19.2. Exercise A — Multi-Tier Inheritance
 
-Cho `Admin >= Editor >= Viewer`. `Viewer` có `document:read`, `Editor` có `document:update`, `Admin` có `user:manage`. Hãy liệt kê effective permissions của mỗi role và giải thích vì sao gán `Admin` có thể đủ để nhận các quyền junior mà không cần gán thêm từng role.
+Given `Admin >= Editor >= Viewer`. `Viewer` has `document:read`, `Editor` has `document:update`, `Admin` has `user:manage`. List effective permissions for each role and explain why assigning `Admin` suffices to grant the junior permissions without assigning each role separately.
 
-### 19.3. Bài tập B — Thu hồi một nhánh không mất quyền
+### 19.3. Exercise B — Revoking One Branch Without Losing Access
 
-Cho `OpsLead >= ReportViewer` và `IncidentResponder >= ReportViewer`. Lan được gán trực tiếp cả `OpsLead` và `IncidentResponder`. Khi Mover bỏ `OpsLead`, Lan còn `report:read` không? Hãy trình bày **đường kế thừa còn lại** và khi nào nên hoặc không nên thu hồi `IncidentResponder`.
+Given `OpsLead >= ReportViewer` and `IncidentResponder >= ReportViewer`. Lan is directly assigned both `OpsLead` and `IncidentResponder`. When Mover removes `OpsLead`, does Lan still have `report:read`? Show the **remaining inheritance path** and explain when `IncidentResponder` should or should not be revoked.
 
-### 19.4. Bài tập C — Xung đột SoD do senior role
+### 19.4. Exercise C — SoD Conflict via Senior Role
 
-`FinanceSuperUser` kế thừa `PaymentCreator` và `PaymentApprover`. Chính sách cấm một người tạo và phê duyệt cùng khoản thanh toán. Tại sao chỉ kiểm tra hai UA trực tiếp lại không đủ? Hãy đề xuất **role redesign, SSD/DSD và transaction-level check** phù hợp.
+`FinanceSuperUser` inherits `PaymentCreator` and `PaymentApprover`. Policy forbids one person from creating and approving the same payment. Why is checking only direct UAs insufficient? Propose appropriate **role redesign, SSD/DSD, and transaction-level checks**.
 
-### 19.5. Bài tập D — Group nesting không đồng nhất
+### 19.5. Exercise D — Mismatched Group Nesting
 
-IdP có group `finance-users`, ứng dụng ERP có role `FINANCE_REPORT_READ`. Người dùng thuộc group nhưng ERP vẫn báo 403. Hãy phân biệt **SSO/AuthN, SCIM/group provisioning, mapping RBAC hierarchy và AuthZ tại tài nguyên**, xác định các bước readback cần thực hiện.
+IdP has group `finance-users`, ERP app has role `FINANCE_REPORT_READ`. A user belongs to the group yet the ERP returns 403. Distinguish **SSO/AuthN, SCIM/group provisioning, RBAC hierarchy mapping, and resource-level AuthZ**, and identify the readback steps required.
 
-### 19.6. Bài tập E — Thêm cạnh mới gây overgrant
+### 19.6. Exercise E — Adding a New Edge Causing Overgrant
 
-Quản trị viên đề xuất `SupportLead >= UserAdmin` để đơn giản hóa vận hành. Hãy xác định **ancestor roles, user/service accounts chịu ảnh hưởng, permission delta, SoD và phương án rollback** cần đánh giá trước khi chấp thuận thay đổi.
+An admin proposes `SupportLead >= UserAdmin` to simplify operations. Identify the **ancestor roles, impacted user/service accounts, permission delta, SoD, and rollback plan** that must be evaluated before approving the change.
 
-### 19.7. Bài tập F — Mover, ABAC và phạm vi dữ liệu
+### 19.7. Exercise F — Mover, ABAC, and Data Scope
 
-Mai chuyển từ `Finance-VN` sang `Finance-SG`, vẫn giữ role `ReportEditor`. Hierarchy cho `report:read` và `report:update` nhưng policy ABAC yêu cầu `subject.department == resource.department`. Hãy giải thích vì sao giữ role không có nghĩa Mai được tiếp tục đọc báo cáo VN, và cách kiểm tra session/claim cũ.
+Mai transfers from `Finance-VN` to `Finance-SG`, retaining `ReportEditor`. The hierarchy grants `report:read` and `report:update`, yet ABAC policy requires `subject.department == resource.department`. Explain why keeping the role does not let Mai continue reading VN reports, and how to check stale sessions/claims.
 
-### 19.8. Bài tập G — Service account và owner rời tổ chức
+### 19.8. Exercise G — Service Account and Departing Owner
 
-Workload `billing-etl` có role `DataExporter >= DataReader`. Engineer owner nghỉ việc nhưng job vẫn được doanh nghiệp cần. Có nên gỡ `DataExporter` ngay? Hãy phân biệt **quyền của người cũ**, **ownership**, **credential rotation** và **effective permissions của workload**, sau đó đề xuất checklist đối soát.
+Workload `billing-etl` holds `DataExporter >= DataReader`. The owning engineer leaves, yet the business still needs the job. Should `DataExporter` be removed immediately? Distinguish **departing user's personal permissions**, **ownership**, **credential rotation**, and **workload effective permissions**, then propose a reconciliation checklist.
 
-**Điểm cần ghi nhớ:** **Role hierarchy trong RBAC** giúp role senior kế thừa permission của junior qua **quan hệ bắc cầu và có thể nhiều nhánh**, giảm lặp lại cấu hình nhưng tăng rủi ro nếu một cạnh sai lan quyền cho nhiều identity. Thiết kế phải dựa trên **permission inclusion, least privilege và SoD**, không theo cấp bậc nhân sự. Trong IAM **Joiner–Mover–Leaver**, cần tính **effective permissions qua mọi đường kế thừa**, phối hợp **IdP/SSO, SCIM provisioning, RBAC/ABAC và session/token controls**, rồi **readback/reconciliation trên hệ thống đích** để chứng minh quyền không còn căn cứ thực sự đã bị thu hồi.
-
+**Key Takeaways:** **Role hierarchy in RBAC** lets senior roles inherit junior permissions through **transitive and potentially multi-branch relations**, reducing configuration duplication yet increasing risk if a faulty edge spreads permissions to many identities. Designs must be grounded in **permission inclusion, least privilege, and SoD**, not HR ranks. In IAM **Joiner–Mover–Leaver**, compute **effective permissions across all inheritance paths**, coordinate **IdP/SSO, SCIM provisioning, RBAC/ABAC, and session/token controls**, and perform **readback/reconciliation on target systems** to prove unjustified permissions are genuinely revoked.

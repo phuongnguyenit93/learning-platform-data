@@ -1,13 +1,13 @@
-# iss, aud, typ hoặc claims bắt buộc bị thiếu và không khớp
+# Missing or Mismatched iss, aud, typ, or Required Claims
 
-> **Chương:** Kiểm thử bảo mật  
-> **Phạm vi:** Security – JSON Web Token (JWT), thuộc module SECURITY_TOKEN_SECURITY_JWT. Bài viết tập trung kiểm thử các điều kiện xác minh issuer, audience, token type và claims bắt buộc trong các profile JWT; áp dụng độc lập với ngôn ngữ lập trình và framework.
+> **Chapter:** Security Testing  
+> **Scope:** Security – JSON Web Token (JWT), part of module SECURITY_TOKEN_SECURITY_JWT. This article focuses on testing verification conditions for issuer, audience, token type, and required claims across JWT profiles; applicable independently of programming language and framework.
 
-## 1. Vì sao phải kiểm thử claims và token profile?
+## 1. Why Test Claims and Token Profiles?
 
-Một JWT có thể có cấu trúc đúng, chữ ký hợp lệ và vẫn không phù hợp với API đang nhận nó.
+A JWT can be structurally valid, carry a valid signature, and still be unsuitable for the API receiving it.
 
-Ví dụ, Billing API nhận một token:
+For example, the Billing API receives a token:
 
 ~~~json
 {
@@ -19,56 +19,56 @@ Ví dụ, Billing API nhận một token:
 }
 ~~~
 
-Token có thể được issuer ký hợp lệ và chưa hết hạn. Tuy nhiên:
+The token may be validly signed by the issuer and not yet expired. However:
 
-- **iss** có thể không phải issuer mà Billing API tin cậy.
-- **aud** dành cho Inventory API, không phải Billing API.
-- Token có thể thuộc một loại khác, chẳng hạn ID Token thay vì access token.
-- Một claim mà profile của Billing API yêu cầu có thể bị thiếu.
-- Claim có thể tồn tại nhưng sai kiểu dữ liệu hoặc sai giá trị.
+- **iss** might not be an issuer trusted by the Billing API.
+- **aud** is intended for the Inventory API, not the Billing API.
+- The token might belong to another type, such as an ID Token rather than an access token.
+- A claim required by the Billing API's profile might be missing.
+- A claim might be present yet have the wrong data type or wrong value.
 
-Nếu API chỉ kiểm tra chữ ký và expiration, token có thể bị chấp nhận sai ngữ cảnh. Điều này dẫn đến cross-JWT confusion, token substitution hoặc chấp nhận credential của một hệ thống/ứng dụng khác.
+If the API checks only the signature and expiration, the token may be accepted in the wrong context. This leads to cross-JWT confusion, token substitution, or accepting a credential belonging to another system/application.
 
-**Mục tiêu của kiểm thử** là chứng minh rằng một token chỉ được chấp nhận khi đồng thời thỏa mãn:
+**The objective of testing** is to prove that a token is accepted only when it simultaneously satisfies:
 
-1. Được xác minh theo thuật toán và khóa tin cậy.
-2. Được phát hành bởi issuer phù hợp.
-3. Được dành cho đúng resource server.
-4. Thuộc đúng loại token/profile.
-5. Có đủ claims bắt buộc với kiểu dữ liệu và giá trị hợp lệ.
-6. Thỏa mãn các điều kiện thời gian và chính sách bổ sung của profile.
+1. Verification using an approved algorithm and trusted key.
+2. Issuance by an appropriate issuer.
+3. Targeting of the right resource server.
+4. Matching of the right token type/profile.
+5. Presence of all required claims with valid data types and values.
+6. Satisfaction of temporal conditions and additional profile policies.
 
-Không thể suy ra một JWT hợp lệ chỉ từ việc giải mã được payload. Claims chỉ được tin cậy sau khi hoàn tất bước xác minh mật mã và các điều kiện xác minh theo profile.
+You cannot infer that a JWT is valid merely from successfully decoding its payload. Claims are only trustworthy after completing cryptographic verification and profile-specific validation checks.
 
-## 2. Phân biệt quy tắc JWT chung và quy tắc của profile
+## 2. Distinguishing General JWT Rules from Profile Rules
 
-Một nhầm lẫn thường gặp là cho rằng mọi registered claim của JWT đều bắt buộc phải xuất hiện trong mọi token.
+A common misconception is assuming every registered JWT claim must appear in every token.
 
-RFC 7519 quy định tập claims chung và ý nghĩa của chúng, nhưng không bắt mọi JWT phải chứa **iss**, **aud**, **sub**, **exp** hoặc các claim khác. Tập claim cần có để một token được xem là hợp lệ phụ thuộc vào ngữ cảnh ứng dụng và profile sử dụng JWT.
+RFC 7519 defines a common set of claims and their meanings, but does not mandate that every JWT contain **iss**, **aud**, **sub**, **exp**, or other claims. Which claims must be present for a token to be valid depends on the application context and the JWT profile in use.
 
-Vì vậy, trước khi viết test, phải có một **validation contract** xác định rõ:
+Therefore, before writing tests, establish a **validation contract** that explicitly defines:
 
-- Profile nào đang được kiểm thử.
-- Claim nào bắt buộc, claim nào tùy chọn.
-- Kiểu dữ liệu của từng claim.
-- Giá trị hoặc tập giá trị được chấp nhận.
-- Quy tắc so sánh và chuẩn hóa.
-- Điều kiện thời gian và clock-skew.
-- Các header parameter bắt buộc.
-- Quy tắc phân biệt profile với các loại JWT khác.
+- Which profile is under test.
+- Which claims are required and which are optional.
+- The data type of each claim.
+- Accepted values or value sets.
+- Comparison and normalization rules.
+- Temporal and clock-skew conditions.
+- Required header parameters.
+- Rules distinguishing this profile from other JWT types.
 
-Ví dụ, theo RFC 9068, JWT access token profile yêu cầu các claims **iss**, **exp**, **aud**, **sub**, **client_id**, **iat** và **jti**. Profile này cũng yêu cầu **typ** trong JOSE header để thể hiện đây là JWT access token. Các yêu cầu đó không có nghĩa mọi JWT theo RFC 7519 đều phải có đủ những trường này.
+For example, under RFC 9068, the JWT access token profile requires the claims **iss**, **exp**, **aud**, **sub**, **client_id**, **iat**, and **jti**. This profile also requires **typ** in the JOSE header to indicate it is a JWT access token. Those requirements do not imply every RFC 7519 JWT must carry all of these fields.
 
-| Ngữ cảnh | Quy tắc |
+| Context | Rule |
 |---|---|
-| JWT tùy chỉnh nội bộ | Ứng dụng phải tự công bố claim bắt buộc và điều kiện kiểm tra. |
-| JWT access token theo RFC 9068 | Có bộ claims bắt buộc riêng và yêu cầu **typ** ở JOSE header. |
-| OpenID Connect ID Token | Phải tuân thủ các yêu cầu claim và validation của OpenID Connect Core. |
-| JWT sự kiện bảo mật hoặc token chuyên dụng | Áp dụng profile tương ứng, không dùng quy tắc access token một cách máy móc. |
+| Custom internal JWT | The application must explicitly declare required claims and validation conditions. |
+| JWT access token per RFC 9068 | Has a dedicated set of required claims and requires **typ** in the JOSE header. |
+| OpenID Connect ID Token | Must comply with OpenID Connect Core claim and validation requirements. |
+| Security Event Token or specialized JWT | Apply its corresponding profile rather than mechanically reusing access-token rules. |
 
-### 2.1. Lập manifest cho profile trước khi kiểm thử
+### 2.1. Creating a Profile Manifest Before Testing
 
-Một manifest mẫu:
+Sample manifest:
 
 ~~~yaml
 profile: billing-api-access-token
@@ -98,47 +98,47 @@ optional_claims:
   - authz_ver
 ~~~
 
-Đây là manifest minh họa cho một profile access token cụ thể. Tập claim và giá trị thực tế phải lấy từ hợp đồng phát hành/tiêu thụ token của hệ thống.
+This is an illustrative manifest for a specific access token profile. Actual claim sets and values must come from the system's token issuance/consumption contract.
 
-Manifest giúp test có tiêu chí rõ ràng. Nếu không xác định profile, nhóm kiểm thử có thể đánh dấu nhầm một claim tùy chọn là lỗi hoặc bỏ sót một claim bắt buộc.
+A manifest gives tests unambiguous criteria. Without defining the profile, a test team might falsely flag an optional claim as an error or overlook a required claim.
 
-## 3. Quy trình xác minh cần được kiểm thử
+## 3. Verification Workflow to Test
 
-Một pipeline xác minh có thể được mô hình hóa như sau:
+A verification pipeline can be modeled as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận JWT"] --> B["Parse cấu trúc và header ở trạng thái chưa tin cậy"]
-    B --> C["Chọn cấu hình issuer/key từ trust allowlist"]
-    C --> D["Kiểm tra thuật toán và xác minh chữ ký"]
-    D -->|Fail| X["Từ chối: invalid_token"]
-    D -->|Pass| E["Xác minh issuer và token profile"]
+    A["Receive JWT"] --> B["Parse structure and header in untrusted state"]
+    B --> C["Select issuer/key config from trust allowlist"]
+    C --> D["Validate algorithm and verify signature"]
+    D -->|Fail| X["Reject: invalid_token"]
+    D -->|Pass| E["Verify issuer and token profile"]
     E -->|Fail| X
-    E --> F["Kiểm tra required claims và kiểu dữ liệu"]
+    E --> F["Check required claims and data types"]
     F -->|Fail| X
-    F --> G["Kiểm tra audience và thời gian"]
+    F --> G["Check audience and timestamps"]
     G -->|Fail| X
-    G --> H["Tạo principal đã xác minh"]
-    H --> I["Tiếp tục authorization"]
+    G --> H["Create verified principal"]
+    H --> I["Proceed to authorization"]
 ~~~
 
-Các điểm cần chú ý:
+Points to note:
 
-- Header và payload có thể được parse trước để định tuyến hoặc chuẩn bị xử lý, nhưng dữ liệu đó vẫn chưa đáng tin.
-- Không dùng **iss** chưa xác minh để tự động tải metadata hoặc khóa từ một URL bất kỳ do token cung cấp.
-- Chỉ chọn issuer/key từ cấu hình hoặc danh sách trust đã được quản lý.
-- **typ** nằm trong JOSE header, được bảo vệ bởi chữ ký của JWS; chỉ dựa vào giá trị đó sau khi xác minh token.
-- Chỉ tạo principal hoặc thực hiện authorization sau khi mọi điều kiện xác minh bắt buộc đã thành công.
+- Header and payload may be pre-parsed for routing or preparation, but that data remains untrusted.
+- Never use an unverified **iss** to automatically fetch metadata or keys from an arbitrary URL supplied by the token.
+- Select issuers/keys only from managed configurations or trust lists.
+- **typ** resides in the JOSE header, protected by the JWS signature; rely on its value only after verifying the token.
+- Create a principal or perform authorization only after all mandatory verification conditions succeed.
 
-Thứ tự nội bộ có thể khác tùy thư viện và kiến trúc. Điều quan trọng là không để claim chưa xác minh trở thành căn cứ tin cậy, và không để một bước xác minh bị bỏ qua.
+Internal ordering may vary by library and architecture. What matters is never letting unverified claims serve as a trust anchor, and never skipping a verification step.
 
-## 4. Kiểm thử iss – Issuer bị thiếu hoặc không khớp
+## 4. Testing iss – Missing or Mismatched Issuer
 
-### 4.1. Vai trò của iss
+### 4.1. Role of iss
 
-Claim **iss** xác định principal phát hành JWT. Resource server cần biết issuer nào được tin cậy và token đang được xác minh có đúng do issuer đó phát hành hay không.
+The **iss** claim identifies the principal that issued the JWT. The resource server needs to know which issuers are trusted and whether the token under verification was genuinely issued by that issuer.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -149,33 +149,33 @@ Ví dụ:
 }
 ~~~
 
-**iss** là registered claim nhưng RFC 7519 không bắt buộc mọi JWT phải chứa nó. Nếu profile yêu cầu issuer, token thiếu **iss** phải bị từ chối.
+**iss** is a registered claim, though RFC 7519 does not require every JWT to include it. If the profile requires an issuer, tokens missing **iss** must be rejected.
 
-### 4.2. Các trường hợp âm cần kiểm thử
+### 4.2. Negative Cases to Test
 
-| Test case | Giá trị iss | Kết quả mong đợi khi profile yêu cầu issuer cụ thể |
+| Test Case | iss Value | Expected Outcome When Profile Requires Specific Issuer |
 |---|---|---|
-| ISS-01 | Claim bị thiếu | Từ chối. |
-| ISS-02 | null | Từ chối do sai kiểu dữ liệu. |
-| ISS-03 | Chuỗi rỗng | Từ chối do không phải issuer hợp lệ theo profile. |
-| ISS-04 | Số hoặc boolean | Từ chối. |
-| ISS-05 | Issuer khác | Từ chối. |
-| ISS-06 | Issuer đúng nhưng khác chữ hoa/thường | Từ chối nếu không bằng giá trị được cấu hình theo quy tắc so sánh. |
-| ISS-07 | Issuer có dấu / cuối khác với cấu hình | Từ chối nếu hai identifier không bằng nhau. |
-| ISS-08 | Issuer dùng scheme khác, ví dụ HTTP thay vì HTTPS | Từ chối. |
-| ISS-09 | Issuer có port hoặc path khác | Từ chối. |
-| ISS-10 | Issuer không nằm trong trust allowlist | Từ chối. |
+| ISS-01 | Claim missing | Reject. |
+| ISS-02 | null | Reject due to wrong data type. |
+| ISS-03 | Empty string | Reject as not a valid issuer per profile. |
+| ISS-04 | Number or boolean | Reject. |
+| ISS-05 | Different issuer | Reject. |
+| ISS-06 | Right issuer with different letter case | Reject if not equal to configured value per comparison rules. |
+| ISS-07 | Issuer with differing trailing `/` from config | Reject if the two identifiers are unequal. |
+| ISS-08 | Issuer using a different scheme, e.g. HTTP instead of HTTPS | Reject. |
+| ISS-09 | Issuer with different port or path | Reject. |
+| ISS-10 | Issuer not in trust allowlist | Reject. |
 
-Theo RFC 7519, giá trị **iss** là chuỗi StringOrURI có phân biệt chữ hoa/thường. Các giá trị StringOrURI được so sánh như chuỗi, không tự động biến đổi hoặc canonicalize. Nếu hệ thống muốn dùng một quy tắc canonicalization riêng, quy tắc đó phải được định nghĩa rõ và áp dụng nhất quán ở cả bên phát hành lẫn bên xác minh.
+Per RFC 7519, the **iss** value is a case-sensitive StringOrURI. StringOrURI values are compared as exact strings without automatic transformation or canonicalization. If a system chooses to use a custom canonicalization rule, that rule must be explicitly defined and applied consistently on both issuer and verifier sides.
 
-Ví dụ, không nên tự coi hai giá trị sau là giống nhau nếu cấu hình không quy định như vậy:
+For example, do not assume these two values are equal unless the configuration specifies so:
 
 ~~~text
 https://identity.example.test
 https://identity.example.test/
 ~~~
 
-Cũng không dùng phép so sánh dạng:
+Also never use loose comparisons such as:
 
 ~~~text
 issuer.endsWith("example.test")
@@ -183,95 +183,95 @@ issuer.contains("identity")
 issuer.startsWith("https://identity")
 ~~~
 
-Các phép so sánh lỏng có thể cho phép issuer giả mạo hoặc issuer ngoài phạm vi tin cậy đi qua.
+Loose comparisons can allow spoofed issuers or issuers outside the trust boundary to pass.
 
-### 4.3. Kiểm thử nhiều issuer
+### 4.3. Testing Multiple Issuers
 
-Nếu một resource server chấp nhận nhiều issuer, mỗi issuer phải có cấu hình tin cậy riêng:
+If a resource server accepts multiple issuers, each issuer must have its own trust configuration:
 
-| Issuer | Key set | Audience hợp lệ | Profile |
+| Issuer | Key Set | Valid Audience | Profile |
 |---|---|---|---|
 | Identity A | JWKS A | billing-api | access-token-v1 |
 | Identity B | JWKS B | partner-billing | partner-access-v1 |
 
-Các test quan trọng:
+Important tests:
 
-- Token của issuer A được ký bằng key A và có **iss** A: chấp nhận nếu các điều kiện còn lại hợp lệ.
-- Token của issuer A nhưng khai báo **iss** B: từ chối.
-- Token khai báo issuer A nhưng ký bằng key không thuộc issuer A: từ chối.
-- Token của issuer không có trong allowlist: từ chối.
-- Issuer A bị gỡ khỏi cấu hình trust: token mới của A phải bị từ chối sau khi thay đổi có hiệu lực.
-- Key rotation của issuer A không được làm resource server vô tình chấp nhận issuer khác.
+- Token from issuer A signed with key A and having **iss** A: accept if remaining conditions are valid.
+- Token from issuer A yet declaring **iss** B: reject.
+- Token declaring issuer A yet signed with a key not belonging to issuer A: reject.
+- Token from an issuer not in the allowlist: reject.
+- Issuer A removed from trust config: new tokens from A must be rejected once the change takes effect.
+- Key rotation for issuer A must not cause the resource server to inadvertently accept another issuer.
 
-Không được lấy **jku**, **x5u** hoặc URL tùy ý trong token để tự tìm khóa của issuer. Key discovery phải đi qua cấu hình và metadata được tin cậy.
+Never use **jku**, **x5u**, or arbitrary URLs inside the token to discover issuer keys. Key discovery must go through trusted configuration and metadata.
 
-### 4.4. Phân biệt lỗi issuer với lỗi chữ ký
+### 4.4. Distinguishing Issuer Errors from Signature Errors
 
-Nếu test tạo token có **iss** sai nhưng đồng thời ký bằng một khóa không được tin cậy, validator có thể từ chối ngay ở bước chữ ký. Test đó chưa chứng minh bước kiểm tra issuer hoạt động.
+If a test creates a token with the wrong **iss** while also signing it with an untrusted key, the validator may reject at signature verification. That test does not prove the issuer check works.
 
-Để cô lập test issuer:
+To isolate issuer testing:
 
-1. Dùng khóa test hợp lệ của issuer dự kiến.
-2. Tạo JWT có chữ ký hợp lệ.
-3. Thay **iss** thành issuer khác.
-4. Gửi token đến validator của profile đang kiểm thử.
-5. Xác minh token bị từ chối vì issuer mismatch.
+1. Use a valid test key belonging to the expected issuer.
+2. Create a validly signed JWT.
+3. Change **iss** to another issuer.
+4. Send the token to the validator of the profile under test.
+5. Verify the token is rejected due to issuer mismatch.
 
-Một test riêng mới kiểm tra trường hợp chữ ký không được tạo bởi khóa của issuer tin cậy.
+A separate test verifies cases where the signature was not created by a trusted issuer's key.
 
-## 5. Kiểm thử aud – Audience bị thiếu hoặc không khớp
+## 5. Testing aud – Missing or Mismatched Audience
 
-### 5.1. Vai trò của aud
+### 5.1. Role of aud
 
-Claim **aud** xác định recipient hoặc resource server mà JWT hướng đến. Mỗi principal xử lý token phải tự nhận diện mình bằng một giá trị trong audience.
+The **aud** claim identifies the recipients or resource servers that the JWT is intended for. Each principal processing the token must identify itself with a value in the audience.
 
-RFC 7519 cho phép:
+RFC 7519 permits:
 
-- Một audience được biểu diễn bằng chuỗi.
-- Nhiều audience được biểu diễn bằng mảng chuỗi.
+- A single audience represented as a string.
+- Multiple audiences represented as an array of strings.
 
-Nếu claim **aud** có mặt nhưng resource server không tìm thấy định danh của mình trong đó, JWT phải bị từ chối. Nếu profile yêu cầu **aud**, việc thiếu claim cũng phải bị từ chối.
+If the **aud** claim is present yet the resource server does not find its identifier in it, the JWT must be rejected. If the profile requires **aud**, a missing claim must also be rejected.
 
-### 5.2. Các trường hợp âm cần kiểm thử
+### 5.2. Negative Cases to Test
 
-Giả sử Billing API mong đợi audience:
+Suppose the Billing API expects audience:
 
 ~~~text
 https://billing.example.test
 ~~~
 
-| Test case | Giá trị aud | Kết quả mong đợi |
+| Test Case | aud Value | Expected Outcome |
 |---|---|---|
-| AUD-01 | Claim bị thiếu | Từ chối nếu profile yêu cầu. |
-| AUD-02 | null | Từ chối. |
-| AUD-03 | Chuỗi rỗng | Từ chối. |
-| AUD-04 | Số hoặc boolean | Từ chối do sai kiểu. |
-| AUD-05 | Object JSON | Từ chối. |
-| AUD-06 | Mảng rỗng | Từ chối theo profile. |
-| AUD-07 | Một audience khác | Từ chối. |
-| AUD-08 | Mảng chỉ chứa audience khác | Từ chối. |
-| AUD-09 | Mảng có Billing API và một audience khác | Xử lý theo policy cho phép nhiều audience. |
-| AUD-10 | Chuỗi gần giống, chỉ khác path | Từ chối. |
-| AUD-11 | Chuỗi chỉ chứa tên service như billing | Từ chối nếu không phải identifier được cấu hình. |
-| AUD-12 | Audience khác chữ hoa/thường | Từ chối nếu không bằng identifier theo quy tắc so sánh. |
-| AUD-13 | Mảng chứa phần tử không phải chuỗi | Từ chối. |
-| AUD-14 | Mảng có phần tử trùng lặp | Xử lý theo quy tắc profile; nên phát hiện cấu trúc không chuẩn nếu có yêu cầu. |
+| AUD-01 | Claim missing | Reject if required by profile. |
+| AUD-02 | null | Reject. |
+| AUD-03 | Empty string | Reject. |
+| AUD-04 | Number or boolean | Reject due to wrong type. |
+| AUD-05 | JSON object | Reject. |
+| AUD-06 | Empty array | Reject per profile. |
+| AUD-07 | A different audience | Reject. |
+| AUD-08 | Array containing only other audiences | Reject. |
+| AUD-09 | Array containing Billing API and another audience | Handle per multi-audience policy. |
+| AUD-10 | Similar string differing only in path | Reject. |
+| AUD-11 | String containing only service name such as billing | Reject if not the configured identifier. |
+| AUD-12 | Audience with different letter case | Reject if not equal to identifier per comparison rules. |
+| AUD-13 | Array containing non-string elements | Reject. |
+| AUD-14 | Array with duplicate elements | Handle per profile rules; flag non-standard structure if required. |
 
-### 5.3. Kiểm thử chính xác identifier
+### 5.3. Exact Identifier Testing
 
-Không dùng kiểm tra substring:
+Do not use substring checks:
 
 ~~~text
 expected_audience in token.aud_text
 ~~~
 
-Ví dụ, nếu Billing API mong đợi:
+For instance, if the Billing API expects:
 
 ~~~text
 https://billing.example.test
 ~~~
 
-các giá trị sau không được tự động chấp nhận:
+the following values must not be automatically accepted:
 
 ~~~text
 https://billing.example.test.attacker.invalid
@@ -280,11 +280,11 @@ https://other.example.test/billing
 billing
 ~~~
 
-Phải kiểm tra audience theo đúng identifier đã cấu hình và quy tắc của profile. Không tự ý bỏ path, port hoặc scheme khi so sánh.
+Audience must be matched against the exact configured identifier and profile rules. Never arbitrarily strip paths, ports, or schemes during comparison.
 
-### 5.4. Kiểm thử audience dạng mảng
+### 5.4. Testing Array Audiences
 
-Ví dụ token:
+Example token:
 
 ~~~json
 {
@@ -295,20 +295,20 @@ Ví dụ token:
 }
 ~~~
 
-Billing API có thể nhận token nếu profile cho phép nhiều audience và identifier của nó có mặt trong mảng.
+The Billing API may accept the token if the profile permits multiple audiences and its identifier is present in the array.
 
-Tuy nhiên, nếu policy yêu cầu token chỉ dành cho một resource server, mảng nhiều audience phải bị từ chối. Đây là yêu cầu của profile/policy, không phải quy tắc chung của mọi JWT.
+However, if policy requires tokens to target only a single resource server, multi-audience arrays must be rejected. This is a profile/policy requirement, not a universal rule for all JWTs.
 
-Test cần xác minh cả hai lớp:
+Tests must verify both layers:
 
-- Resource server có xuất hiện chính xác trong **aud** không?
-- Số lượng và tập audience có phù hợp với policy không?
+- Does the resource server appear exactly in **aud**?
+- Does the count and set of audiences comply with policy?
 
-RFC 9068 yêu cầu resource server xác minh **aud** chứa resource indicator tương ứng với chính nó. Không được chấp nhận token chỉ vì token được cùng issuer ký.
+RFC 9068 requires the resource server to verify that **aud** contains its corresponding resource indicator. Do not accept a token merely because it was signed by the same issuer.
 
-### 5.5. Kiểm thử cross-resource token substitution
+### 5.5. Testing Cross-Resource Token Substitution
 
-Tạo hai token đều có chữ ký hợp lệ:
+Create two validly signed tokens:
 
 ~~~json
 {
@@ -319,7 +319,7 @@ Tạo hai token đều có chữ ký hợp lệ:
 }
 ~~~
 
-và:
+and:
 
 ~~~json
 {
@@ -330,20 +330,20 @@ và:
 }
 ~~~
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Inventory API chấp nhận token có audience Inventory nếu các điều kiện khác đạt.
-- Billing API từ chối token chỉ dành cho Inventory.
-- Inventory API từ chối token chỉ dành cho Billing.
-- Không có service nào bỏ kiểm tra audience vì issuer giống nhau.
+- Inventory API accepts the Inventory-audience token if other conditions pass.
+- Billing API rejects the token intended solely for Inventory.
+- Inventory API rejects the token intended solely for Billing.
+- No service skips audience validation because the issuer is the same.
 
-Đây là test quan trọng để phát hiện việc sử dụng một access token ở sai resource server.
+This is a critical test for catching access tokens reused at the wrong resource server.
 
-## 6. Kiểm thử typ – Token type bị thiếu hoặc sai
+## 6. Testing typ – Missing or Wrong Token Type
 
-### 6.1. typ là header parameter, không phải claim
+### 6.1. typ Is a Header Parameter, Not a Claim
 
-**typ** nằm trong JOSE header:
+**typ** resides in the JOSE header:
 
 ~~~json
 {
@@ -353,73 +353,73 @@ Kết quả mong đợi:
 }
 ~~~
 
-Nó không nằm trong JWT Claims Set. Không được nhầm:
+It is not inside the JWT Claims Set. Do not confuse:
 
-- JOSE header **typ**: mô tả loại nội dung JWT.
-- Claim payload có tên **typ**: một claim riêng do ứng dụng/profile định nghĩa nếu có.
-- OAuth response **token_type**: mô tả cách client sử dụng access token, ví dụ Bearer.
+- JOSE header **typ**: describes the JWT content media type.
+- Payload claim named **typ**: a separate application/profile-defined claim if used.
+- OAuth response **token_type**: describes how the client uses the access token, e.g. Bearer.
 
-Ba giá trị này không thể thay thế lẫn nhau.
+These three values are not interchangeable.
 
-### 6.2. typ không bắt buộc với mọi JWT
+### 6.2. typ Is Not Mandatory for Every JWT
 
-RFC 7519 định nghĩa **typ** là header parameter tùy chọn. RFC 8725 khuyến nghị dùng explicit typing cho các ứng dụng JWT mới và khuyến nghị các loại JWT khác nhau phải có quy tắc xác minh loại trừ lẫn nhau.
+RFC 7519 defines **typ** as an optional header parameter. RFC 8725 recommends explicit typing for new JWT applications and recommends mutually exclusive validation rules across distinct JWT types.
 
-Vì vậy, test phải dựa vào profile:
+Therefore, tests must follow the profile:
 
-- JWT tổng quát không yêu cầu **typ**: không tự động đánh dấu thiếu **typ** là lỗi.
-- JWT access token theo RFC 9068: phải kiểm tra **typ** là **at+jwt** hoặc **application/at+jwt**.
-- Profile riêng có token type tùy chỉnh: kiểm tra đúng các giá trị đã công bố.
+- Generic JWTs not requiring **typ**: do not automatically flag missing **typ** as an error.
+- JWT access tokens per RFC 9068: must verify **typ** is **at+jwt** or **application/at+jwt**.
+- Custom profiles with custom token types: verify exact declared values.
 
-### 6.3. Test matrix cho typ
+### 6.3. Test Matrix for typ
 
-Giả sử API sử dụng RFC 9068:
+Assume the API uses RFC 9068:
 
-| Test case | JOSE header | Kết quả mong đợi |
+| Test Case | JOSE Header | Expected Outcome |
 |---|---|---|
-| TYP-01 | Không có **typ** | Từ chối. |
-| TYP-02 | **typ** là null | Từ chối. |
-| TYP-03 | **typ** là số hoặc object | Từ chối. |
-| TYP-04 | **typ** là JWT | Từ chối theo profile access token. |
-| TYP-05 | **typ** là application/jwt | Từ chối theo profile access token. |
-| TYP-06 | **typ** là at+jwt | Chấp nhận nếu các điều kiện khác hợp lệ. |
-| TYP-07 | **typ** là application/at+jwt | Chấp nhận nếu các điều kiện khác hợp lệ. |
-| TYP-08 | **typ** là media type không liên quan | Từ chối. |
-| TYP-09 | **typ** chỉ gần giống at+jwt | Từ chối. |
-| TYP-10 | **typ** đúng nhưng chữ ký sai | Từ chối. |
+| TYP-01 | Missing **typ** | Reject. |
+| TYP-02 | **typ** is null | Reject. |
+| TYP-03 | **typ** is number or object | Reject. |
+| TYP-04 | **typ** is JWT | Reject per access token profile. |
+| TYP-05 | **typ** is application/jwt | Reject per access token profile. |
+| TYP-06 | **typ** is at+jwt | Accept if other conditions are valid. |
+| TYP-07 | **typ** is application/at+jwt | Accept if other conditions are valid. |
+| TYP-08 | **typ** is an unrelated media type | Reject. |
+| TYP-09 | **typ** only resembles at+jwt | Reject. |
+| TYP-10 | **typ** is right yet signature is wrong | Reject. |
 
-Media type name và subtype không phân biệt chữ hoa/thường theo quy tắc media type. Khi kiểm thử **typ**, cần áp dụng đúng quy tắc so sánh media type và các giá trị mà profile chấp nhận; không mở rộng sang phép so sánh gần đúng, prefix hoặc substring.
+Media type names and subtypes are case-insensitive per media type rules. When testing **typ**, apply exact media type comparison rules and profile-accepted values; never broaden to approximate, prefix, or substring matching.
 
-### 6.4. Ngăn nhầm ID Token thành Access Token
+### 6.4. Preventing ID Tokens from Being Mistaken for Access Tokens
 
-ID Token và JWT access token có thể có cấu trúc tương tự, cùng issuer hoặc cùng khóa ký. Nếu resource server chỉ kiểm tra chữ ký, **iss**, **sub** và **exp**, ID Token có thể bị sử dụng nhầm như access token.
+ID Tokens and JWT access tokens may share similar structure, the same issuer, or the same signing key. If a resource server checks only signature, **iss**, **sub**, and **exp**, an ID Token might be mistakenly accepted as an access token.
 
-Với profile RFC 9068:
+Under the RFC 9068 profile:
 
-- Access token phải có **typ** phù hợp.
-- **aud** phải dành cho resource server.
-- Các required claims phải đầy đủ.
-- Validation rules phải phân biệt access token với ID Token.
+- Access tokens must carry the appropriate **typ**.
+- **aud** must target the resource server.
+- Required claims must be complete.
+- Validation rules must distinguish access tokens from ID Tokens.
 
-Test quan trọng:
+Key test:
 
-1. Tạo ID Token hợp lệ theo OpenID Connect.
-2. Gửi ID Token đến endpoint yêu cầu access token.
-3. Xác minh resource server từ chối.
-4. Kiểm tra lỗi đến từ profile/type/audience validation, không chỉ do token bị hỏng.
-5. Gửi access token hợp lệ đến cùng endpoint và xác minh được chấp nhận.
+1. Create a valid OpenID Connect ID Token.
+2. Send the ID Token to an endpoint requiring an access token.
+3. Verify the resource server rejects it.
+4. Confirm the rejection comes from profile/type/audience validation, not merely a malformed token.
+5. Send a valid access token to the same endpoint and verify acceptance.
 
-Không chỉ dựa vào một dấu hiệu duy nhất nếu profile còn có các điều kiện phân biệt khác. RFC 8725 yêu cầu validation rules của các loại JWT khác nhau phải loại trừ lẫn nhau.
+Do not rely on a single indicator when the profile provides multiple distinguishing conditions. RFC 8725 requires validation rules for different JWT types to be mutually exclusive.
 
-## 7. Kiểm thử required claims bị thiếu
+## 7. Testing Missing Required Claims
 
-### 7.1. Required claims phụ thuộc profile
+### 7.1. Required Claims Depend on the Profile
 
-Một claim chỉ trở thành bắt buộc khi profile hoặc ứng dụng quy định nó là bắt buộc.
+A claim becomes mandatory only when the profile or application defines it as required.
 
-Ví dụ, với RFC 9068 JWT access token profile:
+For example, under the RFC 9068 JWT access token profile:
 
-| Claim | Yêu cầu của RFC 9068 |
+| Claim | RFC 9068 Requirement |
 |---|---|
 | **iss** | Required |
 | **exp** | Required |
@@ -428,32 +428,32 @@ Ví dụ, với RFC 9068 JWT access token profile:
 | **client_id** | Required |
 | **iat** | Required |
 | **jti** | Required |
-| **scope** | Không phải claim bắt buộc trong mọi token; phụ thuộc authorization request và profile |
-| **typ** | Header parameter bắt buộc của profile, không phải payload claim |
+| **scope** | Not mandatory in every token; depends on authorization request and profile |
+| **typ** | Required profile header parameter, not a payload claim |
 
-Với profile khác, tập required claims có thể khác. Không sao chép danh sách RFC 9068 sang một JWT tùy chỉnh mà không có quyết định thiết kế.
+For another profile, the required claim set may differ. Do not copy RFC 9068's list to a custom JWT without an explicit design decision.
 
-### 7.2. Kiểm thử từng claim bị thiếu
+### 7.2. Testing Each Missing Claim Individually
 
-Tạo một token baseline hợp lệ, sau đó loại bỏ từng claim một:
+Create a valid baseline token, then remove one claim at a time:
 
-| Test case | Claim bị loại bỏ | Kết quả mong đợi nếu claim là required |
+| Test Case | Removed Claim | Expected Outcome if Claim Is Required |
 |---|---|---|
-| REQ-01 | **iss** | Từ chối. |
-| REQ-02 | **aud** | Từ chối. |
-| REQ-03 | **sub** | Từ chối. |
-| REQ-04 | **exp** | Từ chối. |
-| REQ-05 | **iat** | Từ chối. |
-| REQ-06 | **jti** | Từ chối. |
-| REQ-07 | **client_id** | Từ chối. |
-| REQ-08 | Claim tùy chỉnh mà profile yêu cầu | Từ chối. |
-| REQ-09 | Claim tùy chọn | Chấp nhận nếu không có quy tắc khác yêu cầu. |
+| REQ-01 | **iss** | Reject. |
+| REQ-02 | **aud** | Reject. |
+| REQ-03 | **sub** | Reject. |
+| REQ-04 | **exp** | Reject. |
+| REQ-05 | **iat** | Reject. |
+| REQ-06 | **jti** | Reject. |
+| REQ-07 | **client_id** | Reject. |
+| REQ-08 | Custom claim required by profile | Reject. |
+| REQ-09 | Optional claim | Accept if no other rule requires it. |
 
-Nguyên tắc quan trọng: chỉ bỏ một claim trong mỗi test. Nếu cùng lúc bỏ **iss**, **aud** và **sub**, validator có thể từ chối ở một bước sớm và test không chứng minh được từng điều kiện riêng lẻ.
+Key rule: remove only one claim per test. If **iss**, **aud**, and **sub** are removed simultaneously, the validator may reject at an early step and the test fails to prove each individual condition.
 
-### 7.3. Phân biệt missing, null, empty và wrong type
+### 7.3. Distinguishing Missing, Null, Empty, and Wrong Type
 
-Các trường hợp này khác nhau và nên có test riêng:
+These cases are distinct and should have separate tests:
 
 ~~~json
 {}
@@ -477,54 +477,54 @@ Các trường hợp này khác nhau và nên có test riêng:
 }
 ~~~
 
-Nếu **sub** là required string:
+If **sub** is a required string:
 
-- Missing: không có claim.
-- Null: có key nhưng giá trị JSON null, không phải string.
-- Empty: là string nhưng có thể không hợp lệ theo semantic rule.
-- Number: sai kiểu dữ liệu.
+- Missing: claim is absent.
+- Null: key exists with JSON null value, not a string.
+- Empty: is a string but may violate semantic rules.
+- Number: wrong data type.
 
-Không nên chỉ kiểm tra containsKey("sub"). Cần kiểm tra kiểu dữ liệu và điều kiện nội dung theo profile.
+Do not check merely containsKey("sub"). Validate data type and content constraints per profile.
 
-## 8. Kiểm thử claim có mặt nhưng sai kiểu hoặc sai giá trị
+## 8. Testing Claims Present with Wrong Type or Wrong Value
 
-### 8.1. Kiểm tra kiểu dữ liệu
+### 8.1. Data Type Checks
 
-Một profile cần xác định kiểu dữ liệu của claim. Ví dụ:
+A profile must specify claim data types. Examples:
 
-| Claim | Kiểu thường dùng theo chuẩn/profile | Ví dụ sai |
+| Claim | Typical Type per Standard/Profile | Invalid Examples |
 |---|---|---|
 | **iss** | StringOrURI | 123, true, object |
-| **aud** | String hoặc array of strings | Number, object, array chứa number |
+| **aud** | String or array of strings | Number, object, array containing numbers |
 | **sub** | StringOrURI | Number, array |
-| **exp** | NumericDate | "1800000300" dạng string, boolean |
-| **nbf** | NumericDate nếu có | String hoặc object |
+| **exp** | NumericDate | "1800000300" as string, boolean |
+| **nbf** | NumericDate if present | String or object |
 | **iat** | NumericDate | "yesterday" |
-| **jti** | String | Array hoặc object |
-| **client_id** | String | Number hoặc null |
-| **scope** | String theo profile OAuth thông dụng | Object hoặc array nếu profile không cho phép |
-| **roles** | Theo schema của profile | String nếu profile yêu cầu array |
+| **jti** | String | Array or object |
+| **client_id** | String | Number or null |
+| **scope** | String per common OAuth profiles | Object or array if profile forbids |
+| **roles** | Per profile schema | String if profile requires array |
 
-Không tự suy luận kiểu dữ liệu từ tên claim. Hãy dựa vào RFC hoặc hợp đồng profile thực tế.
+Never infer data types from claim names alone. Rely on the RFC or actual profile contract.
 
-### 8.2. Kiểm tra semantic constraints
+### 8.2. Semantic Constraint Checks
 
-Một giá trị có thể đúng kiểu nhưng vẫn sai về ý nghĩa:
+A value can have the right type yet remain semantically invalid:
 
-- **iss** là string nhưng không phải issuer tin cậy.
-- **aud** là array string nhưng không chứa resource server hiện tại.
-- **sub** là string rỗng hoặc không thuộc namespace được chấp nhận.
-- **exp** là NumericDate nhưng đã hết hạn.
-- **iat** là NumericDate nhưng nằm trong tương lai quá giới hạn cho phép.
-- **jti** là string nhưng trùng lặp trong một ngữ cảnh mà hệ thống yêu cầu định danh duy nhất.
-- **tenant_id** đúng định dạng nhưng tenant không tồn tại hoặc không thuộc phạm vi tin cậy.
-- **authz_ver** là số nhưng thấp hơn version hiện tại hoặc ngoài miền giá trị được phép.
+- **iss** is a string but not a trusted issuer.
+- **aud** is a string array but does not contain the current resource server.
+- **sub** is an empty string or outside the accepted namespace.
+- **exp** is a NumericDate but already expired.
+- **iat** is a NumericDate but further in the future than permitted.
+- **jti** is a string but duplicated in a context requiring unique identifiers.
+- **tenant_id** is properly formatted but the tenant does not exist or is outside the trust scope.
+- **authz_ver** is a number but lower than the current version or outside the permitted range.
 
-Cần phân biệt lỗi schema với lỗi policy. Sai kiểu là lỗi cấu trúc/validation; một giá trị đúng kiểu nhưng không được phép là lỗi kiểm tra profile hoặc authorization context.
+Distinguish schema errors from policy errors. A wrong type is a structural/validation error; a properly typed yet disallowed value is a profile or authorization-context failure.
 
-### 8.3. Kiểm thử claims tùy chỉnh
+### 8.3. Testing Custom Claims
 
-Ví dụ profile yêu cầu:
+Suppose a profile requires:
 
 ~~~json
 {
@@ -536,70 +536,70 @@ Ví dụ profile yêu cầu:
 }
 ~~~
 
-Test nên bao gồm:
+Tests should cover:
 
-- **tenant_id** bị thiếu.
-- **tenant_id** là null hoặc chuỗi rỗng.
-- **tenant_id** sai format.
-- **tenant_id** là tenant không được phép.
-- **authz_ver** bị thiếu.
-- **authz_ver** là số âm hoặc sai kiểu.
-- **roles** là string thay vì array.
-- **roles** chứa phần tử không phải string.
-- Role không nằm trong vocabulary của profile.
-- Claim hợp lệ về cấu trúc nhưng không phù hợp trạng thái hiện tại của chủ thể.
+- **tenant_id** missing.
+- **tenant_id** is null or empty string.
+- **tenant_id** wrong format.
+- **tenant_id** belongs to a disallowed tenant.
+- **authz_ver** missing.
+- **authz_ver** is negative or wrong type.
+- **roles** is a string instead of an array.
+- **roles** contains non-string elements.
+- Role not in the profile's vocabulary.
+- Structurally valid claim inconsistent with the subject's current state.
 
-Nếu claim tùy chỉnh là tùy chọn, test token không có claim đó phải xác nhận hệ thống vẫn xử lý đúng theo thiết kế.
+If a custom claim is optional, test a token without that claim to confirm the system still behaves as designed.
 
-## 9. Kiểm thử các claim thời gian trong bộ required claims
+## 9. Testing Temporal Claims Within the Required Claims Set
 
-**exp**, **nbf** và **iat** thường là nguồn lỗi khi kiểm thử claim thiếu hoặc sai kiểu.
+**exp**, **nbf**, and **iat** are frequent sources of bugs when testing missing or wrongly typed claims.
 
 ### 9.1. exp
 
-Nếu profile yêu cầu **exp**:
+If the profile requires **exp**:
 
-- Missing: từ chối.
-- Null: từ chối.
-- String thay vì NumericDate: từ chối.
-- Token đã hết hạn: từ chối.
-- Token còn hạn: chấp nhận nếu các điều kiện khác đạt.
-- Token hết hạn đúng ranh giới: kiểm tra quy tắc thời gian và leeway được cấu hình.
+- Missing: reject.
+- Null: reject.
+- String instead of NumericDate: reject.
+- Expired token: reject.
+- Unexpired token: accept if other conditions pass.
+- Token expiring right at the boundary: check time rules and configured leeway.
 
-Thời điểm hiện tại phải trước thời điểm **exp**. Clock-skew leeway, nếu có, phải nhỏ và được định nghĩa rõ. Không để mỗi thành phần dùng một giá trị leeway khác nhau.
+Current time must be strictly before **exp**. Clock-skew leeway, if used, must be small and explicitly defined. Never let components use inconsistent leeway values.
 
 ### 9.2. nbf
 
-Nếu profile yêu cầu **nbf**, test:
+If the profile requires **nbf**, test:
 
 - Missing.
 - Null.
-- Sai kiểu NumericDate.
-- **nbf** nằm trong tương lai.
-- **nbf** nằm trong quá khứ.
-- Ranh giới **nbf** bằng thời gian hiện tại.
-- Token có clock skew trong phạm vi cho phép và vượt quá phạm vi cho phép.
+- Wrong NumericDate type.
+- **nbf** in the future.
+- **nbf** in the past.
+- Boundary **nbf** equal to current time.
+- Token with clock skew within allowance and exceeding allowance.
 
-Nếu **nbf** không bắt buộc, việc thiếu claim không tự động là lỗi.
+If **nbf** is optional, omitting it is not automatically an error.
 
 ### 9.3. iat
 
-Nếu profile yêu cầu **iat**, test:
+If the profile requires **iat**, test:
 
-- Missing hoặc null.
-- String thay vì NumericDate.
-- Giá trị tương lai vượt giới hạn cho phép.
-- Giá trị quá cũ nếu profile đặt maximum token age.
-- **iat** lớn hơn **exp**.
-- Thời gian phát hành không phù hợp với thời điểm cấp credential.
+- Missing or null.
+- String instead of NumericDate.
+- Future value exceeding allowance.
+- Value too old if the profile enforces a maximum token age.
+- **iat** greater than **exp**.
+- Issuance time inconsistent with credential issuance rules.
 
-RFC 7519 định nghĩa **iat** là thời điểm phát hành; việc áp dụng giới hạn tuổi tối đa hoặc quy tắc tương quan giữa các claim là chính sách của profile.
+RFC 7519 defines **iat** as the issuance time; applying a maximum age limit or cross-claim correlation rules is a profile policy.
 
-## 10. Kiểm thử claims trùng lặp và JSON bất thường
+## 10. Testing Duplicate Claims and Unusual JSON
 
-JWT Claims Set là JSON object. Tên claim trong một Claims Set phải duy nhất. RFC 7519 yêu cầu parser từ chối JWT có claim name trùng lặp hoặc sử dụng parser chỉ trả về member trùng lặp cuối cùng.
+A JWT Claims Set is a JSON object. Claim names within a Claims Set must be unique. RFC 7519 requires parsers to reject JWTs with duplicate claim names or use a parser that returns only the lexically last duplicate member per the standard's rules.
 
-Ví dụ payload không nên có:
+Example payload to avoid:
 
 ~~~json
 {
@@ -611,62 +611,62 @@ Ví dụ payload không nên có:
 }
 ~~~
 
-Nếu các thành phần trong hệ thống parse JSON khác nhau, một bên có thể nhìn thấy **aud** đầu tiên còn bên kia nhìn thấy **aud** cuối cùng. Điều này tạo ra sự khác biệt trong quyết định xác minh.
+If components parse JSON differently, one side might observe the first **aud** while the other observes the last **aud**. This causes divergent verification decisions.
 
-Test nên bao gồm:
+Tests should cover:
 
 - Duplicate **iss**.
 - Duplicate **aud**.
-- Duplicate **typ** trong JOSE header.
-- Duplicate claim tùy chỉnh.
-- JSON không hợp lệ.
-- Unicode hoặc escaping bất thường trong issuer/audience.
-- JSON number vượt miền số mà parser hỗ trợ.
-- Array lồng nhau hoặc object ở nơi profile yêu cầu string.
+- Duplicate **typ** in the JOSE header.
+- Duplicate custom claims.
+- Malformed JSON.
+- Unusual Unicode or escaping in issuer/audience.
+- JSON numbers exceeding parser numeric limits.
+- Nested arrays or objects where the profile requires strings.
 
-Nên thống nhất parser và chính sách duplicate member. Trong môi trường bảo mật cao, từ chối JSON có duplicate claim name giúp tránh hành vi khác nhau giữa các thành phần.
+Standardize parsers and duplicate-member policies. In high-security environments, rejecting JSON with duplicate claim names prevents inconsistent behavior across components.
 
-## 11. Kiểm thử cross-JWT confusion
+## 11. Testing Cross-JWT Confusion
 
-Cross-JWT confusion xảy ra khi token được phát hành cho một mục đích lại được chấp nhận trong ngữ cảnh khác.
+Cross-JWT confusion occurs when a token issued for one purpose is accepted in a different context.
 
-Ví dụ:
+Examples:
 
-- ID Token bị gửi đến API thay cho access token.
-- JWT dùng cho một service bị gửi đến service khác.
-- JWT dành cho môi trường staging được gửi đến production.
-- Token có issuer hợp lệ nhưng thuộc một profile khác.
-- Token dành cho một luồng xác thực bị dùng như credential của một luồng khác.
+- An ID Token sent to an API in place of an access token.
+- A JWT intended for one service sent to another service.
+- A staging JWT sent to production.
+- A token with a valid issuer yet belonging to a different profile.
+- A token intended for one authentication flow used as a credential in another flow.
 
-RFC 8725 khuyến nghị validation rules của các loại JWT do cùng issuer phát hành phải loại trừ lẫn nhau. Các cách phân biệt có thể kết hợp:
+RFC 8725 recommends that validation rules for different JWT types issued by the same issuer be mutually exclusive. Distinguishing mechanisms can combine:
 
 - Explicit **typ**.
-- Required claims khác nhau.
-- Giá trị claim khác nhau.
-- Header parameter khác nhau.
-- Key khác nhau.
-- Audience khác nhau.
-- Issuer khác nhau.
+- Distinct required claims.
+- Distinct claim values.
+- Distinct header parameters.
+- Distinct keys.
+- Distinct audiences.
+- Distinct issuers.
 
-### 11.1. Ma trận cross-profile
+### 11.1. Cross-Profile Matrix
 
-| Token đầu vào | Endpoint mong đợi | Kết quả |
+| Input Token | Expected Endpoint | Outcome |
 |---|---|---|
-| Access token profile A | Resource A | Chấp nhận nếu hợp lệ. |
-| Access token profile A | Resource B | Từ chối nếu audience không khớp. |
-| ID Token | Resource API | Từ chối theo access-token profile. |
-| Token ký bởi issuer staging | Production API | Từ chối. |
-| Token có **typ** của Security Event Token | API access token | Từ chối. |
-| Token thiếu claim phân biệt profile | Endpoint yêu cầu profile cụ thể | Từ chối. |
-| Token đúng issuer nhưng sai required claim set | Endpoint profile khác | Từ chối. |
+| Access token profile A | Resource A | Accept if valid. |
+| Access token profile A | Resource B | Reject on audience mismatch. |
+| ID Token | Resource API | Reject per access-token profile. |
+| Token signed by staging issuer | Production API | Reject. |
+| Token with Security Event Token **typ** | API access token | Reject. |
+| Token missing profile-distinguishing claim | Endpoint requiring specific profile | Reject. |
+| Right issuer yet wrong required claim set | Endpoint of another profile | Reject. |
 
-Không dựa vào một dấu hiệu duy nhất nếu profile có thể được phân biệt bằng nhiều điều kiện. Ví dụ, **typ** đúng nhưng audience sai vẫn phải bị từ chối.
+Do not rely on a single signal when profiles can be distinguished by multiple conditions. For example, right **typ** yet wrong audience must still be rejected.
 
-## 12. Tạo test fixture đúng cách
+## 12. Constructing Test Fixtures Properly
 
-### 12.1. Dùng token baseline hợp lệ
+### 12.1. Using a Valid Baseline Token
 
-Bắt đầu bằng một token được ký bằng test key tin cậy và thỏa mãn toàn bộ profile:
+Start with a token signed by a trusted test key that satisfies the full profile:
 
 ~~~json
 {
@@ -691,53 +691,53 @@ JOSE header:
 }
 ~~~
 
-Đây là fixture minh họa theo hướng RFC 9068. Các thời điểm cần được tạo tương đối với clock cố định của test để không phụ thuộc thời gian thực.
+This is an illustrative fixture modeled on RFC 9068. Timestamps should be generated relative to a fixed test clock so tests do not depend on wall time.
 
-### 12.2. Re-sign token khi kiểm thử claim
+### 12.2. Re-sign Tokens When Testing Claims
 
-Đây là nguyên tắc quan trọng nhất khi kiểm thử claim validator.
+This is the most important rule when testing claim validators.
 
-Nếu sửa payload sau khi ký mà không ký lại, chữ ký sẽ sai. Validator có thể từ chối ở bước signature verification trước khi chạm đến **iss**, **aud** hoặc required claims.
+If you modify the payload after signing without re-signing, the signature becomes invalid. The validator may reject at signature verification before touching **iss**, **aud**, or required claims.
 
-Để kiểm thử claim validation:
+To test claim validation:
 
-1. Tạo baseline token hợp lệ.
-2. Thay đổi đúng một claim hoặc header parameter.
-3. Ký lại bằng test key được validator tin cậy.
-4. Gửi token đến endpoint.
-5. Xác minh lỗi thuộc điều kiện đang kiểm thử.
+1. Build a valid baseline token.
+2. Modify exactly one claim or header parameter.
+3. Re-sign with a test key trusted by the validator.
+4. Send the token to the endpoint.
+5. Verify the error corresponds to the condition under test.
 
-Ví dụ:
+Examples:
 
-- Kiểm thử **aud** mismatch: tạo token có chữ ký hợp lệ nhưng audience khác.
-- Kiểm thử thiếu **iss**: tạo token có chữ ký hợp lệ nhưng payload không có **iss**.
-- Kiểm thử sai **typ**: tạo token có chữ ký hợp lệ nhưng JOSE header chứa type khác.
-- Kiểm thử thiếu **client_id**: ký lại token sau khi loại claim này.
+- Testing **aud** mismatch: create a validly signed token with a different audience.
+- Testing missing **iss**: create a validly signed token whose payload omits **iss**.
+- Testing wrong **typ**: create a validly signed token whose JOSE header carries another type.
+- Testing missing **client_id**: re-sign the token after removing that claim.
 
-Tạo một test riêng cho token bị sửa sau khi ký để kiểm tra signature verification. Không dùng test signature failure thay cho test claim failure.
+Maintain separate tests for post-signing tampering to test signature verification. Never substitute signature failure tests for claim failure tests.
 
-### 12.3. Cố định clock trong test
+### 12.3. Fixing the Clock in Tests
 
-Không sử dụng timestamp ngẫu nhiên hoặc phụ thuộc thời gian thực cho mọi test. Dùng clock giả lập/cố định để tạo các trường hợp:
+Never use random timestamps or depend on real wall time across all tests. Use a mock/fixed clock to generate cases:
 
-- Token còn hạn.
-- Token vừa hết hạn.
-- Token chưa đến **nbf**.
-- **iat** ở tương lai.
-- Token vượt maximum age.
-- Token nằm sát ranh giới clock-skew.
+- Token still valid.
+- Token just expired.
+- Token before **nbf**.
+- **iat** in the future.
+- Token exceeding maximum age.
+- Token right on the clock-skew boundary.
 
-Điều này giúp test có thể lặp lại và không flaky.
+This keeps tests reproducible and non-flaky.
 
-## 13. Mã giả kiểm thử validation profile
+## 13. Pseudocode for Profile Validation Testing
 
-Mã giả sau minh họa các bước kiểm tra. Đây là logic khái niệm, không phải API của thư viện cụ thể.
+The following pseudocode illustrates the validation steps. This is conceptual logic, not a specific library API.
 
 ~~~text
 function validate_token_for_profile(token, profile):
     parsed = parse_compact_token(token)
 
-    # Chỉ dùng cấu hình issuer/key đã được tin cậy.
+    # Use only trusted issuer/key configuration.
     issuer_config = profile.trusted_issuers.lookup_candidate(parsed.untrusted_issuer)
 
     if issuer_config is null:
@@ -746,7 +746,7 @@ function validate_token_for_profile(token, profile):
     verify_allowed_algorithm(parsed.header.alg, issuer_config.allowed_algorithms)
     verify_signature(parsed, issuer_config.trusted_keys)
 
-    # Sau khi xác minh chữ ký mới tin claims/header.
+    # Only after signature verification trust claims/header.
     require_string(parsed.claims.iss)
     require_exact_issuer(parsed.claims.iss, profile.expected_issuer)
 
@@ -767,30 +767,30 @@ function validate_token_for_profile(token, profile):
     return verified_principal(parsed.claims)
 ~~~
 
-Các hàm kiểm tra phải xử lý trường hợp thiếu claim, null, sai kiểu và sai giá trị. Không để việc truy cập thuộc tính hoặc ép kiểu tự động biến một token sai cấu trúc thành token hợp lệ.
+Check functions must handle missing claims, nulls, wrong types, and wrong values. Never let property access or automatic type coercion turn a malformed token into a valid one.
 
-Đối với multi-issuer, candidate lookup phải bị giới hạn trong trust configuration. Không tải khóa hoặc discovery metadata từ issuer tùy ý lấy trong token.
+For multi-issuer setups, candidate lookup must be restricted to the trust configuration. Never fetch keys or discovery metadata from arbitrary issuers extracted from the token.
 
-## 14. Kiểm thử kết quả HTTP và hành vi bên ngoài
+## 14. Testing HTTP Outcomes and External Behavior
 
-Một token không hợp lệ phải bị từ chối nhất quán.
+An invalid token must be rejected consistently.
 
-Với OAuth Bearer access token, RFC 6750 định nghĩa lỗi **invalid_token**. Với profile RFC 9068, các lỗi xác minh bắt buộc cũng phải được xử lý theo hướng **invalid_token**.
+For OAuth Bearer access tokens, RFC 6750 defines the **invalid_token** error. Under RFC 9068, mandatory verification failures must also be handled as **invalid_token**.
 
-| Trường hợp | Kết quả thường mong đợi |
+| Case | Typical Expected Outcome |
 |---|---|
-| Chữ ký không hợp lệ | HTTP 401, **invalid_token**. |
-| **iss** thiếu hoặc sai | HTTP 401, **invalid_token**. |
-| **aud** thiếu hoặc sai | HTTP 401, **invalid_token**. |
-| **typ** không phù hợp profile | HTTP 401, **invalid_token**. |
-| Required claim thiếu hoặc sai kiểu | HTTP 401, **invalid_token**. |
-| Token hết hạn | HTTP 401, **invalid_token**. |
-| Token hợp lệ nhưng scope không đủ | HTTP 403, **insufficient_scope** theo Bearer token usage nếu áp dụng. |
-| Token hợp lệ nhưng principal không được phép truy cập object | Từ chối theo authorization policy, thường là 403 hoặc 404 tùy API. |
+| Invalid signature | HTTP 401, **invalid_token**. |
+| Missing or wrong **iss** | HTTP 401, **invalid_token**. |
+| Missing or wrong **aud** | HTTP 401, **invalid_token**. |
+| **typ** incompatible with profile | HTTP 401, **invalid_token**. |
+| Required claim missing or wrong type | HTTP 401, **invalid_token**. |
+| Expired token | HTTP 401, **invalid_token**. |
+| Valid token yet insufficient scope | HTTP 403, **insufficient_scope** per Bearer token usage if applicable. |
+| Valid token yet principal unauthorized for object | Reject per authorization policy, typically 403 or 404 depending on API. |
 
-Không tiết lộ chi tiết nội bộ như issuer nào được tin cậy, audience nào đang được cấu hình, tên claim nội bộ bị thiếu, key ID hợp lệ, cấu trúc token hoặc giá trị claim nhạy cảm, hay token nào gần khớp với profile.
+Never leak internal details such as which issuers are trusted, which audience is configured, which internal claim name is missing, valid key IDs, token structures or sensitive claim values, or how closely a token matched the profile.
 
-Có thể ghi reason code nội bộ như:
+Internal logs may record reason codes such as:
 
 ~~~text
 JWT_ISSUER_MISMATCH
@@ -799,130 +799,130 @@ JWT_TYPE_MISMATCH
 JWT_REQUIRED_CLAIM_MISSING
 ~~~
 
-Log không được chứa raw JWT.
+Logs must never contain raw JWTs.
 
-### 14.1. Kiểm tra không có side effect
+### 14.1. Verifying Zero Side Effects
 
-Khi token bị từ chối, xác minh:
+When a token is rejected, verify:
 
-- Không tạo session hoặc principal đã xác thực.
-- Không chạy nghiệp vụ.
-- Không truy vấn dữ liệu nhạy cảm vượt quá mức cần thiết cho validation.
-- Không tạo job hoặc message.
-- Không cập nhật audit/business state như một request hợp lệ.
-- Không cache kết quả xác thực sai thành trạng thái hợp lệ.
-- Không trả dữ liệu từ cache của request trước.
+- No session or authenticated principal is created.
+- No business logic executes.
+- No sensitive data is queried beyond what validation requires.
+- No background jobs or messages are emitted.
+- No audit/business state is updated as if the request were valid.
+- No invalid authentication result is cached as valid.
+- No cached data from a previous request is returned.
 
-## 15. Ma trận kiểm thử tổng hợp
+## 15. Comprehensive Test Matrix
 
-| Nhóm | Test case tiêu biểu | Kết quả |
+| Group | Representative Test Cases | Outcome |
 |---|---|---|
-| Issuer | Thiếu, null, sai type, sai URL, issuer ngoài allowlist | Từ chối |
-| Issuer comparison | Sai slash, path, scheme, port hoặc case theo profile | Từ chối |
-| Issuer-key binding | **iss** khai báo issuer A nhưng chữ ký không thuộc key A | Từ chối |
-| Audience | Thiếu, null, sai type, audience khác resource | Từ chối |
-| Audience array | Có đúng expected audience hoặc chỉ chứa audience khác | Theo policy; chỉ chấp nhận khi đúng identifier và profile |
-| Audience matching | Prefix, substring hoặc URL gần giống | Từ chối |
-| Token type | **typ** thiếu hoặc sai profile | Từ chối nếu profile yêu cầu |
-| Token type confusion | ID Token gửi đến access-token endpoint | Từ chối |
-| Required claims | Mỗi claim bắt buộc bị loại bỏ riêng lẻ | Từ chối |
-| Claim type | Number/string/object/array/null sai schema | Từ chối |
-| Claim semantics | Giá trị rỗng, sai namespace, ngoài miền hoặc không còn hợp lệ | Từ chối |
-| Temporal | **exp**, **nbf**, **iat** thiếu/sai/ngoài giới hạn | Theo profile; từ chối khi vi phạm |
-| Duplicate claims | **iss**, **aud** hoặc claim khác xuất hiện hai lần | Từ chối hoặc xử lý đúng chính sách parser đã công bố |
-| Cross-profile | Token của issuer/profile/resource khác | Từ chối |
-| Signature isolation | Claim sai nhưng chữ ký hợp lệ | Từ chối ở claim validation |
-| Signature tampering | Payload bị sửa sau khi ký | Từ chối ở signature validation |
-| Error handling | Invalid token so với insufficient scope | Phân biệt đúng 401 và 403 |
-| Side effects | Token sai được gửi đến endpoint ghi dữ liệu | Không có side effect |
+| Issuer | Missing, null, wrong type, wrong URL, issuer outside allowlist | Reject |
+| Issuer comparison | Wrong slash, path, scheme, port, or case per profile | Reject |
+| Issuer-key binding | **iss** declares issuer A yet signature does not belong to key A | Reject |
+| Audience | Missing, null, wrong type, audience for another resource | Reject |
+| Audience array | Contains exact expected audience or only other audiences | Per policy; accept only when exact identifier and profile match |
+| Audience matching | Prefix, substring, or near-match URL | Reject |
+| Token type | Missing **typ** or wrong profile | Reject if required by profile |
+| Token type confusion | ID Token sent to access-token endpoint | Reject |
+| Required claims | Each required claim removed individually | Reject |
+| Claim type | Number/string/object/array/null violating schema | Reject |
+| Claim semantics | Empty value, wrong namespace, out of range, or no longer valid | Reject |
+| Temporal | **exp**, **nbf**, **iat** missing/wrong/out-of-bounds | Per profile; reject on violation |
+| Duplicate claims | **iss**, **aud**, or other claims appearing twice | Reject or handle per published parser policy |
+| Cross-profile | Token from another issuer/profile/resource | Reject |
+| Signature isolation | Invalid claim with valid signature | Reject at claim validation |
+| Signature tampering | Payload modified after signing | Reject at signature validation |
+| Error handling | Invalid token vs. insufficient scope | Properly distinguish 401 and 403 |
+| Side effects | Invalid token sent to write endpoint | Zero side effects |
 
-## 16. Kiểm thử tự động và kiểm thử property-based
+## 16. Automated Testing and Property-Based Testing
 
-Ngoài test case cố định, có thể tạo test tự động sinh các biến thể của claim:
+Beyond fixed test cases, automated tests can generate claim variants:
 
-- Sinh chuỗi issuer gần giống issuer hợp lệ.
-- Sinh audience dưới dạng string, array, array rỗng và array chứa phần tử sai type.
-- Sinh giá trị claim null, empty, number, boolean, object và nested array.
-- Sinh các tổ hợp required claims bị thiếu.
-- Sinh **typ** hợp lệ, không hợp lệ và không có.
-- Sinh token của profile khác nhưng dùng cùng issuer.
-- Sinh token có claim duplicate để kiểm tra parser.
+- Generate issuer strings resembling the valid issuer.
+- Generate audience as string, array, empty array, and array with wrong-type elements.
+- Generate null, empty, number, boolean, object, and nested array claim values.
+- Generate combinations of missing required claims.
+- Generate valid, invalid, and missing **typ**.
+- Generate tokens of other profiles using the same issuer.
+- Generate tokens with duplicate claims to test parsers.
 
-Property quan trọng cần giữ:
+Key properties to maintain:
 
-1. Thay issuer bằng một giá trị không được tin cậy không bao giờ làm token được chấp nhận.
-2. Xóa một required claim không bao giờ làm token được chấp nhận.
-3. Thay audience thành resource khác không bao giờ làm token được chấp nhận ở resource server hiện tại.
-4. Đổi token type sang profile khác không bao giờ làm token được chấp nhận.
-5. Sai kiểu dữ liệu không được tự động chuyển thành giá trị hợp lệ.
-6. Chữ ký không hợp lệ luôn bị từ chối, bất kể claims có vẻ hợp lệ.
-7. Một token hợp lệ cho resource A không tự động hợp lệ cho resource B.
+1. Replacing the issuer with an untrusted value must never get the token accepted.
+2. Removing a required claim must never get the token accepted.
+3. Changing audience to another resource must never get the token accepted at the current resource server.
+4. Changing token type to another profile must never get the token accepted.
+5. Wrong data types must never be coerced into valid values.
+6. Invalid signatures are always rejected, regardless of how valid the claims appear.
+7. A token valid for resource A is not automatically valid for resource B.
 
-Fuzzing parser và property-based testing giúp tìm ra các trường hợp mà bộ test ví dụ chưa bao phủ. Tuy nhiên, kết quả sinh tự động vẫn cần được đối chiếu với validation contract để tránh tạo test không đúng yêu cầu profile.
+Parser fuzzing and property-based testing help uncover cases missed by example tests. However, automatically generated results must still be checked against the validation contract to avoid tests that misrepresent profile rules.
 
-## 17. Những lỗi kiểm thử thường gặp
+## 17. Common Testing Mistakes
 
-| Lỗi | Vì sao không đủ | Cách cải thiện |
+| Mistake | Why It Is Insufficient | Improvement |
 |---|---|---|
-| Chỉ test token sai chữ ký | Validator dừng trước khi kiểm tra claim | Re-sign token sai claim bằng test key tin cậy |
-| Cho rằng **iss** và **aud** luôn bắt buộc trong mọi JWT | RFC 7519 để yêu cầu phụ thuộc ngữ cảnh | Viết manifest theo profile |
-| Kiểm tra **aud** bằng substring | Có thể chấp nhận resource identifier giả hoặc gần giống | So sánh đúng identifier |
-| Chỉ test **aud** dạng string | Bỏ sót token dùng audience array | Test cả string và array |
-| Coi **typ** là payload claim | Kiểm tra sai vị trí | Kiểm tra JOSE header |
-| Bắt mọi JWT phải có **typ: JWT** | Có thể xung đột profile access token | Áp dụng type theo profile cụ thể |
-| Chấp nhận ID Token vì cùng issuer và chữ ký | Gây cross-JWT confusion | Mutually exclusive validation rules |
-| Chỉ kiểm tra claim tồn tại | Bỏ qua null, empty và sai kiểu | Kiểm tra presence, type và semantics |
-| Test thiếu nhiều claim cùng lúc | Không biết điều kiện nào thực sự từ chối | Loại bỏ từng claim riêng |
-| Tự fetch issuer URL trong token | Tạo trust-on-first-use hoặc SSRF risk | Dùng allowlist và metadata tin cậy |
-| Bỏ qua duplicate JSON member | Parser có thể hiểu claim khác nhau | Thống nhất parser, reject duplicate nếu phù hợp |
-| Chỉ kiểm tra response status | Có thể vẫn tạo side effect | Kiểm tra database, queue, cache và audit |
-| Trả chi tiết claim lỗi cho client | Làm lộ cấu hình và profile | External error chung, internal reason code |
-| Không cố định clock | Test thời gian không ổn định | Dùng controllable clock |
+| Testing only tokens with invalid signatures | Validator stops before checking claims | Re-sign claim-violating tokens with a trusted test key |
+| Assuming **iss** and **aud** are mandatory in all JWTs | RFC 7519 makes requirements context-dependent | Author a profile manifest |
+| Checking **aud** via substring | May accept forged or near-match resource identifiers | Compare exact identifiers |
+| Testing only string **aud** | Misses tokens using audience arrays | Test both strings and arrays |
+| Treating **typ** as a payload claim | Checks the wrong location | Inspect the JOSE header |
+| Requiring every JWT to have **typ: JWT** | May conflict with access token profiles | Enforce typing per specific profile |
+| Accepting ID Tokens due to shared issuer and signature | Causes cross-JWT confusion | Mutually exclusive validation rules |
+| Checking only claim existence | Misses null, empty, and wrong types | Validate presence, type, and semantics |
+| Removing multiple claims in one test | Unclear which condition caused rejection | Remove one claim at a time |
+| Fetching issuer URLs from the token automatically | Creates trust-on-first-use or SSRF risk | Use allowlists and trusted metadata |
+| Ignoring duplicate JSON members | Parsers may interpret claims differently | Standardize parser; reject duplicates where appropriate |
+| Checking only response status | Side effects may still occur | Inspect database, queues, caches, and audit logs |
+| Returning detailed claim errors to clients | Leaks configuration and profiles | Generic external errors, internal reason codes |
+| Not fixing the clock | Time-based tests become flaky | Use a controllable clock |
 
-## 18. Checklist hoàn thiện bộ test
+## 18. Test Suite Completion Checklist
 
-- [ ] Đã xác định profile JWT và validation contract.
-- [ ] Đã phân biệt claim bắt buộc, claim tùy chọn và header parameter bắt buộc.
-- [ ] Đã có test **iss** thiếu, null, sai type, sai giá trị và issuer không tin cậy.
-- [ ] Đã kiểm tra issuer-key binding.
-- [ ] Đã có test **aud** thiếu, sai type, sai identifier và audience array.
-- [ ] Đã kiểm tra chính xác audience của từng resource server.
-- [ ] Đã phân biệt **typ** trong JOSE header với claim payload và OAuth **token_type**.
-- [ ] Đã kiểm tra **typ** theo profile, bao gồm trường hợp thiếu và sai loại.
-- [ ] Đã có test cross-JWT confusion, đặc biệt ID Token so với access token.
-- [ ] Đã loại bỏ từng required claim riêng biệt.
-- [ ] Đã kiểm tra null, empty, wrong type và sai semantic value.
-- [ ] Đã kiểm thử **exp**, **nbf**, **iat** và clock-skew nếu profile sử dụng.
-- [ ] Đã kiểm tra duplicate claim names và parser behavior.
-- [ ] Token fixture sai claim vẫn có chữ ký hợp lệ để test đúng validation layer.
-- [ ] Có test riêng cho signature tampering.
-- [ ] Đã kiểm tra HTTP error mapping và không tiết lộ thông tin nội bộ.
-- [ ] Đã xác minh không có side effect khi token bị từ chối.
-- [ ] Có test multi-issuer, multi-audience và key rotation khi hệ thống hỗ trợ.
-- [ ] Có regression test cho mọi lỗi claim/profile đã phát hiện.
-- [ ] Test dùng test keys và fixture giả, không dùng production token.
+- [ ] JWT profile and validation contract are defined.
+- [ ] Required claims, optional claims, and required header parameters are distinguished.
+- [ ] Missing, null, wrong-type, wrong-value, and untrusted **iss** tests exist.
+- [ ] Issuer-key binding is verified.
+- [ ] Missing, wrong-type, wrong-identifier, and array **aud** tests exist.
+- [ ] Exact audience for each resource server is checked.
+- [ ] JOSE header **typ** is distinguished from payload claims and OAuth **token_type**.
+- [ ] **typ** is verified per profile, including missing and wrong-type cases.
+- [ ] Cross-JWT confusion tests exist, especially ID Token vs. access token.
+- [ ] Each required claim is removed individually in tests.
+- [ ] Null, empty, wrong-type, and invalid semantic values are tested.
+- [ ] **exp**, **nbf**, **iat**, and clock skew are tested if used by the profile.
+- [ ] Duplicate claim names and parser behavior are tested.
+- [ ] Claim-invalid fixtures remain validly signed to test the right validation layer.
+- [ ] Dedicated tests cover signature tampering.
+- [ ] HTTP error mapping is checked and leaks no internal information.
+- [ ] Zero side effects verified when tokens are rejected.
+- [ ] Multi-issuer, multi-audience, and key rotation tests exist when supported.
+- [ ] Regression tests exist for every discovered claim/profile bug.
+- [ ] Tests use dedicated test keys and synthetic fixtures, never production tokens.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao không thể mặc định **iss**, **aud** và **sub** là bắt buộc trong mọi JWT?
-2. **iss** có kiểu dữ liệu và quy tắc so sánh như thế nào?
-3. Khi một resource server nhận JWT có **aud** dạng array, nó phải kiểm tra điều gì?
-4. Vì sao kiểm tra audience bằng substring là nguy hiểm?
-5. **typ** nằm ở đâu và khác claim payload như thế nào?
-6. Theo RFC 9068, access token JWT phải có **typ** nào?
-7. Vì sao ID Token có thể bị nhầm thành access token nếu chỉ xác minh chữ ký?
-8. Required claims của RFC 9068 gồm những claim nào?
-9. Vì sao cần test missing, null, empty và wrong type riêng biệt?
-10. Tại sao test claim mismatch phải tạo token có chữ ký hợp lệ?
-11. Làm thế nào để kiểm tra **iss** mismatch mà không bị dừng ở signature validation?
-12. Duplicate claim names có thể gây khác biệt validation giữa các thành phần ra sao?
-13. Khi token không hợp lệ, nên phân biệt **invalid_token** và **insufficient_scope** như thế nào?
-14. Làm sao chứng minh token sai không gây side effect?
+1. Why cannot **iss**, **aud**, and **sub** be assumed mandatory in every JWT?
+2. What data type and comparison rules apply to **iss**?
+3. When a resource server receives a JWT with an array **aud**, what must it verify?
+4. Why is checking audience via substring dangerous?
+5. Where does **typ** live, and how does it differ from a payload claim?
+6. Under RFC 9068, what **typ** values must a JWT access token carry?
+7. Why might an ID Token be mistaken for an access token if only the signature is verified?
+8. Which claims are required by RFC 9068?
+9. Why must missing, null, empty, and wrong-type cases be tested separately?
+10. Why must mismatch tests for claims generate validly signed tokens?
+11. How do you test an **iss** mismatch without stopping at signature validation?
+12. How can duplicate claim names cause validation differences across components?
+13. When a token is invalid, how should **invalid_token** and **insufficient_scope** be distinguished?
+14. How do you prove that an invalid token causes zero side effects?
 
-## 20. Tài liệu tham khảo
+## 20. References
 
-- [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519.html): registered claims, tính tùy chọn theo ngữ cảnh, **iss**, **aud**, **exp**, **nbf**, **iat**, **jti**, JOSE **typ**, duplicate claim names và string comparison rules.
-- [RFC 8725 – JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html): explicit typing (§3.11), mutually exclusive validation rules (§3.12), cross-JWT confusion và các yêu cầu xác minh an toàn.
-- [RFC 9068 – JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.html): required claims, **typ** header và validation requirements cho JWT access token.
-- [RFC 6750 – OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): xử lý lỗi **invalid_token** và **insufficient_scope**.
-- [OpenID Connect Core 1.0 – ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation): yêu cầu xác minh ID Token trong OpenID Connect.
+- [RFC 7519 – JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519.html): registered claims, context-dependent optionality, **iss**, **aud**, **exp**, **nbf**, **iat**, **jti**, JOSE **typ**, duplicate claim names, and string comparison rules.
+- [RFC 8725 – JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725.html): explicit typing (§3.11), mutually exclusive validation rules (§3.12), cross-JWT confusion, and secure verification requirements.
+- [RFC 9068 – JSON Web Token (JWT) Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.html): required claims, **typ** header, and validation requirements for JWT access tokens.
+- [RFC 6750 – OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): **invalid_token** and **insufficient_scope** error handling.
+- [OpenID Connect Core 1.0 – ID Token Validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation): ID Token verification requirements in OpenID Connect.

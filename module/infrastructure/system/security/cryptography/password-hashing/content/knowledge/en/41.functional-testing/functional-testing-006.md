@@ -1,84 +1,84 @@
-# Test reset flow: kiểm thử chức năng quy trình đặt lại mật khẩu an toàn
+# Testing the Reset Flow: Functional Testing for Secure Password Reset Workflows
 
-**Chương:** Kiểm thử chức năng  
-**Chủ đề:** Test reset flow  
-**Phạm vi module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt và PBKDF2; dùng salt, điều chỉnh work factor, nâng cấp hash và bảo vệ luồng đăng nhập.
+**Chapter:** Functional Testing  
+**Topic:** Testing the Reset Flow  
+**Module Scope:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — safely storing and verifying passwords against offline guessing attacks; distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; using salts, tuning work factors, upgrading hashes, and protecting the login flow.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Mô tả state machine của quy trình quên mật khẩu và đặt lại mật khẩu, từ yêu cầu reset đến khi credential mới được commit.
-2. Viết functional tests cho reset request, token issuance, email delivery, token validation, password update và hậu xử lý session.
-3. Kiểm tra token reset có entropy đủ, gắn đúng account/purpose, có TTL, chỉ dùng một lần và được tiêu thụ nguyên tử.
-4. Xác minh hệ thống không tiết lộ account tồn tại hay không qua response, timing, email side effects hoặc rate-limit behavior.
-5. Kiểm thử password policy, Unicode input profile, Argon2id/bcrypt/scrypt/PBKDF2 hashing và việc lưu verifier mới.
-6. Kiểm tra reset không vô tình thay đổi email, MFA factor, recovery methods hoặc quyền account ngoài phạm vi được phép.
-7. Kiểm thử concurrency, replay, expiry, token guessing, CSRF, host-header injection, open redirect và lỗi gửi email.
-8. Kiểm tra session revocation, refresh token, audit event và notification theo policy sau khi reset thành công.
-9. Thiết kế test fixtures, fake mail provider, isolated database và automation không đưa password/token/hash thật vào logs.
-10. Xây dựng ma trận functional, negative, security regression và failure-injection tests cho reset flow.
+1. Describe the state machine of a forgot-password and password-reset workflow, from reset request through committing the new credential.
+2. Write functional tests for reset requests, token issuance, email delivery, token validation, password updates, and post-reset session handling.
+3. Verify that reset tokens have sufficient entropy, are bound to the right account/purpose, carry a TTL, are single-use, and are consumed atomically.
+4. Verify that the system does not disclose account existence via responses, timing, email side effects, or rate-limit behavior.
+5. Test password policies, Unicode input profiles, Argon2id/bcrypt/scrypt/PBKDF2 hashing, and saving new verifiers.
+6. Verify that resets do not accidentally alter email addresses, MFA factors, recovery methods, or out-of-scope account privileges.
+7. Test concurrency, replay, expiry, token guessing, CSRF, host-header injection, open redirects, and email delivery failures.
+8. Verify session revocation, refresh tokens, audit events, and policy-driven notifications after a successful reset.
+9. Design test fixtures, fake mail providers, isolated databases, and automation that never leak real passwords/tokens/hashes into logs.
+10. Build a matrix of functional, negative, security regression, and failure-injection tests for the reset flow.
 
-## 1. Reset flow là gì và vì sao phải kiểm thử toàn luồng?
+## 1. What Is the Reset Flow and Why Test End-to-End?
 
-Password reset là quy trình cho phép người dùng lấy lại quyền đặt mật khẩu mới khi không nhớ hoặc không thể dùng mật khẩu hiện tại. Quy trình thường bắt đầu từ địa chỉ email, số điện thoại hoặc một kênh recovery đã đăng ký. Hệ thống tạo token hoặc mã xác minh có thời hạn, gửi qua kênh đã xác minh, kiểm tra token khi người dùng xác nhận và cập nhật password verifier.
+Password reset is a workflow allowing users to regain access by setting a new password when they forget or cannot use their current password. The workflow typically starts from a registered email address, phone number, or verified recovery channel. The system generates a time-limited token or verification code, sends it over the verified channel, validates the token upon submission, and updates the password verifier.
 
-Một reset flow điển hình:
+A typical reset flow:
 
 ~~~text
-Người dùng chọn "Quên mật khẩu"
+User selects "Forgot password"
         ↓
-Gửi identifier đã đăng ký
+Submits registered identifier
         ↓
-Server trả response chung
+Server returns generic response
         ↓
-Nếu account đủ điều kiện:
-  tạo reset token ngẫu nhiên
-  lưu trạng thái token
-  tạo notification/outbox event
+If account is eligible:
+  generate random reset token
+  store token state
+  create notification/outbox event
         ↓
-Gửi email/SMS qua provider
+Send email/SMS via provider
         ↓
-Người dùng mở link reset
+User opens reset link
         ↓
-Nhập password mới + xác nhận
+Enters new password + confirmation
         ↓
-Server xác minh token và password policy
+Server validates token and password policy
         ↓
-Tạo salt mới + password KDF verifier
+Generate fresh salt + password KDF verifier
         ↓
-Atomic consume token + cập nhật credential
+Atomically consume token + update credential
         ↓
-Thu hồi session theo policy
+Revoke sessions per policy
         ↓
-Gửi thông báo bảo mật
+Send security notification
 ~~~
 
-Kiểm thử chỉ một endpoint hoặc chỉ kiểm tra email đã gửi là chưa đủ. Một flow có thể trả HTTP 200 nhưng token được tạo cho account không tồn tại, không hết hạn, được dùng nhiều lần, hoặc password mới được ghi nhưng token vẫn chưa bị đánh dấu used. Session cũ cũng có thể tiếp tục hoạt động dù policy yêu cầu thu hồi.
+Testing only one endpoint or checking only that an email was sent is insufficient. A flow can return HTTP 200 while issuing tokens for non-existent accounts, never expiring tokens, allowing multi-use tokens, or updating the password without marking the token used. Old sessions might also stay active despite policy requiring revocation.
 
-**Mục tiêu functional testing là xác minh kết quả và các bất biến của toàn quy trình**, gồm trạng thái database, email side effect, session và hành vi khi có lỗi.
+**The goal of functional testing is verifying outcomes and invariants across the entire workflow**, including database state, email side effects, sessions, and failure behavior.
 
-## 2. Phạm vi và giả định
+## 2. Scope and Assumptions
 
-Bài học dùng mô hình reset qua email với token ngẫu nhiên. Hệ thống thực tế có thể dùng SMS, authenticator, helpdesk-assisted recovery hoặc nhiều yếu tố kết hợp. Các nguyên tắc về purpose, expiry, replay, atomic consume và không tiết lộ account cần được điều chỉnh theo kênh.
+This lesson uses an email-based reset model with random tokens. Real systems may use SMS, authenticators, helpdesk-assisted recovery, or multi-factor combinations. Principles of purpose binding, expiry, replay prevention, atomic consumption, and anti-enumeration must be adapted per channel.
 
-Giả định minh họa:
+Illustrative assumptions:
 
-- Account có email đã được xác minh.
-- Server sinh token bằng cryptographically secure random generator.
-- Token gắn với account ID và mục đích PASSWORD_RESET.
-- Database lưu token verifier/digest hoặc reference an toàn, không lưu token plaintext nếu kiến trúc không yêu cầu.
-- Email chứa link reset một lần, có TTL.
-- Password mới được lưu bằng password KDF đã phê duyệt, ưu tiên Argon2id khi môi trường hỗ trợ.
-- Token consume và password update có transaction/CAS phù hợp.
-- Session revocation và notification theo policy sản phẩm.
-- Test dùng account, email, token và password giả trong môi trường cô lập.
+- Account has a verified email address.
+- Server generates tokens using a cryptographically secure random generator.
+- Tokens are bound to an account ID and the `PASSWORD_RESET` purpose.
+- Database stores a token verifier/digest or secure reference, not the plaintext token unless architecture requires otherwise.
+- Email contains a single-use reset link with a TTL.
+- New passwords are stored using an approved password KDF, preferring Argon2id where supported.
+- Token consumption and password updates use proper transactions/CAS.
+- Session revocation and notifications follow product policy.
+- Tests use synthetic accounts, emails, tokens, and passwords in an isolated environment.
 
-Đây là mô hình học tập, không phải yêu cầu duy nhất cho mọi hệ thống. Nếu sản phẩm có recovery policy khác, test phải phản ánh policy đã được phê duyệt và các security invariants tương ứng.
+This is a learning model, not a single prescriptive design for every system. If a product has a different recovery policy, tests must reflect the approved policy and its corresponding security invariants.
 
-## 3. Xác định state machine trước khi viết test
+## 3. Define the State Machine Before Writing Tests
 
-Một state machine rõ giúp tránh test chỉ dựa vào status code.
+An explicit state machine prevents tests from relying purely on status codes.
 
 ~~~mermaid
 stateDiagram-v2
@@ -100,46 +100,46 @@ stateDiagram-v2
     Rejected --> [*]
 ~~~
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| NO_REQUEST | Chưa có yêu cầu reset |
-| REQUEST_ACCEPTED | Request được tiếp nhận với response chung |
-| TOKEN_ISSUED | Token đã được tạo và lưu an toàn |
-| DELIVERY_PENDING | Email/SMS đang chờ gửi |
-| DELIVERY_FAILED | Provider báo gửi thất bại hoặc chưa xác nhận |
-| LINK_OPENED | Trang reset được mở |
-| TOKEN_VALID | Token đúng purpose, account, TTL và chưa dùng |
-| TOKEN_REJECTED | Token sai, hết hạn, đã dùng hoặc không hợp lệ |
-| PASSWORD_VALIDATED | Password mới vượt policy và input checks |
-| RESET_COMMITTED | Token được consume và credential mới commit |
-| SESSION_REVOCATION_PENDING | Session invalidation đang được thực hiện theo policy |
-| COMPLETED | Các side effects bắt buộc đã được ghi nhận |
-| BLOCKED/REVIEW | Backend hoặc security state không thể xác minh an toàn |
+| NO_REQUEST | No reset requested yet |
+| REQUEST_ACCEPTED | Request accepted with generic response |
+| TOKEN_ISSUED | Token generated and securely stored |
+| DELIVERY_PENDING | Email/SMS awaiting delivery |
+| DELIVERY_FAILED | Provider reported failure or unconfirmed delivery |
+| LINK_OPENED | Reset page opened |
+| TOKEN_VALID | Token matches purpose, account, TTL, and is unused |
+| TOKEN_REJECTED | Token invalid, expired, used, or malformed |
+| PASSWORD_VALIDATED | New password passed policy and input checks |
+| RESET_COMMITTED | Token consumed and new credential committed |
+| SESSION_REVOCATION_PENDING | Session invalidation executing per policy |
+| COMPLETED | All mandatory side effects recorded |
+| BLOCKED/REVIEW | Backend or security state cannot be safely verified |
 
-Không nhất thiết ứng dụng phải lưu từng trạng thái trong một cột. Đây là mô hình để thiết kế test và quan sát; implementation có thể dùng token record, transaction, outbox và event.
+Applications do not necessarily store every state in a dedicated column. This is a model for designing tests and observability; implementations may use token records, transactions, outboxes, and events.
 
-## 4. Xác định các bất biến bảo mật
+## 4. Define Security Invariants
 
-Trước khi viết test case, xác định những điều phải luôn đúng.
+Before writing test cases, establish what must always hold true:
 
-- **Account privacy:** phản hồi công khai không tiết lộ identifier có tồn tại hay không.
-- **Token entropy:** token được sinh bằng CSPRNG, không dự đoán được và đủ entropy theo thiết kế.
-- **Purpose binding:** token chỉ dùng cho PASSWORD_RESET của đúng account.
-- **Expiration:** token chỉ hợp lệ trong thời gian đã định và kiểm tra theo server time.
-- **Single use:** token chỉ được consume thành công một lần, kể cả khi nhiều request đến đồng thời.
-- **Atomic update:** token consume và password verifier update không để lại trạng thái nửa vời.
-- **KDF correctness:** password mới được hash bằng scheme/policy hiện hành, salt mới và input profile nhất quán với login.
-- **Scope limitation:** reset password không tự động đổi email, tắt MFA hoặc cấp quyền quản trị.
-- **Session policy:** session/refresh token được thu hồi hoặc xử lý đúng chính sách sau reset.
-- **Secret minimization:** password, reset token, OTP, encoded verifier và pepper không xuất hiện trong logs/traces/metrics.
-- **Failure safety:** backend error, timeout hoặc transaction conflict không dẫn đến xác thực yếu hơn.
-- **Notification integrity:** thông báo reset chỉ được phát theo trạng thái commit thực tế; event được xử lý idempotently.
+- **Account privacy:** public responses do not disclose whether an identifier exists.
+- **Token entropy:** tokens are CSPRNG-generated, unpredictable, and carry sufficient entropy per design.
+- **Purpose binding:** tokens work solely for `PASSWORD_RESET` on the matching account.
+- **Expiration:** tokens are valid only within the configured window, checked against server time.
+- **Single use:** tokens can be consumed successfully at most once, even under concurrent requests.
+- **Atomic update:** token consumption and password verifier update never leave partial state.
+- **KDF correctness:** new passwords are hashed using the active scheme/policy, a fresh salt, and an input profile consistent with login.
+- **Scope limitation:** password reset never automatically changes email, disables MFA, or elevates privileges.
+- **Session policy:** sessions/refresh tokens are revoked or handled strictly per policy after reset.
+- **Secret minimization:** passwords, reset tokens, OTPs, encoded verifiers, and peppers never appear in logs/traces/metrics.
+- **Failure safety:** backend errors, timeouts, or transaction conflicts never degrade authentication guarantees.
+- **Notification integrity:** reset notifications emit strictly according to committed state; events are handled idempotently.
 
-Test chức năng cần kiểm tra từng bất biến ở happy path, negative path và failure path.
+Functional tests must verify every invariant across happy paths, negative paths, and failure paths.
 
-## 5. Test reset request với identifier hợp lệ
+## 5. Testing Reset Requests with a Valid Identifier
 
-Một người dùng có account active và email đã xác minh gửi yêu cầu quên mật khẩu.
+An active user with a verified email submits a forgot-password request:
 
 ~~~http
 POST /password/forgot
@@ -150,35 +150,35 @@ Content-Type: application/json
 }
 ~~~
 
-### Kết quả mong đợi
+### Expected Outcomes
 
-- API trả response chung theo contract.
-- Không trả password hash hoặc account security metadata.
-- Một token reset được sinh bằng CSPRNG.
-- Token gắn với đúng account và purpose.
-- Token có expiry theo policy.
-- Token verifier/reference được lưu theo thiết kế.
-- Notification/outbox event được tạo sau khi request đủ điều kiện.
-- Email được gửi qua fake mail provider trong test.
-- Audit event không chứa token hoặc password.
+- API returns a generic response per contract.
+- Returns no password hash or account security metadata.
+- A reset token is generated via CSPRNG.
+- Token is bound to the exact account and purpose.
+- Token carries an expiry per policy.
+- Token verifier/reference is stored per design.
+- Notification/outbox event is created once the request qualifies.
+- Email is sent via the fake mail provider in tests.
+- Audit event contains no token or password.
 
-### Kiểm tra database
+### Database Checks
 
-Có thể xác minh:
+Verify that:
 
-- Có reset-token record mới.
-- Account ID đúng.
-- Purpose là PASSWORD_RESET.
-- Created_at và expires_at hợp lệ.
-- Used_at/revoked_at chưa có.
-- Token digest/reference không phải raw token nếu thiết kế yêu cầu hash token.
-- Không có password verifier nào bị thay đổi trong bước request.
+- A new reset-token record exists.
+- Account ID matches.
+- Purpose is `PASSWORD_RESET`.
+- `created_at` and `expires_at` are valid.
+- `used_at`/`revoked_at` are null.
+- Token digest/reference is not the raw token if the design hashes tokens.
+- No password verifier is altered during the request step.
 
-Không assert token plaintext phải nằm trong database. Fake mail provider có thể nhận link để test, trong khi DB chỉ lưu digest hoặc token reference.
+Do not assert that plaintext tokens reside in the database. The fake mail provider can capture the link for testing while the DB holds only a digest or token reference.
 
-## 6. Test identifier không tồn tại: chống account enumeration
+## 6. Testing Non-Existent Identifiers: Anti-Account Enumeration
 
-Gửi yêu cầu với email chưa đăng ký:
+Submit a request with an unregistered email:
 
 ~~~http
 POST /password/forgot
@@ -189,86 +189,86 @@ Content-Type: application/json
 }
 ~~~
 
-Response nên có cùng public contract với identifier hợp lệ:
+The response should share the exact public contract as a valid identifier:
 
 ~~~http
 HTTP/1.1 202 Accepted
 Content-Type: application/json
 
 {
-  "message": "Nếu tài khoản đủ điều kiện, hướng dẫn đặt lại mật khẩu sẽ được gửi."
+  "message": "If the account is eligible, password reset instructions will be sent."
 }
 ~~~
 
-### Các điểm cần kiểm tra
+### Checkpoints
 
-- HTTP status và response schema không tiết lộ account existence.
-- Nội dung message không khác biệt.
-- Không trả account ID, trạng thái active, email verified hoặc MFA enrollment.
-- Không tạo reset token có thể dùng được cho account không tồn tại.
-- Không gửi email đến địa chỉ chưa đăng ký.
-- Không có log công khai ghi rõ UNKNOWN_ACCOUNT trong response path.
-- Internal telemetry có thể phân biệt kết quả bằng mã hạn quyền, nhưng không được làm lộ qua API.
+- HTTP status and response schema do not reveal account existence.
+- Message text is indistinguishable.
+- Does not return account ID, active status, email-verified status, or MFA enrollment.
+- Creates no usable reset token for a non-existent account.
+- Sends no email to the unregistered address.
+- No public log/response reveals `UNKNOWN_ACCOUNT` on the response path.
+- Internal telemetry may distinguish outcomes using restricted codes, without leaking via the API.
 
 ### Timing
 
-Không yêu cầu mọi response có thời gian giống hệt từng millisecond. Nhưng cần đánh giá các khác biệt timing lớn có thể làm lộ account existence, đặc biệt khi account tồn tại kích hoạt DB/KMS/email work còn account không tồn tại trả ngay.
+Responses do not need to match down to the exact millisecond. However, evaluate major timing discrepancies that could disclose account existence—especially when existing accounts trigger DB/KMS/email work while missing accounts return immediately.
 
-Có thể dùng asynchronous delivery, bounded dummy work hoặc response scheduling phù hợp, nhưng không chạy KDF đắt vô hạn cho mọi identifier ngẫu nhiên. Functional test nên đo phân phối timing trên nhiều mẫu và đặt ngưỡng regression hợp lý; một sample không chứng minh timing constant.
+Asynchronous delivery, bounded dummy work, or appropriate response scheduling can help, without running expensive KDFs unboundedly for random identifiers. Functional tests should measure timing distributions across many samples with reasonable regression thresholds; a single sample does not prove constant timing.
 
-## 7. Test identifier không hợp lệ và input normalization
+## 7. Testing Invalid Identifiers and Input Normalization
 
-Test request nên bao gồm:
+Test requests should include:
 
-- Field email thiếu.
-- Empty string hoặc chỉ có khoảng trắng.
-- Email quá dài.
-- Unicode trong identifier.
-- Ký tự control hoặc newline.
-- JSON malformed.
-- Content-Type không hỗ trợ.
-- Request body vượt giới hạn.
-- Email format không hợp lệ.
-- Alias/case handling theo quy tắc identity của sản phẩm.
+- Missing email field.
+- Empty string or whitespace-only.
+- Overly long email.
+- Unicode in identifier.
+- Control characters or newlines.
+- Malformed JSON.
+- Unsupported `Content-Type`.
+- Request body exceeding size limits.
+- Invalid email syntax.
+- Alias/case handling per the product's identity rules.
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Input được validate trước khi truy vấn hoặc gửi email.
-- Không crash hoặc trả stack trace.
-- Không log nguyên request body nếu có dữ liệu nhạy cảm.
-- Không normalize identifier theo cách làm hai account khác nhau bị nhập nhằng.
-- Không thay đổi password/account state.
-- Response không cung cấp thông tin account existence.
+- Input is validated before querying or sending emails.
+- No crashes or stack traces returned.
+- Raw request bodies are not logged if they contain sensitive data.
+- Identifier normalization never conflates two distinct accounts.
+- Password/account state remains unchanged.
+- Response reveals no account existence details.
 
-Email normalization phải theo chính sách identity đã xác định. Không tự lowercase toàn bộ local-part hoặc biến đổi Unicode tùy tiện nếu hệ thống không dùng cùng quy tắc khi đăng ký/login.
+Email normalization must follow the defined identity policy. Do not arbitrarily lowercase entire local-parts or transform Unicode unless registration and login apply identical rules.
 
-## 8. Test token generation: entropy và uniqueness
+## 8. Testing Token Generation: Entropy and Uniqueness
 
-Token reset cần khó đoán. Một thiết kế phổ biến tạo token ngẫu nhiên bằng CSPRNG với entropy đủ lớn, ví dụ 256 bits, rồi encode an toàn cho URL.
+Reset tokens must be unpredictable. A common design generates random tokens using a CSPRNG with high entropy—for example 256 bits—and URL-safe encoding.
 
-### Functional assertions
+### Functional Assertions
 
-- Token có đúng format và chiều dài theo encoding.
-- Token được sinh từ CSPRNG, không phải timestamp, sequential ID hoặc random không bảo mật.
-- Nhiều token liên tiếp không bị trùng trong test sample.
-- Token mới không giống token của account khác.
-- Token không chứa account ID/email hoặc thông tin dễ đoán.
-- Token gắn với purpose/account/expiry.
-- Không đưa token vào application logs hoặc analytics.
+- Token matches the expected format and encoded length.
+- Token comes from a CSPRNG, not timestamps, sequential IDs, or insecure PRNGs.
+- Consecutive tokens in test samples do not collide.
+- New tokens differ from other accounts' tokens.
+- Tokens do not embed account IDs/emails or guessable details.
+- Tokens are bound to purpose/account/expiry.
+- Tokens never enter application logs or analytics.
 
-### Uniqueness test không chứng minh entropy
+### Uniqueness Tests Do Not Prove Entropy
 
-Sinh nhiều token không trùng nhau là tín hiệu hữu ích nhưng **không chứng minh CSPRNG có entropy đủ**. Cần code review/provider validation cho random generator và test integration ở mức hành vi.
+Generating non-colliding tokens is a useful sanity check, yet **does not prove the CSPRNG has sufficient entropy**. Validate the random generator via code review/provider validation alongside behavioral integration tests.
 
-Test không nên tự đánh giá entropy bằng cách nhìn vài token. Nếu cần, kiểm tra API CSPRNG được dùng, cấu hình runtime và cách encode.
+Tests should not try to judge entropy by inspecting a handful of tokens. Verify the CSPRNG API used, runtime configuration, and encoding.
 
-## 9. Test token storage
+## 9. Testing Token Storage
 
-Một cách triển khai là lưu digest/HMAC của reset token, còn raw token chỉ được đưa vào link gửi qua email. Khi người dùng gửi token, server tính digest tương ứng và lookup/compare.
+One implementation stores a digest/HMAC of the reset token, while the raw token appears only in the emailed link. When the user submits the token, the server computes the corresponding digest and performs lookup/comparison.
 
 ~~~text
 Raw reset token:
-  chỉ có trong response email provider/test fixture
+  exists only in email provider response / test fixture
 
 Database:
   token_digest
@@ -282,31 +282,31 @@ Database:
 
 Assertions:
 
-- DB không lưu raw reset token trong trường token_digest.
-- Token digest được tạo bằng cách phù hợp với entropy token và threat model.
-- Token lookup không cho phép đổi account ID từ request.
-- Purpose được kiểm tra phía server.
-- Token record không chứa password candidate hoặc password verifier mới.
-- Logs, traces và metrics không có raw token hoặc digest.
-- Database backup và access control bảo vệ reset-token records.
+- DB does not store raw reset tokens in `token_digest`.
+- Token digest is produced suitably for token entropy and threat model.
+- Token lookup does not allow clients to override `account_id` in requests.
+- Purpose is validated server-side.
+- Token records store no candidate passwords or new password verifiers.
+- Logs, traces, and metrics contain neither raw tokens nor digests.
+- Database backups and access controls protect reset-token records.
 
-Với token ngẫu nhiên entropy cao, hash một chiều có thể đủ cho lookup; HMAC với secret server-side cũng là một lựa chọn thiết kế. Cần chọn theo threat model, key lifecycle và cách xác minh. Không dùng fast hash để lưu human-chosen password; token reset ngẫu nhiên có entropy khác password người dùng.
+For high-entropy random tokens, a one-way hash can suffice for lookup; HMAC with a server-side secret is also a valid design choice. Select based on threat model, key lifecycle, and verification flow. Never use fast hashes for human-chosen passwords; high-entropy random reset tokens have fundamentally different entropy properties than user passwords.
 
-## 10. Test TTL và expiration
+## 10. Testing TTL and Expiration
 
-Token cần hết hạn theo thời gian server, không tin clock từ client.
+Tokens must expire according to server time, never trusting client clocks.
 
-| Thời điểm | Kết quả mong đợi |
+| Time | Expected Result |
 | --- | --- |
-| Trước expiry | Token có thể hợp lệ |
-| Đúng thời điểm expiry | Hành vi được định nghĩa rõ; thường xem là hết hạn khi now >= expires_at |
-| Sau expiry 1 giây | Rejected |
-| Clock client sai | Không ảnh hưởng server decision |
-| Token record thiếu expires_at | Fail closed/review |
-| Expiry âm hoặc quá xa bất thường | Reject theo validation |
-| Clock source unavailable/invalid | Không chấp nhận token theo cách fail open |
+| Before expiry | Token may be valid |
+| Exactly at expiry | Explicitly defined behavior; typically expired at `now >= expires_at` |
+| 1 second past expiry | Rejected |
+| Skewed client clock | Does not affect server decision |
+| Token record missing `expires_at` | Fail closed/review |
+| Negative or abnormally distant expiry | Rejected by validation |
+| Clock source unavailable/invalid | Never fail open to accept tokens |
 
-Dùng controllable clock trong tests thay vì sleep thật. Điều này giúp test boundary ổn định, nhanh và không phụ thuộc thời gian chạy CI.
+Use a controllable fake clock in tests instead of real `sleep` calls. This keeps boundary tests deterministic, fast, and independent of CI run speed.
 
 ~~~python
 def test_token_expires_at_boundary(reset_service, fake_clock, valid_token):
@@ -320,53 +320,53 @@ def test_token_expires_at_boundary(reset_service, fake_clock, valid_token):
     assert result.reason == "EXPIRED"
 ~~~
 
-Ví dụ giả định token TTL 15 phút và semantics expiry tại now >= expires_at. Thời lượng thực phải theo policy sản phẩm.
+This example assumes a 15-minute token TTL and expiration semantics at `now >= expires_at`. Actual durations must follow product policy.
 
-## 11. Test token purpose binding
+## 11. Testing Token Purpose Binding
 
-Token reset chỉ được dùng cho PASSWORD_RESET. Không dùng token đó để đổi email, disable MFA, enroll authenticator mới, tạo recovery code, đăng nhập trực tiếp, nâng quyền hoặc xóa account.
+A reset token must work strictly for `PASSWORD_RESET`. Never allow it to change emails, disable MFA, enroll new authenticators, generate recovery codes, log in directly, escalate privileges, or delete accounts.
 
 Negative tests:
 
-- Token purpose PASSWORD_RESET gửi vào endpoint email change.
-- Token purpose EMAIL_VERIFY gửi vào reset endpoint.
-- Token của account A gửi cùng account ID B.
-- Token đã revoke.
-- Token được tạo bởi môi trường khác.
-- Token của tenant khác.
-- Token có issuer/key version không được hỗ trợ.
+- `PASSWORD_RESET` token sent to email-change endpoint.
+- `EMAIL_VERIFY` token sent to reset endpoint.
+- Account A's token submitted with account B's ID.
+- Revoked token.
+- Token minted in another environment.
+- Token from another tenant.
+- Token with an unsupported issuer/key version.
 
-Server phải lấy account/purpose từ token record đã xác minh, không tin account_id hoặc purpose do client gửi.
+The server must derive account and purpose from the verified token record, never trusting client-supplied `account_id` or `purpose`.
 
-## 12. Test GET link và link scanner
+## 12. Testing GET Links and Link Scanners
 
-Nhiều email security scanners tự động mở URL để kiểm tra phishing/malware. Nếu GET reset link ngay lập tức consume token, người dùng thật có thể không còn dùng được link.
+Many email security scanners automatically fetch URLs to check for phishing/malware. If a GET request to the reset link immediately consumes the token, legitimate users may find their link unusable.
 
-Mô hình thường phù hợp:
+A typically suitable design:
 
-- GET hiển thị trang reset và kiểm tra token ở mức không tiêu thụ.
-- POST submit password mới mới thực hiện atomic consume.
-- Không thay đổi password hoặc revoke token chỉ vì email scanner tải trang.
-- Không thực hiện side effect bảo mật chỉ bằng prefetch/link preview.
+- GET renders the reset page and performs non-consuming token validation.
+- POST submitting the new password performs atomic consumption.
+- Never alter passwords or revoke tokens merely because an email scanner fetched the page.
+- Never execute security side effects on prefetch/link previews.
 
 Functional tests:
 
-1. GET reset link hợp lệ không đánh dấu token used.
-2. GET lặp lại vẫn hiển thị trang phù hợp.
-3. HEAD/prefetch không tiêu thụ token.
-4. Link scanner GET không làm reset hoàn tất.
-5. POST xác nhận mới thực hiện token consume.
-6. POST token invalid/expired không thay đổi credential.
-7. Browser reload không tạo side effect thứ hai.
-8. Không trả raw verifier hoặc account details trong HTML.
+1. GET on a valid reset link does not mark the token used.
+2. Repeated GETs still render the expected page.
+3. HEAD/prefetch does not consume the token.
+4. Link scanner GET does not complete the reset.
+5. Confirmation POST consumes the token.
+6. POST with invalid/expired token leaves credentials untouched.
+7. Browser reload triggers no duplicate side effect.
+8. HTML never exposes raw verifiers or sensitive account details.
 
-Nếu sản phẩm cố ý dùng cơ chế khác, test cần phản ánh behavior đó và đánh giá ảnh hưởng từ link scanners.
+If a product intentionally uses a different mechanism, tests must reflect that behavior and assess link-scanner impact.
 
-## 13. Test URL, host header và redirect safety
+## 13. Testing URLs, Host Headers, and Redirect Safety
 
-Reset link thường được tạo từ base URL của ứng dụng. Không tạo link bằng cách tin trực tiếp Host header hoặc X-Forwarded-Host chưa được xác thực.
+Reset links are typically built from the application's base URL. Never build links by trusting unvalidated `Host` or `X-Forwarded-Host` headers directly.
 
-Attacker có thể gửi:
+An attacker could send:
 
 ~~~http
 POST /password/forgot HTTP/1.1
@@ -375,143 +375,143 @@ X-Forwarded-Host: attacker.example
 Content-Type: application/json
 ~~~
 
-Nếu email được gửi tới attacker.example với reset token, token có thể bị chuyển tới domain attacker.
+If an email is delivered with a reset link pointing to `attacker.example`, tokens can be redirected to the attacker's domain.
 
 Tests:
 
-- Host header lạ không thay đổi canonical reset URL.
-- X-Forwarded-Host chỉ được tin từ proxy đã allowlist.
-- Scheme HTTPS được dùng theo cấu hình canonical.
-- Port/path không bị attacker chèn.
-- Redirect return_to không được phép trỏ sang external origin không được duyệt.
-- URL không chứa password/hash/session token.
-- Email link có encoding đúng và không bị newline/header injection.
+- Unusual `Host` headers do not alter the canonical reset URL.
+- `X-Forwarded-Host` is trusted only from allowlisted proxies.
+- HTTPS scheme is enforced per canonical configuration.
+- Ports/paths cannot be injected by attackers.
+- `return_to` redirects cannot point to unapproved external origins.
+- URLs contain no passwords/hashes/session tokens.
+- Email links are properly encoded and immune to newline/header injection.
 
-Dùng configured public origin hoặc URL builder đã được kiểm soát. Test exact hostname, scheme, path và redirect allowlist.
+Use a configured public origin or controlled URL builder. Test exact hostnames, schemes, paths, and redirect allowlists.
 
-## 14. Test referrer, browser storage và token exposure
+## 14. Testing Referrers, Browser Storage, and Token Exposure
 
-Token trong query string có thể xuất hiện trong browser history, reverse proxy/access logs, APM URL capture, Referrer header khi trang tải tài nguyên bên thứ ba, screenshot hoặc support tooling.
+Tokens in query strings can appear in browser history, reverse proxy/access logs, APM URL captures, `Referer` headers when loading third-party assets, screenshots, or support tools.
 
-Bảo vệ trang reset:
+Protecting the reset page:
 
-- Dùng HTTPS.
-- Đặt Referrer-Policy phù hợp, thường là no-referrer cho trang chứa token.
-- Tránh third-party analytics, fonts, scripts và images không cần thiết.
-- Không gửi token sang external origins.
-- Không lưu token lâu dài trong localStorage nếu không cần.
-- Xóa token khỏi URL sau khi đưa vào state phù hợp, nhưng không làm lộ qua logs.
-- Không để service worker/cache chia sẻ token giữa accounts.
-- Không ghi query string chứa token vào access logs/APM.
-- Đặt cache headers phù hợp để trang/token không bị cache công khai.
-
-Tests:
-
-- Response header có Referrer-Policy đã cấu hình.
-- Trang reset không tải tài nguyên bên thứ ba ngoài allowlist.
-- Redirect không chuyển token sang origin khác.
-- Browser console/network test không thấy token trong analytics payload.
-- Application/proxy logs không chứa token.
-- Cache headers phù hợp với policy.
-
-Việc xóa token khỏi thanh địa chỉ không thay thế việc ngăn capture ở server/proxy.
-
-## 15. Test password policy cho password mới
-
-Reset flow phải áp dụng cùng password policy như signup/change password, tránh tạo đường yếu hơn chỉ vì người dùng quên mật khẩu.
-
-Các nhóm test:
-
-- Password thiếu hoặc rỗng.
-- Password quá ngắn theo policy.
-- Password vượt giới hạn input.
-- Password phổ biến/bị lộ theo blocklist.
-- Password trùng identifier hoặc context nếu policy chặn.
-- Password có Unicode.
-- Composed/decomposed Unicode theo input profile.
-- Password có khoảng trắng đầu/cuối.
-- Password chứa ký tự điều khiển.
-- Password mới và confirm không khớp.
-- Password vượt giới hạn bytes của legacy bcrypt adapter nếu có migration.
-- Password passphrase dài hợp lệ không bị cắt ngầm.
-
-### Unicode normalization
-
-Nếu login dùng một input profile nhất quán, reset cũng phải dùng đúng profile đó. Test composed/decomposed characters để xác nhận password sau reset có thể login bằng cùng cách xử lý. Không tự thay đổi normalization policy trong reset endpoint.
-
-### Không truncate im lặng
-
-Một số thư viện/format legacy có giới hạn độ dài. Test cần xác định rõ behavior: reject có thông báo phù hợp hoặc dùng policy tương thích đã phê duyệt. Không âm thầm cắt password rồi lưu verifier cho một chuỗi khác với chuỗi người dùng nghĩ mình đã đặt.
-
-## 16. Test confirm password và form validation
-
-Ở UI/API, trường password mới và confirm password giúp tránh lỗi nhập liệu.
+- Enforce HTTPS.
+- Set an appropriate `Referrer-Policy`, typically `no-referrer` on pages carrying tokens.
+- Avoid unnecessary third-party analytics, fonts, scripts, and images.
+- Never transmit tokens to external origins.
+- Never persist tokens in `localStorage` unnecessarily.
+- Strip tokens from the URL after moving into proper state, without leaking them to logs.
+- Prevent service workers/caches from sharing tokens across accounts.
+- Exclude query strings containing tokens from access logs/APM.
+- Set cache headers appropriately so pages/tokens are never publicly cached.
 
 Tests:
 
-- Hai trường khớp chính xác theo input profile.
-- Hai trường khác nhau bị từ chối.
-- Missing field bị từ chối.
-- Không echo password trong response.
-- Không đưa password vào HTML value sau validation error.
-- Không giữ password trong browser storage lâu hơn cần thiết.
-- Không gửi password qua query string.
-- Không log request body ở frontend analytics.
-- Nút submit disable/guard để tránh double-click, nhưng backend vẫn phải chống replay/concurrency.
-- Accessibility/error messages không tiết lộ token validity quá mức nếu có thể bị khai thác.
+- Response headers include the configured `Referrer-Policy`.
+- Reset page loads no third-party resources outside the allowlist.
+- Redirects do not forward tokens to other origins.
+- Browser console/network tests show no tokens in analytics payloads.
+- Application/proxy logs contain no tokens.
+- Cache headers comply with policy.
 
-Client validation chỉ cải thiện UX; server luôn phải validate lại.
+Removing the token from the address bar does not replace preventing capture at servers/proxies.
 
-## 17. Test KDF integration: verifier mới phải xác minh được
+## 15. Testing Password Policy for New Passwords
 
-Sau khi token hợp lệ và password mới vượt policy, service phải tạo verifier theo target policy.
+The reset flow must enforce the same password policy as signup/password change, avoiding a weaker path just because a user forgot their password.
+
+Test groups:
+
+- Missing or empty password.
+- Password shorter than policy minimum.
+- Password exceeding input limits.
+- Common/breached passwords on blocklist.
+- Password matching identifier or context if disallowed by policy.
+- Unicode passwords.
+- Composed/decomposed Unicode per input profile.
+- Leading/trailing whitespace.
+- Control characters.
+- New password and confirmation mismatch.
+- Passwords exceeding legacy bcrypt byte limits if migrating.
+- Valid long passphrases not silently truncated.
+
+### Unicode Normalization
+
+If login uses a consistent input profile, reset must use that exact profile. Test composed/decomposed characters to confirm a password set during reset can log in using identical handling. Never alter normalization rules solely in the reset endpoint.
+
+### No Silent Truncation
+
+Some legacy libraries/formats impose length limits. Tests must establish explicit behavior: reject with an informative message or follow an approved compatibility policy. Never silently truncate a password and store a verifier for a string different from what the user thinks they set.
+
+## 16. Testing Password Confirmation and Form Validation
+
+In UI/API flows, new-password and confirm-password fields prevent typos.
+
+Tests:
+
+- Matching fields under the input profile succeed.
+- Mismatched fields are rejected.
+- Missing fields are rejected.
+- Passwords are never echoed in responses.
+- Validation errors never populate passwords back into HTML `value` attributes.
+- Passwords are not retained in browser storage longer than necessary.
+- Passwords are never sent in query strings.
+- Request bodies are excluded from frontend analytics.
+- Submit buttons disable/guard against double-clicks, while the backend still enforces replay/concurrency safety.
+- Accessibility/error messages do not unnecessarily reveal token validity if exploitable.
+
+Client validation only improves UX; the server must always revalidate.
+
+## 17. Testing KDF Integration: New Verifiers Must Verify
+
+Once the token validates and the new password passes policy, the service must generate a verifier under the target policy.
 
 Assertions:
 
-- Scheme mới đúng target policy, ví dụ Argon2id.
-- Salt mới được tạo bằng CSPRNG.
-- Salt không bị dùng lại giữa hai lần reset.
-- Encoded verifier chứa parameters/version đúng.
-- Verify password mới với verifier vừa tạo trả true.
-- Verify password cũ với verifier mới trả false.
-- Không lưu plaintext password.
-- Không log salt, digest hoặc PHC string.
-- Không dùng fast hash như SHA-256 một vòng làm password verifier.
-- KDF metadata được validate và có resource bounds.
+- New scheme matches target policy, e.g., Argon2id.
+- Fresh salt is CSPRNG-generated.
+- Salts are never reused across two resets.
+- Encoded verifier contains accurate parameters/version.
+- Verifying the new password against the newly created verifier returns `true`.
+- Verifying the old password against the new verifier returns `false`.
+- No plaintext password is saved.
+- Salts, digests, and PHC strings are never logged.
+- Fast hashes such as single-round SHA-256 are never used as password verifiers.
+- KDF metadata is validated and resource-bounded.
 
-### Kiểm thử Argon2id
+### Testing Argon2id
 
-Có thể kiểm tra:
+Verify:
 
-- Variant là Argon2id.
-- Version được thư viện hỗ trợ.
-- m/t/p bằng target policy.
-- Salt đủ độ dài theo policy.
-- Encoded format có thể parse/verify.
-- KDF call chạy trong worker/resource budget đã cấu hình.
+- Variant is Argon2id.
+- Version is supported by the library.
+- `m/t/p` match the target policy.
+- Salt meets policy length.
+- Encoded format parses and verifies cleanly.
+- KDF calls run within configured worker/resource budgets.
 
-Không hardcode một bộ tham số vào bài test nếu policy được quản lý qua config; thay vào đó assert theo policy fixture/version.
+Do not hardcode one set of parameters in tests if policy is managed via configuration; assert against the policy fixture/version instead.
 
-### Legacy compatibility
+### Legacy Compatibility
 
-Nếu hệ thống cho phép bcrypt/scrypt/PBKDF2 legacy, reset password thường nên tạo verifier mới theo target scheme. Test đảm bảo reset không tiếp tục tạo hash theo legacy scheme chỉ vì account cũ dùng scheme đó, trừ khi có policy migration được phê duyệt.
+If the system still supports legacy bcrypt/scrypt/PBKDF2, password resets should normally create new verifiers using the target scheme. Tests ensure reset does not continue minting legacy hashes merely because the old account used one, unless an approved migration policy dictates otherwise.
 
-## 18. Test atomicity: consume token và update password phải cùng kết quả
+## 18. Testing Atomicity: Token Consumption and Password Update Must Share Fate
 
-Một lỗi nghiêm trọng là đánh dấu token used rồi password update thất bại, khiến người dùng mất token nhưng password vẫn cũ. Lỗi ngược lại là password update thành công nhưng mark token used thất bại, khiến token có thể replay.
+A critical bug is marking the token used while the password update fails, stranding the user without a token while the old password remains. The opposite bug is updating the password while failing to mark the token used, allowing token replay.
 
-Trong một transaction hoặc protocol tương đương có consistency guarantee:
+Within a single transaction or equivalent consistency protocol:
 
-- Xác minh token record đúng account/purpose/expiry/unused.
-- Atomic consume token theo điều kiện.
-- Update password verifier và credential revision.
-- Update password secret version/session epoch theo policy.
-- Ghi security outbox event.
+- Verify the token record matches account/purpose/expiry/unused state.
+- Conditionally consume the token atomically.
+- Update password verifier and credential revision.
+- Update password secret version/session epoch per policy.
+- Write the security outbox event.
 - Commit.
 
-Nếu bất kỳ bước bắt buộc nào thất bại, transaction rollback để không có trạng thái nửa vời.
+If any mandatory step fails, roll back the transaction so no partial state persists.
 
-### SQL minh họa
+### Illustrative SQL
 
 ~~~sql
 BEGIN;
@@ -525,8 +525,8 @@ WHERE token_digest = :token_digest
   AND revoked_at IS NULL
   AND expires_at > CURRENT_TIMESTAMP;
 
--- Phải xác nhận đúng một row đã được consume.
--- Nếu 0 rows: ROLLBACK.
+-- Must confirm exactly one row was consumed.
+-- If 0 rows: ROLLBACK.
 
 UPDATE account_credentials
 SET password_verifier = :new_verifier,
@@ -537,7 +537,7 @@ SET password_verifier = :new_verifier,
 WHERE account_id = :account_id
   AND verifier_revision = :observed_revision;
 
--- Kiểm tra affected rows. Nếu không đúng một, ROLLBACK.
+-- Check affected rows. If not exactly one, ROLLBACK.
 
 UPDATE account_security_state
 SET session_revocation_epoch = session_revocation_epoch + 1
@@ -549,43 +549,43 @@ VALUES (:event_id, :account_id, 'PASSWORD_RESET_COMPLETED');
 COMMIT;
 ~~~
 
-Đây là SQL minh họa, cần điều chỉnh schema/isolation của DB. Nếu consume token và credential update nằm ở hai hệ thống không cùng transaction, cần protocol được thiết kế và kiểm thử để đảm bảo không cấp quyền trong trạng thái trung gian.
+This SQL is illustrative and must be adapted to your DB schema/isolation level. If token consumption and credential update span separate systems without a shared transaction, design and test a protocol ensuring no access is granted in intermediate states.
 
-### KDF nên chạy ở đâu trong transaction?
+### Where Should the KDF Run Relative to Transactions?
 
-Argon2id có thể tốn CPU/RAM đáng kể. Thường tính verifier mới **trước khi mở transaction**, sau khi password policy được kiểm tra, rồi transaction kiểm tra lại token/revision và atomic consume. Không giữ DB transaction mở trong lúc chạy KDF đắt tiền.
+Argon2id can consume substantial CPU/RAM. Typically, compute the new verifier **before opening the transaction**, after checking password policy, then open the transaction to re-check token/revision and atomically consume. Never hold DB transactions open while running expensive KDFs.
 
-Nếu transaction thất bại, verifier vừa tính không được ghi; có thể bỏ kết quả và yêu cầu người dùng thử lại. Không ghi password hoặc verifier vào durable queue để tiếp tục sau.
+If the transaction fails, discard the computed verifier and ask the user to retry. Never write passwords or verifiers into durable queues to finish later.
 
-## 19. Test single-use và replay
+## 19. Testing Single-Use and Replay
 
-Sau khi reset thành công, gửi lại cùng token phải thất bại.
+After a successful reset, re-submitting the same token must fail.
 
-Kịch bản:
+Scenario:
 
-1. Tạo account và reset token.
-2. Dùng token đặt password P1.
-3. Xác nhận transaction commit.
-4. Dùng lại token với password P2.
-5. Xác nhận request thứ hai bị reject.
-6. Kiểm tra verifier vẫn là P1.
-7. Kiểm tra session/security versions không tăng ngoài policy.
-8. Không gửi notification success lần hai.
+1. Create an account and reset token.
+2. Use the token to set password `P1`.
+3. Confirm the transaction commits.
+4. Resubmit the same token with password `P2`.
+5. Confirm the second request is rejected.
+6. Verify the stored verifier still matches `P1`.
+7. Confirm session/security versions did not increment beyond policy.
+8. Confirm no second success notification is sent.
 
-Replay ở nhiều endpoint:
+Replay variations:
 
-- Gửi token vào endpoint confirm hai lần.
-- Gửi token qua hai server instances.
-- Gửi cùng token ở hai regions.
-- Dùng lại token sau khi logout.
-- Dùng lại token sau khi password đã đổi từ nơi khác.
-- Dùng token đã revoke bởi request reset mới hơn.
+- Submit the token to the confirm endpoint twice.
+- Submit the token across two server instances.
+- Submit the same token across two regions.
+- Reuse the token after logging out.
+- Reuse the token after changing the password elsewhere.
+- Use a token already revoked by a newer reset request.
 
-Token single-use phải được enforce ở authoritative store bằng atomic update/unique constraint/transaction. Chỉ đánh dấu used trong memory của một app instance là không đủ.
+Single-use enforcement must live in the authoritative store via atomic updates/unique constraints/transactions. Marking used only in one app instance's memory is insufficient.
 
-## 20. Test concurrency: hai request cùng tiêu thụ một token
+## 20. Testing Concurrency: Two Requests Consuming One Token
 
-Hai request gần như đồng thời có thể cùng đọc token state là unused nếu implementation không atomic.
+Two nearly simultaneous requests can both read the token state as unused if the implementation is non-atomic:
 
 ~~~text
 Request A: read token unused
@@ -594,122 +594,122 @@ Request A: update password P1
 Request B: update password P2
 ~~~
 
-Kết quả sai có thể là cả hai request trả success, một request ghi đè request kia hoặc session state không nhất quán.
+Broken outcomes include both requests returning success, one overwriting the other, or inconsistent session state.
 
 Expected behavior:
 
-- Tối đa một request consume token thành công.
-- Request còn lại nhận rejection/conflict.
-- Credential cuối cùng tương ứng đúng một transaction thành công.
-- Password secret version chỉ tăng theo số lần commit hợp lệ.
-- Notification/outbox không bị phát trùng ngoài idempotency policy.
-- Không có token nào còn active sau reset thành công.
-- Không có full session được cấp cho request thất bại.
+- At most one request consumes the token successfully.
+- The other receives a rejection/conflict.
+- The final credential matches the single committed transaction.
+- Password secret version increments strictly per valid commit.
+- Notifications/outbox events do not duplicate outside idempotency policies.
+- No active reset tokens remain after successful reset.
+- No full session is issued to the failed request.
 
-Dùng barrier/latch để khởi chạy hai request cùng lúc, không dùng sleep ngẫu nhiên. Kiểm tra trạng thái DB sau khi cả hai kết thúc. Test trên DB engine gần production vì locking/isolation khác nhau giữa SQLite, PostgreSQL, MySQL và distributed stores.
+Use barriers/latches to launch both requests simultaneously rather than arbitrary sleeps. Verify DB state after both finish. Test on a DB engine close to production, as locking/isolation differ across SQLite, PostgreSQL, MySQL, and distributed stores.
 
-## 21. Test nhiều reset request và token invalidation policy
+## 21. Testing Multiple Reset Requests and Token Invalidation Policy
 
-Một account có thể yêu cầu reset nhiều lần. Chính sách phổ biến là request mới revoke token reset cũ; một số hệ thống cho phép một số token song song trong thời gian ngắn. Khi reset thành công, thường cần revoke token reset còn active cho account.
+An account may request multiple resets. A common policy revokes older reset tokens upon issuing a new one; some systems permit a small set of parallel tokens briefly. Upon a successful reset, active remaining reset tokens for the account usually must be revoked.
 
-| Kịch bản | Kết quả theo policy single-active-token |
+| Scenario | Outcome Under Single-Active-Token Policy |
 | --- | --- |
-| Request reset lần 1 | Token T1 active |
-| Request reset lần 2 | T1 revoked, T2 active |
-| Dùng T1 | Rejected |
-| Dùng T2 | Thành công nếu còn TTL |
-| Sau reset thành công | T2 used, token khác revoked |
-| Request mới sau reset | Token mới chỉ được tạo theo policy |
+| Reset request 1 | Token T1 active |
+| Reset request 2 | T1 revoked, T2 active |
+| Use T1 | Rejected |
+| Use T2 | Succeeds if within TTL |
+| After successful reset | T2 used, other tokens revoked |
+| New request after reset | New token issued only per policy |
 
-Không giả định mọi sản phẩm phải chỉ có một active token. Điều cần test là token lifecycle không tạo token cũ có quyền ngoài ý muốn.
+Do not assume every product mandates strictly one active token. What must be tested is that the token lifecycle never leaves old tokens with unintended privileges.
 
-## 22. Test rate limiting và abuse controls
+## 22. Testing Rate Limiting and Abuse Controls
 
-Reset endpoint có thể bị lạm dụng để gửi email hàng loạt tới nạn nhân, tìm account tồn tại, gây chi phí SMS/email, làm nghẽn DB/token generation hoặc tạo social engineering fatigue.
+Reset endpoints can be abused to bomb victims with emails, enumerate accounts, run up SMS/email bills, saturate DB/token generation, or cause social-engineering fatigue.
 
-Các lớp limit:
+Control layers:
 
 - Source/IP/device rate limits.
-- Account-level request budget.
-- Tenant/global notification budget.
+- Account-level request budgets.
+- Tenant/global notification budgets.
 - Provider spend/velocity limits.
-- Token verification attempt budget.
-- CAPTCHA/risk step-up khi phù hợp.
-- Backoff và abuse monitoring.
+- Token verification attempt budgets.
+- CAPTCHA/risk step-up when appropriate.
+- Backoff and abuse monitoring.
 
-Không dùng hard lockout đơn giản cho account reset vì attacker có thể khóa recovery của nạn nhân.
+Avoid simple hard lockouts on account resets, or attackers can permanently block victims' recovery.
 
 Tests:
 
-- Vượt source limit bị throttle.
-- Một account bị request lặp được kiểm soát.
-- Nhiều account từ một source bị phát hiện.
-- Token guessing nhiều lần bị chặn trước khi tạo KDF work không cần thiết.
-- Rate-limit store unavailable không dẫn tới unlimited requests.
-- Rate-limit error không tiết lộ account existence.
-- Email provider budget/quotas hoạt động.
-- Retry không tạo hàng loạt token/email trùng.
+- Exceeding source limits throttles requests.
+- Repeated requests against one account are controlled.
+- Spraying many accounts from one source is detected.
+- Repeated token guesses are blocked before triggering unnecessary KDF work.
+- Rate-limit store outages never permit unlimited requests.
+- Rate-limit errors do not leak account existence.
+- Email provider budgets/quotas hold.
+- Retries do not spawn floods of duplicate tokens/emails.
 
-Reset token có entropy cao nên không cần dùng password KDF để hash token như password con người; tuy nhiên phải bảo vệ token lookup, rate-limit và comparison theo thiết kế.
+Reset tokens have high entropy and do not need password KDFs like human passwords; still, token lookup, rate limits, and comparisons must be protected per design.
 
-## 23. Test CSRF và browser flow
+## 23. Testing CSRF and Browser Flows
 
-Nếu reset confirm dùng cookie/session hoặc trạng thái browser, cần xác định CSRF model.
+If reset confirmation uses cookies/sessions or browser state, define and test the CSRF model:
 
-- POST reset form có CSRF protection phù hợp.
-- SameSite cookie được cấu hình theo thiết kế.
-- Token reset không tự động tạo authenticated session không giới hạn.
-- Một trang khác không thể ép browser submit password mới ngoài ý muốn.
-- CORS không cho origin không tin cậy đọc/điều khiển flow.
-- Link GET không tiêu thụ token.
-- Double-submit và refresh không làm đổi password hai lần.
-- Browser back/forward không làm token đã dùng trở lại hợp lệ.
+- POST reset form enforces proper CSRF protection.
+- `SameSite` cookies are configured per design.
+- Reset tokens do not silently mint unrestricted authenticated sessions.
+- Another origin cannot force a browser to submit a new password unexpectedly.
+- CORS prevents untrusted origins from reading/driving the flow.
+- GET link does not consume the token.
+- Double-submits and refreshes do not change the password twice.
+- Browser back/forward does not re-enable a consumed token.
 
-Token trong URL là bearer secret. Không gửi token qua third-party scripts hoặc referrer. Nếu sử dụng CSRF token riêng, nó không thay thế reset token; hai thứ có purpose khác nhau.
+A token in a URL is a bearer secret. Never pass it to third-party scripts or referrers. Separate CSRF tokens do not replace reset tokens; each serves a distinct purpose.
 
-## 24. Test session revocation sau reset
+## 24. Testing Session Revocation After Reset
 
-Password reset thường là tín hiệu bảo mật mạnh: người dùng có thể đang khôi phục account bị chiếm. Session policy phải được định nghĩa.
+A password reset is often a strong security signal—the user may be recovering a compromised account. Session policy must be explicit.
 
-Một số hệ thống thu hồi tất cả session/refresh tokens sau reset. Hệ thống khác giữ session hiện tại nếu reset bắt đầu từ authenticated password change. **Reset flow và password change flow có thể có policy khác nhau.**
+Some systems revoke all sessions/refresh tokens after a reset, while authenticated password-change flows may keep the current session. **Reset flows and password-change flows may have distinct policies.**
 
 Functional tests:
 
-- Session/refresh token cũ bị từ chối theo policy.
-- Session epoch/version tăng khi reset commit nếu kiến trúc dùng versioning.
-- Access tokens tự chứa được kiểm tra revocation/expiry theo policy.
-- Không cấp full session chỉ vì reset token hợp lệ nếu policy yêu cầu login lại.
-- Reset token không trở thành access token.
-- MFA factors không bị xóa trừ khi recovery policy riêng cho phép.
-- Device trust và remembered sessions được xử lý đúng policy.
-- Logout toàn bộ devices được phản ánh trong các regions/cache cần thiết.
-- Token refresh race với reset không thể tạo phiên mới từ state cũ.
+- Old sessions/refresh tokens are rejected per policy.
+- Session epoch/version increments on reset commit if versioned.
+- Self-contained access tokens obey revocation/expiry checks per policy.
+- Never issue a full session solely on a valid reset token if policy requires re-login.
+- Reset tokens cannot be used as access tokens.
+- MFA factors are not deleted unless an explicit recovery policy permits.
+- Device trust and remembered sessions follow policy.
+- Global logout propagates across required regions/caches.
+- Refresh-token races against reset cannot mint new sessions from stale state.
 
-### Test stale replica/cache
+### Testing Stale Replicas/Caches
 
-Nếu auth service đọc security state từ replica hoặc cache, test reset commit ở primary rồi cố dùng session/password cũ qua các node khác. Không cấp quyền dựa trên verifier/session state stale khi policy yêu cầu revocation có hiệu lực.
+If the auth service reads security state from replicas or caches, test committing a reset on primary and immediately attempting to use old sessions/passwords on other nodes. Never authorize from stale verifier/session state when policy requires immediate revocation.
 
-## 25. Test MFA và account recovery boundaries
+## 25. Testing MFA and Account Recovery Boundaries
 
-Reset password **không mặc nhiên chứng minh MFA đã được khôi phục**.
+Resetting a password **does not inherently prove MFA recovery**.
 
-Test đảm bảo:
+Ensure tests verify:
 
-- Password reset không tắt MFA.
-- Không xóa passkey/authenticator đã đăng ký.
-- Không tự tạo recovery codes mới.
-- Không thay email/phone recovery.
-- Không bypass step-up khi thêm authenticator.
-- Nếu user mất cả password và MFA, phải đi qua recovery flow riêng có assurance phù hợp.
-- Recovery code dùng một lần được consume atomically.
-- MFA reset có audit event và notification riêng.
-- Admin-assisted recovery có approval/audit theo policy.
+- Password reset does not disable MFA.
+- Registered passkeys/authenticators are preserved.
+- New recovery codes are not automatically generated.
+- Recovery email/phone is not changed.
+- Adding authenticators still requires step-up.
+- Losing both password and MFA routes through a dedicated higher-assurance recovery flow.
+- Single-use recovery codes are consumed atomically.
+- MFA resets emit distinct audit events and notifications.
+- Admin-assisted recovery enforces policy approvals/audits.
 
-Nếu sản phẩm có flow “reset password và reset MFA” kết hợp, đó phải là policy rõ ràng với xác minh mạnh hơn; không để endpoint password reset vô tình thực hiện cả hai.
+If a product offers a combined "reset password and MFA" flow, it must be an explicit higher-assurance policy—never let a password-reset endpoint perform both accidentally.
 
-## 26. Test email delivery và outbox
+## 26. Testing Email Delivery and Outbox
 
-Reset email là side effect bên ngoài DB. Nếu gửi email trước khi token record commit, người dùng có thể nhận link không tồn tại. Nếu commit token nhưng email provider lỗi, cần trạng thái retry có kiểm soát.
+Reset emails are side effects external to the DB. Sending email before committing the token record can hand users broken links. Committing the token while the email provider fails requires controlled retry state.
 
 ~~~text
 DB transaction:
@@ -726,212 +726,212 @@ Outbox worker:
 
 Tests:
 
-- Token và outbox event commit cùng transaction.
-- Rollback không gửi email.
-- Provider timeout không làm tạo token khác vô hạn.
-- Retry dùng cùng event ID/idempotency key theo provider capability.
-- Duplicate delivery không làm token dùng nhiều lần.
-- Email link có canonical HTTPS origin.
-- Recipient đúng account đã xác minh.
-- Subject/body không chứa password hoặc password hash.
-- Event payload không chứa raw token nếu kiến trúc có thể build/send an toàn qua reference.
-- Delivery failure được ghi nhận nhưng không lộ account existence qua public response.
-- Dead-letter queue không chứa credential material ngoài phạm vi được phép.
+- Token and outbox event commit in the same transaction.
+- Rollbacks send no email.
+- Provider timeouts do not spawn endless new tokens.
+- Retries use consistent event IDs/idempotency keys per provider capabilities.
+- Duplicate deliveries do not make a token multi-use.
+- Email links use the canonical HTTPS origin.
+- Recipient matches the verified account.
+- Subject/body contain no passwords or password hashes.
+- Event payloads omit raw tokens if the architecture can build/send safely via references.
+- Delivery failures are recorded without disclosing account existence publicly.
+- Dead-letter queues contain no out-of-scope credential material.
 
-Nếu raw reset token phải đi qua worker để gửi email, cần thiết kế bảo vệ payload/secret transport, retention ngắn và không log. Không giả định outbox plaintext token là an toàn chỉ vì queue nội bộ.
+If raw reset tokens must traverse workers for email delivery, protect payloads/secret transport, enforce short retention, and never log them. Never assume an internal outbox queue makes plaintext tokens safe.
 
-## 27. Test notification sau reset thành công
+## 27. Testing Notifications After Successful Reset
 
-Sau reset commit, hệ thống có thể gửi thông báo rằng password đã được đặt lại.
+After a reset commits, the system may notify the user that their password was reset.
 
-Nội dung phù hợp:
+Appropriate content:
 
-- Thông báo password đã được thay đổi.
-- Thời điểm sự kiện theo server.
-- Hướng dẫn liên hệ support nếu không phải người dùng thực hiện.
-- Link tới trang bảo mật canonical.
-- Không chứa password mới.
-- Không chứa password hash.
-- Không chứa reset token.
-- Không tiết lộ dữ liệu account không cần thiết.
+- Notice that the password changed.
+- Server timestamp of the event.
+- Instructions to contact support if unauthorized.
+- Link to the canonical security page.
+- Contains no new password.
+- Contains no password hash.
+- Contains no reset token.
+- Discloses no unnecessary account details.
 
 Tests:
 
-- Notification chỉ được gửi sau commit thành công.
-- Transaction rollback không gửi “reset thành công”.
-- Retry không gửi trùng ngoài idempotency policy.
-- Notification failure không rollback credential đã commit.
-- Event có correlation ID và audit reference.
-- Email provider response không log body/token.
-- Không gửi thông báo đến email mới do request chưa xác minh kiểm soát.
+- Notification sends strictly after commit succeeds.
+- Transaction rollbacks send no "reset succeeded" message.
+- Retries do not send duplicates outside idempotency policies.
+- Notification failures do not roll back committed credentials.
+- Events carry correlation IDs and audit references.
+- Email provider responses do not log bodies/tokens.
+- Notifications never go to an unverified new email supplied in the request.
 
-## 28. Test error handling và failure injection
+## 28. Testing Error Handling and Failure Injection
 
-Một functional suite cần cố tình tạo lỗi tại các bước quan trọng.
+A functional suite must deliberately inject faults at critical steps:
 
-| Failure point | Kết quả mong đợi |
+| Failure Point | Expected Result |
 | --- | --- |
-| Database lookup unavailable | Generic public response hoặc temporary failure theo contract; không tạo token |
-| CSPRNG unavailable | Không tạo token yếu; fail closed |
-| Token store write failure | Không gửi link không có token record |
-| Outbox insert failure | Transaction rollback hoặc protocol recovery rõ |
-| Email provider timeout | Retry idempotent; không lộ token trong logs |
-| Email provider rejects recipient | Không tiết lộ account state công khai |
-| KDF backend error | Không cập nhật password; không fallback fast hash |
-| KMS/pepper unavailable | Fail closed nếu scheme phụ thuộc pepper |
-| Credential update conflict | Token consume rollback/được reconcile |
+| Database lookup unavailable | Generic public response or temporary failure per contract; no token created |
+| CSPRNG unavailable | No weak token generated; fail closed |
+| Token store write failure | No link sent without a stored token record |
+| Outbox insert failure | Transaction rolls back or explicit recovery protocol |
+| Email provider timeout | Idempotent retry; no token leaked in logs |
+| Email provider rejects recipient | Public response reveals no account state |
+| KDF backend error | Password unchanged; no fallback to fast hash |
+| KMS/pepper unavailable | Fail closed if scheme relies on pepper |
+| Credential update conflict | Token consumption rolls back/reconciles |
 | Token already used | Rejected |
-| Token expired trong lúc KDF chạy | Transaction recheck expiry, không commit |
-| DB commit response timeout | Reconcile bằng authoritative state/request ID |
-| Session revocation store unavailable | Hành vi theo security policy, không cấp quyền sai |
-| Notification queue unavailable | Credential commit vẫn được phản ánh; retry/outbox theo policy |
-| Replica lag | Không dùng stale state để xác nhận reset |
-| Worker crash sau email send | Idempotency tránh duplicate side effects |
+| Token expired while KDF ran | Transaction rechecks expiry, refuses commit |
+| DB commit response timeout | Reconciles via authoritative state/request ID |
+| Session revocation store unavailable | Behavior follows security policy, never grants invalid access |
+| Notification queue unavailable | Credential commit still persists; retry/outbox per policy |
+| Replica lag | Never uses stale state to confirm reset |
+| Worker crashes after email send | Idempotency prevents duplicate side effects |
 
-Không nuốt exception thành success. Public response có thể generic, nhưng internal telemetry phải phân biệt failure reason bằng enum đã kiểm soát.
+Never swallow exceptions into false successes. Public responses may remain generic, while internal telemetry must classify failure reasons via a controlled enum.
 
-## 29. Test idempotency và retry
+## 29. Testing Idempotency and Retries
 
-Client có thể retry khi timeout, dù server đã commit reset.
+Clients may retry after timeouts even though the server already committed the reset.
 
-Một request idempotency giúp nhận diện cùng một thao tác. Nhưng không nên coi mọi request có cùng email là cùng một request; idempotency key cần gắn đúng request/action scope, expiry và principal/context.
+Request idempotency helps identify repeated operations. However, do not treat every request with the same email as identical; bind idempotency keys strictly to request/action scope, expiry, and principal/context.
 
 Tests:
 
-- Cùng idempotency key và cùng payload trả kết quả nhất quán theo contract.
-- Cùng key nhưng payload khác bị reject.
-- Retry sau response timeout không tạo hai credential updates.
-- Retry không làm token đã dùng trở thành active.
-- Outbox event không phát trùng.
-- Provider delivery retry dùng operation/event ID phù hợp.
-- Idempotency record hết hạn theo policy.
-- Key do client gửi được validate length/format và không cho log injection.
+- Same idempotency key and payload returns consistent contract result.
+- Same key with different payload is rejected.
+- Retrying after response timeout never applies two credential updates.
+- Retrying never reactivates a consumed token.
+- Outbox events do not emit duplicates.
+- Provider delivery retries use appropriate operation/event IDs.
+- Idempotency records expire per policy.
+- Client-supplied keys are length/format-validated against log injection.
 
-Reset request ban đầu có thể intentionally trả response chung và tạo token theo policy. Idempotency behavior cần xác định rõ để tránh email flood nhưng cũng không làm người dùng không thể yêu cầu token mới.
+Initial reset requests may intentionally return generic responses and issue tokens per policy. Define idempotency clearly to avoid email floods without blocking users from requesting a fresh token when needed.
 
-## 30. Test audit, telemetry và secret leakage
+## 30. Testing Audits, Telemetry, and Secret Leakage
 
-Functional tests cần kiểm tra không chỉ kết quả mà còn dữ liệu được ghi ra các sinks.
+Functional tests must inspect not only API outcomes, but also data emitted to sinks.
 
-Không được xuất hiện trong log thông thường:
+Must never appear in standard logs:
 
-- Plaintext password mới.
-- Reset token raw.
-- OTP/recovery code.
-- Encoded password verifier.
-- Salt và pepper.
-- Session/refresh token.
-- Full reset URL chứa token.
-- Request body của login/reset/change.
-- SQL bind values chứa verifier/token.
-- Exception message có secret.
+- Plaintext new passwords.
+- Raw reset tokens.
+- OTPs/recovery codes.
+- Encoded password verifiers.
+- Salts and peppers.
+- Session/refresh tokens.
+- Full reset URLs containing tokens.
+- Login/reset/change request bodies.
+- SQL bind values containing verifiers/tokens.
+- Exception messages holding secrets.
 
-Metadata có thể phù hợp:
+Appropriate metadata:
 
-- Event type: PASSWORD_RESET_REQUESTED / COMPLETED.
+- Event type: `PASSWORD_RESET_REQUESTED` / `COMPLETED`.
 - Outcome enum.
-- Scheme và policy version.
+- Scheme and policy version.
 - Credential revision.
 - Server-generated request ID.
 - Timestamp.
-- Account reference trong audit store hạn quyền.
-- Error code và latency bucket.
+- Account reference in access-controlled audit stores.
+- Error code and latency bucket.
 
-### Sentinel test
+### Sentinel Testing
 
-Dùng password/token/hash fixture giả với marker duy nhất. Chạy reset request, email delivery, confirm, replay và failure path. Kiểm tra app logs, gateway logs, APM, traces, metrics, SQL binds, outbox, email provider test sink và CI artifacts.
+Use synthetic password/token/hash fixtures containing unique markers. Exercise reset request, email delivery, confirmation, replay, and failure paths. Inspect app logs, gateway logs, APM, traces, metrics, SQL binds, outboxes, email provider test sinks, and CI artifacts.
 
-Unit test logger không đủ chứng minh mọi middleware không capture body. Cần integration test trên pipeline quan sát thật trong môi trường được phép.
+Logger unit tests alone cannot prove middleware does not capture request bodies. Run integration tests across the real observability pipeline in an authorized environment.
 
-## 31. Test client response và account enumeration
+## 31. Testing Client Responses and Account Enumeration
 
-Một flow reset an toàn cần response chung cho account tồn tại/không tồn tại/ineligible. Nhưng bên trong hệ thống vẫn cần phân loại để vận hành.
+A secure reset flow returns generic responses for existing, missing, and ineligible accounts, while internally classifying outcomes for operations:
 
-| Tình huống | Public response | Internal event |
+| Scenario | Public Response | Internal Event |
 | --- | --- | --- |
-| Account tồn tại, request được xử lý | Generic accepted | RESET_REQUEST_ELIGIBLE |
-| Account không tồn tại | Cùng generic accepted | RESET_REQUEST_UNKNOWN |
-| Account disabled | Theo contract chung | RESET_REQUEST_INELIGIBLE |
-| Rate limited | Generic throttle/429 theo policy | RESET_REQUEST_THROTTLED |
-| Email provider lỗi | Không tiết lộ existence | RESET_DELIVERY_FAILED |
-| Backend unavailable | Temporary failure theo contract | RESET_BACKEND_ERROR |
+| Existing account, request handled | Generic accepted | `RESET_REQUEST_ELIGIBLE` |
+| Account does not exist | Same generic accepted | `RESET_REQUEST_UNKNOWN` |
+| Disabled account | Per generic contract | `RESET_REQUEST_INELIGIBLE` |
+| Rate limited | Generic throttle/429 per policy | `RESET_REQUEST_THROTTLED` |
+| Email provider error | Reveals no existence | `RESET_DELIVERY_FAILED` |
+| Backend unavailable | Temporary failure per contract | `RESET_BACKEND_ERROR` |
 
-Không trả message “Email không tồn tại” hoặc “Account đã bị khóa” ở reset request. Nếu có 429, cần đảm bảo cách áp dụng không tạo oracle dễ phân biệt account tồn tại. Timing, response size và side effects cũng phải được xem xét.
+Never return `"Email does not exist"` or `"Account is locked"` on reset requests. When returning 429, ensure enforcement does not create an oracle distinguishing existing accounts. Consider timing, response size, and side effects too.
 
-## 32. Test multi-region và consistency
+## 32. Testing Multi-Region Consistency
 
-Một hệ thống nhiều region có thể có primary database và read replicas. Reset token consume và credential update phải có nguồn có thẩm quyền.
+Multi-region systems may have a primary database and read replicas. Reset token consumption and credential updates require an authoritative source.
 
-Kịch bản:
+Scenario:
 
-1. Tạo token và reset password ở region A.
-2. Replica region B chưa cập nhật.
-3. Gửi lại token qua region B.
-4. Thử login bằng password cũ qua B.
-5. Thử login bằng password mới qua B.
-6. Kiểm tra session revocation và account security versions.
+1. Create token and reset password in Region A.
+2. Region B replica has not yet caught up.
+3. Replay token against Region B.
+4. Attempt login with old password via Region B.
+5. Attempt login with new password via Region B.
+6. Verify session revocation and account security versions.
 
 Expected behavior:
 
-- Token đã dùng không được chấp nhận ở bất kỳ region nào có quyền xử lý reset.
-- Password cũ không được cấp full session sau reset theo consistency policy.
-- Password mới được xác minh theo read-your-writes/authoritative read contract.
-- Không có hai reset transactions cùng thành công từ stale reads.
-- Failover không làm token/password state cũ sống lại nếu hệ thống đã xác nhận commit.
-- Nếu freshness/authoritative state không thể xác minh, flow fail closed hoặc temporary unavailable theo policy.
+- Used tokens are rejected in every region authorized to process resets.
+- Old passwords never receive full sessions post-reset per consistency policy.
+- New passwords verify per read-your-writes/authoritative read contracts.
+- Two reset transactions cannot both succeed off stale reads.
+- Failovers never resurrect old token/password states once committed.
+- If freshness/authoritative state cannot be verified, the flow fails closed or returns temporary unavailable per policy.
 
-Không dùng eventual replica làm nguồn duy nhất để quyết định token còn unused hoặc password verifier còn hiện hành.
+Never rely solely on an eventual replica to decide whether a token is unused or a password verifier is still current.
 
-## 33. Test UI accessibility và usability
+## 33. Testing UI Accessibility and Usability
 
-Reset là flow người dùng thường thực hiện khi căng thẳng hoặc trên thiết bị không quen thuộc. Functional tests nên bao gồm:
+Resets often happen when users are stressed or on unfamiliar devices. Functional tests should cover:
 
-- Link “Quên mật khẩu” dễ tìm và keyboard accessible.
-- Form có label rõ ràng.
-- Password manager/autofill hoạt động theo policy.
-- Error messages mô tả cách sửa mà không tiết lộ account existence.
-- Password strength guidance không chỉ dựa vào composition rules tùy tiện.
-- Confirm password có thể hiển thị/ẩn theo UX.
-- Screen reader đọc status và lỗi.
-- Focus chuyển tới vùng thông báo sau submit.
-- Mobile layout không cắt token/URL.
-- Token hết hạn có hướng dẫn yêu cầu link mới.
-- User không bị yêu cầu nhập password cũ trong recovery flow nếu họ quên, nhưng phải vượt recovery proof.
-- Không giữ password/token trong browser storage hoặc analytics.
+- "Forgot password" link is easy to find and keyboard accessible.
+- Form fields have clear labels.
+- Password managers/autofill work per policy.
+- Error messages explain fixes without exposing account existence.
+- Password strength guidance does not rely solely on arbitrary composition rules.
+- Confirm-password visibility toggle works per UX.
+- Screen readers announce statuses and errors.
+- Focus moves to status/error announcements after submission.
+- Mobile layouts do not truncate tokens/URLs.
+- Expired token pages guide users safely to request a new link.
+- Users are not asked for old passwords during recovery if forgotten, yet must pass the recovery proof.
+- Passwords/tokens are not left in browser storage or analytics.
 
-Usability không được làm giảm token single-use, TTL, MFA hoặc session controls.
+Usability must never weaken single-use tokens, TTLs, MFA, or session controls.
 
-## 34. Automation strategy: unit, integration, end-to-end
+## 34. Automation Strategy: Unit, Integration, End-to-End
 
-Không cần đưa mọi trường hợp vào browser E2E chậm và dễ flaky. Chia test theo lớp.
+Do not put every case into slow, flaky browser E2E tests. Layer tests appropriately:
 
-| Lớp | Phạm vi | Ví dụ |
+| Layer | Scope | Examples |
 | --- | --- | --- |
-| Unit | Token policy, expiry, password policy, URL builder | purpose mismatch, boundary TTL |
-| Repository integration | Transaction/CAS/atomic consume | concurrent token consumption |
-| API functional | Contract và response | request valid/unknown/invalid |
-| Mail integration | Outbox và email content | canonical link, no secret in payload |
-| KDF integration | Hash/verify và migration | new verifier matches only new password |
-| Session integration | Revocation/version | old refresh token rejected |
-| Browser E2E | User journey | forgot → email → set new password → login |
-| Security regression | Abuse and leakage | replay, enumeration, CSRF, logs |
-| Failure injection | Backend outages | DB/KMS/provider timeout |
-| Load/concurrency | Burst and race | simultaneous confirms |
+| Unit | Token policy, expiry, password policy, URL builder | Purpose mismatch, boundary TTL |
+| Repository integration | Transactions/CAS/atomic consumption | Concurrent token consumption |
+| API functional | Contracts and responses | Valid/unknown/invalid requests |
+| Mail integration | Outbox and email contents | Canonical links, no secret in payloads |
+| KDF integration | Hash/verify and migration | New verifier matches only new password |
+| Session integration | Revocation/versioning | Old refresh tokens rejected |
+| Browser E2E | User journey | Forgot → email → set new password → login |
+| Security regression | Abuse and leakage | Replay, enumeration, CSRF, logs |
+| Failure injection | Backend outages | DB/KMS/provider timeouts |
+| Load/concurrency | Bursts and races | Simultaneous confirms |
 
-### Fixture isolation
+### Fixture Isolation
 
-- Tạo account fixture cho từng test hoặc namespace.
-- Không dùng email người thật.
-- Fake clock thay vì sleep.
-- Fake mail provider thu link trong test-only channel.
-- Database transaction/cleanup theo test isolation.
-- KDF parameters test có thể nhẹ hơn production trong unit tests, nhưng integration test phải xác nhận target policy config.
-- Không log token/password/hash trong failure diagnostics.
-- Không chia sẻ reset tokens giữa parallel tests.
+- Create per-test or namespaced fixture accounts.
+- Never use real user emails.
+- Fake clocks instead of `sleep`.
+- Fake mail provider capturing links in a test-only channel.
+- Database transaction/cleanup isolation per test.
+- Unit tests may use lighter KDF parameters, while integration tests must verify the target policy config.
+- Never log tokens/passwords/hashes in failure diagnostics.
+- Never share reset tokens across parallel tests.
 
-## 35. Pseudocode: functional test happy path
+## 35. Pseudocode: Happy-Path Functional Test
 
-Ví dụ dưới là pseudocode theo phong cách pytest. API và fixture names cần điều chỉnh theo ứng dụng.
+The following pytest-style pseudocode uses application-specific API and fixture names that must be adapted:
 
 ~~~python
 def test_reset_flow_happy_path(
@@ -983,9 +983,9 @@ def test_reset_flow_happy_path(
     assert session_repository.old_sessions_are_revoked(account.id)
 ~~~
 
-Test này cần fake mail, fake clock, test KDF adapter và session policy. Không lấy token từ database nếu production design chỉ lưu digest; lấy link từ fake mail sink hoặc test-only notification adapter.
+This test requires fake mail, a fake clock, a test KDF adapter, and session policies. Do not pull raw tokens from the database if production stores only digests; retrieve the link from the fake mail sink or a test-only notification adapter.
 
-## 36. Pseudocode: replay và concurrent confirm
+## 36. Pseudocode: Replay and Concurrent Confirmation
 
 ~~~python
 from concurrent.futures import ThreadPoolExecutor
@@ -1018,27 +1018,27 @@ def test_reset_token_can_only_be_used_once(
     assert len(successes) == 1
 ~~~
 
-Đây mới là kiểm tra khởi đầu. Cần assert thêm:
+This is only a starting check. Additionally assert:
 
-- Một token record được consume.
-- Credential revision tăng đúng một lần.
-- Password cuối cùng khớp với đúng request thành công.
-- Outbox/notification không có duplicate success ngoài policy.
-- Request còn lại không tạo session.
-- Chạy test lặp lại nhiều lần và trên DB gần production.
+- Exactly one token record was consumed.
+- Credential revision incremented exactly once.
+- Final password matches the winning request.
+- Outbox/notifications contain no duplicate success outside policy.
+- The losing request created no session.
+- Tests repeat reliably against a production-like DB.
 
-Không dùng sleep để cố tình tạo race. Dùng barrier/latch hoặc test hook để đồng bộ hai request trước điểm consume.
+Never use `sleep` to engineer races. Use barriers/latches or test hooks to synchronize both requests right before the consume step.
 
-## 37. Functional test matrix tổng hợp
+## 37. Comprehensive Functional Test Matrix
 
-| Nhóm | Case | Expected |
+| Group | Case | Expected |
 | --- | --- | --- |
-| Request | Email account tồn tại | Generic accepted, token/outbox đúng |
-| Request | Email không tồn tại | Response giống public contract, không email |
-| Request | Account disabled/ineligible | Không lộ trạng thái |
-| Input | Email malformed/oversized | Validation, no side effect |
-| Input | JSON/body malformed | Safe error, no stack trace |
-| Token | Randomness/format | CSPRNG integration, format đúng |
+| Request | Existing account email | Generic accepted, accurate token/outbox |
+| Request | Non-existent email | Identical public response contract, no email |
+| Request | Disabled/ineligible account | No status leakage |
+| Input | Malformed/oversized email | Validation error, no side effects |
+| Input | Malformed JSON/body | Safe error, no stack trace |
+| Token | Randomness/format | CSPRNG integration, accurate format |
 | Token | Purpose mismatch | Rejected |
 | Token | Account mismatch | Rejected |
 | Token | Expired | Rejected |
@@ -1046,183 +1046,183 @@ Không dùng sleep để cố tình tạo race. Dùng barrier/latch hoặc test 
 | Token | Used | Rejected |
 | Token | Wrong environment/tenant | Rejected |
 | Token | Guessing attempts | Rate limited |
-| Link | GET | Không consume token |
-| Link | HEAD/prefetch | Không consume token |
-| URL | Host header spoof | Canonical origin |
-| URL | Open redirect | Reject destination |
-| Browser | Referrer policy | Không gửi token sang origin khác |
-| Password | Empty/short/blocked | Reject |
-| Password | Confirmation mismatch | Reject |
+| Link | GET | Does not consume token |
+| Link | HEAD/prefetch | Does not consume token |
+| URL | Host header spoofing | Canonical origin |
+| URL | Open redirect | Rejected destination |
+| Browser | Referrer policy | Token never sent to external origins |
+| Password | Empty/short/blocked | Rejected |
+| Password | Confirmation mismatch | Rejected |
 | Password | Unicode | Consistent input profile |
 | Password | Long input | No silent truncation |
-| KDF | Target scheme | New verifier theo policy |
-| KDF | New salt | Salt mới |
-| KDF | Old password | Verify false |
-| KDF | New password | Verify true |
-| DB | Token consume | Atomic, đúng một row |
-| DB | Credential update failure | Rollback token consume |
-| DB | Token expiry during KDF | Recheck before commit |
+| KDF | Target scheme | New verifier per policy |
+| KDF | Fresh salt | New salt |
+| KDF | Old password | Verifies false |
+| KDF | New password | Verifies true |
+| DB | Token consume | Atomic, exactly one row |
+| DB | Credential update failure | Token consume rolled back |
+| DB | Token expires during KDF | Rechecked before commit |
 | DB | CAS conflict | No overwrite |
 | Concurrency | Two confirms | At most one success |
 | Replay | Same token twice | Second rejected |
-| Multiple tokens | New token invalidates old | Theo policy |
-| Session | Old refresh token | Rejected/revoked theo policy |
-| Session | Old access token | Enforced revocation/expiry policy |
-| MFA | Reset password | MFA factors preserved |
+| Multiple tokens | New token invalidates old | Per policy |
+| Session | Old refresh token | Rejected/revoked per policy |
+| Session | Old access token | Revocation/expiry policy enforced |
+| MFA | Password reset | MFA factors preserved |
 | MFA | MFA recovery | Separate approved flow |
-| Email | Outbox commit | Send only after commit |
+| Email | Outbox commit | Sent only after commit |
 | Email | Provider timeout | Idempotent retry |
 | Email | Notification content | No password/hash/token |
-| Audit | Reset committed | Event đúng semantics |
+| Audit | Reset committed | Accurate event semantics |
 | Logs | Application/APM/SQL | No secrets |
 | Failure | DB/KMS/KDF unavailable | Fail closed |
-| Multi-region | Replica stale | No stale token/password acceptance |
-| UX | Expired link | Safe guidance for new request |
-| E2E | Full user journey | New password can login |
-| Load | Reset burst | Rate limit and bounded resources |
+| Multi-region | Stale replica | No stale token/password acceptance |
+| UX | Expired link | Safe guidance to request new link |
+| E2E | Full user journey | New password logs in |
+| Load | Reset burst | Rate limits and bounded resources |
 
-## 38. Những anti-pattern khi kiểm thử reset flow
+## 38. Anti-Patterns When Testing the Reset Flow
 
-| Anti-pattern | Vì sao sai | Cách tốt hơn |
+| Anti-Pattern | Why It Is Wrong | Better Approach |
 | --- | --- | --- |
-| Chỉ test HTTP 200 | Không chứng minh DB/token/session state đúng | Assert state và side effects |
-| Test account tồn tại bằng response khác | Tạo account enumeration | Public response chung |
-| GET link tự consume token | Email scanner có thể phá link | Consume ở confirm POST |
-| Token không có purpose | Có thể bị dùng ở endpoint khác | Purpose-bound token |
-| Token expiry dựa client clock | Client có thể điều chỉnh | Server-side clock |
-| Token check rồi update không atomic | Race và replay | Conditional update/transaction |
-| Consume token trước, update password sau ngoài transaction | Có thể mất token nhưng không đổi password | Atomic protocol |
-| Update password trước, consume sau | Token có thể replay | Atomic protocol |
-| Không test concurrent requests | Bỏ sót double-spend | Barrier/latch race tests |
-| Token trong access logs | Bearer secret bị sao chép | Query redaction/no capture |
-| Host header tạo email link | Reset link có thể trỏ sang attacker | Canonical origin |
-| Email provider lỗi làm tạo token mới vô hạn | Email flood | Outbox/idempotency |
-| Gửi email success trước commit | Thông báo sai | Publish after commit |
-| Reset tự tắt MFA | Recovery bypass | Separate assurance flow |
-| Không revoke sessions theo policy | Kẻ chiếm account giữ session cũ | Version/revocation tests |
-| Password reset dùng KDF yếu | Tạo đường lưu password yếu | Target policy chung |
-| Test dùng production credential dump | Lộ thêm bí mật | Synthetic fixtures |
-| Assert failure in toàn record | Hash/token xuất hiện trong CI | Error code/ID only |
-| Test chỉ một region | Bỏ sót stale reads | Multi-region consistency tests |
-| Dựa unit test logger | APM/ORM/proxy chưa kiểm tra | End-to-end sentinel |
-| Sleep thật để test expiry | Flaky và chậm | Fake clock |
-| Random delay để test race | Không ổn định | Barrier/latch |
-| Retry POST vô điều kiện | Side effects trùng | Idempotency/reconcile |
-| Không test rollback | Trạng thái nửa vời | Failure injection |
+| Testing only HTTP 200 | Does not prove DB/token/session state | Assert authoritative state and side effects |
+| Different responses for existing accounts | Creates account enumeration | Uniform public responses |
+| GET link auto-consumes token | Email scanners break links | Consume on confirmation POST |
+| Unscoped tokens without purpose | Usable on other endpoints | Purpose-bound tokens |
+| Token expiry via client clock | Clients can manipulate clocks | Server-side clock |
+| Non-atomic token check then update | Races and replays | Conditional update/transaction |
+| Consume token first, update password outside tx | User loses token without password change | Atomic protocol |
+| Update password first, consume afterward | Token can be replayed | Atomic protocol |
+| Not testing concurrent requests | Misses double-spends | Barrier/latch race tests |
+| Tokens in access logs | Bearer secrets get copied | Query redaction/no capture |
+| Building email links from Host header | Links can point to attacker domain | Canonical origin |
+| Email errors endlessly spawn new tokens | Email floods | Outbox/idempotency |
+| Sending success emails before commit | False notifications | Publish after commit |
+| Reset auto-disables MFA | Recovery bypass | Separate assurance flow |
+| Not revoking sessions per policy | Attacker retains old session | Version/revocation tests |
+| Reset uses weak KDF | Creates weak password storage path | Unified target policy |
+| Tests use production credential dumps | Expands secret exposure | Synthetic fixtures |
+| Assertion failures print whole records | Hashes/tokens leak into CI | Error codes/IDs only |
+| Testing only one region | Misses stale reads | Multi-region consistency tests |
+| Relying on logger unit tests alone | APM/ORM/proxies remain untested | End-to-end sentinel |
+| Real `sleep` to test expiry | Flaky and slow | Fake clock |
+| Random delays to test races | Unstable | Barriers/latches |
+| Unconditional POST retries | Duplicate side effects | Idempotency/reconciliation |
+| Skipping rollback tests | Partial states | Failure injection |
 
-## 39. Bài tập tình huống
+## 39. Scenario Exercise
 
-Một ứng dụng dùng Argon2id cho password mới và giữ bcrypt cho một số account legacy. Reset qua email có token TTL 15 phút. Một người dùng yêu cầu reset hai lần trong vòng một phút. Trong lúc đó, email provider bị timeout và hai browser tabs cùng gửi password mới.
+An application uses Argon2id for new passwords while keeping bcrypt for some legacy accounts. Email resets use a 15-minute token TTL. A user requests two resets within one minute. Meanwhile, the email provider times out and two browser tabs submit a new password simultaneously.
 
-Dữ liệu giả:
+Hypothetical scenario data:
 
-- Request 1 tạo token T1.
-- Request 2 tạo token T2.
-- Policy quy định token mới nhất revoke token trước.
-- T1 email đã gửi thành công.
-- T2 email gửi timeout nhưng outbox còn pending.
-- Hai POST confirm với T2 tới hai auth instances gần như đồng thời.
-- Instance A đọc primary; instance B vừa đọc replica chưa cập nhật.
+- Request 1 generates token `T1`.
+- Request 2 generates token `T2`.
+- Policy dictates the latest token revokes prior tokens.
+- `T1` email delivered successfully.
+- `T2` email delivery timed out, though outbox remains pending.
+- Two confirmation POSTs with `T2` hit two auth instances nearly simultaneously.
+- Instance A reads primary; Instance B reads an un-updated replica.
 
-### Câu hỏi 1. T1 có được chấp nhận không?
+### Question 1. Is `T1` accepted?
 
-**Gợi ý:** Không, nếu policy single-active-token đã revoke T1 khi tạo T2. Phải kiểm tra trạng thái ở nguồn có thẩm quyền.
+**Hint:** No, if the single-active-token policy revoked `T1` when issuing `T2`. State must be checked against the authoritative source.
 
-### Câu hỏi 2. Email T2 timeout có đồng nghĩa token đã mất?
+### Question 2. Does `T2` email timeout mean the token is lost?
 
-**Gợi ý:** Không. Outbox/provider state có thể chưa rõ; cần idempotent retry và không tạo token/email vô hạn.
+**Hint:** No. Outbox/provider state may be indeterminate; idempotent retry is needed without creating unbounded tokens/emails.
 
-### Câu hỏi 3. Hai confirm T2 có thể cùng thành công không?
+### Question 3. Can both `T2` confirms succeed?
 
-**Gợi ý:** Không. Atomic consume/transaction/CAS phải đảm bảo tối đa một request thành công.
+**Hint:** No. Atomic consume/transaction/CAS must ensure at most one request succeeds.
 
-### Câu hỏi 4. Có nên tin replica B đang báo T2 unused?
+### Question 4. Should Replica B claiming `T2` is unused be trusted?
 
-**Gợi ý:** Không nếu replica có thể stale. Token consume phải thực hiện tại authoritative write path hoặc consistency guarantee tương đương.
+**Hint:** No if the replica can be stale. Token consumption must execute on the authoritative write path or equivalent consistency guarantee.
 
-### Câu hỏi 5. Nếu KDF Argon2id đã tính xong nhưng token hết hạn trước commit?
+### Question 5. What if Argon2id finishes computing, yet the token expired before commit?
 
-**Gợi ý:** Recheck expiry trong transaction; không commit password update hoặc consume token sai trạng thái.
+**Hint:** Recheck expiry inside the transaction; never commit password updates or consume expired tokens.
 
-### Câu hỏi 6. Reset thành công có cần thu hồi session không?
+### Question 6. Must a successful reset revoke sessions?
 
-**Gợi ý:** Theo policy đã định nghĩa. Nếu yêu cầu, tăng revocation epoch hoặc invalidate refresh sessions và test trên các regions.
+**Hint:** Follow defined policy. If required, increment the revocation epoch or invalidate refresh sessions, and test across regions.
 
-### Câu hỏi 7. Có thể reset password và tắt MFA cùng lúc vì user đã có email link không?
+### Question 7. Can password reset also disable MFA because the user clicked the email link?
 
-**Gợi ý:** Không tự động. MFA recovery cần flow và assurance riêng.
+**Hint:** Never automatically. MFA recovery requires a dedicated flow and assurance.
 
-### Câu hỏi 8. Những dữ liệu nào được phép xuất hiện trong audit?
+### Question 8. What data may appear in audits?
 
-**Gợi ý:** Event type, account reference hạn quyền, credential revision, outcome, timestamp và request ID; không password, token, hash hoặc pepper.
+**Hint:** Event type, restricted account reference, credential revision, outcome, timestamp, and request ID; never passwords, tokens, hashes, or peppers.
 
-## 40. Câu hỏi tự kiểm tra
+## 40. Self-Check Questions
 
-**1. Vì sao reset flow cần state machine?**  
-Để xác định trạng thái, chuyển trạng thái và side effects hợp lệ; tránh chỉ kiểm tra status code.
+**1. Why does the reset flow need a state machine?**  
+To define valid states, transitions, and side effects rather than checking only status codes.
 
-**2. Vì sao response reset request cần chung cho account tồn tại và không tồn tại?**  
-Để giảm account enumeration qua API.
+**2. Why must reset request responses be identical for existing and non-existent accounts?**  
+To mitigate API-based account enumeration.
 
-**3. Token reset cần những thuộc tính nào?**  
-Entropy cao, purpose binding, account binding, expiry, single-use và storage/transport an toàn.
+**3. What properties must reset tokens satisfy?**  
+High entropy, purpose binding, account binding, expiry, single-use, and secure storage/transport.
 
-**4. GET reset link có nên consume token không?**  
-Thông thường không, vì email scanners và link previews có thể tự động mở GET.
+**4. Should GET on a reset link consume the token?**  
+Normally no, because email scanners and link previews may automatically fetch GET links.
 
-**5. Vì sao token consume và password update phải atomic?**  
-Để tránh token bị mất mà password không đổi hoặc password đổi nhưng token vẫn replay được.
+**5. Why must token consumption and password updates be atomic?**  
+To prevent losing a token without changing the password, or changing the password while leaving the token replayable.
 
-**6. KDF nên chạy trong transaction dài không?**  
-Thường không; tính verifier trước transaction rồi recheck token/revision và commit nguyên tử.
+**6. Should the KDF run inside a long database transaction?**  
+Normally no; compute the verifier before the transaction, then recheck token/revision and commit atomically.
 
-**7. Reset password có tự động reset MFA không?**  
-Không. MFA recovery là quyền nhạy cảm và cần policy/flow riêng.
+**7. Does password reset automatically reset MFA?**  
+No. MFA recovery is a sensitive privilege requiring its own policy and flow.
 
-**8. Vì sao cần kiểm tra host header khi tạo reset URL?**  
-Để attacker không khiến email gửi link reset tới domain của họ.
+**8. Why validate Host headers when constructing reset URLs?**  
+So attackers cannot trick emails into pointing reset links at attacker-controlled domains.
 
-**9. Vì sao token không nên xuất hiện trong access logs?**  
-Token là bearer secret; ai lấy được có thể dùng trong TTL còn lại.
+**9. Why must tokens never appear in access logs?**  
+Tokens are bearer secrets; anyone obtaining one can use it for the remaining TTL.
 
-**10. Rate limit reset request cần tránh điều gì?**  
-Không tạo account enumeration hoặc cho attacker khóa recovery của nạn nhân.
+**10. What must reset request rate limiting avoid?**  
+Creating account enumeration or letting attackers lock victims out of recovery.
 
-**11. Rehash có phải password reset không?**  
-Không. Rehash thay verifier cho cùng password đã xác minh; reset đặt secret mới.
+**11. Is rehashing a password reset?**  
+No. Rehashing replaces the verifier for an already-verified password; resetting establishes a new secret.
 
-**12. Vì sao phải test concurrency trên DB gần production?**  
-Locking/isolation khác nhau giữa engines; test in-memory có thể bỏ sót race.
+**12. Why test concurrency on a production-like DB?**  
+Locking and isolation vary across engines; in-memory tests can miss real races.
 
-**13. Email provider timeout có nghĩa rollback credential không?**  
-Không nhất thiết. Outbox và credential transaction có lifecycle riêng; retry phải idempotent.
+**13. Does an email provider timeout roll back credentials?**  
+Not necessarily. Outboxes and credential transactions have distinct lifecycles; retries must be idempotent.
 
-**14. Vì sao không lưu plaintext password để rehash sau?**  
-Tạo thêm nơi lưu secret và kéo dài exposure; rehash cần candidate đã xác minh trong flow an toàn.
+**14. Why never store plaintext passwords to rehash later?**  
+Creates another secret storage surface and widens exposure; rehashing needs verified candidates in secure flows.
 
-**15. Khi replica stale báo token chưa dùng, có thể tin không?**  
-Không nếu chưa có consistency guarantee; consume phải ở authoritative store.
+**15. Can a stale replica claiming a token is unused be trusted?**  
+No without consistency guarantees; consumption belongs on the authoritative store.
 
-**16. Reset flow cần kiểm tra log gì?**  
-Không có password, token, verifier, salt, pepper, OTP, session token hoặc full reset URL trong các sinks.
+**16. What should reset flow log checks verify?**  
+No passwords, tokens, verifiers, salts, peppers, OTPs, session tokens, or full reset URLs appear in any sink.
 
-## Ghi nhớ cốt lõi
+## Core Takeaways
 
-**Test reset flow phải chứng minh toàn bộ quy trình recovery an toàn, không chỉ endpoint trả thành công.** Kiểm tra request privacy, token entropy/purpose/TTL/single-use, GET không tiêu thụ token, canonical URL, password policy và KDF target. Token consume, password verifier update và security version cần một transaction hoặc protocol tương đương để chống replay/race; recheck expiry và revision ngay trước commit. Sau reset, áp dụng session revocation, MFA boundaries và notification theo policy. Test cả email provider/DB/KMS failures, retry, concurrency, multi-region stale reads, CSRF, host-header injection và secret leakage. Dùng **fake clock, fake mail, synthetic accounts, test KDF adapter và authoritative database fixtures**; không đưa password, reset token, hash, salt hay pepper vào logs/CI. Một reset flow đáng tin cậy là flow trong đó **chỉ một request hợp lệ có thể thay credential, mọi trạng thái thất bại không tạo quyền ngoài ý muốn và người dùng có thể đăng nhập bằng password mới theo đúng policy**.
+**Testing the reset flow must prove the entire recovery workflow is secure, not just that an endpoint returns success.** Verify request privacy, token entropy/purpose/TTL/single-use, non-consuming GETs, canonical URLs, password policies, and target KDFs. Token consumption, password verifier updates, and security versions need one transaction or equivalent protocol to block replays/races; recheck expiry and revisions immediately prior to commit. Post-reset, enforce session revocation, MFA boundaries, and notifications per policy. Test email provider/DB/KMS failures, retries, concurrency, multi-region stale reads, CSRF, host-header injection, and secret leaks. Use **fake clocks, fake mail, synthetic accounts, test KDF adapters, and authoritative database fixtures**; keep passwords, reset tokens, hashes, salts, and peppers out of logs/CI. A trustworthy reset flow is one where **at most one valid request can change the credential, every failure state grants no unintended access, and users can log in with their new password per policy**.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — reset tokens, expiry, response privacy và reset flow.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, bcrypt, scrypt, PBKDF2, salt, pepper và work factor.
-- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — authentication, rate limiting, MFA và account enumeration.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) — session lifecycle, token protection và invalidation.
-- [OWASP Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) — CSRF protection cho browser flows.
-- [OWASP Unvalidated Redirects and Forwards Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html) — kiểm soát redirect destinations.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — tránh log passwords, tokens và dữ liệu nhạy cảm.
-- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — Argon2id và tham số password KDF.
+- [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) — reset tokens, expiry, response privacy, and reset flows.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) — Argon2id, bcrypt, scrypt, PBKDF2, salts, peppers, and work factors.
+- [OWASP Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html) — authentication, rate limiting, MFA, and account enumeration.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) — session lifecycle, token protection, and invalidation.
+- [OWASP Cross-Site Request Forgery Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) — CSRF protection for browser flows.
+- [OWASP Unvalidated Redirects and Forwards Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html) — controlling redirect destinations.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — avoiding logging passwords, tokens, and sensitive data.
+- [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106) — Argon2id and password KDF parameters.
 - [RFC 7914 — scrypt Password-Based Key Derivation Function](https://www.rfc-editor.org/rfc/rfc7914) — scrypt parameters.
 - [RFC 8018 — PKCS #5 Password-Based Cryptography](https://www.rfc-editor.org/rfc/rfc8018) — PBKDF2-HMAC.
-- [Python secrets module](https://docs.python.org/3/library/secrets.html) — sinh token ngẫu nhiên an toàn cho authentication.
-- [pytest documentation](https://docs.pytest.org/en/stable/) — fixtures, parametrization và functional tests.
-- [OWASP ASVS](https://owasp.org/www-project-application-security-verification-standard/) — yêu cầu kiểm chứng bảo mật ứng dụng theo mức độ.
-- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — authenticator, recovery và xác thực.
+- [Python secrets module](https://docs.python.org/3/library/secrets.html) — generating cryptographically secure random tokens for authentication.
+- [pytest documentation](https://docs.pytest.org/en/stable/) — fixtures, parametrization, and functional tests.
+- [OWASP ASVS](https://owasp.org/www-project-application-security-verification-standard/) — application security verification requirements by level.
+- [NIST SP 800-63B — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html) — authenticators, recovery, and authentication.

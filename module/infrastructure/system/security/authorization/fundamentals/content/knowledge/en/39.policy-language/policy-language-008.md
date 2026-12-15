@@ -1,10 +1,10 @@
-# Priority rule: Quy tắc ưu tiên trong ngôn ngữ chính sách phân quyền
+# Priority Rules: Precedence Rules in Authorization Policy Languages
 
-## 1. Priority rule là gì và giải quyết vấn đề nào?
+## 1. What Are Priority Rules and What Problem Do They Solve?
 
-Trong chương **Policy language** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, **priority rule** là cơ chế xác định **quy tắc phân quyền nào được xét hoặc được chọn trước** khi nhiều rule cùng có liên quan đến một yêu cầu. Cơ chế này phải được định nghĩa bằng **ngữ nghĩa rõ ràng, có thể kiểm thử**, thay vì dựa vào thứ tự tình cờ của file, câu lệnh SQL hoặc vòng lặp.
+In the **Policy language** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, a **priority rule** is a mechanism that determines **which authorization rule is evaluated or selected first** when multiple rules are relevant to a single request. This mechanism must be defined with **explicit, testable semantics**, rather than relying on accidental file ordering, SQL statement order, or loop iteration order.
 
-Một quyết định phân quyền được đánh giá theo **subject – action – resource – context**. Ví dụ:
+An authorization decision is evaluated over **subject – action – resource – context**. Example:
 
 ~~~text
 subject:  alice, role=FinanceExporter, tenant=A
@@ -13,44 +13,44 @@ resource: report R17, tenant=A, classification=restricted
 context:  session assurance=standard, time=10:00
 ~~~
 
-Hệ thống có hai rule:
+The system has two rules:
 
-- **Rule A:** FinanceExporter được xuất báo cáo được chia sẻ cho mình.
-- **Rule B:** Báo cáo phân loại restricted chỉ được xuất khi phiên đã hoàn thành xác thực mạnh.
+- **Rule A:** FinanceExporter may export reports shared with them.
+- **Rule B:** Restricted reports may only be exported when the session has completed strong authentication.
 
-Nếu máy đánh giá chọn Rule A trước rồi dừng với PERMIT, Alice có thể xuất báo cáo mà chưa step-up. Nếu Rule B là điều kiện chặn bắt buộc, nó phải được áp dụng cho dù Rule A trông có vẻ cụ thể hoặc xuất hiện trước trong file.
+If the evaluator picks Rule A first and stops with PERMIT, Alice can export the report without stepping up. If Rule B is a mandatory blocking condition, it must apply even if Rule A looks more specific or appears earlier in a file.
 
-**Priority rule** cung cấp một cách mô hình hóa sự ưu tiên giữa các quy tắc có thể xung đột. Tuy nhiên, mức priority chỉ có ý nghĩa **trong thuật toán combining đã được quy định**: cùng một tập rule có thể cho kết quả khác nhau giữa mô hình *first applicable*, *deny overrides* và *highest priority wins*. Không có một hệ quy tắc ưu tiên duy nhất áp dụng mặc định cho mọi PDP hoặc ngôn ngữ policy.
+**Priority rules** provide a way to model precedence among potentially conflicting rules. However, priority levels only carry meaning **within a specified combining algorithm**: the exact same rule set can produce different results under *first applicable*, *deny overrides*, and *highest priority wins*. There is no single default priority system shared by every PDP or policy language.
 
-### Kết quả cần đạt
+### Target Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Mô tả cấu trúc rule, condition, effect, priority và phạm vi áp dụng.
-2. Phân biệt **priority**, **specificity**, **evaluation order**, **deny precedence** và **policy combining algorithm**.
-3. Thiết kế cách xử lý khi hai rule cùng match, bằng priority hoặc cùng priority, hoặc khi thuộc tính chưa xác định.
-4. Bảo vệ ranh giới tenant, ACL/ownership và những guardrail bắt buộc trước các PERMIT có độ ưu tiên cao.
-5. Viết bộ đánh giá rule có ngữ nghĩa xác định, default deny và fail closed.
-6. Kiểm thử precedence, RBAC/ABAC, xung đột scope, policy version, cache và bypass ở server.
+1. Describe the structure of a rule, condition, effect, priority, and applicability scope.
+2. Distinguish **priority**, **specificity**, **evaluation order**, **deny precedence**, and **policy combining algorithms**.
+3. Design handling for when two rules match simultaneously, have equal priority, or have undetermined attributes.
+4. Protect tenant boundaries, ACL/ownership, and mandatory guardrails against high-priority PERMITs.
+5. Write a rule evaluator with deterministic semantics, default deny, and fail-closed behavior.
+6. Test precedence, RBAC/ABAC, scope conflicts, policy versioning, caching, and server-side bypasses.
 
-## 2. Mô hình tối thiểu của một rule
+## 2. Minimal Model of a Rule
 
-Một policy rule thường có các thành phần:
+A policy rule typically has these components:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **ruleId** | Định danh duy nhất để audit và quản lý | report-export-stepup |
-| **target/selector** | Xác định nhóm action/resource/subject mà rule quan tâm | action=report:export, resourceType=report |
-| **condition** | Biểu thức RBAC, ABAC, ACL, tenant, ngữ cảnh | resource.classification=restricted và assurance không đủ |
-| **effect** | Kết quả khi rule match | PERMIT hoặc DENY |
-| **priority** | Giá trị dùng để chọn nhóm rule được xét trước | 900 |
-| **scope** | Giới hạn dữ liệu khi PERMIT | chỉ department D1, ẩn customerEmail |
-| **obligations** | Việc PEP phải thực hiện trước/trong khi xử lý | audit, step-up, approval |
-| **policyVersion** | Phiên bản tập rule dùng đánh giá | report-v12 |
+| **ruleId** | Unique identifier for auditing and governance | report-export-stepup |
+| **target/selector** | Identifies the action/resource/subject group the rule cares about | action=report:export, resourceType=report |
+| **condition** | RBAC, ABAC, ACL, tenant, and context expression | resource.classification=restricted and insufficient assurance |
+| **effect** | Result when the rule matches | PERMIT or DENY |
+| **priority** | Value used to select which group of rules is considered first | 900 |
+| **scope** | Data limits when PERMIT | department D1 only, hide customerEmail |
+| **obligations** | Actions the PEP must perform before/during processing | audit, step-up, approval |
+| **policyVersion** | Version of the rule set used for evaluation | report-v12 |
 
-Không phải ngôn ngữ policy nào cũng hỗ trợ toàn bộ các trường. Một số ngôn ngữ có **policy set**, **combining algorithm** hoặc cơ chế **relation/attribute** thay vì priority số; một số có điều kiện hoàn tất nghĩa vụ thay vì effect CHALLENGE. Bài này dùng một **DSL minh họa** để giải thích các lựa chọn thiết kế, không khẳng định đó là cú pháp của một sản phẩm cụ thể.
+Not every policy language supports all these fields. Some languages use **policy sets**, **combining algorithms**, or **relation/attribute** mechanisms instead of numeric priorities; some use obligation-fulfillment conditions rather than a CHALLENGE effect. This lesson uses an **illustrative DSL** to explain design choices, without claiming it is the syntax of a specific product.
 
-### Dạng rule khái niệm
+### Conceptual Rule Form
 
 ~~~yaml
 id: deny-restricted-export-without-strong-session
@@ -66,145 +66,145 @@ when:
 reasonCode: STEP_UP_REQUIRED_FOR_RESTRICTED_EXPORT
 ~~~
 
-Rule này chỉ match khi action và resource type tương ứng, và điều kiện về phân loại báo cáo cùng mức đảm bảo xác thực đã được xác minh. Nếu thiếu thuộc tính assuranceLevel bắt buộc, bộ máy không được mặc định biến điều kiện thành false rồi rơi xuống một rule PERMIT yếu hơn.
+This rule matches only when the action and resource type match, and both the report classification and authentication assurance conditions have been verified. If the required `assuranceLevel` attribute is missing, the engine must not default the condition to false and fall through to a weaker PERMIT rule.
 
-**Đặt priority là 900 không tự biến rule thành guardrail tuyệt đối.** Nếu policy evaluator dùng first-applicable theo thứ tự khác, hoặc cho phép một PERMIT có priority cao hơn, bảo vệ vẫn có thể bị vượt qua. Với bất biến không được phép phá vỡ như cách ly tenant, nên thiết kế **lớp mandatory guardrail độc lập** hoặc thuật toán combining có bảo đảm tương đương.
+**Setting priority to 900 does not automatically make a rule an absolute guardrail.** If the policy evaluator uses first-applicable in another order, or allows a higher-priority PERMIT, protection can still be bypassed. For unbreakable invariants such as tenant isolation, design an **independent mandatory guardrail layer** or a combining algorithm with equivalent guarantees.
 
-## 3. Priority khác specificity, deny precedence và evaluation order
+## 3. Priority vs. Specificity, Deny Precedence, and Evaluation Order
 
-Những khái niệm dễ bị trộn lẫn:
+Concepts that are frequently confused:
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Priority** | Rule nào có thứ hạng cao hơn theo quy ước? | priority=900 > priority=500 |
-| **Specificity** | Điều kiện nào bao phủ tập yêu cầu hẹp hơn? | rule theo report R17 hẹp hơn rule theo mọi report |
-| **Evaluation order** | Rule nào được tính trước về mặt thực thi? | duyệt theo index sau khi sort |
-| **Deny precedence** | Khi có Permit và Deny xung đột thì loại nào thắng? | deny-overrides |
-| **Policy combining** | Tổng hợp mọi kết quả rule như thế nào? | first-applicable, deny-overrides, priority-first |
-| **Mandatory guardrail** | Điều kiện nào không bị một rule Permit bình thường ghi đè? | tenant isolation, revocation invariant |
+| **Priority** | Which rule ranks higher by convention? | priority=900 > priority=500 |
+| **Specificity** | Which condition covers a narrower set of requests? | rule for report R17 is narrower than rule for all reports |
+| **Evaluation order** | Which rule is computed first at runtime? | iterate by index after sorting |
+| **Deny precedence** | When Permit and Deny conflict, which wins? | deny-overrides |
+| **Policy combining** | How are all rule outcomes aggregated? | first-applicable, deny-overrides, priority-first |
+| **Mandatory guardrail** | Which conditions cannot be overridden by a normal Permit rule? | tenant isolation, revocation invariant |
 
-**Specificity không mặc nhiên là priority.** Một rule hẹp hơn không tự động thắng rule rộng hơn trừ khi engine định nghĩa như vậy. Ví dụ:
+**Specificity is not implicitly priority.** A narrower rule does not automatically beat a broader rule unless the engine defines it that way. Example:
 
 ~~~text
-Rule 1: PERMIT report:export nếu subject.id == alice  (rất cụ thể)
-Rule 2: DENY report:export nếu resource.tenantId != subject.tenantId
+Rule 1: PERMIT report:export if subject.id == alice  (very specific)
+Rule 2: DENY report:export if resource.tenantId != subject.tenantId
 ~~~
 
-Nếu lấy rule “cụ thể nhất” thắng, Alice có thể vượt ranh giới tenant, điều hoàn toàn không được chấp nhận. Cần tách tenant isolation thành guardrail hoặc áp dụng deny precedence được chứng minh đúng ở cấp tổng hợp.
+If the "most specific" rule won, Alice could cross tenant boundaries, which is completely unacceptable. Isolate tenant boundaries into a guardrail or apply proven deny precedence at the aggregation layer.
 
-**Evaluation order không đủ:** việc chạy rule sớm chỉ có ý nghĩa nếu thuật toán dừng hoặc quyết định dựa trên vị trí. Nếu evaluator thu thập tất cả các match rồi thực hiện deny-overrides, thứ tự đánh giá không nhất thiết làm thay đổi kết quả (ngoại trừ hành vi lỗi/side effects cần được thiết kế riêng).
+**Evaluation order is not enough:** running a rule early only matters if the algorithm stops or decides based on position. If the evaluator collects all matches and then applies deny-overrides, evaluation order does not necessarily change the result (aside from error behavior/side effects that must be designed separately).
 
-## 4. Ba chiến lược kết hợp rule thường gặp
+## 4. Three Common Rule-Combining Strategies
 
-Để tránh hiểu sai priority, so sánh các ngữ nghĩa có chủ đích:
+To avoid misinterpreting priority, compare intentional semantics:
 
-### 4.1. First applicable
+### 4.1. First Applicable
 
-Đánh giá rule theo thứ tự có ý nghĩa; rule đầu tiên **áp dụng** được lựa chọn. Nếu cùng tập rule được sắp theo priority giảm dần, đó là dạng **priority-first applicable**.
+Evaluates rules in a meaningful order; the first **applicable** rule is chosen. If the same rule set is sorted by descending priority, this is a **priority-first applicable** variant.
 
 ~~~text
 policy:
-  R1: priority=900, DENY nếu restricted và session chưa strong
-  R2: priority=500, PERMIT nếu FinanceExporter và có ACL
-  R3: priority=0,   DENY mọi report:export còn lại
+  R1: priority=900, DENY if restricted and session not strong
+  R2: priority=500, PERMIT if FinanceExporter and has ACL
+  R3: priority=0,   DENY all remaining report:export
 ~~~
 
-Với Alice, báo cáo restricted, session standard: R1 match ⇒ DENY. Khi session strong, R1 không match, R2 có thể PERMIT nếu ACL và tenant đúng.
+For Alice with a restricted report and standard session: R1 matches ⇒ DENY. With a strong session, R1 does not match, so R2 can PERMIT if ACL and tenant are valid.
 
-**Điểm yếu:** Nếu ai đó thêm R0 PERMIT priority=1000 cho role Admin, R1 có thể không bao giờ được xét. Khi đó deny rule trước đây không còn là “bất khả ghi đè”. Bảo vệ bắt buộc phải được xử lý ngoài tập rule thông thường hoặc có rule precedence riêng.
+**Weakness:** if someone adds R0 PERMIT priority=1000 for the Admin role, R1 may never be evaluated. The earlier deny rule is then no longer "unoverridable." Mandatory protections must sit outside ordinary rules or have separate precedence rules.
 
-### 4.2. Deny overrides
+### 4.2. Deny Overrides
 
-Nếu ít nhất một rule áp dụng kết quả DENY, hệ thống DENY theo semantics đã định. PERMIT chỉ có hiệu lực khi không có DENY thắng và thông tin đánh giá đủ xác định. **Priority số có thể chỉ để tối ưu hóa, hiển thị hoặc không được engine sử dụng để quyết định cuối cùng**.
+If at least one applicable rule returns DENY, the system returns DENY per defined semantics. PERMIT takes effect only when no winning DENY exists and evaluation information is sufficiently deterministic. **Numeric priority may serve only for optimization, display, or not be used by the engine for the final decision at all.**
 
-Lợi ích: một quy tắc chặn bắt buộc có thể bảo vệ trước PERMIT tổng quát. Hạn chế: một DENY quá rộng có thể vô hiệu nhiều PERMIT hợp lệ, tạo lỗi availability. Cũng cần làm rõ cách engine kết hợp các trạng thái INDETERMINATE.
+Benefit: a mandatory blocking rule protects against broad PERMITs. Drawback: an overly broad DENY can invalidate many legitimate PERMITs, causing availability issues. You must also specify how the engine combines INDETERMINATE states.
 
-### 4.3. Priority-first với quy tắc tie rõ ràng
+### 4.3. Priority-First with Explicit Tie Rules
 
-Đánh giá theo **nhóm priority giảm dần**. Nhóm có kết quả áp dụng đầu tiên quyết định:
+Evaluates by **descending priority groups**. The first group with an applicable outcome decides:
 
-1. Nếu trong nhóm có DENY hợp lệ ⇒ DENY.
-2. Nếu không có DENY nhưng có rule liên quan không thể đánh giá ⇒ INDETERMINATE, không rơi xuống PERMIT ở priority thấp hơn.
-3. Nếu có đúng một PERMIT hợp lệ ⇒ PERMIT cùng scope/obligations.
-4. Nếu có nhiều PERMIT xung đột về scope/obligations ⇒ từ chối cấu hình khi load hoặc trả INDETERMINATE; không tự kết hợp mở rộng quyền.
-5. Nếu không rule nào áp dụng ⇒ chuyển sang nhóm priority thấp hơn.
-6. Không nhóm nào quyết định ⇒ default deny.
+1. If the group has a valid DENY ⇒ DENY.
+2. If no DENY exists, but a relevant rule cannot be evaluated ⇒ INDETERMINATE; never fall through to lower-priority PERMITs.
+3. If there is exactly one valid PERMIT ⇒ PERMIT along with its scope/obligations.
+4. If multiple PERMITs conflict in scope/obligations ⇒ reject configuration at load time or return INDETERMINATE; never auto-merge to expand permissions.
+5. If no rule applies ⇒ move to the next lower priority group.
+6. No group decides ⇒ default deny.
 
-Đây là **thuật toán đề xuất minh họa** của bài học, không phải quy định của mọi policy language. Những policy engine khác có thể chọn deny-overrides ở mọi priority, permit-overrides, only-one-applicable hoặc thuật toán riêng.
+This is an **illustrative recommended algorithm** for this lesson, not a universal rule across all policy languages. Other policy engines may use deny-overrides across all priorities, permit-overrides, only-one-applicable, or custom algorithms.
 
-### Bảng so sánh kết quả
+### Result Comparison Table
 
-Giả sử cả hai rule match và không có guardrail riêng:
+Assume both rules match and no separate guardrail applies:
 
-| Rule A | Rule B | First-applicable ưu tiên A | Deny-overrides | Priority-first (priority B cao hơn) |
+| Rule A | Rule B | First-applicable (A first) | Deny-overrides | Priority-first (B higher priority) |
 | --- | --- | --- | --- | --- |
 | PERMIT priority 500 | DENY priority 900 | PERMIT | DENY | DENY |
 | DENY priority 500 | PERMIT priority 900 | DENY | DENY | PERMIT |
-| PERMIT priority 800 | PERMIT priority 800 nhưng scope khác | PERMIT theo thứ tự | PERMIT, scope tùy engine | Ambiguous ⇒ từ chối/INDETERMINATE |
+| PERMIT priority 800 | PERMIT priority 800, different scope | PERMIT by order | PERMIT, scope per engine | Ambiguous ⇒ deny/INDETERMINATE |
 
-Hàng thứ hai minh họa nguy cơ: nếu DENY 500 là bảo vệ bắt buộc, chiến lược priority-first có thể sai khi Permit 900 thắng. **Phải quyết định thuộc tính nào của hệ thống được phép ghi đè và điều kiện nào tuyệt đối không được ghi đè.**
+The second row highlights a hazard: if DENY 500 is a mandatory protection, a priority-first strategy can fail when Permit 900 wins. **You must decide which system properties are overridable and which conditions must never be overridden.**
 
-## 5. Quy ước priority: Thứ tự, miền giá trị và cách xử lý tie
+## 5. Priority Conventions: Ordering, Domain, and Tie Handling
 
-Trước khi viết rule, ngôn ngữ phải trả lời những câu hỏi:
+Before writing rules, the language must answer these questions:
 
-1. Số **lớn hơn** có nghĩa ưu tiên hơn hay ngược lại?
-2. Cho phép trùng priority không? Nếu có, combining trong cùng priority là gì?
-3. Rule cùng priority nhưng khác target có xung đột không?
-4. Priority có hiệu lực **trong một policy set** hay xuyên tất cả policy/tenant?
-5. Có cấp policy hierarchy nào không bị priority ở cấp con ghi đè?
-6. Thiếu field priority thì dùng mặc định gì? Có chấp nhận không?
-7. Rule có thể thay đổi priority mà không tạo version mới không?
-8. Khi cập nhật priority, kết quả đã cache có bị vô hiệu không?
+1. Does a **higher** number mean higher priority or the opposite?
+2. Are duplicate priorities allowed? If so, how do same-priority rules combine?
+3. Do rules with the same priority but different targets conflict?
+4. Does priority apply **within one policy set** or across all policies/tenants?
+5. Is there a hierarchy level that child priorities cannot override?
+6. If the priority field is omitted, what default applies? Is omission allowed?
+7. Can a rule change priority without creating a new version?
+8. When priority is updated, are cached decisions invalidated?
 
-**Quy ước minh họa của bài:** priority là số nguyên trong miền 0–1000, **giá trị cao hơn được xét trước**; priority trùng được đánh giá theo nhóm, DENY thắng trong nhóm, UNKNOWN chặn PERMIT, nhiều PERMIT xung đột được coi là cấu hình không hợp lệ. Các guardrail nền tảng nằm ngoài thứ tự ưu tiên này.
+**Illustrative convention in this lesson:** priority is an integer in 0–1000, **higher values are evaluated first**; duplicate priorities are evaluated as a group where DENY wins within the group, UNKNOWN blocks PERMIT, and multiple conflicting PERMITs are treated as invalid configuration. Foundational guardrails sit outside this priority order.
 
-Miền giá trị nên có giới hạn được validate. Không nhận chuỗi, NaN, giá trị vô cực, số thập phân hoặc overflow rồi để quá trình sort tự xử lý; những sai khác ngôn ngữ hoặc kiểu dữ liệu có thể gây kết quả khó dự đoán.
+The value range should be bounded and validated. Do not accept strings, NaN, infinity, decimals, or overflows and let sorting deal with them; cross-language or type differences can yield unpredictable results.
 
-### Không dùng thứ tự file làm tie-break ngầm
+### Never Use File Order as an Implicit Tie-Breaker
 
-Hai rule cùng priority, một DENY và một PERMIT, có thể bị đảo khi tải từ database hoặc khi formatter sắp file YAML. Nếu engine tùy thuộc thứ tự đó, quyền truy cập sẽ thay đổi mà không có thay đổi policy có ý nghĩa. Nên **cấm conflict không có quy tắc xử lý** hoặc định nghĩa tie resolution mang tính quyết định, có test.
+Two rules with the same priority—one DENY and one PERMIT—can swap order when loaded from a database or sorted by a YAML formatter. If the engine depends on that order, access rights change without any meaningful policy edit. Either **prohibit unhandled conflicts** or define deterministic, tested tie resolution.
 
-**Không chọn rule theo ruleId nhỏ nhất như một cách “giải quyết bảo mật”**, trừ khi đó là ngữ nghĩa được thiết kế và phê duyệt; ưu tiên từ điển thường không phản ánh rủi ro. ID chỉ nên dùng làm thứ tự trình bày để tạo log xác định sau khi kết quả an toàn đã được quyết định.
+**Do not pick rules by lexicographically smallest ruleId as a "security resolution"** unless that is an explicitly designed and approved semantic; lexicographic order rarely reflects risk. IDs should only order deterministic logging after a safe outcome is already decided.
 
-## 6. Ba trạng thái của predicate: True, False, Unknown
+## 6. Three Predicate States: True, False, Unknown
 
-Nhiều bug priority xuất phát từ việc code xem mọi lỗi đọc thuộc tính là false:
+Many priority bugs stem from code treating every attribute-lookup error as false:
 
 ~~~text
-R1: priority 900, DENY khi session.assurance != strong
-R2: priority 500, PERMIT khi role=FinanceExporter
+R1: priority 900, DENY if session.assurance != strong
+R2: priority 500, PERMIT if role=FinanceExporter
 ~~~
 
-Nếu session.assurance **không tồn tại do attribute provider lỗi**, không thể kết luận R1 không match rồi cho R2 PERMIT. Tùy semantics:
+If `session.assurance` **is missing because the attribute provider failed**, we cannot conclude R1 didn't match and let R2 PERMIT. Depending on semantics:
 
-- **MATCH:** target/condition đủ dữ liệu và rule áp dụng.
-- **NO_MATCH:** có đủ dữ liệu đáng tin cậy để kết luận rule không áp dụng.
-- **UNKNOWN:** dữ liệu thiếu, kiểu sai, provider lỗi hoặc predicate không đánh giá được.
+- **MATCH:** target/condition has sufficient data and the rule applies.
+- **NO_MATCH:** there is sufficient trusted data to conclude the rule does not apply.
+- **UNKNOWN:** data is missing, mistyped, provider failed, or predicate cannot be evaluated.
 
-Khi một rule priority cao có thể chặn quyền nhưng UNKNOWN, engine cần **fail closed** thay vì tự nhảy tới lower-priority PERMIT. Với rule mà selector action/resource không liên quan rõ ràng, có thể bỏ qua mà không cần truy vấn thuộc tính đắt tiền; nhưng khi selector cũng không xác định thì không được giả định NO_MATCH tùy tiện.
+When a high-priority rule that could block access is UNKNOWN, the engine must **fail closed** instead of jumping down to a lower-priority PERMIT. For rules whose action/resource selector is clearly unrelated, they can be skipped without querying expensive attributes; however, if the selector itself is undetermined, never assume NO_MATCH arbitrarily.
 
-### Ví dụ RBAC: Thiếu role và không có role là hai trường hợp khác nhau
+### RBAC Example: Missing Role vs. Not Holding Role
 
-Nếu authorization authority trả danh sách role đầy đủ, đã xác thực, kết quả “Alice không có FinanceExporter” là **false**. Nếu dịch vụ role store timeout khiến danh sách không tải được, đó là **UNKNOWN**, không phải false. Phân biệt hai tình huống giúp policy tránh fail-open cũng như tránh ghi log DENY sai nguyên nhân.
+If the authorization authority returns a complete, verified role list, "Alice does not have FinanceExporter" is **false**. If the role store times out so the list cannot load, that is **UNKNOWN**, not false. Distinguishing the two prevents fail-open bugs and avoids misreporting denials in logs.
 
-### Hiểu NOT_APPLICABLE và INDETERMINATE
+### Understanding NOT_APPLICABLE and INDETERMINATE
 
-Trong ngữ nghĩa có bốn loại decision:
+Under four-valued decision semantics:
 
-- **PERMIT:** quyền được cấp với scope/obligations xác định.
-- **DENY:** ít nhất một quy tắc/phạm vi hợp lệ từ chối.
-- **NOT_APPLICABLE:** không có rule nào áp dụng (PEP default deny).
-- **INDETERMINATE:** không thể quyết định đáng tin cậy, ví dụ thiếu thuộc tính hoặc rule malformed (PEP fail closed).
+- **PERMIT:** access granted with defined scope/obligations.
+- **DENY:** at least one valid rule/guard denies.
+- **NOT_APPLICABLE:** no rule applies (PEP defaults to deny).
+- **INDETERMINATE:** unable to decide reliably, e.g., missing attribute or malformed rule (PEP fails closed).
 
-Không biến INDETERMINATE thành NOT_APPLICABLE chỉ để tiếp tục đến một Permit khác. Đặc biệt, cache PDP response cũ không được coi là fallback cho PERMIT khi việc đánh giá priority hiện tại thất bại, trừ chính sách riêng có ranh giới chấp nhận stale permission rõ ràng.
+Never turn INDETERMINATE into NOT_APPLICABLE just to continue to another Permit. In particular, stale cached PDP responses must never serve as a fallback PERMIT when current priority evaluation fails, unless a dedicated policy defines clear stale-permission bounds.
 
-## 7. Mandatory guardrail: Những điều priority không được vượt qua
+## 7. Mandatory Guardrails: What Priority Must Not Override
 
-Một thiết kế an toàn nên chia hai tầng:
+A safe design separates two layers:
 
-1. **Tầng bất biến bắt buộc:** xác thực principal/tenant, giới hạn tenant, tài nguyên nhìn thấy, chính sách revoke, deny cấp nền tảng, những điều kiện bắt buộc theo hệ thống.
-2. **Tầng policy rules có priority:** lựa chọn PERMIT/DENY giữa các trường hợp hợp lệ trong phạm vi đã kiểm tra.
+1. **Mandatory invariant layer:** principal/tenant authentication, tenant isolation, resource visibility, revocation policies, platform-level denies, and system-wide mandatory conditions.
+2. **Prioritized policy rule layer:** choosing PERMIT/DENY among valid cases within verified boundaries.
 
 ~~~mermaid
 flowchart TD
@@ -222,54 +222,54 @@ flowchart TD
     K --> M[Execute and audit]
 ~~~
 
-Guardrail có thể bao gồm:
+Guardrails may include:
 
-- **Tenant isolation:** principal trong tenant A không được sửa hoặc đọc tài nguyên của tenant B nếu không có explicit platform-level authorization.
-- **Resource visibility:** không tìm hoặc mở rộng metadata ngoài tenant chỉ để kiểm tra một rule PERMIT.
-- **Revoked/disabled principal:** phiên hoặc grant đã thu hồi không được dùng làm căn cứ quyền.
-- **Separation of duties:** người tạo yêu cầu không tự phê duyệt nếu policy bắt buộc độc lập.
-- **Sensitive export/step-up:** không bỏ qua xác thực mạnh chỉ vì một role có Permit rộng.
-- **Fail-closed:** lỗi policy engine, thiếu dữ liệu bắt buộc hoặc policy chưa xác thực không dẫn đến quyền mặc định.
+- **Tenant isolation:** a principal in tenant A must not modify or read tenant B's resources without explicit platform-level authorization.
+- **Resource visibility:** do not look up or expose cross-tenant metadata just to evaluate a PERMIT rule.
+- **Revoked/disabled principal:** revoked sessions or grants cannot ground access.
+- **Separation of duties:** a requester must not self-approve when policy requires independence.
+- **Sensitive export/step-up:** never bypass strong authentication merely because a role holds a broad Permit.
+- **Fail-closed:** policy engine errors, missing required data, or unverified policies never yield default access.
 
-Một **platform administrator** có thể được thiết kế để thao tác xuyên tenant, nhưng đó phải là **policy và luồng cấp quyền đặc biệt, được xác thực và audit**, không phải “đặt Permit priority 9999 để thắng mọi Deny”.
+A **platform administrator** may be designed to operate across tenants, but that must be a **dedicated, authenticated, and audited policy and grant flow**, not "set Permit priority 9999 to beat every Deny."
 
-### Tránh false-positive guardrail
+### Avoiding False-Positive Guardrails
 
-Không phải mọi tài nguyên đều cần thuộc cùng tenant. Ví dụ tài nguyên chung cấp platform có thể được chia sẻ có chủ đích. Guardrail nên xác định **resource ownership model và phạm vi ủy quyền hợp lệ**, thay vì dùng điều kiện cứng không tương thích sản phẩm. Điều quan trọng là quy tắc cross-tenant exception phải được định nghĩa rõ, kiểm tra độc lập và không được vượt bằng một Permit tùy ý.
+Not every resource belongs to a single tenant. For example, platform-wide shared resources may be intentionally shared. Guardrails should express the **resource ownership model and valid delegation scopes**, rather than rigid conditions incompatible with the product. What matters is that cross-tenant exception rules are explicitly defined, independently verified, and never bypassed by an arbitrary Permit.
 
-## 8. Priority rule trong RBAC: Vai trò chồng lấp
+## 8. Priority Rules in RBAC: Overlapping Roles
 
-RBAC thường cho người dùng nhiều vai trò. Ví dụ:
+RBAC often assigns multiple roles to a user. For example:
 
-- Alice có role **Analyst** và **ExternalContractor**.
-- Analyst được xem báo cáo.
-- ExternalContractor không được export dữ liệu nhạy cảm.
-- Tenant A không được cho vai trò hợp đồng vượt ra khỏi data classification được giao.
+- Alice holds **Analyst** and **ExternalContractor** roles.
+- Analyst can view reports.
+- ExternalContractor must not export sensitive data.
+- Tenant A must not let contractor roles exceed their assigned data classification.
 
-Nếu dùng phép hợp quyền đơn giản (union of permissions), một role có thể cho quyền trong khi role khác hạn chế. Có các chiến lược:
+Under a simple union of permissions, one role may grant access while another restricts it. Strategies include:
 
-1. **Deny overrides:** mọi rule deny áp dụng đều thắng Permit trong policy set.
-2. **Priority-first:** rule deny cho contractor có priority cao hơn Permit của analyst.
-3. **ABAC constraints bắt buộc:** role cấp quyền chức năng, nhưng classification/contract status giới hạn phạm vi ở tầng guardrail.
+1. **Deny overrides:** any applicable deny rule beats Permit within the policy set.
+2. **Priority-first:** contractor deny rules carry higher priority than analyst Permits.
+3. **Mandatory ABAC constraints:** roles grant functional capabilities, while classification/contract status bounds scope in the guardrail layer.
 
-Trong những hệ thống cần ranh giới không bị ghi đè, lựa chọn thứ ba hoặc kết hợp deny-overrides rõ ràng thường dễ kiểm soát hơn việc phụ thuộc các con số priority được nhập thủ công.
+In systems requiring unoverridable boundaries, the third option or explicit deny-overrides is generally easier to govern than relying on manually entered priority numbers.
 
-| Rule | Priority | Target/condition | Effect |
+| Rule | Priority | Target/Condition | Effect |
 | --- | ---: | --- | --- |
-| R1 | 850 | report:export và subject.contractType=external | DENY |
-| R2 | 500 | report:export và subject có FinanceExporter | PERMIT với data scope |
-| R3 | 400 | report:view và subject có Analyst | PERMIT với data scope |
+| R1 | 850 | report:export and subject.contractType=external | DENY |
+| R2 | 500 | report:export and subject has FinanceExporter | PERMIT with data scope |
+| R3 | 400 | report:view and subject has Analyst | PERMIT with data scope |
 | R4 | 0 | fallback | DENY |
 
-Nếu Alice vừa external vừa FinanceExporter, R1 thắng theo ví dụ priority-first. Nhưng nếu policy khác thêm PERMIT priority=950, logic có thể bị phá. Quyền bắt buộc hạn chế external cần được bảo vệ bằng cấu trúc policy và quy trình phê duyệt, không chỉ bằng “số đủ lớn”.
+If Alice is both external and FinanceExporter, R1 wins under the priority-first example. However, if another policy adds a PERMIT priority=950, that logic can break. Mandatory restrictions on external users must be protected by policy structure and approval workflows, not merely a "big enough number."
 
-### Role hierarchy
+### Role Hierarchy
 
-Khi role Admin kế thừa quyền Editor, không mặc định cho Admin vượt mọi explicit deny hoặc ràng buộc tenant. Role hierarchy tạo tập quyền ứng viên, **không loại bỏ ABAC, ACL, obligations hay guardrails**. Một user dù có nhiều role vẫn không được thao tác resource ngoài scope nếu không có quy tắc đặc biệt hợp lệ.
+When the Admin role inherits Editor permissions, never automatically let Admin bypass all explicit denies or tenant constraints. Role hierarchies generate candidate permissions; **they do not eliminate ABAC, ACLs, obligations, or guardrails**. A user holding multiple roles still cannot touch out-of-scope resources without a valid special rule.
 
-## 9. Priority rule trong ABAC: Ngữ cảnh và thứ tự điều kiện
+## 9. Priority Rules in ABAC: Context and Condition Ordering
 
-ABAC đánh giá thuộc tính của subject, resource, action và environment. Ví dụ:
+ABAC evaluates attributes of subject, resource, action, and environment. Example:
 
 ~~~text
 subject.department == resource.department
@@ -279,63 +279,63 @@ context.time within approvedWindow
 context.authAssurance == strong
 ~~~
 
-Priority có thể dùng để xử lý ngoại lệ được phép, nhưng phải định nghĩa rõ các ràng buộc **không được ghi đè**. Ví dụ:
+Priority can handle permitted exceptions, but **unoverridable constraints** must be clearly defined. Example:
 
 ~~~text
-R1 priority 900 DENY nếu report.state == archived
-R2 priority 800 DENY nếu report.classification == restricted
-                    và context.assurance != strong
-R3 priority 600 PERMIT nếu subject.role == FinanceExporter
-                    và resource.ACL chứa subject
-                    với scope theo department được cấp
+R1 priority 900 DENY if report.state == archived
+R2 priority 800 DENY if report.classification == restricted
+                    and context.assurance != strong
+R3 priority 600 PERMIT if subject.role == FinanceExporter
+                    and resource.ACL contains subject
+                    with scope limited to granted department
 ~~~
 
-Nếu báo cáo archived, R1 DENY. Nếu chưa strong, R2 DENY. Nếu R1 và R2 đều không áp dụng, R3 chỉ cho phép khi ACL và department scope hợp lệ. Nếu context.assurance không đọc được, không bỏ R2 để đi tiếp tới R3.
+If the report is archived, R1 DENYs. If assurance is not strong, R2 DENYs. If neither R1 nor R2 applies, R3 permits only when ACL and department scope are valid. If `context.assurance` fails to load, never skip R2 to evaluate R3.
 
-### Thời gian và thứ tự
+### Time and Ordering
 
-Quy tắc “allow trong giờ làm việc” chỉ đúng nếu PDP dùng timestamp đáng tin và nếu cached Permit có **expiry không vượt mốc đổi ngữ cảnh**. Một rule priority thấp hơn không được cứu Permit cũ khi giờ làm việc đã kết thúc.
+An "allow during business hours" rule is sound only if the PDP uses a trusted timestamp and cached Permits carry an **expiry no later than the context transition point**. A lower-priority rule must not rescue a stale Permit after business hours end.
 
-### Attribute provider errors
+### Attribute Provider Errors
 
-Nếu classification không được tải, policy không được coi tài nguyên là public. Nếu purposeOfUse không rõ, không được tự suy ra “hợp lệ”. **UNKNOWN** phải đi vào thuật toán rõ ràng và fail closed ở PEP.
+If classification fails to load, the policy must not treat the resource as public. If `purposeOfUse` is unknown, never infer "valid." **UNKNOWN** must enter an explicit algorithm and fail closed at the PEP.
 
-## 10. Priority đối với ACL, ownership và quyền cấp đối tượng
+## 10. Priority for ACLs, Ownership, and Object-Level Permissions
 
-Một lỗi IDOR/BOLA thường xảy ra khi API chỉ kiểm tra quyền chức năng:
+IDOR/BOLA bugs frequently occur when an API checks only functional permissions:
 
 ~~~text
 PERMIT: subject.role == Editor => document:edit
 ~~~
 
-Trong khi đối tượng chỉ được chỉnh bởi owner hoặc người được chia sẻ quyền edit. Priority có thể giúp phối hợp các rule, nhưng không được làm mất **object-level authorization**:
+when objects may only be edited by owners or users granted edit access. Priority can help coordinate rules, but must never eliminate **object-level authorization**:
 
 ~~~text
 Mandatory:
-  target document phải nằm trong tenant/scope hợp lệ
+  target document must belong to valid tenant/scope
 
 Priority 800:
-  DENY nếu document.status == sealed
+  DENY if document.status == sealed
 
 Priority 500:
-  PERMIT document:edit nếu subject là owner
+  PERMIT document:edit if subject is owner
 
 Priority 400:
-  PERMIT document:edit nếu ACL edit cấp cho subject
+  PERMIT document:edit if edit ACL granted to subject
 
 Default:
   DENY
 ~~~
 
-**Không phải người có role Editor luôn được edit mọi document.** Một rule PERMIT dựa role chỉ an toàn khi role thực sự được policy định nghĩa là đủ quyền cho phạm vi đối tượng đó, và không vi phạm guardrail. Nếu scope dữ liệu của PERMIT chứa danh sách field cho phép, PEP phải thực thi đúng với thao tác update.
+**Having the Editor role does not mean a user can edit every document.** A role-based PERMIT rule is safe only when the policy intentionally defines that role as sufficient for that object scope and no guardrail is violated. If a PERMIT's data scope specifies allowed fields, the PEP must enforce that exact constraint on updates.
 
-### Cùng một resource nhưng nhiều action
+### Multiple Actions on the Same Resource
 
-Quyền document:view, document:edit, document:delete, document:share và document:export có thể thuộc các policy rule khác nhau. Không dùng một Permit cho view ở priority cao để suy ra quyền edit hoặc export. Action phải là thành phần chính thức trong target của rule và trong cache key.
+`document:view`, `document:edit`, `document:delete`, `document:share`, and `document:export` can belong to distinct policy rules. Never reuse a high-priority view Permit to imply edit or export access. Action must be a first-class part of rule targets and cache keys.
 
-## 11. Thiết kế một Policy DSL có priority tường minh
+## 11. Designing a Policy DSL with Explicit Priority
 
-Để hiểu trực quan, giả sử một hệ thống có **DSL tự xây dựng** với cú pháp YAML dưới đây. Đây là **ví dụ giáo dục**, không phải cú pháp chính thức của XACML, OPA/Rego, Cedar, Casbin hoặc một framework cụ thể.
+To build intuition, suppose a system uses a **custom-built DSL** with the YAML syntax below. This is an **educational example**, not official syntax of XACML, OPA/Rego, Cedar, Casbin, or any specific framework.
 
 ~~~yaml
 policyId: report-access
@@ -396,26 +396,26 @@ rules:
     reasonCode: OWNER_VIEW_GRANTED
 ~~~
 
-**Ngữ nghĩa bắt buộc phải mô tả riêng:** selector kiểm tra action trước predicate, priority số lớn xét trước, điều kiện trả MATCH/NO_MATCH/UNKNOWN, same-priority DENY thắng, PERMIT không được áp dụng nếu kết quả UNKNOWN có thể ảnh hưởng nhóm được chọn, default deny và mandatoryGuardrails được thực thi **trước** các rules.
+**Mandatory semantics that must be specified separately:** selector checks action before predicate, higher priority numbers evaluate first, conditions return MATCH/NO_MATCH/UNKNOWN, same-priority DENY wins, PERMIT cannot apply if UNKNOWN could affect the selected group, default deny applies, and `mandatoryGuardrails` run **before** rules.
 
-Không được lấy chuỗi *when* từ file rồi chạy tùy ý bằng hàm eval của ngôn ngữ lập trình. Policy loader cần **parser, type checker, whitelist thuộc tính/chức năng, giới hạn biểu thức và kiểm soát quyền xuất bản**, hoặc dùng một policy engine đã được kiểm thử phù hợp. Các hàm custom predicate phải không có side effect trái phép và phải có thời hạn thực thi tài nguyên hợp lý.
+Never take a *when* string from a file and execute it arbitrarily via a language's `eval` function. Policy loaders need a **parser, type checker, attribute/function allowlist, expression bounds, and publishing access controls**, or should rely on a vetted policy engine. Custom predicate functions must have no unauthorized side effects and must enforce reasonable execution resource limits.
 
-### Kết quả giả lập với DSL
+### Simulated DSL Results
 
-| Trường hợp | Guardrails | Nhóm priority được chọn | Kết quả |
+| Case | Guardrails | Selected Priority Group | Result |
 | --- | --- | --- | --- |
-| FinanceExporter, R17 restricted, assurance standard | Hợp lệ | 800 (DENY) | DENY, cần step-up theo policy |
-| FinanceExporter, R17 restricted, assurance strong, có ACL | Hợp lệ | 500 (PERMIT) | PERMIT, scope và audit |
-| Owner xem R17 cùng tenant | Hợp lệ | 400 (PERMIT) | PERMIT, scope và audit |
-| FinanceExporter tenant B truy cập R17 của A | Không đạt tenant-scope | Không chạy tầng rules | DENY/not visible |
-| Resource classification không xác định do lỗi | Hợp lệ ở phần đã biết | Nhóm 800 UNKNOWN | INDETERMINATE, fail closed |
-| Viewer không có role/ACL phù hợp | Hợp lệ | Không có Permit áp dụng | Default DENY |
+| FinanceExporter, R17 restricted, standard assurance | Valid | 800 (DENY) | DENY, step-up required per policy |
+| FinanceExporter, R17 restricted, strong assurance, has ACL | Valid | 500 (PERMIT) | PERMIT, scope and audit |
+| Owner views R17 in same tenant | Valid | 400 (PERMIT) | PERMIT, scope and audit |
+| Tenant B FinanceExporter accesses A's R17 | Fails tenant-scope | Rule layer skipped | DENY/not visible |
+| Resource classification unknown due to error | Valid on known parts | Group 800 UNKNOWN | INDETERMINATE, fail closed |
+| Viewer lacks matching role/ACL | Valid | No applicable Permit | Default DENY |
 
-Đặc biệt, nếu một chính sách có role platform vượt tenant được phép, guardrail phải định nghĩa **ủy quyền cross-tenant riêng** với scope rõ ràng, không chỉ thay so sánh tenant bằng một Permit có priority cao.
+In particular, if a policy permits a platform role to cross tenants, guardrails must define an **explicit cross-tenant delegation** with clear scope, rather than replacing tenant checks with a high-priority Permit.
 
-## 12. Thuật toán TypeScript cho priority-first an toàn
+## 12. Safe Priority-First Algorithm in TypeScript
 
-Ví dụ sau minh họa một engine **có ngữ nghĩa đã quyết định trước**; không nên mang nguyên vào production mà thiếu kiểm tra tính tương đương, parser, bảo vệ input, policy signatures, versioning và consistency.
+The example below illustrates an engine **with pre-decided semantics**; never copy it straight into production without equivalence verification, parsing, input protection, policy signatures, versioning, and consistency controls.
 
 ~~~typescript
 type Effect = "PERMIT" | "DENY";
@@ -447,8 +447,8 @@ type Rule = {
   action: string;
   effect: Effect;
   match: (input: RequestInput) => MatchResult;
-  // Chỉ sử dụng với rule PERMIT; scope phải đến từ policy
-  // và thuộc tính đã được xác minh, không từ client.
+  // Used only with PERMIT rules; scope must come from policy
+  // and verified attributes, never from the client.
   permittedScope?: (input: RequestInput) => DataScope | null;
   obligations?: string[];
 };
@@ -481,7 +481,7 @@ function mandatoryGuardrails(input: RequestInput):
     return "INDETERMINATE";
   }
 
-  // Giản lược: hệ thống này không hỗ trợ cross-tenant.
+  // Simplified: this system does not support cross-tenant access.
   if (input.resource.tenantId !== input.activeTenantId) {
     return "DENY";
   }
@@ -494,8 +494,8 @@ function evaluatePriorityPolicy(
   rules: Rule[],
   policyVersion: string
 ): Decision {
-  // validatePolicyAtLoad cũng phải thực thi khi policy được nạp.
-  // Hàm này được gọi trên artifact đã xác thực nguồn và phiên bản.
+  // validatePolicyAtLoad must also execute when the policy is loaded.
+  // This function is called on an artifact with verified provenance and version.
   validatePolicyAtLoad(rules);
 
   const guard = mandatoryGuardrails(input);
@@ -538,10 +538,10 @@ function evaluatePriorityPolicy(
         if (rule.effect === "DENY") matchedDeny.push(rule);
         else matchedPermit.push(rule);
       }
-      // NO_MATCH không góp quyết định.
+      // NO_MATCH does not contribute to the decision.
     }
 
-    // Quy ước tie: DENY thắng trong cùng priority.
+    // Tie rule: DENY wins within the same priority.
     if (matchedDeny.length > 0) {
       return {
         kind: "DENY",
@@ -551,7 +551,7 @@ function evaluatePriorityPolicy(
       };
     }
 
-    // Không suy diễn rằng rule lỗi đồng nghĩa NO_MATCH.
+    // Do not assume an errored rule is equivalent to NO_MATCH.
     if (hasUnknown) {
       return {
         kind: "INDETERMINATE",
@@ -603,105 +603,105 @@ function evaluatePriorityPolicy(
 }
 ~~~
 
-### Cách đọc thuật toán
+### How to Read the Algorithm
 
-- **Guardrails chạy trước**: không có tenant đáng tin thì INDETERMINATE; tenant mismatch trong mô hình không hỗ trợ cross-tenant thì DENY.
-- **Nhóm priority** được đánh giá theo số giảm dần. Không tùy thuộc vị trí ngẫu nhiên của rule trong mảng khi có xung đột.
-- Trong cùng priority, **DENY thắng**; nếu không có Deny nhưng có UNKNOWN, chặn PERMIT; nếu có nhiều PERMIT xung đột, chặn thay vì tự gộp.
-- **Scope bắt buộc** đối với PERMIT; không có scope hợp lệ thì không cấp quyền.
-- Nếu không có Permit, **default DENY**. Bản triển khai tường minh có thể trả NOT_APPLICABLE từ PDP, nhưng PEP vẫn phải chặn.
+- **Guardrails run first**: missing trusted tenant yields INDETERMINATE; tenant mismatch in a model without cross-tenant support yields DENY.
+- **Priority groups** are evaluated in descending numerical order. Conflicts never depend on accidental array positions.
+- Within the same priority, **DENY wins**; if no Deny exists yet UNKNOWN occurs, PERMIT is blocked; if multiple conflicting PERMITs match, block instead of auto-merging.
+- **Scope is mandatory** for PERMIT; without a valid scope, no permission is granted.
+- If no Permit exists, **default DENY**. An explicit implementation may return NOT_APPLICABLE from the PDP, while the PEP must still block.
 
-### Giới hạn quan trọng
+### Important Limitations
 
-1. **Code là pseudocode.** Các hàm validatePolicyAtLoad và isValidatedScope chưa có định nghĩa vì chúng phụ thuộc schema và policy của từng hệ thống. Cần validate enum, rule ID, priority integer, phạm vi, scope và độ an toàn của predicate khi load.
-2. Tính **đầy đủ ngữ cảnh** quan trọng hơn thứ tự: role/ACL/resource attributes phải được xác minh; kết quả UNKNOWN không tự biến thành NO_MATCH.
-3. **Không dùng closure rule.match từ người dùng không tin cậy**. Các rule nên được parse/compile từ DSL an toàn hoặc chạy trong policy engine có giới hạn, không thực thi mã do tenant upload tùy ý.
-4. Guardrails minh họa chưa bao gồm role revoke, platform scope, resource visibility, MFA và policy provenance; những điều này phải được bổ sung theo thiết kế thực.
-5. Nếu rule ưu tiên cao có PERMIT, engine có thể bỏ qua DENY ở nhóm thấp hơn theo định nghĩa **priority-first**. Những DENY tuyệt đối phải nằm ở guardrail/combining layer cao hơn, hoặc chuyển sang deny-overrides.
-6. **Cạnh tranh và TOCTOU:** PERMIT tại một thời điểm không đủ cho transaction nhạy cảm nếu quyền/tài nguyên thay đổi trước commit; cần kiểm tra phiên bản và tái đánh giá trong ranh giới nhất quán.
-7. Cần giới hạn thời gian và tài nguyên khi evaluation, chống các predicate đắt đỏ hoặc tạo vòng lặp. Lỗi timeout không được coi là PERMIT.
+1. **The code is pseudocode.** `validatePolicyAtLoad` and `isValidatedScope` are undefined because they depend on each system's schema and policies. Validate enums, rule IDs, integer priorities, ranges, scopes, and predicate safety at load time.
+2. **Context completeness** matters more than order: role/ACL/resource attributes must be verified; UNKNOWN results must never silently turn into NO_MATCH.
+3. **Never accept `rule.match` closures from untrusted users.** Rules should be parsed/compiled from a safe DSL or executed inside a bounded policy engine, never executing arbitrary tenant-uploaded code.
+4. Illustrative guardrails omit role revocation, platform scope, resource visibility, MFA, and policy provenance; these must be added per real design.
+5. If a high-priority rule returns PERMIT, the engine may skip lower-group DENYs by definition of **priority-first**. Absolute DENYs must sit in a higher guardrail/combining layer, or switch to deny-overrides.
+6. **Concurrency and TOCTOU:** a point-in-time PERMIT is insufficient for sensitive transactions if permissions/resources change before commit; check versions and re-evaluate within a consistency boundary.
+7. Enforce time and resource limits during evaluation to guard against expensive predicates or loops. Timeouts must never yield PERMIT.
 
-### Vì sao không dùng sort rồi return ngay?
+### Why Not Simply Sort and Return Immediately?
 
-Mẫu code dễ mắc lỗi:
+An error-prone code pattern:
 
 ~~~typescript
-// SAI nếu hệ thống chưa định nghĩa tie, UNKNOWN và guardrail.
+// WRONG if the system has not defined ties, UNKNOWN, and guardrails.
 const sorted = rules.sort((a, b) => b.priority - a.priority);
 for (const rule of sorted) {
   if (rule.match(input)) {
     return rule.effect;
   }
 }
-return "PERMIT"; // SAI: fail open.
+return "PERMIT"; // WRONG: fail open.
 ~~~
 
-Mẫu trên có thể bỏ qua ranh giới tenant, coi UNKNOWN thành false, xử lý rule cùng priority theo thứ tự mảng, bỏ scope/obligations và PERMIT khi không có rule. **Thứ tự ưu tiên không đủ để định nghĩa một bộ máy phân quyền an toàn.**
+That pattern can bypass tenant boundaries, coerce UNKNOWN to false, resolve same-priority rules by array order, drop scopes/obligations, and PERMIT when no rule applies. **Precedence order alone is not enough to define a secure authorization engine.**
 
-## 13. Linting và kiểm tra tĩnh quy tắc ưu tiên
+## 13. Linting and Static Analysis of Priority Rules
 
-Policy editor nên phát hiện xung đột **trước khi publish**. Những kiểm tra quan trọng:
+A policy editor should catch conflicts **before publish**. Important checks:
 
-| Kiểm tra | Lỗi phát hiện |
+| Check | Issue Detected |
 | --- | --- |
-| ID rule trùng | Log/audit không phân biệt được rule |
-| Priority thiếu, không nguyên, vượt miền | Thứ tự đánh giá không xác định |
-| Condition sai kiểu | So sánh subjectId với số hoặc field không tồn tại |
-| Condition không reachable | Rule không bao giờ được xét vì rule khác luôn match trước |
-| Permit che Deny nhạy cảm | Rule ưu tiên cao mở đường bypass guardrail |
-| Deny che toàn bộ Permit | Policy gây outage hoặc luôn từ chối |
-| Same-priority overlapping Permit | Scope/obligations mâu thuẫn hoặc không rõ cách gộp |
-| Permits thiếu data scope | Nguy cơ truy vấn quá rộng |
-| Permit action wildcard | Role được phép nhiều action ngoài ý định |
+| Duplicate rule ID | Logs/audits cannot distinguish rules |
+| Missing, non-integer, out-of-range priority | Non-deterministic evaluation order |
+| Mistyped condition | Comparing subjectId to number or nonexistent field |
+| Unreachable condition | Rule never evaluated because another always matches earlier |
+| Permit shadows sensitive Deny | High-priority rule opens guardrail bypass |
+| Deny shadows all Permits | Policy causes outage or always denies |
+| Same-priority overlapping Permits | Conflicting or unclear scope/obligation merging |
+| Permits missing data scope | Risk of overly broad queries |
+| Permit action wildcard | Role granted unintended actions |
 | Missing tenant/owner/ACL constraint | Cross-tenant, object-level bypass |
-| Missing default deny | Hệ thống rơi vào fail-open |
-| Rule phụ thuộc thuộc tính không có authority | Evaluation UNKNOWN hoặc chấp nhận dữ liệu client |
-| Rule context có hạn thời gian nhưng cache TTL không giới hạn | Stale Permit sau mốc policy |
+| Missing default deny | System falls into fail-open |
+| Rule relies on attribute lacking authority | Evaluation UNKNOWN or accepts client data |
+| Time-bound context rule with unbounded cache TTL | Stale Permit past policy cutoff |
 
-### Detect shadowing
+### Detecting Shadowing
 
-Ví dụ:
+Example:
 
 ~~~text
-R1 priority 900: PERMIT report:view cho mọi authenticated user
-R2 priority 500: DENY report:view nếu resource.classification=restricted
+R1 priority 900: PERMIT report:view for all authenticated users
+R2 priority 500: DENY report:view if resource.classification=restricted
 ~~~
 
-Với first-applicable, R2 có thể bị che hoàn toàn. Công cụ lint có thể cảnh báo rằng **R1 có tập match bao trùm R2** và priority cao hơn. Tuy nhiên, với biểu thức ABAC phức tạp, chứng minh tập bao hàm có thể khó hoặc không quyết định được tổng quát; nên kết hợp lint, static analysis, property-based tests và review con người.
+Under first-applicable, R2 can be completely shadowed. A linter can warn that **R1's match set subsumes R2's** with higher priority. However, for complex ABAC expressions, proving subsumption can be hard or undecidable in general; combine linting, static analysis, property-based tests, and human review.
 
-### Đánh giá xung đột bằng bảng quyết định
+### Evaluating Conflicts with a Decision Table
 
-| R1 | R2 | Kết quả theo priority-first | Việc reviewer cần hỏi |
+| R1 | R2 | Result under Priority-First | Questions for Reviewers |
 | --- | --- | --- | --- |
-| PERMIT 500 | DENY 900 | DENY | Deny có phải guardrail vĩnh viễn? |
-| DENY 500 | PERMIT 900 | PERMIT | Có chấp nhận override Deny thấp hơn không? |
-| PERMIT 500 scope D1 | PERMIT 500 scope D2 | Ambiguous, chặn | Scope nên giao hay hợp, hay cấm xung đột? |
-| UNKNOWN 900 | PERMIT 500 | INDETERMINATE | Thuộc tính nào thiếu và lấy từ authority nào? |
-| NO_MATCH 900 | PERMIT 500 | PERMIT | Đã kiểm tra đủ input cho NO_MATCH chưa? |
-| Không rule match | Fallback | DENY | Không có đường cho phép mặc định? |
+| PERMIT 500 | DENY 900 | DENY | Should Deny be a permanent guardrail? |
+| DENY 500 | PERMIT 900 | PERMIT | Is overriding the lower Deny acceptable? |
+| PERMIT 500 scope D1 | PERMIT 500 scope D2 | Ambiguous, blocked | Should scopes intersect, union, or forbid conflict? |
+| UNKNOWN 900 | PERMIT 500 | INDETERMINATE | Which attribute is missing and from which authority? |
+| NO_MATCH 900 | PERMIT 500 | PERMIT | Were inputs fully checked for NO_MATCH? |
+| No rule matches | Fallback | DENY | Is there no unintended default allow path? |
 
-Những biểu thức trực tiếp hoặc gián tiếp tạo **PERMIT rộng hơn** sau khi đổi priority cần được xem là policy change có rủi ro, đi qua review/approval và kiểm thử.
+Expressions that directly or indirectly create a **broader PERMIT** after changing priorities must be treated as high-risk policy changes undergoing review/approval and testing.
 
-## 14. Kết hợp nhiều PERMIT: Scope và nghĩa vụ không thể tùy tiện gộp
+## 14. Combining Multiple PERMITs: Scopes and Obligations Cannot Be Arbitrarily Merged
 
-Hai rule cùng priority đều có thể trả PERMIT nhưng khác dữ liệu:
+Two rules of the same priority may both return PERMIT yet differ in data:
 
 ~~~text
 R1: PERMIT report:view, scope={departments:[D1]}, fields:[date,total]
 R2: PERMIT report:view, scope={departments:[D2]}, fields:[date,customerEmail]
 ~~~
 
-Nếu engine tự **union** scope thành D1+D2 và cả customerEmail, người dùng có thể nhận quyền rộng hơn từng rule riêng lẻ. Nếu engine tự **intersection**, quyền có thể rỗng hoặc gây lỗi nghiệp vụ. Vì vậy:
+If the engine automatically **unions** scopes into D1+D2 plus `customerEmail`, the user receives broader access than either individual rule intended. If the engine automatically **intersects**, access may become empty or cause business failures. Therefore:
 
-- Với engine **first-applicable**, chỉ scope của rule được chọn có hiệu lực, nhưng phải định nghĩa thứ tự/tie.
-- Với engine **combining permits**, phải xác định phép hợp/giao scope bằng specification và kiểm thử bảo mật.
-- Với engine **cấm ambiguous permits**, trả INDETERMINATE hoặc không cho publish khi overlap không có cách giải thích.
+- In **first-applicable** engines, only the chosen rule's scope applies, but order/ties must be defined.
+- In **combining-permits** engines, define scope union/intersection via specification and security tests.
+- In engines **forbidding ambiguous permits**, return INDETERMINATE or block publishing when overlaps lack a defined resolution.
 
-**Obligations cũng phải có ngữ nghĩa kết hợp.** Một Permit yêu cầu AUDIT, Permit khác yêu cầu STEP_UP. Không được chọn Permit có ít nghĩa vụ hơn chỉ vì ưu tiên bằng nhau hoặc thứ tự mảng thuận lợi. Nếu policy quy định nghĩa vụ bắt buộc ở cấp global, chúng phải được giữ khi chọn rule. **PERMIT chưa được thực thi** cho tới khi PEP bảo đảm tất cả nghĩa vụ cần thiết của request hiện tại.
+**Obligations must also have combining semantics.** One Permit requires AUDIT; another requires STEP_UP. Never choose the Permit with fewer obligations just because priorities tie or array order is convenient. If policy mandates global obligations, preserve them when selecting any rule. **A PERMIT is not enforced** until the PEP guarantees all necessary obligations for the current request.
 
-### Ví dụ row-level và field-level authorization
+### Row-Level and Field-Level Authorization Example
 
-Một finance user có quyền xem tổng tiền của D1 nhưng không xem thông tin liên hệ. Nếu rule ưu tiên cao trả scope D1 và fields tổng tiền, PEP phải đưa scope đó vào query hoặc serializer:
+A finance user may view totals for D1 without seeing contact details. If the high-priority rule returns scope D1 and total fields, the PEP must push that scope into the query or serializer:
 
 ~~~sql
 SELECT report_id, report_date, total_amount
@@ -711,11 +711,11 @@ WHERE tenant_id = $1
   AND department_id = ANY($3);
 ~~~
 
-Giá trị tenantId và danh sách department phải lấy từ **principal/scope đã xác thực và PDP**, không nhận trực tiếp từ body như căn cứ phân quyền. Nếu không thể áp dụng scope vì query builder lỗi, không chạy truy vấn rộng hơn; cần fail closed.
+`tenantId` and the department list must come from the **verified principal/scope and PDP**, never directly from the request body as authorization grounds. If scope cannot be applied because the query builder fails, do not execute a broader query; fail closed.
 
-## 15. Priority ở nhiều tầng: Platform, tenant và policy group
+## 15. Multi-Layer Priority: Platform, Tenant, and Policy Groups
 
-Hệ thống multi-tenant thường có policy phân cấp:
+Multi-tenant systems often have hierarchical policies:
 
 ~~~text
 Platform guardrails
@@ -725,30 +725,30 @@ Platform guardrails
                 -> Context and obligations
 ~~~
 
-Đây **không nhất thiết là thứ tự chỉ cần gán số từ 1000 xuống 100**. Mỗi tầng có nhiệm vụ:
+This is **not simply an ordering achieved by assigning numbers from 1000 down to 100**. Each layer has a distinct role:
 
-- Platform quyết định những giới hạn không được vi phạm, ví dụ không lộ dữ liệu tenant khác.
-- Tenant định nghĩa role/nhóm và các quyền được platform cho phép ủy quyền.
-- Service/action policy kiểm tra quyền chức năng cụ thể.
-- Resource-level policy/ACL kiểm tra object được chọn và phạm vi hàng/cột.
-- Context và obligations đặt giới hạn theo thời điểm, thiết bị, approval và audit.
+- Platform defines non-negotiable boundaries, e.g., never leaking another tenant's data.
+- Tenant defines roles/groups and permissions permitted for delegation by the platform.
+- Service/action policy checks specific functional permissions.
+- Resource-level policy/ACL checks the target object and row/column scope.
+- Context and obligations impose limits on time, device, approvals, and auditing.
 
-Một **tenant-local priority=1000** không nên ghi đè **platform deny** chỉ vì số lớn hơn. Cần **scope và trust domain rõ ràng**, thuật toán combining giữa các policy sets được kiểm thử và quyền chỉnh sửa từng tầng bị giới hạn.
+A **tenant-local priority=1000** must not override a **platform deny** merely because its number is larger. Establish **explicit scopes and trust domains**, tested combining algorithms across policy sets, and restricted edit rights per layer.
 
-### Delegated policy administration
+### Delegated Policy Administration
 
-Tenant Admin A có thể chỉnh rule trong namespace tenant A, nhưng không được:
+Tenant Admin A may edit rules within tenant A's namespace, but must not:
 
-- Thay global combining algorithm hoặc tắt mandatory guardrail.
-- Tự cấp quyền policy:approve/publish cấp platform.
-- Thêm wildcard ảnh hưởng tenant B.
-- Dùng một priority cao để vượt kiểm soát phân tách nhiệm vụ.
+- Alter global combining algorithms or disable mandatory guardrails.
+- Grant themselves platform-level `policy:approve/publish`.
+- Add wildcards affecting tenant B.
+- Use a high priority to bypass separation-of-duties controls.
 
-Quyền **sửa priority** cũng là quyền quản trị chính sách nhạy cảm. Phải được phân quyền và audit như việc sửa effect hoặc condition, vì thay priority có thể thay đổi hàng loạt quyết định mà không thêm rule mới.
+Permission to **edit priority** is itself a sensitive policy administration privilege. It must be authorized and audited just like editing effects or conditions, because changing priorities can alter large numbers of decisions without adding a new rule.
 
-## 16. Cache, version và thời điểm thay đổi priority
+## 16. Caching, Versioning, and When Priorities Change
 
-Khi rule đang hoạt động được đổi priority từ 500 thành 950, policy **có ngữ nghĩa mới** dù target, predicate và effect không thay đổi. Mọi cache PDP decision dựa trên policy cũ cần được vô hiệu theo version/epoch đáng tin.
+When an active rule's priority changes from 500 to 950, the policy **has new semantics** even though targets, predicates, and effects are unchanged. All cached PDP decisions based on the old policy must be invalidated via a trusted version/epoch.
 
 ~~~text
 T0: policy v12
@@ -759,28 +759,28 @@ T0: policy v12
 T1: policy v13
     R1 DENY priority 900
     R2 PERMIT priority 950
-    Decision theo priority-first: PERMIT
+    Decision under priority-first: PERMIT
 ~~~
 
-Nếu PEP tiếp tục sử dụng cached response từ policy v12 hoặc ngược lại, hệ thống có thể cho kết quả không nhất quán. Cần:
+If the PEP keeps using cached responses from policy v12 or vice versa, the system produces inconsistent results. Required practices:
 
-1. **Version hóa policy artifact** cùng combining algorithm và priority values.
-2. Lưu **policyVersion, selectedRuleId, selectedPriority** với decision để audit.
-3. Đưa policy version/epoch vào cache key hoặc kiểm tra version hiện hành trước khi dùng.
-4. Định nghĩa thời điểm activation và revocation SLA trong hệ thống nhiều instance/vùng.
-5. Với hành động nhạy cảm, kiểm tra policy còn hiệu lực và quyền tại thời điểm commit, không tin PERMIT cache cũ.
+1. **Version policy artifacts** together with combining algorithms and priority values.
+2. Store **policyVersion, selectedRuleId, selectedPriority** with decisions for auditing.
+3. Include policy version/epoch in cache keys or verify the current version before use.
+4. Define activation timestamps and revocation SLAs across multi-instance/multi-region systems.
+5. For sensitive actions, verify active policy and permissions at commit time rather than trusting stale cached PERMITs.
 
-Cache poisoning, cache key thiếu tenant hoặc action, và invalidation đến trễ đều có thể làm đảo kết quả priority một cách khó nhận biết. **Policy language đúng không cứu được PEP sử dụng decision lỗi thời.**
+Cache poisoning, cache keys missing tenant or action, and delayed invalidation can silently invert priority outcomes. **A sound policy language cannot save a PEP using outdated decisions.**
 
-### Policy rollout và mixed versions
+### Policy Rollouts and Mixed Versions
 
-PDP instance A có thể đang dùng v13, instance B còn v12. Trước khi tuyên bố rollout hoàn tất, hệ thống cần xác định được những instance nào đã load version nào và chúng có được phép trả quyết định cũ cho hành động rủi ro cao không. Có thể dùng canary hoặc shadow evaluation để so sánh các kết quả, nhưng candidate chưa được approve không được dùng trực tiếp để cấp quyền production.
+PDP instance A may run v13 while instance B still runs v12. Before declaring a rollout complete, the system must know which instances loaded which version and whether they are permitted to serve old decisions for high-risk actions. Canary or shadow evaluation can compare outcomes, but unapproved candidates must never directly grant production access.
 
-## 17. Audit và khả năng giải thích quyết định Priority rule
+## 17. Auditing and Explainability of Priority Rule Decisions
 
-Khi điều tra một sự cố phân quyền, log “PERMIT” hay “DENY” đơn lẻ thường chưa đủ. Cần biết **policy phiên bản nào**, **thuật toán combining nào**, **rule nào đã quyết định**, **priority bao nhiêu** và **vì sao các giới hạn bắt buộc vẫn được giữ**.
+When investigating an authorization incident, logging "PERMIT" or "DENY" alone is usually insufficient. You need **which policy version**, **which combining algorithm**, **which rule decided**, **what priority**, and **why mandatory bounds remained intact**.
 
-Một event an toàn có thể chứa:
+A safe event might contain:
 
 ~~~json
 {
@@ -806,23 +806,23 @@ Một event an toàn có thể chứa:
 }
 ~~~
 
-Trường **selectedRuleId** có thể vắng nếu kết quả đến từ mandatory guardrail trước khi đánh giá rules; lúc đó ghi evaluationStage=TENANT_GUARDRAIL hoặc lý do tương đương. Nếu policy nhiều tầng, cần biết policy set nào được chọn, không chỉ priority số của rule bên trong.
+`selectedRuleId` may be absent if the outcome came from a mandatory guardrail prior to rule evaluation; in that case log `evaluationStage=TENANT_GUARDRAIL` or an equivalent reason. With multi-layered policies, record which policy set was selected, not only the rule's numeric priority inside.
 
-### Không ghi toàn bộ policy trace vào log đại trà
+### Never Dump Full Policy Traces into General Logs
 
-Một trace nội bộ có thể chứa danh sách roles, ACL, thuộc tính nhân viên, classification, thông tin thiết bị, rule nhạy cảm và metadata của tenant khác. Nên ghi:
+An internal trace can contain role lists, ACLs, employee attributes, classifications, device info, sensitive rules, and other tenants' metadata. Instead, record:
 
-- Mã quyết định/primary reasonCode ổn định.
-- Policy ID/version, combining algorithm/version, selected rule ID/priority và correlation IDs.
-- Tham chiếu/fingerprint của effective data scope, trạng thái nghĩa vụ bắt buộc nếu liên quan.
-- Thông tin về cache hit/miss và policy version thực thi.
-- Thời điểm, service/PEP/PDP và trạng thái kết quả nghiệp vụ riêng.
+- Stable decision / primary `reasonCode`.
+- Policy ID/version, combining algorithm/version, selected rule ID/priority, and correlation IDs.
+- Reference/fingerprint of effective data scope, status of mandatory obligations if relevant.
+- Cache hit/miss info and executed policy version.
+- Timestamp, service/PEP/PDP, and separate business outcome status.
 
-Nếu cần debug đầy đủ, dùng diagnostic trace có quyền truy cập hạn chế, giới hạn thời gian và lọc bí mật. Không ghi bearer token, cookie, OTP, secret, toàn bộ principal hoặc dữ liệu report vào audit. **Audit và quyền truy cập audit** cũng phải tuân thủ RBAC/ABAC/tenant isolation; một người dùng tenant B không được tải trace policy của tenant A.
+When full debugging is needed, use access-restricted, time-bounded diagnostic traces with secret scrubbing. Never log bearer tokens, cookies, OTPs, secrets, full principals, or report contents in audits. **Auditing and audit access** must also obey RBAC/ABAC/tenant isolation; a tenant B user must never download tenant A's policy traces.
 
-### Tách decision khỏi outcome
+### Separating Decision from Outcome
 
-Một PERMIT do rule priority=500 chưa đảm bảo report đã export thành công. Nên liên kết:
+A PERMIT from a priority=500 rule does not guarantee the report exported successfully. Correlate:
 
 ~~~text
 AUTHORIZATION_DECISION: PERMIT, selectedRule=R3, priority=500
@@ -830,148 +830,148 @@ EXPORT_JOB_CREATED: operation=export-18
 EXPORT_JOB_FAILED: reason=DATA_SOURCE_TIMEOUT
 ~~~
 
-Nếu truy vấn dữ liệu hoặc validation nghĩa vụ bị lỗi, không sửa log quyết định thành DENY giả. Dùng các sự kiện kết quả riêng, cùng requestId/operationId để truy vết.
+If data querying or obligation validation fails, never overwrite the decision log with a fake DENY. Emit separate outcome events linked by `requestId`/`operationId` for traceability.
 
-## 18. Anti-patterns khi dùng Priority rule
+## 18. Anti-Patterns When Using Priority Rules
 
-### 18.1. Dùng priority thay cho bất biến bảo mật
+### 18.1. Using Priority Instead of Security Invariants
 
-Đặt DENY cross-tenant priority=999 rồi nghĩ không thể bị vượt qua. Khi ai đó thêm PERMIT priority=1000, ranh giới bị phá. Giải pháp: mandatory guardrail hoặc combining layer không cho local Permit ghi đè.
+Setting cross-tenant DENY priority=999 and assuming it can never be bypassed. When someone adds PERMIT priority=1000, the boundary breaks. Fix: mandatory guardrails or a combining layer that local Permits cannot override.
 
-### 18.2. Xem priority lớn là quyền mạnh hơn
+### 18.2. Treating Larger Priority as Higher Privilege
 
-Priority mô tả thứ tự rule, **không phải mức độ tin cậy của người dùng**. Một role Admin không tự được bypass ACL, tenant, data classification hay state của tài nguyên chỉ vì rule có priority cao.
+Priority describes rule ordering, **not user trustworthiness**. An Admin role does not automatically bypass ACLs, tenants, data classifications, or resource states just because its rule has high priority.
 
-### 18.3. Không định nghĩa tie
+### 18.3. Leaving Ties Undefined
 
-Hai rule cùng priority, một DENY một PERMIT; engine chọn theo thứ tự trong file. Kết quả thay đổi sau khi formatter sort YAML. Giải pháp: tie rule rõ hoặc chặn cấu hình conflict khi publish.
+Two rules share a priority, one DENY and one PERMIT; the engine picks by file order. Results change when a YAML formatter sorts keys. Fix: explicit tie rules or rejecting conflicting configs at publish time.
 
-### 18.4. Xử lý UNKNOWN như false
+### 18.4. Treating UNKNOWN as False
 
-Attribute provider lỗi nên rule DENY không match, engine rơi xuống PERMIT. Giải pháp: three-valued predicate, INDETERMINATE và fail closed, kết hợp exception handling phù hợp.
+An attribute provider fails so a DENY rule does not match, and the engine falls through to PERMIT. Fix: three-valued predicates, INDETERMINATE, and fail closed, paired with proper exception handling.
 
-### 18.5. Cho priority thắng explicit deny mà không review
+### 18.5. Letting Priority Beat Explicit Deny Without Review
 
-Một PERMIT priority=950 được thêm sau review sơ sài vô hiệu DENY priority=900. Giải pháp: kiểm tra semantic diff, shadowing và yêu cầu approval tương ứng với thay đổi quyền thực tế.
+A PERMIT priority=950 added after a cursory review disables a DENY priority=900. Fix: semantic diffing, shadowing checks, and approvals proportional to the actual permission shift.
 
-### 18.6. Gộp hai Permit thành một scope rộng hơn
+### 18.6. Merging Two Permits into a Wider Scope
 
-Hai rule riêng cho D1 và D2 được union tự động dù không có chính sách gộp. Giải pháp: semantics merge đã được định nghĩa và test; mặc định chặn ambiguous scope.
+Two separate rules for D1 and D2 are automatically unioned despite no merging policy. Fix: defined and tested merge semantics; block ambiguous scopes by default.
 
-### 18.7. Bỏ obligations khi chọn rule ưu tiên cao
+### 18.7. Dropping Obligations When Picking a High-Priority Rule
 
-PERMIT có audit và step-up bắt buộc nhưng PEP chỉ xem decision=true. Giải pháp: quyết định gồm scope/obligations, PEP phải thực thi ở server cho request hiện tại.
+PERMIT requires auditing and step-up, yet the PEP checks only `decision=true`. Fix: decisions include scope/obligations, and the PEP enforces them on the server for the current request.
 
-### 18.8. Cho tenant sửa policy cấp platform
+### 18.8. Letting Tenants Edit Platform-Level Policies
 
-Tenant Admin đưa Permit trong tenant policy với priority cao hơn global Deny. Giải pháp: cấp quyền sửa policy theo namespace/trust domain; combining giữa các tầng tách biệt.
+A Tenant Admin adds a Permit in tenant policy with a higher priority than a global Deny. Fix: scope policy edit rights by namespace/trust domain; isolate combining across layers.
 
-### 18.9. Không version hóa priority
+### 18.9. Failing to Version Priorities
 
-Rule đổi priority nhưng cache PDP response vẫn giữ Permit cũ. Giải pháp: mỗi thay đổi semantic tạo policy revision; cache và audit gắn policy version.
+A rule changes priority while cached PDP responses still hold the old Permit. Fix: every semantic change produces a policy revision; caches and audits bind to policy version.
 
-### 18.10. Dùng feature flag hoặc frontend để thay enforcement
+### 18.10. Using Feature Flags or Frontend Instead of Enforcement
 
-Nút Export chỉ hiển thị cho role đúng nhưng API không kiểm tra policy; direct request vẫn export. Giải pháp: PEP tại server, kiểm tra action/resource và scope ở mọi endpoint/job.
+The Export button appears only for the right role, but the API skips policy checks; direct requests still export. Fix: server-side PEP checking action/resource and scope across all endpoints/jobs.
 
-### 18.11. Sort không ổn định hoặc kiểu dữ liệu sai
+### 18.11. Unstable Sorting or Wrong Data Types
 
-Priority là chuỗi “100”, “20” được sort từ điển hoặc chuyển đổi không nhất quán. Giải pháp: schema có kiểu số nguyên, comparator xác định, test ranh giới và không dùng default không rõ.
+Priorities as strings `"100"` and `"20"` get sorted lexicographically or coerced inconsistently. Fix: integer schema types, deterministic comparators, boundary tests, and no ambiguous defaults.
 
-### 18.12. Dùng kết quả mô phỏng như quyết định thật
+### 18.12. Treating Simulation Output as Live Decisions
 
-Candidate policy chưa được review chạy trong shadow mode rồi kết quả PERMIT của nó được đưa tới PEP. Giải pháp: phân tách rõ evaluation **shadow-only** với active policy, chỉ policy version đã được phê duyệt/kích hoạt mới được enforce.
+An unreviewed candidate policy runs in shadow mode and its PERMIT reaches the PEP. Fix: strictly separate **shadow-only** evaluation from active policies; only approved/activated policy versions are enforced.
 
-## 19. Tình huống thực hành: Thiết kế Priority rule cho SaaS nhiều tenant
+## 19. Hands-on Scenario: Designing Priority Rules for a Multi-Tenant SaaS
 
-Giả sử hệ thống có:
+Suppose the system has:
 
-| Thành phần | Mô tả |
+| Component | Description |
 | --- | --- |
-| Tenant A và B | Hai tổ chức cách ly dữ liệu |
-| Alice | FinanceExporter của A, có ACL R17, scope D1, session standard |
-| Bob | FinanceExporter của A, không có ACL trên R17 |
-| Carol | FinanceExporter của B, có quyền báo cáo tenant B, không có quyền trong A |
-| Dave | Tenant Admin A, đang yêu cầu report:delete R17 |
-| R17 | Report restricted trong A, status=active, chứa D1/D2 |
-| R18 | Report restricted trong A, status=archived |
-| Policy v12 | Highest-priority first, DENY thắng khi cùng priority, mandatory tenant guardrail |
+| Tenants A and B | Two data-isolated organizations |
+| Alice | FinanceExporter in A, has ACL for R17, scope D1, standard session |
+| Bob | FinanceExporter in A, no ACL on R17 |
+| Carol | FinanceExporter in B, report rights in tenant B, no rights in A |
+| Dave | Tenant Admin in A, requesting `report:delete` on R17 |
+| R17 | Restricted report in A, status=active, contains D1/D2 |
+| R18 | Restricted report in A, status=archived |
+| Policy v12 | Highest-priority first, DENY wins on tie, mandatory tenant guardrail |
 
-Rule áp dụng:
+Active rules:
 
 | Rule | Priority | Condition | Effect |
 | --- | ---: | --- | --- |
-| G1 | Ngoài priority | Resource phải thuộc tenant hợp lệ của principal | Guardrail DENY/INDETERMINATE |
-| R1 | 900 | report:export và report archived | DENY |
-| R2 | 800 | report:export restricted và assurance không strong | DENY |
-| R3 | 500 | report:export, FinanceExporter và ACL hợp lệ | PERMIT scope được cấp, audit |
-| R4 | 400 | report:view, owner hoặc ACL cho read | PERMIT scope được cấp |
-| R5 | 0 | Không rule khác match | DENY |
+| G1 | Outside priority | Resource must belong to principal's valid tenant | Guardrail DENY/INDETERMINATE |
+| R1 | 900 | report:export and report archived | DENY |
+| R2 | 800 | report:export restricted and assurance not strong | DENY |
+| R3 | 500 | report:export, FinanceExporter, and valid ACL | PERMIT granted scope, audit |
+| R4 | 400 | report:view, owner or read ACL | PERMIT granted scope |
+| R5 | 0 | No other rule matches | DENY |
 
-### Câu hỏi
+### Questions
 
-1. Alice dùng session standard xuất R17. Kết quả là gì và rule nào quyết định?
-2. Alice hoàn thành step-up, assurance strong và vẫn có ACL R17. Có thể export toàn bộ D1 và D2 không?
-3. Bob có role FinanceExporter nhưng không có ACL. Có được export R17 không?
-4. Carol đổi resource ID trên URL để gọi R17 của tenant A. Dù R3 có priority 500, điều gì xảy ra?
-5. Alice dùng session strong xuất R18 archived. Rule nào thắng?
-6. Thêm PERMIT priority 950 cho TenantAdmin được export mọi report. Nó có thể làm mất tác dụng của R1/R2 không?
-7. context.assurance không tải được do lỗi attribute provider. Có được bỏ R2 và xét R3 không?
-8. Thêm PERMIT priority 500 cho đúng user Alice nhưng scope D2, trong khi R3 đã PERMIT D1. Nếu cả hai match, xử lý thế nào?
-9. Dave là Tenant Admin, frontend ẩn nút report:delete nhưng API có default Permit khi không match. Lỗ hổng gì?
-10. Chỉ sửa priority của R2 từ 800 xuống 100. Có cần policy approval, version mới và cache invalidation không?
-11. Policy v13 đã phát hành nhưng một PEP đang dùng cached Permit từ v12. Nên xử lý thế nào?
-12. R3 trả PERMIT cho export nhưng audit sink bắt buộc không thể ghi sự kiện. Có được commit không?
+1. Alice uses a standard session to export R17. What is the outcome and which rule decides?
+2. Alice completes step-up to strong assurance and still has the R17 ACL. Can she export all of D1 and D2?
+3. Bob has the FinanceExporter role but no ACL. May he export R17?
+4. Carol swaps the resource ID in the URL to request A's R17. Even though R3 has priority 500, what happens?
+5. Alice uses a strong session to export archived R18. Which rule wins?
+6. A PERMIT priority 950 is added letting TenantAdmin export all reports. Could it nullify R1/R2?
+7. `context.assurance` fails to load due to an attribute provider error. Can R2 be skipped to evaluate R3?
+8. Another PERMIT priority 500 is added for Alice with scope D2, while R3 already PERMITs D1. If both match, how is it handled?
+9. Dave is Tenant Admin; the frontend hides `report:delete`, but the API defaults to Permit on no match. What is the vulnerability?
+10. Only R2's priority changes from 800 to 100. Are policy approval, a new version, and cache invalidation required?
+11. Policy v13 is released, yet a PEP still serves a cached Permit from v12. How should this be handled?
+12. R3 returns PERMIT for export, but the mandatory audit sink cannot record the event. Should it commit?
 
-### Gợi ý đáp án
+### Reference Answers
 
-1. **DENY** bởi R2 priority 800 vì restricted export chưa đủ assurance. Không được nhảy xuống R3.
-2. Có thể PERMIT theo R3 nếu mọi điều kiện khác hợp lệ, **nhưng chỉ trong effective scope D1**; step-up không tự mở rộng data scope.
-3. **Không** vì role chức năng không thay thế object ACL. Nếu không rule Permit hợp lệ, default DENY.
-4. **DENY/not visible từ G1** trước khi đánh giá priority; không được dùng role ở B để đọc resource A.
-5. **DENY từ R1 priority 900** do trạng thái archived, dù đã step-up.
-6. **Có nguy cơ**, vì priority-first có thể chọn Permit 950 trước Deny 900/800. Những điều kiện này nếu bắt buộc phải được đặt ở guardrail hoặc combining semantics ngăn override.
-7. **Không.** Đây là UNKNOWN/INDETERMINATE, phải fail closed thay vì giả định rule không match.
-8. Theo thuật toán minh họa, hai Permit cùng priority và scope khác nhau là ambiguous; trả INDETERMINATE hoặc không cho publish cho tới khi có semantics đã kiểm chứng.
-9. **Fail-open và thiếu enforcement ở server.** Không có rule match phải default deny; ẩn nút không tạo authorization.
-10. **Có.** Dù chỉ đổi số priority, ngữ nghĩa có thể thay đổi, phải review, test, version và xử lý cache.
-11. Cache cũ phải được vô hiệu/không sử dụng nếu version không đáp ứng chính sách hiện hành. Hành động nhạy cảm có thể cần fresh evaluation.
-12. Nếu tổ chức quy định export nhạy cảm cần audit bền vững trước khi commit, **không commit** khi điều kiện audit không đạt; dùng transaction/outbox hoặc giao thức tương đương.
+1. **DENY** by R2 priority 800 because restricted export lacks sufficient assurance. Never fall through to R3.
+2. Permitted under R3 if all other conditions hold, **but only within effective scope D1**; step-up does not widen data scope.
+3. **No**, functional role does not replace object ACL. Without a valid Permit rule, default DENY applies.
+4. **DENY/not visible from G1** before priority evaluation; roles in B cannot read A's resources.
+5. **DENY from R1 priority 900** due to archived state, even after step-up.
+6. **Yes, there is risk**, because priority-first can select Permit 950 ahead of Deny 900/800. If mandatory, those conditions must reside in guardrails or combining semantics forbidding overrides.
+7. **No.** This is UNKNOWN/INDETERMINATE and must fail closed instead of assuming the rule did not match.
+8. Per the illustrative algorithm, two Permits with the same priority and differing scopes are ambiguous; return INDETERMINATE or block publish until vetted merge semantics exist.
+9. **Fail-open and missing server enforcement.** Unmatched requests must default deny; hiding a button does not establish authorization.
+10. **Yes.** Changing only the priority number can alter semantics, requiring review, testing, versioning, and cache invalidation.
+11. Stale cache must be invalidated or rejected if its version fails current policy requirements. Sensitive actions may need fresh evaluation.
+12. If organizational policy requires durable auditing before commit for sensitive exports, **do not commit** when the audit condition fails; use transactions/outbox or an equivalent protocol.
 
-## 20. Ma trận kiểm thử Priority rule
+## 20. Priority Rule Test Matrix
 
-Kiểm thử nên gồm **unit test evaluator**, **policy integration test** và **API/PEP end-to-end test**. Kết quả authorization trong log chỉ là một phần; phải kiểm tra dữ liệu hoặc tác động thực tế không vượt quyền.
+Testing should cover **evaluator unit tests**, **policy integration tests**, and **API/PEP end-to-end tests**. Authorization results in logs are only part of the picture; verify actual returned data and side effects do not exceed permissions.
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected Result |
 | --- | --- |
-| PERMIT priority cao, DENY thấp trong priority-first | PERMIT nếu không vi phạm guardrail |
-| DENY priority cao, PERMIT thấp | DENY |
-| DENY và PERMIT cùng priority | DENY theo tie rule đã định |
-| Hai PERMIT cùng priority, scope khác nhau | Reject policy hoặc INDETERMINATE, không union tùy tiện |
-| Không rule match | DENY theo default deny |
-| Rule ưu tiên cao thiếu attribute bắt buộc | INDETERMINATE, không dùng lower Permit |
-| Condition trả sai type/exception | INDETERMINATE và fail closed |
-| Priority âm, NaN, string hoặc vượt giới hạn | Policy load bị từ chối |
-| Rule ID trùng | Không publish policy |
-| Cùng target nhưng hai rule bị đảo thứ tự file | Kết quả không đổi nhờ tie semantics |
-| Rule hẹp có priority thấp hơn Permit rộng | Lint/impact review phát hiện shadowing nguy hiểm |
-| Subject tenant B gọi resource tenant A | Guardrail chặn trước priority |
-| Cùng role nhưng ACL khác nhau | Không dùng Permit của người khác |
-| Role hierarchy có role rộng | Không bypass mandatory Deny/tenant |
-| Resource state archived | Rule cấm hoặc guardrail chặn theo policy |
-| Mốc thời gian/assurance thay đổi | Evaluation mới phản ánh context, không dùng cached Permit cũ |
-| PEP nhận Permit với scope D1 | Query không trả D2, field bị ẩn không lộ |
-| PEP nhận Permit có nghĩa vụ step-up/audit | Không thực thi khi nghĩa vụ chưa đạt |
-| Policy change chỉ sửa priority | Tạo version mới, review, invalidate cache |
-| Nhiều policy set platform/tenant | Tenant-local Permit không ghi đè platform guardrail |
-| PDP lỗi hoặc attribute store timeout | Fail closed và log INDETERMINATE |
-| Cache hit từ policy version cũ | Không dùng cho request không còn hợp lệ |
-| Concurrent revoke và thao tác quản trị | Kiểm tra quyền và version ở ranh giới commit phù hợp |
-| CLI/job/background endpoint bỏ qua frontend | Vẫn có PEP/authorization |
-| Request chứa tenantId/role do client tự khai | Backend dùng principal/resource đã xác minh |
-| Audit policy change | Có version, rule priority, người sửa, approval và kết quả publish |
+| High-priority PERMIT, low-priority DENY under priority-first | PERMIT if no guardrail violated |
+| High-priority DENY, low-priority PERMIT | DENY |
+| DENY and PERMIT at same priority | DENY per defined tie rule |
+| Two PERMITs at same priority, differing scopes | Reject policy or INDETERMINATE; never union arbitrarily |
+| No rule matches | DENY via default deny |
+| High-priority rule missing required attribute | INDETERMINATE; never use lower Permit |
+| Condition returns wrong type/exception | INDETERMINATE and fail closed |
+| Negative, NaN, string, or out-of-range priority | Policy load rejected |
+| Duplicate rule ID | Policy publish blocked |
+| Same target, two rules swapped in file order | Result unchanged thanks to tie semantics |
+| Narrow rule with lower priority than broad Permit | Linter/impact review flags dangerous shadowing |
+| Tenant B subject requests tenant A resource | Guardrail blocks before priority |
+| Same role, different ACLs | Never reuse another user's Permit |
+| Role hierarchy with broad role | Never bypasses mandatory Deny/tenant |
+| Resource state archived | Blocking rule or guardrail blocks per policy |
+| Time window/assurance changes | Fresh evaluation reflects context; never use stale cached Permit |
+| PEP receives Permit with scope D1 | Query never returns D2; hidden fields never leak |
+| PEP receives Permit with step-up/audit obligations | Does not execute when obligations unmet |
+| Policy change alters only priority | New version, review, cache invalidation |
+| Multiple platform/tenant policy sets | Tenant-local Permit never overrides platform guardrail |
+| PDP error or attribute store timeout | Fail closed and log INDETERMINATE |
+| Cache hit from old policy version | Never used for requests no longer valid |
+| Concurrent revocation and admin operation | Verify permissions and version at commit boundary |
+| CLI/job/background endpoint bypassing frontend | Still enforces PEP/authorization |
+| Request contains client-claimed tenantId/role | Backend uses verified principal/resource |
+| Audit of policy change | Records version, rule priority, author, approval, and publish result |
 
-### Ví dụ test TypeScript
+### TypeScript Test Examples
 
 ~~~typescript
 describe("priority policy evaluator", () => {
@@ -1036,38 +1036,38 @@ describe("priority policy evaluator", () => {
 });
 ~~~
 
-Các test trên là **mã minh họa**, phụ thuộc các fixture do dự án triển khai. Trong thực tế cần có test integration xác nhận HTTP response và dữ liệu thật; không thể chỉ dựa vào việc hàm evaluator trả DENY nếu repository vẫn trả resource của tenant khác. Với trace từ policy engine, không đưa dữ liệu nhạy cảm vào assertion output công khai.
+The tests above are **illustrative code** depending on project-implemented fixtures. In practice, add integration tests verifying actual HTTP responses and live data; you cannot rely solely on an evaluator returning DENY if a repository still returns another tenant's resource. Never put sensitive data from policy engine traces into public assertion outputs.
 
-### Property-based testing
+### Property-Based Testing
 
-Ngoài test theo trường hợp cụ thể, có thể mô tả các thuộc tính:
+Beyond case-by-case tests, properties can be expressed:
 
-- Bất kỳ hai principal khác tenant không được nhận quyền qua đối tượng của nhau nếu không có platform exception đã xác thực.
-- Với cùng policy version và cùng input đáng tin, evaluator thuần hàm phải cho kết quả như nhau.
-- Đảo thứ tự các rule **cùng priority** không được làm thay đổi quyết định nếu ngữ nghĩa tie không phụ thuộc thứ tự.
-- Bỏ một quyền khỏi subject không được vô tình mở rộng phạm vi PERMIT trừ khi policy chủ đích định nghĩa điều kiện đối nghịch và đã được review.
-- Bất kỳ giá trị context bắt buộc UNKNOWN nào ảnh hưởng một rule chặn không được chuyển sang PERMIT thấp hơn.
-- Khi thay version policy, cache decision thuộc version cũ không được được áp dụng nếu không còn hợp lệ.
+- Any two principals in different tenants must never gain permissions over each other's objects without a verified platform exception.
+- Given the same policy version and trusted inputs, a pure evaluator must always return the same result.
+- Reordering rules of **the same priority** must never alter the decision if tie semantics are order-independent.
+- Removing a permission from a subject must never accidentally widen PERMIT scope unless the policy intentionally defines an inverse condition that was reviewed.
+- Any UNKNOWN required context value affecting a blocking rule must never fall through to a lower PERMIT.
+- When the policy version changes, cached decisions from older versions must not apply if no longer valid.
 
-Property-based tests không thay thế sự hiểu biết về policy semantics. Nếu một thuộc tính như “ít role hơn ⇒ không bao giờ có nhiều quyền hơn” không đúng với nghiệp vụ (ví dụ role xung đột do SoD), cần viết bất biến có điều kiện chính xác, không ép engine tuân theo một giả định sai.
+Property-based tests do not replace understanding policy semantics. If a property like "fewer roles ⇒ never more permissions" does not hold in the domain (e.g., conflicting SoD roles), write accurate conditional invariants rather than forcing the engine to satisfy a false assumption.
 
-## 21. Checklist khi thiết kế và quản lý Priority rule
+## 21. Checklist for Designing and Governing Priority Rules
 
-- [ ] Định nghĩa rõ priority number lớn/nhỏ có nghĩa gì, miền giá trị và default.
-- [ ] Định nghĩa combining algorithm: first-applicable, deny-overrides hay priority-first và giới hạn áp dụng.
-- [ ] Có semantics rõ cho cùng priority, rule conflict, scope merge và obligations.
-- [ ] Phân biệt MATCH, NO_MATCH và UNKNOWN; không coi lỗi thuộc tính là false.
-- [ ] Default deny và fail closed khi policy không đủ thông tin để cấp quyền.
-- [ ] Đưa tenant/resource visibility, revocation và deny bắt buộc vào guardrail hoặc cơ chế không thể bị Permit tùy ý ghi đè.
-- [ ] Không dùng role hay priority thay thế ACL/ownership, data scope và kiểm tra action cụ thể.
-- [ ] Rule target/condition lấy từ subject/resource/context đáng tin cậy ở server.
-- [ ] Policy DSL có schema/type validation, parser an toàn, giới hạn tài nguyên và rule IDs duy nhất.
-- [ ] Lint phát hiện shadowing, overlap, Permit quá rộng, Deny vô hiệu và thay đổi ngữ nghĩa nguy hiểm.
-- [ ] Review/approval độc lập cho thay đổi priority, đặc biệt khi có thể mở rộng quyền, bỏ step-up hoặc ảnh hưởng tenant.
-- [ ] Policy version bao gồm priority, combining algorithm, scope, obligations và các guardrails liên quan.
-- [ ] PDP cache, multi-instance rollout và PEP có chiến lược policy version/epoch và revocation SLA.
-- [ ] PEP vẫn thi hành scope, nghĩa vụ, audit và kiểm tra quyền gần thời điểm commit khi hành động nhạy cảm.
-- [ ] Log selectedRuleId, selectedPriority, reasonCode, policyVersion và quyết định mà không lộ token hoặc dữ liệu nhạy cảm.
-- [ ] Test DENY/PERMIT/tie/UNKNOWN, cross-tenant, cross-object, context boundary, cache stale, concurrent revoke và đường bypass API/job.
+- [ ] Clearly define whether higher or lower priority numbers take precedence, value range, and defaults.
+- [ ] Define the combining algorithm: first-applicable, deny-overrides, or priority-first, and its applicability limits.
+- [ ] Specify clear semantics for equal priority, rule conflicts, scope merging, and obligations.
+- [ ] Distinguish MATCH, NO_MATCH, and UNKNOWN; never treat attribute errors as false.
+- [ ] Enforce default deny and fail closed when policy lacks sufficient info to grant access.
+- [ ] Place tenant/resource visibility, revocation, and mandatory denies in guardrails or mechanisms unoverridable by arbitrary Permits.
+- [ ] Never substitute roles or priorities for ACL/ownership, data scope, and specific action checks.
+- [ ] Draw rule targets/conditions from server-trusted subject/resource/context data.
+- [ ] Ensure the policy DSL has schema/type validation, safe parsing, resource limits, and unique rule IDs.
+- [ ] Lint for shadowing, overlaps, overly broad Permits, dead Denies, and risky semantic shifts.
+- [ ] Require independent review/approval for priority changes, especially when widening permissions, dropping step-up, or crossing tenants.
+- [ ] Version policies including priorities, combining algorithms, scopes, obligations, and guardrails.
+- [ ] Enforce policy version/epoch strategies and revocation SLAs across PDP caches, multi-instance rollouts, and PEPs.
+- [ ] Have the PEP still enforce scope, obligations, auditing, and near-commit checks for sensitive actions.
+- [ ] Log `selectedRuleId`, `selectedPriority`, `reasonCode`, `policyVersion`, and decision without exposing tokens or sensitive data.
+- [ ] Test DENY/PERMIT/tie/UNKNOWN, cross-tenant, cross-object, context boundaries, stale caches, concurrent revocations, and API/job bypasses.
 
-**Ghi nhớ:** Priority rule chỉ an toàn khi **thứ tự được định nghĩa minh bạch, thuật toán kết hợp có ngữ nghĩa xác định, dữ liệu thiếu không tạo Permit và các ranh giới bảo mật bắt buộc không thể bị một rule ưu tiên cao tùy tiện ghi đè**. Priority là một công cụ biểu diễn chính sách; quyền thực tế vẫn phải được đánh giá theo subject, action, resource và context, rồi thực thi tại PEP với đúng tenant, phạm vi dữ liệu, nghĩa vụ và phiên bản chính sách.
+**Key takeaway:** Priority rules are safe only when **precedence is transparently defined, the combining algorithm has deterministic semantics, missing data never yields Permit, and mandatory security boundaries cannot be overridden by an arbitrary high-priority rule**. Priority is a policy-expression tool; actual permissions must still be evaluated by subject, action, resource, and context, then enforced at the PEP with the right tenant, data scope, obligations, and policy version.

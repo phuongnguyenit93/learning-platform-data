@@ -1,147 +1,147 @@
-# Privilege elevation: nâng quyền có kiểm soát
+# Privilege Elevation: Controlled Raising of Privileges
 
-## 1. Từ quyền làm việc thường ngày đến quyền cho một nhiệm vụ
+## 1. From Daily Work Permissions to Task Permissions
 
-**Privilege elevation** là việc chuyển một chủ thể từ mức quyền hiện tại sang một ngữ cảnh có quyền cao hơn để thực hiện nhiệm vụ được cho phép. Trong quản lý truy cập đặc quyền, quá trình này cần xác định rõ ai được nâng quyền, để làm gì, trên tài nguyên nào, trong bao lâu và quyền được kết thúc như thế nào.
+**Privilege elevation** is transitioning a principal from its current permission level into a higher-privilege context to perform an authorized task. In privileged access management, this process must clearly define who is elevated, for what purpose, on which resources, for how long, and how permissions end.
 
-Ví dụ, kỹ sư trực vận hành thường chỉ được đọc trạng thái một dịch vụ Java trong production. Khi xử lý sự cố, người đó có thể cần khởi động lại đúng dịch vụ. Thay vì giữ quyền quản trị toàn môi trường cả ngày, kỹ sư yêu cầu một quyền tạm thời cho thao tác khởi động lại trong phạm vi cụ thể.
+For example, an on-call operations engineer normally only has permission to read the status of a Java service in production. During an incident, that person may need to restart that exact service. Instead of holding environment-wide administrative permissions all day, the engineer requests temporary permission for the restart operation within a specific scope.
 
-Nâng quyền không nhất thiết phải là trở thành `root`, quản trị viên hệ thống hoặc administrator của toàn bộ tổ chức. Chuyển từ quyền đọc sang quyền sửa một cấu hình nhạy cảm, đóng vai một principal có quyền mạnh hơn hoặc mở một phiên quản trị đều có thể là nâng quyền.
+Elevation does not have to mean becoming `root`, a system administrator, or an organization-wide administrator. Switching from read permission to editing a sensitive configuration, impersonating a stronger principal, or opening an administrative session can all constitute elevation.
 
-Chủ thể cũng không chỉ là con người. Pipeline triển khai, job bảo trì hoặc công cụ tự động có thể nhận một tập quyền bổ sung cho một execution. Khi đó cần xác minh danh tính workload, nguồn khởi chạy và phạm vi nhiệm vụ, thay vì áp dụng máy móc mọi bước xác thực tương tác của người dùng.
+Principals are also not limited to humans. Deployment pipelines, maintenance jobs, or automated tools can receive an additional permission set for a single execution. In those cases, verify the workload identity, launch source, and task scope rather than mechanically applying interactive human authentication steps.
 
-## 2. Nâng quyền hợp lệ khác với leo thang đặc quyền trái phép
+## 2. Authorized Elevation Differs from Unauthorized Privilege Escalation
 
-Trong thực tế, “privilege elevation” và “privilege escalation” đôi khi được dùng gần nghĩa. Bài này dùng **nâng quyền** để chỉ một quy trình được ủy quyền và kiểm soát. **Leo thang đặc quyền trái phép** là việc có được quyền vượt ngoài chính sách, chẳng hạn thông qua lỗ hổng hoặc cấu hình sai.
+In practice, "privilege elevation" and "privilege escalation" are sometimes used almost interchangeably. This lesson uses **privilege elevation** to denote an authorized, controlled workflow. **Unauthorized privilege escalation** is obtaining permissions beyond policy, such as by exploiting a vulnerability or misconfiguration.
 
-| Khía cạnh | Nâng quyền hợp lệ | Leo thang đặc quyền trái phép |
+| Aspect | Authorized elevation | Unauthorized privilege escalation |
 |---|---|---|
-| Cơ sở | Chính sách cho phép và điều kiện đã thỏa mãn | Vượt qua hoặc lợi dụng điểm yếu của kiểm soát |
-| Phạm vi | Hành động, tài nguyên, môi trường được xác định | Vượt ngoài phạm vi được phép |
-| Thời gian | Có vòng đời và cách kết thúc rõ ràng | Có thể cố duy trì truy cập không được phép |
-| Truy vết | Nối được yêu cầu, quyết định, phiên và thao tác | Có thể không có quyết định cấp quyền hợp lệ |
+| Basis | Policy permits and conditions are met | Bypassing or exploiting control weaknesses |
+| Scope | Actions, resources, and environments defined | Exceeds permitted scope |
+| Duration | Clear lifecycle and termination method | May attempt to maintain unauthorized persistence |
+| Traceability | Links request, decision, session, and operations | May lack any valid authorization decision |
 
-Một giao diện có nút “Activate admin” chưa chứng minh quy trình an toàn. Nếu người dùng tự nâng quyền không đúng điều kiện, chọn phạm vi tùy ý hoặc giữ quyền sau khi hết hạn, cơ chế đó vẫn có thể tạo đường leo thang trái phép.
+A UI with an "Activate admin" button does not prove the workflow is secure. If users can self-elevate without meeting conditions, choose arbitrary scopes, or keep permissions after expiration, that mechanism can still create an unauthorized escalation path.
 
-## 3. Những khái niệm cần tách riêng
+## 3. Concepts to Keep Separate
 
-### Quyền nền, điều kiện được nâng quyền và quyền đang hoạt động
+### Baseline Permissions, Eligibility, and Active Permissions
 
-**Quyền nền** là quyền chủ thể sử dụng trong hoạt động bình thường. **Eligibility** là điều kiện hoặc tư cách để yêu cầu một quyền cao hơn. **Active grant** là quyền đã được cấp và đang có hiệu lực.
+**Baseline permissions** are what a principal uses in regular operations. **Eligibility** is the condition or qualification to request a higher permission. **Active grant** is a permission that has been granted and is currently in effect.
 
-Một kỹ sư đủ điều kiện yêu cầu quyền khởi động lại dịch vụ chưa có nghĩa mọi yêu cầu restart của người đó đều phải được chấp nhận ngay. Chính sách có thể còn yêu cầu xác thực bổ sung, phê duyệt, môi trường thiết bị phù hợp hoặc kiểm tra sự cố liên quan.
+An engineer eligible to request service-restart permissions does not mean every restart request from that person must be accepted immediately. Policy may additionally require step-up authentication, approval, compliant device environment, or verification of a related incident.
 
-Eligibility cũng là một khả năng nhạy cảm. Nếu bất kỳ ai được đưa vào nhóm eligible đều tự nhận được quyền rất mạnh mà không có điều kiện khác, việc quản lý nhóm đó trở thành một phần quan trọng của ranh giới đặc quyền.
+Eligibility is also a sensitive capability. If anyone placed into an eligible group automatically receives very strong permissions without other conditions, managing that group becomes a critical part of the privilege boundary.
 
-### Xác thực bổ sung không tự cấp thêm quyền
+### Step-Up Authentication Does Not Grant Extra Permissions by Itself
 
-Step-up authentication, chẳng hạn yêu cầu một bằng chứng xác thực mạnh hơn hoặc gần thời điểm thao tác, giúp xác minh chủ thể theo mức rủi ro. Nó không tự trả lời chủ thể được phép sửa tài nguyên nào.
+Step-up authentication, such as requiring stronger authentication proof or proof close to operation time, verifies the principal commensurate with risk. It does not by itself answer which resources the principal is allowed to modify.
 
-MFA thành công không thay thế chính sách phân quyền. Tương tự, một ticket được phê duyệt không thay thế việc hệ thống đích kiểm tra quyền của yêu cầu thực tế.
+Successful MFA does not replace authorization policy. Likewise, an approved ticket does not replace the target system checking permissions on the actual request.
 
-### Just-in-time và just-enough access
+### Just-in-Time and Just-Enough Access
 
-**Just-in-time access** giới hạn việc quyền có hiệu lực vào thời điểm cần dùng. **Just-enough access** giới hạn quyền đến mức cần thiết cho nhiệm vụ. Hai yếu tố bổ sung nhau:
+**Just-in-time access** limits when permissions take effect to the time they are needed. **Just-enough access** limits permissions to the level needed for the task. The two complement each other:
 
-- Quyền toàn hệ thống trong thời gian ngắn vẫn có phạm vi thiệt hại lớn.
-- Quyền hẹp nhưng tồn tại vô thời hạn vẫn có thể trở thành quyền dư thừa.
+- System-wide permissions for a short time still carry a large blast radius.
+- Narrow permissions existing indefinitely can still become excess permissions.
 
-Nâng quyền hiệu quả cần xét cả phạm vi, thời gian và ngữ cảnh, không chỉ gắn thời hạn cho một role quản trị rộng.
+Effective elevation must examine scope, duration, and context together rather than merely attaching a timer to a broad administrative role.
 
-## 4. Một yêu cầu nâng quyền phải ràng buộc những gì?
+## 4. What Must an Elevation Request Bind?
 
-| Thành phần | Ví dụ minh họa | Ý nghĩa |
+| Component | Illustrative example | Meaning |
 |---|---|---|
-| Chủ thể | Kỹ sư có định danh ổn định hoặc principal của pipeline | Quyền chỉ dành cho đúng chủ thể được xét |
-| Nhiệm vụ | Khởi động lại dịch vụ khi xử lý sự cố | Giải thích nhu cầu, không chỉ ghi “cần admin” |
-| Hành động | Restart một dịch vụ | Giới hạn thao tác thay vì cấp cả nhóm quyền không cần thiết |
-| Tài nguyên | Dịch vụ `billing-api` trong môi trường production | Tránh nhầm môi trường hoặc mở rộng sang tài nguyên khác |
-| Khoảng hiệu lực | Một cửa sổ sử dụng đã xác định | Giới hạn thời gian được thực hiện quyền |
-| Điều kiện | Xác thực phù hợp, thiết bị, nguồn thực thi, quyết định phê duyệt | Ràng buộc ngữ cảnh sử dụng |
-| Cơ chế thực thi | Grant tạm, phiên được môi giới hoặc execution được ủy quyền | Xác định nơi thực sự áp dụng giới hạn |
-| Cơ chế kết thúc | Gỡ grant, chặn credential, kết thúc phiên theo thiết kế | Tránh quyền tiếp tục tồn tại ngoài cửa sổ |
+| Principal | Engineer with stable identifier or pipeline principal | Permissions belong only to the evaluated principal |
+| Task | Restart service during incident response | Explains the need rather than just writing "need admin" |
+| Action | Restart one service | Restricts operation instead of granting unnecessary permission groups |
+| Resource | Service `billing-api` in production | Avoids wrong environments or expanding to other resources |
+| Validity window | A defined usage window | Limits the time permissions may be exercised |
+| Conditions | Suitable auth, device, execution source, approval decision | Constrains usage context |
+| Enforcement mechanism | Temporary grant, brokered session, or delegated execution | Defines where limits are actually applied |
+| Termination mechanism | Remove grant, block credential, end session per design | Prevents permissions persisting beyond the window |
 
-Các giá trị này phải được kiểm tra phía hệ thống có thẩm quyền. Một client tự gửi `admin=true`, tự khai role hoặc sửa thời điểm hết hạn không tạo ra một quyền hợp lệ.
+These values must be validated by an authoritative system. A client sending `admin=true`, self-declaring a role, or editing an expiration timestamp does not establish a valid permission.
 
-Nếu người phê duyệt đồng ý restart một dịch vụ trong 20 phút, không được biến quyết định đó thành quyền triển khai tùy ý trên cả cluster. Con số 20 phút ở đây chỉ minh họa cho sự ràng buộc phạm vi và thời gian, không phải thời hạn chuẩn cho mọi nhiệm vụ.
+If an approver agrees to restarting one service for 20 minutes, that decision must not be turned into arbitrary deployment rights across the entire cluster. The 20-minute figure here merely illustrates binding scope and duration, not a universal deadline for every task.
 
-## 5. Quy trình nâng quyền từ yêu cầu đến thu hồi
+## 5. Elevation Workflow from Request to Revocation
 
 ```mermaid
 flowchart LR
-    A[Yêu cầu theo nhiệm vụ] --> B[Kiểm tra chủ thể và điều kiện]
-    B --> C[Quyết định theo chính sách]
-    C --> D[Cấp quyền hoặc phiên giới hạn]
-    D --> E[Thực thi và ghi nhận thao tác]
-    E --> F[Hết hạn hoặc kết thúc sớm]
-    F --> G[Thu hồi và kiểm chứng]
+    A[Task-scoped request] --> B[Check principal and conditions]
+    B --> C[Policy decision]
+    C --> D[Grant bounded permission or session]
+    D --> E[Execute and record operations]
+    E --> F[Expire or terminate early]
+    F --> G[Revoke and verify]
 ```
 
-### Bước 1: Gửi yêu cầu có phạm vi
+### Step 1: Submit a Scoped Request
 
-Yêu cầu chỉ rõ hành động, tài nguyên, môi trường, lý do và thời gian mong muốn. Một mã sự cố hoặc mã thay đổi giúp liên kết bằng chứng, nhưng bản thân chuỗi mã đó không phải quyền truy cập.
+The request specifies action, resource, environment, reason, and desired duration. An incident ID or change ID helps correlate evidence, but the ID string itself is not access permission.
 
-Nên ưu tiên các quyền hoặc thao tác đã được thiết kế phù hợp với nhiệm vụ. Nếu người dùng phải chọn một role rất rộng vì không có quyền hẹp tương ứng, đó là vấn đề thiết kế cần được nhận diện.
+Prefer permissions or operations already designed for the task. If users must select a very broad role because no corresponding narrow permission exists, that is a design gap to identify.
 
-### Bước 2: Kiểm tra danh tính và điều kiện
+### Step 2: Check Identity and Conditions
 
-Hệ thống xác minh chủ thể, eligibility và các điều kiện phù hợp với rủi ro. Với người dùng, có thể cần xác thực bổ sung. Với workload, có thể cần kiểm tra danh tính runtime, nguồn pipeline, môi trường và tham chiếu đến execution đã được cho phép.
+The system verifies the principal, eligibility, and risk-appropriate conditions. For humans, step-up authentication may be required. For workloads, checking runtime identity, pipeline source, environment, and reference to an authorized execution may be needed.
 
-Phải xử lý tình huống quyền nền hoặc tư cách thay đổi giữa lúc gửi yêu cầu và lúc kích hoạt. Một người đủ điều kiện hôm qua có thể đã chuyển nhóm hoặc bị thu hồi quyền hôm nay.
+Handle cases where baseline permissions or status change between request submission and activation. Someone eligible yesterday may have transferred teams or had permissions revoked today.
 
-### Bước 3: Đưa ra quyết định theo chính sách
+### Step 3: Make a Policy Decision
 
-Tùy mức rủi ro, một yêu cầu có thể được chính sách tự động chấp thuận, cần người có thẩm quyền phê duyệt hoặc bị từ chối. Không phải mọi nhiệm vụ đều cần một người duyệt thủ công, nhưng cơ sở cho quyết định phải rõ và có thể kiểm tra.
+Depending on risk level, a request may be auto-approved by policy, require an authorized approver, or be denied. Not every task requires manual approval, but the basis for the decision must be clear and inspectable.
 
-Đối với nhiệm vụ cần phân tách trách nhiệm, người yêu cầu không được tự phê duyệt chính yêu cầu đó. Quyền sửa policy nâng quyền và quyền quyết định ai được duyệt cũng cần kiểm soát, vì chúng có thể trở thành đường tự cấp đặc quyền.
+For tasks requiring separation of duties, the requester must not self-approve their own request. Permissions to edit elevation policies and decide who can approve also need control, as they can become paths to self-grant privilege.
 
-Nếu thay đổi tài nguyên, hành động hoặc thời gian sau khi đã được duyệt, phải đánh giá lại phần thay đổi. Không tái sử dụng một quyết định cũ cho một nhiệm vụ khác chỉ vì mã ticket không đổi.
+If resources, actions, or durations change after approval, the changes must be re-evaluated. Do not reuse an old decision for a different task merely because the ticket ID stayed the same.
 
-### Bước 4: Cấp quyền hoặc tạo phiên có ràng buộc
+### Step 4: Grant Permissions or Create a Bounded Session
 
-Hệ thống có thể tạo grant tạm, cấp credential ngắn hạn, mở phiên được môi giới hoặc khởi chạy một tác vụ giới hạn. Dù dùng mô hình nào, kết quả phải gắn với đúng chủ thể, hành động, tài nguyên và thời hạn đã được quyết định.
+The system may create a temporary grant, issue short-lived credentials, open a brokered session, or launch a bounded task. Regardless of model, the result must bind to the exact principal, action, resource, and time limit decided.
 
-Không nên chỉ trả một secret quản trị dùng chung rồi trông chờ người dùng tự hạn chế thao tác. Khi credential cho phép nhiều hành động hơn phạm vi đã duyệt, khả năng thực thi giới hạn phải được đánh giá lại.
+Do not merely hand over a shared administrative secret and hope the user self-limits their operations. Whenever credentials allow more actions than the approved scope, re-evaluate how limits are enforced.
 
-### Bước 5: Kiểm tra tại nơi thực hiện thao tác
+### Step 5: Check at the Point of Action
 
-Tài nguyên hoặc thành phần thực thi đáng tin cậy phải kiểm tra quyền của yêu cầu thật. Việc cổng nâng quyền đã đồng ý không có nghĩa mọi lời gọi tiếp theo đều hợp lệ.
+The target resource or trusted execution component must check permissions on the actual request. The elevation portal agreeing does not mean every subsequent call is valid.
 
-Ví dụ, một quyền restart không được chấp nhận cho endpoint sửa policy. Resource ID trong yêu cầu cũng phải khớp phạm vi, thay vì chỉ kiểm tra người dùng có một role “operator” chung.
+For example, a restart permission must not be accepted at a policy-editing endpoint. The resource ID in the request must also match the scope rather than checking only that the user holds a generic "operator" role.
 
-Cần xét những quyền khác đang tồn tại. Nếu người dùng vẫn có một role quản trị thường trực qua group khác, hết hạn grant tạm không làm họ mất quyền quản trị đó. Muốn giới hạn một khả năng, phải hiểu quyền hiệu lực từ tất cả các đường cấp liên quan.
+Account for other existing permissions. If a user still holds a standing administrative role through another group, expiring a temporary grant does not remove that administrative role. To constrain a capability, you must understand effective permissions across all relevant grant paths.
 
-### Bước 6: Kết thúc khi xong hoặc khi điều kiện không còn đúng
+### Step 6: End Upon Completion or When Conditions No Longer Hold
 
-Khi nhiệm vụ hoàn thành, người dùng kết thúc sớm, cửa sổ hết hạn hoặc có tín hiệu cần thu hồi, hệ thống phải thực hiện cơ chế kết thúc đã thiết kế. Không chờ người dùng tự nhớ rời group đặc quyền.
+When the task finishes, the user ends early, the window expires, or a revocation signal arrives, the system must run the designed termination mechanism. Do not rely on users remembering to remove themselves from a privileged group.
 
-Gia hạn cần được đánh giá theo chính sách. Một chuỗi gia hạn tự động không giới hạn có thể biến quyền tạm thành quyền thường trực trên thực tế.
+Extensions must be evaluated per policy. An unlimited chain of automatic renewals can turn temporary permission into standing permission in practice.
 
-### Bước 7: Kiểm chứng trạng thái sau thu hồi
+### Step 7: Verify Post-Revocation State
 
-Xác minh grant đã bị loại bỏ và chủ thể không còn thực hiện được hành động đó qua đường quyền tạm. Kiểm tra phiên, token và execution còn tồn tại theo đặc điểm của hệ thống, đồng thời đối chiếu các thao tác đã thực hiện.
+Verify the grant has been removed and the principal can no longer perform that action via the temporary permission path. Check remaining sessions, tokens, and executions according to system characteristics, and reconcile performed operations.
 
-Kết thúc yêu cầu trong giao diện là một sự kiện quản lý. Nó chưa chứng minh mọi điểm thực thi đều đã áp dụng trạng thái thu hồi.
+Closing a request in the UI is an administrative event. It does not prove every enforcement point has applied the revoked state.
 
-## 6. Nơi nâng quyền được thực thi quyết định mức kiểm soát
+## 6. Where Elevation Is Enforced Determines Control Level
 
-| Mô hình | Cách hoạt động | Điểm cần chú ý |
+| Model | How it works | Points to watch |
 |---|---|---|
-| Grant hoặc thành viên role tạm | Bổ sung quyền cho principal trong một khoảng thời gian | Độ trễ policy, cache, token và các đường quyền khác |
-| Đóng vai principal khác | Chủ thể nhận khả năng hành động dưới một danh tính có quyền mạnh hơn | Điều kiện đóng vai, quyền đích và liên kết actor với principal thực thi |
-| Phiên quản trị được môi giới | Một thành phần quản lý phiên cung cấp truy cập đến đích | Phạm vi được kiểm soát thực tế, ghi nhận và chấm dứt phiên |
-| Tác vụ hoặc lệnh được ủy quyền | Hệ thống thực hiện một hành động giới hạn thay cho người yêu cầu | Kiểm tra tham số, danh sách thao tác và quyền của bộ thực thi |
-| Nâng quyền tiến trình cục bộ | Tiến trình chạy dưới ngữ cảnh hệ điều hành mạnh hơn | Tiến trình con, handle đã mở, thao tác tồn tại sau phiên và quyền cục bộ thực tế |
+| Temporary grant or role membership | Adds permissions to a principal for a period | Policy latency, caches, tokens, and other permission paths |
+| Impersonating another principal | Principal gains ability to act under a stronger identity | Impersonation conditions, target permissions, and linking actor to executing principal |
+| Brokered administrative session | A session-management component provides access to the target | Actual controlled scope, recording, and session termination |
+| Delegated task or command | System executes a restricted action on requester's behalf | Parameter validation, operation allowlist, and executor permissions |
+| Local process elevation | Process runs under a stronger OS context | Child processes, open handles, operations surviving the session, and actual local permissions |
 
-Những mô hình này không tương đương. Một phiên có ghi hình chưa chắc đã chặn được thao tác ngoài phạm vi. Một lệnh có tên hẹp nhưng nhận tham số tùy ý có thể tạo ra khả năng rộng hơn dự kiến.
+These models are not equivalent. A recorded session does not necessarily block out-of-scope operations. A narrowly named command accepting arbitrary parameters can create broader capabilities than intended.
 
-Đặc biệt, quyền sửa mã nguồn thực thi, cấu hình triển khai hoặc danh tính runtime có thể gián tiếp cho phép hành động với quyền của workload đích. Không chỉ nhìn tên role để kết luận mức đặc quyền; cần xét những khả năng mà quyền đó tạo ra.
+In particular, permission to edit execution source code, deployment configurations, or runtime identities can indirectly allow acting with the target workload's permissions. Do not judge privilege level solely by role names; inspect the capabilities that permission creates.
 
-## 7. Ví dụ: cho phép restart một dịch vụ Java
+## 7. Example: Permitting Restart of a Java Service
 
-Giả sử kỹ sư trực vận hành có quyền xem trạng thái `billing-api` nhưng không được sửa cấu hình production. Trong một sự cố, kỹ sư cần restart đúng dịch vụ này.
+Suppose an on-call operations engineer has permission to view the status of `billing-api` but not edit production configurations. During an incident, the engineer needs to restart this exact service.
 
-Một yêu cầu có thể được mô tả như sau. Đây là mô hình minh họa, không phải schema hay API của một sản phẩm IAM cụ thể:
+A request might be described as follows. This is an illustrative model, not the schema or API of a specific IAM product:
 
 ```yaml
 request_id: elevation-example-001
@@ -152,90 +152,90 @@ resource: production/billing-api
 requested_duration_minutes: 20
 ```
 
-Hệ thống không lấy thời hạn và phạm vi client gửi làm quyết định cuối cùng. Nó kiểm tra eligibility, sự cố liên quan và điều kiện xác thực, rồi quyết định phạm vi thực tế được cấp.
+The system does not take client-submitted duration and scope as the final decision. It checks eligibility, the related incident, and authentication conditions, then determines the actual scope granted.
 
-Một bộ thực thi giới hạn có thể chỉ cung cấp thao tác restart với định danh dịch vụ được kiểm tra. Nó không cung cấp shell tùy ý, không nhận một chuỗi lệnh do client ghép và không cho sửa cấu hình IAM.
+A restricted executor might provide only the restart operation with a validated service identifier. It provides no arbitrary shell, accepts no client-assembled command string, and allows no IAM configuration edits.
 
-Giả mã dưới đây thể hiện các ràng buộc cần có; đây không phải triển khai hoàn chỉnh của bộ xác thực hoặc bộ đánh giá policy:
+The pseudocode below expresses required constraints; it is not a complete implementation of an authenticator or policy evaluator:
 
 ```text
-trước khi thực hiện restart:
-    lấy danh tính caller từ ngữ cảnh xác thực đáng tin cậy
-    tra quyết định nâng quyền bằng định danh do server quản lý
-    kiểm tra quyết định còn hiệu lực và chưa bị thu hồi
-    kiểm tra caller đúng là chủ thể được cấp
-    kiểm tra action đúng là restart_service
-    kiểm tra resource đúng là production/billing-api
-    kiểm tra các điều kiện sử dụng còn được thỏa mãn
-    kiểm tra policy hiện hành theo mô hình hệ thống
-    ghi nhận quyết định và kết quả thực thi
+before executing restart:
+    get caller identity from trusted authentication context
+    look up elevation decision using server-managed identifier
+    check decision is still valid and not revoked
+    check caller is the granted principal
+    check action is restart_service
+    check resource is production/billing-api
+    check remaining usage conditions are still satisfied
+    check current policy per system model
+    record decision and execution outcome
 ```
 
-Nếu kỹ sư gửi yêu cầu restart một dịch vụ khác, yêu cầu phải bị từ chối dù cửa sổ nâng quyền chưa hết. Nếu kỹ sư gọi endpoint sửa quyền người dùng, endpoint đó không được chấp nhận chỉ vì cùng một request ID.
+If the engineer requests restarting a different service, the request must be denied even if the elevation window has not expired. If the engineer calls a user-permission-editing endpoint, that endpoint must not accept the call merely for carrying the same request ID.
 
-Sau khi hoàn thành, quyền tạm được kết thúc. Nếu công cụ thực thi bằng một service account, audit cần nối được kỹ sư yêu cầu với execution và principal máy thực hiện restart; chỉ ghi tên service account sẽ làm mất một phần trách nhiệm.
+After completion, the temporary permission is ended. If the tool executes using a service account, audits must link the requesting engineer to the execution and machine principal performing the restart; logging only the service account name loses part of accountability.
 
-## 8. Hết hạn quyền không luôn đồng nghĩa hết khả năng truy cập
+## 8. Permission Expiration Does Not Always End Access Capability
 
-Một quyền tạm có thể tạo ra nhiều trạng thái tiếp tục tồn tại:
+A temporary permission can produce multiple states that continue to persist:
 
-- Token đã cấp chứa claim hoặc phạm vi quyền cũ.
-- Phiên quản trị hoặc kết nối dài hạn đã xác thực.
-- Tiến trình đang chạy với quyền hệ điều hành cao hơn.
-- Tác vụ nền, credential mới hoặc grant khác được tạo trong cửa sổ đặc quyền.
-- Cache của thành phần phân quyền chưa cập nhật việc thu hồi.
+- Issued tokens containing stale claims or permission scopes.
+- Authenticated administrative sessions or long-lived connections.
+- Processes running with higher OS privileges.
+- Background tasks, new credentials, or other grants created during the privilege window.
+- Authorization component caches that have not yet updated revocation.
 
-Do đó cần tách **thời hạn grant**, **thời hạn credential**, **thời hạn phiên** và **vòng đời tác động của thao tác**.
+Therefore, separate **grant lifetime**, **credential lifetime**, **session lifetime**, and **lifecycle of operational side effects**.
 
-Nếu token tự chứa còn được tài nguyên chấp nhận dựa trên chữ ký và thời hạn, việc bỏ chủ thể khỏi group chưa chắc làm token đó mất quyền ngay. Có thể cần kiểm tra trạng thái quyền hiện hành, cơ chế thu hồi hoặc thiết kế thời hạn token và phiên phù hợp với cửa sổ cho phép.
+If self-contained tokens remain accepted by resources based on signature and expiration, removing the principal from a group may not strip that token's permissions immediately. Checking current permission status, revocation mechanisms, or designing token and session lifetimes to fit the allowed window may be needed.
 
-Nếu muốn quyền chỉ dùng được đến một thời điểm xác định, phải xét cả credential được cấp gần cuối cửa sổ. Không nên cấp một token sống lâu hơn cửa sổ rồi mặc định rằng nhãn hết hạn trong cổng quản lý sẽ chặn mọi yêu cầu tiếp theo.
+If permissions must only be usable until a specific time, consider credentials issued near the end of the window. Do not issue a token outliving the window and assume an expired label in the admin portal blocks every subsequent request.
 
-Ở lớp hệ điều hành, bỏ quyền được phép nâng quyền không tự làm một tiến trình đã chạy với đặc quyền cao trở về quyền thấp. Cần quản lý phiên, tiến trình và những tác vụ tồn tại sau đó theo cơ chế thực tế. Tương tự, đóng một phiên không tự đảo ngược dữ liệu đã sửa hoặc credential đã tạo.
+At the OS layer, removing eligibility to elevate does not automatically demote an already-running high-privilege process back to low privileges. Manage sessions, processes, and surviving tasks according to actual mechanisms. Likewise, closing a session does not automatically undo modified data or created credentials.
 
-Quyền tạo tài khoản, phát hành credential dài hạn hoặc sửa policy đặc biệt nhạy cảm vì có thể tạo đường truy cập tồn tại sau khi grant tạm hết hạn. Nếu nhiệm vụ không cần những khả năng này, nên loại chúng khỏi phạm vi; nếu có cần, phải đưa trạng thái sinh ra vào kiểm chứng kết thúc.
+Permissions to create accounts, issue long-lived credentials, or edit policies are particularly sensitive because they can leave access paths surviving past temporary grant expiration. If the task does not need these capabilities, exclude them from scope; if needed, include produced states in termination verification.
 
-## 9. Xử lý lỗi, mất kết nối và trường hợp khẩn cấp
+## 9. Handling Errors, Disconnects, and Emergencies
 
-Nếu hệ thống không thể xác minh một điều kiện bắt buộc cho yêu cầu nâng quyền mới, không nên tự coi điều kiện đó đã đạt. Cách xử lý cần được định nghĩa trong chính sách, bao gồm trạng thái yêu cầu đang chờ và các phiên đã hoạt động.
+If the system cannot verify a mandatory condition for a new elevation request, it should not assume that condition is met. Handling must be defined in policy, including pending requests and active sessions.
 
-Ví dụ, timeout khi gọi bộ phê duyệt không phải bằng chứng yêu cầu đã được duyệt. Retry cũng không được tạo nhiều grant chồng nhau hoặc kéo dài cửa sổ ngoài quyết định ban đầu. Cần định danh yêu cầu, trạng thái và thao tác cấp quyền có thể đối chiếu để xử lý các lỗi một phần.
+For example, a timeout calling the approval service is not evidence the request was approved. Retries must also not create overlapping grants or extend windows beyond the original decision. Request IDs, statuses, and grant operations must be reconcilable to handle partial failures.
 
-Hệ thống thu hồi có thể gặp lỗi: grant đã hết hạn trong cổng quản lý nhưng chưa gỡ được tại đích. Trường hợp này cần cảnh báo, trạng thái chưa hoàn tất và biện pháp chặn phù hợp; không ghi “đã thu hồi” chỉ vì tác vụ cleanup đã được đưa vào hàng đợi.
+Revocation systems can fail: a grant expired in the admin portal but was not removed at the target. This case requires alerts, an incomplete state, and appropriate blocking measures; never log "revoked" merely because a cleanup job was queued.
 
-Break-glass là một quy trình khẩn cấp được chuẩn bị riêng khi đường bình thường không hoạt động. Nó cần điều kiện kích hoạt, phạm vi, người chịu trách nhiệm và audit tương ứng. Không tự chuyển mọi lỗi của quy trình nâng quyền thành một đường bỏ qua phê duyệt hoặc dùng tài khoản toàn quyền.
+Break-glass is an emergency workflow prepared separately for when normal paths fail. It needs activation conditions, scope, owners, and corresponding audits. Never turn every elevation workflow error into a path that skips approvals or uses full-privilege accounts.
 
-## 10. Audit và kiểm chứng quy trình
+## 10. Auditing and Verifying the Workflow
 
-Audit phải cho phép nối từ lý do cấp quyền đến hoạt động thực tế, rồi đến bằng chứng thu hồi.
+Audits must make it possible to trace from grant justification to actual activity, and then to revocation evidence.
 
-| Bằng chứng | Câu hỏi cần trả lời |
+| Evidence | Question to answer |
 |---|---|
-| Chủ thể, request ID và lý do | Ai cần quyền và cho nhiệm vụ nào? |
-| Điều kiện và quyết định | Vì sao hệ thống cho phép, từ chối hoặc yêu cầu bổ sung? |
-| Người phê duyệt khi áp dụng | Ai chịu trách nhiệm cho quyết định cần duyệt? |
-| Quyền, tài nguyên và thời gian thực tế được cấp | Kết quả có khớp phạm vi đã quyết định không? |
-| Principal thực thi, phiên hoặc execution ID | Hành động diễn ra dưới danh tính nào? |
-| Hành động và kết quả tại đích | Quyền đã được dùng để làm gì? |
-| Thu hồi và kiểm chứng sau đó | Khả năng truy cập có thực sự kết thúc theo thiết kế không? |
+| Principal, request ID, and reason | Who needed permissions and for which task? |
+| Conditions and decision | Why did the system allow, deny, or require more checks? |
+| Approver when applicable | Who is accountable for the decision requiring approval? |
+| Actually granted permissions, resources, and duration | Does the outcome match the decided scope? |
+| Executing principal, session, or execution ID | Under which identity did the action occur? |
+| Actions and outcomes at target | What were the permissions used to do? |
+| Revocation and subsequent verification | Did access capability genuinely end as designed? |
 
-Không ghi mật khẩu, access token hoặc khóa riêng vào audit. Có thể dùng credential ID, principal ID và tham chiếu sự kiện để đối chiếu mà không giữ bí mật.
+Do not log passwords, access tokens, or private keys in audits. Credential IDs, principal IDs, and event references can be used for reconciliation without retaining secrets.
 
-Một đợt kiểm thử có kiểm soát nên kiểm tra cả hành vi được phép và bị cấm: thiếu điều kiện thì không kích hoạt; sai tài nguyên thì bị từ chối; hết hạn thì không thực hiện được thao tác qua grant tạm; gia hạn phải tuân thủ policy; phiên cũ và lỗi cleanup được xử lý đúng.
+Controlled testing should verify both permitted and prohibited behaviors: missing conditions fail to activate; wrong resources are denied; expired grants cannot perform operations; extensions obey policy; stale sessions and cleanup failures are handled properly.
 
-Nên theo dõi những dấu hiệu như yêu cầu tự phê duyệt không hợp lệ, nhiều lần gia hạn liên tiếp, cấp quyền quá rộng so với nhiệm vụ, hoạt động ngoài cửa sổ và thu hồi thất bại. Việc không thấy log truy cập sau hết hạn chỉ có ý nghĩa khi biết nguồn log bao phủ các đường truy cập cần kiểm tra.
+Watch for indicators such as invalid self-approval attempts, repeated consecutive extensions, overly broad grants relative to tasks, out-of-window activity, and failed revocations. Absence of post-expiration access logs is meaningful only when log sources cover the access paths being checked.
 
-## 11. Những thiết kế thường làm mất ý nghĩa của nâng quyền
+## 11. Designs That Commonly Defeat Elevation's Purpose
 
-| Thiết kế sai | Hậu quả | Hướng điều chỉnh |
+| Flawed design | Consequence | Adjustment approach |
 |---|---|---|
-| Có quyền admin thường trực rồi thêm một nút nâng quyền | Nút không giới hạn được quyền hiệu lực đang có | Kiểm kê và thu hẹp các đường đặc quyền thường trực |
-| MFA thành công là cho mọi quyền | Nhầm xác thực với phân quyền | Đánh giá hành động, tài nguyên và điều kiện riêng |
-| Phê duyệt bằng ticket nhưng tài nguyên không kiểm tra | Quy trình chỉ tồn tại trên giấy | Ràng buộc quyết định vào cơ chế thực thi đáng tin cậy |
-| Role hẹp theo tên nhưng cho sửa code hoặc IAM | Tạo khả năng mạnh hơn phạm vi dự kiến | Đánh giá quyền gián tiếp và tác động sau thao tác |
-| Hết hạn grant nhưng bỏ qua token, phiên và tiến trình | Đặc quyền có thể tiếp tục được sử dụng | Thiết kế kết thúc cho từng lớp trạng thái |
-| Gia hạn tự động không giới hạn | Quyền tạm trở thành thường trực | Đánh giá lại nhu cầu, điều kiện và tổng thời gian |
-| Chỉ ghi principal dùng chung ở đích | Khó xác định người yêu cầu và execution | Liên kết actor, quyết định, phiên và hành động |
-| Lỗi policy thì tự dùng tài khoản khẩn cấp | Tạo đường nâng quyền không kiểm soát | Giữ quy trình khẩn cấp riêng với điều kiện rõ ràng |
+| Standing admin permissions with an elevation button added | Button does not constrain existing effective permissions | Inventory and narrow standing privileged paths |
+| Successful MFA grants everything | Confuses authentication with authorization | Evaluate actions, resources, and conditions separately |
+| Ticket approval ignored by resources | Process exists only on paper | Bind decisions to trusted enforcement mechanisms |
+| Narrowly named role allowing code or IAM edits | Creates capabilities broader than intended | Assess indirect permissions and post-action impacts |
+| Expiring grant while ignoring tokens, sessions, and processes | Privileges can continue being used | Design termination for each state layer |
+| Unlimited automatic renewals | Temporary permissions become standing | Re-evaluate need, conditions, and total duration |
+| Logging only shared principal at target | Difficult to identify requester and execution | Correlate actor, decision, session, and action |
+| Policy failure leads to self-using emergency accounts | Creates uncontrolled elevation path | Keep emergency process separate with clear criteria |
 
-Privilege elevation giúp giảm thời gian và phạm vi đặc quyền chỉ khi quyền được ràng buộc vào nhiệm vụ, thực thi ở đúng nơi và kết thúc có kiểm chứng. Yêu cầu, xác thực, phê duyệt, grant và phiên là những thành phần khác nhau; quản lý được mối liên hệ giữa chúng mới biến nâng quyền thành một kiểm soát IAM có tác dụng.
+Privilege elevation reduces duration and scope of privileges only when permissions are bound to tasks, enforced at the right places, and verifiably terminated. Requests, authentication, approvals, grants, and sessions are distinct components; managing the links between them is what turns elevation into an effective IAM control.

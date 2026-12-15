@@ -1,312 +1,312 @@
-# Recovery evidence privacy — Bảo vệ quyền riêng tư của bằng chứng khôi phục
+# Recovery evidence privacy — Protecting the privacy of recovery evidence
 
-## 1. Bằng chứng khôi phục tạo ra một ranh giới dữ liệu nhạy cảm
+## 1. Recovery evidence creates a sensitive data boundary
 
-Khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, hệ thống cần bằng chứng để quyết định có trao lại quyền kiểm soát tài khoản hay không. Bằng chứng có thể là kết quả xác minh một phương thức đã đăng ký, recovery code, lịch sử bảo mật hoặc tài liệu được cung cấp trong một quy trình xác minh riêng.
+When a user loses their password, MFA, passkey, or authentication device, the system needs evidence to decide whether to restore control of the account. Evidence can be the verification result of a registered method, a recovery code, security history, or documents provided in a separate verification workflow.
 
-**Recovery evidence privacy** là việc giới hạn cách thu thập, sử dụng, truy cập, chia sẻ và lưu giữ những dữ liệu này theo mục đích khôi phục tài khoản.
+**Recovery evidence privacy** is limiting how this data is collected, used, accessed, shared, and retained for the purpose of account recovery.
 
-Một luồng khôi phục có thể chống chiếm đoạt tốt nhưng vẫn làm lộ thông tin nếu:
+A recovery flow can defend well against account takeover yet still leak information if:
 
-- Nhân viên hỗ trợ nhận ảnh giấy tờ qua email rồi chuyển tiếp cho nhiều người.
-- Token hoặc recovery code xuất hiện trong log.
-- Một liên kết đính kèm cho phép tải tài liệu mà không kiểm tra người truy cập.
-- Tài liệu được giữ vô thời hạn sau khi vụ việc đã kết thúc.
-- Dữ liệu vốn chỉ để khôi phục được đưa sang phân tích hành vi hoặc mục đích khác.
+- Support staff receive photos of ID documents via email and forward them to multiple people.
+- Tokens or recovery codes appear in logs.
+- An attachment link allows downloading documents without checking the accessor.
+- Documents are retained indefinitely after the case has closed.
+- Data collected solely for recovery is routed into behavioral analytics or other purposes.
 
-Mục tiêu là thu được bằng chứng đủ cho quyết định an toàn trong khi giảm dữ liệu nhạy cảm phải đi qua và tồn tại trong hệ thống. Không nên thu thập càng nhiều càng tốt chỉ vì người dùng đang cần lấy lại tài khoản.
+The goal is to obtain evidence sufficient for a safe decision while minimizing sensitive data passing through and persisting in the system. You should not collect as much as possible just because a user needs to regain access to their account.
 
-## 2. Phân biệt bằng chứng, bí mật và kết quả xác minh
+## 2. Distinguishing evidence, secrets, and verification results
 
-Ba khái niệm này thường bị trộn lẫn:
+These three concepts are often conflated:
 
-| Loại dữ liệu | Ví dụ | Cách xử lý theo mục đích |
+| Data type | Example | Purpose-based handling |
 | --- | --- | --- |
-| Bí mật dùng để chứng minh quyền kiểm soát | Recovery code, token khôi phục | Chỉ tiếp nhận qua luồng chuyên dụng, kiểm tra và xử lý vòng đời bí mật |
-| Dữ liệu hoặc tài liệu làm bằng chứng | Tài liệu định danh trong một luồng xác minh cụ thể | Hạn chế nội dung, người đọc, bản sao và thời gian lưu |
-| Kết quả xác minh | Một phương thức đủ điều kiện đã được xác minh lúc nào, cho giao dịch nào | Lưu kết quả tối thiểu cần cho quyết định và truy vết |
+| Secret used to prove control | Recovery code, recovery token | Accept only via dedicated flows, verify, and manage secret lifecycle |
+| Data or documents serving as evidence | Identity documents in a specific verification flow | Restrict content, readers, copies, and retention period |
+| Verification result | Which eligible method was verified, when, and for which transaction | Store minimal results needed for decisions and traceability |
 
-### 2.1. Không biến bí mật thành tài liệu hỗ trợ
+### 2.1. Do not turn secrets into support documents
 
-Người dùng có thể cần nhập recovery code vào giao diện chuyên dụng để máy chủ xác minh. Điều đó không có nghĩa họ nên gửi code vào hội thoại hỗ trợ, ảnh chụp màn hình hoặc tệp đính kèm.
+Users may need to enter a recovery code into a dedicated interface for server verification. That does not mean they should send the code in a support chat, screenshot, or attachment.
 
-Tương tự:
+Similarly:
 
-- Passkey được sử dụng qua cơ chế chứng minh quyền kiểm soát; ứng dụng không cần người dùng xuất hoặc gửi khóa riêng.
-- Một thử thách MFA nên được xử lý trong luồng được thiết kế cho nó, thay vì nhân viên yêu cầu người dùng đọc mã rồi ghi vào ghi chú.
-- Token khôi phục không phải một định danh thông thường để sao chép vào báo cáo sự cố.
+- Passkeys are used through a proof-of-possession mechanism; the application does not need users to export or send private keys.
+- An MFA challenge should be handled in its dedicated flow, rather than an agent asking the user to read the code aloud and writing it into notes.
+- A recovery token is not an ordinary identifier to copy into an incident report.
 
-Trong thiết kế, cần phân biệt nơi máy chủ được phép xử lý bí mật với nơi con người được phép xem bằng chứng. Hai quyền này không tự động đi cùng nhau.
+In design, distinguish where the server is allowed to process secrets from where humans are allowed to view evidence. Those two permissions do not automatically go together.
 
-### 2.2. Ưu tiên kết quả đủ dùng thay vì bản sao đầy đủ
+### 2.2. Prefer sufficient results over full copies
 
-Nếu quyết định chỉ cần biết “người yêu cầu đã hoàn thành thử thách bằng phương thức đã đăng ký trước sự cố”, thường không cần đưa toàn bộ nội dung trao đổi hoặc bí mật của thử thách vào hồ sơ xét duyệt.
+If the decision only needs to know "the requester completed a challenge using a method registered before the incident", it is usually unnecessary to put the full exchange content or challenge secret into the review record.
 
-Một kết quả có phạm vi có thể gồm:
+A scoped result might include:
 
 ```text
 recoveryCaseRef: case-123
 evidenceKind: PREEXISTING_AUTHENTICATOR
 verificationState: VERIFIED
-verifiedAt: thời điểm máy chủ
-validUntil: thời hạn sử dụng kết quả
+verifiedAt: server timestamp
+validUntil: result validity expiration
 allowedPurpose: REPLACE_LOST_MFA
-verificationRef: tham chiếu nội bộ
+verificationRef: internal reference
 ```
 
-Đây là mô tả minh họa, không phải schema bắt buộc. Kết quả vẫn là dữ liệu nhạy cảm: nó có thể tiết lộ cấu hình bảo mật và khả năng khôi phục của tài khoản.
+This is an illustrative description, not a mandatory schema. The result is still sensitive data: it can reveal security configuration and the account's recoverability.
 
-Một cờ `VERIFIED` cũng không đủ nếu thiếu ngữ cảnh. Kết quả phải gắn với đối tượng, mục đích, thời hạn và bằng chứng thực sự đã được xác minh, tránh tái sử dụng cho một thao tác khác.
+A `VERIFIED` flag is also insufficient without context. The result must be bound to the subject, purpose, expiration, and the evidence actually verified, avoiding reuse for another operation.
 
-## 3. Thu thập tối thiểu theo từng nhánh khôi phục
+## 3. Minimal collection per recovery branch
 
-### 3.1. Bắt đầu từ quyết định cần đưa ra
+### 3.1. Start from the decision that needs to be made
 
-Trước khi thêm một trường vào biểu mẫu, cần trả lời:
+Before adding a field to a form, answer:
 
-1. Trường đó chứng minh điều gì?
-2. Điều đó có cần cho thao tác đang được yêu cầu không?
-3. Có thể dùng bằng chứng ít nhạy cảm hơn nhưng vẫn đủ sức xác minh không?
-4. Ai cần đọc dữ liệu, trong bao lâu?
-5. Nếu không thu thập trường đó thì quyết định an toàn nào không thể thực hiện?
+1. What does that field prove?
+2. Is that needed for the requested action?
+3. Can less sensitive evidence be used that still provides sufficient verification strength?
+4. Who needs to read the data, and for how long?
+5. If that field is not collected, which security decision cannot be made?
 
-Ví dụ, khi người dùng còn một passkey đủ điều kiện để xác minh theo chính sách, yêu cầu thêm ảnh giấy tờ chỉ vì có quy trình tải ảnh sẵn có thể tạo dữ liệu nhạy cảm không cần thiết.
+For example, when a user still has an eligible passkey to verify per policy, requiring a photo ID just because an upload workflow exists can create unnecessary sensitive data.
 
-Ngược lại, tối thiểu hóa dữ liệu không có nghĩa bỏ qua bằng chứng bắt buộc hoặc hạ mức xác minh. Mục tiêu là loại dữ liệu không giúp ích cho quyết định, đồng thời giữ đủ căn cứ an toàn.
+Conversely, data minimization does not mean skipping mandatory evidence or lowering verification assurance. The goal is to eliminate data that does not aid the decision while keeping sufficient security grounds.
 
-### 3.2. Không biến mọi phương thức thành yêu cầu mặc định
+### 3.2. Do not turn every method into a default requirement
 
-Một biểu mẫu duy nhất yêu cầu email, số điện thoại, địa chỉ nhà, ngày sinh, ảnh giấy tờ và ảnh khuôn mặt cho mọi tình huống có thể thu thập nhiều hơn nhu cầu thực tế.
+A single form asking for email, phone number, home address, date of birth, ID document photo, and facial photo for every scenario may collect more than actually needed.
 
-Nên thiết kế theo nhánh:
+Design by branch:
 
-- Còn phương thức đã đăng ký phù hợp: xác minh qua phương thức đó.
-- Còn recovery code đủ điều kiện: dùng luồng code chuyên dụng.
-- Không còn phương thức phù hợp: chuyển sang một quy trình xác minh khác đã được thiết kế.
-- Không đủ bằng chứng: giữ hoặc từ chối giao dịch theo chính sách, thay vì liên tục yêu cầu người dùng gửi thêm thông tin tùy ý.
+- Eligible registered method available: verify via that method.
+- Eligible recovery code available: use the dedicated code flow.
+- No suitable method remaining: route to another designed verification workflow.
+- Insufficient evidence: hold or reject the transaction per policy, rather than repeatedly asking the user to send arbitrary extra information.
 
-Một tài liệu có chứa tên và ảnh không tự chứng minh quyền sở hữu tài khoản. Thu thập tài liệu nhạy cảm chỉ có giá trị khi quy trình giải thích được cách nó hỗ trợ xác minh và giới hạn của nó.
+A document containing a name and photo does not automatically prove account ownership. Collecting sensitive documents is only valuable when the workflow can explain how it supports verification and its limitations.
 
-### 3.3. Hướng dẫn rõ phần nào cần và phần nào không cần
+### 3.3. Clearly guide what is needed and what is not
 
-Nếu một nhánh thực sự cần tài liệu, giao diện nên giải thích mục đích, nội dung cần cung cấp, người có thể xử lý và vòng đời dự kiến.
+If a branch genuinely requires documents, the interface should explain the purpose, required content, who may process it, and the expected lifecycle.
 
-Có thể cho phép che phần không cần thiết khi điều đó không làm mất giá trị xác minh. Không hướng dẫn che một trường mà bộ xác minh lại âm thầm yêu cầu đọc, khiến người dùng phải gửi đi gửi lại nhiều bản.
+Allow redacting unnecessary parts when doing so does not invalidate verification. Do not instruct users to mask a field that the verifier silently requires reading, forcing users to resubmit multiple copies.
 
-Ảnh có thể chứa dữ liệu phụ: tài liệu khác trong nền, thông tin thành viên gia đình hoặc metadata không liên quan. Cần giới hạn những dữ liệu này theo mục đích. Nếu phải tạo bản đã loại thông tin phụ, bản gốc và bản dẫn xuất cần có quyền truy cập, liên kết và thời hạn rõ ràng.
+Photos can contain incidental data: other documents in the background, family member information, or unrelated metadata. Such data needs to be restricted by purpose. If a redacted derivative must be created, the original and derived copies need clear access rights, linkage, and expiration.
 
-## 4. Chia dữ liệu theo vai trò và khả năng truy cập
+## 4. Partitioning data by role and access capability
 
-Không phải ai làm việc trên hồ sơ khôi phục cũng cần xem cùng một lượng dữ liệu.
+Not everyone working on a recovery case needs to view the same amount of data.
 
-| Thành phần hoặc vai trò | Dữ liệu có thể cần | Giới hạn nên thể hiện trong thiết kế |
+| Component or role | Data that may be needed | Limits to reflect in design |
 | --- | --- | --- |
-| Bộ xác minh tự động | Dữ liệu cần cho thử thách hoặc kiểm tra được chỉ định | Không phát tán dữ liệu thô sang log và công cụ phân tích |
-| Nhân viên tiếp nhận hỗ trợ | Trạng thái hồ sơ, bước tiếp theo, kết quả đủ dùng | Không mặc định được tải tài liệu gốc |
-| Người xác minh chuyên trách | Phần bằng chứng cần để xử lý hồ sơ được giao | Quyền theo hồ sơ và nhiệm vụ, có thời hạn |
-| Bộ quyết định rủi ro | Thuộc tính hoặc kết quả xác minh cần thiết | Không tự nhận toàn bộ tệp khi chỉ cần vài thuộc tính |
-| Người vận hành hạ tầng | Chỉ số, mã lỗi, tình trạng dịch vụ | Không dùng quyền vận hành như quyền đọc mọi bằng chứng |
-| Bên xử lý bên ngoài | Phần dữ liệu cần cho công việc đã xác định | Không tự mở rộng mục đích hoặc nhận toàn bộ hồ sơ |
+| Automated verifier | Data needed for the designated challenge or check | Do not spread raw data to logs and analytics tools |
+| Frontline support agent | Case status, next step, sufficient outcome | Not permitted by default to download original documents |
+| Specialized verifier | Portion of evidence needed to handle assigned case | Scoped per case and task, time-limited |
+| Risk decision engine | Required attributes or verification results | Do not receive entire files when only a few attributes are needed |
+| Infrastructure operator | Metrics, error codes, service health | Do not use operational privileges as permission to read all evidence |
+| External processor | Data portion needed for defined task | Do not self-expand purpose or receive entire cases |
 
-### 4.1. Phân quyền phải kiểm tra trên máy chủ
+### 4.1. Authorization must be enforced on the server
 
-Ẩn nút tải xuống ở giao diện không bảo vệ được tệp nếu endpoint vẫn cho phép truy cập bằng một ID đoán được hoặc lấy từ hồ sơ khác.
+Hiding a download button in the UI does not protect a file if the endpoint still allows access using a guessable ID or one taken from another case.
 
-Mỗi lần đọc bằng chứng cần kiểm tra những điều kiện liên quan, chẳng hạn:
+Each evidence read needs to check relevant conditions, such as:
 
-- Người truy cập hoặc dịch vụ đã được xác thực.
-- Thuộc đúng tổ chức hoặc phạm vi tài khoản.
-- Có nhiệm vụ xử lý hồ sơ tương ứng.
-- Có quyền đọc đúng loại bằng chứng.
-- Hồ sơ và quyền truy cập còn hiệu lực.
-- Tệp chưa bị xóa, thu hồi hoặc chuyển sang trạng thái không được phục vụ.
+- The accessing user or service is authenticated.
+- They belong to the right organization or account scope.
+- They hold an active assignment for the corresponding case.
+- They are authorized to read that specific evidence kind.
+- The case and access permission are still valid.
+- The file has not been deleted, revoked, or transitioned to an unservable state.
 
-ID hồ sơ khó đoán là một lớp giảm khả năng dò tìm, không thay thế kiểm tra quyền.
+An unpredictable case ID is a layer to reduce enumeration, not a replacement for authorization checks.
 
-### 4.2. Quyền khởi tạo khôi phục không phải quyền đọc hồ sơ
+### 4.2. Permission to initiate recovery is not permission to read the case
 
-Một người biết email của tài khoản có thể được phép bắt đầu luồng “quên mật khẩu”. Họ không vì thế mà được tải bằng chứng từng nộp, xem email dự phòng hoặc biết tài khoản có những phương thức xác thực nào.
+Someone who knows an account's email may be allowed to start a "forgot password" flow. They do not thereby gain the right to download previously submitted evidence, view backup emails, or know which authentication methods the account has.
 
-Ngay cả một token khôi phục hợp lệ cũng chỉ nên có phạm vi được cấp. Token cho phép thực hiện một bước không tự có quyền xuất toàn bộ hồ sơ xác minh.
+Even a valid recovery token should only have its granted scope. A token permitting one step does not automatically grant permission to export the entire verification case.
 
-Điều này đặc biệt quan trọng khi hồ sơ chứa dữ liệu do người khác nộp trong một lần thử đáng ngờ. Hệ thống cần xác định quyền xem dữ liệu theo mục đích và chủ thể liên quan, tránh mặc định mọi dữ liệu gắn account ID đều có thể công khai cho bất kỳ phiên khôi phục nào của tài khoản đó.
+This is especially important when a case contains data submitted by someone else during a suspicious attempt. The system needs to determine viewing permissions by purpose and relevant subject, avoiding assuming all data attached to an account ID can be exposed to any recovery session of that account.
 
-## 5. Thiết kế đường đi của bằng chứng
+## 5. Designing the evidence pathway
 
-Một đường đi có thể được tổ chức như sau:
+A pathway can be organized as follows:
 
 ```mermaid
 flowchart TD
-    A[Giao diện khôi phục chuyên dụng] --> B[Cổng tiếp nhận có kiểm tra quyền và giới hạn]
-    B --> C[Kho bằng chứng hạn chế truy cập]
-    C --> D[Bộ xác minh hoặc người được giao hồ sơ]
-    D --> E[Kết quả xác minh có phạm vi]
-    E --> F[Bộ quyết định khôi phục]
-    F --> G[Nhật ký quyết định tối thiểu]
-    C --> H[Hết hạn lưu và xử lý xóa]
+    A[Dedicated recovery interface] --> B[Intake gateway with authorization and limits]
+    B --> C[Access-restricted evidence store]
+    C --> D[Verifier or case assignee]
+    D --> E[Scoped verification result]
+    E --> F[Recovery decision engine]
+    F --> G[Minimal decision log]
+    C --> H[Retention expiration and deletion processing]
 ```
 
-Sơ đồ không yêu cầu mọi hệ thống phải tách thành từng dịch vụ. Điểm cốt lõi là tài liệu thô, kết quả xác minh và nhật ký có quyền sử dụng khác nhau.
+The diagram does not require every system to be split into separate services. The core point is that raw documents, verification results, and logs have different usage permissions.
 
-### 5.1. Tiếp nhận qua kênh chuyên dụng
+### 5.1. Intake through a dedicated channel
 
-Một luồng tải bằng chứng cần giới hạn loại tệp, kích thước và số lượng; xử lý nội dung không tin cậy bằng cơ chế phù hợp; và tránh để tệp được phục vụ như nội dung có thể thực thi.
+An evidence upload flow needs to restrict file types, sizes, and counts; handle untrusted content with appropriate mechanisms; and prevent files from being served as executable content.
 
-Tên tệp do người dùng cung cấp có thể chứa dữ liệu cá nhân. Không dùng tên đó làm khóa công khai hoặc mặc định ghi nguyên vào mọi log. Có thể dùng mã đối tượng nội bộ và giữ tên hiển thị ở nơi có quyền truy cập tương ứng.
+User-supplied filenames can contain personal data. Do not use that name as a public key or log it verbatim in all logs. Use an internal object identifier and keep the display name where corresponding access rights exist.
 
-Đường truyền bảo mật là điều kiện cần, nhưng dữ liệu vẫn có thể bị sao chép ở các lớp phía sau: gateway, công cụ theo dõi lỗi, dịch vụ quét tệp hoặc hộp thư hỗ trợ.
+Transport security is a necessary condition, yet data can still be copied in downstream layers: gateways, error trackers, file scanning services, or support inboxes.
 
-### 5.2. Kiểm soát quyền đọc tại kho và ứng dụng
+### 5.2. Controlling read access at storage and application layers
 
-Kho bằng chứng nên có ranh giới truy cập riêng, giới hạn dịch vụ nào được đọc và tách khỏi nội dung công khai.
+The evidence store should have its own access boundary, restricting which services can read and separating it from public content.
 
-Nếu dùng liên kết tải có thời hạn, phải hiểu rằng người giữ liên kết có thể có khả năng truy cập theo quyền mà liên kết mang lại. Cần giới hạn đối tượng, thời gian, thao tác và cách phát hành liên kết; tránh đưa nó vào log, email chuyển tiếp hoặc ghi chú hỗ trợ.
+If time-limited download links are used, understand that anyone holding the link may have access according to the capability the link carries. Limit audience, duration, actions, and how links are issued; avoid placing them into logs, forwarded emails, or support notes.
 
-Thời hạn của liên kết không thay thế thời hạn lưu tệp. Liên kết hết hạn cũng không thu hồi được một bản sao đã tải xuống.
+Link expiration does not substitute for file retention expiration. An expired link also cannot revoke a copy that has already been downloaded.
 
-### 5.3. Không để dữ liệu tràn sang hệ thống quan sát
+### 5.3. Preventing data from spilling into observability systems
 
-Cần thiết kế rõ dữ liệu nào được ghi ở từng lớp:
+Clearly design which data is recorded at each layer:
 
-- Không ghi request body có recovery code hoặc tài liệu vào log thông thường.
-- Không gửi nội dung biểu mẫu nhạy cảm đến analytics hoặc cơ chế ghi lại phiên thao tác.
-- Không gắn token, đường dẫn tải có quyền truy cập hoặc trích xuất tài liệu vào thông báo lỗi.
-- Không đưa hồ sơ bằng chứng vào dashboard mà người vận hành chỉ cần số lượng và trạng thái.
-- Không dùng tệp thật trong ví dụ, ảnh chụp hướng dẫn hoặc dữ liệu phát triển.
+- Do not write request bodies containing recovery codes or documents into general logs.
+- Do not send sensitive form content to analytics or session replay mechanisms.
+- Do not attach tokens, privileged download URLs, or document excerpts to error messages.
+- Do not put evidence records onto dashboards where operators only need counts and statuses.
+- Do not use real files in examples, documentation screenshots, or development data.
 
-Lọc ở ứng dụng chưa đủ nếu lớp trung gian vẫn lưu toàn bộ request. Ranh giới dữ liệu phải được hiểu xuyên suốt đường đi, kể cả khi một công cụ chỉ được bổ sung để điều tra lỗi.
+Filtering in the application is not enough if an intermediate layer still stores the full request. Data boundaries must be understood end-to-end across the path, even when a tool is only added for debugging.
 
-## 6. Ví dụ: xác minh mất toàn bộ thiết bị mà không phát tán hồ sơ
+## 6. Example: verifying total device loss without spreading the case
 
-Giả sử Hà mất điện thoại có MFA và không còn phương thức khác đủ điều kiện. Chính sách của sản phẩm có một nhánh xác minh thủ công cần một tài liệu cụ thể.
+Suppose Ha lost the phone with MFA and has no other eligible method left. Product policy has a manual verification branch requiring a specific document.
 
-### 6.1. Cách thu thập gây dư thừa
+### 6.1. Collection that causes excess
 
-Nhân viên yêu cầu Hà gửi nhiều ảnh qua email, dán token khôi phục vào nội dung thư và trả lời các câu hỏi không liên quan. Thư được chuyển tiếp sang nhóm kỹ thuật, rồi tệp được đính kèm vào một công cụ theo dõi lỗi.
+An agent asks Ha to send multiple photos via email, paste the recovery token into the message body, and answer unrelated questions. The email is forwarded to an engineering team, and the files are attached to a bug tracker.
 
-Dù cuối cùng tài khoản được khôi phục đúng người, quy trình đã tạo nhiều bản sao và nhiều người đọc. Việc đóng ticket không xác định được tất cả nơi dữ liệu còn tồn tại.
+Although the account is eventually recovered by the rightful owner, the process created multiple copies and multiple readers. Closing the ticket does not identify all places where the data still exists.
 
-### 6.2. Cách tổ chức theo mục đích
+### 6.2. Purpose-aligned organization
 
-Một quy trình có ranh giới rõ có thể:
+A process with clear boundaries can:
 
-1. Tạo hồ sơ khôi phục ở máy chủ với mục đích và thời hạn xác định.
-2. Hướng dẫn Hà cung cấp đúng phần tài liệu cần thiết qua giao diện riêng.
-3. Lưu tài liệu trong kho bằng chứng với quyền theo hồ sơ.
-4. Chỉ cho người xác minh được giao xem phần cần thiết.
-5. Ghi kết quả xác minh có thời hạn và căn cứ ngắn gọn.
-6. Cho nhân viên hỗ trợ thấy kết quả và bước tiếp theo, thay vì tài liệu gốc.
-7. Thực hiện quyết định theo đúng phạm vi, sau đó áp dụng vòng đời lưu giữ riêng cho từng loại dữ liệu.
+1. Create a recovery case on the server with a defined purpose and expiration.
+2. Guide Ha to provide only the necessary portion of the document via a dedicated interface.
+3. Store the document in the evidence store with case-scoped permissions.
+4. Allow only the assigned verifier to view the required portion.
+5. Record a time-limited verification result and brief rationale.
+6. Show support staff the result and next step instead of the original document.
+7. Execute the decision within the exact scope, then apply separate retention lifecycles per data type.
 
-Việc có một tài liệu không tự làm kết quả xác minh thành công. Nếu bằng chứng không đủ, quy trình vẫn cần giữ hoặc từ chối theo chính sách. Bảo vệ quyền riêng tư và xác minh đúng chủ tài khoản phải được bảo toàn cùng nhau.
+Having a document does not automatically make verification succeed. If evidence is insufficient, the workflow still needs to hold or reject per policy. Privacy protection and verifying the rightful account owner must be preserved together.
 
-## 7. Tách thời hạn sử dụng bằng chứng khỏi thời hạn lưu dữ liệu
+## 7. Separating evidence usability expiration from data retention expiration
 
-Một tài liệu còn được lưu không có nghĩa nó còn đủ mới để cho phép khôi phục. Ngược lại, một kết quả đã hết thời hạn sử dụng không tự làm mọi bản sao tài liệu biến mất.
+A document still being stored does not mean it is fresh enough to allow recovery. Conversely, an expired verification result does not automatically make all copies of the document disappear.
 
-Nên phân biệt ít nhất ba mốc:
+At least three milestones should be distinguished:
 
-- **Thời hạn giao dịch:** người yêu cầu có thể tiếp tục luồng đến khi nào.
-- **Thời hạn giá trị xác minh:** kết quả có thể được dùng cho quyết định nào và đến khi nào.
-- **Thời hạn lưu dữ liệu:** từng bản dữ liệu được giữ đến khi nào và vì mục đích gì.
+- **Transaction expiration:** until when the requester can continue the flow.
+- **Verification validity expiration:** for which decision and until when the result can be used.
+- **Data retention expiration:** until when each data copy is kept and for what purpose.
 
-Ví dụ mô tả metadata:
+Example metadata description:
 
 ```text
 artifactRef: evidence-789
 caseRef: case-123
 purpose: LOST_AUTHENTICATOR_REVIEW
-receivedAt: thời điểm tiếp nhận
+receivedAt: intake timestamp
 retentionPolicyRef: evidence-retention-v3
-deleteAfter: thời điểm xác định theo chính sách áp dụng
+deleteAfter: timestamp determined by applicable policy
 verificationResultRef: verification-456
 accessState: RESTRICTED
 ```
 
-Một phiên bản chính sách lưu giữ giúp giải thích tại sao dữ liệu được giữ và quy trình nào quản lý nó. Không nên để `deleteAfter` rỗng mặc định cho mọi bằng chứng chỉ vì chưa xây dựng cơ chế xóa.
+A retention policy version helps explain why data is kept and which process manages it. Do not leave `deleteAfter` empty by default for all evidence simply because deletion mechanisms have not been built yet.
 
-### 7.1. Mỗi nhóm dữ liệu có thể có vòng đời khác nhau
+### 7.1. Different data groups can have different lifecycles
 
-| Nhóm dữ liệu | Mục đích có thể cần giữ | Điều cần giới hạn |
+| Data group | Purpose that may require retention | What needs limiting |
 | --- | --- | --- |
-| Tệp thô | Hoàn tất xác minh hoặc xử lý tranh chấp cụ thể | Không mặc định lưu cùng thời gian với nhật ký |
-| Bản trích xuất | Cung cấp thuộc tính cần cho xác minh | Không giữ toàn bộ nội dung OCR nếu chỉ dùng một phần |
-| Kết quả xác minh | Hỗ trợ quyết định và giải thích hồ sơ | Gắn mục đích, thời hạn và phiên bản |
-| Ghi chú xử lý | Ghi nhận căn cứ của người xác minh | Tránh chép lại tài liệu và thông tin không cần thiết |
-| Nhật ký truy cập | Truy vết ai đã đọc hoặc thao tác | Không biến thành bản sao nội dung bằng chứng |
-| Bản sao tạm hoặc bản xem trước | Phục vụ xử lý trong một bước | Có cơ chế hết hạn và dọn riêng |
+| Raw files | Completing verification or handling specific disputes | Do not default to the same retention period as logs |
+| Extracted data | Providing attributes needed for verification | Do not keep full OCR text if only part is used |
+| Verification results | Supporting decisions and explaining cases | Bind purpose, expiration, and version |
+| Processing notes | Recording the verifier's rationale | Avoid copying documents and unnecessary details |
+| Access logs | Tracing who read or acted | Do not turn into copies of evidence content |
+| Temporary or preview copies | Serving processing in a single step | Have separate expiration and cleanup mechanisms |
 
-Giữ nhật ký rằng một bằng chứng đã được kiểm tra không nhất thiết đòi hỏi giữ ảnh gốc. Quyết định giữ mỗi nhóm cần có lý do cụ thể và thời hạn tương ứng.
+Keeping a log that evidence was checked does not necessarily require keeping the original photo. The decision to retain each group needs a specific reason and corresponding duration.
 
-### 7.2. Hồ sơ thất bại hoặc bị hủy cũng cần điểm kết thúc
+### 7.2. Failed or canceled cases also need an end point
 
-Một luồng không hoàn tất có thể để lại tài liệu tải lên, bản quét tạm hoặc ghi chú của nhân viên. Không nên chỉ chạy vòng đời lưu giữ cho hồ sơ thành công.
+An incomplete flow can leave uploaded documents, temporary scans, or agent notes behind. Retention lifecycles should not run only for successful cases.
 
-Nếu có nhu cầu giữ dữ liệu để xử lý một sự cố đã xác định, cần có phạm vi, trách nhiệm, quyền đọc và thời điểm xem xét lại. Không dùng nhãn “chống gian lận” như lý do giữ mọi dữ liệu vô thời hạn.
+If data must be retained to handle an identified incident, there must be a scope, owner, read permissions, and review date. Do not use the label "anti-fraud" as a reason to keep all data indefinitely.
 
-## 8. Xóa dữ liệu phải xét cả bản dẫn xuất và bản sao
+## 8. Data deletion must consider derivatives and copies
 
-Xóa một hàng trong cơ sở dữ liệu chưa chắc đã xóa bằng chứng.
+Deleting a database row does not necessarily delete the evidence.
 
-Một tài liệu có thể đã tạo ra:
+A document may have generated:
 
-- Đối tượng lưu trữ gốc và các phiên bản trước.
-- Ảnh xem trước, thumbnail hoặc bản chuyển định dạng.
-- Văn bản OCR và dữ liệu trích xuất.
-- Tệp tạm của bước quét hoặc xử lý.
-- Bản sao trong công cụ hỗ trợ hay hệ thống ngoài.
-- Nội dung được cache hoặc sao lưu.
+- Original storage objects and previous versions.
+- Previews, thumbnails, or transcoded versions.
+- OCR text and extracted data.
+- Temporary files from scanning or processing steps.
+- Copies in support tools or external systems.
+- Cached or backed-up content.
 
-Cần có liên kết đủ để nhận biết các đối tượng thuộc cùng một bằng chứng và áp dụng vòng đời tương ứng. Việc thu hồi quyền phục vụ, xóa bản đang hoạt động và hết hạn bản sao lưu là những hoạt động khác nhau.
+Sufficient linkage is needed to identify objects belonging to the same piece of evidence and apply the corresponding lifecycle. Revoking serving access, deleting active copies, and expiring backups are distinct operations.
 
-### 8.1. Xóa khả năng truy cập trước khi coi hồ sơ đã dọn xong
+### 8.1. Remove access capability before considering a case cleaned up
 
-Khi một bằng chứng hết hạn phục vụ, ứng dụng cần ngừng cấp quyền đọc mới. Nếu dùng liên kết đã phát hành, phải tính đến khả năng nó vẫn có hiệu lực đến thời điểm hết hạn hoặc đến khi cơ chế lưu trữ thực thi thu hồi.
+When evidence expires for serving, the application needs to stop issuing new read permissions. If issued links are used, account for the possibility that they remain valid until expiration or until the storage mechanism enforces revocation.
 
-Nếu yêu cầu cần thu hồi ngay mỗi lần quyền thay đổi, một đường đọc đi qua máy chủ có kiểm tra quyền tại thời điểm truy cập có thể phù hợp hơn việc phát một liên kết có khả năng sử dụng độc lập. Lựa chọn kiến trúc cần phản ánh yêu cầu thu hồi thực tế.
+If immediate revocation is required whenever permissions change, a server-proxied read path that checks permissions at access time may be more suitable than issuing standalone bearer links. Architectural choices need to reflect actual revocation requirements.
 
-Không thể thu hồi một bản sao mà người đọc đã tải về chỉ bằng cách đổi trạng thái hồ sơ. Vì vậy, giới hạn người được tải và hạn chế xuất dữ liệu là kiểm soát quan trọng từ trước.
+A copy already downloaded by a reader cannot be revoked simply by changing case status. Therefore, restricting who can download and limiting exports are important upfront controls.
 
-### 8.2. Phục hồi từ sao lưu không nên làm dữ liệu hết hạn xuất hiện lại
+### 8.2. Restoring from backups should not resurface expired data
 
-Bản sao lưu có vòng đời riêng và thường không được sửa giống dữ liệu đang hoạt động. Thiết kế cần xác định cách hạn chế truy cập, thời hạn hết hiệu lực và cách xử lý dữ liệu đã bị xóa nếu phải phục hồi.
+Backups have their own lifecycle and are usually not modified like active data. Design needs to specify how to restrict access, expiration terms, and how to handle deleted data if a restore is required.
 
-Một lần phục hồi không nên vô tình đưa bằng chứng hết hạn trở lại giao diện hỗ trợ hoặc tái cấp liên kết tải. Trạng thái xóa và chính sách lưu giữ phải được đưa vào quy trình phục hồi phù hợp.
+A restore should not accidentally bring expired evidence back into support interfaces or re-issue download links. Deletion states and retention policies must be incorporated into appropriate restore procedures.
 
-## 9. Chia sẻ và tái sử dụng cần có ranh giới mục đích
+## 9. Sharing and reuse require purpose boundaries
 
-### 9.1. Chuyển cấp xử lý không đồng nghĩa chuyển toàn bộ hồ sơ
+### 9.1. Escalating a case does not mean transferring the whole file
 
-Khi một người xác minh cần xin ý kiến, có thể chỉ cần chuyển:
+When a verifier needs a second opinion, it may only be necessary to transfer:
 
-- Loại bằng chứng đã được xem.
-- Kết quả kiểm tra liên quan.
-- Điểm chưa thể kết luận.
-- Tham chiếu hồ sơ để người có quyền truy cập đúng phần cần thiết.
+- The kind of evidence viewed.
+- Relevant check results.
+- Inconclusive points.
+- Case reference so an authorized person can access just the needed portion.
 
-Đính kèm lại toàn bộ tài liệu vào một cuộc trò chuyện mới sẽ tạo thêm bản sao và một vòng đời dữ liệu khác. Phạm vi chia sẻ nên được quyết định theo nhiệm vụ, không chỉ theo việc người nhận cũng làm trong cùng tổ chức.
+Re-attaching the entire document into a new chat thread creates another copy and a separate data lifecycle. Sharing scope should be decided by task, not merely because the recipient also works in the same organization.
 
-### 9.2. Kết nối bên xử lý ngoài theo đúng công việc được giao
+### 9.2. Connecting external processors strictly for assigned tasks
 
-Nếu có dịch vụ OCR, quét nội dung hoặc xác minh ngoài, cần xác định dữ liệu thực sự phải gửi, kết quả cần nhận, quyền truy cập và vòng đời tại bên nhận.
+If external OCR, content scanning, or verification services are used, define the data truly required to be sent, results to be received, access rights, and lifecycle at the recipient.
 
-Một công cụ hỗ trợ hoặc dịch vụ phân tích mới không tự có quyền nhận tài liệu khôi phục chỉ vì nó được kết nối vào hệ thống. Việc tái sử dụng bằng chứng cho huấn luyện, phân tích sản phẩm hoặc một mục đích khác phải được xem như một quyết định xử lý dữ liệu riêng, thay vì hệ quả mặc định của việc tải tệp.
+A new support tool or analytics service does not automatically gain the right to receive recovery documents just because it is connected to the system. Reusing evidence for training, product analytics, or another purpose must be treated as a separate data processing decision, rather than a default consequence of uploading a file.
 
-Các bản lỗi kỹ thuật cũng có thể chứa dữ liệu: ảnh màn hình, payload mẫu và transcript cần được giảm thông tin trước khi đưa sang công cụ khác.
+Technical error records can also contain data: screenshots, sample payloads, and transcripts need minimization before being sent to other tools.
 
-### 9.3. Che thông tin và thay định danh không đồng nghĩa ẩn danh
+### 9.3. Masking and identifier substitution do not mean anonymization
 
-Một bản ghi thay email bằng account ID vẫn có thể liên kết ngược với người dùng nếu hệ thống còn bảng ánh xạ hoặc nhiều thuộc tính nhận diện.
+A record replacing email with account ID can still be linked back to the user if the system retains a mapping table or multiple identifying attributes.
 
-Hash trực tiếp một email cũng không tự bảo đảm không thể nhận diện: miền giá trị có thể đoán được, và các bản ghi cùng giá trị có thể bị liên kết với nhau.
+Directly hashing an email does not guarantee non-identifiability either: the value domain may be guessable, and records with the same value can be linked together.
 
-Nếu cần định danh để liên kết nội bộ, có thể dùng mã ngẫu nhiên hoặc cơ chế mã hóa định danh có khóa phù hợp với kiến trúc. Nhưng dữ liệu đó vẫn cần kiểm soát truy cập và mục đích; không nên gọi là dữ liệu vô danh chỉ vì không còn hiển thị tên thật.
+If an identifier is needed for internal correlation, a random code or keyed identifier encryption mechanism appropriate to the architecture can be used. However, that data still requires access control and purpose limits; it should not be called anonymous data simply because real names are no longer displayed.
 
-Tương tự, mã băm của tệp có thể giúp kiểm tra tính toàn vẹn hoặc nhận biết bản sao. Nó không thay thế việc bảo vệ nội dung và không tự xóa tính nhạy cảm của hồ sơ.
+Similarly, a file hash can help verify integrity or detect duplicates. It does not replace protecting the content and does not remove the sensitivity of the case.
 
-## 10. Ví dụ kiểm tra quyền đọc bằng chứng
+## 10. Example of checking evidence read permissions
 
-Mã giả dưới diễn đạt ranh giới quyền đọc, không phải một triển khai đầy đủ:
+The pseudocode below expresses the read permission boundary, not a full implementation:
 
 ```text
 readRecoveryEvidence(principal, caseRef, artifactRef):
@@ -332,42 +332,42 @@ readRecoveryEvidence(principal, caseRef, artifactRef):
     return deliverThroughControlledPath(artifact)
 ```
 
-Trong thiết kế thực tế, còn cần xử lý những tình huống như quyền bị thu hồi giữa lúc kiểm tra và lúc đọc, lỗi kho lưu trữ hoặc hồ sơ đã đóng. Điều cần giữ là nội dung chỉ được phục vụ khi các điều kiện đọc còn đúng tại ranh giới có ý nghĩa.
+In a real design, situations such as permissions being revoked between check and read, storage errors, or closed cases also need handling. What must be preserved is that content is only served when read conditions hold at a meaningful boundary.
 
-Một số giới hạn khác:
+Other limitations:
 
-- Không tin `caseRef` hoặc `organizationId` từ client để xác định quyền mà không đối chiếu máy chủ.
-- Không cấp quyền tải mọi tệp chỉ vì người đó xem được metadata hồ sơ.
-- Phản hồi từ chối không nên tiết lộ nội dung hoặc sự tồn tại của một hồ sơ ngoài phạm vi.
-- Ghi nhận truy cập bị từ chối khi cần truy vết, nhưng không chép bí mật hoặc nội dung tệp vào log.
-- Dịch vụ tự động cũng cần danh tính và quyền có phạm vi; không chỉ áp dụng kiểm tra cho con người.
+- Do not trust `caseRef` or `organizationId` from the client to determine permissions without server-side verification.
+- Do not grant permission to download all files simply because someone can view case metadata.
+- Denial responses should not disclose the content or existence of an out-of-scope case.
+- Record denied accesses when traceability is needed, without copying secrets or file contents into logs.
+- Automated services also need scoped identities and permissions; do not apply checks only to humans.
 
-Quyền đọc bằng chứng và quyền phê duyệt khôi phục là hai khả năng khác nhau. Tùy mức nhạy cảm, hệ thống có thể tách trách nhiệm để một người không mặc định vừa tải mọi dữ liệu vừa quyết định mọi thay đổi.
+Permission to read evidence and permission to approve recovery are two different capabilities. Depending on sensitivity, the system can separate duties so one person cannot by default both download all data and decide all changes.
 
-## 11. Kết quả xác minh cũng cần giới hạn sử dụng
+## 11. Verification results also need usage limits
 
-Một kết quả đã được giảm thông tin vẫn có thể bị dùng sai.
+Even a minimized result can be misused.
 
-Ví dụ, kết quả xác minh cho phép thay MFA trong hồ sơ A không nên bị sao chép sang hồ sơ B để đổi email, hoặc dùng lại sau khi trạng thái tài khoản đã thay đổi.
+For example, a verification result allowing MFA replacement in case A should not be copied into case B to change an email, or reused after account state has changed.
 
-Bộ quyết định cần xác định:
+The decision engine needs to verify:
 
-- Kết quả thuộc đúng tài khoản và giao dịch.
-- Loại bằng chứng phù hợp với thao tác đang yêu cầu.
-- Nguồn kết quả được tin cậy và không do client tự khai.
-- Kết quả còn trong thời hạn sử dụng.
-- Không có sự kiện làm mất hiệu lực, chẳng hạn bằng chứng bị thu hồi.
-- Phạm vi hành động không bị mở rộng ngoài quyết định đã được cấp.
+- The result belongs to the right account and transaction.
+- The evidence kind matches the requested operation.
+- The result source is trusted and not self-asserted by the client.
+- The result is still within its validity window.
+- There are no invalidating events, such as evidence revocation.
+- The action scope has not expanded beyond the granted decision.
 
-Không đưa dữ liệu thô vào quyết định chỉ để “phòng khi cần”. Nếu một tham chiếu nội bộ và kết quả có phạm vi đã đủ, việc sao chép tài liệu chỉ làm tăng nơi cần bảo vệ.
+Do not pass raw data into decisions just "in case it is needed". If an internal reference and a scoped result are sufficient, copying documents only increases the places requiring protection.
 
-Cũng không nên trả chi tiết phương pháp kiểm tra nội bộ cho người chưa được xác minh. Giao diện có thể hướng dẫn bước tiếp theo mà không tiết lộ tài liệu trước đó của tài khoản, cấu hình xác thực hoặc cách vượt qua một điều kiện kiểm tra.
+Internal verification method details should also not be returned to an unverified party. The UI can guide the next step without revealing prior account documents, authentication configuration, or how to pass a check condition.
 
-## 12. Nhật ký và trách nhiệm xử lý
+## 12. Logs and processing accountability
 
-Một hồ sơ có thể cần giải thích được ai đã xem bằng chứng và vì sao một quyết định được đưa ra. Điều này không đòi hỏi ghi toàn bộ bằng chứng vào nhật ký.
+A case may need to explain who viewed evidence and why a decision was made. This does not require writing the entire evidence into logs.
 
-Một nhật ký truy cập tối thiểu có thể bao gồm:
+A minimal access log might include:
 
 ```text
 actorRef
@@ -380,36 +380,36 @@ timestamp
 assignmentOrPurposeRef
 ```
 
-Ghi chú xác minh nên tập trung vào căn cứ liên quan, kết quả và điểm chưa chắc chắn. Tránh chép toàn bộ số giấy tờ, địa chỉ hoặc mô tả đời sống cá nhân vào ghi chú tự do.
+Verification notes should focus on relevant grounds, outcomes, and uncertainties. Avoid copying full document numbers, addresses, or personal life descriptions into free-form notes.
 
-Cần phân biệt:
+Distinguish between:
 
-- Sự kiện “đã đọc một tài liệu”.
-- Sự kiện “đã xác minh một điều kiện”.
-- Quyết định “cho phép thay phương thức”.
-- Sự kiện “đã thực hiện thay đổi”.
+- Event "read a document".
+- Event "verified a condition".
+- Decision "permitted method replacement".
+- Event "executed change".
 
-Gộp chúng thành một nhãn “đã duyệt” làm mất ngữ nghĩa và dễ dẫn đến dùng lại quyền sai mục đích.
+Merging them into a single "approved" label loses semantics and easily leads to reusing permissions for the wrong purpose.
 
-Những chỉ số vận hành như số hồ sơ chờ, độ trễ xử lý và số tệp hết hạn có thể được tổng hợp mà không cần hiển thị bằng chứng cá nhân trên dashboard. Khi dữ liệu tổng hợp có nhóm quá nhỏ hoặc còn khả năng liên kết với tài khoản cụ thể, vẫn cần xem xét quyền truy cập phù hợp.
+Operational metrics like pending cases, processing latency, and expired file counts can be aggregated without displaying personal evidence on dashboards. When aggregated data has groups that are too small or remains linkable to specific accounts, appropriate access controls still need consideration.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Lỗi | Hệ quả | Hướng thiết kế phù hợp |
+| Mistake | Consequence | Appropriate design direction |
 | --- | --- | --- |
-| Yêu cầu mọi người gửi bộ tài liệu đầy đủ | Thu thập vượt nhu cầu và tạo nhiều dữ liệu nhạy cảm | Chọn bằng chứng theo nhánh và quyết định |
-| Nhân viên nhận OTP hoặc recovery code trong chat | Bí mật bị lưu lại và có thêm người biết | Dùng luồng xác minh chuyên dụng |
-| Mọi người xử lý ticket đều tải được tệp gốc | Quyền xem bằng chứng vượt phạm vi nhiệm vụ | Phân quyền theo hồ sơ, vai trò và loại dữ liệu |
-| Token khôi phục cũng mở được toàn bộ hồ sơ | Quyền thực hiện một bước bị mở rộng thành quyền đọc dữ liệu | Tách phạm vi hành động và quyền truy cập |
-| Chỉ mã hóa kho nhưng cho ứng dụng đọc không giới hạn | Mã hóa không ngăn được việc sử dụng sai qua quyền hợp lệ | Kiểm soát cả quyền, mục đích và đường phục vụ |
-| Giữ nguyên mọi request để điều tra lỗi | Bằng chứng và bí mật lan sang hệ thống quan sát | Giới hạn trường được ghi và loại nội dung nhạy cảm |
-| Đóng hồ sơ nhưng không quản lý bản dẫn xuất | Tài liệu còn trong OCR, ảnh xem trước và tệp tạm | Theo dõi vòng đời theo từng đối tượng |
-| Liên kết tải hết hạn được coi là tệp đã bị xóa | Nhầm hiệu lực truy cập với lưu giữ dữ liệu | Quản lý hai vòng đời riêng |
-| Gọi dữ liệu đã thay account ID là vô danh | Xem nhẹ khả năng liên kết lại | Tiếp tục phân quyền và giới hạn mục đích |
-| Kết quả xác minh được dùng lại cho mọi thao tác | Một bằng chứng cấp quyền vượt mục đích ban đầu | Gắn tài khoản, giao dịch, thời hạn và phạm vi |
+| Requiring everyone to submit a full document packet | Over-collection and creation of excessive sensitive data | Select evidence by branch and decision |
+| Agents receiving OTPs or recovery codes in chat | Secrets are stored and known by more people | Use dedicated verification flows |
+| Everyone handling tickets can download original files | Evidence viewing rights exceed task scope | Authorize by case, role, and data type |
+| Recovery tokens also open the entire case | Single-step execution permission expands into data read access | Separate action scope and access rights |
+| Encrypting storage only while letting apps read unrestricted | Encryption does not stop misuse through legitimate permissions | Control permissions, purpose, and serving paths |
+| Saving entire requests to debug errors | Evidence and secrets spread to observability systems | Limit logged fields and exclude sensitive content |
+| Closing cases without managing derivatives | Documents remain in OCR, previews, and temp files | Track lifecycles per object |
+| Treating expired download links as deleted files | Confusing access validity with data retention | Manage the two lifecycles separately |
+| Calling data with swapped account ID anonymous | Underestimating re-identifiability | Continue authorization and purpose limits |
+| Reusing verification results for all actions | One piece of evidence grants rights beyond initial purpose | Bind account, transaction, expiration, and scope |
 
-## 14. Điểm cần ghi nhớ
+## 14. Key takeaways
 
-Bằng chứng khôi phục thường được thu thập khi người dùng đang ở tình huống dễ bị tổn thương về quyền truy cập. Hệ thống cần tránh biến nhu cầu lấy lại tài khoản thành lý do thu thập hoặc phát tán thông tin quá mức.
+Recovery evidence is often collected when users are in a vulnerable access situation. Systems must avoid turning the need to regain an account into a reason to over-collect or spread information.
 
-Thiết kế tốt bắt đầu từ quyết định cần đưa ra, dùng bằng chứng đủ mạnh nhưng tối thiểu, tách tài liệu thô khỏi kết quả xác minh, và chỉ cấp quyền đọc theo nhiệm vụ. Mỗi bản dữ liệu cần có mục đích cùng vòng đời rõ ràng; mỗi kết quả cần có phạm vi sử dụng. Nhờ đó, việc khôi phục quyền kiểm soát tài khoản không đồng thời tạo ra một kho bằng chứng nhạy cảm khó kiểm soát.
+Good design starts from the decision to be made, uses strong yet minimal evidence, separates raw documents from verification results, and grants read access strictly by task. Each piece of data needs a clear purpose and lifecycle; each result needs a usage scope. Thereby, restoring account control does not simultaneously create an uncontrollable repository of sensitive evidence.

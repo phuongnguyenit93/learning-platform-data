@@ -1,326 +1,326 @@
-# Tách domain admin khỏi server admin trong PAM
+# Separating domain admin from server admin in PAM
 
-## 1. Mục tiêu của việc tách hai vai trò
+## 1. Goal of separating the two roles
 
-Trong môi trường Active Directory Domain Services, quản trị domain và quản trị member server có phạm vi ảnh hưởng khác nhau.
+In Active Directory Domain Services environments, domain administration and member server administration carry different scopes of impact.
 
-**Domain admin** trong bài này chỉ vai trò có quyền quản trị rất cao đối với domain và các thành phần điều khiển danh tính liên quan. Nhóm Domain Admins là một ví dụ quan trọng, nhưng không phải nguồn duy nhất tạo ra quyền ảnh hưởng tương đương.
+In this lesson, **domain admin** refers to roles holding very high administrative privileges over the domain and related identity-controlling components. The `Domain Admins` group is an important example, though not the only source creating equivalent impact.
 
-**Server admin** là vai trò vận hành một tập máy chủ hoặc dịch vụ: cập nhật, cấu hình, chẩn đoán, khởi động dịch vụ và các tác vụ được ủy quyền trên phạm vi đó.
+**Server admin** is the role operating a set of servers or services: patching, configuration, diagnostics, restarting services, and delegated tasks within that scope.
 
-Tách hai vai trò nhằm:
+Separating the two roles aims to:
 
-- Không dùng quyền quản trị domain cho công việc member server thường lệ.
-- Giảm nơi credential và phiên có quyền cao nhất xuất hiện.
-- Hạn chế khả năng một member server bị ảnh hưởng dẫn tới kiểm soát danh tính.
-- Tách phạm vi quyền, máy nguồn, công cụ và luồng PAM.
-- Giữ khả năng quy trách nhiệm và thu hồi theo từng loại công việc.
+- Avoid using domain administrative privileges for routine member server work.
+- Reduce where the highest-privilege credentials and sessions appear.
+- Limit the likelihood that a compromised member server leads to identity control.
+- Separate permission scope, source machines, tools, and PAM flows.
+- Preserve accountability and revocation by work type.
 
-Ví dụ, kỹ sư cần khởi động lại một dịch vụ trên APP-A-01 không mặc nhiên cần quyền thay đổi nhóm đặc quyền hoặc policy của domain.
+For example, an engineer needing to restart a service on `APP-A-01` does not inherently need permissions to modify privileged groups or domain policies.
 
-Việc tách không chỉ là tạo hai tên tài khoản. Các đường sử dụng và điều khiển thực tế phải phù hợp với ranh giới đó.
+Separation is not merely creating two account names. Actual usage paths and controls must align with that boundary.
 
-## 2. Domain admin không đồng nghĩa với mọi tài khoản admin
+## 2. Domain admin does not mean every admin account
 
-### 2.1. Phạm vi quản trị domain
+### 2.1. Domain administration scope
 
-Trong một domain AD DS thông thường, Domain Admins có mức đặc quyền rất cao. Quyền thực tế còn phụ thuộc cấu hình, ACL, các ủy quyền và cơ chế của môi trường.
+In a typical AD DS domain, `Domain Admins` holds very high privilege. Effective permissions also depend on configuration, ACLs, delegations, and environment mechanisms.
 
-Không nên đồng nhất quản trị một domain với mọi quyền trong toàn forest hoặc mọi miền tin cậy khác. Các ranh giới domain, forest và quan hệ trust cần được đánh giá riêng.
+One should not equate administering one domain with all privileges across an entire forest or every trust domain. Domain, forest, and trust boundaries must be evaluated separately.
 
-Những công việc có thể ảnh hưởng mạnh tới miền danh tính gồm:
+Tasks that can heavily impact the identity domain include:
 
-- Quản lý thành viên hoặc quyền của nhóm đặc quyền.
-- Thay đổi policy áp dụng cho thành phần kiểm soát danh tính.
-- Quản trị domain controller và những dependency có thể điều khiển nó.
-- Quản lý các nguồn khóa, chứng thư hoặc liên kết danh tính có quyền đáng kể.
-- Sửa quyền ủy nhiệm hoặc công cụ có khả năng tạo ra thay đổi trên domain.
+- Managing members or permissions of privileged groups.
+- Changing policies applied to identity-control components.
+- Administering domain controllers and dependencies capable of controlling them.
+- Managing key sources, certificates, or identity links carrying significant privilege.
+- Modifying delegation rights or tools capable of producing domain changes.
 
-Ngay trong phạm vi này cũng cần ủy quyền theo tác vụ. Không phải mọi công việc directory đều cần dùng toàn bộ quyền của Domain Admins.
+Even within this scope, delegation should be task-scoped. Not every directory task requires using full `Domain Admins` privileges.
 
-### 2.2. Phạm vi quản trị server
+### 2.2. Server administration scope
 
-Server admin có thể cần quyền cao trên máy chủ được giao, nhưng phạm vi đó không nên tự mở rộng sang mọi server hoặc sang control plane danh tính.
+Server admins may need high permissions on assigned servers, but that scope must not automatically expand to all servers or to the identity control plane.
 
-Cần xác định:
+It is necessary to define:
 
-- Tập server hoặc dịch vụ được quản lý.
-- Tác vụ cần thực hiện.
-- Quyền local, quyền ứng dụng và quyền nâng cao tương ứng.
-- Công cụ triển khai, backup và monitoring liên quan.
-- Credential hoặc token mà máy chủ có thể tiếp cận.
+- The set of managed servers or services.
+- Tasks to be performed.
+- Corresponding local, application, and elevated permissions.
+- Related deployment, backup, and monitoring tools.
+- Credentials or tokens accessible from the servers.
 
-Một server admin có toàn quyền OS có thể ảnh hưởng ứng dụng và secret trên server đó. Do đó, đây vẫn là đặc quyền quan trọng, cần PAM và least privilege phù hợp.
+A server admin with full OS privileges can impact applications and secrets on that server. Therefore, this remains significant privilege requiring appropriate PAM and least privilege.
 
-### 2.3. Domain controller không phải member server thông thường
+### 2.3. A domain controller is not an ordinary member server
 
-Domain controller là máy chủ về mặt triển khai, nhưng chức năng kiểm soát danh tính làm nó có phạm vi ảnh hưởng khác.
+A domain controller is a server in deployment terms, yet its identity-control function gives it a different impact scope.
 
-Không đưa domain controller vào một nhóm “tất cả server” rồi cho nhóm vận hành member server quản trị toàn bộ theo cùng policy.
+Do not place domain controllers into an “all servers” group and let the member-server operations team administer all of them under the same policy.
 
-Tương tự, một server mang tên backup, management hoặc sync có thể có khả năng tác động tới miền danh tính. Phân loại theo quyền kiểm soát thực tế, không chỉ theo loại OS hoặc tên thư mục inventory.
+Similarly, a server named backup, management, or sync may hold the capability to affect the identity domain. Classify by actual control permissions, not solely by OS type or inventory folder name.
 
-## 3. Vì sao dùng domain admin trên member server gây rủi ro?
+## 3. Why using domain admin on member servers creates risk
 
-### 3.1. Môi trường có quyền thấp hơn có thể ảnh hưởng phiên quyền cao
+### 3.1. Lower-privilege environments can affect high-privilege sessions
 
-Khi dùng danh tính có quyền quản trị domain trên một máy chủ ứng dụng, tổ chức đưa một ngữ cảnh đặc quyền cao vào môi trường có thể do nhiều nhóm quản lý hoặc có bề mặt tiếp xúc rộng hơn.
+When an identity with domain administrative rights is used on an application server, the organization introduces a high-privilege context into an environment potentially managed by multiple teams or having a wider exposure surface.
 
-Tùy loại đăng nhập, giao thức, cơ chế bảo vệ và cấu hình, có thể xuất hiện credential, token, ticket hoặc khả năng sử dụng danh tính. Một thành phần kiểm soát máy chủ cũng có thể tác động tới input, tiến trình hoặc công cụ của phiên.
+Depending on logon type, protocol, protection mechanisms, and configuration, credentials, tokens, tickets, or identity usage capabilities may appear. A component controlling the server can also influence input, processes, or tools of the session.
 
-Không phải mọi kiểu kết nối đều lưu cùng một loại secret. Vì vậy, không nên diễn giải rằng mọi lần đăng nhập đều chắc chắn để lại cùng một credential có thể dùng lại.
+Not every connection type stores the same kind of secret. Therefore, one should not interpret every logon as necessarily leaving behind the exact same reusable credential.
 
-Tuy nhiên, giảm việc đưa danh tính quản trị domain tới môi trường server thông thường vẫn là mục tiêu của ranh giới sử dụng đặc quyền.
+Nevertheless, minimizing where domain-administration identities are introduced into ordinary server environments remains a core objective of privilege usage boundaries.
 
-### 3.2. Quyền rộng che giấu nhu cầu thực tế
+### 3.2. Broad permissions obscure actual needs
 
-Nếu mọi việc đều chạy bằng domain admin, hệ thống khó biết quyền tối thiểu cần cho một tác vụ. Công cụ và script có thể dần phụ thuộc vào quyền rộng không cần thiết.
+If everything runs as domain admin, the system struggles to identify the minimum permissions required for a task. Tools and scripts can gradually come to depend on unnecessary broad rights.
 
-Sau đó, việc giảm quyền dễ bị hiểu là “làm công việc không chạy”, dù nguyên nhân có thể là chưa xác định đúng quyền cần ủy nhiệm.
+Later, reducing privileges is easily perceived as “breaking workflows”, even though the root cause may be failing to identify the exact permissions requiring delegation.
 
-### 3.3. Khó giới hạn khi có sự cố
+### 3.3. Hard to contain during an incident
 
-Một credential được dùng trên nhiều server và có quyền rộng ở domain làm tăng phạm vi cần kiểm tra, thu hồi và khôi phục.
+A credential used across many servers with broad domain permissions increases the scope requiring inspection, revocation, and recovery.
 
-Ngược lại, danh tính server admin được giới hạn theo nhóm target giúp thu hẹp một phần phạm vi. Điều đó chỉ có giá trị nếu không còn đường gián tiếp cho server admin sửa control plane danh tính.
+Conversely, a server admin identity scoped to a target group helps narrow part of the blast radius. That holds value only if no indirect path remains for server admins to alter the identity control plane.
 
-## 4. Tách theo quyền kiểm soát, không chỉ theo nhóm
+## 4. Separating by control permissions, not just groups
 
-### 4.1. Tư cách thành viên chỉ là một nguồn quyền
+### 4.1. Group membership is only one source of privilege
 
-Một tài khoản không nằm trong Domain Admins vẫn có thể có khả năng tạo ra quyền tương đương trong một phạm vi, chẳng hạn do:
+An account outside `Domain Admins` may still have the capability to produce equivalent privilege within a scope, for example by:
 
-- Được sửa một nhóm hoặc đối tượng đặc quyền.
-- Có quyền reset hoặc thay phương thức xác thực của danh tính nhạy cảm.
-- Có thể sửa policy hoặc công cụ áp dụng lên domain controller.
-- Quản lý nền tảng chứa máy ảo hoặc dữ liệu phục hồi của thành phần danh tính.
-- Có thể phân phối mã chạy với quyền cao trên thành phần đó.
-- Quản lý một hệ thống cấp credential được nhiều tài nguyên tin cậy.
+- Being able to modify a privileged group or object.
+- Holding permissions to reset or change authentication methods of sensitive identities.
+- Being able to modify policies or tools applied to domain controllers.
+- Managing the platform hosting VMs or recovery data of identity components.
+- Being able to distribute code running with high privilege on those components.
+- Managing a credential-issuance system trusted by many resources.
 
-Mỗi khả năng cần được đánh giá theo cấu hình thực tế. Không phải mọi server có tên PKI, backup hoặc monitoring đều mặc nhiên có cùng mức ảnh hưởng; điều quan trọng là nó được làm gì.
+Each capability must be evaluated based on actual configuration. Not every server named PKI, backup, or monitoring automatically shares the same impact level; what matters is what it is permitted to do.
 
-### 4.2. Lần theo đường điều khiển
+### 4.2. Tracing control paths
 
-Một câu hỏi hữu ích là:
+A useful question is:
 
 ~~~text
-Nếu chủ thể A kiểm soát thành phần B,
-A có thể làm B thay đổi C theo cách nào?
+If principal A controls component B,
+in what ways can A make B alter C?
 
-Nếu C là thành phần điều khiển danh tính,
-đường A → B → C phải nằm trong phạm vi đánh giá.
+If C is an identity-controlling component,
+the path A → B → C must be included in the evaluation scope.
 ~~~
 
-Ví dụ, một công cụ triển khai có thể chạy mã trên domain controller. Tài khoản quản trị công cụ đó không nên được đánh giá chỉ như một server admin của giao diện web nơi nó đăng nhập.
+For example, a deployment tool may execute code on domain controllers. The account administering that tool should not be evaluated merely as a server admin of the web interface where it logs in.
 
-### 4.3. Ranh giới thường không đối xứng
+### 4.3. Boundaries are often asymmetric
 
-Miền danh tính có thể phân phối policy hoặc ảnh hưởng quyền trên member server. Tách tier không có nghĩa mọi khả năng quản trị từ domain xuống server tự biến mất.
+The identity domain can distribute policies or affect permissions on member servers. Tier separation does not mean all downward administrative capability from domain to server disappears.
 
-Mục tiêu là hạn chế việc sử dụng danh tính mạnh ở môi trường ít được bảo vệ hơn, đồng thời không để quyền server admin tạo một đường đi ngược lên control plane danh tính.
+The goal is to restrict using strong identities in less protected environments while preventing server admin privileges from forming an upward path to the identity control plane.
 
-Một domain admin có quyền thay đổi chính policy bảo vệ vẫn là chủ thể rất mạnh. Tiering không thay thế việc kiểm soát, giám sát và hạn chế quyền đó.
+A domain admin able to alter the protective policy itself remains a very powerful principal. Tiering does not replace controlling, monitoring, and constraining that privilege.
 
-## 5. Một người có thể có nhiều danh tính theo tác vụ
+## 5. One person can hold multiple task-based identities
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Danh tính | Mục đích | Nguồn sử dụng | Phạm vi quyền |
+| Identity | Purpose | Usage source | Permission scope |
 |---|---|---|---|
-| an.work | Email và công việc hằng ngày | Máy thường | Không có quyền quản trị đặc biệt theo vai trò này |
-| an.server | Vận hành nhóm server ứng dụng A | Môi trường admin cho server | Chỉ target và tác vụ đã được giao |
-| an.directory | Công việc quản trị miền danh tính | Môi trường admin phù hợp miền danh tính | Quyền theo tác vụ directory được duyệt |
+| `an.work` | Email and daily work | Standard machine | No special administrative rights under this role |
+| `an.server` | Operating application server group A | Admin environment for servers | Only assigned targets and tasks |
+| `an.directory` | Identity domain administration tasks | Admin environment suited to identity domain | Approved directory task-based permissions |
 
-Tên chỉ là ví dụ. Hệ thống phải liên kết được các danh tính với cùng một con người để quản lý vòng đời và quy trách nhiệm.
+Names are examples only. The system must link these identities to the same human for lifecycle management and accountability.
 
-Một người có thể được giao cả hai vai trò nếu tổ chức cho phép. Điều đó không loại bỏ nhu cầu tách ngữ cảnh sử dụng, credential và phạm vi phiên.
+One person may be assigned both roles if the organization permits. That does not remove the need to separate usage contexts, credentials, and session scopes.
 
-Nếu một công việc yêu cầu phân tách người thực hiện và người phê duyệt, hai tài khoản của cùng người không trở thành hai người độc lập.
+If a task requires separation between requester and approver, two accounts belonging to the same person do not count as two independent people.
 
-### 5.1. Không dùng chung credential
+### 5.1. Do not share credentials
 
-Không đặt cùng mật khẩu, private key hoặc secret cho các danh tính nhằm tiện chuyển đổi. Một bản sao bị lộ có thể làm suy giảm ranh giới dự kiến.
+Do not set the same password, private key, or secret across identities for switching convenience. One exposed copy can undermine the intended boundary.
 
-Tài khoản kỹ thuật ở target cũng cần có owner và mục đích. Không dùng danh tính con người có quyền quản trị domain để chạy dịch vụ hoặc automation lâu dài.
+Target technical accounts also need an owner and purpose. Do not use a human identity with domain administrative permissions to run services or long-lived automation.
 
-### 5.2. Không đưa trạng thái quyền cao sang môi trường thường
+### 5.2. Do not bring high-privilege state into daily environments
 
-Cần xem xét cookie, token, profile trình duyệt, kho mật khẩu, SSH agent, cấu hình công cụ và các cơ chế đồng bộ.
+Cookies, tokens, browser profiles, password stores, SSH agents, tool configurations, and synchronization mechanisms must be considered.
 
-Tạo tài khoản riêng nhưng sử dụng tất cả trên cùng một OS xử lý email và nội dung bên ngoài chưa đạt cùng mục tiêu với một nguồn quản trị được bảo vệ phù hợp.
+Creating separate accounts yet using all of them on the same OS that processes email and external content does not achieve the same goal as an appropriately protected administrative source.
 
-## 6. Tách nguồn truy cập và luồng PAM
+## 6. Separating access sources and PAM flows
 
 ~~~mermaid
 flowchart LR
-    U["Cùng một quản trị viên"] --> I1["Danh tính server admin"]
-    U --> I2["Danh tính quản trị directory"]
-    I1 --> W1["Nguồn admin cho member server"]
-    I2 --> W2["Nguồn admin cho miền danh tính"]
-    W1 --> P1["Policy và gateway server"]
-    W2 --> P2["Policy và gateway directory"]
-    P1 --> S["Nhóm member server được giao"]
-    P2 --> D["Domain controller và control plane đã phân loại"]
-    V1["Credential theo phạm vi server"] --> P1
-    V2["Credential theo phạm vi directory"] --> P2
-    P1 --> L["Bằng chứng có liên kết danh tính"]
+    U["Same administrator"] --> I1["Server admin identity"]
+    U --> I2["Directory admin identity"]
+    I1 --> W1["Admin source for member servers"]
+    I2 --> W2["Admin source for identity domain"]
+    W1 --> P1["Server policy and gateway"]
+    W2 --> P2["Directory policy and gateway"]
+    P1 --> S["Assigned member server group"]
+    P2 --> D["Classified domain controllers and control plane"]
+    V1["Server-scoped credentials"] --> P1
+    V2["Directory-scoped credentials"] --> P2
+    P1 --> L["Identity-linked evidence"]
     P2 --> L
 ~~~
 
-Đây là kiến trúc logic. Có thể dùng nền tảng PAM chung hoặc nhiều thành phần, nhưng ranh giới quyền thực tế cần được xác định.
+This is a logical architecture. A shared PAM platform or multiple components may be used, yet actual permission boundaries must be defined.
 
-### 6.1. Nguồn quản trị directory
+### 6.1. Directory administrative source
 
-Nguồn này cần được bảo vệ tương ứng với quyền có thể sử dụng. Cần đánh giá phần mềm, công cụ hỗ trợ từ xa, hệ thống quản lý endpoint, image và quyền phục hồi danh tính.
+This source must be protected commensurate with the privileges usable from it. Software, remote support tools, endpoint management systems, images, and identity recovery permissions must be evaluated.
 
-Không dùng nguồn đó như máy làm việc thường hoặc nơi quản trị member server theo thói quen nếu điều này làm mất ranh giới đã thiết kế.
+Do not use that source as a routine workstation or as a place to routinely administer member servers if doing so breaks the designed boundary.
 
-### 6.2. Nguồn quản trị member server
+### 6.2. Member server administrative source
 
-Nguồn server admin cần đủ công cụ cho nhiệm vụ nhưng không giữ credential hoặc phiên directory admin.
+The server admin source needs sufficient tools for the duty without holding directory admin credentials or sessions.
 
-Nếu cần thay đổi directory để phục vụ công việc server, xử lý qua tác vụ ủy nhiệm hoặc một workflow riêng. Không chuyển credential directory admin vào phiên server chỉ để vượt một lỗi thiếu quyền chưa hiểu.
+If directory changes are needed to support server work, handle them through a delegated task or separate workflow. Do not bring directory admin credentials into a server session merely to bypass an unexplained permission error.
 
-### 6.3. Gateway và vault dùng chung cần được đánh giá
+### 6.3. Shared gateways and vaults require evaluation
 
-Một gateway có thể lấy secret của cả hai phạm vi sẽ có ảnh hưởng rộng. Quyền quản trị gateway, connector, plugin hoặc vault có thể vượt ranh giới của người dùng thông thường.
+A gateway able to fetch secrets for both scopes carries broad impact. Administrative permissions on gateways, connectors, plugins, or vaults can exceed those of ordinary users.
 
-Có thể tách connector, kho quyền sử dụng secret, policy hoặc vùng quản lý theo thiết kế. Chỉ tách tên folder trong vault không đủ nếu cùng vai trò quản trị có thể sửa và dùng mọi secret.
+Connectors, secret-usage permission stores, policies, or management zones can be separated by design. Separating folder names inside a vault alone is insufficient if the same administrative role can modify and use all secrets.
 
-Không mặc định cần một sản phẩm riêng cho mỗi tier; cần chứng minh ranh giới thực thi trong kiến trúc được chọn.
+One does not automatically need a separate product per tier; enforced boundaries must be proven within the chosen architecture.
 
-## 7. Ủy quyền tác vụ thay vì cấp quyền domain rộng
+## 7. Task delegation instead of broad domain privileges
 
-### 7.1. Công việc server thường lệ
+### 7.1. Routine server work
 
-Ví dụ về nhu cầu cần ánh xạ thành quyền cụ thể:
+Examples of needs to map to concrete permissions:
 
-| Công việc | Phạm vi cần tìm hiểu |
+| Task | Scope to examine |
 |---|---|
-| Xem trạng thái dịch vụ | Quyền đọc và truy vấn trên server hoặc ứng dụng |
-| Khởi động lại một dịch vụ | Quyền điều khiển dịch vụ đó theo khả năng nền tảng |
-| Cài bản cập nhật | Luồng quản lý cập nhật và quyền thực thi tương ứng |
-| Thay cấu hình ứng dụng | Quyền trên cấu hình, secret và công cụ triển khai liên quan |
-| Quản lý tài khoản local | Phạm vi local và vòng đời credential |
-| Đưa máy vào domain theo quy trình | Quyền ủy nhiệm và luồng cấp máy phù hợp |
+| View service status | Read and query permissions on server or application |
+| Restart a service | Control permission for that service per platform capabilities |
+| Install updates | Update management flow and corresponding execution rights |
+| Change application configuration | Permissions on related configs, secrets, and deployment tools |
+| Manage local accounts | Local scope and credential lifecycle |
+| Join machine to domain per workflow | Delegated permission and appropriate provisioning flow |
 
-Bảng không chỉ định rằng mọi tác vụ đều có thể thực hiện bằng một quyền đơn lẻ. Cần kiểm chứng tác vụ thực tế và tác động của các công cụ được dùng.
+The table does not dictate that every task can be performed with a single permission. Actual tasks and impacts of used tools must be verified.
 
-### 7.2. Công việc directory cũng có thể hẹp hơn
+### 7.2. Directory work can also be narrower
 
-Một tác vụ hỗ trợ danh tính hoặc quản lý một tập đối tượng không mặc nhiên cần toàn bộ quyền domain admin.
+An identity support task or managing a set of objects does not inherently require full domain admin permissions.
 
-Ủy nhiệm phải có phạm vi đối tượng và quyền rõ. Cần đặc biệt chú ý thao tác reset credential, sửa group membership hoặc ACL vì chúng có thể gián tiếp cấp quyền cao hơn.
+Delegation must have clear object and permission scopes. Particular attention is required for credential resets, group membership edits, or ACL edits because they can indirectly grant higher privileges.
 
-Không chỉ kiểm tra tác vụ có chạy được. Phải kiểm tra người nhận quyền có thể dùng quyền đó để tác động tới đối tượng đặc quyền ngoài nhiệm vụ hay không.
+Do not check only whether the task succeeds. Verify whether the grantee can use that permission to affect privileged objects outside their duty.
 
-### 7.3. Xử lý công cụ phụ thuộc quyền rộng
+### 7.3. Handling tools that depend on broad permissions
 
-Nếu công cụ chỉ hoạt động khi chạy bằng domain admin, cần xác định vì sao: truy cập tài nguyên nào, gọi API nào, cần quyền gì và có đường triển khai khác không.
+If a tool only works when run as domain admin, determine why: which resources it accesses, which APIs it calls, what permissions it needs, and whether an alternative deployment path exists.
 
-Có thể cần sửa công cụ, tách bước, dùng service identity giới hạn hoặc thay quy trình. Không tự coi yêu cầu quyền rộng của một script là căn cứ đủ để bỏ ranh giới tier.
+It may be necessary to modify the tool, split steps, use a constrained service identity, or change the workflow. Do not treat a script's demand for broad permissions as sufficient grounds to discard tier boundaries.
 
-## 8. Hạn chế đăng nhập và đường truy cập
+## 8. Restricting sign-in and access paths
 
-### 8.1. Tách nơi được sử dụng danh tính
+### 8.1. Separating where identities are used
 
-Cần quy định loại danh tính nào được đăng nhập hoặc mở phiên tới nhóm tài nguyên nào, từ nguồn nào và bằng giao thức nào.
+Policies must define which identity class can log on or open sessions to which resource groups, from which sources, and over which protocols.
 
-Ví dụ về ý định:
+Example of intent:
 
 ~~~text
-Danh tính quản trị directory:
-  chỉ dùng cho tác vụ directory từ nguồn được phép.
+Directory administration identity:
+  used only for directory tasks from approved sources.
 
-Danh tính server admin:
-  chỉ dùng cho nhóm member server và tác vụ được giao.
+Server admin identity:
+  used only for assigned member server groups and tasks.
 
-Danh tính thường:
-  không tự trở thành nguồn sử dụng credential quản trị.
+Standard identity:
+  does not inherently become a source for using administrative credentials.
 ~~~
 
-Việc thực thi có thể cần phối hợp policy OS, điều kiện PAM, mạng, ứng dụng và công cụ quản lý.
+Enforcement may require coordinating OS policies, PAM conditions, network, application, and management tools.
 
-### 8.2. Phân biệt loại đăng nhập
+### 8.2. Distinguishing logon types
 
-Interactive logon, remote desktop, network access, service và batch có semantics khác nhau. Một hạn chế cho một loại không tự bao phủ mọi loại còn lại.
+Interactive logon, remote desktop, network access, service, and batch have different semantics. A restriction on one type does not automatically cover all remaining types.
 
-Khi áp dụng policy, cần kiểm tra group lồng nhau, đối tượng nhận policy và các dependency. Không áp một mẫu deny rộng lên mọi tài khoản rồi vô tình ảnh hưởng account máy, dịch vụ hoặc cơ chế hoạt động của domain.
+When applying policies, inspect nested groups, policy recipients, and dependencies. Do not apply a broad deny template across all accounts and inadvertently break machine accounts, services, or domain operations.
 
-Các giao thức hạ tầng như xác thực và tra cứu directory phục vụ member server không đồng nghĩa người dùng phải sử dụng danh tính domain admin để vận hành chúng.
+Infrastructure protocols such as authentication and directory lookup serving member servers do not mean users must use domain admin identities to operate them.
 
-### 8.3. Không chỉ bảo vệ RDP hoặc SSH
+### 8.3. Do not protect only RDP or SSH
 
-Web quản trị, API, công cụ triển khai, console hypervisor, remote support và đường ngoài băng có thể tạo tác động tương tự một phiên tương tác.
+Management web UIs, APIs, deployment tools, hypervisor consoles, remote support, and out-of-band paths can produce impacts similar to an interactive session.
 
-Tiering cần bao phủ đường điều khiển, không chỉ cổng mạng thường thấy.
+Tiering must cover control paths, not just common network ports.
 
-Một server admin bị chặn RDP vào domain controller nhưng vẫn sửa được gói triển khai chạy trên nó là một ranh giới chưa hoàn chỉnh.
+A server admin blocked from RDP into a domain controller who can still modify a deployment package running on it represents an incomplete boundary.
 
-## 9. JIT, MFA, JEA và credential trong hai phạm vi
+## 9. JIT, MFA, JEA, and credentials across the two scopes
 
-### 9.1. JIT cho quyền directory nhạy cảm
+### 9.1. JIT for sensitive directory permissions
 
-Tổ chức có thể thiết kế chỉ kích hoạt quyền cần thiết cho từng công việc và cửa sổ, khi nền tảng hỗ trợ.
+Organizations can design activation of only the necessary permissions for each task and window when supported by the platform.
 
-Cần xác định điều kiện cấp, người phê duyệt, target, role, thời hạn và cách thu hồi. Không tự thêm mọi người vào một nhóm đặc quyền vĩnh viễn chỉ vì họ có thể cần tác vụ hiếm gặp.
+Grant conditions, approvers, targets, roles, duration, and revocation mechanisms must be defined. Do not permanently add everyone to a privileged group simply because they might need a rare task.
 
-Thay đổi group membership không tự cập nhật ngay mọi token, ticket hoặc phiên đã được tạo. Vòng đời quyền phải được kiểm chứng ở cả cấp mới và phiên hiện hữu.
+Group membership changes do not immediately update all previously created tokens, tickets, or sessions. Permission lifecycles must be verified for both new grants and existing sessions.
 
-### 9.2. MFA không thay ranh giới tier
+### 9.2. MFA does not replace tier boundaries
 
-MFA giúp xác thực chủ thể theo yêu cầu, nhưng một domain admin có MFA đăng nhập vào nguồn bị kiểm soát vẫn có thể gặp rủi ro ở phiên và input.
+MFA helps authenticate the subject per requirement, yet a domain admin with MFA logging onto a compromised source remains exposed to session and input risks.
 
-Cần áp dụng MFA cùng nguồn quản trị phù hợp, quyền hẹp và luồng credential được kiểm soát.
+Apply MFA alongside an appropriate administrative source, narrow permissions, and controlled credential flows.
 
-### 9.3. JEA ở member server
+### 9.3. JEA on member servers
 
-Có thể giới hạn tác vụ chẩn đoán hoặc vận hành nếu khả năng đích hỗ trợ và được kiểm chứng. Role server admin không nhất thiết phải là toàn quyền OS cho mọi công việc.
+Diagnostic or operational tasks can be constrained if target capabilities support it and are verified. A server admin role does not have to be full OS privilege for every task.
 
-Các công cụ được cho phép vẫn cần đánh giá đường mở shell, chỉnh script, tải plugin hoặc truy cập secret khác. Một nhãn “limited operator” không tự tạo giới hạn.
+Permitted tools still need evaluation for shell escapes, script editing, plugin loading, or access to other secrets. A “limited operator” label does not create constraints by itself.
 
-### 9.4. Credential theo từng phạm vi
+### 9.4. Credentials per scope
 
-Vault hoặc broker cần có policy cho phép đúng thành phần dùng đúng credential. Quyền đọc secret, sửa mapping, thay target hoặc gọi khả năng ký đều cần được xem xét.
+Vaults or brokers need policies allowing the right component to use the right credentials. Secret read permissions, mapping edits, target changes, or signing-capability calls all require review.
 
-Không xuất credential directory admin cho người vận hành server chỉ vì họ đang có một phiên PAM hợp lệ ở phạm vi server.
+Do not export directory admin credentials to a server operator simply because they hold a valid PAM session in the server scope.
 
-## 10. Các đường ảnh hưởng gián tiếp thường bị bỏ sót
+## 10. Commonly overlooked indirect influence paths
 
-### 10.1. Hypervisor và nền tảng chứa domain controller
+### 10.1. Hypervisors and platforms hosting domain controllers
 
-Một nền tảng có khả năng tác động tới máy ảo, disk, snapshot hoặc bộ nhớ của thành phần danh tính có thể có ảnh hưởng cao.
+A platform capable of affecting VMs, disks, snapshots, or memory of identity components can carry high impact.
 
-Cần đánh giá quyền thực tế và cơ chế bảo vệ. Không phân loại toàn bộ nhóm quản trị nền tảng đó như nhóm server thông thường nếu họ có thể điều khiển domain controller trong phạm vi của mình.
+Actual permissions and protection mechanisms must be evaluated. Do not classify that entire platform's administration group as an ordinary server group if they can control domain controllers within their scope.
 
-### 10.2. Backup và phục hồi
+### 10.2. Backup and recovery
 
-Quyền đọc, thay hoặc phục hồi dữ liệu của miền danh tính có thể ảnh hưởng tính bí mật và khả năng kiểm soát hệ thống.
+Permissions to read, modify, or restore identity domain data can impact confidentiality and system control.
 
-Cần xem xét cả kho backup, khóa giải mã, quyền phục hồi, công cụ và tài khoản thực thi. Một role chỉ xem giao diện backup khác với role có thể lấy hoặc phục hồi dữ liệu nhạy cảm.
+Backup repositories, decryption keys, restore permissions, tools, and execution accounts must all be reviewed. A role that only views a backup UI differs from a role that can retrieve or restore sensitive data.
 
-### 10.3. Triển khai, patch và agent
+### 10.3. Deployment, patching, and agents
 
-Một công cụ cài gói hoặc chạy script trên domain controller trở thành một đường điều khiển cần được bảo vệ tương ứng.
+A tool installing packages or running scripts on domain controllers becomes a control path requiring commensurate protection.
 
-Việc agent phục vụ monitoring không tự làm mọi quyền quản trị agent có rủi ro thấp. Cần biết có thể cập nhật mã, cấu hình hoặc chạy tác vụ gì trên host.
+An agent serving monitoring does not automatically make every agent-administration permission low-risk. Know what code, configuration, or tasks can be executed on the host.
 
-### 10.4. Chứng thư, federation và đồng bộ danh tính
+### 10.4. Certificates, federation, and identity synchronization
 
-Khả năng cấp chứng thư được chấp nhận cho danh tính đặc quyền, sửa cấu hình federation hoặc thay đổi dữ liệu đồng bộ có thể tạo đường tác động tới miền tin cậy.
+Capabilities to issue certificates accepted for privileged identities, edit federation configuration, or alter sync data can create impact paths into the trust domain.
 
-Phải đánh giá template, ACL, quyền ký, nguồn phát hành và chiều đồng bộ thực tế. Không gắn một nhãn cố định cho mọi thành phần mà bỏ qua cấu hình.
+Templates, ACLs, signing rights, issuing sources, and actual synchronization directions must be evaluated. Do not assign a fixed label to every component while ignoring configuration.
 
-### 10.5. Quản lý PAW và PAM
+### 10.5. PAW and PAM management
 
-Hệ thống điều khiển PAW directory admin hoặc sửa policy PAM cho phạm vi directory có thể ảnh hưởng chính nguồn và điều kiện sử dụng quyền cao.
+Systems controlling directory-admin PAWs or modifying PAM policies for the directory scope can affect the very source and usage conditions of high privileges.
 
-Ranh giới chỉ có ý nghĩa khi các quyền quản lý này không bị để lại trong một nhóm server admin rộng ngoài ý định.
+Boundaries are meaningful only when these administrative rights are not inadvertently left inside a broad server admin group.
 
-## 11. Policy minh họa
+## 11. Illustrative policy
 
 ~~~yaml
-# Mã giả thể hiện ý định, không phải cấu hình sản phẩm.
+# Pseudocode expressing intent, not product configuration.
 access_domains:
   directory_administration:
     identities: approved_directory_admin_identities
@@ -351,165 +351,165 @@ evidence:
   record_boundary_exceptions_and_expiry: true
 ~~~
 
-Các dòng boundaries là mục tiêu phải được ánh xạ thành kiểm soát và bằng chứng. Chúng không tự chứng minh mọi ACL, group, policy, công cụ triển khai và đường phục hồi đã đúng.
+The `boundaries` lines are goals that must be mapped to controls and evidence. They do not by themselves prove every ACL, group, policy, deployment tool, and recovery path is correct.
 
-Nếu nền tảng chỉ hạn chế menu PAM, không được kết luận server role không thể tác động directory qua API hoặc công cụ ngoài menu.
+If a platform only restricts a PAM menu, one cannot conclude the server role cannot affect the directory via APIs or out-of-menu tools.
 
-## 12. Ví dụ xuyên suốt: quản trị dịch vụ và thay đổi directory
+## 12. Running example: service administration and directory changes
 
-### 12.1. Bối cảnh
+### 12.1. Context
 
-An có nhiệm vụ vận hành ứng dụng A. Một sự cố yêu cầu chẩn đoán dịch vụ trên APP-A-01; một thay đổi khác cần cập nhật quyền của một nhóm đối tượng directory theo quy trình.
+An is assigned to operate application A. An incident requires diagnosing a service on `APP-A-01`; another change requires updating permissions of a set of directory objects per workflow.
 
-An được giao hai vai trò hợp lệ nhưng sử dụng danh tính và nguồn quản trị riêng.
+An is legitimately assigned both roles yet uses separate identities and administrative sources.
 
-### 12.2. Công việc member server
+### 12.2. Member server work
 
-An dùng danh tính server admin từ nguồn được phép, yêu cầu role chẩn đoán đúng APP-A-01 qua PAM.
+An uses the server admin identity from an approved source, requesting the diagnostic role specifically for `APP-A-01` via PAM.
 
-Gateway dùng credential trong phạm vi server và giữ liên kết tới An. Role tại đích không cho sửa nhóm đặc quyền hoặc công cụ quản lý domain controller.
+The gateway uses a server-scoped credential and maintains the link to An. The target role does not permit editing privileged groups or domain controller management tools.
 
-Nếu một lệnh báo thiếu quyền directory, An xác định nhu cầu và đi qua tác vụ được ủy nhiệm hoặc workflow khác. Không nhập credential directory admin vào phiên APP-A-01 để thử.
+If a command reports missing directory permissions, An identifies the requirement and goes through a delegated task or another workflow. Do not enter directory admin credentials into the `APP-A-01` session to test.
 
-### 12.3. Công việc directory
+### 12.3. Directory work
 
-An chuyển sang môi trường quản trị directory phù hợp và dùng danh tính tương ứng. Yêu cầu nêu đối tượng, thao tác, cửa sổ và phê duyệt cần thiết.
+An switches to the appropriate directory administration environment and uses the corresponding identity. The request specifies objects, operations, window, and required approvals.
 
-Quyền được cấp theo tác vụ nếu nền tảng hỗ trợ, thay vì mặc định dùng toàn bộ quyền domain admin.
+Permissions are granted per task when supported by the platform, rather than defaulting to full domain admin rights.
 
-Bằng chứng liên kết người dùng với đúng identity và action. Hai tài khoản của An không được tính như hai người độc lập nếu workflow yêu cầu phê duyệt độc lập.
+Evidence links the human user to the right identity and action. An's two accounts must not count as two independent people if the workflow requires independent approval.
 
-### 12.4. Một phát hiện gián tiếp
+### 12.4. An indirect finding
 
-Rà soát cho thấy nhóm server admin có thể sửa gói triển khai chạy trên domain controller. Dù họ không nằm trong Domain Admins, đây vẫn là đường ảnh hưởng cần xử lý.
+Review reveals the server admin group can modify a deployment package running on domain controllers. Although they are not in `Domain Admins`, this remains an impact path requiring remediation.
 
-Nhóm owner phân loại lại phạm vi quản lý, giới hạn quyền phân phối và kiểm chứng kết quả. Chỉ bỏ membership của một nhóm trực tiếp sẽ không giải quyết đường này.
+Owner teams reclassify the management scope, restrict distribution rights, and verify the result. Simply removing membership from one direct group will not resolve this path.
 
-### 12.5. Kết thúc công việc
+### 12.5. Completing the work
 
-Grant và phiên được xử lý theo vòng đời riêng. Nếu group membership tạm được gỡ, cần biết token, ticket và phiên nào còn ngữ cảnh cũ.
+Grants and sessions are handled under separate lifecycles. If temporary group membership is removed, it is necessary to know which tokens, tickets, and sessions still retain old context.
 
-Đóng yêu cầu không tự chứng minh mọi khả năng sử dụng credential đã hết. Những phần chưa xác nhận cần có trạng thái và owner.
+Closing a request does not by itself prove every credential usage capability has ended. Unconfirmed parts need explicit status and an owner.
 
-## 13. Lộ trình chuyển từ quyền dùng chung sang ranh giới rõ
+## 13. Roadmap from shared privileges to clear boundaries
 
-### 13.1. Kiểm kê hiện trạng
+### 13.1. Inventory current state
 
-Xác định:
+Identify:
 
-- Ai đang có quyền domain cao, trực tiếp hoặc gián tiếp.
-- Ai quản trị từng nhóm member server.
-- Nguồn đăng nhập và nơi credential được sử dụng.
-- Tài khoản dịch vụ, job và công cụ phụ thuộc quyền rộng.
-- Các đường hypervisor, backup, patch, PAW và PAM.
-- Đăng nhập trực tiếp ngoài luồng được quản lý.
-- Đường khẩn cấp và phục hồi.
+- Who currently holds high domain privileges, directly or indirectly.
+- Who administers each member server group.
+- Sign-in sources and where credentials are used.
+- Service accounts, jobs, and tools depending on broad privileges.
+- Hypervisor, backup, patching, PAW, and PAM paths.
+- Direct sign-ins bypassing managed flows.
+- Emergency and recovery paths.
 
-Log sử dụng hỗ trợ phát hiện dependency nhưng không chứng minh đã thấy mọi công việc ít xảy ra. Cần kết hợp owner, cấu hình và kiểm chứng.
+Usage logs help surface dependencies yet do not prove every infrequent job was observed. Owners, configurations, and verification must be combined.
 
-### 13.2. Định nghĩa vai trò và quyền cần thiết
+### 13.2. Define required roles and permissions
 
-Lập ma trận tác vụ, target, role và nguồn. Xác định quyền nào có thể ủy nhiệm, quyền nào cần JIT và quyền nào thực sự thuộc phạm vi directory nhạy cảm.
+Build a matrix of tasks, targets, roles, and sources. Determine which permissions can be delegated, which require JIT, and which truly belong to sensitive directory scope.
 
-Không chỉ đổi tên nhóm cũ rồi giữ mọi quyền như trước.
+Do not simply rename legacy groups while keeping all previous permissions intact.
 
-### 13.3. Thử trên phạm vi đại diện
+### 13.3. Pilot on a representative scope
 
-Chọn nhóm server và công việc đại diện trong phạm vi an toàn. Kiểm tra công việc hợp lệ và các đường ngoài phạm vi.
+Select a representative server group and workload in a safe scope. Test both legitimate tasks and out-of-scope paths.
 
-Nếu thất bại, phân loại quyền còn thiếu hoặc dependency chưa biết. Không tự khôi phục domain admin cho toàn bộ nhóm để xử lý một lỗi cục bộ.
+If something fails, classify the missing permission or unknown dependency. Do not automatically restore domain admin to the whole group to resolve a local error.
 
-### 13.4. Di chuyển credential và automation
+### 13.4. Migrate credentials and automation
 
-Thay danh tính chạy dịch vụ hoặc job khi phù hợp, với kế hoạch kiểm tra consumer và phục hồi. Không khóa hoặc rotation credential dùng chung khi chưa biết tác động cần thiết.
+Replace service or job execution identities when appropriate, with a plan to verify consumers and recovery. Do not lock or rotate shared credentials before knowing necessary impacts.
 
-Các tài khoản không còn cần quyền domain phải được xử lý theo kết quả đánh giá, nhưng thay đổi cần bảo toàn khả năng vận hành và phục hồi đã được thiết kế.
+Accounts no longer needing domain rights must be handled per assessment outcomes, yet changes must preserve designed operational and recovery capabilities.
 
-### 13.5. Mở rộng và kiểm tra lại
+### 13.5. Expand and re-verify
 
-Sau rollout, kiểm tra group lồng nhau, ACL, policy phân phối, nguồn khóa, công cụ hỗ trợ và ngoại lệ.
+After rollout, check nested groups, ACLs, distribution policies, key sources, support tools, and exceptions.
 
-Thay đổi hệ thống quản lý hoặc thêm domain controller mới có thể tạo lại đường ảnh hưởng. Tiering là một thuộc tính cần được duy trì trong vòng đời thay đổi.
+Changes to management systems or adding new domain controllers can re-create impact paths. Tiering is a property that must be maintained across the change lifecycle.
 
-## 14. Ngoại lệ, break-glass và phục hồi
+## 14. Exceptions, break-glass, and recovery
 
-Một số tình huống hiếm gặp có thể cần quyền rộng hoặc cách truy cập khác. Ngoại lệ cần xác định người nhận, nguồn, target, tác vụ, thời hạn, thẩm quyền và bằng chứng.
+Rare situations may require broad permissions or alternative access. Exceptions must specify recipient, source, target, task, duration, authority, and evidence.
 
-Không biến một công việc khẩn cấp thành lý do đưa credential domain admin vào mọi máy chủ liên quan.
+Do not turn an emergency task into justification for introducing domain admin credentials onto every related server.
 
-Đường phục hồi miền danh tính cần được thiết kế cho tình huống các dependency thông thường như IdP, PAM hoặc mạng quản trị gặp sự cố. Cần biết account và credential nào dùng được, giữ ở đâu và ai có quyền tiếp cận.
+Identity-domain recovery paths must be designed for scenarios where normal dependencies such as IdP, PAM, or management networks fail. Know which accounts and credentials work, where they are stored, and who can access them.
 
-Tài khoản khẩn cấp không nên trở thành tài khoản dùng chung cho công việc thường lệ. Sau sử dụng, xử lý quyền tạm, credential, phiên và hậu kiểm theo thiết kế.
+Emergency accounts should not become shared accounts for routine work. After use, process temporary permissions, credentials, sessions, and post-review as designed.
 
-Nếu một identity domain admin bị nghi ảnh hưởng, phạm vi đánh giá có thể rộng hơn một server. Nếu một server admin bị nghi ảnh hưởng, vẫn cần xem các đường gián tiếp tới control plane; không kết luận đã cô lập chỉ vì tên role là server admin.
+If a domain admin identity is suspected compromised, assessment scope may be wider than a single server. If a server admin is suspected compromised, indirect paths to the control plane must still be examined; do not conclude containment solely because the role name is `server admin`.
 
-## 15. Kiểm chứng ranh giới
+## 15. Boundary verification
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to confirm |
 |---|---|
-| Server admin làm đúng tác vụ trên server được giao | Hoạt động được trong quyền đã định |
-| Server admin thử target ngoài nhóm | Không được mở rộng chỉ vì cùng là member server |
-| Identity directory admin dùng cho tác vụ server thường lệ | Bị hạn chế hoặc phát hiện theo ranh giới đã thiết kế |
-| Server role có quyền sửa nhóm đặc quyền | Được phát hiện như đường ảnh hưởng cần xử lý |
-| Server role có thể reset danh tính quản trị directory | Không bỏ sót khỏi đánh giá quyền gián tiếp |
-| Nhóm server quản trị công cụ chạy mã trên domain controller | Quyền đó được phân loại và giới hạn tương ứng |
-| Công cụ backup hoặc hypervisor có quyền với thành phần danh tính | Phạm vi điều khiển và owner được xác định |
-| Người dùng sửa target hoặc credential mapping trong PAM | Không vượt boundary bằng tham số hoặc quyền cấu hình |
-| Truy cập qua web, API, service hoặc batch | Không suy từ kết quả chặn RDP |
-| Quyền JIT hết hạn | Cấp mới, token hoặc ticket và phiên được xử lý theo semantics riêng |
-| Nguồn PAW hoặc gateway không đúng phạm vi | Không được bỏ qua chỉ vì MFA thành công |
-| Ngoại lệ kết thúc | Quyền, credential và đường tạm được kiểm tra |
-| Thêm server hoặc công cụ quản lý mới | Phân loại và boundary được cập nhật |
-| Thu hồi một tài khoản dùng nhiều consumer | Tác động và kết quả được theo dõi theo phạm vi |
+| Server admin performs exact task on assigned server | Operates within defined permissions |
+| Server admin tries out-of-group target | Cannot expand simply because target is also a member server |
+| Directory admin identity used for routine server task | Restricted or detected per designed boundary |
+| Server role has permission to edit privileged groups | Detected as an impact path needing remediation |
+| Server role can reset directory administration identity | Not omitted from indirect permission evaluation |
+| Server group administers tool running code on domain controller | That privilege is classified and constrained accordingly |
+| Backup tool or hypervisor has rights over identity components | Control scope and owner are defined |
+| User alters target or credential mapping in PAM | Does not cross boundary via parameters or configuration rights |
+| Access via web, API, service, or batch | Not inferred from RDP blocking results |
+| JIT permission expires | New grants, tokens or tickets, and sessions handled per separate semantics |
+| Out-of-scope PAW or gateway source | Not bypassed solely because MFA succeeded |
+| Exception ends | Temporary permissions, credentials, and paths are checked |
+| New server or management tool added | Classification and boundary updated |
+| Revoke an account used by multiple consumers | Impact and outcome tracked by scope |
 
-Kiểm chứng quyền có thể bắt đầu từ cấu hình, effective permissions và tác vụ an toàn trong môi trường phù hợp. Không cần thay đổi nhóm domain đặc quyền hoặc chạy thao tác nguy hiểm trên production chỉ để hoàn thành bảng.
+Permission verification can start from configuration, effective permissions, and safe tasks in an appropriate environment. One does not need to alter privileged domain groups or run risky operations in production just to fill out the table.
 
-Khi chưa có bằng chứng cho một đường, giữ rõ UNKNOWN hoặc NOT_TESTED theo quy trình, không gộp vào kết quả đạt.
+When evidence is missing for a path, explicitly keep `UNKNOWN` or `NOT_TESTED` per procedure rather than folding it into passing results.
 
-## 16. Bằng chứng và chỉ số vận hành
+## 16. Evidence and operational metrics
 
-Bằng chứng cần liên kết:
+Evidence must link:
 
 ~~~text
-Con người hoặc workload.
-Danh tính được sử dụng và phạm vi vai trò.
-Nguồn thiết bị và gateway.
-Target, account và tác vụ.
-Entitlement, phê duyệt và grant.
-Credential hoặc khả năng ký theo định danh phù hợp.
-Phiên và hoạt động quan sát được.
-Hết hạn, thu hồi và phần còn chờ.
-Ngoại lệ, thay đổi group, ACL hoặc policy liên quan.
+Human or workload.
+Identity used and role scope.
+Device source and gateway.
+Target, account, and task.
+Entitlement, approval, and grant.
+Credential or signing capability under appropriate identifier.
+Session and observable activity.
+Expiry, revocation, and pending items.
+Exceptions, group, ACL, or related policy changes.
 ~~~
 
-Không lưu secret hoặc ticket xác thực đầy đủ chỉ để chứng minh phiên đã mở. Dùng định danh sự kiện và nguồn log có thể đối chiếu.
+Do not store full secrets or authentication tickets merely to prove a session opened. Use event identifiers and log sources that can be correlated.
 
-Các chỉ số có thể theo dõi gồm:
+Trackable metrics include:
 
-- Danh tính quản trị domain xuất hiện trên nguồn hoặc target ngoài phạm vi.
-- Server role có đường ảnh hưởng tới control plane chưa xử lý.
-- Tài khoản dịch vụ còn phụ thuộc quyền domain rộng.
-- Credential dùng chung giữa phạm vi directory và server.
-- Ngoại lệ quá hạn.
-- Gateway hoặc công cụ quản lý có phạm vi rộng hơn thiết kế.
-- Grant đã hết hạn nhưng còn kết quả phiên chưa được xác nhận.
-- Tài nguyên mới chưa được phân loại.
+- Directory administration identities appearing on out-of-scope sources or targets.
+- Server roles with unresolved impact paths to the control plane.
+- Service accounts still dependent on broad domain privileges.
+- Credentials shared between directory and server scopes.
+- Overdue exceptions.
+- Gateways or management tools with broader scope than designed.
+- Expired grants with unconfirmed session outcomes.
+- Unclassified new resources.
 
-Mẫu số phải rõ. Giảm số thành viên Domain Admins không tự chứng minh đã giảm mọi quyền tương đương hoặc đã tách hoàn chỉnh hai phạm vi.
+Denominators must be clear. Reducing `Domain Admins` headcount does not by itself prove all equivalent privileges were reduced or that the two scopes were completely separated.
 
-## 17. Bài tập áp dụng
+## 17. Applied exercise
 
-Một đội dùng cùng tài khoản domain admin để quản trị ứng dụng, đọc email và vào domain controller. Sau một đợt cải tổ, họ tạo tài khoản server admin riêng và bỏ tài khoản đó khỏi Domain Admins. Tuy nhiên, nhóm server admin vẫn quản trị công cụ triển khai chạy trên domain controller, console backup và PAW của người quản trị directory. Target cũng nhận đăng nhập trực tiếp ngoài PAM.
+A team uses the same domain admin account to administer applications, read email, and access domain controllers. After a reorganization, they create separate server admin accounts and remove those accounts from `Domain Admins`. However, the server admin group still administers the deployment tool running on domain controllers, the backup console, and the PAWs of directory administrators. Targets also accept direct sign-ins bypassing PAM.
 
-Hãy phân tích:
+Analyze:
 
-1. Những nguồn credential và phiên quyền cao nào đang bị dùng sai phạm vi?
-2. Vì sao tạo tài khoản mới và bỏ một membership chưa đủ?
-3. Những đường ảnh hưởng gián tiếp nào cần được kiểm kê?
-4. Công việc server nào có thể dùng quyền hẹp hoặc ủy nhiệm theo tác vụ?
-5. Nguồn PAW, gateway và quyền sử dụng credential cần được tách thế nào?
-6. JIT hết hạn đã và chưa chứng minh điều gì với token, ticket và phiên?
-7. Cần bằng chứng nào trước khi kết luận server admin không còn đường điều khiển directory ngoài ý định?
-8. Đường khẩn cấp phải được vận hành và đóng lại ra sao?
+1. Which credential sources and high-privilege sessions are being used out of scope?
+2. Why are creating new accounts and removing one membership insufficient?
+3. Which indirect impact paths must be inventoried?
+4. Which server tasks can use narrower permissions or task-based delegation?
+5. How must PAW sources, gateways, and credential usage rights be separated?
+6. What does JIT expiration prove and fail to prove regarding tokens, tickets, and sessions?
+7. What evidence is required before concluding server admins no longer hold unintended paths controlling the directory?
+8. How must emergency paths be operated and closed?
 
-Một thiết kế đạt mục tiêu cần thể hiện đúng quyền kiểm soát, nơi sử dụng danh tính và các dependency. Tách domain admin khỏi server admin có giá trị khi công việc member server không kéo theo việc sử dụng hoặc điều khiển đặc quyền của miền danh tính ngoài phạm vi đã được cấp.
+A design that meets its goals must accurately reflect control permissions, where identities are used, and dependencies. Separating domain admin from server admin holds value when member server work does not entail exercising or controlling identity-domain privileges outside granted scope.

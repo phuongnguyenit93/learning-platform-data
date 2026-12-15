@@ -1,94 +1,94 @@
-# Recovery request cancellation — Hủy yêu cầu khôi phục tài khoản
+# Recovery request cancellation — Cancelling an account recovery request
 
-## 1. Hủy yêu cầu là một thao tác bảo mật
+## 1. Cancelling a request is a security operation
 
-Người dùng có thể khởi tạo khôi phục rồi nhớ lại mật khẩu, tìm thấy thiết bị chứa passkey hoặc phát hiện mình đã chọn sai tài khoản. Họ cũng có thể nhận được thông báo về một yêu cầu mà mình không tạo. Trong những tình huống này, hệ thống cần một cách chấm dứt yêu cầu rõ ràng và có hiệu lực phía máy chủ.
+Users may initiate recovery and then remember their password, find the device containing their passkey, or realize they selected the wrong account. They might also receive a notification about a request they did not create. In these situations, the system needs an explicit, server-enforced way to terminate the request.
 
-**Recovery request cancellation** là việc chuyển một giao dịch khôi phục còn hiệu lực sang trạng thái đã hủy, khiến giao dịch và các quyền phát sinh từ nó không thể tiếp tục cấp quyền khôi phục. Đóng trình duyệt, xóa cookie hay bỏ qua email không thực hiện thay đổi này.
+**Recovery request cancellation** is transitioning an active recovery transaction to a cancelled state so that the transaction and any privileges derived from it can no longer grant recovery authority. Closing the browser, clearing cookies, or ignoring an email does not perform this change.
 
-Trong module khôi phục tài khoản an toàn, yêu cầu có thể phục vụ đặt lại mật khẩu, xử lý mất MFA, đăng ký lại passkey hoặc thay thiết bị xác thực. Hủy phải chặn đúng giao dịch được chọn, đồng thời tránh biến một nút hủy thành công cụ khóa tài khoản hoặc thu hồi phiên của người khác.
+In a secure account recovery module, a request may serve password resets, MFA loss handling, passkey re-registration, or authentication device replacement. Cancellation must stop the exact selected transaction while avoiding turning a cancel button into a tool to lock accounts or revoke someone else's sessions.
 
-Sau bài học, người học có thể xác định ai được hủy, hủy những gì, biểu diễn vòng đời giao dịch và xử lý cuộc đua giữa hủy với hoàn tất khôi phục.
+After this lesson, learners can determine who is authorized to cancel, what gets cancelled, how to model the transaction lifecycle, and how to handle races between cancellation and recovery completion.
 
-## 2. Xác định đúng phạm vi của thao tác hủy
+## 2. Scoping the cancellation operation accurately
 
-Cần phân biệt các hành động có thể xuất hiện trên cùng giao diện:
+Actions that may appear on the same interface must be distinguished:
 
-| Hành động | Tác động chính | Có làm yêu cầu hiện tại mất hiệu lực? |
+| Action | Primary effect | Does it invalidate the current request? |
 | --- | --- | --- |
-| Đóng trang hoặc chọn quay lại | Kết thúc tương tác trên thiết bị | Không, trừ khi có lệnh hủy được máy chủ chấp nhận |
-| Hủy yêu cầu | Chấm dứt một giao dịch khôi phục còn hoạt động | Có |
-| Để hết hạn | Chấm dứt hiệu lực theo thời gian của giao dịch | Có, theo quy tắc hết hạn |
-| Gửi lại mã | Tạo hoặc thay thế challenge theo chính sách | Không đồng nghĩa hủy toàn bộ giao dịch |
-| Báo cáo yêu cầu không phải của tôi | Tạo tín hiệu nghi ngờ hoặc hồ sơ sự cố | Tùy chính sách; có thể kèm hủy giao dịch cụ thể |
-| Thu hồi phiên hoặc khóa bảo vệ tài khoản | Thay đổi trạng thái bảo mật của tài khoản | Là nghiệp vụ riêng, cần quyền và chính sách riêng |
+| Close page or click back | Ends interaction on the device | No, unless a server-accepted cancellation command is sent |
+| Cancel request | Terminates an active recovery transaction | Yes |
+| Let expire | Terminates validity via transaction timeout | Yes, per expiration rules |
+| Resend code | Creates or replaces a challenge per policy | Does not mean cancelling the entire transaction |
+| Report “this wasn't me” | Creates a suspicion signal or incident record | Policy-dependent; may accompany cancelling the specific transaction |
+| Revoke sessions or security-lock account | Changes account security state | Separate business operation requiring separate authority and policy |
 
-Ví dụ, Lan tìm lại điện thoại có ứng dụng MFA và hủy yêu cầu đăng ký lại MFA. Kết quả mong đợi là yêu cầu đó không thể được dùng để thay MFA nữa. Phiên đăng nhập hợp lệ trên máy tính của Lan không tự bị đăng xuất chỉ vì hủy yêu cầu.
+For example, Lan finds her phone with the MFA app and cancels the request to re-register MFA. The expected result is that the request can no longer be used to change MFA. Lan's valid sign-in session on her computer is not automatically signed out simply because the request was cancelled.
 
-Nếu mật khẩu đã được đổi hoặc passkey mới đã được đăng ký thành công, yêu cầu đã hoàn tất. Một thao tác hủy đến sau không thể được mô tả là đã đảo ngược kết quả. Khi nghi ngờ bị chiếm đoạt tài khoản, cần chuyển sang quy trình ứng phó sự cố có kiểm soát, chẳng hạn xác thực lại, xem xét thay đổi và thu hồi thông tin xác thực hoặc phiên theo thẩm quyền phù hợp.
+If the password was already changed or a new passkey was successfully registered, the request is already completed. A late cancellation operation cannot be described as having reversed that outcome. When account takeover is suspected, transition to a controlled incident-response workflow, such as re-authentication, reviewing changes, and revoking credentials or sessions under proper authority.
 
-## 3. Mô hình trạng thái và các bất biến
+## 3. State model and invariants
 
-Một mô hình minh họa cho giao dịch khôi phục:
+An illustrative model for a recovery transaction:
 
 ```mermaid
 stateDiagram-v2
     [*] --> AWAITING_PROOF
-    AWAITING_PROOF --> PROOF_VERIFIED: Đủ bằng chứng
-    PROOF_VERIFIED --> READY_TO_COMPLETE: Đủ điều kiện chính sách
-    READY_TO_COMPLETE --> COMPLETED: Thay đổi thông tin xác thực
-    AWAITING_PROOF --> CANCELLED: Hủy được chấp nhận
-    PROOF_VERIFIED --> CANCELLED: Hủy được chấp nhận
-    READY_TO_COMPLETE --> CANCELLED: Hủy được chấp nhận
-    AWAITING_PROOF --> EXPIRED: Hết hạn
-    PROOF_VERIFIED --> EXPIRED: Hết hạn
-    READY_TO_COMPLETE --> EXPIRED: Hết hạn
+    AWAITING_PROOF --> PROOF_VERIFIED: Sufficient evidence
+    PROOF_VERIFIED --> READY_TO_COMPLETE: Policy conditions met
+    READY_TO_COMPLETE --> COMPLETED: Credentials updated
+    AWAITING_PROOF --> CANCELLED: Cancellation accepted
+    PROOF_VERIFIED --> CANCELLED: Cancellation accepted
+    READY_TO_COMPLETE --> CANCELLED: Cancellation accepted
+    AWAITING_PROOF --> EXPIRED: Expired
+    PROOF_VERIFIED --> EXPIRED: Expired
+    READY_TO_COMPLETE --> EXPIRED: Expired
     CANCELLED --> [*]
     EXPIRED --> [*]
     COMPLETED --> [*]
 ```
 
-Tên trạng thái có thể khác theo sản phẩm. Những bất biến quan trọng là:
+State names may vary by product. The critical invariants are:
 
-1. Một giao dịch chỉ có một kết quả cuối có hiệu lực: hoàn tất, đã hủy hoặc hết hạn.
-2. Giao dịch đã hủy không được mở lại bằng mã cũ, thao tác gửi lại hoặc một callback đến chậm.
-3. Mọi bước có thể cấp quyền phải kiểm tra trạng thái hiện tại của giao dịch, không chỉ kiểm tra chữ ký hoặc thời hạn token.
-4. Hủy và hoàn tất phải có thứ tự quyết định duy nhất khi chạy đồng thời.
-5. Hủy một giao dịch không mặc nhiên hủy mọi giao dịch hoặc mọi phiên của cùng tài khoản.
+1. A transaction has only one valid terminal outcome: completed, cancelled, or expired.
+2. A cancelled transaction must not be reopened by old codes, resend actions, or a delayed callback.
+3. Every step capable of granting authority must check the transaction's current state, not just token signatures or expiration timestamps.
+4. Cancellation and completion must have a single deterministic ordering when executing concurrently.
+5. Cancelling one transaction does not implicitly cancel all transactions or all sessions of the same account.
 
-Bằng chứng đã được xác minh trước khi hủy vẫn có thể được giữ trong lịch sử theo chính sách lưu giữ, nhưng không được tiếp tục đóng vai trò quyền thực thi cho giao dịch đã hủy. Nếu người dùng muốn bắt đầu lại, hệ thống tạo giao dịch mới và đánh giá lại bằng chứng theo chính sách; không tái kích hoạt giao dịch cũ.
+Evidence verified prior to cancellation may still be retained in history per retention policy, yet must never continue serving as execution authority for the cancelled transaction. If the user wants to start over, the system creates a new transaction and re-evaluates evidence per policy; never reactivate the old transaction.
 
-## 4. Ai được quyền hủy?
+## 4. Who is authorized to cancel?
 
-Mã định danh công khai của yêu cầu chỉ giúp tìm bản ghi. Việc biết email, username hoặc `requestId` không phải bằng chứng có quyền hủy.
+A request's public identifier only helps locate the record. Knowing an email, username, or `requestId` is not proof of authority to cancel.
 
-| Chủ thể hoặc bằng chứng | Phạm vi quyền có thể cấp | Điều kiện cần giữ |
+| Principal or evidence | Scope of authority that may be granted | Conditions to enforce |
 | --- | --- | --- |
-| Người đang đăng nhập vào tài khoản đích | Hủy giao dịch thuộc tài khoản đó | Kiểm tra quyền phía máy chủ; xác thực lại khi mức rủi ro yêu cầu |
-| Người khởi tạo có bí mật của giao dịch | Hủy đúng giao dịch đã tạo | Bí mật khó đoán, thời hạn phù hợp, ràng buộc đúng giao dịch và chỉ có quyền hủy |
-| Người nhận thông báo qua kênh đã đăng ký | Hủy giao dịch được thông báo nếu chính sách cho phép | Token hủy riêng; không suy ra quyền đặt lại mật khẩu hoặc thay MFA |
-| Nhân viên hỗ trợ | Hủy trong phạm vi được phân quyền | Có lý do, lịch sử thao tác và kiểm tra hồ sơ phù hợp |
-| Người chỉ biết định danh tài khoản | Không có quyền hủy tùy ý | Không cho dò hoặc phá giao dịch của người khác |
+| Signed-in user of the target account | Cancel transactions belonging to that account | Server-side authorization check; re-authenticate when risk warrants |
+| Initiator holding a transaction secret | Cancel the exact created transaction | Unpredictable secret, proper lifetime, bound to the exact transaction, and limited to cancellation only |
+| Recipient of notification via registered channel | Cancel the notified transaction if policy permits | Dedicated cancellation token; infer no password-reset or MFA-change authority |
+| Support agent | Cancel within assigned permission scope | Documented reason, audit trail, and appropriate record checks |
+| Caller knowing only an account identifier | No arbitrary cancellation authority | Prevent enumerating or disrupting another person's transactions |
 
-Một người mất toàn bộ yếu tố xác thực có thể chưa đăng nhập được. Nếu chỉ cho tài khoản đã đăng nhập hủy, họ có thể không hủy được chính yêu cầu đang làm dở. Một lựa chọn là cấp bí mật quản lý giao dịch ngay khi khởi tạo, lưu an toàn trong ngữ cảnh trình duyệt và giới hạn bí mật đó vào đúng yêu cầu. Đây là một năng lực có phạm vi hẹp, không phải phiên đăng nhập tài khoản.
+Someone who lost all authentication factors may not be able to sign in yet. Allowing only signed-in accounts to cancel might prevent them from cancelling their own in-progress request. One option is issuing a transaction-management secret at initiation, stored safely in the browser context and scoped strictly to that request. This is a narrowly scoped capability, not an account sign-in session.
 
-Quyền hủy qua email cần được đánh giá theo rủi ro từ chối dịch vụ. Người kiểm soát hộp thư có thể liên tục hủy các lần khôi phục của chủ tài khoản. Nếu chính kênh email đang bị nghi xâm nhập, hệ thống cần đường xác minh hoặc hỗ trợ khác thay vì cho kênh đó quyền phủ quyết vô hạn. Không có một mức bằng chứng hủy duy nhất phù hợp với mọi mô hình tài khoản.
+Cancellation authority via email must be evaluated against denial-of-service risks. Someone controlling the mailbox could continuously cancel the account owner's recovery attempts. If the email channel itself is suspected compromised, the system needs alternative verification or support paths rather than granting that channel an infinite veto. No single cancellation evidence threshold fits every account model.
 
-Khi người dùng đã xác thực, máy chủ lấy chủ thể từ ngữ cảnh xác thực đáng tin cậy và đối chiếu với tài khoản được lưu trong giao dịch. Không tin trường `accountId` do trình duyệt gửi để quyết định chủ sở hữu.
+When the user is authenticated, the server derives the principal from the trusted authentication context and matches it against the account stored in the transaction. Never trust a browser-sent `accountId` field to determine ownership.
 
-## 5. Token hủy phải tách khỏi token khôi phục
+## 5. Cancellation tokens must be separate from recovery tokens
 
-Một liên kết trong email có thể mang token cho phép hủy đúng yêu cầu. Token đó cần được thiết kế như một bí mật bearer: ai có nó có thể thực hiện đúng quyền được cấp trong thời gian hiệu lực.
+A link in an email may carry a token permitting cancellation of that exact request. That token must be designed as a bearer secret: whoever holds it can execute the exact granted privilege during its validity period.
 
-Các thuộc tính cần xác định gồm:
+Properties that must be defined include:
 
-- Gắn với giao dịch, phạm vi tài khoản hoặc tenant và mục đích `CANCEL_RECOVERY`.
-- Khó đoán, có thời hạn và có thể bị vô hiệu hóa phía máy chủ.
-- Không được chấp nhận tại endpoint xác minh OTP, đặt lại mật khẩu, bỏ MFA hoặc đăng ký passkey.
-- Khi quyền hủy đã được sử dụng, việc gọi lại không tạo thêm tác động bảo mật; token không được tái sử dụng cho yêu cầu mới.
-- Nếu lưu token ngẫu nhiên phía máy chủ, lưu dạng băm phù hợp thay vì bản rõ; không ghi token vào nhật ký.
+- Bound to the transaction, account or tenant scope, and the `CANCEL_RECOVERY` purpose.
+- Unpredictable, time-bounded, and revocable server-side.
+- Rejected at endpoints for OTP verification, password reset, MFA removal, or passkey registration.
+- Once cancellation authority is consumed, calling it again creates no further security effects; the token must not be reused for new requests.
+- If random tokens are stored server-side, store an appropriate hash rather than plaintext; never log tokens.
 
-Ví dụ dữ liệu phía máy chủ, không phải nội dung bắt buộc của URL:
+Example server-side data, not required URL contents:
 
 ```text
 cancellationCapability:
@@ -100,48 +100,48 @@ cancellationCapability:
     allowedAction = CANCEL_THIS_REQUEST
 ```
 
-Một token khôi phục hợp lệ không tự trở thành token hủy. Nếu sản phẩm muốn một ngữ cảnh quản lý giao dịch có nhiều quyền, từng quyền phải được cấp và kiểm tra rõ ràng; không dùng chung một bộ kiểm tra chỉ xác nhận rằng token có chữ ký hợp lệ.
+A valid recovery token does not automatically become a cancellation token. If a product wants a multi-privilege transaction-management context, each privilege must be explicitly granted and checked; never share a single validator that only checks whether a token has a valid signature.
 
-### Liên kết email không được tự hủy khi mở trang
+### Email links must not auto-cancel on page open
 
-Dịch vụ quét thư, phần mềm chống mã độc hoặc tính năng xem trước có thể truy cập liên kết trước người dùng. Vì vậy, `GET` đến trang xác nhận chỉ hiển thị nội dung phù hợp; thao tác hủy cần một hành động xác nhận làm thay đổi trạng thái, chẳng hạn `POST`.
+Mail scanners, anti-malware software, or link-preview features can fetch links before the user does. Therefore, a `GET` to the confirmation page should only display appropriate content; the cancellation itself requires a state-changing confirmation action, such as `POST`.
 
-Với luồng dùng cookie, cần cơ chế chống CSRF cho yêu cầu thay đổi trạng thái. Nếu dùng token hủy như năng lực chuyên biệt, phải ràng buộc đúng mục đích, kiểm soát việc token bị lộ và thiết kế bước xác nhận phù hợp; việc đổi phương thức sang `POST` tự nó chưa bảo đảm chống CSRF. Không dùng trang có mã phân tích bên thứ ba để làm lộ token qua URL, referrer hoặc log. Trang chứa bí mật cần chính sách cache và referrer phù hợp.
+For cookie-based flows, CSRF protection is required for state-changing requests. When using a cancellation token as a dedicated capability, bind it to the exact purpose, control token exposure, and design an appropriate confirmation step; switching the method to `POST` alone does not guarantee CSRF protection. Do not use pages with third-party analytics scripts that leak tokens via URLs, referrers, or logs. Pages carrying secrets require appropriate cache and referrer policies.
 
-Bước xác nhận giảm rủi ro hủy do quét liên kết, nhưng không thay thế kiểm tra quyền phía máy chủ.
+The confirmation step reduces accidental cancellations from link scanners, yet does not replace server-side authorization checks.
 
-## 6. Hủy phải vô hiệu hóa toàn bộ quyền của giao dịch
+## 6. Cancellation must invalidate all transaction privileges
 
-Đặt `status = CANCELLED` trong một bảng chưa đủ nếu các endpoint khác vẫn chấp nhận token mà không đọc trạng thái đó. Hiệu lực hủy phải bao trùm các thành phần có thể tiếp tục giao dịch:
+Setting `status = CANCELLED` in one table is insufficient if other endpoints still accept tokens without reading that status. Cancellation must cover all components capable of advancing the transaction:
 
-| Thành phần | Hành vi sau khi hủy |
+| Component | Behavior after cancellation |
 | --- | --- |
-| OTP hoặc liên kết xác minh của yêu cầu | Không được nâng trạng thái bằng chứng hoặc cấp quyền mới |
-| Token đặt lại mật khẩu | Không được đổi mật khẩu |
-| Quyền tạm để đăng ký lại MFA hoặc passkey | Không được thêm, bỏ hoặc thay phương thức xác thực |
-| Phiên giới hạn dùng riêng cho khôi phục | Không còn quyền tiếp tục giao dịch đã hủy |
-| Tác vụ gửi mã đang chờ | Cố gắng bỏ gửi; nếu thông điệp vẫn được giao thì bí mật trong đó cũng không cấp quyền |
-| Callback từ nhà cung cấp xác minh | Không chuyển yêu cầu đã hủy về trạng thái hoạt động |
-| Hồ sơ hỗ trợ liên quan | Phản ánh yêu cầu đã hủy; không tiếp tục phê duyệt bằng dữ liệu trạng thái cũ |
+| Request's OTP or verification link | Must not elevate evidence state or grant new privileges |
+| Password reset token | Must not change the password |
+| Temporary grant to re-register MFA or passkey | Must not add, remove, or replace authentication methods |
+| Recovery-dedicated restricted session | No longer has authority to continue the cancelled transaction |
+| Pending code-dispatch tasks | Attempt to abort dispatch; if the message is still delivered, secrets in it grant no privileges |
+| Callbacks from verification providers | Must not move a cancelled request back to active state |
+| Related support cases | Reflect that the request is cancelled; do not continue approving with stale status data |
 
-Có thể đánh dấu từng challenge đã bị thu hồi hoặc dùng trạng thái cha cùng phiên bản để làm mất hiệu lực các quyền con. Điều bắt buộc là mọi đường sử dụng quyền đều thực thi cùng bất biến. Token tự chứa còn hạn và có chữ ký đúng vẫn phải bị từ chối nếu giao dịch cha đã hủy; kiểm tra chữ ký đơn thuần không cung cấp khả năng thu hồi tức thời.
+Individual challenges can be marked revoked, or parent state plus version can be used to invalidate child grants. What is mandatory is that every privilege-consumption path enforces the same invariant. An unexpired, validly signed self-contained token must still be rejected if the parent transaction is cancelled; signature verification alone does not provide immediate revocation.
 
-Nếu có nhiều yêu cầu cho một tài khoản, mặc định chỉ hủy yêu cầu đích. Một chức năng riêng như hủy mọi yêu cầu cần phạm vi quyền rõ ràng và chính sách về yêu cầu mới được tạo đồng thời. Không âm thầm mở rộng tác động từ một token hủy đơn lẻ sang toàn bộ tài khoản.
+If an account has multiple requests, cancelling targets only the specified request by default. A separate feature such as cancelling all requests needs an explicit permission scope and policy regarding concurrently created requests. Never silently expand the blast radius of a single cancellation token to the entire account.
 
-## 7. Giao dịch nguyên tử: xử lý hủy và hoàn tất đồng thời
+## 7. Atomic transactions: handling concurrent cancellation and completion
 
-Giả sử hai yêu cầu HTTP đến gần như cùng lúc:
+Suppose two HTTP requests arrive almost simultaneously:
 
 ```text
-Luồng A: hủy giao dịch r-418
-Luồng B: dùng token của r-418 để đăng ký passkey mới
+Flow A: cancel transaction r-418
+Flow B: use r-418's token to register a new passkey
 ```
 
-Nếu A chỉ đổi trạng thái, còn B đã đọc trạng thái hoạt động từ trước và tiếp tục ghi passkey, hệ thống có thể vừa báo hủy thành công vừa cho phép hoàn tất. Đây là lỗi kiểm tra rồi sử dụng trên dữ liệu đã thay đổi.
+If A merely flips status while B already read the active status earlier and proceeds to write the passkey, the system could both report cancellation succeeded and allow completion. This is a check-then-use race bug on mutated data.
 
-Cần một điểm quyết định được tuần tự hóa cho mọi thao tác kết thúc giao dịch. Có thể dùng khóa bản ghi, cập nhật có điều kiện với phiên bản, hoặc cơ chế tương đương phù hợp với nơi lưu dữ liệu.
+A serialized decision point is needed for every operation terminating a transaction. Record locking, conditional updates with version numbers, or an equivalent mechanism suited to the data store can be used.
 
-Mã giả sau giả định trạng thái yêu cầu, quyền con và thay đổi thông tin xác thực được phối hợp trong cùng phạm vi giao dịch lưu trữ:
+The following pseudocode assumes request status, child grants, and credential changes coordinate within the same storage transaction scope:
 
 ```text
 cancel(requestId, cancellationAuthority):
@@ -172,95 +172,95 @@ cancel(requestId, cancellationAuthority):
     return CANCELLED
 ```
 
-Hàm kiểm tra quyền phải xử lý đúng việc gọi lại: chỉ cho trả kết quả idempotent khi có thể xác nhận người gọi đang dùng đúng quyền đã áp dụng cho giao dịch đó. Không chấp nhận một token đã dùng cho giao dịch khác hoặc đã bị thu hồi vì lý do khác.
+The authorization check must handle repeated calls properly: allow returning an idempotent outcome only when it can be confirmed the caller is using the exact authority applied to that transaction. Do not accept a token already used for another transaction or revoked for a different reason.
 
-Đường hoàn tất cũng phải khóa hoặc cập nhật có điều kiện trên cùng bản ghi, kiểm tra trạng thái, thời hạn, bằng chứng và quyền thực thi hiện tại, rồi phối hợp việc tiêu thụ quyền với thay đổi thông tin xác thực. Chỉ đưa thao tác đổi trạng thái vào giao dịch mà để thay đổi mật khẩu ở bên ngoài vẫn có thể tạo khoảng đua.
+The completion path must also lock or conditionally update the same record, verify current state, expiration, evidence, and execution authority, and coordinate grant consumption with credential mutation. Putting only the status update inside the transaction while leaving the password change outside can still leave a race window.
 
-Kết quả cần được định nghĩa rõ:
+Outcomes must be clearly defined:
 
-- Nếu hủy được ghi nhận trước, đường hoàn tất đọc trạng thái đã hủy và từ chối thay đổi thông tin xác thực.
-- Nếu hoàn tất được ghi nhận trước, lệnh hủy không sửa kết quả sang đã hủy và không tuyên bố đã chặn một thay đổi xảy ra rồi.
-- Nếu giao dịch lưu trữ bị rollback, hệ thống không thông báo hủy thành công dựa trên thay đổi chưa commit.
+- If cancellation commits first, the completion path reads the cancelled state and rejects the credential change.
+- If completion commits first, the cancellation command does not overwrite the outcome to cancelled and does not claim to have blocked an already-occurred change.
+- If the storage transaction rolls back, the system does not report cancellation succeeded based on uncommitted changes.
 
-Khi thông tin xác thực nằm ở dịch vụ ngoài hoặc kho dữ liệu khác, một khóa trong cơ sở dữ liệu cục bộ không tự bảo đảm tính nguyên tử xuyên hệ thống. Cần giao thức phối hợp có kiểm soát phiên bản hoặc cơ chế chặn quyền thực thi ở nơi thực hiện thay đổi, cùng xử lý kết quả không rõ và đối soát. Nếu đang chờ xác nhận hiệu lực, giao diện phải biểu diễn đúng trạng thái đang xử lý; không hứa đã hủy hoàn toàn chỉ vì đã ghi một sự kiện vào hàng đợi.
+When credentials live in an external service or separate data store, a local database lock does not by itself guarantee cross-system atomicity. A coordination protocol with version control or execution-grant blocking at the mutating store is needed, along with handling indeterminate outcomes and reconciliation. If awaiting validity confirmation, the UI must accurately depict the pending state; do not promise full cancellation merely because an event was written to a queue.
 
-## 8. Hàng đợi, callback và thao tác gửi lại
+## 8. Queues, callbacks, and resend operations
 
-Hủy thường diễn ra khi email hoặc SMS đang trên đường gửi. Máy chủ không thể thu hồi một email đã rời hệ thống, nên cần tách hai bảo đảm:
+Cancellation often happens while an email or SMS is in transit. The server cannot recall an email that already left the system, so two guarantees must be separated:
 
-1. **Dừng phát thông điệp khi còn kiểm soát được:** tác vụ nền kiểm tra lại giao dịch trước khi tạo hoặc gửi challenge, bỏ công việc thuộc yêu cầu đã hủy và không tạo công việc mới từ yêu cầu đó.
-2. **Không cấp quyền qua thông điệp đến muộn:** mọi lần sử dụng mã hoặc liên kết đều kiểm tra hiệu lực giao dịch hiện tại.
+1. **Stop message emission while still under control:** background tasks re-check the transaction before generating or sending challenges, drop jobs belonging to cancelled requests, and never spawn new jobs from them.
+2. **Grant no authority via late-arriving messages:** every use of a code or link verifies current transaction validity.
 
-Vẫn có khoảng đua giữa lần kiểm tra cuối của tác vụ gửi và việc thư thực sự rời hệ thống. Vì vậy, bảo đảm cốt lõi là liên kết đến muộn không thể hoàn tất khôi phục; không cam kết rằng sẽ không còn bất kỳ email nào xuất hiện sau khi hủy.
+A race window still exists between the dispatch worker's final check and the message actually leaving the system. Therefore, the core guarantee is that late links cannot complete recovery; never promise that no email will ever appear after cancellation.
 
-Sự kiện hủy và công việc thông báo có thể được ghi bằng outbox trong cùng giao dịch với trạng thái. Consumer xử lý lặp phải idempotent và không để sự kiện cũ ghi đè trạng thái mới. Outbox giúp tránh mất sự kiện khi tiến trình dừng, nhưng không thay thế kiểm tra trạng thái tại endpoint cấp quyền.
+Cancellation events and notification jobs can be written via an outbox in the same transaction as status. Duplicate-processing consumers must be idempotent and prevent stale events from overwriting newer states. An outbox prevents losing events if a process stops, yet does not replace state checks at privilege-granting endpoints.
 
-Callback xác minh danh tính, kết quả duyệt hỗ trợ và phản hồi từ thiết bị khác cũng có thể đến chậm. Chúng cần mang định danh giao dịch và dữ liệu phiên bản phù hợp; handler chỉ cập nhật nếu giao dịch vẫn ở trạng thái cho phép. Sau khi hủy, kết quả có thể được ghi nhận phục vụ lịch sử theo chính sách, nhưng không được tái tạo quyền khôi phục.
+Identity verification callbacks, support approval outcomes, and responses from other devices can also arrive late. They must carry the transaction identifier and appropriate version data; handlers only update if the transaction remains in a permitted state. After cancellation, results may be logged for history per policy, yet must never recreate recovery privileges.
 
-Nút gửi lại không được tạo challenge cho yêu cầu đã hủy. Nếu người dùng chọn bắt đầu lại, hệ thống tạo một yêu cầu mới qua luồng khởi tạo có hạn mức và đánh giá rủi ro. Gọi lại API khởi tạo bằng cùng khóa idempotency của yêu cầu cũ không được âm thầm làm sống lại yêu cầu đã hủy; giao diện cần phân biệt thử lại một thao tác với một ý định khởi tạo mới.
+The resend button must not generate challenges for a cancelled request. If the user chooses to start over, the system creates a new request through the initiation flow with rate limits and risk evaluation. Calling the initiation API again with the old request's idempotency key must not silently resurrect a cancelled request; the UI needs to distinguish retrying an operation from a new initiation intent.
 
-## 9. Phản hồi, chống dò tài khoản và chống lạm dụng
+## 9. Responses, anti-enumeration, and anti-abuse
 
-### Phản hồi phải phù hợp với bằng chứng của người gọi
+### Responses must match the caller's evidence
 
-Ở đầu vào công khai, không trả thông tin giúp người chỉ biết email xác định tài khoản tồn tại, có yêu cầu đang chạy hay dùng loại MFA nào. Một thông điệp có thể là: “Nếu yêu cầu tồn tại và bạn có quyền xử lý, trạng thái sẽ được cập nhật theo chính sách.” Cần xem xét đồng thời mã HTTP, nội dung và khác biệt thời gian, thay vì chỉ làm giống câu chữ.
+At public entry points, do not return information that lets someone knowing only an email determine whether an account exists, has an active request, or uses which MFA type. A message might be: “If the request exists and you have authority to act on it, its status will be updated per policy.” Inspect HTTP codes, bodies, and timing differences together rather than only making wording identical.
 
-Trong ngữ cảnh đã có quyền quản lý đúng giao dịch, phản hồi nên đủ chính xác để người dùng biết kết quả:
+Within a context already authorized to manage the exact transaction, responses should be accurate enough for the user to know the outcome:
 
-| Trạng thái thực tế | Cách diễn đạt minh họa |
+| Actual state | Illustrative wording |
 | --- | --- |
-| Hủy đã có hiệu lực | Yêu cầu này đã được hủy. Mã và liên kết của yêu cầu không còn dùng được. |
-| Đã hủy từ trước | Yêu cầu này đã được hủy trước đó. |
-| Đã hết hạn | Yêu cầu đã hết hạn và không thể tiếp tục. |
-| Đã hoàn tất | Yêu cầu đã hoàn tất trước khi hủy. Nếu bạn không thực hiện thay đổi, hãy dùng quy trình bảo vệ tài khoản. |
-| Chưa xác định được kết quả do lỗi kết nối | Chưa xác nhận được kết quả. Kiểm tra lại trạng thái hoặc thử lại thao tác an toàn. |
+| Cancellation took effect | This request has been cancelled. Its codes and links can no longer be used. |
+| Already cancelled previously | This request was already cancelled earlier. |
+| Expired | The request has expired and cannot continue. |
+| Already completed | The request completed before cancellation. If you did not make this change, use the account protection workflow. |
+| Outcome indeterminate due to connection error | Outcome could not be confirmed. Check status again or safely retry the operation. |
 
-Một yêu cầu thử lại sau mất kết nối phải có tác động idempotent. Idempotent có nghĩa là không tạo thêm thay đổi mỗi lần gọi; không có nghĩa là mọi trạng thái đều được báo là hủy thành công.
+A retry after connection loss must have an idempotent effect. Idempotent means creating no additional changes per call; it does not mean every state is reported as a successful cancellation.
 
-### Hạn mức không được trở thành công cụ khóa nạn nhân
+### Rate limits must not become a victim-lockout tool
 
-Cần giới hạn các lần đoán token, truy vấn và yêu cầu hủy theo những chiều phù hợp như nguồn truy cập, giao dịch và chủ thể đã được xác thực. Không cho người ngoài gửi nhiều yêu cầu sai rồi khóa vĩnh viễn khả năng hủy của chủ tài khoản.
+Limit token-guessing attempts, queries, and cancellation requests along appropriate dimensions such as access source, transaction, and authenticated principal. Do not let outsiders sending invalid requests permanently lock the account owner's ability to cancel.
 
-Hủy cũng không tự xóa ngân sách chống lạm dụng đã dùng khi khởi tạo hoặc gửi mã. Nếu mỗi lần hủy đều đặt lại hạn mức, người tấn công có thể lặp chuỗi tạo yêu cầu, gửi thư, hủy để gây spam. Ngược lại, việc hủy một yêu cầu không nên tự khóa quyền đăng nhập hoặc bắt buộc chủ tài khoản trải qua khôi phục lần nữa.
+Cancellation also does not clear anti-abuse budgets consumed during initiation or code dispatch. If every cancellation reset quotas, an attacker could loop creating requests, sending emails, and cancelling to cause spam. Conversely, cancelling a request should not automatically lock sign-in or force the account owner through recovery again.
 
-Thông báo kết quả có thể gửi qua kênh đã đăng ký khi phù hợp, với nội dung và tần suất được kiểm soát. Không gửi đến địa chỉ tùy ý do người gọi thêm vào API hủy, và không đưa token khôi phục còn hiệu lực vào thông báo.
+Outcome notifications can be sent via registered channels when appropriate, with controlled content and frequency. Never send to an arbitrary address added by the caller to the cancellation API, and never include active recovery tokens in notifications.
 
-## 10. Ví dụ xuyên suốt: yêu cầu thay MFA được hủy
+## 10. Running example: an MFA replacement request is cancelled
 
-Lan mất điện thoại và tạo yêu cầu `r-418` để đăng ký lại MFA. Máy chủ cấp quyền quản lý giới hạn cho trình duyệt khởi tạo và gửi challenge qua kênh khôi phục đã đăng ký. Một tác vụ gửi email đang nằm trong hàng đợi.
+Lan loses her phone and creates request `r-418` to re-register MFA. The server issues restricted management authority to the initiating browser and sends a challenge via the registered recovery channel. An email dispatch task is waiting in the queue.
 
-Sau đó Lan tìm lại điện thoại:
+Later, Lan finds her phone:
 
-1. Lan mở trang quản lý yêu cầu và chọn hủy. Máy chủ kiểm tra quyền giới hạn với đúng `r-418`.
-2. Giao dịch hủy khóa trạng thái, xác nhận yêu cầu còn được phép hủy, chuyển sang `CANCELLED` và làm mất hiệu lực quyền khôi phục liên quan.
-3. Máy chủ commit rồi mới thông báo kết quả hủy đã có hiệu lực.
-4. Tác vụ gửi email bỏ gửi nếu còn có thể. Nếu email vẫn đến, liên kết trong email không được cấp quyền thay MFA.
-5. Một callback xác minh đến sau không thể chuyển `r-418` về trạng thái đã xác minh hoặc hoàn tất.
-6. Lan tiếp tục dùng phương thức MFA đã có. Việc hủy không tự xóa phương thức đó và không tự thu hồi mọi phiên đăng nhập hợp lệ.
+1. Lan opens the request management page and chooses cancel. The server verifies authority scoped strictly to `r-418`.
+2. The cancellation transaction locks state, confirms the request is still cancellable, transitions to `CANCELLED`, and invalidates associated recovery privileges.
+3. The server commits before reporting that cancellation has taken effect.
+4. The email task skips sending if still possible. If the email arrives anyway, the link in the email grants no authority to change MFA.
+5. A late-arriving verification callback cannot move `r-418` back to verified or completed state.
+6. Lan continues using her existing MFA factor. Cancellation neither deletes that factor nor automatically revokes all valid sign-in sessions.
 
-Nếu kẻ tấn công chỉ biết `r-418`, endpoint vẫn từ chối quyền hủy. Nếu Lan chưa từng tạo yêu cầu, báo cáo “không phải tôi” có thể tạo thêm tín hiệu điều tra và đưa ra hướng dẫn bảo vệ tài khoản. Tín hiệu đó không tự cho người gửi quyền đổi mật khẩu, thay email hoặc tắt MFA.
+If an attacker only knows `r-418`, the endpoint still denies cancellation authority. If Lan never created the request, reporting “this wasn't me” can generate an additional investigation signal and present account-protection guidance. That signal does not automatically grant the sender permission to change passwords, alter emails, or disable MFA.
 
-Nếu passkey hoặc MFA mới đã được kẻ tấn công thêm trước khi lệnh hủy thắng cuộc đua, thông báo phải phản ánh yêu cầu đã hoàn tất. Khi đó cần quy trình ứng phó sự cố; đặt nhãn đã hủy lên bản ghi không làm thông tin xác thực vừa thêm biến mất.
+If a new passkey or MFA was already added by an attacker before the cancel command won the race, the notification must reflect that the request completed. In that case an incident-response workflow is needed; slapping a cancelled label onto the record does not make the newly added credential vanish.
 
-## 11. Nhật ký và các tình huống cần kiểm chứng khi triển khai
+## 11. Logs and implementation verification scenarios
 
-Sự kiện hủy nên ghi nhận mã giao dịch, tài khoản nội bộ khi được phép, loại chủ thể thực hiện, loại bằng chứng cấp quyền, trạng thái trước và sau, phiên bản, thời điểm và kết quả. Không ghi OTP, token bearer, liên kết chứa bí mật hoặc dữ liệu xác minh danh tính không cần thiết. Quyền đọc nhật ký và thời hạn lưu phải theo chính sách của hệ thống.
+Cancellation events should log the transaction ID, internal account when permitted, acting principal type, granting evidence type, prior and new state, version, timestamp, and outcome. Do not log OTPs, bearer tokens, secret-bearing links, or unnecessary identity verification data. Log read access and retention periods must follow system policy.
 
-Giữ bản ghi sự kiện giúp phân biệt người dùng tự dừng với hành vi phá rối. Xóa lịch sử để biểu diễn hủy sẽ làm mất bằng chứng cần cho điều tra, đối soát và xử lý callback đến muộn; hủy cũng không đồng nghĩa với một yêu cầu xóa dữ liệu cá nhân.
+Retaining event records helps distinguish user-initiated stops from malicious interference. Deleting history to represent cancellation destroys evidence needed for investigation, reconciliation, and handling late callbacks; cancellation is also not synonymous with a personal-data deletion request.
 
-| Tình huống kiểm chứng | Kết quả cần giữ |
+| Verification scenario | Invariant to preserve |
 | --- | --- |
-| Chỉ biết email hoặc mã yêu cầu | Không có quyền hủy hoặc dò chi tiết tài khoản |
-| Chủ thể hợp lệ hủy yêu cầu của tài khoản hoặc tenant khác | Bị từ chối vì sai phạm vi |
-| Mở liên kết bằng GET hoặc trình quét email | Không tự làm thay đổi trạng thái |
-| Hủy hai lần hoặc thử lại sau mất kết nối | Không tạo tác động mới; trả kết quả phù hợp với quyền hiện có |
-| Dùng token hủy ở endpoint đặt lại mật khẩu | Bị từ chối do sai mục đích |
-| Dùng mã hoặc phiên khôi phục sau khi hủy | Không thể đổi mật khẩu, MFA hoặc passkey |
-| Hủy chạy đồng thời với hoàn tất | Chỉ một kết quả cuối có hiệu lực; phản hồi đúng thứ tự đã commit |
-| Hủy trong khi hàng đợi đang gửi mã | Mã đến muộn cũng không cấp quyền |
-| Callback và nút gửi lại chạy sau hủy | Không mở lại giao dịch hoặc tạo quyền mới từ giao dịch đó |
-| Có hai yêu cầu cùng tài khoản | Hủy yêu cầu này không vô tình hủy yêu cầu kia |
-| Tạo, gửi, hủy rồi khởi tạo lại nhiều lần | Không đặt lại hạn mức để vượt chống lạm dụng |
-| Lỗi lưu trữ hoặc mất kết nối tới dịch vụ ngoài | Không báo đã hủy hoàn toàn khi kết quả chưa được xác nhận |
+| Knowing only email or request ID | No authority to cancel or enumerate account details |
+| Valid principal cancelling another account's or tenant's request | Rejected for out-of-scope access |
+| Opening link via GET or email scanner | Does not automatically mutate state |
+| Cancelling twice or retrying after connection loss | Creates no new effects; returns result matching current authority |
+| Using cancellation token at password reset endpoint | Rejected due to wrong purpose |
+| Using code or recovery session after cancellation | Cannot change password, MFA, or passkey |
+| Cancellation running concurrently with completion | Only one terminal outcome takes effect; response matches committed order |
+| Cancelling while queue is dispatching code | Late code grants no privileges |
+| Callbacks and resend button run after cancellation | Do not reopen transaction or create new privileges from that transaction |
+| Two requests for the same account | Cancelling one does not accidentally cancel the other |
+| Creating, sending, cancelling, and re-initiating repeatedly | Does not reset rate limits to bypass anti-abuse |
+| Storage error or lost connection to external service | Do not report full cancellation when outcome is unconfirmed |
 
-Một luồng hủy đúng phải được thực thi tại nơi quyết định quyền khôi phục. Giao diện chỉ xác nhận được an toàn khi trạng thái phía máy chủ, quyền con, xử lý đồng thời và các công việc đến muộn đều tôn trọng quyết định chấm dứt của đúng giao dịch.
+A proper cancellation flow must be enforced where recovery privileges are decided. The UI can only confirm safely when server-side state, child grants, concurrency handling, and late-arriving tasks all respect the termination decision of that exact transaction.

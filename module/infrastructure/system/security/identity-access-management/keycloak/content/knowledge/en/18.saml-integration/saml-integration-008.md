@@ -1,23 +1,23 @@
-# Audience, Recipient, Destination và thời gian hiệu lực
+# Audience, Recipient, Destination, and Validity Periods
 
-Một assertion SAML có chữ ký hợp lệ vẫn có thể không được phép sử dụng tại ứng dụng đang nhận nó. Assertion đó có thể được phát hành cho một SP khác, gửi tới endpoint khác, đã hết hạn hoặc đã từng được sử dụng.
+A SAML assertion with a valid signature can still be unauthorized for use at the application receiving it. That assertion might have been issued for a different SP, sent to a different endpoint, expired, or already used.
 
-Vì vậy, xác minh SAML phải trả lời đồng thời nhiều câu hỏi: thông điệp đến từ ai, dành cho hệ thống nào, được chuyển đến đâu, còn hiệu lực vào lúc này không và có thuộc đúng lần đăng nhập đang chờ không.
+Therefore, SAML validation must simultaneously answer multiple questions: who sent the message, which system it is meant for, where it was delivered, whether it is valid right now, and whether it belongs to the exact pending login.
 
-Bài học tập trung vào **Audience**, **Recipient**, **Destination** và các điều kiện thời gian trong tích hợp Keycloak. Các ví dụ áp dụng cho hệ thống SAML nói chung, không phụ thuộc ngôn ngữ hay framework ứng dụng.
+This lesson focuses on **Audience**, **Recipient**, **Destination**, and timing conditions in Keycloak integrations. Examples apply to SAML systems in general, independent of application language or framework.
 
-## 1. Bốn ràng buộc khác nhau
+## 1. Four distinct constraints
 
-| Ràng buộc | Câu hỏi được trả lời | Giá trị điển hình |
+| Constraint | Question answered | Typical value |
 |---|---|---|
-| Audience | Assertion dành cho thực thể nào? | Entity ID của SP |
-| Recipient | Subject confirmation này được dành để trình tại đâu? | ACS của SP trong luồng bearer qua trình duyệt |
-| Destination | Thông điệp protocol được gửi tới endpoint nào? | SSO endpoint của IdP hoặc ACS của SP, tùy thông điệp |
-| Thời gian hiệu lực | Assertion hoặc subject confirmation được chấp nhận trong khoảng nào? | `NotBefore`, `NotOnOrAfter` theo vị trí tương ứng |
+| Audience | Which entity is the assertion intended for? | SP Entity ID |
+| Recipient | Where is this subject confirmation intended to be presented? | SP's ACS in browser bearer flows |
+| Destination | Which endpoint is the protocol message sent to? | IdP's SSO endpoint or SP's ACS, depending on message |
+| Validity period | During what window is the assertion or subject confirmation accepted? | `NotBefore`, `NotOnOrAfter` in their respective locations |
 
-Các giá trị có thể liên quan chặt chẽ nhưng không thay thế cho nhau.
+These values can be closely related yet do not substitute for one another.
 
-Ví dụ:
+Example:
 
 ```text
 SP Entity ID:
@@ -33,18 +33,18 @@ IdP SSO endpoint:
 https://sso.example.org/realms/workforce/protocol/saml
 ```
 
-Trong một response gửi từ Keycloak IdP tới Expense SP:
+In a response sent from the Keycloak IdP to the Expense SP:
 
-- Audience dự kiến là Entity ID của Expense.
-- Recipient của bearer subject confirmation thường là ACS của Expense.
-- Destination của Response là endpoint tiếp nhận response theo luồng, trong ví dụ là ACS đó.
-- Issuer là danh tính IdP phát hành theo cấu hình tin cậy.
+- Expected Audience is Expense's Entity ID.
+- Recipient of the bearer subject confirmation is usually Expense's ACS.
+- Destination of the Response is the endpoint receiving the response per the flow, in this example that ACS.
+- Issuer is the issuing IdP identity per trust configuration.
 
-Nếu AuthnRequest đi theo chiều ngược lại, Destination của nó là SSO endpoint IdP. Không có một giá trị Destination chung cho tất cả thông điệp của một quan hệ SAML.
+If an `AuthnRequest` travels in the opposite direction, its Destination is the IdP SSO endpoint. There is no single Destination value shared across all messages of a SAML relationship.
 
-## 2. Audience: giới hạn đối tượng được dùng assertion
+## 2. Audience: restricting who can consume the assertion
 
-Audience xuất hiện bên trong điều kiện của assertion, thường qua cấu trúc:
+Audience appears inside the assertion's conditions, typically via:
 
 ```xml
 <saml:Conditions
@@ -57,49 +57,49 @@ Audience xuất hiện bên trong điều kiện của assertion, thường qua 
 </saml:Conditions>
 ```
 
-Audience không phải danh sách người dùng hoặc role. Nó giới hạn những thực thể được phép dựa vào assertion.
+Audience is not a list of users or roles. It restricts which entities are permitted to rely on the assertion.
 
-Nếu một SP nhận assertion có Audience dành cho ứng dụng khác, việc chữ ký đúng không làm assertion đó trở thành hợp lệ cho SP hiện tại. Đây là ràng buộc quan trọng để tránh dùng kết quả xác thực của một ứng dụng tại ứng dụng khác ngoài ý định của IdP.
+If an SP receives an assertion whose Audience targets a different application, a valid signature does not make that assertion valid for the current SP. This is a vital constraint to prevent authentication results for one application from being accepted at another application unintended by the IdP.
 
-### 2.1. Audience thường là Entity ID, không phải URL nhận response
+### 2.1. Audience is usually the Entity ID, not the response-receiving URL
 
-Nếu SP Entity ID là một URN, Audience có thể là URN đó dù ACS là URL HTTPS.
+If the SP Entity ID is a URN, Audience can be that URN even though the ACS is an HTTPS URL.
 
-Sai lầm thường gặp:
+Common mistake:
 
 ```text
 SP Entity ID:
 urn:example:applications:expense:prod
 
-Giá trị được cấu hình nhầm làm Audience:
+Value mistakenly configured as Audience:
 https://expense.example.org/saml/acs
 ```
 
-Hai giá trị chỉ có thể được xem là giống nhau nếu thiết kế thật sự sử dụng cùng một chuỗi cho Entity ID và endpoint. Không suy ra sự tương đương chỉ vì chúng cùng thuộc một ứng dụng.
+Two values can only be treated as identical if the design genuinely uses the same string for Entity ID and endpoint. Never infer equivalence simply because both belong to one application.
 
-Không dùng phép so sánh chứa chuỗi, tiền tố tên miền hoặc bỏ tùy ý dấu gạch chéo để xác định Audience khớp. Hãy sử dụng chính xác định danh đã thống nhất trong cấu hình tin cậy.
+Do not use substring matching, domain prefixes, or arbitrary trailing-slash stripping to decide whether Audience matches. Use the exact identifier agreed upon in the trust configuration.
 
-### 2.2. Nhiều AudienceRestriction có ý nghĩa cụ thể
+### 2.2. Multiple AudienceRestriction elements have specific semantics
 
-Trong cùng một `AudienceRestriction`, nhiều giá trị Audience thể hiện những lựa chọn đối tượng được phép theo điều kiện đó. Khi có nhiều `AudienceRestriction`, các điều kiện restriction phải được thỏa mãn đồng thời.
+Within a single `AudienceRestriction`, multiple Audience values express acceptable target alternatives under that condition. When multiple `AudienceRestriction` elements exist, all restriction conditions must be satisfied simultaneously.
 
-Có thể hình dung:
+Think of it as:
 
 ```text
-Một AudienceRestriction chứa A và B:
-  đối tượng phải thỏa A hoặc B theo điều kiện này.
+One AudienceRestriction containing A and B:
+  entity must match A or B under this condition.
 
-Hai AudienceRestriction, một chứa A và một chứa B:
-  đối tượng phải thỏa cả restriction thứ nhất và restriction thứ hai.
+Two AudienceRestrictions, one containing A and one containing B:
+  entity must satisfy both the first restriction and the second restriction.
 ```
 
-Không ghép tất cả Audience của mọi restriction thành một danh sách rồi chấp nhận nếu khớp bất kỳ phần tử nào. Cách làm đó có thể làm yếu điều kiện mà IdP đã biểu diễn.
+Never flatten all Audiences across all restrictions into a single list and accept if any element matches. Doing so can weaken the condition expressed by the IdP.
 
-Việc chấp nhận nhiều định danh hoặc bí danh cho một SP phải được thiết kế rõ ràng. Không tự thêm Audience của hệ thống khác để làm một lỗi cấu hình biến mất.
+Accepting multiple identifiers or aliases for an SP must be designed explicitly. Do not add another system's Audience just to make a configuration error go away.
 
-## 3. Recipient: ràng buộc của subject confirmation
+## 3. Recipient: constraint on subject confirmation
 
-Trong Web Browser SSO sử dụng bearer confirmation, Recipient thường nằm ở `SubjectConfirmationData`:
+In Web Browser SSO using bearer confirmation, Recipient typically appears in `SubjectConfirmationData`:
 
 ```xml
 <saml:SubjectConfirmation
@@ -112,37 +112,37 @@ Trong Web Browser SSO sử dụng bearer confirmation, Recipient thường nằm
 </saml:SubjectConfirmation>
 ```
 
-Recipient không phải Entity ID của IdP và cũng không phải email của người dùng. Nó là một phần ràng buộc để bên nhận biết confirmation này có được trình tại endpoint hiện tại hay không.
+Recipient is neither the IdP's Entity ID nor the user's email. It is a constraint telling the receiver whether this confirmation may be presented at the current endpoint.
 
-Khi xác minh, cần kiểm tra một subject confirmation phù hợp và đầy đủ theo profile. Không lấy Recipient hợp lệ từ confirmation thứ nhất rồi lấy thời hạn hợp lệ từ confirmation thứ hai để tạo ra một kết quả mà không confirmation nào thực sự đáp ứng.
+During verification, check one complete, profile-compliant subject confirmation. Do not take a valid Recipient from a first confirmation and a valid expiration from a second confirmation to fabricate a pass that no single confirmation actually meets.
 
-### 3.1. Recipient và ACS phải nhất quán
+### 3.1. Recipient and ACS must be consistent
 
-Nếu ACS được đăng ký là:
+If the registered ACS is:
 
 ```text
 https://expense.example.org/saml/acs
 ```
 
-nhưng Recipient là:
+but Recipient is:
 
 ```text
 https://expense.example.org/saml/acs-old
 ```
 
-thì phải điều tra cấu hình thay vì tắt kiểm tra Recipient. Có thể IdP đang dùng metadata cũ, SP công bố endpoint sai hoặc proxy làm địa chỉ công khai khác với địa chỉ được cấu hình.
+then investigate the configuration instead of disabling Recipient verification. The IdP may be using stale metadata, the SP may be advertising the wrong endpoint, or a proxy may make the public address differ from the configured one.
 
-### 3.2. InResponseTo không thay thế Recipient
+### 3.2. InResponseTo does not replace Recipient
 
-`InResponseTo` giúp liên hệ confirmation hoặc response với AuthnRequest đang chờ. Nó trả lời một câu hỏi khác với Recipient.
+`InResponseTo` correlates the confirmation or response with a pending `AuthnRequest`. It answers a different question than Recipient.
 
-Một request ID khớp không có nghĩa mọi endpoint đều được quyền nhận assertion. Ngược lại, Recipient đúng không chứng minh response thuộc lần đăng nhập mà trình duyệt đang thực hiện.
+A matching request ID does not mean any endpoint is allowed to receive the assertion. Conversely, a matching Recipient does not prove the response belongs to the login the browser is currently performing.
 
-Đối với luồng SP khởi tạo, cần kiểm tra mối liên hệ với request theo chính sách và profile. Đối với luồng IdP khởi tạo không có request tương ứng, phải có cấu hình và biện pháp kiểm soát riêng; không tạo một request ID giả hoặc bỏ toàn bộ kiểm tra khác để chấp nhận response.
+For SP-initiated flows, verify request correlation per policy and profile. For IdP-initiated flows with no corresponding request, dedicated configuration and controls are needed; never fabricate a fake request ID or skip all other checks to accept the response.
 
-## 4. Destination: đích của thông điệp protocol
+## 4. Destination: target of the protocol message
 
-Destination thường xuất hiện trên thông điệp protocol như AuthnRequest hoặc Response:
+Destination typically appears on protocol messages such as `AuthnRequest` or `Response`:
 
 ```xml
 <samlp:Response
@@ -152,25 +152,25 @@ Destination thường xuất hiện trên thông điệp protocol như AuthnRequ
     IssueInstant="2026-11-30T04:00:10Z"
     Destination="https://expense.example.org/saml/acs"
     InResponseTo="_request-001">
-  <!-- Nội dung được lược bỏ -->
+  <!-- Contents omitted -->
 </samlp:Response>
 ```
 
-Destination giúp bên nhận phát hiện thông điệp được gửi tới một địa chỉ không đúng với ý định của bên phát hành.
+Destination helps the receiver detect when a message was delivered to an address different from the issuer's intent.
 
-Cần phân biệt:
+Distinguish:
 
-- Destination của AuthnRequest hướng đến endpoint IdP.
-- Destination của Response hướng đến endpoint SP nhận response.
-- Recipient thuộc subject confirmation bên trong assertion.
+- Destination on `AuthnRequest` points to the IdP endpoint.
+- Destination on `Response` points to the SP endpoint receiving the response.
+- Recipient belongs to subject confirmation inside the assertion.
 
-Trong luồng đơn giản, Destination của Response và Recipient có thể cùng là ACS. Dù cùng giá trị, chúng nằm ở các lớp khác nhau và không phải lý do để bỏ một kiểm tra mà profile hoặc chính sách yêu cầu.
+In a simple flow, Response's Destination and Recipient may both be the ACS. Even with identical values, they sit at different layers and are not a reason to skip a check required by profile or policy.
 
-Quy tắc hiện diện bắt buộc và cách kiểm tra Destination phụ thuộc loại thông điệp, binding, profile và chính sách áp dụng. Không xem một giá trị bị thiếu là ký hiệu “được gửi tới bất kỳ đâu”. Phải dùng hành vi được sản phẩm hỗ trợ và đáp ứng chính sách tích hợp.
+Mandatory presence rules and how Destination is validated depend on message type, binding, profile, and applicable policy. Never treat a missing value as meaning "deliverable anywhere." Use product-supported behavior that satisfies the integration policy.
 
-## 5. Một Response minh họa đầy đủ ngữ cảnh
+## 5. A Response illustrating full context
 
-Ví dụ dưới đây mô tả các vị trí cần đọc. Chữ ký và một số chi tiết đã được lược bỏ nên đây không phải thông điệp để chấp nhận trong hệ thống thật.
+The example below highlights the fields to read. Signatures and several details are omitted, so this is not a message to accept in a real system.
 
 ```xml
 <samlp:Response
@@ -222,275 +222,275 @@ Ví dụ dưới đây mô tả các vị trí cần đọc. Chữ ký và một
 </samlp:Response>
 ```
 
-Ví dụ có những mốc thời gian khác nhau vì chúng mô tả những sự kiện và giới hạn khác nhau. Không lấy một mốc còn ở tương lai để bỏ qua một điều kiện khác đã hết hạn.
+The example has differing timestamps because they describe different events and limits. Never use one future timestamp to excuse another condition that has already expired.
 
-## 6. Hiểu đúng các trường thời gian
+## 6. Understanding time fields accurately
 
-| Trường | Ý nghĩa | Không nên hiểu thành |
+| Field | Meaning | Should not be misread as |
 |---|---|---|
-| Response hoặc Assertion `IssueInstant` | Thời điểm phát hành thông điệp tương ứng | Hạn hết hiệu lực mặc định của mọi thành phần |
-| Conditions `NotBefore` | Mốc trước đó assertion chưa được dùng theo điều kiện này | Thời điểm người dùng nhập mật khẩu |
-| Conditions `NotOnOrAfter` | Mốc từ đó assertion không còn hợp lệ theo điều kiện này | Giới hạn có bao gồm đúng thời điểm kết thúc |
-| SubjectConfirmationData `NotOnOrAfter` | Giới hạn thời gian của confirmation tương ứng | Giá trị tự động thay thế toàn bộ Conditions |
-| AuthnStatement `AuthnInstant` | Thời điểm sự kiện xác thực được mô tả xảy ra | Thời điểm assertion vừa được phát hành |
-| AuthnStatement `SessionNotOnOrAfter` | Giới hạn liên quan phiên được mô tả khi áp dụng | Quyền dùng lại assertion đến thời điểm đó |
+| Response or Assertion `IssueInstant` | Time the corresponding message was issued | Default expiration of all components |
+| Conditions `NotBefore` | Timestamp before which the assertion may not be used per this condition | Time the user entered a password |
+| Conditions `NotOnOrAfter` | Timestamp from which the assertion is no longer valid per this condition | An inclusive end bound |
+| SubjectConfirmationData `NotOnOrAfter` | Time limit of the corresponding confirmation | A value automatically overriding all Conditions |
+| AuthnStatement `AuthnInstant` | Time the described authentication event occurred | Time the assertion was just issued |
+| AuthnStatement `SessionNotOnOrAfter` | Limit related to the described session when applicable | Permission to reuse the assertion until that time |
 
-Trong ví dụ, người dùng được xác thực lúc 03:57 nhưng assertion được phát hành lúc 04:00:10. Điều này có thể xảy ra khi IdP sử dụng phiên đã tồn tại. Không được tự suy ra rằng việc phát hành assertion mới luôn đồng nghĩa người dùng vừa thực hiện MFA mới.
+In the example, the user authenticated at 03:57 while the assertion was issued at 04:00:10. This can happen when the IdP reuses an existing session. Do not automatically infer that issuing a fresh assertion means the user just performed fresh MFA.
 
-Nếu ứng dụng yêu cầu xác thực gần đây hoặc một mức bảo đảm cụ thể, cần thiết kế yêu cầu và kiểm tra authentication context, thời điểm xác thực cùng chính sách liên quan. Tuổi của assertion và tuổi của sự kiện xác thực là hai khái niệm khác nhau.
+If the application requires recent authentication or a specific assurance level, design requests and check authentication context, authentication time, and relevant policies. Assertion age and authentication event age are two different concepts.
 
-### 6.1. Khoảng thời gian có điểm kết thúc loại trừ
+### 6.1. Time intervals have an exclusive upper bound
 
-Nếu không xét clock skew, một khoảng Conditions được kiểm tra theo ý nghĩa:
+Without clock skew, a `Conditions` interval is checked as:
 
 ```text
-NotBefore <= thời gian hiện tại < NotOnOrAfter
+NotBefore <= current time < NotOnOrAfter
 ```
 
-Tại đúng thời điểm `NotOnOrAfter`, điều kiện đã không còn hợp lệ.
+At the exact instant `NotOnOrAfter`, the condition is no longer valid.
 
-Ví dụ:
+Example:
 
 ```text
 NotBefore:     2026-11-30T04:00:00Z
 NotOnOrAfter:  2026-11-30T04:05:00Z
 ```
 
-| Thời gian bên nhận | Kết quả riêng cho khoảng trên, chưa xét skew |
+| Receiver time | Result for above interval alone, excluding skew |
 |---|---|
-| 03:59:59Z | Chưa hợp lệ |
-| 04:00:00Z | Trong khoảng |
-| 04:04:59Z | Trong khoảng |
-| 04:05:00Z | Đã hết hiệu lực |
+| 03:59:59Z | Not yet valid |
+| 04:00:00Z | Within interval |
+| 04:04:59Z | Within interval |
+| 04:05:00Z | Expired |
 
-### 6.2. Phải thỏa mọi giới hạn áp dụng
+### 6.2. Must satisfy all applicable limits
 
-Nếu Conditions cho phép tới 04:05 nhưng confirmation chỉ cho phép tới 04:03, không thể dùng mốc 04:05 để chấp nhận confirmation ở 04:04.
+If `Conditions` permits up to 04:05 yet confirmation permits only up to 04:03, you cannot use 04:05 to accept confirmation at 04:04.
 
-Ngược lại, confirmation còn hiệu lực không thể kéo dài Conditions đã hết hạn. Bên nhận cần kiểm tra đầy đủ các điều kiện áp dụng cho assertion và confirmation mà nó sử dụng.
+Conversely, a still-valid confirmation cannot extend expired `Conditions`. The receiver must enforce all applicable conditions for the assertion and confirmation it uses.
 
-Đối với bearer subject confirmation trong Web Browser SSO, không tự thêm `NotBefore` vào SubjectConfirmationData để sao chép cấu trúc Conditions. Profile có những quy tắc riêng về các trường của bearer confirmation; cấu trúc XML tổng quát không có nghĩa mọi thuộc tính đều phù hợp trong mọi profile.
+For bearer subject confirmation in Web Browser SSO, do not manually add `NotBefore` to `SubjectConfirmationData` just to mirror `Conditions`. The profile has specific rules on bearer confirmation attributes; general XML schema allowing something does not mean every attribute fits every profile.
 
-## 7. Clock skew: dung sai đồng hồ có kiểm soát
+## 7. Clock skew: controlled clock tolerance
 
-Các máy có thể lệch thời gian. Bên nhận có thể hỗ trợ một mức dung sai nhỏ, gọi là **clock skew**.
+Machines can drift slightly in time. Receivers may support a small tolerance called **clock skew**.
 
-Một cách mô tả kiểm tra khái niệm với dung sai `δ` là:
+A conceptual way to express the check with tolerance `δ` is:
 
 ```text
-thời gian hiện tại + δ >= NotBefore
-và
-thời gian hiện tại - δ < NotOnOrAfter
+current time + δ >= NotBefore
+and
+current time - δ < NotOnOrAfter
 ```
 
-Đây là mô hình để hiểu tác động của dung sai. Cách áp dụng chi tiết phải được xác minh theo sản phẩm và phiên bản đang sử dụng.
+This is a model for understanding tolerance impact. Exact application must be verified against the product and version in use.
 
-Với khoảng 04:00 đến trước 04:05 và dung sai 30 giây, cửa sổ chấp nhận có thể được mở rộng về hai phía theo cơ chế đó. Điều này giúp hấp thụ sai lệch nhỏ nhưng cũng mở rộng thời gian một thông điệp có thể được chấp nhận.
+With a window from 04:00 to before 04:05 and 30 seconds of skew, the acceptance window extends on both ends per that mechanism. This absorbs minor drift while also widening the window during which a message can be accepted.
 
-### 7.1. Không dùng skew lớn để che vấn đề hạ tầng
+### 7.1. Do not use large skew to mask infrastructure problems
 
-Một response thường xuyên bị từ chối vì đã cũ có thể do:
+Responses frequently rejected as stale can stem from:
 
-- Đồng hồ IdP hoặc SP sai.
-- Máy chưa đồng bộ thời gian đúng.
-- Người dùng giữ trang trung gian quá lâu.
-- Hàng đợi hoặc mạng gây chậm.
-- Công cụ kiểm thử dùng lại thông điệp cũ.
-- Giá trị thời gian được tạo hoặc diễn giải sai.
+- Wrong IdP or SP clock.
+- Machine lacking proper time synchronization.
+- User lingering too long on an intermediate page.
+- Queues or network introducing delay.
+- Testing tools replaying an old message.
+- Timestamps generated or interpreted incorrectly.
 
-Tăng skew lên nhiều phút hoặc nhiều giờ có thể che nguyên nhân và làm yếu chính sách thời gian. Cần sửa đồng bộ đồng hồ, độ trễ hoặc cấu hình tuổi thọ trước khi cân nhắc dung sai.
+Increasing skew to many minutes or hours masks root causes and weakens timing policies. Fix clock sync, latency, or lifetime settings before considering tolerance adjustments.
 
-### 7.2. Dùng UTC khi đối chiếu
+### 7.2. Use UTC when comparing
 
-Ký hiệu `Z` trong ví dụ biểu thị UTC. Giao diện vận hành có thể hiển thị giờ địa phương, còn assertion dùng UTC.
+The `Z` suffix in examples denotes UTC. Operational dashboards may show local time, whereas assertions use UTC.
 
-Khi so sánh, chuyển về cùng chuẩn thời gian và dùng kiểu dữ liệu có thông tin múi giờ. Không so sánh các chuỗi giờ địa phương hoặc tự cộng trừ một số giờ cố định trong mã xử lý SAML.
+When comparing, normalize to the same time standard using timezone-aware data types. Never compare local time strings or manually add/subtract a fixed hour offset in SAML handling code.
 
-Với cụm nhiều node, kiểm tra thời gian trên toàn cụm. Một node lệch có thể làm lỗi xuất hiện ngẫu nhiên theo request được load balancer phân phối.
+With multi-node clusters, verify time across the entire cluster. One drifting node can cause intermittent errors depending on how the load balancer routes requests.
 
-## 8. Thời hạn assertion không phải thời hạn mọi phiên
+## 8. Assertion lifetime is not the lifetime of all sessions
 
-Một lần đăng nhập có thể liên quan nhiều vòng đời:
+A single login can involve multiple lifecycles:
 
 ```mermaid
 flowchart LR
-    A[Phiên tại IdP Keycloak] --> B[Phát hành assertion SAML]
-    B --> C[SP kiểm tra assertion trong cửa sổ hiệu lực]
-    C --> D[Tạo phiên ứng dụng]
-    D --> E[Áp dụng chính sách idle, max và đăng xuất của SP]
+    A[Session at Keycloak IdP] --> B[Issue SAML assertion]
+    B --> C[SP validates assertion within validity window]
+    C --> D[Create application session]
+    D --> E[Apply SP idle, max, and logout policies]
 ```
 
-Conditions giới hạn việc sử dụng assertion, đặc biệt tại bước tiếp nhận xác thực. Nó không tự đặt lại toàn bộ chính sách phiên của ứng dụng theo cùng một mốc.
+`Conditions` restricts assertion usage, especially at authentication intake. It does not automatically reset the application's entire session policy to the same timestamp.
 
-`SessionNotOnOrAfter`, nếu có và được áp dụng, cung cấp ràng buộc liên quan phiên trong authentication statement. Ứng dụng vẫn phải xử lý theo profile và chính sách của mình.
+`SessionNotOnOrAfter`, if present and enforced, provides a session-related constraint inside the authentication statement. The application must still handle it per its profile and policy.
 
-Những hệ quả cần nhớ:
+Key consequences to remember:
 
-- Assertion đã hết hạn không được dùng lại để tạo một phiên mới.
-- Một phiên ứng dụng được tạo hợp lệ không nhất thiết bị xóa đúng lúc Conditions hết hạn.
-- Phiên Keycloak và phiên ứng dụng là hai trạng thái khác nhau.
-- Thay tuổi thọ assertion không tự triển khai đăng xuất toàn cục hoặc thu hồi quyền ở ứng dụng.
+- An expired assertion must not be reused to create a new session.
+- A validly created application session is not necessarily deleted the instant `Conditions` expires.
+- The Keycloak session and the application session are two distinct states.
+- Changing assertion lifetime does not automatically implement global logout or permission revocation in the application.
 
-Cần thiết kế riêng idle timeout, thời hạn tối đa, Single Logout nếu dùng, và xử lý thu hồi quyền theo yêu cầu của hệ thống.
+Separately design idle timeouts, maximum lifetimes, Single Logout if used, and permission revocation handling per system requirements.
 
-## 9. Chống phát lại cần nhiều hơn một thời hạn ngắn
+## 9. Replay protection needs more than a short lifetime
 
-Một assertion còn hiệu lực vẫn có thể bị gửi lại trong cửa sổ cho phép. Vì vậy, thời gian ngắn giúp giảm phạm vi nhưng không thay thế chống replay.
+A still-valid assertion can be re-submitted within the permitted window. Therefore, short lifetimes reduce exposure yet do not replace replay protection.
 
-Trong luồng SP khởi tạo, các cơ chế thường cần phối hợp gồm:
+In SP-initiated flows, mechanisms that usually work together include:
 
-- Request ID khó đoán và được lưu trong trạng thái đăng nhập đang chờ.
-- Kiểm tra `InResponseTo` phù hợp request và ngữ cảnh trình duyệt.
-- Xác minh một response hoặc assertion chỉ được dùng theo chính sách.
-- Lưu dấu đã sử dụng với phạm vi issuer và ID phù hợp.
-- Xử lý nguyên tử để hai request đồng thời không cùng chấp nhận một thông điệp.
+- Unpredictable Request IDs stored in pending login state.
+- Checking `InResponseTo` matches the request and browser context.
+- Ensuring a response or assertion is used only once per policy.
+- Recording used markers scoped appropriately by issuer and ID.
+- Atomic handling so two concurrent requests cannot both accept the same message.
 
-Cache chống replay phải hoạt động đúng trong cụm. Nếu hai node lưu hoàn toàn riêng mà không có thiết kế bù đắp, cùng một thông điệp có thể được thử tại những node khác nhau.
+Replay caches must work properly across clusters. If two nodes maintain completely isolated caches without compensation, the same message could be attempted against different nodes.
 
-Thời gian giữ dấu cần bao phủ cửa sổ mà thông điệp có thể còn được chấp nhận, kể cả dung sai theo chính sách. Không xóa dấu quá sớm trong khi assertion vẫn có thể hợp lệ.
+Marker retention time must cover the entire window during which the message could still be accepted, including policy skew. Do not purge markers prematurely while the assertion could still be valid.
 
-Không đánh dấu một tài khoản đã đăng nhập chỉ vì request ID khớp trước khi hoàn tất xác minh. Việc tiêu thụ trạng thái và tạo phiên cần được thiết kế để vừa chống phát lại vừa tránh trạng thái không nhất quán khi kiểm tra thất bại.
+Never mark an account logged in merely because a request ID matches before completing verification. State consumption and session creation must be designed to both prevent replay and avoid inconsistent state when checks fail.
 
-## 10. Trách nhiệm kiểm tra khi dùng Keycloak
+## 10. Verification responsibilities when using Keycloak
 
-### 10.1. Keycloak là IdP cho một ứng dụng
+### 10.1. Keycloak is the IdP for an application
 
-Keycloak tạo response theo client SAML và chính sách của realm. Ứng dụng SP là nơi xác minh những điều kiện của thông điệp nhận được.
+Keycloak generates responses per SAML client and realm policy. The SP application is where received message conditions are verified.
 
-Cần kiểm tra:
+Verify:
 
-- Entity ID của SP trong cấu hình client có đúng Audience dự kiến không.
-- ACS, binding và URL công khai có đúng Destination và Recipient không.
-- Các thiết lập tuổi thọ liên quan tạo ra mốc thời gian nào trong XML thực tế.
-- SP có dung sai đồng hồ phù hợp và đồng hồ đúng không.
-- SP có chống replay và quản lý pending request không.
+- Whether the SP Entity ID in client settings matches expected Audience.
+- Whether ACS, binding, and public URLs match Destination and Recipient.
+- Which timestamps in actual XML are produced by the relevant lifetime settings.
+- Whether the SP has appropriate clock skew and accurate clocks.
+- Whether the SP implements replay protection and pending request management.
 
-Không giả định một tùy chọn tên gần giống thời hạn token hoặc phiên sẽ tác động đến mọi trường SAML. Tên cấu hình và cách ánh xạ sang thông điệp có thể khác theo phiên bản; cần đối chiếu tài liệu đúng bản triển khai và quan sát XML thử nghiệm.
+Do not assume an option named similarly to token or session lifespan affects every SAML field. Setting names and how they map into messages can vary by version; consult documentation for the deployed version and inspect test XML.
 
-### 10.2. Keycloak là SP khi làm broker tới IdP bên ngoài
+### 10.2. Keycloak is the SP when brokering to an external IdP
 
-Keycloak tiếp nhận response tại ACS của quan hệ broker. Khi đó cần xác nhận:
+Keycloak receives responses at the broker relationship's ACS. In that case, confirm:
 
-- IdP bên ngoài dùng đúng Entity ID mà Keycloak công bố trong vai SP của quan hệ đó.
-- Recipient và Destination trỏ về endpoint broker công khai đúng alias.
-- Chính sách xác minh chữ ký và issuer được cấu hình đúng.
-- Clock skew, nếu có tùy chọn, được đặt với đơn vị và phạm vi rõ ràng.
-- Các node Keycloak có thời gian nhất quán.
+- The external IdP uses the exact Entity ID Keycloak publishes as SP for that relationship.
+- Recipient and Destination point to the public broker endpoint for the exact alias.
+- Signature and issuer verification policies are configured properly.
+- Clock skew, if configurable, has clear units and scope.
+- Keycloak nodes have consistent time.
 
-Một lỗi Audience ở quan hệ broker không nên được sửa bằng cách thay Entity ID của một client SAML không liên quan trong realm. Trước tiên phải xác định đúng chiều và đúng quan hệ tin cậy.
+An Audience error in a broker relationship should not be fixed by editing the Entity ID of an unrelated SAML client in the realm. First identify the right direction and trust relationship.
 
-## 11. Proxy và nhiều ACS tạo ra những lỗi tinh vi
+## 11. Proxies and multiple ACS endpoints cause subtle errors
 
-Giả sử người dùng truy cập:
+Suppose users access:
 
 ```text
 https://expense.example.org/saml/acs
 ```
 
-nhưng ứng dụng phía sau proxy tự nhìn thấy:
+yet the application behind the proxy sees itself as:
 
 ```text
 http://expense-internal:8080/saml/acs
 ```
 
-Nếu bộ xử lý dùng sai URL để kiểm tra Recipient hoặc Destination, một response đúng theo địa chỉ công khai có thể bị từ chối.
+If the handler uses the wrong URL to validate Recipient or Destination, a response matching the public address can be rejected.
 
-Cách xử lý là cấu hình đúng địa chỉ công khai, hostname và cơ chế tin proxy theo nền tảng. Chỉ tin header từ proxy đã được phép; không dùng mọi header do client tùy ý gửi để dựng URL kiểm tra.
+The fix is properly configuring public addresses, hostnames, and proxy trust mechanisms per platform. Trust headers only from authorized proxies; never construct verification URLs from arbitrary client-supplied headers.
 
-Nếu SP có nhiều ACS, mỗi endpoint phải được đăng ký có chủ đích cùng binding tương ứng. Không biến kiểm tra thành “cùng tên miền là được”, vì các đường dẫn khác có thể thuộc ứng dụng hoặc mức tin cậy khác.
+If an SP has multiple ACS endpoints, each must be explicitly registered with its corresponding binding. Never relax the check to "same domain is fine," because different paths can belong to different applications or trust levels.
 
-Redirect từ ACS cũ sang ACS mới cũng không tự làm thông điệp hợp lệ cho địa chỉ mới. Cần cập nhật metadata và cấu hình đối tác thay vì dựa vào chuyển hướng ngoài giao thức.
+Redirecting from an old ACS to a new ACS also does not make the message valid for the new address. Update metadata and partner configurations instead of relying on out-of-protocol redirects.
 
-## 12. Quy trình kiểm tra một response bị từ chối
+## 12. Workflow for inspecting a rejected response
 
-### Bước 1: Xác định bên đang từ chối
+### Step 1: Identify who is rejecting
 
-Ứng dụng từ chối response của Keycloak khác với Keycloak broker từ chối response của IdP ngoài. Ghi nhận realm, client hoặc alias, phiên bản và endpoint thực tế.
+An application rejecting Keycloak's response differs from Keycloak's broker rejecting an external IdP's response. Record realm, client or alias, versions, and actual endpoints.
 
-### Bước 2: Đọc thông điệp bằng dữ liệu được phép
+### Step 2: Inspect the message using authorized data
 
-Thu thập thông điệp thử và log phù hợp. Bảo vệ SAML Response vì nó có thể chứa thông tin cá nhân và dữ liệu xác thực còn hiệu lực. Không đưa thông điệp thật lên công cụ giải mã công khai không được phê duyệt.
+Collect test messages and appropriate logs. Protect SAML Responses because they can contain personal data and still-valid authentication data. Never put real messages onto unapproved public decoding tools.
 
-### Bước 3: Đối chiếu định danh và endpoint
+### Step 3: Cross-check identifiers and endpoints
 
-Lập một bảng nhỏ:
+Build a small table:
 
 ```text
-Issuer nhận được      ↔ IdP Entity ID tin cậy
-Audience nhận được    ↔ SP Entity ID được chấp nhận
-Recipient nhận được   ↔ ACS hợp lệ của confirmation
-Destination nhận được ↔ endpoint nhận theo luồng
-InResponseTo          ↔ AuthnRequest đang chờ, khi áp dụng
+Received Issuer      ↔ Trusted IdP Entity ID
+Received Audience    ↔ Accepted SP Entity ID
+Received Recipient   ↔ Valid confirmation ACS
+Received Destination ↔ Flow receiving endpoint
+InResponseTo         ↔ Pending AuthnRequest, when applicable
 ```
 
-So sánh chính xác giá trị, bao gồm scheme, hostname và đường dẫn theo chính sách. Không tự bỏ phần chuỗi đang gây lỗi để làm chúng trông giống nhau.
+Compare values strictly, including scheme, hostname, and path per policy. Never strip mismatching parts manually just to make them look alike.
 
-### Bước 4: Đối chiếu thời gian
+### Step 4: Cross-check timestamps
 
-Ghi lại IssueInstant, Conditions, SubjectConfirmationData và thời gian UTC tại node nhận. Xác định dung sai thực sự đang áp dụng.
+Record `IssueInstant`, `Conditions`, `SubjectConfirmationData`, and UTC time at the receiving node. Determine the actual skew applied.
 
-Nếu có nhiều confirmation, kiểm tra một confirmation hoàn chỉnh theo profile. Nếu có nhiều điều kiện, không bỏ qua những điều kiện chưa được công cụ hiển thị nổi bật.
+If multiple confirmations exist, verify one complete confirmation per profile. If multiple conditions exist, do not overlook conditions not highlighted prominently by a tool.
 
-### Bước 5: Xem liên hệ request và replay
+### Step 5: Inspect request correlation and replay
 
-Kiểm tra request có còn chờ không, có bị tiêu thụ trước đó không, phiên trình duyệt có đúng không và cùng assertion đã xuất hiện trên node khác chưa.
+Check whether the request is still pending, was already consumed, matches the browser session, and whether the same assertion already hit another node.
 
-### Bước 6: Sửa đúng nguyên nhân rồi kiểm thử lại
+### Step 6: Fix the root cause and re-test
 
-Cập nhật metadata, endpoint, Entity ID, đồng bộ đồng hồ hoặc cấu hình đúng lớp. Không bỏ kiểm tra Audience, Recipient, Destination hay thời gian như một cách sửa chung.
+Update metadata, endpoints, Entity ID, clock sync, or configuration at the right layer. Never drop Audience, Recipient, Destination, or timing checks as a generic fix.
 
-## 13. Thiết kế kiểm thử độc lập cho từng ràng buộc
+## 13. Designing independent tests for each constraint
 
-| Trường hợp thử | Kết quả cần đạt |
+| Test case | Expected outcome |
 |---|---|
-| Đúng chữ ký, Audience, endpoint, thời gian và request | Chấp nhận theo chính sách và tạo phiên đúng người dùng |
-| Audience thuộc SP khác | Từ chối |
-| Recipient không thuộc ACS được phép | Từ chối theo profile và chính sách |
-| Destination không đúng endpoint | Từ chối theo ràng buộc áp dụng |
-| Thời gian trước NotBefore ngoài skew | Từ chối |
-| Thời gian tại hoặc sau NotOnOrAfter ngoài skew | Từ chối |
-| Conditions còn hạn nhưng confirmation hết hạn | Từ chối confirmation không hợp lệ |
-| Confirmation còn hạn nhưng Conditions hết hạn | Từ chối assertion |
-| InResponseTo không khớp request trong luồng SP khởi tạo | Từ chối |
-| Gửi lại cùng thông điệp đã dùng | Không tạo thêm phiên trái chính sách |
-| Cùng thông điệp đến hai node đồng thời | Không vượt qua kiểm soát chống replay do khác node |
-| IdP khởi tạo khi hệ thống chưa cho phép | Không tự coi là response của một request hợp lệ |
+| Valid signature, Audience, endpoint, time, and request | Accepted per policy and creates session for right user |
+| Audience belongs to another SP | Rejected |
+| Recipient outside allowed ACS | Rejected per profile and policy |
+| Destination wrong endpoint | Rejected per applicable constraint |
+| Time before NotBefore beyond skew | Rejected |
+| Time at or after NotOnOrAfter beyond skew | Rejected |
+| Conditions still valid yet confirmation expired | Invalid confirmation rejected |
+| Confirmation still valid yet Conditions expired | Assertion rejected |
+| InResponseTo mismatches request in SP-initiated flow | Rejected |
+| Replaying an already consumed message | Does not create an extra session violating policy |
+| Same message sent to two nodes concurrently | Does not bypass replay protection due to different nodes |
+| IdP-initiated when system disallows it | Not treated as response to a valid request |
 
-Khi sửa một trường trong XML đã ký, chữ ký cũng có thể trở nên sai. Một lần từ chối vì chữ ký không chứng minh bộ kiểm tra Audience hoặc thời gian đã được thử riêng.
+When modifying a field inside signed XML, the signature can also become invalid. A signature rejection does not prove that the Audience or timing validator was tested independently.
 
-Để kiểm thử từng điều kiện, dùng môi trường và công cụ kiểm thử được phép, tạo thông điệp được ký hợp lệ cho kịch bản tương ứng hoặc dùng khả năng kiểm thử của sản phẩm. Không lấy việc tắt chữ ký trong production làm cách tạo điều kiện thử.
+To test each condition, use authorized test environments and tools to generate properly signed messages for each scenario, or use product test capabilities. Never disable signatures in production to create test conditions.
 
-Các kiểm thử ở biên thời gian cần kiểm soát đồng hồ hoặc thời gian kiểm tra theo công cụ phù hợp. Không chỉnh đồng hồ máy chủ production để thử một assertion hết hạn.
+Boundary time tests require controlling test clocks or verification time via appropriate tools. Never alter production server clocks to test an expired assertion.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common misconceptions
 
-### “Chữ ký đúng thì các trường khác không quan trọng”
+### "If the signature is valid, the other fields don't matter"
 
-Chữ ký chứng minh thông điệp không bị thay đổi ngoài ý định của bên ký trong mô hình tin cậy đã chọn. Nó không chứng minh thông điệp dành cho mọi SP hoặc còn hiệu lực mãi.
+A signature proves the message was not altered against the signer's intent under the chosen trust model. It does not prove the message is meant for every SP or valid forever.
 
-### “Audience và Recipient phải luôn bằng nhau”
+### "Audience and Recipient must always be equal"
 
-Audience thường là Entity ID, Recipient thường là endpoint. Chúng chỉ giống nhau khi thiết kế tình cờ dùng cùng một chuỗi.
+Audience is usually the Entity ID, while Recipient is usually an endpoint. They match only when a design happens to use the same string for both.
 
-### “Hết hạn assertion là người dùng bị đăng xuất”
+### "Assertion expiration logs the user out"
 
-Hạn assertion và vòng đời phiên ứng dụng có vai trò khác nhau. Chính sách phiên và đăng xuất cần được triển khai riêng.
+Assertion validity and application session lifecycles serve different roles. Session and logout policies must be implemented separately.
 
-### “IssueInstant mới nghĩa là người dùng vừa nhập mật khẩu”
+### "A recent IssueInstant means the user just typed a password"
 
-IdP có thể phát hành assertion dựa trên phiên xác thực đã có. Phải xét AuthnInstant và authentication context nếu cần độ mới hoặc mức bảo đảm xác thực.
+An IdP can issue assertions based on an existing authentication session. Inspect `AuthnInstant` and authentication context when freshness or authentication assurance is required.
 
-### “Tăng skew sẽ giải quyết mọi lỗi hết hạn”
+### "Increasing skew solves all expiration errors"
 
-Skew lớn mở rộng cửa sổ chấp nhận và có thể che lỗi đồng hồ hoặc replay. Cần đo và sửa nguyên nhân trước.
+Large skew widens the acceptance window and can mask clock errors or replay. Measure and fix root causes first.
 
-### “Redirect đến endpoint mới là đủ sau khi đổi ACS”
+### "Redirecting to the new endpoint is enough after changing ACS"
 
-Endpoint trong thông điệp vẫn cần khớp chính sách và cấu hình mới. Chuyển hướng HTTP không thay thế cập nhật quan hệ SAML.
+Endpoints in messages must still match new policies and settings. HTTP redirects do not replace updating SAML relationships.
 
-## 15. Bài tập đọc và đánh giá điều kiện
+## 15. Exercise in reading and evaluating conditions
 
-Một SP có Entity ID `urn:example:reporting:prod` và ACS `https://reports.example.org/saml/acs`. Nó nhận một assertion có:
+An SP has Entity ID `urn:example:reporting:prod` and ACS `https://reports.example.org/saml/acs`. It receives an assertion with:
 
 ```text
 Audience:                         urn:example:reporting:prod
@@ -501,17 +501,17 @@ Conditions NotOnOrAfter:          2026-11-30T08:05:00Z
 Confirmation NotOnOrAfter:        2026-11-30T08:03:00Z
 AuthnInstant:                     2026-11-30T07:30:00Z
 SessionNotOnOrAfter:              2026-11-30T16:00:00Z
-Thời gian hiện tại tại SP:        2026-11-30T08:04:00Z
-Clock skew:                      30 giây
+Current time at SP:               2026-11-30T08:04:00Z
+Clock skew:                       30 seconds
 ```
 
-Giả sử chữ ký đúng và request correlation phù hợp, hãy trả lời:
+Assuming the signature is valid and request correlation matches, answer:
 
-1. Audience có khớp SP không? Vì sao không so sánh nó với ACS?
-2. Confirmation còn hiệu lực vào thời gian hiện tại không?
-3. SessionNotOnOrAfter còn xa có làm assertion được chấp nhận lại không?
-4. IssueInstant mới, nếu có, có chứng minh người dùng vừa xác thực lúc 08:04 không?
-5. Những kiểm tra nào cần thực hiện nếu cùng thông điệp đã được dùng trước đó?
-6. Nếu proxy làm ứng dụng nhìn thấy một hostname nội bộ, cần sửa lớp nào?
+1. Does Audience match the SP? Why is it not compared against the ACS?
+2. Is the confirmation still valid at the current time?
+3. Does a distant `SessionNotOnOrAfter` allow the assertion to be accepted again?
+4. Would a recent `IssueInstant`, if present, prove the user just authenticated at 08:04?
+5. What checks must be performed if this same message was already used previously?
+6. If a proxy makes the application see an internal hostname, which layer needs fixing?
 
-Kết quả đánh giá phải dựa trên toàn bộ điều kiện áp dụng. Một thông điệp chỉ nên được dùng để tạo phiên khi đúng bên phát hành, đúng đối tượng nhận, đúng endpoint, đúng thời điểm và đúng ngữ cảnh đăng nhập.
+Evaluation must rely on all applicable conditions. A message should only be used to establish a session when it comes from the right issuer, targets the right audience, lands at the right endpoint, arrives at the right time, and fits the right login context.

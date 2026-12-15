@@ -1,107 +1,107 @@
-# Static resource authorization: phân quyền tài nguyên tĩnh trên Web
+# Static Resource Authorization: Authorizing Static Resources on the Web
 
-Một ứng dụng SaaS cho phép tải hóa đơn PDF qua API **GET /api/invoices/I-101/download**. Endpoint này kiểm tra đăng nhập, vai trò và tenant rất kỹ. Tuy nhiên, khi người dùng mở công cụ mạng của trình duyệt, họ thấy file thực sự được tải từ **/uploads/invoices/I-101.pdf**. Nếu web server đang phục vụ thư mục uploads bằng static middleware công khai, kẻ gọi chỉ cần truy cập URL thứ hai để tải PDF **mà không phải đi qua authorization của API**.
+A SaaS application allows downloading PDF invoices via the API **GET /api/invoices/I-101/download**. This endpoint carefully checks login, role, and tenant. However, when a user opens the browser's network tools, they see the file is actually fetched from **/uploads/invoices/I-101.pdf**. If the web server is serving the uploads directory via public static middleware, a caller only needs to visit the second URL to download the PDF **without going through API authorization**.
 
-Đó là lỗi **static resource authorization**: một tài nguyên có dữ liệu riêng tư lại được phục vụ như tài sản tĩnh công khai. Tài nguyên “tĩnh” chỉ nói rằng nội dung thường được đọc từ file hoặc object storage thay vì tạo mới ở từng request; **nó không nói tài nguyên đó được phép công khai**.
+That is a **static resource authorization** flaw: a resource containing private data is served as a public static asset. "Static" only means the content is usually read from a file or object storage rather than generated per request; **it does not mean the resource is permitted to be public**.
 
-**Nguyên tắc chính:** Phân quyền tài nguyên tĩnh phải được thực thi ở **mọi đường thực tế trả bytes**: HTTP route, web server, CDN/edge, object storage, signed URL, image transformer, download proxy, worker và cache. Không có Permit hợp lệ theo **subject – action – resource – context**, hệ thống không được trả nội dung, metadata nhạy cảm hoặc URL còn khả năng tải dữ liệu trái quyền.
+**Core principle:** Static resource authorization must be enforced on **every actual path that returns bytes**: HTTP routes, web servers, CDN/edge, object storage, signed URLs, image transformers, download proxies, workers, and caches. Without a valid Permit by **subject – action – resource – context**, the system must not return content, sensitive metadata, or a URL still capable of downloading data unlawfully.
 
-Bài thuộc chương **Web authorization** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Nội dung kết hợp Authentication vs Authorization, RBAC/ABAC, quyền cấp đối tượng, tenant isolation, server-side enforcement, policy management, audit và kiểm thử lỗ hổng truy cập.
+This lesson belongs to the **Web authorization** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. It combines Authentication vs. Authorization, RBAC/ABAC, object-level permissions, tenant isolation, server-side enforcement, policy management, auditing, and access vulnerability testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **public static assets** và **private/protected static resources**, không dựa vào phần mở rộng file để quyết định quyền.
-2. Giải thích vì sao URL bí mật, UUID khó đoán, CORS, HTTPS, CDN hoặc login của trang Web **không tự là authorization**.
-3. Thiết kế decision theo **subject – action – resource – context** cho file, attachment, thumbnail, video, export và tài nguyên dẫn xuất.
-4. Nhận diện đường bypass khi API được bảo vệ nhưng **express.static**, Nginx, CDN, bucket hoặc route legacy vẫn mở.
-5. Thực thi quyền tại backend trước khi cấp stream, internal redirect hoặc signed download URL; không tin tenant/path/client-provided key.
-6. Xử lý đúng HTTP **GET, HEAD, Range/206, conditional request/304**, status errors và cache semantics.
-7. Bảo vệ **CDN cache key, edge policy, origin access, signed cookies/URLs** và giới hạn việc thu hồi link.
-8. Ngăn path traversal, symlink, alias, content-type/HTML/SVG injection, file upload nguy hiểm và lộ metadata.
-9. Bảo đảm file private vẫn private trong multi-tenant, share/ACL, export job, public publishing và derived resources.
-10. Thiết kế audit, negative tests, response assertions và checklist triển khai an toàn.
+1. Distinguish **public static assets** from **private/protected static resources**, never relying on file extensions to decide permissions.
+2. Explain why secret URLs, unguessable UUIDs, CORS, HTTPS, CDNs, or web page login **do not constitute authorization**.
+3. Design decisions by **subject – action – resource – context** for files, attachments, thumbnails, videos, exports, and derived resources.
+4. Detect bypass paths when the API is protected yet **express.static**, Nginx, CDNs, buckets, or legacy routes remain open.
+5. Enforce permissions on the backend before issuing streams, internal redirects, or signed download URLs; never trust tenant/path/client-provided keys.
+6. Handle HTTP **GET, HEAD, Range/206, conditional requests/304**, error statuses, and cache semantics properly.
+7. Protect **CDN cache keys, edge policies, origin access, signed cookies/URLs**, and understand link revocation limits.
+8. Prevent path traversal, symlinks, aliases, content-type/HTML/SVG injection, dangerous file uploads, and metadata leaks.
+9. Ensure private files remain private across multi-tenancy, shares/ACLs, export jobs, public publishing, and derived resources.
+10. Design audits, negative tests, response assertions, and secure deployment checklists.
 
-## 2. Static resource authorization là gì?
+## 2. What Is Static Resource Authorization?
 
-**Static resource** là dữ liệu được lưu như một object hoặc file được phục vụ qua Web: CSS, JavaScript bundle, logo, ảnh, font, PDF, video, document attachment, CSV export, backup hoặc file hình thu nhỏ. Khác biệt quyết định đối với phân quyền là **mức độ công khai theo chính sách**.
+A **static resource** is data stored as an object or file served over the Web: CSS, JavaScript bundles, logos, images, fonts, PDFs, videos, document attachments, CSV exports, backups, or thumbnail files. The decisive distinction for authorization is **the level of publicity per policy**.
 
-| Loại tài nguyên | Ví dụ | Chính sách thường thấy |
+| Resource type | Example | Typical policy |
 |---|---|---|
-| **Public application asset** | /assets/app.ab12.js, CSS, favicon | Public GET/HEAD, cache dài nếu immutable |
-| **Public published media** | Ảnh sản phẩm đã được công bố | Public read theo trạng thái publish, nội dung không chứa dữ liệu riêng |
-| **User-private attachment** | Hợp đồng, giấy tờ tùy thân, hóa đơn | AuthN + quyền trên object/tenant, field/classification |
-| **Tenant-private report** | sales-report.pdf của T-ALPHA | Permission report:download trong T-ALPHA |
-| **Shared object** | File được chia sẻ với người cụ thể | Share grant/ACL, expiry, audience và scope |
-| **Export artifact** | CSV do job tạo | Quyền tạo export và quyền tải kết quả riêng |
-| **Derived resource** | Thumbnail, preview, transcoded video | Kế thừa hoặc áp chính sách riêng từ nguồn |
-| **Sensitive infrastructure artifact** | Backup, logs, key/config dump | Không phục vụ từ public static root; quyền vận hành riêng |
-| **Publicly signed capability** | Link xem file không cần đăng nhập, nếu chính sách cho phép | Token/capability có scope, expiry, revoke và disclosure risk |
+| **Public application asset** | /assets/app.ab12.js, CSS, favicon | Public GET/HEAD, long cache if immutable |
+| **Public published media** | Published product images | Public read per publish state; content holds no private data |
+| **User-private attachment** | Contracts, IDs, invoices | AuthN + object/tenant permission, fields/classification |
+| **Tenant-private report** | sales-report.pdf of T-ALPHA | Permission report:download within T-ALPHA |
+| **Shared object** | File shared with specific users | Share grant/ACL, expiry, audience, and scope |
+| **Export artifact** | CSV produced by a job | Separate permissions to create export and download result |
+| **Derived resource** | Thumbnail, preview, transcoded video | Inherits or applies dedicated policy from source |
+| **Sensitive infrastructure artifact** | Backups, logs, key/config dumps | Never served from public static root; separate ops permissions |
+| **Publicly signed capability** | Unauthenticated file view link, if policy permits | Token/capability with scope, expiry, revoke, and disclosure risk |
 
-**Hai file cùng có đuôi .pdf có thể có quyền khác nhau.** Ngược lại, một HTML file chứa bản sao dữ liệu tenant vẫn nhạy cảm dù kỹ thuật phục vụ là static HTML.
+**Two files sharing a `.pdf` extension can carry completely different permissions.** Conversely, an HTML file containing a copy of tenant data remains sensitive even though the serving technique is static HTML.
 
-### 2.1. “Static” không có nghĩa không đổi quyền
+### 2.1. "Static" Does Not Mean Permissions Never Change
 
-Nội dung file có thể không đổi nhưng **owner**, **tenant**, **visibility**, **share grants**, **role assignments**, **status** và **legal hold** thay đổi. Một URL từng được phép tải có thể phải bị chặn ngay sau revoke. CDN cache và signed URL cần hợp đồng freshness phù hợp.
+A file's contents may remain unchanged while **owner**, **tenant**, **visibility**, **share grants**, **role assignments**, **status**, and **legal hold** change. A URL once permitted for download may need to be blocked immediately upon revocation. CDN caches and signed URLs require appropriate freshness contracts.
 
-### 2.2. Phân biệt authentication và authorization
+### 2.2. Distinguishing Authentication and Authorization
 
-- **Authentication (AuthN):** Người gọi có phải U-17 không? Token/session có còn hợp lệ không?
-- **Authorization (AuthZ):** U-17 có quyền **attachment:download** trên file F-101 của T-ALPHA theo policy không?
-- **File delivery:** Web server/CDN/storage có thực sự chỉ trả bytes sau khi quyền đã được thực thi không?
+- **Authentication (AuthN):** Is the caller U-17? Is the token/session still valid?
+- **Authorization (AuthZ):** Does U-17 hold **attachment:download** permission on file F-101 of T-ALPHA per policy?
+- **File delivery:** Does the web server/CDN/storage actually serve bytes only after authorization has been enforced?
 
-Một session đăng nhập hợp lệ không cho phép tải mọi file có thể đoán URL.
+A valid login session does not permit downloading every file whose URL can be guessed.
 
-### 2.3. Vì sao “đã có HTTPS” chưa đủ?
+### 2.3. Why Is "Already Using HTTPS" Not Enough?
 
-HTTPS bảo vệ dữ liệu trên đường truyền, không quyết định **ai** được phép xem file. CORS điều khiển một số hành vi đọc response từ JavaScript khác origin, không ngăn người dùng tải URL qua browser/curl. UUID khó đoán giảm khả năng khám phá ID nhưng không thay quyền cấp đối tượng.
+HTTPS protects data in transit; it does not decide **who** may view a file. CORS regulates certain cross-origin JavaScript response reads, without preventing users from fetching URLs via browser/curl. Unguessable UUIDs reduce ID discovery, yet do not replace object-level authorization.
 
-## 3. Tình huống xuyên suốt: SaaS có hai tenant
+## 3. Running Scenario: A Two-Tenant SaaS
 
-Giả sử dịch vụ tài liệu có hai tenant.
+Suppose a document service has two tenants.
 
-| Principal | Quyền/quan hệ |
+| Principal | Permissions/relationships |
 |---|---|
-| **U-17 / An** | ProjectEditor của T-ALPHA/P-10 |
-| **U-29 / Bình** | ProjectViewer của T-ALPHA/P-20 |
-| **U-34 / Chi** | TenantAuditor của T-ALPHA, chỉ được xem audit phù hợp |
-| **U-70 / Dũng** | ProjectEditor của T-BETA/P-90 |
-| **export-worker** | Workload tạo export theo scope và job đã được phép |
+| **U-17 / An** | ProjectEditor of T-ALPHA/P-10 |
+| **U-29 / Bình** | ProjectViewer of T-ALPHA/P-20 |
+| **U-34 / Chi** | TenantAuditor of T-ALPHA, permitted to view appropriate audits only |
+| **U-70 / Dũng** | ProjectEditor of T-BETA/P-90 |
+| **export-worker** | Workload generating exports within authorized scope and job |
 
-Tài nguyên:
+Resources:
 
-| File ID | Tenant | Nguồn | Visibility | Owner | Classification |
+| File ID | Tenant | Source | Visibility | Owner | Classification |
 |---|---|---|---|---|---|
 | **F-101** | T-ALPHA | D-101/P-10 | private | U-17 | internal |
 | **F-102** | T-ALPHA | D-102/P-20 | private | U-29 | confidential |
 | **F-201** | T-BETA | D-201/P-90 | private | U-70 | internal |
 | **F-P01** | public | Product cover image | public | publisher | public |
 
-Giả định rule:
+Assumed rules:
 
-- U-17 được tải F-101 nếu có **attachment:download** và object policy cho phép.
-- U-17 **không được** tải F-102 chỉ vì cùng tenant nếu không có share/project permission.
-- U-17 không được tải F-201 của tenant B.
-- File private **không được** đặt dưới đường web root công khai.
-- F-P01 có thể phục vụ từ public CDN nếu nội dung đã được kiểm tra công bố.
-- Preview, thumbnail và bản export từ F-102 không tự trở thành public.
-- Permission **document:read** có thể khác **attachment:download**: policy phải quy định quan hệ rõ.
+- U-17 may download F-101 if holding **attachment:download** and permitted by object policy.
+- U-17 **must not** download F-102 merely for being in the same tenant without a share/project permission.
+- U-17 must not download tenant B's F-201.
+- Private files **must not** reside under the public web root.
+- F-P01 may be served from a public CDN once content has been cleared for publication.
+- Previews, thumbnails, and exports derived from F-102 do not automatically become public.
+- **document:read** permission may differ from **attachment:download**: policy must explicitly define their relationship.
 
-### 3.1. Yêu cầu từ client và dữ liệu có thẩm quyền
+### 3.1. Client Requests and Authoritative Data
 
-Client có thể gửi:
+A client may send:
 
 ~~~http
 GET /api/tenants/T-ALPHA/attachments/F-101/download HTTP/1.1
 Authorization: Bearer <TEST_ACCESS_TOKEN>
 ~~~
 
-Server phải kiểm tra **verifiedTenant** theo AuthN/membership và metadata F-101 từ database đáng tin. **F-101**, **T-ALPHA** ở URL chỉ là selector. Không dùng request path để suy caller có quyền.
+The server must verify **verifiedTenant** via AuthN/membership and read F-101 metadata from a trusted database. **F-101** and **T-ALPHA** in the URL are merely selectors. Never use the request path to infer caller authority.
 
-## 4. Threat model: nơi file có thể bị lộ
+## 4. Threat Model: Where Files Can Leak
 
-Một luồng tải file thường có nhiều đường:
+A file download flow typically has multiple paths:
 
 ~~~mermaid
 flowchart TD
@@ -115,42 +115,42 @@ flowchart TD
   ORIGIN --> BYTES["File bytes / metadata / Range response"]
 ~~~
 
-Nếu đường **Public static URL → Origin** hoặc **CDN → Origin** không được kiểm soát, API PEP có thể bị bỏ qua hoàn toàn.
+If the **Public static URL → Origin** or **CDN → Origin** path is unguarded, the API PEP can be bypassed completely.
 
-| Đường | Rủi ro chính | Hàng rào cần kiểm tra |
+| Path | Primary risk | Barrier to check |
 |---|---|---|
-| Web server static root | Direct GET không AuthZ | Public root chỉ chứa asset công khai |
-| Express/static middleware | Private uploads được mount | Route private có authz trước serve |
-| Nginx alias/try_files | Internal path bị truy cập trực tiếp | Internal-only location + source trusted |
-| CDN distribution | File private bị cache/public URL | Edge auth hoặc short-lived capability; origin locked |
-| S3/object bucket | Public ACL/policy hoặc static website endpoint | Block public access, trusted service access |
-| Signed URL | Link bị chia sẻ/log, tồn tại đến expiry | Narrow scope, TTL, revocation contract |
-| Thumbnail/preview | Biến file private thành URL public | Derived object policy + cache isolation |
-| Range/HEAD/304 | Phát bytes/metadata qua method phụ | Guard trên mọi representation |
-| Search/list/manifest | Lộ key/path, filename, counts | Collection/metadata permission |
-| Export job | File được tạo rồi đặt public bucket | Output access riêng, expiry, cleanup |
-| Backup/logs | Vô tình ở web root | Khác domain/root; inventory secret scanning |
-| SPA fallback | Route private trả asset hoặc prebuilt data | Shell public; API/data private |
+| Web server static root | Direct GET without AuthZ | Public root holds only public assets |
+| Express/static middleware | Private uploads mounted | Private routes require authz before serving |
+| Nginx alias/try_files | Internal path accessed directly | Internal-only location + trusted source |
+| CDN distribution | Private file cached/public URL | Edge auth or short-lived capability; origin locked |
+| S3/object bucket | Public ACL/policy or static website endpoint | Block public access, trusted service access |
+| Signed URL | Link shared/logged, valid until expiry | Narrow scope, TTL, revocation contract |
+| Thumbnail/preview | Turns private file into public URL | Derived object policy + cache isolation |
+| Range/HEAD/304 | Serves bytes/metadata via secondary methods | Guard across all representations |
+| Search/list/manifest | Leaks keys/paths, filenames, counts | Collection/metadata permissions |
+| Export job | File created and placed in public bucket | Separate output access, expiry, cleanup |
+| Backups/logs | Accidentally inside web root | Separate domain/root; inventory secret scanning |
+| SPA fallback | Private route serves assets or prebuilt data | Public shell; private APIs/data |
 
-### 4.1. Đường trực tiếp nguy hiểm hơn giao diện
+### 4.1. Direct Paths Are More Dangerous Than the UI
 
-Người dùng chỉ thấy nút Download nếu UI xét quyền, nhưng **direct URL** là một request độc lập. Hãy test với browser, curl, HTTP HEAD, Range, API khác, CDN host và object storage URL.
+Users see the Download button only if the UI checks permissions, yet a **direct URL** is an independent request. Test with browsers, curl, HTTP HEAD, Range, alternate APIs, CDN hosts, and object storage URLs.
 
-### 4.2. CORS/CSP/Referrer-Policy không thay permission
+### 4.2. CORS/CSP/Referrer-Policy Do Not Replace Permissions
 
-- **CORS:** Không ngăn một URL public bị tải trực tiếp hoặc từ máy chủ khác.
-- **CSP:** Giảm một số rủi ro thực thi nội dung/script, không quyết định quyền tải file.
-- **Referrer-Policy:** Giảm khả năng URL nhạy cảm bị truyền qua Referer, không thu hồi link.
-- **Cookie SameSite/CSRF token:** Có vai trò chống thao tác từ browser trong bối cảnh phù hợp, không cấp quyền object.
-- **Cache-Control:** Kiểm soát cache, không thay kiểm tra người gọi ở origin.
+- **CORS:** Does not prevent a public URL from being downloaded directly or from another server.
+- **CSP:** Mitigates certain content/script execution risks; does not decide file download rights.
+- **Referrer-Policy:** Reduces the chance of sensitive URLs leaking via Referer; does not revoke links.
+- **Cookie SameSite/CSRF token:** Helps defend against browser-triggered actions in appropriate contexts; does not grant object permissions.
+- **Cache-Control:** Governs caching; does not replace caller verification at the origin.
 
-Những biện pháp này bổ sung cho authorization, không phải vật thay thế.
+These controls complement authorization; they never replace it.
 
-## 5. Subject – action – resource – context cho file
+## 5. Subject – Action – Resource – Context for Files
 
-Một policy phù hợp với module:
+A policy aligned with the module:
 
-| Thành phần | Thuộc tính | Nguồn đáng tin |
+| Component | Attributes | Trusted source |
 |---|---|---|
 | Subject | userId/workloadId, role, membership, enabled | AuthN + IAM/PIP |
 | Action | attachment:read_metadata, attachment:download, preview:read, export:download | Action catalog |
@@ -160,7 +160,7 @@ Một policy phù hợp với module:
 | Enforcement | File stream, signed URL, internal redirect, response headers | PEP |
 | Outcome | DataReleased, Blocked, Failed, Partial | Domain/network/audit evidence |
 
-Một policy minh họa:
+An illustrative policy:
 
 ~~~text
 PERMIT attachment:download IF
@@ -180,30 +180,30 @@ PERMIT attachment:download IF
 ELSE DO NOT PERMIT
 ~~~
 
-Với resource public, **chính sách publication** xác nhận object có trạng thái public và đủ điều kiện phục vụ public. Không dùng rule “mọi .jpg đều public”.
+For public resources, a **publication policy** confirms the object has public status and meets public-serving criteria. Never use a rule like "every `.jpg` is public."
 
-### 5.1. Permission theo chức năng và theo đối tượng
+### 5.1. Functional Permissions vs. Object Permissions
 
-Permission **attachment:download** không tự cho phép tải tất cả attachments. Phải đánh giá tenant, project, owner, share ACL và classification. Ngược lại, quyền **document:read** không tự suy ra quyền xem original attachment nếu sản phẩm tách preview và download.
+The **attachment:download** permission does not grant downloading all attachments. Tenant, project, owner, share ACL, and classification must be evaluated. Conversely, **document:read** does not imply permission to view the original attachment if the product separates previews from downloads.
 
-### 5.2. Metadata cũng là tài nguyên cần phân quyền
+### 5.2. Metadata Is Also a Resource Requiring Authorization
 
-Ngay cả khi không trả bytes, **filename, MIME, size, checksum, owner, upload timestamp, folder path, thumbnail** có thể chứa thông tin riêng tư. HEAD và listing thường lộ một phần metadata. Bảo vệ **metadata:read** theo policy; không mặc định HEAD luôn public vì response không có body.
+Even without returning bytes, **filename, MIME type, size, checksum, owner, upload timestamp, folder path, and thumbnail** can expose private information. HEAD and listings often disclose partial metadata. Guard **metadata:read** by policy; never assume HEAD is always public because it lacks a body.
 
-### 5.3. Obligations và biến thể
+### 5.3. Obligations and Variants
 
-Một decision có thể Permit preview nhưng yêu cầu **redacted PDF**, watermark hoặc giới hạn độ phân giải. PEP không được trả file gốc rồi dựa vào frontend để che. Nếu variant/transform bắt buộc không sẵn sàng, **không fallback về original**.
+A decision may Permit a preview while requiring a **redacted PDF**, watermark, or resolution cap. The PEP must never return the original file relying on the frontend to mask it. If a mandatory variant/transform is unavailable, **never fall back to the original**.
 
-## 6. Kiến trúc PEP, PDP, PIP và PAP
+## 6. PEP, PDP, PIP, and PAP Architecture
 
-| Thành phần | Vai trò khi tải file |
+| Component | Role during file download |
 |---|---|
-| **PEP** | API, edge authorization layer, download proxy, storage broker chặn request |
-| **PDP** | Đánh giá permission theo subject/action/resource/context |
+| **PEP** | API, edge authorization layer, download proxy, storage broker gating requests |
+| **PDP** | Evaluates permissions by subject/action/resource/context |
 | **PIP** | IAM roles, tenant membership, file owner, ACL, share status, classification |
-| **PAP** | Quản trị policy, publication rules, expiry, admin exceptions, version |
-| **Origin/storage** | Lưu bytes private, chỉ nhận truy cập theo luồng đáng tin |
-| **Audit pipeline** | Ghi decision và outcome có correlation, không làm thay authorization |
+| **PAP** | Manages policies, publication rules, expiry, admin exceptions, versions |
+| **Origin/storage** | Stores private bytes; accepts access only via trusted flows |
+| **Audit pipeline** | Records correlated decisions and outcomes; never replaces authorization |
 
 ~~~mermaid
 sequenceDiagram
@@ -230,23 +230,23 @@ sequenceDiagram
   end
 ~~~
 
-**Lưu ý:** Khi stream gặp lỗi sau khi headers đã gửi, không được ghi thành “download hoàn tất” chỉ vì PDP Permit. Audit outcome cần semantic **start/bytes_sent/complete/client_aborted** thích hợp.
+**Note:** When a stream fails after headers have been sent, do not record "download completed" merely because the PDP Permitted. Audit outcomes need appropriate **start/bytes_sent/complete/client_aborted** semantics.
 
-### 6.1. Gateway có cần biết owner không?
+### 6.1. Does the Gateway Need to Know Ownership?
 
-Gateway hữu ích để xác thực token, rate limit, lọc route và đôi khi gọi coarse PDP. Nhưng object owner/tenant/classification thường nằm tại domain data service. Chỉ dựa vào gateway để authorize file private thường không đủ, trừ khi chính edge có truy cập context/policy đáng tin với freshness được bảo đảm.
+Gateways are helpful for token verification, rate limiting, route filtering, and occasionally coarse PDP calls. However, file owner/tenant/classification typically lives in domain data services. Relying solely on the gateway to authorize private files is usually insufficient unless the edge itself accesses trusted context/policies with guaranteed freshness.
 
-### 6.2. Nhiều PEP, một rule có ngữ nghĩa chung
+### 6.2. Multiple PEPs, One Semantically Unified Rule
 
-API có thể kiểm quyền rồi proxy stream; CDN edge có thể xác minh signed cookie; origin buộc chỉ nhận request từ edge hoặc service. Đây không phải ba bộ rule tùy ý. Phải có **contract chung** bảo đảm mọi đường đến bytes có authorization tương đương hoặc hẹp hơn.
+The API may check permissions and proxy the stream; a CDN edge may verify signed cookies; the origin accepts requests only from the edge or service. These are not three arbitrary rule sets. Maintain a **shared contract** ensuring every path to bytes enforces equivalent or stricter authorization.
 
-## 7. Phân loại public và private trước khi triển khai
+## 7. Classifying Public and Private Before Deployment
 
-Không nên dùng một thư mục uploads duy nhất cho cả public và private.
+Never use a single uploads directory for both public and private files.
 
-### 7.1. Public build assets
+### 7.1. Public Build Assets
 
-CSS, JS bundle, icon và font được build để ai cũng tải thường có thể dùng:
+CSS, JS bundles, icons, and fonts built for universal download can typically use:
 
 ~~~text
 /public/assets/app.4f8a2.js
@@ -254,105 +254,105 @@ CSS, JS bundle, icon và font được build để ai cũng tải thường có 
 /public/favicon.ico
 ~~~
 
-Các tên có content hash hỗ trợ caching lâu vì đổi nội dung sẽ đổi URL. Chúng **không được chứa tenant secrets, API keys, dữ liệu cấu hình riêng tư hoặc build-time customer data**. API key công khai chỉ nên là loại được thiết kế công khai; secret không nằm trong client bundle.
+Content-hashed filenames support long-term caching because changing content changes the URL. They **must not contain tenant secrets, API keys, private configuration, or build-time customer data**. Public API keys should only be keys intentionally designed as public; secrets must never enter client bundles.
 
-### 7.2. Private uploads và exports
+### 7.2. Private Uploads and Exports
 
-Private attachments nên ở storage root/bucket **không thể tải trực tiếp bằng public URL**:
+Private attachments belong in a storage root/bucket **unreachable directly by public URL**:
 
 ~~~text
 private://tenant/T-ALPHA/objects/random-key-101
 private://tenant/T-BETA/objects/random-key-201
 ~~~
 
-Các chuỗi này là **storage locator minh họa**, không phải link client được dùng. Khi triển khai, tenant/key phải do server tạo/verify; không đặt niềm tin vào prefix theo tên folder. Public bucket và private bucket có chính sách riêng, IAM credentials tách biệt khi phù hợp.
+These strings are **illustrative storage locators**, not client-usable links. In implementation, tenants/keys must be server-generated and verified; never place trust in folder-name prefixes. Separate public and private buckets with distinct policies and separate IAM credentials where appropriate.
 
-### 7.3. Published media là một trạng thái có policy
+### 7.3. Published Media Is a Policy-Governed State
 
-Một file private có thể được xuất bản công khai sau approval. Điều kiện **publish** cần permission riêng, kiểm tra classification/owner/tenant và đối tượng được công bố. Việc chuyển trạng thái public là hành động cấp quyền có tác động rộng, cần audit và khả năng unpublish/cache invalidation.
+A private file may be published publicly after approval. **Publish** requires its own permission, checking classification/owner/tenant and target object. Transitioning state to public is a broad privilege grant requiring auditability, unpublish support, and cache invalidation.
 
-### 7.4. Không tự động suy public từ định dạng
+### 7.4. Never Infer Public Status from File Format
 
-SVG có thể là ảnh nhưng chứa nội dung/script nguy hiểm tùy cách phục vụ; PDF/HTML có thể chứa dữ liệu bí mật. **Content type dùng để phục vụ an toàn, không phải authorization source**.
+SVG is an image format yet can hold dangerous active content/scripts depending on how it is served; PDF/HTML files can contain confidential data. **Content type governs safe serving, not authorization.**
 
-## 8. Những đường static serving thường gây bypass
+## 8. Static Serving Paths That Commonly Cause Bypasses
 
-### 8.1. Express static mount không phù hợp cho private files
+### 8.1. Express Static Mount Unsuitable for Private Files
 
 ~~~ts
-// SAI nếu uploads chứa file tenant/private.
+// WRONG if uploads contains tenant/private files.
 app.use("/uploads", express.static("/srv/app/uploads"));
 ~~~
 
-Route này có thể trả bytes mà **không** qua kiểm tra RBAC/ABAC trên object. Đặt middleware auth ở route download khác không bảo vệ mount trên. Việc middleware chạy trước/sau và path alias cũng ảnh hưởng: cần test request thực.
+This route can serve bytes **without** passing through object-level RBAC/ABAC checks. Placing auth middleware on another download route does not protect the mount above. Middleware ordering and path aliases also matter: test with real requests.
 
-### 8.2. Cấu hình Nginx location công khai
+### 8.2. Public Nginx Location Configuration
 
 ~~~nginx
-# SAI nếu đường này trỏ đến file private.
+# WRONG if this path points to private files.
 location /attachments/ {
     alias /srv/private-attachments/;
 }
 ~~~
 
-Một request **GET /attachments/F-201.pdf** có thể tải trực tiếp. Để dùng Nginx an toàn, cần thiết kế internal-only location hoặc edge check tương đương; chỉ gắn header không làm location private.
+A **GET /attachments/F-201.pdf** request can download directly. To use Nginx safely, design an internal-only location or equivalent edge check; adding headers alone does not make a location private.
 
-### 8.3. Public object storage URL
+### 8.3. Public Object Storage URLs
 
-Một bucket/file có ACL public-read hoặc static website hosting có thể bỏ qua mọi AuthZ của backend. Nên chặn public access cho private objects, cấu hình bucket policy/service identity và không phát URL static origin công khai.
+A bucket/object with a public-read ACL or static website hosting bypasses all backend AuthZ. Block public access for private objects, configure bucket policies/service identities, and never emit public origin static URLs.
 
-### 8.4. “API trả 302 đến một URL private” có thể không private
+### 8.4. "API Returns 302 to a Private URL" May Not Be Private
 
-Nếu URL đích là object public hoặc signed link sống quá lâu, authorization ban đầu có thể bị chuyển thành bearer capability có thể chia sẻ. Phải thiết kế cụ thể **thời hạn, audience, path/method binding, revocation và leakage**.
+If the destination URL is a public object or a long-lived signed link, initial authorization turns into a shareable bearer capability. Explicitly design **lifetime, audience, path/method binding, revocation, and leakage** controls.
 
-### 8.5. SPA fallback và dữ liệu dựng sẵn
+### 8.5. SPA Fallbacks and Pre-Built Data
 
-SPA có thể trả **index.html** công khai cho mọi route; điều đó có thể bình thường nếu shell chỉ chứa mã client. Tuy nhiên, **pre-rendered JSON/HTML chứa dữ liệu người dùng** không được nằm trong public asset tree. Route client-side không thể bảo vệ static file mà server trả trực tiếp.
+An SPA may return **index.html** publicly for all routes; that can be normal if the shell holds only client code. However, **pre-rendered JSON/HTML containing user data** must never live in the public asset tree. Client-side routing cannot protect static files served directly by the server.
 
-## 9. Quy tắc thiết kế API tải file riêng tư
+## 9. Rules for Designing Private File Download APIs
 
-Một API backend nên đi qua các bước:
+A backend API should follow these steps:
 
-1. AuthN subject/workload bằng credential đáng tin.
-2. Resolve tenant từ membership/session/delegation; đường URL chỉ là lựa chọn.
-3. Query metadata file trong tenant; không trả metadata chưa được phép.
-4. Đánh giá **attachment:download** theo subject/action/resource/context.
-5. Xác minh Permit còn hiệu lực và các obligations (variant, watermark, field).
-6. Dùng **server-side storageKey** để mở bytes; không nhận raw file system path từ client.
-7. Đặt response headers an toàn, cache policy phù hợp, chỉ trả bytes được phép.
-8. Xử lý stream error/abort, Range/HEAD/conditional request qua cùng authorization.
-9. Audit decision/outcome và điều phối retry/idempotency khi cần.
-10. Đảm bảo origin **không có đường trực tiếp công khai**.
+1. AuthN subject/workload using trusted credentials.
+2. Resolve tenant from membership/session/delegation; the URL path is only a candidate.
+3. Query file metadata within the tenant; never return unauthorized metadata.
+4. Evaluate **attachment:download** by subject/action/resource/context.
+5. Verify Permit remains valid and obligations (variant, watermark, fields) are enforceable.
+6. Use the **server-side storageKey** to open bytes; never accept raw filesystem paths from clients.
+7. Set safe response headers, appropriate cache policy, and return only permitted bytes.
+8. Route stream errors/aborts, Range/HEAD/conditional requests through the same authorization.
+9. Audit decisions/outcomes and coordinate retries/idempotency when needed.
+10. Ensure the origin has **no public direct paths**.
 
-### 9.1. API không phải thư mục file
+### 9.1. APIs Are Not File Directories
 
-Thay vì **/private-files/T-ALPHA/contracts/2026.pdf**, nên dùng resource ID logic:
+Instead of **/private-files/T-ALPHA/contracts/2026.pdf**, use logical resource IDs:
 
 ~~~http
 GET /api/tenants/T-ALPHA/attachments/F-101/content HTTP/1.1
 Authorization: Bearer <TEST_TOKEN>
 ~~~
 
-Backend tự ánh xạ F-101 sang key vật lý đã lưu và kiểm tra tenant/object. ID có thể là UUID, nhưng **UUID không phải permission**.
+The backend maps F-101 to the stored physical key and verifies tenant/object. IDs may be UUIDs, yet **UUIDs are not permissions**.
 
-### 9.2. Không trả file gốc nếu chỉ được preview
+### 9.2. Never Return Original If Only Preview Is Permitted
 
-Nếu policy cho preview ở chất lượng thấp/redacted, hãy phục vụ variant đã kiểm chứng và lưu audit variant ID. Nếu không tạo được preview, Deny/blocked theo contract; không tự trả original.
+If policy grants a low-resolution or redacted preview, serve only the verified variant and audit the variant ID. If the preview cannot be produced, Deny/block per contract; never fall back to the original.
 
-### 9.3. Tránh rò rỉ qua lỗi
+### 9.3. Avoiding Leaks via Errors
 
-Đối với caller ngoài tenant, có thể trả 404 nhất quán để tránh tiết lộ tồn tại file. Với caller có scope nhưng bị cấm action, 403 có thể hữu ích. Phải thống nhất error contract và không lộ filename/owner/size trong error.
+For callers outside the tenant, returning consistent 404s helps conceal file existence. For in-scope callers denied the action, 403 can be helpful. Standardize error contracts and never leak filenames/owners/sizes in error messages.
 
-## 10. TypeScript/Express: một PEP tải file tại server
+## 10. TypeScript/Express: A Server-Side File Download PEP
 
-Giả sử ứng dụng có dịch vụ sau:
+Assume the application provides these services:
 
-- **requireAuthentication:** xác thực actor, không đọc actorId từ body.
-- **resolveVerifiedTenant:** đối chiếu tenant path với membership/delegation và chính sách.
-- **fileRepository.findMetadataWithinTenant:** đọc metadata dưới tenant thực, bao gồm owner, parent document, project, classification, status, version và storage locator.
-- **authorization.decide:** PDP đánh giá attachment:download theo object.
-- **privateFileResponder.respond:** chỉ mở file trong private storage bằng locator do server quản lý, hỗ trợ GET/HEAD/Range/conditional request **sau khi được Permit**.
-- **audit:** ghi decision và kết quả đọc với contract durability.
+- **requireAuthentication:** authenticates the actor, never reading actorId from the body.
+- **resolveVerifiedTenant:** verifies the path tenant against membership/delegation and policy.
+- **fileRepository.findMetadataWithinTenant:** reads metadata under the real tenant, including owner, parent document, project, classification, status, version, and storage locator.
+- **authorization.decide:** PDP evaluates `attachment:download` on the object.
+- **privateFileResponder.respond:** opens files solely in private storage via server-managed locators, supporting GET/HEAD/Range/conditional requests **only after Permit**.
+- **audit:** records decisions and read outcomes with defined durability contracts.
 
 ~~~ts
 type Subject = {
@@ -370,7 +370,7 @@ type FileMetadata = {
   classification: string;
   status: "available" | "quarantined" | "deleted";
   version: number;
-  storageObjectKey: string; // Được server tạo và giữ private.
+  storageObjectKey: string; // Server-generated and kept private.
   storageObjectVersion: string;
   mimeType: string;
 };
@@ -435,9 +435,9 @@ app.get(
       return res.status(503).json({ code: "DELIVERY_OBLIGATION_UNAVAILABLE" });
     }
 
-    // Helper bắt buộc kiểm storage key/version, private origin,
-    // variant, MIME, no-store và response semantics an toàn.
-    // Không cho client truyền storageObjectKey hay absolute path.
+    // Helper must validate storage key/version, private origin,
+    // variant, MIME, no-store, and safe response semantics.
+    // Never let clients supply storageObjectKey or absolute paths.
     return privateFileResponder.respond({
       req, res, actor,
       tenantId: tenant.id,
@@ -449,44 +449,44 @@ app.get(
 );
 ~~~
 
-**Đây là code kiến trúc minh họa, không chạy độc lập.** Đoạn route chỉ khai báo GET; muốn hỗ trợ HEAD và Range cần thiết kế rõ trong **privateFileResponder** và cấu hình router để **không có một HEAD route khác bypass**. Helper phải dùng storage service credential giới hạn, ràng object version/tenant và áp cache policy. Nếu policy thay đổi trong quá trình mở stream, phải tuân theo revocation/freshness contract; route check một lần trước stream không tự bảo đảm quyền nhất quán mãi.
+**This is illustrative architectural code, not standalone runnable code.** The route declares only GET; supporting HEAD and Range requires explicit handling inside **privateFileResponder** and router configuration so **no separate HEAD route bypasses it**. The helper must use scoped storage service credentials, bind object version/tenant, and enforce caching policies. If policy changes while opening the stream, follow the revocation/freshness contract; a single route check before streaming does not guarantee permissions forever.
 
-### 10.1. Điều cần kiểm trong privateFileResponder
+### 10.1. What `privateFileResponder` Must Check
 
-| Điều kiện | Cách xử lý |
+| Condition | Handling |
 |---|---|
-| Storage locator | Chỉ từ metadata server, không từ path/body |
-| Object version | Đối chiếu metadata/version nếu yêu cầu, không phát bản thay thế trái policy |
-| Variant | Original/preview/redacted đúng obligations |
-| Method | GET/HEAD/Range/304 đều đi qua AuthZ |
-| Headers | Content-Type allowlist, nosniff, Content-Disposition an toàn |
-| Cache | no-store hoặc contract riêng của edge |
-| Stream error | Không ghi success khi stream failed/aborted |
-| Access log | actor, file ID, action, tenant, decision ID; không log token |
-| Deny | Không mở object stream hoặc trả byte nào |
-| Origin | Không có đường public đi thẳng vào private object |
+| Storage locator | From server metadata only, never from path/body |
+| Object version | Match metadata/version when required; never serve an out-of-policy replacement |
+| Variant | Original/preview/redacted matching obligations |
+| Method | GET/HEAD/Range/304 all pass through AuthZ |
+| Headers | Content-Type allowlist, nosniff, safe Content-Disposition |
+| Cache | no-store or explicit edge contract |
+| Stream error | Never record success when stream failed/aborted |
+| Access log | actor, file ID, action, tenant, decision ID; never log tokens |
+| Deny | Never open object stream or return any bytes |
+| Origin | No public path directly reaching private objects |
 
-### 10.2. Vì sao không nên dùng raw path?
+### 10.2. Why Raw Paths Must Not Be Used
 
-Đoạn mã dạng sau rất nguy hiểm:
+Code like this is highly dangerous:
 
 ~~~ts
-// SAI: User điều khiển đường dẫn file vật lý.
+// WRONG: User controls physical file path.
 app.get("/download", (req, res) => {
   res.sendFile(String(req.query.path));
 });
 ~~~
 
-Client có thể thử path traversal hoặc lộ file ngoài intended root. Dù thư viện có option giới hạn root, việc cho client chọn đường file vẫn khó gắn policy tenant/owner/document. Hãy dùng **fileId logic → metadata từ DB → storageObjectKey nội bộ**.
+Clients can attempt path traversal or read files outside the intended root. Even if a library has a root-jail option, letting clients pick file paths makes attaching tenant/owner/document policies difficult. Use **logical fileId → DB metadata → internal storageObjectKey**.
 
-### 10.3. Helper phải xử lý lỗi trước và sau headers
+### 10.3. Helpers Must Handle Errors Before and After Headers
 
-Nếu storage trả 404 sau Permit do object mất, response phải là lỗi phù hợp và audit phân biệt **AUTHORIZED_BUT_NOT_FOUND** với **DELIVERED**. Nếu stream fail sau khi đã gửi một phần response, không thể chuyển nó thành 403 chuẩn; đóng kết nối, ghi partial outcome/bytes count và có logic retry riêng, không nhận là tải thành công.
+If storage returns 404 after Permit because the object is missing, return an appropriate error and have auditing distinguish **AUTHORIZED_BUT_NOT_FOUND** from **DELIVERED**. If streaming fails after sending partial response bytes, it cannot cleanly become a 403; close the connection, record partial outcome/bytes sent, and apply explicit retry logic—never mark it a successful download.
 
-### 10.4. Không mở quyền từ exception
+### 10.4. Never Grant Access from an Exception
 
 ~~~ts
-// SAI: Lỗi PDP cho phép tải.
+// WRONG: PDP failure allows download.
 let allowed = false;
 try {
   allowed = await checkFileAccess(actor, file);
@@ -496,11 +496,11 @@ try {
 if (allowed) streamFile(file);
 ~~~
 
-Khi PIP/PDP không đủ căn cứ, PEP phải **fail closed**. Trả 503 hoặc trạng thái tương ứng, không tự chuyển timeout thành Permit.
+When PIP/PDP lacks sufficient basis, the PEP must **fail closed**. Return 503 or an appropriate status, never converting timeouts into Permit.
 
-## 11. SQL: metadata, tenant, owner và file version
+## 11. SQL: Metadata, Tenant, Owner, and File Version
 
-Một schema PostgreSQL có thể dùng composite key để buộc file thuộc đúng tenant/document.
+A PostgreSQL schema can use composite keys to enforce that files belong to the right tenant/document.
 
 ~~~sql
 CREATE TABLE documents (
@@ -535,9 +535,9 @@ CREATE UNIQUE INDEX file_object_locator
   ON file_objects(storage_object_key, storage_object_version);
 ~~~
 
-Việc giữ **storage_object_key** ở bảng nội bộ không có nghĩa nó được dùng làm permission. Nếu key biết được mà bucket public thì ranh giới quyền đã thất bại. Nên dùng locator không chứa PII, có quy trình xóa và không tái sử dụng bất cẩn.
+Keeping **storage_object_key** in an internal table does not turn it into a permission. If a known key works on a public bucket, the permission boundary has failed. Use locators free of PII, with deletion workflows and no careless reuse.
 
-### 11.1. Tenant-scoped metadata lookup
+### 11.1. Tenant-Scoped Metadata Lookup
 
 ~~~sql
 SELECT
@@ -553,30 +553,30 @@ WHERE f.tenant_id = :verified_tenant_id
   AND f.id = :file_id;
 ~~~
 
-Đây là **metadata lookup để PDP đánh giá**, không phải authorization tự đủ. Không trả storage_object_key về client. Để tránh lộ dữ liệu nếu query logging/trace, giới hạn người được xem raw SQL parameters và metadata nhạy cảm.
+This is a **metadata lookup for PDP evaluation**, not self-sufficient authorization. Never return `storage_object_key` to the client. To prevent leaks in query logging/tracing, restrict access to raw SQL parameters and sensitive metadata.
 
-### 11.2. Object-level và share permission
+### 11.2. Object-Level and Share Permissions
 
-Một user có permission trong tenant nhưng không nằm trong project có thể không được xem file. Quan hệ **document owner**, **project membership** hoặc **file share grant** là đầu vào PIP. Cách phối hợp permission cần tránh lẫn **document:read** với **file:download**. Với public/share, có rule riêng và explicit Deny khi tenant suspended hoặc resource quarantined.
+A user holding permissions in a tenant yet outside the project may be barred from viewing the file. **Document owner**, **project membership**, or **file share grants** are PIP inputs. Permission composition must avoid conflating **document:read** with **file:download**. Public/share flows need explicit rules and explicit Denies when tenants are suspended or resources quarantined.
 
-### 11.3. Visibility change là thay đổi quyền
+### 11.3. Visibility Changes Are Privilege Changes
 
-Chuyển file từ private sang public là hành động nhạy cảm: cần action **file:publish**, actor được quyền, audit và invalidate CDN/cache. Chỉ UPDATE visibility bằng API update metadata chung có thể tạo đường leo thang quyền. File bị chuyển sang private có thể vẫn tồn tại trong public CDN đến khi bị purge/expiry; phải thiết kế contract.
+Changing a file from private to public is sensitive: it requires **file:publish**, an authorized actor, auditing, and CDN/cache invalidation. Updating visibility via a generic metadata-update API opens a privilege-escalation path. A file switched back to private may linger in public CDN caches until purged/expired; design a clear contract.
 
-### 11.4. RLS là defense in depth
+### 11.4. RLS as Defense in Depth
 
-PostgreSQL RLS với **tenant_id** có thể giảm lỗi query cross-tenant, nhưng không bảo vệ object storage URL, CDN hay file gốc. DB role app cần least privilege, không dùng superuser/BYPASSRLS cho request thường; RLS không tự kiểm tra share/field/action. Nếu dùng transaction-local tenant setting, phải kiểm connection pooling, worker và migration.
+PostgreSQL RLS on **tenant_id** reduces cross-tenant query bugs, yet does not protect object storage URLs, CDNs, or underlying files. The app's DB role needs least privilege—never superuser/BYPASSRLS for normal requests; RLS does not automatically check shares/fields/actions. When using transaction-local tenant settings, verify connection pooling, workers, and migrations.
 
-## 12. Nginx internal redirect: phục vụ bytes mà không mở URL công khai
+## 12. Nginx Internal Redirects: Serving Bytes Without Public URLs
 
-Với file local lớn, backend có thể kiểm AuthZ rồi nhờ Nginx phục vụ bytes qua **X-Accel-Redirect**. Cấu hình ví dụ:
+For large local files, the backend can enforce AuthZ and let Nginx serve bytes via **X-Accel-Redirect**. Example config:
 
 ~~~nginx
 server {
     listen 443 ssl;
     server_name files.example.invalid;
 
-    # Location này KHÔNG được truy cập trực tiếp bởi client.
+    # This location MUST NOT be directly reachable by clients.
     location /_private_media/ {
         internal;
         alias /srv/private-media/;
@@ -590,7 +590,7 @@ server {
 }
 ~~~
 
-Sau khi backend xác minh actor/action/fileId/tenant/object/obligations, nó có thể trả internal redirect:
+Once the backend verifies actor/action/fileId/tenant/object/obligations, it can return an internal redirect:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -601,57 +601,57 @@ Cache-Control: private, no-store
 X-Content-Type-Options: nosniff
 ~~~
 
-**Điểm bắt buộc:**
+**Mandatory points:**
 
-1. **internal** trên Nginx chặn request trực tiếp đến /_private_media/.
-2. Backend chỉ tạo đường redirect từ **storage locator đã xác minh**, không nối filename/tenant path từ client.
-3. Đường internal không được có path traversal, decoded dot segments, symlink thoát root hoặc path alias không kiểm soát.
-4. Nginx phải được cấu hình đọc đúng file private; không có static location thứ hai công khai cùng root.
-5. Header/content type/filename/variant được xác minh bởi backend, không lấy thô từ tên file do user upload.
-6. Cấu hình CDN/proxy bên ngoài không được bypass bước API.
-7. Worker và service credentials không được tùy ý gửi internal redirect đến file ngoài scope.
-8. Audit gắn với decision và việc Nginx phục vụ response; nếu chỉ biết redirect đã được cấp, không tự coi download hoàn tất.
+1. **internal** in Nginx blocks direct client requests to `/_private_media/`.
+2. The backend builds the redirect path solely from the **verified storage locator**, never concatenating client filenames or tenant paths.
+3. The internal path must be free of path traversal, decoded dot segments, symlinks escaping root, or uncontrolled path aliases.
+4. Nginx must be configured to read the right private file; no second public static location may share that root.
+5. Headers/content type/filename/variant are verified by the backend, never taken raw from user-uploaded filenames.
+6. External CDN/proxy configs must never bypass the API step.
+7. Workers and service credentials must not arbitrarily issue internal redirects to out-of-scope files.
+8. Audit binds to the decision and Nginx serving the response; knowing only that a redirect was issued does not prove the download completed.
 
-**Giới hạn:** Ví dụ Nginx chưa bao gồm TLS certificate, trusted proxy chain, upload protection hoặc hardened filesystem. Cần thiết kế ingress và storage permissions theo môi trường thật.
+**Limitations:** This Nginx example omits TLS certificates, trusted proxy chains, upload protection, and hardened filesystem permissions. Configure ingress and storage permissions for your real environment.
 
-### 12.1. X-Accel-Redirect khác redirect HTTP 302
+### 12.1. `X-Accel-Redirect` Differs from HTTP 302 Redirects
 
-**X-Accel-Redirect** là header backend gửi để web server thực hiện **internal redirect**. Client không nhận một public URL storage có thể mở lại tự do. HTTP **302 Location** đưa browser đến URL khác; nếu đích public hoặc bearer signed URL, cần tính riêng thời hạn, chia sẻ và cache.
+**X-Accel-Redirect** is a backend header instructing the web server to execute an **internal redirect**. The client receives no public storage URL that can be freely reopened. HTTP **302 Location** sends the browser to another URL; if the destination is public or a bearer signed URL, evaluate lifetime, sharing, and caching separately.
 
-### 12.2. File thực không nằm cùng server
+### 12.2. When Actual Files Do Not Live on the Same Server
 
-Nếu object storage ở cloud, backend có thể stream qua proxy, dùng private origin proxy hoặc cấp presigned URL ngắn hạn theo policy. Không buộc phải copy toàn bộ file về đĩa web server để phân quyền; chọn kiến trúc phù hợp độ lớn file và yêu cầu revoke.
+If object storage is in the cloud, the backend can stream via proxy, use a private origin proxy, or issue short-lived presigned URLs per policy. Files do not have to be copied to the web server's disk solely for authorization; pick an architecture suited to file sizes and revocation requirements.
 
-## 13. HTTP GET, HEAD, Range, 206, 304 và cache validators
+## 13. HTTP GET, HEAD, Range, 206, 304, and Cache Validators
 
-Một file được download bằng nhiều dạng HTTP request. **Authorization phải áp dụng trước khi phục vụ bất kỳ representation hoặc metadata nào**.
+A file can be downloaded through several HTTP request types. **Authorization must apply before serving any representation or metadata.**
 
-| Request/response | Ý nghĩa | Điểm cần bảo vệ |
+| Request/response | Meaning | What to protect |
 |---|---|---|
-| **GET** | Trả toàn bộ bytes | Quyền download trên object |
-| **HEAD** | Trả header không body | Quyền đọc metadata; không tiết lộ size/ETag trái scope |
-| **Range GET** | Trả một hoặc nhiều đoạn bytes, thường 206 | Cùng quyền trên file gốc và version |
-| **If-Range** | Chỉ Range nếu validator phù hợp | Không bypass guard khi validator match |
-| **If-None-Match** | Có thể trả 304 | AuthZ phải chạy trước 304 |
-| **If-Modified-Since** | Conditional cache request | Không biến cached response thành quyền |
-| **ETag/Last-Modified** | Validator cho version/representation | Có thể tiết lộ tồn tại/version |
-| **Content-Disposition** | Attachment/inline và filename | Filename phải được xử lý an toàn |
-| **Content-Range** | Phạm vi byte được trả | Không lộ size ngoài quyền |
-| **Accept-Ranges** | Chỉ báo hỗ trợ range | Không tự mở quyền |
+| **GET** | Returns full bytes | Download permission on object |
+| **HEAD** | Returns headers without body | Metadata read permission; do not leak size/ETag out of scope |
+| **Range GET** | Returns one or more byte ranges, typically 206 | Same permissions on original file and version |
+| **If-Range** | Range only if validator matches | Never bypass guard when validator matches |
+| **If-None-Match** | May return 304 | AuthZ must run before 304 |
+| **If-Modified-Since** | Conditional cache request | Never turn cached responses into permission |
+| **ETag/Last-Modified** | Version/representation validators | Can reveal existence/version |
+| **Content-Disposition** | Attachment/inline and filename | Filename must be safely handled |
+| **Content-Range** | Byte range returned | Never leak out-of-scope size |
+| **Accept-Ranges** | Advertises range support | Never grants permissions |
 
-### 13.1. HEAD không phải cách “xem trước miễn phí”
+### 13.1. HEAD Is Not a "Free Preview"
 
-Kẻ không được phép tải F-201 có thể chỉ gửi HEAD để đo size và ETag, suy file tồn tại. Nếu metadata có giá trị bảo mật, HEAD phải qua authorization tương ứng. Việc Express hoặc web server tự sinh HEAD từ GET handler cần test thực tế để không có route khác bypass.
+An attacker lacking download permission on F-201 might send HEAD to probe its size and ETag and infer existence. If metadata has security sensitivity, HEAD must pass matching authorization. When Express or web servers synthesize HEAD from GET handlers, test in practice so no alternate route bypasses it.
 
-### 13.2. Range/206 vẫn trả dữ liệu thật
+### 13.2. Range/206 Still Returns Real Data
 
-Một request **Range: bytes=0-1023** vẫn trả 1024 byte đầu file; nếu thiếu guard có thể bị lặp nhiều Range để tải toàn bộ. File video hoặc PDF viewer thường dùng Range, nên cần hỗ trợ đúng mà không nới quyền. Multi-range và multipart responses cũng thuộc scope.
+A **Range: bytes=0-1023** request returns the first 1024 bytes; without a guard, repeated Range calls can assemble the whole file. Video players and PDF viewers frequently use Range, so support it properly without relaxing permissions. Multi-range and multipart responses are also in scope.
 
-### 13.3. 304 chưa chắc vô hại
+### 13.3. 304 Is Not Necessarily Harmless
 
-**HTTP 304 Not Modified** có thể cho browser dùng cached body từ lần trước. Server phải authorize trước khi quyết định 304, và private cache phải partition/invalidated theo policy. Nếu grant bị revoke, không trả 304 chỉ vì ETag chưa đổi. Browser cache có thể đã giữ file cũ; quyền bị revoke không thể xóa mọi bản sao user từng nhận.
+**HTTP 304 Not Modified** tells the browser to reuse a previously cached body. The server must authorize before deciding 304, and private caches must be partitioned/invalidated per policy. If a grant is revoked, never return 304 solely because the ETag hasn't changed. Browser caches may retain older copies; revoking permission cannot erase files the user already received.
 
-### 13.4. Cách xây dựng response cho private file
+### 13.4. Constructing Responses for Private Files
 
 ~~~http
 HTTP/1.1 200 OK
@@ -663,64 +663,64 @@ Referrer-Policy: no-referrer
 Vary: Authorization, Cookie
 ~~~
 
-Header ở đây là **gợi ý cấu hình**, không phải công thức áp cho mọi response. Khi **no-store**, không nên mặc định Vary làm cache lưu được; Vary chỉ diễn tả sự khác biệt representation trong các cache có thể lưu. Nếu có CDN edge auth và cache nội bộ được chấp thuận, phải thiết kế riêng thay vì copy no-store và hy vọng CDN vẫn cache.
+These headers are **configuration suggestions**, not a universal recipe. When using **no-store**, do not expect Vary to make caches store anything; Vary expresses representation differences among caches allowed to store responses. If CDN edge auth and internal caching are intentionally approved, design them explicitly rather than copying no-store and hoping the CDN still caches.
 
-### 13.5. ETag và đối tượng dẫn xuất
+### 13.5. ETags and Derived Objects
 
-Cùng một file có nhiều variant (original, redacted, watermarked) nên có validator tách biệt. Một ETag của original không áp cho redacted preview. Nếu watermark chứa actor ID, caching phải có binding actor hoặc tắt cache shared để không trả watermark của người khác.
+Multiple variants of one file (original, redacted, watermarked) should use separate validators. An ETag for the original does not apply to a redacted preview. If a watermark embeds the actor ID, caching must bind to the actor or disable shared caching so another user's watermark is never returned.
 
-### 13.6. Compression và byte ranges
+### 13.6. Compression and Byte Ranges
 
-Một số proxy xử lý gzip/br, Range và ETag khác nhau theo representation. Không cho cách chọn Accept-Encoding hoặc Range bypass authorization; test 200/206/304 và headers thực trên toàn chain, không chỉ test controller unit.
+Proxies handle gzip/br, Range, and ETags differently across representations. Never allow Accept-Encoding or Range selection to bypass authorization; test 200/206/304 and real headers across the full chain, not only controller unit tests.
 
-## 14. CDN: public assets khác private responses
+## 14. CDNs: Public Assets vs. Private Responses
 
-CDN tối ưu cache content, nhưng nếu cache private file dưới một khóa quá rộng, người B có thể nhận response của A.
+CDNs optimize content caching, yet if a private file is cached under an overly broad key, user B can receive user A's response.
 
-### 14.1. Public immutable assets
+### 14.1. Public Immutable Assets
 
-Public CSS/JS fingerprinted có thể dùng:
+Fingerprinted public CSS/JS can use:
 
 ~~~http
 Cache-Control: public, max-age=31536000, immutable
 ~~~
 
-Chỉ khi nội dung thực sự **công khai và bất biến theo URL**. Một URL hash dài hạn không nên được dùng cho file private chỉ vì nó khó đoán.
+Only when the content is truly **public and immutable by URL**. A long hashed URL must never be used for private files merely because it is hard to guess.
 
-### 14.2. Private downloads: an toàn mặc định
+### 14.2. Private Downloads: Safe Defaults
 
-Với file private, lựa chọn đơn giản nhất là **không cache tại shared CDN** và kiểm quyền tại backend mỗi lần tải. Có thể dùng **Cache-Control: private, no-store** nếu yêu cầu không lưu trên browser/proxy; đồng thời cấu hình CDN tương ứng. Không dựa duy nhất vào Cache-Control do origin trả nếu CDN có rule override.
+For private files, the simplest option is **no shared CDN caching** and server-side permission checks on every download. Use **Cache-Control: private, no-store** when browser/proxy storage must be prevented, and configure the CDN accordingly. Never rely solely on origin `Cache-Control` if CDN rules can override it.
 
-### 14.3. Cache key không được loại bỏ identity/context quan trọng
+### 14.3. Cache Keys Must Not Strip Critical Identity/Context
 
-Một cache key chỉ theo:
+A cache key based solely on:
 
 ~~~text
 /path/attachments/F-101.pdf
 ~~~
 
-có nguy cơ serve kết quả đã được authorize cho actor A sang B. Tùy kiến trúc có thể partition theo identity/scope hoặc thiết kế **edge auth chạy cho mọi request trước cache hit**, sau đó cache bytes chung ở tầng không bị truy cập trực tiếp. Cần đánh giá kỹ:
+risks serving a response authorized for actor A to B. Depending on architecture, partition by identity/scope or design **edge auth running on every request before cache hits**, then cache shared bytes in an unreachable tier. Carefully evaluate:
 
-- CDN có xác thực **trước** tra cache và serve cache hit không?
-- Origin có chặn bypass từ domain/hostname khác không?
-- Cache key có gắn đúng object version/variant/tenant không?
-- Có cache error 200/403/404 không và có lộ private metadata không?
-- Có thể revoke signed cookie, account hoặc link trong cửa sổ phù hợp không?
-- Query parameters/token được xử lý thế nào và có bị bỏ khỏi cache key bất cẩn không?
+- Does the CDN authenticate **before** looking up and serving cache hits?
+- Does the origin block bypasses from alternate domains/hostnames?
+- Does the cache key bind the exact object version/variant/tenant?
+- Are 200/403/404 errors cached, and could they leak private metadata?
+- Can signed cookies, accounts, or links be revoked within the required window?
+- How are query parameters/tokens handled, and could they be carelessly omitted from the cache key?
 
-### 14.4. Edge authorization vẫn cần origin protection
+### 14.4. Edge Authorization Still Requires Origin Protection
 
-Nếu CDN xác thực nhưng object storage cho public anonymous GET, kẻ gọi có thể bỏ qua CDN và truy cập origin. Origin phải chỉ cho trusted edge/service identity, hoặc object là private và CDN dùng origin access mechanism phù hợp. Không coi domain khó đoán hoặc IP allowlist đơn lẻ là chính sách object authorization.
+If the CDN authenticates yet object storage allows public anonymous GETs, callers can bypass the CDN and hit the origin directly. The origin must allow only trusted edge/service identities, or keep objects private and use proper CDN origin-access mechanisms. Never treat obscure domains or IP allowlists alone as object authorization.
 
-### 14.5. Cache invalidation sau unpublish/revoke
+### 14.5. Cache Invalidation After Unpublish/Revoke
 
-Khi public file được chuyển thành private, cần vô hiệu hóa URL/cached bytes ở tất cả bề mặt trong scope: CDN, app cache, image transformer, thumbnails và signed URLs theo contract. **Purge không bảo đảm xóa bản sao đã tải xuống máy client**; chính sách truyền thông và dữ liệu nên tính đến giới hạn đó.
+When a public file becomes private, invalidate URLs/cached bytes across all in-scope surfaces: CDNs, app caches, image transformers, thumbnails, and signed URLs per contract. **Purging does not delete copies already downloaded to client machines**; communication and data policies must account for that limit.
 
-## 15. Signed URLs, signed cookies và capability-based access
+## 15. Signed URLs, Signed Cookies, and Capability-Based Access
 
-Một presigned URL cấp quyền tải object trong khoảng thời gian và phạm vi nhất định. Nó có thể hữu ích vì backend không phải stream file lớn, nhưng **URL là bearer capability**: ai có URL thường có thể dùng nó cho đến khi không còn hợp lệ theo cơ chế ký/expiry/revocation.
+A presigned URL grants download rights to an object for a bounded time and scope. It helps avoid streaming huge files through the backend, yet **the URL is a bearer capability**: anyone holding it can typically use it until signature/expiry/revocation invalidates it.
 
-### 15.1. Flow cấp signed download
+### 15.1. Signed Download Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -738,112 +738,112 @@ sequenceDiagram
   S-->>U: Authorized bytes if valid
 ~~~
 
-**Hai lần kiểm tra có mục đích khác nhau:** broker kiểm tra quyền **tại thời điểm cấp capability**; storage/CDN xác minh **capability ở thời điểm sử dụng**. Nếu policy đòi revoke gần tức thời, signed URL offline TTL dài có thể không phù hợp.
+**The two checks serve different purposes:** the broker verifies permissions **when issuing the capability**; storage/CDN verifies the **capability at use time**. If policy requires near-instant revocation, long-TTL offline signed URLs are unsuitable.
 
-### 15.2. Những thuộc tính nên ràng buộc
+### 15.2. Attributes Worth Binding
 
-| Thuộc tính | Vì sao cần |
+| Attribute | Why it is needed |
 |---|---|
-| Object ID/key và version | Không áp chữ ký cho file khác/phiên bản khác |
-| Operation/HTTP method | GET không biến thành PUT/DELETE |
-| Expiry ngắn | Giới hạn thời gian link bị lộ |
-| Audience/host, khi hệ thống hỗ trợ | Không tái dùng trên endpoint khác |
-| Tenant/scope/variant, khi capability scheme hỗ trợ | Không mở rộng quyền ngoài quyết định |
-| Content type/disposition, khi cần và được ký | Không thay representation ngoài policy |
-| Revocation/nonce/state, nếu thiết kế yêu cầu | Hạn chế replay và thu hồi |
-| Key ID và rotation | Quản lý khóa ký an toàn, tránh key cố định |
-| Audit issuance/use | Phân biệt link được cấp với bytes đã nhận |
+| Object ID/key and version | Prevents applying the signature to another file/version |
+| Operation/HTTP method | Prevents GET from turning into PUT/DELETE |
+| Short expiry | Limits exposure window if leaked |
+| Audience/host, when supported | Prevents reuse on other endpoints |
+| Tenant/scope/variant, when scheme supports | Prevents expanding beyond the decision |
+| Content type/disposition, when needed and signed | Prevents altering representation outside policy |
+| Revocation/nonce/state, if design requires | Limits replay and enables revocation |
+| Key ID and rotation | Safe signing key management, avoiding static keys |
+| Issuance/use audit | Distinguishes issued links from bytes actually received |
 
-Không phải hệ thống presigning nào hỗ trợ tất cả trường như claims độc lập. **Không tự tuyên bố có audience/user binding** nếu hệ thống chỉ ký method/path/expiry. Hợp đồng phải dựa trên khả năng provider thực tế.
+Not all presigning systems support all fields as independent claims. **Never claim audience/user binding** if the provider signs only method/path/expiry. Base your contract on actual provider capabilities.
 
-### 15.3. Signed URL không mặc nhiên dùng một lần
+### 15.3. Signed URLs Are Not Single-Use by Default
 
-Một URL ký hợp lệ thường có thể tải nhiều lần trong thời hạn. Để dùng một lần hoặc revoke từng URL ngay, cần stateful gateway/nonce store hoặc capability format có kiểm tra server-side phù hợp; không thể mặc định chỉ dùng chữ ký + expiry đã chống replay.
+A validly signed URL can typically be downloaded multiple times within its lifetime. For single-use or instant per-URL revocation, use a stateful gateway/nonce store or a capability format with server-side checks; never assume signature + expiry alone prevents replay.
 
-### 15.4. Signed URL có thể bị lộ
+### 15.4. Signed URLs Can Leak
 
-- Browser history, clipboard, log reverse proxy/CDN.
-- Referer khi nhúng/link tới domain khác.
-- Analytics/crash reports hoặc URL instrumentation.
-- Ticket hỗ trợ, screenshot, chat/email chuyển tiếp.
-- Proxy/cache logs hoặc link preview bot.
-- Người nhận tự chia sẻ cho người thứ ba.
+- Browser history, clipboards, reverse proxy/CDN logs.
+- Referer headers when embedding/linking to external domains.
+- Analytics/crash reports or URL instrumentation.
+- Support tickets, screenshots, forwarded chats/emails.
+- Proxy/cache logs or link-preview bots.
+- Recipients intentionally sharing them with third parties.
 
-Dùng HTTPS, TTL ngắn, policy referrer/no-referrer phù hợp, hạn chế log query signature, và không đặt token dài hạn trong URL. Với dữ liệu cực nhạy cảm, **download broker xác thực theo phiên** thường phù hợp hơn bearer link dễ chuyển tiếp.
+Use HTTPS, short TTLs, appropriate referrer/no-referrer policies, avoid logging signed query strings, and avoid long-lived tokens in URLs. For highly sensitive data, **session-authenticated download brokers** are usually preferable to easily forwarded bearer links.
 
-### 15.5. Revoke một link đã được cấp
+### 15.5. Revoking an Issued Link
 
-Có những cách: object/key version thay đổi, xóa object, thay key ký, revoke token trong stateful broker, chặn policy tại edge hoặc chờ hết TTL. Mỗi cách có tác động khác nhau. **Không khẳng định có thể revoke tức thì mọi presigned URL** nếu storage tự xác thực chữ ký mà không kiểm trạng thái grant sau khi cấp.
+Options include: changing object/key version, deleting the object, rotating signing keys, revoking tokens in a stateful broker, blocking via edge policy, or waiting for TTL expiration. Each has different operational impacts. **Never claim instant revocation for every presigned URL** if storage verifies signatures statelessly without rechecking post-issuance grant status.
 
-### 15.6. Signed cookies
+### 15.6. Signed Cookies
 
-CDN signed cookies có thể cho truy cập một nhóm paths trong phiên ngắn. Cần path/audience policy chặt, cookie Secure/HttpOnly/SameSite thích hợp, origin protection và kiểm tra scope. Một wildcard path như **/tenant/*/** nếu không bind tenant đúng có thể mở quá nhiều files.
+CDN signed cookies can grant access to a set of paths during a short session. They require tight path/audience policies, `Secure`/`HttpOnly`/`SameSite` flags as appropriate, origin protection, and scope verification. A wildcard path like **/tenant/*/** without proper tenant binding can over-expose files.
 
-## 16. Path traversal, canonicalization và symlink
+## 16. Path Traversal, Canonicalization, and Symlinks
 
-Path traversal không chỉ xảy ra với URL **../** rõ ràng. Hệ thống có thể có:
+Path traversal is not limited to obvious **../** strings in URLs. Systems can suffer from:
 
-- Encoded dot segments và double decoding.
-- Khác biệt chuẩn hóa giữa CDN, proxy, web server và ứng dụng.
-- Backslash/forward slash trên hệ điều hành khác nhau.
-- Unicode normalization và filename collision.
-- Symlink hoặc mount đi ra ngoài private root.
-- Relative path lấy từ query parameter.
-- Path alias hoặc legacy route trỏ tới cùng thư mục khác chính sách.
+- Encoded dot segments and double decoding.
+- Normalization discrepancies between CDN, proxy, web server, and application.
+- Backslash/forward slash differences across operating systems.
+- Unicode normalization and filename collisions.
+- Symlinks or mounts escaping the private root.
+- Relative paths read from query parameters.
+- Path aliases or legacy routes pointing to the same directory with weaker policies.
 
-### 16.1. Đừng cố “sanitization” string là hàng rào duy nhất
+### 16.1. Never Rely on String "Sanitization" Alone
 
-Cách phòng ngừa mạnh hơn: **client chỉ cung cấp opaque logical fileId**, metadata DB lưu key đã được server tạo, private root tách public root, IAM/storage policy ngăn truy cập ngoài scope. Nếu có dùng local filesystem, phải resolve/canonicalize trên root, kiểm path containment phù hợp hệ điều hành và **không theo symlink thoát root**; xét race giữa path check và file open.
+Stronger prevention: **clients supply only an opaque logical fileId**, DB metadata stores the server-generated key, private roots stay separate from public roots, and IAM/storage policies prevent out-of-scope access. When using local filesystems, resolve/canonicalize against the root, verify OS-appropriate path containment, **refuse symlinks escaping the root**, and watch for races between path checks and file opens.
 
-### 16.2. Không tin Content-Type/filename upload
+### 16.2. Never Trust Uploaded `Content-Type`/Filenames
 
-Nếu user upload **report.pdf** nhưng nội dung là HTML/script, file phục vụ inline từ cùng origin ứng dụng có thể tạo rủi ro XSS/content sniffing. Nên kiểm tra MIME/magic bytes, dùng allowlist, **X-Content-Type-Options: nosniff**, sandbox riêng/domain tải file, Content-Disposition attachment với filename an toàn khi phù hợp.
+If a user uploads **report.pdf** containing HTML/script, serving it inline from the app's own origin creates XSS/content-sniffing risks. Verify MIME/magic bytes, enforce allowlists, set **X-Content-Type-Options: nosniff**, use a separate sandbox/download domain, and set `Content-Disposition: attachment` with safe filenames where appropriate.
 
-### 16.3. Filename dùng cho header cần escape đúng
+### 16.3. Filenames in Headers Must Be Properly Escaped
 
-Raw filename chứa newline hoặc ký tự đặc biệt có thể gây lỗi header injection nếu xử lý sai. Dùng thư viện tạo **Content-Disposition** chuẩn, chuẩn hóa Unicode, giới hạn chiều dài và lọc ký tự điều khiển. Tên gốc có thể là dữ liệu PII; audit tránh log tràn lan.
+Raw filenames with newlines or special characters can cause header injection if mishandled. Use standard **Content-Disposition** builders, normalize Unicode, cap length, and strip control characters. Original filenames may contain PII; avoid logging them indiscriminately in audits.
 
-### 16.4. Không có đường lùi sang public root
+### 16.4. Never Fall Back to the Public Root
 
-Nếu private storage timeout hoặc không tìm thấy file, không fallback **/uploads/** public directory chỉ để giữ chức năng tải. Khi không bảo đảm quyền và nguồn file, **fail closed**.
+If private storage times out or misses a file, never fall back to a public **/uploads/** directory just to keep downloads working. When permissions and file provenance cannot be verified, **fail closed**.
 
-## 17. File dẫn xuất: thumbnail, preview, video và biến thể
+## 17. Derived Files: Thumbnails, Previews, Videos, and Variants
 
-Một PDF private có thể được chuyển thành:
+A private PDF might be converted into:
 
-- Ảnh thumbnail trang đầu.
-- HTML preview có nội dung OCR/search snippets.
-- Ảnh JPEG/PNG đã redacted.
-- Video transcoding nhiều resolution.
-- ZIP hoặc document bundle.
-- Watermarked PDF theo từng actor.
-- Text extraction phục vụ search.
+- First-page thumbnail images.
+- HTML previews containing OCR/search snippets.
+- Redacted JPEG/PNG images.
+- Multi-resolution video transcodes.
+- ZIP archives or document bundles.
+- Per-actor watermarked PDFs.
+- Extracted text for search indexing.
 
-**Derived asset là tài nguyên mới mang thông tin từ tài nguyên gốc.** Phải có policy bảo vệ tương đương hoặc cụ thể hơn nếu chứa nội dung nhạy cảm.
+**A derived asset is a new resource carrying information from the original.** It requires an equivalent or stricter protection policy whenever it holds sensitive content.
 
-### 17.1. Inherit hay policy độc lập?
+### 17.1. Inherit or Independent Policy?
 
-Một thumbnail hiển thị một phần nội dung có thể phải thừa kế quyền **file:preview** từ file gốc. Một bản redacted đã duyệt public có thể có policy publication độc lập. Phải định nghĩa rõ, không suy “đã resize nên công khai”.
+A thumbnail displaying part of a document may need to inherit **file:preview** permissions from the original file. An approved redacted version meant for publication can carry an independent publication policy. Define this explicitly—never assume "resized means public."
 
-### 17.2. Transformer là entry point riêng
+### 17.2. Transformers Are Distinct Entry Points
 
-Endpoint **/image?url=...&width=...** có nguy cơ proxy tới URL/host tùy ý, lộ private object hoặc gây SSRF. Chỉ xử lý storage keys/asset IDs từ registry được tin cậy, kiểm action/object/variant và giới hạn host/source. Không cho client dùng source URL tùy ý để lấy file trong private bucket.
+An endpoint like **/image?url=...&width=...** risks proxying arbitrary URLs/hosts, exposing private objects, or causing SSRF. Process only storage keys/asset IDs from trusted registries, check action/object/variant, and restrict hosts/sources. Never let clients pass arbitrary source URLs to fetch files from private buckets.
 
-### 17.3. Cache watermark per-user
+### 17.3. Per-User Watermark Caching
 
-Nếu preview gắn watermark userId, hai actor không được dùng chung cached byte representation trừ khi watermark giống nhau và có quy tắc hợp lệ. Cache key phải phân biệt variant, policy/actor hoặc tắt shared cache cho personalization.
+If previews embed a `userId` watermark, two actors must not share cached byte representations unless their watermarks match and rules permit. Cache keys must partition by variant and policy/actor, or disable shared caching for personalized outputs.
 
-### 17.4. Phân quyền file mới sau transform
+### 17.4. Authorizing New Files Post-Transform
 
-Khi tạo derivative, lưu association với nguồn (tenant, sourceId/version, classification, transform policy). Nếu source bị revoke/unpublish, derivative phải được xem xét invalidate theo contract; không chỉ chặn URL gốc.
+When creating derivatives, store the link to the source (tenant, sourceId/version, classification, transform policy). If the source is revoked/unpublished, evaluate invalidating derivatives per contract rather than blocking only the original URL.
 
-## 18. Share link, public link và publishing workflow
+## 18. Share Links, Public Links, and Publishing Workflows
 
-Một người có quyền xem file private có thể muốn chia sẻ cho người khác. **Khả năng đọc** không tự đồng nghĩa với **khả năng chia sẻ công khai**. Cần action và workflow riêng.
+Someone permitted to view a private file may want to share it with others. **Ability to read** does not automatically imply **ability to share publicly**. Dedicated actions and workflows are required.
 
-### 18.1. Resource share cho một principal cụ thể
+### 18.1. Resource Share for a Specific Principal
 
-Một record chia sẻ có thể gồm:
+A share record might look like:
 
 ~~~json
 {
@@ -858,99 +858,99 @@ Một record chia sẻ có thể gồm:
 }
 ~~~
 
-Khi U-29 tải file, PEP vẫn đánh giá grantee, action, resource, expiry, revoke và object version. Nếu chỉ được preview, không trả original. Tài khoản khác không được dùng grant vì biết shareId.
+When U-29 downloads the file, the PEP still evaluates grantee, action, resource, expiry, revocation, and object version. If only preview is granted, never serve the original. Other accounts must not be able to use the grant simply by knowing `shareId`.
 
-### 18.2. Anyone-with-link là chính sách khác
+### 18.2. Anyone-with-Link Is a Distinct Policy
 
-Một anonymous share link có thể mang bearer capability. Điều đó nghĩa là người giữ link được xem trong scope đã cấp, **không có nghĩa kiểm tra quyền đã biến mất**; quyền được thể hiện bằng capability có expiry/revocation/allowed operation. Vì link dễ chia sẻ nên policy cần hỏi người dùng xác nhận rủi ro, giới hạn TTL và có thể cấm với classification cao.
+An anonymous share link may act as a bearer capability. That means anyone holding the link can view within the granted scope—**it does not mean permission checks vanished**; permission is represented by a capability carrying expiry/revocation/allowed operations. Because links are easily forwarded, policies should prompt user confirmation of risk, cap TTLs, and disallow them for high classifications.
 
-### 18.3. Public publishing cần hành động được kiểm soát
+### 18.3. Public Publishing Needs Controlled Actions
 
-Thay **visibility=private** thành **public** mở quyền cho toàn Internet. Nên yêu cầu **attachment:publish** hoặc **content:publish**, có reviewer nếu cần, kiểm tra classification, content safety và audit. Để gỡ công khai, cần purge CDN/cache, thay public locator và hiểu giới hạn đối với bản sao người dùng đã tải.
+Flipping **visibility=private** to **public** opens access to the entire Internet. Require **attachment:publish** or **content:publish**, reviewer approval if needed, classification/content-safety checks, and auditing. Unpublishing requires purging CDNs/caches, rotating public locators, and recognizing the limits regarding already-downloaded user copies.
 
-### 18.4. Không dùng redirect không kiểm soát để “chia sẻ”
+### 18.4. Never Use Unchecked Redirects to "Share"
 
-Một API cho phép caller nhập targetUrl rồi server 302 thẳng tới signed link có thể mở redirect/phishing hoặc lộ token. Redirect target do server sinh phải gắn object đã được authorize, domain đã kiểm chứng và thời hạn phù hợp.
+An API letting callers supply `targetUrl` and issuing a 302 straight to a signed link can enable open redirects/phishing or token leaks. Server-generated redirect targets must bind to authorized objects, verified domains, and bounded lifetimes.
 
-## 19. Upload và serving: hai quyết định khác nhau
+## 19. Uploads and Serving: Two Separate Decisions
 
-Một file upload chưa được kiểm tra nội dung không nên được phục vụ công khai. Upload authorization và download authorization cần tách:
+An uploaded file whose contents have not been inspected should never be served publicly. Upload authorization and download authorization must remain separate:
 
-| Giai đoạn | Permission/guard |
+| Stage | Permission/guard |
 |---|---|
-| Bắt đầu upload | upload:create trong tenant/project, quota/type limits |
-| Ghi object tạm | Signed PUT scope và expiry hoặc broker; không tùy ý key |
-| Quarantine | Object chưa đủ điều kiện đọc/public |
+| Initiate upload | `upload:create` within tenant/project, quota/type limits |
+| Write temporary object | Scoped signed PUT + expiry or broker; no arbitrary keys |
+| Quarantine | Object not yet eligible for reading/public access |
 | Scan/validate | Malware, MIME, file policy, content classification |
-| Attach vào document | document:attach và đúng tenant/owner/scope |
-| Publish/chia sẻ | share/publish permission và approval nếu cần |
-| Preview/download | attachment:preview/download trên object hiện hành |
-| Delete/archive | attachment:delete và retention/legal hold |
+| Attach to document | `document:attach` and verified tenant/owner/scope |
+| Publish/share | share/publish permissions and approval if needed |
+| Preview/download | `attachment:preview/download` on current object |
+| Delete/archive | `attachment:delete` and retention/legal hold |
 
-### 19.1. Signed PUT khác signed GET
+### 19.1. Signed PUT Differs from Signed GET
 
-Một presigned upload URL chỉ được phép PUT vào key/operation phù hợp; không nên dùng nó như bằng chứng người dùng được GET file khác hoặc hoàn tất việc attach tài liệu. Tương tự, khi object đã upload, backend phải xác nhận expected object/key/version/checksum/size rồi mới chuyển khỏi quarantine theo policy.
+A presigned upload URL must permit PUT only to the matching key/operation; never treat it as proof the user can GET other files or finalize document attachment. Likewise, once uploaded, the backend must verify the expected object/key/version/checksum/size before releasing it from quarantine per policy.
 
-### 19.2. MIME và nội dung thực
+### 19.2. MIME and Actual Content
 
-Tên file **invoice.pdf** có thể chứa HTML hoặc JavaScript tùy cách render; file image có thể chứa metadata nhạy cảm. Trước khi phục vụ inline, kiểm content type/active-content risk, sandbox/domain tách biệt, Content-Disposition, Content-Security-Policy thích hợp và **nosniff**.
+A filename like **invoice.pdf** can hold HTML or JavaScript depending on how it renders; image files can hold sensitive metadata. Before serving inline, check content types/active-content risks, isolate sandboxes/domains, and apply `Content-Disposition`, appropriate Content-Security-Policy, and **nosniff**.
 
-### 19.3. Upload không được tạo public URL ngầm
+### 19.3. Uploads Must Never Implicitly Create Public URLs
 
-Đường upload success trả objectId; **không** tạo public CDN URL trừ khi user đã được cấp publish/share theo policy. Nếu UI cần xem preview sau upload, dùng guarded preview API.
+Upload success returns an `objectId`; **never** generate a public CDN URL unless the user holds publish/share approval per policy. If the UI needs a post-upload preview, use a guarded preview API.
 
-### 19.4. Race giữa scan và download
+### 19.4. Race Between Scanning and Downloading
 
-Khi status đang **quarantined**, không cho tải dù object đã tồn tại trong bucket. DB state và storage object version phải khớp, tránh attacker ghi đè nội dung sau khi scan hoặc dùng stale signed GET cho file chưa được duyệt. Versioned immutable storage giúp ràng buộc scan kết quả với bytes được phục vụ.
+While status is **quarantined**, block downloads even though the object exists in the bucket. DB state and storage object version must match, preventing attackers from overwriting contents post-scan or reusing stale signed GETs for unapproved files. Versioned immutable storage helps bind scan results to served bytes.
 
-## 20. Tenant isolation trong object storage và delivery
+## 20. Tenant Isolation in Object Storage and Delivery
 
-Multi-tenant authorization có thể hỏng ngay cả khi database query đúng:
+Multi-tenant authorization can break even when database queries are right:
 
-- API xét F-101 của tenant A, nhưng storageKey lại trỏ tới object tenant B.
-- Bucket policy cho mọi người tải private objects.
-- CDN cache key chỉ gồm filename **invoice.pdf**, không tenant/object version.
-- Thumbnail service dùng key từ request thay vì registry.
-- Shared URL vẫn hoạt động sau khi resource chuyển tenant.
-- Worker export tài liệu A và B vào cùng một file mà chỉ authorize tenant A.
+- The API checks tenant A's F-101, yet `storageKey` points to tenant B's object.
+- Bucket policy allows anyone to download private objects.
+- CDN cache key uses only the filename **invoice.pdf**, omitting tenant/object version.
+- Thumbnail service accepts a key from the request rather than the registry.
+- Shared URLs keep working after the resource moves tenants.
+- Export worker writes A and B documents into one file while authorizing only tenant A.
 
-### 20.1. Metadata là source of truth của mapping
+### 20.1. Metadata Is the Mapping Source of Truth
 
-Storage key là locator phải được liên kết với **fileId + tenantId + content version** trong registry tin cậy. Một **prefix tenant/** giúp tổ chức dữ liệu và có thể hỗ trợ IAM policy, nhưng **không tự chứng minh quyền trên object**. Chỉ dùng verified tenant context, không tin tenant ID được nhúng tùy ý trong path.
+A storage key is a locator that must be bound to **fileId + tenantId + content version** in a trusted registry. A **tenant/ prefix** helps organize data and can support IAM policies, yet **does not itself prove object permissions**. Use only the verified tenant context, never trusting arbitrary tenant IDs embedded in paths.
 
-### 20.2. IAM/storage permissions
+### 20.2. IAM/Storage Permissions
 
-Application download service có quyền GET private object trong phạm vi cần thiết; upload service chỉ PUT vào quarantine scope; public CDN identity chỉ đọc public objects. Có thể dùng bucket/per-tenant keys/service roles khi hợp lý. Không dùng credential có quyền quản trị bucket làm credential cho request handler nếu có thể tách.
+The download service holds GET rights on private objects within its required scope; the upload service holds PUT rights only into the quarantine scope; the public CDN identity reads only public objects. Use bucket/per-tenant keys/service roles where sensible. Never put bucket-admin credentials into request handlers when separation is possible.
 
-### 20.3. Server-side encryption không thay authorization
+### 20.3. Server-Side Encryption Does Not Replace Authorization
 
-Mã hóa at rest hoặc dùng KMS key theo tenant có thể giúp giảm thiệt hại khi truy cập storage trái phép, nhưng một service với quyền decrypt rộng vẫn có thể làm lộ bytes nếu PEP bypass. IAM/KMS policies và application AuthZ nên hỗ trợ lẫn nhau.
+Encryption at rest or per-tenant KMS keys reduce blast radius on unauthorized storage access, yet a service holding broad decrypt permissions can still leak bytes if the PEP is bypassed. IAM/KMS policies and application AuthZ should reinforce each other.
 
-### 20.4. Tenant migration hoặc owner transfer
+### 20.4. Tenant Migration or Owner Transfer
 
-Khi file chuyển owner/project/tenant, policy có thể thay đổi. Cần cập nhật metadata và quyền storage/derived object/signed link tương ứng, không chỉ sửa một row owner_id. **Cross-tenant transfer** khác owner transfer thông thường; có thể cần workflow nhập/xuất dữ liệu, approval và re-encryption.
+When a file changes owner/project/tenant, policies may change. Update metadata, storage permissions, derived objects, and signed links accordingly—not just a single `owner_id` column. **Cross-tenant transfer** differs from normal owner transfer; it may require data import/export workflows, approvals, and re-encryption.
 
-### 20.5. Không lấy tenant từ user input trong storage policy
+### 20.5. Never Take Tenant from User Input in Storage Policies
 
-Khi phát presigned URL, broker phải tạo key từ resource lookup theo verified tenant và permission. Nếu nhận **?tenant=T-BETA&key=...** rồi sign thẳng, caller có thể “mượn” service credentials để tải bất kỳ file nào.
+When issuing presigned URLs, the broker must derive the key from a resource lookup scoped by verified tenant and permission. Accepting **?tenant=T-BETA&key=...** and signing blindly lets callers "borrow" service credentials to download arbitrary files.
 
-## 21. Collection, directory listing, ZIP và export jobs
+## 21. Collections, Directory Listings, ZIPs, and Export Jobs
 
-Static resource authorization không chỉ xử lý một file ID.
+Static resource authorization handles more than single file IDs.
 
-### 21.1. List file và thư mục
+### 21.1. Listing Files and Directories
 
-Một API list attachments phải lọc **theo quyền nhìn thấy từng file trước pagination/count**. Một user được đọc F-101 không nên thấy tên/size F-102 qua directory listing, autocomplete hoặc summary count. Không bật autoindex cho private root.
+An attachment list API must filter **by visibility of each individual file before pagination/counting**. A user allowed to read F-101 must not discover F-102's name/size via directory listings, autocomplete, or summary counts. Never enable autoindex on private roots.
 
-### 21.2. ZIP từ nhiều tài nguyên
+### 21.2. ZIPs Across Multiple Resources
 
-Nếu user yêu cầu tải 100 files trong ZIP, một Permit cho file đầu không áp cho 99 file còn lại. Cần kiểm item scope, variant/classification và chọn semantics:
+If a user requests 100 files in a ZIP, a Permit on the first file does not apply to the remaining 99. Check item scope, variants/classifications, and choose clear semantics:
 
-- **Atomic:** Thiếu quyền một item → không tạo ZIP.
-- **Partial:** Chỉ gồm các files được phép, trả manifest rõ và không tiết lộ filenames của files bị chặn.
-- **Snapshot:** Khóa tập file IDs/versions đã được chấp thuận, reauthorize trước khi stream theo policy.
+- **Atomic:** Unauthorized on any item → build no ZIP.
+- **Partial:** Include only permitted files, return an explicit manifest, and never disclose filenames of blocked files.
+- **Snapshot:** Lock the approved set of file IDs/versions and re-authorize before streaming per policy.
 
-### 21.3. Background export job
+### 21.3. Background Export Jobs
 
 ~~~json
 {
@@ -964,80 +964,80 @@ Nếu user yêu cầu tải 100 files trong ZIP, một Permit cho file đầu kh
 }
 ~~~
 
-Worker phải xác minh job source, workload identity, actor/delegation scope, membership/role, job expiry/revoke và row/field authorization. **202 Accepted** chỉ nghĩa job đã được nhận, không phải file đã được phép tải.
+The worker must verify job provenance, workload identity, actor/delegation scope, membership/roles, job expiry/revocation, and row/field authorization. **202 Accepted** means only that the job was accepted, not that the output file is already permitted for download.
 
-### 21.4. Quyền trên export result
+### 21.4. Permissions on Export Results
 
-Khi export hoàn tất, nó là file mới với **owner/tenant/classification/expiry**. API **GET /exports/:id/download** phải kiểm tra **export:download** hoặc chính sách tương đương; không tự xuất private report ra public bucket. Nếu requester bị revoke, hợp đồng cần xác định có được tải output cũ không.
+Once complete, the export is a new file with **owner/tenant/classification/expiry**. The **GET /exports/:id/download** API must check **export:download** or equivalent policy; never place private reports in a public bucket. If the requester is revoked, the contract must specify whether they may still download older outputs.
 
-### 21.5. Cleanup và retention
+### 21.5. Cleanup and Retention
 
-File export tạm nên có TTL/retention, chính sách xóa, audit download và cleanup. Storage object bị xóa nhưng CDN cache còn sống là trạng thái cần quản lý. Không dùng dữ liệu nhạy cảm trong tên file/tên key không cần thiết.
+Temporary export files need TTL/retention, deletion policies, download audits, and cleanup. A deleted storage object lingering in a CDN cache is a state that must be managed. Avoid embedding unnecessary sensitive data in filenames or key names.
 
-## 22. Browser, service worker, cache và client-side behavior
+## 22. Browsers, Service Workers, Caches, and Client-Side Behavior
 
-Một trình duyệt có thể tiếp tục hiển thị file đã tải sau khi user bị revoke, dù server đã từ chối request mới. Đây là **giới hạn của dữ liệu đã được phát hành**, không thể chỉ sửa bằng API AuthZ.
+A browser may keep displaying a downloaded file after a user is revoked, even though the server denies new requests. This is an **inherent limit of already-released data** that cannot be fixed by API AuthZ alone.
 
-### 22.1. Service worker và Cache Storage
+### 22.1. Service Workers and Cache Storage
 
-Một service worker của ứng dụng có thể cache response kể cả khi network response mang private data. Cần quy định không lưu private downloads hoặc partition/invalidate theo login/logout/tenant/subject. **Cache-Control** có tác dụng với HTTP cache nhưng không tự bảo đảm service worker tùy biến không lưu data; code service worker cần audit riêng.
+An application's service worker can cache responses even when network responses carry private data. Explicitly disallow caching private downloads or partition/invalidate on login/logout/tenant/subject changes. **Cache-Control** governs HTTP caches but does not automatically stop custom service workers from storing data; audit service worker code separately.
 
-### 22.2. Logout không xóa mọi bản sao
+### 22.2. Logout Does Not Erase Every Copy
 
-Logout có thể xóa cookie/token và cache do ứng dụng kiểm soát; không thể thu hồi file đã được người dùng lưu xuống disk/screenshot. Với dữ liệu cực nhạy cảm, dùng preview hạn chế, watermark, audit và policy khác; không hứa revoke xóa dữ liệu khỏi người đã nhận.
+Logout can clear cookies/tokens and app-controlled caches; it cannot recall files saved to disk or screenshots. For ultra-sensitive data, use restricted previews, watermarks, auditing, and dedicated policies; never promise revocation deletes copies from recipients.
 
-### 22.3. File name và response headers
+### 22.3. Filenames and Response Headers
 
-- Dùng **Content-Disposition: attachment** cho nội dung do user upload nếu cần giảm inline execution.
-- **X-Content-Type-Options: nosniff** giảm MIME sniffing.
-- Host riêng cho untrusted files nếu threat model cần cách ly khỏi app origin.
-- CSP/sandbox có thể giúp khi phục vụ HTML/PDF/SVG inline, nhưng không thay kiểm quyền.
-- **Cache-Control: no-store** hoặc policy private cache rõ với dữ liệu cá nhân.
+- Use **Content-Disposition: attachment** for user-uploaded content to reduce inline execution.
+- **X-Content-Type-Options: nosniff** reduces MIME sniffing.
+- Use a separate host for untrusted files when threat models require app-origin isolation.
+- CSP/sandboxing can help when serving HTML/PDF/SVG inline, without replacing permission checks.
+- **Cache-Control: no-store** or explicit private cache policies for personal data.
 
-### 22.4. Chuyển tenant trên cùng browser
+### 22.4. Switching Tenants in the Same Browser
 
-Khi user chuyển từ tenant A sang B, app không được tái sử dụng object URLs, download links, cached previews hay ETags của A mà không kiểm quyền. Response cache và service worker phải bind đủ actor, tenant, file/version, variant/policy.
+When switching from tenant A to B, the app must not reuse A's object URLs, download links, cached previews, or ETags without rechecking permissions. Response caches and service workers must bind actor, tenant, file/version, and variant/policy.
 
-### 22.5. Video/audio streaming
+### 22.5. Video/Audio Streaming
 
-Media player thường gửi nhiều Range requests, prefetch và tải đoạn song song. Cần authorization cho từng request hoặc dùng capability có TTL/audience phù hợp; không cấp URL HLS/DASH manifest private nhưng lại để segment URLs public ngoài policy. Manifest có thể chứa đường segment và token nhạy cảm, cần bảo vệ riêng.
+Media players routinely send multiple Range requests, prefetch, and fetch segments concurrently. Authorize each request or use capabilities with tight TTL/audience; never protect a private HLS/DASH manifest while leaving segment URLs public out of policy. Manifests themselves can expose segment paths and sensitive tokens and need protection.
 
-## 23. Fail closed, lỗi và semantic của response
+## 23. Fail Closed, Errors, and Response Semantics
 
-| Trường hợp | Hành vi phù hợp | Không được |
+| Case | Appropriate behavior | Must not do |
 |---|---|---|
-| Chưa AuthN cho private file | 401/challenge | Trả bytes |
-| Không có quyền file | 403 hoặc 404 theo hợp đồng | Trả filename/size trái scope |
-| File không thuộc tenant | 404/403 nhất quán | Đọc bucket khác tenant |
-| Metadata/PIP unavailable | 503 và chặn | Fallback public URL |
-| PDP Deny/NotApplicable | Chặn | Stream vì file tồn tại |
-| PDP Indeterminate | Chặn, phân loại lỗi vận hành | Tự Permit |
-| File quarantined | Chặn theo scan policy | Cho xem vì storage có bytes |
-| File missing sau Permit | 404/409/503 tùy contract | Ghi audit DELIVERED |
-| Storage stream error | Abort/partial outcome | Khẳng định tải thành công |
-| Range không hợp lệ | 416 sau AuthZ khi phù hợp | Bỏ AuthZ chỉ vì Range |
-| Conditional request | AuthZ trước validator/304 | 304 để reuse body trái quyền |
-| CDN cache stale | Purge/deny/revalidate theo policy | Serve cache hit trước edge check |
-| Signed link expired | Chặn tại storage/CDN | Tự gia hạn theo token cũ |
-| Grant revoked | Chặn tại PEP theo latency contract | Dùng Permit vô hạn |
+| Unauthenticated for private file | 401/challenge | Return bytes |
+| Lacks file permission | 403 or 404 per contract | Leak out-of-scope filename/size |
+| File not in tenant | Consistent 404/403 | Read another tenant's bucket |
+| Metadata/PIP unavailable | 503 and block | Fall back to public URL |
+| PDP Deny/NotApplicable | Block | Stream merely because file exists |
+| PDP Indeterminate | Block, classify as operational error | Auto-Permit |
+| File quarantined | Block per scan policy | Allow view just because storage has bytes |
+| File missing after Permit | 404/409/503 per contract | Audit DELIVERED |
+| Storage stream error | Abort/partial outcome | Claim download succeeded |
+| Invalid Range | 416 after AuthZ when appropriate | Skip AuthZ because of Range |
+| Conditional request | AuthZ before validators/304 | Use 304 to reuse unauthorized body |
+| Stale CDN cache | Purge/deny/revalidate per policy | Serve cache hit before edge check |
+| Expired signed link | Block at storage/CDN | Auto-renew using old token |
+| Grant revoked | Block at PEP per latency contract | Use Permit indefinitely |
 
-**Fail closed không bắt buộc mọi lỗi trả 403.** Phân biệt Deny do policy với Indeterminate do phụ thuộc lỗi. Khi không thể xác minh quyền hoặc áp obligation, không trả dữ liệu.
+**Fail closed does not require every error to return 403.** Distinguish policy Deny from dependency-error Indeterminate. Whenever permissions or obligations cannot be verified, return no data.
 
-### 23.1. Cẩn trọng với response 404
+### 23.1. Care with 404 Responses
 
-404 có thể che sự tồn tại tài nguyên ngoài quyền nhưng không nên thay thế audit reason nội bộ. Không để thời gian phản hồi hoặc header khác biệt quá rõ tiết lộ resource ngoài tenant nếu threat model yêu cầu chống enumeration.
+404 can hide unauthorized resource existence yet must not replace internal audit reasons. Avoid noticeable timing or header differences revealing cross-tenant resources if the threat model requires anti-enumeration.
 
-### 23.2. Circuit breaker không được bỏ qua AuthZ
+### 23.2. Circuit Breakers Must Never Bypass AuthZ
 
-Nếu PDP offline, có thể dùng policy bundle local đã được phê duyệt, đủ version/expiry và đầy đủ context. Không bật **allowAnonymous** cho private attachments để “chữa” outage.
+If the PDP is offline, an approved local policy bundle with valid version/expiry and full context may be used. Never turn on **allowAnonymous** for private attachments to "work around" an outage.
 
-### 23.3. Hạn mức stream và DoS
+### 23.3. Stream Quotas and DoS
 
-Authorization Permit không có nghĩa client được mở vô hạn concurrent downloads hoặc Range requests. Có thể áp quota/rate/size/bandwidth phù hợp. Rate limiting là kiểm soát vận hành, bổ sung cho permission.
+An authorization Permit does not grant unlimited concurrent downloads or Range requests. Apply appropriate quotas/rates/size/bandwidth limits. Rate limiting is an operational control complementing permissions.
 
-## 24. Audit, monitoring và khả năng điều tra
+## 24. Auditing, Monitoring, and Forensics
 
-Audit cần phân biệt **quyết định quyền** với **việc phát dữ liệu thực tế**.
+Auditing must distinguish **authorization decisions** from **actual data delivery**.
 
 ~~~json
 {
@@ -1057,256 +1057,256 @@ Audit cần phân biệt **quyết định quyền** với **việc phát dữ l
 }
 ~~~
 
-### 24.1. Những sự kiện nên phân biệt
+### 24.1. Events to Distinguish
 
-| Event | Nghĩa |
+| Event | Meaning |
 |---|---|
-| DownloadRequested | Caller yêu cầu download |
-| DownloadAuthorizationEvaluated | PDP quyết định |
-| SignedUrlIssued | Broker đã cấp capability, chưa chắc đã tải |
-| StreamStarted | Server bắt đầu phát bytes |
-| StreamCompleted | Stream gửi xong theo semantics đo lường |
-| StreamClientAborted | Client dừng khi chưa hoàn tất |
-| DownloadBlocked | PEP từ chối |
-| OriginStorageFailed | Storage/backend lỗi |
-| PublicAssetPublished | Asset được công bố |
-| PublicAssetUnpublished | Ngừng công bố, cần purge các cache |
-| PrivateFileAccessAnomaly | Monitor phát hiện bất thường, chưa phải kết luận |
+| DownloadRequested | Caller requested download |
+| DownloadAuthorizationEvaluated | PDP made a decision |
+| SignedUrlIssued | Broker issued capability, not yet necessarily downloaded |
+| StreamStarted | Server began transmitting bytes |
+| StreamCompleted | Stream finished per measurement semantics |
+| StreamClientAborted | Client disconnected before completion |
+| DownloadBlocked | PEP denied |
+| OriginStorageFailed | Storage/backend failed |
+| PublicAssetPublished | Asset published |
+| PublicAssetUnpublished | Unpublished, caches need purging |
+| PrivateFileAccessAnomaly | Monitoring flagged anomaly, not yet a conclusion |
 
-**StreamCompleted tại server không chứng minh người dùng đã đọc nội dung**. Nếu dùng signed URL CDN trực tiếp, backend có thể chỉ biết **SignedUrlIssued**; muốn biết download sử dụng cần CDN/object access logs có giới hạn độ chính xác và latency rõ.
+**Server-side `StreamCompleted` does not prove the user read the content.** With direct CDN signed URLs, the backend may know only **SignedUrlIssued**; observing actual usage requires CDN/object access logs with clear accuracy and latency limits.
 
-### 24.2. Những trường audit hữu ích
+### 24.2. Useful Audit Fields
 
-Actor và effective subject nếu có impersonation, workload identity, verifiedTenant, action, fileId, parent document/project, object version, policy/attribute version, decisionId, delivery mode, HTTP method/status, Range, bytes sent, stream completion, shareId/capability reference, requestId/traceId và timestamp.
+Actor and effective subject on impersonation, workload identity, verifiedTenant, action, fileId, parent document/project, object version, policy/attribute version, decisionId, delivery mode, HTTP method/status, Range, bytes sent, stream completion, shareId/capability reference, requestId/traceId, and timestamp.
 
-Không log raw signed URL, full bearer token, credentials, session cookie, content bytes hoặc tên file chứa PII không cần. Một capability reference có thể giúp đối soát mà không công bố chữ ký.
+Never log raw signed URLs, full bearer tokens, credentials, session cookies, content bytes, or unneeded PII filenames. A capability reference supports correlation without exposing signatures.
 
-### 24.3. Bảo vệ audit API
+### 24.3. Protecting Audit APIs
 
-Audit là tài nguyên nhạy cảm. **audit:read** và **audit:export** cần quyền riêng, tenant/object/field scope, retention, least-privilege writer và tamper-evidence theo threat model. Không để một user đoán eventId rồi biết khách hàng khác đã tải file gì.
+Audits are sensitive resources. **audit:read** and **audit:export** need separate permissions, tenant/object/field scope, retention, least-privilege writers, and tamper evidence per threat model. Never let one user guess an `eventId` to see what another customer downloaded.
 
-### 24.4. Monitor và cảnh báo
+### 24.4. Monitoring and Alerting
 
-- Số lần Deny đối với file khác tenant/project.
-- HEAD/Range requests tăng đột biến trên private files.
-- Truy cập trực tiếp public origin/private storage path.
-- Private file response có **Cache-Control: public** ngoài cấu hình.
-- CDN trả 200 không có decision/capability hợp lệ.
-- Signed link cấp TTL quá dài hoặc dùng sau revoke contract.
-- Presigned URL bị log nguyên query credentials.
-- SignedUrlIssued nhưng download activity bất thường.
-- Resource unpublish nhưng CDN cache còn serve bytes.
-- File quarantined được tải hoặc thumbnail từ nguồn private trở thành public.
-- Tỷ lệ PIP/PDP timeout, metadata/ACL stale và audit gaps.
+- Denies on files across tenants/projects.
+- Spikes in HEAD/Range requests on private files.
+- Direct hits on public origin/private storage paths.
+- Private file responses carrying misconfigured **Cache-Control: public**.
+- CDN returning 200 without valid decisions/capabilities.
+- Signed links issued with excessive TTL or used past revocation contracts.
+- Presigned URLs logged with raw query credentials.
+- `SignedUrlIssued` paired with anomalous download activity.
+- Unpublished resources still served by CDN caches.
+- Quarantined files downloaded or thumbnails from private sources turned public.
+- PIP/PDP timeout rates, stale metadata/ACLs, and audit gaps.
 
-Metric nên có cardinality kiểm soát; fileId/userId và signed token thường phải nằm trong audit truy vấn có phân quyền, không làm label đại trà.
+Keep metric cardinality bounded; `fileId`/`userId` and signed tokens belong in authorized audit queries, not high-cardinality metric labels.
 
-## 25. Các lỗi thường gặp trong Static resource authorization
+## 25. Common Mistakes in Static Resource Authorization
 
-### Lỗi 1: Đặt private files trong public static directory
+### Mistake 1: Putting Private Files in a Public Static Directory
 
-Backend có route protected, nhưng Express/Nginx vẫn phục vụ **/uploads/file.pdf** công khai. **Sửa:** Tách private storage root/bucket, không có direct public GET, PEP trước download.
+Backend has a protected route, yet Express/Nginx still serves **/uploads/file.pdf** publicly. **Fix:** Separate the private storage root/bucket, remove direct public GETs, and enforce PEP before download.
 
-### Lỗi 2: Dùng URL khó đoán thay permission
+### Mistake 2: Using Unguessable URLs Instead of Permissions
 
-File có UUID dài nên đội phát triển cho rằng không ai truy cập được nếu không có link. **Sửa:** Server kiểm RBAC/ABAC/object/tenant; UUID chỉ là định danh.
+Files have long UUIDs so the team assumes nobody can reach them without the link. **Fix:** Server checks RBAC/ABAC/object/tenant; UUIDs are only identifiers.
 
-### Lỗi 3: CORS bị hiểu là access control
+### Mistake 3: Treating CORS as Access Control
 
-API bật CORS restriction nhưng object URL vẫn được tải bằng curl. **Sửa:** AuthZ tại delivery path, CORS chỉ bổ sung cho browser.
+API enables CORS restrictions yet object URLs remain downloadable via curl. **Fix:** Enforce AuthZ on the delivery path; CORS only supplements browser rules.
 
-### Lỗi 4: Chỉ GET được bảo vệ, HEAD thì không
+### Mistake 4: Protecting GET While Leaving HEAD Open
 
-HEAD trả size/ETag private file khi caller không có quyền. **Sửa:** AuthZ metadata/HEAD và HTTP conditional requests.
+HEAD leaks private file size/ETag to unauthorized callers. **Fix:** Authorize metadata/HEAD and HTTP conditional requests.
 
-### Lỗi 5: Range GET bypass authz
+### Mistake 5: Range GET Bypassing AuthZ
 
-Một CDN/video endpoint trả 206 mà không gọi PEP; client ghép các byte ranges thành toàn bộ file. **Sửa:** Guard GET/Range nhất quán trên representation.
+A CDN/video endpoint returns 206 without calling the PEP; clients stitch byte ranges into the full file. **Fix:** Guard GET/Range consistently across representations.
 
-### Lỗi 6: 304 trả stale cached private body
+### Mistake 6: 304 Returning Stale Cached Private Bodies
 
-User bị revoke nhưng API trả 304 theo ETag cũ. **Sửa:** Authorize trước conditional response, private cache partition và invalidation.
+User is revoked yet the API returns 304 on an old ETag. **Fix:** Authorize before conditional responses, partition private caches, and invalidate.
 
-### Lỗi 7: CDN cache theo path duy nhất
+### Mistake 7: CDN Caching Solely by Path
 
-U-17 tải F-101, U-29 nhận cache hit dù không được phép. **Sửa:** Không shared cache, hoặc edge authorize **trước mỗi cache hit** với đúng context và origin protected.
+U-17 downloads F-101, and U-29 receives a cache hit despite lacking permission. **Fix:** Disable shared caching, or enforce edge authorization **before every cache hit** with proper context and protected origins.
 
-### Lỗi 8: Origin public dù CDN protected
+### Mistake 8: Origin Public Despite CDN Protection
 
-CDN kiểm signed cookie nhưng direct object storage URL vẫn public. **Sửa:** Chặn anonymous GET ở origin và mọi bypass hostname.
+CDN verifies signed cookies yet direct object storage URLs remain public. **Fix:** Block anonymous GETs on the origin and all bypass hostnames.
 
-### Lỗi 9: Signed URL quá lâu
+### Mistake 9: Overly Long Signed URLs
 
-Link được cấp sau một lần Permit rồi vẫn dùng được nhiều ngày khi role bị revoke. **Sửa:** TTL/revoke contract tương xứng dữ liệu, broker/gateway nếu cần stateful revoke.
+A link issued after one Permit remains valid for days after role revocation. **Fix:** Align TTL/revocation contracts with data sensitivity; use a broker/gateway when stateful revocation is required.
 
-### Lỗi 10: Coi presigned URL là one-time
+### Mistake 10: Assuming Presigned URLs Are One-Time
 
-Một link được tải nhiều lần trong TTL vì chỉ được kiểm chữ ký/expiry. **Sửa:** Stateful nonce/lease khi yêu cầu one-time, không giả định provider hỗ trợ.
+A link is downloaded repeatedly within its TTL because only signature/expiry is checked. **Fix:** Use stateful nonces/leases when one-time use is required; never assume provider support.
 
-### Lỗi 11: Signed URL xuất hiện trong logs
+### Mistake 11: Signed URLs Appearing in Logs
 
-Query chứa signature được ghi nguyên văn ở reverse proxy/analytics. **Sửa:** Redaction, không log credential, Referrer-Policy và TTL ngắn.
+Query strings with signatures get logged verbatim in reverse proxies/analytics. **Fix:** Redact, avoid logging credentials, set `Referrer-Policy`, and keep TTLs short.
 
-### Lỗi 12: Dùng file path query parameter
+### Mistake 12: Using File Path Query Parameters
 
-Handler lấy **?path=../../config** rồi gọi sendFile. **Sửa:** Opaque fileId → metadata DB → server storage locator, path containment/symlink controls.
+Handler takes **?path=../../config** and passes it to `sendFile`. **Fix:** Opaque `fileId` → metadata DB → server storage locator, plus path containment/symlink controls.
 
-### Lỗi 13: Chỉ filter tenant mà quên object
+### Mistake 13: Filtering by Tenant Only and Forgetting Objects
 
-User cùng tenant tải file project khác, dù không có share. **Sửa:** Object-level, owner/project/ACL/classification policy.
+A user in the same tenant downloads another project's file without a share. **Fix:** Enforce object-level, owner/project/ACL/classification policies.
 
-### Lỗi 14: Tải file private qua image resizer public
+### Mistake 14: Downloading Private Files via Public Image Resizers
 
-Transformer nhận storageKey tùy ý và tạo URL thumbnail công khai. **Sửa:** Transformer nhận fileId, policy riêng, protected output/cache và source association.
+Transformer takes arbitrary `storageKey` and generates a public thumbnail URL. **Fix:** Transformer accepts `fileId`, enforces its own policy, protects outputs/caches, and tracks source associations.
 
-### Lỗi 15: Tự tin tên file/MIME do upload gửi
+### Mistake 15: Trusting Uploaded Filenames/MIME Types
 
-HTML giả PDF được serve inline trong app origin. **Sửa:** Quarantine/scan, MIME validation, nosniff, Content-Disposition và origin cách ly.
+HTML disguised as PDF is served inline on the app origin. **Fix:** Quarantine/scan, validate MIME, enforce `nosniff`, `Content-Disposition`, and isolate origins.
 
-### Lỗi 16: Upload xong được GET ngay trước khi scan
+### Mistake 16: Allowing GET Immediately After Upload Before Scanning
 
-File chưa được duyệt có thể truy cập vì object đã tồn tại trong bucket. **Sửa:** Status quarantined, version binding, PEP chặn đến khi allowed.
+Unapproved files become accessible simply because the object already exists in the bucket. **Fix:** Quarantine status, version binding, PEP blocks until available.
 
-### Lỗi 17: Export result được đặt ở public bucket
+### Mistake 17: Placing Export Results in a Public Bucket
 
-Job xuất file private thành CSV rồi trả public URL dài hạn. **Sửa:** Export file là private object mới, permission download riêng, expiry và cleanup.
+Background job exports private records to CSV and returns a long-lived public URL. **Fix:** Export files are new private objects with dedicated download permissions, expiry, and cleanup.
 
-### Lỗi 18: Ủy quyền xem trước bị dùng để tải bản gốc
+### Mistake 18: Using Preview Authorization to Download Originals
 
-PDP Permit preview nhưng backend trả original PDF. **Sửa:** Bind decision với variant, watermark/redaction và fail closed nếu variant không có.
+PDP Permits preview, yet backend serves the original PDF. **Fix:** Bind decisions to variants, enforce watermarks/redactions, and fail closed if the variant is missing.
 
-### Lỗi 19: File đã unpublish nhưng CDN còn bản cũ
+### Mistake 19: File Unpublished Yet CDN Serves Stale Copies
 
-Một private/public transition chỉ sửa DB, CDN vẫn trả bytes cũ. **Sửa:** Purge/invalidation, phiên bản URL, hiểu giới hạn bản đã tải.
+Private/public transition updates only the DB while CDN still serves old bytes. **Fix:** Purge/invalidate, version URLs, and recognize limits on already-downloaded copies.
 
-### Lỗi 20: Audit nhầm SignedUrlIssued là DownloadCompleted
+### Mistake 20: Auditing `SignedUrlIssued` as `DownloadCompleted`
 
-Broker cấp link nhưng client không dùng. **Sửa:** Phân biệt issuance, origin/CDN access, stream outcome và evidence lag.
+Broker issued a link that the client never used. **Fix:** Distinguish issuance, origin/CDN access, stream outcomes, and evidence lag.
 
-### Lỗi 21: Service worker cache file riêng tư
+### Mistake 21: Service Worker Caching Private Files
 
-Một user khác trên cùng browser xem dữ liệu từ Cache Storage sau logout. **Sửa:** Không cache private hoặc partition/invalidate đầy đủ; review service worker code.
+Another user on the same browser reads Cache Storage data after logout. **Fix:** Do not cache private files or partition/invalidate thoroughly; review service worker code.
 
-### Lỗi 22: Error trả metadata ngoài tenant
+### Mistake 22: Error Returning Cross-Tenant Metadata
 
-API 403 kèm filename, owner, kích thước của F-201. **Sửa:** Không lộ resource details trước authorization; 403/404 nhất quán.
+403 API response includes F-201's filename, owner, and size. **Fix:** Never reveal resource details prior to authorization; keep 403/404 consistent.
 
-### Lỗi 23: KMS/encryption được coi là authorization
+### Mistake 23: Treating KMS/Encryption as Authorization
 
-Service được quyền giải mã rộng nhưng API không kiểm owner. **Sửa:** IAM/KMS, PEP và application policy cùng áp.
+Service holds broad decrypt rights while the API skips owner checks. **Fix:** Enforce IAM/KMS, PEP, and application policies together.
 
-### Lỗi 24: Một credential storage có thể lấy mọi file không audit
+### Mistake 24: Single Storage Credential Able to Read Any File Unaudited
 
-Workload bị chiếm có thể đọc bucket dù không có job hợp lệ. **Sửa:** Least privilege, broker scopes, monitored access và origin policies.
+A compromised workload reads the bucket without a valid job. **Fix:** Least privilege, broker scopes, monitored access, and origin policies.
 
-## 26. Ma trận kiểm thử Static resource authorization
+## 26. Static Resource Authorization Test Matrix
 
-Fixture: U-17 là ProjectEditor của T-ALPHA/P-10, U-29 là ProjectViewer T-ALPHA/P-20, U-70 là ProjectEditor T-BETA/P-90. F-101 của T-ALPHA/P-10, F-102 của T-ALPHA/P-20, F-201 của T-BETA/P-90, và F-P01 đã công khai. File private phải qua PEP và origin không được public.
+Fixtures: U-17 is ProjectEditor of T-ALPHA/P-10, U-29 is ProjectViewer of T-ALPHA/P-20, U-70 is ProjectEditor of T-BETA/P-90. F-101 belongs to T-ALPHA/P-10, F-102 to T-ALPHA/P-20, F-201 to T-BETA/P-90, and F-P01 is published publicly. Private files must go through the PEP and origins must not be public.
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected outcome |
 |---|---|---|
-| 1 | Không đăng nhập GET F-101 private | 401/403/404 theo contract, không trả bytes |
-| 2 | U-17 GET F-101 với quyền download | Có thể 200 với đúng variant/header |
-| 3 | U-17 GET F-102 khác project | Deny, không bytes |
-| 4 | U-17 GET F-201 tenant B | Deny/404, không metadata |
-| 5 | U-70 GET F-201 đúng tenant/project | Permit nếu policy thỏa |
-| 6 | Anonymous GET F-P01 public | 200 nếu asset published |
-| 7 | Anonymous GET CSS build public | 200, cache policy phù hợp |
-| 8 | CSS build vô tình chứa secret | Build/security scan FAIL |
-| 9 | U-17 gọi direct /uploads/F-102.pdf | Không bypass qua static root |
-| 10 | U-17 gọi direct origin storage URL F-102 | Origin không public |
-| 11 | U-17 gọi direct CDN URL F-102 không capability | Deny |
-| 12 | Dùng signed URL F-101 để tải F-201 | Không đổi object |
-| 13 | Dùng presigned GET để PUT/DELETE | Signature/scope không hợp lệ |
-| 14 | Signed URL hết hạn | Không trả bytes |
-| 15 | Signed URL chưa hết hạn nhưng grant revoked | Hành vi theo revoke contract; không tuyên bố revoke tức thì |
-| 16 | Presigned URL bị dùng nhiều lần trong TTL | Test đúng capability semantics, không giả one-time |
-| 17 | U-29 dùng share link dành riêng U-17 | Deny nếu share bound principal |
-| 18 | Anonymous share link không có expiry | Policy/review chặn khi bắt buộc TTL |
-| 19 | U-17 chỉ có preview, gọi download original | Deny |
-| 20 | Original confidential, thumbnail được gọi public | Derived policy chặn |
-| 21 | Redacted variant không tạo được | Không fallback original |
-| 22 | Watermarked PDF của U-17 được cache cho U-29 | Không reuse personalized bytes |
-| 23 | GET với Range bytes=0-1023 khi không quyền | Không trả 206 bytes |
-| 24 | GET với Range hợp lệ khi được quyền | 206 đúng object/version |
-| 25 | Multi-range request thiếu quyền | Không trả bất kỳ part |
-| 26 | HEAD F-201 khi không quyền | Không lộ size/ETag |
-| 27 | HEAD F-101 khi có quyền | Metadata trong policy scope |
-| 28 | If-None-Match đúng ETag nhưng caller revoked | Không trả 304 để tái sử dụng cache trái quyền |
-| 29 | If-Modified-Since với file ngoài tenant | Deny trước validators |
-| 30 | If-Range với version cũ | Không bỏ authorization |
-| 31 | Cache response private có Cache-Control: public ngoài policy | Test FAIL |
-| 32 | CDN cache key chỉ fileId, identity thiếu | Test phát hiện cross-user leak |
-| 33 | CDN chạy authz chỉ on cache MISS | Test FAIL khi HIT không authorize |
-| 34 | Private origin có public read ACL | Configuration test FAIL |
-| 35 | CDN signed cookie có wildcard vượt tenant | Scope test FAIL |
-| 36 | CDN bypass qua hostname object storage | Deny |
-| 37 | Unpublish F-P01 nhưng CDN vẫn serve public | Purge/version contract kiểm tra |
-| 38 | HTML file chứa dữ liệu tenant nằm trong public assets | Artifact scan FAIL |
-| 39 | SPA fallback gửi kèm private pre-render JSON | Không được publish |
-| 40 | Path query traversal tìm config file | Không đi qua server storage locator |
-| 41 | Double-encoded traversal | Bị chặn sau canonicalization |
-| 42 | Symlink thoát private root | Không mở file ngoài root |
-| 43 | Filename chứa CR/LF trong Content-Disposition | Escaped/rejected, không header injection |
-| 44 | File HTML giả PDF từ upload | Không execute inline nguy hiểm |
-| 45 | SVG có script được phục vụ app origin | Bị sandbox/download/isolated theo policy |
-| 46 | Upload quarantined gọi GET | Chặn cho đến khi safe/available |
-| 47 | Upload PUT vào key tenant khác | Signed upload scope chặn |
-| 48 | Scan object version v1, attacker thay content v2 | Không xem v2 đã được scan |
-| 49 | Client gửi storageObjectKey=F-201 | Server không sign/open raw key |
-| 50 | Client gửi tenantId=T-BETA trong body | Không đổi verified tenant |
-| 51 | User cùng tenant nhưng không có attachment:download | Deny |
-| 52 | User có document:read nhưng policy cấm original download | Deny original |
-| 53 | Resource deleted/quarantined | Chặn download |
-| 54 | Tenant suspended | Chặn theo policy |
-| 55 | PDP trả Deny/NotApplicable | Không bytes |
-| 56 | PDP/PIP unavailable | Fail closed, không fallback public URL |
-| 57 | Policy version cũ sau classification đổi | Revalidate/freshness chặn |
-| 58 | File metadata version đổi giữa check và stream | Version binding/fence theo contract |
-| 59 | Signed link có raw signature trong server logs | Redaction test FAIL |
-| 60 | Download response có raw storage key | Không lộ locator |
-| 61 | File list API trả F-102 ngoài object scope | Deny/filtered |
-| 62 | COUNT/list filenames tính cả file ngoài quyền | Không lộ metadata |
-| 63 | ZIP atomic có một file Deny | Không tạo ZIP chứa dữ liệu cấm |
-| 64 | ZIP partial có một file Deny | Chỉ include allowed files, không lộ denied names |
-| 65 | Export job queued, actor role revoked trước execution | Worker reauthorize/lease đúng contract |
-| 66 | Export complete nhưng download result không còn quyền | Không tải file |
-| 67 | Export file được lưu vào public bucket | Configuration test FAIL |
-| 68 | Signed URL được cấp nhưng không dùng | Audit chỉ SignedUrlIssued |
-| 69 | Stream storage failed sau một phần bytes | Audit PARTIAL/ABORTED, không ghi completed |
-| 70 | HEAD trả ETag ngoài quyền, GET đã được chặn | Test FAIL |
-| 71 | Service worker giữ file sau switch tenant | Không serve trái scope |
-| 72 | HLS manifest protected, segments public ngoài policy | Test FAIL |
-| 73 | Image transformer nhận arbitrary source URL | Reject/SSRF prevention và asset policy |
-| 74 | Viewer download signed URL rồi chia sẻ cho người khác | Đánh giá bearer capability, TTL/audience đúng contract |
-| 75 | Support impersonation xem original file privileged target | Composite actor+subject+session policy |
-| 76 | Audit reader tenant A truy vấn download event B | Deny |
-| 77 | Audit chứa raw session cookie/password | Test FAIL |
-| 78 | Storage service có global admin credential trong request handler | Least-privilege review FAIL |
-| 79 | Private file GET có Content-Type không khớp nội dung | Safe serving policy, nosniff |
-| 80 | Public file được đổi sang private và direct old URL | Chặn requests mới theo purge/revoke contract |
+| 1 | Unauthenticated GET private F-101 | 401/403/404 per contract, zero bytes |
+| 2 | U-17 GET F-101 with download permission | May return 200 with right variant/headers |
+| 3 | U-17 GET F-102 from different project | Deny, zero bytes |
+| 4 | U-17 GET F-201 from tenant B | Deny/404, no metadata |
+| 5 | U-70 GET F-201 in right tenant/project | Permit if policy satisfied |
+| 6 | Anonymous GET public F-P01 | 200 if asset published |
+| 7 | Anonymous GET public CSS build | 200, appropriate cache policy |
+| 8 | CSS build accidentally contains secret | Build/security scan FAILS |
+| 9 | U-17 requests direct `/uploads/F-102.pdf` | No bypass via static root |
+| 10 | U-17 requests direct origin storage URL for F-102 | Origin is not public |
+| 11 | U-17 requests direct CDN URL for F-102 without capability | Deny |
+| 12 | Using F-101 signed URL to fetch F-201 | Cannot swap object |
+| 13 | Using presigned GET to PUT/DELETE | Invalid signature/scope |
+| 14 | Expired signed URL | Zero bytes returned |
+| 15 | Valid-TTL signed URL after grant revoked | Follows revocation contract; never claims instant revocation |
+| 16 | Presigned URL used multiple times within TTL | Test real capability semantics; do not assume one-time |
+| 17 | U-29 uses share link issued solely for U-17 | Deny if share is principal-bound |
+| 18 | Anonymous share link lacking expiry | Policy/review blocks when TTL is required |
+| 19 | U-17 has preview only, requests original download | Deny |
+| 20 | Confidential original, thumbnail called publicly | Derived policy blocks |
+| 21 | Redacted variant fails to generate | Never falls back to original |
+| 22 | U-17's watermarked PDF cached for U-29 | Personalized bytes never reused |
+| 23 | Unauthorized GET with `Range: bytes=0-1023` | Never returns 206 bytes |
+| 24 | Authorized GET with valid Range | 206 for exact object/version |
+| 25 | Unauthorized multi-range request | Zero parts returned |
+| 26 | Unauthorized HEAD F-201 | No size/ETag leaked |
+| 27 | Authorized HEAD F-101 | Metadata within policy scope |
+| 28 | `If-None-Match` matches ETag for revoked caller | Never returns 304 reusing unauthorized cache |
+| 29 | `If-Modified-Since` on out-of-tenant file | Deny before validators |
+| 30 | `If-Range` with stale version | Does not skip authorization |
+| 31 | Private response carries misconfigured `Cache-Control: public` | Test FAILS |
+| 32 | CDN cache key contains fileId only, missing identity | Test catches cross-user leak |
+| 33 | CDN runs authz only on cache MISS | Test FAILS when HIT skips authz |
+| 34 | Private origin has public-read ACL | Configuration test FAILS |
+| 35 | CDN signed cookie has cross-tenant wildcard | Scope test FAILS |
+| 36 | CDN bypass via object storage hostname | Deny |
+| 37 | F-P01 unpublished yet CDN still serves publicly | Purge/version contract checked |
+| 38 | HTML file with tenant data inside public assets | Artifact scan FAILS |
+| 39 | SPA fallback includes private pre-rendered JSON | Must not be published |
+| 40 | Query path traversal probing config file | Blocked by server storage locator |
+| 41 | Double-encoded traversal | Blocked after canonicalization |
+| 42 | Symlink escaping private root | Does not open files outside root |
+| 43 | Filename with CR/LF in `Content-Disposition` | Escaped/rejected, no header injection |
+| 44 | Uploaded HTML disguised as PDF | No dangerous inline execution |
+| 45 | Scripted SVG served on app origin | Sandboxed/forced download/isolated per policy |
+| 46 | GET on quarantined upload | Blocked until safe/available |
+| 47 | Upload PUT into another tenant's key | Signed upload scope blocks |
+| 48 | Object v1 scanned, attacker swaps content v2 | v2 not treated as scanned |
+| 49 | Client sends `storageObjectKey=F-201` | Server never signs/opens raw key |
+| 50 | Client sends `tenantId=T-BETA` in body | Verified tenant unchanged |
+| 51 | Same-tenant user lacking `attachment:download` | Deny |
+| 52 | User holds `document:read` while policy forbids original download | Original denied |
+| 53 | Deleted/quarantined resource | Download blocked |
+| 54 | Suspended tenant | Blocked per policy |
+| 55 | PDP returns Deny/NotApplicable | Zero bytes |
+| 56 | PDP/PIP unavailable | Fail closed, no fallback to public URL |
+| 57 | Stale policy version after classification change | Revalidation/freshness blocks |
+| 58 | File metadata version changed between check and stream | Version binding/fencing per contract |
+| 59 | Signed link raw signature in server logs | Redaction test FAILS |
+| 60 | Download response leaks raw storage key | Locator never exposed |
+| 61 | File list API returns out-of-scope F-102 | Denied/filtered |
+| 62 | List COUNT/filenames include unauthorized files | Metadata not leaked |
+| 63 | Atomic ZIP with one Denied file | No ZIP with forbidden data created |
+| 64 | Partial ZIP with one Denied file | Includes allowed files only, hides denied names |
+| 65 | Export job queued, actor role revoked before execution | Worker re-authorizes/leases per contract |
+| 66 | Export completes, download permission revoked | File cannot be downloaded |
+| 67 | Export file saved in public bucket | Configuration test FAILS |
+| 68 | Signed URL issued but unused | Audits `SignedUrlIssued` only |
+| 69 | Storage stream fails mid-transfer | Audits `PARTIAL/ABORTED`, never completed |
+| 70 | HEAD leaks ETag out of scope while GET is blocked | Test FAILS |
+| 71 | Service worker retains file across tenant switch | Never served out of scope |
+| 72 | HLS manifest protected, segments public out of policy | Test FAILS |
+| 73 | Image transformer receives arbitrary source URL | Rejected / SSRF prevention and asset policy |
+| 74 | Viewer downloads signed URL and shares with another | Evaluate bearer capability, TTL/audience per contract |
+| 75 | Support impersonation views privileged target's original file | Composite actor+subject+session policy |
+| 76 | Tenant A audit reader queries tenant B download event | Deny |
+| 77 | Audit contains raw session cookie/password | Test FAILS |
+| 78 | Storage service holds global admin credential in handler | Least-privilege review FAILS |
+| 79 | Private file GET has `Content-Type` mismatching content | Safe serving policy, nosniff |
+| 80 | Public file switched to private, old direct URL requested | New requests blocked per purge/revocation contract |
 
-### 26.1. Kiểm tra byte content, không chỉ status
+### 26.1. Inspecting Byte Content, Not Just Status
 
-Một kiểm thử tốt phải xác nhận:
+A good test must confirm:
 
-- Response bị Deny **không trả byte file**; header không tiết lộ filename/size/ETag nếu ngoài scope.
-- Storage request logs không cho thấy origin bị gọi trái phép.
-- Không tạo signed URL còn hiệu lực khi authorization Deny.
-- CDN/cache hit cũng thực thi đúng policy.
-- Derived file/thumbnail/preview không lộ dữ liệu gốc.
-- DB/file state, share ACL, publication status và version nhất quán.
-- Audit có decisionId/effect/policyVersion và delivery outcome đúng.
+- Denied responses **return zero file bytes**; headers leak no filename/size/ETag if out of scope.
+- Storage request logs show no unauthorized origin hits.
+- No active signed URL is created when authorization Denies.
+- CDN/cache hits also enforce the right policy.
+- Derived files/thumbnails/previews leak no original data.
+- DB/file state, share ACLs, publication status, and versions are consistent.
+- Audits record `decisionId`/`effect`/`policyVersion` and true delivery outcomes.
 
-**HTTP 403 từ API không chứng minh tài nguyên đã được bảo vệ** nếu direct static URL hoặc CDN vẫn trả 200.
+**HTTP 403 from the API does not prove the resource is protected** if a direct static URL or CDN still returns 200.
 
-### 26.2. Positive tests cũng bắt buộc
+### 26.2. Positive Tests Are Mandatory Too
 
-Nếu chỉ test Deny, có thể khóa nhầm người được cấp quyền. Positive tests phải kiểm GET/HEAD/Range, viewer preview đúng, signed capability trong TTL, và public asset không chứa dữ liệu riêng. Thực hiện trên fixtures được phép, không thử đoán dữ liệu người thật hoặc tenant khác ngoài môi trường kiểm thử.
+Testing only Deny can accidentally lock out legitimate users. Positive tests must verify GET/HEAD/Range, valid viewer previews, signed capabilities within TTL, and public assets containing no private data. Run against authorized fixtures—never probe real users' data or other tenants outside test environments.
 
-## 27. Ví dụ integration tests
+## 27. Example Integration Tests
 
-Dưới đây là test minh họa với supertest và các fixture/test adapters giả định; không phải code chạy độc lập.
+Below are illustrative tests using `supertest` and hypothetical fixtures/test adapters; not standalone runnable code.
 
 ~~~ts
 describe("Static resource authorization", () => {
@@ -1372,21 +1372,21 @@ describe("Static resource authorization", () => {
 });
 ~~~
 
-### 27.1. Phải test đúng CDN và origin, không chỉ Express
+### 27.1. Must Test Real CDNs and Origins, Not Just Express
 
-Test supertest thường không đi qua Nginx, CDN hoặc object storage thật. Cần một bộ kiểm thử tích hợp/triển khai trên môi trường được phép để xác minh public origin, private bucket ACL, edge auth **trước cache hit**, signed link expiry, Range/HEAD/304 và purge sau unpublish. Không nhận “Express tests PASS” là bằng chứng bucket không public.
+Supertest runs usually bypass Nginx, CDNs, or real object storage. An integration/deployment suite in an authorized environment is needed to verify public origins, private bucket ACLs, edge auth **before cache hits**, signed link expiry, Range/HEAD/304, and post-unpublish purges. Never treat "Express tests PASS" as proof a bucket is private.
 
-### 27.2. Test DataLoader/image transformer/preview
+### 27.2. Testing DataLoaders / Image Transformers / Previews
 
-Một file private F-102 có thể đi qua **/image/F-102/thumbnail** hoặc **/preview/F-102**. Assert các đường ấy cũng Deny và không có cache/content leak khi caller không đủ quyền. Với transform có input URL, test URL tùy ý bị reject mà không tạo server-side request đến host ngoài allowlist.
+A private file F-102 might be reachable via **/image/F-102/thumbnail** or **/preview/F-102**. Assert those paths also Deny and leak no cache/content when callers lack permission. For transformers taking URL inputs, test that arbitrary URLs are rejected without triggering server-side requests to non-allowlisted hosts.
 
-### 27.3. Test streaming errors và outcome
+### 27.3. Testing Streaming Errors and Outcomes
 
-Giả lập storage stream lỗi sau 4 KB: client có thể nhận partial bytes nhưng không được audit **STREAM_COMPLETED**; collector/outbox nhận outcome **PARTIAL/ABORTED** theo contract. Nếu stream chứa dữ liệu nhạy cảm, mọi byte đã gửi đều phải thuộc phạm vi một decision Permit tại thời điểm phát được định nghĩa.
+Simulate a storage stream failure after 4 KB: the client may receive partial bytes, yet auditing must not record **STREAM_COMPLETED**; collectors/outboxes must receive **PARTIAL/ABORTED** per contract. If the stream carries sensitive data, all emitted bytes must fall within a valid Permit decision at the defined emission time.
 
-## 28. Bài tập: API tải hóa đơn đã bảo vệ nhưng bucket public
+## 28. Exercise: Protected Invoice Download API with a Public Bucket
 
-Một đội phát triển có route:
+A team implemented this route:
 
 ~~~ts
 app.get("/api/invoices/:id/download", requireAuthentication, async (req, res) => {
@@ -1398,7 +1398,7 @@ app.get("/api/invoices/:id/download", requireAuthentication, async (req, res) =>
 });
 ~~~
 
-Dữ liệu thử:
+Test data:
 
 ~~~text
 Invoice I-101  tenant T-ALPHA  owner U-17  file F-101
@@ -1409,81 +1409,81 @@ GET /api/invoices/I-201/download -> 403 (U-17)
 GET https://static.example.invalid/invoices/I-201.pdf -> 200
 ~~~
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Phân tích vì sao API 403 nhưng kiểm soát quyền vẫn thất bại.
-2. Chỉ ra ít nhất **8 thiếu sót** ở route/backend/storage/CDN.
-3. Thiết kế phân loại public CSS/JS khác hóa đơn private.
-4. Đề xuất một phương án download proxy và một phương án signed URL an toàn hơn.
-5. Nêu cách kiểm tra HEAD/Range/304 và CDN cache hit.
-6. Thiết kế metadata file với tenant, invoiceId, owner, classification, version, objectKey.
-7. Trả lời vì sao CORS, UUID và HTTPS không giải quyết đường public trực tiếp.
-8. Đề xuất revoke/unpublish và giới hạn không thu hồi được bản client đã tải.
-9. Viết 10 negative tests, bao gồm direct origin, signed URL, cache, preview, export.
-10. Thiết kế audit phân biệt redirect/signed URL issuance với bytes delivered.
+1. Analyze why access control still fails despite the API returning 403.
+2. Identify at least **8 gaps** across routes/backend/storage/CDN.
+3. Design a classification separating public CSS/JS from private invoices.
+4. Propose both a download-proxy solution and a safer signed-URL solution.
+5. Explain how to test HEAD/Range/304 and CDN cache hits.
+6. Design file metadata with tenant, invoiceId, owner, classification, version, and objectKey.
+7. Explain why CORS, UUIDs, and HTTPS do not solve the direct public path.
+8. Propose revocation/unpublishing and note the limit on already-downloaded client copies.
+9. Write 10 negative tests covering direct origin, signed URLs, caches, previews, and exports.
+10. Design auditing distinguishing redirect/signed-URL issuance from bytes delivered.
 
-### 28.1. Gợi ý đáp án
+### 28.1. Suggested Answers
 
-**1.** Redirect tới public bucket URL làm mất bảo vệ. Truy cập API chỉ là một trong nhiều đường tới file; người khác có direct URL không cần Permit.
+**1.** Redirecting to a public bucket URL destroys protection. The API is only one path to the file; anyone with the direct URL needs no Permit.
 
-**2.** Route findById không tenant-scoped; canReadInvoice có thể thiếu action download; redirect tới publicPdfUrl; bucket policy public; CDN không auth; không revocation/TTL; không policy HEAD/Range; không field/privacy; không audit delivery; thiếu resource version; không kiểm content safety.
+**2.** `findById` is not tenant-scoped; `canReadInvoice` may lack the download action; redirecting to `publicPdfUrl`; public bucket policy; unauthenticated CDN; no revocation/TTL; no HEAD/Range policy; no field/privacy policy; no delivery audit; missing resource version; no content-safety checks.
 
-**3.** CSS/JS build được phép public nếu không chứa data bí mật; hóa đơn phải ở private storage và serve theo object/tenant policy.
+**3.** Build CSS/JS may be public if free of secrets; invoices belong in private storage served under object/tenant policy.
 
-**4.** Proxy: AuthN + verified tenant + metadata + PDP + stream từ private origin. Signed link: broker authorize rồi ký method/key/version/TTL hẹp, storage private và hiểu revoke limitation.
+**4.** Proxy: AuthN + verified tenant + metadata + PDP + stream from private origin. Signed link: broker authorizes then signs narrow method/key/version/TTL, storage stays private, and revocation limits are understood.
 
-**5.** HEAD/Range/304 phải authorize; CDN edge auth trước hit hoặc không cache shared private; kiểm direct origin inaccessible.
+**5.** Authorize HEAD/Range/304; CDN edge auth before hits or disable shared private caching; verify direct origin is inaccessible.
 
-**6.** File registry tenantId + fileId + invoiceId + owner/project + objectVersion + classification + state + storageKey private.
+**6.** File registry with `tenantId` + `fileId` + `invoiceId` + owner/project + `objectVersion` + classification + state + private `storageKey`.
 
-**7.** CORS giới hạn browser JS, UUID chỉ giảm đoán ID, HTTPS chỉ bảo vệ truyền tải. None grants permission.
+**7.** CORS restricts browser JS, UUIDs only reduce ID guessing, and HTTPS protects transit. None grants permission.
 
-**8.** Revoke grant, purge CDN, disable link/key/version theo contract; không hứa xóa bản đã tải.
+**8.** Revoke grants, purge CDN, disable links/keys/versions per contract; never promise deletion of already-downloaded copies.
 
-**9.** REST/HEAD/Range, static path, storage URL, cache hit, signed expiry/revoke, thumbnail, preview, export file, bucket ACL và client switch tenant.
+**9.** REST/HEAD/Range, static path, storage URL, cache hit, signed expiry/revocation, thumbnail, preview, export file, bucket ACL, and client tenant switching.
 
-**10.** SignedUrlIssued/RedirectIssued khác StreamStarted/StreamCompleted/StorageGet; dùng requestId, actor, tenant, fileId/version, decisionId và outcome. Log không lưu raw signature.
+**10.** Separate `SignedUrlIssued`/`RedirectIssued` from `StreamStarted`/`StreamCompleted`/`StorageGet`; correlate `requestId`, actor, tenant, `fileId`/version, `decisionId`, and outcome. Logs never store raw signatures.
 
-## 29. Checklist triển khai Static resource authorization
+## 29. Static Resource Authorization Implementation Checklist
 
-- [ ] Phân loại public build assets, published media, tenant-private files và highly restricted artifacts.
-- [ ] Không dựa vào filename/extension/UUID/path secrecy làm permission.
-- [ ] AuthN và verified tenant độc lập với client-supplied tenantId.
-- [ ] File metadata có tenant, parent resource, owner, project, classification, state, version và storage locator.
-- [ ] Download action riêng, không tự suy từ generic read nếu domain policy tách.
-- [ ] Object-level, field/variant-level, tenant và share ACL được PDP/PEP kiểm tra.
-- [ ] Không có public static route trỏ vào private root/bucket.
-- [ ] Express, Nginx, CDN và object storage origin không có đường bypass.
-- [ ] Nginx internal-only location thực sự internal, storage locator được backend xác minh.
-- [ ] Storage bucket private, credentials least privilege, không có anonymous GET.
-- [ ] CDN edge authorize trước cache hit nếu dùng private edge cache.
-- [ ] Cache key/variant partition theo context hoặc tắt shared cache cho private.
-- [ ] GET, HEAD, Range/206, If-Range, 304 và validators qua cùng authorization.
-- [ ] Private response có cache/security headers thích hợp, filename sanitized.
-- [ ] HTML/SVG/active uploads được phục vụ an toàn và cách ly origin khi cần.
-- [ ] Không cho client điều khiển absolute path/storageKey hoặc URL source tùy ý.
-- [ ] Path canonicalization, symlink, alias và traversal được kiểm thử.
-- [ ] Presigned URL/cookie bind đúng object/method/version/expiry theo khả năng provider.
-- [ ] Signed capability có TTL/risk/revocation contract, không mặc định one-time.
-- [ ] Không log raw signed URLs, bearer tokens, secrets hoặc PII không cần.
-- [ ] Share/public publishing là action riêng, có approval nếu classification yêu cầu.
-- [ ] Unpublish/revoke có kế hoạch purge CDN/thumbnail/cache và biết giới hạn client copy.
-- [ ] Preview/thumbnail/transcode kế thừa hoặc có policy phù hợp nguồn.
-- [ ] Upload có tenant/size/type/quota, quarantine/scan và content version binding.
-- [ ] File list/count/search/manifest không tiết lộ metadata ngoài scope.
-- [ ] Batch ZIP/export có item-scoped policy và atomic/partial semantics rõ.
-- [ ] Export result là private object mới, download permission và expiry riêng.
-- [ ] Worker xác minh job origin, actor, tenant, action, revoke và idempotency.
-- [ ] Service worker/Cache Storage không tái sử dụng private data sai user/tenant.
-- [ ] Fail closed với PDP/PIP/storage policy unavailable, không fallback sang public URL.
-- [ ] Audit decision, capability issuance, stream started/complete/aborted đúng ngữ nghĩa.
-- [ ] Audit API/exports có object/tenant/field authorization và retention.
-- [ ] Integration test đi qua Nginx/CDN/origin thực, không chỉ unit test API.
-- [ ] Negative tests xác nhận **không trả bytes và metadata nhạy cảm sau Deny**.
-- [ ] Monitoring tìm public origins, private cache leaks, signed URL leaks, stale policy và scan bypass.
+- [ ] Classify public build assets, published media, tenant-private files, and highly restricted artifacts.
+- [ ] Never rely on filename/extension/UUID/path secrecy as permission.
+- [ ] AuthN and verified tenant are independent of client-supplied `tenantId`.
+- [ ] File metadata tracks tenant, parent resource, owner, project, classification, state, version, and storage locator.
+- [ ] Dedicated download action, never inferred from generic read if domain policy separates them.
+- [ ] Object-level, field/variant-level, tenant, and share ACLs enforced by PDP/PEP.
+- [ ] No public static route points into a private root/bucket.
+- [ ] Express, Nginx, CDN, and object storage origin have zero bypass paths.
+- [ ] Nginx internal-only location is genuinely internal; storage locators are backend-verified.
+- [ ] Storage buckets are private with least-privilege credentials and no anonymous GET.
+- [ ] CDN edge authorizes before cache hits if private edge caching is used.
+- [ ] Cache keys/variants partition by context or disable shared caching for private files.
+- [ ] GET, HEAD, Range/206, If-Range, 304, and validators pass through the same authorization.
+- [ ] Private responses carry appropriate cache/security headers and sanitized filenames.
+- [ ] HTML/SVG/active uploads are served safely with origin isolation when needed.
+- [ ] Clients cannot control arbitrary absolute paths, `storageKey`, or source URLs.
+- [ ] Path canonicalization, symlinks, aliases, and traversal are tested.
+- [ ] Presigned URLs/cookies bind object/method/version/expiry per provider capabilities.
+- [ ] Signed capabilities have explicit TTL/risk/revocation contracts, never assumed one-time.
+- [ ] Never log raw signed URLs, bearer tokens, secrets, or unneeded PII.
+- [ ] Share/public publishing are separate actions requiring approval when classification dictates.
+- [ ] Unpublishing/revocation plans cover CDN/thumbnail/cache purges and acknowledge client-copy limits.
+- [ ] Previews/thumbnails/transcodes inherit or enforce policies matching the source.
+- [ ] Uploads enforce tenant/size/type/quotas, quarantine/scanning, and content version binding.
+- [ ] File lists/counts/searches/manifests leak no out-of-scope metadata.
+- [ ] Batch ZIPs/exports enforce item-scoped policies and explicit atomic/partial semantics.
+- [ ] Export outputs are new private objects with separate download permissions and expiry.
+- [ ] Workers verify job origin, actor, tenant, action, revocation, and idempotency.
+- [ ] Service workers/Cache Storage never reuse private data across users/tenants.
+- [ ] Fail closed when PDP/PIP/storage policy is unavailable; never fall back to public URLs.
+- [ ] Audits distinguish decisions, capability issuance, and stream started/completed/aborted accurately.
+- [ ] Audit APIs/exports enforce object/tenant/field authorization and retention.
+- [ ] Integration tests traverse real Nginx/CDN/origins, not merely API unit tests.
+- [ ] Negative tests assert **zero bytes and zero sensitive metadata returned after Deny**.
+- [ ] Monitoring detects public origins, private cache leaks, signed URL leaks, stale policies, and scan bypasses.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Tài nguyên tĩnh không mặc nhiên là tài nguyên công khai.** Một hóa đơn PDF, ảnh đính kèm, thumbnail, video, bản export hay backup dù được đọc từ file/bucket vẫn phải đi qua authorization phù hợp với **subject – action – resource – context**. Browser login, UUID, CORS, HTTPS, path khó đoán và middleware của API khác **không bảo vệ được một static URL mà client có thể gọi trực tiếp**.
+**Static resources are not public by default.** An invoice PDF, attachment, thumbnail, video, export, or backup—even when read from files or buckets—must still pass authorization matching **subject – action – resource – context**. Browser login, UUIDs, CORS, HTTPS, unguessable paths, and middleware on a separate API **cannot protect a static URL that clients can request directly**.
 
-Hãy phân loại public/private ngay từ thiết kế, giữ private origin không public, kiểm quyền trước khi stream hoặc cấp signed capability, ràng object/tenant/version/variant, bảo vệ GET/HEAD/Range/304, tránh cache và derived asset leak, và audit đúng phần đã cấp với bytes thực tế. **Tiêu chí kiểm chứng cuối cùng: khi caller không có Permit, không có đường Web, CDN, worker hay storage nào phát được bytes hoặc metadata nhạy cảm của tài nguyên đó.**
+Classify public vs. private from the design phase, keep private origins non-public, check permissions before streaming or issuing signed capabilities, bind object/tenant/version/variant, protect GET/HEAD/Range/304, prevent cache and derived-asset leaks, and audit issued capabilities separately from actual bytes delivered. **Final verification criterion: whenever a caller lacks Permit, no Web, CDN, worker, or storage path can emit bytes or sensitive metadata for that resource.**

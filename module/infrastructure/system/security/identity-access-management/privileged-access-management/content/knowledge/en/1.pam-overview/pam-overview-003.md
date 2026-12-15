@@ -1,192 +1,192 @@
-# PAM so với IAM thông thường
+# PAM vs. Standard IAM
 
-## 1. Hiểu đúng mối quan hệ giữa IAM và PAM
+## 1. Properly Understanding the Relationship Between IAM and PAM
 
-Identity and Access Management (IAM) là tập hợp chính sách, quy trình và cơ chế kỹ thuật dùng để quản lý danh tính cùng quyền truy cập vào tài nguyên. IAM trả lời các câu hỏi: chủ thể là ai, được truy cập tài nguyên nào, được làm gì, trong điều kiện nào và quyền đó được thu hồi ra sao.
+Identity and Access Management (IAM) is the set of policies, processes, and technical mechanisms used to manage identities and access permissions to resources. IAM answers the questions: who is the principal, which resources may they access, what may they do, under what conditions, and how is that access revoked?
 
-Privileged Access Management (PAM) tập trung vào phần truy cập có đặc quyền: những quyền có thể quản trị hệ thống, thay đổi cơ chế bảo vệ, truy xuất bí mật hoặc tác động lớn đến dữ liệu và hoạt động của tổ chức. Ví dụ gồm quyền quản trị máy chủ, quản trị cơ sở dữ liệu, thay đổi chính sách cloud, đọc kho bí mật hoặc sửa cấu hình hệ thống định danh.
+Privileged Access Management (PAM) focuses on the privileged portion of access: permissions that can administer systems, alter protective mechanisms, retrieve secrets, or significantly impact organizational data and operations. Examples include server administration, database administration, changing cloud policies, reading secret stores, or modifying identity system configurations.
 
-**PAM là một phần chuyên biệt trong bức tranh IAM, đồng thời thường được triển khai thành các quy trình và thành phần riêng.** IAM không chỉ dành cho người dùng thông thường; nó cũng quản lý danh tính quản trị và có thể cung cấp nhiều cơ chế kiểm soát đặc quyền. PAM bổ sung mức kiểm soát phù hợp với rủi ro của các đường truy cập đặc quyền.
+**PAM is a specialized part of the IAM landscape, while often deployed as separate workflows and components.** IAM is not only for regular users; it also manages administrative identities and can provide several privileged controls. PAM adds control levels tailored to the risk of privileged access paths.
 
-Trong bài này, “IAM thông thường” chỉ các quy trình IAM phổ biến như quản lý vòng đời tài khoản, đăng nhập một lần, xác thực đa yếu tố và cấp quyền ứng dụng. Cụm từ này không có nghĩa IAM chỉ làm đăng nhập hoặc không thể quản lý quyền chi tiết.
+In this lesson, "standard IAM" refers to common IAM workflows such as account lifecycle management, single sign-on, multi-factor authentication, and application access provisioning. This phrase does not mean IAM only handles logins or cannot manage granular permissions.
 
-Một cách phân biệt thực tế:
+A practical distinction:
 
-- IAM quản lý quyền của nhân viên truy cập ứng dụng chăm sóc khách hàng và thu hồi quyền khi họ chuyển bộ phận.
-- PAM kiểm soát việc một quản trị viên nhận quyền sửa cấu hình cơ sở dữ liệu khách hàng, sử dụng quyền đó trong bao lâu và để lại bằng chứng gì.
-- Hai lớp cùng tham gia nếu quản trị viên phải dùng danh tính công ty, đáp ứng chính sách xác thực và được cấp quyền tạm thời cho một nhiệm vụ đã xác định.
+- IAM manages an employee's permissions to access a customer service application and revokes access when they transfer departments.
+- PAM controls how an administrator receives permission to modify a customer database configuration, how long they use that permission, and what evidence is left behind.
+- Both layers participate if the administrator must use a corporate identity, satisfy authentication policies, and receive temporary permissions for a defined task.
 
-Mục tiêu không phải đặt hai hệ thống đối lập nhau. Mục tiêu là quản lý được cả danh tính, quyền được cấp và cách quyền mạnh được sử dụng trên tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm.
+The goal is not to pit two systems against each other. The goal is to manage identities, granted permissions, and how powerful permissions are used across administrative accounts, service accounts, and sensitive infrastructure.
 
-## 2. Các khái niệm cần tách biệt
+## 2. Concepts to Separate
 
-### 2.1. Danh tính, tài khoản và credential
+### 2.1. Identity, Account, and Credential
 
-**Danh tính** đại diện cho một chủ thể như nhân viên, nhà thầu, ứng dụng hoặc workload. **Tài khoản** là biểu diễn của danh tính trên một hệ thống cụ thể. Một người có thể có tài khoản làm việc hằng ngày và tài khoản quản trị riêng.
+An **identity** represents a principal such as an employee, contractor, application, or workload. An **account** is the representation of an identity on a specific system. One person may have a daily work account and a separate administrative account.
 
-**Credential** là phương tiện hoặc bằng chứng dùng để xác thực, chẳng hạn mật khẩu, khóa riêng, chứng thư hoặc token. Credential không đồng nghĩa với quyền: quyền thực tế phụ thuộc vào tài khoản, vai trò, chính sách và ngữ cảnh mà hệ thống đích áp dụng.
+A **credential** is the means or proof used to authenticate, such as a password, private key, certificate, or token. Credentials are not synonymous with permissions: effective permissions depend on the account, roles, policies, and context enforced by the target system.
 
-Một tài khoản dùng credential được cất trong vault vẫn có thể được cấp quyền quá rộng. Ngược lại, một workload nhận token thời hạn ngắn vẫn có thể gây thiệt hại lớn trong thời gian token còn hiệu lực nếu phạm vi quyền quá rộng.
+An account using a credential stored in a vault can still be granted overly broad permissions. Conversely, a workload receiving a short-lived token can still cause severe damage while the token is valid if its permission scope is too broad.
 
-### 2.2. Xác thực, cấp quyền và thực thi kiểm soát
+### 2.2. Authentication, Authorization, and Control Enforcement
 
-- **Xác thực — authentication:** kiểm tra chủ thể có đúng là danh tính đã khai báo không.
-- **Cấp quyền — authorization:** quyết định chủ thể có được thực hiện hành động cụ thể trên tài nguyên cụ thể không.
-- **Thực thi kiểm soát:** hệ thống đích hoặc thành phần trung gian thực sự cho phép, giới hạn hay từ chối hành động.
-- **Ghi nhận và quy trách nhiệm:** liên kết quyền được cấp với hoạt động thực tế để có thể điều tra và kiểm toán.
+- **Authentication:** verifying whether the principal is truly the claimed identity.
+- **Authorization:** deciding whether the principal is allowed to perform a specific action on a specific resource.
+- **Control enforcement:** the target system or intermediary component actually allowing, restricting, or denying the action.
+- **Recording and accountability:** linking granted permissions to actual activity for investigation and auditing.
 
-SSO và MFA hỗ trợ xác thực, nhưng một lần đăng nhập thành công không tự động cho phép quản trị mọi máy chủ. Tương tự, phê duyệt một yêu cầu trên cổng PAM chỉ có ý nghĩa khi quyền tại hệ thống đích hoặc đường truy cập được cấu hình tương ứng.
+SSO and MFA support authentication, but a successful sign-in does not automatically authorize administering every server. Similarly, approving a request on a PAM portal is meaningful only when permissions on the target system or access path are configured accordingly.
 
-### 2.3. Truy cập nhạy cảm và truy cập đặc quyền
+### 2.3. Sensitive Access vs. Privileged Access
 
-Quyền đặc quyền được nhận diện qua khả năng tác động, không chỉ qua tên tài khoản `admin` hay `root`. Một tài khoản có thể trở thành điểm kiểm soát đặc quyền nếu nó có thể:
+Privileged permissions are identified by impact capability, not solely by account names like `admin` or `root`. An account can become a privileged control point if it can:
 
-- Tạo tài khoản mới hoặc cấp quyền cho chính mình và người khác.
-- Tắt logging, sửa chính sách bảo mật hoặc thay đổi cấu hình hạ tầng.
-- Đọc bí mật cho phép truy cập sang hệ thống khác.
-- Thực thi mã, triển khai bản phát hành hoặc điều khiển pipeline có quyền trên môi trường sản xuất.
-- Sao lưu, khôi phục hay xuất dữ liệu với phạm vi vượt xa nhiệm vụ thông thường.
+- Create new accounts or grant permissions to itself and others.
+- Disable logging, modify security policies, or alter infrastructure configurations.
+- Read secrets enabling access to other systems.
+- Execute code, deploy releases, or control pipelines that hold privileges in production.
+- Back up, restore, or export data on a scale far exceeding routine tasks.
 
-Tuy vậy, không phải mọi dữ liệu nhạy cảm đều cần đường truy cập PAM. Nhân viên nhân sự đọc hồ sơ theo vai trò nghiệp vụ vẫn cần IAM và kiểm soát dữ liệu chặt chẽ; việc đưa luồng đó vào PAM phụ thuộc khả năng tác động, mô hình rủi ro và kiến trúc của tổ chức.
+However, not all sensitive data requires a PAM access path. HR staff reading records under a business role still require IAM and strict data controls; whether that flow enters PAM depends on impact capability, risk model, and organizational architecture.
 
-Một tài khoản chỉ đọc toàn bộ cơ sở dữ liệu có thể có rủi ro rất cao dù không được sửa cấu hình. Vì vậy, đánh giá đặc quyền phải xem cả khả năng thay đổi hệ thống lẫn khả năng truy xuất dữ liệu trên diện rộng.
+An account with read-only access to an entire database can still carry very high risk even without configuration edit rights. Therefore, privilege evaluation must examine both the ability to modify systems and the ability to extract data at scale.
 
-## 3. Bảng đối chiếu IAM và PAM
+## 3. IAM and PAM Comparison Table
 
-| Khía cạnh | IAM trong các luồng truy cập phổ biến | PAM trong các luồng đặc quyền |
+| Dimension | IAM in Common Access Flows | PAM in Privileged Flows |
 |---|---|---|
-| Trọng tâm | Quản lý danh tính và quyền truy cập trong tổ chức | Kiểm soát quyền mạnh và việc sử dụng quyền mạnh |
-| Chủ thể | Nhân viên, đối tác, khách hàng, ứng dụng, workload | Quản trị viên, nhà thầu vận hành, dịch vụ và workload có đặc quyền |
-| Tài nguyên điển hình | Ứng dụng nghiệp vụ, cổng nội bộ, API và dữ liệu | Máy chủ, cơ sở dữ liệu, control plane, kho bí mật, nền tảng triển khai |
-| Vòng đời | Tạo, thay đổi, vô hiệu hóa danh tính và quyền | Kế thừa vòng đời đó, đồng thời quản lý quyền quản trị, credential và đường truy cập |
-| Cấp quyền | Vai trò, nhóm, thuộc tính và chính sách theo ngữ cảnh | Thu hẹp tài nguyên, thao tác, thời gian và điều kiện sử dụng quyền đặc biệt |
-| Xác thực | SSO, MFA, liên kết danh tính, chính sách truy cập | Dùng danh tính nền và có thể yêu cầu xác thực bổ sung khi nâng quyền |
-| Thời hạn | Có thể lâu dài hoặc tạm thời tùy chính sách | Ưu tiên giảm quyền thường trực, cấp quyền vừa đủ trong thời gian cần thiết |
-| Credential | Quản lý phương thức xác thực và liên kết danh tính | Có thể quản lý bí mật đặc quyền, cấp phát động, luân chuyển hoặc trung chuyển truy cập |
-| Theo dõi | Sự kiện đăng nhập, thay đổi quyền, truy cập ứng dụng | Bổ sung bằng chứng về yêu cầu, nâng quyền, sử dụng credential và phiên đặc quyền khi hỗ trợ |
-| Thu hồi | Khóa danh tính, bỏ nhóm, bỏ vai trò, xử lý phiên và token | Thu hồi quyền tạm thời, xử lý phiên, token và credential liên quan tại các điểm thực thi |
-| Chứng minh kiểm soát | Ai có quyền và vì sao | Ai đã sử dụng quyền mạnh, trên đâu, lúc nào, cho nhiệm vụ nào và kết quả ra sao |
+| Focus | Managing identities and access across the organization | Controlling powerful permissions and their usage |
+| Principals | Employees, partners, customers, applications, workloads | Administrators, operations contractors, privileged services and workloads |
+| Typical resources | Business applications, internal portals, APIs, and data | Servers, databases, control planes, secret stores, deployment platforms |
+| Lifecycle | Creating, modifying, disabling identities and permissions | Inherits that lifecycle while managing admin permissions, credentials, and access paths |
+| Authorization | Roles, groups, attributes, and contextual policies | Narrows resources, actions, duration, and usage conditions for special privileges |
+| Authentication | SSO, MFA, identity federation, access policies | Uses underlying identity and may require step-up authentication upon elevation |
+| Duration | May be long-lived or temporary per policy | Prioritizes reducing standing privileges, granting just-enough access for the needed duration |
+| Credentials | Manages authentication methods and identity federation | Can manage privileged secrets, dynamic issuance, rotation, or access brokering |
+| Monitoring | Sign-in events, permission changes, app access | Adds evidence on requests, elevation, credential usage, and privileged sessions when supported |
+| Revocation | Disabling identity, removing groups/roles, handling sessions and tokens | Revoking temporary permissions, handling related sessions, tokens, and credentials at enforcement points |
+| Control assurance | Who has access and why | Who used strong privileges, where, when, for what task, and with what outcome |
 
-Các cột mô tả trọng tâm thường gặp, không phải ranh giới tính năng tuyệt đối. Một nền tảng IAM có thể hỗ trợ JIT, kiểm soát phiên hoặc quản trị vai trò đặc quyền; một nền tảng PAM có thể có kho tài khoản riêng. Đánh giá mức bảo vệ cần dựa trên đường truy cập thực tế và hiệu quả thực thi, thay vì chỉ dựa vào nhãn sản phẩm.
+The columns describe typical focus areas, not absolute feature boundaries. An IAM platform may support JIT, session control, or privileged role management; a PAM platform may have its own account store. Protection assessment should rely on actual access paths and enforcement effectiveness rather than product labels alone.
 
-## 4. Vì sao có IAM rồi vẫn có thể cần PAM?
+## 4. Why Might PAM Still Be Needed When IAM Already Exists?
 
-### 4.1. Danh tính hợp lệ vẫn có thể sử dụng quyền quá mức
+### 4.1. Valid Identities Can Still Overuse Permissions
 
-Giả sử một kỹ sư có tài khoản công ty, đăng nhập bằng MFA và thuộc nhóm quản trị cơ sở dữ liệu. Các kiểm soát này giúp xác định người đăng nhập và quyền đã cấp. Chúng chưa tự trả lời được:
+Suppose an engineer has a corporate account, signs in with MFA, and belongs to the database administrators group. These controls identify who signed in and what permissions were granted. They do not yet answer:
 
-- Kỹ sư có cần quyền quản trị liên tục hay chỉ cần trong một cửa sổ bảo trì?
-- Công việc cần xem chỉ số, tạo bản sao lưu hay thực sự cần quyền thay đổi toàn bộ cơ sở dữ liệu?
-- Có thể truy cập trực tiếp bằng credential cũ để bỏ qua quy trình không?
-- Khi hết thời hạn, phiên đang mở và token đã phát hành có còn hoạt động không?
-- Có đủ bằng chứng để đối chiếu thao tác với yêu cầu bảo trì không?
+- Does the engineer need administrative rights continuously, or only during a maintenance window?
+- Does the task require viewing metrics, creating a backup, or actually modifying the entire database?
+- Can old credentials be used for direct access to bypass the workflow?
+- When the window expires, do open sessions and issued tokens continue working?
+- Is there sufficient evidence to correlate actions with the maintenance request?
 
-PAM tập trung làm rõ và thực thi các điều kiện này. IAM tiếp tục cung cấp nền tảng danh tính, vòng đời và chính sách truy cập xuyên suốt.
+PAM focuses on clarifying and enforcing these conditions. IAM continues providing the foundational identity, lifecycle, and overarching access policies.
 
-### 4.2. Quyền thường trực làm tăng thời gian có thể bị lạm dụng
+### 4.2. Standing Privileges Increase the Window for Abuse
 
-**Standing privilege** là quyền tồn tại thường xuyên, kể cả lúc không có nhiệm vụ cần dùng. Nếu một tài khoản bị chiếm hoặc thiết bị đầu cuối bị kiểm soát, quyền thường trực có thể trở thành khả năng sẵn có cho kẻ tấn công.
+**Standing privilege** is a permission that exists continuously, even when no task requires it. If an account is compromised or an endpoint is taken over, standing privileges become immediately available capabilities for the attacker.
 
-**JIT — Just-in-Time** hướng đến cấp hoặc kích hoạt quyền đúng lúc cần, với thời hạn rõ ràng. Ví dụ: một người đủ điều kiện yêu cầu vai trò bảo trì, nhưng chỉ nhận quyền có hiệu lực trong 30 phút cho hệ thống được chỉ định.
+**JIT — Just-in-Time** aims to grant or activate permissions right when needed, with an explicit expiration. For example, an eligible user requests a maintenance role, receiving permissions valid for only 30 minutes on the designated system.
 
-JIT không nhất thiết là thao tác thêm người vào nhóm rồi xóa sau đó. Nó có thể được thực hiện qua vai trò tạm thời, token ngắn hạn hoặc một đường truy cập được trung chuyển. Hiệu lực thực tế phụ thuộc cơ chế của hệ thống đích.
+JIT is not necessarily adding someone to a group and removing them afterward. It can be implemented through temporary roles, short-lived tokens, or a brokered access path. Actual effectiveness depends on the target system's mechanisms.
 
-### 4.3. Một tài khoản quản trị dùng chung làm yếu khả năng quy trách nhiệm
+### 4.3. Shared Admin Accounts Weaken Accountability
 
-Nhiều hệ thống cũ chỉ có một tài khoản quản trị cục bộ. Nếu cả nhóm cùng biết mật khẩu, log tại hệ thống đích thường chỉ cho thấy tên tài khoản chung. Việc xác định người thực hiện trở nên khó khăn.
+Many legacy systems have only a single local administrative account. If an entire team knows the password, logs on the target system show only the shared account name. Identifying who performed the action becomes difficult.
 
-PAM có thể bổ sung quy trình nhận quyền bằng danh tính cá nhân, ghi nhận checkout bí mật hoặc trung chuyển phiên để liên kết hoạt động với người yêu cầu. Tuy nhiên, liên kết đó có thể bị suy yếu nếu nhiều người đồng thời dùng credential chung hoặc tồn tại đường đăng nhập ngoài kiểm soát.
+PAM can add personal-identity request workflows, secret checkout logging, or session brokering to link activity back to the requester. However, that linkage can be weakened if multiple people use the shared credential concurrently or if unmanaged login paths exist.
 
-Khi hệ thống hỗ trợ, nên dùng tài khoản riêng cho từng người và cơ chế ủy quyền có kiểm soát. Nếu phải giữ tài khoản chung, cần xử lý đường truy cập ngoài luồng, giới hạn sử dụng đồng thời phù hợp và thay credential theo chính sách cũng như khả năng kỹ thuật.
+When supported by the system, use individual accounts and controlled delegation mechanisms. If a shared account must remain, address out-of-band access paths, restrict concurrent usage appropriately, and rotate credentials according to policy and technical capability.
 
-## 5. Những lớp kiểm soát PAM bổ sung vào nền IAM
+## 5. PAM Control Layers Added on Top of an IAM Foundation
 
-### 5.1. Kiểm kê đặc quyền theo khả năng thực tế
+### 5.1. Privilege Inventory by Actual Capability
 
-Kiểm kê không chỉ là lập danh sách người thuộc nhóm quản trị. Cần xác định tài khoản người dùng, tài khoản dịch vụ, khóa, token, vai trò và quan hệ ủy quyền có thể dẫn tới quyền mạnh.
+Inventorying is not just listing members of administrative groups. It requires identifying human accounts, service accounts, keys, tokens, roles, and delegation relationships that can lead to powerful privileges.
 
-Mỗi mục nên có chủ sở hữu, mục đích, môi trường, tài nguyên được tác động, cách xác thực, đường truy cập và thời điểm rà soát. Cũng cần xem quyền gián tiếp: người sửa được pipeline có thể tác động tới workload chạy với quyền sản xuất dù bản thân không có tài khoản quản trị máy chủ.
+Each entry should have an owner, purpose, environment, affected resources, authentication method, access path, and review schedule. Indirect privileges must also be checked: someone who can edit a pipeline can affect workloads running with production permissions even without a server admin account.
 
-IAM cung cấp nhiều dữ liệu về danh tính và nhóm. Hoạt động kiểm kê PAM đối chiếu dữ liệu đó với quyền cục bộ, chính sách của hệ thống đích và cách credential đang được sử dụng.
+IAM provides extensive data on identities and groups. PAM inventory activities cross-check that data against local permissions, target system policies, and how credentials are currently used.
 
-### 5.2. Least privilege và giới hạn nhiệm vụ quản trị
+### 5.2. Least Privilege and Administrative Task Restriction
 
-**Least privilege** nghĩa là chỉ cấp quyền cần thiết để hoàn thành nhiệm vụ trong phạm vi và thời gian phù hợp. Đây là nguyên tắc chung của IAM; PAM áp dụng nó sâu vào hoạt động đặc quyền.
+**Least privilege** means granting only the permissions required to complete a task within an appropriate scope and timeframe. This is a general IAM principle; PAM applies it deeply to privileged operations.
 
-**JEA — Just Enough Administration** nhấn mạnh giới hạn khả năng quản trị vào những thao tác cần thiết. Ví dụ, kỹ thuật viên chỉ được xem tình trạng và khởi động lại một dịch vụ đã định danh, thay vì có shell quản trị toàn bộ máy chủ. Cách thực hiện cụ thể phụ thuộc nền tảng và các khả năng ủy quyền mà nó hỗ trợ.
+**JEA — Just Enough Administration** emphasizes restricting administrative capabilities to essential operations. For example, a technician can only view status and restart a named service, rather than receiving an administrative shell for the entire server. Specific implementation depends on the platform and its supported delegation capabilities.
 
-JIT giải quyết câu hỏi “khi nào, trong bao lâu”; JEA giải quyết câu hỏi “được quản trị đến mức nào”. Một quyền quản trị toàn bộ cấp trong năm phút vẫn có thể quá rộng. Một tập thao tác rất hẹp nhưng tồn tại vô thời hạn vẫn cần được rà soát.
+JIT answers "when, and for how long"; JEA answers "to what extent of administration". Full admin rights granted for five minutes can still be overly broad. A very narrow set of operations existing indefinitely still requires review.
 
-Việc giới hạn câu lệnh cũng phải xét tham số, chương trình con và khả năng thoát sang ngữ cảnh quyền cao hơn. Cho phép một công cụ chạy với quyền quản trị không mặc nhiên có nghĩa mọi cách dùng công cụ đó đều an toàn.
+Command restrictions must also evaluate parameters, child processes, and escape paths into higher-privilege contexts. Allowing a tool to run with administrative rights does not automatically mean every way of using that tool is safe.
 
-### 5.3. Vault và quản lý credential
+### 5.3. Vaults and Credential Management
 
-Vault cung cấp cơ chế lưu giữ, kiểm soát truy xuất và ghi nhận việc sử dụng bí mật. Tùy kiến trúc, người dùng có thể nhận một bí mật trong thời gian giới hạn hoặc truy cập qua thành phần trung gian mà không trực tiếp nhìn thấy bí mật đó.
+A vault provides mechanisms for storing, controlling retrieval of, and logging usage of secrets. Depending on architecture, users may check out a secret for a limited time or access targets through a broker without directly seeing the secret.
 
-Hai mô hình cần phân biệt:
+Two models must be distinguished:
 
-| Mô hình | Cách hoạt động | Điều cần kiểm tra |
+| Model | How It Works | What to Verify |
 |---|---|---|
-| Credential tồn tại lâu dài | Lưu bí mật của tài khoản hiện có, thay định kỳ hoặc theo sự kiện | Đồng bộ thay đổi với hệ thống đích và các bên sử dụng; tránh để bản cũ còn hiệu lực ngoài dự kiến |
-| Credential động hoặc thời hạn ngắn | Cấp credential cho một nhiệm vụ hay workload với phạm vi và thời hạn xác định | Hệ thống đích thực thi phạm vi, hết hạn và thu hồi ra sao; các phiên đã tạo có bị ảnh hưởng không |
+| Long-lived credentials | Stores secrets for existing accounts, rotated periodically or upon events | Synchronize changes with target systems and consumers; avoid leaving old copies unexpectedly valid |
+| Dynamic or short-lived credentials | Issues credentials for a task or workload with defined scope and duration | How target systems enforce scope, expiration, and revocation; whether existing sessions are affected |
 
-Với tài khoản dịch vụ, thay mật khẩu mà không cập nhật ứng dụng có thể gây gián đoạn. Quy trình luân chuyển cần xác định phụ thuộc, thứ tự cập nhật, kiểm tra khả năng kết nối và cách xử lý nếu thay đổi thất bại. Khi nền tảng hỗ trợ, workload identity và credential ngắn hạn có thể giảm nhu cầu phân phối bí mật tĩnh.
+For service accounts, changing a password without updating applications can cause outages. Rotation workflows must identify dependencies, update sequences, connectivity checks, and failure handling. When platforms support it, workload identities and short-lived credentials can reduce the need to distribute static secrets.
 
-Vault không thay thế chính sách phân quyền tại hệ thống đích. Việc che mật khẩu khỏi người sử dụng cũng không ngăn mọi hành vi lạm dụng nếu phiên truy cập vẫn cho phép thao tác quá rộng.
+A vault does not replace authorization policies on the target system. Hiding a password from the user also does not prevent all abuse if the session still allows overly broad operations.
 
-### 5.4. Giám sát phiên và bằng chứng kiểm toán
+### 5.4. Session Monitoring and Audit Evidence
 
-Tùy giao thức và sản phẩm, có thể ghi nhận thời điểm mở phiên, người yêu cầu, tài khoản đích, tài nguyên, câu lệnh hoặc hình ảnh phiên làm việc. Không nên giả định mọi phiên đều có bản ghi đầy đủ mọi thao tác.
+Depending on the protocol and product, systems may record session start time, requester, target account, resource, commands, or session screen recordings. Never assume every session has a complete recording of every operation.
 
-Ví dụ, truy cập qua API, công cụ tự động, tunnel hoặc ứng dụng tương tác có thể tạo ra các loại bằng chứng khác nhau. Cần kết hợp log từ IAM, PAM và hệ thống đích; dùng mã yêu cầu hoặc mã phiên để đối chiếu, cùng cơ chế đồng bộ thời gian phù hợp.
+For example, access via APIs, automation tools, tunnels, or interactive applications may produce different types of evidence. Logs from IAM, PAM, and target systems must be combined, using request IDs or session IDs for correlation alongside proper time synchronization.
 
-Bản ghi có thể chứa dữ liệu nhạy cảm, bí mật hoặc nội dung nghiệp vụ. Cần giới hạn người được xem, bảo vệ tính toàn vẹn và xác định thời hạn lưu theo nhu cầu của tổ chức. Ghi hình phiên không tự động chứng minh hành động là hợp lệ; vẫn cần chính sách, đối chiếu và xử lý cảnh báo.
+Recordings may contain sensitive data, secrets, or business content. Viewing access must be restricted, integrity protected, and retention periods defined per organizational requirements. Session recording does not automatically prove actions are legitimate; policies, correlation, and alert handling remain necessary.
 
-## 6. Ví dụ xuyên suốt: từ truy cập ứng dụng đến bảo trì cơ sở dữ liệu
+## 6. End-to-End Example: From Application Access to Database Maintenance
 
-### 6.1. Bối cảnh
+### 6.1. Context
 
-Một công ty có ứng dụng quản lý đơn hàng và cơ sở dữ liệu sản xuất. Lan là kỹ sư vận hành, có nhiệm vụ làm việc hằng ngày và thỉnh thoảng bảo trì cơ sở dữ liệu.
+A company runs an order management application and a production database. Lan is an operations engineer with daily duties and occasional database maintenance tasks.
 
-Với tác vụ hằng ngày, Lan đăng nhập qua IdP của công ty, dùng MFA và được cấp vai trò xem tình trạng ứng dụng. IAM quản lý danh tính của Lan, nhóm công việc và việc thay đổi quyền khi Lan chuyển vị trí.
+For daily tasks, Lan signs in through the company IdP using MFA and receives a role to view application health. IAM manages Lan's identity, work groups, and permission changes when Lan switches roles.
 
-Một yêu cầu bảo trì cần Lan xem cấu hình kết nối và khởi động lại dịch vụ kết nối dữ liệu trong cửa sổ đã định. Nhiệm vụ này không mặc nhiên đòi quyền đọc toàn bộ dữ liệu khách hàng hoặc thay đổi cấu trúc cơ sở dữ liệu.
+A maintenance request requires Lan to inspect connection configurations and restart the data connection service within a scheduled window. This task does not inherently require reading all customer data or altering database schemas.
 
-### 6.2. Luồng phối hợp IAM và PAM
+### 6.2. IAM and PAM Coordination Flow
 
 ```mermaid
 sequenceDiagram
-    actor Lan as Lan - kỹ sư vận hành
+    actor Lan as Lan - Operations Engineer
     participant IAM as IAM / IdP
-    participant PAM as Kiểm soát đặc quyền
-    participant Target as Hệ thống đích
-    participant Audit as Kho bằng chứng
-    Lan->>IAM: Xác thực bằng danh tính cá nhân
-    IAM-->>Lan: Kết quả xác thực và ngữ cảnh truy cập
-    Lan->>PAM: Yêu cầu quyền cho nhiệm vụ và tài nguyên cụ thể
-    PAM->>PAM: Kiểm tra chính sách, điều kiện, phê duyệt nếu cần
-    PAM->>Target: Kích hoạt quyền hoặc thiết lập đường truy cập giới hạn
-    Lan->>Target: Thực hiện nhiệm vụ qua đường được phép
-    Target-->>Audit: Log hoạt động tại tài nguyên
-    PAM-->>Audit: Bằng chứng yêu cầu, cấp quyền và phiên nếu hỗ trợ
-    PAM->>Target: Thu hồi quyền khi kết thúc hoặc hết hạn
-    PAM->>PAM: Kiểm tra kết quả thu hồi và xử lý lỗi
+    participant PAM as Privileged Control
+    participant Target as Target System
+    participant Audit as Evidence Store
+    Lan->>IAM: Authenticate with personal identity
+    IAM-->>Lan: Authentication result and access context
+    Lan->>PAM: Request access for specific task and resource
+    PAM->>PAM: Check policy, conditions, and approval if needed
+    PAM->>Target: Activate permissions or establish scoped access path
+    Lan->>Target: Perform task through allowed path
+    Target-->>Audit: Resource activity logs
+    PAM-->>Audit: Request, grant, and session evidence if supported
+    PAM->>Target: Revoke permissions upon completion or expiration
+    PAM->>PAM: Verify revocation outcome and handle errors
 ```
 
-Sơ đồ mô tả luồng logic; không quy định mọi kết nối đều phải đi qua proxy. Một triển khai có thể cấp vai trò tạm thời ngay trên hệ thống đích, triển khai khác trung chuyển phiên. Điều kiện bắt buộc là chính sách phải được thực thi trên đường truy cập thực sự được sử dụng.
+The diagram illustrates the logical flow; it does not prescribe that every connection must pass through a proxy. One implementation may activate a temporary role directly on the target system, while another brokers the session. The mandatory requirement is that policy is enforced on the actual access path used.
 
-Các bước cụ thể:
+Specific steps:
 
-1. **Xác định người yêu cầu:** Lan dùng danh tính cá nhân còn hoạt động; hệ thống đánh giá điều kiện xác thực và thiết bị theo chính sách.
-2. **Xác định nhiệm vụ:** yêu cầu ghi rõ hệ thống, môi trường, thao tác, lý do và khoảng thời gian. Vai trò đủ điều kiện yêu cầu chưa đồng nghĩa quyền đã có hiệu lực.
-3. **Đánh giá trước khi cấp:** kiểm tra quyền phù hợp nhiệm vụ, xung đột trách nhiệm và phê duyệt nếu mức rủi ro yêu cầu. Có thể tự động cấp các nhiệm vụ đã chuẩn hóa và đáp ứng điều kiện.
-4. **Thực thi quyền hẹp:** chỉ cho phép xem cấu hình cần thiết và khởi động lại dịch vụ được chỉ định. Nếu nền tảng không thực thi được mức hẹp này, cần đánh giá lại phương án và phần rủi ro còn lại.
-5. **Ghi nhận hoạt động:** liên kết yêu cầu với danh tính, vai trò hoặc credential được dùng, tài nguyên đích, thời gian và kết quả tác vụ.
-6. **Kết thúc quyền:** thu hồi quyền được kích hoạt; xác định riêng cách xử lý phiên, token hoặc credential đã phát hành và kiểm tra kết quả.
+1. **Identify the requester:** Lan uses an active personal identity; the system evaluates authentication and device conditions per policy.
+2. **Define the task:** the request specifies the system, environment, operations, reason, and duration. Being eligible to request does not mean permissions are active yet.
+3. **Evaluate before granting:** verify task-permission alignment, separation of duties, and approval if risk level requires it. Standardized tasks meeting conditions may be auto-approved.
+4. **Enforce narrow permissions:** permit only viewing required configurations and restarting the designated service. If the platform cannot enforce this granularity, re-evaluate the approach and residual risk.
+5. **Record activity:** link the request with the identity, role or credential used, target resource, timestamps, and task outcome.
+6. **Terminate permissions:** revoke activated permissions; separately define how issued sessions, tokens, or credentials are handled and verify the result.
 
-### 6.3. Một mẫu yêu cầu quyền dễ kiểm tra
+### 6.3. An Auditable Access Request Sample
 
-Ví dụ dưới đây là dữ liệu minh họa, không phải cú pháp cấu hình của sản phẩm và không thể tự thực thi kiểm soát:
+The example below is illustrative data, not product configuration syntax, and cannot enforce controls by itself:
 
 ```yaml
 request_id: CHG-2026-042
@@ -210,95 +210,95 @@ evidence:
   - revocation_result
 ```
 
-Mẫu này làm rõ chủ thể, tài nguyên, hành động, thời gian và bằng chứng cần có. Người triển khai còn phải ánh xạ từng hành động sang quyền thật của hệ thống đích. Trường `requested_duration_minutes` chỉ thể hiện yêu cầu; nó không đảm bảo phiên tự đóng sau 30 phút nếu nền tảng chưa có cơ chế thực thi tương ứng.
+This sample clarifies the principal, resource, actions, duration, and required evidence. Implementers must still map each action to real permissions on the target system. The `requested_duration_minutes` field only states the request; it does not guarantee a session closes after 30 minutes unless the platform enforces it.
 
-### 6.4. Bằng chứng cần đủ để nối các sự kiện
+### 6.4. Evidence Sufficient to Connect Events
 
-| Thời điểm | Bằng chứng hữu ích | Mục đích |
+| Stage | Useful Evidence | Purpose |
 |---|---|---|
-| Trước khi cấp | Danh tính, điều kiện xác thực, nội dung yêu cầu, quyết định chính sách | Giải thích vì sao người này được nhận quyền |
-| Khi kích hoạt | Vai trò hoặc tài khoản đích, tài nguyên, thời điểm bắt đầu, thời hạn | Xác định quyền thực tế đã được mở |
-| Khi sử dụng | Log hệ thống đích, mã phiên, thao tác hoặc kết quả theo khả năng hỗ trợ | Đối chiếu việc sử dụng với nhiệm vụ |
-| Khi kết thúc | Kết quả thu hồi, trạng thái phiên và credential liên quan | Chứng minh quyền không còn tồn tại ngoài thời gian dự kiến |
+| Pre-grant | Identity, authentication conditions, request content, policy decision | Explains why this person was granted access |
+| Activation | Target role or account, resource, start time, expiration | Identifies the permissions actually opened |
+| Usage | Target system logs, session ID, operations or outcomes as supported | Correlates usage with the task |
+| Termination | Revocation result, status of related sessions and credentials | Proves permissions no longer persist beyond expected time |
 
-Một log “đã gửi yêu cầu thu hồi” chỉ cho thấy hệ thống đã khởi động thao tác. Nó chưa đủ chứng minh hệ thống đích đã thu hồi thành công.
+A log stating "revocation request sent" only shows the system initiated the operation. It does not prove the target system successfully revoked access.
 
-## 7. PAM cho tài khoản dịch vụ và workload
+## 7. PAM for Service Accounts and Workloads
 
-PAM không chỉ dành cho người mở SSH hoặc màn hình quản trị. Ứng dụng, pipeline triển khai và công cụ sao lưu có thể giữ những quyền mạnh nhất trong môi trường.
+PAM is not solely for humans opening SSH or admin consoles. Applications, deployment pipelines, and backup tools may hold the strongest permissions in an environment.
 
-Với người dùng, luồng thường có thể yêu cầu MFA hoặc phê duyệt tương tác. Với workload chạy tự động, cần xác thực bằng danh tính máy hoặc workload phù hợp; không thể áp nguyên xi thao tác nhập mã của con người cho mỗi lần chạy.
+For humans, flows can often require MFA or interactive approval. For automated workloads, appropriate machine or workload identity authentication is required; human code-entry steps cannot be copied directly to every run.
 
-Ví dụ một pipeline cần triển khai ứng dụng lên môi trường sản xuất:
+Example of a pipeline needing to deploy an application to production:
 
-- IAM quản lý danh tính workload và quan hệ tin cậy để pipeline được xác thực.
-- Chính sách quyền giới hạn pipeline vào ứng dụng và môi trường được giao; người sửa pipeline hoặc quan hệ tin cậy cũng phải được kiểm soát.
-- Cơ chế quản lý đặc quyền cấp credential hoặc vai trò ngắn hạn nếu hệ thống hỗ trợ, tránh nhúng khóa quản trị dùng lâu dài vào mã nguồn.
-- Log liên kết lần chạy, danh tính workload, credential hoặc vai trò được cấp và thay đổi tại môi trường đích.
-- Khi workload ngừng hoạt động hoặc bị nghi xâm nhập, phải thu hồi quan hệ tin cậy, quyền và credential có liên quan theo khả năng của nền tảng.
+- IAM manages the workload identity and trust relationships so the pipeline authenticates.
+- Permission policies restrict the pipeline to its assigned application and environment; who can edit the pipeline or trust relationship must also be controlled.
+- Privileged management mechanisms issue short-lived credentials or roles if supported, avoiding embedding long-lived admin keys in source code.
+- Logs link the run, workload identity, issued credentials or roles, and changes at the target environment.
+- When the workload is decommissioned or suspected of compromise, related trust relationships, permissions, and credentials must be revoked according to platform capabilities.
 
-Một người được quyền chỉnh pipeline có thể gián tiếp sử dụng quyền triển khai của pipeline. Kiểm kê và phân quyền phải nhìn cả chuỗi ủy quyền đó, thay vì chỉ kiểm tra tài khoản tương tác.
+Someone permitted to edit a pipeline can indirectly exercise the pipeline's deployment privileges. Inventory and authorization must examine that entire delegation chain rather than inspecting only interactive accounts.
 
-## 8. Thu hồi quyền, sự cố và truy cập khẩn cấp
+## 8. Revocation, Incidents, and Emergency Access
 
-### 8.1. Vô hiệu hóa danh tính chưa chắc kết thúc mọi quyền đã cấp
+### 8.1. Disabling an Identity May Not End All Granted Access
 
-Khi nhân viên nghỉ việc, IAM có thể vô hiệu hóa tài khoản và bỏ các nhóm. Nếu trước đó người này đã có phiên quản trị, token độc lập hoặc bản sao khóa riêng, cần xác định từng cơ chế còn hiệu lực bao lâu và hệ thống nào có thể thu hồi.
+When an employee leaves, IAM can disable the account and remove groups. If that person previously held active admin sessions, independent tokens, or private key copies, it is necessary to determine how long each mechanism remains valid and which system can revoke it.
 
-Quy trình phối hợp phải xét các lớp:
+A coordinated workflow must check these layers:
 
-- Danh tính nguồn và khả năng đăng nhập mới.
-- Vai trò hoặc nhóm tại hệ thống đích.
-- Phiên đang hoạt động và token đã phát hành.
-- Credential tĩnh mà chủ thể từng biết hoặc có thể đã sao chép.
-- Quyền gián tiếp qua tài khoản dịch vụ, pipeline hoặc quan hệ ủy quyền.
+- Source identity and ability to initiate new logins.
+- Roles or groups at target systems.
+- Active sessions and issued tokens.
+- Static credentials the principal knew or may have copied.
+- Indirect privileges via service accounts, pipelines, or delegation relationships.
 
-Trong ứng phó sự cố, khóa tài khoản, kết thúc phiên, thu hồi token và thay credential là các hành động khác nhau. Chọn hành động dựa trên bằng chứng và khả năng kỹ thuật; không coi một thao tác trên IdP là xác nhận hoàn tất mọi lớp thu hồi.
+In incident response, locking an account, terminating sessions, revoking tokens, and rotating credentials are distinct actions. Choose actions based on evidence and technical capability; do not treat a single action on the IdP as confirmation that all revocation layers are complete.
 
-### 8.2. Truy cập khẩn cấp vẫn cần danh tính và bằng chứng
+### 8.2. Emergency Access Still Needs Identity and Evidence
 
-Một quy trình phụ thuộc hoàn toàn vào IdP hoặc cổng PAM có thể không sử dụng được khi chính các thành phần đó gặp sự cố. Tổ chức cần thiết kế đường truy cập khẩn cấp — thường gọi là break-glass — cho những tình huống được xác định trước.
+A workflow wholly dependent on the IdP or PAM gateway may become unusable when those exact components fail. Organizations need an emergency access path—commonly called break-glass—for predefined scenarios.
 
-Đường khẩn cấp phải có phạm vi tối thiểu đủ khôi phục hoạt động, cách bảo quản credential, người chịu trách nhiệm và cơ chế ghi nhận hoặc thông báo khi sử dụng. Cần kiểm thử khả năng truy cập theo kịch bản mất phụ thuộc, rồi đối chiếu hoạt động và xử lý credential sau khi dùng.
+The emergency path must have minimum scope sufficient to restore operations, credential storage methods, accountable owners, and recording or alerting mechanisms when used. Access capability should be tested under dependency-failure scenarios, followed by activity correlation and credential handling after use.
 
-Không nên biến đường khẩn cấp thành tài khoản quản trị dùng hằng ngày. Đồng thời, việc yêu cầu phê duyệt qua một dịch vụ đang hỏng có thể làm quy trình khẩn cấp không thực hiện được. Kiến trúc cần cân bằng khả năng khôi phục với kiểm soát và bằng chứng phù hợp.
+Do not turn the emergency path into a daily administrative account. Simultaneously, requiring approval through a broken service can render emergency workflows unusable. Architecture must balance recovery capability with appropriate controls and evidence.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Confusions
 
-| Nhầm lẫn | Cách hiểu đúng | Hệ quả khi thiết kế |
+| Confusion | Accurate Understanding | Design Consequence |
 |---|---|---|
-| Có SSO và MFA là đã kiểm soát đủ quyền quản trị | Xác thực mạnh cần đi cùng quyền phù hợp và kiểm soát sử dụng | Kiểm tra quyền tại tài nguyên, thời hạn và đường truy cập |
-| IAM quản lý người dùng thường, PAM quản lý tất cả admin | IAM bao quát danh tính và quyền; PAM chuyên sâu cho đặc quyền | Xác định rõ trách nhiệm và tích hợp hai lớp |
-| Mọi tài khoản quản trị đều cần toàn quyền | Nhiệm vụ quản trị khác nhau cần tập quyền khác nhau | Tách vai trò theo tài nguyên và hành động |
-| Có vault là đã hoàn tất PAM | Vault xử lý một phần bài toán credential | Bổ sung kiểm kê, cấp quyền, thực thi, giám sát và thu hồi |
-| Quyền hết hạn thì mọi phiên đều dừng | Phiên, token và quyền tại đích có cơ chế hiệu lực khác nhau | Xác định và kiểm tra từng lớp kết thúc truy cập |
-| Ghi hình phiên là thấy mọi thao tác | Mức quan sát phụ thuộc giao thức và đường truy cập | Kết hợp bằng chứng của PAM với log hệ thống đích |
-| Có phê duyệt là đủ an toàn | Phê duyệt có thể chấp thuận một quyền quá rộng | Chuẩn hóa yêu cầu và giới hạn quyền ngay tại điểm thực thi |
-| Đưa mọi truy cập qua PAM là mục tiêu cuối cùng | Mức kiểm soát phải phù hợp đặc quyền và rủi ro | Ưu tiên các đường quyền mạnh và duy trì quy trình khả dụng |
+| Having SSO and MFA means admin rights are fully controlled | Strong authentication must accompany proper permissions and usage controls | Check permissions on resources, duration, and access paths |
+| IAM manages normal users; PAM manages all admins | IAM spans identities and access; PAM specializes in privileges | Clearly define responsibilities and integrate both layers |
+| Every admin account needs full permissions | Different administrative tasks require different permission sets | Separate roles by resource and action |
+| Having a vault means PAM is complete | Vaults solve part of the credential problem | Add inventory, authorization, enforcement, monitoring, and revocation |
+| When permissions expire, all sessions stop | Sessions, tokens, and target permissions have different validity mechanisms | Define and test each layer of access termination |
+| Session recording captures every action | Visibility depends on protocol and access path | Combine PAM evidence with target system logs |
+| Having approval is secure enough | Approvals might still authorize overly broad permissions | Standardize requests and enforce limits at execution points |
+| Routing all access through PAM is the end goal | Control depth must fit privilege and risk | Prioritize powerful paths and maintain usable workflows |
 
-PAM cũng không thay thế bảo mật thiết bị đầu cuối, vá lỗi, bảo vệ mạng hay sao lưu. Thiết bị quản trị bị chiếm có thể lạm dụng phiên hợp lệ; lỗ hổng tại máy chủ có thể tạo ra đường nâng quyền khác với luồng cấp quyền đã thiết kế.
+PAM also does not replace endpoint security, patching, network protection, or backups. A compromised admin workstation can abuse a valid session; a server vulnerability can create an escalation path bypassing the designed authorization flow.
 
-## 10. Cách phân chia trách nhiệm khi triển khai
+## 10. How to Divide Responsibilities During Implementation
 
-Để phối hợp hiệu quả, cần thống nhất ai sở hữu từng quyết định và ai xử lý khi kiểm soát không hoạt động. Bảng sau là một cách phân chia tham khảo; mô hình tổ chức có thể khác nhưng trách nhiệm phải được chỉ định rõ.
+To coordinate effectively, agree on who owns each decision and who handles failures when controls break down. The table below is a reference division; organizational models may vary, but accountability must be explicitly assigned.
 
-| Công việc | Vai trò thường chịu trách nhiệm chính | Phần phối hợp cần có |
+| Task | Typically Primary Responsible Role | Required Coordination |
 |---|---|---|
-| Xác nhận danh tính và trạng thái làm việc | Nhóm IAM cùng chủ nguồn danh tính | Truyền thay đổi vòng đời sang các hệ thống nhận quyền |
-| Xác định quyền cần cho nhiệm vụ | Chủ hệ thống và chủ nghiệp vụ | Nhóm IAM/PAM ánh xạ sang chính sách thực thi |
-| Kiểm kê tài khoản và đường truy cập đặc quyền | Nhóm PAM cùng đội vận hành | Đối chiếu quyền trong IAM, quyền cục bộ và workload |
-| Quản lý credential và luân chuyển | Chủ dịch vụ cùng nhóm quản lý bí mật/PAM | Cập nhật phụ thuộc, kiểm tra vận hành và xử lý lỗi |
-| Giám sát, điều tra hoạt động đặc quyền | Đội an ninh cùng chủ hệ thống | Liên kết log IAM, PAM và hệ thống đích |
-| Kiểm tra thu hồi và truy cập khẩn cấp | Chủ kiểm soát cùng đội vận hành | Kiểm thử trên cơ chế thực tế và lưu bằng chứng kết quả |
+| Confirm identity and employment status | IAM team with identity source owners | Propagate lifecycle changes to downstream permission systems |
+| Define permissions needed for tasks | System owners and business owners | IAM/PAM team translates into enforceable policies |
+| Inventory privileged accounts and access paths | PAM team with operations teams | Reconcile IAM permissions, local permissions, and workloads |
+| Manage credentials and rotation | Service owners with secrets/PAM team | Update dependencies, test operations, and handle errors |
+| Monitor and investigate privileged activity | Security team with system owners | Correlate IAM, PAM, and target system logs |
+| Test revocation and emergency access | Control owners with operations teams | Test on actual mechanisms and retain outcome evidence |
 
-Một lộ trình thực tế bắt đầu bằng kiểm kê các quyền có tác động lớn và đường truy cập của chúng. Sau đó giảm tài khoản dùng chung, thu hẹp quyền, quản lý credential, bổ sung cấp quyền tạm thời và kiểm tra khả năng thu hồi. Mỗi bước cần xét ảnh hưởng tới ứng dụng và công việc vận hành.
+A practical roadmap starts by inventorying high-impact permissions and their access paths. Then reduce shared accounts, narrow permissions, manage credentials, add temporary elevation, and verify revocation capabilities. Each step must evaluate impacts on applications and operational work.
 
-Có thể theo dõi tiến độ bằng tỷ lệ tài khoản đặc quyền có chủ sở hữu, phạm vi quyền thường trực, mức bao phủ của đường truy cập được kiểm soát, kết quả luân chuyển credential và kết quả thu hồi tại hệ thống đích. Mỗi chỉ số cần có mẫu số rõ ràng từ kiểm kê; một tỷ lệ cao trên danh sách thiếu vẫn có thể bỏ sót đường quyền quan trọng.
+Progress can be tracked via the percentage of privileged accounts with owners, scope of standing privileges, coverage of controlled access paths, credential rotation results, and target system revocation outcomes. Every metric needs a clear denominator from the inventory; a high percentage on an incomplete list can still miss critical privilege paths.
 
-Ví dụ, “100% tài khoản trong vault đã luân chuyển thành công” không cho biết các tài khoản đặc quyền chưa được đưa vào vault đang được bảo vệ thế nào. Tương tự, số phiên được ghi nhận không phản ánh các kết nối trực tiếp nằm ngoài đường giám sát.
+For example, "100% of accounts in the vault rotated successfully" says nothing about how privileged accounts outside the vault are protected. Similarly, the count of recorded sessions does not reflect direct connections bypassing monitoring paths.
 
-## 11. Ghi nhớ cốt lõi
+## 11. Core Takeaways
 
-IAM tạo nền tảng để biết chủ thể là ai, có quyền gì và quản lý quyền xuyên suốt vòng đời. PAM tập trung vào quyền có khả năng gây tác động lớn, với các kiểm soát về phạm vi, thời gian, credential, hoạt động sử dụng và bằng chứng.
+IAM establishes the foundation to know who a principal is, what permissions they hold, and how access is managed throughout the lifecycle. PAM focuses on permissions capable of major impact, adding controls over scope, time, credentials, usage activity, and evidence.
 
-Một thiết kế phối hợp tốt phải nối được chuỗi: **danh tính → nhiệm vụ → quyết định cấp quyền → quyền thực tế tại tài nguyên → hoạt động → thu hồi và bằng chứng**. Nếu chuỗi này còn đường truy cập ngoài kiểm soát, quyền quá rộng hoặc kết quả thu hồi chưa được xác nhận, việc có cả IAM lẫn PAM chưa đủ để kết luận đặc quyền đã được quản lý hiệu quả.
+A well-coordinated design must connect the chain: **identity → task → access decision → effective permissions at the resource → activity → revocation and evidence**. If this chain still leaves uncontrolled access paths, overly broad permissions, or unverified revocation outcomes, having both IAM and PAM is not enough to conclude that privileges are effectively managed.

@@ -1,287 +1,287 @@
 # Identity proofing confidence
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-Trong chương **Identity Proofing** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, bài này giải thích cách đánh giá **mức tin cậy của kết quả chứng minh danh tính** trước khi sử dụng nó trong khôi phục tài khoản.
+In the **Identity Proofing** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, this lesson explains how to evaluate **the confidence of an identity proofing outcome** before using it in account recovery.
 
-Module đề cập việc mất mật khẩu, MFA, passkey hoặc thiết bị xác thực, kết hợp đánh giá rủi ro, token dùng một lần, xác minh danh tính, chống lạm dụng và kiểm soát session. Khi người dùng không còn phương thức xác thực thông thường, hệ thống có thể phải xem xét những bằng chứng khác. Câu hỏi trung tâm là: **những bằng chứng này đủ hỗ trợ kết luận nào, còn thiếu điều gì và cho phép bước tiếp theo nào?**
+The module addresses losing a password, MFA, passkey, or authentication device, combining risk assessment, single-use tokens, identity verification, anti-abuse, and session control. When a user no longer has normal authentication methods, the system may have to examine other evidence. The central question is: **which conclusions does this evidence support, what is still missing, and which next step does it permit?**
 
-Ví dụ xuyên suốt: Lan mất điện thoại và khóa bảo mật, muốn khôi phục một tài khoản từng được chứng minh danh tính. Lan gửi giấy tờ và thực hiện bước xác minh từ xa. Một dịch vụ trả kết quả so khớp khuôn mặt cao. Backend vẫn cần xác định giấy tờ có đáng tin không, người tham gia có gắn với giấy tờ không, danh tính đó có đúng danh tính đã gắn với tài khoản cũ không và quy trình có dấu hiệu bị can thiệp không.
+Running example: Lan loses her phone and security key and wants to recover an account that previously underwent identity proofing. Lan submits a document and performs remote verification. A service returns a high face-matching result. The backend still needs to determine whether the document is trustworthy, whether the participant is bound to the document, whether that identity matches the one bound to the old account, and whether the process shows signs of tampering.
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader will be able to:
 
-- Tách kết luận về danh tính khỏi kết luận về quyền sở hữu tài khoản và quyền thực hiện thao tác.
-- Đánh giá chất lượng, nguồn gốc, tính độc lập, độ mới và giới hạn của bằng chứng.
-- Tránh diễn giải điểm số của nhà cung cấp thành xác suất đúng người.
-- Thiết kế quyết định có điều kiện bắt buộc, nhánh chưa đủ bằng chứng và cơ chế xét duyệt.
-- Ghi nhận kết quả có thể giải thích, kiểm tra lại và giới hạn phạm vi sử dụng.
+- Separate conclusions about identity from conclusions about account ownership and action authorization.
+- Evaluate quality, provenance, independence, freshness, and limitations of evidence.
+- Avoid interpreting provider scores as the probability of the right person.
+- Design decisions with mandatory conditions, insufficient-evidence branches, and review mechanisms.
+- Record results that are explainable, auditable, and scoped in usage.
 
-Các schema, trạng thái và mã giả trong bài là mô hình thiết kế minh họa, không phải một chứng nhận tuân thủ tiêu chuẩn hay mô tả hệ thống đã được kiểm thử.
+The schemas, statuses, and pseudocode in this lesson are illustrative design models, not a certification of standard compliance or a description of a tested system.
 
-## 2. Confidence phải gắn với một mệnh đề cụ thể
+## 2. Confidence must be bound to a specific claim
 
-“Độ tin cậy cao” không có ý nghĩa đầy đủ nếu thiếu đối tượng của kết luận. Trong khôi phục tài khoản, cần phân biệt ít nhất các mệnh đề sau:
+“High confidence” lacks full meaning without the subject of the conclusion. In account recovery, at least the following claims must be distinguished:
 
-| Mệnh đề | Bằng chứng có thể hỗ trợ | Kết luận chưa được phép suy ra |
+| Claim | Evidence that can support it | Conclusion not yet permitted to infer |
 | --- | --- | --- |
-| Danh tính được khai có tồn tại trong phạm vi cần phân biệt | Thuộc tính và bằng chứng được kiểm tra với nguồn phù hợp | Người đang gửi yêu cầu chính là người đó |
-| Bằng chứng danh tính là xác thực và còn giá trị cho mục đích kiểm tra | Chữ ký, đặc tính bảo an, dữ liệu từ bên phát hành | Người nộp có quyền sử dụng bằng chứng |
-| Người tham gia gắn với danh tính đã xác thực | Phương thức verification phù hợp | Danh tính ấy sở hữu tài khoản đích |
-| Danh tính này gắn với tài khoản từ trước | Hồ sơ liên kết được xác lập trước sự cố và có nguồn gốc đáng tin | Mọi thay đổi tài khoản đều được phép |
-| Quy trình hiện tại chưa bị thay thế hoặc can thiệp đã biết | Ràng buộc phiên thu thập, kiểm tra tính toàn vẹn, kết quả xác minh đáng tin | Không còn mọi rủi ro gian lận |
-| Bằng chứng đủ cho bước khôi phục được yêu cầu | Policy xem xét toàn bộ điều kiện và ngữ cảnh | Tự động có session đầy đủ hoặc quyền xóa mọi MFA |
+| Claimed identity exists within the required resolution scope | Attributes and evidence checked against appropriate sources | The person sending the request is that individual |
+| Identity evidence is authentic and valid for verification purposes | Signatures, security features, data from the issuing party | The submitter is authorized to use the evidence |
+| Participant is bound to the validated identity | Appropriate verification method | That identity owns the target account |
+| This identity was previously bound to the account | Linkage record established pre-incident with trusted provenance | All account changes are permitted |
+| Current process has not been substituted or tampered with as known | Capture session binding, integrity checks, trusted verification outcomes | Zero fraud risk remains |
+| Evidence suffices for the requested recovery step | Policy evaluating all conditions and context | Automatically granted a full session or right to remove all MFA |
 
-Một giấy tờ thật có thể bị đánh cắp. Người thật có thể nộp giấy tờ thật của chính mình để xin lấy tài khoản của người khác. Một khuôn mặt khớp có thể được thu thập trong ngữ cảnh không liên quan rồi bị phát lại.
+A genuine document can be stolen. A real person can submit their own genuine document to request someone else's account. A matching face can be captured in an unrelated context and replayed.
 
-Vì vậy, kết quả nên được diễn đạt như:
+Therefore, the result should be phrased like:
 
-> Bằng chứng hiện có đáp ứng các điều kiện đã định cho việc tiếp tục bước gắn lại một phương thức xác thực của tài khoản A trong hồ sơ khôi phục R, cho đến thời điểm T, nếu ngữ cảnh bảo mật không thay đổi.
+> Available evidence satisfies the defined conditions to proceed with rebinding an authentication method for account A in recovery case R, until time T, provided the security context has not changed.
 
-Cách diễn đạt này nêu rõ mệnh đề, phạm vi và giới hạn. Nó không đồng nghĩa “chắc chắn đây là chủ tài khoản trong mọi hoàn cảnh”.
+This phrasing states the claim, scope, and limits. It is not synonymous with “this is definitely the account owner in all circumstances”.
 
-## 3. Phân biệt identity proofing, IAL, AAL và rủi ro
+## 3. Distinguishing identity proofing, IAL, AAL, and risk
 
-### 3.1. Những công việc khác nhau trong proofing
+### 3.1. Distinct tasks in proofing
 
-NIST mô tả identity resolution, validation và verification: phân biệt danh tính trong tập người dùng; kiểm tra bằng chứng, thuộc tính; rồi xác lập người tham gia gắn với danh tính đó. [Nguồn: NIST SP 800-63A-4 — Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/).
+NIST describes identity resolution, validation, and verification: distinguishing an identity within a user population; checking evidence and attributes; and establishing that the participant is bound to that identity. [Source: NIST SP 800-63A-4 — Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/).
 
-Áp dụng vào ví dụ của Lan:
+Applied to Lan's example:
 
-- Họ tên và ngày sinh hỗ trợ tìm hồ sơ, nhưng có thể không đủ để phân biệt người trùng thông tin.
-- Dữ liệu trên giấy tờ đọc được không tự chứng minh giấy tờ là thật.
-- Giấy tờ xác thực không tự chứng minh người đang nộp là người được cấp.
-- Verification thành công vẫn cần liên kết với đúng tài khoản lịch sử.
+- Full name and date of birth assist record lookup, yet may be insufficient to distinguish people sharing details.
+- Readable data on a document does not prove the document is genuine.
+- An authentic document does not prove the submitter is the person to whom it was issued.
+- Successful verification still requires linking to the right historical account.
 
-Các bước này có thể sử dụng nhiều công nghệ hoặc nhân sự khác nhau. Kết quả của một bước không thay thế kết quả còn thiếu của bước khác.
+These steps may use various technologies or personnel. A result from one step does not replace a missing result from another.
 
-### 3.2. Mức bảo đảm không phải điểm phần trăm
+### 3.2. Assurance level is not a percentage score
 
-**Identity Assurance Level — IAL** mô tả mức bảo đảm của quy trình chứng minh danh tính. **Authentication Assurance Level — AAL** liên quan đến quy trình xác thực bằng authenticator. Hai trục trả lời các câu hỏi khác nhau.
+**Identity Assurance Level — IAL** describes the assurance level of the identity proofing process. **Authentication Assurance Level — AAL** relates to the authentication process using authenticators. The two axes answer different questions.
 
-Một tài khoản dùng phương thức xác thực mạnh chưa chắc đã được liên kết với danh tính ngoài đời. Ngược lại, một người đã được chứng minh danh tính chưa chắc đang có phiên xác thực đáp ứng yêu cầu thao tác nhạy cảm.
+An account using strong authentication methods is not necessarily linked to a real-world identity. Conversely, a proofed individual does not necessarily hold an authentication session meeting the requirements of a sensitive action.
 
-Trong SP 800-63A-4, “không identity proofing” được tách khỏi IAL1. IAL1 có yêu cầu kiểm tra danh tính; IAL2 tăng yêu cầu bằng chứng và xác minh; IAL3 bổ sung các điều kiện nghiêm ngặt hơn, gồm proofing có nhân sự tham gia tại địa điểm được kiểm soát và sinh trắc học. Không mang cách hiểu IAL1 của bản 3 sang bản 4. [Nguồn: NIST — Introduction, Identity Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63a/introduction/).
+In SP 800-63A-4, “no identity proofing” is separated from IAL1. IAL1 carries identity-checking requirements; IAL2 raises evidence and verification requirements; IAL3 adds stricter conditions, including attended proofing at a controlled location and biometrics. Do not carry over the Revision 3 understanding of IAL1 into Revision 4. [Source: NIST — Introduction, Identity Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63a/introduction/).
 
-Một nhãn nội bộ như `HIGH_CONFIDENCE` không tự tương đương IAL2. Muốn tuyên bố đạt một IAL cần đối chiếu toàn bộ yêu cầu liên quan, không chỉ điểm khuôn mặt hoặc số lượng giấy tờ.
+An internal label such as `HIGH_CONFIDENCE` does not automatically equal IAL2. Claiming an IAL requires checking all relevant requirements, not just a face score or document count.
 
-### 3.3. Confidence và fraud risk không phải cùng một biến
+### 3.3. Confidence and fraud risk are not the same variable
 
-Một assessment có thể đủ bằng chứng về danh tính nhưng vẫn có rủi ro bị cưỡng ép hoặc chuyển quyền truy cập cho kẻ khác. Một request đến từ mạng quen thuộc có thể ít bất thường hơn nhưng vẫn thiếu bằng chứng danh tính.
+An assessment may have sufficient identity evidence while still carrying risks of coercion or handing access to someone else. A request from a familiar network may appear less anomalous yet still lack identity evidence.
 
-Nên giữ riêng:
+Keep them separate:
 
 ```text
-proofingFindings     Bằng chứng hỗ trợ những mệnh đề nào?
-accountLinkFindings  Danh tính liên quan thế nào đến tài khoản đích?
-fraudFindings        Có dấu hiệu tấn công hoặc bất thường nào?
-recoveryDecision     Được phép làm bước nào theo policy hiện tại?
+proofingFindings     Which claims does the evidence support?
+accountLinkFindings  How does the identity relate to the target account?
+fraudFindings        Are there attack or anomaly indicators?
+recoveryDecision     Which step is permitted under current policy?
 ```
 
-Không lấy một điểm rủi ro thấp để bù cho bằng chứng bắt buộc chưa có. Không lấy proofing mạnh làm lý do bỏ qua dấu hiệu chiếm đoạt đang được xác nhận.
+Do not use a low risk score to compensate for missing mandatory evidence. Do not use strong proofing as a reason to ignore confirmed takeover indicators.
 
-## 4. Liên kết danh tính với tài khoản là điều kiện riêng
+## 4. Identity linkage to the account is a separate condition
 
-Đây là chỗ dễ nhầm nhất trong account recovery. Việc chứng minh một người là Nguyễn Thị Lan không tự chứng minh họ sở hữu một tài khoản có tên hiển thị “Lan”.
+This is the easiest point to confuse in account recovery. Proving someone is Nguyen Thi Lan does not prove they own an account with the display name “Lan”.
 
-Liên kết với tài khoản cần dựa trên quan hệ đã được xác lập theo quy trình đáng tin trước đó, chẳng hạn hồ sơ identity proofing ban đầu gắn với subscriber account, định danh nội bộ hoặc dấu vết quản lý thay đổi đã được bảo vệ.
+Account linkage must rely on a relationship established through a prior trusted process, such as an initial identity proofing record bound to the subscriber account, an internal identifier, or protected change-management trails.
 
-Không dùng các yếu tố sau làm liên kết quyết định một cách đơn lẻ:
+Do not use the following factors alone as decisive linkage:
 
-- Họ tên hoặc ảnh đại diện mà người dùng tự nhập.
-- Email do người yêu cầu vừa khai báo.
-- Số điện thoại vừa được đổi trong thời gian nghi ngờ tài khoản bị chiếm.
-- Thông tin hồ sơ công khai hoặc câu trả lời có thể tìm được trên mạng.
-- Một tài liệu mới chỉ khớp tên hiển thị của tài khoản.
+- Self-entered full name or profile picture.
+- An email just declared by the requester.
+- A phone number recently changed during the suspected account compromise window.
+- Public profile information or answers searchable online.
+- A new document matching only the account's display name.
 
-Trong phạm vi NIST SP 800-63B-4, repeated identity proofing áp dụng khi tài khoản đã được identity-proofed, và cần xác nhận danh tính nhất quán với tài khoản đã thiết lập. Với tài khoản chưa qua proofing, không có cơ sở để dùng reproofing như thể đã tồn tại liên kết đó. [Nguồn: NIST — Account Recovery và Repeated Identity Proofing](https://pages.nist.gov/800-63-4/sp800-63b/events/).
+Within NIST SP 800-63B-4, repeated identity proofing applies when the account has already been identity-proofed, requiring confirmation that the identity is consistent with the established account. For accounts without prior proofing, there is no basis to use reproofing as if that link already existed. [Source: NIST — Account Recovery and Repeated Identity Proofing](https://pages.nist.gov/800-63-4/sp800-63b/events/).
 
-Điều này đặc biệt quan trọng với tài khoản bút danh. Bắt một người gửi căn cước lần đầu có thể thu thập thêm dữ liệu nhạy cảm nhưng vẫn không chứng minh căn cước ấy liên quan đến tài khoản.
+This is especially important for pseudonymous accounts. Forcing someone to submit a national ID card for the first time may collect more sensitive data without proving the card relates to the account.
 
-Với loại tài khoản đó, hệ thống cần các phương thức khôi phục đã được thiết kế phù hợp, như recovery code hoặc quan hệ khôi phục được thiết lập trước, theo policy áp dụng. Bằng chứng ngoài đời chỉ hữu ích khi hệ thống có cách nối nó với tài khoản một cách đáng tin.
+For such accounts, the system needs appropriately designed recovery methods, such as recovery codes or pre-established recovery relationships, per applicable policy. Real-world evidence is only useful when the system has a trustworthy way to connect it to the account.
 
-Nếu dữ liệu lịch sử có mâu thuẫn, không tự ghi đè hồ sơ cũ bằng thông tin mới để làm cho hai bên khớp nhau. Phải xác định mâu thuẫn đến từ cập nhật hợp lệ, lỗi dữ liệu hay sự kiện xâm phạm, rồi giải quyết theo quy trình.
+If historical data conflicts, do not overwrite the old record with new data to force a match. Determine whether the conflict stems from a legitimate update, data error, or compromise event, and resolve it per workflow.
 
-## 5. Đánh giá từng bằng chứng thay vì chỉ giữ một điểm tổng
+## 5. Evaluating each piece of evidence instead of keeping only a total score
 
-Một evidence assessment nên mô tả ít nhất:
+An evidence assessment should describe at least:
 
-| Thuộc tính | Câu hỏi đánh giá |
+| Attribute | Evaluation question |
 | --- | --- |
-| Mệnh đề được hỗ trợ | Bằng chứng đang chứng minh danh tính, kênh liên lạc hay liên kết tài khoản? |
-| Nguồn và provenance | Ai phát hành, ai thu thập, ai kiểm tra, kết quả đến từ đâu? |
-| Tính xác thực và toàn vẹn | Có phát hiện sửa đổi, giả mạo hoặc tráo dữ liệu không? |
-| Phương pháp kiểm tra | OCR, kiểm tra chữ ký, đối chiếu nguồn hay con người xem xét? |
-| Phạm vi kết quả | Nhà cung cấp thực sự kiểm tra gì, có bỏ qua phần nào không? |
-| Độ mới | Thu thập lúc nào, đối chiếu lúc nào, hết hiệu lực khi nào? |
-| Tính độc lập | Các kết quả có cùng nguồn gốc hoặc cùng điểm bị kiểm soát không? |
-| Chất lượng đầu vào | Ảnh mờ, thiếu mặt giấy tờ, lỗi chụp hay không hỗ trợ định dạng? |
-| Điều kiện vận hành | Phiên bản mô hình, cấu hình ngưỡng, nhóm dữ liệu và kênh thu thập? |
-| Ràng buộc request | Kết quả có thuộc đúng recovery case, subject và lần thu thập không? |
+| Supported claim | Is the evidence proving identity, contact channel, or account linkage? |
+| Source and provenance | Who issued, who collected, who checked, and where did the result originate? |
+| Authenticity and integrity | Was tampering, forgery, or data swapping detected? |
+| Verification method | OCR, signature verification, source cross-check, or human review? |
+| Result scope | What did the provider actually check, and was anything skipped? |
+| Freshness | When was it collected, when was it checked, and when does it expire? |
+| Independence | Do the results share the same source or same point of control? |
+| Input quality | Blurry photo, missing document side, capture error, or unsupported format? |
+| Operating conditions | Model version, threshold configuration, dataset, and collection channel? |
+| Request binding | Does the result belong to the right recovery case, subject, and capture attempt? |
 
-Một số phân biệt thực tế:
+Some practical distinctions:
 
-- **OCR thành công** nghĩa là đọc được ký tự; chưa đồng nghĩa xác thực giấy tờ.
-- **Mã vạch khớp phần in** là một kiểm tra nhất quán; bản giả có thể làm cả hai cùng khớp.
-- **Chữ ký số hợp lệ** hỗ trợ tính xác thực dữ liệu theo trust chain; vẫn cần kiểm tra issuer, phạm vi, thời hạn và tình trạng liên quan.
-- **Mã nhận qua email** hỗ trợ khả năng truy cập kênh tại thời điểm đó; chưa chứng minh người dùng là chủ thể ngoài đời.
-- **Lịch sử thiết bị quen thuộc** có giá trị ngữ cảnh; thiết bị hoặc session đó có thể đã bị đánh cắp.
+- **OCR succeeded** means characters were read; it is not synonymous with document authentication.
+- **Barcode matches printed text** is a consistency check; a counterfeit can match both.
+- **Valid digital signature** supports data authenticity under a trust chain; issuer, scope, expiration, and relevant status still need checking.
+- **Code received via email** supports channel access at that time; it does not prove the user is the real-world subject.
+- **Familiar device history** holds contextual value; that device or session may have been stolen.
 
-Các kết quả nên có trạng thái rõ ràng:
+Results should have clear statuses:
 
 ```text
-PASS            Đã thực hiện kiểm tra và đạt yêu cầu cụ thể
-FAIL            Đã thực hiện kiểm tra và không đạt yêu cầu đó
-INCONCLUSIVE    Có kiểm tra nhưng chưa đủ để kết luận
-UNAVAILABLE     Chưa lấy được kết quả vì nguồn hoặc dịch vụ không sẵn sàng
-NOT_ASSESSED    Chưa thực hiện kiểm tra
-NOT_APPLICABLE  Policy xác định kiểm tra này không áp dụng
+PASS            Check executed and met specific requirements
+FAIL            Check executed and failed those requirements
+INCONCLUSIVE    Checked, yet insufficient to conclude
+UNAVAILABLE     Could not obtain result because source or service is unavailable
+NOT_ASSESSED    Check not yet executed
+NOT_APPLICABLE  Policy specifies this check does not apply
 ```
 
-`UNAVAILABLE` không phải `PASS`; `INCONCLUSIVE` không đồng nghĩa người dùng gian lận. Chỉ policy server mới được xác định `NOT_APPLICABLE`, người gọi không được tự đánh dấu để bỏ qua điều kiện.
+`UNAVAILABLE` is not `PASS`; `INCONCLUSIVE` does not equate to user fraud. Only server policy may determine `NOT_APPLICABLE`; callers must not self-mark it to skip conditions.
 
-Không biến một ảnh mờ thành “danh tính giả”. Có thể yêu cầu thu thập lại hoặc chuyển sang phương thức phù hợp khác. Ngược lại, khi có kết quả xác thực cho thấy bằng chứng bị giả mạo, hệ thống cần xử lý phát hiện đó thay vì chỉ cộng thêm một điểm âm nhỏ.
+Do not turn a blurry photo into “fake identity”. Recapture or switching to another appropriate method can be requested. Conversely, when validation shows evidence tampering, the system must address that finding rather than merely subtracting a small negative score.
 
-## 6. Tính độc lập: nhiều kết quả chưa chắc là nhiều bằng chứng
+## 6. Independence: multiple results do not guarantee multiple pieces of evidence
 
-Giả sử một người gửi ảnh giấy tờ. Hệ thống chạy OCR, đọc mã vạch và so khớp tên trong hai biểu mẫu đều do người đó điền. Bốn kết quả khớp có thể vẫn chỉ xoay quanh một dữ liệu gốc do cùng một người kiểm soát.
+Suppose someone submits a document photo. The system runs OCR, reads the barcode, and matches the name across two forms both filled out by that same person. Four matching results may still revolve around one underlying piece of data controlled by the same person.
 
-| Tập tín hiệu | Phụ thuộc cần nhận biết |
+| Signal set | Dependency to recognize |
 | --- | --- |
-| OCR, mã vạch và phần in của cùng một ảnh | Cùng giấy tờ đầu vào; không phải ba nguồn phát hành độc lập |
-| Hai nhà cung cấp tra cùng cơ sở dữ liệu | Có thể chung lỗi, độ trễ hoặc dữ liệu gốc |
-| SMS và cuộc gọi vào cùng một SIM | Chung kênh kiểm soát và nguy cơ chuyển quyền SIM |
-| Email và bản sao tài liệu lấy từ chính hộp thư đó | Kẻ kiểm soát hộp thư có thể có cả hai |
-| Selfie và video được nộp qua cùng pipeline bị chèn dữ liệu | Đa dạng định dạng chưa tạo ra độc lập về thu thập |
-| Hồ sơ cũ bất biến và xác minh mới với nguồn phát hành | Có thể bổ sung nhau, nhưng vẫn phải kiểm tra nguồn và cách liên kết |
+| OCR, barcode, and printed text from the same photo | Same input document; not three independent issuing sources |
+| Two providers querying the same database | May share errors, latency, or underlying data |
+| SMS and voice call to the same SIM | Shared control channel and SIM-swap risk |
+| Email and document copy retrieved from that exact mailbox | Anyone controlling the mailbox can have both |
+| Selfie and video submitted through the same data-injected pipeline | Format diversity does not create collection independence |
+| Immutable old record and fresh check with issuing source | Can complement each other, yet source and linkage still need checking |
 
-Một cách mô hình hóa là ghi `dependencyGroup`, `sourceSystem` và `controlDomain`. Những nhãn này giúp reviewer thấy các tín hiệu có chung điểm thất bại; chúng không phải phép chứng minh toán học rằng hai nguồn độc lập.
+One modeling approach is recording `dependencyGroup`, `sourceSystem`, and `controlDomain`. These labels help reviewers spot signals sharing a single point of failure; they are not mathematical proof that two sources are independent.
 
-Không tự tính:
+Do not compute:
 
 ```text
-P(gian lận sau ba bằng chứng) = p1 × p2 × p3
+P(fraud after three pieces of evidence) = p1 × p2 × p3
 ```
 
-Phép nhân đó cần các giả định xác suất có điều kiện và mô hình phụ thuộc phù hợp. Điểm do ba API trả về không tự đáp ứng các giả định ấy.
+That multiplication requires conditional probability assumptions and an appropriate dependency model. Scores returned by three APIs do not automatically satisfy those assumptions.
 
-Một quy tắc thiết kế hữu ích là yêu cầu bằng chứng bổ sung **đóng được khoảng trống cụ thể**. Nếu đang thiếu liên kết tài khoản, thêm một ảnh selfie có thể không giúp. Nếu giấy tờ chưa được xác thực, chỉ chụp selfie rõ hơn cũng không giải quyết được vấn đề đó.
+A useful design rule is requiring supplementary evidence that **closes the specific gap**. If account linkage is missing, adding another selfie may not help. If the document is unvalidated, taking a clearer selfie does not resolve that issue either.
 
-## 7. Điểm so khớp không phải xác suất đúng người
+## 7. Match score is not the probability of the right person
 
-Một dịch vụ trả `faceSimilarity=0.97` có thể đang cung cấp điểm tương đồng trên thang riêng. Giá trị đó không tự có nghĩa “97% khả năng đúng chủ tài khoản”.
+A service returning `faceSimilarity=0.97` may be supplying a similarity score on a proprietary scale. That value does not automatically mean “97% probability this is the account owner”.
 
-Cần biết:
+You need to know:
 
-- Điểm số có ý nghĩa và chiều tăng giảm như thế nào?
-- Phiên bản mô hình, ngưỡng và tiền xử lý nào tạo ra kết quả?
-- Kết quả được đánh giá trên tập dữ liệu và điều kiện nào?
-- Đây là đối sánh 1:1 hay tìm kiếm 1:N?
-- Có calibration để hỗ trợ diễn giải xác suất không?
-- Đối tượng được dự đoán là khuôn mặt trùng người hay yêu cầu khôi phục hợp lệ?
+- What does the score mean and in which direction does it scale?
+- Which model version, threshold, and preprocessing produced the result?
+- On which dataset and under what conditions was the result evaluated?
+- Is this a 1:1 comparison or a 1:N search?
+- Is there calibration supporting probabilistic interpretation?
+- Is the predicted target whether faces match or whether a recovery request is legitimate?
 
-Ngay cả một xác suất đã hiệu chỉnh cũng chỉ có ý nghĩa cho biến đích và phân phối dữ liệu đã được đánh giá. Không chuyển xác suất “hai ảnh cùng người” thành xác suất “yêu cầu này được phép thay MFA”.
+Even a calibrated probability only has meaning for the evaluated target variable and data distribution. Do not translate the probability of “two photos are the same person” into the probability of “this request is authorized to replace MFA”.
 
-### 7.1. Ví dụ số về tỷ lệ chấp nhận
+### 7.1. Numerical example of acceptance rates
 
-Giả sử một quy trình minh họa có 10.000 yêu cầu, gồm 9.000 yêu cầu hợp lệ và 1.000 yêu cầu giả mạo. Quy trình chấp nhận 99% yêu cầu hợp lệ nhưng cũng chấp nhận 1% yêu cầu giả mạo.
+Suppose an illustrative workflow receives 10,000 requests, comprising 9,000 legitimate requests and 1,000 fraudulent requests. The workflow accepts 99% of legitimate requests while also accepting 1% of fraudulent requests.
 
-| Nhóm giả định | Tổng yêu cầu | Được chấp nhận | Không được chấp nhận |
+| Hypothetical group | Total requests | Accepted | Not accepted |
 | --- | ---: | ---: | ---: |
-| Hợp lệ | 9.000 | 8.910 | 90 |
-| Giả mạo | 1.000 | 10 | 990 |
-| Tổng | 10.000 | 8.920 | 1.080 |
+| Legitimate | 9,000 | 8,910 | 90 |
+| Fraudulent | 1,000 | 10 | 990 |
+| Total | 10,000 | 8,920 | 1,080 |
 
-Tỷ lệ giả mạo trong nhóm được chấp nhận là:
+The proportion of fraudulent requests within the accepted group is:
 
 ```text
-10 / 8.920 ≈ 0,112%
+10 / 8,920 ≈ 0.112%
 ```
 
-Các con số hoàn toàn giả định để minh họa phép tính, không phải hiệu năng của sản phẩm hay ngưỡng khuyến nghị. Kết quả cho thấy cần xem tỷ lệ yêu cầu giả mạo, khả năng chấp nhận nhầm và khả năng từ chối nhầm cùng nhau.
+These numbers are purely hypothetical to illustrate the calculation, not product performance or recommended thresholds. The result shows the need to look at fraudulent request rate, false acceptance rate, and false rejection rate together.
 
-Không được dùng “99% yêu cầu hợp lệ vượt qua” để kết luận “mọi yêu cầu vượt qua có 99% xác suất hợp lệ”. Hai xác suất có điều kiện khác nhau.
+Do not use “99% of legitimate requests pass” to conclude “any passing request has a 99% probability of being legitimate”. Those are two different conditional probabilities.
 
-### 7.2. Calibration và giới hạn đánh giá
+### 7.2. Calibration and evaluation limits
 
-Nếu hệ thống thực sự dự đoán xác suất yêu cầu hợp lệ, calibration có thể kiểm tra xem nhóm được dự đoán gần 0,9 có tỷ lệ hợp lệ thực tế gần 90% hay không, trên dữ liệu có nhãn đáng tin và tách biệt với dữ liệu huấn luyện.
+If a system actually predicts the probability of a legitimate request, calibration can test whether the group predicted near 0.9 has an observed legitimate rate near 90% on reliably labeled data separate from training data.
 
-Tuy vậy:
+However:
 
-- Nhãn “khôi phục thành công” không tự chứng minh đó là chủ tài khoản; gian lận có thể được phát hiện muộn.
-- Dữ liệu chỉ gồm trường hợp đã được duyệt tạo ra thiên lệch lựa chọn.
-- Kẻ tấn công chủ động lựa chọn mục tiêu và thay đổi phương pháp, không nhất thiết giống mẫu thử ngẫu nhiên.
-- Một phiên bản mô hình mới hoặc kênh thu thập mới cần được đánh giá lại.
-- Không có sự cố quan sát được không đồng nghĩa rủi ro bằng không.
+- A “recovery succeeded” label does not prove it was the account owner; fraud may be discovered late.
+- Data consisting only of approved cases creates selection bias.
+- Active attackers choose targets and adapt methods, not necessarily matching random test samples.
+- A new model version or new capture channel requires re-evaluation.
+- Observing zero incidents does not mean risk is zero.
 
-Điểm số có thể hỗ trợ phân luồng hoặc phát hiện mâu thuẫn. Các điều kiện bảo mật bắt buộc vẫn cần được biểu diễn và kiểm tra riêng.
+Scores can help triage or spot anomalies. Mandatory security conditions must still be expressed and verified separately.
 
-## 8. Sinh trắc học: đánh giá từng lớp thay vì một kết quả “liveness passed”
+## 8. Biometrics: evaluate layer by layer instead of a single “liveness passed” result
 
-Trong đối sánh khuôn mặt 1:1, **false match rate — FMR** mô tả tỷ lệ cặp ảnh khác người vượt ngưỡng; **false non-match rate — FNMR** mô tả tỷ lệ cặp ảnh cùng người không vượt ngưỡng. Các tỷ lệ phụ thuộc ngưỡng và điều kiện đánh giá; điểm của một cặp ảnh không tự là xác suất đúng người. NIST FRTE cũng cho thấy chất lượng ảnh và khác biệt giữa các nhóm ảnh hưởng đến hiệu năng. [Nguồn: NIST — FRTE 1:1 Verification](https://pages.nist.gov/frvt/html/frvt11.html).
+In 1:1 facial comparison, **false match rate — FMR** describes the rate at which pairs of images from different people exceed a threshold; **false non-match rate — FNMR** describes the rate at which pairs from the same person fail to exceed a threshold. Rates depend on thresholds and evaluation conditions; a pair's score is not automatically the probability of the right person. NIST FRTE also shows that image quality and differences across image groups affect performance. [Source: NIST — FRTE 1:1 Verification](https://pages.nist.gov/frvt/html/frvt11.html).
 
-Không đồng nhất FMR của thuật toán với tỷ lệ chiếm đoạt tài khoản trong toàn bộ recovery flow. Luồng thực tế còn có giấy tờ giả, tráo subject, phát lại kết quả, thao túng nhân sự và nhiều điểm tích hợp khác.
+Do not equate an algorithm's FMR with the account takeover rate across the entire recovery flow. Real flows also involve forged documents, subject swapping, result replay, staff manipulation, and many integration points.
 
-Cần tách các câu hỏi:
+Separate these questions:
 
-| Lớp kiểm tra | Câu hỏi |
+| Check layer | Question |
 | --- | --- |
-| Chất lượng ảnh | Dữ liệu có đủ để thực hiện phép so khớp không? |
-| So khớp | Hai mẫu có đáp ứng ngưỡng của phép so khớp được chọn không? |
-| Presentation attack detection — PAD | Có dấu hiệu trình diễn vật giả hoặc phương tiện giả trước cảm biến không? |
-| Chống injection | Dữ liệu có bị chèn hoặc thay thế trên đường thu thập không? |
-| Ràng buộc phiên | Mẫu và kết quả có thuộc đúng người, case và lần thu thập này không? |
-| Liên kết tài khoản | Danh tính đã xác minh có khớp quan hệ lịch sử đáng tin không? |
+| Image quality | Is the data sufficient to perform the comparison? |
+| Matching | Do the two samples satisfy the threshold of the chosen matcher? |
+| Presentation attack detection — PAD | Are there signs of presenting a fake artifact or media before the sensor? |
+| Injection resistance | Was data injected or substituted along the capture path? |
+| Session binding | Do the sample and result belong to the right person, case, and capture attempt? |
+| Account linkage | Does the verified identity match a trusted historical relationship? |
 
-Một người thật xuất hiện trước camera vẫn có thể là người đang xin lấy tài khoản của người khác. Một kết quả PAD đạt không tự chứng minh tài khoản thuộc người đó.
+A real person appearing before a camera can still be someone attempting to take over another person's account. A passing PAD result does not prove the account belongs to that person.
 
-NIST phân biệt các mối đe dọa như dùng giấy tờ đánh cắp, danh tính tổng hợp, social engineering và chèn video hoặc ảnh. Kiểm soát cần phối hợp theo điểm tấn công, không chỉ dựa vào một lớp phát hiện. [Nguồn: NIST — Threats and Security Considerations](https://pages.nist.gov/800-63-4/sp800-63a/security/).
+NIST distinguishes threats such as stolen documents, synthetic identities, social engineering, and video or photo injection. Controls must coordinate by attack point rather than relying on a single detection layer. [Source: NIST — Threats and Security Considerations](https://pages.nist.gov/800-63-4/sp800-63a/security/).
 
-Trong mô hình của bài, backend gắn mỗi lần thu thập với recovery case và capture session; xác minh kết quả qua kênh tích hợp đáng tin; từ chối kết quả bị tráo sang subject hoặc case khác. Client không được tự gửi `livenessPassed=true` để thay cho kết quả verifier.
+In this lesson's model, the backend binds each capture to a recovery case and capture session; verifies results over a trusted integration channel; and rejects results swapped to another subject or case. Clients must never send `livenessPassed=true` to substitute for verifier output.
 
-Không coi yêu cầu “quay đầu” hoặc “chớp mắt” là bảo đảm chung chống mọi nội dung tạo sinh. Cần đánh giá cả pipeline thu thập, kiểu tấn công, dữ liệu thử và giới hạn của cơ chế được dùng.
+Do not treat prompts like “turn your head” or “blink” as a universal guarantee against all generative content. The entire capture pipeline, attack types, test data, and mechanism limits must be evaluated.
 
-## 9. Quyết định bằng điều kiện bắt buộc trước khi dùng điểm số
+## 9. Deciding via mandatory conditions before using scores
 
-Một quy tắc cộng điểm đơn giản có thể dẫn đến kết luận sai:
+A simple additive scoring rule can lead to wrong conclusions:
 
 ```text
-+40 điểm giấy tờ
-+30 điểm selfie
-+20 điểm thiết bị quen
-+10 điểm email nhận được
-Tổng từ 80: cho khôi phục
++40 points document
++30 points selfie
++20 points familiar device
++10 points email received
+Total 80+: allow recovery
 ```
 
-Nếu giấy tờ chưa được xác thực nhưng các tín hiệu còn lại đạt điểm cao, hệ thống vẫn có thể cho qua. Tương tự, không có liên kết với tài khoản cũ có thể bị che bởi điểm khuôn mặt cao.
+If the document has not been authenticated yet the remaining signals score high, the system might still let it pass. Likewise, missing linkage to the old account could be masked by a high face score.
 
-Thay vào đó, định nghĩa một **evidence profile** cho từng phương thức khôi phục và thao tác. Profile mô tả:
+Instead, define an **evidence profile** for each recovery method and action. The profile describes:
 
-- Những mệnh đề bắt buộc phải được chứng minh.
-- Các tổ hợp bằng chứng được chấp nhận để chứng minh từng mệnh đề.
-- Nguồn, phương pháp, điều kiện thu thập và thời hạn tương ứng.
-- Trường hợp nào cần thêm bằng chứng, hoãn hoặc xét duyệt.
-- Phạm vi bước tiếp theo được phép nếu mọi điều kiện đều đạt.
+- Mandatory claims that must be proven.
+- Accepted evidence combinations to prove each claim.
+- Corresponding sources, methods, collection conditions, and expiration.
+- Cases requiring more evidence, deferral, or review.
+- Permitted scope of the next step if all conditions pass.
 
-Không phải mọi profile đều dùng sinh trắc học. Chỉ đặt kiểm tra PAD là bắt buộc khi nó thuộc phương thức đang áp dụng; không ép một nhánh khôi phục hợp lệ khác phải có dữ liệu không liên quan.
+Not every profile uses biometrics. Make PAD mandatory only when it belongs to the active method; do not force another valid recovery branch to collect unrelated data.
 
-Một ma trận quyết định minh họa:
+An illustrative decision matrix:
 
-| Kết quả | Quyết định | Hướng xử lý |
+| Outcome | Decision | Handling direction |
 | --- | --- | --- |
-| Điều kiện bắt buộc đều đạt, liên kết tài khoản đạt, rủi ro được xử lý | `QUALIFIED_FOR_NEXT_STEP` | Cho tiếp tục đúng bước đã định, còn kiểm tra trạng thái cuối |
-| Thiếu một điều kiện có thể bổ sung | `REQUIRE_ADDITIONAL_EVIDENCE` | Chỉ rõ nhóm bước cần hoàn tất ở mức an toàn |
-| Nguồn xác minh bắt buộc đang lỗi | `DEFERRED` | Giữ yêu cầu chưa được duyệt, hỗ trợ thử lại hoặc phương án đã được policy cho phép |
-| Có mâu thuẫn cần phân xử | `REVIEW_REQUIRED` | Chuyển reviewer có thẩm quyền |
-| Xác nhận bằng chứng giả hoặc vi phạm điều kiện không thể chấp nhận | `REJECT_EVIDENCE_OR_ATTEMPT` | Từ chối đúng phạm vi, lưu lý do và hướng xử lý |
-| Recovery case hết hạn hoặc bị hủy | `INVALID_CONTEXT` | Không sử dụng assessment để cấp quyền |
+| All mandatory conditions met, account link met, risks handled | `QUALIFIED_FOR_NEXT_STEP` | Proceed to the defined step, subject to final state re-check |
+| Missing a supplementable condition | `REQUIRE_ADDITIONAL_EVIDENCE` | Specify step group to complete at a safe level |
+| Mandatory verification source failing | `DEFERRED` | Keep request unapproved, support retry or policy-permitted path |
+| Conflict requiring adjudication | `REVIEW_REQUIRED` | Route to authorized reviewer |
+| Confirmed forged evidence or unacceptable violation | `REJECT_EVIDENCE_OR_ATTEMPT` | Reject with proper scope, log reason and next steps |
+| Recovery case expired or canceled | `INVALID_CONTEXT` | Do not use assessment to grant permissions |
 
-Việc từ chối một bằng chứng không luôn đồng nghĩa khóa tài khoản hoặc kết luận người nộp gian lận. Phạm vi phản ứng phụ thuộc bản chất phát hiện và policy.
+Rejecting a piece of evidence does not always mean locking the account or concluding submitter fraud. Response scope depends on the nature of the finding and policy.
 
-Điểm số có thể giúp phân luồng sau khi kiểm tra các điều kiện không được bù trừ. Nó không được biến một `FAIL` hoặc `NOT_ASSESSED` bắt buộc thành `PASS`.
+Scores can assist triage after checking non-compensable conditions. They must never turn a mandatory `FAIL` or `NOT_ASSESSED` into `PASS`.
 
-## 10. Mã giả đánh giá confidence
+## 10. Confidence evaluation pseudocode
 
-Đoạn dưới minh họa một bộ quyết định phía server. Nó không phải một bộ trọng số hoặc thuật toán để tuyên bố đạt IAL.
+The snippet below illustrates a server-side decision component. It is not a weighting scheme or algorithm for claiming an IAL.
 
 ```java
 AssessmentDecision evaluate(
@@ -334,19 +334,19 @@ AssessmentDecision evaluate(
 }
 ```
 
-Hợp đồng của các hàm quan trọng hơn tên hàm:
+Function contracts matter more than function names:
 
-- `allRequiredClaimsSatisfied` chỉ chấp nhận những tổ hợp bằng chứng được profile cho phép, còn hiệu lực và không bị tính lặp sai.
-- `hasTrustedProvenance` bao gồm kiểm tra nguồn kết quả và ràng buộc nội dung, không chỉ kiểm tra request có đi qua HTTPS.
-- `historicalAccountLinkPassed` kiểm tra quan hệ tài khoản đã được xác lập; không chỉ so chuỗi tên.
-- `isAcceptableFor` xem xét phát hiện rủi ro hiện tại cho hành động cụ thể, không coi không có dữ liệu là rủi ro thấp.
-- `qualifiedForNextStep` chỉ trả quyết định assessment; không đổi MFA, cấp session hoặc tạo token trong hàm đánh giá.
+- `allRequiredClaimsSatisfied` accepts only evidence combinations permitted by the profile, still valid, and not improperly double-counted.
+- `hasTrustedProvenance` includes verifying result source and content binding, not merely checking whether the request arrived over HTTPS.
+- `historicalAccountLinkPassed` verifies an established account relationship, not merely matching name strings.
+- `isAcceptableFor` evaluates current risk findings for the specific action, never treating missing data as low risk.
+- `qualifiedForNextStep` only returns the assessment decision; it does not change MFA, issue sessions, or create tokens inside the evaluation function.
 
-Đường xét duyệt không được phép sửa một cờ `PASS` cho tiện mà không có căn cứ. Reviewer có thể bổ sung hoặc xác nhận một bằng chứng khác theo tổ hợp được phê duyệt, ghi rõ lý do và tạo assessment mới. Quy trình ngoại lệ cũng phải xác định điều kiện tương đương hoặc phạm vi được phép, thay vì một nút override vô điều kiện.
+The review path must not flip a `PASS` flag for convenience without basis. Reviewers can supplement or confirm alternative evidence under an approved combination, record clear reasons, and create a new assessment. Exception workflows must also define equivalent conditions or permitted scope rather than an unconditional override button.
 
-## 11. Lưu kết quả có cấu trúc và có thể giải thích
+## 11. Storing structured and explainable results
 
-Ví dụ một assessment mà identity verification đã đạt nhưng chưa chứng minh được liên kết với tài khoản cũ:
+Example of an assessment where identity verification passed, yet linkage to the old account remains unproven:
 
 ```json
 {
@@ -374,11 +374,11 @@ Ví dụ một assessment mà identity verification đã đạt nhưng chưa ch�
 }
 ```
 
-Các định danh, phiên bản và thời hạn mười phút chỉ là ví dụ. `validUntil` cho biết đến khi nào assessment còn có thể được xem xét theo chính sách, không có nghĩa nó đã cấp quyền hoặc được dùng bất chấp sự kiện thu hồi.
+Identifiers, versions, and the ten-minute validity are examples only. `validUntil` indicates how long the assessment remains eligible for consideration under policy, not that it has already granted permissions or can be used despite revocation events.
 
-Nếu lưu nhãn `LOW`, `MEDIUM`, `HIGH`, phải có định nghĩa nội bộ về mệnh đề, profile và cách xác lập nhãn. Tránh một trường `confidence=HIGH` không có findings đi kèm.
+If storing labels `LOW`, `MEDIUM`, `HIGH`, an internal definition of claims, profile, and how labels are derived must exist. Avoid a standalone `confidence=HIGH` field without accompanying findings.
 
-Thông tin chi tiết có thể nằm trong các evidence record riêng:
+Detailed information can reside in separate evidence records:
 
 ```text
 evidenceRef
@@ -397,82 +397,82 @@ outcome
 limitations
 ```
 
-Không cần nhân bản ảnh giấy tờ hoặc dữ liệu sinh trắc học vào mọi bản ghi assessment. Các tham chiếu phải trỏ đến kho có quyền truy cập và thời hạn lưu phù hợp.
+There is no need to duplicate document photos or biometric data into every assessment record. References must point to storage with appropriate access controls and retention limits.
 
-Kết quả từ nhà cung cấp cần được backend xác minh theo cơ chế tích hợp: nguồn gửi, tính toàn vẹn, định danh request, subject, thời hạn và chống dùng lại sai ngữ cảnh. Chữ ký hợp lệ chưa đủ nếu nội dung có audience hoặc subject không khớp.
+Provider results must be verified by the backend per the integration mechanism: sender source, integrity, request identifier, subject, expiration, and protection against cross-context reuse. A valid signature is insufficient if the payload has a mismatched audience or subject.
 
-Không cho client tự gửi `decision=QUALIFIED_FOR_NEXT_STEP`, sửa reason code hoặc chọn policy version có lợi. Quyết định phải được suy ra từ snapshot và trạng thái có thẩm quyền.
+Never let the client send `decision=QUALIFIED_FOR_NEXT_STEP`, modify reason codes, or pick a favorable policy version. Decisions must derive from authoritative snapshots and state.
 
-## 12. Confidence có thời điểm và có thể thay đổi
+## 12. Confidence is time-bound and subject to change
 
-Bằng chứng không duy trì giá trị như nhau mãi mãi. Cần phân biệt:
+Evidence does not maintain equal value forever. Distinguish:
 
-- Thời điểm bằng chứng được phát hành.
-- Thời điểm nó được thu thập cho hồ sơ này.
-- Thời điểm nguồn được đối chiếu.
-- Thời điểm assessment được tính.
-- Thời hạn được phép dùng kết quả.
-- Sự kiện làm kết quả không còn áp dụng.
+- When the evidence was issued.
+- When it was collected for this case.
+- When the source was cross-checked.
+- When the assessment was computed.
+- How long the result is permitted for use.
+- Events rendering the result no longer applicable.
 
-Ví dụ: bản ghi proofing cũ có thể vẫn giúp liên kết danh tính với tài khoản, nhưng không chứng minh người yêu cầu hiện đang kiểm soát một kênh đã bị thay đổi. Một lần đối chiếu mới có thể phát hiện bằng chứng bị thu hồi hoặc thuộc tính đã thay đổi.
+For example, an old proofing record may still help link an identity to an account, yet does not prove the requester currently controls a channel that was changed. A fresh check may reveal revoked evidence or changed attributes.
 
-Không dùng một công thức “mỗi ngày giảm một điểm” cho mọi bằng chứng nếu không có cơ sở đánh giá. Có những thay đổi cần làm mất hiệu lực ngay; có những thuộc tính thay đổi chậm; có những thời hạn do phương thức hoặc policy quy định.
+Do not apply a “lose one point per day” formula across all evidence without an evaluation basis. Some changes invalidate immediately; some attributes change slowly; some expirations are defined by method or policy.
 
-Các sự kiện cần xem xét lại có thể gồm:
+Events requiring re-evaluation can include:
 
-- Recovery case bị hủy, bị thay thế hoặc hết hạn.
-- Chủ tài khoản báo không thực hiện yêu cầu.
-- Kênh khôi phục hoặc phương thức vừa bị thu hồi do nghi ngờ xâm phạm.
-- Phát hiện kết quả nhà cung cấp bị gắn sai subject.
-- Thay đổi thông số mô hình làm giả định đánh giá cũ không còn phù hợp.
-- Thao tác xin thực hiện thay đổi từ phạm vi hẹp sang phạm vi tác động lớn hơn.
+- Recovery case canceled, superseded, or expired.
+- Account owner reports not initiating the request.
+- Recovery channel or factor recently revoked due to suspected compromise.
+- Discovery that a provider result was bound to the wrong subject.
+- Model parameter changes invalidating prior evaluation assumptions.
+- Requested action shifting from a narrow scope to a higher-impact scope.
 
-Confidence không nhất thiết tăng khi bổ sung dữ liệu. Một bằng chứng mới có thể chỉ ra mâu thuẫn với bằng chứng cũ. Không cộng dồn không giới hạn theo số lượng lần nộp.
+Confidence does not necessarily increase when adding data. New evidence may contradict old evidence. Do not accumulate endlessly based on submission count.
 
-Trong mô hình minh họa, trước khi dùng assessment để cho phép bước gắn lại authenticator, server đối chiếu lại phiên bản case, trạng thái tài khoản, action và policy áp dụng. Kết quả lỗi thời cần được đánh giá lại, không tự chuyển thành grant.
+In the illustrative model, before using an assessment to allow an authenticator rebinding step, the server re-checks case version, account state, action, and applicable policy. Stale results require re-evaluation rather than automatically turning into a grant.
 
-## 13. Xét duyệt con người, hỗ trợ và khả năng tiếp cận
+## 13. Human review, support, and accessibility
 
-Con người có thể giải quyết tình huống dữ liệu không phản ánh đầy đủ thực tế, chẳng hạn đổi tên hợp lệ, định dạng giấy tờ chưa được hệ thống hỗ trợ hoặc điều kiện chụp không phù hợp. Tuy nhiên, sự tin tưởng cá nhân của nhân viên không tự tạo thành bằng chứng.
+Humans can resolve situations where data does not fully reflect reality, such as legal name changes, document formats not yet supported by automation, or unsuitable capture conditions. However, a staff member's personal trust does not become evidence on its own.
 
-Một luồng review cần xác định:
+A review flow must specify:
 
-- Reviewer được xem loại dữ liệu nào và được đưa ra kết luận nào.
-- Claim nào còn thiếu hoặc mâu thuẫn cần giải quyết.
-- Phương pháp thay thế nào được chấp nhận và căn cứ của nó.
-- Khi nào cần người thứ hai xem xét độc lập.
-- Cách ghi nhận phát hiện, lý do và phiên bản quyết định.
-- Lối yêu cầu xem xét lại khi người dùng không đồng ý với kết quả.
+- Which data types reviewers can view and which conclusions they can make.
+- Which claims are missing or conflicting and require resolution.
+- Which alternative methods are accepted and their basis.
+- When a second independent reviewer is needed.
+- How findings, reasons, and decision versions are recorded.
+- How users request reconsideration when disagreeing with outcomes.
 
-NIST yêu cầu các quy trình proofing được tài liệu hóa, gồm xử lý ngoại lệ, giới hạn của công nghệ và hỗ trợ những người thiếu bằng chứng thông thường. Các phương án thay thế cần được đánh giá theo mức bảo đảm mà chúng cung cấp. [Nguồn: NIST — Identity Proofing Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
+NIST requires documented proofing processes, including exception handling, technology limits, and support for individuals lacking standard evidence. Alternative paths must be evaluated according to the assurance they provide. [Source: NIST — Identity Proofing Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/).
 
-Không để nội dung người dùng tự viết như “đã được quản lý duyệt”, chức danh hoặc mức độ khẩn cấp trở thành căn cứ bỏ điều kiện. Thông tin ấy có thể phục vụ hỗ trợ, nhưng quyền quyết định phải dựa trên bằng chứng và thẩm quyền đã xác lập.
+Do not let user-written text like “approved by manager”, job titles, or urgency become a basis to drop conditions. Such information can assist support triage, yet decision authority must rest on established evidence and authority.
 
-Hệ thống cần phân biệt không thể hoàn thành một phương thức với không có danh tính hợp lệ. Người dùng có thể gặp hạn chế về camera, thiết bị, khả năng vận động, ngôn ngữ hoặc chất lượng tài liệu.
+Systems must distinguish inability to complete a method from lacking a valid identity. Users may face constraints with cameras, devices, motor abilities, language, or document quality.
 
-Có thể cung cấp phương thức khác hoặc quy trình có nhân sự hỗ trợ nếu policy cho phép. Phương án đó cần đáp ứng những mệnh đề còn thiếu; không chỉ đổi tên một bước yếu hơn thành “manual verification”.
+Alternative methods or attended processes may be offered if policy permits. Those alternatives must satisfy the missing claims; do not simply rename a weaker step to “manual verification”.
 
-Không tuyên bố không có sai lệch chỉ vì tỷ lệ vượt qua trung bình cao. Cần xem các nhóm điều kiện sử dụng khác nhau, tỷ lệ bị yêu cầu chụp lại và khả năng tiếp cận lối xét duyệt.
+Do not claim zero bias merely because average pass rates are high. Examine different usage condition groups, recapture rates, and access to review channels.
 
-## 14. Dùng kết quả confidence trong luồng khôi phục an toàn
+## 14. Using confidence outcomes in a secure recovery flow
 
-Một diễn tiến thiết kế:
+A design progression:
 
 ```mermaid
 flowchart TD
-    A[Nhận yêu cầu khôi phục] --> B[Xác lập case và phạm vi]
-    B --> C[Thu thập bằng chứng theo profile]
-    C --> D[Đánh giá claim, nguồn, liên kết và rủi ro]
-    D --> E{Đủ điều kiện bắt buộc?}
-    E -->|Thiếu hoặc chưa rõ| F[Bổ sung, hoãn hoặc review]
-    E -->|Không đạt hoặc ngữ cảnh sai| G[Từ chối theo phạm vi]
-    E -->|Đạt| H[Assessment cho bước tiếp theo]
-    H --> I[Kiểm tra lại trạng thái hiện tại]
-    I --> J[Cho phép bước khôi phục có giới hạn]
-    J --> K[Gắn phương thức và kiểm soát session theo policy]
+    A[Receive recovery request] --> B[Establish case and scope]
+    B --> C[Collect evidence per profile]
+    C --> D[Evaluate claims, sources, linkage, and risk]
+    D --> E{Mandatory conditions met?}
+    E -->|Missing or unclear| F[Supplement, defer, or review]
+    E -->|Failed or invalid context| G[Reject within scope]
+    E -->|Met| H[Assessment for next step]
+    H --> I[Re-check current state]
+    I --> J[Permit scoped recovery step]
+    J --> K[Bind factor and control sessions per policy]
 ```
 
-Ở bước cho phép tiếp tục, có thể tạo recovery capability hoặc token ngắn hạn, dùng một lần, gắn với:
+At the step permitting continuation, a short-lived, single-use recovery capability or token can be created, bound to:
 
 ```text
 recoveryCaseId
@@ -485,107 +485,107 @@ expiresAt
 consumedAt
 ```
 
-Token chỉ có hiệu lực khi các điều kiện sử dụng còn đúng. Việc đánh giá confidence không thay thế sinh token an toàn, kiểm tra quyền, giới hạn tốc độ và tiêu thụ nguyên tử.
+The token is valid only while usage conditions remain true. Confidence evaluation does not replace secure token generation, authorization checks, rate limiting, and atomic consumption.
 
-Một kết quả proofing không nên tự mở toàn bộ session quyền cao. Có thể chỉ cho phép đăng ký một authenticator mới theo quy trình. Việc xác nhận phương thức mới hoạt động, vô hiệu hóa phương thức bị mất, thu hồi session hoặc refresh token liên quan và gửi thông báo thuộc các bước bảo mật tiếp theo.
+A proofing outcome should not unlock a full high-privilege session automatically. It might only allow enrolling a new authenticator per workflow. Confirming the new factor works, disabling lost factors, revoking related sessions or refresh tokens, and sending notifications belong to subsequent security steps.
 
-Thời gian chờ và thông báo giúp phát hiện hoặc hạn chế tác động, nhưng chờ đủ lâu không tự biến bằng chứng thiếu thành đủ. Tương tự, không có người phản đối thông báo không phải bằng chứng quyết định về danh tính.
+Waiting periods and notifications help detect or limit impact, yet waiting long enough does not turn missing evidence into sufficient evidence. Likewise, nobody objecting to a notification is not decisive evidence of identity.
 
-NIST quy định account recovery phải có thông báo cho subscriber hoặc người được chỉ định, đồng thời có các yêu cầu phương thức khác nhau theo mức bảo đảm liên quan. Không thể suy ra toàn bộ điều kiện khôi phục chỉ từ một nhãn confidence. [Nguồn: NIST — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
+NIST requires account recovery to notify the subscriber or designated party, and specifies varying method requirements across assurance levels. All recovery conditions cannot be inferred solely from a confidence label. [Source: NIST — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/).
 
-Khi người dùng vẫn còn authenticator đủ điều kiện, hệ thống có thể có một đường thay phương thức thích hợp mà không cần bắt họ nộp giấy tờ. Chọn đúng nhánh giúp giảm dữ liệu thu thập và tránh biến mọi sự cố thiết bị thành một quy trình proofing ngoài đời.
+When a user still holds a qualifying authenticator, the system may offer an appropriate factor-replacement path without requiring document submission. Choosing the right branch reduces collected data and avoids turning every device mishap into a real-world proofing workflow.
 
-## 15. Ba tình huống minh họa
+## 15. Three illustrative scenarios
 
-| Tình huống | Findings | Quyết định phù hợp với mô hình |
+| Scenario | Findings | Decision fitting the model |
 | --- | --- | --- |
-| Giấy tờ được kiểm tra, người tham gia gắn với giấy tờ, liên kết tài khoản lịch sử đáng tin, không còn phát hiện rủi ro chưa giải quyết | Đủ các điều kiện của profile đang áp dụng | Cho bước khôi phục có giới hạn, còn kiểm tra lại trạng thái |
-| Face score cao nhưng dữ liệu tài khoản trước đây chỉ là tên tự khai | Có bằng chứng về người nộp, chưa có account link đáng tin | Chưa đủ cho reproofing tài khoản; cần phương thức khôi phục thích hợp khác |
-| Nguồn kiểm tra giấy tờ bắt buộc đang lỗi, email mới nhận được mã | Validation chưa có kết quả; kênh mới chưa bù được khoảng trống | Hoãn hoặc dùng phương án thay thế đã được policy chấp nhận |
+| Document checked, participant bound to document, historical account link trustworthy, no unresolved risk findings | Satisfies conditions of the applied profile | Permit scoped recovery step, subject to state re-check |
+| High face score, yet prior account data is only a self-entered name | Evidence about submitter exists, lacks trusted account link | Insufficient for account reproofing; requires another appropriate recovery method |
+| Mandatory document check source failing, new email received code | Validation lacks result; new channel does not fill the gap | Defer or use a policy-accepted alternative method |
 
-Ở tình huống đầu, “không còn phát hiện rủi ro chưa giải quyết” không có nghĩa xác suất tấn công bằng không. Đó là điều kiện quyết định theo tập dữ liệu và biện pháp hiện tại.
+In the first scenario, “no unresolved risk findings” does not mean attack probability is zero. It is a decision condition given current data and controls.
 
-Nếu Lan thực sự là chủ tài khoản nhưng giấy tờ mới có thay đổi tên, một phép so chuỗi có thể không đủ. Luồng review cần bằng chứng hợp lệ về quan hệ giữa thông tin trước và sau, thay vì tự sửa tên cũ để làm kết quả khớp.
+If Lan is genuinely the account owner but her new document reflects a name change, a simple string comparison may fall short. The review flow needs valid evidence of the relationship between prior and current details, rather than editing the old name to force a match.
 
-Nếu người tấn công biết chính xác câu trả lời mà reviewer mong đợi, việc lặp lại cùng thông tin không tạo thêm bằng chứng độc lập. Chính sách nên yêu cầu nguồn hoặc phương pháp xác minh phù hợp, không tăng confidence theo mức độ thuyết phục của cuộc trò chuyện.
+If an attacker knows the exact answers a reviewer expects, repeating the same information creates no extra independent evidence. Policy should require appropriate sources or verification methods, never raising confidence based on how persuasive a conversation sounds.
 
-## 16. Quyền riêng tư, quan sát vận hành và giới hạn kết luận
+## 16. Privacy, operational observability, and limits of conclusions
 
-### 16.1. Thu thập tối thiểu và bảo vệ dữ liệu
+### 16.1. Minimum collection and data protection
 
-Không thu thêm giấy tờ hoặc video chỉ để làm số lượng bằng chứng trông thuyết phục hơn. Mỗi dữ liệu cần gắn với mục đích kiểm tra cụ thể, phạm vi sử dụng, người được truy cập và thời hạn lưu.
+Do not collect extra documents or videos solely to make evidence count look more convincing. Every piece of data must map to a specific verification purpose, usage scope, authorized viewers, and retention limit.
 
-NIST nhấn mạnh tối thiểu hóa dữ liệu, thông báo mục đích thu thập, kiểm soát việc dùng sinh trắc học và có cơ chế giải quyết vấn đề khi proofing không thành công. [Nguồn: NIST — Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63a/privacy/).
+NIST emphasizes data minimization, notice of collection purpose, controls on biometric use, and mechanisms to address proofing issues when proofing fails. [Source: NIST — Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63a/privacy/).
 
-Trong thiết kế minh họa:
+In the illustrative design:
 
-- Evidence thô được đặt trong kho riêng, mã hóa và phân quyền.
-- Assessment lưu kết luận và tham chiếu, hạn chế sao chép dữ liệu nhạy cảm.
-- Audit log ghi actor, thời điểm, policy, nguồn kết quả và reason code; không ghi ảnh, OTP, cookie hoặc recovery token.
-- Thời hạn lưu được xác định theo mục đích và yêu cầu áp dụng; không mặc định lưu vĩnh viễn.
-- Giao diện hỗ trợ người dùng biết bước tiếp theo mà không tiết lộ thuộc tính nội bộ có thể dùng để dò tài khoản.
+- Raw evidence resides in separate, encrypted, access-controlled storage.
+- Assessments store conclusions and references, minimizing duplication of sensitive data.
+- Audit logs record actor, timestamp, policy, result source, and reason codes; never photos, OTPs, cookies, or recovery tokens.
+- Retention periods are defined by purpose and applicable requirements; never retained indefinitely by default.
+- Interfaces tell users the next step without leaking internal attributes usable for account probing.
 
-Thông báo “cần bổ sung bằng chứng” có thể hữu ích hơn việc công khai chính xác trường nào khớp hồ sơ và trường nào chưa khớp. Chi tiết cần được cung cấp qua quy trình hỗ trợ có kiểm soát.
+A message saying “additional evidence needed” can be more helpful than exposing exactly which fields matched or mismatched the record. Details should be handled via controlled support workflows.
 
-### 16.2. Đo cả chấp nhận nhầm, từ chối nhầm và trải nghiệm
+### 16.2. Measure false acceptance, false rejection, and user experience together
 
-Các chỉ số nên xem xét cùng nhau:
+Metrics to review together:
 
-| Nhóm chỉ số | Ý nghĩa và giới hạn |
+| Metric group | Meaning and limitations |
 | --- | --- |
-| Yêu cầu giả mạo được duyệt đã xác nhận | Đo tác hại, nhưng thường có độ trễ nhãn và thiếu trường hợp chưa phát hiện |
-| Yêu cầu hợp lệ bị từ chối hoặc phải review | Đo tổn thất trải nghiệm, cần nhãn đáng tin |
-| Tỷ lệ `INCONCLUSIVE`, `UNAVAILABLE` | Phân biệt chất lượng đầu vào với lỗi dịch vụ |
-| Hoàn tất, bỏ dở, số lần nộp lại | Phát hiện luồng khó dùng; chưa tự kết luận an toàn |
-| Hiệu năng theo phương thức, thiết bị, điều kiện và nhóm phù hợp | Phát hiện chênh lệch; cần bảo vệ dữ liệu và đủ cỡ mẫu |
-| Thay đổi kết luận sau review hoặc khiếu nại | Đánh giá sai sót và chất lượng quyết định |
-| Sự cố sau thay đổi model, policy hoặc nhà cung cấp | Phát hiện drift và thay đổi hành vi |
+| Confirmed fraudulent requests approved | Measures harm, yet often has label lag and misses undetected cases |
+| Legitimate requests rejected or routed to review | Measures experience loss; requires reliable labels |
+| Rates of `INCONCLUSIVE`, `UNAVAILABLE` | Separates input quality from service errors |
+| Completion, drop-off, resubmissions | Detects hard-to-use flows; does not prove security on its own |
+| Performance by method, device, conditions, and relevant groups | Detects disparities; requires data protection and adequate sample sizes |
+| Decision changes after review or appeal | Evaluates mistakes and decision quality |
+| Incidents following model, policy, or provider changes | Detects drift and behavioral shifts |
 
-Không chọn ngưỡng chỉ để tối đa tỷ lệ khôi phục thành công. Cũng không chọn ngưỡng chỉ để số gian lận quan sát được bằng không bằng cách từ chối gần hết người dùng.
+Do not pick thresholds solely to maximize recovery completion rate. Nor pick thresholds solely to drive observed fraud to zero by rejecting nearly all users.
 
-Đánh giá cần bao phủ toàn bộ pipeline, các trường hợp chất lượng thấp, tấn công có chủ đích và quan hệ với tài khoản. Một báo cáo tốt của mô hình khuôn mặt không thay thế đánh giá hệ thống khôi phục.
+Evaluation must cover the entire pipeline, low-quality cases, targeted attacks, and account relationships. A strong benchmark report for a facial model does not replace evaluating the recovery system.
 
-### 16.3. Confidence không phải bảo đảm tuyệt đối
+### 16.3. Confidence is not an absolute guarantee
 
-Một quyết định có thể đúng theo bằng chứng hiện tại rồi cần được thu hồi sau phát hiện mới. Thiết kế tốt giữ được lý do và phạm vi sử dụng để điều tra, sửa quyết định và hạn chế tác động.
+A decision may be right given current evidence and later require revocation upon new findings. Good design preserves rationale and usage scope to investigate, correct decisions, and limit impact.
 
-Các giới hạn phải được nêu rõ:
+Limitations must be stated explicitly:
 
-- Không đủ dữ liệu để khẳng định xác suất chính xác.
-- Chưa kiểm tra một loại tấn công hoặc điều kiện vận hành.
-- Không thể xác lập liên kết với tài khoản.
-- Có nguồn tạm lỗi hoặc bằng chứng chưa được đánh giá.
-- Kết quả chỉ áp dụng cho policy, snapshot và thời điểm đã ghi.
+- Insufficient data to assert exact probabilities.
+- An attack type or operating condition was not tested.
+- Account linkage could not be established.
+- A source temporarily errored or evidence remains unevaluated.
+- Result applies only to the recorded policy, snapshot, and timestamp.
 
-Những giới hạn này là dữ liệu phục vụ quyết định. Không được ẩn chúng sau một nhãn “verified”.
+These limitations are decision-supporting data. They must not be hidden behind a “verified” label.
 
-## 17. Những sai lầm cần tránh
+## 17. Mistakes to avoid
 
-| Sai lầm | Hậu quả | Cách thiết kế phù hợp |
+| Mistake | Consequence | Appropriate design |
 | --- | --- | --- |
-| Dùng face score như xác suất đúng chủ tài khoản | Kết luận vượt phạm vi mô hình | Xác định ý nghĩa điểm và đánh giá từng claim |
-| Đồng nhất IAL với AAL | Gán mức xác thực sai | Quản lý hai trục và yêu cầu thao tác riêng |
-| Cộng điểm để bù điều kiện bắt buộc thiếu | Cho qua luồng chưa đủ bằng chứng | Dùng gate và evidence profile |
-| Đếm cùng nguồn dữ liệu nhiều lần | Confidence bị phóng đại | Ghi provenance và quan hệ phụ thuộc |
-| Giấy tờ thật là được lấy tài khoản có cùng tên | Chiếm đoạt qua liên kết sai | Kiểm tra account link lịch sử |
-| Nguồn lỗi được coi là đạt | Sự cố trở thành đường bỏ kiểm tra | Giữ trạng thái chưa kết luận hoặc hoãn |
-| Mọi trường hợp ảnh mờ đều gắn nhãn gian lận | Từ chối nhầm và gây khó cho người dùng | Tách chất lượng khỏi phát hiện giả mạo |
-| Reviewer duyệt không có lý do hoặc giới hạn | Social engineering và khó truy vết | Phân quyền, ghi căn cứ và kiểm soát ngoại lệ |
-| Tăng confidence theo số lần nộp | Khuyến khích thử lặp và thao túng nguồn | Chỉ ghi nhận bằng chứng bổ sung có ý nghĩa |
-| Giữ kết quả cũ sau khi case bị hủy | Dùng assessment lỗi thời để cấp quyền | Ràng buộc phiên bản và kiểm tra trước sử dụng |
-| Proofing đạt là cấp session đầy đủ | Quyền vượt phạm vi khôi phục | Chỉ cho bước tiếp theo đã được policy cho phép |
-| Thu thập dữ liệu tối đa để “an toàn hơn” | Tăng rủi ro riêng tư và rò rỉ | Thu theo claim cần chứng minh |
+| Using face score as probability of right account owner | Conclusions exceed model scope | Define score semantics and evaluate each claim |
+| Equating IAL with AAL | Assigns wrong authentication assurance | Manage two axes and separate action requirements |
+| Summing scores to offset missing mandatory conditions | Passes flows lacking sufficient evidence | Use gates and evidence profiles |
+| Counting the same data source multiple times | Confidence is artificially inflated | Record provenance and dependency relationships |
+| Genuine document grants any account sharing the name | Takeover via wrong linkage | Verify historical account link |
+| Failing source treated as passed | Outage becomes a check-bypass path | Keep inconclusive or deferred status |
+| Labeling every blurry photo as fraud | Wrongful rejections and user friction | Separate quality from tampering detection |
+| Reviewer approves without rationale or limits | Social engineering and poor auditability | Restrict access, log basis, control exceptions |
+| Raising confidence with submission count | Encourages repeated probing and source manipulation | Accept only meaningful supplementary evidence |
+| Keeping stale results after case cancellation | Stale assessment used to grant permissions | Bind versions and re-check before use |
+| Passing proofing grants full session | Privileges exceed recovery scope | Allow only the policy-permitted next step |
+| Collecting maximum data to “be safer” | Increases privacy and breach risks | Collect strictly per claims requiring proof |
 
-Identity proofing confidence cần được thể hiện bằng những mệnh đề có bằng chứng, giới hạn và nguồn gốc rõ ràng. Trong account recovery, giá trị của kết quả nằm ở việc hỗ trợ đúng quyết định cho đúng tài khoản và đúng bước, đồng thời bảo toàn những điều hệ thống chưa thể kết luận.
+Identity proofing confidence must be expressed through claims with clear evidence, limits, and provenance. In account recovery, the value of a result lies in supporting the right decision for the right account and step, while preserving what the system cannot yet conclude.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [NIST SP 800-63A-4 — Introduction](https://pages.nist.gov/800-63-4/sp800-63a/introduction/): mức bảo đảm danh tính và cách hiểu IAL theo bản 4.
-- [NIST SP 800-63A-4 — Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/): resolution, validation và verification.
-- [NIST SP 800-63A-4 — Identity Proofing Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/): quy trình, công nghệ, nguồn và xử lý ngoại lệ.
-- [NIST SP 800-63A-4 — Threats and Security Considerations](https://pages.nist.gov/800-63-4/sp800-63a/security/): giả mạo, social engineering và injection.
-- [NIST SP 800-63A-4 — Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63a/privacy/): tối thiểu hóa dữ liệu và cơ chế xử lý vấn đề.
-- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): account recovery, repeated identity proofing và thông báo.
-- [NIST — FRTE 1:1 Verification](https://pages.nist.gov/frvt/html/frvt11.html): cách diễn giải FMR, FNMR và điều kiện đánh giá đối sánh khuôn mặt.
+- [NIST SP 800-63A-4 — Introduction](https://pages.nist.gov/800-63-4/sp800-63a/introduction/): identity assurance levels and IAL interpretation in Revision 4.
+- [NIST SP 800-63A-4 — Identity Proofing Overview](https://pages.nist.gov/800-63-4/sp800-63a/proofing/): resolution, validation, and verification.
+- [NIST SP 800-63A-4 — Identity Proofing Requirements](https://pages.nist.gov/800-63-4/sp800-63a/ial-general/): workflows, technologies, sources, and exception handling.
+- [NIST SP 800-63A-4 — Threats and Security Considerations](https://pages.nist.gov/800-63-4/sp800-63a/security/): spoofing, social engineering, and injection.
+- [NIST SP 800-63A-4 — Privacy Considerations](https://pages.nist.gov/800-63-4/sp800-63a/privacy/): data minimization and issue-resolution mechanisms.
+- [NIST SP 800-63B-4 — Authenticator Event Management](https://pages.nist.gov/800-63-4/sp800-63b/events/): account recovery, repeated identity proofing, and notifications.
+- [NIST — FRTE 1:1 Verification](https://pages.nist.gov/frvt/html/frvt11.html): interpreting FMR, FNMR, and facial comparison evaluation conditions.
 
-Các quyết định, evidence profile, trường dữ liệu và số liệu ví dụ trong bài là đề xuất minh họa. Việc tuyên bố đạt mức bảo đảm hoặc áp dụng trong sản phẩm cần đối chiếu đầy đủ tiêu chuẩn và điều kiện triển khai liên quan.
+Decisions, evidence profiles, data fields, and example numbers in this lesson are illustrative proposals. Claiming an assurance level or deploying in production requires full verification against relevant standards and deployment conditions.

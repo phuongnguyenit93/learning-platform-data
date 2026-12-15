@@ -1,260 +1,260 @@
-# Trust boundary trong DFD
+# Trust Boundaries in DFDs
 
-## 1. Trust boundary giúp đặt đúng câu hỏi bảo mật
+## 1. Trust Boundaries Help Ask the Right Security Questions
 
-**Trust boundary — ranh giới tin cậy** là vị trí mà dữ liệu, yêu cầu hoặc quyền thực hiện đi qua sự thay đổi về giả định tin cậy, danh tính, quyền hạn hay trách nhiệm kiểm soát.
+A **trust boundary** is a location where data, requests, or execution privileges cross a change in trust assumptions, identity, authorization, or control responsibility.
 
-Trong **DFD — Data Flow Diagram, sơ đồ luồng dữ liệu**, trust boundary giúp nhóm thiết kế nhận ra những chỗ không được tiếp tục tin dữ liệu hoặc quyền chỉ vì chúng đã được chấp nhận ở bước trước.
+In a **DFD — Data Flow Diagram**, trust boundaries help the design team spot places where data or permissions must not continue to be trusted simply because they were accepted at an earlier step.
 
-Ví dụ, trình duyệt gửi mã khách hàng và mã tenant đến API. API không được coi các giá trị đó là bằng chứng rằng người gọi có quyền trên khách hàng hoặc tenant tương ứng. Khi API tạo tác vụ cho worker, quyền kỹ thuật của worker cũng không tự cho phép thực hiện mọi việc mà người dùng yêu cầu.
+For example, a browser sends a customer ID and tenant ID to an API. The API must not treat those values as proof that the caller has permissions for that customer or tenant. When the API creates a job for a worker, the worker's technical privileges also do not automatically authorize performing whatever the user requested.
 
-Trong thiết kế yêu cầu bảo mật, chuỗi phân tích cần có là:
+In security requirements design, the analytical chain should be:
 
-**Luồng dữ liệu → thay đổi giả định tin cậy → đe dọa → yêu cầu bảo mật → điểm thực thi → tiêu chí kiểm chứng.**
+**Data flow → change in trust assumptions → threat → security requirement → enforcement point → verification criteria.**
 
-Bài học giúp bạn:
+This lesson helps you:
 
-- Nhận diện các phần tử DFD cần cho threat modeling.
-- Xác định trust boundary vật lý, quản trị và logic.
-- Phân tích danh tính, quyền và nguồn dữ liệu khi đi qua ranh giới.
-- Chuyển kết quả thành yêu cầu về xác thực, phân quyền, dữ liệu, logging và phục hồi.
-- Duy trì mô hình khi kiến trúc và quyền thay đổi.
+- Identify DFD elements needed for threat modeling.
+- Identify physical, administrative, and logical trust boundaries.
+- Analyze identity, permissions, and data sources when crossing boundaries.
+- Translate outcomes into requirements for authentication, authorization, data, logging, and recovery.
+- Maintain the model as architecture and permissions evolve.
 
-Các hệ thống, mã luồng và mốc thời gian trong bài là ví dụ giả định.
+Systems, flow IDs, and timeframes in this lesson are hypothetical examples.
 
-## 2. Những phần tử cần có trong DFD
+## 2. Required Elements in a DFD
 
-DFD mô tả dữ liệu được tạo, xử lý, lưu và chuyển đi thế nào. Nó có thể được bổ sung trust boundary để phục vụ phân tích bảo mật.
+A DFD describes how data is created, processed, stored, and transferred. It can be enriched with trust boundaries to support security analysis.
 
-| Phần tử | Vai trò trong mô hình | Ví dụ |
+| Element | Role in the Model | Example |
 |---|---|---|
-| External entity — thực thể bên ngoài phạm vi đang phân tích | Nguồn hoặc đích tương tác với hệ thống | Người dùng, đối tác, nhà cung cấp danh tính |
-| Process — tiến trình xử lý | Biến đổi dữ liệu hoặc đưa ra quyết định | API, dịch vụ nghiệp vụ, worker |
-| Data store — kho dữ liệu | Lưu dữ liệu để truy cập sau | Cơ sở dữ liệu, kho tệp, hàng đợi có lưu bền |
-| Data flow — luồng dữ liệu | Biểu diễn dữ liệu di chuyển theo hướng xác định | Yêu cầu, phản hồi, token, tệp, tác vụ |
-| Trust boundary | Đánh dấu thay đổi về tin cậy hoặc quyền kiểm soát | Thiết bị người dùng sang backend; người dùng sang danh tính dịch vụ |
+| External entity | Source or destination interacting with the system | User, partner, identity provider |
+| Process | Transforms data or makes decisions | API, business service, worker |
+| Data store | Stores data for later access | Database, file store, durable queue |
+| Data flow | Represents data moving in a defined direction | Request, response, token, file, job |
+| Trust boundary | Marks a shift in trust or control authority | User device to backend; user to service identity |
 
-Ký hiệu có thể khác giữa công cụ. Điều quan trọng là chú giải nhất quán, tên có ý nghĩa và hướng luồng đúng.
+Notations may differ across tools. What matters is consistent legends, meaningful names, and accurate flow directions.
 
-### 2.1. “Bên ngoài” phụ thuộc phạm vi mô hình
+### 2.1. "External" Depends on Model Scope
 
-Một nhà cung cấp danh tính có thể là thực thể bên ngoài trong DFD tổng quan của ứng dụng. Khi phân tích chi tiết quy trình đăng nhập, nó có thể được mô hình hóa thành nhiều tiến trình và kho dữ liệu riêng.
+An identity provider may be an external entity in an application overview DFD. When analyzing the login flow in detail, it may be modeled as multiple internal processes and data stores.
 
-Tương tự, một dịch vụ nội bộ có thể là external entity đối với phạm vi đang xét. “Bên ngoài” trong DFD không tự có nghĩa không an toàn, và “nội bộ” không tự có nghĩa được tin hoàn toàn.
+Likewise, an internal service can be an external entity relative to the scope under examination. "External" in a DFD does not automatically mean insecure, and "internal" does not automatically mean fully trusted.
 
-Cần ghi rõ phạm vi để người đọc biết thành phần nào được phân rã và thành phần nào đang được dùng qua hợp đồng hoặc giả định.
+Explicitly document scope so readers know which components are decomposed and which are treated via contracts or assumptions.
 
-### 2.2. Luồng cần mô tả dữ liệu có ý nghĩa bảo mật
+### 2.2. Flows Must Describe Security-Meaningful Data
 
-Những tên như “request” hoặc “data” thường quá chung. Nên ghi được dữ liệu và ý nghĩa chính:
+Names like "request" or "data" are usually too generic. Capture the primary data and meaning:
 
-- Danh tính hoặc thông tin phiên.
-- Mã tenant, mã đối tượng, hành động và bộ lọc.
-- Tệp do người dùng tải lên.
-- Tác vụ chứa tham chiếu dữ liệu và mục đích xử lý.
-- Kết quả nghiệp vụ, đường tải hoặc trạng thái.
-- Log, thông tin lỗi và dữ liệu phục hồi.
+- Identity or session information.
+- Tenant ID, object ID, action, and filters.
+- User-uploaded files.
+- Jobs containing data references and processing intent.
+- Business results, download links, or status.
+- Logs, error information, and recovery data.
 
-Yêu cầu và phản hồi có thể có giả định tin cậy khác nhau. Khi chúng ảnh hưởng đến phân tích, nên vẽ riêng hai hướng thay vì một mũi tên chung “giao tiếp”.
+Requests and responses can carry different trust assumptions. When they affect analysis, draw two separate directional arrows rather than one generic "communication" arrow.
 
-### 2.3. DFD khác sơ đồ triển khai
+### 2.3. DFDs Differ from Deployment Diagrams
 
-Sơ đồ triển khai có thể cho biết dịch vụ chạy ở máy, vùng mạng hoặc tài khoản nào. DFD cho biết dữ liệu nào đi qua những thành phần xử lý và lưu trữ nào.
+Deployment diagrams show which machine, network zone, or account hosts a service. DFDs show which data moves through which processing and storage components.
 
-Hai loại sơ đồ bổ sung cho nhau. Một đường mạng nội bộ vẫn có thể mang dữ liệu do người dùng kiểm soát. Hai thành phần ở khác máy chưa chắc tạo một ranh giới quyền mới; một tiến trình duy nhất lại có thể xử lý dữ liệu của nhiều tenant với các ranh giới logic quan trọng.
+Both diagram types complement each other. An internal network link can still carry user-controlled data. Two components on different machines do not necessarily create a new permission boundary; a single process may handle data for multiple tenants with critical logical boundaries.
 
-Không nên chỉ vẽ subnet, firewall và máy chủ rồi coi như đã mô hình hóa đủ luồng dữ liệu.
+Do not draw only subnets, firewalls, and servers and assume data flows are adequately modeled.
 
-## 3. Khi nào có một trust boundary?
+## 3. When Does a Trust Boundary Exist?
 
-Một ranh giới đáng chú ý xuất hiện khi một hoặc nhiều câu trả lời sau thay đổi:
+A noteworthy boundary appears whenever one or more of the following answers change:
 
-| Khía cạnh | Câu hỏi |
+| Aspect | Question |
 |---|---|
-| Nguồn dữ liệu | Ai có thể tạo hoặc sửa dữ liệu trước khi bên nhận dùng nó? |
-| Danh tính | Ai được xác thực, bằng cơ chế và nguồn thẩm quyền nào? |
-| Quyền | Bên nhận có quyền rộng hơn hoặc khác với bên gửi không? |
-| Chủ thể quyết định | Ai có quyền phê duyệt hành động hoặc chính sách? |
-| Quản trị | Nhóm, tổ chức hoặc nhà cung cấp nào kiểm soát thành phần? |
-| Phạm vi dữ liệu | Dữ liệu thuộc tenant, người dùng, môi trường hoặc mức phân loại nào? |
-| Cách diễn giải | Dữ liệu được dùng như văn bản, lệnh, truy vấn, đường dẫn hay nội dung thực thi? |
-| Thời gian | Quyền và điều kiện hiện tại có còn giống lúc tạo yêu cầu không? |
+| Data source | Who can create or alter data before the recipient uses it? |
+| Identity | Who is authenticated, by what mechanism and authority source? |
+| Privilege | Does the recipient hold broader or different privileges than the sender? |
+| Decision authority | Who is authorized to approve an action or policy? |
+| Administration | Which team, organization, or provider controls the component? |
+| Data scope | Which tenant, user, environment, or classification level does data belong to? |
+| Interpretation | Is data used as text, command, query, path, or executable content? |
+| Time | Do current permissions and conditions still match when the request was created? |
 
-Không cần mỗi thay đổi đều được vẽ thành một vùng riêng nếu làm sơ đồ khó đọc. Có thể dùng mã ranh giới và bảng giải thích. Nhưng thay đổi quan trọng phải được ghi nhận và có người chịu trách nhiệm xử lý.
+Not every shift requires drawing a separate box if it makes the diagram unreadable. You can use boundary IDs and an explanatory table. Significant shifts must be recorded and assigned an accountable owner.
 
-### 3.1. Ranh giới thiết bị và người dùng
+### 3.1. Device and User Boundary
 
-Thiết bị người dùng có thể bị điều khiển bởi chính người dùng hoặc phần mềm khác. Dữ liệu ẩn trên giao diện, trường chỉ đọc và logic JavaScript không phải căn cứ đủ để backend tin vào quyền, tenant hay trạng thái nghiệp vụ.
+User devices can be controlled by the user or other software. Hidden UI fields, read-only fields, and JavaScript logic are insufficient bases for the backend to trust permissions, tenant, or business state.
 
-Máy chủ cần xác định danh tính từ nguồn được kiểm chứng và kiểm tra quyền trên hành động, đối tượng và dữ liệu cụ thể.
+The server must establish identity from verified sources and enforce permissions on specific actions, objects, and data.
 
-### 3.2. Ranh giới giữa các danh tính dịch vụ
+### 3.2. Boundary Between Service Identities
 
-API và worker có thể thuộc cùng nhóm phát triển nhưng sử dụng các quyền khác nhau. Worker có quyền đọc nhiều dữ liệu để phục vụ nhiều tác vụ; người yêu cầu chỉ có quyền trên một phần.
+An API and a worker may belong to the same development team yet use different privileges. The worker can read broad data to serve many jobs; the requester is authorized for only a subset.
 
-Khi yêu cầu đi sang worker, cần phân biệt:
+When a request moves to a worker, distinguish:
 
-- Worker là dịch vụ nào?
-- Tác vụ được tạo bởi ai?
-- Tác vụ được phép thực hiện trên dữ liệu nào?
-- Có cần kiểm tra lại quyền khi thực hiện không?
+- Which service is the worker?
+- Who initiated the job?
+- Which data is the job permitted to act upon?
+- Must permissions be re-checked at execution time?
 
-Xác thực worker chỉ trả lời một phần về bên thực hiện. Nó không tự chứng minh người yêu cầu có quyền hưởng kết quả.
+Authenticating the worker answers only part of the executor question. It does not prove the requester is authorized to receive the outcome.
 
-### 3.3. Ranh giới tenant và đối tượng
+### 3.3. Tenant and Object Boundary
 
-Trong hệ thống nhiều tenant, dữ liệu có thể nằm trong cùng cơ sở dữ liệu hoặc cùng tiến trình. Ranh giới tenant vẫn tồn tại về logic.
+In multi-tenant systems, data may reside in the same database or process. The tenant boundary still exists logically.
 
-Mã tenant do máy khách gửi không tự chứng minh tư cách thành viên. Một khóa đối tượng khó đoán cũng không thay cho kiểm tra quyền. Cần mô hình hóa cách hệ thống liên kết danh tính với tenant và đối tượng.
+A client-supplied tenant ID does not prove membership. An unguessable object key also does not replace authorization checks. Model how the system binds identity to tenants and objects.
 
-### 3.4. Ranh giới diễn giải dữ liệu
+### 3.4. Data Interpretation Boundary
 
-Một tệp đã đi qua API và được lưu trong kho nội bộ vẫn có thể chứa nội dung do người dùng kiểm soát. Khi worker phân tích hoặc trình duyệt hiển thị tệp, dữ liệu bước sang một ngữ cảnh diễn giải mới.
+A file that has passed through an API and been saved in an internal store can still contain user-controlled content. When a worker parses the file or a browser renders it, the data enters a new interpretation context.
 
-Cần xem xét nội dung có thể trở thành:
+Examine whether content can become:
 
-- Tham số truy vấn hoặc lệnh.
-- Đường dẫn hoặc tên tài nguyên.
-- Mẫu tài liệu hoặc nội dung chủ động.
-- Đầu vào cho bộ phân tích có quyền truy cập tài nguyên khác.
+- Query or command parameters.
+- File paths or resource names.
+- Document templates or active content.
+- Inputs to a parser holding access to other resources.
 
-Việc tải tệp từ một kho đã xác thực không chứng minh nội dung tệp an toàn cho mọi cách sử dụng.
+Downloading a file from an authenticated store does not prove its contents are safe for every usage.
 
-### 3.5. Ranh giới quản trị và môi trường
+### 3.5. Administrative and Environmental Boundaries
 
-Ứng dụng, dịch vụ lưu trữ và hệ thống quản trị có thể do các nhóm khác nhau kiểm soát. Dữ liệu sao chép sang kiểm thử, công cụ hỗ trợ hoặc nhà cung cấp mới có thể gặp chính sách quyền, lưu giữ và quan sát khác.
+Applications, storage services, and management systems may be controlled by different teams. Data copied to test environments, support tools, or new providers may encounter different access, retention, and observability policies.
 
-Cần xác định trách nhiệm của mỗi bên, nguồn cấu hình tin cậy và bằng chứng về phần kiểm soát được kế thừa.
+Define each party's responsibilities, trusted configuration sources, and evidence for inherited controls.
 
-## 4. Trust boundary không phải nhãn “an toàn” hoặc “nguy hiểm”
+## 4. Trust Boundaries Are Not "Safe" vs. "Dangerous" Labels
 
-### 4.1. Tin cậy cần gắn với thuộc tính
+### 4.1. Trust Must Bind to Specific Properties
 
-Có thể tin rằng một thông điệp đến từ worker đã được xác thực, nhưng chưa có căn cứ tin rằng nội dung tác vụ được phép hoặc còn hiệu lực.
+You may trust that a message came from an authenticated worker, yet lack grounds to trust that the job content is still authorized or valid.
 
-Có thể tin tính toàn vẹn của một tệp trong kho, nhưng không tin rằng nội dung của nó phù hợp để hiển thị trực tiếp trong trình duyệt.
+You may trust the integrity of a file in storage, yet not trust that its contents are safe to render directly in a browser.
 
-Một ghi nhận hữu ích nên nói rõ:
+A useful note should state clearly:
 
-> Tin thuộc tính nào, do nguồn nào xác nhận, trong phạm vi nào, và vẫn phải kiểm tra điều gì?
+> Which property is trusted, verified by which source, within what scope, and what must still be checked?
 
-### 4.2. Mã hóa không xóa ranh giới
+### 4.2. Encryption Does Not Erase Boundaries
 
-Mã hóa đường truyền và xác thực hai đầu giúp bảo vệ kênh cùng danh tính theo thiết kế. Bên nhận vẫn cần kiểm tra quyền, nội dung, trạng thái và mục đích.
+Transport encryption and mutual authentication protect the channel and identities per design. The recipient still needs to validate permissions, content, state, and intent.
 
-Hai dịch vụ kết nối qua kênh đã bảo vệ vẫn có thể gửi yêu cầu vượt quyền, dữ liệu sai tenant hoặc thông điệp cũ. Trust boundary vẫn cần được phân tích.
+Two services connected over a protected channel can still exchange over-privileged requests, wrong-tenant data, or stale messages. Trust boundaries still require analysis.
 
-### 4.3. Vẽ ranh giới không tạo ra kiểm soát
+### 4.3. Drawing a Boundary Does Not Create a Control
 
-Đường bao trên DFD là một công cụ nhận diện và trao đổi. Hiệu lực bảo vệ đến từ yêu cầu và cơ chế được thực thi tại đúng vị trí.
+Boundary lines on a DFD are tools for identification and discussion. Protective effectiveness comes from requirements and mechanisms enforced at the right locations.
 
-Với mỗi ranh giới, nhóm cần ghi:
+For each boundary, the team should record:
 
-1. Dữ liệu đi qua.
-2. Thuộc tính đã biết và chưa biết.
-3. Đe dọa có thể xảy ra.
-4. Yêu cầu phải thực hiện.
-5. Điểm thực thi, người chịu trách nhiệm và cách kiểm chứng.
+1. Data crossing it.
+2. Known and unknown properties.
+3. Possible threats.
+4. Requirements to enforce.
+5. Enforcement point, accountable owner, and verification method.
 
-Nếu chỉ có sơ đồ mà không có các đầu ra này, mô hình chưa đủ để hỗ trợ triển khai yêu cầu bảo mật.
+A diagram alone without these outputs is insufficient to support implementing security requirements.
 
-## 5. DFD minh họa: cổng hỗ trợ có tệp đính kèm
+## 5. Illustrative DFD: Support Portal with Attachments
 
-### 5.1. Phạm vi và giả định
+### 5.1. Scope and Assumptions
 
-Xét một cổng hỗ trợ phục vụ nhiều doanh nghiệp. Mỗi doanh nghiệp là một tenant. Người dùng đăng nhập, tạo hồ sơ hỗ trợ và tải tệp đính kèm. Worker xử lý tệp bất đồng bộ.
+Consider a support portal serving multiple businesses. Each business is a tenant. Users sign in, create support cases, and upload attachments. A worker processes files asynchronously.
 
-Phạm vi minh họa gồm:
+Illustrative scope includes:
 
-- Trình duyệt và kết quả xác thực từ nhà cung cấp danh tính.
-- API hỗ trợ, hàng đợi và worker.
-- Kho hồ sơ và kho tệp.
-- Quyền trên hồ sơ, tệp và tác vụ theo tenant.
+- Browser and authentication results from an identity provider.
+- Support API, queue, and worker.
+- Case store and file store.
+- Permissions over cases, files, and jobs by tenant.
 
-Các giả định kiến trúc được chọn:
+Chosen architectural assumptions:
 
-- API và worker dùng danh tính dịch vụ khác nhau.
-- Kho dữ liệu có chính sách truy cập riêng và được quản trị theo phân công.
-- Người dùng tải tệp qua API; không có đường tải công khai trực tiếp từ kho trong thiết kế này.
-- Nội dung tệp bắt nguồn từ người dùng và vẫn phải được xem là đầu vào chưa tin cậy khi worker đọc lại.
-- Nguồn khóa, cấu hình xác thực, log, sao lưu và đường quản trị cần được phân rã bổ sung; chúng được ghi nhận ở phần sau.
+- API and worker use different service identities.
+- Data stores have dedicated access policies and assigned administration.
+- Users download files via the API; there is no direct public download path from storage in this design.
+- File contents originate from users and must still be treated as untrusted input when read back by the worker.
+- Key sources, auth config, logs, backups, and admin routes need further decomposition; these are noted later.
 
-Các vùng trên sơ đồ biểu diễn các miền tin cậy cần phân tích trong tình huống này. Chúng không phải sơ đồ subnet và không khẳng định mọi tổ chức đều có cách chia miền tương tự.
+Regions on the diagram represent trust domains to analyze in this scenario. They are not subnet diagrams and do not assert that every organization partitions domains identically.
 
-### 5.2. Sơ đồ luồng
+### 5.2. Flow Diagram
 
 ```mermaid
 flowchart LR
-    subgraph A["Miền A: thiết bị người dùng"]
-        E1["E1: Trình duyệt"]
+    subgraph A["Domain A: user device"]
+        E1["E1: Browser"]
     end
-    subgraph B["Miền B: nhà cung cấp danh tính"]
-        P0(["P0: Xác thực"])
+    subgraph B["Domain B: identity provider"]
+        P0(["P0: Authentication"])
     end
-    subgraph C["Miền C: API ứng dụng"]
-        P1(["P1: API hỗ trợ"])
+    subgraph C["Domain C: application API"]
+        P1(["P1: Support API"])
     end
-    subgraph D["Miền D: xử lý nền"]
-        D1[("D1: Hàng đợi lưu bền")]
-        P2(["P2: Worker phân tích tệp"])
+    subgraph D["Domain D: background processing"]
+        D1[("D1: Durable queue")]
+        P2(["P2: File-analysis worker"])
     end
-    subgraph E["Miền E: lưu trữ"]
-        D2[("D2: Hồ sơ hỗ trợ")]
-        D3[("D3: Tệp đính kèm")]
+    subgraph E["Domain E: storage"]
+        D2[("D2: Support cases")]
+        D3[("D3: Attachments")]
     end
-    E1 -->|"F1: Dữ liệu đăng nhập"| P0
-    P0 -->|"F2: Kết quả xác thực"| E1
-    E1 -->|"F3: Phiên, hồ sơ, tệp"| P1
-    P1 -->|"F4a: Lệnh và truy vấn hồ sơ"| D2
-    D2 -->|"F4b: Dữ liệu hồ sơ"| P1
-    P1 -->|"F5a: Lệnh ghi hoặc đọc tệp"| D3
-    D3 -->|"F5b: Nội dung và metadata tệp"| P1
-    P1 -->|"F6: Tác vụ tham chiếu"| D1
-    D1 -->|"F7: Nội dung tác vụ"| P2
-    P2 -->|"F8a: Yêu cầu đọc tệp"| D3
-    D3 -->|"F8b: Nội dung tệp"| P2
-    P2 -->|"F9: Kết quả và trạng thái"| D2
-    P1 -->|"F10: Phản hồi hoặc tệp"| E1
+    E1 -->|"F1: Login data"| P0
+    P0 -->|"F2: Auth result"| E1
+    E1 -->|"F3: Session, case, file"| P1
+    P1 -->|"F4a: Case commands and queries"| D2
+    D2 -->|"F4b: Case data"| P1
+    P1 -->|"F5a: File write or read commands"| D3
+    D3 -->|"F5b: File content and metadata"| P1
+    P1 -->|"F6: Reference job"| D1
+    D1 -->|"F7: Job payload"| P2
+    P2 -->|"F8a: File read request"| D3
+    D3 -->|"F8b: File content"| P2
+    P2 -->|"F9: Result and status"| D2
+    P1 -->|"F10: Response or file"| E1
 ```
 
-P0 được biểu diễn như một tiến trình để thấy luồng xác thực. Giao thức thực tế có thể có nhiều bước; mô hình chi tiết phải thể hiện các bước ảnh hưởng bảo mật, nguồn cấu hình và cách kiểm chứng kết quả.
+P0 is represented as a process to show the authentication flow. Actual protocols may involve multiple steps; detailed models must depict security-relevant steps, configuration sources, and result verification methods.
 
-Sơ đồ tập trung vào nội dung dữ liệu chính. Các thông điệp xác nhận kỹ thuật chưa được vẽ hết; hành vi thử lại, nhận lặp và lỗi vẫn phải được phân tích nếu ảnh hưởng quyền hoặc trạng thái.
+The diagram focuses on primary data contents. Technical acknowledgment messages are omitted here; retry, duplicate-delivery, and failure behaviors still require analysis if they affect permissions or state.
 
-### 5.3. Bảng luồng và giả định cần kiểm tra
+### 5.3. Flow Table and Assumptions to Check
 
-| Luồng | Dữ liệu hoặc ý nghĩa | Điều bên nhận phải xác minh |
+| Flow | Data or Meaning | What the Recipient Must Verify |
 |---|---|---|
-| F1 | Dữ liệu phục vụ đăng nhập | P0 xác minh theo giao thức được chọn; không ghi bí mật vào log |
-| F2 | Kết quả xác thực qua thiết bị người dùng | Ứng dụng phải kiểm chứng kết quả theo giao thức; việc đi qua trình duyệt không làm dữ liệu tự đáng tin |
-| F3 | Phiên, nội dung hồ sơ, mã tenant, mã đối tượng, tệp | P1 xác minh danh tính, tenant, quyền, cấu trúc và giới hạn đầu vào |
-| F4a | Lệnh và truy vấn hồ sơ | Dữ liệu dùng trong lệnh không được làm thay đổi cấu trúc thao tác ngoài thiết kế; quyền và phạm vi tenant phải được thực thi |
-| F4b | Hồ sơ và metadata từ kho | P1 giới hạn trường và đối tượng trước khi trả cho người gọi; dữ liệu lưu không tự là nội dung an toàn để hiển thị |
-| F5a | Yêu cầu lưu hoặc lấy tệp | Ràng buộc tệp với hồ sơ, tenant, chủ thể và thao tác được phép; không dùng tên tệp làm quyền |
-| F5b | Nội dung và metadata tệp | P1 kiểm tra quyền trước trả dữ liệu; metadata liên quan quyền phải đến từ nguồn có thẩm quyền |
-| F6, F7 | Tác vụ chứa tham chiếu và ngữ cảnh xử lý | Kiểm soát bên tạo, tính toàn vẹn, phạm vi ủy quyền, hiệu lực và hành vi nhận lặp |
-| F8a, F8b | Worker lấy tệp theo tham chiếu | Worker chỉ lấy đúng đối tượng được phép; parser coi nội dung là đầu vào chưa tin cậy |
-| F9 | Kết quả phân tích hoặc trạng thái | Chỉ cập nhật đúng hồ sơ, tenant và phiên bản tác vụ; không cho kết quả cũ ghi đè trạng thái mới trái quy tắc |
-| F10 | Nội dung cho trình duyệt hoặc tệp tải | Giới hạn đầu ra, cách hiển thị, kiểu nội dung và quyền tải; không tự thực thi nội dung do người dùng gửi |
+| F1 | Data supporting login | P0 verifies per selected protocol; do not log secrets |
+| F2 | Authentication result passing through user device | Application must verify result per protocol; passing through browser does not make data inherently trustworthy |
+| F3 | Session, case content, tenant ID, object ID, file | P1 verifies identity, tenant, permissions, structure, and input limits |
+| F4a | Case commands and queries | Data used in commands must not alter operation structure beyond design; permissions and tenant scope must be enforced |
+| F4b | Cases and metadata from store | P1 restricts fields and objects before returning to caller; stored data is not inherently safe to display |
+| F5a | Request to store or fetch file | Bind file to case, tenant, principal, and permitted action; never use filename as permission |
+| F5b | File content and metadata | P1 checks authorization before returning data; permission-relevant metadata must come from authoritative sources |
+| F6, F7 | Job containing references and processing context | Control publishers, integrity, delegation scope, validity, and duplicate handling |
+| F8a, F8b | Worker fetches file by reference | Worker fetches only permitted object; parser treats content as untrusted input |
+| F9 | Analysis result or status | Update only exact case, tenant, and job version; prevent stale results from overwriting newer state improperly |
+| F10 | Content for browser or downloadable file | Restrict outputs, rendering mode, content type, and download permissions; never auto-execute user-submitted content |
 
-### 5.4. Danh mục ranh giới
+### 5.4. Boundary Catalog
 
-| Mã | Ranh giới | Thay đổi quan trọng |
+| ID | Boundary | Key Shift |
 |---|---|---|
-| TB-01 | Thiết bị người dùng ↔ nguồn xác thực | Dữ liệu do thiết bị gửi trở thành đầu vào cho quyết định xác thực |
-| TB-02 | Trình duyệt → API | Yêu cầu do người gọi kiểm soát đi vào tiến trình có quyền nghiệp vụ |
-| TB-03 | API → hàng đợi → worker | Yêu cầu chuyển sang xử lý nền bằng danh tính dịch vụ, có độ trễ và quyền khác |
-| TB-04 | Tiến trình → kho dữ liệu | Bên xử lý sử dụng quyền lưu trữ; cần giới hạn tenant, đối tượng và lệnh |
-| TB-05 | Nội dung tệp → parser hoặc trình duyệt | Dữ liệu được diễn giải trong ngữ cảnh có thể gây hành vi ngoài dự kiến |
-| TB-06 | Tenant A ↔ tenant B trong dữ liệu dùng chung | Cách ly logic tồn tại dù không có đường mạng riêng giữa các tenant |
+| TB-01 | User device ↔ auth source | Device-submitted data becomes input to authentication decisions |
+| TB-02 | Browser → API | Caller-controlled requests enter a process holding business privileges |
+| TB-03 | API → queue → worker | Request shifts to background execution under a service identity with delay and different privileges |
+| TB-04 | Process → data store | Processor uses storage privileges; requires tenant, object, and command restrictions |
+| TB-05 | File content → parser or browser | Data is interpreted in a context that can trigger unintended behavior |
+| TB-06 | Tenant A ↔ tenant B in shared data | Logical isolation exists even without separate networks between tenants |
 
-TB-05 và TB-06 có thể không trùng một đường bao riêng trên sơ đồ. Bảng giải thích bổ sung giúp người đọc không bỏ sót ranh giới logic bên trong tiến trình và kho.
+TB-05 and TB-06 may not align with separate boxes on the diagram. An accompanying explanation table prevents readers from overlooking logical boundaries inside processes and stores.
 
-## 6. Phân tích một luồng đi qua trust boundary
+## 6. Analyzing a Flow Crossing a Trust Boundary
 
-### 6.1. Xác định nguồn thẩm quyền cho từng thuộc tính
+### 6.1. Identifying the Authoritative Source for Each Attribute
 
-Với F3, yêu cầu có thể chứa:
+For F3, a request might contain:
 
 ```json
 {
@@ -265,264 +265,264 @@ Với F3, yêu cầu có thể chứa:
 }
 ```
 
-Đây là dữ liệu giả định. Các trường trên biểu đạt yêu cầu; chúng chưa chứng minh quyền.
+This is hypothetical data. These fields express a request; they do not prove permission.
 
-Cần xác định riêng:
+Determine separately:
 
-- Danh tính người gọi đến từ phiên hoặc kết quả xác thực được kiểm chứng.
-- Tenant được phép của người gọi đến từ nguồn quyền phía máy chủ.
-- Tenant thực sự của hồ sơ đến từ dữ liệu được quản lý có thẩm quyền.
-- Quan hệ tệp với hồ sơ do hệ thống ràng buộc.
-- Hành động được phép do chính sách hiện hành quyết định.
-- Tên tệp chỉ là dữ liệu hiển thị hoặc đầu vào đã giới hạn, không tự trở thành đường dẫn thực thi.
+- Caller identity comes from a verified session or authentication result.
+- Caller's allowed tenants come from a server-side permission source.
+- The case's actual tenant comes from authoritatively managed data.
+- File-to-case binding is enforced by the system.
+- Permitted actions are decided by current policy.
+- Filename is display data or constrained input only, never directly an execution path.
 
-Một thuộc tính đã được kiểm chứng có thể dùng làm căn cứ cho bước sau trong phạm vi phù hợp. Không nên gộp mọi trường thành một trạng thái chung “request đã trusted”.
+A verified attribute can support subsequent steps within appropriate scope. Never lump all fields into one generic "request is trusted" state.
 
-### 6.2. Phân biệt xác thực nguồn và cấp quyền hành động
+### 6.2. Distinguishing Source Authentication from Action Authorization
 
-Ở TB-03, hàng đợi có thể chỉ nhận thông điệp từ API đã xác thực. Điều đó chưa đủ chứng minh:
+At TB-03, the queue may accept messages only from an authenticated API. That alone does not prove:
 
-- Thông điệp được tạo sau một phê duyệt quyền đúng.
-- Tham chiếu trong thông điệp thuộc tenant hợp lệ.
-- Quyền người dùng chưa bị thu hồi.
-- Tác vụ chưa hết hạn hoặc chưa được xử lý.
-- Worker được phép cập nhật kết quả vào đối tượng được nêu.
+- The message followed a valid permission check.
+- References in the message belong to a valid tenant.
+- User permissions have not been revoked.
+- The job has not expired or already completed.
+- The worker is allowed to update results on the named object.
 
-Cần ràng buộc danh tính dịch vụ, người khởi tạo, phạm vi dữ liệu và thời điểm quyết định. Hệ thống không được để quyền rộng của worker biến mọi tham chiếu trong thông điệp thành quyền thực hiện.
+Bind service identity, initiator, data scope, and decision timing. The system must never let a worker's broad privileges turn every reference in a message into authorization to execute.
 
-### 6.3. Kiểm tra lại ở thời điểm phù hợp
+### 6.3. Re-Checking at Appropriate Times
 
-Luồng bất đồng bộ có khoảng cách giữa lúc yêu cầu được chấp nhận và lúc hành động xảy ra. Có thể phát sinh:
+Asynchronous flows introduce a gap between request acceptance and action execution. During that gap:
 
-- Người dùng bị thu hồi quyền.
-- Hồ sơ đổi tenant theo một quy trình hợp lệ.
-- Tệp bị thay thế bằng phiên bản khác.
-- Tác vụ hết hạn, bị hủy hoặc đã hoàn thành.
-- Chính sách thay đổi.
+- User permissions may be revoked.
+- A case may change tenant through a valid workflow.
+- A file may be replaced with another version.
+- A job may expire, be canceled, or already finish.
+- Policies may change.
 
-Thiết kế phải nêu kiểm tra nào thực hiện khi xếp hàng, khi chạy và trước khi trả kết quả. Có thể dùng phiên bản, tham chiếu bất biến, trạng thái hoặc cơ chế đồng bộ thích hợp; phải bảo đảm kết quả đáp ứng yêu cầu đã chọn.
+The design must specify which checks occur at queuing, execution, and result delivery. Versioning, immutable references, states, or suitable synchronization may be used; the outcome must satisfy chosen requirements.
 
-Không chỉ dựa vào một lần kiểm tra đầu luồng để suy ra quyền còn đúng sau một thời gian không xác định.
+Do not rely solely on one initial check at the start of a flow to assume permissions remain valid indefinitely.
 
-### 6.4. Phân tích cả dữ liệu trả về
+### 6.4. Analyzing Return Data Too
 
-Trust boundary có hai chiều. Dữ liệu từ kho hoặc dịch vụ khác có thể chứa văn bản do người dùng nhập trước đó, metadata sai hoặc nội dung không phù hợp với đích hiển thị.
+Trust boundaries are two-way. Data from stores or other services may include previously entered user text, inaccurate metadata, or content unsuitable for the rendering target.
 
-Ví dụ, dữ liệu trong F4b là bản ghi thật của hệ thống nhưng trường mô tả vẫn do người dùng kiểm soát. Trước F10, ứng dụng cần giới hạn trường, xử lý đúng ngữ cảnh hiển thị và không để nội dung biến thành hành vi ngoài dự kiến.
+For example, data in F4b comes from a real system record, yet its description field remains user-controlled. Prior to F10, the application must restrict fields, encode appropriately for the display context, and prevent content from triggering unintended execution.
 
-Với tệp, cần đặc tả nó được tải như tệp, hiển thị theo cách nào, có nội dung chủ động không và dùng phạm vi thực thi nào. Một bước kiểm tra tệp không thay cho mọi giới hạn diễn giải phía sau.
+For files, specify whether they are downloaded as files, how they are displayed, whether they contain active content, and which execution scope applies. One validation step on upload does not replace downstream interpretation constraints.
 
-### 6.5. Đường lỗi, quản trị và phục hồi
+### 6.5. Error, Admin, and Recovery Paths
 
-Mô hình chi tiết cần bổ sung các luồng có thể bỏ qua đường chính:
+Detailed models must add flows capable of bypassing the main path:
 
-| Luồng bổ sung | Câu hỏi cần phân tích |
+| Additional Flow | Questions to Analyze |
 |---|---|
-| Cấu hình xác thực và khóa kiểm chứng | Ai được đổi nguồn thẩm quyền, chính sách và khóa; thay đổi được xác nhận thế nào? |
-| Quyền quản trị | Ai có thể đọc trực tiếp, đổi tenant hoặc mở quyền lưu trữ? |
-| Log và trace | Dữ liệu nào được chuyển sang hệ thống quan sát, ai đọc được? |
-| Tệp tạm, bản sao và chỉ mục | Có giữ nguyên phạm vi bảo vệ không? |
-| Sao lưu và phục hồi | Quyền cũ, dữ liệu đã xóa hoặc tác vụ cũ có quay lại không? |
-| Tích hợp và công cụ hỗ trợ | Có bản sao hoặc đầu mối xử lý ngoài mô hình ban đầu không? |
-| Môi trường thử nghiệm | Dữ liệu thật có đi sang môi trường có chính sách khác không? |
+| Auth config and verification keys | Who can alter authoritative sources, policies, and keys; how are changes confirmed? |
+| Admin privileges | Who can read directly, switch tenants, or open storage permissions? |
+| Logs and traces | What data transfers to observability systems, and who can read it? |
+| Temp files, copies, and indexes | Do they preserve the same protection scope? |
+| Backups and recovery | Can old permissions, deleted data, or stale jobs return? |
+| Integrations and support tools | Are there copies or handling endpoints outside the initial model? |
+| Test environments | Does real data enter environments governed by different policies? |
 
-Nếu loại một luồng khỏi phạm vi, cần ghi lý do, giả định và người chịu trách nhiệm đánh giá phần đó. “Không có trong sơ đồ” không đồng nghĩa không có rủi ro.
+If excluding a flow from scope, document the rationale, assumptions, and who owns evaluating that part. "Not in the diagram" does not mean zero risk.
 
-## 7. Từ ranh giới đến kịch bản đe dọa
+## 7. From Boundaries to Threat Scenarios
 
-Một kịch bản nên nêu tác nhân, đường đi, điều kiện, sự kiện không mong muốn và hậu quả.
+A scenario should state actor, path, precondition, unwanted event, and consequence.
 
-Ví dụ:
+Example:
 
-> Một người dùng tenant A thay mã hồ sơ trong F3. Nếu P1 chỉ xác thực phiên mà không kiểm tra tenant của hồ sơ, người dùng có thể đọc hoặc gắn tệp vào hồ sơ tenant B, làm lộ dữ liệu hoặc sai lệch nghiệp vụ.
+> A tenant A user swaps the case ID in F3. If P1 only verifies the session without checking the case's tenant, the user can read or attach files to a tenant B case, causing data exposure or business corruption.
 
-Bảng dưới đây minh họa cách đi từ ranh giới đến mục tiêu kiểm soát:
+The table below illustrates moving from boundaries to control objectives:
 
-| Ranh giới | Kịch bản | Mục tiêu kiểm soát |
+| Boundary | Scenario | Control Objective |
 |---|---|---|
-| TB-02, TB-06 | Thay mã tenant hoặc hồ sơ để đọc dữ liệu khác phạm vi | Kiểm tra quyền theo hành động, tenant và đối tượng |
-| TB-03 | Tác vụ chứa tham chiếu ngoài quyền người khởi tạo | Ràng buộc phạm vi ủy quyền và xác minh khi thực hiện |
-| TB-03 | Nhận lặp tác vụ làm ghi đè kết quả mới hoặc xử lý sai trạng thái | Kiểm tra hiệu lực, phiên bản và quy tắc nhận lặp |
-| TB-04 | Quyền kho rộng tạo đường đọc bỏ qua API | Giới hạn danh tính lưu trữ và kiểm tra đường trực tiếp |
-| TB-05 | Tệp khiến parser tiêu thụ quá nhiều tài nguyên hoặc thực hiện hành vi ngoài thiết kế | Giới hạn đầu vào, tài nguyên, quyền và môi trường xử lý |
-| TB-05 | Nội dung từ hồ sơ được trình duyệt diễn giải như nội dung chủ động trái thiết kế | Tạo đầu ra theo ngữ cảnh và giới hạn cách hiển thị |
-| Luồng quan sát | Log sao chép dữ liệu hoặc bí mật sang kho quyền rộng hơn | Chỉ ghi sự kiện cần thiết và bảo vệ log |
-| Luồng phục hồi | Trạng thái cũ làm sống lại quyền hoặc tác vụ đã hủy | Áp dụng chính sách hiện hành trước mở dịch vụ |
+| TB-02, TB-06 | Alter tenant or case ID to read out-of-scope data | Enforce permissions by action, tenant, and object |
+| TB-03 | Job contains references outside initiator's permissions | Bind delegation scope and validate at execution |
+| TB-03 | Duplicate job delivery overwrites newer results or mishandles state | Validate freshness, version, and idempotency rules |
+| TB-04 | Broad storage permissions create read paths bypassing API | Restrict storage identities and audit direct paths |
+| TB-05 | File causes parser to consume excessive resources or behave outside design | Restrict inputs, resources, privileges, and processing environment |
+| TB-05 | Case content interpreted by browser as active content outside design | Generate context-appropriate output and restrict display modes |
+| Observability flow | Logs copy data or secrets into a broader-access store | Log only needed events and protect logs |
+| Recovery flow | Stale state revives revoked permissions or canceled jobs | Apply current policy before opening service |
 
-Không phải mọi luồng qua boundary đều có cùng mức rủi ro. Cần xét dữ liệu, khả năng tiếp cận, quyền bên nhận, phạm vi hậu quả và bằng chứng về kiểm soát hiện có.
+Not every flow crossing a boundary carries equal risk. Assess data sensitivity, reachability, recipient privileges, impact scope, and evidence of existing controls.
 
-Một luồng cũng có thể liên quan nhiều đe dọa. Việc có xác thực, phân quyền, kiểm tra dữ liệu và giới hạn tài nguyên cần được phân tích theo từng mục tiêu.
+A single flow can also relate to multiple threats. Authentication, authorization, data validation, and resource limits must be analyzed per objective.
 
-## 8. Đặc tả yêu cầu bảo mật theo trust boundary
+## 8. Specifying Security Requirements by Trust Boundary
 
-Một yêu cầu nên nêu:
+A requirement should state:
 
-> Với [luồng và ranh giới], khi [điều kiện], [thành phần] phải [hành vi]. Phạm vi hoặc giới hạn là [đối tượng, dữ liệu, thời gian, tài nguyên]. Bằng chứng gồm [đầu ra]. Đạt khi [kết quả quan sát].
+> For [flow and boundary], when [condition], [component] must [behavior]. Scope or limits are [objects, data, time, resources]. Evidence includes [outputs]. Passes when [observed outcome].
 
-Các yêu cầu dưới đây minh họa cách chuyển DFD thành đặc tả. Các ngưỡng là lựa chọn giả định, cần được đánh giá theo nghiệp vụ và năng lực hệ thống.
+The requirements below illustrate converting a DFD into specifications. Thresholds are hypothetical choices requiring evaluation against business needs and system capacity.
 
-### 8.1. Xác thực và phân quyền
+### 8.1. Authentication and Authorization
 
-**TB-AUTH-01 — Kiểm chứng danh tính tại API.** Trước khi xử lý F3, P1 phải kiểm chứng phiên hoặc kết quả xác thực theo giao thức được chọn, bao gồm nguồn có thẩm quyền, đối tượng nhận, hiệu lực và tính xác thực phù hợp. Trường vai trò hoặc tenant tự khai từ máy khách không được dùng làm căn cứ cấp quyền duy nhất.
+**TB-AUTH-01 — Identity Verification at API.** Prior to processing F3, P1 must verify the session or authentication proof per chosen protocol, including authoritative issuer, audience, validity, and authenticity. Client-asserted role or tenant fields must never serve as the sole basis for granting access.
 
-**Kiểm chứng:** thử phiên không hợp lệ, hết hiệu lực, sai nguồn hoặc sai đối tượng nhận; sửa tenant hoặc vai trò trong yêu cầu. Các trường hợp không đáp ứng phải bị từ chối trước khi trả dữ liệu hoặc tạo tác vụ.
+**Verification:** test invalid, expired, wrong-issuer, or wrong-audience sessions; tamper with tenant or role in requests. Non-compliant cases must be rejected before returning data or creating jobs.
 
-**TB-ACC-01 — Quyền trên đối tượng và tenant.** Mỗi thao tác đọc, sửa, gắn tệp và tạo tác vụ phải kiểm tra danh tính, hành động, tenant và đối tượng từ nguồn có thẩm quyền. API theo lô, tìm kiếm, phân trang và mở rộng quan hệ không được trả dữ liệu ngoài phạm vi.
+**TB-ACC-01 — Object- and Tenant-Level Authorization.** Every read, edit, attach, and job-creation operation must verify identity, action, tenant, and object against authoritative sources. Batch, search, pagination, and relation-expansion APIs must not return out-of-scope data.
 
-**Kiểm chứng:** dùng các tenant và tài khoản giả định, thay mã đối tượng, trộn đối tượng khác tenant trong một yêu cầu và thử quyền đọc thay cho quyền sửa. Kiểm tra nội dung phản hồi cùng thông tin phụ có thể làm lộ dữ liệu ngoài quyền.
+**Verification:** use mock tenants and accounts, swap object IDs, mix cross-tenant objects in one request, and attempt using read privileges for write actions. Inspect response bodies and auxiliary metadata that could leak unauthorized data.
 
-### 8.2. Ủy quyền sang worker
+### 8.2. Delegation to Worker
 
-**TB-JOB-01 — Ràng buộc tác vụ với phạm vi được phép.** F6 và F7 phải chứa mã tác vụ, người khởi tạo, tenant, hành động, tham chiếu tài nguyên, phiên bản cần xử lý và thời hạn. Quyền tạo hoặc sửa thông điệp phải giới hạn ở danh tính được chỉ định. P2 phải xác minh nguồn, cấu trúc, hiệu lực, quan hệ tài nguyên và phạm vi hành động trước khi thực hiện.
+**TB-JOB-01 — Binding Jobs to Permitted Scope.** F6 and F7 must carry job ID, initiator, tenant, action, resource reference, target version, and expiration. Permission to create or modify messages must be restricted to designated identities. P2 must verify origin, structure, validity, resource relationships, and action scope prior to execution.
 
-Quyền kỹ thuật của P2 không được thay cho kiểm tra quyền nghiệp vụ. Nội dung không đủ căn cứ phải bị từ chối hoặc giữ ở trạng thái chưa thực hiện theo quy trình đã định nghĩa.
+Technical privileges of P2 must never replace business-authorization checks. Payloads lacking sufficient basis must be rejected or held unexecuted per defined workflow.
 
-**Kiểm chứng:** thử thông điệp từ nguồn không được phép, sai tenant, tham chiếu ngoài phạm vi, phiên bản tệp không đúng, hết hạn và thiếu trường. Kiểm tra việc nhận lặp theo mã tác vụ và quy tắc trạng thái, tránh tạo kết quả trùng hoặc ghi đè trái phép.
+**Verification:** test messages from unauthorized sources, wrong tenants, out-of-scope references, mismatched file versions, expired payloads, and missing fields. Verify duplicate handling by job ID and state rules to prevent duplicate outcomes or unauthorized overwrites.
 
-**TB-TIME-01 — Áp dụng thay đổi quyền trong luồng bất đồng bộ.** Trong tối đa 5 phút từ khi hệ thống quản lý quyền tiếp nhận quyết định thu hồi hợp lệ, P1 và P2 không được tiếp tục tạo hoặc cung cấp kết quả trái quyền tương ứng. Quy định phải áp dụng cho tác vụ chờ, đang xử lý và phiên đã tồn tại.
+**TB-TIME-01 — Enforcing Permission Changes in Asynchronous Flows.** Within at most 5 minutes of the authorization system accepting a valid revocation decision, P1 and P2 must stop creating or delivering results violating that revocation. This rule must cover queued jobs, running jobs, and existing sessions.
 
-**Kiểm chứng:** thu hồi ở từng thời điểm, dùng phiên cũ và thông tin quyền lưu đệm; ghi mốc tiếp nhận, quyết định tại worker và kết quả cuối. Quy trình gửi quyết định đến hệ thống quản lý quyền cần mục tiêu riêng nếu muốn kiểm soát toàn bộ thời gian từ sự kiện nghiệp vụ.
+**Verification:** revoke at staggered intervals, reuse old sessions and cached permission records; log intake timestamps, worker decisions, and final outcomes. Submitting decisions to the authorization system needs a separate target if measuring end-to-end time from the business event.
 
-### 8.3. Dữ liệu và môi trường phân tích tệp
+### 8.3. Data and File Parsing Environment
 
-**TB-FILE-01 — Giới hạn diễn giải đầu vào.** P2 chỉ xử lý loại tệp và tính năng cần cho nghiệp vụ đã duyệt. Trong tình huống này, giới hạn tệp đầu vào là 10 MiB; nếu có giải nén hoặc trích xuất, tổng dữ liệu đầu ra tối đa 100 MiB; một tác vụ dùng tối đa 256 MiB bộ nhớ và 60 giây xử lý.
+**TB-FILE-01 — Restricting Input Interpretation.** P2 processes only approved file types and features required by the business. Here, input file size is capped at 10 MiB; if decompressing or extracting, total output must not exceed 100 MiB; each job uses at most 256 MiB memory and 60 seconds processing time.
 
-Vượt giới hạn phải dừng hoặc từ chối với trạng thái rõ ràng, không đánh dấu thành công. Nội dung tệp không được tự chỉ định lệnh, đích mạng hoặc tài nguyên ngoài phạm vi được cấp cho môi trường xử lý.
+Exceeding limits must halt or reject with a clear status, never marking success. File contents must not specify commands, network destinations, or resources outside the processing environment's granted scope.
 
-**Kiểm chứng:** dùng tệp giả định đúng loại, sai loại, quá kích thước, tạo đầu ra vượt giới hạn và xử lý quá thời gian. Quan sát giới hạn thực thi tại môi trường worker, quyền tài nguyên và kết quả lỗi. Kiểm tra đầu vào hợp lệ điển hình vẫn đáp ứng nhu cầu.
+**Verification:** use mock valid-type, invalid-type, oversized, output-bomb, and timeout-inducing files. Observe enforced limits in the worker environment, resource permissions, and failure outcomes. Confirm typical valid inputs still meet business needs.
 
-Các ngưỡng không tự chứng minh parser an toàn. Cần kết hợp lựa chọn tính năng, quyền tối thiểu, quản lý thành phần và quan sát lỗi theo thiết kế.
+Thresholds alone do not prove a parser is safe. Combine feature restriction, least privilege, dependency management, and error monitoring per design.
 
-### 8.4. Lưu trữ và đầu ra
+### 8.4. Storage and Output
 
-**TB-STORE-01 — Không có đường lưu trữ vượt quyền.** P1 và P2 dùng danh tính riêng với các thao tác lưu trữ cần thiết. Người dùng không được truy cập kho tệp bằng một đường công khai hoặc đường trực tiếp bỏ qua kiểm tra quyền của thiết kế. Quyền quản trị và trường hợp hỗ trợ đặc biệt phải có phạm vi, phê duyệt và dấu vết riêng.
+**TB-STORE-01 — No Storage Bypass Paths.** P1 and P2 use distinct identities scoped to required storage actions. Users must not access the file store via public routes or direct paths bypassing designed permission checks. Admin privileges and break-glass support require separate scope, approval, and audit trails.
 
-**Kiểm chứng:** thử danh tính người dùng, API và worker trên từng thao tác; kiểm tra đường trực tiếp, bản sao đọc và quyền cấu hình. Không suy ra mọi kho đã đúng từ một kết quả trên cơ sở dữ liệu chính.
+**Verification:** test user, API, and worker identities across operations; inspect direct paths, read replicas, and configuration permissions. Do not infer every store is correct from a single test on the primary database.
 
-**TB-OUT-01 — Tạo đầu ra theo quyền và ngữ cảnh.** F10 chỉ chứa trường và đối tượng được phép. Tệp và nội dung từ người dùng phải được trả hoặc hiển thị theo cách đã thiết kế, không tự trở thành nội dung thực thi ngoài mục đích. Trường mới trong mô hình lưu không tự xuất hiện trong phản hồi.
+**TB-OUT-01 — Context- and Permission-Appropriate Output.** F10 includes only authorized fields and objects. Files and user-originated content must be returned or rendered as designed, never becoming unintended executable content. New fields in storage models must not automatically appear in responses.
 
-**Kiểm chứng:** đối chiếu hợp đồng phản hồi, trường lồng nhau, thông báo lỗi và đường tải; thử nội dung đánh dấu giả định ở các ngữ cảnh hiển thị. Kiểm tra dữ liệu thực sự đến trình duyệt, không chỉ hình thức che trên giao diện.
+**Verification:** cross-check response contracts, nested fields, error messages, and download routes; test synthetic markup payloads across rendering contexts. Inspect actual payloads reaching the browser, not just UI masking.
 
-### 8.5. Logging và phục hồi
+### 8.5. Logging and Recovery
 
-**TB-LOG-01 — Truy vết quyết định qua ranh giới.** Các sự kiện chấp nhận hoặc từ chối yêu cầu, tạo hoặc thực hiện tác vụ và trả kết quả phải có mã liên kết, danh tính, tenant theo nguồn tin cậy, hành động, đối tượng phù hợp, thời điểm và kết quả. Log không chứa token, toàn bộ nội dung tệp hoặc dữ liệu riêng tư không cần thiết.
+**TB-LOG-01 — Tracing Decisions Across Boundaries.** Events for accepting or denying requests, creating or executing jobs, and returning results must record correlation ID, identity, authoritative tenant, action, relevant object, timestamp, and outcome. Logs must not contain tokens, full file contents, or unnecessary private data.
 
-Nguồn gửi log phải được kiểm soát; quyền đọc, sửa và xóa log phải được phân công. Các giá trị do người dùng nhập không được làm giả cấu trúc hoặc danh tính của sự kiện.
+Log producers must be controlled; read, edit, and delete permissions on logs must be assigned. User-supplied values must not forge log event structure or identity.
 
-**Kiểm chứng:** tạo chuỗi sự kiện giả định thành công, từ chối và lỗi; đối chiếu liên kết qua API và worker, thử đầu vào có dấu phân cách hoặc nội dung không hợp lệ, kiểm tra quyền kho log.
+**Verification:** generate synthetic success, denial, and error event chains; reconcile correlation across API and worker, test payloads with delimiters or invalid data, and verify log-store permissions.
 
-**TB-REC-01 — Giữ ranh giới khi phục hồi.** Trước khi mở lại dữ liệu hoặc chạy tác vụ từ trạng thái phục hồi, hệ thống phải đối chiếu nguồn chính sách hợp lệ về tenant, quyền, quyết định thu hồi, trạng thái hủy và dữ liệu đã có quyết định xóa. Nếu chưa đủ căn cứ về quyền hiện hành, không được tự mở truy cập theo bản sao cũ.
+**TB-REC-01 — Preserving Boundaries During Recovery.** Before reopening data or running jobs from a restored state, the system must reconcile against valid policy sources for tenants, permissions, revocations, cancellations, and deletions. Without sufficient basis regarding current permissions, access must not auto-open using old backups.
 
-**Kiểm chứng:** phục hồi bản sao trước thời điểm thu hồi hoặc hủy, dùng danh tính thử và quan sát tác vụ cũ. Ghi nguồn chính sách được dùng, các bước đối chiếu và điều kiện mở lại dịch vụ.
+**Verification:** restore a backup predating revocation or cancellation, test with sample identities, and observe old jobs. Document policy sources used, reconciliation steps, and service-reopening conditions.
 
-Sao lưu bảo vệ một số nhu cầu về toàn vẹn và sẵn sàng. Nó không tự phục hồi đúng ranh giới tin cậy nếu chính sách hoặc trạng thái quyền đã thay đổi.
+Backups protect certain integrity and availability needs. They do not automatically restore accurate trust boundaries when policies or permission states have changed.
 
-## 9. Kiểm chứng và truy vết mô hình
+## 9. Verification and Model Traceability
 
-### 9.1. Ma trận truy vết
+### 9.1. Traceability Matrix
 
-Một ma trận hữu ích cần nối ranh giới với dữ liệu và hành vi thực tế:
+A useful matrix links boundaries to actual data and behavior:
 
-| Ranh giới hoặc luồng | Yêu cầu chính | Bằng chứng phù hợp |
+| Boundary or Flow | Key Requirements | Appropriate Evidence |
 |---|---|---|
-| F2, F3 qua TB-01, TB-02 | TB-AUTH-01 | Thiết kế xác thực, cấu hình thẩm quyền và thử phiên không hợp lệ |
-| F3, F4, F5 qua TB-02, TB-04, TB-06 | TB-ACC-01, TB-STORE-01 | Chính sách quyền, thử đối tượng và tenant, kiểm tra đường trực tiếp |
-| F6, F7 qua TB-03 | TB-JOB-01, TB-TIME-01 | Hợp đồng thông điệp, quyền hàng đợi, thử thu hồi và nhận lặp |
-| F8 qua TB-05 | TB-FILE-01 | Quyền môi trường xử lý, kiểm thử giới hạn và đầu vào không phù hợp |
-| F10 qua TB-05 | TB-OUT-01 | Phản hồi thực tế và kiểm tra ngữ cảnh hiển thị |
-| Luồng quan sát | TB-LOG-01 | Chuỗi sự kiện, cấu trúc và quyền kho log |
-| Luồng phục hồi | TB-REC-01 | Biên bản phục hồi, trạng thái hiện hành và kiểm tra quyền sau phục hồi |
+| F2, F3 across TB-01, TB-02 | TB-AUTH-01 | Authentication design, authoritative config, and invalid-session tests |
+| F3, F4, F5 across TB-02, TB-04, TB-06 | TB-ACC-01, TB-STORE-01 | Permission policies, object/tenant tests, direct-path checks |
+| F6, F7 across TB-03 | TB-JOB-01, TB-TIME-01 | Message contracts, queue permissions, revocation and duplicate-delivery tests |
+| F8 across TB-05 | TB-FILE-01 | Processing-environment permissions, limit tests, and invalid-input tests |
+| F10 across TB-05 | TB-OUT-01 | Actual responses and rendering-context checks |
+| Observability flow | TB-LOG-01 | Event chains, structure, and log-store permissions |
+| Recovery flow | TB-REC-01 | Recovery logs, current state, and post-recovery permission checks |
 
-Các dòng này là kế hoạch minh họa, không phải báo cáo rằng kiểm thử đã được chạy.
+These rows are an illustrative plan, not a report that tests have run.
 
-### 9.2. Kiểm tra tính đầy đủ theo phạm vi
+### 9.2. Checking Scope Completeness
 
-Để đánh giá DFD, cần đối chiếu với các nguồn thực tế được phép trong công việc của nhóm triển khai, chẳng hạn danh mục API, cấu hình, kho dữ liệu và luồng nghiệp vụ. Mục tiêu là tìm sai khác giữa mô hình và hệ thống, không chỉ làm sơ đồ đẹp.
+To evaluate a DFD, compare it against authorized real artifacts from the implementation team, such as API catalogs, configurations, data stores, and business flows. The goal is to find mismatches between model and system, not just make a pretty diagram.
 
-Những câu hỏi hữu ích:
+Useful questions:
 
-- Có process nào đọc hoặc ghi mà chưa có luồng tương ứng?
-- Có dữ liệu nào đi qua log, tệp xuất hoặc công cụ hỗ trợ nhưng chưa được ghi nhận?
-- Có trường hợp một bên nhận có quyền rộng hơn bên gửi?
-- Có quyết định quyền nào dựa trên dữ liệu do người gọi tự khai?
-- Có phản hồi hoặc lỗi làm lộ thông tin ngoài mục đích?
-- Có quyền hoặc bản sao tạo ra một đường khác với đường chính?
-- Có giả định nào chưa có người xác nhận?
+- Does any process read or write without a corresponding flow?
+- Does any data pass through logs, exports, or support tools unrecorded?
+- Does any recipient hold broader privileges than the sender?
+- Does any permission decision rely on caller-asserted data?
+- Do responses or errors leak unintended information?
+- Do permissions or copies create a path diverging from the main flow?
+- Are any assumptions unowned?
 
-Khi phát hiện đường mới, cần cập nhật mô hình, ranh giới và yêu cầu. Không loại đường đó chỉ để giữ mô hình ban đầu.
+When discovering a new path, update the model, boundaries, and requirements. Never drop the path just to preserve the initial diagram.
 
-### 9.3. Bằng chứng cần phù hợp phiên bản
+### 9.3. Evidence Must Match Versions
 
-Hồ sơ nên ghi:
+Records should state:
 
-- Phiên bản DFD và phạm vi phân tích.
-- Phiên bản yêu cầu, chính sách và triển khai.
-- Môi trường, cấu hình và khác biệt liên quan.
-- Dữ liệu, danh tính và điều kiện kiểm thử.
-- Kết quả mong đợi, kết quả quan sát và sai lệch.
-- Người thực hiện, người xem xét và quyết định tiếp theo.
+- DFD version and analysis scope.
+- Versions of requirements, policies, and deployment.
+- Environment, configuration, and relevant differences.
+- Test data, identities, and conditions.
+- Expected results, observed results, and discrepancies.
+- Executor, reviewer, and follow-up decisions.
 
-Với ranh giới có hậu quả lớn, có thể cần xem xét độc lập và kiểm thử sâu hơn theo đe dọa. Một hình vẽ không phải bằng chứng rằng ranh giới đã được thực thi; kết quả trên một phiên bản không tự bao phủ phiên bản khác.
+For high-consequence boundaries, independent review and deeper threat-based testing may be required. A drawing is not proof that a boundary is enforced; results on one version do not cover another.
 
-## 10. Duy trì DFD trong vòng đời phát triển
+## 10. Maintaining DFDs Across the Development Lifecycle
 
-DFD và danh mục trust boundary cần được cập nhật khi có:
+Update DFDs and trust boundary catalogs whenever:
 
-- Thành phần, API, kho hoặc luồng dữ liệu mới.
-- Thay đổi danh tính, quyền và nguồn chính sách.
-- Thêm tenant, đối tác hoặc nhà cung cấp.
-- Xử lý bất đồng bộ, bộ nhớ đệm hoặc đường tải mới.
-- Thêm trường nhạy cảm, bản sao hoặc môi trường sử dụng.
-- Thay cách hiển thị, parser hoặc tính năng xử lý nội dung.
-- Thay cơ chế logging, sao lưu hoặc phục hồi.
-- Sự cố hoặc kiểm thử cho thấy giả định cũ không đúng.
+- New components, APIs, stores, or data flows appear.
+- Identities, permissions, and policy sources change.
+- Tenants, partners, or providers are added.
+- Asynchronous processing, caches, or new download paths are introduced.
+- Sensitive fields, copies, or usage environments are added.
+- Rendering methods, parsers, or content-handling features change.
+- Logging, backup, or recovery mechanisms change.
+- Incidents or tests disprove old assumptions.
 
-Có thể gắn mỗi thay đổi với câu hỏi:
+Pair every change with the question:
 
-> Thay đổi này có làm bên nào nhận dữ liệu mới, có quyền mới, phải tin một thuộc tính mới hoặc diễn giải dữ liệu theo cách mới không?
+> Does this change cause any party to receive new data, gain new privileges, trust a new attribute, or interpret data in a new way?
 
-Nếu có, cần xem lại ranh giới, đe dọa, yêu cầu và bằng chứng. Ví dụ, cho trình duyệt tải thẳng từ kho tạo một đường dữ liệu mới; cần mô hình hóa quyền tải, thời hạn, thu hồi và quan hệ với tenant của đường đó.
+If yes, revisit boundaries, threats, requirements, and evidence. For instance, letting browsers download directly from storage creates a new data path; model its download permissions, lifetime, revocation, and tenant binding.
 
-Không cần mọi thay đổi đều dẫn đến làm lại toàn bộ mô hình. Phân tích tác động phải xác định phần còn phù hợp và phần cần cập nhật.
+Not every change requires redoing the entire model. Impact analysis should determine what stays valid and what needs updating.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Chỉ vẽ trust boundary ở Internet | Bỏ sót tenant, dịch vụ, quản trị và ngữ cảnh xử lý | Xét thay đổi nguồn, quyền, trách nhiệm và cách diễn giải |
-| Mỗi microservice tự có một boundary giống nhau | Sơ đồ nhiều đường nhưng không rõ ý nghĩa | Ghi giả định cụ thể thay đổi ở mỗi ranh giới |
-| Cùng mạng nội bộ thì tin mọi dữ liệu | Dữ liệu từ người dùng được dùng vượt phạm vi | Theo dõi nguồn gốc và kiểm tra tại điểm sử dụng |
-| Có kênh mã hóa thì không còn boundary | Bỏ kiểm tra quyền và nội dung | Tách bảo vệ kênh khỏi quyết định nghiệp vụ |
-| Xác thực worker là đủ | Worker thực hiện yêu cầu vượt quyền người khởi tạo | Ràng buộc tác vụ và phạm vi ủy quyền |
-| Tenant trong request là tenant được phép | Người gọi có thể thay giá trị | Dùng nguồn quyền có thẩm quyền phía máy chủ |
-| Tệp trong kho nội bộ là an toàn | Parser hoặc trình duyệt diễn giải nội dung không phù hợp | Giữ nhận thức về nguồn đầu vào và giới hạn ngữ cảnh |
-| Kiểm tra quyền một lần cho cả tác vụ dài | Quyền cũ còn được dùng sau thu hồi | Đặc tả các thời điểm kiểm tra và thời gian áp dụng thay đổi |
-| Không vẽ phản hồi | Bỏ sót trường thừa, lỗi và nội dung trả về | Mô hình hóa hai hướng có ý nghĩa bảo mật |
-| Bỏ log, sao lưu và quản trị khỏi phân tích | Đường thay thế có quyền rộng hơn đường chính | Bổ sung hoặc phân công mô hình chi tiết tương ứng |
-| Gắn nhãn “trusted” cho cả đối tượng | Một thuộc tính đúng bị dùng để suy ra mọi thuộc tính khác | Ghi tin điều gì và còn phải kiểm tra gì |
-| Sơ đồ xong là threat modeling xong | Không có yêu cầu và kiểm chứng | Nối ranh giới với kịch bản, yêu cầu, chủ sở hữu và bằng chứng |
+| Drawing trust boundaries only at the Internet edge | Misses tenant, service, admin, and parsing contexts | Consider shifts in source, privilege, responsibility, and interpretation |
+| Giving every microservice an identical boundary | Cluttered diagram with unclear meaning | Specify exact assumptions changing at each boundary |
+| Trusting all data on the same internal network | User-controlled data is used out of scope | Trace origin and validate at point of use |
+| Assuming encrypted channels remove boundaries | Skips permission and content validation | Separate channel protection from business decisions |
+| Assuming authenticating the worker is enough | Worker executes requests beyond initiator's permissions | Bind job and delegation scope |
+| Treating tenant in request as permitted tenant | Caller can tamper with the value | Use server-side authoritative permission sources |
+| Treating files in internal storage as safe | Parsers or browsers interpret content unexpectedly | Retain awareness of input origin and restrict contexts |
+| Checking permissions once for long-running jobs | Stale permissions remain usable after revocation | Specify check points and change-enforcement deadlines |
+| Omitting responses from diagrams | Misses excess fields, errors, and returned payloads | Model security-relevant return directions |
+| Omitting logs, backups, and admin from analysis | Alternate paths carry broader privileges than main path | Add or assign corresponding detailed models |
+| Labeling an entire object "trusted" | One verified property is used to infer all others | Document what is trusted and what still needs checking |
+| Treating diagram completion as finished threat modeling | No requirements or verification exist | Link boundaries to scenarios, requirements, owners, and evidence |
 
-## 12. Bài tập thực hành
+## 12. Practical Exercise
 
-Một dịch vụ cho người dùng tải bảng dữ liệu lên. API tạo tác vụ, worker đọc tệp và ghi kết quả vào cơ sở dữ liệu. Người dùng có thể xem kết quả và tải một báo cáo. Hệ thống phục vụ nhiều tenant.
+A service allows users to upload data tables. The API creates a job, a worker reads the file and writes results to a database, and users can view results and download a report. The system is multi-tenant.
 
-Thực hiện:
+Perform the following:
 
-1. Vẽ DFD với thực thể bên ngoài, process, data store và các luồng có hướng.
-2. Ghi dữ liệu chính của từng luồng, gồm danh tính, tenant, tham chiếu, nội dung và kết quả.
-3. Xác định ranh giới thiết bị, dịch vụ, tenant, lưu trữ và diễn giải dữ liệu.
-4. Với mỗi boundary, chỉ ra thuộc tính có thể tin và thuộc tính phải kiểm tra lại.
-5. Viết ba kịch bản: khác tenant, quyền bị thu hồi khi tác vụ chờ và nội dung tệp vượt giới hạn xử lý.
-6. Viết yêu cầu có tiêu chí kiểm chứng cho ba kịch bản đó.
-7. Bổ sung luồng log, quản trị và phục hồi; tìm một đường có thể bỏ qua kiểm soát chính.
-8. Mô tả thay đổi khi cho phép tải báo cáo trực tiếp từ kho và bằng chứng mới cần có.
+1. Draw a DFD with external entities, processes, data stores, and directional flows.
+2. Label primary data on each flow, including identity, tenant, references, content, and results.
+3. Identify device, service, tenant, storage, and data-interpretation boundaries.
+4. For each boundary, specify which attributes can be trusted and which must be re-checked.
+5. Write three scenarios: cross-tenant access, permission revoked while job is queued, and file contents exceeding processing limits.
+6. Write verifiable requirements for those three scenarios.
+7. Add log, admin, and recovery flows; find one path that could bypass primary controls.
+8. Describe changes needed when allowing direct report downloads from storage, and the new evidence required.
 
-Tự đối chiếu:
+Self-check:
 
-- Mỗi quyền được dùng có nguồn thẩm quyền rõ không?
-- Nội dung người dùng có đang được coi là đáng tin sau khi lưu không?
-- Worker có dùng quyền dịch vụ để thay quyền nghiệp vụ không?
-- Các luồng phản hồi, lỗi và đường thay thế đã được xét chưa?
-- Có thể nối mỗi yêu cầu với ranh giới, điểm thực thi và cách quan sát kết quả không?
+- Does every permission used have a clear authoritative source?
+- Is user content treated as trusted once stored?
+- Does the worker substitute service privileges for business permissions?
+- Have response, error, and alternate paths been examined?
+- Can every requirement be traced to a boundary, enforcement point, and observable outcome?
 
-Trust boundary giúp làm rõ những giả định cần được kiểm chứng. Giá trị của nó xuất hiện khi mỗi thay đổi về tin cậy hoặc quyền được chuyển thành yêu cầu cụ thể và được thực thi xuyên suốt luồng dữ liệu.
+Trust boundaries clarify assumptions needing verification. Their value emerges when each shift in trust or privilege becomes concrete requirements enforced across the data flow.

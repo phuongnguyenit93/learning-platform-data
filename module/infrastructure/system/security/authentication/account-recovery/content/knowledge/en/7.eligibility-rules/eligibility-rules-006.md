@@ -1,233 +1,233 @@
-# Giới hạn khôi phục khi có thay đổi đang chờ xử lý
+# Pending Change Restrictions on Recovery
 
-Trong chương **Eligibility Rules** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, **pending change restrictions** là các quy tắc quyết định một yêu cầu khôi phục được phép làm gì khi tài khoản đang có thay đổi nhạy cảm chưa hoàn tất.
+In the **Eligibility Rules** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, **pending change restrictions** are the rules governing what a recovery request is permitted to do while an account has an incomplete sensitive change in progress.
 
-Thay đổi đó có thể là đổi email khôi phục, thay số điện thoại, thêm passkey, gỡ MFA hoặc một yêu cầu khôi phục khác đang chờ xem xét. Người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực vẫn có thể cần trợ giúp trong thời gian này. Tuy nhiên, đường khôi phục không được tự bỏ qua điều kiện của thay đổi đang chờ.
+That change might be changing a recovery email, replacing a phone number, adding a passkey, removing MFA, or another recovery request awaiting review. Users who lost a password, MFA, passkey, or authentication device may still need assistance during this period. However, a recovery path must not silently bypass the conditions of a pending change.
 
-Vấn đề cốt lõi là phân biệt **đã yêu cầu thay đổi**, **đã xác minh một phần** và **đã có hiệu lực**. Một email mới nhận được mã xác minh chưa mặc nhiên có quyền đặt lại tài khoản. Một passkey mới chứng minh được khả năng ký chưa mặc nhiên được phép phê duyệt việc đăng ký chính nó.
+The core issue is distinguishing **change requested**, **partially verified**, and **in effect**. A new email that received a verification code does not automatically gain authority to reset the account. A new passkey proving it can sign does not automatically gain permission to approve its own enrollment.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt dữ liệu có hiệu lực với dữ liệu ứng viên trong thay đổi đang chờ.
-- Xác định thay đổi nào xung đột với một yêu cầu khôi phục.
-- Giải thích vì sao bằng chứng kiểm soát email, số điện thoại hoặc authenticator mới chưa đủ để cấp toàn bộ quyền.
-- Thiết kế giới hạn có phạm vi thay vì khóa mọi hoạt động khi có bất kỳ yêu cầu nào.
-- Xử lý thời gian chờ, phê duyệt, hủy, hết hạn và thay đổi đồng thời.
-- Ngăn việc sử dụng khôi phục để né điều kiện hoặc tự phê duyệt thay đổi nhạy cảm.
+- Distinguish effective data from candidate data in a pending change.
+- Identify which changes conflict with a recovery request.
+- Explain why proof of controlling a new email, phone number, or authenticator is insufficient to grant full authority.
+- Design scoped restrictions instead of locking all activity whenever any request exists.
+- Handle waiting periods, approvals, cancellations, expirations, and concurrent modifications.
+- Prevent using recovery to evade conditions or self-approve sensitive changes.
 
-## 2. Thế nào là một thay đổi đang chờ?
+## 2. What Is a Pending Change?
 
-Một thay đổi đang chờ là một giao dịch đã được hệ thống ghi nhận nhưng chưa đạt đủ điều kiện để áp dụng tác động cuối cùng. “Đang chờ” cần có ý nghĩa cụ thể, không chỉ là một cờ chung trên tài khoản.
+A pending change is a transaction recorded by the system that has not yet met all conditions required to apply its final effect. "Pending" must carry concrete semantics, not merely a generic flag on the account.
 
-| Trạng thái minh họa | Ý nghĩa | Điều chưa được suy ra |
+| Illustrative State | Meaning | What Must Not Be Assumed |
 | --- | --- | --- |
-| Đã tạo yêu cầu | Có một đề xuất thay đổi | Người yêu cầu đã được xác minh |
-| Chờ xác minh | Đang chờ bằng chứng hoặc hoàn thành kiểm tra | Giá trị mới được dùng cho khôi phục |
-| Chờ thời điểm cho phép | Đã đạt một số điều kiện nhưng chưa tới thời điểm được thực hiện | Hết giờ sẽ tự thay đổi dù thiếu điều kiện khác |
-| Chờ phê duyệt | Cần quyết định theo quy trình được hỗ trợ | Nhân viên bất kỳ được quyền bỏ qua kiểm tra |
-| Đủ điều kiện thực hiện | Các điều kiện cấp quyền đã đạt trong phạm vi và thời hạn xác định | Mọi hành động khác trên tài khoản đều được cho phép |
-| Đã áp dụng | Thay đổi đã được ghi nhận có hiệu lực | Những phiên, cache hoặc tác vụ liên quan đã được xử lý nếu hệ thống chưa bảo đảm điều đó |
-| Đã hủy, hết hạn hoặc bị từ chối | Giao dịch không còn được dùng để thực hiện thay đổi | Có thể tiếp tục bằng một token cũ chỉ vì chữ ký còn đúng |
+| Request created | A change proposal exists | The requester has been verified |
+| Pending verification | Awaiting evidence or completion of checks | The new value may be used for recovery |
+| Waiting for permitted time | Some conditions met, but execution time not yet reached | Timer expiry will apply the change even if other conditions fail |
+| Pending approval | Requires a decision under a supported workflow | Any staff member may skip checks |
+| Eligible to execute | Authorization conditions met within a defined scope and window | Every other action on the account is allowed |
+| Applied | Change has been recorded as effective | Related sessions, caches, or tasks were updated unless guaranteed by the system |
+| Canceled, expired, or rejected | Transaction may no longer be used to apply the change | Can proceed with an old token merely because its signature is still valid |
 
-Các tên này là mô hình minh họa cho ứng dụng. Hệ thống thực tế cần định nghĩa điều kiện chuyển trạng thái, người hoặc thành phần được quyền chuyển và tác động đi kèm.
+These names are an illustrative model for applications. Real systems must define transition conditions, who or which component may trigger transitions, and accompanying effects.
 
-### Một yêu cầu gửi mã không đồng nghĩa có một thay đổi đã được phê duyệt
+### A Code-Send Request Does Not Equal an Approved Change
 
-Bất kỳ ai biết email có thể thử bắt đầu đặt lại mật khẩu. Chỉ việc gửi mã không nên tự thay mật khẩu, gỡ MFA, đổi email hay đăng xuất mọi phiên.
+Anyone who knows an email address can try initiating a password reset. Simply sending a code must not change the password, remove MFA, alter the email, or sign out all sessions.
 
-Nếu mỗi yêu cầu công khai đều tạo một hạn chế rộng và kéo dài, đối thủ có thể liên tục gửi yêu cầu để ngăn chủ tài khoản sử dụng dịch vụ. Mức hạn chế cần phụ thuộc vào mức xác minh, độ tin cậy của sự kiện và loại tác động.
+If every public request creates a broad, long-lasting restriction, an adversary can repeatedly send requests to prevent the account owner from using the service. Restriction severity must depend on verification level, event trustworthiness, and impact type.
 
-## 3. Dữ liệu có hiệu lực và dữ liệu ứng viên
+## 3. Effective Data and Candidate Data
 
-Giả sử tài khoản đang dùng email khôi phục A và có yêu cầu chuyển sang B.
+Suppose an account currently uses recovery email A and has a request to switch to B.
 
-Một mô hình rõ ràng giữ riêng:
+A clean model keeps separate:
 
-- **Giá trị có hiệu lực:** email A, cùng trạng thái và phạm vi tin cậy hiện tại.
-- **Giá trị ứng viên:** email B được đề xuất trong một giao dịch cụ thể.
-- **Bằng chứng:** những kiểm tra đã hoàn thành cho giao dịch đó.
-- **Điều kiện còn thiếu:** phê duyệt, thời gian chờ hoặc xác minh bổ sung.
-- **Kết quả cuối cùng:** giao dịch được áp dụng, bị hủy, hết hạn hoặc bị từ chối.
+- **Effective value:** email A, along with its current state and trust scope.
+- **Candidate value:** email B proposed within a specific transaction.
+- **Evidence:** checks already completed for that transaction.
+- **Missing conditions:** approval, waiting period, or extra verification.
+- **Final outcome:** transaction applied, canceled, expired, or rejected.
 
-Không nên ghi đè email A bằng B ngay rồi chỉ đặt một cờ “chưa xác minh”. Một thành phần khác có thể chỉ đọc trường email và vô tình gửi liên kết khôi phục đến B.
+Do not overwrite email A with B right away and merely set an "unverified" flag. Another component might read only the email field and accidentally send recovery links to B.
 
-Ngay cả khi cơ sở dữ liệu tách đúng, giao diện, API, hệ thống gửi thông báo và cache cũng phải đọc đúng nguồn dữ liệu. Việc một dịch vụ dùng giá trị ứng viên như giá trị có hiệu lực có thể phá toàn bộ điều kiện chờ.
+Even when the database separates them properly, UI, APIs, notification systems, and caches must all read the right source. One service treating a candidate value as the effective value can defeat the entire pending-change restriction.
 
-### Chứng minh quyền kiểm soát giá trị mới có phạm vi hạn chế
+### Proving Control of a New Value Has Limited Scope
 
-Nhận được mã ở B giúp xác minh khả năng nhận thông tin tại B trong giao dịch tương ứng. Nó không tự chứng minh rằng người kiểm soát B có quyền thay tài khoản đang dùng A.
+Receiving a code at B verifies message receipt at B within the corresponding transaction. It does not prove that whoever controls B has authority to alter the account using A.
 
-Tương tự, xác minh một passkey ứng viên có thể chứng minh quyền sử dụng credential đó. Quyền gắn credential vào tài khoản vẫn phải đến từ một quyết định hợp lệ khác theo chính sách.
+Similarly, verifying a candidate passkey can prove possession of that credential. Authority to attach the credential to the account must still come from another valid policy decision.
 
-Nguyên tắc là:
+The principle is:
 
-> Giá trị đang được đề xuất thay đổi không được tự trở thành căn cứ duy nhất để phê duyệt chính thay đổi hoặc một đường khôi phục phụ thuộc vào thay đổi đó.
+> A value proposed for change must never become the sole basis for approving that change itself or a recovery route that depends on it.
 
-Nếu sản phẩm có một quy trình khác chấp nhận người yêu cầu qua bằng chứng độc lập, quy trình đó có thể cấp quyền cho thay đổi. Căn cứ phải được ghi nhận rõ; không thể chỉ đổi tên bước xác minh email mới thành “xác minh chủ tài khoản”.
+If the product has another workflow accepting the requester via independent evidence, that workflow can authorize the change. The grounds must be explicitly recorded; never rename "new-email verification" to "account-owner verification."
 
-## 4. Những thay đổi thường ảnh hưởng đến khôi phục
+## 4. Changes That Commonly Affect Recovery
 
-| Thay đổi đang chờ | Rủi ro với yêu cầu khôi phục | Giới hạn minh họa |
+| Pending Change | Risk to Recovery Request | Illustrative Restriction |
 | --- | --- | --- |
-| Đổi email khôi phục | Đối thủ có thể muốn nhận liên kết đặt lại ở email ứng viên | Không dùng email ứng viên như kênh khôi phục có hiệu lực trước khi đạt điều kiện |
-| Đổi số điện thoại | Số mới có thể bị dùng để gỡ MFA hoặc nhận mã khôi phục | Không mặc định số đã nhận mã là đủ quyền thay cấu hình bảo mật |
-| Thêm passkey hoặc authenticator | Credential ứng viên có thể được dùng để phê duyệt việc đăng ký chính nó | Chưa cho credential đó quyền xác thực đầy đủ trước khi đăng ký được cấp quyền và áp dụng |
-| Gỡ MFA | Một yêu cầu khác có thể cố đăng nhập như thể MFA đã bị gỡ | Giữ yêu cầu hiện hành cho tới khi thay đổi có hiệu lực, trừ hành động xử lý sự cố riêng được cho phép |
-| Đặt lại mật khẩu | Nhiều token hoặc nhiều giao dịch có thể cạnh tranh thay cùng credential | Ràng buộc quyền với giao dịch, kiểm soát xung đột và tiêu thụ quyền một lần |
-| Khôi phục qua xem xét | Người yêu cầu có thể thử đường tự phục vụ để né kết quả đang chờ | Áp dụng chính sách chung cho cùng phạm vi, không cho đổi đường để bỏ điều kiện |
-| Thay kênh sau nghi bị chiếm | Kênh cũ và kênh mới đều có thể chưa đủ tin cậy | Chọn căn cứ theo quy trình xử lý sự cố; không mặc định một bên an toàn chỉ vì cũ hoặc mới |
+| Change recovery email | Adversary may want reset links sent to candidate email | Do not use candidate email as an effective recovery channel before conditions pass |
+| Change phone number | New number may be used to remove MFA or receive recovery codes | Do not assume receiving a code grants authority to alter security configuration |
+| Add passkey or authenticator | Candidate credential may be used to approve its own enrollment | Do not grant full authentication rights before enrollment is authorized and applied |
+| Remove MFA | Another request may try signing in as if MFA were already removed | Keep active requirements until the change takes effect, barring permitted incident actions |
+| Reset password | Multiple tokens or transactions may compete to rotate the same credential | Bind authorization to transaction, control conflicts, and enforce single-use consumption |
+| Recovery under review | Requester may try self-service routes to evade pending outcome | Enforce shared policy across same scope; disallow route switching to drop rules |
+| Channel change after suspected compromise | Both old and new channels may be untrustworthy | Choose grounds per incident-handling flow; assume neither is safe solely by age or newness |
 
-Các giới hạn này là ví dụ thiết kế. Sản phẩm phải quyết định cụ thể đường nào được phép tiếp tục và đường nào cần thêm bằng chứng.
+These restrictions are design examples. Each product must decide explicitly which routes may continue and which require extra evidence.
 
-### Không giữ phương thức bị chiếm chỉ vì phương thức thay thế chưa hoạt động
+### Do Not Keep a Compromised Method Active Just Because Its Replacement Is Pending
 
-Thông thường, yêu cầu thay đổi đang chờ chưa làm phương thức hiện hành tự mất hiệu lực. Nhưng nếu đã có căn cứ và quyền phù hợp để thu hồi một credential bị chiếm, việc thu hồi có thể cần thực hiện qua một hành động xử lý sự cố riêng.
+Normally, a pending change request does not automatically invalidate existing methods. Yet if grounds and proper authority exist to revoke a compromised credential, revocation may need to execute via a separate incident-handling action.
 
-Cần tách hai quyết định:
+Two decisions must be separated:
 
-1. Có được vô hiệu hóa phương thức bị nghi hoặc đã xác định bị chiếm không?
-2. Có được kích hoạt phương thức thay thế và cấp quyền truy cập mới không?
+1. May the suspected or confirmed compromised method be disabled?
+2. May the replacement method be activated and new access granted?
 
-Quyền thực hiện quyết định thứ nhất không tự cấp quyết định thứ hai. Ngược lại, không nên tiếp tục dùng một kênh không còn đáng tin chỉ vì giao dịch thay kênh đang chờ.
+Authority to execute the first decision does not grant the second. Conversely, an untrustworthy channel should not remain usable merely because a channel-change transaction is pending.
 
-## 5. Xác định xung đột theo tác động và quan hệ phụ thuộc
+## 5. Identifying Conflicts by Impact and Dependencies
 
-Không phải mọi thay đổi đang chờ đều phải chặn mọi yêu cầu khôi phục. Cần xác định chúng có cùng thay đổi một tài sản bảo mật hoặc phụ thuộc vào kết quả của nhau không.
+Not every pending change must block every recovery request. Determine whether they modify the same security asset or depend on one another's outcomes.
 
-Ví dụ:
+For example:
 
-- Hai giao dịch cùng thay email khôi phục xung đột trực tiếp.
-- Một giao dịch thêm passkey và một giao dịch gỡ MFA có thể cùng làm thay đổi tập phương thức đăng nhập, nên cần đánh giá quan hệ giữa chúng.
-- Đặt lại mật khẩu qua email B phụ thuộc vào giao dịch chuyển email sang B.
-- Một sửa đổi tên hiển thị thông thường có thể không ảnh hưởng đến điều kiện khôi phục.
+- Two transactions both changing the recovery email conflict directly.
+- A transaction adding a passkey and one removing MFA may both alter the login-factor set, requiring evaluation of their relationship.
+- Resetting a password via email B depends on the transaction switching email to B.
+- A routine display-name edit generally does not affect recovery eligibility.
 
-Có thể mô tả xung đột bằng ba câu hỏi:
+Conflicts can be framed with three questions:
 
-1. Hai giao dịch có cùng thay một credential, kênh hoặc điều kiện truy cập không?
-2. Giao dịch này có sử dụng kết quả chưa có hiệu lực của giao dịch kia làm bằng chứng không?
-3. Áp dụng hai giao dịch theo thứ tự khác nhau có làm thay đổi quyền cuối cùng hoặc bỏ qua kiểm tra không?
+1. Do the two transactions modify the same credential, channel, or access condition?
+2. Does one transaction rely on the unapplied result of the other as evidence?
+3. Would applying the two transactions in different orders alter final privileges or skip checks?
 
-Nếu câu trả lời là có, hệ thống cần một quy tắc xử lý rõ: tuần tự hóa, giữ lại để đánh giá, hủy một giao dịch theo quyền hoặc tạo một quy trình kết hợp được thiết kế trước.
+If the answer is yes, the system needs an explicit handling rule: serialize, hold for evaluation, cancel one transaction under proper authority, or execute a pre-designed combined workflow.
 
-### Không chỉ kiểm tra một cờ ở giao diện
+### Do Not Check Only a UI Flag
 
-Ẩn nút “đổi email” khi đang chờ không đủ nếu API khác vẫn cho thực hiện. Kiểm tra xung đột phải có ở phía máy chủ, tại nơi cấp quyền và nơi ghi thay đổi.
+Hiding a "change email" button while pending is insufficient if another API still permits it. Conflict checks must exist server-side, at authorization points and write points.
 
-Một cờ “hasPendingChange” cũng quá thô nếu không cho biết thay đổi gì, ai tạo, đã xác minh đến đâu và còn hiệu lực đến khi nào. Cờ đó có thể vừa chặn nhầm việc hợp lệ, vừa bỏ sót xung đột quan trọng.
+A single `hasPendingChange` flag is also too coarse if it fails to indicate what is changing, who initiated it, how far verification has progressed, and when it expires. That flag can both wrongly block valid actions and miss critical conflicts.
 
-## 6. Giới hạn quyền trong thời gian chờ
+## 6. Scoping Privileges During the Wait
 
-Một thiết kế có thể cho tiếp tục một số thao tác và giữ lại những thao tác khác. Phạm vi này phụ thuộc chính sách của tài khoản và bối cảnh sự cố.
+A design may allow some operations to proceed while holding others. That scope depends on account policy and incident context.
 
-| Hoạt động | Cách đánh giá minh họa |
+| Activity | Illustrative Evaluation Approach |
 | --- | --- |
-| Xem trạng thái giao dịch của mình | Có thể cho phép qua cơ chế truy cập có phạm vi phù hợp |
-| Bổ sung bằng chứng cho đúng giao dịch | Có thể cho phép nếu đường đó được hỗ trợ và không làm thay đổi mục tiêu âm thầm |
-| Gửi lại mã | Theo giới hạn, thời hạn và quy tắc hiệu lực của mã |
-| Hủy giao dịch | Cần quyền hủy phù hợp; không chỉ dựa vào việc biết định danh tài khoản |
-| Dùng email ứng viên để đặt lại tài khoản | Chưa cho phép chỉ vì email đã nhận mã xác minh ứng viên |
-| Thêm một phương thức để phê duyệt giao dịch đang chờ | Không cho tự nâng quyền qua chính phương thức chưa được chấp nhận |
-| Dùng một đường khác có bằng chứng độc lập | Đánh giá theo cùng chính sách xung đột, không tự coi là được phép hoặc bị cấm |
-| Sử dụng phiên đã có | Xác định theo mức tin cậy và quyền của phiên; không mặc định mọi phiên đều bị khóa hoặc đều còn an toàn |
-| Thay đổi nhạy cảm ngoài phạm vi | Cần quyền riêng và kiểm tra tác động đến giao dịch đang chờ |
+| View status of one's own transaction | May be permitted via appropriately scoped access mechanism |
+| Supply additional evidence for the exact transaction | May be permitted if route is supported and does not silently alter target |
+| Resend code | Subject to rate limits, lifetimes, and code validity rules |
+| Cancel transaction | Requires proper cancellation authority; not merely knowing an account identifier |
+| Use candidate email to reset account | Not allowed solely because the email received a candidate verification code |
+| Add a method to approve a pending transaction | Disallow self-escalation via the very method not yet accepted |
+| Use another route with independent evidence | Evaluate under the same conflict policy; never assume allowed or banned automatically |
+| Use an existing session | Determine by session trust level and rights; do not assume all sessions are locked or safe |
+| Out-of-scope sensitive changes | Require separate authority and check impact on pending transaction |
 
-Một phiên dùng để theo dõi khôi phục không nên mặc nhiên có quyền sử dụng toàn bộ tài khoản. Nếu hệ thống cấp một quyền giới hạn, quyền đó cần gắn với tài khoản, giao dịch, hành động và thời hạn cụ thể.
+A session used to track recovery should not automatically hold full account privileges. If the system issues a limited grant, bind it to a specific account, transaction, action, and expiration.
 
-Đối với phiên đang tồn tại trước sự cố, cần đánh giá riêng. Việc có phiên không tự chứng minh người dùng muốn thay email, và việc có yêu cầu đang chờ cũng không tự đủ để người ngoài thu hồi mọi phiên của chủ tài khoản.
+Pre-incident sessions require separate evaluation. Holding a session does not prove the user intends to change email, and having a pending request does not entitle an outsider to revoke all of the owner's sessions.
 
-## 7. Thời gian chờ không thay thế bằng chứng
+## 7. Waiting Periods Do Not Replace Evidence
 
-Một số chính sách dùng thời gian chờ để tạo cơ hội phát hiện hoặc phản ứng trước thay đổi nhạy cảm. Đây là một điều kiện bổ sung, không phải phép xác minh danh tính.
+Some policies use a waiting period to create an opportunity to detect or respond before sensitive changes apply. This is an additional condition, not identity verification.
 
-Cần định nghĩa ít nhất:
+Define at minimum:
 
-- Sự kiện nào bắt đầu thời gian chờ.
-- Khi nào có thể thực hiện thay đổi.
-- Giao dịch hết hạn lúc nào.
-- Điều kiện nào phải còn đúng lúc thực hiện.
-- Khi nào cần xác minh lại vì bằng chứng đã cũ hoặc bối cảnh đã thay đổi.
-- Yêu cầu gửi lại, sửa mục tiêu hoặc tạo giao dịch khác ảnh hưởng thời gian ra sao.
+- Which event starts the waiting period.
+- When the change becomes eligible for execution.
+- When the transaction expires.
+- Which conditions must remain true at execution time.
+- When re-verification is needed because evidence went stale or context changed.
+- How resend requests, target edits, or new transactions affect timing.
 
-Một biểu thức minh họa là:
+An illustrative expression:
 
-~~~text
-có_thể_thực_hiện =
-    giao_dịch_đang_hoạt_động
-    và now >= thời_điểm_cho_phép
-    và now < thời_điểm_hết_hạn
-    và bằng_chứng_đáp_ứng_chính_sách
-    và phê_duyệt_bắt_buộc_đã_đạt
-    và không_có_xung_đột_chưa_giải_quyết
-    và tài_khoản_vẫn_đủ_điều_kiện
-~~~
+```text
+can_execute =
+    transaction_is_active
+    and now >= available_at
+    and now < expires_at
+    and evidence_satisfies_policy
+    and required_approvals_met
+    and no_unresolved_conflicts
+    and account_remains_eligible
+```
 
-Thời điểm được tính từ nguồn thời gian phía máy chủ. Đồng hồ đếm ngược trên trình duyệt chỉ giúp người dùng theo dõi, không phải căn cứ cho API cấp quyền.
+Timestamps are computed from server time sources. Browser countdown clocks only help users follow along; they are never grounds for authorizing APIs.
 
-Không có một khoảng chờ chung phù hợp mọi dịch vụ. Cần lựa chọn theo loại thay đổi, giá trị tài khoản, khả năng phát hiện và tác động đến người dùng.
+No single waiting duration fits every service. Choose based on change type, account value, detection capability, and user impact.
 
-### Phân biệt hạn của bằng chứng với hạn của giao dịch
+### Distinguishing Evidence Expiration from Transaction Expiration
 
-Một mã xác minh có thể hết hạn trước thời điểm kết thúc chờ. Sản phẩm cần định nghĩa bước xác minh đó tạo ra kết quả có hiệu lực trong bao lâu và có cần kiểm tra lại khi áp dụng không.
+A verification code may expire before the waiting period ends. The product must define how long that verification step yields a valid outcome and whether re-checking is needed at application time.
 
-Không nên kéo dài hiệu lực mọi token chỉ để chúng sống qua khoảng chờ. Có thể ghi nhận kết quả xác minh theo phạm vi được phép, rồi yêu cầu bằng chứng mới khi chính sách cần. Việc này phải được thiết kế rõ, không suy luận tự động từ trạng thái “đã xác minh”.
+Avoid extending every token's lifetime simply so it survives the waiting period. Verification outcomes may be recorded within permitted scope, then fresh evidence requested when policy requires. This must be explicitly designed, not inferred automatically from a "verified" status.
 
-### Tránh dùng thời gian chờ để gây mắc kẹt
+### Avoiding Using Waiting Periods to Trap Users
 
-Nếu một yêu cầu công khai mới luôn khởi động lại thời gian chờ của yêu cầu hợp lệ, đối thủ có thể trì hoãn khôi phục vô thời hạn. Nếu gửi lại mã tự rút ngắn thời gian chờ, đối thủ lại có thể vượt điều kiện.
+If every new public request resets the waiting period of a valid request, an adversary can delay recovery indefinitely. If resending a code shortens the waiting period, an adversary can bypass the condition.
 
-Quy tắc cần gắn với giao dịch và mức quyền của người tạo sự kiện. Việc tạo yêu cầu chưa được xác minh không nên tự có quyền thay thế hoặc kéo dài mọi giao dịch đang được xử lý.
+Rules must bind to the transaction and the privilege level of the event creator. Creating an unverified request should not gain power to replace or extend every in-progress transaction.
 
-## 8. Hủy, hết hạn và thay đổi mục tiêu
+## 8. Cancellation, Expiration, and Target Modification
 
-### 8.1. Hủy giao dịch
+### 8.1. Canceling a Transaction
 
-Quyền hủy cần có phạm vi và điều kiện rõ. Biết email hoặc mã hồ sơ dễ đoán không nên đủ để hủy mọi yêu cầu của tài khoản khác.
+Cancellation rights need explicit scope and conditions. Knowing an email or a predictable case ID must not suffice to cancel another account's requests.
 
-Nếu sử dụng thông báo có khả năng phản đối hoặc hủy, cần xác định kênh nhận có còn đáng tin không và quyền đó được phép tác động tới đâu. Nó không được tự trở thành quyền thay credential hoặc đăng nhập.
+If using notifications that support contesting or canceling, determine whether the receiving channel remains trustworthy and how far that authority extends. It must never automatically become authority to alter credentials or sign in.
 
-Một phản đối từ kênh bị nghi chiếm có thể cần xem xét theo chính sách, thay vì tự quyết định toàn bộ quyền sở hữu tài khoản.
+An objection from a suspected-compromised channel may require policy-based review rather than unilaterally deciding full account ownership.
 
-### 8.2. Hết hạn
+### 8.2. Expiration
 
-Khi giao dịch hết hạn, những quyền thuộc giao dịch đó không còn được dùng để áp dụng thay đổi. Token có chữ ký đúng nhưng gắn với giao dịch đã hết hạn hoặc đã hủy vẫn phải bị từ chối.
+Once a transaction expires, grants belonging to that transaction can no longer apply changes. A validly signed token tied to an expired or canceled transaction must still be rejected.
 
-Nếu cho bắt đầu lại, cần nói rõ bước nào phải thực hiện lại. Không tự mang toàn bộ kết quả cũ sang yêu cầu mới mà không có quy tắc về thời hạn, phạm vi và bối cảnh.
+If restarting is allowed, specify which steps must be repeated. Never silently carry over all prior outcomes to a new request without rules covering lifetimes, scope, and context.
 
-### 8.3. Sửa giá trị ứng viên
+### 8.3. Modifying the Candidate Value
 
-Đổi email ứng viên từ B sang C là thay đổi nội dung được phê duyệt. Bằng chứng xác minh B không tự đủ để kích hoạt C.
+Changing a candidate email from B to C alters the content being approved. Evidence verifying B is insufficient to activate C.
 
-Giao dịch nên ràng buộc quyết định với nội dung thay đổi cụ thể và phiên bản tương ứng. Sửa mục tiêu phải làm các bằng chứng hoặc phê duyệt liên quan được đánh giá lại theo chính sách.
+Transactions should bind decisions to exact change content and corresponding versions. Modifying the target must trigger re-evaluation of associated evidence or approvals under policy.
 
-Cũng cần xử lý token cũ: nó không được áp dụng cho mục tiêu mới chỉ vì cùng mã giao dịch.
+Old tokens must also be handled: they must not apply to the new target merely because they share a transaction ID.
 
-### 8.4. Đã áp dụng thì không còn là hủy yêu cầu
+### 8.4. Once Applied, It Is No Longer Request Cancellation
 
-Khi thay đổi đã có hiệu lực, một thao tác “hủy” không tự đảo ngược toàn bộ tác động. Có thể cần một giao dịch mới hoặc quy trình xử lý sự cố.
+Once a change has taken effect, a "cancel" action cannot automatically reverse all impacts. A new transaction or incident-handling process may be needed.
 
-Nếu yêu cầu hủy và yêu cầu áp dụng đến gần đồng thời, hệ thống phải có một kết quả cuối cùng nhất quán. Không được vừa báo hủy thành công vừa kích hoạt phương thức mới mà không kiểm soát.
+If a cancellation request and an application request arrive nearly simultaneously, the system must produce one consistent final outcome. Never report cancellation succeeded while activating the candidate method without control.
 
-## 9. Mô hình dữ liệu và kiểm tra phía máy chủ
+## 9. Data Model and Server-Side Checks
 
-Một giao dịch thay đổi nhạy cảm có thể cần các thuộc tính sau:
+A sensitive pending-change transaction may require these attributes:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| Định danh tài khoản và phạm vi tổ chức | Không để quyền áp dụng sang tài khoản hoặc tổ chức khác |
-| Loại hành động | Phân biệt thay email, gỡ MFA, thêm passkey hoặc đặt lại mật khẩu |
-| Tham chiếu giá trị có hiệu lực | Xác định bối cảnh và phát hiện thay đổi bảo mật liên quan |
-| Giá trị ứng viên hoặc tham chiếu được bảo vệ | Cố định nội dung thay đổi; chỉ lưu dữ liệu cần thiết |
-| Trạng thái và phiên bản giao dịch | Kiểm soát chuyển trạng thái và yêu cầu đồng thời |
-| Bằng chứng, nguồn phê duyệt và phạm vi | Biết điều kiện nào đã được đáp ứng cho thay đổi nào |
-| Thời điểm cho phép và hết hạn | Kiểm tra điều kiện thời gian phía máy chủ |
-| Phiên bản chính sách hoặc trạng thái bảo mật liên quan | Hỗ trợ đánh giá lại khi điều kiện thay đổi |
-| Lý do hủy, từ chối hoặc áp dụng | Kiểm toán mà không ghi bí mật |
+| Account identifier and organization scope | Prevent grants from applying to another account or organization |
+| Action type | Distinguish email change, MFA removal, passkey addition, or password reset |
+| Effective value reference | Establish context and detect related security changes |
+| Candidate value or protected reference | Pin change content; store only necessary data |
+| Transaction state and version | Control state transitions and concurrency requirements |
+| Evidence, approval source, and scope | Know which conditions were met for which change |
+| Available-at and expiration timestamps | Enforce time conditions server-side |
+| Related policy or security-state version | Support re-evaluation when conditions change |
+| Cancellation, rejection, or application reason | Auditing without logging secrets |
 
-Đây là mô hình khái niệm, không phải yêu cầu phải lưu toàn bộ dữ liệu dưới một bảng duy nhất. Token, mã, khóa riêng hoặc bí mật xác thực không được ghi vào log chỉ để tiện theo dõi.
+This is a conceptual model, not a requirement to store everything in a single table. Tokens, codes, private keys, or authentication secrets must not be logged merely for convenience.
 
-### Mã giả áp dụng thay đổi
+### Pseudocode for Applying a Change
 
 ~~~text
 applyPendingChange(transactionId, presentedAuthorization, now):
@@ -259,137 +259,137 @@ applyPendingChange(transactionId, presentedAuthorization, now):
     commit consistent update
 ~~~
 
-Mã giả mô tả yêu cầu về tính nhất quán, không chỉ định một cơ chế lưu trữ cụ thể. Triển khai thực tế có thể dùng khóa, phiên bản hoặc cơ chế tương ứng để ngăn các yêu cầu đồng thời vượt điều kiện.
+This pseudocode describes consistency requirements without dictating a specific storage mechanism. Implementations may use locks, versions, or equivalent mechanisms to prevent concurrent requests from bypassing conditions.
 
-Đối với thao tác đã hoàn tất, một lần gửi lại có thể trả kết quả hiện có nếu thiết kế cho phép, nhưng không được thực hiện lại tác động bằng quyền một lần đã dùng.
+For an already-completed operation, a retry may return the existing outcome if design permits, yet must never re-execute the effect using an already-consumed single-use grant.
 
-Kiểm tra trước ở giao diện hoặc ở đầu hành trình không đủ. Những điều kiện ảnh hưởng đến quyền phải được kiểm tra ở thời điểm thực hiện thay đổi.
+Pre-checks in the UI or at flow start are insufficient. Conditions affecting authorization must be checked at change-execution time.
 
-## 10. Dòng trạng thái minh họa
+## 10. Illustrative State Flow
 
 ~~~mermaid
 flowchart TD
-    A[Yêu cầu thay đổi] --> B[Chờ xác minh trong phạm vi]
-    B --> C{Đủ bằng chứng ban đầu?}
-    C -- Chưa --> B
-    C -- Có --> D[Chờ thời điểm hoặc phê duyệt nếu chính sách yêu cầu]
-    D --> E{Mọi điều kiện hiện tại đều đạt?}
-    E -- Chưa và còn được tiếp tục --> D
-    E -- Có --> F[Đủ điều kiện thực hiện]
-    F --> G[Kiểm tra lại và cập nhật nhất quán]
-    G --> H[Đã áp dụng]
-    B --> I[Đã hủy hoặc hết hạn]
+    A[Change request] --> B[Pending verification within scope]
+    B --> C{Sufficient initial evidence?}
+    C -- Not yet --> B
+    C -- Yes --> D[Wait for time or approval if policy requires]
+    D --> E{All current conditions met?}
+    E -- Not yet and eligible to continue --> D
+    E -- Yes --> F[Eligible to execute]
+    F --> G[Re-check and update consistently]
+    G --> H[Applied]
+    B --> I[Canceled or expired]
     D --> I
     F --> I
-    D --> J[Bị từ chối hoặc chuyển xử lý sự cố]
+    D --> J[Rejected or routed to incident handling]
 ~~~
 
-Một nút “đủ điều kiện thực hiện” có thể chỉ tồn tại trong thời gian ngắn hoặc được biểu diễn bằng quyền có hạn. Nó không phải trạng thái bỏ qua các thay đổi mới của tài khoản.
+An "eligible to execute" node may exist only briefly or be represented by a time-limited grant. It is not a state that ignores new account changes.
 
-Những chuyển trạng thái như hủy, hết hạn và áp dụng phải được giải quyết bằng dữ liệu có thẩm quyền phía máy chủ. Trình duyệt mở tab cũ không được quyết định giao dịch vẫn đang chờ hay đã hoàn tất.
+State transitions such as cancel, expire, and apply must be resolved with authoritative server-side data. A browser holding an old tab open does not decide whether a transaction is still pending or completed.
 
-## 11. Khôi phục khi có thay đổi đang chờ: ba tình huống
+## 11. Recovery While Changes Are Pending: Three Scenarios
 
-### Tình huống A: Email mới được xác minh nhưng chưa có hiệu lực
+### Scenario A: New Email Verified but Not Yet Effective
 
-An yêu cầu đổi email từ A sang B. An đã xác minh nhận mã ở B, nhưng giao dịch vẫn chờ điều kiện phê duyệt theo chính sách minh họa của dịch vụ.
+An requests an email change from A to B. An verifies receiving a code at B, yet the transaction remains pending approval under the service's illustrative policy.
 
-Một yêu cầu đặt lại mật khẩu xuất hiện và muốn nhận liên kết ở B.
+A password-reset request arrives wanting to receive a link at B.
 
-Hệ thống không được coi B là kênh khôi phục có hiệu lực chỉ vì B đã nhận mã. Nó đánh giá đường khôi phục dựa trên trạng thái hiện tại và những kênh được phép.
+The system must not treat B as an effective recovery channel merely because B received a code. It evaluates recovery routes based on current state and permitted channels.
 
-Nếu A bị báo không còn an toàn, không nhất thiết quay về A như một căn cứ duy nhất. Cần chọn đường xử lý sự cố có bằng chứng phù hợp. Kết quả không được là tự kích hoạt B để “giải quyết nhanh”.
+If A is reported as no longer safe, returning to A as the sole basis is not always appropriate. Select an incident-handling route with suitable evidence. The outcome must never be auto-activating B as a "quick fix."
 
-### Tình huống B: Gỡ MFA đang chờ, người dùng thử đường khác
+### Scenario B: MFA Removal Pending, User Tries Another Route
 
-Bình báo mất điện thoại và có giao dịch gỡ TOTP đang chờ xem xét. Sau đó Bình bắt đầu đặt lại mật khẩu qua email.
+Binh reports a lost phone and has a TOTP-removal transaction pending review. Later, Binh initiates a password reset via email.
 
-Theo chính sách minh họa, đặt lại mật khẩu có thể được phép mà vẫn giữ yêu cầu MFA hiện hành. Đường mới không được tự hoàn tất việc gỡ TOTP hoặc cấp một phiên toàn quyền chỉ vì mật khẩu đã thay.
+Under illustrative policy, password reset may be permitted while keeping the existing MFA requirement intact. The new route must not automatically complete TOTP removal or issue a full-access session simply because the password changed.
 
-Nếu Bình còn một authenticator độc lập được chấp nhận, hệ thống có thể đánh giá đường đó theo chính sách. Việc chuyển đường không tự là gian lận, nhưng cũng không được dùng để bỏ qua xung đột hoặc điều kiện của thay đổi đang chờ.
+If Binh still holds an accepted independent authenticator, the system can evaluate that route per policy. Switching routes is not automatically fraud, yet it must not be used to bypass conflicts or pending-change conditions.
 
-### Tình huống C: Thay đổi và hủy đến đồng thời
+### Scenario C: Apply and Cancel Arrive Concurrently
 
-Chi có giao dịch thêm passkey đã đạt điều kiện. Một yêu cầu áp dụng và một yêu cầu hủy có quyền phù hợp đến gần cùng lúc.
+Chi has a passkey-addition transaction that met its conditions. An apply request and an appropriately authorized cancel request arrive nearly at the same time.
 
-Máy chủ phải quyết định nhất quán theo trạng thái và quy tắc cập nhật. Nếu hủy đã có hiệu lực trước khi áp dụng được chấp nhận, quyền không còn được dùng. Nếu thay đổi đã áp dụng, giao diện phải phản ánh kết quả đó và hướng tới đường xử lý tiếp theo.
+The server must decide consistently according to state and update rules. If cancellation took effect before apply was accepted, the grant is no longer usable. If the change already applied, the interface must reflect that result and direct to next handling steps.
 
-Không được để một dịch vụ báo “đã hủy” trong khi dịch vụ khác vẫn kích hoạt credential ứng viên từ dữ liệu cũ.
+One service must not report "canceled" while another still activates the candidate credential from stale data.
 
-## 12. Ngoại lệ và xử lý sự cố
+## 12. Exceptions and Incident Handling
 
-Có thể có tình huống người dùng cần khôi phục khẩn cấp trong khi giao dịch đang chờ. Nếu sản phẩm hỗ trợ ngoại lệ, ngoại lệ phải là một đường có điều kiện và thẩm quyền cụ thể.
+Cases may arise where a user needs urgent recovery while a transaction is pending. If the product supports exceptions, an exception must be a route with explicit conditions and authority.
 
-Một ngoại lệ cần xác định:
+An exception should define:
 
-- Ai hoặc thành phần nào được quyết định.
-- Bằng chứng nào cho phép thay đổi cách xử lý.
-- Điều kiện nào vẫn bắt buộc.
-- Giao dịch cũ được giữ, hủy hay thay thế bằng cách nào.
-- Quyền nào được cấp và những hạn chế nào tiếp tục tồn tại.
-- Cách ghi nhận quyết định và thông báo phù hợp.
+- Who or which component makes the decision.
+- What evidence authorizes altering normal handling.
+- Which conditions remain mandatory.
+- How old transactions are kept, canceled, or replaced.
+- Which privileges are granted and which restrictions persist.
+- How the decision is recorded and communicated appropriately.
 
-Nhân viên hỗ trợ không nên tự sửa trực tiếp dữ liệu có hiệu lực để né trạng thái chờ. Nếu được phép xử lý, hành động đó phải đi qua cơ chế thực thi và ghi nhận tương ứng.
+Support staff should not edit effective data directly to bypass pending states. When permitted to intervene, the action must pass through corresponding enforcement and logging mechanisms.
 
-Chờ đủ lâu, có câu chuyện thuyết phục hoặc không ai phản đối không tự chứng minh quyền sở hữu. Một email mới có thể nhận thông tin liên lạc của hồ sơ, nhưng không vì thế tự trở thành kênh khôi phục đáng tin của tài khoản.
+Waiting long enough, telling a convincing story, or receiving no objections does not prove ownership. A new email may receive case correspondence without thereby becoming a trusted recovery channel for the account.
 
-Nếu thành phần đánh giá chính sách hoặc trạng thái giao dịch đang lỗi, hệ thống nên giữ lại việc cấp quyền nhạy cảm và xử lý như tình trạng chưa đánh giá được. Không tự coi thiếu dữ liệu là không có thay đổi đang chờ.
+If the policy-evaluation or transaction-state component is failing, the system should hold back sensitive grants and treat the state as unable-to-evaluate. Never treat missing data as meaning no pending changes exist.
 
-## 13. Giao diện, thông báo và quan sát vận hành
+## 13. UI, Notifications, and Operational Observability
 
-Người dùng cần biết họ đang chờ điều gì, có thể làm gì và kết quả nào chưa xảy ra. Nội dung hiển thị nên mô tả tác động thực tế.
+Users need to know what they are waiting for, what they can do, and which outcomes have not happened yet. Displayed copy should describe actual impact.
 
-| Tránh diễn đạt | Diễn đạt chính xác hơn theo trạng thái |
+| Avoid Wording | More Accurate State-Matched Wording |
 | --- | --- |
-| “Email đã đổi” khi chỉ mới xác minh email ứng viên | “Email mới đã được xác minh; yêu cầu đổi email vẫn đang chờ hoàn tất.” |
-| “MFA đã tắt” khi đang chờ duyệt | “Yêu cầu thay đổi MFA đang được xử lý; các yêu cầu đăng nhập hiện tại vẫn áp dụng theo chính sách.” |
-| “Hết giờ là tự vào được” khi còn thiếu bằng chứng | “Sau thời điểm này, bạn có thể tiếp tục nếu các điều kiện còn lại được đáp ứng.” |
-| “Mọi thiết bị đã đăng xuất” khi tác vụ thu hồi chưa hoàn tất | Chỉ thông báo phạm vi đã thực thi; hiển thị trạng thái còn lại nếu cần |
-| “Hủy thành công” khi thay đổi đã áp dụng trước đó | Nêu trạng thái thực tế và hướng dẫn cách xử lý tiếp |
+| "Email changed" when only candidate email is verified | "New email verified; email change request is still pending completion." |
+| "MFA disabled" while pending review | "MFA change request is being processed; current sign-in requirements still apply per policy." |
+| "Once timer ends you get right in" when evidence is missing | "After this time, you can continue if remaining conditions are met." |
+| "All devices signed out" while revocation task is incomplete | Report only executed scope; show remaining state if needed |
+| "Canceled successfully" when the change already applied earlier | State actual outcome and guide next steps |
 
-Điểm công khai không nên tiết lộ tài khoản có tồn tại, đang chờ đổi email sang đâu hoặc có những authenticator nào. Việc xem trạng thái chi tiết cần cơ chế truy cập có phạm vi phù hợp.
+Public entry points should not disclose whether an account exists, what email it is waiting to change to, or which authenticators it holds. Viewing detailed status requires appropriately scoped access mechanisms.
 
-Thông báo có thể giúp phát hiện thay đổi trái phép. Nhưng không nên nhúng bí mật, token xác thực rộng hoặc thông tin nhạy cảm không cần thiết vào nội dung thông báo.
+Notifications help detect unauthorized changes. Yet avoid embedding secrets, broad authentication tokens, or unnecessary sensitive details in notification payloads.
 
-Theo dõi vận hành có thể ghi nhận:
+Operational monitoring may track:
 
-- Thời gian chờ theo từng loại giao dịch.
-- Số yêu cầu bị giữ vì xung đột.
-- Số lần dùng token của giao dịch đã hủy hoặc đã hoàn tất.
-- Trường hợp quyền được cấp nhưng điều kiện tài khoản thay đổi trước khi áp dụng.
-- Độ trễ của tác vụ thu hồi phiên và cập nhật những thành phần liên quan.
-- Dấu hiệu một nguồn liên tục tạo yêu cầu để kéo dài hoặc làm gián đoạn khôi phục.
+- Waiting durations by transaction type.
+- Number of requests held due to conflicts.
+- Attempts to use tokens of canceled or completed transactions.
+- Cases where authorization was issued but account conditions changed before application.
+- Latency of session-revocation tasks and updates across related components.
+- Signs of one source repeatedly creating requests to delay or disrupt recovery.
 
-Không ghi OTP, mã dự phòng, cookie hoặc token dùng được vào log. Thông tin kiểm toán cần đủ giải thích quyết định, với quyền truy cập và thời hạn lưu phù hợp.
+Never write OTPs, backup codes, cookies, or usable tokens into logs. Audit data must suffice to explain decisions, with proper access controls and retention limits.
 
-## 14. Các lỗi cần tránh
+## 14. Mistakes to Avoid
 
-| Lỗi | Vì sao nguy hiểm | Hướng xử lý |
+| Mistake | Why It Is Dangerous | Handling Direction |
 | --- | --- | --- |
-| Ghi đè kênh hiện hành bằng kênh ứng viên quá sớm | Thành phần khác có thể dùng kênh chưa được cấp quyền | Tách dữ liệu có hiệu lực khỏi dữ liệu đang đề xuất |
-| Cho email ứng viên tự phê duyệt thay email | Người yêu cầu tự tạo nguồn bằng chứng để chiếm quyền | Dùng căn cứ sở hữu được chính sách chấp nhận ngoài việc nhận mã ở kênh mới |
-| Chỉ kiểm tra thời gian chờ | Có thể bỏ qua phê duyệt, bằng chứng hoặc trạng thái đã thay đổi | Kiểm tra đồng thời toàn bộ điều kiện |
-| Mọi yêu cầu công khai đều khóa rộng tài khoản | Đối thủ có thể gây từ chối dịch vụ | Áp dụng giới hạn theo mức xác minh và phạm vi rủi ro |
-| Đường đặt lại mật khẩu tự gỡ MFA đang chờ | Một nhánh yếu hơn làm mất tác dụng kiểm soát | Giữ quyền đặt lại mật khẩu và quyền thay MFA riêng |
-| Chỉ chặn ở giao diện | API khác hoặc tab cũ vẫn có thể thực hiện | Thực thi điều kiện tại máy chủ |
-| Sửa mục tiêu nhưng giữ nguyên bằng chứng và token | Quyền phê duyệt B có thể bị dùng để kích hoạt C | Ràng buộc với nội dung và phiên bản thay đổi |
-| Tin token còn chữ ký đúng sau khi hủy | Quyền đã thu hồi vẫn bị sử dụng | Kiểm tra trạng thái có thẩm quyền và tiêu thụ quyền một lần |
-| Hủy và áp dụng không nhất quán | Trạng thái thông báo khác trạng thái credential | Bảo vệ cập nhật đồng thời và phản ánh đúng kết quả |
-| Hỗ trợ bỏ điều kiện bằng sửa dữ liệu trực tiếp | Tạo đường vượt chính sách không kiểm soát | Thiết kế ngoại lệ có phạm vi, thẩm quyền và kiểm toán |
+| Overwriting active channel with candidate channel too early | Other components may use an unauthorized channel | Separate effective data from proposed data |
+| Letting candidate email self-approve email change | Requester manufactures their own evidence source to take over account | Require policy-accepted ownership grounds beyond receiving a code at the new channel |
+| Checking only the waiting period | May skip approvals, evidence, or changed states | Check all conditions together |
+| Letting every public request lock the account broadly | Adversary can cause denial of service | Scope restrictions by verification level and risk scope |
+| Password reset auto-completes pending MFA removal | Weaker branch defeats controls | Keep password-reset and MFA-change authority separate |
+| Blocking only in the UI | Other APIs or stale tabs can still execute | Enforce conditions server-side |
+| Editing target while keeping evidence and tokens | Approval for B could be used to activate C | Bind to exact change content and version |
+| Trusting validly signed token after cancellation | Revoked grant remains usable | Check authoritative state and enforce single-use consumption |
+| Inconsistent cancel and apply handling | Reported state diverges from credential state | Protect concurrent updates and reflect accurate outcome |
+| Support bypasses conditions via direct data edits | Creates uncontrolled policy-bypass path | Design exceptions with scope, authority, and auditing |
 
-## 15. Danh sách kiểm tra khi thiết kế giới hạn
+## 15. Checklist When Designing Restrictions
 
-Một đặc tả rõ ràng cần trả lời được:
+A clear specification should answer:
 
-- Những loại thay đổi nào được coi là nhạy cảm và có trạng thái chờ?
-- Giá trị ứng viên được tách khỏi giá trị có hiệu lực ở mọi thành phần liên quan chưa?
-- Bằng chứng nào chứng minh quyền kiểm soát giá trị mới, và bằng chứng nào cấp quyền thay tài khoản?
-- Một yêu cầu khôi phục xung đột với giao dịch đang chờ theo tiêu chí nào?
-- Trong lúc chờ, hoạt động nào được phép và hoạt động nào cần giữ lại?
-- Thời gian chờ bắt đầu từ sự kiện nào, khi nào hết hạn và khi nào phải xác minh lại?
-- Tạo yêu cầu mới hoặc gửi lại mã có thể gây kéo dài, rút ngắn hoặc thay thế giao dịch không?
-- Hủy, áp dụng, hết hạn và sửa mục tiêu được xử lý nhất quán ra sao?
-- Nếu nghi phương thức hiện hành bị chiếm, việc thu hồi và việc cấp phương thức mới có được quyết định riêng không?
-- Giao diện và thông báo có mô tả đúng phần đã xảy ra và phần còn chờ không?
+- Which change types are considered sensitive and carry a pending state?
+- Is candidate data separated from effective data across all related components?
+- Which evidence proves control of the new value, and which grants authority to modify the account?
+- By what criteria does a recovery request conflict with a pending transaction?
+- During the wait, which activities are permitted and which must be held?
+- Which event starts the waiting period, when does it expire, and when is re-verification required?
+- Can creating a new request or resending a code extend, shorten, or replace a transaction?
+- How are cancellation, application, expiration, and target modification handled consistently?
+- If the active method is suspected compromised, are revocation and granting a new method decided separately?
+- Do UI and notifications accurately describe what happened and what remains pending?
 
-Giới hạn đối với thay đổi đang chờ bảo vệ khoảng thời gian mà cấu hình bảo mật chưa ổn định. Mục tiêu là cho người dùng tiếp tục theo một đường có căn cứ, giữ đúng phạm vi quyền và chỉ áp dụng thay đổi khi toàn bộ điều kiện hiện tại đã được đáp ứng.
+Pending-change restrictions protect the interval while security configuration is still in flux. The goal is letting users proceed along a justified path, keeping privilege boundaries intact, and applying changes only when all current conditions are satisfied.

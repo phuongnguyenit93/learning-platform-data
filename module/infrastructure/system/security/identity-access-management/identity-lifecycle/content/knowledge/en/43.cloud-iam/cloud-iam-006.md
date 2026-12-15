@@ -1,103 +1,103 @@
 # Workload role
 
-**Chương:** Cloud IAM  
-**Chủ đề:** Workload role  
-**Phạm vi:** Thiết kế, cấp phát, sử dụng, giám sát và thu hồi vai trò cho ứng dụng, service account, máy ảo, container, pipeline CI/CD và các danh tính phi con người trong môi trường cloud. Nội dung đặt trong mô hình quản lý vòng đời danh tính **Joiner–Mover–Leaver (JML)**, kết nối IdP, SSO, SCIM, RBAC/ABAC, kiểm toán và giảm quyền truy cập tồn dư.
+**Chapter:** Cloud IAM  
+**Topic:** Workload role  
+**Scope:** Designing, provisioning, using, monitoring, and revoking roles for applications, service accounts, virtual machines, containers, CI/CD pipelines, and non-human identities in cloud environments. Placed within the **Joiner–Mover–Leaver (JML)** identity lifecycle model, connecting IdP, SSO, SCIM, RBAC/ABAC, auditing, and reducing residual access.
 
-## 1. Workload role là gì?
+## 1. What is a workload role?
 
-**Workload** là một chương trình hoặc tác vụ thực thi: API server, batch job, container, serverless function, máy ảo, ứng dụng trên Kubernetes hoặc pipeline triển khai. Workload cần gọi API và truy cập tài nguyên cloud mà không có người dùng tương tác ở mỗi yêu cầu.
+A **workload** is a running program or automated task: an API server, batch job, container, serverless function, virtual machine, Kubernetes application, or deployment pipeline. Workloads must call APIs and access cloud resources without an interactive human user on every request.
 
-**Workload role** là cách tổ chức và cấp **quyền truy cập cho danh tính của workload**. Tên gọi và cơ chế cụ thể khác nhau theo nền tảng:
+A **workload role** is how permissions are organized and granted **for a workload's identity**. Specific names and mechanisms vary by platform:
 
-- **AWS:** Workload thường dùng **IAM role** và nhận **temporary credentials** qua môi trường thực thi hoặc Security Token Service (STS). Role có trust policy và permissions policy.
-- **Microsoft Azure:** Workload có thể dùng **managed identity** hoặc service principal, rồi được cấp **Azure RBAC role assignment** ở subscription, resource group hoặc resource.
-- **Google Cloud:** Workload dùng **service account** hoặc federated workload principal; quyền được cấp qua **IAM role bindings** tại project hoặc tài nguyên. Một số luồng cho phép service account impersonation.
-- **Kubernetes:** Workload sử dụng Kubernetes **ServiceAccount** để nhận danh tính trong cluster; cloud access thường cần thêm liên kết/federation sang một principal hoặc role cloud. Kubernetes RBAC và cloud IAM là **hai hệ thống phân quyền riêng**.
+- **AWS:** Workloads typically use an **IAM role** and obtain **temporary credentials** via the execution environment or Security Token Service (STS). A role carries a trust policy and permissions policies.
+- **Microsoft Azure:** Workloads can use a **managed identity** or service principal, receiving **Azure RBAC role assignments** at a subscription, resource group, or resource.
+- **Google Cloud:** Workloads use a **service account** or federated workload principal; permissions are granted via **IAM role bindings** on a project or resource. Some flows allow service account impersonation.
+- **Kubernetes:** Workloads use a Kubernetes **ServiceAccount** for in-cluster identity; cloud access usually requires an additional link/federation to a cloud principal or role. Kubernetes RBAC and cloud IAM are **two separate authorization systems**.
 
-Ví dụ: API xử lý đơn hàng cần đọc secret kết nối cơ sở dữ liệu, gửi sự kiện tới một queue và ghi một bucket nhất định. Workload role nên chỉ cho phép ba nhóm tác vụ này tại môi trường thích hợp. Nó **không cần** quyền tạo IAM administrator, xóa tất cả object hoặc đọc secret của ứng dụng khác.
+Example: an order-processing API needs to read a database connection secret, publish events to a queue, and write to a designated bucket. The workload role should allow only these three task groups in the appropriate environment. It **does not need** permission to create IAM administrators, delete all objects, or read secrets of other applications.
 
-Trong module **Identity Lifecycle**, một workload role cần được xem xét qua toàn bộ **Joiner – Mover – Leaver**:
+In the **Identity Lifecycle** module, a workload role must be examined across the entire **Joiner – Mover – Leaver** flow:
 
-1. **Joiner:** Workload được đăng ký, xác minh nguồn triển khai, gắn owner và nhận quyền tối thiểu.
-2. **Mover:** Workload đổi repository, môi trường, team, tài nguyên, runtime hoặc nhiệm vụ; quyền và trust cũ được thu hồi.
-3. **Leaver:** Workload bị ngừng, service bị xóa hoặc tích hợp hết hạn; role binding, credential và các đường truy cập không còn hợp lệ được vô hiệu hóa và xác minh.
+1. **Joiner:** Workload is registered, deployment origin verified, owner attached, and minimal permissions granted.
+2. **Mover:** Workload changes repository, environment, team, resources, runtime, or duties; old permissions and trusts are revoked.
+3. **Leaver:** Workload is retired, service deleted, or integration expires; role bindings, credentials, and invalid access paths are disabled and verified.
 
-**Mục tiêu học tập:** Phân biệt workload identity, role, trust và credential; chọn cơ chế xác thực ít phụ thuộc khóa tĩnh; viết yêu cầu quyền tối thiểu; vận hành role trên AWS/Azure/Google Cloud/Kubernetes; xây luồng JML và bằng chứng kiểm toán cho danh tính phi con người.
+**Learning objectives:** Distinguish workload identity, role, trust, and credential; choose authentication mechanisms with minimal reliance on static keys; author least-privilege requirements; operate roles across AWS/Azure/Google Cloud/Kubernetes; and build JML flows and audit evidence for non-human identities.
 
-## 2. Các đối tượng phải phân biệt
+## 2. Objects to distinguish
 
-| Đối tượng | Vai trò | Ví dụ |
+| Object | Role | Example |
 | --- | --- | --- |
-| **Workload** | Mã đang chạy hoặc tác vụ tự động | Payment API, cron job, CI pipeline |
-| **Workload identity** | Danh tính nhận diện workload tại runtime/issuer | Service account, managed identity, workload principal |
-| **Principal** | Chủ thể mà IAM đánh giá trong một yêu cầu | Role session, Azure managed identity, Google service account |
-| **Role** | Thực thể hoặc tập quyền dùng để cấp phép | AWS IAM role, Azure RBAC role, Google IAM role |
-| **Trust / federation** | Quy tắc quyết định nguồn danh tính nào được nhận hoặc đổi lấy quyền | OIDC issuer + subject; IAM role trust policy |
-| **Permission / policy** | Action, resource và condition cụ thể | Đọc một secret, ghi một queue |
-| **Credential** | Bằng chứng gọi API hoặc nhận phiên | Token ngắn hạn, STS credentials, certificate |
-| **Role binding / assignment** | Liên kết principal với role ở phạm vi cụ thể | Managed identity có Storage Blob Data Reader |
-| **Workload owner** | Đơn vị chịu trách nhiệm mục đích và vòng đời danh tính | Platform Team, service owner |
-| **JML event** | Sự kiện đăng ký, thay đổi hoặc chấm dứt workload | Tạo service, chuyển repo, retire app |
+| **Workload** | Running code or automated task | Payment API, cron job, CI pipeline |
+| **Workload identity** | Identity recognizing the workload at runtime/issuer | Service account, managed identity, workload principal |
+| **Principal** | Subject evaluated by IAM on a request | Role session, Azure managed identity, Google service account |
+| **Role** | Entity or permission set used to authorize | AWS IAM role, Azure RBAC role, Google IAM role |
+| **Trust / federation** | Rules deciding which identity source may receive or exchange for permissions | OIDC issuer + subject; IAM role trust policy |
+| **Permission / policy** | Specific actions, resources, and conditions | Read one secret, write to one queue |
+| **Credential** | Proof used to call an API or obtain a session | Short-lived token, STS credentials, certificate |
+| **Role binding / assignment** | Links a principal to a role at a specific scope | Managed identity holding Storage Blob Data Reader |
+| **Workload owner** | Unit accountable for the identity's purpose and lifecycle | Platform Team, service owner |
+| **JML event** | Registration, modification, or termination event of a workload | Create service, switch repo, retire app |
 
-**Không đồng nhất role với identity:** Service account có thể được gán nhiều role. Một role có thể được nhiều service cùng sử dụng, nhưng gắn chung role rộng cho các workload khác nhau làm khó việc giới hạn phạm vi và truy vết. Trong AWS, một IAM role thường đồng thời là principal của phiên và chứa liên kết policy/trust; trong Azure/Google Cloud, role thường là tập permissions được gán cho principal qua assignment/binding.
+**Do not equate role with identity:** A service account can be assigned multiple roles. A single role can be used by multiple services, though attaching a shared broad role to unrelated workloads makes scoping and traceability harder. In AWS, an IAM role often acts simultaneously as the session principal and holds trust/permission policies; in Azure/Google Cloud, a role is usually a permission set assigned to a principal via an assignment/binding.
 
-**Không đồng nhất xác thực với phân quyền:** Token hợp lệ chứng minh nguồn hoặc danh tính theo chính sách trust; còn quyền thực thi yêu cầu phụ thuộc role/policy của cloud target.
+**Do not equate authentication with authorization:** A valid token proves origin or identity per trust policy; actual request execution depends on the target cloud's role/policy.
 
-### 2.1. Ví dụ một yêu cầu truy cập
+### 2.1. Example access request
 
-Một pod của dịch vụ báo cáo cần đọc object trong bucket báo cáo:
+A pod of the reporting service needs to read an object in a reporting bucket:
 
 ~~~text
 Workload: reporting-api
-Runtime identity: service account của pod
-Federation: workload được chứng minh từ issuer đã duyệt
+Runtime identity: pod's service account
+Federation: workload proven by an approved issuer
 Cloud principal: reporting-reader
-Role: đọc object trong bucket reporting-dev
-Credential: token/phiên ngắn hạn
+Role: read objects in bucket reporting-dev
+Credential: short-lived token/session
 Request: storage.read(reporting-dev/object-123)
-Decision: cloud IAM kiểm tra action + resource + principal + conditions
+Decision: cloud IAM evaluates action + resource + principal + conditions
 ~~~
 
-Nếu pod xác thực đúng nhưng role chỉ cho phép đọc bucket khác, yêu cầu phải bị từ chối. Nếu role cho phép đọc mọi bucket thì chính sách đã quá rộng so với mục đích, dù pipeline đăng nhập hoàn toàn hợp lệ.
+If the pod authenticates properly yet the role only permits reading a different bucket, the request must be denied. If the role allows reading every bucket, the policy is overly broad for its purpose even though pipeline authentication is completely valid.
 
-## 3. Vì sao workload identity cần vòng đời riêng?
+## 3. Why do workload identities need their own lifecycle?
 
-Danh tính người dùng thường có HRIS làm nguồn sự kiện. Workload không có hồ sơ nhân sự; nó được tạo và thay đổi bởi deployment, repository, workflow, CMDB, service catalog và đội sở hữu hệ thống.
+Human identities typically have HRIS as their event source. Workloads lack HR records; they are created and changed by deployments, repositories, workflows, CMDBs, service catalogs, and system owners.
 
-Các nguồn kích hoạt đáng xem xét:
+Triggers worth tracking:
 
-| Sự kiện | Dữ liệu có thẩm quyền | Tác động lên IAM |
+| Event | Authoritative data | IAM impact |
 | --- | --- | --- |
-| Tạo service mới | Service catalog, yêu cầu triển khai đã phê duyệt | Tạo principal, chọn role, thiết lập trust |
-| Thêm job định kỳ | Workflow/owner của dịch vụ | Cấp quyền độc lập nếu nhiệm vụ khác |
-| Chuyển từ dev sang production | Quy trình thay đổi môi trường | Phê duyệt role production và tách trust |
-| Đổi team sở hữu | Service ownership/CMDB | Chuyển owner, review và điều chỉnh scope |
-| Đổi repository hoặc nhánh CI | Repo registry, pipeline config | Cập nhật subject/conditions trong trust |
-| Di chuyển cloud account/project | Kế hoạch migration | Cấp quyền đúng đích mới, thu hồi đích cũ |
-| Đóng tích hợp bên thứ ba | Hợp đồng/integration registry | Thu hồi federated principal, role và credential |
-| Retire ứng dụng | Decommission ticket | Thu hồi role, binding, key, trust và kiểm chứng |
+| New service created | Service catalog, approved deployment request | Create principal, select role, establish trust |
+| Scheduled job added | Service workflow/owner | Grant independent permissions if duties differ |
+| Promotion from dev to production | Environment change process | Approve production role and separate trust |
+| Owning team changed | Service ownership/CMDB | Transfer owner, review and adjust scope |
+| Repository or CI branch changed | Repo registry, pipeline config | Update subject/conditions in trust |
+| Cloud account/project migration | Migration plan | Grant permissions on new target, revoke old target |
+| Third-party integration closed | Contract/integration registry | Revoke federated principal, roles, and credentials |
+| Application retired | Decommission ticket | Revoke roles, bindings, keys, trusts, and verify |
 
-Khi lập trình viên nghỉ việc, **workload của ứng dụng vẫn có thể cần hoạt động**. Quy trình Leaver của con người phải chuyển giao ownership và kiểm tra những credential do người đó tạo/quản lý; không tự động xóa identity ứng dụng nếu dịch vụ vẫn hợp lệ.
+When a developer leaves the company, **the application workload may still need to operate**. Human Leaver workflows must transfer ownership and inspect credentials that person created/managed; do not automatically delete application identities if the service remains valid.
 
-### 3.1. Hai vòng đời liên quan nhưng độc lập
+### 3.1. Two related yet independent lifecycles
 
-- **Vòng đời workload:** Requested → Registered → Active → Changed/Migrating → Retiring → Retired.
-- **Vòng đời role definition và assignment:** Draft → Approved → Active → Reviewed → Replaced/Revoked; assignment cụ thể có owner, scope, ngày hiệu lực và ngày kết thúc.
+- **Workload lifecycle:** Requested → Registered → Active → Changed/Migrating → Retiring → Retired.
+- **Role definition and assignment lifecycle:** Draft → Approved → Active → Reviewed → Replaced/Revoked; specific assignments carry owner, scope, effective date, and end date.
 
-Một workload đã retire nhưng role definition dùng chung chưa chắc cần xóa. Tuy nhiên, **mọi entitlement được cấp riêng cho workload đó phải được rà soát và thu hồi**. Nếu role không còn principal nào hợp lệ sử dụng, có thể tiếp tục quy trình retire role theo chính sách tổ chức.
+When one workload retires, a shared role definition need not be deleted automatically. However, **all entitlements granted specifically to that workload must be reviewed and revoked**. If no valid principals still use the role, it can enter role retirement per organizational policy.
 
-## 4. Kiến trúc truy cập cloud bằng workload role
+## 4. Cloud access architecture using workload roles
 
 ~~~mermaid
 flowchart TD
-    SRC["Service catalog / IaC / CI-CD<br/>Workload ID, owner, lifecycle"] --> GOV["Identity Lifecycle / IGA<br/>Phê duyệt, JML, desired access"]
-    GOV --> PROV["Provision role, trust, binding<br/>Qua API hoặc IaC"]
+    SRC["Service catalog / IaC / CI-CD<br/>Workload ID, owner, lifecycle"] --> GOV["Identity Lifecycle / IGA<br/>Approvals, JML, desired access"]
+    GOV --> PROV["Provision role, trust, binding<br/>Via API or IaC"]
     SRC --> RUN["Runtime / pipeline<br/>VM, Pod, Function, CI job"]
-    RUN --> ISS["Trusted identity source<br/>Managed identity hoặc OIDC issuer"]
-    ISS --> EX["Federation / token exchange<br/>Xác minh token và trust"]
+    RUN --> ISS["Trusted identity source<br/>Managed identity or OIDC issuer"]
+    ISS --> EX["Federation / token exchange<br/>Verify token and trust"]
     EX --> CREDS["Cloud principal + temporary credential"]
-    CREDS --> IAM["Cloud IAM<br/>Role, policy, scope, condition"]
+    CREDS --> IAM["Cloud IAM<br/>Role, policy, scope, conditions"]
     PROV --> IAM
     IAM --> RES["Cloud resources<br/>Storage, Queue, DB, Secret"]
     GOV --> REC["Reconciliation / audit"]
@@ -106,101 +106,101 @@ flowchart TD
     IAM --> REC
 ~~~
 
-Mô hình minh họa **identity, trust, quyền và nguồn vòng đời**; không phải mọi runtime đều cần một dịch vụ token exchange độc lập. Managed identity hoặc instance role có thể được nền tảng cung cấp credential qua endpoint/agent chuyên trách.
+This model illustrates **identity, trust, permissions, and lifecycle sources**; not every runtime needs a standalone token exchange service. Managed identities or instance roles may receive credentials directly from platform-managed endpoints/agents.
 
-### 4.1. Các bước điển hình
+### 4.1. Typical steps
 
-1. Workload được triển khai bằng một runtime identity xác định.
-2. Runtime nhận bằng chứng danh tính từ nguồn đáng tin cậy hoặc metadata service do cloud quản lý.
-3. Nếu dùng federation, cloud xác minh issuer, chữ ký, audience, subject, thời hạn và các điều kiện trust.
-4. Nền tảng cấp session/credential ngắn hạn hoặc nhận diện principal đã được cấu hình.
-5. Workload gọi cloud API; IAM đánh giá permissions, resource scope, điều kiện và giới hạn áp dụng.
-6. Hệ thống ghi log token exchange/role assumption, sử dụng API và thay đổi quyền theo khả năng hỗ trợ.
-7. Quy trình lifecycle so sánh quyền mong muốn với quyền thực tế, xử lý drift, thu hồi quyền khi workload thay đổi.
+1. Workload is deployed with a defined runtime identity.
+2. Runtime obtains identity proof from a trusted source or cloud-managed metadata service.
+3. If using federation, the cloud validates issuer, signature, audience, subject, expiration, and trust conditions.
+4. Platform issues a short-lived session/credential or recognizes the configured principal.
+5. Workload calls cloud APIs; IAM evaluates permissions, resource scope, conditions, and applicable limits.
+6. System logs token exchange/role assumption, API usage, and permission changes as supported.
+7. Lifecycle process compares desired access against actual access, resolves drift, and revokes permissions when the workload changes.
 
-**Ranh giới an toàn:** Runtime chứng minh “đúng workload” không đồng nghĩa có quyền với mọi tài nguyên. Trust quyết định **ai có thể nhận vai trò**, còn permissions quyết định **vai trò đó được làm gì**.
+**Security boundary:** Runtime proving "correct workload" does not equate to permissions over all resources. Trust determines **who can assume the role**, while permissions determine **what that role can do**.
 
-### 4.2. Ai được quyền tạo workload role?
+### 4.2. Who is allowed to create workload roles?
 
-Tạo role, gán quyền và sửa trust là hành động nhạy cảm vì có thể dẫn đến nâng đặc quyền. Quy trình nên phân tách:
+Creating roles, assigning permissions, and modifying trusts are sensitive actions because they can lead to privilege escalation. Separate responsibilities:
 
-- **Service owner:** Xác định nhiệm vụ, dữ liệu cần truy cập và mức rủi ro.
-- **Cloud IAM/security owner:** Phê duyệt quyền, trust và các ngoại lệ quan trọng.
-- **Platform/automation:** Triển khai role/assignment theo chính sách và ghi audit.
-- **Workload runtime:** Chỉ được nhận credential và thực thi những thao tác đã được phê duyệt.
-- **Reconciliation:** Đọc lại role/permission tại hệ thống đích để xác minh.
+- **Service owner:** Defines duties, required data access, and risk tier.
+- **Cloud IAM/security owner:** Approves permissions, trusts, and critical exceptions.
+- **Platform/automation:** Deploys roles/assignments per policy and logs audit records.
+- **Workload runtime:** Receives only credentials and executes approved operations.
+- **Reconciliation:** Reads back roles/permissions at target systems for verification.
 
-Không nên để một pipeline vừa tự cấp quyền IAM Administrator vừa tự dùng quyền đó cho mọi deployment nếu không có kiểm soát độc lập.
+A pipeline should not simultaneously grant itself IAM Administrator privileges and deploy with them without independent controls.
 
-## 5. Workload identity và credential: ưu tiên ngắn hạn
+## 5. Workload identities and credentials: prefer short-lived
 
-Cơ chế nhận credential có ảnh hưởng trực tiếp tới rủi ro của workload role.
+How credentials are obtained directly affects workload role risk.
 
-| Mô hình | Cách hoạt động | Rủi ro cần theo dõi |
+| Model | How it works | Risks to monitor |
 | --- | --- | --- |
-| **Managed identity / instance role** | Cloud runtime cung cấp identity/temporary credential cho workload | Role quá rộng; SSRF/metadata endpoint bị lạm dụng; workload chia sẻ runtime |
-| **OIDC workload federation** | Workload dùng token do issuer ký để đổi lấy credential cloud | Trust thiếu điều kiện issuer/audience/subject; issuer không được bảo vệ |
-| **Kubernetes projected service account token** | Runtime cung cấp token có audience và thời hạn được cấu hình | Token bị đọc/đánh cắp trong pod; role binding quá rộng |
-| **Service account impersonation** | Principal nguồn được phép nhận token của service account đích | Quyền impersonate mở đường nâng đặc quyền |
-| **Client secret / access key dài hạn** | Ứng dụng mang secret/key độc lập để gọi API | Rò rỉ, không có rotation, tồn dư sau khi ngừng workload |
-| **Chứng thư máy / mTLS trong hệ thống phù hợp** | Chứng thư xác nhận workload hoặc kênh giao tiếp | Cấp phát/thu hồi chứng thư, bảo vệ private key, ranh giới trust |
+| **Managed identity / instance role** | Cloud runtime supplies identity/temporary credentials to the workload | Overly broad role; SSRF/metadata endpoint abuse; shared runtime across workloads |
+| **OIDC workload federation** | Workload presents a token signed by an issuer to exchange for cloud credentials | Trust missing issuer/audience/subject constraints; unprotected issuer |
+| **Kubernetes projected service account token** | Runtime provides a token with configured audience and lifetime | Token read/stolen inside pod; overly broad role bindings |
+| **Service account impersonation** | Source principal permitted to obtain tokens for target service account | Impersonation permissions opening privilege escalation paths |
+| **Long-lived client secret / access key** | Application carries standalone secret/key to call APIs | Exposure, missing rotation, persistence after workload stops |
+| **Machine certificates / mTLS where suitable** | Certificate authenticates workload or communication channel | Certificate issuance/revocation, private key protection, trust boundaries |
 
-**Ưu tiên identity do nền tảng quản lý và credential có hạn ngắn** khi hệ thống hỗ trợ. Điều này giảm nhu cầu nhúng bí mật tĩnh vào repository, container image hoặc cấu hình CI/CD. Tuy nhiên, token ngắn hạn vẫn là credential nhạy cảm: bị đánh cắp trong thời gian hiệu lực vẫn có thể bị dùng nếu cơ chế bảo vệ không đủ.
+**Prefer platform-managed identities and short-lived credentials** whenever supported. This reduces embedding static secrets in repositories, container images, or CI/CD configurations. Nevertheless, short-lived tokens remain sensitive credentials: if stolen within their validity window, they can be abused unless adequately protected.
 
-### 5.1. Các trường bắt buộc trong trust
+### 5.1. Mandatory fields in trust
 
-Với liên kết OIDC/JWT, cần thiết kế kiểm tra:
+For OIDC/JWT federation, design validation for:
 
-- **Issuer (iss):** Nguồn được tin cậy, thường gắn với khóa ký và metadata đã cấu hình.
-- **Audience (aud):** Token được phát cho đúng bên tiêu thụ/token exchange.
-- **Subject (sub):** Workload, repository, environment hoặc runtime identity cụ thể.
-- **Expiration (exp) và thời gian liên quan:** Không chấp nhận token hết hạn hoặc ngoài khoảng hiệu lực.
-- **Signature:** Chỉ tin token ký đúng với issuer và thuật toán được chấp nhận.
-- **Claims bổ sung:** Chỉ dùng claim được issuer bảo đảm và cloud provider hỗ trợ kiểm tra.
+- **Issuer (`iss`):** Trusted source, typically paired with configured signing keys and metadata.
+- **Audience (`aud`):** Token issued for the exact consumer/token exchange endpoint.
+- **Subject (`sub`):** Specific workload, repository, environment, or runtime identity.
+- **Expiration (`exp`) and related timestamps:** Reject expired tokens or tokens outside valid windows.
+- **Signature:** Trust only tokens validly signed for the issuer using accepted algorithms.
+- **Additional claims:** Rely only on claims guaranteed by the issuer and verifiable by the cloud provider.
 
-**Không xác thực JWT bằng cách chỉ giải mã payload.** Payload có thể được tự tạo, trong khi tính xác thực phụ thuộc chữ ký và quan hệ tin cậy. Đừng mặc định mọi CI issuer đều bảo đảm cùng ngữ nghĩa của claim repository, ref hoặc environment.
+**Never validate a JWT by merely decoding its payload.** Payloads can be forged, whereas authenticity depends on signatures and trust relationships. Never assume every CI issuer enforces identical semantics for `repository`, `ref`, or `environment` claims.
 
-### 5.2. Credential ngắn hạn không giải quyết trust quá rộng
+### 5.2. Short-lived credentials do not fix overly broad trust
 
-Nếu role cho phép mọi pipeline trong tổ chức nhận credential, pipeline không được duyệt vẫn có thể liên tục đổi token lấy session mới. Phải vừa **giảm thời gian sống credential**, vừa **giới hạn điều kiện để được nhận credential** và **thu hẹp quyền của credential**.
+If a role allows every pipeline in an organization to obtain credentials, unapproved pipelines can continuously exchange tokens for new sessions. You must simultaneously **shorten credential lifetime**, **tighten conditions to obtain credentials**, and **narrow the credential's permissions**.
 
-## 6. AWS: IAM role cho workload
+## 6. AWS: IAM roles for workloads
 
-**AWS IAM role** có hai phần cốt lõi:
+An **AWS IAM role** has two core parts:
 
-1. **Trust policy:** Xác định principal/dịch vụ/issuer nào được phép assume role và điều kiện liên quan.
-2. **Permissions policy:** Quy định session của role có thể thực hiện API action nào trên tài nguyên nào.
+1. **Trust policy:** Determines which principal/service/issuer may assume the role and under what conditions.
+2. **Permissions policy:** Defines which API actions on which resources a role session may perform.
 
-Workload thường sử dụng **temporary credentials** do cơ chế runtime hoặc **AWS STS** cung cấp. Các cơ chế hạn chế bổ sung như permissions boundary, Service Control Policy (SCP), session policy hoặc resource policy có thể ảnh hưởng quyền hiệu lực theo ngữ nghĩa AWS.
+Workloads typically use **temporary credentials** supplied by runtime mechanisms or **AWS STS**. Additional constraints such as permissions boundaries, Service Control Policies (SCPs), session policies, or resource policies can affect effective permissions per AWS semantics.
 
-### 6.1. Workload ở AWS EC2, Lambda và các dịch vụ quản lý
+### 6.1. Workloads on AWS EC2, Lambda, and managed services
 
-- **EC2 instance profile:** Gắn role vào EC2 instance; phần mềm trên instance có thể nhận temporary credentials qua metadata service theo cơ chế bảo vệ được cấu hình.
-- **Lambda execution role:** Function chạy với quyền thực thi được role cấp. Nên tách role cho function có nhu cầu khác nhau.
-- **Các dịch vụ tính toán khác:** Có cơ chế task role, service role hoặc execution role riêng tùy dịch vụ; cần phân biệt quyền **điều khiển dịch vụ** với quyền **mã ứng dụng khi chạy**.
+- **EC2 instance profile:** Attaches a role to an EC2 instance; software on the instance obtains temporary credentials via the metadata service under configured protections.
+- **Lambda execution role:** Function executes with permissions granted by the role. Separate roles for functions with differing requirements.
+- **Other compute services:** Have service-specific task roles, service roles, or execution roles; distinguish **service control** permissions from **application runtime** permissions.
 
-Không nhúng IAM user access key vào image hoặc mã nguồn để thay thế instance/task/execution role nếu nền tảng đã có cơ chế role phù hợp.
+Do not embed IAM user access keys into images or source code instead of instance/task/execution roles where the platform provides suitable role mechanisms.
 
-### 6.2. EKS và quyền của Pod
+### 6.2. EKS and Pod permissions
 
-Trên Amazon EKS, các mô hình như **IAM Roles for Service Accounts (IRSA)** hoặc **EKS Pod Identity** cho phép liên kết workload ở Kubernetes với IAM role theo cơ chế được hỗ trợ. Mục đích là tránh mọi Pod phải sử dụng chung quyền của node instance role.
+On Amazon EKS, models such as **IAM Roles for Service Accounts (IRSA)** or **EKS Pod Identity** link Kubernetes workloads to IAM roles via supported mechanisms. The aim is avoiding all Pods sharing the node instance role's permissions.
 
-Khi cấu hình:
+When configuring:
 
-1. Chọn Kubernetes namespace và ServiceAccount riêng cho workload cần quyền.
-2. Cấu hình trust để chỉ runtime identity được duyệt nhận role.
-3. Gắn permissions policy đủ hẹp cho API và tài nguyên cần dùng.
-4. Giới hạn quyền sửa Pod, ServiceAccount và các cấu hình có thể đổi principal.
-5. Kiểm tra không có đường truy cập ngoài dự kiến qua node role, metadata endpoint hoặc một identity khác.
+1. Select a dedicated Kubernetes namespace and ServiceAccount for the workload needing permissions.
+2. Configure trust so only the approved runtime identity can receive the role.
+3. Attach a sufficiently narrow permissions policy for needed APIs and resources.
+4. Restrict permissions to modify Pods, ServiceAccounts, and configurations capable of altering principals.
+5. Verify no unintended access paths exist via node roles, metadata endpoints, or another identity.
 
-**Rủi ro:** Nếu Pod có thể đọc credential của node hoặc mạo nhận ServiceAccount mạnh hơn, ranh giới role theo service có thể bị phá vỡ. Kubernetes RBAC, admission policy và cấu hình runtime cần phối hợp với IAM.
+**Risk:** If a Pod can read node credentials or spoof a stronger ServiceAccount, service-level role isolation breaks down. Kubernetes RBAC, admission policies, and runtime configuration must work alongside IAM.
 
-### 6.3. Workload ngoài AWS qua OIDC
+### 6.3. Workloads outside AWS via OIDC
 
-CI/CD hoặc hệ thống bên ngoài có thể sử dụng OIDC token để assume IAM role qua **AssumeRoleWithWebIdentity**, nếu đã cấu hình issuer và trust phù hợp.
+CI/CD or external systems can use OIDC tokens to assume IAM roles via **AssumeRoleWithWebIdentity**, provided suitable issuer and trust are configured.
 
 ~~~yaml
-# GIẢ MÃ yêu cầu nghiệp vụ, KHÔNG phải AWS IAM trust policy JSON
+# Business requirement PSEUDOCODE, NOT AWS IAM trust policy JSON
 role: reporting-staging-deployer
 source:
   issuer: ci-issuer-approved
@@ -219,57 +219,57 @@ constraints:
 owner: platform-reporting
 ~~~
 
-Trong AWS thật, trust phải sử dụng **condition keys, ARN và claim mapping được hỗ trợ** theo issuer, còn permissions phải sử dụng tên action và resource hợp lệ. Đây chỉ là cấu trúc để thảo luận và review thiết kế.
+In real AWS deployments, trust must use **supported condition keys, ARNs, and claim mappings** per issuer, while permissions must use valid action and resource names. This structure is solely for design discussion and review.
 
-### 6.4. Cross-account role
+### 6.4. Cross-account roles
 
-Workload tại account A có thể phải truy cập tài nguyên ở account B. Hãy xác minh:
+A workload in account A may need to access resources in account B. Verify:
 
-- Principal nguồn và người sở hữu ở A có hợp lệ không?
-- Trust của role đích ở B chỉ chấp nhận principal được duyệt không?
-- Phía nguồn có quyền assume role trong trường hợp cần thiết không?
-- Permissions role tại B chỉ cho phép resource cụ thể không?
-- Có vấn đề **confused deputy** khi bên thứ ba được phép thực hiện hành động thay mặt nhiều khách hàng không? Trong tình huống phù hợp cần dùng điều kiện phân biệt ngữ cảnh, ví dụ external ID theo mô hình AWS hỗ trợ.
-- Khi quan hệ hợp tác kết thúc, trust, assignment và phiên đã phát hành được xử lý ra sao?
+- Are the source principal and owner in A valid?
+- Does the target role's trust in B accept only approved source principals?
+- Does the source side hold assume-role permission where required?
+- Do target role permissions in B permit only specific resources?
+- Is there a **confused deputy** risk when a third party acts on behalf of multiple customers? Where appropriate, enforce context-distinguishing conditions such as an external ID per AWS models.
+- When the collaboration ends, how are trusts, assignments, and issued sessions handled?
 
-Một role có trust chính xác nhưng permission quá rộng vẫn nguy hiểm. Ngược lại, permission chỉ đọc nhưng trust cho mọi principal bên ngoài vẫn không đáp ứng yêu cầu kiểm soát danh tính.
+A role with exact trust yet overly broad permissions remains dangerous. Conversely, a read-only permission with trust open to any external principal still fails identity control requirements.
 
-## 7. Azure: Managed identity, service principal và RBAC
+## 7. Azure: Managed identity, service principal, and RBAC
 
-Azure cấp quyền tài nguyên qua **Azure RBAC role assignment** với ba thành phần:
+Azure grants resource permissions via **Azure RBAC role assignments** with three elements:
 
 ~~~text
 roleAssignment = (securityPrincipal, roleDefinition, scope)
 ~~~
 
-Principal của workload có thể là **managed identity** hoặc một service principal/ứng dụng được cấu hình phù hợp. **Role definition** quy định actions/data actions; **scope** có thể là management group, subscription, resource group hoặc resource.
+A workload principal can be a **managed identity** or a properly configured service principal/application. The **role definition** specifies actions/data actions; the **scope** can be a management group, subscription, resource group, or resource.
 
-### 7.1. System-assigned và user-assigned managed identity
+### 7.1. System-assigned and user-assigned managed identities
 
-| Loại | Đặc điểm | Khi phù hợp |
+| Type | Characteristics | When suitable |
 | --- | --- | --- |
-| **System-assigned managed identity** | Danh tính gắn với vòng đời một tài nguyên Azure hỗ trợ; khi tài nguyên đó bị xóa, danh tính gắn riêng thường bị xóa theo cơ chế dịch vụ | Một ứng dụng/tài nguyên cần identity riêng, đơn giản về ownership |
-| **User-assigned managed identity** | Danh tính là một tài nguyên Azure riêng, có thể gán cho nhiều resource được hỗ trợ | Các workload có nhu cầu chia sẻ identity hợp lệ hoặc cần quản lý vòng đời riêng |
+| **System-assigned managed identity** | Tied to the lifecycle of one supported Azure resource; when deleted, the attached identity is typically deleted per service mechanics | A single app/resource needing an isolated identity with simple ownership |
+| **User-assigned managed identity** | A standalone Azure resource that can be assigned to multiple supported resources | Workloads with legitimate shared-identity needs or independent lifecycle management |
 
-**Cảnh báo:** User-assigned identity được chia sẻ cũng đồng nghĩa các workload sử dụng identity đó có thể nhận những quyền giống nhau. Không dùng một managed identity quyền cao cho tất cả ứng dụng chỉ vì dễ triển khai.
+**Warning:** Sharing a user-assigned identity means all workloads using that identity receive the same permissions. Never attach one high-privilege managed identity to all applications merely for deployment convenience.
 
-### 7.2. Ví dụ cấp quyền tối thiểu
+### 7.2. Least-privilege grant example
 
-Một API cần đọc object từ một storage account. Kiến trúc có thể:
+An API needs to read objects from one storage account. The architecture can:
 
-1. Gắn một managed identity riêng với API.
-2. Gán một **Azure RBAC data role** phù hợp ở scope storage/blob cần truy cập.
-3. Không cấp Owner hoặc Contributor ở toàn subscription nếu API chỉ đọc dữ liệu.
-4. Kiểm tra những thao tác đọc cần thiết thành công và thao tác ghi/xóa ngoài mục đích bị từ chối.
-5. Ghi owner của identity, mã thay đổi và kỳ review.
+1. Attach a dedicated managed identity to the API.
+2. Assign an appropriate **Azure RBAC data role** at the target storage/blob scope.
+3. Do not grant Owner or Contributor across the entire subscription if the API only reads data.
+4. Verify required read operations succeed and unintended write/delete actions are denied.
+5. Record the identity owner, change ticket, and review cadence.
 
-**Phân biệt management plane và data plane:** Có quyền quản trị resource không đồng nghĩa có đúng quyền truy cập dữ liệu, và quyền đọc dữ liệu không đồng nghĩa được sửa IAM.
+**Distinguish management plane and data plane:** Having resource administration permissions does not imply the right data access permissions, and reading data does not imply permission to modify IAM.
 
-### 7.3. AKS Workload Identity và federation
+### 7.3. AKS Workload Identity and federation
 
-Trong những kịch bản được hỗ trợ, **Microsoft Entra Workload ID trên AKS** sử dụng Kubernetes ServiceAccount và token OIDC được projected để liên kết tới một identity/ứng dụng đã cấu hình. **Federated identity credential** giới hạn quan hệ tin cậy bằng issuer, subject và audience phù hợp.
+In supported scenarios, **Microsoft Entra Workload ID on AKS** uses a Kubernetes ServiceAccount and projected OIDC token to federate to a configured identity/application. A **federated identity credential** constrains trust using issuer, subject, and audience.
 
-Luồng:
+Flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -278,40 +278,40 @@ sequenceDiagram
     participant E as Microsoft Entra ID
     participant M as Azure Managed Identity / App
     participant R as Azure Resource API
-    P->>K: Nhận projected service account token
-    K-->>P: OIDC token đã ký
-    P->>E: Đổi token theo federated credential
-    E->>E: Kiểm tra issuer + subject + audience
-    E-->>P: Token cho identity đích
-    P->>R: Gọi API với token phù hợp
-    R->>R: Đánh giá RBAC / data-plane permission
-    R-->>P: Allow hoặc Deny
+    P->>K: Obtain projected service account token
+    K-->>P: Signed OIDC token
+    P->>E: Exchange token per federated credential
+    E->>E: Verify issuer + subject + audience
+    E-->>P: Token for target identity
+    P->>R: Call API with appropriate token
+    R->>R: Evaluate RBAC / data-plane permissions
+    R-->>P: Allow or Deny
 ~~~
 
-Sơ đồ là mức khái niệm; thư viện SDK, loại identity và cơ chế token exchange cụ thể phụ thuộc cấu hình dịch vụ. Đừng coi việc có một federated credential là tự động có RBAC role ở mọi resource.
+This diagram is conceptual; exact SDK libraries, identity types, and token exchange mechanics depend on service configuration. Never treat having a federated credential as automatically holding RBAC roles across resources.
 
-### 7.4. Mover/Leaver trên Azure
+### 7.4. Mover/Leaver on Azure
 
-Khi workload đổi namespace, repository, tenant hoặc môi trường, **subject/issuer mapping cũ** phải được xét thu hồi. Khi workload dừng, rà soát cả:
+When a workload switches namespaces, repositories, tenants, or environments, **old subject/issuer mappings** must be reviewed for revocation. When a workload stops, review:
 
-- Managed identity hoặc service principal còn hợp lệ không?
-- RBAC assignments trực tiếp và kế thừa có còn cần không?
-- Federated identity credentials nào vẫn cho phép nhận token?
-- Secret/certificate của application đã tạo trước đó có còn tồn tại?
-- Resource có owner mới hoặc dependencies cần bàn giao không?
+- Is the managed identity or service principal still valid?
+- Are direct and inherited RBAC assignments still needed?
+- Which federated identity credentials still allow obtaining tokens?
+- Do previously created application secrets/certificates still exist?
+- Does the resource have a new owner or dependencies needing handover?
 
-Việc xóa một Pod không nhất thiết xóa user-assigned managed identity và RBAC assignments, vì chúng là những đối tượng có vòng đời riêng.
+Deleting a Pod does not necessarily delete a user-assigned managed identity and its RBAC assignments, as they have independent lifecycles.
 
-## 8. Google Cloud: service account và workload identity
+## 8. Google Cloud: service accounts and workload identity
 
-Google Cloud IAM gán **roles** cho **principals** qua allow policy bindings trên tài nguyên. Workload thường sử dụng **service account** hoặc **federated principal**, với nhiều cách nhận credential tùy nơi thực thi.
+Google Cloud IAM assigns **roles** to **principals** via allow policy bindings on resources. Workloads typically use **service accounts** or **federated principals**, obtaining credentials differently depending on execution environment.
 
-### 8.1. Service account và role bindings
+### 8.1. Service accounts and role bindings
 
-Service account đại diện cho ứng dụng hoặc workload. Nó có thể được gán role đọc bucket, ghi Pub/Sub topic hoặc truy cập dịch vụ khác tại scope phù hợp.
+A service account represents an application or workload. It can be assigned roles to read a bucket, publish to a Pub/Sub topic, or access other services at the appropriate scope.
 
 ~~~yaml
-# Mô hình minh họa binding, không thay cho lệnh triển khai thật
+# Illustrative binding model, not a substitute for actual deploy commands
 resource: projects/reporting-dev
 bindings:
   - role: roles/storage.objectViewer
@@ -319,60 +319,60 @@ bindings:
       - serviceAccount:reporting-runtime@example-project.iam.gserviceaccount.com
 ~~~
 
-Ví dụ chỉ nêu cấu trúc để giải thích. Role chính xác, resource được phép và phạm vi binding phải được kiểm tra theo dịch vụ; không được hiểu rằng gán Object Viewer tại project luôn là phạm vi nhỏ nhất nếu chỉ cần một bucket.
+The example merely shows structure for explanation. Exact roles, permitted resources, and binding scopes must be verified per service; never assume assigning Object Viewer at the project level is minimal when only one bucket is needed.
 
-### 8.2. Workload Identity Federation bên ngoài Google Cloud
+### 8.2. Workload Identity Federation outside Google Cloud
 
-**Workload Identity Federation** có thể tin cậy token từ nguồn bên ngoài qua **workload identity pool/provider**, attribute mapping và condition. Tùy mô hình, workload có thể:
+**Workload Identity Federation** can trust tokens from external sources via a **workload identity pool/provider**, attribute mappings, and conditions. Depending on the model, the workload can:
 
-- Được cấp IAM access trực tiếp dưới dạng federated principal ở tài nguyên hỗ trợ; hoặc
-- Được phép **impersonate một service account**, sau đó sử dụng quyền của service account đó.
+- Receive IAM access directly as a federated principal on supported resources; or
+- Be authorized to **impersonate a service account**, thereby using that service account's permissions.
 
-**Giới hạn principal nguồn và quyền service account đích** đều quan trọng. Nếu federated workload được impersonate một service account sở hữu nhiều role rộng, việc chỉ gán một binding trực tiếp rất hẹp cho workload nguồn chưa đủ.
+**Constraining both source principals and target service account permissions** is critical. If a federated workload can impersonate a service account holding broad roles, assigning a narrow direct binding to the source workload alone is insufficient.
 
 ### 8.3. Workload Identity Federation for GKE
 
-GKE có mô hình **Workload Identity Federation for GKE** cho phép workload Kubernetes sử dụng principal được liên kết với Google Cloud IAM, giảm nhu cầu đặt service account key vào Pod. Cấu hình có thể dùng quyền trực tiếp với principal Kubernetes hoặc liên kết tới một IAM service account theo cơ chế được hỗ trợ.
+GKE provides **Workload Identity Federation for GKE**, allowing Kubernetes workloads to use principals linked with Google Cloud IAM and reducing the need to place service account keys into Pods. Configuration may grant permissions directly to the Kubernetes principal or link to an IAM service account per supported mechanisms.
 
-Khi thiết kế cần xác định:
+When designing, determine:
 
-1. Cluster, namespace và Kubernetes ServiceAccount được phép.
-2. Principal hoặc service account Google Cloud đích.
-3. Role/binding đúng project hoặc tài nguyên.
-4. Quyền thay đổi Kubernetes ServiceAccount/Pod ở cluster.
-5. Khả năng các workload khác mạo nhận hoặc dùng chung identity không mong muốn.
+1. Permitted cluster, namespace, and Kubernetes ServiceAccount.
+2. Target Google Cloud principal or service account.
+3. Roles/bindings on the exact project or resource.
+4. Permissions to modify Kubernetes ServiceAccounts/Pods in the cluster.
+5. Potential for other workloads to spoof or unintentionally share the identity.
 
-**Kubernetes ServiceAccount** và **Google Cloud IAM service account** là hai đối tượng khác nhau, dù đều mang tên “service account”. Liên kết giữa chúng là một quan hệ quản trị cần được kiểm tra và thu hồi khi thay đổi.
+**Kubernetes ServiceAccount** and **Google Cloud IAM service account** are two distinct objects despite sharing "service account" in their names. The link between them is a governed relationship requiring inspection and revocation upon change.
 
-### 8.4. Tránh tạo service account key khi không cần
+### 8.4. Avoid creating service account keys unless required
 
-Service account key dạng file là một credential dài hạn dễ bị sao chép vào máy tính, image hoặc repository. Ưu tiên credential do runtime/federation cấp. Nếu dịch vụ cũ bắt buộc dùng key:
+File-based service account keys are long-lived credentials easily copied onto laptops, images, or repositories. Prefer runtime/federation-issued credentials. If legacy systems force key usage:
 
-- Lưu trong secret manager thay vì commit vào Git.
-- Hạn chế thời gian sử dụng, có owner, rotation và ngày hết hạn theo chính sách.
-- Theo dõi lần sử dụng và phát hiện key mồ côi.
-- Có kế hoạch chuyển khỏi key tĩnh khi nền tảng hỗ trợ.
+- Store in a secret manager instead of committing to Git.
+- Limit lifetime, assign an owner, rotate, and enforce expiration dates per policy.
+- Monitor usage and detect orphan keys.
+- Maintain a plan to migrate off static keys once supported.
 
-## 9. Kubernetes: ServiceAccount, RBAC và cloud role
+## 9. Kubernetes: ServiceAccount, RBAC, and cloud roles
 
-Kubernetes có cơ chế IAM riêng. **ServiceAccount** là danh tính cho các tiến trình chạy trong Pod; **Role/ClusterRole** và **RoleBinding/ClusterRoleBinding** của Kubernetes RBAC kiểm soát việc gọi **Kubernetes API**, không tự cấp quyền truy cập AWS S3, Azure Storage hoặc Google Cloud Storage.
+Kubernetes has its own IAM mechanism. A **ServiceAccount** is an identity for processes running inside a Pod; Kubernetes RBAC **Role/ClusterRole** and **RoleBinding/ClusterRoleBinding** govern calling the **Kubernetes API**, without automatically granting access to AWS S3, Azure Storage, or Google Cloud Storage.
 
-### 9.1. Hai mặt phân quyền độc lập
+### 9.1. Two independent authorization planes
 
-| Câu hỏi | Kubernetes RBAC | Cloud IAM |
+| Question | Kubernetes RBAC | Cloud IAM |
 | --- | --- | --- |
-| Pod có được đọc ConfigMap trong namespace không? | Có liên quan | Không trực tiếp |
-| Pod có được tạo Deployment trong cluster không? | Có liên quan | Không trực tiếp |
-| Pod có được đọc một AWS S3 bucket không? | Không trực tiếp | Có liên quan |
-| Pod có được đọc một Azure Key Vault secret không? | Không trực tiếp | Có liên quan |
-| Pod có được ghi một Google Cloud Storage bucket không? | Không trực tiếp | Có liên quan |
+| Can the Pod read a ConfigMap in the namespace? | Relevant | Not directly |
+| Can the Pod create a Deployment in the cluster? | Relevant | Not directly |
+| Can the Pod read an AWS S3 bucket? | Not directly | Relevant |
+| Can the Pod read an Azure Key Vault secret? | Not directly | Relevant |
+| Can the Pod write to a Google Cloud Storage bucket? | Not directly | Relevant |
 
-Một ServiceAccount có quyền Kubernetes API rất hẹp vẫn có thể có cloud IAM role rộng nếu federation cấu hình sai. Ngược lại, cloud role nhỏ nhất không ngăn Pod truy cập Kubernetes API nếu RBAC của cluster đang quá rộng.
+A ServiceAccount with narrow Kubernetes API permissions can still possess a broad cloud IAM role if federation is misconfigured. Conversely, the smallest cloud role does not prevent a Pod from altering the Kubernetes API if cluster RBAC is overly broad.
 
-### 9.2. Ví dụ ServiceAccount tối thiểu
+### 9.2. Minimal ServiceAccount example
 
 ~~~yaml
-# Minh họa Kubernetes resource; cloud role federation cần cấu hình riêng
+# Illustrative Kubernetes resource; cloud role federation requires separate config
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -381,44 +381,44 @@ metadata:
 automountServiceAccountToken: false
 ~~~
 
-Ở ví dụ này, tự động mount token của ServiceAccount bị tắt. Nếu workload cần token để thực hiện workload federation, phải **cấu hình projected token với audience và hạn dùng phù hợp** hoặc cơ chế cụ thể của nền tảng/SDK. Không sao chép cấu hình này nguyên trạng rồi kỳ vọng mọi luồng federation tự hoạt động.
+In this example, automatic ServiceAccount token mounting is disabled. If the workload needs a token for workload federation, you must **configure a projected token with an appropriate audience and lifetime** or use platform/SDK-specific mechanisms. Never copy this configuration verbatim and expect every federation flow to work automatically.
 
-Các kiểm soát Kubernetes thường cần:
+Commonly needed Kubernetes controls:
 
-- Dùng ServiceAccount riêng cho workload có mục đích khác nhau.
-- Giới hạn quyền ai được sửa ServiceAccount, Pod, admission webhook và deployment.
-- Không gắn cloud role nhạy cảm cho ServiceAccount mặc định của namespace.
-- Giảm khả năng đọc credential của Pod khác hoặc metadata node.
-- Hạn chế service account token không cần thiết và không lưu token trong log/image.
-- Rà soát binding khi namespace, cluster hoặc workload đổi owner.
+- Use dedicated ServiceAccounts for workloads with distinct duties.
+- Restrict who can modify ServiceAccounts, Pods, admission webhooks, and deployments.
+- Never attach sensitive cloud roles to a namespace's `default` ServiceAccount.
+- Reduce the ability to read other Pods' credentials or node metadata.
+- Minimize unnecessary service account tokens and never store tokens in logs/images.
+- Review bindings when namespaces, clusters, or workloads change owners.
 
-### 9.3. Không nhầm Pod identity với isolation
+### 9.3. Do not confuse Pod identity with isolation
 
-Việc gán role riêng cho Pod là một lớp kiểm soát IAM, **không tự đảm bảo cô lập hoàn toàn** khi node, container, network hoặc CI control plane bị xâm nhập. Ngăn privilege escalation còn cần cấu hình bảo mật container, quyền trên cluster, network policy, runtime và hệ thống quản trị secret phù hợp.
+Assigning a dedicated role to a Pod is one IAM control layer; **it does not guarantee complete isolation** if the node, container, network, or CI control plane is compromised. Preventing privilege escalation also requires container security configurations, cluster permissions, network policies, runtime hardening, and proper secret management.
 
-## 10. CI/CD workload role và OIDC federation
+## 10. CI/CD workload roles and OIDC federation
 
-Pipeline CI/CD là workload có rủi ro cao: nó có thể triển khai ứng dụng, đọc artifact, sửa cấu hình và đôi khi sử dụng role production. Dùng **OIDC federation** có thể thay access key dài hạn bằng credential ngắn hạn, nhưng trust cần ràng buộc đúng job.
+CI/CD pipelines are high-risk workloads: they can deploy applications, read artifacts, alter configurations, and sometimes assume production roles. Using **OIDC federation** replaces long-lived access keys with short-lived credentials, yet trust must constrain the exact job.
 
-### 10.1. Hai lớp phải cùng an toàn
+### 10.1. Both layers must be secure
 
-**Lớp identity/trust:** Issuer, audience, repository, branch/tag, workflow/environment hoặc thuộc tính khác được issuer bảo đảm phải phù hợp.
+**Identity/trust layer:** Issuer, audience, repository, branch/tag, workflow/environment, or other issuer-guaranteed attributes must match.
 
-**Lớp authorization:** Role chỉ được triển khai đúng service, môi trường, tài nguyên và action; không tự nhận quyền quản lý IAM hay mọi account.
+**Authorization layer:** The role may deploy only the right service, environment, resources, and actions; never implicitly grant IAM administration or access across all accounts.
 
-Ví dụ ma trận quyền:
+Example permission matrix:
 
-| Workload | Nguồn tin cậy | Role | Scope | Quyền không được cấp |
+| Workload | Trusted source | Role | Scope | Forbidden permissions |
 | --- | --- | --- | --- | --- |
-| Build job | CI của repo đã duyệt | ArtifactPublisher | Registry dev | Quản trị production |
-| Staging deploy | Workflow staging đã duyệt | StagingDeployer | Staging account | Đọc production secret |
-| Production deploy | Environment có approval | ProdServiceDeployer | Một dịch vụ production | Gán IAM Administrator |
-| Security scan | Scanner có owner | ReadOnlyScanner | Repo/artifact được duyệt | Xóa hoặc sửa tài nguyên |
+| Build job | CI of approved repo | ArtifactPublisher | Dev registry | Production administration |
+| Staging deploy | Approved staging workflow | StagingDeployer | Staging account | Reading production secrets |
+| Production deploy | Environment with approval | ProdServiceDeployer | One production service | Granting IAM Administrator |
+| Security scan | Scanner with owner | ReadOnlyScanner | Approved repos/artifacts | Deleting or modifying resources |
 
-### 10.2. Trust ví dụ và các điều kiện cần kiểm thử
+### 10.2. Example trust and conditions to test
 
 ~~~yaml
-# Giả mã ràng buộc OIDC; không phải chính sách của provider cụ thể
+# OIDC constraint pseudocode; not a specific provider policy
 trust:
   issuer: https://ci.example.org
   audience: cloud-sts
@@ -436,47 +436,47 @@ session:
 owner: learning-platform
 ~~~
 
-Các trường hợp kiểm thử cần có:
+Required test cases:
 
-1. Token từ đúng repo, đúng environment và còn hạn → được phép nhận role.
-2. Token từ repo khác, dù cùng organization → phải bị từ chối.
-3. Token dành cho audience khác → phải bị từ chối.
-4. Token hết hạn, chữ ký không hợp lệ hoặc issuer lạ → phải bị từ chối.
-5. Workload hợp lệ dùng role để đọc production secret ngoài scope → phải bị từ chối.
-6. Sau khi xóa trust, token mới từ job cũ không được đổi thành phiên mới.
-7. Các session đã cấp trước khi thu hồi được xử lý theo thời hạn/cơ chế revoke thực tế.
+1. Token from the right repo, right environment, unexpired → allowed to obtain role.
+2. Token from another repo, even in the same organization → must be denied.
+3. Token intended for a different audience → must be denied.
+4. Expired token, invalid signature, or unknown issuer → must be denied.
+5. Valid workload uses the role to read an out-of-scope production secret → must be denied.
+6. After trust deletion, new tokens from old jobs cannot exchange for new sessions.
+7. Sessions issued before revocation are handled per actual lifetime/revocation mechanics.
 
-Không cần dùng token giả mạo trên production để kiểm thử; có thể dùng môi trường kiểm soát, công cụ mô phỏng và kịch bản được duyệt.
+You do not need forged tokens in production to test; use controlled environments, simulators, and approved scenarios.
 
-### 10.3. Tránh quyền nâng đặc quyền qua pipeline
+### 10.3. Prevent privilege escalation via pipelines
 
-Nếu người dùng có thể sửa workflow production, họ có thể thực thi mã trong môi trường sở hữu deployment role. Vì thế cần **branch protection, review, approval môi trường, phân tách người duyệt và người triển khai** theo mức rủi ro.
+If users can edit production workflows, they can run code in an environment holding deployment roles. Hence, enforce **branch protection, code reviews, environment approvals, and separation of approvers and deployers** according to risk level.
 
-Quyền trên Git repository và CI configuration là một phần của **đường sử dụng workload role**, dù cloud IAM không trực tiếp quản trị quyền sửa repository.
+Permissions on the Git repository and CI configuration are part of the **workload role usage path**, even though cloud IAM does not directly govern repository write access.
 
-## 11. Thiết kế role theo least privilege và RBAC/ABAC
+## 11. Designing roles for least privilege and RBAC/ABAC
 
-Một role tốt bắt đầu từ **tác vụ**, sau đó xác định action/resource/condition. Không nên sao chép role Administrator làm mẫu cố định cho mọi workload.
+A good role starts from **tasks**, then defines actions/resources/conditions. Never copy an Administrator role as a default template for workloads.
 
-### 11.1. Ma trận công việc và quyền
+### 11.1. Task and permission matrix
 
-| Workload | Cần làm | Role nên hướng tới | Tránh cấp |
+| Workload | Needs to do | Target role | Avoid granting |
 | --- | --- | --- | --- |
-| Reporting API | Đọc một bucket báo cáo | Object reader ở bucket/scope cụ thể | Storage Admin toàn project |
-| Payment worker | Gửi message tới một queue | Queue producer cho queue đích | Queue admin toàn account |
-| Notification service | Đọc một secret và gửi email qua API | Secret reader + API action đúng dịch vụ | Quyền đọc mọi secret |
-| Backup job | Ghi bản sao lưu tại đích quy định | Backup writer có chính sách bảo vệ dữ liệu | Quyền tắt logging hoặc sửa IAM |
-| CI staging deployer | Triển khai bản build đã duyệt | Service deployer scope staging | Owner/Admin production |
-| Security inventory job | Đọc metadata IAM | Role chỉ đọc phục vụ inventory | Quyền gán/sửa role |
+| Reporting API | Read one reporting bucket | Object reader on exact bucket/scope | Project-wide Storage Admin |
+| Payment worker | Send messages to one queue | Queue producer for target queue | Account-wide Queue Admin |
+| Notification service | Read one secret and send email via API | Secret reader + exact service API action | Permission to read all secrets |
+| Backup job | Write backups to designated target | Backup writer with data-protection policies | Permission to disable logging or modify IAM |
+| CI staging deployer | Deploy approved build | Staging-scoped service deployer | Production Owner/Admin |
+| Security inventory job | Read IAM metadata | Read-only role for inventory | Permission to assign/edit roles |
 
-Ngoài permissions, phải xét **scope và thời gian**. Một role đọc dữ liệu ở toàn organization có thể rủi ro hơn role ghi giới hạn trên một tài nguyên thử nghiệm.
+Beyond permissions, inspect **scope and duration**. An organization-wide read role can be riskier than a narrow write role on a single test resource.
 
-### 11.2. RBAC và ABAC
+### 11.2. RBAC and ABAC
 
-**RBAC** cấp quyền qua role: ví dụ role QueueProducer cho một worker. **ABAC** sử dụng thuộc tính principal, tài nguyên và ngữ cảnh khi nền tảng hỗ trợ: ví dụ tài nguyên có nhãn team=analytics và workload cũng thuộc team=analytics.
+**RBAC** grants permissions via roles: e.g., a `QueueProducer` role for a worker. **ABAC** uses principal, resource, and context attributes where supported by the platform: e.g., resources tagged `team=analytics` accessed by workloads also belonging to `team=analytics`.
 
 ~~~yaml
-# Giả mã ABAC, không sử dụng trực tiếp với một cloud provider
+# ABAC pseudocode, not for direct use with a cloud provider
 principal:
   workloadId: reporting-api
   team: analytics
@@ -493,48 +493,48 @@ decision:
     - request.action == reports.read
 ~~~
 
-ABAC phụ thuộc **nguồn thuộc tính tin cậy**. Nếu workload có thể tự sửa nhãn resource hoặc claim mà cloud tin cậy để tăng quyền, điều kiện ABAC có thể bị vượt qua. Các thuộc tính ảnh hưởng quyết định bảo mật cần được quản lý bởi chủ thể có thẩm quyền.
+ABAC depends on **trusted attribute sources**. If a workload can self-modify resource labels or trusted claims to elevate permissions, ABAC conditions can be bypassed. Security-deciding attributes must be governed by an authoritative party.
 
-### 11.3. Những quyền đặc biệt nguy hiểm
+### 11.3. Especially dangerous permissions
 
-Khi review workload role, đừng chỉ nhìn số lượng permissions. Những action sau có thể dẫn đến nâng đặc quyền:
+When reviewing workload roles, do not inspect permission counts alone. These actions can enable privilege escalation:
 
-- Tạo/sửa role hoặc policy, tự gán role cao hơn.
-- Sửa trust cho phép principal khác assume role.
-- Được impersonate service account có quyền quản trị.
-- Đọc hoặc xuất secret chứa credential của principal mạnh.
-- Sửa pipeline/IaC mà một principal production sẽ thực thi.
-- Tắt log/giám sát hoặc thay cấu hình bảo mật.
-- Tạo key dài hạn cho service account hoặc user khác.
+- Creating/editing roles or policies, or self-assigning higher roles.
+- Modifying trust to let other principals assume a role.
+- Impersonating a service account with administrative rights.
+- Reading or exporting secrets containing credentials of strong principals.
+- Editing pipelines/IaC executed by a production principal.
+- Disabling logging/monitoring or altering security configurations.
+- Creating long-lived keys for other service accounts or users.
 
-Một workload role “chỉ có 5 permissions” vẫn có thể quá nguy hiểm nếu 1 permission trong số đó cho phép tạo credential của một account đặc quyền.
+A workload role with "only 5 permissions" can still be critically dangerous if 1 of those permissions allows minting credentials for a privileged account.
 
-## 12. Joiner–Mover–Leaver cho workload role
+## 12. Joiner–Mover–Leaver for workload roles
 
-Vòng đời danh tính không chỉ áp cho nhân viên. Với workload, **nguồn chuẩn** có thể là service catalog hoặc registry được đồng bộ từ hạ tầng/CI/CD. Quyền phải phản ánh trạng thái workload thực tế.
+Identity lifecycles apply beyond employees. For workloads, the **authoritative source** can be a service catalog or registry synced from infrastructure/CI/CD. Permissions must reflect actual workload status.
 
-| Giai đoạn | Đầu vào | Hành động IAM | Bằng chứng hoàn tất |
+| Phase | Inputs | IAM actions | Completion evidence |
 | --- | --- | --- | --- |
-| **Joiner** | Workload ID, owner, mục đích, runtime, môi trường, yêu cầu đã duyệt | Tạo identity, trust, role/binding tối thiểu, chọn credential | Workload thực hiện tác vụ đúng; thử quyền ngoài scope bị từ chối |
-| **Mover** | Đổi owner, runtime, repository, namespace, môi trường, tài nguyên | Tính lại desired access, cập nhật trust và bindings, thu hồi quyền cũ | Không còn đường truy cập vai trò/môi trường cũ không được duyệt |
-| **Leaver** | Retire service, xóa pipeline, hết hợp đồng tích hợp | Thu hồi trust/role bindings, disable identity/key, xử lý session và owner dependencies | Đích không còn chấp nhận truy cập ngoài dự kiến; có audit |
+| **Joiner** | Workload ID, owner, purpose, runtime, environment, approved request | Create identity, trust, minimal role/binding, select credential | Workload executes required tasks; out-of-scope permission tests denied |
+| **Mover** | Change of owner, runtime, repository, namespace, environment, resources | Recompute desired access, update trusts and bindings, revoke old permissions | No unapproved access paths from old role/environment remain |
+| **Leaver** | Retire service, delete pipeline, end integration contract | Revoke trusts/role bindings, disable identity/keys, handle sessions and owner dependencies | Target rejects unexpected access; audit recorded |
 
-### 12.1. Joiner: onboarding workload
+### 12.1. Joiner: workload onboarding
 
-Một service mới nên có hồ sơ trước khi nhận quyền:
+A new service should have a complete record before receiving permissions:
 
-1. **Workload ID ổn định** và tên sản phẩm/dịch vụ.
-2. **Owner chính và dự phòng**, đơn vị chịu trách nhiệm bảo mật và vận hành.
+1. **Stable Workload ID** and product/service name.
+2. **Primary and backup owners** accountable for security and operations.
 3. **Runtime** (EC2, Lambda, AKS/GKE/EKS, Azure Function, CI pipeline, external service).
-4. **Issuer/identity source** và cách chứng minh đúng workload.
-5. **Danh sách action/resource** có căn cứ; môi trường dev/staging/prod.
-6. **Trust/role mapping**, phạm vi, ngày bắt đầu và ngày review/hết hạn.
-7. **Log và kiểm chứng** quyền tối thiểu.
+4. **Issuer/identity source** and how the exact workload is proven.
+5. **Justified action/resource list**; dev/staging/prod environments.
+6. **Trust/role mapping**, scope, start date, and review/expiration date.
+7. **Logging and verification** of least privilege.
 
-Ví dụ service catalog:
+Example service catalog entry:
 
 ~~~yaml
-# Ví dụ metadata cho quản trị vòng đời, không phải API cloud
+# Lifecycle governance metadata example, not a cloud API
 workloadId: learning-api-staging
 application: learning-platform
 ownerTeam: platform
@@ -554,88 +554,88 @@ reviewCadence: quarterly
 state: active
 ~~~
 
-Mỗi thông tin quyết định quyền cần được kiểm tra với hệ thống thực tế. Metadata không tự có hiệu lực: quy trình provisioning phải biến nó thành cấu hình cloud IAM và xác minh được cấu hình đó.
+Every permission-deciding field must be verified against the live system. Metadata has no enforcement power on its own: provisioning must translate it into cloud IAM configuration and verify that configuration.
 
-### 12.2. Mover: thay đổi workload
+### 12.2. Mover: workload changes
 
-Những thay đổi có thể kích hoạt Mover: chuyển nhóm quản lý, đổi cluster, namespace, repository, môi trường, account hoặc phương thức xác thực.
+Events that trigger Mover: changing owning team, cluster, namespace, repository, environment, account, or authentication method.
 
-Ví dụ chuyển service từ staging sang production:
+Example promoting a service from staging to production:
 
-- Quyền staging hiện tại chỉ áp dụng cho staging.
-- Role production phải được phê duyệt theo mức rủi ro riêng.
-- Trust phải ràng buộc identity của runtime production, không dùng chung issuer/subject quá rộng với staging.
-- Sau migration, thu hồi quyền staging không còn cần, kiểm tra khóa cũ và phiên đã cấp.
-- Nếu service vẫn chạy song song ở hai môi trường trong thời gian chuyển, ngoại lệ phải có owner, hạn dùng và kế hoạch thu hồi.
+- Current staging permissions apply only to staging.
+- Production roles must be approved under their own risk tier.
+- Trust must bind the production runtime identity, not share an overly broad issuer/subject with staging.
+- After migration, revoke unneeded staging permissions and inspect old keys and issued sessions.
+- If running concurrently in both environments during transition, exceptions require an owner, expiration, and revocation plan.
 
-**Sai lầm thường gặp:** Thêm grant ở account mới mà không xóa grant ở account cũ. Điều đó làm tăng số điểm có thể bị lợi dụng sau một lần workload bị xâm nhập.
+**Common mistake:** Adding grants in the new account without deleting grants in the old account. This increases exploitable surface if the workload is ever compromised.
 
-### 12.3. Leaver: retire workload
+### 12.3. Leaver: retiring a workload
 
-Quy trình retire nên:
+The retirement workflow should:
 
-1. Xác nhận service/pipeline đã ngừng, không còn dependency hoặc dữ liệu cần chuyển giao.
-2. Đóng đường cấp token mới: xóa trust hoặc federated credential không còn hợp lệ.
-3. Gỡ role assignment/IAM binding, quyền impersonation và resource policy liên quan.
-4. Disable/delete identity của workload khi thích hợp; thu hồi và xoay static secrets/keys có liên quan.
-5. Kiểm tra session và temporary credentials đã phát hành theo cơ chế của provider.
-6. Đọc lại trạng thái cloud target; ghi mọi exception nếu còn phiên chưa hết hạn.
-7. Lưu log và bằng chứng theo chính sách trước khi xóa môi trường chứa log.
+1. Confirm the service/pipeline is stopped with no remaining dependencies or unmigrated data.
+2. Close new token issuance paths: delete invalid trusts or federated credentials.
+3. Remove related role assignments/IAM bindings, impersonation permissions, and resource policies.
+4. Disable/delete the workload's identity where appropriate; revoke and rotate related static secrets/keys.
+5. Inspect issued sessions and temporary credentials per provider mechanics.
+6. Read back target cloud state; log exceptions for any unexpired sessions.
+7. Preserve logs and evidence per policy before deleting the environment housing logs.
 
-Khi retire một workload, **không xóa role definition dùng chung** nếu những service khác vẫn dùng đúng quyền. Cần thu hồi **assignment/trust/credential cụ thể** của workload hết vòng đời.
+When retiring a workload, **do not delete shared role definitions** if other services legitimately use the same permissions. Revoke the **specific assignments/trusts/credentials** of the retired workload.
 
-### 12.4. Leaver của con người có ảnh hưởng workload thế nào?
+### 12.4. How does a human Leaver affect workloads?
 
-Nếu engineer là owner khai báo của một pipeline nhưng nghỉ việc, JML nhân sự phải kích hoạt **owner transfer** và review những tài sản liên quan. Một pipeline hợp lệ có thể tiếp tục hoạt động với owner mới; những API key hoặc token do người đó lưu giữ phải được xem xét rotation/revocation. Tránh để workload mất kiểm soát hoặc phụ thuộc vào tài khoản cá nhân của người đã rời tổ chức.
+If an engineer listed as a pipeline owner leaves the company, HR JML must trigger an **owner transfer** and review related assets. A legitimate pipeline continues operating under its new owner; API keys or tokens held by the departing engineer must be evaluated for rotation/revocation. Avoid leaving workloads unowned or dependent on personal accounts of departed personnel.
 
-## 13. Inventory và owner cho danh tính phi con người
+## 13. Inventory and owners for non-human identities
 
-Khó khăn lớn nhất của workload IAM thường là **không biết tất cả identity đang tồn tại và ai chịu trách nhiệm**. Những danh tính phi con người được tạo trong console, pipeline, môi trường test hoặc bởi ứng dụng bên thứ ba dễ bị bỏ quên.
+The hardest challenge in workload IAM is often **not knowing every existing identity and who is accountable**. Non-human identities created in consoles, pipelines, test environments, or by third-party apps are easily forgotten.
 
-### 13.1. Trường inventory nên có
+### 13.1. Recommended inventory fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Workload ID và identity/principal ID | Khóa liên kết ổn định giữa registry và cloud target |
-| Loại runtime | EC2, Pod, function, CI job, external workload |
-| Owner và backup owner | Người/nhóm chịu trách nhiệm JML và review |
-| Repository, artifact, deployment | Chứng cứ nguồn vận hành |
-| Issuer, subject, trust reference | Xác định ai có thể nhận credential |
-| Role/binding và scope | Tập quyền thực tế gắn với workload |
-| Credential type và expiration | Nhận diện key tĩnh và phiên có hạn |
-| Môi trường, dữ liệu nhạy cảm | Đánh giá rủi ro và mức ưu tiên |
-| Ngày tạo, lần dùng, lần review | Phát hiện quyền không còn nhu cầu |
-| Decommission ticket và trạng thái | Chứng minh đã kết thúc vòng đời |
+| Workload ID and identity/principal ID | Stable link key between registry and cloud target |
+| Runtime type | EC2, Pod, function, CI job, external workload |
+| Owner and backup owner | Person/team accountable for JML and reviews |
+| Repository, artifact, deployment | Source operational evidence |
+| Issuer, subject, trust reference | Identifies who can receive credentials |
+| Role/binding and scope | Actual permission set bound to the workload |
+| Credential type and expiration | Distinguishes static keys from time-bound sessions |
+| Environment, sensitive data | Evaluates risk and priority |
+| Created date, last used, last review | Detects unneeded permissions |
+| Decommission ticket and status | Proves lifecycle termination |
 
-Không nên dùng email của một cá nhân làm **owner duy nhất**. Dùng nhóm chịu trách nhiệm ổn định, kèm người liên hệ thực tế và quy trình đổi owner.
+Do not use a single individual's email as the **sole owner**. Use a stable accountable group alongside a real point of contact and an owner-change process.
 
-### 13.2. Phát hiện orphan workload identity
+### 13.2. Detecting orphan workload identities
 
-Một identity có quyền IAM nhưng không còn bản ghi registry, repository hoặc service owner là tín hiệu **orphan identity**. Cách xử lý:
+An identity holding IAM permissions with no registry entry, repository, or service owner is an **orphan identity** signal. Remediation steps:
 
-1. Thu thập role, trust, key, log sử dụng và tài nguyên phụ thuộc.
-2. Xác định nguồn tạo/owner qua lịch sử deployment và thay đổi IAM.
-3. Nếu còn workload hợp lệ, đưa vào registry và giảm quyền theo nhu cầu thực tế.
-4. Nếu không còn nhu cầu, thực hiện retire có kiểm soát và kiểm chứng.
-5. Nếu có nghi ngờ lộ credential, kích hoạt quy trình ứng phó theo mức rủi ro.
+1. Gather roles, trusts, keys, usage logs, and dependent resources.
+2. Trace creation origin/owner through deployment history and IAM changes.
+3. If a valid workload remains, onboard it into the registry and tighten permissions to actual need.
+4. If no longer needed, perform a controlled, verified retirement.
+5. If credential compromise is suspected, trigger incident response per risk level.
 
-Lần sử dụng gần nhất là một tín hiệu, **không phải bằng chứng duy nhất**: cron job có thể chạy theo quý; hệ thống phục hồi thảm họa có thể ít dùng nhưng vẫn phải được quản trị.
+Last-used timestamp is a signal, **not sole proof**: cron jobs may run quarterly, and disaster-recovery systems may run rarely while still requiring governance.
 
-## 14. Bảo vệ credential, token và phiên
+## 14. Protecting credentials, tokens, and sessions
 
-### 14.1. Các loại thông tin cần quản trị
+### 14.1. Artifact types requiring governance
 
-- **Role session / STS temporary credentials:** Có thời hạn, dùng để gọi API theo role.
-- **OIDC token:** Chứng minh nguồn/identity nhằm đăng nhập hoặc token exchange theo mục đích được phép.
-- **Service account access token:** Cho phép API đánh giá dưới danh tính service account.
-- **Static access key / client secret / certificate private key:** Có thể tồn tại lâu, cần lưu trữ và xoay an toàn.
-- **Refresh token (nếu cơ chế có dùng):** Có thể cho phép lấy access token mới; rủi ro khác access token ngắn hạn.
+- **Role session / STS temporary credentials:** Time-bound, used to call APIs under a role.
+- **OIDC token:** Proves source/identity for sign-in or token exchange per permitted purpose.
+- **Service account access token:** Authorizes API evaluation under a service account identity.
+- **Static access key / client secret / certificate private key:** Can persist long-term; requires secure storage and rotation.
+- **Refresh token (if used by the mechanism):** Can obtain new access tokens; risk profile differs from short-lived access tokens.
 
-**Không ghi raw bearer token, access key, private key hoặc assertion vào log** chỉ để phục vụ kiểm toán. Nên ghi credential ID, principal/session correlation ID, issuer, thời gian, resource và kết quả.
+**Never write raw bearer tokens, access keys, private keys, or assertions into logs** merely for audit purposes. Record credential IDs, principal/session correlation IDs, issuer, timestamps, resources, and outcomes.
 
-### 14.2. Thu hồi quyền và xử lý phiên
+### 14.2. Revoking permissions and handling sessions
 
-Khi Leaver xảy ra, xóa role assignment hoặc chặn issuer có thể ngăn **lần cấp quyền mới**. Nhưng **session đã cấp** có thể tiếp tục hoạt động đến khi hết hạn hoặc bị thu hồi theo công cụ được hỗ trợ.
+During Leaver, deleting role assignments or blocking an issuer stops **new grants**. Yet **already-issued sessions** can continue functioning until expiration or revocation via supported tooling.
 
 ~~~mermaid
 sequenceDiagram
@@ -643,68 +643,68 @@ sequenceDiagram
     participant I as Issuer / Runtime
     participant C as Cloud IAM / STS
     participant R as Resource API
-    J->>I: Retire workload / chặn phát token mới
-    J->>C: Gỡ trust, role binding, grant
-    C-->>J: Đã áp thay đổi
-    J->>C: Kiểm tra session/credential còn hiệu lực
-    alt Có thể revoke theo nền tảng
-        J->>C: Thu hồi hoặc giới hạn phiên
-    else Không thể revoke tức thời
-        J->>J: Ghi thời hạn + giảm rủi ro + giám sát
+    J->>I: Retire workload / block new token issuance
+    J->>C: Remove trusts, role bindings, grants
+    C-->>J: Changes applied
+    J->>C: Check active sessions/credentials
+    alt Revocable per platform
+        J->>C: Revoke or restrict sessions
+    else Not immediately revocable
+        J->>J: Record expiration + mitigate risk + monitor
     end
-    J->>R: Kiểm chứng quyền còn hiệu lực theo kịch bản được phép
-    R-->>J: Kết quả xác minh
-    J->>J: VERIFIED hoặc EXCEPTION
+    J->>R: Verify effective permissions via permitted tests
+    R-->>J: Verification result
+    J->>J: VERIFIED or EXCEPTION
 ~~~
 
-**Request thu hồi thành công chưa đồng nghĩa quyền thực tế đã hết.** Khi không thể hủy ngay session, cần ghi hạn hiệu lực, chủ sở hữu ngoại lệ và hành động giảm thiểu theo mức độ rủi ro.
+**A successful revoke request does not mean actual permissions are gone.** When sessions cannot be terminated immediately, document validity limits, exception owner, and risk-tier mitigations.
 
-### 14.3. Credential rotation và thay đổi trust
+### 14.3. Credential rotation and trust changes
 
-Rotation cần đảm bảo service vẫn hoạt động nhưng không để key cũ tồn tại vô hạn:
+Rotation must keep services running while preventing old keys from living indefinitely:
 
-1. Phát hành credential mới theo chính sách.
-2. Cập nhật nơi sử dụng một cách kiểm soát.
-3. Xác minh service hoạt động bằng credential mới.
-4. Vô hiệu hóa credential cũ sau khoảng chuyển đổi đã duyệt.
-5. Xác nhận không còn sử dụng key cũ, ghi audit.
+1. Issue new credentials per policy.
+2. Update consumers in a controlled manner.
+3. Verify services operate with the new credentials.
+4. Disable old credentials after the approved transition window.
+5. Confirm old keys are no longer used and log audit records.
 
-Với federation, cần có quy trình **issuer key/certificate rollover** để thay khóa ký đúng cách, tránh gián đoạn dịch vụ hoặc vô tình tin nguồn không hợp lệ.
+For federation, maintain an **issuer key/certificate rollover** procedure to swap signing keys safely, avoiding outages or accidentally trusting invalid sources.
 
-## 15. Những tấn công và lỗi cấu hình thường gặp
+## 15. Common attacks and misconfigurations
 
-| Rủi ro | Biểu hiện | Biện pháp |
+| Risk | Manifestation | Mitigation |
 | --- | --- | --- |
-| **Role quá rộng** | Service đọc mọi secret, sửa IAM hoặc dùng Admin | Action/resource/scope tối thiểu, review role |
-| **Trust không hạn chế subject** | Mọi pipeline cùng issuer có thể assume role | Ràng buộc subject, audience, claim và issuer chính xác |
-| **Credential trong Git/image** | Access key bị sao chép và tồn tại lâu | Federation/managed identity; secret scanning và rotation |
-| **Chia sẻ identity giữa nhiều app** | Khó thu hồi riêng và phân biệt audit | Identity/role theo workload, giảm sharing |
-| **ServiceAccount mặc định quyền cao** | Pod bất kỳ có thể dùng quyền ngoài dự kiến | KSA riêng, hạn chế RBAC và IAM binding |
-| **Quyền impersonate service account rộng** | Workload nhận quyền của principal mạnh hơn | Hạn chế impersonation và review quyền đích |
-| **Metadata endpoint bị lạm dụng** | Workload nhận credential của node/instance ngoài dự kiến | Cấu hình runtime/network/IMDS và isolation |
-| **CI workflow bị sửa trái phép** | Người sửa pipeline dùng deployment role | Branch protection, approval và review |
-| **Cross-account trust mơ hồ** | Bên thứ ba truy cập qua đường không phù hợp | Principal cụ thể, điều kiện chống confused deputy nếu cần |
-| **Không giới hạn token audience** | Token dành cho hệ thống khác bị chấp nhận | Validate aud và claim đúng mục đích |
-| **Workload mồ côi** | Role/key tồn tại sau khi service ngừng | Inventory, owner, deprovision và readback |
-| **Không đọc lại IAM sau Mover** | Quyền ở môi trường cũ vẫn còn | Reconciliation desired/actual/effective |
-| **Không phân biệt quyền Kubernetes và cloud** | Cluster RBAC bị coi là đủ bảo vệ bucket/secret | Kiểm tra cả hai lớp IAM |
-| **Tin rằng keyless đồng nghĩa an toàn tuyệt đối** | Token tạm bị lộ vẫn dùng được trong TTL | Cấu hình trust hẹp, TTL ngắn, runtime bảo mật |
+| **Overly broad role** | Service reads all secrets, edits IAM, or uses Admin | Minimal actions/resources/scope, role reviews |
+| **Unrestricted subject trust** | Any pipeline from the same issuer can assume the role | Precisely constrain subject, audience, claims, and issuer |
+| **Credentials in Git/images** | Access keys copied and lingering long-term | Federation/managed identity; secret scanning and rotation |
+| **Sharing identities across apps** | Hard to revoke individually or distinguish in audits | Per-workload identity/role, minimize sharing |
+| **Privileged default ServiceAccount** | Any Pod gains unintended permissions | Dedicated KSA, tighten RBAC and IAM bindings |
+| **Broad service account impersonation** | Workload obtains permissions of a stronger principal | Restrict impersonation and review target permissions |
+| **Metadata endpoint abuse** | Workload steals node/instance credentials unexpectedly | Harden runtime/network/IMDS and isolation |
+| **Unauthorized CI workflow edits** | Editor hijacks deployment role via pipeline | Branch protection, approvals, and code reviews |
+| **Vague cross-account trust** | Third party accesses via unintended paths | Specific principal, anti-confused-deputy conditions where needed |
+| **Unrestricted token audience** | Tokens meant for another system are accepted | Validate `aud` and claims for exact purpose |
+| **Orphan workloads** | Roles/keys linger after service retirement | Inventory, owners, deprovisioning, and readback |
+| **Skipping IAM readback after Mover** | Permissions in old environment persist | Reconcile desired/actual/effective access |
+| **Conflating Kubernetes and cloud permissions** | Cluster RBAC treated as sufficient to protect buckets/secrets | Inspect both IAM layers |
+| **Believing keyless means completely immune** | Stolen temporary tokens still work within TTL | Narrow trust, short TTL, hardened runtime |
 
-### 15.1. Chống confused deputy
+### 15.1. Preventing confused deputy
 
-Một hệ thống bên thứ ba có quyền assume role thay nhiều khách hàng có thể bị lợi dụng để truy cập nhầm tài nguyên của khách hàng khác nếu trust không phân biệt ngữ cảnh yêu cầu.
+A third-party system authorized to assume roles on behalf of multiple customers could be tricked into accessing another customer's resources if trust fails to distinguish request context.
 
-Trong tình huống hỗ trợ, hãy dùng cơ chế ràng buộc **principal và customer/request context**, ví dụ **external ID** trong các quan hệ AWS cross-account với bên thứ ba. Đây là một lớp kiểm soát bổ sung cho loại trust tương ứng, không thay thế việc giới hạn permissions của role.
+Where supported, enforce **principal and customer/request context** constraints—such as an **external ID** in AWS third-party cross-account relationships. This is an additional control for that trust type, not a substitute for narrowing the role's permissions.
 
-## 16. Đối soát desired access và effective access
+## 16. Reconciling desired access and effective access
 
-Một hệ thống JML hoàn chỉnh phải biết:
+A complete JML system must know:
 
-- **Desired access:** Quyền được phê duyệt cho workload theo nhiệm vụ và trạng thái hiện tại.
-- **Assigned access:** Role, policy, trust, binding, impersonation và credential đang tồn tại.
-- **Effective access:** Những action thực sự có thể thực hiện sau khi cloud IAM xét các chính sách, điều kiện và giới hạn liên quan.
+- **Desired access:** Approved permissions for the workload given its current duties and state.
+- **Assigned access:** Existing roles, policies, trusts, bindings, impersonation paths, and credentials.
+- **Effective access:** Actions actually executable after cloud IAM evaluates policies, conditions, and boundaries.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ~~~text
 event = getAuthorizedWorkloadLifecycleEvent(workloadId)
@@ -725,109 +725,109 @@ for target in targets:
         raiseExceptionWithOwner(workloadId, target, verification)
 ~~~
 
-Giả mã minh họa luồng nghiệp vụ. Phải chuẩn hóa theo **principal, issuer, subject, role, resource scope, conditions, thời hạn và quyền kế thừa**. Một IAM role trên account khác có thể mang tên giống nhưng quyền thực tế khác. Thử quyền hiệu lực cần công cụ mô phỏng và/hoặc bài kiểm tra được phép theo provider.
+This pseudocode illustrates business logic. Normalize across **principal, issuer, subject, role, resource scope, conditions, duration, and inherited permissions**. An IAM role in another account may share a name while holding different actual permissions. Checking effective permissions requires simulators and/or provider-permitted testing.
 
-### 16.1. Những đường cấp quyền dễ bỏ sót
+### 16.1. Easily missed grant paths
 
-1. Role được gán trực tiếp với workload principal.
-2. Quyền có được qua service account impersonation.
-3. Cross-account role trust hoặc resource-based policy.
-4. Kubernetes ServiceAccount liên kết sai với cloud role.
-5. Credential/key cũ không còn dùng trong source mới nhưng vẫn hoạt động.
-6. Azure user-assigned managed identity tiếp tục tồn tại sau khi tài nguyên gốc bị xóa.
-7. CI provider trust cho cả organization thay vì workflow cụ thể.
-8. Phiên cloud đã phát hành trước khi xóa trust.
-9. Quyền kế thừa từ project, folder, management group hoặc account cấp trên.
-10. Workload có tài khoản fallback local hoặc secret trong hệ thống bên thứ ba.
+1. Roles directly assigned to the workload principal.
+2. Permissions obtained via service account impersonation.
+3. Cross-account role trusts or resource-based policies.
+4. Misconfigured Kubernetes ServiceAccount bindings to cloud roles.
+5. Old credentials/keys no longer used in new source yet still active.
+6. Azure user-assigned managed identities surviving after original resource deletion.
+7. CI provider trusts spanning the entire organization instead of specific workflows.
+8. Cloud sessions issued prior to trust deletion.
+9. Permissions inherited from parent projects, folders, management groups, or accounts.
+10. Workloads holding fallback local accounts or secrets in third-party systems.
 
-### 16.2. Trạng thái yêu cầu và kết quả
+### 16.2. Request and outcome statuses
 
 ~~~text
-REQUESTED   Có yêu cầu cấp/sửa/thu hồi quyền
-APPROVED    Có phê duyệt theo chính sách
-APPLIED     API/config change báo thành công
-VERIFIED    Quyền thực tế tại target đạt trạng thái mong muốn
-FAILED      Thao tác hoặc xác minh bị lỗi
-EXCEPTION   Có ngoại lệ được owner nhận và có hạn xử lý
+REQUESTED   Permission grant/change/revocation requested
+APPROVED    Approved per policy
+APPLIED     API/config change reported success
+VERIFIED    Actual permissions at target match desired state
+FAILED      Execution or verification errored
+EXCEPTION   Exception accepted by owner with remediation deadline
 ~~~
 
-Một event ở trạng thái **APPLIED** chưa đủ để kết luận giảm quyền tồn dư. Có thể vẫn còn một binding ở nơi khác hoặc session cũ. Cần lưu bằng chứng **VERIFIED**, hoặc một **EXCEPTION** với trách nhiệm xử lý.
+An event in **APPLIED** state is insufficient to declare residual access eliminated. Another binding elsewhere or an old session may persist. Store **VERIFIED** evidence, or an **EXCEPTION** with accountable remediation.
 
-## 17. Policy-as-code, review và thử nghiệm workload role
+## 17. Policy-as-code, reviews, and workload role testing
 
-Định nghĩa role/trust qua **Infrastructure as Code (IaC)** hoặc policy-as-code giúp giảm drift do sửa tay trong console.
+Defining roles/trusts via **Infrastructure as Code (IaC)** or policy-as-code reduces drift from manual console edits.
 
-### 17.1. Quy trình thay đổi
+### 17.1. Change workflow
 
 ~~~mermaid
 flowchart TD
-    A["Workload owner đề xuất quyền"] --> B["Mô tả principal, trust, action, resource"]
-    B --> C["Tạo thay đổi IaC / policy-as-code"]
+    A["Workload owner proposes permissions"] --> B["Specify principal, trust, action, resource"]
+    B --> C["Create IaC / policy-as-code change"]
     C --> D["Lint, validate, privilege analysis"]
-    D --> E["Kiểm thử allow/deny và tác động"]
-    E --> F["Review và phê duyệt"]
-    F --> G["Triển khai qua pipeline có kiểm soát"]
-    G --> H["Readback target + verify effective access"]
-    H --> I["Giám sát log / drift / access review"]
-    H -->|Không khớp| X["Ghi lỗi, rollback/khắc phục có kiểm soát"]
+    D --> E["Test allow/deny and blast radius"]
+    E --> F["Review and approve"]
+    F --> G["Deploy via controlled pipeline"]
+    G --> H["Target readback + verify effective access"]
+    H --> I["Monitor logs / drift / access reviews"]
+    H -->|Mismatch| X["Log error, controlled rollback/remediation"]
     X --> C
 ~~~
 
-Policy review cần xem **hai nhóm thay đổi**:
+Policy reviews must inspect **two change categories**:
 
-- **Trust changes:** Ai sẽ được phép nhận session/credential?
-- **Permissions changes:** Khi đã nhận session, principal có thể thực thi thêm hành động gì?
+- **Trust changes:** Who will be allowed to receive sessions/credentials?
+- **Permissions changes:** Once a session is obtained, what additional actions can the principal execute?
 
-Một thay đổi chỉ thêm một repository vào trust có thể mở rộng nhiều workload đủ điều kiện, dù permissions policy không đổi. Một thay đổi role từ bucket cụ thể sang wildcard có thể mở quyền cho workload hiện tại mà không thay trust.
+A change merely adding one repository to trust can authorize many eligible workloads without touching the permissions policy. Changing a role from a specific bucket to a wildcard expands access for existing workloads without touching trust.
 
-### 17.2. Bộ kiểm thử có ý nghĩa
+### 17.2. Meaningful test suite
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected result |
 | --- | --- |
-| Workload đúng issuer/subject/audience nhận role | Được phép nếu còn hiệu lực |
-| Workload từ issuer khác | Từ chối |
-| Workload có subject sai | Từ chối |
-| Workload có token hết hạn hoặc chữ ký không hợp lệ | Từ chối |
-| Principal đúng đọc resource được duyệt | Cho phép |
-| Principal đúng sửa IAM ngoài phạm vi | Từ chối |
-| Principal đúng truy cập production ngoài scope | Từ chối |
-| Workload sau Mover dùng trust cũ | Không còn cấp phiên mới |
-| Workload đã retire thử đổi token mới | Từ chối |
-| Role được thu hồi nhưng session cũ vẫn sống | Được phát hiện, xử lý theo TTL/revoke của provider |
+| Workload with right issuer/subject/audience assumes role | Allowed if unexpired |
+| Workload from another issuer | Denied |
+| Workload with wrong subject | Denied |
+| Workload with expired token or invalid signature | Denied |
+| Right principal reads approved resource | Allowed |
+| Right principal edits IAM out of scope | Denied |
+| Right principal accesses out-of-scope production | Denied |
+| Workload after Mover uses old trust | Can no longer obtain new sessions |
+| Retired workload attempts exchanging new token | Denied |
+| Role revoked while old session remains live | Detected and handled per provider TTL/revoke mechanics |
 
-Các bài kiểm thử nên kiểm tra **kết quả quyền**, không chỉ kiểm tra file có một chuỗi Allow hay Deny. Khi không thể kiểm thử production, sử dụng simulation, môi trường staging và kiểm soát thay đổi phù hợp.
+Tests should verify **permission outcomes**, not just check whether a file contains an Allow or Deny string. Where production cannot be tested directly, use simulations, staging environments, and proper change controls.
 
-## 18. Tình huống thực tế: từ development đến production rồi retire
+## 18. Practical scenario: from development to production and retirement
 
-Doanh nghiệp quản lý dịch vụ **Learning Report API** qua Kubernetes và cloud IAM. Đội Platform quản lý ứng dụng; CI/CD triển khai hai môi trường staging và production. Dịch vụ cần đọc object báo cáo và ghi log.
+An enterprise manages the **Learning Report API** service via Kubernetes and cloud IAM. The Platform team owns the app; CI/CD deploys to staging and production. The service needs to read report objects and write logs.
 
 ### 18.1. Joiner
 
-Đội Platform đăng ký workload **learning-report-api** với owner, namespace, repository và môi trường staging. Pipeline triển khai có một role riêng; runtime API có một workload identity khác.
+Platform registers workload **learning-report-api** with owner, namespace, repository, and staging environment. The deployment pipeline gets its own role; the runtime API gets a separate workload identity.
 
-| Principal | Mục đích | Quyền được cấp |
+| Principal | Purpose | Granted permissions |
 | --- | --- | --- |
-| learning-report-api-runtime | Ứng dụng đang chạy | Đọc bucket báo cáo staging, ghi telemetry |
-| learning-report-api-deployer | CI/CD | Triển khai service staging, đọc artifact được duyệt |
-| platform-engineer | Người vận hành | Xem log theo quyền cá nhân; yêu cầu nâng quyền riêng khi cần |
+| learning-report-api-runtime | Running application | Read staging report bucket, write telemetry |
+| learning-report-api-deployer | CI/CD | Deploy staging service, read approved artifacts |
+| platform-engineer | Human operator | View logs per personal permissions; request separate elevation when needed |
 
-Tách **deployment identity** khỏi **runtime identity** là quan trọng: API không cần quyền deploy; pipeline không cần đọc dữ liệu người dùng khi chỉ triển khai mã.
+Separating **deployment identity** from **runtime identity** is vital: the API needs no deploy permissions, and the pipeline needs no user-data read permissions merely to deploy code.
 
 ### 18.2. Mover
 
-Ứng dụng được nâng lên production. Tổ chức tạo role đích phù hợp, phê duyệt quyền đọc dữ liệu production cần thiết; trust của CI production ràng buộc workflow và environment đã được bảo vệ. Nếu deployment sang production thành công, các grant staging không còn cần được thu hồi theo kế hoạch.
+The application promotes to production. The organization creates an appropriate target role and approves necessary production data reads; production CI trust binds the protected workflow and environment. Once production deployment succeeds, unneeded staging grants are revoked per plan.
 
-Giả sử một trust cũ vẫn cho repository thử nghiệm assume staging role. Dù role này không có quyền production, trust đó vẫn là quyền tồn dư cần xử lý và kiểm chứng.
+Suppose an old trust still permits an experimental repository to assume the staging role. Even though that role lacks production access, that trust is residual access requiring remediation and verification.
 
-### 18.3. Một engineer nghỉ việc
+### 18.3. An engineer leaves
 
-Người viết pipeline nghỉ việc. HRIS phát Leaver cho người đó; IdP disable user, gỡ quyền Git/CI/Cloud cá nhân và rà soát token họ từng quản lý. **Workload vẫn tiếp tục chạy** bằng danh tính của chính nó; owner chuyển sang một nhóm hợp lệ. Nếu từng có access key cá nhân được dùng trong pipeline, cần xoay hoặc loại bỏ ngay theo mức rủi ro.
+The engineer who wrote the pipeline leaves the company. HRIS emits Leaver for that individual; IdP disables the user, removes personal Git/CI/Cloud rights, and reviews tokens they managed. **The workload keeps running** under its own identity; ownership transfers to a valid group. If a personal access key had ever been used in the pipeline, rotate or eliminate it immediately based on risk.
 
-### 18.4. Leaver của workload
+### 18.4. Workload Leaver
 
-Sản phẩm thay thế Learning Report API. Decommission workflow thu hồi role/binding/trust của runtime và pipeline, vô hiệu hóa secret cũ, kiểm tra các account/project có liên quan và lưu bằng chứng. Không được đánh dấu hoàn tất chỉ vì Deployment và Pod đã bị xóa.
+A new product replaces Learning Report API. The decommission workflow revokes runtime and pipeline roles/bindings/trusts, disables old secrets, inspects related accounts/projects, and stores evidence. Do not mark complete merely because the Deployment and Pod were deleted.
 
-Ví dụ bản ghi audit giả định:
+Illustrative fictional audit record:
 
 ~~~json
 {
@@ -844,111 +844,111 @@ Ví dụ bản ghi audit giả định:
 }
 ~~~
 
-**verification_pending** nghĩa là đã ghi nhận yêu cầu nhưng chưa có bằng chứng quyền thực tế bị thu hồi. Khi readback tại target cho kết quả đúng, sự kiện mới chuyển VERIFIED, hoặc ghi EXCEPTION nếu còn session/credential cần theo dõi.
+**verification_pending** means the request was recorded but lacks proof that actual permissions were revoked. Only when target readback passes does the event become `VERIFIED`, or `EXCEPTION` if live sessions/credentials require monitoring.
 
-### 18.5. Minh họa quyền còn sót
+### 18.5. Residual permissions illustration
 
 ~~~mermaid
 flowchart TD
     A["Service catalog: Workload retired"] --> B["Desired access = none"]
-    B --> C["Thu hồi trust và role bindings"]
-    C --> D["Đọc lại AWS/Azure/GCP targets"]
-    D --> E{"Còn grant hoặc credential?"}
-    E -->|Không| F["Kiểm tra effective access / session"]
-    E -->|Có| G["Thu hồi bổ sung, xoay key"]
+    B --> C["Revoke trusts and role bindings"]
+    C --> D["Read back AWS/Azure/GCP targets"]
+    D --> E{"Any grants or credentials remain?"}
+    E -->|No| F["Check effective access / sessions"]
+    E -->|Yes| G["Additional revocation, key rotation"]
     G --> D
-    F --> H{"Đã đạt trạng thái mong muốn?"}
-    H -->|Có| I["VERIFIED + Audit"]
-    H -->|Không| J["EXCEPTION + Owner + Deadline"]
+    F --> H{"Desired state achieved?"}
+    H -->|Yes| I["VERIFIED + Audit"]
+    H -->|No| J["EXCEPTION + Owner + Deadline"]
     J --> F
 ~~~
 
-## 19. Giám sát, kiểm toán và các chỉ số
+## 19. Monitoring, auditing, and metrics
 
-### 19.1. Log cần thu thập
+### 19.1. Logs to collect
 
-| Log | Mục đích |
+| Log | Purpose |
 | --- | --- |
-| Workload registration/owner changes | Biết nguồn và vòng đời danh tính |
-| Role/trust creation and policy diff | Biết ai mở rộng hoặc thu hẹp quyền |
-| Federation token exchange | Biết issuer, principal nguồn, role đích và kết quả |
-| IAM role assumption / principal access | Phát hiện sử dụng role khác thường |
-| Cloud API audit | Xác định action và resource đã được truy cập |
-| Credential creation/rotation/revocation | Phát hiện key tồn dư và secret mới |
-| JML events và approvals | Gắn thay đổi kỹ thuật với căn cứ nghiệp vụ |
-| Reconciliation verification | Chứng minh trạng thái thực tế ở đích |
+| Workload registration/owner changes | Know identity origin and lifecycle |
+| Role/trust creation and policy diffs | Know who expanded or narrowed permissions |
+| Federation token exchange | Know issuer, source principal, target role, and outcome |
+| IAM role assumption / principal access | Detect unusual role usage |
+| Cloud API audit | Determine accessed actions and resources |
+| Credential creation/rotation/revocation | Detect lingering keys and new secrets |
+| JML events and approvals | Link technical changes to business justification |
+| Reconciliation verification | Prove actual state at targets |
 
-Nên dùng correlation ID, workload ID, role/session ID và resource ID để liên kết các sự kiện. **Không lưu credential thô** trong log.
+Use correlation IDs, workload IDs, role/session IDs, and resource IDs to link events. **Never store raw credentials** in logs.
 
-### 19.2. Chỉ số theo dõi
+### 19.2. Metrics to track
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **Tỷ lệ workload identities có owner** | Phát hiện danh tính mồ côi |
-| **Tỷ lệ role được gán scope tối thiểu** | Đánh giá least privilege |
-| **Tỷ lệ workload dùng credential ngắn hạn** | Theo dõi tiến trình loại key tĩnh |
-| **Số role/trust quá rộng** | Phát hiện nguồn có thể nhận quyền ngoài dự kiến |
-| **P95 thời gian deprovision workload** | Từ lúc retire có hiệu lực đến VERIFIED |
-| **Số stale grants sau Mover/Leaver** | Đo quyền tồn dư |
-| **Số privileged workload principals** | Ưu tiên review đường nâng quyền |
-| **Tỷ lệ JML events VERIFIED** | Tránh nhầm API success với hoàn tất |
-| **Số credential chưa rotation hoặc hết owner** | Phát hiện secret/key tồn tại quá lâu |
-| **Số thay đổi role/trust ngoài IaC** | Theo dõi policy drift |
+| **Percentage of workload identities with owners** | Detects orphan identities |
+| **Percentage of roles assigned at minimal scope** | Evaluates least privilege |
+| **Percentage of workloads using short-lived credentials** | Tracks progress eliminating static keys |
+| **Overly broad roles/trusts count** | Finds sources able to receive unintended privileges |
+| **P95 workload deprovisioning time** | From retirement effective time to VERIFIED |
+| **Stale grants after Mover/Leaver** | Measures residual access |
+| **Privileged workload principals count** | Prioritizes reviewing escalation paths |
+| **Percentage of JML events VERIFIED** | Prevents mistaking API success for completion |
+| **Unrotated or ownerless credentials count** | Detects overly long-lived secrets/keys |
+| **Out-of-IaC role/trust changes count** | Tracks policy drift |
 
-Chia chỉ số theo provider, môi trường production/non-production, loại workload, owner và mức đặc quyền. Một role CI có quyền sửa IAM production cần được ưu tiên hơn một role chỉ đọc dữ liệu thử nghiệm.
+Segment metrics by provider, production/non-production environment, workload type, owner, and privilege tier. A CI role able to edit production IAM deserves higher priority than a restricted test-data reader.
 
-## 20. Checklist triển khai workload role
+## 20. Workload role implementation checklist
 
-1. **Danh tính đúng:** Mỗi workload có ID ổn định, owner và nguồn tạo có thẩm quyền.
-2. **Runtime đúng:** Xác định VM, Pod, function, pipeline hoặc external workload và issuer tương ứng.
-3. **Trust đúng:** Kiểm tra issuer, audience, subject, chữ ký, hạn token và điều kiện phù hợp.
-4. **Quyền đúng:** Role giới hạn action/resource/scope theo nhiệm vụ, tránh quyền sửa IAM không cần thiết.
-5. **Tách môi trường:** Staging và production có identity/role/trust phù hợp ranh giới rủi ro.
-6. **Tách công việc:** Runtime identity và deployment identity độc lập khi nhu cầu khác nhau.
-7. **Credential an toàn:** Ưu tiên federation/managed identity; loại key tĩnh khi khả thi.
-8. **Kubernetes an toàn:** ServiceAccount, RBAC, token projection và cloud role mapping được rà soát.
-9. **Ngăn nâng quyền:** Xét quyền impersonate, sửa trust, đọc secret và thay pipeline.
-10. **JML có nguồn:** Joiner/ Mover/Leaver kích hoạt từ service catalog, CI, CMDB hoặc quy trình đã duyệt.
-11. **Owner thay đổi có kiểm soát:** Người nghỉ việc không để lại workflow không chủ hoặc credential cá nhân.
-12. **Readback bắt buộc:** So sánh desired/actual/effective access sau mỗi thay đổi và khi retire.
-13. **Policy-as-code:** Review trust và permissions, kiểm thử trường hợp allow/deny và theo dõi drift.
-14. **Kiểm toán:** Ghi nguồn, owner, approval, role ID, scope, credential metadata và trạng thái VERIFIED.
-15. **Ngoại lệ rõ ràng:** Session/credential chưa thể thu hồi có owner, ngày hết hiệu lực và biện pháp giảm rủi ro.
+1. **Right identity:** Every workload has a stable ID, owner, and authoritative creation source.
+2. **Right runtime:** Identify VM, Pod, function, pipeline, or external workload and corresponding issuer.
+3. **Right trust:** Validate issuer, audience, subject, signature, token lifetime, and appropriate conditions.
+4. **Right permissions:** Roles restrict actions/resources/scope to duties, avoiding unnecessary IAM modification rights.
+5. **Environment separation:** Staging and production maintain distinct identities/roles/trusts aligned with risk boundaries.
+6. **Duty separation:** Runtime identity and deployment identity stay independent when needs differ.
+7. **Secure credentials:** Prefer federation/managed identities; eliminate static keys where feasible.
+8. **Secure Kubernetes:** Review ServiceAccounts, RBAC, token projection, and cloud role mappings.
+9. **Prevent escalation:** Inspect impersonation, trust edits, secret reads, and pipeline modification permissions.
+10. **Authoritative JML:** Trigger Joiner/Mover/Leaver from service catalog, CI, CMDB, or approved workflows.
+11. **Controlled owner changes:** Departing personnel leave no unowned workflows or personal credentials behind.
+12. **Mandatory readbacks:** Compare desired/actual/effective access after every change and upon retirement.
+13. **Policy-as-code:** Review trusts and permissions, test allow/deny cases, and monitor drift.
+14. **Auditing:** Log source, owner, approval, role ID, scope, credential metadata, and VERIFIED state.
+15. **Clear exceptions:** Unrevocable sessions/credentials carry an owner, expiry date, and risk mitigations.
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-check exercises
 
-### Bài 1. API đang dùng access key của nhân viên
+### Exercise 1. API using an employee's access key
 
-**Tình huống:** Một API production dùng AWS access key được tạo từ IAM user cá nhân của kỹ sư. Kỹ sư nghỉ việc.
+**Scenario:** A production API uses an AWS access key generated from an engineer's personal IAM user. The engineer leaves the company.
 
-**Phân tích:** Đây là phụ thuộc sai vòng đời. Cần chuyển sang role/credential gắn với workload (ví dụ service execution role hoặc federation phù hợp), giảm permissions, chuyển ownership, thu hồi key cá nhân và xác minh ứng dụng vẫn hoạt động với identity mới.
+**Analysis:** This is an incorrect lifecycle dependency. Migrate to a workload-bound role/credential (e.g., suitable service execution role or federation), tighten permissions, transfer ownership, revoke the personal key, and verify the application operates with the new identity.
 
-### Bài 2. Workload identity có token hợp lệ nhưng không được nhận role
+### Exercise 2. Workload identity has a valid token yet is denied the role
 
-**Tình huống:** CI token ký đúng, chưa hết hạn; trust chỉ cho environment staging nhưng job phát token cho environment dev.
+**Scenario:** A CI token is validly signed and unexpired; trust allows only the `staging` environment, yet the job issues a token for `dev`.
 
-**Kết quả mong đợi:** Token bị từ chối theo điều kiện trust. Chữ ký hợp lệ không có nghĩa subject/claims đúng chính sách.
+**Expected result:** The token is denied per trust conditions. A valid signature does not mean subject/claims match policy.
 
-### Bài 3. Service account có quyền impersonation
+### Exercise 3. Service account with impersonation permissions
 
-**Tình huống:** Một federated workload có binding đọc log rất hẹp, nhưng đồng thời được phép impersonate một Google Cloud service account có quyền Editor.
+**Scenario:** A federated workload has a very narrow log-reading binding, yet is allowed to impersonate a Google Cloud service account holding Editor.
 
-**Phân tích:** Workload có đường quyền gián tiếp rộng hơn binding trực tiếp. Cần rà soát và giới hạn quyền impersonation và các role của service account đích.
+**Analysis:** The workload has a broader indirect access path than its direct binding suggests. Review and restrict impersonation rights and the target service account's roles.
 
-### Bài 4. Kubernetes RBAC và cloud IAM
+### Exercise 4. Kubernetes RBAC and cloud IAM
 
-**Tình huống:** Pod có Kubernetes RBAC chỉ đọc ConfigMap, nhưng Pod vẫn có thể xóa object trong cloud storage.
+**Scenario:** A Pod has Kubernetes RBAC allowing only ConfigMap reads, yet the Pod can still delete objects in cloud storage.
 
-**Giải thích:** Kubernetes RBAC kiểm soát Kubernetes API, còn xóa object ở cloud do cloud IAM quyết định. Cần kiểm tra cloud role/binding, trust và identity mà Pod đang nhận.
+**Explanation:** Kubernetes RBAC governs the Kubernetes API, whereas deleting cloud objects is decided by cloud IAM. Inspect cloud roles/bindings, trusts, and the identity received by the Pod.
 
-### Bài 5. Retire một pipeline
+### Exercise 5. Retiring a pipeline
 
-**Tình huống:** Repository đã được archive; role federated trên cloud vẫn có trust cho toàn tổ chức CI/CD và không có owner.
+**Scenario:** A repository was archived; the federated cloud role still trusts the entire CI/CD organization and has no owner.
 
-**Hướng xử lý:** Đóng trust và assignment không còn hợp lệ, kiểm tra các job khác phụ thuộc, thu hồi key, xem session còn hiệu lực và lưu kết quả đọc lại ở cloud target.
+**Remediation:** Close invalid trusts and assignments, check other dependent jobs, revoke keys, inspect active sessions, and store target cloud readback results.
 
-## 22. Tổng kết
+## 22. Summary
 
-**Workload role** tổ chức quyền cho ứng dụng và automation thay vì con người. Tùy nền tảng, quyền được biểu diễn bằng **AWS IAM role**, **Azure RBAC assignment cho managed identity/service principal**, hoặc **Google Cloud IAM role binding cho service account/federated principal**. Với Kubernetes và CI/CD, cần thêm lớp ràng buộc **runtime identity – issuer – trust – cloud principal**.
+**Workload roles** organize permissions for applications and automation rather than humans. Depending on the platform, access is expressed via **AWS IAM roles**, **Azure RBAC assignments for managed identities/service principals**, or **Google Cloud IAM role bindings for service accounts/federated principals**. With Kubernetes and CI/CD, add a binding layer connecting **runtime identity – issuer – trust – cloud principal**.
 
-Trong quản lý vòng đời danh tính, bảo mật workload là sự kết hợp của **IdP/federation hoặc identity nguồn**, **RBAC/ABAC và least privilege**, **credential ngắn hạn**, **kiểm soát ownership**, **JML cho workload**, và **đối soát quyền thực tế**. Các sự kiện **Joiner–Mover–Leaver** chỉ hoàn tất khi role, trust, binding, key và phiên không còn hợp lệ đã được xử lý tại cloud target, **quyền truy cập tồn dư được xác minh và kết quả có bằng chứng kiểm toán**.
+In identity lifecycle management, workload security combines **IdP/federation or source identity**, **RBAC/ABAC and least privilege**, **short-lived credentials**, **ownership governance**, **workload JML**, and **actual-access reconciliation**. **Joiner–Mover–Leaver** events complete only when invalid roles, trusts, bindings, keys, and sessions are addressed at target clouds, **residual access is verified, and audit evidence is recorded**.

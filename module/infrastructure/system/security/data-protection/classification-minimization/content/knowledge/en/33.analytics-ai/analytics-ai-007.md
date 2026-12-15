@@ -1,172 +1,172 @@
 # Aggregation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **Aggregation (tổng hợp dữ liệu)** là gì, vì sao được dùng trong analytics và AI, và phân biệt dữ liệu tổng hợp với dữ liệu dòng, dữ liệu ẩn danh, pseudonymization, masking, sampling, feature engineering và thống kê có bảo đảm quyền riêng tư.
-- Thiết kế **aggregate theo mục đích**: chỉ lấy dữ liệu và chiều phân nhóm thực sự cần cho KPI, giám sát vận hành, phân tích sản phẩm hoặc đặc trưng mô hình; tránh xây kho raw data chỉ vì “sẽ dùng sau”.
-- Chọn đúng **grain** (đơn vị bản ghi), dimensions, measures, cửa sổ thời gian, timezone, quy tắc loại trừ, chất lượng nguồn và phép tính; hiểu tính **additive, semi-additive, non-additive** để không tính sai KPI.
-- Áp dụng các kỹ thuật **SQL GROUP BY, COUNT DISTINCT, FILTER, GROUPING SETS**, batch/stream/window aggregation, materialized views và incremental updates mà không vô tình nhân bản PII.
-- Nhận diện rủi ro của **small cells, singling out, linkability, differencing, repeated queries, overlapping groups, outliers, high-cardinality dimensions và auxiliary data**; biết rằng “chỉ công bố số liệu tổng hợp” **không tự đồng nghĩa ẩn danh**.
-- Đề xuất **dimension allowlist, ngưỡng nhóm, suppression, coarsening, query restrictions, rate limits, privacy budgets** và các biện pháp hỗ trợ khác, đồng thời nêu rõ giới hạn của từng biện pháp.
-- Hiểu trực giác về **differential privacy (DP)**, độ nhạy, clipping, contribution bounds, ngân sách `ε`/`δ` và tính gộp tổn thất quyền riêng tư; phân biệt DP với thresholding hoặc thêm noise tùy tiện.
-- Giới hạn quyền **theo tenant, purpose, subject và data classification** từ trước phép tổng hợp; không dùng aggregate để vòng qua row-level authorization hoặc tạo API truy vấn có thể suy ngược người.
-- Thiết kế **aggregate store, BI dashboard, API, ML feature pipeline và AI output** có provenance, version, owner, retention, correction/deletion propagation, access control, audit và kiểm thử.
-- Phân tích case study, viết bài thực hành, ma trận kiểm thử và checklist để có thể đánh giá cả **tính đúng nghiệp vụ lẫn rủi ro quyền riêng tư**.
+- Explain what **Aggregation** is, why it is used in analytics and AI, and distinguish aggregated data from row-level data, anonymized data, pseudonymization, masking, sampling, feature engineering, and statistics with formal privacy guarantees.
+- Design **purpose-driven aggregates**: include only the data and grouping dimensions genuinely required for KPIs, operational monitoring, product analytics, or model features; avoid building raw data warehouses just because "we might need it later."
+- Choose the right **grain**, dimensions, measures, time windows, timezones, exclusion rules, source quality checks, and calculations; understand **additive, semi-additive, and non-additive** properties to avoid miscalculating KPIs.
+- Apply **SQL `GROUP BY`, `COUNT DISTINCT`, `FILTER`, `GROUPING SETS`**, batch/stream/window aggregation, materialized views, and incremental updates without accidentally duplicating PII.
+- Recognize risks from **small cells, singling out, linkability, differencing, repeated queries, overlapping groups, outliers, high-cardinality dimensions, and auxiliary data**; understand that "publishing only aggregates" **does not automatically mean anonymous**.
+- Propose **dimension allowlists, group thresholds, suppression, coarsening, query restrictions, rate limits, privacy budgets**, and supporting controls while clearly stating each control's limits.
+- Understand the intuition behind **differential privacy (DP)**, sensitivity, clipping, contribution bounds, `ε`/`δ` budgets, and cumulative privacy loss composition; distinguish DP from simple thresholding or arbitrary noise injection.
+- Restrict permissions **by tenant, purpose, subject, and data classification** prior to aggregation; never use aggregates to bypass row-level authorization or expose query APIs capable of inverting individuals.
+- Design **aggregate stores, BI dashboards, APIs, ML feature pipelines, and AI outputs** with provenance, versioning, ownership, retention, correction/deletion propagation, access control, auditing, and testing.
+- Analyze case studies, complete hands-on exercises, and apply test matrices and checklists to evaluate both **business correctness and privacy risk**.
 
-## 1. Aggregation là gì?
+## 1. What Is Aggregation?
 
-**Aggregation** là quá trình lấy nhiều bản ghi, sự kiện hoặc quan sát và kết hợp thành một hay nhiều **chỉ số đại diện** theo quy tắc định nghĩa trước. Các phép thường gặp gồm `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `COUNT DISTINCT`, tỷ lệ, histogram, percentile và các chỉ số theo nhóm hoặc cửa sổ thời gian.
+**Aggregation** is the process of taking multiple records, events, or observations and combining them into one or more **representative summary metrics** according to predefined rules. Common operations include `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `COUNT DISTINCT`, rates, histograms, percentiles, and metrics grouped by attributes or time windows.
 
-Ví dụ một nền tảng giao nhận có 10.000 events `ShipmentDelivered` và muốn biết **tỷ lệ giao đúng hạn theo tuần và khu vực**. Để tính KPI, người xem có thể không cần biết tên, số điện thoại, địa chỉ chi tiết hay mã vận đơn của từng người. Một aggregate phù hợp chỉ giữ **tuần, khu vực ở mức đủ rộng, tổng số đơn hợp lệ và số đơn đúng hạn**, kèm phiên bản định nghĩa.
+For example, a delivery platform receives 10,000 `ShipmentDelivered` events and wants to know the **weekly on-time delivery rate by region**. To compute the KPI, viewers may not need individual names, phone numbers, street addresses, or shipment IDs. A well-designed aggregate retains only **the week, a sufficiently broad region, total eligible orders, and on-time orders**, along with the definition version.
 
-Aggregation có hai giá trị quan trọng:
+Aggregation provides two major benefits:
 
-1. **Tối giản dữ liệu cho người sử dụng:** Người xem KPI không cần quyền truy cập toàn bộ records gốc.
-2. **Đo lường hiệu quả:** Giảm dữ liệu phải truyền/tính/render trên dashboard hoặc feature service.
+1. **Data minimization for consumers:** KPI viewers do not need access to all underlying raw records.
+2. **Computational efficiency:** Reduces the volume of data transferred, computed, and rendered in dashboards or feature services.
 
-Nhưng aggregate **vẫn có thể tiết lộ thông tin về cá nhân**, đặc biệt khi nhóm nhỏ, có dữ liệu phụ trợ hoặc cho phép truy vấn chồng lấn. Không được mặc định rằng “đã GROUP BY” tức là đã anonymize.
+However, aggregates **can still disclose information about individuals**, especially with small groups, auxiliary data, or overlapping queries. One must never assume that running `GROUP BY` automatically anonymizes data.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, Aggregation là một quyết định trong **data lifecycle**: xác định mục đích, giảm trường thu thập, phân loại input/output, hạn quyền truy cập và chia sẻ, xử lý bản sao, retention và xóa/correction phù hợp. Chủ đề này đặt trong chương **Analytics và AI**, nơi các pipeline thống kê, BI, feature store và AI có thể tạo các sản phẩm dữ liệu mới từ nguồn đã được bảo vệ.
+Within the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, Aggregation is a decision inside the **data lifecycle**: defining purpose, reducing collected fields, classifying inputs/outputs, restricting access and sharing, governing copies, retention, and deletion/corrections appropriately. This topic sits in the **Analytics and AI** chapter, where statistical pipelines, BI, feature stores, and AI can derive new data products from protected sources.
 
-> **Nguyên tắc:** Chỉ tổng hợp đúng những dữ liệu được phép dùng cho mục đích rõ ràng, xuất kết quả với độ chi tiết **ít nhất mà vẫn đủ hữu ích**, và đánh giá rủi ro nhận diện **trước khi mở quyền truy vấn/chia sẻ**.
+> **Principle:** Aggregate only data authorized for an explicit purpose, emit results at the **coarsest granularity still useful**, and evaluate re-identification risk **before opening query or sharing access**.
 
-### 1.1. Ví dụ đối chiếu raw và aggregate
+### 1.1. Comparing Raw vs. Aggregated Data
 
-**Bản ghi raw giả lập:**
+**Simulated raw records:**
 
 | shipment_ref | recipient_phone | district | delivered_at | on_time |
 |---|---|---|---|---|
-| SHIP-TEST-001 | 0000000000 | Khu A | 2026-11-24T10:00Z | true |
-| SHIP-TEST-002 | 0000000001 | Khu A | 2026-11-24T11:00Z | false |
-| SHIP-TEST-003 | 0000000002 | Khu B | 2026-11-25T13:00Z | true |
+| SHIP-TEST-001 | 0000000000 | Area A | 2026-11-24T10:00Z | true |
+| SHIP-TEST-002 | 0000000001 | Area A | 2026-11-24T11:00Z | false |
+| SHIP-TEST-003 | 0000000002 | Area B | 2026-11-25T13:00Z | true |
 
-**Aggregate về số lượng theo khu và tuần:**
+**Aggregated counts by area and week:**
 
 | week_start | area_group | delivered_count | on_time_count |
 |---|---|---:|---:|
-| 2026-11-23 | Khu A | 2 | 1 |
-| 2026-11-23 | Khu B | 1 | 1 |
+| 2026-11-23 | Area A | 2 | 1 |
+| 2026-11-23 | Area B | 1 | 1 |
 
-Bảng thứ hai không có phone và shipment ID. Tuy nhiên **Khu B chỉ một shipment**. Nếu người xem biết ai nhận hàng trong Khu B tuần đó, aggregate có thể tiết lộ thông tin đơn hàng của họ. Vì vậy **bỏ direct identifiers chưa đủ**.
+The second table has no phone numbers or shipment IDs. Yet **Area B has only one shipment**. If a viewer knows who received a delivery in Area B that week, the aggregate reveals details about their order. Therefore, **stripping direct identifiers is not enough**.
 
-### 1.2. Tạo aggregate không xóa source
+### 1.2. Creating Aggregates Does Not Delete the Source
 
-Chạy `SELECT area, COUNT(*) ... GROUP BY area` không xóa, ẩn danh hoặc giảm retention của bảng nguồn. Dữ liệu raw vẫn nằm ở DB, replica, logs, warehouse và backups, trừ khi có workflow xử lý riêng. Aggregate output là **data asset mới** cần owner, classification và lifecycle.
+Running `SELECT area, COUNT(*) ... GROUP BY area` does not erase, anonymize, or shorten the retention of the source table. Raw data persists in databases, replicas, logs, warehouses, and backups unless handled by dedicated workflows. An aggregate output is a **new data asset** requiring its own owner, classification, and lifecycle.
 
-### 1.3. Cùng một phép tính có thể có rủi ro khác nhau
+### 1.3. The Same Calculation Carries Different Risks
 
-- Tổng giao hàng toàn quốc một quý: thường ít nhận diện hơn một hàng theo số nhà.
-- Số đơn của một khách theo giờ: có thể là **behavioral profile**, dù là count.
-- Trung bình lương trong nhóm 2 người: có thể suy ra lương khi biết một người.
-- Tỷ lệ lỗi thiết bị theo phòng khám nhỏ: có thể tiết lộ tình trạng sức khỏe nếu nhóm hiếm.
-- KPI hiển thị sau khi áp filter cá nhân: có thể biến bảng tổng hợp thành truy vấn từng người.
+- National quarterly delivery total: typically far less identifying than one row per house number.
+- Hourly order counts for one customer: can constitute a **behavioral profile**, even though it is a count.
+- Average salary across a 2-person group: knowing one person reveals the other's salary.
+- Device failure rate per small clinic: can disclose health conditions if the group is rare.
+- KPI displayed after applying an individual-level filter: turns an aggregate table into an individual query.
 
-Do đó privacy assessment phải xét **dimension, độ hiếm, query interface, đối tượng nhận và dữ liệu ngoài hệ thống**, không chỉ hàm thống kê.
+Privacy assessments must therefore inspect **dimensions, rarity, query interfaces, recipients, and external auxiliary data**, not merely the statistical function used.
 
-## 2. Thuật ngữ và ranh giới khái niệm
+## 2. Terminology and Conceptual Boundaries
 
-| Thuật ngữ | Ý nghĩa | Không nên nhầm với |
-|---|---|---|
-| **Raw record** | Một đơn vị dữ liệu/sự kiện nguồn | Không nhất thiết luôn có PII trực tiếp |
-| **Aggregation** | Tổng hợp nhiều đơn vị theo một phép tính | Anonymization |
-| **Aggregate record** | Một dòng kết quả theo nhóm/cửa sổ | Không chắc là dữ liệu không nhận diện |
-| **Grain** | Một dòng đại diện cho đơn vị gì | Độ lớn vật lý của file |
-| **Dimension** | Thuộc tính dùng phân nhóm/lọc | Bất kỳ field nào cũng an toàn để group |
-| **Measure** | Đại lượng đếm, cộng, tỷ lệ… | Direct identifier cần được giữ |
-| **Materialized aggregate** | Kết quả được lưu sẵn/cập nhật | Chỉ là kết quả query tạm, không có lifecycle |
-| **Pseudonymization** | Thay identifier bằng token nhưng vẫn có thể liên kết | Aggregation hoặc anonymization |
-| **Masking** | Che khi hiển thị/truy xuất | Đã loại dữ liệu nguồn |
-| **Anonymization** | Làm dữ liệu không còn nhận diện được theo đánh giá và bối cảnh áp dụng | Mọi kết quả GROUP BY |
-| **Suppression** | Không công bố một nhóm/giá trị | Chứng minh không suy ra từ tổng/nhóm khác |
-| **Coarsening/generalization** | Làm nhóm thô hơn: ngày→tuần, quận→khu vực | Bảo đảm không nhận diện trong mọi tập hợp |
-| **Differential privacy** | Khuôn khổ định lượng ảnh hưởng của một đơn vị vào kết quả có noise/giới hạn phù hợp | Thêm số ngẫu nhiên không có phân tích |
-| **Secure aggregation** | Cơ chế mã hóa/protocol để bên tổng hợp thấy tổng mà không dễ thấy đầu vào từng bên | Tự bảo vệ output trước suy luận |
-| **KPI/data product** | Chỉ số/tài sản phục vụ quyết định, có owner và semantic contract | Output vô chủ có thể chia sẻ vô hạn |
-| **Feature aggregation** | Tính feature từ nhiều events cho AI/ML | Feature luôn không nhạy cảm |
+| Term | Meaning | Do not confuse with |
+| --- | --- | --- |
+| **Raw record** | A single source data unit/event | Does not always contain direct PII |
+| **Aggregation** | Summarizing multiple units via a computation | Anonymization |
+| **Aggregate record** | One result row per group/window | Not guaranteed non-identifying |
+| **Grain** | What unit one row represents | Physical file size |
+| **Dimension** | Attribute used for grouping/filtering | Assuming any field is safe to group by |
+| **Measure** | Count, sum, rate, etc. | Direct identifiers that ought to be dropped |
+| **Materialized aggregate** | Precomputed/stored summary result | Transient query output lacking a lifecycle |
+| **Pseudonymization** | Replacing identifiers with tokens while remaining linkable | Aggregation or anonymization |
+| **Masking** | Hiding values on display/retrieval | Removing source data |
+| **Anonymization** | Rendering data non-identifiable per contextual evaluation | Arbitrary `GROUP BY` results |
+| **Suppression** | Withholding a group/cell value | Proof it cannot be inferred from totals/other cells |
+| **Coarsening/generalization** | Broadening buckets: day -> week, district -> region | Guarantee of non-identification in all combinations |
+| **Differential privacy** | Quantitative framework bounding one unit's influence via noise/clipping | Adding random numbers without analysis |
+| **Secure aggregation** | Cryptographic/protocol setup hiding individual inputs from aggregator | Automatically protecting output against inference |
+| **KPI/data product** | Decision metric/asset with owner and semantic contract | Ownerless output shareable without limits |
+| **Feature aggregation** | Computing ML/AI features from multiple events | Assuming features are always non-sensitive |
 
-### 2.1. Aggregation khác sampling
+### 2.1. Aggregation Differs From Sampling
 
-Sampling chọn một phần dữ liệu; aggregation kết hợp nhiều quan sát. Có thể **sample rồi aggregate**, nhưng sampling một tập vẫn giữ raw records cho các đơn vị được chọn. Không thể coi lấy 1% khách là đã ẩn danh.
+Sampling selects a subset of data; aggregation combines multiple observations. You can **sample then aggregate**, yet sampling alone still preserves raw records for selected units. Selecting 1% of customers cannot be considered anonymization.
 
-### 2.2. Aggregation khác encryption
+### 2.2. Aggregation Differs From Encryption
 
-Encryption bảo vệ dữ liệu khi ở trạng thái bản mã và có khóa/điều kiện giải mã; aggregation tạo **thông tin mới**. Một aggregate được mã hóa vẫn có thể tiết lộ nếu được giải mã và chia sẻ ngoài phạm vi; một aggregate ít nhạy cảm hơn vẫn cần review trước khi public.
+Encryption protects data in ciphertext under specific keys/conditions; aggregation creates **new derived information**. An encrypted aggregate can still disclose facts once decrypted and shared out of scope; conversely, a less sensitive aggregate still requires review before public release.
 
-### 2.3. “Derived” không có nghĩa “không phải personal data”
+### 2.3. "Derived" Does Not Mean "Non-Personal Data"
 
-Một score rủi ro, số lượng giao dịch theo cá nhân, số lần mở app hoặc trung bình chi tiêu theo thiết bị có thể liên kết lại người. Cần đánh giá data categories **của output**, không kế thừa nhãn “thấp” chỉ vì output là số.
+A risk score, per-person transaction count, app open frequency, or average spend per device can still link back to individuals. Evaluate data categories **of the output**, rather than inheriting a "low" label merely because outputs are numeric.
 
-## 3. Bắt đầu bằng purpose, necessity và người nhận
+## 3. Start With Purpose, Necessity, and Recipients
 
-Trước khi viết SQL, trả lời:
+Before writing SQL, answer:
 
-1. **Decision:** Người dùng chỉ số cần ra quyết định gì?
-2. **Purpose:** Xử lý này có được phê duyệt trong data inventory/purpose register không?
-3. **Minimum data:** Cần những events/fields/period thật sự nào?
-4. **Grain/dimensions:** Cấp chi tiết ít nhất để quyết định hữu ích?
-5. **Recipients:** Dashboard nội bộ, vendor, public, ML feature service hay một tenant?
-6. **Sensitivity:** Output có thể nhận diện hoặc suy ngược dữ liệu nguồn không?
-7. **Lifecycle:** Lưu aggregate trong bao lâu, xử lý source correction/deletion thế nào?
-8. **Evidence:** Kiểm tra tính đúng KPI và privacy leakage bằng cách nào?
+1. **Decision:** What decision does the metric consumer need to make?
+2. **Purpose:** Is this processing approved in the data inventory/purpose register?
+3. **Minimum data:** Which events, fields, and time periods are genuinely needed?
+4. **Grain/dimensions:** What is the coarsest granularity still useful for the decision?
+5. **Recipients:** Internal dashboard, vendor, public, ML feature service, or single tenant?
+6. **Sensitivity:** Could outputs identify individuals or infer source data?
+7. **Lifecycle:** How long is the aggregate kept, and how are source corrections/deletions handled?
+8. **Evidence:** How are both KPI accuracy and privacy leakage tested and proven?
 
-### 3.1. Ví dụ necessity matrix
+### 3.1. Example Necessity Matrix
 
-Mục tiêu: tỷ lệ giao đúng hạn theo tuần ở cấp khu vực lớn.
+Goal: weekly on-time delivery rate at a broad regional level.
 
-| Dữ liệu nguồn | Cần cho metric? | Quyết định |
-|---|---|---|
-| `shipment_ref` | Có thể cần **dedup tại tầng xử lý** | Không lưu vào output aggregate |
-| `delivered_at` | Có | Dùng để gán tuần, có thể chỉ giữ week bucket |
-| `promised_at` | Có nếu định nghĩa đúng hạn so với mốc hẹn | Chỉ dùng tính toán, hạn raw output |
-| `delivery_status` | Có | Lọc completed/valid events |
-| `region_code` | Có | Coarsen ở mức đã duyệt |
-| `district/street/house_no` | Không cho KPI này | Không đưa vào pipeline/output |
-| `recipient_phone` | Không | Không copy sang analytics |
-| `customer_email` | Không | Không copy |
-| `driver_note` | Không | Không copy text tự do |
-| `payment_card_data` | Không | Tách khỏi purpose vận hành |
-| `event_id/source_version` | Có thể cần để dedup/quality | Lưu theo lineage với IAM và retention riêng |
-| `tenant_ref` | Cần cho isolation | Enforce trước aggregation, không expose trái quyền |
+| Source field | Needed for metric? | Decision |
+| --- | --- | --- |
+| `shipment_ref` | May be needed for **dedup at processing layer** | Exclude from aggregate output |
+| `delivered_at` | Yes | Used to assign week; can keep only week bucket |
+| `promised_at` | Yes if on-time is defined against promise time | Used in computation only; restrict raw output |
+| `delivery_status` | Yes | Filter completed/valid events |
+| `region_code` | Yes | Coarsen to approved level |
+| `district/street/house_no` | No for this KPI | Exclude from pipeline/output |
+| `recipient_phone` | No | Never copy to analytics |
+| `customer_email` | No | Never copy |
+| `driver_note` | No | Never copy free text |
+| `payment_card_data` | No | Segregate from operational purpose |
+| `event_id/source_version` | May be needed for dedup/quality | Keep in lineage with separate IAM and retention |
+| `tenant_ref` | Needed for isolation | Enforce prior to aggregation; prevent cross-tenant exposure |
 
-**Điểm tinh tế:** Không lưu shipment ID trong aggregate không có nghĩa không cần ID ở mọi bước. Pipeline có thể cần opaque event/reference để xử lý duplicate. Nhưng chỉ giữ ở **staging/state** có scope và lifecycle, không đưa vào dashboard.
+**Subtlety:** Omitting shipment IDs from aggregate outputs does not mean IDs are absent at every step. Pipelines may need opaque event/entity references for deduplication. Keep them strictly in **scoped staging/state** with tight lifecycles, never exposing them to dashboards.
 
-### 3.2. Các đối tượng nhận khác nhau cần độ thô khác nhau
+### 3.2. Different Recipients Require Different Granularity
 
-- Operations owner được xem số liệu theo vùng/ngày.
-- Executive dashboard xem theo tháng/khu lớn.
-- External partner chỉ xem đơn được phân công hoặc aggregate có mục đích hợp lệ.
-- Public report có thể cần coarsening/suppression/DP và review mạnh hơn.
-- AI feature service có thể cần feature per-subject có rủi ro cao, không thể dùng nhãn “aggregate” để bypass user-level access.
+- Operations owners view metrics by region/day.
+- Executive dashboards view monthly/macro-region numbers.
+- External partners view only assigned orders or purpose-validated aggregates.
+- Public reports require stronger coarsening/suppression/DP and review.
+- AI feature services may consume high-risk per-subject features; never use the word "aggregate" to bypass user-level access controls.
 
-### 3.3. Không lấy “đã thu hợp lệ” làm phép chia sẻ tùy ý
+### 3.3. "Legitimately Collected" Is Not Blanket Permission to Share
 
-Dữ liệu thu để giao hàng không tự được phép đưa toàn bộ raw contact sang marketing warehouse/AI training. Aggregation mới cũng là một hoạt động xử lý và tạo asset; kiểm tra **purpose compatibility, recipients và source authorization**.
+Data collected for shipping is not automatically cleared for feeding full raw contacts into marketing warehouses or AI training. A new aggregation is itself a processing activity creating an asset; check **purpose compatibility, recipients, and source authorizations**.
 
-### 3.4. Tránh tạo data lake raw chỉ để có KPI nhỏ
+### 3.4. Avoid Building a Raw Data Lake Just for Small KPIs
 
-Nếu mục tiêu chỉ là số đơn theo tuần, xem khả năng tính aggregate **gần nguồn** và xuất ít trường thay vì mirror toàn bộ Customer/Order tables sang warehouse. Không nên hy sinh khả năng đối soát/quality, nhưng data minimization phải là lựa chọn thiết kế ban đầu.
+If the objective is weekly order counts, examine computing aggregates **near the source** with minimal field emission instead of mirroring entire Customer/Order tables into the warehouse. Quality reconciliation should not be sacrificed, yet data minimization should be the default architectural choice.
 
-## 4. Grain, dimension và measure
+## 4. Grain, Dimensions, and Measures
 
-### 4.1. Grain quyết định ý nghĩa của một dòng
+### 4.1. Grain Defines What One Row Represents
 
-Ví dụ:
+Examples:
 
-- `one row per order`: mỗi dòng đại diện một đơn.
-- `one row per shipment`: một đơn có thể có nhiều shipments.
-- `one row per delivery attempt`: mỗi shipment có thể được giao nhiều lần.
-- `one row per customer per week`: một dòng theo khách–tuần.
-- `one row per region per week`: một dòng theo vùng–tuần.
+- `one row per order`: each row represents one order.
+- `one row per shipment`: one order may have multiple shipments.
+- `one row per delivery attempt`: each shipment may undergo multiple attempts.
+- `one row per customer per week`: one row per customer-week.
+- `one row per region per week`: one row per region-week.
 
-Nếu muốn tính số **đơn hàng**, nguồn grain là delivery attempt mà chỉ `COUNT(*)` thì số bị phóng đại. Trước khi aggregate phải xác định **business key và dedup semantics**.
+To count **orders**, running naive `COUNT(*)` over a delivery-attempt table inflates counts. Establish the **business key and dedup semantics** before aggregating.
 
 ### 4.2. Dimensions
 
-Dimensions có thể là time bucket, region code, platform, channel, shipping mode, merchant category. Mỗi dimension tăng khả năng phân chia dữ liệu thành nhóm nhỏ.
+Dimensions may be time buckets, region codes, platforms, channels, shipping tiers, or merchant categories. Each added dimension splits data into smaller groups.
 
-Ví dụ:
+Example:
 
 ```text
 region = 5 choices
@@ -174,52 +174,52 @@ week = 52 choices
 channel = 4 choices
 service_tier = 3 choices
 
-Potential groups = 5 × 52 × 4 × 3 = 3,120
+Potential groups = 5 x 52 x 4 x 3 = 3,120
 ```
 
-Số nhóm thực có thể ít hơn do không phải mọi tổ hợp đều có dữ liệu. Nhưng khi thêm `exact_time`, `postal_code`, `device_id` hoặc `customer_ref`, cardinality có thể tiến sát số records raw và mất lợi ích minimization.
+Actual populated groups may be fewer since not every combination occurs. Yet adding `exact_time`, `postal_code`, `device_id`, or `customer_ref` drives cardinality toward raw record counts, erasing minimization benefits.
 
 ### 4.3. Measures
 
-| Measure | Công thức/ý nghĩa | Cảnh báo |
-|---|---|---|
-| `COUNT(*)` | Số dòng đủ điều kiện | Sai nếu một entity nhiều events |
-| `COUNT(DISTINCT x)` | Số entity khác nhau theo key | Khác COUNT rows; có privacy ở key/state |
-| `SUM(amount)` | Tổng giá trị | Outliers có thể tiết lộ cá nhân |
-| `AVG(latency)` | Trung bình | Không tính bằng trung bình các avg nếu size khác |
-| `MIN/MAX` | Cực trị | Có thể lộ giá trị độc nhất |
-| `P50/P95` | Phân vị | Cần semantics cụ thể; nhóm nhỏ rủi ro |
-| `rate` | Numerator/denominator | Denominator 0, filter sai và confidence |
-| `histogram` | Phân phối theo bins | Bins hẹp có small cells |
-| `approx_distinct` | Ước lượng cardinality | Sai số/mergeability/implementation |
-| `median` | Trung vị | Không cộng các medians của partitions |
+| Measure | Formula/meaning | Caution |
+| --- | --- | --- |
+| `COUNT(*)` | Eligible row count | Wrong if one entity emits multiple events |
+| `COUNT(DISTINCT x)` | Unique entities by key | Differs from row count; key/state carries privacy risk |
+| `SUM(amount)` | Total amount | Outliers can reveal individuals |
+| `AVG(latency)` | Mean value | Cannot average averages across unequal group sizes |
+| `MIN/MAX` | Extremes | Can expose a unique individual's value |
+| `P50/P95` | Percentiles | Needs exact semantics; small groups risky |
+| `rate` | Numerator/denominator | Zero denominator, mismatched filters, confidence |
+| `histogram` | Distribution across bins | Narrow bins create small cells |
+| `approx_distinct` | Estimated cardinality | Error bounds/mergeability/implementation specifics |
+| `median` | Median | Cannot sum or average partition medians |
 
-### 4.4. Additive, semi-additive và non-additive
+### 4.4. Additive, Semi-Additive, and Non-Additive
 
-- **Additive:** `delivered_count` của các nhóm **rời nhau** có thể cộng để được tổng (nếu không duplicate).
-- **Semi-additive:** số dư cuối ngày có thể cộng qua accounts nhưng **không** cộng qua thời gian để được số dư.
-- **Non-additive:** average, distinct count, tỷ lệ, percentile không cộng trực tiếp giữa các nhóm.
+- **Additive:** `delivered_count` across **disjoint** groups can be summed for totals (barring duplicates).
+- **Semi-additive:** end-of-day balances sum across accounts but **not** across time periods.
+- **Non-additive:** averages, distinct counts, ratios, and percentiles cannot simply be added across groups.
 
-Ví dụ hai vùng:
+Two-region example:
 
-| Vùng | Đơn | Đúng hạn | Tỷ lệ |
-|---|---:|---:|---:|
+| Region | Orders | On time | Rate |
+| --- | ---: | ---: | ---: |
 | A | 10 | 9 | 90% |
 | B | 100 | 50 | 50% |
 
-Tỷ lệ tổng không phải `(90% + 50%)/2 = 70%` mà là `(9+50)/(10+100) ≈ 53,64%`. Cần lưu **numerator và denominator** hoặc trạng thái đủ để merge đúng.
+The combined rate is not `(90% + 50%) / 2 = 70%`, but `(9 + 50) / (10 + 100) ≈ 53.64%`. Store **numerator and denominator** or mergeable state.
 
-### 4.5. Định nghĩa mẫu số và điều kiện loại trừ
+### 4.5. Defining Denominators and Exclusion Criteria
 
-Tỷ lệ giao đúng hạn có thể tính trên tất cả shipments, chỉ delivered shipments, hay cả cancelled? Không có một mẫu số mặc định. Cần business owner ký semantic contract và test các trường hợp: delayed, returned, cancelled, duplicated, missing promised_at.
+Does on-time delivery rate cover all shipments, delivered shipments only, or cancelled ones too? There is no universal denominator. Business owners must sign off on a semantic contract covering delayed, returned, cancelled, duplicated, and missing `promised_at` cases.
 
-### 4.6. Data classification ở cấp dimension
+### 4.6. Data Classification at the Dimension Level
 
-Một dimension `region_code` có thể khá thô; `house_no` hoặc `recipient_phone` gần như direct identifier. Nhưng một dimension tưởng bình thường như `merchant_category` có thể nhạy cảm khi kết hợp với khu vực nhỏ và tuần có một giao dịch.
+`region_code` may be fairly coarse, whereas `house_no` or `recipient_phone` acts nearly as a direct identifier. Even an ordinary-looking dimension like `merchant_category` can turn sensitive when combined with a small area and a single-transaction week.
 
-**Classification của output phụ thuộc cả tổ hợp dimensions**, không chỉ nhãn từng field riêng.
+**Output classification depends on the combined set of dimensions**, not merely individual field labels.
 
-## 5. Kiến trúc luồng dữ liệu tổng hợp
+## 5. Aggregation Data Flow Architecture
 
 ```mermaid
 flowchart TD
@@ -239,26 +239,26 @@ flowchart TD
     M -.-> I
 ```
 
-### 5.1. Ranh giới tin cậy
+### 5.1. Trust Boundaries
 
-- **Source DB → analytics pipeline:** không tự trao quyền đọc raw toàn DB cho downstream service.
-- **Data processing → aggregate store:** chỉ ghi output schema được duyệt, không giữ transient raw values lâu hơn cần thiết.
-- **Aggregate store → API/dashboard:** áp recipient/tenant/purpose/dimension release policy.
-- **Pipeline → AI/ML:** feature aggregation có mục đích và classifier khác BI report.
-- **Aggregate → public/partner:** đánh giá small-cell/differencing và các dữ liệu nguồn bổ trợ.
-- **Telemetry → observability:** không log full event, customer IDs hoặc raw grouping keys nhạy cảm.
+- **Source DB -> analytics pipeline:** never grant downstream services blanket raw DB reads.
+- **Data processing -> aggregate store:** persist only approved output schemas; purge transient raw values promptly.
+- **Aggregate store -> API/dashboard:** enforce recipient/tenant/purpose/dimension release policies.
+- **Pipeline -> AI/ML:** feature aggregation carries different purposes and classifications from BI reports.
+- **Aggregate -> public/partner:** evaluate small cells, differencing, and auxiliary sources.
+- **Telemetry -> observability:** never log full events, customer IDs, or sensitive raw grouping keys.
 
-### 5.2. Tách ba tài sản dữ liệu
+### 5.2. Separating Three Data Assets
 
-1. **Raw operational data:** được tạo cho purpose nghiệp vụ gốc.
-2. **Intermediate aggregation state:** có thể còn event IDs, subject keys, temporary buckets; thường **không an toàn để public**.
-3. **Released aggregate:** projection đã áp release controls, có output classification và quyền người xem.
+1. **Raw operational data:** collected under the original business purpose.
+2. **Intermediate aggregation state:** may hold event IDs, subject keys, and temporary buckets; normally **unsafe for public release**.
+3. **Released aggregate:** projection passing release controls, carrying output classification and viewer permissions.
 
-**Không chuyển nhãn PUBLIC** cho pipeline state chỉ vì report cuối được phê duyệt.
+**Never downgrade pipeline state to PUBLIC** just because the final report is approved.
 
-### 5.3. Default-deny fields trong output
+### 5.3. Default-Deny Fields in Output
 
-Một output table chỉ nên có những cột được dùng:
+An output table should include only explicitly needed columns:
 
 ```yaml
 data_product_ref: weekly_shipping_kpi_v2
@@ -287,16 +287,16 @@ release_policy_ref: shipping-kpi-release-v2
 schema_version: 2
 ```
 
-Đây là metadata **mô phỏng**, không phải policy engine có sẵn. `INTERNAL_REVIEWED` là nhãn ví dụ, không tự coi kết quả luôn đủ điều kiện công bố.
+This is **simulated metadata**, not a ready-made policy engine. `INTERNAL_REVIEWED` is an illustrative label, not blanket clearance for public disclosure.
 
-## 6. SQL GROUP BY đúng nghiệp vụ và giảm dữ liệu
+## 6. Business-Accurate, Minimized SQL `GROUP BY`
 
-### 6.1. Mô hình giả lập
+### 6.1. Simulated Model
 
-Giả sử PostgreSQL có bảng:
+Suppose PostgreSQL has:
 
 ```sql
--- Schema ví dụ cho bài học: không chứa dữ liệu cá nhân thật.
+-- Example lesson schema: contains no real personal data.
 CREATE TABLE shipment_events (
     tenant_ref       text NOT NULL,
     shipment_ref     text NOT NULL,
@@ -310,14 +310,14 @@ CREATE TABLE shipment_events (
 );
 ```
 
-Mỗi shipment có thể có nhiều events, bao gồm delivery attempts. Bảng này không có phone/address vì KPI không cần. Trong hệ thực phải có partition/index, auth, dedup constraints và retention phù hợp; schema trên chỉ để minh họa.
+Each shipment can emit multiple events, including delivery attempts. This table omits phones/addresses because the KPI needs neither. Production systems add partitions/indexes, auth, dedup constraints, and retention; the schema above is purely illustrative.
 
-### 6.2. Dùng phép lọc tenant trước aggregate
+### 6.2. Filter by Tenant Before Aggregating
 
-Một report phục vụ tenant phải áp **tenant scope đã xác minh tại nguồn**, không dựa vào client-provided `tenant_ref` hoặc filter sau khi đã trộn các tenants.
+A tenant-scoped report must enforce **verified tenant scoping at the source**, never trusting client-supplied `tenant_ref` or filtering after mixing tenants.
 
 ```sql
--- :trusted_tenant_ref phải lấy từ context quyền đã xác minh.
+-- :trusted_tenant_ref must come from verified authorization context.
 SELECT
     date_trunc('week', event_time AT TIME ZONE 'Asia/Ho_Chi_Minh')
         AS business_week_local,
@@ -329,11 +329,11 @@ WHERE tenant_ref = :trusted_tenant_ref
 GROUP BY 1, 2;
 ```
 
-**Giới hạn:** Query này đếm `DELIVERED` rows, **không tự đếm distinct shipments**. Nếu một shipment có duplicate delivery events, kết quả sai. Bắt buộc xử lý duplicate bằng business semantics trước khi công bố.
+**Limitation:** This query counts `DELIVERED` rows, **not distinct shipments**. Duplicate delivery events skew the result. Deduplication using business semantics is mandatory before publishing.
 
-### 6.3. Dedup trước khi tính KPI
+### 6.3. Deduplicate Before Computing KPIs
 
-Ví dụ chọn event delivered mới nhất theo `shipment_ref` trong phạm vi tenant (chỉ là một lựa chọn business rule; không luôn đúng cho mọi event model):
+Example picking the latest delivered event per `shipment_ref` within a tenant (one illustrative business rule; not universal across all event models):
 
 ```sql
 WITH ranked AS (
@@ -373,9 +373,9 @@ GROUP BY business_week_local, region_group
 ORDER BY business_week_local, region_group;
 ```
 
-Các quyết định cần review: `event_version` có monotonic per shipment thật không, event correction được xử lý thế nào, cancellation/return có thuộc mẫu số không, khi có multiple deliveries thì chọn đâu và timezone kinh doanh là gì. Không tự coi SQL minh họa là KPI duy nhất đúng.
+Decisions needing review: is `event_version` truly monotonic per shipment, how are event corrections handled, do cancellations/returns enter the denominator, which attempt governs multiple deliveries, and what is the business timezone? Never assume an illustrative query is universally valid.
 
-### 6.4. Tính tỷ lệ và tránh chia 0
+### 6.4. Computing Rates and Avoiding Division by Zero
 
 ```sql
 SELECT
@@ -389,60 +389,60 @@ FROM weekly_shipping_aggregate
 WHERE tenant_ref = :trusted_tenant_ref;
 ```
 
-`NULLIF` tránh chia cho zero; output null có thể là **không đủ dữ liệu**, không đồng nghĩa tỷ lệ 0%. Không trả NaN/Infinity không có semantics.
+`NULLIF` avoids division by zero; a `null` output indicates **insufficient denominator data**, not a `0%` rate. Avoid emitting unlabeled `NaN`/`Infinity`.
 
-### 6.5. COUNT DISTINCT không luôn cộng được
+### 6.5. `COUNT DISTINCT` Cannot Always Be Summed
 
-`COUNT(DISTINCT customer_ref)` theo ngày cộng các ngày không cho distinct users cả tuần vì một user có thể xuất hiện nhiều ngày. Nếu muốn weekly unique, phải **dedup ở đúng thời gian và scope**, hoặc dùng cấu trúc ước lượng có semantics rõ và kiểm soát quyền với state chứa identifiers.
+Summing daily `COUNT(DISTINCT customer_ref)` values does not give weekly unique users because one user appears on multiple days. Weekly uniqueness requires **deduping over the target window and scope** or using reviewed estimation structures while guarding state holding identifiers.
 
-### 6.6. Không SELECT * vào analytics warehouse
+### 6.6. Never `SELECT *` Into Analytics Warehouses
 
-`SELECT *` từ production sang staging có thể sao chép contact, addresses, free-text, credential refs và những trường sẽ xuất hiện trong schema tương lai. Dùng **field allowlist ngay tầng ingest**, kiểm soát schema drift; không cho một field mới tự được copy vào BI.
+`SELECT *` from production to staging copies contacts, addresses, free text, credential refs, and any future fields added to source schemas. Enforce a **field allowlist at ingestion** and guard against schema drift so new fields do not quietly flow into BI.
 
-## 7. Thời gian, cửa sổ và timezone
+## 7. Time, Windows, and Timezones
 
-### 7.1. Event time, processing time và ingestion time
+### 7.1. Event Time, Processing Time, and Ingestion Time
 
-- **Event time:** lúc nghiệp vụ thực sự diễn ra.
-- **Ingestion time:** lúc pipeline nhận event.
-- **Processing time:** lúc phép tổng hợp được thực thi.
+- **Event time:** when the business event actually occurred.
+- **Ingestion time:** when the pipeline received the event.
+- **Processing time:** when the aggregation executed.
 
-Một sự kiện giao lúc 23:59 nhưng ingest sau 00:05 có thể thuộc **ngày nghiệp vụ trước đó**. Dùng ingestion time như event time sẽ lệch KPI nếu định nghĩa nghiệp vụ theo thời điểm giao.
+A delivery at 23:59 ingested after 00:05 belongs to the **prior business day**. Using ingestion time as event time misaligns KPIs whenever definitions rely on delivery timestamps.
 
-### 7.2. Tumbling, sliding, session windows
+### 7.2. Tumbling, Sliding, and Session Windows
 
-| Loại cửa sổ | Ý nghĩa | Rủi ro |
-|---|---|---|
-| **Tumbling** | Các khoảng không chồng: tuần/ngày/5 phút | Trễ sự kiện cần correction |
-| **Sliding/hopping** | Khoảng chồng lấn, mỗi bước phát một cửa sổ | Đếm trùng giữa windows, differencing risk |
-| **Session** | Nhóm theo khoảng inactivity của subject/device | Cần identity key, có thể tạo profile cá nhân |
-| **Calendar/fiscal period** | Tháng/quý/kỳ kế toán | DST/timezone/cutoff rules |
-| **Lifetime aggregate** | Tổng tích lũy | Retention và inference qua thay đổi từng lần |
+| Window type | Meaning | Risk |
+| --- | --- | --- |
+| **Tumbling** | Disjoint intervals: week/day/5 min | Late events need corrections |
+| **Sliding/hopping** | Overlapping intervals emitted every step | Double counting across windows; differencing risk |
+| **Session** | Grouped by subject/device inactivity gaps | Requires identity keys; can profile individuals |
+| **Calendar/fiscal period** | Month/quarter/accounting cycle | DST/timezone/cutoff rules |
+| **Lifetime aggregate** | Cumulative total | Retention and inference via per-update deltas |
 
-### 7.3. Timezone không phải thông số trang trí
+### 7.3. Timezone Is Not Decorative
 
-Ví dụ `2026-11-30 00:10 Asia/Ho_Chi_Minh` khác ngày UTC. Khi bucket theo tuần cần công bố timezone/cutoff, dùng thời gian nguồn có offset hoặc UTC chuẩn hóa và chuyển sang business zone **khi grouping**.
+For instance, `2026-11-30 00:10 Asia/Ho_Chi_Minh` falls on a different date than UTC. When bucketing by week, document timezone/cutoff rules, retain offsets or normalized UTC timestamps, and convert to business time **at grouping time**.
 
-Lưu ý `date_trunc('week', ts AT TIME ZONE zone)` ở PostgreSQL trả **timestamp local không timezone** để biểu diễn bucket. Để phục vụ API, định nghĩa rõ kiểu dữ liệu/zone, không tự hiển thị như UTC instant.
+Note that PostgreSQL `date_trunc('week', ts AT TIME ZONE zone)` returns a **local `timestamp` without timezone** representing the bucket. For API serving, document types/zones explicitly rather than presenting it as a UTC instant.
 
-### 7.4. Watermark và late events
+### 7.4. Watermarks and Late Events
 
-Trong streaming aggregation, watermark giúp quyết định mức trễ kỳ vọng. Khi event đến sau watermark, có thể:
+In streaming aggregation, watermarks bound expected lateness. When an event arrives past the watermark, pipelines may:
 
-- Chấp nhận và phát **correction/retraction**.
-- Chuyển sang batch reconciliation.
-- Đưa vào dead-letter/review với retention phù hợp.
-- Từ chối theo policy đã được duyệt.
+- Accept it and emit a **correction/retraction**.
+- Route it to batch reconciliation.
+- Place it in dead-letter/review storage with proper retention.
+- Reject it per an approved policy.
 
-Không chọn “drop late events” chỉ để giảm tính toán nếu làm sai số liệu đáng kể; cũng không giữ raw events vô thời hạn.
+Do not simply "drop late events" to save compute if doing so significantly skews metrics; equally, do not retain raw events indefinitely.
 
-### 7.5. Thay đổi KPI theo từng lần cập nhật có thể làm lộ record mới
+### 7.5. Update Cadence Can Reveal New Records
 
-Một dashboard công khai hiển thị tổng theo phút; một số tăng từ 0 lên 1 có thể tiết lộ hoạt động cá nhân vừa xảy ra. Cần đánh giá **release cadence, minimum group size, delays, aggregation granularity và inference qua differencing**.
+A public dashboard displaying minute-by-minute totals rising from 0 to 1 reveals an individual event just happened. Evaluate **release cadence, minimum group sizes, publication delays, aggregation granularity, and differencing inference**.
 
-## 8. Batch aggregation và materialization
+## 8. Batch Aggregation and Materialization
 
-### 8.1. Batch flow
+### 8.1. Batch Flow
 
 ```mermaid
 flowchart LR
@@ -457,50 +457,50 @@ flowchart LR
     J[Review + monitoring] -.-> F
 ```
 
-Batch phù hợp khi không cần near-real-time. Có thể giảm độ chính xác thời gian ở output (tuần thay vì từng phút) và tránh streaming raw payload sang nhiều consumers.
+Batch fits use cases without near-real-time needs. It allows coarser output time granularity (weekly vs. minute-level) and avoids streaming raw payloads to many consumers.
 
-### 8.2. Materialized view không tự là data minimization
+### 8.2. Materialized Views Are Not Automatically Data Minimization
 
-Materialized views có thể chứa count/sum thô hoặc giữ direct identifiers trong grouping keys. Nếu tạo `GROUP BY user_id`, view vẫn là **per-user profile**, không phải aggregate an toàn để share rộng.
+Materialized views can retain raw counts/sums or keep direct identifiers in grouping keys. A view with `GROUP BY user_id` remains a **per-user profile**, not a broadly shareable aggregate.
 
-### 8.3. Refresh và consistency
+### 8.3. Refresh and Consistency
 
-Một batch job có thể refresh toàn bộ, incremental partition hoặc recompute windows bị điều chỉnh. Cần:
+A batch job may fully refresh, incrementally overwrite partitions, or recompute adjusted windows. Ensure:
 
-- Atomic publish của output version.
+- Atomic publishing of output versions.
 - Idempotent job/window keys.
-- Source watermark và completeness metadata.
-- Late/corrected events strategy.
-- Output validation trước khi replace production dashboard.
-- Cleanup của temporary tables.
-- Không log raw failed rows.
+- Source watermarks and completeness metadata.
+- Late/corrected event strategies.
+- Output validation prior to replacing production dashboards.
+- Cleanup of temporary tables.
+- Never log raw failed rows.
 
-### 8.4. Staging có lifecycle riêng
+### 8.4. Staging Has Its Own Lifecycle
 
-Dù output chỉ có 3 cột, batch staging có thể chứa raw event IDs và time/details. Staging phải có owner, access, encryption, TTL và cleanup khi job lỗi, không tự giữ “để debug”.
+Even if outputs have three columns, batch staging may hold raw event IDs and timestamps/details. Staging requires an owner, access control, encryption, TTL, and failure cleanup—never retained indefinitely "for debugging."
 
-### 8.5. Incomplete data và zero
+### 8.5. Incomplete Data vs. True Zero
 
-Nếu dữ liệu source chưa đủ vì pipeline outage, không công bố count=0 như thể không có giao hàng. Dùng `data_freshness`, `coverage_status` và `as_of` metadata an toàn; phân biệt **zero thật, missing, suppressed và partial**.
+When source data is missing due to an outage, never publish `count=0` as if zero deliveries occurred. Emit safe `data_freshness`, `coverage_status`, and `as_of` metadata distinguishing **true zero, missing, suppressed, and partial**.
 
-## 9. Stream aggregation và stateful processing
+## 9. Stream Aggregation and Stateful Processing
 
-### 9.1. Stream processor giữ state
+### 9.1. Stream Processors Retain State
 
-Một pipeline Kafka/Flink/Streams hoặc engine tương tự có thể giữ:
+Kafka/Flink/Streams or similar engines can store:
 
 - Dedup keys/event IDs.
 - Window accumulators.
 - Counts/sums/histograms.
 - Timers/watermarks.
-- Change logs, state store snapshots và checkpoint backups.
+- Changelogs, state store snapshots, and checkpoint backups.
 - Retry/DLQ payloads.
 
-Ngay cả khi Kafka output chỉ có count, **state store và changelog có thể chứa identifiers**; cần classification và retention tương ứng.
+Even when a Kafka output topic carries only counts, **state stores and changelogs may contain identifiers**, needing matching classification and retention.
 
-### 9.2. Incremental aggregation
+### 9.2. Incremental Aggregation
 
-Với các cửa sổ rời nhau có thể cập nhật:
+For disjoint updatable windows:
 
 ```text
 aggregate_key = (tenant, business_week, region_group)
@@ -513,115 +513,115 @@ on corrected/retracted event:
   subtract or recompute prior contribution
 ```
 
-Đây là **pseudocode**. Thực tế cần dedup, exactly-once/at-least-once semantics của engine, event versioning và handling out-of-order. Không dựa vào “consumer chạy một lần” khi message broker có retry.
+This is **pseudocode**. Real pipelines need dedup, engine-level exactly-once/at-least-once semantics, event versioning, and out-of-order handling—never assuming "consumer runs once" over retrying brokers.
 
-### 9.3. Retracts và corrections
+### 9.3. Retractions and Corrections
 
-Nếu một shipment trước được tính on-time rồi phát hiện timestamp sai, phải sửa numerator/denominator tương ứng, không luôn cộng thêm. Có thể giữ source contribution ledger có quyền và thời hạn **đủ cho correction**, nhưng không giữ raw contact thừa.
+If a shipment initially counted as on-time is later corrected to late, adjust numerator/denominator accordingly rather than adding blindly. Restricted, time-bounded source contribution ledgers **sized to correction windows** may be kept without retaining superfluous raw contacts.
 
-### 9.4. Event-time windows chồng lấn
+### 9.4. Overlapping Event-Time Windows
 
-Một shipment có thể thuộc nhiều sliding windows; cộng kết quả windows sẽ double count. Ngoài correctness, các windows chồng lấn làm tăng rủi ro **differencing** khi đối tượng hỏi nhiều câu chồng nhau.
+One shipment can fall into multiple sliding windows; summing window outputs double-counts. Beyond correctness bugs, overlapping windows raise **differencing risk** when users query multiple overlapping frames.
 
-### 9.5. Checkpoint/backups của stream state
+### 9.5. Stream State Checkpoints and Backups
 
-State store backups, changelogs và DLQ cũng là bản sao. Nếu state giữ `customer_ref` để dedup, không có nghĩa có thể hạ nhãn theo output final. Cần kiểm soát IAM, TTL và deletion/restore reconciliation.
+State store backups, changelogs, and DLQs are copies too. If state stores hold `customer_ref` for deduplication, you cannot inherit the final output's low classification. Enforce IAM, TTL, and deletion/restore reconciliation.
 
-### 9.6. Tốc độ cập nhật vs riêng tư
+### 9.6. Refresh Speed vs. Privacy
 
-Không phải mọi KPI cần cập nhật sau mỗi event. Nếu chỉ cần weekly report, cập nhật realtime có thể làm tăng khả năng suy ra cá nhân qua successive releases. Độ trễ công bố có thể là **một biện pháp giảm rủi ro**, nhưng không tự chứng minh vô danh.
+Not every KPI needs event-by-event updates. When only weekly reporting is needed, real-time updates raise individual inference risk across consecutive snapshots. Publication delay can act as a **risk-reduction measure**, though never proof of anonymity on its own.
 
-## 10. Data quality: đúng phép tính trước khi release
+## 10. Data Quality: Get the Math Right Before Release
 
-### 10.1. Lỗi phổ biến
+### 10.1. Common Errors
 
 - Duplicate ingestion.
-- Event missing hoặc delay.
-- Wrong timezone.
-- Null promised_at/region.
+- Missing or delayed events.
+- Wrong timezones.
+- Null `promised_at`/region.
 - Region reclassification.
-- Refund/cancellation/return.
-- Changed business status after reporting.
-- Join fan-out nhân nhiều record.
-- Distinct count ở grain sai.
-- Currency units/tax semantics sai.
+- Refunds/cancellations/returns.
+- Business status updates post-reporting.
+- Join fan-out multiplying records.
+- Distinct counts at the wrong grain.
+- Mismatched currency units/tax rules.
 - Outliers/negative amounts.
 - Overlapping filter scopes.
-- Schema drift và field mới.
+- Schema drift and new fields.
 
-Một KPI bị tính sai có thể dẫn tới quyết định kinh doanh sai; và một pipeline khắc phục bằng cách **lưu full raw PII vô hạn** lại tạo rủi ro privacy khác. Cần cân bằng accuracy và minimization.
+A miscalculated KPI drives bad business decisions; yet "fixing" it by **retaining full raw PII indefinitely** creates another privacy liability. Balance accuracy and minimization deliberately.
 
-### 10.2. Join fan-out
+### 10.2. Join Fan-Out
 
-Một `Order` nối với 3 order items và 2 delivery attempts có thể tạo 6 dòng. Nếu SUM order amount sau JOIN sẽ **nhân sáu doanh thu**. Nên chuẩn hóa grain hoặc pre-aggregate từng bảng về cùng business key trước khi join.
+Joining an `Order` with 3 order items and 2 delivery attempts yields 6 rows. Summing order amount after joining **multiplies revenue sixfold**. Normalize grain or pre-aggregate each table to the shared business key prior to joining.
 
-### 10.3. Null semantics
+### 10.3. Null Semantics
 
-`COUNT(*)` đếm tất cả dòng, `COUNT(column)` bỏ null. `AVG` bỏ null trong đa số SQL engines. Nếu null có nghĩa “không biết” chứ không phải “0”, không tự dùng `COALESCE(...,0)` để đẹp dashboard.
+`COUNT(*)` counts all rows while `COUNT(column)` skips nulls; `AVG` ignores nulls in most SQL engines. When null means "unknown" rather than "0," do not coerce via `COALESCE(..., 0)` merely for tidier charts.
 
-### 10.4. Data freshness và backfill
+### 10.4. Data Freshness and Backfills
 
-Một dashboard có thể hiển thị dữ liệu incomplete khi batch trễ; báo cáo cần `data_as_of`, `completeness` và semantic version. Nếu backfill, recompute aggregate có thể làm số lịch sử thay đổi. Cần audit version và tránh giữ tất cả old outputs vô thời hạn.
+Dashboards may reflect incomplete data when batches lag; include `data_as_of`, `completeness`, and semantic versions. Backfills recompute history and alter past numbers—audit versions and avoid keeping stale outputs forever.
 
-### 10.5. Con số đúng không đồng nghĩa được phép tiết lộ
+### 10.5. Accurate Numbers Are Not Automatically Releasable
 
-Một `COUNT=1` chính xác về nghiệp vụ nhưng vẫn có thể gây leak khi public. Do đó cần **hai cổng kiểm tra riêng**: data-quality validation và privacy/security release validation.
+A mathematically accurate `COUNT=1` can still leak when published. Maintain **two independent gates**: data-quality validation and privacy/security release validation.
 
-## 11. Đặc tính additive và phép kết hợp an toàn
+## 11. Additivity and Safe Combination
 
-### 11.1. Sums và counts có thể cộng trong điều kiện nào?
+### 11.1. When Are Sums and Counts Additive?
 
-Nếu mỗi record được gán **đúng một** nhóm con rời nhau, `count_total = Σ count_group`. Nhưng khi grouping theo tags/multiple categories, một record có thể thuộc nhiều nhóm, tổng nhóm lớn hơn unique total.
+If each record maps to **strictly one** disjoint subgroup, `count_total = Σ count_group`. When grouping by tags or multi-valued categories, one record enters multiple groups so group sums exceed the unique total.
 
-### 11.2. Ratio-of-sums vs average-of-ratios
+### 11.2. Ratio-of-Sums vs. Average-of-Ratios
 
-Tỷ lệ đúng hạn toàn nền tảng phải được tính từ tổng numerator/denominator phù hợp, không tự trung bình các tỷ lệ theo vùng.
+Platform-wide on-time rates must be computed from combined numerators and denominators, never unweighted averages of regional rates.
 
 ```text
 Region A: 9/10  = 90%
 Region B: 50/100 = 50%
 
 True combined: 59/110 ≈ 53.64%
-Unweighted avg: (90% + 50%)/2 = 70%  ← sai nếu muốn rate toàn đơn
+Unweighted avg: (90% + 50%)/2 = 70%  <- wrong for overall rate
 ```
 
-### 11.3. Distinct counts không hoàn toàn cộng được
+### 11.3. Distinct Counts Are Not Simply Additive
 
-Nếu một người mua ở cả tuần A/B hoặc hai kênh, cộng `COUNT(DISTINCT user_ref)` mỗi nhóm sẽ tính người đó hai lần. Có thể cần set operations/mergeable sketches; mỗi hướng có memory, error và privacy tradeoffs.
+If one user buys in both week A and week B (or across two channels), adding per-group `COUNT(DISTINCT user_ref)` double-counts that user. Use set operations or mergeable sketches with clear memory, accuracy, and privacy trade-offs.
 
-### 11.4. Percentiles không nên merge bằng trung bình percentiles
+### 11.4. Do Not Merge Percentiles by Averaging Percentiles
 
-P95 của vùng A và B không cho P95 tổng bằng trung bình hai giá trị P95. Phải tính từ phân phối gốc hoặc dùng sketch/algorithm được review với error guarantees.
+Combining region A's P95 and region B's P95 by averaging them does not yield the global P95. Compute over underlying distributions or use vetted mergeable sketches with documented error bounds.
 
-### 11.5. Không giữ mọi raw value chỉ vì percentile
+### 11.5. Do Not Retain All Raw Values Just for Percentiles
 
-Nếu dashboard chỉ cần approximate latency distribution, cân nhắc **mergeable histograms/sketches** với error/documentation thay vì lưu tất cả request-level latencies + PII. Nhưng sketch state vẫn có thể chịu inference attacks trong một số bối cảnh, cần classification và access controls.
+If dashboards only need approximate latency distributions, consider **mergeable histograms/sketches** with documented error instead of archiving every request-level latency + PII. Sketch states can still face inference risks in certain contexts, needing classification and access control.
 
-### 11.6. Extreme values có thể tiết lộ
+### 11.6. Extreme Values Can Disclose
 
-`MIN`, `MAX`, top-1 hoặc `SUM` trên nhóm nhỏ có thể phơi bày giá trị của một người. Một privacy release policy có thể hạn phép tính/nhóm ngay cả khi business accuracy tốt.
+`MIN`, `MAX`, top-1, or `SUM` over small groups can expose one individual's value. A privacy release policy may restrict functions or groups even when business accuracy is sound.
 
-## 12. Từ aggregation đến analytics data product
+## 12. From Aggregation to Analytics Data Products
 
-### 12.1. Mỗi aggregate cần contract
+### 12.1. Every Aggregate Needs a Contract
 
-Một data product nên định nghĩa:
+A data product should define:
 
-- Name, owner, approved purpose và recipients.
-- Source assets và data categories.
-- Source query/filter/tenant boundary.
-- Grain và keys.
-- Dimensions allowlist.
-- Measures và công thức, numerator/denominator.
-- Timezone/window và late-event semantics.
-- Exclusion/dedup/null rules.
-- Output classification và release policy.
-- Access grants và API/query restrictions.
-- Retention, refresh/backfill, correction/deletion.
-- Lineage, quality checks và version.
-- Evidence/residual privacy risk.
+- Name, owner, approved purpose, and recipients.
+- Source assets and data categories.
+- Source query/filter/tenant boundaries.
+- Grain and keys.
+- Dimension allowlists.
+- Measures, formulas, numerators/denominators.
+- Timezone/window and late-event semantics.
+- Exclusion, deduplication, and null rules.
+- Output classification and release policy.
+- Access grants and API/query restrictions.
+- Retention, refresh/backfill, and correction/deletion rules.
+- Lineage, quality checks, and version.
+- Evidence and residual privacy risks.
 
-### 12.2. Ví dụ contract
+### 12.2. Example Contract
 
 ```yaml
 product_ref: logistics_weekly_on_time_v2
@@ -664,112 +664,112 @@ tests:
 status: illustrative_only
 ```
 
-Đây là **contract học tập** và các field là giả lập. `REQUIRES_PRIVACY_REVIEW` có nghĩa **chưa được public**, không phải một loại nhãn được chuẩn hóa toàn cầu.
+This is an **educational contract** with simulated fields. `REQUIRES_PRIVACY_REVIEW` signifies **not yet cleared for public release**, rather than a standardized global taxonomy label.
 
-### 12.3. KPI owner và data product owner
+### 12.3. KPI Owner vs. Data Product Owner
 
-Người nghiệp vụ quyết định **định nghĩa và mục đích**; data engineering quyết định implementation; security/privacy review **scope, release và retention**; SRE/analytics platform chịu trách nhiệm vận hành. Không tự coi modeler/người viết dashboard có quyền tái sử dụng nguồn theo mục đích khác.
+Business stakeholders own **definitions and purpose**; data engineering owns implementation; security/privacy reviews **scope, release, and retention**; SRE/analytics platform owns operations. Modelers or dashboard authors cannot unilaterally repurpose sources.
 
-### 12.4. Output có lineage nhưng không chứa raw identity
+### 12.4. Maintain Lineage Without Storing Raw Identity
 
-Lineage có thể lưu `source_asset_ref`, schema version, range/watermark và job IDs. Không đưa danh sách toàn bộ customer emails vào materialized table để “giải thích” aggregate. Nếu cần đối soát từng record, đặt mapping ở **restricted operational state** với retention và audit riêng.
+Lineage can record `source_asset_ref`, schema versions, ranges/watermarks, and job IDs. Never embed lists of customer emails inside materialized tables to "explain" aggregates. If record-level reconciliation is necessary, keep mappings in **restricted operational state** with separate retention and auditing.
 
-## 13. Vì sao aggregated data vẫn có thể lộ thông tin?
+## 13. Why Can Aggregated Data Still Leak Information?
 
-Một kết quả tổng hợp có thể làm giảm direct identifiers nhưng không loại hết khả năng xác định người hoặc suy ra thuộc tính. Đánh giá rủi ro cần xét **bối cảnh, khả năng quan sát, thông tin bên ngoài, độ độc đáo của nhóm và chuỗi truy vấn theo thời gian**.
+Aggregate outputs reduce direct identifiers yet do not eliminate identifiability or attribute inference. Risk reviews must inspect **context, observability, external data, group uniqueness, and query sequences over time**.
 
-### 13.1. Singling out từ nhóm quá nhỏ
+### 13.1. Singling Out From Small Groups
 
-Ví dụ một dashboard công bố:
+Suppose a dashboard publishes:
 
-| Tuần | Khu vực | Số khách mua dịch vụ nhạy cảm |
-|---|---|---:|
-| 2026-W48 | Khu nhỏ A | 1 |
+| Week | Area | Customers buying sensitive service |
+| --- | --- | ---: |
+| 2026-W48 | Small Area A | 1 |
 
-Nếu mọi người trong khu biết chỉ có một người vừa sử dụng dịch vụ, count=1 có thể tiết lộ một thông tin về họ. Không cần tên/email trong output vẫn có thể **lộ thuộc tính**.
+If residents know only one person in the area used the service recently, `count=1` discloses facts about them. Even without names or emails in outputs, **attributes leak**.
 
-### 13.2. Linkability qua nhiều dimensions
+### 13.2. Linkability Across Multiple Dimensions
 
-Một nhóm có thể không quá nhỏ theo từng chiều riêng lẻ, nhưng tổ hợp `age_band + region + rare_product + week + device_type` có thể xác định gần như một người.
+A group might seem sizable along each axis individually, yet `age_band + region + rare_product + week + device_type` narrows down to nearly one person.
 
-Rủi ro tăng khi người nhận có dữ liệu bổ trợ: thông tin công khai, lịch vận chuyển, đăng bài mạng xã hội, lịch sự kiện, dữ liệu công ty đối tác hoặc báo cáo cũ.
+Risk rises when recipients hold auxiliary datasets: public registries, delivery schedules, social media posts, event calendars, partner records, or earlier reports.
 
-### 13.3. Membership inference
+### 13.3. Membership Inference
 
-Nếu một tổng hợp thay đổi sau khi biết người X tham gia hệ thống, đối tượng quan sát có thể suy ra họ có trong dataset hay không. Với dịch vụ nhạy cảm, việc xác nhận **membership** đã là lộ thông tin, dù không biết giá trị giao dịch.
+If an aggregate visibly shifts after person X joins the system, an observer can deduce whether X appears in the dataset. For sensitive services, confirming **membership** alone leaks private facts even without transaction amounts.
 
-### 13.4. Attribute inference
+### 13.4. Attribute Inference
 
-Người quan sát biết mọi người trừ X trong nhóm và tổng số liệu. Từ tổng có thể suy ra giá trị của X. Đây là **differencing by auxiliary knowledge**, không được giải quyết bằng việc chỉ xóa email khỏi output.
+An observer knows everyone in the group except X, plus the group total. Subtracting known values yields X's value. This is **differencing via auxiliary knowledge**, which omitting email alone cannot stop.
 
-### 13.5. Group privacy
+### 13.5. Group Privacy
 
-Ngay cả khi không xác định một cá nhân, aggregate có thể mô tả nhóm nhỏ hoặc cộng đồng nhạy cảm, ảnh hưởng tới quyết định về họ. Đánh giá tác động phải xét **người tham gia, nhóm và purpose sử dụng**.
+Even without isolating one individual, aggregates can profile small cohorts or sensitive communities, impacting decisions affecting them. Impact assessments must weigh **participants, groups, and usage purpose**.
 
-### 13.6. Tái nhận diện là rủi ro có điều kiện
+### 13.6. Re-Identification Is a Conditional Risk
 
-Không có tiêu chí đơn giản kiểu “count từ 10 trở lên luôn anonymous” cho mọi dataset và mọi release. Ngưỡng phụ thuộc domain, cardinality, giá trị, tần suất, người nhận, data auxiliary và controls. Chỉ gắn nhãn “anonymized” sau review phù hợp, không từ câu lệnh `GROUP BY`.
+There is no simplistic rule like "count >= 10 is always anonymous" for every dataset and release. Thresholds depend on domain, cardinality, value skew, cadence, recipients, auxiliary data, and controls. Apply an "anonymized" label only after competent review, never simply from a `GROUP BY` clause.
 
-## 14. Small cells, suppression và complementary suppression
+## 14. Small Cells, Suppression, and Complementary Suppression
 
-### 14.1. Primary suppression
+### 14.1. Primary Suppression
 
-Một policy có thể không hiển thị ô có size nhỏ hơn một threshold đã review, ví dụ `eligible_shipments < k`. Nhưng:
+A policy may withhold cells below a reviewed threshold, e.g., `eligible_shipments < k`. However:
 
-- `k` là **tham số policy minh họa**, không phải ngưỡng pháp lý/phổ quát.
-- Cần biết **đơn vị** đếm: rows, shipments hay distinct subjects.
-- Count đủ lớn vẫn có thể lộ thuộc tính nếu tất cả cùng giá trị hiếm.
-- Một ô bị ẩn có thể được suy ra qua tổng và các ô khác.
+- `k` is an **illustrative policy parameter**, not a universal legal threshold.
+- Define the **unit** counted: rows, shipments, or distinct subjects.
+- High counts can still leak attributes if all members share a rare value.
+- A suppressed cell can still be solved from totals and remaining cells.
 
-### 14.2. Complementary suppression
+### 14.2. Complementary Suppression
 
-Ví dụ bảng có:
+Consider:
 
-| Khu | Số đơn |
-|---|---:|
+| Area | Orders |
+| --- | ---: |
 | A | 60 |
 | B | 39 |
-| C | *đã ẩn* |
-| **Tổng** | **100** |
+| C | *suppressed* |
+| **Total** | **100** |
 
-Dù C không hiển thị, người xem tính được `100−60−39=1`. **Ẩn ô C nhưng giữ tổng và các ô khác là chưa đủ**.
+Even with C hidden, viewers compute `100 - 60 - 39 = 1`. **Hiding C while leaving totals and other cells exposed is insufficient.**
 
-Complementary suppression có thể ẩn thêm một số ô/tổng để không suy ra nhóm bị ẩn, nhưng lựa chọn đúng cần tính toán trên **toàn bộ tập các bảng và truy vấn được công bố**, không chỉ từng bảng.
+Complementary suppression withholds additional cells or totals to prevent solving for suppressed values—yet choosing safe cells requires examining the **entire set of published tables and queries**, not single tables in isolation.
 
-### 14.3. Suppression có thể bị đảo ngược qua filters
+### 14.3. Filters Can Defeat Suppression
 
-Nếu dashboard cho lọc `all regions` và `all regions except A`, hiệu hai kết quả có thể trả đúng số liệu A, kể cả khi A bị ẩn trên một view. Phải kiểm soát **query set** và sự liên kết giữa các views/reports.
+If dashboards allow filtering `all regions` and `all regions except A`, subtracting the two reveals A even when A is hidden on another view. Control the **query space** and relationships across views/reports.
 
-### 14.4. Coarsening và generalization
+### 14.4. Coarsening and Generalization
 
-Có thể:
+Techniques include:
 
-- Mã bưu chính chi tiết → khu vực lớn.
-- Giờ/phút → tuần/tháng.
-- Tuổi chính xác → nhóm tuổi rộng.
-- Product code hiếm → category lớn.
-- Count theo thiết bị → count theo channel.
-- Top-N categories hiếm → nhóm `OTHER` sau review.
+- Granular postal codes -> broader regions.
+- Hours/minutes -> weeks/months.
+- Exact ages -> wide age bands.
+- Rare product codes -> parent categories.
+- Per-device counts -> channel counts.
+- Rare top-N categories -> `OTHER` bucket upon review.
 
-Coarsening giúp giảm độ chi tiết, nhưng kết quả vẫn cần kiểm tra **small cells sau mỗi filter** và khả năng kết hợp với số liệu khác.
+Coarsening lowers precision, yet outputs still need **small-cell checks across every filter** and reviews against other releases.
 
-### 14.5. Không biến suppressed thành zero
+### 14.5. Never Replace Suppressed Cells With Zero
 
-Một dashboard hiển thị 0 cho ô suppressed khiến người đọc hiểu không có giao dịch, vừa sai nghiệp vụ vừa có thể gây inference. Cần trạng thái riêng như `SUPPRESSED` hoặc `NOT_RELEASED` và tránh để tooltip/CSV export chứa giá trị thật.
+Showing `0` for suppressed cells misleads analysts into thinking zero transactions occurred and enables inference. Use explicit statuses like `SUPPRESSED` or `NOT_RELEASED`, keeping true values out of tooltips and CSV exports.
 
-### 14.6. Không để count size bí mật đi qua metadata
+### 14.6. Keep Secret Counts Out of Metadata
 
-Ngay cả khi ô số được ẩn, API response có thể chứa `rowCount=1`, tooltip, sort order, pagination total, query execution stats hoặc error message tiết lộ nhóm. Review **toàn response contract**, không chỉ giá trị hiển thị.
+Even when a cell is hidden, API payloads may expose `rowCount=1`, tooltips, sort order, pagination totals, query stats, or error strings revealing group sizes. Review the **full response contract**, not just rendered display values.
 
-### 14.7. Dữ liệu nhiễu và rounding
+### 14.7. Naive Noise Injection and Rounding
 
-Rounding counts theo bội số hoặc thêm random noise đơn giản có thể giảm độ chính xác, nhưng **không mặc định cung cấp privacy guarantee**: nhiều repeated observations, chênh lệch nhóm hoặc side information có thể phá biện pháp. Cần mục tiêu bảo vệ, threat model và xác minh.
+Rounding counts to multiples or adding simple random noise lowers accuracy without **automatically providing formal privacy guarantees**: repeated observations, subgroup differences, or side information can undo naive noise. Document protection goals, threat models, and verification.
 
-## 15. Differencing attack và query composition
+## 15. Differencing Attacks and Query Composition
 
-### 15.1. Chênh lệch một thành viên
+### 15.1. Single-Member Difference
 
-Một dashboard cho:
+Suppose a dashboard returns:
 
 ```text
 Total revenue of region X: 8,000 units
@@ -777,13 +777,13 @@ Total revenue of region X excluding customer C: 7,500 units
 Difference: 500 units contributed by C
 ```
 
-Nếu người quan sát điều khiển các filters đến mức “thêm/bớt một người”, họ có thể suy ra giá trị của C. Mỗi query riêng nhìn như aggregate hợp lệ, nhưng **kết hợp** mới tạo leak.
+If observers manipulate filters down to "add/exclude one person," they infer C's contribution. Each query alone looks like a valid aggregate; **composition** creates the leak.
 
-### 15.2. Differencing qua các kỳ công bố
+### 15.2. Differencing Across Publication Periods
 
-Một total được publish mỗi phút với chỉ một giao dịch mới có thể cho suy ra chi phí giao dịch đó. Tính bảo mật không chỉ nằm ở số người trong tổng tại một thời điểm mà ở **mức thay đổi** giữa các phiên bản.
+A total published every minute after one new transaction discloses that transaction's amount. Confidentiality depends not just on static group size, but on **period-over-period deltas**.
 
-### 15.3. Differencing bằng filters chồng lấn
+### 15.3. Differencing Through Overlapping Filters
 
 ```text
 Query 1: count(region in {A, B})
@@ -791,120 +791,120 @@ Query 2: count(region = A)
 Difference gives count(region = B)
 ```
 
-Nếu B bị suppressed, nhưng Query 1 và 2 được cung cấp, suppression không hiệu quả. Query engine phải biết **query universe và release policy**, không chỉ so size của mỗi response.
+If B is suppressed yet Queries 1 and 2 succeed, suppression fails. Query engines must reason about **query universes and release policies**, not merely single-response cell sizes.
 
-### 15.4. Tracker/auxiliary dataset
+### 15.4. Tracker and Auxiliary Queries
 
-Một attacker có thể dùng nhóm “hầu hết population trừ vài người biết trước” để suy ra cá nhân. Nếu dashboard cho arbitrary SQL, free-text filters hoặc user-defined segments, số tập con có thể quá lớn để review thủ công. Cân nhắc **fixed approved reports**, restricted filter combinations, output review hoặc cơ chế thống kê có privacy accounting.
+An attacker can use "most of the population minus a few known individuals" to isolate targets. Where dashboards allow arbitrary SQL, free-text filters, or user-defined segments, subset combinations grow too vast for manual review. Prefer **fixed approved reports**, restricted filter sets, output reviews, or statistical mechanisms with privacy accounting.
 
-### 15.5. Rate limiting không phải privacy guarantee
+### 15.5. Rate Limiting Is Not a Privacy Guarantee
 
-Rate limit làm chậm một actor nhưng không chặn việc dùng nhiều accounts, share dashboard screenshots hoặc đối chiếu các reports đã công bố. Nó là **defense in depth** cùng với query restrictions, aggregation/coarsening và privacy review.
+Rate limits slow one actor down yet fail against multiple accounts, shared screenshots, or cross-checking published reports. Treat rate limiting as **defense in depth** alongside query restrictions, coarsening, and privacy reviews.
 
-### 15.6. Cache kết quả cũng có thể làm lộ
+### 15.6. Cached Results Can Leak Too
 
-Nếu cached aggregate theo key quá chi tiết như `customer_email=...`, cache keys/logs có thể chứa identifiers. Kết quả cache phải được **phân quyền theo recipient/scope/policy version**, tránh một tenant nhận result của tenant khác.
+Caching by overly granular keys such as `customer_email=...` leaves identifiers in cache keys/logs. Scope caches by **recipient, scope, and policy version**, preventing cross-tenant leakage.
 
-### 15.7. Chặn one-record groups không xử lý mọi leak
+### 15.7. Blocking Single-Record Groups Does Not Fix All Leaks
 
-Nhóm size 20 có thể tiết lộ nếu chỉ một người có outlier rất lớn hoặc mọi người còn lại có known values. Cần đánh giá **sensitivity của measure, ngoài count**, ví dụ SUM/AVG/MAX và distribution.
+A group of size 20 can leak if one individual holds an extreme outlier or all others have known values. Evaluate **measure sensitivity beyond counts**, including `SUM`, `AVG`, `MAX`, and distributions.
 
-## 16. k-anonymity và những giới hạn quan trọng
+## 16. k-Anonymity and Key Limitations
 
-### 16.1. Ý tưởng của k-anonymity
+### 16.1. Concept of k-Anonymity
 
-Một bản dữ liệu microdata được gọi là `k`-anonymous đối với một tập quasi-identifiers nếu mỗi tổ hợp giá trị quasi-identifiers xuất hiện ít nhất `k` lần. Đây là một mô hình bảo vệ nhất định, không đồng nghĩa mọi thông tin thuộc tính đều an toàn.
+A microdata release is `k`-anonymous for a set of quasi-identifiers if each combination of quasi-identifier values appears at least `k` times. It models one linkage protection property, without securing all attribute inferences.
 
-Đối với **aggregate tables**, việc chỉ yêu cầu `COUNT >= k` ở mỗi cell **không tự chứng minh bảng thỏa k-anonymity** theo định nghĩa dành cho microdata. Hai khái niệm có liên hệ thực dụng nhưng cần dùng đúng.
+For **aggregate tables**, merely requiring `COUNT >= k` in each cell **does not prove k-anonymity** in the microdata sense. The two concepts relate practically yet apply differently.
 
-### 16.2. Homogeneity attack
+### 16.2. Homogeneity Attack
 
-Nếu một nhóm 10 người đều có cùng thuộc tính nhạy cảm, dù không biết ai là ai, người quan sát biết ai trong nhóm cũng có thể suy ra thuộc tính đó. Ngưỡng nhóm không bảo vệ khỏi **attribute homogeneity**.
+If all 10 people in a group share the same sensitive attribute, an observer knowing someone belongs to that group immediately learns their attribute. Group thresholds alone do not prevent **attribute homogeneity**.
 
-### 16.3. Background knowledge attack
+### 16.3. Background Knowledge Attack
 
-Nếu attacker biết người X thuộc nhóm và biết phần lớn giá trị của những người còn lại, vẫn có thể suy ra X. Bảo vệ phải xét **auxiliary information**, không chỉ số đếm.
+If an attacker knows person X is in the group and knows values for most other members, they can deduce X. Protections must consider **auxiliary information**, not counts alone.
 
-### 16.4. l-diversity, t-closeness và phạm vi áp dụng
+### 16.4. l-Diversity, t-Closeness, and Scope of Application
 
-Các mô hình như l-diversity và t-closeness được đề xuất cho những bài toán microdata disclosure nhằm xử lý hạn chế của k-anonymity, nhưng cũng có giả định và giới hạn. Không áp tên của chúng như một “tem an toàn” cho dashboard mà không kiểm tra dataset, threat model và phương thức release.
+Models like l-diversity and t-closeness address k-anonymity gaps for microdata disclosure, yet carry assumptions and limits of their own. Never stamp their names onto a dashboard as a "safety badge" without checking datasets, threat models, and release modes.
 
-### 16.5. Khi nào dùng threshold/coarsening hợp lý?
+### 16.5. When Are Thresholds and Coarsening Reasonable?
 
-Threshold/coarsening hữu ích như **biện pháp thực dụng** khi báo cáo có các nhóm cố định, đối tượng nhận bị giới hạn và queries không tùy ý. Với truy vấn ad hoc, nhiều releases và adversarial inference, cần đánh giá thêm **privacy accounting, query restrictions hoặc cơ chế bảo vệ mạnh hơn**.
+Thresholds and coarsening are **practical controls** for fixed-group reports with limited audiences and non-arbitrary queries. For ad-hoc queries, repeated releases, and adversarial inference, evaluate **privacy accounting, query restrictions, or stronger mechanisms**.
 
-## 17. Differential privacy: trực giác và cơ sở
+## 17. Differential Privacy: Intuition and Foundations
 
-### 17.1. Vấn đề muốn giải quyết
+### 17.1. The Problem It Addresses
 
-Một thống kê công bố có thể thay đổi nếu dữ liệu của một người được thêm vào hoặc bỏ ra. **Differential privacy (DP)** tạo một bảo đảm định lượng rằng kết quả ngẫu nhiên hóa không thay đổi quá nhiều theo sự hiện diện/đóng góp của một đơn vị, dưới **định nghĩa dữ liệu kề nhau (neighboring datasets)** và các giả định của cơ chế.
+Published statistics shift if one person's data enters or leaves. **Differential privacy (DP)** provides a quantitative guarantee that randomized outputs do not shift excessively due to one unit's presence or contribution under a defined **neighboring datasets** rule and mechanism assumptions.
 
-Một cơ chế `M` được gọi là \((\varepsilon,\delta)\)-DP khi với mọi hai dataset kề nhau `D`, `D'` và mọi tập kết quả `S`:
+A mechanism `M` satisfies \((\varepsilon,\delta)\)-DP if for all neighboring datasets `D`, `D'` and all measurable output sets `S`:
 
 \[
 \Pr[M(D)\in S] \le e^\varepsilon \Pr[M(D')\in S] + \delta.
 \]
 
-Đây là **định nghĩa toán học khái quát**. Việc triển khai đúng cần xác định đơn vị bảo vệ (user, household, shipment…), adjacency, phạm vi clipping và cơ chế noise; không chỉ đưa hai con số vào YAML.
+This is a **general mathematical definition**. Proper implementation requires specifying the privacy unit (user, household, shipment...), adjacency, clipping bounds, and noise mechanism—not merely putting two numbers in YAML.
 
-### 17.2. ε (epsilon) và δ (delta)
+### 17.2. ε (Epsilon) and δ (Delta)
 
-- `ε` mô tả mức ràng buộc thay đổi phân phối output giữa datasets kề nhau; nói chung giá trị nhỏ hơn đem tới giới hạn riêng tư chặt hơn trong cùng setup.
-- `δ` cho phép một mức sai lệch cộng thêm trong bảo đảm xấp xỉ, cần được chọn và giải thích theo chính sách.
-- Không có một `ε` “chuẩn an toàn tuyệt đối” cho mọi tổ chức, data domain và release.
-- Bảo đảm DP không thay **authorization, purpose limitation, security of raw data, governance hoặc retention**.
+- `ε` bounds how much output distributions can differ across neighboring datasets; smaller values give tighter privacy bounds within the same setup.
+- `δ` permits a tiny additive failure/exception slack in approximate DP, chosen and justified per policy.
+- There is no single "universally safe" `ε` across all organizations, domains, and releases.
+- DP guarantees do not replace **authorization, purpose limitation, raw data security, governance, or retention**.
 
-### 17.3. Privacy unit mới là trọng tâm
+### 17.3. Privacy Unit Is Central
 
-Nếu một khách tạo 200 shipments, bảo vệ ở **event-level** (thêm/bớt một event) có thể yếu hơn nhiều so với **user-level** (thêm/bớt toàn bộ contributions của một khách). Khi use case cần bảo vệ cá nhân, phải đánh giá **user-level adjacency và contribution bounds**.
+If one customer generates 200 shipments, **event-level** protection (adding/removing one event) is far weaker than **user-level** protection (adding/removing all contributions from one customer). Where individuals require protection, evaluate **user-level adjacency and contribution bounds**.
 
-Một system dùng `COUNT(*)` trên events rồi add noise theo sensitivity=1 có thể **không** đạt user-level DP nếu một user đóng góp nhiều events.
+A pipeline computing event `COUNT(*)` with noise calibrated to sensitivity=1 will **not** achieve user-level DP when one user contributes many events.
 
-### 17.4. Sensitivity và contribution clipping
+### 17.4. Sensitivity and Contribution Clipping
 
-Với count mỗi user đóng góp tối đa một đơn vị vào một bucket, độ nhạy theo user có thể là 1. Nhưng nếu một user có thể đóng góp tối đa `c` events và không clip, sensitivity có thể cao hơn.
+For a count where each user contributes at most one unit per bucket, user-level sensitivity may be 1. If a user can contribute up to `c` events without clipping, sensitivity increases accordingly.
 
-Để bảo vệ theo user, pipeline có thể:
+To enforce user-level bounds, pipelines can:
 
-1. Liên kết events về cùng user trong **restricted state**.
-2. Bound số contributions mỗi user theo time/bucket.
-3. Clip numerical values vào range được duyệt.
-4. Áp cơ chế DP với sensitivity phù hợp.
-5. Không export identity mapping ra released output.
+1. Group events by user inside **restricted state**.
+2. Bound per-user contributions across time/buckets.
+3. Clip numerical values to an approved range.
+4. Apply the DP mechanism calibrated to that sensitivity.
+5. Never export identity mappings to released outputs.
 
-Việc giữ user-level mapping cho clipping là một **asset dữ liệu nhạy cảm**, cần IAM/retention/deletion và không được công bố.
+Retaining user-level mapping state for clipping creates a **sensitive data asset** requiring IAM, retention, deletion, and strict non-disclosure.
 
-### 17.5. Laplace mechanism: ví dụ khái niệm
+### 17.5. Laplace Mechanism: Conceptual Illustration
 
-Với `COUNT` sensitivity \(\Delta f = 1\) và tham số `ε`, Laplace mechanism có thể xuất:
+For a `COUNT` query with sensitivity \(\Delta f = 1\) and parameter `ε`, the Laplace mechanism can output:
 
 \[
 \tilde{f}(D) = f(D) + \operatorname{Laplace}(0, \Delta f / \varepsilon).
 \]
 
-Ví dụ đây là **công thức**, không phải bảo đảm đạt được chỉ bằng gọi hàm random thông thường. Cần CSPRNG/DP library có thẩm định, đúng adjacency, sensitivity, concurrency, repeat releases và implementation review.
+This is a **mathematical formula**, not something guaranteed by invoking standard `Random`. It requires vetted CSPRNG/DP libraries, exact adjacency, bounded sensitivity, concurrency safety, repeated-release accounting, and implementation review.
 
-### 17.6. Clipping và bias
+### 17.6. Clipping and Bias
 
-Clipping số tiền mỗi user vào một trần giúp bound sensitivity nhưng **làm thay đổi thống kê mục tiêu** nếu có outliers. Cần định nghĩa KPI sau clipping, utility impact và kiểm tra bias/disparate impact theo bối cảnh; không giấu đó là doanh thu thật tuyệt đối.
+Clipping per-user amounts to a cap bounds sensitivity yet **alters the target statistic** when outliers exist. Document post-clipping KPI semantics, utility impacts, and potential bias/disparate impacts rather than presenting clipped figures as exact unclipped revenue.
 
-### 17.7. Output noise có thể âm
+### 17.7. Noisy Outputs Can Be Negative
 
-Noisy count đôi khi âm hoặc không nguyên. Có thể apply post-processing như clamp về 0, làm tròn hoặc ghép với other outputs; post-processing thuần của cùng DP release **không làm yếu bảo đảm DP**, nhưng có thể gây bias/consistency issues. Phải công bố semantics và không dùng output noisy như raw ground truth cho quyết định cần chính xác tuyệt đối.
+Noisy counts can turn negative or fractional. Post-processing such as clamping at 0, rounding, or combining with other outputs does **not weaken DP** when applied strictly to DP outputs, yet can introduce bias or inconsistency. Document semantics clearly and avoid feeding noisy figures into decisions demanding exact ground truth.
 
-## 18. Differential privacy: composition, budgets và giới hạn
+## 18. Differential Privacy: Composition, Budgets, and Limits
 
-### 18.1. Nhiều câu truy vấn làm tiêu hao privacy budget
+### 18.1. Multiple Queries Consume Privacy Budget
 
-Nếu chạy nhiều cơ chế DP trên cùng population và công bố tất cả, tổn thất riêng tư có thể **tích lũy**. Một giới hạn composition cơ bản: `k` cơ chế \((\varepsilon_i,\delta_i)\)-DP theo cùng adjacency có thể có bound \((\sum \varepsilon_i,\sum \delta_i)\)-DP trong cách tính cơ bản; có các accountant/tight bounds nâng cao với điều kiện riêng.
+Running multiple DP mechanisms over the same population and publishing all outputs causes privacy loss to **accumulate**. Under basic composition, `k` mechanisms each satisfying \((\varepsilon_i,\delta_i)\)-DP under the same adjacency satisfy \((\sum \varepsilon_i,\sum \delta_i)\)-DP; advanced privacy accountants yield tighter bounds under specific conditions.
 
-Không reset ngân sách tùy ý bằng cách đổi endpoint, dashboard hoặc service khi vẫn truy vấn cùng tập dữ liệu/người.
+Never reset budgets arbitrarily by switching endpoints, dashboards, or services while querying the same underlying subjects.
 
-### 18.2. Repeated noisy queries không vô hại
+### 18.2. Repeated Noisy Queries Are Not Harmless
 
-Nếu một query nhận independent noise mỗi lần, nhiều lần hỏi và lấy trung bình có thể giảm noise và tiết lộ giá trị thật hơn. Cần **privacy accounting/caching/release strategy** cho những thống kê được hỏi lặp lại. Cache deterministic noisy response có semantics riêng; không tự coi cache là đủ nếu người hỏi có thể thay dimensions/window để nhận các query khác.
+If identical queries inject fresh independent noise each call, averaging repeated calls cancels noise and exposes true values. Maintain **privacy accounting, caching, and release controls** for repeated statistics. Deterministically caching noisy responses has distinct semantics and does not stop users from varying dimensions or windows to probe nearby sets.
 
-### 18.3. DP budget registry minh họa
+### 18.3. Illustrative DP Budget Registry
 
 ```yaml
 release_policy_ref: reviewed-private-weekly-stats-v1
@@ -933,84 +933,84 @@ audit:
   log_raw_subject_ids: false
 ```
 
-Không chọn số `ε`/`δ` ngẫu nhiên rồi gọi production-ready. Các field `requires_contextual_approval` có nghĩa **chưa được triển khai/công bố**.
+Never pick arbitrary `ε`/`δ` numbers and call them production-ready. Fields marked `requires_contextual_approval` indicate **not yet approved for deployment/publication**.
 
-### 18.4. Privacy loss accounting qua nhiều products
+### 18.4. Cross-Product Privacy Loss Accounting
 
-Nếu một data subject xuất hiện trong Shipping KPI, Marketing KPI và AI feature summaries, mỗi nơi dùng DP riêng, tổn thất có thể cộng ở mức phù hợp theo sự chồng lấn population/adjacency. Governance cần xem **cross-product composition**, không chỉ từng endpoint.
+If a subject appears in Shipping KPIs, Marketing KPIs, and AI feature summaries—each using DP separately—privacy loss accumulates across overlapping populations and adjacencies. Governance needs **cross-product composition accounting**, not just per-endpoint tracking.
 
-### 18.5. DP không tự xử lý correlated/temporal inference ngoài thiết kế
+### 18.5. DP Does Not Handle Unmodeled Correlated/Temporal Inference
 
-Một cơ chế DP có bảo đảm toán học theo adjacency và phạm vi đã định. Nhưng hiệu quả với việc bảo vệ một cá nhân trước nhiều releases, dữ liệu ngoài và repeated periods vẫn phụ thuộc **accounting, privacy unit, contribution bounds và threat model**. Không quảng bá “DP = impossible to re-identify” hay “DP output luôn được phép public”.
+A DP mechanism holds mathematical guarantees strictly for its modeled adjacency and scope. Real-world protection across multiple releases, auxiliary data, and longitudinal periods still relies on **accounting, privacy units, contribution bounds, and threat models**. Never advertise "DP = impossible to re-identify" or "DP output is always safe for public release."
 
-### 18.6. Khi nào chưa cần DP?
+### 18.6. When Is DP Unnecessary?
 
-Một dashboard nội bộ có quyền hạn chặt, nhóm cố định lớn, dimensions hạn chế và rủi ro thấp có thể chọn suppression/coarsening/access controls theo review. DP có chi phí utility/complexity và có thể không cần thiết cho mọi use case. Quyết định phải dựa risk, recipients, query flexibility và evidence, không theo trào lưu.
+Internal dashboards with strict permissions, large fixed groups, restricted dimensions, and low risk may rely on reviewed suppression, coarsening, and access controls. DP introduces utility and engineering costs unnecessary for every use case. Base choices on risk, recipients, query flexibility, and evidence—not trends.
 
-### 18.7. Secure aggregation khác DP
+### 18.7. Secure Aggregation vs. Differential Privacy
 
-Trong federated analytics, **secure aggregation** có thể giúp server chỉ thu được tổng mà không thấy đóng góp từng client theo threat model và protocol. Tuy nhiên tổng vẫn có thể bị suy ngược nếu nhóm ít người/queries lặp. DP có thể bảo vệ output statistical disclosure, còn secure aggregation bảo vệ **quá trình tính toán/visibility của inputs**; hai kỹ thuật có thể kết hợp nhưng không thay thế lẫn nhau.
+In federated analytics, **secure aggregation** enables a server to obtain sums without seeing individual client inputs under its protocol and threat model. Yet sums can still leak if cohorts are tiny or queries repeat. DP protects statistical outputs against inference, while secure aggregation protects **input confidentiality during computation**; they complement rather than replace each other.
 
-## 19. Bảng lựa chọn biện pháp giảm rủi ro theo output
+## 19. Output Risk-Mitigation Selection Table
 
-| Biện pháp | Tác dụng chính | Giới hạn |
-|---|---|---|
-| **Purpose/field minimization** | Ít raw data đi vào pipeline | Không đảm bảo output không suy ngược |
-| **Tenant/row-level authorization** | Ngăn trộn data ngoài quyền | Người xem trong quyền vẫn có inference risk |
-| **Coarsen dimensions** | Giảm độ chi tiết | Rare group có thể còn |
-| **Suppress small cells** | Không công bố cells nhỏ | Differencing với total/filters |
-| **Complementary suppression** | Chặn một số phép trừ | Khó quản lý nhiều releases/ad hoc |
-| **Fixed query templates** | Giảm không gian queries | Có thể không đủ nhu cầu phân tích |
-| **Query/result rate limits** | Giảm abuse và volume | Không phải bảo đảm suy luận |
-| **Output delay/batching** | Giảm timing inference | Dữ liệu phụ trợ/overlap vẫn còn |
-| **Rounding/coarse bins** | Giảm độ chính xác | Có thể đảo bằng nhiều observations |
-| **DP with proper accounting** | Bảo đảm định lượng theo adjacency | Noise, utility loss, implementation complexity |
-| **Secure aggregation protocol** | Hạn input visibility trong quá trình tính | Không bảo vệ tự động output inference |
-| **Per-recipient access review** | Chỉ người được phép nhận | Không làm output tự an toàn nếu share |
-| **Provenance/quality validation** | KPI đúng và có thể giải thích | Không thay privacy release controls |
-| **Retention/deletion propagation** | Hạn copy exposure | Không thu hồi exports đã tải nếu thiếu recipient cooperation |
+| Control | Primary effect | Limitations |
+| --- | --- | --- |
+| **Purpose/field minimization** | Less raw data enters pipeline | Does not stop output inversion |
+| **Tenant/row-level authorization** | Prevents cross-scope mixing | Authorized viewers still pose inference risks |
+| **Coarsen dimensions** | Reduces granularity | Rare cohorts may persist |
+| **Suppress small cells** | Hides tiny cohorts | Vulnerable to total/filter differencing |
+| **Complementary suppression** | Blocks simple subtraction | Hard to maintain across multiple/ad-hoc releases |
+| **Fixed query templates** | Bounds query space | May limit exploratory needs |
+| **Query/result rate limits** | Curbs abuse and volume | Not an inference guarantee |
+| **Output delay/batching** | Reduces real-time timing inference | Auxiliary data and overlaps remain |
+| **Rounding/coarse bins** | Reduces precision | Reversible across repeated observations |
+| **DP with proper accounting** | Quantitative bounds under adjacency | Noise, utility loss, implementation complexity |
+| **Secure aggregation protocol** | Protects inputs during computation | Does not automatically stop output inference |
+| **Per-recipient access review** | Restricts audience | Does not sanitize outputs if forwarded |
+| **Provenance/quality validation** | Accurate, explainable KPIs | Does not replace privacy release controls |
+| **Retention/deletion propagation** | Limits copy exposure | Cannot force recall of downloaded exports without cooperation |
 
-### 19.1. Defense in depth thay vì một công tắc
+### 19.1. Defense in Depth Over a Single Switch
 
-Một release có thể dùng **cố định dimensions, gộp khu vực, suppress small cells, review tổng/chồng lấn và giới hạn người nhận**. Nhưng phải kiểm thử **tổ hợp** chứ không kiểm tra từng biện pháp riêng.
+A release may combine **fixed dimensions, merged regions, small-cell suppression, total/overlap reviews, and audience scoping**. Test the **combined system**, not each control separately.
 
-### 19.2. Biện pháp nên theo lớp dữ liệu
+### 19.2. Layer Controls Across Data Stages
 
-- Raw source: IAM/tenant/field, minimization.
-- Intermediate state: IAM/encryption/TTL, controlled subject mapping.
-- Aggregation engine: data contract, contribution validation.
-- Release gateway: group size, query composition, DP khi chọn.
-- API/dashboard: recipient-specific views, pagination/export safeguards.
-- Archive/backup: retention và restore reconciliation.
+- Raw source: IAM/tenant/field enforcement and minimization.
+- Intermediate state: IAM/encryption/TTL and controlled subject mappings.
+- Aggregation engine: data contracts and contribution validation.
+- Release gateway: group sizes, query composition, and vetted DP if chosen.
+- API/dashboard: recipient-specific views, pagination/export guards.
+- Archives/backups: retention and restore reconciliation.
 
-### 19.3. Đừng đánh đồng “risk reduced” với “risk eliminated”
+### 19.3. Never Equate "Risk Reduced" With "Risk Eliminated"
 
-Nhiều cơ chế giảm khả năng và mức độ tác động, không chứng minh anonymization trong mọi bối cảnh. Báo cáo phải có **assumptions, limitations, recipient scope và residual risk**.
+Controls lower probability and impact rather than proving universal anonymization. Reports must explicitly state **assumptions, limitations, recipient scopes, and residual risks**.
 
-## 20. Data isolation: aggregation trong ứng dụng multi-tenant
+## 20. Data Isolation: Multi-Tenant Aggregation
 
-### 20.1. Một tenant không được hưởng lợi từ dữ liệu ngoài quyền
+### 20.1. One Tenant Must Never Benefit From Out-of-Scope Data
 
-Nếu KPI cho tenant A, câu query phải lọc data A **trước aggregate**. Query có `GROUP BY tenant_ref` nhưng sau đó chỉ trả row A có thể vẫn để lộ metadata của tenant B qua execution diagnostics, intermediate stores, query costs hoặc cache bugs; nên enforce scope từ source.
+For Tenant A's KPI, filter Tenant A data **before aggregating**. Running `GROUP BY tenant_ref` and selecting only row A afterward can still leak Tenant B existence or volume via execution diagnostics, intermediate stores, query cost timings, or cache bugs; enforce scope at the source.
 
-### 20.2. Row-level security và service identities
+### 20.2. Row-Level Security and Service Identities
 
-PostgreSQL RLS hoặc ABAC tại data access layer có thể hỗ trợ tenant isolation, nhưng cần đánh giá:
+PostgreSQL RLS or data-layer ABAC supports tenant isolation, provided you check:
 
-- Database role thực dùng có bypass RLS hay không.
-- SECURITY DEFINER functions/views và privileges.
-- Connection pooling có giữ stale tenant context không.
-- Batch jobs có quyền đọc nhiều tenants; job đó có purpose và output separation?
-- Native SQL/warehouse external tables có bỏ qua app filters?
-- Export jobs có dùng service account rộng hơn dashboard?
+- Whether the runtime database role bypasses RLS.
+- `SECURITY DEFINER` functions/views and privilege escalation.
+- Whether connection pooling retains stale tenant session variables.
+- Whether multi-tenant batch jobs enforce strict purpose and output separation.
+- Whether native SQL or external warehouse tables bypass app filters.
+- Whether export jobs use broader service accounts than dashboards.
 
-Không dựa duy nhất vào client query parameter `tenant=A`.
+Never trust a client-supplied `tenant=A` parameter on its own.
 
-### 20.3. PostgreSQL guarded aggregate
+### 20.3. Guarded PostgreSQL Aggregate
 
 ```sql
--- :trusted_tenant_ref được xác minh từ principal/session,
--- không lấy từ body/query param chưa xác thực.
+-- :trusted_tenant_ref comes from verified principal/session context,
+-- never from unauthenticated body/query parameters.
 SELECT
     week_start,
     region_group,
@@ -1021,27 +1021,27 @@ WHERE tenant_ref = :trusted_tenant_ref
 GROUP BY week_start, region_group;
 ```
 
-Với một public aggregate across tenants, cần **mục đích và release policy riêng**, không tự dùng tổng công ty với một developer role chỉ có quyền tenant A.
+A cross-tenant public benchmark requires its **own purpose and release policy**—never reuse company-wide totals through a developer role scoped only to Tenant A.
 
-### 20.4. Cross-tenant benchmark
+### 20.4. Cross-Tenant Benchmarks
 
-Một dashboard benchmark hiển thị median performance của nhiều tenants có thể tiết lộ dữ liệu của tenant khác nếu ít tenants hoặc biết các kết quả riêng. Phải review **unit bảo vệ là tenant hay user**, group counts, release conditions, consent/contract/cross-purpose sharing trong bối cảnh. Không tự cho rằng chỉ có median nên share được.
+A benchmark showing median performance across tenants can disclose another tenant's numbers when few tenants exist or peers are known. Review **whether the protected unit is tenant or user**, cohort sizes, release conditions, and consent/contract/cross-purpose terms. Never assume "it's just a median" makes sharing safe.
 
-### 20.5. Cache và materialized views phải scope đúng
+### 20.5. Properly Scope Caches and Materialized Views
 
-Cache key cần gồm `product/version/tenant/recipient/release_policy` hoặc một thiết kế tương đương để không trả result của người khác. Một `region_group` trùng tên giữa tenants không có nghĩa kết quả được dùng chung.
+Cache keys should include `product/version/tenant/recipient/release_policy` or equivalent isolation so tenants never read another's results. Shared `region_group` labels across tenants do not allow sharing aggregates.
 
-### 20.6. Error responses và metadata cũng có thể leak
+### 20.6. Error Responses and Metadata Can Leak Too
 
-Một query bị deny có thể trả `group size 1 is below threshold`, vô tình tiết lộ count. Chọn **safe policy error code** mà không cung cấp raw count nếu người nhận không được biết. Không đưa hidden cell values vào client rồi ẩn bằng CSS.
+A denied query returning `group size 1 is below threshold` inadvertently leaks the count. Return **safe policy error codes** hiding raw counts whenever recipients lack clearance. Never transmit hidden cell values to clients just to conceal them with CSS.
 
-## 21. Analytics API: filter allowlist và query budget
+## 21. Analytics APIs: Filter Allowlists and Query Budgets
 
-### 21.1. Không nhận arbitrary SQL từ dashboard client
+### 21.1. Never Accept Arbitrary SQL From Dashboard Clients
 
-Một API như `POST /analytics/query` với free-form SQL có thể cho người dùng kết hợp filters tùy ý đến mức mỗi group chỉ một người hoặc query toàn nguồn. Với consumer thông thường, ưu tiên **approved query templates** và filter dimensions allowlist.
+An endpoint like `POST /analytics/query` taking free-form SQL lets users stack filters until cohorts shrink to one person or dump source tables. For general consumers, enforce **approved query templates** and dimension filter allowlists.
 
-### 21.2. Request/response mẫu
+### 21.2. Sample Request/Response
 
 ```json
 {
@@ -1074,9 +1074,9 @@ Response:
 }
 ```
 
-Số liệu **giả lập**. Response thực phải áp release policy; không coi `110` là đủ điều kiện công bố cho mọi mục đích mà không đánh giá group unit, overlaps và context.
+Numbers are **simulated**. Production responses must enforce release policies; never assume `110` clears publication for all purposes without reviewing units, overlaps, and context.
 
-### 21.3. Query decision pipeline
+### 21.3. Query Decision Pipeline
 
 ```mermaid
 flowchart TD
@@ -1092,181 +1092,181 @@ flowchart TD
     I --> J
 ```
 
-### 21.4. Dynamic filters cần review như API quyền
+### 21.4. Dynamic Filters Require Authorization-Level Review
 
-Thêm `street`, `exact_age`, `device_id` hoặc `customer_ref` vào API filters là **thay đổi mức độ chi tiết và khả năng suy luận**, không chỉ tính năng frontend. Cần business/security/privacy review, tests và versioned contracts trước rollout.
+Exposing `street`, `exact_age`, `device_id`, or `customer_ref` in API filters changes **granularity and inference risk**, not merely frontend UI options. Require business/security/privacy review, tests, and versioned contracts before rollout.
 
-### 21.5. Pagination, sort và total count
+### 21.5. Pagination, Sorting, and Total Counts
 
-Một API có thể che count trong row nhưng vẫn trả `totalRows=1`, sắp xếp theo hidden metric hoặc cho export unfiltered CSV. Phải áp cùng release policy cho **metadata, sort options, facets, drilldown, tooltip, downloads và thumbnails**.
+An API might mask row counts while returning `totalRows=1`, sorting by hidden metrics, or allowing unfiltered CSV exports. Enforce consistent release policies across **metadata, sort options, facets, drilldowns, tooltips, downloads, and thumbnails**.
 
-### 21.6. Quota/rate limit ở mức phù hợp
+### 21.6. Appropriate Quotas and Rate Limits
 
-Có thể hạn số queries và window sizes theo actor/tenant/product, nhưng privacy accounting cần **logic tổng thể** cho dữ liệu liên quan. Rate limits là control phụ, không thay evaluation của query overlaps hoặc formal DP budget nếu sử dụng DP.
+Bound query counts and window sizes by actor/tenant/product, while recognizing privacy accounting needs **global cross-query awareness**. Rate limits support defense in depth without replacing overlap evaluations or formal DP accounting.
 
-## 22. BI dashboards, exports và visualization pitfalls
+## 22. BI Dashboards, Exports, and Visualization Pitfalls
 
-### 22.1. Visualization vẫn chứa giá trị dữ liệu
+### 22.1. Visualizations Still Transmit Data Values
 
-Biểu đồ đường/bar/heatmap, tooltip và downloadable CSV là những cách khác nhau để phát cùng aggregate. “Chỉ hiển thị chart” không thay release policy nếu số liệu có thể đọc từ tooltip, browser network request hoặc export.
+Line/bar charts, heatmaps, hover tooltips, and CSV downloads simply render the same underlying aggregates. "Showing only a chart" does not bypass release policies when numbers appear in tooltips, browser network payloads, or exports.
 
-### 22.2. Drill-down có thể phá độ thô
+### 22.2. Drill-Downs Can Destroy Coarseness
 
-Dashboard cấp tỉnh có thể an toàn hơn, nhưng drill-down từ tỉnh→quận→đường→giờ có thể tạo group of one. Cần **drill-down floor và policy per view**, không chỉ initial default chart.
+A province-level dashboard may look safe, yet drilling province -> district -> street -> hour creates groups of one. Enforce **minimum drill-down floors and per-view policies**, not only on the initial landing chart.
 
-### 22.3. Small-cell suppression và cross-filter
+### 22.3. Small-Cell Suppression and Cross-Filters
 
-Nếu một cell suppressed nhưng người dùng chọn filter khác để suy ra nó, chính sách chưa hoàn thiện. Test cần cho **all, exclude-one, adjacent periods, overlapping categories, total vs subgroup**.
+If a cell is suppressed yet users combine cross-filters to solve for it, the policy fails. Test **all, exclude-one, adjacent periods, overlapping categories, and total vs. subgroup** views.
 
-### 22.4. Dashboard sharing và snapshots
+### 22.4. Dashboard Sharing and Snapshots
 
-Khi báo cáo được export PDF, screenshot hoặc file spreadsheet, dữ liệu có thể đi khỏi quyền BI portal. Cần recipient classification, watermark/metadata nếu phù hợp, retention và revocation limitations. Thu hồi dashboard permission không tự xóa file đã tải.
+Exporting PDFs, screenshots, or spreadsheets carries data outside BI portal permissions. Apply recipient classification, watermarks/metadata where suitable, retention, and explicit revocation limits—revoking portal access does not delete downloaded files.
 
-### 22.5. Synthetic demonstration
+### 22.5. Synthetic Demonstrations
 
-Nếu đào tạo nội bộ, dùng synthetic aggregated datasets; không đưa dataset customer thật vào slide/test screenshot chỉ để minh họa. Các nhóm giả phải được ghi rõ là synthetic, tránh nhầm với số liệu production.
+Use synthetic aggregated datasets for internal training or slides; never paste real customer datasets into presentation screenshots. Clearly mark synthetic groups to avoid confusion with real metrics.
 
-### 22.6. KPI status, freshness và suppression semantics
+### 22.6. KPI Status, Freshness, and Suppression Semantics
 
-Một ô có thể ở trạng thái `AVAILABLE`, `SUPPRESSED`, `NOT_READY`, `NOT_APPLICABLE` hoặc `ERROR`. Không biểu diễn tất cả thành 0; điều này vừa sai phân tích vừa có thể làm người xem suy luận qua pattern lỗi.
+Cells can be `AVAILABLE`, `SUPPRESSED`, `NOT_READY`, `NOT_APPLICABLE`, or `ERROR`. Never flatten them to `0`, which breaks analysis and leaks via missing-pattern signals.
 
-## 23. Aggregation cho AI và ML feature engineering
+## 23. Aggregation for AI and ML Feature Engineering
 
-### 23.1. Feature aggregates có thể rất cá nhân
+### 23.1. Feature Aggregates Can Be Highly Personal
 
-Ví dụ:
+Examples:
 
-- `orders_last_7_days_per_customer`.
-- `average_spend_by_device_last_30_days`.
-- `late_deliveries_per_driver`.
-- `support_tickets_last_90_days`.
-- `embedding_cluster_frequency`.
+- `orders_last_7_days_per_customer`
+- `average_spend_by_device_last_30_days`
+- `late_deliveries_per_driver`
+- `support_tickets_last_90_days`
+- `embedding_cluster_frequency`
 
-Dù có hàm `COUNT/AVG`, đây vẫn có thể là **per-subject/behavioral profiles**, không thể coi như tổng hợp công khai. Cần purpose, user-level protection, permissions, feature retention và impact assessment riêng.
+Despite using `COUNT`/`AVG`, these act as **per-subject behavioral profiles**, never public aggregates. They require dedicated purpose, user-level protection, permissions, feature retention, and impact assessments.
 
-### 23.2. Phân biệt population aggregates và subject aggregates
+### 23.2. Population Aggregates vs. Subject Aggregates
 
-| Loại | Grain | Rủi ro |
-|---|---|---|
+| Category | Grain | Risk |
+| --- | --- | --- |
 | Weekly regional KPI | Region/week | Small-cell/linkability |
-| Customer rolling 30-day count | Customer/window | Profiling, subject access |
+| Customer rolling 30-day count | Customer/window | Profiling, subject access rights |
 | Device anomaly rate | Device/window | Linkability, sensitive telemetry |
-| Merchant benchmark | Merchant/population | Cross-tenant competitor data |
+| Merchant benchmark | Merchant/population | Cross-tenant competitor disclosure |
 | Training dataset histograms | Grouped feature bins | Membership/attribute inference |
 | Model monitoring distributions | Cohort/time | Small groups, drift explanations |
-| LLM usage volume by team | Team/time | Có thể suy ra individual activity |
-| Embedding aggregate/centroid | Semantic cohort | Membership, inversion/association risk tùy mô hình |
+| Team LLM usage volume | Team/time | Can infer individual activity |
+| Embedding aggregates/centroids | Semantic cohort | Membership/inversion/association risks depending on model |
 
-### 23.3. Feature store là data asset mới
+### 23.3. Feature Stores Are New Data Assets
 
-Online/offline feature stores có thể lưu:
+Online and offline feature stores retain:
 
 - Subject/entity keys.
 - Rolling window state.
 - Historical feature values.
 - Backfill tables.
-- Labels và training features.
-- Dataset versions, lineage.
-- Cache/replicas và exports.
+- Labels and training features.
+- Dataset versions and lineage.
+- Caches, replicas, and exports.
 
-Cần classification **theo khả năng liên kết subject**, IAM per feature group/entity, TTL, correction/deletion propagation và controls chống cross-purpose reuse.
+Classify features **by subject linkability**, enforce per-feature-group/entity IAM, TTLs, correction/deletion propagation, and cross-purpose reuse guards.
 
-### 23.4. Aggregate để train AI không tự cho phép giữ source vô hạn
+### 23.4. Training AI on Aggregates Does Not Authorize Indefinite Raw Retention
 
-Một model chỉ cần average/count có thể train bằng precomputed aggregate trong một số trường hợp, giảm raw data exposure. Nhưng nếu training cần event-level features, phải review purpose, minimization, retention và model artifact implications. **Aggregation không hợp thức hóa mọi AI training use case**.
+Models needing averages/counts can sometimes train on precomputed aggregates, shrinking raw exposure. When event-level features are needed, review purpose, minimization, retention, and model artifact risks. **Aggregation does not legitimize every AI training task.**
 
-### 23.5. Model memorization và privacy
+### 23.5. Model Memorization and Privacy
 
-Ngay cả khi đầu vào được aggregate, các cohorts nhỏ hoặc rare features có thể mang thông tin nhận diện. Model output có thể làm lộ membership hoặc thuộc tính tùy training/design. Không tuyên bố “train trên aggregates” đồng nghĩa model không thể leak; cần privacy/security evaluation riêng.
+Even with aggregated inputs, tiny cohorts or rare feature patterns carry identifying signal. Model outputs can disclose membership or attributes depending on training and design. Never claim "trained on aggregates" equals zero leakage; evaluate model privacy separately.
 
-### 23.6. Aggregation và LLM prompts
+### 23.6. Aggregation and LLM Prompts
 
-Nếu LLM tạo management summary từ KPI, nên gửi **approved aggregate projection** thay vì raw transaction logs/customer contacts. Output vẫn cần classification và kiểm soát câu hỏi drill-down. Không gửi một bảng có small cells rồi yêu cầu LLM “che tên”; model không phải privacy release gate đáng tin nếu prompt đã chứa dữ liệu vượt phạm vi.
+When an LLM generates executive KPI summaries, send **approved aggregate projections** rather than raw transaction logs or contacts. Classify outputs and restrict interactive drill-down queries. Never feed small-cell tables to an LLM with instructions to "hide names"—the model is not a reliable privacy release gate once out-of-scope data enters its prompt.
 
-### 23.7. Differential privacy trong ML
+### 23.7. Differential Privacy in ML
 
-DP-SGD và DP aggregates là những kỹ thuật khác nhau; chúng có thể có formal guarantee theo assumptions phù hợp, nhưng **ngân sách, unit, implementation và utility tradeoffs** phải được thiết kế/kiểm chứng. Không gắn nhãn DP chỉ vì model có noise hoặc dropout.
+DP-SGD and DP aggregates are distinct methods capable of formal guarantees under validated assumptions, yet **budgets, units, implementations, and utility trade-offs** require engineering and verification. Never label a model DP solely because it uses noise or dropout.
 
-## 24. Data lineage, correction, deletion và retention
+## 24. Data Lineage, Correction, Deletion, and Retention
 
-### 24.1. Aggregate là dữ liệu được tạo thêm
+### 24.1. Aggregates Are Derived Data Assets
 
-Vòng đời có thể là:
+Typical lifecycle:
 
 ```text
 raw source created
- → permitted processing
- → restricted intermediate state
- → aggregate produced
- → output privacy review
- → recipients/readers
- → source correction or deletion
- → aggregate recompute/release update
- → retention expiry/copy cleanup
+ -> permitted processing
+ -> restricted intermediate state
+ -> aggregate produced
+ -> output privacy review
+ -> recipients/readers
+ -> source correction or deletion
+ -> aggregate recompute/release update
+ -> retention expiry/copy cleanup
 ```
 
-Mỗi bước có asset/owner/permission riêng. Không dùng “aggregate đã tạo” làm lý do giữ mọi intermediate raw data vô hạn.
+Each stage has its own asset, owner, and permissions. Never use "we produced an aggregate" to justify storing intermediate raw data forever.
 
-### 24.2. Correction ở nguồn ảnh hưởng aggregate
+### 24.2. Source Corrections Affect Aggregates
 
-Ví dụ shipment trước tính trễ nhưng corrected promised_at cho thấy đúng hạn. KPI phải cập nhật theo semantic version và affected window. Một stream có thể emit retraction, một batch có thể recompute partition; cần idempotency và verification.
+If a shipment initially flagged late has its `promised_at` corrected to on-time, update KPIs for the affected semantic version and window. Streams emit retractions while batches recompute partitions; both demand idempotency and verification.
 
-### 24.3. Deletion request không luôn có cùng tác động lên mọi aggregate
+### 24.3. Deletion Requests Affect Different Aggregates Differently
 
-- Raw per-user feature có thể cần xóa/correction theo scope.
-- Aggregate có thể liên kết lại subject hoặc group hiếm có thể cần recompute/withdraw.
-- Aggregate đủ điều kiện giữ theo mục đích riêng sau assessment có thể có lifecycle khác.
-- Model đã train cần đánh giá riêng, không tự “forget” khi xóa source row.
-- Backup/exports đã phát hành cần quản trị riêng.
+- Raw per-user features may require scoped deletion or correction.
+- Aggregates still linkable to subjects or rare groups may require recomputation or withdrawal.
+- Aggregates legitimately retained for separate purposes post-assessment follow distinct lifecycles.
+- Trained models require separate assessment; deleting a source row does not make weights "forget."
+- Issued backups and exports need separate governance.
 
-Không có một lệnh `DELETE FROM weekly_stats WHERE customer_id=...` nếu output không chứa customer_id; phải dựa **lineage, contribution state hoặc recomputation strategy** phù hợp.
+You cannot simply execute `DELETE FROM weekly_stats WHERE customer_id=...` when outputs contain no `customer_id`; rely on **lineage, contribution state, or recomputation strategies**.
 
-### 24.4. Risk của deletion ledger và contribution map
+### 24.4. Risks of Deletion Ledgers and Contribution Maps
 
-Để sửa aggregate sau khi xóa subject, pipeline có thể giữ mapping subject→contributed partitions. Mapping này **có khả năng nhận diện**; cần IAM, purpose, retention và pseudonymization safeguards. Không đưa map vào released KPI dataset.
+To recompute aggregates after subject deletion, pipelines may track `subject -> contributed partitions` mappings. These mappings are **identifying assets** requiring IAM, purpose limits, retention, and pseudonymization—never include them in released KPI datasets.
 
-### 24.5. Retention trigger
+### 24.5. Retention Triggers
 
-Raw shipment data có thể hết purpose sau completed delivery; aggregate KPI có thể giữ lâu hơn theo approved analytics purpose. Điều đó **không tự cho phép** giữ contact/raw shipment state để tính lại mãi. Nên thiết kế minimal sufficient statistics, delayed backfill windows và bounded history.
+Raw shipment records may finish their operational purpose post-delivery while KPIs persist longer under approved analytics purposes. That **does not permit** retaining raw contacts or full records indefinitely for perpetual recomputation. Design minimal sufficient statistics, bounded backfill windows, and finite histories.
 
-### 24.6. Backups, restore và dữ liệu được xóa
+### 24.6. Backups, Restores, and Deleted Data
 
-Một snapshot của aggregate store hoặc stream state có thể hồi sinh output/per-subject feature đã bị xóa. DR restore cần **reconcile correction/deletion/release policy versions** trước khi mở dashboard/feature service. Không chỉ backup source DB mà quên downstream copies.
+Restoring an aggregate store or stream state snapshot can resurrect deleted outputs or per-subject features. DR restores must **reconcile corrections, deletions, and release policy versions** prior to reopening dashboards or feature services. Backups downstream matter just as much as source DB backups.
 
-### 24.7. Data product deprecation
+### 24.7. Deprecating Data Products
 
-Khi dashboard/KPI không còn được sử dụng, phải xem hủy schedule, quyền, materialized tables, caches, exports, backup retention và vendor copies. Không giữ aggregate store vô hạn chỉ vì “nó không chứa tên”.
+When a dashboard or KPI retires, decommission schedules, access grants, materialized tables, caches, exports, backup holds, and vendor copies. Never leave aggregate stores running forever just because "they have no names."
 
-## 25. Security và privacy controls ở từng lớp
+## 25. Layered Security and Privacy Controls
 
-### 25.1. Bốn câu hỏi của release policy
+### 25.1. Four Questions for Release Policies
 
-Một hệ thống cần tách biệt:
+Systems should separate:
 
-1. **Có được tính toán không?** Actor/pipeline có purpose và quyền truy cập dữ liệu nguồn?
-2. **Có được giữ intermediate state không?** Cần những subject refs, bucket state, logs và lưu bao lâu?
-3. **Có được công bố output này không?** Dimensions, size, overlap, classification và người nhận phù hợp?
-4. **Có được export/query lặp không?** API filters, BI download, vendor recipients và composition risk?
+1. **May we compute it?** Do the actor and pipeline hold purpose and permission over the source?
+2. **May we retain intermediate state?** Which subject refs, bucket states, and logs are needed, and for how long?
+3. **May we release this output?** Are dimensions, sizes, overlaps, classification, and recipients appropriate?
+4. **May users export or repeatedly query?** What about API filters, BI downloads, vendors, and composition risk?
 
-Một câu trả lời “được SELECT ở DB” không đồng nghĩa “được đưa aggregate ra public”.
+Having `SELECT` on a DB never implies clearance to publish aggregates publicly.
 
-### 25.2. Least privilege với nguồn và đích
+### 25.2. Least Privilege Across Sources and Sinks
 
-- Ingest service chỉ đọc **approved fields/rows/assets**.
-- Batch worker chỉ ghi vào approved staging và aggregate store.
-- Release service có quyền đọc **approved aggregate**, không tự có quyền SELECT raw PII.
-- BI viewer chỉ đọc sản phẩm và dimensions được phân quyền.
-- AI feature service có scope purpose riêng, tránh tự cấp quyền dùng toàn bộ BI dataset để profile users.
-- Data owner và privacy reviewer phê duyệt release; technical operator không tự bypass.
-- Export/backup/DR được quản trị theo data classification và recipient.
+- Ingestion services read only **approved fields, rows, and assets**.
+- Batch workers write strictly to approved staging and aggregate stores.
+- Release services read **approved aggregates** without direct raw PII `SELECT`.
+- BI viewers read authorized products and dimensions only.
+- AI feature services run under scoped purposes rather than broad BI permissions to profile users.
+- Data owners and privacy reviewers approve releases; technical operators cannot unilaterally bypass gates.
+- Exports, backups, and DR obey data classifications and recipient scopes.
 
-### 25.3. Security boundary không thể thay bằng WHERE ở frontend
+### 25.3. Frontend `WHERE` Cannot Replace Security Boundaries
 
-Một filter `WHERE tenant_ref = :trustedTenant` cần dùng giá trị từ authenticated context, và data access layer phải enforce quyền. Nếu UI gửi `tenant_ref` và backend tin, attacker có thể sửa request hoặc gọi API trực tiếp. Đối với warehouse service accounts có quyền global, cần **policy và approved views/query templates** riêng.
+`WHERE tenant_ref = :trustedTenant` must bind from an authenticated backend context and be enforced at data access. Trusting client-supplied `tenant_ref` fails against direct API tampering. Warehouse service accounts with global roles require **policies and approved views/templates**.
 
-### 25.4. Cấm dynamic SQL từ user input
+### 25.4. Forbid Dynamic SQL From User Input
 
-Không nối raw user input làm tên bảng/cột/`GROUP BY`/`ORDER BY`. Parameterized queries bảo vệ **giá trị**, nhưng tên cột và expressions thường cần **mapping allowlist**:
+Never concatenate raw user input into table/column names, `GROUP BY`, or `ORDER BY`. Parameterized queries guard **values**, whereas column names and expressions require **allowlist mappings**:
 
 ```text
 allowedDimensions = {
@@ -1282,25 +1282,25 @@ if requested granularity violates release policy:
     reject/suppress before execute/export
 ```
 
-Đây là pseudocode. Thực tế dùng query builder có kiểm soát, SQL identifier allowlist và database permissions, không lắp raw SQL string từ request.
+This is pseudocode. Real code uses constrained query builders, SQL identifier allowlists, and DB permissions—never raw string assembly.
 
-### 25.5. Dashboard viewer không tự được đọc source raw
+### 25.5. Dashboard Viewers Must Not Read Raw Sources Indirectly
 
-Một API BI có thể chạy query bằng service account, nhưng không vì vậy cho user truyền query arbitrary. Role của service phải được cấu hình chặt với approved materialized views, data products hoặc policy checks; quyền service và user phải được liên kết trong audit.
+BI APIs running under service accounts must not pass through arbitrary user queries. Scope service roles tightly to approved materialized views, data products, or policy gates, linking end-user and service identities in audit trails.
 
-### 25.6. Aggregation state chứa key phải có TTL
+### 25.6. Aggregation State Containing Keys Needs TTLs
 
-Một stream state lưu `customer_ref` để bounding contributions/COUNT DISTINCT cần classification và retention riêng. Kết quả dashboard không có ID không làm state store vô hại.
+Stream state storing `customer_ref` for bounding contributions or `COUNT DISTINCT` needs dedicated classification and retention. An ID-free dashboard output does not make its state store harmless.
 
-### 25.7. Thay đổi schema là thay đổi data flow
+### 25.7. Schema Changes Alter Data Flows
 
-Khi thêm `exact_age`, `postal_code`, `device_id` hoặc `medical_category` vào source, không cho `SELECT *` tự copy vào warehouse, cũng không mở dimension mới do generic query framework. Phải có change review, policy version và regression tests.
+Adding `exact_age`, `postal_code`, `device_id`, or `medical_category` at the source must not trigger `SELECT *` copying into warehouses or auto-exposure in generic query UIs. Require change reviews, policy updates, and regression tests.
 
-## 26. Spring Boot: API trả aggregate có phân quyền
+## 26. Spring Boot: Role-Authorized Aggregate API
 
-Ví dụ này là **pseudocode gần Java/Spring Boot 3**, nhằm minh họa boundary; các lớp `TenantResolver`, `MetricRegistry`, `ReleasePolicy`, `SafeAggregateRepository` và types là **abstractions phải được định nghĩa/kiểm thử riêng**. Không giả định copy-paste chạy ngay trên dự án bất kỳ.
+This example is **illustrative pseudocode close to Java/Spring Boot 3** demonstrating boundaries; classes like `TenantResolver`, `MetricRegistry`, `ReleasePolicy`, and `SafeAggregateRepository` are **abstractions requiring real implementation and testing**, not copy-paste production code.
 
-### 26.1. Contract request không chứa SQL tùy ý
+### 26.1. Request Contract Excluding Arbitrary SQL
 
 ```java
 public enum AggregationPeriod {
@@ -1316,9 +1316,9 @@ public record ShippingKpiQuery(
 }
 ```
 
-Không có `sqlQuery`, `groupByExpression`, `tenantRef` hay `includeRawRows` do client tự chọn. Nếu client được chọn region, server phải kiểm tra đó là vùng/nhóm được duyệt và size window phù hợp.
+Omit client-chosen `sqlQuery`, `groupByExpression`, `tenantRef`, or `includeRawRows`. When clients select regions, the server verifies approved groups and valid window bounds.
 
-### 26.2. Controller nhận actor từ Spring Security
+### 26.2. Controller Resolving Actor From Spring Security
 
 ```java
 @RestController
@@ -1335,7 +1335,7 @@ final class ShippingKpiController {
             @Valid @RequestBody ShippingKpiQuery query,
             Authentication authentication) {
 
-        // TrustedPrincipalResolver phải dùng thông tin đã xác thực.
+        // TrustedPrincipalResolver must use authenticated context.
         VerifiedAnalyticsActor actor =
             trustedPrincipalResolver.resolve(authentication);
 
@@ -1345,9 +1345,9 @@ final class ShippingKpiController {
 }
 ```
 
-`KpiReleaseView` nên là projection gồm status, approved metric rows, schema/policy version, freshness; không trả raw source rows hoặc hidden suppressed counts.
+`KpiReleaseView` projects status, approved metric rows, schema/policy versions, and freshness—never raw source rows or hidden suppressed counts.
 
-### 26.3. Service áp đủ gate
+### 26.3. Service Enforcing Every Gate
 
 ```java
 public KpiReleaseView getOnTimeKpi(
@@ -1363,13 +1363,13 @@ public KpiReleaseView getOnTimeKpi(
     ApprovedMetricRequest approved =
         metricRegistry.validateDimensionsPeriodAndScope(query, scope);
 
-    // Repository chỉ query approved aggregate/source projection,
-    // và thực thi tenant/purpose restrictions.
+    // Repository queries only approved aggregate/source projections,
+    // enforcing tenant/purpose restrictions.
     AggregateComputation candidate =
         aggregateRepository.computeOrLoad(approved, scope);
 
-    // Cổng release đánh giá small cells, overlaps, query budget,
-    // output classifications; không tự dùng count >= k là đủ.
+    // Release gate assesses small cells, overlaps, query budget,
+    // and output classifications; never rely on count >= k alone.
     ReleaseDecision decision =
         releasePolicy.evaluate(candidate, approved, scope);
 
@@ -1385,9 +1385,9 @@ public KpiReleaseView getOnTimeKpi(
 }
 ```
 
-Code cần bảo đảm **không serialize candidate chứa suppressed values vào response** nếu decision không cho phép. Audit chỉ chứa references và status, không log raw cohort keys hoặc subject IDs.
+Ensure **candidates holding suppressed numbers never serialize into responses** when disallowed. Audit records store references and status codes without raw cohort keys or subject IDs.
 
-### 26.4. DTO output có status rõ
+### 26.4. Output DTO With Explicit Status
 
 ```java
 public enum ReleaseStatus {
@@ -1407,9 +1407,9 @@ public record KpiCellView(
 ) {}
 ```
 
-Khi `SUPPRESSED`, không cho các fields nhạy cảm còn giá trị số; dùng `null` có semantics rõ, không `0`. Nếu một count được phê duyệt nhưng rate cần chặn, policy phải có quyết định theo **từng measure**, không chỉ cả cell.
+Under `SUPPRESSED`, numeric fields must hold clear `null` semantics, never `0` or suppressed numbers. Where counts are allowed yet rates must be withheld, apply policy **per measure**, not only per entire cell.
 
-### 26.5. Repository và row-level isolation
+### 26.5. Repository and Row-Level Isolation
 
 ```sql
 SELECT
@@ -1426,23 +1426,23 @@ GROUP BY week_start, region_group
 ORDER BY week_start, region_group;
 ```
 
-Phải cung cấp type-binding và query planning phù hợp DB thực tế. `trusted_tenant_ref` và `approved_region_groups` do authorization/registry xác minh. Không lấy `region_group=ANY("*")` nghĩa xem mọi dữ liệu nếu actor chỉ được phép một vùng.
+Bind types properly for the target DB. Authorization and registries supply `trusted_tenant_ref` and `approved_region_groups`. Never expand `region_group=ANY("*")` across regions an actor cannot read.
 
-### 26.6. Khi API trả dữ liệu noisy/DP
+### 26.6. When APIs Return Noisy/DP Results
 
-Một DP release cần privacy accountant, approved mechanism và semantics riêng. Không tự gọi `ThreadLocalRandom.current().nextGaussian()` rồi ghi `DP_PROTECTED`. Service có thể tích hợp **vetted DP library/service** và log budget usage metadata, không log privacy unit IDs.
+DP releases need a privacy accountant, vetted mechanism, and explicit semantics. Never invoke `ThreadLocalRandom.current().nextGaussian()` and mark outputs `DP_PROTECTED`. Integrate **vetted DP libraries/services** and log budget usage metadata without logging privacy unit IDs.
 
-### 26.7. Error handling
+### 26.7. Error Handling
 
-Khi user yêu cầu dimension không hợp lệ hoặc một nhóm suppressed, trả **bounded error/status** thay vì số lượng raw rows hoặc SQL exception. Không log full SQL query chứa subject filter và không trả query plans/schema secrets trong response.
+On invalid dimensions or suppressed groups, return **bounded errors/statuses** rather than raw row counts or SQL exceptions. Never log full SQL queries containing subject filters or leak query plans/schema secrets.
 
-### 26.8. Authorization test không phải SQL-only test
+### 26.8. Authorization Testing Goes Beyond SQL Units
 
-Cần kiểm thử từ HTTP actor → scope resolver → repository → release gate → response/CSV export. Một unit test repository có WHERE tenant không chứng minh dashboard không rò qua cached response hoặc metadata.
+Test end-to-end from HTTP actor -> scope resolver -> repository -> release gate -> response/CSV export. A repository unit test containing `WHERE tenant_ref` does not prove dashboards are safe from cache leaks or metadata exposure.
 
-## 27. Audit, monitoring và cost/quality observability
+## 27. Auditing, Monitoring, and Cost/Quality Observability
 
-### 27.1. Audit event tối thiểu
+### 27.1. Minimum Audit Event
 
 ```json
 {
@@ -1460,48 +1460,48 @@ Cần kiểm thử từ HTTP actor → scope resolver → repository → release
 }
 ```
 
-Các values giả lập. Không ghi raw customer list, phone, hidden cell counts hoặc full query chứa identifiers vào audit. Bản thân `actor_ref` và `tenant_scope_ref` có thể liên kết người/tổ chức, cần classification, retention và IAM.
+Values are simulated. Never write customer lists, phone numbers, hidden cell counts, or full queries with identifiers into audit events. `actor_ref` and `tenant_scope_ref` themselves can link individuals/organizations and need classification, retention, and IAM.
 
-### 27.2. Metrics đáng theo dõi
+### 27.2. Metrics Worth Tracking
 
-| Metric | Ý nghĩa | Cảnh báo |
-|---|---|---|
-| `aggregation_jobs_total` | Job thành công/thất bại | Không dùng record ID làm label |
-| `aggregation_input_rows_processed` | Khối lượng xử lý | Không coi rows nhiều là KPI tốt |
-| `source_freshness_lag` | Delay ingest/correction | Không tự coi zero khi missing |
-| `duplicate_event_rejections` | Dedupe coverage | Cần business key semantics |
-| `dimension_cardinality_drift` | Grouping keys mở rộng | Có thể tạo small cells mới |
-| `small_cell_suppressions` | Ô bị chặn theo policy | Không công bố hidden counts |
-| `release_denials_by_reason` | Query bị từ chối | Không tự quy là malicious |
-| `privacy_budget_usage` | Accounting theo DP policy | Tránh gắn subject IDs vào labels |
-| `output_recomputations` | Correction/backfill activity | Số thay đổi có thể lộ nếu quá chi tiết |
-| `tenant_scope_violations` | Unauthorized attempts | Cần context và anti-enumeration |
-| `aggregate_retention_gaps` | Outputs/staging chưa có policy | Không tự giữ vô hạn |
-| `stale_data_products` | KPI quá lâu không refresh | Tách missing/zero/suppressed |
-| `unclassified_derived_assets` | Feature/summary mới chưa review | Không auto label PUBLIC |
-| `export_activity` | Downloads/sends theo class | Audit recipient và purpose |
-| `replay_resurrection_findings` | Data đã xóa xuất hiện lại | Restore reconciliation |
+| Metric | Meaning | Caution |
+| --- | --- | --- |
+| `aggregation_jobs_total` | Job successes/failures | Never use record IDs as labels |
+| `aggregation_input_rows_processed` | Processed volume | More rows does not mean better KPI |
+| `source_freshness_lag` | Ingest/correction delay | Do not show zero when missing |
+| `duplicate_event_rejections` | Dedup coverage | Needs business key semantics |
+| `dimension_cardinality_drift` | Grouping keys expanding | Can introduce new small cells |
+| `small_cell_suppressions` | Cells withheld by policy | Never expose hidden counts |
+| `release_denials_by_reason` | Denied queries | Do not assume all denials are malicious |
+| `privacy_budget_usage` | Accounting per DP policy | Keep subject IDs out of labels |
+| `output_recomputations` | Correction/backfill runs | Overly granular counts can leak changes |
+| `tenant_scope_violations` | Unauthorized attempts | Provide context and anti-enumeration |
+| `aggregate_retention_gaps` | Outputs/staging missing policy | Never retain indefinitely |
+| `stale_data_products` | KPIs long overdue for refresh | Separate missing/zero/suppressed |
+| `unclassified_derived_assets` | New summaries/features unreviewed | Never default to PUBLIC |
+| `export_activity` | Downloads/sends by class | Audit recipients and purposes |
+| `replay_resurrection_findings` | Deleted data reappearing | Trigger restore reconciliation |
 
-### 27.3. Metric labels không được chứa identifiers
+### 27.3. Metric Labels Must Not Contain Identifiers
 
-Không nên:
+Avoid:
 
 ```text
 kpi_query_total{customer_email="synthetic@example.test",phone="0000000000"} 1
 ```
 
-Nên dùng bounded dimensions:
+Use bounded dimensions:
 
 ```text
 kpi_query_total{metric="delivery_on_time",result="suppressed"} 1
 aggregation_job_total{pipeline="shipping_weekly",result="success"} 1
 ```
 
-Không log raw SQL, user-submitted filter values hoặc suppression hidden counts để “debug” khi mục đích telemetry không yêu cầu.
+Never log raw SQL, client filter strings, or suppressed hidden counts for "debugging" outside telemetry scope.
 
-### 27.4. Data quality và privacy độc lập
+### 27.4. Separate Data Quality From Privacy Reports
 
-Một báo cáo cần hiển thị:
+Report dimensions independently:
 
 ```text
 Business correctness: PASS/FAIL/UNVERIFIED
@@ -1512,66 +1512,66 @@ Retention/copies: PASS/FAIL/UNVERIFIED
 Version/owner/review: documented
 ```
 
-Không ghép tất cả thành `quality=PASS` chỉ vì totals tính đúng.
+Never roll everything into `quality=PASS` simply because totals sum accurately.
 
-### 27.5. Monitoring cũng có thể gây timing leakage
+### 27.5. Monitoring Can Also Cause Timing Leakage
 
-Một dashboard `small_cell_suppressions_total{region=rare_area}` theo phút có thể tiết lộ có giao dịch mới dù bảng KPI bị suppression. Vì vậy hệ telemetry **không nên công bố cùng những nhóm chi tiết mà release policy đã chặn**.
+A minute-by-minute telemetry counter `small_cell_suppressions_total{region=rare_area}` can reveal new transactions even when KPI cells are suppressed. Telemetry **must not break down by granular groups withheld by release policies**.
 
-### 27.6. Cost optimization không hợp thức hóa thu thừa
+### 27.6. Cost Optimization Does Not Justify Overcollection
 
-Một hệ tính aggregate bằng cách lưu raw full data “cho tiện backfill” có thể tối ưu tốc độ nhưng làm tăng rủi ro. So sánh tổng chi phí cùng **storage exposure, access blast radius và deletion complexity**, không chỉ query cost.
+Keeping full raw tables "for easy backfills" may lower compute costs while raising exposure. Weigh storage savings alongside **data exposure, blast radius, and deletion complexity**, not query spend alone.
 
-## 28. Threat modeling và risk register cho aggregation
+## 28. Threat Modeling and Risk Register for Aggregation
 
-### 28.1. Các kịch bản theo trust boundary
+### 28.1. Scenarios by Trust Boundary
 
-| ID | Kịch bản rủi ro | Điểm yếu | Control cần chứng minh |
-|---|---|---|---|
-| **AG-01** | Bảng aggregate có customer ID | Grain gần raw | Purpose/grain review |
-| **AG-02** | Client thêm `groupBy=phone` | Dynamic dimension | Dimension allowlist |
-| **AG-03** | Query trả nhóm size 1 | Không có privacy release check | Small-cell/coarsening/review |
-| **AG-04** | Ô suppressed suy ra từ total | Complementary inference | Multi-table suppression policy |
-| **AG-05** | “All except X” lộ đóng góp X | Ad hoc filter space | Query restriction/composition review |
-| **AG-06** | Chênh lệch giữa releases lộ giao dịch | High-frequency update | Cadence/delay/DP assessment |
-| **AG-07** | Chia số nhóm cho person-level rows | Tenant/subject isolation bypass | Auth trước aggregation |
-| **AG-08** | Service role được SELECT global raw | Overprivileged job | Approved source projection/IAM |
-| **AG-09** | Cross-tenant cache collision | Cache key thiếu scope | Scope-aware cache + tests |
-| **AG-10** | Hidden counts còn trong API JSON | UI-only suppression | Server-side output filtering |
-| **AG-11** | Tooltip/export vượt policy | Fragmented release controls | Uniform release gate |
-| **AG-12** | Count distinct theo ngày được cộng theo tuần | Non-additive KPI | Semantic/correctness tests |
-| **AG-13** | Join fan-out nhân revenue | Grain sai | Pre-aggregation/unique keys |
-| **AG-14** | Event duplicate làm tăng count | At-least-once delivery | Versioned dedup |
-| **AG-15** | Late event gắn sai tuần | Processing time thay event time | Event-time windows/watermark |
-| **AG-16** | Source correction không cập nhật output | Stale materialized view | Recompute/retraction |
-| **AG-17** | Suppressed được biểu diễn thành zero | Semantic leak/sai KPI | Distinct status enum |
-| **AG-18** | Result 1 người có outlier MAX | Measure sensitivity | Output restriction/clipping |
-| **AG-19** | COUNT đủ k nhưng tất cả có giá trị nhạy cảm | Homogeneity risk | Attribute disclosure review |
-| **AG-20** | Người xem có auxiliary dataset | Cross-data linkage | Recipient-aware assessment |
-| **AG-21** | COUNT DISTINCT state lưu email raw | Intermediate overcollection | Opaque keys/TTL/IAM |
-| **AG-22** | Warehouse SELECT * tự có field mới | Schema drift | Field allowlist/change review |
-| **AG-23** | Streaming changelog giữ subject IDs | Copy inventory gap | State/changelog lifecycle |
-| **AG-24** | Một người đóng góp nhiều rows vào DP | Sai sensitivity | User-level bounding |
-| **AG-25** | DP API hỏi lặp và noise độc lập | Budget/composition gap | Privacy accountant/release cache |
-| **AG-26** | DP epsilon được chọn tùy tiện | Không đánh giá tradeoff | Contextual privacy review |
-| **AG-27** | Secure aggregation bị coi là anonymous | Output inference | Output privacy analysis |
-| **AG-28** | Synthetic test data bị trộn production | Test data governance | Environment/source isolation |
-| **AG-29** | AI feature per-customer coi public | Profile classification sai | Feature-level IAM/purpose |
-| **AG-30** | LLM summary lặp hidden cell | Privacy gate đặt sau LLM | Review input/output trước model |
-| **AG-31** | Restored warehouse hồi sinh output đã xóa | Missing deletion ledger | Restore reconciliation |
-| **AG-32** | BI CSV tải rồi được forward | Recipient lifecycle thiếu | Export governance |
-| **AG-33** | Error message trả raw cohort size | Metadata leakage | Safe rejection semantics |
-| **AG-34** | Metrics labels gắn group chi tiết | Telemetry inference | Low-cardinality aggregate metrics |
-| **AG-35** | Aggregated KPI thiếu owner/retention | Zombie data products | Registry/cleanup |
-| **AG-36** | Threshold áp mỗi report nhưng không qua reports | Differencing cross-releases | Global release inventory |
-| **AG-37** | Một tenant viewer truy vấn benchmark đối thủ | Cross-tenant disclosure | Benchmark release policy |
-| **AG-38** | Raw events từ vendor bị dùng ngoài purpose | Unauthorized re-use | Purpose/recipient review |
-| **AG-39** | Access revoke nhưng export đã tải | Copy persistence | Recipient inventory/deletion |
-| **AG-40** | Query optimizer/explain logs chứa PII filters | Secondary log copy | Safe diagnostics/audit |
+| ID | Risk scenario | Weakness | Control to verify |
+| --- | --- | --- | --- |
+| **AG-01** | Aggregate table carries `customer_id` | Near-raw grain | Purpose/grain review |
+| **AG-02** | Client supplies `groupBy=phone` | Dynamic dimension | Dimension allowlist |
+| **AG-03** | Query returns size-1 cohort | Missing privacy release gate | Small-cell/coarsening/review |
+| **AG-04** | Suppressed cell solved from total | Complementary inference | Multi-table suppression policy |
+| **AG-05** | "All except X" exposes X's contribution | Arbitrary filter space | Query restrictions/composition review |
+| **AG-06** | Deltas between updates leak transactions | High-frequency refresh | Cadence/delay/DP assessment |
+| **AG-07** | Grouping leaks person-level counts | Tenant/subject isolation bypass | Authorize prior to aggregation |
+| **AG-08** | Service role selects global raw DB | Overprivileged job | Approved projection/IAM |
+| **AG-09** | Cross-tenant cache collision | Unscoped cache key | Scope-aware caching + tests |
+| **AG-10** | Hidden counts remain in API JSON | UI-only suppression | Server-side output filtering |
+| **AG-11** | Tooltips/exports bypass suppression | Fragmented release gates | Uniform release gate |
+| **AG-12** | Daily distinct counts summed to weekly | Non-additive KPI | Semantic/correctness tests |
+| **AG-13** | Join fan-out inflates revenue | Wrong grain | Pre-aggregation/unique keys |
+| **AG-14** | Duplicate events inflate counts | At-least-once delivery | Versioned deduplication |
+| **AG-15** | Late event lands in wrong week | Processing time instead of event time | Event-time windows/watermarks |
+| **AG-16** | Source corrections fail to update output | Stale materialized views | Recomputation/retractions |
+| **AG-17** | Suppressed shown as zero | Semantic leak/bad KPI | Distinct status enum |
+| **AG-18** | Single outlier dominates MAX | Measure sensitivity | Output restriction/clipping |
+| **AG-19** | Cohort meets k yet holds homogeneous sensitive values | Homogeneity risk | Attribute disclosure review |
+| **AG-20** | Viewer holds auxiliary dataset | Cross-data linkage | Recipient-aware assessment |
+| **AG-21** | `COUNT DISTINCT` state keeps raw emails | Intermediate overcollection | Opaque keys/TTL/IAM |
+| **AG-22** | Warehouse `SELECT *` absorbs new field | Schema drift | Field allowlist/change review |
+| **AG-23** | Stream changelog keeps subject IDs | Copy inventory gap | State/changelog lifecycle |
+| **AG-24** | One user contributes many rows to DP | Wrong sensitivity | User-level bounding |
+| **AG-25** | Repeated DP calls draw fresh noise | Budget/composition gap | Privacy accountant/release cache |
+| **AG-26** | Arbitrary DP epsilon chosen | Unassessed trade-offs | Contextual privacy review |
+| **AG-27** | Secure aggregation treated as anonymous | Output inference | Output privacy analysis |
+| **AG-28** | Synthetic tests mix with production | Weak test governance | Environment/source isolation |
+| **AG-29** | Per-customer AI feature marked public | Misclassified profile | Feature-level IAM/purpose |
+| **AG-30** | LLM summary echoes hidden cells | Gate placed after LLM | Check input/output before model |
+| **AG-31** | Restored warehouse resurrects deleted stats | Missing deletion ledger | Restore reconciliation |
+| **AG-32** | Downloaded BI CSV forwarded externally | Missing recipient lifecycle | Export governance |
+| **AG-33** | Error message prints raw cohort count | Metadata leakage | Safe rejection semantics |
+| **AG-34** | Metric labels include granular groups | Telemetry inference | Low-cardinality aggregate metrics |
+| **AG-35** | Aggregate KPI lacks owner/retention | Zombie data products | Registry/cleanup |
+| **AG-36** | Thresholds checked per report, not globally | Cross-release differencing | Global release inventory |
+| **AG-37** | Tenant viewer queries peer benchmarks | Cross-tenant disclosure | Benchmark release policy |
+| **AG-38** | Vendor events reused out of purpose | Unauthorized reuse | Purpose/recipient review |
+| **AG-39** | Access revoked yet downloaded CSV remains | Persistent copy | Recipient inventory/deletion |
+| **AG-40** | Query optimizer/explain logs store PII filters | Secondary log copy | Safe diagnostics/audit |
 
-Bảng trên là **risk scenarios mô phỏng** để thiết kế và kiểm thử, không phải kết luận có lỗi trong hệ thống cụ thể. Một finding thực cần evidence, likelihood/impact được đánh giá, owner và tình trạng remediation.
+This table lists **illustrative risk scenarios** for design and testing, not assertions of flaws in a specific live system. Real findings require verified evidence, likelihood/impact ratings, owners, and remediation status.
 
-### 28.2. Mẫu risk register
+### 28.2. Sample Risk Register Entry
 
 ```yaml
 risk_ref: AGG-TEST-RISK-005
@@ -1615,86 +1615,86 @@ review_triggers:
   - data_source_schema_change
 ```
 
-Một risk được ghi nhận không đồng nghĩa đã kiểm thử; chỉ chuyển sang `VERIFIED` khi có evidence từ test/data release đúng scope.
+Logging a risk does not mean it is tested; move to `VERIFIED` only with scoped test or release evidence.
 
-### 28.3. Phân nhóm rủi ro để ưu tiên
+### 28.3. Grouping Risks for Prioritization
 
-- **Direct disclosure:** output chứa direct IDs, tokens hoặc raw data.
-- **Statistical inference:** small-cell, group leakage, differencing.
-- **Authorization:** cross-tenant/actor/purpose.
+- **Direct disclosure:** outputs contain direct IDs, tokens, or raw values.
+- **Statistical inference:** small cells, group leakage, differencing.
+- **Authorization:** cross-tenant/actor/purpose violations.
 - **Accuracy:** wrong grain, duplication, late corrections.
-- **Lifecycle:** retention, backups, exports, deletion and replays.
-- **AI usage:** model feature reuse, profiling, training data exposure.
-- **Operations:** errors, telemetry, access drift.
+- **Lifecycle:** retention, backups, exports, deletion, and replays.
+- **AI usage:** feature reuse, profiling, training data exposure.
+- **Operations:** error paths, telemetry, access drift.
 
-Mỗi nhóm cần owner khác nhau. Không dùng một biện pháp duy nhất như “thêm k=10” để khắc phục tất cả.
+Each category needs its own owner. Never rely on a blanket fix like "set k=10" to cover everything.
 
-## 29. Case study: tỷ lệ giao đúng hạn theo tuần, có nguy cơ suy ngược
+## 29. Case Study: Weekly On-Time Delivery Rate With Inversion Risk
 
-### 29.1. Hệ thống giả định
+### 29.1. Hypothetical System
 
-Một nền tảng đa tenant phục vụ bán hàng và giao nhận gồm:
+A multi-tenant commerce and delivery platform comprises:
 
-- **Checkout/Orders Service:** nhận thông tin người mua và order.
-- **Shipping Service:** quản lý shipment, timestamps, trạng thái giao.
-- **Event Broker:** phát `ShipmentDelivered`, `ShipmentCorrected`, `ShipmentCancelled`.
-- **Data Ingest Worker:** làm sạch, lọc và deduplicate.
-- **Batch/Streaming Aggregator:** tạo KPI.
-- **Aggregate Store:** lưu số lượng theo tuần/vùng.
-- **BI Dashboard:** phân tích nội bộ và gửi một số báo cáo partner.
-- **ML Feature Store:** lưu một số features rolling windows.
-- **Log/APM/Archive/Backup:** các bản sao kỹ thuật.
-- **Deletion/Retention Registry:** xử lý correction/deletion/restore.
+- **Checkout/Orders Service:** captures buyer details and orders.
+- **Shipping Service:** manages shipments, timestamps, and delivery statuses.
+- **Event Broker:** emits `ShipmentDelivered`, `ShipmentCorrected`, `ShipmentCancelled`.
+- **Data Ingest Worker:** cleans, filters, and deduplicates.
+- **Batch/Streaming Aggregator:** computes KPIs.
+- **Aggregate Store:** stores weekly/regional counts.
+- **BI Dashboard:** internal analysis plus selected partner reports.
+- **ML Feature Store:** retains rolling-window features.
+- **Log/APM/Archive/Backup:** technical copies.
+- **Deletion/Retention Registry:** governs corrections, deletions, and restores.
 
-Mục tiêu nghiệp vụ: đo **tỷ lệ giao đúng hạn theo tuần** để cải thiện vận hành. Những số liệu, tên và mã ở đây đều **giả lập**, không phải công ty/khách hàng thật.
+Business goal: track **weekly on-time delivery rate** to improve operations. All names, metrics, and codes are **simulated**, representing no real company or customer.
 
-### 29.2. Thiết kế ban đầu có vấn đề
+### 29.2. Flawed Initial Design
 
-1. Team BI copy `SELECT * FROM orders JOIN customers JOIN shipments` sang warehouse.
-2. Mỗi customer có nhiều shipments; một shipment có nhiều attempts, dẫn đến double counting.
-3. Ngày giao được tính theo ingestion time thay vì event time.
-4. Không định nghĩa cancellations và missing promised_at.
-5. Dashboard cho lọc theo `street_name, exact_hour, customer_ref`.
-6. Nhóm nhỏ chỉ bị ẩn bằng CSS, JSON response vẫn có count.
-7. Dashboard cấp tổng và các nhóm đủ để trừ ra giá trị bị ẩn.
-8. API cho query “all except selected user/region”.
-9. Analyst có thể export toàn bộ underlying rows.
-10. Count distinct được cộng sai giữa tuần và ngày.
-11. Metric `AVG(on_time_percentage)` tính trung bình các vùng có quy mô khác nhau.
-12. Raw staging giữ recipient_phone và full_address không thời hạn.
-13. Feature store lưu per-customer counts rồi bị coi như aggregate public.
-14. Logs in raw filter expressions chứa identifiers.
-15. Khi xóa source contact, warehouse backups và feature store không được review.
+1. The BI team runs `SELECT * FROM orders JOIN customers JOIN shipments` into the warehouse.
+2. Customers have multiple shipments and shipments have multiple attempts, causing double counting.
+3. Delivery days use ingestion time instead of event time.
+4. Cancellations and missing `promised_at` lack definitions.
+5. Dashboards expose filters for `street_name`, `exact_hour`, and `customer_ref`.
+6. Small groups are hidden via CSS while JSON responses still carry raw counts.
+7. Dashboards publish totals and subgroups enabling subtraction to reveal hidden cells.
+8. APIs allow querying "all except selected user/region."
+9. Analysts can export all underlying rows.
+10. Daily distinct counts are summed carelessly into weekly totals.
+11. `AVG(on_time_percentage)` averages unequally sized regional percentages.
+12. Raw staging keeps `recipient_phone` and `full_address` indefinitely.
+13. Feature stores store per-customer counts and get treated as public aggregates.
+14. Logs print raw filter expressions containing identifiers.
+15. Deleting a source contact skips reviewing warehouse backups and feature stores.
 
-### 29.3. Bước 1: định nghĩa KPI đúng
+### 29.3. Step 1: Define the KPI Properly
 
-KPI = `on_time_deliveries / eligible_deliveries` theo quy định nghiệp vụ được duyệt. Cần làm rõ:
+KPI = `on_time_deliveries / eligible_deliveries` per approved business rules. Clarify:
 
-- Đơn vị là shipment hay order?
-- Khi nào một shipment được coi delivered?
-- Lần giao cuối hay lần giao thành công?
-- Mốc promised_at nào có hiệu lực?
-- Cancel/return có thuộc population không?
-- Trùng event được xử lý thế nào?
-- Sửa hẹn giờ sau giao có ảnh hưởng KPI không?
-- Week start/timezone?
-- Tenant và geographic region từ nguồn đáng tin?
+- Is the unit shipment or order?
+- When is a shipment considered delivered?
+- Final delivery or first successful attempt?
+- Which `promised_at` timestamp governs?
+- Are cancellations/returns inside the denominator?
+- How are duplicate events deduplicated?
+- Do post-delivery promise edits adjust historical KPIs?
+- What are week-start day and timezone?
+- Do tenant and geographic regions originate from trusted sources?
 
-Các câu hỏi là **định nghĩa nghiệp vụ**, không thể giải quyết chỉ bằng thêm `GROUP BY`.
+These are **business definitions** that `GROUP BY` alone cannot solve.
 
-### 29.4. Bước 2: giảm input fields
+### 29.4. Step 2: Minimize Input Fields
 
-Ingest chỉ dùng:
+Ingestion pulls strictly:
 
 - Verified tenant scope.
-- Opaque shipment key phục vụ dedup tại restricted state.
-- Event type/version/time, promised_at.
-- Approved region grouping.
-- Source correction marker.
+- Opaque shipment key for deduplication inside restricted state.
+- Event type/version/timestamp and `promised_at`.
+- Approved regional grouping.
+- Source correction markers.
 
-Không copy phone, email, full address, driver notes hoặc payment fields sang KPI pipeline. Intermediate dedup keys được bảo vệ và có retention ngắn/hợp lý với correction window.
+Do not copy phones, emails, full addresses, driver notes, or payment fields into the KPI pipeline. Guard intermediate dedup keys under tight retention bounded to correction windows.
 
-### 29.5. Bước 3: thiết kế output có privacy release gate
+### 29.5. Step 3: Design Output With a Privacy Release Gate
 
 ```mermaid
 flowchart TD
@@ -1712,32 +1712,32 @@ flowchart TD
     K --> G
 ```
 
-### 29.6. Bước 4: thử bảng nhỏ
+### 29.6. Step 4: Test Small Tables
 
-Giả sử:
+Suppose:
 
 | Region group | Eligible | On time | Rate |
-|---|---:|---:|---:|
+| --- | ---: | ---: | ---: |
 | A | 10 | 9 | 90% |
 | B | 100 | 50 | 50% |
 | C | 1 | 1 | 100% |
-| Total | 111 | 60 | 54,05% |
+| Total | 111 | 60 | 54.05% |
 
-Với C chỉ có một shipment, policy có thể suppress C. Nhưng nếu công bố A, B và total, ai cũng tính được C=1 và on_time=1. Cần **complementary suppression, thay cách chia region hoặc hạn report total/subgroup**. Bảng này minh họa kỹ thuật; không có k phổ quát.
+With C holding one shipment, policy suppresses C. Yet publishing A, B, and Total lets anyone solve `C=1` and `on_time=1`. Apply **complementary suppression, re-bucket regions, or limit total/subgroup combinations**. These figures are illustrative; no universal `k` exists.
 
-### 29.7. Bước 5: kiểm soát các phiên bản công bố
+### 29.7. Step 5: Control Released Versions Over Time
 
-Nếu report tuần trước Total=110 rồi tuần này điều chỉnh thành 111 do một shipment late, có thể lộ thay đổi của một người ở vùng hiếm. Phải xem **publish cadence, historical versions, public access và batch corrections**. Không coi mỗi snapshot report độc lập.
+If last week's published Total=110 rises this week to 111 due to one late shipment, an observer may learn about that single person in a rare group. Inspect **publish cadence, historical snapshots, public exposure, and batch corrections** together rather than treating each snapshot in isolation.
 
-### 29.8. Bước 6: ngăn cross-tenant access
+### 29.8. Step 6: Block Cross-Tenant Access
 
-Query source và aggregate phải scoped tới tenant theo authenticated context. Partner chỉ có thể nhận projections theo purpose/contract. Nếu một benchmark multi-tenant được duyệt, nó cần review riêng về **tenant-level disclosure**, không tự reuse report mỗi tenant.
+Source and aggregate queries scope to the authenticated tenant. Partners access only contract- and purpose-approved projections. Any multi-tenant benchmark requires separate review of **tenant-level disclosure** rather than reusing per-tenant reports.
 
-### 29.9. Bước 7: quản trị AI features
+### 29.9. Step 7: Govern AI Features
 
-Nếu ML service cần `customer_shipping_frequency_30d`, nó là per-customer feature nhạy cảm hơn weekly regional KPI. Tách data product, policy, retention, IAM và deletion; không mở quyền dùng source warehouse cho mọi AI experiment.
+If ML needs `customer_shipping_frequency_30d`, it is a per-customer feature far more sensitive than weekly regional KPIs. Isolate its data product, policy, retention, IAM, and deletion workflow rather than granting blanket warehouse access for AI experiments.
 
-### 29.10. Bước 8: hậu kiểm và evidence
+### 29.10. Step 8: Post-Checks and Evidence
 
 ```text
 Scope:
@@ -1773,125 +1773,125 @@ Limitations:
   Testing scope/versions and unsupported targets are disclosed
 ```
 
-### 29.11. Kết quả mong đợi
+### 29.11. Expected Outcomes
 
-Một pipeline tốt không chỉ “chạy nhanh và ra biểu đồ đẹp” mà **đo đúng KPI, không chia sẻ raw contact, không vượt tenant/purpose và không tiết lộ nhóm nhỏ qua các truy vấn kết hợp**. Tính hữu ích của aggregate và quyền riêng tư phải được đánh giá cùng nhau.
+A sound pipeline does more than "run fast and render pretty charts"—it **measures KPIs accurately, keeps raw contacts out, stays within tenant/purpose boundaries, and prevents small-group leaks across combined queries**. Aggregate utility and privacy protection must be evaluated together.
 
-## 30. Ma trận kiểm thử Aggregation
+## 30. Aggregation Test Matrix
 
-Bộ test cần **ít nhất hai chiều đánh giá**: độ chính xác nghiệp vụ và mức độ bảo vệ dữ liệu. Mỗi test ghi **input giả lập, source/target scope, schema/policy version, actor, kết quả kỳ vọng và evidence**. Tất cả fixtures phải là synthetic, không dựa dữ liệu khách hàng thật.
+Tests must evaluate **at least two dimensions**: business accuracy and data protection. Record **synthetic inputs, source/target scope, schema/policy version, actor, expected outcome, and evidence**. Use synthetic fixtures exclusively, never real customer records.
 
-### 30.1. Tính đúng của SQL, grain, dimensions và measures
+### 30.1. Correctness of SQL, Grain, Dimensions, and Measures
 
-| Test ID | Tình huống | Kỳ vọng |
-|---|---|---|
-| **AGT-01** | 3 shipments, 1 duplicate delivered event | Count theo shipment, không đếm duplicate |
-| **AGT-02** | Một order có 2 shipments | KPI order/shipment đúng grain đã định |
-| **AGT-03** | Một shipment có nhiều delivery attempts | Không cộng nhiều lần nếu định nghĩa final delivery |
-| **AGT-04** | `COUNT(*)` và `COUNT(column)` với null | Đúng semantics, không tự ép null=0 |
-| **AGT-05** | `COUNT(DISTINCT user)` theo ngày rồi cộng tuần | Test phát hiện double counting user |
-| **AGT-06** | Hai vùng 10/100 với rates 90%/50% | Combined rate theo ratio-of-sums |
-| **AGT-07** | Denominator bằng zero | Rate là null/status có ý nghĩa, không Infinity |
-| **AGT-08** | Missing promised_at | Exclusion/quality status theo contract |
-| **AGT-09** | Cancelling shipment sau delivered | Recompute theo business rule |
-| **AGT-10** | Corrected event version | Không giữ KPI cũ vô hạn |
-| **AGT-11** | Event out-of-order | Versioning/watermark xử lý |
-| **AGT-12** | Late event sau đóng cửa sổ | Recompute/retraction hoặc outcome đã duyệt |
-| **AGT-13** | Two timezones around midnight | Business week đúng timezone |
-| **AGT-14** | Daylight saving ở vùng có DST | Event-time bucketing đúng region policy |
-| **AGT-15** | NULL region hoặc unknown category | Không tạo nhóm có leak, quality flag |
-| **AGT-16** | JOIN order/items/attempts fan-out | SUM/count không nhân nhiều lần |
-| **AGT-17** | Currency units khác nhau | Không SUM các đơn vị khác semantically |
-| **AGT-18** | Negative amount/refund/outlier | Measure definition đúng và review |
-| **AGT-19** | Median/P95 được merge qua groups | Không lấy average of percentiles |
-| **AGT-20** | Approx distinct sketch | Accuracy/error semantics được kiểm chứng |
+| Test ID | Scenario | Expected outcome |
+| --- | --- | --- |
+| **AGT-01** | 3 shipments, 1 duplicate delivered event | Count per shipment, skipping duplicate |
+| **AGT-02** | One order with 2 shipments | Order/shipment KPI matches defined grain |
+| **AGT-03** | One shipment with multiple attempts | Counted once under final-delivery definition |
+| **AGT-04** | `COUNT(*)` and `COUNT(column)` with nulls | Proper semantics; never silently force null=0 |
+| **AGT-05** | Daily `COUNT(DISTINCT user)` summed across a week | Test catches double-counted users |
+| **AGT-06** | Regions sized 10 and 100 at 90% and 50% | Combined rate equals ratio of sums |
+| **AGT-07** | Zero denominator | Rate returns meaningful null/status, never Infinity |
+| **AGT-08** | Missing `promised_at` | Excluded/flagged per quality contract |
+| **AGT-09** | Shipment cancelled post-delivery | Recomputed per business rule |
+| **AGT-10** | Corrected event version | Old KPI not retained indefinitely |
+| **AGT-11** | Out-of-order events | Handled by versioning/watermarks |
+| **AGT-12** | Late event past window close | Recomputed/retracted or handled per policy |
+| **AGT-13** | Cross-midnight across two timezones | Business week aligns to configured timezone |
+| **AGT-14** | Daylight saving shift in DST region | Event-time bucketing obeys region policy |
+| **AGT-15** | NULL region or unknown category | No leaky grouping; quality flag raised |
+| **AGT-16** | Order/items/attempts JOIN fan-out | SUM/counts not inflated |
+| **AGT-17** | Mixed currency units | Never sum semantically different currencies |
+| **AGT-18** | Negative amount/refund/outlier | Measure rules behave accurately and undergo review |
+| **AGT-19** | Merging Median/P95 across groups | Never averages percentiles |
+| **AGT-20** | Approx distinct sketch | Verified accuracy/error bounds |
 
-### 30.2. Tenant, authorization, purpose và API controls
+### 30.2. Tenant, Authorization, Purpose, and API Controls
 
-| Test ID | Tình huống | Kỳ vọng |
-|---|---|---|
-| **AGT-21** | Tenant A query data B bằng request param | Deny; tenant scope từ authenticated context |
-| **AGT-22** | Service account có warehouse global SELECT | Query product vẫn enforce purpose/tenant |
-| **AGT-23** | Actor thiếu quyền đọc KPI | Không tính/không release kết quả |
-| **AGT-24** | Cross-tenant cache key collision | Không trả result tenant B cho A |
-| **AGT-25** | Client gửi `groupBy=customer_email` | Reject dimension ngoài allowlist |
-| **AGT-26** | Client gửi raw SQL fragment | Reject, không parse động |
-| **AGT-27** | Filter theo street/exact minute | Không vượt approved granularity |
-| **AGT-28** | Filter theo subject khác | Không tạo per-subject drilldown ngoài quyền |
-| **AGT-29** | Developer có quyền BI nhưng không raw DB | Không export underlying rows |
-| **AGT-30** | Public report dùng query của internal analyst | Release policy theo recipient khác nhau |
-| **AGT-31** | API trả suppressed count trong JSON | Không gửi giá trị ẩn |
-| **AGT-32** | Tooltip/CSV export bỏ qua suppression | Cùng policy với API |
-| **AGT-33** | Pagination metadata tiết lộ group size | Không có hidden totals |
-| **AGT-34** | Error message chứa raw cohort count | Safe decision code |
-| **AGT-35** | Partner query benchmark cross tenants | Review tenant-level disclosure |
-| **AGT-36** | Client thay `purpose_ref` trong body | Server verify purpose, không tin client |
-| **AGT-37** | View/SQL function bypass RLS | Security/effective authorization test |
-| **AGT-38** | Connection pool giữ stale tenant context | Không leak giữa requests |
-| **AGT-39** | Data product schema thêm sensitive column | Không tự mở ingest/output |
-| **AGT-40** | Old client dùng metric version đã bị thu hồi | Authorization/version policy áp đúng |
+| Test ID | Scenario | Expected outcome |
+| --- | --- | --- |
+| **AGT-21** | Tenant A passes Tenant B in request param | Denied; tenant bound from authenticated context |
+| **AGT-22** | Service account holds global warehouse `SELECT` | Product query still enforces purpose/tenant |
+| **AGT-23** | Actor lacks KPI read permission | Neither computed nor released |
+| **AGT-24** | Cross-tenant cache key collision | Tenant B result never served to A |
+| **AGT-25** | Client sends `groupBy=customer_email` | Rejected outside allowlist |
+| **AGT-26** | Client sends raw SQL fragment | Rejected without dynamic parsing |
+| **AGT-27** | Filtering by street or exact minute | Blocked beyond approved granularity |
+| **AGT-28** | Filtering by another subject | Blocks unauthorized per-subject drilldown |
+| **AGT-29** | BI developer lacks raw DB rights | Cannot export underlying rows |
+| **AGT-30** | Public report reuses internal analyst query | Enforces stricter recipient release policy |
+| **AGT-31** | API returns suppressed count in JSON | Suppressed values stripped server-side |
+| **AGT-32** | Tooltip/CSV export bypasses suppression | Enforces identical API policy |
+| **AGT-33** | Pagination metadata leaks cohort size | Hidden totals stripped |
+| **AGT-34** | Error message exposes raw cohort count | Returns safe decision code |
+| **AGT-35** | Partner queries cross-tenant benchmarks | Tenant-level disclosure reviewed |
+| **AGT-36** | Client alters `purpose_ref` in body | Server validates purpose independently |
+| **AGT-37** | View/SQL function bypasses RLS | Caught by effective authorization tests |
+| **AGT-38** | Connection pool keeps stale tenant context | Zero leakage across pooled requests |
+| **AGT-39** | Source schema adds sensitive column | Auto-ingest/output blocked |
+| **AGT-40** | Old client calls revoked metric version | Enforces version/authorization policy |
 
-### 30.3. Small-cell, differencing, composition và DP
+### 30.3. Small Cells, Differencing, Composition, and DP
 
-| Test ID | Tình huống | Kỳ vọng |
-|---|---|---|
-| **AGT-41** | Một group có đúng 1 subject | Suppress/coarsen theo approved policy |
-| **AGT-42** | Group lớn nhưng chỉ 1 người có giá trị lớn | Measure sensitivity review, không dựa count đơn |
-| **AGT-43** | Ô nhỏ C suppressed nhưng A+B+Total có thể trừ ra C | Complementary suppression/release review |
-| **AGT-44** | Query `ALL` và `ALL EXCEPT X` | Differencing path bị đánh giá/giới hạn |
-| **AGT-45** | Adjacent time windows overlap | Không suy ra sự kiện một người từ hiệu |
-| **AGT-46** | Người xem biết auxiliary data về nhóm | Recipient/context assessment |
-| **AGT-47** | Một cohort có homogenous sensitive attribute | k threshold không được coi đủ |
-| **AGT-48** | Thay thứ tự các dimensions | Không bypass cell-size policy |
-| **AGT-49** | Suppressed cell hiển thị 0 | Test fail; status phải riêng |
-| **AGT-50** | Suppressed values còn trong downloaded PDF | Không leak qua export |
-| **AGT-51** | Repeated queries noise độc lập | Privacy accounting/release policy áp |
-| **AGT-52** | Một user đóng góp 100 events | Correct user-level contribution bounding nếu chọn DP |
-| **AGT-53** | DP clip numerical value ngoài range | Documented clipping và sensitivity |
-| **AGT-54** | DP epsilon/delta thiếu approval | Không tự cho public release |
-| **AGT-55** | DP accountant hết budget | Deny/defer query theo policy |
-| **AGT-56** | Multiple products cùng protected population | Cross-product composition được review |
-| **AGT-57** | Noisy count âm | Post-processing/semantics được định nghĩa |
-| **AGT-58** | Rounding/noise thường được gắn nhãn formal DP | Test label/governance không chấp nhận |
-| **AGT-59** | Secure aggregation output count=1 | Output disclosure vẫn được review |
-| **AGT-60** | Query budget reset bằng client account mới | Governance/threat model phát hiện rủi ro |
+| Test ID | Scenario | Expected outcome |
+| --- | --- | --- |
+| **AGT-41** | Cohort contains exactly 1 subject | Suppressed/coarsened per policy |
+| **AGT-42** | Large group dominated by 1 big outlier | Measure sensitivity reviewed beyond count |
+| **AGT-43** | Cell C suppressed yet A+B+Total solves C | Caught by complementary suppression/review |
+| **AGT-44** | `ALL` and `ALL EXCEPT X` queries | Differencing path assessed/blocked |
+| **AGT-45** | Overlapping adjacent time windows | One person's event unrecoverable via subtraction |
+| **AGT-46** | Recipient holds group auxiliary data | Assessed by recipient/context |
+| **AGT-47** | Cohort holds homogeneous sensitive values | `k` threshold deemed insufficient |
+| **AGT-48** | Reordering query dimensions | Does not bypass cell-size policy |
+| **AGT-49** | Suppressed cell rendered as `0` | Test fails; explicit status required |
+| **AGT-50** | Suppressed values present in exported PDF | Zero export leakage |
+| **AGT-51** | Repeated queries inject fresh independent noise | Enforces privacy accounting/release cache |
+| **AGT-52** | One user contributes 100 events | Proper user-level contribution bounding if DP used |
+| **AGT-53** | DP clips out-of-range numeric values | Documented clipping and sensitivity |
+| **AGT-54** | DP epsilon/delta lack approval | Public release withheld |
+| **AGT-55** | DP accountant hits zero budget | Queries denied/deferred per policy |
+| **AGT-56** | Multiple products share protected subjects | Cross-product composition reviewed |
+| **AGT-57** | Negative noisy count | Post-processing/semantics defined |
+| **AGT-58** | Simple rounding/noise labeled formal DP | Rejected by governance tests |
+| **AGT-59** | Secure aggregation yields `count=1` | Output disclosure still reviewed |
+| **AGT-60** | Attacker creates new account to reset budget | Threat model/governance flags gap |
 
-### 30.4. Pipeline, AI, lifecycle và operations
+### 30.4. Pipeline, AI, Lifecycle, and Operations
 
-| Test ID | Tình huống | Kỳ vọng |
-|---|---|---|
-| **AGT-61** | Ingest field `recipient_phone` không cần | Field allowlist không copy |
-| **AGT-62** | Streaming state giữ customer_ref | Restricted/TTL/classification đúng |
-| **AGT-63** | CDC before-image chứa raw PII | Không đi vào aggregate consumer ngoài scope |
-| **AGT-64** | DLQ có raw events | Lifecycle/IAM/minimization review |
-| **AGT-65** | Materialized KPI refresh bị lỗi | Không publish số 0 giả, có freshness status |
-| **AGT-66** | Source events late/corrected | Recompute affected windows đúng |
-| **AGT-67** | Source deletion request | Feature/raw map xử lý theo scope |
-| **AGT-68** | Restore old aggregate backup | Reconcile correction/deletion/policy |
-| **AGT-69** | Feature store giữ per-customer count | Không phân loại như population aggregate public |
-| **AGT-70** | AI prompt nhận suppressed raw cohort table | Chặn trước model invocation |
-| **AGT-71** | LLM summary tiết lộ rare group qua câu chữ | Output review/don't rely on model |
-| **AGT-72** | Aggregation logs chứa raw SQL filter email | Metadata-only log |
-| **AGT-73** | Metrics labels chứa subject IDs | Low-cardinality allowlist |
-| **AGT-74** | Staging job bị lỗi để lại raw temp table | Cleanup/retention và owner |
-| **AGT-75** | Export share bị thu hồi | Downloaded copies vẫn được inventory |
-| **AGT-76** | Partner offboarding | Stop new releases, review historic copies |
-| **AGT-77** | Data product thiếu owner/retention | Governance finding, không auto-share |
-| **AGT-78** | New dimension làm tăng small-cell counts | Change review và regression |
-| **AGT-79** | Synthetic test có fake rare-group markers | E2E không leak qua response/tooltip/CSV/log |
-| **AGT-80** | Một sink/target không kiểm tra được | Status UNVERIFIED, không PASS toàn hệ |
+| Test ID | Scenario | Expected outcome |
+| --- | --- | --- |
+| **AGT-61** | Unused source field `recipient_phone` | Excluded by ingest field allowlist |
+| **AGT-62** | Stream state retains `customer_ref` | Restricted/TTL/classified properly |
+| **AGT-63** | CDC before-image carries raw PII | Does not leak into aggregate consumers |
+| **AGT-64** | DLQ retains raw events | Lifecycle/IAM/minimization reviewed |
+| **AGT-65** | Materialized KPI refresh fails | Emits freshness status rather than fake `0` |
+| **AGT-66** | Late/corrected source events | Recomputes affected windows accurately |
+| **AGT-67** | Source deletion request | Feature/raw maps processed per scope |
+| **AGT-68** | Restoring old aggregate backup | Corrections/deletions/policies reconciled |
+| **AGT-69** | Feature store keeps per-customer counts | Not misclassified as public population stats |
+| **AGT-70** | AI prompt receives suppressed cohort table | Blocked before model invocation |
+| **AGT-71** | LLM summary reveals rare cohort in prose | Output reviewed; model not relied upon as gate |
+| **AGT-72** | Aggregation logs store email SQL filters | Enforces metadata-only logs |
+| **AGT-73** | Metric labels contain subject IDs | Enforces low-cardinality allowlists |
+| **AGT-74** | Failed staging job leaves raw temp table | Cleanup/retention and owner enforced |
+| **AGT-75** | Export share access revoked | Previously downloaded copies remain tracked |
+| **AGT-76** | Partner offboarding | Halts new releases, reconciles historical copies |
+| **AGT-77** | Data product lacks owner/retention | Governance finding raised; blocked from auto-sharing |
+| **AGT-78** | New dimension multiplies small cells | Change review and regression triggered |
+| **AGT-79** | Synthetic test inserts rare-group markers | End-to-end zero leak via JSON/tooltip/CSV/logs |
+| **AGT-80** | Uninspectable target/sink | Reported `UNVERIFIED`, never system-wide `PASS` |
 
-### 30.5. Phân biệt 5 nhóm test
+### 30.5. Five Testing Pillars
 
 - **Correctness:** Grain, dedup, nulls, weighted rates, late corrections.
-- **Security:** Object/tenant/purpose permissions, SQL input, cache and export.
-- **Privacy:** Small groups, overlaps, auxiliary datasets, suppression/DP.
+- **Security:** Object/tenant/purpose permissions, SQL input, caches, exports.
+- **Privacy:** Small groups, overlaps, auxiliary data, suppression/DP.
 - **Lifecycle:** Retention, deletion, raw staging, backups, vendor copies.
-- **Observability/operations:** Freshness, data quality, telemetry minimization, failure/recovery.
+- **Observability/operations:** Freshness, data quality, telemetry minimization, recovery.
 
-Một bộ test chỉ đếm đúng `SUM/COUNT` không đủ đánh giá Aggregation trong bối cảnh bảo vệ dữ liệu.
+Tests checking only `SUM`/`COUNT` totals fail to validate aggregation under data protection.
 
-### 30.6. Given/When/Then cho leakage
+### 30.6. Given/When/Then for Leakage
 
 ```text
 Given:
@@ -1911,7 +1911,7 @@ Then:
   Tests record policy version and approved recipient scope.
 ```
 
-### 30.7. Given/When/Then cho correctness
+### 30.7. Given/When/Then for Correctness
 
 ```text
 Given:
@@ -1929,46 +1929,46 @@ Then:
   the duplicate event contributes zero additional count
 ```
 
-### 30.8. Giới hạn kiểm thử
+### 30.8. Testing Limits
 
-Với privacy, không thể chỉ chứng minh “không có count=1” rồi kết luận không có inference. Ngoài tool-supported queries cần đánh giá **những reports cũ, snapshots, external auxiliary datasets và các recipient khác**. Nếu chưa thể quan sát vendor sinks hay toàn tập query combinations, ghi `UNVERIFIED` và residual risk.
+On privacy, verifying "zero `count=1` rows" does not rule out inference. Beyond automated queries, evaluate **historical reports, snapshots, external auxiliary datasets, and varied recipients**. Whenever vendor sinks or full query combinations go uninspected, record `UNVERIFIED` and residual risk.
 
-## 31. Bài thực hành: xây aggregate KPI có data minimization
+## 31. Hands-On Exercise: Building a Data-Minimized KPI Aggregate
 
-**Bối cảnh:** Một hệ thống Spring Boot với PostgreSQL, Kafka, batch/stream processing và BI dashboard muốn cung cấp tỷ lệ giao đúng hạn theo tuần, khu vực và kênh giao. Các bảng nguồn hiện chứa `shipment_ref`, `customer_ref`, phone, street, promised_at, delivered_at, status, event_version; stream có duplicate/retries; warehouse đang mirror raw rows; một đối tác muốn dùng dashboard benchmark giữa merchants.
+**Scenario:** A Spring Boot, PostgreSQL, Kafka, batch/stream processing, and BI dashboard system needs weekly on-time delivery rates by region and delivery channel. Source tables hold `shipment_ref`, `customer_ref`, phone, street, `promised_at`, `delivered_at`, status, `event_version`; the stream emits duplicates/retries; the warehouse mirrors raw rows; and a partner wants a cross-merchant benchmark dashboard.
 
-### 31.1. Yêu cầu bài tập
+### 31.1. Exercise Tasks
 
-1. Viết **purpose statement** cho KPI nội bộ và benchmark partner; giải thích vì sao đó có thể là hai release policies khác nhau.
-2. Xác định actor/recipient/tenant scopes và các source assets có quyền sử dụng.
-3. Lập **necessity matrix** cho mọi field, giải thích trường nào bị loại ngay khi ingest.
-4. Chọn grain `shipment` hay `order`, định nghĩa eligibility và mốc đúng hạn.
-5. Thiết kế dedup bằng business key/event version mà không đưa PII ra output.
-6. Viết SQL query theo tenant scope và group tuần/khu vực; nêu timezone semantics.
-7. Tính rate từ numerator/denominator, không average-of-averages.
-8. Xử lý duplicates, null promised_at, cancellations, late delivery và corrections.
-9. Thiết kế batch vs streaming pipeline; mô tả watermark và retraction.
-10. Định nghĩa restricted intermediate state và TTL.
-11. Vẽ data flow source→aggregation→privacy gate→API/dashboard→partner/AI.
-12. Thiết kế **data contract** cho output: dimensions/measures/quality/version/owner/retention.
-13. Chọn **độ chi tiết nhỏ nhất** đáp ứng decision (tuần/khu thay ngày/đường).
-14. Giải thích rủi ro small-cell của một merchant chỉ có một giao hàng ở một khu.
-15. Đề xuất suppression/coarsening; test complementary suppression với total.
-16. Thiết kế API filter allowlist và server-side authorization.
-17. Giải thích vì sao dashboard tooltip/CSV/export dùng cùng release policy.
-18. Định nghĩa khi nào cần review DP, privacy unit và ngân sách `ε`/`δ`, không chọn tham số vô căn cứ.
-19. Thiết kế output classification cho KPI nội bộ, partner benchmark và per-customer AI feature.
-20. Lập lineage/recompute strategy khi source event bị sửa hoặc subject deletion được yêu cầu.
-21. Thiết kế backup/restore reconciliation cho aggregate store và stream state.
-22. Thiết kế log/audit/metrics không chứa customer IDs, suppressed cells hoặc raw SQL filters.
-23. Viết ít nhất **20 synthetic tests** trong nhóm AGT-01..80.
-24. Chỉ ra owner, approved scopes, gaps và những controls còn chưa xác minh.
-25. Nêu thay đổi để **không đưa raw data** sang analytics ngay từ nguồn, thay vì chỉ che khi công bố.
+1. Write **purpose statements** for the internal KPI and partner benchmark; explain why they require separate release policies.
+2. Identify actor/recipient/tenant scopes and authorized source assets.
+3. Build a **necessity matrix** across all fields, noting which drop at ingestion.
+4. Choose `shipment` vs. `order` grain; define eligibility and on-time criteria.
+5. Design deduplication via business keys/`event_version` without leaking PII to outputs.
+6. Write a tenant-scoped SQL query grouping by week/region with clear timezone semantics.
+7. Compute rates via numerator/denominator rather than average-of-averages.
+8. Handle duplicates, null `promised_at`, cancellations, late deliveries, and corrections.
+9. Contrast batch vs. streaming designs; describe watermarks and retractions.
+10. Define restricted intermediate state and TTLs.
+11. Diagram source -> aggregation -> privacy gate -> API/dashboard -> partner/AI.
+12. Write an output **data contract** covering dimensions/measures/quality/version/owner/retention.
+13. Pick the **coarsest sufficient granularity** for decisions (week/region vs. day/street).
+14. Explain small-cell risks if one merchant has a single delivery in an area.
+15. Propose suppression/coarsening and test complementary suppression against totals.
+16. Design an API filter allowlist and server-side authorization.
+17. Explain why dashboard tooltips/CSVs/exports must obey the exact same release policy.
+18. State when DP review, privacy units, and `ε`/`δ` budgets apply—without inventing numbers arbitrarily.
+19. Classify outputs for internal KPI, partner benchmark, and per-customer AI features.
+20. Outline lineage/recomputation when source events change or deletion requests arrive.
+21. Design backup/restore reconciliation for aggregate stores and stream state.
+22. Design logs, audits, and metrics excluding customer IDs, suppressed cells, and raw SQL filters.
+23. Author at least **20 synthetic tests** drawn from AGT-01..80.
+24. List owners, approved scopes, gaps, and unverified controls.
+25. Specify changes to **stop raw ingestion at the source**, rather than merely masking at publication time.
 
-### 31.2. Gợi ý thiết kế cơ sở dữ liệu
+### 31.2. Suggested Database Schema
 
 ```sql
--- Minh họa. Chỉ những fields cần tính KPI.
+-- Illustrative: retains only fields needed for KPI computation.
 CREATE TABLE minimized_delivery_event (
     tenant_ref       text NOT NULL,
     shipment_ref     text NOT NULL,
@@ -1980,7 +1980,7 @@ CREATE TABLE minimized_delivery_event (
     delivery_status  text NOT NULL
 );
 
--- Materialized aggregate theo grain tenant-region-week.
+-- Materialized aggregate at tenant-region-week grain.
 CREATE TABLE weekly_delivery_kpi (
     tenant_ref             text NOT NULL,
     region_group           text NOT NULL,
@@ -1993,9 +1993,9 @@ CREATE TABLE weekly_delivery_kpi (
 );
 ```
 
-`shipment_ref` trong minimized event vẫn là **identifier** để dedup, được bảo vệ và có retention. Trong output KPI không chứa shipment/ref/customer/phone. Table model phải bổ sung constraints, auth, correction policy và indexes theo hệ thống thật. Không coi việc tự đặt tên `minimized` là bằng chứng data đã được giảm.
+`shipment_ref` inside `minimized_delivery_event` remains an **identifier** for deduplication requiring protection and finite retention. KPI outputs contain zero shipment/customer/phone refs. Real tables add constraints, auth, correction rules, and indexes. Merely naming a table `minimized` does not prove minimization occurred.
 
-### 31.3. Gợi ý query và release
+### 31.3. Suggested Query and Release Flow
 
 ```text
 1. Verify actor, tenant, metric purpose and allowed dimensions.
@@ -2012,25 +2012,25 @@ CREATE TABLE weekly_delivery_kpi (
 9. Track lineage, data version, retention and source correction.
 ```
 
-### 31.4. Câu hỏi phân tích
+### 31.4. Analytical Questions
 
-**Câu hỏi A:** Báo cáo có nhóm `eligible=1`; bạn ẩn ô đó, nhưng cho tải tổng tất cả vùng và số liệu từng vùng còn lại. Đã an toàn chưa?
+**Question A:** A report has a cohort `eligible=1`; you suppress that cell while letting users download the total across all regions and counts for every remaining region. Is it safe?
 
-**Trả lời định hướng:** Chưa chắc. Nếu các nhóm còn lại và tổng cho phép trừ để suy ra ô bị ẩn, cần complementary suppression hoặc thay cấp độ tổng hợp/release set.
+**Guided Answer:** Not necessarily. If remaining cohorts and the total allow solving for the suppressed cell by subtraction, apply complementary suppression or adjust aggregation levels/release sets.
 
-**Câu hỏi B:** Một feature tên `count_orders_last_30_days` có phải là dữ liệu đã ẩn danh vì chỉ là số không?
+**Question B:** Is a feature named `count_orders_last_30_days` anonymous simply because it is a number?
 
-**Trả lời định hướng:** Không nếu feature gắn với `customer_ref` hoặc device và phục vụ quyết định về người đó. Nó có thể là profiling/behavioral data, cần purpose, IAM, retention và subject-level lifecycle.
+**Guided Answer:** No, if linked to a `customer_ref` or device and used in decisions affecting that person. It acts as behavioral/profiling data requiring purpose, IAM, retention, and subject-level lifecycle controls.
 
-**Câu hỏi C:** Cùng một user đóng góp 50 orders; thêm Laplace noise theo sensitivity 1 có đạt user-level DP không?
+**Question C:** If one user contributes 50 orders, does adding Laplace noise calibrated to sensitivity 1 achieve user-level DP?
 
-**Trả lời định hướng:** Chưa. Cần xác định user-level adjacency và bound số contributions/sensitivity theo cá nhân, cộng với DP mechanism/accounting phù hợp.
+**Guided Answer:** No. You need user-level adjacency and per-person contribution bounds/sensitivity alongside vetted DP mechanisms and accounting.
 
-**Câu hỏi D:** Có thể tính KPI rồi xóa raw events ngay không?
+**Question D:** Can we compute KPIs and immediately delete raw events?
 
-**Trả lời định hướng:** Có thể ở một số use case nếu không còn nghĩa vụ/purpose và có kế hoạch correction/dedup/quality. Nhưng cần biết late events, dispute/retention, ledger và backups; không có quy tắc xóa ngay giống nhau cho mọi nguồn.
+**Guided Answer:** Sometimes in specific cases lacking other obligations once dedup, quality, and correction plans exist. Account for late events, disputes/retention, ledgers, and backups; no universal immediate-delete rule fits every source.
 
-### 31.5. Mẫu review output
+### 31.5. Sample Review Output
 
 ```text
 Product:
@@ -2076,175 +2076,168 @@ Conclusion:
   Scope-limited test evidence; no universal anonymization claim
 ```
 
-## 32. Thực hành vận hành: checklist review một yêu cầu thay đổi
+## 32. Operational Practice: Change Review Checklist
 
-### 32.1. Thêm dimension mới
+### 32.1. Adding a New Dimension
 
-Một product manager muốn thêm `street_name` vào dashboard. Trước khi triển khai:
+A product manager requests adding `street_name` to a dashboard. Before building:
 
-- Xác định mục đích quyết định có thực sự cần street-level?
-- Xem classification và linkability.
-- Ước lượng số groups, đặc biệt nhóm 1–vài người.
-- Xem khả năng kết hợp với tuần, kênh, sản phẩm và filters khác.
-- Kiểm tra quyền user/tenant có được thấy chi tiết?
-- Kiểm tra complementary inference qua totals và view cũ.
-- Xem query quota/DP budget nếu có.
-- Chọn coarser area thay vì street nếu đủ.
-- Cập nhật contract/version/tests/retention.
-- Không bật bằng config flag trực tiếp trong production nếu chưa review.
+- Verify whether business decisions genuinely require street-level precision.
+- Evaluate classification and linkability.
+- Estimate group counts, particularly 1-to-few-person groups.
+- Assess interactions with week, channel, product, and other filters.
+- Check whether actors/tenants are cleared to view such detail.
+- Check complementary inference against totals and legacy views.
+- Evaluate query quotas or DP budget consumption if applicable.
+- Prefer coarser areas over streets whenever sufficient.
+- Update contracts, versions, tests, and retention.
+- Never toggle it straight in production via feature flags without review.
 
-### 32.2. Đổi cadence từ tuần sang thời gian thực
+### 32.2. Switching Cadence From Weekly to Real-Time
 
-Một dashboard muốn cập nhật mỗi phút:
+A dashboard requests minute-by-minute updates:
 
-- Xác định decision có cần real-time không.
-- Test differencing giữa các mốc liên tiếp.
-- Kiểm tra release khi chỉ có một event mới.
-- Kiểm tra out-of-order/late events và corrections.
-- Xem truy cập public/partner và snapshots.
-- Giới hạn export và query patterns.
-- Cập nhật release policy và evidence, không reuse kết luận an toàn của weekly report.
+- Confirm whether decisions truly require real-time updates.
+- Test differencing across consecutive refresh ticks.
+- Check releases when only a single new event arrives.
+- Verify out-of-order/late events and corrections.
+- Review public/partner exposure and snapshots.
+- Restrict exports and ad-hoc query patterns.
+- Update release policies and evidence rather than reusing weekly safety conclusions.
 
-### 32.3. Chuyển aggregate sang AI assistant
+### 32.3. Exposing Aggregates to an AI Assistant
 
-Một AI assistant được cấp công cụ `get_kpi`:
+An AI assistant receives a `get_kpi` tool:
 
-- API tool phải enforce quyền của actor thật, không dùng privileged backend vượt scope.
-- Chỉ trả approved aggregates, không raw source rows.
-- Không để prompt injection điều khiển `GROUP BY` hoặc raw SQL.
-- Thông tin bị suppressed phải **không có trong tool result**.
-- Output summary không được suy luận/quảng bá điều chưa được xác minh.
-- Audit tool calls bằng safe metadata, có purpose và retention.
-- Không đưa raw hidden counts vào LLM prompt rồi kỳ vọng model không tiết lộ.
+- Enforce the real caller's permissions inside the tool API, never elevating via backend service accounts.
+- Return approved aggregates only, never raw rows.
+- Prevent prompt injections from controlling `GROUP BY` or raw SQL.
+- Omit suppressed values **from tool results completely**.
+- Keep summaries from hallucinating or overclaiming unverified facts.
+- Audit tool invocations using safe metadata with clear purpose and retention.
+- Never feed hidden counts into LLM prompts expecting the model to keep them secret.
 
-### 32.4. Gửi báo cáo cho vendor
+### 32.4. Sending Reports to Vendors
 
-- Kiểm tra recipient identity và purpose.
-- Chọn field/row projection.
-- Xem small groups, rare categories, cross-tenant effects.
-- Đánh giá format, file downloads, share links, onward sharing.
-- Gắn retention/deletion/offboarding responsibilities.
-- Ghi status/evidence và giới hạn khả năng thu hồi sau khi vendor tải.
-- Không dùng nhãn “aggregate” làm giấy phép tự động để gửi đi.
+- Verify recipient identity and purpose.
+- Apply field and row projections.
+- Check small groups, rare categories, and cross-tenant risks.
+- Inspect formats, file downloads, share links, and onward sharing terms.
+- Assign retention, deletion, and offboarding duties.
+- Record status/evidence and practical limits on recalling downloaded files.
+- Never treat the label "aggregate" as automatic clearance to transmit externally.
 
-### 32.5. Khôi phục một phiên bản cũ
+### 32.5. Restoring an Older Version
 
-Khi restore aggregate store/feature store từ backup:
+When restoring an aggregate store or feature store from backup:
 
-- Xác định snapshot version và data classification lúc tạo.
-- Reconcile source correction/deletion ledger.
-- Reapply current tenant/access/release policy.
-- Kiểm tra old raw staging/state và credentials.
-- Rebuild cache/BI views theo policy hiện hành.
-- Không mở dashboard trước khi privacy gates được kiểm chứng.
-- Dọn bản restore tạm, audit result và residual gaps.
+- Identify snapshot version and data classification at creation time.
+- Reconcile source correction and deletion ledgers.
+- Reapply current tenant, access, and release policies.
+- Inspect old raw staging/state and credentials.
+- Rebuild caches and BI views under active policies.
+- Keep dashboards offline until privacy gates pass verification.
+- Clean up temporary restore artifacts and audit findings/gaps.
 
-## 33. Sai lầm thường gặp về Aggregation
+## 33. Common Mistakes With Aggregation
 
-| Sai lầm | Vấn đề | Cách cải thiện |
-|---|---|---|
-| “GROUP BY nghĩa là đã anonymize.” | Có small cells/linkability | Privacy release review |
-| “Chỉ COUNT là không có PII.” | Count theo subject/rare group vẫn nhạy cảm | Grain/recipient assessment |
-| “Ẩn tên/email là đủ.” | Dimensions có thể tái nhận diện | Data minimization và coarsening |
-| “Nhóm 10 là an toàn mọi trường hợp.” | Không có k phổ quát, homogeneity/outliers | Contextual risk assessment |
-| “Cell nhỏ đã hidden bằng CSS.” | JSON/export vẫn chứa giá trị | Server-side suppression |
-| “Chỉ ẩn cell nhỏ C.” | Total−others tiết lộ C | Complementary suppression |
-| “Rate limit chặn mọi suy luận.” | Nhiều reports/accounts/copies | Query composition review |
-| “Mỗi report riêng đều đủ nhóm nên chung cũng an toàn.” | Overlapping releases | Cross-report review |
-| “Noise ngẫu nhiên là DP.” | Thiếu adjacency/sensitivity/accountant | Vetted DP mechanism |
-| “DP epsilon có một mức mặc định an toàn.” | Tradeoff phụ thuộc context | Privacy-budget review |
-| “Một user 50 events mà sensitivity=1.” | User-level DP sai | Contribution bounding |
-| “Secure aggregation bảo vệ output khỏi inference.” | Chỉ có thể bảo vệ input visibility | Output privacy controls |
-| “Sample 1% là anonymous.” | Individual raw records vẫn có | Purpose/identity assessment |
-| “Encrypt aggregate nên share public được.” | Decryption/output vẫn có rủi ro | Access/release policy |
-| “Bỏ raw columns sau warehouse ingest là đủ.” | Raw copies đã tạo | Minimize at source |
-| “SELECT * an toàn vì fields sau sẽ bị bỏ.” | Schema drift copy thêm dữ liệu | Projection allowlist |
-| “COUNT rows = COUNT shipments.” | Multiple attempts/duplicates | Define grain/dedup |
-| “SUM after JOIN luôn đúng.” | Join fan-out nhân giá trị | Pre-aggregate đúng grain |
-| “Average các tỷ lệ theo vùng.” | Denominator khác nhau | Ratio of sums |
-| “Cộng daily distinct thành weekly distinct.” | Một user xuất hiện nhiều ngày | Correct unique semantics |
-| “Average P95 thành P95 tổng.” | Percentile non-additive | Distribution/sketch method |
-| “Null là zero.” | Sai semantic | Missing/zero distinction |
-| “Delivery timestamp theo giờ ingest.” | Late events lệch kỳ | Event-time windows |
-| “Streaming counts auto exactly-once.” | Retry/out-of-order | Dedup/idempotency/retractions |
-| “KPI đã public thì không cần version.” | Correction và policy drift | Data/schema/release version |
-| “AI feature có count nên public.” | Per-customer profile | Feature classification/IAM |
-| “Dùng LLM để che PII trong raw table.” | Input model đã vượt purpose | Privacy gate before model |
-| “Model train trên aggregate không thể memorise.” | Rare features/membership risk | Model privacy evaluation |
-| “Xóa source thì aggregate tự thay đổi.” | Derived outputs/copies còn | Lineage/recompute |
-| “Backup aggregate không thể chứa PII.” | State/feature refs có thể | Asset-specific classification |
-| “Chỉ kiểm tra chart, không CSV.” | Export/tooltip/API bypass | Uniform release controls |
-| “Partner chỉ thấy benchmarks nên không biết tenant khác.” | Small tenant groups | Tenant-level risk review |
-| “API nhận arbitrary SQL để linh hoạt.” | Query/exfiltration/inference | Approved templates |
-| “Suppressed coi như 0 cho đẹp.” | Sai số và metadata leak | Explicit status |
-| “Trạng thái nguồn stale vẫn hiển thị số 0.” | Nhầm missing với zero | Freshness/completeness metadata |
-| “Có owner của raw DB là đủ.” | Aggregate asset độc lập | Data product owner/retention |
-| “Vài tests không thấy group 1 nghĩa hết rủi ro.” | Auxiliary data/composition chưa test | Coverage/evidence gaps |
-| “Dữ liệu đã aggregation nên giữ vô hạn.” | Purpose/retention vẫn áp | Aggregate lifecycle |
-| “Không có direct identifiers tức không phải dữ liệu cá nhân.” | Quasi-identifiers/behavioral data | Context-aware classification |
+| Mistake | Problem | Better practice |
+| --- | --- | --- |
+| "`GROUP BY` means anonymized." | Small cells/linkability remain | Privacy release review |
+| "Counts contain no PII." | Per-subject/rare-group counts are sensitive | Grain/recipient assessment |
+| "Dropping names/emails suffices." | Dimensions can re-identify | Data minimization and coarsening |
+| "Group size 10 is always safe." | No universal `k`; homogeneity/outliers | Contextual risk assessment |
+| "Small cell hidden via CSS." | JSON/exports still hold values | Server-side suppression |
+| "Just hide small cell C." | Total minus others reveals C | Complementary suppression |
+| "Rate limits block all inference." | Multiple reports/accounts/copies | Query composition review |
+| "Each report meets thresholds, so together they're safe." | Overlapping releases | Cross-report review |
+| "Random noise equals DP." | Missing adjacency/sensitivity/accountant | Vetted DP mechanisms |
+| "DP has one default safe epsilon." | Trade-offs depend on context | Privacy-budget review |
+| "One user has 50 events, sensitivity=1." | Breaks user-level DP | Contribution bounding |
+| "Secure aggregation stops output inference." | Only hides computation inputs | Output privacy controls |
+| "A 1% sample is anonymous." | Individual raw records persist | Purpose/identity assessment |
+| "Encrypted aggregates can go public." | Decrypted outputs still carry risk | Access/release policies |
+| "Dropping raw columns post-ingest suffices." | Raw copies already landed | Minimize at source |
+| "`SELECT *` is safe since columns get dropped later." | Schema drift pulls extra fields | Projection allowlists |
+| "`COUNT(rows) = COUNT(shipments)`." | Multiple attempts/duplicates | Define grain/dedup |
+| "`SUM` after JOIN is always valid." | Join fan-out inflates values | Pre-aggregate at right grain |
+| "Averaging regional percentages." | Differing denominators | Ratio of sums |
+| "Summing daily distinct into weekly distinct." | One user spans multiple days | Window-correct unique logic |
+| "Averaging P95s yields overall P95." | Percentiles are non-additive | Underlying distribution/sketches |
+| "Null means zero." | Semantic error | Separate missing vs. zero |
+| "Timestamping deliveries by ingestion time." | Late events land in wrong periods | Event-time windows |
+| "Streaming counts are auto exactly-once." | Retries/out-of-order events | Dedup/idempotency/retractions |
+| "Published KPIs need no versioning." | Corrections and policy drift | Data/schema/release versioning |
+| "Count AI features are public." | Per-customer profiling | Feature classification/IAM |
+| "Use an LLM to mask PII in raw tables." | Out-of-purpose raw exposure to model | Privacy gate prior to model |
+| "Models trained on aggregates never memorize." | Rare features/membership risks | Model privacy evaluation |
+| "Deleting source updates aggregates automatically." | Derived outputs/copies remain | Lineage/recomputation |
+| "Aggregate backups cannot hold PII." | State/feature refs can | Asset-specific classification |
+| "Check charts only, ignore CSVs." | Exports/tooltips/APIs bypass | Uniform release controls |
+| "Partners only see benchmarks, hiding peers." | Small tenant counts | Tenant-level risk review |
+| "Accept arbitrary SQL for flexibility." | Exfiltration/inference risk | Approved query templates |
+| "Show suppressed cells as 0 for neatness." | Misleading and leaks metadata | Explicit status enum |
+| "Show stale missing sources as 0." | Confuses outages with zero demand | Freshness/completeness metadata |
+| "Raw DB owner alone suffices." | Aggregates are separate assets | Assign data product owner/retention |
+| "Tests showed no size-1 groups so zero risk." | Auxiliary data/composition untested | Record coverage/evidence gaps |
+| "Aggregates can be kept forever." | Purpose/retention still govern | Aggregate lifecycle |
+| "No direct IDs means non-personal data." | Quasi-IDs/behavioral patterns | Context-aware classification |
 
-## 34. Checklist triển khai Aggregation
+## 34. Aggregation Implementation Checklist
 
-- [ ] Có purpose rõ ràng, người nhận và decision cần hỗ trợ.
-- [ ] Xác định source assets, data categories và classification đầu vào.
-- [ ] Không copy contact, address, free text, credential hay payment data ngoài necessity.
-- [ ] Chỉ ingest field allowlist; chặn schema drift và `SELECT *` ngoài scope.
-- [ ] Đã xác định grain, business key và dedup/version semantics.
-- [ ] Dimensions được phê duyệt; không cho group theo direct identifiers tùy ý.
-- [ ] Measures, numerator/denominator, null semantics và exclusion rules được định nghĩa.
-- [ ] Không SUM sau JOIN fan-out ngoài ý muốn.
-- [ ] Không average rates hoặc percentiles sai semantics.
-- [ ] DISTINCT được tính ở đúng grain/time window.
-- [ ] Event time, processing time, timezone và late-event policy rõ ràng.
-- [ ] Streaming có idempotency, retractions và state/checkpoint lifecycle.
-- [ ] Batch staging có IAM, encryption/TTL, cleanup và failure handling.
-- [ ] Output materialization có atomic publish/version/quality checks.
-- [ ] Data completeness/freshness khác zero/suppressed/not applicable.
-- [ ] Tenant/object/purpose authorization áp **trước aggregation**, không chỉ trên UI.
-- [ ] API query dimensions/filter values có allowlist, không cho arbitrary SQL.
-- [ ] Cache keys, result scope, export và dashboard chia theo tenant/recipient/policy version.
-- [ ] Output classification được review, không tự đặt PUBLIC vì chỉ có count.
-- [ ] Đã đánh giá small-cell, singling out, linkability và auxiliary data.
-- [ ] Đã đánh giá differencing giữa total/subgroups, filters và successive releases.
-- [ ] Suppression có complementary review; suppressed không hiển thị thành zero.
-- [ ] Rounding/noise không tự được gọi là formal differential privacy.
-- [ ] Nếu dùng DP: protected unit, adjacency, contribution bounds, clipping, ε/δ, accountant, release policy và utility review đầy đủ.
-- [ ] Nếu dùng secure aggregation: kiểm tra cả input confidentiality và output inference.
-- [ ] Dashboard tooltip, drilldown, CSV/PDF/API/export đều áp cùng release gate.
-- [ ] Không đưa hidden cell values vào client rồi chỉ ẩn bằng CSS.
-- [ ] Metrics/logs không chứa raw subject filters, customer refs hoặc sensitive group keys.
-- [ ] Release audit chỉ chứa actor/purpose/query template/status/policy version và metadata cần thiết.
-- [ ] BI/ML feature stores phân biệt population aggregate với per-subject behavioral data.
-- [ ] AI tool/LLM chỉ nhận approved projection đúng quyền; không bypass release qua prompt.
-- [ ] Retention/correction/deletion và source lineage được xác định từ đầu.
-- [ ] Contribution maps/subject keys ở restricted state có retention/IAM riêng.
-- [ ] Aggregate backups/restore có deletion/access-policy reconciliation.
-- [ ] Vendor/partner reports có recipient, purpose, export/copy lifecycle.
-- [ ] Có tests cho duplicate events, wrong grain, nulls, rates, late data và backfill.
-- [ ] Có tests cho wrong tenant, dynamic SQL, cache leakage và export bypass.
-- [ ] Có tests cho small groups, overlapping reports, complementary suppression và time differences.
-- [ ] Có tests cho DP contribution bounds/budget nếu sử dụng.
-- [ ] Có tests cho AI features/LLM outputs không lộ suppressed content.
-- [ ] Có owner, schema/data/policy version, approved source/sinks và residual risk.
-- [ ] Bất kỳ dimension, recipient, cadence hoặc purpose mới đều qua change review.
-- [ ] Không tuyên bố aggregation là ẩn danh hoặc tuân thủ mọi nghĩa vụ nếu không có evidence.
+- [ ] Clear purpose, recipients, and supported decision documented.
+- [ ] Source assets, data categories, and input classifications identified.
+- [ ] Contacts, addresses, free text, credentials, and payment fields excluded unless strictly necessary.
+- [ ] Ingestion uses field allowlists; schema drift and out-of-scope `SELECT *` blocked.
+- [ ] Grain, business keys, and dedup/version semantics defined.
+- [ ] Grouping dimensions approved; arbitrary grouping on direct identifiers blocked.
+- [ ] Measures, numerators/denominators, null semantics, and exclusions defined.
+- [ ] Zero accidental `SUM` over JOIN fan-outs.
+- [ ] No semantically invalid averaging of rates or percentiles.
+- [ ] `DISTINCT` computed at the exact grain and time window.
+- [ ] Event time, processing time, timezone, and late-event policies explicit.
+- [ ] Streaming enforces idempotency, retractions, and state/checkpoint lifecycles.
+- [ ] Batch staging enforces IAM, encryption/TTL, cleanup, and failure handling.
+- [ ] Output materializations enforce atomic publishing, versioning, and quality checks.
+- [ ] Data completeness/freshness distinguished from zero/suppressed/not applicable.
+- [ ] Tenant/object/purpose authorization applied **before aggregation**, not solely in UI.
+- [ ] API query dimensions/filter values allowlisted; arbitrary SQL forbidden.
+- [ ] Cache keys, result scopes, exports, and dashboards segmented by tenant/recipient/policy version.
+- [ ] Output classification reviewed; never defaulted to PUBLIC merely for containing counts.
+- [ ] Small cells, singling out, linkability, and auxiliary datasets assessed.
+- [ ] Differencing across totals/subgroups, filters, and consecutive releases assessed.
+- [ ] Suppression includes complementary review; suppressed cells never rendered as zero.
+- [ ] Naive rounding/noise never labeled formal differential privacy.
+- [ ] If using DP: privacy unit, adjacency, contribution bounds, clipping, ε/δ, accountant, release policy, and utility checks complete.
+- [ ] If using secure aggregation: both input confidentiality and output inference reviewed.
+- [ ] Dashboard tooltips, drilldowns, CSV/PDF/APIs, and exports pass the same release gate.
+- [ ] Hidden cell counts omitted completely from client payloads rather than hidden with CSS.
+- [ ] Metrics and logs exclude raw subject filters, customer refs, and sensitive group keys.
+- [ ] Release audits log actor, purpose, query template, status, policy version, and minimal metadata only.
+- [ ] BI/ML feature stores separate population aggregates from per-subject behavioral features.
+- [ ] AI tools/LLMs receive strictly authorized projections; prompts never bypass release gates.
+- [ ] Retention, corrections, deletions, and source lineage established upfront.
+- [ ] Contribution maps/subject keys in restricted state carry dedicated retention and IAM.
+- [ ] Aggregate backups/restores reconcile deletions and access policies before serving.
+- [ ] Vendor/partner reports govern recipient, purpose, and export copy lifecycles.
+- [ ] Tests cover duplicates, wrong grain, nulls, rates, late data, and backfills.
+- [ ] Tests cover cross-tenant leaks, dynamic SQL, cache collisions, and export bypasses.
+- [ ] Tests cover small cohorts, overlapping reports, complementary suppression, and time differences.
+- [ ] Tests cover DP contribution bounds and budgets where applicable.
+- [ ] Tests verify AI features/LLM outputs never reveal suppressed values.
+- [ ] Owners, schema/data/policy versions, approved sources/sinks, and residual risks documented.
+- [ ] New dimensions, recipients, cadences, or purposes trigger change review.
+- [ ] Never declare aggregation anonymous or universally compliant without evidence.
 
-## 35. Tổng kết: tổng hợp có mục đích, công bố có kiểm soát
+## 35. Summary: Purposeful Summarization, Controlled Release
 
-Hãy dùng sáu câu hỏi khi thiết kế **Aggregation**:
+Apply six design questions to **Aggregation**:
 
-1. **Why:** Chỉ số này giải quyết quyết định nào và có quyền xử lý dữ liệu nguồn cho mục đích đó không?
-2. **What:** Grain, dimensions, measures, thời gian và bản ghi nguồn **tối thiểu** là gì?
-3. **Correctness:** Dedup, nulls, joins, weighted rates, distinct counts, late events và corrections đã được kiểm chứng chưa?
-4. **Who and where:** Tenant, roles, recipients, BI/AI services và copies nào được phép tiếp cận?
-5. **Privacy:** Có thể suy ngược từ small cells, totals, successive releases, filters, auxiliary data hoặc per-subject features không?
-6. **Lifecycle and proof:** Có release policy, owner, audit, retention, deletion/recompute, kiểm thử và evidence với giới hạn rõ ràng không?
+1. **Why:** Which decision does this metric serve, and is source processing authorized for that purpose?
+2. **What:** What are the **minimal** grain, dimensions, measures, timeframe, and source records?
+3. **Correctness:** Have deduplication, nulls, joins, weighted rates, distinct counts, late events, and corrections been verified?
+4. **Who and where:** Which tenants, roles, recipients, BI/AI services, and copies may access it?
+5. **Privacy:** Can individuals be inferred via small cells, totals, repeated updates, filters, auxiliary data, or per-subject features?
+6. **Lifecycle and proof:** Are release policies, owners, audits, retention, deletion/recomputation, tests, and scoped evidence documented with clear limitations?
 
-**Ghi nhớ:** **Aggregation là công cụ hữu ích để giảm dữ liệu cần dùng và chia sẻ trong analytics/AI, nhưng không tự biến dữ liệu thành anonymous.** Một thiết kế đáng tin bắt đầu bằng **purpose, field minimization, grain và semantics đúng**, xử lý **SQL/batch/stream/feature state** theo quyền và vòng đời riêng, rồi mới **kiểm soát việc công bố** bằng recipient-specific access, dimension allowlist, coarsening, suppression/differencing review và — khi phù hợp — differential privacy có accounting được xác minh. Đừng chỉ nhìn aggregate output: hãy đánh giá **raw source, intermediate state, query interface, AI features, exports, logs và backups**. Chỉ báo hoàn tất trong phạm vi **đã kiểm thử và có bằng chứng**, không dùng `GROUP BY` hoặc một ngưỡng nhóm như cam kết xóa hết nguy cơ suy luận.
-
-
-
-
-
-
-
+**Key takeaway:** **Aggregation is a practical way to shrink data needed and shared in analytics/AI, yet does not automatically render data anonymous.** Trustworthy designs begin with **purpose, field minimization, right grain, and accurate semantics**, handle **SQL/batch/stream/feature state** under separate permissions and lifecycles, and **govern publication** via recipient-scoped access, dimension allowlists, coarsening, suppression/differencing reviews, and—where appropriate—verified differential privacy with accounting. Look past the final aggregate table: evaluate **raw sources, intermediate states, query APIs, AI features, exports, logs, and backups**. Claim completion solely within **tested, evidenced boundaries**, never treating `GROUP BY` or a single group threshold as proof all inference risks are gone.

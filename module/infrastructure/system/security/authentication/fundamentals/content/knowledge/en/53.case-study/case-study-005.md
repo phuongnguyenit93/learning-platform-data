@@ -1,45 +1,45 @@
-# Service-to-service auth
+# Service-to-Service Auth
 
-> **Chương:** Case study  
+> **Chapter:** Case study  
 > **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS  
-> **Tình huống:** Thiết kế xác thực giữa Order Service, Inventory Service và Payment Service trong một nền tảng thương mại điện tử.
+> **Scenario:** Designing authentication among Order Service, Inventory Service, and Payment Service in an e-commerce platform.
 
-## 1. Bối cảnh
+## 1. Context
 
-Một nền tảng thương mại điện tử tách chức năng thành nhiều service. Order Service tiếp nhận đơn hàng, Inventory Service kiểm tra và giữ hàng, Payment Service tạo yêu cầu thanh toán. Các service chạy ở nhiều instance, có thể được triển khai ở nhiều region và giao tiếp qua network nội bộ.
+An e-commerce platform splits functionality across multiple services. Order Service receives orders, Inventory Service checks and reserves stock, and Payment Service creates payment requests. Services run across multiple instances, may be deployed across multiple regions, and communicate over internal networks.
 
-Khi khách hàng đặt hàng, Order Service cần gọi Inventory Service để giữ hàng và gọi Payment Service để khởi tạo thanh toán. Hai service đích phải biết request đến từ workload nào, request có được gửi qua kênh tin cậy không và workload đó có được phép thực hiện hành động cụ thể hay không.
+When a customer places an order, Order Service must call Inventory Service to reserve stock and call Payment Service to initiate payment. Both target services must know which workload sent the request, whether it arrived over a trusted channel, and whether that workload is authorized to perform the specific action.
 
-Một thiết kế ban đầu dùng chung một API key trong biến môi trường của cả ba service. Cách làm này đơn giản nhưng tạo ra một vùng tin cậy quá rộng: nếu một container bị chiếm hoặc log vô tình làm lộ key, attacker có thể giả làm nhiều service. Key không cho biết caller cụ thể, không có audience rõ ràng, khó giới hạn scope và việc thu hồi có thể ảnh hưởng toàn bộ hệ thống.
+An initial design shared a single API key in the environment variables of all three services. This approach was simple but created an overly broad trust zone: if one container was compromised or logs accidentally leaked the key, an attacker could impersonate multiple services. The key did not identify the specific caller, lacked a clear audience, was hard to scope, and revoking it could disrupt the entire system.
 
-Nhóm kỹ thuật quyết định chuyển sang workload identity, access token ngắn hạn có audience và scope cụ thể, cùng mTLS giữa các service. Hệ thống cũng cần phân biệt service identity với danh tính người dùng để tránh biến một request hợp lệ từ Order Service thành quyền truy cập không giới hạn thay mặt khách hàng.
+The engineering team decided to migrate to workload identities, short-lived access tokens with specific audiences and scopes, and mTLS between services. The system must also distinguish service identities from user identities to avoid turning a valid Order Service request into unrestricted access on a customer's behalf.
 
-Đây là case study thiết kế, triển khai và kiểm thử service-to-service authentication trong module SECURITY_AUTHENTICATION_FUNDAMENTALS. Mục tiêu là mô hình hóa ranh giới tin cậy, xác minh credential, giới hạn quyền, phòng chống replay và chuẩn bị vòng đời thu hồi.
+This is a design, implementation, and testing case study for service-to-service authentication in the `SECURITY_AUTHENTICATION_FUNDAMENTALS` module. The goal is to model trust boundaries, verify credentials, restrict privileges, prevent replay, and prepare the revocation lifecycle.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau case study, người học có thể:
+After this case study, learners can:
 
-- Xác định workload principal và trust boundary trong kiến trúc nhiều service.
-- Chọn cơ chế cấp và xác minh workload credential.
-- Kết hợp OAuth 2.0 Client Credentials với mTLS hoặc client authentication mạnh.
-- Ràng buộc token với issuer, audience, scope và thời hạn.
-- Phân biệt service identity với user delegation.
-- Thiết kế least privilege và authorization ở service đích.
-- Xử lý rotation, revocation, outage và replay.
-- Xây test matrix, observability và kế hoạch rollout có kiểm soát.
+- Identify workload principals and trust boundaries in a multi-service architecture.
+- Choose mechanisms to issue and verify workload credentials.
+- Combine OAuth 2.0 Client Credentials with mTLS or strong client authentication.
+- Bind tokens to issuer, audience, scope, and expiration.
+- Distinguish service identity from user delegation.
+- Design least privilege and authorization at target services.
+- Handle rotation, revocation, outages, and replay.
+- Build a test matrix, observability, and a controlled rollout plan.
 
-## 2. Kiến trúc hiện tại và vấn đề
+## 2. Current Architecture and Issues
 
-Luồng nghiệp vụ hiện tại:
+Current business flow:
 
-1. Browser gửi yêu cầu đặt hàng tới API Gateway.
-2. Gateway xác thực người dùng và chuyển request tới Order Service.
-3. Order Service gọi Inventory Service để giữ hàng.
-4. Order Service gọi Payment Service để tạo payment intent.
-5. Các service trả kết quả về Order Service, sau đó Order Service phản hồi cho gateway.
+1. Browser sends an order placement request to the API Gateway.
+2. Gateway authenticates the user and forwards the request to Order Service.
+3. Order Service calls Inventory Service to reserve stock.
+4. Order Service calls Payment Service to create a payment intent.
+5. Services return results to Order Service, which then responds to the gateway.
 
-### Sơ đồ hệ thống
+### System Diagram
 
 ~~~mermaid
 flowchart LR
@@ -52,103 +52,103 @@ flowchart LR
     O --> DBO[("Order DB")]
 ~~~
 
-### Các vấn đề của API key dùng chung
+### Problems with a Shared API Key
 
-- Không xác định được service nào thực sự gọi khi mọi workload dùng cùng một secret.
-- Một key bị lộ có thể mở đường truy cập tới nhiều API.
-- Khó giới hạn key theo audience, action hoặc thời hạn.
-- Rotation đòi hỏi phối hợp nhiều workload và dễ để key cũ tồn tại lâu.
-- Không có bằng chứng mật mã gắn request với workload cụ thể nếu key chỉ được gửi như bearer secret.
-- Key có thể bị copy vào image, build log, environment dump hoặc ticket.
-- Service đích có thể nhầm authentication thành authorization và cho phép mọi caller có key thực hiện hành động rộng.
+- Cannot identify which service actually called when all workloads share the same secret.
+- A single leaked key opens access to multiple APIs.
+- Hard to restrict the key by audience, action, or expiration.
+- Rotation requires coordinating multiple workloads and easily leaves old keys alive long-term.
+- No cryptographic proof binding the request to a specific workload when the key is merely sent as a bearer secret.
+- Keys can be copied into images, build logs, environment dumps, or tickets.
+- Target services may mistake authentication for authorization and allow any caller holding the key to perform broad actions.
 
-API key không phải lúc nào cũng sai. Nó có thể phù hợp với một số API integration có scope hẹp, vòng đời rõ và cơ chế bảo vệ tốt. Nhưng một secret dùng chung cho nhiều workload nội bộ không tạo ra danh tính riêng và không đáp ứng yêu cầu cô lập của kiến trúc này.
+API keys are not always wrong. They can fit certain narrow-scoped API integrations with clear lifecycles and strong protections. However, a shared secret across multiple internal workloads provides no individual identity and fails the isolation requirements of this architecture.
 
-## 3. Yêu cầu bảo mật và nghiệp vụ
+## 3. Security and Business Requirements
 
-Nhóm thống nhất các yêu cầu trước khi chọn công nghệ.
+The team agreed on requirements before choosing technology.
 
-### Yêu cầu xác thực
+### Authentication Requirements
 
-- Mỗi workload có một principal riêng, ví dụ order-service, inventory-service và payment-service.
-- Service đích xác minh danh tính caller từ credential do issuer được tin cậy cấp.
-- Credential có lifetime ngắn và được cấp tự động cho workload hợp lệ.
-- Token chỉ dùng được cho đúng audience và API.
-- Kênh kết nối được bảo vệ bằng TLS; mTLS được dùng khi cần xác minh peer ở tầng transport.
-- Không có shared static secret giữa các service.
+- Each workload has its own principal, e.g., `order-service`, `inventory-service`, and `payment-service`.
+- Target services verify caller identity from credentials issued by a trusted issuer.
+- Credentials are short-lived and automatically provisioned to valid workloads.
+- Tokens are usable only for the intended audience and API.
+- Connections are protected with TLS; mTLS is used when peer verification at the transport layer is needed.
+- Zero shared static secrets between services.
 
-### Yêu cầu authorization
+### Authorization Requirements
 
-- Order Service được gọi endpoint giữ hàng của Inventory Service.
-- Order Service được tạo payment intent trong Payment Service.
-- Order Service không được đọc dữ liệu thẻ hoặc gọi endpoint hoàn tiền quản trị.
-- Inventory Service không được tạo payment.
-- Payment Service không được giả làm Order Service để gọi API quản trị đơn hàng.
-- Mỗi service tự kiểm tra quyền và trạng thái nghiệp vụ tại ranh giới của mình.
+- Order Service may call Inventory Service's stock reservation endpoint.
+- Order Service may create payment intents in Payment Service.
+- Order Service must not read card data or call administrative refund endpoints.
+- Inventory Service must not create payments.
+- Payment Service must not impersonate Order Service to call order administration APIs.
+- Each service independently checks permissions and business state at its own boundary.
 
-### Yêu cầu vận hành
+### Operational Requirements
 
-- Có thể rotate và revoke workload credential mà không cần rebuild toàn bộ image.
-- Có audit và metric theo workload principal.
-- Có runbook khi token issuer, certificate authority hoặc KMS/HSM gặp sự cố.
-- Có kiểm thử multi-instance, multi-region và cache propagation.
-- Không ghi private key, client secret hoặc raw bearer token vào log.
+- Workload credentials can be rotated and revoked without rebuilding all images.
+- Audits and metrics track by workload principal.
+- Runbooks cover token issuer, certificate authority, or KMS/HSM failures.
+- Testing covers multi-instance, multi-region, and cache propagation.
+- Never write private keys, client secrets, or raw bearer tokens to logs.
 
-## 4. Xác định workload identity
+## 4. Defining Workload Identity
 
-**Workload identity** là danh tính được cấp cho một ứng dụng hoặc workload đang chạy, chẳng hạn service, job, container, VM hoặc function. Nó trả lời câu hỏi: workload nào đang giao tiếp?
+A **workload identity** is an identity issued to a running application or workload, such as a service, job, container, VM, or function. It answers: which workload is communicating?
 
-Ví dụ:
+Examples:
 
-| Workload | Principal minh họa | Trách nhiệm |
+| Workload | Illustrative Principal | Responsibility |
 |---|---|---|
-| Order Service | spiffe://shop.example/ns/prod/sa/order | Điều phối đơn hàng |
-| Inventory Service | spiffe://shop.example/ns/prod/sa/inventory | Giữ và giải phóng hàng |
-| Payment Service | spiffe://shop.example/ns/prod/sa/payment | Tạo và quản lý payment intent |
-| Fulfillment Worker | spiffe://shop.example/ns/prod/sa/fulfillment | Xử lý giao hàng |
+| Order Service | `spiffe://shop.example/ns/prod/sa/order` | Orchestrates orders |
+| Inventory Service | `spiffe://shop.example/ns/prod/sa/inventory` | Reserves and releases stock |
+| Payment Service | `spiffe://shop.example/ns/prod/sa/payment` | Creates and manages payment intents |
+| Fulfillment Worker | `spiffe://shop.example/ns/prod/sa/fulfillment` | Handles fulfillment |
 
-Principal cần ổn định theo workload identity contract, không dựa vào hostname, IP hoặc tên pod có thể thay đổi sau mỗi lần deploy.
+Principals should be stable per the workload identity contract, rather than relying on hostnames, IPs, or pod names that change on every deployment.
 
-### Nguồn cấp danh tính
+### Identity Issuers
 
-Có thể dùng:
+Options include:
 
-- Cloud workload identity của nhà cung cấp cloud.
-- Kubernetes service account được liên kết với identity provider.
-- SPIFFE/SPIRE và SPIFFE Verifiable Identity Document (SVID).
-- Certificate do internal CA cấp cho workload.
-- OAuth 2.0 authorization server cấp access token sau khi xác minh workload.
+- Cloud provider workload identity.
+- Kubernetes service accounts federated with an identity provider.
+- SPIFFE/SPIRE and SPIFFE Verifiable Identity Documents (SVIDs).
+- Certificates issued to workloads by an internal CA.
+- An OAuth 2.0 authorization server issuing access tokens after verifying the workload.
 
-Chọn một nguồn có authority rõ ràng, quy trình enrollment, owner, rotation và revocation. Không cho workload tự khai báo tên principal trong header rồi tin giá trị đó.
+Choose an issuer with clear authority, enrollment process, owner, rotation, and revocation. Never let a workload self-assert its principal name in a header and trust that value.
 
-## 5. Chọn mô hình xác thực
+## 5. Choosing an Authentication Model
 
-Có nhiều cách xác thực service-to-service. Không có một lựa chọn duy nhất phù hợp với mọi môi trường.
+There are multiple ways to authenticate service-to-service traffic. No single option fits every environment.
 
-| Cơ chế | Cung cấp điều gì | Điểm cần lưu ý |
+| Mechanism | What It Provides | Considerations |
 |---|---|---|
-| OAuth 2.0 Client Credentials | Access token đại diện cho client/workload | Cần client authentication an toàn, audience và scope |
-| private_key_jwt | Client chứng minh quyền sở hữu private key với authorization server | Key custody, assertion lifetime, jti/replay protection |
-| mTLS client authentication | Client xác thực bằng certificate trong TLS handshake | CA trust, SAN mapping, rotation và revocation |
-| SPIFFE/SPIRE SVID | Workload identity có thể xác minh qua certificate hoặc JWT SVID | Trust domain, attestation và bundle rotation |
-| Cloud workload identity | Danh tính workload gắn với hạ tầng cloud | Cần cấu hình trust policy và audience đúng |
-| Static API key | Shared secret để nhận diện caller theo key | Rotation, leakage, scope và attribution khó hơn |
+| OAuth 2.0 Client Credentials | Access token representing a client/workload | Needs secure client authentication, audience, and scope |
+| `private_key_jwt` | Client proves possession of private key to authorization server | Key custody, assertion lifetime, `jti`/replay protection |
+| mTLS client authentication | Client authenticates via certificate in TLS handshake | CA trust, SAN mapping, rotation, and revocation |
+| SPIFFE/SPIRE SVID | Verifiable workload identity via X.509 or JWT SVID | Trust domain, attestation, and bundle rotation |
+| Cloud workload identity | Workload identity bound to cloud infrastructure | Requires proper trust policy and audience configuration |
+| Static API key | Shared secret identifying caller by key | Harder rotation, leakage, scoping, and attribution |
 
-### Quyết định cho case study
+### Case Study Decisions
 
-Nhóm chọn:
+The team selected:
 
-1. Workload identity từ nền tảng triển khai làm nguồn xác định principal.
-2. OAuth 2.0 Client Credentials để xin access token cho API cụ thể.
-3. Client authentication bằng mTLS hoặc private_key_jwt tùy khả năng của authorization server.
-4. TLS/mTLS cho kết nối giữa service.
-5. Resource server xác minh token và tự thực hiện authorization.
+1. Deployment-platform workload identity as the source of principal identification.
+2. OAuth 2.0 Client Credentials to obtain access tokens for specific APIs.
+3. Client authentication via mTLS or `private_key_jwt` depending on authorization server capabilities.
+4. TLS/mTLS for inter-service connections.
+5. Resource servers verify tokens and enforce authorization independently.
 
-Trong môi trường đã có service mesh với SPIFFE identity và mTLS được quản lý tốt, workload SVID có thể là cơ sở xác thực peer. OAuth access token vẫn hữu ích khi cần scope, audience và authorization context ở tầng API. Không cần thêm nhiều lớp credential nếu chúng không tạo thêm kiểm soát có ý nghĩa.
+In environments already running a well-managed service mesh with SPIFFE identities and mTLS, a workload SVID can anchor peer authentication. OAuth access tokens remain useful when API-layer scopes, audiences, and authorization contexts are needed. Avoid stacking redundant credential layers if they add no meaningful control.
 
-## 6. Kiến trúc mục tiêu
+## 6. Target Architecture
 
-Authorization Server cấp access token cho Order Service sau khi xác minh workload credential. Order Service gọi Inventory và Payment với token dành riêng cho từng audience. Mỗi resource server kiểm tra token và quyền.
+The Authorization Server issues access tokens to Order Service after verifying its workload credential. Order Service calls Inventory and Payment with tokens scoped to each specific audience. Each resource server validates tokens and permissions.
 
 ~~~mermaid
 flowchart TD
@@ -163,25 +163,25 @@ flowchart TD
     DP --> RP["Create payment intent"]
 ~~~
 
-Sơ đồ mô tả khái niệm. Trong triển khai thực tế, token acquisition thường diễn ra qua một token client/library hoặc sidecar; service không nhất thiết gọi authorization server ở mọi request. Token cache phải tôn trọng expiry, audience và rotation policy.
+This diagram is conceptual. In practice, token acquisition typically happens through a token client/library or sidecar; services do not necessarily call the authorization server on every request. Token caches must respect expiry, audience, and rotation policies.
 
-### Trust boundary
+### Trust Boundaries
 
-- Workload runtime: nơi workload được attestation và credential được cấp.
-- Authorization Server: nơi xác minh client và phát token.
-- Network/TLS boundary: nơi xác minh peer và bảo vệ dữ liệu trên đường truyền.
-- Resource Server: nơi xác minh token và quyết định quyền.
-- Business data boundary: nơi kiểm tra tenant, resource ownership và trạng thái nghiệp vụ.
+- Workload runtime: where workloads are attested and credentials are provisioned.
+- Authorization Server: where clients are verified and tokens are issued.
+- Network/TLS boundary: where peers are verified and data in transit is protected.
+- Resource Server: where tokens are verified and authorization decisions are made.
+- Business data boundary: where tenant, resource ownership, and business state are checked.
 
-Một workload được xác thực thành công ở TLS layer chưa tự động có quyền trên mọi endpoint. Tương tự, token hợp lệ không chứng minh request có dữ liệu nghiệp vụ hợp lệ.
+A workload authenticated at the TLS layer does not automatically gain permission on every endpoint. Similarly, a valid token does not prove a request carries valid business data.
 
-## 7. Token contract cho từng service
+## 7. Token Contracts per Service
 
-Token phải được phát hành cho resource cụ thể. Không dùng một token audience rộng cho mọi API chỉ để giảm số lần lấy token.
+Tokens must be issued for specific resources. Never use one broad-audience token across all APIs merely to reduce token fetches.
 
-### Ví dụ token claims
+### Example Token Claims
 
-Token minh họa cho Order Service gọi Inventory API:
+Illustrative token for Order Service calling Inventory API:
 
 ~~~json
 {
@@ -197,46 +197,46 @@ Token minh họa cho Order Service gọi Inventory API:
 }
 ~~~
 
-Các giá trị là ví dụ. Profile token thực tế phải tuân theo authorization server và API contract. Nếu dùng JWT access token, resource server phải xác minh chữ ký và claim; không tin payload chỉ vì có thể decode.
+Values are illustrative. Real token profiles must conform to the authorization server and API contracts. When using JWT access tokens, resource servers must verify signatures and claims; never trust payloads solely because they can be decoded.
 
 ### Audience
 
-- Token cho Inventory API có audience inventory-api.
-- Token cho Payment API có audience payment-api.
-- Inventory API từ chối token chỉ dành cho Payment API.
-- Không dùng audience wildcard nếu không có threat model và kiểm soát chặt.
+- Tokens for Inventory API carry audience `inventory-api`.
+- Tokens for Payment API carry audience `payment-api`.
+- Inventory API rejects tokens intended for Payment API.
+- Never use wildcard audiences without a threat model and strict controls.
 
 ### Scope
 
-Scope nên thể hiện hành động cần thiết:
+Scopes should express required actions:
 
-- inventory.hold
-- inventory.release
-- payment.intent.create
+- `inventory.hold`
+- `inventory.release`
+- `payment.intent.create`
 
-Không cấp scope payment.refund hoặc payment.admin cho Order Service nếu nghiệp vụ không cần. Resource server vẫn kiểm tra trạng thái đơn hàng và giới hạn giao dịch sau khi scope hợp lệ.
+Never grant `payment.refund` or `payment.admin` scopes to Order Service if business logic does not require them. Resource servers still validate order state and transaction limits after scopes check out.
 
-### Lifetime và claims
+### Lifetime and Claims
 
-- Access token có lifetime ngắn theo threat model.
-- Không đưa password, private key hoặc dữ liệu cá nhân không cần thiết vào token.
-- sub xác định workload principal theo contract.
-- iss và aud phải được xác minh chính xác.
-- exp, nbf và iat phải được kiểm tra với clock tolerance nhỏ, có kiểm soát.
-- jti có thể hỗ trợ correlation/revocation/replay controls, nhưng tự nó không ngăn replay nếu server không duy trì trạng thái hoặc có sender constraint.
+- Access tokens have short lifetimes matching the threat model.
+- Never put passwords, private keys, or unnecessary personal data in tokens.
+- `sub` identifies the workload principal per contract.
+- `iss` and `aud` must be matched exactly.
+- `exp`, `nbf`, and `iat` must be verified with small, bounded clock tolerance.
+- `jti` can support correlation/revocation/replay controls, though alone it does not prevent replay unless servers maintain state or enforce sender constraints.
 
-## 8. Luồng cấp token bằng Client Credentials
+## 8. Token Issuance via Client Credentials
 
-Order Service cần token cho Inventory API.
+Order Service needs a token for Inventory API:
 
-1. Workload được runtime xác minh và nhận credential riêng.
-2. Token client kết nối authorization server qua TLS/mTLS.
-3. Client chứng minh danh tính bằng mTLS hoặc private_key_jwt.
-4. Authorization server kiểm tra client, trạng thái, scope được cấp và audience.
-5. Authorization server phát access token ngắn hạn.
-6. Token client cache token theo issuer, client, audience và scope.
-7. Khi token sắp hết hạn, client lấy token mới theo policy.
-8. Khi credential bị revoke hoặc client bị disable, authorization server từ chối lần cấp token tiếp theo.
+1. Workload is attested by the runtime and receives its own credential.
+2. Token client connects to the authorization server over TLS/mTLS.
+3. Client proves identity using mTLS or `private_key_jwt`.
+4. Authorization server verifies client, status, allowed scopes, and audience.
+5. Authorization server issues a short-lived access token.
+6. Token client caches the token keyed by issuer, client, audience, and scope.
+7. When the token nears expiry, the client fetches a new token per policy.
+8. If the credential is revoked or client disabled, the authorization server rejects subsequent token requests.
 
 ~~~mermaid
 sequenceDiagram
@@ -252,172 +252,172 @@ sequenceDiagram
     I-->>O: Hold result
 ~~~
 
-### Không có user context trong Client Credentials
+### No User Context in Client Credentials
 
-Client Credentials đại diện cho workload, không đại diện cho người dùng cuối. Nếu request được khởi tạo bởi khách hàng, service có thể ghi nhận actor và correlation trong business context, nhưng không được giả vờ rằng access token Client Credentials là user token.
+Client Credentials represent the workload, not the end user. If a request was initiated by a customer, services may record actor and correlation in business context, but must never pretend a Client Credentials access token is a user token.
 
-Nếu Payment API cần biết người dùng nào đã khởi tạo thao tác, phải dùng cơ chế delegation/on-behalf-of được thiết kế riêng, hoặc chuyển thông tin actor có chữ ký và provenance được xác minh. Không tin header X-User-Id do caller tự gửi.
+If Payment API needs to know which user initiated an operation, use a dedicated delegation/on-behalf-of mechanism, or pass signed actor information with verified provenance. Never trust an `X-User-Id` header self-asserted by the caller.
 
-## 9. Khi nào dùng private_key_jwt và khi nào dùng mTLS?
+## 9. When to Use private_key_jwt vs. mTLS?
 
 ### private_key_jwt
 
-Client tạo JWT assertion và ký bằng private key để chứng minh danh tính với token endpoint. Authorization server xác minh chữ ký bằng public key đã đăng ký.
+The client builds a JWT assertion and signs it with its private key to prove identity to the token endpoint. The authorization server verifies the signature using the registered public key.
 
-Các kiểm soát:
+Controls:
 
-- Assertion có issuer/subject/audience đúng theo profile.
-- Thời hạn assertion ngắn.
-- jti duy nhất và replay cache nếu profile yêu cầu.
-- Key được bảo vệ trong KMS/HSM hoặc workload keystore phù hợp.
-- Rotation có overlap và quy trình thu hồi.
-- Không ghi assertion hoặc private key vào log.
+- Assertion carries correct issuer/subject/audience per profile.
+- Short assertion lifetime.
+- Unique `jti` and replay cache if required by profile.
+- Keys protected in KMS/HSM or an appropriate workload keystore.
+- Rotation with overlap and revocation workflow.
+- Never write assertions or private keys to logs.
 
 ### mTLS
 
-Client trình certificate trong TLS handshake. Server xác minh chain và ánh xạ certificate identity sang workload principal. Nếu dùng OAuth mTLS client authentication hoặc certificate-bound access token, tuân thủ profile tương ứng.
+The client presents a certificate in the TLS handshake. The server verifies the chain and maps certificate identity to a workload principal. When using OAuth mTLS client authentication or certificate-bound access tokens, comply with the applicable profile.
 
-Các kiểm soát:
+Controls:
 
-- CA/trust bundle chỉ gồm issuer được phép.
-- SAN/URI identity được kiểm tra chính xác.
-- Certificate có EKU/key usage phù hợp.
-- Validity và revocation được kiểm tra theo policy.
-- Private key không rời khỏi môi trường bảo vệ.
-- Proxy/gateway không làm mất hoặc giả mạo client identity.
+- CA/trust bundle contains only authorized issuers.
+- SAN/URI identity is matched exactly.
+- Certificates have appropriate EKU/key usage.
+- Validity and revocation checked per policy.
+- Private keys never leave protected environments.
+- Proxies/gateways do not drop or spoof client identity.
 
-### Quyết định thực tế
+### Practical Decision
 
-Chọn theo hạ tầng và threat model. mTLS xác thực peer ở tầng kết nối và có thể bảo vệ token khỏi bị dùng từ một client không sở hữu certificate nếu token được ràng buộc đúng cách. private_key_jwt chứng minh client với token endpoint nhưng access token trả về vẫn có thể là bearer token nếu không có sender constraint. Hai cơ chế có thể bổ sung nhau, nhưng phải tính chi phí vận hành certificate và key.
+Choose based on infrastructure and threat model. mTLS authenticates the peer at the connection layer and can protect tokens from being used by a client lacking the certificate if tokens are properly bound. `private_key_jwt` proves the client to the token endpoint, though the returned access token may remain a bearer token without sender constraints. Both mechanisms can complement each other, weighed against certificate and key operational costs.
 
-## 10. Xác minh ở Resource Server
+## 10. Verification at Resource Servers
 
-Inventory API và Payment API không được tin request chỉ vì nó đến từ network nội bộ. Mọi request phải qua xác minh ở service đích.
+Inventory API and Payment API must never trust a request merely because it arrived over the internal network. Every request must pass verification at the target service.
 
-### Kiểm tra token
+### Token Checks
 
-- Chỉ chấp nhận issuer được cấu hình.
-- Xác minh chữ ký bằng key tin cậy và thuật toán allowlist.
-- Kiểm tra audience đúng API hiện tại.
-- Kiểm tra exp, nbf và clock tolerance.
-- Kiểm tra scope/permission cần thiết.
-- Kiểm tra client/workload identity theo contract.
-- Kiểm tra token bị revoke hoặc key bị từ chối nếu kiến trúc hỗ trợ.
-- Từ chối token malformed hoặc claim thiếu.
+- Accept only configured issuers.
+- Verify signatures with trusted keys and allowlisted algorithms.
+- Verify audience matches the current API.
+- Check `exp`, `nbf`, and clock tolerance.
+- Check required scopes/permissions.
+- Check client/workload identity per contract.
+- Check token revocation or key rejection if architecture supports it.
+- Reject malformed tokens or missing claims.
 
-### Kiểm tra transport
+### Transport Checks
 
-- TLS được bật và certificate chain hợp lệ.
-- Với mTLS, peer certificate được ánh xạ sang principal đã đăng ký.
-- Không tin forwarded certificate/header từ nguồn không đáng tin.
-- Nếu TLS terminate ở gateway, backend chỉ tin identity context được gateway xác thực và chuyển qua kênh riêng có bảo vệ.
+- TLS is enabled and certificate chains are valid.
+- With mTLS, peer certificates map to registered principals.
+- Never trust forwarded certificates/headers from untrusted sources.
+- If TLS terminates at a gateway, backends trust only identity context authenticated by the gateway and forwarded over a protected dedicated channel.
 
-### Kiểm tra nghiệp vụ
+### Business Validation
 
-Inventory API cần xác minh:
+Inventory API must verify:
 
-- Scope inventory.hold.
-- Order reference tồn tại và thuộc tenant đúng.
-- Số lượng giữ không vượt giới hạn.
-- Trạng thái order cho phép giữ hàng.
-- Idempotency key gắn với thao tác phù hợp.
+- Scope `inventory.hold`.
+- Order reference exists and belongs to the right tenant.
+- Reserved quantity does not exceed limits.
+- Order state permits reserving stock.
+- Idempotency key bound to the appropriate operation.
 
-Payment API cần xác minh:
+Payment API must verify:
 
-- Scope payment.intent.create.
-- Order hợp lệ và chưa bị hủy.
-- Amount/currency lấy từ dữ liệu server đáng tin, không chỉ từ body do caller gửi.
-- Idempotency và trạng thái payment được kiểm tra.
-- Caller không thể gọi refund/admin endpoint bằng token create intent.
+- Scope `payment.intent.create`.
+- Order is valid and not cancelled.
+- Amount/currency sourced from trusted server data, not solely from caller body.
+- Idempotency and payment state validated.
+- Caller cannot invoke refund/admin endpoints with a create-intent token.
 
-Authentication chỉ xác định caller; authorization và business validation quyết định hành động.
+Authentication only identifies the caller; authorization and business validation govern actions.
 
-## 11. Service identity khác user identity
+## 11. Service Identity Differs from User Identity
 
-Một lỗi thiết kế phổ biến là chuyển user identifier từ gateway thành header rồi xem nó như danh tính đã xác thực.
+A common design mistake is forwarding a user identifier from the gateway as a header and treating it as an authenticated identity.
 
-### Hai loại principal
+### Two Principal Types
 
-| Loại | Trả lời câu hỏi | Ví dụ |
+| Type | Question Answered | Example |
 |---|---|---|
-| Workload principal | Service nào đang gọi? | order-service |
-| User principal | Người dùng nào khởi tạo hoặc được đại diện? | customer-482 |
+| Workload principal | Which service is calling? | `order-service` |
+| User principal | Which user initiated or is represented? | `customer-482` |
 
-Order Service có thể được xác thực là order-service nhưng request được khởi tạo bởi customer-482. Hai thông tin có provenance và quyền khác nhau.
+Order Service may authenticate as `order-service` while the request was initiated by `customer-482`. The two pieces of information have different provenance and permissions.
 
-### Không tin header tự khai báo
+### Never Trust Self-Asserted Headers
 
-Header như X-User, X-Role hoặc X-Tenant do client gửi có thể bị giả mạo nếu gateway không xóa và tái tạo từ nguồn đã xác minh. Backend cần:
+Headers such as `X-User`, `X-Role`, or `X-Tenant` sent by clients can be spoofed unless the gateway strips and regenerates them from verified sources. Backends must:
 
-- Chặn client tự gửi identity header đặc quyền.
-- Gateway xóa header do client cung cấp trước khi thêm context tin cậy.
-- Backend chỉ chấp nhận context từ gateway qua mTLS hoặc cơ chế xác minh tương đương.
-- Gắn context với request/correlation và giữ provenance.
-- Authorization service vẫn kiểm tra user permission và resource ownership.
+- Block clients from supplying privileged identity headers.
+- Have the gateway strip client-supplied headers before adding trusted context.
+- Accept context only from the gateway over mTLS or equivalent verification.
+- Bind context to request/correlation and preserve provenance.
+- Still have authorization services verify user permissions and resource ownership.
 
-## 12. Delegation và on-behalf-of
+## 12. Delegation and On-Behalf-Of
 
-Nếu Payment Service cần biết user nào đã khởi tạo thanh toán, có hai hướng phổ biến:
+If Payment Service needs to know which user initiated a payment, two common patterns apply:
 
-1. Order Service gửi một user-delegated token được authorization server cấp cho đúng audience và scope.
-2. Một cơ chế token exchange/on-behalf-of đổi token đầu vào thành token dành cho Payment API theo policy.
+1. Order Service sends a user-delegated token issued by the authorization server for the exact audience and scope.
+2. A token exchange/on-behalf-of mechanism exchanges the input token for a token scoped to Payment API per policy.
 
-Không nên nhét user ID vào workload token rồi coi đó là delegation. Cần token hoặc assertion thể hiện rõ subject user, actor workload, audience, scope và chain of delegation theo profile đã chọn.
+Never stuff a user ID into a workload token and call it delegation. Use a token or assertion that explicitly represents user subject, workload actor, audience, scope, and delegation chain per the chosen profile.
 
-### Ví dụ ngữ nghĩa
+### Example Semantics
 
-- Subject: customer-482, người dùng được đại diện.
-- Actor/client: order-service, workload thực hiện lời gọi.
-- Audience: payment-api.
-- Scope: payment.intent.create.
-- Context: order reference và transaction context đã được xác minh.
+- Subject: `customer-482`, the represented user.
+- Actor/client: `order-service`, the workload making the call.
+- Audience: `payment-api`.
+- Scope: `payment.intent.create`.
+- Context: verified order reference and transaction context.
 
-Payment API kiểm tra cả quyền của user lẫn quyền của workload và policy giao dịch. User có quyền mua hàng không có nghĩa Order Service được phép gọi mọi API của Payment.
+Payment API checks both user permissions, workload permissions, and transaction policy. A user's right to buy items does not mean Order Service can invoke every Payment API.
 
-### Khi không cần delegation
+### When Delegation Is Unnecessary
 
-Nếu nghiệp vụ chỉ cần service thực hiện một tác vụ nội bộ theo quyền của workload, Client Credentials là đủ. Không chuyển user token xuyên nhiều service chỉ vì thuận tiện; điều đó mở rộng phạm vi token và làm khó kiểm soát audience.
+If business logic only requires a service to perform an internal task under workload authority, Client Credentials suffice. Never pass user tokens across multiple services merely for convenience; doing so widens token blast radius and complicates audience control.
 
-## 13. Threat model cho service-to-service auth
+## 13. Threat Model for Service-to-Service Auth
 
-Threat model phải xét cả credential, transport, token, runtime và business authorization.
+The threat model must consider credentials, transport, tokens, runtime, and business authorization.
 
-| Threat | Tác động | Control |
+| Threat | Impact | Control |
 |---|---|---|
-| Shared API key bị lộ | Giả mạo nhiều service | Workload identity riêng, revoke/rotate riêng |
-| Token theft | Bearer token bị dùng lại | TLS, lifetime ngắn, sender constraint khi phù hợp |
-| Token replay | Request bị gửi lại | Idempotency, nonce/request ID, replay detection |
-| Audience confusion | Token của API A dùng ở API B | Audience validation bắt buộc |
-| Scope overgrant | Service có quyền quá rộng | Least privilege, scope review |
-| Workload impersonation | Pod/service giả làm workload khác | Runtime attestation, mTLS, identity binding |
-| Header spoofing | Giả mạo user/role/tenant | Strip untrusted headers, trusted channel |
-| SSRF to metadata/token endpoint | Lấy workload credential | Metadata endpoint protection, egress control |
-| Private key extraction | Giả mạo client | KMS/HSM, workload isolation, key rotation |
+| Shared API key leaked | Impersonation of multiple services | Individual workload identity, independent revoke/rotate |
+| Token theft | Bearer token reused | TLS, short lifetime, sender constraints where suitable |
+| Token replay | Requests re-sent | Idempotency, nonce/request ID, replay detection |
+| Audience confusion | Token for API A accepted at API B | Mandatory audience validation |
+| Scope overgrant | Service holds excessive permissions | Least privilege, scope reviews |
+| Workload impersonation | Pod/service impersonates another workload | Runtime attestation, mTLS, identity binding |
+| Header spoofing | Forged user/role/tenant | Strip untrusted headers, trusted channels |
+| SSRF to metadata/token endpoint | Stealing workload credentials | Metadata endpoint protection, egress controls |
+| Private key extraction | Client impersonation | KMS/HSM, workload isolation, key rotation |
 | Compromised service | Lateral movement | Segmentation, per-service identity, narrow audience |
-| Stale JWKS/cache | Key bị revoke vẫn được tin | Cache TTL, invalidation, emergency deny |
-| Clock skew | Token bị chấp nhận sai thời điểm | Time sync, bounded leeway |
-| Confused deputy | Service dùng quyền của mình sai mục đích | Audience/scope, delegation semantics, resource checks |
+| Stale JWKS/cache | Revoked keys still trusted | Cache TTL, invalidation, emergency deny |
+| Clock skew | Tokens accepted at invalid times | Time sync, bounded leeway |
+| Confused deputy | Service misuses its privileges | Audience/scope, delegation semantics, resource checks |
 
-### Blast radius
+### Blast Radius
 
-Nếu Order Service bị chiếm, attacker có thể sử dụng quyền của Order Service. Mục tiêu là giới hạn thiệt hại ở inventory hold và payment intent trong phạm vi cần thiết, không cho phép đọc card data, refund hoặc quản trị Payment.
+If Order Service is compromised, an attacker can exercise Order Service's permissions. The goal is limiting damage to inventory holds and payment intents within necessary bounds—never allowing card data reads, refunds, or Payment administration.
 
-Một workload identity riêng cho mỗi service giúp revoke một principal mà không buộc thu hồi credential của mọi workload khác.
+A distinct workload identity per service allows revoking one principal without forcing credential revocation across all other workloads.
 
-## 14. Token theft, replay và idempotency
+## 14. Token Theft, Replay, and Idempotency
 
-Access token bearer có thể được sử dụng bởi bất kỳ bên nào sở hữu token. Vì vậy:
+Bearer access tokens can be used by anyone possessing the token. Therefore:
 
-- Chỉ truyền token qua TLS.
-- Không đặt token trong URL, query string hoặc log.
-- Dùng lifetime ngắn theo risk.
-- Không chia sẻ token giữa các audience.
-- Cache token an toàn theo client/audience/scope.
-- Hạn chế nơi token có thể xuất hiện trong crash dump hoặc tracing.
+- Transmit tokens only over TLS.
+- Never place tokens in URLs, query strings, or logs.
+- Use short lifetimes aligned with risk.
+- Never share tokens across audiences.
+- Cache tokens securely by client/audience/scope.
+- Limit where tokens can appear in crash dumps or traces.
 
-### Chống replay ở tầng nghiệp vụ
+### Business-Layer Replay Protection
 
-Với lệnh tạo payment intent hoặc giữ hàng, retry do network có thể gửi cùng thao tác nhiều lần. API nên dùng idempotency key hoặc business request ID:
+For creating payment intents or reserving stock, network retries may resend the same operation. APIs should use idempotency keys or business request IDs:
 
 ~~~http
 POST /v1/payment-intents
@@ -426,127 +426,127 @@ Idempotency-Key: order-2026-00482-payment
 Content-Type: application/json
 ~~~
 
-Server lưu trạng thái idempotency theo principal, endpoint và request semantics. Một request lặp lại với cùng key và cùng nội dung có thể trả kết quả trước đó; cùng key nhưng nội dung khác phải bị từ chối.
+The server stores idempotency state keyed by principal, endpoint, and request semantics. A repeated request with the same key and identical payload may return the prior result; the same key with a different payload must be rejected.
 
-Idempotency không xác thực caller và không thay thế token. Nó kiểm soát việc thực hiện lặp hành động nghiệp vụ.
+Idempotency does not authenticate callers and does not replace tokens. It controls repeated execution of business actions.
 
-### Nonce và request signing
+### Nonce and Request Signing
 
-Nếu protocol ký từng request, timestamp và nonce có thể giới hạn freshness/replay. Nonce store phải có thao tác claim nguyên tử trên cluster. Chỉ kiểm tra timestamp không đủ để bảo đảm request chỉ được dùng một lần.
+If a protocol signs individual requests, timestamps and nonces can bound freshness/replay. The nonce store must support atomic claim operations across the cluster. Checking timestamps alone does not guarantee single-use requests.
 
-## 15. Key, certificate và token lifecycle
+## 15. Key, Certificate, and Token Lifecycle
 
-Credential workload cần vòng đời được tự động hóa và quan sát được.
+Workload credentials require automated and observable lifecycles.
 
 ### Issuance
 
-- Workload được xác minh từ runtime hoặc orchestrator.
-- Identity provider cấp credential ngắn hạn.
-- Owner và trust domain được xác định.
-- Scope/audience được cấp theo policy.
+- Workload is attested by the runtime or orchestrator.
+- Identity provider issues short-lived credentials.
+- Owner and trust domain are defined.
+- Scopes/audiences are granted per policy.
 
 ### Rotation
 
-- Tạo key/certificate mới trong vùng bảo vệ.
-- Cập nhật public key/trust bundle hoặc workload credential.
-- Cho phép overlap ngắn theo kế hoạch để tránh outage.
-- Xác minh consumer đã chuyển sang credential mới.
-- Thu hồi credential cũ.
-- Theo dõi request dùng credential cũ sau deadline.
+- Generate new keys/certificates in a protected boundary.
+- Update public keys/trust bundles or workload credentials.
+- Allow a planned short overlap to avoid outages.
+- Verify consumers have switched to the new credential.
+- Revoke old credentials.
+- Monitor requests still using old credentials past the deadline.
 
 ### Revocation
 
-- Disable workload principal hoặc client.
-- Revoke certificate/token/grant theo loại credential.
-- Cập nhật deny policy ở verifier/gateway.
-- Invalidate cache và xác nhận mọi region.
-- Điều tra request đã thực hiện trong khoảng credential có thể bị lộ.
+- Disable the workload principal or client.
+- Revoke certificates/tokens/grants according to credential type.
+- Update deny policies at verifiers/gateways.
+- Invalidate caches and confirm across all regions.
+- Investigate requests executed during the potential exposure window.
 
-### Failure mode
+### Failure Modes
 
-Nếu authorization server không khả dụng, workload có thể tiếp tục dùng token đã phát hành đến expiry theo policy, nhưng không được tự tạo credential hoặc bỏ xác minh. Nếu token hết hạn mà không thể refresh, request cần fail theo policy an toàn và phát metric/alert.
+If the authorization server becomes unavailable, workloads may continue using already-issued tokens until expiry per policy, but must never self-issue credentials or skip verification. Once tokens expire and cannot be refreshed, requests must fail per safe policy and emit metrics/alerts.
 
-## 16. Quản lý secret và private key
+## 16. Managing Secrets and Private Keys
 
-Private key của workload không nên được đặt trong source code, image hoặc file cấu hình dùng chung.
+Workload private keys should never reside in source code, container images, or shared configuration files.
 
-Các lựa chọn:
+Options:
 
-- KMS/HSM để ký hoặc giải mã mà không xuất private key.
-- Workload identity federation để tránh long-lived client secret.
-- Secret manager có access policy theo workload principal.
-- Memory-backed credential delivery nếu nền tảng hỗ trợ.
-- File permission và rotation nếu buộc phải dùng file key trong môi trường giới hạn.
+- KMS/HSM to sign or decrypt without exporting private keys.
+- Workload identity federation to avoid long-lived client secrets.
+- Secret manager with access policies scoped to workload principals.
+- Memory-backed credential delivery when supported by the platform.
+- File permissions and rotation if file-based keys are unavoidable in constrained environments.
 
-### Những nơi cần kiểm tra
+### Places to Audit
 
-- Source repository và commit history.
-- Container image layer.
-- Build log và CI artifact.
-- Environment variable dump.
-- Crash dump và heap dump.
-- Application log và distributed trace.
-- Ticket/chat/document.
-- Backup và snapshot.
-- Local developer workstation.
+- Source repositories and commit history.
+- Container image layers.
+- Build logs and CI artifacts.
+- Environment variable dumps.
+- Crash dumps and heap dumps.
+- Application logs and distributed traces.
+- Tickets/chats/documents.
+- Backups and snapshots.
+- Local developer workstations.
 
-Nếu key bị lộ, xóa file khỏi branch mới không làm key cũ an toàn. Phải revoke/rotate và đánh giá lịch sử truy cập.
+If a key leaks, deleting the file from a new branch does not make the old key safe. It must be revoked/rotated and access history assessed.
 
-## 17. Network boundary và service mesh
+## 17. Network Boundaries and Service Mesh
 
-Network nội bộ không đồng nghĩa với network đáng tin. Một workload bị compromise có thể gửi request tới nhiều service nếu network policy quá rộng.
+Internal networks do not equate to trusted networks. A compromised workload can send requests to many services if network policies are overly permissive.
 
-### Kiểm soát
+### Controls
 
-- TLS cho mọi hop có dữ liệu xác thực hoặc nghiệp vụ nhạy cảm.
-- mTLS giữa workload khi phù hợp.
-- Network policy chỉ cho phép route cần thiết.
-- Service mesh identity được xác minh ở proxy và application boundary theo thiết kế.
-- Gateway không chuyển identity header do client tự gửi.
-- Egress control hạn chế SSRF tới metadata endpoint hoặc token service không cần thiết.
-- DNS/service discovery không phải bằng chứng identity.
+- TLS on every hop carrying authentication or sensitive business data.
+- mTLS between workloads where appropriate.
+- Network policies permitting only necessary routes.
+- Service mesh identities verified at proxies and application boundaries per design.
+- Gateways strip client-asserted identity headers.
+- Egress controls restricting SSRF toward metadata endpoints or unnecessary token services.
+- DNS/service discovery is not proof of identity.
 
-### Service mesh không thay authorization
+### Service Mesh Does Not Replace Authorization
 
-mTLS trong mesh có thể xác minh peer workload và mã hóa kết nối. Nhưng một certificate hợp lệ không tự chứng minh service được phép gọi endpoint refund. API vẫn cần kiểm tra audience/scope hoặc policy tương đương.
+Mesh mTLS can verify peer workloads and encrypt connections. However, a valid certificate does not prove a service may call a refund endpoint. APIs still need to verify audience/scope or equivalent policy.
 
-Nếu proxy terminate mTLS và gửi identity header tới application, backend phải chỉ tin header qua channel được bảo vệ từ proxy đã xác minh. Nếu client có thể kết nối trực tiếp vào backend, phải có kiểm soát ngăn bypass proxy.
+If a proxy terminates mTLS and forwards identity headers to the application, the backend must trust headers only over a protected channel from verified proxies. If clients can connect directly to the backend, controls must prevent proxy bypass.
 
-## 18. Authorization policy tại service đích
+## 18. Authorization Policy at Target Services
 
-Mỗi resource server thực thi policy cục bộ hoặc gọi policy engine tin cậy. Không dựa vào việc gateway đã kiểm tra một lần rồi bỏ qua ở service đích.
+Each resource server enforces policy locally or calls a trusted policy engine. Never rely on the gateway checking once and skipping checks at the target service.
 
-### Policy minh họa
+### Illustrative Policy
 
-| Caller | Resource | Action | Kết quả |
+| Caller | Resource | Action | Result |
 |---|---|---|---|
-| order-service | inventory reservation | inventory.hold | Allow |
-| order-service | inventory reservation | inventory.release | Allow theo order state |
-| order-service | payment intent | payment.intent.create | Allow |
-| order-service | card data | payment.card.read | Deny |
-| inventory-service | payment intent | payment.intent.create | Deny |
-| payment-service | order administration | order.admin.update | Deny |
-| unknown workload | bất kỳ API protected | bất kỳ action | Deny |
+| `order-service` | inventory reservation | `inventory.hold` | Allow |
+| `order-service` | inventory reservation | `inventory.release` | Allow per order state |
+| `order-service` | payment intent | `payment.intent.create` | Allow |
+| `order-service` | card data | `payment.card.read` | Deny |
+| `inventory-service` | payment intent | `payment.intent.create` | Deny |
+| `payment-service` | order administration | `order.admin.update` | Deny |
+| unknown workload | any protected API | any action | Deny |
 
-### Business invariant
+### Business Invariants
 
-Ngay cả khi token có scope payment.intent.create, Payment API vẫn phải xác minh amount/currency/order state từ dữ liệu đáng tin. Caller không thể tự gửi amount thấp trong token context rồi yêu cầu charge amount khác trong body.
+Even when a token carries `payment.intent.create`, Payment API must still verify amount/currency/order state against trusted data. A caller cannot send a low amount in token context while requesting a different charge amount in the body.
 
-Policy cần kiểm tra:
+Policies must check:
 
 - Workload principal.
-- Audience và scope.
-- User delegation nếu có.
+- Audience and scope.
+- User delegation if present.
 - Tenant/resource ownership.
-- Trạng thái nghiệp vụ.
-- Idempotency và transaction limit.
-- Risk/step-up requirement nếu action nhạy cảm.
+- Business state.
+- Idempotency and transaction limits.
+- Risk/step-up requirements for sensitive actions.
 
-## 19. Triển khai tham khảo
+## 19. Reference Implementation
 
-Ví dụ dưới đây là pseudocode, minh họa thứ tự xử lý. Không phải cấu hình có thể copy trực tiếp cho mọi framework.
+The examples below are pseudocode illustrating processing order. They are not copy-paste configurations for every framework.
 
-### Token acquisition ở Order Service
+### Token Acquisition in Order Service
 
 ~~~text
 function getAccessToken(audience, scopes):
@@ -572,7 +572,7 @@ function getAccessToken(audience, scopes):
     return response.accessToken
 ~~~
 
-### Request tới Inventory API
+### Request to Inventory API
 
 ~~~text
 token = getAccessToken(
@@ -591,9 +591,9 @@ response = httpClient.post(
 )
 ~~~
 
-Token client cần xử lý timeout, retry và concurrent refresh an toàn. Không để nhiều thread cùng refresh token gây request storm. Không log token khi HTTP client ném exception.
+The token client must handle timeouts, retries, and concurrent refreshes safely. Prevent multiple threads from refreshing concurrently and causing a request storm. Never log tokens when HTTP clients throw exceptions.
 
-### Middleware ở Inventory API
+### Middleware in Inventory API
 
 ~~~text
 function handleRequest(request):
@@ -616,192 +616,192 @@ function handleRequest(request):
     return createReservationIdempotently(request)
 ~~~
 
-Thứ tự minh họa không thay thế threat review. Thư viện xác minh token phải được kiểm chứng; middleware cần xử lý exception theo fail-closed policy và không đưa claims nhạy cảm vào response.
+This illustrative sequence does not replace a threat review. Token verification libraries must be vetted; middleware must handle exceptions fail-closed and omit sensitive claims from responses.
 
-## 20. Xử lý lỗi và tính sẵn sàng
+## 20. Error Handling and Availability
 
-Service-to-service auth cần xử lý lỗi có chủ đích vì một lỗi token có thể lan truyền thành outage của cả chuỗi request.
+Service-to-service auth requires deliberate error handling because a token failure can cascade into an outage across the entire request chain.
 
-| Lỗi | Hành vi mong đợi |
+| Failure | Expected Behavior |
 |---|---|
-| Token endpoint timeout | Retry có backoff/deadline; không tự bỏ auth |
-| Client credential bị revoke | Không cấp token mới; alert owner |
-| Access token hết hạn | Refresh theo policy; request cũ không được tự gia hạn quyền |
-| Issuer/audience sai | Từ chối request và ghi reason code |
-| JWKS refresh failure | Chỉ dùng key cache đã xác minh trong giới hạn policy |
-| mTLS certificate hết hạn | Handshake thất bại; rotation/runbook xử lý |
-| Revocation propagation chậm | Đánh dấu containment chưa toàn cục và theo dõi verifier |
-| Session/user context thiếu | Không suy đoán danh tính người dùng |
-| Resource server không khả dụng | Trả lỗi dependency phù hợp, không cấp quyền thay thế |
-| Clock skew vượt tolerance | Từ chối theo policy, cảnh báo time service |
+| Token endpoint timeout | Retry with backoff/deadline; never skip auth |
+| Client credential revoked | Do not issue new tokens; alert owner |
+| Access token expired | Refresh per policy; old requests cannot auto-extend privileges |
+| Wrong issuer/audience | Reject request and log reason code |
+| JWKS refresh failure | Use only verified cached keys within policy limits |
+| mTLS certificate expired | Handshake fails; rotation/runbook handles |
+| Slow revocation propagation | Mark containment not yet global and monitor verifiers |
+| Missing session/user context | Do not guess user identity |
+| Resource server unavailable | Return appropriate dependency error; do not grant fallback access |
+| Clock skew beyond tolerance | Reject per policy; alert time service |
 
-### Retry
+### Retries
 
-- Dùng deadline tổng cho chuỗi request.
-- Exponential backoff và jitter cho token acquisition.
-- Không retry vô hạn lỗi 4xx do credential/policy.
-- Với request nghiệp vụ, dùng idempotency key.
-- Circuit breaker không được bỏ qua authentication.
-- Không log bearer token hoặc client assertion trong error report.
+- Enforce an overall deadline across the request chain.
+- Exponential backoff with jitter for token acquisition.
+- Never retry 4xx errors caused by credential/policy rejections indefinitely.
+- Use idempotency keys for business requests.
+- Circuit breakers must never bypass authentication.
+- Never log bearer tokens or client assertions in error reports.
 
-### Availability và fail-safe
+### Availability and Fail-Safe
 
-Nếu token issuer mất kết nối, token đã phát hành có thể tiếp tục được chấp nhận đến expiry theo policy và cache semantics. Khi token hết hạn, service phải từ chối nếu không thể xác minh credential mới. Không kéo dài token lifetime vô hạn để che outage.
+If the token issuer loses connectivity, already-issued tokens may remain accepted until expiry per policy and cache semantics. Once tokens expire without refresh capability, services must fail per safe policy rather than stretching token lifetimes indefinitely to mask outages.
 
-## 21. Logging, audit và monitoring
+## 21. Logging, Auditing, and Monitoring
 
-Mỗi service cần quan sát được workload identity và quyết định authorization mà không ghi secret.
+Every service needs visibility into workload identities and authorization decisions without logging secrets.
 
-### Audit event nên có
+### Recommended Audit Events
 
-- Timestamp UTC.
-- Event ID và correlation ID.
+- UTC timestamp.
+- Event ID and correlation ID.
 - Caller principal reference.
 - Target service/API.
-- Audience và scope đã được kiểm tra ở mức cần thiết.
-- Authentication outcome và authorization outcome.
-- Reason group an toàn.
+- Checked audience and scope at appropriate granularity.
+- Authentication outcome and authorization outcome.
+- Safe reason group.
 - Region/node/service version.
-- Idempotency reference nếu cần điều tra.
+- Idempotency reference if needed for investigation.
 
-Không ghi raw access token, private key, client assertion, certificate private material hoặc toàn bộ request body có dữ liệu nhạy cảm.
+Never log raw access tokens, private keys, client assertions, certificate private material, or full request bodies containing sensitive data.
 
-### Metric gợi ý
+### Suggested Metrics
 
-- Token issuance success/failure theo client class.
-- Token endpoint latency và error rate.
+- Token issuance success/failure by client class.
+- Token endpoint latency and error rate.
 - Service request auth success/denial.
-- Invalid issuer/audience/signature count.
-- mTLS handshake failure.
-- Token expiry/refresh rate.
+- Invalid issuer/audience/signature counts.
+- mTLS handshake failures.
+- Token expiry/refresh rates.
 - Revocation propagation time.
-- Request replay/idempotency conflict count.
-- Workload principal chưa được nhận diện.
+- Request replay/idempotency conflict counts.
+- Unrecognized workload principals.
 
-Metric label phải hữu hạn. Không đưa token ID, request ID hoặc workload instance ID thay đổi liên tục thành label có cardinality cao.
+Metric labels must be bounded. Never put token IDs, request IDs, or volatile workload instance IDs into high-cardinality labels.
 
-### Alert
+### Alerts
 
-- Workload principal mới hoặc không được phép xuất hiện.
-- Token issuance tăng bất thường.
-- Một client yêu cầu scope ngoài baseline.
-- Nhiều audience mismatch.
-- Certificate sắp hết hạn hoặc bị revoke nhưng vẫn có request.
-- Request dùng credential cũ sau rotation deadline.
-- Token endpoint hoặc JWKS refresh lỗi kéo dài.
-- Một workload gọi API ngoài graph giao tiếp đã phê duyệt.
+- New or unauthorized workload principal appears.
+- Unusual spikes in token issuance.
+- A client requests scopes outside its baseline.
+- Elevated audience mismatches.
+- Certificates nearing expiry or revoked certificates still sending requests.
+- Requests using old credentials past rotation deadlines.
+- Prolonged token endpoint or JWKS refresh errors.
+- A workload calling APIs outside the approved communication graph.
 
-## 22. Kế hoạch rollout
+## 22. Rollout Plan
 
-Chuyển từ shared API key sang workload identity cần có giai đoạn chuyển đổi và kiểm chứng.
+Migrating from a shared API key to workload identities requires staged transitions and verification.
 
-### Giai đoạn 1: Inventory
+### Phase 1: Inventory
 
-- Liệt kê service caller, API đích và luồng dữ liệu.
-- Xác định key dùng chung ở đâu và ai sở hữu.
-- Phân loại endpoint theo độ nhạy cảm.
-- Xác định dependency, owner và traffic baseline.
+- List service callers, target APIs, and data flows.
+- Locate all shared keys and their owners.
+- Classify endpoints by sensitivity.
+- Identify dependencies, owners, and traffic baselines.
 
-### Giai đoạn 2: Identity foundation
+### Phase 2: Identity Foundation
 
-- Thiết lập workload identity provider/attestation.
-- Đăng ký principal cho từng workload.
-- Thiết lập authorization server và client authentication.
-- Cấu hình audience, scope và token lifetime.
-- Thiết lập CA/trust bundle nếu dùng mTLS.
+- Set up workload identity providers/attestation.
+- Register principals for every workload.
+- Configure the authorization server and client authentication.
+- Configure audiences, scopes, and token lifetimes.
+- Establish CA/trust bundles if using mTLS.
 
-### Giai đoạn 3: Shadow validation
+### Phase 3: Shadow Validation
 
-- Cấp token mới cho test/staging workload.
-- Xác minh token và policy ở chế độ quan sát nếu kiến trúc hỗ trợ.
-- So sánh quyết định mới với allowlist/traffic hợp lệ hiện tại.
-- Phát hiện service chưa được đăng ký hoặc scope thiếu.
-- Không log token trong shadow telemetry.
+- Issue new tokens to test/staging workloads.
+- Verify tokens and policies in observation mode if supported by architecture.
+- Compare new decisions against current allowlists/legitimate traffic.
+- Identify unregistered services or missing scopes.
+- Never log tokens in shadow telemetry.
 
-### Giai đoạn 4: Enforce theo service
+### Phase 4: Enforce per Service
 
-- Bật enforcement ở một service đích trước.
-- Chuyển một nhóm caller nhỏ.
-- Kiểm tra deny, latency, dependency và rollback.
-- Mở rộng từng service/region sau khi đạt tiêu chí.
-- Giữ đường rollback có thời hạn và không duy trì shared key vô hạn.
+- Enable enforcement on one target service first.
+- Migrate a small cohort of callers.
+- Verify denials, latency, dependencies, and rollback.
+- Expand across services/regions as criteria are met.
+- Maintain a time-boxed rollback path and never keep shared keys alive indefinitely.
 
-### Giai đoạn 5: Revoke shared key
+### Phase 5: Revoke Shared Key
 
-- Xác minh mọi caller đã chuyển.
-- Thu hồi key cũ.
-- Kiểm tra request dùng key cũ bị từ chối.
-- Tìm key trong source, image, CI artifact và secret store.
-- Ghi nhận hoàn tất và đóng exception chuyển đổi.
+- Confirm all callers have migrated.
+- Revoke the old key.
+- Verify requests using the old key are rejected.
+- Search for the key in source, images, CI artifacts, and secret stores.
+- Record completion and close migration exceptions.
 
-## 23. Test matrix
+## 23. Test Matrix
 
-Kiểm thử trong môi trường được phép với workload principal, key, certificate và token giả lập.
+Test in authorized environments using simulated workload principals, keys, certificates, and tokens.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Order Service có identity hợp lệ | Authorization Server cấp token đúng client |
-| Client authentication sai | Không cấp token |
-| Workload principal không được đăng ký | Bị từ chối |
-| Token đúng issuer, audience, scope | Request được xét tiếp ở policy |
-| Token có audience Payment gửi tới Inventory | Inventory từ chối |
-| Token thiếu scope inventory.hold | 403/deny theo API contract |
-| Token hết hạn | Bị từ chối |
-| Token chưa đến nbf | Bị từ chối |
-| Token chữ ký sai | Bị từ chối |
-| Thuật toán không allowlist | Bị từ chối |
-| Issuer không được tin cậy | Bị từ chối |
-| Token bị sửa payload | Signature validation thất bại |
-| Client assertion hết hạn hoặc replay | Token endpoint từ chối |
-| mTLS certificate sai SAN/CA | Handshake hoặc identity mapping thất bại |
-| Certificate bị revoke | Verifier áp dụng revoke policy |
-| Private key bị rotate | Workload mới hoạt động; key cũ bị thu hồi đúng hạn |
-| Token issuer unavailable | Không fail-open; retry/backoff và alert |
-| JWKS cache stale | Áp dụng freshness policy, không tin key mới không xác minh |
-| Token bị dùng từ workload khác khi sender constraint bật | Proof/peer mismatch bị từ chối |
-| X-User-Id giả từ client | Gateway xóa hoặc backend bỏ qua |
-| Order Service gọi payment.refund | Authorization từ chối |
-| Inventory Service gọi payment intent | Authorization từ chối |
-| Tenant/resource không khớp | Request bị từ chối |
-| Request payment lặp cùng idempotency key | Không tạo payment intent trùng |
-| Cùng nonce được gửi đồng thời | Chỉ một request claim nonce nếu protocol yêu cầu one-time |
-| Shared API key cũ sau cutover | Bị từ chối |
-| Một region chưa nhận revoke | Rollout/containment chưa được xác nhận hoàn tất |
-| Token xuất hiện trong log/trace | Secret scan phát hiện; pipeline phải fail |
-| Workload bị redeploy | Identity mới được cấp theo attestation, không dùng shared secret |
+| Order Service with valid identity | Authorization Server issues token for the right client |
+| Invalid client authentication | No token issued |
+| Unregistered workload principal | Rejected |
+| Token with valid issuer, audience, scope | Request proceeds to policy evaluation |
+| Token with Payment audience sent to Inventory | Inventory rejects |
+| Token missing `inventory.hold` scope | 403/deny per API contract |
+| Expired token | Rejected |
+| Token before `nbf` | Rejected |
+| Invalid token signature | Rejected |
+| Non-allowlisted algorithm | Rejected |
+| Untrusted issuer | Rejected |
+| Token payload tampered | Signature validation fails |
+| Expired or replayed client assertion | Token endpoint rejects |
+| mTLS certificate wrong SAN/CA | Handshake or identity mapping fails |
+| Revoked certificate | Verifier enforces revocation policy |
+| Private key rotated | New workload succeeds; old key revoked on schedule |
+| Token issuer unavailable | No fail-open; retry/backoff and alert |
+| Stale JWKS cache | Freshness policy applied; unverified new keys rejected |
+| Token used from different workload when sender-constrained | Proof/peer mismatch rejected |
+| Spoofed `X-User-Id` from client | Gateway strips or backend ignores |
+| Order Service calls `payment.refund` | Authorization rejects |
+| Inventory Service calls payment intent | Authorization rejects |
+| Tenant/resource mismatch | Request rejected |
+| Repeated payment request with same idempotency key | No duplicate payment intent created |
+| Same nonce sent concurrently | Only one request claims nonce if protocol requires single-use |
+| Old shared API key after cutover | Rejected |
+| One region has not received revocation | Rollout/containment not yet confirmed complete |
+| Token appears in logs/traces | Secret scan detects; pipeline must fail |
+| Workload redeployed | New identity issued via attestation, no shared secret used |
 
-## 24. Tình huống sự cố: Order Service bị compromise
+## 24. Incident Scenario: Order Service Compromised
 
-Giả sử attacker chiếm được một container Order Service. Attacker có thể truy cập process memory, token cache hoặc gọi API bằng workload identity của container.
+Suppose an attacker compromises an Order Service container. The attacker can read process memory, token caches, or call APIs using the container's workload identity.
 
-### Phạm vi có thể bị ảnh hưởng
+### Potentially Affected Scope
 
-- Token cho inventory.hold.
-- Token cho payment.intent.create.
-- Order data và request context mà service có quyền đọc.
-- User-delegated token nếu service được phép exchange.
-- Workload identity credential hoặc quyền truy cập metadata endpoint.
+- Tokens for `inventory.hold`.
+- Tokens for `payment.intent.create`.
+- Order data and request contexts readable by the service.
+- User-delegated tokens if the service is allowed to exchange them.
+- Workload identity credentials or metadata endpoint access.
 
 ### Containment
 
-1. Cô lập workload instance hoặc deployment bị compromise.
-2. Disable/revoke workload principal theo incident policy.
-3. Revoke token/grant và ngăn token issuance mới.
-4. Thu hồi hoặc rotate certificate/private key liên quan.
-5. Xác minh Inventory và Payment từ chối token/identity cũ ở mọi region.
-6. Kiểm tra request và payment intent đã tạo trong khoảng sự cố.
-7. Review workload role, scope, audience và delegation grant.
-8. Điều tra metadata endpoint, secret manager và runtime attestation.
-9. Triển khai lại từ image/config đã xác minh với identity mới.
-10. Theo dõi principal cũ và request bất thường sau containment.
+1. Isolate the compromised workload instance or deployment.
+2. Disable/revoke the workload principal per incident policy.
+3. Revoke associated tokens/grants and block new token issuance.
+4. Revoke or rotate related certificates/private keys.
+5. Verify Inventory and Payment reject old tokens/identities across all regions.
+6. Audit requests and payment intents created during the incident window.
+7. Review workload roles, scopes, audiences, and delegation grants.
+8. Investigate metadata endpoints, secret managers, and runtime attestation.
+9. Redeploy from verified images/configs with a fresh identity.
+10. Monitor the old principal and anomalous requests post-containment.
 
-### Vì sao per-workload identity quan trọng?
+### Why Per-Workload Identity Matters
 
-Nếu mọi service dùng chung một API key, việc thu hồi key có thể làm dừng toàn bộ tích hợp và vẫn không cho biết service nào bị chiếm. Với identity riêng, nhóm có thể cô lập Order Service, giữ Inventory và Payment hoạt động trong phạm vi an toàn, đồng thời kiểm tra chính xác quyền đã cấp.
+If every service shared one API key, revoking the key could halt all integrations without indicating which service was compromised. With distinct identities, the team can isolate Order Service, keep Inventory and Payment safely operational, and accurately audit granted permissions.
 
-## 25. Mẫu policy và token request
+## 25. Policy and Token Request Examples
 
-Ví dụ JSON minh họa policy cấp quyền. Đây là cấu hình khái niệm, cần chuyển sang schema và policy engine thực tế.
+Example JSON illustrating an authorization policy. This is a conceptual configuration requiring translation into real schemas and policy engines.
 
 ~~~json
 {
@@ -821,9 +821,9 @@ Ví dụ JSON minh họa policy cấp quyền. Đây là cấu hình khái niệ
 }
 ~~~
 
-Policy này không cấp payment.refund hoặc payment.admin. Thay đổi scope phải qua review và approval, có audit và test.
+This policy does not grant `payment.refund` or `payment.admin`. Scope changes require review and approval, with auditing and tests.
 
-### Token request minh họa
+### Illustrative Token Request
 
 ~~~http
 POST /oauth2/token HTTP/1.1
@@ -833,33 +833,33 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials&scope=inventory.hold&audience=inventory-api
 ~~~
 
-Client authentication được thực hiện theo profile đã chọn, chẳng hạn mTLS hoặc private_key_jwt. Không gửi client secret trong query string và không ghi request body có assertion/secret vào log.
+Client authentication follows the chosen profile, such as mTLS or `private_key_jwt`. Never send client secrets in query strings, and never log request bodies containing assertions/secrets.
 
-## 26. Checklist thiết kế service-to-service auth
+## 26. Service-to-Service Auth Design Checklist
 
-- [ ] Mỗi workload có principal riêng và owner.
-- [ ] Workload identity được cấp từ nguồn có attestation/trust rõ.
-- [ ] Không dùng shared static API key giữa nhiều service.
-- [ ] Client authentication dùng mTLS, private_key_jwt hoặc cơ chế mạnh phù hợp.
-- [ ] Access token có audience, scope và lifetime cụ thể.
-- [ ] Resource server xác minh issuer, signature, audience, thời hạn và scope.
-- [ ] TLS được bật; mTLS được dùng theo trust model.
-- [ ] Identity header từ client không được tin trực tiếp.
-- [ ] Service identity được phân biệt với user identity.
-- [ ] Delegation/on-behalf-of có token semantics và audience riêng.
-- [ ] Authorization và business validation được thực hiện tại service đích.
-- [ ] Idempotency/replay control phù hợp với hành động nghiệp vụ.
-- [ ] Key/certificate/token có issuance, rotation và revocation.
-- [ ] Secret/private key được bảo vệ và không xuất hiện trong log.
-- [ ] Cache/JWKS/revocation propagation được kiểm tra.
-- [ ] Network policy giới hạn route và egress.
-- [ ] Monitoring có principal, audience, scope và reason group cần thiết.
-- [ ] Incident runbook có thể cô lập một workload mà không làm mất kiểm soát toàn hệ thống.
-- [ ] Test bao gồm negative, replay, concurrency, expiry, revoke và multi-region.
-- [ ] Shared key cũ được thu hồi sau cutover và có xác minh.
+- [ ] Each workload has its own principal and owner.
+- [ ] Workload identities are issued from a source with clear attestation/trust.
+- [ ] No shared static API keys across multiple services.
+- [ ] Client authentication uses mTLS, `private_key_jwt`, or an appropriate strong mechanism.
+- [ ] Access tokens have specific audiences, scopes, and lifetimes.
+- [ ] Resource servers verify issuer, signature, audience, expiry, and scope.
+- [ ] TLS is enabled; mTLS is used per the trust model.
+- [ ] Client-supplied identity headers are not directly trusted.
+- [ ] Service identity is distinguished from user identity.
+- [ ] Delegation/on-behalf-of uses dedicated token semantics and audiences.
+- [ ] Authorization and business validation occur at target services.
+- [ ] Idempotency/replay controls match business actions.
+- [ ] Keys/certificates/tokens have issuance, rotation, and revocation.
+- [ ] Secrets/private keys are protected and absent from logs.
+- [ ] Cache/JWKS/revocation propagation is tested.
+- [ ] Network policies restrict routes and egress.
+- [ ] Monitoring tracks principal, audience, scope, and necessary reason groups.
+- [ ] Incident runbooks can isolate one workload without losing system-wide control.
+- [ ] Tests cover negative, replay, concurrency, expiry, revocation, and multi-region cases.
+- [ ] Old shared keys are revoked post-cutover and verified.
 
-## Ghi nhớ
+## Key Takeaway
 
-Service-to-service authentication phải trả lời chính xác workload nào đang gọi và credential đó có được issuer tin cậy cấp hay không. OAuth Client Credentials, workload identity, mTLS hoặc private_key_jwt có thể kết hợp để tạo danh tính riêng, token ngắn hạn gắn audience/scope và kênh truyền được xác minh.
+Service-to-service authentication must accurately answer which workload is calling and whether its credential was issued by a trusted issuer. OAuth Client Credentials, workload identity, mTLS, or `private_key_jwt` can combine to provide distinct identities, short-lived audience/scope-bound tokens, and verified transport channels.
 
-Authentication không tự cấp quyền nghiệp vụ. Service đích vẫn phải kiểm tra scope, resource, tenant, trạng thái và idempotency. Phân biệt workload principal với user principal; chỉ dùng delegation khi có nhu cầu và cơ chế được xác minh. Identity riêng, least privilege, rotation/revocation và kiểm thử trên mọi node giúp giới hạn blast radius khi một workload bị compromise.
+Authentication does not automatically grant business permissions. Target services must still check scope, resource, tenant, state, and idempotency. Distinguish workload principals from user principals; use delegation only when necessary and via verified mechanisms. Distinct identities, least privilege, rotation/revocation, and verification across every node limit blast radius when a workload is compromised.

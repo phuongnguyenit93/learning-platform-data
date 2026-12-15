@@ -1,250 +1,250 @@
-# Credential retention: lưu giữ credential đúng thời hạn và mục đích
+# Credential retention: retaining credentials for the right duration and purpose
 
-> **Chương:** Compliance  
-> **Phạm vi:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này tập trung vào credential retention: xác định dữ liệu xác thực nào cần tồn tại, lưu trong bao lâu, ai được phép truy cập, khi nào phải thu hồi hoặc xóa, và cách chứng minh việc xử lý tuân thủ chính sách mà không giữ secret lâu hơn nhu cầu.
+> **Chapter:** Compliance  
+> **Scope:** The **SECURITY_AUTHENTICATION_FUNDAMENTALS** module explores identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. This lesson focuses on credential retention: determining which authentication data must exist, how long to keep it, who may access it, when it must be revoked or deleted, and how to prove handling complies with policy without retaining secrets longer than needed.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt retention period, credential validity, session lifetime và legal hold.
-2. Lập inventory dữ liệu xác thực theo loại, mục đích, owner và nơi lưu.
-3. Áp dụng data minimization và retention schedule cho password, MFA, passkey, token, certificate và API key.
-4. Phân biệt secret cần xóa với metadata/audit evidence cần giữ.
-5. Thiết kế revoke, delete, archive và crypto-shredding theo vòng đời dữ liệu.
-6. Xử lý backup, replica, cache, log và dữ liệu trong hệ thống downstream.
-7. Áp dụng legal hold và incident preservation có giới hạn, approval và audit.
-8. Thiết kế access control, encryption, key management và evidence cho retention.
-9. Triển khai retention workflow bằng Java/Spring và kiểm thử deletion/expiry.
-10. Xây dựng governance, ownership và kiểm tra định kỳ để chứng minh chính sách được thực thi.
+1. Distinguish retention period, credential validity, session lifetime, and legal hold.
+2. Build an authentication data inventory by type, purpose, owner, and storage location.
+3. Apply data minimization and retention schedules to passwords, MFA, passkeys, tokens, certificates, and API keys.
+4. Distinguish secrets that must be deleted from metadata/audit evidence that must be retained.
+5. Design revocation, deletion, archiving, and crypto-shredding across the data lifecycle.
+6. Handle backups, replicas, caches, logs, and data in downstream systems.
+7. Apply legal holds and incident preservation with defined scope, approvals, and auditing.
+8. Design access controls, encryption, key management, and evidence for retention.
+9. Implement retention workflows in Java/Spring and test deletion/expiry.
+10. Establish governance, ownership, and periodic checks proving policy enforcement.
 
-## 2. Credential retention là gì?
+## 2. What is credential retention?
 
-**Credential retention** là tập hợp chính sách và cơ chế xác định dữ liệu xác thực nào được lưu giữ, vì mục đích nào, trong thời hạn bao lâu, ở đâu, ai có thể truy cập và điều kiện nào kích hoạt việc thu hồi hoặc xóa.
+**Credential retention** is the set of policies and mechanisms defining which authentication data is stored, for what purpose, for how long, where, who may access it, and what conditions trigger revocation or deletion.
 
-Retention không đồng nghĩa với việc giữ credential cho tới khi hết hạn. Một API key có thể còn hiệu lực theo hệ thống nhưng không còn cần thiết sau khi integration bị gỡ bỏ. Ngược lại, một audit event về việc key đã bị revoke có thể cần được giữ lâu hơn chính key để phục vụ điều tra hoặc kiểm toán.
+Retention does not mean keeping credentials until expiration. An API key may still be valid in the system yet no longer needed after an integration is removed. Conversely, an audit event recording that the key was revoked may need to be kept longer than the key itself for investigation or audit purposes.
 
-Các câu hỏi cốt lõi:
+Core questions:
 
-- Dữ liệu này có cần thiết để xác thực hoặc vận hành không?
-- Mục đích xử lý đã được xác định và phê duyệt chưa?
-- Thời hạn lưu tối đa là bao lâu?
-- Khi credential hết hạn hoặc bị revoke, secret và metadata được xử lý thế nào?
-- Dữ liệu có bản sao trong backup, replica, cache, log hoặc support bundle không?
-- Có legal hold hoặc incident preservation hợp lệ không?
-- Ai chịu trách nhiệm xóa và chứng minh việc xóa?
+- Is this data necessary for authentication or operations?
+- Has the processing purpose been defined and approved?
+- What is the maximum retention period?
+- When a credential expires or is revoked, how are the secret and metadata handled?
+- Are there copies in backups, replicas, caches, logs, or support bundles?
+- Is there a valid legal hold or incident preservation?
+- Who is responsible for deleting and proving deletion?
 
-Retention tốt giảm lượng dữ liệu nhạy cảm có thể bị đánh cắp, giới hạn hậu quả của breach và giúp tổ chức thực hiện nghĩa vụ privacy, security và governance.
+Proper retention reduces the volume of sensitive data exposed to theft, limits breach impact, and helps organizations fulfill privacy, security, and governance obligations.
 
-## 3. Phân biệt retention với validity và lifetime
+## 3. Distinguishing retention from validity and lifetime
 
-Các khái niệm này có liên quan nhưng không thể dùng thay nhau:
+These concepts are related but cannot be used interchangeably:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Credential validity | Khoảng thời gian credential được chấp nhận | Certificate còn hiệu lực tới ngày hết hạn |
-| Session lifetime | Thời gian một phiên có thể được sử dụng | Session tối đa 8 giờ |
-| Token lifetime | Thời hạn của token | Access token 10 phút |
-| Retention period | Thời gian dữ liệu được lưu trong hệ thống | Audit metadata giữ 1 năm theo policy |
-| Revocation | Vô hiệu hóa credential trước hoặc tại thời điểm kết thúc | API key bị thu hồi ngay khi integration bị gỡ |
-| Deletion | Xóa dữ liệu khỏi hệ thống lưu trữ theo quy trình | Xóa secret version không còn cần |
-| Legal hold | Tạm dừng xóa dữ liệu thuộc phạm vi bảo toàn hợp lệ | Giữ audit evidence cho vụ việc đang điều tra |
+| Credential validity | Period during which a credential is accepted | Certificate valid until expiration date |
+| Session lifetime | Duration a session can be used | Maximum 8-hour session |
+| Token lifetime | Validity period of a token | 10-minute access token |
+| Retention period | Duration data is retained in a system | Audit metadata retained 1 year per policy |
+| Revocation | Invalidating a credential before or at end of life | API key revoked immediately when integration is removed |
+| Deletion | Removing data from storage per procedure | Deleting unneeded secret versions |
+| Legal hold | Suspending deletion of data within a valid preservation scope | Retaining audit evidence for an active investigation |
 
-Một certificate đã hết hạn không nhất thiết bị xóa khỏi kho audit ngay lập tức; metadata phát hành/thu hồi có thể cần lưu để xác minh chữ ký hoặc điều tra. Nhưng private key không nên được giữ chỉ vì certificate record còn cần cho audit.
+An expired certificate does not necessarily get purged from the audit store immediately; issuance/revocation metadata may be needed for signature verification or investigations. However, a private key must not be retained merely because the certificate record is still needed for auditing.
 
-## 4. Nguyên tắc thiết kế retention
+## 4. Retention design principles
 
-1. **Purpose limitation:** mỗi loại dữ liệu có mục đích rõ ràng.
-2. **Data minimization:** chỉ thu thập và giữ những gì cần thiết.
-3. **Storage limitation:** không lưu lâu hơn thời hạn đã xác định.
-4. **Least privilege:** chỉ người và workload có nhiệm vụ mới được truy cập.
-5. **Secure deletion:** xóa khỏi nơi lưu chính và xử lý bản sao theo kế hoạch.
-6. **Lifecycle consistency:** revoke, rotate, expire và delete phải có semantics rõ.
-7. **Accountability:** có owner, policy version, evidence và audit trail.
-8. **Privacy by design:** không biến metadata thành hồ sơ theo dõi quá mức.
-9. **Recoverability with controls:** backup phục vụ khôi phục nhưng không hồi sinh credential đã revoke.
-10. **Exception governance:** legal hold và emergency retention có phạm vi, approval và expiry/review.
+1. **Purpose limitation:** each data category has an explicit purpose.
+2. **Data minimization:** collect and keep only what is necessary.
+3. **Storage limitation:** do not retain beyond defined periods.
+4. **Least privilege:** only personnel and workloads with a need may access.
+5. **Secure deletion:** delete from primary storage and handle copies according to plan.
+6. **Lifecycle consistency:** revoke, rotate, expire, and delete must have clear semantics.
+7. **Accountability:** have owners, policy versions, evidence, and audit trails.
+8. **Privacy by design:** avoid turning metadata into excessive tracking profiles.
+9. **Recoverability with controls:** backups serve recovery without resurrecting revoked credentials.
+10. **Exception governance:** legal holds and emergency retention have scope, approval, and expiry/review.
 
-Không đặt một thời hạn chung cho mọi loại credential. Password verifier, TOTP seed, passkey public key, refresh token, private key và audit event có mục đích cùng rủi ro khác nhau.
+Do not set one uniform duration for every credential type. Password verifiers, TOTP seeds, passkey public keys, refresh tokens, private keys, and audit events carry different purposes and risks.
 
-## 5. Data inventory và phân loại dữ liệu xác thực
+## 5. Data inventory and classification of authentication data
 
-Trước khi đặt retention period, cần biết dữ liệu nào đang tồn tại và bản sao ở đâu.
+Before setting retention periods, know what data exists and where copies reside.
 
-| Nhóm dữ liệu | Ví dụ | Mức nhạy cảm và lưu ý |
+| Data group | Examples | Sensitivity and notes |
 |---|---|---|
-| Authentication secret | Password, TOTP seed, API key | Bí mật; hạn chế tối đa và mã hóa phù hợp |
-| Password verifier | Salt, hash, algorithm parameters | Nhạy cảm; có thể hỗ trợ offline guessing nếu lộ |
-| Private key material | Client signing key, TLS key | Rất nhạy cảm; ưu tiên HSM/KMS, không export |
-| Public credential material | Passkey public key, certificate | Không phải secret nhưng vẫn gắn với danh tính và cần bảo vệ integrity/privacy |
-| Token/session material | Refresh token, session handle, recovery token | Bearer material; có thể cấp quyền trực tiếp |
-| Credential metadata | Credential ID, type, created_at, status | Có thể nhận diện user hoặc cấu trúc hệ thống |
-| Security/audit evidence | Issue, read, rotate, revoke events | Cần integrity, access control và retention rõ |
-| Diagnostic data | Error, trace, dump, support bundle | Có thể vô tình chứa secret/PII |
-| Backup/replica | Snapshot, archive, replica log | Bản sao vẫn chịu yêu cầu bảo vệ và retention |
+| Authentication secret | Password, TOTP seed, API key | Secret; minimize strictly and encrypt appropriately |
+| Password verifier | Salt, hash, algorithm parameters | Sensitive; can aid offline guessing if leaked |
+| Private key material | Client signing key, TLS key | Highly sensitive; prefer HSM/KMS, no export |
+| Public credential material | Passkey public key, certificate | Not a secret, yet tied to identity and needs integrity/privacy protection |
+| Token/session material | Refresh token, session handle, recovery token | Bearer material; can directly grant access |
+| Credential metadata | Credential ID, type, created_at, status | Can identify users or system structure |
+| Security/audit evidence | Issue, read, rotate, revoke events | Needs integrity, access control, and explicit retention |
+| Diagnostic data | Errors, traces, dumps, support bundles | Can inadvertently contain secrets/PII |
+| Backup/replica | Snapshots, archives, replica logs | Copies remain subject to protection and retention |
 
-Inventory nên ghi owner, system of record, purpose, classification, encryption, region, downstream copies, retention trigger, retention duration, deletion method và evidence source.
+The inventory should record owner, system of record, purpose, classification, encryption, region, downstream copies, retention trigger, retention duration, deletion method, and evidence source.
 
-## 6. Tìm mọi bản sao, không chỉ database chính
+## 6. Find every copy, not just the primary database
 
-Credential data có thể xuất hiện ở nhiều nơi:
+Credential data can appear in many places:
 
-- Secret manager hoặc vault.
-- Primary database và read replica.
-- Cache, Redis và local memory.
-- Message queue và dead-letter queue.
-- Backup, snapshot và archive.
-- Application log, access log và distributed trace.
-- APM, crash dump và heap dump.
-- CI/CD variable, build artifact và test report.
-- Browser storage, mobile secure storage và local backup.
-- Support ticket, incident attachment và export file.
-- Data warehouse hoặc analytics pipeline.
+- Secret managers or vaults.
+- Primary databases and read replicas.
+- Caches, Redis, and local memory.
+- Message queues and dead-letter queues.
+- Backups, snapshots, and archives.
+- Application logs, access logs, and distributed traces.
+- APM, crash dumps, and heap dumps.
+- CI/CD variables, build artifacts, and test reports.
+- Browser storage, mobile secure storage, and local backups.
+- Support tickets, incident attachments, and export files.
+- Data warehouses or analytics pipelines.
 
-Một quy trình delete chỉ xóa record trong primary database chưa chứng minh dữ liệu đã được xử lý hết. Cần xác định bản sao, TTL, retention lock, backup expiry và trách nhiệm của downstream processor.
+A deletion process that only deletes rows in the primary database does not prove the data has been fully handled. Copies, TTLs, retention locks, backup expiry, and downstream processor responsibilities must be accounted for.
 
-Không copy secret vào analytics hoặc data warehouse để tiện báo cáo. Nếu chỉ cần biết credential được tạo/thu hồi lúc nào, hãy lưu event metadata không chứa secret value.
+Do not copy secrets into analytics or data warehouses for reporting convenience. If you only need to know when credentials were created or revoked, store event metadata containing no secret values.
 
 ## 7. Retention schedule
 
-Retention schedule quy định loại dữ liệu, mục đích, trigger bắt đầu tính thời gian, thời hạn, cách xử lý khi hết hạn và ngoại lệ.
+A retention schedule defines data types, purposes, retention start triggers, durations, end-of-life handling, and exceptions.
 
-Ví dụ minh họa để thiết kế policy, không phải thời hạn pháp lý áp dụng chung:
+Illustrative examples for policy design, not universal legal periods:
 
-| Dữ liệu | Trigger | Chính sách xử lý gợi ý |
+| Data | Trigger | Suggested handling policy |
 |---|---|---|
-| Password plaintext | Không được lưu | Không tạo retention period; loại bỏ ngay khỏi processing path |
-| Password verifier | Account closure hoặc verifier replacement | Xóa khi không còn mục đích xác thực/khôi phục và hết hold hợp lệ |
-| TOTP seed | Factor revoke/re-enroll | Xóa secret sau khi revoke; giữ metadata/audit tối thiểu |
-| Passkey public key record | Credential removed | Vô hiệu hóa và xóa theo policy; giữ evidence tối thiểu nếu cần |
-| API key secret | Key revoked/rotated | Không reveal lại; xóa secret cũ theo workflow |
-| Refresh token | Expiry/revoke/family termination | Không chấp nhận sau revoke; xóa hoặc tombstone metadata theo policy |
-| Session state | Logout/expiry/revoke | Invalidate ngay; cleanup record theo TTL |
-| Private signing key | Key retirement/compromise | Disable/revoke; destroy theo key management policy |
-| Certificate metadata | Expiry/revocation | Có thể giữ metadata phục vụ validation/audit theo schedule |
-| Audit event | Event creation | Giữ theo purpose, legal/regulatory requirement và schedule đã duyệt |
-| Diagnostic bundle | Incident/support closure | Xóa sau thời hạn điều tra/retention đã phê duyệt |
+| Plaintext password | Must not be stored | Do not create a retention period; eliminate from processing paths immediately |
+| Password verifier | Account closure or verifier replacement | Delete when no longer needed for auth/recovery and no valid hold applies |
+| TOTP seed | Factor revocation/re-enrollment | Delete secret after revocation; keep minimal metadata/audit |
+| Passkey public key record | Credential removed | Disable and delete per policy; keep minimal evidence if required |
+| API key secret | Key revoked/rotated | Never reveal again; delete old secret per workflow |
+| Refresh token | Expiry/revocation/family termination | Reject after revocation; delete or tombstone metadata per policy |
+| Session state | Logout/expiry/revocation | Invalidate immediately; clean up records per TTL |
+| Private signing key | Key retirement/compromise | Disable/revoke; destroy per key management policy |
+| Certificate metadata | Expiry/revocation | May retain metadata for validation/audit per schedule |
+| Audit event | Event creation | Retain per purpose, legal/regulatory requirements, and approved schedule |
+| Diagnostic bundle | Incident/support closure | Delete after approved investigation/retention period |
 
-Retention schedule phải được Legal/Privacy/Security và data owner xác nhận theo jurisdiction, hợp đồng và ngành. Không suy ra thời hạn luật định chỉ từ loại dữ liệu.
+The retention schedule must be confirmed by Legal/Privacy/Security and data owners by jurisdiction, contract, and industry. Do not infer statutory retention durations solely from the data type.
 
-## 8. Xác định retention trigger và thời điểm bắt đầu
+## 8. Defining retention triggers and start times
 
-Một thời hạn chỉ có ý nghĩa khi biết nó bắt đầu từ đâu:
+A duration is meaningful only when you know when the clock starts:
 
-- Từ lúc credential được tạo.
-- Từ lần sử dụng cuối.
-- Từ lúc credential bị revoke.
-- Từ lúc account đóng.
-- Từ lúc incident kết thúc.
-- Từ lúc audit event được tạo.
-- Từ lúc legal hold được gỡ.
+- When the credential is created.
+- From the last time it was used.
+- When the credential is revoked.
+- When the account closes.
+- When an incident ends.
+- When an audit event is created.
+- When a legal hold is released.
 
-Không chọn trigger chỉ vì dễ triển khai. Ví dụ, tính retention của session từ lần tạo có thể khác với tính từ lần kết thúc; audit evidence thường tính từ thời điểm event được ghi.
+Do not choose a trigger merely because it is easy to implement. For example, measuring session retention from creation differs from measuring from session end; audit evidence is typically measured from when the event was recorded.
 
-Với rolling retention, phải xác định sự kiện nào reset clock. Nếu mọi lần đọc secret đều kéo dài retention vô hạn, dữ liệu có thể không bao giờ được xóa. Chỉ reset khi policy có mục đích rõ và được phê duyệt.
+For rolling retention, specify which events reset the clock. If every secret read extends retention indefinitely, data may never be deleted. Reset only when policy has a clear, approved purpose.
 
-## 9. Password và password verifier
+## 9. Passwords and password verifiers
 
-Password plaintext không được lưu trữ. Hệ thống nên chỉ giữ verifier được tạo bằng password hashing scheme phù hợp, salt riêng và tham số cost đã được quản lý.
+Plaintext passwords must never be stored. Systems should retain only verifiers produced by an appropriate password hashing scheme with unique salts and managed cost parameters.
 
-Retention cần xem:
+Retention considerations:
 
-- Verifier còn cần khi account active.
-- Khi password đổi, verifier cũ không còn dùng để đăng nhập.
-- Password history chỉ được giữ nếu policy có mục đích hợp lệ; lưu verifier lịch sử cũng làm tăng lượng dữ liệu nhạy cảm.
-- Reset token có lifetime ngắn, one-time và bị xóa/đánh dấu consumed sau khi sử dụng.
-- Account đóng cần xóa verifier khi hết mục đích và không có hold hợp lệ.
-- Pepper/KMS key có vòng đời và access policy riêng.
+- Verifiers remain needed while the account is active.
+- When a password changes, the old verifier is no longer used for login.
+- Password history should be retained only if policy has a valid purpose; storing historical verifiers also increases sensitive data exposure.
+- Reset tokens have short lifetimes, are single-use, and are deleted/marked consumed after use.
+- Account closure must delete verifiers once purpose ends and no valid hold applies.
+- Peppers/KMS keys have their own lifecycles and access policies.
 
-Không giữ password cũ dưới dạng plaintext để hỗ trợ support. Không log verifier đầy đủ trong error hoặc debug output. Nếu cần password history để ngăn reuse, giới hạn số lượng, thời hạn và quyền truy cập; không giữ vô hạn.
+Do not retain old passwords in plaintext for support. Do not log full verifiers in error or debug output. If password history is needed to prevent reuse, bound the count, duration, and access rights; do not retain indefinitely.
 
-## 10. MFA seed, recovery code và passkey
+## 10. MFA seeds, recovery codes, and passkeys
 
-### TOTP seed
+### TOTP seeds
 
-TOTP seed là secret có thể tạo mã xác thực. Nó cần được mã hóa khi lưu, chỉ giải mã trong phạm vi verify, và bị xóa hoặc làm không thể sử dụng khi factor bị revoke.
+A TOTP seed is a secret capable of generating authentication codes. It must be encrypted at rest, decrypted only within the verification boundary, and deleted or rendered unusable when the factor is revoked.
 
-Khi user thay authenticator:
+When a user replaces an authenticator:
 
-1. Xác minh user theo policy.
-2. Enroll seed mới ở trạng thái pending.
-3. Xác minh proof từ authenticator mới.
-4. Kích hoạt factor mới và revoke factor cũ theo transaction.
-5. Xóa hoặc disable seed cũ.
-6. Ghi audit metadata, không ghi seed hoặc provisioning URI.
+1. Verify the user per policy.
+2. Enroll the new seed in a pending state.
+3. Verify proof from the new authenticator.
+4. Activate the new factor and revoke the old factor transactionally.
+5. Delete or disable the old seed.
+6. Record audit metadata without recording the seed or provisioning URI.
 
-### Recovery code
+### Recovery codes
 
-Recovery code thường chỉ hiển thị một lần. Hệ thống nên lưu verifier/hash phù hợp, đánh dấu consumed nguyên tử và xóa/disable khi dùng hoặc khi bộ code được thay thế.
+Recovery codes are typically displayed once. Systems should store appropriate verifiers/hashes, mark them consumed atomically, and delete/disable them when used or replaced.
 
-Không giữ bản plaintext trong email, ticket, log hoặc support database.
+Do not keep plaintext copies in emails, tickets, logs, or support databases.
 
-### Passkey
+### Passkeys
 
-Passkey/WebAuthn thường lưu public key và credential metadata ở server; private key nằm trong authenticator/platform. Public key không phải secret như private key nhưng credential ID, user handle, transports và attestation metadata vẫn có thể liên kết với danh tính/thiết bị.
+Passkeys/WebAuthn typically store public keys and credential metadata on the server; private keys stay on the authenticator/platform. Public keys are not secrets like private keys, yet credential IDs, user handles, transports, and attestation metadata can still link to an identity/device.
 
-Khi passkey bị xóa:
+When a passkey is removed:
 
-- Không còn chấp nhận credential đó cho authentication.
-- Gỡ binding khỏi account theo transaction.
-- Xóa metadata không còn mục đích theo retention policy.
-- Giữ audit evidence tối thiểu về thời điểm và actor thực hiện.
-- Không yêu cầu server lưu private key của authenticator.
+- Stop accepting that credential for authentication.
+- Unbind it from the account transactionally.
+- Delete metadata no longer serving a purpose per retention policy.
+- Retain minimal audit evidence of timestamp and actor.
+- Never require the server to store the authenticator's private key.
 
-## 11. API key, client secret và workload credential
+## 11. API keys, client secrets, and workload credentials
 
-API key/client secret là bearer credential. Nếu bị lộ, người có key có thể gọi API trong phạm vi được cấp.
+API keys/client secrets are bearer credentials. If leaked, anyone holding the key can call APIs within its granted scope.
 
 Retention/lifecycle:
 
-- Cấp key có owner, purpose, scope, environment và expiry/rotation policy.
-- Secret value chỉ hiển thị theo thiết kế reveal-once.
-- Metadata có thể giữ key ID, created_at, last_used_at, status và owner.
-- Khi rotate, key mới phải hoạt động trước khi key cũ bị revoke nếu cần overlap.
-- Key cũ bị disable/revoke ngay khi hết overlap hoặc có compromise.
-- Secret cũ được xóa theo policy; audit metadata về rotation/revoke có thể được giữ lâu hơn.
-- Workload offboarding phải thu hồi credential, service identity và permission liên quan.
+- Issue keys with owner, purpose, scope, environment, and expiry/rotation policy.
+- Reveal secret values only once by design.
+- Metadata may retain key ID, `created_at`, `last_used_at`, status, and owner.
+- During rotation, the new key must work before the old key is revoked if overlap is needed.
+- Disable/revoke the old key as soon as overlap ends or on compromise.
+- Delete old secrets per policy; rotation/revocation audit metadata may be kept longer.
+- Workload offboarding must revoke related credentials, service identities, and permissions.
 
-Không giữ API key cũ để rollback vô thời hạn. Rollback cần cơ chế được phê duyệt và key thay thế an toàn; nếu key cũ đã compromise thì không tái kích hoạt.
+Do not keep old API keys around indefinitely for rollback. Rollbacks require an approved mechanism and safe replacement keys; if an old key was compromised, never reactivate it.
 
-## 12. Token, session và federation artifacts
+## 12. Tokens, sessions, and federation artifacts
 
-Các artifact cần policy riêng:
+Artifacts requiring dedicated policies:
 
-- Access token: lifetime ngắn; không cần lưu plaintext lâu hơn nhu cầu nếu có thể xác minh stateless.
-- Refresh token: lưu verifier hoặc dạng bảo vệ phù hợp; rotation, reuse detection và revocation.
-- ID token: thường là artifact truyền qua protocol; không lưu lâu nếu không có purpose rõ.
-- Authorization code: one-time, short-lived, consumed atomically.
-- OAuth state/nonce/PKCE verifier: gắn transaction, xóa sau callback hoặc timeout.
-- SAML assertion: không ghi raw assertion vào log; nếu phải lưu evidence, mã hóa, giới hạn access và retention.
-- Session handle: invalidate ngay khi logout/revoke; cleanup theo TTL.
-- Recovery grant: one-time, scope hẹp và expiry ngắn.
+- Access tokens: short-lived; no need to store plaintext longer than needed if validated statelessly.
+- Refresh tokens: store verifiers or appropriately protected forms; rotation, reuse detection, and revocation.
+- ID tokens: typically protocol transit artifacts; do not store long-term without a clear purpose.
+- Authorization codes: one-time, short-lived, consumed atomically.
+- OAuth state/nonce/PKCE verifiers: transaction-bound, deleted after callback or timeout.
+- SAML assertions: do not log raw assertions; if stored as evidence, encrypt and restrict access and retention.
+- Session handles: invalidate immediately upon logout/revocation; clean up per TTL.
+- Recovery grants: one-time, narrow scope, and short expiry.
 
-Không giữ raw bearer token để phục vụ audit. Ghi token ID/reference, issuer, audience, scope, timestamps và lifecycle event ở mức cần thiết.
+Do not keep raw bearer tokens for auditing. Record token ID/reference, issuer, audience, scope, timestamps, and lifecycle events at the required level.
 
-## 13. Certificate và private key retention
+## 13. Certificates and private key retention
 
-Certificate và private key có vòng đời khác nhau:
+Certificates and private keys have different lifecycles:
 
-- Certificate là public artifact có validity, issuer, serial và status.
-- Private key là secret material cần bảo vệ nghiêm ngặt.
-- Public key/certificate metadata có thể cần để verify chữ ký cũ hoặc điều tra.
-- Private key đã retired có thể cần destroy hoặc archive theo key management policy; không được export tùy tiện chỉ để giữ backup.
+- Certificates are public artifacts with validity, issuer, serial, and status.
+- Private keys are secret material requiring strict protection.
+- Public keys/certificate metadata may be needed to verify historical signatures or investigate.
+- Retired private keys may require destruction or archiving per key management policy; do not export arbitrarily merely to keep backups.
 
-Khi key bị compromise:
+When a key is compromised:
 
-1. Disable/revoke key theo incident policy.
-2. Phát hành key mới qua trust process.
-3. Cập nhật verifier/consumer và trust bundle.
-4. Đánh giá token/certificate/chữ ký phát hành bằng key cũ.
-5. Giữ metadata và evidence phục vụ điều tra.
-6. Destroy private key material khi đã bảo toàn yêu cầu pháp lý/kỹ thuật hợp lệ.
+1. Disable/revoke the key per incident policy.
+2. Issue a new key through the trust process.
+3. Update verifiers/consumers and trust bundles.
+4. Assess tokens/certificates/signatures issued under the old key.
+5. Retain metadata and evidence for investigation.
+6. Destroy private key material once valid legal/technical preservation needs are met.
 
-Không xóa public certificate metadata quá sớm nếu cần kiểm tra chữ ký lịch sử; nhưng cũng không lấy nhu cầu lưu metadata làm lý do giữ private key có khả năng ký mới.
+Do not delete public certificate metadata prematurely if historical signature checks are needed; equally, do not use metadata retention as an excuse to retain private keys still capable of signing.
 
-## 14. Credential lifecycle và retention state machine
+## 14. Credential lifecycle and retention state machine
 
-Một credential có thể đi qua các trạng thái:
+A credential may transition through these states:
 
 ~~~mermaid
 stateDiagram-v2
@@ -264,184 +264,184 @@ stateDiagram-v2
     REJECTED --> [*]
 ~~~
 
-State machine cần phân biệt credential authentication state với data retention state. Ví dụ credential có thể REVOKED nhưng metadata vẫn RETENTION_PENDING. Không dùng một cột status duy nhất để biểu diễn đồng thời validity, revocation và deletion.
+The state machine must separate credential authentication state from data retention state. For example, a credential can be `REVOKED` while its metadata remains `RETENTION_PENDING`. Do not use a single status column to represent validity, revocation, and deletion simultaneously.
 
-## 15. Revoke, delete, archive và tombstone
+## 15. Revoke, delete, archive, and tombstone
 
-Các hành động có ý nghĩa khác nhau:
+These actions have distinct meanings:
 
-- **Revoke:** credential không còn được chấp nhận.
-- **Disable:** tạm ngừng sử dụng, có thể được kích hoạt lại nếu policy cho phép.
-- **Delete:** xóa dữ liệu khỏi nơi lưu.
-- **Archive:** chuyển sang kho lưu giữ với access hạn chế.
-- **Tombstone:** giữ một dấu vết tối thiểu rằng record đã bị xóa/revoke, tránh import hoặc restore làm sống lại.
-- **Crypto-shredding:** hủy key mã hóa dữ liệu để ciphertext còn lại không thể giải mã theo thiết kế.
+- **Revoke:** credential is no longer accepted.
+- **Disable:** temporarily suspended, potentially re-activatable if policy allows.
+- **Delete:** remove data from storage.
+- **Archive:** move to archival storage with restricted access.
+- **Tombstone:** retain a minimal marker that a record was deleted/revoked, preventing imports or restores from resurrecting it.
+- **Crypto-shredding:** destroy the data encryption key so remaining ciphertext cannot be decrypted by design.
 
-Thứ tự thường là revoke trước, sau đó xóa hoặc archive khi đã hết mục đích. Không chờ tới ngày xóa mới vô hiệu hóa credential.
+The typical order is revoke first, then delete or archive once the purpose ends. Never wait until the deletion date to stop accepting a credential.
 
-Tombstone chỉ nên giữ metadata tối thiểu như opaque ID, status, timestamp và reason code. Không lưu secret value hoặc PII không cần thiết.
+Tombstones should hold only minimal metadata such as opaque ID, status, timestamp, and reason code. Do not store secret values or unnecessary PII.
 
-## 16. Secure deletion và crypto-shredding
+## 16. Secure deletion and crypto-shredding
 
-Xóa logic khỏi database không đồng nghĩa dữ liệu đã biến mất khỏi mọi media:
+Logical deletion from a database does not mean data has vanished from all media:
 
-- Database page có thể còn trong free space.
-- Replica có thể chưa nhận delete.
-- Backup snapshot có thể chứa bản cũ.
-- Cache hoặc local disk có thể còn record.
-- Queue/dead-letter có thể chứa payload.
-- Log/trace có thể đã copy secret.
+- Database pages may linger in free space.
+- Replicas may not have received the delete yet.
+- Backup snapshots may contain old copies.
+- Caches or local disks may still hold records.
+- Queues/dead-letter queues may contain payloads.
+- Logs/traces may have copied secrets.
 
-Các phương pháp:
+Approaches:
 
-- Delete theo lifecycle và xác nhận downstream.
-- TTL/expiration cho cache và ephemeral record.
-- Purge/compaction theo khả năng storage engine.
-- Key destruction khi dữ liệu được mã hóa bằng per-record/per-tenant key và thiết kế hỗ trợ crypto-shredding.
-- Backup expiry theo schedule.
-- Secure media sanitization theo nền tảng và threat model.
+- Lifecycle deletion with downstream confirmation.
+- TTL/expiration for caches and ephemeral records.
+- Purge/compaction per storage engine capabilities.
+- Key destruction when data is encrypted with per-record/per-tenant keys and designed for crypto-shredding.
+- Scheduled backup expiration.
+- Secure media sanitization per platform and threat model.
 
-Crypto-shredding chỉ hiệu quả nếu mọi bản sao ciphertext đều phụ thuộc vào key đã hủy và key không có bản sao khôi phục ngoài kiểm soát. Phải kiểm tra key hierarchy, wrapped key backup, replica và export. Không tuyên bố dữ liệu đã bị xóa vật lý chỉ vì ứng dụng xóa row.
+Crypto-shredding is effective only if all ciphertext copies depend on the destroyed key and no uncontrolled recovery copies of that key exist. Inspect the key hierarchy, wrapped key backups, replicas, and exports. Never claim physical destruction merely because an application deleted a row.
 
-## 17. Backup, replica và disaster recovery
+## 17. Backups, replicas, and disaster recovery
 
-Backup có thể cần tồn tại lâu hơn primary data theo recovery policy, nhưng điều này tạo nguy cơ credential đã revoke xuất hiện lại khi restore.
+Backups may need to outlive primary data under recovery policies, creating the risk that revoked credentials reappear upon restore.
 
-Kiểm soát:
+Controls:
 
-- Mã hóa backup và giới hạn restore authority.
-- Retention riêng cho full/incremental backup và snapshot.
-- Có backup catalog, owner và expiry.
-- Restore vào isolated environment trước khi mở traffic.
-- Reconcile account status, credential revocation và security epoch sau restore.
-- Không khôi phục private key đã compromise.
-- Có quy trình xóa backup hết hạn và xác minh.
-- Kiểm tra replica lag và delete propagation.
+- Encrypt backups and restrict restore authority.
+- Separate retention for full/incremental backups and snapshots.
+- Maintain a backup catalog, owner, and expiry.
+- Restore into an isolated environment before opening traffic.
+- Reconcile account status, credential revocations, and security epochs after restore.
+- Never restore compromised private keys.
+- Have procedures to purge expired backups and verify.
+- Monitor replica lag and delete propagation.
 
-Một pattern hữu ích là lưu revocation/security journal hoặc epoch trong miền dữ liệu có độ bền phù hợp, để sau restore có thể áp dụng các thay đổi bảo mật xảy ra sau thời điểm backup.
+A useful pattern is storing a revocation/security journal or epoch in an appropriately durable data domain so post-backup security changes can be reapplied after a restore.
 
-## 18. Legal hold và incident preservation
+## 18. Legal hold and incident preservation
 
-Legal hold có thể yêu cầu tạm dừng xóa một số records liên quan tới vụ việc. Incident response cũng có thể cần bảo toàn evidence trước khi rotate hoặc purge.
+Legal holds may require suspending deletion of certain records related to a matter. Incident response may also need to preserve evidence prior to rotation or purging.
 
-Một hold hợp lệ cần:
+A valid hold requires:
 
-- Authority/owner phê duyệt.
+- Approving authority/owner.
 - Matter/incident reference.
-- Dataset/resource scope rõ ràng.
-- Purpose và thời điểm bắt đầu.
-- Người được phép truy cập.
-- Review date và điều kiện release.
-- Audit mọi lần truy cập/export.
-- Xử lý lại retention schedule sau khi hold được gỡ.
+- Clear dataset/resource scope.
+- Purpose and start time.
+- Authorized accessors.
+- Review date and release conditions.
+- Auditing of all access/exports.
+- Resuming the retention schedule once the hold is lifted.
 
-Không đặt hold vô thời hạn cho toàn bộ credential store chỉ vì có một incident. Hold chỉ áp dụng cho dữ liệu trong phạm vi cần thiết và phải được review định kỳ.
+Do not place an indefinite hold on the entire credential store just because of a single incident. Holds must apply strictly to necessary scope and undergo periodic review.
 
-Nếu private key đang bị compromise, bảo toàn evidence không có nghĩa tiếp tục chấp nhận key đó. Có thể giữ forensic copy được mã hóa và cách ly theo quy trình được phê duyệt, trong khi operational key bị revoke ngay.
+If a private key is compromised, preserving evidence does not mean continuing to accept that key. Keep an encrypted, isolated forensic copy per approved procedure while revoking the operational key immediately.
 
-## 19. Privacy và data subject lifecycle
+## 19. Privacy and the data subject lifecycle
 
-Credential metadata có thể là dữ liệu cá nhân hoặc dữ liệu có khả năng liên kết với cá nhân:
+Credential metadata can constitute personal data or data linkable to an individual:
 
 - User ID, email, phone.
-- Passkey credential ID và device metadata.
+- Passkey credential IDs and device metadata.
 - MFA enrollment history.
-- Last-used timestamp.
+- Last-used timestamps.
 - IP/device/location context.
 - Recovery events.
 - Account linking records.
 - Session history.
 
-Khi account đóng hoặc có yêu cầu xóa hợp lệ, cần xác định:
+When an account closes or a valid deletion request arrives, determine:
 
-- Credential nào phải revoke ngay.
-- Secret nào phải delete.
-- Metadata nào cần giữ cho fraud/security/legal purpose.
-- Audit evidence nào có retention riêng.
-- Bản sao downstream nào cần xóa hoặc hạn chế.
-- Có legal hold hay nghĩa vụ bắt buộc nào không.
+- Which credentials must be revoked immediately.
+- Which secrets must be deleted.
+- Which metadata must be kept for fraud/security/legal purposes.
+- Which audit evidence carries separate retention.
+- Which downstream copies must be deleted or restricted.
+- Whether any legal holds or mandatory obligations apply.
 
-Không xóa bừa audit evidence nếu cần bảo toàn theo nghĩa vụ hợp lệ; cũng không dùng security purpose chung chung để giữ mọi dữ liệu vô thời hạn. Cần phân tích mục đích, căn cứ xử lý và thời hạn theo từng nhóm.
+Do not indiscriminately delete audit evidence required under valid obligations; equally, do not invoke a vague "security purpose" to hoard all data indefinitely. Analyze purpose, legal basis, and retention per category.
 
-## 20. Access control trong thời gian retention
+## 20. Access control during retention
 
-Dữ liệu càng được giữ lâu, số người hoặc hệ thống có thể tiếp cận càng cần được giới hạn.
+The longer data is retained, the more strictly access by people or systems must be limited.
 
-Phân tách quyền:
+Role separation:
 
-- Runtime workload: chỉ đọc credential đang active và đúng scope.
-- Credential owner: quản lý lifecycle trong phạm vi được giao.
-- Security operator: revoke/rotate theo approval.
-- Auditor: đọc metadata/evidence, không đọc secret.
-- Backup operator: vận hành backup, không mặc nhiên decrypt nội dung.
-- Privacy/legal role: quản lý hold và retention decision theo thẩm quyền.
-- Database administrator: không tự động có quyền plaintext secret nếu encryption boundary được thiết kế riêng.
+- Runtime workloads: read only active credentials within exact scope.
+- Credential owners: manage lifecycle within assigned scope.
+- Security operators: revoke/rotate per approval.
+- Auditors: read metadata/evidence, never read secrets.
+- Backup operators: operate backups without default ability to decrypt contents.
+- Privacy/legal roles: manage holds and retention decisions per authority.
+- Database administrators: do not automatically hold plaintext secret access when encryption boundaries are separated.
 
-Mọi privileged read/export/restore cần audit. Quyền đọc metadata không đồng nghĩa quyền reveal secret.
+All privileged reads/exports/restores require auditing. Permission to read metadata does not imply permission to reveal secrets.
 
-## 21. Encryption và key management cho retained data
+## 21. Encryption and key management for retained data
 
-Credential material và metadata nhạy cảm cần được bảo vệ khi lưu và truyền:
+Credential material and sensitive metadata must be protected at rest and in transit:
 
-- TLS cho network transfer.
-- Encryption at rest cho database/object storage.
-- Envelope encryption với KMS/HSM khi phù hợp.
-- Key separation theo environment/tenant/data class.
-- Rotation và access policy cho encryption key.
-- Audit key use, decrypt và export.
-- Backup key được bảo vệ độc lập.
-- Không hard-code encryption key trong source/config.
+- TLS for network transfers.
+- Encryption at rest for databases/object storage.
+- Envelope encryption with KMS/HSM where appropriate.
+- Key separation by environment/tenant/data class.
+- Rotation and access policies for encryption keys.
+- Auditing key usage, decryption, and exports.
+- Independently protected backup keys.
+- No hard-coded encryption keys in source/config.
 
-Encryption không thay retention. Dữ liệu mã hóa nhưng giữ vô thời hạn vẫn tạo rủi ro; key có thể bị compromise hoặc quyền decrypt bị cấp sai.
+Encryption does not replace retention. Encrypted data kept indefinitely still creates risk; keys may be compromised or decryption permissions misassigned.
 
-Nếu dùng crypto-shredding, key lifetime phải gắn với data lifecycle và có bằng chứng hủy theo policy. Cần xác minh không còn wrapped key hoặc key backup có thể khôi phục.
+When using crypto-shredding, key lifetimes must tie to data lifecycles with policy-compliant destruction evidence. Verify no wrapped keys or key backups remain recoverable.
 
-## 22. Retention trong log, metric, trace và audit
+## 22. Retention in logs, metrics, traces, and audits
 
-Telemetry có thể chứa credential metadata hoặc secret vô tình:
+Telemetry can inadvertently capture credential metadata or secrets:
 
-- Access log ghi query parameter chứa token.
-- Trace ghi Authorization header.
-- Exception ghi connection string.
-- Audit event ghi secret value.
-- Metric label chứa user/session ID.
-- Support bundle chứa heap dump.
+- Access logs capturing query parameters containing tokens.
+- Traces capturing `Authorization` headers.
+- Exceptions capturing connection strings.
+- Audit events capturing secret values.
+- Metric labels containing user/session IDs.
+- Support bundles containing heap dumps.
 
-Tách retention theo loại:
+Separate retention by telemetry type:
 
-| Telemetry | Thiết kế retention |
+| Telemetry | Retention design |
 |---|---|
-| Security audit | Theo policy evidence và yêu cầu áp dụng; integrity/access control cao |
-| Application log | Ngắn hơn hoặc theo operational need; redact từ source |
-| Metrics | Aggregate, không chứa identifier; retention theo monitoring use |
-| Trace | Sampling và retention ngắn hơn nếu có request context nhạy cảm |
-| Diagnostic dump | Chỉ theo incident, access rất hạn chế, expiry rõ |
-| Immutable archive | Retention lock theo policy và legal hold |
+| Security audit | Per evidence policy and applicable requirements; high integrity/access control |
+| Application logs | Shorter or per operational need; redacted at source |
+| Metrics | Aggregated, identifier-free; retained per monitoring use |
+| Traces | Sampled and shorter retention when containing sensitive request context |
+| Diagnostic dumps | Incident-scoped only, strictly restricted access, explicit expiry |
+| Immutable archives | Retention-locked per policy and legal holds |
 
-Không copy raw credential vào audit để “giữ bằng chứng”. Giữ event metadata, key ID, version, actor, action và outcome.
+Do not copy raw credentials into audits to "keep evidence." Retain event metadata, key IDs, versions, actors, actions, and outcomes.
 
-## 23. Deletion workflow và evidence
+## 23. Deletion workflow and evidence
 
-Một deletion workflow cần có thể truy vết:
+A deletion workflow must be traceable:
 
-1. Xác định record và data class.
-2. Kiểm tra owner, purpose, retention deadline và legal hold.
-3. Revoke credential trước nếu còn khả năng sử dụng.
-4. Tạo deletion job với idempotent operation ID.
-5. Xóa primary record và secret material.
-6. Gửi deletion event tới replica, cache, queue và downstream processor.
-7. Xác nhận các bản sao online đã được xử lý.
-8. Đưa backup vào expiry schedule hoặc áp dụng crypto-shredding nếu thiết kế hỗ trợ.
-9. Ghi audit evidence về outcome, timestamp và system acknowledgement.
-10. Reconcile job thất bại và retry an toàn.
+1. Identify the record and data class.
+2. Check owner, purpose, retention deadline, and legal holds.
+3. Revoke the credential first if still usable.
+4. Create a deletion job with an idempotent operation ID.
+5. Delete the primary record and secret material.
+6. Emit deletion events to replicas, caches, queues, and downstream processors.
+7. Confirm online copies have been processed.
+8. Place backups into expiry schedules or apply crypto-shredding if supported by design.
+9. Record audit evidence of outcome, timestamp, and system acknowledgements.
+10. Reconcile failed jobs and retry safely.
 
-Evidence nên chứng minh hành động đã xảy ra mà không chứa secret. Có thể ghi opaque resource reference, data class, policy version, deletion method, systems acknowledged và result.
+Evidence should prove the action occurred without containing secrets. Record opaque resource references, data class, policy version, deletion method, acknowledging systems, and result.
 
-Không tuyên bố xóa toàn bộ nếu backup immutable vẫn còn trong retention window. Báo rõ trạng thái: operational access revoked, primary deleted, replicas processed, backup expires at date hoặc hold remains.
+Do not claim complete erasure if immutable backups remain within their retention window. State status accurately: operational access revoked, primary deleted, replicas processed, backup expires on date, or hold remains.
 
-## 24. Java/Spring: retention metadata và policy
+## 24. Java/Spring: retention metadata and policy
 
-Ví dụ model metadata tách biệt khỏi secret:
+Example metadata model separated from secrets:
 
 ~~~java
 record CredentialRecord(
@@ -457,9 +457,9 @@ record CredentialRecord(
 ) {}
 ~~~
 
-Không đưa secret value vào record audit/retention. Secret có thể nằm trong vault hoặc encrypted store riêng; record trên chỉ là metadata minh họa.
+Do not include secret values in audit/retention records. Secrets can reside in a vault or separate encrypted store; the record above is illustrative metadata only.
 
-### Tính thời điểm xóa
+### Computing deletion eligibility
 
 ~~~java
 class RetentionPolicy {
@@ -486,7 +486,7 @@ class RetentionPolicy {
 }
 ~~~
 
-Đây là ví dụ đơn giản. Production cần kiểm tra policy version, jurisdiction, data owner, legal hold, dependency copies và trạng thái revoke. Không tính retention chỉ từ một duration hard-coded trong application.
+This is a simplified example. Production must evaluate policy versions, jurisdictions, data owners, legal holds, dependency copies, and revocation state. Do not compute retention solely from a hard-coded duration in application code.
 
 ## 25. Java/Spring: idempotent deletion job
 
@@ -518,19 +518,19 @@ class CredentialDeletionService {
 }
 ~~~
 
-Đây là pseudocode. Production cần transaction/outbox hoặc workflow orchestration vì vault và database thường không chia sẻ một ACID transaction. Xử lý retry/idempotency để job chạy lại không gây lỗi hoặc đánh dấu deleted khi secret chưa được xử lý. Nếu vault delete thành công nhưng database update thất bại, workflow phải có reconciliation.
+This is pseudocode. Production requires a transactional outbox or workflow orchestration because vaults and databases typically do not share an ACID transaction. Handle retries/idempotency so re-running the job neither fails nor marks deleted while the secret remains unhandled. If vault deletion succeeds but the database update fails, the workflow must reconcile.
 
-### Legal hold check
+### Legal hold checks
 
-Legal hold cần được kiểm tra gần thời điểm thực hiện deletion, không chỉ khi job được tạo. Hold có thể được đặt trong lúc job đang chờ. Với thao tác destructive, cần version/lock hoặc compare-and-set để tránh race giữa hold và delete.
+Legal holds must be checked close to actual deletion execution, not only when the job is queued. A hold may be placed while a job is pending. For destructive operations, use versioning/locking or compare-and-set to avoid races between hold placement and deletion.
 
-## 26. Governance và ownership
+## 26. Governance and ownership
 
-Mỗi data class cần có:
+Each data class needs:
 
 - Business/data owner.
 - Security owner.
-- Privacy/Legal contact khi cần.
+- Privacy/Legal contact where needed.
 - System of record.
 - Approved purpose.
 - Retention schedule/version.
@@ -540,136 +540,136 @@ Mỗi data class cần có:
 - Evidence location.
 - Review cadence.
 
-Review định kỳ:
+Periodic reviews:
 
-- Tìm secret không có owner hoặc không có last-used metadata.
-- Tìm credential đã hết hạn nhưng vẫn active.
-- Tìm key không có expiry/rotation policy.
-- Tìm log/trace chứa secret hoặc PII.
-- Kiểm tra deletion job backlog.
-- Kiểm tra backup vượt retention.
-- Kiểm tra legal hold quá hạn review.
-- Kiểm tra quyền đọc/export.
+- Find secrets lacking an owner or last-used metadata.
+- Find expired credentials that remain active.
+- Find keys lacking expiry/rotation policies.
+- Find logs/traces containing secrets or PII.
+- Inspect deletion job backlogs.
+- Inspect backups exceeding retention.
+- Inspect overdue legal hold reviews.
+- Inspect read/export permissions.
 
-Không để mỗi service tự đặt retention tùy ý mà không có policy registry và governance thống nhất.
+Do not let each service set arbitrary retention without a unified policy registry and governance.
 
-## 27. Các sai lầm thường gặp
+## 27. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Dùng một retention period cho mọi credential | Lưu quá lâu hoặc xóa quá sớm | Schedule theo data class/purpose |
-| Coi expiry là deletion | Secret cũ vẫn tồn tại và có thể bị lộ | Revoke, delete và xử lý bản sao |
-| Giữ plaintext password để support | Credential exposure nghiêm trọng | Không lưu plaintext; dùng verifier |
-| Giữ API key cũ vô thời hạn để rollback | Key bị compromise vẫn có thể được dùng lại | Overlap có giới hạn và revoke |
-| Xóa primary row nhưng quên replica/backup | Dữ liệu còn ở bản sao | Inventory downstream và backup expiry |
-| Restore backup làm sống lại revoked key | Credential cũ được chấp nhận | Reconcile revocation journal/security epoch |
-| Giữ private key vì cần audit certificate | Có thể ký mới bằng key retired | Giữ public metadata, destroy private material theo policy |
-| Legal hold không có review | Dữ liệu bị giữ vô hạn | Scope, authority, review date và release |
-| Dùng security purpose chung chung | Retention vượt mục đích | Gắn purpose và căn cứ cụ thể |
-| Log raw token để điều tra | Log trở thành bearer credential store | Token reference và lifecycle metadata |
-| Deletion job không idempotent | Retry gây trạng thái không nhất quán | Operation ID, state machine và reconciliation |
-| Crypto-shredding nhưng key backup còn | Dữ liệu vẫn có thể giải mã | Kiểm tra toàn bộ key hierarchy và backup |
-| Không audit quyền đọc/export | Không biết ai truy cập dữ liệu retained | Audit privileged access |
-| Xóa evidence cùng lúc với secret | Không thể chứng minh revoke/rotation | Tách secret lifecycle và audit retention |
+| Using one retention period for all credentials | Over-retained or prematurely deleted | Schedules by data class/purpose |
+| Treating expiry as deletion | Old secrets persist and can be leaked | Revoke, delete, and handle copies |
+| Keeping plaintext passwords for support | Severe credential exposure | Never store plaintext; use verifiers |
+| Keeping old API keys indefinitely for rollback | Compromised keys can still be reused | Bounded overlap and revocation |
+| Deleting primary rows, forgetting replicas/backups | Data persists in copies | Downstream inventory and backup expiry |
+| Backup restore resurrects revoked keys | Old credentials accepted | Reconcile revocation journal/security epoch |
+| Keeping private keys for certificate auditing | Retired keys can still sign | Retain public metadata, destroy private material per policy |
+| Legal holds without reviews | Data retained indefinitely | Scope, authority, review date, and release |
+| Using vague "security purposes" | Retention beyond purpose | Bind specific purpose and legal basis |
+| Logging raw tokens for investigation | Logs become a bearer credential store | Token references and lifecycle metadata |
+| Non-idempotent deletion jobs | Retries cause inconsistent state | Operation IDs, state machines, and reconciliation |
+| Crypto-shredding while key backups remain | Data remains decryptable | Audit entire key hierarchy and backups |
+| Not auditing reads/exports | Unknown who accessed retained data | Audit privileged access |
+| Deleting evidence alongside secrets | Cannot prove revocation/rotation | Separate secret lifecycle from audit retention |
 
-## 28. Ma trận kiểm thử credential retention
+## 28. Credential retention test matrix
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| Credential active trong retention window | Được lưu và chỉ caller đủ quyền mới truy cập |
-| Credential hết validity | Không được xác thực dù record còn metadata |
-| Credential bị revoke | Bị từ chối ngay theo revocation contract |
-| Secret hết retention | Deletion workflow được thực hiện |
-| Account đóng | Credential bị revoke; dữ liệu được xử lý theo schedule/hold |
-| TOTP factor bị remove | Seed không còn được verify; metadata xử lý theo policy |
-| Passkey bị remove | Credential public key record không còn được chấp nhận |
-| API key rotate | Key mới hoạt động, key cũ revoke đúng overlap |
-| Refresh token bị revoke | Không refresh được; family state đúng contract |
-| Authorization code đã consume | Không thể dùng lại |
-| Private key retired | Không thể ký; key material xử lý theo key policy |
-| Certificate metadata cần giữ | Có thể verify/audit lịch sử mà không giữ private key |
-| Legal hold active | Deletion bị dừng trong đúng scope |
-| Legal hold released | Retention workflow tiếp tục theo schedule |
-| Hold đặt ngay trước deletion | Job kiểm tra lại và không xóa ngoài ý muốn |
-| Backup restore | Credential đã revoke không trở lại active |
-| Replica lag | Deletion/revoke status được reconcile |
-| Cache còn secret cũ | Cache bị invalidate/TTL theo policy |
-| Queue chứa secret payload | Payload được xử lý/xóa theo retention và không log |
-| Diagnostic log chứa canary secret | Scanner phát hiện; pipeline ngăn hoặc cảnh báo |
-| Deletion job chạy hai lần | Kết quả idempotent |
-| Vault delete thành công, DB update lỗi | Reconciliation hoàn tất trạng thái |
-| DB record đánh dấu deleted nhưng vault còn secret | Test phát hiện inconsistency và không báo complete |
-| Crypto-shredding | Mọi key copy/wrapped key cần thiết đã bị hủy theo thiết kế |
-| Auditor đọc metadata | Không thể reveal secret |
-| Runtime workload đọc secret | Chỉ đúng scope/owner/environment |
-| Retention schedule đổi version | Record/job dùng policy version có thể truy vết |
-| Deletion evidence export | Export được audit và không chứa secret |
+| Active credential within retention window | Stored and accessible only to authorized callers |
+| Expired validity credential | Rejected for auth even while metadata remains |
+| Revoked credential | Rejected immediately per revocation contract |
+| Secret past retention | Deletion workflow executed |
+| Account closed | Credentials revoked; data handled per schedule/hold |
+| TOTP factor removed | Seed no longer verified; metadata handled per policy |
+| Passkey removed | Public key credential record no longer accepted |
+| API key rotated | New key works, old key revoked after overlap |
+| Refresh token revoked | Cannot refresh; family state matches contract |
+| Authorization code consumed | Cannot be reused |
+| Private key retired | Cannot sign; key material handled per key policy |
+| Certificate metadata retained | Historical verification/auditing possible without private key |
+| Legal hold active | Deletion halted within exact scope |
+| Legal hold released | Retention workflow resumes per schedule |
+| Hold placed just before deletion | Job re-checks and avoids unintended deletion |
+| Backup restore | Revoked credentials do not return active |
+| Replica lag | Deletion/revocation status reconciled |
+| Cache holding old secret | Cache invalidated/expired per policy |
+| Queue holding secret payload | Payload processed/deleted per retention and never logged |
+| Diagnostic log contains canary secret | Scanner detects; pipeline blocks or alerts |
+| Deletion job run twice | Idempotent outcome |
+| Vault delete succeeds, DB update fails | Reconciliation completes state |
+| DB marked deleted while vault still holds secret | Test detects inconsistency and does not report complete |
+| Crypto-shredding | All required key copies/wrapped keys destroyed by design |
+| Auditor reads metadata | Cannot reveal secrets |
+| Runtime workload reads secret | Scoped strictly to owner/environment |
+| Retention schedule version changed | Records/jobs use traceable policy version |
+| Deletion evidence export | Export audited and contains no secrets |
 
-Kiểm thử cả logical access, storage state, replica, cache, backup workflow và audit evidence. Một HTTP response thành công không chứng minh mọi bản sao đã được xử lý.
+Test logical access, storage state, replicas, caches, backup workflows, and audit evidence. A successful HTTP response does not prove every copy has been handled.
 
-## 29. Tình huống phân tích
+## 29. Scenario analysis
 
-### Tình huống A: API key cũ vẫn dùng được sau rotation
+### Scenario A: old API key still works after rotation
 
-Integration đã được chuyển sang key mới, nhưng key cũ vẫn được chấp nhận nhiều tháng để “phòng trường hợp rollback”.
+An integration was switched to a new key, yet the old key remained accepted for months "in case of rollback."
 
-**Phân tích:** overlap không có deadline biến key cũ thành credential thường trực. Đặt overlap ngắn, theo dõi usage, revoke key cũ và giữ audit metadata thay vì secret.
+**Analysis:** unbounded overlap turns the old key into a permanent credential. Set a short overlap, monitor usage, revoke the old key, and retain audit metadata instead of the secret.
 
-### Tình huống B: xóa account nhưng giữ TOTP seed
+### Scenario B: account deleted yet TOTP seed kept
 
-Account đã đóng nhưng seed vẫn còn trong database và có thể được export bởi admin.
+An account was closed, yet the seed remained in the database and could be exported by an admin.
 
-**Phân tích:** account closure phải kích hoạt credential lifecycle. Revoke factor, xóa seed theo policy, giới hạn backup retention và giữ audit event tối thiểu.
+**Analysis:** account closure must trigger the credential lifecycle. Revoke the factor, delete the seed per policy, bound backup retention, and keep minimal audit events.
 
-### Tình huống C: backup restore làm sống lại refresh token
+### Scenario C: backup restore revives refresh tokens
 
-Database được restore từ snapshot trước thời điểm token family bị revoke.
+A database was restored from a snapshot predating token family revocation.
 
-**Phân tích:** cần revocation journal/security epoch độc lập và reconciliation trước khi mở traffic. Không coi backup là source of truth đầy đủ cho security state hiện tại.
+**Analysis:** maintain an independent revocation journal/security epoch and reconcile before opening traffic. Do not treat a backup as a complete source of truth for current security state.
 
-### Tình huống D: legal hold giữ toàn bộ vault
+### Scenario D: legal hold locks the entire vault
 
-Một incident chỉ liên quan tới một service nhưng tổ chức đặt hold toàn bộ secret store không thời hạn.
+An incident involved a single service, yet the organization placed an indefinite hold on the entire secret store.
 
-**Phân tích:** hold phải giới hạn theo matter, resource và purpose; có authority, review date và release. Không giữ secret operational nếu có thể bảo toàn metadata/evidence đã đủ.
+**Analysis:** holds must be scoped by matter, resource, and purpose; include authority, review dates, and release criteria. Do not retain operational secrets if preserving metadata/evidence suffices.
 
-### Tình huống E: crypto-shredding nhưng wrapped key còn trong backup
+### Scenario E: crypto-shredding while wrapped keys remain in backup
 
-Ứng dụng xóa data key trong database nhưng backup KMS vẫn chứa wrapped key có thể phục hồi.
+The application deletes a data key in the database, yet KMS backups still contain recoverable wrapped keys.
 
-**Phân tích:** crypto-shredding chưa hoàn tất. Kiểm tra key hierarchy, wrapped key copies, KMS backup và recovery process trước khi xác nhận không thể giải mã.
+**Analysis:** crypto-shredding is incomplete. Inspect key hierarchies, wrapped key copies, KMS backups, and recovery workflows before confirming undecryptability.
 
-## 30. Quy trình triển khai credential retention
+## 30. Credential retention implementation procedure
 
-Trước khi đưa policy vào production, hãy xác định:
+Before taking a policy to production, verify:
 
-1. Data inventory bao phủ primary, replica, cache, queue, log, backup và downstream chưa?
-2. Mỗi data class có purpose, owner, classification và system of record chưa?
-3. Validity, revocation, retention và deletion được tách riêng chưa?
-4. Trigger và retention duration có căn cứ/approval không?
-5. Password verifier, TOTP seed, passkey metadata, API key, token và private key có policy riêng không?
-6. Credential bị revoke có bị từ chối ngay dù record còn lưu không?
-7. Delete workflow có idempotency, audit và reconciliation không?
-8. Legal hold có scope, authority, review và release không?
-9. Backup restore có thể hồi sinh credential cũ không?
-10. Crypto-shredding có bao phủ key hierarchy và backup không?
-11. Log/trace/metric/support bundle có secret hoặc PII không?
-12. Access control có phân biệt runtime, owner, auditor, operator và backup role không?
-13. Retention job backlog/failure có monitoring không?
-14. Evidence có chứng minh được revoke, delete và downstream acknowledgement không?
-15. Có review định kỳ orphan credential, expired key và hold quá hạn không?
+1. Does the data inventory cover primary, replicas, caches, queues, logs, backups, and downstream?
+2. Does every data class have a purpose, owner, classification, and system of record?
+3. Are validity, revocation, retention, and deletion separated?
+4. Do triggers and retention durations have documented rationale/approvals?
+5. Do password verifiers, TOTP seeds, passkey metadata, API keys, tokens, and private keys have distinct policies?
+6. Are revoked credentials rejected immediately even while records remain stored?
+7. Does the deletion workflow include idempotency, auditing, and reconciliation?
+8. Do legal holds have scope, authority, reviews, and release procedures?
+9. Can backup restores resurrect old credentials?
+10. Does crypto-shredding cover key hierarchies and backups?
+11. Are logs/traces/metrics/support bundles free of secrets and PII?
+12. Does access control distinguish runtime, owner, auditor, operator, and backup roles?
+13. Are retention job backlogs/failures monitored?
+14. Does evidence prove revocation, deletion, and downstream acknowledgements?
+15. Are there periodic reviews for orphan credentials, expired keys, and overdue holds?
 
-## 31. Ghi nhớ trọng tâm
+## 31. Key takeaways
 
-- **Retention không phải validity.** Credential hết hạn hoặc bị revoke vẫn có thể còn metadata cần giữ; secret operational phải bị vô hiệu hóa ngay khi cần.
-- **Mỗi loại credential có vòng đời riêng.** Password verifier, TOTP seed, passkey record, API key, token, certificate và private key không dùng chung một schedule.
-- **Data inventory phải bao phủ mọi bản sao.** Primary database không phải nơi duy nhất chứa credential.
-- **Revoke trước, delete theo schedule.** Không chờ tới ngày xóa mới ngăn credential được sử dụng.
-- **Tách secret khỏi audit evidence.** Giữ actor, action, resource reference, version và outcome; không giữ raw secret.
-- **Backup không được hồi sinh credential đã revoke.** Reconcile security epoch/revocation state sau restore.
-- **Legal hold có scope và review.** Không biến ngoại lệ thành retention vô thời hạn.
-- **Crypto-shredding cần hủy mọi đường khôi phục key.** Wrapped key hoặc backup còn dùng được thì dữ liệu chưa thực sự bị vô hiệu hóa theo mục tiêu.
-- **Deletion cần evidence và reconciliation.** Không báo hoàn tất nếu replica, cache hoặc vault vẫn còn secret.
-- **Retention là trách nhiệm governance.** Data owner, Security, Privacy/Legal và platform operator cần phối hợp.
+- **Retention is not validity.** Expired or revoked credentials may still have metadata worth keeping; operational secrets must be disabled immediately when needed.
+- **Each credential type has its own lifecycle.** Password verifiers, TOTP seeds, passkey records, API keys, tokens, certificates, and private keys do not share one schedule.
+- **Data inventories must cover all copies.** The primary database is not the only place holding credentials.
+- **Revoke first, delete on schedule.** Never wait until the deletion date to stop a credential from being used.
+- **Separate secrets from audit evidence.** Retain actor, action, resource reference, version, and outcome; never retain raw secrets.
+- **Backups must not resurrect revoked credentials.** Reconcile security epochs/revocation states after restores.
+- **Legal holds have scope and reviews.** Never turn exceptions into indefinite retention.
+- **Crypto-shredding requires destroying all key recovery paths.** While usable wrapped keys or backups remain, data has not been effectively rendered inaccessible as intended.
+- **Deletion requires evidence and reconciliation.** Never report completion while replicas, caches, or vaults still hold secrets.
+- **Retention is a governance responsibility.** Data owners, Security, Privacy/Legal, and platform operators must coordinate.
 
-Credential retention có trách nhiệm giữ lại đúng dữ liệu cần cho xác thực, bảo mật và bằng chứng, đồng thời loại bỏ secret khi mục đích sử dụng kết thúc. Khi lifecycle, schedule, access control, backup, legal hold và deletion evidence được thiết kế thống nhất, tổ chức giảm được rủi ro credential cũ bị lạm dụng và có thể chứng minh dữ liệu được xử lý theo policy đã phê duyệt.
+Credential retention responsibly preserves the right data needed for authentication, security, and evidence while eliminating secrets once their purpose ends. When lifecycles, schedules, access controls, backups, legal holds, and deletion evidence are designed cohesively, organizations reduce the risk of stale credential abuse and can prove data is handled under approved policy.

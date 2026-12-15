@@ -1,22 +1,22 @@
-# Policy condition — Điều kiện chính sách trong ABAC
+# Policy condition — Policy conditions in ABAC
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong mô-đun **SECURITY_AUTHORIZATION_FUNDAMENTALS**, phân quyền được quyết định bằng **chủ thể (principal), hành động (action), tài nguyên (resource) và ngữ cảnh (context)**. Bài **Policy condition**, thuộc chương **ABAC nền tảng**, trình bày cách diễn đạt các điều kiện phải được thỏa mãn trước khi một chính sách cho phép hoặc từ chối hành động.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, authorization is decided using the **principal, action, resource, and context**. The **Policy condition** lesson, part of the **ABAC Basics** chapter, explains how to express the conditions that must be satisfied before a policy permits or denies an action.
 
-Học xong bài, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích vai trò của **policy condition** trong Attribute-Based Access Control (ABAC), phân biệt nó với mục tiêu áp dụng chính sách (target), hiệu lực của rule (effect) và việc thực thi tại server.
-2. Xác định các thuộc tính chủ thể, hành động, tài nguyên, môi trường/phiên và nguồn tin cậy cung cấp chúng.
-3. Viết biểu thức điều kiện bằng toán tử so sánh, logic, tập hợp và thời gian; xử lý dữ liệu thiếu, không hợp lệ hoặc chưa được xác minh theo nguyên tắc **fail closed**.
-4. Kết hợp điều kiện ABAC với RBAC, scope theo tenant/project, ACL cấp đối tượng và các quy tắc **DENY** bắt buộc.
-5. Triển khai, kiểm thử và kiểm toán chính sách có điều kiện ở PEP/PDP, phòng tránh BOLA/IDOR, phụ thuộc vào input do client tự khai và lỗi xảy ra giữa kiểm tra quyền với thao tác thực tế.
+1. Explain the role of a **policy condition** in Attribute-Based Access Control (ABAC), distinguishing it from policy applicability target, rule effect, and server-side enforcement.
+2. Identify attributes of the subject, action, resource, and environment/session along with the trusted sources that provide them.
+3. Write condition expressions using comparison, logical, set, and temporal operators; handle missing, invalid, or unverified data according to the **fail closed** principle.
+4. Combine ABAC conditions with RBAC, tenant/project scoping, object-level ACLs, and mandatory **DENY** rules.
+5. Implement, test, and audit conditional policies at the PEP/PDP, preventing BOLA/IDOR, reliance on client-asserted input, and gaps between permission checks and actual execution.
 
-## 1. Policy condition là gì?
+## 1. What is a policy condition?
 
-**Policy condition** là biểu thức logic dựa trên một hoặc nhiều thuộc tính để xác định một rule phân quyền có được áp dụng hay được thỏa trong bối cảnh yêu cầu hiện tại hay không.
+A **policy condition** is a logical expression over one or more attributes that determines whether an authorization rule applies or is satisfied in the current request context.
 
-Ví dụ: Một người dùng có role **report_exporter** tại tenant **north** chỉ được xuất báo cáo nhạy cảm khi tài khoản đang hoạt động, resource thuộc tenant này và phiên đã xác thực đa yếu tố (MFA).
+Example: A user holding the **report_exporter** role in tenant **north** may export sensitive reports only when their account is active, the resource belongs to that tenant, and the session has completed multi-factor authentication (MFA).
 
 ~~~text
 PERMIT report.export WHEN
@@ -27,42 +27,42 @@ PERMIT report.export WHEN
     AND resource.exportBlocked == false
 ~~~
 
-Vế **PERMIT report.export** mô tả hiệu lực cho phép có điều kiện. Phần sau **WHEN** là tập điều kiện. Nếu các điều kiện không được thỏa, rule này **không tạo bằng chứng cho phép hợp lệ**; quyết định cuối cùng còn phụ thuộc vào các rule khác và thuật toán kết hợp.
+The **PERMIT report.export** clause describes the conditional allow effect. Everything after **WHEN** is the set of conditions. If those conditions are not satisfied, this rule **produces no valid allow evidence**; the final decision still depends on other rules and the combining algorithm.
 
-**Quan trọng:** Một điều kiện đúng chưa đủ cho một hành động được phép. Nó chỉ có ý nghĩa khi gắn với **đúng principal, action, resource, policy scope** và không bị một quy tắc hạn chế có hiệu lực chặn lại.
+**Important:** A satisfied condition alone is not enough to authorize an action. It is meaningful only when bound to the **right principal, action, resource, and policy scope**, and not blocked by an applicable restrictive rule.
 
-Ví dụ người dùng thỏa MFA không có nghĩa được xuất tất cả báo cáo; MFA chỉ là **một điều kiện bổ sung**, không phải một permission.
+For example, satisfying MFA does not mean a user can export all reports; MFA is only **an additional condition**, not a permission.
 
-### 1.1. Ví dụ từ một hệ thống tài liệu
+### 1.1. Example from a document system
 
-Giả sử tổ chức có hai tenant **north** và **south**. Người dùng An là **editor** ở north, nhưng chỉ là **viewer** ở south. Tài liệu **doc-81** thuộc north, có phân loại **internal**; **doc-99** thuộc south, phân loại **restricted**.
+Suppose an organization has two tenants, **north** and **south**. User An is an **editor** in north, but only a **viewer** in south. Document **doc-81** belongs to north with classification **internal**; **doc-99** belongs to south with classification **restricted**.
 
-| Request | Grant và scope | Điều kiện bổ sung | Kết luận minh họa |
+| Request | Grant and scope | Additional condition | Illustrative conclusion |
 | --- | --- | --- | --- |
-| An sửa doc-81 | Editor tại north, cho phép update | Tài liệu không khóa | Có thể **PERMIT** |
-| An sửa doc-99 | Chỉ viewer tại south | Có MFA nhưng không có quyền update | **DENY** |
-| An đọc doc-99 | Viewer tại south | Restricted yêu cầu MFA; chưa MFA | **DENY** |
-| An đọc doc-99 sau MFA | Viewer tại south | Điều kiện về classification và MFA thỏa | Có thể **PERMIT** |
-| An xóa doc-81 | Editor không được cấp delete | Tài liệu không khóa | **DENY** |
+| An edits doc-81 | Editor in north, allowed to update | Document unlocked | May **PERMIT** |
+| An edits doc-99 | Viewer only in south | Has MFA, but no update permission | **DENY** |
+| An reads doc-99 | Viewer in south | Restricted requires MFA; no MFA yet | **DENY** |
+| An reads doc-99 after MFA | Viewer in south | Classification and MFA conditions met | May **PERMIT** |
+| An deletes doc-81 | Editor not granted delete | Document unlocked | **DENY** |
 
-Đây là **policy minh họa**. Sản phẩm khác có thể định nghĩa editor, viewer và classification khác; cần ghi rõ quy tắc chứ không suy quyền chỉ từ tên role.
+This is an **illustrative policy**. Other products may define editor, viewer, and classifications differently; rules must be stated explicitly rather than inferred solely from role names.
 
-## 2. Target, condition, effect và decision
+## 2. Target, condition, effect, and decision
 
-Một policy engine có thể có khái niệm **target** và **condition** riêng. Cấu trúc dưới đây là mô hình tư duy, không khẳng định mọi ngôn ngữ policy đều sử dụng đúng các tên trường này.
+A policy engine may separate **target** and **condition** concepts. The structure below is a mental model and does not claim every policy language uses these exact field names.
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 | --- | --- | --- |
-| **Target** | Rule này xét loại yêu cầu nào? | Action là document.read, resourceType là document |
-| **Condition** | Các thuộc tính hiện tại có thỏa điều kiện của rule không? | Cùng tenant, có ACL, MFA phù hợp |
-| **Effect** | Khi rule hợp lệ và điều kiện thỏa thì trả kết quả gì? | PERMIT hoặc DENY |
-| **Policy combining** | Nếu nhiều rule có kết quả khác nhau thì xử lý thế nào? | Deny-overrides, first-applicable hoặc phương án khác |
-| **Decision cuối** | PEP có cho thực hiện action không? | Chỉ PERMIT hợp lệ mới được thực thi |
+| **Target** | Which requests does this rule examine? | Action is document.read, resourceType is document |
+| **Condition** | Do current attributes satisfy the rule's conditions? | Same tenant, valid ACL, MFA satisfied |
+| **Effect** | What result does the rule return when valid and satisfied? | PERMIT or DENY |
+| **Policy combining** | How are conflicting results across multiple rules resolved? | Deny-overrides, first-applicable, or another strategy |
+| **Final decision** | Does the PEP allow the action to execute? | Only a valid PERMIT allows execution |
 
-Ví dụ:
+Example:
 
 ~~~yaml
-# Cú pháp minh họa để giải thích khái niệm, không phải DSL của một engine cụ thể.
+# Illustrative syntax to explain concepts, not a specific engine's DSL.
 id: allow-confidential-document-read
 target:
   resourceType: document
@@ -81,37 +81,37 @@ condition:
         - eq: [context.mfaVerified, true]
 ~~~
 
-Rule này không nói rằng mọi tài liệu đều được đọc khi MFA đúng. Vẫn cần **hasPermission** trên đối tượng thật, kiểm tra tenant và trạng thái account.
+This rule does not state that every document can be read once MFA passes. **hasPermission** on the real object, tenant checks, and account status are still required.
 
-Nếu request là **document.delete** thì target không khớp, rule đọc này không áp dụng; nó **không cấp quyền delete**.
+If the request is **document.delete**, the target does not match and this read rule does not apply; it **grants no delete permission**.
 
-### 2.1. Các kết quả cần phân biệt
+### 2.1. Outcomes to distinguish
 
-Một hệ thống policy có thể phân biệt:
+A policy system may distinguish:
 
-- **PERMIT:** có rule phù hợp, điều kiện đã được đánh giá đáng tin và bộ kết hợp ra kết quả cho phép.
-- **DENY:** có rule từ chối hoặc quyết định cuối buộc chặn.
-- **NOT_APPLICABLE:** rule/policy không áp dụng hoặc không có bằng chứng cho phép trong phạm vi đang xét.
-- **INDETERMINATE:** không thể đánh giá chắc chắn vì thiếu dữ liệu, lỗi kiểu, timeout PIP/PDP hay lỗi engine.
+- **PERMIT:** a matching rule exists, conditions evaluated reliably, and the combining logic yields allow.
+- **DENY:** a deny rule applies or the final decision mandates blocking.
+- **NOT_APPLICABLE:** the rule/policy does not apply or no allow evidence exists in scope.
+- **INDETERMINATE:** cannot evaluate reliably due to missing data, type errors, PIP/PDP timeouts, or engine failures.
 
-**NOT_APPLICABLE không đồng nghĩa PERMIT; INDETERMINATE càng không được tự đổi thành PERMIT.** PEP phải áp dụng chính sách mặc định từ chối khi không có quyết định cho phép đáng tin.
+**NOT_APPLICABLE does not mean PERMIT; even less may INDETERMINATE be converted into PERMIT.** The PEP must enforce a deny-by-default stance whenever no trustworthy allow decision exists.
 
-Một số engine chỉ trả boolean, một số có các trạng thái trung gian phong phú hơn. Khi thiết kế phải **xác định semantics thực tế** của engine, bao gồm cách phân biệt condition false, attribute missing, target mismatch và lỗi đánh giá.
+Some engines return only a boolean, while others provide richer intermediate states. When designing, **determine the engine's actual semantics**, including how it distinguishes condition false, missing attribute, target mismatch, and evaluation error.
 
-## 3. Bốn nguồn thuộc tính của ABAC
+## 3. Four attribute sources in ABAC
 
-ABAC không chỉ lấy thuộc tính từ user. Một policy condition thường tham chiếu bốn nhóm dữ liệu.
+ABAC does not pull attributes solely from the user. A policy condition typically references four data groups.
 
-| Nhóm | Thuộc tính ví dụ | Nguồn dữ liệu nên tin |
+| Group | Example attributes | Trusted data sources |
 | --- | --- | --- |
-| **Principal/subject** | userId, accountStatus, department, employmentType, nhóm/role, tenant membership | Identity/session đã xác thực; hệ thống nhân sự hoặc membership/PIP có thẩm quyền |
-| **Action** | document.read, document.export, invoice.approve | Action chuẩn hóa tại API/service, không tin body do client khai |
-| **Resource/object** | resourceId, tenantId, ownerId, projectId, classification, state, legalHold | Database/PIP/resource service quản lý tài nguyên thật |
-| **Environment/context** | mfaVerified, authnAge, thời điểm, networkZone, purpose, riskScore | Nguồn xác thực/thiết bị/network tin cậy và context server đã xác minh |
+| **Principal/subject** | userId, accountStatus, department, employmentType, groups/roles, tenant membership | Verified identity/session; authoritative HR or membership/PIP |
+| **Action** | document.read, document.export, invoice.approve | Normalized action at API/service, never trust client-declared body |
+| **Resource/object** | resourceId, tenantId, ownerId, projectId, classification, state, legalHold | Database/PIP/resource service managing the real resource |
+| **Environment/context** | mfaVerified, authnAge, timestamp, networkZone, purpose, riskScore | Trusted auth/device/network sources and server-verified context |
 
-### 3.1. Attribute khác claim tự khai
+### 3.1. Attributes vs. self-asserted claims
 
-Client có thể gửi:
+A client might send:
 
 ~~~http
 GET /api/tenants/north/documents/doc-99
@@ -120,43 +120,43 @@ X-Tenant-Id: north
 X-Mfa-Verified: true
 ~~~
 
-Ba header trên **không đủ** để xác minh role, tenant thật của document hay trạng thái MFA. Nếu server chuyển thẳng vào condition thì attacker có thể tự tạo các thuộc tính làm rule cho phép.
+These three headers are **insufficient** to verify the role, the document's real tenant, or MFA state. If the server feeds them directly into conditions, an attacker can forge attributes to make the rule evaluate to permit.
 
-Quy trình đúng:
+Proper workflow:
 
-1. PEP xác thực caller và xác định principal từ token/session đã xác minh.
-2. Server xác định action từ endpoint/ngữ nghĩa nghiệp vụ.
-3. Server hoặc PDP/PIP tải metadata **đúng resource ID** từ nguồn có thẩm quyền.
-4. Membership, ACL, owner, classification và trạng thái được xác minh với dữ liệu hiện hành theo hợp đồng.
-5. Context MFA phải dựa vào kết quả xác thực đáng tin, đúng phiên và thời hạn.
-6. PDP đánh giá condition; PEP chỉ thực thi sau một **PERMIT hợp lệ**.
+1. PEP authenticates the caller and resolves the principal from a verified token/session.
+2. Server determines the action from the endpoint/business semantics.
+3. Server or PDP/PIP loads metadata for the **exact resource ID** from an authoritative source.
+4. Membership, ACLs, owner, classification, and state are verified against current data per contract.
+5. MFA context relies on trusted authentication evidence bound to the right session and timeframe.
+6. PDP evaluates the condition; PEP executes only after a **valid PERMIT**.
 
-Không phải mọi thuộc tính đều phải được truy vấn lại mỗi request, nhưng phải có **mô hình tin cậy, độ mới, scope và quy tắc thu hồi** rõ ràng.
+Not every attribute must be re-queried on every request, but there must be clear **trust models, freshness bounds, scoping, and revocation rules**.
 
-### 3.2. Thuộc tính định danh và phân quyền có vòng đời khác nhau
+### 3.2. Identity attributes and authorization attributes have different lifecycles
 
-Một JWT có thể chứng minh user đã đăng nhập nhưng role hoặc membership trong claim có thể cũ sau khi quyền bị thu hồi. Một thuộc tính trong token đã ký **không tự chứng minh nó vẫn là trạng thái quyền hiện hành**.
+A JWT may prove a user logged in, yet role or membership claims inside it can be stale after permissions are revoked. An attribute inside a signed token **does not automatically prove it still reflects current authorization state**.
 
-Với hành động nhạy cảm như export tài chính, delete hoặc policy.update, có thể cần kiểm tra grant tại PDP/PIP hoặc xác nhận phiên bản quyền hiện hành.
+For sensitive actions like financial export, delete, or policy.update, you may need to verify grants at the PDP/PIP or confirm the current authorization revision.
 
-## 4. Toán tử và kiểu dữ liệu trong policy condition
+## 4. Operators and data types in policy conditions
 
-Một điều kiện tốt phải nêu rõ **kiểu dữ liệu, ý nghĩa và đơn vị so sánh**. Không nên biến mọi thứ thành chuỗi rồi so sánh tùy ý.
+A good condition specifies **data types, semantics, and comparison units**. Do not turn everything into strings and compare them arbitrarily.
 
-| Nhóm toán tử | Ví dụ | Điểm cần lưu ý |
+| Operator group | Example | Considerations |
 | --- | --- | --- |
-| **Bằng/khác** | department == finance | Kiểu dữ liệu và chuẩn hóa giá trị |
-| **Số** | amount <= approvalLimit | Cùng đơn vị tiền tệ, cùng cách xử lý số thập phân |
-| **Thời gian** | now < grantExpiresAt | UTC, thời gian máy chủ và biên hết hạn |
-| **Tập hợp** | allowedRegions contains region | Phân biệt chứa phần tử với khớp tiền tố chuỗi |
-| **Quan hệ** | resource.ownerId == principal.id | Owner lấy từ nguồn có thẩm quyền |
-| **Scope** | resource in descendants(project-7) | Chỉ đi theo quan hệ kế thừa được định nghĩa |
-| **Logic** | A AND B; A OR B; NOT A | Đảm bảo đầy đủ điều kiện bắt buộc và precedence |
-| **Kiểm tra tồn tại** | attribute known/defined | Phân biệt thiếu dữ liệu và giá trị xác định là false |
+| **Equality/inequality** | department == finance | Data types and value normalization |
+| **Numeric** | amount <= approvalLimit | Matching currency and decimal handling |
+| **Temporal** | now < grantExpiresAt | UTC, server clock, and expiration boundaries |
+| **Set** | allowedRegions contains region | Element membership vs. string prefix matching |
+| **Relational** | resource.ownerId == principal.id | Owner sourced from authoritative store |
+| **Scope** | resource in descendants(project-7) | Follow only defined inheritance relations |
+| **Logical** | A AND B; A OR B; NOT A | Ensure all mandatory conditions and precedence |
+| **Existence check** | attribute known/defined | Distinguish missing data from explicit false |
 
-### 4.1. AND — tất cả điều kiện bắt buộc
+### 4.1. AND — all mandatory conditions
 
-Một policy cho phép sửa tài liệu:
+A policy permitting document edits:
 
 ~~~text
 ALLOW document.update IF
@@ -166,18 +166,18 @@ ALLOW document.update IF
   AND resource.locked == false
 ~~~
 
-Nếu bất kỳ điều kiện bắt buộc nào **được đánh giá chắc chắn là không thỏa**, rule không tạo PERMIT; nếu dữ liệu cần thiết **không thể xác minh**, việc cho phép cũng không an toàn.
+If any mandatory condition **reliably evaluates to false**, the rule does not yield PERMIT; if required data **cannot be verified**, allowing the action is also unsafe.
 
-### 4.2. OR — lựa chọn thay thế được phê duyệt
+### 4.2. OR — approved alternative paths
 
-Ví dụ một policy cho phép đọc tài liệu khi user có **direct ACL read** hoặc **project role viewer**:
+For example, a policy allowing document reads when a user has either **direct ACL read** or **project role viewer**:
 
 ~~~text
 hasDirectAcl(principal, document.read, resource)
 OR hasProjectRole(principal, "viewer", resource.projectId)
 ~~~
 
-Cần đặt các rào chắn chung **bên ngoài OR** nếu chúng phải áp dụng cho cả hai đường:
+Place shared guardrails **outside the OR** when they must apply to both paths:
 
 ~~~text
 principal.active
@@ -188,26 +188,26 @@ AND (
 )
 ~~~
 
-Mẫu sai:
+Faulty pattern:
 
 ~~~text
 principal.active AND validTenantMembership AND hasDirectAcl
 OR hasProjectRole
 ~~~
 
-Nếu ngôn ngữ ưu tiên **AND** trước **OR**, đường **hasProjectRole** có thể vô tình bỏ qua các kiểm tra chung. Luôn dùng ngoặc rõ ràng, ngay cả khi engine hỗ trợ precedence mặc định.
+If the language gives **AND** higher precedence than **OR**, the **hasProjectRole** branch can inadvertently bypass the shared checks. Always use explicit parentheses, even when the engine defines default precedence.
 
-### 4.3. NOT — tránh dùng để suy quyền từ thông tin thiếu
+### 4.3. NOT — avoid inferring permission from missing information
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ~~~text
 ALLOW IF NOT resource.isPrivate
 ~~~
 
-Nếu isPrivate bị thiếu hoặc được gán giá trị mặc định false khi parse, policy có thể cấp quyền nhầm.
+If `isPrivate` is missing or defaults to false during parsing, the policy can grant unintended access.
 
-An toàn hơn là dùng điều kiện **khẳng định tường minh** từ nguồn tin cậy:
+Safer is using an **explicit affirmative** condition from a trusted source:
 
 ~~~text
 ALLOW article.read IF
@@ -216,62 +216,62 @@ ALLOW article.read IF
   AND resource.visibilityIsVerified == true
 ~~~
 
-Đối với quyền công khai, rule này chỉ áp dụng cho action đọc và projection công khai, **không cấp quyền update/delete**.
+For public access, this rule applies only to the read action and public projections—**it grants no update or delete permissions**.
 
-### 4.4. Thời gian, vùng và đơn vị
+### 4.4. Time, regions, and units
 
-Điều kiện nhạy cảm thời gian:
+Time-sensitive condition:
 
 ~~~text
 now >= grant.validFrom
 AND now < grant.expiresAt
 ~~~
 
-Phải dùng đồng hồ server đáng tin, xử lý UTC và xác định ranh giới thời điểm kết thúc. Nếu hệ thống so sánh số tiền, cần cùng loại tiền, đơn vị và cách làm tròn; không dùng so sánh chuỗi kiểu **"100" < "20"**. Với vùng địa lý/network, không coi IP header do client tự khai là kết quả xác minh mạng nếu chưa có lớp proxy tin cậy.
+Use a reliable server clock, handle UTC, and define end boundaries. When comparing monetary amounts, use matching currency, units, and rounding; avoid string comparisons such as **"100" < "20"**. For geographic/network zones, do not treat client-asserted IP headers as verified network evidence without a trusted proxy layer.
 
-## 5. Boolean thực tế: true, false và unknown
+## 5. Practical booleans: true, false, and unknown
 
-Trong code ứng dụng, nhiều biểu thức condition là boolean. Nhưng để quyết định quyền an toàn, cần phân biệt ít nhất:
+In application code, many condition expressions evaluate to booleans. Yet for safe authorization decisions, you must distinguish at least:
 
-| Tình huống | Ý nghĩa | Tác động tới PERMIT |
+| Situation | Meaning | Impact on PERMIT |
 | --- | --- | --- |
-| Điều kiện **true** | Dữ liệu hợp lệ, điều kiện được xác nhận thỏa | Có thể góp phần tạo PERMIT |
-| Điều kiện **false** | Dữ liệu hợp lệ, điều kiện xác định không thỏa | Không cho rule này tạo PERMIT |
-| Thuộc tính **không tồn tại** nhưng được mô hình hóa là trạng thái hợp lệ | Chẳng hạn user đã xác minh là không có membership | Thường không có ALLOW/hoặc DENY tùy policy |
-| Thuộc tính **unavailable/unknown** | Không tải được hoặc không thể tin nguồn thuộc tính | Không được giả định true; fail closed |
-| **Evaluation error** | Lỗi parse, lỗi kiểu, timeout PIP hoặc engine | Không tạo PERMIT; audit lỗi |
+| Condition **true** | Valid data, condition confirmed met | Can contribute to PERMIT |
+| Condition **false** | Valid data, condition confirmed unmet | Prevents this rule from yielding PERMIT |
+| Attribute **absent** modeled as valid state | For example, user verified to have no membership | Typically no ALLOW / or DENY per policy |
+| Attribute **unavailable/unknown** | Unable to load or trust attribute source | Must not assume true; fail closed |
+| **Evaluation error** | Parse failure, type error, PIP or engine timeout | Must not yield PERMIT; audit error |
 
-Hai trường hợp quan trọng:
+Two critical cases:
 
-- **Không có membership** là một sự thật đã được xác nhận: user không được grant tương ứng.
-- **Không tải được membership do PIP lỗi** là tình trạng không biết, khác với việc đã xác nhận user không có quyền.
+- **No membership** is a verified fact: the user does not hold that grant.
+- **Membership unloadable due to PIP error** is an unknown state, distinct from confirming the user lacks permission.
 
-Nếu biến cả hai thành một giá trị boolean và nhất là để default true, hệ thống có thể mở quyền trái phép khi hạ tầng gặp lỗi.
+Collapsing both into a boolean—especially with a default of true—can grant unauthorized access during infrastructure failures.
 
-### 5.1. Rule có condition false trả gì?
+### 5.1. What does a rule with a false condition return?
 
-Điều này **phụ thuộc ngữ nghĩa của policy engine**. Trong một thiết kế, rule PERMIT có condition false trả **NOT_APPLICABLE**; trong thiết kế khác, logic application có thể trả **DENY** theo nhánh else.
+This **depends on the policy engine's semantics**. In one design, a PERMIT rule whose condition is false returns **NOT_APPLICABLE**; in another, application logic may return **DENY** in an else branch.
 
-Điểm bất biến ở PEP: **không có PERMIT hợp lệ thì không thực thi action được bảo vệ**. Không tự suy rằng “không thấy DENY nên cho phép”.
+The invariant at the PEP: **without a valid PERMIT, do not execute the protected action**. Never infer “no DENY seen, therefore allow.”
 
-### 5.2. Ba trạng thái và short-circuit
+### 5.2. Three-valued logic and short-circuiting
 
-Khi AND/OR có thuộc tính chưa biết, cần định nghĩa semantics của engine. Ví dụ:
+When AND/OR encounters unknown attributes, define engine semantics. For example:
 
 ~~~text
-true AND unknown       -> không thể kết luận true
-false AND unknown      -> không thể tạo PERMIT vì đã có điều kiện false
-true OR unknown        -> có nhánh true, nhưng có thể còn rule DENY bắt buộc
-false OR unknown       -> không thể kết luận true
+true AND unknown       -> cannot conclude true
+false AND unknown      -> cannot produce PERMIT since a condition is false
+true OR unknown        -> a true branch exists, but a mandatory DENY rule may still apply
+false OR unknown       -> cannot conclude true
 ~~~
 
-Đây là **cách lý giải logic**, không phải bảng chân trị chuẩn áp dụng nguyên xi cho mọi engine. Một số engine có nhiều trạng thái indeterminate và cách kết hợp policy riêng. Dù đánh giá ngắn mạch, không được bỏ qua kiểm tra **DENY áp dụng độc lập**, điều kiện tenant bắt buộc hoặc obligation mà policy yêu cầu.
+This is **logical reasoning**, not a standard truth table applicable verbatim to every engine. Some engines define multiple indeterminate states and custom policy combining behaviors. Even with short-circuit evaluation, you must not skip evaluating **independent applicable DENY rules**, mandatory tenant checks, or policy-required obligations.
 
-## 6. Kết hợp policy condition với RBAC
+## 6. Combining policy conditions with RBAC
 
-**RBAC** trả lời user có role/permission nào; **ABAC** bổ sung điều kiện để quyền đó được phép trong hoàn cảnh cụ thể.
+**RBAC** answers which roles/permissions a user holds; **ABAC** adds conditions under which that permission is allowed in specific circumstances.
 
-Ví dụ:
+Example:
 
 ~~~text
 role: finance_analyst
@@ -291,11 +291,11 @@ ABAC condition for invoice.export:
   AND resource.exportFrozen == false
 ~~~
 
-Quyền export không tự mở rộng sang tenant south. MFA không tạo thêm một grant export; nó chỉ làm điều kiện của **grant đã có** có thể thỏa.
+Export permission does not automatically extend to tenant south. MFA does not create a new export grant; it simply satisfies a condition on an **existing grant**.
 
-### 6.1. Quyền theo đối tượng và ownership
+### 6.1. Object-level permissions and ownership
 
-Một tài liệu có thể cho phép owner cập nhật nhưng không cho user khác, hoặc cấp ACL trực tiếp:
+A document might allow its owner to update it while disallowing other users, or grant direct ACLs:
 
 ~~~text
 PERMIT document.update IF
@@ -308,30 +308,30 @@ PERMIT document.update IF
   AND resource.locked == false
 ~~~
 
-Owner, ACL và tenant của document phải lấy từ nguồn tin cậy; không tin **ownerId** từ JSON request. Nếu document được chia sẻ cho một user chỉ để đọc, không suy ra được xóa hoặc chỉnh sửa.
+Document owner, ACLs, and tenant must come from trusted sources; never trust **ownerId** from request JSON. Sharing a document with a user for read-only access does not imply delete or edit rights.
 
-### 6.2. Từ chối bắt buộc và thuật toán kết hợp
+### 6.2. Mandatory denies and combining algorithms
 
-Giả sử rule ALLOW từ role exporter cùng tồn tại với rule DENY khi hóa đơn bị **legalHold**:
+Suppose an ALLOW rule from the exporter role coexists with a DENY rule when an invoice is under **legalHold**:
 
 ~~~text
 R1: PERMIT export IF role/scope/ABAC satisfied
 R2: DENY export IF resource.legalHold == true
 ~~~
 
-Nếu chính sách chọn **deny-overrides**, R2 thắng R1 khi cả hai áp dụng. Nếu engine chọn **permit-overrides** hoặc **first-applicable**, cần bảo đảm rule bắt buộc không bị che khuất.
+If the policy uses **deny-overrides**, R2 overrides R1 when both apply. If the engine uses **permit-overrides** or **first-applicable**, ensure mandatory deny rules cannot be shadowed.
 
-**Không có một thuật toán kết hợp mặc định cho mọi nền tảng.** Thuật toán, thứ tự rule, điều kiện deny và ngữ nghĩa lỗi phải được công bố, cố định bằng version và kiểm thử.
+**No single combining algorithm is default across all platforms.** The algorithm, rule ordering, deny conditions, and error semantics must be documented, version-pinned, and tested.
 
-## 7. Policy condition cho multi-tenant
+## 7. Policy conditions for multi-tenant systems
 
-Trong hệ thống có nhiều tenant, không nên viết điều kiện quá rộng như:
+In multi-tenant systems, avoid overly broad conditions like:
 
 ~~~text
 principal.role == "admin"
 ~~~
 
-Một role có thể có phạm vi **tenant, workspace, project hoặc object**. Điều kiện an toàn hơn phải xét:
+A role may be scoped to a **tenant, workspace, project, or object**. Safer conditions must check:
 
 ~~~text
 principal.active
@@ -341,75 +341,75 @@ AND grant.scope covers resource
 AND resource.tenantId is verified
 ~~~
 
-Tài nguyên **doc-99** có tenant thật **south**, nhưng client cố gọi URL **/tenants/north/documents/doc-99**. Nếu PDP lấy tenant từ path và chỉ so sánh với role admin ở north, sẽ có nguy cơ **Broken Object Level Authorization (BOLA/IDOR)**.
+Document **doc-99** actually belongs to tenant **south**, yet a client calls **/tenants/north/documents/doc-99**. If the PDP reads the tenant from the URL path and merely checks an admin role in north, you risk **Broken Object Level Authorization (BOLA/IDOR)**.
 
-Quy trình đúng: server/PIP tải **tenant thật của doc-99** rồi đánh giá membership, grant và scope tương ứng. Nếu dữ liệu tenant thực thiếu hoặc mâu thuẫn, **không được PERMIT**.
+Proper workflow: the server/PIP loads **the real tenant of doc-99** and evaluates membership, grant, and scope accordingly. If real tenant data is missing or inconsistent, **never PERMIT**.
 
-### 7.1. Không trộn principal và context của tenant khác
+### 7.1. Never mix principals and context across tenants
 
-Với user có hai membership, việc chuyển tenant đang chọn phải được xác thực; một quyết định PERMIT trong tenant north không tự áp dụng tại south. Cache decision phải bao gồm tenant/resource và những thuộc tính context có ảnh hưởng. Hãy kiểm tra rõ:
+For users holding two memberships, switching the active tenant must be verified; a PERMIT decision in tenant north does not carry over to south. Decision caches must include tenant/resource and relevant context attributes. Explicitly verify:
 
-- Grant thuộc tenant nào?
-- Resource thực thuộc tenant nào?
-- Principal còn membership active trong tenant đó không?
-- Có policy chia sẻ xuyên tenant riêng được phê duyệt không?
-- Có rule DENY hoặc ABAC hạn chế ngay cả khi scope khớp không?
+- Which tenant does the grant belong to?
+- Which tenant does the real resource belong to?
+- Does the principal still hold an active membership in that tenant?
+- Is there a separately approved cross-tenant sharing policy?
+- Are there restrictive DENY or ABAC rules even when scope matches?
 
-## 8. Từ policy condition tới PEP/PDP/PIP
+## 8. From policy condition to PEP/PDP/PIP
 
 ~~~mermaid
 flowchart TD
-    A["Client gửi request"] --> B["PEP xác thực principal"]
-    B --> C["PEP xác định action và resource cần bảo vệ"]
-    C --> D["PDP xét target và policy condition"]
-    D --> E["PIP cung cấp role, membership, ACL, metadata tin cậy"]
+    A["Client sends request"] --> B["PEP authenticates principal"]
+    B --> C["PEP identifies action and protected resource"]
+    C --> D["PDP evaluates target and policy condition"]
+    D --> E["PIP provides trusted roles, membership, ACL, metadata"]
     E --> D
-    D --> F{"Quyết định cuối là PERMIT hợp lệ?"}
-    F -->|"Có"| G["PEP thực thi obligation và action"]
-    F -->|"Không / lỗi"| H["PEP từ chối, ghi audit"]
-    G --> I["Audit decision và execution outcome"]
+    D --> F{"Is final decision a valid PERMIT?"}
+    F -->|"Yes"| G["PEP enforces obligations and action"]
+    F -->|"No / error"| H["PEP denies and writes audit"]
+    G --> I["Audit decision and execution outcome"]
 ~~~
 
-**PEP** phải giữ quyền thực thi kết quả ở server. Một PDP trả DENY không bảo vệ được dữ liệu nếu route handler vẫn truy vấn và gửi nội dung. **PDP** chịu trách nhiệm đánh giá condition đúng ngữ nghĩa. **PIP** cung cấp dữ liệu có thẩm quyền, còn **PAP** quản lý, kiểm soát phiên bản và phát hành policy.
+The **PEP** must enforce the outcome on the server. A PDP returning DENY protects nothing if the route handler still queries and returns data. The **PDP** evaluates conditions with proper semantics. The **PIP** supplies authoritative data, while the **PAP** manages, versions, and publishes policies.
 
-PEP không được nhận một boolean **isAllowed=true** do client gửi rồi coi đó là kết quả của PDP. Tương tự, PDP không được tự tin mọi assertion của PEP nếu hợp đồng không quy định rõ thuộc tính nào đã được xác minh, bằng nguồn nào và caller service có đủ thẩm quyền khai báo chúng hay không.
+The PEP must never accept an **isAllowed=true** boolean sent by a client as a PDP result. Likewise, the PDP must not blindly trust every assertion from a PEP unless the contract defines which attributes were verified, by which source, and whether the calling service is authorized to assert them.
 
-### 8.1. Khi PIP thiếu dữ liệu
+### 8.1. When the PIP lacks data
 
-- Không truy vấn được owner, tenant, membership hoặc classification cần thiết -> **INDETERMINATE/fail closed**.
-- Kiểm chứng được membership không tồn tại -> điều kiện membership **false**, kết quả cuối không có PERMIT.
-- Resource ID không tồn tại -> xử lý tài nguyên không tồn tại, không gán resource giả có classification public.
-- Grant đã hết hạn -> không tạo ALLOW; đừng dùng cache với phiên bản grant cũ vượt thời hạn cho phép.
-- PDP không phản hồi -> chặn hoặc thực hiện fallback đã được phê duyệt và đủ tin cậy; **không tự cho phép**.
+- Cannot retrieve required owner, tenant, membership, or classification -> **INDETERMINATE / fail closed**.
+- Verified that membership does not exist -> membership condition is **false**, final outcome has no PERMIT.
+- Resource ID does not exist -> handle non-existent resource, never fabricate a dummy resource with public classification.
+- Grant expired -> produces no ALLOW; do not serve cached stale grant versions past allowed limits.
+- PDP unresponsive -> block or execute an approved, sufficiently trustworthy fallback; **never auto-allow**.
 
-## 9. Policy condition phải diễn đạt được và kiểm tra được
+## 9. Policy conditions must be expressible and testable
 
-Một condition có chất lượng thường có các đặc điểm:
+A well-designed condition typically exhibits these properties:
 
-1. **Dễ hiểu:** điều kiện biểu thị một quy tắc nghiệp vụ có thể giải thích bằng ngôn ngữ tự nhiên.
-2. **Có kiểu rõ ràng:** thuộc tính boolean, enum, tập hợp, thời gian, số hoặc quan hệ được định nghĩa.
-3. **Nguồn tin cậy:** biết cơ quan nào sở hữu dữ liệu và điều gì xảy ra khi dữ liệu không sẵn sàng.
-4. **Có scope:** quyền và điều kiện luôn gắn với tenant/object mà request thực sự tác động.
-5. **Có thứ tự ưu tiên:** khi ALLOW và DENY cùng áp dụng, thuật toán kết hợp được xác định.
-6. **Có version:** có thể giải thích kết quả theo chính sách và dữ liệu tại thời điểm đánh giá.
-7. **Kiểm thử được:** viết được test case cho các giá trị biên, thiếu dữ liệu, xung đột rule và thay đổi đồng thời.
-8. **Giới hạn chi phí:** tránh điều kiện quá đắt hoặc truy vấn graph sâu không giới hạn khiến PDP timeout hay bị lợi dụng gây DoS.
+1. **Comprehensible:** expresses a business rule explainable in plain language.
+2. **Strongly typed:** booleans, enums, sets, timestamps, numbers, or relations are explicitly defined.
+3. **Authoritative sources:** clear data ownership and defined behavior when data is unavailable.
+4. **Scoped:** permissions and conditions always bind to the tenant/object actually affected by the request.
+5. **Precedence-defined:** combining behavior is explicit when ALLOW and DENY both apply.
+6. **Versioned:** decisions can be explained against the policy and data at evaluation time.
+7. **Testable:** test cases can cover boundaries, missing data, rule conflicts, and concurrent mutations.
+8. **Cost-bounded:** avoids overly expensive expressions or unbounded graph queries that can time out the PDP or enable DoS.
 
-Một policy “ngắn gọn” nhưng không thể kiểm chứng nguồn dữ liệu hoặc không định nghĩa xử lý lỗi chưa chắc là policy tốt.
-## 10. Ví dụ TypeScript: đánh giá condition an toàn
+A “concise” policy whose data sources cannot be verified or whose error handling is undefined is rarely a good policy.
+## 10. TypeScript example: evaluating conditions safely
 
-Ví dụ này xây một bộ đánh giá **minh họa** cho ba action: **document.read**, **document.export** và **document.delete**. Các quyền ứng viên đã được chuyển thành grant theo action và scope từ RBAC/ACL. Chính sách được chọn như sau:
+This example builds an **illustrative** evaluator for three actions: **document.read**, **document.export**, and **document.delete**. Candidate permissions from RBAC/ACLs have been normalized into action- and scope-based grants. The chosen policy is:
 
-- Principal phải active, có membership đúng tenant và resource không bị deleted.
-- Grant phải đúng principal, action, tenant, scope và chưa hết hạn.
-- Một rule **DENY tường minh** có hiệu lực thắng grant **ALLOW**.
-- Document phân loại **restricted** hoặc action **document.export** cần MFA.
-- **Document.delete** bị chặn nếu có **legalHold**.
-- **Document.export** bị chặn nếu tài liệu có **exportFrozen**.
-- Khi không có grant áp dụng thì **NOT_APPLICABLE** ở tầng policy ví dụ; PEP sẽ từ chối theo deny by default.
-- Thuộc tính bắt buộc không thể tải từ nguồn tin cậy thì **INDETERMINATE**, không phải giá trị mặc định thuận lợi.
+- Principal must be active, hold matching tenant membership, and the resource must not be deleted.
+- Grant must match principal, action, tenant, scope, and not be expired.
+- An active **explicit DENY** rule overrides an **ALLOW** grant.
+- **Restricted** documents or **document.export** require MFA.
+- **document.delete** is blocked under **legalHold**.
+- **document.export** is blocked if the document has **exportFrozen**.
+- When no applicable grant exists, the illustrative policy layer returns **NOT_APPLICABLE**; the PEP denies by default.
+- If required attributes cannot be fetched from a trusted source, return **INDETERMINATE**, never a favorable default.
 
-### 10.1. Mô hình dữ liệu và kết quả đánh giá
+### 10.1. Data model and evaluation outcomes
 
 ~~~typescript
 type Action = "document.read" | "document.export" | "document.delete";
@@ -462,7 +462,7 @@ type PolicyRequest = {
   membership: Evidence<Membership | null>;
   grants: Evidence<readonly Grant[]>;
   mfaVerified: Evidence<boolean>;
-  nowMs: number; // Thời gian server tin cậy.
+  nowMs: number; // Trusted server time.
 };
 
 function scopeCovers(grant: Grant, resource: Document): boolean {
@@ -493,7 +493,7 @@ function evaluatePolicy(input: PolicyRequest): Decision {
   if (!principal.active) return "DENY";
   if (!Number.isFinite(input.nowMs)) return "INDETERMINATE";
 
-  // Thiếu bằng chứng vì nguồn dữ liệu lỗi khác với biết chắc không có quyền.
+  // Missing evidence from source errors differs from knowing access is absent.
   if (input.document.kind === "unavailable"
       || input.membership.kind === "unavailable"
       || input.grants.kind === "unavailable") {
@@ -501,7 +501,7 @@ function evaluatePolicy(input: PolicyRequest): Decision {
   }
 
   const doc = input.document.value;
-  if (doc === null) return "DENY"; // Không tìm thấy object thật.
+  if (doc === null) return "DENY"; // Real object not found.
   if (doc.deleted) return "DENY";
 
   if (principal.activeTenantId !== doc.tenantId) return "DENY";
@@ -519,14 +519,14 @@ function evaluatePolicy(input: PolicyRequest): Decision {
   );
 
   if (applicable.some(grant => grant.effect === "DENY")) {
-    return "DENY"; // Deny-overrides theo mô hình ví dụ.
+    return "DENY"; // Deny-overrides per illustrative model.
   }
 
   if (!applicable.some(grant => grant.effect === "ALLOW")) {
     return "NOT_APPLICABLE";
   }
 
-  // Các rào chắn ABAC chung ở mức tài nguyên/action.
+  // Shared ABAC guardrails at resource/action level.
   if (action === "document.delete" && doc.legalHold) return "DENY";
   if (action === "document.export" && doc.exportFrozen) return "DENY";
 
@@ -545,74 +545,74 @@ function evaluatePolicy(input: PolicyRequest): Decision {
 }
 ~~~
 
-Đây **không phải policy engine đầy đủ** và không nên copy thẳng vào hệ thống sản xuất mà không bổ sung kiểm soát. Mục đích là làm rõ hai đặc điểm: **condition chỉ tạo PERMIT từ dữ liệu đã biết** và **scope/grant hợp lệ vẫn phải vượt qua điều kiện ABAC**.
+This is **not a complete policy engine** and should not be copied straight into production without additional controls. Its purpose is to highlight two properties: **conditions yield PERMIT only from known data**, and **valid scope/grants must still pass ABAC conditions**.
 
-Ví dụ hành vi:
+Example behaviors:
 
 ~~~text
-User active + membership north + ALLOW document.read cho doc-81
-    + internal + chưa MFA                     -> PERMIT
+Active user + north membership + ALLOW document.read for doc-81
+    + internal + no MFA                        -> PERMIT
 
-Cùng user, cùng doc-81, action document.export
-    + ALLOW export hợp lệ + chưa MFA           -> DENY
+Same user, same doc-81, action document.export
+    + valid ALLOW export + no MFA              -> DENY
 
-Document restricted + ALLOW read + MFA unavailable
+Restricted document + ALLOW read + MFA unavailable
                                                   -> INDETERMINATE
 
-Không có grant khớp document.delete             -> NOT_APPLICABLE
-    => PEP chặn theo deny by default
+No matching grant for document.delete          -> NOT_APPLICABLE
+    => PEP blocks via deny by default
 
-Có ALLOW delete + legalHold == true             -> DENY
+ALLOW delete + legalHold == true               -> DENY
 
-Có ALLOW và DENY cùng khớp                      -> DENY
+Both ALLOW and DENY match                      -> DENY
 
-Không tải được membership do PIP timeout        -> INDETERMINATE
-    => PEP chặn do fail closed
+Membership unloadable due to PIP timeout       -> INDETERMINATE
+    => PEP blocks via fail closed
 ~~~
 
-### 10.2. Những giới hạn cần bổ sung trước production
+### 10.2. Limitations to address before production
 
-**Nguồn dữ liệu:** **VerifiedPrincipal** phải đến từ tầng xác thực; **Document**, **Membership** và **Grant** phải được server/PIP tải từ nguồn có thẩm quyền. **Evidence.known** không phải chứng minh mật mã; code gọi có thể tạo đối tượng sai nếu không validate nguồn và runtime schema. Không cho client tự điền **known** vào request PDP công khai.
+**Data sources:** **VerifiedPrincipal** must come from the authentication layer; **Document**, **Membership**, and **Grant** must be loaded by the server/PIP from authoritative sources. **Evidence.known** is not cryptographic proof; calling code could construct bogus objects without source validation and runtime schema checks. Never allow clients to populate **known** in a public PDP request.
 
-**Policy combining:** Mã chỉ kết hợp một tập grant cho action và resource cụ thể, chưa xử lý toàn bộ role hierarchy, chính sách độc lập, ABAC nhiều tầng, delegation và obligation. Chính sách phủ định độc lập như **account banned** hoặc **tenant suspended** có thể phải được kiểm tra trước khi áp dụng grant.
+**Policy combining:** The code combines only grants for a specific action and resource; it does not handle full role hierarchies, independent policies, multi-tier ABAC, delegation, or obligations. Independent negative policies such as **account banned** or **tenant suspended** may need evaluation before grants apply.
 
-**Độ mới:** Membership, grant, MFA và metadata tài liệu có thể bị thu hồi hoặc thay đổi trong thời gian xử lý. Cần chiến lược TTL, authorization epoch, invalidation hoặc kiểm tra transaction tương ứng.
+**Freshness:** Membership, grants, MFA, and document metadata can be revoked or modified mid-flight. You need TTL, authorization epoch, invalidation, or transaction-level re-verification strategies.
 
-**Thao tác thực tế:** PERMIT tại thời điểm gọi hàm **không tự thực thi** việc khóa dữ liệu hay phiên bản tài nguyên. Ví dụ action delete phải bảo đảm legal hold không thay đổi giữa kiểm tra và mutation theo yêu cầu nghiệp vụ.
+**Actual execution:** PERMIT at function call time **does not lock** data or resource versions by itself. For instance, a delete action must ensure legal hold did not change between check and mutation per business requirements.
 
-**Kiểu dữ liệu:** TypeScript chỉ có kiểm tra tĩnh; dữ liệu từ JSON, DB adapter hoặc PIP phải được xác thực schema, kiểu enum, số thời gian và ID. Giá trị không hợp lệ không được tự coerce thành thuộc tính thuận lợi.
+**Data types:** TypeScript provides only static checks; data from JSON, DB adapters, or PIPs must be validated for schema, enums, timestamps, and IDs. Invalid values must never be coerced into favorable attributes.
 
-**Thời gian:** Input nowMs được giả định là timestamp đáng tin từ server. Nếu dùng thời gian client hoặc không kiểm soát đồng hồ, grant có thể được sử dụng trước/sau thời hạn ngoài dự kiến.
+**Time:** The `nowMs` input is assumed to be a trusted server timestamp. Using client time or uncontrolled clocks lets grants be used outside intended lifetimes.
 
-**Tài nguyên công khai:** Ví dụ yêu cầu principal có membership. Nếu sản phẩm có tài nguyên công khai dành cho anonymous, cần **rule PERMIT riêng theo action read và trạng thái public đã xác minh**, không tự bỏ qua mọi điều kiện vì document.classification là public.
+**Public resources:** The example requires principal membership. If a product has public resources for anonymous access, define a **separate PERMIT rule scoped to read and verified public state**, rather than bypassing all checks whenever `document.classification` is public.
 
-### 10.3. PEP phải xử lý kết quả ra sao?
+### 10.3. How must the PEP handle the result?
 
 ~~~typescript
 function canEnforce(decision: Decision): boolean {
   return decision === "PERMIT";
 }
 
-// Pseudocode dùng tại server:
+// Server-side pseudocode:
 const decision = evaluatePolicy(serverVerifiedPolicyRequest);
 
 if (!canEnforce(decision)) {
   recordAuthorizationAudit(decision);
-  // Chặn request; chọn HTTP 403/404/503 theo hợp đồng.
+  // Block request; choose HTTP 403/404/503 per API contract.
 } else {
-  // Cần kiểm tra obligation và ràng buộc dữ liệu khi thực thi.
+  // Verify obligations and data constraints upon execution.
   performAuthorizedAction();
 }
 ~~~
 
-**Không bao giờ viết điều kiện kiểu decision khác DENY thì được phép.** Cách đó biến **NOT_APPLICABLE**, **INDETERMINATE** và lỗi không nhận dạng thành đường cấp quyền.
+**Never write conditions like `decision !== "DENY"` to allow access.** Doing so turns **NOT_APPLICABLE**, **INDETERMINATE**, and unrecognized errors into allow paths.
 
-## 11. Condition trong policy ngôn ngữ khai báo
+## 11. Conditions in declarative policy languages
 
-Tách chính sách khỏi code nghiệp vụ có thể giúp review, phiên bản hóa và kiểm thử. Tuy nhiên policy DSL phải có **semantics rõ ràng** và công cụ quản trị an toàn. Ví dụ:
+Separating policy from business code helps with review, versioning, and testing. However, a policy DSL must have **clear semantics** and secure governance tooling. Example:
 
 ~~~yaml
-# Ví dụ cấu hình mang tính diễn giải, không thuộc cú pháp của engine cụ thể.
+# Illustrative configuration example, not syntax of any specific engine.
 policyId: document-export-v3
 target:
   resourceType: document
@@ -637,13 +637,13 @@ obligations:
   - watermark: user-and-time
 ~~~
 
-Lưu ý: **grant.expiresAt** có thể rỗng nếu grant không có hạn; cấu hình phải định nghĩa rõ cách xử lý trường hợp đó. Điều kiện trên mô tả **grant có thời hạn**. **Watermark** và **audit** chỉ là nghĩa vụ minh họa, không mặc định được mọi engine hay PEP hỗ trợ.
+Note: **grant.expiresAt** may be empty for non-expiring grants; configuration must specify how that case is handled. The condition above depicts a **time-limited grant**. **Watermark** and **audit** are illustrative obligations and are not assumed to be supported by every engine or PEP.
 
-**Obligation không phải condition.** Condition quyết định có thể cấp quyền hay không; obligation là việc **bắt buộc PEP thực hiện nếu quyền được cấp**. Nếu PEP không thể thực hiện một nghĩa vụ bắt buộc, cần từ chối hoặc xử lý theo hợp đồng policy, không bỏ qua và trả toàn bộ dữ liệu.
+**Obligations are not conditions.** Conditions decide whether permission may be granted; obligations are actions **the PEP must carry out if permission is granted**. If the PEP cannot fulfill a mandatory obligation, it must deny or follow the policy contract—never skip it and return full data.
 
-### 11.1. Target quá rộng và rule áp sai action
+### 11.1. Overly broad targets and misapplied rules
 
-Một policy chỉ định:
+A policy specifying:
 
 ~~~text
 target: all documents
@@ -651,98 +651,98 @@ effect: PERMIT
 condition: principal.department == "finance"
 ~~~
 
-rất dễ cấp quyền quá rộng nếu engine hiểu nó áp dụng cho **cả delete, export và share**. An toàn hơn là ghi cụ thể tập action hoặc dùng rule riêng cho từng action với điều kiện phù hợp.
+easily over-grants if the engine interprets it as applying to **delete, export, and share as well**. It is safer to specify the exact set of actions or write separate rules per action with matching conditions.
 
-Tương tự, điều kiện **principal.role == admin** không đủ nếu admin có scope project A mà request nhắm project B. Target/condition phải gồm **resource scope và tenant thực**.
+Similarly, **principal.role == admin** is insufficient if the admin is scoped to project A while the request targets project B. Target/condition must include **resource scope and real tenant**.
 
-## 12. Kiểm thử condition theo biên và nguồn thuộc tính
+## 12. Testing conditions at boundaries and attribute sources
 
-Kiểm thử không nên chỉ đưa một user có quyền và một user không có quyền. Cần bao phủ **kiểu dữ liệu, thời gian, dữ liệu thiếu, các tổ hợp logic và ranh giới tài nguyên**.
+Testing should not merely check one authorized user and one unauthorized user. It must cover **data types, time, missing data, logical combinations, and resource boundaries**.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| User có grant đọc đúng document và membership đúng tenant | Có thể PERMIT khi mọi condition còn lại thỏa |
-| User không có grant action cần gọi | Không PERMIT; mặc định DENY tại PEP |
-| User có role ở tenant north nhưng document thuộc south | DENY |
-| Client giả mạo tenantId trong URL/header | Không làm thay đổi tenant thật dùng để quyết định |
-| Client gửi mfaVerified=true nhưng phiên chưa MFA | DENY hoặc không PERMIT |
-| PIP trả **đã xác minh không có membership** | DENY |
-| PIP không thể tải membership | INDETERMINATE/fail closed |
-| Có ALLOW read nhưng action là delete | Không có PERMIT delete |
-| Có ALLOW export nhưng exportFrozen=true | DENY |
-| Document restricted, MFA chưa hoàn tất | DENY |
-| Document restricted, không tải được trạng thái MFA | INDETERMINATE |
-| Document đang legalHold, có grant delete | DENY |
-| Grant vừa đến thời điểm expiresAt | Không PERMIT kể từ ranh giới hết hạn |
-| Grant hết hạn nhưng cache vẫn giữ PERMIT | Quyết định không được dùng ngoài chính sách freshness |
-| Condition AND bị thiếu một điều kiện bắt buộc | Test phát hiện PERMIT sai |
-| Condition OR không được nhóm ngoặc rõ | Test phát hiện đường bỏ qua membership/active |
-| Tài nguyên được chuyển project sau khi kiểm tra | Không dùng nhầm quyền scope cũ khi mutation |
-| Hai rule trả PERMIT và DENY | Theo thuật toán kết hợp đã chọn, ví dụ deny-overrides trả DENY |
-| API list trả nhiều tài liệu | Chỉ trả đối tượng thỏa scope và condition tương ứng |
-| Batch export gồm một hóa đơn khác tenant | Không xuất ngoài quyền; chính sách atomic/partial phải rõ |
-| PEP nhận kết quả PDP cho request/resource khác | Không thực thi quyết định sai ràng buộc |
-| Service principal có quyền read nhưng gọi delete | DENY |
-| Worker làm thay user, user đã bị thu hồi delegation | Chặn theo chính sách ủy quyền tại thời điểm thực thi |
-| Client chọn classification=public cho resource private | Không thay đổi điều kiện dựa trên metadata từ server |
-| Condition sai kiểu/enum hoặc policy engine timeout | INDETERMINATE/fail closed |
-| PDP trả PERMIT kèm obligation bắt buộc nhưng PEP không thực hiện được | Không trả dữ liệu ngoài hợp đồng policy |
+| User holds read grant on document and matching tenant membership | May PERMIT if all remaining conditions hold |
+| User lacks grant for requested action | No PERMIT; default DENY at PEP |
+| User has role in tenant north but document belongs to south | DENY |
+| Client spoofs tenantId in URL/header | Does not alter real tenant used for decision |
+| Client sends mfaVerified=true when session lacks MFA | DENY or no PERMIT |
+| PIP returns **verified absence of membership** | DENY |
+| PIP cannot load membership | INDETERMINATE / fail closed |
+| Has ALLOW read but action is delete | No PERMIT for delete |
+| Has ALLOW export but exportFrozen=true | DENY |
+| Restricted document, MFA incomplete | DENY |
+| Restricted document, MFA state unloadable | INDETERMINATE |
+| Document under legalHold, user has delete grant | DENY |
+| Grant reaches exact `expiresAt` timestamp | No PERMIT from expiration boundary onward |
+| Grant expired while cache still holds PERMIT | Stale decision must not be used past freshness policy |
+| AND condition missing one mandatory clause | Test catches erroneous PERMIT |
+| OR condition missing explicit parentheses | Test catches bypass of membership/active checks |
+| Resource moves project after check | Stale scope permission not used during mutation |
+| Two rules return PERMIT and DENY | Follows chosen combining algorithm, e.g., deny-overrides returns DENY |
+| List API returns multiple documents | Returns only items matching scope and conditions |
+| Batch export includes one invoice from another tenant | No out-of-scope export; atomic/partial contract must be explicit |
+| PEP receives PDP result for a different request/resource | Does not enforce mismatched decision |
+| Service principal has read permission and calls delete | DENY |
+| Worker acts for user whose delegation was revoked | Blocked per execution-time delegation policy |
+| Client asserts classification=public for private resource | Does not alter conditions driven by server metadata |
+| Condition type/enum mismatch or policy engine timeout | INDETERMINATE / fail closed |
+| PDP returns PERMIT with mandatory obligation that PEP fails | Does not return data outside policy contract |
 
-Test phải chạy tại **API/server**, không chỉ UI hoặc policy evaluator độc lập. Một policy condition viết đúng nhưng PEP chỉ kiểm tra ở endpoint đọc đơn lẻ, bỏ qua download, GraphQL hoặc batch, vẫn có thể tạo BOLA/IDOR.
+Tests must execute against the **API/server**, not solely the UI or standalone policy evaluator. A properly written policy condition enforced only on a single-read endpoint—while skipping download, GraphQL, or batch paths—can still leave BOLA/IDOR vulnerabilities.
 
-## 13. Condition và tính nhất quán khi resource thay đổi
+## 13. Conditions and consistency when resources change
 
-Một điều kiện đúng ở thời điểm **t1** có thể sai ở thời điểm **t2**:
+A condition true at **t1** can become false at **t2**:
 
-1. User có grant delete trên doc-81.
-2. PDP đánh giá **legalHold=false**, kết quả PERMIT.
-3. Quản trị dữ liệu đặt **legalHold=true**.
-4. Handler dùng PERMIT cũ để xóa document.
+1. User holds delete grant on doc-81.
+2. PDP evaluates **legalHold=false** and returns PERMIT.
+3. Data administrator sets **legalHold=true**.
+4. Handler uses the stale PERMIT to delete the document.
 
-Đây là lỗi **time-of-check to time-of-use (TOCTOU)**. Tương tự, resource có thể chuyển tenant/project, owner thay đổi hoặc permission bị thu hồi trong lúc request đang chạy.
+This is a **time-of-check to time-of-use (TOCTOU)** flaw. Likewise, a resource can move tenants/projects, change owner, or have permissions revoked while a request is in flight.
 
-Biện pháp tùy yêu cầu nhất quán:
+Mitigations depend on consistency requirements:
 
-- Dùng **transaction** có mức cô lập và thứ tự khóa phù hợp khi có thể phối hợp kiểm tra/mutation.
-- Dùng **optimistic concurrency** với phiên bản resource và cập nhật có điều kiện.
-- Với quyền phụ thuộc grant ở database khác, dùng **authorization epoch**, kiểm tra lại có bảo đảm hoặc cơ chế đồng bộ đáp ứng SLA thu hồi.
-- Với thao tác bất đồng bộ, kiểm tra condition ở lúc worker thực thi, trừ khi có delegation chốt trước đã được phê duyệt, có scope/expiry/revocation rõ ràng.
+- Use **transactions** with appropriate isolation levels and lock ordering when checks and mutations can be coordinated.
+- Use **optimistic concurrency** with resource versions and conditional updates.
+- For permissions stored in a separate database, use **authorization epochs**, guarded re-checks, or synchronization meeting revocation SLAs.
+- For asynchronous operations, re-evaluate conditions at worker execution time unless an approved, scoped, time-bound, revocable pre-authorized delegation exists.
 
-**Không phải cứ gọi PDP hai lần là giải quyết TOCTOU**: vẫn có race giữa kiểm tra cuối và commit dữ liệu. Phải định nghĩa cụ thể điều gì được đảm bảo ở thời điểm thực thi.
+**Merely calling the PDP twice does not solve TOCTOU**: a race window still remains between the final check and the data commit. You must define explicitly what is guaranteed at execution time.
 
-### 13.1. Cache quyết định có điều kiện
+### 13.1. Caching conditional decisions
 
-Không cache PERMIT chỉ theo resourceId hay action:
+Never cache PERMIT keyed solely by resourceId or action:
 
 ~~~text
-KHÔNG AN TOÀN:
+UNSAFE:
   cache["document.export"] = PERMIT
   cache["doc-81"] = PERMIT
 
-CẦN RÀNG BUỘC:
+REQUIRES BINDING:
   cache[principalId, actor/delegation, action, resourceId, tenantId,
         resourceVersion, policyVersion, authzEpoch, relevantContext]
       = decision
 ~~~
 
-**RelevantContext** có thể bao gồm MFA level, loại thiết bị hoặc môi trường, tùy policy. Cache key tốt vẫn cần TTL và invalidation khi grant, tenant membership, classification, owner hoặc legalHold thay đổi. Nếu không bảo đảm độ mới cần thiết, phải fail closed; không tái sử dụng PERMIT cũ để vượt rule hiện hành.
+**RelevantContext** may include MFA level, device type, or environment, depending on policy. Even a well-keyed cache still needs a TTL and invalidation when grants, tenant membership, classification, owner, or legalHold change. If required freshness cannot be guaranteed, fail closed; never reuse an old PERMIT to bypass active rules.
 
-## 14. Quản lý và kiểm toán policy condition
+## 14. Managing and auditing policy conditions
 
-Một condition không chỉ là biểu thức chạy ở runtime. Nó có vòng đời **soạn, review, thử nghiệm, phát hành, quan sát và thu hồi**.
+A condition is not just a runtime expression. It has a lifecycle of **authoring, review, testing, rollout, observation, and retirement**.
 
-**PAP (Policy Administration Point)** phải giới hạn người có quyền sửa rule; một người có quyền đọc tài liệu không mặc nhiên được sửa policy cho phép đọc. Khi thay condition:
+The **PAP (Policy Administration Point)** must restrict who can modify rules; someone allowed to read a document is not implicitly allowed to edit the policy governing reads. When changing conditions:
 
-1. Xác định rule/target/effect và các tenant, action, resource bị ảnh hưởng.
-2. Phân tích trường hợp **nới lỏng** và **siết chặt** quyền; không coi thay dấu so sánh là thay đổi nhỏ về bảo mật.
-3. Chạy test matrix, bao gồm cả negative tests và dữ liệu thiếu.
-4. Yêu cầu phê duyệt với thay đổi nhạy cảm; dùng version và có kế hoạch rollback.
-5. Phân phối policy tới PDP/sidecar/caches, theo dõi consistency và version thực sự đang phục vụ.
-6. Audit mọi thay đổi, người phê duyệt, thời điểm và sự kiện sử dụng quyền nhạy cảm sau phát hành.
+1. Identify affected rules/targets/effects and impacted tenants, actions, and resources.
+2. Analyze cases of **loosening** and **tightening** access; never treat changing a comparison operator as a minor security change.
+3. Run the test matrix, including negative tests and missing-data scenarios.
+4. Require approval for sensitive changes; use versioning and maintain a rollback plan.
+5. Distribute policies to PDPs/sidecars/caches and verify consistency and actively served versions.
+6. Audit all changes, approvers, timestamps, and post-release usage of sensitive permissions.
 
-### 14.1. Audit khi một condition không thỏa
+### 14.1. Auditing when a condition fails
 
-Bản ghi minh họa:
+Illustrative log entry:
 
 ~~~json
 {
@@ -761,105 +761,102 @@ Bản ghi minh họa:
 }
 ~~~
 
-Không nên đưa nguyên **mật khẩu, token, vị trí chính xác, dữ liệu sức khỏe hay nội dung tài liệu** vào log chỉ để chứng minh condition. Ghi reason code đã chuẩn hóa và metadata tối thiểu; kiểm soát ai được xem audit theo tenant và vai trò.
+Never log raw **passwords, tokens, exact locations, health data, or document contents** solely to prove a condition outcome. Record standardized reason codes and minimal metadata; control audit log access by tenant and role.
 
-Cần phân biệt **policy no match**, **condition false**, **attribute unavailable**, **policy evaluation error** để không nhầm thiếu quyền với sự cố PIP. Không nhất thiết trả mọi chi tiết cho client: để tránh tiết lộ sự tồn tại của tài nguyên, API có thể trả **404** thay cho **403** theo chính sách, nhưng audit nội bộ vẫn cần rõ nguyên nhân.
+Distinguish **policy no match**, **condition false**, **attribute unavailable**, and **policy evaluation error** so missing permissions are not confused with PIP outages. You do not need to return every detail to the client: to avoid leaking resource existence, an API may return **404** instead of **403** per policy, while internal audits still capture the true reason.
 
-### 14.2. Metrics và cảnh báo
+### 14.2. Metrics and alerting
 
-Các tín hiệu đáng theo dõi:
+Signals worth monitoring:
 
-| Metric | Giá trị quan sát |
+| Metric | What it indicates |
 | --- | --- |
-| Tỷ lệ DENY theo action/policy | Phát hiện condition mới khiến nhiều request bị chặn |
-| Tỷ lệ INDETERMINATE | Lỗi nguồn thuộc tính, timeout hoặc không tương thích schema |
-| Độ trễ PDP/PIP | Condition quá phức tạp hay truy vấn graph quá sâu |
-| Tỷ lệ đổi quyết định sau phát hành policy | Tác động của policy mới tới người dùng |
-| Truy cập xuyên tenant bị từ chối | Thử IDOR/BOLA hoặc client sai phạm vi |
-| Mismatch giữa decision và execution | Có thể PEP bỏ qua điều kiện hoặc thực thi sai |
-| Tần suất dùng quyền export/delete | Đánh giá privilege creep và thay đổi có rủi ro |
+| DENY rate by action/policy | Detects new conditions blocking unexpected volume of requests |
+| INDETERMINATE rate | Attribute source failures, timeouts, or schema mismatches |
+| PDP/PIP latency | Overly complex conditions or deep graph queries |
+| Decision flip rate after policy release | Impact of a new policy on users |
+| Denied cross-tenant access attempts | IDOR/BOLA probing or mis-scoped clients |
+| Mismatch between decision and execution | Possible PEP bypass or faulty enforcement |
+| Usage frequency of export/delete permissions | Assesses privilege creep and risky changes |
 
-Một cảnh báo là dấu hiệu cần điều tra, không tự chứng minh có hành vi tấn công. Khi nhiều request bị từ chối sau thay đổi policy, cần đối chiếu rule version, PIP health, action và dữ liệu thực.
+An alert is a signal to investigate, not automatic proof of an attack. When denials spike after a policy update, correlate rule version, PIP health, action, and actual data.
 
-## 15. Những lỗi phổ biến khi viết condition
+## 15. Common mistakes when writing conditions
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ kiểm tra role, bỏ tenant/scope | Admin tenant A truy cập B | Ràng buộc grant với tenant/resource thật |
-| Dùng thuộc tính client tự khai | Giả mạo owner, role, MFA hoặc classification | Server/PIP xác minh thuộc tính |
-| Không phân biệt missing với false | Lỗi PIP bị coi là điều kiện thỏa | Evidence rõ và fail closed |
-| Dùng OR thiếu ngoặc | Bỏ qua các điều kiện chung | Nhóm ràng buộc bắt buộc ngoài OR |
-| Dùng NOT trên field nullable | Thiếu field bị mặc định thành public | So sánh giá trị khẳng định, schema rõ |
-| Chỉ so sánh chuỗi quyền theo tiền tố | read bị suy thành readAll hoặc admin | Permission enum/ID chính xác |
-| So sánh thời gian theo client clock | Vượt hạn grant | Thời gian server, UTC, biên được định nghĩa |
-| Thiếu đơn vị/kiểu khi so số | Phê duyệt vượt hạn mức | Kiểu numeric/decimal và currency rõ |
-| Chỉ kiểm tra một object của batch | Xuất dữ liệu object khác tenant | Kiểm từng object hoặc kiểm đủ tập |
-| Coi PERMIT là toàn bộ nghĩa vụ | Bỏ qua masking/audit bắt buộc | PEP thực thi obligation hoặc chặn |
-| Coi condition false là ALLOW vì không có DENY | Implicit allow | Chỉ PERMIT hợp lệ mới thực thi |
-| Cache PERMIT thiếu context | MFA/ACL cũ tiếp tục mở quyền | Key, TTL, invalidate và version phù hợp |
-| Condition đúng nhưng handler bypass PEP | API vẫn rò rỉ hoặc xóa dữ liệu | Enforce ở server trên mọi đường |
-| Policy công khai quá rộng | Anonymous có cả update/delete | Target đúng action và public state |
-| Quên condition khi move/revoke | TOCTOU và stale authorization | Điều kiện ghi, transaction/version, đồng bộ |
+| Checking only role, omitting tenant/scope | Tenant A admin accesses tenant B | Bind grants to real tenant/resource |
+| Using client-asserted attributes | Spoofed owner, role, MFA, or classification | Server/PIP verifies attributes |
+| Failing to distinguish missing from false | PIP failure treated as satisfied condition | Explicit evidence and fail closed |
+| Using OR without parentheses | Shared guardrails bypassed | Group mandatory constraints outside OR |
+| Using NOT on nullable fields | Missing field defaults to public | Affirmative equality checks, strict schema |
+| Prefix-matching permission strings | `read` inferred as `readAll` or `admin` | Exact permission enums/IDs |
+| Comparing time with client clock | Grant expiration bypassed | Server time, UTC, defined boundaries |
+| Missing units/types in numeric checks | Approval exceeds limit | Explicit numeric/decimal types and currency |
+| Checking only one object in a batch | Exports data from another tenant | Check every object or validate full set |
+| Treating PERMIT as fulfilling all obligations | Mandatory masking/audit skipped | PEP executes obligations or blocks |
+| Treating condition false as ALLOW because no DENY exists | Implicit allow | Execute only on valid PERMIT |
+| Caching PERMIT without context | Stale MFA/ACL keeps granting access | Proper keys, TTL, invalidation, and versioning |
+| Correct condition but handler bypasses PEP | API still leaks or deletes data | Server-side enforcement on every path |
+| Overly broad public policy | Anonymous users get update/delete | Target exact action and public state |
+| Forgetting conditions during moves/revocations | TOCTOU and stale authorization | Write guards, transactions/versions, synchronization |
 
-## 16. Bài tập tình huống: xuất báo cáo nhạy cảm theo điều kiện
+## 16. Scenario exercise: conditional export of sensitive reports
 
-**Bối cảnh:** Nền tảng SaaS có tenant **atlas** và **nova**. Một hệ thống báo cáo định nghĩa:
+**Scenario:** A SaaS platform has tenants **atlas** and **nova**. A reporting system defines:
 
-- Role **report_viewer** cho phép **report.read** ở scope đã gán.
-- Role **report_exporter** cho phép **report.export** ở scope đã gán.
-- Báo cáo có **tenantId**, **classification**, **exportFrozen** và **ownerId**.
-- **Report.export** yêu cầu người dùng active, có membership tenant, grant bao phủ báo cáo, MFA và báo cáo không bị khóa export.
-- Báo cáo **restricted** còn cần **approvalStatus=approved** từ workflow có thẩm quyền.
-- User An là report_exporter ở atlas, chỉ là viewer ở nova.
-- Báo cáo R1 thuộc atlas, internal, không khóa; R2 thuộc nova, restricted.
-- Một PDP nhận thông tin principal/resource/context từ PEP; PIP tra membership và metadata báo cáo.
+- Role **report_viewer** allows **report.read** within assigned scope.
+- Role **report_exporter** allows **report.export** within assigned scope.
+- Reports have **tenantId**, **classification**, **exportFrozen**, and **ownerId**.
+- **report.export** requires an active user, tenant membership, a grant covering the report, MFA, and the report not being export-frozen.
+- **Restricted** reports additionally require **approvalStatus=approved** from an authoritative workflow.
+- User An is a `report_exporter` in atlas, and only a `viewer` in nova.
+- Report R1 belongs to atlas, internal, unfrozen; R2 belongs to nova, restricted.
+- A PDP receives principal/resource/context from the PEP; the PIP looks up membership and report metadata.
 
-**Câu hỏi:**
+**Questions:**
 
-1. An có quyền export R1 nếu chưa MFA không? Vì sao role exporter vẫn chưa đủ?
-2. Nếu An gửi tenantId=atlas trong request nhưng resource là R2 thuộc nova, PDP phải dựa vào tenant nào?
-3. Nếu An có MFA nhưng PIP không tải được approvalStatus của báo cáo restricted, có thể giả định đã approved không?
-4. Một policy viết điều kiện: user.active AND hasGrant OR mfaVerified. Lỗ hổng có thể xuất hiện theo precedence nào?
-5. Điều kiện **NOT report.exportFrozen** có an toàn khi exportFrozen có thể bị thiếu không?
-6. Nếu PDP trả PERMIT cho R1 nhưng R1 chuyển sang restricted trước khi worker xuất file, cần làm gì?
-7. Nếu một rule DENY exportFrozen và một rule PERMIT role-exporter cùng khớp, kết quả cuối phụ thuộc vào điều gì?
-8. Chính sách có nên dùng **principal.role == report_exporter** mà không kiểm tra scope không?
-9. Những test nào cần thêm cho API export theo batch và URL tải file sau khi job hoàn tất?
-10. Audit nên lưu gì để phân biệt người dùng thiếu quyền với lỗi PIP?
+1. May An export R1 without MFA? Why is the exporter role still insufficient?
+2. If An sends `tenantId=atlas` in the request while the resource is R2 in nova, which tenant must the PDP rely on?
+3. If An has MFA but the PIP fails to load `approvalStatus` for the restricted report, may it be assumed approved?
+4. A policy writes: `user.active AND hasGrant OR mfaVerified`. What vulnerability arises from operator precedence?
+5. Is the condition **NOT report.exportFrozen** safe if `exportFrozen` might be missing?
+6. If the PDP returns PERMIT for R1, but R1 changes to restricted before the worker exports the file, what must happen?
+7. If a DENY rule for `exportFrozen` and a PERMIT rule for `role-exporter` both match, what determines the final outcome?
+8. Should the policy use **principal.role == report_exporter** without checking scope?
+9. What tests should be added for the batch export API and the post-job file download URL?
+10. What should audits record to distinguish a user lacking permission from a PIP failure?
 
-**Gợi ý lời giải:**
+**Suggested answers:**
 
-1. **DENY**, vì MFA là điều kiện bắt buộc của action export, không phải một permission thay thế role.
-2. **Tenant thực của R2 là nova**, truy xuất từ nguồn có thẩm quyền. Role exporter ở atlas không tự áp dụng tại nova.
-3. **Không.** Dữ liệu cần thiết không thể xác minh phải dẫn tới INDETERMINATE/fail closed; không mặc định true.
-4. Nếu OR có ưu tiên sau AND, chỉ mfaVerified=true có thể mở quyền dù account inactive hoặc thiếu grant. Phải nhóm các điều kiện chung cùng grant theo chủ đích.
-5. Không an toàn nếu thiếu field bị đổi thành false. Dùng điều kiện rõ **exportFrozen == false** trên metadata đã xác minh; khi không xác minh được thì chặn.
-6. Cần xét trạng thái, classification, grant và điều kiện theo thời điểm thực thi theo chính sách; dùng version hoặc cơ chế đồng bộ để tránh TOCTOU.
-7. **Thuật toán kết hợp policy** đã cấu hình. Với deny-overrides, DENY thắng; không được dựa vào thứ tự tùy ý khi chưa định nghĩa.
-8. Không. Phải kiểm tra role binding, tenant, scope và resource thực; tên role không tự chứng minh phạm vi.
-9. Kiểm tra từng report trong batch, đúng tenant, export permission, MFA/approval, signed URL, delegation, revoke, cache và việc worker kiểm lại quyền.
-10. Lưu requestId, principal/actor, tenant thực, action, resource, policyId/version, decision, reason code, enforcement và outcome; phân biệt **no_matching_grant** với **pip_unavailable**.
+1. **DENY**, because MFA is a mandatory condition of the export action, not a permission substituting for a role.
+2. **R2's real tenant is nova**, retrieved from an authoritative source. The exporter role in atlas does not apply in nova.
+3. **No.** Unverifiable required data must lead to INDETERMINATE / fail closed; never default to true.
+4. If OR has lower precedence than AND, `mfaVerified=true` alone can open access even when the account is inactive or lacks a grant. Group shared conditions explicitly with the grant.
+5. Unsafe if a missing field coerces to false. Use an explicit condition **`exportFrozen == false`** on verified metadata; block when unverifiable.
+6. Evaluate state, classification, grants, and conditions at execution time per policy; use versioning or synchronization to prevent TOCTOU.
+7. The configured **policy combining algorithm**. Under deny-overrides, DENY wins; never rely on undefined arbitrary ordering.
+8. No. You must check role binding, tenant, scope, and real resource; a role name alone does not prove scope.
+9. Test every report in the batch, matching tenant, export permission, MFA/approval, signed URLs, delegation, revocation, caching, and worker re-verification.
+10. Record requestId, principal/actor, real tenant, action, resource, policyId/version, decision, reason code, enforcement, and outcome; distinguish **`no_matching_grant`** from **`pip_unavailable`**.
 
-## 17. Checklist khi thiết kế policy condition
+## 17. Checklist for designing policy conditions
 
-- [ ] Rule có target action/resource type rõ ràng, không mở rộng phạm vi ngầm.
-- [ ] Mỗi condition được giải thích bằng quy tắc nghiệp vụ cụ thể.
-- [ ] Principal, action, resource và context được lấy từ nguồn có thẩm quyền.
-- [ ] Có kiểm tra tenant thực, object-level permission và phạm vi role/grant.
-- [ ] Toán tử có kiểu và đơn vị rõ: số, thời gian, tập, enum, quan hệ.
-- [ ] Dùng ngoặc khi kết hợp AND/OR; tránh NOT trên thuộc tính nullable.
-- [ ] Phân biệt **false/không có grant** với **unavailable/evaluation error**.
-- [ ] Không có PERMIT hoặc thiếu dữ liệu quan trọng thì **deny by default / fail closed**.
-- [ ] Các rule DENY, policy combining và obligation được định nghĩa rõ.
-- [ ] PEP thực thi quyết định ở server, kể cả download, batch và job.
-- [ ] Cache và đồng thời xử lý đúng khi permission/resource/context thay đổi.
-- [ ] Policy có owner, approval, version, audit, rollback và negative tests.
-- [ ] Test BOLA/IDOR, cross-tenant, boundary time, PIP timeout và action mismatch.
-- [ ] Audit ghi decision/reason và outcome đủ điều tra nhưng không lộ bí mật.
+- [ ] Does the rule have an explicit action/resource-type target without implicitly widening scope?
+- [ ] Can each condition be explained as a specific business rule?
+- [ ] Are principal, action, resource, and context sourced from authoritative origins?
+- [ ] Are real tenant, object-level permissions, and role/grant scopes checked?
+- [ ] Do operators have explicit types and units: numbers, timestamps, sets, enums, relations?
+- [ ] Are parentheses used when combining AND/OR, avoiding NOT on nullable attributes?
+- [ ] Are **false / no grant** distinguished from **unavailable / evaluation error**?
+- [ ] Without PERMIT or when critical data is missing, does the system **deny by default / fail closed**?
+- [ ] Are DENY rules, policy combining, and obligations explicitly defined?
+- [ ] Does the PEP enforce decisions on the server, including downloads, batches, and jobs?
+- [ ] Do caches and concurrency handle changes to permissions, resources, and context properly?
+- [ ] Do policies have owners, approvals, versions, audits, rollbacks, and negative tests?
+- [ ] Do tests cover BOLA/IDOR, cross-tenant access, boundary times, PIP timeouts, and action mismatches?
+- [ ] Do audits capture decisions/reasons and outcomes for investigation without leaking secrets?
 
-## Ghi nhớ
+## Key takeaways
 
-**Policy condition trong ABAC quy định điều kiện phải thỏa để một rule có thể cấp hoặc từ chối quyền.** Nó không phải bản thân permission, không thay thế role binding hay scope, và không biến một trạng thái MFA hoặc thuộc tính profile thành đặc quyền tự do. Một quyết định an toàn luôn dựa trên **principal, action, resource, context** và nguồn thuộc tính có thẩm quyền, kết hợp RBAC, ACL cấp đối tượng, tenant và các rule hạn chế theo semantics đã định. **Condition false không phải PERMIT; dữ liệu thiếu hoặc lỗi đánh giá phải fail closed.** Chính sách chỉ thực sự bảo vệ hệ thống khi PEP thực thi ở server, xử lý thời điểm dữ liệu thay đổi và có kiểm thử, kiểm toán đầy đủ cho những đường truy cập thực tế.
-
-
-
+**A policy condition in ABAC specifies what must hold for a rule to grant or deny access.** It is not a permission itself, does not replace role bindings or scopes, and does not turn an MFA state or profile attribute into blanket privilege. A safe decision always rests on **principal, action, resource, and context** from authoritative attribute sources, combining RBAC, object-level ACLs, tenant boundaries, and restrictive rules under defined semantics. **Condition false is not PERMIT; missing data or evaluation errors must fail closed.** Policies only truly protect the system when the PEP enforces them on the server, handles changing state, and is thoroughly tested and audited across real access paths.

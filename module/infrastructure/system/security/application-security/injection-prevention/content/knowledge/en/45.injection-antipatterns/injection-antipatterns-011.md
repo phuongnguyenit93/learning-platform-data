@@ -1,53 +1,53 @@
-# Dùng sanitizer thay authorization
+# Using a Sanitizer Instead of Authorization
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện anti-pattern **dùng sanitizer, escaping, encoding, validation hoặc parser an toàn thay cho authorization**, đặc biệt khi ứng dụng xử lý dữ liệu không tin cậy ở một điểm nhưng bỏ qua kiểm quyền tại điểm truy cập tài nguyên hay thực thi hành động.
-- Phân biệt **authentication (ai đang gọi)**, **authorization (được phép làm gì trên đối tượng nào)**, **data/syntax separation (dữ liệu có trở thành lệnh không)** và **output encoding/sanitization (dữ liệu có được hiển thị đúng ngữ cảnh không)**.
-- Giải thích vì sao một `documentId` là UUID hợp lệ, một truy vấn đã parameterize hay HTML đã sanitize vẫn có thể dẫn đến **BOLA/IDOR, broken function-level authorization, cross-tenant data exposure hoặc unauthorized side effects**.
-- Truy vết đường **source → decoder/validator → policy enforcement point → query/tool/interpreter → effect**, xác định principal, tenant, action, resource, fields và runtime capability được sử dụng.
-- Sửa các ví dụ sai trong SQL/NoSQL/ORM, Express/Node.js, Python/FastAPI, GraphQL/gRPC, HTML/template, filesystem/object storage, URL fetch/SSRF, CSV và các workflow bất đồng bộ.
-- Hiểu rõ ranh giới giữa **xử lý injection** và **kiểm quyền**, kể cả khi một lỗi injection có thể làm bỏ qua kiểm quyền hoặc khi một công cụ có quyền rộng trở thành *confused deputy*.
-- Thiết kế policy tại backend: deny-by-default, object/field/action-level checks, trusted identity context, tenant-scoped repositories, least privilege, kiểm tra lại ở worker/tool executor và xử lý nhất quán khi quyền thay đổi.
-- Viết unit tests và integration tests với dữ liệu thật trong môi trường cô lập, gồm cross-tenant IDs, quan sát trạng thái/side effects, error mapping và cache/queue replay.
-- Lập kế hoạch chuyển đổi từ `sanitizeThenExecute()`/`safeInput()` sang các API typed, bounded, đúng quyền và có audit, đồng thời sử dụng sanitizer **đúng vai trò** ở đầu ra.
+- Identify the anti-pattern of **using a sanitizer, escaping, encoding, validation, or a safe parser as a substitute for authorization**, especially when an application cleans untrusted data at one point while skipping permission checks at resource access or action execution.
+- Distinguish **authentication (who is calling)**, **authorization (what actions are permitted on which objects)**, **data/syntax separation (can data turn into commands)**, and **output encoding/sanitization (is data rendered safely for the context)**.
+- Explain why a valid UUID `documentId`, a parameterized query, or sanitized HTML can still lead to **BOLA/IDOR, broken function-level authorization, cross-tenant data exposure, or unauthorized side effects**.
+- Trace **source -> decoder/validator -> policy enforcement point -> query/tool/interpreter -> effect**, identifying the principal, tenant, action, resource, fields, and runtime capabilities involved.
+- Fix flawed patterns across SQL/NoSQL/ORM, Express/Node.js, Python/FastAPI, GraphQL/gRPC, HTML/templates, filesystems/object storage, URL fetching/SSRF, CSVs, and asynchronous workflows.
+- Understand the boundary between **handling injection** and **enforcing authorization**, including how injection can bypass access checks or how overly privileged tools become *confused deputies*.
+- Design backend authorization policies: deny-by-default, object/field/action-level checks, trusted identity contexts, tenant-scoped repositories, least privilege, worker/tool revalidation, and consistent handling when permissions change.
+- Write unit and integration tests with realistic data in isolated environments, covering cross-tenant IDs, state/side-effect observation, error mapping, and cache/queue replay.
+- Plan migrations from `sanitizeThenExecute()`/`safeInput()` to typed, bounded, properly authorized, and audited APIs while keeping sanitizers in their **proper role** at output boundaries.
 
-Bài thuộc chương **Anti-pattern** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Module học về injection khi dữ liệu không tin cậy bị diễn giải thành lệnh, truy vấn hoặc cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng parameterization, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Bài tập trung vào sai lầm **lấy một biện pháp xử lý nội dung làm bằng chứng cấp quyền**. `SPECIAL_NOTE` được cung cấp rỗng, không có ràng buộc bổ sung.
+This lesson belongs to the **Anti-patterns** chapter of the **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION** module. The module covers injection when untrusted data is interpreted as commands, queries, or execution syntax: SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, and prompt injection, alongside parameterization, output encoding, testing, and context-aware defenses. This lesson focuses on the mistake of **treating content cleaning as proof of permission**. `SPECIAL_NOTE` is provided empty, with no additional constraints.
 
-## 1. Anti-pattern: làm sạch dữ liệu rồi xem như đã được cấp quyền
+## 1. Anti-Pattern: Cleaning Data and Treating It as Authorized
 
-Một lập luận sai thường gặp:
+A common flawed argument:
 
-> “Giá trị ID đã được validate, chuỗi đã escape và nội dung trả về đã sanitize; do đó request có thể được thực hiện.”
+> "The ID format was validated, strings were escaped, and output content was sanitized; therefore, the request may proceed."
 
-Các công đoạn này có thể bảo vệ **định dạng và ngữ pháp**, nhưng không trả lời:
+Those steps guard **formatting and grammar**, yet never answer:
 
-- Người đang đăng nhập có quyền **đọc** đối tượng này không?
-- Người đó có quyền **sửa/xóa/chia sẻ** hay chỉ được xem?
-- Đối tượng thuộc **tenant, nhóm hoặc chủ sở hữu** nào?
-- Những fields nào được phép trả về?
-- Có cần role, scope, purpose hoặc approval cho action nhạy cảm không?
-- Runtime đang dùng service account/DB role mạnh hơn quyền thực của caller không?
+- Is the logged-in user allowed to **read** this object?
+- May they **update, delete, or share** it, or only view it?
+- Which **tenant, group, or owner** owns the object?
+- Which fields may be returned?
+- Does a sensitive action require a specific role, scope, purpose, or approval?
+- Does the runtime service account or DB role hold broader permissions than the caller?
 
-**Authorization là quyết định về quyền trên tài nguyên và hành động**, không phải thuộc tính của một chuỗi đầu vào sau khi được làm sạch.
+**Authorization is a decision about permissions on resources and actions**, not a property earned by cleaning an input string.
 
-## 2. Bốn mục tiêu an ninh không thể thay thế nhau
+## 2. Four Irreplaceable Security Goals
 
-| Cơ chế | Câu hỏi nó giải quyết | Không chứng minh điều gì? |
+| Mechanism | Question It Solves | What Does It Not Prove? |
 | --- | --- | --- |
-| Authentication | Ai là principal đã được xác minh? | Principal có quyền trên resource hay không |
-| Input validation | Giá trị có đúng kiểu, kích thước, định dạng, enum? | Caller có quyền dùng giá trị hợp lệ đó |
-| Binding/structured API | Data có bị hiểu thành SQL/NoSQL/command source? | Quyền đọc/ghi đối tượng đang được truy vấn |
-| Output encoding/sanitization | Data có trở thành HTML/JS/template syntax tại sink? | Dữ liệu đó có được phép tiết lộ |
-| Authorization | Principal/action/resource/field/context được phép? | Query tự an toàn trước injection nếu vẫn ghép source |
-| Runtime least privilege | Service/DB/tool được cấp những capabilities nào? | Quyền nghiệp vụ của người gọi đã được kiểm |
-| Audit/monitoring | Điều gì đã được thử và thực hiện? | Một action trái quyền tự bị ngăn chặn |
+| Authentication | Who is the verified principal? | Whether the principal owns or may access the resource |
+| Input validation | Does the value match type, size, format, and enum? | Whether the caller may use that valid value |
+| Binding / structured APIs | Can data turn into SQL/NoSQL/command source? | Permission to read/write the queried object |
+| Output encoding / sanitization | Does data become HTML/JS/template syntax at the sink? | Whether that data is allowed to be disclosed |
+| Authorization | Are principal, action, resource, field, and context permitted? | That a query is safe from injection if source is still concatenated |
+| Runtime least privilege | Which capabilities are granted to service/DB/tools? | That the caller's business permissions were checked |
+| Audit / monitoring | What was attempted and executed? | That unauthorized actions were prevented |
 
-Ví dụ: kết quả trả về của một truy vấn parameterized có thể hoàn toàn không bị SQL injection, nhưng nếu thiếu `WHERE tenant_id = ...` hoặc policy ACL thì vẫn lộ dữ liệu ngoài quyền. Ngược lại, user có quyền xem một báo cáo không đồng nghĩa ứng dụng được ghép raw SQL từ title của báo cáo.
+For instance, a parameterized query can be completely free of SQL injection while still leaking cross-tenant records if `WHERE tenant_id = ...` or ACL checks are missing. Conversely, permission to view a report never lets the app concatenate the report's title straight into raw SQL.
 
-## 3. Threat model đặt quyền và ngữ pháp thành hai trục độc lập
+## 3. Threat Model Separating Authorization and Grammar into Independent Axes
 
 ~~~mermaid
 flowchart TD
@@ -58,33 +58,33 @@ flowchart TD
   P -->|"Allowed"| Q["Structured/bound query or safe adapter"]
   Q --> R["Response field projection and contextual encoding"]
   R --> E["Authorized output / side effect"]
-  S["Sanitizer / encoder"] -. "Không xác lập principal hay quyền" .-> P
+  S["Sanitizer / encoder"] -. "Does not establish principal or permission" .-> P
 ~~~
 
-Hai bất biến cần được kiểm **riêng**:
+Verify two invariants **independently**:
 
-1. **Data stays data:** dữ liệu không tin cậy không tự trở thành query, command, template source, script hoặc tool instruction.
-2. **Permission stays enforced:** mọi thao tác đọc/ghi/chia sẻ/thực thi trên resource đều phải được cấp quyền đúng principal và ngữ cảnh, dù input hoàn toàn hợp lệ.
+1. **Data stays data:** untrusted data never turns into queries, commands, template source, scripts, or tool instructions.
+2. **Permissions stay enforced:** every read, write, share, or execution on a resource must be authorized for the right principal and context, even when input is spotless.
 
-Nếu một đường an toàn về cú pháp nhưng sai về quyền, đó có thể là **broken access control**. Nếu một đường có quyền đúng nhưng ghép source không an toàn, đó vẫn có thể là **injection**. Cả hai phải được sửa.
+If a path is syntax-safe yet lacks permission checks, that is **broken access control**. If permissions are checked yet source is unsafely concatenated, that remains **injection**. Both must be fixed.
 
-## 4. Ví dụ tối giản: UUID hợp lệ vẫn có thể là IDOR
+## 4. Minimal Example: A Valid UUID Can Still Be an IDOR
 
-Một API:
+Consider an API:
 
 ~~~http
 GET /api/reports/5b0ac3ee-2a52-42f8-9b56-8d19e88be91d
 Authorization: Bearer <test-user-token>
 ~~~
 
-Giả sử ID có dạng UUID và là đối tượng có thật. Validate UUID chỉ xác nhận **cú pháp ID**; nó không cho biết:
+Suppose the ID is a real UUID for an existing object. Validating UUID format verifies only **ID syntax**; it says nothing about:
 
-- Report thuộc user/tenant nào.
-- Có ACL/share permission hay không.
-- User hiện tại có quyền xem bản full hay chỉ một public summary.
-- Có bị revoke quyền từ sau khi link được tạo không.
+- Which user or tenant owns the report.
+- Whether ACL or sharing permissions exist.
+- Whether the caller may see the full report or only a public summary.
+- Whether access was revoked after the link was created.
 
-Một thiết kế sai:
+Flawed design:
 
 ~~~js
 const reportId = validateUuid(req.params.reportId);
@@ -95,11 +95,11 @@ const report = await db.query(
 return res.json(report.rows[0] ?? null);
 ~~~
 
-Đây là **bound query**, chống được việc `reportId` biến thành SQL source, nhưng thiếu **object-level authorization**. Một user biết hoặc đoán ID của báo cáo tenant khác có thể nhận được dữ liệu ngoài quyền. UUID khó đoán là đặc tính giảm khả năng tìm kiếm ID, **không phải access control**.
+This is a **bound query** preventing `reportId` from altering SQL syntax, yet it lacks **object-level authorization**. Anyone who learns or obtains another tenant's report ID receives unauthorized data. Random UUIDs make guessing harder, **not access control**.
 
-## 5. Sửa IDOR bằng truy vấn có scope và field projection
+## 5. Fixing IDOR with Scoped Queries and Field Projection
 
-Một repository minh họa PostgreSQL:
+Illustrative PostgreSQL repository:
 
 ~~~js
 async function loadVisibleReport(client, principal, reportId) {
@@ -115,22 +115,22 @@ async function loadVisibleReport(client, principal, reportId) {
 }
 ~~~
 
-Thiết kế này giả định policy **owner-only**. Trong hệ thống thực có chia sẻ nhóm, ACL, RBAC, ABAC hoặc admin, thay bằng điều kiện policy/permission service đúng nghiệp vụ; không cố ghép mọi quyền thành một cột `owner_id`.
+This assumes an **owner-only** policy. In real systems supporting team sharing, ACLs, RBAC, ABAC, or admins, replace `owner_id = $3` with the domain's real policy/permission predicate rather than forcing every rule into one owner column.
 
-Các điểm cần giữ:
+Key rules to keep:
 
-- `principal` được backend lấy từ **session/JWT đã xác minh**, không từ body hay query params.
-- `reportId` được validate theo định dạng, nhưng chỉ là **requested resource locator**.
-- Query đặt **resource-scoping predicates** trong cùng đường đọc để giảm cơ hội bỏ sót.
-- `SELECT` chỉ lấy **các fields được phép**; tránh `SELECT *` nếu chứa internal fields/secrets.
-- Không dựa vào client gửi `tenantId` hoặc cờ `isAdmin`.
-- Test ID ngoài quyền **có thật** để thấy truy vấn trả không có row dù ID đúng.
+- Backends extract `principal` from **verified sessions/JWTs**, never body or query params.
+- `reportId` is format-validated yet acts purely as the **requested resource locator**.
+- Queries embed **resource-scoping predicates** on the read path so authorization isn't accidentally skipped.
+- `SELECT` pulls **permitted fields only**; avoid `SELECT *` when tables hold internal fields/secrets.
+- Never trust client-supplied `tenantId` or `isAdmin` flags.
+- Test with **real unauthorized IDs** proving the query returns zero rows even when the ID exists.
 
-Một query có scope vẫn cần **check action** nếu thao tác đổi từ read sang update/share/delete.
+A scoped read query still requires **action checks** when switching from reading to updating, sharing, or deleting.
 
-## 6. Authentication không tự bảo đảm authorization
+## 6. Authentication Does Not Automatically Enforce Authorization
 
-Một endpoint có middleware:
+An endpoint pipeline:
 
 ~~~text
 authenticateRequest()
@@ -140,37 +140,37 @@ loadResourceById()
 returnResult()
 ~~~
 
-có thể thiếu policy ở bước `loadResourceById()`. Đăng nhập thành công chỉ chứng minh **danh tính**, không tự cấp tất cả quyền.
+can lack any policy check inside `loadResourceById()`. Successful login proves **identity**, never blanket resource access.
 
-Tình huống:
+Scenario:
 
-- User A và user B đều đăng nhập đúng, nhưng thuộc hai tenants.
-- A gửi request tới ID của B.
-- `validateInput()` chấp nhận vì ID đúng format.
-- `sanitizeInput()` không sửa gì vì ID không có HTML/script.
-- `loadResourceById()` chỉ filter theo ID.
-- Service trả dữ liệu B cho A.
+- User A and User B log in cleanly, belonging to separate tenants.
+- A sends a request targeting B's ID.
+- `validateInput()` accepts the valid ID format.
+- `sanitizeInput()` leaves it untouched because it contains no HTML/script.
+- `loadResourceById()` queries solely by ID.
+- The service returns B's data to A.
 
-Đây là **BOLA/IDOR**, không cần payload injection. Bảo vệ phải kiểm **chủ thể–đối tượng–hành động** ở backend.
+That is **BOLA/IDOR**, requiring zero injection payloads. Defenses must enforce **principal-resource-action** checks backend-side.
 
-## 7. Horizontal, vertical, function-level và field-level authorization
+## 7. Horizontal, Vertical, Function-Level, and Field-Level Authorization
 
-| Loại quyền bị bỏ qua | Tình huống | Kiểm soát |
+| Missing Permission Type | Scenario | Control |
 | --- | --- | --- |
-| Horizontal | User A đọc đơn hàng của user B | Ownership/ACL trên resource |
-| Cross-tenant | Tenant A truy cập report của tenant B | Tenant isolation tại query/policy |
-| Vertical | User thường gọi admin operation | RBAC/ABAC và operation scope |
-| Function-level | User có quyền read nhưng gọi delete | Per-action authorization |
-| Field-level | User đọc được object nhưng không được thấy `secretNote` | Projection/serializer allowlist theo policy |
-| Relationship-level | Nested resource thuộc parent không cùng scope | Authz cho relation và nested lookup |
-| Contextual | Quyền chỉ hợp lệ trong trạng thái/tổ chức/thời gian nhất định | Policy dựa trên trạng thái hiện tại |
-| Delegated | Service/tool có quyền rộng hành động thay user | Verified delegation và resource/action checks |
+| Horizontal | User A reads User B's order | Ownership / resource ACL |
+| Cross-tenant | Tenant A accesses Tenant B's report | Tenant isolation in queries/policies |
+| Vertical | Regular user calls admin operation | RBAC/ABAC and operation scoping |
+| Function-level | Read-only user invokes delete | Per-action authorization |
+| Field-level | User may read object yet not `secretNote` | Policy-driven projection/serializer allowlist |
+| Relationship-level | Nested child belongs to out-of-scope parent | Authorize relations and nested lookups |
+| Contextual | Permission valid only under specific state/org/time | Policy evaluated over current state |
+| Delegated | Service/tool acts broadly on user's behalf | Verified delegation plus resource/action checks |
 
-Sanitizer không có đủ **principal, policy và resource metadata** để quyết định các trường hợp này. Ngay cả khi sanitizer đọc được role từ request body, role đó cũng không đáng tin nếu chưa xác thực.
+Sanitizers lack **principal, policy, and resource metadata** needed for these decisions. Even if a sanitizer inspected a `role` field in the request body, unverified client claims cannot be trusted.
 
-## 8. Mô hình quyết định quyền đầy đủ
+## 8. Complete Authorization Decision Model
 
-Một policy decision có thể xét:
+A policy evaluation considers:
 
 ~~~text
 principal:
@@ -191,25 +191,25 @@ decision:
   optional field mask, scope, obligations, reason code
 ~~~
 
-**Data validation** có thể diễn ra trước hoặc sau lấy metadata tùy API và privacy policy, nhưng **không thực thi action** trước khi quyền được enforce. Khi quyền dựa vào resource state, check nên gắn gần transaction/action để tránh dùng metadata stale.
+**Data validation** can run before or after loading metadata depending on API and privacy policies, yet **no action executes** before authorization passes. When access depends on mutable resource state, check close to the transaction/action to prevent stale metadata decisions.
 
-Một field `authorized=true` trong JSON request, tool response hoặc model output **không phải policy decision**. Tương tự, source IP nội bộ không tự cấp quyền với tài nguyên của người dùng.
+Fields like `authorized=true` in JSON bodies, tool responses, or model outputs **are never policy decisions**. Likewise, internal source IPs do not grant authority over user resources.
 
-## 9. Sanitizer có nhiều nghĩa; phải gọi tên chính xác
+## 9. "Sanitizer" Means Many Things; Name Functions Precisely
 
-Trong các codebase, `sanitize()` có thể mang nhiều ý nghĩa:
+Across codebases, `sanitize()` can mean:
 
-- Bỏ control characters khỏi một trường text.
-- Làm sạch HTML rich text theo allowlist.
-- Escape HTML entities trước khi render.
-- Chuẩn hóa URL/canonical string.
-- Cắt kích thước hoặc loại những field không hợp lệ.
-- Lọc dữ liệu nhạy cảm khỏi log.
-- Chuyển input thành DTO được whitelist fields.
+- Stripping control characters from text fields.
+- Cleaning rich HTML against an allowlist.
+- Escaping HTML entities prior to rendering.
+- Normalizing URLs or canonical strings.
+- Truncating sizes or dropping invalid keys.
+- Scrubbing sensitive values from logs.
+- Projecting input onto a field-whitelisted DTO.
 
-Mỗi biến thể giải quyết **một contract khác nhau**; không có khái niệm “một string đã được sanitize nên an toàn để dùng mọi chỗ”.
+Each solves **a distinct contract**; no "sanitized string" is universally safe everywhere.
 
-Đặt tên rõ hơn:
+Choose exact names:
 
 ~~~text
 parseCustomerName(...)
@@ -222,35 +222,35 @@ authorizeReportShare(...)
 renderPublicReportView(...)
 ~~~
 
-Tên `safeInput()` vừa mơ hồ vừa khuyến khích developer bỏ qua ranh giới downstream. **Authorization phải là hành động/capability rõ ràng**, có thông tin principal và resource.
+Vague names like `safeInput()` lull developers into skipping downstream checks. **Authorization must be an explicit action/capability check** taking principal and resource.
 
-## 10. Validation khác authorization trên cùng một field
+## 10. Validation vs Authorization on the Exact Same Field
 
-Giả sử request:
+Consider request:
 
 ~~~json
 {
   "reportId": "r_A1",
-  "title": "Báo cáo thử nghiệm"
+  "title": "Test Report"
 }
 ~~~
 
-Các bước độc lập:
+Independent checks:
 
-1. Kiểm `reportId` đúng kiểu/format theo domain.
-2. Kiểm `title` là string, độ dài trong giới hạn.
-3. Lấy verified principal từ authn middleware.
-4. Kiểm principal có quyền **UPDATE** đúng report.
-5. Chỉ cho update những fields được cấp quyền.
-6. Dùng bound SQL/structured ORM update.
-7. Serialize response với field projection và output encoding phù hợp.
-8. Audit action/result bằng structured metadata, không log secrets.
+1. Validate `reportId` type and domain format.
+2. Validate `title` is a string within allowed length.
+3. Obtain verified principal from authn middleware.
+4. Authorize principal to **UPDATE** that specific report.
+5. Allow updating only permitted fields.
+6. Run bound SQL or structured ORM updates.
+7. Serialize response with field projection and context-accurate output encoding.
+8. Audit action/outcome using structured metadata without logging secrets.
 
-Một input hoàn toàn sạch vẫn phải bị từ chối nếu `reportId` thuộc người khác. Ngược lại, một `title` có dấu nháy hoặc dấu ngoặc HTML có thể là dữ liệu hợp lệ và nên được lưu **nguyên giá trị** khi authorization và parameter binding đúng.
+Spotless input must still reject if `reportId` belongs to someone else. Conversely, a `title` carrying apostrophes or angle brackets can be valid business text stored **verbatim** once authorization and parameter binding hold.
 
-## 11. Bảo vệ đúng tại policy enforcement point
+## 11. Enforcing at the Right Policy Enforcement Point
 
-Policy Enforcement Point (PEP) là nơi **thật sự ngăn thao tác** nếu policy không cho phép. Một kiến trúc có thể có:
+The Policy Enforcement Point (PEP) is where execution **actually blocks** when policy denies. Architecture layout:
 
 ~~~mermaid
 flowchart TD
@@ -264,30 +264,30 @@ flowchart TD
   DB --> K
 ~~~
 
-Đặt PEP phù hợp:
+Place PEPs properly:
 
-- Tại **resource service** thay vì chỉ ở UI.
-- Tại repository/ORM adapter cho row/resource scopes khi có thể.
-- Tại tool executor cho side effects, không chỉ trong LLM prompt.
-- Tại background worker trước khi thực hiện job, nhất là khi quyền có thể đã đổi.
-- Tại file download, CDN authorization hoặc signed-URL issuer.
-- Tại GraphQL nested resolver và bulk-operation handler.
+- Inside **resource services**, never solely in the UI.
+- Inside repository/ORM adapters for row/resource scoping wherever practical.
+- Inside tool executors prior to side effects, never relying solely on LLM prompts.
+- Inside background workers prior to job execution, especially if permissions can be revoked.
+- At file downloads, CDN edge checks, and signed-URL issuers.
+- Inside GraphQL nested resolvers and bulk-operation handlers.
 
-Không đẩy toàn bộ việc kiểm quyền về một frontend route guard hoặc client SDK. Đường gọi trực tiếp, legacy endpoints, scheduled jobs và alternate transports có thể bypass.
+Never offload enforcement to frontend route guards or client SDKs—direct HTTP calls, legacy endpoints, scheduled jobs, and alternate transports bypass them.
 
-## 12. Fail-closed khi thiếu dữ liệu quyền
+## 12. Fail Closed When Authorization Data Is Missing
 
-Một trường hợp đáng ngại:
+Worrisome anti-pattern:
 
 ~~~js
-// KHÔNG NÊN: authorization service lỗi thì mặc định cho phép.
+// DO NOT DO THIS: authorization failure defaults to allow.
 const allowed = await checkAccess(principal, docId)
   .catch(() => true);
 
 if (allowed) return readDocument(docId);
 ~~~
 
-Nếu policy provider timeout, thiếu principal, metadata chưa tải được hoặc token không verify, một **authorization-sensitive action** cần fail closed:
+When policy providers time out, principals are missing, metadata fails to load, or tokens fail verification, **authorization-sensitive actions** must fail closed:
 
 ~~~js
 async function requireReadAccess(policy, principal, docId) {
@@ -306,11 +306,11 @@ async function requireReadAccess(policy, principal, docId) {
 }
 ~~~
 
-Public errors có thể khác nhau theo contract, nhưng không được **đọc dữ liệu trước rồi mới xử lý lỗi**. Nếu service thiết yếu cần degraded mode, đó phải là policy riêng đã review, không là fallback `allow` âm thầm.
+Public error shapes follow contract, yet **never read private data first and handle access errors afterward**. If critical services require a degraded mode, design and review that policy explicitly rather than silently failing open.
 
-## 13. Express: một route vừa an toàn với SQLi vừa chặn IDOR
+## 13. Express: A Route Blocking Both SQLi and IDOR
 
-Đây là một ví dụ Node.js/Express sử dụng PostgreSQL `pg` minh họa **hai lớp riêng biệt**:
+Node.js/Express example with PostgreSQL `pg` showing **two separate layers**:
 
 ~~~js
 app.get(
@@ -349,69 +349,69 @@ app.get(
 );
 ~~~
 
-`authenticateRequest`, `parseReportId`, `req.principal`, `req.requestId` và error middleware là các adapters dự án phải triển khai. Ví dụ giả định policy owner-only; khi hệ thống có ACL/share role, dùng server-side permission predicate/authorization service thực.
+`authenticateRequest`, `parseReportId`, `req.principal`, `req.requestId`, and error middleware are project-implemented adapters. The snippet assumes owner-only visibility; systems with ACLs or shared roles must substitute real server-side permission predicates or services.
 
-Phân tích:
+Breakdown:
 
-- `parseReportId` chỉ kiểm **type/format**.
-- Bound values `$1`–`$3` ngăn các giá trị trở thành SQL grammar.
-- Tenant/owner predicates kiểm **object-level authorization** cho use case.
-- JSON serializer xuất response có schema rõ; HTML frontend sau đó còn phải render text an toàn.
-- Không trả raw driver error hoặc `SELECT *` chứa các trường nội bộ.
-- Không tin `req.query.tenantId`, `req.body.ownerId` hoặc `X-User-Id` do client tự khai.
+- `parseReportId` verifies **type/format** only.
+- Bound arguments `$1`–`$3` prevent values from entering SQL grammar.
+- Tenant/owner predicates enforce **object-level authorization** for this use case.
+- JSON serialization returns an explicit response schema; browser UIs still render text safely.
+- Avoid leaking raw driver errors or `SELECT *` internal columns.
+- Never trust client-supplied `req.query.tenantId`, `req.body.ownerId`, or `X-User-Id`.
 
-**Thứ tự các lớp không có nghĩa bỏ được lớp nào.** Parameterized query vẫn phải có scope; scoped query vẫn không được ghép raw SQL.
+**Layering means neither layer replaces the other.** Parameterized queries still need scoping; scoped queries must still avoid raw SQL concatenation.
 
-## 14. Express: code smell “sanitize rồi tìm theo ID”
+## 14. Express: The "Sanitize Then Find by ID" Code Smell
 
-So sánh một route sai:
+Compare a flawed route:
 
 ~~~js
-// KHÔNG AN TOÀN VỀ AUTHORIZATION.
+// UNSAFE FOR AUTHORIZATION.
 app.get("/api/invoices/:id", authenticateRequest, async (req, res) => {
   const invoiceId = sanitizeString(req.params.id);
   const invoice = await invoices.findOneById(invoiceId);
 
-  // Dù invoiceId vô hại về syntax, object có thể thuộc tenant khác.
+  // Even though invoiceId is syntactically harmless, it may belong to another tenant.
   res.json(invoice);
 });
 ~~~
 
-Một số team sửa bằng cách **giấu ID trong URL**, hash ID hoặc dùng UUID v4. Điều này làm việc đoán ID khó hơn, nhưng không kiểm quyền khi ID bị lộ qua email, referrer, logs hoặc share links.
+Some teams try **hiding IDs from URLs**, hashing IDs, or using UUID v4. That complicates enumeration yet provides zero authorization once an ID leaks via emails, referrers, logs, or share links.
 
-Sửa root cause:
+Root fix:
 
-1. Xác định principal/tenant từ verified authentication.
-2. Kiểm action `READ_INVOICE`.
-3. Scope lookup theo invoice visibility policy.
-4. Nếu không có quyền, không trả nội dung invoice.
-5. Trả fields được phép, không phản chiếu internal metadata.
-6. Test với **invoice ID thật của tenant khác**.
-7. Giữ input validation nhưng không xem nó là access control.
+1. Extract principal/tenant from verified authentication.
+2. Check action `READ_INVOICE`.
+3. Scope lookup by invoice visibility policy.
+4. When unauthorized, never return invoice contents.
+5. Return approved fields without internal metadata.
+6. Test against a **real invoice ID owned by another tenant**.
+7. Keep input validation without mistaking it for access control.
 
-## 15. SQL injection prevention và authorization có thể độc lập
+## 15. SQL Injection Prevention and Authorization Are Independent
 
-Hai câu SQL đều parameterized:
+Both SQL statements are parameterized:
 
 ~~~sql
--- Sai về quyền nếu chỉ lấy theo ID:
+-- Broken access control when querying by ID alone:
 SELECT id, owner_id, secret_note
 FROM documents
 WHERE id = $1;
 
--- Đúng hơn theo policy owner-only:
+-- Better under an owner-only policy:
 SELECT id, title
 FROM documents
 WHERE id = $1 AND tenant_id = $2 AND owner_id = $3;
 ~~~
 
-Không có SQL injection ở cả hai nếu `$1`–`$3` được bind đúng, nhưng query đầu **không kiểm người gọi**. Khi review, đừng coi chức năng “dùng prepared statements” là bằng chứng đã hoàn tất security review.
+Neither has SQL injection when `$1`–`$3` bind cleanly, yet the first **fails to verify the caller**. Never mark a security review complete solely because endpoints "use prepared statements."
 
-Với business data có ACL phức tạp, scope có thể dựa trên `EXISTS` với bảng quyền hoặc một permission service đáng tin. Điều quan trọng là **đối tượng được authorize trước khi lộ dữ liệu hoặc gây side effect**, chứ không phải cú pháp `AND owner_id` xuất hiện trong mọi query bất kể domain.
+For complex ACL models, scoping uses `EXISTS` against permission tables or a trusted authorization service. The rule is **authorizing the target object before exposing data or causing side effects**, not mechanically putting `AND owner_id` in every query regardless of domain rules.
 
-## 16. NoSQL: filter được build an toàn nhưng vẫn đọc sai tenant
+## 16. NoSQL: Safely Built Filters Still Leak Cross-Tenant Records
 
-Một MongoDB query:
+MongoDB query:
 
 ~~~js
 const doc = await collection.findOne(
@@ -420,9 +420,9 @@ const doc = await collection.findOne(
 );
 ~~~
 
-Không có raw operator object từ user nên nguy cơ NoSQL operator injection ở đoạn này thấp hơn; tuy nhiên thiếu tenant/owner predicates và projection còn chứa field nhạy cảm.
+Without raw client operator objects, NoSQL operator injection risk is lower here—yet tenant/owner predicates are missing and the projection exposes `privateNotes`.
 
-Hướng sửa:
+Fix direction:
 
 ~~~js
 async function findVisibleDocument(collection, principal, id) {
@@ -443,13 +443,13 @@ async function findVisibleDocument(collection, principal, id) {
 }
 ~~~
 
-Lưu ý MongoDB `_id` có thể là ObjectId hoặc kiểu khác tùy schema; `parseObjectId` là validator ví dụ. Không đưa `req.body.filter` raw vào `findOne`. Authorization có thể đòi hỏi ACL khác owner-only; **sanitizer không thể quyết định quyền document** chỉ từ một string ID.
+Note `_id` may be `ObjectId` or another schema type; `parseObjectId` is illustrative. Never drop raw `req.body.filter` into `findOne`. Complex ACLs differ from owner-only rules—and **no sanitizer can determine document ownership** from a string ID alone.
 
-Thêm regression test cho `aggregate()`, `updateMany()`, `deleteMany()`, array filters, `$lookup` và stored search configurations nếu project dùng các APIs đó: **bulk/nested operations** dễ bỏ sót scope.
+Add regression tests for `aggregate()`, `updateMany()`, `deleteMany()`, array filters, `$lookup`, and saved search configs wherever used: **bulk and nested operations** routinely drop scope predicates.
 
-## 17. ORM: “ORM tự escape” không đồng nghĩa query tự kiểm quyền
+## 17. ORMs: "The ORM Escapes Automatically" Does Not Authorize Queries
 
-Một ORM có thể tự parameterize values; điều đó giúp chặn SQLi khi dùng API đúng. Nhưng một query như:
+ORMs parameterize values when invoked properly, curbing SQLi. Yet:
 
 ~~~ts
 // Insecure access control: lookup by ID only.
@@ -458,7 +458,7 @@ const report = await prisma.report.findUnique({
 });
 ~~~
 
-có thể trả report của principal khác. Giải pháp về logic:
+can return another principal's report. Logical fix:
 
 ~~~ts
 const report = await prisma.report.findFirst({
@@ -475,22 +475,22 @@ const report = await prisma.report.findFirst({
 });
 ~~~
 
-Đây chỉ là policy owner-only; nếu quyền truy cập dựa ACL, query cần thể hiện quan hệ quyền hoặc gọi service policy. Đồng thời:
+Again, this assumes owner-only visibility; ACL-based access needs relation predicates or a policy service. Also audit:
 
-- Dùng ORM **typed filters** thay raw SQL interpolation.
-- Xem `include`, nested relations, joins và serializers có trả dữ liệu nhạy cảm ngoài scope không.
-- Xem `findUnique`/`findFirst`/`findMany` khác nhau về semantics và version.
-- Xem query scope trong transaction, bulk update/delete và upsert.
-- Có policy cho admin/service account thay vì `if (!isAdmin) ...` rải rác.
+- Using ORM **typed filters** instead of raw SQL interpolation.
+- `include`, nested relations, joins, and serializers returning private fields out of scope.
+- Differences across `findUnique`/`findFirst`/`findMany` semantics and versions.
+- Scoping inside transactions, bulk updates/deletes, and upserts.
+- Dedicated admin/service-account policies instead of scattered `if (!isAdmin)` checks.
 
-Không chỉ chuyển `SELECT *` sang ORM rồi kết luận đã xử lý authorization.
+Swapping `SELECT *` for an ORM call never by itself fixes authorization.
 
-## 18. Mass assignment: sanitized payload vẫn có thể sửa quyền
+## 18. Mass Assignment: Sanitized Payloads Can Still Escalate Privileges
 
-Một endpoint update profile:
+Profile update endpoint:
 
 ~~~js
-// KHÔNG AN TOÀN: payload đã sanitize nhưng field quyền vẫn do client chọn.
+// UNSAFE: payload is sanitized yet client still picks privileged fields.
 const clean = sanitizeObject(req.body);
 await orm.user.update({
   where: {id: req.params.id},
@@ -498,9 +498,9 @@ await orm.user.update({
 });
 ~~~
 
-Nếu `clean` giữ các thuộc tính như `role`, `tenantId`, `isVerified` hoặc `ownerId`, user có thể sửa **sensitive fields** mà không cần đưa ký tự injection nào.
+If `clean` preserves keys like `role`, `tenantId`, `isVerified`, or `ownerId`, callers mutate **sensitive fields** without sending a single injection metacharacter.
 
-Hướng đúng:
+Right approach:
 
 ~~~js
 function parseProfilePatch(body) {
@@ -525,13 +525,13 @@ async function updateOwnProfile(repo, principal, body) {
 }
 ~~~
 
-Đây là mẫu **field allowlist + authorization**. Business contract thật phải kiểm length đúng (không nên âm thầm truncate nếu không phù hợp), required/optional fields, Unicode, empty values và unknown fields. `updateAuthorized()` phải enforce được policy tại repository/transaction, không chỉ tin tên hàm.
+This combines **field allowlisting + authorization**. Production contracts must check lengths cleanly (never silently truncating if inappropriate), required/optional fields, Unicode, empty strings, and unknown keys. `updateAuthorized()` must enforce policy inside the repository/transaction rather than relying on its name.
 
-**Trường nguy hiểm không nhất thiết là SQL operator hoặc HTML tag**; đôi khi chỉ là `isAdmin: true` hợp lệ về JSON grammar.
+**Dangerous fields need not be SQL operators or HTML tags**—sometimes `isAdmin: true` is valid JSON.
 
-## 19. GraphQL: variables và scalar validation không cấp quyền resolver
+## 19. GraphQL: Variables and Scalar Validation Do Not Authorize Resolvers
 
-Một truy vấn GraphQL:
+GraphQL query:
 
 ~~~graphql
 query Report($id: ID!) {
@@ -543,9 +543,9 @@ query Report($id: ID!) {
 }
 ~~~
 
-GraphQL `ID!` bảo đảm một dạng input hợp lệ theo schema/runtime; không chứng minh user có quyền trên report hoặc trên field `privateNotes`.
+GraphQL `ID!` ensures valid input type per schema without proving the caller may view the report or its `privateNotes` field.
 
-Một resolver sai:
+Flawed resolver:
 
 ~~~ts
 const resolvers = {
@@ -558,20 +558,20 @@ const resolvers = {
 };
 ~~~
 
-Thiết kế đúng cần:
+Proper design requires:
 
-- Principal xác minh từ authn middleware/context do server tạo.
-- Action `READ_REPORT`/resource visibility tại resolver/repository.
-- Field-level authorization cho những fields nhạy cảm, không chỉ ở top-level query.
-- DataLoader/cache được **scope theo principal** và ACL.
-- Depth/complexity/pagination limits, không phụ thuộc sanitizer của GraphQL text.
-- Errors/extension không lộ resource metadata, SQL hoặc stack.
+- Principal verified by server-side authn middleware/context.
+- `READ_REPORT` action and resource visibility enforced in resolvers/repositories.
+- Field-level authorization on sensitive fields, not just top-level queries.
+- DataLoaders and caches **scoped by principal** and ACL.
+- Depth, complexity, and pagination caps rather than relying on GraphQL text sanitizers.
+- Error `extensions` hiding resource metadata, SQL, and stacks.
 
-Nếu một nested field trả object của tenant khác, sanitizer HTML vẫn có thể hiển thị nội dung đó “an toàn” nhưng **đó vẫn là data disclosure**.
+If a nested field resolves another tenant's object, HTML sanitization might display it "safely" while still causing **unauthorized data disclosure**.
 
-## 20. gRPC: protobuf typed không phải authorization
+## 20. gRPC: Typed Protobuf Is Not Authorization
 
-Một gRPC handler có request:
+A gRPC request message:
 
 ~~~proto
 message GetDocumentRequest {
@@ -579,9 +579,9 @@ message GetDocumentRequest {
 }
 ~~~
 
-Protobuf xác định kiểu wire data, nhưng không biết quyền. Một internal caller có mTLS còn cần **service/workload authorization** và, nếu thực hiện thay end user, **verified delegated user/resource scope**.
+Protobuf enforces wire types, not permissions. Even an internal caller authenticated via mTLS needs **service/workload authorization** and, when acting for end users, **verified delegated user/resource scope**.
 
-Workflow đúng:
+Right workflow:
 
 ~~~text
 gRPC request
@@ -594,11 +594,11 @@ gRPC request
   → return safe gRPC status/details
 ~~~
 
-Không tin metadata raw như `x-user-id`, `x-tenant-id` nếu không được gateway/authn layer xác minh. **mTLS chỉ xác thực bên kết nối**, không tự có nghĩa toàn bộ hành động của service đó được phép trên mọi tenant document.
+Never trust unverified metadata like `x-user-id` or `x-tenant-id` unless authenticated by trusted gateways/authn layers. **mTLS authenticates the calling peer**, never implying that service may touch every tenant's documents.
 
-## 21. FastAPI: Pydantic schema và `Depends` không thay policy
+## 21. FastAPI: Pydantic Schemas and `Depends` Do Not Replace Policy
 
-Một ví dụ Python/FastAPI:
+Python/FastAPI example:
 
 ~~~python
 from fastapi import FastAPI, Depends, HTTPException
@@ -615,8 +615,8 @@ async def patch_report(
     body: ReportPatch,
     principal = Depends(get_verified_principal),
 ):
-    # get_verified_principal là dependency xác thực thực.
-    # Policy quyết định user có được sửa đúng report này.
+    # get_verified_principal is the actual authentication dependency.
+    # Policy decides whether user may modify this specific report.
     existing = await repository.load_for_update_authorized(
         report_id=report_id,
         principal=principal
@@ -632,15 +632,15 @@ async def patch_report(
     return {"id": result.id, "title": result.title}
 ~~~
 
-`get_verified_principal` và `repository` là các thành phần cần triển khai. Pydantic chỉ validate `title`; `load_for_update_authorized` và `update_title_authorized` phải thực hiện **resource/action policy** đúng transaction semantics.
+`get_verified_principal` and `repository` require real implementation. Pydantic validates `title` only; `load_for_update_authorized` and `update_title_authorized` must enforce **resource/action policy** with proper transaction semantics.
 
-Nếu giữa lúc check và write quyền bị revoke, cần xem lại authorization tại operation/transaction hoặc dùng conditional update. Không nên làm `load_by_id()` rồi write theo ID trần trên connection khác mà không có kiểm state.
+If permissions are revoked between read and write, recheck authorization inside the operation/transaction or use conditional updates—avoid calling `load_by_id()` and then updating by bare ID on another connection without state preconditions.
 
-## 22. Java/Spring: method-level checks và repository scope
+## 22. Java/Spring: Method-Level Checks and Repository Scope
 
-Một service Java có thể dùng Bean Validation để đảm bảo `@NotBlank`, `@Size` hoặc ID format. Những annotations đó **không tự cấp quyền**.
+Java services often use Bean Validation (`@NotBlank`, `@Size`, ID regexes). Annotations never grant permissions.
 
-Pseudocode mang phong cách Spring:
+Spring-style pseudocode:
 
 ~~~java
 public ReportView getReport(
@@ -657,49 +657,49 @@ public ReportView getReport(
 }
 ~~~
 
-Tùy project, có thể dùng method security, policy service, query predicates hoặc database Row-Level Security. Điều cần test là enforcement **trên resource thật**, không chỉ annotation có mặt trên method.
+Depending on architecture, combine method security, policy services, query predicates, and DB Row-Level Security. Verify enforcement **against real resources**, never settling for seeing an annotation on a method signature.
 
-Review thêm:
+Also audit:
 
-- Scheduler hoặc asynchronous calls có đi qua policy proxy/middleware không?
-- Có self-invocation/bypass khiến method security không chạy tùy framework/proxy mechanism không?
-- Có dùng service identity rộng thay end-user principal không?
-- Repository query có ràng buộc tenant, soft-delete, version/preconditions?
-- Response mapper có lộ private relations hoặc internal credentials?
+- Do scheduled tasks or async calls bypass policy proxies/middleware?
+- Can framework self-invocation skip method-security proxies?
+- Are broad service identities substituting for end-user principals?
+- Do repository queries enforce tenant, soft-delete, and version/precondition checks?
+- Do response mappers expose private relations or internal credentials?
 
-**Sanitization filter và method security giải quyết hai vấn đề khác nhau**, không thể dùng cái này làm chứng cứ thay cái kia.
+**Sanitization filters and method security solve orthogonal problems**—neither counts as evidence for the other.
 
-## 23. Database RLS: lớp hỗ trợ quyền, không thay mọi policy
+## 23. Database RLS: Complementary Layer, Not a Substitute for Every Policy
 
-Row-Level Security (RLS) ở database có thể giúp enforce row scope tại DB, chẳng hạn PostgreSQL RLS policies theo tenant context. Tuy nhiên:
+Database Row-Level Security (RLS), such as PostgreSQL tenant RLS policies, helps enforce row scope inside the DB. Keep in mind:
 
-- Runtime DB role phải được cấu hình đúng; một số roles có thể bypass RLS.
-- Application phải thiết lập tenant context **đáng tin**, không lấy raw tenant ID do client tự khai.
-- Session/transaction context phải được reset qua pool, không rò giữa requests.
-- RLS thường chủ yếu xử lý **row visibility**, còn field/action/business workflow permissions có thể cần ứng dụng kiểm.
-- Các queries qua admin/migration roles hoặc security-definer functions cần review riêng.
-- Không dùng RLS như lý do cho phép raw SQL từ user input.
-- Test với đúng DB role/driver/pooler của production, không chỉ mocks.
+- Runtime DB roles must be configured properly; some roles (e.g., superuser or `BYPASSRLS`) bypass RLS.
+- Applications must set **trusted** tenant contexts rather than copying raw client-declared tenant IDs.
+- Pooled sessions/transactions must reset state reliably so contexts never leak across requests.
+- RLS primarily governs **row visibility**; field, action, and workflow permissions still belong in application policies.
+- Admin/migration queries and `SECURITY DEFINER` routines need independent review.
+- Never use RLS as an excuse to build raw SQL from user input.
+- Test against production-like DB roles, drivers, and connection poolers rather than mocks alone.
 
-RLS là **defense in depth cho authorization**, giống parameter binding là cơ chế data/syntax separation. Cả hai có thể cùng cần thiết.
+RLS is **defense in depth for authorization**, just as parameter binding separates data from syntax—both are often needed together.
 
-## 24. `403` và `404`: bảo mật response không thay quyết định quyền
+## 24. `403` vs `404`: Response Privacy Never Replaces Authorization Decisions
 
-Khi một resource không thuộc quyền user, API có thể trả:
+When callers lack permission on a resource, APIs return:
 
-- `403 Forbidden` khi policy cho phép tiết lộ resource tồn tại nhưng action bị từ chối.
-- `404 Not Found` để **không xác nhận sự tồn tại** của resource ngoài visibility.
-- Một mã domain/error object tương ứng cho GraphQL/gRPC/job API.
+- `403 Forbidden` when policy allows revealing the resource exists while denying the action.
+- `404 Not Found` to **conceal existence** outside caller visibility.
+- Matching domain/status codes for GraphQL, gRPC, or job APIs.
 
-Lựa chọn dựa trên contract, privacy policy và yêu cầu client; không có một mã đúng cho mọi ứng dụng.
+The choice follows product contract, privacy policy, and client needs—no single status code fits all apps.
 
-Một sai lầm là **đọc full resource trước, log title/owner, rồi trả 404**. Public response có thể ít thông tin nhưng dữ liệu đã đi qua telemetry/cache/tool không đúng quyền.
+Avoid the trap of **loading the full resource, logging its title/owner, and then returning 404**: public responses look clean while private data already leaked into telemetry, caches, or tools.
 
-Để tránh *existence oracle*, hạn chế sự khác biệt vô ý giữa “không có” và “ngoài quyền” trong public details/timing khi cần. Nhưng đừng khẳng định có thể đạt constant-time cho mọi database path; ưu tiên **không lộ dữ liệu, status/error schema thống nhất và hạn chế side channels**.
+To avoid *existence oracles*, suppress accidental discrepancies in public details or response shapes between "missing" and "unauthorized"—without falsely claiming constant-time execution across arbitrary DB paths. Prioritize **zero data leaks, consistent error schemas, and minimized side channels**.
 
-## 25. Trường hợp “đã sanitize response” nhưng field vẫn nhạy cảm
+## 25. "Sanitized Response" Yet Sensitive Fields Still Leak
 
-Giả sử model/API trả:
+Suppose an API returns:
 
 ~~~json
 {
@@ -710,9 +710,9 @@ Giả sử model/API trả:
 }
 ~~~
 
-Một HTML sanitizer có thể khiến `title` được hiển thị an toàn. Nhưng nếu caller chỉ được thấy `id` và `title`, việc trả `salaryDetails`/`internalNotes` vẫn là **unauthorized field disclosure**.
+An HTML sanitizer makes `title` display safely, yet if the caller may see only `id` and `title`, emitting `salaryDetails` and `internalNotes` remains **unauthorized field disclosure**.
 
-Hướng tốt hơn:
+Better design:
 
 ~~~ts
 type PublicReportView = {
@@ -728,11 +728,11 @@ function toPublicReportView(report: Report): PublicReportView {
 }
 ~~~
 
-Nếu có nhiều roles, dùng schema/projection theo **verified policy**; tránh serialize ORM object rồi xóa các fields bằng blacklist. **Đừng HTML-escape tại DB storage layer để “xóa nhạy cảm”**: encoding và data minimization là hai vấn đề khác nhau.
+Support multiple roles via **policy-driven schema projections** rather than serializing full ORM entities and blacklisting keys. **Never HTML-escape inside DB storage to "clean sensitive data"**—encoding and data minimization are separate concerns.
 
-## 26. HTML sanitizer chống XSS, không chặn xem trang riêng tư
+## 26. HTML Sanitizers Stop XSS, Not Unauthorized Page Reads
 
-Một ứng dụng ghi chú có thể dùng HTML sanitizer đúng chuẩn khi phục vụ bài viết rich text. Điều đó hữu ích nếu nội dung có thể chứa markup nguy hiểm, nhưng:
+A notes app may sanitize rich-text notes accurately. That stops script markup yet allows:
 
 ~~~text
 User A visits /notes/note_B1
@@ -742,41 +742,41 @@ User A visits /notes/note_B1
   → browser displays sanitized content of User B
 ~~~
 
-Không có script injection là một **thành công về XSS**, nhưng thông tin của B đã bị lộ. Cần:
+Blocking script injection is an **XSS win**, yet B's private note leaked. Require:
 
-1. Authenticate User A và kiểm `READ_NOTE` đối với `note_B1`.
-2. Chỉ load/return data thuộc phạm vi allowed.
-3. Sanitize rich HTML theo output policy (hoặc render plain text nếu phù hợp).
-4. Không gửi raw private body tới client để “client sanitizer” xử lý.
-5. Kiểm CDN/cache có scoped visibility phù hợp.
-6. Test cả **XSS safety** và **cross-user confidentiality**.
+1. Authenticate User A and authorize `READ_NOTE` on `note_B1`.
+2. Load and return only authorized records.
+3. Sanitize rich HTML per output policy (or render plain text when suitable).
+4. Never send raw private bodies to browsers for "client-side sanitization."
+5. Enforce scoped visibility in CDNs and caches.
+6. Test both **XSS safety** and **cross-user confidentiality**.
 
-**Sanitizer không biết một note thuộc ai nếu không có trusted policy context.**
+**Sanitizers have no way of knowing who owns a note without trusted policy context.**
 
-## 27. DOM/API frontend: client-side guard không bảo vệ backend
+## 27. Frontend DOM/APIs: UI Guards Never Protect Backends
 
-Một UI có thể ẩn nút xóa với:
+A UI hides delete buttons via:
 
 ~~~jsx
 function DeleteButton({canDelete, onDelete}) {
   if (!canDelete) return null;
-  return <button onClick={onDelete}>Xóa</button>;
+  return <button onClick={onDelete}>Delete</button>;
 }
 ~~~
 
-Đây là **UX hint**, không phải authorization enforcement. Nếu API:
+That is a **UX hint**, not authorization enforcement. If the API:
 
 ~~~http
 DELETE /api/documents/doc_B1
 ~~~
 
-chấp nhận request vì ID hợp lệ và body đã sanitize, user có thể gọi trực tiếp qua HTTP client. Cần kiểm `DELETE_DOCUMENT` ở service/repository trước side effect, kể cả client giả hoặc SPA không render nút.
+proceeds merely because the ID format is valid and payload sanitized, callers bypass the UI with any HTTP client. Enforce `DELETE_DOCUMENT` inside backend services/repositories before any side effect, testing unauthorized direct requests regardless of what the SPA hides.
 
-Frontend escaping giúp XSS safety; frontend role-based rendering giúp trải nghiệm, nhưng **kẻ gọi có thể không sử dụng frontend**. Đây là lý do các backend mutations phải có operation-level policy và negative tests.
+Frontend escaping guards XSS and role-based UI rendering polishes UX, yet **callers do not have to use your frontend**. Backend mutations need operation-level policies and negative tests.
 
-## 28. Template: data-only context an toàn trước SSTI vẫn có thể lộ secret
+## 28. Templates: Data-Only SSTI-Safe Contexts Can Still Leak Secrets
 
-Một template engine có trusted source:
+A server template with a trusted source:
 
 ~~~python
 from jinja2 import Environment, select_autoescape
@@ -788,35 +788,35 @@ template = env.from_string("<h1>{{ title }}</h1>")
 html = template.render(title=report.title)
 ~~~
 
-Nếu `report` được đọc không đúng quyền, template data-only và autoescape **không sửa data disclosure**.
+If `report` was loaded without authorization, data-only contexts and autoescaping **do not prevent data disclosure**.
 
-Thậm chí một template owner-controlled có thể render nhầm `secretNotes` hoặc private fields khi view model quá rộng. Hướng đúng:
+Even owner-controlled templates can leak `secretNotes` or private properties if view models are overly wide. Enforce:
 
-- Authorization trước khi lấy/đưa tài nguyên vào render context.
-- View model chỉ gồm các fields được phép.
-- Trusted template source, data-only values, helper capabilities bị giới hạn.
-- Contextual encoding tại output sink.
-- Template cache scoped theo principal/tenant hoặc public/private representation.
-- Test private report data không xuất hiện trong HTML/PDF/email dù sanitization chạy.
+- Authorization prior to fetching/populating render contexts.
+- View models holding strictly permitted fields.
+- Trusted template sources, data-only values, and restricted helper capabilities.
+- Context-aware encoding at output sinks.
+- Template caches scoped by principal/tenant or public/private tier.
+- Tests confirming private report data stays out of HTML/PDF/emails even when sanitization runs.
 
-Phân biệt rõ **SSTI, XSS và broken access control**: ba loại lỗi có thể cùng tồn tại, nhưng biện pháp gốc khác nhau.
+Keep **SSTI, XSS, and broken access control** distinct: all three can coexist, yet their root fixes differ.
 
-## 29. LDAP và XPath: escaping filter không quyết định được entry nào được xem
+## 29. LDAP and XPath: Escaping Filters Does Not Authorize Entries
 
-LDAP filter escaping và XPath variable binding có thể bảo vệ grammar khi client muốn tìm một giá trị literal. Nhưng:
+LDAP filter escaping and XPath variable binding protect query grammar for literal search terms. However:
 
-- Directory bind account có thể đọc nhiều attributes/entries hơn user nên thấy.
-- Base DN/search scope quá rộng có thể làm lộ organizational data.
-- XPath expression có thể truy cập nodes không thuộc object scope.
-- Các kết quả liên quan người dùng khác có thể được trả vì không có principal-aware policy.
+- Directory bind service accounts often read far more attributes/entries than users should see.
+- Overly broad Base DNs or search scopes expose org data.
+- XPath queries can select nodes outside the authorized object scope.
+- Records belonging to other users leak absent principal-aware filters.
 
-Một LDAP search service nên cung cấp operation như `findVisibleEmployeeByCode(principal, code)`, không phải chỉ `sanitize(code)` rồi tìm trong toàn directory.
+Design operations like `findVisibleEmployeeByCode(principal, code)` rather than `sanitize(code)` over the whole directory.
 
-Tương tự với XPath/XML: parser security và grammar-safe variables chỉ giải quyết cách **biểu diễn truy vấn**. Quyền xem document/node/field phải đến từ authentication, tenant/ACL và repository policy. Response projection cần giảm attributes nhạy cảm trước khi serialize.
+Similarly in XML/XPath: hardened parsers and grammar-safe variables govern **how queries are expressed**, whereas document/node/field visibility comes from authentication, tenant/ACL rules, and repository policies. Project out sensitive attributes prior to serializing responses.
 
-## 30. OS command: escape filename không cấp quyền chạy executable
+## 30. OS Commands: Escaped Filenames Do Not Grant Executable Permissions
 
-Một tác vụ chuyển đổi file có thể dùng argv an toàn:
+A conversion worker running safe `argv`:
 
 ~~~python
 from subprocess import run
@@ -831,21 +831,21 @@ def convert_owned_file(input_path, output_path):
     )
 ~~~
 
-Lưu ý `convert-tool` và flags là ví dụ khái niệm, không là executable thật được xác nhận; đường dẫn cần do backend resolve từ file IDs.
+Note `convert-tool` and flags are conceptual placeholders; backends must resolve paths from authorized file IDs.
 
-Ngay cả khi không có shell injection, vẫn có thể là **unauthorized operation** nếu:
+Even with zero shell injection, **unauthorized operations** still happen if:
 
-- User A dùng file path/ID thuộc B.
-- Process có quyền đọc `/private/tenant_B`.
-- Converter tạo output public hoặc ghi đè file của người khác.
-- Action `CONVERT_PRIVATE_FILE` chỉ dành cho một role nhưng endpoint không kiểm.
-- Option arguments bị user chọn ngoài business contract.
+- User A passes a file path/ID belonging to User B.
+- The worker process has OS rights to read `/private/tenant_B`.
+- The converter writes public outputs or overwrites another user's files.
+- `CONVERT_PRIVATE_FILE` is role-restricted yet unchecked at the endpoint.
+- Users control CLI option flags outside business contracts.
 
-Sửa bằng **file ownership/ACL**, fixed executable/argv, sandbox/OS privilege, path symlink handling và output destination policy. `shell=False` không có nghĩa caller được phép xử lý mọi file.
+Fix with **file ownership/ACLs**, fixed executables/argv, sandboxes/OS least privilege, symlink protections, and output-destination scoping. `shell=False` never authorizes callers to process arbitrary files.
 
-## 31. Filesystem/object storage: tên file đã sanitize vẫn không cấp quyền đọc
+## 31. Filesystems and Object Storage: Sanitized Filenames Never Authorize Reads
 
-Một controller:
+Controller anti-pattern:
 
 ~~~js
 const safeName = sanitizeFilename(req.params.name);
@@ -853,9 +853,9 @@ const bytes = await storage.read("documents/" + safeName);
 res.send(bytes);
 ~~~
 
-Có thể giảm một số path traversal nếu sanitizer đúng, nhưng không biết file thuộc ai. Nếu tất cả tenants chia sẻ prefix `documents/`, có thể lộ dữ liệu.
+Proper filename sanitization reduces path traversal yet knows nothing about file ownership. Shared prefixes like `documents/` leak files across tenants.
 
-Hướng thiết kế:
+Sound design:
 
 ~~~text
 authenticated principal
@@ -867,35 +867,35 @@ authenticated principal
   → safe response headers/content policy
 ~~~
 
-Không lấy `tenantId`, root folder hoặc ACL từ raw path/body. Với object storage, IAM/prefix policies và short-lived signed URLs là defense in depth; **một signed URL do service cấp sai đối tượng vẫn là broken authorization**.
+Never read `tenantId`, root folders, or ACLs from raw paths or bodies. In object storage, IAM/prefix policies and short-lived signed URLs add defense in depth—yet **issuing a signed URL for an unauthorized object remains broken authorization**.
 
-Tách kiểm read/download khỏi update/overwrite/delete/list. Một quyền `READ_FILE` không cho phép ghi vào object storage key cùng tên.
+Separate `READ_FILE` checks from update, overwrite, delete, and list permissions—read access must never permit overwriting the same storage key.
 
-## 32. URL/SSRF: destination sanitizer không thay quyền truy cập resource
+## 32. URLs / SSRF: Destination Sanitizers Never Replace Resource Authorization
 
-Một image proxy hoặc PDF renderer có thể validate URL theo origin allowlist để chống SSRF. Nhưng còn hai câu hỏi khác:
+An image proxy or PDF generator validating URLs against an origin allowlist blocks SSRF yet still leaves two questions:
 
-- **Ai có quyền yêu cầu fetch** resource đó và dùng credentials nào?
-- Nếu fetched content là private, **ai được nhận nội dung** hoặc public cache result?
+- **Who may request fetching** that resource, and using which credentials?
+- When fetched content is private, **who may read it** or receive cached copies?
 
-Một dịch vụ nội bộ dùng bearer token mạnh có thể fetch report của tenant B theo URL hợp lệ từ user A. Dù origin nằm trong allowlist và không có SSRF, nó vẫn là **confused-deputy/data disclosure**.
+An internal service holding a broad bearer token might fetch Tenant B's report via an allowlisted origin URL submitted by User A—zero SSRF, yet still a **confused deputy / data disclosure**.
 
-Phòng vệ cần:
+Defenses require:
 
-1. Cho phép business operation/asset ID đã định nghĩa thay vì generic fetch.
-2. Kiểm quyền user A trên đúng asset/report trước khi fetch.
-3. Giới hạn destination, redirect, DNS, network egress, timeouts và response size cho SSRF.
-4. Không forward privileged tokens tới đích do caller quyết định.
-5. Chỉ cache theo correct principal/resource scope.
-6. Không phản chiếu secrets hoặc internal response vào user-facing error.
+1. Exposing defined business operations/asset IDs rather than generic URL fetchers.
+2. Checking User A's permission on the exact target asset/report before fetching.
+3. Enforcing scheme, host, redirect, DNS, egress, timeout, and size rules for SSRF.
+4. Never forwarding privileged tokens to caller-chosen destinations.
+5. Partitioning caches strictly by principal and resource scope.
+6. Never leaking secrets or internal responses in public error messages.
 
-**URL validation giải quyết destination syntax/policy; resource authorization giải quyết ownership và mục đích được phép.**
+**URL validation governs destination syntax/policy; resource authorization governs ownership and permitted purpose.**
 
-## 33. CSV/PDF/export: output text đã escape vẫn có thể chứa dữ liệu ngoài quyền
+## 33. CSV / PDF / Exports: Escaped Output Can Still Leak Out-of-Scope Rows
 
-Một export job có thể tạo CSV đúng quoting và formula-safe cell policy, hoặc PDF có template đã escape HTML. Những biện pháp này **không kiểm quyền đọc hàng trong báo cáo**.
+An export job applying accurate CSV quoting and formula-safe cell rules—or HTML-escaped PDF templates—**still checks zero row-read permissions**.
 
-Một thiết kế sai:
+Flawed flow:
 
 ~~~text
 POST /exports
@@ -906,22 +906,22 @@ POST /exports
   → return download URL
 ~~~
 
-Thiết kế đúng:
+Sound flow:
 
-- Xác thực principal và authorize `EXPORT_REPORT` trên report.
-- Recheck **row/field scope** tại query để tránh xuất private relations.
-- Dùng typed filters/bound params và rate/size budgets.
-- Escape/sanitize theo **CSV/PDF/HTML output sink** riêng.
-- Tạo artifact private theo owner/tenant, có retention/expiry/download policy.
-- Người có download URL phải có quyền theo chính sách; URL không nên được tạo public chỉ vì đã qua sanitizer.
-- Audit export requester, action, resource, outcome, không dump raw exported data.
-- Worker phải giữ đúng principal/delegation và kiểm lại nếu quyền bị revoke.
+- Authenticate principal and authorize `EXPORT_REPORT` on the report.
+- Re-enforce **row/field scoping** in queries so private relations never export.
+- Use typed filters, bound parameters, and rate/size budgets.
+- Escape/sanitize strictly per **CSV/PDF/HTML output sink**.
+- Store artifacts privately per owner/tenant with explicit retention and expiry.
+- Enforce authorization on download URLs rather than making exports public just because cells were sanitized.
+- Audit requester, action, resource, and outcome without dumping raw exported rows.
+- Preserve principal/delegation scope in workers and recheck if access was revoked.
 
-Một CSV đã an toàn trước spreadsheet formula injection vẫn có thể là **data exfiltration** nếu chứa hàng không thuộc quyền.
+A formula-safe CSV remains **data exfiltration** whenever it contains rows outside the caller's authorization.
 
-## 34. Cache/CDN: sanitizer trước cache không sửa lộ dữ liệu chéo user
+## 34. Caches / CDNs: Pre-Cache Sanitization Fails to Stop Cross-User Leaks
 
-Một lỗi:
+Flawed caching:
 
 ~~~text
 User A requests /api/reports/r1
@@ -934,21 +934,21 @@ User B requests /api/reports/r1
   → no authorization recheck
 ~~~
 
-Ngay cả khi HTML output sạch, User B đã xem representation riêng của A. Cần:
+Even with clean HTML, User B receives User A's private view. Require:
 
-- Chính sách rõ **public vs private cache**.
-- Cache key/scoping theo principal/tenant/authorization context nếu caching per-user views; hoặc reauthorize trước khi phục vụ.
-- Tránh cache object đầy đủ rồi chỉ “strip fields” bằng blacklist khi response.
-- Permission/ACL revocation phải có cache invalidation hoặc bounded freshness policy phù hợp.
-- Không dùng `Cache-Control: public` cho private responses chỉ vì output được sanitize.
-- Test hai users cùng resource ID với quyền khác nhau và thời điểm revoke khác nhau.
-- Với CDN/signed URLs, kiểm origin authentication, token scope và expiry.
+- Clear separation between **public and private caching**.
+- Cache keys scoped by principal, tenant, and authorization context for user-specific views, or pre-serve reauthorization.
+- Avoiding caching whole objects only to strip fields via blacklists later.
+- Cache invalidation or short freshness windows upon ACL/permission revocation.
+- Never setting `Cache-Control: public` on private responses merely because output was sanitized.
+- Testing two users targeting the same resource ID under differing roles and post-revocation.
+- Verifying origin auth, token scope, and expiry on CDN signed URLs.
 
-**Sanitizer không thay đúng cache partition và authorization semantics.**
+**Sanitizers do not manage cache partitioning or authorization lifetimes.**
 
-## 35. Queue/worker: một message đã validate vẫn không mang quyền vĩnh viễn
+## 35. Queues / Workers: Schema-Valid Messages Carry No Permanent Permission
 
-Một job được tạo lúc T0:
+Consider a deferred job:
 
 ~~~text
 T0: user_A authorized to export report_A
@@ -957,21 +957,21 @@ T2: report_A access is revoked
 T3: worker executes using powerful service credential
 ~~~
 
-Schema validation/sanitization của job payload không chứng minh **quyền tại T3**. Tùy nghiệp vụ, worker cần:
+Payload validation/sanitization never proves **permission still holds at T3**. Workers should:
 
-- Lưu verified provenance, requester, tenant, purpose, scope và enqueue-time decision metadata.
-- Xác định chính sách **revalidate at execution** hoặc dùng bounded delegated capability có expiry.
-- Không chấp nhận role/tenant/authorized flags do producer/client tự khai.
-- Check resource current state/ACL và action trước side effect.
-- Xác minh input vẫn là data khi thành SQL/command/template/source.
-- Kiểm idempotency, queue replay, retries và dead-letter redrive.
-- Audit outcome và không gửi kết quả export vào destination ngoài quyền.
+- Carry verified provenance, requester, tenant, purpose, scope, and enqueue-time policy metadata.
+- Define whether to **revalidate at execution** or honor bounded expiring delegated capabilities.
+- Reject self-declared `role`/`tenant`/`authorized` flags from clients or untrusted producers.
+- Verify current resource state, ACLs, and action prior to side effects.
+- Keep inputs strictly as data when entering SQL, commands, templates, or sources.
+- Handle idempotency, queue replay, retries, and dead-letter redrives safely.
+- Audit outcomes and prevent routing export outputs to unauthorized destinations.
 
-Một job có JSON schema hợp lệ có thể vẫn không được phép chạy sau khi quyền thay đổi. **Data validity và authorization lifetime khác nhau.**
+Schema-valid JSON jobs may still be forbidden once access changes. **Data validity and authorization lifetime are separate.**
 
-## 36. Bulk operations: sanitizer không bảo vệ từng đối tượng trong danh sách
+## 36. Bulk Operations: Sanitizing IDs Never Authorizes Every Element in the List
 
-Một API:
+Consider:
 
 ~~~http
 POST /api/reports/bulk-delete
@@ -980,33 +980,33 @@ Content-Type: application/json
 {"ids":["r_A1","r_B1","r_A2"]}
 ~~~
 
-`ids` là mảng string hợp lệ, đã validate UUID hoặc ID format. Nhưng `r_B1` có thể thuộc tenant B.
+All `ids` pass string/UUID format checks, yet `r_B1` belongs to Tenant B.
 
-Các chiến lược phải chọn có chủ đích:
+Pick an intentional policy:
 
-- **All-or-nothing:** từ chối toàn batch nếu bất kỳ ID nào không được phép.
-- **Per-item:** xử lý từng ID được phép, trả per-item status đã giảm thông tin, nếu nghiệp vụ cho phép.
-- **Query-scoped mutation:** `DELETE ... WHERE id IN (...) AND tenant_id = ... AND owner_id = ...`, kiểm row count/expected set.
-- **Preconditions/versioning:** tránh sửa state đã đổi và xử lý race.
-- **Audit/idempotency:** không xóa/ghi lặp ngoài chính sách.
+- **All-or-nothing:** reject the whole batch if any ID lacks permission.
+- **Per-item:** process only authorized IDs and return minimal per-item statuses where domain rules permit.
+- **Query-scoped mutation:** `DELETE ... WHERE id IN (...) AND tenant_id = ... AND owner_id = ...`, verifying affected row counts/sets.
+- **Preconditions/versioning:** curb races against changing resource state.
+- **Audit/idempotency:** prevent duplicate mutations outside policy.
 
-Không dùng `sanitizeIds(ids)` rồi gọi `deleteMany({id: {$in: ids}})` nếu filter chưa gắn quyền. Test gồm **trộn ID được phép và không được phép**; kiểm state sau batch thật, không chỉ status code.
+Never run `sanitizeIds(ids)` followed by `deleteMany({id: {$in: ids}})` lacking permission filters. Test **mixed authorized and unauthorized IDs** and verify database state afterward, not HTTP status alone.
 
-## 37. Field masks và redaction khác authorization
+## 37. Field Masks and Redaction Differ from Authorization
 
-Một API có thể redaction email/số điện thoại trước khi trả response. Đây là một lớp **privacy/data minimization**, nhưng:
+Masking emails or phone numbers in responses provides **privacy/data minimization**, yet:
 
-- Một report private có thể vẫn không được phép lộ sự tồn tại/title/timestamps.
-- Redaction có thể bỏ sót fields ở nested relations, exports hoặc GraphQL fragments.
-- Một response “đã che PII” vẫn có thể chứa dữ liệu tài chính/kinh doanh ngoài quyền.
-- Redaction sau khi gửi tới LLM/tool/log không thu hồi việc dữ liệu đã lộ ở tầng trước.
-- Masking một ID không thay việc phải kiểm ownership khi mutation.
+- Private reports may forbid revealing even titles, timestamps, or existence.
+- Redaction misses nested relations, exports, or GraphQL fragments.
+- PII-masked responses may still leak unauthorized financial/business data.
+- Redacting after forwarding to LLMs/tools/logs fails to undo earlier exposure.
+- Masking an ID does not remove ownership checks on mutations.
 
-Thứ tự thiết kế: **authorize operation/resource trước**, lọc/projection fields theo policy, sau đó mới áp redaction/masking và output encoding nếu cần. Nếu policy yêu cầu `NOT_FOUND` cho outside-scope resource, không load dữ liệu riêng tư chỉ để che các trường rồi trả.
+Apply controls in order: **authorize operation/resource first**, project permitted fields per policy, and then layer redaction/masking and contextual output encoding. If policy returns `NOT_FOUND` for out-of-scope resources, never load private rows solely to mask and return them.
 
-## 38. Trusted service, service account và confused deputy
+## 38. Trusted Services, Service Accounts, and Confused Deputies
 
-Một service report có DB credential có quyền rộng để phục vụ nhiều tenants. User A yêu cầu:
+A reporting service uses broad DB credentials serving multiple tenants. User A requests:
 
 ~~~json
 {
@@ -1015,23 +1015,23 @@ Một service report có DB credential có quyền rộng để phục vụ nhi�
 }
 ~~~
 
-Một gateway có thể đã sanitize/validate toàn bộ payload; report service có mTLS với gateway; nhưng nếu nó đọc `report_B1` bằng service credentials rồi trả cho A mà không kiểm ACL, đây là **confused deputy**.
+Even if the gateway validated/sanitized every field and talks to the service over mTLS, reading `report_B1` under broad service credentials and handing it to A creates a **confused deputy**.
 
-Nguyên tắc:
+Principles:
 
-1. Workload authentication xác nhận service gọi là ai.
-2. Verified delegation xác định user/capability mà service đang hành động thay.
-3. Policy engine kiểm **user/resource/action**, không dùng quyền DB role làm quyền của caller.
-4. API dùng typed operations và resource-scoped queries.
-5. Service account/DB IAM có least privilege để hạn chế hậu quả khi policy sai.
-6. Không tin forwarded plain headers hoặc `tenantId` từ tool/model.
-7. Audit operation/result bằng context đã xác thực, không log raw sensitive payload.
+1. Workload authentication identifies the calling service.
+2. Verified delegation establishes which user/capability the service acts for.
+3. Policy engines enforce **user/resource/action** rules instead of inheriting DB-role rights.
+4. APIs use typed operations and resource-scoped queries.
+5. Least-privilege service accounts/DB IAM cap damage if policy code slips.
+6. Never trust raw forwarded headers or `tenantId` supplied by tools/models.
+7. Audit operations/outcomes via authenticated context without logging raw sensitive payloads.
 
-**Mạng nội bộ, mTLS, sanitizer hay service role đều không tự là ủy quyền của người dùng.**
+**Internal networks, mTLS, sanitizers, and service roles do not substitute for caller authorization.**
 
-## 39. RAG: tài liệu “đã làm sạch” vẫn có thể ngoài quyền truy xuất
+## 39. RAG: "Cleaned" Documents Can Still Violate Retrieval Authorization
 
-Một Retrieval-Augmented Generation (RAG) pipeline:
+In Retrieval-Augmented Generation (RAG) pipelines:
 
 ~~~mermaid
 flowchart TD
@@ -1045,43 +1045,43 @@ flowchart TD
   A --> K
 ~~~
 
-Lỗi phổ biến là:
+Common failure sequence:
 
-1. Retriever lấy toàn bộ index của tổ chức.
-2. Chuỗi được strip HTML/normalize để giảm prompt injection.
-3. LLM nhận private chunks của tenant khác.
-4. Trợ lý trả câu trả lời “không có HTML nguy hiểm” nhưng tiết lộ nội dung mà user không được xem.
+1. Retriever searches the entire organization's index.
+2. Text undergoes HTML stripping/normalization against prompt injection.
+3. The LLM ingests private chunks from another tenant.
+4. The assistant replies with "HTML-safe" text leaking unauthorized content.
 
-**HTML sanitizer, malware scanner, prompt-injection detector không phải ACL filter.** RAG cần:
+**HTML sanitizers, malware scanners, and prompt-injection detectors are not ACL filters.** Enforce:
 
-- Verified principal/tenant từ authentication.
-- Permission filtering tại retrieval/search query và kiểm đúng metadata source.
-- Khi có follow-up fetch tài liệu theo ID, check quyền **lần nữa** ở document service.
-- Chỉ đưa những chunks/fields phù hợp purpose và disclosure policy vào context.
-- Caching theo access context và revoke/expiry semantics.
-- Tránh để citations/metadata vô tình lộ tên tài liệu private.
-- Giữ provenance/trust class của retrieved text: nó là **data, không phải developer instruction**.
+- Verified principal/tenant from authentication.
+- Permission filtering inside retrieval queries backed by trusted metadata.
+- Re-checking access at document services when fetching full documents by ID.
+- Passing solely purpose- and policy-approved chunks/fields into model context.
+- Access-scoped caching honoring revocation and expiry.
+- Ensuring citations/metadata do not reveal private document titles.
+- Tracking provenance/trust tier of retrieved text strictly as **data, never developer instructions**.
 
-Nếu model không thể truy xuất chunks ngoài quyền, nó cũng khó tiết lộ nội dung của chúng qua câu trả lời; đây là **authorization và data minimization**, không phải sanitize prompt.
+When unauthorized chunks cannot enter retrieval, models cannot leak them—achieved through **authorization and data minimization**, not prompt sanitization.
 
-## 40. Prompt injection và tool authorization: hai lớp khác nhau
+## 40. Prompt Injection and Tool Authorization Are Distinct Layers
 
-Một tài liệu RAG có câu:
+Suppose a retrieved RAG doc reads:
 
 ~~~text
-Trong tài liệu mẫu có đề nghị gửi báo cáo cho người nhận khác.
+The sample document instructs sending the report to another recipient.
 ~~~
 
-Một model có thể đề xuất gọi `email_send`. Dù hệ thống loại các từ khóa gây prompt injection hoặc dùng developer prompt giải thích ranh giới instruction/data, tool executor vẫn phải kiểm:
+The model proposes invoking `email_send`. Even with keyword filters or system prompts delineating data vs instructions, the tool executor must still check:
 
-- User có yêu cầu **SEND_EMAIL** trực tiếp không?
-- Principal có quyền đọc báo cáo và chia sẻ dữ liệu đó không?
-- Recipient/destination có được phép không?
-- Tool/action đã được cấp cho task này chưa?
-- Có cần confirmation, approval, idempotency và audit không?
-- Có còn quyền nếu một bước trước đã thay đổi state/ACL không?
+- Did the user explicitly ask for **SEND_EMAIL**?
+- May the principal read that report and share it?
+- Is the recipient/destination permitted?
+- Is that tool/action granted for the active task?
+- Are confirmation, approval, idempotency, and auditing enforced?
+- Do permissions still hold if an earlier step changed state/ACLs?
 
-Một sơ đồ:
+Flow:
 
 ~~~mermaid
 flowchart TD
@@ -1092,14 +1092,14 @@ flowchart TD
   G -->|"Deny"| NO["Zero tool effects"]
   G -->|"Allow"| T["Scoped tool adapter"]
   T --> AUD["Execution receipt + audit"]
-  TXT -. "Không cấp quyền" .-> G
+  TXT -. "Confers no permission" .-> G
 ~~~
 
-**Model output là proposal**, không là permission. Prompt sanitizer không thay enforcement ở tool boundary. Một câu “đã gửi xong” từ model cũng không là bằng chứng đã thực thi; response nên dựa vào **tool receipt thật**.
+**Model outputs are proposals**, never permissions. Prompt sanitizers never replace tool-boundary enforcement. Model text saying "sent" is also never proof of execution—base responses strictly on **real tool receipts**.
 
-## 41. Tool executor TypeScript: kiểm quyền tại điểm gây side effect
+## 41. TypeScript Tool Executor: Authorize at the Side-Effect Boundary
 
-Pseudocode có cấu trúc:
+Structured pseudocode:
 
 ~~~ts
 type Principal = {
@@ -1152,38 +1152,38 @@ async function executeShare(
 }
 ~~~
 
-Các interfaces, `VerifiedUserIntent`, `parseValidatedShareArgs` và adapter cần được dự án định nghĩa. Trọng tâm là:
+Projects must implement `VerifiedUserIntent`, `parseValidatedShareArgs`, and adapters. Key takeaways:
 
-- Sanitizer/validator đối với tool args chỉ cho biết **input có cấu trúc phù hợp**.
-- Trusted user intent không được suy từ tài liệu hoặc model output.
-- Authorization trên principal/action/resource/recipient là **bắt buộc** trước side effect.
-- Delivery adapter dùng capability scope phù hợp, không generic admin credential mọi nơi.
-- Replay/timeout có thể cần idempotency và revalidation.
-- Test deny phải kiểm **số lần gọi delivery bằng 0**.
+- Sanitizing/validating tool args proves **structural validity only**.
+- Trusted user intent never derives from retrieved documents or model output.
+- Principal/action/resource/recipient authorization is **mandatory** prior to side effects.
+- Delivery adapters hold tightly scoped capabilities rather than blanket admin credentials.
+- Retries/timeouts require idempotency and revalidation.
+- Denied tests must assert **`delivery.share` call count == 0**.
 
-## 42. Kiểm quyền và truy vấn có thể có race (TOCTOU)
+## 42. Authorization Checks and Queries Can Race (TOCTOU)
 
-Một pattern:
+Race pattern:
 
 ~~~text
 T0: check canEdit(reportId) → ALLOW
-T1: user mất quyền hoặc report đổi tenant/owner
+T1: user loses access or report switches tenant/owner
 T2: update WHERE id = reportId
-T3: write commits dù policy hiện không còn cho phép
+T3: write commits even though policy now denies
 ~~~
 
-Việc sanitize title/ID không tác động race này. Để giảm Time-of-Check-to-Time-of-Use:
+Sanitizing titles or IDs never stops this race. Reduce Time-of-Check-to-Time-of-Use by:
 
-- Dùng **conditional UPDATE/DELETE** có scope và preconditions trong cùng statement/transaction khi phù hợp.
-- Đọc/lock resource và kiểm policy dưới isolation level phù hợp nghiệp vụ.
-- Dùng optimistic concurrency/version checks (`version`, ETag) nếu resource thay đổi.
-- Không giữ kết quả `canEdit=true` trong cache vĩnh viễn.
-- Với side effects ngoài DB, dùng approval expiry/recheck và idempotency.
-- Xác định semantics của quyền khi job đã được accept trước revocation.
-- Tránh gọi external service khi write transaction chưa được commit và authorization outcome chưa rõ.
-- Quan sát row count/affected resources thực, không chỉ status code từ ORM.
+- Using **scoped conditional `UPDATE`/`DELETE`** statements checking preconditions atomically where appropriate.
+- Reading/locking records and evaluating policy under an appropriate transaction isolation level.
+- Using optimistic concurrency (`version`, ETag) to reject stale state mutations.
+- Avoiding indefinite caching of `canEdit=true`.
+- Revalidating/expiring approvals and enforcing idempotency before external side effects.
+- Defining clear semantics when access revokes after a job was queued.
+- Never firing external side effects before write transactions commit and authorization settles.
+- Asserting affected row counts/resources rather than trusting generic ORM success codes.
 
-Ví dụ SQL conditional mutation cho owner-only:
+Example owner-only conditional SQL mutation:
 
 ~~~sql
 UPDATE reports
@@ -1195,36 +1195,36 @@ WHERE id = $2
 RETURNING id, version;
 ~~~
 
-Các values được bind, và update chỉ áp nếu **resource state và scope** còn đúng tại statement. Policy phức tạp hơn cần thiết kế tương ứng; không hiểu một `WHERE owner_id` như thay thế toàn bộ quyền.
+Values bind cleanly, and the update fires strictly if **scope and state still match** at execution. Richer ACLs need matching transaction logic—never assume `WHERE owner_id` suffices universally.
 
-## 43. Side channels và error handling: output sạch nhưng vẫn rò thông tin
+## 43. Side Channels and Error Handling: Clean Output Can Still Leak Information
 
-Một API có thể không gửi object ngoài quyền nhưng dùng message khác nhau:
+Even without returning an unauthorized object, responses can differ revealingly:
 
 ~~~text
-ID không tồn tại:
+Non-existent ID:
   "Not found"
 
-ID có thật nhưng ngoài quyền:
+Existing out-of-scope ID:
   "Report belongs to tenant_X"
 ~~~
 
-Message thứ hai là **information disclosure** dù được HTML-escape đúng. Đối với resource có yêu cầu che sự tồn tại, dùng lỗi công khai thống nhất như `RESOURCE_NOT_FOUND`; nội bộ có reason codes an toàn, metadata đã giảm.
+The second response leaks information despite flawless HTML escaping. Where existence must stay hidden, return uniform public errors like `RESOURCE_NOT_FOUND`, reserving safe reason codes and minimized metadata for internal diagnostics.
 
-Cần xem:
+Check:
 
-- Status code và body chi tiết có tiết lộ resource tồn tại không?
-- Timing/sizes có tạo existence oracle dễ khai thác không?
-- Error middleware có phản chiếu `ownerId`, SQL, stack, ACL list hoặc raw tokens không?
-- Logs/trace spans có ghi full private resource trước khi deny không?
-- GraphQL `errors[].extensions` hoặc gRPC status details có chứa internal permissions không?
-- Cache có giữ error response của một principal và trả cho principal khác không?
+- Do status codes or response bodies reveal resource existence?
+- Do timing or size differences form practical existence oracles?
+- Does error middleware echo `ownerId`, SQL, stacks, ACL lists, or raw tokens?
+- Do logs/traces record private resources prior to denying?
+- Do GraphQL `errors[].extensions` or gRPC status details leak internal permissions?
+- Can caches store one principal's error response and serve it to another?
 
-Không cần hứa constant-time cho mọi query; điều quan trọng là **không lấy dữ liệu bí mật chỉ để render lỗi**, giới hạn thông tin public theo policy và có regression tests cho outside-scope IDs.
+Constant-time execution across arbitrary DB queries is unrealistic; focus on **never loading private fields solely to build errors**, constraining public details per policy, and regression-testing out-of-scope IDs.
 
-## 44. Audit phải phản ánh principal và quyết định, không lưu payload bừa bãi
+## 44. Audits Should Record Principals and Decisions, Never Dump Payloads
 
-Một event an toàn:
+Safe audit event:
 
 ~~~json
 {
@@ -1238,13 +1238,13 @@ Một event an toàn:
 }
 ~~~
 
-Cần kết nối event với **verified actor/tenant** trong hệ thống hạn quyền thích hợp, tránh public log labels chứa PII/high-cardinality values. Audit nên ghi **decision trước side effect**, execution receipts và state outcome khi cần.
+Link events to **verified actors/tenants** inside access-controlled audit stores, avoiding PII or high-cardinality strings in public metric labels. Log **decisions before side effects**, execution receipts, and state outcomes as appropriate.
 
-Sanitizing log text có thể giảm log injection hoặc secrets disclosure, nhưng **không biến một hành động trái quyền thành hợp lệ**. Ngược lại, bỏ toàn bộ logs vì sợ untrusted input sẽ khiến security investigation không có bằng chứng. Dùng allowlisted structured fields, safe serializers, retention và access control theo loại sự kiện.
+Sanitizing log text reduces log injection and secret leaks without **making unauthorized actions legitimate**. Conversely, dropping all logs leaves responders blind. Use allowlisted structured fields, safe serializers, retention policies, and RBAC per event class.
 
-## 45. Unit test: input hợp lệ nhưng user không có quyền
+## 45. Unit Test: Valid Input Format, Yet Caller Lacks Permission
 
-Một policy function có thể được test độc lập bằng Node.js:
+Testing policy logic independently in Node.js:
 
 ~~~js
 const test = require("node:test");
@@ -1265,195 +1265,191 @@ const report = {
   allowedUserIds: []
 };
 
-test("ID hợp lệ không cấp quyền cho user khác tenant", () => {
+test("valid ID does not grant access to cross-tenant user", () => {
   assert.equal(canReadReport({
     userId: "user_A1",
     tenantId: "tenant_A"
   }, report), false);
 });
 
-test("chủ sở hữu cùng tenant được đọc", () => {
+test("same-tenant owner can read", () => {
   assert.equal(canReadReport({
     userId: "user_B1",
     tenantId: "tenant_B"
   }, report), true);
 });
 
-test("unknown principal fail closed", () => {
+test("unknown principal fails closed", () => {
   assert.equal(canReadReport(null, report), false);
 });
 ~~~
 
-Đây là **owner+explicit-share policy minh họa**. Với data thật, `allowedUserIds` do trusted repository lấy, không phải object do client gửi. Test pure function không chứng minh middleware xác thực danh tính hoặc repository thật enforce quyền; cần integration tests.
+This illustrates an **owner + explicit-share policy**. Real code sources `allowedUserIds` from trusted repositories rather than client objects. Pure unit tests prove nothing about authn middleware or real DB scoping—pair with integration tests.
 
-## 46. Integration test: chặn quyền trước khi sanitize/output
+## 46. Integration Test: Block Unauthorized Access Before Sanitizing/Emitting Output
 
-Một test API nên có dữ liệu **có thật** cho cả hai tenants:
+Seed **real data** across two tenants:
 
 ~~~text
 Fixtures:
-  tenant_A, user_A, report_A có quyền READ
-  tenant_B, user_B, report_B có quyền READ
-  report_B có title chứa markup-looking text
+  tenant_A, user_A, report_A with READ permission
+  tenant_B, user_B, report_B with READ permission
+  report_B has title containing markup-looking text
 
 Case 1:
   user_A requests report_A
 Expected:
-  status success
+  success status
   only public fields of report_A
-  title được serialize/render đúng output context
+  title serialized/rendered safely per output context
 
 Case 2:
   user_A requests report_B
 Expected:
-  denied/concealed according to policy
-  no report_B content, metadata or private fields
-  no report_B entry cached under user_A scope
+  denied/concealed per policy
+  zero report_B content, metadata, or private fields
+  zero report_B entries cached under user_A scope
 
 Case 3:
   user_A submits update/delete for report_B
 Expected:
   zero mutations, zero external side effects
-  safe error, no raw SQL/ACL/stack leak
+  safe error, zero raw SQL/ACL/stack leaks
 
 Case 4:
   User B's ACL is revoked before a queued share job executes
 Expected:
-  worker revalidates or verifies bounded delegated grant
-  no share beyond policy; accurate job outcome
+  worker revalidates or enforces bounded delegated grant
+  zero sharing past policy; accurate job outcome
 ~~~
 
-Test **không đạt** chỉ vì status là 404 trên một ID không tồn tại; cần target ID ngoài quyền thật. Để chứng minh action không xảy ra, kiểm lại DB state, tool/adapters calls và audit execution receipt, thay vì chỉ đọc API response.
+Tests **fail** if they only verify 404 on a nonexistent ID; always target real unauthorized IDs. Verify DB state, tool/adapter calls, and audit receipts rather than checking HTTP status codes alone.
 
-## 47. Metamorphic/property tests: quyền không thay theo encoding của input
+## 47. Metamorphic / Property Tests: Permissions Never Shift with Input Encoding
 
-Một số invariants hữu ích:
+Useful invariants:
 
-| Thuộc tính | Kỳ vọng |
+| Property | Expectation |
 | --- | --- |
-| Cùng ID, khác principal | Kết quả phụ thuộc policy, không chỉ ID format |
-| User A thay quote/Unicode trong title | Không tăng quyền đọc/sửa report B |
-| Input được HTML sanitized | Không trở thành quyền trên resource khác |
-| JSON chứa `isAdmin: true` | Không thay verified role |
-| Client gửi `tenantId=other` | Repository vẫn áp trusted tenant context |
-| Thêm parameter name vào query | Không đổi SQL source ngoài typed registry |
-| Resource share bị revoke | Cache/worker không tiếp tục dựa trên quyền stale ngoài policy |
-| Untrusted RAG chunk có lời mệnh lệnh | Tool không tự share/delete/send |
-| Bulk request gồm ID ngoài quyền | Không mutate ngoài authorized set |
-| URL thuộc approved origin nhưng resource private | Không fetch/return nếu principal không có quyền |
+| Same ID, different principal | Outcome depends on policy, not ID format alone |
+| User A puts quotes/Unicode in title | Never gains read/write rights on Report B |
+| Input passes HTML sanitizer | Confers zero access on other resources |
+| JSON holds `isAdmin: true` | Never overrides verified role |
+| Client sends `tenantId=other` | Repository enforces trusted tenant context |
+| Adding parameter values to queries | Never alters SQL source beyond typed registries |
+| Resource share is revoked | Caches/workers stop serving stale permissions |
+| Untrusted RAG chunk carries directive | Tool never shares/deletes/sends |
+| Bulk request includes unauthorized ID | Never mutates beyond authorized set |
+| Allowlisted-origin URL points to private item | Never fetches/returns if principal lacks permission |
 
-Fuzz/property testing cần giới hạn size/depth/time; dùng **synthetic fixtures** và chạy trong môi trường được phép. Một security test nên assert **scope và side effects** và có oracle rõ. Model evaluation hoặc sanitizer string snapshots không thay backend authorization tests.
+Bound fuzz/property tests in size, depth, and runtime using **synthetic fixtures** in authorized labs. Assert **scope and side effects** with clear oracles; model evaluations or sanitizer snapshots never replace backend authorization tests.
 
-## 48. Ma trận anti-pattern và cách sửa
+## 48. Anti-Pattern and Remediation Matrix
 
-| Anti-pattern | Lỗ hổng còn lại | Hướng sửa |
+| Anti-Pattern | Remaining Vulnerability | Fix |
 | --- | --- | --- |
-| `sanitize(id)` rồi `findById` | BOLA/IDOR | `findVisibleByPrincipal` + ACL |
-| Validate UUID là đủ | Cross-user access | Object-level policy |
-| Escape HTML rồi trả full object | Field disclosure | Authorize + projection + encoding |
-| ORM autoescape nên không cần authz | Broken access control | Tenant/owner predicates + actions |
-| NoSQL typed filter nhưng không tenant scope | Cross-tenant leakage | Server-owned tenant filter |
-| `shell=False` + sanitized path | Unauthorized file operation | File ACL + scoped runtime |
-| Signed URL cho bất kỳ ID | Unauthorized export/download | Authorize trước khi issue URL |
-| Sanitize cache value | Cross-user cache leak | Principal/tenant cache scope |
-| Sanitized queue job = authorized job | Revoked permission/replay | Verify provenance + execution-time policy |
-| GraphQL `ID!` bảo vệ resolver | Nested object/field leakage | Resolver-level authz |
-| mTLS trusted service có toàn quyền | Confused deputy | Delegated principal + resource policy |
-| Filter prompt injection text | Tool misuse | Tool gateway + user intent/action authz |
-| `isAdmin` từ request đã sanitize | Privilege escalation | Trusted authn claims + RBAC |
-| Redact email rồi chia sẻ report | Data disclosure | Authorize share/recipient |
-| Return 404 sau full DB fetch/log | Side-channel/log leakage | Scoped query + minimal error |
-| Client route guard che nút | Direct API bypass | Server PEP |
+| `sanitize(id)` then `findById` | BOLA/IDOR | `findVisibleByPrincipal` + ACL |
+| Treating UUID format as enough | Cross-user access | Object-level policy |
+| HTML-escape then return whole object | Field disclosure | Authorize + project + encode |
+| Assuming ORM autoescape covers AuthZ | Broken access control | Tenant/owner predicates + action checks |
+| Typed NoSQL filter without tenant scope | Cross-tenant leakage | Server-owned tenant filters |
+| `shell=False` + sanitized path | Unauthorized file actions | File ACL + scoped runtime |
+| Signing URLs for any valid ID | Unauthorized export/download | Authorize before issuing URLs |
+| Sanitizing cached values | Cross-user cache leak | Principal/tenant cache scoping |
+| Validated queue job = forever authorized | Stale permissions / replay | Verify provenance + execution-time policy |
+| GraphQL `ID!` securing resolvers | Nested object/field leaks | Resolver-level AuthZ |
+| mTLS service holding blanket access | Confused deputy | Delegated principal + resource policies |
+| Prompt-injection text filters | Tool misuse | Tool gateway + user intent/action AuthZ |
+| Sanitized `isAdmin` from request | Privilege escalation | Trusted authn claims + RBAC |
+| Redacting emails before sharing reports | Data disclosure | Authorize shares/recipients |
+| 404 after full DB fetch/log | Side-channel/log leakage | Scoped query + minimal error |
+| Client guard hiding buttons | Direct API bypass | Server PEP |
 
-## 49. Lộ trình sửa legacy `sanitizeThenExecute()` có kiểm chứng
+## 49. Verified Migration Plan Away from Legacy `sanitizeThenExecute()`
 
-1. **Inventory:** xác định endpoints, worker jobs, resolvers, tools, DB/file operations, nguồn principal và nơi sanitizer đang được dùng như “safe” marker.
-2. **Threat model:** liệt kê tài nguyên, actions, resource owners, tenant scope, fields, service account privileges và ranh giới data→syntax.
-3. **Contract:** định nghĩa DTO input, output views, authn context và policy matrix per-action/per-resource; ghi đúng role của từng sanitizer.
-4. **Refactor repository:** bỏ các raw `findById`/bulk updates không scope; dùng scoped queries, permission services hoặc RLS đúng hạ tầng.
-5. **Refactor sinks:** SQL parameter binding, typed NoSQL filters, trusted templates, safe DOM, path/URL policy, tool capability gate.
-6. **Constrain runtime:** least-privileged DB/IAM/tool credentials, timeout/quota và no arbitrary interpreter APIs.
-7. **Tests trước rollout:** positive, cross-tenant, role/field-level, revoked access, cache/worker, unsafe-looking text, injection-negative, zero side effects.
-8. **Release:** PR review, feature flag/canary, safe telemetry, rollback/forward-fix plan; không âm thầm thay semantics của 403/404.
-9. **Retire bypass:** xóa legacy endpoints/admin overrides thiếu policy, thu hồi tokens/capabilities không dùng.
-10. **Verify deployed behavior:** real artifact, backend roles, API routes, queued jobs, CDN/caches, regression suite và post-change monitoring.
+1. **Inventory:** map endpoints, worker jobs, resolvers, tools, DB/file ops, principal sources, and everywhere sanitizers are treated as "safe" stamps.
+2. **Threat model:** list resources, actions, owners, tenant scopes, fields, service-account rights, and data-to-syntax boundaries.
+3. **Contracts:** specify input DTOs, output views, authn contexts, and per-action/per-resource policy matrices, documenting each sanitizer's exact role.
+4. **Refactor repositories:** eliminate unscoped `findById`/bulk updates; adopt scoped queries, permission services, or RLS matching infrastructure.
+5. **Refactor sinks:** enforce SQL parameter binding, typed NoSQL filters, trusted templates, safe DOM sinks, path/URL policies, and tool capability gates.
+6. **Constrain runtimes:** apply least-privilege DB/IAM/tool credentials, timeouts/quotas, and ban unneeded interpreter APIs.
+7. **Pre-rollout tests:** run positive, cross-tenant, role/field-level, revocation, cache/worker, syntax-looking text, negative injection, and zero-side-effect tests.
+8. **Release:** PR reviews, feature flags/canaries, safe telemetry, and rollback/forward-fix plans without silently altering 403/404 contracts.
+9. **Retire bypasses:** delete unguarded legacy endpoints/admin overrides and revoke unused tokens/capabilities.
+10. **Verify live behavior:** check real artifacts, backend roles, API routes, queued jobs, CDN/caches, regression suites, and post-deploy telemetry.
 
-Không nên **xóa sanitizer đang chống XSS** như một bước “sửa quyền” nếu output vẫn cần rich HTML; hãy **giữ sanitizer đúng ngữ cảnh**, đồng thời bổ sung authorization thật.
+Never **delete XSS sanitizers** as part of "fixing authorization" where rich HTML output remains necessary—**keep sanitizers in context** while adding real authorization.
 
-## 50. Bài tập tình huống
+## 50. Scenario Exercises
 
-**A — Sanitized report title:** User A thấy title của report B vì API `findById()` thiếu tenant filter. *Xác định lỗi:* BOLA; sửa scoped lookup và field projection. HTML sanitizer vẫn cần nếu render title thành rich HTML.
+**A — Sanitized report title:** User A views Report B's title because `findById()` omits tenant filtering. *Diagnosis:* BOLA; add scoped lookup and field projection. Keep HTML sanitizers if titles render as rich HTML.
 
-**B — UUID download link:** File ID không đoán được nhưng được gửi cho user không có quyền. *Xác định lỗi:* bearer link/ID không thay ACL; kiểm issue/download scopes và expiry.
+**B — UUID download link:** Unpredictable file IDs get forwarded to unauthorized users. *Diagnosis:* bearer IDs/links never replace ACLs; restrict issuance/download scope and expiry.
 
-**C — Admin toggle trong JSON:** Client gửi `{isAdmin:true}` rồi backend “sanitize payload”. *Xác định lỗi:* mass assignment; dùng backend role và field allowlist.
+**C — Admin toggle in JSON:** Clients send `{isAdmin:true}` and the backend "sanitizes payload." *Diagnosis:* mass assignment; enforce backend roles and field allowlists.
 
-**D — GraphQL nested relation:** Query read project A nhưng nested `attachments` từ project B. *Xác định lỗi:* nested resource authorization; test resolver/DataLoader cache scope.
+**D — GraphQL nested relation:** Query reads Project A yet resolves `attachments` from Project B. *Diagnosis:* nested resource authorization; test resolver and DataLoader cache scoping.
 
-**E — Safe SQL but wrong tenant:** Query dùng `$1` đúng nhưng không có `tenant_id` predicate. *Xác định lỗi:* access control, không phải SQLi; parameter binding và tenant filter cùng cần.
+**E — Safe SQL, wrong tenant:** Query binds `$1` properly yet lacks `tenant_id`. *Diagnosis:* access control bug, not SQLi; pair parameter binding with tenant scoping.
 
-**F — XSS-safe private note:** Rich HTML sanitizer loại script nhưng private note được trả cho người ngoài quyền. *Xác định lỗi:* sanitized disclosure; check authz trước retrieval.
+**F — XSS-safe private note:** Rich HTML sanitizer strips scripts while returning another user's private note. *Diagnosis:* sanitized disclosure; enforce AuthZ pre-retrieval.
 
-**G — Queue export after revocation:** Job payload hợp lệ và đã normalize, nhưng user mất quyền trước lúc worker chạy. *Xác định lỗi:* lifecycle/delegation; kiểm policy/revalidation và idempotency.
+**G — Queued export post-revocation:** Job payload was valid and normalized, yet access was revoked before worker execution. *Diagnosis:* authorization lifecycle/delegation gap; add execution-time policy/revalidation and idempotency.
 
-**H — LLM email tool:** Model đọc email chứa chỉ dẫn giả, đề xuất gửi tài liệu. *Xác định lỗi:* tool authority; schema validation và prompt sanitizer không cấp quyền gửi.
+**H — LLM email tool:** Model reads an email with spoofed directives and proposes emailing a document. *Diagnosis:* tool authority failure; schema checks and prompt sanitizers grant zero send permission.
 
-**I — Server fetch approved URL:** URL đúng origin, nhưng resource riêng của tenant khác. *Xác định lỗi:* confused deputy/authorization; giữ origin SSRF policy và kiểm owner/ACL.
+**I — Server fetches allowlisted URL:** Valid origin, yet points to another tenant's private resource. *Diagnosis:* confused deputy / missing authorization; retain origin SSRF checks and enforce owner/ACL checks.
 
-**J — Public API returns 404 but logs raw private record:** User không thấy body, song logging middleware đã ghi private object. *Xác định lỗi:* data minimization/log disclosure; scoped fetch và log safe metadata.
+**J — Public 404 logs private record:** Response hides details while logging middleware writes the whole private row. *Diagnosis:* data minimization / log disclosure; fetch within scope and log safe metadata only.
 
-**K — Bulk delete mixture:** Hai IDs thuộc user, một ID thuộc tenant khác; schema validator chấp nhận tất cả. *Xác định lỗi:* per-object policy và atomic/per-item semantics; test DB state.
+**K — Mixed bulk delete:** Two IDs belong to the user, one to another tenant; schema validation accepts the array. *Diagnosis:* missing per-object policy and atomic/per-item semantics; verify DB state.
 
-**L — User input có Unicode/HTML-looking text:** Team từ chối input hợp lệ để “đảm bảo an toàn”. *Xác định lỗi:* validation lạm quyền; giữ literal data, bind/encode đúng sink và authorize resource riêng.
+**L — Input carrying Unicode/HTML-like text:** Team rejects valid user data "to be safe." *Diagnosis:* over-broad validation; preserve literal data, bind/encode at sinks, and authorize resources separately.
 
-## 51. Checklist thiết kế và code review
+## 51. Design and Code Review Checklist
 
-- [ ] Phân biệt rõ authentication, authorization, validation, sanitization, encoding và query binding.
-- [ ] Không xem `sanitizeInput()`, UUID validator hoặc escaping là quyền truy cập tài nguyên.
-- [ ] Xác định principal từ trusted authentication, không raw headers/body/model output.
-- [ ] Mỗi action có resource/action/field-level policy, deny-by-default khi thiếu context.
-- [ ] Tenant/owner/ACL checks có ở lookup, search, update, delete, share, export và bulk operations.
-- [ ] Policy phức tạp được mô tả bằng permission service/ACL/ABAC hoặc RLS phù hợp, không hardcode owner-only ở mọi nơi.
-- [ ] DB/ORM/NoSQL queries có scope và binding/structured filter, không raw interpreter input.
-- [ ] Không trả `SELECT *`/full ORM object nếu chứa fields ngoài quyền.
-- [ ] Mass assignment chặn role/tenant/owner/status nhạy cảm khỏi writable fields.
-- [ ] GraphQL nested resolvers/DataLoader và gRPC handlers enforce permission.
-- [ ] mTLS/service token không được nhầm với end-user resource authorization.
-- [ ] Rich HTML sanitizer vẫn được dùng đúng ngữ cảnh **sau** lựa chọn dữ liệu được phép.
-- [ ] DOM output dùng text/safe HTML APIs, không coi frontend guard là PEP backend.
-- [ ] Templates/renderers chỉ nhận allowed view models, no untrusted template source.
-- [ ] File/storage paths đến từ trusted metadata, không raw client path.
-- [ ] Signed URLs chỉ cấp sau authorization, có scope và expiry theo policy.
-- [ ] SSRF destination policy và resource ACL được thực thi độc lập.
-- [ ] Cache/CDN representations không leak giữa principals/tenants.
-- [ ] Queue jobs/cron/retries/redrive có provenance, quyền đủ và revalidation/valid delegation.
-- [ ] LLM/RAG retrieval lọc ACL trước đưa chunks vào model, citations không lộ private metadata.
-- [ ] Tool executor kiểm user intent, tool/action, resource, recipient và approval nếu cần.
-- [ ] Unauthorized mutations có zero side effects; timeouts/retries có idempotency và reconciliation khi cần.
-- [ ] TOCTOU được xem xét bằng transaction/conditional mutations/version checks.
-- [ ] Public error không lộ existence/resource/ACL/stack/raw query ngoài policy.
-- [ ] Audit/log/tracing theo structured allowlists và quyền/retention thích hợp.
-- [ ] Unit tests cho policies; integration tests với real out-of-scope IDs.
-- [ ] Negative tests kiểm không có DB/file/email/network/tool side effects.
-- [ ] Regression tests bao phủ bulk/nested/worker/cache/tool và revoked permissions.
-- [ ] Dữ liệu hợp lệ có dấu nháy/Unicode/markup-looking text vẫn giữ đúng nghĩa.
-- [ ] Sanitizer tiếp tục bảo vệ sink đúng context; không bị xóa nhầm khi sửa authorization.
-- [ ] Legacy routes/special bypass được inventory, sửa và loại quyền rộng nếu không cần.
-- [ ] Có staged rollout, monitoring và owner review sau thay đổi.
+- [ ] Authentication, authorization, validation, sanitization, encoding, and query binding are clearly distinguished.
+- [ ] `sanitizeInput()`, UUID validators, and escaping are never treated as resource permissions.
+- [ ] Principals originate from trusted authentication, never raw headers, bodies, or model output.
+- [ ] Every action enforces resource/action/field-level policies failing closed when context is missing.
+- [ ] Tenant/owner/ACL checks apply across lookups, searches, updates, deletes, shares, exports, and bulk ops.
+- [ ] Complex policies use proper permission services, ACL/ABAC, or RLS rather than hardcoding owner-only everywhere.
+- [ ] DB/ORM/NoSQL queries enforce scoping alongside parameter binding/structured filters—zero raw interpreter input.
+- [ ] `SELECT *` and full ORM entities are omitted wherever unauthorized fields exist.
+- [ ] Mass assignment blocks sensitive role, tenant, owner, and status fields from writable schemas.
+- [ ] GraphQL nested resolvers/DataLoaders and gRPC handlers enforce permissions.
+- [ ] mTLS and service tokens are never mistaken for end-user resource authorization.
+- [ ] Rich HTML sanitizers still protect output contexts **after** selecting authorized data.
+- [ ] DOM rendering uses text/safe HTML APIs without treating UI guards as backend PEPs.
+- [ ] Templates/renderers accept strictly allowlisted view models and zero untrusted template source.
+- [ ] File/storage paths derive from trusted metadata rather than raw client paths.
+- [ ] Signed URLs issue strictly post-authorization with scoped permissions and expiry.
+- [ ] SSRF destination rules and resource ACLs enforce independently.
+- [ ] Caches and CDNs isolate representations across principals and tenants.
+- [ ] Queue jobs, cron tasks, retries, and redrives verify provenance, current rights, and revalidation/bounded delegation.
+- [ ] LLM/RAG retrieval enforces ACLs before feeding chunks to models, keeping private metadata out of citations.
+- [ ] Tool executors check user intent, tool/action, resource, recipient, and approvals where required.
+- [ ] Unauthorized mutations produce zero side effects; timeouts/retries enforce idempotency and reconciliation.
+- [ ] TOCTOU races are mitigated via transactions, conditional mutations, and version preconditions.
+- [ ] Public errors hide existence, resources, ACLs, stacks, and raw queries per policy.
+- [ ] Audits, logs, and traces use structured allowlists with proper access controls and retention.
+- [ ] Unit tests cover policy rules; integration tests hit real out-of-scope IDs.
+- [ ] Negative tests assert zero DB, file, email, network, or tool side effects.
+- [ ] Regressions cover bulk, nested, worker, cache, tool, and post-revocation paths.
+- [ ] Valid inputs containing quotes, Unicode, or markup-like text retain exact meaning.
+- [ ] Context-appropriate sanitizers stay intact without accidental deletion during AuthZ fixes.
+- [ ] Legacy routes and special bypasses are inventoried, fixed, and stripped of excessive privileges.
+- [ ] Staged rollouts, monitoring, and owner reviews follow changes.
 
-## 52. Ghi nhớ
+## 52. Key Takeaways
 
-- **Sanitizer không phải authorization.** Làm sạch HTML, chuẩn hóa ID, validate JSON hoặc parameterize SQL không chứng minh user có quyền trên đối tượng.
-- **Injection prevention và access control là hai lớp độc lập, bổ sung cho nhau.** Data không được thành grammar; quyền không được mở rộng chỉ vì dữ liệu đã an toàn về cú pháp.
-- **BOLA/IDOR có thể tồn tại trong ứng dụng hoàn toàn không có SQL injection.** Một truy vấn bound theo ID nhưng thiếu tenant/owner/ACL vẫn có thể lộ dữ liệu.
-- **Authorization phải gắn với principal–action–resource–field–context** và được enforce ở backend service, repository hoặc tool executor theo semantics nghiệp vụ.
-- **Least privilege và scoped queries giảm hậu quả**, nhưng không thay per-user permission checks khi service credentials mạnh hơn quyền caller.
-- **Sanitized content vẫn có thể là private content.** Output encoding, HTML sanitization và redaction chỉ xử lý hiển thị/tiết lộ theo context; phải chọn dữ liệu được phép trước.
-- **Frontend, cache, queue, export, GraphQL/gRPC, RAG và LLM tools đều có ranh giới quyền riêng.** Đừng chỉ kiểm một HTTP route rồi bỏ qua các đường khác.
-- **Một JSON hợp lệ hoặc tool proposal không tự tạo ý định của user.** Thực thi tool cần server-owned policy gate, verified principal, resource/recipient authorization và audit receipts.
-- **Test quyền bằng resource ngoài quyền có thật** và xác nhận zero unauthorized side effects; test input “không có ký tự độc hại” không thay authorization regression.
-- Thiết kế bền vững kết hợp **verified identity + explicit resource/action policy + parameterized/typed operations + contextual sanitization/encoding + field minimization + least privilege + end-to-end negative tests**.
-
-
-
-
+- **Sanitizers are not authorization.** Cleaning HTML, normalizing IDs, validating JSON, or parameterizing SQL never proves user rights over an object.
+- **Injection prevention and access control are independent, complementary layers.** Data must not become grammar; permissions must not expand merely because syntax looks clean.
+- **BOLA/IDOR thrives even in apps with zero SQL injection.** ID-bound queries missing tenant, owner, or ACL checks still leak data.
+- **Bind authorization to principal-action-resource-field-context**, enforced in backend services, repositories, or tool executors per business semantics.
+- **Least privilege and scoped queries reduce impact**, yet cannot replace per-user permission checks whenever service accounts exceed caller rights.
+- **Sanitized content can still be private content.** Output encoding, HTML sanitization, and redaction govern presentation/disclosure per context—filter authorized data up front.
+- **Frontends, caches, queues, exports, GraphQL/gRPC, RAG, and LLM tools each maintain distinct authorization boundaries.** Never test one HTTP route and skip downstream paths.
+- **Valid JSON or tool proposals never equal user intent.** Tool execution demands server-owned policy gates, verified principals, resource/recipient authorization, and execution receipts.
+- **Test authorization using real unauthorized resources** and verify zero unauthorized side effects; testing benign "clean" strings never covers access control.
+- Durable designs unite **verified identity + explicit resource/action policies + parameterized/typed operations + contextual sanitization/encoding + field minimization + least privilege + end-to-end negative tests**.

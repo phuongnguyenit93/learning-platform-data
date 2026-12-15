@@ -1,31 +1,31 @@
-# Khôi phục khả năng xác thực bằng mã dựa trên bộ đếm
+# Recovering Authentication Capability With Counter-Based Codes
 
-Trong chương **Authenticator Recovery**, **Counter based code recovery** đề cập tới xử lý sự cố với bộ xác thực sinh mã theo bộ đếm, thường là HOTP. Trong **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, cần phân biệt việc đồng bộ lại một bộ xác thực còn dùng được với việc khôi phục tài khoản khi bộ xác thực đã mất hoặc bị lộ bí mật.
+In the **Authenticator Recovery** chapter, **Counter based code recovery** addresses troubleshooting authenticators that generate codes using a counter, typically HOTP. In **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, resynchronizing a still-usable authenticator must be distinguished from recovering an account when the authenticator is lost or its secret is compromised.
 
-Hai việc này có ranh giới bảo mật khác nhau. Đồng bộ lại giúp server và thiết bị tiếp tục dùng cùng chuỗi mã. Khôi phục tài khoản phải quyết định ai được phép thay phương thức xác thực và xử lý quyền truy cập hiện có.
+These two tasks have different security boundaries. Resynchronization lets the server and device keep using the same code sequence. Account recovery must decide who is permitted to replace the authentication factor and handle existing access privileges.
 
-Bài học dùng các số cửa sổ, số lượt thử và trạng thái minh họa. Chúng không phải cấu hình bắt buộc cho mọi sản phẩm.
+This lesson uses illustrative window sizes, attempt counts, and states. They are not mandatory configurations for every product.
 
-## 1. Xác định đúng loại sự cố trước khi xử lý
+## 1. Identify the Exact Incident Type Before Handling
 
-| Tình huống | Vấn đề thực sự | Hướng xử lý |
+| Scenario | Actual Issue | Handling Direction |
 |---|---|---|
-| Thiết bị còn hoạt động nhưng người dùng bấm sinh mã nhiều lần | Bộ đếm thiết bị đi trước server | Xác minh trong cửa sổ hữu hạn hoặc đồng bộ lại có kiểm soát |
-| Mã từ bản sao lưu ứng dụng không còn được nhận | Bộ đếm hoặc bản sao credential có thể cũ | Kiểm tra trạng thái; không lùi bộ đếm server để nhận mã cũ |
-| Không còn thiết bị, không có bản sao được phép | Không thể dùng yếu tố HOTP hiện tại | Đi qua phương thức khôi phục khác rồi đăng ký yếu tố thay thế |
-| Có khả năng seed bị sao chép | Bí mật dài hạn không còn đáng tin | Thu hồi hoặc thay credential theo quy trình được phép |
-| Server phục hồi database cũ | Trạng thái chống dùng lại có thể bị lùi | Phục hồi trạng thái có thẩm quyền hoặc vô hiệu hóa credential bị ảnh hưởng |
-| Sai loại mã, sai tài khoản hoặc sai thuật toán | Lỗi chọn credential hay cấu hình | Sửa đúng nguyên nhân, không mở rộng cửa sổ tùy tiện |
+| Device still works but user pressed generate multiple times | Device counter moved ahead of server | Verify within a finite window or perform controlled resynchronization |
+| Codes from app backup are no longer accepted | Counter or credential copy may be stale | Check state; do not roll back server counter to accept old codes |
+| No device remains, no authorized backup exists | Cannot use current HOTP factor | Go through another recovery method and enroll a replacement factor |
+| Seed may have been copied | Long-term secret is no longer trustworthy | Revoke or replace credential via authorized workflow |
+| Server restored an old database | Replay-prevention state may have rolled back | Restore authoritative state or invalidate affected credentials |
+| Wrong code type, wrong account, or wrong algorithm | Credential selection or configuration error | Fix the actual cause; do not arbitrarily widen the window |
 
-Một mã không khớp không đủ để kết luận thiết bị đã mất đồng bộ. Người dùng có thể đang nhập TOTP vào ô dành cho HOTP, chọn sai tài khoản trong ứng dụng hoặc dùng một credential đã bị thu hồi.
+A single mismatched code is not enough to conclude the device lost synchronization. The user may be entering a TOTP into an HOTP field, selecting the wrong account in the app, or using a revoked credential.
 
-Không bắt đầu bằng thao tác “reset counter về 0”. Khi khóa không thay đổi, quay lại các giá trị bộ đếm cũ có thể khiến mã đã từng được dùng trở lại vùng được chấp nhận.
+Do not start with an action to "reset counter to 0." When the key has not changed, returning to old counter values can bring previously used codes back into the accepted range.
 
-## 2. HOTP vận hành theo bộ đếm, không theo đồng hồ
+## 2. HOTP Operates by Counter, Not by Clock
 
-HOTP tạo mã từ khóa bí mật dùng chung `K` và bộ đếm `C`. RFC 4226 mô tả thuật toán cùng cơ chế giới hạn thử và đồng bộ bộ đếm. Xem [RFC 4226](https://www.rfc-editor.org/rfc/rfc4226.html).
+HOTP generates codes from a shared secret key `K` and counter `C`. RFC 4226 describes the algorithm along with attempt-limiting and counter-synchronization mechanisms. See [RFC 4226](https://www.rfc-editor.org/rfc/rfc4226.html).
 
-Biểu diễn khái quát:
+General representation:
 
 ```text
 HOTP(K, C) = decimal_code(
@@ -33,136 +33,136 @@ HOTP(K, C) = decimal_code(
 )
 ```
 
-Bộ đếm được đưa vào phép tính dưới dạng nhị phân tám byte theo thứ tự byte quy định; không thay nó bằng chuỗi thập phân tùy ý. Độ dài mã và các tham số phải tương thích giữa thiết bị và verifier. Khi triển khai, nên dùng thành phần HOTP đã được kiểm chứng thay vì tự biến đổi thuật toán.
+The counter is fed into the calculation as an eight-byte binary value in the specified byte order; do not replace it with an arbitrary decimal string. Code length and parameters must be compatible between the device and verifier. In implementation, use a verified HOTP component rather than modifying the algorithm yourself.
 
-Trong bài, quy ước:
+In this lesson, conventions are:
 
-- `C_T`: bộ đếm mà thiết bị sẽ dùng cho lần sinh mã kế tiếp.
-- `C_S`: bộ đếm nhỏ nhất mà server còn có thể chấp nhận.
-- Khi thiết bị sinh mã tại `c`, lần sinh tiếp theo chuyển sang `c + 1`.
-- Khi server chấp nhận tại `c`, server chuyển `C_S` sang `c + 1`.
+- `C_T`: the counter the device will use for its next code generation.
+- `C_S`: the smallest counter the server can still accept.
+- When the device generates a code at `c`, the next generation advances to `c + 1`.
+- When the server accepts at `c`, the server advances `C_S` to `c + 1`.
 
-Thiết bị cụ thể có thể mô tả bộ đếm là “đã dùng gần nhất” thay vì “sẽ dùng tiếp theo”. Cần chuyển đổi nhất quán; không trộn hai quy ước trong code và tài liệu vận hành.
+A specific device may describe the counter as "most recently used" rather than "next to use." Convert consistently; never mix the two conventions in code and operational documentation.
 
-### 2.1. Vì sao hai bên lệch nhau?
+### 2.1. Why Do the Two Sides Drift Apart?
 
-Giả sử ban đầu `C_T = C_S = 400`. Người dùng bấm thiết bị bảy lần mà không gửi mã. Thiết bị đã đi qua các giá trị `400..406`, còn server vẫn chờ từ `400`. Lần bấm tiếp theo sinh mã tại `407`.
+Suppose initially `C_T = C_S = 400`. The user presses the device seven times without submitting a code. The device has passed through `400..406`, while the server is still waiting from `400`. The next press generates a code at `407`.
 
-Server không biết người dùng đã bấm thiết bị bao nhiêu lần. Nếu chỉ so với mã ở `400`, nó sẽ từ chối dù người dùng vẫn giữ đúng thiết bị và khóa.
+The server does not know how many times the user pressed the device. If it only compares against the code at `400`, it will reject even though the user still holds the exact device and key.
 
-Đổi giờ điện thoại không sửa được lệch bộ đếm HOTP. Ngược lại, cơ chế TOTP lấy thời gian làm yếu tố thay đổi, nên không xử lý bằng cách tăng một bộ đếm sự kiện như ví dụ này.
+Changing the phone's clock will not fix HOTP counter drift. Conversely, TOTP uses time as the changing factor, so it is not handled by advancing an event counter like this example.
 
-### 2.2. HOTP không tự hết hạn sau một khoảng giây
+### 2.2. HOTP Does Not Auto-Expire After Seconds
 
-HOTP thuần không mang thời điểm sinh mã. Nếu bộ đếm chưa bị tiêu thụ hoặc bỏ qua, một mã bị lộ có thể còn dùng được lâu hơn người thiết kế dự kiến.
+Pure HOTP carries no generation timestamp. If the counter has not been consumed or skipped, a leaked code can remain usable far longer than the designer anticipated.
 
-Hạn dùng của recovery request hoặc của bằng chứng phía server vẫn cần thiết, nhưng nó không làm mọi mã HOTP chưa dùng tự hết hạn trên toàn hệ thống. Một request mới không được coi là lý do mã bị lộ trước đó đã mất giá trị.
+Expirations on recovery requests or server-side evidence are still necessary, yet they do not automatically expire all unused HOTP codes system-wide. A new request must not be treated as proof that previously leaked codes lost their value.
 
-Recovery code lưu sẵn cũng khác HOTP. Recovery code thường được quản lý như các bí mật riêng có trạng thái đã dùng; HOTP tạo chuỗi mã từ cùng một khóa dài hạn và trạng thái bộ đếm.
+Pre-stored recovery codes also differ from HOTP. Recovery codes are typically managed as individual secrets with used states; HOTP generates a sequence of codes from the same long-term key and counter state.
 
-## 3. Cửa sổ xác minh phải hữu hạn và định nghĩa rõ biên
+## 3. Verification Windows Must Be Finite With Clearly Defined Bounds
 
-Trong ví dụ, `W` là **số giá trị bộ đếm được xét**, gồm cả `C_S`:
+In the example, `W` is the **number of counter values examined**, including `C_S`:
 
 ```text
 candidate counters = C_S, C_S + 1, ..., C_S + W - 1
 ```
 
-Nếu `C_S = 400` và `W = 5`, server chỉ xét `400..404`. Mã ở `404` nằm trong cửa sổ, còn mã ở `405` nằm ngoài.
+If `C_S = 400` and `W = 5`, the server only checks `400..404`. The code at `404` is inside the window, while the code at `405` is outside.
 
-Nếu mã khớp tại `m` và phép xác minh được chấp nhận, trạng thái mới là:
+If a code matches at `m` and verification is accepted, the new state is:
 
 ```text
 C_S_new = m + 1
 ```
 
-Không chỉ tăng bộ đếm cũ thêm một. Nếu nhận mã ở `404` nhưng đổi `400 -> 401`, server vẫn để các vị trí đã bỏ qua và vị trí vừa dùng trong phạm vi có thể xét lại.
+Do not merely increment the old counter by one. If accepting a code at `404` while changing `400 -> 401`, the server leaves skipped positions and the just-used position within the re-checkable range.
 
-Cũng không đặt bộ đếm thành `m`, vì như vậy vị trí vừa được chấp nhận chưa bị loại khỏi cửa sổ.
+Nor should you set the counter to `m`, as doing so fails to remove the just-accepted position from the window.
 
-### 3.1. Không tìm ngược để làm mã cũ hợp lệ
+### 3.1. Do Not Look Backward to Make Old Codes Valid
 
-Với cùng phiên bản credential, server không được giảm `C_S` nhằm nhận một mã từ bản sao lưu cũ. Thiết bị đi sau có thể cần tiến lên theo một quy trình được phép hoặc được thay thế; không giải quyết bằng cách phục hồi vùng mã đã tiêu thụ.
+Within the same credential version, the server must not decrement `C_S` to accept a code from an old backup. A lagging device may need to be advanced via an authorized workflow or replaced; do not solve it by restoring an already-consumed code range.
 
-Nếu có dấu hiệu hai bản sao cùng dùng một seed, đồng bộ bộ đếm không xác định được bản sao nào thuộc người dùng thật. Cần đánh giá việc thu hồi và thay khóa.
+If there are signs two copies share the same seed, counter synchronization cannot determine which copy belongs to the genuine user. Revocation and key replacement must be evaluated.
 
-### 3.2. Mở rộng cửa sổ làm tăng tập mã được chấp nhận
+### 3.2. Widening the Window Increases the Accepted Code Set
 
-Giả sử mã có `d` chữ số, server xét `W` vị trí và kẻ tấn công có `q` lượt thử. Khi xác suất còn nhỏ và đầu ra được mô hình hóa gần ngẫu nhiên, một ước lượng đơn giản là:
+Suppose codes have `d` digits, the server checks `W` positions, and an attacker has `q` attempts. When the probability is small and outputs are modeled as nearly random, a simple estimate is:
 
 ```text
 P_success ≈ q × W / 10^d
 ```
 
-Đây là ước lượng cho mô hình đoán mã, không phải xác suất chính xác cho mọi implementation. Nó chưa bao gồm rò rỉ seed, phishing hoặc việc cộng dồn cơ hội ở nhiều endpoint.
+This is an estimate for a guessing model, not the exact probability for every implementation. It does not account for seed leaks, phishing, or accumulating chances across multiple endpoints.
 
-Ví dụ với mã sáu chữ số và năm lượt thử:
+For example, with six-digit codes and five attempts:
 
-| Số vị trí xét mỗi lượt | Ước lượng xác suất đoán trúng |
+| Positions Checked Per Attempt | Estimated Guessing Success Probability |
 |---:|---:|
-| 1 | 0,0005% |
-| 5 | 0,0025% |
-| 20 | 0,01% |
+| 1 | 0.0005% |
+| 5 | 0.0025% |
+| 20 | 0.01% |
 
-Các giá trị cho thấy không nên mở cửa sổ thật lớn chỉ để giảm lỗi hỗ trợ. Cửa sổ còn tác động tới chi phí HMAC trên mỗi request và khả năng làm server xử lý quá nhiều công việc.
+These values show why you should not open a huge window just to reduce support tickets. Window size also affects per-request HMAC cost and the risk of causing the server to do excessive work.
 
-Cần đặt giới hạn ở server, không nhận tham số cửa sổ không kiểm soát từ client. Endpoint đồng bộ lại phải có ngân sách riêng phù hợp và cùng tham gia các giới hạn ở phạm vi credential hoặc tài khoản.
+Limits must be set server-side; never accept uncontrolled window parameters from the client. Resynchronization endpoints must have their own appropriate budget and participate in credential-level or account-level limits.
 
-## 4. Đồng bộ lại có kiểm soát khi còn thiết bị
+## 4. Controlled Resynchronization While the Device Remains Available
 
-Khi lệch vượt cửa sổ thông thường, có thể có một luồng đồng bộ riêng yêu cầu nhiều mã liên tiếp và điều kiện bổ sung theo chính sách. RFC 4226 thảo luận việc dùng chuỗi mã để đồng bộ trong [mục 7.4](https://www.rfc-editor.org/rfc/rfc4226.html#section-7.4).
+When drift exceeds the normal window, there can be a dedicated resynchronization flow requiring multiple consecutive codes and additional policy conditions. RFC 4226 discusses using a sequence of codes to resynchronize in [Section 7.4](https://www.rfc-editor.org/rfc/rfc4226.html#section-7.4).
 
-Một thiết kế minh họa yêu cầu hai mã liên tiếp:
+An illustrative design requires two consecutive codes:
 
 ```text
 first_code  = HOTP(K, m)
 second_code = HOTP(K, m + 1)
 ```
 
-Server tìm một vị trí bắt đầu `m` trong vùng được phép sao cho cả hai mã khớp đúng thứ tự. Chỉ sau khi cả chuỗi và mọi điều kiện đạt, server mới chuyển sang:
+The server searches for a starting position `m` within the permitted range such that both codes match in exact order. Only after the entire sequence and all conditions pass does the server advance to:
 
 ```text
 C_S_new = m + 2
 ```
 
-Không nhận hai mã ở hai vị trí bất kỳ. Một cặp khớp tại `m` và `m + 7` không phải chuỗi liên tiếp theo hợp đồng này.
+Do not accept two codes at arbitrary positions. A pair matching at `m` and `m + 7` is not a consecutive sequence under this contract.
 
-### 4.1. Ví dụ đồng bộ từ 400 tới 409
+### 4.1. Example Resynchronizing From 400 to 409
 
-Dùng tình huống ở trên:
+Using the scenario above:
 
 ```text
-Server đang chờ:                C_S = 400
-Cửa sổ thông thường:            5 vị trí, từ 400 tới 404
-Thiết bị sinh mã thứ nhất tại:  407
-Thiết bị sinh mã thứ hai tại:   408
-Sau khi chấp nhận cả cặp:       C_S = 409
-Lần sinh tiếp theo của token:   409
+Server waiting at:              C_S = 400
+Normal window:                  5 positions, from 400 to 404
+Device generates first code at: 407
+Device generates second code at: 408
+After accepting the pair:       C_S = 409
+Token's next generation:        409
 ```
 
-Trong luồng đồng bộ minh họa, cho phép tối đa 20 **vị trí bắt đầu**, tức `400..419`. Vì mỗi chuỗi có hai mã, vị trí cuối cùng có thể cần tính là `420`. Phải ghi rõ cách đếm này để tránh lỗi biên hoặc quét quá giới hạn dự kiến.
+In the illustrative resync flow, up to 20 **starting positions** are allowed, i.e., `400..419`. Because each sequence has two codes, the last position evaluated may reach `420`. This counting method must be explicitly documented to avoid off-by-one errors or scanning past the intended limit.
 
-Các con số chỉ giúp diễn giải. Cửa sổ đồng bộ, độ dài chuỗi và số lượt thử phải được chọn theo mức rủi ro, khả năng thiết bị và vận hành.
+These numbers only aid explanation. The resync window, sequence length, and attempt count must be chosen based on risk level, device capability, and operations.
 
-### 4.2. Không commit một nửa chuỗi
+### 4.2. Do Not Commit Half a Sequence
 
-Nếu mã đầu khớp còn mã thứ hai sai, không cập nhật `C_S` một phần. Luồng cần ghi nhận một lần thất bại theo chính sách và giữ nguyên bộ đếm xác thực.
+If the first code matches but the second code fails, do not partially update `C_S`. The flow must record one failure per policy and leave the authentication counter unchanged.
 
-Nếu bắt đầu bằng cách xác minh mã đầu qua endpoint đăng nhập thông thường rồi mới hỏi mã thứ hai, endpoint đầu có thể đã tiêu thụ mã và thay đổi trạng thái. Phải thiết kế luồng chuỗi riêng, thay vì ghép hai API có tác dụng phụ không tương thích.
+If you start by verifying the first code through the normal login endpoint and then ask for the second code, the first endpoint may have already consumed the code and mutated state. Design a dedicated sequence flow rather than stitching together two APIs with incompatible side effects.
 
-Nếu lưu tiến độ nhập hai bước, dữ liệu tạm cần gắn với cùng request, credential version, snapshot bộ đếm và hạn dùng. Một lựa chọn dễ lập luận hơn là thu cả chuỗi rồi đưa ra một quyết định nguyên tử.
+If persisting two-step entry progress, temporary data must bind to the same request, credential version, counter snapshot, and deadline. An easier-to-reason-about option is collecting the whole sequence and making one atomic decision.
 
-Không trả lời “mã đầu đúng, mã sau sai” cho người không có quyền biết. Phản hồi từng phần có thể giúp dò chuỗi hiệu quả hơn dự kiến.
+Do not reply "first code right, second code wrong" to someone not authorized to know. Partial feedback can help brute-force the sequence faster than expected.
 
-### 4.3. Hai mã vẫn thuộc cùng một yếu tố
+### 4.3. Two Codes Still Belong to the Same Factor
 
-Hai mã HOTP liên tiếp giúp tăng thông tin về chuỗi bộ đếm, nhưng đều được tạo từ cùng khóa `K`. Chúng không tự trở thành hai yếu tố MFA độc lập.
+Two consecutive HOTP codes increase information about the counter sequence, yet both are generated from the same key `K`. They do not automatically become two independent MFA factors.
 
-Nếu seed đã lộ, kẻ có seed cũng có thể sinh một chuỗi liên tiếp. Cơ chế đồng bộ không thay thế kiểm tra rủi ro và không sửa được việc mất bí mật dài hạn.
+If the seed was exposed, anyone holding the seed can also generate a consecutive sequence. Resynchronization does not replace risk checks and cannot fix loss of a long-term secret.
 
-## 5. Trạng thái cần lưu và phạm vi tin cậy
+## 5. State to Persist and Trust Scope
 
-Một mô hình tham khảo:
+A reference model:
 
 ```text
 HotpCredential
@@ -195,27 +195,27 @@ RecoveryEvidence
   policy_version
 ```
 
-Đây là mô hình minh họa, không yêu cầu sao chép nguyên schema. Mọi quan hệ tenant, tài khoản và credential phải được kiểm tra phía server.
+This is an illustrative model; copying the schema verbatim is not required. All tenant, account, and credential relationships must be verified server-side.
 
-`next_counter` là trạng thái dùng chung của credential. Không tạo một bản sao độc lập cho từng recovery request hoặc từng session đăng nhập, vì cùng mã có thể được nhận lại ở một bản sao khác.
+`next_counter` is shared credential state. Do not create an independent copy per recovery request or per login session, as the same code could be accepted again in another copy.
 
-Các bất biến quan trọng:
+Critical invariants:
 
-1. Bộ đếm chỉ tiến lên trong cùng phiên bản credential.
-2. Trạng thái thu hồi và thay phiên bản có hiệu lực ở mọi endpoint xác minh.
-3. Mã sai không tự làm tăng bộ đếm để “tìm cho tới khi đúng”.
-4. Tăng bộ đếm và ghi bằng chứng thành công thuộc cùng quyết định bền vững.
-5. Ngân sách chống đoán không bị xóa chỉ vì tạo request mới.
-6. Client không quyết định tài khoản, seed, thuật toán hoặc cửa sổ tìm kiếm.
-7. HOTP khớp chỉ đóng góp bằng chứng mà chính sách cho phép, không tự tạo toàn quyền tài khoản.
+1. The counter only moves forward within the same credential version.
+2. Revocation and version-change states take effect across all verification endpoints.
+3. Wrong codes do not automatically advance the counter to "search until a match."
+4. Advancing the counter and recording success evidence belong to the same durable decision.
+5. Anti-guessing budgets are not cleared merely by creating a new request.
+6. The client never decides the account, seed, algorithm, or search window.
+7. A matching HOTP only contributes policy-permitted evidence; it does not grant full account authority by itself.
 
-HOTP cơ bản chỉ dùng `K` và `C`, nên mã không tự chứa recovery request ID hoặc mục đích như “thay passkey”. Ứng dụng phải ràng buộc ngữ cảnh ở tầng giao thức. Những kiểm tra đó giúp tránh áp dụng nhầm, nhưng không biến HOTP nhập tay thành bằng chứng chống chuyển tiếp qua phishing.
+Basic HOTP uses only `K` and `C`, so the code itself does not carry a recovery request ID or purpose like "replace passkey." The application must bind context at the protocol layer. Those checks help prevent misapplication, yet they do not turn manually entered HOTP into phishing-resistant proof.
 
-Không tự thêm request ID vào phép HMAC rồi vẫn gọi đó là HOTP tương thích thiết bị cũ. Nếu thay đổi giao thức, cần một thiết kế và khả năng tương thích riêng.
+Do not inject a request ID into the HMAC calculation and still call it legacy-device-compatible HOTP. Changing the protocol requires its own design and compatibility plan.
 
-## 6. Xác minh, cập nhật bộ đếm và ghi bằng chứng trong một transaction
+## 6. Verifying, Updating the Counter, and Recording Evidence in One Transaction
 
-Cách làm sau không an toàn khi có nhiều request:
+The following pattern is unsafe under concurrent requests:
 
 ```text
 read next_counter
@@ -224,9 +224,9 @@ write next_counter
 create recovery evidence
 ```
 
-Hai luồng có thể cùng đọc giá trị cũ và cùng cho rằng một vị trí chưa được tiêu thụ. Hoặc hệ thống cập nhật bộ đếm thành công nhưng lỗi trước khi ghi bằng chứng, làm người dùng mất mã mà không tiếp tục được.
+Two threads can both read the old value and both assume a position is unconsumed. Or the system updates the counter successfully then fails before recording evidence, costing the user their code without letting them proceed.
 
-Một luồng minh họa dùng khóa bản ghi:
+An illustrative flow using record locking:
 
 ```text
 validate input size, ASCII digits and expected code count
@@ -262,13 +262,13 @@ commit
 return the allowed next step
 ```
 
-Pseudocode này mô tả các bất biến, không phải implementation hoàn chỉnh. Những điều kiện không đạt phải đi vào đường từ chối hoặc lỗi vận hành rõ ràng. Không gửi kết quả thành công trước commit.
+This pseudocode describes invariants, not a complete implementation. Unmet conditions must enter explicit rejection or operational error paths. Never emit a success result before commit.
 
-Việc tìm mã có thể tốn tài nguyên nếu cửa sổ lớn. Cần giới hạn công việc và thời gian giữ khóa. Nếu tính ngoài transaction từ một snapshot, trước khi ghi phải kiểm tra lại version và bộ đếm; không tiếp tục với kết quả cũ sau khi trạng thái đã thay đổi.
+Code searching can be resource-intensive if the window is large. Work and lock-hold duration must be bounded. If computing outside the transaction from a snapshot, re-verify version and counter before writing; do not proceed with a stale result after state has changed.
 
-### 6.1. Cập nhật có điều kiện là một hàng rào bổ sung
+### 6.1. Conditional Update as an Additional Guardrail
 
-Ví dụ với optimistic concurrency:
+Example with optimistic concurrency:
 
 ```sql
 UPDATE hotp_credential
@@ -281,65 +281,65 @@ WHERE id = :credential_id
   AND row_version = :snapshot_row_version;
 ```
 
-Chỉ khi đúng một dòng được cập nhật mới tiếp tục ghi bằng chứng trong cùng transaction. Các điều kiện request, ngữ cảnh và ngân sách vẫn phải được bảo vệ; riêng câu SQL trên chưa phải một verifier đầy đủ.
+Only when exactly one row is updated do you proceed to record evidence in the same transaction. Request, context, and budget conditions must still be protected; this SQL statement alone is not a complete verifier.
 
-Khi không cập nhật được vì có xung đột, không trả thành công dựa trên phép so sánh trước đó. Cần đọc trạng thái có thẩm quyền và xử lý theo hợp đồng retry, với giới hạn công việc rõ ràng.
+When the update fails due to conflict, do not return success based on the prior comparison. Read authoritative state and handle according to the retry contract, with clear work limits.
 
-### 6.2. Lần thử sai phải để lại bộ đếm thất bại bền vững
+### 6.2. Failed Attempts Must Leave a Durable Failure Count
 
-Một exception nghiệp vụ có thể làm framework rollback toàn bộ transaction. Nếu tăng `failure_count` rồi ném exception khiến cập nhật bị hủy, người gọi có thể thử nhiều hơn mức dự kiến.
+A business exception may cause a framework to roll back the entire transaction. If `failure_count` is incremented and then an exception rolls back the update, callers could try more times than intended.
 
-Có thể trả một kết quả nghiệp vụ thất bại ra khỏi hàm transaction để transaction commit, sau đó ánh xạ sang HTTP response. Lỗi ghi dữ liệu hoặc lỗi lấy khóa mật mã không được bỏ qua để nhận thêm phép thử vô hạn.
+You can return a business-failure result from the transaction function so the transaction commits, then map it to an HTTP response. Storage write failures or cryptographic key retrieval errors must not be ignored to grant unlimited extra attempts.
 
-Lần thử sai thông thường không làm tăng `next_counter`. Cần phân biệt bộ đếm thất bại của cơ chế chống đoán với bộ đếm sinh mã của HOTP.
+Normal failed attempts do not increment `next_counter`. Distinguish the anti-guessing failure counter from the HOTP generation counter.
 
-### 6.3. Mọi đường dùng cùng credential phải chia sẻ trạng thái
+### 6.3. All Paths Using the Same Credential Must Share State
 
-Endpoint đăng nhập, đồng bộ và khôi phục không được có ba bộ đếm độc lập cho cùng seed. Nếu đăng nhập đã tiêu thụ một vị trí thì khôi phục không được chấp nhận lại chính vị trí đó.
+Login, resynchronization, and recovery endpoints must not maintain three independent counters for the same seed. If login consumed a position, recovery must not accept that exact position again.
 
-Một khóa `synchronized` trong một JVM không điều phối các node khác. Quyết định cần dựa trên cơ chế có hiệu lực trên mọi verifier, chẳng hạn transaction và version ở kho có thẩm quyền.
+A `synchronized` lock inside one JVM does not coordinate other nodes. Decisions must rely on a mechanism effective across all verifiers, such as transactions and versioning at the authoritative store.
 
-Không cấp quyền từ một cache hoặc replica còn bộ đếm cũ. Chúng có thể hỗ trợ đọc, nhưng không thay thế quyết định tiêu thụ bền vững.
+Do not grant authority from a cache or replica holding an old counter. They may assist reads, yet cannot replace durable consumption decisions.
 
-## 7. Retry, mã trùng và phản hồi bị mất
+## 7. Retries, Colliding Codes, and Lost Responses
 
-### 7.1. Timeout không cho phép lùi bộ đếm
+### 7.1. Timeouts Do Not Permit Rolling Back the Counter
 
-Nếu transaction đã commit mà response bị mất:
+If the transaction committed but the response was lost:
 
 ```text
-Bộ đếm đã tiến lên.
-Bằng chứng đã được ghi.
-Request gửi lại không tạo thêm một lần tiêu thụ tại cùng vị trí.
+The counter has advanced.
+The evidence has been recorded.
+Resending the request does not create another consumption at the same position.
 ```
 
-Có thể lưu kết quả thao tác và cho khôi phục kết quả trong cùng recovery context được phép. Idempotency key chỉ giúp nhận diện thao tác; nó không tự chứng minh quyền sở hữu tài khoản.
+The operation result can be persisted and made recoverable within the authorized recovery context. An idempotency key only identifies the operation; it does not by itself prove account ownership.
 
-Nếu transaction chưa commit và mọi thay đổi đã rollback, chưa có lần chấp nhận bền vững. Retry phải đọc trạng thái hiện tại để quyết định, không suy đoán chỉ từ việc client gặp timeout.
+If the transaction has not committed and all changes rolled back, no durable acceptance occurred. Retries must read current state to decide, rather than guessing solely from the client experiencing a timeout.
 
-Hủy recovery request sau một lần xác minh thành công cũng không phải lý do hoàn tác bộ đếm HOTP. Credential có thể đã được dùng tiếp ở nơi khác. Hủy quyền khôi phục và hoàn tác trạng thái tiêu thụ là hai việc khác nhau.
+Cancelling a recovery request after a successful verification is also no reason to roll back the HOTP counter. The credential may already have been used elsewhere. Cancelling recovery authority and undoing consumption state are two different things.
 
-### 7.2. Chuỗi số ngắn có thể lặp ở các vị trí khác nhau
+### 7.2. Short Digit Strings Can Repeat at Different Positions
 
-HOTP rút gọn đầu ra thành một mã ngắn, nên hai bộ đếm khác nhau có thể tình cờ tạo cùng chuỗi số. Không có lời bảo đảm rằng một chuỗi sáu chữ số chỉ xuất hiện một lần trong cả vòng đời token.
+HOTP truncates output into a short code, so two different counters can coincidentally produce the same digit string. There is no guarantee that a six-digit string appears only once over a token's lifetime.
 
-Trong thiết kế minh họa, nếu nhiều vị trí trong cùng cửa sổ khớp toàn bộ đầu vào, verifier coi đó là kết quả mơ hồ và dùng nhánh đã định, chẳng hạn yêu cầu thêm mã hoặc phương thức khác. Không tự chọn vị trí rất xa rồi làm thiết bị lệch thêm ngoài dự kiến.
+In the illustrative design, if multiple positions within the same window match the full input, the verifier treats it as an ambiguous result and takes a defined branch, such as requiring more codes or another method. Do not arbitrarily pick a very distant position and push the device further out of sync unexpectedly.
 
-Chống dùng lại phải bảo vệ ít nhất trạng thái tiêu thụ của credential và vị trí bộ đếm. Nếu sản phẩm còn yêu cầu chặn việc gửi lại cùng chuỗi vừa được chấp nhận trong một khoảng thời gian, cần cơ chế lưu trạng thái bổ sung và cách xử lý mã trùng hợp lệ.
+Replay prevention must protect at least the credential's consumption state and counter position. If the product also requires blocking resubmission of the just-accepted string for a period, additional state storage and rules for handling valid colliding codes are needed.
 
-Không lưu mọi chuỗi số đã từng xuất hiện rồi tuyên bố chúng bị cấm vĩnh viễn. Không gian mã hữu hạn sẽ tạo xung đột với các lần sinh hợp lệ về sau. Trạng thái chống replay cần có phạm vi và vòng đời rõ ràng.
+Do not store every digit string ever seen and declare them permanently banned. A finite code space will collide with future legitimate generations. Replay-prevention state needs a clear scope and lifecycle.
 
-### 7.3. Không công khai quá nhiều chi tiết xác minh
+### 7.3. Do Not Expose Excessive Verification Details
 
-Người gọi không có quyền không cần biết bộ đếm hiện tại, khoảng lệch hoặc mã nào trong một cặp đã khớp. Thông báo có thể hướng dẫn người dùng kiểm tra đúng loại token, sinh mã liên tiếp theo giao diện hoặc dùng phương thức khác mà không lộ vị trí nội bộ.
+Unauthorized callers do not need to know the current counter, drift offset, or which code in a pair matched. Messages can instruct users to check the right token type, generate consecutive codes per UI guidance, or use another method without leaking internal positions.
 
-Các đầu vào vẫn phải là chuỗi có độ dài và bảng ký tự đã công bố. Giữ số 0 đầu; không ép sang số nguyên rồi tự điều chỉnh định dạng.
+Inputs must still be strings of the published length and character set. Preserve leading zeros; do not cast to integers and auto-adjust formatting.
 
-## 8. Trường hợp thiết bị gửi kèm bộ đếm
+## 8. When the Device Sends the Counter Along
 
-Một số giao thức có thể cho client gửi cả mã và bộ đếm tương ứng. Dữ liệu bộ đếm từ client chỉ là ứng viên cần kiểm tra, không phải lệnh cập nhật trạng thái.
+Some protocols allow the client to send both the code and its corresponding counter. Counter data from the client is only a candidate to verify, not a command to update state.
 
-Một hợp đồng minh họa cần đồng thời kiểm tra:
+An illustrative contract must check all at once:
 
 ```text
 claimed_counter >= stored_next_counter
@@ -349,21 +349,21 @@ credential and request bindings are still valid
 attempt budgets permit the operation
 ```
 
-Sau khi chấp nhận mới chuyển sang `claimed_counter + 1`. Phải kiểm tra tràn số trước khi ghi.
+Only after acceptance does it advance to `claimed_counter + 1`. Overflow checks must run before writing.
 
-Cách chỉ kiểm tra một vị trí được client chỉ định khác với quét mọi vị trí trong một cửa sổ. Không áp dụng nguyên xi công thức số ứng viên của một thiết kế sang thiết kế kia. Tuy nhiên, mã ngắn vẫn cần giới hạn thử và kiểm soát giao thức.
+Checking a single client-specified position differs from scanning every position in a window. Do not copy candidate-count formulas verbatim from one design to the other. However, short codes still require attempt limits and protocol controls.
 
-Không dùng client counter để cho phép nhảy tùy ý, giảm bộ đếm, ghi vào credential khác hoặc bỏ qua ngân sách. Một yêu cầu nhảy rất xa có thể là lỗi thiết bị, lỗi kiểu dữ liệu hoặc dấu hiệu cần đánh giá thêm.
+Do not use client counters to permit arbitrary jumps, decrement the counter, write to another credential, or bypass budgets. A request jumping very far ahead may be a device bug, a data-type error, or a sign needing further review.
 
-Nếu thiết bị không hỗ trợ xuất bộ đếm, không yêu cầu người dùng đoán nó hoặc tự sửa dữ liệu ứng dụng. Giữ luồng tương thích với khả năng thực tế của token.
+If the device does not support exporting its counter, do not ask users to guess it or manually edit app data. Keep the flow compatible with actual token capabilities.
 
-## 9. Giới hạn kiểu số và quản lý seed
+## 9. Integer Bounds and Seed Management
 
-### 9.1. Không cho phép bộ đếm quay vòng
+### 9.1. Do Not Allow Counter Wrap-Around
 
-Bộ đếm HOTP có biểu diễn tám byte; Java `long` là kiểu có dấu. Code chỉ nhận các giá trị không âm của `long` chưa hỗ trợ toàn bộ miền bộ đếm không dấu tám byte.
+An HOTP counter has an eight-byte representation; Java `long` is signed. Code accepting only non-negative `long` values does not support the full eight-byte unsigned counter domain.
 
-Một helper minh họa cho implementation giới hạn ở miền không âm của `long`:
+An illustrative helper for implementations bounded to non-negative `long`:
 
 ```java
 public final class HotpCounterAdvance {
@@ -378,135 +378,135 @@ public final class HotpCounterAdvance {
 }
 ```
 
-Nếu chuỗi bắt đầu tại `407` và có hai mã được chấp nhận, helper trả `409`. Nó chỉ tính giá trị kế tiếp, chưa kiểm tra HOTP, quyền, cửa sổ hoặc transaction. `codeCount` phải đến từ chính sách server có giới hạn.
+If the sequence starts at `407` and two codes are accepted, the helper returns `409`. It only calculates the next value; it does not check HOTP, authority, window, or transactions. `codeCount` must come from bounded server policy.
 
-Khi vượt miền hỗ trợ, helper báo lỗi thay vì quay về số âm hoặc 0. Việc tính biên cửa sổ cũng cần bảo vệ tương tự. Hệ thống phải có cách thay credential trước khi hết miền vận hành; không bắt đầu lại với cùng khóa bằng một counter đã dùng.
+When exceeding the supported domain, the helper throws an error instead of wrapping to negative or 0. Window boundary calculations need similar protection. The system must have a way to replace the credential before exhausting the operational range; never restart with the same key at a previously used counter.
 
-Nếu cần toàn bộ miền không dấu, chọn biểu diễn, mã hóa và thao tác database phù hợp. Không tùy tiện chuyển qua số thực hoặc JSON number trong môi trường có thể làm mất chính xác số nguyên lớn.
+If the full unsigned range is needed, choose appropriate representations, encoding, and database operations. Do not arbitrarily convert to floating-point or JSON numbers in environments that lose large-integer precision.
 
-### 9.2. Verifier cần khả năng dùng khóa, không chỉ một hash seed
+### 9.2. Verifiers Need Key Usage Capability, Not Just a Seed Hash
 
-HOTP khác mật khẩu ở chỗ verifier cần tính đầu ra tương ứng với các bộ đếm. Chỉ lưu một hash không thể đảo của seed rồi kỳ vọng dùng nó để tính HOTP như seed ban đầu là sai thiết kế.
+HOTP differs from passwords in that the verifier must compute outputs corresponding to counters. Storing only an irreversible hash of the seed and expecting to use it to compute HOTP like the original seed is a design flaw.
 
-Có thể quản lý seed qua kho bí mật, mã hóa có kiểm soát hoặc mô-đun mật mã thích hợp. Chỉ thành phần cần tính HOTP mới được quyền dùng khóa. Bảo vệ dữ liệu provision như QR, URI chứa secret, bản sao lưu và luồng hỗ trợ.
+Seeds can be managed via a secret store, controlled encryption, or an appropriate cryptographic module. Only components that need to compute HOTP should be permitted to use the key. Protect provisioning data like QR codes, secret-bearing URIs, backups, and support flows.
 
-Không gửi seed qua log, analytics, phản hồi lỗi hoặc ticket hỗ trợ. Đổi khóa bọc mã hóa dữ liệu cũng không đồng nghĩa đã thay khóa HOTP mà thiết bị sử dụng.
+Do not emit seeds into logs, analytics, error responses, or support tickets. Rotating the data-wrapping encryption key also does not mean the HOTP key used by the device has changed.
 
-Nếu seed đã bị sao chép, chỉ tăng bộ đếm không loại bỏ khả năng sinh mã của bản sao. Cần một credential mới với bí mật mới và xử lý thu hồi phù hợp.
+If a seed was copied, advancing the counter alone does not eliminate the copy's ability to generate codes. A new credential with a new secret and appropriate revocation handling are required.
 
-## 10. Mất thiết bị hoặc seed bị lộ: đi qua khôi phục tài khoản
+## 10. Lost Device or Exposed Seed: Go Through Account Recovery
 
-Đồng bộ bộ đếm chỉ hữu ích khi người yêu cầu còn chứng minh được quyền kiểm soát credential được phép dùng. Nó không tái tạo seed từ một vài mã cũ và không xác định ai là người dùng thật nếu nhiều bên giữ cùng seed.
+Counter resynchronization is useful only when the claimant can still prove control of an authorized credential. It does not reconstruct a seed from a few old codes and cannot tell who the real user is if multiple parties hold the same seed.
 
-Khi không còn bộ xác thực, hệ thống cần một đường khôi phục đã được thiết kế, ví dụ recovery code đã chuẩn bị, một authenticator khác còn dùng được hoặc quy trình xác minh danh tính phù hợp.
+When the authenticator is gone, the system needs a designed recovery path, such as pre-prepared recovery codes, another usable authenticator, or an appropriate identity verification workflow.
 
-NIST phân biệt khôi phục tài khoản với việc sử dụng một authenticator còn khả dụng và quy định điều kiện theo mức bảo đảm. Không thể mặc định một email hoặc một mã HOTP đơn lẻ đủ cho mọi trường hợp thay MFA. Xem [NIST SP 800-63B-4, Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery).
+NIST distinguishes account recovery from using an available authenticator and specifies conditions by assurance level. You cannot assume a single email or a single HOTP code suffices for every MFA replacement case. See [NIST SP 800-63B-4, Account Recovery](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery).
 
-Một luồng thay bộ xác thực có thể gồm:
+An authenticator replacement flow can include:
 
 ```mermaid
 stateDiagram-v2
     [*] --> RECOVERY_PENDING
-    RECOVERY_PENDING --> EVIDENCE_ACCEPTED: Đủ bằng chứng theo chính sách
-    EVIDENCE_ACCEPTED --> NEW_AUTHENTICATOR_PENDING: Cho phép đăng ký yếu tố mới
-    NEW_AUTHENTICATOR_PENDING --> REPLACEMENT_READY: Kiểm tra yếu tố mới thành công
-    REPLACEMENT_READY --> COMPLETED: Kích hoạt, thu hồi và xử lý quyền
-    RECOVERY_PENDING --> REJECTED: Không đủ điều kiện
-    NEW_AUTHENTICATOR_PENDING --> EXPIRED: Yêu cầu hết hạn
+    RECOVERY_PENDING --> EVIDENCE_ACCEPTED: Evidence meets policy
+    EVIDENCE_ACCEPTED --> NEW_AUTHENTICATOR_PENDING: Permit new factor enrollment
+    NEW_AUTHENTICATOR_PENDING --> REPLACEMENT_READY: New factor verification succeeds
+    REPLACEMENT_READY --> COMPLETED: Activate, revoke, and handle grants
+    RECOVERY_PENDING --> REJECTED: Requirements not met
+    NEW_AUTHENTICATOR_PENDING --> EXPIRED: Request expired
 ```
 
-Credential mới cần ID hoặc version mới cùng khóa mới. Nó có thể bắt đầu bằng một bộ đếm khởi tạo theo giao thức của nó, vì đây là một chuỗi bí mật mới; điều đó khác với quay lại 0 cho khóa cũ.
+The new credential needs a new ID or version along with a new key. It can start with an initial counter per its protocol because it is a new secret sequence; that differs from resetting to 0 for an old key.
 
-Không vô hiệu hóa nhầm phương thức cuối cùng của người dùng trước khi họ hoàn tất thiết lập mới trong một luồng chuyển đổi thông thường. Nếu có căn cứ credential cũ đã bị chiếm, việc thu hồi sớm có thể cần thiết theo chính sách sự cố. Hai tình huống cần quy tắc rõ thay vì một thao tác reset chung.
+Do not mistakenly disable the user's last method before they finish the new setup during a normal transfer flow. If there are grounds that the old credential was compromised, early revocation may be needed under incident policy. The two scenarios require explicit rules rather than one generic reset action.
 
-Khi thay thế được phép hoàn tất:
+When authorized replacement completes:
 
-- Xác minh quyền thay credential còn hiệu lực.
-- Kích hoạt yếu tố mới và thu hồi yếu tố cũ theo quyết định đã phê duyệt.
-- Vô hiệu hóa request hoặc grant cũ không còn phù hợp.
-- Xử lý session và refresh token theo chính sách.
-- Gửi thông báo bảo mật qua các kênh đủ điều kiện.
+- Verify credential replacement authority remains valid.
+- Activate the new factor and revoke the old factor per the approved decision.
+- Invalidate old requests or grants no longer appropriate.
+- Handle sessions and refresh tokens per policy.
+- Send security notifications via eligible channels.
 
-OWASP coi thay đổi yếu tố MFA là thao tác rủi ro cao và khuyến nghị kiểm tra lại quyền cùng thông báo phù hợp. Xem [Multifactor Authentication Cheat Sheet, Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
+OWASP treats MFA factor changes as high-risk operations and recommends re-verifying authority along with appropriate notifications. See [Multifactor Authentication Cheat Sheet, Changing MFA Factors](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html#changing-mfa-factors).
 
-Việc đồng bộ HOTP thành công không tự gỡ MFA, không tự cho đăng ký passkey mới và không tự tạo một session đăng nhập toàn quyền.
+Successful HOTP resynchronization does not automatically remove MFA, does not automatically allow enrolling a new passkey, and does not automatically create a full-privilege login session.
 
-## 11. Bản sao lưu và sự cố trạng thái có thể phục sinh mã cũ
+## 11. Backups and State Incidents That Can Resurrect Old Codes
 
-Hai tình huống cần được xét riêng:
+Two scenarios must be evaluated separately:
 
-| Loại phục hồi | Rủi ro |
+| Restoration Type | Risk |
 |---|---|
-| Khôi phục ứng dụng token từ backup | Token có thể đi sau hoặc tồn tại nhiều bản sao cùng seed |
-| Khôi phục trạng thái verifier từ backup | Server có thể chấp nhận lại các vị trí đã tiêu thụ sau thời điểm backup |
+| Restoring token app from backup | Token may lag behind or multiple copies with the same seed may exist |
+| Restoring verifier state from backup | Server might re-accept positions already consumed after the backup point |
 
-Ví dụ, trước sự cố server đã tiến tới `900`, nhưng backup chỉ lưu `850`. Nếu khởi động verifier với `850` và giữ nguyên khóa, các vị trí từng dùng sau mốc backup có thể quay lại vùng ứng viên.
+For example, before an incident the server had advanced to `900`, but the backup only stored `850`. If the verifier starts with `850` while keeping the same key, positions already used after the backup point can re-enter the candidate window.
 
-Kế hoạch phục hồi phải bảo vệ cả seed lẫn trạng thái tiến đơn điệu của credential. Có thể cần nguồn nhật ký bền vững, điểm mốc được bảo vệ hoặc thu hồi các credential không xác định được trạng thái đúng. Không chỉ khôi phục database rồi giả định tính dùng một lần vẫn còn nguyên.
+Recovery plans must protect both the seed and the credential's monotonically advancing state. Durable logs, protected checkpoints, or revoking credentials whose exact state cannot be determined may be required. Do not merely restore the database and assume single-use properties remain intact.
 
-Cache còn dữ liệu mới hơn không tự trở thành nguồn chuẩn nếu không có thiết kế và tính bền vững tương ứng. Không để hai vùng hoặc hai cụm verifier cùng ghi bộ đếm độc lập khi kết nối bị chia cắt.
+A cache holding newer data does not automatically become the authoritative source without corresponding design and durability. Do not let two regions or two verifier clusters independently write counters during network partitions.
 
-Đối với bản sao token, tiếp tục đồng bộ qua lại không giải quyết việc khóa đã tồn tại ở nhiều nơi. Nếu cần chuyển thiết bị, dùng quy trình migration được phép và kiểm soát bản cũ; nếu không bảo đảm được, thay credential là hướng cần đánh giá.
+For token backups, continuing to resynchronize back and forth does not solve the fact that the key exists in multiple places. If a device transfer is needed, use an authorized migration flow and control old copies; if that cannot be assured, credential replacement should be evaluated.
 
-## 12. Ngân sách, quan sát và hỗ trợ người dùng
+## 12. Budgets, Observability, and User Support
 
-Ngân sách chống đoán cần áp dụng xuyên request, session và node. Endpoint đồng bộ không được trở thành đường có cửa sổ rộng nhưng hạn mức yếu hơn endpoint đăng nhập.
+Anti-guessing budgets must apply across requests, sessions, and nodes. Resynchronization endpoints must not become a path with a wide window and weaker limits than the login endpoint.
 
-Cần phân biệt:
+Distinguish:
 
-| Sự kiện | Điều cần xử lý |
+| Event | What to Handle |
 |---|---|
-| Mã không khớp trong cửa sổ được phép | Lưu thất bại, không tự tăng bộ đếm HOTP |
-| Quá nhiều request hoặc phép thử | Giới hạn và hướng dẫn theo chính sách |
-| Chuỗi có nhiều vị trí khớp | Không chọn tùy tiện; xử lý kết quả mơ hồ |
-| Request hết hạn | Không tạo bằng chứng mới từ request đó |
-| Seed không dùng được hoặc kho trạng thái lỗi | Báo lỗi vận hành; không bỏ qua kiểm tra |
-| Dấu hiệu token bị sao chép | Đánh giá thay credential, không chỉ đồng bộ |
-| Client gặp timeout sau thành công | Phục hồi kết quả cùng ngữ cảnh, không lùi counter |
+| Code mismatch within allowed window | Persist failure; do not auto-increment HOTP counter |
+| Too many requests or attempts | Limit and guide per policy |
+| Sequence matches multiple positions | Do not pick arbitrarily; handle ambiguous outcome |
+| Request expired | Do not create new evidence from that request |
+| Unusable seed or state store failure | Raise operational error; do not bypass checks |
+| Signs of cloned token | Evaluate credential replacement, not just resync |
+| Client times out after success | Recover result in same context; do not roll back counter |
 
-Không khóa vĩnh viễn tài khoản chỉ vì một người vô danh gửi nhiều yêu cầu đồng bộ. Cần chống lạm dụng mà vẫn giữ phương thức khôi phục hợp lệ cho người dùng thật.
+Do not permanently lock an account merely because an anonymous caller sent many resync requests. Abuse must be prevented while keeping legitimate recovery paths available for genuine users.
 
-Audit có thể ghi tham chiếu request, credential version, loại thao tác, độ lệch được chấp nhận, policy version, kết quả và thời điểm server. Chỉ lưu chi tiết bộ đếm khi có nhu cầu vận hành rõ và quyền truy cập phù hợp.
+Audits can log request reference, credential version, operation type, accepted offset, policy version, outcome, and server timestamp. Log exact counter details only with clear operational need and appropriate access controls.
 
-Không log mã, seed, QR provision hoặc grant. Không dùng các bí mật này làm correlation ID hay nhãn metric. Chỉ thu thập thông tin đủ để phân biệt mất đồng bộ, thử sai, xung đột ghi và lỗi hạ tầng.
+Do not log codes, seeds, provisioning QR data, or grants. Do not use these secrets as correlation IDs or metric labels. Collect only enough information to distinguish desynchronization, guessing, write conflicts, and infrastructure errors.
 
-Giao diện hỗ trợ có thể hướng dẫn người dùng chọn đúng token, sinh đúng số mã liên tiếp và ngừng bấm thêm trong lúc gửi. Nhân viên hỗ trợ không cần xin seed hoặc yêu cầu tắt bảo vệ tài khoản để “thử cho nhanh”.
+Support interfaces can guide users to pick the right token, generate the right number of consecutive codes, and stop pressing again while submitting. Support staff do not need to ask for seeds or request disabling account protections to "test quickly."
 
-## 13. Các hành vi cần kiểm chứng khi triển khai
+## 13. Behaviors to Verify During Implementation
 
-Có thể kiểm tra phép tính HOTP bằng các vector công khai của [RFC 4226, Appendix D](https://www.rfc-editor.org/rfc/rfc4226.html#appendix-D). Chẳng hạn, với khóa thử ASCII `12345678901234567890` và mã sáu chữ số:
+HOTP computation can be verified using the public test vectors in [RFC 4226, Appendix D](https://www.rfc-editor.org/rfc/rfc4226.html#appendix-D). For instance, with ASCII test key `12345678901234567890` and six-digit codes:
 
-| Counter | HOTP mong đợi |
+| Counter | Expected HOTP |
 |---:|---|
 | 0 | `755224` |
 | 1 | `287082` |
 | 2 | `359152` |
 
-Đây là dữ liệu thử công khai, không được dùng làm seed production. Khớp vector chỉ kiểm tra một phần phép tính, chưa chứng minh an toàn của cả quy trình khôi phục.
+This is public test data and must never be used as a production seed. Matching test vectors verifies only one part of the calculation, not the security of the entire recovery workflow.
 
-Các yêu cầu hành vi dưới đây chưa phải kết quả kiểm thử đã chạy cùng bài học:
+The behavioral requirements below are not test results already run with this lesson:
 
-| Tình huống | Hành vi cần đạt |
+| Scenario | Required Behavior |
 |---|---|
-| Mã đúng tại `C_S` | Chấp nhận theo ngữ cảnh và chuyển tới `C_S + 1` |
-| Mã đúng ở vị trí cuối cửa sổ | Chấp nhận đúng biên và chuyển qua vị trí vừa dùng |
-| Mã nằm ngoài cửa sổ | Không tự mở rộng phạm vi để tìm cho tới khi khớp |
-| Mã từ vị trí đã tiêu thụ | Không chấp nhận lại chính vị trí đó |
-| Mã sai | Bộ đếm HOTP giữ nguyên, ngân sách thất bại được lưu |
-| Hai mã khớp nhưng không liên tiếp | Không nhận như chuỗi đồng bộ theo hợp đồng hai mã |
-| Mã đầu đúng, mã sau sai | Không commit một nửa chuỗi |
-| Chuỗi bắt đầu tại `407` và có hai mã | Sau thành công chuyển sang `409` |
-| Cùng một vị trí được xác minh đồng thời ở hai node | Không tạo hai lần tiêu thụ bền vững |
-| Đăng nhập đã dùng một vị trí trước khôi phục | Khôi phục thấy trạng thái mới và không dùng lại vị trí đó |
-| Nhiều vị trí ứng viên khớp toàn bộ đầu vào | Đi vào nhánh xử lý mơ hồ đã định |
-| Ghi bằng chứng thất bại trong transaction chung | Không để lại tăng bộ đếm đơn độc |
-| Mất response sau commit | Không hạ bộ đếm hoặc tạo thêm bằng chứng độc lập |
-| Credential bị thu hồi hoặc đổi version khi đang xử lý | Không nhận kết quả dựa trên snapshot cũ |
-| Counter hoặc biên cửa sổ gây tràn số | Từ chối có kiểm soát, không quay vòng |
-| Client gửi counter rất lớn hoặc nhỏ hơn trạng thái server | Kiểm tra giới hạn và quan hệ; không cập nhật trực tiếp |
-| Khôi phục backup có bộ đếm cũ | Không phục sinh mã đã dùng mà không có xử lý trạng thái phù hợp |
-| Seed bị lộ nhưng đồng bộ vẫn thành công | Không coi đó là bằng chứng sự cố đã được khắc phục |
-| Mất thiết bị hoàn toàn | Dùng nhánh khôi phục khác, không yêu cầu sinh mã từ thiết bị đã mất |
-| HOTP đúng nhưng chưa đủ quyền thay MFA hoặc passkey | Chỉ ghi bằng chứng được phép, chưa thực hiện thay thế |
+| Valid code at `C_S` | Accept within context and advance to `C_S + 1` |
+| Valid code at last window position | Accept at exact boundary and advance past the used position |
+| Code outside window | Do not auto-widen range to search until matching |
+| Code from an already-consumed position | Do not accept that exact position again |
+| Wrong code | HOTP counter stays unchanged; failure budget persisted |
+| Two matching codes that are not consecutive | Do not accept as a resync sequence under the two-code contract |
+| First code right, second code wrong | Do not commit half a sequence |
+| Sequence starting at `407` with two codes | Advance to `409` on success |
+| Same position verified concurrently on two nodes | Do not create two durable consumptions |
+| Login already used a position before recovery | Recovery sees new state and does not reuse that position |
+| Multiple candidate positions match full input | Enter defined ambiguity-handling branch |
+| Writing evidence fails inside shared transaction | Do not leave a standalone counter increment behind |
+| Lost response after commit | Do not decrement counter or create additional independent evidence |
+| Credential revoked or version changed mid-processing | Do not accept result based on stale snapshot |
+| Counter or window bound causes integer overflow | Reject cleanly; do not wrap around |
+| Client sends huge counter or one below server state | Check bounds and relation; do not update directly |
+| Restoring backup with old counter | Do not resurrect used codes without proper state handling |
+| Seed exposed yet resync still succeeds | Do not treat that as proof the incident is resolved |
+| Complete device loss | Use another recovery branch; do not demand codes from lost device |
+| Valid HOTP without sufficient authority to replace MFA or passkey | Record only permitted evidence; do not perform replacement |
 
-Một thiết kế đạt mục tiêu khi có thể giải thích bộ đếm đã tiến tới đâu, bằng chứng nào được ghi và quyền nào được cấp sau mọi lần thử, retry hoặc sự cố. Khôi phục bộ đếm phải giữ tính dùng một lần của credential; khôi phục tài khoản phải giữ đúng điều kiện thay phương thức xác thực.
+A design meets its objective when it can explain how far the counter advanced, what evidence was recorded, and what authority was granted after every attempt, retry, or failure. Counter recovery must preserve the credential's single-use property; account recovery must preserve proper conditions for replacing authentication methods.

@@ -1,124 +1,124 @@
-# Backpressure request body trong Spring WebFlux khi xác thực HMAC
+# Request Body Backpressure in Spring WebFlux for HMAC Authentication
 
-## 1. Bài toán: cần xác minh HMAC trước khi xử lý body
+## 1. Problem Statement: Verifying HMAC Before Processing the Body
 
-Trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, một client HTTP tạo chữ ký HMAC từ shared secret và **canonical request**. Hợp đồng ký có thể ràng buộc method, URI, header, key ID, timestamp, nonce và digest của request body. Server phải kiểm tra chữ ký, chống replay bằng timestamp/nonce, trạng thái credential khi key rotation, sau đó mới cho phép nghiệp vụ tiếp tục. Với **Spring WebFlux**, request body không phải một `InputStream` thông thường như Spring MVC, mà thường được biểu diễn thành luồng:
+In the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module, an HTTP client generates an HMAC signature from a shared secret and a **canonical request**. The signing contract may bind the method, URI, headers, key ID, timestamp, nonce, and a digest of the request body. The server must verify the signature, protect against replay via timestamps/nonces, check credential state during key rotation, and only then allow business logic to proceed. In **Spring WebFlux**, the request body is not an ordinary `InputStream` as in Spring MVC, but is typically represented as a stream:
 
 ~~~java
 Flux<DataBuffer> body = exchange.getRequest().getBody();
 ~~~
 
-Đây là luồng **reactive**, có cơ chế yêu cầu dữ liệu theo nhu cầu (*demand/backpressure*). Tuy nhiên, một HTTP body hợp lệ về mặt giao thức vẫn có thể lớn hàng gigabyte. Nếu bộ lọc HMAC gom mọi `DataBuffer` vào RAM, hệ thống có thể hết bộ nhớ **ngay cả khi upstream tuân thủ backpressure**.
+This is a **reactive** stream featuring demand-based data flow (*demand/backpressure*). However, a protocol-valid HTTP body can still be gigabytes in size. If an HMAC filter collects every `DataBuffer` into RAM, the system can run out of memory **even when upstream respects backpressure**.
 
-Bài **Backpressure request body** trong chương **Spring WebFlux integration** tập trung trả lời bốn câu hỏi:
+The lesson **Request Body Backpressure** in the **Spring WebFlux integration** chapter focuses on answering four questions:
 
-1. **Khi nào** cần đọc body để xác minh HMAC và vì sao phải giữ body cho handler đọc tiếp?
-2. **Backpressure** giải quyết điều gì, còn giới hạn byte, timeout và concurrency giải quyết điều gì?
-3. Làm sao quản lý vòng đời `DataBuffer` — bao gồm các buffer dùng pooled memory — khi success, error, cancel hoặc client ngắt kết nối?
-4. Làm sao kiểm thử pipeline từ WebFlux `WebFilter`, `ReactiveAuthenticationManager`, `SecurityWebFilterChain` đến controller và gateway?
+1. **When** must the body be read to verify HMAC, and why must it be preserved for the handler to read next?
+2. What does **backpressure** solve, versus what do byte limits, timeouts, and concurrency limits solve?
+3. How do you manage the lifecycle of `DataBuffer`—including buffers backed by pooled memory—on success, error, cancellation, or client disconnect?
+4. How do you test the pipeline from WebFlux `WebFilter`, `ReactiveAuthenticationManager`, and `SecurityWebFilterChain` through to the controller and gateway?
 
-Mục tiêu là hiểu và thiết kế **một luồng xác thực HMAC non-blocking, có giới hạn tài nguyên và không phát sinh side effect trước khi chứng minh toàn vẹn request**.
+The goal is to understand and design **a non-blocking, resource-bounded HMAC authentication flow that triggers no side effects before proving request integrity**.
 
-## 2. Phân biệt backpressure, buffer và giới hạn request body
+## 2. Distinguishing Backpressure, Buffering, and Request Body Limits
 
-### Backpressure là gì?
+### What Is Backpressure?
 
-Trong Reactive Streams, một subscriber thông báo số lượng phần tử mà nó muốn nhận qua `request(n)`. Publisher tuân thủ quy ước sẽ không phát ra nhiều phần tử hơn nhu cầu đã yêu cầu. Với WebFlux trên Reactor Netty, điều này giúp phối hợp tốc độ tiêu thụ và sản xuất dữ liệu, cùng các cơ chế điều khiển I/O tương ứng.
+In Reactive Streams, a subscriber signals how many elements it wants to receive via `request(n)`. A compliant publisher emits no more elements than requested. In WebFlux on Reactor Netty, this coordinates production and consumption speeds alongside the corresponding I/O flow controls.
 
-Nhưng **một phần tử `DataBuffer` không đồng nghĩa một byte**. Hai request có thể đều phát 10 phần tử nhưng tổng bytes khác nhau rất lớn. Một operator yêu cầu lần lượt các phần tử cũng có thể **tích lũy toàn bộ dữ liệu đã nhận**.
+However, **one `DataBuffer` element does not mean one byte**. Two requests may both emit 10 elements yet differ hugely in total bytes. An operator requesting elements sequentially can also **accumulate all received data**.
 
-### Ba giới hạn riêng biệt
+### Three Distinct Limits
 
-| Cơ chế | Điều kiểm soát | Điều **không** tự bảo đảm |
+| Mechanism | What It Controls | What It Does **Not** Guarantee by Itself |
 | --- | --- | --- |
-| Backpressure | Nhu cầu nhận phần tử theo thời điểm | Giới hạn **tổng bytes** của request |
-| Per-request body limit | Không giữ body vượt `maxBodyBytes` | Số request lớn chạy đồng thời |
-| Concurrency, rate và timeout limit | Tổng số request/heap/connection bị tiêu thụ cùng lúc | Tính đúng đắn của canonical HMAC hoặc replay |
+| Backpressure | Element demand rate over time | Bounding **total bytes** of a request |
+| Per-request body limit | Never buffering bodies past `maxBodyBytes` | Bounding concurrent large requests |
+| Concurrency, rate, and timeout limits | Total requests/heap/connections consumed simultaneously | Correctness of canonical HMAC or replay protection |
 
-Ví dụ: 1.000 request đồng thời, mỗi request buffer tối đa **1 MiB**, đã có thể giữ gần **1 GiB** raw body trong RAM, chưa tính bản sao, object, Netty direct memory và overhead. Vì vậy, chỉ đặt `maxBodyBytes = 1 MiB` là chưa đủ nếu không giới hạn số request đồng thời.
+For example: 1,000 concurrent requests, each buffering up to **1 MiB**, can already hold nearly **1 GiB** of raw body in RAM, before counting copies, objects, Netty direct memory, and overhead. Therefore, setting `maxBodyBytes = 1 MiB` alone is insufficient without limiting concurrent requests.
 
-**Kết luận:** backpressure giúp điều tiết dòng chảy, còn **giới hạn bytes, concurrency, thời gian đọc và chính sách lỗi** mới tạo ranh giới tài nguyên rõ ràng cho bước xác thực.
+**Conclusion:** backpressure regulates stream flow, while **byte caps, concurrency caps, read deadlines, and error policies** establish concrete resource boundaries for authentication.
 
-## 3. Luồng xác thực HMAC trong WebFlux
+## 3. HMAC Authentication Flow in WebFlux
 
-Một thiết kế có thể dùng `WebFilter` trong `SecurityWebFilterChain`, hoặc `AuthenticationWebFilter` với `ServerAuthenticationConverter` phù hợp. Các thành phần cần được đặt đúng ranh giới:
+A design may use a `WebFilter` inside `SecurityWebFilterChain`, or an `AuthenticationWebFilter` with a matching `ServerAuthenticationConverter`. Components must sit at proper boundaries:
 
 ~~~mermaid
 flowchart TD
-    C["Client gửi request HMAC"] --> G["Gateway / Reactor Netty"]
+    C["Client sends HMAC request"] --> G["Gateway / Reactor Netty"]
     G --> F["WebFlux SecurityWebFilterChain"]
-    F --> L["Parse signed headers và giới hạn input"]
-    L --> B["Đọc DataBuffer có max byte + timeout"]
+    F --> L["Parse signed headers and limit input"]
+    L --> B["Read DataBuffer with max bytes + timeout"]
     B --> D["Digest raw body bytes + canonical request"]
     D --> A["ReactiveAuthenticationManager / HMAC verifier"]
-    A --> K{"Credential, HMAC, timestamp, nonce hợp lệ?"}
-    K -->|Không| E["401 / 413 / 503 theo nguyên nhân"]
-    K -->|Có| R["Gắn Authentication vào Reactor Context"]
-    R --> W["Replayable body cho downstream"]
-    W --> P["Authorization tenant/action/resource"]
-    P -->|Từ chối| X["403 hoặc policy che resource"]
-    P -->|Cho phép| H["WebFlux handler / controller"]
+    A --> K{"Credential, HMAC, timestamp, nonce valid?"}
+    K -->|No| E["401 / 413 / 503 by cause"]
+    K -->|Yes| R["Attach Authentication to Reactor Context"]
+    R --> W["Replayable body for downstream"]
+    W --> P["Tenant/action/resource authorization"]
+    P -->|Denied| X["403 or resource-hiding policy"]
+    P -->|Allowed| H["WebFlux handler / controller"]
 ~~~
 
-Các quy tắc bắt buộc:
+Mandatory rules:
 
-- Chỉ coi **principal/client** là đã xác thực sau khi dùng đúng secret để kiểm tra chữ ký và các điều kiện credential, timestamp/nonce.
-- Body dùng cho `SHA-256` phải là **bytes thực sự nằm trong hợp đồng ký**, không phải JSON được deserialize rồi serialize lại.
-- Khi body đã được đọc để xác minh, controller/codec phải tiếp tục nhận đúng body đó, không nhận `Flux.empty()` do stream bị tiêu thụ.
-- Chỉ sau xác thực mới đặt `Authentication` tin cậy vào **Reactor Context**; không dùng `ThreadLocal` của Servlet cho WebFlux.
-- HMAC đúng vẫn phải qua **authorization**: principal được phép gọi action, tenant và resource cụ thể hay không.
+- Treat the **principal/client** as authenticated only after verifying the signature with the right secret along with credential, timestamp, and nonce conditions.
+- The body fed to `SHA-256` must be the **exact bytes specified in the signing contract**, not JSON that was deserialized and re-serialized.
+- Once the body has been read for verification, the controller/codec must still receive that exact body rather than receiving `Flux.empty()` from an exhausted stream.
+- Only after authentication should a trusted `Authentication` be placed into **Reactor Context**; never use Servlet `ThreadLocal` in WebFlux.
+- Valid HMAC must still pass **authorization**: whether the principal is permitted to invoke that specific action, tenant, and resource.
 
-## 4. DataBuffer là gì và tại sao có thể rò rỉ bộ nhớ?
+## 4. What Is a DataBuffer and Why Can It Leak Memory?
 
-`DataBuffer` là API trừu tượng thao tác trên vùng dữ liệu byte. Trong thực tế, các `DataBuffer` có thể dùng bộ nhớ heap hoặc **pooled/direct buffer** do Netty quản lý. Đối với pooled buffer, việc giữ lại tham chiếu mà không release đúng có thể gây **memory leak** ngoài heap Java.
+`DataBuffer` is an abstraction over a byte memory region. In practice, `DataBuffer` instances may use heap memory or **pooled/direct buffers** managed by Netty. For pooled buffers, holding onto references without proper release can cause **memory leaks** outside the Java heap.
 
-Ba tình huống nguy hiểm:
+Three dangerous situations:
 
-- **Thu gom nhưng không release:** code đọc `DataBuffer` vào một mảng byte rồi bỏ qua `DataBufferUtils.release(buffer)` khi cần, đặc biệt trong path lỗi.
-- **Release quá sớm:** đưa `DataBuffer` vào luồng downstream rồi release trước khi consumer đọc; kết quả là truy cập dữ liệu không còn hợp lệ.
-- **Release hai lần:** cùng một buffer bị release ở cả operator trung gian và `DataBufferUtils.join`/consumer vốn đã chịu trách nhiệm về ownership.
+- **Collecting without releasing:** code reads a `DataBuffer` into a byte array and skips `DataBufferUtils.release(buffer)` where required, especially on error paths.
+- **Releasing too early:** passing a `DataBuffer` downstream and releasing it before the consumer reads it, resulting in reading invalid/freed data.
+- **Releasing twice:** the same buffer is released by both an intermediate operator and `DataBufferUtils.join`/the consumer that already owns it.
 
-Trong Reactor, `onNext`, `onError`, `onComplete` và `cancel` đều ảnh hưởng đến vòng đời dữ liệu. Một request bị hủy giữa chừng có thể không chạy qua nhánh “happy path” mà lập trình viên dự kiến.
+In Reactor, `onNext`, `onError`, `onComplete`, and `cancel` all govern data lifecycles. A request cancelled mid-flight may bypass the "happy path" a developer expected.
 
-### Ownership của DataBuffer
+### DataBuffer Ownership
 
-| Tình huống | Ai cần chịu trách nhiệm? |
+| Situation | Who Is Responsible? |
 | --- | --- |
-| Gọi `DataBufferUtils.join(...)` thành công | Caller phải **release joined buffer** sau khi sử dụng |
-| `DataBufferUtils.join` hủy/lỗi/giới hạn quá mức | Operator quản lý và release các buffer nó đã tích lũy theo contract |
-| Tự lưu các DataBuffer vào `List` | Code tự quản lý ownership, release cả lúc error/cancel |
-| Tạo `DataBuffer` từ `bufferFactory.wrap(bytes)` rồi đưa vào HTTP response/handler | Chuyển ownership theo luồng tiêu thụ tương ứng; không release tùy tiện trước consumer |
-| Operator bỏ rơi phần tử `DataBuffer` | Cần kiểm tra khả năng discard và xử lý cleanup thích hợp theo operator |
+| `DataBufferUtils.join(...)` succeeds | Caller must **release the joined buffer** after use |
+| `DataBufferUtils.join` cancels/errors/exceeds limit | Operator manages and releases accumulated buffers per contract |
+| Manually storing `DataBuffer`s in a `List` | Your code manages ownership, including release on error/cancel |
+| Creating a `DataBuffer` via `bufferFactory.wrap(bytes)` and passing to HTTP response/handler | Ownership transfers to the consuming pipeline; do not release prematurely before consumer |
+| Operator discards a `DataBuffer` element | Check discard behavior and attach appropriate cleanup per operator |
 
-Vì quản lý pooled buffer có thể phức tạp, với **body nhỏ phải verify trước controller**, một chiến lược dễ kiểm soát là: **gom có giới hạn → copy sang `byte[]` → release joined buffer đúng một lần → tạo `DataBuffer` mới để replay**.
+Because managing pooled buffers directly is error-prone, for **small bodies requiring verification before the controller**, an easy-to-control strategy is: **bounded join → copy to `byte[]` → release joined buffer once → create fresh `DataBuffer` for replay**.
 
-## 5. Sai lầm phổ biến: gom body không giới hạn
+## 5. Common Mistake: Unbounded Body Joining
 
-Ví dụ **không an toàn**:
+**Unsafe** example:
 
 ~~~java
 Mono<DataBuffer> allBody =
     DataBufferUtils.join(exchange.getRequest().getBody());
 ~~~
 
-Overload trên **không đặt giới hạn tổng bytes**. Dù có backpressure, operator vẫn có thể tích lũy toàn bộ request trong bộ nhớ trước khi tạo kết quả.
+That overload **imposes no total-byte limit**. Even with backpressure, the operator can accumulate the entire request in memory before producing a result.
 
-Một biến thể khác cũng không an toàn:
+Another unsafe variant:
 
 ~~~java
 Mono<List<DataBuffer>> allChunks =
     exchange.getRequest().getBody().collectList();
 ~~~
 
-`collectList()` không bảo đảm giới hạn bytes; nếu tự giữ các pooled `DataBuffer` mà không release đúng ở error/cancel, còn có nguy cơ memory leak.
+`collectList()` guarantees no byte limit; if pooled `DataBuffer`s are held without proper release on error/cancel, it also risks memory leaks.
 
-Tương tự, không dùng `onBackpressureBuffer()` không giới hạn hoặc `cache()` vô điều kiện trên `Flux<DataBuffer>` để “cho controller đọc lại”. Các operator này có thể giữ buffer qua nhiều subscriber, tích lũy bộ nhớ hoặc giữ pooled memory sau khi request kết thúc.
+Likewise, never use unbounded `onBackpressureBuffer()` or unconditional `cache()` on `Flux<DataBuffer>` to "let the controller read again." These operators can hold buffers across multiple subscribers, accumulate memory, or retain pooled memory after the request finishes.
 
-**Biện pháp tối thiểu:** dùng overload `DataBufferUtils.join(Publisher, maxByteCount)` với giới hạn byte dương, đồng thời giới hạn ở ingress/gateway và số request HMAC đang xử lý.
+**Minimum safeguard:** use the `DataBufferUtils.join(Publisher, maxByteCount)` overload with a positive byte limit, alongside ingress/gateway limits and caps on concurrent HMAC requests.
 
-## 6. Đọc body có giới hạn và release an toàn
+## 6. Bounded Body Reading and Safe Release
 
-Ví dụ Java 17, Spring WebFlux trên Reactor, trích xuất toàn bộ body **khi body đủ nhỏ để giữ trong RAM**:
+Java 17, Spring WebFlux on Reactor example extracting the whole body **when the body is small enough to hold in RAM**:
 
 ~~~java
 import org.reactivestreams.Publisher;
@@ -147,41 +147,41 @@ public final class BoundedBodyCapture {
                         joined.read(bytes);
                         return bytes;
                     } finally {
-                        // Release joined buffer kể cả khi đọc/copy lỗi.
+                        // Release joined buffer even if read/copy fails.
                         DataBufferUtils.release(joined);
                     }
                 })
-                // Request không có body vẫn có dữ liệu ký rõ ràng:
-                // SHA-256 của mảng bytes rỗng.
+                // Requests without a body still have deterministic signing input:
+                // SHA-256 of an empty byte array.
                 .defaultIfEmpty(new byte[0])
         );
     }
 }
 ~~~
 
-Các điểm cần hiểu:
+Key points to understand:
 
-1. `DataBufferUtils.join(body, maxBodyBytes)` tích lũy tối đa số byte theo giới hạn; khi vượt giới hạn, operator phát `DataBufferLimitException` và quản lý các buffer đã tích lũy.
-2. Mã copy dữ liệu từ joined buffer sang `byte[]` một lần rồi **release joined buffer trong `finally`**.
-3. `Mono.defer` giúp việc tham gia đọc dữ liệu diễn ra khi subscriber đăng ký, không ngay lúc dựng chuỗi operator.
-4. `Mono.empty()` từ body rỗng được chuyển thành `byte[0]` để cả GET không body hoặc POST body rỗng có hash xác định.
-5. Chỉ dùng helper này cho **một lần tiêu thụ nguồn request body**. Nó không biến publisher gốc thành nguồn có thể đọc nhiều lần.
-6. Giới hạn áp dụng cho dữ liệu tới được `ServerHttpRequest.getBody()`. Nếu proxy giải nén/nén hoặc biến đổi payload, cần xác định **bytes nào là đối tượng được ký** và giới hạn cả trước/sau transformation khi phù hợp.
+1. `DataBufferUtils.join(body, maxBodyBytes)` accumulates up to the byte limit; exceeding it emits `DataBufferLimitException` and manages accumulated buffers.
+2. Code copies bytes from the joined buffer into `byte[]` once and **releases the joined buffer in `finally`**.
+3. `Mono.defer` ensures subscribing to read data happens when the subscriber subscribes, not eagerly during chain assembly.
+4. `Mono.empty()` from an empty body turns into `byte[0]` so bodyless GETs or empty-body POSTs have a deterministic hash.
+5. Use this helper for **single consumption of the request body source**. It does not make the original publisher re-readable.
+6. The limit applies to data arriving at `ServerHttpRequest.getBody()`. If a proxy decompresses/compresses or mutates payloads, define **which bytes are signed** and enforce limits before/after transformation as appropriate.
 
-### Khi vượt giới hạn thì sao?
+### What Happens When the Limit Is Exceeded?
 
-Nếu body vượt `maxBodyBytes`, `DataBufferLimitException` cần được ánh xạ thành phản hồi **413 Content Too Large** hoặc chính sách lỗi tương đương. Không được:
+If a body exceeds `maxBodyBytes`, `DataBufferLimitException` must be mapped to **413 Content Too Large** or the equivalent error policy. Never:
 
-- Bỏ qua phần bytes vượt quá rồi ký digest của **body bị cắt**;
-- Tăng giới hạn tự động theo `Content-Length` do client tự khai;
-- Chuyển sang xác minh chỉ các header mà không ký body;
-- Tiếp tục controller khi body chưa được xác thực.
+- Drop excess bytes and verify the digest of a **truncated body**;
+- Automatically raise the limit based on a client-supplied `Content-Length`;
+- Fall back to verifying only headers without signing the body;
+- Invoke the controller when the body has not been verified.
 
-Nên đặt giới hạn thêm ở ingress/Netty, yêu cầu timeout đọc và concurrency budget. `maxInMemorySize` ở các codec WebFlux hữu ích cho giải mã body, **không thay thế** giới hạn byte của custom HMAC filter đọc raw `Flux<DataBuffer>`.
+Additional limits should be set at ingress/Netty, read timeouts, and concurrency budgets. `maxInMemorySize` on WebFlux codecs helps during body decoding, **not replacing** the byte cap in a custom HMAC filter reading raw `Flux<DataBuffer>`.
 
-## 7. Phát lại body cho controller sau khi HMAC hợp lệ
+## 7. Replaying the Body to the Controller After Valid HMAC
 
-Với WebFlux, `ServerHttpRequestDecorator` có thể trả về **một publisher mới** phát các bytes đã capture. Điều này cho phép handler/codec đọc body mà filter đã tiêu thụ.
+In WebFlux, `ServerHttpRequestDecorator` can return **a new publisher** emitting the captured bytes. This lets downstream handlers/codecs read the body the filter already consumed.
 
 ~~~java
 import org.springframework.core.io.buffer.DataBuffer;
@@ -205,8 +205,8 @@ final class HmacReplayableRequest extends ServerHttpRequestDecorator {
 
     @Override
     public Flux<DataBuffer> getBody() {
-        // Tạo DataBuffer riêng ở MỖI subscription;
-        // không đưa cùng pooled buffer cho hai subscriber.
+        // Create a separate DataBuffer on EACH subscription;
+        // never hand the same pooled buffer to two subscribers.
         return Flux.defer(() ->
             Flux.just(bufferFactory.wrap(originalBody.clone()))
         );
@@ -214,21 +214,21 @@ final class HmacReplayableRequest extends ServerHttpRequestDecorator {
 }
 ~~~
 
-Đây là wrapper dành cho request đã **được buffer toàn bộ có giới hạn**. Trong một pipeline thông thường, chỉ downstream handler/codec sẽ subscribe vào `getBody()`. Việc mỗi subscription có bản copy riêng ngăn một consumer thay đổi vùng nhớ mà consumer khác đang dùng, nhưng vẫn tạo **overhead bộ nhớ**; nên giới hạn body và tránh những subscription không cần thiết.
+This wrapper targets requests that have been **fully buffered within bounds**. In a standard pipeline, only the downstream handler/codec subscribes to `getBody()`. Giving each subscription its own copy prevents one consumer from mutating memory another consumer is reading, at the cost of **memory overhead**; bound the body and avoid unnecessary subscriptions.
 
-Khi tạo request decorator, có thể dùng `exchange.getResponse().bufferFactory()` như một nguồn `DataBufferFactory` của môi trường đang xử lý. Việc đưa buffer vào `Flux` chuyển ownership tới consumer WebFlux; **không tự release ngay sau `Flux.just`**, vì buffer sẽ không còn hợp lệ khi codec đọc.
+When building the request decorator, you can use `exchange.getResponse().bufferFactory()` as the `DataBufferFactory` of the active runtime. Emitting the buffer in `Flux` transfers ownership to the WebFlux consumer; **do not release it immediately after `Flux.just`**, or the buffer will become invalid when the codec reads it.
 
-Đối với body rỗng, publisher phát một `DataBuffer` kích thước 0; nếu một component yêu cầu `Flux.empty()` thay thế, phải đảm bảo hợp đồng xử lý body rỗng vẫn nhất quán. Không nên dùng một cached `DataBuffer` duy nhất trên nhiều request hay nhiều subscription.
+For an empty body, the publisher emits a zero-length `DataBuffer`; if a component expects `Flux.empty()` instead, ensure empty-body handling remains consistent. Never reuse a single cached `DataBuffer` across requests or across subscriptions.
 
-### Tại sao không gọi getBody hai lần trên request gốc?
+### Why Not Call `getBody()` Twice on the Original Request?
 
-`getBody()` của request gốc không phải API hứa cho phép đọc lại. Nếu filter đã subscribe, rồi controller subscribe lần nữa, có thể thấy body rỗng, lỗi I/O hoặc hành vi phụ thuộc adapter. **Phát lại từ bản sao bytes đã capture**, không subscribe lại raw request.
+The original request's `getBody()` makes no promise of re-readability. If the filter subscribes once and the controller subscribes again, the controller may observe an empty body, an I/O error, or adapter-dependent behavior. **Replay from the captured byte copy**, never by re-subscribing to the raw request.
 
-## 8. Vị trí xác thực và Reactor Context trong WebFlux
+## 8. Authentication Placement and Reactor Context in WebFlux
 
-Spring Security reactive có `SecurityWebFilterChain`, `AuthenticationWebFilter`, `ReactiveAuthenticationManager` và `ReactiveSecurityContextHolder`. Không dùng `SecurityContextHolder` thread-local của mô hình Servlet để truyền principal qua một reactive pipeline, vì tác vụ có thể chuyển thread.
+Spring Security reactive provides `SecurityWebFilterChain`, `AuthenticationWebFilter`, `ReactiveAuthenticationManager`, and `ReactiveSecurityContextHolder`. Never use Servlet-style thread-local `SecurityContextHolder` to pass principals through a reactive pipeline, because execution can switch threads.
 
-Ví dụ kiến trúc một custom `WebFilter` (đơn giản hóa):
+Simplified custom `WebFilter` architectural example:
 
 ~~~java
 import org.springframework.core.io.buffer.DataBufferLimitException;
@@ -260,14 +260,14 @@ record AuthDecision(
 }
 
 interface ReactiveHmacVerifier {
-    // Đọc registry/secret non-blocking, dựng canonical request
-    // từ dữ liệu HTTP và raw body, kiểm tra HMAC + timestamp/nonce.
+    // Non-blocking registry/secret lookup, build canonical request
+    // from HTTP data and raw body, verify HMAC + timestamp/nonce.
     Mono<Authentication> authenticate(
         ServerWebExchange exchange, byte[] rawBody);
 }
 
 interface SafeErrorResponder {
-    // Response JSON đã kiểm soát thông tin, không lộ key/secret.
+    // Controlled JSON response without leaking keys/secrets.
     Mono<Void> reject(ServerWebExchange exchange, HttpStatus status);
 }
 
@@ -308,8 +308,8 @@ public final class HmacBodyWebFilter implements WebFilter {
                 ServerWebExchange mutated =
                     exchange.mutate().request(replay).build();
 
-                // Xử lý lỗi của CHÍNH bước xác thực tại đây;
-                // không bắt nhầm lỗi do controller ném thành 401.
+                // Handle errors ONLY of the authentication step here;
+                // never mis-catch controller exceptions as 401.
                 Mono<AuthDecision> decision =
                     verifier.authenticate(mutated, rawBody)
                         .map(AuthDecision::accepted)
@@ -329,7 +329,7 @@ public final class HmacBodyWebFilter implements WebFilter {
                             exchange, HttpStatus.UNAUTHORIZED);
                     }
 
-                    // Context phải nằm trong reactive subscription.
+                    // Context must sit on the reactive subscription.
                     return chain.filter(mutated)
                         .contextWrite(
                             ReactiveSecurityContextHolder
@@ -340,13 +340,13 @@ public final class HmacBodyWebFilter implements WebFilter {
 }
 ~~~
 
-**Mã này là khung kiến trúc có điều kiện áp dụng**, không phải cấu hình production hoàn chỉnh: cần giới hạn route nào được xác thực bằng filter này, cách tạo canonical URI/header, cách ghi response khi đã committed và cách phân loại lỗi phụ trợ. Lỗi registry/secret manager/replay store **không được biến thành 2xx**; một loại lỗi phụ trợ riêng có thể được chuyển thành 503 bởi bước verifier/responder theo chính sách. Trong mẫu, `DataBufferLimitException` được chuyển thành `CaptureOutcome` ngay trong bước capture trước khi gọi `chain.filter`, nên lỗi từ handler phía sau không bị nhầm thành lỗi body quá lớn của HMAC filter. Những lỗi publisher khác phải được xử lý fail closed, không được coi như body rỗng.
+**This code is an architectural skeleton with applicability constraints**, not a complete production configuration: you must still scope which routes the filter authenticates, construct canonical URI/headers, guard against writing after response commit, and classify auxiliary dependency failures. Registry/secret-manager/replay-store errors **must never turn into 2xx**; a distinct auxiliary exception type can be mapped to 503 by the verifier/responder per policy. In this pattern, `DataBufferLimitException` becomes `CaptureOutcome` inside the capture stage before `chain.filter`, so downstream handler errors are never confused with an HMAC oversized-body error. Other publisher errors must fail closed, never treated as an empty body.
 
-**Giới hạn ví dụ:** `rawBody` tồn tại trong memory tới khi nhánh xử lý không còn tham chiếu. Nếu có nhiều request đồng thời hoặc downstream chậm, footprint có thể cao dù từng request dưới 1 MiB. Filter không hỗ trợ body lớn hoặc streaming không giới hạn.
+**Example limitation:** `rawBody` remains in memory until the processing branch drops references. Under high concurrency or slow downstream processing, memory footprint can be substantial even if each request is under 1 MiB. The filter does not support large bodies or unbounded streaming.
 
-### Gắn filter trong SecurityWebFilterChain
+### Wiring the Filter in SecurityWebFilterChain
 
-Với WebFlux, dùng `SecurityWebFilterChain` và `ServerHttpSecurity`, **không dùng `HttpSecurity` của Spring MVC**:
+With WebFlux, use `SecurityWebFilterChain` and `ServerHttpSecurity`, **never Spring MVC's `HttpSecurity`**:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -383,39 +383,39 @@ class HmacWebFluxSecurityConfig {
 }
 ~~~
 
-Vì `HmacBodyWebFilter` được chèn vào authentication stage, phải kiểm tra **thứ tự filter thực tế** và các handler dành cho authentication/authorization. Nếu WebFilter đồng thời được đăng ký global ngoài `SecurityWebFilterChain`, nó có thể chạy **hai lần**, phát hiện nonce giả là replay. Endpoint khác cần chain phù hợp, có order/matcher rõ ràng. Việc tắt CSRF trong ví dụ chỉ hợp lý cho API máy–máy stateless, **không** dùng cookie/session của trình duyệt để xác thực.
+Because `HmacBodyWebFilter` is inserted at the authentication stage, verify the **actual filter ordering** and the authentication/authorization handlers. If a `WebFilter` is simultaneously registered globally outside `SecurityWebFilterChain`, it can execute **twice**, flagging legitimate nonces as replays. Other endpoints need appropriate chains with explicit order and matchers. Disabling CSRF in the example makes sense only for stateless machine-to-machine APIs that **do not** rely on browser cookies/sessions for authentication.
 
-## 9. Reactive HMAC verification: không được block event loop
+## 9. Reactive HMAC Verification: Never Block the Event Loop
 
-Sau khi có body bytes, bộ xác thực cần:
+Once body bytes are captured, the verifier must:
 
-1. Tra **đúng key ID** trong credential registry; lấy principal/owner tenant và trạng thái client/key.
-2. Lấy secret từ secret manager bằng API bất đồng bộ nếu có; không gọi JDBC đồng bộ, SDK vault blocking hoặc `block()` trên event-loop.
-3. Xây canonical request theo hợp đồng: method, raw URI/query, signed header, timestamp, nonce, body SHA-256.
-4. Tính HMAC-SHA256 với secret của key ID đã chọn; so sánh chữ ký byte bằng thao tác an toàn về timing.
-5. Kiểm tra timestamp bằng đồng hồ server và **đăng ký nonce bằng thao tác nguyên tử** trong kho dùng chung giữa các verifier, sau khi HMAC đúng.
-6. Đặt `Authentication` đã xác thực vào Reactor Context, rồi mới chạy authorization.
+1. Look up the **exact key ID** in the credential registry; retrieve principal/tenant owner and client/key status.
+2. Fetch the secret from the secret manager via an asynchronous API if available; never run synchronous JDBC, blocking Vault SDKs, or `block()` on the event loop.
+3. Construct the canonical request per contract: method, raw URI/query, signed headers, timestamp, nonce, body SHA-256.
+4. Compute HMAC-SHA-256 with the selected key ID's secret; compare signature bytes with a timing-safe operation.
+5. Check the timestamp against the server clock and **atomically register the nonce** in a store shared across verifiers, after HMAC succeeds.
+6. Put the authenticated `Authentication` into the Reactor Context, and only then run authorization.
 
-Phân biệt loại việc:
+Distinguishing work types:
 
-| Công việc | Cách tổ chức |
+| Work | How to Structure |
 | --- | --- |
-| HMAC-SHA256 trên body nhỏ đã buffer | Có thể xử lý CPU cục bộ trong giai đoạn xác thực, với giới hạn byte và tải |
-| Tra secret qua client non-blocking | Dùng `Mono` từ API bất đồng bộ |
-| Thư viện credential/vault chỉ có blocking API | Cô lập bằng scheduler phù hợp như `boundedElastic` với giới hạn và timeout; tốt hơn là dùng driver reactive |
-| `Thread.sleep`, `Mono.block()`, `Future.get()` trên event-loop | **Không dùng** |
-| Kiểm tra nonce trong Redis/DB | Dùng thao tác atomic insert-if-absent, client không blocking |
-| CPU hashing body nhiều MiB cho hàng nghìn request | Đặt body/concurrency budget và đánh giá offload khi cần |
+| HMAC-SHA-256 over a small buffered body | Can run as local CPU work in the auth stage, within byte and load limits |
+| Fetching secret via non-blocking client | Use `Mono` from the asynchronous API |
+| Credential/Vault library has only blocking API | Isolate onto a suitable scheduler such as `boundedElastic` with caps and timeouts; a reactive driver is preferable |
+| `Thread.sleep`, `Mono.block()`, `Future.get()` on event loop | **Forbidden** |
+| Checking nonce in Redis/DB | Use atomic insert-if-absent with a non-blocking client |
+| CPU hashing multi-MiB bodies across thousands of requests | Budget body/concurrency limits and evaluate offloading when needed |
 
-Không dùng `.subscribe()` thủ công trong `WebFilter` để “chạy xác thực nền”, vì filter có thể trả về trước khi xác thực hoàn tất. Mọi công việc bắt buộc phải nằm trong **cùng reactive chain** được trả về, để lỗi và cancellation được quản lý nhất quán.
+Never call `.subscribe()` manually inside a `WebFilter` to "authenticate in the background," because the filter could return before verification finishes. All mandatory work must live inside **the single returned reactive chain** so errors and cancellation are managed consistently.
 
-### Phân biệt xác thực và phân quyền
+### Distinguishing Authentication from Authorization
 
-Nếu client A ký request chọn `tenant-b` bằng secret hợp lệ của A, HMAC có thể đúng nhưng **không chứng minh được quyền của A ở B**. Tính toàn vẹn tenant claim phải được ràng buộc vào canonical request, sau đó kiểm tra owner tenant/delegated grant, action và resource. Effective tenant dùng truy vấn dữ liệu phải đến từ context đã xác thực và phân quyền, không lấy trực tiếp từ `X-Tenant-Id` hay body.
+If client A signs a request targeting `tenant-b` with A's valid secret, the HMAC may pass yet **does not prove A has rights in B**. Bind tenant claim integrity into the canonical request, then verify tenant ownership/delegated grants, action, and resource. The effective tenant used in data queries must come from the authenticated and authorized context, never straight from `X-Tenant-Id` or the body.
 
-## 10. Canonical request và body raw bytes
+## 10. Canonical Request and Raw Body Bytes
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /api/hmac/orders?currency=VND HTTP/1.1
@@ -431,7 +431,7 @@ X-Signature: <base64-hmac-sha256>
 {"orderId":"o-301","amount":180000}
 ~~~
 
-Đây là request minh họa, signature không phải test vector đã tính. Một canonical contract V1 có thể dùng các dòng UTF-8:
+This is an illustrative request; the signature is not a precomputed test vector. A V1 canonical contract could use these UTF-8 lines:
 
 ~~~text
 HMAC-REQUEST-V1
@@ -443,24 +443,24 @@ partner-a-k4
 tenant-a
 2026-11-28T04:00:00Z
 5bd283aa-4208-4b12-8c70-b3ac54f84bc0
-<sha256-hex-cua-raw-body-bytes>
+<sha256-hex-of-raw-body-bytes>
 ~~~
 
-Dòng hash cuối là placeholder. Hợp đồng thực tế phải định nghĩa **các bytes**: `LF` hay `CRLF`, có newline cuối không, query string nào được ký, thứ tự param, xử lý header trùng, percent-encoding, charset, body empty và các transformation trước điểm verify.
+The final hash line is a placeholder. A real contract must define **exact bytes**: `LF` vs. `CRLF`, trailing newline or none, which query string is signed, parameter ordering, duplicate header handling, percent-encoding, charset, empty bodies, and transformations before the verification point.
 
-### Những thay đổi không được tự động hợp nhất
+### Variants That Must Not Be Silently Merged
 
-| Biến thể | Hệ quả nếu ký raw body bytes |
+| Variant | Consequence When Signing Raw Body Bytes |
 | --- | --- |
-| `{"a":1,"b":2}` so với `{"b":2,"a":1}` | Body digest khác |
-| Body JSON thêm khoảng trắng | Digest khác |
-| Body rỗng so với `{}` | Digest khác |
-| `LF` so với `CRLF` | Digest khác |
-| Body bị gateway giải nén hoặc đổi charset | Digest có thể khác |
-| `X-Tenant-Id` thay sau khi ký | Chữ ký phải khác nếu tenant nằm trong hợp đồng ký |
-| URI được proxy rewrite | Canonical target phải lấy theo trust contract của gateway |
+| `{"a":1,"b":2}` vs. `{"b":2,"a":1}` | Different body digest |
+| JSON body with added whitespace | Different digest |
+| Empty body vs. `{}` | Different digest |
+| `LF` vs. `CRLF` | Different digest |
+| Body decompressed or re-encoded by gateway | Digest may differ |
+| `X-Tenant-Id` changed after signing | Signature must differ if tenant is in signing contract |
+| URI rewritten by proxy | Canonical target must follow gateway's trust contract |
 
-Hash body:
+Hashing the body:
 
 ~~~java
 import java.security.MessageDigest;
@@ -481,15 +481,15 @@ final class BodyHash {
 }
 ~~~
 
-Digest SHA-256 của **body rỗng** là `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. Nếu hợp đồng có trường body hash, không bỏ trường đó khi body empty.
+The SHA-256 digest of an **empty body** is `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. If the contract includes a body hash field, do not omit that field when the body is empty.
 
-### Proxy/gateway không được làm thay đổi thông tin đã ký ngoài hợp đồng
+### Proxies/Gateways Must Not Alter Signed Data Outside the Contract
 
-Với WebFlux `ServerHttpRequest`, `getURI().getRawPath()`/`getRawQuery()` có thể hữu ích để xây target, nhưng chỉ đúng **khi ứng dụng thực sự thấy URI mà hợp đồng yêu cầu**. Ingress có thể rewrite path trước khi request tới JVM. Không tin `X-Original-URI` hoặc `X-Forwarded-Host` từ người gọi Internet; gateway cần xóa header tự khai và thiết lập metadata qua kết nối tin cậy.
+With WebFlux `ServerHttpRequest`, `getURI().getRawPath()`/`getRawQuery()` can help construct the target, but only **when the application sees the URI required by the contract**. Ingress may rewrite the path before the request reaches the JVM. Never trust `X-Original-URI` or `X-Forwarded-Host` from Internet callers; the gateway must strip self-declared headers and set metadata over a trusted link.
 
-## 11. Khi body quá lớn: có thực sự xác thực streaming được không?
+## 11. When Bodies Are Too Large: Can You Truly Stream Authentication?
 
-Nếu body vài GiB, **gom toàn bộ vào RAM để verify trước khi cho controller xử lý** là không phù hợp. Có thể muốn tính HMAC-SHA256 incrementally:
+If a body is several GiB, **buffering it completely in RAM to verify before letting the controller run** is unsuitable. You might want to compute HMAC-SHA-256 incrementally:
 
 ~~~text
 for each DataBuffer:
@@ -500,99 +500,99 @@ onComplete:
     verify HMAC
 ~~~
 
-Cách này **giảm bộ nhớ cho việc tính digest**, nhưng không giải quyết hai vấn đề khác:
+This **reduces memory for digest calculation**, yet leaves two other problems unsolved:
 
-1. Nếu sau đó controller vẫn cần chính body gốc, dữ liệu phải được **lưu tạm có giới hạn hoặc truyền lại từ nguồn đáng tin**; không thể dựa vào việc subscribe lại HTTP request.
-2. Nếu controller được phép bắt đầu **ghi database, gửi email hoặc chuyển tiền khi chưa nhận hết body/chưa verify HMAC**, dữ liệu có thể đã tạo side effect trước khi chứng minh tính toàn vẹn.
+1. If the controller still needs the exact original body afterward, the data must be **staged within bounds or re-supplied from a trusted store**; you cannot rely on re-subscribing to the HTTP request.
+2. If the controller is permitted to **write to the database, send emails, or transfer funds before the whole body arrives and HMAC is verified**, side effects may occur before integrity is proven.
 
-Vì vậy, có ba kiểu kiến trúc:
+Hence there are three architectural patterns:
 
-| Phương án | Khi phù hợp | Đánh đổi |
+| Approach | When Suitable | Trade-Offs |
 | --- | --- | --- |
-| Buffer body có giới hạn trước khi verify | JSON nhỏ, machine-to-machine API | Dễ kiểm tra HMAC, tốn RAM theo concurrency |
-| Stream digest vào storage tạm, verify xong mới replay | Upload lớn cần chữ ký toàn request | Cần quota disk, cleanup, encryption/access control và xử lý cancel |
-| Giao thức chunk signing / signed manifest đã thiết kế riêng | Dịch vụ streaming dài | Phức tạp hơn, phải ràng buộc thứ tự, offset, tổng độ dài, end-of-stream và chống replay |
+| Buffer bounded body before verification | Small JSON, machine-to-machine APIs | Easy HMAC check; RAM scales with concurrency |
+| Stream digest to temp storage; replay only after verification | Large uploads needing whole-request signatures | Needs disk quotas, cleanup, encryption/access control, and cancel handling |
+| Dedicated chunk-signing / signed-manifest protocol | Long-lived streaming services | More complex; must bind order, offset, total length, end-of-stream, and anti-replay |
 
-**Chunk signing không phải** chỉ là dùng `Flux<DataBuffer>` và ký mỗi buffer tự phát. HTTP transport có thể chia chunk khác nhau giữa proxy/client; cần một **giao thức ký ở tầng ứng dụng** có version, framing, chain/hash và kiểm thử an toàn độc lập.
+**Chunk signing does not mean** simply taking `Flux<DataBuffer>` and signing each buffer ad hoc. HTTP transports can re-chunk arbitrarily between client and proxy; you need an **application-layer signing protocol** with versioning, framing, hash chaining, and independent security testing.
 
-Nếu endpoint không cần upload lớn, cách an toàn hơn là **từ chối 413** thay vì cố hỗ trợ một chế độ streaming thiếu hợp đồng bảo mật.
+If an endpoint has no need for large uploads, it is safer to **reject with 413** than to expose an ad-hoc streaming mode lacking a solid security contract.
 
-## 12. Timeout, cancellation và client ngắt kết nối
+## 12. Timeouts, Cancellation, and Client Disconnects
 
-Một request có thể bị hủy khi:
+A request can be cancelled when:
 
-- Client đóng TCP connection giữa chừng;
-- Gateway timeout hoặc load balancer cắt kết nối;
-- Authentication dependency timeout;
-- Controller chủ động cancel subscription;
-- Server shutdown hoặc chính sách resource limit từ chối request.
+- The client closes the TCP connection mid-transfer;
+- A gateway timeout or load balancer severs the connection;
+- An authentication dependency times out;
+- The controller actively cancels the subscription;
+- Server shutdown or resource-limit policies reject the request.
 
-Khi cancellation xảy ra trong lúc `DataBufferUtils.join` đang thu dữ liệu, operator quản lý release các buffer đã tích lũy theo contract. Tuy nhiên, bất kỳ buffer nào **code tự giữ riêng** phải được cleanup bằng cơ chế phù hợp. Không chỉ đặt `doOnComplete` và tin mọi request đều hoàn thành; `cancel` không phải `complete`.
+When cancellation happens while `DataBufferUtils.join` is collecting data, the operator manages releasing accumulated buffers per contract. However, any buffers **held manually by your own code** must be cleaned up reliably. Never attach only `doOnComplete` assuming every request completes normally; `cancel` is not `complete`.
 
-Với code tự tạo buffer hoặc temporary files:
+For custom buffers or temporary files:
 
-- Dùng `doFinally(signalType -> ...)` hoặc `usingWhen` để thực hiện cleanup khi success, error **và** cancel.
-- Không giữ pooled `DataBuffer` trong cache/field toàn cục rồi release ở một nhánh ít gặp.
-- Nếu dùng `DataBufferUtils.write` vào file, cần quản lý ownership và release rõ ràng theo API của operator, đồng thời xóa file tạm theo vòng đời request.
-- Đặt **read timeout**, dependency timeout, concurrency limit và quota disk; tránh slowloris giữ một request mãi mà không vượt byte limit.
-- Cân nhắc metric cho `CANCEL`, `ERROR`, body-size rejection và buffer/resource cleanup.
+- Use `doFinally(signalType -> ...)` or `usingWhen` to run cleanup on success, error, **and** cancel.
+- Never stash pooled `DataBuffer`s in a global cache/field expecting cleanup in an uncommon branch.
+- When using `DataBufferUtils.write` to a file, manage ownership and release strictly per the operator's API, and tie temp-file deletion to the request lifecycle.
+- Enforce **read timeouts**, dependency timeouts, concurrency limits, and disk quotas to stop slowloris attacks from pinning requests indefinitely below the byte cap.
+- Consider metrics for `CANCEL`, `ERROR`, body-size rejections, and buffer/resource cleanup.
 
-### Ranh giới timeout và retry
+### Timeout and Retry Boundaries
 
-Nếu body được tiêu thụ rồi việc xác thực HMAC timeout, **không** cho downstream tiếp tục với principal “mặc định”. Nếu gateway retry cùng request với cùng nonce sau khi một verifier đã ghi nonce, request mới có thể bị từ chối replay theo thiết kế; cần phân biệt **retry mạng**, **replay protection** và **idempotency** nghiệp vụ.
+If the body was consumed and HMAC verification times out, **never** let downstream proceed with a "default" principal. If a gateway retries the exact same request with the same nonce after a verifier already recorded the nonce, the retry may be rejected as a replay by design; distinguish **network retries**, **replay protection**, and business **idempotency**.
 
-## 13. Key rotation và nhiều client trên pipeline reactive
+## 13. Key Rotation and Multi-Client Handling on a Reactive Pipeline
 
-Trong một hệ thống có nhiều client/tenant, việc xử lý body chính xác mới chỉ là một nửa công việc.
+In multi-client/multi-tenant systems, accurate body handling is only half the story.
 
-| Thành phần | Điều kiện an toàn |
+| Component | Security Condition |
 | --- | --- |
-| Key lookup | Tra đúng `X-Key-Id`; mỗi key version gắn một secret |
-| Key rotation | K3/K4 có thể cùng ACTIVE theo cửa sổ; không thử fallback key khi chữ ký sai |
-| Revocation | Key REVOKED hoặc hết hạn phải bị từ chối dù HMAC vẫn khớp |
-| Client disabled | Chặn mọi credential của client theo chính sách |
-| Tenant disabled | Chặn request tới tenant theo policy, kể cả khi secret còn hiệu lực |
-| Tenant claim | Ký tenant target và kiểm tra grant; không chỉ tin `X-Tenant-Id` |
-| Nonce store | Ghi nguyên tử xuyên node, TTL bao phủ cửa sổ timestamp |
-| Secret store | Không đưa secret vào Reactor Context, log hay `Authentication.getCredentials()` sau xác thực |
+| Key lookup | Look up exact `X-Key-Id`; each key version maps to one secret |
+| Key rotation | K3/K4 may both be ACTIVE during an overlap window; never try fallback keys when signature fails |
+| Revocation | REVOKED or expired keys must be rejected even if the HMAC matches |
+| Client disabled | Block all credentials belonging to the client per policy |
+| Tenant disabled | Block requests targeting the tenant per policy, even with a valid secret |
+| Tenant claim | Sign the target tenant and verify grants; never merely trust `X-Tenant-Id` |
+| Nonce store | Atomic cross-node writes with TTL covering the timestamp window |
+| Secret store | Never place secrets into Reactor Context, logs, or `Authentication.getCredentials()` post-auth |
 
-Nếu registry lưu trạng thái trong cache, event bất đồng bộ + TTL **không tự bảo đảm** thu hồi tức thì. Để cam kết “mọi request bắt đầu sau commit REVOKED đều bị từ chối”, verifier phải kiểm tra trạng thái đủ mới hoặc fail closed khi không chứng minh được. Điều này áp dụng cho WebFlux như với Spring MVC, dù giao thức xử lý I/O khác nhau.
+If the registry caches state, asynchronous events plus TTL **do not by themselves guarantee** immediate revocation. To uphold "every request starting after REVOKED commits is rejected," the verifier must query sufficiently fresh state or fail closed when freshness cannot be proven. This applies equally to WebFlux and Spring MVC, even though their I/O stacks differ.
 
-**Phân quyền không nằm trong body capture.** Nó phải dựa trên principal/tenant/action/resource sau khi xác thực; một request HMAC đúng không được phép truy cập dữ liệu client/tenant khác chỉ vì cùng gateway.
+**Authorization does not live in body capture.** It must evaluate principal/tenant/action/resource after authentication; a valid HMAC request must never access another client's or tenant's data merely because both arrive through the same gateway.
 
-## 14. Ma trận kiểm thử request body và backpressure
+## 14. Request Body and Backpressure Test Matrix
 
-| Test ID | Kịch bản | Kỳ vọng |
+| Test ID | Scenario | Expectation |
 | --- | --- | --- |
-| BP-01 | Body JSON nhỏ ở một `DataBuffer`, HMAC đúng | Handler nhận đúng bytes, response theo quyền |
-| BP-02 | Cùng body bị chia thành nhiều `DataBuffer` | Digest/HMAC không phụ thuộc kích thước chunk |
-| BP-03 | Body rỗng | SHA-256 rỗng được dùng theo hợp đồng |
-| BP-04 | Body `{}` thay cho rỗng | Digest khác, signature cũ không tái sử dụng |
-| BP-05 | Thay một byte sau khi ký | HMAC sai, handler không chạy |
-| BP-06 | Body đúng bằng `maxBodyBytes` | Được xét tiếp, nếu credential/signature hợp lệ |
-| BP-07 | Body vượt giới hạn một byte | `DataBufferLimitException` → 413, không xử lý nghiệp vụ |
-| BP-08 | `Content-Length` nhỏ hơn bytes thực tế | Giới hạn áp dụng trên bytes thực sự |
-| BP-09 | Không có Content-Length/chunked body | Vẫn áp byte limit và timeout |
-| BP-10 | 1.000 request body gần giới hạn | Có concurrency/admission limit, không OOM |
-| BP-11 | Client gửi chậm dưới giới hạn bytes | Timeout chặn kết nối chiếm tài nguyên mãi |
-| BP-12 | Client cancel giữa các buffer | Không leak pooled memory/temp files |
-| BP-13 | HMAC sai | Không ghi nonce, không gọi controller |
-| BP-14 | Nonce trùng giữa hai instance | Chỉ lần đầu được chấp nhận |
-| BP-15 | Registry/secret manager/replay store mất kết nối | Fail closed, không `block()` event loop |
-| BP-16 | Key đã REVOKED | Từ chối dù raw body/HMAC khớp |
-| BP-17 | Client A ký target tenant B không có grant | Từ chối authorization, không lộ data B |
-| BP-18 | Gateway rewrite URI khác hợp đồng | Phát hiện signature mismatch |
-| BP-19 | Client gửi header duplicate hoặc header spoofing | Parser từ chối, không tin `X-Original-URI` |
-| BP-20 | Handler subscribe `getBody()` sau filter | Nhận đúng toàn bộ body đã verify |
-| BP-21 | Handler/codec subscribe hơn một lần có kiểm soát | Không phát lại cùng pooled buffer đã release |
-| BP-22 | `WebFilter` bị đăng ký hai lần | Test phát hiện, không tạo replay giả |
-| BP-23 | Operator upstream phát lỗi trước onComplete | Release buffer, không xác thực một body thiếu |
-| BP-24 | Upload multipart/streaming lớn | Trả 413 hoặc đi đúng kiến trúc upload riêng |
-| BP-25 | Request B sau request A ở luồng khác | Reactor Context không rò principal/tenant |
+| BP-01 | Small JSON body in one `DataBuffer`, valid HMAC | Handler gets exact bytes; response matches permissions |
+| BP-02 | Same body split into multiple `DataBuffer`s | Digest/HMAC independent of chunk sizes |
+| BP-03 | Empty body | Empty SHA-256 used per contract |
+| BP-04 | `{}` body instead of empty | Different digest; old signature cannot be reused |
+| BP-05 | Single byte altered after signing | Bad HMAC; handler does not run |
+| BP-06 | Body equals `maxBodyBytes` | Proceeds to further checks if credential/signature valid |
+| BP-07 | Body 1 byte over limit | `DataBufferLimitException` → 413, no business execution |
+| BP-08 | `Content-Length` smaller than actual bytes | Limit enforced on actual bytes |
+| BP-09 | Missing `Content-Length` / chunked body | Byte limit and timeout still enforced |
+| BP-10 | 1,000 requests near body limit | Concurrency/admission limits prevent OOM |
+| BP-11 | Client trickles slowly below byte limit | Timeout stops connection from holding resources forever |
+| BP-12 | Client cancels mid-buffers | No pooled memory or temp file leaks |
+| BP-13 | Bad HMAC | Nonce not recorded; controller not called |
+| BP-14 | Duplicate nonce across two instances | Only first accepted |
+| BP-15 | Registry/secret manager/replay store disconnected | Fail closed; never `block()` event loop |
+| BP-16 | REVOKED key | Rejected even though raw body/HMAC match |
+| BP-17 | Client A signs target tenant B without grant | Authorization denies; zero data from B leaked |
+| BP-18 | Gateway rewrites URI outside contract | Signature mismatch detected |
+| BP-19 | Client sends duplicate or spoofed headers | Parser rejects; `X-Original-URI` untrusted |
+| BP-20 | Handler subscribes to `getBody()` after filter | Receives full verified body intact |
+| BP-21 | Handler/codec subscribes more than once safely | Never replays a released pooled buffer |
+| BP-22 | `WebFilter` registered twice | Test catches it; no false replay |
+| BP-23 | Upstream operator errors before `onComplete` | Releases buffers; never authenticates incomplete body |
+| BP-24 | Large multipart/streaming upload | Returns 413 or routes to dedicated upload architecture |
+| BP-25 | Request B follows request A on another thread | Reactor Context leaks neither principal nor tenant |
 
-### Unit test với StepVerifier
+### Unit Testing with StepVerifier
 
-Ví dụ kiểm tra việc ghép chunk và giới hạn body. Test dùng `spring-core`, Reactor Test, JUnit Jupiter và `DefaultDataBufferFactory`:
+Example testing chunk merging and body limits. Tests use `spring-core`, Reactor Test, JUnit Jupiter, and `DefaultDataBufferFactory`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -644,13 +644,13 @@ class BoundedBodyCaptureTest {
 }
 ~~~
 
-Đây là **unit test** cho logic capture, chưa chứng minh request đi qua gateway, HMAC, nonce store hoặc controller. Các `DataBuffer` ở đây dùng factory mặc định để kiểm tra dữ liệu; với Netty pooled buffer, cần thêm test/leak detection trong môi trường tích hợp phù hợp.
+This is a **unit test** for capture logic and does not prove requests through a gateway, HMAC, nonce store, or controller. `DataBuffer` instances here use the default factory to check data; for Netty pooled buffers, add tests and leak detection in an appropriate integration environment.
 
-## 15. Kiểm thử tích hợp bằng WebTestClient và TestPublisher
+## 15. Integration Testing with WebTestClient and TestPublisher
 
-Một `WebTestClient` test nên chạy qua `SecurityWebFilterChain` thật, với signer HMAC **độc lập** với verifier. Không mock manager trả `authenticated=true` cho mọi request rồi kết luận đã kiểm thử bảo mật.
+A `WebTestClient` test should execute through the real `SecurityWebFilterChain`, using an HMAC signer **independent** of the verifier. Never mock the manager to return `authenticated=true` for every request and conclude security is tested.
 
-Ví dụ khung test:
+Test skeleton:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -666,7 +666,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 class HmacWebFluxIntegrationTest {
     @Autowired WebTestClient client;
 
-    @Autowired IndependentHmacTestSigner signer; // Fixture dự án tự tạo.
+    @Autowired IndependentHmacTestSigner signer; // Project-defined test fixture.
 
     @Test
     void bodyIsAvailableToHandlerAfterHmacVerification() {
@@ -696,115 +696,115 @@ class HmacWebFluxIntegrationTest {
             .exchange()
             .expectStatus().is2xxSuccessful();
 
-        // Cần assert thêm service/DB nhận đúng body và tenant.
+        // Also assert the service/DB received the exact body and tenant.
     }
 }
 ~~~
 
-`IndependentHmacTestSigner` là fixture minh họa, không phải API có sẵn. **Phải cố định `Clock` trong test** hoặc tạo timestamp hợp lệ tại lúc chạy; timestamp ví dụ năm 2026 sẽ không còn nằm trong cửa sổ khi chạy về sau. Cần có dữ liệu test credential, secret, nonce store và một handler thật; không dùng secret production.
+`IndependentHmacTestSigner` is an illustrative fixture, not a built-in API. **Fix `Clock` in tests** or generate valid timestamps at runtime; an example 2026 timestamp will fall outside the acceptance window later on. Test credentials, secrets, a nonce store, and a real handler must be provided; never use production secrets.
 
-### Cancellation và backpressure phải được kiểm thử riêng
+### Cancellation and Backpressure Must Be Tested Separately
 
-Có thể dùng `TestPublisher<DataBuffer>` hoặc một publisher có kiểm soát để phát từng chunk, phát `error` hoặc `cancel` trước khi hoàn tất. Kiểm tra:
+Use `TestPublisher<DataBuffer>` or a controlled publisher to emit individual chunks, emit `error`, or `cancel` before completion. Verify:
 
-- Số byte tối đa luôn được thực thi khi upstream chia data thành chunks khác nhau.
-- Cancellation chặn downstream và giải phóng pooled buffer.
-- Lỗi từ source không bị chuyển nhầm thành “body rỗng và HMAC đúng”.
-- Không có `block()` trong xử lý request trên event loop, không `subscribe()` ngoài chain.
-- Nếu nhiều request chậm cùng lúc, concurrency limit giới hạn bộ nhớ giữ bởi các mảng `byte[]`.
-- Authentication/authorization phân biệt 401/403; 413 không bị đổi thành 500 hoặc HTML ngoài hợp đồng.
+- The maximum byte cap is always enforced when upstream splits data into varying chunks.
+- Cancellation stops downstream execution and releases pooled buffers.
+- Source errors are never misconverted into "empty body and valid HMAC."
+- No `block()` during request handling on the event loop, and no out-of-band `subscribe()`.
+- Under many simultaneous slow requests, concurrency limits cap memory held by `byte[]` arrays.
+- Authentication/authorization cleanly distinguish 401/403; 413 is never turned into 500 or non-contract HTML.
 
-Với test Netty thực, có thể bật công cụ phát hiện leak phù hợp trong môi trường test và quan sát direct memory. Việc unit test `StepVerifier` PASS **không tự chứng minh** không có memory leak khi gặp cancel và pooled buffers.
+In real Netty tests, enable an appropriate leak detector in the test environment and observe direct memory. A passing `StepVerifier` unit test **does not automatically prove** the absence of memory leaks under cancellation and pooled buffers.
 
-## 16. Những sai lầm dễ mắc khi triển khai
+## 16. Common Implementation Mistakes
 
-### Lỗi 1 — Dùng `collectList()` không giới hạn để hỗ trợ HMAC
+### Mistake 1 — Using Unbounded `collectList()` to Support HMAC
 
-Dù upstream phát theo demand, toàn bộ chunks vẫn tích lũy. Cách sửa là dùng capture giới hạn byte, timeout và concurrency, hoặc kiến trúc upload streaming có storage tạm.
+Even when upstream emits on demand, all chunks accumulate. Fix by using byte-bounded capture, timeouts, and concurrency caps, or a streaming upload architecture with temporary storage.
 
-### Lỗi 2 — `block()` chờ secret hoặc nonce trong WebFilter
+### Mistake 2 — Calling `block()` Waiting for Secrets or Nonces in `WebFilter`
 
-Event-loop bị giữ và throughput giảm mạnh; trong một số tình huống Reactor chặn cả thao tác blocking. Dùng API non-blocking; nếu không có, offload có kiểm soát với scheduler thích hợp, không coi đó là lý do bỏ timeout.
+The event loop stalls and throughput collapses; in some Reactor contexts blocking calls throw exceptions outright. Use non-blocking APIs; if unavailable, offload in a controlled way onto an appropriate scheduler without dropping timeouts.
 
-### Lỗi 3 — Release `DataBuffer` nhưng vẫn phát lại cùng object
+### Mistake 3 — Releasing `DataBuffer` Yet Replaying the Same Object
 
-Downstream nhận buffer đã bị trả về pool. Copy dữ liệu vào `byte[]` trước khi release joined buffer rồi tạo DataBuffer mới cho từng subscription.
+Downstream receives a buffer already returned to the pool. Copy data into `byte[]` before releasing the joined buffer, then create a fresh `DataBuffer` for each subscription.
 
-### Lỗi 4 — Dùng `Flux.cache()` trên pooled body
+### Mistake 4 — Using `Flux.cache()` on a Pooled Body
 
-Cache tham chiếu tới buffer có thể đã release hoặc giữ dữ liệu qua nhiều subscription, dẫn đến lỗi hoặc memory leak. Cache bytes **có giới hạn** ở phạm vi request và phát buffer mới.
+The cache retains references to potentially released buffers or holds data across subscriptions, causing errors or memory leaks. Cache **bounded** bytes per request and emit fresh buffers.
 
-### Lỗi 5 — Chỉ giới hạn codec `maxInMemorySize`
+### Mistake 5 — Limiting Only the Codec `maxInMemorySize`
 
-Custom filter dùng `DataBufferUtils.join` không giới hạn vẫn tích lũy body. Dùng overload có `maxByteCount` cho bước đọc của filter và kiểm thử thực tế.
+A custom filter calling unbounded `DataBufferUtils.join` still accumulates the body. Use the overload taking `maxByteCount` in the filter's read step and test it in practice.
 
-### Lỗi 6 — Để handler bắt đầu ghi dữ liệu trước khi signature hoàn thành
+### Mistake 6 — Letting the Handler Start Writing Before the Signature Completes
 
-Nếu digest chỉ tính xong khi stream kết thúc mà controller đã ghi DB trước đó, request giả mạo có thể tạo side effect. Phải verify trước khi chạy nghiệp vụ, hoặc thiết kế giao thức/chế độ staging và commit riêng.
+If the digest finishes only at end-of-stream while the controller already wrote to the DB, a forged request can cause side effects. Verify before running business logic, or design a staging-and-commit protocol.
 
-### Lỗi 7 — Nuốt `DataBufferLimitException` và tiếp tục với body thiếu
+### Mistake 7 — Swallowing `DataBufferLimitException` and Proceeding with a Partial Body
 
-HMAC có thể được xác minh trên dữ liệu bị cắt trong khi controller nhận dữ liệu khác. Khi vượt giới hạn, phải fail closed, trả 413 và không thực thi nghiệp vụ.
+HMAC might verify against truncated data while the controller sees something else. When the limit is exceeded, fail closed, return 413, and do not execute business logic.
 
-### Lỗi 8 — Reuse nonce store cục bộ từng JVM
+### Mistake 8 — Reusing a Per-JVM Local Nonce Store
 
-Replay tới gateway khác được chấp nhận. Dùng insert-if-absent nguyên tử trên kho chung và TTL đúng.
+Replays hitting another gateway/instance are accepted. Use atomic insert-if-absent in a shared store with proper TTL.
 
-### Lỗi 9 — Dùng HMAC thành công như quyền toàn cục
+### Mistake 9 — Treating Successful HMAC as Global Authorization
 
-Client A sở hữu secret và ký request tenant B. HMAC vẫn có thể đúng, nhưng authorization phải kiểm tra grant và tài nguyên đích.
+Client A holds a secret and signs a request for tenant B. HMAC may pass, yet authorization must check grants and the target resource.
 
-### Lỗi 10 — Tin `Content-Length` và forwarded headers không được kiểm soát
+### Mistake 10 — Trusting Unvalidated `Content-Length` and Forwarded Headers
 
-Header do client khai có thể sai hoặc gateway thay đổi. Áp giới hạn lên bytes thực tế; canonical target/header phải đến từ trust boundary đã được thiết kế và kiểm thử.
+Client-supplied headers can be forged or modified by gateways. Enforce limits on actual bytes; canonical target/headers must originate from a designed and tested trust boundary.
 
-## 17. Bài tập tình huống
+## 17. Scenario Exercise
 
-Một dịch vụ WebFlux đang xác thực HMAC cho `POST /api/hmac/uploads`. Nhóm triển khai viết:
+A WebFlux service authenticates HMAC for `POST /api/hmac/uploads`. The implementation team wrote:
 
 ~~~java
 Mono<List<DataBuffer>> body =
     exchange.getRequest().getBody().collectList();
 
 return body.flatMap(buffers -> {
-    // Nối tất cả chunks, tính SHA-256 rồi verify HMAC.
-    // Sau đó chuyển buffers cũ cho controller dùng lại.
+    // Concatenate all chunks, compute SHA-256, then verify HMAC.
+    // Afterward pass the old buffers to the controller to reuse.
     return verifyAndContinue(buffers);
 });
 ~~~
 
-Hệ thống bắt đầu bị tăng direct memory khi khách hàng gửi nhiều request lớn. Một số request bị cancel, một số khác vào controller nhưng lỗi “buffer released”, và khi nonce store ngừng hoạt động thì hệ thống bỏ qua nonce để giữ throughput.
+Direct memory starts climbing when clients send many large requests. Some requests get cancelled, others reach the controller failing with "buffer released," and when the nonce store goes down, the system skips nonce checks to keep throughput up.
 
-Hãy phân tích:
+Analyze:
 
-1. Vì sao `collectList()` có thể gây tăng bộ nhớ dù Reactor có backpressure?
-2. Có thể đặt giới hạn bytes bằng API nào thay cho `collectList()`?
-3. Joined `DataBuffer` phải được release trong những trường hợp nào? Khi cancel giữa chừng ai chịu trách nhiệm?
-4. Vì sao không được phát lại cùng pooled buffer sau khi release? Có thể dùng `ServerHttpRequestDecorator` thế nào?
-5. Body lớn hàng GiB có thể vừa verify trước side effect vừa không buffer toàn bộ bằng cách nào?
-6. Khi verifier lấy secret từ SDK blocking, cần thay đổi gì?
-7. Khi nonce store lỗi, vì sao không được bỏ kiểm tra chống replay?
-8. Client A ký request cho tenant B có được cấp quyền B không?
-9. Những ca test nào chứng minh ứng dụng không rò rỉ direct memory khi client cancel hoặc upstream error?
+1. Why can `collectList()` cause memory growth even though Reactor has backpressure?
+2. Which API can enforce a byte limit instead of `collectList()`?
+3. In which scenarios must the joined `DataBuffer` be released? Who is responsible on mid-stream cancellation?
+4. Why must the same pooled buffer never be replayed after release? How can `ServerHttpRequestDecorator` be used?
+5. How can multi-GiB bodies be verified before side effects without buffering everything in RAM?
+6. When the verifier fetches secrets from a blocking SDK, what must change?
+7. When the nonce store fails, why must replay checks never be skipped?
+8. Should client A signing a request for tenant B be granted access to B?
+9. Which test cases prove the application does not leak direct memory on client cancel or upstream error?
 
-**Gợi ý:** dùng `DataBufferUtils.join(body, maxByteCount)` cho body nhỏ, copy ra bytes và release trong `finally`; đặt timeout và concurrency limit. Với upload lớn, dùng staging/storage tạm có giới hạn hoặc giao thức chunk-signing được đặc tả. Không start side effect trước khi HMAC hợp lệ. Dùng reactive secret/nonce client hoặc offload blocking có kiểm soát; fail closed khi không đủ chứng cứ xác thực. Authorization kiểm tra riêng principal–tenant–action–resource.
+**Hint:** use `DataBufferUtils.join(body, maxByteCount)` for small bodies, copy to bytes, and release in `finally`; enforce timeouts and concurrency limits. For large uploads, use bounded temporary staging/storage or a specified chunk-signing protocol. Never trigger side effects before valid HMAC. Use reactive secret/nonce clients or controlled blocking offload; fail closed when authentication evidence is insufficient. Authorization separately checks principal–tenant–action–resource.
 
-## 18. Checklist triển khai production
+## 18. Production Deployment Checklist
 
-- Xác định hợp đồng canonical request về method, URI, signed headers, body digest, key ID, timestamp và nonce; client/gateway/server tạo cùng bytes.
-- Xác định body HMAC là raw bytes ở điểm nào, đặc biệt khi proxy rewrite, nén/giải nén hoặc streaming upload.
-- Không dùng `DataBufferUtils.join` không giới hạn, `collectList` hoặc `onBackpressureBuffer` unbounded trên luồng request không tin cậy.
-- Đặt `maxBodyBytes` trong filter, giới hạn ingress/codec phù hợp, read timeout, concurrency admission và rate limit.
-- Dùng `DataBufferUtils.join(..., maxByteCount)`, copy body bytes và release joined buffer đúng một lần; kiểm tra error/cancel và pooled-memory leak.
-- Khi replay body, tạo `DataBuffer` mới theo subscription; không reuse hoặc release quá sớm cùng pooled buffer.
-- Không `block()`, `Thread.sleep()` hoặc `subscribe()` thủ công trong đường xác thực trên event loop.
-- HMAC được xác minh **trước nghiệp vụ và trước side effect**; body quá lớn phải từ chối 413 hoặc đi qua kiến trúc upload riêng.
-- `ReactiveAuthenticationManager`/verifier dùng đúng key ID, trạng thái key/client/tenant đủ mới và secret được bảo vệ.
-- Timestamp và nonce chống replay ở kho chung với thao tác nguyên tử; khi kho lỗi phải fail closed.
-- Principal đi qua Reactor Context, không phụ thuộc thread-local; authorization xét target tenant, action và resource.
-- Error response phân biệt 401, 403, 413 và 503 theo hợp đồng mà không lộ secret, signature hay raw body nhạy cảm.
-- Kiểm thử StepVerifier, WebTestClient, pooled buffer leak detection, cancel/error, body nhiều chunks, proxy/gateway và concurrent requests.
-- Key rotation, revocation, stale cache và event đến sai thứ tự được kiểm tra đúng mức bảo đảm; không fallback sang secret khác.
-- Dashboard theo dõi rejection do body size, replay, signature mismatch, timeout, memory, event-loop saturation và lỗi phụ trợ.
+- Define the canonical request contract for method, URI, signed headers, body digest, key ID, timestamp, and nonce; client/gateway/server must produce identical bytes.
+- Define at which point the HMAC body equals raw bytes, especially with proxy rewrites, compression/decompression, or streaming uploads.
+- Never use unbounded `DataBufferUtils.join`, `collectList`, or unbounded `onBackpressureBuffer` on untrusted request streams.
+- Configure `maxBodyBytes` in the filter, matching ingress/codec limits, read timeouts, concurrency admission, and rate limits.
+- Use `DataBufferUtils.join(..., maxByteCount)`, copy body bytes, and release the joined buffer exactly once; test error/cancel paths and pooled-memory leaks.
+- When replaying the body, emit a fresh `DataBuffer` per subscription; never reuse or prematurely release the same pooled buffer.
+- Never call `block()`, `Thread.sleep()`, or manual `subscribe()` on the authentication path on the event loop.
+- Verify HMAC **before business logic and before side effects**; oversized bodies must reject with 413 or follow a dedicated upload architecture.
+- `ReactiveAuthenticationManager`/verifier looks up the exact key ID with sufficiently fresh key/client/tenant status and protects secrets.
+- Timestamps and anti-replay nonces use an atomic shared store; when the store fails, fail closed.
+- Principals propagate via Reactor Context, independent of `ThreadLocal`; authorization checks target tenant, action, and resource.
+- Error responses distinguish 401, 403, 413, and 503 per contract without leaking secrets, signatures, or sensitive raw bodies.
+- Test with `StepVerifier`, `WebTestClient`, pooled-buffer leak detection, cancel/error paths, multi-chunk bodies, proxy/gateway rewrites, and concurrent requests.
+- Key rotation, revocation, stale caches, and out-of-order events are tested to the required guarantee level; never fall back to another secret.
+- Dashboards track rejections by body size, replay, signature mismatch, timeouts, memory, event-loop saturation, and auxiliary dependency errors.
 
-**Backpressure request body trong WebFlux là vấn đề phối hợp luồng dữ liệu, bộ nhớ và ranh giới bảo mật.** Reactor backpressure giúp điều tiết nhu cầu nhận buffer, nhưng không thay thế giới hạn tổng bytes, cleanup khi cancel và giới hạn concurrency. Với HMAC request authentication, cần đọc đúng raw body bytes theo hợp đồng, verify trước side effect, bảo toàn body cho downstream và tiếp tục áp dụng chống replay, key rotation và authorization độc lập.
+**Request body backpressure in WebFlux is a coordination problem across data flow, memory, and security boundaries.** Reactor backpressure regulates buffer demand, yet does not replace total-byte caps, cancellation cleanup, or concurrency limits. With HMAC request authentication, read the exact raw body bytes per contract, verify before side effects, preserve the body for downstream, and continue enforcing anti-replay, key rotation, and authorization independently.

@@ -1,88 +1,88 @@
-# Keyboard recovery flow — Khôi phục tài khoản bằng bàn phím
+# Keyboard recovery flow — Account recovery with a keyboard
 
-Một luồng khôi phục tài khoản chỉ sử dụng được khi người dùng có thể đi hết hành trình: mở trang trợ giúp, chọn phương thức còn dùng được, nhận và nhập bằng chứng, xử lý lỗi, thiết lập lại thông tin xác thực và quay về đăng nhập. Nút “Tiếp tục” nhận được phím Tab mới là một phần của hành trình đó.
+An account recovery flow is only usable when the user can complete the entire journey: opening the help page, choosing a method they can still use, receiving and entering evidence, handling errors, resetting credentials, and returning to sign in. A "Continue" button that can receive the Tab key is only one part of that journey.
 
-Trong module SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, bài này tập trung vào cách thiết kế hành trình ấy cho người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Ví dụ và quy ước dưới đây là phương án thiết kế minh họa; chúng cần được kết hợp với chính sách xác minh danh tính của từng hệ thống.
+In the SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY module, this lesson focuses on how to design that journey for users who have lost their password, MFA, passkey, or authentication device. The examples and conventions below are illustrative design options; they must be combined with each system's identity verification policy.
 
-## 1. Mục tiêu và ranh giới
+## 1. Objectives and boundaries
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả đường đi bằng Tab, Shift+Tab và Enter qua từng bước khôi phục.
-- Chọn vị trí focus khi chuyển bước, xuất hiện lỗi hoặc hoàn tất yêu cầu.
-- Thiết kế nhập mã, gửi lại, hết hạn và chọn phương thức khác mà không bắt người dùng thao tác chuột.
-- Phân biệt tiện ích giao diện với quyết định bảo mật của máy chủ.
+- Describe the path using Tab, Shift+Tab, and Enter through each recovery step.
+- Choose focus placement when switching steps, when errors occur, or when a request completes.
+- Design code entry, resending, expiration, and choosing another method without forcing the user to use a mouse.
+- Distinguish UI convenience from server-side security decisions.
 
-**Keyboard flow** là đường thao tác qua các phần tử tương tác bằng giao diện bàn phím. Nó cũng có ích cho công nghệ hỗ trợ phát sinh thao tác tương đương bàn phím. WCAG 2.1.1 đặt yêu cầu về khả năng thao tác chức năng bằng bàn phím, không đòi hỏi nhịp gõ cụ thể. [W3C: Keyboard](https://www.w3.org/WAI/WCAG22/Understanding/keyboard.html)
+A **keyboard flow** is the interaction path across interactive elements using a keyboard interface. It also benefits assistive technologies that generate keyboard-equivalent actions. WCAG 2.1.1 sets the requirement for operating functionality through a keyboard, without requiring specific keystroke timings. [W3C: Keyboard](https://www.w3.org/WAI/WCAG22/Understanding/keyboard.html)
 
-Có hai lớp cần phân biệt:
+There are two layers to distinguish:
 
-| Lớp | Ví dụ | Trách nhiệm |
+| Layer | Examples | Responsibility |
 | --- | --- | --- |
-| Điều khiển trên trang | Chọn mã dự phòng, nhập email, gửi biểu mẫu | Cung cấp phần tử HTML và đường focus có thể sử dụng |
-| Xác thực bên ngoài trang | Hộp thoại của hệ điều hành, thao tác hiện diện trên khóa bảo mật | Giải thích yêu cầu, cho phép quay lại và cung cấp nhánh khôi phục phù hợp nếu phương thức không còn dùng được |
+| On-page controls | Selecting backup codes, entering email, submitting forms | Provide usable HTML elements and focus paths |
+| Off-page authentication | Operating system dialogs, presence gestures on a security key | Explain the requirement, allow going back, and provide an appropriate recovery branch if the method is no longer usable |
 
-Trang web không thể dùng JavaScript để bỏ qua yêu cầu hiện diện của một authenticator. Khi người dùng không còn thiết bị phù hợp, nút “Tôi không dùng được phương thức này” phải dẫn đến một quy trình xác minh đã được hệ thống cho phép. Chỉ chọn nút đó không phải là bằng chứng sở hữu tài khoản.
+A web page cannot use JavaScript to bypass the presence requirement of an authenticator. When the user no longer has an appropriate device, the "I cannot use this method" button must lead to a verification process already authorized by the system. Selecting that button alone is not proof of account ownership.
 
-## 2. Xây dựng hành trình trước khi viết trình xử lý phím
+## 2. Building the journey before writing key handlers
 
-Giả sử Lan mất điện thoại chứa ứng dụng MFA và đang dùng máy tính với bàn phím. Luồng sau cho thấy những quyết định cần xuất hiện rõ ràng:
+Suppose Lan lost the phone containing her MFA app and is using a computer with a keyboard. The following flow shows the decisions that must appear clearly:
 
 ```mermaid
 flowchart TD
-    A["Mở trang khôi phục"] --> B["Nhập định danh tài khoản"]
-    B --> C["Thông báo tiếp nhận chung"]
-    C --> D["Mở hướng dẫn qua kênh phù hợp"]
-    D --> E["Chọn bằng chứng còn sử dụng được"]
-    E --> F["Gửi bằng chứng để máy chủ xác minh"]
-    F -->|Chưa được chấp nhận| G["Giải thích lỗi và cho thao tác tiếp"]
+    A["Open recovery page"] --> B["Enter account identifier"]
+    B --> C["Generic acknowledgment message"]
+    C --> D["Open instructions via appropriate channel"]
+    D --> E["Choose still-usable evidence"]
+    E --> F["Submit evidence for server verification"]
+    F -->|Not yet accepted| G["Explain error and allow continuing"]
     G --> E
-    F -->|Đủ điều kiện theo chính sách| H["Thiết lập lại thông tin được phép"]
-    H --> I["Thông báo kết quả và đi đến đăng nhập"]
-    E --> J["Không còn phương thức phù hợp"]
-    J --> K["Quy trình hỗ trợ xác minh danh tính"]
+    F -->|Eligible under policy| H["Reset permitted credentials"]
+    H --> I["Announce result and proceed to sign in"]
+    E --> J["No suitable method remaining"]
+    J --> K["Identity verification support workflow"]
 ```
 
-Sơ đồ thể hiện các trạng thái sản phẩm, không có nghĩa hệ thống phải hiển thị danh sách MFA của tài khoản ngay khi ai đó nhập email. Trước khi có bằng chứng thích hợp, trang chỉ nên cho biết các hướng lựa chọn chung mà người dùng có thể thực hiện.
+The diagram illustrates product states; it does not mean the system must display the account's MFA list as soon as someone enters an email. Before appropriate evidence is provided, the page should only show general option paths that the user can take.
 
-Với mỗi màn hình, ghi rõ bốn thông tin:
+For each screen, explicitly document four pieces of information:
 
-1. Người dùng cần hiểu điều gì trước khi hành động?
-2. Phần tử tương tác đầu tiên và cuối cùng là gì?
-3. Hành động nào chuyển bước, quay lại hoặc hủy?
-4. Sau mỗi kết quả, người dùng tiếp tục từ vị trí nào?
+1. What does the user need to understand before acting?
+2. What are the first and last interactive elements?
+3. Which action advances the step, goes back, or cancels?
+4. After each outcome, from which position does the user continue?
 
-Ví dụ, tại bước nhập mã dự phòng, thứ tự hợp lý là: hướng dẫn → ô mã → nút xác minh → nút chọn phương thức khác → liên kết hỗ trợ. Hướng dẫn là nội dung để đọc; nó không cần trở thành một điểm Tab riêng.
+For example, at the backup code entry step, a logical order is: instructions → code input → verify button → choose another method button → support link. Instructions are content to read; they do not need to become a separate Tab stop.
 
-## 3. Thứ tự focus và hành vi phím
+## 3. Focus order and keyboard behavior
 
-Thứ tự focus phải giữ được ý nghĩa và khả năng thao tác. Với biểu mẫu thông thường, nên sắp DOM theo trình tự đọc và hành động; việc đảo thứ tự hiển thị bằng CSS dễ tạo đường Tab khó hiểu. Đây là cách áp dụng nguyên tắc của [W3C: Focus Order](https://www.w3.org/WAI/WCAG22/Understanding/focus-order.html).
+Focus order must preserve meaning and operability. For standard forms, the DOM should be ordered according to the reading and action sequence; reordering visual display with CSS easily creates a confusing Tab path. This is how to apply the principle of [W3C: Focus Order](https://www.w3.org/WAI/WCAG22/Understanding/focus-order.html).
 
-| Phần tử | Cách triển khai ưu tiên | Hành vi cần có |
+| Element | Preferred implementation | Required behavior |
 | --- | --- | --- |
-| Điều hướng sang trang khác | `<a href="…">` | Tab đến liên kết, Enter mở đích |
-| Gửi dữ liệu để xác minh | `<button type="submit">` trong `<form>` | Gửi qua nút hoặc hành vi gửi biểu mẫu bằng Enter |
-| Mở phần giải thích | `<button type="button">` | Có thể kích hoạt bằng Enter hoặc Space |
-| Chọn một phương thức trong nhóm | Radio trong `<fieldset>` có `<legend>` | Dùng hành vi bàn phím native của nhóm radio |
-| Nội dung đầu bước mới | Heading có `tabindex="-1"` khi cần | Nhận focus bằng chương trình, không thêm một điểm Tab |
-| Vùng không hoạt động | `hidden`, hoặc cơ chế bất hoạt phù hợp | Không để người dùng Tab vào nút của bước cũ |
+| Navigate to another page | `<a href="…">` | Tab to link, Enter opens destination |
+| Submit data for verification | `<button type="submit">` inside `<form>` | Submit via button or form submission via Enter |
+| Expand explanation section | `<button type="button">` | Activatable with Enter or Space |
+| Choose one method in a group | Radios inside `<fieldset>` with `<legend>` | Use native keyboard behavior of radio groups |
+| Start of new step content | Heading with `tabindex="-1"` when needed | Receives programmatic focus without adding a Tab stop |
+| Inactive region | `hidden`, or appropriate inertness mechanism | Prevent users from Tabbing into buttons from an old step |
 
-Các quy ước triển khai cho bài này:
+Implementation conventions for this lesson:
 
-- Tránh `tabindex` dương như `1`, `2`, `3`. Khi thêm nút “Gửi lại”, một dãy chỉ số thủ công rất dễ sai.
-- Không biến `<div>` thành nút chỉ bằng `onclick`. Nút native đã có nhiều hành vi cần thiết.
-- Không chặn Tab trên toàn trang. Các thành phần phức tạp có thể quản lý phím bên trong phạm vi của chúng.
-- Không tự chuyển bước khi người dùng mới focus một lựa chọn.
-- Không bắt giữ Enter ở cấp `document` để gọi một API xác minh. Hành vi đó có thể gửi nhầm biểu mẫu hoặc gây khó khăn khi nhập liệu bằng bộ gõ.
-- Nút “Quay lại”, “Gửi lại” và “Hiện mật khẩu” trong form cần khai báo `type="button"` nếu chúng không phải hành động submit.
+- Avoid positive `tabindex` values such as `1`, `2`, `3`. When adding a "Resend" button, a manual index sequence easily breaks.
+- Do not turn a `<div>` into a button solely with `onclick`. Native buttons already provide much of the needed behavior.
+- Do not intercept Tab across the entire page. Complex components can manage keys within their own scope.
+- Do not automatically advance a step when the user merely focuses an option.
+- Do not capture Enter at the `document` level to call a verification API. That behavior can accidentally submit forms or cause difficulties when typing with an input method editor (IME).
+- "Back", "Resend", and "Show password" buttons inside a form must declare `type="button"` if they are not submit actions.
 
-Đường Tab nên ngắn và có ý nghĩa. Đặt `tabindex="0"` lên mọi đoạn văn sẽ khiến người dùng phải đi qua hàng chục điểm dừng trước khi đến ô nhập.
+The Tab path should be short and meaningful. Putting `tabindex="0"` on every paragraph forces users through dozens of stops before reaching the input field.
 
-## 4. Focus phải nhìn thấy và không bị che
+## 4. Focus must be visible and not obscured
 
-Người nhìn màn hình nhưng không dùng chuột cần biết điểm thao tác hiện tại. Focus indicator phải tồn tại đủ lâu để theo dõi vị trí. [W3C: Focus Visible](https://www.w3.org/WAI/WCAG22/Understanding/focus-visible.html)
+Users who look at the screen without using a mouse need to know the current point of interaction. The focus indicator must remain visible long enough to track position. [W3C: Focus Visible](https://www.w3.org/WAI/WCAG22/Understanding/focus-visible.html)
 
-Ví dụ CSS:
+CSS example:
 
 ```css
 :focus {
@@ -104,69 +104,69 @@ a,
 }
 ```
 
-`6rem` là khoảng chừa minh họa cho bố cục cụ thể, cần chọn lại theo header và banner thực tế. Không xóa outline mặc định khi chưa có chỉ báo thay thế.
+`6rem` is an illustrative margin for a specific layout and must be adjusted based on the actual header and banners. Do not remove the default outline when no replacement indicator exists.
 
-WCAG 2.4.11 ở mức tối thiểu yêu cầu phần tử nhận keyboard focus không bị nội dung do tác giả tạo che hoàn toàn. Thiết kế nên hướng đến việc nhìn rõ cả phần tử đang thao tác. [W3C: Focus Not Obscured](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html)
+WCAG 2.4.11 at the minimum level requires that an element receiving keyboard focus is not entirely hidden by author-created content. Designs should aim to keep the entire active element clearly visible. [W3C: Focus Not Obscured](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html)
 
-Trong trang khôi phục, những thành phần dễ che focus gồm banner cookie, thanh hỗ trợ cố định và thông báo lỗi ở cuối màn hình. Chừa khoảng cuộn không giải quyết được mọi bố cục; cần tránh đặt nút xác minh ngay phía sau một lớp phủ.
+On a recovery page, components prone to obscuring focus include cookie banners, sticky support bars, and error banners at the bottom of the screen. Adding scroll margin does not solve every layout; avoid placing the verify button directly behind an overlay.
 
-## 5. Quy tắc focus theo sự kiện
+## 5. Event-based focus rules
 
-Đừng gọi `focus()` sau mọi lần render. Một bản cập nhật trạng thái có thể xuất hiện khi người dùng đang đọc hướng dẫn hoặc chuyển sang liên kết hỗ trợ.
+Do not call `focus()` after every render. A status update might appear while the user is reading instructions or moving to a support link.
 
-| Sự kiện | Hành vi thiết kế đề xuất |
+| Event | Recommended design behavior |
 | --- | --- |
-| Mở trang mới | Cung cấp title và heading rõ; không tự mở hộp thoại hoặc giành focus vào ô nhập |
-| Người dùng chủ động chuyển bước trong cùng trang | Đưa focus đến heading của bước mới hoặc vị trí bắt đầu phù hợp |
-| Submit có nhiều lỗi trường | Đưa focus đến phần tổng hợp lỗi, có liên kết đến từng trường |
-| Một trường sai trong bước ngắn | Có thể giữ hoặc đưa focus đến trường đó, gắn lỗi bằng `aria-describedby` |
-| Gửi lại mã thành công | Giữ focus tại nút gửi lại và thông báo trạng thái |
-| Có phản hồi nền khi người dùng đã chuyển sang vùng khác | Thông báo thích hợp, tránh giành lại focus |
-| Đóng phần trợ giúp dạng modal | Trả focus về nút đã mở nó nếu nút còn tồn tại |
-| Mã hết hạn | Giải thích và cung cấp hành động tiếp theo; không tự bấm “Gửi lại” |
+| Opening a new page | Provide clear title and heading; do not auto-open dialogs or steal focus into an input field |
+| User actively advances a step on the same page | Move focus to the new step's heading or an appropriate starting position |
+| Submit with multiple field errors | Move focus to the error summary, with links to each field |
+| Single invalid field in a short step | May keep or move focus to that field, associating the error via `aria-describedby` |
+| Code resend succeeds | Keep focus on the resend button and announce the status |
+| Background response arrives after user moved to another area | Announce appropriately; avoid stealing focus back |
+| Closing a modal help section | Return focus to the button that opened it if that button still exists |
+| Code expires | Explain and provide the next action; do not auto-trigger "Resend" |
 
-Khi chuyển bước, thực hiện việc hiện nội dung đích trước khi focus vào đó. Đừng cố focus một heading còn `hidden`. Khi quay lại, có thể đưa người dùng về trường đang sửa; không khôi phục mã bí mật cũ chỉ để giữ nguyên hình thức của màn hình.
+When switching steps, make the target content visible before focusing it. Do not attempt to focus a heading that is still `hidden`. When going back, you can return the user to the field they were editing; do not restore old secret codes merely to preserve the screen's appearance.
 
-### Phân biệt focus với thông báo
+### Distinguishing focus from announcements
 
-Một vùng `role="status"` giúp công nghệ hỗ trợ nhận biết thay đổi mà không cần chuyển focus. Đây là mục đích của [W3C: Status Messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html).
+A `role="status"` region helps assistive technologies perceive changes without moving focus. This is the purpose of [W3C: Status Messages](https://www.w3.org/WAI/WCAG22/Understanding/status-messages.html).
 
-Dùng hai cơ chế theo mục đích:
+Use the two mechanisms by purpose:
 
-- **Thay đổi bước do người dùng yêu cầu:** heading mới giúp định hướng ngữ cảnh.
-- **Phản hồi tại chỗ:** thông báo như “Đang xử lý” hoặc “Bạn có thể gửi lại” thường không cần giành focus.
+- **User-requested step change:** the new heading provides context orientation.
+- **In-place feedback:** messages such as "Processing" or "You can resend now" usually do not need to steal focus.
 
-Đừng vừa focus nội dung vừa phát lại toàn bộ nội dung đó qua live region. Cách làm ấy dễ tạo thông báo lặp và khiến người dùng khó biết việc gì vừa xảy ra.
+Do not simultaneously focus content and announce that entire content again via a live region. That approach easily creates duplicate announcements and makes it harder for users to know what just happened.
 
-## 6. Ví dụ: gửi yêu cầu khôi phục
+## 6. Example: submitting a recovery request
 
-Ví dụ dưới đây minh họa biểu mẫu, trạng thái đang xử lý và chuyển đến thông báo tiếp nhận. Nó không triển khai gửi email hoặc xác minh tài khoản.
+The example below illustrates the form, processing state, and transition to an acceptance notice. It does not implement sending email or verifying accounts.
 
-Hợp đồng API giả định:
+Assumed API contract:
 
-- `POST /account-recovery/request` nhận dữ liệu biểu mẫu.
-- Máy chủ trả `202` với mọi yêu cầu hợp lệ về hình thức mà hệ thống tiếp nhận, bất kể việc tài khoản có tồn tại.
-- Chính sách giới hạn yêu cầu được thực thi ở máy chủ và không để phản hồi tiết lộ tài khoản tồn tại.
-- Token CSRF được render bằng template của máy chủ; chuỗi placeholder trong ví dụ phải được thay bằng giá trị hợp lệ và escape phù hợp.
+- `POST /account-recovery/request` receives form data.
+- The server returns `202` for any syntactically valid request accepted by the system, regardless of whether the account exists.
+- Rate-limiting policy is enforced on the server and does not let responses reveal whether an account exists.
+- The CSRF token is rendered by a server template; the placeholder string in the example must be replaced with a valid value and escaped appropriately.
 
 ```html
 <main>
-  <h1>Khôi phục tài khoản</h1>
+  <h1>Account recovery</h1>
 
   <form id="request-form"
         action="/account-recovery/request"
         method="post"
         aria-labelledby="request-title">
-    <h2 id="request-title">Nhận hướng dẫn khôi phục</h2>
+    <h2 id="request-title">Get recovery instructions</h2>
 
     <input type="hidden"
            name="_csrf"
            value="{{CSRF_TOKEN}}">
 
-    <label for="recovery-email">Email tài khoản</label>
+    <label for="recovery-email">Account email</label>
     <p id="email-help">
-      Nhập email bạn đã dùng. Chúng tôi sẽ hướng dẫn bước tiếp theo
-      nếu thông tin phù hợp.
+      Enter the email you used. We will provide next steps
+      if the information matches.
     </p>
     <input id="recovery-email"
            name="email"
@@ -176,7 +176,7 @@ Hợp đồng API giả định:
            required>
 
     <button id="send-request" type="submit">
-      Nhận hướng dẫn
+      Get instructions
     </button>
   </form>
 
@@ -184,14 +184,14 @@ Hợp đồng API giả định:
            aria-labelledby="accepted-title"
            hidden>
     <h2 id="accepted-title" tabindex="-1">
-      Yêu cầu đã được tiếp nhận
+      Request received
     </h2>
     <p>
-      Nếu thông tin phù hợp, bạn sẽ nhận hướng dẫn qua kênh đã đăng ký.
-      Bạn cũng có thể xem các phương án trợ giúp khôi phục.
+      If the information matches, you will receive instructions through your registered channel.
+      You can also view recovery help options.
     </p>
-    <a href="/account-recovery/help">Xem trợ giúp khôi phục</a>
-    <a href="/login">Quay về đăng nhập</a>
+    <a href="/account-recovery/help">View recovery help</a>
+    <a href="/login">Back to sign in</a>
   </section>
 
   <p id="request-status" role="status" aria-atomic="true"></p>
@@ -215,7 +215,7 @@ Hợp đồng API giả định:
     pending = true;
     form.setAttribute("aria-busy", "true");
     sendButton.setAttribute("aria-disabled", "true");
-    status.textContent = "Đang xử lý yêu cầu.";
+    status.textContent = "Processing request.";
 
     try {
       const response = await fetch(form.action, {
@@ -227,8 +227,8 @@ Hợp đồng API giả định:
 
       if (response.status !== 202) {
         status.textContent = response.status === 429
-          ? "Bạn đang gửi quá nhiều yêu cầu. Vui lòng thử lại sau."
-          : "Chưa thể tiếp nhận yêu cầu. Vui lòng thử lại.";
+          ? "You are sending too many requests. Please try again later."
+          : "Unable to accept the request yet. Please try again.";
         return;
       }
 
@@ -241,11 +241,11 @@ Hợp đồng API giả định:
         status.textContent = "";
         acceptedTitle.focus();
       } else {
-        status.textContent = "Yêu cầu đã được tiếp nhận.";
+        status.textContent = "Request received.";
       }
     } catch {
       status.textContent =
-        "Chưa nhận được phản hồi. Kiểm tra kết nối trước khi thử lại.";
+        "No response received. Check your connection before trying again.";
     } finally {
       pending = false;
       form.removeAttribute("aria-busy");
@@ -255,24 +255,24 @@ Hợp đồng API giả định:
 </script>
 ```
 
-Ví dụ giữ nút trong đường focus bằng `aria-disabled` thay vì dùng thuộc tính `disabled` khi chờ phản hồi. **`aria-disabled` chỉ mô tả trạng thái, không tự chặn hành động.** Biến `pending` mới là phần ngăn submit lặp trong trình duyệt này. Máy chủ vẫn phải xử lý trùng lặp và chống lạm dụng độc lập.
+The example keeps the button in the focus order using `aria-disabled` instead of using the `disabled` attribute while waiting for a response. **`aria-disabled` only describes state; it does not block actions on its own.** The `pending` variable is what prevents duplicate submissions in this browser. The server must still handle deduplication and anti-abuse independently.
 
-Vùng status nằm ngoài form có `aria-busy` để việc công bố trạng thái không phụ thuộc vùng đang bận. Việc chuyển focus chỉ diễn ra khi focus hiện tại vẫn thuộc biểu mẫu vừa gửi. Nếu người dùng đã chuyển sang phần khác, mã không kéo họ trở lại.
+The status region sits outside the form that has `aria-busy` so status announcements do not depend on a busy region. Focus movement only occurs if current focus is still inside the submitted form. If the user has moved elsewhere, the code does not pull them back.
 
-Nếu JavaScript không chạy, server phải trả trang HTML có title, heading và nội dung phản hồi sử dụng được. Một endpoint chỉ trả JSON không tạo được phương án dự phòng đó. Dự án có thể dùng một route HTML riêng hoặc thương lượng kiểu phản hồi.
+If JavaScript does not run, the server must return an HTML page with a usable title, heading, and response content. A JSON-only endpoint does not provide that fallback. A project can use a separate HTML route or content negotiation.
 
-Không hiển thị trực tiếp thông báo lỗi tùy ý từ backend bằng `innerHTML`. Thông điệp hiển thị trong ví dụ là chuỗi do ứng dụng kiểm soát.
+Do not render arbitrary error messages from the backend directly with `innerHTML`. The messages displayed in the example are application-controlled strings.
 
-## 7. Nhập OTP và mã dự phòng
+## 7. Entering OTP and backup codes
 
-Một ô nhập duy nhất thường giúp người dùng dán toàn bộ mã, sửa lỗi và di chuyển con trỏ dễ hơn sáu ô có logic tự chuyển focus. Nếu thiết kế nhiều ô, đội triển khai phải xử lý cả dán, xóa, sửa giữa chuỗi, nhãn và công nghệ hỗ trợ; phần trang trí không nên làm thay đổi quyền kiểm soát của người dùng.
+A single input field usually helps users paste the full code, fix mistakes, and move the cursor more easily than six boxes with auto-advance focus logic. If designing multiple boxes, the implementation team must handle pasting, deletion, mid-string editing, labels, and assistive technologies; visual decoration should not alter user control.
 
-Ví dụ cho **mã số dùng một lần gồm sáu chữ số trong một sản phẩm giả định**:
+Example for a **six-digit one-time numeric code in a hypothetical product**:
 
 ```html
-<label for="verification-code">Mã xác minh</label>
+<label for="verification-code">Verification code</label>
 <p id="code-help">
-  Nhập hoặc dán đủ 6 chữ số, kể cả số 0 ở đầu.
+  Enter or paste all 6 digits, including leading zeros.
 </p>
 <input id="verification-code"
        name="code"
@@ -283,112 +283,112 @@ Ví dụ cho **mã số dùng một lần gồm sáu chữ số trong một sả
        maxlength="6"
        aria-describedby="code-help"
        required>
-<button type="submit">Xác minh mã</button>
+<button type="submit">Verify code</button>
 ```
 
-Độ dài sáu chữ số ở đây là giả định của ví dụ, không phải khuyến nghị áp dụng cho mọi mã khôi phục. Hình thức và độ dài phải khớp loại bằng chứng mà máy chủ phát hành.
+The six-digit length here is an assumption of the example, not a recommendation for all recovery codes. Format and length must match the evidence type issued by the server.
 
-Các quyết định cần giữ rõ:
+Key decisions to keep clear:
 
-- `type="text"` giữ được số 0 đầu chuỗi; `inputmode="numeric"` chỉ gợi ý bàn phím nhập, không xác minh dữ liệu.
-- Mã dự phòng có chữ không dùng cùng ràng buộc chỉ nhận số. Đổi nhãn và hướng dẫn theo đúng loại mã.
-- Cho phép copy, paste và cơ chế tự điền phù hợp; không ghi mã vào analytics, log sự kiện bàn phím hoặc thông báo hỗ trợ.
-- Nhập đủ độ dài không đồng nghĩa người dùng đã đồng ý gửi. Nút xác minh giữ quyền quyết định ở người dùng.
-- Lỗi định dạng có thể giải thích ngay tại trường. Kết quả mã hợp lệ, hết hạn hoặc đã dùng phải đến từ máy chủ.
+- `type="text"` preserves leading zeros; `inputmode="numeric"` only suggests a numeric keypad and does not validate data.
+- Alphanumeric backup codes do not use the same numeric-only constraint. Update labels and instructions to match the exact code type.
+- Allow copy, paste, and appropriate autofill mechanisms; do not record codes in analytics, keyboard event logs, or support messages.
+- Entering the full length does not mean the user has consented to submit. The verify button keeps submission control with the user.
+- Format errors can be explained directly at the field. Whether a code is valid, expired, or already used must come from the server.
 
-WCAG 3.3.8 đề cập cả việc xác thực bằng thông tin thay thế để khôi phục tài khoản. Hỗ trợ dán và trình quản lý mật khẩu có thể giảm yêu cầu ghi nhớ, chép lại. Đừng hiểu “có thể gõ bằng bàn phím” là đã giải quyết mọi trở ngại xác thực. [W3C: Accessible Authentication](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html)
+WCAG 3.3.8 also addresses authentication using alternative information for account recovery. Supporting paste and password managers can reduce memorization and transcription demands. Do not assume that "can be typed on a keyboard" solves all authentication barriers. [W3C: Accessible Authentication](https://www.w3.org/WAI/WCAG22/Understanding/accessible-authentication-minimum.html)
 
-## 8. Lỗi phải dẫn đến hành động tiếp theo
+## 8. Errors must lead to the next action
 
-Thông báo “Có lỗi” không cho biết người dùng nên sửa gì. Với lỗi định dạng, có thể nêu cụ thể: “Nhập đủ 6 chữ số”. Với kết quả xác minh bí mật, ứng dụng có thể dùng thông điệp chung: “Mã không hợp lệ hoặc không còn dùng được. Bạn có thể thử lại hoặc chọn phương thức khác”.
+A message saying "An error occurred" does not tell the user what to fix. For format errors, be specific: "Enter all 6 digits." For secret verification outcomes, the application can use a generic message: "The code is invalid or can no longer be used. You can try again or choose another method."
 
-Khi dùng tổng hợp lỗi:
+When using an error summary:
 
-1. Đặt heading như “Cần kiểm tra thông tin”.
-2. Liệt kê liên kết đến trường cần sửa.
-3. Đặt `aria-invalid="true"` lên trường bị lỗi.
-4. Gắn văn bản lỗi vào `aria-describedby` cùng hướng dẫn liên quan.
-5. Xóa trạng thái lỗi khi trường được sửa hoặc khi có kết quả xác minh mới thích hợp.
+1. Include a heading such as "Information needs checking".
+2. List links to the fields that need fixing.
+3. Set `aria-invalid="true"` on invalid fields.
+4. Associate the error text with `aria-describedby` alongside related instructions.
+5. Clear the error state when the field is corrected or when an appropriate new verification result arrives.
 
-Chỉ dùng màu đỏ để biểu thị lỗi khiến thông tin khó nhận biết. Cần văn bản rõ ràng, gắn với đúng trường.
+Using red color alone to indicate an error makes information hard to perceive. Clear text associated with the right field is needed.
 
-Không tiết lộ danh tính qua nhánh focus. Ví dụ, tài khoản tồn tại được chuyển đến bước MFA, còn tài khoản không tồn tại vẫn ở ô email: dù câu thông báo giống nhau, cấu trúc trang đã cho thấy khác biệt. Trong phương án của bài này, giai đoạn tiếp nhận định danh dùng cùng trạng thái giao diện công khai; thông tin cá nhân hóa chỉ xuất hiện trong ngữ cảnh đã được phép.
+Do not reveal identity through focus branching. For example, an existing account advances to the MFA step while a nonexistent account stays on the email field: even if the message text is identical, the page structure reveals a difference. In this lesson's approach, the identifier submission phase uses the same public UI state; personalized information only appears in an authorized context.
 
-## 9. Hết hạn và gửi lại mà không tạo cuộc đua
+## 9. Expiration and resending without creating a race
 
-Người dùng có thể cần đổi cửa sổ để lấy mã, mở trình quản lý mật khẩu hoặc điều khiển máy tính qua công cụ hỗ trợ. Thiết kế một màn hình vừa xuất hiện đã đếm ngược gấp gáp tạo thêm trở ngại.
+Users may need to switch windows to retrieve a code, open a password manager, or operate the computer via assistive tools. Designing a screen that starts an urgent countdown the moment it appears creates an extra barrier.
 
-Cần phân biệt:
+Distinguish between:
 
-| Loại thời gian | Ý nghĩa | Quyết định thiết kế |
+| Time type | Meaning | Design decision |
 | --- | --- | --- |
-| Thời gian hiển thị giao diện | Người dùng đang đọc hoặc điền biểu mẫu | Cho đủ thời gian và xem xét cơ chế điều chỉnh thích hợp |
-| Thời hạn bí mật khôi phục | Khoảng mà token hoặc mã được máy chủ chấp nhận | Máy chủ kiểm tra; giao diện không tự gia hạn |
-| Thời gian chờ gửi lại | Hạn chế phát hành yêu cầu mới | Hiển thị và giải thích; máy chủ vẫn là nơi quyết định |
+| UI display duration | User is reading or filling out a form | Give enough time and consider appropriate adjustment mechanisms |
+| Recovery secret lifetime | Window in which the token or code is accepted by the server | Server validates; UI does not extend it on its own |
+| Resend cooldown | Limits issuing new requests | Display and explain; the server remains the decision authority |
 
-WCAG 2.2.1 quy định các cách xử lý giới hạn thời gian và một số ngoại lệ. Không mặc định mọi timeout liên quan bảo mật đều thuộc ngoại lệ “thiết yếu”; cần xem xét từng giới hạn. Chỉ thêm nút gửi lại cũng không tự chứng minh đáp ứng tiêu chí này. [W3C: Timing Adjustable](https://www.w3.org/WAI/WCAG22/Understanding/timing-adjustable.html)
+WCAG 2.2.1 specifies ways to handle time limits and several exceptions. Do not assume every security-related timeout falls under the "essential" exception; each limit must be evaluated individually. Adding a resend button alone does not prove compliance with this criterion. [W3C: Timing Adjustable](https://www.w3.org/WAI/WCAG22/Understanding/timing-adjustable.html)
 
-Phương án sản phẩm cho ví dụ:
+Product approach for the example:
 
-- Nếu có đồng hồ, dùng mốc thời gian từ máy chủ để hiển thị; không dựa vào việc người dùng chỉnh giờ máy tính để ra quyết định.
-- Không cho live region đọc từng giây. Thông báo ở những thay đổi có ý nghĩa, như khi có thể gửi lại hoặc khi mã không còn dùng được.
-- Khi hết hạn, giữ ngữ cảnh giải thích và đưa ra nút xin mã mới hoặc chọn nhánh khác.
-- Gửi lại là hành động rõ ràng của người dùng, không phải vòng lặp nền.
-- Nếu gửi lại làm mã cũ mất hiệu lực, thông báo “Dùng mã mới nhất” sau kết quả phù hợp.
-- Nếu người dùng chuyển phương thức khi còn request đang chạy, bỏ qua phản hồi đã lỗi thời ở giao diện. Máy chủ vẫn phải ràng buộc yêu cầu với đúng giao dịch.
-- Nếu cho phép kéo dài phiên điền biểu mẫu, việc đó không tự kéo dài hiệu lực của mã bí mật.
+- If displaying a timer, use server timestamps for display; do not rely on the user's system clock to make decisions.
+- Do not have a live region announce every second. Announce meaningful transitions, such as when resending becomes available or when the code is no longer usable.
+- On expiration, preserve explanatory context and provide a button to request a new code or choose another branch.
+- Resending is an explicit user action, not a background loop.
+- If resending invalidates the old code, announce "Use the latest code" after the corresponding result.
+- If the user switches methods while a request is in flight, ignore the stale response in the UI. The server must still bind requests to the correct transaction.
+- If extending the form-filling session is allowed, doing so does not automatically extend the validity of the secret code.
 
-“Có thể thử lại” phải là khả năng thực tế theo chính sách, không phải lời hứa rằng mọi yêu cầu gửi lại sẽ được chấp nhận ngay.
+"You can try again" must reflect actual capability under policy, not a promise that every resend request will be accepted immediately.
 
-## 10. Modal, CAPTCHA và đường hỗ trợ
+## 10. Modals, CAPTCHA, and support paths
 
-Một trang khôi phục tuần tự thường dễ theo dõi hơn nhiều modal lồng nhau. Nếu dùng modal để giải thích phương thức:
+A sequential recovery page is usually easier to follow than multiple nested modals. If using a modal to explain a method:
 
-- Khi mở, đưa focus vào vị trí thích hợp trong hộp thoại.
-- Giữ Tab và Shift+Tab trong modal đang mở.
-- Cung cấp nút đóng và hành vi Escape.
-- Khi đóng, trả focus về điểm mở hoặc một vị trí hợp lý nếu điểm đó đã biến mất.
+- When opened, move focus to an appropriate position inside the dialog.
+- Keep Tab and Shift+Tab within the open modal.
+- Provide a close button and Escape key behavior.
+- When closed, return focus to the trigger element or a sensible position if that element has disappeared.
 
-Đó là các hành vi trong [W3C APG: Modal Dialog](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/). Giữ focus trong modal có đường đóng khác với việc nhốt người dùng ở một vùng không thể thoát.
+These are the behaviors in [W3C APG: Modal Dialog](https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/). Keeping focus inside a modal with a way to close it differs from trapping the user in an inescapable region.
 
-Nếu hệ thống dùng thử thách chống lạm dụng, người dùng cần đường thao tác phù hợp. Một thử thách kéo thả hoặc chọn ảnh không tự có khả năng sử dụng chỉ vì thêm nhãn ARIA. Kênh hỗ trợ cũng phải có cách tiếp cận phù hợp; liên kết “Gọi hỗ trợ” có thể chưa đủ với người không sử dụng được cuộc gọi thoại.
+If the system uses an anti-abuse challenge, users need an operable interaction path. A drag-and-drop or image-selection challenge does not become usable merely by adding ARIA labels. Support channels must also have an accessible path; a "Call support" link may not suffice for users who cannot use voice calls.
 
-Trong thiết kế của module, nhánh hỗ trợ chuyển yêu cầu sang quy trình xác minh có kiểm soát. Nhân viên không được bỏ qua bằng chứng chỉ vì người dùng báo gặp khó khăn thao tác. Sản phẩm cần chuẩn bị phương án tiếp cận được mà vẫn đáp ứng mức bảo đảm cần thiết.
+In the module's design, the support branch routes the request into a controlled verification workflow. Staff must not bypass evidence merely because a user reports operational difficulties. The product must prepare accessible options that still meet the required assurance level.
 
-## 11. Giữ ranh giới bảo mật trong suốt hành trình
+## 11. Keeping security boundaries throughout the journey
 
-Ở tầng nền, OWASP khuyến nghị phản hồi tiếp nhận nhất quán, chống yêu cầu quá mức và bí mật khôi phục ngẫu nhiên, dùng một lần, có hạn sử dụng. Những quyết định này thuộc máy chủ. [OWASP: Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
+At the foundational layer, OWASP recommends consistent acceptance responses, protection against excessive requests, and random, single-use recovery secrets with expiration. These decisions belong to the server. [OWASP: Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html)
 
-Với giao diện trong bài, có thể diễn đạt hợp đồng giữa frontend và backend như sau:
+For the UI in this lesson, the contract between frontend and backend can be expressed as follows:
 
-| Hành động giao diện | Điều giao diện có thể làm | Điều giao diện không được tự kết luận |
+| UI action | What the UI can do | What the UI must not conclude on its own |
 | --- | --- | --- |
-| Người dùng gửi email | Báo đã tiếp nhận hoặc lỗi kỹ thuật phù hợp | Tài khoản thuộc về người gửi |
-| Người dùng chọn mã dự phòng | Hiện form tương ứng | Người dùng đã qua MFA |
-| Người dùng nhập đủ mã | Cho gửi yêu cầu xác minh | Mã đúng hoặc chưa được sử dụng |
-| Người dùng bấm “Cần thêm thời gian” | Xin máy chủ xử lý chính sách thời gian | Token đã được gia hạn |
-| Hiện bước thiết lập mới | Hướng dẫn hành động đã được phép | Mọi thay đổi tài khoản đều được phép |
-| Hiện kết quả hoàn tất | Giải thích trạng thái và bước đăng nhập tiếp | Một biến JavaScript đã tạo session đăng nhập |
+| User submits email | Report acceptance or appropriate technical error | The account belongs to the sender |
+| User selects backup code | Show the corresponding form | The user has passed MFA |
+| User enters full code | Allow submitting verification request | The code is correct or unused |
+| User clicks "Need more time" | Ask the server to process timing policy | The token has been extended |
+| Show new credential setup step | Guide the permitted action | All account changes are allowed |
+| Show completion result | Explain status and next sign-in step | A JavaScript variable has created a login session |
 
-Đổi nội dung DOM, tab qua một bước hoặc gọi trực tiếp API không được làm thay đổi điều kiện cấp quyền. Nếu backend từ chối một chuyển trạng thái, frontend phải hiển thị kết quả đó theo cách có thể thao tác tiếp.
+Modifying DOM content, Tabbing past a step, or calling APIs directly must not alter authorization conditions. If the backend rejects a state transition, the frontend must display that result in a way that allows continuing action.
 
-Với tài khoản nghi bị chiếm đoạt, phần kết thúc còn cần xử lý phiên và phương thức bị xâm phạm theo chính sách của hệ thống. Màn hình nên giải thích kết quả liên quan, tránh để người dùng hiểu rằng thay một mật khẩu đã tự giải quyết mọi nguy cơ.
+For accounts suspected of compromise, the ending must also handle sessions and compromised methods according to system policy. The screen should explain the relevant outcomes so users do not assume changing one password automatically resolves every risk.
 
-## 12. Những tình huống giúp làm rõ thiết kế
+## 12. Scenarios to clarify the design
 
-Các tình huống sau là ví dụ để thảo luận yêu cầu khi xây dựng luồng:
+The following scenarios serve as examples for discussing requirements when building the flow:
 
-| Tình huống | Hành vi mong muốn |
+| Scenario | Expected behavior |
 | --- | --- |
-| Người dùng đi bằng Tab từ đầu đến cuối | Tìm được mọi hành động cần thiết, nhìn thấy focus và có cách quay lại |
-| Nhập email sai định dạng rồi Enter | Được hướng dẫn sửa trường; không gửi yêu cầu không hợp lệ |
-| Bấm gửi liên tục khi mạng chậm | Có trạng thái bận rõ, không tạo hàng loạt tác vụ chỉ vì giao diện nhận nhiều phím |
-| Chuyển sang liên kết trợ giúp trong lúc chờ | Phản hồi nền không giành lại focus |
-| Dán mã bắt đầu bằng 0 | Giá trị không mất số đầu, có thể kiểm tra trước khi gửi |
-| Mã hết hạn lúc người dùng đang đọc hướng dẫn | Được thông báo và có đường xin mã mới; không bị đẩy sang một bước không rõ |
-| Không còn thiết bị MFA | Có thể mở nhánh thay thế bằng bàn phím, tiếp tục theo chính sách xác minh |
-| Mở rồi đóng modal trợ giúp | Focus trở về vị trí có ý nghĩa |
-| Phản hồi của bước cũ đến sau khi đã đổi phương thức | Không ghi đè màn hình hiện tại hoặc cấp quyền cho sai giao dịch |
-| Hoàn tất khôi phục | Hiểu thay đổi nào đã có hiệu lực và hành động tiếp theo là gì |
+| User navigates by Tab from start to end | Can find all required actions, see focus, and have a way back |
+| Enters malformed email and presses Enter | Guided to fix the field; does not submit invalid request |
+| Presses submit repeatedly on slow network | Clear busy state; does not spawn a flood of tasks just because UI received multiple keystrokes |
+| Moves to help link while waiting | Background response does not steal focus back |
+| Pastes code starting with 0 | Value does not lose leading zero; can be reviewed before submitting |
+| Code expires while user is reading instructions | Informed and given a path to request a new code; not pushed to an unclear step |
+| No longer has MFA device | Can open alternative branch by keyboard and continue according to verification policy |
+| Opens then closes help modal | Focus returns to a meaningful position |
+| Response from old step arrives after switching methods | Does not overwrite current screen or authorize the wrong transaction |
+| Completes recovery | Understands which changes took effect and what the next action is |
 
-Một luồng tốt giúp người dùng luôn trả lời được ba câu: **Tôi đang ở đâu? Hệ thống đang chờ điều gì? Tôi có thể làm gì tiếp theo?** Đường bàn phím, nội dung phản hồi và trạng thái máy chủ cần cùng trả lời nhất quán những câu đó.
+A good flow helps users always answer three questions: **Where am I? What is the system waiting for? What can I do next?** The keyboard path, response content, and server state must consistently answer those questions together.

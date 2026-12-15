@@ -1,95 +1,95 @@
-# Identity service responsibility: trách nhiệm của dịch vụ định danh trong account recovery
+# Identity service responsibility: the role of the identity service in account recovery
 
-## 1. Identity service phải giữ ranh giới nào?
+## 1. Which boundary must the identity service maintain?
 
-Một yêu cầu “khôi phục tài khoản” có thể liên quan hỗ trợ khách hàng, xác minh danh tính, đánh giá rủi ro, thay mật khẩu, đăng ký lại MFA, thu hồi phiên và gửi thông báo. Nếu mọi dịch vụ đều có thể sửa bảng user hoặc tự đánh dấu người dùng đã xác thực, hệ thống không còn một nguồn đáng tin để xác định credential nào đang hợp lệ.
+An "account recovery" request may involve customer support, identity verification, risk evaluation, password replacement, MFA re-enrollment, session revocation, and notification delivery. If every service could modify the user table or mark a user as authenticated on its own, the system would no longer have an authoritative source to determine which credentials are currently valid.
 
-**Identity service** là miền chịu trách nhiệm về danh tính đăng nhập và trạng thái xác thực theo kiến trúc của sản phẩm. Trong recovery, nhiệm vụ cốt lõi của nó là bảo đảm credential được thay đổi cho đúng chủ thể, bằng đúng quyền hạn và theo các bất biến xác thực mà nó có thẩm quyền thực thi.
+The **Identity service** is the domain responsible for login identity and authentication state according to the product architecture. In recovery, its core duty is to ensure that credentials are changed for the right principal, under the right authorization, and in accordance with the authentication invariants it has authority to enforce.
 
-Trong `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, recovery phục vụ người mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Identity service phải phối hợp với xác minh danh tính, đánh giá rủi ro, token dùng một lần, chống lạm dụng và kiểm soát phiên, nhưng không vì thế trở thành nơi sở hữu toàn bộ nghiệp vụ của hệ thống.
+In `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, recovery serves users who have lost a password, MFA, passkey, or authentication device. The identity service must coordinate with identity proofing, risk evaluation, single-use tokens, abuse prevention, and session control, without becoming the owner of all business logic across the system.
 
-Ranh giới tốt trả lời được ba câu hỏi: dữ liệu nào chỉ identity service được sửa, quyết định nào nó phải kiểm tra tại thời điểm áp dụng và những kết quả nào phải được chuyển tới dịch vụ khác bằng hợp đồng rõ ràng?
+A well-defined boundary answers three questions: which data may only be modified by the identity service, which decisions it must verify at apply time, and which outcomes must be communicated to other services through explicit contracts?
 
-## 2. Phân biệt danh tính, credential và quyền truy cập
+## 2. Distinguishing identity, credentials, and access permissions
 
-Ba khái niệm này liên quan nhưng không đồng nhất:
+These three concepts are related but not identical:
 
-- **Principal hoặc account:** chủ thể nội bộ ổn định mà hệ thống nhận diện.
-- **Credential và factor:** phương tiện dùng để chứng minh quyền kiểm soát chủ thể, như mật khẩu, TOTP hoặc khóa công khai.
-- **Authorization:** quyền thực hiện hành động trên tài nguyên, như đọc tài liệu hoặc quản trị workspace.
+- **Principal or account:** the stable internal subject recognized by the system.
+- **Credential and factor:** the means used to prove control over a principal, such as a password, TOTP, or public key.
+- **Authorization:** the permission to perform actions on resources, such as reading documents or administering a workspace.
 
-Thay factor không nên tạo principal mới. Khôi phục credential cũng không tự cấp lại role đã bị thu hồi hoặc chuyển quyền sở hữu tài nguyên theo email mới.
+Replacing a factor should not create a new principal. Recovering a credential also does not automatically re-grant a revoked role or transfer resource ownership according to a new email address.
 
-Ví dụ:
+Example:
 
 ```text
 principal_42
-  ├── Identity: liên kết đăng nhập và credential
-  ├── Organization: membership tenant A
-  ├── Authorization: quyền EDITOR trên project X
-  └── Application: tài liệu và dữ liệu nghiệp vụ
+  ├── Identity: login bindings and credentials
+  ├── Organization: tenant A membership
+  ├── Authorization: EDITOR permission on project X
+  └── Application: documents and business data
 ```
 
-Trong một thiết kế, identity service có thể lưu một số thuộc tính hỗ trợ authorization, nhưng cần chỉ rõ nó là nguồn chuẩn hay chỉ là bản sao. Một claim role trong token không biến identity service thành chủ sở hữu của mọi quyết định phân quyền.
+In a given design, the identity service may store certain attributes supporting authorization, but it must be explicit whether it is the source of truth or merely a replica. A role claim inside a token does not make the identity service the owner of all authorization decisions.
 
-## 3. Những dữ liệu identity service thường có thẩm quyền
+## 3. Data over which the identity service typically holds authority
 
-Phạm vi cụ thể phụ thuộc kiến trúc, nhưng cần được xác định thành một hợp đồng thay vì để từng dịch vụ tự suy diễn.
+The exact scope depends on the architecture, but it must be defined as an explicit contract rather than left for each service to infer.
 
-| Dữ liệu hoặc trạng thái | Trách nhiệm điển hình của identity service |
+| Data or state | Typical responsibility of the identity service |
 | --- | --- |
-| Principal ID và liên kết account | Giữ định danh ổn định và các quan hệ đăng nhập có thẩm quyền |
-| Credential cục bộ | Tạo, kiểm chứng, thay thế hoặc thu hồi theo chính sách |
-| Factor và enrollment | Quản lý trạng thái chờ đăng ký, đã kiểm chứng, đình chỉ hoặc thu hồi |
-| Liên kết provider | Ánh xạ subject bên ngoài tới đúng principal trong phạm vi cấu hình tin cậy |
-| Authentication epoch hoặc revision | Thể hiện thay đổi có thể làm phiên xác thực cũ mất hiệu lực |
-| Trạng thái cho phép xác thực | Áp dụng cổng liên quan tới đăng nhập và recovery trong phạm vi mình |
-| Kênh recovery được tin cậy | Quản lý liên kết và trạng thái xác minh nếu đây là nguồn chuẩn của sản phẩm |
-| Kết quả operation thay credential | Ghi kết quả bền vững phục vụ retry và đối soát |
+| Principal ID and account bindings | Maintain stable identifiers and authoritative login relationships |
+| Local credentials | Create, verify, replace, or revoke according to policy |
+| Factors and enrollments | Manage pending enrollment, verified, suspended, or revoked states |
+| Provider links | Map external subjects to the right principal within trusted configuration |
+| Authentication epoch or revision | Represent changes that may invalidate prior authentication sessions |
+| Authentication eligibility state | Enforce gates related to sign-in and recovery within its domain |
+| Trusted recovery channels | Manage bindings and verification status if this is the product's source of truth |
+| Credential change operation results | Persist durable outcomes for retry and reconciliation |
 
-Không phải mọi thuộc tính hồ sơ đều thuộc miền identity. Tên hiển thị hoặc địa chỉ nhận hóa đơn có thể do dịch vụ hồ sơ hay nghiệp vụ khác quản lý. Đặc biệt, một email dùng để nhận thông báo không mặc nhiên là kênh được phép dùng để reset mật khẩu.
+Not all profile attributes belong to the identity domain. Display names or billing addresses may be managed by a profile service or another business domain. In particular, an email address used to receive notifications is not automatically an eligible channel for password reset.
 
-Các trường `emailVerified` hoặc `phoneVerified` cần gắn với đúng giá trị và ngữ nghĩa xác minh. Không sao chép một cờ verified từ bản cập nhật hồ sơ rồi coi đó là bằng chứng cho phép recovery.
+Fields such as `emailVerified` or `phoneVerified` must be bound to the exact value and verification semantics. Do not copy a verified flag from a profile update and treat it as evidence permitting recovery.
 
-## 4. Những trách nhiệm cần phân biệt với các miền khác
+## 4. Responsibilities to distinguish from other domains
 
-Một phân công minh họa:
+An illustrative allocation:
 
-| Miền | Trách nhiệm chính trong recovery | Điều không nên tự làm |
+| Domain | Primary responsibility in recovery | What it should not do on its own |
 | --- | --- | --- |
-| Recovery coordinator | Quản lý case, tiến độ, điều kiện và operation | Sửa trực tiếp credential store |
-| Identity service | Áp dụng thay đổi xác thực có thẩm quyền | Tự cấp role nghiệp vụ hoặc sửa ownership |
-| Identity proofing | Thực hiện phương thức chứng minh và cung cấp kết quả có phạm vi | Coi mọi kết quả là quyền reset mọi account |
-| Risk service | Cung cấp tín hiệu hoặc quyết định rủi ro theo hợp đồng | Ghi đè credential bằng một điểm số |
-| Authorization service | Quyết định quyền tài nguyên và security hold thuộc phạm vi nó | Suy ra factor mới đã hợp lệ từ role của người dùng |
-| Session service | Quản lý phiên và token family nếu được tách riêng | Tự cho credential cũ hoạt động lại |
-| Notification service | Gửi thông báo đã được cho phép và báo trạng thái bàn giao | Chọn account hoặc kênh recovery mới ngoài phạm vi lệnh |
+| Recovery coordinator | Manage cases, progress, conditions, and operations | Directly modify the credential store |
+| Identity service | Apply authoritative authentication changes | Self-grant business roles or modify ownership |
+| Identity proofing | Execute verification methods and provide scoped results | Treat every result as permission to reset any account |
+| Risk service | Provide risk signals or decisions per contract | Override credentials based on a score |
+| Authorization service | Decide resource permissions and security holds within its scope | Infer that a new factor is valid from a user's role |
+| Session service | Manage sessions and token families when separated | Reactivate old credentials on its own |
+| Notification service | Send authorized notifications and report delivery status | Choose an account or new recovery channel outside the command scope |
 
-Đây là ranh giới trách nhiệm, không phải yêu cầu triển khai từng dòng thành một microservice. Một ứng dụng theo module vẫn có thể giữ ranh giới dữ liệu và quyền ghi rõ ràng. Tách mạng nhưng dùng chung quyền sửa mọi bảng không tạo ra cách ly nghiệp vụ có ý nghĩa.
+These are responsibility boundaries, not a requirement to deploy every row as a separate microservice. A modular application can still maintain clear data boundaries and write permissions. Network separation while sharing write access to every table does not create meaningful domain isolation.
 
-Nếu identity service cũng sở hữu phiên đăng nhập, nó có thể thực thi thu hồi phiên trong cùng miền. Nếu session được tách riêng, cần giao thức xác nhận hiệu lực; không giả định việc phát một event là mọi phiên cũ đã bị chặn.
+If the identity service also owns login sessions, it can enforce session revocation within the same domain. When sessions are separated, an effectiveness confirmation protocol is required; do not assume that publishing an event means all old sessions have already been blocked.
 
-## 5. Quyền sửa credential phải tập trung tại nguồn có thẩm quyền
+## 5. Credential write access must be centralized at the authoritative source
 
-Một lỗi ranh giới thường gặp là recovery service hoặc công cụ hỗ trợ cập nhật thẳng password hash, xóa factor hoặc đặt `mfaEnabled=false` trong database của identity. Những đường ghi đó có thể bỏ qua kiểm tra phiên bản, dùng một lần, audit và thu hồi phiên.
+A common boundary flaw is allowing a recovery service or support tool to directly update password hashes, delete factors, or set `mfaEnabled=false` in the identity database. Such write paths can bypass version checks, single-use enforcement, auditing, and session revocation.
 
-Identity service nên cung cấp các hành động có ngữ nghĩa cụ thể, chẳng hạn:
+The identity service should expose operations with concrete semantics, such as:
 
-- Chuẩn bị một enrollment có phạm vi cho principal đã xác định.
-- Kiểm chứng candidate factor theo loại credential.
-- Áp dụng một operation thay credential đã được cho phép.
-- Thu hồi credential được chỉ định.
-- Trả kết quả operation để coordinator xử lý retry hoặc reconciliation.
+- Preparing a scoped enrollment for an identified principal.
+- Verifying a candidate factor according to its credential type.
+- Applying an authorized credential change operation.
+- Revoking a specified credential.
+- Returning an operation result so the coordinator can handle retries or reconciliation.
 
-Không nên cung cấp một API nội bộ kiểu `updateUser(anyFields)` rồi cho recovery gửi mọi thuộc tính. Một command thay factor không cần quyền sửa tenant, role, owner hoặc trạng thái xác minh của các kênh khác.
+It should not expose an internal API like `updateUser(anyFields)` that allows recovery to send arbitrary attributes. A factor replacement command does not need permission to modify tenants, roles, owners, or verification statuses of other channels.
 
-Credential mới cần đi qua đường xử lý bí mật phù hợp. Password plaintext, secret TOTP hoặc dữ liệu nhạy cảm của enrollment không nên được phát vào event bus chung. Coordinator có thể dùng tham chiếu candidate được bảo vệ; identity service vẫn kiểm tra candidate đó thuộc đúng principal, mục đích và operation.
+New credentials must pass through an appropriate secret-handling path. Plaintext passwords, TOTP secrets, or sensitive enrollment data should not be published onto a shared event bus. The coordinator can use a protected candidate reference; the identity service still verifies that the candidate belongs to the right principal, purpose, and operation.
 
-Quyền database và service account nên phản ánh ranh giới này. Nếu một dịch vụ không có trách nhiệm sửa credential, nó không cần quyền ghi trực tiếp chỉ vì cùng thuộc nền tảng nội bộ.
+Database permissions and service accounts should reflect this boundary. If a service is not responsible for modifying credentials, it does not need direct write permissions simply because it runs on the same internal platform.
 
-## 6. Identity service không chỉ tin một cờ “đã xác minh”
+## 6. The identity service does not rely solely on a "verified" flag
 
-Recovery coordinator có thể đã thực hiện các bước bằng chứng và phê duyệt. Tuy nhiên, identity service không nên chấp nhận request như sau chỉ vì đến từ mạng nội bộ:
+The recovery coordinator may have completed evidence collection and approval steps. However, the identity service should not accept a request like the following merely because it originates from the internal network:
 
 ```json
 {
@@ -100,45 +100,45 @@ Recovery coordinator có thể đã thực hiện các bước bằng chứng v�
 }
 ```
 
-Các boolean không giải thích ai xác minh, xác minh điều gì, quyền có hiệu lực tới khi nào hoặc có bị thu hồi không.
+Booleans do not explain who verified, what was verified, until when the authorization is valid, or whether it has been revoked.
 
-Một cơ chế cho phép recovery cần ràng buộc rõ:
+A recovery authorization mechanism must explicitly bind:
 
 ```text
-issuer và nguồn quyền được tin cậy
-audience là dịch vụ được phép nhận
-principal, tenant hoặc identity scope chính xác
-purpose và loại thay đổi được phép
-case, case version và operation ID
-credential version hoặc fencing cần thiết
-thời hạn, điều kiện sử dụng và khả năng thu hồi
-tham chiếu bằng chứng hoặc phê duyệt theo chính sách
+trusted issuer and authority source
+audience permitted to consume it
+exact principal, tenant, or identity scope
+permitted purpose and change type
+case, case version, and operation ID
+required credential version or fencing
+expiration, usage conditions, and revocability
+evidence or approval references per policy
 ```
 
-Cơ chế có thể là capability được bảo vệ, grant tham chiếu tra tại nguồn có thẩm quyền hoặc giao thức khác. Identity service cần xác thực nguồn và kiểm tra các ràng buộc liên quan tại ranh giới thay credential, không chỉ kiểm tra rằng một chuỗi token có chữ ký hợp lệ.
+The mechanism may be a protected capability, a reference grant looked up at an authoritative source, or another protocol. The identity service must authenticate the source and check the relevant constraints at the credential-change boundary, not merely verify that a token string has a valid signature.
 
-Danh tính service gọi API và quyền recovery là hai kiểm tra khác nhau. Một workload được xác thực không mặc nhiên có quyền thay credential của mọi principal. Tương tự, biết operation ID không phải quyền đọc toàn bộ case hoặc sử dụng candidate factor.
+Caller service identity and recovery authorization are two distinct checks. An authenticated workload does not implicitly have permission to change credentials for every principal. Similarly, knowing an operation ID is not authorization to read the entire case or use a candidate factor.
 
-## 7. Principal toàn cục và tenant scope phải được mô hình hóa riêng
+## 7. Global principals and tenant scopes must be modeled separately
 
-Trong tài khoản độc lập theo tenant, credential có thể thuộc một tenant account cụ thể. Trong mô hình principal dùng chung, cùng một credential có thể mở đường đăng nhập vào nhiều tổ chức.
+In tenant-isolated accounts, a credential may belong to a specific tenant account. In a shared-principal model, the same credential may grant login access across multiple organizations.
 
-Một tenant admin không mặc nhiên được reset credential toàn cục chỉ vì người dùng có membership trong tenant đó. Identity service cần hiểu phạm vi của credential và thẩm quyền mà grant cung cấp.
+A tenant admin does not implicitly have permission to reset a global credential simply because the user holds a membership in that tenant. The identity service must understand the credential's scope and the authority provided by the grant.
 
-Những trường hợp cần phân biệt:
+Cases that must be distinguished:
 
-- Khôi phục credential riêng của tenant account.
-- Thay liên kết IdP thuộc tenant.
-- Khôi phục credential của principal toàn nền tảng.
-- Gộp hoặc liên kết hai principal, vốn là một nghiệp vụ khác thay factor.
+- Recovering a credential specific to a tenant account.
+- Replacing a tenant-scoped IdP link.
+- Recovering a platform-wide principal's credential.
+- Merging or linking two principals, which is a different operation from factor replacement.
 
-Scope phải được xác định từ dữ liệu có thẩm quyền, không chỉ từ header hoặc tenant được chọn trên giao diện. Nếu request nêu tenant A nhưng credential có phạm vi toàn cục, không thể coi việc gắn nhãn A là đã giới hạn tác động.
+Scope must be determined from authoritative data, not merely from a header or the tenant selected in the UI. If a request specifies tenant A but the credential has global scope, labeling the request with A cannot be treated as limiting its blast radius.
 
-Identity service cũng cần tránh rò rỉ qua lookup. API công khai không nên xác nhận một email có tài khoản, có factor nào hoặc thuộc tenant nào ngoài phạm vi được cho phép. Luồng nội bộ có quyền tra cứu phải giữ mục đích và phạm vi rõ ràng.
+The identity service must also avoid lookup leaks. Public APIs should not confirm whether an email has an account, which factors exist, or which tenants it belongs to outside permitted scope. Internal flows with lookup privileges must keep their purpose and scope explicit.
 
-## 8. Hợp đồng command và kết quả operation
+## 8. Command contracts and operation results
 
-Một command nội bộ minh họa có thể biểu diễn:
+An illustrative internal command might be represented as:
 
 ```yaml
 operationId: recovery_operation_example
@@ -151,25 +151,25 @@ expectedCredentialVersion: 12
 recoveryFence: 57
 ```
 
-Đây là cấu trúc khái niệm, không phải một endpoint có sẵn. Các tham chiếu phải được phân giải và kiểm tra; chúng không tự mang quyền chỉ vì có mặt trong payload.
+This is a conceptual structure, not a ready-made endpoint. References must be resolved and validated; they do not carry authority merely by appearing in the payload.
 
-Kết quả cần phân biệt rõ:
+Results must be clearly distinguished:
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| Chưa được chấp nhận | Không có operation được áp dụng; lý do có thể là scope hoặc policy |
-| Đang xử lý | Công việc đã được nhận nhưng kết quả cuối chưa xác định |
-| Đã áp dụng | Credential change đã commit và có kết quả bền vững |
-| Xung đột phiên bản | Trạng thái hiện tại không còn khớp điều kiện command |
-| Cần đối soát | Caller chưa xác định được tác động hoặc còn phụ thuộc phải xác nhận |
+| Not accepted | No operation was applied; the reason may be scope or policy |
+| In progress | Work has been accepted, but the final outcome is not yet determined |
+| Applied | The credential change committed and has a durable result |
+| Version conflict | Current state no longer matches the command's preconditions |
+| Reconciliation required | The caller has not determined the effect, or dependencies still need confirmation |
 
-Idempotency tại identity service cần gắn với operation và fingerprint của nội dung được phép. Cùng operation và cùng nội dung trả lại kết quả đã lưu; cùng operation nhưng đổi principal, candidate hoặc purpose phải bị từ chối.
+Idempotency at the identity service must be bound to the operation and a fingerprint of the permitted payload. The same operation with the same payload returns the stored result; the same operation with a different principal, candidate, or purpose must be rejected.
 
-Khi caller timeout, identity service có thể đã commit. Caller cần truy vấn hoặc retry cùng operation, không tạo một reset mới hoặc tự đánh dấu capability chưa dùng. Identity service phải giữ đủ kết quả để hai bên đối soát được trong khoảng thời gian chính sách yêu cầu.
+When the caller times out, the identity service may have already committed. The caller must query or retry the same operation rather than creating a new reset or marking the capability as unused. The identity service must retain results long enough for both sides to reconcile within the policy-required window.
 
-## 9. Ví dụ Java: cổng kiểm tra trước khi commit recovery
+## 9. Java example: pre-commit gate for recovery
 
-Ví dụ dưới chọn mô hình account có scope rõ và kiểm tra một grant đã được xác thực trước đó. Nó chưa thực hiện transaction, kiểm chứng factor hoặc xác thực service gọi. Tên `VerifiedGrant` chỉ mô tả hợp đồng đầu vào; tạo một record từ request không biến request thành bằng chứng đáng tin.
+The example below models an account with an explicit scope and checks a previously authenticated grant. It does not perform transactions, factor verification, or caller service authentication. The name `VerifiedGrant` only describes the input contract; constructing a record from a request does not turn the request into trustworthy evidence.
 
 ```java
 import java.time.Instant;
@@ -245,106 +245,106 @@ public final class IdentityRecoveryCommitPolicy {
 }
 ```
 
-Các ID bắt buộc được giả định đã kiểm tra không rỗng và không null. Grant được tạo qua verifier có thẩm quyền, với kiểm tra nguồn, hiệu lực và quyền sử dụng phù hợp. `localMutationAllowed` là kết quả chính sách của identity service cho đúng loại credential và trạng thái hiện tại, không phải cờ client tự gửi.
+Required IDs are assumed to have already been validated as non-empty and non-null. The grant is produced via an authoritative verifier with appropriate source, validity, and usage checks. `localMutationAllowed` is a policy result of the identity service for the exact credential type and current state, not a client-supplied flag.
 
-Nếu kết quả cho phép, thao tác ghi vẫn phải kiểm chứng candidate đã hoàn tất enrollment và giữ điều kiện version hoặc fence tại thời điểm commit. Đọc state, gọi hàm rồi ghi không có kiểm soát đồng thời vẫn tạo lỗi giữa kiểm tra và sử dụng.
+If the decision allows it, the write operation must still verify that the candidate has completed enrollment and preserve version or fence preconditions at commit time. Reading state, calling the function, and then writing without concurrency control still leaves a time-of-check to time-of-use gap.
 
-Operation đã commit cần được nhận diện và trả kết quả idempotent theo giao thức trước khi coi retry là một lần áp dụng mới. Hàm trên là cổng cho một commit chưa áp dụng, không phải toàn bộ triển khai retry.
+An already-committed operation must be recognized and return an idempotent result per protocol before treating a retry as a new application. The function above is a gate for an unapplied commit, not the full retry implementation.
 
-## 10. Ranh giới transaction và sự kiện identity
+## 10. Transaction boundaries and identity events
 
-Tại nơi có thẩm quyền với credential, một transaction có thể gồm:
+At the authoritative credential owner, a transaction may consist of:
 
 ```text
 BEGIN TRANSACTION
-  khóa hoặc kiểm tra phiên bản security state của principal
-  tra operation đã áp dụng để xử lý retry
-  kiểm tra grant, scope, fence và candidate
-  thay credential hoặc factor được chỉ định
-  cập nhật authentication epoch và restriction thuộc phạm vi identity
-  ghi kết quả operation
-  ghi audit hoặc outbox
+  lock or check the version of the principal's security state
+  look up already-applied operation to handle retries
+  verify grant, scope, fence, and candidate
+  replace the specified credential or factor
+  update authentication epoch and identity-scoped restrictions
+  record the operation result
+  write audit or outbox
 COMMIT
 ```
 
-Mọi đường ghi credential khác cần tuân thủ cùng cơ chế version hoặc khóa liên quan. Một API quản trị bỏ qua fence có thể phá vỡ bảo đảm của recovery dù đường recovery riêng được thiết kế đúng.
+All other credential write paths must follow the same version or locking mechanism. An administrative API that bypasses the fence can break recovery guarantees even if the dedicated recovery path is properly designed.
 
-Event sau commit nên mô tả sự kiện xác thực đã xảy ra, chẳng hạn credential recovery đã được áp dụng cho operation nào và revision nào. Event không nên chứa secret, password hash hoặc một lệnh mơ hồ yêu cầu mọi consumer tự quyết định reset thêm.
+Post-commit events should describe the authentication event that occurred, such as which operation applied credential recovery and at which revision. Events should not contain secrets, password hashes, or a vague command instructing all consumers to decide on additional resets.
 
-Consumer cần xử lý message trùng và thứ tự theo hợp đồng. Coordinator có thể dùng event để cập nhật tiến độ, session service để xử lý phạm vi thu hồi, notification service để chuẩn bị thông báo. Không consumer nào được suy ra quyền sửa role hoặc ownership ngoài phạm vi của mình.
+Consumers must handle duplicate messages and ordering according to contract. The coordinator can use the event to update progress, the session service to handle revocation scope, and the notification service to prepare notifications. No consumer may infer permission to modify roles or ownership outside its domain.
 
-Nếu đổi epoch chỉ diễn ra tại identity database mà verifier ở dịch vụ khác không kiểm tra, epoch mới chưa tự làm token cũ mất hiệu lực. Ranh giới ownership cần đi kèm hợp đồng thực thi, không chỉ sự kiện đẹp về mặt schema.
+If an epoch change only occurs in the identity database while verifiers in other services do not check it, the new epoch does not automatically invalidate old tokens. Ownership boundaries must be paired with enforcement contracts, not just clean event schemas.
 
-## 11. Quan hệ với phiên, token và mức xác thực
+## 11. Relationship with sessions, tokens, and authentication assurance
 
-Identity service cần định nghĩa rõ kết quả recovery có ý nghĩa gì với authentication context. Phê duyệt recovery không có nghĩa người dùng vừa sử dụng factor cũ thành công.
+The identity service must clearly define what a recovery outcome means for authentication context. Approving recovery does not mean the user just succeeded with an old factor.
 
-Không tự thêm claim như “đã vượt MFA” chỉ vì quản trị viên cho reset MFA. Factor mới phải được đăng ký và kiểm chứng theo loại phương thức. Một phiên recovery được phép enrollment không mặc nhiên là phiên ứng dụng đầy đủ.
+Do not automatically add claims such as "MFA passed" merely because an administrator granted an MFA reset. The new factor must be enrolled and verified according to the method type. A recovery session permitted to perform enrollment is not implicitly a full application session.
 
-Các tác động có thể cần hợp đồng riêng:
+Effects that may require separate contracts:
 
-- Thu hồi hoặc yêu cầu xác thực lại các phiên đã cấp trước thay đổi.
-- Xử lý refresh token family theo phạm vi rủi ro.
-- Xóa trạng thái trusted device hoặc remembered MFA không còn phù hợp.
-- Kết thúc capability và phiên recovery sau hoàn tất.
-- Giữ restriction trước hành động nhạy cảm cho đến khi đạt điều kiện.
+- Revoking or requiring re-authentication for sessions issued before the change.
+- Handling refresh token families according to risk scope.
+- Clearing trusted device or remembered MFA state that is no longer appropriate.
+- Terminating recovery capabilities and sessions upon completion.
+- Maintaining restrictions before sensitive actions until conditions are met.
 
-Nếu session service độc lập, cần xác định nguồn quyết định thu hồi, receipt hoặc cơ chế kiểm tra có thẩm quyền. Event được broker nhận chưa chứng minh mọi verifier đã từ chối phiên cũ.
+If the session service is independent, the revocation decision source, receipts, or authoritative verification mechanism must be defined. An event received by a broker does not prove that every verifier has already rejected old sessions.
 
-Nếu chính sách chấp nhận một độ trễ thu hồi có giới hạn, cần cơ chế thực tế bảo đảm giới hạn đó. Không công bố tức thời chỉ vì identity service đã tăng một con số trong database.
+If policy accepts a bounded revocation lag, a practical mechanism must enforce that bound. Do not claim instant revocation simply because the identity service incremented a number in a database.
 
-## 12. Danh tính liên kết: biết giới hạn thẩm quyền của hệ thống local
+## 12. Federated identity: knowing the limits of local authority
 
-Một credential có thể do nhà cung cấp danh tính bên ngoài quản lý. Identity service local thường có liên kết subject, cấu hình trust và trạng thái tài khoản local, nhưng không vì thế sở hữu mật khẩu upstream.
+A credential may be managed by an external identity provider. The local identity service typically holds subject links, trust configuration, and local account state, but does not thereby own upstream passwords.
 
-Nếu người dùng cần reset credential tại IdP, recovery phải được chuyển tới đường có thẩm quyền của provider hoặc tổ chức tương ứng. Không tạo mật khẩu local như một fallback ngầm để vượt qua chính sách đăng nhập doanh nghiệp.
+If a user needs to reset a credential at an IdP, recovery must be routed to the authoritative path of the corresponding provider or organization. Do not create a local password as a hidden fallback to bypass enterprise login policy.
 
-Liên kết danh tính cần dựa trên định danh có thẩm quyền trong cấu hình tin cậy, chẳng hạn issuer và subject của một tích hợp OIDC trong namespace phù hợp. Cùng email hiển thị không đủ để tự liên kết một subject mới với principal cũ.
+Identity linking must rely on authoritative identifiers within trusted configuration, such as the issuer and subject of an OIDC integration within the appropriate namespace. Matching display email alone is insufficient to link a new subject to an existing principal.
 
-Một tài khoản liên kết có thể vẫn có một số factor local nếu sản phẩm hỗ trợ. Vì vậy, quyền thay credential cần xét từng loại và phạm vi, không gắn một nhãn federated rồi suy ra mọi thay đổi đều được phép hoặc đều bị cấm.
+A federated account may still retain some local factors if the product supports them. Therefore, credential change permissions must be evaluated per type and scope rather than attaching a "federated" label and inferring that all changes are either allowed or forbidden.
 
-Thu hồi phiên local không mặc nhiên chấm dứt phiên SSO upstream. Nếu phiên upstream cũ có thể lập tức cấp lại quyền local, hợp đồng đăng nhập sau recovery phải xử lý điều đó theo chính sách; không coi logout một cookie là đã kết thúc mọi phiên.
+Local session revocation does not automatically terminate an upstream SSO session. If the old upstream session can immediately re-issue local access, the post-recovery login contract must handle that per policy; do not treat clearing a single cookie as ending all sessions.
 
-## 13. Hợp tác với risk, proofing, authorization và notification
+## 13. Collaboration with risk, proofing, authorization, and notification
 
-### Risk và identity proofing
+### Risk and identity proofing
 
-Identity service cần hiểu kết quả được cấp cho chủ thể nào, mục đích nào, trong thời hạn nào và có bị thu hồi không. Nó không cần đọc mọi giấy tờ nếu một miền proofing chuyên biệt đã cung cấp kết quả có thẩm quyền đủ cho chính sách.
+The identity service needs to know which subject was granted a result, for which purpose, for what validity window, and whether it has been revoked. It does not need to inspect every identity document if a dedicated proofing domain already provides an authoritative result sufficient for policy.
 
-Điểm số rủi ro hoặc nhãn “verified” không tự là quyền thay credential. Quyết định chấp nhận recovery cần được chuyển thành một authorization có phạm vi, cùng các điều kiện mà identity service có thể thực thi.
+A risk score or a "verified" label is not by itself permission to change credentials. A decision to allow recovery must be translated into a scoped authorization along with conditions the identity service can enforce.
 
 ### Authorization
 
-Recovery credential không cấp thêm membership, không khôi phục role đã hết hạn và không xóa security hold do miền khác quản lý. Identity service có thể cần kiểm tra hold hoặc tín hiệu bắt buộc trước commit; giao thức hiệu lực phải đủ rõ để không dựa vào cache cũ khi chính sách yêu cầu trạng thái hiện hành.
+Credential recovery does not grant additional memberships, restore expired roles, or clear security holds managed by other domains. The identity service may need to check holds or mandatory signals prior to commit; the validity protocol must be explicit enough not to rely on stale caches when policy requires current state.
 
 ### Notification
 
-Identity service hoặc coordinator cung cấp sự kiện và tham chiếu kênh đã được phép sử dụng. Notification service không tự chọn email mới do người yêu cầu nhập rồi coi đó là địa chỉ recovery tin cậy.
+The identity service or coordinator provides the event and permitted channel reference. The notification service does not pick a new email entered by the requester and treat it as a trusted recovery address.
 
-Gửi thông báo thành công không chứng minh credential change hợp lệ. Gửi thất bại cũng không tự cho phép rollback về credential bị nghi xâm phạm. Nếu có điều kiện thông báo trước hoặc khoảng chờ, điều đó phải được mô hình hóa ở workflow.
+Successful notification delivery does not prove a credential change is valid. Delivery failure also does not authorize rolling back to a potentially compromised credential. If advance notice or a waiting period is required, it must be modeled in the workflow.
 
-## 14. Audit, quyền truy cập và xử lý lỗi tại ranh giới
+## 14. Auditing, access control, and error handling at the boundary
 
-Audit identity recovery cần nối được principal, scope, case, operation, actor, grant, credential revision và kết quả. Các sự kiện cần phân biệt yêu cầu bị từ chối, commit đã thành công và trạng thái chưa xác định ở caller.
+Identity recovery audits must link principal, scope, case, operation, actor, grant, credential revision, and outcome. Events must distinguish rejected requests, committed changes, and caller-indeterminate states.
 
-Không ghi bí mật vào lỗi hoặc event để tiện hỗ trợ. Có thể dùng reason code như scope mismatch, stale version, grant expired hoặc candidate chưa đủ điều kiện, với mức chi tiết phù hợp người nhận. Endpoint công khai cần tránh tiết lộ trạng thái account ngoài phạm vi quyền.
+Do not log secrets in errors or events for support convenience. Reason codes such as scope mismatch, stale version, grant expired, or ineligible candidate can be used with detail tailored to the recipient. Public endpoints must avoid disclosing account state outside permitted authorization.
 
-Các quyền nội bộ cũng cần tối thiểu: đọc metadata identity, chuẩn bị candidate, áp dụng recovery và đọc audit không nhất thiết là cùng một quyền. Workload identity cần được kiểm tra theo audience và mục đích; mạng nội bộ hoặc mTLS không tự quyết định toàn bộ quyền nghiệp vụ.
+Internal permissions must also be least-privilege: reading identity metadata, preparing candidates, applying recovery, and reading audits do not necessarily share the same permission. Workload identity must be verified by audience and purpose; an internal network or mTLS alone does not decide all business permissions.
 
-Khi nguồn bắt buộc không sẵn sàng, hệ thống cần hành vi được định nghĩa: chờ, từ chối có thể retry hoặc giữ operation cần reconciliation. Không coi timeout từ risk, grant verifier hoặc session service là bằng chứng đủ để mở quyền.
+When a required source is unavailable, the system needs defined behavior: wait, fail retryably, or hold the operation for reconciliation. Do not treat a timeout from risk, grant verifier, or session service as sufficient evidence to open access.
 
-Trong vận hành, cần nhìn thấy các operation đã đổi credential nhưng chưa đạt điều kiện hoàn tất toàn workflow. Identity service báo đúng phạm vi thành công của mình; coordinator không mở rộng ý nghĩa đó thành “mọi dịch vụ đã đồng bộ”.
+In operations, operations that changed credentials but have not yet satisfied full workflow completion criteria must be visible. The identity service reports its own scope of success; the coordinator must not expand that into "all services are synchronized."
 
-## 15. Ví dụ xuyên suốt: thay MFA mà không sửa dữ liệu nghiệp vụ
+## 15. End-to-end example: replacing MFA without modifying business data
 
-Mai mất điện thoại TOTP. Recovery coordinator mở case, thu thập bằng chứng theo chính sách và nhận quyết định rủi ro cần thiết. Một authorization có phạm vi được cấp cho đúng principal, loại thay factor, candidate và operation O.
+Mai loses her TOTP phone. The recovery coordinator opens a case, collects evidence per policy, and obtains the required risk decision. A scoped authorization is issued for the exact principal, factor replacement type, candidate, and operation O.
 
-Mai thực hiện enrollment qua đường được identity service kiểm soát và hoàn tất kiểm chứng candidate. Coordinator yêu cầu áp dụng O bằng danh tính service có quyền. Identity service xác thực command, kiểm tra grant, version, fence, trạng thái tài khoản và candidate rồi commit thay factor.
+Mai completes enrollment through a path controlled by the identity service and finishes candidate verification. The coordinator requests applying O using an authorized service identity. The identity service authenticates the command, validates the grant, version, fence, account state, and candidate, and then commits the factor replacement.
 
-Trong cùng miền transaction, identity ghi kết quả O, tăng epoch hoặc đặt restriction phù hợp và ghi audit hoặc outbox. Nó không sửa role, membership hoặc owner của các tài liệu của Mai.
+Within the same transaction domain, identity records the outcome of O, advances the epoch or applies appropriate restrictions, and writes audit or outbox records. It does not modify roles, memberships, or ownership of Mai's documents.
 
-Nếu phản hồi bị mất, coordinator truy vấn hoặc retry O. Identity trả lại kết quả đã lưu thay vì đổi factor lần nữa. Session service thực thi hợp đồng thu hồi, còn coordinator chờ các điều kiện bảo mật bắt buộc trước khi hoàn tất case. Notification service gửi thông báo theo kênh đã được cho phép.
+If the response is lost, the coordinator queries or retries O. Identity returns the stored result instead of changing the factor again. The session service enforces the revocation contract, while the coordinator waits for mandatory security conditions before completing the case. The notification service sends notifications over permitted channels.
 
-Sau recovery, Mai vẫn là cùng principal. Quyền hiện hành tiếp tục do miền authorization quyết định; một role bị thu hồi trong lúc xử lý không tự quay lại. Nếu một phần credential của Mai do IdP bên ngoài quản lý, identity service chỉ thay phần nó có thẩm quyền và không tạo đường đăng nhập local để bỏ qua provider.
+After recovery, Mai remains the same principal. Current permissions continue to be governed by the authorization domain; a role revoked during processing does not automatically return. If part of Mai's credentials are managed by an external IdP, the identity service only changes the part over which it holds authority and does not create a local login path to bypass the provider.
 
-Ranh giới trách nhiệm của identity service được giữ khi nó là nguồn chuẩn cho những thay đổi xác thực mà mình sở hữu, kiểm tra quyền đúng tại thời điểm áp dụng và cung cấp kết quả có thể đối soát. Các dịch vụ khác phối hợp qua hợp đồng rõ ràng, thay vì chia sẻ quyền sửa mọi dữ liệu hoặc suy diễn rằng recovery thành công đồng nghĩa mọi quyền đã được khôi phục.
+The identity service's responsibility boundary is preserved when it acts as the source of truth for the authentication changes it owns, checks authorization precisely at apply time, and provides reconcilable results. Other services coordinate through explicit contracts rather than sharing write access to all data or inferring that successful recovery means all permissions have been restored.

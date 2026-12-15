@@ -1,196 +1,196 @@
 # Kubernetes API
 
-Kubernetes API là giao diện điều khiển trung tâm để người dùng, automation, controller và các thành phần của cluster đọc hoặc thay đổi trạng thái tài nguyên. Kubernetes API server nhận request, xác thực danh tính, kiểm tra quyền, áp dụng admission policy, xác thực object theo schema rồi lưu trạng thái vào backing store như etcd. Các thành phần khác như scheduler, controller manager, kubelet và công cụ triển khai tương tác với API theo vai trò riêng.
+The Kubernetes API is the central control interface through which users, automation, controllers, and cluster components read or change resource state. The Kubernetes API server receives requests, authenticates identities, checks authorization, applies admission policies, validates objects against schemas, and persists state to a backing store such as etcd. Other components such as the scheduler, controller manager, kubelet, and deployment tools interact with the API according to their respective roles.
 
-Trong container và Kubernetes attack surface, API server là một tài sản đặc quyền cao. Người có quyền truy cập phù hợp có thể tạo workload, đọc Secret, thay đổi cấu hình mạng, cấp quyền cho service account hoặc điều khiển tài nguyên trên phạm vi namespace hay toàn cluster. Một workload bị xâm nhập cũng có thể dùng service account token để gọi API nếu token được mount và RBAC cho phép.
+In the container and Kubernetes attack surface, the API server is a high-privilege asset. Anyone with appropriate access can create workloads, read Secrets, alter network configurations, grant permissions to service accounts, or control resources across a namespace or the entire cluster. A compromised workload can also use a service account token to call the API if the token is mounted and RBAC permits it.
 
-Bảo vệ Kubernetes API cần quản lý cả endpoint mạng, danh tính, RBAC, admission, service account, Secret, kubeconfig, audit, etcd và các đường truy cập gián tiếp như API aggregation, admission webhook, kubelet hoặc proxy. Mục tiêu là giới hạn ai có thể gọi API, tài nguyên nào họ được thao tác, object nào được phép tạo và cách phát hiện thay đổi bất thường.
+Protecting the Kubernetes API requires managing network endpoints, identities, RBAC, admission, service accounts, Secrets, kubeconfigs, audits, etcd, and indirect access paths such as API aggregation, admission webhooks, kubelet, or proxies. The objective is to limit who can call the API, which resources they can manipulate, which objects may be created, and how anomalous changes are detected.
 
-## 1. Vai trò của Kubernetes API server
+## 1. Role of the Kubernetes API server
 
-Kubernetes API server cung cấp API REST cho các đối tượng như Pod, Deployment, Service, ConfigMap, Secret, Role, RoleBinding, Node, Namespace và Custom Resource. API server là điểm vào chính của control plane; client thường truy cập qua HTTPS bằng kubectl, client library, CI/CD hoặc controller.
+The Kubernetes API server provides a REST API for objects such as `Pod`, `Deployment`, `Service`, `ConfigMap`, `Secret`, `Role`, `RoleBinding`, `Node`, `Namespace`, and Custom Resources. The API server is the main entry point of the control plane; clients typically access it over HTTPS via `kubectl`, client libraries, CI/CD, or controllers.
 
-Một request điển hình trải qua các bước:
+A typical request passes through these steps:
 
-1. Client kết nối tới endpoint API server qua TLS.
-2. API server xác thực danh tính hoặc xử lý request anonymous theo cấu hình.
-3. Authorization quyết định danh tính có được phép thực hiện verb trên resource hay không.
-4. Admission controller kiểm tra hoặc biến đổi object nếu request thuộc luồng cần admission.
-5. API server xác thực schema, validation và các quy tắc của resource.
-6. Trạng thái được lưu vào etcd.
-7. Watch hoặc response thông báo trạng thái để controller và client tiếp tục xử lý.
+1. The client connects to the API server endpoint over TLS.
+2. The API server authenticates the identity or handles anonymous requests per configuration.
+3. Authorization decides whether the identity is permitted to execute the verb on the resource.
+4. Admission controllers inspect or transform the object if the request enters an admission flow.
+5. The API server validates schema, validation rules, and resource constraints.
+6. State is persisted to etcd.
+7. Watches or responses notify state so controllers and clients continue processing.
 
-API server là nơi thực thi nhiều kiểm soát, nhưng không phải toàn bộ control plane. Scheduler, controller manager, kubelet, cloud controller và extension API server có các kết nối và danh tính riêng. Threat model cần ghi nhận cả request trực tiếp lẫn đường điều khiển gián tiếp.
+The API server enforces many controls, yet it is not the entire control plane. The scheduler, controller manager, kubelet, cloud controllers, and extension API servers have distinct connections and identities. The threat model must capture both direct requests and indirect control paths.
 
-## 2. Kiểm kê endpoint và đường truy cập
+## 2. Inventorying endpoints and access paths
 
-Một cluster có thể có nhiều endpoint và đường vào API:
+A cluster can have multiple endpoints and API entry paths:
 
-- Endpoint control plane public hoặc private.
-- Internal load balancer và endpoint dành cho node.
-- DNS name của cluster và địa chỉ IP của API server.
-- Kết nối qua VPN, bastion hoặc mạng quản trị.
-- CI runner, GitOps controller và hệ thống automation.
-- API aggregation server và extension API.
-- Admission webhook được API server gọi.
-- Kubelet API và các endpoint quản trị node có liên quan.
+- Public or private control-plane endpoints.
+- Internal load balancers and node-facing endpoints.
+- Cluster DNS names and API server IP addresses.
+- Connections via VPN, bastion, or management networks.
+- CI runners, GitOps controllers, and automation systems.
+- API aggregation servers and extension APIs.
+- Admission webhooks called by the API server.
+- Kubelet API and related node management endpoints.
 
-Với mỗi endpoint, inventory nên ghi:
+For each endpoint, inventory should record:
 
-| Thuộc tính | Nội dung cần ghi |
+| Attribute | Details to record |
 |---|---|
-| Cluster ID | Định danh cluster và môi trường |
-| API endpoint | DNS, IP hoặc load balancer |
-| Exposure | Public, private, VPN-only hoặc restricted network |
-| Port/protocol | Thường là HTTPS; xác nhận cấu hình thực tế |
-| Network path | Source zone, route, firewall và proxy |
-| Authentication | OIDC, client certificate, token hoặc webhook |
-| Authorization | RBAC và các mode đang bật |
-| Owner | Nhóm platform và người chịu trách nhiệm |
-| Version | Phiên bản Kubernetes và lịch vá |
-| Audit | Chính sách, nơi lưu và thời gian giữ log |
-| Dependencies | etcd, identity provider, webhook và extension API |
+| Cluster ID | Cluster identifier and environment |
+| API endpoint | DNS, IP, or load balancer |
+| Exposure | Public, private, VPN-only, or restricted network |
+| Port/protocol | Typically HTTPS; confirm live configuration |
+| Network path | Source zones, routes, firewalls, and proxies |
+| Authentication | OIDC, client certificates, tokens, or webhooks |
+| Authorization | RBAC and enabled modes |
+| Owner | Platform team and accountable person |
+| Version | Kubernetes version and patch schedule |
+| Audit | Policy, storage location, and log retention |
+| Dependencies | etcd, identity providers, webhooks, and extension APIs |
 
-Không chỉ kiểm tra endpoint của control plane trong cloud console. Cần xác minh DNS, load balancer, firewall, VPN, private endpoint và đường truy cập từ từng mạng nguồn. Một API server private vẫn có thể bị truy cập từ nhiều VPC/VNet, peering, node hoặc workload nếu route và policy cho phép.
+Do not check only the control-plane endpoint shown in a cloud console. Verify DNS, load balancers, firewalls, VPNs, private endpoints, and access paths from every source network. Even a private API server can remain reachable from multiple VPCs/VNets, peerings, nodes, or workloads if routes and policies allow.
 
-## 3. Giới hạn exposure của API server
+## 3. Restricting API server exposure
 
-API server nên chỉ được truy cập từ những nguồn có nhu cầu quản trị hoặc vận hành. Public endpoint có thể cần thiết cho một số mô hình, nhưng phải có kiểm soát mạng và danh tính tương xứng.
+The API server should only be reachable from sources with administrative or operational needs. A public endpoint may be necessary in some models, but must have commensurate network and identity controls.
 
-Các biện pháp:
+Measures:
 
-- Ưu tiên private endpoint khi kiến trúc cho phép.
-- Giới hạn source CIDR hoặc network identity ở firewall/load balancer.
-- Dùng VPN, bastion hoặc access proxy có xác thực mạnh cho truy cập quản trị.
-- Tách quyền truy cập control plane khỏi quyền truy cập ứng dụng.
-- Không để endpoint quản trị mở rộng ra Internet nếu không có nhu cầu rõ ràng.
-- Kiểm tra IPv4 và IPv6, DNS record và các endpoint cũ.
-- Giới hạn egress tới API server từ workload không cần quản trị cluster.
-- Theo dõi thay đổi firewall, endpoint và allowlist.
-- Rà soát đường truy cập từ mạng đối tác hoặc account cloud khác.
+- Prefer private endpoints when architecture permits.
+- Restrict source CIDRs or network identities at firewalls/load balancers.
+- Use VPNs, bastions, or strongly authenticated access proxies for administrative access.
+- Separate control-plane access from application traffic access.
+- Do not leave management endpoints open broadly to the Internet without clear justification.
+- Inspect IPv4 and IPv6, DNS records, and legacy endpoints.
+- Restrict egress to the API server from workloads that do not need cluster administration.
+- Monitor changes to firewalls, endpoints, and allowlists.
+- Review access paths from partner networks or other cloud accounts.
 
-Giới hạn mạng là lớp giảm bề mặt tiếp cận, không thay thế authentication và authorization. Nếu một nguồn được phép kết nối, API server vẫn phải xác minh client và quyền trên từng request.
+Network restrictions reduce reachability surface, not replace authentication and authorization. When a source is permitted to connect, the API server must still verify the client and permissions on every request.
 
-## 4. TLS và bảo vệ kênh điều khiển
+## 4. TLS and protecting the control channel
 
-Kubernetes API server cần dùng TLS để bảo vệ dữ liệu, credential và tính toàn vẹn request. Client phải xác minh certificate chain và hostname của endpoint. Không tắt xác minh certificate hoặc dùng chế độ insecure trong môi trường production để né lỗi cấu hình.
+The Kubernetes API server must use TLS to protect data, credentials, and request integrity. Clients must verify the certificate chain and endpoint hostname. Never disable certificate verification or use insecure mode in production to bypass configuration errors.
 
-Cần quản lý:
+Manage:
 
-- Certificate serving của API server.
-- CA và trust bundle mà client dùng để xác minh.
-- Client certificate nếu dùng authentication bằng certificate.
-- Certificate giữa API server và etcd.
-- Certificate cho kubelet và các thành phần control plane.
-- Certificate của admission webhook và aggregated API server.
-- Rotation, expiry, revocation và quy trình xử lý khi key bị lộ.
+- API server serving certificates.
+- CAs and trust bundles used by clients for verification.
+- Client certificates if certificate-based authentication is used.
+- Certificates between the API server and etcd.
+- Certificates for kubelet and control-plane components.
+- Certificates for admission webhooks and aggregated API servers.
+- Rotation, expiration, revocation, and compromised-key response workflows.
 
-Kubernetes cluster thường có nhiều certificate phục vụ các luồng khác nhau. Không nên dùng chung private key rộng rãi hoặc sao chép credential quản trị vào mọi node và pipeline. Theo dõi ngày hết hạn và kiểm tra tự động trước khi certificate hết hạn.
+Kubernetes clusters typically maintain multiple certificates serving different flows. Do not share private keys broadly or copy admin credentials onto every node and pipeline. Track expiration dates and run automated checks ahead of expiry.
 
-TLS bảo vệ kênh truyền nhưng không chứng minh client có quyền thao tác. Sau khi TLS thành công, authentication và authorization vẫn phải được thực thi.
+TLS protects the transport channel, but does not prove a client is authorized to act. After TLS succeeds, authentication and authorization must still be enforced.
 
-## 5. Authentication: xác minh danh tính caller
+## 5. Authentication: verifying caller identity
 
-Authentication xác định ai đang gửi request tới API server. Kubernetes hỗ trợ nhiều cơ chế tùy cấu hình và môi trường, thường gồm:
+Authentication determines who is sending a request to the API server. Kubernetes supports multiple mechanisms depending on configuration and environment, commonly including:
 
-- **X.509 client certificate:** API server xác minh certificate và ánh xạ subject thành user/group.
-- **OIDC:** tích hợp identity provider để xác minh token và claim.
-- **Bearer token:** token do hệ thống tin cậy phát hành.
-- **Webhook authentication:** API server hỏi dịch vụ xác thực bên ngoài.
-- **Service account token:** danh tính workload trong cluster.
-- **Anonymous authentication:** request không cung cấp credential có thể được ánh xạ thành danh tính anonymous nếu cơ chế này được bật; credential không hợp lệ thường phải bị từ chối theo cơ chế xác thực tương ứng.
+- **X.509 client certificates:** the API server verifies the certificate and maps subjects to users/groups.
+- **OIDC:** integrates an identity provider to verify tokens and claims.
+- **Bearer tokens:** tokens issued by a trusted system.
+- **Webhook authentication:** the API server queries an external authentication service.
+- **Service account tokens:** in-cluster workload identities.
+- **Anonymous authentication:** requests lacking credentials may map to an anonymous identity if enabled; invalid credentials should generally be rejected by the corresponding authenticator.
 
-Cần xác định cơ chế nào được bật, issuer hoặc CA nào được tin cậy, claim nào được ánh xạ thành group, audience và thời hạn token. Không nên để nhiều cơ chế chồng lấn mà không hiểu thứ tự hoặc kết quả ánh xạ danh tính.
+Identify which mechanisms are enabled, which issuers or CAs are trusted, which claims map to groups, and token audiences and lifetimes. Avoid overlapping mechanisms without understanding evaluation order or identity mapping results.
 
-Authentication thành công không đồng nghĩa request được phép. Một user đã đăng nhập vẫn có thể không có quyền đọc Secret hoặc tạo Pod. Authorization phải được cấu hình độc lập và kiểm thử theo từng danh tính.
+Successful authentication does not mean a request is allowed. A signed-in user may still lack permission to read Secrets or create Pods. Authorization must be configured independently and tested per identity.
 
-## 6. OIDC, token và ánh xạ group
+## 6. OIDC, tokens, and group mapping
 
-OIDC thường được dùng để tích hợp Kubernetes với identity provider của tổ chức. API server xác minh token theo cấu hình issuer, audience, chữ ký và claim; các claim có thể được ánh xạ thành username và group.
+OIDC is widely used to integrate Kubernetes with an organization's identity provider. The API server validates tokens against configured issuer, audience, signatures, and claims; claims can map to usernames and groups.
 
-Các điểm cần kiểm soát:
+Controls needed:
 
-- Issuer URL phải trỏ tới identity provider được phê duyệt.
-- Audience phải khớp client hoặc API server dự kiến.
-- Token phải có thời hạn hợp lý và được xác minh chữ ký.
-- Claim username và group phải có namespace rõ ràng.
-- Group mapping không được tạo quyền rộng ngoài dự kiến.
-- Quy trình offboarding phải loại bỏ quyền group và thu hồi phiên theo khả năng của IdP.
-- Kubeconfig không lưu token dài hạn hoặc refresh credential không cần thiết.
-- MFA và conditional access được áp dụng cho tài khoản quản trị theo chính sách tổ chức.
+- Issuer URL must point to an approved identity provider.
+- Audience must match the expected client or API server.
+- Tokens must have reasonable lifetimes and signature verification.
+- Username and group claims must have clear namespacing.
+- Group mappings must not inadvertently grant overly broad privileges.
+- Offboarding processes must remove group memberships and revoke sessions per IdP capabilities.
+- Kubeconfigs must not store long-lived tokens or unnecessary refresh credentials.
+- MFA and conditional access apply to administrative accounts per organizational policy.
 
-Nếu IdP thay đổi group claim hoặc tên group, RBAC có thể vô tình cấp hoặc mất quyền. Cần test mapping và review mọi thay đổi identity provider có ảnh hưởng tới cluster.
+If the IdP alters group claims or group names, RBAC may inadvertently grant or break privileges. Test mappings and review all identity provider changes affecting clusters.
 
-Không dùng email hoặc display name dễ thay đổi làm định danh duy nhất nếu có subject ID ổn định. Cần hiểu cách API server ánh xạ claim để audit log ghi đúng principal.
+Do not rely solely on mutable emails or display names as unique identifiers when stable subject IDs are available. Understand how the API server maps claims so audit logs record the right principal.
 
-## 7. Authorization và RBAC
+## 7. Authorization and RBAC
 
-Authorization quyết định danh tính đã xác thực được phép thực hiện hành động nào trên resource nào. Kubernetes hỗ trợ nhiều authorization mode; RBAC là mô hình phổ biến để cấp quyền thông qua Role, ClusterRole, RoleBinding và ClusterRoleBinding.
+Authorization decides which actions an authenticated identity may execute on which resources. Kubernetes supports multiple authorization modes; RBAC is the standard model assigning permissions via `Role`, `ClusterRole`, `RoleBinding`, and `ClusterRoleBinding`.
 
-Các thành phần:
+Components:
 
-- **Role:** tập quyền trong một namespace.
-- **ClusterRole:** tập quyền có phạm vi cluster hoặc có thể được bind vào namespace.
-- **RoleBinding:** gắn Role hoặc ClusterRole với user, group hoặc service account trong một namespace.
-- **ClusterRoleBinding:** gắn ClusterRole với subject trên phạm vi cluster.
+- **Role:** permission set within one namespace.
+- **ClusterRole:** cluster-scoped permission set, or bindable within a namespace.
+- **RoleBinding:** binds a `Role` or `ClusterRole` to users, groups, or service accounts within one namespace.
+- **ClusterRoleBinding:** binds a `ClusterRole` to subjects cluster-wide.
 
-RBAC chủ yếu là mô hình allow: quyền được cấp qua các rule áp dụng; không có deny rule để ghi đè một quyền allow khác. Do đó, cần tránh cấp quyền rộng rồi kỳ vọng một rule khác sẽ từ chối một phần.
+RBAC is primarily an allow model: permissions are granted by applicable rules; there is no deny rule to override another allow rule. Therefore, avoid granting broad permissions expecting another rule to carve out exceptions.
 
-Thiết kế nên bắt đầu từ chức năng cụ thể. Một controller cần đọc và cập nhật Deployment không mặc nhiên cần quyền quản trị Node, Secret hoặc Role. Tách role theo service, namespace và nhiệm vụ để giảm blast radius.
+Design from concrete functional requirements. A controller needing to read and update Deployments does not inherently need privileges to administer Nodes, Secrets, or Roles. Separate roles by service, namespace, and task to shrink blast radius.
 
-## 8. Least privilege cho verbs và resources
+## 8. Least privilege for verbs and resources
 
-Một RBAC rule thường kết hợp apiGroups, resources, verbs và đôi khi resourceNames. Các verb phổ biến gồm get, list, watch, create, update, patch và delete. Một số subresource như pods/exec, pods/attach, pods/portforward, deployments/scale và certificatesigningrequests/approval có tác động riêng.
+An RBAC rule typically combines `apiGroups`, `resources`, `verbs`, and sometimes `resourceNames`. Common verbs include `get`, `list`, `watch`, `create`, `update`, `patch`, and `delete`. Subresources such as `pods/exec`, `pods/attach`, `pods/portforward`, `deployments/scale`, and `certificatesigningrequests/approval` carry distinct impacts.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ cấp verb cần thiết; tránh dùng * nếu không có lý do rõ ràng.
-- Giới hạn apiGroups và resources theo chức năng.
-- Phân biệt đọc một object với list/watch toàn bộ resource.
-- Rà soát subresource có khả năng mở shell, chuyển tiếp port hoặc thay đổi quyền.
-- Hạn chế quyền trên cluster-scoped resource như Node, Namespace và PersistentVolume.
-- Dùng Role và RoleBinding theo namespace khi có thể.
-- Rà soát quyền impersonate, bind và escalate vì có thể dẫn tới leo thang đặc quyền.
-- Định kỳ kiểm tra quyền thực tế của user, group và service account.
+- Grant only required verbs; avoid `*` unless clearly justified.
+- Scope `apiGroups` and `resources` to the function.
+- Distinguish reading a single object from listing/watching an entire resource type.
+- Review subresources capable of opening shells, forwarding ports, or altering privileges.
+- Restrict permissions on cluster-scoped resources such as `Node`, `Namespace`, and `PersistentVolume`.
+- Use namespace-scoped `Role` and `RoleBinding` wherever possible.
+- Review `impersonate`, `bind`, and `escalate` permissions because they can enable privilege escalation.
+- Periodically audit effective permissions of users, groups, and service accounts.
 
-Quyền create Pod có thể có tác động rộng hơn vẻ ngoài của nó. Người có quyền tạo workload trong namespace có thể chọn image, mount Secret mà Pod được phép đọc, dùng service account có quyền cao hoặc yêu cầu host-level access nếu admission policy không chặn. Vì vậy, cần đánh giá quyền tạo workload cùng Pod Security, namespace policy và quyền truy cập Secret.
+`create Pod` permissions can carry wider impact than they appear. Anyone permitted to create workloads in a namespace can choose images, mount Secrets readable by Pods, assign privileged service accounts, or request host-level access unless blocked by admission policies. Assess workload creation permissions alongside Pod Security, namespace policies, and Secret access.
 
-## 9. RBAC nguy hiểm và đường leo thang đặc quyền
+## 9. Dangerous RBAC and privilege escalation paths
 
-Một số quyền có thể cho phép caller mở rộng quyền của chính mình hoặc tác động tới toàn cluster:
+Certain permissions allow callers to expand their own privileges or impact the entire cluster:
 
-- Tạo hoặc sửa Role và ClusterRole.
-- Tạo RoleBinding hoặc ClusterRoleBinding.
-- Dùng verb bind để gắn role có quyền cao.
-- Dùng verb escalate để tạo role vượt quyền hiện có trong các điều kiện được kiểm tra.
-- Dùng impersonate để giả lập user, group hoặc service account khác.
-- Đọc Secret chứa credential hoặc token.
-- Tạo Pod dùng service account đặc quyền.
-- Truy cập pods/exec, nodes/proxy hoặc các subresource nhạy cảm.
-- Phê duyệt CSR hoặc thay đổi certificate theo policy không phù hợp.
-- Sửa admission policy, webhook hoặc resource bảo vệ khác.
+- Creating or modifying `Role` and `ClusterRole`.
+- Creating `RoleBinding` or `ClusterRoleBinding`.
+- Using the `bind` verb to attach high-privilege roles.
+- Using the `escalate` verb to create roles exceeding existing permissions under checked conditions.
+- Using `impersonate` to act as another user, group, or service account.
+- Reading Secrets containing credentials or tokens.
+- Creating Pods using privileged service accounts.
+- Accessing `pods/exec`, `nodes/proxy`, or sensitive subresources.
+- Approving CSRs or issuing certificates out of policy.
+- Modifying admission policies, webhooks, or other protective resources.
 
-Cần dùng công cụ rà soát RBAC và kiểm tra đường leo thang theo graph quyền. Không chỉ tìm ClusterRoleBinding có cluster-admin; một chuỗi quyền nhỏ qua Role, Secret, Pod và service account cũng có thể tạo đường tới quyền cao.
+Use RBAC review tools to trace escalation paths across the privilege graph. Do not look only for `ClusterRoleBinding`s to `cluster-admin`; a chain of smaller permissions across Roles, Secrets, Pods, and service accounts can still reach high privileges.
 
-Tài khoản break-glass hoặc cluster-admin phải được quản lý riêng, MFA, audit, thời hạn và quy trình sử dụng khẩn cấp. Không gắn cluster-admin vào service account của ứng dụng thông thường.
+Manage break-glass or `cluster-admin` accounts separately with MFA, auditing, expirations, and emergency procedures. Never attach `cluster-admin` to standard application service accounts.
 
-## 10. Service account và workload identity
+## 10. Service accounts and workload identity
 
-Service account cung cấp danh tính cho workload gọi Kubernetes API. Mỗi Pod có thể dùng service account được khai báo trong Pod spec; nếu không chỉ định, Pod thường sử dụng service account mặc định của namespace.
+Service accounts provide identities for workloads calling the Kubernetes API. Each Pod can run with a service account declared in its Pod spec; if omitted, Pods typically use the namespace's default service account.
 
-Các biện pháp:
+Measures:
 
-- Tạo service account riêng cho từng ứng dụng hoặc controller cần danh tính API.
-- Không dùng default service account cho workload cần quyền đặc biệt.
-- Cấp RoleBinding tối thiểu theo namespace và chức năng.
-- Tắt automountServiceAccountToken cho Pod không cần gọi API.
-- Dùng projected service account token có thời hạn và audience phù hợp.
-- Tránh lưu token dài hạn trong Secret nếu nền tảng hỗ trợ token projection.
-- Kiểm tra quyền của service account trước khi cấp cho workload.
-- Không cho Pod tùy ý chọn service account có quyền cao.
-- Gắn owner và mục đích cho service account.
+- Create dedicated service accounts per application or controller needing API identity.
+- Do not use the `default` service account for workloads needing special privileges.
+- Grant minimal `RoleBinding`s scoped by namespace and function.
+- Disable `automountServiceAccountToken` for Pods that do not call the API.
+- Use time-bound, audience-scoped projected service account tokens.
+- Avoid storing long-lived tokens in Secrets when the platform supports token projection.
+- Audit service account privileges before assigning them to workloads.
+- Prevent Pods from arbitrarily selecting high-privilege service accounts.
+- Tag service accounts with owners and purposes.
 
-Ví dụ Pod không cần gọi Kubernetes API có thể tắt tự động mount token:
+Example Pod disabling automatic token mounting when Kubernetes API calls are unnecessary:
 
 ~~~yaml
 apiVersion: v1
@@ -205,304 +205,304 @@ spec:
       image: registry.example.test/app/frontend@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ~~~
 
-Ví dụ minh họa cần điều chỉnh image reference và namespace theo môi trường. Nếu container cần gọi API, hãy cấp service account riêng với quyền tối thiểu thay vì bật token mặc định cho mọi workload.
+Adjust the illustrative image reference and namespace for your environment. If a container needs to call the API, provide a dedicated service account with least privilege rather than enabling default tokens across all workloads.
 
-## 11. Secret và dữ liệu nhạy cảm qua Kubernetes API
+## 11. Secrets and sensitive data via the Kubernetes API
 
-Kubernetes Secret là resource API chứa dữ liệu nhạy cảm như password, token, certificate hoặc key. Mặc định, dữ liệu trong Secret được biểu diễn bằng base64 trong manifest/API; base64 không phải mã hóa.
+Kubernetes Secrets are API resources storing sensitive data such as passwords, tokens, certificates, or keys. By default, Secret values are base64-represented in manifests/APIs; base64 is not encryption.
 
-Cần bảo vệ:
+Protect:
 
-- RBAC quyền get, list và watch Secret.
-- Quyền tạo Pod hoặc workload có thể mount Secret.
-- Quyền đọc Secret qua controller, backup hoặc GitOps.
-- Encryption at rest trong etcd.
-- KMS provider hoặc envelope encryption nếu được sử dụng.
-- Quyền truy cập etcd trực tiếp.
-- Backup và snapshot của etcd.
-- Log, event, manifest và CI artifact có thể chứa Secret.
-- Quy trình rotation và thu hồi credential.
+- RBAC `get`, `list`, and `watch` permissions on Secrets.
+- Permissions to create Pods or workloads able to mount Secrets.
+- Secret read access via controllers, backups, or GitOps.
+- Encryption at rest in etcd.
+- KMS providers or envelope encryption where used.
+- Direct network/filesystem access to etcd.
+- etcd backups and snapshots.
+- Logs, events, manifests, and CI artifacts that could hold Secrets.
+- Credential rotation and revocation procedures.
 
-Quyền list/watch Secret trong namespace có thể làm lộ nhiều credential cùng lúc. Chỉ cấp quyền get theo resourceName khi phù hợp, đồng thời đánh giá các đường gián tiếp như tạo Pod để mount Secret hoặc đọc dữ liệu qua controller có quyền cao.
+`list`/`watch` permissions on Secrets in a namespace can expose many credentials at once. Grant `get` scoped by `resourceName` where appropriate, and evaluate indirect paths like creating Pods to mount Secrets or reading data through privileged controllers.
 
-Không đưa Secret thật vào source repository, ticket, log hoặc command line dễ bị lưu lại. Dùng external secret manager hoặc cơ chế đồng bộ được quản lý khi phù hợp.
+Never place real Secrets in source repositories, tickets, logs, or command lines likely to be retained. Use external secret managers or managed synchronization workflows where appropriate.
 
-## 12. Admission control: kiểm tra object trước khi lưu
+## 12. Admission control: checking objects before persistence
 
-Admission control cho phép API server kiểm tra hoặc biến đổi request sau bước authentication và authorization, trước khi lưu object. Đây là điểm kiểm soát quan trọng để ngăn cấu hình nguy hiểm được tạo qua API.
+Admission control lets the API server inspect or modify requests after authentication and authorization and before persisting objects. This is a critical control point for stopping dangerous configurations at the API boundary.
 
-Các cơ chế gồm:
+Mechanisms include:
 
-- **Built-in admission controllers:** kiểm soát tích hợp của Kubernetes.
-- **Pod Security Admission:** áp dụng Pod Security Standards theo namespace.
-- **ValidatingAdmissionPolicy:** policy validation dùng CEL trong các phiên bản hỗ trợ.
-- **Mutating admission webhook:** biến đổi object theo policy.
-- **Validating admission webhook:** chấp nhận hoặc từ chối object theo logic bên ngoài.
+- **Built-in admission controllers:** Kubernetes built-in controls.
+- **Pod Security Admission:** enforces Pod Security Standards per namespace.
+- **`ValidatingAdmissionPolicy`:** CEL-based policy validation in supported versions.
+- **Mutating admission webhooks:** transform objects per policy.
+- **Validating admission webhooks:** allow or deny objects per external logic.
 
-Có thể dùng admission để yêu cầu:
+Admission can require:
 
-- Image từ registry được phê duyệt và pin theo digest.
-- Không chạy privileged container nếu không có ngoại lệ.
-- Không dùng hostPath hoặc hostNetwork ngoài nhu cầu.
-- Bắt buộc runAsNonRoot, seccomp và capability phù hợp.
-- Hạn chế service account được chọn.
-- Bắt buộc label owner, environment và data classification.
-- Chặn hostPort, unsafe sysctl hoặc cấu hình nguy hiểm.
-- Yêu cầu signature/provenance nếu có hệ thống xác minh tương ứng.
+- Images from approved registries pinned by digest.
+- No privileged containers without exceptions.
+- No `hostPath` or `hostNetwork` unless required.
+- Enforced `runAsNonRoot`, seccomp, and appropriate capabilities.
+- Restricted service account selection.
+- Mandatory `owner`, `environment`, and `data-classification` labels.
+- Blocking `hostPort`, unsafe sysctls, or dangerous configurations.
+- Signature/provenance requirements when supported by verification systems.
 
-Admission policy cần được kiểm thử ở audit hoặc warn mode trước khi enforce. Ngoại lệ phải có owner, lý do, thời hạn và phạm vi cụ thể. Policy quá rộng hoặc webhook lỗi có thể chặn deploy toàn cluster.
+Test admission policies in `audit` or `warn` mode before enforcing. Exceptions must have owners, justifications, expirations, and narrow scope. Overly broad policies or broken webhooks can block deployments cluster-wide.
 
-## 13. Admission webhook và API aggregation
+## 13. Admission webhooks and API aggregation
 
-Admission webhook và aggregated API server mở rộng bề mặt tin cậy của API server. API server gọi webhook hoặc extension để xử lý request; nếu thành phần này bị xâm nhập hoặc cấu hình sai, nó có thể ảnh hưởng việc tạo object hoặc mở thêm API.
+Admission webhooks and aggregated API servers extend the API server's trust surface. The API server calls webhooks or extensions to handle requests; if compromised or misconfigured, they can impact object creation or introduce new APIs.
 
-Cần kiểm soát:
+Control:
 
-- Service endpoint và network path mà API server dùng để gọi webhook.
-- TLS certificate, CA bundle và hostname verification.
-- Timeout, retry và behavior khi webhook không khả dụng.
-- failurePolicy: Fail hoặc Ignore phù hợp với mức rủi ro.
-- matchPolicy, namespaceSelector, objectSelector và rule scope.
-- Quyền RBAC của extension service account.
-- Audit và logging của webhook.
-- Phiên bản, image provenance và network policy của webhook.
-- Quy trình cập nhật và rollback cấu hình.
+- Service endpoints and network paths used by the API server to reach webhooks.
+- TLS certificates, CA bundles, and hostname verification.
+- Timeouts, retries, and behavior when webhooks are unavailable.
+- `failurePolicy`: `Fail` or `Ignore` matched to risk level.
+- `matchPolicy`, `namespaceSelector`, `objectSelector`, and rule scope.
+- RBAC permissions of extension service accounts.
+- Webhook auditing and logging.
+- Webhook versions, image provenance, and network policies.
+- Configuration update and rollback procedures.
 
-Webhook dùng failurePolicy Ignore có thể cho phép object đi qua khi webhook lỗi; Fail có thể làm gián đoạn API write nếu webhook không sẵn sàng. Lựa chọn cần dựa trên loại kiểm soát và khả năng vận hành. Không nên cấu hình webhook cho mọi resource nếu chỉ cần kiểm tra một phạm vi nhỏ.
+Webhooks with `failurePolicy: Ignore` can let uninspected objects pass during failures; `Fail` can block API writes if the webhook is unavailable. Base the choice on control criticality and operational maturity. Do not hook all resources if only a narrow scope requires checking.
 
-Aggregated API server cần được xác thực, giới hạn network path và cấp quyền riêng. Không tin extension chỉ vì nó đăng ký trong APIService object.
+Aggregated API servers must be authenticated, network-restricted, and given dedicated minimal privileges. Never trust an extension merely because it is registered in an `APIService` object.
 
-## 14. Kubeconfig và credential của người vận hành
+## 14. Kubeconfigs and operator credentials
 
-Kubeconfig chứa thông tin cluster, user, context và cách client xác thực. File này có thể chứa client certificate, token, exec plugin hoặc đường dẫn tới credential bên ngoài.
+A kubeconfig holds cluster details, users, contexts, and client authentication methods. It may contain client certificates, tokens, exec plugins, or paths to external credentials.
 
-Cần bảo vệ:
+Protect:
 
-- Lưu kubeconfig trong vị trí có quyền filesystem phù hợp.
-- Không commit kubeconfig hoặc certificate private key vào Git.
-- Không gửi file qua chat hoặc email không được bảo vệ.
-- Dùng context và cluster name rõ ràng để tránh thao tác nhầm môi trường.
-- Tách kubeconfig theo vai trò hoặc cluster khi cần.
-- Dùng exec plugin/SSO và token ngắn hạn khi nền tảng hỗ trợ.
-- Xóa hoặc thu hồi credential khi nhân sự rời nhóm.
-- Hạn chế quyền đọc file và kiểm tra backup/sync.
-- Không dùng một kubeconfig admin chung cho nhiều người.
+- Store kubeconfigs in locations with strict filesystem permissions.
+- Never commit kubeconfigs or certificate private keys to Git.
+- Never transmit files over unencrypted chat or email.
+- Use distinct context and cluster names to avoid acting on the wrong environment.
+- Separate kubeconfigs by role or cluster when needed.
+- Use exec plugins/SSO and short-lived tokens when supported by the platform.
+- Delete or revoke credentials when personnel leave teams.
+- Restrict file read access and inspect backups/cloud syncs.
+- Never share one admin kubeconfig across multiple operators.
 
-Kubeconfig không tự quyết định quyền; quyền thực tế phụ thuộc credential được xác thực và RBAC của cluster. Tuy vậy, mất kubeconfig có thể đồng nghĩa mất credential truy cập API, nên cần xử lý như tài liệu nhạy cảm.
+A kubeconfig does not itself grant permissions; effective privileges depend on authenticated credentials and cluster RBAC. However, losing a kubeconfig can mean losing API access credentials, so treat it as sensitive material.
 
-## 15. etcd và dữ liệu control plane
+## 15. etcd and control-plane data
 
-etcd lưu trạng thái cluster, bao gồm cấu hình workload, Secret và metadata nhạy cảm. Nếu attacker truy cập trực tiếp etcd hoặc backup của nó, họ có thể đọc hoặc thay đổi trạng thái cluster ngoài các kiểm soát API.
+etcd stores cluster state, including workload configurations, Secrets, and sensitive metadata. If an attacker reaches etcd directly or steals its backups, they can read or modify cluster state bypassing API controls.
 
-Các biện pháp:
+Measures:
 
-- Chỉ cho API server và thành phần được phê duyệt truy cập etcd.
-- Dùng TLS và xác thực client giữa API server và etcd.
-- Mã hóa dữ liệu nhạy cảm at rest bằng encryption provider phù hợp.
-- Quản lý key encryption trong KMS hoặc hệ thống bảo vệ khóa.
-- Hạn chế quyền truy cập node, process và filesystem của etcd.
-- Bảo vệ snapshot, backup và bản sao lưu ngoài cluster.
-- Kiểm tra restore và quy trình xoay vòng khóa.
-- Audit truy cập và thay đổi cấu hình etcd.
-- Không expose etcd endpoint ra mạng người dùng hoặc workload.
+- Allow only the API server and approved components to access etcd.
+- Enforce TLS and client authentication between the API server and etcd.
+- Encrypt sensitive data at rest using an appropriate encryption provider.
+- Manage encryption keys in a KMS or key-protection system.
+- Restrict access to etcd nodes, processes, and filesystems.
+- Protect snapshots, backups, and off-cluster copies.
+- Test restores and key rotation workflows.
+- Audit access and configuration changes to etcd.
+- Never expose etcd endpoints to user or workload networks.
 
-Encryption at rest không thay thế access control. Nếu key và backup cùng bị lộ, dữ liệu vẫn có thể bị giải mã. Cần tách quyền quản lý dữ liệu, quyền quản lý khóa và quyền vận hành cluster.
+Encryption at rest does not replace access control. If both keys and backups are exposed, data can still be decrypted. Separate data administration, key management, and cluster operations duties.
 
-## 16. Audit logging cho Kubernetes API
+## 16. Audit logging for the Kubernetes API
 
-Kubernetes audit log ghi nhận request tới API server, giúp điều tra ai đã thực hiện hành động nào, trên resource nào và kết quả ra sao. Audit policy có thể điều chỉnh mức ghi theo user/group, namespace, resource và verb.
+Kubernetes audit logs record requests sent to the API server, helping investigate who performed what action, on which resource, and with what outcome. Audit policies tune logging depth by user/group, namespace, resource, and verb.
 
-Nên ghi đủ metadata cho các hoạt động quan trọng:
+Capture sufficient metadata for critical operations:
 
-- Authentication và authorization failure.
-- Đọc Secret và ConfigMap nhạy cảm.
-- Tạo, sửa, xóa Pod, Deployment, Job và DaemonSet.
-- Thay đổi Role, ClusterRole, RoleBinding và ClusterRoleBinding.
-- Thay đổi service account và token-related resource.
-- Thay đổi admission policy, webhook và APIService.
-- Thao tác với Node, Namespace, CSR và resource cluster-scoped.
-- Sử dụng pods/exec, attach, portforward và proxy subresource.
-- Thay đổi cấu hình control plane hoặc network-related resource.
+- Authentication and authorization failures.
+- Reads of sensitive Secrets and ConfigMaps.
+- Creates, updates, and deletes of Pods, Deployments, Jobs, and DaemonSets.
+- Changes to `Role`, `ClusterRole`, `RoleBinding`, and `ClusterRoleBinding`.
+- Changes to service accounts and token-related resources.
+- Changes to admission policies, webhooks, and `APIService`s.
+- Operations on `Node`, `Namespace`, CSRs, and cluster-scoped resources.
+- Usage of `pods/exec`, `attach`, `portforward`, and `proxy` subresources.
+- Changes to control-plane configurations or network-related resources.
 
-Không phải mọi request đều cần log full request body. RequestResponse logging có thể ghi lộ Secret và dữ liệu nhạy cảm. Chọn level phù hợp, redact nếu hệ thống hỗ trợ, giới hạn quyền đọc log và áp dụng retention. Audit log cần được gửi tới nơi lưu trữ độc lập với cluster để giảm nguy cơ bị xóa cùng control plane.
+Not every request needs full request/response body logging. `RequestResponse` logging can leak Secrets and sensitive data. Pick appropriate levels, apply redaction where supported, restrict log read access, and enforce retention. Ship audit logs to storage independent of the cluster to prevent deletion alongside a control-plane compromise.
 
-## 17. Rate limiting, availability và API abuse
+## 17. Rate limiting, availability, and API abuse
 
-API server là tài nguyên dùng chung của control plane. Request quá nhiều hoặc quá nặng có thể làm tăng CPU, memory, etcd latency và ảnh hưởng khả năng điều khiển cluster.
+The API server is a shared control-plane resource. Excessive or heavy requests can spike CPU, memory, and etcd latency, degrading cluster control.
 
-Các nguồn tải bất thường:
+Common sources of abnormal load:
 
-- Client polling quá thường xuyên thay vì watch.
-- Controller có vòng lặp lỗi và liên tục cập nhật object.
-- List resource lớn trên toàn cluster.
-- Nhiều request create/update đồng thời.
-- User hoặc workload lạm dụng API discovery hoặc watch.
-- Admission webhook chậm hoặc không phản hồi.
-- API request có payload lớn hoặc tạo nhiều object.
-- Credential bị đánh cắp và dùng để thực hiện thao tác hàng loạt.
+- Clients polling repeatedly instead of watching.
+- Buggy controllers stuck in tight update loops.
+- Cluster-wide `list` calls on large resources.
+- High concurrency of `create`/`update` requests.
+- Users or workloads abusing API discovery or watches.
+- Slow or unresponsive admission webhooks.
+- API requests carrying massive payloads or spawning excessive objects.
+- Stolen credentials executing bulk operations.
 
-Cần dùng API Priority and Fairness (APF) và cấu hình request concurrency theo phiên bản/nền tảng phù hợp. Giới hạn quyền list/watch theo scope, tối ưu controller, dùng pagination/efficient watch và giám sát latency, throttling, inflight request cùng etcd performance.
+Use API Priority and Fairness (APF) and configure request concurrency per supported version/platform. Scope `list`/`watch` permissions, optimize controllers, use pagination/efficient watches, and monitor latency, throttling, inflight requests, and etcd performance.
 
-Không tăng giới hạn API server chỉ để xử lý một controller lỗi. Xác định nguồn request, user-agent, principal và resource bị tác động trước khi điều chỉnh capacity.
+Do not simply raise API server limits to mask a misbehaving controller. Identify the request source, user agent, principal, and targeted resource before adjusting capacity.
 
-## 18. Kubelet và các đường quản trị gián tiếp
+## 18. Kubelet and indirect management paths
 
-Kubelet API không phải Kubernetes API server, nhưng có thể cung cấp đường truy cập tới node và container. Một số quyền qua API server cũng có thể dẫn tới hành động trên kubelet hoặc workload.
+The Kubelet API is distinct from the Kubernetes API server, yet can provide access to nodes and containers. Certain API server permissions can also trigger actions on kubelet or workloads.
 
-Cần rà soát:
+Review:
 
-- Kubelet authentication và authorization.
-- Read-only port nếu có trong phiên bản/cấu hình.
-- TLS và certificate của kubelet.
-- Network path từ control plane và các nguồn khác tới kubelet.
-- Quyền nodes/proxy và các subresource liên quan.
-- Quyền pods/exec, attach và portforward.
-- NodeRestriction admission plugin và quyền của node identity.
-- SSH hoặc management endpoint trên node.
+- Kubelet authentication and authorization.
+- Read-only port if present in the version/configuration.
+- Kubelet TLS and certificates.
+- Network paths from the control plane and other sources to kubelet.
+- `nodes/proxy` permissions and related subresources.
+- `pods/exec`, `attach`, and `portforward` permissions.
+- `NodeRestriction` admission plugin and node identity privileges.
+- SSH or management endpoints on nodes.
 
-Không expose kubelet endpoint rộng ra mạng. Chỉ cho control plane và thành phần được phê duyệt truy cập; bật authentication/authorization; tắt cổng không cần thiết; và theo dõi request nhạy cảm. Quyền truy cập node thường có tác động lớn hơn quyền quản lý một workload riêng lẻ.
+Never expose kubelet endpoints broadly on the network. Allow access only from the control plane and approved components; enable authentication/authorization; disable unnecessary ports; and monitor sensitive requests. Node-level access typically carries far greater impact than controlling a single workload.
 
-## 19. Custom Resource Definition và controller
+## 19. Custom Resource Definitions and controllers
 
-CRD mở rộng Kubernetes API bằng loại resource mới. Controller hoặc operator theo dõi các object đó rồi thực hiện hành động trên cluster hoặc hệ thống bên ngoài.
+CRDs extend the Kubernetes API with new resource types. Controllers or operators watch those objects and execute actions inside the cluster or on external systems.
 
-CRD và controller tạo thêm bề mặt:
+CRDs and controllers expand the attack surface:
 
-- Schema validation có thể thiếu giới hạn hoặc cho phép cấu trúc không mong muốn.
-- Controller có quyền RBAC rộng hơn người tạo custom resource.
-- Một custom resource có thể kích hoạt thay đổi cloud resource hoặc secret.
-- Conversion webhook và admission webhook xử lý dữ liệu do caller gửi.
-- Controller có thể gọi API ngoài cluster bằng credential riêng.
-- Upgrade CRD có thể thay đổi semantics hoặc làm mất dữ liệu.
+- Schema validation may lack bounds or permit unexpected structures.
+- Controllers often hold broader RBAC rights than custom-resource creators.
+- A custom resource can trigger changes to cloud resources or secrets.
+- Conversion webhooks and admission webhooks process caller-supplied data.
+- Controllers may call external APIs using privileged credentials.
+- CRD upgrades can alter semantics or cause data loss.
 
-Cần review schema, validation, defaulting, conversion, webhook và quyền service account của controller. Hạn chế quyền controller theo resource và namespace; kiểm tra quyền tạo custom resource như một hành động có thể kích hoạt automation đặc quyền.
+Review schemas, validation, defaulting, conversion, webhooks, and controller service account permissions. Scope controller rights by resource and namespace; treat custom resource creation permissions as actions capable of triggering privileged automation.
 
-Không giả định custom resource vô hại vì nó không phải built-in object. Hãy đánh giá side effect mà controller thực hiện khi object được tạo hoặc sửa.
+Never assume a custom resource is harmless merely because it is not a built-in object. Assess all side effects executed by its controller when objects are created or edited.
 
-## 20. Phiên bản, API lifecycle và cấu hình an toàn
+## 20. Versioning, API lifecycle, and secure configuration
 
-Kubernetes API và control plane thay đổi theo phiên bản. API deprecated hoặc beta có thể bị loại bỏ; security fix và behavior admission/RBAC có thể thay đổi theo release.
+Kubernetes APIs and control planes evolve across versions. Deprecated or beta APIs may be removed; security fixes and admission/RBAC behaviors change across releases.
 
-Cần quản lý:
+Manage:
 
-- Phiên bản control plane và node.
-- Security patch và lịch nâng cấp.
-- API deprecated hoặc beta đang sử dụng.
-- Feature gate và API server flag.
-- Authentication/authorization mode.
-- Admission controller được bật.
-- Audit policy và encryption provider.
-- Cấu hình anonymous authentication.
-- API endpoint access control.
-- Extension API và webhook compatibility.
-
-Không sao chép cấu hình flag từ cluster khác mà không hiểu phiên bản và provider. Managed Kubernetes có thể quản lý một phần control plane, nhưng tổ chức vẫn chịu trách nhiệm cho endpoint exposure, RBAC, workload identity, admission, kubeconfig và policy triển khai.
-
-## 21. Kiểm thử bảo mật Kubernetes API
-
-Kiểm thử cần xác minh cả endpoint, danh tính, quyền và admission behavior. Thực hiện trong cluster và phạm vi được phê duyệt; tránh thao tác destructive trên production.
-
-Các nhóm kiểm tra:
-
-1. **Endpoint exposure:** xác minh chỉ mạng nguồn được phép có thể kết nối API server.
-2. **TLS:** kiểm tra certificate, hostname và client validation.
-3. **Authentication:** token sai, hết hạn, issuer sai hoặc danh tính bị thu hồi phải bị từ chối.
-4. **Anonymous access:** xác minh request không credential không nhận quyền ngoài policy.
-5. **RBAC:** kiểm tra allow và deny kỳ vọng cho từng user/group/service account.
-6. **Privilege escalation:** rà soát bind, escalate, impersonate, create Pod và quyền đọc Secret.
-7. **Service account:** xác minh token projection, audience, expiry và automount policy.
-8. **Admission:** thử object vi phạm Pod Security, image allowlist và policy bắt buộc.
-9. **Webhook:** kiểm tra TLS, timeout, failure behavior và quyền service account.
-10. **Audit:** xác minh request nhạy cảm xuất hiện trong log mà không làm lộ Secret.
-11. **etcd:** kiểm tra network isolation, encryption và backup access.
-12. **Kubelet:** xác minh endpoint không được truy cập từ nguồn ngoài thiết kế.
-13. **CRD/controller:** kiểm tra quyền và side effect của custom resource.
-14. **Availability:** kiểm tra throttling, APF và behavior khi webhook chậm.
-15. **Version/configuration:** kiểm tra API deprecated, flag và bản vá.
-
-Có thể dùng công cụ audit RBAC, benchmark bảo mật Kubernetes hoặc policy scanner làm nguồn hỗ trợ. Kết quả tự động cần được xác minh theo kiến trúc và phiên bản cluster; không coi một báo cáo pass là bằng chứng đầy đủ.
-
-## 22. Xử lý khi credential hoặc API bị compromise
-
-Khi phát hiện credential quản trị, service account token hoặc endpoint API bị lạm dụng, cần xác định principal, resource và hành động bị ảnh hưởng.
-
-Quy trình tham khảo:
-
-1. Xác định cluster, endpoint, principal, source IP, user-agent và thời điểm.
-2. Bảo toàn audit log, identity provider log, control plane log và network flow.
-3. Thu hồi hoặc vô hiệu hóa credential, certificate, token hoặc kubeconfig bị lộ theo cơ chế tương ứng.
-4. Tạm thời giới hạn endpoint hoặc quyền bị lạm dụng.
-5. Rà soát RoleBinding, ClusterRoleBinding, service account và admission policy bị thay đổi.
-6. Tìm workload, Pod, Job, DaemonSet, Secret hoặc CRD được tạo bất thường.
-7. Kiểm tra node, kubelet, etcd và các extension liên quan.
-8. Xác định image digest và runtime behavior của workload nghi ngờ.
-9. Khôi phục cấu hình từ nguồn kiểm soát đáng tin cậy và rotate secret liên quan.
-10. Kiểm tra lại RBAC, admission, endpoint access và audit trước khi mở lại vận hành.
-
-Không chỉ xóa Pod hoặc xóa RoleBinding đáng ngờ rồi kết luận sự cố đã kết thúc. Attacker có thể đã tạo credential mới, thay webhook, sửa workload hoặc truy cập dữ liệu trước đó. Cần đánh giá phạm vi ảnh hưởng và xử lý theo incident response process.
-
-## 23. Chỉ số quản lý Kubernetes API
-
-Các chỉ số có thể theo dõi:
-
-- **Tỷ lệ cluster có API endpoint được giới hạn:** theo public/private exposure và nguồn được phép.
-- **Tỷ lệ danh tính quản trị dùng SSO/MFA:** đo chất lượng authentication.
-- **Số binding cluster-admin:** phân loại theo người dùng, group và service account.
-- **Tỷ lệ service account có quyền tối thiểu:** bao gồm việc tắt automount khi không cần.
-- **Số quyền nhạy cảm:** bind, escalate, impersonate, secrets list/watch, pods/exec và nodes/proxy.
-- **Tỷ lệ namespace có Pod Security/admission policy:** đo kiểm soát object trước khi lưu.
-- **Tỷ lệ workload dùng image digest và registry được phê duyệt:** liên kết với chuỗi cung ứng.
-- **Tỷ lệ audit event quan trọng được thu thập:** kiểm tra coverage và retention.
-- **Tỷ lệ Secret được bảo vệ bằng encryption at rest:** theo cluster và key provider.
-- **Số webhook hoặc extension không có owner:** theo dõi thành phần mở rộng.
-- **Thời gian thu hồi credential bị lộ:** đo khả năng phản ứng.
-- **API server latency và throttling:** phát hiện abuse hoặc controller lỗi.
-
-Không nên chỉ tối ưu theo số lượng quyền hoặc số lượng alert. Cần đánh giá quyền thực tế, đường leo thang, coverage audit, tính sẵn sàng và khả năng phục hồi.
-
-## 24. Sai lầm thường gặp
-
-- **Coi API server private là đủ an toàn:** bỏ qua route, peering, VPN và workload access.
-- **Đồng nhất authentication với authorization:** user đã xác thực vẫn có thể có quyền quá rộng.
-- **Dùng cluster-admin cho automation:** tăng blast radius của pipeline hoặc controller.
-- **Cấp wildcard verbs/resources:** tạo quyền ngoài nhu cầu và khó audit.
-- **Bỏ qua quyền tạo Pod:** có thể dẫn tới mount Secret hoặc dùng service account đặc quyền.
-- **Để mọi Pod mount service account token:** tăng số credential có thể bị đánh cắp.
-- **Coi base64 là mã hóa Secret:** dữ liệu vẫn có thể đọc được nếu lấy được object.
-- **Không bảo vệ kubeconfig:** credential quản trị có thể bị lộ qua file hoặc backup.
-- **Không mã hóa etcd hoặc backup:** lộ dữ liệu control plane.
-- **Webhook fail-open không đánh giá rủi ro:** object không được kiểm tra vẫn có thể được lưu.
-- **Chỉ bật admission mà không kiểm thử:** policy có thể bị bypass hoặc gây outage.
-- **Không audit read Secret:** bỏ sót hành vi thu thập dữ liệu.
-- **Bỏ qua kubelet và aggregated API:** còn đường quản trị ngoài API server chính.
-- **Không review CRD/controller:** custom resource có thể kích hoạt hành động đặc quyền.
-- **Không vá control plane:** giữ lại lỗi đã được khắc phục trong phiên bản mới.
-
-## 25. Checklist thực hành
-
-Khi thiết kế hoặc rà soát Kubernetes API, hãy kiểm tra:
-
-- [ ] API endpoint, DNS, port, load balancer và network path đã được kiểm kê chưa?
-- [ ] Endpoint chỉ mở cho nguồn quản trị và workload cần thiết chưa?
-- [ ] TLS certificate, CA, hostname validation và rotation được quản lý không?
-- [ ] Authentication mode, OIDC issuer/audience và group mapping có được kiểm soát không?
-- [ ] Anonymous authentication được cấu hình có chủ đích và kiểm thử không?
-- [ ] RBAC dùng Role/RoleBinding theo namespace khi có thể không?
-- [ ] Có rà soát quyền wildcard, cluster-admin, bind, escalate và impersonate không?
-- [ ] Quyền create Pod, pods/exec, nodes/proxy và đọc/list/watch Secret được đánh giá không?
-- [ ] Service account riêng được dùng cho workload cần gọi API không?
-- [ ] automountServiceAccountToken được tắt khi workload không cần token không?
-- [ ] Projected token có audience và thời hạn phù hợp không?
-- [ ] Secret được bảo vệ bằng RBAC, encryption at rest và quy trình rotation không?
-- [ ] Admission policy kiểm soát privileged, hostPath, image, service account và cấu hình nguy hiểm không?
-- [ ] Admission webhook và aggregated API có TLS, timeout, owner và failure policy phù hợp không?
-- [ ] Kubeconfig và credential operator được lưu trữ, cấp phát và thu hồi an toàn không?
-- [ ] etcd, backup và encryption key chỉ được truy cập bởi thành phần được phép không?
-- [ ] Audit policy ghi các hoạt động nhạy cảm và log được lưu ngoài cluster không?
-- [ ] API Priority and Fairness, latency và throttling được theo dõi không?
-- [ ] Kubelet, CRD, controller và extension API được kiểm kê cùng đường truy cập không?
-- [ ] Phiên bản Kubernetes, API deprecated và security patch được quản lý không?
-- [ ] Có kiểm thử authentication, authorization, admission, endpoint và privilege escalation không?
-- [ ] Có quy trình thu hồi credential, điều tra audit và phục hồi khi API bị compromise không?
-
-Kubernetes API là trung tâm điều khiển của cluster, vì vậy một credential hoặc quyền RBAC bị cấp quá rộng có thể ảnh hưởng nhiều workload và dữ liệu. Khi endpoint được giới hạn, danh tính được xác minh, quyền được cấp theo least privilege, admission kiểm tra object, service account và Secret được bảo vệ, etcd cùng audit log được kiểm soát và các đường truy cập gián tiếp được kiểm kê, tổ chức có thể giảm nguy cơ chiếm quyền control plane và giới hạn tác động khi một thành phần bị xâm nhập.
+- Control-plane and node versions.
+- Security patches and upgrade schedules.
+- Deprecated or beta APIs still in use.
+- Feature gates and API server flags.
+- Authentication/authorization modes.
+- Enabled admission controllers.
+- Audit policies and encryption providers.
+- Anonymous authentication configuration.
+- API endpoint access controls.
+- Extension API and webhook compatibility.
+
+Never copy flags blindly from another cluster without understanding version and provider differences. Managed Kubernetes manages parts of the control plane, yet the organization remains responsible for endpoint exposure, RBAC, workload identity, admission, kubeconfigs, and deployment policies.
+
+## 21. Kubernetes API security testing
+
+Testing must verify endpoints, identities, permissions, and admission behavior. Perform tests within approved clusters and scopes; avoid destructive operations in production.
+
+Test categories:
+
+1. **Endpoint exposure:** verify only authorized source networks can connect to the API server.
+2. **TLS:** verify certificates, hostnames, and client validation.
+3. **Authentication:** invalid, expired, wrong-issuer, or revoked identities must be rejected.
+4. **Anonymous access:** verify unauthenticated requests receive no out-of-policy access.
+5. **RBAC:** verify expected allow and deny outcomes per user/group/service account.
+6. **Privilege escalation:** review `bind`, `escalate`, `impersonate`, `create Pod`, and Secret read paths.
+7. **Service accounts:** verify token projection, audience, expiry, and automount policies.
+8. **Admission:** test objects violating Pod Security, image allowlists, and mandatory policies.
+9. **Webhooks:** verify TLS, timeouts, failure behavior, and service account permissions.
+10. **Auditing:** verify sensitive requests appear in logs without leaking Secrets.
+11. **etcd:** verify network isolation, encryption, and backup access.
+12. **Kubelet:** verify endpoints are unreachable from out-of-design sources.
+13. **CRDs/controllers:** verify permissions and custom resource side effects.
+14. **Availability:** test throttling, APF, and behavior when webhooks are slow.
+15. **Versions/configuration:** check deprecated APIs, flags, and patches.
+
+RBAC audit tools, Kubernetes security benchmarks, or policy scanners can assist. Verify automated findings against actual cluster architecture and version; never treat a passing scan alone as complete proof.
+
+## 22. Handling compromised credentials or APIs
+
+When administrative credentials, service account tokens, or API endpoints are abused, identify affected principals, resources, and actions.
+
+Reference procedure:
+
+1. Identify cluster, endpoint, principal, source IP, user agent, and timestamps.
+2. Preserve audit logs, identity provider logs, control-plane logs, and network flows.
+3. Revoke or invalidate exposed credentials, certificates, tokens, or kubeconfigs via corresponding mechanisms.
+4. Temporarily restrict abused endpoints or permissions.
+5. Review modified `RoleBinding`, `ClusterRoleBinding`, service accounts, and admission policies.
+6. Search for anomalously created workloads, Pods, Jobs, DaemonSets, Secrets, or CRDs.
+7. Inspect nodes, kubelet, etcd, and related extensions.
+8. Check image digests and runtime behavior of suspected workloads.
+9. Restore configurations from trusted controlled sources and rotate related secrets.
+10. Re-verify RBAC, admission, endpoint access, and auditing before resuming normal operations.
+
+Never just delete a suspicious Pod or `RoleBinding` and consider the incident closed. Attackers may have minted new credentials, altered webhooks, modified workloads, or accessed data earlier. Assess full impact scope and follow the incident response process.
+
+## 23. Kubernetes API management metrics
+
+Metrics to track:
+
+- **Percentage of clusters with restricted API endpoints:** by public/private exposure and allowed sources.
+- **Percentage of admin identities using SSO/MFA:** measures authentication strength.
+- **Count of `cluster-admin` bindings:** broken down by users, groups, and service accounts.
+- **Percentage of service accounts with least privilege:** including disabled automount when unneeded.
+- **Count of sensitive privileges:** `bind`, `escalate`, `impersonate`, `secrets` `list`/`watch`, `pods/exec`, and `nodes/proxy`.
+- **Percentage of namespaces with Pod Security/admission policies:** measures pre-persistence object control.
+- **Percentage of workloads using image digests and approved registries:** links to supply chain.
+- **Percentage of critical audit events captured:** checks coverage and retention.
+- **Percentage of Secrets protected by encryption at rest:** by cluster and key provider.
+- **Count of ownerless webhooks or extensions:** tracks extension surface.
+- **Time to revoke exposed credentials:** measures response speed.
+- **API server latency and throttling:** detects abuse or misbehaving controllers.
+
+Never optimize purely on permission counts or alert counts. Assess effective privileges, escalation paths, audit coverage, availability, and recoverability.
+
+## 24. Common mistakes
+
+- **Assuming a private API server is secure enough:** ignores routes, peerings, VPNs, and workload access.
+- **Conflating authentication with authorization:** authenticated users can still hold excessive permissions.
+- **Using `cluster-admin` for automation:** widens pipeline or controller blast radius.
+- **Granting wildcard verbs/resources:** creates excess rights and hinders auditing.
+- **Overlooking `create Pod` permissions:** can enable Secret mounts or privileged service account usage.
+- **Letting every Pod mount service account tokens:** increases stealable credentials.
+- **Treating base64 as Secret encryption:** contents remain readable once the object is fetched.
+- **Not protecting kubeconfigs:** admin credentials leak via files or backups.
+- **Not encrypting etcd or backups:** exposes control-plane data.
+- **Using fail-open webhooks without risk evaluation:** uninspected objects still get persisted.
+- **Enabling admission without testing:** policies can be bypassed or trigger outages.
+- **Not auditing Secret reads:** misses credential harvesting activity.
+- **Ignoring kubelet and aggregated APIs:** leaves administrative paths outside the main API server.
+- **Not reviewing CRDs/controllers:** custom resources can trigger privileged actions.
+- **Not patching the control plane:** retains flaws already fixed in newer versions.
+
+## 25. Practical checklist
+
+When designing or reviewing the Kubernetes API, verify:
+
+- [ ] Are API endpoints, DNS, ports, load balancers, and network paths inventoried?
+- [ ] Are endpoints open only to required administrative sources and workloads?
+- [ ] Are TLS certificates, CAs, hostname validation, and rotation managed?
+- [ ] Are authentication modes, OIDC issuers/audiences, and group mappings controlled?
+- [ ] Is anonymous authentication intentionally configured and tested?
+- [ ] Does RBAC use namespace-scoped `Role`/`RoleBinding` wherever possible?
+- [ ] Are wildcard, `cluster-admin`, `bind`, `escalate`, and `impersonate` permissions reviewed?
+- [ ] Are `create Pod`, `pods/exec`, `nodes/proxy`, and Secret `get`/`list`/`watch` permissions evaluated?
+- [ ] Are dedicated service accounts used for workloads calling the API?
+- [ ] Is `automountServiceAccountToken` disabled when workloads do not need tokens?
+- [ ] Do projected tokens have appropriate audiences and lifetimes?
+- [ ] Are Secrets protected via RBAC, encryption at rest, and rotation procedures?
+- [ ] Do admission policies control `privileged`, `hostPath`, images, service accounts, and dangerous configs?
+- [ ] Do admission webhooks and aggregated APIs have proper TLS, timeouts, owners, and failure policies?
+- [ ] Are kubeconfigs and operator credentials stored, issued, and revoked securely?
+- [ ] Are etcd, backups, and encryption keys accessible only to authorized components?
+- [ ] Do audit policies capture sensitive operations with logs shipped off-cluster?
+- [ ] Are API Priority and Fairness, latency, and throttling monitored?
+- [ ] Are kubelet, CRDs, controllers, and extension APIs inventoried alongside access paths?
+- [ ] Are Kubernetes versions, deprecated APIs, and security patches managed?
+- [ ] Are authentication, authorization, admission, endpoints, and privilege escalation tested?
+- [ ] Are credential revocation, audit investigation, and recovery procedures in place for API compromise?
+
+The Kubernetes API is the cluster's control center, so a single over-privileged credential or RBAC permission can impact numerous workloads and datasets. When endpoints are restricted, identities verified, permissions follow least privilege, admission validates objects, service accounts and Secrets are protected, etcd and audit logs are governed, and indirect paths are inventoried, organizations reduce control-plane takeover risk and contain impact when any component is compromised.

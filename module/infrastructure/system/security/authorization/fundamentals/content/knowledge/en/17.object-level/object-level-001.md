@@ -1,98 +1,98 @@
-# Object-level authorization — Phân quyền trên từng đối tượng tài nguyên
+# Object-level authorization — Authorization on Each Resource Object
 
-> **Chương:** Object-level  
+> **Chapter:** Object-level  
 > **Module:** `SECURITY_AUTHORIZATION_FUNDAMENTALS`  
-> **Trọng tâm:** Sau khi xác định ai đang yêu cầu hành động, hệ thống phải kiểm tra người đó **có quyền với chính đối tượng được yêu cầu** hay không — không chỉ kiểm tra loại chức năng, vai trò hoặc trạng thái đăng nhập.
+> **Focus:** After identifying who is requesting an action, the system must verify whether that principal **is authorized for the exact requested object** — not merely check the function type, role, or login state.
 
-Một nhân viên có quyền xem tài liệu trong hệ thống. Họ truy cập `GET /tenants/t1/documents/doc-42` và nhận được tài liệu được chia sẻ cho nhóm. Sau đó họ sửa đường dẫn thành `/documents/doc-43`, là tài liệu riêng của đồng nghiệp. Nếu server chỉ kiểm tra “đã đăng nhập” hoặc “có quyền `document.read`” mà vẫn trả nội dung `doc-43`, hệ thống đã mắc lỗi **phân quyền cấp đối tượng**.
+An employee is allowed to view documents in the system. They access `GET /tenants/t1/documents/doc-42` and receive a document shared with their team. They then change the path to `/documents/doc-43`, which is a colleague's private document. If the server only checks "logged in" or "has `document.read` permission" and still returns the content of `doc-43`, the system suffers from an **object-level authorization** flaw.
 
-Người gọi có thể được phép **sử dụng chức năng đọc tài liệu**, nhưng chưa chắc được phép **đọc tài liệu cụ thể**. Đó là sự khác biệt cốt lõi của **Object-level authorization**.
+A caller may be allowed to **use the document-reading function**, yet not necessarily be allowed to **read a specific document**. That is the core distinction of **Object-level authorization**.
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, chủ đề này kết hợp bốn thành phần **subject, action, resource, context**, thực hành RBAC/ABAC, quyền theo đối tượng và tenant, thực thi tại server, quản lý policy, audit và kiểm thử những lỗ hổng như **Broken Object Level Authorization (BOLA)** và **Insecure Direct Object Reference (IDOR)**.
+In the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, this topic brings together the four components **subject, action, resource, context**, RBAC/ABAC practice, per-object and per-tenant permissions, server-side enforcement, policy management, auditing, and testing for vulnerabilities such as **Broken Object Level Authorization (BOLA)** and **Insecure Direct Object Reference (IDOR)**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **function-level authorization** với **object-level authorization**.
-- Hiểu vì sao ID đoán được, ID dạng UUID, URL “khó tìm” hoặc việc ẩn nút UI không thay thế kiểm tra quyền.
-- Thiết kế policy kết hợp vai trò, owner, quan hệ được chia sẻ, tenant, dự án, trạng thái tài nguyên và action.
-- Thực thi ở server cho **read, update, delete, list/search, batch, file download và job nền**.
-- Xây truy vấn SQL có điều kiện, xác định đúng ranh giới dữ liệu và giảm nguy cơ TOCTOU.
-- Viết test khai thác thay ID, thay tenant, thay quan hệ cha–con để phát hiện BOLA/IDOR.
+- Distinguish **function-level authorization** from **object-level authorization**.
+- Understand why predictable IDs, UUIDs, "hard-to-find" URLs, or hiding UI buttons do not replace authorization checks.
+- Design policies combining roles, owner, shared relationships, tenant, project, resource state, and action.
+- Enforce server-side checks for **read, update, delete, list/search, batch, file download, and background jobs**.
+- Build conditional SQL queries, accurately define data boundaries, and reduce TOCTOU risk.
+- Write tests that tamper with IDs, tenants, and parent–child relationships to detect BOLA/IDOR.
 
-## 1. Object-level authorization là gì?
+## 1. What is object-level authorization?
 
-**Object-level authorization** là kiểm tra quyền của một chủ thể đối với **một bản ghi hoặc một đối tượng tài nguyên cụ thể** trước khi hệ thống đọc, sửa, xóa, chia sẻ hay thực hiện hành động liên quan tới đối tượng đó.
+**Object-level authorization** is the verification of a subject's permission for **a specific record or resource object** before the system reads, modifies, deletes, shares, or performs an action involving that object.
 
-Cách diễn đạt tổng quát:
+General formulation:
 
 ~~~text
 decision = authorize(subject, action, resourceObject, context, policy)
 ~~~
 
-Trong đó:
+Where:
 
-| Thành phần | Ví dụ | Câu hỏi cần trả lời |
+| Component | Example | Question to answer |
 |---|---|---|
-| **Subject** | User `u17`, service `export-worker` | Ai hoặc dịch vụ nào đang yêu cầu? |
-| **Action** | `document.readContent`, `document.updateTitle` | Muốn làm hành động nghiệp vụ gì? |
-| **Resource object** | Tài liệu `doc-42` | Đúng đối tượng nào? Thuộc ai, dự án và tenant nào? |
-| **Context** | Membership, trạng thái khóa, thời điểm | Những điều kiện nào đang áp dụng? |
-| **Policy** | Editor sửa bản nháp của mình | Quy tắc nào quyết định cho phép? |
-| **Decision** | `PERMIT` / `DENY` | Có được thực hiện hành động không? |
+| **Subject** | User `u17`, service `export-worker` | Which user or service is making the request? |
+| **Action** | `document.readContent`, `document.updateTitle` | What business action is being requested? |
+| **Resource object** | Document `doc-42` | Which exact object? Who owns it, and which project and tenant does it belong to? |
+| **Context** | Membership, lock state, timestamp | What conditions apply? |
+| **Policy** | Editor edits their own draft | Which rule determines permission? |
+| **Decision** | `PERMIT` / `DENY` | Is the action allowed to proceed? |
 
-Object-level authorization không có nghĩa mọi quyền đều phải cấp theo từng ID. Một chính sách theo vai trò có thể cho phép người quản lý xem mọi tài liệu trong **một dự án được giao**. Nhưng tại thời điểm thực thi, server vẫn cần xác định **đối tượng yêu cầu có thật sự nằm trong phạm vi dự án đó** hay không.
+Object-level authorization does not mean every permission must be granted per individual ID. A role-based policy might allow a manager to view every document in **an assigned project**. However, at enforcement time, the server still needs to determine **whether the requested object actually lies within that project's scope**.
 
-### Function-level và object-level
+### Function-level vs. object-level
 
-| Kiểm tra | Ví dụ | Điều chưa được chứng minh |
+| Check | Example | What remains unproven |
 |---|---|---|
-| **Function-level** | User có `document.readContent` | Có được đọc `doc-43` không? |
-| **Object-level** | User có quyền đọc `doc-43` theo owner/share/project/tenant | Có được xóa `doc-43` không? |
-| **Action + object + context** | User được `PERMIT` đọc `doc-43` với policy hiện hành | Quyền có còn đúng sau khi share bị thu hồi? |
+| **Function-level** | User has `document.readContent` | Are they allowed to read `doc-43`? |
+| **Object-level** | User is allowed to read `doc-43` via owner/share/project/tenant | Are they allowed to delete `doc-43`? |
+| **Action + object + context** | User receives `PERMIT` to read `doc-43` under current policy | Is access still valid after the share is revoked? |
 
-Để an toàn, **cả chức năng và đối tượng đều cần được xét**; có quyền đọc một tài liệu cũng không tự cấp quyền xóa hoặc chia sẻ tài liệu đó.
+To be secure, **both function and object must be evaluated**; having permission to read a document does not automatically grant permission to delete or share that document.
 
-## 2. BOLA và IDOR: cùng hướng rủi ro, khác cách gọi
+## 2. BOLA and IDOR: Same Risk Direction, Different Framing
 
-**Broken Object Level Authorization (BOLA)** là tình huống ứng dụng không kiểm tra đủ quyền đối với đối tượng mà API đang xử lý. Người gọi có thể đổi một mã định danh hợp lệ để đọc hoặc thao tác dữ liệu của người khác.
+**Broken Object Level Authorization (BOLA)** is the condition where an application fails to sufficiently check permissions for the object an API is processing. A caller can swap in another valid identifier to read or manipulate someone else's data.
 
-**Insecure Direct Object Reference (IDOR)** thường mô tả kiểu biểu hiện cụ thể: ứng dụng cho phép tham chiếu trực tiếp tới đối tượng bằng ID, khóa, tên tệp hoặc đường dẫn mà không kiểm soát quyền phù hợp. IDOR được dùng rộng rãi để nói về các trường hợp BOLA dựa trên việc thay ID.
+**Insecure Direct Object Reference (IDOR)** typically describes the specific manifestation: an application allows direct references to an object by ID, key, filename, or path without appropriate access control. IDOR is widely used to refer to BOLA cases based on tampering with IDs.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /api/tenants/t1/documents/doc-42
 Authorization: Bearer <valid-token>
 ~~~
 
-User `u17` được xem `doc-42`. Nếu thay:
+User `u17` is allowed to view `doc-42`. If they change it to:
 
 ~~~http
 GET /api/tenants/t1/documents/doc-43
 Authorization: Bearer <valid-token>
 ~~~
 
-mà server trả nội dung private của `doc-43` do `u18` sở hữu, có khả năng xảy ra BOLA/IDOR.
+and the server returns the private content of `doc-43` owned by `u18`, a BOLA/IDOR vulnerability is likely present.
 
-**Không phải cứ ID xuất hiện trong URL là lỗ hổng.** Tham chiếu đối tượng là nhu cầu bình thường của API. Lỗ hổng xảy ra khi **quyền trên đối tượng đó không được kiểm tra đúng**.
+**The mere presence of an ID in a URL is not a vulnerability.** Referencing objects is a normal API requirement. The vulnerability occurs when **permissions on that object are not properly checked**.
 
-### Thay UUID không chữa được BOLA
+### Switching to UUIDs Does Not Fix BOLA
 
-Đổi `doc-42` thành một UUID ngẫu nhiên có thể khó đoán hơn, nhưng người gọi vẫn có thể lấy ID từ link, log, lịch sử duyệt, giao diện hoặc chia sẻ tình cờ. Một khi đã biết ID, server phải kiểm tra quyền trên ID đó.
+Changing `doc-42` to a random UUID may make it harder to guess, but a caller can still obtain IDs from links, logs, browsing history, UI elements, or accidental sharing. Once the ID is known, the server must enforce authorization on that ID.
 
 ~~~text
-Không an toàn:
-  "ID bí mật nên ai có ID đều được đọc"
+Insecure:
+  "The ID is secret, so anyone who has the ID may read it"
 
-An toàn hơn:
-  "ID chỉ định đối tượng; policy quyết định người gọi có được đọc"
+More secure:
+  "The ID identifies the object; the policy decides whether the caller may read it"
 ~~~
 
-Khóa được ký hoặc token truy cập tạm thời cũng là một cơ chế quyền **riêng** cần thiết kế rõ thời hạn, scope, rò rỉ và thu hồi; không được nhầm nó với việc mọi UUID tự động trở thành secret.
+Signed keys or temporary access tokens are also a **separate** authorization mechanism that requires explicit design for expiration, scope, leakage, and revocation; one must not mistake every UUID for an automatic secret.
 
-## 3. Ví dụ xuyên suốt: tài liệu trong hai tenant
+## 3. Running Example: Documents Across Two Tenants
 
-Giả sử nền tảng làm việc có:
+Suppose a collaboration platform has:
 
 ~~~text
 Tenant t1:
@@ -115,61 +115,61 @@ Object shares:
   doc-43 -> u17: document.readContent
 ~~~
 
-Chính sách minh họa:
+Illustrative policy:
 
-- Mọi truy cập có xác thực cần **membership hợp lệ tại tenant của tài liệu**.
-- `document.readContent` có thể được `PERMIT` nếu tài liệu chia sẻ ở chế độ `team`, hoặc user là owner, hoặc có share grant đọc trực tiếp trên chính tài liệu.
-- `document.updateContent` chỉ được cấp cho role `editor`, nếu user là owner và tài liệu là bản nháp chưa khóa.
-- `document.delete` chỉ được cấp qua policy riêng; **không suy từ update**.
-- Với share grant, phải kiểm đúng **action, subject, resource ID, tenant và hiệu lực**.
+- All authenticated access requires **active membership in the document's tenant**.
+- `document.readContent` can receive `PERMIT` if the document is shared with `team` visibility, or the user is the owner, or there is a direct read share grant on that exact document.
+- `document.updateContent` is granted only to the `editor` role, if the user is the owner and the document is an unlocked draft.
+- `document.delete` is granted only through a dedicated policy; **never inferred from update**.
+- For share grants, the system must verify **action, subject, resource ID, tenant, and validity**.
 
-Ma trận:
+Matrix:
 
-| Request | Decision | Giải thích |
+| Request | Decision | Explanation |
 |---|---|---|
-| `u17` đọc `doc-42` | `PERMIT` | Owner của chính tài liệu đó |
-| `u17` đọc `doc-43` | `PERMIT` | Có share grant đọc trên `doc-43` |
-| `u17` sửa `doc-43` | `DENY` | Share chỉ cấp read; không phải owner |
-| `u17` đọc `doc-44` | `PERMIT` | Tài liệu `team` trong t1 |
-| `u17` sửa `doc-44` | `DENY` | Không phải owner |
-| `u17` sửa `doc-42` | `PERMIT` | Editor t1, owner, draft, chưa khóa |
-| `u17` sửa `doc-45` | `DENY` | Tài liệu submitted và locked |
-| `u17` đọc `doc-46` | `PERMIT` | Có viewer membership ở t2 và tài liệu team |
-| `u17` sửa `doc-46` | `DENY` | Tại t2 chỉ là viewer; không phải owner |
-| `u18` đọc `doc-42` | `DENY` | Không phải owner, không có share, tài liệu private |
-| `u17` xóa `doc-42` | `DENY` | Policy mẫu không cấp quyền delete |
+| `u17` reads `doc-42` | `PERMIT` | Owner of that exact document |
+| `u17` reads `doc-43` | `PERMIT` | Has direct read share grant on `doc-43` |
+| `u17` updates `doc-43` | `DENY` | Share only grants read; not the owner |
+| `u17` reads `doc-44` | `PERMIT` | `team` document in t1 |
+| `u17` updates `doc-44` | `DENY` | Not the owner |
+| `u17` updates `doc-42` | `PERMIT` | Editor in t1, owner, draft, unlocked |
+| `u17` updates `doc-45` | `DENY` | Document is submitted and locked |
+| `u17` reads `doc-46` | `PERMIT` | Has viewer membership in t2 and team document |
+| `u17` updates `doc-46` | `DENY` | Only a viewer in t2; not the owner |
+| `u18` reads `doc-42` | `DENY` | Not owner, no share, private document |
+| `u17` deletes `doc-42` | `DENY` | Sample policy does not grant delete |
 
-Tình huống trên thể hiện ba ý quan trọng: **role có thể khác giữa các tenant**, quyền đọc được cấp theo ID không tạo quyền sửa, và resource cùng loại vẫn có thể dẫn tới quyết định khác nhau.
+This scenario illustrates three key points: **roles can differ across tenants**, read permission granted by ID does not create update permission, and resources of the same type can still lead to different decisions.
 
-## 4. Các nguồn quan hệ giúp xác định quyền trên đối tượng
+## 4. Relationship Sources for Determining Object Permissions
 
-Object-level policy có thể dựa vào nhiều kiểu quan hệ:
+An object-level policy can rely on many kinds of relationships:
 
-| Quan hệ/thuộc tính | Ví dụ | Cần lưu ý |
+| Relationship/attribute | Example | What to watch out for |
 |---|---|---|
-| **Owner** | `document.ownerId=u17` | Owner không nhất thiết được xóa/xuất bản nếu policy không cấp |
-| **Direct share / ACL** | `share(doc-43,u17,read)` | Phân biệt action, tenant, hiệu lực và trạng thái thu hồi |
-| **Project membership** | `u17` là editor của `project-p1` | Project của document phải được resolve từ DB |
-| **Team membership** | Team `g7` được quyền đọc | Truy vết user–team và team–resource |
-| **Assigned reviewer** | `document.reviewerId=u19` | Chỉ cho phép các action reviewer được định nghĩa |
-| **Parent–child** | Attachment thuộc `doc-42` | Kiểm quan hệ của attachment với document đúng scope |
-| **Tenant-level role** | `editor@t1` | Role trong tenant A không áp cho tenant B |
-| **Explicit resource grant** | `grant(u17,doc-43,read)` | Không áp sang các ID gần giống |
-| **Resource state** | `status=draft`, `locked=false` | Có thể đổi giữa lúc check và ghi |
+| **Owner** | `document.ownerId=u17` | Owner is not necessarily allowed to delete/publish if policy does not grant it |
+| **Direct share / ACL** | `share(doc-43,u17,read)` | Distinguish action, tenant, validity window, and revocation state |
+| **Project membership** | `u17` is an editor of `project-p1` | The document's project must be resolved from the DB |
+| **Team membership** | Team `g7` has read access | Trace user–team and team–resource links |
+| **Assigned reviewer** | `document.reviewerId=u19` | Only allow defined reviewer actions |
+| **Parent–child** | Attachment belongs to `doc-42` | Verify attachment's relationship to document within the right scope |
+| **Tenant-level role** | `editor@t1` | A role in tenant A does not apply to tenant B |
+| **Explicit resource grant** | `grant(u17,doc-43,read)` | Do not extend to similar-looking IDs |
+| **Resource state** | `status=draft`, `locked=false` | Can change between check and write |
 
-Trong RBAC, role cung cấp **khả năng tiềm năng** thực hiện action. ABAC bổ sung điều kiện như owner, trạng thái, nhóm, thời gian hoặc classification. ACL và ReBAC có thể diễn tả quan hệ trực tiếp hoặc qua đồ thị.
+In RBAC, roles provide the **potential capability** to perform an action. ABAC adds conditions such as owner, state, group, time, or classification. ACLs and ReBAC can express direct relationships or graph-based relationships.
 
-**Không nên mặc định “owner luôn được làm mọi thứ”.** Một chủ tài liệu có thể được sửa bản nháp nhưng không được tự phê duyệt hoặc xuất bản tài liệu khi quy trình yêu cầu reviewer độc lập.
+**Do not assume "the owner can always do everything."** A document owner may be permitted to edit a draft but prohibited from self-approving or publishing the document when the workflow requires an independent reviewer.
 
-## 5. Xác định đối tượng thật: URL chỉ chứa yêu cầu
+## 5. Resolving the True Object: The URL Only Contains a Request
 
-Một endpoint có thể nhận:
+An endpoint may receive:
 
 ~~~text
 GET /api/tenants/t1/projects/p1/documents/doc-42
 ~~~
 
-Các tham số `t1`, `p1`, `doc-42` là **đầu vào yêu cầu** do client chọn. Backend phải phân giải resource thực:
+The parameters `t1`, `p1`, and `doc-42` are **client-chosen request inputs**. The backend must resolve the actual resource:
 
 ~~~text
 lookup document:
@@ -181,28 +181,28 @@ then:
   authorize(actor, document.readContent, actualDocument, context)
 ~~~
 
-Nếu record thực tế thuộc `tenant=t2` hoặc `project=p2`, không được tin path để cấp quyền.
+If the actual record belongs to `tenant=t2` or `project=p2`, do not trust the path to grant access.
 
 ### Parent–child reference
 
-Giả sử có:
+Suppose we have:
 
 ~~~text
 GET /tenants/t1/projects/p1/documents/doc-42/attachments/file-9
 ~~~
 
-Phải xác minh:
+The server must verify:
 
-1. Attachment `file-9` thực sự thuộc `doc-42`.
-2. Document `doc-42` thực sự thuộc `p1` và `t1`.
-3. Người gọi được download attachment theo action đúng; có thể đòi quyền trên **cả document và file**.
-4. Kết quả trả từ storage không vượt ra ngoài phạm vi được phép.
+1. Attachment `file-9` actually belongs to `doc-42`.
+2. Document `doc-42` actually belongs to `p1` and `t1`.
+3. The caller is allowed to download the attachment under the right action; this may require permission on **both the document and the file**.
+4. Data returned from storage does not exceed the authorized scope.
 
-**Lỗi thường gặp:** API kiểm user có quyền xem `doc-42`, nhưng đọc attachment chỉ bằng `fileId` bất kỳ. Người gọi thay `file-9` thành ID attachment của tài liệu khác thì vẫn tải được.
+**Common bug:** The API checks whether the user can view `doc-42`, but fetches the attachment by an arbitrary `fileId`. A caller swaps `file-9` for an attachment ID belonging to another document and still downloads it.
 
-### Không dùng thông tin tự khai làm bằng chứng
+### Do Not Use Self-Asserted Information as Evidence
 
-Không tin body như:
+Do not trust a body such as:
 
 ~~~json
 {
@@ -213,80 +213,80 @@ Không tin body như:
 }
 ~~~
 
-`ownerId`, `tenantId` thực của tài liệu và membership phải được tải từ nguồn phía server, không dùng giá trị client tự nhập để quyết định.
+The document's real `ownerId`, `tenantId`, and membership must be loaded from server-side sources, never using client-supplied values to make decisions.
 
-## 6. Thiết kế object-level policy theo action
+## 6. Designing Action-Specific Object-Level Policies
 
-Quy tắc có thể diễn đạt:
+Rules can be expressed as:
 
 ~~~text
-PERMIT document.readContent khi:
-  subject đã xác thực và còn hoạt động
-  AND membership hợp lệ ở resource.tenantId
-  AND role có khả năng đọc
+PERMIT document.readContent when:
+  subject is authenticated and active
+  AND active membership in resource.tenantId
+  AND role has read capability
   AND (
     resource.ownerId = subject.id
     OR resource.visibility = team
-    OR directGrant(subject, resource, readContent) còn hiệu lực
+    OR directGrant(subject, resource, readContent) is valid
   )
-Ngược lại: DENY.
+Otherwise: DENY.
 ~~~
 
-Với update:
+For update:
 
 ~~~text
-PERMIT document.updateContent khi:
-  subject đã xác thực và còn hoạt động
-  AND membership hợp lệ ở resource.tenantId
+PERMIT document.updateContent when:
+  subject is authenticated and active
+  AND active membership in resource.tenantId
   AND membership.role = editor
   AND resource.ownerId = subject.id
   AND resource.status = draft
   AND resource.locked = false
-Ngược lại: DENY.
+Otherwise: DENY.
 ~~~
 
-Hai policy khác nhau vì đọc và ghi có hậu quả khác nhau. Một direct grant `document.readContent` không tự suy thành `document.updateContent`.
+The two policies differ because reading and writing have different consequences. A direct grant for `document.readContent` does not imply `document.updateContent`.
 
-**Ranh giới chung phải đứng trước mọi nhánh cấp quyền**, chẳng hạn tài khoản không bị đình chỉ, membership hợp lệ và resource thuộc đúng tenant. Tránh quy tắc kiểu “owner thì allow” đặt trước kiểm tra tenant, vì owner ID một mình không thể bỏ qua ranh giới dữ liệu.
+**Common guardrails must precede every granting branch**, such as checking that the account is not suspended, membership is valid, and the resource belongs to the right tenant. Avoid rules like "if owner then allow" placed ahead of tenant checks, because an owner ID alone cannot bypass data boundaries.
 
 ### Deny by default
 
-Khi không có rule cấp quyền cho action, role lạ hoặc direct grant đã hết hạn, kết quả cuối là `DENY`. Không nên viết “nếu không tìm được DENY rule thì ALLOW”.
+When there is no granting rule for an action, an unknown role appears, or a direct grant has expired, the final outcome is `DENY`. Do not write "if no DENY rule is found, then ALLOW."
 
-Các engine có thể trả `NOT_APPLICABLE` hoặc `INDETERMINATE` cho từng rule; PEP chỉ được thực thi khi có quyết định cuối **`PERMIT` đáng tin** và những nghĩa vụ bắt buộc đã được thực hiện.
+Engines may return `NOT_APPLICABLE` or `INDETERMINATE` for individual rules; the PEP may only execute when there is a **trusted final `PERMIT` decision** and all mandatory obligations have been fulfilled.
 
-## 7. Kiến trúc kiểm tra object-level tại server
+## 7. Server-Side Object-Level Enforcement Architecture
 
 ~~~mermaid
 flowchart TD
-    A[Client gửi resource ID và action] --> B[Authentication xác định subject]
-    B --> C[PEP ánh xạ route thành action]
-    C --> D[Resolve resource thật theo tenant/parent]
-    D --> E[PIP tải membership owner shares status]
-    F[PAP quản lý policy/version] --> G[PDP đánh giá theo object]
+    A[Client sends resource ID and action] --> B[Authentication identifies subject]
+    B --> C[PEP maps route to action]
+    C --> D[Resolve real resource by tenant/parent]
+    D --> E[PIP loads membership owner shares status]
+    F[PAP manages policy/version] --> G[PDP evaluates per object]
     E --> G
     G --> H{Final decision PERMIT?}
-    H -- Không --> I[PEP chặn, không trả dữ liệu]
-    H -- Có --> J[PEP thực thi đúng action]
-    J --> K[DB/storage áp scope và kiểm điều kiện]
+    H -- No --> I[PEP blocks, returns no data]
+    H -- Yes --> J[PEP executes exact action]
+    J --> K[DB/storage applies scope and checks conditions]
     I --> L[Audit decision/outcome]
     K --> L
 ~~~
 
-| Thành phần | Cần làm gì cho object-level authorization? |
+| Component | What must it do for object-level authorization? |
 |---|---|
-| **PEP** | Chặn ở API/resolver/service/worker, không dựa vào UI |
-| **PIP** | Tải resource theo ID và tenant, các quan hệ owner/share/project từ DB tin cậy |
-| **PDP** | Tính quyền đối với chính object được yêu cầu và action cụ thể |
-| **PAP** | Quản trị policy, quyền share, policy version và quy trình thay đổi |
-| **Data layer** | Giới hạn truy vấn, lọc dữ liệu và bảo vệ điều kiện ghi |
-| **Audit** | Ghi subject, action, object, tenant, policy và kết quả thực thi |
+| **PEP** | Block at API/resolver/service/worker, never rely on UI |
+| **PIP** | Load resource by ID and tenant, and owner/share/project relations from trusted DB |
+| **PDP** | Compute permission for the exact requested object and specific action |
+| **PAP** | Govern policies, share permissions, policy versions, and change workflows |
+| **Data layer** | Scope queries, filter data, and guard write conditions |
+| **Audit** | Record subject, action, object, tenant, policy, and execution outcome |
 
-Object-level authorization có thể được cài bằng service tập trung hoặc phương thức miền như `canReadDocument` và `canUpdateDocument`. Điểm quyết định là **mọi đường đọc/ghi cùng loại phải thực hiện ràng buộc tương đương**, kể cả các endpoint hiếm dùng.
+Object-level authorization can be implemented via a centralized service or domain methods like `canReadDocument` and `canUpdateDocument`. The decisive point is that **every read/write path of the same kind must enforce equivalent constraints**, including rarely used endpoints.
 
-## 8. TypeScript: biểu diễn dữ kiện đáng tin và chính sách
+## 8. TypeScript: Representing Trusted Facts and Policy
 
-Ví dụ dưới dùng chính sách của mục 3. Role là thuộc **membership tại tenant**, không phải giá trị client gửi. `DirectGrant` chỉ có hiệu lực nếu khớp subject, action, resource và tenant.
+The example below uses the policy from Section 3. Role belongs to **membership within a tenant**, not a client-supplied value. `DirectGrant` is valid only if it matches subject, action, resource, and tenant.
 
 ~~~ts
 type Role = "viewer" | "editor" | "reviewer";
@@ -376,8 +376,8 @@ function decideDocumentAccess(
         isValidDirectReadGrant(subject, doc, grant, nowMs)
       );
 
-      // Các role trên đều có quyền đọc tài liệu trong phạm vi
-      // owner, team visibility hoặc share trực tiếp của ví dụ.
+      // These roles all have read access within the example's
+      // owner, team visibility, or direct share scope.
       return doc.ownerId === subject.id ||
         doc.visibility === "team" ||
         directlyShared
@@ -394,31 +394,31 @@ function decideDocumentAccess(
         : deny("UPDATE_NOT_GRANTED");
 
     case "document.delete":
-      // Policy ví dụ chưa cấp delete cho bất kỳ role nào.
+      // Sample policy does not grant delete to any role yet.
       return deny("DELETE_NOT_GRANTED");
 
     default:
-      // Dữ liệu runtime có thể có action ngoài type.
+      // Runtime data may contain actions outside the static type.
       return deny("UNKNOWN_ACTION");
   }
 }
 ~~~
 
-Những bảo vệ chính:
+Key protections:
 
-1. **Membership và tenant được kiểm tra trước mọi PERMIT.**
-2. Grant đọc chỉ áp dụng cho **đúng tài liệu** và **đúng action đọc**.
-3. Editor không được sửa tài liệu của người khác dù có quyền đọc.
-4. Tài liệu submitted/locked không được sửa theo policy mẫu.
-5. Delete không được suy từ update.
-6. Role ở tenant A không tự cấp quyền tenant B.
-7. Action mới không rơi vào nhánh mặc định cho phép.
+1. **Membership and tenant are checked before any PERMIT.**
+2. A read grant applies only to **the exact document** and **the exact read action**.
+3. An editor cannot edit another user's document even if they have read access.
+4. Submitted/locked documents cannot be modified under the sample policy.
+5. Delete is not inferred from update.
+6. A role in tenant A does not automatically grant permissions in tenant B.
+7. New actions do not fall into a default allow branch.
 
-**Giới hạn của mẫu:** Các giá trị `membership`, `doc` và `directGrants` phải được **lấy từ nguồn server tin cậy** và kiểm chứng schema. Chính hàm TypeScript không thể biết một object được client tự dựng có phải dữ liệu thẩm quyền hay không. Đối với sharing ngoài tenant, cần thêm policy và cơ chế rõ ràng; mẫu trên chỉ hỗ trợ thành viên của cùng tenant.
+**Limitations of the sample:** `membership`, `doc`, and `directGrants` must be **fetched from trusted server sources** and schema-validated. The TypeScript function itself cannot tell whether an object constructed by a client represents authoritative data. For cross-tenant sharing, explicit policies and mechanisms are required; the sample above only supports members of the same tenant.
 
-## 9. Thực thi PEP trong REST endpoint
+## 9. PEP Enforcement in a REST Endpoint
 
-Ví dụ GET tài liệu:
+Example GET document handler:
 
 ~~~ts
 async function getDocument(request: Request) {
@@ -435,7 +435,7 @@ async function getDocument(request: Request) {
   ]);
 
   if (!membership || !doc) {
-    // Không tiết lộ thông tin ngoài scope.
+    // Do not leak out-of-scope information.
     return http(404);
   }
 
@@ -457,33 +457,33 @@ async function getDocument(request: Request) {
 
   if (decision.effect !== "PERMIT") return http(404);
 
-  // Chỉ trả các field được phép, không serialize cả object DB.
+  // Return only allowed fields; do not serialize the entire DB object.
   return http(200, projectReadableDocument(doc));
 }
 ~~~
 
-Đây là **pseudocode kiến trúc**, không phụ thuộc framework cụ thể. `http`, `parse...`, repository và `projectReadableDocument` phải được triển khai thực tế.
+This is **architectural pseudocode**, independent of any specific framework. `http`, `parse...`, repositories, and `projectReadableDocument` must be implemented in production code.
 
-### Vì sao 404 có thể hữu ích?
+### Why 404 Can Be Useful
 
-Khi người dùng đoán ID tài liệu private của đồng nghiệp, trả `403` có thể tiết lộ rằng ID đó đang tồn tại. Một số API chọn trả `404` cho cả “không tồn tại” và “không thuộc phạm vi được xem”. Đây là **quyết định thiết kế thông báo lỗi**, không phải một quy tắc bắt buộc cho mọi API.
+When a user guesses a colleague's private document ID, returning `403` can reveal that the ID exists. Some APIs choose to return `404` for both "does not exist" and "not within viewable scope." This is an **error-disclosure design decision**, not a mandatory rule for all APIs.
 
-Điều quan trọng hơn mã HTTP là: **không trả dữ liệu, metadata, nội dung lỗi hoặc thời gian phản hồi chứa thông tin không được phép**. Audit nội bộ có thể ghi lý do chi tiết hơn theo quyền truy cập được kiểm soát.
+More important than the HTTP status code is: **do not return data, metadata, error messages, or response-timing signals containing unauthorized information**. Internal audit logs can record more detailed reasons under controlled access.
 
-### Đừng chỉ kiểm quyền ở frontend
+### Do Not Enforce Permissions Only on the Frontend
 
-Ẩn nút “Xem” hoặc loại bỏ link trong UI giúp trải nghiệm phù hợp, nhưng user vẫn có thể gửi request trực tiếp bằng HTTP client. Enforcement thuộc về backend và những worker/service xử lý dữ liệu.
+Hiding a "View" button or omitting a link in the UI improves UX, but users can still send direct requests via an HTTP client. Enforcement belongs to the backend and the workers/services that process data.
 
-## 10. SQL: giới hạn truy vấn đọc theo object và tenant
+## 10. SQL: Scoping Read Queries by Object and Tenant
 
-Một cách giảm rủi ro là **đưa các điều kiện phân quyền vào truy vấn lấy dữ liệu**. Điều này giúp tránh đọc hàng rồi vô tình serialize trước khi đánh giá quyền.
+One way to reduce risk is to **embed authorization predicates directly into data-retrieval queries**. This helps prevent fetching rows and accidentally serializing them before evaluating permissions.
 
-Giả sử policy cho phép đọc khi cùng tenant, membership còn hiệu lực và tài liệu là `team` hoặc owner hoặc có direct grant đọc:
+Suppose the policy permits reading when in the same tenant, membership is active, and the document is `team`, owned by the actor, or has a direct read grant:
 
 ~~~sql
 -- $1: document ID
--- $2: tenant ID đã parse
--- $3: actor ID từ phiên xác thực
+-- $2: parsed tenant ID
+-- $3: actor ID from authenticated session
 SELECT d.id, d.tenant_id, d.owner_id,
        d.visibility, d.status, d.locked, d.title, d.content
 FROM documents AS d
@@ -514,37 +514,37 @@ WHERE d.id = $1
   );
 ~~~
 
-Câu SQL minh họa **đúng ranh giới cho policy ví dụ**. Nếu hệ thống có thêm quy tắc phân loại tài liệu, project membership hoặc field-level permission, phải bổ sung các điều kiện tương ứng; một query đơn giản không đại diện cho mọi chính sách.
+This SQL illustrates **the exact boundary for the sample policy**. If the system has additional rules for document classification, project membership, or field-level permissions, the corresponding conditions must be added; a simple query does not represent every policy.
 
-Điểm đáng nhớ:
+Key points to remember:
 
-- `WHERE d.id = $1 AND d.tenant_id = $2` chọn đúng đối tượng và tenant.
-- `EXISTS membership` bảo vệ truy cập của user đã bị thu hồi khỏi tenant.
-- Điều kiện owner/team/share áp dụng trực tiếp vào dữ liệu.
-- `g.action` ràng buộc share grant với hành động đọc cụ thể.
-- Dùng **tham số SQL** thay vì nối chuỗi đầu vào.
+- `WHERE d.id = $1 AND d.tenant_id = $2` selects the exact object and tenant.
+- `EXISTS membership` protects against access by users whose tenant membership has been revoked.
+- Owner/team/share conditions apply directly at the data level.
+- `g.action` binds the share grant to a specific read action.
+- Use **parameterized SQL** rather than string concatenation of inputs.
 
-**Không cần bắt buộc mọi hệ thống nhúng tất cả policy vào SQL.** PDP có thể là service riêng, nhưng phần lấy dữ liệu phải được thiết kế để không có đường bypass và không để kết quả truy vấn rộng bị xuất ra trước khi kiểm quyền.
+**It is not mandatory for every system to embed all policies in SQL.** The PDP may be a separate service, but the data-retrieval layer must be designed so there is no bypass path and broad query results are never emitted before authorization checks.
 
-## 11. Ghi dữ liệu: object-level authorization và TOCTOU
+## 11. Writing Data: Object-Level Authorization and TOCTOU
 
-Một lỗi khác xảy ra khi kiểm quyền và thực thi tách nhau quá xa:
+Another bug occurs when authorization check and execution are separated too far in time:
 
 ~~~text
-T0: PDP cho u17 sửa doc-42 vì owner, draft, chưa khóa.
-T1: Quy trình duyệt chuyển doc-42 sang submitted/locked.
-T2: API vẫn UPDATE doc-42 chỉ theo id.
+T0: PDP allows u17 to edit doc-42 because owner, draft, unlocked.
+T1: Approval workflow transitions doc-42 to submitted/locked.
+T2: API still runs UPDATE on doc-42 by id alone.
 ~~~
 
-Đây là **TOCTOU (time of check to time of use)**. Một quyết định ở T0 không bảo đảm trạng thái vẫn hợp lệ tại T2.
+This is **TOCTOU (time of check to time of use)**. A decision at T0 does not guarantee the state is still valid at T2.
 
-### Guarded UPDATE cho action updateContent
+### Guarded UPDATE for `updateContent`
 
 ~~~sql
--- $1: content hợp lệ
+-- $1: validated content
 -- $2: document ID
 -- $3: tenant ID
--- $4: actor ID đã xác thực
+-- $4: authenticated actor ID
 UPDATE documents AS d
 SET content = $1
 WHERE d.id = $2
@@ -565,41 +565,41 @@ WHERE d.id = $2
 RETURNING d.id;
 ~~~
 
-Nếu `RETURNING` không trả hàng, server **không được ghi nhận rằng thao tác sửa đã thành công**. Có thể trả `409` khi điều kiện trạng thái thay đổi, `403` khi biết thiếu quyền hoặc một mã phù hợp hợp đồng API; tránh lộ đối tượng của tenant khác trong thông báo.
+If `RETURNING` yields no rows, the server **must not report that the update succeeded**. It may return `409` when state conditions changed, `403` when lack of permission is known, or another status code matching the API contract; avoid leaking objects from another tenant in messages.
 
-Mẫu này bảo vệ cả điều kiện **tenant, owner, status, lock và role** tại lúc cập nhật. Nếu yêu cầu thu hồi quyền phải có hiệu lực tức thì trong các giao dịch đồng thời, cần thiết kế isolation, locking hoặc cơ chế đồng bộ thích hợp; một query điều kiện không tự giải quyết mọi tình huống concurrency.
+This pattern guards **tenant, owner, status, lock, and role** at update time. If permission revocation must take immediate effect across concurrent transactions, appropriate isolation, locking, or synchronization mechanisms must be designed; a single conditional query does not solve every concurrency scenario on its own.
 
-### Đổi owner và mass assignment
+### Owner Modification and Mass Assignment
 
-Nếu API cho editor sửa content nhưng dùng:
+If an API lets editors update content but uses:
 
 ~~~ts
-// SAI: cập nhật tất cả field client gửi.
+// WRONG: updates every field sent by the client.
 await documents.update(documentId, request.body);
 ~~~
 
-người gọi có thể gửi `ownerId`, `tenantId` hoặc `status` và vượt phạm vi action. Đối với `document.updateContent`, server phải **chỉ cho thay đổi content**. Đổi owner hoặc trạng thái phê duyệt là action khác, cần policy riêng.
+the caller can send `ownerId`, `tenantId`, or `status` and exceed the action's scope. For `document.updateContent`, the server must **only allow changing content**. Changing the owner or approval status is a distinct action requiring its own policy.
 
-## 12. Danh sách, tìm kiếm và phân trang cũng là object-level
+## 12. List, Search, and Pagination Are Also Object-Level
 
-Một lỗi phổ biến là chỉ bảo vệ endpoint chi tiết:
+A common mistake is protecting only the detail endpoint:
 
 ~~~text
-GET /documents/:id -> có kiểm quyền
-GET /documents     -> trả mọi tài liệu trong tenant
+GET /documents/:id -> has permission check
+GET /documents     -> returns every document in the tenant
 ~~~
 
-Endpoint list/search có thể làm lộ:
+A list/search endpoint can leak:
 
-- ID của tài liệu private.
-- Tên tài liệu, tác giả, trạng thái.
-- Snippet từ nội dung tìm kiếm.
-- Count/facet phân loại thông tin.
-- Dữ liệu của tenant khác nếu bộ lọc scope sai.
+- IDs of private documents.
+- Document titles, authors, statuses.
+- Snippets from search content.
+- Counts/facets that classify information.
+- Data from another tenant if scope filters are wrong.
 
-**Lọc theo quyền phải xảy ra trước khi áp `LIMIT/OFFSET` hoặc phân trang.** Nếu query lấy 50 hàng đầu rồi bỏ 45 hàng không được phép, trang kết quả có thể ít mục, sai tổng và tạo đường lộ metadata.
+**Authorization filtering must occur before applying `LIMIT/OFFSET` or pagination.** If a query fetches the first 50 rows and then discards 45 unauthorized rows, the result page can return too few items, wrong totals, and metadata leakage paths.
 
-Ví dụ truy vấn danh sách theo chính sách của mục 3:
+Example list query following the policy in Section 3:
 
 ~~~sql
 -- $1: tenantId, $2: actorId, $3: pageSize, $4: cursor
@@ -632,13 +632,13 @@ ORDER BY d.id
 LIMIT $3;
 ~~~
 
-Truy vấn trên minh họa **một cursor theo thứ tự ID**; hệ thống thật phải bảo đảm cursor, sort order và tình trạng bản ghi thay đổi được xử lý đúng. Nếu cần phân biệt quyền list metadata với quyền đọc content, dùng policy riêng cho list/summary thay vì áp đồng nhất theo ví dụ này.
+The query above illustrates **an ID-ordered cursor**; real systems must ensure cursor stability, sort order, and concurrent record changes are handled properly. If listing metadata requires a different policy from reading content, use a dedicated list/summary policy rather than uniformly applying this example.
 
-**Count và search facet** phải được tính trên tập đối tượng người gọi có quyền thấy, hoặc qua cơ chế thống kê được cấp riêng. Không thể chỉ lọc `items` mà vẫn trả `totalCount` của toàn bộ kho bí mật nếu count cũng là thông tin cần bảo vệ.
+**Counts and search facets** must be computed over the set of objects the caller is authorized to see, or via a separately authorized statistics mechanism. You cannot filter `items` while still returning a `totalCount` over the entire confidential repository if the count itself is protected information.
 
-## 13. Batch, export và thao tác trên nhiều object
+## 13. Batch, Export, and Multi-Object Operations
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -647,43 +647,43 @@ Ví dụ:
 }
 ~~~
 
-Dù user được đọc `doc-42`, không thể suy ra họ được export `doc-43` hoặc `doc-46`. Có hai mô hình nghiệp vụ:
+Even if the user can read `doc-42`, you cannot infer they are allowed to export `doc-43` or `doc-46`. There are two business models:
 
-| Mô hình | Ý nghĩa | Điều cần bảo đảm |
+| Model | Meaning | What must be guaranteed |
 |---|---|---|
-| **All-or-nothing** | Nếu một đối tượng trái quyền, chặn cả batch | Không đọc/xuất đối tượng trái quyền; không rò danh tính đối tượng bị chặn |
-| **Filtered result** | Chỉ xuất đối tượng được phép | Lọc object/field đúng policy; định nghĩa count và báo cáo lỗi an toàn |
+| **All-or-nothing** | If one object is unauthorized, block the entire batch | Do not read/export unauthorized objects; do not leak identities of blocked objects |
+| **Filtered result** | Export only authorized objects | Filter objects/fields per policy; define counts and error reporting safely |
 
-Action `document.export` có thể còn cần **quyền export riêng** ngoài quyền đọc. Quyền tải một file cá nhân không đồng nghĩa quyền xuất cả tenant.
+The `document.export` action may also require a **separate export permission** beyond read access. Permission to download a personal file does not mean permission to export an entire tenant.
 
-### Hành vi sai
+### Incorrect Behavior
 
 ~~~ts
-// SAI: chỉ kiểm tra quyền trên phần tử đầu.
+// WRONG: checks permission only on the first element.
 const first = await documents.findById(ids[0]);
 if (await canRead(actor, first)) {
   return exportAll(ids);
 }
 ~~~
 
-### Hành vi đúng về nguyên tắc
+### Principled Behavior
 
 ~~~text
-1. Xác định action export riêng.
-2. Xác thực chủ thể và tenant.
-3. Resolve tất cả resource từ nguồn tin cậy.
-4. Kiểm quyền cho từng resource/field trong scope.
-5. Áp chiến lược all-or-nothing hoặc filtered đã định nghĩa.
-6. Chỉ tạo file từ dữ liệu được phép.
-7. Bảo vệ đường tải file kết quả và thời hạn của grant.
-8. Audit actor, phạm vi, kết quả, policy version.
+1. Identify the dedicated export action.
+2. Authenticate the subject and tenant.
+3. Resolve all resources from trusted sources.
+4. Check permissions for every resource/field in scope.
+5. Apply the defined all-or-nothing or filtered strategy.
+6. Generate the file solely from authorized data.
+7. Protect the download path of the resulting file and grant expiration.
+8. Audit actor, scope, outcome, and policy version.
 ~~~
 
-Khi batch gồm nhiều tenant, không được áp một membership tenant A cho tất cả ID; phải chặn hoặc đánh giá từng tenant theo hợp đồng được phép.
+When a batch spans multiple tenants, do not apply a tenant A membership to all IDs; block or evaluate per tenant according to the permitted contract.
 
-## 14. Resource lồng nhau: attachment, comment, project và parent
+## 14. Nested Resources: Attachment, Comment, Project, and Parent
 
-Một đối tượng có thể là con của một tài nguyên khác:
+An object can be a child of another resource:
 
 ~~~text
 tenant t1
@@ -693,9 +693,9 @@ tenant t1
       comment comment-22
 ~~~
 
-Quyền đọc `doc-42` có thể được sử dụng như một trong các điều kiện tải `file-9`, nhưng **phải kiểm xác thực quan hệ cha–con**. Một file `file-10` của `doc-43` không được tải qua đường dẫn ghi `doc-42`.
+Permission to read `doc-42` can be used as one condition for downloading `file-9`, but **the parent–child relationship must be verified**. A file `file-10` belonging to `doc-43` must not be downloadable via a path specifying `doc-42`.
 
-Ví dụ truy vấn bảo vệ quan hệ:
+Example query protecting the relationship:
 
 ~~~sql
 -- $1: attachmentId, $2: documentId, $3: tenantId
@@ -710,11 +710,11 @@ WHERE a.id = $1
   AND d.tenant_id = $3;
 ~~~
 
-Đây chỉ là bước **resolve đúng quan hệ**. Sau đó vẫn cần policy download với subject và resource, trước khi lấy file trong storage hoặc phát hành signed URL.
+This is only the **relationship-resolution** step. A download policy evaluation with subject and resource is still required before fetching the file from storage or issuing a signed URL.
 
-### Object-level trên GraphQL
+### Object-Level in GraphQL
 
-Một GraphQL query có thể trả:
+A GraphQL query might return:
 
 ~~~graphql
 query {
@@ -728,71 +728,71 @@ query {
 }
 ~~~
 
-Không phải vì user được `project.read` mà mặc nhiên đọc được mọi document và attachment lồng bên trong. Resolver/service phải bảo đảm policy trên từng loại và đối tượng, hoặc lọc truy vấn bằng điều kiện tương đương. **DataLoader cache** cũng cần khóa theo chủ thể, tenant và phạm vi thích hợp để tránh trả dữ liệu của request khác.
+Having `project.read` does not automatically grant access to read every nested document and attachment inside it. Resolvers/services must enforce policy on each type and object, or filter queries with equivalent predicates. **DataLoader caches** must also be keyed by subject, tenant, and appropriate scope to prevent serving data from another request.
 
-## 15. Download, object storage và signed URL
+## 15. Download, Object Storage, and Signed URLs
 
-Một API có thể kiểm quyền đúng rồi trả URL tải trực tiếp từ object storage:
+An API might check permissions properly and then return a direct download URL from object storage:
 
 ~~~text
 GET /documents/doc-42/download
-  -> server kiểm quyền
-  -> trả signed URL
-  -> client tải qua storage
+  -> server checks permissions
+  -> returns signed URL
+  -> client downloads from storage
 ~~~
 
-Signed URL là một **bearer capability**: người nắm URL có thể tải nội dung theo điều kiện chữ ký mà storage hỗ trợ, đôi khi không cần biết danh tính người dùng đã được server kiểm quyền lúc cấp URL.
+A signed URL is a **bearer capability**: whoever holds the URL can download the content under the signature's storage constraints, sometimes without knowing the user identity the server authorized when issuing the URL.
 
-Cần thiết kế:
+Design requirements:
 
-- **TTL ngắn** phù hợp độ nhạy.
-- URL chỉ dùng cho **đúng object/key và method**.
-- Không để người dùng tự quyết định storage key của tài liệu khác.
-- Quản lý truy cập log/cached URL; tránh phát tán URL vào log công khai.
-- Bảo đảm hành động cấp URL có kiểm tra subject, action và đúng object/tenant.
-- Xem xét cơ chế thu hồi hoặc proxy download nếu yêu cầu cắt quyền trước hạn ký.
-- Không nhầm quyền `document.readSummary` với quyền `attachment.download`.
+- **Short TTL** matched to sensitivity.
+- URL scoped to **the exact object/key and method**.
+- Never let users choose the storage key of another document.
+- Manage access to logged/cached URLs; avoid leaking URLs into public logs.
+- Ensure the URL-issuing action checks subject, action, and exact object/tenant.
+- Consider revocation mechanisms or proxied downloads if access must be cut off before signature expiry.
+- Do not confuse `document.readSummary` permission with `attachment.download` permission.
 
-Với bucket public hoặc file không có kiểm soát phù hợp, việc API trả `403` **không giúp gì** nếu người dùng vẫn truy cập trực tiếp object storage. Phải bảo vệ tại chính điểm phân phối dữ liệu.
+With public buckets or improperly controlled files, having the API return `403` **does not help** if users can still access object storage directly. Protection must be enforced at the data distribution point itself.
 
-## 16. Async job, webhook và service account: quyền đối tượng vẫn bắt buộc
+## 16. Async Jobs, Webhooks, and Service Accounts: Object Permissions Still Apply
 
-Không phải mọi hành động diễn ra trong một request ngắn:
+Not every action happens within a short synchronous request:
 
 ~~~text
-09:00  u17 tạo job export doc-42.
-09:05  Quyền share doc-42 của u17 bị thu hồi.
-09:10  Worker xử lý job và tạo file.
+09:00  u17 creates a job to export doc-42.
+09:05  u17's share permission on doc-42 is revoked.
+09:10  Worker processes the job and generates the file.
 ~~~
 
-Nếu worker dùng một service account có quyền rộng mà không đánh giá lại thẩm quyền của người đặt job, hệ thống có thể xuất dữ liệu trái quyền tại thời điểm thực thi.
+If the worker uses a broadly privileged service account without re-evaluating the job creator's authority, the system can export unauthorized data at execution time.
 
-Cần định nghĩa:
+Requirements to define:
 
-1. Actor gốc là ai; service nào thực thi?
-2. Action đặt job và action thực thi job có cùng yêu cầu quyền không?
-3. Tenant, resource IDs, fields và policy version được lưu/đối chiếu thế nào?
-4. Quyền bị thu hồi trước khi chạy sẽ làm job bị chặn, hủy hay xử lý theo quy trình ngoại lệ được phê duyệt?
-5. File đầu ra có access policy và thời hạn riêng không?
-6. Retry/idempotency có tạo kết quả ngoài phạm vi không?
+1. Who is the original actor; which service is executing?
+2. Do job-creation and job-execution actions have the same permission requirements?
+3. How are tenant, resource IDs, fields, and policy version stored/verified?
+4. If permissions are revoked before execution, should the job be blocked, canceled, or handled via an approved exception process?
+5. Do output files have their own access policy and expiration?
+6. Can retries/idempotency produce out-of-scope results?
 
-Một service account có `document.readForIndex` không tự có `document.exportBulk`. Khi một service hành động thay người dùng, cần kiểm tra cả **quyền dịch vụ** và **ủy quyền của actor gốc** theo mô hình thực tế, tránh **confused deputy**.
+A service account with `document.readForIndex` does not automatically have `document.exportBulk`. When a service acts on behalf of a user, both **service permissions** and **original actor delegation/authority** must be checked according to the actual model to avoid **confused deputy** attacks.
 
-Webhook hoặc event consumer cũng phải xác minh nguồn sự kiện, subject/service authority, tenant và resource trước khi thay đổi trạng thái. “Đây là sự kiện nội bộ” không tự chứng minh quyền trên mọi object.
+Webhooks or event consumers must also verify event origin, subject/service authority, tenant, and resource before changing state. "This is an internal event" does not automatically prove authorization on every object.
 
-## 17. Cache quyết định phải ràng buộc đúng đối tượng
+## 17. Decision Caches Must Bind to the Exact Object
 
-Cache `ALLOW` có thể gây BOLA nếu khóa quá rộng:
+An `ALLOW` cache can cause BOLA if its key is too broad:
 
 ~~~text
-Sai:
+Wrong:
   cacheKey = actorId + ":document.readContent"
 
-Hậu quả:
-  ALLOW đọc doc-42 được tái dùng cho doc-43.
+Consequence:
+  ALLOW to read doc-42 is reused for doc-43.
 ~~~
 
-Một cache key đúng phải phản ánh **mọi chiều ảnh hưởng tới quyết định**:
+A proper cache key must reflect **every dimension affecting the decision**:
 
 ~~~text
 subject
@@ -804,23 +804,23 @@ policyVersion
 relevantContext / role / grant version
 ~~~
 
-Nhưng **chỉ thêm resourceId không giải quyết hết lỗi cache**. Khi owner, visibility, membership, share grant hoặc policy thay đổi, quyết định cũ có thể trở nên sai.
+However, **adding `resourceId` alone does not fix all caching bugs**. When owner, visibility, membership, share grant, or policy changes, a stale decision can become wrong.
 
-Giải pháp tùy yêu cầu:
+Solutions depending on requirements:
 
-- TTL ngắn hoặc không cache quyết định nhạy cảm.
-- Invalidate theo sự kiện thay đổi owner/share/membership/policy.
-- Gắn version/revision của resource và grant.
-- Với thao tác ghi, kiểm điều kiện tại DB/transaction.
-- Không chia cache cá nhân giữa các request chỉ vì cùng URL.
+- Short TTL or no caching for sensitive decisions.
+- Event-driven invalidation on owner/share/membership/policy changes.
+- Attach resource and grant versions/revisions.
+- For writes, verify conditions inside the DB/transaction.
+- Do not share per-user caches across requests solely because of the same URL.
 
-Không dùng `ALLOW` cho action read để cấp action update. Không dùng `ALLOW` của tenant A tại tenant B.
+Never use an `ALLOW` for a read action to authorize an update action. Never use an `ALLOW` from tenant A in tenant B.
 
-## 18. Row-Level Security (RLS) là lớp phòng vệ bổ sung
+## 18. Row-Level Security (RLS) as Defense in Depth
 
-Một số database, chẳng hạn PostgreSQL, hỗ trợ **Row-Level Security (RLS)** để hạn chế hàng dữ liệu mà vai trò kết nối có thể đọc/sửa. RLS có thể giảm nguy cơ một truy vấn ứng dụng quên `WHERE tenant_id=...`.
+Some databases, such as PostgreSQL, support **Row-Level Security (RLS)** to restrict which rows a connection role can read/modify. RLS can reduce the risk of an application query forgetting `WHERE tenant_id=...`.
 
-Ví dụ khái niệm cho việc chỉ xem các tài liệu do mình sở hữu trong tenant:
+Conceptual example for reading only self-owned documents in a tenant:
 
 ~~~sql
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
@@ -834,15 +834,15 @@ USING (
 );
 ~~~
 
-**Đây là ví dụ đơn giản, không phải policy RLS hoàn chỉnh cho chức năng team sharing.** Trong ứng dụng thực tế phải thiết kế role kết nối, bypass policies, quyền owner table, trạng thái `FORCE ROW LEVEL SECURITY` khi cần, cách cấp context và quản lý pool connection cho đúng.
+**This is a simplified example, not a complete RLS policy for team sharing.** Real applications must properly design connection roles, bypass policies, table owner privileges, `FORCE ROW LEVEL SECURITY` where needed, context provisioning, and connection pool management.
 
-Nếu dùng session setting `app.user_id`/`app.tenant_id`, các giá trị này phải được set từ **danh tính server đã xác thực** trong phạm vi transaction/kết nối tin cậy, không từ body client. Không để session context của user trước rò sang request sau qua connection pool.
+If using session settings like `app.user_id`/`app.tenant_id`, these values must be set from **server-authenticated identities** within a trusted transaction/connection scope, never from the client body. Never let a previous user's session context leak into the next request via a connection pool.
 
-RLS là **defense in depth**, không thay thế toàn bộ application authorization: vẫn cần kiểm action nghiệp vụ, trạng thái, SoD, nghĩa vụ masking, file/object storage và những hệ thống nằm ngoài database.
+RLS is **defense in depth**, not a replacement for full application authorization: business actions, states, SoD, masking obligations, file/object storage, and systems outside the database still require checks.
 
-## 19. Kiểm toán quyết định và quyền riêng tư
+## 19. Decision Auditing and Privacy
 
-Audit object-level nên có đủ dữ liệu để điều tra:
+Object-level audits should capture enough data for investigation:
 
 ~~~json
 {
@@ -862,74 +862,74 @@ Audit object-level nên có đủ dữ liệu để điều tra:
 }
 ~~~
 
-Audit nên trả lời:
+Audits should answer:
 
-- Ai đã yêu cầu thao tác gì?
-- Đối tượng và tenant nào được xét?
-- Policy và dữ kiện owner/share/role nào đã dẫn đến quyết định?
-- PEP đã thực sự chặn hay DB/storage vẫn có thay đổi?
-- Có dấu hiệu dò nhiều ID hoặc thay tenant liên tục không?
-- Khi share/role bị thu hồi, những quyền đã lưu cache có còn hiệu lực sai không?
+- Who requested what operation?
+- Which object and tenant were evaluated?
+- Which policy and owner/share/role facts led to the decision?
+- Did the PEP actually block it, or did the DB/storage still change?
+- Are there signs of enumerating multiple IDs or repeatedly switching tenants?
+- When a share/role was revoked, did cached permissions improperly remain valid?
 
-**Decision** khác **enforcement result**. PDP có thể trả `PERMIT` nhưng lệnh update có điều kiện chỉ cập nhật 0 hàng vì tài liệu vừa bị khóa. Khi đó outcome phải phản ánh `CONFLICT`/`NOT_APPLIED` thay vì ghi “đã sửa thành công”.
+**Decision** differs from **enforcement result**. The PDP may return `PERMIT`, yet a conditional update statement affects 0 rows because the document was just locked. In that case, the outcome must reflect `CONFLICT`/`NOT_APPLIED` rather than logging "updated successfully."
 
-Không log access token, mật khẩu, nội dung tài liệu private hoặc toàn bộ dữ liệu nhạy cảm. Audit log cũng phải có phân quyền, thời hạn lưu, khả năng đối soát và bảo vệ chống sửa/xóa trái phép theo yêu cầu.
+Do not log access tokens, passwords, private document contents, or full sensitive payloads. Audit logs must also have access controls, retention periods, reconcilability, and protection against unauthorized modification/deletion as required.
 
-## 20. Các sai lầm object-level thường gặp
+## 20. Common Object-Level Mistakes
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Chỉ kiểm `authenticated=true` | User nào cũng xem dữ liệu mọi user | Kiểm action + object |
-| Chỉ kiểm role `editor` | Editor sửa tài liệu người khác | Kiểm owner/share/project/status |
-| Chỉ kiểm resource ID tồn tại | Có ID là tải được | Kiểm quyền trên chính ID |
-| Đổi ID thành UUID | Khó đoán hơn nhưng BOLA vẫn tồn tại | Kiểm policy bất kể định dạng ID |
-| Tin `ownerId` từ request | User giả danh owner | Load owner từ DB |
-| Tin tenant từ URL mà không đối chiếu resource | Cross-tenant access | Resolve tenant thật và kiểm membership |
-| Kiểm quyền cha nhưng bỏ quan hệ con | Tải attachment tài liệu khác | Verify parent–child mapping |
-| UI ẩn nút nhưng API không kiểm | Bypass trực tiếp bằng HTTP client | PEP ở server |
-| `read` được dùng cho `exportBulk` | Lộ dữ liệu hàng loạt | Action export riêng và kiểm scope |
-| List/search không lọc object | Lộ metadata/count/snippet | Lọc trước pagination và aggregate |
-| Batch kiểm mục đầu tiên | Các ID sau vượt quyền | Kiểm từng resource hoặc truy vấn lọc tương đương |
-| Ghi sau khi trạng thái đổi | TOCTOU | Guarded write, transaction |
-| Cache chỉ khóa theo user/role | Tái sử dụng ALLOW của object khác | Scope cache theo object/action/tenant |
-| Job chạy bằng service account quá mạnh | Vượt quyền actor gốc | Delegation scope và recheck khi thực thi |
-| Tải file qua storage public | Bypass API | Bảo vệ storage/signed URL |
-| Default allow khi thiếu grant/PIP | Fail-open | Deny by default |
-| Admin tenant được coi như global admin | Tenant A xem tenant B | Role gắn scope tenant |
-| Chỉ test happy path | Không phát hiện BOLA | Test đổi ID, tenant, owner, action |
+| Checking only `authenticated=true` | Any user can view any user's data | Check action + object |
+| Checking only role `editor` | Editors edit other users' documents | Check owner/share/project/status |
+| Checking only that resource ID exists | Knowing the ID grants access | Check permissions on that exact ID |
+| Switching IDs to UUIDs | Harder to guess, but BOLA remains | Enforce policy regardless of ID format |
+| Trusting `ownerId` from request | User impersonates owner | Load owner from DB |
+| Trusting tenant from URL without matching resource | Cross-tenant access | Resolve real tenant and verify membership |
+| Checking parent permission but skipping child relation | Downloading another document's attachment | Verify parent–child mapping |
+| UI hides buttons while API lacks checks | Direct bypass via HTTP client | Server-side PEP |
+| Using `read` to allow `exportBulk` | Mass data leakage | Separate export action and scope check |
+| List/search lacks object filtering | Leaks metadata/counts/snippets | Filter before pagination and aggregation |
+| Batch checks only the first item | Subsequent IDs bypass authorization | Check each resource or use equivalent filtered query |
+| Writing after state changes | TOCTOU | Guarded write, transaction |
+| Cache keyed only by user/role | Reuses ALLOW from another object | Scope cache by object/action/tenant |
+| Job runs under overly broad service account | Exceeds original actor's authority | Delegation scope and execution-time recheck |
+| Serving files via public storage | Bypasses API | Protect storage/signed URLs |
+| Default allow when grant/PIP missing | Fail-open | Deny by default |
+| Treating tenant admin as global admin | Tenant A reads tenant B | Scope roles to tenant |
+| Testing only happy paths | Misses BOLA | Test tampering with ID, tenant, owner, action |
 
-## 21. Ma trận kiểm thử BOLA/IDOR từ unit đến API
+## 21. BOLA/IDOR Test Matrix from Unit to API
 
-Để kiểm thử, dùng dữ liệu mục 3 cùng ít nhất **hai tenant và nhiều đối tượng cùng loại**. Test quan trọng nhất là **giữ nguyên subject/action và chỉ đổi ID hoặc tenant**.
+For testing, use the Section 3 dataset with at least **two tenants and multiple objects of the same type**. The most important test is **keeping subject/action fixed and changing only the ID or tenant**.
 
-| Test | Kết quả mong đợi |
+| Test | Expected result |
 |---|---|
-| `u17` đọc `doc-42` của mình | `PERMIT` |
-| `u17` đọc `doc-43` được share trực tiếp | `PERMIT` |
-| Thu hồi share `doc-43` rồi `u17` đọc lại | `DENY` |
-| `u17` sửa `doc-43` dù có share đọc | `DENY` |
-| `u18` đọc private `doc-42` không share | `DENY` |
-| `u17` đọc team `doc-44` t1 | `PERMIT` |
-| `u17` sửa team `doc-44` không phải owner | `DENY` |
-| `u17` sửa `doc-42` draft, unlocked | `PERMIT` |
-| `u17` sửa `doc-45` locked | `DENY` |
-| `u17` xóa `doc-42` | `DENY` vì action delete chưa cấp |
-| `u17` truy cập `doc-46` qua route tenant t1 | `DENY`/không thấy resource |
-| `u17` đọc team `doc-46` với viewer membership t2 | `PERMIT` theo policy |
-| User bị đình chỉ nhưng có share grant cũ | `DENY` |
-| Membership tenant bị thu hồi | `DENY` |
-| Client gửi `ownerId=u17` trong body | Không tăng quyền |
-| Client thay `documentId` trong body/route | Phải kiểm đúng object thực |
-| Attachment ID thuộc document khác | Không download |
-| List/search chứa private của người khác | Không trả metadata trái quyền |
-| Batch gồm tài liệu ngoài scope | Không rò object trong batch |
-| Role grant của service hết hạn trước job chạy | Job không sử dụng quyền cũ ngoài policy |
-| Cache ALLOW của `doc-42` dùng cho `doc-43` | Bị ngăn |
-| Policy/PIP lỗi và không có PERMIT | Không thực thi |
-| DB chuyển status thành locked giữa check và update | Không ghi trái phép |
-| GraphQL resolver hoặc endpoint legacy truy cập cùng object | Cùng quy tắc được thực thi |
+| `u17` reads own `doc-42` | `PERMIT` |
+| `u17` reads directly shared `doc-43` | `PERMIT` |
+| Revoke `doc-43` share, then `u17` reads again | `DENY` |
+| `u17` updates `doc-43` despite read share | `DENY` |
+| `u18` reads private `doc-42` without share | `DENY` |
+| `u17` reads team `doc-44` in t1 | `PERMIT` |
+| `u17` updates team `doc-44` as non-owner | `DENY` |
+| `u17` updates draft, unlocked `doc-42` | `PERMIT` |
+| `u17` updates locked `doc-45` | `DENY` |
+| `u17` deletes `doc-42` | `DENY` because delete action is not granted |
+| `u17` accesses `doc-46` via tenant t1 route | `DENY`/resource not found |
+| `u17` reads team `doc-46` with t2 viewer membership | `PERMIT` per policy |
+| Suspended user holds an old share grant | `DENY` |
+| Tenant membership is revoked | `DENY` |
+| Client sends `ownerId=u17` in body | No privilege escalation |
+| Client alters `documentId` in body/route | Must check the true resolved object |
+| Attachment ID belongs to another document | Download denied |
+| List/search includes others' private docs | No unauthorized metadata returned |
+| Batch includes out-of-scope documents | No out-of-scope object leaked in batch |
+| Service role grant expires before job runs | Job does not use stale out-of-policy privileges |
+| Cached ALLOW for `doc-42` used for `doc-43` | Blocked |
+| Policy/PIP failure with no PERMIT | Not executed |
+| DB changes status to locked between check and update | No unauthorized write |
+| GraphQL resolver or legacy endpoint accesses same object | Equivalent rules enforced |
 
-### Unit test chính sách
+### Policy Unit Tests
 
 ~~~ts
 const subject: Subject = { id: "u17", suspended: false };
@@ -962,28 +962,28 @@ expect(decideDocumentAccess(
 ).effect).toBe("DENY");
 ~~~
 
-Đây là kiểm thử **PDP**, chưa chứng minh API đã truyền dữ liệu đúng. Integration test phải gọi endpoint thật, đổi ID/tenant, kiểm response và DB, đồng thời kiểm tra rằng PEP không bỏ qua quyết định.
+This tests the **PDP**; it does not prove the API passes trusted data properly. Integration tests must hit real endpoints, tamper with IDs/tenants, verify responses and DB state, and confirm the PEP never bypasses the decision.
 
-### Kiểm thử thay đổi trong database
+### Verifying Database Changes in Tests
 
-Với request update bị DENY, kiểm tra:
+For a DENIED update request, check:
 
 ~~~text
-HTTP response: 403 hoặc 404 theo hợp đồng
+HTTP response: 403 or 404 per contract
 DB affectedRows: 0
-Document content: không đổi
-Không có event "document.updated" đã commit
-Audit: có decision và enforcement outcome thích hợp
+Document content: unchanged
+No committed "document.updated" event
+Audit: appropriate decision and enforcement outcome recorded
 ~~~
 
-Nếu API trả `403` nhưng database đã sửa trước khi quyết định, đó vẫn là lỗi nghiêm trọng.
+If the API returns `403` after the database was already modified before the decision, that is still a severe bug.
 
-## 22. Bài tập tình huống: xác định và sửa lỗ hổng
+## 22. Case Study: Identifying and Fixing the Vulnerability
 
-Một API hiện có:
+An existing API has:
 
 ~~~ts
-// MẪU KHÔNG AN TOÀN
+// INSECURE PATTERN
 async function updateAnyDocument(request: Request) {
   if (!request.authenticatedUser) return http(401);
   if (!request.authenticatedUser.permissions.includes(
@@ -995,72 +995,72 @@ async function updateAnyDocument(request: Request) {
 }
 ~~~
 
-Hãy trả lời:
+Answer the following:
 
-1. Đoạn mã đã kiểm **function-level** hay **object-level**?
-2. User có `document.updateContent` có thể sửa tài liệu của người khác bằng cách nào?
-3. Nếu document ID là UUID khó đoán, lỗi đã được chữa chưa?
-4. Cần tải những dữ kiện nào từ server để đánh giá quyền sửa?
-5. Vì sao phải kiểm `tenantId` thật của tài liệu?
-6. Nếu user được share quyền đọc tài liệu, điều đó có đủ để sửa?
-7. Nếu tài liệu đang ở `status=submitted` hoặc `locked=true`, chính sách có thể quyết định gì?
-8. `request.body` có thể chứa những field nguy hiểm nào?
-9. Vì sao phải bảo vệ điều kiện trong SQL lúc cập nhật?
-10. Nếu endpoint mới đã bảo vệ nhưng một GraphQL mutation cũ vẫn gọi `documents.update(id, body)`, hệ thống đã an toàn chưa?
-11. Nếu user có quyền xem ba tài liệu và export job nhận 100 ID, phải kiểm gì?
-12. Vì sao audit chỉ ghi “request denied” chưa đủ cho điều tra?
+1. Does this snippet check **function-level** or **object-level** authorization?
+2. How can a user with `document.updateContent` modify someone else's document?
+3. If the document ID is a hard-to-guess UUID, is the bug fixed?
+4. What facts must be loaded from the server to evaluate edit permission?
+5. Why must the document's real `tenantId` be checked?
+6. If a user has a read share on a document, is that enough to edit it?
+7. If the document is `status=submitted` or `locked=true`, what should the policy decide?
+8. Which dangerous fields could `request.body` contain?
+9. Why must conditions be guarded in SQL at update time?
+10. If the new REST endpoint is protected but a legacy GraphQL mutation still calls `documents.update(id, body)`, is the system safe?
+11. If a user can view three documents and an export job receives 100 IDs, what must be checked?
+12. Why is logging only "request denied" insufficient for investigation?
 
-**Đáp án gợi ý:**
+**Suggested Answers:**
 
-1. Chỉ kiểm authentication và permission **ở cấp chức năng**, chưa kiểm đối tượng.
-2. Đổi `documentId` thành ID tài liệu khác và gửi update.
-3. **Chưa.** UUID giảm khả năng đoán nhưng không giải quyết thiếu authorization.
-4. Danh tính đã xác thực, membership/role ở tenant, tài liệu thật, owner, status/locked, action, policy và các grant liên quan.
-5. Để ngăn sử dụng quyền tenant A cho resource của tenant B.
-6. **Không.** Read grant chỉ cho đúng action read; update cần policy riêng.
-7. `DENY` theo ví dụ vì tài liệu không còn ở trạng thái cho phép sửa.
-8. `ownerId`, `tenantId`, `status`, `approved`, `visibility`, `sharingRules`…; phải có field allowlist.
-9. Vì role/owner/trạng thái có thể đổi sau khi PDP kiểm tra: lỗi TOCTOU.
-10. **Chưa.** Mọi đường đến cùng thay đổi phải được thực thi policy tương đương.
-11. Action export, từng object, tenant, field được phép, phạm vi và thời điểm thực thi job.
-12. Cần subject, action, resource, tenant, policy/version, lý do và outcome; đồng thời không log dữ liệu nhạy cảm.
+1. It only checks authentication and **function-level** permission, not the object.
+2. Change `documentId` to another document's ID and send an update.
+3. **No.** UUIDs reduce guessability but do not solve missing authorization.
+4. Authenticated identity, tenant membership/role, real document record, owner, status/locked, action, policy, and relevant grants.
+5. To prevent using tenant A privileges against tenant B resources.
+6. **No.** A read grant applies only to the read action; updates require their own policy.
+7. `DENY` per the example because the document is no longer in an editable state.
+8. `ownerId`, `tenantId`, `status`, `approved`, `visibility`, `sharingRules`...; a field allowlist is required.
+9. Because role/owner/state can change after the PDP check: TOCTOU vulnerability.
+10. **No.** Every path leading to the same mutation must enforce equivalent policies.
+11. The export action, each individual object, tenant, allowed fields, scope, and execution-time state.
+12. You need subject, action, resource, tenant, policy/version, reason, and outcome — while avoiding logging sensitive data.
 
-### Thử sửa theo đúng nguyên tắc
+### Fixing It According to Principle
 
-Một cách triển khai tốt hơn:
+A better approach:
 
 ~~~text
-1. Authentication -> lấy actor tin cậy.
+1. Authentication -> obtain trusted actor.
 2. Parse tenantId/documentId/action, validate body schema.
-3. Load document theo đúng tenant, load membership/share tin cậy.
-4. PDP đánh giá document.updateContent trên chính document đó.
-5. PEP chỉ cho qua nếu final PERMIT.
-6. Repository update chỉ trường content, có điều kiện tenant/owner/status/role.
-7. Nếu cập nhật 0 hàng thì không báo thành công.
-8. Ghi audit tách decision với enforcement outcome.
+3. Load document scoped to the right tenant, load trusted membership/shares.
+4. PDP evaluates document.updateContent on that exact document.
+5. PEP proceeds only on a final PERMIT.
+6. Repository updates only the content field, guarded by tenant/owner/status/role.
+7. If 0 rows are updated, do not report success.
+8. Record audit separating decision from enforcement outcome.
 ~~~
 
-**Không cần đặt mọi kiểm tra vào một middleware toàn cục**, nhưng phải có cơ chế thống nhất để tất cả đường truy cập đến action đều bị bảo vệ và dễ kiểm thử.
+**You do not need to put every check in a single global middleware**, but there must be a consistent mechanism so every path reaching an action is protected and easy to test.
 
-## 23. Checklist triển khai object-level authorization
+## 23. Object-Level Authorization Implementation Checklist
 
-- [ ] Mọi endpoint có object ID đều có kiểm tra quyền trên **chính đối tượng được tham chiếu**.
-- [ ] Action được xác định rõ: read, update, delete, share, approve, export… không dùng permission quá rộng.
-- [ ] Subject đến từ authentication; role, membership, owner, status và share đến từ nguồn server tin cậy.
-- [ ] Resource được resolve theo tenant và khi cần project/parent; không tin scope tự khai trong URL/body.
-- [ ] Role RBAC được ràng buộc tenant; ABAC và object grants kiểm đúng ID, action và hiệu lực.
-- [ ] Deny by default nếu policy/grant thiếu, action lạ hoặc PIP/PDP không đánh giá tin cậy được.
-- [ ] PEP thực thi ở server; UI chỉ phản ánh quyền, không phải ranh giới bảo mật.
-- [ ] API đọc và data projection không trả dữ liệu private trước khi có PERMIT.
-- [ ] List/search/count/facet được lọc theo phạm vi đối tượng trước pagination/aggregation.
-- [ ] Batch/export kiểm từng đối tượng và từng trường theo chính sách.
-- [ ] Parent–child relation và đường download attachment/file có kiểm đúng resource thật.
-- [ ] Storage/signed URL có thời hạn và phạm vi đúng; không để bucket công khai bypass API.
-- [ ] Với write, chỉ sửa field của action và có guard/transaction giảm TOCTOU.
-- [ ] Async worker, event consumer và service account kiểm quyền theo actor/ủy quyền/scope đúng thiết kế.
-- [ ] Cache decision không dùng chung giữa object, action, tenant; có cơ chế thu hồi.
-- [ ] RLS khi dùng được xem là lớp bảo vệ bổ sung, không thay thế toàn bộ policy ứng dụng.
-- [ ] Audit phân biệt decision và outcome, không lưu token hoặc nội dung nhạy cảm không cần thiết.
-- [ ] Test cả happy path và đổi ID, tenant, owner, parent, action, trạng thái, share, cache, batch và endpoint phụ.
+- [ ] Every endpoint accepting an object ID checks permissions on **the exact referenced object**.
+- [ ] Actions are explicitly defined: read, update, delete, share, approve, export... avoiding overly broad permissions.
+- [ ] Subject comes from authentication; role, membership, owner, status, and shares come from trusted server sources.
+- [ ] Resources are resolved by tenant and, where applicable, project/parent; never trust self-asserted scope in URL/body.
+- [ ] RBAC roles are tenant-scoped; ABAC and object grants verify exact ID, action, and validity.
+- [ ] Deny by default when policy/grant is missing, action is unknown, or PIP/PDP cannot evaluate reliably.
+- [ ] PEP enforces on the server; UI reflects permissions only and is not a security boundary.
+- [ ] Read APIs and data projections do not return private data before PERMIT.
+- [ ] List/search/count/facets are filtered by object scope before pagination and aggregation.
+- [ ] Batch/export checks every object and every field per policy.
+- [ ] Parent–child relationships and attachment/file download paths verify the real resource.
+- [ ] Storage/signed URLs have appropriate expiration and scope; no public buckets bypassing the API.
+- [ ] Writes modify only action-allowed fields and use guards/transactions to mitigate TOCTOU.
+- [ ] Async workers, event consumers, and service accounts enforce actor/delegation/scope properly by design.
+- [ ] Decision caches are not shared across objects, actions, or tenants; revocation mechanisms exist.
+- [ ] RLS, when used, acts as defense in depth and does not replace full application policy.
+- [ ] Audits distinguish decision from outcome and omit unnecessary tokens or sensitive content.
+- [ ] Tests cover both happy paths and tampering with ID, tenant, owner, parent, action, state, shares, cache, batch, and secondary endpoints.
 
-**Điểm ghi nhớ:** **Có quyền dùng một chức năng không có nghĩa được thao tác mọi đối tượng mà chức năng đó nhận vào.** Object-level authorization phải kiểm **đúng subject, action, resource thực, tenant và context** ở server; chặn mọi object ngoài scope, kể cả khi người gọi biết ID, có role hợp lệ hoặc đi qua một đường API khác.
+**Key takeaway:** **Having permission to use a feature does not mean you can act on every object passed into that feature.** Object-level authorization must verify **the exact subject, action, true resource, tenant, and context** on the server; block every out-of-scope object even when the caller knows the ID, holds a valid role, or uses an alternate API path.

@@ -1,41 +1,41 @@
-# Audit SOD violation — Kiểm toán vi phạm phân tách nhiệm vụ
+# Audit SOD violation — Auditing separation of duties violations
 
-Trong học phần **SECURITY_AUTHORIZATION_FUNDAMENTALS**, phân quyền trả lời: **chủ thể (subject)** có được thực hiện **hành động (action)** trên **tài nguyên (resource)**, trong **ngữ cảnh (context)** hiện tại hay không? Cơ chế **Separation of Duties (SoD, phân tách nhiệm vụ)** bổ sung một câu hỏi quan trọng: **những hành động liên quan trong cùng quy trình có được thực hiện bởi các chủ thể độc lập theo chính sách hay không?**
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, authorization answers: may a **subject** perform an **action** on a **resource** within the current **context**? The **Separation of Duties (SoD)** mechanism adds a crucial question: **were related actions within the same workflow executed by independent subjects according to policy?**
 
-Bài **Audit SOD violation** thuộc chương **Separation of duties** tập trung vào việc thiết kế bằng chứng, **phát hiện, phân loại, điều tra và kiểm thử vi phạm SoD**. Đây không chỉ là bài về chặn một người “tự duyệt yêu cầu của mình”; hệ thống còn phải chứng minh việc chặn có hiệu lực, phát hiện các đường đi không được chặn, và giải thích được quyết định tại thời điểm xảy ra.
+The **Audit SOD violation** lesson belongs to the **Separation of duties** chapter and focuses on designing evidence, **detecting, classifying, investigating, and testing SoD violations**. This is not only about blocking someone from "self-approving their own request"; the system must also prove blocking took effect, detect unblocked paths, and explain the decision at the moment it occurred.
 
-> **Nguyên tắc trọng tâm:** **Một lần cố thực hiện thao tác bị SoD từ chối** khác với **một vi phạm SoD đã được thực thi**. Audit phải ghi cả *quyết định* lẫn *kết quả thực tế*; không đánh dấu “vi phạm đã xảy ra” chỉ vì caller gửi request trái quyền, và không tuyên bố “an toàn” chỉ vì API trả HTTP `403`.
+> **Core principle:** **An attempted SoD-violating action that was denied** differs from **an executed SoD violation**. Audits must record both the *decision* and the *actual outcome*; never mark "violation occurred" merely because a caller sent an unauthorized request, and never declare "safe" merely because an API returned HTTP `403`.
 
-## 1. SoD là gì, kiểm toán SoD nhằm trả lời điều gì?
+## 1. What is SoD, and what does SoD auditing answer?
 
-SoD giảm rủi ro một principal tự mình kiểm soát toàn bộ các bước nhạy cảm, ví dụ:
+SoD reduces the risk of a single principal controlling an entire sensitive sequence of steps, for example:
 
-- Người **tạo yêu cầu hoàn tiền** không tự **phê duyệt** yêu cầu đó.
-- Người **đề xuất thay đổi policy** không tự **phê duyệt và áp dụng** thay đổi.
-- Người **tạo lệnh thanh toán** khác với người **xác nhận thực hiện**.
-- Người **quản lý đặc quyền** không thể tùy ý **xóa bằng chứng audit** của chính mình.
-- Người **đề nghị cấp quyền admin** không tự **duyệt** quyền đó.
+- The person **creating a refund request** does not self-**approve** that request.
+- The person **proposing a policy change** does not self-**approve and apply** that change.
+- The person **creating a payment order** differs from the person **confirming execution**.
+- A **privileged administrator** cannot arbitrarily **delete their own audit evidence**.
+- The person **requesting admin privileges** does not self-**approve** those privileges.
 
-Một chính sách SoD cần trả lời:
+An SoD policy must answer:
 
-| Câu hỏi | Thông tin phải có |
+| Question | Information required |
 | --- | --- |
-| Ai thực hiện từng bước? | Principal đã xác thực, và nếu có, người thực sự đứng sau delegation/impersonation |
-| Bước nào? | Action chuẩn hóa, sự kiện nghiệp vụ cụ thể |
-| Trên đối tượng nào? | Resource ID, **tenant thật**, workflow run/cycle ID |
-| Khi nào? | Thời điểm quyết định và thời điểm commit, phiên bản policy có hiệu lực |
-| Quyền tại thời điểm đó? | Membership, role assignment, ACL, policy/context đáng tin |
-| Hệ thống đã cho phép? | Quyết định `Permit`/`Deny`/`NotApplicable`/`Indeterminate` |
-| Điều gì thật sự xảy ra? | `BLOCKED`, `COMMITTED`, `ROLLED_BACK`, `PENDING`, job executed |
-| Quy tắc nào bị vi phạm? | Rule ID, phiên bản, cặp hành động và các actor xung đột |
+| Who performed each step? | Authenticated principal, and if applicable, the real person behind delegation/impersonation |
+| Which step? | Canonicalized action, specific business event |
+| On which object? | Resource ID, **real tenant**, workflow run/cycle ID |
+| When? | Decision timestamp and commit timestamp, active policy version |
+| Permissions at that time? | Membership, role assignments, ACLs, trusted policy/context |
+| Did the system allow it? | `Permit`/`Deny`/`NotApplicable`/`Indeterminate` decision |
+| What actually happened? | `BLOCKED`, `COMMITTED`, `ROLLED_BACK`, `PENDING`, job executed |
+| Which rule was violated? | Rule ID, version, action pair, and conflicting actors |
 
-Chỉ lưu `actorId` và HTTP status trong access log là **không đủ** để trả lời toàn bộ câu hỏi trên.
+Storing only `actorId` and HTTP status in access logs is **insufficient** to answer all of the questions above.
 
-## 2. Static SoD, dynamic SoD và cách kiểm toán khác nhau
+## 2. Static SoD, dynamic SoD, and how auditing differs
 
 ### Static Separation of Duties (SSD)
 
-SSD ngăn một người **đồng thời được gán** hai role xung đột trong một phạm vi xác định. Ví dụ: cùng một principal không được vừa là `vendor_creator` vừa là `vendor_payment_approver` trong cùng tenant.
+SSD prevents one person from **simultaneously holding** two conflicting roles within a defined scope. For example, the same principal must not hold both `vendor_creator` and `vendor_payment_approver` in the same tenant.
 
 ```text
 SSD-RULE-01:
@@ -43,113 +43,113 @@ SSD-RULE-01:
     NOT (role:vendor_creator AND role:vendor_payment_approver)
 ```
 
-Audit SSD thường so sánh **role assignments có hiệu lực theo thời gian**: được cấp từ khi nào, hết hạn/lúc revoke khi nào, role có scope tenant/project nào và các khoảng hiệu lực có **chồng lấn** hay không. Không thể chỉ nhìn bảng role hiện tại rồi khẳng định không từng có xung đột.
+SSD audits typically compare **effective role assignments over time**: when granted, when expired/revoked, which tenant/project scope they held, and whether validity intervals **overlapped**. One cannot inspect only the current role table and claim no conflict ever existed.
 
 ### Dynamic Separation of Duties (DSD)
 
-DSD cho phép một người có nhiều năng lực hoặc role, nhưng ngăn họ **sử dụng các hành động xung đột trên cùng workflow/object**.
+DSD allows one person to hold multiple capabilities or roles, while preventing them from **exercising conflicting actions on the same workflow/object**.
 
 ```text
 DSD-RULE-01:
   requester(refund) != approver(refund)
 ```
 
-Trong DSD, actor có thể được gán cả role requester và approver trên tenant, nhưng **không được duyệt đúng yêu cầu do mình lập**. Vì vậy cần audit theo **workflow instance** thay vì chỉ đánh giá role.
+Under DSD, an actor may hold both requester and approver roles in a tenant, yet **must not approve the specific request they created**. Therefore auditing must track each **workflow instance** rather than evaluating roles alone.
 
-### Kết hợp SSD và DSD
+### Combining SSD and DSD
 
-| Chính sách | Khi nào kiểm tra | Bằng chứng audit |
+| Policy | When checked | Audit evidence |
 | --- | --- | --- |
-| **SSD** | Khi cấp/sửa/revoke role và trong kiểm tra định kỳ | Role, principal, scope, hiệu lực từ–đến, action cấp quyền |
-| **DSD** | Trước mỗi bước workflow và khi đối chiếu hậu kiểm | Requester, approver, executor, workflow run, action/outcome |
-| **RBAC/ABAC bổ sung** | Tại từng request | Role đúng tenant, object, context, MFA, amount, trạng thái |
-| **Phê duyệt kép** | Khi cần đạt số người độc lập | Danh sách approver phân biệt, số phiếu và thứ tự |
+| **SSD** | At role grant/edit/revoke and periodic checks | Role, principal, scope, valid-from–to, grant action |
+| **DSD** | Before each workflow step and in post-hoc reconciliation | Requester, approver, executor, workflow run, action/outcome |
+| **Additional RBAC/ABAC** | On every request | Tenant-right role, object, context, MFA, amount, state |
+| **Dual approval** | When independent headcount is required | Distinct approver list, vote count, and ordering |
 
-SSD không thay thế DSD: không có hai role xung đột vẫn có thể xảy ra tự phê duyệt nếu một role được thiết kế quá rộng. DSD không thay thế SSD khi tổ chức yêu cầu hai trách nhiệm **không bao giờ** nằm cùng một người.
+SSD does not replace DSD: even without two conflicting roles, self-approval can happen if one role is designed too broadly. DSD does not replace SSD when the organization requires two responsibilities **never** to sit with the same person.
 
-## 3. Phân biệt ba loại bằng chứng: attempt, decision, execution
+## 3. Distinguishing three types of evidence: attempt, decision, execution
 
-Một audit tốt không gộp mọi thứ thành một cờ `sodViolation=true`.
+A good audit does not collapse everything into one `sodViolation=true` flag.
 
-| Loại sự kiện | Điều được chứng minh | Ví dụ |
+| Event type | What it proves | Example |
 | --- | --- | --- |
-| **Attempt** | Actor đã yêu cầu thực hiện action | Alice gửi `refund:approve` trên refund do Alice tạo |
-| **Authorization decision** | PEP/PDP đã quyết định theo dữ liệu được kiểm tra | `Deny: SOD_SELF_APPROVAL` |
-| **Business outcome** | Nghiệp vụ hoặc side effect có xảy ra không | `BLOCKED`, không có approval/transfer/job |
-| **Detective finding** | Bộ kiểm toán kết luận có dấu hiệu hoặc vi phạm dựa trên bằng chứng | `CONFIRMED_SOD_VIOLATION` nếu cùng người request và approve đều đã commit |
+| **Attempt** | Actor requested to perform an action | Alice sends `refund:approve` on a refund Alice created |
+| **Authorization decision** | PEP/PDP decided against inspected facts | `Deny: SOD_SELF_APPROVAL` |
+| **Business outcome** | Whether business state or side effects occurred | `BLOCKED`, no approval/transfer/job |
+| **Detective finding** | Audit engine concludes an indicator or violation from evidence | `CONFIRMED_SOD_VIOLATION` if same person's request and approve both committed |
 
-### Ba trạng thái kết luận nên phân biệt
+### Three conclusion states to distinguish
 
-1. **PREVENTED_ATTEMPT:** hành động trái SoD đã bị chặn **trước side effect**. Đây là một tín hiệu đáng theo dõi, nhưng **không** phải bằng chứng kiểm soát đã bị vượt.
-2. **CONFIRMED_VIOLATION:** đã có nghiệp vụ commit trái rule và nguồn bằng chứng đủ tin cậy để xác nhận.
-3. **INCONCLUSIVE / EVIDENCE_GAP:** thiếu log, thiếu actor gốc, không đối chiếu được workflow run hoặc dữ liệu trái nhau. **Không được tự đổi thành “không có vi phạm”.**
+1. **PREVENTED_ATTEMPT:** an SoD-violating action was blocked **before side effects**. This is a signal worth monitoring, **not** proof that controls were bypassed.
+2. **CONFIRMED_VIOLATION:** a business operation committed against the rule and sufficiently trusted evidence confirms it.
+3. **INCONCLUSIVE / EVIDENCE_GAP:** missing logs, missing original actor, unable to correlate workflow run, or conflicting data. **Never silently convert this into "no violation."**
 
-Một request `403` nhưng DB đã ghi approval phải được điều tra như **side effect trái quyền**, không phải đơn thuần attempt đã chặn. Ngược lại, một cảnh báo vì nhiều lần bị `Deny` không có nghĩa nhiều giao dịch bất hợp lệ đã hoàn tất.
+A `403` request where the DB still recorded an approval must be investigated as an **unauthorized side effect**, not merely a blocked attempt. Conversely, an alert triggered by many `Deny`s does not mean invalid transactions completed.
 
-## 4. Ví dụ xuyên suốt: yêu cầu hoàn tiền ba bước
+## 4. Running example: three-step refund request
 
-Giả sử nền tảng bán hàng phục vụ hai tenant `org_a` và `org_b`. Một yêu cầu hoàn tiền có workflow:
+Suppose a commerce platform serves two tenants `org_a` and `org_b`. A refund request follows this workflow:
 
 ```mermaid
 flowchart LR
-    A["REQUESTED: Tạo yêu cầu"] --> B["APPROVED: Phê duyệt"]
-    B --> C["EXECUTED: Thực hiện hoàn tiền"]
-    A -->|"Reject/cancel hợp lệ"| X["CANCELLED"]
-    B -->|"Reject trước khi execute"| X
+    A["REQUESTED: Create request"] --> B["APPROVED: Approve"]
+    B --> C["EXECUTED: Execute refund"]
+    A -->|"Valid reject/cancel"| X["CANCELLED"]
+    B -->|"Reject before execute"| X
 ```
 
-Chính sách **minh họa** cho tenant, không phải một ngưỡng pháp lý:
+**Illustrative** tenant policy, not a legal threshold:
 
-- Mọi yêu cầu: người **request** phải **khác** người **approve**.
-- Yêu cầu có giá trị **từ 50.000.000 VND trở lên**: **requester, approver và executor phải là ba người khác nhau**.
-- Yêu cầu thấp hơn ngưỡng: executor có thể trùng approver nếu sản phẩm chủ động cho phép; executor **vẫn phải khác requester** theo policy này.
-- Người approve cần permission `refund:approve` trong **tenant thật của refund**, đủ hạn mức và không có explicit deny; executor cần `refund:execute`.
-- Approval/execute chỉ hợp lệ theo trạng thái hiện hành; action không được vượt tenant, object, hạn mức hoặc các điều kiện ABAC.
+- Every request: **requester** must **differ from** **approver**.
+- Requests valued **50,000,000 VND or above**: **requester, approver, and executor must be three different people**.
+- Requests below threshold: executor may match approver if the product intentionally allows it; executor **must still differ from requester** under this policy.
+- Approver needs `refund:approve` permission in **the refund's real tenant**, sufficient limit, and no explicit deny; executor needs `refund:execute`.
+- Approve/execute are valid only in the proper current state; actions must never exceed tenant, object, limits, or ABAC conditions.
 
-### Ma trận actor
+### Actor matrix
 
-| Requester | Approver | Executor | Số tiền | Kết quả SoD |
+| Requester | Approver | Executor | Amount | SoD outcome |
 | --- | --- | --- | ---: | --- |
-| Alice | Bob | Minh | 80.000.000 VND | Hợp lệ nếu quyền và điều kiện khác đủ |
-| Alice | Alice | Minh | 80.000.000 VND | Vi phạm self-approval |
-| Alice | Bob | Alice | 80.000.000 VND | Vi phạm requester = executor |
-| Alice | Bob | Bob | 80.000.000 VND | Vi phạm quy tắc ba người |
-| Alice | Bob | Bob | 2.000.000 VND | Có thể hợp lệ theo quy tắc hai người |
-| Alice | Alice | Alice | 2.000.000 VND | Vi phạm self-approval |
+| Alice | Bob | Minh | 80,000,000 VND | Valid if permissions and other conditions hold |
+| Alice | Alice | Minh | 80,000,000 VND | Self-approval violation |
+| Alice | Bob | Alice | 80,000,000 VND | Violation: requester = executor |
+| Alice | Bob | Bob | 80,000,000 VND | Three-person rule violation |
+| Alice | Bob | Bob | 2,000,000 VND | May be valid under two-person rule |
+| Alice | Alice | Alice | 2,000,000 VND | Self-approval violation |
 
-**SoD không cấp permission:** bảng chỉ đánh giá sự độc lập của actor. Giao dịch còn cần đúng role, tenant, resource, trạng thái và ngữ cảnh. Ba người khác nhau nhưng một người không có quyền `refund:approve` thì vẫn phải bị từ chối.
+**SoD does not grant permissions:** the table only evaluates actor independence. The transaction still needs the right role, tenant, resource, state, and context. Three different people where one lacks `refund:approve` must still be rejected.
 
-## 5. Định danh actor thật: không chỉ `userId` trên request
+## 5. Real actor identity: not just `userId` on the request
 
-Một lỗi kiểm toán phổ biến là so sánh `request.body.requestedBy` và `request.body.approvedBy`. Những trường đó có thể do caller tự điền, nên **không đủ tin cậy**.
+A common auditing bug is comparing `request.body.requestedBy` against `request.body.approvedBy`. Those fields can be filled in by the caller, so they are **untrustworthy**.
 
-**Nguồn actor phải do server xác minh** từ phiên hoặc workload identity, ví dụ:
+**Actor provenance must be server-verified** from the session or workload identity, such as:
 
-- Principal ID từ cơ chế authentication đã kiểm tra issuer, audience, expiry và session.
-- Effective human/actor ID nếu hành động có **on-behalf-of**, delegation hoặc impersonation hợp lệ.
-- Workload identity và actor được đại diện **cùng lúc** khi một service thực hiện nghiệp vụ thay người dùng.
-- Tenant membership và role assignment **tại thời điểm action**, từ nguồn server đáng tin.
-- Quan hệ giữa tài khoản con/alias và cùng cá nhân **nếu chính sách SoD yêu cầu độc lập theo con người**, không chỉ khác tài khoản.
+- Principal ID from authentication that verified issuer, audience, expiry, and session.
+- Effective human/actor ID if the action involves valid **on-behalf-of**, delegation, or impersonation.
+- Workload identity and represented actor **together** when a service acts on a user's behalf.
+- Tenant membership and role assignments **at action time**, from a trusted server source.
+- Sub-account/alias relationships mapping to the same individual **if SoD policy requires human-level independence**, not merely distinct accounts.
 
-Ví dụ Alice có hai tài khoản `alice_work` và `alice_admin`. Nếu rule yêu cầu **hai người độc lập**, việc so hai account ID khác nhau có thể tạo false negative. Cần một định danh người được tổ chức xác minh hoặc một quy trình kiểm soát xung đột phù hợp; **không dùng email hiển thị trùng nhau làm bằng chứng duy nhất**.
+For example, Alice has two accounts `alice_work` and `alice_admin`. If the rule requires **two independent people**, comparing two distinct account IDs can produce false negatives. An organization-verified person identifier or equivalent conflict governance is required; **never use matching display emails as sole proof**.
 
-### Kiểm soát impersonation
+### Impersonation controls
 
-Một support operator dùng chức năng “impersonate Alice” phải ghi **cả operator thật** và **principal đang được đại diện**. Với yêu cầu độc lập hai người, policy cần quyết định rõ so sánh theo **effective human actor**, theo cả hai, hay cấm impersonation tại bước phê duyệt nhạy cảm.
+A support operator using "impersonate Alice" must log **both the real operator** and **the represented principal**. For two-person independence rules, policy must specify whether to compare **effective human actor**, both, or prohibit impersonation at sensitive approval steps.
 
-Một service account tên `svc_refund_worker` thực thi hoàn tiền sau phê duyệt không nhất thiết là “người thứ ba độc lập”. Nếu đó chỉ là công cụ thực thi của approver, cần xét **người ra quyết định thực tế** và loại action: automatic execution có thể là một workflow khác với quy tắc ba người của ví dụ.
+A service account named `svc_refund_worker` executing refunds after approval is not automatically an "independent third person." If it merely acts as the approver's execution tool, evaluate **the real decision-maker** and action type: automatic execution may be a distinct workflow from the example's three-person rule.
 
-## 6. Tenant và workflow run phải được ràng buộc trong mọi event
+## 6. Tenant and workflow run must bind every event
 
-Các event chỉ có `resourceId=refund_17` có thể mơ hồ nếu ID lặp giữa tenant hoặc giao dịch được mở lại.
+Events containing only `resourceId=refund_17` can be ambiguous if IDs repeat across tenants or transactions reopen.
 
-Nên có:
+Include:
 
 ```text
-tenant_id             = org_a             (tenant thật do DB xác minh)
+tenant_id             = org_a             (real tenant verified by DB)
 resource_type         = refund
 resource_id           = refund_17
-workflow_run_id       = run_2026_008      (immutable cho chu kỳ này)
+workflow_run_id       = run_2026_008      (immutable for this cycle)
 action                = refund:approve
 actor_id              = user_bob
 effective_human_id    = human_bob
@@ -157,18 +157,18 @@ policy_id             = SOD-REFUND-01
 policy_version        = 3
 ```
 
-**Workflow run** hoặc **cycle ID** giúp phân biệt:
+**Workflow run** or **cycle ID** distinguishes:
 
-- Yêu cầu được tạo, từ chối rồi tạo lại.
-- Approval được thu hồi và cần approve lại.
-- Cùng một resource được xử lý nhiều lần qua workflow.
-- Action được retry hoặc replay bằng cùng idempotency key.
+- Requests created, rejected, and recreated.
+- Approvals revoked and needing re-approval.
+- The same resource processed multiple times across workflows.
+- Actions retried or replayed using the same idempotency key.
 
-Không được ghép một `request` của chu kỳ trước với `approve` của chu kỳ sau rồi kết luận sai. Nếu policy tính theo toàn bộ lịch sử resource thay vì một run, phải định nghĩa rõ và sử dụng một khóa tương quan khác.
+Never join a `request` from an earlier cycle with an `approve` from a later cycle and draw a false conclusion. If policy spans the entire resource history instead of a single run, define that explicitly and use a different correlation key.
 
-## 7. Xây dựng hợp đồng audit event đáng tin
+## 7. Building a reliable audit event contract
 
-Mỗi bước cần event có cấu trúc và provenance, không chỉ một dòng text:
+Each step needs a structured event with provenance, not just a line of text:
 
 ```json
 {
@@ -205,78 +205,78 @@ Mỗi bước cần event có cấu trúc và provenance, không chỉ một dò
 }
 ```
 
-Đây là **dữ liệu minh họa**. `amountVnd` biểu diễn số tiền nguyên bằng VND, đúng với ngưỡng `50000000` của chính sách giả định. Hệ thống nhiều loại tiền phải sử dụng **currency, đơn vị và quy tắc quy đổi/so ngưỡng thống nhất** trước khi đánh giá; không lấy một con số của currency khác để so trực tiếp với ngưỡng VND. Nếu currency/amount là điều kiện SoD, nên ghi snapshot có thẩm quyền tại thời điểm quyết định; không đọc số tiền hiện tại rồi giả định nó giống số tiền quá khứ.
+This is **illustrative data**. `amountVnd` represents an integer amount in VND, matching the `50000000` threshold in the hypothetical policy. Multi-currency systems must apply **consistent currency, units, and conversion/threshold rules** before evaluating; never compare a number in another currency directly against a VND threshold. If currency/amount is an SoD condition, record an authoritative snapshot at decision time rather than reading today's amount and assuming it matches the past.
 
-### Những field không thể thiếu
+### Essential fields
 
-| Nhóm | Field gợi ý | Lý do |
+| Group | Suggested fields | Reason |
 | --- | --- | --- |
-| Correlation | `eventId`, `requestId`, `workflowRunId` | Ghép đúng quy trình và tránh đếm trùng |
-| Subject | `authenticatedPrincipalId`, `effectiveHumanId` | Phân biệt account/workload và con người |
-| Scope | `tenantId`, `resourceType`, `resourceId` | Không trộn tenant, object hay workflow |
-| Permission | `action`, `policyId`/`policyVersion` | Biết quy tắc nào áp dụng tại thời điểm đó |
-| Decision | `decisionEffect`, `decisionReason` | Phân biệt Permit/Deny/Indeterminate |
-| Outcome | `enforcementOutcome`, `stateBefore`/`stateAfter` | Xác định side effect đã commit hay chưa |
-| Time/order | `occurredAt`, `recordedAt`, sequence/transaction ID | Không suy thứ tự chỉ từ thời gian nhận log |
-| Evidence | role/grant revision, approval ID, consistency token | Giải thích actor đã được phép và quan hệ tại lúc đó |
+| Correlation | `eventId`, `requestId`, `workflowRunId` | Correlate exact workflow and avoid double counting |
+| Subject | `authenticatedPrincipalId`, `effectiveHumanId` | Separate account/workload from human |
+| Scope | `tenantId`, `resourceType`, `resourceId` | Never mix tenants, objects, or workflows |
+| Permission | `action`, `policyId`/`policyVersion` | Know which rule applied at that time |
+| Decision | `decisionEffect`, `decisionReason` | Distinguish Permit/Deny/Indeterminate |
+| Outcome | `enforcementOutcome`, `stateBefore`/`stateAfter` | Determine whether side effect committed |
+| Time/order | `occurredAt`, `recordedAt`, sequence/transaction ID | Never infer ordering solely from log ingestion time |
+| Evidence | role/grant revision, approval ID, consistency token | Explain why actor was authorized and relationships at that time |
 
-**Không ghi** access token, cookie, mật khẩu, nội dung yêu cầu hoàn tiền, số tài khoản, secret hoặc thông tin cá nhân không cần thiết. Audit có thể ghi **định danh tối thiểu** và tham chiếu tới bản chứng cứ được kiểm soát quyền; chỉ những reviewer có nhiệm vụ mới được xem chi tiết.
+**Never log** access tokens, cookies, passwords, refund request narratives, account numbers, secrets, or unnecessary personal data. Audits can store **minimal identifiers** and references to access-controlled evidence records; only authorized reviewers may inspect details.
 
-## 8. Chặn vi phạm tại PEP và phát hiện hậu kiểm là hai lớp khác nhau
+## 8. Blocking violations at PEP and post-hoc detection are two distinct layers
 
 ```mermaid
 flowchart TD
-    A["Client/workload yêu cầu approve hoặc execute"] --> B["PEP xác thực actor"]
-    B --> C["PIP tải refund, tenant, workflow, actor các bước trước"]
-    C --> D{"Snapshot/quan hệ đủ và đáng tin?"}
-    D -->|"Không"| I["Indeterminate, không thực thi"]
-    D -->|"Có"| E["PDP kiểm tra RBAC/ABAC/object + SoD rule"]
+    A["Client/workload requests approve or execute"] --> B["PEP authenticates actor"]
+    B --> C["PIP loads refund, tenant, workflow, prior-step actors"]
+    C --> D{"Snapshot/relations complete and trusted?"}
+    D -->|"No"| I["Indeterminate, do not execute"]
+    D -->|"Yes"| E["PDP checks RBAC/ABAC/object + SoD rule"]
     E -->|"Deny"| F["Blocked attempt + audit"]
     E -->|"Permit"| G["Transaction guard + commit"]
-    G --> H["Ghi outcome/outbox đáng tin"]
-    H --> J["Detector đối chiếu event với DB/workflow"]
+    G --> H["Write reliable outcome/outbox"]
+    H --> J["Detector reconciles events with DB/workflow"]
     F --> J
-    J --> K{"Kết luận bằng chứng?"}
+    J --> K{"Evidence conclusion?"}
     K -->|"Blocked"| L["PREVENTED_ATTEMPT"]
-    K -->|"Đã commit trái rule"| M["CONFIRMED_VIOLATION"]
-    K -->|"Thiếu/mâu thuẫn"| N["INCONCLUSIVE"]
+    K -->|"Committed against rule"| M["CONFIRMED_VIOLATION"]
+    K -->|"Missing/conflicting"| N["INCONCLUSIVE"]
 ```
 
-**Preventive control:** server PEP không cho principal tự approve, không tạo job hoặc cập nhật DB nếu `Deny`. **Detective control:** công cụ audit độc lập kiểm tra event và trạng thái thực tế, phát hiện đường bypass như route cũ, import, job worker, quyền admin ngầm hoặc lỗi cạnh tranh.
+**Preventive control:** server PEP prevents principal from self-approving, creating jobs, or updating DB on `Deny`. **Detective control:** independent audit tooling inspects events and real state, uncovering bypasses such as legacy routes, imports, job workers, hidden admin rights, or race bugs.
 
-Không dùng “đã có audit” làm lý do bỏ preventive authorization; hậu kiểm chỉ phát hiện sau khi có thể đã xảy ra mất mát.
+Never use "we have auditing" as an excuse to skip preventive authorization; post-hoc detection only catches issues after losses may have already happened.
 
-## 9. Quy tắc nhận diện vi phạm: trạng thái thực tế và actor độc lập
+## 9. Violation detection rules: actual state and independent actors
 
-Với `SOD-REFUND-01` minh họa:
+For illustrative `SOD-REFUND-01`:
 
-| Rule | Bước bị kiểm | Điều kiện cấm | Mức độ rủi ro gợi ý |
+| Rule | Checked step | Prohibited condition | Suggested risk level |
 | --- | --- | --- | --- |
-| `SOD-REFUND-01A` | Approve | effective requester = effective approver | Cao |
-| `SOD-REFUND-01B` | Execute | effective executor = effective requester | Cao |
-| `SOD-REFUND-01C` | Execute, amount ≥ 50 triệu VND | effective executor = effective approver | Cao |
-| `SOD-REFUND-01D` | Bất kỳ | action ở tenant khác actor có quyền | Tenant-boundary, có thể nghiêm trọng |
-| `SOD-REFUND-01E` | Bất kỳ | Thiếu event/actor/decision bắt buộc | Chưa kết luận; điều tra thiếu bằng chứng |
+| `SOD-REFUND-01A` | Approve | effective requester = effective approver | High |
+| `SOD-REFUND-01B` | Execute | effective executor = effective requester | High |
+| `SOD-REFUND-01C` | Execute, amount ≥ 50M VND | effective executor = effective approver | High |
+| `SOD-REFUND-01D` | Any | action in tenant outside actor's permissions | Tenant-boundary, potentially critical |
+| `SOD-REFUND-01E` | Any | Missing mandatory event/actor/decision | Inconclusive; investigate evidence gap |
 
-**Severity không thay kết luận.** “High” là phân loại nội bộ ví dụ; tổ chức phải chấm theo thiệt hại, tài sản, khả năng hồi phục, mức độ lặp lại và yêu cầu tuân thủ thực tế.
+**Severity does not change the conclusion.** "High" is an illustrative internal label; organizations must score according to financial impact, assets, reversibility, frequency, and real compliance requirements.
 
-### Ngữ cảnh thời gian
+### Temporal context
 
-Role/restriction có thể đổi sau action. Detective audit cần:
+Roles/restrictions can change after an action. Detective audits need:
 
-- **Policy version có hiệu lực lúc action**, không chỉ policy hiện tại.
-- Role assignment/membership/grant **tại thời điểm** quyết định hoặc bản snapshot/phiên bản đáng tin.
-- Amount, currency, tenant, workflow state **lúc commit**, không bị ghi đè bởi sửa đổi về sau.
-- Khoảng thời gian hiệu lực chính xác: `validFrom`, `validTo`, expiry, revoke và event ordering.
-- Lịch sử delegation, impersonation và principal identity binding.
+- **Policy version effective at action time**, not merely current policy.
+- Role assignments/memberships/grants **at decision time** or a trusted snapshot/version.
+- Amount, currency, tenant, and workflow state **at commit time**, never overwritten by later edits.
+- Exact validity windows: `validFrom`, `validTo`, expiry, revocation, and event ordering.
+- History of delegation, impersonation, and principal identity bindings.
 
-Nếu không truy xuất được lịch sử, hãy tạo finding **EVIDENCE_GAP**, thay vì đoán quyền theo trạng thái hiện tại.
+If historical records cannot be retrieved, create an **EVIDENCE_GAP** finding rather than guessing permissions from current state.
 
-## 10. Ví dụ TypeScript: đánh giá điều kiện SoD trước từng bước
+## 10. TypeScript example: evaluating SoD conditions before each step
 
-Mô hình dưới đây **không phải toàn bộ authorization engine**. Nó minh họa một **SoD policy check** được gọi *sau khi* PEP đã xác thực principal và đã có bằng chứng RBAC/object/tenant/ABAC đáng tin. Một kết quả `Permit` từ hàm này chỉ là **SoD Permit**; PEP phải kết hợp với các chính sách còn lại trước khi thực thi.
+The model below **is not a full authorization engine**. It illustrates an **SoD policy check** invoked *after* the PEP has authenticated the principal and obtained trusted RBAC/object/tenant/ABAC evidence. A `Permit` result from this function is only an **SoD Permit**; the PEP must combine it with all remaining policies before executing.
 
-### Kiểu dữ liệu được chuẩn hóa từ server
+### Server-normalized data types
 
 ```ts
 type RefundAction = "refund:approve" | "refund:execute";
@@ -315,9 +315,9 @@ type SodDecision =
 const THREE_PERSON_THRESHOLD_VND = 50000000n;
 ```
 
-Đầu vào `TrustedActor` phải được hệ thống identity/delegation xác minh. `RefundSnapshot` phải từ repository tại **tenant thật**, với actor của các bước trước được ghi bởi server. Không nhận `requesterHumanId`/`approverHumanId` từ body hoặc query. Ví dụ giả định nghiệp vụ chỉ dùng VND, nên có thể so sánh `bigint` trực tiếp; sản phẩm nhiều currency phải chuẩn hóa/ràng buộc tiền tệ trước khi dùng ngưỡng.
+`TrustedActor` input must be verified by the identity/delegation system. `RefundSnapshot` must come from a repository in the **real tenant**, with prior-step actors recorded by the server. Never accept `requesterHumanId`/`approverHumanId` from body or query. The example assumes VND-only operations so `bigint` compares directly; multi-currency products must normalize/bind currency before applying thresholds.
 
-### Hàm kiểm tra SoD
+### SoD evaluation function
 
 ```ts
 function decideSodStep(
@@ -339,8 +339,8 @@ function decideSodStep(
     return { effect: "Deny", reason: "INVALID_SCOPE" };
   }
 
-  // Production cần runtime schema validation và kiểm tra lineage
-  // của các effectiveHumanId với workflowRunId đã xác minh.
+  // Production needs runtime schema validation and lineage checks
+  // of effectiveHumanIds against verified workflowRunId.
   if (!refund.requesterHumanId || !refund.workflowRunId ||
       refund.amountVnd < 0n) {
     return {
@@ -377,33 +377,33 @@ function decideSodStep(
     return { effect: "Permit", ruleId: "SOD-REFUND-01" };
   }
 
-  // Không tồn tại action không khai báo trong kiểu RefundAction;
-  // runtime PEP vẫn phải reject action lạ thay vì default Permit.
+  // No undeclared action exists in RefundAction type;
+  // runtime PEP must still reject unknown actions instead of default Permit.
   return { effect: "Deny", reason: "WRONG_STATE" };
 }
 ```
 
-**Giải thích:** một người khác requester có thể được approve về **SoD**, nhưng vẫn phải có **role `refund:approve` trong đúng tenant**, hạn mức, trạng thái resource và ngữ cảnh hợp lệ. Hàm cố tình không cho `document owner`, tenant admin hay platform admin vượt qua SoD chỉ dựa vào tên role.
+**Explanation:** someone other than the requester may pass **SoD** for approve, yet still needs the **`refund:approve` role in the right tenant**, sufficient limits, valid resource state, and valid context. The function intentionally denies `document owner`, tenant admin, or platform admin from bypassing SoD based solely on role name.
 
-### Các tình huống so khớp
+### Matching scenarios
 
-| Workflow snapshot | Actor + action | Kết quả |
+| Workflow snapshot | Actor + action | Outcome |
 | --- | --- | --- |
-| REQUESTED bởi Alice | Alice approve | `Deny: SELF_APPROVAL` |
-| REQUESTED bởi Alice | Bob approve | `Permit` về SoD; vẫn cần RBAC/ABAC |
-| APPROVED bởi Bob, requester Alice, 80 triệu | Bob execute | `Deny` theo ba người |
-| APPROVED bởi Bob, requester Alice, 80 triệu | Minh execute | `Permit` về SoD |
-| APPROVED bởi Bob, requester Alice, 2 triệu | Bob execute | `Permit` theo policy hai người |
-| APPROVED bởi Bob, requester Alice, 2 triệu | Alice execute | `Deny` |
-| Actor ở org_b, refund ở org_a | Bất kỳ | `Deny: INVALID_SCOPE` |
-| Không tải được refund/actor của bước trước | Bất kỳ | `Indeterminate`, không execute |
+| REQUESTED by Alice | Alice approves | `Deny: SELF_APPROVAL` |
+| REQUESTED by Alice | Bob approves | `Permit` for SoD; still requires RBAC/ABAC |
+| APPROVED by Bob, requester Alice, 80M | Bob executes | `Deny` per three-person rule |
+| APPROVED by Bob, requester Alice, 80M | Minh executes | `Permit` for SoD |
+| APPROVED by Bob, requester Alice, 2M | Bob executes | `Permit` per two-person policy |
+| APPROVED by Bob, requester Alice, 2M | Alice executes | `Deny` |
+| Actor in org_b, refund in org_a | Any | `Deny: INVALID_SCOPE` |
+| Cannot load refund/prior-step actor | Any | `Indeterminate`, do not execute |
 
-## 11. PEP phải bảo vệ side effect và ghi outcome riêng
+## 11. PEP must protect side effects and log outcomes separately
 
-Một luồng phê duyệt an toàn về mặt kiến trúc:
+An architecturally safe approval flow:
 
 ```ts
-// Giả mã tích hợp, không phụ thuộc framework.
+// Framework-agnostic integration pseudocode.
 async function approveRefund(req: Request, reply: Reply) {
   const requestId = newTrustedRequestId();
   const principal = await authenticateRequest(req);
@@ -416,7 +416,7 @@ async function approveRefund(req: Request, reply: Reply) {
     return reply.status(404).send({ error: "NOT_FOUND", requestId });
   }
 
-  // Đọc có thẩm quyền, không tin tenantId hoặc actorId trong body.
+  // Authoritative read; never trust tenantId or actorId in body.
   let facts: TrustedRefundFacts;
   try {
     facts = await refundPip.loadForAction(principal, refundId);
@@ -426,8 +426,8 @@ async function approveRefund(req: Request, reply: Reply) {
     });
   }
 
-  // facts.actor: principal/delegation đã xác minh
-  // facts.refund: snapshot của refund thật + workflow run
+  // facts.actor: verified principal/delegation
+  // facts.refund: snapshot of real refund + workflow run
   // facts.roleDecision: RBAC/ABAC/object/tenant decision
   if (facts.roleDecision.effect !== "Permit") {
     await recordUnexecutedAttempt({
@@ -439,7 +439,7 @@ async function approveRefund(req: Request, reply: Reply) {
     return safeAccessFailure(reply, facts.roleDecision.effect, requestId);
   }
 
-  // Narrow facts từ PIP trước khi sử dụng snapshot cho transaction.
+  // Narrow facts from PIP before using snapshot in transaction.
   if (facts.refund.kind !== "known") {
     await recordUnexecutedAttempt({
       requestId, principalId: principal.id,
@@ -465,7 +465,7 @@ async function approveRefund(req: Request, reply: Reply) {
     return safeAccessFailure(reply, sod.effect, requestId);
   }
 
-  // Guard phải kiểm tra lại workflow actor/role/state tại thời điểm commit.
+  // Guard must re-verify workflow actor/role/state at commit time.
   const outcome = await refundCommands.approveWithAtomicGuards({
     tenantId: refund.tenantId,
     refundId,
@@ -480,39 +480,39 @@ async function approveRefund(req: Request, reply: Reply) {
   if (!outcome.committed) {
     return reply.status(409).send({ error: "STATE_CHANGED", requestId });
   }
-  // Approval state + audit/outbox phải được commit nhất quán.
+  // Approval state + audit/outbox must commit consistently.
   return reply.status(200).send({
     data: { status: "APPROVED" }, requestId
   });
 }
 ```
 
-**Đây là giả mã, không phải TypeScript chạy độc lập.** Các interface `Request`, `Reply`, `TrustedRefundFacts`, `refundPip`, `refundCommands` và `safeAccessFailure` là điểm tích hợp cần thiết kế. Đặc biệt:
+**This is pseudocode, not standalone runnable TypeScript.** Interfaces `Request`, `Reply`, `TrustedRefundFacts`, `refundPip`, `refundCommands`, and `safeAccessFailure` are integration points to design. In particular:
 
-- Vì `Fact<RefundSnapshot>` là union, handler kiểm tra **`kind === "known"` trước khi đọc `value`**; nếu PIP không cung cấp snapshot, trả lỗi an toàn và ghi outcome không thực thi. Một sự cố `Indeterminate` trong audit không được tự đếm là `CONFIRMED_VIOLATION` hay một self-approval đã bị chặn.
-- Nếu `recordDeniedAttempt` là audit bắt buộc, failure của nó cần xử lý theo policy; không tiếp tục thực thi một action nhạy cảm thiếu bằng chứng bắt buộc.
-- Exception của commit/audit/outbox phải có response an toàn và reconciliation; **không trả `200` khi chưa chắc transaction commit**.
-- Kiểm tra role/tenant/SoD bên ngoài transaction rồi ghi chỉ theo ID có thể bị TOCTOU. `approveWithAtomicGuards` phải bảo vệ version, actor của bước trước và mọi dữ liệu quyền liên quan theo mô hình nhất quán được định nghĩa.
-- Không coi header `X-Approved-By` hoặc `approvedBy` trong payload là người phê duyệt; actor chỉ do server xác minh.
+- Because `Fact<RefundSnapshot>` is a union, the handler checks **`kind === "known"` before reading `value`**; if PIP fails to supply a snapshot, return a safe error and record an unexecuted outcome. An `Indeterminate` failure in audits must never be counted as `CONFIRMED_VIOLATION` or a blocked self-approval.
+- If `recordDeniedAttempt` is a mandatory audit, its failure must be handled per policy; never proceed with a sensitive action missing mandatory evidence.
+- Exceptions during commit/audit/outbox must yield safe responses and reconciliation; **never return `200` without confirming transaction commit**.
+- Checking role/tenant/SoD outside the transaction and writing by ID alone risks TOCTOU. `approveWithAtomicGuards` must protect version, prior-step actors, and all relevant permission data under a defined consistency model.
+- Never treat an `X-Approved-By` header or payload `approvedBy` as the approver; actors come strictly from server verification.
 
-### Audit ngữ nghĩa commit
+### Commit-semantics auditing
 
-Nếu transaction rollback, event `refund:approve` có outcome `COMMITTED` **không được được xem là đã xảy ra**. Một triển khai đáng tin thường ghi **business state + outbox event** trong cùng transaction, rồi phát sang audit pipeline; event ở outbox có thể được gửi lại nên consumer phải idempotent theo `eventId`.
+If a transaction rolls back, a `refund:approve` event with outcome `COMMITTED` **must never be treated as having occurred**. Reliable implementations typically write **business state + outbox event** in the same transaction, then publish to the audit pipeline; outbox events may be redelivered, so consumers must be idempotent by `eventId`.
 
-## 12. Kiểm toán hậu kiểm: truy vết các bước đã commit
+## 12. Post-hoc auditing: tracing committed steps
 
-Một detector độc lập định kỳ hoặc theo event stream có thể đối chiếu:
+An independent detector running periodically or over an event stream can correlate:
 
 ```text
 REQUESTED (Alice, COMMITTED)
   -> APPROVED (Alice, COMMITTED)
   -> EXECUTED (Minh, COMMITTED)
 
-Kết luận:
+Conclusion:
   CONFIRMED_VIOLATION: SELF_APPROVAL
 ```
 
-Trái lại:
+By contrast:
 
 ```text
 REQUESTED (Alice, COMMITTED)
@@ -520,18 +520,18 @@ REQUESTED (Alice, COMMITTED)
   -> APPROVED (Bob, COMMITTED)
   -> EXECUTED (Minh, COMMITTED)
 
-Kết luận:
-  PREVENTED_ATTEMPT tại request của Alice;
-  workflow hoàn tất không vi phạm SOD-REFUND-01.
+Conclusion:
+  PREVENTED_ATTEMPT on Alice's request;
+  workflow completed without violating SOD-REFUND-01.
 ```
 
-### Truy vấn SQL phát hiện ví dụ
+### Example detection SQL query
 
-Giả sử hệ thống lưu các event *đã commit* trong bảng `audit_business_events` với `workflow_run_id`, `tenant_id`, `action`, `effective_human_id`, `amount_vnd` và `outcome`. Mỗi run trong ví dụ có đúng một sự kiện tạo, phê duyệt và thực thi; nếu có retry/reapprove, **phải chọn bản authoritative theo transition/version** trước khi join.
+Suppose the system stores *committed* events in `audit_business_events` with `workflow_run_id`, `tenant_id`, `action`, `effective_human_id`, `amount_vnd`, and `outcome`. Each run in the example has exactly one create, approve, and execute event; if retries/re-approvals exist, **select the authoritative record per transition/version** before joining.
 
 ```sql
--- PostgreSQL minh họa: chỉ so các bước business đã COMMITTED
--- trong cùng tenant + workflow run; KHÔNG so HTTP attempts.
+-- Illustrative PostgreSQL: compares only COMMITTED business steps
+-- within the same tenant + workflow run; DOES NOT compare HTTP attempts.
 SELECT
   req.tenant_id,
   req.workflow_run_id,
@@ -565,37 +565,37 @@ WHERE req.action  = 'refund:request'
   );
 ```
 
-**Giới hạn quan trọng:** query là minh họa việc đối chiếu, chưa phải một detector production đầy đủ. Nó chỉ thấy run có **cả ba event**; self-approval đã commit nhưng chưa execute vẫn là vấn đề và cần query riêng cho cặp request–approve. Nếu `effective_human_id` là `NULL`, phép so sánh SQL có thể không đánh dấu xung đột; đó phải là **EVIDENCE_GAP**. Với nhiều chu kỳ phê duyệt, partial failures, refund đổi amount hoặc currency, cần version/run/correlation và snapshot theo thời điểm; không tạo tích Descartes từ các event lặp.
+**Important limitations:** the query illustrates correlation, not a complete production detector. It sees only runs with **all three events**; a committed self-approval not yet executed is still an issue and needs a separate query for the request–approve pair. If `effective_human_id` is `NULL`, SQL equality may fail to flag a conflict; that must surface as **EVIDENCE_GAP**. For multiple approval cycles, partial failures, or refunds changing amount/currency, version/run/correlation and point-in-time snapshots are required; avoid Cartesian products from repeated events.
 
-### Hai truy vấn bổ sung cần thiết
+### Two additional necessary queries
 
-1. **Kiểm toán approval:** ghép chỉ `refund:request` và `refund:approve` cùng run, tìm requester = approver ngay khi approval commit, không cần đợi execute.
-2. **Kiểm toán tính đầy đủ:** so business state (ví dụ status `APPROVED`) với outbox/audit đã commit. Nếu state có approval nhưng không có approver đáng tin, đánh dấu **EVIDENCE_GAP**, không xem đó là bằng chứng hợp lệ.
+1. **Approval audit:** join only `refund:request` and `refund:approve` on the same run, catching `requester = approver` as soon as approval commits without waiting for execution.
+2. **Completeness audit:** compare business state (e.g., status `APPROVED`) against committed outbox/audits. If state shows approved without a trusted approver, flag **EVIDENCE_GAP** rather than treating it as valid evidence.
 
-## 13. Audit SSD: phát hiện role assignment xung đột theo thời gian
+## 13. Auditing SSD: detecting conflicting role assignments over time
 
-Giả sử trong tenant A có rule:
+Suppose tenant A has this rule:
 
 ```text
 SOD-ROLE-02:
-  vendor:create-role và vendor:approve-payment-role
-  không được được gán đồng thời cho cùng effectiveHumanId
-  trong cùng tenant.
+  vendor:create-role and vendor:approve-payment-role
+  must not be simultaneously assigned to the same effectiveHumanId
+  in the same tenant.
 ```
 
-Không nên chỉ query:
+Do not query only:
 
 ```sql
--- Phản mẫu: chỉ xem trạng thái role hiện tại.
+-- Anti-pattern: looks only at current role state.
 SELECT principal_id
 FROM current_role_assignments
 GROUP BY principal_id
 HAVING COUNT(DISTINCT role_name) > 1;
 ```
 
-Query này sai về **ngữ nghĩa** vì nhiều role không nhất thiết xung đột, không xét tenant, và bỏ qua lịch sử.
+This query is **semantically wrong** because holding multiple roles does not imply conflict, it ignores tenants, and it ignores history.
 
-### Dữ liệu đúng cần cho SSD
+### Proper data required for SSD
 
 ```text
 role_assignments_history:
@@ -610,193 +610,193 @@ role_assignments_history:
   assignment_event_id
 ```
 
-Trong một quy tắc cấm hai role cùng tenant, các khoảng hiệu lực `[valid_from, valid_to)` chồng lấn khi:
+Under a rule forbidding two roles in the same tenant, validity intervals `[valid_from, valid_to)` overlap when:
 
 ```text
 start_A < end_B AND start_B < end_A
 ```
 
-Hãy dùng giá trị cuối khoảng nhất quán cho `valid_to=null` (chưa kết thúc). Với scope project, phải xem hai assignment có thực sự **trùng phạm vi cấm** không, không chỉ cùng tenant. Nếu một role hết hiệu lực trước khi role kia bắt đầu, **không kết luận đồng thời xung đột**.
+Use a consistent interval-end sentinel for `valid_to=null` (unended). With project scope, verify whether the two assignments actually **overlap in prohibited scope**, not merely in the same tenant. If one role ended before the other began, **do not conclude simultaneous conflict**.
 
-### SoD sau khi cấp role vẫn cần check tại điểm sử dụng
+### Even after role assignment, SoD still needs checks at point of use
 
-SSD kiểm soát assignment không bảo vệ khỏi:
+Assignment-level SSD does not protect against:
 
-- Một service có đặc quyền thực thi thay actor.
-- Truy cập qua route cũ không enforce role.
-- Race giữa revoke và commit.
-- Delegation hoặc nhiều account của cùng người.
+- A privileged service executing on an actor's behalf.
+- Access via a legacy route not enforcing roles.
+- Races between revocation and commit.
+- Delegation or multiple accounts of one person.
 
-Vì thế vừa phải kiểm tra **ngay lúc cấp role** vừa kiểm toán **lịch sử và hành động** theo DSD.
+Therefore you must both check **at role-grant time** and audit **history and actions** under DSD.
 
-## 14. Chất lượng bằng chứng: completeness, ordering, integrity
+## 14. Evidence quality: completeness, ordering, integrity
 
-Một audit stream có thể rời rạc vì queue retry, event mất, DB rollback hoặc đồng hồ khác nhau. Detective control phải quản lý:
+An audit stream can become fragmented due to queue retries, lost events, DB rollbacks, or clock skew. Detective controls must manage:
 
-### Tính đầy đủ (completeness)
+### Completeness
 
-- Mọi transition có ảnh hưởng SoD phải phát event; không chỉ frontend hoặc route mới.
-- REST, GraphQL, gRPC, worker, batch/import, admin console và script vận hành đều cần chung enforcement/audit contract.
-- Đối chiếu **số bản ghi thực sự chuyển trạng thái** với số event đã commit.
-- Audit pipeline có chỉ số lag, dead-letter, replay và cảnh báo missing event.
-- Khi không thể chứng minh dữ liệu đầy đủ, báo **INCONCLUSIVE**, không mặc định hợp lệ.
+- Every SoD-impacting transition must emit an event; not only the frontend or new routes.
+- REST, GraphQL, gRPC, workers, batch/imports, admin consoles, and ops scripts must share the same enforcement/audit contract.
+- Reconcile **records that actually transitioned state** against committed events.
+- Audit pipelines need metrics for lag, dead-letters, replays, and missing-event alerts.
+- When completeness cannot be proven, report **INCONCLUSIVE**, never assume valid.
 
-### Thứ tự và idempotency
+### Ordering and idempotency
 
-- `occurredAt` và `recordedAt` khác nhau; queue có thể giao event không theo thứ tự.
-- Dùng `workflow_run_id`, state version, monotonic sequence/transaction ID để dựng lại thứ tự, không chỉ sort timestamp.
-- Deduplicate bằng `eventId` hoặc business idempotency key đáng tin.
-- Không coi retry gửi cùng event hai lần là hai lần approve.
-- Mọi replay cần bảo toàn attribution/provenance và không tự tạo authorization mới.
+- `occurredAt` and `recordedAt` differ; queues can deliver events out of order.
+- Use `workflow_run_id`, state version, or monotonic sequence/transaction IDs to reconstruct order, not timestamps alone.
+- Deduplicate using `eventId` or a trusted business idempotency key.
+- Never count a redelivered event twice as two approvals.
+- Every replay must preserve attribution/provenance without generating new authorizations.
 
-### Tính toàn vẹn, chống sửa xóa
+### Integrity and tamper resistance
 
-- Phân quyền viết audit khác phân quyền đọc audit; actor nghiệp vụ không tự xóa/sửa bằng chứng của chính mình.
-- Có thể dùng **append-only storage**, quyền hạn chế, lưu ngoài account/role nghiệp vụ, WORM/object-lock hoặc cơ chế tương ứng theo yêu cầu.
-- Hash chaining, chữ ký số và timestamp/anchor độc lập giúp **phát hiện thay đổi** khi triển khai đúng; chỉ băm log trong cùng DB mà một admin có thể sửa cả log lẫn hash **không bảo đảm bất biến**.
-- Bảo vệ audit khỏi lộ dữ liệu cá nhân; retention và legal hold phải theo policy tổ chức.
+- Separate audit write permissions from audit read permissions; business actors must not alter/delete their own evidence.
+- Use **append-only storage**, restricted permissions, storage outside business accounts/roles, WORM/object-lock, or equivalent mechanisms per requirements.
+- Hash chaining, digital signatures, and independent timestamps/anchors help **detect tampering** when properly implemented; hashing logs inside the same DB where an admin can edit both logs and hashes **does not guarantee immutability**.
+- Protect audits from leaking personal data; enforce retention and legal holds per organizational policy.
 
-**Audit đáng tin không chỉ là log nhiều:** bằng chứng phải có nguồn xác minh, đầy đủ, được gắn đúng workflow và không dễ bị cùng actor vi phạm sửa đổi.
+**Trustworthy auditing is not just lots of logs:** evidence must have verified provenance, completeness, exact workflow binding, and protection against modification by the violating actor.
 
-## 15. Điều tra cảnh báo và phân biệt false positive
+## 15. Investigating alerts and distinguishing false positives
 
-Khi detector phát hiện dấu hiệu:
+When the detector raises an indicator:
 
-1. **Khoanh vùng:** xác định tenant, resource, workflow run, các actor và action.
-2. **Kiểm tra loại finding:** bị chặn, đã commit trái rule hay dữ liệu thiếu.
-3. **Đối chiếu trạng thái thật:** query DB/workflow và outbox authoritative, không chỉ access log.
-4. **Xác minh identity:** delegation, impersonation, account alias, workload và effective human mapping.
-5. **Dựng lại policy theo thời điểm:** rule/version, amount/currency, role assignments, approval route, các ngoại lệ được cấp phép.
-6. **Đánh giá tác động:** thanh toán đã thực hiện chưa, quyền đã cấp chưa, tenant/data nào liên quan, có thông tin bị xuất trái phép không.
-7. **Kiểm soát khẩn cấp theo quy trình:** đóng đường bypass hoặc tạm dừng workflow khi phù hợp; không tự sửa/xóa chứng cứ.
-8. **Xử lý và cải tiến:** incident/case ID, owner điều tra, kết luận, root cause, remediation và test hồi quy.
+1. **Scope:** identify tenant, resource, workflow run, actors, and actions.
+2. **Check finding type:** blocked, committed against rule, or missing data.
+3. **Cross-check actual state:** query authoritative DB/workflow and outbox, not only access logs.
+4. **Verify identities:** delegation, impersonation, account aliases, workloads, and effective human mapping.
+5. **Reconstruct point-in-time policy:** rule/version, amount/currency, role assignments, approval route, authorized exceptions.
+6. **Assess impact:** was payout executed, permission granted, which tenants/data touched, any unauthorized export?
+7. **Emergency containment per procedure:** close bypass paths or pause workflows as appropriate; never alter/delete evidence.
+8. **Remediate and improve:** incident/case ID, investigation owner, conclusion, root cause, remediation, and regression tests.
 
-### Các nguyên nhân false positive thường gặp
+### Common causes of false positives
 
-| Tín hiệu | Có thể không phải vi phạm vì |
+| Signal | Why it might not be a violation |
 | --- | --- |
-| Requester ID = approver ID trong input JSON | Dữ liệu client giả, không phản ánh actor server |
-| User gửi approve request và nhận `403` | Attempt bị chặn, không có approval commit |
-| Cùng một service account thực thi cả hai bước | Service có thể là proxy; cần effective human/workflow attribution |
-| Cùng role requester/approver | DSD cấm cùng actor trên **một run**, không nhất thiết cấm gán role |
-| Approval xuất hiện hai lần | Duplicate delivery hoặc retry cùng event ID |
-| Role hiện tại xung đột | Có thể không từng chồng lấn tại thời điểm action; phải xem lịch sử |
-| Một người approve hai refund khác nhau | Policy có thể chỉ cấm tự duyệt **cùng refund** |
-| Tên hiển thị hai account giống nhau | Không đủ chứng minh cùng người |
+| Requester ID = approver ID in JSON input | Spoofed client data, does not reflect server actor |
+| User sent approve request and got `403` | Blocked attempt, no approval committed |
+| Same service account executed both steps | Service may be a proxy; inspect effective human/workflow attribution |
+| Same role holds requester/approver | DSD forbids same actor on **one run**, not necessarily assigning the role |
+| Approval appears twice | Duplicate delivery or retry with same event ID |
+| Current roles conflict | Might not have overlapped at action time; inspect history |
+| One person approves two different refunds | Policy may only forbid self-approving **the same refund** |
+| Two accounts share display name | Insufficient to prove same person |
 
-Và các nguyên nhân **false negative**:
+And causes of **false negatives**:
 
-- Chỉ query action `EXECUTED`, bỏ qua self-approval đã `COMMITTED` nhưng chưa execute.
-- Không có event từ route legacy/job worker.
-- `effectiveHumanId` bị NULL và query dùng dấu `=`.
-- Approval bị rollback nhưng detector chỉ đọc “PDP Permit”.
-- Hai tài khoản khác nhau thuộc cùng người nhưng policy chỉ so `principalId`.
-- Người có quyền sửa audit xóa event và detector không có đối chiếu độc lập.
+- Querying only `EXECUTED` actions, missing self-approvals that `COMMITTED` without executing yet.
+- Missing events from legacy routes or job workers.
+- `effectiveHumanId` is `NULL` and queries use `=`.
+- Approval rolled back, yet detector reads only "PDP Permit."
+- Two different accounts belong to one person while policy compares only `principalId`.
+- Someone with audit-edit access deleted events and the detector lacks independent reconciliation.
 
-Không được ép kết luận khi chứng cứ mâu thuẫn; phải đánh dấu investigation với độ tin cậy phù hợp.
+Never force a conclusion when evidence conflicts; flag the investigation with appropriate confidence.
 
-## 16. Exception, break-glass và bù trừ kiểm soát
+## 16. Exceptions, break-glass, and compensating controls
 
-Có tổ chức cần xử lý khẩn cấp khi thiếu người approve. **Exception SoD phải là một chính sách riêng được phê duyệt trước**, không phải nút “ignore SoD” vô điều kiện.
+Organizations sometimes need emergency handling when approvers are unavailable. **SoD exceptions must be a dedicated pre-approved policy**, never an unconditional "ignore SoD" button.
 
-Một ngoại lệ có thể đòi hỏi:
+An exception may require:
 
-- Tình huống, action và resource cụ thể; giới hạn tenant/số tiền/thời hạn.
-- Cấp quyền qua người/phòng ban có thẩm quyền **khác với người hưởng lợi**.
-- Xác thực mạnh, lý do, ticket/case và thời hạn.
-- Bằng chứng các biện pháp bù trừ như review hậu kiểm bởi người độc lập.
-- Chống tái sử dụng exception sang resource/workflow khác; khả năng thu hồi.
-- Event rõ `EXCEPTION_APPLIED`, `approvedBy` đáng tin, policy exception version, outcome.
+- Specific scenario, action, and resource; tenant/amount/time limits.
+- Approval by an authorized person/department **distinct from the beneficiary**.
+- Strong authentication, justification, ticket/case, and expiration.
+- Evidence of compensating controls such as independent post-hoc review.
+- Preventing reuse across other resources/workflows; revocation capability.
+- Explicit `EXCEPTION_APPLIED` event, trusted `approvedBy`, exception policy version, outcome.
 
-**Không được** âm thầm coi exception là “không có vi phạm”. Báo cáo phải phân biệt **vi phạm trái policy**, **ngoại lệ được phê duyệt hợp lệ** và **ngoại lệ thiếu bằng chứng**. Nếu quy tắc pháp lý/kiểm toán yêu cầu phân tách bắt buộc, không thể tự tạo ngoại lệ kỹ thuật để bỏ qua.
+**Never** silently treat an exception as "no violation." Reports must distinguish **policy violations**, **validly approved exceptions**, and **unsubstantiated exceptions**. If legal/audit rules mandate strict separation, technical exceptions cannot be created to bypass it.
 
-## 17. Multi-tenant và quyền admin không được làm mờ SoD
+## 17. Multi-tenancy and admin privileges must not blur SoD
 
-Một principal có thể là `tenant_admin@org_a` và `viewer@org_b`. Khi duyệt refund B, quyền admin A **không tạo quyền** tại B, cũng không làm actor thành người độc lập với chính mình.
+A principal may be `tenant_admin@org_a` and `viewer@org_b`. When approving a B refund, admin permissions in A **grant no rights** in B, nor do they make the actor independent from themselves.
 
-Các test và audit phải xác minh:
+Tests and audits must verify:
 
-- Role assignment có tenant scope chính xác, không chọn “role cao nhất của user”.
-- Resource tenant lấy từ DB đáng tin, không tin `X-Tenant-Id`, path hoặc body.
-- Workflow run không bị trộn giữa A/B dù resource ID trùng.
-- Group membership hoặc delegate hợp lệ chỉ trong tenant/phạm vi đã được cấp.
-- Platform admin/break-glass có action riêng và không bypass SoD nếu policy không cho phép.
-- Job worker thực thi on-behalf-of ghi đủ actor gốc và quyền tại thời điểm execute.
+- Role assignments have exact tenant scope, never picking "the user's highest role."
+- Resource tenant comes from trusted DB, never trusting `X-Tenant-Id`, path, or body.
+- Workflow runs never mix between A and B even if resource IDs collide.
+- Group memberships or delegations are valid only within the granted tenant/scope.
+- Platform admin/break-glass has separate actions and does not bypass SoD unless policy permits.
+- Job workers executing on-behalf-of record both original actor and permissions at execution time.
 
-**Chia sẻ chéo tenant** nếu có cũng cần grant action/resource rõ ràng; một grant đọc document B không cho user A duyệt refund B.
+**Cross-tenant sharing**, if supported, still requires explicit action/resource grants; a document read grant in B does not let an A user approve a refund in B.
 
-## 18. Concurrency và TOCTOU: audit sau commit phải đúng sự thật
+## 18. Concurrency and TOCTOU: post-commit audits must reflect truth
 
-Giả sử Bob gọi `approve` khi refund đang `REQUESTED`, đồng thời Alice thay đổi thông tin workflow hoặc role của Bob bị thu hồi:
+Suppose Bob calls `approve` while refund is `REQUESTED`, while Alice simultaneously edits workflow data or Bob's role is revoked:
 
 ```text
-t0: PIP đọc requester=Alice, status=REQUESTED
-t1: PDP kết luận Bob được approve
-t2: Bob mất role approver / workflow được sửa
-t3: Handler ghi status=APPROVED theo kết quả cũ
+t0: PIP reads requester=Alice, status=REQUESTED
+t1: PDP concludes Bob may approve
+t2: Bob loses approver role / workflow is edited
+t3: Handler writes status=APPROVED using stale result
 ```
 
-**Chỉ kiểm tra ngoài transaction là chưa đủ** cho quy trình rủi ro cao. Nên thiết kế:
+**Checking solely outside the transaction is insufficient** for high-risk flows. Design:
 
-- Transition dựa trên **state/version guard**, ví dụ `WHERE status='REQUESTED' AND version=:expected`.
-- Guard/transaction hoặc consistency token cho **các quan hệ ảnh hưởng SoD**: requester, approver, tenant, amount, role, grant, policy version.
-- Tránh hai concurrent approval làm ghi đè actor hoặc sinh hai event commit không nhất quán.
-- DB state và event `APPROVED_COMMITTED` được ghi nguyên tử hoặc qua outbox có reconciliation tin cậy.
-- Khi conflict, trả lỗi đúng semantics; không trả `200` rồi lặng lẽ bỏ hoặc tự retry bằng quyền cũ.
+- Transitions using **state/version guards**, e.g. `WHERE status='REQUESTED' AND version=:expected`.
+- Guards/transactions or consistency tokens covering **SoD-affecting relations**: requester, approver, tenant, amount, role, grant, policy version.
+- Prevent two concurrent approvals from overwriting the actor or emitting inconsistent commit events.
+- DB state and `APPROVED_COMMITTED` event written atomically or via reliable outbox reconciliation.
+- On conflict, return semantically right errors; never return `200` and silently drop or retry with stale permissions.
 
-**Audit không thay thế transaction.** Một detector có thể phát hiện lỗi, nhưng không khôi phục được tiền đã hoàn hay quyền đã cấp nếu preventive control bị vượt.
+**Auditing does not replace transactions.** A detector can uncover a flaw, yet cannot automatically undo disbursed funds or granted roles if preventive controls were bypassed.
 
-## 19. Ma trận kiểm thử audit SoD
+## 19. SoD audit test matrix
 
-Chuẩn bị ít nhất hai tenant, actor Alice/Bob/Minh, refund giá trị thấp và cao, role/history, một case impersonation và một workflow async. Kiểm thử cả **response**, **DB state**, **outbox** và **kết luận detector**:
+Prepare at least two tenants, actors Alice/Bob/Minh, low- and high-value refunds, role/history records, an impersonation case, and an async workflow. Test **response**, **DB state**, **outbox**, and **detector conclusions**:
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected outcome |
 | --- | --- | --- |
-| 1 | Alice request, Alice approve | Bị Deny; `PREVENTED_ATTEMPT` nếu không commit |
-| 2 | Alice request, Bob approve | SoD Permit nếu RBAC/ABAC đủ |
-| 3 | Alice request, Bob approve, Minh execute 80 triệu | Hợp lệ theo rule ba người |
-| 4 | Alice request, Bob approve, Bob execute 80 triệu | Deny nếu chặn; vi phạm nếu đã commit |
-| 5 | Alice request, Bob approve, Alice execute 80 triệu | Deny; không execute |
-| 6 | Alice request, Bob approve, Bob execute 2 triệu | Có thể hợp lệ theo rule hai người |
-| 7 | Alice request, Alice approve, API trả 403 và DB không đổi | Attempt bị chặn, không xác nhận vi phạm thực thi |
-| 8 | Alice request, Alice approve, API trả 403 nhưng DB đổi | Detector phải phát hiện side effect trái quyền |
-| 9 | Approval trái rule commit, chưa execute | Vi phạm approval vẫn được phát hiện |
-| 10 | PDP Permit nhưng transaction rollback | Không coi nghiệp vụ đã commit |
-| 11 | Audit event lặp do retry | Deduplicate theo `eventId` |
-| 12 | Request/approval từ hai workflow run khác nhau | Không ghép sai run |
-| 13 | Cùng refund, reopen/reapprove | Ghép đúng cycle/transition version |
-| 14 | Actor cùng tên hiển thị, ID người khác nhau | Không tự kết luận cùng người |
-| 15 | Hai account thuộc một effective human được xác minh | Phát hiện nếu policy yêu cầu khác người |
-| 16 | On-behalf-of thiếu actor gốc | `EVIDENCE_GAP`, không kết luận hợp lệ |
-| 17 | Workload thực thi thay người dùng | Ghi workload + effective human/authorization chain |
-| 18 | Alice thuộc admin A, refund B | Không dùng quyền A để approve B |
-| 19 | Resource ID trùng giữa A/B | Join theo tenant + workflow run |
-| 20 | Header `X-Tenant-Id` bị giả | Không thay nguồn tenant thật |
-| 21 | Role requester/approver được gán đồng thời (SSD) | Detection theo interval/scope |
-| 22 | Hai role không xung đột | Không cảnh báo chỉ vì nhiều role |
-| 23 | Role assignment không chồng lấn theo thời gian | Không báo SSD violation |
-| 24 | Grant bị revoke trước commit | Guard ngăn thao tác trái quyền |
-| 25 | Concurrent approve cùng run | Một transition hợp lệ, không double commit |
-| 26 | Approval event bị thiếu nhưng DB đã APPROVED | `EVIDENCE_GAP`/reconciliation alert |
-| 27 | Audit queue giao event sai thứ tự | Dựng lại bằng run/state version |
-| 28 | Event thiếu `effectiveHumanId` | Không đánh dấu clean; điều tra gap |
-| 29 | Detector chỉ dùng policy mới với event cũ | Test phát hiện sai kết luận, dùng policy version lịch sử |
-| 30 | Amount đổi từ thấp sang cao giữa approve và execute | Dùng snapshot/version đúng thời điểm và guard |
-| 31 | Currency không phải VND | Không áp ngưỡng VND nếu chưa có chính sách chuyển đổi |
-| 32 | Request bị Deny, nhưng job/email/outbox được tạo | Test fail: side effect trái quyền |
-| 33 | Route legacy không phát audit event | Route inventory/reconciliation phát hiện |
-| 34 | GraphQL/gRPC/worker gọi workflow | Cùng SoD policy và audit contract |
-| 35 | Người vi phạm thử sửa/xóa audit log | Bị chặn/được phát hiện qua integrity check |
-| 36 | Ngoại lệ có phê duyệt, scope và hạn hợp lệ | Phân loại `EXCEPTION_APPLIED` tường minh |
-| 37 | Ngoại lệ không có người phê duyệt độc lập | Không được coi là ngoại lệ hợp lệ |
-| 38 | Tenant A xem audit SOD tenant B | Không lộ log trái tenant |
-| 39 | Alert bị đóng mà chưa có bằng chứng | Case record phải giữ trạng thái và reviewer |
-| 40 | Detector chạy lại trên cùng event | Kết quả idempotent, không tạo case trùng |
+| 1 | Alice requests, Alice approves | Denied; `PREVENTED_ATTEMPT` if uncommitted |
+| 2 | Alice requests, Bob approves | SoD Permit if RBAC/ABAC satisfied |
+| 3 | Alice requests, Bob approves, Minh executes 80M | Valid under three-person rule |
+| 4 | Alice requests, Bob approves, Bob executes 80M | Denied if blocked; violation if committed |
+| 5 | Alice requests, Bob approves, Alice executes 80M | Denied; no execution |
+| 6 | Alice requests, Bob approves, Bob executes 2M | May be valid under two-person rule |
+| 7 | Alice requests, Alice approves, API returns 403 and DB unchanged | Blocked attempt, no confirmed execution violation |
+| 8 | Alice requests, Alice approves, API returns 403 yet DB changed | Detector must uncover unauthorized side effect |
+| 9 | Rule-violating approval commits, not yet executed | Approval violation still detected |
+| 10 | PDP Permits yet transaction rolls back | Do not treat business action as committed |
+| 11 | Duplicate audit event from retry | Deduplicated by `eventId` |
+| 12 | Request/approval from two different workflow runs | Do not join across runs |
+| 13 | Same refund, reopened/re-approved | Correlate exact cycle/transition version |
+| 14 | Actors share display name, different person IDs | Do not assume same person |
+| 15 | Two accounts belong to one verified effective human | Detected if policy requires distinct humans |
+| 16 | On-behalf-of missing original actor | `EVIDENCE_GAP`, never conclude valid |
+| 17 | Workload executes on user's behalf | Record workload + effective human/authorization chain |
+| 18 | Alice is admin of A, refund in B | Do not use A's permissions to approve B |
+| 19 | Resource ID collides between A/B | Join on tenant + workflow run |
+| 20 | Spoofed `X-Tenant-Id` header | Does not override real tenant source |
+| 21 | Requester/approver roles assigned concurrently (SSD) | Detected by interval/scope |
+| 22 | Two non-conflicting roles | Do not alert merely for multiple roles |
+| 23 | Role assignments do not overlap in time | Do not report SSD violation |
+| 24 | Grant revoked before commit | Guard blocks unauthorized operation |
+| 25 | Concurrent approve on same run | Single valid transition, no double commit |
+| 26 | Approval event missing yet DB shows APPROVED | `EVIDENCE_GAP`/reconciliation alert |
+| 27 | Audit queue delivers events out of order | Reconstruct via run/state version |
+| 28 | Event missing `effectiveHumanId` | Never mark clean; investigate gap |
+| 29 | Detector applies new policy to old events | Test flags wrong conclusion; use historical policy version |
+| 30 | Amount changes from low to high between approve and execute | Use point-in-time snapshot/version and guard |
+| 31 | Currency is not VND | Do not apply VND threshold without conversion policy |
+| 32 | Request Denied, yet job/email/outbox created | Test fails: unauthorized side effect |
+| 33 | Legacy route fails to emit audit events | Route inventory/reconciliation catches it |
+| 34 | GraphQL/gRPC/worker invokes workflow | Same SoD policy and audit contract |
+| 35 | Violator attempts to alter/delete audit logs | Blocked/detected via integrity checks |
+| 36 | Validly approved, scoped, unexpired exception | Explicitly classified `EXCEPTION_APPLIED` |
+| 37 | Exception lacking independent approver | Not treated as valid exception |
+| 38 | Tenant A reads SOD audits of tenant B | No cross-tenant log leak |
+| 39 | Alert closed without evidence | Case record retains state and reviewer |
+| 40 | Detector reruns on same event | Idempotent result, no duplicate case |
 
-### Kiểm thử tự động minh họa
+### Illustrative automated tests
 
 ```ts
-// Giả mã test tích hợp, không chạy độc lập.
+// Integration test pseudocode, not standalone runnable.
 test("self approval is blocked with no side effect", async () => {
   const before = await testDb.refund("org_a", "refund_17");
   const outboxBefore = await testOutbox.count("org_a", "refund_17");
@@ -819,97 +819,97 @@ test("self approval is blocked with no side effect", async () => {
 });
 
 test("committed self approval is detected, not called blocked", async () => {
-  // Fixture cố ý tạo state/event xấu qua test-only seeding,
-  // KHÔNG thực hiện nghiệp vụ trái quyền trên dữ liệu thật.
+  // Fixture deliberately seeds bad state/events via test-only seeding,
+  // NEVER performing unauthorized business ops on real data.
   await fixture.seedCommittedSelfApproval("org_a", "run_bad_1");
   const result = await sodDetector.evaluateRun("org_a", "run_bad_1");
   expect(result.category).toBe("CONFIRMED_VIOLATION");
 });
 ```
 
-Negative tests phải có **đối chứng dương**: Bob approve yêu cầu hợp lệ của Alice và Minh execute hợp lệ để biết API/fixture/detector hoạt động. Không dùng test chỉ so `403` mà bỏ qua DB, queue, role history và event.
+Negative tests need **positive controls**: Bob validly approves Alice's request and Minh validly executes so we know the API/fixture/detector actually work. Never write tests checking only `403` while ignoring DB, queues, role history, and events.
 
-## 20. Theo dõi, báo cáo và phản ứng khi phát hiện
+## 20. Monitoring, reporting, and incident response
 
-Một dashboard SoD có thể phân nhóm:
+An SoD dashboard can group metrics as:
 
-| Chỉ số | Ý nghĩa | Lưu ý |
+| Metric | Meaning | Note |
 | --- | --- | --- |
-| `prevented_attempts` | Số request trái SoD bị chặn | Không cộng vào số vi phạm đã commit |
-| `confirmed_violations` | Số workflow/action có commit trái rule | Deduplicate theo case/run/rule |
-| `evidence_gaps` | Thiếu hoặc mâu thuẫn thông tin audit | Không coi là sạch |
-| `exceptions_applied` | Số ngoại lệ có phê duyệt hợp lệ | Theo scope, expiry và reviewer |
-| `detector_lag` | Độ trễ từ business commit tới kết luận | Cảnh báo nếu vượt SLA giám sát |
-| `remediation_status` | New/investigating/contained/resolved | Kết luận phải gắn case owner |
+| `prevented_attempts` | Count of blocked SoD-violating requests | Do not add into committed violations |
+| `confirmed_violations` | Count of workflows/actions committed against rule | Deduplicate by case/run/rule |
+| `evidence_gaps` | Missing or conflicting audit information | Never treat as clean |
+| `exceptions_applied` | Count of validly approved exceptions | Track scope, expiry, and reviewer |
+| `detector_lag` | Latency from business commit to conclusion | Alert if exceeding monitoring SLA |
+| `remediation_status` | New/investigating/contained/resolved | Conclusion must link case owner |
 
-Một workflow ứng phó phù hợp:
+An appropriate response workflow:
 
-1. Cảnh báo mức độ theo rule, action và tác động; bảo vệ dữ liệu audit khi thông báo.
-2. Gán case ID, owner và hạn xử lý; không tự động coi mọi attempt là gian lận.
-3. Giới hạn thao tác đang tiếp diễn theo quy trình khi có nguy cơ tổn hại.
-4. Xác minh evidence, identity, state, policy version và ngoại lệ.
-5. Quyết định khắc phục: thu hồi grant, tạm dừng workflow, hoàn tác nếu hợp lệ, bổ sung guard, review hệ thống liên quan.
-6. Ghi nhận root cause, người phê duyệt kết luận và test hồi quy.
+1. Alert with severity based on rule, action, and impact; protect audit data in notifications.
+2. Assign case ID, owner, and SLA; do not automatically assume every attempt is fraud.
+3. Contain ongoing operations per procedure when harm is possible.
+4. Verify evidence, identities, state, policy version, and exceptions.
+5. Decide remediation: revoke grants, pause workflow, reverse if lawful, add guards, review related systems.
+6. Record root cause, conclusion approver, and regression tests.
 
-Với giao dịch tài chính/nhân sự, xử lý khẩn cấp cần tuân theo quy trình vận hành và pháp lý thực tế; detector không nên tự đảo giao dịch đã commit khi chưa có thẩm quyền.
+For financial or HR transactions, emergency actions must follow real operational and legal procedures; detectors should not automatically reverse committed transactions without proper authority.
 
-## 21. Bài tập tình huống
+## 21. Case studies
 
-**Tình huống A — Tự duyệt bị chặn.** Alice gửi approve cho refund do mình tạo, PDP trả `Deny`, DB không đổi, audit có `SELF_APPROVAL`. Đây có phải vi phạm SoD đã xảy ra không?
+**Scenario A — Blocked self-approval.** Alice sends approve for a refund she created, PDP returns `Deny`, DB is unchanged, and audit records `SELF_APPROVAL`. Is this an occurred SoD violation?
 
-**Đáp án:** Đây là **PREVENTED_ATTEMPT**, không phải `CONFIRMED_VIOLATION`. Có thể ghi nhận rủi ro/hành vi, nhưng kiểm soát đã chặn side effect.
+**Answer:** This is a **PREVENTED_ATTEMPT**, not `CONFIRMED_VIOLATION`. Risk/behavior can be tracked, yet controls stopped the side effect.
 
-**Tình huống B — HTTP `403` nhưng có commit.** Handler cập nhật refund thành APPROVED trước khi kiểm SoD, rồi trả `403`. Detector nên kết luận gì?
+**Scenario B — HTTP `403` yet committed.** A handler updates refund to APPROVED before checking SoD, then returns `403`. What should the detector conclude?
 
-**Đáp án:** Nếu evidence cho thấy self-approval đã commit, đó là **CONFIRMED_VIOLATION** hoặc ít nhất incident side effect trái quyền cần điều tra. Chỉ nhìn HTTP `403` là sai.
+**Answer:** If evidence shows self-approval committed, it is a **CONFIRMED_VIOLATION** or at minimum an unauthorized side-effect incident requiring investigation. Looking solely at HTTP `403` is wrong.
 
-**Tình huống C — Khác account, cùng người.** Alice dùng `alice_work` để request và `alice_admin` để approve. Hai `principalId` khác nhau. Có thỏa SoD không?
+**Scenario C — Different accounts, same person.** Alice uses `alice_work` to request and `alice_admin` to approve. The two `principalId`s differ. Does it satisfy SoD?
 
-**Đáp án:** Không nếu policy yêu cầu **hai con người độc lập** và hệ thống đã xác minh hai tài khoản thuộc cùng một người. Cần identity binding phù hợp và lưu effective human; không chỉ so account ID.
+**Answer:** No, if policy requires **two independent humans** and the system verified both accounts belong to one person. Proper identity binding and storing effective human are needed; comparing only account IDs is insufficient.
 
-**Tình huống D — Rule thay đổi.** Tháng trước ngưỡng ba người là 100 triệu, tháng này là 50 triệu. Detector đọc event tháng trước rồi áp policy hiện tại. Có chính xác không?
+**Scenario D — Rule changed.** Last month the three-person threshold was 100 million; this month it is 50 million. The detector reads last month's events and applies current policy. Is that accurate?
 
-**Đáp án:** Không. Đánh giá lịch sử phải dựa trên **policy version có hiệu lực tại thời điểm event**, snapshot amount/currency và scope liên quan; nếu không có lịch sử, ghi nhận evidence gap.
+**Answer:** No. Historical evaluation must use the **policy version effective at event time**, plus amount/currency snapshot and relevant scope; if historical data is unavailable, record an evidence gap.
 
-**Tình huống E — Audit không đầy đủ.** DB ghi refund APPROVED nhưng không có event approver. Có thể kết luận không vi phạm vì không tìm thấy cùng người không?
+**Scenario E — Incomplete audit.** DB shows refund APPROVED without an approver event. Can we conclude no violation because no matching person was found?
 
-**Đáp án:** Không. Không có evidence không phải evidence của sự độc lập. Đánh dấu `EVIDENCE_GAP`, điều tra nguyên nhân log/outbox và cách xác minh hành động.
+**Answer:** No. Absence of evidence is not evidence of independence. Flag `EVIDENCE_GAP` and investigate log/outbox causes and action verification.
 
-**Tình huống F — Role SSD.** Bob được gán `vendor_creator` từ ngày 1–10 và `vendor_payment_approver` từ ngày 11–20, cùng tenant. Có vi phạm SSD vì Bob đã có cả hai role trong lịch sử không?
+**Scenario F — SSD roles.** Bob was assigned `vendor_creator` from days 1–10 and `vendor_payment_approver` from days 11–20 in the same tenant. Is this an SSD violation because Bob held both roles in history?
 
-**Đáp án:** Nếu rule cấm **đồng thời**, và interval không chồng lấn, **không có SSD violation** từ hai assignment này. Cần xem scope và hiệu lực thực tế; DSD vẫn đánh giá workflow liên quan.
+**Answer:** If the rule forbids **simultaneous** assignment and intervals do not overlap, there is **no SSD violation** from these two assignments. Check scope and actual validity; DSD still evaluates related workflows.
 
-**Tình huống G — Worker thực thi thay người.** Service `svc_pay` gọi API execute, nhưng job do chính approver Bob gửi; rule ba người yêu cầu executor khác Bob. Có thể coi `svc_pay` là người thứ ba không?
+**Scenario G — Worker acting for a human.** Service `svc_pay` calls the execute API, yet the job was submitted by approver Bob himself; the three-person rule requires executor ≠ Bob. Can `svc_pay` count as the third person?
 
-**Đáp án:** Không mặc định. Phải định nghĩa actor hiệu lực của execute và mô hình delegation. Nếu service chỉ đại diện Bob, ID service khác không chứng minh độc lập; hoặc thiết kế lại policy cho **automatic execution** với kiểm soát bù trừ đã phê duyệt.
+**Answer:** Not by default. Define the effective actor of execution and delegation model. If the service only represents Bob, a different service ID does not prove independence; otherwise redesign policy for **automatic execution** with approved compensating controls.
 
-**Tình huống H — Hai tenant có cùng ID.** Refund `refund_17` tồn tại ở org_a và org_b. Query audit chỉ join theo `resource_id` và thấy Alice@A là requester, Alice@B là approver. Có được báo SoD violation không?
+**Scenario H — Two tenants share an ID.** Refund `refund_17` exists in `org_a` and `org_b`. An audit query joins solely on `resource_id` and sees `Alice@A` as requester and `Alice@B` as approver. Should an SoD violation be reported?
 
-**Đáp án:** Không thể kết luận từ join đó. Cần ghép **tenant ID + workflow run ID + resource ID** và actor đáng tin, nếu không sẽ tạo false positive do trộn các quy trình độc lập.
+**Answer:** No conclusion can be drawn from that join. Correlate **tenant ID + workflow run ID + resource ID** and trusted actors, or else independent workflows get mixed into false positives.
 
-## 22. Checklist triển khai Audit SOD violation
+## 22. Audit SOD violation implementation checklist
 
-- [ ] Đã liệt kê rule SSD/DSD, role/action xung đột, scope, ngưỡng và policy version?
-- [ ] SoD kiểm tra actor thật, workflow run và tenant thực tế, không tin actor/tenant trong body/header?
-- [ ] Có định nghĩa principal, effective human, on-behalf-of, workload/delegation và cách xử lý nhiều tài khoản?
-- [ ] Phân biệt rõ **attempt**, **authorization decision**, **business outcome** và **detective finding**?
-- [ ] Event có `requestId`, `workflowRunId`, tenant/resource/action, policy version, actor, thời điểm và state version?
-- [ ] Audit ghi trạng thái `BLOCKED`/`COMMITTED`/`ROLLED_BACK` theo kết quả thực tế, không chỉ HTTP status?
-- [ ] Preventive PEP kiểm tra RBAC/ABAC/object/tenant **và** SoD trước side effect?
-- [ ] Transaction/guard bảo vệ trước race, revoke, owner/state/amount thay đổi giữa check và commit?
-- [ ] Business state và outbox/audit evidence có mô hình nhất quán, idempotent/replay/reconcile?
-- [ ] Detective đối chiếu **cả approval chưa execute** và full workflow, không chỉ giao dịch hoàn tất?
-- [ ] Có kiểm tra missing/NULL actor, event thiếu hoặc chu kỳ lặp thành **EVIDENCE_GAP**?
-- [ ] SSD detector xét role lịch sử, scope và interval chồng lấn, không chỉ current role count?
-- [ ] Các đường REST/GraphQL/gRPC/worker/batch/legacy đều phát bằng chứng đủ và enforce tương đương?
-- [ ] Audit append-only/tamper-evident, phân quyền người viết/đọc, retention và bảo mật dữ liệu phù hợp?
-- [ ] Exception được phê duyệt bởi principal độc lập, có scope/expiry và audit riêng?
-- [ ] Dashboard tách `prevented_attempts`, `confirmed_violations`, `evidence_gaps`, `exceptions_applied`?
-- [ ] Test có positive controls, negative/no-side-effect, duplicate event, actor alias, cross-tenant, timeout, concurrency?
-- [ ] Có quy trình triage, xác minh lịch sử policy, containment, remediation và test hồi quy?
+- [ ] Are SSD/DSD rules, conflicting roles/actions, scopes, thresholds, and policy versions listed?
+- [ ] Does SoD check real actor, workflow run, and actual tenant without trusting body/header values?
+- [ ] Are principal, effective human, on-behalf-of, workload/delegation, and multi-account rules defined?
+- [ ] Are **attempt**, **authorization decision**, **business outcome**, and **detective finding** clearly separated?
+- [ ] Do events carry `requestId`, `workflowRunId`, tenant/resource/action, policy version, actor, timestamps, and state version?
+- [ ] Do audits record `BLOCKED`/`COMMITTED`/`ROLLED_BACK` from real outcomes rather than HTTP status alone?
+- [ ] Do preventive PEPs check RBAC/ABAC/object/tenant **and** SoD before side effects?
+- [ ] Do transactions/guards protect against races, revocations, and owner/state/amount changes between check and commit?
+- [ ] Do business state and outbox/audit evidence share a consistent, idempotent, replayable, reconcilable model?
+- [ ] Does detective logic check **both unexecuted approvals** and full workflows, not only completed transactions?
+- [ ] Are missing/`NULL` actors, missing events, or repeated cycles flagged as **EVIDENCE_GAP**?
+- [ ] Does the SSD detector check historical roles, scope, and overlapping intervals rather than current role counts alone?
+- [ ] Do REST/GraphQL/gRPC/workers/batch/legacy paths all emit sufficient evidence and enforce equivalent rules?
+- [ ] Are audits append-only/tamper-evident with separated writer/reader permissions, proper retention, and data protection?
+- [ ] Are exceptions approved by independent principals with scope, expiry, and dedicated auditing?
+- [ ] Do dashboards separate `prevented_attempts`, `confirmed_violations`, `evidence_gaps`, and `exceptions_applied`?
+- [ ] Do tests cover positive controls, negative/no-side-effect, duplicate events, actor aliases, cross-tenant, timeouts, and concurrency?
+- [ ] Are triage, historical policy verification, containment, remediation, and regression testing processes in place?
 
-## 23. Kết luận
+## 23. Conclusion
 
-**Audit SOD violation** biến nguyên tắc “phân tách nhiệm vụ” thành một cơ chế **có thể chứng minh và điều tra**. Với **SSD**, cần xác minh việc gán role xung đột và khoảng hiệu lực trong cùng scope. Với **DSD**, phải đối chiếu người yêu cầu, người phê duyệt và người thực thi trên **đúng resource, tenant và workflow run**, theo **policy version và điều kiện tại thời điểm đó**.
+**Audit SOD violation** turns "separation of duties" into a **provable and investigable** mechanism. For **SSD**, verify conflicting role assignments and validity intervals within the same scope. For **DSD**, reconcile requester, approver, and executor across **the exact resource, tenant, and workflow run**, under **the policy version and conditions effective at that time**.
 
-Quan trọng hơn cả là phân biệt một hành động **đã bị chặn** với một **vi phạm đã commit**, và coi thiếu bằng chứng là trạng thái cần điều tra chứ không phải hợp lệ. Khi kết hợp **PEP/PDP/PIP**, RBAC/ABAC, transaction guard, audit/outbox đáng tin, reconciliation, kiểm thử đồng thời và quy trình xử lý cảnh báo, hệ thống có thể vừa **ngăn leo thang đặc quyền** vừa **phát hiện những đường bypass mà kiểm tra request đơn lẻ bỏ sót** — phù hợp các nguyên tắc **least privilege**, **deny by default**, **fail closed** và kiểm toán có trách nhiệm.
+Above all, distinguish an action **that was blocked** from a **committed violation**, and treat missing evidence as a state requiring investigation rather than valid. By combining **PEP/PDP/PIP**, RBAC/ABAC, transaction guards, reliable audit/outbox pipelines, reconciliation, concurrency testing, and alert response workflows, a system can both **prevent privilege escalation** and **uncover bypass paths missed by single-request checks** — aligning with **least privilege**, **deny by default**, **fail closed**, and accountable auditing.

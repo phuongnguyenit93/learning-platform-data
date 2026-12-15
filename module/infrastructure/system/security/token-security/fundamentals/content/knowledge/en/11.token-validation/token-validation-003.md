@@ -1,22 +1,22 @@
-# Kiểm tra issuer
+# Issuer Validation
 
-Một Resource Server nhận access token có chữ ký hợp lệ, chưa hết hạn và chứa scope **orders:read**. Nếu token ấy lại được ký bởi Authorization Server dùng cho môi trường thử nghiệm, API production có nên chấp nhận? **Không.** Chữ ký đúng chỉ chứng minh token khớp một khóa xác minh; nó không chứng minh nguồn phát hành là nguồn mà API đã lựa chọn tin cậy.
+A Resource Server receives an access token with a valid signature, unexpired timestamp, and the **orders:read** scope. If that token was signed by an Authorization Server used for a staging/test environment, should the production API accept it? **No.** A valid signature only proves the token matches a verification key; it does not prove the issuing source is one the API chose to trust.
 
-**Issuer** là bên phát hành token. Trong JWT, tên claim **iss** (*issuer*) nhận diện bên phát hành. **Kiểm tra issuer** nghĩa là đối chiếu danh tính nguồn phát hành được token khai báo với **issuer đã được Resource Server cấu hình tin cậy từ trước**, đồng thời xác minh chữ ký hoặc trạng thái token theo chính nguồn đó. Đây là bước xác định **gốc tin cậy**, trước khi đánh giá audience, scope và quyền truy cập tài nguyên.
+**Issuer** is the party that issues the token. In a JWT, the **iss** (*issuer*) claim identifies the issuing party. **Issuer validation** means comparing the issuing source identity declared by the token against **an issuer preconfigured as trusted by the Resource Server**, while verifying the token's signature or status against that very source. This step establishes the **root of trust** before evaluating audience, scope, and resource access permissions.
 
-Bài học thuộc chương **Token validation** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung liên hệ JWT, opaque token, OAuth 2.0/OIDC, việc kiểm tra claims, scope, audience, lưu trữ và thu hồi, cũng như cách ứng phó khi issuer hoặc signing key bị xâm phạm.
+This lesson belongs to the **Token validation** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. It connects JWTs, opaque tokens, OAuth 2.0/OIDC, validation of claims, scope, and audience, storage and revocation, as well as how to respond when an issuer or signing key is compromised.
 
-Sau bài này, bạn có thể giải thích vai trò của issuer trong mô hình tin cậy, kiểm tra **iss** đúng cách, gắn issuer với JWKS/khóa xác minh hoặc introspection, phân biệt issuer với audience và subject, và kiểm thử các tình huống sai issuer trong hệ thống nhiều API hoặc nhiều tenant.
+After this lesson, you will be able to explain the issuer's role in the trust model, properly validate **iss**, bind issuers to JWKS/verification keys or introspection, distinguish issuer from audience and subject, and test wrong-issuer scenarios in multi-API or multi-tenant systems.
 
-## 1. Issuer trả lời câu hỏi: Ai phát hành token?
+## 1. Issuer answers the question: Who issued the token?
 
-Trong hệ thống OAuth 2.0:
+In an OAuth 2.0 system:
 
-- **Authorization Server (AS)** xác thực/chấp thuận các điều kiện cấp token và phát hành access token.
-- **Client** nhận token để gọi tài nguyên được bảo vệ.
-- **Resource Server (RS)** nhận token, kiểm tra tính hợp lệ và đánh giá phân quyền với API/tài nguyên cụ thể.
+- **Authorization Server (AS)** authenticates/approves token issuance conditions and issues access tokens.
+- **Client** receives the token to call protected resources.
+- **Resource Server (RS)** receives the token, checks validity, and evaluates authorization for specific APIs/resources.
 
-Đối với JWT, issuer thường được biểu diễn bằng claim **iss**. Ví dụ payload minh họa:
+For JWTs, the issuer is normally represented by the **iss** claim. Illustrative payload:
 
 ~~~json
 {
@@ -29,38 +29,38 @@ Trong hệ thống OAuth 2.0:
 }
 ~~~
 
-Đây chỉ là JSON minh họa, **không phải token có thể sử dụng**. Claim iss cho biết token *tự khai* được phát hành bởi **https://auth.example.org/realms/shop**; để tin vào khai báo đó, verifier phải xác minh nguồn khóa, chữ ký, chính sách issuer và các điều kiện token liên quan.
+This is merely illustrative JSON, **not a usable token**. The `iss` claim indicates the token *self-declares* it was issued by **https://auth.example.org/realms/shop**; to trust that claim, the verifier must verify the key source, signature, issuer policy, and relevant token conditions.
 
-| Thông tin | Trả lời điều gì? | Ví dụ |
+| Field | What does it answer? | Example |
 |---|---|---|
-| **iss – issuer** | Ai phát hành token? | https://auth.example.org/realms/shop |
-| **sub – subject** | Token nói về chủ thể nào? | user-42, hoặc service account tùy grant |
-| **aud – audience** | Token được dự định gửi cho ai? | orders-api |
-| **client_id** | OAuth client nào được cấp token? | shop-web |
-| **scope** | Token được cấp phạm vi quyền nào? | orders:read |
-| **exp** | Token hết hiệu lực khi nào? | Unix timestamp tính bằng giây |
+| **iss – issuer** | Who issued the token? | https://auth.example.org/realms/shop |
+| **sub – subject** | Which subject does the token describe? | user-42, or a service account depending on grant |
+| **aud – audience** | Who is the token intended for? | orders-api |
+| **client_id** | Which OAuth client was issued the token? | shop-web |
+| **scope** | What permission scope was granted to the token? | orders:read |
+| **exp** | When does the token expire? | Unix timestamp in seconds |
 
-**Issuer khác audience.** Orders API và Payments API có thể cùng tin issuer của tổ chức nhưng chấp nhận các audience khác nhau. Một token có issuer đúng mà audience là **payments-api** vẫn không được dùng ở Orders API. Ngược lại, token có audience **orders-api** nhưng issuer đến từ hệ thống không được tin cũng phải bị từ chối.
+**Issuer differs from audience.** Orders API and Payments API may both trust the organization's issuer yet accept different audiences. A token with the right issuer but `aud` set to **payments-api** still cannot be used at the Orders API. Conversely, a token with audience **orders-api** from an untrusted issuer must also be rejected.
 
-**Issuer khác subject.** ID **user-42** do issuer A cấp có thể hoàn toàn khác **user-42** do issuer B cấp. Trong hệ thống có nhiều issuer, không được gộp danh tính chỉ theo sub; cần xem **cặp (issuer, subject)** hoặc một định danh nội bộ được ánh xạ bằng quy trình đáng tin.
+**Issuer differs from subject.** ID **user-42** issued by issuer A may be completely different from **user-42** issued by issuer B. In multi-issuer systems, never merge identities solely by `sub`; always use the **(issuer, subject) pair** or an internal identifier mapped through a trusted process.
 
-## 2. Claim iss không tự tạo niềm tin
+## 2. The `iss` claim does not establish trust on its own
 
-JWT có cấu trúc rõ ràng nên ai giữ token có thể Base64url-decode payload để đọc **iss**. Kẻ tấn công cũng có thể tự tạo một JSON chứa iss là URL của issuer hợp pháp. Do đó:
+Because JWT has an open structure, anyone holding a token can Base64url-decode the payload to read **iss**. An attacker can also craft JSON setting `iss` to a legitimate issuer's URL. Therefore:
 
-> **Đọc được iss chỉ biết token tuyên bố nguồn phát hành nào; xác minh token với cấu hình tin cậy mới biết nguồn ấy có được chấp nhận không.**
+> **Reading `iss` only tells you what issuing source the token claims; verifying the token against trusted configuration tells you whether that source is accepted.**
 
-Hãy xét ba tình huống:
+Consider three scenarios:
 
-1. Token có **iss=https://auth.example.org/realms/shop** nhưng chữ ký giả → **từ chối**.
-2. Token có chữ ký hợp lệ bởi một issuer khác như **https://auth.attacker.example** và có aud=orders-api → **từ chối** vì issuer chưa được cấu hình tin cậy.
-3. Token có chữ ký hợp lệ bởi đúng issuer và aud=orders-api, nhưng đã hết hạn hoặc thiếu scope → vẫn **từ chối** theo điều kiện tương ứng.
+1. Token has **iss=https://auth.example.org/realms/shop** but a forged signature → **reject**.
+2. Token has a valid signature from another issuer such as **https://auth.attacker.example** and `aud=orders-api` → **reject** because the issuer is not configured as trusted.
+3. Token has a valid signature from the right issuer and `aud=orders-api`, but is expired or lacks scope → still **reject** under the corresponding condition.
 
-Đây là các kiểm tra bổ sung cho nhau. Không được dùng *một* kết quả đạt để bỏ qua các kết quả còn lại.
+These checks complement one another. Never use *one* passing check to skip the remaining ones.
 
-### Ranh giới tin cậy nằm ở cấu hình Resource Server
+### The trust boundary lies in Resource Server configuration
 
-Resource Server cần có **danh sách issuer được cho phép** từ cấu hình đáng tin. Với hệ thống một issuer, cấu hình đơn giản có thể là:
+The Resource Server must maintain an **allowed issuer list** from trusted configuration. For a single-issuer system, simple config might look like:
 
 ~~~yaml
 security:
@@ -68,13 +68,13 @@ security:
   expected-audience: orders-api
 ~~~
 
-YAML trên là **mẫu cấu hình khái niệm**, không phải cấu hình chuẩn của một framework cụ thể. Điều cần chú ý là **trusted-issuer** và **expected-audience** do bên vận hành đặt, không lấy từ request của client rồi đưa thẳng vào verifier.
+The YAML above is a **conceptual config sample**, not exact configuration for a specific framework. What matters is that **trusted-issuer** and **expected-audience** are set by operators, never taken from the client's request and passed straight into the verifier.
 
-Nếu hệ thống hỗ trợ nhiều issuer, phải cấu hình **từng issuer hợp lệ cùng nguồn khóa/phương thức xác minh, thuật toán và chính sách tương ứng**. Không cho phép token khai báo một issuer bất kỳ rồi tự động đưa nó vào danh sách tin cậy.
+If the system supports multiple issuers, it must configure **each valid issuer together with its key source/verification method, algorithms, and corresponding policy**. Never let a token declare an arbitrary issuer and automatically add it to the trust list.
 
-## 3. Kiểm tra issuer gắn liền với chữ ký và khóa
+## 3. Issuer validation is tied to signatures and keys
 
-Với JWT access token có chữ ký số bất đối xứng, Authorization Server giữ **private signing key**, còn Resource Server dùng **public key** phù hợp để xác minh. Public keys thường được công bố qua **JWKS (JSON Web Key Set)**.
+For asymmetrically signed JWT access tokens, the Authorization Server holds the **private signing key**, while the Resource Server uses the corresponding **public key** to verify. Public keys are typically published via **JWKS (JSON Web Key Set)**.
 
 ~~~mermaid
 sequenceDiagram
@@ -83,30 +83,30 @@ sequenceDiagram
     participant CONF as Trust Configuration
     participant AS as Issuer / JWKS
     C->>RS: Bearer JWT access token
-    RS->>CONF: Issuer được phép, audience, thuật toán?
-    CONF-->>RS: Danh sách issuer và nguồn khóa tin cậy
-    RS->>AS: Lấy JWKS từ nguồn đã xác thực khi cần
+    RS->>CONF: Allowed issuers, audience, algorithms?
+    CONF-->>RS: List of trusted issuers and key sources
+    RS->>AS: Fetch JWKS from authenticated source when needed
     AS-->>RS: Public keys
-    RS->>RS: Xác minh chữ ký, iss, aud, thời hạn, loại token
-    RS->>RS: Đánh giá scope và quyền trên tài nguyên
-    RS-->>C: Permit hoặc từ chối
+    RS->>RS: Verify signature, iss, aud, expiration, token type
+    RS->>RS: Evaluate scope and resource permissions
+    RS-->>C: Permit or reject
 ~~~
 
-Một triển khai an toàn cần phân biệt:
+A secure implementation must distinguish:
 
-- **Chọn issuer được phép:** nhận diện issuer dự kiến từ cấu hình của ứng dụng, route hoặc tenant đã xác thực.
-- **Lấy khóa tin cậy:** chỉ lấy khóa từ JWKS/metadata gắn với issuer đã cấu hình và được kiểm tra qua kết nối bảo mật.
-- **Xác minh chữ ký:** dùng thư viện hỗ trợ JOSE/JWT, thuật toán được cho phép và key phù hợp.
-- **Đối chiếu iss:** sau xác minh, claim iss phải khớp issuer đang được chọn theo quy tắc so khớp của profile.
-- **Tiếp tục kiểm tra token:** kiểm aud, thời gian, loại token, trạng thái thu hồi và policy phân quyền.
+- **Selecting an allowed issuer:** identify the expected issuer from application, route, or authenticated tenant configuration.
+- **Fetching trusted keys:** only obtain keys from JWKS/metadata bound to the configured issuer and verified over a secure connection.
+- **Verifying the signature:** use a JOSE/JWT library, allowed algorithms, and an appropriate key.
+- **Comparing `iss`:** after verification, the `iss` claim must match the selected issuer per the profile's matching rules.
+- **Continuing token checks:** verify `aud`, timestamps, token type, revocation status, and authorization policy.
 
-**kid** trong header JWT chỉ là *key identifier*, giúp chọn một key trong tập key của issuer đã tin cậy. Hai issuer khác nhau có thể cùng dùng giá trị kid; verifier không được lấy public key của issuer B để xác minh token được xử lý trong ngữ cảnh issuer A chỉ vì kid trùng.
+**`kid`** in the JWT header is only a *key identifier* that selects a key within a trusted issuer's key set. Two different issuers can use the same `kid` value; a verifier must never take issuer B's public key to verify a token processed in issuer A's context merely because `kid` collides.
 
-Header chứa **alg**, **jku** hoặc **x5u** cũng không trao quyền cho token tự định nghĩa thuật toán hoặc nơi tải khóa tùy ý. Chỉ hỗ trợ thuật toán được cấu hình, hạn chế nguồn JWKS và tránh các kiểu nhầm lẫn key/algorithm.
+Headers such as **alg**, **jku**, or **x5u** also do not empower a token to choose arbitrary algorithms or key-download locations. Support only configured algorithms, restrict JWKS sources, and prevent key/algorithm confusion.
 
-### Phải tránh vòng lặp “token tự chứng minh token”
+### Avoiding the "self-proving token" loop
 
-Một anti-pattern nguy hiểm:
+A dangerous anti-pattern:
 
 ~~~text
 payload = base64urlDecode(token.payload)
@@ -116,15 +116,15 @@ if verifySignature(token, key):
     allow()
 ~~~
 
-Vì payload chưa xác minh có thể do kẻ tấn công tùy ý đặt, quy trình này khiến **iss do token cung cấp điều khiển nguồn khóa đáng tin**. Kẻ tấn công có thể chỉ verifier đến JWKS của mình, tự ký token rồi được chấp nhận nếu không có giới hạn issuer độc lập.
+Because an unverified payload can be arbitrarily forged by an attacker, this flow lets **the token-supplied `iss` control the trusted key source**. An attacker can point the verifier to their own JWKS, self-sign a token, and be accepted if there is no independent issuer restriction.
 
-Trong hệ thống hỗ trợ nhiều issuer, có thể *đọc sơ bộ* iss như một **gợi ý định tuyến** đến issuer đã nằm trong allowlist, nhưng gợi ý ấy **không được coi là tin cậy** cho đến khi chữ ký và iss được kiểm lại với đúng cấu hình issuer. Mọi issuer không có trong allowlist phải bị từ chối trước khi truy xuất khóa bên ngoài.
+In multi-issuer systems, `iss` may be *pre-read* as a **routing hint** to select an issuer already on the allowlist, but that hint **must not be treated as trusted** until signature and `iss` are re-verified against that issuer's exact configuration. Any issuer not in the allowlist must be rejected before making external key lookups.
 
-## 4. Metadata và phát hiện issuer trong OAuth 2.0/OIDC
+## 4. Metadata and issuer discovery in OAuth 2.0/OIDC
 
-Issuer không chỉ là một chuỗi trong token; nhiều hệ thống công bố metadata để Resource Server hoặc client tìm hiểu **endpoint, khóa và khả năng của issuer**. Với OAuth 2.0 Authorization Server Metadata (RFC 8414) hoặc OIDC Discovery, bên tiêu thụ có thể tìm được trường **issuer** và **jwks_uri** theo cơ chế phát hiện của profile.
+An issuer is not just a string in a token; many systems publish metadata so Resource Servers or clients can discover **issuer endpoints, keys, and capabilities**. With OAuth 2.0 Authorization Server Metadata (RFC 8414) or OIDC Discovery, consumers can locate **issuer** and **jwks_uri** fields through the profile's discovery mechanism.
 
-Một metadata giả định:
+A hypothetical metadata document:
 
 ~~~json
 {
@@ -133,57 +133,57 @@ Một metadata giả định:
 }
 ~~~
 
-Đây chỉ là minh họa, không phải lời khẳng định mọi nhà cung cấp có cùng endpoint. Trong các profile có discovery:
+This is purely illustrative, not a claim that all providers share the same endpoints. In profiles supporting discovery:
 
-1. Bên tiêu thụ bắt đầu từ **issuer đã được cấu hình tin cậy**.
-2. Tải metadata từ vị trí discovery theo quy tắc của profile, qua kênh bảo mật và với quy tắc chống chuyển hướng tới nguồn không tin cậy.
-3. Kiểm tra **issuer trong metadata khớp chính xác issuer được mong đợi**.
-4. Chỉ sau đó mới dùng các endpoint/khóa được metadata công bố theo chính sách.
-5. Gắn tập khóa đó với issuer tương ứng; không dùng chung tự do giữa các issuer.
+1. The consumer starts from a **preconfigured trusted issuer**.
+2. Fetches metadata from the discovery location per profile rules, over a secure channel with protections against redirects to untrusted sources.
+3. Verifies that **the `issuer` in metadata matches the expected issuer exactly**.
+4. Only then uses endpoints/keys published in the metadata per policy.
+5. Binds that key set to the corresponding issuer; never share freely across issuers.
 
-Một ứng dụng có thể cấu hình **JWKS URI tĩnh** mà không cần discovery tự động, nhưng vẫn phải gắn URI/key với issuer cụ thể, kiểm tra kết nối và quy tắc update/revocation.
+An application may configure a **static JWKS URI** without automatic discovery, while still binding the URI/keys to a specific issuer and enforcing connection security and update/revocation rules.
 
-**Không lấy URL discovery từ yêu cầu của người dùng hoặc từ JWT chưa xác minh rồi tin ngay.** Việc tải URL tùy ý còn tạo thêm rủi ro truy cập mạng ngoài ý muốn và trộn lẫn ranh giới tin cậy.
+**Never take a discovery URL from a user request or an unverified JWT and trust it immediately.** Fetching arbitrary URLs also creates unintended network access risks and blurs trust boundaries.
 
-### So khớp issuer: chính xác từng ký tự
+### Matching issuer: exact character-by-character
 
-Trong JWT, claim **iss** có kiểu **StringOrURI** và giá trị được so khớp phân biệt chữ hoa/chữ thường. Trong OIDC, issuer identifier có các ràng buộc URI của riêng profile. Đừng tự động:
+In JWT, the **iss** claim has type **StringOrURI**, and values are matched case-sensitively. In OIDC, issuer identifiers carry profile-specific URI constraints. Do not automatically:
 
-- Bỏ dấu gạch chéo cuối đường dẫn.
-- Đổi chữ hoa/chữ thường của một phần identifier.
-- Bỏ các path segment như **/realms/shop**.
-- Đổi **http** thành **https** hoặc ngược lại.
-- Thay hostname theo DNS alias hay lấy issuer bằng hostname của request.
+- Strip trailing slashes from the path.
+- Change uppercase/lowercase in any part of the identifier.
+- Drop path segments such as **/realms/shop**.
+- Swap **http** to **https** or vice versa.
+- Substitute hostnames via DNS aliases or derive the issuer from the request hostname.
 
-Ví dụ **https://auth.example.org/realms/shop** và **https://auth.example.org/realms/shop/** không phải hai chuỗi bằng nhau. Nếu có thay đổi danh tính issuer, cần điều phối cấu hình nơi cấp và nơi nhận token thay vì “chuẩn hóa cho dễ qua”.
+For example, **https://auth.example.org/realms/shop** and **https://auth.example.org/realms/shop/** are not equal strings. If an issuer identity changes, coordinate configuration across issuers and consumers instead of "normalizing to make it pass."
 
-**Issuer là một danh tính theo hợp đồng**, không mặc định là hostname của endpoint token, endpoint JWKS hay Resource Server. Một Authorization Server có thể phục vụ nhiều realm/tenant trên cùng host nhưng mỗi realm có issuer khác nhau.
+**An issuer is a contractual identity**, not automatically the hostname of the token endpoint, JWKS endpoint, or Resource Server. One Authorization Server can serve multiple realms/tenants on the same host, each with a distinct issuer.
 
-## 5. Issuer theo từng loại token và cơ chế xác minh
+## 5. Issuer across token types and verification mechanisms
 
-| Trường hợp | Nguồn issuer cần tin | Kiểm tra ở đâu? | Điều phải tránh |
+| Case | Issuer source to trust | Where to check? | What to avoid |
 |---|---|---|---|
-| **JWT access token** | Issuer đã cấu hình cho Resource Server | Kiểm chữ ký/key và claim **iss**, audience, thời gian, loại token | Nhận JWT ký bởi issuer khác chỉ vì cùng key/kid hoặc scope |
-| **JWT access token theo RFC 9068** | Issuer theo Authorization Server metadata và hợp đồng profile | **iss** là claim bắt buộc; áp dụng toàn bộ profile | Áp dụng riêng iss mà bỏ **aud**, **exp**, token type |
-| **OIDC ID token** | OpenID Provider đã được Relying Party cấu hình | Client kiểm **iss**, chữ ký, **aud** chứa client ID và điều kiện OIDC | Gửi ID token tới Resource Server như access token |
-| **Opaque access token** | Authorization Server/introspection endpoint được cấu hình đáng tin | Resource Server kiểm trạng thái và metadata từ nguồn được xác thực | Chỉ đọc chuỗi opaque rồi tự suy issuer, hoặc tin HTTP 200 là active |
-| **Refresh token** | Authorization Server đã phát hành và quản lý token | Token endpoint kiểm credential, client binding, thời hạn, thu hồi | Gửi refresh token vào API nghiệp vụ hoặc áp bộ claims JWT bắt buộc một cách máy móc |
+| **JWT access token** | Configured issuer for Resource Server | Verify signature/key and **iss** claim, audience, time, token type | Accepting JWT signed by another issuer due to shared key/kid or scope |
+| **RFC 9068 JWT access token** | Issuer per Authorization Server metadata and profile contract | **iss** is mandatory claim; apply full profile | Checking `iss` alone while skipping **aud**, **exp**, token type |
+| **OIDC ID token** | OpenID Provider configured by Relying Party | Client checks **iss**, signature, **aud** containing client ID, and OIDC conditions | Sending ID token to Resource Server as access token |
+| **Opaque access token** | Configured trusted Authorization Server/introspection endpoint | Resource Server checks status and metadata from authenticated source | Reading opaque string to guess issuer, or treating HTTP 200 as active |
+| **Refresh token** | Authorization Server that issued and manages the token | Token endpoint checks credential, client binding, expiry, revocation | Sending refresh token to business APIs or mechanically applying JWT claim rules |
 
 ### 5.1. JWT access token
 
-Trong JWT nền tảng RFC 7519, **iss** là một registered claim nhưng không tự bắt buộc cho *mọi* JWT chỉ dựa trên RFC đó. Tuy nhiên, một Resource Server có thể và thường nên **yêu cầu issuer rõ ràng** theo hợp đồng an ninh. Với **JWT Profile for OAuth 2.0 Access Tokens (RFC 9068)**, **iss là claim bắt buộc**.
+In foundational JWT (RFC 7519), **iss** is a registered claim but not automatically mandatory for *every* JWT based solely on that RFC. However, a Resource Server can and generally should **require an explicit issuer** under its security contract. Under the **JWT Profile for OAuth 2.0 Access Tokens (RFC 9068)**, **iss is a mandatory claim**.
 
-Xác minh chữ ký đúng nhưng **không kiểm iss** có thể dẫn đến nhận token từ môi trường khác hoặc một nhà phát hành không được cho phép trong hệ thống đa issuer.
+Verifying a valid signature while **failing to check `iss`** can lead to accepting tokens from another environment or an unapproved issuer in a multi-issuer setup.
 
 ### 5.2. OIDC ID token
 
-Theo OIDC, **iss** là claim bắt buộc trong ID token. Client/Relying Party phải kiểm rằng issuer tương ứng với OpenID Provider được lựa chọn và tin cậy. Nhưng **aud của ID token hướng đến client**, trong khi audience của OAuth access token hướng đến Resource Server. Vì thế không dùng ID token như một access token, ngay cả khi **iss** và **sub** đều giống nhau.
+Under OIDC, **iss** is a mandatory claim in ID tokens. The Client/Relying Party must verify that the issuer corresponds to the selected, trusted OpenID Provider. However, **an ID token's `aud` targets the client**, whereas an OAuth access token's audience targets the Resource Server. Thus, never use an ID token as an access token, even when **iss** and **sub** match.
 
-OIDC còn có các điều kiện riêng như nonce, auth_time, azp theo flow và ngữ cảnh. Kiểm issuer là một phần của **chuỗi xác minh ID token**, không thay thế các điều kiện khác.
+OIDC also enforces specific conditions such as `nonce`, `auth_time`, and `azp` depending on flow and context. Checking issuer is part of the **ID token verification chain**, not a substitute for other conditions.
 
-### 5.3. Opaque token và introspection
+### 5.3. Opaque token and introspection
 
-Với opaque token, Resource Server thường gửi token đến **introspection endpoint** của Authorization Server đã được cấu hình tin cậy, ví dụ:
+For opaque tokens, the Resource Server typically sends the token to the **introspection endpoint** of a preconfigured trusted Authorization Server, for example:
 
 ~~~http
 POST /oauth2/introspect HTTP/1.1
@@ -194,7 +194,7 @@ Authorization: Basic <encoded-resource-server-credentials>
 token=<opaque-access-token>&token_type_hint=access_token
 ~~~
 
-Phản hồi giả định:
+Hypothetical response:
 
 ~~~json
 {
@@ -207,69 +207,69 @@ Phản hồi giả định:
 }
 ~~~
 
-Trong **RFC 7662**, **active** là trường cốt lõi, còn **iss** và **aud** là metadata có thể được cung cấp theo hợp đồng. Không phải issuer nào cũng trả các trường giống ví dụ. Resource Server phải:
+In **RFC 7662**, **active** is the core field, while **iss** and **aud** are optional metadata provided per contract. Not every issuer returns the exact fields shown. The Resource Server must:
 
-1. Xác thực và bảo vệ kết nối đến introspection của **issuer đã tin cậy**.
-2. Kiểm **active=true**, loại token, thời hạn và các điều kiện cần thiết theo profile.
-3. Nếu hợp đồng yêu cầu **iss** trong phản hồi, đối chiếu với issuer tin cậy; nếu không có trường đó, cần ràng buộc nguồn introspection/token bằng cơ chế đã thiết kế.
-4. Kiểm audience và scope theo policy; không suy token hợp lệ cho mọi API chỉ vì introspection active.
-5. Từ chối khi không xác minh được nguồn, response không hợp lệ hoặc điều kiện an ninh cần thiết thiếu.
+1. Authenticate and secure the connection to the **trusted issuer's** introspection endpoint.
+2. Check **active=true**, token type, expiry, and required conditions per profile.
+3. If the contract requires **iss** in the response, match it against the trusted issuer; if omitted, bind the introspection/token source via a designed mechanism.
+4. Check audience and scope per policy; do not assume a token is valid for all APIs just because introspection is active.
+5. Reject when the source cannot be verified, the response is invalid, or required security conditions are missing.
 
-**Introspection không loại bỏ khái niệm issuer**: bạn đang tin Authority nào xác nhận trạng thái token. Một response **HTTP 200** kèm **active=false** vẫn biểu thị token không hoạt động. Cache introspection cần giới hạn TTL và hỗ trợ thu hồi theo mức rủi ro.
+**Introspection does not eliminate the issuer concept**: you are trusting a specific Authority to confirm token status. An **HTTP 200** response with **active=false** still means the token is inactive. Introspection caches must bound TTL and support revocation per risk level.
 
-## 6. Kiểm tra issuer trong hệ thống có nhiều tenant hoặc nhiều nhà phát hành
+## 6. Issuer validation in multi-tenant or multi-issuer systems
 
-Ví dụ một nền tảng SaaS sử dụng hai issuer:
+Consider a SaaS platform using two issuers:
 
-| Tenant/miền tin cậy | Issuer được phép | Tài nguyên đích |
+| Tenant/trust domain | Allowed issuer | Target resource |
 |---|---|---|
 | Tenant A | https://auth.example.org/realms/tenant-a | orders-api |
 | Tenant B | https://auth.example.org/realms/tenant-b | orders-api |
 
-Cùng domain và cùng Resource Server **không làm hai issuer tương đương**. Hệ thống phải quyết định rõ khi request đi vào tenant A, issuer nào được phép cấp token cho request này.
+Sharing a domain and Resource Server **does not make two issuers equivalent**. The system must explicitly determine which issuer is allowed to issue tokens for a request entering tenant A.
 
-Một quy trình đa issuer an toàn có thể là:
+A safe multi-issuer workflow can be:
 
-1. Xác định **ngữ cảnh tenant** từ route, host hoặc dữ liệu khác theo cơ chế đã được bảo vệ/kiểm chứng, không chỉ tin một tenant ID do client tự khai.
-2. Từ ngữ cảnh đó lấy **tập issuer được phép** từ cấu hình server.
-3. Nếu cần dùng **iss chưa xác minh** để chọn trong tập ấy, chỉ dùng nó như gợi ý định tuyến; tuyệt đối không làm nguồn thêm issuer mới.
-4. Xác minh chữ ký bằng **khóa của issuer đã chọn** và đối chiếu chính xác claim **iss**.
-5. Kiểm audience, scope và quyền trên tài nguyên của đúng tenant sau khi token được xác minh.
+1. Determine **tenant context** from route, host, or other protected/verified data, never trusting a self-asserted tenant ID from the client alone.
+2. From that context, obtain the **allowed issuer set** from server configuration.
+3. If an **unverified `iss`** must be read to pick from that set, use it strictly as a routing hint; never treat it as a source for adding new issuers.
+4. Verify the signature using **keys of the selected issuer** and match the **iss** claim exactly.
+5. Check audience, scope, and permissions on resources belonging to the right tenant after the token is verified.
 
-### Tránh nhầm chủ thể giữa các issuer
+### Avoiding subject collision across issuers
 
-Giả sử:
+Suppose:
 
 ~~~text
 Issuer tenant-a + sub "user-42" -> Alice
 Issuer tenant-b + sub "user-42" -> Bob
 ~~~
 
-Nếu database chỉ lưu **user-42**, hai người có thể bị gộp thành một danh tính. Nên dùng một định danh nội bộ được ánh xạ từ **(issuer, subject)** và bảo vệ quy trình liên kết tài khoản. Không dùng **sub**, email hay username đơn lẻ để quyết định danh tính trong hệ thống có nhiều issuer.
+If the database stores only **user-42**, two people can be merged into one identity. Use an internal identifier mapped from **(issuer, subject)** and protect the account-linking flow. Never use **sub**, email, or username alone to decide identity in a multi-issuer system.
 
-### Khi đổi tên hoặc chuyển issuer
+### Renaming or migrating an issuer
 
-Chuyển từ issuer **.../tenant-a** sang **.../tenant-a-v2** là thay đổi danh tính tin cậy, không chỉ đổi URL tải JWKS. Các Resource Server phải được cấu hình chấp nhận issuer mới theo kế hoạch chuyển đổi; issuer cũ bị vô hiệu hóa khi kết thúc chuyển đổi, theo chính sách. **Không tự chấp nhận cả hai vô thời hạn** nếu không có nhu cầu được phê duyệt và giám sát.
+Switching from issuer **.../tenant-a** to **.../tenant-a-v2** is a change in trusted identity, not just changing a JWKS download URL. Resource Servers must be configured to accept the new issuer according to a migration plan; the old issuer is retired when migration completes, per policy. **Do not accept both indefinitely** without an approved, monitored need.
 
-## 7. Quy trình xác minh JWT: từ issuer đến phân quyền
+## 7. JWT verification pipeline: from issuer to authorization
 
 ~~~mermaid
 flowchart TD
-    A["Nhận Bearer access token"] --> B{"Token thuộc profile được chấp nhận?"}
-    B -->|Không| X["Từ chối token"]
-    B -->|Có| C["Chọn issuer đã cấu hình, khóa và thuật toán tin cậy"]
-    C --> D{"Chữ ký hợp lệ với đúng issuer?"}
-    D -->|Không| X
-    D -->|Có| E{"iss khớp issuer mong đợi?"}
-    E -->|Không| X
-    E -->|Có| F{"aud, exp, nbf và token type hợp lệ?"}
-    F -->|Không| X
-    F -->|Có| G{"Scope và quyền trên tài nguyên đủ?"}
-    G -->|Không| Y["Từ chối phân quyền"]
-    G -->|Có| H["Thực hiện hành động được phép"]
+    A["Receive Bearer access token"] --> B{"Token belongs to accepted profile?"}
+    B -->|No| X["Reject token"]
+    B -->|Yes| C["Select configured issuer, trusted keys, and algorithms"]
+    C --> D{"Signature valid for right issuer?"}
+    D -->|No| X
+    D -->|Yes| E{"iss matches expected issuer?"}
+    E -->|No| X
+    E -->|Yes| F{"aud, exp, nbf, and token type valid?"}
+    F -->|No| X
+    F -->|Yes| G{"Scope and resource permissions sufficient?"}
+    G -->|No| Y["Deny authorization"]
+    G -->|Yes| H["Execute permitted action"]
 ~~~
 
-Pseudocode an toàn ở mức khái niệm:
+Conceptual safe pseudocode:
 
 ~~~text
 validateAndAuthorize(request):
@@ -277,7 +277,7 @@ validateAndAuthorize(request):
     if token missing:
         return 401
 
-    # Ngữ cảnh issuer/audience xuất phát từ cấu hình tin cậy
+    # Issuer/audience context originates from trusted config
     policy = trustedRoutePolicy(request.route, validatedTenantContext)
     expectedIssuer = policy.issuer
     expectedAudience = policy.audience
@@ -309,11 +309,11 @@ validateAndAuthorize(request):
     return executeAuthorizedOperation()
 ~~~
 
-Mã trên là **pseudocode**. Trong Java hoặc ngôn ngữ khác, hãy dùng bộ kiểm tra JWT/OAuth được duy trì để thực hiện đầy đủ chữ ký, issuer, audience, thuật toán, claims, thời hạn và token type; không tự xây một JWT validator chỉ bằng giải mã Base64url. Mục tiêu của mã là làm rõ **issuer phải đi cùng đúng nguồn khóa và chính sách xác minh**, không chỉ so một chuỗi.
+The code above is **pseudocode**. In Java or other languages, use a maintained JWT/OAuth validator to enforce full signature, issuer, audience, algorithm, claims, expiry, and token type checks; never build a JWT validator out of Base64url decoding alone. The purpose of the code is to highlight that **issuer must be paired with the right key source and verification policy**, not merely compared as a string.
 
-### Ví dụ cấu hình Java/Spring Security ở mức tham khảo
+### Reference Java/Spring Security configuration example
 
-Trong ứng dụng Spring Boot dùng OAuth2 Resource Server JWT, cấu hình thường có dạng:
+In a Spring Boot application using OAuth2 Resource Server JWT, configuration typically looks like:
 
 ~~~yaml
 spring:
@@ -324,127 +324,127 @@ spring:
           issuer-uri: https://auth.example.org/realms/shop
 ~~~
 
-Đây là ví dụ về **một issuer cố định**; tính năng tự tìm metadata, thuật toán được hỗ trợ và các validators mặc định phụ thuộc phiên bản Spring Security/cấu hình. **Không suy rằng issuer-uri tự giải quyết kiểm tra audience, phân quyền trên tài nguyên, thu hồi hoặc chấp nhận nhiều issuer.** Cần cấu hình/kiểm thử expected audience và policy quyền riêng cho API, đồng thời xử lý khóa/metadata theo yêu cầu vận hành.
+This is an example of **a single fixed issuer**; metadata discovery, supported algorithms, and default validators depend on the Spring Security version and configuration. **Do not assume `issuer-uri` automatically solves audience validation, resource authorization, revocation, or multi-issuer support.** You must configure and test expected audience and API permission policies separately, while handling keys/metadata according to operational requirements.
 
-## 8. Vì sao sai issuer có thể tạo lỗ hổng nghiêm trọng?
+## 8. Why can an invalid issuer create severe vulnerabilities?
 
-### 8.1. Token từ môi trường thử nghiệm được dùng ở production
+### 8.1. Staging tokens accepted in production
 
-Issuer staging là **https://auth-staging.example.org**; issuer production là **https://auth.example.org**. Nếu Orders API production chấp nhận mọi JWT có chữ ký thuộc một kho key chung nhưng không kiểm **iss**, token do staging cấp có thể được chấp nhận nhầm. Tách issuer và khóa theo môi trường; viết negative test cho token staging.
+Staging issuer is **https://auth-staging.example.org**; production issuer is **https://auth.example.org**. If the production Orders API accepts any JWT signed by a shared key store without checking **iss**, tokens issued by staging can be mistakenly accepted. Separate issuers and keys per environment; write negative tests for staging tokens.
 
-### 8.2. Trộn key của nhiều issuer
+### 8.2. Mixing keys across multiple issuers
 
-Hai issuer có key ID **K1** giống nhau. Verifier chỉ tìm key theo kid toàn cục, không gắn với issuer, có thể dùng sai key để kiểm token. **Key lookup phải thuộc về issuer đã chọn**; không chọn public key theo kid như một danh tính có phạm vi toàn hệ thống.
+Two issuers share the same key ID **K1**. A verifier looking up keys globally by `kid` without binding to the issuer can pick the wrong key to verify a token. **Key lookup must belong to the selected issuer**; never treat `kid` as a system-wide key identifier.
 
-### 8.3. Để token tự chỉ địa chỉ JWKS
+### 8.3. Letting the token point to the JWKS address
 
-Một JWT chưa xác minh đưa URL trong **jku** đến máy chủ do kẻ tấn công kiểm soát. Nếu verifier tải key ở URL đó rồi coi là đáng tin, kẻ tấn công có thể tạo chữ ký và tự xác minh. Chỉ lấy JWKS từ nguồn thuộc **issuer allowlist đã được cấu hình**, xử lý header như dữ liệu chưa đáng tin.
+An unverified JWT puts a URL in **jku** pointing to an attacker-controlled server. If the verifier fetches keys from that URL and trusts them, the attacker can sign tokens and pass verification. Fetch JWKS only from sources in the **configured issuer allowlist**, treating headers as untrusted data.
 
-### 8.4. Không phân biệt ID token và access token
+### 8.4. Failing to distinguish ID tokens and access tokens
 
-OIDC ID token có iss hợp lệ và chữ ký đúng nhưng aud dành cho client. Resource Server không được chấp nhận nó làm access token. Phải kiểm **đúng profile/loại token và audience**, không chỉ iss.
+An OIDC ID token has a valid `iss` and signature, but its `aud` targets the client. A Resource Server must not accept it as an access token. Check **the right token profile/type and audience**, not just `iss`.
 
-### 8.5. Sử dụng thông tin người dùng theo sub không có namespace
+### 8.5. Using `sub` without a namespace
 
-API hoặc database gán **sub=user-42** trực tiếp vào tài khoản, bỏ qua issuer. Khi tenant khác có cùng sub, thông tin định danh bị nhập nhằng. Nguồn issuer và cách ánh xạ danh tính phải là một phần của policy.
+An API or database maps **sub=user-42** directly to an account, ignoring issuer. When another tenant has the same `sub`, identities collide. Issuer source and identity mapping must be part of the policy.
 
-### 8.6. Tự “sửa” issuer bằng chuẩn hóa chuỗi
+### 8.6. "Fixing" issuer mismatches via string normalization
 
-Verifier bỏ dấu gạch chéo cuối, chuyển host hoặc xóa path để ép một iss không khớp thành khớp. Điều này làm mờ ranh giới khi chuyển realm/tenant. Dùng so khớp đúng profile và cấu hình issuer rõ ràng.
+A verifier strips trailing slashes, changes hostnames, or drops paths to force an unmatched `iss` to match. This blurs boundaries when migrating realms/tenants. Use profile-compliant exact matching and clean issuer configuration.
 
-### 8.7. Coi token có chữ ký hợp lệ là đủ
+### 8.7. Treating a validly signed token as sufficient
 
-Token có thể còn hạn và được ký đúng bởi issuer tin cậy, nhưng có aud của API khác, scope thiếu hoặc user đã mất quyền trong tenant. **Issuer validation là điều kiện cần, không phải quyết định Permit toàn bộ**.
+A token can be unexpired and properly signed by a trusted issuer, yet have another API's `aud`, insufficient scope, or belong to a user who lost tenant access. **Issuer validation is a necessary condition, not the entire Permit decision**.
 
-## 9. Thu hồi niềm tin khi issuer hoặc signing key bị xâm phạm
+## 9. Revoking trust when an issuer or signing key is compromised
 
-Để kiểm tra issuer đúng, Resource Server cần có khả năng **ngừng tin** issuer khi không còn an toàn.
+To validate issuers properly, the Resource Server must be able to **stop trusting** an issuer when it is no longer safe.
 
-- **Một bearer access token bị lộ:** kẻ tấn công có thể phát lại token trong phạm vi còn hiệu lực; thu hồi token theo khả năng hệ thống, hạn dùng ngắn và bảo vệ nơi lưu là các biện pháp bổ trợ.
-- **Private signing key bị lộ:** kẻ tấn công có thể ký token mới với iss của issuer hợp lệ. **Kiểm tra iss và chữ ký thông thường không còn đủ**, bởi nguồn khóa dùng để kiểm đã bị chiếm. Cần chặn key bị lộ tại mọi verifier, kể cả nơi còn cache JWKS.
-- **Issuer hoặc endpoint introspection bị chiếm quyền:** ngay cả khóa mới hoặc response active=true cũng có thể không đáng tin. Resource Server có thể phải tạm **vô hiệu hóa toàn bộ issuer** đến khi hạ tầng được khôi phục và kiểm chứng độc lập.
+- **A single bearer access token leaks:** an attacker can replay that token while it remains valid; revoking the token per system capability, short lifetimes, and storage protection are complementary measures.
+- **Private signing key is compromised:** an attacker can mint new tokens with the legitimate issuer's `iss`. **Standard `iss` and signature checks are no longer enough**, because the signing trust root itself is compromised. The compromised key must be blocked across all verifiers, including those with cached JWKS.
+- **Issuer or introspection endpoint is taken over:** even new keys or `active=true` responses cannot be trusted. The Resource Server may need to temporarily **disable the entire issuer** until infrastructure is restored and independently verified.
 
-**Xóa public key khỏi JWKS trên Authorization Server chưa bảo đảm mọi API dừng chấp nhận key**: nhiều Resource Server có cache JWKS hoặc cấu hình key tĩnh. Cần cơ chế phân phối trust policy, thu hồi key/issuer ưu tiên hơn cache và kiểm thử trên mọi instance, gateway, region.
+**Removing a public key from the Authorization Server's JWKS does not guarantee all APIs stop accepting that key**: many Resource Servers cache JWKS or use static key configuration. You need a trust-policy distribution mechanism where key/issuer revocation overrides caches, tested across every instance, gateway, and region.
 
-**Thu hồi refresh token không tự động làm mọi JWT access token đang tồn tại mất hiệu lực** khi Resource Server chỉ kiểm chữ ký và thời hạn. Quy trình ứng cứu cần xem xét riêng revoke token, key và issuer. Nếu hệ thống phải dừng chấp nhận ngay, policy phải có đường kiểm tra trạng thái hoặc chặn key/issuer.
+**Revoking a refresh token does not automatically invalidate all existing JWT access tokens** when Resource Servers only verify signatures and expiration. Incident response must separately address revoking tokens, keys, and issuers. If the system must halt acceptance immediately, policy needs a status-check path or key/issuer blocklist.
 
-Trong sự cố mạng thông thường, một số hệ thống có thể dùng public key đã cache theo chính sách sẵn sàng được định trước. Nhưng khi **key/issuer đã bị xác nhận xâm phạm**, không thể lấy lý do cache còn hạn để tiếp tục tin nguồn đã bị thu hồi.
+During ordinary network disruptions, some systems may use cached public keys per a predefined availability policy. However, when a **key/issuer is confirmed compromised**, unexpired cache entries cannot justify continuing to trust a revoked source.
 
-## 10. Lỗi và phản hồi khi issuer không hợp lệ
+## 10. Errors and responses for invalid issuers
 
-Một API dùng Bearer token nên phân biệt **token không hợp lệ** và **quyền không đủ**:
+An API using Bearer tokens should distinguish **invalid tokens** from **insufficient permissions**:
 
-| Tình huống | Lỗi thường gặp | Ý nghĩa |
+| Situation | Common error | Meaning |
 |---|---|---|
-| Token thiếu, chữ ký sai, sai issuer, sai audience, hết hạn | **401 Unauthorized** | Không có access token được API chấp nhận |
-| Token hợp lệ nhưng thiếu scope bắt buộc | **403 Forbidden** | Thiếu quyền được cấp cho hành động |
-| Token đủ scope nhưng subject không có quyền trên tài nguyên | **403 Forbidden**, đôi khi **404** theo policy | Từ chối phân quyền đối tượng |
-| Metadata/JWKS/introspection không xác minh được do lỗi hệ thống | **Từ chối/fail closed**, có thể phản hồi tạm thời 5xx/503 | Không được bỏ qua bước xác minh issuer/chữ ký để duy trì truy cập |
+| Missing token, bad signature, wrong issuer, wrong audience, expired | **401 Unauthorized** | No access token accepted by the API |
+| Valid token but missing required scope | **403 Forbidden** | Lacks granted permission for the action |
+| Sufficient scope but subject lacks permission on resource | **403 Forbidden**, sometimes **404** per policy | Object-level authorization denied |
+| Metadata/JWKS/introspection cannot be verified due to system error | **Deny/fail closed**, optionally temporary 5xx/503 | Must not skip issuer/signature validation to preserve access |
 
-Ví dụ lỗi token không hợp lệ:
+Invalid token error example:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Bearer realm="orders-api", error="invalid_token"
 ~~~
 
-Chính sách HTTP/challenge phải tuân thủ quy định Bearer token (RFC 6750) và hợp đồng API. Không nên tiết lộ public key cấu hình nội bộ, nguyên JWT, dữ liệu người dùng hoặc lý do quá chi tiết giúp kẻ tấn công dò cấu hình issuer. Ở log server, nên ghi **mã nguyên nhân an toàn** như INVALID_ISSUER, yêu cầu nào bị ảnh hưởng, issuer dự kiến và policy version, **không ghi nguyên token, authorization code hoặc refresh token**.
+HTTP/challenge policies must comply with Bearer token rules (RFC 6750) and the API contract. Do not expose internal configured public keys, raw JWTs, user data, or overly detailed reasons that help attackers probe issuer configurations. In server logs, record **safe reason codes** such as `INVALID_ISSUER`, the affected request, expected issuer, and policy version, **without logging raw tokens, authorization codes, or refresh tokens**.
 
-## 11. Ma trận kiểm thử issuer validation
+## 11. Issuer validation test matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| JWT đúng issuer, đúng chữ ký/key, đúng audience, còn hạn, đủ scope và quyền | Permit |
-| JWT có iss của issuer không nằm trong allowlist | Reject token |
-| JWT ghi iss hợp lệ nhưng được ký bởi key của issuer khác | Reject token |
-| JWT có chữ ký hợp lệ từ staging nhưng gọi production | Reject token |
-| JWT có iss thiếu path segment realm hoặc thừa dấu gạch chéo | Reject token nếu không khớp cấu hình |
-| JWT có iss đúng nhưng aud của API khác | Reject token |
-| JWT có iss đúng nhưng exp hết hạn | Reject token |
-| JWT có iss đúng nhưng scope thiếu | Deny authorization |
-| JWT có iss đúng, scope đủ nhưng user không thuộc tenant | Deny authorization |
-| Token có kid trùng với key issuer khác | Không dùng key sai issuer; reject nếu không xác minh được đúng nguồn |
-| Token chứa jku/x5u ngoài nguồn được phép | Không tải/tin URL tùy ý; reject khi không có key tin cậy |
-| OIDC ID token hợp lệ được gửi như access token đến API | Reject token |
-| Opaque token introspection của issuer tin cậy trả active=false | Reject token |
-| Opaque token active=true nhưng issuer/audience binding không chứng minh được | Reject hoặc yêu cầu cơ chế xác minh tương đương đã cấu hình |
-| JWKS không thể tải, không có key đáng tin | Fail closed; không bỏ bước xác minh chữ ký |
-| Issuer bị chặn do sự cố, token vẫn có chữ ký từ key trong cache | Reject token trên mọi instance |
-| Hai issuer cùng dùng sub=user-42 | Danh tính được phân biệt theo issuer và subject |
+| JWT with right issuer, right signature/key, right audience, unexpired, sufficient scope and permissions | Permit |
+| JWT with `iss` not in allowlist | Reject token |
+| JWT claiming valid `iss` but signed by another issuer's key | Reject token |
+| JWT with valid signature from staging calling production | Reject token |
+| JWT with `iss` missing realm path segment or extra trailing slash | Reject token if not matching config |
+| JWT with right `iss` but `aud` of another API | Reject token |
+| JWT with right `iss` but expired `exp` | Reject token |
+| JWT with right `iss` but missing scope | Deny authorization |
+| JWT with right `iss`, sufficient scope, but user not in tenant | Deny authorization |
+| Token with `kid` colliding with another issuer's key | Do not use wrong issuer's key; reject if correct source cannot be verified |
+| Token containing `jku`/`x5u` outside permitted sources | Do not fetch/trust arbitrary URLs; reject without trusted key |
+| Valid OIDC ID token sent as access token to API | Reject token |
+| Opaque token introspection from trusted issuer returns `active=false` | Reject token |
+| Opaque token `active=true` but issuer/audience binding unproven | Reject or require equivalent configured verification |
+| JWKS unreachable, no trusted key available | Fail closed; do not skip signature check |
+| Issuer blocked due to incident while token still signed by cached key | Reject token across all instances |
+| Two issuers sharing `sub=user-42` | Identities distinguished by issuer and subject |
 
-Đánh giá kết quả **thực tế ở API**, bao gồm không trả dữ liệu nhạy cảm hoặc tạo side effect khi issuer validation thất bại. Trường hợp âm nên chạy bằng token/khóa kiểm thử trong môi trường được kiểm soát, không cần dùng token production hay chia sẻ credential thật.
+Evaluate **actual API behavior**, ensuring no sensitive data is returned and no side effects occur when issuer validation fails. Negative cases should be run using test tokens/keys in a controlled environment, without using production tokens or sharing real credentials.
 
-## 12. Checklist triển khai kiểm tra issuer
+## 12. Issuer validation implementation checklist
 
-1. **Trust anchor:** issuer nào được cấu hình tin cậy? Cấu hình đến từ nơi được kiểm soát, không từ token/request chưa xác minh?
-2. **Metadata:** nếu dùng discovery, trường issuer trong metadata có trùng issuer kỳ vọng và được tải qua kênh bảo mật không?
-3. **Key binding:** JWKS và key được gắn đúng issuer chưa? kid có bị chọn từ key store toàn cục không phân biệt issuer?
-4. **Algorithms:** verifier giới hạn thuật toán và thực thi đúng profile, tránh tin header alg/jku/x5u không kiểm soát chưa?
-5. **Exact match:** iss có được so khớp theo giá trị đã cấu hình, không tự chuẩn hóa host/path/dấu gạch chéo không?
-6. **Token type:** API chỉ nhận access token dành cho mình, không nhận ID token/refresh token hay token môi trường khác?
-7. **Audience và scope:** có kiểm aud, thời hạn, nbf và quyền nghiệp vụ sau khi xác minh issuer không?
-8. **Nhiều issuer:** tập issuer có allowlist rõ ràng, tách tenant và sử dụng cặp (issuer, subject) để định danh không?
-9. **Opaque token:** introspection có xác thực, được gắn với issuer tin cậy và trả đủ bằng chứng cho audience/loại token không?
-10. **Thu hồi:** khi issuer/key bị xâm phạm, có thể đẩy lệnh ngừng tin tới mọi Resource Server, kể cả nơi cache JWKS không?
-11. **Logging:** lỗi issuer có được ghi an toàn, không làm lộ bearer token, refresh token hay secrets không?
-12. **Kiểm thử:** đã có negative tests cho sai issuer, sai key, sai audience, token sai loại và môi trường staging/production chưa?
+1. **Trust anchor:** which issuers are configured as trusted? Does config come from a controlled source, not an unverified token/request?
+2. **Metadata:** if using discovery, does the `issuer` field in metadata match the expected issuer and is it fetched over a secure channel?
+3. **Key binding:** are JWKS and keys bound to the right issuer? Is `kid` ever selected from a global issuer-agnostic key store?
+4. **Algorithms:** does the verifier restrict algorithms and enforce the right profile, avoiding uncontrolled trust of `alg`/`jku`/`x5u` headers?
+5. **Exact match:** is `iss` matched against configured values without normalizing hosts/paths/slashes?
+6. **Token type:** does the API accept only access tokens meant for it, rejecting ID/refresh tokens and tokens from other environments?
+7. **Audience and scope:** are `aud`, expiration, `nbf`, and business permissions checked after verifying issuer?
+8. **Multi-issuer:** is there an explicit issuer allowlist, tenant isolation, and `(issuer, subject)` pair for identity?
+9. **Opaque tokens:** is introspection authenticated, bound to a trusted issuer, and returning sufficient evidence for audience/token type?
+10. **Revocation:** when an issuer/key is compromised, can distrust commands be pushed to all Resource Servers, including JWKS caches?
+11. **Logging:** are issuer failures logged safely without exposing bearer tokens, refresh tokens, or secrets?
+12. **Testing:** are there negative tests for wrong issuer, wrong key, wrong audience, wrong token type, and staging/production separation?
 
-## 13. Tự kiểm tra kiến thức
+## 13. Self-check questions
 
-**1. JWT chứa iss=https://auth.example.org đã đủ đáng tin chưa?** Chưa. Issuer do token tự khai báo; Resource Server phải đối chiếu issuer tin cậy, xác minh chữ ký đúng nguồn khóa và các điều kiện hợp lệ khác.
+**1. Is a JWT containing `iss=https://auth.example.org` already trustworthy?** Not yet. The issuer is self-declared by the token; the Resource Server must compare against trusted issuers, verify the signature with the right key source, and validate other conditions.
 
-**2. Vì sao cùng issuer nhưng Payments API không được nhận access token của Orders API?** Vì audience khác nhau. Issuer kiểm nguồn phát hành; audience giới hạn nơi token có thể dùng.
+**2. Why must the Payments API reject an Orders API access token even if they share the same issuer?** Because audiences differ. Issuer verifies the issuing source; audience restricts where the token may be used.
 
-**3. Nếu hai issuer có cùng giá trị kid, có thể dùng key của issuer nào cũng được không?** Không. kid là chỉ dẫn chọn key trong **tập khóa của issuer đã tin cậy**, không phải định danh key có hiệu lực toàn cục.
+**3. If two issuers share the same `kid` value, can either issuer's key be used?** No. `kid` is a lookup hint within a **trusted issuer's key set**, not a globally valid key identifier.
 
-**4. Resource Server có thể tự lấy issuer từ JWT rồi tải JWKS theo URL đó không?** Không được tạo niềm tin tự động từ một JWT chưa xác minh. Chỉ cho phép issuer từ allowlist và dùng nguồn JWKS được gắn với issuer ấy.
+**4. Can the Resource Server read the issuer from a JWT and download JWKS from that URL?** Never establish trust dynamically from an unverified JWT. Only permit issuers from an allowlist and use the JWKS source bound to that issuer.
 
-**5. Vì sao cần ghép iss với sub trong hệ thống nhiều issuer?** Vì cùng sub có thể biểu diễn các chủ thể khác nhau do các issuer khác nhau cấp; bỏ iss có thể làm gộp sai danh tính.
+**5. Why combine `iss` with `sub` in multi-issuer systems?** Because the same `sub` can represent different subjects issued by different issuers; omitting `iss` can merge identities wrongly.
 
-**6. Opaque token không có claim iss đọc được thì có bỏ kiểm nguồn phát hành không?** Không. Nguồn introspection và cơ chế ràng buộc token với Authorization Server phải được cấu hình và xác thực đáng tin.
+**6. Since opaque tokens have no readable `iss` claim, can issuing-source verification be skipped?** No. The introspection source and token binding to the Authorization Server must be configured and authentically verified.
 
-**7. Khi private key ký bị lộ, token có chữ ký đúng và iss khớp có còn an toàn không?** Không thể kết luận. Kẻ tấn công có thể ký token giả; hệ thống phải thu hồi niềm tin vào key/issuer và cập nhật mọi verifier.
+**7. When a private signing key is compromised, is a token with a valid signature and matching `iss` still safe?** That cannot be assumed. An attacker can mint forged tokens; the system must revoke trust in the key/issuer and update all verifiers.
 
-**8. Kiểm issuer thành công có cho phép xem mọi đơn hàng không?** Không. API còn phải kiểm audience, scope, thời hạn, trạng thái token và quyền trên đơn hàng hoặc tenant cụ thể.
+**8. Does passing issuer validation allow viewing all orders?** No. The API still must check audience, scope, expiry, token status, and permissions on the specific order or tenant.
 
-**Ghi nhớ:** **Kiểm tra issuer là kiểm tra gốc tin cậy của token, không phải chỉ đọc một claim.** Resource Server cần issuer được cấu hình trước, khóa hoặc nguồn introspection gắn đúng issuer, xác minh chữ ký/trạng thái token, rồi đối chiếu chính xác **iss** theo profile. Sau bước ấy vẫn phải kiểm audience, thời hạn, loại token, scope và quyền trên tài nguyên. Nếu issuer hoặc key không còn đáng tin, mọi verifier phải ngừng chấp nhận token từ nguồn bị ảnh hưởng, kể cả khi chữ ký cũ vẫn xác minh được.
+**Remember:** **Issuer validation is verifying the token's root of trust, not merely reading a claim.** The Resource Server needs preconfigured issuers, keys or introspection sources bound to the right issuer, signature/status verification, and exact profile-compliant **iss** matching. Afterward, it must still check audience, expiration, token type, scope, and resource permissions. If an issuer or key is no longer trusted, every verifier must stop accepting tokens from the affected source, even if old signatures still verify.

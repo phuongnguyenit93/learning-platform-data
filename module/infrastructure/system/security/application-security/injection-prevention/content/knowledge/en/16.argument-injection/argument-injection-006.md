@@ -1,23 +1,23 @@
-# Allowlist argument type — giới hạn kiểu đối số được phép truyền cho chương trình con
+# Allowlist Argument Type — Constraining Allowed Argument Types Passed to Child Programs
 
-> **Chương:** Argument injection  
-> **Bài học:** Allowlist argument type  
-> **Phạm vi:** Application Security — Injection Prevention
+> **Chapter:** Argument injection  
+> **Lesson:** Allowlist argument type  
+> **Scope:** Application Security — Injection Prevention
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **shell command injection** với **argument/option injection**: tránh shell chưa đủ nếu chính chương trình đích hiểu dữ liệu như cờ, subcommand hoặc script.
-2. Xác định hợp đồng **kiểu đối số**: enum, boolean, integer, literal string, resource ID, đường dẫn được phê duyệt, URL và các cấu trúc phức tạp.
-3. Dùng **allowlist và mapping phía server** thay cho nhận raw command, raw argv, option hoặc biểu thức lệnh từ client.
-4. Hiểu ý nghĩa và giới hạn của `--`, `-e`, các argument bắt đầu bằng dấu `-`, response files và ngôn ngữ nhúng trong một argument.
-5. Viết builder CLI an toàn trong Python, Node.js, Java và Go, kết hợp executable tuyệt đối, argv tách biệt, working directory và quyền tối thiểu.
-6. Xây dựng unit test, integration test và checklist bảo vệ khỏi sai kiểu, vượt quyền, tác động ngoài ý định và lạm dụng tài nguyên.
+1. Distinguish **shell command injection** from **argument/option injection**: avoiding the shell is insufficient if the target program itself interprets data as flags, subcommands, or scripts.
+2. Define an **argument-type contract**: enums, booleans, integers, literal strings, resource IDs, approved paths, URLs, and complex structures.
+3. Use **server-side allowlists and mappings** instead of accepting raw commands, raw argv, options, or command expressions from clients.
+4. Understand the meaning and limits of `--`, `-e`, arguments starting with `-`, response files, and embedded languages within a single argument.
+5. Write safe CLI builders in Python, Node.js, Java, and Go, combining absolute executables, separated argv, working directories, and least privilege.
+6. Build unit tests, integration tests, and checklists protecting against type confusion, privilege bypass, unintended effects, and resource abuse.
 
-## 1. Argument injection là gì?
+## 1. What Is Argument Injection?
 
-Khi ứng dụng cần gọi một chương trình khác, nó cung cấp **đường dẫn executable** và một danh sách các **đối số dòng lệnh** (arguments, thường biểu diễn là `argv`). Ở những chương trình kiểu UNIX, ví dụ:
+When an application needs to invoke another program, it provides an **executable path** and a list of **command-line arguments** (often represented as `argv`). In UNIX-style programs, for example:
 
 ```text
 Executable: /usr/bin/grep
@@ -31,41 +31,41 @@ argv:
   /srv/reports/daily.log
 ```
 
-Các phần tử khác nhau mang ý nghĩa khác nhau:
+Different elements carry different meanings:
 
-- `-F`: chọn so khớp chuỗi cố định theo ngữ nghĩa GNU grep.
-- `-m` và `20`: đặt giới hạn số dòng khớp.
-- `-e` và `timeout`: xác định một pattern tìm kiếm.
-- `--`: kết thúc phần option theo quy tắc được công cụ hỗ trợ.
-- `/srv/reports/daily.log`: file được đọc.
+- `-F`: selects fixed-string matching per GNU grep semantics.
+- `-m` and `20`: sets the limit on matching lines.
+- `-e` and `timeout`: specifies a search pattern.
+- `--`: terminates the option section per tool-supported rules.
+- `/srv/reports/daily.log`: file to be read.
 
-**Argument injection** xảy ra khi dữ liệu không tin cậy được đưa vào argv theo cách khiến parser của chương trình con diễn giải nó thành **chỉ thị ngoài ý định**: option, mode, tên file, config, output path, subcommand, script hoặc một loại biểu thức điều khiển khác.
+**Argument injection** occurs when untrusted data is placed into argv in a way that causes the child program's parser to interpret it as an **unintended directive**: an option, mode, filename, config, output path, subcommand, script, or other control expression.
 
-Điểm quan trọng: vấn đề vẫn có thể tồn tại khi ứng dụng **không dùng shell**. Chẳng hạn:
+Key point: the problem can still exist when the application **does not use a shell**. For example:
 
 ```python
-# shell=False nhưng option do client quyết định.
+# shell=False yet option is chosen by the client.
 subprocess.run(
     ["/usr/bin/some-tool", request_json["option"]],
     shell=False,
 )
 ```
 
-`shell=False` tránh cách shell phân tích một chuỗi lệnh theo một lớp cú pháp; nó không vô hiệu hóa **parser argument của `some-tool`**.
+`shell=False` avoids how a shell parses a command string along one syntax layer; it does not disable **`some-tool`'s argument parser**.
 
-### So sánh ba loại interpreter
+### Comparing Three Types of Interpreters
 
-| Interpreter | Input có thể trở thành | Biện pháp chính |
+| Interpreter | What input can become | Primary control |
 | --- | --- | --- |
-| Shell | Chương trình, pipeline, redirect, substitution | Tránh shell khi không cần; dùng argv có cấu trúc |
-| CLI parser | Option, flag, subcommand, đường dẫn cấu hình, argument mode | Map giá trị theo **kiểu đối số được phép** |
-| Parser bên trong option | Regex, script, template, expression, URL, config | API chuyên dụng hoặc validation/binding đúng ngữ nghĩa của tool |
+| Shell | Programs, pipelines, redirects, substitutions | Avoid shell when unneeded; use structured argv |
+| CLI parser | Options, flags, subcommands, config paths, argument modes | Map values by **allowed argument type** |
+| Parser inside an option | Regex, script, template, expression, URL, config | Dedicated API or validation/binding matching tool semantics |
 
-Để bảo vệ toàn bộ luồng, phải biết **chương trình con thực sự diễn giải từng argument như thế nào**.
+To protect the entire flow, you must know **how the child program actually interprets each argument**.
 
-## 2. Quy tắc trung tâm: người dùng chọn nghiệp vụ, server chọn cú pháp
+## 2. Core Rule: Users Choose Business Intent, Server Chooses Syntax
 
-Thay vì cho request chứa raw argv:
+Instead of letting requests contain raw argv:
 
 ```json
 {
@@ -75,7 +75,7 @@ Thay vì cho request chứa raw argv:
 }
 ```
 
-API cho người dùng thường nên nhận ý định có kiểu:
+User-facing APIs should normally accept typed intent:
 
 ```json
 {
@@ -86,42 +86,42 @@ API cho người dùng thường nên nhận ý định có kiểu:
 }
 ```
 
-Server tự quyết định executable, subcommand, option, đường dẫn input và output.
+The server itself decides the executable, subcommands, options, and input/output paths.
 
 ```mermaid
 flowchart TD
     A[Request: enum / bool / integer / text] --> B[Schema validation]
     B --> C[Authorization]
-    C --> D[Map từng kiểu sang dữ liệu hoặc hằng số]
-    D --> E[argv: executable cố định + fixed flags + values]
-    E --> F[Child process có quyền và giới hạn]
-    G[Request: raw command / flags / cwd] --> H[Từ chối ngoài hợp đồng]
+    C --> D[Map each type to data or constants]
+    D --> E[argv: fixed executable + fixed flags + values]
+    E --> F[Child process with privileges and limits]
+    G[Request: raw command / flags / cwd] --> H[Reject out of contract]
 ```
 
-Một khóa `report=daily` chỉ được phép chọn báo cáo daily, không được biến thành tên file hoặc cờ CLI tùy ý. Một giá trị `needle=--help` **có thể vẫn là văn bản hợp lệ**, nếu được đưa đúng vị trí dữ liệu và chương trình đích cho phép phân biệt dữ liệu với option.
+A key `report=daily` is only allowed to select the daily report; it must never become an arbitrary filename or CLI flag. A value `needle=--help` **can still be valid text** if placed in the right data slot and the target program allows distinguishing data from options.
 
-**Allowlist argument type** có nghĩa là giới hạn cả **loại dữ liệu** và **vai trò của nó tại đúng vị trí argv**, không chỉ giới hạn ký tự trong một chuỗi.
+**Allowlist argument type** means constraining both the **data type** and **its role in the exact argv position**, not just restricting characters in a string.
 
-## 3. Thiết kế argument contract trước khi viết code
+## 3. Design the Argument Contract Before Writing Code
 
-| Kiểu | Input được phép | Cách dựng argv | Nguy cơ cần tránh |
+| Type | Allowed input | How to build argv | Risks to avoid |
 | --- | --- | --- | --- |
-| Enum | `mode=literal` | Map sang cờ cố định `-F` | Input thành raw `--eval` hoặc `--config` |
-| Boolean | `caseSensitive=false` | Quyết định thêm cờ `-i` | Chuỗi `"false"` bị ép thành true |
-| Integer | `maxLines=20` | Kiểm tra 1–20, serialize `"20"` | Giá trị âm/quá lớn, string chứa option |
-| Resource ID | `report=daily` | Map sang file được cấp quyền | Path traversal, file khác tenant |
-| Literal text | `needle=error` | Truyền như một value, đúng parser CLI | Regex/script/option nếu sai vị trí |
-| URL/target | `destination=partnerA` | Map sang endpoint đã phê duyệt | SSRF, redirect, rò credential |
-| Sort/field | `sort=created` | Map sang hằng số do server quản lý | Nhận raw expression/field |
-| Output format | `format=pdf` | Map sang option cố định | Client tự chọn raw output path |
-| Config/script | `profile=standard` | Chọn config hoặc script được triển khai | `@file`, `--plugin`, `--script` tùy ý |
+| Enum | `mode=literal` | Map to fixed flag `-F` | Input becoming raw `--eval` or `--config` |
+| Boolean | `caseSensitive=false` | Decide whether to add flag `-i` | String `"false"` coerced to true |
+| Integer | `maxLines=20` | Check 1–20, serialize `"20"` | Negative/huge values, strings containing options |
+| Resource ID | `report=daily` | Map to authorized file | Path traversal, cross-tenant file |
+| Literal text | `needle=error` | Pass as a value, per CLI parser | Regex/script/option if in wrong position |
+| URL/target | `destination=partnerA` | Map to approved endpoint | SSRF, redirects, credential leaks |
+| Sort/field | `sort=created` | Map to server-managed constant | Accepting raw expressions/fields |
+| Output format | `format=pdf` | Map to fixed option | Client choosing raw output path |
+| Config/script | `profile=standard` | Select deployed config or script | Arbitrary `@file`, `--plugin`, `--script` |
 
-Nếu một đối số có thể là **script hoặc DSL**, không được coi nó là "string vô hại" chỉ vì nó có kiểu string trong JSON. Phải xem tiếp **ngữ pháp mà tool đích áp dụng cho nội dung string**.
+If an argument can be a **script or DSL**, never treat it as a "harmless string" merely because it has JSON type string. Examine the **grammar the target tool applies to that string content**.
 
-## 4. Anti-pattern: giao thẳng mảng argument cho client
+## 4. Anti-Pattern: Handing the Argument Array Straight to the Client
 
 ```python
-# KHÔNG AN TOÀN cho một endpoint chỉ phục vụ xuất báo cáo.
+# UNSAFE for an endpoint intended solely to export reports.
 def execute_request(payload):
     args = payload["args"]
     return subprocess.run(
@@ -130,21 +130,21 @@ def execute_request(payload):
     )
 ```
 
-Trong thiết kế này, client được quyết định những option mà `report-tool` nhận. Kể cả khi không có dấu `;` hoặc `&&`, một cờ hợp lệ của chương trình vẫn có thể:
+In this design, the client gets to decide which options `report-tool` receives. Even without `;` or `&&`, a valid program flag can still:
 
-- Đổi loại thao tác từ đọc sang sửa/xóa.
-- Chọn config, template, plugin hoặc script khác.
-- Đọc file từ một vị trí ngoài quyền.
-- Ghi output đè lên một đường dẫn bất ngờ.
-- Gửi dữ liệu tới một host khác.
-- Thay mức tiêu thụ CPU, bộ nhớ hoặc số process.
-- Chọn subcommand mà API không được phép cung cấp.
+- Change the operation type from read to modify/delete.
+- Select a different config, template, plugin, or script.
+- Read files from an unauthorized location.
+- Overwrite output onto an unexpected path.
+- Send data to another host.
+- Alter CPU, memory, or process consumption.
+- Choose subcommands the API is not permitted to expose.
 
-Không giải quyết bằng việc xóa vài ký tự khỏi `args`; phải **giảm quyền lựa chọn của API** về đúng những tính năng nghiệp vụ cần có.
+This is not fixed by stripping a few characters from `args`; you must **narrow the API's selection authority** down to the exact business features required.
 
-## 5. Enum và flag: chỉ sinh hằng số đã được phê duyệt
+## 5. Enums and Flags: Generate Only Approved Constants
 
-Enum là cách thể hiện lựa chọn rõ ràng:
+Enums clearly express discrete choices:
 
 ```python
 MODE_FLAGS = {
@@ -154,109 +154,109 @@ MODE_FLAGS = {
 
 mode = payload.get("mode", "literal")
 if not isinstance(mode, str) or mode not in MODE_FLAGS:
-    raise ValueError("mode không được hỗ trợ")
+    raise ValueError("Unsupported mode")
 
 flags = MODE_FLAGS[mode]
 argv = ["/usr/bin/grep", *flags]
 ```
 
-Client gửi `lineNumber`; backend tự thêm `-n`. Một chuỗi như `--color=always` không thể trở thành option mới vì nó không phải khóa được map.
+The client sends `lineNumber`; the backend itself appends `-n`. A string like `--color=always` cannot become a new option because it is not a mapped key.
 
-### Không nhận map do client định nghĩa
+### Do Not Accept Client-Defined Maps
 
 ```python
-# Vẫn không an toàn nếu chính client cung cấp value trong map.
+# Still unsafe if the client supplies values in the map.
 mapping = payload["allowedFlags"]
 flags = mapping[payload["mode"]]
 ```
 
-Một allowlist chỉ có ý nghĩa khi **những giá trị có thể trở thành cú pháp** được quản lý bởi code/config có review và quyền ghi đáng tin. Một map lấy nguyên từ request không tạo ra ranh giới bảo mật.
+An allowlist is meaningful only when **values that can become syntax** are managed by reviewed code/config with trusted write permissions. A map taken straight from a request creates no security boundary.
 
-### Mỗi hành động khác quyền nên có builder riêng
+### Actions with Different Privileges Should Have Separate Builders
 
-Nếu một công cụ có subcommand `export` và `delete`, đừng thêm tham số `operation` tự do vào cùng endpoint của người dùng. Tạo hành động riêng với authorization, builder và test riêng khi nghiệp vụ thật sự cần.
+If a tool has `export` and `delete` subcommands, do not expose a free-form `operation` parameter on the same user endpoint. Create separate actions with their own authorization, builders, and tests when business logic truly requires them.
 
-## 6. Boolean: buộc đúng kiểu trước khi bật cờ
+## 6. Booleans: Enforce Exact Type Before Toggling Flags
 
-Một API nhận boolean thật:
+An API accepts a true boolean:
 
 ```json
 {"caseSensitive": false}
 ```
 
-Không nên cho chuỗi `"false"`, `"0"` hoặc object tự chuyển thành boolean bằng truthiness.
+Never allow strings `"false"`, `"0"`, or objects to coerce into booleans via truthiness.
 
 ```python
 case_sensitive = payload.get("caseSensitive", True)
 if type(case_sensitive) is not bool:
-    raise ValueError("caseSensitive phải là boolean")
+    raise ValueError("caseSensitive must be a boolean")
 
 argv = ["/usr/bin/grep", "-F"]
 if not case_sensitive:
-    argv.append("-i")  # Cờ cố định.
+    argv.append("-i")  # Fixed flag.
 ```
 
-Trong Python, `bool` là lớp con của `int`, vì vậy nếu một field thực sự cần số nguyên, kiểm tra `type(value) is int` sẽ tránh vô tình coi `True` là số 1.
+In Python, `bool` is a subclass of `int`, so if a field truly needs an integer, checking `type(value) is int` avoids accidentally treating `True` as 1.
 
-Chỉ thêm hoặc bỏ **cờ đã được định nghĩa trước**. Đừng lấy một "giá trị boolean" rồi dùng nó như tên option hoặc một đoạn command string.
+Only add or omit **predefined flags**. Never take a "boolean value" and use it as an option name or command-string fragment.
 
-## 7. Integer: parse, giới hạn, serialize lại
+## 7. Integers: Parse, Bound, and Re-Serialize
 
-Các tool thường nhận số dòng, kích thước batch, số luồng, timeout, quality hay độ ưu tiên. Khi nhận một số từ JSON:
+Tools commonly accept line counts, batch sizes, thread counts, timeouts, quality, or priority. When accepting a number from JSON:
 
 ```python
 def parse_max_lines(value: object) -> int:
     if type(value) is not int or not (1 <= value <= 20):
-        raise ValueError("maxLines phải là số nguyên từ 1 đến 20")
+        raise ValueError("maxLines must be an integer from 1 to 20")
     return value
 
 max_lines = parse_max_lines(payload.get("maxLines", 20))
 argv.extend(["-m", str(max_lines)])
 ```
 
-Điều này bảo đảm giá trị số được tạo từ **integer đã kiểm tra**, không phải raw string kiểu `"20 --config=other"`.
+This ensures the numeric value is produced from a **validated integer**, not a raw string like `"20 --config=other"`.
 
-### Số âm và dấu gạch đầu
+### Negative Numbers and Leading Dashes
 
-Một giá trị âm có thể hợp lệ trong vài chương trình, nhưng argument bắt đầu bằng `-` có nguy cơ bị parser hiểu là option. Nếu nghiệp vụ cần số âm:
+A negative value may be valid in some programs, yet an argument starting with `-` risks being parsed as an option. If business logic requires negative numbers:
 
-1. Parse thành số với kiểu chuẩn.
-2. Kiểm tra khoảng và đơn vị.
-3. Dùng cách biểu diễn option/value **được tài liệu công cụ cho phép**.
-4. Kiểm thử trên phiên bản tool thật.
+1. Parse into a properly typed number.
+2. Check range and units.
+3. Use the option/value representation **permitted by tool documentation**.
+4. Test against the real tool version.
 
-Không chặn dấu gạch đầu một cách máy móc cho mọi loại dữ liệu; một tên người dùng hoặc chuỗi tìm kiếm literal có thể hợp lệ dù bắt đầu bằng `-`. Vai trò **option hay value** phải được quyết định bởi builder.
+Do not mechanically block leading dashes for every data type; a username or literal search string may be valid even when starting with `-`. The **option vs. value** role must be determined by the builder.
 
-### Đặt rõ đơn vị
+### Make Units Explicit
 
-`timeoutSeconds`, `maxRows` và `qualityPercent` có nghĩa rõ hơn một trường `value` chung. Đừng để người gọi tự gửi chuỗi đơn vị như `"2G"`, `"15ms"`, `"20%"` nếu parser tool có cú pháp suffix chưa được thiết kế trong hợp đồng.
+`timeoutSeconds`, `maxRows`, and `qualityPercent` have clearer semantics than a generic `value` field. Never let callers send unit strings like `"2G"`, `"15ms"`, or `"20%"` if the tool's parser has suffix syntax not covered by the contract.
 
-## 8. Literal text: một argument vẫn có thể là ngôn ngữ
+## 8. Literal Text: One Argument Can Still Be a Language
 
-Một argument `needle` trong grep có thể là regex hoặc literal tùy cờ. Một argument `expression` trong tool khác có thể là script hay template.
+A `needle` argument in `grep` can be a regex or literal depending on flags. An `expression` argument in another tool can be a script or template.
 
-Để cung cấp tính năng "tìm chuỗi nguyên văn", dùng chế độ cố định:
+To provide "literal string search", use fixed mode:
 
 ```python
 needle = payload["needle"]
 if not isinstance(needle, str) or not (1 <= len(needle) <= 80):
-    raise ValueError("needle không hợp lệ")
+    raise ValueError("Invalid needle")
 
 if any(c in needle for c in ("\r", "\n", "\x00")):
-    raise ValueError("needle phải là chuỗi một dòng")
+    raise ValueError("needle must be a single-line string")
 
 argv += ["-F", "-e", needle]
 ```
 
-Trong GNU grep, `-F` chọn so khớp fixed strings; `-e` cho biết argument tiếp theo là pattern, giúp một chuỗi như `--help` hoặc `-n` được xử lý ở vị trí dữ liệu.
+In GNU grep, `-F` selects fixed-string matching; `-e` marks the next argument as the pattern, allowing strings like `--help` or `-n` to be handled in the data position.
 
-**Tại sao từ chối newline?** Với grep, dấu xuống dòng trong pattern có thể ngăn cách nhiều pattern. Nếu hợp đồng chỉ cho một chuỗi một dòng, phải kiểm tra trường hợp này. Đây là **validation theo ngữ nghĩa của grep**, không phải quy tắc chung cấm newline ở mọi CLI.
+**Why reject newlines?** In `grep`, a newline inside a pattern can separate multiple patterns. If the contract allows only a single-line string, this must be checked. That is **validation per `grep`'s semantics**, not a universal rule banning newlines across all CLIs.
 
-Nếu ứng dụng thật sự cần regex do người dùng viết, cần một tính năng riêng: giới hạn ngữ pháp, kích thước pattern, dữ liệu được phép xem, chi phí CPU và timeout. `shell=False` không tự làm một regex độc hại thành vô hại.
+If the application genuinely needs user-written regexes, design a dedicated feature: constrain grammar, pattern size, viewable data, CPU cost, and timeout. `shell=False` does not automatically make a malicious regex harmless.
 
-## 9. Resource ID và file path: map thay vì nhận raw filename
+## 9. Resource IDs and File Paths: Map Instead of Accepting Raw Filenames
 
-Người dùng thường chỉ cần chọn một báo cáo theo **khóa nghiệp vụ**:
+Users usually only need to pick a report by a **business key**:
 
 ```python
 from pathlib import Path
@@ -268,87 +268,87 @@ REPORT_PATHS = {
 
 def select_report(report_key: object, principal) -> Path:
     if not isinstance(report_key, str):
-        raise ValueError("report phải là chuỗi")
+        raise ValueError("report must be a string")
     path = REPORT_PATHS.get(report_key)
     if path is None:
-        raise ValueError("Loại báo cáo không hợp lệ")
+        raise ValueError("Invalid report type")
     if not principal.can_read_report(report_key):
-        raise PermissionError("Không được xem báo cáo")
+        raise PermissionError("Not authorized to view report")
     return path
 ```
 
-So với việc nhận raw path, mapping này:
+Compared to accepting raw paths, this mapping:
 
-- Chặn các giá trị `../../private` và đường dẫn tuyệt đối không thuộc chức năng.
-- Tránh vô tình đưa tên file bắt đầu `-` vào vị trí option.
-- Duy trì khả năng đổi cấu trúc filesystem mà không thay API.
-- Tạo vị trí rõ ràng để thực hiện **authorization theo resource**.
+- Blocks `../../private` values and out-of-scope absolute paths.
+- Prevents accidentally putting a dash-prefixed filename into an option position.
+- Preserves the ability to change filesystem layout without changing the API.
+- Creates a clear point to enforce **per-resource authorization**.
 
-**Giới hạn:** path đã được map vẫn có thể là symlink do một bên có quyền ghi thay đổi. Directory ownership, permissions, mount policy, symlink và race **time-of-check/time-of-use** cần được bảo vệ riêng. CWD cố định không phải sandbox filesystem.
+**Limitation:** a mapped path can still be a symlink modified by someone with write access. Directory ownership, permissions, mount policies, symlinks, and **time-of-check/time-of-use** races must be protected separately. A fixed CWD is not a filesystem sandbox.
 
-## 10. Dấu `--` và cách phân biệt option với dữ liệu
+## 10. The `--` Marker and Distinguishing Options from Data
 
-Nhiều công cụ POSIX/GNU nhận `--` để kết thúc danh sách option:
+Many POSIX/GNU tools accept `--` to end the option list:
 
 ```text
 grep -F -e "--status" -- /srv/app/reports/daily.log
 ```
 
-Trong lệnh minh họa:
+In the illustrative command:
 
-- `--status` sau `-e` là **pattern**.
-- `--` ngăn các argument tiếp theo bị grep hiểu thành option.
-- File path do server chọn, không được lấy trực tiếp từ request.
+- `--status` after `-e` is the **pattern**.
+- `--` prevents subsequent arguments from being treated by `grep` as options.
+- The file path is chosen by the server, never taken directly from requests.
 
-Nhưng **`--` không phải cơ chế chống injection phổ quát**:
+However, **`--` is not a universal anti-injection mechanism**:
 
-1. Không phải CLI nào cũng hỗ trợ `--`.
-2. Subcommand có thể có parser option riêng.
-3. Nhiều tool vẫn diễn giải positional arguments thành path, URL, script, expression hoặc cấu hình.
-4. Một argument như `@params.txt` có thể là **response file** ở một số công cụ.
-5. Thứ tự option và operand có thể thay đổi hành vi giữa các công cụ.
+1. Not every CLI supports `--`.
+2. Subcommands may have separate option parsers.
+3. Many tools still interpret positional arguments as paths, URLs, scripts, expressions, or configurations.
+4. An argument like `@params.txt` can be a **response file** in some tools.
+5. Option and operand ordering can alter behavior across tools.
 
-Nếu không biết chính xác CLI đích hỗ trợ `--` ở đâu, không nên giả định một dấu `--` đặt tùy ý sẽ bảo vệ được mọi argument.
+If you do not know precisely where the target CLI supports `--`, never assume a casually placed `--` protects every argument.
 
-## 11. Response file, config, plugin và biểu thức nhúng
+## 11. Response Files, Configs, Plugins, and Embedded Expressions
 
-Một số chương trình hiểu một argument dạng `@file` là yêu cầu đọc thêm **response file** chứa những option khác. Những chương trình khác có các cờ như `--config`, `--plugin`, `--script`, `--template` hoặc `--output`.
+Some programs interpret an `@file` argument as a request to read an extra **response file** containing additional options. Others have flags like `--config`, `--plugin`, `--script`, `--template`, or `--output`.
 
-Khi input không tin cậy kiểm soát những đối số này, chương trình có thể:
+When untrusted input controls those arguments, the program may:
 
-- Đọc cấu hình do người dùng có thể thay thế.
-- Tải plugin/script từ vị trí không được phê duyệt.
-- Thay output path hoặc ghi đè file.
-- Bật một chế độ tiêu thụ tài nguyên lớn.
-- Sử dụng proxy, credential file hoặc network endpoint khác.
-- Chuyển dữ liệu sang một interpreter thứ hai.
+- Read a configuration file replaceable by a user.
+- Load plugins/scripts from unapproved locations.
+- Change output paths or overwrite files.
+- Enable resource-intensive modes.
+- Use a different proxy, credential file, or network endpoint.
+- Pass data to a second interpreter.
 
-Đừng cho client gửi raw path tới config hoặc script nếu tính năng chỉ cần chọn `profile=standard`. Hãy map profile sang **config cố định do deployment quản lý**.
+Do not let clients send raw paths to configs or scripts if the feature only needs selecting `profile=standard`. Map profiles to **fixed deployment-managed configs**.
 
-**Không phải mọi chương trình đều hỗ trợ `@file`**, và những option cùng tên có thể có ý nghĩa khác nhau. Phòng vệ phải dựa trên **tài liệu và kiểm thử của đúng executable**, không dựa vào blacklist khái quát.
+**Not every program supports `@file`**, and identically named options can mean different things. Defense must rest on **documentation and testing of the exact executable**, not generalized blacklists.
 
-## 12. Executable, CWD và environment cũng phải thuộc quyền server
+## 12. Executable, CWD, and Environment Must Also Belong to the Server
 
-Ngay cả khi các argument được kiểm soát, lệnh vẫn có thể chạy sai chương trình hoặc đọc file khác nếu execution context không đáng tin.
+Even when arguments are controlled, a command can still launch the wrong program or read a different file if the execution context is untrusted.
 
-| Thành phần | Biện pháp |
+| Component | Control |
 | --- | --- |
-| Executable | Đường dẫn tuyệt đối tới binary được triển khai và bảo vệ quyền ghi |
-| CWD | Thư mục server chọn, tuyệt đối hoặc job directory cấp phát có kiểm soát |
-| PATH | Không tìm binary từ path do client quyết định |
-| HOME/config | Kiểm soát nơi tool tìm cấu hình và plugin |
-| Temp dir | Directory riêng, quyền và cleanup phù hợp |
-| OS user/token | Quyền đọc/ghi tối thiểu |
-| Output | Giới hạn byte, xử lý stderr/exit code, không tiết lộ thông tin nhạy cảm |
-| Time/resource | Timeout, quota CPU/RAM, giới hạn số process/concurrency |
+| Executable | Absolute path to deployed binary protected from write access |
+| CWD | Server-selected directory, absolute or controlled allocated job directory |
+| PATH | Never resolve binaries from client-determined paths |
+| HOME/config | Control where the tool looks for configs and plugins |
+| Temp dir | Isolated directory with proper permissions and cleanup |
+| OS user/token | Least read/write privileges |
+| Output | Byte limits, stderr/exit-code handling, no sensitive info disclosure |
+| Time/resources | Timeouts, CPU/RAM quotas, process/concurrency limits |
 
-Không dùng `os.chdir` trong web server đa request để "đặt CWD tạm thời": thay CWD của **toàn tiến trình** có thể gây race với request khác. Truyền `cwd` **cho riêng child process** qua API tạo tiến trình.
+Never use `os.chdir` in a multi-request web server to "temporarily set CWD": changing CWD of the **entire process** causes races across requests. Pass `cwd` **per child process** through the process-creation API.
 
-Cần lưu ý rằng một công cụ có thể tự mở file cấu hình theo CWD, HOME hoặc plugin path; cố định executable không đồng nghĩa cố định **mọi nguồn điều khiển hành vi**.
+Note that a tool may automatically open config files relative to CWD, HOME, or plugin paths; fixing the executable does not mean fixing **every source controlling behavior**.
 
-## 13. Python: builder hoàn chỉnh với allowlist type
+## 13. Python: Complete Builder with Type Allowlisting
 
-Ví dụ minh họa tính năng tìm chuỗi literal trong báo cáo. Giả định deployment là môi trường tương thích GNU grep.
+Illustrative example for literal string searching in reports. Assumes deployment on a GNU grep-compatible environment.
 
 ```python
 from pathlib import Path
@@ -363,7 +363,7 @@ REPORTS = {
 def build_search_argv(payload: object, principal) -> list[str]:
     expected = {"report", "needle", "caseSensitive", "maxLines"}
     if not isinstance(payload, dict) or set(payload) != expected:
-        raise ValueError("Body không đúng schema")
+        raise ValueError("Body does not match schema")
 
     report = payload["report"]
     needle = payload["needle"]
@@ -371,18 +371,18 @@ def build_search_argv(payload: object, principal) -> list[str]:
     max_lines = payload["maxLines"]
 
     if not isinstance(report, str) or report not in REPORTS:
-        raise ValueError("Report không hợp lệ")
+        raise ValueError("Invalid report")
     if not isinstance(needle, str) or not (1 <= len(needle) <= 80):
-        raise ValueError("Chuỗi tìm kiếm không hợp lệ")
+        raise ValueError("Invalid search term")
     if any(c in needle for c in ("\r", "\n", "\x00")):
-        raise ValueError("Chuỗi tìm kiếm phải nằm trên một dòng")
+        raise ValueError("Search term must be on a single line")
     if type(case_sensitive) is not bool:
-        raise ValueError("caseSensitive phải là boolean")
+        raise ValueError("caseSensitive must be a boolean")
     if type(max_lines) is not int or not (1 <= max_lines <= 20):
-        raise ValueError("maxLines phải từ 1 đến 20")
+        raise ValueError("maxLines must be from 1 to 20")
 
     if not principal.can_read_report(report):
-        raise PermissionError("Không có quyền xem báo cáo")
+        raise PermissionError("Not authorized to view report")
 
     args = [GREP, "-F", "-m", str(max_lines)]
     if not case_sensitive:
@@ -408,27 +408,27 @@ def search_report(payload: object, principal) -> list[str]:
     )
 
     if result.returncode == 1:
-        return []  # GNU grep không có dòng khớp.
+        return []  # GNU grep: no matching lines.
     if result.returncode != 0:
-        raise RuntimeError("Không thể xử lý báo cáo")
+        raise RuntimeError("Unable to process report")
 
     return result.stdout.splitlines()
 ```
 
-**Các bất biến có thể kiểm tra:**
+**Testably invariant properties:**
 
-- Không có `command`, `flags`, `cwd`, `env`, raw argv trong hợp đồng API.
-- `report` là enum và được kiểm tra quyền trước khi spawn.
-- `needle` là string literal một dòng; `-F` và `-e` do server chọn.
-- `caseSensitive` chỉ quyết định thêm `-i`; `maxLines` là số nguyên 1–20.
-- Đường dẫn file, executable, CWD và environment không do request quyết định.
-- `shell=False` ngăn shell trực tiếp diễn giải toàn bộ argv.
+- No `command`, `flags`, `cwd`, `env`, or raw argv in the API contract.
+- `report` is an enum and checked for authorization before spawning.
+- `needle` is a single-line literal string; `-F` and `-e` are server-chosen.
+- `caseSensitive` only decides adding `-i`; `maxLines` is an integer 1–20.
+- File path, executable, CWD, and environment are not request-decided.
+- `shell=False` prevents a shell from directly interpreting the entire argv.
 
-**Giới hạn quan trọng:** `-m 20` giới hạn **số dòng khớp**, không giới hạn **số byte output**; một dòng có thể rất lớn. `capture_output=True` gom output vào RAM. Production cần áp hạn mức kích thước file/dòng hoặc stream/pipe reader có **byte cap** và cleanup khi timeout. Cũng phải bảo vệ quyền filesystem và không để symlink thay file sau khi xác định đường dẫn.
+**Important limitation:** `-m 20` limits the **number of matching lines**, not **output byte size**; a single line can be huge. `capture_output=True` gathers output into RAM. Production needs file/line size limits or stream/pipe readers with a **byte cap** and cleanup on timeout. Filesystem permissions must also be protected so symlinks cannot swap files after path resolution.
 
-Nếu chức năng chỉ là đọc file và tìm kiếm literal, cân nhắc dùng API file/string của ngôn ngữ thay cho tiến trình ngoài: **loại bỏ CLI interpreter thường an toàn hơn cố bảo vệ một bề mặt không cần thiết**.
+If the feature is simply reading files and searching literally, consider using the language's file/string APIs instead of an external process: **eliminating the CLI interpreter is usually safer than trying to guard an unnecessary surface**.
 
-## 14. Node.js: spawn với Map, boolean và chuỗi literal
+## 14. Node.js: `spawn` with `Map`, Booleans, and Literal Strings
 
 ```javascript
 import { spawn } from "node:child_process";
@@ -440,12 +440,12 @@ const REPORTS = new Map([
 
 function buildArgs(input, principal) {
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
-    throw new Error("Body sai kiểu");
+    throw new Error("Invalid body type");
   }
 
   const keys = Object.keys(input).sort().join(",");
   if (keys !== "caseSensitive,maxLines,needle,report") {
-    throw new Error("Body sai schema");
+    throw new Error("Body does not match schema");
   }
 
   if (
@@ -460,11 +460,11 @@ function buildArgs(input, principal) {
     input.maxLines < 1 ||
     input.maxLines > 20
   ) {
-    throw new Error("Input không hợp lệ");
+    throw new Error("Invalid input");
   }
 
   if (!principal.canReadReport(input.report)) {
-    throw new Error("Không có quyền");
+    throw new Error("Unauthorized");
   }
 
   const args = ["-F", "-m", String(input.maxLines)];
@@ -484,13 +484,13 @@ function spawnSearch(input, principal) {
 }
 ```
 
-`Map` giới hạn lựa chọn report vào những key cụ thể, tránh nhiều trường hợp bất ngờ khi dùng plain-object lookup cho key không tin cậy.
+`Map` restricts report choices to explicit keys, avoiding many surprises when doing plain-object lookups with untrusted keys.
 
-Đoạn này tập trung vào **dựng argv**, chưa bao gồm handler `error`/`close`, phân loại grep exit code, giới hạn tổng byte stdout/stderr hoặc hủy child/process tree khi timeout. Phải bổ sung trước khi dùng trong hệ thống production.
+This snippet focuses on **building argv**, and does not include `error`/`close` handlers, grep exit-code classification, total stdout/stderr byte limits, or killing the child/process tree on timeout. Those must be added before production use.
 
-## 15. Java: DTO có kiểu và ProcessBuilder
+## 15. Java: Typed DTOs and `ProcessBuilder`
 
-Thay vì để client gửi `List<String> args`, parse request thành DTO:
+Instead of letting clients send `List<String> args`, parse requests into a DTO:
 
 ```java
 public record SearchRequest(
@@ -520,7 +520,7 @@ public final class SearchCommand {
         if (req == null || req.report() == null ||
                 req.needle() == null || req.caseSensitive() == null ||
                 req.maxLines() == null) {
-            throw new IllegalArgumentException("Thiếu input");
+            throw new IllegalArgumentException("Missing input");
         }
 
         String path = REPORTS.get(req.report());
@@ -532,11 +532,11 @@ public final class SearchCommand {
                 needle.indexOf('\n') >= 0 ||
                 needle.indexOf('\0') >= 0 ||
                 req.maxLines() < 1 || req.maxLines() > 20) {
-            throw new IllegalArgumentException("Input không hợp lệ");
+            throw new IllegalArgumentException("Invalid input");
         }
 
         if (!permissions.canRead(req.report())) {
-            throw new SecurityException("Không có quyền");
+            throw new SecurityException("Unauthorized");
         }
 
         List<String> args = new ArrayList<>();
@@ -557,11 +557,11 @@ public final class SearchCommand {
 }
 ```
 
-`ReportPermissions` là interface minh họa phải được ứng dụng triển khai. Code chỉ dựng `ProcessBuilder`; tầng thực thi cần quản lý timeout, environment, output streams, exit status và cleanup.
+`ReportPermissions` is an illustrative interface that must be implemented by the application. The code only constructs `ProcessBuilder`; the execution layer must manage timeouts, environment, output streams, exit status, and cleanup.
 
-**Không dùng** `new ProcessBuilder("sh", "-c", rawCommandWithInput)` trong một tính năng chỉ cần tìm chuỗi hoặc xuất báo cáo. Nhưng cũng không ngộ nhận rằng `ProcessBuilder` tự chặn option injection: an toàn dựa trên **hợp đồng builder và parser của tool đích**.
+**Do not use** `new ProcessBuilder("sh", "-c", rawCommandWithInput)` in a feature that only needs string searching or report exporting. Nor should you mistakenly assume `ProcessBuilder` blocks option injection on its own: safety rests on the **builder contract and target tool's parser**.
 
-## 16. Go: struct có kiểu và exec.CommandContext
+## 16. Go: Typed Structs and `exec.CommandContext`
 
 ```go
 package reportsearch
@@ -592,10 +592,10 @@ func BuildArgs(req Request) ([]string, error) {
     if !ok || len(req.Needle) < 1 || len(req.Needle) > 80 ||
         strings.ContainsAny(req.Needle, "\r\n\x00") ||
         req.MaxLines < 1 || req.MaxLines > 20 {
-        return nil, errors.New("input khong hop le")
+        return nil, errors.New("invalid input")
     }
 
-    // Authorization phải được kiểm tra ở tầng gọi trước khi chạy.
+    // Authorization must be verified in the calling layer before running.
     args := []string{"-F", "-m", strconv.Itoa(req.MaxLines)}
     if !req.CaseSensitive {
         args = append(args, "-i")
@@ -620,29 +620,29 @@ func RunSearch(ctx context.Context, req Request) ([]byte, error) {
 }
 ```
 
-Đây là mã minh họa tập trung vào build argv; ứng dụng thật phải xử lý grep exit code 1 như "không có kết quả", áp byte cap thay vì gom output không giới hạn, và kiểm soát quyền của principal. `exec.CommandContext` không gọi shell để diễn giải request, nhưng tool vẫn áp dụng quy tắc option của nó.
+This is illustrative code focused on building argv; a real application must treat grep exit code 1 as "no matches", apply a byte cap instead of unbounded output buffering, and check principal permissions. `exec.CommandContext` does not invoke a shell to interpret requests, yet the tool still applies its option rules.
 
-## 17. URL và network target: một argument vẫn có thể gây SSRF
+## 17. URLs and Network Targets: One Argument Can Still Cause SSRF
 
-Một công cụ tải dữ liệu có thể nhận URL trong argv. Nếu client điều khiển URL tự do, tool có thể truy cập host, protocol, redirect hoặc tài nguyên không được phép, dù URL nằm trong **một** argument.
+A data-fetching tool may take a URL in argv. If the client controls the URL freely, the tool can reach unauthorized hosts, protocols, redirects, or resources, even though the URL sits in **one** argument.
 
-Ưu tiên:
+Preferred:
 
 ```text
 destinationKey=partnerA
         ↓
-server map sang URL HTTPS/host được phê duyệt
+server maps to approved HTTPS URL/host
         ↓
-tool được gọi với đích đó
+tool is invoked with that destination
 ```
 
-Nếu nghiệp vụ cho nhập URL, cần kiểm tra qua URL parser và chính sách egress: scheme, host, port, DNS/address resolution, redirects, mạng nội bộ, timeout, dung lượng response và credential handling. Regex như `startsWith("https://")` không đủ làm chính sách SSRF.
+If business logic allows entering URLs, validate through a URL parser and egress policy: scheme, host, port, DNS/address resolution, redirects, internal networks, timeouts, response size, and credential handling. Regexes like `startsWith("https://")` are insufficient as an SSRF policy.
 
-Đây là hai lớp khác nhau: **allowlist argument type** giới hạn cú pháp CLI; **SSRF defense** giới hạn **nơi một argument URL được phép tác động**.
+These are two distinct layers: **allowlist argument type** constrains CLI syntax; **SSRF defense** constrains **where a URL argument is allowed to reach**.
 
-## 18. Đối số kiểu script, regex, query hoặc template
+## 18. Arguments of Type Script, Regex, Query, or Template
 
-Một chương trình có thể cung cấp:
+A program may offer:
 
 ```text
 tool --expression EXPR
@@ -650,36 +650,36 @@ tool --script SCRIPT
 tool --template TEMPLATE
 ```
 
-Các giá trị `EXPR`, `SCRIPT` hoặc `TEMPLATE` có thể được diễn giải bởi **interpreter thứ hai**. Một argv element không thể tách thành token shell mới nhưng vẫn có thể là **một chương trình hoàn chỉnh** theo ngữ pháp công cụ.
+Values `EXPR`, `SCRIPT`, or `TEMPLATE` may be interpreted by a **second interpreter**. A single argv element cannot split into new shell tokens, yet it can still be **a complete program** in the tool's grammar.
 
-Biện pháp:
+Controls:
 
-1. Không mở tính năng raw expression/script nếu nghiệp vụ chỉ cần một hành động cố định.
-2. Chọn query, template, script từ **allowlist do server quản lý**.
-3. Nếu cần các tham số bên trong expression, dùng API variable binding hoặc typed builder của engine.
-4. Giới hạn quyền file/network, dữ liệu được truy cập, CPU/memory/time và side effects.
-5. Với tính năng thực sự cho phép chạy mã, thiết kế sandbox và authorization riêng.
+1. Do not expose raw expression/script features if business logic only needs a fixed action.
+2. Select queries, templates, or scripts from a **server-managed allowlist**.
+3. If parameters are needed inside expressions, use the engine's variable-binding API or typed builder.
+4. Restrict file/network permissions, accessible data, CPU/memory/time, and side effects.
+5. For features truly allowing code execution, design dedicated sandboxing and authorization.
 
-Không lấy `-e` của grep rồi giả định option `-e` trên một chương trình khác cũng có nghĩa "literal pattern". **Tên cờ giống nhau không bảo đảm ngữ nghĩa giống nhau**.
+Do not take grep's `-e` and assume `-e` on another program also means "literal pattern". **Identical flag names do not guarantee identical semantics.**
 
-## 19. File path, symlink và giới hạn của working directory
+## 19. File Paths, Symlinks, and Limits of Working Directories
 
-File path đã map cũng cần bảo vệ:
+Even a mapped file path needs protection:
 
-- Directory chứa file có cho người dùng khác thay thế hay không?
-- Symlink có trỏ ra ngoài vùng dữ liệu được phép?
-- Có race giữa kiểm tra `resolve()` và lúc tool mở file?
-- Công cụ có tự nạp config/plugin ở CWD hoặc HOME?
-- Tài khoản hệ điều hành có quyền đọc dữ liệu nhạy cảm hơn yêu cầu?
-- File output có thể bị ghi đè bởi job khác hoặc tenant khác?
+- Can the directory containing the file be modified by other users?
+- Could a symlink point outside the permitted data region?
+- Is there a race between `resolve()` validation and when the tool opens the file?
+- Does the tool automatically load configs/plugins from CWD or HOME?
+- Does the OS account hold read permissions for more sensitive data than required?
+- Can an output file be overwritten by another job or tenant?
 
-Một `cwd` cố định chỉ xác định **gốc cho đường dẫn tương đối**. Nó không ngăn đường dẫn tuyệt đối hoặc `..` nếu công cụ có quyền và cho phép. Cũng không phải sandbox filesystem.
+A fixed `cwd` only defines the **base for relative paths**. It does not block absolute paths or `..` if the tool has permissions and allows them. Nor is it a filesystem sandbox.
 
-Với file nhạy cảm, nên cấp **resource ID**, xác định quyền trước, bảo vệ directory và process identity; cân nhắc filesystem isolation hoặc API mở file descriptor-relative nếu threat model cần chống symlink mạnh. Một lần `Path.resolve()` không bảo đảm file không bị thay giữa lúc check và use.
+For sensitive files, issue **resource IDs**, verify permissions beforehand, protect directories and process identity; consider filesystem isolation or descriptor-relative opening APIs if the threat model demands strong symlink protection. A single `Path.resolve()` does not guarantee the file won't be swapped between check and use.
 
-## 20. Unit test: xác nhận argv do server tạo
+## 20. Unit Tests: Verifying Server-Constructed argv
 
-Giả sử đã định nghĩa `build_search_argv` ở mục 13:
+Assuming `build_search_argv` from section 13 is defined:
 
 ```python
 import pytest
@@ -754,108 +754,108 @@ def test_no_command_for_unauthorized_resource():
         build_search_argv(valid_input(), DeniedPrincipal())
 ```
 
-Các test này kiểm tra **hợp đồng builder**; chúng không tự chứng minh GNU grep thực sự hiểu các option đúng như dự kiến hoặc file không bị thay thế. Cần integration test với tool và filesystem được phép.
+These tests verify the **builder contract**; they do not by themselves prove GNU grep actually interprets options as expected or that files cannot be swapped. Integration tests with the real tool and authorized filesystem are required.
 
-## 21. Integration test: quan sát hành vi chương trình đích
+## 21. Integration Tests: Observing Target Program Behavior
 
-Một test chạy trên môi trường production-compatible nên xác minh:
+A test running on a production-compatible environment should verify:
 
-1. Executable đúng bản và đúng đường dẫn được triển khai.
-2. `--`, `-e`, `-m`, `-F` và `-i` được tool hỗ trợ đúng ý nghĩa.
-3. Pattern bắt đầu `-` hoặc chứa dấu cách vẫn là dữ liệu literal.
-4. Newline/NUL bị từ chối trước spawn; input có Unicode được xử lý theo encoding đã thiết kế.
-5. Chỉ file đã phê duyệt được đọc; không chọn được file ngoài tenant.
-6. Symlink hoặc thư mục có quyền ghi không làm tool mở tài nguyên ngoài chính sách.
-7. Không có config, response file hoặc plugin do client chọn.
-8. Exit code 1 ("không khớp" ở GNU grep) khác lỗi tool thật.
-9. Process timeout, output quá lớn và lỗi spawn không treo hệ thống.
-10. Response/log không lộ raw argv chứa dữ liệu nhạy cảm hoặc stderr nội bộ.
+1. Exact executable version and deployed path.
+2. `--`, `-e`, `-m`, `-F`, and `-i` are supported by the tool with expected meanings.
+3. Patterns starting with `-` or containing spaces remain literal data.
+4. Newlines/NUL are rejected before spawn; Unicode inputs are handled per designed encoding.
+5. Only approved files are read; cross-tenant files cannot be selected.
+6. Symlinks or writable directories cannot make the tool open out-of-policy resources.
+7. No client-chosen configs, response files, or plugins.
+8. Exit code 1 ("no match" in GNU grep) is distinguished from real tool errors.
+9. Process timeouts, huge outputs, and spawn failures do not hang the system.
+10. Responses/logs do not expose raw argv containing sensitive data or internal stderr.
 
-**Đừng coi một mock của `subprocess.run` là bằng chứng cuối cùng.** Mock kiểm tra contract ở tầng ứng dụng, trong khi integration test xác nhận **parser thật của CLI** và ranh giới quyền filesystem.
+**Do not treat a mock of `subprocess.run` as final proof.** Mocks test the application-layer contract, whereas integration tests verify the **real CLI parser** and filesystem permission boundaries.
 
-### Ma trận input khuyến nghị
+### Recommended Input Matrix
 
-| Input | Kết quả mong đợi |
+| Input | Expected result |
 | --- | --- |
-| `report=daily` | Chọn đúng file và kiểm tra quyền |
-| `report=../secret` | Từ chối trước spawn |
-| `needle=--help` | Không kích hoạt help; dùng làm pattern |
-| `needle=-n` | Không tạo thêm option |
-| `needle=a;b` | Không tạo shell command mới |
-| `needle=a|b` | Không tạo pipeline |
-| `needle=a b` | Không tự tách thành nhiều argv element |
-| `needle` có newline | Từ chối theo hợp đồng một dòng |
-| `needle` có NUL | Từ chối |
-| `caseSensitive="false"` | Từ chối sai kiểu |
-| `maxLines=-1` | Từ chối |
-| `maxLines="20 --flag"` | Từ chối sai kiểu |
-| Raw `args` trong request | Từ chối vì schema không cho phép |
-| File có symlink ra ngoài | Không đọc file ngoài phạm vi quyền |
-| CWD/ENV do client gửi | Không dùng; reject qua schema strict |
-| Job chạy song song | Không lẫn path, output hay dữ liệu khác tenant |
-| Tool tạo stderr lớn | Có byte cap và error boundary |
-| Tool không có executable | Lỗi hệ thống được phân loại an toàn |
+| `report=daily` | Picks right file and checks permissions |
+| `report=../secret` | Rejected before spawn |
+| `needle=--help` | Does not trigger help; used as pattern |
+| `needle=-n` | Does not create an extra option |
+| `needle=a;b` | Does not create a new shell command |
+| `needle=a\|b` | Does not create a pipeline |
+| `needle=a b` | Does not split into multiple argv elements |
+| `needle` with newline | Rejected per single-line contract |
+| `needle` with NUL | Rejected |
+| `caseSensitive="false"` | Rejected for wrong type |
+| `maxLines=-1` | Rejected |
+| `maxLines="20 --flag"` | Rejected for wrong type |
+| Raw `args` in request | Rejected as disallowed by schema |
+| File with external symlink | Does not read out-of-scope file |
+| Client-sent CWD/ENV | Unused; rejected by strict schema |
+| Concurrent jobs | No mixing of paths, outputs, or cross-tenant data |
+| Tool produces huge stderr | Byte cap and error boundary enforced |
+| Missing executable | System error classified safely |
 
-## 22. Second-order injection: argv từ dữ liệu đã lưu
+## 22. Second-Order Injection: argv from Stored Data
 
-Dữ liệu có thể được chấp nhận rồi lưu trong database/queue trước khi một worker dùng lại:
+Data may be accepted and saved in a database/queue before a worker reuses it:
 
 ```text
-HTTP nhận saved report settings
+HTTP receives saved report settings
            ↓
-Database lưu JSON
+Database stores JSON
            ↓
-Background worker tải settings
+Background worker loads settings
            ↓
-Nối trường settings vào raw arguments
+Concatenates settings fields into raw arguments
            ↓
-CLI nhận option ngoài hợp đồng
+CLI receives out-of-contract options
 ```
 
-Lỗi xảy ra ở **lần sử dụng lại** (second-order injection), không nhất thiết khi dữ liệu được lưu.
+The vulnerability happens upon **later reuse** (second-order injection), not necessarily when the data was saved.
 
-Cần:
+Requirements:
 
-- Lưu enum, boolean, integer và resource ID, **không lưu raw command line** cho tác vụ thông thường.
-- Worker validate lại schema, quyền tenant và các giới hạn trước khi dựng argv.
-- Các phiên bản job schema cần có migration hoặc xử lý version rõ ràng.
-- Không tin nội dung từ file, webhook, AI tool hoặc database chỉ vì đã được hệ thống khác tạo.
-- Viết regression test cho luồng **tạo job → lưu → worker thực thi → tải output → cleanup**.
+- Store enums, booleans, integers, and resource IDs; **never store raw command lines** for normal tasks.
+- The worker must revalidate schema, tenant permissions, and bounds before building argv.
+- Job schema versions need clear migrations or version handling.
+- Never trust content from files, webhooks, AI tools, or databases merely because another system produced it.
+- Write regression tests for the flow **create job → store → worker executes → download output → cleanup**.
 
-Một tài liệu hướng dẫn hoặc email chứa chuỗi `--config=...` vẫn chỉ là **nội dung**, không phải yêu cầu được phép thay đổi cấu trúc CLI khi AI tool hoặc worker tiêu thụ dữ liệu đó.
+A guide document or email containing `--config=...` remains merely **content**, never a request permitted to alter CLI structure when an AI tool or worker consumes that data.
 
-## 23. Error handling, logging và kiểm soát tài nguyên
+## 23. Error Handling, Logging, and Resource Controls
 
-Công cụ con có thể xuất **stderr chứa absolute paths, config, token, command, query, stack trace hoặc dữ liệu người dùng**. Không trả nguyên stderr ra client.
+Child tools can output **stderr containing absolute paths, configs, tokens, commands, queries, stack traces, or user data**. Never return raw stderr to clients.
 
 ```json
 {
   "error": {
     "code": "REPORT_PROCESSING_FAILED",
-    "message": "Không thể xử lý báo cáo.",
+    "message": "Unable to process report.",
     "requestId": "req-32c4"
   }
 }
 ```
 
-Trong log, ưu tiên mã sự kiện, action, request/job ID, exit category và metric. Không mặc định log toàn bộ argv: nhiều đối số có thể chứa thông tin riêng, access token hoặc đường dẫn nội bộ. Hệ thống quan sát cần redaction, phân quyền và retention.
+In logs, prefer event codes, actions, request/job IDs, exit categories, and metrics. Do not log full argv by default: arguments can contain private info, access tokens, or internal paths. Observability requires redaction, access controls, and retention policies.
 
-Kiểm soát tài nguyên bao gồm:
+Resource controls include:
 
-- Timeout và hủy tiến trình/process tree phù hợp OS.
-- Giới hạn byte stdout/stderr; không chỉ giới hạn số dòng.
-- Quota CPU/RAM/disk, số child process và số request đồng thời.
-- CWD/job directory có quyền riêng, output file được kiểm tra và cleanup.
-- Network egress tối thiểu nếu công cụ không cần gọi mạng.
-- Giảm quyền OS và tách file cấu hình/script khỏi vùng user có quyền ghi.
+- Timeouts and OS-appropriate process/process-tree termination.
+- Stdout/stderr byte caps; not only line-count limits.
+- CPU/RAM/disk quotas, child process caps, and concurrent request limits.
+- Dedicated CWD/job directories with strict permissions, validated output files, and cleanup.
+- Minimal network egress if the tool does not need network calls.
+- Reduced OS privileges and keeping config/script files out of user-writable locations.
 
-**Thời gian chạy ngắn không chứng minh an toàn về logic**: một option ngoài ý định có thể thành công rất nhanh và sửa/ghi dữ liệu không đúng.
+**Short runtime does not prove logical safety**: an unintended option can succeed very quickly and modify/write improper data.
 
-## 24. Tình huống tổng hợp: hệ thống chuyển đổi báo cáo đa tenant
+## 24. Comprehensive Scenario: Multi-Tenant Report Conversion System
 
-Một service cho phép người dùng xuất báo cáo theo định dạng PDF hoặc CSV.
+A service lets users export reports in PDF or CSV format.
 
-### Hợp đồng public
+### Public Contract
 
 ```json
 {
@@ -865,18 +865,18 @@ Một service cho phép người dùng xuất báo cáo theo định dạng PDF 
 }
 ```
 
-### Quy trình an toàn
+### Safe Workflow
 
-1. Xác thực principal, kiểm tra `reportId` và quyền đọc thuộc tenant.
-2. `format` là enum `pdf` hoặc `csv`; `includeSummary` là boolean.
-3. Backend tra metadata và tải nguồn từ storage **theo quyền**, không nhận path trực tiếp.
-4. Server tạo per-job work directory do mình kiểm soát.
-5. Executable chuyển đổi lấy từ danh sách đã triển khai, đường dẫn tuyệt đối.
-6. Map `format` và `includeSummary` sang những option cố định được công cụ hỗ trợ.
-7. Cấp đường dẫn input và output do server tạo, truyền argv tách biệt, không shell.
-8. Giới hạn OS identity, file permissions, timeout, network, memory và output size.
-9. Kiểm tra file kết quả, không trả raw stderr và dọn dữ liệu job sau khi xong.
-10. Regression test input ngoài enum, raw flags, file thuộc tenant khác, symlink và nhiều job đồng thời.
+1. Authenticate principal, validate `reportId`, and check tenant read permissions.
+2. `format` is enum `pdf` or `csv`; `includeSummary` is a boolean.
+3. Backend looks up metadata and fetches source from storage **per permissions**, never taking raw paths.
+4. Server creates a controlled per-job working directory.
+5. Conversion executable is taken from a deployed list via absolute path.
+6. Map `format` and `includeSummary` to fixed tool-supported options.
+7. Supply server-generated input and output paths, passing separate argv without a shell.
+8. Restrict OS identity, file permissions, timeout, network, memory, and output size.
+9. Verify the output file, never return raw stderr, and clean up job data afterward.
+10. Regression-test out-of-enum inputs, raw flags, cross-tenant files, symlinks, and concurrent jobs.
 
 ```mermaid
 flowchart LR
@@ -885,53 +885,53 @@ flowchart LR
     C --> D[Fixed executable + argv]
     D --> E[Job directory + limited identity]
     E --> F[Validate output + cleanup]
-    F --> G[Trả kết quả đúng quyền]
+    F --> G[Return authorized result]
 ```
 
-Nếu có AI assistant gọi công cụ xuất báo cáo, tool schema nên nhận **`reportId`, `format` và `includeSummary`**, không nhận `command`, `cwd`, `env` hay raw `args`. Code tool phải kiểm tra quyền trước khi thực thi; văn bản người dùng hoặc tài liệu bên ngoài không được tự ý chọn option đặc quyền.
+If an AI assistant invokes the report export tool, the tool schema should accept **`reportId`, `format`, and `includeSummary`**, not `command`, `cwd`, `env`, or raw `args`. Tool code must verify permissions before executing; user text or external documents must never pick privileged options.
 
-## 25. Những ngộ nhận cần tránh
+## 25. Misconceptions to Avoid
 
-| Ngộ nhận | Điều đúng hơn |
+| Misconception | More accurate truth |
 | --- | --- |
-| "`shell=False` chặn mọi injection." | Chương trình đích vẫn phân tích argv và ngôn ngữ riêng. |
-| "Một argv element thì không thể nguy hiểm." | Nó có thể là option, script, URL, config path hoặc response file. |
-| "Chặn `;`, `|` và `&&` là đủ." | Chủ yếu xử lý cú pháp shell, không thay CLI policy. |
-| "Cấm mọi chuỗi bắt đầu `-` là an toàn." | Có thể phá dữ liệu hợp lệ và bỏ qua những cú pháp khác như `@file`. |
-| "`--` ở đâu cũng kết thúc option." | Tùy tool, vị trí và subcommand. |
-| "`-e` có nghĩa giống nhau trong mọi tool." | Mỗi chương trình định nghĩa option riêng. |
-| "Map option là đủ dù file path vẫn do client chọn." | Còn path traversal, symlink và authorization. |
-| "CWD là sandbox filesystem." | CWD chỉ là base của relative path, không chặn `..` hoặc absolute path. |
-| "Parse integer là đủ, không cần giới hạn." | Số hợp lệ nhưng quá lớn vẫn có thể gây tải hoặc đổi hành vi. |
-| "Lưu command trong database rồi dùng lại là đáng tin." | Vẫn có second-order injection khi worker thực thi. |
-| "Tool không báo lỗi nghĩa là không có vấn đề." | Option sai quyền có thể chạy thành công. |
-| "Escaping shell bảo vệ regex/script ở argument." | Mỗi parser có ngữ pháp và quyền riêng. |
-| "Timeout là giới hạn tài nguyên duy nhất cần." | Còn byte output, memory, disk, process tree và concurrency. |
+| "`shell=False` blocks all injection." | The target program still parses argv and its own languages. |
+| "A single argv element cannot be dangerous." | It can be an option, script, URL, config path, or response file. |
+| "Blocking `;`, `\|`, and `&&` is enough." | Mostly addresses shell syntax, does not replace CLI policy. |
+| "Banning all strings starting with `-` is safe." | Can break valid data and misses other syntax like `@file`. |
+| "`--` ends options everywhere." | Depends on the tool, position, and subcommand. |
+| "`-e` means the same thing in every tool." | Each program defines its own options. |
+| "Mapping options is enough even if clients pick file paths." | Path traversal, symlinks, and authorization remain. |
+| "CWD is a filesystem sandbox." | CWD is only the base for relative paths, does not block `..` or absolute paths. |
+| "Parsing an integer is enough, no bounds needed." | Valid yet huge numbers can cause load or alter behavior. |
+| "Saving commands in a database and reusing them is trustworthy." | Second-order injection still occurs when workers execute them. |
+| "The tool didn't error so there's no problem." | An unauthorized option can succeed cleanly. |
+| "Shell escaping protects regex/scripts in arguments." | Each parser has its own grammar and privileges. |
+| "Timeout is the only resource limit needed." | Also need output bytes, memory, disk, process tree, and concurrency limits. |
 
-## 26. Checklist review trước khi triển khai
+## 26. Pre-Deployment Review Checklist
 
-- [ ] Có thể dùng API thư viện để không cần process ngoài không?
-- [ ] API chỉ nhận **ý định nghiệp vụ có kiểu**, không nhận raw command/argv/flags?
-- [ ] Từng tham số đã có loại rõ: enum, boolean, integer, ID, literal text, URL?
-- [ ] Các lựa chọn có được map sang **option và subcommand cố định** do server kiểm soát?
-- [ ] Integer có được parse, giới hạn và serialize từ giá trị typed?
-- [ ] Literal text có được kiểm tra theo ngôn ngữ công cụ, không chỉ theo ký tự shell?
-- [ ] Có kiểm tra chính xác ý nghĩa của `-e`, `--`, `@file` và positional args với tool thật?
-- [ ] Executable được gọi bằng absolute path và không bị user thay thế?
-- [ ] Có tránh shell khi không cần và đưa argument thành phần tử argv riêng?
-- [ ] Resource ID/file/URL có allowlist, authorization và giới hạn đường dẫn/đích mạng?
-- [ ] CWD, environment, config/plugin directory có thuộc quyền server?
-- [ ] Có xử lý symlink, TOCTOU, quyền OS và vùng file mỗi tenant?
-- [ ] Có timeout, byte cap, quota, cleanup và error handling an toàn?
-- [ ] Test builder có khẳng định input sai bị từ chối **trước spawn**?
-- [ ] Integration test có dùng phiên bản executable và OS production-compatible?
-- [ ] Saved config, queue job và AI tool có validate lại trước khi thực thi?
-- [ ] Log/telemetry có tránh tiết lộ argv, stderr và secret?
+- [ ] Can a library API eliminate the need for an external process?
+- [ ] Does the API accept only **typed business intent**, never raw command/argv/flags?
+- [ ] Does every parameter have an explicit type: enum, boolean, integer, ID, literal text, URL?
+- [ ] Are choices mapped to **server-controlled fixed options and subcommands**?
+- [ ] Are integers parsed, bounded, and serialized from typed values?
+- [ ] Is literal text validated against the tool's language, not just shell characters?
+- [ ] Were exact meanings of `-e`, `--`, `@file`, and positional args verified on the real tool?
+- [ ] Is the executable invoked by absolute path and non-replaceable by users?
+- [ ] Is the shell avoided when unneeded, with arguments passed as separate argv elements?
+- [ ] Do resource IDs/files/URLs have allowlists, authorization, and path/network destination bounds?
+- [ ] Are CWD, environment, and config/plugin directories server-controlled?
+- [ ] Are symlinks, TOCTOU, OS privileges, and per-tenant file isolation addressed?
+- [ ] Are timeouts, byte caps, quotas, cleanup, and safe error handling in place?
+- [ ] Do builder tests assert invalid inputs are rejected **before spawn**?
+- [ ] Do integration tests use a production-compatible executable version and OS?
+- [ ] Do saved configs, queue jobs, and AI tools revalidate before execution?
+- [ ] Do logs/telemetry avoid exposing argv, stderr, and secrets?
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-**Allowlist argument type** là cách chỉ cho dữ liệu không tin cậy trở thành **giá trị thuộc một loại đã cho phép**, chứ không tự tạo thêm **option, subcommand, file path, script hay hành vi thực thi**. Thay raw argv bằng hợp đồng API gồm **enum, boolean, integer, ID tài nguyên và văn bản có giới hạn**; server ánh xạ các lựa chọn này sang argv do mình sở hữu.
+**Allowlist argument type** is the practice of letting untrusted data become only **values of an allowed type**, never creating extra **options, subcommands, file paths, scripts, or execution behaviors**. Replace raw argv with an API contract of **enums, booleans, integers, resource IDs, and bounded text**; the server maps these choices to server-owned argv.
 
-Kết hợp **executable tuyệt đối**, **argv không qua shell**, **quyền truy cập**, **working directory và environment đáng tin**, **giới hạn tài nguyên** và **kiểm thử parser thật của tool đích**. Dấu `--`, `-e` và các kỹ thuật escaping chỉ có ý nghĩa theo **ngữ pháp cụ thể của chương trình**.
+Combine **absolute executables**, **non-shell argv**, **access permissions**, **trusted working directories and environments**, **resource limits**, and **testing against the target tool's real parser**. `--`, `-e`, and escaping techniques only carry meaning under **a program's specific grammar**.
 
-**Bất biến quan trọng nhất:** Client có thể yêu cầu **một chức năng nghiệp vụ được phép**, nhưng không được quyết định **cú pháp điều khiển chương trình con hoặc phạm vi quyền của nó**.
+**Most important invariant:** Clients may request an **allowed business function**, yet must never decide the **control syntax of a child program or its privilege scope**.

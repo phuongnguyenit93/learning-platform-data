@@ -1,605 +1,605 @@
-# Replay surface
+# Replay Surface
 
-Replay là kiểu tấn công trong đó một thông điệp, credential hoặc yêu cầu hợp lệ đã được ghi nhận trước đó bị gửi lại để lặp lại quyền truy cập hay tác động. Ví dụ, kẻ tấn công lấy được session cookie rồi gửi lại trong một request mới; một mã OTP đã được sử dụng bị gửi lần nữa; một webhook hợp lệ được phát lại để tạo lại giao dịch; hoặc một authorization code đã hoàn tất luồng đăng nhập bị dùng lại.
+A replay attack is a type of attack in which a previously recorded valid message, credential, or request is re-sent to repeat access rights or side effects. For example, an attacker steals a session cookie and resends it in a new request; an already-used OTP code is submitted again; a valid webhook is replayed to recreate a transaction; or an authorization code that already completed a login flow is reused.
 
-Trong quản lý session và token, replay surface là tập hợp những điểm mà hệ thống chấp nhận lại một bằng chứng xác thực hoặc một yêu cầu đã từng được phát ra. Bề mặt này có thể xuất hiện ở cookie phiên, access token, refresh token, mã MFA, liên kết khôi phục tài khoản, OAuth/OIDC callback, API request được ký, webhook và hàng đợi sự kiện. Mỗi loại có vòng đời, cách xác minh và cửa sổ replay khác nhau.
+In session and token management, the replay surface is the set of points where a system re-accepts previously issued authentication evidence or requests. This surface can appear in session cookies, access tokens, refresh tokens, MFA codes, account recovery links, OAuth/OIDC callbacks, signed API requests, webhooks, and event queues. Each type has a distinct lifecycle, verification method, and replay window.
 
-Mã hóa đường truyền giúp bảo vệ dữ liệu khi truyền, nhưng không tự ngăn việc phát lại một credential đã bị đánh cắp từ browser, log, thiết bị hoặc hệ thống trung gian. Token có thời hạn ngắn cũng vẫn có thể bị dùng lại trong thời hạn đó nếu hệ thống không có cơ chế ràng buộc người gửi, tiêu thụ một lần hoặc phát hiện replay. Vì vậy, cần thiết kế bảo vệ theo từng loại thông điệp và từng hành động.
+Transport encryption protects data in transit, yet does not by itself prevent replaying a credential stolen from a browser, log, device, or intermediary system. Even short-lived tokens can be reused within their validity window if the system lacks sender binding, single-use consumption, or replay detection. Therefore, defenses must be designed per message type and action.
 
-Bài học này hướng dẫn cách nhận diện replay surface, xác định điều gì có thể bị phát lại, thiết kế nonce và timestamp, kiểm soát token một lần, xoay vòng refresh token, dùng sender-constrained token, bảo vệ webhook và API, xử lý retry an toàn, giám sát và kiểm thử trong phạm vi được phê duyệt.
+This lesson guides you through identifying the replay surface, determining what can be replayed, designing nonces and timestamps, enforcing single-use tokens, rotating refresh tokens, using sender-constrained tokens, protecting webhooks and APIs, handling retries safely, monitoring, and testing within an approved scope.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích replay attack và phân biệt replay với retry hợp lệ, credential stuffing hoặc CSRF.
-- Lập danh sách session, token, challenge, code và request có thể bị phát lại.
-- Xác định cửa sổ thời gian, phạm vi quyền và tác động của từng loại replay.
-- Thiết kế one-time use, nonce, timestamp, jti, sequence number và replay cache.
-- Bảo vệ refresh token bằng rotation và phát hiện reuse.
-- Áp dụng sender-constrained token như DPoP hoặc mutual TLS khi phù hợp.
-- Bảo vệ OTP, WebAuthn challenge, OAuth/OIDC và liên kết khôi phục.
-- Thiết kế xác minh chữ ký và chống replay cho webhook cùng API request.
-- Phân biệt idempotency với xác thực và chống replay.
-- Xây dựng log, cảnh báo và kịch bản kiểm thử có thể truy vết.
+- Explain replay attacks and distinguish replay from legitimate retries, credential stuffing, or CSRF.
+- Inventory sessions, tokens, challenges, codes, and requests that can be replayed.
+- Determine the time window, permission scope, and impact of each replay type.
+- Design single-use enforcement, nonces, timestamps, `jti`, sequence numbers, and replay caches.
+- Protect refresh tokens with rotation and reuse detection.
+- Apply sender-constrained tokens such as DPoP or mutual TLS where appropriate.
+- Protect OTPs, WebAuthn challenges, OAuth/OIDC flows, and recovery links.
+- Design signature verification and replay protection for webhooks and API requests.
+- Distinguish idempotency from authentication and replay protection.
+- Build traceable logs, alerts, and test scenarios.
 
-## 1. Replay attack là gì?
+## 1. What is a Replay Attack?
 
-Replay attack xảy ra khi một tác nhân thu thập được một thông điệp hoặc bằng chứng từng được hệ thống chấp nhận rồi gửi lại nó trong một ngữ cảnh khác hoặc tại thời điểm khác. Nếu server chỉ xác minh rằng chữ ký, token hoặc mã xác thực hợp lệ mà không kiểm tra tính mới, trạng thái sử dụng hay người gửi, thông điệp cũ có thể được chấp nhận lần nữa.
+A replay attack occurs when an actor captures a message or proof previously accepted by a system and resends it in a different context or at a later time. If the server only verifies that the signature, token, or verification code is valid without checking freshness, consumption state, or sender, the old message can be accepted again.
 
-Ví dụ:
+Examples:
 
-- Người dùng đăng nhập trên máy công cộng. Session cookie bị sao chép và được gửi lại từ một thiết bị khác.
-- Mã OTP hợp lệ được quan sát trong thời gian còn hiệu lực và được gửi lại sau khi người dùng đã xác minh.
-- Refresh token cũ được dùng lại sau khi đã đổi sang refresh token mới.
-- Một webhook thanh toán hợp lệ bị phát lại để kích hoạt xử lý trùng.
-- Một API request ký số có timestamp cũ được gửi lại để lặp lại thao tác.
-- Một liên kết reset mật khẩu đã sử dụng vẫn được server chấp nhận.
+- A user logs in on a public computer. The session cookie is copied and sent again from another device.
+- A valid OTP code is observed during its validity window and submitted again after the user has already verified.
+- An old refresh token is reused after already being exchanged for a new refresh token.
+- A valid payment webhook is replayed to trigger duplicate processing.
+- A digitally signed API request with an old timestamp is re-sent to repeat the operation.
+- An already-used password reset link continues to be accepted by the server.
 
-Replay không nhất thiết cần phá mật mã. Nếu một bearer token là hợp lệ, người có token có thể sử dụng nó như người sở hữu ban đầu cho tới khi token hết hạn hoặc bị thu hồi. Điểm yếu thường nằm ở vòng đời và ngữ cảnh chấp nhận thông điệp.
+Replay does not necessarily require breaking cryptography. If a bearer token is valid, anyone holding it can use it like the original owner until the token expires or is revoked. The weakness typically lies in the lifecycle and acceptance context of the message.
 
-### 1.1. Phân biệt replay với các tình huống gần giống
+### 1.1. Distinguishing Replay from Similar Scenarios
 
-| Tình huống | Bản chất | Câu hỏi kiểm soát |
+| Scenario | Nature | Control Question |
 |---|---|---|
-| Replay attack | Gửi lại thông điệp hoặc credential đã được chấp nhận | Server có nhận ra thông điệp đã dùng hoặc đã cũ không? |
-| Retry hợp lệ | Client gửi lại do timeout hoặc không nhận được phản hồi | Thao tác có an toàn khi được thực hiện nhiều lần không? |
-| Credential stuffing | Thử cặp username/password bị lộ từ nơi khác | Có phát hiện đăng nhập tự động và credential tái sử dụng không? |
-| Brute force | Thử nhiều giá trị credential để đoán đúng | Có rate limit và kiểm soát thử sai không? |
-| CSRF | Trình duyệt gửi request ngoài ý muốn nhưng mang cookie hợp lệ | Request có được ràng buộc với ý định của người dùng không? |
-| Duplicate delivery | Hệ thống hàng đợi hoặc webhook gửi cùng event nhiều lần | Consumer có xử lý idempotent không? |
+| Replay attack | Resending a previously accepted message or credential | Does the server recognize the message was already used or is stale? |
+| Legitimate retry | Client resends due to timeout or missing response | Is the operation safe when executed multiple times? |
+| Credential stuffing | Trying username/password pairs leaked elsewhere | Are automated logins and reused credentials detected? |
+| Brute force | Trying many credential values to guess the right one | Are rate limits and failed-attempt controls enforced? |
+| CSRF | Browser sends an unintended request carrying a valid cookie | Is the request bound to user intent? |
+| Duplicate delivery | Queue or webhook system delivers the same event multiple times | Does the consumer process events idempotently? |
 
-Một retry có thể trông giống replay ở tầng mạng. Hệ thống cần phân biệt bằng request ID, idempotency key, trạng thái giao dịch và chính sách cho phép gửi lại. Không nên chặn mọi request trùng một cách mù quáng vì có thể làm hỏng retry hợp lệ hoặc tạo kết quả không nhất quán.
+A retry can look like replay at the network layer. Systems must distinguish them using request IDs, idempotency keys, transaction state, and retry policies. Do not blindly block every duplicate request, as doing so can break legitimate retries or produce inconsistent outcomes.
 
-## 2. Xác định replay surface
+## 2. Identifying the Replay Surface
 
-Hãy kiểm kê mọi loại dữ liệu có thể chứng minh danh tính, cấp quyền hoặc kích hoạt hành động. Với mỗi loại, ghi nhận nguồn phát hành, nơi lưu, nơi xác minh, thời hạn và cách tiêu thụ.
+Inventory every piece of data capable of proving identity, granting permissions, or triggering actions. For each item, record its issuer, storage location, verification point, lifetime, and consumption mechanism.
 
-| Thành phần | Ví dụ thông điệp có thể bị phát lại | Hậu quả có thể xảy ra |
+| Component | Example Replayable Message | Possible Consequence |
 |---|---|---|
-| Session cookie | Cookie chứa session ID | Chiếm phiên và truy cập như người dùng |
-| Access token | Bearer token gửi tới API | Gọi API trong scope và thời hạn của token |
-| Refresh token | Token dùng để lấy access token mới | Duy trì hoặc mở rộng khả năng truy cập |
-| Remember-me token | Token duy trì đăng nhập | Tạo phiên mới mà không cần nhập lại mật khẩu |
-| OTP/TOTP | Mã xác minh một lần hoặc theo thời gian | Xác minh lại MFA trong cửa sổ hợp lệ |
-| WebAuthn challenge | Challenge đã được ký | Replay nếu challenge không được ràng buộc và tiêu thụ đúng cách |
-| OAuth authorization code | Code từ authorization server | Hoàn tất lại luồng cấp token nếu code không được dùng một lần |
-| OIDC ID token | Token xác nhận đăng nhập | Gắn lại phiên nếu nonce, issuer hoặc audience không được kiểm tra |
-| Password reset/magic link | Token trong liên kết email | Đổi mật khẩu hoặc đăng nhập lại |
-| Signed API request | Request body, timestamp và chữ ký | Lặp lại thao tác đã ký |
-| Webhook | Event payload cùng chữ ký | Xử lý lại sự kiện hoặc giao dịch |
-| Queue/event message | Message ID và payload | Thực hiện lại tác động ở consumer |
-| TLS 1.3 early data | Request gửi trong 0-RTT | Một số request có thể bị replay ở tầng transport |
+| Session cookie | Cookie containing session ID | Session takeover and acting as the user |
+| Access token | Bearer token sent to APIs | Calling APIs within token scope and lifetime |
+| Refresh token | Token used to obtain new access tokens | Maintaining or extending access capability |
+| Remember-me token | Token preserving login state | Creating a new session without re-entering a password |
+| OTP/TOTP | One-time or time-based verification code | Re-verifying MFA within the validity window |
+| WebAuthn challenge | Signed challenge | Replay if challenge is not bound and consumed properly |
+| OAuth authorization code | Code from authorization server | Re-completing token exchange if code is not single-use |
+| OIDC ID token | Login confirmation token | Re-attaching a session if nonce, issuer, or audience is unchecked |
+| Password reset/magic link | Token in email link | Changing password or logging in again |
+| Signed API request | Request body, timestamp, and signature | Repeating a signed operation |
+| Webhook | Event payload with signature | Re-processing an event or transaction |
+| Queue/event message | Message ID and payload | Re-executing side effects at the consumer |
+| TLS 1.3 early data | Request sent in 0-RTT | Some requests may be replayed at the transport layer |
 
-Không phải mọi thành phần đều cần cùng một giải pháp. Session cookie cần bảo vệ bearer credential và thu hồi phiên; OTP cần kiểm soát sử dụng một lần; signed request cần timestamp, nonce và xác minh chữ ký; webhook cần event identity và xử lý trùng; queue consumer cần tính idempotent.
+Not every component needs the same solution. Session cookies require bearer credential protection and session revocation; OTPs require single-use enforcement; signed requests require timestamps, nonces, and signature verification; webhooks require event identity and deduplication; queue consumers require idempotency.
 
-### 2.1. Các trường cần ghi trong inventory
+### 2.1. Fields to Record in the Inventory
 
-Với mỗi replay surface, nên ghi:
+For each replay surface, record:
 
-- Asset ID, endpoint hoặc dịch vụ liên quan.
-- Loại credential hoặc thông điệp.
-- Issuer hoặc hệ thống tạo thông điệp.
-- Principal, client, tenant và audience.
-- Nơi lưu trữ hoặc nơi thông điệp có thể xuất hiện.
-- Thời hạn và cửa sổ chấp nhận.
-- Có yêu cầu one-time use hay không.
-- Cơ chế phát hiện replay và phạm vi replay cache.
-- Cơ chế thu hồi, xoay vòng hoặc vô hiệu hóa.
-- Hành động có thể được kích hoạt.
-- Owner, nhóm vận hành và ngày rà soát.
+- Asset ID, endpoint, or related service.
+- Credential or message type.
+- Issuer or message-generating system.
+- Principal, client, tenant, and audience.
+- Storage location or places where the message may appear.
+- Lifetime and acceptance window.
+- Whether single-use enforcement is required.
+- Replay detection mechanism and replay cache scope.
+- Revocation, rotation, or invalidation mechanism.
+- Actions that can be triggered.
+- Owner, operations team, and review date.
 
-Không đưa token, OTP, session ID, private key hoặc URL chứa chữ ký thật vào inventory. Chỉ ghi loại, định danh an toàn, tham chiếu tới kho quản lý bí mật và metadata cần thiết.
+Never place real tokens, OTPs, session IDs, private keys, or signed URLs in the inventory. Record only types, safe identifiers, secret-vault references, and necessary metadata.
 
-## 3. Mô hình đe dọa và tác động
+## 3. Threat Model and Impact
 
-Đánh giá replay cần trả lời bốn câu hỏi: thông điệp nào có thể bị lấy, ai có thể gửi lại, server kiểm tra điều gì và tác động xảy ra nếu thông điệp được chấp nhận lần nữa.
+A replay assessment must answer four questions: which messages can be captured, who can resend them, what the server checks, and what impact occurs if the message is accepted again.
 
-### 3.1. Nguồn lộ thông điệp
+### 3.1. Message Exposure Sources
 
-- Thiết bị hoặc browser bị xâm nhập.
-- Cookie, token hoặc URL xuất hiện trong log, trace, analytics hay crash report.
-- Clipboard, email, chat, ticket hỗ trợ hoặc ảnh chụp màn hình.
-- Proxy, gateway hoặc hệ thống giám sát ghi lại request.
-- Secret bị lộ trong repository, artifact hoặc cấu hình.
-- Webhook endpoint hoặc queue consumer có quyền truy cập quá rộng.
-- Một dịch vụ nội bộ bị xâm nhập và có thể đọc message hoặc credential.
+- Compromised devices or browsers.
+- Cookies, tokens, or URLs appearing in logs, traces, analytics, or crash reports.
+- Clipboards, emails, chats, support tickets, or screenshots.
+- Proxies, gateways, or monitoring systems recording requests.
+- Secrets exposed in repositories, artifacts, or configurations.
+- Overly permissive webhook endpoints or queue consumers.
+- A compromised internal service capable of reading messages or credentials.
 
-### 3.2. Tác động
+### 3.2. Impact
 
-Replay có thể gây:
+Replay can cause:
 
-- Truy cập dữ liệu hoặc API bằng phiên của người khác.
-- Thực hiện lại thanh toán, hoàn tiền, tạo đơn hoặc thay đổi trạng thái.
-- Vượt qua bước xác minh MFA trong cửa sổ mã còn hiệu lực.
-- Tạo session mới từ refresh hoặc remember-me token bị đánh cắp.
-- Thực hiện lại yêu cầu quản trị đã ký.
-- Ghi nhận event trùng và làm sai lệch trạng thái nghiệp vụ.
-- Gây tải hoặc tiêu thụ tài nguyên bằng request hợp lệ bị phát lại.
+- Accessing data or APIs using another person's session.
+- Re-executing payments, refunds, order creation, or state transitions.
+- Bypassing MFA verification while a code remains valid.
+- Minting new sessions from stolen refresh or remember-me tokens.
+- Re-executing signed administrative requests.
+- Recording duplicate events and corrupting business state.
+- Generating load or exhausting resources via replayed valid requests.
 
-Tác động phụ thuộc vào quyền gắn với thông điệp. Một request đọc dữ liệu có thể gây lộ thông tin; một request chuyển tiền hoặc thay đổi quyền có thể gây tác động không thể đảo ngược. Do đó, cần ưu tiên replay surface có quyền cao, dữ liệu nhạy cảm hoặc thao tác thay đổi trạng thái.
+Impact depends on the privileges attached to the message. A data-read request may cause information disclosure; a money-transfer or privilege-change request may cause irreversible impact. Therefore, prioritize replay surfaces with high privileges, sensitive data, or state-changing operations.
 
-## 4. Nguyên tắc chống replay
+## 4. Anti-Replay Principles
 
-Một thiết kế chống replay thường kết hợp nhiều lớp. Không có một trường nonce hoặc một thời hạn ngắn nào tự giải quyết toàn bộ vấn đề.
+An anti-replay design typically combines multiple layers. No single nonce field or short lifetime solves the entire problem by itself.
 
-### 4.1. Tính mới (freshness)
+### 4.1. Freshness
 
-Thông điệp phải gắn với thời điểm hoặc trạng thái hiện tại. Có thể dùng timestamp, challenge, sequence number hoặc version. Server cần xác minh thông điệp nằm trong cửa sổ được chấp nhận.
+Messages must be bound to current time or state. Timestamps, challenges, sequence numbers, or versions can be used. The server must verify the message falls within an accepted window.
 
-### 4.2. Tính duy nhất (uniqueness)
+### 4.2. Uniqueness
 
-Mỗi thông điệp hoặc challenge có định danh duy nhất trong phạm vi phù hợp. Server ghi nhận định danh đã sử dụng và từ chối lần sử dụng tiếp theo.
+Each message or challenge carries a unique identifier within an appropriate scope. The server records consumed identifiers and rejects subsequent uses.
 
-### 4.3. Ràng buộc người gửi (sender binding)
+### 4.3. Sender Binding
 
-Thông điệp cần được ràng buộc với thiết bị, khóa hoặc client dự kiến khi mô hình hỗ trợ. DPoP và mutual TLS là những cách có thể ràng buộc token với bằng chứng sở hữu khóa hoặc chứng thư.
+Messages should be bound to the intended device, key, or client when supported by the model. DPoP and mutual TLS are ways to bind tokens to proof of possessing a key or certificate.
 
-### 4.4. Giới hạn quyền (least privilege)
+### 4.4. Least Privilege
 
-Ngay cả khi credential bị phát lại, quyền và thời hạn của nó cần đủ hẹp để giới hạn tác động. Giới hạn audience, scope, resource, method và tenant.
+Even if a credential is replayed, its permissions and lifetime must be narrow enough to bound impact. Restrict audience, scope, resource, method, and tenant.
 
-### 4.5. Thu hồi và xoay vòng
+### 4.5. Revocation and Rotation
 
-Có cơ chế vô hiệu hóa token hoặc session khi phát hiện reuse, mất thiết bị, thay đổi quyền hoặc sự cố bảo mật. Rotation cần cập nhật trạng thái phía server và phát hiện việc sử dụng lại credential cũ.
+Provide mechanisms to invalidate tokens or sessions upon reuse detection, lost devices, permission changes, or security incidents. Rotation must update server-side state and detect reuse of old credentials.
 
-### 4.6. Xử lý lặp an toàn
+### 4.6. Safe Duplicate Handling
 
-Với thao tác nghiệp vụ, dùng idempotency và kiểm tra trạng thái để retry không tạo tác động trùng. Idempotency không thay thế xác thực hoặc chống replay của credential, nhưng giảm hậu quả khi cùng một yêu cầu được xử lý nhiều lần.
+For business operations, use idempotency and state checks so retries do not create duplicate side effects. Idempotency does not replace authentication or credential replay protection, yet mitigates consequences when the same request is processed multiple times.
 
-## 5. Nonce, timestamp, jti và sequence number
+## 5. Nonces, Timestamps, `jti`, and Sequence Numbers
 
-Các giá trị này giúp server xác định một thông điệp có mới và chưa từng được sử dụng hay không. Cần hiểu vai trò riêng của từng loại.
+These values help the server determine whether a message is fresh and previously unused. Understand the distinct role of each.
 
-| Cơ chế | Vai trò | Yêu cầu triển khai |
+| Mechanism | Role | Implementation Requirement |
 |---|---|---|
-| Nonce | Giá trị dùng một lần, thường được tạo ngẫu nhiên | Khó đoán, gắn với phiên hoặc request, được tiêu thụ một lần |
-| Timestamp | Thời điểm tạo thông điệp | Có cửa sổ chấp nhận, kiểm soát clock skew |
-| jti | JWT ID, định danh token | Cần lưu hoặc đối chiếu trạng thái nếu muốn phát hiện token đã dùng |
-| Sequence number | Số thứ tự trong một luồng | Server kiểm tra thứ tự, chống lặp và xử lý mất gói |
-| Challenge | Giá trị server phát ra cho một lần xác minh | Gắn với principal, mục đích, phiên và thời hạn |
-| Event ID | Định danh sự kiện nghiệp vụ | Consumer lưu trạng thái xử lý để chống tác động trùng |
+| Nonce | Single-use value, typically randomly generated | Unpredictable, bound to session or request, consumed once |
+| Timestamp | Message creation time | Acceptance window, controlled clock skew |
+| `jti` | JWT ID, token identifier | Must store or check state if detecting used tokens |
+| Sequence number | Ordering number in a stream | Server validates sequence, blocks duplicates, handles packet loss |
+| Challenge | Server-issued value for one verification ceremony | Bound to principal, purpose, session, and lifetime |
+| Event ID | Business event identifier | Consumer stores processing state to prevent duplicate side effects |
 
 ### 5.1. Nonce
 
-Nonce (number used once) là giá trị duy nhất được tạo cho một request hoặc challenge. Server cần ghi nhận nonce đã chấp nhận trong phạm vi và thời hạn cần thiết. Nếu cùng nonce xuất hiện lần nữa, request phải bị từ chối hoặc được xử lý theo chính sách retry đã định nghĩa.
+A nonce (number used once) is a unique value generated for a single request or challenge. The server must record accepted nonces within the required scope and duration. If the same nonce appears again, the request must be rejected or handled per defined retry policy.
 
-Nonce chỉ hiệu quả khi được ràng buộc với dữ liệu cần bảo vệ. Ví dụ, chữ ký cần bao phủ nonce cùng method, URL, body hoặc hash body; nếu nonce đứng riêng ngoài chữ ký, kẻ tấn công có thể thay đổi hoặc tách nó khỏi request.
+A nonce is effective only when bound to the protected data. For example, signatures must cover the nonce alongside method, URI, body, or body hash; if the nonce sits outside the signature, an attacker can alter or detach it from the request.
 
-### 5.2. Timestamp và clock skew
+### 5.2. Timestamp and Clock Skew
 
-Timestamp giúp loại bỏ request quá cũ hoặc đến quá xa trong tương lai. Server thường chấp nhận một cửa sổ thời gian giới hạn quanh thời điểm hiện tại. Cửa sổ phải cân bằng độ trễ mạng và sai lệch đồng hồ.
+Timestamps help reject requests that are too old or too far in the future. Servers typically accept a bounded time window around current time. The window must balance network latency and clock drift.
 
-Cần:
+Requirements:
 
-- Đồng bộ đồng hồ máy chủ bằng nguồn thời gian đáng tin cậy.
-- Ghi rõ đơn vị và định dạng timestamp.
-- Giới hạn clock skew được chấp nhận.
-- Từ chối timestamp quá cũ hoặc quá xa trong tương lai.
-- Kết hợp timestamp với nonce hoặc request ID để ngăn lặp trong cùng cửa sổ.
-- Không chỉ dựa vào timestamp vì một request vẫn có thể bị phát lại nhiều lần trong khoảng thời gian hợp lệ.
+- Synchronize server clocks using trusted time sources.
+- Specify timestamp units and format explicitly.
+- Bound acceptable clock skew.
+- Reject timestamps too far in the past or future.
+- Combine timestamps with nonces or request IDs to block duplicates within the same window.
+- Never rely solely on timestamps because a request can still be replayed multiple times within the valid window.
 
-### 5.3. JWT ID (jti)
+### 5.3. JWT ID (`jti`)
 
-Claim jti cung cấp định danh duy nhất cho JWT. Nó hữu ích để ghi nhận, thu hồi hoặc phát hiện việc một token bị sử dụng lại trong các luồng cần one-time use. Tuy nhiên, sự hiện diện của jti tự nó không ngăn replay. Server phải lưu hoặc tra cứu trạng thái liên quan và quyết định cách xử lý khi jti đã xuất hiện.
+The `jti` claim provides a unique identifier for a JWT. It helps record, revoke, or detect reuse of a token in flows requiring single-use enforcement. However, the presence of `jti` alone does not stop replay. The server must persist or query related state and decide how to handle an already-seen `jti`.
 
-Với access token bearer dùng cho nhiều API request, việc đánh dấu jti đã dùng ngay ở request đầu tiên thường không phù hợp vì token được thiết kế để sử dụng nhiều lần trong thời hạn. Khi đó, dùng thời hạn ngắn, scope hẹp, sender constraint, introspection hoặc denylist theo yêu cầu. Chỉ áp dụng one-time semantics cho loại token được thiết kế dùng một lần.
+For bearer access tokens used across multiple API requests, marking `jti` as consumed on the first request is usually unsuitable since those tokens are designed for multi-use within their lifetime. In those cases, use short lifetimes, narrow scopes, sender constraints, introspection, or denylists as required. Apply single-use semantics only to tokens designed to be used once.
 
-### 5.4. Sequence number
+### 5.4. Sequence Numbers
 
-Sequence number hữu ích trong giao thức có thứ tự hoặc luồng sự kiện. Server hoặc consumer lưu số gần nhất đã xử lý và từ chối số cũ hoặc trùng. Cần xử lý trường hợp message đến không đúng thứ tự, mất message, reset counter và nhiều producer cùng phát sự kiện.
+Sequence numbers are useful in ordered protocols or event streams. The server or consumer stores the latest processed number and rejects older or duplicate numbers. Account for out-of-order messages, dropped messages, counter resets, and multiple producers emitting events.
 
-## 6. Bảo vệ session cookie khỏi replay
+## 6. Protecting Session Cookies Against Replay
 
-Session cookie là bearer credential. Nếu kẻ tấn công lấy được cookie, họ có thể gửi lại cookie từ một client khác cho tới khi server thu hồi hoặc phiên hết hạn.
+Session cookies are bearer credentials. If an attacker obtains a cookie, they can resend it from another client until the server revokes it or the session expires.
 
-Các biện pháp chính:
+Key measures:
 
-- Dùng HTTPS và cookie Secure, HttpOnly, SameSite phù hợp.
-- Không ghi cookie hoặc session ID vào log, URL, analytics hay telemetry.
-- Dùng session ID ngẫu nhiên có entropy cao.
-- Xoay vòng session ID sau đăng nhập, hoàn tất MFA và nâng quyền.
-- Áp dụng idle timeout và absolute timeout phía server.
-- Thu hồi session khi logout, reset mật khẩu, vô hiệu hóa tài khoản hoặc có dấu hiệu compromise.
-- Theo dõi phiên bất thường theo thiết bị, vị trí, mạng và hành vi ở mức phù hợp.
-- Yêu cầu xác thực lại cho hành động có tác động cao.
-- Cân nhắc ràng buộc phiên với thiết bị hoặc khóa khi mô hình ứng dụng hỗ trợ mà không gây rủi ro khóa nhầm người dùng.
+- Use HTTPS and appropriate `Secure`, `HttpOnly`, and `SameSite` cookie attributes.
+- Never log cookies or session IDs in logs, URLs, analytics, or telemetry.
+- Use high-entropy random session IDs.
+- Rotate session IDs after login, MFA completion, and privilege elevation.
+- Enforce server-side idle timeout and absolute timeout.
+- Revoke sessions on logout, password reset, account disablement, or indicators of compromise.
+- Monitor anomalous sessions by device, location, network, and behavior as appropriate.
+- Require re-authentication for high-impact actions.
+- Consider binding sessions to devices or keys when supported by the application model without risking locking out legitimate users accidentally.
 
-IP hoặc user agent không phải bằng chứng mạnh để ràng buộc session vì chúng có thể thay đổi hoặc bị chia sẻ. Không nên tự động khóa tài khoản chỉ vì địa chỉ IP thay đổi. Dùng tín hiệu rủi ro tổng hợp và cơ chế step-up phù hợp.
+IP addresses or User-Agents are not strong evidence for session binding because they can change or be shared. Never automatically lock an account solely because an IP address changes. Use combined risk signals and appropriate step-up mechanisms.
 
-### 6.1. Phát hiện session bị phát lại
+### 6.1. Detecting Replayed Sessions
 
-Có thể theo dõi:
+Monitor for:
 
-- Cùng session fingerprint xuất hiện đồng thời ở các ngữ cảnh không hợp lý.
-- Phiên hoạt động từ thiết bị hoặc khu vực mới kết hợp hành vi nhạy cảm.
-- Session tiếp tục hoạt động sau khi người dùng logout hoặc sau sự kiện thu hồi.
-- Session ID cũ được dùng sau khi rotation.
-- Tăng đột biến request đọc dữ liệu hoặc thao tác quản trị.
+- The same session fingerprint appearing concurrently in implausible contexts.
+- A session active from a new device or region combined with sensitive actions.
+- Session activity continuing after user logout or a revocation event.
+- An old session ID used after rotation.
+- Sudden spikes in data-read requests or administrative actions.
 
-Khi phát hiện dấu hiệu, hệ thống có thể yêu cầu xác thực lại, thu hồi phiên hoặc chuyển cảnh báo cho SOC. Cần tránh coi mọi thay đổi mạng là replay; lưu bằng chứng và đánh giá theo mức độ tin cậy.
+When indicators appear, the system can prompt for re-authentication, revoke the session, or escalate alerts to SOC. Avoid treating every network shift as replay; retain evidence and evaluate by confidence level.
 
-## 7. Access token và sender-constrained token
+## 7. Access Tokens and Sender-Constrained Tokens
 
-Access token dạng bearer có thể được sử dụng bởi bất kỳ bên nào sở hữu token hợp lệ. Nếu token bị lộ, thời hạn ngắn và scope hẹp sẽ giảm cửa sổ cùng phạm vi tác động, nhưng không ngăn người khác sử dụng token trong khoảng còn hiệu lực.
+Bearer access tokens can be used by any party holding a valid token. If exposed, short lifetimes and narrow scopes shrink the impact window and blast radius, yet do not prevent another party from using the token while it remains valid.
 
-### 7.1. Giảm tác động của bearer token
+### 7.1. Reducing Bearer Token Impact
 
-- Giới hạn aud đúng API hoặc resource server.
-- Giới hạn scope và quyền theo nhu cầu.
-- Dùng thời hạn phù hợp với rủi ro.
-- Không đưa token vào URL hoặc log.
-- Bảo vệ nơi lưu token ở client và server.
-- Thu hồi hoặc introspect token khi kiến trúc cần kiểm soát trạng thái tức thời.
-- Xoay vòng khóa ký và bảo vệ khóa ở issuer.
+- Restrict `aud` to the exact API or resource server.
+- Restrict scopes and permissions to need.
+- Use risk-appropriate lifetimes.
+- Never place tokens in URLs or logs.
+- Protect token storage on clients and servers.
+- Revoke or introspect tokens when architecture requires immediate state control.
+- Rotate signing keys and protect keys at the issuer.
 
-Không giả định JWT đã ký là không thể bị replay. Chữ ký xác minh nguồn phát hành và tính toàn vẹn; nó không chứng minh người gửi hiện tại chính là client được cấp token.
+Never assume a signed JWT cannot be replayed. Signatures verify origin and integrity; they do not prove the current sender is the client originally issued the token.
 
 ### 7.2. DPoP
 
-Demonstrating Proof of Possession (DPoP) ràng buộc token với khóa công khai của client. Client tạo proof có chữ ký cho request, bao gồm thông tin như method, URI, thời điểm, jti và có thể cả nonce từ server. Resource server xác minh proof và liên kết khóa với token.
+Demonstrating Proof of Possession (DPoP) binds a token to a client's public key. The client generates a signed proof for the request containing details such as method, URI, timestamp, `jti`, and optionally a server nonce. The resource server verifies the proof and links the key to the token.
 
-Các kiểm tra thường cần:
+Checks typically required:
 
-- Chữ ký proof hợp lệ và khóa phù hợp với token.
-- Method và URI khớp request thực tế.
-- Timestamp nằm trong cửa sổ được chấp nhận.
-- jti hoặc proof ID chưa được sử dụng trong cửa sổ chống replay.
-- Nonce của server hợp lệ khi cơ chế nonce được yêu cầu.
-- Token được ràng buộc với đúng thumbprint của khóa.
+- Proof signature is valid and key matches the token.
+- Method and URI match the actual request.
+- Timestamp falls within the acceptable window.
+- `jti` or proof ID has not been seen within the anti-replay window.
+- Server nonce is valid when nonces are required.
+- Token is bound to the exact key thumbprint.
 
-DPoP giảm khả năng dùng token bị đánh cắp độc lập với khóa riêng, nhưng không bảo vệ hoàn toàn khi thiết bị hoặc tiến trình giữ khóa bị xâm nhập.
+DPoP reduces usability of tokens stolen independently of the private key, yet does not fully protect when the device or process holding the key is compromised.
 
 ### 7.3. Mutual TLS
 
-Mutual TLS (mTLS) xác thực cả server và client bằng chứng thư. Token có thể được ràng buộc với chứng thư client, khiến bên chỉ có token nhưng không có private key tương ứng không thể sử dụng token theo cách dự kiến.
+Mutual TLS (mTLS) authenticates both server and client using certificates. Tokens can be bound to client certificates, preventing a party holding only the token without the corresponding private key from using the token as intended.
 
-Cần quản lý cấp phát, gia hạn, thu hồi chứng thư và private key; xác minh certificate binding tại resource server; bảo vệ đường truyền qua proxy; và xác định cách xử lý khi chứng thư hết hạn hoặc bị thu hồi.
+Manage certificate and private key issuance, renewal, and revocation; verify certificate binding at resource servers; protect traffic through proxies; and define handling when certificates expire or are revoked.
 
-## 8. Refresh token rotation và phát hiện reuse
+## 8. Refresh Token Rotation and Reuse Detection
 
-Refresh token thường có tuổi thọ dài hơn access token và có thể tạo access token mới. Vì vậy, nó là mục tiêu có giá trị cao nếu bị đánh cắp.
+Refresh tokens typically outlive access tokens and can mint new access tokens. Hence, they are high-value targets if stolen.
 
-Với refresh token rotation, mỗi lần sử dụng thành công, authorization server cấp refresh token mới và vô hiệu hóa token cũ. Nếu token cũ được sử dụng lại, đây có thể là dấu hiệu token đã bị sao chép.
+With refresh token rotation, on each successful use, the authorization server issues a new refresh token and invalidates the old one. If the old token is used again, it may indicate the token was copied.
 
-Luồng tham chiếu:
+Reference flow:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Client
     participant A as Authorization Server
     participant D as Token Store
-    C->>A: Gửi refresh token R1
-    A->>D: Kiểm tra trạng thái R1
-    D-->>A: R1 còn hiệu lực
-    A->>D: Đánh dấu R1 đã dùng, tạo R2
-    A-->>C: Access token mới và refresh token R2
-    C->>A: Sau đó gửi lại R1
-    A->>D: Kiểm tra R1
-    D-->>A: R1 đã được sử dụng
-    A->>D: Thu hồi token family theo chính sách
-    A-->>C: Từ chối và yêu cầu xác thực lại
+    C->>A: Send refresh token R1
+    A->>D: Check status of R1
+    D-->>A: R1 is valid
+    A->>D: Mark R1 used, create R2
+    A-->>C: New access token and refresh token R2
+    C->>A: Later resend R1
+    A->>D: Check R1
+    D-->>A: R1 already used
+    A->>D: Revoke token family per policy
+    A-->>C: Reject and require re-authentication
 ~~~
 
-Các yêu cầu triển khai:
+Implementation requirements:
 
-- Lưu trạng thái token hoặc token family phía server.
-- Thực hiện tiêu thụ token cũ và tạo token mới theo thao tác nguyên tử.
-- Gắn token với client, grant, principal và phiên phù hợp.
-- Phát hiện reuse của token đã bị thay thế.
-- Có chính sách thu hồi token family khi reuse được xác nhận.
-- Không ghi refresh token thô vào log.
-- Bảo vệ token ở client và cung cấp cơ chế logout/revoke.
+- Store token or token-family state server-side.
+- Execute consuming the old token and creating the new token atomically.
+- Bind tokens to the appropriate client, grant, principal, and session.
+- Detect reuse of superseded tokens.
+- Enforce a policy to revoke the token family upon confirmed reuse.
+- Never log raw refresh tokens.
+- Protect tokens on clients and provide logout/revocation mechanisms.
 
-Cần xử lý race condition khi client gửi hai refresh request gần như đồng thời. Nếu cả hai request cùng dùng R1, hệ thống phải có quy tắc rõ ràng để không cấp hai nhánh token hợp lệ ngoài ý muốn. Có thể tuần tự hóa theo token family, dùng version hoặc cơ chế transaction/compare-and-swap.
+Handle race conditions when a client sends two refresh requests nearly simultaneously. If both requests use `R1`, the system must have clear rules so two valid token branches are not issued unintentionally. Serialize per token family, use versioning, or use transaction/compare-and-swap semantics.
 
-Reuse detection có thể tạo false positive nếu client retry sau timeout và server đã xử lý request đầu tiên. Thiết kế cần phân biệt retry hợp lệ với việc token cũ bị dùng lại từ một client khác, ghi log đủ ngữ cảnh và áp dụng chính sách phù hợp.
+Reuse detection can trigger false positives if a client retries after a timeout while the server already processed the first request. Design systems to distinguish legitimate retries from old tokens reused by another client, log adequate context, and enforce appropriate policies.
 
-## 9. OTP, TOTP và mã xác minh một lần
+## 9. OTP, TOTP, and One-Time Verification Codes
 
-OTP thường được dùng cho MFA, xác minh giao dịch hoặc khôi phục tài khoản. Mã có thời hạn không đồng nghĩa mã chỉ được sử dụng một lần.
+OTPs are commonly used for MFA, transaction verification, or account recovery. A code having a time limit does not mean it is single-use.
 
 ### 9.1. TOTP
 
-TOTP tạo mã dựa trên secret và time step. Trong một cửa sổ thời gian, cùng một mã có thể còn hợp lệ. Nếu server chấp nhận mã đó nhiều lần, một người quan sát được mã có thể gửi lại trong cùng cửa sổ.
+TOTP generates codes from a secret and a time step. Within a time window, the same code can remain valid. If the server accepts that code multiple times, an observer who sees the code could resubmit it within the same window.
 
-Biện pháp:
+Mitigations:
 
-- Giới hạn cửa sổ time step chấp nhận.
-- Lưu time step đã chấp nhận gần nhất cho từng credential.
-- Từ chối sử dụng lại cùng time step theo chính sách.
-- Cập nhật trạng thái chấp nhận một cách nguyên tử.
-- Giới hạn số lần thử và ghi nhận bất thường.
-- Bảo vệ TOTP secret trong kho bí mật.
+- Limit the accepted time-step window.
+- Store the latest accepted time step per credential.
+- Reject reuse of the same time step per policy.
+- Update acceptance state atomically.
+- Rate-limit attempts and record anomalies.
+- Protect TOTP secrets in a secret vault.
 
 ### 9.2. HOTP
 
-HOTP dựa trên counter. Server cần kiểm tra counter trong cửa sổ cho phép và cập nhật counter đã tiêu thụ một cách nguyên tử. Không chấp nhận cùng counter lần nữa sau khi đã xác minh thành công.
+HOTP relies on a counter. The server must check the counter within an allowed window and atomically update the consumed counter. Never accept the same counter again after successful verification.
 
-### 9.3. OTP gửi qua SMS hoặc email
+### 9.3. OTP Sent via SMS or Email
 
-Mã cần gắn với principal, mục đích và challenge cụ thể. Khi xác minh thành công, đánh dấu đã sử dụng và từ chối mọi lần dùng lại. Giới hạn thời hạn, số lần thử và tần suất gửi mã. Không ghi OTP vào log hoặc hiển thị lại sau khi phát hành.
+Codes must be bound to a specific principal, purpose, and challenge. Upon successful verification, mark the code used and reject any reuse. Restrict lifetime, attempt count, and resend frequency. Never log OTPs or display them again after issuance.
 
-### 9.4. Recovery code
+### 9.4. Recovery Codes
 
-Recovery code nên có entropy cao, lưu dạng hash, chỉ dùng một lần và được đánh dấu tiêu thụ nguyên tử. Sau khi dùng, hiển thị trạng thái còn lại cho người dùng theo cách an toàn và cung cấp khả năng tạo lại bộ mã mới.
+Recovery codes should have high entropy, be stored hashed, be single-use, and be marked consumed atomically. After use, safely show remaining status to the user and offer regeneration of a fresh set.
 
-## 10. WebAuthn và challenge-response
+## 10. WebAuthn and Challenge-Response
 
-WebAuthn dùng challenge do server tạo, được authenticator ký. Challenge giúp ràng buộc assertion với một lần xác minh cụ thể.
+WebAuthn uses a server-generated challenge signed by an authenticator. The challenge binds the assertion to a specific verification ceremony.
 
-Server cần:
+The server must:
 
-- Tạo challenge ngẫu nhiên có entropy cao.
-- Gắn challenge với principal, phiên, RP ID và mục đích.
-- Đặt thời hạn ngắn.
-- Lưu trạng thái pending và tiêu thụ challenge một lần.
-- Xác minh origin, RP ID hash, chữ ký, user presence và user verification theo chính sách.
-- Từ chối challenge đã dùng, hết hạn hoặc thuộc phiên khác.
-- Cập nhật trạng thái tiêu thụ theo cách nguyên tử.
+- Generate a random challenge with high entropy.
+- Bind the challenge to principal, session, RP ID, and purpose.
+- Set a short lifetime.
+- Store pending state and consume the challenge once.
+- Verify origin, RP ID hash, signature, user presence, and user verification per policy.
+- Reject used, expired, or cross-session challenges.
+- Update consumption state atomically.
 
-Không chỉ xác minh chữ ký mà bỏ qua challenge. Một assertion có chữ ký hợp lệ từ lần trước không được chấp nhận cho một lần đăng nhập mới.
+Never verify the signature while ignoring the challenge. A validly signed assertion from an earlier session must never be accepted for a new login.
 
-## 11. OAuth và OpenID Connect
+## 11. OAuth and OpenID Connect
 
-Các luồng OAuth/OIDC có nhiều giá trị cần chống replay. Mỗi giá trị có chức năng khác nhau.
+OAuth/OIDC flows contain multiple values requiring replay protection. Each value serves a distinct function.
 
-### 11.1. Authorization code
+### 11.1. Authorization Code
 
-Authorization code cần có thời hạn ngắn, gắn với client và redirect URI, đồng thời chỉ được đổi một lần. Authorization server phải đánh dấu code đã sử dụng theo thao tác nguyên tử để hai request đồng thời không thể đổi cùng code thành hai bộ token.
+Authorization codes must be short-lived, bound to client and redirect URI, and exchangeable only once. The authorization server must mark the code used atomically so two concurrent requests cannot exchange the same code for two token sets.
 
-PKCE ràng buộc code với verifier của client và giảm nguy cơ code interception. PKCE không thay thế yêu cầu authorization code dùng một lần.
+PKCE binds the code to the client's verifier and reduces code interception risk. PKCE does not replace the requirement that authorization codes be single-use.
 
-### 11.2. State và nonce
+### 11.2. State and Nonce
 
-- state liên kết authorization response với yêu cầu đăng nhập đã khởi tạo và giúp chống CSRF.
-- nonce trong OIDC liên kết ID token với yêu cầu xác thực ban đầu và giúp phát hiện token bị phát lại hoặc gắn nhầm luồng.
+- `state` binds the authorization response to the initiated login request and helps prevent CSRF.
+- `nonce` in OIDC binds the ID token to the initial authentication request and helps detect replayed tokens or flow mix-ups.
 
-Server cần lưu state/nonce trong ngữ cảnh phù hợp, kiểm tra giá trị callback và tiêu thụ trạng thái sau khi hoàn tất. Không chấp nhận state tùy ý từ client hoặc tái sử dụng state đã hoàn tất.
+The server must store `state`/`nonce` in an appropriate context, verify values on callback, and consume the state upon completion. Never accept arbitrary client-supplied `state` or reuse completed states.
 
-### 11.3. ID token và access token
+### 11.3. ID Tokens and Access Tokens
 
-Khi xác minh ID token, kiểm tra chữ ký, issuer, audience, thời hạn, nonce và các claim bắt buộc. ID token dùng để xác nhận kết quả đăng nhập; không dùng nó thay access token để gọi API.
+When validating ID tokens, check signature, issuer, audience, lifetime, `nonce`, and mandatory claims. ID tokens confirm login outcomes; never use them instead of access tokens to call APIs.
 
-Access token bearer có thể được dùng nhiều lần theo thiết kế. Cần giới hạn audience, scope và thời hạn; áp dụng sender constraint hoặc introspection khi rủi ro yêu cầu.
+Bearer access tokens are multi-use by design. Restrict audience, scope, and lifetime; apply sender constraints or introspection when risk demands.
 
-## 12. Password reset, magic link và liên kết khôi phục
+## 12. Password Reset, Magic Links, and Recovery Links
 
-Token trong email hoặc SMS có thể cho phép đổi mật khẩu hoặc đăng nhập. Nếu token bị lộ và còn hiệu lực, nó có thể bị phát lại.
+Tokens in emails or SMS can authorize password changes or logins. If exposed and still valid, they can be replayed.
 
-Thiết kế an toàn cần:
+Secure design requires:
 
-- Token ngẫu nhiên đủ mạnh, gắn với một principal và một mục đích.
-- Thời hạn ngắn phù hợp với luồng sử dụng.
-- Lưu hash của token khi phù hợp.
-- Tiêu thụ một lần sau khi thao tác thành công.
-- Cập nhật trạng thái token nguyên tử để chống hai request đồng thời.
-- Không ghi token đầy đủ vào log, analytics hoặc referrer.
-- Thu hồi các token cũ khi phát hành token mới theo chính sách.
-- Thu hồi hoặc đánh giá lại session sau khi reset mật khẩu.
-- Thông báo cho người dùng về thay đổi đã hoàn tất.
+- Sufficiently random tokens bound to one principal and one purpose.
+- Short lifetimes suited to the usage flow.
+- Storing hashes of tokens where appropriate.
+- Single-use consumption after the operation succeeds.
+- Atomic token state updates to block two concurrent requests.
+- Never logging full tokens in logs, analytics, or referrers.
+- Revoking old tokens when issuing a new token per policy.
+- Revoking or re-evaluating sessions after password resets.
+- Notifying users of completed changes.
 
-Magic link đăng nhập cần được ràng buộc với tài khoản, client và mục đích. Tránh tự động hoàn tất đăng nhập chỉ vì một hệ thống email security scanner mở URL trước người dùng. Có thể yêu cầu bước xác nhận trong browser hoặc cơ chế phù hợp để tránh scanner vô tình tiêu thụ liên kết.
+Login magic links must be bound to account, client, and purpose. Avoid automatically completing login simply because an email security scanner opens the URL before the user. Require an in-browser confirmation step or appropriate mechanism to prevent scanners from accidentally consuming links.
 
-## 13. Chống replay cho API request được ký
+## 13. Anti-Replay for Signed API Requests
 
-Một số API yêu cầu client ký request bằng khóa riêng hoặc shared secret. Chữ ký bảo vệ tính toàn vẹn và xác thực nguồn, nhưng request hợp lệ vẫn có thể bị phát lại nếu server không kiểm tra tính mới.
+Some APIs require clients to sign requests using a private key or shared secret. Signatures protect integrity and authenticate origin, yet valid requests can still be replayed unless the server checks freshness.
 
-Một mẫu thiết kế có thể bao gồm:
+A design pattern may include:
 
 - HTTP method.
-- Canonical URI và query theo quy tắc thống nhất.
-- Hash của body.
+- Canonical URI and query per standardized rules.
+- Hash of the request body.
 - Timestamp.
-- Nonce hoặc request ID duy nhất.
-- Key ID xác định khóa được phép.
-- Chữ ký bao phủ toàn bộ các trường trên.
+- Unique nonce or request ID.
+- Key ID identifying the authorized key.
+- Signature covering all fields above.
 
-Server xác minh chữ ký, timestamp, nonce và nội dung thực tế của request. Không được ký một cách mơ hồ khiến cùng một nội dung có thể được diễn giải thành nhiều request khác nhau.
+The server verifies signature, timestamp, nonce, and actual request content. Never sign ambiguously such that identical content could be interpreted as different requests.
 
-### 13.1. Quy trình xác minh
+### 13.1. Verification Workflow
 
-1. Xác định client và khóa theo key ID đã đăng ký.
-2. Chuẩn hóa method, URI, header và body theo đặc tả.
-3. Tính hash body và tái tạo chuỗi cần ký.
-4. Xác minh chữ ký.
-5. Kiểm tra timestamp nằm trong cửa sổ được chấp nhận.
-6. Kiểm tra nonce hoặc request ID chưa từng được chấp nhận trong phạm vi liên quan.
-7. Ghi nhận nonce đã sử dụng bằng thao tác nguyên tử.
-8. Kiểm tra quyền trên resource và thực hiện nghiệp vụ.
-9. Ghi audit event không chứa secret hoặc private key.
+1. Identify client and key from registered key ID.
+2. Canonicalize method, URI, headers, and body per specification.
+3. Compute body hash and reconstruct the string-to-sign.
+4. Verify signature.
+5. Verify timestamp falls within the accepted window.
+6. Verify nonce or request ID has not been accepted within the relevant scope.
+7. Record consumed nonce atomically.
+8. Enforce resource authorization and execute business logic.
+9. Record an audit event containing no secrets or private keys.
 
-Nonce phải được ràng buộc với client/key ID và endpoint hoặc resource khi cần. Nếu toàn hệ thống dùng một namespace nonce chung không kiểm soát, có thể tạo va chạm hoặc gây từ chối dịch vụ giữa các client.
+Nonces must be scoped to client/key ID and endpoint or resource when needed. Using one uncontrolled global nonce namespace across the entire system can cause collisions or cross-client denial of service.
 
-## 14. Webhook và event delivery
+## 14. Webhooks and Event Delivery
 
-Webhook thường được gửi lại khi bên nhận không trả phản hồi thành công hoặc khi nhà cung cấp retry. Điều này có thể là retry hợp lệ, nhưng cũng có thể bị lợi dụng nếu chữ ký không ràng buộc payload hoặc event ID không được theo dõi.
+Webhooks are often re-sent when recipients fail to return success responses or when providers retry. This can be a legitimate retry, yet can also be abused if signatures do not bind payloads or event IDs are untracked.
 
-### 14.1. Xác minh chữ ký webhook
+### 14.1. Webhook Signature Verification
 
-- Dùng HMAC hoặc chữ ký bất đối xứng theo cơ chế nhà cung cấp hỗ trợ.
-- Xác minh trên raw request body hoặc canonical representation được đặc tả.
-- So sánh chữ ký theo cách constant-time khi phù hợp.
-- Xác minh timestamp và cửa sổ thời gian.
-- Kiểm tra secret hoặc key ID thuộc đúng nhà cung cấp và endpoint.
-- Xoay vòng secret và hỗ trợ giai đoạn chuyển tiếp có kiểm soát.
+- Use HMAC or asymmetric signatures as supported by the provider.
+- Verify against the raw request body or specified canonical representation.
+- Compare signatures in constant time where appropriate.
+- Verify timestamp and time window.
+- Verify the secret or key ID belongs to the right provider and endpoint.
+- Rotate secrets and support controlled transition windows.
 
-Không xác minh chữ ký trên JSON đã parse rồi serialize lại nếu đặc tả yêu cầu raw body; khác biệt khoảng trắng, thứ tự trường hoặc encoding có thể làm sai chữ ký.
+Never verify signatures over parsed and re-serialized JSON if the specification requires the raw body; differences in whitespace, field ordering, or encoding can invalidate signatures.
 
-### 14.2. Event ID và chống xử lý trùng
+### 14.2. Event ID and Deduplication
 
-Mỗi webhook nên có event ID ổn định. Consumer lưu event ID cùng trạng thái xử lý và từ chối hoặc trả kết quả đã xử lý khi nhận event trùng.
+Each webhook should carry a stable event ID. Consumers store the event ID with processing status and reject or return the recorded result upon receiving duplicate events.
 
-Việc ghi event ID và cập nhật tác động nghiệp vụ cần được phối hợp bằng transaction hoặc mô hình inbox/outbox phù hợp. Nếu đánh dấu event đã xử lý trước khi nghiệp vụ hoàn tất, hệ thống có thể mất event khi lỗi giữa chừng. Nếu thực hiện nghiệp vụ trước rồi mới đánh dấu, retry có thể tạo tác động trùng. Cần thiết kế transaction hoặc thao tác idempotent để xử lý khoảng trống này.
+Recording event IDs and applying business side effects must be coordinated using transactions or appropriate inbox/outbox patterns. Marking an event processed before business logic completes risks losing events on mid-flight failures. Executing business logic before marking risks duplicate side effects on retries. Design transactions or idempotent operations to close this gap.
 
-### 14.3. Retry hợp lệ
+### 14.3. Legitimate Retries
 
-Một nhà cung cấp có thể gửi lại webhook khi timeout dù consumer đã xử lý xong. Phản hồi cho event trùng cần nhất quán để nhà cung cấp ngừng retry. Không coi mọi event trùng là tấn công; kiểm tra chữ ký, event ID, timestamp và lịch sử xử lý trước khi phân loại.
+A provider may resend a webhook on timeout even after the consumer finished processing. Responses for duplicate events must be consistent so providers stop retrying. Do not treat every duplicate event as an attack; inspect signature, event ID, timestamp, and processing history before classifying.
 
-## 15. Idempotency và chống tác động lặp
+## 15. Idempotency and Preventing Duplicate Side Effects
 
-Idempotency bảo đảm nhiều lần thực hiện cùng một yêu cầu logic tạo ra kết quả tương đương một lần thực hiện. Nó đặc biệt hữu ích cho thanh toán, tạo đơn, gửi lệnh và webhook.
+Idempotency ensures multiple executions of the same logical request yield an outcome equivalent to a single execution. It is especially useful for payments, order creation, command submission, and webhooks.
 
-Ví dụ, client gửi yêu cầu tạo thanh toán nhưng timeout trước khi nhận response. Client retry với cùng idempotency key. Server trả lại kết quả đã ghi nhận thay vì tạo giao dịch mới.
+For instance, a client sends a payment creation request that times out before receiving a response. The client retries with the same idempotency key. The server returns the recorded result instead of creating a new transaction.
 
-Một idempotency record thường gắn với:
+An idempotency record is typically tied to:
 
-- Principal hoặc client.
-- Endpoint và loại thao tác.
+- Principal or client.
+- Endpoint and operation type.
 - Idempotency key.
-- Hash của request payload.
-- Trạng thái xử lý.
-- Kết quả hoặc tham chiếu kết quả.
-- Thời điểm tạo và thời điểm hết hạn.
+- Hash of the request payload.
+- Processing state.
+- Outcome or outcome reference.
+- Creation and expiration timestamps.
 
-Nếu cùng key được dùng với payload khác, server nên từ chối hoặc yêu cầu client tạo key mới. Idempotency key không phải credential và không chứng minh người gửi có quyền. Mọi request vẫn phải xác thực, phân quyền và kiểm tra tính toàn vẹn.
+If the same key is used with a different payload, the server should reject it or require the client to generate a new key. An idempotency key is not a credential and does not prove sender authorization. Every request still requires authentication, authorization, and integrity checks.
 
-### 15.1. Phân biệt hai lớp bảo vệ
+### 15.1. Distinguishing Protection Layers
 
-| Kiểm soát | Câu hỏi được trả lời |
+| Control | Question Answered |
 |---|---|
-| Authentication | Ai đang gửi request? |
-| Authorization | Người gửi có quyền thực hiện hành động không? |
-| Signature/MAC | Request có bị thay đổi và có nguồn hợp lệ không? |
-| Anti-replay | Request hoặc proof này đã được dùng trước đó chưa, còn mới không? |
-| Idempotency | Nếu cùng thao tác được gửi lại, tác động nghiệp vụ có bị lặp không? |
-| Audit | Có thể truy vết quyết định và kết quả không? |
+| Authentication | Who is sending the request? |
+| Authorization | Is the sender permitted to perform the action? |
+| Signature/MAC | Was the request altered and is its origin valid? |
+| Anti-replay | Has this request or proof been used before, and is it fresh? |
+| Idempotency | If the same operation is re-sent, will business side effects repeat? |
+| Audit | Can decisions and outcomes be traced? |
 
-Một hệ thống có thể cần tất cả các lớp này cho cùng một endpoint có tác động cao.
+A system may require all of these layers on the same high-impact endpoint.
 
-## 16. TLS 1.3 0-RTT và nguy cơ replay ở tầng transport
+## 16. TLS 1.3 0-RTT and Transport-Layer Replay Risks
 
-TLS 1.3 hỗ trợ early data (0-RTT) trong một số lần kết nối lại để giảm độ trễ. Dữ liệu 0-RTT có thể bị replay trong một số mô hình triển khai và không có cùng đặc tính chống replay như dữ liệu sau khi handshake hoàn tất.
+TLS 1.3 supports early data (0-RTT) on certain reconnections to reduce latency. 0-RTT data can be replayed in certain deployment models and lacks the same anti-replay guarantees as post-handshake data.
 
-Với endpoint có tác động thay đổi trạng thái, thao tác thanh toán, thay đổi quyền, đăng nhập hoặc phát hành credential, cần đánh giá chính sách 0-RTT. Có thể tắt early data cho các endpoint đó hoặc chỉ cho phép các request được thiết kế an toàn khi replay.
+For endpoints performing state changes, payments, permission updates, logins, or credential issuance, evaluate 0-RTT policies. Early data can be disabled for those endpoints, or permitted only for requests engineered to be replay-safe.
 
-Không mặc định mọi GET đều an toàn: một số hệ thống triển khai GET nhưng vẫn kích hoạt tác động phụ. Phân loại theo hành vi thực tế của endpoint, không chỉ HTTP method.
+Never assume every `GET` is safe: some systems implement `GET` handlers that trigger side effects. Classify by actual endpoint behavior, not solely HTTP method.
 
-## 17. Replay cache và lưu trạng thái đã sử dụng
+## 17. Replay Caches and Storing Consumed State
 
-Khi cần bảo đảm nonce, challenge, code hoặc event ID chỉ được dùng một lần, server thường cần một kho trạng thái đã sử dụng.
+When guaranteeing a nonce, challenge, code, or event ID is used only once, servers typically need a store of consumed states.
 
-Replay cache cần xác định:
+A replay cache must define:
 
-- Key gồm loại thông điệp, issuer/client, principal và nonce hoặc ID.
-- Phạm vi namespace để tránh va chạm giữa tenant hoặc hệ thống.
-- Thời gian lưu ít nhất bằng cửa sổ chấp nhận cộng clock skew và biên vận hành.
-- Tính nguyên tử khi kiểm tra và ghi nhận lần đầu.
-- Khả năng hoạt động qua nhiều instance và region.
-- Hành vi khi cache hoặc store không sẵn sàng.
-- Giới hạn dung lượng và chống làm đầy cache bằng ID giả.
+- Key comprising message type, issuer/client, principal, and nonce or ID.
+- Namespace isolation to avoid collisions across tenants or systems.
+- Retention at least equal to the acceptance window plus clock skew and operational margin.
+- Atomicity when checking and recording first use.
+- Multi-instance and multi-region operation.
+- Behavior when the cache or store is unavailable.
+- Capacity limits and protection against cache exhaustion using bogus IDs.
 
-Một thao tác kiểu kiểm tra chưa tồn tại rồi mới ghi phải được thực hiện nguyên tử. Nếu hai request đồng thời cùng kiểm tra một nonce trước khi một request ghi, cả hai có thể được chấp nhận. Dùng unique constraint, atomic set-if-absent, transaction hoặc cơ chế tương đương.
+A check-if-absent-then-write operation must execute atomically. If two concurrent requests check the same nonce before either writes, both could be accepted. Use unique constraints, atomic set-if-absent, transactions, or equivalent primitives.
 
-### 17.1. Hành vi khi replay store lỗi
+### 17.1. Behavior When the Replay Store Fails
 
-Đối với thao tác nhạy cảm, nếu không thể xác minh nonce hoặc trạng thái đã dùng, thường cần từ chối tạm thời hoặc yêu cầu retry theo cách an toàn. Không bỏ qua anti-replay chỉ để giữ tính sẵn sàng nếu điều đó làm mất kiểm soát cho giao dịch hoặc xác thực quan trọng.
+For sensitive operations, if nonces or consumed states cannot be verified, temporarily reject or require safe retries. Never bypass anti-replay merely to maintain availability if doing so removes controls over critical transactions or authentication.
 
-Cần có kế hoạch failover, replication và quan sát độ trễ. Với hệ thống nhiều region, xác định rõ phạm vi uniqueness: toàn cầu, theo tenant, theo issuer hay theo client. Thiết kế nhất quán phải bảo đảm cùng một nonce không được chấp nhận đồng thời ở hai region.
+Maintain failover, replication, and latency observability plans. For multi-region systems, clearly define uniqueness scope: global, per tenant, per issuer, or per client. Consistent design must ensure the same nonce cannot be accepted concurrently in two regions.
 
-## 18. Logging và phát hiện replay
+## 18. Logging and Replay Detection
 
-Log cần giúp xác định request đã được sử dụng, phát lại hoặc gây tác động trùng mà không lưu credential.
+Logs should help determine whether requests were used, replayed, or caused duplicate effects without storing credentials.
 
-Các trường có thể ghi:
+Fields that can be logged:
 
-- Event ID hoặc request ID an toàn.
-- Principal/client, tenant và key ID.
-- Endpoint, method và resource ID.
-- Timestamp của request và thời điểm server nhận.
-- Kết quả xác minh chữ ký, nonce, jti hoặc challenge.
-- Lý do từ chối: expired, duplicate, wrong audience, invalid binding hoặc reused token.
-- Idempotency key dạng fingerprint nếu cần.
-- Correlation ID giữa gateway, API và consumer.
-- Kết quả nghiệp vụ và trạng thái xử lý.
+- Safe event ID or request ID.
+- Principal/client, tenant, and key ID.
+- Endpoint, method, and resource ID.
+- Request timestamp and server receipt time.
+- Verification results for signature, nonce, `jti`, or challenge.
+- Rejection reason: expired, duplicate, wrong audience, invalid binding, or reused token.
+- Fingerprinted idempotency key if needed.
+- Correlation ID across gateway, API, and consumer.
+- Business outcome and processing status.
 
-Không ghi session cookie, access token, refresh token, OTP, authorization code, signed URL, secret hoặc private key. Dùng fingerprint có khóa hoặc mã tham chiếu không thể dùng lại làm credential.
+Never log session cookies, access tokens, refresh tokens, OTPs, authorization codes, signed URLs, secrets, or private keys. Use keyed fingerprints or reference IDs unusable as credentials.
 
-### 18.1. Dấu hiệu cần cảnh báo
+### 18.1. Signals to Alert On
 
-- Nonce, jti, challenge hoặc event ID bị sử dụng lại.
-- Refresh token cũ được dùng sau rotation.
-- Authorization code hoặc reset token đã tiêu thụ xuất hiện lần nữa.
-- Cùng session fingerprint xuất hiện trong các ngữ cảnh bất thường.
-- Timestamp request lệch quá xa hoặc tăng bất thường.
-- Một client tạo số lượng nonce hoặc request ID bất thường.
-- Webhook event trùng tăng đột biến.
-- Nhiều request có chữ ký hợp lệ nhưng payload hoặc sequence bất thường.
-- Consumer xử lý lại cùng event hoặc phát sinh side effect trùng.
+- Reused nonce, `jti`, challenge, or event ID.
+- Old refresh token used after rotation.
+- Consumed authorization code or reset token reappearing.
+- Same session fingerprint appearing in implausible contexts.
+- Request timestamps drifting too far or spiking anomalously.
+- A client generating abnormal volumes of nonces or request IDs.
+- Sudden spikes in duplicate webhook events.
+- Multiple validly signed requests with unusual payloads or sequences.
+- Consumers reprocessing the same event or producing duplicate side effects.
 
-Một sự kiện duplicate không nhất thiết là tấn công. Retry, queue redelivery và timeout là hành vi vận hành bình thường. Cần đối chiếu event ID, chữ ký, thời điểm, client và trạng thái nghiệp vụ trước khi kết luận.
+A duplicate event is not automatically an attack. Retries, queue redeliveries, and timeouts are normal operational behavior. Correlate event ID, signature, timing, client, and business status before concluding.
 
-## 19. Kiểm thử replay surface trong phạm vi được duyệt
+## 19. Testing the Replay Surface Within Approved Scope
 
-Kiểm thử chỉ sử dụng tài khoản, token, challenge, webhook secret và dữ liệu thử nghiệm được cấp. Không sao chép cookie hoặc token của người dùng thật; không phát lại request tới production hoặc hệ thống bên thứ ba khi chưa có ủy quyền riêng.
+Testing must use only provisioned test accounts, tokens, challenges, webhook secrets, and test data. Never copy real users' cookies or tokens; never replay requests against production or third-party systems without separate authorization.
 
-### 19.1. Session và access token
+### 19.1. Sessions and Access Tokens
 
-- Gửi lại session cookie thử nghiệm sau logout và xác minh server từ chối.
-- Dùng session ID cũ sau rotation và xác minh không còn hiệu lực.
-- Kiểm tra token hết hạn hoặc sai audience bị từ chối.
-- Xác minh bearer token bị thu hồi không còn được chấp nhận theo cơ chế đã thiết kế.
-- Nếu dùng DPoP/mTLS, kiểm tra proof không khớp khóa hoặc certificate bị từ chối.
+- Resend a test session cookie after logout and verify server rejection.
+- Use an old session ID after rotation and verify it is no longer valid.
+- Verify expired or wrong-audience tokens are rejected.
+- Verify revoked bearer tokens are no longer accepted per the designed mechanism.
+- If using DPoP/mTLS, verify proofs mismatched to keys or certificates are rejected.
 
-### 19.2. Refresh token
+### 19.2. Refresh Tokens
 
-- Sử dụng refresh token thử nghiệm lần đầu và xác minh token mới được cấp.
-- Gửi lại token cũ sau rotation và kiểm tra reuse detection.
-- Gửi hai refresh request đồng thời để xác minh xử lý race condition.
-- Kiểm tra token family bị thu hồi theo chính sách sau reuse được xác nhận.
-- Kiểm tra log không chứa refresh token thô.
+- Use a test refresh token once and verify a new token is issued.
+- Resend the old token after rotation and check reuse detection.
+- Send two concurrent refresh requests to verify race condition handling.
+- Verify the token family is revoked per policy upon confirmed reuse.
+- Verify logs contain no raw refresh tokens.
 
-### 19.3. OTP và challenge
+### 19.3. OTPs and Challenges
 
-- Gửi lại OTP đã được chấp nhận trong cùng time step.
-- Gửi challenge đã tiêu thụ hoặc hết hạn.
-- Dùng challenge của principal hoặc phiên khác.
-- Gửi hai request đồng thời với cùng challenge để kiểm tra tính nguyên tử.
-- Xác minh số lần thử và thời hạn được áp dụng.
+- Resend an already-accepted OTP within the same time step.
+- Submit a consumed or expired challenge.
+- Use a challenge belonging to another principal or session.
+- Send two concurrent requests with the same challenge to test atomicity.
+- Verify attempt limits and lifetimes are enforced.
 
-### 19.4. OAuth/OIDC và reset token
+### 19.4. OAuth/OIDC and Reset Tokens
 
-- Đổi authorization code lần thứ hai.
-- Gửi callback với state hoặc nonce không khớp.
-- Dùng lại password reset token hoặc magic link đã tiêu thụ.
-- Kiểm tra code, state và token hết hạn bị từ chối.
-- Xác minh callback không chấp nhận issuer hoặc audience sai.
+- Exchange an authorization code a second time.
+- Send callbacks with mismatched `state` or `nonce`.
+- Reuse a consumed password reset token or magic link.
+- Verify expired codes, states, and tokens are rejected.
+- Verify callbacks reject wrong issuers or audiences.
 
-### 19.5. Signed request, webhook và idempotency
+### 19.5. Signed Requests, Webhooks, and Idempotency
 
-- Gửi lại signed request với cùng nonce và timestamp.
-- Gửi request có timestamp ngoài cửa sổ cho phép.
-- Sửa body sau khi ký và xác minh chữ ký thất bại.
-- Gửi lại webhook có event ID đã xử lý.
-- Gửi cùng idempotency key với payload khác và xác minh server từ chối.
-- Kiểm tra hai consumer xử lý cùng event đồng thời không tạo side effect trùng.
+- Resend a signed request with the same nonce and timestamp.
+- Send a request with a timestamp outside the allowed window.
+- Modify the body after signing and verify signature validation fails.
+- Resend a webhook carrying an already-processed event ID.
+- Send the same idempotency key with a different payload and verify rejection.
+- Verify two consumers processing the same event concurrently do not cause duplicate side effects.
 
-### 19.6. Điều kiện dừng
+### 19.6. Stop Conditions
 
-Dừng kiểm thử nếu request chạm tới dữ liệu thật, token của người dùng thật, endpoint ngoài scope, hệ thống tăng lỗi hoặc có tác động nghiệp vụ ngoài dự kiến. Lưu request ID an toàn, thời điểm, môi trường và kết quả; không lưu credential. Báo đầu mối theo Rules of Engagement.
+Stop testing if requests touch real data, real user tokens, out-of-scope endpoints, cause elevated system errors, or trigger unintended business effects. Record safe request IDs, timestamps, environment, and outcomes; never store credentials. Report to the point of contact per Rules of Engagement.
 
-## 20. Ví dụ: webhook cập nhật trạng thái thanh toán
+## 20. Example: Payment Status Update Webhook
 
-Một nhà cung cấp thanh toán gửi webhook khi giao dịch hoàn tất. Payload có event ID, transaction ID, trạng thái, timestamp và chữ ký. Hệ thống nhận webhook rồi cập nhật đơn hàng.
+A payment provider sends a webhook when a transaction completes. The payload includes event ID, transaction ID, status, timestamp, and signature. The receiving system updates the order accordingly.
 
-Một thiết kế có kiểm soát:
+A controlled design:
 
-1. Nhận raw request body qua HTTPS.
-2. Xác định key/secret của nhà cung cấp theo endpoint.
-3. Xác minh chữ ký trên dữ liệu đúng theo đặc tả.
-4. Kiểm tra timestamp nằm trong cửa sổ cho phép.
-5. Xác định event ID và transaction ID.
-6. Kiểm tra event ID đã được xử lý chưa.
-7. Trong transaction phù hợp, ghi nhận event ID và cập nhật trạng thái đơn hàng theo quy tắc chuyển trạng thái hợp lệ.
-8. Nếu event đã xử lý, trả phản hồi thành công hoặc kết quả duplicate theo hợp đồng tích hợp, không lặp tác động.
-9. Ghi audit event với event ID, transaction reference và kết quả; không ghi secret hoặc chữ ký thô.
-10. Đưa event lỗi vào cơ chế retry hoặc dead-letter queue theo chính sách.
+1. Receive the raw request body over HTTPS.
+2. Identify the provider's key/secret by endpoint.
+3. Verify the signature over the exact data per specification.
+4. Check the timestamp falls within the permitted window.
+5. Extract event ID and transaction ID.
+6. Check whether the event ID was already processed.
+7. Inside an appropriate transaction, record the event ID and update order state per valid state-transition rules.
+8. If the event was already processed, return success or duplicate status per integration contract without repeating side effects.
+9. Log an audit event with event ID, transaction reference, and outcome; never log raw secrets or signatures.
+10. Route failed events to retry or dead-letter queue mechanisms per policy.
 
-Nếu cùng event ID được gửi lại với payload khác, không coi đó là retry bình thường. Ghi nhận sai lệch, từ chối xử lý và chuyển điều tra vì event identity đang được sử dụng không nhất quán.
+If the same event ID is resent with a different payload, do not treat it as a normal retry. Log the discrepancy, reject processing, and escalate for investigation because event identity is being used inconsistently.
 
-## 21. Mẫu hồ sơ kiểm soát replay
+## 21. Sample Replay Control Profile
 
-YAML sau minh họa cách mô tả một API nhận signed request. Giá trị cần được điều chỉnh theo giao thức, hệ thống lưu trạng thái và chính sách thực tế.
+The following YAML illustrates how to document an API receiving signed requests. Values must be adjusted to actual protocols, state stores, and policies.
 
 ~~~yaml
 replay_control:
@@ -652,73 +652,73 @@ replay_control:
     test_suite: replay-control-regression
 ~~~
 
-Các trường policy_defined và accepted_window_plus_clock_skew là giá trị cần xác định trong thiết kế thực tế. Không sao chép cửa sổ thời gian hoặc retention từ ví dụ mà chưa đánh giá độ trễ, đồng hồ, số lượng request và yêu cầu nghiệp vụ.
+Fields `policy_defined` and `accepted_window_plus_clock_skew` are values to determine in real design. Never copy windows or retention directly from examples without assessing latency, clocks, request volume, and business requirements.
 
-## 22. Chỉ số vận hành
+## 22. Operational Metrics
 
-Có thể theo dõi các chỉ số sau để đánh giá khả năng chống replay:
+Track these metrics to evaluate anti-replay effectiveness:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Duplicate nonce rejection | Số request bị từ chối do nonce đã dùng |
-| Reused jti count | Số JWT ID hoặc proof ID bị phát hiện sử dụng lại |
-| Refresh token reuse events | Số lần token cũ bị dùng sau rotation |
-| OTP replay rejection | Số mã đã chấp nhận nhưng được gửi lại |
-| Challenge replay rejection | Số challenge đã dùng hoặc hết hạn bị gửi lại |
-| Authorization code reuse | Số lần code đã đổi token xuất hiện lần nữa |
-| Webhook duplicate rate | Tỷ lệ event trùng được nhận |
-| Idempotency conflict rate | Số key được dùng với payload khác |
-| Replay store availability | Khả năng sẵn sàng và độ trễ của kho chống replay |
-| Clock skew rejection | Số request bị từ chối do timestamp ngoài cửa sổ |
-| Duplicate side-effect incidents | Số tác động nghiệp vụ bị thực hiện lặp |
+| Duplicate nonce rejection | Requests rejected due to already-used nonce |
+| Reused `jti` count | JWT IDs or proof IDs detected as reused |
+| Refresh token reuse events | Instances of old tokens used after rotation |
+| OTP replay rejection | Already-accepted codes submitted again |
+| Challenge replay rejection | Used or expired challenges resubmitted |
+| Authorization code reuse | Instances of already-exchanged codes reappearing |
+| Webhook duplicate rate | Proportion of duplicate events received |
+| Idempotency conflict rate | Keys reused with differing payloads |
+| Replay store availability | Availability and latency of the replay-protection store |
+| Clock skew rejection | Requests rejected due to out-of-window timestamps |
+| Duplicate side-effect incidents | Business side effects executed repeatedly |
 
-Cần phân loại theo endpoint, client, issuer, tenant và môi trường. Tăng duplicate rate có thể do nhà cung cấp retry, timeout hoặc queue redelivery; cần đối chiếu trạng thái xử lý trước khi kết luận có tấn công.
+Break down metrics by endpoint, client, issuer, tenant, and environment. Spikes in duplicate rates may stem from provider retries, timeouts, or queue redeliveries; cross-check processing status before concluding an attack.
 
-## 23. Sai lầm thường gặp
+## 23. Common Mistakes
 
-**Cho rằng HTTPS ngăn mọi replay.** TLS bảo vệ dữ liệu trên đường truyền nhưng token bị lấy từ endpoint, log hoặc thiết bị vẫn có thể bị sử dụng lại. Bảo vệ vòng đời credential và ngữ cảnh chấp nhận.
+**Assuming HTTPS stops all replay.** TLS protects data in transit, yet tokens captured from endpoints, logs, or devices can still be reused. Protect credential lifecycles and acceptance contexts.
 
-**Cho rằng token có thời hạn ngắn là đủ.** Token vẫn có thể bị phát lại trong cửa sổ hiệu lực. Kết hợp sender binding, thu hồi hoặc phát hiện reuse khi cần.
+**Assuming short-lived tokens suffice.** Tokens can still be replayed within their validity window. Combine sender binding, revocation, or reuse detection as needed.
 
-**Thêm jti nhưng không lưu trạng thái.** Claim chỉ cung cấp định danh. Nếu không có logic kiểm tra reuse, nó không tự ngăn replay.
+**Adding `jti` without storing state.** The claim only provides an identifier. Without reuse-checking logic, it does not prevent replay by itself.
 
-**Dùng timestamp mà không có nonce.** Request có thể được phát lại nhiều lần trong cửa sổ thời gian hợp lệ. Kết hợp timestamp với định danh duy nhất.
+**Using timestamps without nonces.** Requests can be replayed multiple times inside a valid time window. Combine timestamps with unique identifiers.
 
-**Kiểm tra nonce rồi ghi sau bằng hai thao tác riêng.** Request đồng thời có thể cùng vượt qua bước kiểm tra. Dùng thao tác nguyên tử hoặc unique constraint.
+**Checking a nonce and writing afterward in two separate operations.** Concurrent requests can both pass the check. Use atomic operations or unique constraints.
 
-**Đánh dấu mọi access token đã dùng sau request đầu tiên.** Access token bearer thường được thiết kế dùng nhiều lần. Chỉ áp dụng one-time semantics cho credential được thiết kế một lần.
+**Marking every access token consumed after its first request.** Bearer access tokens are normally multi-use. Apply single-use semantics only to credentials designed for single use.
 
-**Rotation refresh token không có reuse detection.** Token cũ có thể tiếp tục được chấp nhận. Lưu trạng thái token family và phát hiện token đã thay thế được dùng lại.
+**Rotating refresh tokens without reuse detection.** Old tokens may continue to be accepted. Store token-family state and detect reuse of superseded tokens.
 
-**Xử lý OTP chỉ theo thời hạn.** TOTP có thể hợp lệ nhiều lần trong cùng time step. Theo dõi time step đã chấp nhận và tiêu thụ nguyên tử.
+**Validating OTPs solely by time.** TOTP codes can remain valid multiple times within the same time step. Track accepted time steps and consume atomically.
 
-**Xem webhook duplicate luôn là tấn công.** Nhà cung cấp thường retry khi timeout. Xác minh chữ ký, event ID và trạng thái xử lý; thiết kế consumer idempotent.
+**Treating every duplicate webhook as an attack.** Providers routinely retry on timeouts. Verify signatures, event IDs, and processing state; build idempotent consumers.
 
-**Nhầm idempotency với authorization.** Idempotency key chỉ kiểm soát tác động lặp. Mỗi request vẫn cần xác thực, phân quyền và kiểm tra toàn vẹn.
+**Confusing idempotency with authorization.** Idempotency keys only control duplicate effects. Every request still needs authentication, authorization, and integrity checks.
 
-**Không tính clock skew và retry.** Cửa sổ quá hẹp gây lỗi hợp lệ; quá rộng tăng thời gian replay. Đồng bộ thời gian và đo dữ liệu vận hành trước khi chọn tham số.
+**Ignoring clock skew and retries.** Overly narrow windows break valid requests; overly wide windows expand replay windows. Synchronize clocks and measure operational data before tuning parameters.
 
-**Ghi token hoặc nonce nhạy cảm vào log.** Log có thể trở thành nguồn credential mới. Ghi fingerprint hoặc tham chiếu an toàn thay cho giá trị có thể sử dụng lại.
+**Logging sensitive tokens or nonces.** Logs can become a new source of credentials. Record fingerprints or safe references instead of reusable values.
 
-## 24. Quy trình rà soát replay surface
+## 24. Replay Surface Review Process
 
-Một vòng rà soát có thể thực hiện theo trình tự:
+A review cycle can follow this sequence:
 
-1. Liệt kê session cookie, access/refresh token, OTP, challenge, OAuth code, reset link, signed request, webhook và message queue.
-2. Xác định issuer, principal, client, audience, endpoint, resource và quyền được cấp.
-3. Vẽ luồng phát hành, truyền, lưu trữ, xác minh, tiêu thụ và thu hồi.
-4. Xác định cửa sổ replay, thời hạn credential và tác động nếu được chấp nhận lần nữa.
-5. Kiểm tra nonce, timestamp, jti, sequence number hoặc event ID có được xác minh và lưu trạng thái không.
-6. Xác minh thao tác kiểm tra và tiêu thụ được thực hiện nguyên tử trên nhiều instance.
-7. Rà soát refresh token rotation, sender constraint, one-time code và session revocation.
-8. Kiểm tra webhook, signed request, idempotency và retry của queue consumer.
-9. Kiểm tra TLS 1.3 early data đối với endpoint thay đổi trạng thái.
-10. Rà soát log, alert, replay cache, clock synchronization và hành vi khi store lỗi.
-11. Kiểm thử bằng credential và dữ liệu thử nghiệm trong scope được duyệt.
-12. Ghi phát hiện, bằng chứng, Owner, mức ưu tiên và thời hạn khắc phục; cập nhật attack surface inventory.
+1. List session cookies, access/refresh tokens, OTPs, challenges, OAuth codes, reset links, signed requests, webhooks, and message queues.
+2. Identify issuer, principal, client, audience, endpoint, resource, and granted permissions.
+3. Map issuance, transmission, storage, verification, consumption, and revocation flows.
+4. Determine replay windows, credential lifetimes, and impact if accepted again.
+5. Verify whether nonces, timestamps, `jti`, sequence numbers, or event IDs are validated and persisted.
+6. Verify check-and-consume operations execute atomically across multiple instances.
+7. Review refresh token rotation, sender constraints, single-use codes, and session revocation.
+8. Check webhooks, signed requests, idempotency, and queue consumer retries.
+9. Check TLS 1.3 early data settings for state-changing endpoints.
+10. Review logs, alerts, replay caches, clock synchronization, and store failure behavior.
+11. Test using test credentials and data within approved scope.
+12. Record findings, evidence, Owner, priority, and remediation deadline; update the attack surface inventory.
 
-Mỗi replay surface cần có chủ sở hữu, cơ chế chống replay, cửa sổ chấp nhận, trạng thái lưu, chính sách thu hồi, hành vi retry và bằng chứng kiểm thử. Khi các thông tin này được duy trì cùng inventory, nhóm bảo mật có thể xác định credential nào vẫn có thể được phát lại và nơi cần tăng cường kiểm soát.
+Each replay surface needs an owner, anti-replay mechanism, acceptance window, state storage, revocation policy, retry behavior, and test evidence. When these details are maintained alongside the inventory, security teams can identify which credentials remain replayable and where controls must be strengthened.
 
-## Kết luận
+## Conclusion
 
-Replay surface xuất hiện ở mọi nơi hệ thống chấp nhận lại session, token, challenge hoặc request có giá trị xác thực hay kích hoạt hành động. Bảo vệ hiệu quả cần xác định chính xác thông điệp nào có thể bị phát lại, ràng buộc nó với thời gian, nonce, người gửi và phạm vi quyền, đồng thời ghi nhận trạng thái đã sử dụng bằng thao tác nguyên tử. Refresh token rotation, OTP one-time use, OAuth state/nonce, signed request, webhook event ID và idempotency giải quyết những phần khác nhau của vấn đề. Khi các cơ chế được thiết kế theo đúng loại thông điệp, có log an toàn và được kiểm thử trong phạm vi cho phép, tổ chức có thể giảm nguy cơ chiếm phiên, lặp giao dịch và tái sử dụng credential.
+The replay surface emerges wherever a system re-accepts sessions, tokens, challenges, or requests carrying authentication value or triggering actions. Effective defense requires identifying exactly which messages can be replayed, binding them to time, nonces, senders, and permission scopes, and recording consumption state atomically. Refresh token rotation, single-use OTPs, OAuth `state`/`nonce`, signed requests, webhook event IDs, and idempotency address distinct parts of the problem. When mechanisms are tailored to message types, paired with safe logging, and tested within permitted scope, organizations reduce session takeover, duplicate transactions, and credential reuse risks.

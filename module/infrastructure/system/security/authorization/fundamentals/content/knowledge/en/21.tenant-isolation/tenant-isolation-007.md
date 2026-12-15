@@ -1,127 +1,127 @@
-# Platform admin: quản trị nền tảng mà vẫn bảo toàn tenant isolation
+# Platform admin: administering the platform while preserving tenant isolation
 
-Một hệ thống SaaS phục vụ các công ty `T1`, `T2` và `T3`. Nhân viên vận hành của nhà cung cấp có role `platform_admin` để giám sát sự cố, chỉnh quota hoặc tạm ngưng tenant. Nhưng liệu người đó có được tự mở hợp đồng, xem báo cáo lương hoặc sửa tài liệu riêng tư của cả ba khách hàng?
+A SaaS system serves companies `T1`, `T2`, and `T3`. The provider's operations staff holds the `platform_admin` role to monitor incidents, adjust quotas, or suspend tenants. Yet should that person automatically be able to open contracts, view payroll reports, or edit private documents across all three customers?
 
-**Không nên mặc định như vậy.** Quyền **quản trị nền tảng** và quyền **truy cập dữ liệu từng tenant** là hai phạm vi khác nhau. Nếu một role `platform_admin` được triển khai thành `bypass all tenant checks`, cách ly tenant có thể sụp đổ tại đúng tài khoản có đặc quyền lớn nhất.
+**No, not by default.** **Platform administration** permissions and **per-tenant data access** permissions are two separate scopes. If a `platform_admin` role is implemented as `bypass all tenant checks`, tenant isolation collapses right at the highest-privilege account.
 
-Bài **Platform admin** thuộc chương **Tenant isolation** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung vận dụng mô hình **subject – action – resource – context**, phân biệt xác thực với quyết định cấp quyền, kết hợp RBAC, ABAC và quyền cấp đối tượng/tenant, thực thi tại server, quản trị policy, audit và kiểm thử lỗ hổng truy cập.
+The **Platform admin** lesson belongs to the **Tenant isolation** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It applies the **subject – action – resource – context** model, distinguishing authentication from authorization decisions, combining RBAC, ABAC, and object/tenant-level permissions, server-side enforcement, policy governance, auditing, and access vulnerability testing.
 
-> **Thông điệp cốt lõi:** Platform admin quản lý những **chức năng nền tảng được cấp tường minh**, không đương nhiên có quyền đọc hoặc ghi mọi **tài nguyên của khách hàng**. Khi phải hỗ trợ một tenant, hãy dùng một nhánh cấp quyền có mục đích, tài nguyên, thời hạn, phê duyệt và kiểm toán rõ ràng.
+> **Core message:** A platform admin manages **explicitly granted platform functions**, and does not inherently possess permission to read or write all **customer resources**. When assisting a tenant, use a permission branch with explicit purpose, resource, expiration, approval, and audit.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **platform control plane**, **tenant control plane** và **tenant data plane**.
-2. Xây dựng permission cho các chức năng platform admin theo **least privilege**, không dùng role superuser làm mặc định.
-3. Giải thích cơ chế **support access** có phạm vi, **just-in-time grant**, tách người phê duyệt và **break-glass** có kiểm soát.
-4. Áp dụng chính sách **RBAC + ABAC + resource scope** khi platform actor truy cập một tenant cụ thể.
-5. Thiết kế SQL/TypeScript và API PEP, giới hạn RLS, cache, version, TOCTOU và audit.
-6. Kiểm thử truy cập xuyên tenant qua API, GraphQL, search, bulk, worker, export, log và tài nguyên dẫn xuất.
+1. Distinguish the **platform control plane**, **tenant control plane**, and **tenant data plane**.
+2. Design permissions for platform admin functions following **least privilege**, avoiding superuser roles by default.
+3. Explain **scoped support access**, **just-in-time grants**, separation of approvers, and controlled **break-glass** mechanisms.
+4. Apply **RBAC + ABAC + resource scope** policies when a platform actor accesses a specific tenant.
+5. Design SQL/TypeScript and API PEPs, RLS limitations, caching, versioning, TOCTOU defenses, and auditing.
+6. Test cross-tenant access across APIs, GraphQL, search, bulk operations, workers, exports, logs, and derived resources.
 
-## 2. Platform admin là ai?
+## 2. Who is a platform admin?
 
-**Platform admin** là chủ thể được giao một số công việc trên phạm vi nền tảng: quản lý trạng thái tenant, vận hành hạ tầng, phân phối policy bảo mật hoặc hỗ trợ khách hàng. Đây là **vai trò công việc**, không phải một cờ bật khả năng thực hiện mọi action.
+A **platform admin** is a subject assigned platform-wide responsibilities: managing tenant statuses, operating infrastructure, distributing security policies, or supporting customers. It is a **job role**, not a flag turning on the ability to run every action.
 
-### 2.1. Phân biệt control plane và data plane
+### 2.1. Distinguishing control plane and data plane
 
-| Phạm vi | Tài nguyên ví dụ | Action thường gặp |
+| Plane | Example resources | Common actions |
 | --- | --- | --- |
-| **Platform control plane** | Danh mục tenant, quota, trạng thái kích hoạt, policy version | Liệt kê metadata tenant, tạm ngưng tenant, phát hành policy |
-| **Tenant control plane** | Thành viên, vai trò, cấu hình riêng của `T1` | Tenant admin `T1` mời người và gán role trong `T1` |
-| **Tenant data plane** | Hợp đồng, tài liệu, đơn hàng, bảng lương của `T1` | Người có quyền ở `T1` đọc/sửa đối tượng cụ thể |
-| **Support/diagnostic plane** | Ticket, log đã giảm thiểu, bản ghi được hỗ trợ | Support operator xem dữ liệu được phê duyệt tạm thời |
+| **Platform control plane** | Tenant directory, quotas, activation state, policy versions | List tenant metadata, suspend tenant, publish policy |
+| **Tenant control plane** | Members, roles, per-tenant config of `T1` | `T1` tenant admin invites users and assigns roles in `T1` |
+| **Tenant data plane** | Contracts, documents, orders, payroll of `T1` | Authorized `T1` users read/edit specific objects |
+| **Support/diagnostic plane** | Tickets, minimized logs, supported records | Support operator views temporarily approved data |
 
-Đây là phân chia **phạm vi chính sách**, không bắt buộc là các cụm máy chủ vật lý tách biệt.
+This is a **policy scope** separation, not necessarily physically separate server clusters.
 
-Ví dụ role `platform_operator` có `platform:tenant-suspend`, cho phép thay đổi **trạng thái vận hành** của tenant `T2`. Điều đó không ngụ ý permission `document:read` hoặc `document:update` trên tài liệu của `T2`.
+For example, the `platform_operator` role holds `platform:tenant-suspend`, allowing it to change the **operational state** of tenant `T2`. That does not imply `document:read` or `document:update` permissions on `T2`'s documents.
 
-### 2.2. Platform admin khác tenant admin
+### 2.2. Platform admin differs from tenant admin
 
-| Chủ thể | Quyền có thể được cấp | Không được tự suy ra |
+| Subject | Permissions that may be granted | Must not be inferred |
 | --- | --- | --- |
-| Member thường trong `T1` | Action nghiệp vụ theo role tại `T1` | Quản lý tenant hoặc truy cập `T2` |
-| `tenant_admin` của `T1` | Quản lý thành viên và cấu hình được phép trong `T1` | Đọc mọi tài liệu private hoặc quản trị `T2` |
-| `platform_operator` | Quản lý quota, trạng thái và health nền tảng | Xem hồ sơ khách hàng hoặc nội dung hợp đồng |
-| `security_admin` | Quản trị/phát hành một số policy đã duyệt | Mặc nhiên giải mã dữ liệu từng tenant |
-| `support_operator` | Xử lý ticket, có thể được xét cấp grant tạm | Tự chọn bất kỳ tenant/document nào để đọc |
-| Service account | Thao tác máy–máy theo action/scope cụ thể | Superuser chỉ vì đang ở mạng nội bộ |
+| Ordinary member in `T1` | Business actions per role in `T1` | Administer tenant or access `T2` |
+| `T1`'s `tenant_admin` | Manage members and allowed configs in `T1` | Read all private documents or administer `T2` |
+| `platform_operator` | Manage platform quotas, state, and health | View customer records or contract contents |
+| `security_admin` | Administer/publish certain approved policies | Implicitly decrypt per-tenant data |
+| `support_operator` | Handle tickets; may be eligible for temporary grants | Arbitrarily pick any tenant/document to read |
+| Service account | Machine-to-machine actions per specific action/scope | Superuser merely for being on an internal network |
 
-Một platform admin có thể **đồng thời** là member của tenant, nhưng đây là **hai quan hệ cấp quyền độc lập**. Nếu An là `platform_operator` đồng thời là `viewer` của `T1`, yêu cầu đọc document `T1` phải qua policy tenant/object phù hợp; không lấy vai trò platform làm đường tắt.
+A platform admin can **also** be a member of a tenant, yet those are **two independent permission relationships**. If An is both a `platform_operator` and a `viewer` of `T1`, a request to read a `T1` document must go through the appropriate tenant/object policy; never use the platform role as a shortcut.
 
-### 2.3. Một role không thay thế được quyết định cấp quyền
+### 2.3. A single role does not replace an authorization decision
 
 ```text
 isPlatformOperator(subject)
-    -> Chủ thể có quyền NỀN cho một số action vận hành?
+    -> Does subject have BASE permission for certain operational actions?
 
 canReadTenantDocument(subject, document)
-    -> Chủ thể có permission đọc tài liệu CỤ THỂ này?
+    -> Does subject have permission to read THIS SPECIFIC document?
 
-Không mặc định:
-isPlatformOperator(subject) => canReadTenantDocument(subject, mọi document)
+Never assume:
+isPlatformOperator(subject) => canReadTenantDocument(subject, all documents)
 ```
 
-**Authentication** chứng minh caller là ai. **Authorization** mới kết luận caller được thực hiện action cụ thể trên tài nguyên cụ thể trong ngữ cảnh hiện hành.
+**Authentication** proves who the caller is. **Authorization** concludes whether the caller may perform a specific action on a specific resource in the current context.
 
-## 3. Những bất biến của tenant isolation
+## 3. Invariants of tenant isolation
 
-Tenant isolation nghĩa là quyền của `T1` không thể bị dùng để truy cập dữ liệu `T2`, **trừ khi** hệ thống có một luồng cross-tenant được thiết kế và phê duyệt rõ ràng. Điều này phải đúng với người dùng, admin, service account, job và mọi đường dữ liệu.
+Tenant isolation means permissions from `T1` cannot be used to access `T2` data, **unless** the system has an explicitly designed and approved cross-tenant flow. This must hold true for users, admins, service accounts, jobs, and all data paths.
 
 ```mermaid
 flowchart TD
-    U[Member T1] --> T[PEP tenant API]
+    U[T1 Member] --> T[Tenant API PEP]
     T --> PDP[PDP: subject action resource context]
-    PDP --> R1[(Dữ liệu T1)]
-    PDP -.->|Không có grant| R2[(Dữ liệu T2)]
+    PDP --> R1[(T1 Data)]
+    PDP -.->|No grant| R2[(T2 Data)]
     A[Platform operator] --> CP[Control plane]
-    CP --> M[(Metadata và trạng thái tenant)]
-    CP -.->|Không mặc định có quyền| R1
-    S[Support operator] --> G[Grant hỗ trợ được phê duyệt]
+    CP --> M[(Tenant metadata and status)]
+    CP -.->|No default permission| R1
+    S[Support operator] --> G[Approved support grant]
     G --> PDP
 ```
 
-### 3.1. Bốn điều kiện thiết kế
+### 3.1. Four design conditions
 
-1. **Tenant thực của tài nguyên phải được server xác minh:** ví dụ `document.tenantId` được đọc từ repository, không dùng header `X-Tenant-Id` tự khai làm bằng chứng quyền.
-2. **Grant có action và scope:** permission tại `T1` không áp sang `T2`; permission platform chỉ áp dụng với chức năng control plane đã định.
-3. **Không gộp action khác rủi ro:** `platform:tenant-list`, `platform:tenant-suspend`, `platform:policy-publish` và `tenant:document-read-support` cần tách.
-4. **Mọi entry point thực thi cùng ranh giới:** REST, GraphQL, RPC, export, cache, search, worker, truy vấn hỗ trợ và log.
+1. **The resource's real tenant must be server-verified:** e.g., `document.tenantId` is read from the repository, never using a self-declared `X-Tenant-Id` header as proof of permission.
+2. **Grants carry action and scope:** permissions in `T1` do not apply to `T2`; platform permissions apply only to defined control plane functions.
+3. **Do not bundle actions with different risk levels:** `platform:tenant-list`, `platform:tenant-suspend`, `platform:policy-publish`, and `tenant:document-read-support` must be separated.
+4. **All entry points enforce the same boundary:** REST, GraphQL, RPC, exports, caches, search, workers, support queries, and logs.
 
-### 3.2. Metadata cũng không mặc nhiên công khai
+### 3.2. Metadata is not automatically public either
 
-Control plane có thể chứa tên tổ chức, địa chỉ liên hệ, gói dịch vụ hoặc thông tin bảo mật. Permission `platform:tenant-list` nên chỉ trả **metadata đã được lọc theo field**, không tự mở quyền xem audit bí mật, thông tin thanh toán chi tiết hoặc payload dữ liệu của khách hàng.
+The control plane may hold organization names, contacts, service tiers, or security details. `platform:tenant-list` should return only **field-filtered metadata**, without automatically opening access to confidential audit logs, detailed billing, or customer data payloads.
 
-### 3.3. Tenant filter cần đi cùng object authorization
+### 3.3. Tenant filters must accompany object authorization
 
 ```sql
--- SAI cho endpoint cần cách ly tenant: chỉ lọc theo ID.
+-- WRONG for endpoints needing tenant isolation: filtering only by ID.
 SELECT * FROM documents WHERE id = :document_id;
 
--- TỐT HƠN: truy vấn theo tenant đã được server xác minh.
+-- BETTER: query by server-verified tenant.
 SELECT id, tenant_id, title, status
 FROM documents
 WHERE tenant_id = :verified_tenant_id
   AND id = :document_id;
 ```
 
-Truy vấn thứ hai là một **lớp phòng vệ**, chưa phải đủ: server vẫn phải chứng minh actor được đọc **chính document** đó. Nếu `verified_tenant_id` thực ra đến từ client tùy ý, phép lọc SQL không tạo ra authorization đúng.
+The second query is a **defense layer**, not sufficient on its own: the server must still prove the actor is permitted to read **that specific document**. If `:verified_tenant_id` actually came arbitrarily from the client, the SQL filter does not produce valid authorization.
 
-## 4. Thiết kế permission cho platform admin
+## 4. Designing permissions for platform admins
 
-Định nghĩa permission theo action cụ thể, không dùng wildcard `*:*` không kiểm soát:
+Define permissions per specific action; avoid uncontrolled `*:*` wildcards:
 
-| Permission | Cho phép làm gì? | Điều kiện hoặc giới hạn |
+| Permission | What does it allow? | Conditions or limits |
 | --- | --- | --- |
-| `platform:tenant-list` | Xem metadata tenant đã được phép | Field filtering, audit |
-| `platform:tenant-suspend` | Tạm ngưng tenant trong control plane | MFA mới, approval độc lập, thay đổi có điều kiện |
-| `platform:policy-publish` | Phát hành policy có thẩm quyền | Review, separation of duties, version |
-| `platform:health-read` | Xem health của dịch vụ | Không lộ payload/secret khách hàng |
-| `tenant:document-read-support` | Đọc document cụ thể theo ticket | Grant theo tenant/document, expiry, approval |
-| `tenant:document-update-support` | Ghi một số trường phục vụ hỗ trợ, nếu có | Action riêng, field authorization và phê duyệt mạnh hơn |
-| `platform:emergency-activate` | Bật luồng ứng cứu đã được quản trị | Định danh mạnh, thời hạn, cảnh báo và hậu kiểm |
+| `platform:tenant-list` | View permitted tenant metadata | Field filtering, auditing |
+| `platform:tenant-suspend` | Suspend a tenant in the control plane | Fresh MFA, independent approval, conditional update |
+| `platform:policy-publish` | Publish authoritative policies | Review, separation of duties, versioning |
+| `platform:health-read` | View service health | Never expose customer payloads/secrets |
+| `tenant:document-read-support` | Read a specific document per ticket | Grant per tenant/document, expiry, approval |
+| `tenant:document-update-support` | Write specific support fields, if any | Dedicated action, field authorization, stricter approval |
+| `platform:emergency-activate` | Activate governed emergency flow | Strong identity, time bounds, alerts, post-review |
 
-Một role map minh họa:
+An illustrative role map:
 
 ```text
 platform_operator:
@@ -135,78 +135,78 @@ security_admin:
 
 support_operator:
   platform:health-read
-  tenant:document-read-support   (quyền nền, chưa phải permit đọc)
+  tenant:document-read-support   (base capability, not yet a read permit)
 ```
 
-### 4.1. Phép OR có thể mở đường bypass
+### 4.1. OR logic can open a bypass
 
 ```ts
-// KHÔNG AN TOÀN: platform role bỏ qua mọi ranh giới tenant.
+// UNSAFE: platform role bypasses all tenant boundaries.
 if (actor.isPlatformAdmin || actor.tenantId === document.tenantId) {
   return "ALLOW";
 }
 
-// Đúng hơn: mỗi action được áp một nhánh policy tường minh:
+// Better: each action gets an explicit policy branch:
 // - Tenant API: tenant membership + object/field permission.
 // - Platform API: platform permission + target + context.
 // - Support API: support permission + approved scoped grant
 //                + resource/classification + context.
 ```
 
-Không cho một nhánh `ALLOW` vô điều kiện lấn át các rào cấm bắt buộc như sai tenant, dữ liệu `restricted` hoặc approval đã thu hồi.
+Never let an unconditional `ALLOW` branch override mandatory barriers like wrong tenant, `restricted` data, or revoked approvals.
 
-## 5. Khi nào cần truy cập dữ liệu tenant để hỗ trợ?
+## 5. When is accessing tenant data for support needed?
 
-Một số tình huống: xử lý lỗi trên một tài liệu cụ thể, điều tra sự cố có căn cứ, khôi phục dịch vụ theo quy trình, hoặc hỗ trợ khách hàng thực hiện thao tác khó. Các tình huống đó không biện minh cho quyền đọc toàn tenant **thường trực**.
+Certain cases: troubleshooting a bug on a specific document, investigating a justified incident, recovering service per procedure, or helping a customer perform a difficult operation. Those situations do not justify **standing** tenant-wide read access.
 
-### 5.1. Grant just-in-time có phạm vi cụ thể
+### 5.1. Scoped just-in-time grants
 
-Ví dụ Bình là `support_operator` của nhà cung cấp. Khách hàng `T1` mở ticket `SUP-2042` về tài liệu `DOC-42`.
+Suppose Binh is the provider's `support_operator`. Customer `T1` opens ticket `SUP-2042` regarding document `DOC-42`.
 
-1. **Xác định ticket và căn cứ:** mô tả mục đích, không lưu bí mật không cần thiết.
-2. **Giới hạn phạm vi:** `actorId=usr_binh`, `tenantId=T1`, `documentId=DOC-42`, action `tenant:document-read-support`.
-3. **Phê duyệt:** người phê duyệt có thẩm quyền, độc lập với người yêu cầu khi policy đòi hỏi; xử lý consent/hợp đồng nếu áp dụng.
-4. **Cấp grant ngắn hạn:** thời điểm bắt đầu/hết hạn, ticket, approver, version và trạng thái.
-5. **Đánh giá lại mỗi request:** account, role, grant, tenant/document, classification, MFA và policy hiện hành.
-6. **Audit và giám sát:** ai truy cập, vì sao, tài nguyên nào, kết quả nào.
-7. **Thu hồi:** khi ticket kết thúc, hết hạn hoặc policy đổi, không còn dùng cached permit cũ.
+1. **Identify ticket and justification:** describe purpose without storing unnecessary secrets.
+2. **Restrict scope:** `actorId=usr_binh`, `tenantId=T1`, `documentId=DOC-42`, action `tenant:document-read-support`.
+3. **Approval:** authorized approver, independent from requester when policy requires; handle consent/contract terms if applicable.
+4. **Issue short-lived grant:** start/expiration timestamps, ticket, approver, version, and state.
+5. **Re-evaluate every request:** account, role, grant, tenant/document, classification, MFA, and current policy.
+6. **Audit and monitor:** who accessed, why, which resource, and outcome.
+7. **Revoke:** when the ticket closes, expires, or policy changes, stale cached permits must no longer apply.
 
 ```mermaid
 flowchart TD
-    T[Ticket hỗ trợ hợp lệ] --> A[Phê duyệt scope]
+    T[Valid support ticket] --> A[Approve scope]
     A --> G[Grant actor + T1 + DOC-42 + read + expiry]
-    G --> R[Yêu cầu đọc]
-    R --> P[PEP và PDP kiểm tra role grant context]
-    P --> Q{Permit đúng scope?}
-    Q -->|Không / lỗi| X[Chặn và audit]
-    Q -->|Có| D[Trả trường dữ liệu đã được phép]
-    D --> L[Audit hành động]
-    G --> E[Grant hết hạn hoặc thu hồi]
+    G --> R[Read request]
+    R --> P[PEP and PDP check role grant context]
+    P --> Q{Permit within exact scope?}
+    Q -->|No / error| X[Block and audit]
+    Q -->|Yes| D[Return permitted fields]
+    D --> L[Audit action]
+    G --> E[Grant expires or is revoked]
     E --> X
 ```
 
-**Một support grant không biến nhân viên hỗ trợ thành member thông thường của tenant.** Đây là một đường cross-tenant có **ngữ nghĩa riêng**, được kiểm soát và kiểm toán riêng.
+**A support grant does not turn support staff into an ordinary tenant member.** It is a cross-tenant path with **its own semantics**, separately controlled and audited.
 
-### 5.2. Impersonation phải giữ danh tính người thực hiện
+### 5.2. Impersonation must preserve the real actor's identity
 
-Với tính năng hỗ trợ đăng nhập đại diện (*impersonation*), cần phân biệt:
+With delegated login support (*impersonation*), distinguish:
 
-- **Real actor:** nhân viên hỗ trợ thực sự gọi API.
-- **Represented subject:** user khách hàng được đại diện.
-- **Delegation scope:** action, tenant, resource, thời hạn, mục đích và quyền hạn.
-- **Audit:** lưu cả actor gốc và tài khoản được đại diện cùng lý do.
+- **Real actor:** the support staff member actually calling the API.
+- **Represented subject:** the customer user being impersonated.
+- **Delegation scope:** action, tenant, resource, duration, purpose, and boundaries.
+- **Audit:** record both the original actor and the represented account along with the reason.
 
-Không chỉ thay `req.userId` bằng user ID khách hàng rồi cho mọi hệ thống tin nhân viên là user đó. Điều ấy dễ làm mất dấu vết và bỏ qua policy về MFA, quyền đối tượng hoặc SoD.
+Do not simply replace `req.userId` with the customer's user ID and make every system believe the staff member is that user. Doing so erases audit trails and bypasses MFA, object-level, or SoD policies.
 
-### 5.3. Break-glass phải có chính sách riêng
+### 5.3. Break-glass needs its own policy
 
-Trong tình huống khẩn cấp, một cơ chế **break-glass** có thể được cho phép khi luồng phê duyệt thông thường không đáp ứng. Vẫn cần danh tính mạnh, phạm vi tối thiểu, thời hạn, mục đích, cảnh báo độc lập, audit và review hậu kiểm. Không tạo nhánh `catch { return true; }` hay header `X-Superuser` làm lối tắt.
+In emergencies, a **break-glass** mechanism may be permitted when normal approval workflows cannot keep up. It still requires strong identity, minimal scope, expiration, stated purpose, independent alerts, auditing, and post-incident review. Never create a `catch { return true; }` branch or `X-Superuser` header as a shortcut.
 
-Credential ứng cứu đặc quyền cao phải được quản lý tách biệt, không đưa vào request path thường ngày; số người có quyền kích hoạt và quyền thao tác sau kích hoạt cần được giới hạn.
+High-privilege emergency credentials must be managed separately and kept out of daily request paths; the number of people able to activate and operate post-activation must be limited.
 
-## 6. Mô hình SQL: tách platform role và support grant
+## 6. SQL model: separating platform roles and support grants
 
-Thay vì thêm role `platform_admin` vào bảng membership của **mọi tenant**, ta có thể dùng hai loại dữ liệu:
+Instead of adding a `platform_admin` role into **every tenant's** membership table, we can use two distinct data structures:
 
 ```sql
 CREATE TABLE platform_role_assignments (
@@ -234,9 +234,9 @@ CREATE TABLE tenant_support_grants (
 );
 ```
 
-Đây là **schema minh họa**. Production cần khóa ngoại có scope tới actor/tenant/document, giới hạn operation, người phê duyệt thực sự có thẩm quyền, kiểm tra thời gian và transaction/audit. Ràng buộc `actor_id <> approved_by` thể hiện một phần SoD, không chứng minh approver hợp lệ.
+This is an **illustrative schema**. Production needs scoped foreign keys to actor/tenant/document, operation constraints, genuinely authorized approvers, time checks, and transactions/auditing. The `actor_id <> approved_by` constraint expresses partial SoD; it does not prove the approver is authorized.
 
-### 6.1. Ví dụ grant có giới hạn
+### 6.1. Example of a bounded grant
 
 ```json
 {
@@ -254,14 +254,14 @@ CREATE TABLE tenant_support_grants (
 }
 ```
 
-Không dùng `{"isPlatformAdmin":true,"canAccessAllTenants":true}` để thay thế. Grant trên **DOC-42 của T1** không cấp quyền trên DOC-99 cùng tenant, không cấp quyền đọc T2 và không tự cấp quyền sửa hoặc export.
+Never replace this with `{"isPlatformAdmin":true,"canAccessAllTenants":true}`. A grant on **T1's DOC-42** grants no rights on DOC-99 in the same tenant, grants no read access to T2, and grants no edit or export rights.
 
-### 6.2. Row-Level Security là lớp phòng vệ bổ sung
+### 6.2. Row-Level Security as an extra defense layer
 
-Một hệ thống dùng PostgreSQL có thể áp **Row-Level Security (RLS)** để lọc tenant:
+A PostgreSQL system can apply **Row-Level Security (RLS)** for tenant filtering:
 
 ```sql
--- Ví dụ tenant_id là text/varchar và app_tenant_api là DB role riêng.
+-- Example where tenant_id is text/varchar and app_tenant_api is a dedicated DB role.
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE documents FORCE ROW LEVEL SECURITY;
 
@@ -271,22 +271,22 @@ CREATE POLICY documents_tenant_policy ON documents
   WITH CHECK (tenant_id = current_setting('app.tenant_id', true));
 ```
 
-Ứng dụng phải đặt `app.tenant_id` từ **tenant đã được server xác minh** trong transaction/connection được kiểm soát, không nối trực tiếp từ URL. Nếu setting thiếu, so sánh với `NULL` không tạo permit. RLS vẫn **không tự** kiểm tra user có permission đọc document hay không.
+The application must set `app.tenant_id` from a **server-verified tenant** inside a controlled transaction/connection, never directly from the URL. If the setting is missing, comparing with `NULL` produces no permit. RLS still **does not automatically check** whether the user has permission to read the document.
 
-Đặc biệt, DB superuser hoặc role có `BYPASSRLS` có thể bỏ qua RLS; `FORCE ROW LEVEL SECURITY` ảnh hưởng table owner nhưng **không làm superuser/BYPASSRLS bị ràng buộc**. Không dùng tài khoản bypass RLS cho request API thường hoặc luồng support. Credential migration/bảo trì cần tách biệt.
+Notably, DB superusers or roles with `BYPASSRLS` can bypass RLS; `FORCE ROW LEVEL SECURITY` affects table owners, yet **does not bind superuser/`BYPASSRLS`**. Never use RLS-bypassing accounts for normal API requests or support flows. Separate migration/maintenance credentials.
 
-Một session setting của database cũng không tự là chứng cứ mật mã. Nếu có SQL injection hoặc người gọi được chạy SQL tùy ý, họ có thể thay đổi setting. RLS chỉ là **một lớp phòng vệ**, không thay thế authentication, authorization và chống injection.
+A database session setting is also not cryptographic proof. If SQL injection exists or callers can run arbitrary SQL, they can alter the setting. RLS is only **one defense layer**, not a substitute for authentication, authorization, and injection prevention.
 
-## 7. TypeScript: quyết định quyền platform và quyền support tách biệt
+## 7. TypeScript: separating platform and support authorization decisions
 
-Ví dụ sau minh họa bốn action:
+The following example illustrates four actions:
 
-- `platform:tenant-list`: chỉ cho xem metadata nền tảng.
-- `platform:tenant-suspend`: tạm ngưng tenant với MFA và approval độc lập.
-- `platform:policy-publish`: phát hành policy với approval và MFA.
-- `tenant:document-read-support`: chỉ được đọc **đúng document có support grant**, không được sửa hoặc export.
+- `platform:tenant-list`: permits viewing only platform metadata.
+- `platform:tenant-suspend`: suspends a tenant with MFA and independent approval.
+- `platform:policy-publish`: publishes policy with approval and MFA.
+- `tenant:document-read-support`: permits reading **only the exact document covered by a support grant**, with no edits or exports.
 
-### 7.1. Kiểu dữ liệu và permission nền
+### 7.1. Data types and base permissions
 
 ```ts
 type Action =
@@ -341,15 +341,15 @@ type SupportGrant = Readonly<{
 type ChangeApproval = Readonly<{
   actorId: string;
   action: "platform:tenant-suspend" | "platform:policy-publish";
-  scopeId: string; // tenantId hoặc "platform".
+  scopeId: string; // tenantId or "platform".
   approvedBy: string;
   state: "APPROVED" | "REVOKED";
   expiresAtMs: number;
 }>;
 
 type Context = Readonly<{
-  nowMs: number; // Đồng hồ server.
-  supportTicketValid: boolean; // Đã xác minh từ hệ thống ticket.
+  nowMs: number; // Server clock.
+  supportTicketValid: boolean; // Verified from ticketing system.
 }>;
 
 type Decision =
@@ -362,9 +362,9 @@ function freshMfa(atMs: number | null, nowMs: number, maxAgeMs: number): boolean
 }
 ```
 
-`Actor` phải đến từ IAM/session đã xác minh, `Resource` từ repository, `SupportGrant` và `ChangeApproval` từ kho quản lý có thẩm quyền. **TypeScript type không tự kiểm chứng dữ liệu ở runtime.** Nếu parser, database hoặc cache trả giá trị sai, cần chặn trước khi gọi policy.
+`Actor` must come from verified IAM/session, `Resource` from the repository, and `SupportGrant` and `ChangeApproval` from authoritative stores. **TypeScript types do not validate runtime data.** If parsers, databases, or caches return wrong values, block before invoking policy.
 
-### 7.2. Hàm quyết định: role nền + grant có scope + context
+### 7.2. Decision function: base role + scoped grant + context
 
 ```ts
 function authorizePlatformRequest(
@@ -386,14 +386,14 @@ function authorizePlatformRequest(
   );
   if (!hasRolePermission) return deny("PLATFORM_ACTION_NOT_GRANTED");
 
-  // Chỉ cho phép liệt kê metadata, không suy ra quyền đọc tenant data.
+  // Allows listing metadata only; never implies permission to read tenant data.
   if (action === "platform:tenant-list") {
     if (resource.kind !== "platform") return deny("RESOURCE_TYPE_MISMATCH");
     return { effect: "PERMIT", basis: "platform-role" };
   }
 
-  // Support: phải có grant riêng, đúng actor, tenant, document, action,
-  // ticket có hiệu lực, approval độc lập và thời gian hiện hành.
+  // Support: requires dedicated grant matching actor, tenant, document, action,
+  // valid ticket, independent approval, and current time window.
   if (action === "tenant:document-read-support") {
     if (resource.kind !== "document") return deny("RESOURCE_TYPE_MISMATCH");
     if (resource.status === "archived") return deny("DOCUMENT_ARCHIVED");
@@ -417,7 +417,7 @@ function authorizePlatformRequest(
     return { effect: "PERMIT", basis: "support-grant" };
   }
 
-  // Platform control plane: permission nền vẫn chưa đủ cho thao tác ghi.
+  // Platform control plane: base permission alone is not enough for writes.
   if (action === "platform:tenant-suspend" ||
       action === "platform:policy-publish") {
     const scopeId = action === "platform:tenant-suspend"
@@ -446,11 +446,11 @@ function authorizePlatformRequest(
 }
 ```
 
-**Cách đọc:** `platform_operator` không có `tenant:document-read-support`. `support_operator` có permission nền để **xin xét** đọc dữ liệu nhưng chỉ permit khi grant khớp đầy đủ và còn hiệu lực. `security_admin` có permission publish policy nhưng vẫn cần phê duyệt độc lập và MFA mới.
+**How to read this:** `platform_operator` lacks `tenant:document-read-support`. `support_operator` holds the base permission to **be considered** for reading data, yet receives Permit only when a matching, valid grant exists. `security_admin` has permission to publish policies yet still needs independent approval and fresh MFA.
 
-**Giới hạn của ví dụ:** `supportTicketValid` phải được **server xác minh từ ticket gắn với grant**, không lấy từ header/body. Approval cần được kiểm tra approver có thẩm quyền, ticket, phiên bản, mục tiêu và trạng thái thu hồi; không chỉ là một boolean. Code minh họa chưa xử lý toàn bộ deny rule, classification đặc biệt, legal hold, xuất dữ liệu, hoặc kiểm soát nhất quán khi grant đổi trong lúc commit.
+**Example limitations:** `supportTicketValid` must be **server-verified from the ticket linked to the grant**, never taken from headers/body. Approvals must verify that the approver is authorized, plus ticket, version, target, and revocation state; not just a boolean. Illustrative code does not handle all deny rules, special classifications, legal holds, exports, or consistency checks if the grant changes mid-commit.
 
-### 7.3. Ví dụ: support grant chỉ cho một document
+### 7.3. Example: support grant covers only a single document
 
 ```ts
 const now = Date.parse("2026-11-28T03:05:00Z");
@@ -473,17 +473,17 @@ const grant: SupportGrant = {
 
 authorizePlatformRequest(binh, "tenant:document-read-support",
   doc, { nowMs: now, supportTicketValid: true }, grant);
-// PERMIT: role + đúng tenant/document + ticket + grant + MFA.
+// PERMIT: role + matching tenant/document + ticket + grant + MFA.
 
 authorizePlatformRequest(binh, "tenant:document-read-support",
   { ...doc, tenantId: "T2" },
   { nowMs: now, supportTicketValid: true }, grant);
-// DENY: NO_VALID_SCOPED_SUPPORT_GRANT vì sai tenant.
+// DENY: NO_VALID_SCOPED_SUPPORT_GRANT due to wrong tenant.
 
 authorizePlatformRequest(binh, "tenant:document-read-support",
   { ...doc, documentId: "DOC-99" },
   { nowMs: now, supportTicketValid: true }, grant);
-// DENY: NO_VALID_SCOPED_SUPPORT_GRANT vì sai document.
+// DENY: NO_VALID_SCOPED_SUPPORT_GRANT due to wrong document.
 
 authorizePlatformRequest(binh, "platform:tenant-suspend",
   { kind: "tenant", tenantId: "T1", state: "active" },
@@ -496,14 +496,14 @@ authorizePlatformRequest(binh, "tenant:document-read-support",
 // DENY: NO_VALID_SCOPED_SUPPORT_GRANT.
 ```
 
-Nếu một người vốn đã là member hợp lệ của `T1`, đường tenant API bình thường phải áp RBAC/ABAC/ACL theo tenant. Không nên âm thầm thêm support operator vào tenant hoặc gắn `isPlatformAdmin=true` vào principal tenant như một cách bỏ qua cơ chế này.
+If someone is already a legitimate member of `T1`, normal tenant API paths must enforce tenant RBAC/ABAC/ACLs. Never silently add support operators into tenants or attach `isPlatformAdmin=true` to tenant principals as a way to bypass these controls.
 
-## 8. PEP tại server: mỗi endpoint dùng action chính xác
+## 8. Server-side PEP: each endpoint uses an exact action
 
-### 8.1. Endpoint quản trị control plane
+### 8.1. Control plane admin endpoint
 
 ```ts
-// Pseudocode: requireAuth, identity, tenants, approvals, audit do app cung cấp.
+// Pseudocode: requireAuth, identity, tenants, approvals, audit provided by app.
 app.post("/platform/tenants/:tenantId/suspend", requireAuth,
   async (req, res) => {
     try {
@@ -523,7 +523,7 @@ app.post("/platform/tenants/:tenantId/suspend", requireAuth,
       await audit.recordAdminDecision(actor?.id, target.tenantId, decision);
       if (decision.effect !== "PERMIT") return res.sendStatus(403);
 
-      // Ghi có điều kiện: tenant/version/approval fence/idempotency.
+      // Conditional write: tenant/version/approval fence/idempotency.
       const applied = await tenants.suspendConditionally(target, approval);
       if (!applied) return res.sendStatus(409);
       return res.sendStatus(204);
@@ -534,12 +534,12 @@ app.post("/platform/tenants/:tenantId/suspend", requireAuth,
   });
 ```
 
-`suspendConditionally` phải thực thi điều kiện nhất quán tại commit; approval hoặc quyền actor có thể bị thu hồi sau precheck. Đoạn này là **pseudocode tích hợp**, không phải service chạy độc lập.
+`suspendConditionally` must enforce consistency conditions at commit time; approval or actor permissions may be revoked after precheck. This is **integration pseudocode**, not a standalone runnable service.
 
-### 8.2. Endpoint support chỉ đọc dữ liệu được phê duyệt
+### 8.2. Support endpoint reading only approved data
 
 ```ts
-// Pseudocode: tách support path khỏi tenant API thường.
+// Pseudocode: separate support path from ordinary tenant APIs.
 app.get("/platform/support/tenants/:tenantId/documents/:documentId",
   requireAuth, async (req, res) => {
     try {
@@ -565,7 +565,7 @@ app.get("/platform/support/tenants/:tenantId/documents/:documentId",
       await audit.recordSupportRead(actor?.id, doc.id, decision);
       if (decision.effect !== "PERMIT") return res.sendStatus(403);
 
-      // Chỉ trả những field đã được phép; không lộ toàn bộ entity.
+      // Return only permitted fields; never expose full entity.
       return res.json(serializeApprovedSupportFields(doc));
     } catch (err) {
       reportPolicyFailure(err);
@@ -574,55 +574,55 @@ app.get("/platform/support/tenants/:tenantId/documents/:documentId",
   });
 ```
 
-Route này **không cấp** `document:update`, `document:export` hay quyền đọc `DOC-99`. Thậm chí khi được đọc `DOC-42`, field-level policy có thể yêu cầu ẩn email riêng, secret, dữ liệu restricted hoặc định danh không cần thiết.
+This route **does not grant** `document:update`, `document:export`, or permission to read `DOC-99`. Even when allowed to read `DOC-42`, field-level policy may require redacting personal emails, secrets, restricted data, or unnecessary identifiers.
 
-**Lưu ý về audit:** Với operation đọc nhạy cảm, nếu audit là nghĩa vụ bắt buộc, phải ghi bền vững **trước khi tiết lộ dữ liệu**. Với thao tác ghi, một mã `503` được trả **sau khi DB đã commit** không có nghĩa là hành động chưa xảy ra; cần transaction/outbox, trạng thái giao dịch và idempotency phù hợp.
+**Audit note:** For sensitive read operations, if auditing is a mandatory obligation, persist it durably **before disclosing data**. For writes, a `503` returned **after the DB already committed** does not mean the action did not happen; proper transactions/outboxes, transaction statuses, and idempotency are needed.
 
-### 8.3. Mọi đường thực thi phải kiểm tra tenant
+### 8.3. Every execution path must verify tenant
 
-| Đường thực thi | Nguy cơ | Yêu cầu |
+| Execution path | Risk | Requirement |
 | --- | --- | --- |
-| REST/GraphQL/gRPC | Một resolver quên middleware | Mapping action đúng, PEP nhất quán |
-| UI quản trị | Ẩn nút nhưng API vẫn mở | Kiểm tra server; UI chỉ hỗ trợ UX |
-| Search/list | Lộ snippet/count từ tenant khác | Query filter theo scope và từng item |
-| Bulk/export | Một permit dùng chung cả danh sách | Kiểm tra từng resource, action export riêng |
-| Background job | Chạy khi grant đã hết hạn | Re-evaluate hoặc ủy quyền scope/expiry/revoke |
-| Cache/CDN | Response T1 dùng nhầm cho T2 | Phân tách key, tenant, version, auth context |
-| Object storage/signed URL | Link còn hạn sau thu hồi | Policy tài nguyên dẫn xuất, TTL/revoke |
-| Backup, log, analytics | Tập dữ liệu tổng hợp nhiều tenant | Phân quyền vận hành riêng, masking, audit |
+| REST/GraphQL/gRPC | One resolver forgets middleware | Exact action mapping, consistent PEP |
+| Admin UI | Hiding buttons while API stays open | Server checks; UI only aids UX |
+| Search/list | Leaking snippets/counts from other tenants | Scope-filtered queries and per-item checks |
+| Bulk/export | One permit shared across whole list | Per-resource checks, separate export action |
+| Background jobs | Running after grant expired | Re-evaluate or use scoped/expiring/revocable delegation |
+| Cache/CDN | T1 response wrongly served to T2 | Partition keys, tenant, version, auth context |
+| Object storage/signed URLs | Links still valid post-revocation | Derived resource policy, TTL/revocation |
+| Backups, logs, analytics | Multi-tenant aggregated datasets | Separate ops permissions, masking, auditing |
 
-## 9. Confused deputy và những đường vượt tenant kín đáo
+## 9. Confused deputy and subtle cross-tenant paths
 
-**Confused deputy** xảy ra khi một service có quyền kỹ thuật rộng bị kẻ gọi lợi dụng thực hiện thao tác mà chính người gọi không được phép. Ví dụ API hỗ trợ chấp nhận `tenantId=T2` từ client rồi dùng credential database toàn cục tải tài liệu, nhưng chỉ kiểm tra `actor.isSupport=true`.
+**Confused deputy** occurs when a service with broad technical privileges is exploited by a caller to perform operations the caller themselves is forbidden from doing. For example, a support API accepts `tenantId=T2` from the client and uses global database credentials to fetch documents while checking only `actor.isSupport=true`.
 
-Các cách khắc phục:
+Mitigations:
 
-1. Không dùng một cờ `isPlatformAdmin` hoặc `isSupport` làm permit cuối.
-2. Giữ **actor thực**, action, tenant/resource và purpose/grant scope xuyên suốt chuỗi service.
-3. Xác thực identity máy–máy và authorization của **người yêu cầu gốc** khi service xử lý thay mặt user.
-4. Không tin header `X-Actor`, `X-Tenant` hay `X-Approved` từ client công khai.
-5. Tách credential bảo trì/migration có thể bypass RLS khỏi kết nối API thường.
+1. Never use an `isPlatformAdmin` or `isSupport` flag as a final permit.
+2. Preserve **real actor**, action, tenant/resource, and purpose/grant scope across the entire service chain.
+3. Authenticate machine-to-machine identity and authorize the **original requester** when services act on behalf of users.
+4. Never trust `X-Actor`, `X-Tenant`, or `X-Approved` headers from public clients.
+5. Separate maintenance/migration credentials that can bypass RLS from normal API connections.
 
-### 9.1. Dữ liệu dẫn xuất cũng nằm trong tenant isolation
+### 9.1. Derived data also falls under tenant isolation
 
-Ngay cả khi bảng SQL đã có tenant filter, các đường sau vẫn có thể làm rò rỉ:
+Even when SQL tables enforce tenant filters, these paths can still leak:
 
-- Search index chứa tài liệu nhiều tenant nhưng truy vấn thiếu tenant filter.
-- Cache chỉ dùng `documentId` thay vì tenant và permission.
-- Pre-signed URL tải file đã cấp trước khi support grant bị thu hồi.
-- Log/tracing lưu payload gốc rồi hiển thị trên dashboard platform không mask.
-- Export/report nhiều tenant được tải qua endpoint metadata chung.
-- Event/queue có biến `authorized=true` do client hoặc request cũ gửi.
+- Search indices holding multiple tenants' documents where queries omit tenant filters.
+- Caches keyed solely by `documentId` instead of tenant and permissions.
+- Pre-signed download URLs issued before a support grant was revoked.
+- Logs/traces storing raw payloads and displaying them unmasked on platform dashboards.
+- Multi-tenant exports/reports downloaded via generic metadata endpoints.
+- Events/queues carrying an `authorized=true` flag sent by a client or stale request.
 
-**Ranh giới tenant phải xuyên suốt chuỗi xử lý dữ liệu**, không chỉ bảng chính của database.
+**Tenant boundaries must span the entire data processing pipeline**, not just primary database tables.
 
-### 9.2. Role database khác permission ứng dụng
+### 9.2. Database roles differ from application permissions
 
-Một service account có quyền truy vấn mọi bảng không có nghĩa người dùng gọi service được xem mọi bản ghi. Ngược lại, một platform admin có permission vận hành không có nghĩa được nhận credential root. Hạn chế quyền DB, kiểm soát query, chống injection và bảo vệ dữ liệu dẫn xuất cùng các kiểm tra authorization tại service.
+A service account with privileges to query all tables does not mean users calling that service can view all records. Conversely, a platform admin with operational permissions does not get root credentials. Constrain DB privileges, guard queries, prevent injection, and protect derived data alongside service-level authorization checks.
 
-## 10. Audit, revocation và consistency
+## 10. Auditing, revocation, and consistency
 
-### 10.1. Audit phân biệt actor, target tenant và grant
+### 10.1. Audit distinguishing actor, target tenant, and grant
 
 ```json
 {
@@ -640,11 +640,11 @@ Một service account có quyền truy vấn mọi bảng không có nghĩa ngư
 }
 ```
 
-Audit cần ghi **ai** thực hiện, nguồn quyền, tenant/tài nguyên, policy/grant version, quyết định và kết quả thật. Không ghi token, mật khẩu, ticket secret, nội dung tài liệu hoặc dữ liệu cá nhân không cần thiết. Giới hạn quyền xem/sửa/xóa log.
+Audit must record **who** acted, permission provenance, tenant/resource, policy/grant version, decision, and actual outcome. Never log tokens, passwords, ticket secrets, document content, or unnecessary personal data. Restrict log read/edit/delete permissions.
 
-### 10.2. Cache và cửa sổ quyền lỗi thời
+### 10.2. Caches and stale-permission windows
 
-Kết quả cấp quyền có thể phụ thuộc:
+Authorization results can depend on:
 
 ```text
 actorId + action + tenantId + resourceId
@@ -652,77 +652,77 @@ actorId + action + tenantId + resourceId
 + MFA/assurance + resourceVersion + expiresAt
 ```
 
-Cache `PERMIT` phải có TTL/invalidation không vượt thời hạn hiệu lực ngắn nhất liên quan; khi grant bị thu hồi **trước hạn**, cần invalidation, version fence hoặc kiểm tra nguồn quyền hiện hành. Role trong JWT cũ không được tự động thắng cập nhật quyền mới đã có hiệu lực.
+Cached `PERMIT` entries must have TTLs/invalidations no longer than the shortest relevant validity window; when a grant is revoked **early**, invalidation, version fences, or live checks against the authoritative store are required. Roles in stale JWTs must never override newly effective permission updates.
 
-### 10.3. TOCTOU và operation bất đồng bộ
+### 10.3. TOCTOU and asynchronous operations
 
-Ở `t1`, Bình được support grant cho `DOC-42`. Ở `t2`, grant bị thu hồi hoặc document chuyển thành `restricted`. Ở `t3`, worker định xuất file. Nếu policy yêu cầu thu hồi có hiệu lực trước `t3`, phải chặn operation bằng tái đánh giá, transaction, điều kiện đồng thời hoặc epoch fence thích hợp.
+At `t1`, Binh receives a support grant for `DOC-42`. At `t2`, the grant is revoked or the document becomes `restricted`. At `t3`, a worker attempts to export a file. If policy requires revocation to take effect before `t3`, block the operation using re-evaluation, transactions, concurrency checks, or appropriate epoch fences.
 
-`document:read` lúc `t1` không tự cấp `document:export` lúc `t3`. Đây là hai action khác nhau. Hệ thống phải nói rõ mức consistency và độ trễ thu hồi được cam kết.
+`document:read` at `t1` does not grant `document:export` at `t3`. Those are two different actions. Systems must clearly state consistency guarantees and revocation latency bounds.
 
-### 10.4. Giám sát hành vi platform admin bất thường
+### 10.4. Monitoring anomalous platform admin behavior
 
-Theo dõi số lần thử truy cập sai tenant/document, support grant quá rộng, MFA hoặc approval không hợp lệ, tăng bất thường lượng document đọc, break-glass, impersonation, permit từ cache stale và PDP/PIP lỗi. Phát cảnh báo theo ngưỡng phù hợp, không tự mở rộng quyền vì dịch vụ giám sát gặp lỗi.
+Monitor wrong-tenant/document attempts, overly broad support grants, invalid MFA or approvals, unusual spikes in document reads, break-glass activations, impersonations, permits served from stale caches, and PDP/PIP failures. Raise alerts at appropriate thresholds, without ever widening permissions because a monitoring service failed.
 
-## 11. Ma trận kiểm thử Platform admin và tenant isolation
+## 11. Platform admin and tenant isolation test matrix
 
-Không chỉ assert API trả `403`. Với request bị từ chối, xác minh **không có document bị trả ra, sửa, export hoặc lưu vào nơi trái scope**.
+Do not assert only that the API returns `403`. For denied requests, verify **no document was returned, modified, exported, or saved out of scope**.
 
-| Ca kiểm thử | Điều kiện | Kết quả |
+| Test case | Conditions | Result |
 | --- | --- | --- |
-| Platform operator xem metadata | Có `platform:tenant-list` | **PERMIT** với field được phép |
-| Platform operator đọc document | Không có support permission/grant | **DENY** |
-| Suspend tenant hợp lệ | Permission, approval độc lập và MFA mới | **PERMIT** |
-| Suspend không có approval | Có role nhưng thiếu approval | **DENY** |
-| Suspend MFA quá hạn | Approval còn nhưng MFA cũ | **DENY** |
-| Support operator suspend tenant | Chỉ có support role | **DENY** |
-| Security admin publish policy | Permission, approval, version, MFA hợp lệ | **PERMIT** theo policy |
-| Security admin đọc tài liệu | Chỉ có permission publish | **DENY** |
-| Support đọc đúng grant | T1, DOC-42, read, grant active | **PERMIT** với field được lọc |
-| Support đọc tenant khác | Grant T1, request T2 | **DENY** |
-| Support đọc document khác | Grant DOC-42, request DOC-99 | **DENY** |
-| Support dùng grant read để update/export | Không có action phù hợp | **DENY** |
-| Support bị gỡ platform role | Grant còn nhưng role đã thu hồi | **DENY** |
-| Tự phê duyệt grant | `approvedBy = actorId` | **DENY** |
-| Grant hết hạn | `now >= expiresAt` | **DENY** |
-| Grant chưa hiệu lực | `now < validFrom` | **DENY** |
-| Grant bị revoked | State `REVOKED` | **DENY** |
-| Ticket không còn hiệu lực | Grant active, ticket đã đóng | **DENY** |
-| Tài liệu restricted | Grant thông thường chỉ cho standard | **DENY** |
-| MFA support quá hạn | Role và grant hợp lệ nhưng MFA cũ | **DENY** |
-| Actor inactive | Role/grant còn lưu | **DENY** |
-| Token có role stale | Role bị thu hồi nhưng token còn hạn | Không dùng quyền lỗi thời |
-| Sai loại resource | Suspend action trên document | **DENY** |
-| Giả platform role | Body gửi `isPlatformAdmin=true` | Không tác động principal |
-| Giả tenant | Client khai T1 với document thực thuộc T2 | **DENY** |
-| Query thiếu tenant filter | Tìm document chỉ theo ID toàn cục | Integration test phát hiện/chặn |
-| REST/GraphQL mismatch | GraphQL resolver bỏ qua PEP | Integration test phát hiện bypass |
-| Bulk nhiều tenant | Danh sách chứa T1 và T2 | Không có item ngoài scope bị lộ/sửa |
-| Cache key thiếu tenant | Response T1 bị dùng cho T2 | Chặn rò rỉ; test key và invalidation |
-| DB role BYPASSRLS | API thường dùng credential bypass | Test/cấu hình phát hiện, không chấp nhận |
-| Signed URL còn hiệu lực | Grant thu hồi nhưng link tải còn | Áp artifact policy và revoke/TTL |
-| Worker chạy trễ | Grant hết hạn trước lúc worker thực thi | Không dùng permit cũ |
-| Approval bị thu hồi trước commit | Suspend đang xử lý | Transaction/fence chặn ghi trái quyền |
-| PDP/PIP timeout | Không xác minh được role/grant | **Fail closed**, không thực thi |
-| Audit bắt buộc lỗi | Không ghi được bằng chứng | Không commit trái contract; durable audit |
-| Break-glass trái policy | Thiếu quyền/hết hạn/không có căn cứ | **DENY**, cảnh báo và audit |
-| Impersonation trái quyền | Support giả danh user không có delegation | **DENY**, lưu actor thực |
+| Platform operator views metadata | Has `platform:tenant-list` | **PERMIT** with allowed fields |
+| Platform operator reads document | Lacks support permission/grant | **DENY** |
+| Legitimate tenant suspend | Permission, independent approval, fresh MFA | **PERMIT** |
+| Suspend without approval | Has role yet lacks approval | **DENY** |
+| Suspend with expired MFA | Approval valid yet MFA stale | **DENY** |
+| Support operator suspends tenant | Holds only support role | **DENY** |
+| Security admin publishes policy | Valid permission, approval, version, MFA | **PERMIT** per policy |
+| Security admin reads document | Holds only publish permission | **DENY** |
+| Support reads exact granted document | T1, DOC-42, read, active grant | **PERMIT** with filtered fields |
+| Support reads different tenant | Grant T1, requests T2 | **DENY** |
+| Support reads different document | Grant DOC-42, requests DOC-99 | **DENY** |
+| Support uses read grant to update/export | Lacks matching action | **DENY** |
+| Support platform role removed | Grant exists yet role revoked | **DENY** |
+| Self-approved grant | `approvedBy = actorId` | **DENY** |
+| Expired grant | `now >= expiresAt` | **DENY** |
+| Grant not yet active | `now < validFrom` | **DENY** |
+| Revoked grant | State `REVOKED` | **DENY** |
+| Ticket no longer valid | Grant active, ticket closed | **DENY** |
+| Restricted document | Standard grant covers only standard | **DENY** |
+| Expired support MFA | Valid role and grant yet stale MFA | **DENY** |
+| Inactive actor | Stored role/grant still present | **DENY** |
+| Token with stale role | Role revoked yet token unexpired | Never honor stale rights |
+| Wrong resource kind | Suspend action on a document | **DENY** |
+| Forged platform role | Body sends `isPlatformAdmin=true` | No effect on principal |
+| Forged tenant | Client declares T1 for document actually in T2 | **DENY** |
+| Query missing tenant filter | Looks up document solely by global ID | Integration test detects/blocks |
+| REST/GraphQL mismatch | GraphQL resolver bypasses PEP | Integration test detects bypass |
+| Multi-tenant bulk | List contains T1 and T2 | Zero out-of-scope items leaked/modified |
+| Cache key missing tenant | T1 response served to T2 | Prevent leak; test keys and invalidation |
+| DB role `BYPASSRLS` | Ordinary API uses bypass credentials | Test/config flags and rejects |
+| Still-valid signed URL | Grant revoked yet download link works | Enforce artifact policy and revoke/TTL |
+| Delayed worker run | Grant expires before worker executes | Never honor stale permit |
+| Approval revoked before commit | Suspend in flight | Transaction/fence blocks unauthorized write |
+| PDP/PIP timeout | Cannot verify role/grant | **Fail closed**, do not execute |
+| Mandatory audit fails | Cannot persist evidence | Never commit against contract; durable audit |
+| Unauthorized break-glass | Missing permission/expired/no justification | **DENY**, alert, and audit |
+| Unauthorized impersonation | Support impersonates user without delegation | **DENY**, record real actor |
 
-**Unit test** kiểm tra role-permission mapping, approval scope, expiry và MFA. **Integration test** phải đi qua HTTP/GraphQL, IAM, PDP/PIP, DB/RLS, search, cache, object storage, worker và audit; kiểm tra cả nội dung response và thay đổi side effect thực sự.
+**Unit tests** verify role-permission mappings, approval scopes, expiration, and MFA. **Integration tests** must traverse HTTP/GraphQL, IAM, PDP/PIP, DB/RLS, search, caches, object storage, workers, and audits; verify both response bodies and real side-effect mutations.
 
-### Bài tập tình huống
+### Case study
 
-Bình có role `support_operator`. An có role `platform_operator`. Bình được cấp grant `SG-52` đang active để đọc `DOC-42` thuộc `T1` theo ticket `SUP-2042`, được người có thẩm quyền độc lập phê duyệt; Bình vừa làm MFA. `DOC-99` cùng tenant nhưng không nằm trong grant; `DOC-12` thuộc `T2`. An có quyền tạm ngưng tenant khi đủ approval và MFA, nhưng không có permission support data.
+Binh has the `support_operator` role. An has the `platform_operator` role. Binh receives active grant `SG-52` to read `DOC-42` in `T1` for ticket `SUP-2042`, approved by an independent authority; Binh just completed MFA. `DOC-99` is in the same tenant yet outside the grant; `DOC-12` belongs to `T2`. An has permission to suspend tenants with sufficient approval and MFA, yet lacks support data permissions.
 
-**Câu hỏi:** Bình có thể (1) đọc DOC-42, (2) đọc DOC-99, (3) đọc DOC-12, (4) sửa DOC-42, (5) tạm ngưng T1 hay không? An có thể (6) đọc DOC-42 chỉ vì là platform operator không? Nếu grant SG-52 bị thu hồi trong khi session Bình còn hạn thì sao?
+**Questions:** Can Binh (1) read DOC-42, (2) read DOC-99, (3) read DOC-12, (4) edit DOC-42, (5) suspend T1? Can An (6) read DOC-42 merely because An is a platform operator? What happens if grant SG-52 is revoked while Binh's session is still valid?
 
-**Đáp án:** (1) **Có thể PERMIT** khi grant, ticket, classification, MFA và read-field policy đều đạt. (2) **DENY** vì document khác. (3) **DENY** vì tenant khác. (4) **DENY** vì grant read không chứa update. (5) **DENY** vì support role thiếu action suspend. (6) **DENY** vì An chỉ có role vận hành control plane. Khi grant bị thu hồi, Bình mất quyền đọc theo hợp đồng revocation, dù phiên đăng nhập còn hiệu lực; cache/worker không được dùng permit cũ vượt thời hạn.
+**Answers:** (1) **May PERMIT** when grant, ticket, classification, MFA, and read-field policy all pass. (2) **DENY** because wrong document. (3) **DENY** because wrong tenant. (4) **DENY** because a read grant does not include update. (5) **DENY** because the support role lacks the suspend action. (6) **DENY** because An only has a control-plane operational role. Once the grant is revoked, Binh loses read access per the revocation contract even though the login session remains valid; caches/workers must not honor stale permits beyond bounds.
 
-## 12. Ghi nhớ
+## 12. Key takeaway
 
-- **Platform admin không đồng nghĩa superuser trên dữ liệu tenant.** Control plane, tenant control plane và tenant data plane cần permission rõ ràng.
-- **Tenant isolation áp dụng với cả nhân viên nền tảng.** Platform role không mặc định mở quyền đọc hoặc sửa hợp đồng của khách hàng.
-- **Support access, impersonation và break-glass phải có policy riêng**, ràng buộc mục đích, actor, tenant, resource, action, thời hạn, phê duyệt và audit.
-- **RBAC cung cấp quyền nền; ABAC và resource scope quyết định permit cuối** theo role, tenant/document, classification, MFA, approval, policy và grant hiện hành.
-- **Cách ly phải xuyên suốt mọi đường dữ liệu:** API, search, cache, CDN, export, signed URL, worker, log, backup và RLS.
-- **Revocation, TOCTOU và negative tests là bắt buộc.** Khi không xác minh được quyền hoặc policy thì **deny by default/fail closed**.
+- **Platform admin does not mean superuser over tenant data.** The control plane, tenant control plane, and tenant data plane require distinct permissions.
+- **Tenant isolation applies to platform staff as well.** Platform roles do not by default open read or edit access to customer contracts.
+- **Support access, impersonation, and break-glass require separate policies** binding purpose, actor, tenant, resource, action, duration, approval, and audit.
+- **RBAC supplies base permissions; ABAC and resource scope decide the final permit** based on current roles, tenant/document, classification, MFA, approvals, policies, and grants.
+- **Isolation must span every data path:** APIs, search, caches, CDNs, exports, signed URLs, workers, logs, backups, and RLS.
+- **Revocation, TOCTOU defenses, and negative tests are mandatory.** When permissions or policies cannot be verified, **deny by default / fail closed**.

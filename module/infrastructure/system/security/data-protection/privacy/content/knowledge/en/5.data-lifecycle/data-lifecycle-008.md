@@ -1,218 +1,218 @@
-# Dữ liệu phát sinh từ dữ liệu gốc
+# Data Derived from Source Data
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **dữ liệu phát sinh từ dữ liệu gốc** (derived data) và phân biệt nó với dữ liệu được thu thập trực tiếp, dữ liệu suy luận, dữ liệu tổng hợp, bút danh hóa và ẩn danh hóa.
-2. Nhận diện những dữ liệu mới được tạo ra khi làm sạch, kết hợp, tính toán, phân nhóm, lập hồ sơ hoặc sử dụng mô hình phân tích trên dữ liệu cá nhân.
-3. Đánh giá rủi ro quyền riêng tư của dữ liệu phát sinh, kể cả khi bản ghi không còn họ tên hay số điện thoại.
-4. Quản lý mục đích xử lý, nguồn gốc dữ liệu, chia sẻ, thời hạn lưu, xóa và thực hiện quyền của chủ thể dữ liệu trong **toàn bộ chuỗi xử lý**.
-5. Thiết kế một quy trình tạo và sử dụng dữ liệu phát sinh theo nguyên tắc **Privacy by Design**, có kiểm soát và khả năng giải trình.
+1. Explain **data derived from source data** (derived data) and distinguish it from directly collected data, inferred data, aggregated data, pseudonymization, and anonymization.
+2. Identify new data generated during cleaning, joining, computing, segmenting, profiling, or running analytical models over personal data.
+3. Assess privacy risks of derived data, even when records no longer contain full names or phone numbers.
+4. Manage processing purposes, data provenance, sharing, retention periods, deletion, and data subject rights across the **entire processing chain**.
+5. Design a workflow for creating and using derived data following **Privacy by Design** principles, with controls and accountability.
 
-> **Ý chính:** Dữ liệu phát sinh không tự động trở thành dữ liệu vô danh hoặc có thể sử dụng cho mọi mục đích. Một điểm số, nhãn phân loại, hồ sơ sở thích hay vector biểu diễn được tạo từ dữ liệu cá nhân vẫn có thể liên quan đến người có thể xác định, thậm chí tiết lộ thông tin mà họ chưa từng cung cấp trực tiếp. Bảo vệ quyền riêng tư phải theo dữ liệu từ nguồn gốc đến các sản phẩm dẫn xuất và nơi chúng được sử dụng.
+> **Key takeaway:** Derived data does not automatically become anonymous data or free to use for any purpose. A score, classification label, interest profile, or representation vector built from personal data can still relate to an identifiable person, and may even reveal information they never directly provided. Privacy protection must follow data from its source to derived products and where they are used.
 
-## 2. Dữ liệu gốc và dữ liệu phát sinh là gì?
+## 2. What Are Source Data and Derived Data?
 
-### 2.1. Dữ liệu gốc
+### 2.1. Source Data
 
-Trong một quy trình xử lý cụ thể, **dữ liệu gốc (source data)** là thông tin đầu vào được thu thập, nhận từ nguồn khác hoặc lấy từ một hệ thống trước đó để phục vụ phép xử lý tiếp theo. “Gốc” là vai trò **tương đối với quy trình đang xét**: một bảng tổng hợp do hệ thống A tạo có thể lại là dữ liệu đầu vào của hệ thống B.
+In a specific processing workflow, **source data** is the input information collected, received from another source, or fetched from an upstream system to serve subsequent processing. "Source" is a role **relative to the workflow under review**: an aggregated table created by System A can become input data for System B.
 
-Ví dụ, một ứng dụng thương mại điện tử có các bản ghi đơn hàng chứa thời điểm đặt, tổng tiền, trạng thái đơn và mã khách hàng. Đối với tác vụ tính số đơn trong 30 ngày, các bản ghi đơn hàng là nguồn dữ liệu đầu vào. Chúng có thể đã trải qua kiểm tra định dạng hoặc làm sạch ở các bước trước.
+For instance, an e-commerce app has order records containing order timestamp, total amount, order status, and customer ID. For a job calculating order count over 30 days, those order records are the input data source. They may have undergone format validation or cleaning in earlier steps.
 
-### 2.2. Dữ liệu phát sinh
+### 2.2. Derived Data
 
-**Dữ liệu phát sinh (derived data)** là thông tin được tạo ra bằng phép biến đổi, tính toán, kết hợp, tổng hợp, suy luận hoặc phân tích từ một hay nhiều nguồn dữ liệu. Nó có thể là:
+**Derived data** is information created by transforming, computing, joining, aggregating, inferring, or analyzing one or more data sources. It can be:
 
-- Một **giá trị tính toán**, như tổng chi tiêu trong tháng hoặc số lần sử dụng một tính năng.
-- Một **chỉ số hành vi**, như tần suất mua hàng, thời lượng phiên sử dụng hoặc mức độ hoạt động.
-- Một **nhãn phân nhóm**, như “khách hàng quay lại”, “người mới” hoặc “cần hỗ trợ”.
-- Một **dự đoán hoặc suy luận**, như khả năng rời bỏ dịch vụ, sở thích hoặc nguy cơ gặp khó khăn trong học tập.
-- Một **bản tóm tắt, đặc trưng, biểu diễn số**, như từ khóa trích xuất, vector embedding, điểm tương đồng hoặc kết quả từ mô hình.
-- Một **thống kê nhiều người**, như tỷ lệ hoàn thành bài học theo lớp, nếu được tạo từ các sự kiện ở cấp cá nhân.
+- A **computed value**, such as monthly total spend or usage count of a feature.
+- A **behavioral metric**, such as purchase frequency, session duration, or activity level.
+- A **segment label**, such as "returning customer," "new user," or "needs support."
+- A **prediction or inference**, such as churn likelihood, interests, or risk of learning difficulties.
+- A **summary, feature, or numerical representation**, such as extracted keywords, embedding vectors, similarity scores, or model outputs.
+- A **multi-person statistic**, such as lesson completion rate per class, if constructed from individual-level events.
 
-Không phải mọi sản phẩm phát sinh đều là dữ liệu cá nhân; điều đó phụ thuộc việc dữ liệu còn **gắn với, liên quan đến hoặc có khả năng nhận diện một cá nhân** trong hoàn cảnh thực tế hay không. Tuy nhiên, việc bỏ cột tên, thay bằng mã hoặc cộng nhiều bản ghi chưa đủ để khẳng định dữ liệu đã ẩn danh.
+Not every derived artifact is personal data; that depends on whether the data remains **attached to, related to, or capable of identifying an individual** in real-world circumstances. However, dropping a name column, swapping in IDs, or summing several records does not suffice to claim data is anonymized.
 
-### 2.3. Ví dụ dễ hình dung
+### 2.3. Illustrative Examples
 
-Giả sử khách hàng có ba đơn hàng đã hoàn thành trong 30 ngày. Hệ thống có thể tạo các giá trị sau:
+Suppose a customer has three completed orders in 30 days. The system can create the following values:
 
-| Dữ liệu đầu vào | Phép xử lý | Dữ liệu phát sinh |
+| Input Data | Processing Operation | Derived Data |
 | --- | --- | --- |
-| Ba đơn hàng đã hoàn thành | Đếm số đơn trong 30 ngày | `completed_orders_30d = 3` |
-| Giá trị ba đơn hàng | Cộng tổng giá trị | `spend_30d = 1_200_000` (VND, ví dụ) |
-| Thời gian và tần suất đặt hàng | Áp dụng quy tắc phân nhóm | `segment = "frequent_buyer"` |
-| Lịch sử tương tác, đơn hàng, mức độ phản hồi | Mô hình dự đoán | `churn_probability = 0.18` |
-| Nhiều khách hàng có đơn trong tháng | Đếm và tổng hợp | “Có 4.820 đơn đã hoàn tất” |
+| Three completed orders | Count orders in 30 days | `completed_orders_30d = 3` |
+| Values of three orders | Sum total value | `spend_30d = 1_200_000` (VND, example) |
+| Order timing and frequency | Apply segmentation rules | `segment = "frequent_buyer"` |
+| Interaction history, orders, response levels | Prediction model | `churn_probability = 0.18` |
+| Many customers with monthly orders | Count and aggregate | "4,820 completed orders" |
 
-Ba chỉ số đầu được tính hoặc phân loại bằng quy tắc; điểm dự đoán là đầu ra suy luận có thể sai; chỉ số cuối có thể là dữ liệu thống kê ít rủi ro nhận diện hơn nếu mức tổng hợp và cách công bố thực sự phù hợp. Mức độ liên hệ với cá nhân khác nhau giữa các đầu ra.
+The first three metrics are computed or classified by rules; the predicted score is an inferred output that may be wrong; the final metric may be statistical data with lower identification risk if aggregation level and disclosure methods are genuinely appropriate. The degree of connection to individuals differs across outputs.
 
-## 3. Những loại dữ liệu phát sinh thường gặp
+## 3. Common Types of Derived Data
 
-| Loại | Cách hình thành | Ví dụ | Lưu ý quyền riêng tư |
+| Type | How Formed | Example | Privacy Note |
 | --- | --- | --- | --- |
-| **Biến đổi định dạng** | Chuẩn hóa, tách, ghép, làm sạch | Chuẩn hóa số điện thoại, tách tên, đổi múi giờ | Thường vẫn là cùng dữ liệu cá nhân ở dạng khác; bản sao mới cần được quản lý |
-| **Tính toán trực tiếp** | Công thức trên bản ghi | Tuổi suy từ ngày sinh; số lần đăng nhập | Vẫn liên quan cá nhân nếu gắn mã người dùng |
-| **Tổng hợp theo người** | Gom nhiều sự kiện của một người | Tổng chi tiêu 90 ngày, số buổi vắng | Có thể phơi bày hành vi mà từng sự kiện đơn lẻ không cho thấy |
-| **Kết hợp nhiều nguồn** | Nối hồ sơ qua khóa chung | Đơn hàng + hành vi ứng dụng + lịch sử hỗ trợ | Tăng khả năng nhận diện và lập hồ sơ |
-| **Suy luận và dự đoán** | Quy tắc hoặc mô hình tạo nhãn/điểm | “Có khả năng đang gặp khó khăn”, điểm rủi ro | Có thể sai, thiên lệch hoặc bộc lộ thông tin nhạy cảm |
-| **Đề xuất/cá nhân hóa** | Tạo sở thích, xếp hạng, danh sách gợi ý | Nhóm sản phẩm ưa thích, nội dung được đề xuất | Cần giới hạn mục đích và khả năng theo dõi |
-| **Biểu diễn đặc trưng** | Trích đặc trưng, embedding, mẫu sinh trắc | Vector văn bản, đặc trưng khuôn mặt | Có thể cho phép liên kết, đối chiếu hoặc tái nhận diện |
-| **Tổng hợp nhiều người** | Thống kê, phân nhóm, báo cáo | Số học viên hoàn thành bài theo ngày | Ô quá nhỏ hoặc chiều phân nhóm quá chi tiết vẫn có thể tiết lộ thông tin |
-| **Nội dung được tạo tự động** | Tóm tắt, phân loại, sinh văn bản từ hồ sơ | Tóm tắt cuộc gọi hỗ trợ; đánh giá hồ sơ | Có thể chứa thông tin cá nhân, suy diễn sai hoặc thông tin về người thứ ba |
+| **Format transformation** | Normalize, split, merge, clean | Normalize phone numbers, split names, convert timezones | Usually remains the same personal data in another form; new copies must be governed |
+| **Direct calculation** | Formula over records | Age inferred from birth date; login count | Remains person-related if attached to user ID |
+| **Per-person aggregation** | Combine multiple events of one person | 90-day total spend, absence count | Can expose behavior that individual isolated events do not show |
+| **Multi-source joining** | Join profiles via shared keys | Orders + app behavior + support history | Increases identifiability and profiling depth |
+| **Inference and prediction** | Rules or models generating labels/scores | "Likely facing difficulties," risk score | Can be wrong, biased, or reveal sensitive information |
+| **Recommendations/personalization** | Build preferences, rankings, suggestion lists | Preferred product groups, recommended content | Requires purpose limitation and tracking controls |
+| **Feature representations** | Extract features, embeddings, biometric templates | Text vectors, facial features | May allow linking, matching, or re-identification |
+| **Multi-person aggregation** | Statistics, grouping, reports | Daily lesson completers count | Overly small cells or granular breakdowns can still leak info |
+| **Auto-generated content** | Summarize, classify, generate text from profiles | Support call summaries; profile evaluations | Can contain personal info, wrong inferences, or third-party info |
 
-**Dữ liệu suy luận là một trường hợp của dữ liệu phát sinh**, nhưng không phải mọi dữ liệu phát sinh đều là suy luận. Tính “tổng chi tiêu” là phép tính có quy tắc rõ; kết luận “người này có khả năng gặp khó khăn tài chính” là suy luận, cần đánh giá độ tin cậy, mục đích và tác động.
+**Inferred data is a subset of derived data**, yet not all derived data is inferred. Calculating "total spend" follows clear arithmetic rules; concluding "this person likely faces financial hardship" is an inference requiring assessment of reliability, purpose, and impact.
 
-## 4. Dữ liệu phát sinh khác dữ liệu ẩn danh thế nào?
+## 4. How Does Derived Data Differ from Anonymous Data?
 
-### 4.1. Bỏ định danh không đồng nghĩa với ẩn danh
+### 4.1. Removing Identifiers Does Not Equal Anonymity
 
-Một bảng chỉ còn các cột `user_id`, `sleep_duration` và `stress_score` có thể không chứa tên, nhưng vẫn liên quan đến người nếu có bảng ánh xạ `user_id → tài khoản` hoặc nếu chuỗi hành vi đủ để nhận diện họ.
+A table retaining only `user_id`, `sleep_duration`, and `stress_score` may contain no names, yet still relates to a person if a `user_id → account` mapping table exists or if behavioral sequences suffice to identify them.
 
-Phân biệt bốn trường hợp:
+Distinguish four cases:
 
-| Trạng thái | Mô tả | Cách đánh giá |
+| Status | Description | How to Evaluate |
 | --- | --- | --- |
-| **Còn định danh trực tiếp** | Hồ sơ phát sinh gắn tên, email, số khách hàng có thể tra cứu | Rõ ràng cần quản lý như dữ liệu cá nhân |
-| **Bút danh hóa** | Định danh được thay bằng mã, khóa liên kết lưu riêng | Vẫn có thể xác định lại người; thường tiếp tục là dữ liệu cá nhân |
-| **Dữ liệu phát sinh không có định danh hiển thị** | Không thấy tên/mã rõ ràng nhưng có thể nối qua hành vi, thời gian, vị trí hoặc dữ liệu phụ trợ | Phải đánh giá khả năng liên kết và tái nhận diện theo ngữ cảnh |
-| **Dữ liệu đã ẩn danh thích hợp** | Không còn khả năng xác định cá nhân bằng những phương tiện hợp lý có thể sử dụng trong bối cảnh liên quan | Cần đánh giá phương pháp và rủi ro tái nhận diện thực tế; không tự suy từ tên trường |
+| **Retains direct identifier** | Derived record attaches name, email, or lookup customer number | Clearly must be governed as personal data |
+| **Pseudonymized** | Identifiers replaced by codes, linkage keys stored separately | Individuals remain re-identifiable; generally continues as personal data |
+| **Derived data without visible identifiers** | No obvious names/codes, yet joinable via behavior, time, location, or auxiliary data | Must evaluate linkability and re-identification risk in context |
+| **Suitably anonymized data** | No longer identifiable by means reasonably likely to be used in the relevant context | Must evaluate actual methods and re-identification risk; do not assume from field names |
 
-### 4.2. Dữ liệu tổng hợp cũng có thể tiết lộ thông tin
+### 4.2. Aggregated Data Can Also Disclose Information
 
-Giả sử báo cáo cho biết trong một nhóm chỉ có **một người** đã sử dụng dịch vụ hỗ trợ đặc biệt. Người biết danh sách thành viên nhóm có thể suy ra danh tính hoặc thuộc tính của người đó. Chia theo ngày, lớp, giới tính, khu vực và độ tuổi quá chi tiết có thể tạo ra các ô thống kê rất nhỏ.
+Suppose a report states only **one person** in a group used a special support service. Anyone knowing the group membership list can deduce that person's identity or attribute. Breaking down by day, class, gender, region, and age too finely can create tiny statistical cells.
 
-Các biện pháp tùy nhu cầu gồm giảm số chiều phân nhóm, gộp khoảng thời gian/khu vực, đặt ngưỡng công bố tối thiểu, kiểm soát truy vấn lặp, hoặc áp dụng kỹ thuật bảo vệ thống kê thích hợp. **Không có một ngưỡng số lượng chung bảo đảm ẩn danh trong mọi trường hợp.**
+Measures depending on need include reducing grouping dimensions, coarsening time/region buckets, setting minimum publication thresholds, controlling repeated queries, or applying appropriate statistical disclosure controls. **No single universal count threshold guarantees anonymity in all cases.**
 
-### 4.3. Embedding, hash và mô hình không mặc nhiên an toàn
+### 4.3. Embeddings, Hashes, and Models Are Not Inherently Safe
 
-- **Embedding** có thể biểu diễn nội dung, giọng nói, ảnh hoặc hành vi thành vector. Vector vẫn có thể cho phép đối chiếu cá nhân, suy ra thuộc tính hoặc liên kết hồ sơ tùy thiết kế.
-- **Băm (hash)** email hoặc số điện thoại bằng cách xác định có thể bị đối chiếu với các giá trị dự đoán được. Băm không tự động tạo dữ liệu ẩn danh.
-- **Mô hình đã huấn luyện** không đơn giản tương đương toàn bộ bản ghi đầu vào, nhưng vẫn cần đánh giá khả năng ghi nhớ, trích xuất, suy ra thành viên tập huấn luyện và dữ liệu của các tạo tác liên quan.
-- **Mã hóa** giúp bảo vệ dữ liệu khỏi truy cập không được phép nhưng không làm mất mối liên hệ với cá nhân nếu người có quyền vẫn giải mã hoặc tra cứu được.
+- **Embeddings** can represent text, voice, images, or behavior as vectors. Vectors can still enable individual matching, attribute inference, or profile linking depending on design.
+- **Hashing** emails or phone numbers deterministically can be matched against predictable values. Hashing does not automatically produce anonymous data.
+- **Trained models** are not simply equivalent to all input records, yet still require assessing memorization, extraction, training-set membership inference, and data in related artifacts.
+- **Encryption** protects data from unauthorized access, yet does not sever the link to individuals if authorized parties can still decrypt or look it up.
 
-## 5. Dữ liệu phát sinh hình thành ở những điểm nào trong vòng đời?
+## 5. Where in the Lifecycle Does Derived Data Form?
 
 ```mermaid
 flowchart TD
-    A["Nguồn dữ liệu: biểu mẫu, giao dịch, hành vi, đối tác"] --> B["Chuẩn hóa và kiểm tra chất lượng"]
-    B --> C["Kết hợp và tính toán"]
-    C --> D["Chỉ số, nhãn, hồ sơ, dự đoán"]
-    D --> E["Sử dụng trong sản phẩm / quyết định"]
-    D --> F["Báo cáo hoặc chia sẻ có giới hạn"]
-    D --> G["Lưu trữ, hết hạn, cập nhật hoặc xóa"]
-    A -. "Nguồn thay đổi / yêu cầu quyền" .-> H["Rà soát dữ liệu phát sinh phụ thuộc"]
+    A["Data sources: forms, transactions, behavior, partners"] --> B["Normalization and quality checks"]
+    B --> C["Joining and computation"]
+    C --> D["Metrics, labels, profiles, predictions"]
+    D --> E["Used in product / decisions"]
+    D --> F["Reporting or restricted sharing"]
+    D --> G["Storage, expiration, updates, or deletion"]
+    A -. "Source changes / rights requests" .-> H["Review dependent derived data"]
     H --> C
     H --> G
 ```
 
-Một sản phẩm phát sinh có thể là nguồn cho phép xử lý tiếp theo. Ví dụ: sự kiện học tập → chỉ số mức độ hoàn thành → dự đoán khả năng cần hỗ trợ → phân nhóm người học → chiến dịch liên hệ. **Mỗi bước làm thay đổi loại thông tin, người được tiếp cận và tác động tới cá nhân**, vì vậy không thể chỉ đánh giá quyền riêng tư tại biểu mẫu ban đầu.
+A derived artifact can become the source for further processing. Example: learning events → completion rate metric → support-need prediction → learner segmentation → outreach campaign. **Each step changes the information type, audience, and impact on individuals**, so privacy cannot be evaluated solely at the initial form.
 
-### 5.1. Bản đồ nguồn gốc và phụ thuộc dữ liệu (data lineage)
+### 5.1. Data Provenance and Lineage Map
 
-**Data lineage** mô tả dữ liệu đi từ đâu, biến đổi như thế nào, sinh ra những sản phẩm gì, được chuyển cho hệ thống nào. Đây là cơ sở để đánh giá mục đích, sửa sai, xóa dữ liệu và phát hiện các nguồn sử dụng ngoài dự kiến.
+**Data lineage** describes where data comes from, how it transforms, what artifacts it spawns, and which systems receive them. This forms the basis for evaluating purpose, fixing errors, deleting data, and discovering unexpected consumers.
 
-Ví dụ:
+Example:
 
-| Đầu ra | Nguồn phụ thuộc | Quy trình | Nơi sử dụng |
+| Output | Dependent Sources | Workflow | Where Used |
 | --- | --- | --- | --- |
-| `orders_30d` | Bảng đơn hàng, trạng thái, thời điểm | Đếm đơn hoàn thành trong 30 ngày | Trang tài khoản; báo cáo nội bộ |
-| `buyer_segment` | `orders_30d` và quy tắc phân nhóm | Gán nhãn theo ngưỡng | Cá nhân hóa trải nghiệm |
-| `churn_score` | Lịch sử sử dụng, mua hàng, tương tác hỗ trợ | Chạy mô hình dự đoán | Ưu tiên chăm sóc, nếu có mục đích phù hợp |
-| `daily_completed_orders` | Sự kiện giao dịch nhiều người | Tổng hợp số đơn mỗi ngày | Báo cáo vận hành |
+| `orders_30d` | Orders table, status, timestamps | Count completed orders in 30 days | Account page; internal reports |
+| `buyer_segment` | `orders_30d` and segmentation rules | Assign label by threshold | Experience personalization |
+| `churn_score` | Usage history, purchases, support interactions | Run prediction model | Prioritized care, if valid purpose exists |
+| `daily_completed_orders` | Multi-person transaction events | Aggregate daily order counts | Operational reporting |
 
-Nếu lịch sử đơn hàng của một khách được chỉnh sửa, ít nhất các đầu ra phụ thuộc như `orders_30d` và `buyer_segment` cần được xem xét tính đúng đắn; tùy trường hợp, điểm dự đoán cũng cần tính lại hoặc vô hiệu hóa.
+If a customer's order history is corrected, at minimum dependent outputs like `orders_30d` and `buyer_segment` must be reviewed for accuracy; depending on the case, predicted scores may also need recalculation or invalidation.
 
-### 5.2. Đừng bỏ qua dữ liệu phụ trợ
+### 5.2. Do Not Overlook Auxiliary Data
 
-Dữ liệu phát sinh có thể tồn tại trong **bảng tính năng mô hình (feature store), bộ nhớ đệm, chỉ mục tìm kiếm, hệ thống gợi ý, kho dữ liệu phân tích, log, file xuất, bản sao lưu, dashboard, công cụ hỗ trợ khách hàng và bên thứ ba**. Không thể quản lý toàn bộ vòng đời chỉ bằng một thao tác xóa cột trong cơ sở dữ liệu chính.
+Derived data can live in **model feature stores, caches, search indexes, recommendation systems, analytics warehouses, logs, export files, backups, dashboards, customer support tools, and third parties**. One cannot govern the full lifecycle merely by deleting a column in the primary database.
 
-## 6. Những rủi ro quyền riêng tư đặc trưng
+## 6. Characteristic Privacy Risks
 
-### 6.1. Mở rộng mục đích sử dụng ngoài dự kiến
+### 6.1. Unintended Purpose Creep
 
-Người dùng cung cấp lịch sử đặt hàng để giao dịch thành công. Nếu tổ chức từ đó suy luận hoàn cảnh tài chính hoặc đặc điểm cá nhân để tiếp thị, hoạt động xử lý đã có **mục đích và tác động khác**. Việc dữ liệu ban đầu có thể thu thập hợp lệ không tự động làm mọi mục đích dẫn xuất sau đó phù hợp.
+Users provide order history to complete deliveries. If an organization infers financial circumstances or personal traits from it for marketing, the processing now has a **different purpose and impact**. Valid initial collection does not automatically validate every subsequent derived purpose.
 
-Cần đánh giá mục đích mới, căn cứ xử lý, tính cần thiết, tương xứng, thông báo và quyền/lựa chọn của chủ thể dữ liệu theo quy định áp dụng.
+New purposes, processing bases, necessity, proportionality, transparency, and data subject rights/choices must be assessed under applicable regulations.
 
-### 6.2. Suy luận thông tin người dùng chưa trực tiếp cung cấp
+### 6.2. Inferring Information Users Never Directly Provided
 
-Những dấu hiệu như thời điểm trực tuyến, nơi đến thường xuyên, sản phẩm mua và từ khóa tìm kiếm có thể được kết hợp để dự đoán sức khỏe, tình trạng gia đình, mức thu nhập hoặc trạng thái cảm xúc. Kết luận đó có thể mang tính riêng tư cao ngay cả khi từng tín hiệu đầu vào có vẻ thông thường.
+Signals such as online hours, frequent places, purchased products, and search keywords can combine to predict health, family status, income bracket, or emotional state. Such conclusions can be highly private even when each individual input signal appears ordinary.
 
-**Khả năng suy luận không có nghĩa suy luận đúng.** Cần phân biệt dữ kiện, ước tính và dự đoán; ghi độ tin cậy, hạn chế gán nhãn chắc chắn cho cá nhân.
+**Ability to infer does not mean the inference is accurate.** Distinguish facts, estimates, and predictions; record confidence levels and avoid assigning definitive labels to individuals.
 
-### 6.3. Phân loại sai, thiên lệch và tác động đến cơ hội
+### 6.3. Misclassification, Bias, and Impact on Opportunities
 
-Một mô hình có thể gắn nhãn “ít gắn kết” cho người dùng chỉ vì họ sử dụng thiết bị dùng chung, gặp rào cản mạng hoặc chọn không bật theo dõi. Nếu nhãn được dùng để quyết định ưu đãi, hỗ trợ hoặc quyền tiếp cận, sai lệch có thể gây thiệt hại thực tế.
+A model might label users "low engagement" merely because they share devices, face poor internet, or disabled tracking. If labels drive perks, support, or access decisions, bias can cause tangible harm.
 
-Cần kiểm tra chất lượng đầu vào, sai số, tác động với các nhóm người dùng, khả năng phản hồi và cơ chế con người xem xét trước quyết định ảnh hưởng đáng kể.
+Check input quality, error rates, disparate impacts across user groups, feedback avenues, and human review before decisions with significant effects.
 
-### 6.4. Tăng khả năng liên kết và tái nhận diện
+### 6.4. Increased Linkability and Re-Identification
 
-Kết hợp dữ liệu từ đơn hàng, định vị, ứng dụng và đối tác có thể tạo một hồ sơ thống nhất hơn mức từng hệ thống riêng lẻ cho phép. Mã dùng chung ở nhiều nguồn làm giảm chi phí liên kết, nhưng cũng làm tăng tác động nếu bị lộ hoặc dùng quá phạm vi.
+Joining order, location, app, and partner data can build a richer profile than any single system permits alone. Shared cross-source IDs lower joining cost while magnifying impact if leaked or overused.
 
-### 6.5. Tồn tại lâu hơn dữ liệu nguồn
+### 6.5. Outliving Source Data
 
-Nếu bản ghi gốc đã bị xóa nhưng nhãn, điểm số hoặc bộ đặc trưng vẫn tồn tại trong hệ thống phân tích, tổ chức có thể tiếp tục giữ thông tin về một người mà không còn lý do rõ ràng. Việc xóa dữ liệu nguồn **không tự động** xóa mọi sản phẩm dẫn xuất.
+If source records are deleted while labels, scores, or feature sets persist in analytics systems, the organization may continue holding info about a person without a clear reason. Deleting source data **does not automatically** wipe all derived artifacts.
 
-## 7. Privacy by Design khi tạo dữ liệu phát sinh
+## 7. Privacy by Design When Creating Derived Data
 
-### 7.1. Bắt đầu từ mục đích và đầu ra thật sự cần
+### 7.1. Start from Genuine Purpose and Needed Outputs
 
-Thay vì hỏi “có thể dự đoán thêm thuộc tính nào?”, hãy hỏi:
+Instead of asking "what additional attributes can we predict?", ask:
 
-1. Quyết định sản phẩm hoặc nghiệp vụ cần đầu ra nào?
-2. Để tạo đầu ra đó, thật sự cần trường dữ liệu, độ chi tiết, tần suất và khoảng thời gian nào?
-3. Có cách tính tổng hợp, xử lý tại nguồn hoặc không tạo hồ sơ theo cá nhân mà vẫn đạt mục tiêu không?
-4. Đầu ra sẽ ảnh hưởng tới cá nhân thế nào nếu sai hoặc bị sử dụng ngoài mục đích?
-5. Khi hết mục đích, có thể ngừng tính, ngừng chia sẻ và xóa dữ liệu phát sinh thế nào?
+1. Which output does the product or business decision genuinely need?
+2. To produce that output, exactly which fields, granularity, frequency, and time window are needed?
+3. Can aggregation, local processing, or non-individualized methods still meet the goal?
+4. How will outputs affect individuals if inaccurate or misused out of purpose?
+5. When the purpose ends, how can computation, sharing, and deletion of derived data be halted?
 
-| Nhu cầu | Cách làm tăng rủi ro | Phương án cần xem xét |
+| Need | Risk-Increasing Approach | Options to Consider |
 | --- | --- | --- |
-| Đếm lượt hoàn tất bài học | Lưu mọi hành vi chi tiết và hồ sơ từng học viên trong kho phân tích | Chỉ tổng hợp số lượt theo bài/ngày nếu đủ đáp ứng |
-| Nhắc lại giỏ hàng | Dùng toàn bộ lịch sử mua hàng để đoán tình trạng đời sống | Giới hạn vào trạng thái giỏ hiện tại và thời hạn ngắn |
-| Phát hiện giao dịch bất thường | Sao chép mọi dữ liệu tài khoản sang nhiều bộ phận | Chỉ tạo đặc trưng cần thiết, kiểm soát quyền và thời gian lưu |
-| Gợi ý nội dung | Giữ mã thiết bị ổn định và theo dõi xuyên dịch vụ | Ưu tiên sở thích người dùng chủ động chọn, theo ngữ cảnh hoặc tại thiết bị khi phù hợp |
-| Báo cáo hoạt động tháng | Xuất danh sách cá nhân kèm email | Tổng hợp theo kỳ với mức chi tiết đủ và kiểm tra nhóm nhỏ |
+| Count lesson completions | Store all granular behavior and profiles per learner in analytics warehouse | Aggregate counts by lesson/day if sufficient |
+| Cart reminders | Use full purchase history to guess life circumstances | Limit to current cart state and short durations |
+| Detect anomalous transactions | Copy all account data across many departments | Build only needed features; control access and retention |
+| Content recommendations | Retain persistent device IDs and track cross-service | Prefer user-selected interests, contextual signals, or on-device processing where suitable |
+| Monthly activity reports | Export individual lists with emails | Aggregate per period at sufficient detail and check small-group risks |
 
-### 7.2. Giảm thông tin từ sớm
+### 7.2. Reduce Information Early
 
-- **Giảm dữ liệu nguồn:** Không đưa mọi trường đầu vào vào pipeline chỉ vì chúng sẵn có.
-- **Giảm độ phân giải:** Dùng nhóm tuổi thay vì ngày sinh đầy đủ, khu vực thay vì GPS chi tiết, ngày thay vì dấu thời gian từng giây khi đủ cho mục đích.
-- **Giảm thời gian:** Chỉ xử lý cửa sổ dữ liệu cần thiết, hạn chế lưu bản trung gian lâu hơn nhu cầu.
-- **Giảm khả năng liên kết:** Dùng mã theo phạm vi nghiệp vụ; tách bảng ánh xạ, hạn chế dùng một ID chung xuyên sản phẩm.
-- **Giảm khả năng tái sử dụng ngoài mục đích:** Hạn chế xuất, chia sẻ, quyền truy vấn và hợp đồng sử dụng dữ liệu.
+- **Minimize source data:** Do not feed every input field into pipelines merely because it exists.
+- **Reduce resolution:** Use age brackets instead of full birth dates, regions instead of precise GPS, dates instead of millisecond timestamps when sufficient.
+- **Reduce timeframe:** Process only needed data windows; avoid keeping intermediate data longer than needed.
+- **Reduce linkability:** Use business-scoped IDs; isolate mapping tables; avoid one universal cross-product ID.
+- **Reduce out-of-purpose reuse:** Restrict exports, sharing, query permissions, and data usage contracts.
 
-### 7.3. Giữ ranh giới giữa tính toán và quyết định
+### 7.3. Keep a Boundary Between Computation and Decisions
 
-Một chỉ số dự đoán chỉ là **đầu vào hỗ trợ**, không tự chứng minh sự thật về cá nhân. Ví dụ `support_need_score = 0.82` không có nghĩa “người dùng chắc chắn cần hỗ trợ”, càng không cho phép tự động đối xử bất lợi khi chưa đánh giá mục đích, chất lượng và hậu quả.
+A predicted score is only a **supporting input**, not self-proving truth about an individual. For example, `support_need_score = 0.82` does not mean "the user definitely needs support," much less justify adverse automated treatment without assessing purpose, quality, and consequences.
 
-Với quyết định có thể ảnh hưởng lớn đến quyền lợi hoặc cơ hội, cần cân nhắc độ tin cậy, giải thích phù hợp, đánh giá sai số, kiểm soát người có quyền sử dụng và kênh yêu cầu xem xét theo pháp luật áp dụng.
+For decisions significantly impacting rights or opportunities, consider reliability, appropriate explanations, error evaluation, authorized-viewer controls, and review request channels under applicable law.
 
-## 8. Ghi nhận nguồn gốc, quy tắc tính và trách nhiệm
+## 8. Recording Provenance, Calculation Rules, and Accountability
 
-Để xử lý dữ liệu phát sinh một cách có thể kiểm chứng, nên lập **danh mục dữ liệu phát sinh** và bản đồ phụ thuộc. Mỗi đầu ra cần có chủ sở hữu và quy tắc vận hành rõ ràng.
+To govern derived data verifiably, build a **derived data catalog** and dependency map. Each output needs an owner and clear operational rules.
 
-| Thành phần cần ghi | Ví dụ cho `engagement_30d` |
+| Item to Record | Example for `engagement_30d` |
 | --- | --- |
-| Tên và ý nghĩa | Số ngày có hoạt động học tập trong 30 ngày gần nhất |
-| Mục đích | Hiển thị tiến độ cho người học và người có quyền phù hợp |
-| Dữ liệu nguồn | Sự kiện hoàn tất bài học, thời gian, mã tài khoản |
-| Phép xử lý | Đếm ngày hoạt động khác nhau trong cửa sổ 30 ngày |
-| Liên kết với người | Có; gắn với tài khoản, vẫn là dữ liệu cá nhân |
-| Chủ sở hữu | Nhóm phụ trách tính năng tiến độ |
-| Hệ thống tạo/lưu | Dịch vụ tính toán và kho tiến độ |
-| Nơi nhận | Trang tiến độ, hệ thống hỗ trợ nếu có nhu cầu |
-| Thời điểm/cách cập nhật | Tính lại theo lịch hoặc khi sự kiện nguồn thay đổi |
-| Thời hạn lưu | Phù hợp với mục đích hiển thị tiến độ và nghĩa vụ áp dụng |
-| Xóa/sửa nguồn | Tính lại hoặc vô hiệu hóa chỉ số phụ thuộc sau khi xử lý nguồn |
-| Biện pháp bảo vệ | Giới hạn truy cập theo vai trò; kiểm soát xuất và nhật ký |
+| Name and meaning | Number of days with learning activity in the last 30 days |
+| Purpose | Display progress to learners and appropriately authorized staff |
+| Source data | Lesson completion events, timestamps, account ID |
+| Processing operation | Count distinct active days within 30-day window |
+| Link to individuals | Yes; attached to account, remains personal data |
+| Owner | Progress feature team |
+| Creating/storing system | Computation service and progress store |
+| Consumers | Progress page, support system if needed |
+| Update timing/method | Recalculate on schedule or when source events change |
+| Retention period | Aligned with progress display purpose and applicable obligations |
+| Source deletion/correction | Recalculate or invalidate dependent metric after source handling |
+| Safeguards | Role-based access limits; export and log controls |
 
-**Không nhất thiết lưu tất cả dữ liệu nguồn trong cùng bảng với đầu ra** để giữ khả năng kiểm chứng. Có thể lưu tham chiếu tới phiên bản logic tính, nguồn dữ liệu và thời điểm tính; chi tiết thiết kế cần cân bằng khả năng truy vết với mục tiêu giảm dữ liệu.
+**Do not necessarily store all source data inside the same table as outputs** just to preserve auditability. Store references to calculation logic versions, data sources, and computation timestamps; design details should balance traceability against data minimization.
 
-### 8.1. Minh họa biểu diễn một sản phẩm phát sinh
+### 8.1. Illustrating Representation of a Derived Artifact
 
-Ví dụ JSON dưới đây mô tả dữ liệu kỹ thuật minh họa; mã tài khoản là giả lập:
+The JSON example below illustrates technical metadata; account IDs are synthetic:
 
 ```json
 {
@@ -225,12 +225,12 @@ Ví dụ JSON dưới đây mô tả dữ liệu kỹ thuật minh họa; mã t�
 }
 ```
 
-Bản ghi trên vẫn gắn với `account_id`, nên thường vẫn có khả năng xác định người trong hệ thống. Việc gắn phiên bản công thức và thời điểm tính giúp phát hiện dữ liệu lỗi thời, nhưng không thay cho kiểm soát mục đích, thời hạn và quyền truy cập.
+This record remains attached to `account_id`, so it typically remains person-identifiable in the system. Attaching formula version and computation time helps spot stale data, yet does not replace purpose, retention, and access controls.
 
-### 8.2. Minh họa phép tính có thể tái tạo
+### 8.2. Illustrating a Reproducible Calculation
 
 ```sql
--- Minh họa: số đơn đã hoàn thành của mỗi tài khoản trong 30 ngày.
+-- Illustration: count of completed orders per account in 30 days.
 SELECT
     customer_id,
     COUNT(*) AS completed_orders_30d
@@ -241,187 +241,187 @@ WHERE status = 'completed'
 GROUP BY customer_id;
 ```
 
-Đầu ra có `customer_id` là dữ liệu ở cấp cá nhân, dù không có họ tên. Nếu báo cáo chỉ cần tổng số đơn hoàn thành trong kỳ, nên xem xét **tính kết quả tổng hợp tại nguồn** rồi chỉ chuyển số đếm cần thiết cho bên nhận. Quy tắc tính phải thống nhất múi giờ, cửa sổ thời gian, sự kiện hủy/hoàn và quyền sử dụng dữ liệu nguồn để tránh tạo số liệu sai.
+Outputs containing `customer_id` are individual-level data, even without full names. If reports only need total completed orders in the period, consider **computing aggregated totals at the source** and transferring only the needed count to recipients. Calculation rules must standardize timezones, time windows, cancellations/refunds, and source usage rights to avoid generating false numbers.
 
-## 9. Chất lượng dữ liệu phát sinh và tính giải thích
+## 9. Quality of Derived Data and Explainability
 
-Dữ liệu phát sinh có thể sai do **dữ liệu nguồn sai, công thức sai, giả định không còn phù hợp hoặc mô hình bị thay đổi chất lượng theo thời gian**. Khả năng bảo vệ quyền riêng tư còn liên quan đến việc không sử dụng các kết luận sai gây tác động tới cá nhân.
+Derived data can err due to **wrong source data, faulty formulas, outdated assumptions, or model drift over time**. Privacy protection also involves not acting on inaccurate conclusions that harm individuals.
 
-Một quy trình vận hành nên phân biệt:
+Operational workflows should distinguish:
 
-- **Dữ kiện:** “Có ba giao dịch đã hoàn thành trong 30 ngày theo nguồn hiện có.”
-- **Chỉ số dẫn xuất:** “Tần suất mua hàng trung bình trong kỳ là X.”
-- **Nhãn do quy tắc:** “Thuộc nhóm ‘mua thường xuyên’ theo ngưỡng Y.”
-- **Dự đoán:** “Mô hình ước tính xác suất ngừng dùng dịch vụ là 18%.”
+- **Fact:** "Three completed transactions exist in 30 days per current source."
+- **Derived metric:** "Average purchase frequency in period is X."
+- **Rule-based label:** "Classified as 'frequent buyer' per threshold Y."
+- **Prediction:** "Model estimates churn probability at 18%."
 
-Tổ chức cần biết ai đặt ngưỡng, mô hình dùng dữ liệu nào, khi nào đầu ra được tính và khi nào cần làm mới. Không nên hiển thị một dự đoán thành khẳng định chắc chắn, hoặc dùng điểm số cho mục đích khác mà không đánh giá lại.
+Organizations must know who sets thresholds, which data models use, when outputs are computed, and when refreshes occur. Never display a prediction as an indisputable fact, or reuse scores for another purpose without re-evaluation.
 
-### 9.1. Khi nguồn được chỉnh sửa
+### 9.1. When Sources Are Modified
 
-Ví dụ khách hàng được hoàn tiền cho một đơn trước đó được tính là “thành công”. Nếu `completed_orders_30d` được dùng để phân nhóm, hệ thống cần làm rõ liệu thay đổi trạng thái đơn có **kích hoạt tính lại chỉ số, cập nhật nhãn và đồng bộ những bên đã nhận đầu ra** hay không.
+Suppose a customer receives a refund for an order previously counted as "completed." If `completed_orders_30d` drives segmentation, the system must clarify whether order state changes **trigger metric recalculation, label updates, and syncing recipients**.
 
-Không phải mọi sai số đều có thể cập nhật tức thời; quy trình cần xác định độ trễ chấp nhận được, chủ sở hữu và cách tránh sử dụng đầu ra lỗi thời trong quyết định quan trọng.
+Not every discrepancy can update instantaneously; workflows should define acceptable lag, owners, and ways to avoid using stale outputs in critical decisions.
 
-## 10. Minh bạch và quyền của chủ thể dữ liệu
+## 10. Transparency and Data Subject Rights
 
-### 10.1. Minh bạch không chỉ về dữ liệu đã nhập
+### 10.1. Transparency Goes Beyond Entered Data
 
-Thông báo quyền riêng tư cần phản ánh **các hoạt động xử lý thực tế**: tổ chức có tạo hồ sơ sở thích, điểm dự đoán, nhóm hành vi hoặc kết hợp dữ liệu nhiều nguồn hay không; mục đích và bên nhận là ai; các quyền và lựa chọn áp dụng được thực hiện thế nào.
+Privacy notices should reflect **actual processing activities**: whether the organization builds interest profiles, prediction scores, behavioral segments, or combines multi-source data; purposes and recipients; and how applicable rights and choices operate.
 
-Một người dùng có thể biết họ đã cung cấp đơn hàng và địa chỉ nhưng không biết hệ thống suy ra sở thích hoặc nhãn về hành vi từ những thông tin đó. Với những suy luận có tác động đáng kể, cần đánh giá cách giải thích đủ rõ để cá nhân hiểu tính chất hoạt động xử lý theo quy định phù hợp, đồng thời tránh khẳng định quá mức độ chính xác.
+A user may know they submitted orders and addresses, yet not know the system infers interests or behavioral labels from that info. For inferences with significant impact, evaluate sufficiently clear explanations so individuals understand the nature of processing under applicable rules, while avoiding overstating precision.
 
-### 10.2. Yêu cầu truy cập, chỉnh sửa hoặc phản đối liên quan đến đầu ra
+### 10.2. Access, Correction, or Objection Requests Concerning Outputs
 
-Tùy quy định áp dụng, các quyền của chủ thể dữ liệu có thể liên quan tới dữ liệu được tổ chức tạo ra, không chỉ những trường họ nhập trực tiếp. Vì vậy quy trình phải có khả năng **xác định dữ liệu phát sinh nào liên quan đến một người**, đánh giá quyền và điều kiện cụ thể, rồi đưa ra cách xử lý hợp lệ.
+Depending on applicable rules, data subject rights may pertain to organization-generated data, not solely fields users typed directly. Thus workflows must be able to **identify which derived data relates to a person**, assess specific rights and conditions, and execute valid handling.
 
-| Yêu cầu hoặc tình huống | Việc cần xem xét |
+| Request or Scenario | What Needs Evaluation |
 | --- | --- |
-| Người dùng phát hiện ngày sinh nguồn bị sai | Các trường tuổi, nhóm tuổi và quy tắc đủ điều kiện có cần tính lại không? |
-| Người dùng sửa lịch sử giao dịch | Tổng chi tiêu, phân nhóm và điểm dự đoán có phụ thuộc dữ liệu đã sửa không? |
-| Người dùng yêu cầu truy cập thông tin về mình | Hồ sơ phát sinh, nhãn, điểm số có thuộc phạm vi quyền áp dụng không? Phản hồi theo cách nào? |
-| Người dùng phản đối một mục đích xử lý | Có cần ngừng tính, sử dụng hoặc chia sẻ các sản phẩm dẫn xuất cho mục đích đó không? |
-| Người dùng yêu cầu xóa | Phải kiểm tra những bản dẫn xuất, bản sao và bên nhận nào, cùng căn cứ lưu giữ hoặc ngoại lệ áp dụng? |
-| Người dùng cho rằng nhãn dự đoán sai và gây thiệt hại | Có cơ chế ghi nhận khiếu nại, xem xét nguồn, quy tắc, tác động và điều chỉnh phù hợp không? |
+| User finds source birth date is wrong | Must age fields, age brackets, and eligibility rules be recalculated? |
+| User corrects transaction history | Do total spend, segments, and predicted scores depend on edited data? |
+| User requests access to info about them | Do derived profiles, labels, and scores fall within applicable rights? How to respond? |
+| User objects to a processing purpose | Must computing, using, or sharing derived products for that purpose stop? |
+| User requests deletion | Which derived records, copies, and recipients must be checked alongside retention grounds/exceptions? |
+| User believes wrong predicted label caused harm | Does a mechanism exist to log complaints, review sources/rules/impacts, and adjust appropriately? |
 
-**Không mặc định** rằng mọi nhãn, điểm số hoặc trọng số mô hình đều phải được cung cấp, chỉnh sửa hay xóa theo cùng một cách trong mọi trường hợp. Phạm vi quyền và ngoại lệ phụ thuộc pháp luật áp dụng, bản chất dữ liệu, mục đích xử lý và quyền lợi của các bên liên quan. Thiết kế hệ thống nên giúp tổ chức **tìm và đánh giá** những dữ liệu liên quan thay vì không biết chúng nằm ở đâu.
+**Do not assume** every label, score, or model weight must be disclosed, edited, or deleted identically across all scenarios. Scope of rights and exceptions depend on applicable law, data nature, processing purpose, and interests of involved parties. System designs should help organizations **find and evaluate** relevant data rather than losing track of where it lives.
 
-## 11. Quản lý thời hạn lưu, cập nhật và xóa dữ liệu phát sinh
+## 11. Managing Retention, Updates, and Deletion of Derived Data
 
-### 11.1. Mỗi sản phẩm phát sinh cần thời hạn lưu phù hợp
+### 11.1. Each Derived Artifact Needs an Appropriate Retention Period
 
-Không nên mặc định rằng vì dữ liệu nguồn có thời hạn lưu dài, mọi điểm số hoặc nhãn dẫn xuất cũng phải được giữ bằng thời hạn đó; cũng không nên tự động xóa dữ liệu có nghĩa vụ lưu hợp lệ chỉ vì không còn dùng cho một mục đích phụ trợ.
+Do not assume that because source data has long retention, every derived score or label must share that duration; nor auto-delete data under valid retention obligations merely because a secondary use ended.
 
-Ví dụ:
+Examples:
 
-| Sản phẩm dữ liệu | Lý do có thể cần lưu | Quy tắc quản trị cần xác định |
+| Data Product | Potential Retention Reason | Governance Rule to Define |
 | --- | --- | --- |
-| Chỉ số hoạt động 7 ngày | Hiển thị tiến độ hiện tại | Tính lại theo cửa sổ; xử lý bản cũ khi hết hạn |
-| Nhãn sở thích đề xuất nội dung | Gợi ý trong một phiên/chu kỳ | Hết hạn hoặc cập nhật khi tín hiệu thay đổi; không giữ mãi |
-| Điểm dự đoán nguy cơ gian lận | Hỗ trợ kiểm soát rủi ro hợp lệ | Mục đích, mức tác động, truy cập, thời hạn và cơ chế rà soát riêng |
-| Bảng thống kê đã được tổng hợp thích hợp | Báo cáo xu hướng dài hạn | Kiểm tra nguy cơ tái nhận diện và mục đích công bố |
-| Tệp trung gian/feature cache | Tăng hiệu năng phép tính | Thiết lập vòng đời ngắn, hạn chế chia sẻ và tự động dọn dẹp |
+| 7-day activity metric | Display current progress | Recalculate on window; expire old snapshots |
+| Content recommendation interest tag | Suggest within a session/cycle | Expire or update as signals change; do not keep forever |
+| Fraud risk prediction score | Support valid risk controls | Separate purpose, impact level, access, duration, and review mechanism |
+| Suitably aggregated stats table | Long-term trend reporting | Check re-identification risk and disclosure purpose |
+| Intermediate files/feature caches | Improve computation performance | Set short lifecycles, limit sharing, auto-clean |
 
-### 11.2. “Xóa nguồn” không tự động “xóa dẫn xuất”
+### 11.2. "Delete Source" Does Not Automatically "Delete Derived"
 
-Khi một bản ghi nguồn được sửa hoặc xóa, cần xác định đường phụ thuộc:
+When a source record is edited or deleted, trace dependency paths:
 
 ```mermaid
 flowchart TD
-    A["Nguồn bị sửa, xóa hoặc hết căn cứ xử lý"] --> B["Tìm các dữ liệu phát sinh phụ thuộc"]
-    B --> C{"Đầu ra còn cần và có căn cứ xử lý phù hợp?"}
-    C -- "Không" --> D["Ngừng dùng và xóa / hết hạn theo chính sách"]
-    C -- "Có, nhưng đã lỗi thời" --> E["Tính lại, sửa hoặc vô hiệu hóa"]
-    C -- "Có và còn phù hợp" --> F["Giữ theo phạm vi, thời hạn và quyền truy cập đã xác định"]
-    D --> G["Rà soát cache, báo cáo, bên nhận, log, bản sao"]
+    A["Source edited, deleted, or basis expired"] --> B["Locate dependent derived data"]
+    B --> C{"Output still needed with valid processing basis?"}
+    C -- "No" --> D["Stop using and delete / expire per policy"]
+    C -- "Yes, yet stale" --> E["Recalculate, fix, or invalidate"]
+    C -- "Yes and still valid" --> F["Retain within defined scope, period, and access limits"]
+    D --> G["Review caches, reports, recipients, logs, copies"]
     E --> G
     F --> G
-    G --> H["Ghi nhận xử lý và kiểm tra kết quả"]
+    G --> H["Record action and verify outcome"]
 ```
 
-Trong thực tế, **không phải mọi yêu cầu xóa đều đòi xóa tức thời tất cả dữ liệu trong mọi trường hợp**: có thể có căn cứ lưu giữ hoặc ngoại lệ theo quy định áp dụng. Điều cần thiết là xác định rõ phạm vi, kết quả xử lý và các giới hạn kỹ thuật, tránh lời hứa không thể kiểm chứng.
+In practice, **not every deletion request requires immediate erasure of all data in all cases**: retention grounds or exceptions may apply under relevant rules. Clearly defining scope, outcomes, and technical boundaries avoids unverifiable promises.
 
-### 11.3. Các loại đầu ra cần cách xử lý khác nhau
+### 11.3. Different Output Categories Need Different Handling
 
-1. **Bản ghi phát sinh gắn người:** Có thể cần xóa, sửa, vô hiệu hóa, tái tính toán hoặc dừng sử dụng tùy quyền và nghĩa vụ áp dụng.
-2. **Bản sao, cache và chỉ mục:** Cần quy trình hết hạn hoặc đồng bộ thay đổi để tránh xuất hiện lại dữ liệu cũ.
-3. **Báo cáo xuất cho đối tác:** Cần quản lý trách nhiệm bên nhận, thời hạn và khả năng hỗ trợ yêu cầu hợp lệ.
-4. **Thống kê nhiều người:** Phải đánh giá còn khả năng liên quan đến cá nhân hay không, tính chất tổng hợp và nhu cầu giữ.
-5. **Tập huấn luyện, đặc trưng và tạo tác mô hình:** Phải xem xét phạm vi sử dụng, tính liên kết, khả năng ghi nhớ/tái tạo, cơ chế giảm rủi ro và quy định áp dụng. Không nên khẳng định rằng xóa một bản ghi nguồn sẽ tự động xóa mọi ảnh hưởng của nó trong mô hình đã huấn luyện.
+1. **Person-linked derived records:** May require deletion, correction, invalidation, recalculation, or cessation of use depending on applicable rights and obligations.
+2. **Copies, caches, and indexes:** Require expiration or change-sync workflows to prevent stale data reappearing.
+3. **Partner-exported reports:** Require managing recipient obligations, deadlines, and support for valid requests.
+4. **Multi-person statistics:** Must assess whether individual linkability remains, aggregation quality, and retention need.
+5. **Training sets, features, and model artifacts:** Must evaluate usage scope, linkability, memorization/recreation capability, risk-reduction controls, and applicable rules. Never claim deleting one source row automatically removes all its influence from a trained model.
 
-### 11.4. Tạo khả năng xử lý quyền ngay trong kiến trúc
+### 11.4. Building Rights Handling into Architecture
 
-Nếu một hệ thống chỉ lưu `score` mà không biết nguồn hoặc người liên quan, việc sửa/xóa có thể rất khó. Nếu lưu mọi dữ liệu gốc cùng score vô thời hạn để “dễ truy vết”, rủi ro thu thập quá mức lại tăng.
+If a system stores only `score` without knowing sources or linked people, correction/deletion becomes very hard. If it stores all source data alongside scores indefinitely for "easy traceability," over-collection risk rises.
 
-Giải pháp cần cân bằng: **metadata nguồn gốc tối thiểu, ID có kiểm soát, phiên bản phép tính, chính sách hết hạn và khả năng tìm các phụ thuộc**. Những thành phần này giúp xác định đầu ra cần xử lý mà không bắt buộc sao chép toàn bộ dữ liệu cá nhân vào mọi pipeline.
+Solutions must balance: **minimal provenance metadata, controlled IDs, calculation versions, expiration policies, and dependency lookup**. These elements allow locating outputs needing handling without forcing full personal data duplication into every pipeline.
 
-## 12. Chia sẻ dữ liệu phát sinh với bộ phận và đối tác
+## 12. Sharing Derived Data with Departments and Partners
 
-Một bảng “điểm khả năng mua”, “nhóm thu nhập dự đoán” hoặc embedding vẫn có thể liên quan đến cá nhân, dù không chứa tên. Chia sẻ chỉ nên được thực hiện khi có mục đích và căn cứ thích hợp, với phạm vi tối thiểu và các kiểm soát tương ứng.
+A table of "purchase propensity scores," "predicted income brackets," or embeddings can still relate to individuals, even without names. Sharing should happen only with an appropriate purpose and basis, minimal scope, and matching controls.
 
-Trước khi chia sẻ, cần trả lời:
+Before sharing, answer:
 
-- Bên nhận cần **dữ liệu ở cấp người** hay chỉ cần thống kê tổng hợp?
-- Có thể bỏ các nhãn không phục vụ mục đích đã xác định không?
-- Bên nhận có thể tra về danh tính hoặc nối với nguồn dữ liệu khác không?
-- Họ được sử dụng đầu ra cho những mục đích nào, có được tái sử dụng hoặc chuyển tiếp không?
-- Thời hạn lưu, kiểm soát truy cập, bảo mật, thông báo sự cố và xử lý yêu cầu của chủ thể dữ liệu được quy định thế nào?
-- Nếu dữ liệu nguồn được sửa/xóa, làm cách nào để bên nhận ngừng sử dụng hoặc cập nhật sản phẩm dẫn xuất khi cần?
+- Does the recipient need **individual-level data** or just aggregated statistics?
+- Can labels not serving the defined purpose be stripped?
+- Can the recipient look up identities or join with other datasets?
+- For what purposes may they use outputs, and may they reuse or onward-transfer them?
+- How are retention periods, access controls, security, incident reporting, and subject-rights handling specified?
+- If source data is fixed/deleted, how does the recipient stop using or update derived products when needed?
 
-Ví dụ, đối tác chạy dashboard quản trị chỉ cần **tổng số học viên hoàn tất theo bài** sẽ không mặc nhiên cần nhận `student_id`, điểm dự đoán năng lực và toàn bộ lịch sử học tập. Mã hóa kết nối với đối tác bảo vệ đường truyền; nó không trả lời câu hỏi dữ liệu nào thực sự phải được gửi.
+For instance, a partner running an admin dashboard needing only **total learner completions per lesson** does not inherently need `student_id`, predicted capability scores, and full study history. Encrypting the partner link secures transit; it does not answer which data truly needs sending.
 
-## 13. Kiểm soát bảo mật hỗ trợ quyền riêng tư
+## 13. Security Controls Supporting Privacy
 
-Dữ liệu phát sinh thường tập trung nhiều tín hiệu về một người, nên có thể cần biện pháp bảo vệ tương xứng ngay cả khi không chứa định danh hiển thị.
+Derived data often concentrates many signals about a person, warranting proportionate protection even without visible identifiers.
 
-- **Phân quyền theo mục đích và vai trò:** Ai được xem điểm cá nhân, ai chỉ được xem số liệu tổng hợp; hạn chế truy vấn hàng loạt.
-- **Tách môi trường và kho dữ liệu:** Tránh chuyển bộ đặc trưng thật sang môi trường thử nghiệm không có bảo vệ phù hợp.
-- **Bảo vệ khóa ánh xạ:** Hạn chế đường từ mã giả hoặc token về danh tính.
-- **Mã hóa và kiểm soát truy cập:** Bảo vệ dữ liệu khi truyền và lưu; quản lý tài khoản, khóa, bí mật và quyền API.
-- **Kiểm soát truy vấn thống kê:** Tránh để người dùng lặp truy vấn, thay bộ lọc và suy ra giá trị của một cá nhân từ chênh lệch các báo cáo.
-- **Giám sát phù hợp:** Theo dõi xuất dữ liệu bất thường và hành vi truy cập không cần thiết, đồng thời không ghi thêm thông tin cá nhân vào log quá mức.
-- **Kiểm tra rò rỉ qua mô hình/đầu ra:** Đánh giá trường hợp mô hình hoặc API có thể trả lại nguyên văn dữ liệu nguồn, tiết lộ thành viên tập dữ liệu hoặc cho phép suy luận thuộc tính.
+- **Purpose- and role-based authorization:** Who sees individual scores vs. aggregated figures; restrict bulk queries.
+- **Environment and store separation:** Avoid moving real feature sets to test environments lacking adequate protection.
+- **Protect mapping keys:** Restrict paths from pseudonyms or tokens back to identity.
+- **Encryption and access control:** Protect data in transit and at rest; govern accounts, keys, secrets, and API permissions.
+- **Statistical query controls:** Prevent users from repeating queries, tweaking filters, and deducing an individual's value from report differences.
+- **Appropriate monitoring:** Track anomalous exports and unneeded access while avoiding over-logging personal info.
+- **Check model/output leakage:** Assess whether models or APIs can echo raw source data, disclose dataset membership, or enable attribute inference.
 
-Các biện pháp kỹ thuật là phần hỗ trợ của privacy. Nếu hoạt động suy luận không cần thiết hoặc không phù hợp mục đích, **mã hóa, phân quyền hay che tên** không tự giải quyết vấn đề đó.
+Technical controls support privacy. If an inference activity is unnecessary or mismatched with purpose, **encryption, authorization, or masking names** will not fix that underlying flaw.
 
-## 14. Khi nào cần đánh giá tác động quyền riêng tư?
+## 14. When Is a Privacy Impact Assessment Needed?
 
-Tạo chỉ số đơn giản cho một tính năng có thể có tác động khác với việc kết hợp lịch sử vị trí, sức khỏe và giao dịch để dự đoán hành vi cá nhân trên quy mô lớn. Khi đầu ra làm tăng khả năng nhận diện, suy luận nhạy cảm, giám sát, phân loại hoặc ảnh hưởng đáng kể đến người dùng, cần cân nhắc **đánh giá tác động quyền riêng tư (PIA)** hoặc hình thức tương ứng theo quy định và chính sách áp dụng.
+Computing a simple metric for a feature has a different impact than combining location, health, and transaction histories to predict individual behavior at scale. When outputs increase identifiability, sensitive inference, surveillance, classification, or significant user impact, consider a **Privacy Impact Assessment (PIA)** or equivalent form under applicable rules and policies.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-1. **Mục đích:** Vì sao cần tạo đầu ra dẫn xuất này? Nó có phục vụ mục đích đã xác định hay là mục đích mới?
-2. **Nguồn:** Dữ liệu nguồn đến từ đâu, điều kiện sử dụng và mức độ tin cậy ra sao?
-3. **Phép xử lý:** Kết hợp, suy luận, lập hồ sơ hoặc huấn luyện mô hình tạo ra điều gì mà dữ liệu ban đầu chưa cho thấy?
-4. **Cá nhân bị ảnh hưởng:** Ai có thể nhận diện trong đầu ra? Có trẻ em, người dễ bị tổn thương hoặc nhóm chịu tác động bất cân xứng không?
-5. **Hậu quả:** Nếu nhãn sai, bị lộ hoặc được dùng để quyết định sai, cá nhân bị ảnh hưởng ra sao?
-6. **Giảm dữ liệu:** Có thể không tạo đầu ra, giảm độ chính xác, bỏ định danh, tổng hợp hoặc xử lý cục bộ không?
-7. **Quyền:** Có cách phát hiện, giải thích phù hợp, sửa và xử lý yêu cầu liên quan tới các sản phẩm dẫn xuất không?
-8. **Vòng đời:** Đầu ra hết hạn thế nào? Có các bảng phụ thuộc, bản sao, đối tác hoặc mô hình cần xem xét không?
-9. **Giám sát:** Ai chịu trách nhiệm theo dõi sai số, thay đổi mục đích, sự cố và tái đánh giá khi mô hình thay đổi?
+1. **Purpose:** Why create this derived output? Does it serve a defined purpose or a new one?
+2. **Source:** Where does source data come from, and what are its usage conditions and reliability?
+3. **Processing:** What does joining, inferring, profiling, or model training reveal that raw data did not?
+4. **Affected individuals:** Who is identifiable in outputs? Are children, vulnerable groups, or disproportionately affected groups involved?
+5. **Consequences:** If labels are wrong, exposed, or drive flawed decisions, how are individuals harmed?
+6. **Data reduction:** Can we avoid creating outputs, reduce precision, strip identifiers, aggregate, or process locally?
+7. **Rights:** Can we locate, explain appropriately, fix, and handle requests regarding derived artifacts?
+8. **Lifecycle:** How do outputs expire? Are there dependent tables, copies, partners, or models to review?
+9. **Oversight:** Who monitors error rates, purpose drift, incidents, and re-assesses when models change?
 
-Một số khuôn khổ pháp lý quy định các trường hợp bắt buộc thực hiện **DPIA hoặc đánh giá tương đương**. Nghĩa vụ, cách lập hồ sơ và thời điểm đánh giá phụ thuộc khu vực pháp lý và bối cảnh; bài học này trình bày cách tư duy và không thay thế việc xác định nghĩa vụ cụ thể.
+Some legal frameworks mandate **DPIAs or equivalent evaluations** in certain scenarios. Obligations, documentation methods, and timing depend on jurisdiction and context; this lesson presents a mindset and does not replace identifying specific legal duties.
 
-## 15. Tình huống thực hành: Nền tảng học tập phân tích tiến độ
+## 15. Practice Scenario: Learning Platform Analyzing Progress
 
-Một nền tảng học trực tuyến thu thời điểm vào bài, số lần làm bài, kết quả và tin nhắn yêu cầu hỗ trợ. Nhóm sản phẩm muốn dự đoán “nguy cơ bỏ học”, lưu điểm số của từng học viên trong ba năm và chia sẻ bảng điểm dự đoán cho đối tác quảng cáo nhằm “tăng tương tác”. Dữ liệu được thay tên bằng `student_id` trước khi chuyển.
+An online learning platform collects lesson entry times, attempt counts, scores, and support messages. The product team wants to predict "dropout risk," store per-learner scores for three years, and share the predicted score table with an ad partner to "increase engagement." Data replaces names with `student_id` before transfer.
 
-### 15.1. Đâu là dữ liệu nguồn, đâu là dữ liệu phát sinh?
+### 15.1. What Is Source Data vs. Derived Data?
 
-| Thành phần | Phân loại trong quy trình | Điều cần chú ý |
+| Component | Classification in Workflow | Points to Note |
 | --- | --- | --- |
-| Sự kiện mở bài, nộp bài, điểm bài làm | Dữ liệu đầu vào | Có thể liên hệ học viên theo thời điểm và mã tài khoản |
-| Số ngày hoạt động trong 30 ngày | Chỉ số phát sinh | Được tính theo lịch sử; cần cập nhật khi nguồn thay đổi |
-| Điểm “nguy cơ bỏ học” | Dữ liệu suy luận/dự đoán | Không phải sự thật chắc chắn; có nguy cơ gắn nhãn sai |
-| Nhóm “cần hỗ trợ” | Nhãn phân loại phát sinh | Việc dùng nhãn có thể ảnh hưởng cách đối xử với học viên |
-| Báo cáo số người hoàn thành theo bài | Dữ liệu tổng hợp | Cần kiểm tra độ chi tiết và các ô nhóm nhỏ |
-| `student_id` có bảng ánh xạ nội bộ | Định danh có khả năng liên kết | Thay tên bằng mã không bảo đảm ẩn danh |
+| Lesson open, submit, score events | Input data | Linkable to learners via timestamps and account IDs |
+| Active days in 30 days | Derived metric | Computed from history; must update if source changes |
+| "Dropout risk" score | Inferred/predicted data | Not certain fact; carries mislabeling risk |
+| "Needs support" group | Derived classification label | Using the label can affect how learners are treated |
+| Lesson completion count report | Aggregated data | Must check granularity and small-cell groups |
+| `student_id` with internal lookup table | Linkable identifier | Replacing names with IDs does not guarantee anonymity |
 
-### 15.2. Phân tích rủi ro
+### 15.2. Risk Analysis
 
-**Mục đích:** Dự đoán ai cần hỗ trợ học tập là một hoạt động khác với thống kê số bài hoàn tất; chia sẻ dự đoán đó cho quảng cáo lại là mục đích khác nữa. Cần đánh giá từng mục đích, căn cứ và mức dữ liệu thực sự cần.
+**Purpose:** Predicting who needs study help differs from counting lesson completions; sharing that prediction for ads is yet another purpose. Each purpose, basis, and actual data necessity must be assessed.
 
-**Chất lượng:** Người dùng có thể ít hoạt động vì internet yếu, đi làm theo ca hoặc học ngoại tuyến, không nhất thiết có “nguy cơ bỏ học”. Điểm mô hình phải được kiểm định, giới hạn diễn giải và có cơ chế xem xét phù hợp.
+**Quality:** Users may show low activity due to weak internet, shift work, or offline study, not necessarily "dropout risk." Model scores must be validated, interpretation bounded, and review mechanisms provided.
 
-**Quyền riêng tư và sự công bằng:** Một nhãn về học tập có thể gây tổn hại nếu bị dùng để hạn chế cơ hội, phân biệt đối xử hoặc lan sang đối tác không có nhu cầu. Đặc biệt cần xem xét nếu người học là trẻ em hoặc thuộc nhóm dễ bị tổn thương.
+**Privacy and fairness:** An academic label can cause harm if used to restrict opportunities, discriminate, or spread to unneeded partners. Special scrutiny is needed if learners are children or vulnerable groups.
 
-**Lưu giữ:** Không nên mặc định ba năm là cần thiết chỉ vì tiện cho mô hình. Mỗi loại sự kiện, chỉ số, điểm dự đoán và báo cáo cần mục đích, thời hạn và kế hoạch xử lý riêng.
+**Retention:** Three years should not be assumed necessary merely for modeling convenience. Each event, metric, predicted score, and report needs its own purpose, deadline, and handling plan.
 
-**Định danh:** Mã `student_id` vẫn có thể tra danh tính trong hệ thống, và đối tác có thể liên kết với dữ liệu khác. Không thể coi dữ liệu là ẩn danh chỉ dựa vào thao tác thay tên.
+**Identification:** `student_id` can still resolve identity internally, and partners can link it with other data. Data cannot be deemed anonymous solely from name replacement.
 
-### 15.3. Đề xuất thiết kế điều chỉnh
+### 15.3. Proposed Design Adjustments
 
-1. **Phân chia nhu cầu:** Thống kê cải thiện bài học dùng báo cáo tổng hợp; hỗ trợ cá nhân chỉ tạo chỉ số cần thiết cho nhân sự có vai trò hỗ trợ.
-2. **Giảm dữ liệu:** Không đưa tin nhắn riêng, thông tin liên hệ, vị trí hoặc toàn bộ hành vi chi tiết vào mô hình nếu không chứng minh được tính cần thiết.
-3. **Minh bạch:** Giải thích rõ hoạt động phân tích, loại đầu ra, mục đích, bên nhận và quyền/lựa chọn áp dụng bằng ngôn ngữ phù hợp người học.
-4. **Giới hạn quyết định:** Không coi “nguy cơ bỏ học” là sự thật; kiểm tra chất lượng, sai số và cách nhân sự diễn giải kết quả trước tác động đáng kể.
-5. **Giới hạn chia sẻ:** Không gửi điểm cá nhân cho bên quảng cáo chỉ dựa trên lý do tăng tương tác; đánh giá mục đích độc lập và phương án ít dữ liệu hơn.
-6. **Quản lý lineage:** Ghi rõ sự kiện nào tạo chỉ số, phiên bản công thức, cách tính lại, xóa và đồng bộ khi nguồn được chỉnh sửa.
-7. **Thời hạn lưu:** Tách thời hạn dữ liệu nguồn, feature, điểm mô hình, log và báo cáo; chỉ giữ theo nhu cầu và nghĩa vụ phù hợp.
-8. **Đánh giá tác động:** Rà soát nguy cơ gắn nhãn, bất bình đẳng, khả năng liên kết và tác động tới học viên trước khi áp dụng.
+1. **Separate needs:** Lesson-improvement stats use aggregated reports; individual support creates only needed metrics for support-role personnel.
+2. **Minimize data:** Do not feed private messages, contact info, locations, or full granular behavior into models unless necessity is demonstrated.
+3. **Transparency:** Clearly explain analytics activities, output types, purposes, recipients, and applicable rights/choices in learner-friendly language.
+4. **Limit decisions:** Do not treat "dropout risk" as fact; check quality, error rates, and how staff interpret results before significant impact.
+5. **Limit sharing:** Do not send individual scores to ad partners solely for engagement; assess independent purposes and lower-data alternatives.
+6. **Manage lineage:** Record which events create metrics, formula versions, recalculation, deletion, and synchronization when sources are edited.
+7. **Retention periods:** Separate durations for source data, features, model scores, logs, and reports; keep only per valid need and obligation.
+8. **Impact assessment:** Review labeling risks, inequity, linkability, and learner impacts prior to deployment.
 
-### 15.4. Ví dụ payload giảm định danh
+### 15.4. Example De-Identified Payload
 
-Nếu mục đích chỉ là thống kê **số lượt hoàn tất theo bài và theo ngày**:
+If the purpose is strictly counting **completions per lesson per day**:
 
 ```json
 {
@@ -431,61 +431,61 @@ Nếu mục đích chỉ là thống kê **số lượt hoàn tất theo bài v�
 }
 ```
 
-Đầu ra này có thể được tạo từ dữ liệu gốc rồi chuyển thành báo cáo tổng hợp, thay vì chuyển toàn bộ sự kiện kèm mã học viên cho bên nhận. Vẫn phải kiểm tra khả năng suy luận từ nhóm rất nhỏ, metadata khi truyền, log và các điều kiện sử dụng khác.
+This output can be built from source data and converted into an aggregated report instead of sending full events with learner IDs to recipients. Still check inference risks from tiny groups, transmission metadata, logs, and other usage conditions.
 
-## 16. Checklist thiết kế và vận hành
+## 16. Design and Operations Checklist
 
-- [ ] Mỗi dữ liệu phát sinh có mô tả rõ **đầu vào, phép xử lý, mục đích, người bị ảnh hưởng và chủ sở hữu**.
-- [ ] Đã đánh giá liệu đầu ra còn liên quan hoặc có thể xác định một cá nhân, kể cả qua khóa ánh xạ, dữ liệu phụ trợ hoặc khả năng liên kết.
-- [ ] Có căn cứ xử lý thích hợp và thông báo minh bạch cho việc tính toán, suy luận, kết hợp hoặc sử dụng vì mục đích mới theo yêu cầu áp dụng.
-- [ ] Đã cân nhắc **không tạo**, tổng hợp, giảm độ chi tiết hoặc xử lý tại nguồn trước khi lưu hồ sơ theo cá nhân.
-- [ ] Có phân biệt dữ kiện, giá trị tính, nhãn và dự đoán; tránh trình bày kết quả suy luận thành sự thật chắc chắn.
-- [ ] Có kiểm tra độ chính xác, thiên lệch, điều kiện cập nhật và tác động của đầu ra lên quyết định liên quan tới con người.
-- [ ] Đã kiểm kê nơi lưu: feature store, cache, bảng phân tích, báo cáo, log, bản xuất, sao lưu và hệ thống bên nhận.
-- [ ] Có giới hạn truy cập, truy vấn hàng loạt, tải xuất và bảo vệ khóa liên kết danh tính.
-- [ ] Đã đánh giá chia sẻ theo **mục đích, lượng dữ liệu tối thiểu, quyền của bên nhận và thời hạn lưu**.
-- [ ] Có thời hạn riêng cho dữ liệu nguồn, dữ liệu trung gian và sản phẩm dẫn xuất khi phù hợp.
-- [ ] Biết cách tìm đầu ra phụ thuộc khi dữ liệu nguồn được sửa, xóa hoặc hết căn cứ xử lý; có phương án tính lại, vô hiệu hóa hoặc xóa.
-- [ ] Quy trình quyền chủ thể dữ liệu có bước rà soát các sản phẩm phát sinh liên quan, trong phạm vi quyền và nghĩa vụ áp dụng.
-- [ ] Đã đánh giá khả năng tạo thông tin nhạy cảm, suy luận sai, tái nhận diện và tác động bất cân xứng đến người dùng.
-- [ ] Đã xem xét PIA/DPIA hoặc thủ tục tương đương khi mục đích, quy mô, khả năng liên kết hoặc mức độ tác động thay đổi.
-- [ ] Có người chịu trách nhiệm rà soát định kỳ khi thay quy tắc tính, phiên bản mô hình, nguồn dữ liệu hoặc đối tác.
+- [ ] Every derived data item clearly describes **inputs, operation, purpose, affected people, and owner**.
+- [ ] Evaluated whether outputs remain person-related or identifiable, including via mapping keys, auxiliary data, or linkability.
+- [ ] Appropriate processing basis and transparent notices exist for computing, inferring, joining, or repurposing under applicable rules.
+- [ ] Considered **not creating**, aggregating, reducing granularity, or processing at source before saving individual profiles.
+- [ ] Facts, computed values, labels, and predictions are distinguished; inferred outputs are not presented as certain truths.
+- [ ] Accuracy, bias, update conditions, and output impacts on human-affecting decisions are tested.
+- [ ] Storage inventoried: feature stores, caches, analytics tables, reports, logs, exports, backups, and recipient systems.
+- [ ] Limits set on access, bulk queries, exports, and protecting identity-mapping keys.
+- [ ] Sharing evaluated by **purpose, minimal data, recipient permissions, and retention limits**.
+- [ ] Separate durations set for source data, intermediate data, and derived products where appropriate.
+- [ ] Dependent outputs can be located when sources are edited, deleted, or lose basis; plans exist to recalculate, invalidate, or delete.
+- [ ] Data subject rights workflows include reviewing relevant derived products within applicable rights and obligations.
+- [ ] Risks of creating sensitive info, wrong inferences, re-identification, and disproportionate user impacts assessed.
+- [ ] PIA/DPIA or equivalent reviewed when purpose, scale, linkability, or impact level changes.
+- [ ] Accountable person assigned for periodic reviews when formulas, model versions, sources, or partners change.
 
-## 17. Những hiểu lầm thường gặp
+## 17. Common Misconceptions
 
-**“Chỉ dữ liệu người dùng nhập mới là dữ liệu cá nhân.”** Không đúng. Thông tin được tính, suy ra hoặc kết hợp vẫn có thể liên quan tới một người xác định hay có thể xác định.
+**"Only user-entered data is personal data."** Incorrect. Computed, inferred, or joined information can still relate to an identified or identifiable person.
 
-**“Bỏ tên và giữ user ID thì dữ liệu đã ẩn danh.”** Không đúng nếu còn bảng ánh xạ, chuỗi hành vi hoặc phương tiện liên kết hợp lý.
+**"Dropping names and keeping user IDs makes data anonymous."** Incorrect if mapping tables, behavioral sequences, or reasonable linkage means remain.
 
-**“Điểm dự đoán là kết quả khách quan nên không cần kiểm tra.”** Không đúng. Điểm dự đoán phụ thuộc dữ liệu, giả định và mô hình; có thể sai và gây tác động khi bị dùng thiếu kiểm soát.
+**"Prediction scores are objective results so need no verification."** Incorrect. Prediction scores depend on data, assumptions, and models; they can err and cause harm when used without controls.
 
-**“Dữ liệu gốc đã được thu thập hợp lệ nên mọi dữ liệu dẫn xuất đều có thể dùng cho mọi mục đích.”** Không đúng. Mục đích suy luận, chia sẻ hoặc quyết định mới phải được đánh giá riêng theo điều kiện xử lý áp dụng.
+**"Source data was validly collected so all derived data can be used for any purpose."** Incorrect. New inference, sharing, or decision purposes must be assessed separately under applicable conditions.
 
-**“Dữ liệu tổng hợp thì chắc chắn không thể tiết lộ cá nhân.”** Không đúng. Các nhóm nhỏ, bộ lọc quá chi tiết hoặc truy vấn so sánh có thể làm lộ thông tin.
+**"Aggregated data definitely cannot reveal individuals."** Incorrect. Small groups, overly detailed filters, or comparative queries can expose info.
 
-**“Xóa dữ liệu gốc đồng nghĩa mọi dữ liệu phát sinh đã biến mất.”** Không đúng. Chỉ số, nhãn, cache, báo cáo, bản sao, hệ thống đối tác và tạo tác mô hình cần được rà soát theo cách phù hợp.
+**"Deleting source data means all derived data vanished."** Incorrect. Metrics, labels, caches, reports, copies, partner systems, and model artifacts require appropriate review.
 
-**“Chỉ cần mã hóa là giải quyết được rủi ro quyền riêng tư.”** Không đúng. Mã hóa bảo vệ trước một số hình thức truy cập không phép; nó không giải quyết việc thu thập vượt mức, suy luận không phù hợp, sử dụng ngoài mục đích hoặc giữ quá lâu.
+**"Encryption alone solves privacy risks."** Incorrect. Encryption protects against some unauthorized access; it does not fix excessive collection, inappropriate inference, out-of-purpose use, or over-retention.
 
-**“Đầu ra mô hình không có tên thì không còn liên quan tới một người.”** Không thể kết luận như vậy. Cần xét khả năng nhận diện, suy luận, liên kết và loại tạo tác cụ thể.
+**"Model outputs lack names so no longer relate to a person."** Cannot conclude this. Identifiability, inference, linkability, and specific artifact types must be assessed.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Một bảng `user_id, total_spend_90d, churn_score` không chứa tên. Tại sao nó vẫn có thể là dữ liệu cá nhân?
-2. Tại sao nhãn “người học có nguy cơ bỏ học” cần được quản lý khác với số bài đã hoàn thành?
-3. Nêu bốn loại nơi lưu dữ liệu phát sinh ngoài cơ sở dữ liệu giao dịch chính.
-4. Một người yêu cầu chỉnh sửa ngày sinh. Những dữ liệu phát sinh nào có thể cần cập nhật? Làm sao biết được chúng nằm ở đâu?
-5. Vì sao khi xuất thống kê về một nhóm chỉ có một thành viên, việc bỏ tên vẫn có thể không đủ?
-6. Một hệ thống xóa toàn bộ lịch sử truy cập nhưng vẫn giữ điểm dự đoán hành vi cũ. Cần đặt những câu hỏi gì về mục đích, thời hạn, nguồn gốc và quyền cá nhân?
-7. Trong trường hợp nào báo cáo tổng hợp có thể thay thế bảng dữ liệu mức cá nhân gửi sang đối tác?
-8. Vì sao việc xóa một bản ghi khỏi tập huấn luyện không nhất thiết đồng nghĩa tác động của bản ghi đó đã biến mất khỏi mọi tạo tác mô hình?
+1. A table `user_id, total_spend_90d, churn_score` has no names. Why can it still be personal data?
+2. Why must a "learner at risk of dropping out" label be governed differently from completed lesson counts?
+3. Name four places derived data is stored outside the primary transactional database.
+4. A person requests correcting their birth date. Which derived data might need updating? How do you find where it resides?
+5. Why might removing names still be insufficient when publishing stats on a single-member group?
+6. A system deletes all access history yet retains old behavioral prediction scores. What questions must be asked about purpose, retention, provenance, and individual rights?
+7. When can aggregated reports replace individual-level tables sent to partners?
+8. Why does deleting a record from a training set not necessarily mean its influence vanished from all model artifacts?
 
-**Gợi ý trả lời:** (1) `user_id` có thể liên kết với danh tính; các chỉ số mô tả người cụ thể. (2) Một bên là phép đếm, bên kia là suy luận có thể sai và tác động đến cách đối xử. (3) Feature store, cache, kho phân tích, log, báo cáo, sao lưu hoặc hệ thống đối tác. (4) Nhóm tuổi, trạng thái đủ điều kiện, chỉ số và nhãn phụ thuộc tuổi; dùng data lineage để tìm. (5) Người biết danh sách nhóm có thể suy ra dữ liệu của thành viên duy nhất. (6) Xem còn cần giữ không, căn cứ xử lý, độ chính xác, các bản dẫn xuất và khả năng giải quyết yêu cầu hợp lệ. (7) Khi mục đích chỉ cần số liệu xu hướng hoặc số đếm, không cần gắn người. (8) Tạo tác huấn luyện đã được tạo từ quá trình tối ưu; cần đánh giá khả năng ghi nhớ và biện pháp xử lý tương ứng.
+**Suggested answers:** (1) `user_id` can link to identity; metrics describe a specific person. (2) One is an arithmetic count, while the other is an inference that can err and affect treatment. (3) Feature stores, caches, analytics warehouses, logs, reports, backups, or partner systems. (4) Age brackets, eligibility statuses, metrics, and age-dependent labels; use data lineage to find them. (5) Someone knowing group membership can deduce the lone member's data. (6) Check whether retention is still needed, processing grounds, accuracy, derived copies, and ability to handle valid requests. (7) When the purpose needs only trend numbers or counts, not individual links. (8) Training artifacts emerged from optimization; memorization risks and corresponding mitigations must be evaluated.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- **Dữ liệu phát sinh** bao gồm giá trị tính toán, nhãn, hồ sơ, dự đoán, biểu diễn đặc trưng và thống kê được tạo từ dữ liệu nguồn. Không phải mọi đầu ra phát sinh đều tự động ẩn danh.
-- **Nguồn gốc và phụ thuộc dữ liệu (data lineage)** giúp biết đầu ra được tạo từ đâu, sử dụng ở đâu và cần xử lý thế nào khi nguồn bị sửa, hết hạn hoặc phải xóa.
-- **Privacy by Design** yêu cầu xem xét mục đích và tính cần thiết **trước khi** tạo chỉ số, suy luận hoặc hồ sơ theo cá nhân; ưu tiên đầu ra tổng hợp/ít định danh khi đủ cho nhu cầu.
-- **Minh bạch, quyền chủ thể dữ liệu, giới hạn chia sẻ, thời hạn lưu và xóa** phải bao phủ cả dữ liệu đầu vào lẫn sản phẩm dẫn xuất trong phạm vi thích hợp.
-- **Tính đúng đắn của suy luận và tác động tới con người** cũng là một phần của quản trị quyền riêng tư. Hãy đánh giá dữ liệu phát sinh theo nội dung, ngữ cảnh, khả năng nhận diện và cách nó được dùng để ra quyết định.
+- **Derived data** includes computed values, labels, profiles, predictions, feature representations, and statistics built from source data. Not all derived outputs are automatically anonymous.
+- **Data lineage and dependencies** show where outputs come from, where they are used, and how to handle them when sources are corrected, expire, or require deletion.
+- **Privacy by Design** requires reviewing purpose and necessity **before** creating individual-level metrics, inferences, or profiles; prefer aggregated/less-identifying outputs when sufficient.
+- **Transparency, data subject rights, sharing limits, retention periods, and deletion** must cover both input data and derived products within appropriate scope.
+- **Inference accuracy and impacts on people** are also part of privacy governance. Assess derived data by content, context, identifiability, and how it drives decisions.

@@ -1,251 +1,251 @@
-# Ngoại lệ trong chính sách khôi phục tài khoản
+# Exceptions in Account Recovery Policy
 
-Trong chương **Recovery Policy** của module **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY**, ngoại lệ chính sách là một quyết định cho phép một trường hợp khôi phục tài khoản lệch khỏi quy tắc thông thường, trong phạm vi và thẩm quyền được xác định trước.
+In the **Recovery Policy** chapter of the **SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY** module, a policy exception is a decision allowing an account recovery case to deviate from standard rules within a pre-defined scope and authority.
 
-Recovery phải giúp người dùng lấy lại tài khoản khi mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Nhưng chính tình trạng thiếu yếu tố xác thực cũng khiến hệ thống khó phân biệt người dùng thật với đối thủ. Một ngoại lệ không được kiểm soát có thể trở thành cách đơn giản nhất để chiếm tài khoản: thay vì vượt qua MFA, đối thủ thuyết phục nhân viên bỏ MFA.
+Recovery must help users regain accounts when losing a password, MFA, passkey, or authentication device. Yet that exact absence of authentication factors also makes it hard for the system to tell the real user apart from an adversary. An uncontrolled exception can become the simplest path to account takeover: instead of bypassing MFA, an adversary convinces an agent to remove MFA.
 
-Bài học này trình bày cách tiếp nhận, đánh giá, phê duyệt, thực thi và kết thúc ngoại lệ mà vẫn giữ rõ ranh giới cấp quyền. Các vai trò, thời gian và tình huống trong bài là ví dụ thiết kế, không phải yêu cầu giống nhau cho mọi dịch vụ.
+This lesson covers how to intake, evaluate, approve, execute, and close exceptions while maintaining clear authorization boundaries. Roles, durations, and scenarios here are design examples, not uniform requirements across every service.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt recovery thủ công trong chính sách với ngoại lệ thực sự.
-- Nhận diện yêu cầu ngoại lệ hợp lệ, yêu cầu không đủ bằng chứng và hành vi gây áp lực.
-- Lập một quyết định có phạm vi hẹp, thời hạn, biện pháp bù và người chịu trách nhiệm.
-- Ràng buộc phê duyệt với đúng tài khoản, hồ sơ, hành động và điều kiện bảo mật.
-- Xử lý hết hạn, hủy, thu hồi và ảnh hưởng còn lại sau khi ngoại lệ đã được dùng.
+- Distinguish manual recovery within policy from a true exception.
+- Identify valid exception requests, requests lacking evidence, and pressure tactics.
+- Construct a decision with narrow scope, expiration, compensating controls, and an accountable owner.
+- Bind approvals to the exact account, case, action, and security conditions.
+- Handle expiration, cancellation, revocation, and residual impact after an exception has been used.
 
-## 1. Ngoại lệ là gì và không nên bị dùng thay cho điều gì?
+## 1. What Is an Exception and What Should It Not Replace?
 
-Giả sử chính sách quy định rằng khi mất ứng dụng MFA, người dùng có thể cung cấp mã dự phòng đã tạo trước đó. Nhân viên hỗ trợ kiểm tra mã và hướng dẫn đăng ký lại MFA theo runbook.
+Suppose policy states that upon losing an MFA app, a user may supply a pre-generated backup code. A support agent verifies the code and guides MFA re-enrollment per the runbook.
 
-Đây là **một nhánh được chính sách cho phép**, dù có nhân viên tham gia. Nó không tự trở thành ngoại lệ chỉ vì không hoàn toàn tự động.
+This is **a policy-permitted branch**, even with human involvement. It does not become an exception merely because it is not fully automated.
 
-Ngược lại, nếu chính sách yêu cầu thời gian chờ trước khi thay yếu tố và người yêu cầu muốn rút ngắn thời gian đó, đây có thể là ngoại lệ. Nếu người yêu cầu muốn bỏ hoàn toàn yêu cầu bằng chứng mà không có phương án thay thế phù hợp, đó là đề xuất thay đổi mức bảo đảm, không chỉ là hỗ trợ nhanh hơn.
+Conversely, if policy requires a waiting period before replacing a factor and the requester asks to shorten it, that may be an exception. If the requester asks to waive evidence requirements altogether without a suitable alternative, that is a proposal to change assurance level, not merely faster support.
 
-| Tình huống | Cách phân loại |
+| Situation | Classification |
 |---|---|
-| Dùng mã dự phòng theo đúng luồng đã công bố | Xử lý trong chính sách |
-| Nhân viên chuyển hồ sơ lên nhóm xác minh theo runbook | Chuyển cấp trong chính sách |
-| Token hết hạn, phát hành token mới theo cùng yêu cầu bằng chứng | Thực hiện lại bước hợp lệ |
-| Token hợp lệ nhưng lỗi phần mềm khiến không dùng được | Sự cố triển khai; sửa lỗi hoặc dùng phương án dự phòng được phép |
-| Rút ngắn thời gian chờ cho một hồ sơ cụ thể | Có thể là ngoại lệ nếu chính sách cho phép xét duyệt |
-| Xóa passkey chỉ vì người gửi biết thông tin trong email | Yêu cầu bỏ bằng chứng; không tự đủ điều kiện để chấp thuận |
-| Một quy trình tạm được dùng thường xuyên cho nhiều người | Dấu hiệu cần sửa chính sách hoặc sản phẩm, không nên duy trì bằng ngoại lệ vô hạn |
+| Using backup codes following the published flow | Handling within policy |
+| Agent escalates case to verification team per runbook | Escalation within policy |
+| Token expired; issuing new token under same evidence rules | Repeating a valid step |
+| Valid token unusable due to software bug | Implementation incident; fix bug or use permitted fallback |
+| Shortening waiting period for a specific case | May be an exception if policy permits review |
+| Deleting passkey because sender knows info from email | Request to waive evidence; insufficient basis for approval |
+| A temporary workaround used routinely for many people | Signal to fix policy or product, not maintain via indefinite exceptions |
 
-### Ba câu hỏi phân loại ban đầu
+### Three Initial Triage Questions
 
-1. Quy tắc nào thực sự bị lệch?
-2. Chính sách đã có đường xử lý phù hợp hay chưa?
-3. Người xử lý có quyền xét loại lệch này hay phải từ chối hoặc chuyển cấp?
+1. Which exact rule is being deviated from?
+2. Does policy already provide an eligible handling path?
+3. Does the handler hold authority to consider this deviation, or must they deny or escalate?
 
-Nếu không chỉ ra được quy tắc bị lệch, nhân viên khó biết cần phê duyệt điều gì và cũng khó kiểm tra việc thực thi.
+If the deviated rule cannot be named, staff cannot know what is being approved and enforcement becomes difficult to verify.
 
-“Người dùng cần gấp” mô tả mức ưu tiên. Nó không xác định quy tắc được bỏ, không bổ sung bằng chứng và không tạo thẩm quyền cho người xử lý.
+“The user needs it urgently” describes priority. It does not specify the waived rule, supply extra evidence, or grant authority to the handler.
 
-## 2. Vì sao ngoại lệ recovery có rủi ro đặc biệt?
+## 2. Why Recovery Exceptions Carry Special Risk
 
-Ngoại lệ thường xuất hiện khi người yêu cầu không đáp ứng điều kiện chuẩn. Điều này tạo ra sự mơ hồ có lợi cho đối thủ.
+Exceptions arise when a requester fails standard requirements. This creates ambiguity favoring adversaries.
 
-Một người dùng thật có thể mất điện thoại và không giữ mã dự phòng. Đối thủ cũng có thể nói chính xác điều đó. Sự xúc động, câu chuyện hợp lý hoặc áp lực thời gian không giúp hệ thống phân biệt chắc chắn hai trường hợp.
+A real user can lose their phone without keeping backup codes. An adversary can claim the exact same story. Emotion, plausible narratives, or time pressure cannot reliably separate the two cases.
 
-Các nguy cơ thường gặp gồm:
+Common risks include:
 
-- **Lừa nhân viên:** dùng lịch sử giao dịch, thông tin cá nhân hoặc câu chuyện khẩn cấp để yêu cầu bỏ kiểm soát.
-- **Tìm người dễ chấp thuận:** mở nhiều hồ sơ, chuyển kênh hoặc thử nhân viên khác sau khi bị từ chối.
-- **Mượn uy tín nội bộ:** viện dẫn lãnh đạo, khách hàng lớn hoặc một phê duyệt không thể xác minh.
-- **Mở rộng phạm vi:** từ cho phép tiếp tục xác minh thành đổi email, xóa MFA và cấp session đầy đủ.
-- **Tạo chỗ đứng lâu dài:** dùng một ngoại lệ ngắn hạn để đăng ký passkey hoặc cấp quyền ứng dụng của đối thủ.
-- **Giấu dấu vết:** xử lý ngoài công cụ được kiểm soát hoặc ghi thiếu bằng chứng và lý do.
-- **Biến tạm thời thành thường trực:** để quyền hỗ trợ, cờ cấu hình hoặc phương án yếu tồn tại sau sự cố.
+- **Deceiving staff:** using transaction history, personal details, or urgent stories to demand bypassing controls.
+- **Approver shopping:** opening multiple cases, switching channels, or trying different agents after denial.
+- **Borrowing internal prestige:** citing executives, major customers, or an unverifiable approval.
+- **Scope creep:** turning permission to continue verification into changing email, removing MFA, and granting full sessions.
+- **Establishing persistence:** using a short-lived exception to enroll an adversary passkey or grant app permissions.
+- **Hiding trails:** acting outside controlled tools or omitting evidence and rationale.
+- **Turning temporary into permanent:** leaving support permissions, config flags, or weak workarounds live post-incident.
 
-Một quyết định có chữ ký của người phê duyệt vẫn có thể sai nếu bằng chứng không chứng minh được quyền sở hữu hoặc người đó không có thẩm quyền với loại rủi ro đang xét.
+A decision signed by an approver can still be wrong if evidence fails to prove ownership or that approver lacked authority for the risk class.
 
-### Phê duyệt không tạo ra bằng chứng còn thiếu
+### Approval Does Not Manufacture Missing Evidence
 
-Nếu đối thủ kiểm soát hộp thư, thêm một quản lý xác nhận “email này có vẻ đúng” không làm email trở thành bằng chứng độc lập.
+If an adversary controls the mailbox, having a manager confirm “this email looks right” does not turn email into independent evidence.
 
-Tương tự, hai nhân viên cùng đọc một bộ thông tin lấy từ hộp thư chỉ tạo thêm người xem xét, không tạo thêm nguồn chứng minh danh tính.
+Similarly, two agents reading the same details pulled from a mailbox only add another reviewer, not another identity proof source.
 
-Phân tách nhiệm vụ giúp giảm sai sót hoặc lạm quyền. Nó bổ sung cho việc xác minh, không thay thế việc xác minh.
+Separation of duties reduces error and abuse. It complements verification; it never replaces verification.
 
-## 3. Đặt ranh giới: điều gì có thể linh hoạt, điều gì phải được giữ?
+## 3. Setting Boundaries: What Can Be Flexible, What Must Hold?
 
-Chính sách nên xác định trước những loại ngoại lệ được xét, giới hạn thẩm quyền và các điều kiện không được bỏ qua.
+Policy should define upfront which exception types may be considered, authority limits, and non-negotiable conditions.
 
-| Nhóm quy tắc | Ví dụ | Cách xử lý ngoại lệ |
+| Rule Group | Examples | Exception Handling |
 |---|---|---|
-| Quy trình hoặc thời gian | Hạn nộp hồ sơ, thứ tự xử lý, thời gian chờ trong một số trường hợp | Có thể linh hoạt nếu rủi ro được đánh giá và phạm vi được phê duyệt |
-| Hình thức bằng chứng | Một phương thức thay thế có liên kết đáng tin cậy với tài khoản nhưng chưa nằm trong luồng tự phục vụ | Cần đánh giá mức bảo đảm, tính độc lập và thẩm quyền chấp nhận |
-| Phạm vi quyền sau recovery | Cho phép thực hiện một hành động thay vì nhận toàn bộ quyền | Cần giới hạn thực tế ở phía máy chủ |
-| Điều kiện nền của quyết định | Đúng tài khoản, đúng hồ sơ, bằng chứng có giá trị và người phê duyệt có thẩm quyền | Không được coi là tùy chọn chỉ vì có yêu cầu khẩn |
-| Tính toàn vẹn và trách nhiệm | Token không bị phát lại, có dấu vết, quyết định không bị tự sửa | Cần giữ; không dùng ngoại lệ để bỏ kiểm soát nền |
+| Process or timing | Submission deadlines, handling order, waiting periods in certain cases | May be flexible if risk is assessed and scope is approved |
+| Evidence format | An alternative method reliably bound to the account yet outside self-service | Must assess assurance level, independence, and acceptance authority |
+| Post-recovery privilege scope | Permitting one action instead of full rights | Requires real backend enforcement |
+| Baseline decision conditions | Exact account, exact case, valid evidence, authorized approver | Never treated as optional solely due to urgency |
+| Integrity and accountability | Non-replayable tokens, audit trail, tamper-resistant decisions | Must hold; never use exceptions to waive foundational controls |
 
-Không nên cho phép “ngoại lệ mọi thứ” chỉ bằng một quyền quản trị cấp cao. Tổ chức cần định nghĩa ai được chấp nhận loại rủi ro nào và trường hợp nào không được phép recovery bằng đường ngoại lệ.
+Do not allow “exceptions to everything” via a single high-level admin privilege. Define who can accept which risk types and which cases cannot be recovered via exceptions.
 
-### Các bất biến thực tế
+### Practical Invariants
 
-Một tập bất biến minh họa có thể gồm:
+An illustrative set of invariants might include:
 
-- Người yêu cầu chưa được xác minh không được tự chọn bằng chứng mới rồi dùng nó để chứng minh quyền với tài khoản cũ.
-- Một phê duyệt không được chuyển sang tài khoản, hồ sơ hoặc hành động khác.
-- Một token đã hết hạn hoặc đã dùng không được chấp nhận lại; nếu cần tiếp tục, tạo quyền mới sau khi kiểm tra điều kiện.
-- Một ngoại lệ không được âm thầm cấp nhiều quyền hơn phạm vi được phê duyệt.
-- Người tiếp nhận không tự phê duyệt trường hợp mà chính sách yêu cầu người kiểm tra độc lập.
-- Quyết định phải có căn cứ và dấu vết; không chia sẻ token hoặc bí mật để “làm hộ” ngoài quy trình.
+- An unverified requester must not pick new evidence and use it to prove rights to the old account.
+- An approval must not transfer to another account, case, or action.
+- An expired or used token must not be re-accepted; to proceed, mint a new grant after checking conditions.
+- An exception must not silently grant broader privileges than approved.
+- The intake handler must not self-approve cases where policy requires independent review.
+- Decisions require grounding and trails; never share raw tokens or secrets to “do it for them” off-process.
 
-Nếu tổ chức cho phép thay đổi một quy tắc bảo mật cốt lõi ở cấp cao hơn, đó phải là quyết định quản trị được xác định riêng. Nhân viên hỗ trợ không được suy ra quyền ấy từ việc có nút thao tác trong công cụ.
+If the organization allows altering a core security rule at a higher tier, that must be a separately defined governance decision. Support staff must not infer such authority simply because a tool button exists.
 
-## 4. Đánh giá bằng chứng trước khi đánh giá sự thuận tiện
+## 4. Evaluate Evidence Before Convenience
 
-Cần tách hai câu hỏi:
+Separate two questions:
 
-1. Có lý do hợp lệ để không đi theo luồng chuẩn không?
-2. Có đủ căn cứ để cấp đúng quyền đang được yêu cầu không?
+1. Is there a valid reason not to follow the standard path?
+2. Is there sufficient basis to grant the exact privilege requested?
 
-Ví dụ, điện thoại hỏng là lý do hợp lệ khiến người dùng không nhận được MFA. Nó chưa chứng minh người đang liên hệ là chủ tài khoản.
+For instance, a broken phone is a valid reason the user cannot receive MFA. It does not prove the person contacting support owns the account.
 
-### Giá trị của các loại đầu vào
+### Value of Different Inputs
 
-| Đầu vào | Có thể giúp gì? | Điều không được tự suy ra |
+| Input | What It Can Help With | What Must Not Be Inferred |
 |---|---|---|
-| Câu chuyện mất thiết bị | Hiểu nhu cầu và chọn nhánh hỗ trợ | Không tự chứng minh quyền sở hữu |
-| Email từ địa chỉ đã đăng ký | Chứng minh một mức tiếp cận hộp thư nếu kênh được kiểm tra đúng | Không đủ chống người đã chiếm hộp thư |
-| Hóa đơn, thông tin hồ sơ hoặc lịch sử liên hệ | Đối chiếu ngữ cảnh | Có thể đã lộ trong email hoặc từ nguồn khác |
-| Yếu tố xác thực đã đăng ký từ trước | Có thể cung cấp bằng chứng mạnh theo cấu hình và chính sách | Không bảo đảm độc lập nếu cùng phụ thuộc vào một miền đã bị xâm nhập |
-| Mã dự phòng giữ riêng, còn hợp lệ | Bằng chứng sở hữu có thể dùng theo chính sách | Không còn độc lập nếu mã nằm trong hộp thư bị lộ |
-| Session có sẵn | Hỗ trợ đánh giá nếu đủ độ mới và mức xác thực | Cookie đơn thuần không đồng nghĩa chủ tài khoản đã được xác minh mạnh |
-| Người quản trị tổ chức xác nhận | Có thể có giá trị nếu quyền ủy nhiệm đã được thiết lập trước | Một người tự nhận là quản lý không tự có quyền chuyển tài khoản |
-| Tài liệu định danh | Có thể hỗ trợ trong mô hình danh tính phù hợp | Không tự liên kết với tài khoản cũ vốn không được xác lập danh tính |
+| Lost-device story | Understand need and pick support branch | Does not prove ownership |
+| Email from registered address | Proves some mailbox access if channel checked properly | Insufficient against mailbox compromise |
+| Invoices, profile info, or contact history | Context matching | May be exposed inside email or elsewhere |
+| Pre-registered authentication factor | Can provide strong evidence per config and policy | Not guaranteed independent if sharing a compromised domain |
+| Separately kept valid backup code | Ownership evidence usable per policy | Loses independence if stored in compromised mailbox |
+| Existing session | Aids assessment if sufficiently fresh and verified | A bare cookie does not equate to strongly verified owner |
+| Org admin confirmation | Can carry weight if delegation was established upfront | Someone claiming to be a manager lacks authority to transfer accounts |
+| Identity document | Can assist within an appropriate identity model | Does not link to legacy accounts lacking prior identity binding |
 
-Với passkey, cần xem xét cả yếu tố đã đăng ký và cách khôi phục tài khoản đồng bộ hoặc thiết bị liên quan. Tên phương thức không đủ để kết luận độc lập với sự cố.
+For passkeys, examine both the registered factor and recovery mechanisms of the sync account or linked devices. Method name alone cannot prove independence from the incident.
 
-### Không tăng độ tin cậy bằng số lượng thông tin yếu
+### Do Not Inflate Trust by Counting Weak Details
 
-Nhiều câu trả lời lấy từ cùng một hộp thư không tự trở thành nhiều nguồn độc lập. Điểm rủi ro hoặc số trường khớp hồ sơ cũng không nên được gọi là bằng chứng mật mã.
+Multiple answers pulled from the same mailbox do not become multiple independent sources. Risk scores or matching profile fields should also not be called cryptographic evidence.
 
-Nếu không còn bằng chứng đủ mạnh, có thể phải chưa cấp lại quyền. Đây là một kết quả cần được chính sách dự liệu, kèm hướng hỗ trợ rõ ràng, thay vì ép nhân viên chọn một cách xác minh không đáng tin.
+If no sufficiently strong evidence remains, access may have to remain ungranted. Policy must anticipate that outcome with clear guidance rather than pressuring agents into unreliable verification.
 
-## 5. Hồ sơ ngoại lệ: mô tả đúng quyết định cần phê duyệt
+## 5. Exception Record: Describing the Exact Decision Requiring Approval
 
-Một hồ sơ nên cho người khác hiểu vì sao ngoại lệ được đề xuất và chính xác điều gì sẽ xảy ra nếu chấp thuận.
+A record should let anyone understand why the exception is proposed and precisely what will happen if approved.
 
-| Trường | Nội dung cần có |
+| Field | Required Content |
 |---|---|
-| Định danh | Mã ngoại lệ và mã hồ sơ recovery liên quan |
-| Tài khoản đích | Định danh nội bộ ổn định; không chỉ là email có thể thay đổi |
-| Quy tắc bị lệch | Mã hoặc nội dung quy tắc, phiên bản chính sách |
-| Hành động đề xuất | Đổi gì, không kèm quyền ngầm nào khác |
-| Lý do | Trở ngại thật sự của luồng chuẩn và nhu cầu người dùng |
-| Bằng chứng | Loại bằng chứng, kết quả kiểm tra, thời điểm và giới hạn |
-| Giả định đe dọa | Email, thiết bị, session hoặc kênh nào có thể đã bị xâm nhập |
-| Rủi ro còn lại | Điều gì vẫn có thể xảy ra sau biện pháp bù |
-| Biện pháp bù | Cơ chế cụ thể, người thực hiện và bằng chứng hiệu lực |
-| Phê duyệt | Người đề xuất, người xác minh, người có thẩm quyền chấp nhận |
-| Phạm vi và thời hạn | Tài khoản, hành động, thời điểm bắt đầu, hạn cuối và số lần sử dụng |
-| Điều kiện vô hiệu | Thay đổi bảo mật, dấu hiệu gian lận, hết hạn hoặc hủy |
-| Kế hoạch hậu kiểm | Kiểm tra quyền tồn tại, thông báo và đóng hồ sơ |
+| Identifier | Exception ID and linked recovery case ID |
+| Target account | Stable internal identifier; not just a mutable email |
+| Deviated rule | Rule ID or text, policy version |
+| Proposed action | Exactly what changes, with no implied extra privileges |
+| Rationale | Real obstacle in standard flow and user need |
+| Evidence | Evidence type, verification result, timestamp, and limits |
+| Threat assumptions | Which email, device, session, or channel may be compromised |
+| Residual risk | What can still happen after compensating controls |
+| Compensating controls | Concrete mechanism, executor, and effectiveness evidence |
+| Approvals | Proposer, verifier, and risk-accepting authority |
+| Scope and lifetime | Account, action, start time, expiration, and usage count |
+| Invalidation conditions | Security changes, fraud signals, expiration, or cancellation |
+| Post-check plan | Checking persistent rights, notifications, and closing case |
 
-Mô tả “cho phép recovery theo ngoại lệ” quá rộng. Một mô tả tốt hơn là:
+Describing it as “allow recovery by exception” is too broad. A better description is:
 
-> Cho phép hồ sơ R-42 bổ sung một yếu tố MFA theo đúng kế hoạch đã phê duyệt, sau khi hoàn thành bằng chứng bắt buộc; áp dụng điều chỉnh thời gian chờ trong phạm vi quyết định E-17. Việc đổi email và tạo quyền ứng dụng cần quyết định riêng.
+> Authorize case R-42 to enroll one MFA factor per the exact approved plan after completing mandatory evidence; apply waiting-period adjustment within decision E-17 scope. Email changes and app permission grants require separate decisions.
 
-Mã R-42 và E-17 chỉ là ký hiệu minh họa. Nội dung phê duyệt thực tế phải đủ cụ thể để máy chủ và người vận hành xác định được hành động hợp lệ.
+IDs R-42 and E-17 are illustrative labels only. Actual approval content must be specific enough for servers and operators to determine valid actions.
 
-### Không đưa bí mật vào hồ sơ hành chính
+### Keep Secrets Out of Administrative Tickets
 
-Không chép OTP, token reset, mã dự phòng, cookie hoặc khóa riêng vào ticket. Ghi tham chiếu đến kết quả xác minh và lưu dữ liệu nhạy cảm ở đúng hệ thống có kiểm soát khi thật sự cần.
+Never paste OTPs, reset tokens, backup codes, cookies, or private keys into tickets. Record references to verification results and store sensitive data in proper controlled systems only when genuinely necessary.
 
-Hồ sơ cũng không nên thu thập thêm dữ liệu danh tính chỉ để tạo cảm giác chắc chắn. Bằng chứng phải có vai trò rõ trong việc liên kết người yêu cầu với tài khoản.
+Cases should also not collect extra identity data merely to feel certain. Evidence must play a clear role in linking the requester to the account.
 
-## 6. Biện pháp bù phải tác động vào đúng rủi ro
+## 6. Compensating Controls Must Target the Actual Risk
 
-Biện pháp bù là kiểm soát bổ sung giúp giảm nguy cơ khi chấp nhận một độ lệch. Không phải hành động bổ sung nào cũng bù được rủi ro bị tăng.
+A compensating control is an extra safeguard reducing danger when accepting a deviation. Not every extra step compensates for the increased risk.
 
-| Rủi ro do ngoại lệ | Biện pháp có thể có ý nghĩa | Giới hạn |
+| Risk from Exception | Potentially Meaningful Control | Limitations |
 |---|---|---|
-| Rút ngắn khoảng phát hiện của người dùng | Bằng chứng độc lập mạnh hơn, thông báo qua kênh đã thiết lập và hạn chế hành động phù hợp | Không có phản đối không tự là đồng ý |
-| Cho phép một hành động thủ công nhạy cảm | Phê duyệt độc lập, quyền thao tác một lần, ràng buộc tài khoản và kế hoạch | Nhiều người duyệt không sửa được bằng chứng giả |
-| Nguy cơ duy trì quyền sau recovery | Kế hoạch xử lý session, refresh token và yếu tố cũ | Phải kiểm tra hiệu lực; chỉ gửi lệnh thu hồi chưa đủ |
-| Nguy cơ sử dụng lại quyết định | Hạn hiệu lực ngắn, tiêu thụ nguyên tử và kiểm tra trạng thái hiện hành | Hết hạn phê duyệt không tự thu hồi quyền đã cấp |
-| Nguy cơ mở rộng quyền | Recovery context có phạm vi hẹp, API chỉ chấp nhận hành động được duyệt | Ẩn nút giao diện không giới hạn được API |
-| Khó điều tra quyết định thủ công | Dấu vết đầy đủ, tham chiếu bằng chứng và hậu kiểm | Nhật ký chỉ giúp truy vết, không trực tiếp ngăn mọi hành vi chiếm đoạt |
+| Shortened user detection window | Stronger independent evidence, notifications via established channel, and appropriate action limits | Lack of objection does not equal consent |
+| Permitting a sensitive manual action | Independent approval, single-use operation grant, account and plan binding | Multiple approvers cannot fix fake evidence |
+| Risk of post-recovery persistence | Plan for sessions, refresh tokens, and old factors | Must verify effectiveness; merely sending a revoke command is insufficient |
+| Risk of decision reuse | Short validity window, atomic consumption, and current-state checks | Approval expiry does not auto-revoke granted rights |
+| Risk of privilege expansion | Narrow-scope recovery context; API accepts only approved actions | Hiding UI buttons does not restrict APIs |
+| Hard-to-investigate manual decisions | Full audit trail, evidence references, and post-checks | Logs aid traceability; they do not directly prevent takeover |
 
-### Ví dụ các biện pháp bù không đủ
+### Examples of Insufficient Compensating Controls
 
-- Thêm một OTP vào cùng hộp thư đang bị nghi xâm nhập.
-- Đợi lâu hơn nhưng không có bằng chứng nào mới.
-- Chặn đổi email nhưng vẫn cho tải toàn bộ dữ liệu nhạy cảm.
-- Cho người dùng mới đăng ký passkey rồi dùng passkey đó để chứng minh họ có quyền recovery trước khi đăng ký.
-- Yêu cầu nhân viên viết ghi chú dài hơn trong khi công cụ vẫn cho cấp toàn quyền.
+- Sending another OTP to the exact mailbox suspected compromised.
+- Waiting longer without obtaining any new evidence.
+- Blocking email changes while still allowing full sensitive data export.
+- Letting the user enroll a new passkey and then using that passkey to prove they were authorized for the preceding recovery.
+- Requiring agents to write longer notes while tools still grant full privileges.
 
-Một biện pháp bù cần trả lời được: nó giảm khả năng hoặc hậu quả của đường tấn công nào, bằng cơ chế gì, và làm sao biết nó đã có hiệu lực?
+A compensating control must answer: which attack path's likelihood or impact does it reduce, through what mechanism, and how do we verify it took effect?
 
 
-## 7. Vòng đời một ngoại lệ
+## 7. Lifecycle of an Exception
 
-Một ngoại lệ cần có trạng thái rõ ràng từ lúc tiếp nhận đến lúc kết thúc.
+An exception needs clear states from intake through closure.
 
 ~~~mermaid
 flowchart TD
-    A["Tiếp nhận yêu cầu"] --> B["Phân loại quy tắc và thẩm quyền"]
-    B --> C["Xác minh bằng chứng và đánh giá rủi ro"]
-    C --> D{"Đủ điều kiện xét duyệt?"}
-    D -->|Không| E["Từ chối hoặc yêu cầu thêm bằng chứng"]
-    D -->|Có| F["Phê duyệt phạm vi và biện pháp bù"]
-    F --> G["Chờ điều kiện thực thi"]
-    G --> H{"Còn hiệu lực và điều kiện vẫn đúng?"}
-    H -->|Có| I["Thực thi đúng một lần"]
-    H -->|Không| J["Hủy, hết hạn hoặc đánh giá lại"]
-    I --> K["Hậu kiểm quyền và đóng hồ sơ"]
+    A["Intake request"] --> B["Classify rule and authority"]
+    B --> C["Verify evidence and assess risk"]
+    C --> D{"Eligible for review?"}
+    D -->|No| E["Deny or request more evidence"]
+    D -->|Yes| F["Approve scope and compensating controls"]
+    F --> G["Await execution conditions"]
+    G --> H{"Still valid and conditions hold?"}
+    H -->|Yes| I["Execute exactly once"]
+    H -->|No| J["Cancel, expire, or re-evaluate"]
+    I --> K["Post-check privileges and close case"]
 ~~~
 
-### Bước 1: Tiếp nhận qua kênh được kiểm soát
+### Step 1: Intake Through Controlled Channels
 
-Gắn yêu cầu với đúng hồ sơ recovery và tài khoản nội bộ. Kiểm tra các yêu cầu liên quan để tránh một quyết định từ chối bị bỏ qua chỉ bằng cách mở ticket mới.
+Bind the request to the exact recovery case and internal account. Check related requests to avoid a denial being bypassed simply by opening a new ticket.
 
-Việc liên kết hồ sơ cần có kiểm soát truy cập và cách xử lý trùng hợp hợp lệ. Không tự gắn nhãn mọi người dùng mở lại yêu cầu là gian lận; có thể họ chưa nhận được giải thích hoặc hỗ trợ phù hợp.
+Case linking requires access controls and handling for legitimate duplicates. Do not automatically label every user reopening a request as fraudulent; they may simply lack clear explanation or proper support.
 
-### Bước 2: Phân loại và kiểm tra thẩm quyền
+### Step 2: Classify and Check Authority
 
-Xác định yêu cầu nằm trong chính sách hay thật sự cần ngoại lệ. Nếu không thuộc loại được phép xét, chuyển tới đúng cấp hoặc từ chối.
+Determine whether the request falls within policy or genuinely requires an exception. If outside reviewable categories, escalate to the proper tier or deny.
 
-Không để công cụ mặc định rằng mọi nhân viên có quyền sửa tài khoản đều có quyền chấp nhận rủi ro ngoại lệ.
+Do not let tools assume every agent who can edit accounts holds authority to accept exception risk.
 
-### Bước 3: Xác minh và đánh giá
+### Step 3: Verify and Assess
 
-Ghi rõ yếu tố đã mất, kênh có thể bị xâm nhập và hành động được đề xuất. Kiểm tra tính hợp lệ, độ mới và sự độc lập của bằng chứng.
+Document lost factors, potentially compromised channels, and proposed actions. Check evidence validity, freshness, and independence.
 
-Đánh giá phải xét cả rủi ro chiếm đoạt, mất dữ liệu và việc người dùng thật không thể recovery. Tuy nhiên, thiệt hại do chậm xử lý không tự chứng minh người yêu cầu có quyền truy cập.
+Assessment must weigh takeover risk, data loss, and legitimate users being unable to recover. However, harm from delay does not prove the requester owns the account.
 
-### Bước 4: Phê duyệt quyết định cụ thể
+### Step 4: Approve a Concrete Decision
 
-Người phê duyệt xem đúng kế hoạch, bằng chứng và biện pháp bù. Nếu kế hoạch thay đổi sau phê duyệt, quyết định cũ không tự bao phủ phần mới.
+The approver reviews the exact plan, evidence, and compensating controls. If the plan changes after approval, the old decision does not cover the new parts.
 
-Có thể yêu cầu một người khác thực hiện hoặc kiểm tra hành động nhạy cảm. Cơ chế này cần được hỗ trợ bằng quyền hệ thống, không chỉ bằng hướng dẫn rằng “nên nhờ đồng nghiệp xem”.
+Another person may be required to execute or verify sensitive actions. This must be backed by system permissions, not merely guidance saying “ask a teammate to take a look.”
 
-### Bước 5: Kiểm tra lại ngay trước thực thi
+### Step 5: Re-Verify Immediately Before Execution
 
-Một quyết định hợp lệ ở thời điểm duyệt có thể không còn phù hợp khi thực hiện. Ví dụ:
+A decision valid at approval time may no longer hold at execution. Examples:
 
-- Người dùng thật vừa thay yếu tố hoặc kênh recovery.
-- Có cảnh báo chiếm đoạt mới.
-- Bằng chứng đã hết độ mới.
-- Một hồ sơ recovery khác đã hoàn tất.
-- Phê duyệt đã bị hủy hoặc hết hạn.
+- The real user just changed factors or recovery channels.
+- A new takeover alert appeared.
+- Evidence freshness expired.
+- Another recovery case completed.
+- The approval was canceled or expired.
 
-Cần kiểm tra lại các điều kiện nền, thay vì chỉ kiểm tra rằng ticket có chữ “approved”.
+Re-check baseline conditions rather than checking only that the ticket says “approved.”
 
-### Bước 6: Thực thi và hậu kiểm
+### Step 6: Execute and Post-Check
 
-Áp dụng đúng hành động đã duyệt, đánh dấu quyền ngoại lệ đã dùng và xử lý session theo kế hoạch. Sau đó kiểm tra kết quả, thông báo phù hợp và đóng hồ sơ khi các công việc cần thiết đã hoàn tất.
+Apply only the approved action, mark the exception grant consumed, and handle sessions per plan. Then verify outcomes, notify appropriately, and close the case once required tasks finish.
 
-Không đánh dấu thành công nếu hệ thống mới xếp hàng thu hồi session mà chưa biết việc thu hồi có hiệu lực hay không.
+Do not mark success if session revocation was merely enqueued without knowing whether revocation actually took effect.
 
-## 8. Biến phê duyệt thành quyền thực thi có giới hạn
+## 8. Turning Approval into Scoped Execution Authority
 
-Một lỗi thiết kế phổ biến là dùng cờ chung như `recoveryApproved = true`. Cờ đó không cho biết duyệt điều gì, cho tài khoản nào, còn hiệu lực bao lâu và đã dùng chưa.
+A common design flaw is using a generic flag like `recoveryApproved = true`. That flag fails to say what was approved, for which account, for how long, or whether it was used.
 
-Một bản ghi quyền ngoại lệ có thể chứa:
+An exception grant record may contain:
 
 ~~~text
 exception_id
@@ -266,25 +266,25 @@ consumed_at
 revoked_at
 ~~~
 
-Đây là mô hình minh họa, không phải danh sách trường bắt buộc cho mọi hệ thống.
+This is an illustrative model, not a mandatory field list for every system.
 
-### Các ràng buộc quan trọng
+### Key Bindings
 
-**Tài khoản và hồ sơ.** Quyền phải gắn với định danh nội bộ ổn định. Không chỉ dựa vào địa chỉ email người yêu cầu gửi lên, đặc biệt khi hành động đang xét là đổi email.
+**Account and case.** Grants must bind to a stable internal ID. Do not rely solely on a requester-submitted email, especially when the action is changing email.
 
-**Kế hoạch và hành động.** Nếu ngoại lệ cho phép điều chỉnh thời gian chờ để bổ sung MFA, nó không tự cho đổi email, xuất dữ liệu hoặc tạo token API. Kế hoạch nên lấy từ trạng thái đáng tin cậy phía máy chủ và có thể kiểm tra việc bị sửa.
+**Plan and actions.** If an exception adjusts a waiting period to add MFA, it does not allow changing email, exporting data, or minting API tokens. The plan should come from authoritative server state and be tamper-detectable.
 
-**Bằng chứng và phiên bản bảo mật.** Kết quả xác minh phải còn giá trị. Thay đổi yếu tố, kênh recovery hoặc sự kiện quan trọng có thể yêu cầu đánh giá lại quyết định.
+**Evidence and security version.** Verification results must remain valid. Changes to factors, recovery channels, or major events may require re-evaluating the decision.
 
-**Thời gian và trạng thái.** Quyền chưa đến thời điểm sử dụng, hết hạn, bị thu hồi hoặc đã tiêu thụ đều không được dùng tiếp.
+**Timing and state.** Grants not yet active, expired, revoked, or already consumed must not be reused.
 
-**Ngữ cảnh thực thi.** Có mã ngoại lệ không tự là đủ. Người dùng hoặc nhân viên thực hiện còn phải thỏa yêu cầu xác thực, phân quyền và ràng buộc với hồ sơ tương ứng.
+**Execution context.** Possessing an exception ID is insufficient alone. The executing user or agent must also satisfy authentication, authorization, and case-binding rules.
 
-**Số lần áp dụng.** Việc kiểm tra và đánh dấu sử dụng phải nguyên tử đối với thay đổi bảo mật. Hai yêu cầu đồng thời không được cùng biến một phê duyệt thành hai lần cấp quyền.
+**Execution count.** Checking and marking consumption must be atomic with the security change. Two concurrent requests must never turn one approval into two authorizations.
 
-Nếu cần token để truyền quyền giữa các thành phần, token phải khó đoán hoặc được bảo vệ toàn vẹn phù hợp, có mục đích và hạn riêng. Chữ ký đúng không chứng minh rằng quyền chưa bị thu hồi hoặc chưa dùng; thiết kế vẫn cần cách kiểm tra trạng thái hiện hành.
+If a token passes authority across components, it must be unpredictable or suitably integrity-protected, with dedicated purpose and expiry. A valid signature does not prove the grant was neither revoked nor used; design still needs live-state checks.
 
-### Mã giả cho ranh giới thực thi
+### Pseudocode for Execution Boundary
 
 ~~~text
 function executeRecoveryException(exceptionId, context, submittedAction):
@@ -329,165 +329,165 @@ function executeRecoveryException(exceptionId, context, submittedAction):
     return nextStepWithOnlyApprovedPermissions()
 ~~~
 
-Mã giả này diễn tả các bất biến, không bao quát toàn bộ triển khai. Với thao tác nhiều bước như đăng ký yếu tố mới, mỗi bước cần được ràng buộc với đúng challenge, hồ sơ và hành động; không chỉ tin dữ liệu do trình duyệt gửi lên.
+This pseudocode expresses invariants, not full implementation coverage. For multi-step operations like enrolling a new factor, each step must bind to the exact challenge, case, and action; do not trust browser-submitted values alone.
 
-Nếu nhiều dịch vụ cùng quản lý credential và session, cần cơ chế phối hợp, tính lặp lại an toàn và ranh giới thu hồi thực tế. Không thể tạo một transaction cơ sở dữ liệu cục bộ rồi giả định mọi quyền ở dịch vụ khác đã đổi nguyên tử theo nó.
+If multiple services manage credentials and sessions, safe idempotency, coordination, and real revocation boundaries are required. You cannot run one local database transaction and assume privileges across other services changed atomically with it.
 
-Thứ tự khóa và xử lý retry cũng cần nhất quán. Sau một timeout, hệ thống nên tra kết quả của cùng thao tác để tránh áp dụng lại, thay vì cấp thêm một ngoại lệ mới mà không biết ngoại lệ trước đã thực thi hay chưa.
+Lock ordering and retry handling must also be consistent. After a timeout, look up the outcome of the same operation to avoid re-applying, rather than issuing another exception without knowing whether the first already executed.
 
-## 9. Hết hạn, hủy và thu hồi: ba việc khác nhau
+## 9. Expiration, Cancellation, and Revocation: Three Distinct Actions
 
-Một quyền ngoại lệ chưa dùng có thể tự hết hạn. Một quyết định đã dùng có thể để lại thay đổi lâu dài. Đây là hai vòng đời cần quản lý riêng.
+An unused exception grant can expire on its own. An already-used decision can leave lasting changes. These are two separate lifecycles.
 
-### Hết hạn trước khi sử dụng
+### Expiring Before Use
 
-Khi quá hạn, quyền không được thực thi. Nếu người dùng vẫn cần tiếp tục, kiểm tra lại điều kiện và phát hành quyết định phù hợp; không sửa trực tiếp thời hạn để biến một phê duyệt cũ thành quyền vô hạn.
+Once expired, the grant must not execute. If the user still needs to continue, re-check conditions and issue a fresh decision; never directly edit timestamps to turn an old approval into an indefinite grant.
 
-Gia hạn cũng là một quyết định cần thẩm quyền và căn cứ. Một số bằng chứng có thể phải xác minh lại thay vì chỉ tăng `expires_at`.
+Extending a deadline is also a decision requiring authority and grounding. Some evidence may require re-verification rather than simply bumping `expires_at`.
 
-### Hủy hoặc thu hồi trước khi sử dụng
+### Canceling or Revoking Before Use
 
-Một phê duyệt cần bị vô hiệu khi người có thẩm quyền rút lại, xuất hiện sự kiện làm giả định ban đầu sai hoặc hồ sơ kết thúc theo nhánh khác.
+An approval must be invalidated when withdrawn by an authorized person, when events invalidate initial assumptions, or when the case closes via another branch.
 
-Nếu lưu quyền trong token tự chứa, phải cân nhắc cách vô hiệu trước hạn. Việc ghi “revoked” trong ticket không có tác dụng nếu API chỉ kiểm tra chữ ký token và không biết trạng thái thu hồi.
+If privileges live inside self-contained tokens, plan how to invalidate early. Writing “revoked” in a ticket does nothing if APIs check only token signatures without knowing revocation state.
 
-### Sau khi đã sử dụng
+### After Use
 
-Giả sử ngoại lệ chỉ có hiệu lực mười phút, nhưng trong mười phút đó đối thủ đăng ký được một passkey. Hết mười phút không làm passkey tự biến mất.
+Suppose an exception lasted ten minutes, yet within those ten minutes an adversary enrolled a passkey. The passing of ten minutes does not make that passkey disappear.
 
-Kế hoạch hậu kiểm phải xem xét các hậu quả:
+Post-check plans must examine consequences:
 
-- Yếu tố mới nào được thêm và yếu tố cũ nào bị xóa?
-- Session hoặc refresh token nào được cấp?
-- Kênh recovery có thay đổi không?
-- Quyền ứng dụng, token API hoặc dấu tin cậy thiết bị có phát sinh không?
-- Dữ liệu nhạy cảm đã được truy cập hay xuất ra chưa?
+- Which new factors were added and which old factors removed?
+- Which sessions or refresh tokens were issued?
+- Did recovery channels change?
+- Did app permissions, API tokens, or device trust markers appear?
+- Was sensitive data accessed or exported?
 
-Nếu phát hiện quyết định sai sau thực thi, cần xử lý như một sự kiện bảo mật phù hợp: hạn chế quyền, thu hồi yếu tố và session liên quan, xác minh lại quyền sở hữu và điều tra phạm vi ảnh hưởng.
+If a mistaken execution is discovered afterward, treat it as an appropriate security incident: restrict rights, revoke related factors and sessions, re-verify ownership, and investigate impact scope.
 
-Không phải mọi thay đổi đều đảo ngược được. Thu hồi session không thể lấy lại dữ liệu đã bị đọc. Vì vậy, kiểm soát trước thực thi và hạn chế quyền ngay sau recovery có vai trò khác với hậu kiểm.
+Not every change is reversible. Revoking sessions cannot un-read data. Hence, pre-execution controls and immediate post-recovery restrictions serve a different role than post-checks.
 
-### Đóng hồ sơ không đồng nghĩa xóa dấu vết
+### Closing a Case Does Not Mean Erasing the Trail
 
-Có thể đóng hồ sơ sau khi công việc hoàn tất, nhưng phải giữ được lịch sử quyết định theo chính sách lưu giữ và quyền truy cập của dịch vụ. Không sửa lịch sử để làm một ngoại lệ bị thu hồi trông như chưa từng được phê duyệt.
+Cases may close once work finishes, yet decision history must be retained per the service's retention and access policy. Never alter history to make a revoked exception look as if it had never been approved.
 
-## 10. Hai ví dụ ra quyết định
+## 10. Two Decision Examples
 
-### Ví dụ A: đề nghị rút ngắn thời gian chờ
+### Example A: Request to Shorten a Waiting Period
 
-Một dịch vụ có quy tắc minh họa: bổ sung yếu tố MFA sau recovery phải chờ 24 giờ. Người dùng mất thiết bị chứa ứng dụng MFA nhưng vẫn có một khóa bảo mật đã đăng ký trước sự cố và còn đáp ứng yêu cầu xác thực độc lập của dịch vụ.
+A hypothetical service has a rule: adding an MFA factor after recovery requires waiting 24 hours. A user lost the device holding their MFA app yet still has a pre-incident registered security key meeting the service's independent authentication rules.
 
-Người dùng đề nghị rút ngắn thời gian chờ vì cần tiếp tục công việc. Giả sử chính sách cho phép xét ngoại lệ thời gian chờ khi có đủ bằng chứng và được đúng cấp phê duyệt.
+The user requests shortening the waiting period to resume work. Suppose policy permits reviewing timing exceptions when evidence is sufficient and approved at the proper level.
 
-Phân tích cần tách rõ:
+Analysis should separate:
 
-- **Quy tắc bị lệch:** thời gian chờ, không phải yêu cầu chứng minh quyền sở hữu.
-- **Bằng chứng:** khóa bảo mật đã đăng ký, được kiểm tra theo yêu cầu của dịch vụ; không phải thiết bị mới do người yêu cầu vừa thêm.
-- **Rủi ro tăng:** giảm khoảng thời gian phát hiện và phản ứng trước khi thay đổi.
-- **Biện pháp bù:** kiểm tra nguy cơ xâm nhập, thông báo qua kênh đã thiết lập, giới hạn hành động và kế hoạch session phù hợp.
-- **Phạm vi:** đúng hồ sơ, đúng hành động bổ sung MFA; các thay đổi khác vẫn theo chính sách.
-- **Thực thi:** chỉ sau thời điểm mới được phê duyệt, còn hạn, dùng một lần và kiểm tra lại trạng thái tài khoản.
+- **Deviated rule:** the waiting period, not the ownership proof requirement.
+- **Evidence:** registered security key verified per service rules; not a new device just added by the requester.
+- **Increased risk:** reduced detection and reaction window before the change takes effect.
+- **Compensating controls:** compromise checks, notifications via established channels, action restrictions, and appropriate session plan.
+- **Scope:** exact case, exact action to add MFA; other changes still follow policy.
+- **Execution:** only after the newly approved time, before expiry, single-use, with account state re-checked.
 
-Ngay cả khi có bằng chứng mạnh, người xét duyệt vẫn có thể từ chối nếu xuất hiện dấu hiệu rủi ro khác. Con số 24 giờ chỉ nhằm minh họa loại quy tắc; không phải khuyến nghị thời gian chờ chung.
+Even with strong evidence, reviewers may still deny if other risk indicators appear. The 24-hour number merely illustrates the rule type, not a universal waiting-period recommendation.
 
-Nếu trường hợp này xuất hiện thường xuyên và có thể mô tả điều kiện an toàn ổn định, nên đưa thành nhánh chính sách được quản lý, thay vì phê duyệt ngoại lệ lặp lại.
+If this scenario occurs frequently and stable safe conditions can be defined, promote it into a managed policy branch rather than repeatedly approving exceptions.
 
-### Ví dụ B: người yêu cầu chỉ còn hộp thư và lịch sử hóa đơn
+### Example B: Requester Holds Only Mailbox and Invoice History
 
-Một người liên hệ cho biết đã mất mật khẩu, MFA và mọi thiết bị. Họ gửi email từ đúng địa chỉ, đọc được hóa đơn cũ và nói rằng việc chậm recovery gây thiệt hại lớn.
+Someone contacts support stating they lost password, MFA, and all devices. They email from the registered address, read past invoices, and claim delayed recovery causes severe harm.
 
-Những dữ liệu này phù hợp cả với người dùng thật lẫn một đối thủ đang kiểm soát hộp thư. Nếu tài khoản đòi hỏi bằng chứng độc lập và không có bằng chứng phù hợp, lý do khẩn cấp không đủ để xóa yếu tố.
+These details fit both a real user and an adversary controlling the mailbox. If the account requires independent evidence and lacks suitable proof, urgency is insufficient to remove factors.
 
-Một quyết định thích hợp có thể là:
+An appropriate decision might be:
 
-1. Chưa cấp quyền đổi yếu tố hoặc session đầy đủ.
-2. Giải thích rằng các bằng chứng hiện có chưa đáp ứng điều kiện, không hướng dẫn cách né kiểm soát.
-3. Kiểm tra các phương án dự phòng hoặc thẩm quyền ủy nhiệm đã thiết lập trước nếu thật sự có.
-4. Chuyển cấp theo phạm vi được phép khi cần, không hứa kết quả recovery.
-5. Ghi rõ giới hạn và hướng dẫn người dùng xử lý kênh email nếu nghi bị xâm nhập.
+1. Do not grant factor changes or full sessions yet.
+2. Explain that current evidence does not meet requirements, without instructing how to bypass controls.
+3. Check pre-established fallbacks or delegated authorities if any genuinely exist.
+4. Escalate within permitted scope when needed, without promising a recovery outcome.
+5. Document limits and guide the user on securing the email channel if compromise is suspected.
 
-Thu thập thêm nhiều thông tin từ cùng hộp thư hoặc yêu cầu một đồng nghiệp bấm duyệt không khắc phục điểm thiếu căn bản.
+Collecting more details from the same mailbox or asking a teammate to click approve does not fix the missing foundational proof.
 
-Ở dịch vụ chỉ dùng email làm gốc tin cậy, quyết định có thể khác vì mức bảo đảm sản phẩm đã chấp nhận khác. Tuy nhiên, không được tuyên bố luồng ấy đã chống được đối thủ kiểm soát email.
+In a service that intentionally uses email alone as its trust root, decisions may differ because accepted product assurance differs. Even then, never claim that flow resists an adversary who controls email.
 
-## 11. Tình huống khẩn cấp và tài khoản nhạy cảm
+## 11. Emergencies and Sensitive Accounts
 
-### Khẩn cấp về vận hành không tự là quyền với tài khoản
+### Operational Emergencies Are Not Account Authority
 
-Một nhà cung cấp OTP bị gián đoạn có thể khiến nhiều người không recovery được. Cần kích hoạt phương án dự phòng đã phê duyệt, giới hạn đúng nhóm bị ảnh hưởng và theo dõi tác động.
+An OTP provider outage may prevent many users from recovering. Activate pre-approved fallbacks, restrict scope strictly to the affected cohort, and monitor impact.
 
-Tắt MFA hoặc đổi mọi tài khoản sang email-only là một thay đổi diện rộng về mức bảo đảm. Nó không nên bị ngụy trang thành hàng nghìn ngoại lệ nhỏ.
+Disabling MFA or switching every account to email-only is a broad assurance-level change. It must not be disguised as thousands of tiny exceptions.
 
-Một thay đổi khẩn cấp cần có:
+An emergency change requires:
 
-- Người có thẩm quyền trực và phạm vi quyết định.
-- Điều kiện kích hoạt, thời điểm hết hiệu lực và người theo dõi.
-- Kiểm soát được giữ lại cùng rủi ro còn lại.
-- Kế hoạch quay lui không mở lại đường đã biết là nguy hiểm.
-- Rà soát sau sự kiện và xác nhận cấu hình tạm đã kết thúc.
+- An on-call authority and decision scope.
+- Activation criteria, expiration time, and an owner monitoring it.
+- Retained controls alongside residual risk.
+- A rollback plan that does not reopen a known dangerous path.
+- Post-incident review and confirmation that temporary config ended.
 
-### Tài khoản quản trị và quyền ủy nhiệm
+### Admin Accounts and Delegated Authority
 
-Tài khoản nhạy cảm có thể cần ngưỡng thẩm quyền cao hơn, người kiểm tra độc lập hoặc không cho phép một số loại ngoại lệ.
+Sensitive accounts may require higher authority thresholds, independent verifiers, or disallowing certain exception classes entirely.
 
-Trong môi trường tổ chức, quyền của quản trị viên để cấp lại tài khoản phải được xác lập trước và xác minh qua kênh đáng tin cậy. Việc nhận một thư tự nhận là lãnh đạo không tạo quyền ủy nhiệm.
+In organizational environments, an admin's authority to re-provision accounts must be established upfront and verified through trusted channels. Receiving an email claiming to be an executive creates no delegation authority.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- Xác minh một cá nhân là người dùng cũ.
-- Thực hiện quyền quản trị hợp lệ của tổ chức để gán lại quyền.
+- Verifying an individual is the former user.
+- Exercising valid organizational admin authority to reassign permissions.
 
-Hai cơ sở cấp quyền này có thể dẫn tới quy trình khác nhau và cần được ghi đúng, không gọi mọi thao tác quản trị là đã chứng minh danh tính của người dùng trước đó.
+These two authorization bases may follow different workflows and must be recorded accurately, rather than calling every admin action proof of the prior user's identity.
 
-Nếu có cơ chế truy cập khẩn cấp cho quản trị, cơ chế ấy cần phạm vi, người sở hữu và vòng đời riêng. Không dùng một tài khoản khẩn cấp dùng chung để tùy ý recovery tài khoản khách hàng.
+If an emergency admin access mechanism exists, it needs its own scope, owner, and lifecycle. Never use a shared break-glass account to arbitrarily recover customer accounts.
 
-## 12. Quan sát, chống lạm dụng và học từ ngoại lệ
+## 12. Observability, Anti-Abuse, and Learning from Exceptions
 
-Nhật ký ngoại lệ cần đủ để trả lời: ai đề xuất, ai kiểm tra, ai phê duyệt, dựa trên phiên bản và bằng chứng nào, hành động gì đã được thực hiện, kết quả ra sao.
+Exception logs must answer: who proposed, who verified, who approved, based on which policy version and evidence, which action executed, and what resulted.
 
-Không ghi bí mật recovery vào log. Dữ liệu danh tính, mạng và thiết bị cần được hạn chế truy cập và lưu theo nhu cầu thực tế.
+Do not log recovery secrets. Identity, network, and device data require access restrictions and retention tied to real need.
 
-### Các mẫu nên điều tra
+### Patterns Worth Investigating
 
-- Một người mở nhiều hồ sơ cho cùng tài khoản sau khi bị từ chối.
-- Nhiều tài khoản dùng cùng một câu chuyện hoặc nguồn liên hệ.
-- Một nhân viên có tỷ lệ phê duyệt cao bất thường ở một loại ngoại lệ.
-- Phê duyệt diễn ra rất nhanh nhưng không có bằng chứng bắt buộc.
-- Kế hoạch bị sửa sau khi đã duyệt.
-- Quyền ngoại lệ được dùng sát hạn nhiều lần hoặc xuất hiện retry không có kết quả rõ.
-- Một loại ngoại lệ liên tục được gia hạn hoặc không có bằng chứng thu hồi.
+- One requester opening multiple cases for the same account after denial.
+- Multiple accounts using the same story or contact source.
+- One agent showing unusually high approval rates for a given exception type.
+- Very fast approvals missing mandatory evidence.
+- Plans modified after approval.
+- Exception grants used repeatedly near expiry or retries with unclear results.
+- One exception type continuously extended or lacking revocation proof.
 
-Các mẫu này là tín hiệu để kiểm tra, không phải kết luận tự động về người dùng hoặc nhân viên.
+These patterns are signals to inspect, not automatic verdicts about users or staff.
 
-Giới hạn tần suất có thể áp dụng cho tạo yêu cầu, thử bằng chứng và liên hệ hỗ trợ. Cần tránh để đối thủ dễ khóa người dùng thật bằng cách tạo nhiều yêu cầu cho tài khoản của họ; luôn phải xem tác động từ chối dịch vụ và có đường xử lý phù hợp.
+Rate limits can apply to request creation, evidence attempts, and support contact. Avoid letting adversaries easily lock out real users by generating many requests for their accounts; always assess denial-of-service impact and provide suitable handling.
 
-### Số liệu cần đọc theo ngữ cảnh
+### Reading Metrics in Context
 
-Có thể theo dõi số yêu cầu, tỷ lệ phê duyệt, lý do từ chối, thời gian xử lý, số quyền đã dùng, số hết hạn, số lần gia hạn và sự cố liên quan.
+Track request counts, approval rates, denial reasons, handling times, used grants, expired grants, extension counts, and related incidents.
 
-Khi tính tỷ lệ, nêu rõ đơn vị là yêu cầu, hồ sơ ngoại lệ hay tài khoản. Một tài khoản có thể tạo nhiều yêu cầu. Cũng cần xét độ trễ phát hiện chiếm đoạt; “chưa có khiếu nại” không chứng minh mọi quyết định đều đúng.
+When calculating rates, state the unit: request, exception case, or account. One account can generate many requests. Also account for takeover detection lag; “zero complaints yet” does not prove every decision was right.
 
-Không tối ưu riêng thời gian xử lý hoặc tỷ lệ chấp thuận. Các chỉ số này có thể tăng khi nhân viên bỏ kiểm soát. Cần đọc cùng chất lượng bằng chứng, hậu quả quyền hạn và việc người dùng thật bị chặn nhầm.
+Never optimize handling time or acceptance rate in isolation. Those numbers can improve when agents skip controls. Read them alongside evidence quality, privilege impact, and legitimate users wrongly blocked.
 
-Nếu một ngoại lệ an toàn lặp lại thường xuyên, xem xét đưa thành luồng chuẩn với điều kiện rõ. Nếu ngoại lệ chủ yếu tồn tại để né một quy tắc bất tiện nhưng cần thiết, cần cải tiến phương án phục hồi thay vì âm thầm hạ bảo đảm.
+If a safe exception repeats frequently, consider turning it into a standard flow with explicit conditions. If an exception mostly exists to skirt an inconvenient yet necessary rule, improve recovery options instead of quietly lowering assurance.
 
-## 13. Câu hỏi kiểm tra trước khi cho thực thi
+## 13. Pre-Execution Checklist
 
-Danh sách sau dùng để thiết kế và vận hành quy trình, không phải kết quả kiểm thử của một hệ thống cụ thể:
+The list below guides workflow design and operations, not test results for any specific system:
 
-1. Đã chỉ ra đúng quy tắc bị lệch và phiên bản chính sách chưa?
-2. Có đường chuẩn hoặc phương án dự phòng hợp lệ nào chưa được xem xét không?
-3. Bằng chứng có thực sự liên kết với tài khoản cũ, còn mới và độc lập với sự cố không?
-4. Người phê duyệt có thẩm quyền với loại tài khoản và mức rủi ro này không?
-5. Biện pháp bù giảm đúng đường tấn công hay chỉ thêm thao tác hình thức?
-6. Quyền đã gắn với đúng tài khoản, hồ sơ, kế hoạch và hành động chưa?
-7. Kế hoạch có thay đổi sau phê duyệt không?
-8. Hệ thống có kiểm tra lại trạng thái hiện hành ngay trước khi áp dụng không?
-9. Thao tác có chống phát lại và xử lý cạnh tranh an toàn không?
-10. Recovery context có bị dùng để nhận quyền ngoài phạm vi không?
-11. Có cách hết hạn, hủy và thu hồi thực sự tại nơi kiểm tra quyền không?
-12. Đã phân biệt hết hạn quyền ngoại lệ với thu hồi yếu tố hoặc session được tạo từ nó chưa?
-13. Ai kiểm tra kết quả và chịu trách nhiệm đóng các việc còn lại?
-14. Nếu bằng chứng không đủ, có thể chưa cấp quyền mà vẫn hướng dẫn người dùng rõ ràng không?
+1. Have the exact deviated rule and policy version been identified?
+2. Was any eligible standard path or fallback overlooked?
+3. Is evidence genuinely bound to the old account, fresh, and independent of the incident?
+4. Does the approver hold authority for this account tier and risk level?
+5. Do compensating controls reduce the actual attack path rather than adding ceremonial steps?
+6. Is the grant bound to the exact account, case, plan, and action?
+7. Did the plan change after approval?
+8. Does the system re-verify current state right before execution?
+9. Is the operation replay-resistant and concurrency-safe?
+10. Can the recovery context be used to obtain out-of-scope privileges?
+11. Is there a real way to expire, cancel, and revoke at enforcement points?
+12. Is exception grant expiry distinguished from revoking factors or sessions created from it?
+13. Who checks outcomes and owns closing remaining items?
+14. If evidence is insufficient, can access remain ungranted while guiding the user clearly?
 
-Ngoại lệ chỉ có giá trị khi giúp giải quyết một trường hợp cụ thể trong một ranh giới có thể giải thích và kiểm chứng. Một câu chuyện khẩn cấp, một ticket được duyệt hay một quyền quản trị rộng không được tự biến thành quyền khôi phục toàn bộ tài khoản.
+Exceptions have value only when resolving a concrete case within an explainable, verifiable boundary. An urgent story, an approved ticket, or broad admin rights must never turn into blanket permission to recover entire accounts.

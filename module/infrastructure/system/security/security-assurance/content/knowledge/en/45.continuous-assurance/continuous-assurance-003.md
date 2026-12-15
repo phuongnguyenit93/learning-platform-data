@@ -1,84 +1,84 @@
-# Thu thập evidence tự động: Xây dựng chuỗi bằng chứng liên tục cho Security Assurance
+# Automated Evidence Collection: Building a Continuous Chain of Evidence for Security Assurance
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích **automated evidence collection** (thu thập bằng chứng tự động) trong **continuous security assurance**, phân biệt **dữ liệu được thu**, **bằng chứng đủ điều kiện**, **kết quả kiểm tra**, **đánh giá control** và **kết luận assurance**.
-- Chuyển một **security objective** thành các **requirements → controls → control instances → test assertions → evidence requirements** có phạm vi kiểm chứng rõ.
-- Thiết kế kiến trúc thu thập từ **cloud, IAM, Kubernetes, CI/CD, artifact registry, application, security logging, vulnerability management, backup/DR và third-party** bằng các collector phù hợp.
-- Xác định **scope, population, thời gian, nguồn gốc, quyền truy cập, phiên bản baseline, nguồn dữ liệu và mức độ tin cậy** cho mỗi evidence record.
-- Lựa chọn mô hình **scheduled pull, event-driven, pipeline-attached, API/webhook hoặc on-demand** theo đặc tính control và thời gian hiệu lực của bằng chứng.
-- Phân biệt **point-in-time snapshot** với **operating effectiveness over a period**; không dùng một ảnh chụp hiện tại để khẳng định cả kỳ quá khứ đều đạt.
-- Triển khai nguyên tắc **least privilege, dữ liệu tối thiểu, tách vai trò, bảo vệ secrets, integrity, retention và audit trail** cho hệ thống thu thập.
-- Phát hiện các điểm mù: **collector failed, source lag, permission denied, missing accounts, schema drift, stale data, evidence không bao phủ đủ scope, false PASS**.
-- Thiết kế quy tắc **freshness, evidence validity, data quality, triage và reassessment** khi hệ thống hoặc nguồn dữ liệu thay đổi.
-- Sử dụng **mẫu YAML, pseudocode, SQL kiểm coverage, ma trận test và case study** để xây dựng một chương trình tự động thu thập có thể kiểm chứng.
-- Diễn đạt kết luận theo mẫu **PASS/FAIL/UNKNOWN/NOT_TESTED/EXCEPTION** mà không đánh đồng việc một job chạy thành công với việc hệ thống đã đáp ứng bảo mật.
+- Explain **automated evidence collection** in **continuous security assurance**, distinguishing **collected data**, **qualified evidence**, **check results**, **control assessments**, and **assurance conclusions**.
+- Translate a **security objective** into **requirements → controls → control instances → test assertions → evidence requirements** with clear verification scope.
+- Design collection architectures from **cloud, IAM, Kubernetes, CI/CD, artifact registry, application, security logging, vulnerability management, backup/DR, and third parties** using appropriate collectors.
+- Define **scope, population, time, provenance, access permissions, baseline version, data sources, and confidence levels** for each evidence record.
+- Choose **scheduled pull, event-driven, pipeline-attached, API/webhook, or on-demand** models according to control characteristics and evidence validity windows.
+- Distinguish **point-in-time snapshots** from **operating effectiveness over a period**; never use a current snapshot to claim the entire past period complied.
+- Implement principles of **least privilege, data minimization, separation of duties, secret protection, integrity, retention, and audit trails** for the collection system.
+- Detect blind spots: **collector failed, source lag, permission denied, missing accounts, schema drift, stale data, evidence lacking full scope coverage, false PASS**.
+- Design rules for **freshness, evidence validity, data quality, triage, and reassessment** when systems or data sources change.
+- Use **YAML templates, pseudocode, coverage SQL, test matrices, and case studies** to build a verifiable automated collection program.
+- Express conclusions using **PASS/FAIL/UNKNOWN/NOT_TESTED/EXCEPTION** without equating a successful job run with the system meeting security requirements.
 
-Bài thuộc chương **Continuous assurance** của dịch vụ `SECURITY_SECURITY_ASSURANCE`, với mục tiêu xây dựng cách đánh giá **có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật, từ phân tích rủi ro, yêu cầu và security controls đến kiểm thử, audit và khắc phục phát hiện. Chương trình assurance phải tiếp diễn trong phát triển và vận hành, không chỉ xuất hiện trước ngày kiểm toán.
+This lesson belongs to the **Continuous assurance** chapter of the `SECURITY_SECURITY_ASSURANCE` service, aiming to build an **evidence-based** way to evaluate whether a system meets security objectives, from risk analysis, requirements, and security controls to testing, auditing, and finding remediation. The assurance program must continue throughout development and operations, not only appear before audit day.
 
-**Thông điệp trung tâm:** một hệ thống có thể tự động tải hàng triệu records nhưng vẫn không đưa ra được kết luận assurance đáng tin nếu **thu sai nguồn, sai phạm vi, sai thời điểm, thiếu logic kiểm chứng hoặc không nhìn thấy những phần chưa thu được**.
+**Core message:** a system can automatically download millions of records and still fail to yield a trustworthy assurance conclusion if it **collects from the wrong source, wrong scope, wrong time, lacks verification logic, or fails to see uncollected portions**.
 
-## 2. Thu thập evidence tự động là gì?
+## 2. What Is Automated Evidence Collection?
 
-**Thu thập evidence tự động** là quá trình sử dụng công cụ và quy trình có kiểm soát để **xác định, lấy, ghi nhận, chuẩn hóa, kiểm tra và lưu trữ các dữ liệu có khả năng hỗ trợ một assertion về security control** mà không cần con người tải từng ảnh màn hình hoặc sao chép thủ công từng cấu hình.
+**Automated evidence collection** is the process of using controlled tools and workflows to **identify, retrieve, record, normalize, validate, and store data capable of supporting an assertion about a security control** without humans downloading individual screenshots or manually copying configurations.
 
-Nó có thể bao gồm:
+It may include:
 
-- Truy vấn trạng thái IAM và quyền hiệu lực trong cloud account.
-- Thu dấu vết CI/CD đã chạy security checks trên artifact được triển khai.
-- Đối soát các security settings thực tế ở Kubernetes với policy baseline.
-- Thu health và coverage của audit collectors từ production clusters.
-- Kiểm kết quả khôi phục dữ liệu và security gates trong một DR drill.
-- Thu kết quả review quyền admin và xác nhận của người phê duyệt.
-- Lấy attestation hoặc báo cáo từ nhà cung cấp trong phạm vi có thể tự động hóa.
-- Ghi dữ liệu thay đổi để đánh giá một control có còn đúng sau deployment hay không.
+- Querying IAM state and effective permissions in cloud accounts.
+- Collecting traces that CI/CD ran security checks on the deployed artifact.
+- Reconciling actual security settings in Kubernetes against the policy baseline.
+- Collecting health and coverage of audit collectors from production clusters.
+- Checking data recovery results and security gates in a DR drill.
+- Collecting admin privilege review results and approver confirmations.
+- Retrieving attestations or reports from vendors to the extent automatable.
+- Recording change data to assess whether a control remains valid after deployment.
 
-### 2.1. Tự động không đồng nghĩa tự chứng nhận
+### 2.1. Automated Does Not Mean Self-Certifying
 
-Ví dụ collector tải thành công policy của 100 cloud storage buckets. Điều đó chỉ chứng minh **collector đã lấy được các policy records** nếu có evidence phù hợp. Để kết luận “mọi bucket đều không public” còn cần:
-1. Xác định **toàn bộ population buckets** thuộc scope.
-2. Hiểu policy semantics và những đường public access khác.
-3. Đối chiếu **effective access**, không chỉ một trường cờ.
-4. Đánh giá quyền và trạng thái công cụ thu thập.
-5. Kiểm collection time và config changes sau đó.
-6. Xử lý buckets không đọc được hoặc thiếu dữ liệu.
-7. Lưu kết quả và nguồn chứng cứ cho từng assertion.
+For example, a collector successfully downloads policies for 100 cloud storage buckets. That only proves **the collector retrieved policy records** if backed by appropriate evidence. To conclude "no bucket is public" still requires:
+1. Identifying **the full in-scope bucket population**.
+2. Understanding policy semantics and other public access paths.
+3. Reconciling **effective access**, not just a single flag field.
+4. Assessing collector permissions and health.
+5. Checking collection time and subsequent config changes.
+6. Handling unreadable buckets or missing data.
+7. Storing results and evidence sources for each assertion.
 
 **Collection success ≠ evidence sufficiency ≠ control PASS ≠ security objective achieved.**
 
-### 2.2. Tại sao phải tự động?
+### 2.2. Why Automate?
 
-Thu thủ công phù hợp với một số bằng chứng cần nhận định chuyên gia, nhưng đối với hạ tầng thay đổi liên tục, nó tạo nhiều vấn đề:
+Manual collection fits certain evidence needing expert judgment, but for rapidly changing infrastructure it creates many problems:
 
-- Snapshot có thể cũ ngay sau khi xuất.
-- Nhiều cloud accounts, namespaces và vendors khiến coverage không ổn định.
-- Dữ liệu lấy bằng screenshot khó tái lập và khó kiểm khác biệt.
-- Audit hỏi về kỳ ba tháng nhưng chỉ có ảnh chụp ngày cuối.
-- Người thu có thể vô tình bỏ qua assets thất bại hoặc không truy cập được.
-- Bằng chứng không liên kết tới baseline và deployment đang chạy.
-- Change/incident làm hỏng control nhưng hồ sơ assurance vẫn thể hiện PASS.
+- Snapshots can become stale immediately after export.
+- Multiple cloud accounts, namespaces, and vendors make coverage inconsistent.
+- Screenshot-based data is hard to reproduce and hard to diff.
+- Audits ask about a three-month period when only a final-day snapshot exists.
+- Collectors may inadvertently skip failing or inaccessible assets.
+- Evidence is unlinked from running baselines and deployments.
+- Changes/incidents break controls while assurance records still show PASS.
 
-Mục tiêu tự động hóa là **rút khoảng cách giữa thực tế vận hành và kết luận bảo đảm**, đồng thời có thể truy vết và cập nhật khi xuất hiện bằng chứng trái ngược.
+The goal of automation is to **close the gap between operational reality and assurance conclusions**, while remaining traceable and updated when contradicting evidence appears.
 
-## 3. Phân biệt evidence, raw data, test result và assurance conclusion
+## 3. Distinguishing Evidence, Raw Data, Test Results, and Assurance Conclusions
 
-Một trong những lỗi nền tảng của continuous assurance là coi mọi dữ liệu thu được như “evidence đã chứng minh an toàn”.
+One of the foundational errors in continuous assurance is treating all collected data as "evidence proving security."
 
-| Thành phần | Vai trò | Ví dụ | Không tự chứng minh |
+| Component | Role | Example | Does Not Automatically Prove |
 |---|---|---|---|
-| **Raw observation** | Dữ liệu nguồn thu được | JSON IAM policy tại 10:00 | Effective permissions của mọi principal |
-| **Evidence artifact** | Dữ liệu có nguồn, scope, thời gian và khả năng kiểm tra | IAM JSON + source ID + hash + collection metadata | Control chắc chắn đạt |
-| **Assertion** | Phát biểu cần kiểm, có tiêu chí expected | “Service role không có quyền admin ngoài baseline” | Đã được kiểm |
-| **Test / evaluation** | So expected với observed theo phương pháp | Policy analysis + effective access check | Mọi tài sản ngoài scope cũng đạt |
-| **Assessment** | Kết luận PASS/FAIL/UNKNOWN theo một control instance | IAM-01 PASS trên account A tại T | Hệ thống vĩnh viễn an toàn |
-| **Assurance claim** | Lập luận cao hơn về mục tiêu bảo mật | “Privileged access được giới hạn đúng trong production scope” | Tự đạt chỉ từ một subclaim PASS |
-| **Risk decision** | Hành động/chấp nhận rủi ro theo thẩm quyền | Hạn chế rollout vì IAM coverage thiếu | Là bằng chứng control đáp ứng |
+| **Raw observation** | Retrieved source data | IAM policy JSON at 10:00 | Effective permissions of every principal |
+| **Evidence artifact** | Data with source, scope, time, and verifiability | IAM JSON + source ID + hash + collection metadata | That the control surely passes |
+| **Assertion** | Checkable statement with expected criteria | "Service role has no admin privileges beyond baseline" | That it has been checked |
+| **Test / evaluation** | Compare expected vs observed per method | Policy analysis + effective access check | That out-of-scope assets also comply |
+| **Assessment** | PASS/FAIL/UNKNOWN conclusion for a control instance | IAM-01 PASS on account A at T | That the system is permanently secure |
+| **Assurance claim** | Higher-level argument about a security objective | "Privileged access is properly restricted in production scope" | Automatically met from one passing subclaim |
+| **Risk decision** | Action/risk acceptance per authority | Restrict rollout due to missing IAM coverage | Evidence that the control is met |
 
-### 3.1. Ví dụ điển hình
+### 3.1. Typical Example
 
-Hệ thống tự động thu được:
+The automated system collects:
 
 ```json
 {
@@ -88,30 +88,30 @@ Hệ thống tự động thu được:
 }
 ```
 
-Đây là bản ghi **minh họa**. Nó **chưa đủ** để kết luận không có public exposure nếu:
-- Có policy ngoài cờ này cho phép đường khác.
-- Có CDN hoặc public proxy phía trước.
-- Snapshot đến từ staging chứ không phải production.
-- Asset registry thiếu các buckets mới.
-- Collection API trả dữ liệu stale.
-- Một thay đổi sau 08:00 đã ghi đè state.
+This is an **illustrative** record. It is **insufficient** to conclude there is no public exposure if:
+- Policies outside this flag permit another path.
+- A CDN or public proxy sits in front.
+- The snapshot comes from staging rather than production.
+- The asset registry misses new buckets.
+- The collection API returns stale data.
+- A change after 08:00 overwrote the state.
 
-Nếu requirement là **không có public data path**, cần thêm test/observations cho các đường truy cập phù hợp. Nếu requirement chỉ là **bật một cấu hình cụ thể**, bằng chứng vẫn phải đúng nguồn, thời gian và scope.
+If the requirement is **no public data paths**, additional tests/observations for relevant access paths are needed. If the requirement is merely **enabling a specific setting**, evidence still must match source, time, and scope.
 
-## 4. Bắt đầu từ mục tiêu bảo mật chứ không bắt đầu từ API
+## 4. Start from Security Objectives, Not from APIs
 
-Mọi collector đáng xây phải trả lời: **bằng chứng này hỗ trợ phát biểu nào?** Nếu không có assertion và quyết định sử dụng, dữ liệu rất dễ trở thành một kho log tốn kém nhưng không phục vụ assurance.
+Every collector worth building must answer: **which statement does this evidence support?** Without assertions and usage decisions, data easily turns into an expensive log store serving no assurance purpose.
 
-### 4.1. Chuỗi truy vết
+### 4.1. Traceability Chain
 
 ```mermaid
 flowchart TD
     A["Business objective / risk scenario"] --> B["Security objective"]
     B --> C["Requirement / control baseline"]
-    C --> D["Control instance trên asset thực tế"]
-    D --> E["Assertion và expected result"]
+    C --> D["Control instance on actual asset"]
+    D --> E["Assertion and expected result"]
     E --> F["Test method + evidence specification"]
-    F --> G["Collector và raw observations"]
+    F --> G["Collector and raw observations"]
     G --> H["Normalization + provenance + quality checks"]
     H --> I["Evaluated evidence / result"]
     I --> J["Assessment: PASS / FAIL / UNKNOWN"]
@@ -120,129 +120,129 @@ flowchart TD
     L --> E
 ```
 
-Một đường truy vết tốt cho phép auditor hoặc reviewer từ **kết luận trong báo cáo** truy ngược tới **bản ghi nguồn cụ thể** và ngược lại xác định bản ghi nguồn phục vụ control nào.
+A solid traceability path lets auditors or reviewers trace backward from **report conclusions** to **specific source records** and forward from source records to which controls they serve.
 
-### 4.2. Ví dụ liên kết cụ thể
+### 4.2. Concrete Linkage Example
 
-| Tầng | Ví dụ giả lập |
+| Layer | Fictional Example |
 |---|---|
-| Risk | Attacker dùng service account quá quyền để đọc dữ liệu khách hàng |
-| Objective | Giới hạn truy cập dữ liệu theo least privilege |
-| Requirement | `REQ-IAM-01`: service account chỉ có quyền cần cho chức năng |
+| Risk | Attacker uses an over-privileged service account to read customer data |
+| Objective | Restrict data access by least privilege |
+| Requirement | `REQ-IAM-01`: service account holds only permissions needed for its function |
 | Control instance | `IAM-LP-01@cloud-account-prod-a/svc-export` |
-| Assertion | Service principal không có effective privileges vượt approved role set |
+| Assertion | Service principal has no effective privileges beyond approved role set |
 | Evidence specification | Effective IAM grants, group/trust paths, policy version, principal ID, timestamp |
-| Collector | Read-only API collector và quyền phân tích effective access |
-| Test | So effective permission với allowlist có review; negative test khi cần |
-| Assessment | PASS/FAIL/UNKNOWN cho principal trong kỳ/phạm vi |
-| Action | Finding nếu quyền vượt baseline hoặc evidence thiếu |
+| Collector | Read-only API collector with effective-access analysis permissions |
+| Test | Compare effective permissions against reviewed allowlist; negative tests as needed |
+| Assessment | PASS/FAIL/UNKNOWN for principal within period/scope |
+| Action | Finding if privileges exceed baseline or evidence is missing |
 
-Không tự tạo PASS chỉ vì `iam_policy.json` tồn tại. Không dùng một test về **user account** để chứng minh **service identity** khi mô hình quyền khác nhau.
+Do not generate PASS simply because `iam_policy.json` exists. Do not use a test on a **user account** to prove a **service identity** when privilege models differ.
 
-## 5. Định nghĩa population, scope và đơn vị bằng chứng
+## 5. Defining Population, Scope, and Evidence Units
 
-**Scope** nói rõ cái gì phải kiểm. **Population** là tập tất cả đối tượng thuộc scope cần được đưa vào mẫu số. **Evidence unit** là đơn vị gắn một quan sát với assertion.
+**Scope** specifies what must be checked. **Population** is the set of all in-scope objects belonging in the denominator. **Evidence unit** is the unit binding an observation to an assertion.
 
-### 5.1. Những chiều scope quan trọng
+### 5.1. Key Scope Dimensions
 
-- **Business:** dịch vụ, quy trình, criticality theo BIA.
+- **Business:** services, processes, criticality per BIA.
 - **Technical:** cloud account, project, cluster, namespace, workload, endpoint, artifact.
 - **Identity:** admin, human user, service principal, federation, vendor support.
-- **Data:** PII, giao dịch, secrets, backups, logs, data exports.
+- **Data:** PII, transactions, secrets, backups, logs, data exports.
 - **Environment:** production, staging, DR, customer-hosted, multi-tenant.
-- **Time:** thời điểm chụp, kỳ quan sát, release đang chạy.
-- **Requirement:** policy/control version, applicable criteria và exceptions.
-- **Control ownership:** team bảo trì, người phê duyệt, nhà cung cấp.
-- **Operating mode:** normal, rollout, maintenance, degraded, failover hoặc incident.
-- **Threat scope:** attacker capability và những use cases đang cần assurance.
+- **Time:** snapshot time, observation window, running release.
+- **Requirement:** policy/control version, applicable criteria, and exceptions.
+- **Control ownership:** maintaining team, approver, vendor.
+- **Operating mode:** normal, rollout, maintenance, degraded, failover, or incident.
+- **Threat scope:** attacker capabilities and use cases needing assurance.
 
-### 5.2. Mẫu số phải đến từ nguồn độc lập phù hợp
+### 5.2. The Denominator Must Come from an Appropriate Independent Source
 
-Nếu collector chỉ lấy danh sách tài nguyên **mà chính collector truy cập được**, nó có thể bỏ qua các account bị thiếu quyền. Khi đó:
+If a collector lists only resources **the collector itself can access**, it can miss accounts lacking permissions. In that case:
 
-> “100% resources collected are compliant”
+> "100% resources collected are compliant"
 
-không phải bằng chứng “100% **in-scope resources** được kiểm”.
+is not evidence that "100% **in-scope resources** were checked."
 
-Cần một nguồn population được phê duyệt và đối soát với cloud organization, CMDB, deployment registry hoặc nguồn phát hiện tài sản tương ứng. **Unknown assets** cần đưa thành finding hoặc data-quality gap, không được tự xóa khỏi mẫu số.
+You need an approved population source reconciled against cloud organization, CMDB, deployment registry, or appropriate asset discovery sources. **Unknown assets** must become findings or data-quality gaps, never silently dropped from the denominator.
 
-### 5.3. Đơn vị đếm phải nhất quán
+### 5.3. Counting Units Must Be Consistent
 
-Giả sử:
-- Một service chạy trên ba clusters.
-- Mỗi cluster có 5 workloads.
-- Mỗi workload có nhiều security controls.
+Suppose:
+- One service runs on three clusters.
+- Each cluster has 5 workloads.
+- Each workload has multiple security controls.
 
-Nếu metric là **tỷ lệ services được kiểm đủ**, không thể cộng 15 workload snapshots và gọi đó là 15 services. Cần ánh xạ **service → asset instances → mandatory assertions**, rồi áp dụng quy tắc aggregate đã phê duyệt.
+If the metric is **percentage of services adequately checked**, you cannot add 15 workload snapshots and call them 15 services. Map **service → asset instances → mandatory assertions**, then apply approved aggregation rules.
 
-## 6. Phân loại evidence theo cách hình thành
+## 6. Classifying Evidence by How It Is Formed
 
-Các loại evidence không có cùng ngữ nghĩa và không thể trao đổi tùy tiện.
+Different evidence types do not share identical semantics and cannot be swapped arbitrarily.
 
-| Loại | Ví dụ | Đơn vị thời gian | Mức hỗ trợ |
+| Type | Example | Time Unit | Support Level |
 |---|---|---|---|
-| **Configuration snapshot** | IAM role, network policy, encryption setting | Tại `observed_at` | Trạng thái cấu hình được quan sát |
-| **Event/audit record** | Grant/revoke, login, privileged action | `event_time`/`ingested_at` | Hành vi hoặc thay đổi đã được ghi |
-| **Test result** | Negative authz test, SAST, DAST, restore drill | `executed_at` + test scope | Assertion được kiểm theo procedure |
-| **Attestation** | Build provenance, artifact signature, review approval | Kỳ/phiên bản được ghi | Nguồn xác nhận theo phạm vi và cơ chế tin cậy |
-| **Operational measurement** | Source coverage, ingest lag, control heartbeat | Dải thời gian quan sát | Sức khỏe/hiệu năng control |
-| **Workflow record** | Access review, exception approval, change sign-off | Quy trình và kỳ | Quyết định/hoạt động được ghi |
-| **Inventory/relationship** | Asset owner, dependency map, data lineage | Snapshot hoặc khoảng hiệu lực | Định nghĩa đối tượng cần kiểm |
-| **External/vendor artifact** | Service provider report, contract evidence | Phạm vi và kỳ báo cáo | Chỉ những controls nằm trong scope nguồn |
-| **Human review evidence** | Risk acceptance, exception rationale | Quyết định cụ thể | Governance và trách nhiệm, không tự chứng minh runtime |
+| **Configuration snapshot** | IAM role, network policy, encryption setting | At `observed_at` | Observed configuration state |
+| **Event/audit record** | Grant/revoke, login, privileged action | `event_time`/`ingested_at` | Recorded behavior or change |
+| **Test result** | Negative authz test, SAST, DAST, restore drill | `executed_at` + test scope | Assertion verified per procedure |
+| **Attestation** | Build provenance, artifact signature, review approval | Recorded period/version | Source confirmation per scope and trust mechanism |
+| **Operational measurement** | Source coverage, ingest lag, control heartbeat | Observation time range | Control health/performance |
+| **Workflow record** | Access review, exception approval, change sign-off | Process and period | Recorded decision/activity |
+| **Inventory/relationship** | Asset owner, dependency map, data lineage | Snapshot or validity span | Defines objects needing verification |
+| **External/vendor artifact** | Service provider report, contract evidence | Report scope and period | Only controls within source scope |
+| **Human review evidence** | Risk acceptance, exception rationale | Specific decision | Governance and accountability; does not prove runtime |
 
-### 6.1. Point-in-time khác operating effectiveness
+### 6.1. Point-in-Time Differs from Operating Effectiveness
 
-Một snapshot lúc 10:00 có thể chứng minh `audit_enabled=true` tại thời điểm API trả kết quả. Nó **không** chứng minh audit hoạt động liên tục từ ngày 1 đến ngày 30.
+A snapshot at 10:00 can prove `audit_enabled=true` when the API responded. It **does not** prove auditing worked continuously from day 1 to day 30.
 
-Để đánh giá **operating effectiveness over time**, có thể cần:
-- Nhật ký thay đổi và config history.
-- Event delivery canaries/health checks có coverage.
-- Continuous observation hoặc sampling theo quy tắc có lý do.
-- Xác định những khoảng mất telemetry.
-- Đối chiếu incident/change records.
-- Đánh giá tính đầy đủ của event source và retained data.
+To evaluate **operating effectiveness over time**, you may need:
+- Change logs and config history.
+- Event delivery canaries/health checks with coverage.
+- Continuous observation or justified sampling per rules.
+- Identifying telemetry loss intervals.
+- Reconciling incident/change records.
+- Evaluating completeness of event sources and retained data.
 
-Chọn loại evidence theo **ngữ nghĩa control objective**, không chọn loại dễ lấy nhất.
+Choose evidence types by **control objective semantics**, not by what is easiest to fetch.
 
-## 7. Evidence specification: Hợp đồng cho từng assertion
+## 7. Evidence Specification: Contract for Each Assertion
 
-Trước khi lập collector, tạo **evidence specification** (hợp đồng bằng chứng) để người lập, reviewer và công cụ hiểu chính xác điều gì cần thu.
+Before building collectors, create an **evidence specification** (evidence contract) so builders, reviewers, and tools agree on exactly what must be collected.
 
-### 7.1. Những trường nên có
+### 7.1. Fields to Include
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `evidence_spec_id` | ID duy nhất, có version |
-| `requirement_ref` | Yêu cầu và baseline version |
-| `control_id` / `assertion_id` | Mối liên kết điều cần kiểm |
+| `evidence_spec_id` | Unique, versioned ID |
+| `requirement_ref` | Requirement and baseline version |
+| `control_id` / `assertion_id` | Link to what needs checking |
 | `unit_of_analysis` | Asset, principal, deployment, service, request, event |
-| `population_source` | Nguồn xác định toàn bộ tập phải kiểm |
-| `scope_filter` | Accounts, regions, môi trường, data sensitivity |
+| `population_source` | Authoritative source defining full set to check |
+| `scope_filter` | Accounts, regions, environments, data sensitivity |
 | `source_type` | Cloud API, CI pipeline, audit sink, vendor artifact |
 | `collection_method` | Polling, event hook, on-demand, replay |
-| `expected_fields` | Các trường tối thiểu trong record |
+| `expected_fields` | Minimum fields in the record |
 | `time_semantics` | Event time, observation time, collection time, assessment period |
-| `freshness_policy` | Khi nào record stale theo tốc độ thay đổi/rủi ro |
+| `freshness_policy` | When records become stale by change rate/risk |
 | `validation_rules` | Schema, coverage, signature, duplicate, temporal checks |
-| `expected_result` | Điều kiện PASS/FAIL/UNKNOWN theo assertion |
-| `retention/privacy` | Những dữ liệu được phép thu và giữ |
-| `owner/reviewer` | Trách nhiệm vận hành và đánh giá |
-| `invalidating_changes` | Sự kiện làm evidence cần được kiểm lại |
+| `expected_result` | PASS/FAIL/UNKNOWN conditions per assertion |
+| `retention/privacy` | Data allowed to be collected and retained |
+| `owner/reviewer` | Operational and assessment accountability |
+| `invalidating_changes` | Events requiring evidence re-verification |
 
-### 7.2. Ví dụ control IAM
+### 7.2. IAM Control Example
 
-**Assertion:** trong phạm vi production accounts đã xác định, mọi service principals có effective access theo allowlist của chức năng.
+**Assertion:** within defined production accounts, all service principals have effective access matching their functional allowlist.
 
-**Collection:** principal inventory; direct/inherited grants; trust policies; permission boundaries; thời điểm truy vấn; policy baseline version; role mapping và các nguồn khác cần thiết theo platform.
+**Collection:** principal inventory; direct/inherited grants; trust policies; permission boundaries; query timestamp; policy baseline version; role mappings and other platform-required sources.
 
-**Validation:** phân tích effective permissions trên **đúng principal population**, không chỉ so văn bản policy; nếu API không hỗ trợ một đường quyền, đánh dấu **coverage unknown**.
+**Validation:** analyze effective permissions across **the exact principal population**, not just policy text comparison; if an API does not support a permission path, mark **coverage unknown**.
 
-**Assessment:** control PASS khi tất cả assertions bắt buộc có evidence đủ và đúng, không có quyền vượt baseline; FAIL khi có quyền vi phạm được xác minh; UNKNOWN khi thiếu nguồn hoặc không xác định được quyền hiệu lực.
+**Assessment:** control PASSes when all mandatory assertions have sufficient valid evidence with no privileges above baseline; FAILs when violating privileges are verified; UNKNOWN when sources are missing or effective permissions cannot be determined.
 
-## 8. Kiến trúc thu thập bằng chứng tự động
+## 8. Automated Evidence Collection Architecture
 
-Một kiến trúc hợp lý thường tách **sources**, **collectors**, **quality gates**, **evidence store**, **evaluation** và **reporting**.
+A sound architecture typically separates **sources**, **collectors**, **quality gates**, **evidence store**, **evaluation**, and **reporting**.
 
 ```mermaid
 flowchart TD
@@ -265,500 +265,500 @@ flowchart TD
     X --> R
 ```
 
-### 8.1. Trách nhiệm từng tầng
+### 8.1. Layer Responsibilities
 
-1. **Source systems:** nơi quan sát thực, có quyền và cơ chế audit riêng.
-2. **Orchestrator:** xác định collector chạy khi nào, scope nào, version nào.
-3. **Collector:** lấy dữ liệu từ nguồn theo quyền tối thiểu, giữ source identifiers.
-4. **Normalizer:** chuẩn hóa resource/identity IDs, schema và timestamp.
-5. **Quality gate:** kiểm coverage, validity, provenance và missingness.
-6. **Evidence store:** lưu raw/original hoặc bản sao đáng tin kèm metadata, lifecycle.
-7. **Evaluator:** chạy assertion logic theo baseline và test semantics đã version.
-8. **Assessment engine/reviewer:** quyết định PASS/FAIL/UNKNOWN theo control instance.
-9. **Reporting:** trình bày có scope, N, timestamp, limitations, owner và action.
-10. **Feedback loop:** kết nối drift, failure, incident hoặc exception với collection/test mới.
+1. **Source systems:** actual observation points with their own permissions and auditing.
+2. **Orchestrator:** decides when collectors run, with which scope and version.
+3. **Collector:** fetches data from sources under least privilege, preserving source identifiers.
+4. **Normalizer:** standardizes resource/identity IDs, schemas, and timestamps.
+5. **Quality gate:** checks coverage, validity, provenance, and missingness.
+6. **Evidence store:** stores raw/original or trusted copies with metadata and lifecycle.
+7. **Evaluator:** runs assertion logic against versioned baselines and test semantics.
+8. **Assessment engine/reviewer:** decides PASS/FAIL/UNKNOWN per control instance.
+9. **Reporting:** presents with scope, N, timestamps, limitations, owners, and actions.
+10. **Feedback loop:** connects drift, failures, incidents, or exceptions to new collection/tests.
 
-### 8.2. Phải tách collection và evaluation
+### 8.2. Separate Collection from Evaluation
 
-Nếu collector hardcode `PASS` ngay khi API trả 200 OK, logic sai sẽ lan đến mọi báo cáo. Một cách thiết kế tốt là collector ghi **observed facts**, evaluator độc lập kiểm **expected conditions**, reviewer có thể kiểm lại cả hai.
+If a collector hardcodes `PASS` whenever an API returns 200 OK, flawed logic spreads to every report. A sound design has collectors record **observed facts**, evaluators independently check **expected conditions**, and reviewers able to inspect both.
 
-Lưu nguyên bản hoặc đủ dữ liệu để audit **chính xác nguồn và biến đổi**, đồng thời lưu version của normalization/evaluation logic. Cần kiểm soát khối lượng và quyền truy cập, không nhất thiết giữ mọi response chứa dữ liệu nhạy cảm vĩnh viễn.
+Store originals or sufficient data to audit **exact sources and transformations**, alongside versions of normalization/evaluation logic. Control volume and access permissions rather than keeping every sensitive response forever.
 
-## 9. Pull, push, event-driven và pipeline-attached evidence
+## 9. Pull, Push, Event-Driven, and Pipeline-Attached Evidence
 
-Mỗi mô hình có thế mạnh và điểm mù.
+Each model has strengths and blind spots.
 
-| Mô hình | Ví dụ | Lợi ích | Rủi ro |
+| Model | Example | Benefits | Risks |
 |---|---|---|---|
-| **Scheduled pull** | Truy vấn IAM/cloud config mỗi giờ | Dễ kiểm chu kỳ, tái lập | Bỏ qua thay đổi nhanh giữa hai lần poll |
-| **Event-driven push** | IAM change event, CI/CD deploy hook | Phản ứng nhanh theo thay đổi | Event có thể bị mất hoặc đến muộn |
-| **Pipeline-attached** | Build attestation, SBOM, scan result | Gắn artifact/release cụ thể | Không chứng minh runtime chính là artifact đã scan |
-| **Continuous stream** | Audit logs, telemetry, detector health | Quan sát chuỗi hoạt động | Ingestion/retention/schema/clock issues |
-| **On-demand** | Assessor yêu cầu recheck sau finding | Linh hoạt, xác minh đúng lúc | Không thay thế giám sát liên tục |
-| **Periodic review workflow** | Access certification, vendor assessment | Có phê duyệt và nhận định con người | Không thể tự động hóa toàn bộ |
-| **Synthetic test** | Authorized security canary, negative authz | Đánh giá hành vi control | Chỉ bao phủ kịch bản, thời điểm được thử |
+| **Scheduled pull** | Query IAM/cloud config hourly | Easy cycle control, reproducible | Misses rapid changes between polls |
+| **Event-driven push** | IAM change event, CI/CD deploy hook | Fast reaction to changes | Events may be lost or arrive late |
+| **Pipeline-attached** | Build attestation, SBOM, scan result | Bound to specific artifact/release | Does not prove runtime matches scanned artifact |
+| **Continuous stream** | Audit logs, telemetry, detector health | Observes activity sequence | Ingestion/retention/schema/clock issues |
+| **On-demand** | Assessor triggers recheck after finding | Flexible, timely verification | Does not replace continuous monitoring |
+| **Periodic review workflow** | Access certification, vendor assessment | Includes approvals and human judgment | Cannot be fully automated |
+| **Synthetic test** | Authorized security canary, negative authz | Evaluates control behavior | Covers only tested scenarios and times |
 
-### 9.1. Chọn theo loại security claim
+### 9.1. Choosing by Security Claim Type
 
-- Claim “storage bucket không public hiện tại”: cần **snapshot/effective-access check** gần thời điểm đánh giá, kèm source coverage.
-- Claim “admin actions được audit liên tục trong tháng”: cần **event/source coverage xuyên kỳ**, health và retention.
-- Claim “mọi release production đã qua policy gate”: cần **build/deploy provenance** và runtime release mapping.
-- Claim “dịch vụ phục hồi trong RTO/RPO”: cần **exercise results**, reconciliation và business/security acceptance; không chỉ backup status.
-- Claim “vendor response contract được đáp ứng”: cần scope contract, vendor evidence và kiểm thực tế của phần customer.
+- Claim "storage bucket is currently non-public": needs **snapshot/effective-access check** near evaluation time, plus source coverage.
+- Claim "admin actions continuously audited this month": needs **period-wide event/source coverage**, health, and retention.
+- Claim "all production releases passed policy gates": needs **build/deploy provenance** and runtime release mapping.
+- Claim "service recovers within RTO/RPO": needs **exercise results**, reconciliation, and business/security acceptance; not backup status alone.
+- Claim "vendor contract response met": needs contract scope, vendor evidence, and real checks on the customer side.
 
-### 9.2. Kết hợp push và reconcile
+### 9.2. Combining Push and Reconcile
 
-Event-driven cho biết **có thay đổi**, periodic pull giúp phát hiện **event bị mất hoặc collector chưa thấy assets**. Hệ thống quan trọng thường cần cả hai hoặc cơ chế tương đương:
-- Event tới → invalidates evidence cũ, kích hoạt re-evaluation.
-- Reconciliation chạy định kỳ → so expected inventory với observed actual state.
-- Nếu có delta → tạo finding và thu evidence mới.
-- Nếu event stream bị lỗi → báo degraded và lên lịch backfill có kiểm soát.
+Event-driven tells you **something changed**, while periodic pull catches **lost events or un-seen assets**. Critical systems usually need both or an equivalent mechanism:
+- Event arrives → invalidates old evidence, triggers re-evaluation.
+- Periodic reconciliation runs → compares expected inventory with observed actual state.
+- If delta exists → creates finding and collects fresh evidence.
+- If event stream fails → flags degraded and schedules controlled backfill.
 
-## 10. Thiết kế collector theo nguyên tắc ít quyền nhất
+## 10. Designing Collectors with Least Privilege
 
-Collector tự động thường được cấp quyền vào nhiều hệ thống nhạy cảm. Vì vậy **collector là một thành phần bảo mật quan trọng**, không chỉ là script đọc file.
+Automated collectors often receive access to many sensitive systems. Therefore **collectors are critical security components**, not mere file-reading scripts.
 
-### 10.1. Phân quyền
+### 10.1. Access Control
 
-- Dùng identity riêng cho **mỗi môi trường/nhóm nguồn**, tránh một credential toàn quyền cho toàn tổ chức.
-- Ưu tiên quyền **read-only theo resource và API cần thiết**.
-- Không yêu cầu quyền sửa IAM, delete data hoặc tạo tài khoản để chỉ thu evidence.
-- Dùng credentials ngắn hạn/federation và managed identity khi phù hợp.
-- Bảo vệ secrets, giới hạn token audience và scope.
-- Audit việc collector truy cập nguồn và evidence store.
-- Tách identity **collector**, **policy evaluator**, **report viewer** và **closure approver**.
-- Review quyền định kỳ và khi thêm nguồn dữ liệu.
+- Use separate identities **per environment/source group**, avoiding one org-wide super-credential.
+- Prefer **read-only permissions scoped to required resources and APIs**.
+- Do not request permissions to alter IAM, delete data, or create accounts just to collect evidence.
+- Use short-lived credentials/federation and managed identities where appropriate.
+- Protect secrets, restrict token audience and scope.
+- Audit collector access to sources and the evidence store.
+- Separate **collector**, **policy evaluator**, **report viewer**, and **closure approver** identities.
+- Review permissions periodically and when adding data sources.
 
-**Read-only không đồng nghĩa rủi ro thấp**: quyền đọc logs, IAM graph, secrets metadata hoặc customer data có thể làm lộ topology và dữ liệu nhạy cảm.
+**Read-only does not mean low risk**: permission to read logs, IAM graphs, secret metadata, or customer data can expose topology and sensitive data.
 
-### 10.2. Collector preflight
+### 10.2. Collector Preflight
 
-Một lần thu nên bắt đầu bằng:
-1. Xác minh identity và authorization cho scope.
-2. Đọc population inventory được phê duyệt.
-3. Kiểm source API health và rate/quota.
-4. Xác định collection window, baseline version.
-5. Kiểm clock/UTC semantics và data retention.
-6. Xác định pagination, eventual consistency và quota.
-7. Ghi `collection_run_id` và idempotency key.
-8. Gắn correlation/tracing cho audit về sau.
+Each collection run should begin by:
+1. Verifying identity and authorization for the scope.
+2. Reading the approved population inventory.
+3. Checking source API health and rate/quota.
+4. Defining collection window and baseline version.
+5. Checking clock/UTC semantics and data retention.
+6. Handling pagination, eventual consistency, and quotas.
+7. Recording `collection_run_id` and idempotency key.
+8. Attaching correlation/tracing for subsequent audits.
 
-Không chạy các yêu cầu thay đổi hệ thống chỉ để bằng chứng trông đẹp hơn. Nếu cần **active test**, phải có quyền, phạm vi, safety limits và quy trình riêng.
+Never execute system-altering requests just to make evidence look cleaner. If **active testing** is needed, enforce separate authorization, scope, safety limits, and procedures.
 
-### 10.3. Failure semantics
+### 10.3. Failure Semantics
 
-Collector gặp HTTP 403, timeout hoặc schema error không phải PASS và cũng không chắc là control FAIL. Thường đó là **COLLECTION_FAILED hoặc UNKNOWN** cho assertion phụ thuộc nguồn, kèm lỗi, affected scope và action. Nếu API thực sự trả bằng chứng cấu hình vi phạm, lúc đó mới có căn cứ đánh giá **control FAIL**.
+A collector encountering HTTP 403, timeout, or schema errors is neither PASS nor necessarily control FAIL. Usually it is **COLLECTION_FAILED or UNKNOWN** for dependent assertions, with error details, affected scope, and action. Only when the API actually returns evidence of a violating configuration is there basis for **control FAIL**.
 
-## 11. Cloud và IAM: Những nguồn dễ lấy nhưng dễ diễn giải sai
+## 11. Cloud and IAM: Easy-to-Fetch Sources That Are Easy to Misinterpret
 
-Cloud control plane cung cấp APIs phong phú, nhưng **API trả về cấu hình** không nhất thiết phản ánh mọi đường effective access hoặc thời kỳ trước đó.
+Cloud control planes offer rich APIs, yet **API-returned configurations** do not necessarily reflect every effective access path or prior periods.
 
-### 11.1. Những đối tượng cần cân nhắc
+### 11.1. Targets to Consider
 
-| Đối tượng | Evidence có thể tự động lấy | Phép kiểm cần thêm |
+| Target | Automatable Evidence | Additional Checks Needed |
 |---|---|---|
-| Organizations/accounts | Account inventory, enrollment, owner mapping | Thiếu account mới, suspended/hidden account |
-| IAM users/roles | Principals, policies, group membership, trust relations | Effective permissions, credential/session paths |
-| Network | Security groups, firewall rules, routes, load balancers | External exposure và path thực |
+| Organizations/accounts | Account inventory, enrollment, owner mapping | Missing new accounts, suspended/hidden accounts |
+| IAM users/roles | Principals, policies, group memberships, trust relations | Effective permissions, credential/session paths |
+| Network | Security groups, firewall rules, routes, load balancers | External exposure and actual paths |
 | Compute | Images, runtime configs, metadata, security settings | Drift, provenance, vulnerability relevance |
 | Storage | Access policies, encryption, retention settings | Effective public paths, data copies, cloud service semantics |
-| Keys/secrets | Key IDs, versions, policy metadata, rotation config | KMS grants, ability to decrypt, stale sessions |
-| Logging | Sources enabled, collector config, sink health | Canary event end-to-end và data gaps |
-| Backups | Job status, retention and snapshot catalog | Restore success, data integrity và security gates |
+| Keys/secrets | Key IDs, versions, policy metadata, rotation config | KMS grants, decrypt capability, stale sessions |
+| Logging | Enabled sources, collector configs, sink health | End-to-end canary events and data gaps |
+| Backups | Job status, retention, and snapshot catalog | Restore success, data integrity, and security gates |
 
-### 11.2. Effective access vs attached policy
+### 11.2. Effective Access vs Attached Policy
 
-Một service principal có thể nhận quyền qua:
+A service principal can receive permissions through:
 - Direct role/policy grants.
 - Group/federation membership.
 - Cross-account or delegated trust.
 - Resource-based policies.
-- Short-lived assumed roles hoặc sessions.
-- Admin/break-glass bypass.
-- Organization-level restrictions và policy evaluation rules.
+- Short-lived assumed roles or sessions.
+- Admin/break-glass bypasses.
+- Organization-level restrictions and policy evaluation rules.
 
-Nếu collector chỉ đọc direct attached policy, claim “không có quyền vượt baseline” có thể thiếu căn cứ. Phải ghi **coverage của đường quyền** và những giới hạn của cách phân tích; đặt UNKNOWN khi không thể xác định hiệu lực.
+If a collector reads only directly attached policies, the claim "no privileges above baseline" may lack substantiation. Record **permission-path coverage** and analytical limits; assign UNKNOWN when effective access cannot be determined.
 
-### 11.3. Snapshot và thay đổi giữa hai lần poll
+### 11.3. Snapshots and Changes Between Polls
 
-Nếu polling mỗi 24 giờ, một policy public tồn tại 10 phút rồi bị sửa có thể không xuất hiện trong snapshots. Muốn đánh giá **control always enforced**, cần change audit/history, event source và các kiểm soát phòng ngừa tương ứng. Không suy từ hai snapshot sạch rằng **không từng có drift** ở giữa.
+If polling every 24 hours, a public policy existing for 10 minutes before being fixed may never appear in snapshots. To assess **control always enforced**, you need change audit/history, event sources, and matching preventive controls. Never infer from two clean snapshots that **no drift occurred in between**.
 
-## 12. Kubernetes, containers và runtime evidence
+## 12. Kubernetes, Containers, and Runtime Evidence
 
-Kubernetes có desired state và observed state; collectors chỉ đọc manifests/IaC có thể bỏ qua cấu hình thực, controllers hoặc bypass.
+Kubernetes has desired state and observed state; collectors reading only manifests/IaC can miss actual configs, controllers, or bypasses.
 
-### 12.1. Nguồn thông tin chính
+### 12.1. Primary Information Sources
 
 - Kubernetes API for Deployments, StatefulSets, Jobs, Pods, Namespaces.
-- ServiceAccounts, RBAC Roles/ClusterRoles và Bindings.
-- Admission policy, workload security context và policy decisions.
-- NetworkPolicy và các plugin-policy tương ứng.
+- ServiceAccounts, RBAC Roles/ClusterRoles, and Bindings.
+- Admission policies, workload security contexts, and policy decisions.
+- NetworkPolicies and corresponding policy plugins.
 - Image digests, node/workload relationships, runtime versions.
 - Audit events, API access logs, collector health.
-- Cluster inventory, namespaces và owner mapping.
-- CRDs/operators và configuration controllers.
+- Cluster inventory, namespaces, and owner mapping.
+- CRDs/operators and configuration controllers.
 
-### 12.2. Ví dụ assertion
+### 12.2. Example Assertion
 
-**Assertion:** “Mọi workload production thuộc policy `POD-SEC-01` không được chạy privileged, trừ ngoại lệ còn hiệu lực và được phê duyệt.”
+**Assertion:** "All production workloads under policy `POD-SEC-01` must not run privileged, unless covered by an active, approved exception."
 
-Collector cần:
-1. Tập **production clusters/namespaces** từ inventory có chủ sở hữu.
-2. Pod specs **đang chạy**, controller templates và trạng thái observed.
-3. Các trường đặc quyền được policy định nghĩa (không chỉ `privileged` nếu policy rộng hơn).
-4. Exception registry với scope, owner, expiry và approval.
-5. Timestamps, resource UIDs và release references.
-6. Rule logic version và tình trạng collector.
+The collector needs:
+1. The set of **production clusters/namespaces** from an owner-mapped inventory.
+2. **Running** Pod specs, controller templates, and observed state.
+3. All privilege fields defined by policy (not just `privileged` if policy is broader).
+4. Exception registry with scope, owner, expiry, and approval.
+5. Timestamps, resource UIDs, and release references.
+6. Rule logic version and collector health.
 
-Một query từ **một cluster** không chứng minh “mọi workload production”. Một exception có phê duyệt không tự chuyển control violation thành PASS; có thể cần báo trạng thái **EXCEPTION_APPROVED** và residual risk riêng.
+A query from **one cluster** does not prove "all production workloads." An approved exception does not automatically convert a control violation into PASS; it may require reporting **EXCEPTION_APPROVED** and separate residual risk.
 
-### 12.3. Kiểm tính liên tục
+### 12.3. Checking Continuity
 
-Pod chạy đúng hôm nay nhưng CronJob hoặc Operator còn template nguy hiểm có thể tái tạo trạng thái lỗi. Vì vậy cần evidence từ **runtime và nguồn tái tạo**, cùng drift/change events, thay vì chỉ snapshot một Pod.
+A Pod running cleanly today while a CronJob or Operator retains a dangerous template can recreate the bad state. Thus evidence is needed from both **runtime and recreation sources**, plus drift/change events, rather than snapshotting a single Pod.
 
-## 13. Evidence từ CI/CD và software supply chain
+## 13. Evidence from CI/CD and the Software Supply Chain
 
-Security assurance của release phải liên kết **code đã review → artifact được build → security checks → deployment → runtime đang chạy**.
+Release security assurance must connect **reviewed code → built artifact → security checks → deployment → running runtime**.
 
-### 13.1. Các artifacts thường thu
+### 13.1. Commonly Collected Artifacts
 
-| Giai đoạn | Evidence |
+| Stage | Evidence |
 |---|---|
-| Source | Commit ID, branch protection/review record, signed changes nếu áp dụng |
+| Source | Commit ID, branch protection/review records, signed changes where applicable |
 | Build | Build run ID, builder identity, source revision, artifact digest |
-| Dependencies | SBOM, dependency inventory, scan result và tool/database version |
-| Quality/security checks | SAST/SCA/IaC scan, tests, policy gate result, exceptions |
-| Signing/attestation | Artifact signatures, provenance và verification result |
+| Dependencies | SBOM, dependency inventory, scan results, and tool/database versions |
+| Quality/security checks | SAST/SCA/IaC scans, tests, policy gate results, exceptions |
+| Signing/attestation | Artifact signatures, provenance, and verification results |
 | Deployment | Approval, environment, deployment run, release digest |
-| Runtime | Image digest thực, workload mapping, config/IAM state |
-| Revalidation | Re-scan/re-test sau vuln discovery hoặc change |
+| Runtime | Actual image digest, workload mapping, config/IAM state |
+| Revalidation | Re-scan/re-test after vulnerability disclosure or changes |
 
-### 13.2. Nguy cơ “pipeline PASS nhưng runtime khác”
+### 13.2. Risk of "Pipeline PASS While Runtime Differs"
 
-Một build có scan `PASS` nhưng production deploy artifact **khác digest** thì bằng chứng của build đó chưa hỗ trợ claim về production. Collectors phải **join theo immutable artifact identity** và xác minh runtime mapping.
+If a build has scan `PASS` while production deploys an artifact with a **different digest**, that build's evidence does not support claims about production. Collectors must **join on immutable artifact identity** and verify runtime mapping.
 
-Một artifact đã qua scan trước khi có thông tin lỗ hổng mới cũng có thể phải được đánh giá lại. Không đánh đồng **scan historical PASS** với **absence of currently known exploitable risk**.
+An artifact scanned before a new vulnerability disclosure may also need re-evaluation. Do not equate **historical scan PASS** with **absence of currently known exploitable risk**.
 
-### 13.3. Security gate kết quả UNKNOWN
+### 13.3. Security Gate Resulting in UNKNOWN
 
-Nếu CI runner mất network và scanner không chạy nhưng pipeline vẫn được gắn xanh do rule `allow_failure`, collector không nên coi “pipeline success” là “SAST PASS”. Phải kiểm:
-- Test job thật sự **executed**?
-- Scanner version và rule set?
-- Kết quả và target revision?
-- Lý do skip/exception?
-- Gate required hay optional?
-- Có artifact/release được triển khai nhờ bypass?
+If a CI runner loses network access and the scanner fails to run while the pipeline stays green due to `allow_failure`, the collector must not treat "pipeline success" as "SAST PASS." Check:
+- Did the test job actually **execute**?
+- Scanner version and rule set?
+- Result and target revision?
+- Reason for skip/exception?
+- Required or optional gate?
+- Were any artifacts/releases deployed via bypass?
 
-Đặt đúng assessment trạng thái `NOT_TESTED` hoặc `EXCEPTION_APPROVED`/`UNKNOWN` theo policy thay vì tự ghi PASS.
+Assign `NOT_TESTED` or `EXCEPTION_APPROVED`/`UNKNOWN` per policy rather than defaulting to PASS.
 
-## 14. Application, data protection và privacy evidence
+## 14. Application, Data Protection, and Privacy Evidence
 
-Khi làm assurance về dữ liệu, hệ thống thu cần quan tâm cả **mức độ nhạy cảm của chính bằng chứng**.
+When assuring data controls, the collection system must also mind **the sensitivity of the evidence itself**.
 
-### 14.1. Nguồn có thể có
+### 14.1. Potential Sources
 
 - Schema/data classification catalog.
-- Encryption configuration và key-access policies.
-- Data-access audit và privileged query records.
+- Encryption configurations and key-access policies.
+- Data-access audits and privileged query records.
 - Export/report job inventory.
-- Application authorization tests, request traces đã khử nhạy cảm.
-- DLP alerts hoặc data-flow inventory.
+- Application authorization tests, sanitized request traces.
+- DLP alerts or data-flow inventories.
 - Retention/deletion job outcomes.
 - Backup/replica/object storage metadata.
-- Consent/legal workflow records khi có nguồn nghĩa vụ phù hợp.
+- Consent/legal workflow records when backed by appropriate obligation sources.
 
-### 14.2. Không sao chép plaintext nhạy cảm chỉ để chứng minh
+### 14.2. Do Not Copy Sensitive Plaintext Just to Prove Compliance
 
-Một bằng chứng “row-level tenant isolation PASS” thường không cần lưu nguyên response chứa PII. Có thể lưu:
+Evidence that "row-level tenant isolation PASSES" rarely requires storing raw PII responses. You can store:
 - Test case ID, tenant pseudonyms, resource class.
-- Expected vs actual HTTP outcome hoặc phép kiểm predicate.
-- Hashed/test fixture IDs phù hợp.
+- Expected vs actual HTTP outcome or predicate checks.
+- Appropriate hashed/test fixture IDs.
 - Application release, endpoint, timestamp, environment.
-- Có thể tái lập trên **test data** và được reviewer xác nhận.
+- Reproducible on **test data** and confirmed by reviewers.
 
-Nếu buộc phải giữ dữ liệu forensic thật, áp dụng quyền, mã hóa, retention và legal hold theo quy trình; không đưa chúng vào kho metrics rộng quyền.
+If real forensic data must be kept, enforce access controls, encryption, retention, and legal holds per procedure; never put it into broad-access metrics stores.
 
-### 14.3. Quyền riêng tư và nghĩa vụ
+### 14.3. Privacy and Obligations
 
-Control encryption hoặc audit enabled không tự chứng minh compliance với mọi nghĩa vụ privacy. Cần xác định **applicability, jurisdiction, controller/processor roles, data categories, mục đích xử lý và source requirements** do người có thẩm quyền phê duyệt. Collector không nên tự suy ra kết luận pháp lý từ vài flags.
+Encryption or audit-enabled controls do not automatically prove compliance with all privacy obligations. Determine **applicability, jurisdiction, controller/processor roles, data categories, processing purposes, and source requirements** approved by authorized roles. Collectors must not infer legal compliance from a few flags.
 
-## 15. Audit logging, monitoring và detection evidence
+## 15. Audit Logging, Monitoring, and Detection Evidence
 
-Đối với security monitoring, evidence phải chứng minh cả **tồn tại nguồn log** và **tín hiệu có thể sử dụng**.
+For security monitoring, evidence must prove both **log source existence** and **usable signals**.
 
-### 15.1. Các tầng cần kiểm
+### 15.1. Layers to Check
 
-1. **Event generation:** hành vi cần audit có tạo event theo policy?
-2. **Emission:** event được ghi ở đúng nguồn?
-3. **Transport:** collector/agent nhận và chuyển tới pipeline?
-4. **Ingestion:** index/warehouse nhận và có thể truy vấn?
-5. **Normalization:** fields quan trọng không bị rơi/mapping sai?
-6. **Detection:** rule/correlation phát hiện đúng kịch bản?
-7. **Delivery:** alert tới SOC hoặc responder theo quy ước?
-8. **Retention/integrity:** evidence tồn tại đủ kỳ và được bảo vệ?
-9. **Coverage:** có đầy đủ accounts, clusters, apps và event classes?
-10. **Incident linkage:** findings được liên kết vào assurance/response process?
+1. **Event generation:** do auditable actions generate events per policy?
+2. **Emission:** are events written at the right source?
+3. **Transport:** do collectors/agents receive and forward to the pipeline?
+4. **Ingestion:** does the index/warehouse ingest and make them queryable?
+5. **Normalization:** are critical fields preserved without drops/mis-mappings?
+6. **Detection:** do rules/correlations detect intended scenarios?
+7. **Delivery:** do alerts reach SOC or responders per convention?
+8. **Retention/integrity:** does evidence persist for the full period and remain protected?
+9. **Coverage:** are all accounts, clusters, apps, and event classes included?
+10. **Incident linkage:** are findings tied into assurance/response processes?
 
-Một dashboard `no alerts` không phải bằng chứng detector có hiệu lực nếu **log source đã im lặng** do collector chết.
+A dashboard showing `no alerts` is not evidence of effective detection if **the log source went silent** due to a dead collector.
 
-### 15.2. Canary và health signal
+### 15.2. Canaries and Health Signals
 
-Có thể dùng một **audit canary được phép** để:
-- Tạo hành động lành tính mà policy yêu cầu phải ghi.
-- Ghi event time và source identifier.
-- Xác nhận sự kiện đến protected sink.
-- Kiểm schema, actor, target, outcome và thời gian.
-- Kiểm data-source coverage/collector alert khi canary mất.
+An **authorized audit canary** can be used to:
+- Trigger a benign action required by policy to be logged.
+- Record event time and source identifier.
+- Verify arrival at the protected sink.
+- Check schema, actor, target, outcome, and timing.
+- Test data-source coverage/collector alerts when the canary goes missing.
 
-Cần thiết kế canary tránh gây tác động nghiệp vụ và hạn chế volume. Một canary PASS **không chứng minh tất cả các loại event** được ghi; phải lựa chọn kịch bản đại diện hoặc đủ theo threat/control requirements.
+Design canaries to avoid business impact and limit volume. A passing canary **does not prove all event types** are logged; select scenarios representative or sufficient for threat/control requirements.
 
-### 15.3. Detection MTTD là metric riêng
+### 15.3. Detection MTTD Is a Separate Metric
 
-Evidence về **Mean Time to Detect** cần mốc incident start và detection được định nghĩa, số incident đủ điều kiện và dữ liệu thiếu. Collector thu alert timestamps không tự xác định **true incident start**, và chỉ số trên incidents đã phát hiện không đại diện những vụ bị bỏ sót. Khi báo cáo, tách mean/median/tail, N valid, missing và detection coverage.
+Evidence for **Mean Time to Detect** needs defined incident start and detection timestamps, qualifying incident counts, and missing data. Collectors gathering alert timestamps do not automatically know **true incident start**, and metrics over detected incidents do not represent missed ones. When reporting, separate mean/median/tail, valid N, missing items, and detection coverage.
 
-## 16. Backup/DR và business-continuity evidence
+## 16. Backup/DR and Business-Continuity Evidence
 
-Hệ thống có thể tự thu backup job status mỗi ngày, nhưng không thể từ đó kết luận **dịch vụ phục hồi trong RTO/RPO**.
+A system can automatically collect daily backup job statuses, yet cannot conclude from that alone that **services recover within RTO/RPO**.
 
-### 16.1. Những evidence khác nhau
+### 16.1. Distinct Evidence Types
 
-| Assertion | Evidence thường có | Điều không đủ |
+| Assertion | Typical Evidence | What Is Insufficient |
 |---|---|---|
-| Backup được tạo | Backup/snapshot catalog, job logs | Chưa chứng minh restore được |
-| Backup bảo vệ | Encryption, IAM, immutability/retention config | Chưa chứng minh dữ liệu sạch/đủ |
-| Restore vận hành được | Restore execution logs, checksum/reconciliation | Chưa chứng minh service RTO |
-| Dữ liệu mất trong ngưỡng RPO | Transaction commit markers vs recovery point | Chỉ một replication lag chart |
-| Dịch vụ đạt RTO | DR exercise timeline tới minimum business service | VM Ready hoặc DB started |
-| Recovery an toàn | KMS, authz, network, audit, identity gates | Health endpoint PASS |
-| Recovery plan còn hợp lệ | Dependency mapping, runbook, owner, rehearsal | File runbook tồn tại trong kho |
+| Backup created | Backup/snapshot catalog, job logs | Does not prove restorability |
+| Backup protected | Encryption, IAM, immutability/retention config | Does not prove data is clean/complete |
+| Restore works | Restore execution logs, checksums/reconciliation | Does not prove service RTO |
+| Data loss within RPO | Transaction commit markers vs recovery point | A replication lag chart alone |
+| Service meets RTO | DR exercise timeline to minimum business service | VM Ready or DB started |
+| Recovery is secure | KMS, authz, network, audit, identity gates | Health endpoint PASS |
+| Recovery plan valid | Dependency mapping, runbook, owner, rehearsal | Runbook file existing in repo |
 
-### 16.2. Tự động hóa drill có điều kiện
+### 16.2. Conditional Drill Automation
 
-Một hệ thống có thể tự ghi start/end timestamps, test outcomes, recovery dependencies và data integrity results khi một drill được phê duyệt. Nhưng một số bước cần **xác nhận của business owner**, đánh giá legal hoặc kiểm dữ liệu theo ngữ nghĩa nghiệp vụ; không nên tự động chuyển tất cả thành PASS bằng một job return code.
+A system can automatically record start/end timestamps, test outcomes, recovery dependencies, and data integrity results during an approved drill. Still, some steps require **business owner confirmation**, legal evaluation, or business-semantic data verification; never auto-flip everything to PASS from one job return code.
 
-## 17. Third-party evidence và nguồn ngoài quyền kiểm soát
+## 17. Third-Party Evidence and External Sources Outside Control
 
-Nhà cung cấp có thể cấp audit report, certification, contract statement, questionnaire, service health hoặc API-generated attestation. Tự động tải về chỉ giải quyết **việc lưu chuyển tài liệu**, không tự đánh giá giá trị bảo đảm.
+Vendors may supply audit reports, certifications, contract statements, questionnaires, service health, or API-generated attestations. Automated downloading solves only **document transport**, not assurance value assessment.
 
-### 17.1. Context bắt buộc
+### 17.1. Mandatory Context
 
-- Vendor/service/entity và legal boundary.
-- Control thuộc provider hay customer/shared.
-- Report/attestation type và issuer.
+- Vendor/service/entity and legal boundary.
+- Whether control belongs to provider or customer/shared.
+- Report/attestation type and issuer.
 - Audit/report period.
 - Scope: product, region, data center, subservice, tenants.
-- Exclusions và complementary user entity controls khi liên quan.
-- Qualification/limitations và các phát hiện chưa xử lý.
-- Expiry/freshness và owner review.
-- Customer-side tests hoặc evidence còn phải thu.
+- Exclusions and complementary user entity controls where relevant.
+- Qualifications/limitations and unresolved findings.
+- Expiry/freshness and owner review.
+- Customer-side tests or evidence still required.
 
-### 17.2. Ví dụ sai cách hiểu
+### 17.2. Misinterpretation Example
 
-Vendor cung cấp report cho **platform infrastructure controls**. Tổ chức dùng SaaS đó nhưng chưa cấu hình MFA và đang có admin sessions không được quản trị. Report của provider **không chứng minh customer MFA control đạt**.
+A vendor provides a report covering **platform infrastructure controls**. The organization uses that SaaS without configuring MFA and leaves unmanaged admin sessions active. The provider's report **does not prove customer MFA controls pass**.
 
-Một automated evidence system tốt gắn report vào đúng **provider control evidence node**, đồng thời giữ customer MFA assertion `UNKNOWN/FAIL` nếu chưa kiểm hoặc có kết quả sai lệch.
+A good automated evidence system attaches the report to the right **provider control evidence node** while keeping the customer MFA assertion `UNKNOWN/FAIL` if untested or misconfigured.
 
-### 17.3. Không tự tạo approval từ email/attachment
+### 17.3. Do Not Manufacture Approvals from Emails/Attachments
 
-Một email “security is handled” không phải một independent attestation có scope đầy đủ. Nếu chỉ có lời tuyên bố, giữ `DECLARED` và yêu cầu reviewer xem mức cần thiết; không nâng thành `VERIFIED` chỉ vì hệ thống đã tự tải email.
+An email saying "security is handled" is not an independent, fully scoped attestation. If only a statement exists, keep `DECLARED` and require appropriate reviewer verification; never promote to `VERIFIED` simply because the system auto-ingested an email.
 
-## 18. Timestamp semantics: Evidence đúng lúc nào?
+## 18. Timestamp Semantics: When Is Evidence True?
 
-Bằng chứng tự động thường chứa **nhiều loại thời gian**; trộn chúng sẽ làm sai kết luận.
+Automated evidence often contains **multiple timestamps**; mixing them distorts conclusions.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `event_occurred_at` | Khi hành động xảy ra tại nguồn, theo clock nguồn |
-| `source_recorded_at` | Khi hệ thống nguồn ghi event |
-| `ingested_at` | Khi pipeline nhận và có thể xử lý event |
-| `collected_at` | Khi collector lấy được artifact |
-| `observed_at` | Thời điểm trạng thái được xác minh hoặc snapshot phản ánh |
-| `test_executed_at` | Khi phép kiểm thực sự chạy |
-| `evaluated_at` | Khi evaluator đối chiếu assertion và evidence |
-| `reviewed_at` | Khi reviewer phê duyệt/nhận định kết quả |
-| `effective_from/to` | Khoảng thời gian assertion, policy hoặc evidence được xem là áp dụng |
-| `valid_until/review_due_at` | Mốc quản trị đánh giá lại theo policy |
-| `report_cutoff_at` | Thời điểm khóa dữ liệu báo cáo |
+| `event_occurred_at` | When action happened at source, per source clock |
+| `source_recorded_at` | When source system recorded the event |
+| `ingested_at` | When pipeline received and could process the event |
+| `collected_at` | When collector retrieved the artifact |
+| `observed_at` | When state was verified or snapshot reflects |
+| `test_executed_at` | When check actually ran |
+| `evaluated_at` | When evaluator compared assertion and evidence |
+| `reviewed_at` | When reviewer approved/assessed outcome |
+| `effective_from/to` | Span during which assertion, policy, or evidence applies |
+| `valid_until/review_due_at` | Governance re-evaluation deadline per policy |
+| `report_cutoff_at` | Data freeze cutoff for reporting |
 
-### 18.1. Một thời điểm tải không chứng minh tính mới của dữ liệu
+### 18.1. Download Time Does Not Prove Data Freshness
 
-Collector tải ngày 28/11 nhưng vendor report phản ánh kỳ kết thúc tháng 9. `collected_at = 28/11` không làm report chứng minh controls hoạt động trong tháng 11.
+The collector downloads on 11/28, yet the vendor report covers a period ending in September. `collected_at = 11/28` does not make the report prove controls operated in November.
 
-Tương tự, event xảy ra lúc 10:00 nhưng đến SIEM lúc 10:40 không chứng minh detector đã phát hiện lúc 10:00. Phải giữ **event time** và **availability time** riêng.
+Similarly, an event occurring at 10:00 and reaching SIEM at 10:40 does not prove the detector caught it at 10:00. Keep **event time** and **availability time** separate.
 
-### 18.2. UTC, clock skew và time window
+### 18.2. UTC, Clock Skew, and Time Windows
 
-Nên lưu offset-aware timestamps và quy tắc chuyển đổi timezone thống nhất; kiểm clock sync khi có thể. Với record có thời gian đảo thứ tự, lệch clock, thiếu timezone hoặc data backfill, tạo **quality flag**, không âm thầm ép thời gian âm về 0 hoặc sửa timestamps để PASS.
+Store offset-aware timestamps with consistent timezone rules; monitor clock sync where possible. For records with inverted order, clock skew, missing timezone, or backfill data, raise a **quality flag** rather than silently clamping negative durations to 0 or altering timestamps to PASS.
 
-### 18.3. Freshness không phải một TTL chung
+### 18.3. Freshness Is Not One Global TTL
 
-- IAM grants có thể thay đổi trong phút → cần near-real-time event hoặc polling phù hợp.
-- Một training attestation có chu kỳ dài hơn → freshness policy khác.
-- DR drill đại diện cho cấu hình đã thử → sau thay đổi dependency lớn phải revalidate dù chưa đến hạn.
-- Vendor assurance report phải xem kỳ của report và phạm vi dịch vụ, không chỉ ngày upload.
+- IAM grants can change within minutes → require near-real-time events or appropriate polling.
+- Training attestations have longer cycles → different freshness policy.
+- DR drills represent the tested configuration → revalidate after major dependency changes even before expiry.
+- Vendor assurance reports must check report period and service scope, not just upload date.
 
-Một record `valid_until` trong tương lai **không bảo đảm nó vẫn đúng** nếu có change đã làm mất hiệu lực trước thời hạn.
+A record with `valid_until` in the future **is not guaranteed accurate** if an intervening change invalidated it earlier.
 
-## 19. Data quality: Kiểm trước khi cho evidence tham gia assessment
+## 19. Data Quality: Gate Before Evidence Enters Assessment
 
-Bằng chứng chất lượng thấp không nên âm thầm đưa vào mẫu PASS.
+Low-quality data should never silently enter the PASS denominator.
 
-### 19.1. Chín chiều kiểm quan trọng
+### 19.1. Nine Critical Quality Checks
 
-1. **Completeness:** đã có đủ records và expected population?
-2. **Validity:** schema, kiểu dữ liệu, enum, timestamp đúng?
-3. **Accuracy:** observed fields phản ánh đúng nguồn và semantics?
-4. **Consistency:** IDs, release, môi trường, timezone giữa nguồn có khớp?
-5. **Uniqueness:** record IDs và event retries có bị đếm trùng?
-6. **Timeliness:** dữ liệu có đủ mới cho assertion và kỳ báo cáo?
-7. **Provenance:** nguồn, collector, identity, query/version có được ghi?
-8. **Integrity:** artifact có bị thay đổi trái phép sau khi thu?
-9. **Representativeness:** collection window/test cases có đại diện cho intended scope?
+1. **Completeness:** are all required records and expected population present?
+2. **Validity:** are schemas, data types, enums, and timestamps valid?
+3. **Accuracy:** do observed fields reflect true source values and semantics?
+4. **Consistency:** do IDs, releases, environments, and timezones align across sources?
+5. **Uniqueness:** are record IDs and event retries deduplicated?
+6. **Timeliness:** is data fresh enough for the assertion and reporting period?
+7. **Provenance:** are source, collector, identity, and query/version recorded?
+8. **Integrity:** was the artifact altered without authorization post-collection?
+9. **Representativeness:** do collection windows/test cases represent intended scope?
 
-### 19.2. Mức chất lượng có thể áp dụng
+### 19.2. Applicable Quality States
 
-| Quality state | Cách xử lý |
+| Quality State | Handling |
 |---|---|
-| `VALIDATED` | Có thể đưa vào evaluator theo đúng assertion |
-| `PARTIAL_COVERAGE` | Chỉ hỗ trợ phạm vi đã thu; phần còn lại UNKNOWN |
-| `STALE` | Không dùng để chứng minh trạng thái hiện tại nếu rule yêu cầu fresh |
-| `SOURCE_UNAVAILABLE` | Ghi missing evidence và source health failure |
-| `SCHEMA_INVALID` | Quarantine, điều tra parser/schema |
-| `PROVENANCE_UNTRUSTED` | Không dùng cho kết luận quan trọng trước review |
-| `CONFLICTING` | Hai nguồn bất đồng, cần reconcile và review |
-| `UNVERIFIED_DECLARATION` | Chỉ xem như statement, không thay test evidence |
-| `DUPLICATE_OR_REPLAY` | Dedupe có audit và idempotency rules |
-| `OUT_OF_SCOPE` | Không dùng để mở rộng claim ngoài phạm vi |
+| `VALIDATED` | Eligible to enter evaluator per matching assertion |
+| `PARTIAL_COVERAGE` | Supports only collected scope; remainder UNKNOWN |
+| `STALE` | Do not use to prove current state if rule requires fresh |
+| `SOURCE_UNAVAILABLE` | Record missing evidence and source health failure |
+| `SCHEMA_INVALID` | Quarantine, investigate parser/schema |
+| `PROVENANCE_UNTRUSTED` | Do not use for material conclusions prior to review |
+| `CONFLICTING` | Two sources disagree; reconcile and review |
+| `UNVERIFIED_DECLARATION` | Treat as statement only, not test evidence |
+| `DUPLICATE_OR_REPLAY` | Deduplicate with audit and idempotency rules |
+| `OUT_OF_SCOPE` | Never use to extrapolate claims beyond scope |
 
-**Quality validated** không đồng nghĩa **control PASS**: một record hoàn toàn hợp lệ vẫn có thể cho thấy IAM grant sai, tức control **FAIL**.
+**Quality validated** does not equal **control PASS**: a completely valid record may reveal a bad IAM grant, meaning the control **FAILS**.
 
-### 19.3. Phân biệt collection error và security failure
+### 19.3. Distinguishing Collection Errors from Security Failures
 
-Ví dụ:
-- **API permission denied:** collector không đọc được resource → `UNKNOWN/COLLECTION_FAILED`; cần điều tra authorization/scope.
-- **Read được policy cho phép public access trái baseline:** control FAIL nếu assessment rule đúng.
-- **Collector không tìm thấy resource trong registry:** có thể asset đã retired hoặc inventory sai → cần reconcile, không tự cho PASS.
-- **Không có audit event:** có thể không có hành động, log loss hoặc source off → cần coverage/test/health, không suy an toàn.
+Examples:
+- **API permission denied:** collector cannot read resource → `UNKNOWN/COLLECTION_FAILED`; investigate authorization/scope.
+- **Policy read succeeds and permits public access violating baseline:** control FAILS if assessment rule is sound.
+- **Collector cannot find resource in registry:** asset may be retired or inventory wrong → reconcile rather than auto-PASSing.
+- **Zero audit events:** may reflect zero actions, log loss, or disabled source → check coverage/tests/health rather than assuming safety.
 
-## 20. Những thứ không quan sát được: Missing data và false assurance
+## 20. What Goes Unobserved: Missing Data and False Assurance
 
-**Missingness là một trạng thái phải báo cáo**, không phải dữ liệu nên giấu.
+**Missingness is a reportable state**, not data to hide.
 
-### 20.1. Các loại thiếu
+### 20.1. Types of Missingness
 
-| Tình trạng | Ví dụ | Hành động |
+| Condition | Example | Action |
 |---|---|---|
-| `MISSING_POPULATION` | Account mới không nằm trong inventory | Asset reconciliation, owner assignment |
-| `MISSING_SOURCE` | Cluster chưa onboard audit | Data-source coverage finding |
-| `ACCESS_DENIED` | Collector mất permission | Điều tra quyền, không nâng quyền toàn cục |
-| `SOURCE_LAG` | SIEM backlog 2 giờ | Ghi time gap, re-evaluate khi backfill |
-| `RETENTION_GAP` | Logs trước ngày X đã xóa | Không kết luận operating effectiveness toàn kỳ |
-| `MISSING_FIELDS` | IAM API response thiếu principal ID | Schema/collector fix |
-| `UNMATCHED_ID` | Artifact scan không join được runtime digest | Identity/provenance issue |
-| `STALE_BASELINE` | Control criteria đã thay version | Re-evaluation theo baseline mới |
-| `UNEXECUTED_TEST` | CI security job bị skip | NOT_TESTED, review bypass |
-| `UNOBSERVED_BEHAVIOR` | Chưa có negative test cho tenant isolation | Coverage gap, không tự PASS |
+| `MISSING_POPULATION` | New account omitted from inventory | Asset reconciliation, owner assignment |
+| `MISSING_SOURCE` | Cluster not yet onboarded to audit | Data-source coverage finding |
+| `ACCESS_DENIED` | Collector lost permissions | Investigate access; do not grant global admin |
+| `SOURCE_LAG` | 2-hour SIEM backlog | Record time gap, re-evaluate on backfill |
+| `RETENTION_GAP` | Logs before date X deleted | Do not conclude period-wide operating effectiveness |
+| `MISSING_FIELDS` | IAM API response lacks principal ID | Fix schema/collector |
+| `UNMATCHED_ID` | Artifact scan fails to join runtime digest | Identity/provenance issue |
+| `STALE_BASELINE` | Control criteria changed version | Re-evaluate against new baseline |
+| `UNEXECUTED_TEST` | CI security job skipped | NOT_TESTED, review bypass |
+| `UNOBSERVED_BEHAVIOR` | No negative test for tenant isolation | Coverage gap, never auto-PASS |
 
-### 20.2. “Không tìm thấy kết quả sai” khác “không có sai”
+### 20.2. "No Violations Found" Differs from "No Violations Exist"
 
-Một truy vấn trả `0 violations` chỉ có ý nghĩa sau khi xác nhận:
-- Expected population đầy đủ.
-- Data source hoạt động.
-- Collector truy vấn đúng thời gian/phạm vi.
-- Evaluation logic bao phủ các case liên quan.
-- Không có source lag/permissions khiến dữ liệu thiếu.
-- Empty result thật sự biểu thị **zero violations**, không phải **zero records**.
+A query returning `0 violations` is meaningful only after verifying:
+- Expected population is complete.
+- Data source is healthy.
+- Collector queried the right time/scope.
+- Evaluation logic covers relevant cases.
+- No source lag/permissions truncated data.
+- Empty result truly denotes **zero violations**, not **zero records**.
 
-Đối với controls quan trọng, nên có metric **records expected vs observed** và **source health** ngay cạnh số violations.
+For critical controls, place **records expected vs observed** and **source health** metrics right next to violation counts.
 
-### 20.3. Đừng biến missing thành FAIL tùy tiện
+### 20.3. Do Not Arbitrarily Turn Missing into FAIL
 
-Dữ liệu thiếu không luôn chứng minh control không đạt; có thể chỉ chưa đủ khả năng quan sát. Tuy nhiên, **thiếu telemetry tự nó có thể vi phạm một control riêng** về logging coverage. Khi đó:
-- Control logging có thể **FAIL** (vì source bắt buộc không hoạt động).
-- Các control khác phụ thuộc logs có thể **UNKNOWN**.
-- Hai đánh giá được liên kết nhưng không gộp tùy tiện.
+Missing data does not always prove a control failed; it may simply reflect insufficient observability. However, **missing telemetry itself can violate a separate control** on logging coverage. In that case:
+- Logging control may **FAIL** (because a mandatory source is inactive).
+- Other log-dependent controls become **UNKNOWN**.
+- Keep the two assessments linked without arbitrarily merging them.
 
-## 21. Data normalization, IDs và evidence joins
+## 21. Data Normalization, IDs, and Evidence Joins
 
-Một vấn đề kỹ thuật thường gặp: nguồn cloud dùng resource ARN, Kubernetes dùng UID, CI/CD dùng commit SHA, GRC dùng control ID. Nếu không có khóa liên kết chuẩn, evidence không gắn đúng đối tượng.
+A common technical problem: cloud sources use resource ARNs, Kubernetes uses UIDs, CI/CD uses commit SHAs, GRC uses control IDs. Without canonical join keys, evidence attaches to the wrong object.
 
-### 21.1. Identity model cần có
+### 21.1. Required Identity Model
 
-- `business_service_id`: dịch vụ nghiệp vụ ổn định.
-- `asset_id`: định danh tài sản trong inventory; giữ mapping aliases/version.
-- `environment_id`: production/staging/DR rõ.
-- `account_id`, `cluster_id`, `namespace_id`, `principal_id` khi cần.
-- `control_id` và `control_instance_id`.
+- `business_service_id`: stable business service.
+- `asset_id`: inventory asset identifier; preserve alias/version mappings.
+- `environment_id`: explicit production/staging/DR.
+- `account_id`, `cluster_id`, `namespace_id`, `principal_id` as needed.
+- `control_id` and `control_instance_id`.
 - `requirement_id`, `baseline_version`.
 - `assertion_id`, `test_id`.
 - `evidence_id`, `source_record_id`, `collection_run_id`.
-- `artifact_digest`, `deployment_id`, `schema_version` khi liên quan.
-- `effective_from/to` để hiểu mapping trước/sau migration.
+- `artifact_digest`, `deployment_id`, `schema_version` where relevant.
+- `effective_from/to` to interpret mappings before/after migrations.
 
-### 21.2. Dedupe và idempotency
+### 21.2. Deduplication and Idempotency
 
-Nếu collector retry một page sau timeout, có thể nhập trùng các records. Nên dùng khóa logic ổn định, ví dụ:
+If a collector retries a page after timeout, duplicate records may be ingested. Use stable logical keys, such as:
 
 > `(source_system, source_record_id, source_version)`
 
-hoặc khi phù hợp:
+or where appropriate:
 
 > `(asset_id, assertion_id, observed_at, observation_version)`
 
-Không nên dùng một timestamp làm khóa duy nhất nếu nhiều events xuất hiện cùng thời điểm. Với event streams, cần checkpoint/watermark, sequence khi nguồn hỗ trợ và quy tắc replay rõ.
+Do not use a timestamp alone as a unique key if multiple events share the same instant. For event streams, use checkpoints/watermarks, sequence numbers when supported, and explicit replay rules.
 
-### 21.3. Khi join sai gây false PASS
+### 21.3. When Bad Joins Cause False PASS
 
-Một scan PASS gắn `artifact_digest=A` nhưng production đang chạy `digest=B`. Nếu chỉ join theo `service_name`, evaluator có thể sử dụng scan A cho B. **Version/digest là phần của scope**, không chỉ metadata trang trí.
+A PASS scan carries `artifact_digest=A` while production runs `digest=B`. Joining solely on `service_name` makes the evaluator apply scan A to B. **Version/digest is part of scope**, not decorative metadata.
 
-Tương tự, cloud accounts đổi owner hoặc chuyển project phải giữ mapping lịch sử, không sử dụng tên hiển thị thay cho ID ổn định.
+Similarly, cloud accounts changing owners or moving projects must retain historical mappings rather than relying on mutable display names instead of stable IDs.
 
-## 22. Provenance, integrity và chain of custody
+## 22. Provenance, Integrity, and Chain of Custody
 
-Evidence được thu tự động cần có khả năng trả lời **ai/điều gì thu, từ nguồn nào, khi nào, bằng phương pháp nào, và có bị sửa sau đó không**.
+Automated evidence must answer **who/what collected it, from which source, when, by which method, and whether it was altered afterward**.
 
-### 22.1. Metadata provenance
+### 22.1. Provenance Metadata
 
-Một artifact có thể ghi:
+An artifact may record:
 
-- `source_system` và source API endpoint/version.
-- `source_record_id` và resource identity.
-- `collector_id`, version, execution identity và job run ID.
-- `collection_method` và query/filter.
-- `observed_at`, `collected_at`, `ingested_at` nếu áp dụng.
+- `source_system` and source API endpoint/version.
+- `source_record_id` and resource identity.
+- `collector_id`, version, execution identity, and job run ID.
+- `collection_method` and query/filter.
+- `observed_at`, `collected_at`, `ingested_at` as applicable.
 - `raw_artifact_ref`, content type/schema version.
-- `digest_algorithm` và `content_hash`.
+- `digest_algorithm` and `content_hash`.
 - `validation_status`, quality flags.
-- `storage_ref`, reviewer và access classification.
-- `transformation_chain`: các normalization/evaluation steps và versions.
+- `storage_ref`, reviewer, and access classification.
+- `transformation_chain`: normalization/evaluation steps and versions.
 
-### 22.2. Hash chứng minh điều gì?
+### 22.2. What Does a Hash Prove?
 
-Nếu băm SHA-256 một artifact lúc thu và lưu hash ở vị trí đáng tin, sau này có thể kiểm artifact **không bị thay đổi so với nội dung đã băm** (với giả định về cơ chế và custody). Nhưng hash **không tự chứng minh**:
-- Nguồn trả dữ liệu đúng sự thật.
-- Collector không bỏ sót records.
-- Clock nguồn chính xác.
-- Người vận hành không thao túng trạng thái trước lúc thu.
-- Assertion diễn giải đúng ngữ nghĩa của dữ liệu.
-- Collector identity được bảo vệ.
+If you SHA-256 hash an artifact at collection and store the hash in a trusted location, you can later verify the artifact **was not altered relative to the hashed content** (assuming custody and mechanism). Yet a hash **does not prove**:
+- The source returned truthful data.
+- The collector did not omit records.
+- The source clock was accurate.
+- Operators did not manipulate state right before collection.
+- The assertion interpreted data semantics properly.
+- The collector identity itself was protected.
 
-**Integrity của file khác authenticity, correctness và completeness của evidence.**
+**File integrity differs from evidence authenticity, correctness, and completeness.**
 
-### 22.3. Signatures và immutable storage
+### 22.3. Signatures and Immutable Storage
 
-Tùy mức rủi ro, có thể dùng chữ ký số/attestation, write-once hoặc versioned storage, audit trail và thời hạn retention. Cần quản trị:
-- Khóa ký và rotation.
-- Authorized writer/readers.
+Depending on risk, use digital signatures/attestations, write-once or versioned storage, audit trails, and retention limits. Govern:
+- Signing keys and rotation.
+- Authorized writers/readers.
 - Separation of duties.
-- Data lifecycle, legal hold, deletion policy.
-- Timestamping/trusted time nếu cần.
-- Audit của việc sửa metadata, result hoặc status.
+- Data lifecycle, legal hold, deletion policies.
+- Timestamping/trusted time where needed.
+- Auditing edits to metadata, results, or statuses.
 
-Không lưu mật khẩu/token/plaintext secrets vào artifact rồi coi “encrypted at rest” là đủ. Thu thập tối thiểu và phân quyền vẫn cần thiết.
+Never store plaintext passwords/tokens/secrets in artifacts and assume "encrypted at rest" suffices. Minimization and access control remain essential.
 
-## 23. Data lifecycle: Từ evidence thô đến báo cáo
+## 23. Data Lifecycle: From Raw Evidence to Reporting
 
-Một vòng đời được quản trị gồm nhiều trạng thái:
+A governed lifecycle spans multiple states:
 
 ```mermaid
 flowchart LR
@@ -778,30 +778,30 @@ flowchart LR
     R --> B
 ```
 
-### 23.1. Không xóa dấu vết khi kết quả đổi
+### 23.1. Do Not Erase Traces When Results Change
 
-Ví dụ sáng 10:00 IAM control FAIL, 11:00 team sửa, 11:30 collector cho PASS. Nên giữ:
-- Evidence FAIL ban đầu.
+Suppose at 10:00 an IAM control FAILS, at 11:00 the team fixes it, and at 11:30 the collector reports PASS. Keep:
+- Initial FAIL evidence.
 - Change/remediation ID.
-- Evidence PASS sau sửa.
+- Post-fix PASS evidence.
 - Assessment validity windows.
-- Ai review và thời điểm.
-- Risk exposure trong khoảng từ 10:00 tới lúc sửa.
+- Who reviewed and when.
+- Risk exposure between 10:00 and the fix.
 
-Không ghi đè bản FAIL khiến lịch sử trông như control đã luôn đạt.
+Never overwrite the FAIL record so history looks as if the control always passed.
 
-### 23.2. Evidence snapshot và live state khác nhau
+### 23.2. Evidence Snapshots and Live State Differ
 
-- **Live dashboard:** hiện trạng gần nhất, phải có `last_successful_collection_at` và health.
-- **Period assessment:** trạng thái theo kỳ, cần coverage và phương pháp sampling/events.
-- **Audit package:** snapshot bất biến tương đối, có source/version/cutoff.
-- **Historical restatement:** sửa số liệu quá khứ khi có nguồn mới, cần revision và rationale.
+- **Live dashboard:** latest state; must show `last_successful_collection_at` and health.
+- **Period assessment:** state over a window; needs coverage and sampling/event methodology.
+- **Audit package:** relatively immutable snapshot with source/version/cutoff.
+- **Historical restatement:** adjusting past figures when new sources emerge; needs revision and rationale.
 
-Không biến báo cáo kỳ trước thành “live” rồi âm thầm viết lại mà không có audit trail.
+Never treat last period's report as "live" and silently rewrite it without an audit trail.
 
-## 24. Mẫu YAML evidence specification và bản ghi thu thập
+## 24. Sample YAML Evidence Specification and Collection Record
 
-Đây là **mô hình minh họa**, không phải schema tiêu chuẩn hoặc bằng chứng thực. Mọi IDs/URIs dưới đây là giả lập.
+This is an **illustrative model**, not a standard schema or real evidence. All IDs/URIs below are fictional.
 
 ```yaml
 evidence_spec:
@@ -890,28 +890,28 @@ evidence_record:
     reviewed_at: null
 ```
 
-### 24.1. Đọc mẫu YAML đúng cách
+### 24.1. Reading the YAML Example Correctly
 
-- `expected_population_count = 20` và `observed_population_count = 18` → collection coverage **90%**, không phải 100%.
-- `run_status: PARTIAL` và `source_health: DEGRADED` nghĩa là **không được tuyên bố full-scope PASS**.
-- `content_hash_sha256: SAMPLE_HASH_NOT_VALID` là placeholder **không phải digest thực**.
-- `provenance_status: UNVERIFIED` chưa cho phép tin cậy như một artifact đã được kiểm integrity.
-- `evaluation.status: UNKNOWN` không đồng nghĩa IAM control chắc chắn FAIL; nó nói evidence hiện **không đủ để kết luận trên phạm vi liên quan**.
-- `review.status: PENDING` chưa là chấp thuận.
-- Các `evidence://`, `policy://`, `source://` là đường dẫn minh họa.
+- `expected_population_count = 20` and `observed_population_count = 18` → collection coverage is **90%**, not 100%.
+- `run_status: PARTIAL` and `source_health: DEGRADED` mean **you cannot claim full-scope PASS**.
+- `content_hash_sha256: SAMPLE_HASH_NOT_VALID` is a placeholder, **not a real digest**.
+- `provenance_status: UNVERIFIED` does not yet permit trusting the artifact as integrity-verified.
+- `evaluation.status: UNKNOWN` does not mean the IAM control definitely fails; it states current evidence is **insufficient to conclude across the relevant scope**.
+- `review.status: PENDING` is not yet an approval.
+- `evidence://`, `policy://`, `source://` are illustrative paths.
 
-### 24.2. Tách specification, run và evidence record
+### 24.2. Separate Specification, Run, and Evidence Record
 
-- **Specification:** cần thu gì, phục vụ assertion nào, freshness/quality rule nào.
-- **Collection run:** kỳ thu có hoàn thành, đủ expected population, sources healthy không.
-- **Evidence record:** từng quan sát gắn một control instance, resource ID và provenance.
-- **Evaluation/assessment:** kết quả đối chiếu và người xác nhận.
+- **Specification:** what to collect, which assertion it serves, freshness/quality rules.
+- **Collection run:** whether the run completed, met expected population, and sources were healthy.
+- **Evidence record:** each observation bound to a control instance, resource ID, and provenance.
+- **Evaluation/assessment:** comparison outcome and verifier.
 
-Một dạng database duy nhất có mọi thứ trong một row thường dễ gây lỗi **đếm trùng, không version hoặc không phân biệt dữ liệu mới với cũ**.
+A single flat table putting everything into one row easily causes **double counting, missing versioning, or mixing fresh and stale data**.
 
-## 25. Pseudocode cho collector an toàn và có thể kiểm chứng
+## 25. Pseudocode for a Safe, Verifiable Collector
 
-Ví dụ dưới đây là **pseudocode khái niệm**, không phải chương trình kết nối cloud hay thao tác production. Nó minh họa xử lý missingness, idempotency và trạng thái collection.
+The example below is **conceptual pseudocode**, not production cloud-connecting or mutating code. It illustrates missingness handling, idempotency, and collection state.
 
 ```text
 input: evidence_spec, approved_population_snapshot, run_id
@@ -963,32 +963,32 @@ evaluate only eligible records by versioned rules
 publish scoped results with explicit UNKNOWN and limitations
 ```
 
-### 25.1. Những điểm không nên tự động hóa quá mức
+### 25.1. What Should Not Be Over-Automated
 
-- Không nâng quyền collector nếu bị 403 mà không có review.
-- Không tự bỏ asset khỏi population chỉ vì không trả dữ liệu.
-- Không cố thu dữ liệu nhạy cảm hơn mức evidence spec cần.
-- Không tự mở rộng scope qua tenant/account chưa được phép.
-- Không kết luận PASS khi API thành công nhưng record thiếu trường.
-- Không dùng retry vô hạn làm quá tải API hoặc ảnh hưởng dịch vụ.
-- Không đánh dấu success cho job khi một phần targets failed.
-- Không “sửa” raw artifact để khớp expected; mọi transformation phải có lineage.
+- Do not escalate collector privileges on HTTP 403 without review.
+- Do not drop an asset from population simply because it returned no data.
+- Do not collect more sensitive data than the evidence spec requires.
+- Do not automatically expand scope into unauthorized tenants/accounts.
+- Do not conclude PASS when API succeeds but records lack required fields.
+- Do not retry infinitely, overloading APIs or impacting services.
+- Do not mark a job successful when part of targets failed.
+- Do not "massage" raw artifacts to match expected; every transformation must preserve lineage.
 
-### 25.2. Collector execution khác control test
+### 25.2. Collector Execution Differs from Control Testing
 
-Collector có thể xác nhận **một cấu hình**; đôi khi cần thêm active test để chứng minh **hành vi**. Ví dụ snapshot IAM policy không thay cho test token đã revoke không còn dùng được, nếu đây là assertion bắt buộc. Hệ thống phải tách **read-only collection** và **active security test** có authorization và safety controls.
+Collectors can confirm **a configuration**; sometimes active tests are needed to prove **behavior**. For instance, an IAM policy snapshot does not replace testing that a revoked token no longer works if that is a mandatory assertion. Separate **read-only collection** from **active security tests** requiring explicit authorization and safety controls.
 
-## 26. SQL kiểm coverage thay vì chỉ đếm evidence đã thu
+## 26. SQL for Coverage Checks Instead of Just Counting Collected Evidence
 
-Một report phải xuất phát từ **tập control instances bắt buộc**, không chỉ từ các evidence records đã tồn tại.
+Reports must start from **the set of mandatory control instances**, not merely from existing evidence records.
 
-Giả sử ba bảng minh họa:
+Suppose three illustrative tables:
 
-- `expected_assertions(control_instance_id, assertion_id, in_scope)`: toàn bộ assertions cần evidence.
-- `evidence_assessments(control_instance_id, assertion_id, evidence_id, status, evidence_quality, observed_at, assessed_at)`: results đã ghi.
-- Kỳ hiện tại là một snapshot đơn giản; evaluator phải xác nhận record thuộc baseline/release đúng trước khi gán `VALIDATED`.
+- `expected_assertions(control_instance_id, assertion_id, in_scope)`: all assertions needing evidence.
+- `evidence_assessments(control_instance_id, assertion_id, evidence_id, status, evidence_quality, observed_at, assessed_at)`: recorded results.
+- The current period is a simple snapshot; the evaluator must confirm records match the right baseline/release before assigning `VALIDATED`.
 
-### 26.1. PostgreSQL read-only minh họa
+### 26.1. Illustrative Read-Only PostgreSQL
 
 ```sql
 WITH required AS (
@@ -1055,52 +1055,52 @@ SELECT
 FROM scoped;
 ```
 
-### 26.2. Giới hạn và yêu cầu mở rộng
+### 26.2. Limitations and Extension Requirements
 
-- `expected_assertions` phải đầy đủ và được version. Nếu registry thiếu cluster mới, câu SQL không phát hiện được; cần reconciliation riêng.
-- Query lấy **assessment mới nhất**, không chứng minh control hoạt động suốt kỳ; cần state/event coverage theo thời gian nếu requirement là continuous.
-- `evidence_quality = VALIDATED` là một **kết quả quality gate**, không tự xác minh được hash, reviewer, scope hoặc TTL.
-- Trường `status` là kết quả evaluator đã tính; nếu evaluator sai logic, SQL vẫn có thể trả số “đẹp”.
-- Không có điều kiện freshness ở query vì data model ví dụ không chứa rule/version/window; hệ thống thực phải join specification và đánh giá expiration/change invalidation.
-- Một assertion có nhiều evidence bắt buộc cần **aggregation theo contract**, không thể chỉ lấy latest row.
-- Nếu có duplicate results cùng timestamp, tie-breaker phải ổn định theo `assessed_at/evidence_id`; record IDs phải có tính duy nhất.
-- `NOT_COLLECTED` là thiếu record; `UNKNOWN` là có record nhưng không đủ căn cứ/không xác định. Báo riêng hai nhóm.
-- Các phần trăm trên **assertion-level**, không tự gọi là “tỷ lệ dịch vụ an toàn”.
+- `expected_assertions` must be complete and versioned. If the registry misses a new cluster, the SQL will not detect it; separate reconciliation is needed.
+- The query retrieves **the latest assessment**, which does not prove the control worked across the entire period; time-bounded state/event coverage is needed if the requirement is continuous.
+- `evidence_quality = VALIDATED` is a **quality gate outcome**, not self-verifying hashes, reviewers, scope, or TTL.
+- The `status` field is evaluator output; if evaluator logic is wrong, SQL can still return pretty numbers.
+- No freshness condition exists in the query because the example model lacks rule/version/window; real systems must join specifications and evaluate expiration/change invalidation.
+- An assertion requiring multiple mandatory evidence items needs **contract-based aggregation**, not just taking the latest row.
+- If duplicate results share the same timestamp, tie-breaking must be deterministic on `assessed_at/evidence_id`; record IDs must be unique.
+- `NOT_COLLECTED` means no record exists; `UNKNOWN` means a record exists but lacks sufficient basis/determinability. Report both separately.
+- Percentages are **assertion-level**; do not casually call them "percentage of secure services."
 
-### 26.3. Sự khác biệt giữa coverage và pass rate
+### 26.3. Difference Between Coverage and Pass Rate
 
-Nếu có 100 assertions bắt buộc, 85 có evidence records, trong đó:
+Suppose there are 100 mandatory assertions, 85 have evidence records, of which:
 - 70 PASS.
 - 10 FAIL.
 - 5 UNKNOWN.
 - 15 NOT_COLLECTED.
 
-Khi đó:
+Then:
 - **Collection record coverage:** 85/100 = **85%**.
 - **Verified PASS over total scope:** 70/100 = **70%**.
-- **Conditional PASS among collected records:** 70/85 ≈ **82,4%**, không đại diện toàn scope.
+- **Conditional PASS among collected records:** 70/85 ≈ **82.4%**, not representative of total scope.
 - **Unresolved:** 5 UNKNOWN + 15 NOT_COLLECTED = **20%**.
 - **Verified FAIL:** 10/100 = **10%**.
 
-Cần công bố **N và denominator**. Nếu số lượng assertions thay đổi giữa kỳ, xu hướng phải chú thích **population drift** và like-for-like cohort.
+Publish **N and denominator**. If assertion count changes between periods, trends must annotate **population drift** and like-for-like cohorts.
 
-## 27. Continuous validity: Evidence có thể mất hiệu lực sau change
+## 27. Continuous Validity: Evidence Can Expire After Changes
 
-Một artifact từng PASS có thể không còn hỗ trợ claim khi:
-- Release mới thay authentication/authorization.
-- IAM role hoặc membership thay.
-- Cloud account/region/cluster mới được tạo.
-- Key/secret hoặc network policy thay.
-- Data classification hoặc legal applicability đổi.
-- Collector schema/rule engine đổi.
-- Một incident cho thấy assumption về threat hoặc architecture không đúng.
-- Một dependency bên thứ ba thay hoặc mất availability.
-- Evidence quá hạn theo freshness policy.
-- Bài test bị phát hiện thiếu coverage.
+An artifact that previously PASSED can stop supporting a claim when:
+- A new release alters authentication/authorization.
+- IAM roles or memberships change.
+- A new cloud account/region/cluster is created.
+- Keys/secrets or network policies change.
+- Data classification or legal applicability changes.
+- Collector schemas/rule engines change.
+- An incident reveals threat or architectural assumptions were wrong.
+- A third-party dependency changes or loses availability.
+- Evidence exceeds its freshness policy.
+- A test is found to lack coverage.
 
-### 27.1. Invalidating event
+### 27.1. Invalidating Events
 
-Một event thay đổi có thể kích hoạt:
+A change event can trigger:
 
 ```mermaid
 flowchart TD
@@ -1118,73 +1118,73 @@ flowchart TD
     K --> E
 ```
 
-### 27.2. Không xóa evidence cũ khi invalidated
+### 27.2. Do Not Delete Old Evidence When Invalidated
 
-Giữ evidence cũ để chứng minh **trạng thái ở thời điểm cũ**; thêm record mới hoặc trạng thái `SUPERSEDED/STALE_FOR_CURRENT_ASSESSMENT`. Nếu evidence từng được dùng cho báo cáo tháng trước, report snapshot vẫn phải truy xuất được cùng sources và logic đánh giá khi đó.
+Keep old evidence to prove **state at the earlier point in time**; append a new record or mark `SUPERSEDED/STALE_FOR_CURRENT_ASSESSMENT`. If evidence supported last month's report, the report snapshot must still retrieve the same sources and evaluation logic used then.
 
-### 27.3. Scope drift
+### 27.3. Scope Drift
 
-Một ứng dụng có thêm export endpoint, chuyển từ single-tenant sang multi-tenant hoặc thêm cloud account. Bộ test cũ có thể PASS trên API ban đầu nhưng **không bao phủ đường mới**. Evidence validity phải liên kết với **scope/version** chứ không chỉ “test chưa quá 30 ngày”.
+An application adds an export endpoint, switches from single-tenant to multi-tenant, or adds a cloud account. Old tests may PASS on initial APIs while **failing to cover new paths**. Evidence validity must bind to **scope/version**, not merely "test under 30 days old."
 
-## 28. Độ tin cậy vận hành của evidence pipeline
+## 28. Operational Reliability of the Evidence Pipeline
 
-Collector liên tục chỉ có giá trị khi bản thân nó được quan sát và quản trị.
+Continuous collectors add value only when monitored and governed themselves.
 
-### 28.1. Các yêu cầu vận hành
+### 28.1. Operational Requirements
 
-- **Retries có giới hạn**, exponential backoff và tôn trọng rate limits.
-- **Pagination correctness** và xử lý partial pages.
-- **Checkpoint/watermark** cho streams, bảo vệ khỏi skip/duplicate.
-- **Dead-letter/quarantine** cho records sai schema.
-- **Backfill có theo dõi** và phân biệt thời điểm event vs ingest.
-- **Source health/heartbeat** và cảnh báo khi data source im lặng bất thường.
-- **Run completeness**: số targets expected, succeeded, failed, skipped.
-- **Collector code/version provenance** và change review.
-- **Segregation of duties** giữa collector admin và assurance reviewer.
+- **Bounded retries**, exponential backoff, respecting rate limits.
+- **Pagination correctness** and handling partial pages.
+- **Checkpoints/watermarks** for streams, protecting against skips/duplicates.
+- **Dead-letter/quarantine** for schema-invalid records.
+- **Tracked backfills** distinguishing event time vs ingest time.
+- **Source health/heartbeats** and alerts when sources go abnormally silent.
+- **Run completeness**: expected, succeeded, failed, skipped target counts.
+- **Collector code/version provenance** and change review.
+- **Segregation of duties** between collector admins and assurance reviewers.
 - **Evidence storage monitoring**: errors, retention, permission drift.
-- **Incident handling** nếu pipeline bị tấn công hoặc thay đổi trái phép.
-- **Disaster recovery** của evidence store nếu kết luận/audit cần tính liên tục.
+- **Incident handling** if the pipeline is attacked or altered without authorization.
+- **Disaster recovery** for the evidence store if conclusions/audits require continuity.
 
-### 28.2. Một dashboard lành mạnh cần bộc lộ sự suy giảm
+### 28.2. A Healthy Dashboard Must Expose Degradation
 
-Một màn hình chỉ hiện “Latest PASS” nhưng collector đã lỗi 48 giờ là nguy hiểm. Nên hiển thị:
+A screen showing only "Latest PASS" while a collector has been broken for 48 hours is dangerous. Display:
 - `last_successful_collection_at`.
-- `last_attempted_at` và trạng thái gần nhất.
+- `last_attempted_at` and latest status.
 - `expected_population/observed_population`.
-- `source_health` và ingestion lag.
-- `freshness_status` của kết luận.
+- `source_health` and ingestion lag.
+- `freshness_status` of conclusions.
 - `open_collection_findings`.
-- `current_evaluation_status` và thời điểm review.
-- `control_version` và `scope_version`.
+- `current_evaluation_status` and review time.
+- `control_version` and `scope_version`.
 
-**Không có dữ liệu mới không đồng nghĩa trạng thái cũ vẫn đúng.**
+**No new data does not mean the old state still holds.**
 
-## 29. Monitoring và alerting cho chất lượng thu evidence
+## 29. Monitoring and Alerting for Evidence Collection Quality
 
-Nên giám sát chính evidence pipeline như một service có mục tiêu và rủi ro.
+Monitor the evidence pipeline itself like a service with objectives and risks.
 
-| Signal | Điều được giám sát | Action |
+| Signal | What Is Monitored | Action |
 |---|---|---|
-| Collector job success | Job chạy/không chạy | Retry, alert khi vượt budget |
-| Asset coverage | Expected vs observed identities | Reconcile và mở finding |
-| Missing source | Không có heartbeat/canary | Source-health incident |
-| Pipeline lag | Event-to-ingest và processing delays | Kiểm backlog/throughput |
+| Collector job success | Job ran/failed | Retry, alert when budget exceeded |
+| Asset coverage | Expected vs observed identities | Reconcile and open finding |
+| Missing source | No heartbeat/canary | Source-health incident |
+| Pipeline lag | Event-to-ingest and processing delays | Inspect backlog/throughput |
 | Schema errors | Parser/normalizer rejects | Quarantine, version fix |
-| Duplicate/replay | Event IDs trùng, cursor rollback | Dedupe và audit |
-| Evidence freshness | Artifacts quá tuổi hợp lệ | Recollect/retest |
-| Integrity failures | Hash/signature mismatch | Ngưng sử dụng artifact, điều tra |
-| Permission drift | Collector identity bị thay quyền | IAM review, access restoration theo least privilege |
-| Baseline changes | Requirement/rule version mới | Re-evaluate impacted assertions |
-| Storage failures | Write/read/retention problems | Protected retry và recovery |
-| Reporting lag | Assessment không cập nhật sau run | Kiểm dependency và owner |
+| Duplicate/replay | Duplicate event IDs, cursor rollbacks | Deduplicate and audit |
+| Evidence freshness | Artifacts exceeding valid age | Recollect/retest |
+| Integrity failures | Hash/signature mismatches | Suspend artifact use, investigate |
+| Permission drift | Collector identity permissions changed | IAM review, restore least privilege |
+| Baseline changes | New requirement/rule version | Re-evaluate impacted assertions |
+| Storage failures | Write/read/retention problems | Protected retries and recovery |
+| Reporting lag | Assessment not updated post-run | Check dependencies and owners |
 
-Không nên chỉ alert khi “job đỏ”. Một collector hoàn thành nhưng trả **0 records** do sai filter có thể nguy hiểm hơn một job thất bại rõ ràng. Cần **semantic quality gates** về số lượng, phạm vi và dữ liệu kỳ vọng.
+Do not alert solely on "red job." A collector finishing cleanly yet returning **0 records** due to a bad filter can be worse than a loud job failure. Implement **semantic quality gates** on counts, scope, and expected data.
 
-## 30. Security assurance statuses và quy tắc kết luận
+## 30. Security Assurance Statuses and Conclusion Rules
 
-Để tránh false assurance, cần **tách trạng thái collection khỏi trạng thái evaluation và governance**.
+To prevent false assurance, **separate collection state from evaluation and governance state**.
 
-### 30.1. Ba lớp trạng thái
+### 30.1. Three Status Layers
 
 **Collection state**
 - `COLLECTED_COMPLETE`, `PARTIAL`, `FAILED`, `SKIPPED`.
@@ -1193,353 +1193,353 @@ Không nên chỉ alert khi “job đỏ”. Một collector hoàn thành nhưng
 - `VALIDATED`, `STALE`, `UNTRUSTED`, `MISSING_FIELDS`, `CONFLICTING`.
 
 **Control assessment state**
-- `PASS`, `FAIL`, `UNKNOWN`, `NOT_TESTED`, `EXCEPTION_APPROVED`, `NOT_APPLICABLE` theo quy tắc tổ chức.
+- `PASS`, `FAIL`, `UNKNOWN`, `NOT_TESTED`, `EXCEPTION_APPROVED`, `NOT_APPLICABLE` per organizational rules.
 
-Không ánh xạ đơn giản `COLLECTED_COMPLETE → PASS`. Một collection hoàn chỉnh có thể cung cấp evidence chắc chắn rằng control **FAIL**.
+Never map `COLLECTED_COMPLETE → PASS` directly. A complete collection can yield solid evidence that the control **FAILS**.
 
-### 30.2. Aggregation theo hard gates
+### 30.2. Hard-Gate Aggregation
 
-Giả sử một control instance có ba assertions bắt buộc:
+Suppose a control instance has three mandatory assertions:
 
-1. IAM role đáp ứng baseline.
-2. Token cũ sau revoke không còn dùng được.
-3. Privileged actions có audit end-to-end.
+1. IAM role meets baseline.
+2. Revoked old tokens no longer work.
+3. Privileged actions have end-to-end auditing.
 
-Quy tắc minh họa:
-- Có assertion bắt buộc **FAIL** → control FAIL trong scope.
-- Không có FAIL nhưng một assertion **UNKNOWN/NOT_TESTED** → chưa đủ cơ sở PASS.
-- Tất cả assertions bắt buộc PASS với evidence hợp lệ → control có thể PASS **trong scope/time**.
-- Exception chỉ thay đổi cách quản trị rủi ro nếu được phê duyệt; không tự xóa yêu cầu bắt buộc.
-- Những claims cấp cao hơn cần đánh giá logic lập luận, không suy chỉ bằng số control IDs.
+Illustrative rules:
+- Any mandatory assertion **FAILS** → control FAILS in scope.
+- No FAILs, yet one assertion **UNKNOWN/NOT_TESTED** → insufficient basis for PASS.
+- All mandatory assertions PASS with valid evidence → control can PASS **within scope/time**.
+- Exceptions change only risk governance if approved; they do not erase mandatory requirements.
+- Higher-level claims must evaluate argument logic, not merely count control IDs.
 
-### 30.3. Khi report “đã tự động thu 100%” vẫn chưa đủ
+### 30.3. When "100% Automatically Collected" Still Falls Short
 
-Có thể 100% control instances có artifact nhưng 30% artifacts stale hoặc không đúng release. Phải công bố:
+100% of control instances might have artifacts while 30% of artifacts are stale or from the wrong release. Disclose:
 - **Record coverage**.
 - **Quality-validated coverage**.
 - **Verified PASS**.
 - **FAIL/UNKNOWN/NOT_TESTED**.
-- **Exception/residual risk**.
-- **Date và baseline/scope version**.
+- **Exceptions/residual risk**.
+- **Date and baseline/scope version**.
 
-Một số tổng duy nhất có thể che rủi ro material.
+A single aggregate number can hide material risks.
 
-## 31. Quản trị quyền và trách nhiệm của các bên
+## 31. Governing Permissions and Stakeholder Responsibilities
 
-Automated collection không loại bỏ việc có **người chịu trách nhiệm cho chất lượng nguồn, control logic và quyết định**.
+Automated collection does not remove the need for **people accountable for source quality, control logic, and decisions**.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Business/risk owner** | Security objectives, risk impact và thẩm quyền quyết định |
-| **Control owner** | Expected state, assertions, baselines và review thay đổi |
-| **Asset/service owner** | Population completeness, technical context và remediation |
-| **Source owner** | API/source availability, semantics, access và retention |
-| **Collector engineer** | Code, identity, retries, normalization, source-health monitoring |
-| **Evidence steward** | Evidence schema, integrity, lifecycle, privacy và lineage |
-| **Security assurance assessor** | Kiểm evidence sufficiency, assessment và giới hạn kết luận |
-| **Compliance/legal/privacy** | Applicability và các nghĩa vụ chuyên biệt khi liên quan |
-| **Internal auditor/independent reviewer** | Kiểm khả năng tái lập, thẩm quyền và kiểm soát vận hành |
-| **Executive report owner** | Diễn đạt có scope, ngưỡng, risk và decision/action |
+| **Business/risk owner** | Security objectives, risk impact, and decision authority |
+| **Control owner** | Expected state, assertions, baselines, and change review |
+| **Asset/service owner** | Population completeness, technical context, and remediation |
+| **Source owner** | API/source availability, semantics, access, and retention |
+| **Collector engineer** | Code, identities, retries, normalization, source-health monitoring |
+| **Evidence steward** | Evidence schema, integrity, lifecycle, privacy, and lineage |
+| **Security assurance assessor** | Verify evidence sufficiency, assessments, and conclusion limits |
+| **Compliance/legal/privacy** | Applicability and specialized obligations where relevant |
+| **Internal auditor/independent reviewer** | Check reproducibility, authority, and operational controls |
+| **Executive report owner** | Present with scope, thresholds, risk, and decisions/actions |
 
-Một hệ thống nhỏ có thể kiêm nhiệm, nhưng những quyết định high-risk nên có **review độc lập tương xứng**. Không để người vừa sửa control vừa tự đánh giá toàn bộ và ký PASS khi chính sách yêu cầu phân nhiệm.
+Small setups can combine roles, yet high-risk decisions require **commensurate independent review**. Do not let the person fixing a control evaluate all of it and sign PASS when policy mandates separation of duties.
 
-### 31.1. Đổi collector là đổi trust assumptions
+### 31.1. Changing a Collector Changes Trust Assumptions
 
-Khi thay API version, source schema, normalization code hoặc evaluation rules, phải review **bằng chứng trước/sau có còn so sánh được không**. Một bug trong collector có thể ảnh hưởng hàng nghìn conclusions; cần impact analysis và re-evaluate affected evidence.
+When updating API versions, source schemas, normalization code, or evaluation rules, review **whether before/after evidence remains comparable**. One collector bug can corrupt thousands of conclusions; run impact analysis and re-evaluate affected evidence.
 
-## 32. Metrics để đo chất lượng chương trình thu evidence
+## 32. Metrics to Measure Evidence Collection Program Quality
 
-Chỉ số tốt phải phản ánh **mức đủ của bằng chứng** và **khả năng sử dụng trong assurance**, không chỉ số requests thành công.
+Good metrics reflect **evidence sufficiency** and **usability in assurance**, not just successful HTTP requests.
 
-| Metric | Tử số/mẫu số gợi ý | Cảnh báo |
+| Metric | Suggested Numerator/Denominator | Warning |
 |---|---|---|
-| **Collection coverage** | Control assertions có record / assertions bắt buộc | Record chưa chắc đáng tin |
-| **Validated evidence coverage** | Assertions có evidence đạt quality gates / required | Chưa chắc control PASS |
-| **Verified control pass coverage** | Control instances đủ mandatory PASS / in-scope control instances | Phải giữ FAIL/UNKNOWN |
-| **Freshness compliance** | Evidence trong window hợp lệ / evidence cần fresh | Có invalidating change ngoài TTL |
-| **Source availability** | Source periods đạt health requirement / expected monitored periods | Heartbeat không chứng minh event classes đủ |
-| **Collection failure rate** | Failed runs / eligible runs | Thành công một phần cần báo riêng |
-| **Schema reject rate** | Invalid records / input records | Bad parser có thể che violations |
-| **Evidence latency** | Collected/available time − source event/observation time | Phải tách event và ingestion |
-| **Revalidation after change** | Affected assertions đã kiểm lại / cần recheck | Cần accurate change mapping |
-| **Unknown assessment rate** | UNKNOWN/NOT_TESTED assertions / in-scope assertions | Không gộp UNKNOWN vào PASS |
-| **Integrity failure rate** | Records mismatch/untrusted / records đã kiểm | Hash không chứng minh source đúng |
-| **Finding closure verified** | Remediation đã re-test đạt / findings đủ điều kiện | Ticket Done khác re-test PASS |
-| **Reviewer backlog** | Assessments chờ review / cần review | Automation không thay risk judgment |
+| **Collection coverage** | Control assertions with records / mandatory assertions | Having a record does not guarantee trustworthiness |
+| **Validated evidence coverage** | Assertions with evidence passing quality gates / required | Does not mean control PASSES |
+| **Verified control pass coverage** | Control instances with all mandatory PASS / in-scope control instances | Must retain FAIL/UNKNOWN |
+| **Freshness compliance** | Evidence within valid window / evidence needing freshness | Invalidating changes may occur inside TTL |
+| **Source availability** | Source periods meeting health requirements / expected monitored periods | Heartbeats do not prove all event classes |
+| **Collection failure rate** | Failed runs / eligible runs | Partial successes need separate reporting |
+| **Schema reject rate** | Invalid records / input records | Bad parsers can hide violations |
+| **Evidence latency** | Collected/available time − source event/observation time | Separate event vs ingestion times |
+| **Revalidation after change** | Affected assertions rechecked / needing recheck | Needs accurate change mapping |
+| **Unknown assessment rate** | UNKNOWN/NOT_TESTED assertions / in-scope assertions | Never fold UNKNOWN into PASS |
+| **Integrity failure rate** | Mismatched/untrusted records / checked records | Hashes do not prove truthful sources |
+| **Finding closure verified** | Remediations passing retest / eligible findings | Ticket Done differs from retest PASS |
+| **Reviewer backlog** | Assessments awaiting review / needing review | Automation does not replace risk judgment |
 
-### 32.1. Ví dụ toán học
+### 32.1. Numerical Example
 
-Giả sử có **120 assertions bắt buộc**:
-- 108 có evidence record.
-- Trong 108, 96 records vượt quality gate.
-- Trong 96 validated, 82 PASS, 9 FAIL, 5 UNKNOWN.
-- 12 hoàn toàn chưa thu.
-- 12 có record nhưng quality không đủ.
+Suppose there are **120 mandatory assertions**:
+- 108 have evidence records.
+- Of 108, 96 pass quality gates.
+- Of 96 validated, 82 PASS, 9 FAIL, 5 UNKNOWN.
+- 12 were not collected at all.
+- 12 have records failing quality gates.
 
-Kết quả:
+Outcomes:
 - **Record coverage:** 108/120 = **90%**.
 - **Validated evidence coverage:** 96/120 = **80%**.
-- **Verified PASS over scope:** 82/120 ≈ **68,3%**.
-- **FAIL over scope:** 9/120 = **7,5%**.
-- **UNKNOWN validated:** 5/120 ≈ **4,2%**.
+- **Verified PASS over scope:** 82/120 ≈ **68.3%**.
+- **FAIL over scope:** 9/120 = **7.5%**.
+- **UNKNOWN validated:** 5/120 ≈ **4.2%**.
 - **Unvalidated records:** 12/120 = **10%**.
 - **Not collected:** 12/120 = **10%**.
 
-Các nhóm 82 + 9 + 5 + 12 + 12 = 120. Không kết luận “90% secure” từ record coverage. Nên báo **số tuyệt đối và %**, chỉ rõ giả định rằng mỗi assertion có một trạng thái cuối được chuẩn hóa trong kỳ.
+Categories sum 82 + 9 + 5 + 12 + 12 = 120. Never conclude "90% secure" from record coverage. Report **absolute counts and %**, stating the assumption that each assertion has one normalized final state in the period.
 
-### 32.2. Không thưởng việc tăng volume bất chấp giá trị
+### 32.2. Do Not Reward Volume Regardless of Value
 
-Thu thêm một triệu logs không chứng minh thêm một security objective nếu chúng lặp lại hoặc không gắn được assertions. Ngược lại, bổ sung evidence cho **một critical IAM bypass path** có thể quan trọng hơn thu thêm 500 snapshots ít liên quan. Chọn ưu tiên theo **risk và assurance gaps**, không theo GB dữ liệu.
+Collecting another million logs proves no additional security objective if redundant or unlinked to assertions. Conversely, adding evidence for **one critical IAM bypass path** can outweigh 500 low-value snapshots. Prioritize by **risk and assurance gaps**, not gigabytes of data.
 
-## 33. Case study 1: Tự động thu IAM evidence nhưng bỏ sót account mới
+## 33. Case Study 1: Automating IAM Evidence While Missing New Accounts
 
-**Bối cảnh giả định:** một tổ chức quản lý 12 cloud accounts production, có yêu cầu review đặc quyền service accounts theo baseline `IAM-LP-01`. Một collector chạy mỗi ngày lúc 02:00 và đưa lên dashboard “100% IAM PASS”.
+**Fictional context:** an organization manages 12 production cloud accounts requiring service account privilege reviews under baseline `IAM-LP-01`. A collector runs daily at 02:00 and posts "100% IAM PASS" on a dashboard.
 
-### 33.1. Phát hiện trong audit
+### 33.1. Audit Findings
 
-Assurance reviewer tìm thấy:
-- Collector dùng danh sách **10 account IDs hardcoded**.
-- Hai accounts mới được tạo sau lần cập nhật collector.
-- Role `svc-billing` trong account thứ 11 có admin grant ngoài phê duyệt.
-- Dashboard tính PASS bằng số principals thu được và bỏ account không thu.
-- Collector job luôn HTTP 200, nên dashboard “healthy”.
-- Truy vấn IAM không bao phủ cross-account trust paths.
-- Không có `population_version` hay source health theo account.
+The assurance reviewer discovers:
+- The collector uses a **hardcoded list of 10 account IDs**.
+- Two new accounts were created after the last collector update.
+- Role `svc-billing` in account 11 holds an unapproved admin grant.
+- The dashboard computes PASS over collected principals and omits uncollected accounts.
+- Collector jobs always return HTTP 200, so the dashboard looks "healthy."
+- IAM queries do not cover cross-account trust paths.
+- No `population_version` or per-account source health exists.
 
-### 33.2. Vì sao đây là false assurance?
+### 33.2. Why Is This False Assurance?
 
-- **Mẫu số sai:** 10/10 accounts được thu, nhưng intended scope là **12**.
-- **Coverage gap:** 2/12 accounts chưa được đánh giá.
-- **Control failure:** một quyền quá rộng đã được xác minh ở account 11, không được tính vì account bị bỏ.
-- **Method gap:** ngay trên 10 account, direct grants không đủ kiểm toàn bộ effective permissions.
-- **Data-quality failure:** HTTP success không thể bảo đảm population completeness.
+- **Wrong denominator:** 10/10 accounts collected, yet intended scope is **12**.
+- **Coverage gap:** 2/12 accounts went unassessed.
+- **Control failure:** an over-broad privilege was verified in account 11, hidden because the account was skipped.
+- **Method gap:** even across 10 accounts, direct grants fail to check full effective permissions.
+- **Data-quality failure:** HTTP success cannot guarantee population completeness.
 
-### 33.3. Cách sửa
+### 33.3. Remediation
 
-1. Đưa **approved account inventory** làm population source; đối soát với organization APIs.
-2. Tạo control instances cho mọi service principals theo baseline.
-3. Thu đủ quyền direct/inherited/trust theo nguồn có thẩm quyền; ghi nguồn chưa hỗ trợ.
-4. Ghi expected/observed population per run, missing asset IDs và reasons.
-5. Mở findings cho account 11 và missing IAM coverage.
-6. Re-run collection trong đúng scope và so bằng chứng effective access.
-7. Thiết lập event-driven invalidation khi account/principal mới được tạo.
-8. Phân quyền reviewer kiểm evidence và quyết định scoped status.
-9. Restate báo cáo trước đó với quality limitations nếu cần; không xóa bản cũ.
+1. Adopt **approved account inventory** as population source; reconcile with organization APIs.
+2. Instantiate control instances for all service principals per baseline.
+3. Collect direct/inherited/trust permissions from authoritative sources; record unsupported sources.
+4. Record expected/observed population per run, missing asset IDs, and reasons.
+5. Open findings for account 11 and missing IAM coverage.
+6. Re-run collection across full scope and verify effective access evidence.
+7. Set event-driven invalidation when new accounts/principals are created.
+8. Assign reviewers to verify evidence and determine scoped status.
+9. Restate prior reports with quality limitations where needed; never delete old versions.
 
-### 33.4. Kết luận assurance có trách nhiệm
+### 33.4. Responsible Assurance Conclusion
 
-> “Collector đã thực thi thành công nhưng chỉ bao phủ 10/12 accounts production, do đó kết quả PASS tổng thể trước đây không hợp lệ cho toàn scope. Qua đối soát phát hiện một privileged grant ngoài baseline ở account thứ 11. Các assertions về quyền hiệu lực còn cần bổ sung cross-account trust analysis. Trạng thái đầy đủ của chương trình IAM là **chưa được chứng minh**, đồng thời có finding về một vi phạm đã xác nhận.”
+> "The collector ran successfully yet covered only 10/12 production accounts, invalidating prior overall PASS results across full scope. Reconciliation uncovered a non-baseline privileged grant in account 11. Effective-permission assertions still require cross-account trust analysis. Full IAM program status is **not yet demonstrated**, alongside a finding for one confirmed violation."
 
-Điểm đáng nhớ: **system health của collector là một claim khác với effectiveness của IAM control**.
+Takeaway: **collector system health is a separate claim from IAM control effectiveness**.
 
-## 34. Case study 2: CI/CD scan PASS nhưng production thiếu kiểm chứng
+## 34. Case Study 2: CI/CD Scan PASS While Production Lacks Verification
 
-**Bối cảnh giả định:** ứng dụng `orders-api` có pipeline tạo artifact, chạy dependency scanning và SAST, tạo report và lưu `scan_status=PASS`. Một executive dashboard dùng nó để kết luận “mọi production releases đều đạt security checks”.
+**Fictional context:** application `orders-api` has a pipeline building artifacts, running dependency scanning and SAST, generating reports, and saving `scan_status=PASS`. An executive dashboard uses this to conclude "all production releases passed security checks."
 
-### 34.1. Bằng chứng được thu
+### 34.1. Collected Evidence
 
-- Pipeline run `build-1200` trên commit A có SAST PASS.
-- Artifact digest A được tạo ở registry.
-- Một deployment production đang chạy digest B do hotfix thủ công.
-- Digest B không có scan record tương ứng.
-- Một security job của build khác bị skip bởi rule tùy chọn.
-- Kết quả scan cũ không có tool/rules database version.
-- Collector chỉ join bằng application name.
+- Pipeline run `build-1200` on commit A has SAST PASS.
+- Artifact digest A was pushed to registry.
+- A production deployment runs digest B from a manual hotfix.
+- Digest B has no matching scan record.
+- A security job in another build was skipped by an optional rule.
+- Old scan results lack tool/rules database versions.
+- Collector joined solely on application name.
 
-### 34.2. Kết luận sai
+### 34.2. Flawed Conclusion
 
-“Ứng dụng có scan PASS trong CI” không hỗ trợ “runtime production đang chạy release đã qua security gates” nếu:
-- Digest không khớp.
-- Scan job bị bypass.
-- Evidence bị stale do vulnerability disclosure.
-- Production deploy path không được kiểm.
+"Application has CI scan PASS" does not support "production runtime runs a release that passed security gates" if:
+- Digests mismatch.
+- Scan jobs were bypassed.
+- Evidence is stale due to new vulnerability disclosures.
+- Production deploy path went unchecked.
 
-### 34.3. Thiết kế evidence đúng
+### 34.3. Proper Evidence Design
 
-| Claim/assertion | Evidence | Verification |
+| Claim/Assertion | Evidence | Verification |
 |---|---|---|
-| Artifact được build từ nguồn được duyệt | Source commit, build provenance, signing | Verify identity/integrity theo policy |
-| Scan bắt buộc đã thực sự chạy | Job status, rule/tool version, target digest | Không dùng pipeline overall success làm đại diện |
-| Không có security gate bị skip trái phép | Required jobs, approval/exception records | Missing/skip → NOT_TESTED hoặc exception |
-| Production chạy đúng artifact | Runtime image digest, deployment ID | Join theo digest |
-| Release còn phù hợp baseline | Re-scan/re-evaluate khi policy/vuln thay | Change-triggered revalidation |
+| Artifact built from approved source | Source commit, build provenance, signing | Verify identity/integrity per policy |
+| Mandatory scans actually ran | Job status, rule/tool version, target digest | Never use overall pipeline success as proxy |
+| No unauthorized gate skips | Required jobs, approval/exception records | Missing/skipped → NOT_TESTED or exception |
+| Production runs the right artifact | Runtime image digest, deployment ID | Join on digest |
+| Release remains baseline-compliant | Re-scan/re-evaluate on policy/vuln changes | Change-triggered revalidation |
 
-### 34.4. Kết luận đúng
+### 34.4. Accurate Conclusion
 
-> “Build A có scan PASS trong scope và thời điểm tương ứng. Production đang chạy artifact digest B chưa có bằng chứng scan hợp lệ và đã đi qua một deployment path cần kiểm soát. Do đó assertion ‘mọi production artifacts đã qua security gate’ là **UNKNOWN hoặc FAIL đối với yêu cầu mandatory gate**, tùy quy tắc đã phê duyệt; không được dùng scan A để chứng minh digest B.”
+> "Build A has a PASS scan for its respective scope and time. Production runs artifact digest B lacking valid scan evidence and traversed an unmonitored deployment path. Therefore the assertion 'all production artifacts passed security gates' is **UNKNOWN or FAIL for mandatory gate requirements**, depending on approved rules; scan A cannot be used to prove digest B."
 
-## 35. Case study 3: Audit collector im lặng làm mất evidence phát hiện
+## 35. Case Study 3: Silent Audit Collector Causes Lost Detection Evidence
 
-**Bối cảnh giả định:** security team dùng SIEM để kiểm bằng chứng rằng các thao tác thay đổi đặc quyền IAM trên 8 accounts được audit. Dashboard tự động mỗi giờ truy “số sự kiện IAM vi phạm” và báo 0 trong hai ngày.
+**Fictional context:** the security team uses SIEM to evidence that IAM privilege changes across 8 accounts are audited. An automated hourly dashboard queries "violating IAM events" and reports 0 for two days.
 
-### 35.1. Phát hiện
+### 35.1. Findings
 
-- Collector của hai accounts bị thay permission và trả 403.
-- Pipeline nuốt lỗi, ghi empty array như “không có events”.
-- Report không phân biệt `0 events` với `0 records collected`.
-- Một thay đổi IAM quan trọng xảy ra trong khoảng thiếu log.
-- Event có thể còn trong source retention nhưng chưa được backfill.
-- Không có canary/heartbeat và báo cáo vẫn xanh.
+- Collectors for two accounts had permissions altered and returned 403.
+- Pipeline swallowed errors, writing an empty array as "no events."
+- Reports failed to distinguish `0 events` from `0 records collected`.
+- A critical IAM change occurred during the log gap.
+- Events might remain in source retention yet went unbackfilled.
+- No canary/heartbeat existed, leaving the report green.
 
-### 35.2. Tách ba kết luận
+### 35.2. Separating Three Conclusions
 
-1. **Telemetry assurance:** audit coverage của 2/8 accounts **FAIL hoặc DEGRADED** theo requirement, vì nguồn bắt buộc không được thu.
-2. **IAM control assessment:** nếu phụ thuộc audit events để kết luận mọi privileged grants được kiểm, phạm vi 2 accounts là **UNKNOWN** tới khi thu evidence phù hợp.
-3. **Incident conclusion:** không thể nói “không có hành vi sai” trong khoảng mất nguồn; phải điều tra source history và ghi uncertainty.
+1. **Telemetry assurance:** audit coverage of 2/8 accounts is **FAIL or DEGRADED** per requirement, because mandatory sources were not collected.
+2. **IAM control assessment:** if relying on audit events to conclude all privileged grants were checked, the 2-account scope is **UNKNOWN** until proper evidence is collected.
+3. **Incident conclusion:** you cannot state "no malicious behavior occurred" during the source outage; investigate source history and record uncertainty.
 
-### 35.3. Remediation có kiểm chứng
+### 35.3. Verified Remediation
 
-- Khôi phục collector access theo least privilege.
-- Bổ sung source-level error propagation và health check.
+- Restore collector access under least privilege.
+- Add source-level error propagation and health checks.
 - Reconcile expected accounts/actual events.
-- Backfill theo retention khi có thể, giữ `event_time` và `ingested_at`.
-- Chạy audit canary có kiểm soát, xác nhận delivery/fields.
-- Đánh giá lại reports bị ảnh hưởng và thông báo restatement.
-- Bổ sung alert khi collector không thấy event/heartbeat trong ngưỡng.
-- Rà các privileged changes trong gap bằng nguồn độc lập.
-- Chỉ đóng finding sau khi re-test và evidence đủ trong scope.
+- Backfill from source retention where possible, preserving `event_time` and `ingested_at`.
+- Run a controlled audit canary confirming delivery/fields.
+- Re-evaluate affected reports and issue restatements.
+- Add alerts when collectors see zero events/heartbeats within thresholds.
+- Review privileged changes during the gap via independent sources.
+- Close findings only after retesting and complete in-scope evidence.
 
-**Không tự tô lại quá khứ thành PASS nếu logs bị mất không thể khôi phục.**
+**Never repaint the past as PASS if logs were irrecoverably lost.**
 
-## 36. Bài tập thực hành: Thiết kế hệ thống thu thập evidence tự động
+## 36. Practical Exercise: Designing an Automated Evidence Collection System
 
-**Tình huống:** nền tảng SaaS nhiều tenant chạy trên cloud và Kubernetes, có CI/CD, managed database, IdP, SIEM và payment provider. Đội security cần tự động hóa assurance cho **least privilege, tenant isolation, security logging, secure release và DR**.
+**Scenario:** a multi-tenant SaaS platform runs on cloud and Kubernetes with CI/CD, managed databases, IdP, SIEM, and a payment provider. The security team needs to automate assurance for **least privilege, tenant isolation, security logging, secure release, and DR**.
 
-Thông tin giả lập:
+Fictional observations:
 
-| Mã | Quan sát |
+| Code | Observation |
 |---|---|
-| A | Asset registry có 20 production services nhưng collector chỉ biết 18 |
-| B | Cloud IAM inventory bao phủ 9/10 accounts; account mới có service role quyền rộng |
-| C | K8s manifests không privileged, nhưng một Pod runtime đang privileged |
-| D | Pipeline SAST PASS cho digest A; production deploy digest B |
-| E | Một CI security job được skip nhưng pipeline overall status vẫn success |
-| F | Logging source từ 2/12 clusters bị lỗi trong 36 giờ |
-| G | Evidence store có hash của artifact nhưng collector identity chưa được review |
-| H | Encryption config PASS tại snapshot; chưa có negative key-access test |
-| I | Backup jobs chạy hằng ngày; chưa có DR restore test cho 4 dịch vụ critical |
-| J | Vendor report được tải hôm nay nhưng kỳ report kết thúc ba tháng trước |
-| K | Một release mới thay đổi tenant authorization logic sau lần test gần nhất |
-| L | Dashboard hiển thị “96% controls green” nhưng không báo N/UNKNOWN |
+| A | Asset registry lists 20 production services, yet collector knows only 18 |
+| B | Cloud IAM inventory covers 9/10 accounts; the new account has an overly broad service role |
+| C | K8s manifests are non-privileged, yet one runtime Pod runs privileged |
+| D | Pipeline SAST PASSES for digest A; production deploys digest B |
+| E | A CI security job is skipped while overall pipeline status stays success |
+| F | Logging sources from 2/12 clusters failed for 36 hours |
+| G | Evidence store holds artifact hashes, yet collector identity went unreviewed |
+| H | Encryption config PASSES at snapshot; no negative key-access test exists |
+| I | Backup jobs run daily; no DR restore tests exist for 4 critical services |
+| J | Vendor report downloaded today, yet report period ended three months ago |
+| K | A new release altered tenant authorization logic after the latest test |
+| L | Dashboard shows "96% controls green" without reporting N/UNKNOWN |
 
-### 36.1. Yêu cầu
+### 36.1. Requirements
 
-1. Thiết kế một **evidence specification** cho ít nhất 5 assertions, gồm scope, nguồn, trường bắt buộc, frequency, invalidation và quality gates.
-2. Với A/B, định nghĩa **population source** và cách cảnh báo expected vs observed, không dùng danh sách collector tự thấy làm mẫu số.
-3. Với C, đề xuất cách thu **desired và runtime state**, cùng nguồn controller có thể tái tạo cấu hình.
-4. Với D/E, thiết kế join **commit → build → scan → artifact digest → deployment → runtime** và xử lý skipped security job.
-5. Với F, xác định trạng thái của control logging và các claims khác phụ thuộc log; không đánh đồng thiếu log với không có incident.
-6. Với G, giải thích **hash chứng minh gì và không chứng minh gì**, đề xuất thêm identity, provenance và quyền storage.
-7. Với H, phân biệt snapshot config và phép kiểm effective key access.
-8. Với I, xác định evidence cần thêm để chứng minh RTO/RPO và security gates.
-9. Với J, đề xuất metadata cần kiểm trước khi dùng vendor report hỗ trợ provider control.
-10. Với K, thiết kế **change-triggered invalidation** và re-test cho tenant authorization.
-11. Với L, đề xuất executive scorecard có **record coverage, validated coverage, PASS, FAIL, UNKNOWN, NOT_COLLECTED và source health**.
-12. Tạo YAML cho một collection run có `run_status: PARTIAL`, errors và missing IDs.
-13. Tạo giả lập dataset 100 assertions: 85 có record, 70 PASS, 10 FAIL, 5 UNKNOWN, 15 NOT_COLLECTED; tính đúng các tỷ lệ và nêu giới hạn.
-14. Viết pseudocode retry/backfill xử lý pagination, rate limit, duplicate và scope.
-15. Thiết kế ít nhất 8 test cases cho collector: 403, timeout, missing pages, wrong schema, stale timestamp, wrong environment, duplicate event, source recovery.
-16. Viết một kết luận assurance 200–300 từ: điều gì đã đủ bằng chứng, điều gì chưa thể kết luận, rủi ro và hành động có owner.
+1. Design an **evidence specification** for at least 5 assertions, including scope, sources, mandatory fields, frequency, invalidation, and quality gates.
+2. For A/B, define **population sources** and how to alert on expected vs observed without using the collector's self-discovered list as denominator.
+3. For C, propose how to collect **desired and runtime state**, plus controller sources capable of recreating configurations.
+4. For D/E, design the join **commit → build → scan → artifact digest → deployment → runtime** and handle skipped security jobs.
+5. For F, determine statuses for logging controls and log-dependent claims; never equate missing logs with zero incidents.
+6. For G, explain **what hashes prove and do not prove**, proposing added identity, provenance, and storage permissions.
+7. For H, distinguish configuration snapshots from effective key-access tests.
+8. For I, identify additional evidence needed to prove RTO/RPO and security gates.
+9. For J, propose metadata to check before using a vendor report to support provider controls.
+10. For K, design **change-triggered invalidation** and retesting for tenant authorization.
+11. For L, propose an executive scorecard showing **record coverage, validated coverage, PASS, FAIL, UNKNOWN, NOT_COLLECTED, and source health**.
+12. Create YAML for a collection run with `run_status: PARTIAL`, errors, and missing IDs.
+13. Create a fictional dataset of 100 assertions: 85 with records, 70 PASS, 10 FAIL, 5 UNKNOWN, 15 NOT_COLLECTED; compute exact percentages and state limitations.
+14. Write retry/backfill pseudocode handling pagination, rate limits, duplicates, and scope.
+15. Design at least 8 collector test cases: 403, timeout, missing pages, wrong schema, stale timestamp, wrong environment, duplicate event, source recovery.
+16. Write a 200–300 word assurance conclusion: what has sufficient evidence, what cannot yet be concluded, risks, and owned actions.
 
-### 36.2. Gợi ý tự đánh giá
+### 36.2. Self-Evaluation Hints
 
-- **A/B:** collector thiếu population → không thể full-scope PASS; nếu phát hiện admin grant sai thì đó là **FAIL** riêng.
-- **C:** IaC/manifests sạch không phủ nhận Pod runtime privileged.
-- **D/E:** digest mismatch và skipped gate làm release assurance thiếu căn cứ.
-- **F:** logging availability có thể FAIL, claims dựa logs trở thành UNKNOWN.
-- **G:** hash không chứng minh source trung thực.
-- **H:** config snapshot không đủ cho effective access assertion.
-- **I:** backup job success không đồng nghĩa RTO/RPO verified.
-- **J:** `collected_at` mới không thay đổi audit period cũ.
-- **K:** evidence cũ phải được re-evaluate sau security-relevant change.
-- **L:** dashboard phải hiển thị mẫu số và các trạng thái chưa kiểm.
+- **A/B:** missing population in collector → cannot claim full-scope PASS; finding an unauthorized admin grant is a separate **FAIL**.
+- **C:** clean IaC/manifests do not refute a privileged runtime Pod.
+- **D/E:** digest mismatch and skipped gates leave release assurance unsubstantiated.
+- **F:** logging availability may FAIL; log-based claims become UNKNOWN.
+- **G:** hashes do not prove source truthfulness.
+- **H:** config snapshots are insufficient for effective-access assertions.
+- **I:** backup job success does not mean RTO/RPO verified.
+- **J:** a fresh `collected_at` does not change an old audit period.
+- **K:** old evidence must be re-evaluated after security-relevant changes.
+- **L:** dashboards must display denominators and untested states.
 
-Một bài làm tốt có **mô hình dữ liệu, quality gates, governance và negative-path tests**, không chỉ nhiều API integrations.
+A strong submission includes **data models, quality gates, governance, and negative-path tests**, not merely lots of API integrations.
 
-## 37. Những sai lầm thường gặp
+## 37. Common Mistakes
 
-1. **Thu dữ liệu trước khi có assertion:** nhiều files nhưng không biết hỗ trợ claim nào.
-2. **Đếm HTTP 200 như control PASS:** thành công vận chuyển khác hiệu lực bảo mật.
-3. **Chỉ lấy assets mà collector truy cập được:** population missing bị che.
-4. **Không version baseline:** không biết đang đối chiếu policy nào.
-5. **Chỉ thu desired state:** runtime drift và controller bypass bị bỏ qua.
-6. **Chỉ lấy snapshot cuối kỳ:** không chứng minh control hoạt động xuyên kỳ.
-7. **Không phân biệt event và ingestion time:** kết luận sai về độ trễ phát hiện.
-8. **Dùng screenshot làm bằng chứng duy nhất cho control động:** không tái lập.
-9. **Không kiểm field/schema:** record sai được coi hợp lệ.
-10. **Không giữ source provenance:** artifact khó audit.
-11. **Dùng hash như bằng chứng nguồn đúng:** nhầm integrity với correctness.
-12. **Collector có quyền quá rộng:** hệ thống assurance trở thành mục tiêu tấn công.
-13. **Sao chép PII/secrets không cần:** tạo rủi ro privacy.
-14. **Không có expiration và invalidation:** evidence PASS cũ tồn tại vô hạn.
-15. **Không reconcile population:** cloud account/cluster mới bị bỏ.
-16. **Không xử lý API pagination:** thiếu trang nhưng job thành công.
-17. **Không quản lý retries/idempotency:** đếm trùng findings, logs và tests.
-18. **Lấy scan của artifact khác:** join theo tên dịch vụ thay digest.
-19. **Bỏ skipped tests khỏi báo cáo:** NOT_TESTED trở thành PASS giả.
-20. **Không kiểm cloud IAM effective access:** direct policy không đủ.
-21. **Coi feature flag/config là behavior proof:** chưa chạy test hành vi.
-22. **Không thu audit source health:** 0 alerts bị hiểu thành an toàn.
-23. **Không tách vendor report scope:** customer controls bị coi đã kiểm.
-24. **Dùng ngày tải report làm audit period:** dữ liệu cũ trông mới.
-25. **Coi backup job success là DR verified:** chưa restore, RPO/RTO hay integrity.
-26. **Lưu raw data nhưng không lưu parser version:** không thể tái lập evaluation.
-27. **Ghi đè evidence FAIL sau khi sửa:** mất lịch sử risk exposure.
-28. **Không giữ report snapshot/cutoff:** số liệu tháng trước bị thay ngầm.
-29. **Không phân quyền reviewer:** người tự sửa tự ký PASS.
-30. **Tự chấp nhận ngoại lệ từ quy tắc kỹ thuật:** bypass risk approval.
-31. **Dùng tỷ lệ tổng làm ngưỡng an toàn tuyệt đối:** một critical gate FAIL bị chìm.
-32. **Không phân biệt UNKNOWN và FAIL:** kết luận thiếu chính xác.
-33. **Báo 100% automation rồi không review judgment:** pháp lý/threat scope vẫn cần chuyên môn.
-34. **Không bảo vệ evidence store:** dữ liệu kiểm toán bị sửa/xóa.
-35. **Không có monitoring pipeline:** collectors chết nhưng dashboard vẫn xanh.
-36. **Không theo dõi remediation re-test:** thu nhiều evidence mà không cải thiện rủi ro.
+1. **Collecting data before defining assertions:** many files without knowing which claims they support.
+2. **Counting HTTP 200 as control PASS:** transport success differs from security effectiveness.
+3. **Fetching only assets the collector can access:** missing population is hidden.
+4. **Unversioned baselines:** unclear which policy was checked against.
+5. **Collecting desired state only:** runtime drift and controller bypasses are missed.
+6. **Taking only period-end snapshots:** fails to prove controls operated throughout the period.
+7. **Failing to separate event and ingestion times:** wrong conclusions on detection latency.
+8. **Using screenshots as sole evidence for dynamic controls:** irreproducible.
+9. **Not checking fields/schemas:** malformed records treated as valid.
+10. **Not preserving source provenance:** artifacts difficult to audit.
+11. **Using hashes as proof of accurate sources:** confusing integrity with correctness.
+12. **Over-privileged collectors:** the assurance system becomes an attack target.
+13. **Copying unnecessary PII/secrets:** creates privacy risks.
+14. **Lacking expiration and invalidation:** stale PASS evidence persists indefinitely.
+15. **Not reconciling populations:** new cloud accounts/clusters omitted.
+16. **Not handling API pagination:** dropped pages while jobs report success.
+17. **Not managing retries/idempotency:** double-counting findings, logs, and tests.
+18. **Pulling scans from different artifacts:** joining on service name instead of digest.
+19. **Dropping skipped tests from reports:** NOT_TESTED becomes false PASS.
+20. **Not checking cloud IAM effective access:** direct policies are insufficient.
+21. **Treating feature flags/configs as behavioral proof:** behavioral tests never ran.
+22. **Not collecting audit source health:** 0 alerts read as safe.
+23. **Not isolating vendor report scope:** customer controls assumed checked.
+24. **Using report download date as audit period:** stale data looks fresh.
+25. **Equating backup job success with verified DR:** no restore, RPO/RTO, or integrity proof.
+26. **Storing raw data without parser versions:** evaluations cannot be reproduced.
+27. **Overwriting FAIL evidence after fixes:** loses risk exposure history.
+28. **Not keeping report snapshots/cutoffs:** last month's numbers silently shift.
+29. **Not separating reviewer roles:** fixer signs their own PASS.
+30. **Auto-accepting exceptions via technical rules:** bypasses risk approvals.
+31. **Using overall rates as absolute safety thresholds:** a critical gate FAIL gets buried.
+32. **Not distinguishing UNKNOWN from FAIL:** imprecise conclusions.
+33. **Claiming 100% automation and skipping judgment reviews:** legal/threat scopes still need experts.
+34. **Not protecting the evidence store:** audit data tampered with or deleted.
+35. **No pipeline monitoring:** collectors die while dashboards stay green.
+36. **Not tracking remediation retests:** collecting lots of evidence without reducing risk.
 
-## 38. Checklist triển khai hệ thống thu thập evidence tự động
+## 38. Automated Evidence Collection Implementation Checklist
 
-### 38.1. Trước khi phát triển collector
+### 38.1. Before Developing Collectors
 
-- [ ] Mỗi evidence specification gắn security objective, requirement và assertion rõ.
-- [ ] Mỗi assertion có expected scope/population và owner.
-- [ ] Evidence source đủ thẩm quyền và có hạn chế được ghi.
-- [ ] Identity collector có quyền ít nhất và audit.
-- [ ] Data classification/minimization/retention đã xác định.
-- [ ] Time semantics, baseline version và freshness policy đã thống nhất.
-- [ ] Có kế hoạch xử lý partial, missing, stale, permission denied.
-- [ ] Chọn scheduled/event-driven/CI pipeline theo control behavior.
-- [ ] Có kỹ thuật liên kết assets, releases, policies và evidence IDs.
-- [ ] Đã review rủi ro chính evidence pipeline.
+- [ ] Every evidence specification links clearly to security objective, requirement, and assertion.
+- [ ] Every assertion has expected scope/population and owner.
+- [ ] Evidence sources are authoritative with documented limitations.
+- [ ] Collector identities enforce least privilege and are audited.
+- [ ] Data classification/minimization/retention are defined.
+- [ ] Time semantics, baseline versions, and freshness policies are agreed.
+- [ ] Plans exist for handling partial, missing, stale, and permission-denied cases.
+- [ ] Scheduled/event-driven/CI pipelines match control behavior.
+- [ ] Techniques link assets, releases, policies, and evidence IDs.
+- [ ] Risks of the evidence pipeline itself have been reviewed.
 
-### 38.2. Khi thực thi collection và đánh giá
+### 38.2. During Collection and Evaluation Execution
 
-- [ ] Raw observation có provenance và collection run ID.
-- [ ] Schema/field/clock/duplicate/quality được kiểm.
-- [ ] Expected vs observed population được đối soát.
-- [ ] Failures và UNKNOWN hiển thị rõ, không âm thầm bỏ.
-- [ ] Evidence store bảo vệ integrity và quyền xem.
-- [ ] Evaluator dùng đúng control/baseline version, không hardcode PASS.
-- [ ] PASS/FAIL/UNKNOWN được gắn đúng control instance/time scope.
-- [ ] Change invalidation kích hoạt re-collection/re-evaluation.
-- [ ] Report có denominator, cutoff, data-source health và limitations.
-- [ ] Findings, owner, remediation và re-test được liên kết.
+- [ ] Raw observations carry provenance and collection run IDs.
+- [ ] Schemas/fields/clocks/duplicates/quality are verified.
+- [ ] Expected vs observed populations are reconciled.
+- [ ] Failures and UNKNOWNs surface clearly, never silently dropped.
+- [ ] Evidence store protects integrity and read access.
+- [ ] Evaluators apply exact control/baseline versions, never hardcode PASS.
+- [ ] PASS/FAIL/UNKNOWN attach to exact control instance/time scope.
+- [ ] Change invalidation triggers re-collection/re-evaluation.
+- [ ] Reports include denominators, cutoffs, data-source health, and limitations.
+- [ ] Findings, owners, remediation, and retests are linked.
 
-### 38.3. Khi vận hành liên tục
+### 38.3. During Continuous Operations
 
-- [ ] Giám sát collector/source lag, schema drift và API failures.
-- [ ] Có canary/reconciliation cho sources quan trọng.
-- [ ] Audit lịch sử phiên bản collector, rule và metric definitions.
-- [ ] Review access/credentials và các data copies trong evidence store.
-- [ ] Re-run assessment sau policy hoặc security-relevant changes.
-- [ ] Khi source mất, đánh dấu affected conclusions UNKNOWN/DEGRADED.
-- [ ] Bảo toàn historical evidence và báo cáo restatement khi cần.
-- [ ] Đo record coverage, validated coverage và verified PASS riêng.
-- [ ] High-risk findings được escalate theo risk policy.
-- [ ] Người phụ trách có thể giải thích và tái lập từng conclusion.
+- [ ] Monitor collector/source lag, schema drift, and API failures.
+- [ ] Maintain canaries/reconciliation for critical sources.
+- [ ] Audit version history of collectors, rules, and metric definitions.
+- [ ] Review access/credentials and data copies in the evidence store.
+- [ ] Re-run assessments after policy or security-relevant changes.
+- [ ] Mark affected conclusions UNKNOWN/DEGRADED when sources drop.
+- [ ] Preserve historical evidence and publish restatements when needed.
+- [ ] Measure record coverage, validated coverage, and verified PASS separately.
+- [ ] Escalate high-risk findings per risk policy.
+- [ ] Accountable staff can explain and reproduce every conclusion.
 
-## 39. Tổng kết
+## 39. Summary
 
-**Thu thập evidence tự động** giúp security assurance chuyển từ **đợt thu hồ sơ trước audit** sang **quan sát, kiểm chứng và phản ứng liên tục**. Nhưng giá trị của automation không nằm ở số lượng artifacts hay tần suất chạy jobs; nó nằm ở khả năng tạo được **bằng chứng đúng đối tượng, đúng security assertion, đúng policy/baseline, đúng thời gian, đầy đủ và có nguồn gốc tin cậy**.
+**Automated evidence collection** shifts security assurance from **pre-audit document scrambles** to **continuous observation, verification, and response**. Yet automation's value lies not in artifact volume or job frequency; it lies in producing **evidence for the right target, right security assertion, right policy/baseline, right time, complete and from trusted provenance**.
 
-Trong `SECURITY_SECURITY_ASSURANCE`, chuỗi kiểm chứng cần được giữ nguyên: **business/security objective → requirement → control instance → assertion/test → evidence specification → collector → provenance/quality → evaluation → scoped assessment → finding/remediation → re-test**. Khi collector mất quyền, nguồn log lỗi, asset mới chưa onboard hoặc evidence quá hạn, kết quả phù hợp thường là **UNKNOWN/NOT_TESTED và hành động khắc phục**, không phải một dashboard PASS xanh.
+In `SECURITY_SECURITY_ASSURANCE`, the verification chain must stay intact: **business/security objective → requirement → control instance → assertion/test → evidence specification → collector → provenance/quality → evaluation → scoped assessment → finding/remediation → re-test**. When collectors lose permissions, log sources fail, new assets go unonboarded, or evidence expires, the proper outcome is **UNKNOWN/NOT_TESTED and remediation action**, not a green PASS dashboard.
 
-Một hệ thống automated evidence collection trưởng thành biết **thu dữ liệu**, nhưng quan trọng hơn là biết **khi nào không đủ dữ liệu để kết luận**, **cách chứng minh kết luận đã có**, **cách bảo vệ bằng chứng** và **cách cập nhật assurance sau mỗi thay đổi bảo mật trọng yếu**.
+A mature automated evidence collection system knows how to **collect data**, but more importantly knows **when data is insufficient to conclude**, **how to substantiate conclusions**, **how to protect evidence**, and **how to update assurance after every material security change**.

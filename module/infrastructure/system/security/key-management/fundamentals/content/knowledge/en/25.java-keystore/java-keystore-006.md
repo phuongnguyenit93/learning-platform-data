@@ -1,94 +1,94 @@
 # KeyStore entry
 
-Trong Java KeyStore, một **entry** là một mục được lưu trong kho khóa, đại diện cho một loại tài liệu mật mã hoặc thông tin chứng thực cụ thể. Ứng dụng truy cập entry thông qua một **alias** (tên định danh), còn kiểu entry cho biết mục đó chứa khóa riêng, khóa bí mật hay chứng chỉ tin cậy.
+In Java KeyStore, an **entry** is an item stored in the keystore representing a specific type of cryptographic material or credential information. An application accesses an entry via an **alias** (identifier name), while the entry type indicates whether that item holds a private key, a secret key, or a trusted certificate.
 
-Hiểu đúng entry giúp ứng dụng chọn đúng API, bảo vệ đúng loại vật liệu mật mã và tránh nhầm lẫn giữa việc lưu một chứng chỉ với việc lưu khóa riêng tương ứng. Đây là một phần của quản lý vòng đời khóa: tạo hoặc nhập khóa, lưu trữ, cấp quyền sử dụng, thay thế khi xoay vòng và loại bỏ khi không còn cần thiết.
+Understanding entries properly helps applications select the right APIs, protect the right kind of cryptographic material, and avoid confusing storing a certificate with storing the corresponding private key. This is part of key lifecycle management: generating or importing keys, storing them, granting usage permissions, replacing them during rotation, and removing them when no longer needed.
 
-## 1. Entry nằm ở đâu trong mô hình KeyStore?
+## 1. Where do entries sit in the KeyStore model?
 
-**KeyStore** là API Java đại diện cho một kho chứa khóa và chứng chỉ. Kho có thể được lưu trong tệp, được cung cấp bởi một nhà cung cấp mật mã (provider), hoặc ánh xạ tới thiết bị bảo mật như HSM hay token PKCS#11. Vì vậy, đối tượng KeyStore trong chương trình không đồng nghĩa với một định dạng tệp cụ thể.
+**KeyStore** is the Java API representing a repository holding keys and certificates. The store may be saved in a file, provided by a cryptographic provider, or mapped to a security device such as an HSM or PKCS#11 token. Thus, a `KeyStore` object in a program is not synonymous with a specific file format.
 
-Khi làm việc với một entry, cần phân biệt ba yếu tố:
+When working with an entry, distinguish three elements:
 
-- **Alias:** tên mà ứng dụng dùng để tìm entry. Alias không phải khóa và cũng không phải mật khẩu.
-- **Vật liệu mật mã:** dữ liệu được entry lưu, chẳng hạn khóa riêng cùng chuỗi chứng chỉ, khóa đối xứng hoặc chứng chỉ tin cậy.
-- **Tham số bảo vệ (ProtectionParameter):** thông tin được truyền cho API để provider bảo vệ hoặc truy cập entry, thường là mật khẩu nhưng cũng có thể là cơ chế khác.
+- **Alias:** the name the application uses to look up the entry. An alias is neither a key nor a password.
+- **Cryptographic material:** the data stored by the entry, such as a private key with a certificate chain, a symmetric key, or a trusted certificate.
+- **ProtectionParameter:** information passed to the API so the provider can protect or access the entry—typically a password, though it can also be another mechanism.
 
-Java biểu diễn các mục này bằng giao diện lồng **KeyStore.Entry**. Ba lớp entry phổ biến là **PrivateKeyEntry**, **SecretKeyEntry** và **TrustedCertificateEntry**.
+Java represents these items using the nested interface **KeyStore.Entry**. The three common entry classes are **PrivateKeyEntry**, **SecretKeyEntry**, and **TrustedCertificateEntry**.
 
-| Loại entry | Vật liệu được lưu | Trường hợp sử dụng |
+| Entry type | Stored material | Use cases |
 |---|---|---|
-| **PrivateKeyEntry** | Một khóa riêng và chuỗi chứng chỉ tương ứng | Danh tính máy chủ, mTLS, ký số |
-| **SecretKeyEntry** | Một khóa bí mật, thường dùng cho mật mã đối xứng | Mã hóa hoặc giải mã dữ liệu |
-| **TrustedCertificateEntry** | Một chứng chỉ được cấu hình làm chứng chỉ tin cậy | Truststore, xác minh chuỗi chứng chỉ |
+| **PrivateKeyEntry** | A private key and its corresponding certificate chain | Server identity, mTLS, digital signing |
+| **SecretKeyEntry** | A secret key, typically used for symmetric cryptography | Data encryption or decryption |
+| **TrustedCertificateEntry** | A certificate configured as a trusted certificate | Truststore, certificate chain verification |
 
-Provider và loại KeyStore quyết định những loại entry nào được hỗ trợ cũng như cách chúng được tuần tự hóa và bảo vệ. Không nên giả định mọi định dạng đều hỗ trợ mọi loại entry theo cùng một cách.
+The provider and KeyStore type determine which entry types are supported as well as how they are serialized and protected. Do not assume every format supports every entry type in the exact same way.
 
-## 2. Ba loại entry chính
+## 2. The three main entry types
 
 ### 2.1. PrivateKeyEntry
 
-**PrivateKeyEntry** chứa một đối tượng **PrivateKey** cùng một mảng chứng chỉ (**Certificate[]**) tạo thành chuỗi chứng chỉ của khóa đó.
+**PrivateKeyEntry** holds a **PrivateKey** object together with a certificate array (**Certificate[]**) forming the key's certificate chain.
 
-Phần tử đầu tiên trong chuỗi phải là chứng chỉ chứa khóa công khai tương ứng với khóa riêng. Các phần tử tiếp theo là chứng chỉ của tổ chức phát hành ở các cấp cao hơn. Việc có đưa chứng chỉ gốc vào chuỗi hay không phụ thuộc cấu hình PKI và yêu cầu trao đổi với bên nhận.
+The first element in the chain must be the certificate containing the public key corresponding to the private key. Subsequent elements are the certificates of issuing authorities at higher levels. Whether the root certificate is included in the chain depends on the PKI configuration and exchange requirements with the recipient.
 
-Ví dụ, một máy chủ HTTPS có thể lưu khóa riêng dùng cho TLS cùng chứng chỉ máy chủ và các chứng chỉ trung gian trong một PrivateKeyEntry. Khi máy chủ bắt tay TLS, thư viện TLS sử dụng khóa riêng để chứng minh quyền sở hữu danh tính và gửi chuỗi chứng chỉ cho phía bên kia kiểm tra.
+For example, an HTTPS server can store its TLS private key along with the server certificate and intermediate certificates in a `PrivateKeyEntry`. When the server performs a TLS handshake, the TLS library uses the private key to prove ownership of the identity and sends the certificate chain to the peer for verification.
 
-Điểm cần nhớ:
+Key points to remember:
 
-- Chứng chỉ chứa khóa công khai và thông tin định danh; nó không chứa khóa riêng.
-- Khóa riêng và chuỗi chứng chỉ phải khớp nhau. Nếu ghép nhầm, thao tác ký hoặc bắt tay TLS có thể thất bại.
-- Entry này cần được bảo vệ phù hợp vì lộ khóa riêng có thể cho phép kẻ tấn công giả mạo danh tính hoặc giải mã dữ liệu trong một số giao thức và cấu hình.
-- Không phải provider nào cũng cho phép xuất khóa riêng dưới dạng byte. Với khóa nằm trong HSM, đối tượng PrivateKey có thể chỉ là một tham chiếu tới khóa không thể xuất.
+- A certificate contains a public key and identity information; it does not contain a private key.
+- The private key and certificate chain must match. If mismatched, signing operations or TLS handshakes may fail.
+- This entry must be protected properly because exposing the private key can allow an attacker to impersonate the identity or decrypt data in certain protocols and configurations.
+- Not every provider allows exporting the private key as bytes. For keys residing in an HSM, the `PrivateKey` object may merely be a reference to a non-exportable key.
 
 ### 2.2. SecretKeyEntry
 
-**SecretKeyEntry** chứa một đối tượng **SecretKey**, thường là khóa đối xứng như AES hoặc HMAC. Cùng một khóa có thể được dùng để mã hóa và giải mã, hoặc để tạo và xác minh mã xác thực thông điệp, tùy thuật toán.
+**SecretKeyEntry** holds a **SecretKey** object, typically a symmetric key such as AES or HMAC. The same key may be used for encryption and decryption, or for generating and verifying message authentication codes, depending on the algorithm.
 
-Ví dụ, một dịch vụ có thể lưu khóa AES dùng để giải mã dữ liệu đã mã hóa. Ứng dụng lấy entry theo alias, sau đó chuyển đối tượng khóa cho API mật mã phù hợp.
+For example, a service might store an AES key used to decrypt encrypted data. The application retrieves the entry by alias, then passes the key object to the appropriate cryptographic API.
 
-Khóa bí mật không có chuỗi chứng chỉ như PrivateKeyEntry. Việc provider có hỗ trợ lưu loại khóa này hay không phụ thuộc định dạng và provider đang sử dụng. Cần xác minh khả năng tương thích trên đúng JDK và môi trường triển khai trước khi chọn định dạng cho hệ thống.
+A secret key does not have a certificate chain like `PrivateKeyEntry`. Whether a provider supports storing this key type depends on the format and provider in use. Verify compatibility on the exact JDK and deployment environment before choosing a format for the system.
 
 ### 2.3. TrustedCertificateEntry
 
-**TrustedCertificateEntry** lưu một chứng chỉ được ứng dụng cấu hình là tin cậy. Entry này không chứa khóa riêng.
+**TrustedCertificateEntry** stores a certificate configured as trusted by the application. This entry contains no private key.
 
-Một truststore có thể chứa chứng chỉ CA gốc hoặc chứng chỉ được tin cậy trực tiếp theo chính sách của tổ chức. Khi xác minh kết nối TLS, thành phần quản lý trust có thể dùng các chứng chỉ này làm cơ sở xây dựng và kiểm tra chuỗi chứng chỉ.
+A truststore may hold root CA certificates or certificates directly trusted under organizational policy. When verifying a TLS connection, the trust management component can use these certificates as the basis for building and validating certificate chains.
 
-Sự hiện diện của một chứng chỉ trong KeyStore tự nó không chứng minh chứng chỉ đó hợp lệ trong mọi ngữ cảnh. Ứng dụng vẫn phải áp dụng kiểm tra chuỗi, thời hạn, mục đích sử dụng, trạng thái thu hồi và chính sách tin cậy phù hợp.
+The presence of a certificate in a KeyStore by itself does not prove that the certificate is valid in every context. The application must still enforce chain checks, validity period, key usage, revocation status, and appropriate trust policies.
 
-Không dùng TrustedCertificateEntry để lưu chứng chỉ đi kèm khóa riêng của chính ứng dụng. Với danh tính có khóa riêng, hãy dùng PrivateKeyEntry để giữ khóa và chuỗi chứng chỉ trong cùng một entry.
+Never use `TrustedCertificateEntry` to store the certificate accompanying the application's own private key. For an identity with a private key, use `PrivateKeyEntry` to keep the key and certificate chain together in the same entry.
 
-## 3. Alias định danh entry
+## 3. Aliases identifying entries
 
-Alias là tên logic mà ứng dụng dùng để thao tác với một entry. Ví dụ:
+An alias is the logical name an application uses to operate on an entry. For example:
 
 - **api-server-tls**
 - **partner-root-ca**
 - **customer-data-aes-v3**
 
-Alias nên ngắn gọn, ổn định và thể hiện mục đích sử dụng. Không đưa mật khẩu, khóa, token truy cập hoặc dữ liệu nhạy cảm vào alias. Không dùng alias làm cơ chế phân quyền: biết alias không có nghĩa là người gọi được phép sử dụng khóa.
+Aliases should be concise, stable, and reflect intended usage. Never put passwords, keys, access tokens, or sensitive data into an alias. Never use an alias as an authorization mechanism: knowing an alias does not mean the caller is permitted to use the key.
 
-Khi thiết kế alias, cần lưu ý:
+When designing aliases, keep in mind:
 
-- Xem alias là không phân biệt chữ hoa và chữ thường để tránh xung đột khi chuyển đổi giữa provider hoặc định dạng.
-- Đặt quy tắc đặt tên và quy tắc phiên bản thống nhất giữa các dịch vụ.
-- Kiểm tra alias đã tồn tại trước khi thêm entry. Các thao tác ghi vào alias hiện có có thể thay thế entry cũ.
-- Không dựa vào thứ tự liệt kê alias để xác định entry mới nhất hoặc quan trọng nhất.
-- Không coi ngày tạo do **getCreationDate** trả về là bằng chứng kiểm toán duy nhất; thông tin này phụ thuộc provider và có thể không đủ cho yêu cầu audit.
+- Treat aliases as case-insensitive to avoid collisions when converting between providers or formats.
+- Establish consistent naming and versioning conventions across services.
+- Check whether an alias already exists before adding an entry. Write operations to an existing alias may replace the old entry.
+- Do not rely on alias enumeration order to determine the newest or most important entry.
+- Do not treat the creation date returned by **getCreationDate** as sole audit evidence; this information depends on the provider and may be insufficient for audit requirements.
 
-Một alias có thể được kiểm tra bằng **containsAlias**. Có thể dùng **entryInstanceOf**, **isKeyEntry** hoặc **isCertificateEntry** để xác định loại entry trước khi lấy vật liệu mật mã.
+An alias can be checked with **containsAlias**. You can use **entryInstanceOf**, **isKeyEntry**, or **isCertificateEntry** to determine the entry type before retrieving cryptographic material.
 
-## 4. Bảo vệ entry và bảo vệ toàn bộ kho
+## 4. Entry protection and store-wide protection
 
-Java tách API truy cập entry khỏi cách provider lưu trữ và bảo vệ dữ liệu. Hai lớp bảo vệ thường gặp là:
+Java separates the entry-access API from how a provider stores and protects data. Two common protection layers are:
 
-1. **Bảo vệ kho:** mật khẩu được truyền vào **load** hoặc **store** có thể được provider dùng để kiểm tra tính toàn vẹn, bảo vệ nội dung hoặc thực hiện các xử lý đặc thù của định dạng.
-2. **Bảo vệ entry:** tham số **ProtectionParameter** được truyền vào **getEntry** hoặc **setEntry** để provider bảo vệ vật liệu của entry. Cơ chế phổ biến là **KeyStore.PasswordProtection**.
+1. **Store protection:** the password passed to **load** or **store** may be used by the provider to check integrity, protect contents, or perform format-specific handling.
+2. **Entry protection:** the **ProtectionParameter** passed to **getEntry** or **setEntry** for the provider to protect entry material. The common mechanism is **KeyStore.PasswordProtection**.
 
-Hai lớp này có thể dùng cùng một mật khẩu hoặc dùng thông tin xác thực khác nhau. Hành vi cụ thể phụ thuộc định dạng và provider. Không nên suy luận rằng mọi loại KeyStore đều có cùng cách mã hóa khóa riêng, kiểm tra tính toàn vẹn hoặc xử lý mật khẩu entry.
+These two layers may use the same password or different credentials. Exact behavior depends on the format and provider. Do not assume all KeyStore types share the same private-key encryption, integrity verification, or entry-password handling.
 
-Ví dụ về bảo vệ bằng mật khẩu:
+Example of password protection:
 
 ~~~java
 KeyStore.PasswordProtection protection =
@@ -109,15 +109,15 @@ try {
 }
 ~~~
 
-Ví dụ này minh họa việc truyền thông tin bảo vệ khi ghi entry và chủ động hủy bản sao mật khẩu do PasswordProtection quản lý. Trong mã thực tế, cần xử lý ngoại lệ khi hủy, bảo đảm mảng mật khẩu thuộc quyền quản lý của đoạn mã gọi và không xóa mảng vẫn đang được thành phần khác sử dụng.
+This example illustrates passing protection parameters when writing an entry and actively destroying the password copy managed by `PasswordProtection`. In production code, handle exceptions during destruction, ensure the password array is owned by the calling snippet, and avoid clearing an array still used by another component.
 
-**ProtectionParameter** là một abstraction. Ngoài PasswordProtection, provider hoặc ứng dụng có thể dùng cơ chế khác được API hỗ trợ. Không nên gắn cứng giả định rằng mọi entry đều được bảo vệ bằng mật khẩu.
+**ProtectionParameter** is an abstraction. Beyond `PasswordProtection`, a provider or application may use other mechanisms supported by the API. Do not hardcode the assumption that every entry is password-protected.
 
-## 5. Thao tác với entry bằng Java API
+## 5. Working with entries using the Java API
 
-### 5.1. Tạo KeyStore và thêm entry
+### 5.1. Creating a KeyStore and adding entries
 
-Ví dụ dưới đây tạo một kho PKCS#12 mới, thêm khóa riêng cùng chuỗi chứng chỉ, rồi ghi kho ra tệp. Đoạn mã giả định ứng dụng đã có PrivateKey, chuỗi chứng chỉ hợp lệ và các mật khẩu được lấy từ một nguồn bảo mật.
+The example below creates a new PKCS#12 store, adds a private key along with its certificate chain, and writes the store to a file. The snippet assumes the application already has a `PrivateKey`, a valid certificate chain, and passwords obtained from a secure source.
 
 ~~~java
 import java.io.OutputStream;
@@ -162,23 +162,23 @@ public class KeyStoreEntryWriter {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- **getInstance("PKCS12")** chọn rõ loại KeyStore để tránh phụ thuộc cấu hình mặc định của môi trường.
-- **load(null, storePassword)** khởi tạo một kho mới chưa có dữ liệu.
-- **PrivateKeyEntry** gom khóa riêng và chuỗi chứng chỉ thành một mục logic.
-- **setEntry** ghi entry dưới alias **api-server-tls** và nhận tham số bảo vệ entry.
-- **store** ghi trạng thái kho ra tệp. Mật khẩu kho được provider xử lý theo quy tắc của PKCS#12 và provider tương ứng.
+- **getInstance("PKCS12")** explicitly selects the KeyStore type to avoid relying on environment defaults.
+- **load(null, storePassword)** initializes a new empty store.
+- **PrivateKeyEntry** groups the private key and certificate chain into a single logical entry.
+- **setEntry** writes the entry under the alias **api-server-tls** and receives the entry protection parameter.
+- **store** writes the store state to disk. The store password is handled by the provider according to PKCS#12 and provider rules.
 
-Đây là ví dụ minh họa API. Khi triển khai, cần bảo đảm thư mục lưu trữ có quyền truy cập phù hợp, tệp không bị ghi đè ngoài ý muốn, mật khẩu không nằm trong mã nguồn và provider đang dùng hỗ trợ loại entry mong muốn.
+This is an API illustration example. In deployment, ensure the storage directory has appropriate permissions, the file is not unintentionally overwritten, passwords are not in source code, and the provider in use supports the desired entry type.
 
-Có thể thêm chứng chỉ tin cậy bằng API chuyên biệt:
+A trusted certificate can be added using the dedicated API:
 
 ~~~java
 keyStore.setCertificateEntry("partner-root-ca", trustedCertificate);
 ~~~
 
-API này tạo một entry chứa chứng chỉ tin cậy. Nếu cần lưu khóa đối xứng, có thể dùng SecretKeyEntry khi provider hỗ trợ:
+This API creates an entry holding a trusted certificate. To store a symmetric key, use `SecretKeyEntry` when supported by the provider:
 
 ~~~java
 KeyStore.SecretKeyEntry entry =
@@ -191,9 +191,9 @@ keyStore.setEntry(
 );
 ~~~
 
-### 5.2. Đọc và kiểm tra entry
+### 5.2. Reading and checking entries
 
-Để đọc một kho đã tồn tại, ứng dụng tải dữ liệu bằng loại KeyStore và thông tin xác thực phù hợp. Sau đó, ứng dụng lấy entry theo alias và kiểm tra kiểu trước khi sử dụng.
+To read an existing store, the application loads the data using the appropriate KeyStore type and credentials. Then, the application retrieves the entry by alias and checks its type before use.
 
 ~~~java
 import java.io.InputStream;
@@ -217,13 +217,13 @@ public class KeyStoreEntryReader {
         }
 
         if (!keyStore.containsAlias(alias)) {
-            throw new IllegalArgumentException("Alias không tồn tại: " + alias);
+            throw new IllegalArgumentException("Alias does not exist: " + alias);
         }
 
         if (!keyStore.entryInstanceOf(
                 alias, KeyStore.PrivateKeyEntry.class)) {
             throw new IllegalArgumentException(
-                "Entry không chứa khóa riêng: " + alias
+                "Entry does not contain a private key: " + alias
             );
         }
 
@@ -235,7 +235,7 @@ public class KeyStoreEntryReader {
 
             if (!(entry instanceof KeyStore.PrivateKeyEntry)) {
                 throw new IllegalStateException(
-                    "Kiểu entry không đúng như mong đợi"
+                    "Entry type does not match expectations"
                 );
             }
 
@@ -254,73 +254,73 @@ public class KeyStoreEntryReader {
 }
 ~~~
 
-**getEntry** trả về một đối tượng thuộc kiểu **KeyStore.Entry**. Sau khi xác nhận kiểu, ứng dụng có thể truy cập vật liệu phù hợp:
+**getEntry** returns an object of type **KeyStore.Entry**. After confirming the type, the application can access the appropriate material:
 
-- **PrivateKeyEntry.getPrivateKey()** lấy khóa riêng.
-- **PrivateKeyEntry.getCertificateChain()** lấy chuỗi chứng chỉ.
-- **SecretKeyEntry.getSecretKey()** lấy khóa bí mật.
-- **TrustedCertificateEntry.getTrustedCertificate()** lấy chứng chỉ tin cậy.
+- **PrivateKeyEntry.getPrivateKey()** retrieves the private key.
+- **PrivateKeyEntry.getCertificateChain()** retrieves the certificate chain.
+- **SecretKeyEntry.getSecretKey()** retrieves the secret key.
+- **TrustedCertificateEntry.getTrustedCertificate()** retrieves the trusted certificate.
 
-Có thể dùng **getKey(alias, password)** khi chỉ cần lấy khóa. Tuy nhiên, getEntry giúp thể hiện rõ kiểu entry và cho phép xử lý cả chứng chỉ gắn với khóa riêng. Không gọi getKey rồi giả định kết quả luôn là khóa riêng: kết quả có thể là khóa bí mật.
+**getKey(alias, password)** can be used when only the key is needed. However, `getEntry` explicitly exposes the entry type and allows handling certificates associated with a private key. Never call `getKey` and blindly assume the result is always a private key: the result could be a secret key.
 
-Khi dùng khóa từ HSM hoặc provider không cho xuất khóa, không nên giả định **getEncoded()** sẽ trả về byte của khóa. Giá trị có thể là null hoặc khóa được biểu diễn bằng một đối tượng không thể xuất. Ứng dụng nên chuyển đối tượng khóa trực tiếp cho API mật mã tương thích.
+When using keys from an HSM or non-exportable provider, do not assume **getEncoded()** will return the key bytes. The value may be `null`, or the key may be represented by a non-exportable object. The application should pass the key object directly to compatible cryptographic APIs.
 
-### 5.3. Liệt kê, thay thế và xóa entry
+### 5.3. Listing, replacing, and deleting entries
 
-Một số API thường dùng để quản lý entry:
+Common APIs for managing entries:
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| **aliases()** | Liệt kê các alias hiện có |
-| **containsAlias(alias)** | Kiểm tra alias có tồn tại |
-| **entryInstanceOf(alias, type)** | Kiểm tra entry có thuộc kiểu chỉ định |
-| **isKeyEntry(alias)** | Kiểm tra alias trỏ tới entry chứa khóa |
-| **isCertificateEntry(alias)** | Kiểm tra alias trỏ tới entry chứng chỉ |
-| **getEntry(alias, protection)** | Lấy entry theo alias |
-| **setEntry(alias, entry, protection)** | Thêm hoặc thay entry tại alias |
-| **deleteEntry(alias)** | Xóa entry khỏi kho |
-| **getCertificate(alias)** | Lấy chứng chỉ gắn với alias nếu có |
-| **getCertificateChain(alias)** | Lấy chuỗi chứng chỉ của key entry |
+| **aliases()** | Lists existing aliases |
+| **containsAlias(alias)** | Checks whether an alias exists |
+| **entryInstanceOf(alias, type)** | Checks whether an entry belongs to the specified class |
+| **isKeyEntry(alias)** | Checks whether an alias points to a key entry |
+| **isCertificateEntry(alias)** | Checks whether an alias points to a certificate entry |
+| **getEntry(alias, protection)** | Retrieves the entry by alias |
+| **setEntry(alias, entry, protection)** | Adds or replaces an entry at the alias |
+| **deleteEntry(alias)** | Removes the entry from the store |
+| **getCertificate(alias)** | Retrieves the certificate attached to the alias, if any |
+| **getCertificateChain(alias)** | Retrieves the certificate chain of a key entry |
 
-Cần đặc biệt cẩn trọng với thao tác ghi vào alias đang tồn tại. Nếu ứng dụng vô tình dùng lại alias, entry cũ có thể bị thay thế. Với khóa đang phục vụ giao dịch, hãy kiểm tra trạng thái sử dụng và kế hoạch chuyển đổi trước khi thay thế.
+Exercise particular caution when writing to an existing alias. If an application accidentally reuses an alias, the old entry may be replaced. For keys currently serving transactions, verify usage status and transition plans before replacing.
 
-Xóa entry chỉ loại bỏ mục khỏi KeyStore mà thao tác đó tác động. Việc này không bảo đảm mọi bản sao của khóa đã bị xóa khỏi bộ nhớ, bản sao lưu, máy chủ khác hoặc thiết bị khác. Tương tự, xóa một chứng chỉ khỏi truststore không đồng nghĩa với việc CA hoặc tổ chức phát hành đã thu hồi chứng chỉ đó trên toàn hệ thống.
+Deleting an entry only removes the item from the KeyStore operated upon. This does not guarantee all copies of the key have been erased from memory, backups, other servers, or other devices. Similarly, deleting a certificate from a truststore does not mean the CA or issuer has revoked that certificate system-wide.
 
-## 6. Entry trong vòng đời quản lý khóa
+## 6. Entries in the key management lifecycle
 
-Entry là đơn vị thao tác quan trọng trong từng giai đoạn quản lý khóa:
+An entry is an essential unit of operation at each phase of key management:
 
-1. **Tạo hoặc nhập:** sinh khóa trong provider phù hợp hoặc nhập khóa theo quy trình được kiểm soát. Với khóa riêng, chuẩn bị chuỗi chứng chỉ khớp với khóa.
-2. **Đặt alias và lưu:** chọn alias theo quy ước, chọn loại entry đúng mục đích và cung cấp tham số bảo vệ thích hợp.
-3. **Cấp quyền sử dụng:** giới hạn tiến trình, tài khoản hệ điều hành và thành phần ứng dụng được mở kho hoặc yêu cầu provider sử dụng khóa. Alias không thay thế kiểm soát truy cập.
-4. **Sử dụng:** lấy đúng entry, xác minh kiểu và dùng khóa trực tiếp trong thao tác mật mã cần thiết. Hạn chế xuất khóa ra định dạng byte hoặc sao chép không cần thiết.
-5. **Xoay vòng:** tạo entry cho phiên bản khóa mới, cập nhật ứng dụng sử dụng khóa mới, kiểm tra hoạt động và chỉ loại bỏ entry cũ khi chính sách lưu giữ, giải mã dữ liệu cũ hoặc xác minh chữ ký đã được xử lý.
-6. **Thu hồi hoặc loại bỏ:** nếu chứng chỉ bị thu hồi, cập nhật chính sách kiểm tra trạng thái chứng chỉ và truststore khi cần. Nếu khóa không còn được phép sử dụng, chặn quyền truy cập và thực hiện quy trình loại bỏ trên mọi nơi có bản sao.
-7. **Sao lưu và khôi phục:** bảo vệ bản sao KeyStore cùng thông tin cần thiết để khôi phục. Bản sao lưu chứa khóa riêng hoặc khóa bí mật phải có mức bảo vệ tương đương kho đang hoạt động.
+1. **Creation or import:** generate keys in a suitable provider or import keys through a controlled procedure. For private keys, prepare a matching certificate chain.
+2. **Aliasing and storage:** choose an alias per convention, pick the entry type matching the purpose, and provide appropriate protection parameters.
+3. **Granting usage permissions:** restrict processes, OS accounts, and application components permitted to open the store or ask the provider to use keys. An alias does not replace access control.
+4. **Usage:** retrieve the right entry, verify its type, and use the key directly in required cryptographic operations. Minimize exporting keys to byte format or unnecessary copying.
+5. **Rotation:** create an entry for the new key version, update the application to use the new key, verify operation, and remove the old entry only once retention policies, old-data decryption, or signature verification have been addressed.
+6. **Revocation or removal:** if a certificate is revoked, update certificate status checks and truststores as needed. If a key is no longer permitted for use, block access and execute removal procedures across all locations holding copies.
+7. **Backup and recovery:** protect KeyStore backups along with information needed for recovery. Backups containing private or secret keys must have protection equivalent to the active store.
 
-Một quy ước alias có phiên bản như **customer-data-aes-v3** giúp ứng dụng nhận biết khóa đang dùng và hỗ trợ chuyển đổi có kiểm soát. Tuy nhiên, chỉ đổi alias không tạo ra khóa mới; hệ thống phải thực sự sinh hoặc nhập vật liệu khóa mới và cập nhật các tham chiếu liên quan.
+A versioned alias convention like **customer-data-aes-v3** helps applications identify the key in use and supports controlled transitions. However, merely renaming an alias does not create a new key; the system must actually generate or import new key material and update related references.
 
-## 7. Lỗi thường gặp và cách phòng tránh
+## 7. Common mistakes and how to prevent them
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Lưu chứng chỉ máy chủ bằng TrustedCertificateEntry trong khi cần khóa riêng | Ứng dụng không có khóa riêng để ký hoặc chứng minh danh tính | Dùng PrivateKeyEntry với khóa riêng và chuỗi chứng chỉ |
-| Lấy entry nhưng không kiểm tra kiểu | Ép kiểu sai hoặc sử dụng nhầm loại khóa | Dùng entryInstanceOf hoặc kiểm tra kiểu đối tượng |
-| Cho rằng mọi provider hỗ trợ SecretKeyEntry | Lỗi khi lưu hoặc đọc khóa đối xứng trên môi trường triển khai | Kiểm tra khả năng hỗ trợ trên đúng provider và phiên bản JDK |
-| Dùng lại alias mà không kiểm tra | Entry cũ có thể bị thay thế ngoài dự kiến | Kiểm tra tồn tại, quản lý phiên bản và kiểm soát thao tác ghi |
-| Ghi mật khẩu trong mã nguồn hoặc log | Người có quyền đọc mã/log có thể truy cập kho hoặc entry | Lấy bí mật từ secret manager hoặc cơ chế cấp phát phù hợp; không ghi log |
-| Cho rằng xóa entry đã hủy mọi bản sao khóa | Khóa vẫn có thể tồn tại trong bản sao lưu hoặc hệ thống khác | Thực hiện quy trình loại bỏ trên toàn bộ phạm vi lưu trữ và sử dụng |
-| Cho rằng chứng chỉ trong truststore luôn hợp lệ | Có thể bỏ qua thời hạn, thu hồi hoặc chính sách xác minh | Thực hiện đầy đủ kiểm tra chứng chỉ và chính sách tin cậy |
+| Storing a server certificate as a TrustedCertificateEntry when a private key is needed | The application has no private key to sign or prove identity | Use `PrivateKeyEntry` with the private key and certificate chain |
+| Retrieving an entry without checking its type | Wrong cast or using the wrong key type | Use `entryInstanceOf` or check the object's type |
+| Assuming every provider supports SecretKeyEntry | Errors when saving or reading symmetric keys in the deployment environment | Verify support on the exact provider and JDK version |
+| Reusing an alias without checking | The old entry may be unexpectedly overwritten | Check existence, manage versioning, and control write operations |
+| Writing passwords in source code or logs | Anyone with code/log read access can access the store or entry | Obtain secrets from a secret manager or suitable provisioning mechanism; never log |
+| Assuming deleting an entry destroyed all key copies | The key may still exist in backups or other systems | Execute disposal procedures across the entire storage and usage scope |
+| Assuming certificates in a truststore are always valid | May bypass expiration, revocation, or validation policies | Perform complete certificate checks and trust policies |
 
-## 8. Nguyên tắc thiết kế an toàn
+## 8. Secure design principles
 
-- Chọn rõ loại KeyStore và provider trong cấu hình triển khai. Không để hành vi phụ thuộc ngầm vào loại mặc định của JDK.
-- Dùng PrivateKeyEntry cho danh tính có khóa riêng, SecretKeyEntry cho khóa bí mật và TrustedCertificateEntry cho chứng chỉ được cấu hình tin cậy.
-- Tách biệt trách nhiệm quản trị kho, cấp quyền sử dụng khóa và vận hành ứng dụng. Người có thể đọc tệp không nhất thiết phải có quyền sử dụng mọi khóa trong đó.
-- Bảo vệ mật khẩu và PIN bằng cơ chế quản lý bí mật. Không lưu chúng cùng tệp KeyStore theo cách khiến một sự cố lộ tệp đồng thời làm lộ thông tin mở khóa.
-- Hạn chế quyền đọc và ghi tệp KeyStore, bảo vệ đường dẫn lưu trữ và kiểm soát quyền truy cập bản sao lưu.
-- Với khóa có giá trị cao, cân nhắc provider kết nối HSM hoặc thiết bị bảo mật để giữ khóa trong vùng bảo vệ và hạn chế khả năng xuất khóa.
-- Ghi nhận các thao tác tạo, thay thế, đọc hoặc xóa entry ở hệ thống kiểm toán phù hợp. Log chỉ nên chứa alias, định danh thao tác, thời điểm và kết quả cần thiết; tuyệt đối không ghi vật liệu khóa hay mật khẩu.
-- Kiểm thử quy trình khôi phục và xoay vòng. Một entry được lưu thành công chưa chứng minh ứng dụng có thể khôi phục và sử dụng khóa sau sự cố.
+- Explicitly choose the KeyStore type and provider in deployment configurations. Do not let behavior implicitly depend on the JDK default type.
+- Use `PrivateKeyEntry` for identities with private keys, `SecretKeyEntry` for secret keys, and `TrustedCertificateEntry` for certificates configured as trusted.
+- Separate responsibilities for store administration, granting key usage permissions, and operating applications. Someone who can read a file should not necessarily be permitted to use every key inside it.
+- Protect passwords and PINs with a secret management mechanism. Never store them next to the KeyStore file in a way where a file leak simultaneously exposes the unlocking credentials.
+- Restrict read and write permissions on KeyStore files, protect storage paths, and control backup access permissions.
+- For high-value keys, consider providers connecting to an HSM or security device to keep keys inside a protected boundary and restrict key exportability.
+- Record entry creation, replacement, reading, or deletion events in an appropriate audit system. Logs should contain only alias, operation identifier, timestamp, and necessary outcome; never log key material or passwords.
+- Test recovery and rotation workflows. Successfully saving an entry does not prove the application can recover and use the key after an incident.
 
-Khi thiết kế API nội bộ cho ứng dụng, nên đóng gói thao tác lấy entry trong một thành phần có trách nhiệm kiểm tra alias, kiểu entry, quyền truy cập và xử lý lỗi. Các thành phần nghiệp vụ chỉ nên nhận đối tượng khóa cần thiết cho thao tác mật mã, tránh tự mở kho và tự quản lý mật khẩu ở nhiều nơi.
+When designing internal application APIs, encapsulate entry retrieval in a component responsible for checking aliases, entry types, access permissions, and error handling. Business components should only receive the key objects needed for cryptographic operations, avoiding opening stores and managing passwords in multiple places.

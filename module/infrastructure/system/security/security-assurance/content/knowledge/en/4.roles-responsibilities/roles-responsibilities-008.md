@@ -1,200 +1,200 @@
 # Operator
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **Operator** là ai trong mô hình vai trò và trách nhiệm của một chương trình **security assurance**, phân biệt trách nhiệm vận hành với trách nhiệm thiết kế, sở hữu rủi ro và đánh giá độc lập.
-- Xác định những **security controls** mà Operator phải triển khai, giám sát, duy trì và cung cấp bằng chứng trong môi trường thực tế.
-- Diễn giải một vòng vận hành an toàn từ **baseline → thay đổi có kiểm soát → giám sát → phát hiện → ứng phó/khắc phục → xác minh → cập nhật bằng chứng**.
-- Xây dựng bảng phân công trách nhiệm, quy trình chuyển cấp và bộ hồ sơ chứng cứ để hỗ trợ kiểm thử, audit và ra quyết định rủi ro.
-- Phân tích tình huống của dịch vụ Java/Spring Boot, nhận diện khi nào Operator được tự xử lý theo runbook và khi nào phải chuyển cho người có thẩm quyền.
+- Explain who the **Operator** is in a **security assurance** roles-and-responsibilities model, distinguishing operational duties from design, risk ownership, and independent assessment duties.
+- Identify which **security controls** the Operator must deploy, monitor, maintain, and substantiate with evidence in live environments.
+- Trace a secure operational loop from **baseline → controlled change → monitoring → detection → response/remediation → verification → evidence updates**.
+- Build responsibility assignments, escalation workflows, and evidence packages supporting testing, audits, and risk decisions.
+- Analyze a Java/Spring Boot service scenario, recognizing when the Operator may act autonomously per runbook versus when to escalate to authorized leadership.
 
-## 1. Operator là vai trò gì?
+## 1. What Role Is the Operator?
 
-Trong ngữ cảnh **vận hành hệ thống**, *Operator* là người hoặc nhóm **thực hiện và duy trì hoạt động hằng ngày của hệ thống đã triển khai**: cấu hình môi trường, theo dõi trạng thái, triển khai thay đổi được phê duyệt, phản ứng với cảnh báo và bảo đảm các cơ chế bảo vệ hoạt động như thiết kế. Operator có thể thuộc đội vận hành hạ tầng, platform engineering, DevOps, SRE, vận hành cloud hoặc nhóm quản trị dịch vụ, tùy cách tổ chức.
+In **system operations**, the *Operator* is the person or team **executing and maintaining day-to-day operations of deployed systems**: configuring environments, monitoring health, rolling out approved changes, responding to alerts, and ensuring protective mechanisms operate as designed. Operators may belong to infrastructure operations, platform engineering, DevOps, SRE, cloud operations, or service administration teams depending on organizational setup.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu là xây dựng niềm tin **có bằng chứng** rằng hệ thống đáp ứng mục tiêu bảo mật. Operator vì vậy không chỉ “giữ hệ thống chạy”, mà còn:
+In the **SECURITY_SECURITY_ASSURANCE** module, the goal is building **evidence-based** confidence that systems meet security objectives. Therefore, the Operator does not merely “keep the lights on,” but also:
 
-1. **Thực thi** các security controls trong môi trường mà mình phụ trách.
-2. **Phát hiện và ghi nhận** khi control sai lệch, bị vô hiệu hóa, hết hiệu lực hoặc vận hành không đạt ngưỡng yêu cầu.
-3. **Cung cấp chứng cứ vận hành** gắn với phiên bản, môi trường, thời điểm và người thực hiện.
-4. **Chuyển cấp** những vấn đề vượt thẩm quyền hoặc có rủi ro đáng kể.
-5. **Khắc phục và hỗ trợ kiểm chứng** sau khi thay đổi, xử lý sự cố hay phát hiện audit.
+1. **Enforces** security controls in environments under their care.
+2. **Detects and logs** when controls drift, are disabled, expire, or fall below thresholds.
+3. **Supplies operational evidence** tied to version, environment, timestamp, and actor.
+4. **Escalates** issues exceeding their authority or carrying significant risk.
+5. **Remediates and supports verification** following changes, incidents, or audit findings.
 
-Ví dụ: nhóm phát triển ứng dụng Java đã cấu hình bắt buộc HTTPS và phân quyền theo vai trò. Khi triển khai, một ingress có thể vô tình mở cổng HTTP hoặc cho phép đường truy cập không đi qua cơ chế xác thực đã định. Operator cần phát hiện sai lệch so với baseline, xử lý theo quy trình thay đổi, và giữ bằng chứng cho thấy **môi trường thực sự chạy** tuân thủ yêu cầu.
+Example: a Java development team configured mandatory HTTPS and role-based authorization. At deployment time, an ingress could accidentally expose HTTP or open a path bypassing intended authentication. The Operator must detect baseline drift, remediate via change process, and retain evidence showing the **live running environment** complies with requirements.
 
-**Điểm cần nhớ:** Operator có trách nhiệm đối với **phần hệ thống và control được giao**, không mặc nhiên là người quyết định yêu cầu bảo mật, chấp nhận mọi rủi ro còn lại hay tự xác nhận độc lập rằng toàn bộ hệ thống an toàn.
+**Point to remember:** The Operator is accountable for **assigned system portions and controls**, not automatically the decider of security requirements, acceptor of all residual risk, or independent certifier that the entire system is secure.
 
-### 1.1. “Operator” không chỉ có một chức danh
+### 1.1. “Operator” Is Not Just One Title
 
-| Cách gọi trong thực tế | Trọng tâm thường gặp | Liên hệ với security assurance |
+| Real-World Title | Common Focus | Relation to Security Assurance |
 | --- | --- | --- |
-| **Infrastructure/Cloud Operator** | Máy chủ, mạng, tài nguyên cloud, quyền truy cập hạ tầng, backup. | Cung cấp bằng chứng hardening, cấu hình, IAM, thay đổi và khôi phục. |
-| **Platform/Kubernetes Operator** | Cluster, namespace, workload, chính sách triển khai và giám sát. | Chứng minh ràng buộc triển khai, image, cấu hình runtime và phát hiện drift. |
-| **Application Operator** | Vận hành ứng dụng, cấu hình môi trường, release, giám sát lỗi. | Chứng minh endpoint, secret, logging và security config hoạt động trong môi trường phát hành. |
-| **SRE/On-call Operator** | Khả dụng, khả năng phục hồi, phản ứng cảnh báo, vận hành theo SLO. | Cung cấp bằng chứng về giám sát, ứng phó, diễn tập và tính sẵn sàng. |
-| **SOC Analyst/Security Operator** | Giám sát tín hiệu an ninh, triage, điều tra và điều phối ứng phó. | Cung cấp bằng chứng phát hiện, điều tra, xử lý và chuyển cấp sự kiện bảo mật. |
+| **Infrastructure / Cloud Operator** | Servers, networks, cloud resources, infra access, backups. | Supplies evidence for hardening, configs, IAM, changes, and recovery. |
+| **Platform / Kubernetes Operator** | Clusters, namespaces, workloads, deployment policies, monitoring. | Substantiates deployment constraints, images, runtime configs, and drift detection. |
+| **Application Operator** | App operations, env configs, releases, error monitoring. | Substantiates endpoints, secrets, logging, and security configs active in release environments. |
+| **SRE / On-call Operator** | Availability, resilience, alert response, SLO operations. | Supplies monitoring, response, drill, and availability evidence. |
+| **SOC Analyst / Security Operator** | Monitoring security signals, triage, investigation, response coordination. | Supplies detection, investigation, handling, and escalation evidence for security events. |
 
-Những vai trò này có thể là **một người trong đội nhỏ** hoặc **nhiều nhóm riêng biệt**. Sự phân chia phải được ghi trong quy trình và bảng phân quyền thực tế; tên chức danh tự nó không chứng minh ai đang chịu trách nhiệm.
+These roles may be **one person in a small team** or **multiple distinct groups**. Splits must be documented in procedures and actual access tables; job titles alone do not prove who is accountable.
 
-## 2. Operator đứng ở đâu trong chuỗi security assurance?
+## 2. Where Does the Operator Sit in the Security Assurance Chain?
 
-Security assurance bắt đầu từ **rủi ro và mục tiêu bảo mật**, chuyển thành **yêu cầu và security controls**, sau đó thu thập bằng chứng từ kiểm thử, review, vận hành và audit. Operator đóng vai trò quan trọng ở đoạn **control đang vận hành** và **bằng chứng từ môi trường thực tế**.
+Security assurance starts from **risks and security objectives**, translates into **requirements and security controls**, then gathers evidence from testing, reviews, operations, and audits. The Operator plays a crucial role at the **operating controls** and **live environment evidence** stages.
 
 ```mermaid
 flowchart TD
-    A["Risk owner: xác định mức rủi ro, quyết định trong thẩm quyền"]
-    B["Security/architect: yêu cầu, control, tiêu chí kiểm chứng"]
-    C["Engineering: triển khai ứng dụng và tự động hóa"]
-    D["Operator: cấu hình, vận hành, giám sát control"]
-    E["Security assurance: đánh giá bằng chứng và khoảng trống"]
-    F["Audit/reviewer độc lập: đánh giá theo phạm vi được giao"]
-    G["Phát hiện / rủi ro còn lại / quyết định khắc phục"]
+    A["Risk owner: sets risk levels, decides within authority"]
+    B["Security / architect: requirements, controls, verification criteria"]
+    C["Engineering: implements application and automation"]
+    D["Operator: configures, operates, monitors controls"]
+    E["Security assurance: evaluates evidence and gaps"]
+    F["Audit / independent reviewer: assesses within assigned scope"]
+    G["Findings / residual risk / remediation decisions"]
     A --> B --> C --> D
-    D -->|"Trạng thái, log, kết quả kiểm tra"| E
+    D -->|"Status, logs, check results"| E
     E --> F
     F --> G
-    G -->|"Hành động và thay đổi được phê duyệt"| D
+    G -->|"Approved actions and changes"| D
     G --> A
 ```
 
-| Vai trò | Quyết định/trách nhiệm điển hình | Điều không nên suy diễn |
+| Role | Typical Decisions / Responsibilities | What Not to Infer |
 | --- | --- | --- |
-| **Service owner** | Chịu trách nhiệm kết quả vận hành và yêu cầu của dịch vụ; ưu tiên nguồn lực sửa lỗi. | Luôn là người trực tiếp thực hiện mọi thao tác kỹ thuật. |
-| **Security architect / control owner** | Thiết kế hoặc sở hữu yêu cầu control và tiêu chí đánh giá tương ứng. | Có thể tự biết cấu hình production đang đúng mà không cần bằng chứng thực tế. |
-| **Developer/engineering** | Xây ứng dụng, sửa mã và test các thuộc tính security thuộc phần việc. | Test thành công trong CI đồng nghĩa cấu hình production đúng. |
-| **Operator** | Duy trì baseline, thực hiện thay đổi, giám sát, xử lý tác nghiệp, lưu chứng cứ. | Có quyền tự chấp nhận rủi ro vượt thẩm quyền hoặc tự bỏ qua control. |
-| **SOC / incident response** | Phân tích cảnh báo, điều tra và điều phối sự cố theo playbook. | Mọi cảnh báo là một incident đã được xác nhận. |
-| **Assurance reviewer / internal audit** | Đánh giá chất lượng bằng chứng, hiệu quả kiểm soát và các sai lệch. | Chỉ cần tin vào lời khẳng định “đã cấu hình đúng” từ bên vận hành. |
-| **Risk owner** | Quyết định cách xử lý rủi ro còn lại theo thẩm quyền và chính sách. | Có thể bỏ qua nghĩa vụ bắt buộc hoặc miễn mọi kiểm chứng chỉ bằng một email. |
+| **Service owner** | Accountable for operational outcomes and service requirements; prioritizes fix resources. | Always directly executes every technical step. |
+| **Security architect / control owner** | Designs or owns control requirements and matching assessment criteria. | Automatically knows production config is right without live evidence. |
+| **Developer / engineering** | Builds apps, patches code, and tests owned security properties. | Passing CI tests automatically equals right production config. |
+| **Operator** | Maintains baselines, executes changes, monitors, handles ops tasks, stores evidence. | Holds authority to self-accept out-of-bounds risk or bypass controls. |
+| **SOC / incident response** | Analyzes alerts, investigates, and coordinates incidents per playbooks. | Every alert is a confirmed security incident. |
+| **Assurance reviewer / internal audit** | Evaluates evidence quality, control effectiveness, and deviations. | Needs only to trust verbal “configured properly” claims from operations. |
+| **Risk owner** | Decides residual risk treatment within authority and policy. | Can waive mandatory obligations or bypass verification via a single email. |
 
-Việc **phân tách người thay đổi** và **người phê duyệt hoặc kiểm chứng** cần tương xứng với độ nhạy của tài sản. Đối với môi trường nhỏ, có thể không đủ nhân sự tách biệt hoàn toàn, khi đó tổ chức nên dùng review bù trừ, nhật ký không dễ sửa và giám sát độc lập phù hợp.
+Separating **the changer** from **the approver or verifier** must scale with asset sensitivity. In small environments lacking staff for strict separation, organizations should apply compensating reviews, tamper-resistant logs, and suitable independent oversight.
 
-## 3. Những nhóm trách nhiệm cốt lõi của Operator
+## 3. Core Responsibility Groups of the Operator
 
-### 3.1. Duy trì cấu hình chuẩn (secure baseline)
+### 3.1. Maintaining Approved Configuration Baselines (Secure Baseline)
 
-Baseline là trạng thái cấu hình **được phê duyệt** cho môi trường, ứng dụng và hạ tầng: phiên bản phần mềm, tính năng bảo mật, quyền, cấu hình mạng, log, dữ liệu và yêu cầu phục hồi. Operator cần biết **nguồn chuẩn**, **phạm vi áp dụng** và **cách phát hiện sai lệch (configuration drift)**.
+A baseline is the **approved** configuration state for environments, applications, and infrastructure: software versions, security features, permissions, network configs, logs, data, and recovery requirements. The Operator must know the **authoritative source**, **scope**, and **configuration drift detection methods**.
 
-Ví dụ:
+Examples:
 
-- Các endpoint quản trị không được phơi bày công khai ngoài phạm vi cho phép.
-- Workload chạy với quyền tối thiểu phù hợp, không tự động cấp đặc quyền quản trị cho tài khoản chạy ứng dụng.
-- Những biến cấu hình nhạy cảm được lấy từ kho secrets được tổ chức chấp thuận.
-- Chính sách ingress, TLS và network access tương ứng với sơ đồ luồng dữ liệu được duyệt.
-- Log security và dữ liệu audit gửi đến nơi tập trung đã kiểm soát quyền, đồng hồ đồng bộ và thời hạn lưu giữ theo chính sách.
+- Administrative endpoints are not publicly exposed beyond permitted scope.
+- Workloads run with appropriate least privilege, never auto-granting admin rights to application service accounts.
+- Sensitive configuration values are pulled from organizationally approved secret stores.
+- Ingress, TLS, and network access policies match approved data-flow diagrams.
+- Security logs and audit data ship to centralized storage with access controls, synced clocks, and policy-compliant retention.
 
-Operator phải phân biệt **lệnh đã chạy thành công** với **trạng thái cuối cùng phù hợp baseline**. Một công cụ IaC báo `apply success` chưa đủ nếu resource bị sửa ngoài IaC hoặc cấu hình runtime thực tế có khác biệt.
+The Operator must distinguish **a command succeeded** from **final state matches baseline**. An IaC tool reporting `apply success` is insufficient if resources were edited out-of-band or live runtime config differs.
 
-### 3.2. Vận hành quyền truy cập và bí mật
+### 3.2. Operating Access Rights and Secrets
 
-Các hoạt động thường gặp gồm tạo/thu hồi quyền vận hành theo yêu cầu được phê duyệt, kiểm tra tài khoản đặc quyền, quản lý vòng đời secrets và phối hợp xoay khóa khi có nguy cơ lộ.
+Routine activities include granting/revoking operational access per approved requests, checking privileged accounts, managing secret lifecycles, and coordinating key rotation upon suspected exposure.
 
-Nguyên tắc áp dụng:
+Applied principles:
 
-- **Least privilege:** chỉ cấp quyền cần cho vai trò, tài sản và khoảng thời gian cần thiết.
-- **Separation of duties:** không cho một người tự phê duyệt mọi thay đổi nhạy cảm do chính mình đề xuất khi yêu cầu kiểm soát đòi hỏi kiểm tra độc lập.
-- **Time-bound access:** quyền khẩn cấp hoặc đặc quyền tạm thời phải có thời hạn, lý do và truy vết.
-- **Joiner–mover–leaver:** quyền cần được điều chỉnh khi nhân sự gia nhập, đổi việc hoặc rời tổ chức.
-- **Secret handling:** không chép password, token hoặc private key vào ticket, log, command history hoặc báo cáo audit rộng quyền.
+- **Least privilege:** grant only rights needed for the role, asset, and timeframe.
+- **Separation of duties:** prevent one person from self-approving sensitive changes they proposed when controls demand independent checks.
+- **Time-bound access:** emergency or temporary privileges must carry expiration, reason, and audit trails.
+- **Joiner–mover–leaver:** permissions adjust when staff join, switch roles, or leave.
+- **Secret handling:** never paste passwords, tokens, or private keys into tickets, logs, command history, or broadly readable audit reports.
 
-**Bằng chứng:** phiếu yêu cầu và phê duyệt quyền, snapshot chính sách IAM, lịch sử cấp/thu hồi, kết quả kiểm tra quyền định kỳ, bản ghi xoay khóa hoặc revocation. Không cần đính kèm **giá trị bí mật** để chứng minh đã xoay khóa.
+**Evidence:** access request and approval tickets, IAM policy snapshots, grant/revoke history, periodic access review outcomes, rotation or revocation logs. Never attach **actual secret values** to prove rotation occurred.
 
-### 3.3. Quản lý bản vá, dependency và cấu hình bảo vệ
+### 3.3. Managing Patches, Dependencies, and Protective Configs
 
-Khi xuất hiện CVE hay cảnh báo cấu hình, Operator cần xác định **dịch vụ thực sự sử dụng thành phần nào**, phạm vi ảnh hưởng và đầu mối chịu trách nhiệm. Với thư viện Java, đội phát triển thường sửa dependency và kiểm thử tương thích; Operator phối hợp lập lịch phát hành, triển khai, quan sát và xác minh bản vá đã chạy.
+When CVEs or config alerts arise, the Operator must identify **which live services actually use the component**, impact scope, and accountable contacts. For Java libraries, developers typically patch dependencies and run compatibility tests; the Operator coordinates release scheduling, deployment, observation, and verifying patches are running.
 
-Đừng kết luận đã khắc phục chỉ vì thư viện được sửa trong nhánh mã nguồn. Bằng chứng có thể cần:
+Do not conclude remediation solely because a library was updated in a code branch. Evidence may require:
 
-- Phiên bản image hoặc artifact đã được build, ký/xác minh theo cơ chế nội bộ (nếu có).
-- Hồ sơ phê duyệt thay đổi và kết quả CI/security test.
-- Phiên bản triển khai **thực tế** trên từng môi trường, kể cả instance còn chạy phiên bản cũ.
-- Kết quả quét/kiểm thử lại và trạng thái rủi ro còn lại.
+- Built image or artifact version, signed/verified per internal standards (if any).
+- Change approval records and CI/security test results.
+- **Actual** deployed versions across every environment, including instances still running old versions.
+- Rescan/retest results and residual risk posture.
 
-### 3.4. Giám sát, cảnh báo và điều tra bước đầu
+### 3.4. Monitoring, Alerting, and Initial Triage
 
-Operator chịu trách nhiệm **nhận đúng tín hiệu** và phản ứng theo playbook. Những cảnh báo thường gặp: tăng bất thường số lần xác thực thất bại, thay đổi IAM ngoài change ticket, log security ngừng gửi, cấu hình firewall bị mở rộng, ứng dụng sụt khả dụng sau khi chỉnh chính sách, hay chứng chỉ gần hết hạn.
+The Operator is responsible for **receiving the right signals** and responding per playbook. Common alerts: abnormal spike in auth failures, out-of-band IAM changes, stopped security logs, widened firewall rules, availability drops after policy edits, or expiring certificates.
 
-Một cảnh báo có ý nghĩa phải chỉ rõ:
+A meaningful alert must specify:
 
-1. Tài sản/môi trường bị ảnh hưởng và điều kiện kích hoạt.
-2. Mức ưu tiên hoặc tiêu chí để đánh giá mức độ.
-3. Người/nhóm được phân công xử lý và người dự phòng.
-4. Runbook hoặc tuyến chuyển cấp nếu cần.
-5. Trường dữ liệu và nơi giữ evidence để người khác kiểm chứng.
+1. Affected asset/environment and trigger condition.
+2. Priority or severity triage criteria.
+3. Assigned responding person/team and backup.
+4. Runbook or escalation path if needed.
+5. Data fields and evidence storage location for verification.
 
-Không tự động xem mọi tín hiệu bất thường là đã xảy ra vi phạm. Operator ghi lại nhận định ban đầu, **sự thật đã quan sát**, **giả thuyết đang kiểm tra** và những giới hạn của dữ liệu hiện có.
+Do not automatically treat every anomaly as a confirmed breach. The Operator records initial assessment, **observed facts**, **hypotheses under test**, and current data limitations.
 
-### 3.5. Backup, phục hồi và tính sẵn sàng
+### 3.5. Backup, Recovery, and Availability
 
-Với mục tiêu **availability** và **integrity**, Operator cần duy trì backup, giới hạn quyền truy cập bản sao lưu, giám sát việc tạo bản sao và **diễn tập phục hồi** theo mục tiêu nghiệp vụ. Chỉ có dòng log “backup job completed” chưa chứng minh backup có thể phục hồi, dữ liệu đầy đủ hoặc đáp ứng RPO/RTO đã đặt.
+For **availability** and **integrity**, the Operator maintains backups, restricts access to backup copies, monitors job creation, and executes **recovery drills** aligned with business goals. A log line saying “backup job completed” does not prove backups can restore, data is complete, or RPO/RTO targets are met.
 
-**Bằng chứng:** cấu hình backup được phê duyệt, thời gian và trạng thái chạy, kết quả kiểm tra restore trên môi trường phù hợp, RPO/RTO đo được, lỗi và hành động khắc phục. Khi kiểm thử restore, dùng dữ liệu thử hoặc có biện pháp bảo vệ dữ liệu cá nhân theo chính sách.
+**Evidence:** approved backup configs, run times and statuses, restore test results in suitable environments, measured RPO/RTO, failures, and corrective actions. When testing restores, use test data or protect personal data per policy.
 
-### 3.6. Quản lý nhật ký và dữ liệu phục vụ audit
+### 3.6. Managing Logs and Audit Data
 
-Operator cần vận hành đường thu thập sự kiện: độ bao phủ của log, đồng bộ thời gian, quyền đọc, thời hạn lưu, chống thay đổi trái phép theo yêu cầu và khả năng tìm lại theo mã yêu cầu. Nên tránh ghi dữ liệu nhạy cảm không cần thiết như credential, authorization header hoặc request body chứa dữ liệu cá nhân.
+The Operator operates the event collection pipeline: log coverage, clock sync, read permissions, retention periods, tamper protection as required, and queryability by request ID. Avoid logging unnecessary sensitive data like credentials, authorization headers, or request bodies carrying personal data.
 
-Ví dụ, để chứng minh `SEC-LOG-01: thao tác thay quyền quản trị được ghi nhận`, cần kiểm tra có **sự kiện thực sự được tạo, chuyển đến hệ thống log, truy vấn được và bị giới hạn truy cập**, thay vì chỉ đưa ảnh chụp một checkbox “logging enabled”.
+For example, to prove `SEC-LOG-01: admin permission changes are logged`, verify **events actually generate, reach the log store, are queryable, and restrict read access**, rather than submitting a screenshot of a “logging enabled” checkbox.
 
-## 4. Công việc Operator trong các thời điểm khác nhau
+## 4. Operator Tasks Across Different Timeframes
 
-| Thời điểm | Hoạt động chính | Đầu ra làm bằng chứng |
+| Timeframe | Primary Activities | Evidence Outputs |
 | --- | --- | --- |
-| **Trước triển khai** | So sánh thay đổi với baseline, xác minh approval, chuẩn bị rollback, đánh giá tác động tới quyền và log. | Change record, phiên bản artifact, kết quả pre-deploy check, phương án rollback. |
-| **Trong triển khai** | Thực hiện change đúng phạm vi, theo dõi các tín hiệu an toàn và tính sẵn sàng, ghi thời gian. | Deployment record, event của hệ thống, nhật ký thực thi được phép lưu. |
-| **Ngay sau triển khai** | Kiểm chứng phiên bản, kết nối bảo mật, endpoint/permission quan trọng và telemetry. | Kết quả post-deploy verification, ảnh chụp trạng thái cấu hình có thời điểm. |
-| **Vận hành liên tục** | Theo dõi alert, đối chiếu drift, kiểm tra secrets, IAM, backup, certificate, vulnerability. | Báo cáo health/security checks, drift findings, audit trail. |
-| **Khi có phát hiện** | Phân loại, bảo vệ chứng cứ, áp dụng runbook, chuyển cấp, hỗ trợ sửa và xác minh. | Ticket, incident timeline, evidence links, re-test, quyết định rủi ro. |
-| **Theo kỳ** | Review quyền, thử phục hồi, rà soát exception và nợ bảo mật, báo cáo xu hướng. | Kết quả review, bản ghi diễn tập, báo cáo assurance, biên bản quyết định. |
+| **Pre-deployment** | Compare changes against baseline, verify approvals, prepare rollback, assess permission/log impact. | Change record, artifact version, pre-deploy check results, rollback plan. |
+| **During deployment** | Execute change within scope, watch safety and availability signals, record timestamps. | Deployment record, system events, permitted execution logs. |
+| **Immediately post-deploy** | Verify versions, secure connectivity, key endpoints/permissions, and telemetry. | Post-deploy verification results, timestamped configuration snapshots. |
+| **Ongoing operations** | Monitor alerts, reconcile drift, inspect secrets, IAM, backups, certificates, vulnerabilities. | Health/security check reports, drift findings, audit trails. |
+| **Upon findings** | Triage, preserve evidence, apply runbook, escalate, support fixes and verification. | Tickets, incident timelines, evidence links, retests, risk decisions. |
+| **Periodic** | Access reviews, recovery drills, exception and security debt reviews, trend reporting. | Review outcomes, drill records, assurance reports, decision minutes. |
 
-Đường dây thời gian này giúp phân biệt **điều kiện trước khi đưa control vào vận hành** với **chứng minh control vẫn hoạt động sau nhiều lần thay đổi**.
+This timeline distinguishes **preconditions before putting a control into production** from **proving the control stays effective after many changes**.
 
-## 5. Giao việc rõ ràng bằng RACI và quyền quyết định
+## 5. Clear Delegation with RACI and Decision Authority
 
-RACI biểu diễn bốn nhóm trách nhiệm: **R (Responsible)** – thực hiện; **A (Accountable)** – chịu trách nhiệm cuối cùng về kết quả công việc; **C (Consulted)** – được tham vấn; **I (Informed)** – được thông báo. Ma trận dưới đây là **ví dụ** với các vai trò gộp để dễ học, không phải cơ cấu bắt buộc.
+RACI represents four responsibility groups: **R (Responsible)** – executes; **A (Accountable)** – bears ultimate accountability for outcomes; **C (Consulted)** – consulted; **I (Informed)** – informed. The matrix below is an **example** with combined roles for learning, not a mandatory structure.
 
-| Hoạt động | Operator | Service owner | Security team | Assurance reviewer | Risk owner |
+| Activity | Operator | Service Owner | Security Team | Assurance Reviewer | Risk Owner |
 | --- | --- | --- | --- | --- | --- |
-| Kiểm tra drift cấu hình runtime và tạo finding | **R** | **A** | C | I | I khi vượt ngưỡng |
-| Thực hiện thay đổi hạ tầng đã được phê duyệt | **R** | **A** | C khi tác động security | I | I khi liên quan rủi ro cao |
-| Xác định yêu cầu và ngưỡng security cho control vận hành | C | C | **A/R** | C | I |
-| Điều tra bước đầu cảnh báo hạ tầng | **R** | **A** | C hoặc R theo playbook | I | I khi cần |
-| Chuẩn bị evidence vận hành cho audit | **R** | **A** | C | C (xác định yêu cầu kiểm chứng) | I |
-| Đánh giá độc lập hiệu lực control được giao | C (cung cấp chứng cứ) | C | C | **A/R** | I |
-| Chấp nhận rủi ro còn lại trong thẩm quyền | C | C | C | I | **A/R** |
+| Check runtime config drift and log findings | **R** | **A** | C | I | I when exceeding threshold |
+| Execute approved infrastructure changes | **R** | **A** | C when security-impacting | I | I when high-risk |
+| Define security requirements and thresholds for ops controls | C | C | **A/R** | C | I |
+| Initial triage of infrastructure alerts | **R** | **A** | C or R per playbook | I | I as needed |
+| Prepare operational evidence for audits | **R** | **A** | C | C (defines verification criteria) | I |
+| Independently assess effectiveness of assigned controls | C (supplies evidence) | C | C | **A/R** | I |
+| Accept residual risk within authority | C | C | C | I | **A/R** |
 
-Một nhiệm vụ cụ thể cần có **một chủ thể Accountable được xác định rõ** và có người dự phòng khi cần. Nếu tổ chức chia trách nhiệm theo tài sản, ma trận phải áp dụng **từng control** chứ không chỉ từng phòng ban. Ví dụ, thao tác thay network policy và việc chấp nhận rủi ro nghiệp vụ của một ngoại lệ firewall thuộc những quyền khác nhau.
+Any concrete task needs **one clearly designated Accountable owner** and a backup where needed. When an organization divides duties by asset, apply the matrix **per control**, not just per department. For instance, modifying a network policy and accepting business risk for a firewall exception belong to different authorities.
 
-### 5.1. Operator được quyết định gì?
+### 5.1. What Can the Operator Decide?
 
-**Có thể chủ động theo runbook đã phê duyệt:** xác minh alert, khôi phục một thành phần bằng thao tác chuẩn, cô lập workload theo quy trình đã định, thu thập telemetry được phép, rollback trong các điều kiện trigger đã được duyệt.
+**May act autonomously per approved runbook:** validate alerts, restore a component via standard procedures, isolate workloads per predefined playbooks, collect permitted telemetry, roll back under pre-approved trigger conditions.
 
-**Cần phê duyệt/chuyển cấp theo chính sách:** thay đổi ngoài baseline, vô hiệu hóa logging, tạm bỏ yêu cầu xác thực, cấp quyền quản trị ngoài quy trình thường, thay đổi retention, thông báo cho bên ngoài, chấp nhận một rủi ro vượt ngưỡng. Ngoại lệ khẩn cấp (break-glass) phải có điều kiện kích hoạt, dấu vết và đánh giá hậu kiểm.
+**Requires approval/escalation per policy:** out-of-baseline changes, disabling logging, temporarily bypassing authentication, out-of-process admin grants, altering retention, external notifications, accepting risk above thresholds. Emergency exceptions (break-glass) require trigger rules, audit trails, and post-facto review.
 
-**Không được suy ra:** một người có quyền thao tác production thì mặc nhiên có thẩm quyền phê duyệt thay đổi hay tuyên bố sản phẩm “đã đáp ứng toàn bộ yêu cầu bảo mật”.
+**Never infer:** having production access automatically grants authority to approve changes or declare a product “meets all security requirements.”
 
-## 6. Operator và bằng chứng security assurance
+## 6. The Operator and Security Assurance Evidence
 
-Một chương trình assurance cần trả lời: **Yêu cầu gì? Control nào? Ai vận hành? Làm sao biết control thực sự hoạt động? Đã kiểm tra phiên bản/môi trường nào?** Operator tạo hoặc cung cấp phần lớn bằng chứng runtime.
+An assurance program must answer: **What requirement? Which control? Who operates it? How do we know it actually works? Which version/environment was checked?** The Operator generates or supplies most runtime evidence.
 
-### 6.1. Liên kết rủi ro, yêu cầu, control và bằng chứng
+### 6.1. Linking Risks, Requirements, Controls, and Evidence
 
-Xét dịch vụ Java/Spring Boot cung cấp API tiến độ học tập:
+Consider a Java/Spring Boot service providing a learning progress API:
 
-| Thành phần | Nội dung minh họa |
+| Component | Illustrative Content |
 | --- | --- |
-| Rủi ro | Kẻ tấn công hoặc người dùng không được phép truy cập chức năng quản trị, dữ liệu học viên qua cấu hình runtime sai. |
-| Yêu cầu `SEC-OPS-01` | Chỉ các endpoint quản trị được phê duyệt mới có thể truy cập qua kênh và nhóm chủ thể cho phép. |
-| Control thiết kế | Chính sách ingress, xác thực/ủy quyền ở ứng dụng và phạm vi exposure của Actuator. |
-| Phần việc Developer | Định nghĩa endpoint, áp dụng Spring Security, viết test ứng dụng. |
-| Phần việc Operator | Triển khai đúng cấu hình, kiểm tra ingress/exposure trên runtime, giám sát drift, ghi evidence. |
-| Claim | “Ở phiên bản và môi trường X, endpoint quản trị không phơi bày ngoài phạm vi được phê duyệt.” |
-| Evidence | Kết quả quan sát routing thực tế, cấu hình đã triển khai, test cho phép/từ chối, log giám sát và bản build/commit. |
-| Trigger tái đánh giá | Đổi ingress, thay đường đi mạng, nâng cấp Spring Boot/Security hoặc thêm Actuator endpoint. |
+| Risk | Attackers or unauthorized users access admin features and learner data via misconfigured runtime settings. |
+| Requirement `SEC-OPS-01` | Only approved administrative endpoints may be accessed via permitted channels and principal groups. |
+| Control design | Ingress policy, app authentication/authorization, and Actuator exposure scope. |
+| Developer part | Define endpoints, apply Spring Security, write application tests. |
+| Operator part | Deploy right config, verify runtime ingress/exposure, monitor drift, capture evidence. |
+| Claim | “In version and environment X, admin endpoints are not exposed outside approved scope.” |
+| Evidence | Live routing observation results, deployed config, allow/deny tests, monitoring logs, and build/commit. |
+| Reassessment trigger | Ingress changes, network path changes, Spring Boot/Security upgrades, or adding Actuator endpoints. |
 
-Một cấu hình ứng dụng **minh họa** có thể giới hạn những Actuator endpoint được expose qua HTTP:
+An **illustrative** app configuration restricting HTTP-exposed Actuator endpoints:
 
 ```yaml
 management:
@@ -207,28 +207,28 @@ management:
       show-details: "never"
 ```
 
-Đây là **một control ở tầng ứng dụng**, chưa chứng minh ingress, network policy, access control hoặc các API quản trị khác đã an toàn. Operator cần đối chiếu cấu hình **đang chạy**; đồng thời người thiết kế bảo mật phải quyết định endpoint nào được phép xuất hiện trong từng môi trường.
+This is **one application-layer control**; it does not prove ingress, network policies, access controls, or other admin APIs are secure. The Operator must verify **live running** configs, while security designers decide which endpoints may appear in each environment.
 
-### 6.2. Claim – Argument – Evidence cho Operator
+### 6.2. Claim – Argument – Evidence for the Operator
 
-**Claim:** “Trên build `release-X` trong production, chỉ có các Actuator endpoint đã phê duyệt được expose; truy cập từ bên ngoài vùng quản trị không thể đọc dữ liệu quản trị nhạy cảm.”
+**Claim:** “On build `release-X` in production, only approved Actuator endpoints are exposed; access from outside the admin zone cannot read sensitive management data.”
 
 **Argument:**
 
-1. Cấu hình được kiểm soát qua pipeline và nguồn cấu hình được duyệt.
-2. Chính sách network/ingress chỉ cho phép tuyến và nguồn truy cập đúng phạm vi.
-3. Kiểm thử sau triển khai xác nhận endpoint được phép hoạt động, endpoint không được phép bị từ chối và runtime khớp baseline.
-4. Giám sát thay đổi và định kỳ kiểm tra drift để phát hiện trạng thái sai lệch sau khi phát hành.
+1. Configuration is controlled through pipelines and approved config sources.
+2. Network/ingress policies allow only scoped routes and traffic origins.
+3. Post-deploy checks verify permitted endpoints work, disallowed endpoints are denied, and runtime matches baseline.
+4. Change monitoring and periodic drift checks detect post-release deviations.
 
-**Evidence:** định danh build, diff cấu hình đã phê duyệt, trạng thái runtime, kết quả request test từ các vùng mạng phù hợp, ticket/approval, nhật ký deploy, kết quả drift scan và hồ sơ reviewer đánh giá.
+**Evidence:** build ID, approved config diffs, runtime state, test request outputs from relevant network zones, tickets/approvals, deploy logs, drift scan results, and reviewer evaluation records.
 
-**Giới hạn:** không thể dựa vào một lần test staging để khẳng định production hoặc các release tương lai đều đáp ứng. Các kết quả cũng cần phân biệt `401/403` do chính sách bảo vệ với `404` do endpoint không được expose; mã trả về đơn lẻ chỉ có ý nghĩa khi biết đường request, cấu hình và phạm vi test.
+**Limitations:** one staging test cannot substantiate production or future releases. Results must also distinguish `401/403` from protection policies versus `404` from unexposed endpoints; status codes alone hold meaning only with known request paths, configs, and test scope.
 
-### 6.3. Hồ sơ evidence nên chứa gì?
+### 6.3. What Should an Evidence Record Contain?
 
 ```yaml
 control_id: SEC-OPS-01
-claim: "Runtime chỉ expose các endpoint quản trị được phê duyệt"
+claim: "Runtime exposes only approved administrative endpoints"
 system: "learning-platform"
 environment: "production"
 release: "release-X"
@@ -238,7 +238,7 @@ approval_ref: "change/<approved-id>"
 baseline_ref: "baseline/<revision>"
 checks:
   - test: "approved endpoint accessible from allowed route"
-    result: "PASS" # Chỉ dùng khi có kết quả thật
+    result: "PASS" # Use only when backed by real test output
     evidence_ref: "secure-artifacts/<test-run>/allowed-route"
   - test: "restricted endpoint denied from external route"
     result: "PASS"
@@ -246,142 +246,142 @@ checks:
 drift_check_ref: "secure-artifacts/<drift-run>"
 open_findings: []
 reassess_when:
-  - "Ingress, Spring Boot hoặc security config thay đổi"
+  - "Ingress, Spring Boot, or security config changes"
 ```
 
-Mọi ID, thời gian và kết quả trên chỉ là **placeholder minh họa cấu trúc**. Trong hệ thống thật, evidence phải trỏ tới artifact tồn tại và truy cập được theo phân quyền. Khi thu thập, tránh đính kèm secret hay dữ liệu người dùng thô. **Báo cáo tự khai “đã đúng” không thay thế kết quả kiểm chứng có thể lặp lại.**
+All IDs, timestamps, and results above are **placeholders illustrating structure**. In real systems, evidence must point to existing artifacts accessible under authorization controls. When collecting, avoid attaching raw secrets or user data. **Self-reported “all good” statements never replace reproducible verification results.**
 
-## 7. Runbook vận hành có thể kiểm chứng
+## 7. Verifiable Operational Runbooks
 
-**Runbook** là quy trình đã được phê duyệt để Operator thực hiện một tác vụ an toàn, nhất quán. Một runbook tốt cho security assurance nên có:
+A **Runbook** is an approved procedure enabling the Operator to execute a task safely and consistently. A strong security assurance runbook should include:
 
-1. **Mục đích và control liên quan:** ví dụ `SEC-OPS-01` – giới hạn endpoint quản trị.
-2. **Phạm vi và điều kiện khởi động:** môi trường, dịch vụ, trigger từ cảnh báo hoặc thay đổi.
-3. **Điều kiện tiên quyết:** quyền tối thiểu, ticket/approval, người trực, công cụ truy cập được cấp.
-4. **Các bước quan sát trước khi sửa:** kiểm tra trạng thái và lấy thông tin cần thiết.
-5. **Các bước thay đổi được cho phép:** thực hiện, rollback, checkpoint và khi nào phải dừng/chuyển cấp.
-6. **Tiêu chí chấp nhận:** phép kiểm sau thay đổi phải đạt và được ghi lại.
-7. **Xử lý lỗi:** chủ phản hồi, cách giữ hệ thống an toàn, cách chuyển cấp.
-8. **Bằng chứng:** nơi lưu report, mã triển khai, thời gian, người thao tác và kết quả review.
+1. **Purpose and linked control:** e.g., `SEC-OPS-01` – restricting administrative endpoints.
+2. **Scope and trigger conditions:** environment, service, trigger from alerts or changes.
+3. **Prerequisites:** least-privilege access, ticket/approval, on-call person, authorized tooling.
+4. **Pre-change observation steps:** inspect state and gather needed facts.
+5. **Permitted change steps:** execution, rollback, checkpoints, and when to stop/escalate.
+6. **Acceptance criteria:** post-change checks that must pass and be recorded.
+7. **Error handling:** response owner, keeping the system safe, escalation path.
+8. **Evidence:** where reports live, deploy IDs, timestamps, operator, and review results.
 
-### 7.1. Ví dụ: phát hiện cấu hình Actuator mở rộng bất thường
+### 7.1. Example: Detecting Unexpected Actuator Exposure
 
-**Tình huống:** sau khi nâng cấp dịch vụ `progress-api`, Operator thấy ingress cho phép truy cập một endpoint quản trị không nằm trong danh mục được phê duyệt. Operator cần tìm nguyên nhân và giữ hệ thống trong phạm vi bảo vệ. Đây là bài học về **quy trình kiểm tra**, không phải chỉ dẫn áp dụng trực tiếp lên production bất kỳ.
+**Scenario:** after upgrading `progress-api`, the Operator sees ingress allowing access to an administrative endpoint absent from the approved list. The Operator must diagnose root cause and restore protective boundaries. This teaches the **inspection workflow**, not instructions to run blindly on any live production environment.
 
-**Runbook minh họa:**
+**Illustrative runbook:**
 
-1. Mở ticket, ghi thời điểm, dịch vụ, môi trường, trigger và ảnh hưởng quan sát được. Nếu nghi ngờ có khai thác hoặc dữ liệu bị lộ, kích hoạt đường dây ứng phó sự cố.
-2. Đối chiếu baseline/approval với đường route và cấu hình Actuator của bản đang triển khai. Kiểm tra cả cấu hình runtime và layer reverse proxy/ingress.
-3. Xác định sai lệch: endpoint nào được truy cập, từ vùng nào, có cần xác thực hay không, có để lộ thông tin nhạy cảm không. Chỉ kiểm tra trong phạm vi được ủy quyền, không tải dữ liệu không cần thiết.
-4. Với thao tác đã được phép trong runbook, hạn chế đường truy cập có rủi ro hoặc rollback về bản đã phê duyệt; các thay đổi ngoài phạm vi phải được phê duyệt hoặc chuyển cấp.
-5. Chạy lại phép kiểm cho nguồn truy cập được phép và nguồn bị cấm; ghi kết quả, build, môi trường, configuration revision và thời điểm.
-6. Review nguyên nhân gốc: cấu hình trong Git, Helm values, tham số deploy, policy drift hay thao tác thủ công. Bổ sung guardrail/test phù hợp để ngăn tái diễn.
-7. Chuyển evidence cho người có quyền xác minh, cập nhật finding và chỉ đóng khi tiêu chí được đáp ứng.
+1. Open a ticket noting timestamp, service, environment, trigger, and observed impact. If exploitation or data exposure is suspected, trigger incident response immediately.
+2. Reconcile baseline/approvals against active routes and Actuator configs in the deployed build. Check both runtime app config and reverse proxy/ingress layers.
+3. Identify drift: which endpoint is reachable, from which zones, whether auth is enforced, and whether sensitive data is exposed. Check strictly within authorized scope without downloading unnecessary data.
+4. Using runbook-approved actions, restrict risky access paths or roll back to an approved release; out-of-scope edits require approval or escalation.
+5. Rerun checks from permitted and prohibited access zones; record results, build, environment, config revision, and timestamps.
+6. Review root cause: Git configs, Helm values, deploy flags, policy drift, or manual edits. Add guardrails/tests to prevent recurrence.
+7. Hand evidence to an authorized verifier, update the finding, and close only once criteria are satisfied.
 
-**Điểm đặc biệt:** nếu một nguồn truy cập từ bên ngoài nhận `403`, cần xác minh lệnh kiểm tra thực sự đi qua đường mạng dự kiến và xác thực/ủy quyền đang hoạt động. Một lần request thất bại do DNS hoặc timeout **không chứng minh** quyền truy cập đã bị ngăn đúng cách.
+**Special note:** if an external check receives `403`, verify the test request actually traversed the expected network path and auth/authz is enforcing. A request failing due to DNS or timeout **does not prove** access was properly blocked.
 
-### 7.2. Kiểm tra trạng thái đọc-only trước khi thay đổi
+### 7.2. Read-Only Status Checks Before Making Changes
 
-Trong nền tảng có Kubernetes, Operator có thể dùng các lệnh **chỉ đọc trạng thái** theo quyền nội bộ, chẳng hạn:
+On Kubernetes platforms, the Operator can run **read-only status** commands within internal permissions, such as:
 
 ```bash
-# Ví dụ minh họa: chỉ xem metadata và trạng thái của workload.
+# Illustrative example: inspect workload metadata and rollout status only.
 kubectl -n learning-prod get deployment progress-api
 kubectl -n learning-prod rollout status deployment/progress-api --timeout=30s
 kubectl -n learning-prod get ingress
 ```
 
-Những lệnh này không chứng minh các mục tiêu security đã đạt; chúng chỉ cung cấp một phần **ngữ cảnh quan sát**. Muốn đánh giá bảo vệ đường truy cập còn cần cấu hình ingress, policy, identity, kết quả thử request và baseline tương ứng. Đừng vô tình dump cấu hình chứa secret hoặc dữ liệu cá nhân vào log CI/ticket.
+These commands do not prove security objectives are met; they provide only partial **observational context**. Assessing access protection additionally requires ingress rules, policies, identities, test request outputs, and matching baselines. Avoid accidentally dumping configs containing secrets or personal data into CI logs or tickets.
 
-## 8. Phản ứng với phát hiện, sự cố và rủi ro còn lại
+## 8. Responding to Findings, Incidents, and Residual Risk
 
-Operator thường là một trong những người đầu tiên thấy cảnh báo, nhưng phải phân biệt:
+Operators are often among the first to see alerts, yet must distinguish:
 
-- **Event:** dấu hiệu hoặc sự kiện cần đánh giá, chưa chắc có tác động security.
-- **Finding/vulnerability:** sai lệch control hoặc điểm yếu có thể gây rủi ro, được phát hiện qua review, test, scan hay audit.
-- **Incident:** sự kiện đã được đánh giá là sự cố theo tiêu chí tổ chức; có thể đòi hỏi điều phối ứng phó, bảo toàn chứng cứ và nghĩa vụ thông báo.
-- **Residual risk / exception:** rủi ro còn lại hoặc việc tạm không đáp ứng control được xử lý bằng quyết định có thẩm quyền, theo thời hạn và điều kiện cụ thể.
+- **Event:** signal or occurrence needing evaluation, not necessarily security-impacting.
+- **Finding / vulnerability:** control deviation or weakness posing risk, found via reviews, tests, scans, or audits.
+- **Incident:** event evaluated as an incident per organizational criteria; may require response coordination, evidence preservation, and notification duties.
+- **Residual risk / exception:** remaining risk or temporary control non-conformance handled via an authorized decision with defined expiration and conditions.
 
 ```mermaid
 flowchart TD
-    A["Operator nhận cảnh báo hoặc phát hiện"]
-    B["Ghi nhận tài sản, thời gian, phạm vi và evidence tối thiểu"]
-    C{"Có dấu hiệu incident đang diễn ra?"}
-    D["Kích hoạt ứng phó và chuyển cấp theo playbook"]
-    E["Triage finding, xác định owner/severity"]
-    F["Áp dụng thao tác cho phép / sửa qua change"]
-    G["Kiểm tra lại trên phiên bản thực tế"]
-    H{"Đủ bằng chứng đạt yêu cầu?"}
-    I["Reviewer xác minh, cập nhật claim và đóng finding"]
-    J["Mở lại hoặc chuyển risk owner quyết định phương án"]
+    A["Operator receives alert or finding"]
+    B["Record asset, time, scope, and minimum evidence"]
+    C{"Signs of active incident?"}
+    D["Trigger response and escalate per playbook"]
+    E["Triage finding, determine owner/severity"]
+    F["Apply permitted action / fix via change"]
+    G["Re-verify on live version"]
+    H{"Sufficient passing evidence?"}
+    I["Reviewer verifies, updates claim, and closes finding"]
+    J["Reopen or escalate to risk owner for decision"]
     A --> B --> C
-    C -->|Có hoặc nghi ngờ hợp lý| D
-    C -->|Chưa xác định incident| E
+    C -->|Yes or reasonable suspicion| D
+    C -->|Not confirmed incident| E
     D --> F
     E --> F
     F --> G --> H
-    H -->|Có| I
-    H -->|Chưa| J --> F
+    H -->|Yes| I
+    H -->|No| J --> F
 ```
 
-### 8.1. Quy tắc chuyển cấp cần có điều kiện rõ
+### 8.1. Escalation Rules Require Explicit Conditions
 
-Các trigger nên được quy định trước. Ví dụ:
+Triggers should be predefined. Examples:
 
-- Có dấu hiệu thực tế về truy cập trái phép, lộ dữ liệu nhạy cảm hoặc gián đoạn nghiêm trọng.
-- Một secret sản xuất bị nghi lộ; cần phối hợp thu hồi/xoay khóa theo runbook, bảo vệ chứng cứ và kiểm tra phạm vi.
-- Security control trọng yếu bị tắt, log audit bị mất hoặc cơ chế xác thực không hoạt động.
-- Operator không có thẩm quyền thay đổi, thiếu người phê duyệt, hoặc thao tác dự kiến có thể làm mất chứng cứ.
-- Owner không phản hồi, cảnh báo quá hạn hoặc rủi ro vượt ngưỡng đơn vị vận hành.
-- Có khả năng phải thông báo cho khách hàng, đối tác hoặc cơ quan có thẩm quyền theo nghĩa vụ áp dụng.
+- Concrete signs of unauthorized access, sensitive data exposure, or severe outage.
+- Suspected production secret leak; requires coordinated revocation/rotation per runbook, evidence protection, and scope checks.
+- Critical security control disabled, audit logs lost, or authentication failing.
+- Operator lacks authority to act, lacks approvers, or intended steps might destroy evidence.
+- Owner unresponsive, overdue alerts, or risks exceeding operational thresholds.
+- Potential notification obligations to customers, partners, or regulators.
 
-Mốc thời gian xác nhận, khắc phục và cập nhật phải được thống nhất theo **mức độ rủi ro và lịch trực thực tế**. Chẳng hạn, một tổ chức có thể quy định cảnh báo Critical cần được xác nhận trong 15 phút, nhưng đó chỉ là **ví dụ nội bộ**, không phải chuẩn chung hay thời hạn pháp lý cho mọi tình huống.
+Acknowledge, remediation, and update timelines must align with **risk severity and real on-call schedules**. For example, an organization might require Critical alerts to be acknowledged within 15 minutes—that is strictly an **internal example**, not a universal standard or legal deadline for every case.
 
-**Operator có thể áp dụng hành động khẩn cấp đã được phê duyệt trong playbook**, nhưng không nên tự suy ra rằng có thể che giấu sự cố, xóa bằng chứng, bỏ qua bộ phận pháp chế hoặc chấp nhận rủi ro vượt thẩm quyền.
+**The Operator may execute emergency actions pre-approved in playbooks**, yet must never assume authority to hide incidents, delete evidence, bypass legal teams, or accept out-of-bounds risk.
 
-## 9. Phân tách nhiệm vụ và kiểm chứng độc lập
+## 9. Segregation of Duties and Independent Verification
 
-Giả sử một Operator được quyền sửa network rule và tự đánh dấu “đã đạt” trong dashboard. Nếu không có audit trail hoặc phép kiểm do nguồn tin cậy khác thực hiện, hệ thống assurance phụ thuộc vào một lời khai của chính người sửa.
+Suppose an Operator holds permission to edit network rules and self-mark “passing” on a dashboard. Without an audit trail or checks from another trusted source, assurance rests solely on the modifier's self-attestation.
 
-Tùy mức rủi ro, có thể áp dụng:
+Depending on risk level, apply:
 
-| Cách kiểm soát | Mục tiêu | Bằng chứng |
+| Control Measure | Objective | Evidence |
 | --- | --- | --- |
-| **Review/approval trước thay đổi** | Ngăn thay đổi rủi ro vượt quyền. | Change request, phạm vi, người duyệt, lý do. |
-| **Policy-as-code / pipeline gate** | Chặn cấu hình không phù hợp baseline được phát hành. | Kết quả chính sách trên commit/build, cấu hình rule. |
-| **Audit log độc lập** | Có dấu vết ai thay đổi gì, khi nào, qua công cụ nào. | Log tập trung có kiểm soát quyền, hồ sơ tham chiếu. |
-| **Post-deploy verification** | Kiểm tra trạng thái chạy thật đúng yêu cầu. | Test từ điều kiện/đường truy cập phù hợp, bản build/môi trường. |
-| **Independent review** | Giảm nguy cơ tự xác nhận công việc hoặc bỏ sót phạm vi. | Kết luận reviewer, các câu hỏi và bằng chứng được đánh giá. |
-| **Periodic access/config review** | Phát hiện quyền hoặc cấu hình trôi theo thời gian. | Kết quả rà soát, ngoại lệ, remediation ticket. |
+| **Pre-change review / approval** | Prevent unauthorized risky changes. | Change request, scope, approver, rationale. |
+| **Policy-as-code / pipeline gates** | Block non-baseline configs from releasing. | Policy check results on commit/build, rule configs. |
+| **Independent audit logs** | Trace who changed what, when, and via which tool. | Access-controlled centralized logs, reference records. |
+| **Post-deploy verification** | Confirm live runtime state matches requirements. | Tests from proper network conditions/paths, build/environment. |
+| **Independent review** | Reduce risk of self-certification or missed scope. | Reviewer conclusions, questions, and evaluated evidence. |
+| **Periodic access / config reviews** | Catch privilege or configuration drift over time. | Review results, exceptions, remediation tickets. |
 
-Nếu cùng một cá nhân phải thực hiện nhiều nhiệm vụ do quy mô đội nhỏ, nên có **bù trừ kiểm soát**: review của người khác theo lịch, cảnh báo thay đổi đặc quyền, audit trail có tính toàn vẹn, hoặc đối chiếu tự động từ hệ thống không do một người kiểm soát toàn bộ.
+When one person performs multiple duties due to small team size, apply **compensating controls**: scheduled peer reviews, alerts on privileged edits, integrity-protected audit trails, or automated reconciliation from systems not fully controlled by one person.
 
-Chủ thể có trách nhiệm **chấp nhận rủi ro còn lại** phải được nêu rõ theo chính sách. Việc đổi trạng thái `Accepted` trong ticket chỉ là thao tác quản trị hồ sơ khi đã có phê duyệt hợp lệ; nó không phải quyết định được mặc định trao cho Operator.
+Who holds responsibility for **accepting residual risk** must be defined by policy. Switching a ticket status to `Accepted` is merely a recordkeeping step after valid approval; it is not a decision automatically granted to the Operator.
 
-## 10. Quản lý bằng chứng để kiểm thử và audit có thể xác minh
+## 10. Managing Evidence So Testing and Audits Can Verify
 
-Security assurance cần kết nối **yêu cầu → control → kết quả vận hành → đánh giá → hành động khắc phục**. Bằng chứng tốt phải có:
+Security assurance connects **requirements → controls → operational outcomes → evaluation → corrective actions**. Good evidence has:
 
-1. **Tính liên quan:** chứng minh đúng yêu cầu; ví dụ backup job không chứng minh API phân quyền đúng.
-2. **Tính xác thực:** nguồn thu thập đáng tin, có dấu thời gian, gắn với môi trường và phiên bản.
-3. **Tính toàn vẹn:** hạn chế chỉnh sửa trái phép; biết ai thêm, thay hay phê duyệt.
-4. **Tính bao phủ:** có cả trường hợp đạt, thất bại, ngoại lệ và đường đi bị bỏ sót.
-5. **Khả năng lặp lại:** lưu đủ điều kiện để chạy phép kiểm hoặc xem lại việc đánh giá.
-6. **Độ mới:** bản ghi còn phản ánh hệ thống sau thay đổi gần nhất liên quan đến control.
-7. **Bảo mật dữ liệu:** không làm phát sinh nguy cơ mới do đưa token, log người dùng hoặc cấu hình bí mật vào báo cáo.
+1. **Relevance:** proves the right requirement; e.g., backup jobs do not prove API authorization works.
+2. **Authenticity:** trustworthy collection source, timestamped, tied to environment and version.
+3. **Integrity:** protected against unauthorized edits; clear who added, changed, or approved.
+4. **Coverage:** includes passes, failures, exceptions, and uncovered paths.
+5. **Repeatability:** preserves enough conditions to rerun checks or re-evaluate assessments.
+6. **Currency:** records reflect the system after the latest control-relevant change.
+7. **Data security:** avoids creating new risks by putting tokens, user logs, or secret configs into reports.
 
-### 10.1. Những bằng chứng cần giữ cho các control vận hành
+### 10.1. Evidence to Retain for Operational Controls
 
-| Control | Tuyên bố cần đánh giá | Evidence Operator có thể cung cấp |
+| Control | Claim to Evaluate | Evidence the Operator Can Supply |
 | --- | --- | --- |
-| `SEC-IAM-01` | Quyền production được cấp, xem xét và thu hồi theo phê duyệt. | Hồ sơ request/approval, snapshot role assignment, lịch sử revoke, access review. |
-| `SEC-CONF-01` | Cấu hình runtime tuân thủ baseline được duyệt. | Baseline revision, kết quả drift scan, deployment manifest và runtime snapshot có timestamp. |
-| `SEC-LOG-01` | Sự kiện security trọng yếu được tạo và truy vấn được trong phạm vi lưu giữ. | Test log end-to-end, độ trễ thu thập, retention config, kiểm tra quyền. |
-| `SEC-SEC-01` | Secrets được bảo vệ và thay thế khi đến hạn hoặc khi nghi lộ. | Metadata secret versions, ticket rotation, log re-deploy/test sử dụng khóa mới; không lưu giá trị khóa. |
-| `SEC-BAK-01` | Dữ liệu có thể phục hồi theo các mục tiêu đã đặt. | Kết quả restore drill, mức RPO/RTO đã đo, các lỗi và hành động sửa. |
-| `SEC-PATCH-01` | Thành phần có lỗ hổng đã được xử lý theo ưu tiên rủi ro. | Bản build/version deploy, scan lại, ticket và exception đúng thẩm quyền. |
+| `SEC-IAM-01` | Production access is granted, reviewed, and revoked per approval. | Request/approval records, role assignment snapshots, revoke history, access reviews. |
+| `SEC-CONF-01` | Runtime config complies with approved baseline. | Baseline revision, drift scan results, deployment manifests, and timestamped runtime snapshots. |
+| `SEC-LOG-01` | Key security events generate and remain queryable within retention. | End-to-end log tests, collection latency, retention config, permission checks. |
+| `SEC-SEC-01` | Secrets are protected and rotated on schedule or suspected leak. | Secret version metadata, rotation tickets, re-deploy/test logs using new keys; never store key values. |
+| `SEC-BAK-01` | Data is recoverable per set targets. | Restore drill results, measured RPO/RTO, failures, and fix actions. |
+| `SEC-PATCH-01` | Vulnerable components are addressed per risk priority. | Deployed build/version, rescans, tickets, and properly authorized exceptions. |
 
-Một bảng kiểm vận hành có thể ghi như sau:
+An operational check record can be logged as:
 
 ```text
 Control: SEC-CONF-01
@@ -398,69 +398,69 @@ Reviewer: <role/account, when applicable>
 Recheck trigger: config or architecture changes
 ```
 
-Không nên dùng `PASS` khi chưa chạy kiểm chứng thực tế. Nếu công cụ không thể kết nối với môi trường, kết quả nên là **`INSUFFICIENT_EVIDENCE`**, đi kèm thời gian, nguyên nhân và người phụ trách; trạng thái đó không đồng nghĩa control sai hoặc đúng.
+Never use `PASS` without running actual checks. If tooling cannot reach the environment, the result should be **`INSUFFICIENT_EVIDENCE`**, recording timestamp, reason, and responsible party; that status does not imply the control is either broken or valid.
 
-## 11. Chỉ số theo dõi hiệu quả vận hành security controls
+## 11. Metrics for Monitoring Security Control Operations
 
-Chỉ số giúp nhóm biết những **khoảng trống assurance** và những control không ổn định:
+Metrics reveal **assurance gaps** and unstable controls:
 
-| Chỉ số | Câu hỏi quản trị | Diễn giải cần thận trọng |
+| Metric | Governance Question | Careful Interpretation |
 | --- | --- | --- |
-| Tỷ lệ control trọng yếu có evidence runtime còn hiệu lực | Các yêu cầu quan trọng đã được kiểm chứng trong môi trường liên quan chưa? | Evidence “có file” chưa bảo đảm nội dung đủ tốt. |
-| Thời gian từ phát hiện drift tới xác nhận | Cảnh báo có đến người chịu trách nhiệm? | Xác nhận nhanh không có nghĩa đã khắc phục. |
-| Thời gian tới khắc phục được xác minh | Lỗ hổng/config sai kéo dài bao lâu? | Chỉ nên tính là đã sửa khi re-test đạt. |
-| Số phát hiện quá hạn theo mức rủi ro | Control nào đang cần ưu tiên nguồn lực? | Không nên hạ severity để làm đẹp báo cáo. |
-| Tỷ lệ thay đổi có approval và post-deploy check | Quy trình thay đổi có được tuân thủ? | Một ticket approved không bảo đảm runtime đúng. |
-| Tỷ lệ diễn tập restore đạt RPO/RTO | Backup có khôi phục được trong điều kiện thử? | Phải nêu rõ hệ thống, dữ liệu và giới hạn kiểm thử. |
-| Tỷ lệ quyền đặc quyền quá hạn | Quyền tạm thời có thực sự được thu hồi? | Cần xác minh trên hệ thống nguồn, không chỉ từ danh sách yêu cầu. |
-| Số exception sắp hết hạn | Quyết định chấp nhận rủi ro có được xem xét lại đúng lịch? | Ít exception có thể do không ghi nhận đầy đủ. |
+| % of critical controls with valid runtime evidence | Have critical requirements been verified in relevant environments? | Having an “evidence file” does not guarantee sufficient quality. |
+| Time from drift detection to acknowledgment | Do alerts reach accountable responders? | Fast acknowledgment does not mean remediated. |
+| Time to verified remediation | How long do vulnerabilities/misconfigs persist? | Count as fixed only after passing retest. |
+| Overdue findings by risk level | Which controls urgently need resources? | Never downgrade severity to polish reports. |
+| % of changes with approvals and post-deploy checks | Is the change process followed? | An approved ticket does not guarantee right runtime state. |
+| % of restore drills meeting RPO/RTO | Do backups restore under test conditions? | Must specify systems, data, and test limitations. |
+| % of overdue privileged grants | Are temporary privileges actually revoked? | Verify on the source system, not just request lists. |
+| Exceptions nearing expiration | Are risk acceptance decisions reviewed on schedule? | Few exceptions may reflect under-reporting. |
 
-Những chỉ số này hỗ trợ ra quyết định; **không có một KPI duy nhất chứng minh hệ thống an toàn**. Cần đối chiếu với loại tài sản, mức độ rủi ro, phạm vi hoạt động và độ tin cậy của công cụ thu thập.
+These metrics support decisions; **no single KPI proves a system is secure**. Cross-reference against asset class, risk level, operational scope, and collection tool reliability.
 
-## 12. Tình huống thực hành: sai lệch cấu hình trên hệ thống Java
+## 12. Applied Scenario: Configuration Drift on a Java System
 
-**Bối cảnh:** nền tảng học tập chạy `progress-api` (Java/Spring Boot) trên Kubernetes. Theo baseline, ứng dụng chỉ expose Actuator `health,info` qua mạng được phép. Sau một đợt phát hành, công cụ giám sát phát hiện rằng một endpoint Actuator bổ sung có thể được truy cập qua ingress công khai. Một bảng kiểm deploy vẫn hiển thị trạng thái “thành công”. Ở thời điểm phát hiện, chưa có bằng chứng chứng minh có người ngoài thực sự truy cập dữ liệu nhạy cảm.
+**Context:** a learning platform runs `progress-api` (Java/Spring Boot) on Kubernetes. Per baseline, the app exposes only Actuator `health,info` over allowed networks. Following a release, monitoring detects an additional Actuator endpoint reachable via public ingress. A deploy checklist still shows “succeeded.” At discovery time, there is no evidence outsiders actually accessed sensitive data.
 
-### 12.1. Cách Operator xử lý có trách nhiệm
+### 12.1. Responsible Operator Handling
 
-**1. Ghi nhận và bảo toàn ngữ cảnh.** Tạo finding gắn với service, môi trường, release, thời điểm, đường truy cập, baseline và kết quả quan sát hợp lệ. Hạn chế đưa dữ liệu nhạy cảm vào ticket; dẫn link đến artifact được bảo vệ.
+**1. Log and preserve context.** Create a finding tied to service, environment, release, timestamp, access path, baseline, and valid observations. Limit sensitive data inside tickets; link to protected artifacts.
 
-**2. Triage theo rủi ro.** Xác minh mức độ tiếp xúc, endpoint nào bị ảnh hưởng, cần xác thực hay không, dữ liệu có thể bị lộ và có dấu hiệu truy cập thực tế không. Nếu có cơ sở nghi ngờ incident, kích hoạt playbook ứng phó.
+**2. Risk-based triage.** Verify exposure extent, affected endpoints, whether auth is required, exposed data potential, and signs of real access. If grounds exist to suspect an incident, trigger the response playbook.
 
-**3. Chuyển cấp đúng thẩm quyền.** Thông báo service owner, security team và trực incident khi đạt ngưỡng. Nếu việc cô lập hoặc rollback nằm trong runbook đã duyệt, thực hiện theo điều kiện; các thao tác ngoài phạm vi được chuyển tới người phê duyệt thích hợp.
+**3. Escalate to proper authority.** Notify service owner, security team, and on-call incident responder when thresholds hit. If isolation or rollback sits within approved runbooks, execute per conditions; out-of-scope actions route to appropriate approvers.
 
-**4. Sửa nguyên nhân.** Kiểm tra thay đổi trong cấu hình ứng dụng, ingress, pipeline hoặc quyền thao tác. Cập nhật theo quy trình change, bảo đảm các môi trường bị ảnh hưởng đều được xử lý. Nhờ developer sửa code nếu vấn đề nằm trong ứng dụng.
+**4. Fix root cause.** Inspect changes in app configs, ingress, pipelines, or operator permissions. Update via change control, ensuring all affected environments are fixed. Engage developers for code fixes if the issue lives in the app.
 
-**5. Kiểm chứng.** Chạy phép kiểm từ đường công khai và vùng quản trị được phép, đối chiếu kết quả với tiêu chí, kiểm tra runtime revision và drift. Lưu kết quả gắn với phiên bản đã sửa.
+**5. Verify.** Run checks from public paths and permitted admin zones, reconcile outputs against criteria, verify runtime revision and drift. Store results bound to the fixed version.
 
-**6. Đóng finding có xác minh.** Chuyển bằng chứng cho reviewer có thẩm quyền; chỉ đánh dấu `Verified/Closed` khi tiêu chí phù hợp. Trường hợp còn exception phải có quyết định, biện pháp tạm thời, owner và hạn xem lại.
+**6. Verified finding closure.** Submit evidence to an authorized reviewer; mark `Verified/Closed` only when criteria hold. Any remaining exception requires a decision, interim mitigation, owner, and review date.
 
-**7. Cải tiến liên tục.** Thêm test chặn expose endpoint ngoài allowlist trong pipeline, kiểm tra drift sau mỗi release, kiểm tra rằng kênh cảnh báo đến đúng người; cập nhật claim và evidence của `SEC-OPS-01`.
+**7. Continuous improvement.** Add pipeline tests blocking non-allowlisted endpoint exposure, check drift post-release, verify alert channels reach right owners; update claims and evidence for `SEC-OPS-01`.
 
-### 12.2. Câu hỏi tự luyện
+### 12.2. Self-Practice Questions
 
-1. Những quyết định nào Operator có thể tự thực hiện theo runbook và quyết định nào cần chủ dịch vụ, security team hoặc risk owner phê duyệt?
-2. Vì sao “pipeline deploy success” **không** đủ làm bằng chứng rằng endpoint quản trị được bảo vệ?
-3. Viết một **claim** cụ thể về phạm vi exposure của endpoint và đề xuất ít nhất bốn evidence để hỗ trợ.
-4. Nếu người vận hành sửa Helm values nhưng production vẫn còn một pod phiên bản cũ, có thể đóng finding chưa? Cần kiểm tra điều gì?
-5. Nếu kiểm thử từ mạng công khai nhận `timeout`, có thể kết luận security control đạt chưa? Vì sao?
-6. Một nhóm nhỏ có chỉ một Operator trực production cần thiết kế cơ chế kiểm chứng độc lập hoặc kiểm soát bù trừ thế nào?
+1. Which decisions can the Operator execute autonomously per runbook versus requiring approval from the service owner, security team, or risk owner?
+2. Why is “pipeline deploy success” **insufficient** as evidence that administrative endpoints are protected?
+3. Write a concrete **claim** regarding endpoint exposure scope and propose at least four pieces of evidence supporting it.
+4. If the operator fixes Helm values yet production still has one old-version pod running, can the finding be closed? What must be checked?
+5. If a test from the public network receives a `timeout`, can the security control be concluded passing? Why or why not?
+6. How should a small team with only one on-call Operator in production design independent verification or compensating controls?
 
-**Gợi ý đối chiếu:** Operator chịu trách nhiệm quan sát runtime và điều phối sửa theo quyền được cấp. Bằng chứng cần đối chiếu yêu cầu với chính sách ingress, cấu hình Spring Boot, bản release thực tế trên mọi instance liên quan, test từ các điều kiện mạng đúng và log/record của thay đổi. `timeout` chỉ nói đường thử thất bại ở thời điểm đó, không chứng minh cơ chế từ chối đúng. Không đóng finding khi còn instance cũ hoặc thiếu xác minh. Đối với thay đổi nhạy cảm, nên có phê duyệt, audit trail và reviewer hoặc guardrail độc lập phù hợp rủi ro.
+**Reference guidance:** The Operator is accountable for observing runtime state and coordinating fixes within granted authority. Evidence must reconcile requirements against ingress policies, Spring Boot configs, live releases across all relevant instances, tests from exact network conditions, and change logs/records. A `timeout` merely says that test path failed at that moment; it does not prove proper denial mechanisms. Never close findings while stale instances remain or verification is missing. For sensitive changes, enforce approvals, audit trails, and independent reviewers or guardrails matched to risk.
 
-## 13. Những ngộ nhận cần tránh
+## 13. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Operator chỉ cần duy trì uptime.” | Vận hành security control, phát hiện drift, xử lý và cung cấp evidence cũng là trách nhiệm đã phân công. |
-| “Đã có thiết kế bảo mật thì production chắc chắn an toàn.” | Cấu hình, quyền, mạng, version và hành vi thực tế có thể khác thiết kế. |
-| “CI chạy xanh nên control runtime đạt.” | CI hỗ trợ kiểm chứng trong phạm vi của nó; phải kiểm tra cả môi trường triển khai. |
-| “Operator có quyền production nên được tự chấp nhận rủi ro.” | Quyền thao tác và thẩm quyền chấp nhận rủi ro là hai trách nhiệm khác nhau. |
-| “Đã merge bản sửa nghĩa là finding được đóng.” | Phải chứng minh đã triển khai đúng và re-test đạt theo phạm vi yêu cầu. |
-| “Có nhiều log là có assurance mạnh.” | Log cần chứng minh đúng claim, đáng tin, bảo vệ phù hợp và có thể truy vết. |
-| “Backup thành công nghĩa là chắc chắn khôi phục được.” | Cần kiểm tra restore và đo mục tiêu phục hồi trong bối cảnh cụ thể. |
-| “Không có cảnh báo nghĩa là hệ thống không có vấn đề.” | Có thể thiếu độ bao phủ, log không hoạt động hoặc rule phát hiện chưa phù hợp. |
+| “Operators only need to keep uptime.” | Operating security controls, detecting drift, fixing, and supplying evidence are also assigned responsibilities. |
+| “With a security design, production is guaranteed safe.” | Live configs, permissions, networks, versions, and behavior can diverge from design. |
+| “Green CI means runtime controls pass.” | CI verifies within its scope; deployment environments must also be checked. |
+| “Operators have production access so they can self-accept risk.” | Operational privilege and risk acceptance authority are separate responsibilities. |
+| “Fix merged means the finding is closed.” | Must prove proper deployment and passing retests within required scope. |
+| “Lots of logs equal strong assurance.” | Logs must substantiate right claims, be trustworthy, properly protected, and traceable. |
+| “Successful backup means guaranteed recovery.” | Must test restores and measure recovery targets in specific contexts. |
+| “Zero alerts means zero issues.” | Coverage may be missing, logs broken, or detection rules unsuitable. |
 
-## Tổng kết
+## Summary
 
-**Operator** là người đưa các security controls từ thiết kế vào **trạng thái hoạt động có thể quan sát và kiểm chứng**. Trong chương trình security assurance, Operator chịu trách nhiệm vận hành theo baseline, quản lý thay đổi và quyền trong phạm vi được giao, phát hiện sai lệch, hỗ trợ xử lý sự cố và cung cấp bằng chứng trên môi trường thực tế. Giá trị của vai trò này nằm ở khả năng khép kín chu trình **rủi ro → yêu cầu → control đang vận hành → bằng chứng → phát hiện → khắc phục → kiểm chứng lại**, đồng thời biết phân biệt trách nhiệm thao tác với quyền phê duyệt, chấp nhận rủi ro và đánh giá độc lập.
+The **Operator** moves security controls from design into **an observable and verifiable operational state**. Within a security assurance program, the Operator runs systems per baseline, manages changes and privileges within assigned scope, detects drift, supports incident handling, and supplies live-environment evidence. This role's value lies in closing the loop **risk → requirement → operating control → evidence → finding → remediation → re-verification**, while clearly separating operational execution from approval, risk acceptance, and independent assessment authority.

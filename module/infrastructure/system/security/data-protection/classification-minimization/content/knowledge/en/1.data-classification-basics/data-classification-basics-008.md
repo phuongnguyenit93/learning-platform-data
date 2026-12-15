@@ -1,75 +1,75 @@
-# Phân loại cho dữ liệu có cấu trúc
+# Classification for Structured Data
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objective and Context
 
-**Dữ liệu có cấu trúc** là dữ liệu được tổ chức theo lược đồ có thể xác định: bảng, bản ghi, cột, khóa, kiểu dữ liệu và các quan hệ. Ngoài cơ sở dữ liệu quan hệ, khái niệm này còn bao gồm bảng trong data warehouse, tệp CSV/Parquet có schema, dữ liệu trao đổi qua API với trường cố định và các thuộc tính được định nghĩa rõ trong cơ sở dữ liệu tài liệu.
+**Structured data** is data organized under a definable schema: tables, records, columns, keys, data types, and relationships. Beyond relational databases, this concept covers data warehouse tables, schema-defined CSV/Parquet files, fixed-field API exchange payloads, and well-defined attributes in document databases.
 
-Trong bài này, **phân loại dữ liệu** là quá trình xác định độ nhạy cảm, loại thông tin, mục đích sử dụng và yêu cầu bảo vệ cho từng tập dữ liệu hoặc thành phần của nó. Phân loại là đầu vào của chính sách *tối thiểu hóa dữ liệu*: chỉ thu thập, xử lý, chia sẻ và lưu giữ những gì cần cho một mục đích hợp lệ.
+In this lesson, **data classification** is the process of determining sensitivity, information category, usage purpose, and protection requirements for each dataset or its components. Classification serves as input to *data minimization* policies: collecting, processing, sharing, and retaining only what is needed for a valid purpose.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt phân loại ở mức cơ sở dữ liệu, bảng, cột, dòng và giá trị; lựa chọn độ chi tiết phù hợp.
-- Gắn nhãn theo **nội dung, khả năng nhận diện, ngữ cảnh sử dụng và tác động khi lộ lọt**, thay vì dựa đơn thuần vào kiểu dữ liệu SQL.
-- Xây dựng data dictionary chứa nhãn nhạy cảm, chủ sở hữu, mục đích xử lý, quyền truy cập và quy tắc lưu giữ.
-- Chuyển nhãn phân loại thành biện pháp thực thi: phân quyền theo cột/dòng, masking, giới hạn truy vấn, kiểm soát xuất dữ liệu, retention và xóa.
-- Xử lý nhãn khi dữ liệu bị sao chép, kết hợp, tổng hợp hoặc đưa sang log, dữ liệu thử nghiệm và hệ thống phân tích.
+- Distinguish classification at database, table, column, row, and value levels; select appropriate granularity.
+- Label according to **content, identifiability, usage context, and exposure impact**, rather than relying purely on SQL data types.
+- Build a data dictionary containing sensitivity labels, owners, processing purposes, access controls, and retention rules.
+- Translate classification labels into enforcement measures: column/row authorization, masking, query limits, export controls, retention, and deletion.
+- Handle labels when data is copied, joined, aggregated, or sent into logs, test data, and analytics systems.
 
-Ví dụ xuyên suốt là hệ thống thương mại điện tử lưu hồ sơ khách hàng, đơn hàng và dữ liệu phục vụ vận hành. Nguyên tắc cũng áp dụng cho hệ thống ngân hàng, nhân sự, y tế hoặc SaaS nhưng chính sách chi tiết phải được điều chỉnh theo bối cảnh và nghĩa vụ thực tế của tổ chức.
+The running example is an e-commerce system storing customer profiles, orders, and operational data. Principles also apply to banking, HR, healthcare, or SaaS systems, though detailed policies must be tailored to the organization's real context and obligations.
 
-## 2. Phân loại dựa trên ý nghĩa, không dựa vào kiểu cột
+## 2. Classify by Meaning, Not by Column Type
 
-Hai cột cùng kiểu `VARCHAR` có thể yêu cầu mức bảo vệ hoàn toàn khác nhau:
+Two columns sharing the `VARCHAR` type can require completely different protection levels:
 
-| Nguồn và cột | Ý nghĩa | Nhận định ban đầu |
+| Source and Column | Meaning | Initial Assessment |
 |---|---|---|
-| `product_catalog.display_name` | Tên sản phẩm được công bố | Có thể công khai |
-| `ops_job_runs.job_name` | Tên tiến trình nội bộ | Nội bộ; có thể tiết lộ cấu trúc hệ thống |
-| `customer_profiles.customer_id` | Định danh nội bộ liên kết với người mua | Bí mật kinh doanh/riêng tư theo ngữ cảnh; không xem UUID là ẩn danh |
-| `customer_profiles.email` | Định danh trực tiếp của khách hàng | Cần bảo vệ nghiêm ngặt |
-| `payment_methods.payment_token` | Mã tham chiếu có thể sử dụng qua hệ thống thanh toán | Rất nhạy cảm khi token có thể được sử dụng hoặc giải mã đối chiếu |
-| `security_events.ip_address` | Địa chỉ IP trong bản ghi sự kiện | Có thể liên kết người dùng/thiết bị; nhãn tùy ngữ cảnh và mục đích |
+| `product_catalog.display_name` | Published product name | May be public |
+| `ops_job_runs.job_name` | Internal job name | Internal; may reveal system structure |
+| `customer_profiles.customer_id` | Internal ID linked to a buyer | Context-dependent business/privacy sensitivity; do not treat UUID as anonymous |
+| `customer_profiles.email` | Direct customer identifier | Requires strict protection |
+| `payment_methods.payment_token` | Reference token usable with payment systems | Very sensitive when token can be used or decoded via lookup |
+| `security_events.ip_address` | IP address in event records | Can link users/devices; label depends on context and purpose |
 
-Điều này có ba hệ quả:
+This yields three consequences:
 
-1. **Kiểu kỹ thuật không phải nhãn bảo vệ.** `TEXT`, `INTEGER` hay `UUID` không tự nói lên mức nhạy cảm; tên cột cũng có thể đánh lừa.
-2. **Cùng một trường có thể thay đổi mức rủi ro theo ngữ cảnh.** Thành phố trong danh mục địa lý khác với thành phố gắn vào một hồ sơ có email và lịch sử mua hàng.
-3. **Dữ liệu kết hợp có thể nhạy cảm hơn từng nguồn.** Tuổi gần đúng + mã bưu chính + thời gian giao dịch đôi khi đủ để suy ra danh tính; phép nối bảng hoặc phép lọc nhỏ có thể làm rò rỉ thông tin dù không xuất cột email.
+1. **Technical types are not protection labels.** `TEXT`, `INTEGER`, or `UUID` say nothing about sensitivity; column names can also mislead.
+2. **The same field changes risk level with context.** A city in a geographic catalog differs from a city attached to a profile with an email and purchase history.
+3. **Combined data can be more sensitive than single sources.** Approximate age + postal code + transaction time can sometimes suffice to deduce identity; table joins or narrow filters can leak info even without outputting an email column.
 
-Phân biệt hai trục nhãn sau:
+Distinguish these two label axes:
 
-- **Loại dữ liệu** trả lời *đây là thông tin gì?* Ví dụ: thông tin nhận dạng trực tiếp, định danh gián tiếp, dữ liệu giao dịch, bí mật truy cập, dữ liệu vận hành.
-- **Mức độ nhạy cảm** trả lời *nếu đọc, sửa hoặc chia sẻ sai phạm vi thì tác động thế nào?* Ví dụ: công khai, nội bộ, mật, hạn chế.
+- **Data category** answers *what information is this?* For example: direct identifier, indirect identifier, transaction data, access secret, operational data.
+- **Sensitivity level** answers *if read, modified, or shared out of scope, what is the impact?* For example: public, internal, confidential, restricted.
 
-Ngoài hai trục trên, bản ghi phân loại cần ghi **mục đích sử dụng**, **chủ thể được phép xử lý**, **nơi được chuyển đến** và **điều kiện kết thúc lưu giữ**. Phân loại dữ liệu không thể thay thế việc đánh giá mục đích và căn cứ xử lý phù hợp.
+Beyond these two axes, a classification record must capture **usage purpose**, **authorized processors**, **allowed transfer destinations**, and **retention end conditions**. Data classification cannot replace evaluating valid processing purposes and bases.
 
-## 3. Các mức phân loại và phạm vi gắn nhãn
+## 3. Classification Tiers and Labeling Scope
 
-Một hệ thống tham chiếu gồm bốn mức; tên mức là quy ước nội bộ, không phải định nghĩa pháp lý áp dụng cho mọi nơi:
+A reference system uses four tiers; tier names are internal conventions, not universal legal definitions:
 
-| Mức | Đặc điểm và ví dụ | Hướng kiểm soát |
+| Tier | Characteristics and Examples | Control Direction |
 |---|---|---|
-| **Công khai (Public)** | Mô tả sản phẩm, tài liệu đã được duyệt công bố | Có quy trình phê duyệt xuất bản; tránh vô tình ghép với dữ liệu riêng tư |
-| **Nội bộ (Internal)** | Tên công việc vận hành, chỉ số tổng quát chưa công bố | Xác thực và giới hạn cho nhân sự/hệ thống cần sử dụng |
-| **Mật (Confidential)** | Mã khách hàng có thể truy ngược, lịch sử đơn hàng, dữ liệu kinh doanh chi tiết | Quyền theo vai trò và mục đích; mã hóa, ghi vết truy cập, hạn chế export |
-| **Hạn chế (Restricted)** | Email/số điện thoại cá nhân, địa chỉ giao hàng, token thanh toán có giá trị sử dụng, cờ điều tra gian lận | Quyền theo tác vụ, kiểm soát cột và dòng, che dữ liệu ở giao diện, rà soát truy cập/xuất dữ liệu nghiêm ngặt |
+| **Public** | Product descriptions, content approved for publication | Publishing approval workflow; prevent accidental joins with private data |
+| **Internal** | Operational job names, unpublished high-level metrics | Authenticate and restrict to staff/systems needing access |
+| **Confidential** | Traceable customer IDs, order histories, detailed business data | Role- and purpose-based permissions; encryption, access logging, export limits |
+| **Restricted** | Personal emails/phone numbers, shipping addresses, usable payment tokens, fraud-investigation flags | Task-based permissions, column/row controls, UI masking, strict access/export reviews |
 
-Hệ thống có thể dùng ba hoặc năm mức, nhưng phải định nghĩa rõ **ai có quyền quyết định nhãn**, kiểm soát tương ứng, tiêu chí nâng/hạ mức và cách truyền nhãn sang hệ thống khác. Thông tin là dữ liệu cá nhân vẫn cần được xử lý theo mục đích và quy định áp dụng, kể cả khi một phần đã công khai.
+Systems may use three or five tiers, but must clearly define **who holds label decision authority**, corresponding controls, escalation/downgrade criteria, and how labels propagate to other systems. Information constituting personal data still requires processing aligned with purpose and applicable rules, even if part of it is already public.
 
-### 3.1. Chọn đơn vị phân loại
+### 3.1. Choosing the Unit of Classification
 
-| Cấp | Khi nào hữu ích | Giới hạn cần lưu ý |
+| Granularity | When Useful | Limits to Watch |
 |---|---|---|
-| **Kho dữ liệu / database / schema** | Đặt mặc định bảo vệ toàn vùng chứa, ví dụ schema thanh toán | Mức mặc định quá rộng có thể cản trở khai thác các trường ít nhạy cảm |
-| **Dataset / bảng** | Đặt chủ sở hữu, retention, quyền truy cập, nguồn và đích xử lý | Bảng thường chứa nhiều cột có độ nhạy cảm khác nhau |
-| **Cột / thuộc tính** | Phù hợp nhất để phân biệt `email`, `order_total`, `created_at`, `product_name` | Cần xử lý thêm giá trị đặc biệt và nội dung tự do |
-| **Dòng / bản ghi** | Chặn truy cập khác tenant, dữ liệu điều tra, hồ sơ thuộc nhóm có ràng buộc đặc biệt | Không thể chỉ dựa vào nhãn cột; phải gắn chính sách với bản ghi và danh tính người gọi |
-| **Giá trị / ô** | Khi một cột chứa giá trị hỗn hợp, ví dụ ghi chú tự do đôi lúc có thông tin cá nhân | Khó tự động phát hiện hoàn toàn; nên hạn chế nhập tự do và kiểm tra nội dung |
+| **Datastore / database / schema** | Set baseline container protection, e.g., payments schema | Overly broad defaults can hinder using low-sensitivity fields |
+| **Dataset / table** | Assign owner, retention, access permissions, sources, and targets | Tables often contain columns with differing sensitivity |
+| **Column / attribute** | Best suited for distinguishing `email`, `order_total`, `created_at`, `product_name` | Requires additional handling for special values and free-form text |
+| **Row / record** | Block cross-tenant access, investigation data, specially restricted profile groups | Cannot rely solely on column labels; bind policies to records and caller identity |
+| **Value / cell** | When one column holds mixed values, e.g., free-form notes occasionally holding personal info | Hard to automate completely; restrict free-text input and inspect content |
 
-**Quy tắc an toàn ban đầu:** nếu một bảng chứa trường `Restricted` thì áp nhãn bảo vệ mặc định cho vùng chứa theo mức cao nhất để tránh đọc tràn. Đồng thời, lưu **nhãn theo cột** để tạo các tập con có mức bảo vệ phù hợp. Việc hạ mức cho một view hoặc bảng phái sinh phải được xem xét dựa trên toàn bộ đầu ra, khả năng nối lại và mục đích chia sẻ; không hạ mức chỉ vì đã bỏ một cột nhạy cảm.
+**Initial safety rule:** if a table contains a `Restricted` field, apply the container's default protection at the highest level to prevent over-broad reads. Simultaneously store **column-level labels** to carve out subsets with appropriate protection. Downgrading a view or derived table must be reviewed based on total output, re-joinability, and sharing purpose; never downgrade merely because one sensitive column was dropped.
 
-### 3.2. Ví dụ bản đồ dữ liệu
+### 3.2. Data Map Example
 
-Giả sử có các bảng:
+Suppose the following tables exist:
 
 ~~~
 customer_profiles(
@@ -88,54 +88,54 @@ product_catalog(
 )
 ~~~
 
-| Trường | Loại thông tin | Nhãn đề xuất | Mục đích ví dụ |
+| Field | Information Type | Proposed Label | Example Purpose |
 |---|---|---|---|
-| `product_catalog.display_name` | Danh mục công bố | Công khai | Hiển thị sản phẩm |
-| `product_catalog.published_price` | Giá đã công bố | Công khai | Hiển thị sản phẩm |
-| `customer_profiles.customer_id` | Định danh liên kết | Mật | Tìm và nối hồ sơ/đơn hàng |
-| `customer_profiles.full_name` | Nhận dạng trực tiếp | Hạn chế | Giao hàng, hỗ trợ cần xác minh |
-| `customer_profiles.email` | Nhận dạng và liên hệ trực tiếp | Hạn chế | Đăng nhập, thông báo giao dịch |
-| `customer_profiles.phone` | Liên hệ trực tiếp | Hạn chế | Giao hàng, hỗ trợ |
-| `customer_profiles.birth_date` | Thuộc tính cá nhân | Hạn chế | Chỉ khi có chức năng thật sự cần ngày sinh |
-| `customer_profiles.city` | Vị trí khái quát liên kết cá nhân | Mật | Điều phối giao vận |
-| `customer_profiles.marketing_opt_in` | Lựa chọn của cá nhân | Mật | Kiểm soát điều kiện liên hệ quảng cáo |
-| `purchase_orders.order_total` | Giao dịch gắn với người dùng | Mật | Thanh toán, xử lý đơn |
-| `purchase_orders.delivery_address` | Địa chỉ cụ thể | Hạn chế | Thực hiện giao hàng |
-| `payment_methods.payment_token` | Tham chiếu tài chính có thể sử dụng | Hạn chế | Giao dịch qua nhà cung cấp thanh toán |
+| `product_catalog.display_name` | Published catalog | Public | Product display |
+| `product_catalog.published_price` | Published pricing | Public | Product display |
+| `customer_profiles.customer_id` | Linkable identifier | Confidential | Lookup and join profiles/orders |
+| `customer_profiles.full_name` | Direct identification | Restricted | Delivery, support requiring verification |
+| `customer_profiles.email` | Direct identification and contact | Restricted | Login, transaction notices |
+| `customer_profiles.phone` | Direct contact | Restricted | Delivery, support |
+| `customer_profiles.birth_date` | Personal attribute | Restricted | Only when a feature genuinely requires birth date |
+| `customer_profiles.city` | Coarse location tied to individual | Confidential | Logistics coordination |
+| `customer_profiles.marketing_opt_in` | Individual choice | Confidential | Enforce promotional contact eligibility |
+| `purchase_orders.order_total` | User-tied transaction | Confidential | Payment, order processing |
+| `purchase_orders.delivery_address` | Specific address | Restricted | Order delivery fulfillment |
+| `payment_methods.payment_token` | Usable financial reference | Restricted | Transacting via payment provider |
 
-Đây là **ví dụ phân loại để thảo luận**, không phải chính sách bắt buộc cho mọi hệ thống. Một `customer_id` bị lộ cùng công cụ tra cứu có thể cần nâng từ `Mật` lên `Hạn chế`. Nếu chỉ cần xác nhận khách hàng đạt độ tuổi tối thiểu, cột `birth_date` có thể được bỏ hẳn và thay bằng thuộc tính `age_eligible` phù hợp, miễn là cách thu thập và xác minh vẫn hợp lệ.
+This is an **example classification for discussion**, not a mandatory policy for every system. A `customer_id` exposed alongside a lookup tool may need elevation from `Confidential` to `Restricted`. If a feature only needs to confirm minimum age eligibility, `birth_date` can be dropped entirely and replaced with an `age_eligible` attribute, provided collection and verification remain valid.
 
-## 4. Quy trình phân loại từ kiểm kê đến chính sách
+## 4. Classification Workflow from Inventory to Policy
 
-### Bước 1: Kiểm kê các nguồn có cấu trúc
+### Step 1: Inventory Structured Sources
 
-Lập danh mục cho cơ sở dữ liệu hoạt động, bảng staging, bảng tạm, warehouse, bản sao đọc, snapshot, bản backup, tệp export và tập dữ liệu kiểm thử. Mỗi mục tối thiểu có:
+Catalog operational databases, staging tables, temp tables, warehouses, read replicas, snapshots, backups, export files, and test datasets. Each entry should include at minimum:
 
-- Mã dataset, hệ thống nguồn và môi trường lưu trữ.
-- Người sở hữu nghiệp vụ và người quản trị kỹ thuật.
-- Schema, mô tả trường, khóa liên kết, dữ liệu mẫu đã được làm sạch.
-- Luồng dữ liệu đi/đến, đối tác nhận, báo cáo và ứng dụng phụ thuộc.
-- Mục đích xử lý, đối tượng sử dụng, thời điểm tạo và sự kiện kết thúc lưu giữ.
+- Dataset ID, source system, and storage environment.
+- Business owner and technical custodian.
+- Schema, field descriptions, join keys, and sanitized sample data.
+- Inbound/outbound flows, receiving partners, reports, and dependent apps.
+- Processing purpose, intended consumers, creation time, and retention-end event.
 
-**Lưu ý:** chỉ đọc schema hoặc dùng công cụ quét từ điển dữ liệu có thể bỏ sót thông tin cá nhân nằm trong `note`, `metadata JSONB`, đường dẫn tệp, event payload hoặc cột đặt tên không rõ nghĩa. Khi kiểm kê phải kiểm tra luồng phát sinh và ví dụ dữ liệu trong môi trường được phép.
+**Note:** reading schemas alone or running dictionary scanners can miss personal info buried in `note`, `metadata JSONB`, file paths, event payloads, or ambiguously named columns. Inventorying must inspect generation flows and data samples inside authorized environments.
 
-### Bước 2: Xác định ngữ nghĩa và khả năng liên kết
+### Step 2: Determine Semantics and Linkability
 
-Với từng cột, đặt các câu hỏi:
+For each column, ask:
 
-1. Giá trị có trực tiếp nhận diện người, tài khoản, thiết bị hay tổ chức không?
-2. Có thể liên kết qua khóa chính/khóa ngoại, bảng mapping, log hoặc nguồn bên ngoài để nhận diện không?
-3. Giá trị có cho phép hành động nhạy cảm như đăng nhập, thanh toán, đặt lại mật khẩu hay phê duyệt không?
-4. Nếu lộ lọt, bị sửa hoặc bị sử dụng sai mục đích, hậu quả cụ thể là gì?
-5. Khi kết hợp các cột, có tăng nguy cơ tái nhận dạng, suy luận hành vi hoặc tiết lộ bí mật không?
+1. Does the value directly identify a person, account, device, or organization?
+2. Can it link via primary/foreign keys, mapping tables, logs, or external sources to identify someone?
+3. Does the value enable sensitive actions such as login, payment, password reset, or approval?
+4. If exposed, altered, or misused, what is the specific consequence?
+5. When columns are combined, do they raise re-identification risk, behavioral inference, or secret disclosure?
 
-Trường `customer_id` thường là **định danh gián tiếp**, chứ không mặc nhiên là dữ liệu ẩn danh. Hash email có thể vẫn bị đoán hoặc nối lại nếu giá trị gốc dễ liệt kê; mã hóa hoặc token hóa có thể ngăn đọc trực tiếp nhưng không tự biến dữ liệu thành dữ liệu vô danh.
+A `customer_id` field is usually an **indirect identifier**, not automatically anonymous data. Email hashes can still be guessed or matched if source values are enumerable; encryption or tokenization blocks direct reading yet does not by itself turn data into anonymous data.
 
-### Bước 3: Áp nhãn có căn cứ và gắn chủ sở hữu
+### Step 3: Apply Substantiated Labels and Assign Ownership
 
-Áp nhãn tối thiểu ở mức bảng và cột. Bổ sung nhãn mức dòng khi chính sách liên quan tenant, nhóm hồ sơ hoặc trạng thái vụ việc. Ghi lý do phân loại ngắn gọn, người phê duyệt, phiên bản và ngày cần rà soát. Dữ liệu không được nhận diện hoặc chưa có chủ sở hữu nên bị áp chính sách mặc định thận trọng cho đến khi được xử lý.
+Apply labels at least at table and column level. Add row-level labels when policies involve tenants, profile groups, or case statuses. Record a concise classification rationale, approver, version, and review date. Unidentified or unowned data should receive a conservative default policy until resolved.
 
-Ví dụ data dictionary dạng YAML bên dưới chỉ là **metadata minh họa nằm trong tài liệu**, không phải file cấu hình cần tạo:
+The YAML data dictionary example below is **illustrative documentation metadata only**, not a configuration file to create:
 
 ~~~yaml
 dataset: commerce.customer_profiles
@@ -169,38 +169,38 @@ review:
   recheck_on: [schema_change, purpose_change, new_data_recipient]
 ~~~
 
-Nhãn `default_classification` ở dataset tạo hàng rào bảo vệ chung; `classification` tại từng field phục vụ cấp phép chọn lọc. Chính sách `retention.rule_ref` cần trỏ đến một quy tắc có thời hạn, sự kiện khởi phát và ngoại lệ được phê duyệt; không suy ra một thời hạn lưu giữ chung cho tất cả dữ liệu khách hàng.
+The dataset-level `default_classification` creates an overall guardrail; field-level `classification` enables selective authorization. `retention.rule_ref` must point to a rule with duration, trigger event, and approved exceptions; never infer one blanket retention period for all customer data.
 
-### Bước 4: Gắn mục đích và điều kiện truy cập
+### Step 4: Bind Purpose and Access Conditions
 
-Với mỗi mục đích, xác định **trường tối thiểu cần thiết**, vai trò được phép xem, hành động được phép làm, phạm vi tenant/bản ghi và kênh chuyển dữ liệu. Quy tắc thực thi nên kiểm tra đồng thời danh tính/vai trò, mục đích, tài nguyên, phạm vi và thời hạn.
+For each purpose, define **minimum required fields**, allowed roles, allowed actions, tenant/record scope, and data transfer channels. Enforcement rules should check identity/role, purpose, resource, scope, and expiration together.
 
-| Tác vụ | Dữ liệu thực sự cần | Dữ liệu không cần đưa vào tác vụ |
+| Task | Data Genuinely Needed | Data Excluded from Task |
 |---|---|---|
-| Gửi thông báo đơn hàng | Địa chỉ liên hệ phù hợp, mã đơn, trạng thái | Ngày sinh, token thanh toán, lịch sử đơn khác |
-| Nhân viên tra cứu trạng thái đơn | Mã đơn, trạng thái, gợi ý xác minh đã che | Toàn bộ số điện thoại, ngày sinh, token thanh toán |
-| Báo cáo doanh thu theo vùng | Tháng, vùng đủ rộng, số đơn, tổng doanh thu | Tên, email, địa chỉ giao hàng chi tiết |
-| Kiểm thử chức năng tạo đơn | Tài khoản giả lập, sản phẩm giả lập, dữ liệu giao vận giả | Bản sao khách hàng thật và log chứa thông tin thật |
+| Send order notifications | Appropriate contact address, order ID, status | Date of birth, payment token, other order history |
+| Staff order status lookup | Order ID, status, masked verification hint | Full phone number, date of birth, payment token |
+| Regional revenue report | Month, sufficiently broad region, order count, total revenue | Name, email, street delivery address |
+| Testing order creation | Mock accounts, mock products, mock delivery data | Real customer copies and logs holding real info |
 
-Nếu một trường có nhiều mục đích hợp lệ, mô tả từng mục đích riêng. Không hợp thức hóa việc thu thập quá mức chỉ bằng nhãn “nội bộ”.
+If a field serves multiple valid purposes, document each purpose separately. Never legitimize over-collection merely via an "internal" label.
 
-### Bước 5: Thiết lập kiểm soát kỹ thuật
+### Step 5: Establish Technical Controls
 
-Áp chính sách tại những nơi dữ liệu thực sự được truy cập: hệ quản trị CSDL, API, dịch vụ nền, quy trình ETL, công cụ BI, kho xuất dữ liệu. Kết hợp phân quyền theo vai trò (`RBAC`), thuộc tính ngữ cảnh (`ABAC`), kiểm soát cấp dòng (`row-level security`), cấp cột, view hạn chế và masking theo trường hợp sử dụng.
+Enforce policies wherever data is actually accessed: DBMS, APIs, background services, ETL jobs, BI tools, and export stores. Combine role-based (`RBAC`), attribute-based (`ABAC`), row-level security, column-level controls, restricted views, and use-case masking.
 
-### Bước 6: Kiểm thử và giám sát
+### Step 6: Test and Monitor
 
-Kiểm tra cả kết quả được phép lẫn kết quả phải bị từ chối: truy cập vượt tenant, `SELECT *` qua vai trò BI, lọt cột mới vào export, log ghi dữ liệu nhạy cảm, khôi phục backup đưa dữ liệu đã xóa trở lại. Việc phát hiện nhãn bằng quy tắc/từ khóa chỉ hỗ trợ gợi ý; cần người hiểu nghiệp vụ xác nhận các trường hợp mơ hồ.
+Verify both allowed and must-deny outcomes: cross-tenant access, `SELECT *` via a BI role, new columns leaking into exports, logs recording sensitive data, backup restores reintroducing deleted records. Rule/keyword label discovery only provides suggestions; domain experts must verify ambiguous cases.
 
-### Bước 7: Duy trì nhãn khi hệ thống thay đổi
+### Step 7: Maintain Labels as Systems Change
 
-Chạy lại đánh giá khi thêm cột, thay mục đích xử lý, nối nguồn mới, mở API/đối tác, đưa dữ liệu vào pipeline AI, tạo mô hình dự báo hoặc thay quy trình lưu giữ. Quy định ai được phê duyệt giảm mức nhãn và ghi lý do phục vụ kiểm toán.
+Re-run assessments when adding columns, changing processing purposes, connecting new sources, opening APIs/partners, feeding data into AI pipelines, building predictive models, or changing retention processes. Define who may approve label downgrades and log rationales for audit.
 
-## 5. Thực thi phân loại qua SQL và lớp truy cập
+## 5. Enforcing Classification via SQL and Access Layers
 
-Nhãn chỉ có giá trị khi được biến thành kiểm soát thực tế. Ví dụ PostgreSQL sau giả định `purchase_orders` có `order_id`, `customer_id`, `order_status` và `customer_profiles` có `customer_id`, `phone`.
+Labels hold value only when turned into real controls. The PostgreSQL example below assumes `purchase_orders` has `order_id`, `customer_id`, `order_status` and `customer_profiles` has `customer_id`, `phone`.
 
-Một view dành cho nhân viên hỗ trợ chỉ cấp mã đơn, trạng thái và **gợi ý số điện thoại đã che**:
+A view for support staff exposes only order ID, status, and a **masked phone number hint**:
 
 ~~~sql
 CREATE VIEW support_order_lookup AS
@@ -215,14 +215,14 @@ FROM purchase_orders AS o
 JOIN customer_profiles AS c
   ON c.customer_id = o.customer_id;
 
--- Vai trò được tạo và quản lý riêng trong hệ thống quyền.
+-- Roles are created and managed separately in the authorization system.
 REVOKE SELECT ON customer_profiles FROM support_reader;
 GRANT SELECT ON support_order_lookup TO support_reader;
 ~~~
 
-Đây là **minh họa giảm tiết lộ ở cấp cột**, chưa phải chính sách truy cập hoàn chỉnh. Cần bảo đảm `support_reader` không có quyền đọc bảng gốc thông qua vai trò khác, quyền sở hữu hoặc đường truy cập gián tiếp. View này cũng chưa giới hạn nhân viên nào được thấy **dòng nào**; ứng dụng hoặc CSDL phải kiểm tra phạm vi khách hàng, đơn hàng, tenant và quyền tác nghiệp. Bốn chữ số cuối vẫn có thể là thông tin nhạy cảm trong ngữ cảnh cụ thể, nên phải đánh giá mức nhãn cho đầu ra.
+This is an **illustration of column-level exposure reduction**, not a complete access policy. Ensure `support_reader` cannot read the source table via another role, ownership rights, or indirect paths. This view also does not yet restrict which agent sees **which rows**; the application or DB must verify customer, order, tenant scope, and operational rights. The last four digits can still be sensitive in certain contexts, so the output label must be evaluated.
 
-Với truy vấn của khách hàng đã đăng nhập, điều kiện sở hữu đơn hàng có thể được áp như sau:
+For an authenticated customer's query, order ownership can be enforced as follows:
 
 ~~~sql
 SELECT o.order_id, o.order_status, o.placed_at
@@ -231,9 +231,9 @@ WHERE o.order_id = :requested_order_id
   AND o.customer_id = :customer_id_from_authenticated_session;
 ~~~
 
-`:customer_id_from_authenticated_session` phải lấy từ phiên đăng nhập đã xác thực, **không** tin trực tiếp vào `customer_id` do người gọi gửi. Trong hệ thống đa tenant, phải kiểm tra tenant ở mọi đường truy cập; có thể bổ sung chính sách row-level security và kiểm thử với nhiều vai trò.
+`:customer_id_from_authenticated_session` must come from the authenticated session, **never** trusting a caller-supplied `customer_id` directly. In multi-tenant systems, enforce tenant checks on every access path; row-level security policies may be added and tested across multiple roles.
 
-Trong hệ thống BI, thay vì đưa toàn bộ `purchase_orders` cho nhà phân tích, hãy tạo bảng chiếu chỉ chứa các trường cần cho báo cáo, chẳng hạn `order_analytics_minimized(month, region, customer_id_for_count, order_total)`. Khi chia sẻ số liệu, chỉ cho xuất kết quả tổng hợp đạt ngưỡng nhóm phù hợp:
+In BI systems, instead of exposing all of `purchase_orders` to analysts, create a projection holding only report fields, such as `order_analytics_minimized(month, region, customer_id_for_count, order_total)`. When sharing metrics, permit exporting only aggregated results meeting an appropriate group threshold:
 
 ~~~sql
 SELECT
@@ -246,110 +246,110 @@ GROUP BY month, region
 HAVING COUNT(DISTINCT customer_id_for_count) >= 20;
 ~~~
 
-Ngưỡng `20` chỉ là giá trị minh họa cho một kiểm soát giảm rủi ro, **không chứng minh dữ liệu đã ẩn danh**. Chênh lệch giữa nhiều báo cáo, các nhóm quá nhỏ hoặc dữ liệu bên ngoài vẫn có thể giúp suy ra một cá nhân. Nhà phân tích nên được cấp quyền xem bảng tổng hợp hoặc endpoint có kiểm soát, không mặc nhiên xem bảng trung gian chứa mã khách hàng.
+The threshold `20` is only an illustrative value for a risk-reducing control, **not proof that the data is anonymized**. Differencing across multiple reports, overly small groups, or external datasets can still enable inferring an individual. Analysts should receive access to aggregated tables or controlled endpoints rather than intermediate tables containing customer IDs by default.
 
-## 6. Truyền nhãn qua join, transform, export và bản sao
+## 6. Propagating Labels Across Joins, Transforms, Exports, and Copies
 
-Khi dữ liệu chuyển dạng, nhãn phải đi theo dòng dữ liệu (*data lineage*):
+When data changes form, labels must follow *data lineage*:
 
 ~~~mermaid
 flowchart LR
-    A["CSDL nghiệp vụ<br/>Bảng và cột có nhãn"] --> B["ETL / tạo view<br/>Giữ lineage và mục đích"]
-    B --> C["Bảng phân tích giới hạn trường"]
-    B --> D["API / ứng dụng<br/>Kiểm soát cột và dòng"]
-    C --> E["Báo cáo / export<br/>Rà soát đầu ra"]
-    A --> F["Backup / môi trường thử nghiệm<br/>Retention, che hoặc tổng hợp"]
-    D --> G["Log vận hành<br/>Loại bỏ payload nhạy cảm"]
+    A["Operational DB<br/>Labeled tables and columns"] --> B["ETL / view creation<br/>Preserve lineage and purpose"]
+    B --> C["Field-restricted analytics table"]
+    B --> D["API / app<br/>Column and row controls"]
+    C --> E["Reports / exports<br/>Output review"]
+    A --> F["Backups / test environments<br/>Retention, masking, or synthesis"]
+    D --> G["Operational logs<br/>Strip sensitive payloads"]
 ~~~
 
-| Phép biến đổi | Cách xem xét nhãn |
+| Transformation | How to Evaluate Labels |
 |---|---|
-| `SELECT` một số cột | Tính lại nhãn cho các cột được lấy và khả năng suy luận từ tổ hợp đầu ra |
-| `JOIN` hồ sơ với giao dịch | Có thể nâng mức nhạy cảm vì hình thành lịch sử hành vi gắn với cá nhân |
-| `GROUP BY` / tổng hợp | Kiểm tra số phần tử nhóm, nguy cơ suy ra cá nhân và khả năng so sánh nhiều báo cáo |
-| Hash `email` hoặc đổi thành UUID | Vẫn có thể liên kết hoặc nhận diện qua bảng ánh xạ; thường là dữ liệu được giả danh (*pseudonymized*) |
-| Token hóa thông tin thanh toán | Token vẫn phải bảo vệ theo khả năng sử dụng, tra ngược và phạm vi quyền của kho token |
-| Sao chép database sang staging | Bản sao mang mức bảo vệ và retention phù hợp; phải ưu tiên dữ liệu tổng hợp hoặc giả lập |
-| Ghi dữ liệu vào log, trace, queue | Dữ liệu không tự trở nên “nội bộ” chỉ vì nằm trong hệ thống vận hành |
+| `SELECT` subset of columns | Recompute label for retrieved columns and inference potential from output combination |
+| `JOIN` profiles with transactions | May elevate sensitivity by forming behavioral history tied to individuals |
+| `GROUP BY` / aggregation | Check group sizes, individual inference risk, and cross-report differencing |
+| Hash `email` or convert to UUID | Still linkable or identifiable via lookup tables; usually *pseudonymized* data |
+| Tokenize payment details | Tokens still require protection based on usability, reversibility, and token-vault access scope |
+| Copy database to staging | Copies carry commensurate protection and retention; prioritize synthetic or mock data |
+| Write data into logs, traces, queues | Data does not become "internal" merely by entering operational systems |
 
-Đối với cột kiểu `JSON`/`JSONB`, mảng, cấu trúc lồng nhau và chuỗi ghi chú tự do, cần phân loại **cả đường dẫn trường con** và trường bao ngoài. Ví dụ `shipping_contact.phone` trong payload JSON vẫn là số điện thoại; một trường `debug_context` có thể vô tình chứa toàn bộ địa chỉ giao hàng. Nếu chưa kiểm soát được nội dung, áp nhãn ở mức bảo vệ cao hơn hoặc thay đổi schema để loại bỏ trường nhập tự do.
+For `JSON`/`JSONB` columns, arrays, nested structures, and free-text note strings, classify **both nested field paths** and the enclosing field. For example, `shipping_contact.phone` in a JSON payload is still a phone number; a `debug_context` field may accidentally hold an entire delivery address. If contents cannot be controlled, apply a higher protection label or revise the schema to remove free-text fields.
 
-## 7. Kết nối phân loại với tối thiểu hóa dữ liệu trong vòng đời
+## 7. Connecting Classification to Lifecycle Data Minimization
 
-Phân loại phải dẫn đến một quyết định thực tế ở từng giai đoạn:
+Classification must drive a concrete decision at every stage:
 
-| Giai đoạn | Quyết định dựa trên phân loại | Ví dụ |
+| Stage | Classification-Driven Decision | Example |
 |---|---|---|
-| **Thu thập** | Chỉ yêu cầu dữ liệu cần cho mục đích hiện tại | Không xin ngày sinh đầy đủ khi chỉ cần kết quả đủ tuổi |
-| **Lưu trữ** | Phân vùng dữ liệu, giới hạn quyền, mã hóa phù hợp và kiểm soát khóa | Token thanh toán tách khỏi bảng phục vụ báo cáo |
-| **Xử lý** | Chỉ truy vấn trường và dòng cần thiết | API trả về mã đơn + trạng thái thay vì toàn bộ hồ sơ khách hàng |
-| **Chia sẻ** | Giới hạn mục đích, phạm vi, thời hạn, người nhận và khả năng xuất tiếp | Đối tác vận chuyển chỉ nhận thông tin giao hàng cần thiết |
-| **Log / giám sát** | Ẩn hoặc loại bỏ thông tin nhạy cảm trước khi ghi | Ghi mã lỗi và ID tương quan thay vì request body chứa số điện thoại |
-| **Kiểm thử / phát triển** | Dùng dữ liệu tổng hợp hoặc dữ liệu giả; nếu phải dùng bản sao, có kiểm soát và làm sạch phù hợp | Bộ khách hàng và địa chỉ tổng hợp theo quy tắc thử nghiệm |
-| **Retention** | Xác định sự kiện bắt đầu đếm, thời hạn, ngoại lệ và vị trí lưu | Hết mục đích liên hệ thì xóa thuộc tính liên hệ nếu không còn căn cứ khác |
-| **Xóa / kết thúc** | Xóa hoặc làm mất khả năng liên kết ở các hệ thống liên quan theo chính sách | Theo dõi đến cache, search index, warehouse, bản sao và quy trình phục hồi |
+| **Collection** | Request only data needed for current purpose | Do not ask for full birth date when only age-eligibility result is needed |
+| **Storage** | Partition data, restrict permissions, encrypt appropriately, and control keys | Separate payment tokens from reporting tables |
+| **Processing** | Query only needed fields and rows | API returns order ID + status instead of full customer profile |
+| **Sharing** | Limit purpose, scope, duration, recipients, and onward export | Delivery partner receives only necessary shipping details |
+| **Logs / monitoring** | Mask or strip sensitive info before writing | Log error code and correlation ID instead of request body with phone numbers |
+| **Testing / development** | Use synthetic or mock data; if copies are unavoidable, apply commensurate controls and sanitization | Synthetic customer and address set built per test rules |
+| **Retention** | Define start trigger, duration, exceptions, and storage locations | Delete contact attributes when contact purpose ends if no other basis exists |
+| **Deletion / end of life** | Delete or break linkability across related systems per policy | Track through caches, search indexes, warehouses, copies, and restore flows |
 
-### Retention và xóa dữ liệu
+### Retention and Data Deletion
 
-Thay vì đặt một TTL chung cho bảng `customer_profiles`, hãy lập ma trận theo **loại dữ liệu × mục đích × nghĩa vụ lưu giữ**. Ví dụ dữ liệu cần để xử lý một đơn hàng có thời điểm kết thúc mục đích khác với dữ liệu chọn nhận quảng cáo hoặc log phát hiện gian lận. Quy tắc cần nói rõ:
+Rather than setting a single TTL on `customer_profiles`, build a matrix by **data category × purpose × retention obligation**. For instance, data needed to fulfill an order has a different purpose-end point than marketing opt-in data or fraud-detection logs. Rules must state clearly:
 
-- **Sự kiện khởi phát:** đơn hoàn tất, tài khoản đóng, hợp đồng kết thúc, yêu cầu xóa hợp lệ.
-- **Thời hạn và căn cứ:** theo chính sách được phê duyệt, có xét nghĩa vụ pháp lý/hợp đồng áp dụng; các con số trong ví dụ kỹ thuật không thay thế chính sách thực tế.
-- **Địa điểm cần xử lý:** bảng chính, replica, cache, index tìm kiếm, warehouse, tệp export, môi trường thử nghiệm, log và backup.
-- **Ngoại lệ:** legal hold hoặc tranh chấp phải có chủ sở hữu, lý do, phạm vi và điểm rà soát; tránh giữ vô thời hạn.
-- **Xác minh:** chứng cứ job chạy, số bản ghi xử lý, hệ thống chưa đồng bộ và kiểm tra hành vi sau phục hồi backup.
+- **Trigger event:** order completion, account closure, contract end, valid deletion request.
+- **Duration and basis:** per approved policy, accounting for applicable legal/contractual duties; numbers in technical examples do not replace real policy.
+- **Locations to process:** primary tables, replicas, caches, search indexes, warehouses, export files, test environments, logs, and backups.
+- **Exceptions:** legal holds or disputes must have an owner, rationale, scope, and review point; avoid indefinite retention.
+- **Verification:** job-execution evidence, processed record counts, out-of-sync systems, and post-backup-restore behavior checks.
 
-Backup có thể không cho xóa từng bản ghi tức thời. Chính sách cần quy định vòng đời bản backup, hạn chế khôi phục sai mục đích và cơ chế tái áp yêu cầu xóa khi dữ liệu phục hồi quay lại môi trường hoạt động. Không tuyên bố dữ liệu “đã xóa mọi nơi” nếu chỉ xóa trên bảng chính.
+Backups may not support immediate single-record deletion. Policies must specify backup lifecycle windows, restrict improper restores, and re-apply deletion requests when restored data re-enters live environments. Never claim data is "deleted everywhere" if only the primary table was deleted.
 
-## 8. Sai lầm thường gặp
+## 8. Common Mistakes
 
-| Sai lầm | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Remedy |
 |---|---|---|
-| “UUID là vô danh” | Có thể nối UUID với tài khoản qua bảng khác | Gắn nhãn định danh gián tiếp, quản lý đường nối |
-| “Đã mã hóa nên có thể chia sẻ” | Người nhận có khóa hoặc API giải mã vẫn xem được | Kiểm tra mục đích và quyền trước khi cung cấp dữ liệu |
-| “Đã che vài ký tự là an toàn tuyệt đối” | Phần còn lại, bối cảnh và nguồn ngoài vẫn có thể nhận diện | Đánh giá đầu ra sau masking; hạn chế truy cập và số lần truy vấn |
-| Chỉ gắn nhãn ở cấp bảng | Hoặc cấp quá nhiều quyền, hoặc ngăn cả truy cập hợp lệ | Bổ sung nhãn cột/dòng và các view theo tác vụ |
-| Chỉ phân loại production | Snapshot, log, staging, test và export dễ trở thành đường rò rỉ | Kiểm kê và truyền nhãn xuyên toàn bộ vòng đời |
-| Không cập nhật nhãn sau thay đổi schema | Cột mới có thể tự xuất hiện trong `SELECT *` hoặc pipeline | Kiểm tra schema diff, contract dữ liệu và mặc định từ chối trường chưa duyệt |
-| Coi dữ liệu tổng hợp là luôn vô danh | Nhóm nhỏ hoặc truy vấn chênh lệch cho phép suy luận | Đánh giá tái nhận dạng, giới hạn bộ lọc và quyền truy vấn |
-| Chỉ đặt nhãn mà không thi hành chính sách | Nhãn trong catalog không chặn được truy cập | Ánh xạ nhãn sang quyền DB/API, xuất dữ liệu, giám sát và retention |
+| "UUID is anonymous" | UUIDs can link to accounts via other tables | Label as indirect identifier; govern linkage paths |
+| "Encrypted, so it can be shared" | Recipients with keys or decryption APIs can still view it | Check purpose and authorization before supplying data |
+| "Masking a few characters is completely safe" | Remaining characters, context, and external sources can still identify | Evaluate masked output; limit access and query counts |
+| Labeling only at table level | Either over-grants access or blocks legitimate reads | Add column/row labels and task-specific views |
+| Classifying only production | Snapshots, logs, staging, test, and exports become leak paths | Inventory and propagate labels across the entire lifecycle |
+| Failing to update labels after schema changes | New columns may silently appear in `SELECT *` or pipelines | Inspect schema diffs, data contracts, and deny unapproved fields by default |
+| Treating aggregated data as always anonymous | Small groups or differencing queries permit inference | Assess re-identification; restrict filters and query permissions |
+| Labeling without enforcing policy | Catalog labels cannot block access | Map labels to DB/API permissions, exports, monitoring, and retention |
 
-## 9. Tình huống thực hành
+## 9. Practice Scenario
 
-Một nhóm sản phẩm muốn xuất hai bảng:
+A product team wants to export two tables:
 
 ~~~
 customers(user_id, email, phone, birth_date, district, marketing_opt_in)
 orders(order_id, user_id, paid_amount, paid_at, status)
 ~~~
 
-Nhóm vận hành cần xem trạng thái của **một đơn**; nhóm phân tích cần doanh thu theo quận và tháng; đối tác marketing chỉ được liên hệ các khách hàng đủ điều kiện theo mục đích đã thống nhất.
+Operations needs to view the status of **one order**; analytics needs revenue by district and month; a marketing partner may only contact eligible customers under an agreed purpose.
 
-**Yêu cầu thực hành:**
+**Practice Tasks:**
 
-1. Đề xuất nhãn cho từng cột và xác định cột nào là định danh trực tiếp/gián tiếp.
-2. Xác định cột tối thiểu mỗi nhóm cần; chỉ ra cột nên bỏ hoặc thay thế ở thời điểm thu thập.
-3. Đề xuất cách xuất dữ liệu cho nhóm phân tích mà không gửi `email`/`phone`, đồng thời xem xét nguy cơ nhóm nhỏ.
-4. Nêu chính sách kiểm soát truy cập, ghi log, lưu giữ và xóa đối với ba luồng.
-5. Giải thích nhãn thay đổi thế nào khi nối `customers` với `orders`.
+1. Propose labels for each column and identify direct/indirect identifiers.
+2. Identify the minimum columns each group needs; point out columns to drop or replace at collection time.
+3. Propose how to export data for analytics without sending `email`/`phone`, while accounting for small-group risks.
+4. State access control, logging, retention, and deletion policies across the three flows.
+5. Explain how labels change when joining `customers` with `orders`.
 
-**Gợi ý đáp án và tiêu chí đánh giá:**
+**Answer Hints and Evaluation Criteria:**
 
-- `email`, `phone` là định danh trực tiếp; `user_id` là định danh gián tiếp; `birth_date` là thuộc tính cá nhân, còn `district` và lịch sử mua hàng có thể hỗ trợ tái nhận dạng khi kết hợp. Các trường giao dịch gắn người dùng cần được bảo vệ phù hợp.
-- Vận hành chỉ cần `order_id`, `status` và thuộc tính xác minh đã được che khi thực sự cần, cùng ràng buộc quyền trên đơn. Bộ phận phân tích cần tháng/quận đủ rộng và chỉ số tổng hợp, kèm kiểm soát nhóm nhỏ. Marketing cần được kiểm soát điều kiện sử dụng `marketing_opt_in` và mục đích liên hệ; đối tác chỉ nhận thông tin liên hệ trong phạm vi thật sự được phê duyệt.
-- Nếu chức năng chỉ cần điều kiện “trên độ tuổi yêu cầu”, xem xét thay `birth_date` bằng `age_eligible`. Không đưa cột dư thừa vào tập dữ liệu được chia sẻ chỉ vì có sẵn trong bảng nguồn.
-- Khi nối hai bảng qua `user_id`, dữ liệu doanh thu trở thành lịch sử giao dịch của cá nhân. Phải đánh giá nhãn cho **bảng kết quả**, ngay cả khi thao tác JOIN không tạo thêm cột định danh mới.
-- Bài làm đạt yêu cầu khi chỉ ra được **cả nhãn, mục đích, người nhận, biện pháp thực thi và điểm kết thúc lưu giữ**; một bảng liệt kê “PII/không PII” đơn thuần là chưa đủ.
+- `email` and `phone` are direct identifiers; `user_id` is an indirect identifier; `birth_date` is a personal attribute, while `district` and purchase history can aid re-identification when combined. User-linked transaction fields must be protected commensurately.
+- Operations only needs `order_id`, `status`, and masked verification attributes when genuinely required, along with per-order authorization constraints. Analytics needs sufficiently broad month/district dimensions and aggregate metrics, plus small-group controls. Marketing needs eligibility checks on `marketing_opt_in` and contact purpose; partners receive contact info strictly within approved scope.
+- If a feature only needs "meets minimum age," consider replacing `birth_date` with `age_eligible`. Never include excess columns in shared datasets merely because they exist in source tables.
+- Joining the two tables on `user_id` turns revenue records into an individual's transaction history. Evaluate labels for the **resulting table**, even though the JOIN creates no new identifier columns.
+- Solutions meet expectations when specifying **labels, purposes, recipients, enforcement measures, and retention endpoints**; a simple "PII / non-PII" list is insufficient.
 
-## 10. Tự kiểm tra trước khi đưa vào vận hành
+## 10. Pre-Production Self-Check
 
-- [ ] Mọi bảng/dataset quan trọng có chủ sở hữu, mục đích và nhãn mặc định.
-- [ ] Mọi trường nhạy cảm có nhãn chi tiết, kể cả trường trong JSON hoặc ghi chú tự do.
-- [ ] Đã kiểm tra khóa nối, điều kiện tenant và khả năng suy luận từ các tập dữ liệu kết hợp.
-- [ ] Các API, view, job và báo cáo chỉ đưa ra các trường cần cho tác vụ.
-- [ ] Vai trò truy cập được kiểm thử với cả trường hợp hợp lệ và trường hợp phải bị từ chối.
-- [ ] Log, queue, export, bản sao và dữ liệu kiểm thử được quản lý theo nhãn tương ứng.
-- [ ] Retention có quy tắc khởi phát, thời hạn, ngoại lệ, nơi xóa và bằng chứng thực thi.
-- [ ] Việc thêm cột, đổi mục đích hoặc mở đích chia sẻ kích hoạt đánh giá lại nhãn.
+- [ ] Every critical table/dataset has an owner, purpose, and default label.
+- [ ] Every sensitive field has a granular label, including fields inside JSON or free-form notes.
+- [ ] Join keys, tenant conditions, and inference potential across combined datasets have been checked.
+- [ ] APIs, views, jobs, and reports output only fields required for the task.
+- [ ] Access roles are tested against both valid cases and must-deny cases.
+- [ ] Logs, queues, exports, copies, and test data are governed under commensurate labels.
+- [ ] Retention includes trigger rules, durations, exceptions, deletion targets, and execution evidence.
+- [ ] Adding columns, changing purposes, or opening sharing targets triggers label re-evaluation.
 
-**Điểm cần ghi nhớ:** phân loại dữ liệu có cấu trúc là việc gắn **ngữ nghĩa và chính sách** vào bảng, cột, dòng và các sản phẩm dữ liệu phát sinh. Thành công được đo bằng khả năng mỗi hệ thống chỉ thu thập, truy cập, chia sẻ và lưu giữ **đúng phần dữ liệu cần thiết trong đúng thời gian cần thiết**, đồng thời bảo vệ các bản sao và đường dẫn sử dụng ngoài cơ sở dữ liệu gốc.
+**Takeaway:** classifying structured data means binding **semantics and policy** to tables, columns, rows, and derived data products. Success is measured by each system collecting, accessing, sharing, and retaining **strictly the needed data for strictly the needed time**, while protecting copies and usage paths outside the primary database.

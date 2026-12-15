@@ -1,204 +1,204 @@
 # Data exfiltration path
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Rò rỉ dữ liệu có thể diễn ra qua nhiều bước và nhiều kênh: kẻ tấn công truy cập một hệ thống, tìm dữ liệu có giá trị, tập hợp dữ liệu, chuyển dữ liệu tới một vị trí trung gian rồi gửi ra ngoài qua HTTPS, DNS, dịch vụ lưu trữ đám mây, email hoặc một kết nối đã được cho phép. Trong ứng phó sự cố, đội bảo mật cần tái dựng đường đi này để xác định dữ liệu nào có thể đã rời khỏi phạm vi kiểm soát và ngăn việc truyền tiếp.
+Data exfiltration can unfold across multiple steps and channels: an attacker accesses a system, locates valuable data, aggregates it, stages it at an intermediate location, and transmits it outward over HTTPS, DNS, cloud storage services, email, or an already permitted connection. During incident response, security teams must reconstruct this path to determine what data may have left authorized control and stop continued transmission.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Mô tả các giai đoạn thường gặp trong một đường rò rỉ dữ liệu.
-- Kết hợp log danh tính, endpoint, mạng, cloud và ứng dụng để dựng lại nguồn, đường truyền và đích đến.
-- Đánh giá loại dữ liệu, phạm vi ảnh hưởng và mức độ chắc chắn của bằng chứng.
-- Thực hiện biện pháp ngăn chặn có kiểm soát, bảo toàn chứng cứ và theo dõi quá trình khôi phục.
+- Describe common stages in a data exfiltration path.
+- Combine identity, endpoint, network, cloud, and application logs to reconstruct source, transfer path, and destination.
+- Assess data types, impact scope, and confidence levels of evidence.
+- Execute controlled containment measures, preserve evidence, and monitor recovery.
 
-## 1. Đường rò rỉ dữ liệu là gì?
+## 1. What is a data exfiltration path?
 
-**Data exfiltration path** là chuỗi bước và kênh mà qua đó dữ liệu được truy cập, tập hợp, di chuyển và chuyển ra khỏi môi trường được phép. Đường này có thể đi qua một máy chủ bị xâm nhập, tài khoản hợp lệ bị đánh cắp, workload cloud, ứng dụng SaaS hoặc một tích hợp bên thứ ba.
+A **data exfiltration path** is the sequence of steps and channels through which data is accessed, aggregated, moved, and transferred outside an authorized environment. This path can pass through a compromised server, stolen valid account, cloud workload, SaaS application, or third-party integration.
 
-Một đường rò rỉ thường có các giai đoạn sau:
+An exfiltration path commonly includes these stages:
 
-1. **Truy cập ban đầu:** kẻ tấn công chiếm tài khoản, khai thác ứng dụng, sử dụng thiết bị bị xâm nhập hoặc lạm dụng quyền của một tích hợp.
-2. **Khám phá dữ liệu:** tìm hệ thống lưu trữ, database, thư mục dùng chung, kho secret, bản sao lưu hoặc dữ liệu trong SaaS.
-3. **Thu thập:** đọc, truy vấn, sao chép hoặc xuất dữ liệu từ các nguồn khác nhau.
-4. **Tập kết:** gom dữ liệu vào thư mục tạm, archive, snapshot, bucket trung gian hoặc máy chủ bị kiểm soát.
-5. **Truyền ra ngoài:** gửi dữ liệu qua web, DNS, email, giao thức quản trị, dịch vụ chia sẻ tệp, API cloud hoặc kênh điều khiển đã có.
-6. **Che giấu hoặc duy trì truy cập:** xóa log, đổi tên tệp, chia nhỏ dữ liệu, dùng tài khoản hợp lệ hoặc tiếp tục duy trì token để quay lại.
+1. **Initial access:** attacker compromises an account, exploits an application, uses a compromised device, or abuses an integration's permissions.
+2. **Data discovery:** locating storage systems, databases, shared folders, secret stores, backups, or SaaS data.
+3. **Collection:** reading, querying, copying, or exporting data from various sources.
+4. **Staging:** gathering data into temporary directories, archives, snapshots, intermediate buckets, or controlled hosts.
+5. **Exfiltration:** sending data over web, DNS, email, administrative protocols, file-sharing services, cloud APIs, or existing command-and-control channels.
+6. **Concealment or persistence:** deleting logs, renaming files, splitting data, using valid accounts, or maintaining tokens to return.
 
-Không phải sự cố nào cũng có đủ các giai đoạn trên. Kẻ tấn công có thể xuất dữ liệu trực tiếp từ database qua một tài khoản bị chiếm mà không cần tạo archive hoặc máy chủ trung gian. Vì vậy, quá trình điều tra phải dựa trên bằng chứng của môi trường thực tế.
+Not every incident includes all stages above. An attacker might export data directly from a database via a compromised account without creating archives or staging servers. Therefore, investigation must rely on evidence from the actual environment.
 
-Đường rò rỉ cũng khác với luồng dữ liệu hợp lệ. Một hệ thống có thể thường xuyên gửi bản sao lưu tới kho lưu trữ bên ngoài. Hoạt động đó chỉ trở thành dấu hiệu đáng ngờ khi đích, danh tính, thời điểm, khối lượng hoặc loại dữ liệu khác với mục đích đã được phê duyệt.
+An exfiltration path also differs from legitimate data flows. A system might routinely send backups to external storage. That activity becomes suspicious only when destination, identity, timing, volume, or data type diverges from approved purpose.
 
-## 2. Mô hình hóa đường đi của dữ liệu
+## 2. Modeling the data path
 
-Khi tiếp nhận cảnh báo, hãy dựng sơ đồ theo các thành phần sau:
+Upon receiving an alert, build a diagram covering these components:
 
-- **Nguồn dữ liệu:** database, object storage, file share, hệ thống CRM, kho log, bản sao lưu hoặc máy người dùng.
-- **Danh tính thực hiện:** người dùng, service account, workload identity, access key, OAuth application hoặc token.
-- **Điểm thu thập:** endpoint, máy chủ, container, API, tác vụ xuất dữ liệu hoặc ứng dụng SaaS.
-- **Vị trí tập kết:** thư mục tạm, archive, bucket, máy chủ trung gian hoặc vùng lưu trữ cá nhân.
-- **Kênh truyền:** HTTPS, DNS, email, SFTP, API, công cụ đồng bộ, remote management hoặc giao thức khác.
-- **Đích nhận:** IP, hostname, tenant SaaS, tài khoản lưu trữ, địa chỉ email hoặc dịch vụ bên ngoài.
-- **Bằng chứng:** audit log, network flow, proxy log, DNS log, endpoint telemetry, application log, cloud activity và dấu thời gian.
+- **Data source:** database, object storage, file share, CRM system, log store, backup, or user device.
+- **Acting identity:** user, service account, workload identity, access key, OAuth application, or token.
+- **Collection point:** endpoint, server, container, API, data export task, or SaaS application.
+- **Staging location:** temporary folder, archive, bucket, intermediate host, or personal storage area.
+- **Transmission channel:** HTTPS, DNS, email, SFTP, API, sync tools, remote management, or other protocols.
+- **Destination:** IP, hostname, SaaS tenant, storage account, email address, or external service.
+- **Evidence:** audit logs, network flows, proxy logs, DNS logs, endpoint telemetry, application logs, cloud activity, and timestamps.
 
-Mỗi cạnh trong sơ đồ nên có thông tin về thời điểm, giao thức, danh tính, khối lượng ước tính và nguồn bằng chứng. Phân biệt dữ kiện đã xác nhận với giả thuyết. Ví dụ, log cho thấy một máy chủ gửi 2 GB tới một địa chỉ IP; điều đó chưa đủ để kết luận toàn bộ dữ liệu gửi đi là dữ liệu khách hàng. Cần kết hợp log ứng dụng, truy vấn database, tệp được đọc và thông tin về đích nhận.
+Each edge in the diagram should include timing, protocol, identity, estimated volume, and evidence source. Separate confirmed facts from hypotheses. For example, logs showing a server sent 2 GB to an IP address are insufficient to conclude all outbound data was customer data. Combine application logs, database queries, read files, and destination intelligence.
 
-Một sơ đồ điều tra đơn giản có thể như sau:
+A simple investigation diagram may look like:
 
 ```mermaid
 flowchart LR
-    A[Nguồn dữ liệu nhạy cảm] -->|Truy vấn bằng danh tính bị chiếm| B[Workload hoặc endpoint]
-    B -->|Sao chép và tập kết| C[Vùng lưu trữ trung gian]
-    C -->|HTTPS hoặc API| D[Dịch vụ bên ngoài]
-    B -.-> E[Log danh tính và endpoint]
-    C -.-> F[Log truy cập lưu trữ]
-    D -.-> G[Proxy, DNS và network flow]
+    A[Sensitive data source] -->|Queried by compromised identity| B[Workload or endpoint]
+    B -->|Copied and staged| C[Intermediate storage]
+    C -->|HTTPS or API| D[External service]
+    B -.-> E[Identity and endpoint logs]
+    C -.-> F[Storage access logs]
+    D -.-> G[Proxy, DNS, and network flows]
 ```
 
-Sơ đồ không cần mô tả mọi gói tin. Nó cần giúp đội ứng phó trả lời được dữ liệu bắt đầu ở đâu, ai hoặc thành phần nào đã truy cập, đi qua những hệ thống nào và có thể đã tới đích nào.
+The diagram does not need to capture every packet. It must help responders answer where data started, who or what component accessed it, which systems it traversed, and which destinations it may have reached.
 
-## 3. Nhận diện các kênh có thể bị lạm dụng
+## 3. Identifying channels prone to abuse
 
-Kẻ tấn công thường tận dụng các kênh đã tồn tại trong môi trường. Một kết nối được phép về mặt mạng không có nghĩa mọi dữ liệu truyền qua kết nối đó đều hợp lệ.
+Attackers frequently leverage channels already present in the environment. A network connection being permitted does not mean all data passing through it is legitimate.
 
-| Kênh | Dấu hiệu cần điều tra | Nguồn bằng chứng hữu ích |
+| Channel | Indicators to investigate | Useful evidence sources |
 |---|---|---|
-| HTTPS và web API | Tải lên hoặc tải xuống bất thường, đích mới, phiên làm việc dài, request tăng đột biến | Proxy, web gateway, API gateway, application log, network flow |
-| DNS | Truy vấn tới tên miền hiếm, số lượng truy vấn lớn, tên truy vấn dài hoặc tần suất khác thường | DNS resolver log, endpoint telemetry, network sensor |
-| Email | Xuất hiện quy tắc chuyển tiếp lạ, gửi nhiều tệp đính kèm, truy cập mailbox bất thường | Mail audit, message trace, mailbox rule audit, identity log |
-| Cloud storage và SaaS | Tạo liên kết chia sẻ công khai, tải xuống hàng loạt, tạo token hoặc ứng dụng OAuth mới | Cloud audit log, storage access log, SaaS audit, identity provider log |
-| SFTP và giao thức truyền tệp | Kết nối tới máy chủ mới, tài khoản hoặc lịch truyền khác thường | Firewall, proxy, SFTP server log, endpoint telemetry |
-| Kênh điều khiển và quản trị từ xa | Dữ liệu được chuyển qua phiên remote, công cụ quản trị hoặc kênh điều khiển đã có | EDR, process telemetry, remote access log, network flow |
-| Thiết bị và phương tiện vật lý | Sao chép sang USB, thiết bị lưu trữ hoặc thiết bị ngoại vi không được phép | Endpoint DLP, device control log, EDR, kiểm kê thiết bị |
+| HTTPS and web APIs | Unusual uploads or downloads, new destinations, long sessions, request spikes | Proxy, web gateway, API gateway, application logs, network flows |
+| DNS | Queries to rare domains, high query counts, long query names, unusual frequency | DNS resolver logs, endpoint telemetry, network sensors |
+| Email | Strange forwarding rules, large attachment sends, unusual mailbox access | Mail audit, message trace, mailbox rule audit, identity logs |
+| Cloud storage and SaaS | Public share links created, bulk downloads, new tokens or OAuth apps created | Cloud audit logs, storage access logs, SaaS audit, identity provider logs |
+| SFTP and file transfer protocols | Connections to new servers, unusual accounts or transfer schedules | Firewall, proxy, SFTP server logs, endpoint telemetry |
+| Command and remote admin channels | Data moved over remote sessions, admin tools, or existing control channels | EDR, process telemetry, remote access logs, network flows |
+| Physical devices and media | Copying to USB, storage devices, or unauthorized peripherals | Endpoint DLP, device control logs, EDR, device inventory |
 
-Không nên dựa vào một chỉ báo đơn lẻ. Một đợt tải xuống lớn có thể là hoạt động sao lưu hợp lệ; một tên miền mới có thể là dịch vụ doanh nghiệp vừa triển khai. Cần đối chiếu với lịch thay đổi, chủ sở hữu, mục đích nghiệp vụ và hành vi trước đó của danh tính hoặc workload.
+Do not rely on a single indicator. A large download may be a legitimate backup operation; a new domain may be a newly deployed business service. Cross-check against change schedules, owners, business intent, and prior behavior of the identity or workload.
 
-## 4. Phát hiện và xác định phạm vi
+## 4. Detection and scoping
 
-### 4.1. Bảo toàn mốc thời gian
+### 4.1. Preserving timestamps
 
-Ghi nhận thời điểm cảnh báo, múi giờ, nguồn log và độ lệch đồng hồ nếu có. Chuẩn hóa mốc thời gian để đối chiếu sự kiện giữa endpoint, cloud, proxy, DNS và hệ thống danh tính. Lưu bản gốc hoặc bản xuất có kiểm soát; ghi lại người thu thập, thời điểm, cách thu thập và mã băm khi quy trình yêu cầu.
+Record alert timestamp, time zone, log sources, and clock skew if any. Normalize timestamps to correlate events across endpoints, cloud, proxy, DNS, and identity systems. Save originals or controlled exports; record collector, time, collection method, and hashes where required by procedure.
 
-### 4.2. Xác định danh tính và điểm truy cập
+### 4.2. Identifying identities and access points
 
-Tìm tài khoản, access key, role, OAuth application, service account hoặc workload identity liên quan. Kiểm tra đăng nhập bất thường, vị trí, thiết bị, MFA, cấp token, thay đổi quyền, đăng ký ứng dụng và hành động giả mạo role. Với tài khoản dịch vụ, xác định workload nào đã sử dụng credential và liệu credential đó có thể được dùng ở nơi khác.
+Locate involved accounts, access keys, roles, OAuth applications, service accounts, or workload identities. Inspect unusual logins, locations, devices, MFA, token issuance, permission changes, app registrations, and role assumptions. For service accounts, identify which workloads used the credentials and whether those credentials could be used elsewhere.
 
-### 4.3. Xác định dữ liệu có thể bị truy cập
+### 4.3. Identifying potentially accessed data
 
-Đối chiếu truy vấn, sự kiện đọc, thao tác export, quyền truy cập object, hoạt động mailbox và log ứng dụng. Xác định loại dữ liệu, chủ sở hữu, phân loại, số lượng bản ghi hoặc tệp và thời gian dữ liệu bị truy cập. Nếu không thể xác định chính xác nội dung, ghi rõ phạm vi có thể bị ảnh hưởng theo quyền mà danh tính đã có.
+Cross-check queries, read events, export operations, object access permissions, mailbox activity, and application logs. Determine data types, owner, classification, record or file counts, and access timeframe. If exact contents cannot be determined, document the potentially affected scope based on the identity's permissions.
 
-### 4.4. Xác định khối lượng và đích truyền
+### 4.4. Determining volume and destination
 
-So sánh lưu lượng theo danh tính, workload, giao thức, đích và thời gian với đường cơ sở bình thường. Kiểm tra DNS, proxy, firewall, NAT, VPC flow log, endpoint network event và log của dịch vụ đích. Với cloud, xem xét cả hoạt động tải xuống, tạo snapshot, sao chép liên tài khoản, chia sẻ công khai và thay đổi policy.
+Compare traffic by identity, workload, protocol, destination, and time against normal baselines. Inspect DNS, proxy, firewall, NAT, VPC flow logs, endpoint network events, and destination service logs. In cloud environments, also examine downloads, snapshot creation, cross-account copying, public sharing, and policy modifications.
 
-### 4.5. Đánh giá mức độ chắc chắn
+### 4.5. Assessing confidence levels
 
-Phân loại kết luận theo mức độ bằng chứng, ví dụ:
+Classify conclusions by evidence strength, for example:
 
-- **Đã xác nhận:** có bằng chứng trực tiếp về dữ liệu hoặc đối tượng đã được chuyển tới đích không được phép.
-- **Có khả năng:** có hoạt động truy cập và truyền bất thường phù hợp với đường rò rỉ, nhưng chưa xác định đầy đủ nội dung hoặc đích cuối.
-- **Chưa xác định:** có cảnh báo hoặc dấu hiệu truy cập, nhưng dữ liệu hiện có chưa chứng minh được hành vi truyền ra ngoài.
+- **Confirmed:** direct evidence that data or objects were transferred to an unauthorized destination.
+- **Probable:** anomalous access and transfer activity consistent with an exfiltration path, though full contents or final destination are not yet determined.
+- **Undetermined:** alert or access indicators exist, but available data does not yet prove outward transmission.
 
-Không biến việc thiếu log thành bằng chứng rằng không có rò rỉ. Nếu log bị tắt, bị xóa hoặc không bao phủ một dịch vụ, cần ghi nhận khoảng trống và mở rộng điều tra sang nguồn khác.
+Do not turn missing logs into proof of no exfiltration. If logs were disabled, deleted, or do not cover a service, document the gap and expand investigation to other sources.
 
-## 5. Quy trình ứng phó theo đường rò rỉ
+## 5. Response workflow along the exfiltration path
 
-### Bước 1: Mở hồ sơ sự cố và xác định người điều phối
+### Step 1: Open incident record and assign coordinator
 
-Ghi nhận cảnh báo, hệ thống liên quan, người phát hiện, mốc thời gian và mức độ ưu tiên ban đầu. Chỉ định người điều phối sự cố, đầu mối kỹ thuật, chủ sở hữu dữ liệu và đầu mối pháp lý hoặc quyền riêng tư khi cần. Dùng một kênh trao đổi được kiểm soát để tránh phát tán thêm dữ liệu nhạy cảm.
+Record the alert, involved systems, discoverer, timeline, and initial priority. Designate an incident coordinator, technical lead, data owner, and legal or privacy leads when needed. Use a controlled communication channel to prevent further exposure of sensitive data.
 
-### Bước 2: Thu thập chứng cứ ban đầu
+### Step 2: Collect initial evidence
 
-Lưu log danh tính, endpoint, cloud, ứng dụng, proxy, DNS và network flow trong khoảng thời gian liên quan. Ghi nhận trạng thái tài nguyên, cấu hình quyền, phiên đăng nhập, token, quy tắc chia sẻ và danh sách đích mạng. Với thiết bị hoặc workload nghi bị xâm nhập, cân nhắc thu thập dữ liệu điều tra theo quy trình của tổ chức trước khi tắt hoặc khởi động lại.
+Preserve identity, endpoint, cloud, application, proxy, DNS, and network flow logs within the relevant timeframe. Record resource state, permission configurations, login sessions, tokens, sharing rules, and network destination lists. For suspected compromised devices or workloads, consider forensic acquisition per organizational procedures before shutting down or rebooting.
 
-### Bước 3: Dựng đường đi và xác định dữ liệu
+### Step 3: Reconstruct the path and identify data
 
-Nối các sự kiện theo danh tính, địa chỉ, process, request ID, object ID và thời gian. Xác định nguồn, điểm tập kết, kênh truyền và đích có thể liên quan. Đánh dấu những cạnh chưa có bằng chứng và yêu cầu nguồn log bổ sung.
+Link events by identity, address, process, request ID, object ID, and time. Identify potentially involved sources, staging points, transmission channels, and destinations. Mark edges lacking evidence and request supplemental log sources.
 
-### Bước 4: Ngăn việc truyền tiếp
+### Step 4: Stop continued transmission
 
-Chọn biện pháp theo đường đã xác định và mức độ ảnh hưởng tới hoạt động kinh doanh. Các hành động có thể gồm:
+Choose measures based on the identified path and business impact. Actions may include:
 
-- Thu hồi token, key hoặc phiên đăng nhập bị lạm dụng; vô hiệu hóa danh tính bị chiếm theo quy trình.
-- Chặn hoặc giới hạn đích truyền đã xác định tại proxy, firewall, DNS hoặc lớp egress.
-- Tạm dừng tác vụ export, tích hợp hoặc ứng dụng OAuth bị lạm dụng.
-- Thu hồi liên kết chia sẻ, quyền công khai hoặc quyền truy cập liên tài khoản không hợp lệ.
-- Cô lập endpoint hoặc workload bị xâm nhập, đồng thời duy trì phương án vận hành an toàn cho dịch vụ quan trọng.
-- Giới hạn truy cập vào nguồn dữ liệu bị ảnh hưởng và bảo vệ bản sao còn lại.
+- Revoke abused tokens, keys, or login sessions; disable compromised identities per procedure.
+- Block or restrict identified transmission destinations at proxy, firewall, DNS, or egress layer.
+- Pause abused export tasks, integrations, or OAuth applications.
+- Revoke invalid sharing links, public permissions, or cross-account access rights.
+- Isolate compromised endpoints or workloads while maintaining safe operations for critical services.
+- Restrict access to affected data sources and protect remaining copies.
 
-Trước khi thực hiện, cân nhắc khả năng kẻ tấn công đang dùng cùng danh tính cho hoạt động hợp lệ, ảnh hưởng tới dịch vụ quan trọng và cách bảo toàn bằng chứng. Nếu có nguy cơ tiếp tục thất thoát nghiêm trọng, ưu tiên ngăn truyền dữ liệu theo quy trình ứng phó khẩn cấp và ghi lại hành động, người phê duyệt cùng thời điểm.
+Before acting, weigh whether an attacker is using the same identity for legitimate operations, impacts on critical services, and evidence preservation. If severe ongoing data loss threatens, prioritize stopping exfiltration under emergency response procedures and log the action, approver, and timestamp.
 
-### Bước 5: Đánh giá phạm vi ảnh hưởng
+### Step 5: Assess impact scope
 
-Xác định dữ liệu đã được truy cập, dữ liệu có khả năng đã truyền, số lượng đối tượng bị ảnh hưởng, thời gian sự cố và các hệ thống liên quan. Phân biệt dữ liệu đã đọc, dữ liệu đã tập kết và dữ liệu có bằng chứng đã rời khỏi môi trường. Xác định liệu bản sao lưu, snapshot, log, mailbox hoặc kho lưu trữ khác có cùng dữ liệu hay không.
+Determine accessed data, likely transferred data, affected object counts, incident duration, and related systems. Distinguish read data, staged data, and data proven to have left the environment. Determine whether backups, snapshots, logs, mailboxes, or other repositories hold the same data.
 
-### Bước 6: Loại bỏ nguyên nhân và khôi phục
+### Step 6: Eradicate causes and recover
 
-Loại bỏ cơ chế truy cập trái phép, xử lý persistence, thay credential bị lộ, sửa quyền, cập nhật cấu hình egress và khắc phục lỗ hổng ban đầu. Kiểm tra các tài khoản, ứng dụng OAuth, khóa, rule chuyển tiếp email, bucket policy, scheduled job và kết nối mới được tạo trong thời gian sự cố.
+Remove unauthorized access mechanisms, address persistence, rotate exposed credentials, fix permissions, update egress settings, and remediate initial vulnerabilities. Inspect newly created accounts, OAuth apps, keys, email forwarding rules, bucket policies, scheduled jobs, and connections during the incident window.
 
-Chỉ đưa hệ thống trở lại hoạt động sau khi xác minh quyền truy cập, giám sát và biện pháp bảo vệ đã được khôi phục. Tiếp tục theo dõi dấu hiệu tái xuất hiện của cùng danh tính, đích nhận hoặc hành vi.
+Return systems to service only after verifying access permissions, monitoring, and protections are restored. Continue monitoring for reappearance of the same identity, destination, or behavior.
 
-### Bước 7: Báo cáo và cải thiện
+### Step 7: Report and improve
 
-Lập dòng thời gian, mô tả đường rò rỉ, dữ liệu và hệ thống bị ảnh hưởng, biện pháp đã thực hiện, khoảng trống bằng chứng và rủi ro còn lại. Đánh giá việc thông báo cho khách hàng, đối tác hoặc cơ quan có thẩm quyền theo nghĩa vụ pháp lý và quy trình của tổ chức. Chuyển các phát hiện thành hành động cải thiện có người chịu trách nhiệm và ngày hoàn thành.
+Compile the timeline, description of the exfiltration path, affected data and systems, actions taken, evidence gaps, and residual risks. Evaluate notification to customers, partners, or competent authorities per legal obligations and organizational procedures. Convert findings into improvement actions with accountable owners and completion dates.
 
-## 6. Ví dụ: dữ liệu khách hàng được chuyển qua cloud storage
+## 6. Example: customer data moved via cloud storage
 
-Một tài khoản dịch vụ của ứng dụng báo cáo có quyền đọc dữ liệu đơn hàng và ghi vào một bucket lưu trữ. Hệ thống giám sát phát hiện tài khoản này tải xuống lượng dữ liệu lớn ngoài khung giờ thường lệ, sau đó một bucket mới được tạo trong một cloud account khác và nhận nhiều object.
+A reporting application's service account has permission to read order data and write to a storage bucket. Monitoring detects the account downloading high volumes of data outside regular hours, followed by a new bucket created in another cloud account receiving numerous objects.
 
-Đội ứng phó điều tra theo trình tự:
+The response team investigates in sequence:
 
-1. Đối chiếu audit log để xác định access key hoặc role được dùng, nguồn gọi API, thời điểm và các thao tác đọc dữ liệu.
-2. Kiểm tra workload đã sử dụng danh tính, process liên quan và thay đổi cấu hình gần thời điểm cảnh báo.
-3. Đối chiếu object access log và network flow để xác định dữ liệu được đọc, khối lượng truyền và bucket đích.
-4. Kiểm tra chủ sở hữu bucket đích, policy, quyền chia sẻ và các danh tính đã truy cập bucket.
-5. Thu thập log và thông tin cấu hình trước khi thu hồi credential; sau đó vô hiệu hóa key bị lạm dụng, giới hạn quyền của role và chặn đường truyền đã xác định.
-6. Xác định dữ liệu nào có bằng chứng đã được sao chép, dữ liệu nào chỉ có thể đã bị truy cập và khoảng thời gian log còn thiếu.
+1. Cross-check audit logs to identify the access key or role used, API call source, timestamps, and data read operations.
+2. Inspect workloads using the identity, related processes, and configuration changes near the alert time.
+3. Correlate object access logs and network flows to determine read data, transfer volume, and destination bucket.
+4. Check destination bucket owner, policies, sharing permissions, and identities accessing the bucket.
+5. Collect logs and configuration details before revoking credentials; then disable the abused key, restrict role permissions, and block the identified transfer path.
+6. Determine which data has evidence of copying, which data could only have been accessed, and windows where logs are missing.
 
-Nếu bucket đích thuộc một tài khoản do tổ chức quản lý, đội có thể cô lập quyền truy cập, giữ nguyên bằng chứng và xử lý dữ liệu theo quy trình điều tra. Nếu bucket thuộc bên ngoài, không tự ý truy cập hoặc xóa dữ liệu ở hệ thống không thuộc quyền quản lý; cần phối hợp qua đầu mối có thẩm quyền và lưu bằng chứng về yêu cầu xử lý.
+If the destination bucket belongs to an organization-managed account, the team can isolate access, preserve evidence, and handle data per investigation procedures. If the bucket is external, do not unilaterally access or delete data on systems outside organizational control; coordinate through authorized contacts and preserve evidence of remediation requests.
 
-Sau khi khôi phục, đội thay credential, thu hẹp quyền đọc và ghi của tài khoản dịch vụ, thêm giới hạn khối lượng export, cảnh báo khi tạo bucket hoặc chia sẻ liên tài khoản bất thường và kiểm tra lại các ứng dụng sử dụng cùng danh tính.
+After recovery, the team rotates credentials, narrows the service account's read and write permissions, adds export volume limits, alerts on unusual bucket creation or cross-account sharing, and audits other applications sharing the same identity.
 
-## 7. Bảo toàn chứng cứ và quản lý dữ liệu nhạy cảm
+## 7. Preserving evidence and managing sensitive data
 
-Điều tra rò rỉ dữ liệu thường phải xử lý chính dữ liệu có nguy cơ bị lộ. Chỉ thu thập phần cần thiết, giới hạn người được truy cập và lưu bằng chứng trong vị trí được phê duyệt. Không gửi tệp dữ liệu nhạy cảm qua email hoặc kênh trao đổi thông thường để nhờ kiểm tra.
+Exfiltration investigations often handle the exact data at risk of exposure. Collect only what is necessary, restrict viewer access, and store evidence in approved locations. Never send sensitive data files over email or routine chat channels for inspection.
 
-Với mỗi bằng chứng quan trọng, ghi nhận:
+For each critical piece of evidence, record:
 
-- Mã định danh, nguồn và hệ thống tạo ra bằng chứng.
-- Người thu thập, thời điểm, múi giờ và phương pháp thu thập.
-- Phạm vi thời gian, bộ lọc và truy vấn đã sử dụng.
-- Mã băm hoặc cơ chế kiểm tra tính toàn vẹn khi phù hợp.
-- Vị trí lưu trữ, quyền truy cập và lịch sử bàn giao.
-- Những giới hạn như log thiếu, thời gian lưu giữ ngắn hoặc đồng hồ không đồng bộ.
+- Identifier, source, and generating system.
+- Collector, timestamp, time zone, and collection method.
+- Time range, filters, and queries used.
+- Hashes or integrity verification mechanisms where appropriate.
+- Storage location, access permissions, and custody handoff history.
+- Limitations such as missing logs, short retention, or unsynchronized clocks.
 
-Không xóa log, snapshot hoặc tài khoản liên quan trước khi xác định yêu cầu bảo toàn. Nếu phải cô lập hoặc thu hồi credential ngay để ngăn thất thoát, ghi lại trạng thái trước và sau hành động trong phạm vi có thể.
+Do not delete related logs, snapshots, or accounts before establishing preservation requirements. If isolation or credential revocation must happen immediately to stop loss, capture before-and-after state to the extent feasible.
 
-## 8. Những sai lầm thường gặp
+## 8. Common mistakes
 
-- **Chỉ nhìn vào lưu lượng mạng:** bỏ sót dữ liệu được tải xuống qua API, chia sẻ trong SaaS hoặc đồng bộ qua công cụ hợp lệ.
-- **Đồng nhất truy cập với rò rỉ:** có sự kiện đọc dữ liệu nhưng chưa có bằng chứng dữ liệu đã được truyền ra ngoài.
-- **Chỉ theo dõi tài khoản người dùng:** bỏ qua service account, workload identity, access key và OAuth application.
-- **Chặn một địa chỉ IP duy nhất:** bỏ sót tên miền, tài khoản lưu trữ, token hoặc kênh thay thế mà kẻ tấn công còn kiểm soát.
-- **Thu hồi mọi credential ngay lập tức mà không điều phối:** có thể làm gián đoạn dịch vụ và gây mất dữ liệu điều tra; hành động khẩn cấp cần được phối hợp và ghi nhận.
-- **Xóa hoặc khởi động lại hệ thống quá sớm:** làm mất dữ liệu tạm, trạng thái tiến trình hoặc chứng cứ cần thiết.
-- **Bỏ qua dữ liệu ở bản sao:** dữ liệu có thể còn trong snapshot, backup, mailbox, cache hoặc bucket trung gian.
-- **Kết luận không có sự cố vì thiếu log:** khoảng trống quan sát phải được nêu rõ và điều tra bằng nguồn khác.
+- **Looking only at network traffic:** misses data downloaded via APIs, shared within SaaS, or synced via legitimate tools.
+- **Equating access with exfiltration:** read events exist without evidence that data was transmitted outward.
+- **Monitoring only user accounts:** overlooks service accounts, workload identities, access keys, and OAuth applications.
+- **Blocking a single IP address:** misses domains, storage accounts, tokens, or alternative channels the attacker still controls.
+- **Revoking all credentials immediately without coordination:** can disrupt services and destroy investigative data; emergency actions must be coordinated and logged.
+- **Deleting or rebooting systems too early:** destroys temporary data, process state, or required evidence.
+- **Ignoring data in copies:** data may remain in snapshots, backups, mailboxes, caches, or intermediate buckets.
+- **Concluding no incident due to missing logs:** observability gaps must be explicitly stated and investigated via other sources.
 
-## 9. Checklist điều tra đường rò rỉ dữ liệu
+## 9. Data exfiltration path investigation checklist
 
-- [ ] Đã ghi nhận thời điểm, nguồn cảnh báo, người điều phối và phạm vi ban đầu.
-- [ ] Đã bảo toàn log danh tính, endpoint, ứng dụng, cloud, proxy, DNS và network flow liên quan.
-- [ ] Đã xác định nguồn dữ liệu, loại dữ liệu, chủ sở hữu và phân loại dữ liệu.
-- [ ] Đã xác định danh tính, workload, token hoặc ứng dụng có thể đã truy cập dữ liệu.
-- [ ] Đã dựng đường từ nguồn, điểm thu thập, nơi tập kết, kênh truyền tới đích nhận.
-- [ ] Đã phân biệt dữ liệu được đọc, dữ liệu được tập kết và dữ liệu có bằng chứng đã truyền ra ngoài.
-- [ ] Đã đánh giá khoảng trống log, độ lệch thời gian và mức độ chắc chắn của kết luận.
-- [ ] Đã chọn biện pháp ngăn truyền tiếp có tính đến ảnh hưởng vận hành và bảo toàn chứng cứ.
-- [ ] Đã thu hồi hoặc giới hạn credential, quyền chia sẻ và tích hợp bị lạm dụng.
-- [ ] Đã xác định dữ liệu, bản sao, snapshot, backup và tài khoản liên quan.
-- [ ] Đã khắc phục nguyên nhân, xác minh khôi phục và tăng cường giám sát tái diễn.
-- [ ] Đã lập báo cáo, giao hành động cải thiện và xử lý nghĩa vụ thông báo theo quy trình.
+- [ ] Recorded timestamp, alert source, coordinator, and initial scope.
+- [ ] Preserved relevant identity, endpoint, application, cloud, proxy, DNS, and network flow logs.
+- [ ] Identified data sources, data types, owners, and data classification.
+- [ ] Identified identities, workloads, tokens, or apps that may have accessed the data.
+- [ ] Reconstructed path from source, collection point, staging area, and transmission channel to destination.
+- [ ] Distinguished read data, staged data, and data proven to have been transmitted outward.
+- [ ] Assessed log gaps, time skew, and conclusion confidence levels.
+- [ ] Selected measures to block continued transfer considering operational impact and evidence preservation.
+- [ ] Revoked or restricted abused credentials, sharing permissions, and integrations.
+- [ ] Identified affected data, copies, snapshots, backups, and accounts.
+- [ ] Remediated root causes, verified recovery, and heightened recurrence monitoring.
+- [ ] Produced report, assigned improvement actions, and handled notification obligations per procedure.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Điều tra đường rò rỉ dữ liệu cần kết nối bằng chứng từ danh tính, endpoint, ứng dụng, cloud và mạng để xác định dữ liệu đi từ đâu, qua những thành phần nào và có thể đã tới đích nào. Đội ứng phó phải phân biệt truy cập, tập kết và truyền dữ liệu; bảo toàn chứng cứ; ngăn việc truyền tiếp; rồi khắc phục nguyên nhân và xác minh hệ thống đã an toàn trở lại. Chất lượng kết luận phụ thuộc vào dòng thời gian rõ ràng, phạm vi dữ liệu được xác định và các giới hạn bằng chứng được công khai.
+Investigating a data exfiltration path requires connecting evidence across identity, endpoint, application, cloud, and network layers to determine where data originated, which components it traversed, and which destinations it may have reached. Responders must distinguish access, staging, and transmission; preserve evidence; stop continued transfer; then remediate root causes and verify the system is safe again. Conclusion quality depends on a clear timeline, defined data scope, and transparently stated evidence limitations.

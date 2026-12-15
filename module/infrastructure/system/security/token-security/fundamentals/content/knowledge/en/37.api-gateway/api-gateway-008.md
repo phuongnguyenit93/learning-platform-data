@@ -1,69 +1,69 @@
-# End-to-end identity propagation qua API Gateway
+# End-to-End Identity Propagation Through an API Gateway
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Một yêu cầu từ người dùng thường đi qua nhiều thành phần: trình duyệt hoặc ứng dụng di động, API Gateway, dịch vụ nghiệp vụ, dịch vụ nội bộ và đôi khi là hàng đợi xử lý bất đồng bộ. Mỗi thành phần cần biết **ai đang yêu cầu**, **dịch vụ nào đang thực sự gọi**, **quyền nào đã được cấp** và **thông tin đó đến từ nguồn nào đáng tin cậy**.
+A user request often travels through multiple components: a browser or mobile app, an API Gateway, business services, internal services, and sometimes asynchronous processing queues. Every component needs to know **who is requesting**, **which service is actually calling**, **which permissions were granted**, and **which trusted source provided that information**.
 
-**End-to-end identity propagation** (truyền ngữ cảnh danh tính xuyên suốt chuỗi xử lý) là cách bảo toàn và kiểm tra các thông tin ấy qua từng ranh giới tin cậy. Mục tiêu không nhất thiết là chuyển *cùng một token* tới mọi dịch vụ. Mục tiêu là mỗi hop nhận được **bằng chứng danh tính đúng đối tượng, đúng mục đích, còn hiệu lực và có thể kiểm chứng**, đủ để thực hiện phân quyền, ghi audit và truy vết nghiệp vụ.
+**End-to-end identity propagation** is how those facts are preserved and verified across every trust boundary. The goal is not necessarily forwarding the *exact same token* to every service. Rather, the goal is that each hop receives **identity proof that is intended for the right recipient, fit for purpose, currently valid, and verifiable**, sufficient to perform authorization, audit logging, and business traceability.
 
-Ví dụ: người dùng Alice đăng nhập và yêu cầu xem đơn hàng `42`. Gateway chuyển yêu cầu đến Orders API. Orders API gọi Inventory API để kiểm tra tồn kho. Inventory cần phân biệt:
+For example: user Alice logs in and requests to view order `42`. The Gateway forwards the request to Orders API. Orders API calls Inventory API to check stock. Inventory needs to distinguish:
 
-- **Chủ thể khởi phát**: Alice đang thực hiện nghiệp vụ xem đơn hàng.
-- **Bên gọi trực tiếp**: Orders API đang yêu cầu Inventory.
-- **Thẩm quyền thực tế**: Orders có thể được phép đọc tồn kho phục vụ đơn hàng, nhưng Alice không mặc nhiên có quyền gọi mọi API nội bộ.
-- **Nguồn chứng thực**: những thông tin trên phải được xác minh qua token, bằng chứng xác thực dịch vụ hoặc assertion tin cậy; không lấy từ một header do client tự khai.
+- **Initiating subject**: Alice performing the order-viewing operation.
+- **Direct caller**: Orders API requesting Inventory.
+- **Effective authority**: Orders may be permitted to read inventory for order processing, yet Alice does not automatically have permission to call every internal API.
+- **Authentication source**: this information must be verified via tokens, service authentication proofs, or trusted assertions; never read from a client-asserted header.
 
-Trong chủ đề bảo mật token, danh tính phải gắn với vòng đời của access token, audience, scope, issuer, kiểm tra claims, lưu trữ, thu hồi và phòng chống token bị lộ/phát lại. Nếu chỉ copy `X-User-Id` qua các lớp mà không biết ai đã xác thực nó, hệ thống dễ mắc lỗi giả mạo danh tính, *confused deputy* và vượt quyền.
+In token security, identity must be bound to the lifecycle of access tokens, audience, scope, issuer, claim validation, storage, revocation, and protection against token leakage/replay. Simply copying `X-User-Id` across layers without knowing who verified it exposes the system to identity spoofing, *confused deputy* attacks, and privilege escalation.
 
-## 2. Phân biệt các loại danh tính xuyên suốt yêu cầu
+## 2. Distinguishing Identity Concepts Across a Request
 
-Từ `identity` dễ gây hiểu lầm khi mọi hệ thống chỉ sử dụng một trường `userId`. Thực tế cần tách các khái niệm:
+The word `identity` easily causes confusion when systems use only a single `userId` field. In practice, separate these concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **End user / subject** | Người dùng hoặc chủ thể mà thao tác được thực hiện thay mặt, nếu có. | `sub=user-alice` |
-| **Client** | Ứng dụng OAuth đã xin hoặc được cấp token; không đồng nghĩa với người dùng. | `client_id=web-portal` |
-| **Calling workload / actor** | Dịch vụ đang trực tiếp thực thi hoặc gọi hop tiếp theo. | `orders-service` |
-| **Issuer** | Bên phát hành bằng chứng/token. | `iss=https://auth.example.test` |
-| **Audience** | Resource/API dự kiến được phép nhận token. | `aud=api://orders` |
-| **Authorization** | Scope, role, permission và quyết định truy cập tài nguyên cụ thể. | `orders:read` + kiểm tra chủ sở hữu đơn |
-| **Request correlation** | Định danh nối các sự kiện cùng luồng để chẩn đoán. | `traceparent`, `request-id` |
+| **End user / subject** | User or subject on whose behalf the action is executed, if any. | `sub=user-alice` |
+| **Client** | OAuth application that requested or received the token; not synonymous with the user. | `client_id=web-portal` |
+| **Calling workload / actor** | Service directly executing or calling the next hop. | `orders-service` |
+| **Issuer** | Party that issued the proof/token. | `iss=https://auth.example.test` |
+| **Audience** | Intended resource/API permitted to accept the token. | `aud=api://orders` |
+| **Authorization** | Scope, role, permission, and decision on accessing a specific resource. | `orders:read` + order ownership check |
+| **Request correlation** | Identifier linking events in the same flow for diagnostics. | `traceparent`, `request-id` |
 
-**Trace ID không phải danh tính xác thực**, và `sub` cũng không tự nói lên quyền. Một service token có `sub` là service account; một user-delegated token có thể biểu thị người dùng và actor theo chính sách của Authorization Server (AS). Khi ghi audit, cần biết cả **người dùng liên quan** lẫn **workload đã thực thi** nếu nghiệp vụ yêu cầu.
+**A Trace ID is not an authentication identity**, and `sub` alone does not express permissions. A service token carries a service account as `sub`; a user-delegated token may represent both the user and an actor per Authorization Server (AS) policy. For audit logging, record both the **associated user** and the **executing workload** when business requirements demand it.
 
-### 2.1. Ba chế độ thực thi thường gặp
+### 2.1. Three Common Execution Modes
 
-1. **Theo danh tính người dùng (user delegation/on-behalf-of)**: dịch vụ được phép gọi API khác trong phạm vi quyền của người dùng, theo token được cấp đúng resource đích và thỏa thuận ủy quyền.
-2. **Theo danh tính dịch vụ (service identity)**: dịch vụ dùng client credentials hoặc workload identity để gọi API nội bộ. Backend được phép ghi nhận người dùng khởi phát ở audit metadata đã kiểm chứng nếu cần, nhưng quyền truy cập chính thuộc về dịch vụ.
-3. **Dịch vụ tự ý đóng giả người dùng (impersonation)**: một thành phần có thể hành động như người dùng chỉ nếu hệ thống có nghiệp vụ, chính sách và dấu vết audit được chấp thuận rõ ràng. Không được mặc định `sub=alice` có thể được tự dựng bởi mọi service.
+1. **User delegation / on-behalf-of**: a service is permitted to call another API within the user's permission bounds, using a token issued for the target resource under a delegation agreement.
+2. **Service identity**: a service uses client credentials or workload identity to call internal APIs. The backend may record the initiating user in verified audit metadata if needed, yet primary access permission belongs to the service.
+3. **Uncontrolled impersonation**: a component may act as a user only when there is an explicit business need, policy, and approved audit trail. Never assume `sub=alice` can be constructed unilaterally by any service.
 
-Không nên gộp ba chế độ trên vào cùng một chuỗi `X-User-Id` để ra quyết định phân quyền.
+Do not collapse all three modes into a single `X-User-Id` string for making authorization decisions.
 
-## 3. Luồng điển hình: từ client tới backend và dịch vụ phụ thuộc
+## 3. Typical Flow: From Client to Backend and Dependent Services
 
 ```mermaid
 flowchart LR
-    U[Người dùng / Browser] -->|Đăng nhập OAuth 2.0 / OIDC| AS[Authorization Server]
-    AS -->|Token phù hợp| U
+    U[User / Browser] -->|OAuth 2.0 / OIDC Login| AS[Authorization Server]
+    AS -->|Appropriate token| U
     U -->|Request + access token| G[API Gateway]
-    G -->|Token cho Orders hoặc context được xác thực| O[Orders API]
-    O -->|Token riêng cho Inventory hoặc workload assertion| I[Inventory API]
+    G -->|Orders token or verified context| O[Orders API]
+    O -->|Inventory-specific token or workload assertion| I[Inventory API]
     AS -.->|JWKS / introspection / token exchange| G
     AS -.->|JWKS / introspection| O
     AS -.->|JWKS / introspection| I
 ```
 
-Ở luồng này, **mỗi mũi tên đi vào một API là một lần kiểm tra ranh giới tin cậy**. Thành phần nhận quyết định xem mình tin issuer nào, chấp nhận audience nào và quyền nào đủ để xử lý thao tác. Xác thực ở Gateway rất hữu ích nhưng không tự động biến mọi dữ liệu do Gateway forward thành nguồn đúng cho mọi backend.
+In this flow, **every arrow entering an API represents a trust boundary check**. The receiving component decides which issuers it trusts, which audiences it accepts, and which permissions suffice for the operation. Authentication at the Gateway is valuable, yet it does not automatically make all Gateway-forwarded data trustworthy for every backend.
 
-Một chuỗi xử lý có thể bảo toàn được danh tính ngay cả khi access token được **thay mới hoặc thu hẹp quyền** ở từng hop. Ngược lại, copy nguyên token xuyên nhiều service nhưng không kiểm audience và không tách actor có thể làm mất tính chính xác của identity propagation.
+A processing chain can preserve identity even when access tokens are **re-issued or downscoped** at each hop. Conversely, copying the exact same token across numerous services without checking audience or separating actors undermines accurate identity propagation.
 
-## 4. Dòng chảy danh tính tại từng hop
+## 4. Identity Flow at Each Hop
 
-### Hop A — Đăng nhập và cấp access token
+### Hop A — Login and Access Token Issuance
 
-Client sử dụng luồng OAuth 2.0/OIDC phù hợp với loại ứng dụng. Authorization Server xác thực người dùng khi cần, xác định client, quyền được đồng ý/cấp phát, resource đích và phát hành access token. **ID token** phục vụ việc xác thực của OIDC client, thường có `aud` là client ID; **không** dùng ID token để thay access token gọi API.
+The client uses an OAuth 2.0/OIDC flow appropriate for its application type. The Authorization Server authenticates the user when necessary, identifies the client, approved permissions, and target resource, and issues an access token. **ID tokens** serve OIDC client authentication and typically have the client ID as `aud`; **never** use an ID token instead of an access token to call APIs.
 
-Một JWT access token minh họa dành cho Orders API:
+Illustrative JWT access token intended for Orders API:
 
 ```json
 {
@@ -78,56 +78,56 @@ Một JWT access token minh họa dành cho Orders API:
 }
 ```
 
-Đây là **payload minh họa**, không phải token đã ký. Định dạng claim và quy tắc cấp token tùy AS/profile; không suy quyền chỉ từ việc giải mã payload. JWT là định dạng token, trong khi *access token*, *ID token* và *refresh token* là mục đích sử dụng. Opaque access token cũng có thể chứa metadata danh tính tại AS mà backend kiểm tra bằng introspection.
+This is an **illustrative payload**, not a signed token. Claim formats and issuance rules depend on the AS/profile; never infer permissions merely from decoding the payload. JWT is a token format, whereas *access token*, *ID token*, and *refresh token* denote intended usage. Opaque access tokens can also represent identity metadata at the AS that backends check via introspection.
 
-### Hop B — Gateway kiểm tra và định tuyến
+### Hop B — Gateway Verification and Routing
 
-Gateway thường thực thi các kiểm tra đầu vào:
+The Gateway typically enforces perimeter checks:
 
-1. Xác định route và API đích theo path/method đã chuẩn hóa, dựa vào cấu hình có kiểm soát.
-2. Xác thực access token bằng cơ chế thích hợp: chữ ký JWT với issuer/thuật toán/khóa tin cậy, hoặc opaque-token introspection; kiểm tra thời gian, loại token và trạng thái theo chính sách.
-3. Kiểm tra `aud` theo **route/resource đích**, `scope`/permission áp dụng và các ràng buộc như sender-constrained token.
-4. Từ chối request sai điều kiện. Nếu đạt, chọn mô hình truyền danh tính đã thiết kế: relay token phù hợp, đổi token, hoặc tạo assertion nội bộ đáng tin.
-5. Chỉ chuyển tới upstream được phép; loại bỏ mọi header danh tính không đáng tin từ request bên ngoài trước khi thêm các header nội bộ được xác thực.
+1. Determine the route and target API from normalized path/method using controlled configuration.
+2. Authenticate the access token via the appropriate mechanism: JWT signature with trusted issuer/algorithm/keys, or opaque-token introspection; verify timestamps, token type, and status per policy.
+3. Verify `aud` against the **target route/resource**, applicable `scope`/permissions, and constraints such as sender-constrained tokens.
+4. Reject requests failing conditions. If passed, apply the designed identity propagation model: relay an eligible token, exchange the token, or emit a trusted internal assertion.
+5. Forward only to allowed upstreams; strip all untrusted identity headers from external requests before adding verified internal headers.
 
-Gateway chỉ đóng vai trò kiểm tra ở biên **không nhất thiết phải nằm trong `aud`** của mọi token đi qua. Nếu resource thực sự là Orders API thì `aud=api://orders` có thể đúng. Gateway phải kiểm audience tương ứng route; không đặt một audience cố định cho tất cả backend rồi mặc nhiên relay.
+A Gateway acting purely as a perimeter guard **does not have to appear in `aud`** for every token traversing it. If the real resource is Orders API, `aud=api://orders` can be appropriate. The Gateway must check audience per route rather than pinning one fixed audience across all backends and blindly relaying.
 
-### Hop C — Orders API tự xác thực và phân quyền
+### Hop C — Orders API Independently Authenticates and Authorizes
 
-Orders API phải biết nguồn identity nào mình chấp nhận. Với access token, API cần xác thực issuer, token signature/introspection, audience `api://orders`, expiration và scope; tiếp đó kiểm tra quyền theo **order 42**. `scope=orders:read` chỉ cấp quyền thực hiện loại thao tác đọc; nó không chứng minh Alice sở hữu đơn của người khác.
+Orders API must know which identity sources it accepts. With access tokens, the API verifies issuer, token signature/introspection, audience `api://orders`, expiration, and scope; it then checks permissions for **order 42**. `scope=orders:read` only grants permission to perform read-type operations; it does not prove Alice owns someone else's order.
 
-Nếu backend chỉ nhận một identity assertion do Gateway phát hành, API cần xác thực assertion và bảo vệ đường gọi bằng cơ chế phù hợp (chẳng hạn mTLS/workload identity, audience nội bộ riêng, TTL ngắn, giới hạn nguồn gọi). Backend không được tin header `X-User-Id: user-admin` mà client có thể tự gửi.
+If the backend receives only a Gateway-issued identity assertion, the API must verify the assertion and protect the call path appropriately (e.g., mTLS/workload identity, dedicated internal audience, short TTL, caller restrictions). The backend must never trust a header like `X-User-Id: user-admin` that a client can send directly.
 
-### Hop D — Orders API gọi Inventory API
+### Hop D — Orders API Calls Inventory API
 
-Access token dành cho Orders API **không mặc nhiên được chấp nhận** ở Inventory API. Nếu `aud=api://orders`, Inventory API phải từ chối token này khi dùng nó như credential của mình, dù token có chữ ký hợp lệ và vẫn còn hạn.
+An access token meant for Orders API is **not automatically accepted** at Inventory API. If `aud=api://orders`, Inventory API must reject that token when presented as its own credential, even if the signature is valid and the token has not expired.
 
-Hai phương án đúng mô hình phổ biến:
+Two standard, well-modeled approaches:
 
-- **Ủy quyền tiếp (delegation/token exchange)**: Orders được AS cho phép đổi token người dùng lấy access token mới có `aud=api://inventory` và scope tối thiểu, đồng thời bảo toàn thông tin chủ thể/actor theo chính sách.
-- **Dịch vụ gọi dịch vụ (workload/service identity)**: Orders lấy token dành cho Inventory bằng danh tính của Orders, ví dụ client credentials. Nếu nghiệp vụ cần biết Alice, truyền ngữ cảnh tham chiếu đã kiểm chứng cho audit; Inventory vẫn phân quyền lệnh dựa trên service token và chính sách riêng.
+- **Downstream delegation (delegation/token exchange)**: Orders is authorized by the AS to exchange the user's token for a new access token with `aud=api://inventory` and minimal scope, preserving subject/actor details per policy.
+- **Service-to-service (workload/service identity)**: Orders obtains a token for Inventory using Orders' own identity, e.g., client credentials. If business logic needs to know about Alice, pass verified reference context for auditing; Inventory still authorizes the call based on the service token and its own policies.
 
-Không tự sửa `aud`, `sub`, `scope` trong JWT rồi ký bằng khóa dịch vụ tùy ý, trừ khi dịch vụ được thiết kế rõ ràng làm issuer/authorization service được bên nhận tin cậy.
+Never arbitrarily alter `aud`, `sub`, or `scope` inside a JWT and sign it with a random service key, unless that service is explicitly designed as an issuer/authorization service trusted by the recipient.
 
-## 5. Ba cách truyền danh tính thường dùng
+## 5. Three Common Ways to Propagate Identity
 
-| Phương án | Dữ liệu đi giữa các hop | Khi phù hợp | Rủi ro cần quản lý |
+| Approach | Data Flowing Between Hops | When Appropriate | Risks to Manage |
 | --- | --- | --- | --- |
-| **Relay nguyên access token** | Cùng access token nhận từ client | API đích là audience của token, kiến trúc cho phép backend nhận token đó | Token phát tán qua nhiều service, sai audience, replay nếu token bị lộ |
-| **Token exchange / on-behalf-of** | Access token mới do AS phát hành cho resource đích | Backend khác audience; cần ủy quyền theo người dùng, giảm scope hoặc thể hiện actor | Cấp quá nhiều quyền; lẫn chủ thể với actor; AS chưa hỗ trợ exchange |
-| **Trusted internal identity assertion** | Assertion riêng hoặc metadata được xác thực, kèm workload authentication | Kiến trúc tập trung xác thực ở biên hoặc liên kết với hệ thống backend không dùng access token người dùng | Header spoofing, thiếu audience/TTL/binding, vòng đời kiểm chứng mơ hồ |
+| **Relay original access token** | Same access token received from client | Target API is already the token's audience; architecture allows backend to receive it | Token spreading across services, wrong audience, replay if leaked |
+| **Token exchange / on-behalf-of** | New access token issued by AS for target resource | Backend has a different audience; need user delegation, narrowed scope, or actor representation | Over-granting permissions; confusing subject and actor; AS lacks exchange support |
+| **Trusted internal identity assertion** | Dedicated assertion or verified metadata, paired with workload authentication | Architecture centralizes edge auth or integrates backends not using end-user access tokens | Header spoofing, missing audience/TTL/binding, ambiguous verification lifecycle |
 
-Hai công cụ bổ trợ có vai trò khác nhau: OAuth 2.0 **Resource Indicators** (RFC 8707) giúp client yêu cầu token cho một resource cụ thể nếu AS hỗ trợ; OAuth 2.0 **Token Exchange** (RFC 8693) giúp thành phần được phép trao đổi một token thành token phù hợp cho resource khác theo chính sách của AS. Cả hai đều phục vụ audience và giới hạn quyền.
+Two complementary tools serve distinct roles: OAuth 2.0 **Resource Indicators** (RFC 8707) let clients request tokens for a specific resource if the AS supports it; OAuth 2.0 **Token Exchange** (RFC 8693) lets an authorized party exchange a token for one suited to another resource per AS policy. Both enforce audience isolation and least privilege.
 
-### 5.1. Relay access token đúng mục tiêu
+### 5.1. Targeted Access Token Relay
 
-Giả sử Gateway nhận JWT đã được AS phát cho `api://orders`. Gateway định tuyến tới Orders API, xác thực token và có thể relay nguyên token khi chính sách chấp thuận. Orders API **tự xác thực** JWT và chỉ chấp nhận audience của mình. Lúc này cả Gateway và Orders dùng chung bằng chứng, nhưng mỗi bên vẫn xác minh các điều kiện phù hợp.
+Suppose the Gateway receives a JWT issued by the AS for `api://orders`. The Gateway routes to Orders API, verifies the token, and may relay the exact token when policy permits. Orders API **independently verifies** the JWT and accepts only its own audience. Both Gateway and Orders share the same proof, yet each still checks its required conditions.
 
-Không nên relay token Orders tiếp đến Inventory chỉ vì Inventory là dependency của Orders. Nếu access token có nhiều audience, từng resource vẫn phải có mặt trong audience, kiểm tra scope và chịu rủi ro từ token đa resource; không mặc định phát đa audience chỉ để tiện relay.
+Do not relay the Orders token onward to Inventory simply because Inventory is a dependency of Orders. If an access token holds multiple audiences, each resource must still appear in the audience, check scopes, and accept the risks of multi-resource tokens; never issue multi-audience tokens by default merely for relay convenience.
 
-### 5.2. Token exchange với actor và chủ thể rõ ràng
+### 5.2. Token Exchange with Explicit Actor and Subject
 
-Một luồng token exchange minh họa:
+Illustrative token exchange flow:
 
 ```mermaid
 sequenceDiagram
@@ -137,19 +137,19 @@ sequenceDiagram
     participant AS as Authorization Server
     participant I as Inventory API
     U->>G: GET /orders/42 + token aud=orders
-    G->>O: Chuyển access token aud=orders
-    O->>O: Xác thực token, phân quyền đơn hàng
-    O->>AS: Xin token exchange cho audience Inventory
-    AS->>AS: Kiểm tra quyền exchange và chính sách delegation
-    AS-->>O: Token mới aud=inventory, quyền giới hạn
-    O->>I: Gọi API với token dành cho Inventory
-    I->>I: Kiểm tra issuer, audience, actor/scope và quyền
-    I-->>O: Kết quả
-    O-->>G: Trạng thái đơn hàng
+    G->>O: Forward access token aud=orders
+    O->>O: Verify token, authorize order
+    O->>AS: Request token exchange for Inventory audience
+    AS->>AS: Verify exchange permission and delegation policy
+    AS-->>O: New token aud=inventory, narrowed permissions
+    O->>I: Call API with Inventory token
+    I->>I: Verify issuer, audience, actor/scope, and permissions
+    I-->>O: Result
+    O-->>G: Order status
     G-->>U: Response
 ```
 
-Ví dụ yêu cầu OAuth 2.0 Token Exchange (các tham số/chứng thực client được AS quyết định):
+Example OAuth 2.0 Token Exchange request (parameters/client authentication determined by the AS):
 
 ```http
 POST /oauth2/token HTTP/1.1
@@ -165,20 +165,20 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 &scope=inventory:read
 ```
 
-AS có thể phát hành một access token mới thể hiện danh tính người dùng và actor, tùy chuẩn/profile của hệ thống. RFC 8693 định nghĩa khả năng dùng claim `act` để mô tả actor trong ngữ cảnh delegation; **không mặc định token exchange luôn tạo `act` hoặc giữ nguyên mọi claim gốc**. Backend phải dựa vào cấu hình AS và chính sách thật, phân biệt:
+The AS can issue a new access token expressing both user identity and actor, depending on the system's spec/profile. RFC 8693 defines the `act` claim to describe the actor in delegation contexts; **never assume token exchange always emits `act` or copies all original claims**. Backends must rely on actual AS configuration and policy, distinguishing:
 
-- **Ai là subject được ủy quyền?**
-- **Workload nào là actor đang thực thi?**
-- **Actor được phép thực hiện hành động gì trên resource đích?**
-- **Có điều kiện giảm quyền hoặc không được phép exchange nhiều lần không?**
+- **Who is the delegated subject?**
+- **Which workload is the executing actor?**
+- **What actions is the actor permitted to perform on the target resource?**
+- **Are there privilege-reduction conditions or limits on chained exchanges?**
 
-Quyền hiệu lực có thể bị giới hạn bởi nhiều phía (người dùng, client, workload và resource). Không nên lấy phép hợp của mọi quyền rồi coi đó là quyền được phép sử dụng.
+Effective permissions can be constrained from multiple sides (user, client, workload, and resource). Never take the union of all permissions and treat it as allowed.
 
-### 5.3. Assertion nội bộ: nhận diện nguồn và ràng buộc người nhận
+### 5.3. Internal Assertions: Source Identification and Recipient Binding
 
-Một hệ thống có thể dùng JWT assertion **nội bộ** do thành phần tin cậy phát hành, hoặc mTLS cộng metadata đã xác thực, khi backend không tiêu thụ access token bên ngoài. Assertion nội bộ phải có hợp đồng rõ ràng: issuer, audience, subject, actor/nguồn gọi, quyền được phép nếu có, thời hạn, khóa ký/cơ chế bảo vệ, chống phát lại và quy tắc truyền tiếp. Không được gọi một header `X-Authenticated-User` là đáng tin chỉ vì nó được đặt tại Gateway.
+A system can use an **internal** JWT assertion issued by a trusted component, or mTLS plus verified metadata, when backends do not consume external access tokens. Internal assertions must have an explicit contract: issuer, audience, subject, actor/caller, permitted privileges if any, expiration, signing keys/protection mechanism, replay defense, and forwarding rules. Never call an `X-Authenticated-User` header trustworthy merely because it was set at the Gateway.
 
-Ví dụ **một assertion nội bộ minh họa** (payload chưa ký):
+Example of an **illustrative internal assertion** (unsigned payload):
 
 ```json
 {
@@ -195,11 +195,11 @@ Ví dụ **một assertion nội bộ minh họa** (payload chưa ký):
 }
 ```
 
-Trong ví dụ này, `request_context` là **claim tùy biến**, còn `act` mang ngữ nghĩa actor khi sử dụng theo hợp đồng RFC 8693. Backend phải kiểm chữ ký, issuer, `aud=api://orders-internal`, thời hạn, chính sách actor và mối quan hệ tin cậy của đường gọi; không dùng trực tiếp payload trên như access token OAuth hoặc giả định đây là định dạng do một sản phẩm Gateway phát hành sẵn.
+In this example, `request_context` is a **custom claim**, while `act` carries actor semantics when used under an RFC 8693 contract. The backend must verify signature, issuer, `aud=api://orders-internal`, expiration, actor policy, and call-path trust; never treat the payload above directly as an OAuth access token or assume it is a built-in format emitted by a Gateway product.
 
-## 6. Ranh giới tin cậy và chống giả mạo identity header
+## 6. Trust Boundaries and Preventing Identity Header Spoofing
 
-Tấn công phổ biến là client cố tình gửi:
+A common attack is a client intentionally sending:
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -210,18 +210,18 @@ X-User-Roles: admin
 X-Service-Name: billing-service
 ```
 
-Nếu Gateway không loại bỏ các header bên ngoài, backend có thể nhầm `X-User-Roles: admin` là kết luận xác thực của Gateway. Giải pháp là định nghĩa **một chủ thể chịu trách nhiệm phát hành identity context** và có cơ chế chứng minh nguồn. Gateway loại bỏ những header có tên dành riêng cho nội bộ từ request không tin cậy, xác thực token, rồi chỉ tạo assertion/header mới theo policy. Backend chấp nhận nguồn được xác thực, không dựa vào việc một header xuất hiện.
+If the Gateway fails to strip external headers, the backend may mistake `X-User-Roles: admin` as the Gateway's authentication result. The fix is defining **a single party authorized to emit identity context** with a mechanism to prove its origin. The Gateway strips reserved internal header names from untrusted requests, authenticates the token, and then generates new assertions/headers per policy. Backends accept only authenticated sources rather than relying on the mere presence of a header.
 
-Đường request có thể đi vòng Gateway qua ingress phụ, service mesh, private load balancer hoặc endpoint nội bộ. Vì vậy cần kết hợp **network policy, xác thực workload giữa service, TLS/mTLS khi phù hợp, audience riêng và xác thực tại resource server**. Dòng `X-Forwarded-For`, `X-Forwarded-User`, `X-Original-URI` và những header tương tự phải được xử lý theo danh sách proxy tin cậy; chúng không tự là bằng chứng danh tính.
+Requests may bypass the Gateway via secondary ingresses, service meshes, private load balancers, or internal endpoints. Combine **network policies, service-to-service workload authentication, TLS/mTLS when appropriate, dedicated audiences, and verification at resource servers**. Headers like `X-Forwarded-For`, `X-Forwarded-User`, `X-Original-URI`, and similar fields must be processed against a trusted proxy list; they are not standalone proof of identity.
 
-Nguyên tắc **zero trust** ở đây là mỗi hop phải xác định danh tính và quyền của bên gọi dựa trên bằng chứng có thể kiểm chứng, kể cả khi đang ở mạng nội bộ. Service account và người dùng cuối là hai kiểu principal khác nhau; không mặc nhiên nâng quyền từ user sang service hoặc ngược lại.
+The **zero trust** principle here is that every hop must establish caller identity and permissions based on verifiable proof, even inside internal networks. Service accounts and end users are distinct principal types; never automatically escalate between user and service privileges.
 
-## 7. Thiết kế policy: route, audience, actor và scope
+## 7. Policy Design: Route, Audience, Actor, and Scope
 
-Một cấu hình khái niệm có thể mô tả người nhận và hành động được phép:
+A conceptual configuration can express intended recipients and permitted actions:
 
 ```yaml
-# Pseudoconfig: mô tả policy, không phải cú pháp của Gateway cụ thể.
+# Pseudoconfig: describes policy, not syntax for a specific Gateway.
 routes:
   - path: /orders/**
     methods: [GET]
@@ -244,12 +244,12 @@ outboundCalls:
       actor: orders-service
 ```
 
-Policy này chỉ là bản thiết kế. Trên hệ thống thật phải xử lý cẩn thận route rewriting, method normalization, path traversal/encoding, routes có độ ưu tiên khác nhau, quyền theo tenant và kiểm tra đối tượng nghiệp vụ. Không để client tự chọn URL upstream hoặc audience bằng một parameter tùy ý.
+This policy is only a design blueprint. Real systems must carefully handle route rewriting, method normalization, path traversal/encoding, route precedence, tenant permissions, and business object checks. Never allow clients to select upstream URLs or audiences via arbitrary parameters.
 
-Pseudocode ở resource server (Java để gợi ý quy trình, không phải đoạn copy-paste chạy độc lập):
+Pseudocode at the resource server (Java to illustrate the flow, not a standalone copy-paste snippet):
 
 ```java
-// Framework/security middleware đã xác thực JWT hoặc introspection.
+// Framework/security middleware has already validated JWT or introspection.
 VerifiedPrincipal principal = tokenVerifier.verify(
     request.bearerToken(),
     "https://auth.example.test",
@@ -266,27 +266,27 @@ if (!authorization.canReadOrder(principal.subject(), order)) {
 }
 
 audit.record(
-    principal.subject(),       // user/subject đã được xác thực
-    principal.actor(),         // actor nếu contract token cung cấp
+    principal.subject(),       // verified user/subject
+    principal.actor(),         // actor if provided by token contract
     "orders.read",
     orderId
 );
 ```
 
-`VerifiedPrincipal`, `tokenVerifier` và `authorization` là **kiểu/thành phần giả định** để thể hiện việc xác thực trước khi dùng claim. Trong Spring Security hoặc framework khác, phải cấu hình validator JWT/opaque token tương ứng, đảm bảo `aud` được kiểm chứng, sau đó mới ánh xạ principal và quyền. Chỉ parse Base64URL, gọi `JWT.decode()` hoặc nhận tên người dùng từ HTTP header chưa phải là xác thực.
+`VerifiedPrincipal`, `tokenVerifier`, and `authorization` are **hypothetical types/components** illustrating validation prior to consuming claims. In Spring Security or other frameworks, configure the corresponding JWT/opaque token validator, ensure `aud` is verified, and only then map principals and permissions. Simply Base64URL-parsing, calling `JWT.decode()`, or reading a username from an HTTP header is not authentication.
 
-## 8. Truyền danh tính qua bất đồng bộ, hàng đợi và công việc nền
+## 8. Propagating Identity Across Asynchronous Flows, Queues, and Background Jobs
 
-Khi Orders API phát sự kiện `OrderPlaced` lên queue, consumer có thể xử lý **sau khi access token người dùng hết hạn**. Không nên nhét access token hoặc refresh token của người dùng vào payload để consumer phát lại vô thời hạn.
+When Orders API publishes an `OrderPlaced` event to a queue, consumers may process it **after the user's access token has expired**. Do not stuff a user's access token or refresh token into the message payload for consumers to replay indefinitely.
 
-Thiết kế thích hợp thường gồm:
+An appropriate design usually includes:
 
-1. Producer xác thực/phân quyền yêu cầu và ghi nhận **ai đã khởi phát hành động** như audit metadata theo hợp đồng có kiểm chứng.
-2. Sự kiện có định danh, timestamp, kiểu sự kiện, dữ liệu nghiệp vụ tối thiểu, phiên bản schema và dấu vết nguồn phát phù hợp.
-3. Consumer xác thực nguồn thông điệp (quyền producer, broker ACL, chữ ký nếu cần) và chạy bằng **workload identity riêng**. Nếu consumer bắt buộc hành động thay mặt người dùng, cần cơ chế delegation/persistent authorization được thiết kế rõ, kiểm tra lại quyền khi xử lý nếu yêu cầu nghiệp vụ.
-4. Thực thi chống replay/idempotency và giới hạn quyền của consumer. Không xem `userId` trong payload là credential để truy cập API khác.
+1. The producer authenticates/authorizes the request and records **who initiated the action** as audit metadata under a verifiable contract.
+2. The event carries an identifier, timestamp, event type, minimal business data, schema version, and appropriate source provenance.
+3. The consumer authenticates message origin (producer permissions, broker ACLs, signatures if needed) and runs under its **own workload identity**. If the consumer truly must act on a user's behalf, use an explicitly designed delegation/persistent authorization mechanism and re-verify permissions at execution time if required by business rules.
+4. Enforce replay protection/idempotency and restrict consumer privileges. Never treat `userId` inside a payload as a credential to call other APIs.
 
-Ví dụ event metadata:
+Example event metadata:
 
 ```json
 {
@@ -302,101 +302,101 @@ Ví dụ event metadata:
 }
 ```
 
-`initiatedBy` là thông tin **phục vụ audit** đã được producer xác nhận tại thời điểm nghiệp vụ, **không phải bằng chứng để consumer giả danh Alice**. Quyền xử lý cần có ở consumer theo chính sách và các giới hạn nghiệp vụ, có thể kiểm quyền lại khi trạng thái thay đổi.
+`initiatedBy` is **audit-only** metadata confirmed by the producer at the time of the business action, **not proof allowing the consumer to impersonate Alice**. Processing rights must exist on the consumer under policy and business constraints, and permissions can be re-evaluated if state changes.
 
-## 9. Vòng đời token, đánh cắp và replay trên chuỗi nhiều hop
+## 9. Token Lifecycle, Theft, and Replay Across Multi-Hop Chains
 
-### 9.1. Hạn token và thu hồi
+### 9.1. Token Expiration and Revocation
 
-Một token có thể hợp lệ ở Gateway lúc `t0` nhưng hết hạn trước khi Orders gọi Inventory lúc `t1`. Không bỏ qua `exp` vì Gateway đã xác thực trước đó; token đổi mới tại hop sau phải còn hiệu lực tại thời điểm hop đó kiểm tra. Token exchange có thể phát token ngắn hạn cho API đích, giới hạn scope để giảm thiệt hại khi bị lộ.
+A token may be valid at the Gateway at `t0` yet expire before Orders calls Inventory at `t1`. Never skip `exp` checks just because the Gateway verified it earlier; a renewed/exchanged token at a later hop must still be valid at the moment that hop checks it. Token exchange can mint short-lived tokens for target APIs with narrowed scopes to reduce damage if exposed.
 
-JWT offline validation có ưu điểm giảm truy vấn AS nhưng không đồng nghĩa **thu hồi tức thì**. Khi cần khả năng thu hồi gần thời gian thực, thiết kế access token ngắn hạn, introspection hoặc cơ chế revoke/blocklist/session management phù hợp với các yêu cầu bảo mật và chi phí vận hành. Với opaque token, resource server có thể introspect `active` theo chính sách cache; kết quả cache cần được kiểm soát TTL. **Refresh token** nên được giữ tại thành phần được cho phép đổi token (client/BFF/AS), không chuyển qua mọi microservice.
+Offline JWT validation reduces AS queries, yet it does not equal **immediate revocation**. When near-real-time revocation is needed, design short-lived access tokens, introspection, or revocation/blocklist/session-management mechanisms fitting security requirements and operational cost. With opaque tokens, resource servers can introspect `active` under a cache policy; cache TTLs must be tightly controlled. **Refresh tokens** should remain at components authorized to refresh tokens (client/BFF/AS) rather than passing through every microservice.
 
-### 9.2. Bearer token khác sender-constrained token
+### 9.2. Bearer Tokens vs. Sender-Constrained Tokens
 
-Bearer token bị đánh cắp có thể bị phát lại tại **đúng audience** đến khi hết hạn hoặc bị thu hồi; audience chỉ hạn chế nơi sử dụng, không ngăn replay trong chính API đó. Bảo vệ bằng TLS, thời hạn ngắn, giảm quyền, hạn chế nơi lưu token, không ghi log token và giảm số hop cầm credential.
+A stolen bearer token can be replayed against **its valid audience** until it expires or is revoked; audience only limits where it works and does not stop replay at that exact API. Protect with TLS, short lifetimes, minimized privileges, restricted storage, zero token logging, and fewer hops handling the credential.
 
-Với **mTLS-bound access token** hoặc **DPoP-bound access token**, bên nhận còn phải kiểm bằng chứng sở hữu khóa. DPoP proof ràng buộc HTTP method/URI và các trường liên quan, vì vậy proof gửi đến URL của Gateway không mặc nhiên hợp lệ cho URL backend. Nếu Gateway termination hoặc proxy làm thay đổi hop, phải có thiết kế xác thực/chuyển giao riêng; **không** chuyển một token/proof đã bị ràng buộc với client sang hop khác như một bearer token thường.
+With **mTLS-bound access tokens** or **DPoP-bound access tokens**, recipients must also check proof of key possession. A DPoP proof binds HTTP method/URI and related fields, so a proof sent to the Gateway URL is not automatically valid for the backend URL. Where Gateway termination or proxying changes hops, implement a dedicated verification/handoff design; **never** forward a client-bound token/proof to another hop as an ordinary bearer token.
 
-### 9.3. Cảnh báo confused deputy
+### 9.3. Confused Deputy Warnings
 
-Inventory có thể tin Orders là service đáng tin, nhưng nếu Orders nhận đầu vào chưa được kiểm quyền rồi dùng service token quyền rộng để gọi Inventory, Orders đã trở thành *confused deputy*. Để ngăn điều này, Orders kiểm quyền của Alice trước khi gọi tiếp, chỉ gửi hành động/dữ liệu đã được phép, giới hạn scope của token service và Inventory vẫn kiểm tra quyền của caller cùng ngữ cảnh tài nguyên. Có quyền service không có nghĩa mọi yêu cầu chuyển tiếp đều được chấp nhận.
+Inventory may trust Orders as a legitimate service, yet if Orders accepts unverified input and uses a broad service token to call Inventory, Orders becomes a *confused deputy*. Prevent this by having Orders check Alice's permissions before calling onward, forwarding only authorized actions/data, narrowing service token scopes, and having Inventory still check caller permissions and resource context. Holding a service privilege does not mean every forwarded request should succeed.
 
-## 10. Audit và observability có thể kiểm chứng
+## 10. Verifiable Auditing and Observability
 
-Để truy vết một request end-to-end, nên kết hợp ba loại dữ liệu mà không nhầm lẫn:
+To trace a request end-to-end, combine three data categories without conflating them:
 
-| Loại dữ liệu | Mục tiêu | Nguồn đáng tin |
+| Data Category | Purpose | Trusted Source |
 | --- | --- | --- |
-| **Security identity** | User subject, issuer, client, actor, audience, scope, token type | Token/assertion đã xác thực hoặc hệ thống IAM được tin cậy |
-| **Business audit** | Ai khởi tạo, ai phê duyệt, hành động gì trên tài nguyên nào | Quyết định phân quyền và sự kiện nghiệp vụ từ service sở hữu |
-| **Distributed tracing** | Request qua những service nào, latency và lỗi ở đâu | Trace context/telemetry, thường có thể bị client khởi tạo nên không dùng làm credential |
+| **Security identity** | User subject, issuer, client, actor, audience, scope, token type | Verified token/assertion or trusted IAM system |
+| **Business audit** | Who initiated, who approved, what action on which resource | Authorization decisions and business events from the owning service |
+| **Distributed tracing** | Which services the request traversed, latency, and where errors occurred | Trace context/telemetry, often client-initiated so never used as credentials |
 
-Ví dụ log có thể dùng `traceId`, `routeId`, `verifiedIssuer`, `subjectPseudonym`, `actorId`, `decision`, `resourceType`, `outcome`. Không log nguyên `Authorization`, access token, refresh token, JWT payload chứa PII, DPoP proof hoặc bí mật client. Với định danh người dùng, áp dụng nguyên tắc tối thiểu hóa dữ liệu, phân quyền xem audit và thời hạn lưu phù hợp.
+For example, logs may include `traceId`, `routeId`, `verifiedIssuer`, `subjectPseudonym`, `actorId`, `decision`, `resourceType`, and `outcome`. Never log raw `Authorization`, access tokens, refresh tokens, JWT payloads containing PII, DPoP proofs, or client secrets. For user identifiers, apply data minimization, audit viewing access controls, and appropriate retention periods.
 
-Trace `traceparent` giúp tìm các hop của một request nhưng **không chứng minh** request đó đến từ Alice. Nếu backend cho phép quyền admin khi `traceId` trùng một pattern hay khi client tự khai `X-Actor`, đó là lỗi thiết kế phân quyền.
+A `traceparent` trace helps locate hops of a request, yet **does not prove** the request came from Alice. Allowing admin access when `traceId` matches a pattern or when a client supplies `X-Actor` is an authorization design flaw.
 
-## 11. Bảng quyết định cho các tình huống thường gặp
+## 11. Decision Matrix for Common Scenarios
 
-| Tình huống | Cách xử lý đúng | Điều cần từ chối |
+| Scenario | Correct Handling | What to Reject |
 | --- | --- | --- |
-| Gateway nhận access token `aud=orders`, gọi Orders | Có thể relay sau xác thực/policy; Orders tự kiểm tra `aud` và phân quyền | Dùng token đó cho mọi backend |
-| Orders cần gọi Inventory theo quyền Alice | Xin/đổi token dành cho Inventory theo policy delegation | Copy token `aud=orders` hoặc tự đổi `sub/aud` |
-| Orders gọi Inventory vì tác vụ nội bộ của Orders | Dùng service identity với quyền tối thiểu của Orders | Giả làm Alice chỉ vì request xuất phát từ Alice |
-| Client gửi `X-User-Roles: admin` | Gateway loại bỏ header không đáng tin; backend tin assertion có xác thực | Tin header từ client |
-| Token opaque chưa thể xác minh audience | Introspection/contract AS trước khi chấp nhận | Suy audience từ chuỗi token hoặc scope |
-| Service xử lý queue sau nhiều giờ | Dùng workload identity, provenance audit, kiểm quyền/idempotency phù hợp | Lưu rồi phát lại access token người dùng đã hết hạn |
-| DPoP/mTLS-bound token đi qua Gateway | Thiết kế xác minh proof ở từng hop hoặc đổi token hợp lệ | Relay như bearer token không còn binding |
-| Token có scope đúng nhưng user không sở hữu resource | Trả lỗi phân quyền tài nguyên | Cho qua chỉ vì scope hợp lệ |
+| Gateway receives `aud=orders` access token, calls Orders | May relay after verification/policy; Orders checks `aud` and authorizes | Reusing that token for every backend |
+| Orders needs to call Inventory using Alice's permissions | Request/exchange an Inventory token per delegation policy | Copying the `aud=orders` token or editing `sub/aud` |
+| Orders calls Inventory for Orders' own internal task | Use service identity with least-privilege Orders permissions | Impersonating Alice merely because the request started with Alice |
+| Client sends `X-User-Roles: admin` | Gateway strips untrusted headers; backend trusts verified assertions | Trusting client headers |
+| Opaque token whose audience is not yet verified | Introspect / AS contract before accepting | Inferring audience from token string or scopes |
+| Service processes queue hours later | Use workload identity, provenance audit, proper authz/idempotency | Storing and replaying expired user access tokens |
+| DPoP/mTLS-bound token traverses Gateway | Design per-hop proof verification or valid token exchange | Relaying as an unbound bearer token |
+| Token has matching scope, but user does not own resource | Return resource authorization error | Allowing access solely because scope passed |
 
-### HTTP lỗi nên phân biệt
+### HTTP Error Codes to Distinguish
 
-Với Bearer Token (RFC 6750), access token thiếu/hết hạn/sai chữ ký/sai audience thường dẫn đến `401 Unauthorized` và `WWW-Authenticate` phù hợp (`invalid_token` khi thích hợp). Nếu token hợp lệ nhưng thiếu scope hoặc quyền, thường là `403 Forbidden` (`insufficient_scope` khi áp dụng). Tránh trả về token nguyên vẹn, khóa, nội dung introspection nhạy cảm hoặc chi tiết nội bộ trong response lỗi.
+With Bearer Tokens (RFC 6750), missing/expired/invalid-signature/wrong-audience access tokens typically yield `401 Unauthorized` and an appropriate `WWW-Authenticate` (`invalid_token` when applicable). If the token is valid yet lacks scope or permissions, return `403 Forbidden` (`insufficient_scope` when applicable). Avoid returning raw tokens, keys, sensitive introspection bodies, or internal details in error responses.
 
-## 12. Checklist thực hành và kịch bản kiểm thử
+## 12. Practice Checklist and Test Scenarios
 
-Khi thiết kế **end-to-end identity propagation**, có thể rà soát theo chuỗi:
+When designing **end-to-end identity propagation**, walk through the chain:
 
-1. Xác định user, OAuth client, caller workload và resource server **cho từng hop**; phân biệt người khởi phát với caller thực tế.
-2. Xác định issuer, audience, scope, quyền tài nguyên và nơi xác thực mỗi bằng chứng.
-3. Quyết định relay, exchange hay service token dựa trên **đối tượng nhận và loại quyền**; ghi rõ chính sách.
-4. Loại bỏ header spoofing từ ngoài biên; ràng buộc các assertion nội bộ với issuer, audience, TTL, nguồn gọi và phương pháp xác minh.
-5. Thiết kế liên kết audit và trace; bảo đảm trace ID không bao giờ thay thế xác thực.
-6. Kiểm tra token hết hạn/thu hồi, sender-constrained token, bất đồng bộ và bảo vệ token trong log, cache, message.
-7. Kiểm thử các đường vòng Gateway và trường hợp lỗi cross-service.
+1. Identify user, OAuth client, caller workload, and resource server **for every hop**; separate initiator from direct caller.
+2. Specify issuer, audience, scope, resource permissions, and where each proof is verified.
+3. Choose relay, exchange, or service token based on **target recipient and privilege type**; document policies clearly.
+4. Strip spoofed headers at the perimeter; bind internal assertions to issuer, audience, TTL, caller origin, and verification method.
+5. Design audit and trace correlation; ensure trace IDs never replace authentication.
+6. Verify token expiration/revocation, sender-constrained tokens, asynchronous flows, and token protection across logs, caches, and messages.
+7. Test Gateway bypass paths and cross-service failure cases.
 
-Các test nên có cả kết quả thành công lẫn từ chối:
+Tests should cover both allow and deny outcomes:
 
-| Test | Bối cảnh | Kỳ vọng |
+| Test | Context | Expected Outcome |
 | --- | --- | --- |
-| T1 | Alice có token `aud=orders` + `orders:read`, truy cập order của mình | Token được xác thực; yêu cầu được cho qua nếu policy/tài nguyên cho phép |
-| T2 | Token `aud=billing` được gửi đến Orders | Bị từ chối dù chữ ký/issuer hợp lệ |
-| T3 | Orders forward token `aud=orders` tới Inventory | Inventory từ chối sai audience |
-| T4 | Orders đổi token hợp lệ cho `aud=inventory` với scope tối thiểu | Inventory chấp nhận ở lớp token nếu issuer/actor/claim khác hợp lệ, sau đó phân quyền |
-| T5 | Alice có scope đọc nhưng truy cập order của Bob | Bị từ chối tại kiểm tra quyền tài nguyên |
-| T6 | Client tự gửi `X-User-Id: admin` | Không tác động đến principal mà backend đã xác thực |
-| T7 | Truy cập trực tiếp backend bỏ qua Gateway | Vẫn phải có xác thực/ủy quyền hoặc bị chặn bởi policy ingress |
-| T8 | JWT hết hạn, opaque token `active=false` hoặc token bị thu hồi theo policy | Bị từ chối dù metadata user đúng |
-| T9 | DPoP/mTLS-bound token không có bằng chứng phù hợp tại hop | Bị từ chối |
-| T10 | Event queue có `initiatedBy=Alice` nhưng consumer không có quyền workload | Consumer không được thực hiện thao tác chỉ nhờ `initiatedBy` |
-| T11 | Một request có trace ID hợp lệ nhưng không có credential | Không được dùng trace ID để suy identity |
-| T12 | Service A gửi header giả là Service B | Bị bác bỏ bởi workload authentication hoặc xác thực assertion |
+| T1 | Alice has `aud=orders` + `orders:read` token, accesses her own order | Token verified; request allowed if policy/resource permits |
+| T2 | Token with `aud=billing` sent to Orders | Rejected even if signature/issuer are valid |
+| T3 | Orders forwards `aud=orders` token to Inventory | Inventory rejects wrong audience |
+| T4 | Orders exchanges for valid `aud=inventory` token with minimal scope | Inventory accepts at token layer if issuer/actor/claims valid, then authorizes |
+| T5 | Alice has read scope yet accesses Bob's order | Rejected at resource authorization check |
+| T6 | Client injects `X-User-Id: admin` | Has no effect on backend's verified principal |
+| T7 | Direct backend access bypassing Gateway | Still protected by authn/authz or blocked by ingress policy |
+| T8 | Expired JWT, opaque token `active=false`, or revoked token per policy | Rejected even if user metadata matches |
+| T9 | DPoP/mTLS-bound token lacking valid proof at hop | Rejected |
+| T10 | Queue event has `initiatedBy=Alice`, consumer lacks workload permission | Consumer cannot execute action merely via `initiatedBy` |
+| T11 | Request carries valid trace ID but no credentials | Trace ID never used to infer identity |
+| T12 | Service A sends header pretending to be Service B | Rejected by workload authentication or assertion verification |
 
-Trong một hệ thống có nhiều microservice, hãy kiểm thử cả **thất bại ở giữa chuỗi**: nếu token exchange không thành công, Orders phải trả lỗi phù hợp; không fallback sang service token quá quyền hoặc relay token sai audience để cố tiếp tục.
+In microservice architectures, also test **mid-chain failures**: if token exchange fails, Orders must return an appropriate error; never fall back to an overly privileged service token or relay a wrong-audience token just to keep going.
 
-## 13. Kết luận kiến thức và chuẩn tham khảo
+## 13. Conclusions and Reference Standards
 
-**Danh tính end-to-end không đồng nghĩa token end-to-end.** Những gì cần truyền qua từng hop là *ngữ nghĩa danh tính có thể kiểm chứng*: ai là chủ thể, ai là actor gọi trực tiếp, token dành cho API nào, quyền gì đã được AS cấp, và service nào chịu trách nhiệm ra quyết định phân quyền cuối cùng. Gateway xác thực và thực thi policy ở biên; mỗi resource server cần bằng chứng tin cậy dành cho chính mình. Relay dùng khi audience phù hợp, token exchange dùng khi cần token khác cho resource mới, và service identity dùng khi quyền thực thi thuộc workload.
+**End-to-end identity does not mean an end-to-end token.** What must cross each hop is *verifiable identity semantics*: who the subject is, who the direct caller actor is, which API the token targets, which permissions the AS granted, and which service makes the final authorization decision. The gateway authenticates and enforces perimeter policies; every resource server needs trusted proof intended specifically for itself. Use relay when audience matches, token exchange when a new token is needed for a different resource, and service identity when execution authority belongs to the workload.
 
-Đọc thêm các chuẩn nền tảng:
+Further reading on foundational standards:
 
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): các vai trò OAuth, access token và client credentials.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, client và thông tin xác thực người dùng.
-- [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519): `iss`, `sub`, `aud`, `exp` và các claim chuẩn.
-- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): kiểm tra token đúng ngữ cảnh và giảm rủi ro nhầm token.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile và yêu cầu xác minh JWT access token.
-- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): xác định resource/audience khi xin token.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): đổi token, actor và delegation.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): xác minh opaque token và trạng thái `active`.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer token trong HTTP và phản hồi lỗi.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): ràng buộc token với khóa và bằng chứng HTTP.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): OAuth roles, access tokens, and client credentials.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID tokens, clients, and user authentication claims.
+- [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519): `iss`, `sub`, `aud`, `exp`, and standard claims.
+- [RFC 8725 — JWT Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): context-aware token validation and reducing token confusion risks.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile and validation requirements for JWT access tokens.
+- [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): specifying resource/audience when requesting tokens.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): exchanging tokens, actors, and delegation.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): verifying opaque tokens and `active` status.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer tokens in HTTP and error responses.
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): binding tokens to keys and HTTP proofs.

@@ -1,320 +1,320 @@
-# Stolen device response — Ứng phó khi thiết bị bị trộm
+# Stolen device response — Responding when a device is stolen
 
-Trong chương **Device Loss Recovery** của module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, **stolen device response** là quy trình giảm quyền truy cập của người đang giữ thiết bị bị trộm, kiểm soát các bí mật có thể bị lộ và giúp chủ tài khoản thiết lập lại khả năng xác thực an toàn.
+In the **Device Loss Recovery** chapter of the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, **stolen device response** is the workflow for reducing access privileges of whoever holds a stolen device, controlling secrets that may have been exposed, and helping the account owner re-establish safe authentication capability.
 
-Một chiếc điện thoại hoặc laptop có thể đồng thời chứa session đang đăng nhập, passkey, ứng dụng TOTP, SIM nhận SMS, email khôi phục và kho mật khẩu. Vì vậy, “đăng xuất thiết bị” không đồng nghĩa đã thu hồi mọi quyền, còn “đổi mật khẩu” không bảo đảm session cũ hoặc passkey bị ảnh hưởng đã mất hiệu lực.
+A phone or laptop may simultaneously hold signed-in sessions, passkeys, a TOTP app, a SIM receiving SMS, recovery email, and a password vault. Therefore, "signing out a device" does not mean all privileges have been revoked, and "changing the password" does not guarantee that old sessions or affected passkeys have lost validity.
 
-Bài học trình bày một thiết kế tham khảo cho nền tảng có nhiều thiết bị, nhiều phương tiện xác thực và các dịch vụ độc lập. Mục tiêu là xử lý đúng quyền thực tế ở phía server, không chỉ thay nhãn trạng thái trên màn hình quản lý thiết bị.
+This lesson presents a reference design for platforms with multiple devices, multiple authentication factors, and independent services. The goal is to handle actual privileges properly on the server side, rather than merely changing a status label on a device management screen.
 
-## 1. Ba kết quả cần đạt và thứ tự ưu tiên
+## 1. Three outcomes to achieve and priority order
 
-Một quy trình đầy đủ có ba nhóm công việc:
+A complete workflow has three groups of work:
 
-| Nhóm | Câu hỏi cần trả lời | Kết quả cần đạt |
+| Group | Question to answer | Outcome to achieve |
 |---|---|---|
-| Cô lập quyền truy cập | Thiết bị và bí mật liên quan còn làm được gì? | Các đường truy cập bị ảnh hưởng bị chặn hoặc giới hạn |
-| Khắc phục bí mật và thay đổi trái phép | Kẻ giữ thiết bị có thể đăng nhập lại bằng cách nào? | Credential, kênh recovery và quyền mới được rà soát, xử lý |
-| Khôi phục cho chủ tài khoản | Người hợp lệ sẽ xác thực từ đâu và bằng gì? | Đăng ký phương tiện thay thế và cấp session mới đúng chính sách |
+| Isolate access privileges | What can the device and related secrets still do? | Affected access paths are blocked or restricted |
+| Remediate secrets and unauthorized changes | How could whoever holds the device sign in again? | Credentials, recovery channels, and new privileges are reviewed and handled |
+| Recover for the account owner | Where and with what will the legitimate user authenticate? | Replacement factors are registered and new sessions issued per policy |
 
-Không bắt chủ tài khoản hoàn tất mọi thủ tục khôi phục rồi mới được báo mất thiết bị. Trong thời gian chờ đó, session hoặc authenticator trên thiết bị bị trộm có thể vẫn hoạt động.
+Do not force the account owner to complete every recovery step before being allowed to report a stolen device. During that waiting period, sessions or authenticators on the stolen device may remain active.
 
-Ngược lại, quyền báo sự cố không được tự biến thành quyền đổi email, xóa MFA hoặc đăng ký một passkey mới. Mỗi nhóm thao tác cần mức bằng chứng và phạm vi quyền riêng.
+Conversely, incident reporting privileges must not turn into privileges to change email, remove MFA, or register a new passkey. Each group of operations needs its own level of evidence and privilege scope.
 
-Thiết kế nên thể hiện các mốc tách biệt:
+The design should represent distinct milestones:
 
 ~~~text
-Đã nhận báo cáo
-  -> đã chặn quyền ở nguồn có thẩm quyền
-  -> các hệ thống liên quan đã thực thi giới hạn
-  -> đã xử lý bí mật và thay đổi đáng ngờ
-  -> chủ tài khoản đã khôi phục phương tiện an toàn
+Report received
+  -> privileges blocked at authoritative source
+  -> related systems have enforced restrictions
+  -> secrets and suspicious changes handled
+  -> account owner has restored safe authentication factors
 ~~~
 
-Nếu chỉ hoàn thành mốc thứ hai, giao diện không nên tuyên bố “tài khoản đã được bảo vệ hoàn toàn”.
+If only the second milestone is completed, the UI should not declare "the account is completely protected."
 
-## 2. Thiết bị không phải một credential duy nhất
+## 2. A device is not a single credential
 
-### 2.1. Lập bản đồ quyền có thể nằm trên thiết bị
+### 2.1. Mapping privileges that may reside on a device
 
-| Thành phần | Rủi ro khi bị trộm | Hành động cần đánh giá |
+| Component | Risk when stolen | Action to evaluate |
 |---|---|---|
-| Cookie/session ứng dụng | Tiếp tục đọc dữ liệu và thao tác như người dùng | Thu hồi session và các ID thuộc cùng phiên logic |
-| Refresh token | Tạo access token mới dù access token hiện tại hết hạn | Thu hồi token family hoặc grant tương ứng |
-| Access token tự chứa | Dịch vụ có thể tiếp tục chấp nhận tới khi có cơ chế chặn | Introspection, epoch, denylist hoặc giới hạn tương đương |
-| Passkey gắn thiết bị | Kẻ giữ máy có thể sử dụng nếu vượt được cơ chế kích hoạt | Vô hiệu credential phía dịch vụ khi thuộc phạm vi xâm phạm |
-| Passkey đồng bộ | Một credential có thể có bản sao trên nhiều thiết bị | Đánh giá cả credential và tài khoản đồng bộ |
-| TOTP | Seed có thể còn dùng trên máy hoặc đã được sao chép | Vô hiệu binding cũ; đăng ký seed mới sau xác minh |
-| SIM/eSIM và SMS | Nhận mã xác thực hoặc recovery | Đánh giá độ tin cậy của số, phối hợp với nhà mạng |
-| Email và kho mật khẩu | Tạo đường reset hoặc lộ nhiều bí mật khác | Bảo vệ các tài khoản gốc và thay bí mật có khả năng lộ |
-| Recovery code đã lưu | Vượt qua một phần luồng xác thực thông thường | Thu hồi hoặc thay bộ mã bị ảnh hưởng |
-| API key, chứng thư, token ứng dụng | Tiếp tục gọi API ngoài session trình duyệt | Thu hồi theo cơ chế riêng |
-| Dữ liệu offline, tệp tải xuống | Có thể được đọc không cần server | Đánh giá lộ dữ liệu; server không thể thu hồi bản đã sao chép |
+| App cookie/session | Continues reading data and acting as the user | Revoke the session and IDs belonging to the same logical session |
+| Refresh token | Generates new access tokens even after current access token expires | Revoke the corresponding token family or grant |
+| Self-contained access token | Services may continue accepting until a blocking mechanism applies | Introspection, epoch, denylist, or equivalent restriction |
+| Device-bound passkey | Whoever holds the device may use it if activation is bypassed | Invalidate the credential service-side when within compromise scope |
+| Synced passkey | One credential may have copies across multiple devices | Assess both the credential and the sync account |
+| TOTP | Seed may still be usable on the device or have been copied | Invalidate the old binding; register a new seed after verification |
+| SIM/eSIM and SMS | Receives authentication or recovery codes | Assess trust in the number, coordinate with the carrier |
+| Email and password vault | Creates reset paths or exposes many other secrets | Protect root accounts and replace secrets likely exposed |
+| Stored recovery codes | Bypasses part of the normal authentication flow | Revoke or replace the affected code set |
+| API keys, certificates, app tokens | Continues calling APIs outside browser sessions | Revoke via dedicated mechanisms |
+| Offline data, downloaded files | May be readable without the server | Assess data exposure; server cannot revoke already-copied files |
 
-Nền tảng không nhất thiết biết mọi thứ trên thiết bị. Mục tiêu là có bản đồ đủ tin cậy cho những quyền do chính nền tảng quản lý và hướng dẫn rõ phần thuộc hệ thống khác.
+The platform does not necessarily know everything on the device. The goal is to have a sufficiently reliable map of privileges managed by the platform itself and clear guidance for parts belonging to other systems.
 
-### 2.2. Device ID chỉ có ý nghĩa trong mô hình quản lý của sản phẩm
+### 2.2. Device ID is meaningful only within the product's management model
 
-Một `device_id` có thể là ID cài đặt ứng dụng, ID đăng ký push hoặc bản ghi thiết bị do server cấp. Nó không tự là số định danh vật lý duy nhất, khó giả mạo và không đổi.
+A `device_id` may be an app installation ID, a push registration ID, or a server-issued device record. It is not by itself a unique, unforgeable, immutable physical identifier.
 
-IP, User-Agent, tên máy và fingerprint hỗ trợ nhận diện trên giao diện nhưng không tự chứng minh ai đang giữ thiết bị. Đừng cho client gửi một device ID tùy ý rồi suy ra họ có quyền thu hồi mọi session mang ID đó.
+IP, User-Agent, machine name, and fingerprints help with UI identification but do not prove who holds the device. Do not let a client send an arbitrary device ID and infer they have authority to revoke all sessions carrying that ID.
 
-Liên kết đáng tin có thể gồm:
+Reliable associations may include:
 
 ~~~text
 account_id + tenant_id
   -> device_registration
   -> session_family
   -> refresh_token_family
-  -> credential_binding hoặc device_key
+  -> credential_binding or device_key
   -> notification_endpoint
 ~~~
 
-Mỗi liên kết cần nguồn gốc, trạng thái và phiên bản. Không giả định mọi credential được tạo khi truy cập từ cùng một trình duyệt đều chỉ tồn tại trên trình duyệt đó.
+Each association needs provenance, state, and version. Do not assume every credential created while accessing from the same browser exists only in that browser.
 
-### 2.3. Khóa màn hình không phải bằng chứng thiết bị còn an toàn
+### 2.3. Screen lock is not proof the device remains safe
 
-Thông tin “máy đang khóa” hữu ích cho đánh giá rủi ro nhưng có thể thiếu hoặc đã cũ. Kẻ trộm có thể biết mã mở khóa, máy có thể bị lấy khi đang mở hoặc dữ liệu đã được truy cập trước lúc khóa từ xa có hiệu lực.
+Information that "the device is locked" is useful for risk assessment but may be incomplete or stale. The thief may know the unlock code, the device may have been taken while unlocked, or data may have been accessed before remote lock took effect.
 
-Cũng không nên suy ra private key chắc chắn đã bị xuất chỉ vì máy bị trộm. Cần phân biệt nguy cơ sử dụng credential trên máy, nguy cơ sao chép bí mật và bằng chứng xâm phạm thực tế. Quyết định cô lập có thể cần thực hiện trước khi điều tra xong các khả năng đó.
+Nor should one infer that a private key was definitely extracted just because the device was stolen. Distinguish the risk of credential use on the device, the risk of secret copying, and actual evidence of compromise. Isolation decisions may need to be executed before investigation of those possibilities finishes.
 
-## 3. Phân loại báo cáo và chọn phạm vi cô lập
+## 3. Classifying reports and choosing isolation scope
 
-### 3.1. Những câu hỏi hỗ trợ quyết định
+### 3.1. Questions to support the decision
 
-- Thiết bị nào bị lấy và người dùng còn thiết bị nào để thao tác?
-- Máy bị lấy khi đang mở khóa hay chưa xác định được?
-- Mã mở khóa, mật khẩu hoặc secret có khả năng bị người khác biết không?
-- Những session, credential và kênh recovery nào liên quan?
-- Có thay email, số điện thoại, MFA hoặc quyền truy cập gần thời điểm sự cố không?
-- Người yêu cầu đang chứng minh quyền bằng phương tiện nào, phương tiện đó có nằm trên máy bị trộm không?
-- Hệ thống có thể cô lập chính xác một thiết bị hay chỉ biết tài khoản có nguy cơ?
+- Which device was taken, and which devices does the user still have to act from?
+- Was the device taken while unlocked or is that unknown?
+- Could the unlock code, password, or secrets be known to someone else?
+- Which sessions, credentials, and recovery channels are involved?
+- Were email, phone number, MFA, or access privileges changed around the time of the incident?
+- By what factor is the requester proving authority, and is that factor on the stolen device?
+- Can the system isolate one device precisely or does it only know the account is at risk?
 
-Những câu hỏi này phục vụ định tuyến và đánh giá rủi ro. Câu trả lời “tôi bị mất điện thoại” hoặc biết model máy không tự là bằng chứng cấp quyền quản lý tài khoản.
+These questions serve routing and risk assessment. An answer of "I lost my phone" or knowing the device model is not by itself evidence granting account management privileges.
 
-### 3.2. Cô lập có mục tiêu hay mở rộng toàn tài khoản?
+### 3.2. Targeted isolation or account-wide expansion?
 
-| Mức hiểu biết | Hướng xử lý có thể phù hợp |
+| Level of knowledge | Potentially appropriate handling direction |
 |---|---|
-| Xác định rõ session và credential riêng của thiết bị | Thu hồi tập quyền có mục tiêu; rà soát đường truy cập liên quan |
-| Có khả năng lộ mật khẩu hoặc recovery code | Mở rộng sang bí mật và các quyền được tạo từ chúng |
-| Không thể giới hạn phạm vi hoặc đã thấy thay đổi bảo mật trái phép | Thu hồi rộng hơn và áp dụng trạng thái tài khoản hạn chế |
-| Chỉ có báo cáo công khai chưa xác minh | Tiếp nhận an toàn, yêu cầu bằng chứng; chưa cấp quyền khóa tùy ý |
-| Bằng chứng đủ cho báo mất nhưng chưa đủ cho recovery | Cho hành động bảo vệ trong phạm vi chính sách; giữ bước khôi phục riêng |
+| Device's own sessions and credentials clearly identified | Targeted revocation of that privilege set; review related access paths |
+| Potential exposure of password or recovery codes | Expand to secrets and privileges created from them |
+| Unable to bound scope or unauthorized security changes already seen | Broader revocation and apply restricted account state |
+| Only unverified public report | Intake safely, request evidence; do not yet grant arbitrary locking authority |
+| Evidence sufficient for loss report but not yet for recovery | Allow protective actions within policy scope; keep recovery step separate |
 
-Đăng xuất mọi phiên có thể phù hợp khi không xác định được phạm vi. Tuy nhiên, đó là quyết định có tác động tới người dùng hợp lệ và phải dựa trên quyền báo sự cố đã được xác minh tương ứng.
+Signing out all sessions may be appropriate when scope cannot be determined. However, that decision impacts the legitimate user and must be based on correspondingly verified incident-reporting authority.
 
-Không mặc định giữ lại “phiên hiện tại” như một phiên an toàn. Người gọi có thể đang dùng chính thiết bị bị trộm hoặc một session bị sao chép. Việc giữ lại phải dựa trên bằng chứng và nguồn gốc phiên đủ tin cậy.
+Do not assume "the current session" should be kept as a safe session. The caller may be using the stolen device itself or a copied session. Retaining it must be based on sufficiently trusted evidence and session provenance.
 
-## 4. Cho báo mất nhanh nhưng không mở đường chiếm đoạt
+## 4. Allowing fast loss reporting without opening a takeover path
 
-### 4.1. Tách quyền bảo vệ khỏi quyền đăng nhập lại
+### 4.1. Separating protective privileges from re-login privileges
 
-Nên định nghĩa các capability nghiệp vụ có phạm vi hẹp:
+Narrowly scoped business capabilities should be defined:
 
 ~~~text
 REPORT_STOLEN_DEVICE:
-  Ghi nhận một báo cáo có bằng chứng theo chính sách.
+  Record a report with evidence per policy.
 
 CONTAIN_DEVICE_ACCESS:
-  Chặn tập quyền đã được server xác định.
+  Block the server-identified privilege set.
 
 REVIEW_ACCOUNT_SECURITY:
-  Xem dữ liệu bảo mật tối thiểu trong phạm vi cho phép.
+  View minimal security data within allowed scope.
 
 REPLACE_AUTHENTICATOR:
-  Đăng ký phương tiện thay thế sau xác minh đủ điều kiện.
+  Register a replacement factor after qualifying verification.
 
 RESTORE_NORMAL_ACCESS:
-  Kết thúc trạng thái hạn chế và cấp quyền truy cập theo chính sách.
+  End the restricted state and grant access privileges per policy.
 ~~~
 
-Một capability `CONTAIN_DEVICE_ACCESS` không được dùng ở endpoint reset mật khẩu hoặc thêm passkey. Kết quả xử lý báo mất không tự tạo session đăng nhập đầy đủ.
+A `CONTAIN_DEVICE_ACCESS` capability must not be usable at password-reset or passkey-addition endpoints. The result of handling a loss report must not automatically create a full login session.
 
-NIST phân biệt báo mất hoặc xâm phạm authenticator với khôi phục quyền truy cập: một phương tiện dự phòng có thể được dùng để báo sự cố, và việc báo có thể chỉ yêu cầu một yếu tố trong phạm vi được mô tả. Tài liệu yêu cầu xử lý authenticator bị xâm phạm kịp thời. Không nên biến yêu cầu MFA đầy đủ của bước khôi phục thành rào cản tuyệt đối cho mọi hành động báo mất. [NIST SP 800-63B-4 — Loss, Theft, Damage, and Compromise](https://pages.nist.gov/800-63-4/sp800-63b/events/#loss-theft-damage-and-compromise).
+NIST distinguishes reporting lost or compromised authenticators from restoring access privileges: a backup method may be used to report an incident, and reporting may require only a single factor within the described scope. The standard requires handling compromised authenticators promptly. Full MFA requirements for the recovery step should not become an absolute barrier to every loss-reporting action. [NIST SP 800-63B-4 — Loss, Theft, Damage, and Compromise](https://pages.nist.gov/800-63-4/sp800-63b/events/#loss-theft-damage-and-compromise).
 
-Việc áp dụng cụ thể vẫn cần chính sách chống lạm dụng. Một bằng chứng đủ để tạm hạn chế một authenticator không tự đủ để biết toàn bộ hồ sơ hoặc nhận token mạnh hơn.
+Concrete application still requires anti-abuse policy. Evidence sufficient to temporarily restrict an authenticator is not by itself sufficient to view the full profile or receive stronger tokens.
 
-### 4.2. Khi không còn phương tiện trên thiết bị khác
+### 4.2. When no factor remains on another device
 
-Các đường có thể được chuẩn bị trước gồm:
+Pre-prepared paths may include:
 
-- Hardware security key hoặc authenticator khác đã đăng ký.
-- Recovery code được cất riêng khỏi thiết bị bị trộm.
-- Kênh recovery đã thiết lập và còn đáng tin.
-- Quy trình hỗ trợ có bằng chứng phù hợp với mô hình tài khoản.
+- Another registered hardware security key or authenticator.
+- Recovery codes stored separately from the stolen device.
+- An established and still-trusted recovery channel.
+- A support workflow with evidence appropriate to the account model.
 
-Không yêu cầu duyệt push trên chính điện thoại đã bị trộm để cho phép báo mất điện thoại. Nếu kênh đó nằm trong phạm vi nghi ngờ, không dùng nó làm bằng chứng độc lập duy nhất.
+Do not require push approval on the stolen phone itself to allow reporting that phone stolen. If that channel is within the suspected scope, do not use it as the sole independent evidence.
 
-Nếu tài khoản chưa từng được gắn với danh tính thật, giấy tờ mới xuất trình không tự chứng minh người mang giấy tờ sở hữu tài khoản trước đây. Quy trình hỗ trợ phải biết bằng chứng nào thực sự liên hệ với tài khoản.
+If the account has never been bound to a real-world identity, newly presented identity documents do not prove the bearer owned the account previously. Support workflows must know which evidence actually links to the account.
 
-### 4.3. Ngăn gây gián đoạn bằng báo cáo giả
+### 4.3. Preventing disruption via false reports
 
-Biểu mẫu công khai nên có giới hạn và phản hồi không tiết lộ tài khoản. Trước khi áp dụng tác dụng bảo vệ cần xác minh đúng phạm vi, thay vì chỉ nhận account ID hoặc email.
+Public forms should have rate limits and responses that do not disclose account existence. Before applying protective effects, verify the proper scope rather than merely accepting an account ID or email.
 
-Giới hạn theo tài khoản, nguồn truy cập, context, tenant và ngân sách tổng. Không cho tạo nhiều báo cáo để liên tục khóa tài khoản của người khác, nhưng cũng không để ngân sách bị người lạ tiêu hết làm chủ tài khoản không thể báo thật.
+Limit by account, access source, context, tenant, and total budget. Prevent creating many reports to repeatedly lock someone else's account, while also preventing strangers from exhausting the budget and blocking the legitimate owner from filing a real report.
 
-Các chính sách giới hạn cần có đường xử lý cho người dùng hợp lệ. CAPTCHA hoặc việc biết tên thiết bị không thay thế kiểm tra quyền.
+Limiting policies need handling paths for legitimate users. CAPTCHA or knowing a device name does not replace authorization checks.
 
-## 5. Thu hồi session, token và kết nối đang hoạt động
+## 5. Revoking active sessions, tokens, and connections
 
-### 5.1. Thu hồi ở phía server
+### 5.1. Server-side revocation
 
-Xóa cookie trên một trình duyệt khác hoặc đặt nhãn `device=LOST` không tự vô hiệu cookie đang nằm trên thiết bị bị trộm.
+Deleting cookies on another browser or setting a label `device=LOST` does not automatically invalidate cookies sitting on the stolen device.
 
-Với session server-side, đánh dấu phiên hoặc family không còn được chấp nhận tại kho có thẩm quyền. Bao gồm các ID đã xoay nhưng vẫn nằm trong grace period, không chỉ ID mới nhất được hiển thị.
+For server-side sessions, mark the session or family no longer accepted at the authoritative store. Include rotated IDs still within a grace period, not only the latest displayed ID.
 
-OWASP nêu yêu cầu vô hiệu session phía server và xử lý các ID thuộc cùng một phiên logic, kể cả trường hợp xoay ID hoặc thao tác gia hạn đang diễn ra. Bài này dùng nguyên tắc đó cho thao tác đăng xuất thiết bị từ xa. [OWASP Session Management — Logout Button](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#logout-button).
+OWASP specifies server-side session invalidation and handling IDs belonging to the same logical session, including rotated IDs or ongoing renewal operations. This lesson applies that principle to remote device sign-out. [OWASP Session Management — Logout Button](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#logout-button).
 
-Không trả thành công thu hồi trước khi có trạng thái bền vững để mọi lần chấp nhận tiếp theo thực thi được quyết định theo mô hình nhất quán của hệ thống.
+Do not return revocation success before durable state exists so every subsequent acceptance enforces the decision under the system's consistency model.
 
-### 5.2. Access token và refresh token cần cơ chế riêng
+### 5.2. Access tokens and refresh tokens need separate mechanisms
 
-| Loại quyền | Vấn đề | Cơ chế cần quyết định |
+| Privilege type | Issue | Mechanism to decide |
 |---|---|---|
-| Session ID | Kho phiên hoặc cache vẫn chấp nhận | Trạng thái thu hồi có thẩm quyền, version và invalidation phù hợp |
-| Refresh token | Tiếp tục tạo access token mới | Thu hồi token family/grant; kiểm tra lúc refresh |
-| JWT access token | Chữ ký vẫn hợp lệ sau báo mất | Kiểm tra epoch, introspection, denylist hoặc giới hạn tương đương |
-| Remember-me token | Đăng nhập lại không cần kiểm tra đủ | Thu hồi binding hoặc family tương ứng |
-| API key | Không chịu trạng thái session | Vô hiệu key hoặc quyền liên quan bằng cơ chế riêng |
-| Token ràng buộc với khóa trên máy | Kẻ giữ máy có thể vẫn sử dụng khóa | Đánh giá và thu hồi cả binding khóa/token trong phạm vi bị ảnh hưởng |
+| Session ID | Session store or cache still accepts | Authoritative revocation state, version, and appropriate invalidation |
+| Refresh token | Continues creating new access tokens | Revoke token family/grant; check at refresh time |
+| JWT access token | Signature remains valid after loss report | Epoch check, introspection, denylist, or equivalent restriction |
+| Remember-me token | Re-login without sufficient checks | Revoke corresponding binding or family |
+| API key | Not governed by session state | Invalidate key or related permissions via dedicated mechanism |
+| Token bound to device key | Whoever holds the machine may still use the key | Evaluate and revoke both key/token bindings in affected scope |
 
-Khả năng chứng minh sở hữu khóa trên máy không giải quyết mọi trường hợp máy bị trộm. Nếu kẻ tấn công sử dụng được chính thiết bị và cơ chế kích hoạt khóa, token ràng buộc thiết bị vẫn có thể bị lạm dụng.
+Proof of possession of a key on the device does not solve every stolen-device scenario. If the attacker can use the device itself and its key activation mechanism, a device-bound token can still be abused.
 
-Thời hạn access token ngắn giúp giới hạn một số rủi ro, nhưng không tự đáp ứng yêu cầu thu hồi tức thời. Nếu thiết kế chấp nhận cửa sổ còn hiệu lực, cần mô tả rõ; với thao tác nhạy cảm có thể phải chặn tại điểm kiểm tra có thẩm quyền.
+Short access token lifetimes help limit some risk, but do not automatically meet immediate revocation requirements. If the design accepts a remaining validity window, document it clearly; sensitive operations may have to block at an authoritative check point.
 
-### 5.3. Kết nối dài và dữ liệu đã tải
+### 5.3. Long-lived connections and already-downloaded data
 
-Một WebSocket hoặc phiên streaming đã được xác thực lúc mở có thể tiếp tục nhận dữ liệu nếu không có cơ chế kiểm tra lại hoặc đóng khi quyền đổi.
+A WebSocket or streaming session authenticated at open time may continue receiving data if there is no mechanism to re-check or close when privileges change.
 
-Kết nối tới dịch vụ khác, URL tải tệp có chữ ký và tác vụ xuất dữ liệu cũng cần được xem xét. Không mặc định chúng kiểm tra lại cookie ở mỗi lần sử dụng.
+Connections to other services, signed file-download URLs, and data export jobs must also be considered. Do not assume they re-check cookies on every use.
 
-Thu hồi server ngăn quyền truy cập tương lai theo cơ chế của hệ thống. Nó không xóa được tệp đã tải xuống, ảnh chụp màn hình hoặc bí mật đã được sao chép trước đó.
+Server revocation prevents future access according to system mechanisms. It cannot delete already-downloaded files, screenshots, or previously copied secrets.
 
-## 6. Xử lý từng loại authenticator và bí mật
+## 6. Handling each type of authenticator and secret
 
-### 6.1. Passkey gắn thiết bị và passkey đồng bộ
+### 6.1. Device-bound passkeys and synced passkeys
 
-Với một credential được xác định thuộc phạm vi bị xâm phạm, relying party có thể ngừng chấp nhận credential đó trong dữ liệu có thẩm quyền. Không chỉ ẩn nó khỏi danh sách quản lý.
+For a credential identified as within the compromise scope, the relying party can stop accepting that credential in authoritative data. Do not merely hide it from the management list.
 
-Passkey đồng bộ cần được giải thích khác. Một credential có thể xuất hiện trên nhiều authenticator thông qua cơ chế sao lưu hoặc đồng bộ; các cờ backup eligibility và backup state mô tả thuộc tính tương ứng, không phải danh sách đầy đủ các máy đang giữ bản sao. [W3C WebAuthn Level 3 — Credential Backup State](https://www.w3.org/TR/webauthn-3/#sctn-credential-backup-state).
+Synced passkeys must be explained differently. A single credential can appear on multiple authenticators via backup or sync mechanisms; backup eligibility and backup state flags describe those properties, not a complete list of devices holding copies. [W3C WebAuthn Level 3 — Credential Backup State](https://www.w3.org/TR/webauthn-3/#sctn-credential-backup-state).
 
-Hệ quả thiết kế:
+Design consequences:
 
-- Xóa một bản ghi thiết bị ứng dụng không tự xóa bản sao passkey trong nhà cung cấp đồng bộ.
-- Thu hồi credential tại relying party có thể làm mọi bản sao của credential đó không dùng được cho dịch vụ, kể cả bản sao trên máy hợp lệ.
-- Không luôn có cách xác định từ assertion rằng bản sao nào trên thiết bị vật lý nào đang được dùng.
-- Chỉ xóa passkey trong giao diện kho lưu trữ không thay thế trạng thái chấp nhận credential của server.
-- Nếu tài khoản đồng bộ bị ảnh hưởng, phải xử lý quyền truy cập tới hệ thống đồng bộ theo cơ chế của bên quản lý.
+- Deleting an app device record does not automatically delete passkey copies in a sync provider.
+- Revoking a credential at the relying party may render every copy of that credential unusable for the service, including copies on legitimate devices.
+- There is not always a way to determine from an assertion which copy on which physical device is being used.
+- Deleting a passkey only in a vault UI does not replace the server's credential acceptance state.
+- If the sync account is affected, access to the sync system must be handled via the managing party's mechanisms.
 
-Không dùng tên thiết bị hoặc AAGUID như một định danh duy nhất của chiếc máy bị trộm. Nếu không xác định được bản sao nào bị ảnh hưởng, cần giải thích tác động khi thu hồi cả credential và cung cấp đường khôi phục thích hợp.
+Do not use device name or AAGUID as a unique identifier for the stolen machine. If it is not possible to determine which copy is affected, explain the impact of revoking the entire credential and provide an appropriate recovery path.
 
-Một assertion có user verification vẫn phải được kiểm tra trạng thái credential hiện tại. Nó không là bằng chứng rằng thiết bị chưa bị trộm hoặc người đang dùng nó là chủ hợp lệ sau khi mã mở khóa bị lộ.
+An assertion with user verification must still have its current credential state checked. It is not proof that the device was not stolen or that whoever is using it is the legitimate owner once the unlock code has been exposed.
 
-### 6.2. TOTP và recovery code
+### 6.2. TOTP and recovery codes
 
-TOTP có thể vẫn đúng về mặt toán học dù authenticator đã bị báo mất. Verifier phải đối chiếu trạng thái binding trước khi chấp nhận.
+A TOTP code can still be mathematically valid even after the authenticator has been reported lost. The verifier must check binding state before accepting.
 
-Nếu seed có thể đã bị sao chép, việc cài lại ứng dụng trên máy mới với cùng seed không thu hồi bản sao của kẻ tấn công. Cần vô hiệu binding cũ và cấp seed mới sau xác minh đủ điều kiện.
+If the seed may have been copied, reinstalling the app on a new phone with the same seed does not revoke the attacker's copy. The old binding must be invalidated and a new seed issued after qualifying verification.
 
-Nếu recovery code được lưu trên máy bị trộm, thay bộ mã bị ảnh hưởng và vô hiệu mã cũ theo chính sách. Không để việc người dùng giữ một bản in khác khiến server coi bộ mã đã có nguy cơ lộ vẫn an toàn.
+If recovery codes were stored on the stolen machine, replace the affected code set and invalidate old codes per policy. Do not let the user keeping another printed copy cause the server to treat an at-risk code set as still safe.
 
-Mã recovery dùng một lần phải được tiêu thụ nguyên tử. Việc báo mất hoặc retry không được đặt lại trạng thái mã đã dùng.
+Single-use recovery codes must be consumed atomically. Reporting loss or retrying must not reset the state of already-used codes.
 
-### 6.3. SMS, email và kho mật khẩu
+### 6.3. SMS, email, and password vaults
 
-Số điện thoại trong database có thể không đổi dù SIM nằm trên máy bị trộm. Phải đánh giá người đang nhận SMS, không chỉ hỏi số còn khớp hồ sơ hay không.
+The phone number in the database may remain unchanged even while the SIM is in the stolen device. Assess who is receiving SMS, not merely whether the number still matches the profile.
 
-Phối hợp với nhà mạng để xử lý SIM/eSIM thuộc thẩm quyền của nhà mạng; ứng dụng không được coi lệnh khóa thiết bị của mình là đã khóa SIM. Đăng ký số thay thế vẫn cần quy trình thay kênh có bằng chứng và kiểm soát rủi ro.
+Coordinate with the carrier to handle the SIM/eSIM under carrier authority; the application must not treat its own device-lock command as having locked the SIM. Registering a replacement number still requires a channel-change workflow with evidence and risk controls.
 
-Nếu email recovery hoặc kho mật khẩu đăng nhập sẵn trên máy, đó có thể là đường tạo credential mới ngay sau thu hồi session ứng dụng. Bảo vệ tài khoản gốc và những bí mật có khả năng bị lộ là phần của đánh giá sự cố.
+If recovery email or a password vault is signed in on the device, that can serve as a path to create new credentials right after application session revocation. Protecting root accounts and potentially exposed secrets is part of incident assessment.
 
-Không bắt người dùng đổi mọi mật khẩu ở mọi nơi một cách mù quáng. Xác định dữ liệu nào có thể bị truy cập, mật khẩu nào đã lưu hoặc có dấu hiệu lộ và quyền nào cần ưu tiên thay.
+Do not blindly force the user to change every password everywhere. Determine which data could be accessed, which passwords were saved or show signs of exposure, and which privileges need priority replacement.
 
-## 7. Mô hình trạng thái: tiếp nhận không đồng nghĩa đã cô lập
+## 7. State model: intake does not mean isolated
 
-### 7.1. Trạng thái hồ sơ sự cố
+### 7.1. Incident record states
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> REPORTED: Nhận báo cáo
-    REPORTED --> VERIFIED_FOR_CONTAINMENT: Đủ bằng chứng cho phạm vi bảo vệ
-    REPORTED --> AWAITING_EVIDENCE: Cần bằng chứng bổ sung
+    [*] --> REPORTED: Report received
+    REPORTED --> VERIFIED_FOR_CONTAINMENT: Sufficient evidence for protection scope
+    REPORTED --> AWAITING_EVIDENCE: Additional evidence needed
     AWAITING_EVIDENCE --> VERIFIED_FOR_CONTAINMENT
-    VERIFIED_FOR_CONTAINMENT --> CONTAINING: Commit chặn quyền có thẩm quyền
-    CONTAINING --> CONTAINED: Đạt các điều kiện thực thi bắt buộc
-    CONTAINING --> CONTAINMENT_DEGRADED: Có hệ thống chưa thực thi được
-    CONTAINMENT_DEGRADED --> CONTAINED: Khắc phục và xác nhận
-    CONTAINED --> REMEDIATING: Xử lý bí mật và thay đổi liên quan
-    REMEDIATING --> RECOVERING: Thiết lập lại phương tiện an toàn
-    RECOVERING --> RESOLVED: Đủ điều kiện kết thúc
+    VERIFIED_FOR_CONTAINMENT --> CONTAINING: Authoritative block committed
+    CONTAINING --> CONTAINED: Mandatory enforcement conditions met
+    CONTAINING --> CONTAINMENT_DEGRADED: Some systems have not enforced yet
+    CONTAINMENT_DEGRADED --> CONTAINED: Remediated and confirmed
+    CONTAINED --> REMEDIATING: Handle secrets and related changes
+    REMEDIATING --> RECOVERING: Re-establish safe factors
+    RECOVERING --> RESOLVED: Completion criteria met
 ~~~
 
-Trạng thái này là mô hình tham khảo, không bắt buộc mọi ứng dụng có cùng tên.
+This state machine is a reference model; not every application must use the exact same names.
 
-`CONTAINED` phải có định nghĩa cụ thể: tập quyền nào đã bị chặn, ở đâu và có cửa sổ còn hiệu lực nào được chấp nhận. Nếu một dịch vụ quan trọng vẫn cho token cũ thực hiện thao tác nhạy cảm, không đánh dấu hoàn tất chỉ vì message đã gửi.
+`CONTAINED` must have a concrete definition: which privilege set was blocked, where, and what remaining validity window is accepted. If a critical service still allows old tokens to perform sensitive operations, do not mark complete merely because a message was sent.
 
-### 7.2. Trạng thái credential tách khỏi hồ sơ
+### 7.2. Credential states separated from the incident record
 
 ~~~text
 ACTIVE -> SUSPENDED -> REVOKED
 ACTIVE -> REVOKED
 ~~~
 
-Một chính sách có thể cho khôi phục `SUSPENDED` bằng xác minh độc lập đủ điều kiện. Với credential đã thu hồi vì xâm phạm, thiết kế tham khảo không tự kích hoạt lại; phương tiện thay thế dùng binding mới.
+A policy may allow restoring `SUSPENDED` via qualifying independent verification. For credentials revoked due to compromise, the reference design does not automatically re-enable them; replacement factors use new bindings.
 
-NIST có mô tả việc tạm đình chỉ và điều kiện xem xét khôi phục khi được hỗ trợ. Vì vậy, không đồng nhất mọi hình thức đình chỉ với thu hồi vĩnh viễn. [NIST SP 800-63B-4 — Loss, Theft, Damage, and Compromise](https://pages.nist.gov/800-63-4/sp800-63b/events/#loss-theft-damage-and-compromise).
+NIST describes temporary suspension and conditions for considering restoration when supported. Therefore, do not equate all forms of suspension with permanent revocation. [NIST SP 800-63B-4 — Loss, Theft, Damage, and Compromise](https://pages.nist.gov/800-63-4/sp800-63b/events/#loss-theft-damage-and-compromise).
 
-Tìm lại máy không tự đưa credential hoặc session về `ACTIVE`. Cần đánh giá việc máy có thể đã bị mở, sao chép dữ liệu hoặc thay đổi bảo mật trong thời gian mất kiểm soát.
+Recovering the device does not automatically return credentials or sessions to `ACTIVE`. Assess whether the device could have been unlocked, had data copied, or had security settings changed while out of control.
 
-## 8. Ghi quyết định cô lập bền vững và thực thi trên nhiều dịch vụ
+## 8. Recording durable isolation decisions and enforcing across services
 
-### 8.1. Mô hình dữ liệu tham khảo
+### 8.1. Reference data model
 
-| Thực thể | Trường tiêu biểu | Trách nhiệm |
+| Entity | Representative fields | Responsibility |
 |---|---|---|
-| `account_security` | account, tenant, account epoch, recovery version, security state | Hàng rào chung cho xác thực và thay đổi bảo mật |
-| `device_registration` | device ref, account, status, device access version | Quản lý một đăng ký thiết bị có nguồn gốc rõ |
-| `session_family` | account, device ref nếu có, generation, status, issued epoch | Toàn bộ phiên logic và các lần xoay |
-| `refresh_token_family` | grant ref, account, source session, status | Khả năng gia hạn quyền truy cập |
-| `authenticator_binding` | credential ref, loại, trạng thái, version, nguồn đăng ký | Những phương tiện server còn chấp nhận |
-| `device_loss_incident` | incident ref, actor/evidence ref, phạm vi, trạng thái | Điều phối sự cố và kết quả cần đạt |
-| `containment_capability` | digest, purpose, account/tenant, scope, hạn, context, lần dùng | Quyền bảo vệ có phạm vi đã được xác minh |
-| `revocation_action` | action ref, incident, target, desired version, status | Theo dõi hành động ở từng hệ thống |
-| `security_event`, `outbox` | event ID, version, loại, payload tối thiểu | Audit và giao việc sau commit |
-| `operation_receipt` | thao tác, scope digest, context, kết quả commit | Retry không mở rộng hoặc lặp lại tác dụng |
+| `account_security` | account, tenant, account epoch, recovery version, security state | Shared barrier for authentication and security changes |
+| `device_registration` | device ref, account, status, device access version | Manage a device registration with clear provenance |
+| `session_family` | account, device ref if any, generation, status, issued epoch | Entire logical session and rotations |
+| `refresh_token_family` | grant ref, account, source session, status | Ability to renew access privileges |
+| `authenticator_binding` | credential ref, type, status, version, enrollment source | Factors the server still accepts |
+| `device_loss_incident` | incident ref, actor/evidence ref, scope, status | Coordinate incident and required outcomes |
+| `containment_capability` | digest, purpose, account/tenant, scope, expiry, context, uses | Verified scoped protective privilege |
+| `revocation_action` | action ref, incident, target, desired version, status | Track actions per system |
+| `security_event`, `outbox` | event ID, version, type, minimal payload | Audit and post-commit job dispatch |
+| `operation_receipt` | operation, scope digest, context, commit result | Retries without expanding or repeating effects |
 
-Các bảng chỉ nêu trách nhiệm; triển khai cần ràng buộc account/tenant, khóa ngoại, tính duy nhất và kiểm soát truy cập tương ứng.
+The tables state responsibilities only; implementations need corresponding account/tenant constraints, foreign keys, uniqueness, and access controls.
 
-Credential đồng bộ không nên bị mô hình hóa như luôn thuộc duy nhất một đăng ký thiết bị. Session không có liên kết đáng tin cũng không được tự gán vào một máy chỉ từ User-Agent.
+Synced credentials should not be modeled as always belonging exclusively to one device registration. Sessions lacking reliable linkage must also not be automatically assigned to one machine solely from User-Agent.
 
-### 8.2. Đặt hàng rào trước, giao việc ngoài hệ thống sau
+### 8.2. Set the barrier first, dispatch external jobs afterwards
 
-Trong một transaction có thẩm quyền, backend có thể:
+Within an authoritative transaction, the backend can:
 
-1. Xác minh lại capability báo mất/cô lập và trạng thái tài khoản.
-2. Chốt phạm vi bảo vệ do server quyết định.
-3. Đặt trạng thái hạn chế các thao tác bảo mật có nguy cơ.
-4. Đánh dấu thu hồi session, token family và credential thuộc thẩm quyền cục bộ.
-5. Tăng các phiên bản truy cập/recovery cần thiết.
-6. Ghi hồ sơ, các hành động còn phải thực hiện và outbox.
-7. Tiêu thụ capability, ghi receipt và audit.
+1. Re-verify the loss-report/isolation capability and account state.
+2. Lock in the server-determined protection scope.
+3. Place a restricted state on at-risk security operations.
+4. Mark locally authoritative sessions, token families, and credentials revoked.
+5. Increment necessary access/recovery versions.
+6. Record the incident, remaining actions to perform, and outbox.
+7. Consume the capability, write the receipt, and audit.
 
-Sau commit, worker gọi các hệ thống ngoài transaction như IdP, dịch vụ token khác hoặc cơ chế quản lý thiết bị.
+After commit, workers call systems outside the transaction such as an IdP, other token services, or device management mechanisms.
 
-Không giữ transaction database mở để chờ khóa máy từ xa. Nếu bên ngoài bị timeout, quyết định chặn cục bộ đã commit không được rollback chỉ để mọi trạng thái trông đồng nhất.
+Do not hold a database transaction open waiting for a remote device lock. If an external party times out, the committed local blocking decision must not be rolled back just to make all states look uniform.
 
-Outbox bảo đảm có dữ liệu để retry, không chứng minh công việc bên ngoài đã hoàn thành. Mỗi hành động cần kết quả riêng và điều kiện đóng hồ sơ rõ ràng.
+The outbox guarantees data exists for retries; it does not prove external jobs have completed. Each action needs its own result and clear incident closure conditions.
 
-### 8.3. Mã giả của thao tác cô lập
+### 8.3. Pseudocode for the isolation operation
 
-Ví dụ dưới đây thể hiện ranh giới nghiệp vụ. Repository, policy và kiểu dữ liệu là giả định, không phải API thư viện hoặc chương trình chạy nguyên trạng:
+The example below illustrates business boundaries. Repositories, policies, and types are hypothetical, not library APIs or runnable production code:
 
 ~~~java
 ContainmentResult contain(ContainmentCommand command) {
     inputLimits.check(command);
     abuseLimiter.check(command.publicContext());
 
-    // Chỉ định tuyến từ capability do server quản lý.
+    // Route only via server-managed capability.
     CapabilityRoute route =
             capabilities.lookupRoute(command.capabilitySecret());
 
@@ -354,22 +354,22 @@ ContainmentResult contain(ContainmentCommand command) {
         return ContainmentResult.localDecisionCommitted(incident);
     });
 
-    // Không khẳng định external actions đã hoàn tất.
+    // Do not assert external actions have completed.
     return result;
 }
 ~~~
 
-Việc tra route trước transaction không phải một quyết định cấp quyền. Secret, purpose, account, tenant, phạm vi và context phải được đối chiếu lại dưới cơ chế đồng bộ có thẩm quyền.
+Looking up the route before the transaction is not an authorization decision. Secret, purpose, account, tenant, scope, and context must be re-verified under authoritative concurrency control.
 
-`buildCurrentPlan` không nhận danh sách account hoặc credential tùy ý từ client. Nó dựa trên liên kết server và quyền được cấp. Nếu không giới hạn được phạm vi bằng dữ liệu đáng tin, chính sách cần yêu cầu bằng chứng phù hợp cho phạm vi rộng hơn.
+`buildCurrentPlan` does not accept an arbitrary account or credential list from the client. It relies on server associations and granted authority. If scope cannot be bounded using trusted data, policy must require evidence suitable for the broader scope.
 
-`advanceRequiredRevocationVersions` có thể tăng phiên bản theo thiết bị khi toàn bộ điểm nhận quyền có thể thực thi phạm vi đó, hoặc tăng account epoch cho phương án thu hồi rộng. Không giả định một epoch theo thiết bị có thể tách riêng từng bản sao của passkey đồng bộ.
+`advanceRequiredRevocationVersions` can increment a per-device version when all authorization points can enforce that scope, or increment the account epoch for broad revocation. Do not assume a per-device epoch can separate individual copies of a synced passkey.
 
-Receipt chỉ trả lại trạng thái tối thiểu của thao tác đã commit cho đúng người được phép. Một idempotency key không phải bí mật thay thế capability và không được dùng để đổi phạm vi từ một thiết bị sang toàn tài khoản.
+The receipt returns only minimal state of the committed operation to the authorized party. An idempotency key is not a secret replacing a capability and must not be used to change scope from one device to the entire account.
 
-### 8.4. Trạng thái cục bộ và trạng thái phân tán
+### 8.4. Local state and distributed state
 
-Có thể biểu diễn kết quả theo từng lớp:
+Results can be represented by layer:
 
 ~~~json
 {
@@ -381,182 +381,182 @@ Có thể biểu diễn kết quả theo từng lớp:
 }
 ~~~
 
-Đây là response minh họa cho người đã được phép xem hồ sơ. Không công bố danh sách thiết bị hoặc trạng thái tài khoản qua endpoint báo mất công khai.
+This is an illustrative response for someone authorized to view the record. Do not disclose device lists or account state through a public loss-report endpoint.
 
-Nếu một dịch vụ không thực thi được version mới, có thể cần chặn các thao tác nhạy cảm ở gateway hoặc nguồn quyết định quyền cho tới khi khắc phục. Nếu không có hàng rào bao phủ được đường đó, hồ sơ phải phản ánh giới hạn còn lại.
+If a service cannot enforce the new version, sensitive operations may need to be blocked at the gateway or privilege-decision source until remediated. If no barrier covers that path, the record must reflect the remaining limitation.
 
-Không coi một ACK nhận message là bằng chứng rằng mọi token đã bị từ chối. Hợp đồng giữa các dịch vụ cần xác định ACK nói về nhận việc, ghi trạng thái hay thực thi quyền.
+Do not treat an ACK of message receipt as proof that every token has been rejected. Inter-service contracts must define whether an ACK indicates job receipt, state recording, or privilege enforcement.
 
-## 9. Các cuộc đua phải xử lý tại điểm cấp và dùng quyền
+## 9. Races to handle at privilege issuance and usage points
 
-### 9.1. Refresh đồng thời với báo mất
+### 9.1. Refresh concurrent with loss report
 
 ~~~text
-R1: Đọc refresh token còn ACTIVE.
-R2: Cô lập thiết bị, thu hồi family và tăng version, rồi commit.
-R1: Cố phát access token mới.
+R1: Reads refresh token still ACTIVE.
+R2: Isolates device, revokes family and advances version, then commits.
+R1: Attempts to issue a new access token.
 ~~~
 
-Nếu R1 chỉ dựa vào kết quả đọc đầu tiên, token mới có thể sống sau thu hồi.
+If R1 relies only on the first read, the new token may survive revocation.
 
-Endpoint refresh phải phối hợp với quyết định thu hồi bằng khóa hoặc cập nhật có điều kiện phù hợp. Token mới không được tự mang epoch hiện tại chỉ vì refresh token cũ đã qua một kiểm tra trước đó.
+The refresh endpoint must coordinate with the revocation decision using locks or appropriate conditional updates. A new token must not automatically carry the current epoch simply because the old refresh token passed an earlier check.
 
-Quyền gia hạn phải còn hợp lệ tại điểm phát hành đã được đồng bộ. Không “nâng cấp” một token family đã bị thu hồi thành family mới.
+Renewal authority must still be valid at the synchronized issuance point. Do not "upgrade" a revoked token family into a new family.
 
-### 9.2. Authenticator bị thu hồi giữa ceremony
+### 9.2. Authenticator revoked mid-ceremony
 
-Một challenge WebAuthn có thể được tạo trước báo mất, còn assertion quay về sau khi credential đã bị thu hồi.
+A WebAuthn challenge may be generated before the loss report, while the assertion returns after the credential has been revoked.
 
-Chữ ký hợp lệ chưa đủ. Trước khi cấp session hoặc quyền nhạy cảm, backend cần đối chiếu challenge, credential status, version và trạng thái tài khoản hiện tại trong cơ chế ngăn tranh chấp tương ứng.
+A valid signature is not enough. Before issuing a session or sensitive privilege, the backend must verify the challenge, credential status, version, and current account state within the corresponding anti-contention mechanism.
 
-TOTP hoặc OTP cũng vậy: mã đúng theo thuật toán không cho phép bỏ qua binding đã bị đình chỉ.
+The same applies to TOTP or OTP: a mathematically correct code does not permit bypassing a suspended binding.
 
-### 9.3. Thay đổi bảo mật từ session cũ
+### 9.3. Security changes from an old session
 
-Kẻ giữ máy có thể bắt đầu thêm email, đổi số hoặc đăng ký credential ngay trước báo mất. Điểm ghi thay đổi phải kiểm tra lại session và trạng thái an ninh, không chỉ middleware đã kiểm tra ở đầu request.
+Whoever holds the device may start adding an email, changing a phone number, or registering a credential right before the loss report. The change-write point must re-check the session and security state, not rely solely on middleware that checked at request start.
 
-Những đường ghi này cần cùng cơ chế phối hợp với hàng rào cô lập. Nếu một thay đổi đã commit trước hàng rào, nó là dữ liệu cần điều tra và xử lý, không biến mất khi session cũ bị thu hồi.
+These write paths need the same coordination mechanism with the isolation barrier. If a change committed before the barrier, it is data requiring investigation and handling, and does not disappear when the old session is revoked.
 
-Không chỉ thu hồi những credential hiện đang gắn với device ID nếu kẻ tấn công đã tạo một credential mới không còn mang liên kết đó. Cần nguồn gốc đăng ký, source session và lịch sử thay đổi; khi thiếu dữ liệu, đánh giá phạm vi rộng hơn.
+Do not revoke only credentials currently bound to a device ID if the attacker created a new credential that no longer carries that association. Enrollment provenance, source session, and change history are required; when data is lacking, assess a broader scope.
 
-### 9.4. Tác vụ đang chạy và hiệu lực trong tương lai
+### 9.4. In-flight jobs and future effects
 
-Một tác vụ xuất tệp hoặc giao dịch nền có thể đã được xếp hàng bằng quyền cũ. Worker cần quyết định xem có phải kiểm tra lại quyền trước khi tạo tác dụng nhạy cảm hay không.
+A file export job or background transaction may already have been queued with old privileges. The worker must decide whether to re-check privileges before creating sensitive side effects.
 
-Không thể luôn hủy một tác dụng đã hoàn tất ở hệ thống khác. Phân biệt:
+An effect already completed in another system cannot always be canceled. Distinguish:
 
-- Quyền chưa được sử dụng và có thể chặn.
-- Tác vụ đã nhận nhưng chưa tạo tác dụng.
-- Tác dụng đã commit, cần xử lý nghiệp vụ riêng.
-- Dữ liệu đã giao hoặc sao chép, không thể chắc chắn thu hồi.
+- Privileges not yet used and blockable.
+- Jobs accepted but not yet producing side effects.
+- Side effects already committed, requiring separate business handling.
+- Data already delivered or copied, cannot reliably be revoked.
 
-Một lời hứa “mọi hoạt động dừng ngay khi bấm báo mất” chỉ đúng nếu có cơ chế bao phủ các điểm tạo tác dụng đó. Thiết kế cần nêu giới hạn thực tế.
+A promise that "all activity stops immediately upon pressing report lost" is only true if mechanisms cover those effect-creation points. The design must state practical limits.
 
-## 10. Những thay đổi và bí mật cần rà soát sau cô lập
+## 10. Changes and secrets to review after isolation
 
-### 10.1. Không dừng ở session đã biết
+### 10.1. Do not stop at known sessions
 
-Rà soát theo quyền và dữ liệu có khả năng bị ảnh hưởng:
+Review by privileges and data likely affected:
 
-| Hạng mục | Dấu hiệu cần tìm | Hướng xử lý |
+| Item | Signs to look for | Handling direction |
 |---|---|---|
-| Email/số recovery | Kênh mới, kênh cũ bị xóa, yêu cầu đang chờ | Giữ hoặc thu hồi thay đổi, xác minh lại theo chính sách |
-| Credential | Passkey, TOTP hoặc khóa mới | Kiểm tra nguồn đăng ký, vô hiệu khi không còn đáng tin |
-| Recovery code | Bộ mã mới phát hoặc bộ cũ nằm trên máy | Vô hiệu bộ bị ảnh hưởng và cấp mới đúng quyền |
-| API/ứng dụng được ủy quyền | Key mới, grant mới, quyền tăng | Thu hồi phạm vi liên quan |
-| Mật khẩu | Đã lưu trên máy, đã bị đổi, có dấu hiệu truy cập | Đặt mật khẩu mới khi phù hợp; không khôi phục hash cũ |
-| Dữ liệu và hoạt động nhạy cảm | Xuất dữ liệu, chia sẻ, đổi quyền | Chặn phần chưa thực hiện và xử lý tác dụng đã xảy ra |
-| Session khác | Phiên được tạo từ credential có thể lộ | Đánh giá nguồn gốc, không mặc định ngoài máy bị trộm là an toàn |
+| Recovery email/number | New channels, old channels removed, pending requests | Keep or revoke changes, re-verify per policy |
+| Credentials | New passkey, TOTP, or key | Check enrollment source, invalidate when no longer trusted |
+| Recovery codes | Newly issued set or old set sitting on the device | Invalidate affected set and re-issue with proper authority |
+| Authorized APIs/apps | New keys, new grants, escalated permissions | Revoke related scope |
+| Passwords | Saved on device, changed, signs of access | Set new password when appropriate; do not restore old hash |
+| Sensitive data and activity | Data exports, shares, permission changes | Block unexecuted parts and handle effects that already occurred |
+| Other sessions | Sessions created from potentially exposed credentials | Assess provenance, do not assume anything outside the stolen device is safe |
 
-Thời gian báo mất và thời gian thực tế mất kiểm soát có thể khác nhau. Không chỉ lọc các thay đổi sau thời điểm người dùng bấm báo cáo.
+The loss-report time and the actual time control was lost may differ. Do not filter only for changes after the user clicked report.
 
-Mốc thời gian giúp thu hẹp điều tra nhưng không tự chứng minh thay đổi nào hợp lệ. Một credential đăng ký trước báo cáo vẫn có thể do kẻ tấn công tạo.
+Timestamps help narrow investigation but do not prove which changes are legitimate. A credential registered before the report could still have been created by the attacker.
 
-### 10.2. Không đảo dữ liệu bảo mật một cách máy móc
+### 10.2. Do not mechanically roll back security data
 
-Không phục hồi toàn bộ hồ sơ tài khoản từ snapshot trước sự cố. Cách này có thể làm sống lại session, recovery code hoặc credential đã bị thu hồi từ trước.
+Do not restore the entire account profile from a pre-incident snapshot. That approach can revive previously revoked sessions, recovery codes, or credentials.
 
-Nếu cần hủy một thay đổi email hoặc số, dùng giao dịch bù có kiểm tra đối tượng, phiên bản, quyền và tính hợp lệ hiện tại. Email hoặc số lịch sử có thể đã mất an toàn hoặc được cấp cho người khác.
+If an email or phone number change must be undone, use a compensating transaction checking object, version, authority, and current validity. Historical emails or numbers may have already lost security or been reassigned to someone else.
 
-Nếu credential cũ có nguy cơ lộ, tạo secret mới thay vì sao chép seed, private key hoặc hash cũ từ backup.
+If an old credential is at risk of exposure, generate a new secret rather than copying old seeds, private keys, or hashes from backups.
 
-### 10.3. Khi hệ thống không có đủ lịch sử
+### 10.3. When the system lacks sufficient history
 
-Thiếu audit không phải lý do khẳng định chưa có thay đổi trái phép. Giữ trạng thái hạn chế phù hợp, dùng bằng chứng độc lập để thiết lập lại những phương tiện cần thiết và ghi rõ giới hạn điều tra.
+Lack of audit logs is not a reason to assert no unauthorized changes occurred. Maintain an appropriate restricted state, use independent evidence to re-establish needed factors, and document investigation limits.
 
-Hệ thống mới nên lưu nguồn gốc của các hành động bảo mật ngay từ đầu: actor, session hoặc capability nguồn, credential dùng để cấp quyền, phiên bản, thời gian và kết quả commit. Không đưa bí mật vào các bản ghi này.
+New systems should record provenance of security actions from the start: actor, source session or capability, credential used to authorize, version, timestamp, and commit result. Do not put secrets into these records.
 
-## 11. Khôi phục phương tiện xác thực trên thiết bị an toàn
+## 11. Recovering authentication factors on a safe device
 
-### 11.1. Đánh giá tính độc lập của bằng chứng
+### 11.1. Assessing independence of evidence
 
-Một email, TOTP và SMS có thể là ba kênh logic nhưng đều nằm trên cùng điện thoại bị trộm. Chúng không còn là ba đường độc lập về rủi ro thiết bị.
+An email, TOTP, and SMS may be three logical channels yet all reside on the same stolen phone. They are no longer three independent paths with respect to device risk.
 
-Tương tự, một passkey xuất hiện trên laptop không tự là bằng chứng hoàn toàn độc lập nếu nó là bản sao đồng bộ của credential đang thuộc phạm vi xâm phạm hoặc nếu tài khoản đồng bộ bị chiếm.
+Similarly, a passkey appearing on a laptop is not automatically fully independent evidence if it is a synced copy of a credential within the compromise scope or if the sync account is compromised.
 
-Chính sách recovery cần xác định phương tiện nào còn đáng tin và bằng chứng nào đủ cho thao tác tiếp theo. Không chỉ đếm số mã người yêu cầu có thể nhập.
+Recovery policy must determine which factors remain trusted and what evidence suffices for the next operation. Do not merely count how many codes the requester can enter.
 
-Một phương tiện mới do kẻ tấn công đăng ký trong khoảng sự cố cũng không tự trở thành bằng chứng để giải quyết chính sự cố đó.
+A new factor registered by the attacker during the incident window also does not automatically become evidence to resolve that incident.
 
-### 11.2. Context khôi phục có quyền hẹp
+### 11.2. Narrowly privileged recovery context
 
-Khi đủ bằng chứng recovery, có thể tạo context ngắn hạn với mục đích rõ, chẳng hạn `REPLACE_AUTHENTICATOR`.
+When recovery evidence is sufficient, a short-lived context with an explicit purpose can be created, such as `REPLACE_AUTHENTICATOR`.
 
-Context cần gắn với:
+The context should be bound to:
 
 ~~~text
 account_id, tenant_id
 incident_id
 allowed_operations
-recovery_version hoặc security_epoch
+recovery_version or security_epoch
 evidence_refs
 expires_at
 context_binding
-single-use hoặc ngân sách thao tác được xác định
+single-use or defined operation budget
 ~~~
 
-Nó không tự cấp quyền xem toàn bộ dữ liệu, thay mọi kênh hoặc thực hiện giao dịch.
+It does not automatically grant permission to view all data, change every channel, or perform transactions.
 
-Đăng ký authenticator mới phải theo ceremony tương ứng, kiểm tra origin/challenge và yêu cầu của phương tiện. Sau đó xác nhận người dùng sử dụng được phương tiện mới theo chính sách trước khi kết thúc recovery.
+Registering a new authenticator must follow the corresponding ceremony, verifying origin/challenge and factor requirements. Then confirm the user can use the new factor per policy before ending recovery.
 
-Nếu cơ chế cần delay cho thay số hoặc kênh recovery, delay bảo vệ việc cấp quyền mới. Nó không được trì hoãn việc chặn authenticator đã bị xác định xâm phạm.
+If a mechanism requires a delay for changing phone numbers or recovery channels, the delay protects issuing new privileges. It must not delay blocking authenticators already identified as compromised.
 
-### 11.3. Cấp lại quyền truy cập thông thường
+### 11.3. Re-granting normal access privileges
 
-Chỉ đưa tài khoản về trạng thái bình thường khi đạt những điều kiện đã định nghĩa:
+Return the account to normal state only when defined conditions are met:
 
-- Tập quyền bị ảnh hưởng đã được chặn theo phạm vi cần thiết.
-- Không còn thay đổi bảo mật đáng ngờ đang được tự động áp dụng.
-- Có phương tiện xác thực còn đáng tin hoặc phương tiện thay thế được đăng ký đúng.
-- Các bí mật cần thay đã được xử lý.
-- Những hành động bắt buộc tại hệ thống liên quan đã hoàn tất hoặc có cơ chế bù đủ để kiểm soát rủi ro.
-- Người dùng đã hoàn tất bước xác thực cần thiết để nhận session mới.
+- Affected privilege sets have been blocked per required scope.
+- No suspicious security changes remain automatically applied.
+- Still-trusted authentication factors exist or replacement factors are properly registered.
+- Secrets needing replacement have been handled.
+- Mandatory actions at related systems have completed or have sufficient compensating controls to manage risk.
+- The user has completed required authentication steps to receive a new session.
 
-Session mới dùng secret và phiên bản mới. Không nâng phiên bị thu hồi thành phiên hợp lệ hoặc sao chép cookie cũ.
+New sessions use new secrets and versions. Do not promote a revoked session to valid or copy old cookies.
 
-Nếu thu hồi rộng làm phiên báo sự cố cũng bị chặn, có thể cung cấp receipt/context bảo vệ riêng trong cùng quyết định có thẩm quyền theo chính sách. Quyền này không tự là session đăng nhập và không được miễn xác minh chỉ để giúp giao diện tiếp tục chạy.
+If broad revocation also blocked the incident-reporting session, a separate protective receipt/context can be provided within the same authoritative decision per policy. This privilege is not itself a login session and must not waive verification merely to keep the UI running.
 
-### 11.4. Khi tìm lại được thiết bị
+### 11.4. When the device is found
 
-Việc tìm lại máy chỉ kết thúc tình trạng thất lạc vật lý. Nó không chứng minh không có dữ liệu bị sao chép.
+Finding the machine ends only physical loss status. It does not prove no data was copied.
 
-Không tự hủy sự cố, mở lại token cũ hoặc gắn lại credential đã thu hồi. Đánh giá thiết bị theo quy trình phù hợp, rồi đăng ký lại bằng chứng và binding mới nếu cần.
+Do not automatically cancel the incident, reopen old tokens, or reattach revoked credentials. Assess the device per appropriate procedures, then re-register new evidence and bindings if needed.
 
-Đối với đình chỉ tạm thời, chỉ xem xét khôi phục khi chính sách hỗ trợ và có bằng chứng độc lập đủ điều kiện. Hành động đó phải được ghi riêng, không diễn ra chỉ vì máy xuất hiện online.
+For temporary suspension, consider restoration only when policy supports it and qualifying independent evidence exists. That action must be recorded separately, not triggered simply because the machine comes online.
 
-## 12. Phối hợp ngoài ứng dụng và giới hạn của khóa/xóa từ xa
+## 12. Coordination outside the app and limits of remote lock/wipe
 
-Ứng dụng quản lý tài khoản, nhà cung cấp hệ điều hành, nhà mạng và IdP có phạm vi khác nhau:
+Account-managing applications, OS vendors, carriers, and IdPs have different scopes:
 
-| Chủ thể | Có thể quản lý | Không tự bảo đảm |
+| Party | Can manage | Does not automatically guarantee |
 |---|---|---|
-| Ứng dụng | Session, credential và dữ liệu thuộc dịch vụ | Khóa toàn hệ điều hành hoặc vô hiệu SIM |
-| Cơ chế quản lý thiết bị/hệ điều hành | Khóa, định vị hoặc xóa theo khả năng đã thiết lập | Thu hồi mọi token ở mọi dịch vụ độc lập |
-| Nhà mạng | SIM/eSIM và dịch vụ số điện thoại | Thu hồi cookie hoặc passkey của ứng dụng |
-| IdP/tài khoản đồng bộ | Phiên và credential trong phạm vi của họ | Tự đóng mọi phiên RP đã có nếu không có cơ chế phối hợp |
-| Relying party | Quyền truy cập của ứng dụng mình | Xóa private key khỏi mọi bản sao vật lý |
+| Application | Sessions, credentials, and data belonging to the service | Locking the entire OS or disabling the SIM |
+| Device/OS management mechanism | Lock, locate, or wipe per pre-configured capabilities | Revoking every token across every independent service |
+| Carrier | SIM/eSIM and phone number services | Revoking application cookies or passkeys |
+| IdP/sync account | Sessions and credentials within their scope | Automatically closing existing RP sessions without coordination mechanisms |
+| Relying party | Access privileges of its own application | Deleting private keys from every physical copy |
 
-Khóa hoặc xóa từ xa có thể phụ thuộc vào thiết lập trước đó, kết nối và khả năng của nền tảng. Không coi trạng thái “đã yêu cầu xóa” là bằng chứng rằng dữ liệu đã bị xóa.
+Remote lock or wipe may depend on prior setup, connectivity, and platform capabilities. Do not treat "wipe requested" as proof that data has been wiped.
 
-Nếu thiết bị offline, việc thu hồi phía server vẫn cần có hiệu lực khi nó kết nối lại hoặc gửi request. Không chờ lệnh quản lý thiết bị được xác nhận rồi mới thu hồi session.
+If the device is offline, server-side revocation must still take effect when it reconnects or sends requests. Do not wait for a device management command to be confirmed before revoking sessions.
 
-Dữ liệu offline đã được truy cập hoặc sao chép có thể không thu hồi được. Giao diện nên phân biệt rõ trạng thái lệnh thiết bị và trạng thái quyền tài khoản.
+Offline data already accessed or copied may be unrecoverable. The UI should clearly distinguish device command status from account privilege status.
 
-Người dùng cần thực hiện các thao tác ngoài ứng dụng từ thiết bị còn đáng tin và qua kênh chính thức. Không gửi mã recovery hoặc secret cho người liên hệ tự xưng đã tìm thấy máy.
+Users should perform out-of-app actions from a still-trusted device and through official channels. Do not send recovery codes or secrets to anyone contacting them claiming to have found the device.
 
-## 13. Thông báo, audit và giao diện xử lý
+## 13. Notifications, audit, and handling UI
 
-### 13.1. Thông báo không được phát lại bí mật cho thiết bị bị trộm
+### 13.1. Notifications must not replay secrets to the stolen device
 
-Sau báo mất, không gửi token phục hồi mạnh tới chính push endpoint, SIM hoặc email đang nằm trong phạm vi nghi ngờ chỉ vì chúng là kênh mặc định.
+After a loss report, do not send strong recovery tokens to the push endpoint, SIM, or email currently within the suspected scope merely because they are default channels.
 
-Có thể cần thông báo tối thiểu tới một số kênh để hỗ trợ phát hiện, nhưng đích nhận bí mật và quyền tiếp tục recovery phải theo chính sách tin cậy riêng.
+Minimal notifications to some channels may be needed to support detection, but destinations for secrets and continuing recovery authority must follow separate trust policies.
 
-Thông báo nên nêu sự kiện, thời gian, tác dụng đã thực hiện và cách phản đối. Tránh tiết lộ địa chỉ đầy đủ, danh sách credential hoặc đường khôi phục mới tới kênh có nguy cơ.
+Notifications should state the event, time, effects executed, and how to dispute. Avoid exposing full addresses, credential lists, or new recovery paths to at-risk channels.
 
-### 13.2. Audit phân biệt ý định, commit và thực thi
+### 13.2. Audit distinguishes intent, commit, and enforcement
 
-Một event có thể có dạng:
+An event may take the form:
 
 ~~~json
 {
@@ -571,87 +571,87 @@ Một event có thể có dạng:
 }
 ~~~
 
-Các giá trị chỉ minh họa. Không đưa token, OTP, private key, TOTP seed, recovery code hoặc raw session ID vào audit.
+Values are illustrative only. Do not put tokens, OTPs, private keys, TOTP seeds, recovery codes, or raw session IDs into audits.
 
-Các event `REPORTED`, `LOCAL_REVOCATION_COMMITTED`, `REQUIRED_ACTION_FAILED` và `CONTAINMENT_COMPLETED` cần có nghĩa khác nhau. Không ghi hoàn tất trước commit hoặc trước điều kiện thực thi bắt buộc.
+Events `REPORTED`, `LOCAL_REVOCATION_COMMITTED`, `REQUIRED_ACTION_FAILED`, and `CONTAINMENT_COMPLETED` must have distinct meanings. Do not record completion before commit or before mandatory enforcement conditions.
 
-Giới hạn quyền truy cập, thời gian lưu và dữ liệu vị trí/thiết bị theo nhu cầu điều tra. Nếu dùng tham chiếu session để liên kết sự kiện, dùng cách không làm lộ secret có thể đăng nhập.
+Restrict access, retention duration, and location/device data according to investigation needs. If using session references to link events, use a form that does not expose secrets usable for sign-in.
 
-### 13.3. Giao diện phải phản ánh tác dụng thật
+### 13.3. UI must reflect real effect
 
-Thay vì một dấu tích chung “đã xóa thiết bị”, có thể hiển thị:
+Instead of a generic checkmark "device removed," the UI can display:
 
 ~~~text
-Đã chặn các phiên thuộc phạm vi xử lý trong ứng dụng.
-Đang chờ xác nhận thu hồi từ hệ thống đăng nhập liên quan.
-Cần kiểm tra phương tiện xác thực và kênh khôi phục.
-Lệnh khóa/xóa thiết bị là thao tác riêng của nền tảng quản lý thiết bị.
+Sessions within the handling scope in the application have been blocked.
+Waiting for revocation confirmation from related sign-in systems.
+Authentication factors and recovery channels need to be checked.
+Device lock/wipe commands are separate operations of the device management platform.
 ~~~
 
-Chỉ hiển thị các trạng thái mà server thực sự biết. Không gọi một nhãn thiết bị trên ứng dụng là vị trí vật lý chắc chắn.
+Display only states the server actually knows. Do not call an application device label a guaranteed physical location.
 
-Trước thao tác có tác động rộng, sản phẩm cần giải thích phạm vi: thu hồi một credential đồng bộ có thể làm các máy khác mất khả năng dùng credential đó. Giải thích này giúp người dùng chọn và hiểu kết quả trong luồng, không thay thế kiểm tra quyền server.
+Before a broad-impact operation, the product should explain the scope: revoking a synced credential may make other devices lose the ability to use that credential. This explanation helps users choose and understand outcomes in the flow, without replacing server authorization checks.
 
-## 14. Ví dụ xuyên suốt: điện thoại bị lấy khi đang mở khóa
+## 14. End-to-end example: phone taken while unlocked
 
-An bị lấy điện thoại lúc 09:00. Trên điện thoại có session ứng dụng, TOTP, SIM và email. An còn laptop và một hardware security key được cất riêng.
+An's phone is taken at 09:00. On the phone are an app session, TOTP, SIM, and email. An still has a laptop and a hardware security key stored separately.
 
-1. Lúc 09:05, An mở trang bảo mật từ laptop qua địa chỉ tin cậy. Phiên laptop giúp định tuyến nhưng không tự chứng minh toàn bộ quyền khôi phục.
-2. An dùng phương tiện đủ điều kiện để báo mất và cho phép phạm vi cô lập theo chính sách. Backend không yêu cầu duyệt push trên điện thoại bị trộm.
-3. Server rà liên kết session, refresh family và credential. Do điện thoại đang mở và email recovery cũng có thể bị truy cập, chính sách mở rộng xử lý thay vì chỉ xóa một device registration.
-4. Transaction ghi hàng rào, thu hồi quyền cục bộ, tăng version cần thiết, giữ thay đổi bảo mật và tạo outbox. Response cho biết quyết định cục bộ đã commit, không tuyên bố mọi bên ngoài đã hoàn tất.
-5. Một refresh request từ điện thoại đã bắt đầu trước bước 4 phải kiểm tra lại trạng thái tại điểm phát hành, nên không được cấp quyền mới từ family vừa thu hồi.
-6. Worker xử lý các hệ thống liên quan. Một hệ thống lỗi giữ hồ sơ ở trạng thái chưa hoàn tất; retry không gỡ hàng rào đã có.
-7. An dùng hardware security key còn đáng tin để thực hiện các bước recovery cần thiết. TOTP cũ bị vô hiệu nếu thuộc phạm vi xâm phạm; authenticator thay thế dùng seed mới.
-8. Hệ thống kiểm tra thay email, số, passkey và ứng dụng được ủy quyền trong khoảng mất kiểm soát, kể cả thay đổi trước lúc báo cáo.
-9. Khi đủ điều kiện, An xác thực lại và nhận session mới. Những phiên đã thu hồi không được hồi sinh.
-10. Nếu tìm lại điện thoại sau đó, các token cũ vẫn không có quyền. Thiết bị chỉ được dùng lại sau quy trình đánh giá và đăng ký thích hợp.
+1. At 09:05, An opens the security page from the laptop via a trusted address. The laptop session helps with routing but does not by itself prove full recovery authority.
+2. An uses a qualifying factor to report the loss and authorize the isolation scope per policy. The backend does not require push approval on the stolen phone.
+3. The server inspects associations across sessions, refresh families, and credentials. Because the phone was unlocked and recovery email may also have been accessed, policy expands handling rather than only deleting one device registration.
+4. The transaction records the barrier, revokes local privileges, advances needed versions, holds security changes, and creates outbox entries. The response states the local decision committed, without claiming all external parties have completed.
+5. A refresh request from the phone that started before step 4 must re-check state at the issuance point, so no new privilege is issued from the just-revoked family.
+6. Workers handle related systems. One failing system keeps the record incomplete; retries do not remove the existing barrier.
+7. An uses the still-trusted hardware security key to perform required recovery steps. Old TOTP is invalidated if within the compromise scope; replacement authenticator uses a new seed.
+8. The system checks email, phone number, passkey, and authorized-app changes during the window out of control, including changes before the report.
+9. When criteria are met, An re-authenticates and receives a new session. Revoked sessions are not resurrected.
+10. If the phone is found later, old tokens still have no privileges. The device may only be reused after appropriate assessment and registration procedures.
 
-Nếu phương tiện duy nhất An còn dùng trên laptop là bản sao của một passkey đồng bộ đang bị nghi ngờ, không tự coi nó tương đương hardware key độc lập trong ví dụ. Cần đánh giá phạm vi credential và tài khoản đồng bộ.
+If the only remaining factor An has on the laptop is a copy of a suspected synced passkey, do not automatically treat it as equivalent to the independent hardware key in the example. Assess the credential scope and sync account.
 
-Nếu An không còn phương tiện nào đủ tin cậy, hồ sơ vẫn có thể tiếp nhận và áp dụng tác dụng bảo vệ theo mức bằng chứng được chính sách cho phép; quyền đăng ký mới tiếp tục qua đường recovery riêng.
+If An has no sufficiently trusted factor left, the record can still be accepted and protective effects applied per policy-allowed evidence level; new registration authority proceeds through a separate recovery path.
 
-## 15. Các tình huống cần kiểm chứng khi triển khai
+## 15. Scenarios to verify during implementation
 
-Bảng dưới là yêu cầu đối chiếu thiết kế, không phải kết quả kiểm thử đã chạy trên ứng dụng.
+The table below states design verification requirements, not test results already run on an application.
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What must be proven |
 |---|---|
-| Báo mất chỉ bằng email/account ID công khai | Không cấp quyền khóa hoặc xem tài khoản tùy ý |
-| Bằng chứng đủ cho cô lập nhưng chưa đủ recovery | Không phát session đầy đủ hoặc grant thêm credential |
-| Thiết bị bị trộm là nơi nhận push mặc định | Không bắt duyệt hoặc gửi bí mật recovery duy nhất tới đó |
-| Client sửa device ref, credential ref hoặc tenant | Không mở rộng phạm vi ngoài capability |
-| Xóa device registration | Các quyền được xử lý thực tế, không chỉ mất dòng trên giao diện |
-| Session có nhiều ID do rotation/grace period | Mọi ID cùng phiên logic thuộc phạm vi bị thu hồi |
-| Refresh cạnh tranh với thu hồi | Không sinh token sống sau hàng rào từ family đã bị thu hồi |
-| WebAuthn assertion về sau khi credential bị chặn | Chữ ký hợp lệ không vượt qua trạng thái hiện tại |
-| TOTP đúng từ seed đã thu hồi | Verifier từ chối binding đó |
-| Kẻ tấn công thêm credential trước báo cáo | Có đường rà soát và xử lý, không chỉ lọc theo device ID |
-| Cùng passkey có bản sao trên nhiều máy | Phạm vi và tác động thu hồi credential được hiểu đúng |
-| API key không dùng session epoch | Có cơ chế thu hồi riêng được thực thi |
-| WebSocket hoặc tác vụ nền còn hoạt động | Không tiếp tục tạo tác dụng nhạy cảm trái chính sách |
-| Token ràng buộc khóa thiết bị | Không mặc định chống được người đang giữ và sử dụng máy |
-| Đăng xuất rộng gồm cả phiên báo mất | Context tiếp tục có quyền hẹp, không phục hồi phiên cũ |
-| Hệ thống ngoài timeout hoặc callback bị trùng | Giữ hàng rào cục bộ, retry có giới hạn và kết quả riêng |
-| Commit xong nhưng mất response | Retry không lặp tác dụng hoặc mở rộng scope |
-| Đổi mật khẩu sau sự cố | Không mặc định session, API key và passkey cũ tự bị thu hồi |
-| SIM bị lấy nhưng số không đổi | Kênh SMS được đánh giá theo quyền kiểm soát thực tế |
-| Máy offline hoặc lệnh xóa chưa thực thi | Thu hồi server vẫn chặn khi quyền được dùng lại |
-| Tìm lại thiết bị | Không tự tái kích hoạt credential/session đã thu hồi |
-| Restore backup trước thời điểm thu hồi | Không chấp nhận lại quyền cũ khi chưa có hàng rào khôi phục |
-| Log, trace và thông báo | Không chứa bí mật hoặc chi tiết vượt phạm vi người nhận |
+| Loss report using only public email/account ID | Does not grant arbitrary account locking or viewing authority |
+| Evidence sufficient for isolation but not recovery | Does not issue full session or grant to add credentials |
+| Stolen device is default push destination | Does not force approval or send sole recovery secret there |
+| Client modifies device ref, credential ref, or tenant | Does not expand scope outside capability |
+| Deleting device registration | Privileges are actually handled, not just removed from UI list |
+| Session has multiple IDs due to rotation/grace period | All IDs of the logical session in scope are revoked |
+| Refresh races with revocation | No token survives past the barrier from the revoked family |
+| WebAuthn assertion arrives after credential blocked | Valid signature does not bypass current state |
+| Valid TOTP from revoked seed | Verifier rejects that binding |
+| Attacker adds credential before report | Review and handling path exists, not just filtering by device ID |
+| Same passkey has copies across multiple machines | Scope and impact of credential revocation are understood properly |
+| API key does not use session epoch | Dedicated revocation mechanism is enforced |
+| WebSocket or background job still active | Does not continue creating sensitive effects contrary to policy |
+| Token bound to device key | Not assumed to resist someone holding and using the machine |
+| Broad sign-out includes the reporting session | Continuing context has narrow privilege, does not restore old session |
+| External system timeout or duplicate callback | Local barrier preserved, bounded retries and separate outcomes |
+| Commit completes but response lost | Retry does not repeat effects or expand scope |
+| Password changed after incident | Old sessions, API keys, and passkeys are not assumed automatically revoked |
+| SIM taken while number unchanged | SMS channel evaluated by actual control |
+| Device offline or wipe command unexecuted | Server revocation still blocks when privileges are reused |
+| Device found | Does not automatically re-enable revoked credentials/sessions |
+| Restoring backup from before revocation | Does not re-accept old privileges without recovery barriers |
+| Logs, traces, and notifications | Contain no secrets or details beyond recipient scope |
 
-Nên đo thời gian từ báo cáo đủ điều kiện đến commit hàng rào, thời gian các hệ thống bắt buộc thực thi, số hành động còn lỗi và lần token cũ bị từ chối. Không chỉ đo thời gian API trả response.
+Measure time from qualifying report to barrier commit, time for mandatory systems to enforce, count of failed actions, and rejected old token attempts. Do not measure only API response time.
 
-Kiểm chứng cần quan sát hành vi tại điểm chấp nhận quyền: request từ thiết bị cũ, refresh, ceremony đang dở và tác vụ nhạy cảm. Một response `REVOKED` không đủ nếu dịch vụ phía sau vẫn nhận token.
+Verification must observe behavior at privilege acceptance points: requests from the old device, refreshes, mid-flight ceremonies, and sensitive jobs. A `REVOKED` response is insufficient if downstream services still accept the token.
 
-Khi restore hoặc failover làm mất lịch sử thu hồi, phải xử lý nhóm session, token hoặc credential bị ảnh hưởng trước khi mở lại quyền. Khởi động lại ứng dụng không tự sửa được phiên bản an ninh đã bị phục hồi lùi.
+When a restore or failover loses revocation history, affected sessions, tokens, or credentials must be handled before reopening privileges. Restarting the application does not fix a security version that rolled backwards.
 
-## 16. Tài liệu đối chiếu và phạm vi thiết kế
+## 16. Reference documents and design scope
 
-- [NIST SP 800-63B-4 — Loss, Theft, Damage, and Compromise](https://pages.nist.gov/800-63-4/sp800-63b/events/#loss-theft-damage-and-compromise): báo sự cố, xử lý authenticator bị xâm phạm và đình chỉ khi được hỗ trợ.
-- [NIST SP 800-63B-4 — Invalidation](https://pages.nist.gov/800-63-4/sp800-63b/events/#invalidation): thu hồi liên kết authenticator.
-- [OWASP Session Management — Logout Button](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#logout-button): vô hiệu session phía server và các ID liên quan.
-- [W3C WebAuthn Level 3 — Credential Backup State](https://www.w3.org/TR/webauthn-3/#sctn-credential-backup-state): thuộc tính backup của credential đa thiết bị.
+- [NIST SP 800-63B-4 — Loss, Theft, Damage, and Compromise](https://pages.nist.gov/800-63-4/sp800-63b/events/#loss-theft-damage-and-compromise): incident reporting, handling compromised authenticators, and suspension when supported.
+- [NIST SP 800-63B-4 — Invalidation](https://pages.nist.gov/800-63-4/sp800-63b/events/#invalidation): revoking authenticator bindings.
+- [OWASP Session Management — Logout Button](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#logout-button): server-side session invalidation and related IDs.
+- [W3C WebAuthn Level 3 — Credential Backup State](https://www.w3.org/TR/webauthn-3/#sctn-credential-backup-state): backup properties of multi-device credentials.
 
-Capability cô lập, mô hình trạng thái sự cố, epoch, receipt và quy trình outbox trong bài là thiết kế tham khảo. Triển khai phải xác định mức bằng chứng, phạm vi thu hồi và khả năng thực thi của từng dịch vụ. Các ví dụ không tự chứng nhận mức bảo đảm, không bảo đảm xóa được dữ liệu đã sao chép và không thay thế quy trình quản lý thiết bị của bên có thẩm quyền.
+The isolation capability, incident state model, epoch, receipt, and outbox workflow in this lesson are reference designs. Implementations must determine evidence levels, revocation scope, and enforcement capabilities of each service. Examples do not self-certify assurance levels, do not guarantee deletion of copied data, and do not replace device management procedures of authoritative parties.

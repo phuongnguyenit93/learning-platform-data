@@ -1,74 +1,74 @@
 # Audit record integrity
 
-Audit log chỉ có giá trị khi tổ chức có thể tin rằng bản ghi phản ánh đúng những gì hệ thống đã ghi nhận và không bị sửa đổi trái phép sau đó. **Audit record integrity** là khả năng bảo vệ và kiểm chứng tính toàn vẹn của từng bản ghi cũng như toàn bộ chuỗi sự kiện: phát hiện việc sửa nội dung, chèn bản ghi giả, xóa bản ghi, đổi thứ tự hoặc cắt bỏ phần cuối của log.
+Audit logs are valuable only when an organization can trust that records accurately reflect what the system recorded and were not modified without authorization afterward. **Audit record integrity** is the ability to protect and verify the integrity of individual records as well as the entire sequence of events: detecting content modification, forged record insertion, record deletion, reordering, or log tail truncation.
 
-Trong quản lý khóa mật mã, audit record thường ghi lại ai đã tạo, truy cập, sử dụng, export, rotate, disable hoặc destroy khóa. Nếu người có quyền quản trị KMS/HSM cũng có thể sửa hoặc xóa log mà không để lại dấu vết, tổ chức sẽ khó phát hiện lạm dụng và khó điều tra sự cố. Vì vậy, log cần có cơ chế kiểm chứng mật mã, lưu trữ chống sửa đổi, phân tách nhiệm vụ và bản sao bằng chứng ở một miền tin cậy độc lập.
+In cryptographic key management, audit records typically log who created, accessed, used, exported, rotated, disabled, or destroyed keys. If personnel with KMS/HSM administrative privileges can also edit or delete logs without leaving a trace, the organization will struggle to detect abuse and investigate incidents. Therefore, logs need cryptographic verification mechanisms, tamper-resistant storage, separation of duties, and evidence copies held in an independent trust domain.
 
-Không có một cơ chế đơn lẻ nào làm audit log “không thể bị giả mạo” trong mọi tình huống. Hash chain, chữ ký số, HMAC, WORM storage và checkpoint giải quyết các rủi ro khác nhau; cần kết hợp chúng theo threat model và hiểu rõ giới hạn của từng cơ chế.
+No single mechanism makes an audit log "tamper-proof" in every scenario. Hash chains, digital signatures, HMACs, WORM storage, and checkpoints address different risks; they must be combined according to the threat model while understanding each mechanism's limitations.
 
-## 1. Audit record integrity bảo vệ điều gì?
+## 1. What does Audit record integrity protect against?
 
-Tính toàn vẹn của audit record tập trung vào việc phát hiện hoặc ngăn các hành vi sau:
+Audit record integrity focuses on detecting or preventing the following actions:
 
-- **Modification:** thay đổi principal, key ID, action, outcome, timestamp hoặc metadata sau khi event đã được ghi.
-- **Insertion:** chèn một event giả, ví dụ tạo bản ghi thành công cho một thao tác chưa từng được cho phép.
-- **Deletion:** xóa một event bất lợi hoặc một khoảng thời gian trong log.
-- **Reordering:** đổi thứ tự event để làm sai lệch timeline.
-- **Replay/duplication:** phát lại event cũ hoặc ghi cùng một event nhiều lần để gây hiểu nhầm.
-- **Truncation:** cắt bỏ phần cuối của log để che giấu các thao tác mới nhất.
-- **Source substitution:** thay nguồn phát log hoặc giả mạo danh tính workload gửi event.
+- **Modification:** altering principal, key ID, action, outcome, timestamp, or metadata after an event was recorded.
+- **Insertion:** inserting a forged event, such as fabricating a success record for an operation never permitted.
+- **Deletion:** deleting an incriminating event or a time range from logs.
+- **Reordering:** swapping event order to distort the timeline.
+- **Replay/duplication:** replaying old events or writing the same event multiple times to mislead.
+- **Truncation:** cutting off the tail of logs to hide the most recent operations.
+- **Source substitution:** changing the log-emitting source or spoofing the identity of a workload sending events.
 
-Integrity khác với các thuộc tính khác:
+Integrity differs from other security properties:
 
-| Thuộc tính | Câu hỏi cần trả lời | Kiểm soát thường dùng |
+| Property | Question to answer | Common controls |
 |---|---|---|
-| Integrity | Bản ghi có bị sửa, chèn, xóa hoặc đổi thứ tự không? | Chữ ký số, HMAC, hash chain, immutable storage |
-| Authenticity | Bản ghi đến từ nguồn hoặc danh tính nào? | mTLS, workload identity, chữ ký số, xác thực agent |
-| Confidentiality | Ai được đọc nội dung log? | Mã hóa khi truyền/lưu, quyền đọc tối thiểu |
-| Availability | Log có còn truy xuất được khi điều tra không? | Replication, backup, retention và recovery test |
-| Completeness | Có event nào bị mất trước khi đến kho log không? | Sequence number, gap detection, durable queue, reconciliation |
+| Integrity | Was the record altered, inserted, deleted, or reordered? | Digital signatures, HMAC, hash chains, immutable storage |
+| Authenticity | Which source or identity did the record come from? | mTLS, workload identity, digital signatures, agent authentication |
+| Confidentiality | Who is permitted to read log contents? | Encryption in transit/at rest, least-privilege read access |
+| Availability | Can logs still be retrieved during investigations? | Replication, backups, retention, and recovery tests |
+| Completeness | Were any events lost before reaching the log store? | Sequence numbers, gap detection, durable queues, reconciliation |
 
-Một chữ ký hợp lệ chứng minh dữ liệu được ký bởi chủ thể giữ khóa ký tương ứng và chưa bị thay đổi sau khi ký; nó không tự chứng minh event là sự thật nếu nguồn phát event đã bị chiếm quyền trước khi ký. Cần bảo vệ cả nguồn event, đường truyền, khóa ký và kho lưu trữ.
+A valid signature proves the data was signed by the holder of the corresponding signing key and has not changed since signing; it does not by itself prove the event is truthful if the event source was compromised prior to signing. You must protect the event source, transport path, signing keys, and storage repository.
 
-## 2. Threat model cho audit log
+## 2. Threat model for audit logs
 
-Trước khi chọn cơ chế, cần xác định attacker có thể kiểm soát thành phần nào:
+Before selecting mechanisms, identify which components an attacker might control:
 
-| Đối tượng tấn công | Rủi ro | Kiểm soát cần cân nhắc |
+| Threat actor | Risk | Controls to consider |
 |---|---|---|
-| Người dùng ứng dụng | Tạo request độc hại hoặc làm phát sinh lượng event lớn | Xác thực nguồn, rate limit, ghi nhận cả allow và deny |
-| Workload bị xâm nhập | Giả mạo context nghiệp vụ hoặc bỏ qua logger ứng dụng | Audit độc lập tại KMS/HSM và policy engine |
-| Người vận hành hệ thống | Sửa file log, xóa event hoặc thay cấu hình collector | Tách nhiệm vụ, quyền tối thiểu, immutable archive |
-| Quản trị viên log platform | Sửa/xóa dữ liệu tập trung | WORM/Object Lock, external checkpoint, audit quyền quản trị |
-| Kẻ tấn công chiếm máy chủ | Sửa log cục bộ trước khi gửi đi | Gửi log sớm tới miền độc lập, ký event tại nguồn tin cậy |
-| Kẻ tấn công chiếm pipeline | Chặn, phát lại, đảo thứ tự hoặc thay event | mTLS, sequence, event ID, hash chain và reconciliation |
-| Người có quyền quản lý khóa ký log | Tạo chữ ký hợp lệ cho event giả | HSM, dual control, policy ký, giám sát thao tác ký |
+| Application user | Generating malicious requests or flooding event volume | Source authentication, rate limiting, logging both allow and deny |
+| Compromised workload | Forging business context or bypassing application loggers | Independent auditing at KMS/HSM and policy engines |
+| System operator | Editing log files, deleting events, or changing collector config | Separation of duties, least privilege, immutable archive |
+| Log platform administrator | Editing/deleting centralized data | WORM/Object Lock, external checkpoints, auditing admin privileges |
+| Host-compromising attacker | Editing local logs before forwarding | Forward logs early to independent domain, sign events at trusted source |
+| Pipeline-compromising attacker | Intercepting, replaying, reordering, or altering events | mTLS, sequences, event IDs, hash chains, and reconciliation |
+| Audit signing key custodian | Producing valid signatures for forged events | HSM, dual control, signing policies, monitoring signing operations |
 
-Nếu attacker kiểm soát cả nguồn event, khóa ký, pipeline và kho log, họ có thể tạo ra một lịch sử giả rất khó phân biệt. Thiết kế cần phân tách các miền tin cậy: nguồn phát, hệ thống ký, hệ thống lưu trữ và nơi giữ checkpoint/bằng chứng độc lập.
+If an attacker controls the event source, signing key, pipeline, and log store, they can fabricate a false history that is very hard to distinguish. Designs must separate trust domains: event producer, signing system, storage system, and the independent holder of checkpoints/evidence.
 
-## 3. Chuẩn hóa bản ghi trước khi kiểm tra integrity
+## 3. Canonicalizing records before integrity checks
 
-Chữ ký hoặc MAC chỉ bảo vệ chính xác những byte được đưa vào thuật toán. Nếu cùng một event có thể được serialize thành nhiều chuỗi khác nhau, hoặc hai event khác nhau tạo cùng một chuỗi byte do ghép trường không rõ ranh giới, việc kiểm chứng sẽ không đáng tin cậy.
+A signature or MAC protects only the exact bytes fed into the algorithm. If the same event can serialize into multiple byte strings, or two distinct events serialize to the same byte string due to ambiguous field boundaries, verification becomes unreliable.
 
-Một định dạng canonical cần quy định:
+A canonical format must specify:
 
-- Schema version và thứ tự trường cố định.
-- Encoding thống nhất, thường là UTF-8.
-- Quy tắc biểu diễn timestamp, số, boolean, null và giá trị Unicode.
-- Quy tắc xử lý field vắng mặt, field null và field mặc định.
-- Cách biểu diễn byte array, enum và identifier.
-- Quy tắc loại bỏ hoặc từ chối duplicate JSON keys.
-- Quy tắc xử lý trường mở rộng và phiên bản schema mới.
+- Schema version and fixed field order.
+- Consistent encoding, typically UTF-8.
+- Rules for formatting timestamps, numbers, booleans, nulls, and Unicode values.
+- Rules for handling absent fields, null fields, and default values.
+- Representation of byte arrays, enums, and identifiers.
+- Rules for stripping or rejecting duplicate JSON keys.
+- Rules for handling extension fields and newer schema versions.
 
-Có thể dùng một định dạng canonical đã được chuẩn hóa, hoặc tự định nghĩa serialization nhị phân có version và length-prefix rõ ràng. Không nên nối chuỗi đơn giản kiểu `principal + keyId + action` vì ranh giới trường có thể mơ hồ. Ví dụ `ab` + `c` và `a` + `bc` đều tạo chuỗi `abc`.
+You can use a standardized canonical format or define a versioned binary serialization with explicit length prefixes. Avoid naive string concatenation like `principal + keyId + action` because field boundaries can be ambiguous—for example, `ab` + `c` and `a` + `bc` both produce `abc`.
 
-Các trường ảnh hưởng tới ý nghĩa bảo mật phải nằm trong dữ liệu được ký/MAC: event ID, sequence, thời gian, principal, key ID/version, action, authorization decision, outcome, nguồn phát và previous hash. Nếu một trường không được bảo vệ, attacker có thể thay đổi trường đó mà chữ ký vẫn hợp lệ.
+Fields affecting security semantics must be included in the signed/MACed payload: event ID, sequence, timestamps, principal, key ID/version, action, authorization decision, outcome, source, and previous hash. If any field is left unprotected, an attacker can alter that field while the signature remains valid.
 
-## 4. Hash và hash chain
+## 4. Hashes and hash chains
 
-Hash function như SHA-256 nhận dữ liệu đầu vào và tạo digest có độ dài cố định. Nếu event bị thay đổi, digest tính lại thường khác digest đã lưu. Tuy nhiên, chỉ lưu `SHA-256(event)` cạnh event trong cùng một kho không đủ chống attacker có quyền ghi: họ có thể sửa event rồi tính lại digest.
+A hash function such as SHA-256 takes input data and produces a fixed-length digest. If an event is modified, the recomputed digest normally differs from the stored digest. However, simply storing `SHA-256(event)` next to the event in the same store does not stop an attacker with write access: they can edit the event and recompute the digest.
 
-**Hash chain** liên kết mỗi record với record trước đó:
+A **hash chain** links each record to the preceding record:
 
 \[
 H_0 = H(\text{genesis})
@@ -78,44 +78,44 @@ H_0 = H(\text{genesis})
 H_i = H(H_{i-1} \parallel C_i)
 \]
 
-Trong đó:
+Where:
 
-- `H` là hash function được lựa chọn, ví dụ SHA-256.
-- `H(i-1)` là digest của record trước.
-- `C(i)` là biểu diễn canonical của record hiện tại.
-- `||` biểu thị phép nối byte theo định dạng đã quy định.
+- `H` is the chosen hash function, such as SHA-256.
+- `H(i-1)` is the digest of the previous record.
+- `C(i)` is the canonical representation of the current record.
+- `||` denotes byte concatenation according to the specified format.
 
-Nếu một record ở giữa bị sửa hoặc xóa, digest của record kế tiếp không còn khớp. Nếu event bị đổi thứ tự, liên kết previous hash cũng bị sai. Mỗi record nên có sequence number tăng dần trong phạm vi một stream/partition để phát hiện gap và duplicate.
+If a record in the middle is altered or deleted, the next record's digest no longer matches. If events are reordered, the previous-hash link also breaks. Each record should have a monotonically increasing sequence number within a stream/partition to detect gaps and duplicates.
 
-Hash chain có một giới hạn quan trọng: người có quyền viết lại toàn bộ chuỗi từ đầu có thể tính lại tất cả digest. Kẻ tấn công cũng có thể cắt bỏ phần cuối nếu không có bằng chứng độc lập ghi nhận digest mới nhất. Vì vậy, hash chain cần được neo bằng checkpoint gửi ra một miền tin cậy khác.
+Hash chains have an important limitation: someone with permission to rewrite the entire chain from the start can recompute all digests. An attacker can also truncate the tail if no independent evidence records the latest digest. Hence, hash chains must be anchored using checkpoints sent to another trust domain.
 
-## 5. HMAC và chữ ký số
+## 5. HMAC and digital signatures
 
-Hash chain giúp liên kết record; HMAC hoặc chữ ký số giúp xác thực tính toàn vẹn và nguồn ký.
+Hash chains link records; HMACs or digital signatures authenticate integrity and signing origin.
 
-| Cơ chế | Cách hoạt động | Ưu điểm | Giới hạn |
+| Mechanism | How it works | Advantages | Limitations |
 |---|---|---|---|
-| SHA-256 digest | Hash nội dung event | Nhanh, phát hiện thay đổi khi digest được bảo vệ | Digest đặt cạnh event trong kho có thể bị attacker tính lại |
-| HMAC-SHA-256 | Dùng khóa bí mật chung để tạo MAC | Hiệu năng tốt, xác thực event với bên giữ secret key | Bên có khóa xác minh cũng có thể tạo MAC giả |
-| Chữ ký số | Khóa riêng ký, khóa công khai xác minh | Có thể tách quyền ký và quyền xác minh; verifier không cần giữ private key | Cần bảo vệ private key, quản lý chứng thư/key version và kiểm tra trạng thái khóa |
+| SHA-256 digest | Hashes event content | Fast, detects edits when digest is protected | Digest stored alongside events can be recomputed by attackers |
+| HMAC-SHA-256 | Uses shared secret key to compute MAC | Good performance, authenticates events to secret holders | Any party holding the verification key can also forge MACs |
+| Digital signature | Private key signs, public key verifies | Separates signing rights from verification rights; verifiers need no private key | Must protect private key, manage certificate/key versions, and check key state |
 
-Với audit log quan trọng, chữ ký số bất đối xứng thường hữu ích vì hệ thống lưu trữ và auditor chỉ cần public key để xác minh, không cần quyền tạo chữ ký. Private signing key có thể được giữ trong HSM/KMS; quyền ký cần giới hạn theo workload và loại event.
+For critical audit logs, asymmetric digital signatures are typically advantageous because storage systems and auditors need only the public key to verify without gaining signing privileges. The private signing key can stay inside an HSM/KMS, with signing rights restricted by workload and event type.
 
-HMAC phù hợp khi writer và verifier thuộc cùng miền tin cậy hoặc khi hệ thống chấp nhận rằng bên xác minh cũng có khả năng tạo MAC. Nếu dùng HMAC, không phân phối khóa xác minh rộng rãi cho mọi auditor; giữ quyền tạo MAC trong một service riêng và kiểm soát việc truy cập secret.
+HMAC fits when writer and verifier share the same trust domain or when the system accepts that the verifier can also produce MACs. If using HMAC, do not distribute the verification key broadly to every auditor; keep MAC creation inside a dedicated service and restrict secret access.
 
-## 6. Chữ ký số cho audit record
+## 6. Digital signatures for audit records
 
-Một quy trình ký event có thể gồm:
+An event signing workflow may include:
 
-1. Tạo event với schema version, event ID, sequence và timestamp.
-2. Canonicalize các trường cần bảo vệ thành byte array xác định.
-3. Ký byte array bằng private signing key.
-4. Gắn chữ ký, key ID của khóa ký và thuật toán chữ ký vào envelope event.
-5. Gửi event cùng chữ ký tới collector qua kênh đã xác thực.
-6. Collector xác minh chữ ký bằng public key tin cậy trước khi chấp nhận event.
-7. Lưu event, chữ ký, key ID và kết quả kiểm tra theo retention policy.
+1. Construct event with schema version, event ID, sequence, and timestamp.
+2. Canonicalize protected fields into a deterministic byte array.
+3. Sign the byte array using the private signing key.
+4. Attach signature, signing key ID, and signature algorithm to the event envelope.
+5. Send event and signature to the collector over an authenticated channel.
+6. Collector verifies signature using a trusted public key before accepting the event.
+7. Store event, signature, key ID, and verification status per retention policy.
 
-Ví dụ Java dưới đây minh họa việc ký và xác minh một chuỗi byte đã canonicalize. Phần canonicalization cần được triển khai theo schema cố định; không ký trực tiếp một JSON được serialize tùy ý.
+The Java example below illustrates signing and verifying a canonicalized byte array. Canonicalization must follow a fixed schema; never sign arbitrarily serialized JSON directly.
 
 ```java
 import java.security.PrivateKey;
@@ -143,13 +143,13 @@ public final class AuditRecordSigner {
 }
 ```
 
-Trong production, `signingKey` nên là key handle do provider/HSM quản lý nếu yêu cầu bảo vệ cao. Ứng dụng cần kiểm tra provider thực tế, thuật toán và kích thước khóa theo chính sách hiện hành. Không export private key chỉ để ký log; truyền đối tượng khóa tới provider để thao tác ký diễn ra trong ranh giới bảo vệ nếu provider hỗ trợ.
+In production, `signingKey` should be a key handle managed by a provider/HSM if high assurance is needed. Applications must verify the actual provider, algorithm, and key size against current policy. Never export the private key just to sign logs; pass the key object to the provider so signing executes inside the protected boundary where supported.
 
-Verifier cần biết public key nào có hiệu lực tại thời điểm ký. Event nên chứa `signingKeyId` và phiên bản thuật toán; kho metadata tin cậy ánh xạ ID sang public key và thời gian hiệu lực. Không tin public key đính kèm event nếu không xác thực được nguồn gốc của nó.
+Verifiers must know which public key was valid at signing time. Events should carry `signingKeyId` and algorithm version; a trusted metadata store maps the ID to public keys and validity windows. Never trust a public key attached inside the event itself unless its origin is independently authenticated.
 
-## 7. Kết hợp chữ ký với hash chain
+## 7. Combining signatures with hash chains
 
-Chữ ký trên từng record bảo vệ nội dung record. Hash chain bổ sung quan hệ thứ tự giữa các record. Một envelope event có thể chứa:
+Per-record signatures protect individual record contents. Hash chains add ordering relationships across records. An event envelope might contain:
 
 ```json
 {
@@ -168,13 +168,13 @@ Chữ ký trên từng record bảo vệ nội dung record. Hash chain bổ sung
 }
 ```
 
-Trong ví dụ, `previousRecordDigest` là digest của envelope record trước đó theo một định dạng đã quy định, bao gồm nội dung canonical và chữ ký của record trước. Chữ ký hiện tại bao phủ `previousRecordDigest`, `streamId`, `sequence` và các trường event. Nhờ đó, việc sửa hoặc xóa record giữa chuỗi làm hỏng xác minh của record tiếp theo.
+In this example, `previousRecordDigest` is the digest of the preceding record envelope in a specified format, covering both the canonical content and signature of the prior record. The current signature covers `previousRecordDigest`, `streamId`, `sequence`, and event fields. Consequently, modifying or deleting a mid-chain record breaks verification of the subsequent record.
 
-Với nhiều writer đồng thời, không nên để các tiến trình tự tăng sequence và cập nhật previous hash mà không có cơ chế đồng bộ. Có thể phân vùng stream theo nguồn hoặc workload, dùng một sequencer/append service, hoặc dùng transactional append bảo đảm một thứ tự duy nhất trong từng partition. Mỗi stream cần có genesis record và quy tắc xử lý khi writer khởi động lại.
+With concurrent writers, never let independent processes increment sequences and update previous hashes without synchronization. Partition streams by source or workload, use a sequencer/append service, or use transactional appends guaranteeing a single total order within each partition. Each stream needs a genesis record and defined restart behavior for writers.
 
-## 8. Canonicalization và chống nhập nhằng dữ liệu
+## 8. Canonicalization and preventing data ambiguity
 
-Canonicalization là bước thiết yếu nhưng thường bị xem nhẹ. Ví dụ, hai JSON sau có cùng ý nghĩa ở một số parser nhưng khác byte:
+Canonicalization is essential yet frequently overlooked. For instance, these two JSON strings have identical meaning to many parsers yet different bytes:
 
 ```json
 {"action":"Decrypt","keyId":"key-1"}
@@ -187,31 +187,31 @@ Canonicalization là bước thiết yếu nhưng thường bị xem nhẹ. Ví 
 }
 ```
 
-Nếu ký trực tiếp chuỗi JSON, hai dạng trên tạo chữ ký khác nhau. Điều này không sai nếu hệ thống ký và xác minh cùng dùng đúng một byte sequence; vấn đề xuất hiện khi mỗi bên tự parse rồi serialize lại theo quy tắc khác nhau.
+If signing raw JSON strings directly, those two forms yield different signatures. That causes no problem if signer and verifier operate on the exact same byte sequence; issues arise whenever either side parses and re-serializes under different rules.
 
-Các lựa chọn:
+Options:
 
-- Dùng canonical JSON theo một chuẩn được chỉ định và kiểm thử interoperability.
-- Dùng CBOR canonical hoặc định dạng nhị phân có schema cố định.
-- Dùng length-prefix cho từng trường, encoding rõ ràng và version format.
-- Chuẩn hóa timestamp, Unicode, numeric representation và null handling.
-- Từ chối trường trùng tên, field không hợp lệ hoặc cấu trúc không được schema cho phép.
+- Use canonical JSON per a specified standard and test interoperability.
+- Use canonical CBOR or a binary format with a fixed schema.
+- Use length-prefixing per field, explicit encoding, and versioned formats.
+- Normalize timestamps, Unicode, numeric representations, and null handling.
+- Reject duplicate key names, invalid fields, or structures disallowed by schema.
 
-Không nên chỉ ký một tập con trường rồi cho phép những trường khác ảnh hưởng đến quyết định bảo mật. Nếu `authorizationDecision`, `keyVersion` hoặc `principalId` bị bỏ khỏi phần canonical, attacker có thể sửa ý nghĩa event mà chữ ký vẫn hợp lệ.
+Never sign only a subset of fields while letting unsigned fields influence security decisions. If `authorizationDecision`, `keyVersion`, or `principalId` is omitted from canonicalization, an attacker can alter the event's meaning while the signature stays valid.
 
-## 9. Checkpoint và chống cắt bỏ log
+## 9. Checkpoints and preventing log truncation
 
-Hash chain có thể phát hiện sửa đổi ở giữa nhưng không tự phát hiện việc xóa phần cuối nếu verifier không biết chuỗi trước đó phải dài đến đâu. **Checkpoint** giải quyết vấn đề này bằng cách ghi digest mới nhất, sequence và stream ID ra một miền tin cậy độc lập theo chu kỳ hoặc sau mỗi batch.
+Hash chains detect mid-stream tampering, yet cannot by themselves detect tail deletion if the verifier does not know how long the chain ought to be. **Checkpoints** solve this by periodically or batch-wise writing the latest digest, sequence, and stream ID to an independent trust domain.
 
-Checkpoint có thể được:
+Checkpoints can be:
 
-- Gửi tới tài khoản lưu trữ độc lập với tài khoản quản trị log.
-- Ghi vào dịch vụ transparency log hoặc hệ thống append-only khác.
-- Ký bằng khóa riêng audit và gửi cho auditor hoặc hệ thống giám sát độc lập.
-- Đưa vào kho lưu trữ có retention lock và timestamp tin cậy.
-- Đối chiếu định kỳ giữa nguồn phát, collector và archive.
+- Sent to a storage account separate from the log-administration account.
+- Written into a transparency log service or other append-only system.
+- Signed with an audit private key and delivered to independent auditors or monitoring systems.
+- Placed into storage with retention lock and trusted timestamps.
+- Periodically reconciled across producers, collectors, and archives.
 
-Ví dụ checkpoint:
+Checkpoint example:
 
 ```json
 {
@@ -224,108 +224,108 @@ Ví dụ checkpoint:
 }
 ```
 
-Nếu kho log sau đó chỉ có đến sequence 4990 nhưng checkpoint độc lập đã ghi 5000, hệ thống có bằng chứng rằng ít nhất 10 record cuối đã bị mất hoặc bị cắt. Checkpoint cần được tạo và chuyển ra ngoài miền có thể bị cùng một attacker kiểm soát với log chính.
+If the log store later contains records only up to sequence 4990 while an independent checkpoint recorded 5000, the system has proof that at least the last 10 records were lost or truncated. Checkpoints must be generated and shipped outside any domain controllable by the same attacker as the primary log.
 
-## 10. WORM storage và immutable retention
+## 10. WORM storage and immutable retention
 
-WORM (Write Once, Read Many) hoặc immutable object storage giúp ngăn sửa/xóa object trong thời gian retention được khóa. Cơ chế này bổ sung cho chữ ký và hash chain:
+WORM (Write Once, Read Many) or immutable object storage prevents object modification or deletion during the locked retention period. This complements signatures and hash chains:
 
-- Chữ ký giúp kiểm chứng ai ký và nội dung có bị thay đổi không.
-- Hash chain giúp kiểm tra liên kết và thứ tự record.
-- Checkpoint giúp phát hiện cắt bỏ phần cuối.
-- WORM/retention lock giúp ngăn hoặc hạn chế việc sửa/xóa bản lưu trong thời hạn đã cấu hình.
+- Signatures verify who signed and whether contents changed.
+- Hash chains verify links and record ordering.
+- Checkpoints detect tail truncation.
+- WORM/retention locks prevent or restrict altering/deleting stored objects during configured retention.
 
-Khi cấu hình immutable storage, cần xác định retention period, legal hold, quyền tạo object, quyền đọc, quyền quản trị retention và quy trình hết hạn. Người có quyền quản trị tài khoản lưu trữ không nên đồng thời có thể rút ngắn retention hoặc xóa audit evidence mà không có kiểm soát độc lập.
+When configuring immutable storage, define retention periods, legal holds, object creation rights, read rights, retention administration rights, and expiration workflows. Storage account administrators must not simultaneously be able to shorten retention or delete audit evidence without independent controls.
 
-WORM không chứng minh event gốc là đúng. Nếu nguồn gửi event giả trước khi object được khóa, WORM chỉ bảo vệ bản ghi giả khỏi bị sửa sau đó. Vì vậy cần xác thực nguồn, ký event và kiểm soát pipeline trước khi lưu bất biến.
+WORM does not prove original events were truthful. If a source sends forged events before an object is locked, WORM only protects the forged record from subsequent edits. Therefore, authenticate sources, sign events, and protect pipelines prior to immutable storage.
 
-## 11. Trusted timestamp và thứ tự sự kiện
+## 11. Trusted timestamps and event ordering
 
-Timestamp giúp dựng timeline nhưng không tự bảo vệ integrity. Một host bị xâm nhập có thể đặt đồng hồ sai hoặc tạo event với thời gian tùy ý. Nên lưu cả:
+Timestamps help reconstruct timelines yet do not independently protect integrity. A compromised host can skew its clock or emit events with arbitrary timestamps. Store all of:
 
-- `eventTime`: thời điểm nguồn ghi nhận thao tác.
-- `ingestTime`: thời điểm collector nhận event.
-- `sequence`: thứ tự trong một stream/partition.
-- `checkpointTime`: thời điểm digest chuỗi được neo độc lập.
+- `eventTime`: when the source recorded the operation.
+- `ingestTime`: when the collector received the event.
+- `sequence`: order within a stream/partition.
+- `checkpointTime`: when the chain digest was independently anchored.
 
-Đồng bộ đồng hồ bằng nguồn thời gian tin cậy và giám sát clock drift. Với hệ thống cần bằng chứng thời gian mạnh hơn, có thể dùng dịch vụ timestamp authority theo chuẩn phù hợp. Tuy nhiên, timestamp token cũng cần được xác minh chữ ký và chuỗi tin cậy.
+Synchronize clocks using trusted time sources and monitor clock drift. For systems needing stronger time proof, a standards-compliant timestamp authority may be used. However, timestamp tokens themselves require signature and trust-chain verification.
 
-Không sắp xếp log chỉ bằng timestamp khi điều tra. Clock skew, mạng trễ và event đến không theo thứ tự có thể khiến thứ tự hiển thị khác thứ tự xử lý. Sequence và correlation ID giúp tái dựng quan hệ chính xác hơn trong phạm vi được bảo đảm.
+Never order logs solely by timestamp during investigations. Clock skew, network latency, and out-of-order arrivals can make display order differ from execution order. Sequences and correlation IDs reconstruct relationships more accurately within guaranteed scopes.
 
-## 12. Bảo vệ khóa dùng để ký audit
+## 12. Protecting audit signing keys
 
-Khóa ký audit là một tài sản mật mã đặc biệt: nếu bị lộ, attacker có thể tạo event giả có chữ ký hợp lệ. Vì vậy:
+An audit signing key is a high-value cryptographic asset: if exposed, an attacker can forge events with valid signatures. Therefore:
 
-- Tạo khóa ký audit riêng, không tái sử dụng khóa ký ứng dụng hoặc khóa dữ liệu.
-- Ưu tiên private key non-exportable trong HSM/KMS nếu phù hợp.
-- Chỉ cấp quyền ký cho audit agent hoặc signing service được kiểm soát.
-- Tách quyền ký khỏi quyền xác minh; auditor chỉ cần public key.
-- Ghi audit riêng cho việc sử dụng, export, rotate và thay đổi policy của khóa ký audit.
-- Bảo vệ public key, certificate chain, key ID và metadata hiệu lực để verifier chọn đúng khóa.
-- Có kế hoạch backup/recovery phù hợp; không tạo bản sao plaintext ngoài ranh giới bảo vệ.
-- Xoay vòng khóa ký có overlap để verifier vẫn kiểm tra được record cũ.
+- Create dedicated audit signing keys; never reuse application signing keys or data keys.
+- Prefer non-exportable private keys in HSM/KMS where suitable.
+- Grant signing rights only to controlled audit agents or signing services.
+- Separate signing rights from verification rights; auditors need only public keys.
+- Audit usage, export, rotation, and policy changes of audit signing keys separately.
+- Protect public keys, certificate chains, key IDs, and validity metadata so verifiers select the right key.
+- Maintain appropriate backup/recovery plans; never create plaintext copies outside protection boundaries.
+- Rotate signing keys with overlap so verifiers can still validate older records.
 
-Khi khóa ký bị xâm phạm, cần xác định khoảng thời gian và record có thể bị ký giả. Thu hồi khóa ký hiện tại không làm chữ ký cũ tự động mất hiệu lực; verifier cần biết trạng thái tin cậy của khóa tại thời điểm ký, thời điểm phát hiện compromise và checkpoint đã được neo trước sự cố.
+When a signing key is compromised, determine the time window and records that might have been forged. Revoking the current signing key does not automatically invalidate old signatures; verifiers must know the key's trust status at signing time, discovery time of the compromise, and pre-incident anchored checkpoints.
 
-## 13. Quy trình xác minh audit record
+## 13. Audit record verification workflow
 
-Một verifier có thể thực hiện các bước sau:
+A verifier may follow these steps:
 
-1. Kiểm tra schema version và parse event theo quy tắc nghiêm ngặt.
-2. Xác minh nguồn gửi và kênh truyền đã được xác thực.
-3. Tạo lại canonical bytes từ các trường được quy định.
-4. Tìm public key tin cậy theo `signingKeyId` và thời gian hiệu lực.
-5. Xác minh chữ ký số hoặc HMAC.
-6. Kiểm tra `streamId`, sequence và `previousRecordDigest` với record trước.
-7. Đối chiếu digest mới nhất với checkpoint độc lập.
-8. Kiểm tra duplicate event ID, gap sequence, event đến trễ và replay.
-9. Đưa record không hợp lệ vào quarantine; không tự động bỏ qua lỗi hoặc ghi đè bằng bản mới.
-10. Ghi lại kết quả verification và cảnh báo nếu phát hiện sai lệch.
+1. Validate schema version and parse event under strict rules.
+2. Verify sender identity and authenticated transport channel.
+3. Reconstruct canonical bytes from designated fields.
+4. Locate trusted public key by `signingKeyId` and validity window.
+5. Verify digital signature or HMAC.
+6. Verify `streamId`, sequence, and `previousRecordDigest` against the prior record.
+7. Compare latest digest against independent checkpoints.
+8. Check for duplicate event IDs, sequence gaps, delayed events, and replays.
+9. Quarantine invalid records; never silently ignore errors or overwrite with newer copies.
+10. Record verification results and alert when discrepancies appear.
 
-Kết quả xác minh nên phân biệt `VALID`, `INVALID_SIGNATURE`, `CHAIN_MISMATCH`, `SEQUENCE_GAP`, `CHECKPOINT_MISMATCH`, `UNKNOWN_SIGNING_KEY` và `SCHEMA_ERROR`. Không gộp mọi lỗi thành một trạng thái “log không hợp lệ” vì cách xử lý và mức độ nghiêm trọng khác nhau.
+Verification results should distinguish `VALID`, `INVALID_SIGNATURE`, `CHAIN_MISMATCH`, `SEQUENCE_GAP`, `CHECKPOINT_MISMATCH`, `UNKNOWN_SIGNING_KEY`, and `SCHEMA_ERROR`. Avoid collapsing all failures into "invalid log" because handling and severity differ.
 
-## 14. Xử lý event trùng, mất và đến sai thứ tự
+## 14. Handling duplicate, missing, and out-of-order events
 
-Pipeline phân tán có thể retry khi collector timeout, vì vậy một event có thể được gửi nhiều lần. Dùng `eventId` duy nhất và idempotent ingestion để không tạo nhiều bản ghi nghiệp vụ cho cùng một event. Nếu cần lưu lần gửi lại, ghi nhận riêng delivery attempt thay vì nhân đôi event gốc.
+Distributed pipelines may retry on collector timeouts, causing an event to be sent multiple times. Use unique `eventId` values and idempotent ingestion so one event does not produce multiple business records. If delivery retries must be tracked, log delivery attempts separately rather than duplicating the original event.
 
-Sequence number nên được cấp tại một nguồn có thứ tự rõ ràng. Với nhiều partition, sequence chỉ có ý nghĩa trong từng partition; không giả định có một thứ tự toàn cục nếu kiến trúc không cung cấp. Khi phát hiện gap, hệ thống cần yêu cầu resend hoặc đánh dấu khoảng thiếu để điều tra.
+Sequence numbers should be assigned at a source with clear ordering. Across multiple partitions, sequences apply only per partition; do not assume a global total order unless the architecture provides one. When gaps appear, request resends or flag missing ranges for investigation.
 
-Không tự động sắp xếp lại record rồi ký lại để “sửa” chain. Việc phục hồi cần giữ nguyên bằng chứng gốc, ghi nhận thao tác sửa pipeline và tạo checkpoint mới theo quy trình được phê duyệt.
+Never automatically reorder records and re-sign to "repair" a chain. Recovery must preserve original evidence, log pipeline repair actions, and establish a new checkpoint under approved procedures.
 
-## 15. Giới hạn của các cơ chế integrity
+## 15. Limitations of integrity mechanisms
 
-| Cơ chế | Phát hiện tốt | Không tự giải quyết |
+| Mechanism | Detects well | Does not solve alone |
 |---|---|---|
-| Hash đơn | Thay đổi nội dung khi digest đáng tin cậy | Attacker có thể tính lại digest nếu sửa được cả event và digest |
-| Hash chain | Sửa, xóa giữa chuỗi, đổi thứ tự | Viết lại toàn chuỗi hoặc cắt đuôi nếu không có checkpoint |
-| HMAC | Sửa nội dung bởi người không có MAC key | Người có MAC key có thể tạo event giả; không tách quyền verify khỏi sign |
-| Chữ ký số | Sửa nội dung và giả mạo chữ ký nếu private key được bảo vệ | Nguồn bị chiếm quyền có thể ký event giả; private key compromise làm mất tin cậy |
-| WORM storage | Sửa/xóa object trong thời hạn retention | Event giả được ghi từ đầu; cấu hình retention hoặc quyền quản trị sai |
-| External checkpoint | Cắt bỏ phần log sau checkpoint | Event bị giả trước khi checkpoint; checkpoint không thường xuyên tạo cửa sổ rủi ro |
-| Trusted timestamp | Bằng chứng thời điểm gắn với dữ liệu đã ký | Tính đúng đắn của event và completeness của nguồn |
+| Single hash | Content edits when digest is trusted | Attackers can recompute digest if able to edit both event and digest |
+| Hash chain | Mid-chain edits, deletions, reordering | Rewriting entire chain or tail truncation without checkpoints |
+| HMAC | Content edits by parties lacking MAC key | Parties holding MAC key can forge events; cannot separate verify from sign |
+| Digital signature | Content edits and forged signatures if private key protected | Compromised source can sign false events; private key leak breaks trust |
+| WORM storage | Object edits/deletions during retention period | False events written initially; misconfigured retention or admin permissions |
+| External checkpoint | Tail truncation past checkpoint | Events forged prior to checkpoint; infrequent checkpoints widen exposure window |
+| Trusted timestamp | Time proof bound to signed data | Truthfulness of event content and source completeness |
 
-Không nên mô tả một hệ thống là “tamper-proof” chỉ vì dùng hash chain hoặc WORM. Cách diễn đạt chính xác hơn là hệ thống có khả năng phát hiện hoặc ngăn một số kiểu sửa đổi theo threat model đã xác định.
+Do not describe a system as "tamper-proof" merely because it uses hash chains or WORM. A more accurate statement is that the system can detect or prevent specific tampering classes under a defined threat model.
 
-## 16. Checklist triển khai Audit record integrity
+## 16. Audit record integrity implementation checklist
 
-- Xác định threat model và các miền tin cậy: nguồn event, signing service, pipeline, storage và checkpoint.
-- Chuẩn hóa schema, encoding và canonicalization; ký tất cả trường ảnh hưởng tới ý nghĩa bảo mật.
-- Dùng event ID, sequence và stream/partition ID để phát hiện duplicate, gap và reorder.
-- Liên kết record bằng hash chain hoặc Merkle structure theo quy mô và yêu cầu.
-- Dùng HMAC hoặc chữ ký số; hiểu rõ ai có thể tạo MAC/chữ ký và ai chỉ có thể verify.
-- Bảo vệ signing key trong KMS/HSM; tách key audit khỏi key ứng dụng và dữ liệu.
-- Neo checkpoint định kỳ vào miền lưu trữ độc lập để phát hiện truncation.
-- Dùng WORM/immutable retention cho audit archive và bảo vệ quyền quản trị retention.
-- Xác thực nguồn event bằng workload identity/mTLS và bảo vệ agent/collector.
-- Đồng bộ thời gian, lưu eventTime/ingestTime và giám sát clock drift.
-- Xử lý duplicate, out-of-order, gap, retry và event bị drop có kiểm soát.
-- Có quy trình verify, quarantine, alert và điều tra khi chữ ký/chain/checkpoint sai.
-- Kiểm thử khả năng phát hiện sửa, chèn, xóa, reorder, replay và truncate.
-- Diễn tập key compromise, key rotation, recovery và xác minh chữ ký lịch sử.
+- Define threat model and trust domains: event source, signing service, pipeline, storage, and checkpoints.
+- Standardize schema, encoding, and canonicalization; sign all fields affecting security semantics.
+- Use event IDs, sequences, and stream/partition IDs to detect duplicates, gaps, and reordering.
+- Link records via hash chains or Merkle structures tailored to scale and requirements.
+- Use HMAC or digital signatures; clarify who can sign/MAC and who can only verify.
+- Protect signing keys in KMS/HSM; separate audit keys from application and data keys.
+- Anchor checkpoints periodically to an independent storage domain to detect truncation.
+- Use WORM/immutable retention for audit archives and protect retention administration rights.
+- Authenticate event sources via workload identity/mTLS and protect agents/collectors.
+- Synchronize clocks, retain `eventTime`/`ingestTime`, and monitor clock drift.
+- Handle duplicates, out-of-order events, gaps, retries, and dropped events safely.
+- Maintain procedures to verify, quarantine, alert, and investigate signature/chain/checkpoint mismatches.
+- Test detection of modification, insertion, deletion, reordering, replay, and truncation.
+- Practice key compromise, key rotation, recovery, and historical signature verification.
 
-Audit record integrity cần bảo vệ cả nội dung từng event lẫn quan hệ giữa các event và bằng chứng về sự tồn tại của log theo thời gian. Canonicalization giúp mọi bên kiểm tra cùng một dữ liệu; chữ ký hoặc HMAC xác thực nội dung; hash chain phát hiện thay đổi thứ tự; checkpoint và immutable storage giúp phát hiện hoặc ngăn cắt bỏ, sửa xóa. Khi khóa ký, nguồn phát, pipeline và kho log được tách biệt và kiểm toán, tổ chức có thể tin cậy hơn vào bằng chứng phục vụ giám sát, điều tra và quản trị vòng đời khóa.
+Audit record integrity must protect individual event contents, relationships across events, and proof of log existence over time. Canonicalization ensures all parties verify identical bytes; signatures or HMACs authenticate contents; hash chains detect ordering changes; checkpoints and immutable storage detect or prevent truncation and tampering. When signing keys, producers, pipelines, and log stores are separated and audited, organizations can place greater trust in evidence supporting monitoring, investigation, and key lifecycle governance.
 
-## Tài liệu tham khảo
+## References
 
 - [NIST SP 800-92: Guide to Computer Security Log Management](https://csrc.nist.gov/pubs/sp/800/92/final)
 - [NIST SP 800-53 Rev. 5: Security and Privacy Controls for Information Systems and Organizations](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final)

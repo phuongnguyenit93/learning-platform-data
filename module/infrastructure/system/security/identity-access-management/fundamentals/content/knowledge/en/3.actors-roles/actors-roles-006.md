@@ -1,69 +1,69 @@
 # Device
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong IAM, thiết bị có thể là nơi người dùng đăng nhập, là phương tiện chứa authenticator hoặc là một chủ thể tự gọi API. Laptop của nhân viên, máy POS và cảm biến IoT đều liên quan đến truy cập, nhưng không nhất thiết được xác thực và cấp quyền theo cùng một cách.
+In IAM, a device can be where a user logs in, a vessel holding an authenticator, or a subject calling APIs on its own. An employee’s laptop, a POS terminal, and an IoT sensor all relate to access, yet do not necessarily authenticate and authorize the same way.
 
-**Device** là thiết bị vật lý hoặc môi trường thiết bị được hệ thống quản lý theo mô hình của mình. Khi tham gia luồng IAM, thiết bị có thể có danh tính riêng, trạng thái quản lý và quyền được giới hạn theo mục đích sử dụng.
+A **device** is a physical device or device environment managed by the system under its model. When participating in an IAM flow, a device can have its own identity, management state, and permissions restricted by intended use.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt thiết bị với người dùng, workload và authenticator.
-- Xác định khi nào device là chủ thể, ngữ cảnh hoặc tài nguyên được quản trị.
-- Giải thích vì sao mã thiết bị và trạng thái “đã đăng ký” chưa chứng minh quyền truy cập.
-- Mô tả vòng đời đăng ký, cấp credential, vận hành, thu hồi và ngừng sử dụng thiết bị.
-- Kết hợp danh tính thiết bị với quyền người dùng và trạng thái bảo mật theo chính sách ít quyền nhất.
+- Distinguish a device from a user, workload, and authenticator.
+- Identify when a device is a subject, context, or administered resource.
+- Explain why a device ID and “registered” status do not prove access rights.
+- Describe the lifecycle of registering, issuing credentials, operating, revoking, and decommissioning a device.
+- Combine device identity with user permissions and security posture under least-privilege policy.
 
-## 1. Thiết bị đóng vai trò gì trong một yêu cầu?
+## 1. What role does a device play in a request?
 
-Một thiết bị có thể xuất hiện ở nhiều vị trí trong cùng hệ thống:
+A device can appear in several positions within the same system:
 
-| Vai trò của device | Ý nghĩa | Ví dụ |
+| Role of device | Meaning | Example |
 |---|---|---|
-| Chủ thể truy cập | Thiết bị dùng credential riêng để yêu cầu một hành động | Cảm biến gửi dữ liệu đo lên API |
-| Ngữ cảnh của người dùng | Trạng thái thiết bị là một đầu vào cho quyết định truy cập của người dùng | Nhân viên mở tài liệu từ laptop được quản lý |
-| Nơi chứa authenticator | Thiết bị giữ hoặc vận hành phương tiện xác thực | Điện thoại chứa ứng dụng OTP hoặc passkey |
-| Tài nguyên được quản trị | Một chủ thể khác yêu cầu cấu hình, khóa hoặc xóa dữ liệu thiết bị | Quản trị viên thu hồi quyền của laptop bị mất |
+| Access subject | Device uses its own credentials to request an action | Sensor sends telemetry measurements to an API |
+| User context | Device state is an input to a user’s access decision | Employee opens a document from a managed laptop |
+| Authenticator container | Device holds or operates an authentication means | Phone containing an OTP app or passkey |
+| Administered resource | Another subject requests to configure, lock, or wipe device data | Administrator revokes permissions of a lost laptop |
 
-Không nên suy ra rằng mọi request từ điện thoại đều là request được cấp quyền cho principal của điện thoại. Khi người dùng thao tác trong ứng dụng, hệ thống thường cần danh tính người dùng, có thể kèm bằng chứng hoặc trạng thái của thiết bị.
+You should not infer that every request from a phone is a request authorized for the phone’s principal. When a user acts inside an application, the system typically needs the user’s identity, possibly accompanied by device evidence or status.
 
-Ngược lại, cảm biến gửi số đo tự động có thể được cấp quyền như một chủ thể máy, không có người dùng tương tác tại thời điểm đó.
+Conversely, a sensor sending measurements automatically can be authorized as a machine subject, with no interactive user at that time.
 
-### Principal thiết bị là biểu diễn trong hệ thống
+### A device principal is a system representation
 
-**Principal** là biểu diễn chủ thể dùng để đánh giá quyền. Một principal thiết bị có thể gắn với một bản ghi đăng ký, một tenant, một chủ sở hữu và các credential đang có hiệu lực.
+A **principal** is the subject representation used to evaluate permissions. A device principal can be bound to a registration record, a tenant, an owner, and valid credentials.
 
-Quan hệ giữa thiết bị vật lý và principal cần được định nghĩa rõ. Một máy vật lý có thể chứa nhiều môi trường hoặc ứng dụng được tách biệt. Việc cài lại hệ điều hành, chuyển chủ sở hữu hay thay bộ phận phần cứng có thể yêu cầu đăng ký lại theo chính sách. Không mặc định một bản ghi phần mềm luôn chứng minh duy nhất một vật thể vật lý trong mọi hoàn cảnh.
+The relationship between a physical device and a principal must be clearly defined. One physical machine can contain multiple isolated environments or applications. Reinstalling the operating system, transferring ownership, or replacing hardware components may require re-registration per policy. Do not assume one software record always uniquely proves one physical object under all circumstances.
 
-## 2. Device, user, workload và authenticator khác nhau thế nào?
+## 2. How do device, user, workload, and authenticator differ?
 
-| Khái niệm | Đại diện cho điều gì? | Câu hỏi chính |
+| Concept | What does it represent? | Core question |
 |---|---|---|
-| User identity | Người sử dụng hệ thống | Ai đang thao tác và người đó được làm gì? |
-| Device identity | Thiết bị hoặc đối tượng đăng ký thiết bị | Thiết bị nào đang tham gia, credential được gắn với bản ghi nào? |
-| Workload identity | Dịch vụ, tiến trình hoặc tác vụ phần mềm | Thành phần phần mềm nào đang gọi và có quyền gì? |
-| Authenticator | Phương tiện tạo bằng chứng xác thực | Bằng chứng nào được dùng để xác thực một chủ thể? |
+| User identity | Person using the system | Who is acting and what are they permitted to do? |
+| Device identity | Device or device registration object | Which device is participating, and which record are credentials bound to? |
+| Workload identity | Software service, process, or task | Which software component is calling and what permissions does it have? |
+| Authenticator | Means of generating authentication evidence | Which evidence is used to authenticate a subject? |
 
-Một laptop có thể chạy nhiều workload thuộc các nhóm khác nhau. Xác thực được laptop không có nghĩa mọi tiến trình trên nó đều được nhận quyền của mọi workload.
+A laptop can run multiple workloads belonging to different teams. Authenticating the laptop does not mean every process on it receives the permissions of every workload.
 
-Điện thoại có passkey cũng không nhất thiết được ứng dụng quản lý như một device có quyền riêng. Đăng nhập bằng passkey xác thực tài khoản theo cơ chế đó; nó không tự chứng minh điện thoại đã được đăng ký vào hệ thống quản lý thiết bị của công ty. Một số credential có thể được đồng bộ giữa các thiết bị, nên cần hiểu đúng đặc tính của cơ chế đang dùng.
+A phone holding a passkey is also not necessarily managed by the application as a device with its own permissions. Logging in with a passkey authenticates the account under that mechanism; it does not by itself prove the phone is enrolled in the company’s device management system. Some credentials can sync across devices, so you must understand the exact properties of the mechanism in use.
 
-Tương tự, việc yêu cầu người dùng đăng nhập từ một thiết bị cụ thể không tự tạo thành MFA. Các yếu tố xác thực và cách ràng buộc bằng chứng phải được đánh giá theo cơ chế thực tế. Không chỉ đếm số lượng trường dữ liệu “user” và “device” trong request.
+Similarly, requiring a user to log in from a specific device does not by itself constitute MFA. Authentication factors and how evidence is bound must be evaluated by actual mechanism—not merely by counting “user” and “device” fields in a request.
 
-## 3. Định danh thiết bị không phải bằng chứng xác thực
+## 3. A device identifier is not authentication evidence
 
-Thiết bị thường có nhiều mã: serial, MAC address, tên máy, ID trong hệ thống quản lý hoặc ID mà ứng dụng tự tạo. Những giá trị này hữu ích để tìm bản ghi, nhưng có mức tin cậy khác nhau.
+Devices typically have multiple identifiers: serial number, MAC address, hostname, management system ID, or application-generated ID. These values are useful for locating records, yet carry different levels of trust.
 
-| Dữ kiện | Có thể hỗ trợ việc gì? | Điều không tự chứng minh |
+| Fact | What can it support? | What it does not prove on its own |
 |---|---|---|
-| Serial hoặc mã tài sản | Đối chiếu thiết bị trong kho quản lý | Người gửi request đang kiểm soát thiết bị được đăng ký |
-| MAC address, IP | Vận hành mạng và quan sát kết nối | Danh tính có thể tin cậy xuyên mọi mạng hoặc phiên |
-| User-Agent, tên máy | Hiển thị hoặc phân tích ngữ cảnh | Thiết bị đã được quản lý hoặc còn an toàn |
-| `deviceId` trong body | Chỉ ra bản ghi client muốn đề cập | Client có quyền hành động như device đó |
-| Chứng chỉ cùng giao thức chứng minh sở hữu khóa | Xác thực theo quan hệ tin cậy đã cấu hình | Thiết bị không có mã độc hoặc được phép truy cập mọi dữ liệu |
-| Attestation được kiểm tra đúng | Cung cấp bằng chứng về các đặc tính mà cơ chế attestation xác nhận | Mọi thành phần và hành vi sau đó đều an toàn |
+| Serial or asset tag | Matching the device in an asset inventory | Request sender controls the registered device |
+| MAC address, IP | Network operations and connection observation | Trusted identity across all networks or sessions |
+| User-Agent, hostname | Display or contextual analysis | Device is managed or still secure |
+| `deviceId` in body | Indicating which record the client wishes to reference | Client has authority to act as that device |
+| Certificate with protocol proof of key possession | Authentication under configured trust relationships | Device is malware-free or permitted to access all data |
+| Properly verified attestation | Provides evidence of properties confirmed by the attestation mechanism | All subsequent components and behaviors are safe |
 
-Một client có thể gửi:
+A client can send:
 
 ```json
 {
@@ -73,143 +73,143 @@ Một client có thể gửi:
 }
 ```
 
-Nếu các giá trị do client tự khai, máy chủ không được coi chúng là bằng chứng có thẩm quyền. Nó phải xác thực credential phù hợp, ánh xạ sang device đã đăng ký và lấy trạng thái cần thiết từ nguồn được chấp nhận.
+If values are self-declared by the client, the server must not treat them as authoritative evidence. It must authenticate the appropriate credential, map to the registered device, and obtain required status from an accepted source.
 
-### Credential phải được ràng buộc với thiết bị
+### Credentials must be bound to the device
 
-Một cơ chế có thể sử dụng cặp khóa và chứng chỉ. Trong kết nối mTLS, bên xác minh cần kiểm tra chứng chỉ theo trust profile phù hợp, hiệu lực, danh tính dự kiến và bằng chứng sở hữu khóa theo giao thức. Cách kiểm tra trạng thái thu hồi cũng cần được cấu hình theo thiết kế; không mặc định mọi thư viện tự kiểm tra đầy đủ.
+A mechanism may use a key pair and certificate. In an mTLS connection, the verifier must check the certificate against an appropriate trust profile, validity period, expected identity, and protocol proof of key possession. Revocation checking must also be configured per design; do not assume every library automatically checks it thoroughly.
 
-Private key không được gửi cho máy chủ như một trường trong request. Chứng chỉ công khai có thể được trình bày, còn bằng chứng sử dụng khóa được tạo theo giao thức.
+A private key must not be sent to the server as a field in the request. The public certificate may be presented, while proof of key usage is produced via the protocol.
 
-Nếu cùng một khóa bí mật được sao chép cho toàn bộ đội thiết bị, hệ thống khó phân biệt từng thiết bị và khó thu hồi riêng một thiết bị bị lộ. Khóa được bảo vệ bằng phần cứng có thể giảm khả năng trích xuất, nhưng vẫn cần xem xét việc kẻ tấn công sử dụng khóa qua một thiết bị đã bị kiểm soát.
+If the same secret key is copied across an entire fleet of devices, the system struggles to distinguish individual devices and revoke a single compromised device. Hardware-backed keys can reduce extractability, yet attackers using the key through an already-compromised device must still be considered.
 
-## 4. Đã đăng ký, được quản lý và tuân thủ là các trạng thái khác nhau
+## 4. Registered, managed, and compliant are different states
 
-Một thiết bị xuất hiện trong danh sách không có nghĩa nó đang được quản lý hoặc đáp ứng chính sách bảo mật hiện tại.
+A device appearing in a list does not mean it is actively managed or meets current security policy.
 
-| Thuộc tính hoặc trạng thái | Cách hiểu |
+| Attribute or status | How to understand it |
 |---|---|
-| Registered — đã đăng ký | Có bản ghi và quan hệ nhận diện theo quy trình của hệ thống |
-| Managed — được quản lý | Có quan hệ quản lý với nền tảng như MDM hoặc cơ chế quản trị tương ứng |
-| Compliant — đáp ứng chính sách | Những kiểm tra được định nghĩa đã đạt tại thời điểm đánh giá |
-| Attested — có bằng chứng attestation | Một số thuộc tính đã được xác nhận theo cơ chế, nguồn và thời điểm cụ thể |
-| Active — được phép hoạt động | Trạng thái vòng đời cho phép thiết bị tham gia theo chính sách |
+| Registered | Has a record and identification relationship per system workflow |
+| Managed | Has a management relationship with a platform such as MDM or corresponding governance mechanism |
+| Compliant | Defined checks passed at evaluation time |
+| Attested | Certain properties were confirmed via a specific mechanism, source, and time |
+| Active | Lifecycle status allowing the device to participate per policy |
 
-Các thuộc tính này không phải một chuỗi nâng cấp tự động. Thiết bị được quản lý vẫn có thể không tuân thủ chính sách; thiết bị tuân thủ hôm qua có thể không còn đạt hôm nay. Một kết quả attestation cũng chỉ có ý nghĩa trong phạm vi những gì nó thực sự xác nhận.
+These attributes are not an automatic upgrade chain. A managed device can still be non-compliant with policy; a device compliant yesterday may fail today. An attestation result is also meaningful only within the scope of what it actually verifies.
 
-**Device posture** là tập dữ kiện về trạng thái thiết bị được dùng trong chính sách, chẳng hạn phiên bản phần mềm, trạng thái mã hóa hoặc kết quả đánh giá bảo mật. Từng dữ kiện cần có nguồn, thời điểm quan sát và giới hạn độ mới phù hợp.
+**Device posture** is a set of facts about device state used in policy, such as software version, encryption status, or security assessment results. Each fact requires a source, observation timestamp, and appropriate freshness limit.
 
 ```text
 posture:
   device_id = device-42
-  source = nguồn đánh giá được chấp nhận
-  observed_at = thời điểm quan sát
-  valid_until = giới hạn sử dụng theo chính sách
-  result = các kết quả kiểm tra cụ thể
+  source = accepted evaluation source
+  observed_at = observation timestamp
+  valid_until = usage limit per policy
+  result = specific check outcomes
 ```
 
-Không dựa vào timestamp do request tự khai để kết luận dữ liệu còn mới. Nguồn cung cấp posture và cách dữ kiện được ràng buộc với đúng device đều cần được kiểm tra.
+Do not rely on a request-declared timestamp to conclude data is fresh. Both the source supplying posture and how the fact is bound to the exact device must be verified.
 
-Nếu một thao tác yêu cầu posture hợp lệ mà hệ thống không lấy được dữ liệu hoặc dữ liệu đã quá cũ, không tự chuyển trạng thái thành “an toàn”. Chính sách có thể từ chối, giới hạn chức năng hoặc yêu cầu cập nhật đánh giá tùy loại truy cập. Với dấu hiệu thiết bị bị xâm nhập, chỉ yêu cầu thêm OTP không tự khôi phục độ tin cậy của thiết bị.
+If an operation requires valid posture and the system cannot obtain the data or the data is too stale, do not default the state to “safe”. Policy may deny, restrict functionality, or require refreshing the assessment depending on access type. Given signs of device compromise, merely requiring an extra OTP does not restore trust in the device.
 
-## 5. Vòng đời danh tính thiết bị
+## 5. Device identity lifecycle
 
 ```mermaid
 flowchart TD
-    A[Xác định mục đích và chủ sở hữu] --> B[Cho phép đăng ký thiết bị]
-    B --> C[Enrollment và ràng buộc credential]
-    C --> D[Thiết lập principal, tenant và quyền]
-    D --> E[Vận hành và đánh giá trạng thái]
-    E --> F[Xoay vòng credential hoặc cập nhật chính sách]
+    A[Define purpose and owner] --> B[Authorize device registration]
+    B --> C[Enrollment and credential binding]
+    C --> D[Establish principal, tenant, and permissions]
+    D --> E[Operate and evaluate posture]
+    E --> F[Rotate credentials or update policy]
     F --> E
-    E --> G{Mất, bị xâm nhập hoặc ngừng sử dụng?}
-    G -->|Có| H[Chặn truy cập và thu hồi liên quan]
-    H --> I[Xử lý bàn giao, xóa dữ liệu hoặc loại bỏ]
+    E --> G{Lost, compromised, or decommissioned?}
+    G -->|Yes| H[Block access and revoke related artifacts]
+    H --> I[Handle handover, data wipe, or disposal]
 ```
 
-### 5.1. Cho phép đăng ký
+### 5.1. Authorizing registration
 
-Trước enrollment, cần xác định ai được đăng ký thiết bị, thiết bị phục vụ mục đích gì và tenant hoặc môi trường nào được phép nhận nó.
+Before enrollment, determine who may register devices, what purpose the device serves, and which tenant or environment is permitted to receive it.
 
-Nếu dùng mã kích hoạt hoặc credential bootstrap, nó cần phạm vi, thời hạn và cơ chế chống tái sử dụng phù hợp. Một mã được dùng để bắt đầu đăng ký không nên trở thành credential dùng chung lâu dài cho toàn bộ thiết bị.
+If an activation code or bootstrap credential is used, it needs appropriate scope, lifetime, and anti-reuse mechanisms. A code used to initiate registration should not become a long-lived shared credential across all devices.
 
-Không cho client tự chọn một tenant bất kỳ rồi nhận quyền của tenant đó chỉ bằng cách gửi tên tổ chức trong request. Quan hệ tenant phải được xác nhận qua quy trình cấp phát có thẩm quyền.
+Do not let a client pick an arbitrary tenant and receive that tenant’s permissions merely by sending an organization name in the request. Tenant association must be confirmed through an authoritative provisioning workflow.
 
-### 5.2. Enrollment và cấp credential
+### 5.2. Enrollment and credential issuance
 
-Enrollment thiết lập mối liên hệ giữa bản ghi thiết bị và bằng chứng mà hệ thống chấp nhận. Tùy môi trường, quy trình có thể dựa trên người quản trị, hệ thống quản lý tài sản, credential ban đầu hoặc attestation.
+Enrollment establishes the link between the device record and evidence accepted by the system. Depending on the environment, the process may rely on an administrator, asset management system, initial credential, or attestation.
 
-Cần lưu được quan hệ:
+It is necessary to record the relationship:
 
 ```text
-Credential đã xác minh
+Verified credential
   -> device principal
-  -> tenant hoặc phạm vi môi trường
-  -> chủ sở hữu chịu trách nhiệm
-  -> quyền được cấp và mục đích sử dụng
+  -> tenant or environment scope
+  -> accountable owner
+  -> granted permissions and intended purpose
 ```
 
-ID của chứng chỉ hoặc dấu vân tay credential có thể thay đổi khi xoay vòng. Vì vậy, nên phân biệt bản ghi device ổn định với các credential được gắn vào nó theo thời gian.
+Certificate IDs or credential fingerprints can change upon rotation. Therefore, the stable device record should be separated from the credentials attached to it over time.
 
-### 5.3. Vận hành và xoay vòng
+### 5.3. Operation and rotation
 
-Thiết bị cần được cập nhật trạng thái, quyền và credential theo vòng đời. Nếu hỗ trợ khoảng chuyển tiếp giữa credential cũ và mới, thời gian đó phải được giới hạn và cả hai credential vẫn gắn đúng chủ thể.
+Devices need status, permission, and credential updates over their lifecycle. If an overlap window between old and new credentials is supported, that duration must be bounded and both credentials remain tied to the same subject.
 
-Việc cấp credential mới không tự vô hiệu hóa credential cũ trừ khi cơ chế được triển khai như vậy. Cần xác định trạng thái nào được API, broker hoặc cổng truy cập thực sự kiểm tra.
+Issuing a new credential does not automatically disable the old credential unless the mechanism is implemented to do so. You must determine which state is actually checked by APIs, brokers, or access gateways.
 
-### 5.4. Bàn giao hoặc ngừng sử dụng
+### 5.4. Handover or decommissioning
 
-Khi thiết bị đổi người sử dụng, tenant hoặc mục đích, phải rà soát membership, credential, dữ liệu và quyền còn tồn tại. Có thể cần đăng ký lại hoặc tạo principal mới theo mô hình của hệ thống.
+When a device changes user, tenant, or purpose, existing memberships, credentials, data, and permissions must be reviewed. Re-registration or creating a new principal may be needed per system model.
 
-Không để thiết bị chuyển sang khách hàng mới nhưng vẫn giữ quyền của khách hàng cũ. Lịch sử kiểm toán cần giữ đúng quan hệ tại thời điểm sự kiện, thay vì bị viết lại theo chủ sở hữu hiện tại.
+Do not let a device transferred to a new customer retain permissions of the old customer. Audit history must preserve the accurate relationship at the time of each event, rather than being rewritten to the current owner.
 
-## 6. Thiết bị và người dùng cùng tham gia quyết định truy cập
+## 6. Device and user jointly participating in access decisions
 
-Trong ứng dụng dành cho nhân viên, yêu cầu có thể mang cả danh tính người dùng và ngữ cảnh thiết bị:
+In an employee application, a request may carry both user identity and device context:
 
 ```text
 user = principal-user-81
 device = device-laptop-42
 action = document:export
-resource = tài liệu thuộc tenant A
-context = phiên và dữ kiện thiết bị đã được xác minh
+resource = document belonging to tenant A
+context = verified session and device facts
 ```
 
-Một chính sách minh họa có thể yêu cầu:
+An illustrative policy may require:
 
 ```text
-Cho phép xuất tài liệu khi:
-  người dùng có quyền export trên tài liệu
-  VÀ thuộc đúng phạm vi tenant
-  VÀ phiên đáp ứng mức xác thực cần thiết
-  VÀ thiết bị đáp ứng điều kiện áp dụng cho thao tác export.
+Allow exporting document when:
+  user has export permission on the document
+  AND belongs to the right tenant scope
+  AND session meets required authentication level
+  AND device meets conditions applying to export operations.
 ```
 
-Quyền người dùng không được thay bằng quyền thiết bị, và trạng thái thiết bị không được thay bằng vai trò của người dùng. Một laptop tuân thủ chính sách không làm nhân viên trở thành người được duyệt tài liệu. Người dùng có quyền duyệt cũng có thể bị hạn chế một thao tác cụ thể nếu thiết bị không đáp ứng yêu cầu của thao tác đó.
+User permissions must not be replaced by device permissions, and device status must not be replaced by user roles. A compliant laptop does not make an employee a document approver. A user with approval permissions can also be restricted from a specific operation if the device does not meet that operation’s requirements.
 
-Quan hệ user–device có thể là nhiều–nhiều: một người dùng nhiều thiết bị; một thiết bị dùng chung phục vụ nhiều người. Không tự suy ra người đang thao tác chỉ từ trường “chủ sở hữu” trong danh sách tài sản.
+The user–device relationship can be many-to-many: one user with many devices; one shared device serving many people. Do not infer who is acting solely from an “owner” field in an asset inventory.
 
-### Thiết bị cá nhân và thiết bị dùng chung
+### Personal devices and shared devices
 
-BYOD là mô hình người dùng sử dụng thiết bị cá nhân. Quyền sở hữu tài sản không tự quyết định toàn bộ mức tin cậy: hệ thống cần xác định chức năng nào được phép, dữ kiện thiết bị nào thực sự cần thu thập và điều kiện nào áp dụng.
+BYOD is the model where users use personal devices. Asset ownership does not determine the entire trust level: the system must define which functions are permitted, which device facts actually need collection, and which conditions apply.
 
-Với kiosk hoặc POS dùng chung, quyền của thiết bị phục vụ vận hành máy không tự thay thế danh tính nhân viên thực hiện nghiệp vụ. Nếu cần giải trình ai thực hiện giao dịch, phải có cơ chế nhận diện người thao tác phù hợp thay vì gán mọi hành động cho tài khoản máy dùng chung.
+With shared kiosks or POS terminals, device permissions for operating the machine do not replace the identity of the employee performing business actions. If individual accountability for transactions is required, an appropriate mechanism to identify the operator is needed rather than attributing every action to a shared machine account.
 
-## 7. Ví dụ: cảm biến chỉ được gửi dữ liệu của chính nó
+## 7. Example: sensor permitted only to send its own data
 
-Một nền tảng quản lý tòa nhà có hai tenant. Cảm biến `device-42` thuộc tenant A, được cấp quyền gửi nhiệt độ cho khu vực Z-1. Nó không có quyền đọc hồ sơ nhân viên, gửi dữ liệu cho cảm biến khác hoặc điều khiển thiết bị chấp hành.
+A building management platform has two tenants. Sensor `device-42` belongs to tenant A and is granted permission to send temperature for zone Z-1. It does not have permission to read employee records, send data for other sensors, or control actuators.
 
-Thông tin có thẩm quyền của hệ thống:
+Authoritative system information:
 
 ```text
 device_id = device-42
 tenant_id = tenant-A
 purpose = temperature-sensor
 status = ACTIVE
-permission = telemetry:publish cho chính device-42
+permission = telemetry:publish for device-42 itself
 ```
 
-Client gửi:
+Client sends:
 
 ```json
 {
@@ -219,9 +219,9 @@ Client gửi:
 }
 ```
 
-Máy chủ không tin `deviceId` và `tenantId` chỉ vì chúng trùng định dạng mong muốn. Nó xác thực credential rồi xác định device tương ứng từ nguồn có thẩm quyền.
+The server does not trust `deviceId` and `tenantId` merely because they match expected formatting. It authenticates the credential and then resolves the corresponding device from an authoritative source.
 
-Giả mã xử lý:
+Processing pseudocode:
 
 ```text
 function publishTelemetry(request):
@@ -242,71 +242,71 @@ function publishTelemetry(request):
     recordDeviceAccessDecision(device, "telemetry:publish", "PERMIT")
 ```
 
-Các hàm xác thực và kiểm tra điều kiện đại diện cho cơ chế được triển khai theo môi trường. `trustedContext` phải được máy chủ thiết lập từ nguồn đã kiểm tra, không phải một trường đặc biệt mà client có thể tự điền. Nếu cần posture, hàm kiểm tra phải xác nhận nguồn, liên kết với thiết bị và độ mới theo chính sách.
+Authentication and condition-checking functions represent mechanisms implemented per environment. `trustedContext` must be established server-side from verified sources, not a special field the client can populate itself. If posture is needed, the check function must confirm its source, link to the device, and freshness per policy.
 
-Nếu client sửa `deviceId` thành `device-99` hoặc tenant thành B, máy chủ phải từ chối. Một thiết kế khác có thể không nhận các trường đó từ client mà tự gắn từ device đã xác thực, qua đó giảm đầu vào dư thừa.
+If the client changes `deviceId` to `device-99` or tenant to B, the server must deny it. Another design might omit those fields from the client input and attach them from the authenticated device, thereby reducing redundant inputs.
 
-Ví dụ thể hiện cả RBAC và giới hạn theo thuộc tính: vai trò cảm biến cung cấp quyền gửi telemetry, còn điều kiện device, tenant và mục đích thu hẹp phạm vi. Từng cảm biến không cần quyền quản trị toàn nền tảng.
+The example demonstrates both RBAC and attribute-based limits: the sensor role provides telemetry publishing permission, while device, tenant, and purpose conditions narrow the scope. Individual sensors do not need platform-wide administrative permissions.
 
-### Xác thực được cảm biến không bảo đảm số đo đúng
+### Authenticating a sensor does not guarantee accurate measurements
 
-Credential hợp lệ cho biết request đáp ứng cơ chế xác thực được chấp nhận. Nó không chứng minh cảm biến chưa hỏng, chưa bị can thiệp hoặc số đo phản ánh chính xác thế giới vật lý. Kiểm tra dữ liệu, phát hiện bất thường và bảo đảm chất lượng đo là những trách nhiệm bổ sung.
+A valid credential indicates the request meets the accepted authentication mechanism. It does not prove the sensor is unbroken, untampered, or that measurements reflect the physical world accurately. Data validation, anomaly detection, and measurement quality assurance are additional responsibilities.
 
-Nếu nền tảng gửi lệnh xuống thiết bị, chiều nhận lệnh cũng cần xác thực nguồn lệnh và kiểm tra hành động được phép. Quyền publish telemetry không tự đồng nghĩa quyền phát lệnh điều khiển.
+If the platform sends commands down to the device, the command-receiving path also needs to authenticate command origin and verify permitted actions. Permission to publish telemetry does not automatically mean permission to issue control commands.
 
-## 8. SSO, OAuth/OIDC và trạng thái thiết bị
+## 8. SSO, OAuth/OIDC, and device status
 
-SSO giúp người dùng tiếp cận ứng dụng trong một quan hệ tin cậy phù hợp. Nó không tự chứng minh mọi thiết bị mà người dùng sử dụng đều được quản lý hoặc đáp ứng chính sách.
+SSO helps users reach applications within an appropriate trust relationship. It does not prove every device a user uses is managed or meets policy.
 
-Nếu hệ thống dùng claim về thiết bị trong token, cần biết bên phát hành có thẩm quyền cung cấp dữ kiện đó không, claim có ý nghĩa gì và còn đủ mới không. Chữ ký hợp lệ bảo vệ nguồn và tính toàn vẹn theo cơ chế được kiểm tra; nó không tự làm một thông tin posture cũ trở thành hiện tại.
+If the system uses device claims inside a token, it must know whether the issuer has authority to supply those facts, what the claims mean, and whether they are fresh enough. A valid signature protects source and integrity under the verified mechanism; it does not make stale posture info current.
 
-Không mặc định mọi token OIDC đều có cùng claim thiết bị hoặc cùng ngữ nghĩa. Ứng dụng phải kiểm tra token đúng giao thức và ngữ cảnh, sau đó áp dụng chính sách của mình.
+Do not assume every OIDC token has the same device claims or semantics. The application must verify tokens according to protocol and context, then apply its own policy.
 
-**OAuth device authorization grant** hỗ trợ tình huống người dùng cấp quyền cho ứng dụng trên thiết bị có hạn chế tương tác. Bản thân flow này không chứng minh phần cứng thiết bị là đáng tin, không thay thế enrollment và không tự tạo ra trạng thái managed hoặc compliant.
+The **OAuth device authorization grant** supports scenarios where a user authorizes an application on a device with constrained input. That flow itself does not prove device hardware is trustworthy, does not replace enrollment, and does not create managed or compliant status.
 
-## 9. Thiết bị bị mất, bị xâm nhập hoặc mất kết nối
+## 9. Lost, compromised, or disconnected devices
 
-Khi laptop hoặc cảm biến bị mất, chỉ đổi mật khẩu người dùng có thể chưa đủ. Thiết bị có thể còn credential riêng, phiên đang mở hoặc token có hiệu lực.
+When a laptop or sensor is lost, changing only the user’s password may be insufficient. The device may still hold its own credentials, open sessions, or valid tokens.
 
-Phạm vi xử lý có thể bao gồm:
+Remediation scope may include:
 
-- Vô hiệu hóa device principal hoặc chặn các hành động nhạy cảm.
-- Thu hồi credential, token và phiên liên quan theo khả năng hệ thống.
-- Cập nhật nguồn trạng thái, cache và các điểm thực thi như API hoặc broker.
-- Đánh giá credential hay dữ liệu khác từng có mặt trên thiết bị.
-- Khôi phục hoặc đăng ký lại sau khi thiết bị được xử lý theo quy trình.
+- Disabling the device principal or blocking sensitive actions.
+- Revoking related credentials, tokens, and sessions according to system capabilities.
+- Updating status sources, caches, and enforcement points such as APIs or brokers.
+- Evaluating credentials or other data previously present on the device.
+- Restoring or re-registering after the device is processed per procedure.
 
-Độ trễ thu hồi phụ thuộc cơ chế xác minh và các thành phần đang sử dụng thông tin cũ. Chứng chỉ hoặc token còn hạn có thể tiếp tục được chấp nhận nếu bên nhận không kiểm tra trạng thái thu hồi theo thiết kế. Việc đánh dấu “disabled” trong cổng quản trị cần được đối chiếu với hành vi thực tế của đường truy cập.
+Revocation latency depends on verification mechanisms and components using stale data. Unexpired certificates or tokens may continue being accepted if recipients do not check revocation status per design. Marking “disabled” in an admin portal must be verified against actual behavior on access paths.
 
-Thiết bị hoạt động ngoại tuyến cần chính sách riêng về dữ liệu lưu cục bộ, thời hạn quyền có thể dùng và cách đồng bộ khi kết nối lại. Không thể coi một thiết bị ngoại tuyến là đã nhận và thực thi ngay lệnh khóa từ máy chủ. Khi nhận dữ liệu sau thời gian gián đoạn, hệ thống cũng cần xử lý thời điểm sự kiện và trạng thái credential theo chính sách đã xác định.
+Devices operating offline need dedicated policies for locally stored data, usable permission lifetimes, and synchronization upon reconnecting. An offline device cannot be assumed to have immediately received and executed a lock command from the server. When receiving data after an outage, the system must also handle event timestamps and credential status per defined policy.
 
-## 10. Quản trị, kiểm toán và quyền riêng tư
+## 10. Administration, auditing, and privacy
 
-Quyền enrollment, đổi tenant, cấp credential và gỡ trạng thái bị chặn đều là quyền nhạy cảm. Người được xem danh sách thiết bị không mặc nhiên được tạo credential mới hoặc khôi phục thiết bị bị vô hiệu hóa.
+Permissions to enroll, change tenant, issue credentials, and clear blocked statuses are all sensitive permissions. Someone allowed to view the device list is not implicitly allowed to create new credentials or restore a disabled device.
 
-Đối với thiết bị có đặc quyền như máy vận hành hoặc thiết bị triển khai hệ thống, cần giới hạn quyền quản trị theo mục đích và bảo vệ quy trình khôi phục. Không bỏ kiểm tra chỉ vì thiết bị nằm trong mạng nội bộ.
+For privileged devices such as operations workstations or deployment machines, administrative rights must be restricted by purpose and recovery procedures protected. Do not skip checks merely because the device sits on the internal network.
 
-Một sự kiện truy cập có thể cần ghi:
+An access event may need to record:
 
-- Device ID ổn định và tham chiếu credential phù hợp, không ghi bí mật.
-- User principal nếu có người dùng tham gia.
-- Workload identity nếu cần phân biệt thành phần phần mềm gọi trực tiếp.
-- Tenant, hành động, tài nguyên, kết quả và mã tương quan.
-- Nguồn hoặc phiên bản đánh giá posture liên quan khi cần giải thích quyết định.
+- Stable device ID and appropriate credential reference, without logging secrets.
+- User principal if a user participates.
+- Workload identity if directly calling software components need to be distinguished.
+- Tenant, action, resource, outcome, and correlation ID.
+- Relevant posture evaluation source or version when needed to explain decisions.
 
-Không ghi private key, token, OTP hoặc cookie phiên vào log. Thông tin thiết bị có thể giúp theo dõi hoạt động cá nhân, đặc biệt với BYOD; cần giới hạn thu thập, quyền truy cập và thời hạn lưu theo mục đích của hệ thống.
+Do not log private keys, tokens, OTPs, or session cookies. Device information can enable tracking individual activity, especially with BYOD; collection, access rights, and retention periods must be limited to system purposes.
 
-## 11. Những tình huống cần tự phân tích
+## 11. Scenarios to analyze yourself
 
-| Tình huống | Điều cần nhận diện |
+| Scenario | What to identify |
 |---|---|
-| Client gửi `managed=true` rồi được mở tài liệu nhạy cảm | Dữ liệu tự khai bị coi là trạng thái có thẩm quyền |
-| Chứng chỉ hợp lệ cho phép cảm biến đọc mọi tenant | Xác thực device bị nhầm thành quyền truy cập rộng |
-| Nhân viên dùng máy POS chung nhưng mọi giao dịch chỉ ghi ID máy | Thiếu danh tính người thực hiện nếu nghiệp vụ cần trách nhiệm cá nhân |
-| Một khóa chung được cấp cho toàn bộ cảm biến | Khó phân biệt thiết bị và thu hồi riêng khi có sự cố |
-| Thiết bị đã đăng ký nhưng đánh giá bảo mật quá cũ | Registered không thay thế posture hiện tại |
-| Khóa người dùng nhưng thiết bị vẫn gọi API bằng credential riêng | Vòng đời user và device chưa được xử lý theo từng đường truy cập |
-| Thiết bị đổi tenant nhưng còn quyền cũ | Quy trình bàn giao chưa thu hồi đầy đủ quan hệ và credential |
-| Đăng nhập bằng passkey được hiểu là laptop công ty đã compliant | Authenticator bị nhầm với quan hệ quản lý và trạng thái device |
+| Client sends `managed=true` and gets access to sensitive documents | Self-declared data is treated as authoritative state |
+| Valid certificate allows a sensor to read all tenants | Device authentication is confused with broad access permissions |
+| Employees share a POS machine, yet every transaction logs only the machine ID | Missing acting-person identity when business needs individual accountability |
+| One shared key is issued to all sensors | Hard to distinguish devices and revoke individually during an incident |
+| Device is registered, yet security evaluation is too stale | Registered does not substitute for current posture |
+| User is locked, yet device continues calling APIs with its own credentials | User and device lifecycles were not handled per access path |
+| Device changes tenant while retaining old permissions | Handover process did not fully revoke relationships and credentials |
+| Logging in with a passkey is interpreted as the company laptop being compliant | Authenticator is confused with device management relationship and status |
 
-Khi đưa device vào mô hình IAM, hãy xác định nó đang là chủ thể hay ngữ cảnh, bằng chứng nào nhận diện nó và nguồn nào chịu trách nhiệm về trạng thái. Sau đó giới hạn quyền theo mục đích, tenant và vòng đời, đồng thời giữ rõ danh tính người dùng và workload khi chúng cùng tham gia yêu cầu.
+When bringing devices into an IAM model, determine whether the device is a subject or context, what evidence identifies it, and which source is responsible for its status. Then constrain permissions by purpose, tenant, and lifecycle, while keeping user and workload identities clear when they participate together in a request.

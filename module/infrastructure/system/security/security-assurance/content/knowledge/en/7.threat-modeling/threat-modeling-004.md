@@ -1,217 +1,217 @@
-# Tài sản trong mô hình đe dọa: xác định điều cần bảo vệ và chứng minh bằng security assurance
+# Assets in Threat Modeling: Identifying What to Protect and Proving It with Security Assurance
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **tài sản (asset)** trong threat modeling và phân biệt tài sản cần bảo vệ với thành phần kỹ thuật, bề mặt tấn công, mối đe dọa, điểm yếu và biện pháp kiểm soát.
-2. Nhận diện tài sản nghiệp vụ, dữ liệu, danh tính, quyền hạn, bí mật mật mã, trạng thái giao dịch, dịch vụ, cấu hình, chuỗi cung ứng phần mềm và bằng chứng kiểm toán.
-3. Gắn mỗi tài sản với **mục tiêu bảo mật**, chủ sở hữu, luồng dữ liệu, ranh giới tin cậy, thời điểm tồn tại và các phụ thuộc quan trọng.
-4. Chọn mức chi tiết và độ ưu tiên phù hợp để lập danh mục tài sản phục vụ threat model; tránh bỏ sót bản sao, xử lý nền, đường tích hợp hoặc đối tác.
-5. Chuyển việc nhận diện tài sản thành **kịch bản rủi ro, yêu cầu có thể kiểm thử, security controls và bằng chứng** về hiệu quả của kiểm soát.
-6. Duy trì danh mục tài sản và các khẳng định assurance khi kiến trúc, dữ liệu, quyền truy cập hoặc môi trường vận hành thay đổi.
+1. Explain **assets** in threat modeling and distinguish assets requiring protection from technical components, attack surfaces, threats, weaknesses, and controls.
+2. Identify business assets, data, identities, permissions, cryptographic secrets, transaction states, services, configurations, software supply chain artifacts, and audit evidence.
+3. Associate each asset with **security objectives**, owners, data flows, trust boundaries, lifecycle timing, and critical dependencies.
+4. Choose appropriate granularity and priority to build an asset inventory for a threat model; avoid missing copies, background processing, integration paths, or partners.
+5. Translate asset identification into **risk scenarios, testable requirements, security controls, and evidence** of control effectiveness.
+6. Maintain the asset inventory and assurance assertions when architecture, data, access permissions, or operating environments change.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, threat modeling hỗ trợ đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật. Xác định tài sản là bước thiết yếu: nếu không biết **điều gì phải được bảo vệ và vì sao**, tổ chức khó xác định đúng rủi ro, đặt yêu cầu, thiết kế security controls, kiểm thử, audit hay theo dõi khắc phục phát hiện.
+In the **SECURITY_SECURITY_ASSURANCE** module, threat modeling supports evidence-based evaluation that the system meets security objectives. Identifying assets is essential: without knowing **what must be protected and why**, an organization struggles to accurately identify risks, set requirements, design security controls, test, audit, or track finding remediation.
 
-## 1. Tài sản trong threat modeling là gì?
+## 1. What Is an Asset in Threat Modeling?
 
-**Tài sản** là bất kỳ thông tin, khả năng, trạng thái, thành phần, quyền hoặc nguồn lực nào **có giá trị đối với mục tiêu** và có thể chịu hậu quả khi bị lộ, sửa sai, lạm dụng, mất khả dụng hoặc mất khả năng kiểm chứng. Trong mô hình đe dọa, từ “tài sản” thường được dùng rộng hơn danh sách máy chủ hay thiết bị cố định.
+An **asset** is any information, capability, state, component, privilege, or resource **that holds value toward objectives** and could suffer consequences if disclosed, corrupted, abused, rendered unavailable, or made unverifiable. In threat modeling, the term "asset" is typically used more broadly than a list of servers or physical devices.
 
-Ví dụ với một dịch vụ thanh toán:
+Example with a payment service:
 
-- **Dữ liệu tài khoản nhận tiền** là tài sản vì phải bảo đảm đúng người nhận và hạn chế lộ thông tin.
-- **Quyết định phê duyệt gắn với số tiền và người nhận** là tài sản dưới dạng trạng thái và quy tắc nghiệp vụ, dù không phải một tập tin độc lập.
-- **Quyền được phép chi tiền** là khả năng có giá trị cao, cần ngăn hành vi chi trái thẩm quyền.
-- **Khóa ký thông điệp tới đối tác** là tài sản hỗ trợ vì ai chiếm được khóa có thể giả mạo nguồn phát hành theo cơ chế áp dụng.
-- **Hệ thống thanh toán còn hoạt động** là tài sản dưới dạng năng lực dịch vụ.
-- **Audit log và chứng cứ phê duyệt** cũng cần bảo vệ: mất hoặc sửa log có thể làm tổ chức không điều tra, giải trình hay chứng minh được tuân thủ.
+- **Recipient account data** is an asset because ensuring the right recipient and limiting disclosure are essential.
+- **An approval decision bound to an amount and recipient** is an asset in the form of business state and rules, even though it is not a standalone file.
+- **Authority to disburse funds** is a high-value capability requiring prevention of unauthorized payouts.
+- **A key for signing messages to partners** is a supporting asset because anyone obtaining the key could spoof the issuer under the applicable mechanism.
+- **The payment system remaining operational** is an asset in the form of service capability.
+- **Audit logs and approval evidence** also need protection: losing or tampering with logs can prevent the organization from investigating, accounting for actions, or proving compliance.
 
-Điều quan trọng không phải đặt một nhãn “asset” cho mọi thứ, mà là làm rõ: **giá trị của đối tượng nằm ở đâu, thuộc tính nào phải được bảo vệ, ai chịu tác động nếu thuộc tính bị phá vỡ và hệ thống đang dựa vào điều kiện tin cậy nào**.
+What matters is not putting an "asset" label on everything, but clarifying: **where the object's value lies, which properties must be protected, who is impacted if a property is violated, and which trust conditions the system relies upon**.
 
-### 1.1. Phân biệt tài sản với các khái niệm lân cận
+### 1.1. Distinguishing Assets from Related Concepts
 
-| Khái niệm | Câu hỏi chính | Ví dụ trong nền tảng hoàn tiền |
+| Concept | Primary Question | Example in a Refund Platform |
 |---|---|---|
-| **Asset – Tài sản** | Điều gì có giá trị và cần bảo vệ? | Nội dung lệnh hoàn tiền đã duyệt, khả năng chi trả hợp lệ |
-| **Component – Thành phần hệ thống** | Điều gì lưu, xử lý hoặc truyền tài sản? | Refund API, database, payment worker |
-| **Data store / data flow** | Tài sản nằm ở đâu hoặc di chuyển qua đâu? | Bảng refund, sự kiện trên message broker |
-| **Trust boundary – Ranh giới tin cậy** | Ở đâu thay đổi mức độ tin cậy hoặc chủ thể kiểm soát? | Client → API; dịch vụ nội bộ → đối tác |
-| **Entry point / attack surface** | Điểm nào có thể được tác nhân tác động? | Endpoint sửa lệnh, tài khoản quản trị CI/CD |
-| **Threat – Mối đe dọa** | Điều gì có thể gây hại? | Lạm dụng quyền, giả mạo lệnh, xử lý message trùng |
-| **Vulnerability – Điểm yếu** | Vì sao sự kiện có thể xảy ra? | Không ràng buộc bản duyệt với bản được thực thi |
-| **Control – Kiểm soát** | Cơ chế nào ngăn, phát hiện hoặc giảm hệ quả? | Object-level authorization, idempotency, audit logging |
-| **Evidence – Bằng chứng** | Điều gì chứng minh kiểm soát đáp ứng yêu cầu trong phạm vi xác định? | Test âm, deployment record, kết quả đối soát |
+| **Asset** | What holds value and needs protection? | Approved refund order content, legitimate payout capability |
+| **Component** | What stores, processes, or transmits the asset? | Refund API, database, payment worker |
+| **Data store / data flow** | Where does the asset reside or move through? | Refund table, events on message broker |
+| **Trust boundary** | Where does trust level or controlling party change? | Client → API; internal service → partner |
+| **Entry point / attack surface** | Where can an actor interact with the system? | Order edit endpoint, CI/CD admin account |
+| **Threat** | What could cause harm? | Privilege abuse, forged orders, duplicate message processing |
+| **Vulnerability** | Why could the event happen? | Approved version not bound to executed version |
+| **Control** | What mechanism prevents, detects, or limits impact? | Object-level authorization, idempotency, audit logging |
+| **Evidence** | What proves the control meets requirements within a defined scope? | Negative tests, deployment records, reconciliation results |
 
-Một đối tượng có thể đóng **nhiều vai trò trong những ngữ cảnh khác nhau**. Database là thành phần lưu dữ liệu; đồng thời dữ liệu cấu hình DB, bản backup và khả năng khôi phục DB có thể là các tài sản cần bảo vệ riêng. Trong mô hình cấp hệ thống, ta thường ghi **“tính chính xác của số dư”** như tài sản cốt lõi, thay vì coi máy chủ lưu số dư là toàn bộ nội dung cần bảo vệ.
+One object can play **multiple roles across different contexts**. A database is a component storing data; at the same time, DB configuration data, backups, and DB recovery capability can be separate assets needing protection. In system-level modeling, we often record **"balance accuracy"** as the core asset rather than treating the server storing balances as the entirety of what needs protection.
 
-### 1.2. Tài sản chính và tài sản hỗ trợ
+### 1.2. Primary Assets and Supporting Assets
 
-Cách phân nhóm hữu ích:
+A useful grouping:
 
-- **Tài sản chính (primary/business assets):** Giá trị nghiệp vụ trực tiếp như tiền của khách hàng, hồ sơ sức khỏe, dữ liệu đơn hàng, tính hợp lệ của giao dịch, khả năng cung cấp dịch vụ và nghĩa vụ báo cáo.
-- **Tài sản hỗ trợ (supporting assets):** Hạ tầng, phần mềm, tài khoản, khóa, cấu hình, pipeline, log, nhà cung cấp hoặc nhân sự giúp tài sản chính hoạt động và được bảo vệ.
+- **Primary/business assets:** Direct business value such as customer funds, health records, order data, transaction validity, ability to deliver service, and reporting obligations.
+- **Supporting assets:** Infrastructure, software, accounts, keys, configurations, pipelines, logs, providers, or personnel that enable primary assets to operate and stay protected.
 
-Không nên hiểu “hỗ trợ” nghĩa là kém quan trọng. **Khóa ký phát hành** có thể không phải sản phẩm bán cho khách hàng nhưng mất khóa có thể làm nhiều dịch vụ bị giả mạo đồng thời. Một kho CI/CD có quyền triển khai production có thể tác động đến nhiều tài sản chính.
+Do not interpret "supporting" as less important. A **release signing key** might not be a product sold to customers, yet losing the key could allow many services to be spoofed simultaneously. A CI/CD repository with production deploy privileges can affect multiple primary assets.
 
-## 2. Các nhóm tài sản cần xem xét
+## 2. Asset Categories to Consider
 
-Thay vì chỉ liệt kê server, hãy khảo sát nhiều dạng giá trị và năng lực.
+Instead of listing only servers, survey multiple forms of value and capability.
 
-| Nhóm | Ví dụ | Thuộc tính bảo mật thường đáng chú ý |
+| Category | Examples | Typically Notable Security Properties |
 |---|---|---|
-| **Dữ liệu nghiệp vụ** | Hồ sơ khách, hóa đơn, địa chỉ giao hàng, bảng giá | Bí mật, toàn vẹn, thời hạn lưu, khả năng truy vết |
-| **Trạng thái và bất biến nghiệp vụ** | Lệnh đã duyệt, hạn mức chuyển tiền, trạng thái thanh toán | Toàn vẹn, đúng thẩm quyền, chống lặp, thứ tự xử lý |
-| **Khả năng thực hiện hành động** | Quyền chi tiền, phát hành mã giảm giá, xóa hồ sơ | Phân quyền, xác thực người thực hiện, trách nhiệm giải trình |
-| **Danh tính và quyền truy cập** | Tài khoản người dùng, service account, vai trò admin, token | Xác thực, bí mật thông tin xác thực, toàn vẹn quyền |
-| **Bí mật mật mã** | Private key, HMAC key, API secret, khóa giải mã | Bí mật, tính đúng của quản lý khóa, khả năng thu hồi |
-| **Phần mềm và cấu hình** | Source, dependency, container image, feature flag, IAM policy | Toàn vẹn và nguồn gốc, kiểm soát thay đổi |
-| **Hạ tầng và năng lực dịch vụ** | DB, hàng đợi, DNS, network, identity service, backup | Sẵn sàng, phục hồi, chống thay đổi trái phép |
-| **Dữ liệu hỗ trợ điều tra** | Audit log, security alert, trace, quyết định phê duyệt | Toàn vẹn, thời gian, nguồn gốc, retention, quyền truy cập |
-| **Tài sản tích hợp/bên thứ ba** | Payload tới cổng thanh toán, dữ liệu vendor, lời gọi SaaS | Toàn vẹn qua ranh giới, tính xác thực, giới hạn trách nhiệm |
-| **Tài sản phi kỹ thuật** | Danh tiếng, nghĩa vụ hợp đồng, quy trình ứng phó, khả năng vận hành | Là mục tiêu hoặc hệ quả cần truy vết qua tài sản kỹ thuật |
+| **Business data** | Customer profiles, invoices, shipping addresses, price lists | Confidentiality, integrity, retention period, traceability |
+| **Business state and invariants** | Approved orders, transfer limits, payment statuses | Integrity, proper authority, anti-duplication, processing order |
+| **Capability to act** | Authority to disburse funds, issue promo codes, delete records | Authorization, actor authentication, accountability |
+| **Identities and access rights** | User accounts, service accounts, admin roles, tokens | Authentication, credential confidentiality, permission integrity |
+| **Cryptographic secrets** | Private keys, HMAC keys, API secrets, decryption keys | Confidentiality, correctness of key management, revocability |
+| **Software and configuration** | Source, dependencies, container images, feature flags, IAM policies | Integrity and provenance, change control |
+| **Infrastructure and service capability** | DB, queues, DNS, network, identity service, backups | Availability, recoverability, protection against unauthorized change |
+| **Investigation-supporting data** | Audit logs, security alerts, traces, approval decisions | Integrity, timestamps, provenance, retention, access rights |
+| **Integration/third-party assets** | Payloads to payment gateways, vendor data, SaaS calls | Integrity across boundaries, authenticity, responsibility limits |
+| **Non-technical assets** | Reputation, contractual obligations, response procedures, operational capacity | Targets or consequences to trace through technical assets |
 
-Các nhóm trên **không phải danh sách bắt buộc**; sự phù hợp tùy phạm vi và mục tiêu. Ví dụ mô hình đe dọa một thư viện mã hóa tập trung vào khóa, dữ liệu đầu vào/đầu ra và các giả định của API; mô hình của hệ thống thanh toán thường phải coi phê duyệt, sự kiện xử lý trùng và tính chính xác sổ cái là tài sản quan trọng.
+These categories are **not a mandatory checklist**; relevance depends on scope and objectives. For instance, a threat model for a cryptographic library focuses on keys, input/output data, and API assumptions; a payment system model usually must treat approvals, duplicate-event handling, and ledger accuracy as critical assets.
 
-### 2.1. Đừng bỏ sót tài sản “vô hình”
+### 2.1. Do Not Overlook "Intangible" Assets
 
-Một số tài sản không xuất hiện rõ như hàng trong database:
+Some assets do not appear obviously as database rows:
 
-1. **Quan hệ sở hữu:** “Đơn hàng thuộc đúng người dùng” là quy tắc mà ứng dụng phải duy trì.
-2. **Tính hợp lệ của chuyển trạng thái:** Không được đi từ `CREATED` tới `PAID` khi chưa đạt điều kiện duyệt.
-3. **Tính duy nhất của hiệu ứng:** Retry cùng yêu cầu không gây chi tiền lần thứ hai.
-4. **Khả năng xác minh nguồn gốc:** Một bản cập nhật cấu hình chỉ có giá trị nếu đến từ quy trình phát hành được phép.
-5. **Khả năng khôi phục:** Không chỉ có file backup mà còn phải phục hồi đủ dữ liệu, trong mục tiêu RTO/RPO đã được thống nhất.
-6. **Chứng cứ có thể tin cậy:** Log bị sửa có thể khiến một hành động trái phép không thể được điều tra dù dữ liệu nghiệp vụ đã khôi phục.
+1. **Ownership relationships:** "An order belongs to the right user" is a rule the application must uphold.
+2. **State transition validity:** Cannot transition from `CREATED` to `PAID` without meeting approval conditions.
+3. **Uniqueness of side effects:** Retrying the same request must not trigger a second payout.
+4. **Provenance verifiability:** A configuration update is valid only if it originates from an authorized release process.
+5. **Recoverability:** Not just having backup files, but restoring sufficient data within agreed RTO/RPO targets.
+6. **Trustworthy evidence:** Tampered logs can render an unauthorized action uninvestigatable even if business data is restored.
 
-Nếu threat model chỉ ghi **“database chứa đơn hàng”**, những quy tắc trên rất dễ không được biến thành yêu cầu bảo mật và bài kiểm thử.
+If a threat model records only **"database holds orders,"** these rules can easily fail to become security requirements and test cases.
 
-### 2.2. Tài sản vừa có dữ liệu vừa có vòng đời
+### 2.2. Assets Have Both Data and a Lifecycle
 
-Lấy **API token** làm ví dụ: trước khi phát hành, nó cần được sinh từ nguồn phù hợp; trong lưu trữ cần được bảo vệ khỏi lộ; khi truyền cần tránh rò rỉ; khi sử dụng cần giới hạn scope; khi hết hạn hoặc bị nghi lộ cần thu hồi; trong audit cần biết ai tạo, cấp quyền và thu hồi. Một ô inventory tên “token” không đủ cho các yêu cầu ấy.
+Take an **API token** as an example: before issuance, it must be generated from an appropriate source; in storage, protected against exposure; in transit, shielded from leakage; in use, restricted in scope; when expired or suspected compromised, revoked; in audits, traceable as to who created, authorized, and revoked it. One inventory cell named "token" does not capture these requirements.
 
-Với thông tin khách hàng, phải xem **bản gốc, cache, log, hàng đợi, file export, bản backup, môi trường test và dữ liệu được gửi tới đối tác**. Cùng một loại dữ liệu nhưng **nơi lưu, người truy cập, mục đích, thời hạn tồn tại và mức kiểm soát** có thể khác nhau.
+For customer information, review **primary records, caches, logs, queues, export files, backups, test environments, and data sent to partners**. The same data type may have different **storage locations, accessors, purposes, lifetimes, and control levels**.
 
-## 3. Xác định tài sản bằng cách đi từ mục tiêu đến kiến trúc
+## 3. Identifying Assets by Moving from Objectives to Architecture
 
-Quy trình khám phá thường hiệu quả hơn khi bắt đầu với **điều có giá trị**, rồi lần theo nơi tài sản được lưu, xử lý, truyền và sử dụng.
+Discovery is usually more effective when starting with **what holds value**, then tracing where the asset is stored, processed, transmitted, and used.
 
-### 3.1. Bước 1 — Chốt phạm vi của threat model
+### 3.1. Step 1 — Lock Down the Threat Model Scope
 
-Trước khi lập danh sách, mô tả:
+Before building the list, describe:
 
-- **Sản phẩm/hệ thống và mục tiêu:** Ví dụ Refund Service thực thi lệnh hoàn tiền được duyệt.
-- **Phần thuộc phạm vi:** API, database, queue, worker, job đối soát và IAM của service.
-- **Môi trường:** Production; cân nhắc staging, test, developer workstations nếu có đường tới secrets hoặc dữ liệu thật.
-- **Phần ngoài phạm vi:** Ví dụ xử lý sâu bên trong ngân hàng đối tác, nhưng vẫn phải mô tả **giao diện, phụ thuộc và giả định** liên quan.
-- **Người tham gia:** Business owner, data owner, system owner, engineering, operations, security và bên liên quan từ vendor.
-- **Thời điểm và phiên bản:** Kiến trúc hiện tại hoặc bản thiết kế sắp phát hành, kèm những thay đổi đang dự kiến.
+- **Product/system and objective:** e.g., Refund Service executes approved refund instructions.
+- **In-scope parts:** API, database, queue, worker, reconciliation job, and service IAM.
+- **Environments:** Production; consider staging, test, and developer workstations if paths to secrets or real data exist.
+- **Out-of-scope parts:** e.g., internal processing inside the partner bank, while still describing related **interfaces, dependencies, and assumptions**.
+- **Participants:** Business owner, data owner, system owner, engineering, operations, security, and vendor stakeholders.
+- **Point in time and version:** Current architecture or upcoming release design, plus planned changes.
 
-**Ranh giới mô hình không đồng nghĩa ranh giới trách nhiệm tuyệt đối.** Một dịch vụ SaaS nằm ngoài quyền điều khiển trực tiếp nhưng vẫn là phụ thuộc có thể làm hỏng mục tiêu bảo mật của hệ thống.
+**Model boundaries do not imply absolute boundaries of responsibility.** A SaaS service outside direct control yet still a dependency can break the system's security objectives.
 
-### 3.2. Bước 2 — Tìm tài sản chính bằng câu hỏi nghiệp vụ
+### 3.2. Step 2 — Find Primary Assets via Business Questions
 
-Hỏi:
+Ask:
 
-- **Nếu dữ liệu này bị xem trái phép**, hậu quả đối với ai và mục tiêu nào?
-- **Nếu nội dung bị thay đổi** mà hệ thống vẫn chấp nhận, điều gì sai?
-- **Nếu khả năng thực hiện một hành động bị lạm dụng**, có thể gây hậu quả gì?
-- **Nếu dịch vụ dừng** trong thời gian nhất định, điều gì không được đáp ứng?
-- **Nếu không thể điều tra hoặc chứng minh một quyết định**, tổ chức mất khả năng giải trình nào?
+- **If this data is viewed without authorization**, what are the consequences, for whom, and to which objectives?
+- **If content is altered** and the system still accepts it, what goes wrong?
+- **If the ability to perform an action is abused**, what consequences can follow?
+- **If the service stops** for a given duration, what fails to be met?
+- **If a decision cannot be investigated or proven**, what accountability does the organization lose?
 
-Ví dụ về câu trả lời có thể chuyển thành tài sản: “nội dung hoàn tiền đã phê duyệt”, “khả năng chi trả chỉ một lần”, “thông tin nhận dạng khách hàng”, “khóa xác minh thông điệp”, “audit trail của hành động quản trị”.
+Examples of answers convertible into assets: "approved refund instruction content," "single-payout execution guarantee," "customer identifying information," "message verification key," "audit trail of administrative actions."
 
-### 3.3. Bước 3 — Vẽ luồng dữ liệu và điểm lưu giữ
+### 3.3. Step 3 — Draw Data Flows and Storage Locations
 
-Sơ đồ luồng dữ liệu (DFD) giúp nhìn thấy **data flows, processes, data stores, external entities**. Nó thể hiện nơi tài sản đi qua và những vùng cần kiểm tra giả định tin cậy.
+A Data Flow Diagram (DFD) helps visualize **data flows, processes, data stores, and external entities**. It shows where assets traverse and where trust assumptions must be checked.
 
-Ví dụ rút gọn một dịch vụ hoàn tiền:
+Simplified example of a refund service:
 
 ```mermaid
 flowchart LR
-    subgraph CLIENT["Vùng người dùng"]
-        U["Người yêu cầu"]
-        A["Người phê duyệt"]
+    subgraph CLIENT["User Zone"]
+        U["Requester"]
+        A["Approver"]
     end
-    subgraph CORE["Vùng ứng dụng nội bộ"]
+    subgraph CORE["Internal Application Zone"]
         API["Refund API"]
         DB[("Refund database")]
         Q["Transactional outbox / queue"]
         W["Payment worker"]
         AUD[("Audit log store")]
     end
-    subgraph EXT["Vùng đối tác"]
+    subgraph EXT["Partner Zone"]
         PSP["Payment provider"]
     end
-    U -->|"Yêu cầu và thông tin hoàn tiền"| API
-    A -->|"Quyết định phê duyệt"| API
-    API -->|"Đọc/ghi lệnh, phiên bản"| DB
-    API -->|"Sự kiện chi trả"| Q
-    Q -->|"Sự kiện có thể giao lại"| W
-    W -->|"Yêu cầu chi tiền"| PSP
-    PSP -->|"Kết quả/đối soát"| W
+    U -->|"Refund request and details"| API
+    A -->|"Approval decision"| API
+    API -->|"Read/write instruction, version"| DB
+    API -->|"Payout event"| Q
+    Q -->|"Redeliverable event"| W
+    W -->|"Disbursement request"| PSP
+    PSP -->|"Result/reconciliation"| W
     API -->|"Audit events"| AUD
     W -->|"Audit events"| AUD
 ```
 
-**Cách đọc sơ đồ cho mục tiêu tài sản:** Không chỉ liệt kê `API`, `DB` hay `Q`. Hãy ghi rõ **giá trị truyền trên mỗi mũi tên**: nội dung người nhận, trạng thái duyệt, mã idempotency, kết quả đối tác, thông tin định danh và chứng cứ lịch sử.
+**Reading the diagram with an asset focus:** Do not just list `API`, `DB`, or `Q`. Specify the **value carried on each arrow**: recipient details, approval state, idempotency key, partner result, identity attributes, and historical evidence.
 
-### 3.4. Bước 4 — Nhận diện ranh giới tin cậy
+### 3.4. Step 4 — Identify Trust Boundaries
 
-Ranh giới thường gặp:
+Common boundaries:
 
-1. **Thiết bị người dùng → API:** Giá trị và quyền được khai báo ở client phải được server xác minh.
-2. **Dịch vụ → cơ sở dữ liệu:** Tài khoản ứng dụng có thể đọc/ghi những dữ liệu nào, có được tự thay đổi log không?
-3. **API → queue/worker:** Ai được gửi sự kiện, sự kiện có thể bị lặp/sai thứ tự, có được xác minh về nguồn và bối cảnh không?
-4. **Nội bộ → đối tác thanh toán:** Yêu cầu có bị sửa hoặc phát lại, phản hồi có đúng giao dịch, ai chịu trách nhiệm khi timeout?
-5. **CI/CD → production:** Ai có quyền thay artifact, secrets, IAM policy và feature flags?
-6. **Hệ thống sản xuất → hệ thống lưu chứng cứ:** Ai được ghi, sửa, xóa, truy xuất bằng chứng và giữ trong bao lâu?
+1. **User device → API:** Values and permissions claimed by the client must be verified by the server.
+2. **Service → database:** Which data can the application account read/write; can it alter its own logs?
+3. **API → queue/worker:** Who can publish events; can events be duplicated or reordered; are origin and context verified?
+4. **Internal → payment partner:** Can requests be altered or replayed; do responses match transactions; who handles timeouts?
+5. **CI/CD → production:** Who has rights to modify artifacts, secrets, IAM policies, and feature flags?
+6. **Production system → evidence storage:** Who can write, edit, delete, and retrieve evidence, and for how long is it retained?
 
-Một boundary có thể đi qua một mạng, một quy trình phê duyệt, một tài khoản dịch vụ hoặc **vùng trách nhiệm pháp lý/vận hành khác nhau**. Không nhất thiết mọi boundary đều là firewall.
+A boundary can cross a network, an approval workflow, a service account, or **different legal/operational responsibility zones**. Not every boundary is a firewall.
 
-### 3.5. Bước 5 — Khảo sát nơi tài sản tồn tại ngoài luồng chính
+### 3.5. Step 5 — Survey Where Assets Exist Outside the Main Flow
 
-Luồng lý tưởng thường bỏ sót:
+Idealized flows often overlook:
 
-| Đường phụ | Ví dụ tài sản có thể phát sinh | Câu hỏi cần kiểm tra |
+| Side Path | Example Assets That May Arise | Questions to Check |
 |---|---|---|
-| **Log và tracing** | ID khách hàng, dữ liệu giao dịch, token vô tình được ghi | Có dữ liệu nhạy cảm trong log? Ai xem được? |
-| **Cache** | Bản sao thông tin người nhận hoặc số dư | Dữ liệu có cũ, sai hoặc chia sẻ nhầm tenant không? |
-| **Message queue/DLQ** | Payload lệnh, trạng thái chưa xử lý | Có giữ dữ liệu quá hạn, phát lại ngoài quy trình không? |
-| **File export và báo cáo** | Bảng dữ liệu nhạy cảm nhiều khách hàng | Link tải có quyền và hạn sử dụng phù hợp không? |
-| **Backup/snapshot** | Bản sao toàn bộ dữ liệu, secrets hoặc cấu hình | Có mã hóa, phân quyền, kiểm thử restore và xóa đúng hạn không? |
-| **Staging/test** | Dữ liệu thật được sao chép, tài khoản test nhiều quyền | Có cách ẩn danh hóa, phân quyền và cô lập môi trường không? |
-| **CI/CD/artifact** | Khóa ký, access token, cấu hình production | Người sửa pipeline có thể thay hành vi dịch vụ không? |
-| **Bên thứ ba** | Dữ liệu gửi qua API, báo cáo xử lý, dữ liệu lưu ở SaaS | Điều kiện sử dụng, vị trí lưu, retention và bằng chứng được quy định thế nào? |
+| **Logs and tracing** | Customer IDs, transaction data, tokens accidentally logged | Is sensitive data in logs? Who can view them? |
+| **Cache** | Copies of recipient details or balances | Can data become stale, wrong, or shared across wrong tenants? |
+| **Message queue/DLQ** | Command payloads, unprocessed states | Is data retained past expiry or replayed outside workflow? |
+| **File exports and reports** | Sensitive multi-customer spreadsheets | Do download links have proper authorization and expiration? |
+| **Backups/snapshots** | Full copies of data, secrets, or configurations | Are they encrypted, access-controlled, restore-tested, and deleted on schedule? |
+| **Staging/test** | Copied real data, over-privileged test accounts | Are anonymization, access control, and environment isolation in place? |
+| **CI/CD/artifacts** | Signing keys, access tokens, production configs | Can someone editing the pipeline alter service behavior? |
+| **Third parties** | Data sent via API, processing reports, data stored in SaaS | How are usage terms, storage locations, retention, and evidence defined? |
 
-Một threat model bỏ sót file export hoặc backup có thể tuyên bố dữ liệu được bảo vệ tại DB chính nhưng vẫn chưa bảo vệ đầy đủ vòng đời tài sản.
+A threat model overlooking file exports or backups might claim data is protected in the main DB while leaving the asset lifecycle inadequately protected.
 
-## 4. Ghi danh mục tài sản sao cho có thể dùng để đánh giá
+## 4. Recording an Asset Inventory That Supports Assessment
 
-Một danh mục hữu ích không chỉ có *tên và địa chỉ IP*. Nó phải giúp truy từ mục tiêu đến thành phần, điểm tin cậy, kiểm soát và bằng chứng.
+A useful inventory does not contain only *names and IP addresses*. It must enable tracing from objectives to components, trust points, controls, and evidence.
 
-### 4.1. Các trường nên ghi
+### 4.1. Fields to Record
 
-| Trường | Mục đích | Ví dụ |
+| Field | Purpose | Example |
 |---|---|---|
-| **Asset ID / tên** | Định danh ổn định để truy vết | `AST-REFUND-APPROVAL` |
-| **Mục tiêu và giá trị** | Vì sao tài sản cần bảo vệ? | Chỉ chi lệnh đã được phê duyệt |
-| **Loại tài sản** | Dữ liệu, trạng thái, quyền, khóa, dịch vụ, chứng cứ... | Quyết định và phiên bản phê duyệt |
-| **Business / data owner** | Ai xác định giá trị, phân loại và yêu cầu? | Trưởng bộ phận Thanh toán |
-| **System / control owner** | Ai duy trì hệ thống và kiểm soát liên quan? | Refund Service owner; API lead |
-| **Phạm vi và vị trí** | Hệ thống, DB, queue, API, cache, môi trường | Refund API/DB/worker production |
-| **Luồng và boundary** | Đi qua các vùng và bên nào? | API → DB → queue → PSP |
-| **Thuộc tính cần bảo vệ** | Bí mật, toàn vẹn, sẵn sàng, xác thực nguồn, truy vết | Toàn vẹn, đúng thẩm quyền, auditability |
-| **Mức quan trọng/tác động** | Hệ quả nếu bị phá vỡ thuộc tính đã chọn | Chi tiền sai, mất khả năng đối soát |
-| **Giả định và phụ thuộc** | Điều gì đang được tin tưởng? | PSP hỗ trợ truy vấn kết quả theo transaction ID |
-| **Kiểm soát và bằng chứng** | Cơ chế nào, ai quản lý và đã xác minh ra sao? | Version check, security test, log, đối soát |
-| **Vòng đời** | Tạo, lưu, truyền, sử dụng, thu hồi/xóa/khôi phục | Lưu lịch sử duyệt theo chính sách |
-| **Lần cập nhật** | Mức mới và trigger tái đánh giá | Release mới, đổi IAM, tích hợp đối tác |
+| **Asset ID / name** | Stable identifier for traceability | `AST-REFUND-APPROVAL` |
+| **Objective and value** | Why does the asset need protection? | Pay only approved instructions |
+| **Asset type** | Data, state, permission, key, service, evidence, etc. | Approval decision and version |
+| **Business / data owner** | Who defines value, classification, and requirements? | Head of Payments |
+| **System / control owner** | Who maintains the system and related controls? | Refund Service owner; API lead |
+| **Scope and location** | Systems, DB, queue, API, cache, environment | Production Refund API/DB/worker |
+| **Flows and boundaries** | Which zones and parties does it traverse? | API → DB → queue → PSP |
+| **Properties to protect** | Confidentiality, integrity, availability, authenticity, traceability | Integrity, proper authority, auditability |
+| **Criticality/impact** | Consequences if chosen properties are violated | Wrong payout, loss of reconciliation |
+| **Assumptions and dependencies** | What is currently being relied upon? | PSP supports result lookup by transaction ID |
+| **Controls and evidence** | Which mechanisms, who manages them, and how verified? | Version check, security tests, logs, reconciliation |
+| **Lifecycle** | Creation, storage, transit, use, revocation/deletion/recovery | Retain approval history per policy |
+| **Last updated** | Freshness and reassessment triggers | New release, IAM change, partner integration |
 
-**Mẹo quan trọng:** Ghi cả **thuộc tính bảo mật và mục tiêu**. “Refund DB – Confidential” chưa nói gì về yêu cầu *không chi sai người nhận*. Cùng một asset có thể có mức ưu tiên khác nhau ở từng thuộc tính: dữ liệu số dư có thể đòi hỏi toàn vẹn rất cao; hệ thống truy vấn công khai lại có thể ưu tiên sẵn sàng hơn bí mật.
+**Important tip:** Record both **security properties and objectives**. "Refund DB – Confidential" says nothing about the requirement *not to pay the wrong recipient*. One asset can carry different priorities per property: balance data may demand very high integrity; a public lookup system may prioritize availability over confidentiality.
 
-### 4.2. Ví dụ một bản ghi tài sản
+### 4.2. Example Asset Record
 
-YAML dưới đây là **dữ liệu minh họa** cho threat modeling, không phải cấu hình của dự án hay một lược đồ bắt buộc.
+The YAML below is **illustrative data** for threat modeling, not a project configuration or mandatory schema.
 
 ```yaml
 assetId: AST-REFUND-APPROVAL
@@ -261,150 +261,150 @@ reviewTriggers:
   - New execution channel or provider
 ```
 
-Trường `evidenceReferences` chỉ là liên kết; **việc có mã bằng chứng trong hồ sơ chưa tự chứng minh kết quả đạt**. Cần xem test có chạy trên phiên bản/môi trường liên quan, có kiểm tra đúng bất biến, có kết quả thực tế và còn giới hạn nào.
+`evidenceReferences` are only links; **having an evidence ID in the record does not by itself prove passing results**. Check whether tests ran on the relevant version/environment, checked the right invariant, produced actual results, and what limitations remain.
 
-### 4.3. Bản đồ tài sản và thành phần
+### 4.3. Asset-to-Component Mapping
 
-| Tài sản cần bảo vệ | Thành phần chứa/xử lý | Ranh giới quan trọng | Nguy cơ đáng xét |
+| Asset to Protect | Component Storing/Processing | Critical Boundaries | Risks Worth Examining |
 |---|---|---|---|
-| Người nhận và số tiền đã duyệt | API, DB, payment worker | Người dùng → API; API → worker | Sửa sau duyệt, replay, mismatch giữa các bản |
-| Quyền phê duyệt | IAM, ứng dụng quản lý quyền | Identity service → Refund API | Giả danh người duyệt, quyền quá rộng |
-| Khóa xác thực thông điệp | Secret store, service runtime | Secret manager → worker; worker → PSP | Lộ khóa, dùng khóa sai môi trường, không thu hồi |
-| Khả năng thực thi không trùng | Queue, DB, PSP adapter | Queue → worker → PSP | Hai hiệu ứng chi tiền do retry |
-| Bằng chứng thao tác | Application, audit pipeline, log store | Application → hệ thống chứng cứ | Log bị sửa/xóa hoặc không được gửi |
-| Khả năng khôi phục sổ giao dịch | DB, backup storage, runbook | Production → backup/restore | Không khôi phục đúng trạng thái hoặc mất dữ liệu |
-| Artifact được phê duyệt | Repo, build runner, artifact registry | CI/CD → production | Code/config chưa duyệt được đưa vào vận hành |
+| Approved recipient and amount | API, DB, payment worker | User → API; API → worker | Post-approval tampering, replay, mismatch across versions |
+| Approval privilege | IAM, permission management app | Identity service → Refund API | Impersonating approver, overly broad privileges |
+| Message authentication key | Secret store, service runtime | Secret manager → worker; worker → PSP | Key leakage, wrong-environment key, no revocation |
+| Non-duplicate execution capability | Queue, DB, PSP adapter | Queue → worker → PSP | Double payout side effect on retry |
+| Operation evidence | Application, audit pipeline, log store | Application → evidence system | Logs edited/deleted or not delivered |
+| Transaction ledger recoverability | DB, backup storage, runbook | Production → backup/restore | Failure to restore proper state or data loss |
+| Approved artifacts | Repo, build runner, artifact registry | CI/CD → production | Unapproved code/config pushed to operations |
 
-Hãy gắn **một asset ID ổn định** cho điều cần bảo vệ, sau đó ánh xạ đến **nhiều thành phần** nếu tài sản đi qua nhiều nơi. Ngược lại, một component có thể chứa nhiều tài sản với yêu cầu khác nhau.
+Assign **one stable asset ID** to what needs protection, then map it to **multiple components** if the asset traverses multiple places. Conversely, one component can hold multiple assets with different requirements.
 
-## 5. Đánh giá mức quan trọng của tài sản
+## 5. Assessing Asset Criticality
 
-Không thể kiểm thử sâu mọi chi tiết như nhau. Cần xác định tài sản ưu tiên dựa trên **hậu quả nếu thuộc tính bảo mật bị phá vỡ**, phạm vi ảnh hưởng và khả năng lan truyền tới tài sản khác.
+Not every detail can be tested equally deeply. Prioritize assets based on the **consequences if security properties are violated**, scope of impact, and propagation potential to other assets.
 
-### 5.1. Đánh giá theo từng mục tiêu bảo mật
+### 5.1. Assessing by Individual Security Objective
 
-| Tài sản | Bí mật (C) | Toàn vẹn (I) | Sẵn sàng (A) | Lý do chính |
+| Asset | Confidentiality (C) | Integrity (I) | Availability (A) | Primary Rationale |
 |---|---|---|---|---|
-| Nội dung phê duyệt hoàn tiền | Trung bình | **Rất cao** | Cao | Chi tiền sai nếu nội dung bị thay đổi |
-| Dữ liệu định danh khách hàng | **Cao** | Cao | Trung bình | Lộ/sửa gây ảnh hưởng người dùng và nghĩa vụ |
-| Khóa ký yêu cầu đối tác | **Rất cao** | Cao | Cao | Lộ khóa có thể cho phép giả mạo yêu cầu |
-| Payment worker | Trung bình | **Rất cao** | **Cao** | Xử lý sai hoặc ngừng gây tổn thất/gián đoạn |
-| Nhật ký quyết định phê duyệt | Cao tùy nội dung | **Rất cao** | Trung bình/Cao | Điều tra và chứng minh giao dịch |
-| Dashboard số liệu công khai | Thấp | Trung bình | Trung bình | Chủ yếu là hiển thị, ít dữ liệu nhạy cảm |
+| Refund approval content | Medium | **Very High** | High | Wrong payout if content is altered |
+| Customer identifying data | **High** | High | Medium | Exposure/tampering impacts users and obligations |
+| Partner request signing key | **Very High** | High | High | Key leakage may allow request spoofing |
+| Payment worker | Medium | **Very High** | **High** | Misprocessing or outage causes loss/disruption |
+| Approval decision logs | High depending on content | **Very High** | Medium/High | Investigating and proving transactions |
+| Public metrics dashboard | Low | Medium | Medium | Primarily display, minimal sensitive data |
 
-Các mức trên **chỉ minh họa cách phân tích**, không phải đánh giá một hệ thống cụ thể. Mỗi tổ chức cần tiêu chí phân loại phù hợp và nguồn bằng chứng cho tác động.
+These ratings **only illustrate the analysis method**, not an evaluation of a specific system. Each organization needs appropriate classification criteria and evidence sources for impact.
 
-**Đừng xếp hạng chỉ theo độ nhạy dữ liệu.** Một lệnh “tắt chức năng thanh toán” có thể không mang dữ liệu bí mật nhưng cần quyền chặt chẽ và tính sẵn sàng của quy trình kiểm soát. Một khóa không chứa dữ liệu khách hàng vẫn có thể có tác động diện rộng nếu bị lộ.
+**Do not rank solely by data sensitivity.** A command to "disable payment processing" may hold no confidential data yet demands strict authorization and control-process availability. A key containing no customer data can still have widespread impact if leaked.
 
-### 5.2. Xác định tài sản trọng yếu (crown jewels)
+### 5.2. Identifying Crown Jewels
 
-Trong một kỳ threat modeling, nên tập trung trước vào tài sản mà việc bị xâm phạm có thể:
+In a threat modeling cycle, focus first on assets whose compromise could:
 
-1. Gây tổn thất nghiêm trọng hoặc phá vỡ mục tiêu nghiệp vụ không thể chấp nhận.
-2. Tác động đồng thời nhiều hệ thống, khách hàng hoặc quyền hạn.
-3. Khó phục hồi hoặc không thể xác minh lại tính đúng đắn.
-4. Vi phạm nghĩa vụ quan trọng về dữ liệu, giao dịch, an toàn hoặc tuân thủ.
-5. Tạo khả năng **leo thang đặc quyền** hoặc xâm phạm những tài sản khác.
+1. Cause severe loss or break unacceptable business objectives.
+2. Simultaneously impact multiple systems, customers, or privileges.
+3. Be difficult to recover or impossible to re-verify for correctness.
+4. Violate critical data, transaction, safety, or compliance obligations.
+5. Enable **privilege escalation** or compromise of other assets.
 
-Ví dụ, credential của tài khoản pipeline có quyền triển khai nhiều service có **blast radius** lớn; nên được ưu tiên dù nó chỉ là một token. Ngược lại, một log debug không chứa dữ liệu nhạy cảm và có thể tái tạo dễ dàng có thể có ưu tiên thấp hơn.
+For example, credentials of a pipeline account authorized to deploy multiple services have a large **blast radius**; they should be prioritized even though it is just one token. Conversely, a debug log with no sensitive data that can be easily regenerated may receive lower priority.
 
-### 5.3. Cẩn thận với cách chấm điểm
+### 5.3. Be Careful with Scoring
 
-Nếu dùng thang 1–5 cho tác động, cần:
+If using a 1–5 impact scale, you must:
 
-- Định nghĩa **ý nghĩa từng mức** trong bối cảnh tổ chức.
-- Đánh giá riêng theo **thuộc tính** và loại hậu quả; không tự cộng số điểm vô căn cứ.
-- Ghi rõ **giả định**, người đánh giá và mức chắc chắn.
-- Phân biệt **mức quan trọng của tài sản** với **mức rủi ro của một kịch bản**.
+- Define the **meaning of each level** in the organizational context.
+- Evaluate separately by **property** and consequence type; avoid arbitrarily summing numbers.
+- Record **assumptions**, evaluators, and confidence levels.
+- Distinguish **asset criticality** from **scenario risk level**.
 
-Mất một tài sản quan trọng có thể có tác động rất lớn, nhưng không suy ra **likelihood cao** nếu chưa xem nguồn đe dọa, exposure và kiểm soát thực tế. “Asset criticality” giúp ưu tiên phân tích, không thay thế đánh giá rủi ro.
+Losing a critical asset may have very high impact, yet it does not imply **high likelihood** without examining threat sources, exposure, and actual controls. "Asset criticality" helps prioritize analysis; it does not replace risk assessment.
 
-## 6. Từ tài sản tới kịch bản đe dọa
+## 6. From Assets to Threat Scenarios
 
-Với mỗi tài sản quan trọng, hỏi: **thuộc tính nào bị phá vỡ, bởi ai/điều kiện nào, qua đường nào, và hậu quả gì?**
+For each critical asset, ask: **which property is violated, by whom/under what conditions, via which path, and with what consequence?**
 
-Ví dụ cho tài sản `AST-REFUND-APPROVAL`:
+Example for asset `AST-REFUND-APPROVAL`:
 
 ```mermaid
 flowchart TD
-    AS["Tài sản: lệnh hoàn tiền<br/>đúng nội dung đã duyệt"]
-    AS --> C["Bí mật: ai được xem?"]
-    AS --> I["Toàn vẹn: ai được sửa,<br/>ở trạng thái nào?"]
-    AS --> A["Sẵn sàng: có thể thực thi<br/>và đối soát đúng hạn?"]
-    I --> T1["Sửa người nhận sau duyệt"]
-    I --> T2["Gửi lại lệnh và chi trùng"]
-    I --> T3["Worker dùng bản dữ liệu cũ"]
-    T1 --> K["Kiểm soát + bài kiểm thử<br/>+ bằng chứng + risk owner"]
+    AS["Asset: refund order<br/>matching approved content"]
+    AS --> C["Confidentiality: who can view?"]
+    AS --> I["Integrity: who can edit,<br/>and in what state?"]
+    AS --> A["Availability: can it execute<br/>and reconcile on time?"]
+    I --> T1["Edit recipient after approval"]
+    I --> T2["Resend order and double-pay"]
+    I --> T3["Worker uses stale data version"]
+    T1 --> K["Controls + test cases<br/>+ evidence + risk owner"]
     T2 --> K
     T3 --> K
 ```
 
-### 6.1. STRIDE là câu hỏi khám phá, không phải danh mục tài sản
+### 6.1. STRIDE Is a Discovery Prompt, Not an Asset Catalog
 
-Có thể dùng STRIDE để khám phá đe dọa liên quan tới các tài sản:
+STRIDE can be used to discover threats related to assets:
 
-| Nhóm STRIDE | Câu hỏi gắn tài sản | Ví dụ |
+| STRIDE Category | Asset-Tied Question | Example |
 |---|---|---|
-| **Spoofing – Giả mạo** | Ai có thể giả danh chủ thể được phép tương tác với tài sản? | Giả mạo service gửi yêu cầu chi tiền |
-| **Tampering – Sửa đổi** | Ai có thể thay đổi nội dung/trạng thái trái quy tắc? | Đổi người nhận sau khi duyệt |
-| **Repudiation – Phủ nhận** | Có thể phủ nhận hành động do thiếu bằng chứng đáng tin không? | Không truy vết được ai duyệt lệnh |
-| **Information Disclosure – Lộ thông tin** | Ai có thể đọc dữ liệu hoặc bản sao không được phép? | Log chứa chi tiết khách hàng được truy cập rộng |
-| **Denial of Service – Gián đoạn** | Tài sản/năng lực có thể bị làm mất khả dụng ra sao? | Queue đầy khiến worker không xử lý thanh toán |
-| **Elevation of Privilege – Leo thang đặc quyền** | Tác nhân có thể vượt quyền để ảnh hưởng tài sản khác? | Tài khoản support được cấp quyền phê duyệt |
+| **Spoofing** | Who can impersonate a principal permitted to interact with the asset? | Impersonating a service to send a payout request |
+| **Tampering** | Who can alter content/state outside rules? | Changing the recipient after approval |
+| **Repudiation** | Can an action be denied due to lack of trustworthy evidence? | Unable to trace who approved an order |
+| **Information Disclosure** | Who can read unauthorized data or copies? | Logs containing customer details broadly accessible |
+| **Denial of Service** | How can the asset/capability be rendered unavailable? | Queue fills up preventing workers from processing payments |
+| **Elevation of Privilege** | Can an actor exceed permissions to affect other assets? | Support account granted approval privileges |
 
-STRIDE hữu ích để tránh quên một nhóm đe dọa. Tuy nhiên, **không phải mọi tài sản đều cần sáu nhóm**, và tên STRIDE không tự cho biết hậu quả hay mức độ rủi ro. Mọi nhận định phải nối tới **đường sự kiện cụ thể** và kiểm soát tương ứng.
+STRIDE helps avoid overlooking a threat category. However, **not every asset needs all six categories**, and a STRIDE label does not by itself state consequences or risk levels. Every statement must link to a **concrete event path** and corresponding controls.
 
-### 6.2. Ma trận tài sản → kịch bản → kiểm soát
+### 6.2. Asset → Scenario → Control Matrix
 
-| Tài sản/thuộc tính | Kịch bản có thể xảy ra | Yêu cầu bảo mật | Kiểm soát và bằng chứng |
+| Asset / Property | Possible Scenario | Security Requirement | Controls and Evidence |
 |---|---|---|---|
-| Nội dung lệnh đã duyệt / toàn vẹn | Client hoặc người có quyền sửa người nhận sau duyệt; worker vẫn chi | Lệnh chỉ thực thi theo đúng phiên bản đã duyệt | Version/snapshot binding, state validation; test đổi trường sau duyệt |
-| Định danh và quyền duyệt / xác thực–phân quyền | Tài khoản support đổi role để duyệt lệnh | Chỉ vai trò được ủy quyền, trong điều kiện hợp lệ, được duyệt | Server-side policy, least privilege; authorization test, access review |
-| Khóa ký message / bí mật | Secret xuất hiện trong log hoặc CI artifact | Không lộ khóa và có cơ chế thu hồi/luân chuyển | Secret manager, scan, hạn chế quyền; cấu hình, audit quyền, rotation drill |
-| Khả năng không chi trùng / toàn vẹn | Worker xử lý lại message sau timeout | Một business request chỉ có một hiệu ứng nghiệp vụ | Idempotency, unique constraint, đối soát; replay/concurrency test |
-| Audit trail / toàn vẹn | Admin ứng dụng xóa log để che giấu thay đổi | Hành động nhạy cảm có dấu vết không dễ bị cùng chủ thể sửa | Ghi log tách quyền, retention, giám sát; thử xóa/sửa, log pipeline health |
-| Dữ liệu khách hàng / bí mật | File export có URL không kiểm tra quyền | Chỉ người được phép tải dữ liệu theo tenant và thời hạn | Authorization, expiring links; test IDOR trên file export |
-| Khả năng khôi phục / sẵn sàng–toàn vẹn | Backup hỏng hoặc thiếu dữ liệu sổ cái khi restore | Phục hồi đạt mục tiêu RPO/RTO và nhất quán nghiệp vụ | Backup/restore control; restore drill, kết quả đối soát sau khôi phục |
-| Artifact triển khai / toàn vẹn nguồn gốc | Thay image ở registry rồi deploy | Chỉ bản build được duyệt đến production | Quyền registry, provenance/digest check; build và deployment records |
+| Approved order content / integrity | Client or authorized user edits recipient post-approval; worker still pays | Order executes only against exact approved version | Version/snapshot binding, state validation; post-approval field-change test |
+| Approval identity & privileges / AuthN–AuthZ | Support account changes role to approve orders | Only authorized roles, under valid conditions, may approve | Server-side policy, least privilege; authorization tests, access review |
+| Message signing key / confidentiality | Secret appears in logs or CI artifacts | No key leakage and revocation/rotation mechanism exists | Secret manager, scanning, restricted access; config, permission audit, rotation drill |
+| Non-duplicate payout capability / integrity | Worker reprocesses message after timeout | One business request produces at most one business side effect | Idempotency, unique constraint, reconciliation; replay/concurrency test |
+| Audit trail / integrity | Application admin deletes logs to hide changes | Sensitive actions leave traces not easily altered by the same principal | Privilege-separated logging, retention, monitoring; delete/edit test, log pipeline health |
+| Customer data / confidentiality | Export file has an unauthenticated/unauthorized URL | Only authorized principals download data scoped by tenant and expiration | Authorization, expiring links; IDOR test on file exports |
+| Recoverability / availability–integrity | Backup corrupted or missing ledger data on restore | Recovery meets RPO/RTO targets and business consistency | Backup/restore controls; restore drill, post-recovery reconciliation results |
+| Deployment artifacts / provenance integrity | Replacing image in registry then deploying | Only approved builds reach production | Registry permissions, provenance/digest checks; build and deployment records |
 
-**Truy vết là hai chiều:** Từ tài sản phải tìm được kịch bản, yêu cầu và test; từ một finding/audit cũng phải quay lại tài sản và mục tiêu bị ảnh hưởng. Nếu một kiểm soát có trong danh mục nhưng không liên hệ được tài sản hoặc nguy cơ nào, cần xem nó có đúng phạm vi hay chỉ là hoạt động mang tính hình thức.
+**Traceability is bidirectional:** From an asset you must find scenarios, requirements, and tests; from a finding/audit you must trace back to affected assets and objectives. If a control sits in the catalog yet links to no asset or risk, check whether it is in scope or merely performative.
 
-### 6.3. Nhận diện phụ thuộc và đường lan truyền
+### 6.3. Identifying Dependencies and Propagation Paths
 
-Một tài sản có thể phụ thuộc vào nhiều tài sản khác:
+One asset may depend on many other assets:
 
-- **Quyết định phê duyệt** phụ thuộc danh tính người duyệt, chính sách quyền, thời gian và phiên bản lệnh.
-- **Khả năng chi tiền đúng** phụ thuộc tính toàn vẹn dữ liệu, worker, message ID, giao tiếp đối tác và đối soát.
-- **Bằng chứng audit tin cậy** phụ thuộc nguồn log, đồng hồ, quyền ghi/xóa, hệ thống lưu trữ và khả năng truy xuất.
-- **Khả năng khôi phục** phụ thuộc dữ liệu backup, khóa giải mã, thông tin cấu hình, runbook và năng lực vận hành.
+- **Approval decisions** depend on approver identity, permission policies, timestamps, and order version.
+- **Accurate payout capability** depends on data integrity, workers, message IDs, partner communication, and reconciliation.
+- **Trustworthy audit evidence** depends on log sources, clocks, write/delete permissions, storage systems, and retrieval capability.
+- **Recoverability** depends on backup data, decryption keys, configuration info, runbooks, and operational capability.
 
-Trong threat model cần mô tả những **giả định phụ thuộc có thể làm kết luận sai**. Ví dụ, một bản backup đã được kiểm thử đọc thành công nhưng khóa giải mã nằm trong tài khoản có thể bị xóa cùng hạ tầng; khi đó khả năng khôi phục thực tế có thể thấp hơn kết luận “backup OK”.
+Threat models should describe **dependency assumptions that could invalidate conclusions**. For instance, a backup tested for successful read might have its decryption key in an account deletable along with infrastructure; in that case, actual recoverability may be lower than "backup OK."
 
-## 7. Viết yêu cầu có thể kiểm thử cho từng tài sản trọng yếu
+## 7. Writing Testable Requirements for Each Critical Asset
 
-Một phát biểu như “bảo vệ thông tin thanh toán” chưa đủ cho assurance. Yêu cầu cần chỉ ra **hành vi chấp nhận được và điều kiện thất bại**.
+A statement like "protect payment information" is insufficient for assurance. Requirements must state **acceptable behavior and failure conditions**.
 
-### 7.1. Từ thuộc tính sang bất biến nghiệp vụ
+### 7.1. From Properties to Business Invariants
 
-**Ví dụ 1 — Toàn vẹn phê duyệt**
+**Example 1 — Approval Integrity**
 
-> `SEC-REFUND-01`: Sau khi phê duyệt, mọi thay đổi đối với số tiền hoặc người thụ hưởng phải làm mất hiệu lực phê duyệt cũ hoặc ngăn lệnh được thực thi tới khi phiên bản mới được phê duyệt.
+> `SEC-REFUND-01`: After approval, any change to amount or beneficiary must invalidate the previous approval or prevent order execution until the new version is approved.
 
-**Ví dụ 2 — Phân quyền dữ liệu**
+**Example 2 — Data Authorization**
 
-> `SEC-CUSTOMER-02`: Trên mọi API và đường xuất dữ liệu, hệ thống phải kiểm tra quyền theo khách hàng/tenant đối với đúng tài nguyên ở phía server trước khi trả dữ liệu.
+> `SEC-CUSTOMER-02`: Across all APIs and data export paths, the system must check customer/tenant authorization for the exact resource server-side before returning data.
 
-**Ví dụ 3 — Khôi phục**
+**Example 3 — Recovery**
 
-> `SEC-RECOVERY-03`: Hệ thống phải khôi phục dữ liệu giao dịch trong mục tiêu RPO/RTO đã được phê duyệt và đối soát trạng thái giao dịch sau phục hồi.
+> `SEC-RECOVERY-03`: The system must restore transaction data within approved RPO/RTO targets and reconcile transaction states after recovery.
 
-**Ví dụ 4 — Chứng cứ**
+**Example 4 — Evidence**
 
-> `SEC-AUDIT-04`: Hoạt động phê duyệt và thực thi phải có audit record truy vết được, và tài khoản vận hành ứng dụng thông thường không có quyền tự xóa bản ghi đó.
+> `SEC-AUDIT-04`: Approval and execution activities must have traceable audit records, and regular application operational accounts must not have permission to delete those records.
 
-Mỗi yêu cầu cần có **tiêu chí đạt**, người chịu trách nhiệm, phạm vi và bằng chứng liên quan. Không nên gán “kiểm thử đạt” cho toàn bộ yêu cầu nếu bài kiểm thử chỉ bao phủ một tuyến API hoặc một phiên bản cấu hình.
+Each requirement needs **pass criteria**, an accountable owner, scope, and related evidence. Do not mark "tests passed" for an entire requirement if testing covered only one API route or one configuration version.
 
-### 7.2. Ví dụ kiểm thử gắn tài sản
+### 7.2. Example Asset-Linked Tests
 
 ```gherkin
 Feature: Approved refund instruction integrity
@@ -425,212 +425,212 @@ Feature: Approved refund instruction integrity
     And the event handling result must be traceable
 ```
 
-Bài kiểm thử trên làm rõ **bất biến của tài sản**, chứ không chỉ xác nhận API trả HTTP 200/403. Để chứng minh đủ phạm vi, nhóm đảm bảo cần kiểm tra cả **quyền, trạng thái, database transaction, broker retry, đối tác và đường xử lý phụ** khi chúng liên quan.
+The test cases above clarify the **asset's invariant**, rather than merely confirming the API returns HTTP 200/403. To prove adequate coverage, the assurance team must also inspect **permissions, state, database transactions, broker retries, partners, and side processing paths** where relevant.
 
 ### 7.3. Claim – Argument – Evidence
 
-Một cách trình bày kết luận bảo đảm:
+A way to present an assurance conclusion:
 
-- **Claim (khẳng định):** Chỉ lệnh hoàn tiền có người nhận và số tiền đã được duyệt mới có thể được thực thi trong phạm vi Refund Service production.
-- **Argument (luận cứ):** Quyết định duyệt gắn với phiên bản bất biến; worker kiểm tra phiên bản và quyền trước khi tạo hiệu ứng thanh toán; retry không thể tạo hiệu ứng thứ hai.
-- **Evidence (bằng chứng):** Thiết kế và code review, security/integration tests, build/deploy record, cấu hình production, audit log, đối soát và kết quả thử replay.
-- **Limitation (giới hạn):** Nếu tuyến batch cũ hoặc một nhà cung cấp mới chưa được kiểm tra, kết luận phải giới hạn phạm vi hoặc giữ finding tương ứng.
+- **Claim:** Only refund orders with approved recipients and amounts can be executed within the production Refund Service scope.
+- **Argument:** Approval decisions bind to an immutable version; the worker checks version and authorization before creating payment side effects; retries cannot create a second side effect.
+- **Evidence:** Design and code reviews, security/integration tests, build/deploy records, production configuration, audit logs, reconciliation, and replay test results.
+- **Limitation:** If a legacy batch route or a new provider has not yet been tested, the conclusion must restrict its scope or retain corresponding findings.
 
-Khẳng định phải tương xứng với bằng chứng. **Test trên staging** không tự chứng minh cấu hình production tương đương; **log thành công** không tự chứng minh không có đường tấn công ngoài phạm vi giám sát; **có backup** không tự chứng minh khôi phục đáp ứng mục tiêu.
+Claims must be commensurate with evidence. **Staging tests** do not automatically prove equivalent production configuration; **success logs** do not automatically prove no attack paths exist outside monitoring scope; **having backups** does not automatically prove recovery meets objectives.
 
-## 8. Bằng chứng assurance cần thu thập theo từng loại tài sản
+## 8. Assurance Evidence to Collect by Asset Type
 
-| Loại tài sản | Bằng chứng thiết kế | Bằng chứng triển khai | Bằng chứng hiệu quả/vận hành |
+| Asset Type | Design Evidence | Implementation Evidence | Effectiveness/Operational Evidence |
 |---|---|---|---|
-| Dữ liệu nhạy cảm | Phân loại, data flow, chính sách quyền và retention | Cấu hình truy cập, mã hóa, data masking | Test truy cập ngoài quyền, access review, kiểm tra export/backup |
-| Quy trình phê duyệt | State machine, đặc tả bất biến, ma trận vai trò | Code review, DB constraint, bản build | Test sửa sau duyệt, concurrent update, log quyết định |
-| Danh tính và vai trò | IAM model, chính sách cấp/thu hồi | IdP policy, service permissions | Negative authz test, review tài khoản, hoạt động thu hồi |
-| Khóa và secrets | Key lifecycle, trust model, quyền quản trị | Secret manager config, policy rotation | Access review, rotation/revocation test, phát hiện rò rỉ |
-| Hạ tầng/sẵn sàng | RTO/RPO, kiến trúc dự phòng, runbook | Backup config, resource settings | Restore/failover test, incident metrics, đối soát |
-| Artifact và cấu hình | Quy trình build, nguyên tắc quyền thay đổi | Pipeline config, artifact digest, change approval | Đối chiếu artifact/deploy, kiểm tra drift, audit pipeline |
-| Audit evidence | Logging requirements, event schema, retention | Log forwarding, phân quyền lưu trữ | Thử sửa/xóa, alert khi mất log, khả năng truy xuất có kiểm chứng |
-| Vendor/dependency | Hợp đồng, scope trách nhiệm, tiêu chí bảo đảm | Cấu hình tích hợp, quyền truy cập được cấp | Báo cáo assurance có phạm vi, kiểm tra SLA, incident và follow-up |
+| Sensitive data | Classification, data flows, access and retention policies | Access configs, encryption, data masking | Unauthorized access tests, access reviews, export/backup checks |
+| Approval workflows | State machines, invariant specs, role matrices | Code reviews, DB constraints, build records | Post-approval edit tests, concurrent updates, decision logs |
+| Identities and roles | IAM model, provisioning/revocation policies | IdP policies, service permissions | Negative authz tests, account reviews, revocation activity |
+| Keys and secrets | Key lifecycle, trust model, admin rights | Secret manager config, rotation policies | Access reviews, rotation/revocation tests, leak detection |
+| Infrastructure/availability | RTO/RPO, redundancy architecture, runbooks | Backup configs, resource settings | Restore/failover tests, incident metrics, reconciliation |
+| Artifacts and configs | Build process, change permission principles | Pipeline config, artifact digests, change approvals | Artifact/deploy verification, drift checks, pipeline audits |
+| Audit evidence | Logging requirements, event schema, retention | Log forwarding, storage permissions | Edit/delete attempts, log-loss alerts, verified retrieval capability |
+| Vendors/dependencies | Contracts, responsibility scope, assurance criteria | Integration configs, granted access rights | Scoped vendor assurance reports, SLA checks, incidents and follow-ups |
 
-**Điều cần lưu trong chứng cứ:** Asset ID hoặc requirement ID, nguồn, thời điểm, phiên bản/build, môi trường, phạm vi dữ liệu và vai trò, trường hợp kiểm thử, kết quả, người đánh giá, những giới hạn đã biết và đường liên kết tới finding hoặc quyết định.
+**What to record in evidence:** Asset ID or requirement ID, source, timestamp, version/build, environment, data and role scope, test cases, results, evaluator, known limitations, and links to findings or decisions.
 
-**Không làm lộ bí mật khi chứng minh kiểm soát:** Bằng chứng về khóa nên là trạng thái cấu hình, policy và kết quả thử phù hợp; không cần chép private key hoặc token thực vào báo cáo. Audit log dùng minh chứng cũng cần che dữ liệu nhạy cảm theo nguyên tắc tối thiểu.
+**Do not expose secrets when proving controls:** Key evidence should consist of configuration state, policies, and appropriate test results; there is no need to copy real private keys or tokens into reports. Audit logs used as evidence must also redact sensitive data per least-disclosure principles.
 
-## 9. Quản lý chủ sở hữu và ranh giới trách nhiệm
+## 9. Managing Owners and Responsibility Boundaries
 
-Trong module này, có nhiều loại chủ sở hữu nhưng không thể dùng thay nhau:
+In this module, several owner roles exist and cannot be used interchangeably:
 
-| Vai trò | Chịu trách nhiệm về |
+| Role | Accountable For |
 |---|---|
-| **Business owner** | Mục tiêu nghiệp vụ và hậu quả khi giá trị bị phá vỡ |
-| **Data / information owner** | Phân loại, mục đích sử dụng, yêu cầu bảo vệ và vòng đời dữ liệu |
-| **System owner** | Phạm vi, vòng đời, phụ thuộc và trạng thái kiểm soát của hệ thống |
-| **Risk owner** | Việc quản lý một rủi ro cụ thể, phương án xử lý và chuyển cấp quyết định |
-| **Control owner** | Thiết kế, vận hành và cung cấp bằng chứng hiệu quả của một kiểm soát |
-| **Action owner** | Thực hiện một hành động khắc phục theo hạn và tiêu chí được giao |
-| **Security assurance / auditor** | Đánh giá theo nhiệm vụ, chất vấn bằng chứng, kiểm chứng hiệu quả và ghi phát hiện |
+| **Business owner** | Business objectives and consequences when value is compromised |
+| **Data / information owner** | Classification, processing purpose, protection requirements, and data lifecycle |
+| **System owner** | Scope, lifecycle, dependencies, and control status of the system |
+| **Risk owner** | Managing a specific risk, treatment options, and escalating decisions |
+| **Control owner** | Designing, operating, and providing effectiveness evidence for a control |
+| **Action owner** | Executing a remediation action per assigned deadline and criteria |
+| **Security assurance / auditor** | Assessing per mandate, challenging evidence, verifying effectiveness, and logging findings |
 
-Một asset có thể **liên quan nhiều nhóm**: data owner quyết định yêu cầu bí mật của thông tin khách hàng; system owner đảm bảo mọi bản sao nằm trong scope; platform team sở hữu kiểm soát mã hóa; risk owner theo dõi rủi ro rò rỉ và người có thẩm quyền chấp nhận rủi ro còn lại. Cần ghi rõ từng trách nhiệm và **người cụ thể đang đảm nhiệm**, thay vì chỉ ghi tên phòng ban.
+One asset may **involve multiple groups**: the data owner sets confidentiality requirements for customer info; the system owner ensures all copies are in scope; the platform team owns encryption controls; the risk owner tracks leakage risk and authorized personnel accept residual risk. Clearly record each responsibility and the **specific individual filling it**, rather than listing only department names.
 
-### 9.1. Tài sản do nhà cung cấp xử lý
+### 9.1. Vendor-Processed Assets
 
-Khi dùng SaaS, managed database hoặc payment provider:
+When using SaaS, managed databases, or payment providers:
 
-- Xác định **dữ liệu và quyền** nào được gửi cho vendor, qua API nào và được giữ ở đâu.
-- Xác định kiểm soát thuộc vendor, kiểm soát thuộc tổ chức và kiểm soát **chia sẻ trách nhiệm**.
-- Yêu cầu bằng chứng phù hợp với **dịch vụ, thời hạn, khu vực và phạm vi** đang sử dụng.
-- Ghi nhận các giới hạn của báo cáo vendor và kiểm soát bù trừ cần thiết.
-- Có risk owner nội bộ để theo dõi phụ thuộc, đánh giá rủi ro còn lại và xử lý sự cố.
+- Identify which **data and permissions** are sent to the vendor, via which APIs, and where they are stored.
+- Identify vendor-owned controls, organization-owned controls, and **shared-responsibility** controls.
+- Require evidence matching the **service, timeframe, region, and scope** actually in use.
+- Record limitations of vendor reports and required compensating controls.
+- Have an internal risk owner to track dependencies, assess residual risk, and handle incidents.
 
-Không thể suy từ một báo cáo bảo đảm của cloud provider rằng **authorization ở API nghiệp vụ của khách hàng** đã được kiểm tra. Cũng không thể chuyển toàn bộ trách nhiệm bảo vệ tài sản cho vendor chỉ bằng điều khoản hợp đồng.
+One cannot infer from a cloud provider's assurance report that **authorization in the customer's business API** has been tested. Nor can full responsibility for asset protection be transferred to a vendor solely through contract clauses.
 
-## 10. Duy trì tài sản trong mô hình liên tục
+## 10. Maintaining Assets in a Continuous Model
 
-Threat model là tài liệu **gắn với kiến trúc và giả định tại một thời điểm**, vì vậy danh mục tài sản phải cập nhật trong phát triển và vận hành.
+A threat model is a document **bound to architecture and assumptions at a point in time**, so the asset inventory must stay updated across development and operations.
 
-### 10.1. Những thay đổi cần kích hoạt rà soát
+### 10.1. Changes That Should Trigger Review
 
-| Thay đổi | Câu hỏi phải xem lại |
+| Change | Questions to Re-examine |
 |---|---|
-| Thêm API, job nền hoặc đường xuất báo cáo | Có tài sản/bản sao/đường truy cập mới, kiểm soát và test nào chưa bao phủ? |
-| Thay schema hoặc quy trình phê duyệt | Bất biến nghiệp vụ và dữ liệu đã duyệt có đổi không? |
-| Thêm vendor, vùng cloud, SaaS hoặc message broker | Có thêm ranh giới tin cậy, nơi lưu hoặc chủ thể có quyền? |
-| Cấp quyền mới cho service account/nhân sự | Một tài sản trọng yếu có thể bị sửa/xem/xóa bởi chủ thể mới? |
-| Đổi quy trình CI/CD, IAM hoặc secret management | Quyền triển khai, phát hành, thu hồi hoặc độ tin cậy của artifact có đổi? |
-| Di chuyển dữ liệu sang cache, data lake, backup hoặc test | Các bản sao có cùng phân loại, retention và kiểm soát phù hợp không? |
-| Sự cố, phát hiện pentest, audit hoặc lỗi restore | Những giả định nào đã sai? Có tài sản hoặc đường lỗi bị bỏ sót? |
-| Ngừng hệ thống hoặc hợp nhất sản phẩm | Đã thu hồi khóa/quyền, di chuyển/xóa dữ liệu, giữ chứng cứ đúng chính sách? |
+| Adding APIs, background jobs, or report exports | Are there new assets/copies/access paths, and which controls/tests lack coverage? |
+| Changing schemas or approval workflows | Have business invariants and approved data changed? |
+| Adding vendors, cloud regions, SaaS, or message brokers | Are there new trust boundaries, storage locations, or authorized principals? |
+| Granting new permissions to service accounts/staff | Could a critical asset be edited/viewed/deleted by the new principal? |
+| Changing CI/CD, IAM, or secret management | Have deployment, issuance, revocation rights, or artifact trust changed? |
+| Moving data to caches, data lakes, backups, or tests | Do copies share the same classification, retention, and appropriate controls? |
+| Incidents, pentest findings, audits, or restore failures | Which assumptions were wrong? Were assets or failure paths missed? |
+| Decommissioning systems or merging products | Were keys/permissions revoked, data migrated/deleted, and evidence retained per policy? |
 
-### 10.2. Vòng theo dõi đề xuất
+### 10.2. Recommended Tracking Loop
 
 ```mermaid
 flowchart TD
-    A["Mục tiêu nghiệp vụ và phạm vi"] --> B["Nhận diện tài sản,<br/>vòng đời và owner"]
-    B --> C["DFD, boundary, phụ thuộc,<br/>giả định"]
-    C --> D["Threat scenarios và<br/>risk assessment"]
-    D --> E["Yêu cầu bảo mật và<br/>security controls"]
-    E --> F["Kiểm thử, audit,<br/>thu bằng chứng"]
-    F --> G{"Đạt phạm vi<br/>và tiêu chí?"}
-    G -- "Chưa" --> H["Finding, xử lý rủi ro,<br/>khắc phục và retest"]
+    A["Business objectives and scope"] --> B["Identify assets,<br/>lifecycle, and owners"]
+    B --> C["DFD, boundaries, dependencies,<br/>assumptions"]
+    C --> D["Threat scenarios and<br/>risk assessment"]
+    D --> E["Security requirements and<br/>security controls"]
+    E --> F["Testing, audit,<br/>evidence collection"]
+    F --> G{"Meets scope<br/>and criteria?"}
+    G -- "No" --> H["Findings, risk treatment,<br/>remediation, and retest"]
     H --> E
-    G -- "Đạt" --> I["Giám sát thay đổi<br/>và đánh giá lại"]
+    G -- "Yes" --> I["Monitor changes<br/>and re-evaluate"]
     I --> B
 ```
 
-### 10.3. Những chỉ số hỗ trợ theo dõi
+### 10.3. Supporting Tracking Metrics
 
-Có thể theo dõi:
+You can track:
 
-- Tỷ lệ tài sản trọng yếu có **owner cụ thể, phân loại, mục tiêu bảo mật và sơ đồ luồng cập nhật**.
-- Tỷ lệ tài sản trọng yếu có **risk scenarios, control owner và bằng chứng kiểm tra tương ứng**.
-- Số tài sản/bản sao xuất hiện trong production **chưa có trong inventory**.
-- Số thay đổi có ảnh hưởng asset/trust boundary mà **threat model chưa được cập nhật**.
-- Số kiểm soát trọng yếu **chưa kiểm chứng trên phiên bản đang chạy** hoặc có bằng chứng quá cũ.
-- Findings liên quan tài sản trọng yếu **quá hạn xử lý, chưa retest hoặc thiếu risk owner**.
-- Ngoại lệ/bằng chứng vendor **sắp hết hạn hoặc có phạm vi không phù hợp**.
+- Percentage of critical assets with **named owners, classifications, security objectives, and updated flow diagrams**.
+- Percentage of critical assets with **risk scenarios, control owners, and corresponding test evidence**.
+- Number of production assets/copies **missing from the inventory**.
+- Number of changes affecting assets/trust boundaries where the **threat model has not been updated**.
+- Number of critical controls **unverified on the running version** or having stale evidence.
+- Findings linked to critical assets that are **overdue, untested, or missing a risk owner**.
+- Vendor exceptions/evidence **nearing expiration or having mismatched scope**.
 
-Các chỉ số là tín hiệu quản trị, **không tự chứng minh an toàn**. Tỷ lệ tài sản “đã kiểm kê 100%” có thể gây hiểu nhầm nếu inventory bỏ sót queue, file export hoặc API cũ. Cần kết hợp kiểm tra thực tế, phỏng vấn đội vận hành, review kiến trúc và quan sát hệ thống.
+Metrics are governance signals; **they do not by themselves prove security**. A "100% inventoried assets" rate can be misleading if the inventory omits queues, file exports, or legacy APIs. Combine with hands-on checks, operations interviews, architecture reviews, and runtime observation.
 
-## 11. Tình huống tổng hợp: bỏ sót tài sản dẫn đến kết luận sai
+## 11. Synthesis Scenario: Missing an Asset Leads to a False Conclusion
 
-Một hệ thống bán hàng xử lý thông tin đơn hàng, thanh toán và giao hàng. Đợt threat modeling đầu tiên liệt kê:
+A sales system processes orders, payments, and shipping. The initial threat modeling iteration lists:
 
 - Web frontend
 - Order API
 - Order database
 - Payment gateway
 
-Nhóm đánh giá kết luận dữ liệu khách hàng đã được mã hóa trong DB, API có xác thực, và hệ thống “đạt yêu cầu”. Sau đó tổ chức phát hiện một **file CSV xuất báo cáo** chứa đơn hàng của nhiều khách hàng được lưu ở object storage và có URL truy cập được chia sẻ lâu dài. Cùng lúc, một job đồng bộ cũ có quyền đọc đơn hàng không giới hạn tenant.
+The assessment team concludes customer data is encrypted in the DB, the API has authentication, and the system "passes requirements." Later, the organization discovers a **CSV export report file** containing orders of multiple customers stored in object storage with a long-lived shareable access URL. At the same time, a legacy sync job holds permissions to read orders without tenant restrictions.
 
-### 11.1. Vấn đề nằm ở đâu?
+### 11.1. Where Is the Problem?
 
-Nhóm đã coi **danh sách thành phần chính** là danh sách đầy đủ những tài sản và đường đi cần bảo vệ. Tài sản thật cần quan tâm là **thông tin đơn hàng của khách hàng và ràng buộc mỗi tenant chỉ được thấy dữ liệu của mình**. Tài sản này có thêm bản sao trong CSV và một đường truy cập qua job nền; hai đường ấy không có trong scope kiểm thử trước đó.
+The team treated the **primary component list** as the complete list of assets and paths needing protection. The real asset of concern is **customer order information and the constraint that each tenant sees only its own data**. This asset has additional copies in CSVs and an access path via a background job; neither path was in the prior testing scope.
 
-**Tác động đối với kết luận assurance:** Test quyền tại Order API và mã hóa DB vẫn có giá trị **trong phạm vi đã kiểm tra**, nhưng không đủ chứng minh yêu cầu bí mật dữ liệu trên mọi đường xuất và lưu bản sao.
+**Impact on assurance conclusions:** Authorization tests on the Order API and DB encryption remain valid **within the tested scope**, yet are insufficient to prove data confidentiality across all export and copy paths.
 
-### 11.2. Điều chỉnh mô hình tài sản
+### 11.2. Adjusting the Asset Model
 
-| Bổ sung | Cách ghi nhận | Tại sao quan trọng |
+| Addition | How to Record | Why It Matters |
 |---|---|---|
-| **Asset chính** | Dữ liệu đơn hàng và quyền truy cập theo tenant | Là mục tiêu cần bảo vệ, độc lập nơi lưu |
-| **Bản sao dữ liệu** | CSV trong object storage và đường tải báo cáo | Tạo bề mặt truy cập riêng |
-| **Năng lực truy cập** | Tài khoản job đồng bộ có quyền đọc dữ liệu | Có thể vượt phạm vi tenant nếu kiểm soát yếu |
-| **Ranh giới tin cậy** | Report service → object storage → người nhận link | URL/bản sao đi qua vùng quyền khác |
-| **Vòng đời** | Thời điểm tạo CSV, người nhận, hạn URL, thời hạn xóa | Dữ liệu có thể tồn tại sau khi người dùng đã đổi quyền |
-| **Bằng chứng cần có** | Kiểm thử phân quyền tải CSV, cấu hình storage, access log, retention test | Xác minh đúng đường dữ liệu đã bị bỏ sót |
+| **Primary asset** | Order data and tenant-scoped access | The objective to protect, independent of storage location |
+| **Data copies** | CSVs in object storage and report download path | Creates a distinct access surface |
+| **Access capability** | Sync job account with data read permissions | Can cross tenant boundaries if controls are weak |
+| **Trust boundary** | Report service → object storage → link recipient | URL/copies traverse different authorization zones |
+| **Lifecycle** | CSV creation time, recipient, URL expiry, deletion deadline | Data can outlive user permission changes |
+| **Required evidence** | CSV download authorization tests, storage config, access logs, retention tests | Verifies the previously missed data path |
 
-### 11.3. Kịch bản và kiểm soát mới
+### 11.3. New Scenarios and Controls
 
-**Kịch bản 1 – Lộ báo cáo:** Một người không thuộc tenant có thể nhận URL tồn tại lâu dài và tải CSV chứa dữ liệu đơn hàng của tenant khác. Kiểm soát có thể gồm **kiểm tra quyền khi tải**, giới hạn thời gian hiệu lực, phân tách dữ liệu theo tenant, quyền storage tối thiểu và kiểm soát retention. Bằng chứng phải kiểm tra **URL và vai trò trong các trạng thái cấp/thu hồi quyền khác nhau**.
+**Scenario 1 – Report exposure:** A user outside the tenant receives a long-lived URL and downloads a CSV containing another tenant's order data. Controls can include **authorization checks at download time**, limited validity windows, tenant-isolated data separation, least-privilege storage permissions, and retention controls. Evidence must verify **URLs and roles across different grant/revocation states**.
 
-**Kịch bản 2 – Quyền job nền quá rộng:** Service account của job đồng bộ có thể đọc dữ liệu mọi tenant dù chức năng chỉ cần một tập con. Kiểm soát có thể gồm **scope quyền tối thiểu, phân quyền theo đối tượng, giám sát truy vấn** và rà soát tài khoản dịch vụ. Kiểm thử cần xác minh cả API tương tác và job nền.
+**Scenario 2 – Over-privileged background job:** The sync job's service account can read every tenant's data even though the feature needs only a subset. Controls can include **least-privilege scoping, object-level authorization, query monitoring**, and service account reviews. Testing must verify both interactive APIs and background jobs.
 
-### 11.4. Kết luận đã sửa
+### 11.4. Revised Conclusion
 
-Một kết luận hợp lệ có thể là: “Control mã hóa dữ liệu tại Order DB đã được xác minh trên bản triển khai X. Yêu cầu giới hạn truy cập dữ liệu theo tenant **chưa được chứng minh đầy đủ** vì đường CSV và job đồng bộ chưa đạt/đang chờ kiểm thử; có finding, action owner, thời hạn và risk owner theo dõi”. Cách kết luận này phản ánh **phạm vi và bằng chứng thực tế**, tránh gộp mọi kiểm soát thành một dấu “PASS” chung.
+A valid conclusion might read: "Data encryption controls at Order DB are verified on deployment X. The requirement to restrict data access by tenant is **not yet fully proven** because CSV and sync job paths failed/are pending testing; findings, action owners, deadlines, and risk owner tracking are in place." This conclusion reflects **actual scope and evidence**, avoiding lumping all controls under a single generic "PASS."
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ liệt kê server, database, container | Bỏ qua quyết định phê duyệt, quyền hành động và dữ liệu luân chuyển | Bắt đầu từ mục tiêu nghiệp vụ và tài sản có giá trị |
-| Coi “database” là toàn bộ tài sản dữ liệu | Bỏ sót cache, log, backup, queue, export và test data | Lần theo vòng đời và mọi bản sao của dữ liệu |
-| Không phân biệt asset với entry point | Threat model mô tả kỹ thuật nhưng thiếu hậu quả | Gắn mỗi điểm vào tài sản và thuộc tính bị đe dọa |
-| Gán mức độ quan trọng chung cho mọi thuộc tính | Bỏ qua toàn vẹn hoặc khả năng phục hồi đặc biệt quan trọng | Đánh giá C/I/A và mục tiêu đặc thù theo từng tài sản |
-| Không ghi system/data/risk/control owner | Finding và kiểm soát không có đầu mối | Phân vai rõ, ghi người đảm nhiệm và cơ chế chuyển cấp |
-| Quên quyền, khóa và CI/CD | Kẻ tấn công có thể chiếm khả năng thao tác thay vì đọc DB | Kiểm kê quyền hành động, secret và đường phát hành |
-| Xem báo cáo vendor là bằng chứng cho toàn hệ thống | Phần kiểm soát khách hàng đảm nhiệm có thể chưa được kiểm tra | Phân chia trách nhiệm, đối chiếu scope của bằng chứng |
-| Không ghi phiên bản và môi trường của asset map | Bằng chứng staging bị dùng sai cho production | Liên kết asset/DFD với release, config và environment |
-| Tài sản có yêu cầu nhưng không có test tương ứng | Không biết control hoạt động hiệu quả không | Truy vết asset → requirement → control → verification |
-| Đóng finding vì đã merge code | Không xác minh bản sửa chạy đúng phạm vi | Triển khai, retest, đối chiếu log/đối soát rồi đánh giá lại |
-| Không cập nhật sau thay đổi dữ liệu/tích hợp | Asset inventory và threat model mất hiệu lực | Đặt trigger trong change/release/incident workflow |
+| Listing only servers, databases, and containers | Misses approval decisions, action permissions, and data in motion | Start from business objectives and valuable assets |
+| Treating the "database" as the entire data asset | Overlooks caches, logs, backups, queues, exports, and test data | Follow the lifecycle and every copy of the data |
+| Failing to distinguish assets from entry points | Threat model describes mechanics without consequences | Link each entry point to affected assets and properties |
+| Assigning one generic criticality across all properties | Overlooks uniquely critical integrity or recoverability needs | Evaluate C/I/A and specific objectives per asset |
+| Not recording system/data/risk/control owners | Findings and controls lack accountable points of contact | Assign clear roles, named individuals, and escalation paths |
+| Forgetting permissions, keys, and CI/CD | Attackers can seize execution capability instead of reading DBs | Inventory action rights, secrets, and release paths |
+| Treating vendor reports as whole-system evidence | Customer-managed controls may remain untested | Split responsibilities, check evidence scope |
+| Omitting version and environment on asset maps | Staging evidence gets misapplied to production | Link assets/DFDs to release, config, and environment |
+| Asset has requirements yet no corresponding tests | Unknown whether controls operate effectively | Trace asset → requirement → control → verification |
+| Closing findings because code was merged | Fix not verified running in the right scope | Deploy, retest, verify logs/reconciliation, then re-evaluate |
+| Failing to update after data/integration changes | Asset inventory and threat model become invalid | Put triggers in change/release/incident workflows |
 
-## 13. Bài tập thực hành
+## 13. Practical Exercises
 
-### Bài tập 1 — Xác định tài sản vượt ra ngoài thành phần kỹ thuật
+### Exercise 1 — Identifying Assets Beyond Technical Components
 
-Một dịch vụ chuyển tiền dùng API, DB, message broker, worker và nhà cung cấp thanh toán. Hệ thống có chức năng quản trị phê duyệt lệnh và ghi audit log.
+A money-transfer service uses an API, DB, message broker, worker, and payment provider. The system includes an administrative order-approval function and writes audit logs.
 
-**Yêu cầu:** Liệt kê ít nhất **tám tài sản** thuộc nhiều nhóm khác nhau; với mỗi tài sản ghi một **thuộc tính bảo mật quan trọng**, ít nhất một **thành phần/luồng chứa hoặc xử lý** và một **hậu quả** nếu thuộc tính bị phá vỡ.
+**Task:** List at least **eight assets** across multiple categories; for each asset, state one **critical security property**, at least one **containing or processing component/flow**, and one **consequence** if the property is violated.
 
-**Gợi ý:** Hãy xét cả dữ liệu, quyền phê duyệt, bất biến không chi trùng, khóa, artifact phát hành, log và khả năng khôi phục; đừng chỉ đưa ra tên năm server.
+**Hint:** Consider data, approval rights, non-duplicate payout invariants, keys, release artifacts, logs, and recoverability; do not merely name five servers.
 
-### Bài tập 2 — Lập asset register theo bối cảnh
+### Exercise 2 — Building a Contextual Asset Register
 
-Hệ thống đặt hàng tạo file CSV tổng hợp và gửi liên kết cho đối tác giao hàng. File được lưu ở object storage, có thể được tải bằng URL và được backup.
+An ordering system generates summary CSV files and sends links to delivery partners. Files are stored in object storage, downloadable via URL, and backed up.
 
-**Yêu cầu:** Chọn một **asset ID ổn định**, mô tả **dữ liệu chính, các bản sao, chủ sở hữu, C/I/A, ranh giới tin cậy, vòng đời, chính sách truy cập và hạn sử dụng**. Viết hai kịch bản: (a) truy cập dữ liệu ngoài quyền; (b) file báo cáo bị thay đổi làm giao hàng sai.
+**Task:** Choose one **stable asset ID**, describe the **primary data, copies, owners, C/I/A, trust boundaries, lifecycle, access policy, and retention limit**. Write two scenarios: (a) unauthorized data access; (b) report file altered causing wrong deliveries.
 
-**Gợi ý:** Phân biệt bảo vệ tại DB nguồn với bảo vệ tại object storage, link tải, log và bản backup.
+**Hint:** Distinguish protection at the source DB from protection at object storage, download links, logs, and backups.
 
-### Bài tập 3 — Từ tài sản đến bằng chứng
+### Exercise 3 — From Asset to Evidence
 
-Nhóm backend thông báo: “Mọi yêu cầu chi tiền đều có xác thực TLS và lưu log, nên toàn vẹn giao dịch đã bảo đảm”. Nhưng hệ thống có retry và worker xử lý sự kiện không đồng bộ.
+The backend team reports: "All payout requests have TLS authentication and logging, so transaction integrity is assured." However, the system has retries and a worker handling asynchronous events.
 
-**Yêu cầu:** Xác định **bất biến nghiệp vụ** còn thiếu, hai ranh giới cần kiểm tra, ít nhất bốn kiểm thử và những bằng chứng phù hợp. Giải thích vì sao TLS/log không tự chứng minh nội dung đã duyệt được thực thi đúng và không có chi trùng.
+**Task:** Identify the missing **business invariant**, two boundaries to check, at least four tests, and appropriate evidence. Explain why TLS/logs do not by themselves prove approved content is executed accurately without duplicates.
 
-**Gợi ý:** Liên kết phiên bản đã duyệt, quyền thực thi, idempotency, transaction, kết quả đối tác và đối soát.
+**Hint:** Link approved versions, execution permissions, idempotency, transactions, partner results, and reconciliation.
 
-### Bài tập 4 — Giới hạn kết luận
+### Exercise 4 — Scoping Conclusions
 
-Một báo cáo pentest đạt ở API v2; production có API v1, tính năng xuất CSV và job nền sử dụng cùng dữ liệu. System owner đề nghị kết luận “đã bảo vệ dữ liệu khách hàng”.
+A pentest report passed on API v2; production still runs API v1, a CSV export feature, and a background job using the same data. The system owner proposes concluding "customer data is protected."
 
-**Yêu cầu:** Viết một **claim giới hạn đúng phạm vi**, nêu các tài sản/đường chưa kiểm tra, đề xuất ai chịu trách nhiệm từng hành động và điều kiện để được nâng mức kết luận assurance.
+**Task:** Write a **properly scoped claim**, list untested assets/paths, propose who is responsible for each action, and state the conditions required to elevate the assurance conclusion.
 
-**Gợi ý:** Chọn đúng dữ liệu và thuộc tính cần bảo vệ; đối chiếu route, bản build, cấu hình, vai trò và bằng chứng trên môi trường thực tế.
+**Hint:** Select the right data and properties to protect; reconcile routes, builds, configurations, roles, and evidence in the real environment.
 
-## 14. Checklist trước khi chốt danh mục tài sản cho threat model
+## 14. Checklist Before Finalizing the Asset Inventory for a Threat Model
 
-- **Mục tiêu:** Tôi xác định được điều nghiệp vụ cần bảo vệ và hậu quả nếu thất bại chưa?
-- **Định nghĩa:** Tôi có đang nhầm tài sản với server, điểm truy cập, threat hoặc control không?
-- **Nhóm tài sản:** Đã khảo sát dữ liệu, trạng thái, quyền, khóa, artifact, dịch vụ, log và khả năng khôi phục chưa?
-- **Vòng đời:** Dữ liệu và quyền đi qua nơi nào từ tạo, sử dụng, truyền, lưu, backup cho tới xóa/thu hồi?
-- **Boundary:** Có ranh giới người dùng, service, CI/CD, vendor, vùng mạng và quyền quản trị nào chưa mô tả?
-- **Owner:** Mỗi tài sản trọng yếu có business/data owner, system owner và control owner liên quan rõ ràng chưa?
-- **Mục tiêu bảo mật:** Đã ghi thuộc tính quan trọng và bất biến có thể kiểm thử chưa?
-- **Phụ thuộc:** Có tài sản hỗ trợ hoặc giả định nào làm một sự cố lan rộng nhiều mục tiêu không?
-- **Rủi ro:** Mỗi tài sản trọng yếu có kịch bản đủ rõ nguồn–điều kiện–sự kiện–hậu quả và time horizon không?
-- **Assurance:** Có thể truy từ asset ID tới yêu cầu, security controls, test/audit, evidence và finding/khắc phục không?
-- **Giới hạn:** Bằng chứng có đúng phiên bản/môi trường và có nêu những tuyến, bản sao, nhà cung cấp chưa bao phủ không?
-- **Duy trì:** Có trigger cập nhật khi release, thay đổi quyền, vendor, schema, sự cố hoặc audit không?
+- **Objectives:** Have I identified what business value needs protection and the consequences of failure?
+- **Definitions:** Am I confusing assets with servers, access points, threats, or controls?
+- **Asset categories:** Have I surveyed data, states, permissions, keys, artifacts, services, logs, and recoverability?
+- **Lifecycle:** Where do data and permissions travel from creation, use, transit, storage, backup, through deletion/revocation?
+- **Boundaries:** Are there any user, service, CI/CD, vendor, network zone, or admin privilege boundaries left undescribed?
+- **Owners:** Does each critical asset have clear business/data, system, and control owners?
+- **Security objectives:** Are critical properties and testable invariants documented?
+- **Dependencies:** Are there supporting assets or assumptions where one failure spreads across multiple objectives?
+- **Risks:** Does each critical asset have clear source–condition–event–consequence scenarios and time horizons?
+- **Assurance:** Can one trace from asset ID to requirements, security controls, tests/audits, evidence, and findings/remediation?
+- **Limitations:** Does evidence match the version/environment and list uncovered routes, copies, and providers?
+- **Maintenance:** Are update triggers in place for releases, permission changes, vendors, schemas, incidents, or audits?
 
-**Điều cần ghi nhớ:** Trong threat modeling, tài sản là **điều có giá trị cần được bảo vệ**, có thể là dữ liệu, trạng thái, khả năng hành động hoặc chứng cứ, chứ không đơn thuần là thiết bị đang vận hành. Nhận diện đúng tài sản giúp mô tả đúng kịch bản rủi ro và đặt câu hỏi kiểm chứng được: **tài sản nào, thuộc tính nào, ai có thể tác động, kiểm soát nào bảo vệ và bằng chứng nào chứng minh kiểm soát hiệu quả trong phạm vi thực tế**. Đó là điểm khởi đầu của chương trình **security assurance liên tục**.
+**Key point to remember:** In threat modeling, an asset is **something of value requiring protection**—whether data, state, capability to act, or evidence—not simply running hardware. Identifying assets accurately enables describing risk scenarios precisely and asking verifiable questions: **which asset, which property, who can affect it, which control protects it, and what evidence proves the control is effective within real-world scope**. That is the starting point of a **continuous security assurance** program.

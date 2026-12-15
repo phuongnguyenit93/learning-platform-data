@@ -1,76 +1,76 @@
-# Lựa chọn giao thức WireGuard, IPsec và TLS VPN cho truy cập từ xa
+# Choosing WireGuard, IPsec, and TLS VPN protocols for remote access
 
-**VPN (Virtual Private Network)** tạo một đường truyền logic được bảo vệ giữa các thiết bị hoặc mạng qua hạ tầng không nhất thiết đáng tin cậy. Trong thực tế, nhóm thiết kế thường phải cân nhắc ba họ giải pháp phổ biến: **WireGuard**, **IPsec (thường dùng IKEv2)** và **TLS VPN**. Không có giao thức nào luôn tốt nhất cho mọi môi trường; lựa chọn phụ thuộc vào **mô hình đe dọa, đối tượng truy cập, phương thức xác thực, khả năng quản trị thiết bị, đường mạng đi qua, chính sách phân đoạn và nhu cầu vận hành**.
+**VPN (Virtual Private Network)** creates a protected logical path between devices or networks over infrastructure that is not necessarily trusted. In practice, design teams often weigh three common solution families: **WireGuard**, **IPsec (commonly using IKEv2)**, and **TLS VPN**. No single protocol is universally best for every environment; selection depends on **threat model, access audience, authentication methods, device manageability, traversed network paths, segmentation policy, and operational needs**.
 
-Trong chương **VPN và truy cập từ xa** của học phần **SECURITY_NETWORK_SECURITY**, lựa chọn VPN là một quyết định kiến trúc bảo mật mạng, liên quan đến firewall, phân đoạn, xác thực kết nối, IDS/IPS, DNS, Wi-Fi và hạ tầng cloud. **Mã hóa tunnel là điều kiện cần nhưng không đủ**: một client đã vào VPN vẫn phải có quyền phù hợp với tài nguyên, không mặc nhiên được truy cập toàn bộ mạng nội bộ.
+In the **VPN and remote access** chapter of the **SECURITY_NETWORK_SECURITY** module, VPN selection is a network security architectural decision tied to firewalls, segmentation, connection authentication, IDS/IPS, DNS, Wi-Fi, and cloud infrastructure. **Tunnel encryption is necessary but not sufficient**: a client inside the VPN must still possess appropriate resource permissions rather than receiving default access to the entire internal network.
 
-Bài học này giúp so sánh kỹ thuật và cách triển khai, thiết kế quy trình chọn giao thức theo yêu cầu thực tế, phân tích rủi ro bảo mật, xây ma trận kiểm thử và xử lý những sự cố thường gặp. Các cấu hình và địa chỉ bên dưới chỉ là **minh họa trong lab**; không chứa khóa hoặc credential thật.
+This lesson compares technical traits and deployment models, designs a structured protocol-selection process based on real requirements, analyzes security risks, builds a test matrix, and addresses common issues. Configurations and addresses below are **lab illustrations only** and contain no real keys or credentials.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích VPN bảo vệ những gì trên đường truyền và những rủi ro vẫn còn ở endpoint, gateway hoặc dịch vụ đích.
-2. Phân biệt **remote-access VPN**, **site-to-site VPN**, **tunnel lớp mạng** và **truy cập qua proxy/portal ở lớp ứng dụng**.
-3. Mô tả các thành phần chính của WireGuard, IKEv2/IPsec và TLS VPN, tránh đánh đồng mọi VPN đi qua TLS với cùng một cơ chế.
-4. So sánh xác thực khóa công khai, PKI, EAP, chứng chỉ, MFA/SSO và quản lý vòng đời danh tính.
-5. Phân tích NAT, firewall, mạng chỉ cho HTTPS, roaming, IPv4/IPv6, MTU và kết nối bị gián đoạn.
-6. Lựa chọn **full tunnel** hay **split tunnel** phù hợp với chính sách DNS, egress, truy cập nội bộ và thiết bị người dùng.
-7. Xây yêu cầu **least privilege**, phân đoạn, kiểm tra posture, logging, revoke, HA và khôi phục.
-8. Lập bảng quyết định có trọng số theo use case, không xếp hạng giao thức chỉ từ tốc độ hoặc tên công nghệ.
-9. Định nghĩa và thực hiện các ca kiểm thử được phép, gồm cả **luồng hợp lệ và luồng bị cấm**.
-10. Trình bày khuyến nghị dựa trên bằng chứng, điều kiện và giới hạn thay vì khẳng định một giao thức luôn an toàn nhất.
+1. Explain what a VPN protects in transit and which risks remain on the endpoint, gateway, or target service.
+2. Distinguish **remote-access VPN**, **site-to-site VPN**, **network-layer tunnels**, and **application-layer proxy/portal access**.
+3. Describe core components of WireGuard, IKEv2/IPsec, and TLS VPN without assuming every VPN running over TLS uses the same mechanism.
+4. Compare public-key authentication, PKI, EAP, certificates, MFA/SSO, and identity lifecycle management.
+5. Analyze NAT, firewalls, HTTPS-only networks, roaming, IPv4/IPv6, MTU, and interrupted connections.
+6. Select **full tunnel** or **split tunnel** matching DNS policies, egress, internal access, and user devices.
+7. Specify requirements for **least privilege**, segmentation, posture checks, logging, revocation, HA, and recovery.
+8. Build a weighted decision matrix by use case instead of ranking protocols purely on speed or technology name.
+9. Define and run authorized test cases covering both **valid flows and prohibited flows**.
+10. Present recommendations backed by evidence, preconditions, and constraints rather than claiming one protocol is always safest.
 
-## 2. VPN nằm ở đâu trong kiến trúc mạng?
+## 2. Where does VPN sit in network architecture?
 
-Hai kiểu kết nối thường gặp:
+Two common connection types:
 
-- **Remote access:** một người dùng hoặc thiết bị ở bên ngoài kết nối vào những dịch vụ nội bộ được cấp quyền.
-- **Site to site:** hai mạng hoặc hai site, VPC/VNet hay vùng hạ tầng trao đổi dữ liệu qua tunnel.
+- **Remote access:** an external user or device connects to authorized internal services.
+- **Site to site:** two networks, sites, VPCs/VNets, or infrastructure zones exchange data via a tunnel.
 
 ~~~mermaid
 flowchart LR
-    U[Thiết bị nhân viên] -->|Đường Internet không tin cậy| G[VPN gateway]
-    G --> P[Firewall / policy theo identity và zone]
+    U[Employee device] -->|Untrusted Internet path| G[VPN gateway]
+    G --> P[Firewall / policy by identity and zone]
     P --> J[Jump host]
-    P --> A[Ứng dụng nội bộ]
-    P -.Mặc định chặn.-> D[(Data zone)]
-    S[Site chi nhánh] -->|Site-to-site tunnel| G
-    G -.Audit, session và flow logs.-> SOC[SIEM / SOC]
+    P --> A[Internal application]
+    P -.Default deny.-> D[(Data zone)]
+    S[Branch site] -->|Site-to-site tunnel| G
+    G -.Audit, session, and flow logs.-> SOC[SIEM / SOC]
 ~~~
 
-Sơ đồ minh họa: gateway xác thực/tạo tunnel, còn **firewall/policy phía sau gateway** quyết định những subnet, ứng dụng và cổng nào được dùng. Kiến trúc thực tế có thể kết hợp chính sách trên chính VPN gateway, firewall hoặc ZTNA gateway.
+Diagram note: the gateway authenticates/creates the tunnel, while **firewalls/policies behind the gateway** decide which subnets, apps, and ports may be used. Real architectures may enforce policies on the VPN gateway itself, a firewall, or a ZTNA gateway.
 
-### 2.1. Những thuộc tính cơ bản cần bảo vệ
+### 2.1. Core security properties to protect
 
-| Thuộc tính | Câu hỏi cần trả lời | Ghi chú |
+| Property | Question to answer | Notes |
 |---|---|---|
-| **Bí mật** | Người nghe lén trên Wi-Fi/Internet có đọc được payload trong tunnel không? | Phụ thuộc thuật toán, khóa, cấu hình và điểm cuối |
-| **Toàn vẹn** | Traffic có được phát hiện khi bị sửa trên đường không? | Thường dùng cơ chế xác thực thông điệp hoặc AEAD |
-| **Xác thực peer** | Client có biết đang liên lạc với đúng gateway không? | Khóa public, chứng chỉ, trust store, identity binding |
-| **Chống phát lại** | Traffic cũ có thể bị phát lại làm gói hợp lệ không? | Cơ chế nonce/sequence/replay window tùy giao thức |
-| **Phân quyền** | Sau khi tunnel mở, máy/user được vào tài nguyên nào? | VPN **không tự** đồng nghĩa least privilege |
-| **Sẵn sàng** | Khi link/ISP/gateway lỗi, kết nối có thể phục hồi không? | Cần HA, health check, route và kiểm thử thực tế |
-| **Khả năng điều tra** | Ai kết nối, từ thiết bị nào, tới dịch vụ nào, lúc nào? | Cần session + identity + flow + app logs |
-| **Thu hồi** | Khi mất thiết bị/nhân sự nghỉ, có tắt quyền kịp không? | Phải xét key, cert, session, token và policy cache |
+| **Confidentiality** | Can an eavesdropper on Wi-Fi/Internet read payloads inside the tunnel? | Depends on algorithms, keys, config, and endpoints |
+| **Integrity** | Is in-transit tampering of traffic detected? | Typically uses message authentication or AEAD |
+| **Peer authentication** | Does the client know it is talking to the right gateway? | Public keys, certificates, trust store, identity binding |
+| **Anti-replay** | Can old traffic be replayed as valid packets? | Nonce/sequence/replay window mechanism varies by protocol |
+| **Authorization** | Once the tunnel opens, which resources may the machine/user reach? | VPN **does not automatically** equal least privilege |
+| **Availability** | When a link/ISP/gateway fails, can connectivity recover? | Requires HA, health checks, routing, and real testing |
+| **Investigatability** | Who connected, from which device, to which service, and when? | Needs session + identity + flow + app logs |
+| **Revocation** | When a device is lost or staff departs, can access be cut promptly? | Must consider keys, certs, sessions, tokens, and policy caches |
 
-**Lưu ý:** tunnel VPN thường kết thúc ở VPN gateway hoặc endpoint được cấu hình. Traffic sau điểm giải mã đi tới ứng dụng có thể cần **TLS/mTLS riêng**, firewall và xác thực nghiệp vụ.
+**Note:** VPN tunnels typically terminate at a VPN gateway or configured endpoint. Traffic after decryption going to applications may still require **dedicated TLS/mTLS**, firewalls, and business authorization.
 
-### 2.2. VPN không đồng nhất với Zero Trust
+### 2.2. VPN is not identical to Zero Trust
 
-Một VPN lớp mạng có thể cấp route tới nhiều subnet; mô hình **Zero Trust Network Access (ZTNA)** thường cố gắng kiểm soát chi tiết hơn theo người dùng, thiết bị và ứng dụng, đôi khi tránh cấp khả năng định tuyến rộng. Hai cách không nhất thiết loại trừ nhau: có thể dùng VPN cho mạng nền và dùng identity-based authorization ở lớp ứng dụng.
+A network-layer VPN may provide routes to multiple subnets; a **Zero Trust Network Access (ZTNA)** model generally aims for finer-grained control per user, device, and application, often avoiding broad network routing. The two approaches are not mutually exclusive: a VPN can serve as underlying network transport while identity-based authorization operates at the application layer.
 
-Không nên khẳng định một kết nối được gọi là “Zero Trust VPN” chỉ vì có mã hóa hoặc MFA. Phải kiểm chứng quyền theo tài nguyên, device posture, thời hạn phiên, ngữ cảnh và cơ chế thực thi.
+Never call a connection a "Zero Trust VPN" just because it uses encryption or MFA. Verify permissions by resource, device posture, session lifetime, context, and enforcement mechanisms.
 
-## 3. Ba họ giao thức trong một bức tranh
+## 3. Three protocol families at a glance
 
-**WireGuard** là giao thức VPN lớp mạng hiện đại, ưu tiên thiết kế gọn, cấu hình peer dựa trên khóa công khai và một bộ thuật toán mật mã được định nghĩa trong giao thức.
+**WireGuard** is a modern network-layer VPN protocol prioritizing a compact design, public-key-based peer configuration, and a fixed cryptographic suite defined within the protocol.
 
-**IPsec** là bộ giao thức bảo vệ lưu lượng IP. Trong nhiều thiết kế, **IKEv2** thương lượng các Security Association (SA) và xác thực peer; **ESP** mang dữ liệu được bảo vệ. IPsec có nhiều chế độ và cơ chế tích hợp.
+**IPsec** is a suite of protocols protecting IP traffic. In many designs, **IKEv2** negotiates Security Associations (SAs) and authenticates peers, while **ESP** carries protected data. IPsec offers multiple modes and integration mechanisms.
 
-**TLS VPN** là một **họ giải pháp**, không phải một giao thức mạng duy nhất. Một số sản phẩm tạo tunnel mạng qua một control plane xác thực bằng TLS (ví dụ các triển khai dạng OpenVPN); các sản phẩm khác cung cấp **portal/proxy HTTPS** để truy cập một tập ứng dụng. Cần xem chính xác **control channel và data channel** của sản phẩm, vì không phải mọi dữ liệu của mọi “TLS VPN” đều được vận chuyển dưới dạng bản ghi TLS.
+**TLS VPN** is a **family of solutions**, not a single network protocol. Some products build a network tunnel over a TLS-authenticated control plane (such as OpenVPN-style implementations); others provide an **HTTPS portal/proxy** to access a set of applications. Inspect the product's exact **control channel and data channel**, because not all data in every "TLS VPN" travels as TLS records.
 
-### 3.1. Sơ đồ lớp chức năng
+### 3.1. Functional layer diagram
 
 ~~~text
                      Remote-access VPN
@@ -80,8 +80,8 @@ Không nên khẳng định một kết nối được gọi là “Zero Trust V
        WireGuard       IKEv2 / IPsec       TLS VPN family
           |                 |                 |
   Peer public keys    IKE SA, CHILD SA    TLS auth / control
-  Cryptokey routing   ESP protected IP    App proxy hoặc L3 tunnel
-  UDP datagrams       ESP / NAT-T         TCP/UDP tùy sản phẩm
+  Cryptokey routing   ESP protected IP    App proxy or L3 tunnel
+  UDP datagrams       ESP / NAT-T         TCP/UDP per product
           |                 |                 |
           +-----------------+-----------------+
                             |
@@ -90,32 +90,32 @@ Không nên khẳng định một kết nối được gọi là “Zero Trust V
                    Internal applications
 ~~~
 
-**Đừng chọn theo port trước khi chọn theo yêu cầu bảo mật.** Giao thức chạy được trên mạng khách sạn là một điều; có đáp ứng SSO/MFA, cấp quyền theo nhóm và thu hồi truy cập đúng SLA hay không là điều khác.
+**Do not choose by port before choosing by security requirements.** Whether a protocol traverses hotel networks is one thing; whether it meets SSO/MFA, group authorization, and revocation SLAs is another.
 
-## 4. WireGuard: mô hình peer và cryptokey routing
+## 4. WireGuard: peer model and cryptokey routing
 
-WireGuard được thiết kế với tập tính năng cốt lõi tương đối nhỏ. Mỗi peer có **khóa riêng (private key)** và **khóa công khai (public key)**; các peer cấu hình khóa public của nhau và những dải IP gắn với peer đó.
+WireGuard is designed with a relatively small core feature set. Each peer has a **private key** and a **public key**; peers are configured with each other's public keys and the IP ranges bound to each peer.
 
-Các thành phần điển hình:
+Typical components:
 
-- **Interface tunnel:** tạo địa chỉ nội bộ VPN, ví dụ 10.77.0.1/24 ở gateway.
-- **Key pair:** private key phải giữ kín; public key được trao cho peer được phê duyệt.
-- **Peer configuration:** public key, tập **AllowedIPs**, và endpoint khi cần.
-- **UDP transport:** dùng UDP, port nghe do người triển khai chọn; 51820 là giá trị ví dụ thường gặp, không phải cổng bắt buộc.
-- **Handshake và phiên:** peer trao đổi thông tin xác thực mật mã và cập nhật khóa phiên theo cơ chế giao thức.
-- **Roaming:** một peer có thể cập nhật endpoint mạng từ những packet đã xác thực hợp lệ theo giao thức.
-- **Optional preshared key:** có thể cấu hình thêm PSK để bổ sung bảo vệ khóa, không thay thế key pair.
+- **Tunnel interface:** assigns an internal VPN address, e.g., 10.77.0.1/24 on the gateway.
+- **Key pair:** private key must stay secret; public key is distributed to approved peers.
+- **Peer configuration:** public key, **AllowedIPs** set, and endpoint when needed.
+- **UDP transport:** uses UDP on an administrator-chosen listening port; 51820 is a common example, not a mandatory port.
+- **Handshake and sessions:** peers exchange cryptographic authentication messages and refresh session keys per protocol mechanism.
+- **Roaming:** a peer can update its network endpoint from properly authenticated packets per protocol.
+- **Optional preshared key:** an optional PSK can be added for supplemental key protection without replacing the key pair.
 
-WireGuard sử dụng các primitive được quy định như Curve25519, ChaCha20-Poly1305, BLAKE2s và HKDF trong thiết kế giao thức. Không nên quảng bá “không thể bị tấn công” chỉ vì bộ thuật toán hiện đại: bảo mật còn phụ thuộc triển khai, hệ điều hành, key storage, cấu hình và endpoint.
+WireGuard specifies primitives such as Curve25519, ChaCha20-Poly1305, BLAKE2s, and HKDF in its protocol design. Do not market it as "unhackable" purely due to its modern primitives: security also depends on implementation, OS, key storage, configuration, and endpoints.
 
-### 4.1. AllowedIPs là gì?
+### 4.1. What is AllowedIPs?
 
-**AllowedIPs** có hai vai trò thường gặp trong WireGuard:
+**AllowedIPs** serves two common roles in WireGuard:
 
-1. Ở **đường gửi**, quyết định peer nào phù hợp với địa chỉ đích để chuyển packet vào tunnel.
-2. Ở **đường nhận**, ràng buộc địa chỉ nguồn bên trong packet với peer đã xác thực trong cấu hình tương ứng.
+1. On the **outbound path**, decides which peer matches a destination address to send packets into the tunnel.
+2. On the **inbound path**, binds the inner packet's source address to the corresponding authenticated peer in configuration.
 
-Ví dụ gateway có hai client, mỗi client được gắn địa chỉ /32 riêng:
+Example where a gateway has two clients, each assigned a dedicated /32 address:
 
 ~~~text
 Gateway peer Alice:
@@ -127,14 +127,14 @@ Gateway peer Bob:
   AllowedIPs = 10.77.0.3/32
 ~~~
 
-**AllowedIPs không phải hệ thống phân quyền người dùng theo ứng dụng.** Nếu client Alice cần truy cập App subnet 10.20.20.0/24 nhưng không được truy cập DB 10.20.30.0/24, vẫn phải thiết kế firewall/ACL/identity policy sau tunnel. Đặc biệt **không gán cùng một dải rộng cho mọi peer gateway** khi cần phân biệt client.
+**AllowedIPs is not a per-application user authorization system.** If client Alice needs App subnet 10.20.20.0/24 but must not reach DB 10.20.30.0/24, firewall/ACL/identity policies must still be built behind the tunnel. Specifically, **never assign the same wide range to all gateway peers** when clients must be distinguished.
 
-### 4.2. Minh họa cấu hình tối giản cho lab
+### 4.2. Minimal illustrative lab configuration
 
-Cấu hình sau là **mẫu minh họa**, không thể dùng nguyên văn: các khóa là placeholder và còn thiếu phần quản trị firewall, forwarding, DNS, NAT, persistence và quyền.
+The following config is an **illustrative example**, not usable verbatim: keys are placeholders and firewall, forwarding, DNS, NAT, persistence, and permissions are omitted.
 
 ~~~ini
-# Gateway (minh họa; không dùng khóa thật trong tài liệu)
+# Gateway (illustrative; never place real keys in documentation)
 [Interface]
 Address = 10.77.0.1/24
 ListenPort = 51820
@@ -146,7 +146,7 @@ AllowedIPs = 10.77.0.2/32
 ~~~
 
 ~~~ini
-# Client Alice: chỉ đi tới mạng ứng dụng và IP tunnel qua VPN
+# Client Alice: routes only application network and tunnel IPs via VPN
 [Interface]
 Address = 10.77.0.2/32
 PrivateKey = <ALICE_PRIVATE_KEY_PLACEHOLDER>
@@ -159,114 +159,114 @@ AllowedIPs = 10.20.20.0/24, 10.20.1.53/32, 10.77.0.0/24
 PersistentKeepalive = 25
 ~~~
 
-Giải thích:
+Explanation:
 
-- **Endpoint** là hostname/IP và UDP port của gateway nếu client cần chủ động kết nối.
-- **Client AllowedIPs** trong ví dụ mô tả các đích đi tunnel (split tunnel), **không** tự cấp quyền ở phía server.
-- **Gateway AllowedIPs** chỉ gắn địa chỉ VPN của Alice vào public key của Alice.
-- **PersistentKeepalive 25** là giá trị minh họa khi cần giữ NAT binding cho peer đứng sau NAT; không bắt buộc hoặc tối ưu trong mọi mạng.
-- **DNS 10.20.1.53** phải reachable và được phép qua tunnel; nếu thiếu route/firewall, tên miền có thể không phân giải được.
-- Trong thực tế cần **key management, quyền trên file, gateway firewall, IPv6 policy và quy trình revoke**.
+- **Endpoint** is the gateway's hostname/IP and UDP port when the client must initiate connections.
+- **Client AllowedIPs** in this example specifies destinations traversing the tunnel (split tunnel); it does **not** grant server-side permissions.
+- **Gateway AllowedIPs** binds only Alice's VPN IP to Alice's public key.
+- **PersistentKeepalive 25** is an illustrative value to maintain NAT bindings behind NAT; neither mandatory nor optimal in all networks.
+- **DNS 10.20.1.53** must be reachable and permitted over the tunnel; without routes/firewalls, domains may fail to resolve.
+- In production, **key management, file permissions, gateway firewalls, IPv6 policies, and revocation workflows** are required.
 
-Không chép private key vào Git, ticket, wiki hoặc báo cáo. Không dùng lại cùng private key cho nhiều máy; nên cấp khóa riêng cho từng thiết bị/peer.
+Never commit private keys into Git, tickets, wikis, or reports. Never reuse one private key across multiple machines; issue unique keys per device/peer.
 
-### 4.3. Mạnh ở đâu, thiếu gì ở lớp quản trị?
+### 4.3. Where does it shine, and what is missing at the management layer?
 
-WireGuard phù hợp khi cần **tunnel IP gọn, hiệu năng tốt trong thiết kế phù hợp, roaming và cấu hình peer rõ ràng**. Tuy nhiên giao thức lõi **không cung cấp một hệ thống tài khoản, SSO/MFA tương tác, cấp IP động từ dịch vụ danh tính, chính sách nhóm, portal hoặc quản lý vòng đời người dùng**. Các tính năng này có thể được xây bằng controller, agent, IdP và sản phẩm bổ sung.
+WireGuard fits well when a **lean IP tunnel, strong performance in suitable designs, roaming, and clear peer configs** are desired. However, the core protocol **does not provide an account system, interactive SSO/MFA, dynamic IP allocation from an identity service, group policies, a portal, or user lifecycle management**. These capabilities can be built with controllers, agents, IdPs, and add-on products.
 
-Bởi vậy “WireGuard không hỗ trợ MFA” cần diễn đạt chính xác hơn: **giao thức lõi WireGuard không tự thực hiện MFA**, nhưng hệ thống truy cập xây trên WireGuard có thể yêu cầu SSO/MFA, cấp khóa ngắn hạn, device posture và authorization ở các lớp bổ sung. Cần kiểm chứng các bước đó thật sự xảy ra **trước và trong lúc cấp quyền**.
+Hence "WireGuard does not support MFA" should be phrased more accurately: **the core WireGuard protocol does not natively perform MFA**, yet access systems built atop WireGuard can require SSO/MFA, short-lived key issuance, device posture, and authorization in supplemental layers. Verify that those steps genuinely happen **before and during privilege grants**.
 
-## 5. IPsec: ESP, IKEv2 và Security Association
+## 5. IPsec: ESP, IKEv2, and Security Associations
 
-**IPsec** là một họ giao thức bảo vệ IP. Trong nhiều triển khai remote access hoặc site to site, kiến trúc dùng:
+**IPsec** is a protocol family protecting IP traffic. In many remote-access or site-to-site deployments, the architecture uses:
 
-- **IKEv2:** xác thực peer, thương lượng chính sách mật mã, thiết lập và quản lý các SA.
-- **IKE SA:** kênh bảo vệ quá trình điều khiển của IKE.
-- **CHILD SA:** tập trạng thái khóa/tham số phục vụ traffic IPsec (thường ESP).
-- **ESP (Encapsulating Security Payload):** bảo vệ dữ liệu IP theo tập thuật toán và chế độ được thương lượng.
-- **Traffic selectors:** mô tả tập traffic được đưa qua những SA tương ứng.
-- **Tunnel mode và transport mode:** cách ESP bảo vệ packet tùy kiến trúc.
+- **IKEv2:** authenticates peers, negotiates cryptographic policies, establishes and manages SAs.
+- **IKE SA:** channel protecting IKE control exchanges.
+- **CHILD SA:** set of key/parameter states serving IPsec traffic (usually ESP).
+- **ESP (Encapsulating Security Payload):** protects IP data per negotiated algorithm suite and mode.
+- **Traffic selectors:** describe which traffic enters the corresponding SAs.
+- **Tunnel mode and transport mode:** how ESP wraps packets per architecture.
 
-**ESP là thành phần mang dữ liệu, không phải “TLS qua VPN”.** IPsec được xây khác với TLS VPN; cần đọc đúng khái niệm đường điều khiển và đường dữ liệu.
+**ESP is the data carrier, not "TLS over VPN."** IPsec is structured differently from TLS VPNs; read control-path and data-path concepts accurately.
 
-### 5.1. Mô hình IKEv2/IPsec
+### 5.1. IKEv2/IPsec model
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Client IKEv2
+    participant C as IKEv2 Client
     participant G as IPsec Gateway
-    participant N as Mạng nội bộ
-    C->>G: IKE_SA_INIT - thương lượng & trao đổi khóa
+    participant N as Internal Network
+    C->>G: IKE_SA_INIT - negotiate & key exchange
     G-->>C: IKE_SA_INIT response
     C->>G: IKE_AUTH - identity/authentication
     G-->>C: IKE_AUTH response, CHILD SA
-    Note over C,G: SA và policy được thiết lập nếu xác thực đạt
-    C->>G: ESP / NAT-T traffic được bảo vệ
-    G->>N: Packet sau IPsec policy và firewall
-    N-->>G: Response nếu được cho phép
-    G-->>C: Response qua IPsec
+    Note over C,G: SAs and policies established if authentication passes
+    C->>G: ESP / NAT-T protected traffic
+    G->>N: Packet post-IPsec policy and firewall
+    N-->>G: Response if allowed
+    G-->>C: Response over IPsec
 ~~~
 
-Sơ đồ khái niệm rút gọn. IKEv2 có thể có thêm exchanges như CREATE_CHILD_SA, INFORMATIONAL, rekey, delete và các mở rộng tùy cấu hình. **Đừng kết luận SA tồn tại nghĩa ứng dụng đã truy cập thành công.**
+Simplified conceptual diagram. IKEv2 may include extra exchanges such as CREATE_CHILD_SA, INFORMATIONAL, rekey, delete, and extensions per configuration. **Do not conclude an SA's existence means application access succeeded.**
 
-### 5.2. IKEv2 dùng những cổng nào?
+### 5.2. Which ports does IKEv2 use?
 
-| Thành phần | Đặc trưng mạng | Lưu ý |
+| Component | Network signature | Notes |
 |---|---|---|
-| IKEv2 thông thường | UDP/500 | Dùng thiết lập/duy trì phiên IKE |
-| NAT Traversal (NAT-T) | Thường UDP/4500 | Đóng gói ESP qua UDP khi cần NAT traversal |
-| ESP không đóng gói UDP | IP protocol number 50 | Không phải TCP port 50 |
-| AH (Authentication Header) | IP protocol number 51 | Ít dùng trong VPN remote access phổ biến; không đánh đồng AH với ESP |
+| Standard IKEv2 | UDP/500 | Establishes/maintains IKE sessions |
+| NAT Traversal (NAT-T) | Typically UDP/4500 | Encapsulates ESP in UDP when NAT traversal is needed |
+| Non-UDP-encapsulated ESP | IP protocol number 50 | Not TCP port 50 |
+| AH (Authentication Header) | IP protocol number 51 | Rarely used in common remote-access VPN; do not equate AH with ESP |
 
-Không phải mọi IPsec đều chỉ chạy qua UDP/4500: tùy NAT, gateway và triển khai, ESP có thể là IP protocol 50. Một số sản phẩm có kỹ thuật đóng gói đặc thù để đi qua các đường mạng khác; không suy diễn chúng là khả năng chung của IKEv2/IPsec chuẩn.
+Not all IPsec runs exclusively over UDP/4500: depending on NAT, gateway, and implementation, ESP may be native IP protocol 50. Some products include proprietary encapsulation to traverse restricted links; do not generalize those as standard IKEv2/IPsec capabilities.
 
-### 5.3. IKEv2, danh tính và MFA
+### 5.3. IKEv2, identity, and MFA
 
-IKEv2 có thể dùng chứng chỉ, khóa và các cơ chế xác thực như EAP trong các profile phù hợp. Một gateway có thể tích hợp **RADIUS/IdP/MFA** qua kiến trúc sản phẩm.
+IKEv2 can use certificates, keys, and authentication mechanisms such as EAP in supported profiles. A gateway may integrate **RADIUS/IdP/MFA** via its product architecture.
 
-- **Client phải xác minh đúng danh tính gateway**, ví dụ chứng chỉ máy chủ và chính sách trust.
-- **Server phải xác thực client/user** theo phương thức được cấp.
-- **MFA/SSO không tự có** chỉ vì giao thức là IKEv2; cần xác minh cụ thể client, EAP method, gateway và IdP.
-- **EAP không đồng nghĩa mọi lần xác thực đều dùng client certificate.** Phương thức EAP và cơ chế bảo vệ credential khác nhau.
-- Kiểm tra password policy, certificate lifecycle, CRL/OCSP hoặc phương án thu hồi phù hợp nếu dùng PKI.
+- **Clients must properly verify gateway identity**, such as server certificate and trust policy.
+- **Servers must authenticate clients/users** via approved methods.
+- **MFA/SSO is not automatic** merely because the protocol is IKEv2; verify the exact client, EAP method, gateway, and IdP.
+- **EAP does not mean every authentication uses client certificates.** EAP methods and credential-protection mechanics differ.
+- Check password policies, certificate lifecycles, and CRL/OCSP or revocation approaches when using PKI.
 
-Với thiết bị đã quản lý, **xác thực dựa trên chứng chỉ và device identity** có thể phù hợp hơn chia sẻ PSK tĩnh giữa nhiều người dùng. Tuy nhiên vẫn cần quy trình cấp, thay, thu hồi và quản lý private key.
+For managed devices, **certificate and device-identity authentication** can suit better than sharing static PSKs across many users. Still, issuance, rotation, revocation, and private-key management workflows remain necessary.
 
-### 5.4. Tunnel mode, transport mode và traffic selectors
+### 5.4. Tunnel mode, transport mode, and traffic selectors
 
-**Tunnel mode** thường dùng để vận chuyển packet IP qua hai gateway hoặc giữa client và gateway, với IP header ngoài phục vụ route qua mạng. **Transport mode** bảo vệ payload của IP packet theo mô hình phù hợp và có ứng dụng khác.
+**Tunnel mode** typically transports IP packets between two gateways or between a client and gateway, using an outer IP header for network routing. **Transport mode** protects the IP packet's payload per its model and serves other use cases.
 
-Một thiết kế IKEv2/IPsec có thể dùng **route-based VPN** với interface/tunnel logic hoặc **policy-based VPN** với selectors xác định traffic. Khi chọn cần biết thiết bị có hỗ trợ dynamic routing, VRF, HA và selectors cần thiết không.
+An IKEv2/IPsec design may use **route-based VPN** with logical interfaces/tunnels or **policy-based VPN** with traffic-defining selectors. When choosing, verify whether devices support dynamic routing, VRFs, HA, and required selectors.
 
-**Traffic selectors và firewall policy là hai cơ chế khác nhau.** Một traffic selector rộng không đồng nghĩa user phải được quyền đi tới mọi DB; phải kiểm tra ACL/SG/identity authorization phù hợp.
+**Traffic selectors and firewall policies are two separate mechanisms.** Broad traffic selectors do not mean users should reach every DB; check ACLs/SGs/identity authorization accordingly.
 
-### 5.5. NAT, roaming và MOBIKE
+### 5.5. NAT, roaming, and MOBIKE
 
-IPsec truyền thống có thể gặp NAT; **NAT-T** được dùng để hỗ trợ môi trường có NAT. IKEv2 còn có khả năng roaming/thay đổi địa chỉ qua các mở rộng như **MOBIKE**, nhưng **không mặc định mọi gateway/client đều hỗ trợ hoặc bật MOBIKE**.
+Traditional IPsec can struggle with NAT; **NAT-T** helps traverse NAT environments. IKEv2 also supports roaming/address changes via extensions such as **MOBIKE**, yet **not every gateway/client supports or enables MOBIKE by default**.
 
-Trên mạng khách sạn, mạng di động hoặc nhiều lớp NAT, UDP/500/4500 có thể bị chặn. Khi đó IKEv2/IPsec có thể không hoạt động dù HTTPS/443 vẫn bình thường, nên cần kiểm thử thực tế và phương án dự phòng.
+On hotel networks, cellular networks, or multi-layer NAT, UDP/500/4500 may be blocked. Then IKEv2/IPsec may fail even while HTTPS/443 works normally, necessitating real testing and fallback plans.
 
-## 6. TLS VPN: không phải mọi sản phẩm là cùng một giao thức
+## 6. TLS VPN: not every product is the same protocol
 
-**TLS VPN** thường nói tới những giải pháp dùng TLS để bảo vệ quá trình kết nối và xác thực, nhưng cách truyền dữ liệu rất đa dạng. Hai mô hình nên phân biệt:
+**TLS VPN** broadly refers to solutions using TLS to secure connection setup and authentication, though data transport varies widely. Distinguish two models:
 
-### 6.1. Full-tunnel hoặc routed VPN với client chuyên dụng
+### 6.1. Full-tunnel or routed VPN with a dedicated client
 
-Một số sản phẩm như OpenVPN triển khai **đường điều khiển dựa trên TLS** để xác thực/thỏa thuận khóa và **đường dữ liệu VPN riêng** để bảo vệ packet sau khi tunnel hình thành. Đường dữ liệu không được mặc định xem là các bản ghi TLS của HTTPS.
+Some products such as OpenVPN implement a **TLS-based control channel** for authentication/key agreement and a **dedicated VPN data channel** to protect packets once the tunnel forms. The data channel should not automatically be assumed to be HTTPS TLS records.
 
-Đặc điểm:
+Characteristics:
 
-- Tạo interface ảo (TUN/TAP hoặc tương đương tùy hệ điều hành/sản phẩm).
-- Có thể cấp route, DNS, split tunnel hoặc full tunnel.
-- Thường dùng TCP hoặc UDP tùy sản phẩm/cấu hình.
-- Có thể tích hợp PKI, username/password, MFA/SSO qua gateway/plugin/IdP.
-- Gateway có chính sách về nhóm, thiết bị và subnet.
+- Creates a virtual interface (TUN/TAP or OS/product equivalent).
+- Can deliver routes, DNS, split tunnel, or full tunnel.
+- Often uses TCP or UDP depending on product/config.
+- Can integrate PKI, username/password, MFA/SSO via gateway/plugins/IdP.
+- Gateways enforce group, device, and subnet policies.
 
-Một sản phẩm quảng bá “TLS VPN trên TCP/443” **không tự chứng minh** mọi traffic trông giống HTTPS trình duyệt hoặc sẽ đi qua mọi proxy/TLS inspection. Một số proxy yêu cầu giao thức HTTP thực sự, còn VPN client có thể bị chặn bởi policy mạng.
+A product marketed as "TLS VPN over TCP/443" **does not prove** all traffic looks like browser HTTPS or passes every proxy/TLS inspection device. Some proxies enforce true HTTP semantics, and VPN clients may be blocked by network policies.
 
-### 6.2. Clientless portal hoặc application proxy
+### 6.2. Clientless portal or application proxy
 
-Một số giải pháp cho user truy cập ứng dụng web qua **portal HTTPS**, reverse proxy hoặc gateway cấp quyền ứng dụng:
+Some solutions let users access web apps via an **HTTPS portal**, reverse proxy, or application access gateway:
 
 ~~~text
 Browser
@@ -278,318 +278,318 @@ TLS / HTTPS portal + SSO/MFA
 Application proxy / per-app policy
    |
    v
-Ứng dụng web được phê duyệt
+Approved web applications
 ~~~
 
-Trong mô hình này, người dùng có thể **không nhận một IP nội bộ hoặc route tới toàn subnet**. Điều này thuận lợi với một số ứng dụng web và thiết bị không cài client. Tuy nhiên:
+In this model, users may **receive no internal IP or broad subnet routes**. That suits selected web apps and clientless devices. However:
 
-- Không phải mọi giao thức (SSH, RDP, database, UDP custom) có thể đi qua portal không cần client.
-- Một số giải pháp cần agent, browser extension hoặc proxy chuyên dụng để hỗ trợ ứng dụng khác HTTP.
-- HTTPS portal có thể hỗ trợ authorization theo ứng dụng, nhưng mức độ phụ thuộc sản phẩm.
-- Clientless không đồng nghĩa thiết bị BYOD được phép truy cập dữ liệu nhạy cảm không cần posture/MFA.
+- Not all protocols (SSH, RDP, databases, custom UDP) traverse a clientless portal.
+- Some solutions need agents, browser extensions, or specialized proxies for non-HTTP apps.
+- HTTPS portals may support per-app authorization, depending on product capability.
+- Clientless does not mean unmanaged BYOD devices may access sensitive data without posture/MFA.
 
-### 6.3. TLS, DTLS, QUIC và HTTP/3
+### 6.3. TLS, DTLS, QUIC, and HTTP/3
 
-Một số VPN tối ưu data path bằng **UDP**, DTLS, QUIC hoặc cơ chế của sản phẩm. Không được khẳng định **TLS VPN luôn dùng TCP**. Khi gặp tài liệu nhà sản xuất, kiểm tra:
+Some VPNs optimize the data path using **UDP**, DTLS, QUIC, or proprietary transports. Never state **TLS VPNs always use TCP**. When reading vendor documentation, verify:
 
-1. Cổng và transport thực (TCP, UDP hoặc cả hai).
-2. TLS được dùng cho **control, data hay cả hai**.
-3. Có fallback UDP→TCP không, điều kiện chuyển ra sao.
-4. Phiên bản/thuật toán TLS và cơ chế xác thực.
-5. Client có đi qua corporate proxy, captive portal hoặc TLS-inspection gateway được không.
-6. Dữ liệu có được bảo vệ end-to-end đến VPN gateway đúng danh tính không.
+1. Actual ports and transports (TCP, UDP, or both).
+2. Whether TLS secures **control, data, or both**.
+3. Whether UDP→TCP fallback exists and its trigger conditions.
+4. TLS versions/ciphers and authentication mechanisms.
+5. Whether the client traverses corporate proxies, captive portals, or TLS-inspection gateways.
+6. Whether data is protected end-to-end to the properly authenticated VPN gateway.
 
-### 6.4. TCP-over-TCP và hiệu năng
+### 6.4. TCP-over-TCP and performance
 
-Nếu traffic TCP của ứng dụng được tunnel qua một VPN vận chuyển bằng **TCP** khác, mất gói hoặc retransmission ở cả hai tầng có thể gây **head-of-line blocking** và hiệu ứng hồi phục kém trên đường mất gói. Đây là rủi ro thiết kế thường được gọi là TCP-over-TCP.
+When application TCP traffic is tunneled inside a VPN transported over another **TCP** connection, packet loss or retransmissions at both layers can cause **head-of-line blocking** and poor recovery on lossy links. This design risk is commonly called TCP-over-TCP.
 
-Không phải mọi VPN qua TCP đều chậm trong mọi trường hợp; nó còn phụ thuộc độ mất gói, implementation và ứng dụng. Khi có UDP transport an toàn được hỗ trợ, nên đo hai phương án thay vì đưa ra kết luận chỉ từ tên giao thức.
+Not every VPN over TCP is slow in every scenario; it depends on packet loss, implementation, and applications. Where secure UDP transport is supported, benchmark both options rather than concluding from protocol names alone.
 
-## 7. Bảng so sánh kỹ thuật WireGuard, IKEv2/IPsec và TLS VPN
+## 7. Technical comparison table: WireGuard, IKEv2/IPsec, and TLS VPN
 
-| Tiêu chí | WireGuard | IKEv2/IPsec | TLS VPN |
+| Criterion | WireGuard | IKEv2/IPsec | TLS VPN |
 |---|---|---|---|
-| Bản chất | Tunnel lớp mạng dựa trên peer/key | Bộ giao thức bảo vệ IP, IKEv2 + ESP phổ biến | Họ giải pháp TLS control/tunnel hoặc application portal |
-| Transport phổ biến | UDP port tùy chọn | UDP/500, UDP/4500 NAT-T, ESP proto 50 tùy đường | TCP/UDP/HTTPS tùy sản phẩm |
-| Phương thức xác thực lõi | Static public keys/peer association | Chứng chỉ, PSK, EAP hoặc phương thức triển khai | TLS certificates, auth gateway, IdP/plugin tùy sản phẩm |
-| MFA tích hợp ngay trong giao thức lõi? | Không | Không tự có; có thể tích hợp qua stack EAP/IdP | Không tự có; thường do gateway/IdP tích hợp |
-| Roaming | Peer có thể đổi endpoint đã xác thực | MOBIKE/DPD và profile nếu hỗ trợ | Client reconnect/session mobility tùy sản phẩm |
-| NAT traversal | UDP với endpoint/NAT binding, đôi khi cần keepalive | NAT-T và IKEv2 mechanisms | Tùy transport, proxy và client |
-| Mã hóa | Suite đã định nghĩa trong thiết kế WireGuard | Thuật toán được thương lượng qua IKEv2/profile | TLS/control và data channel phụ thuộc sản phẩm |
-| PKI bắt buộc? | Không dùng mô hình X.509 trong lõi | Không luôn bắt buộc, nhưng PKI phổ biến | Thường dùng certificate TLS, client cert tùy sản phẩm |
-| Remote access user | Cần hệ thống identity/policy bổ sung nếu muốn SSO/MFA | Có nhiều client OS/profile enterprise | Có nhiều lựa chọn portal/client theo vendor |
-| Site to site | Phù hợp khi hai đầu kiểm soát được | Rất phổ biến trong thiết bị mạng/cloud | Có sản phẩm hỗ trợ, không phải mặc định |
-| Tích hợp network equipment | Phụ thuộc OS/router/vendor/controller | Phổ biến trên firewall/router/OS/cloud gateway | Phụ thuộc VPN concentrator/portal/gateway |
-| Per-app access | Cần giải pháp bổ sung | Thường cần policy/ZTNA bổ sung | Portal/proxy có thể hỗ trợ theo app tùy sản phẩm |
-| Quản lý key/cert/identity | Peer lifecycle/controller | PKI/EAP/SA và policy | PKI/IdP/session/plugin và policy |
-| Khả năng quan sát | Handshake/peer/bytes, cần log bổ sung | IKE/SA/ESP status, gateway logs | TLS/auth/session/application logs theo sản phẩm |
+| Nature | Key/peer-based network-layer tunnel | IP protection suite; IKEv2 + ESP common | Family of TLS control/tunnel or application portal solutions |
+| Common transport | Configurable UDP port | UDP/500, UDP/4500 NAT-T, native ESP proto 50 per path | TCP/UDP/HTTPS per product |
+| Core authentication | Static public keys/peer association | Certificates, PSK, EAP, or implementation-specific | TLS certificates, auth gateway, IdP/plugins per product |
+| Built-in MFA in core protocol? | No | Not native; integrable via EAP/IdP stack | Not native; commonly integrated via gateway/IdP |
+| Roaming | Peers can update verified endpoints | MOBIKE/DPD and profiles if supported | Client reconnect/session mobility per product |
+| NAT traversal | UDP with endpoint/NAT binding, sometimes keepalive | NAT-T and IKEv2 mechanisms | Transport, proxy, and client dependent |
+| Cryptography | Fixed suite defined in WireGuard design | Negotiated algorithms via IKEv2/profiles | TLS/control and data channel product dependent |
+| PKI required? | Does not use X.509 in core | Not always mandatory, though PKI is common | Commonly uses TLS server certs; client certs vary |
+| Remote access users | Needs external identity/policy system for SSO/MFA | Broad OS/enterprise client support | Many vendor portal/client choices |
+| Site to site | Suits when both ends are controlled | Very common on network/cloud appliances | Supported in certain products, not universal |
+| Network gear support | Depends on OS/router/vendor/controller | Widespread on firewalls/routers/OS/cloud gateways | Depends on VPN concentrators/portals/gateways |
+| Per-app access | Needs supplemental solution | Usually needs supplemental policy/ZTNA | Portals/proxies can support per-app per product |
+| Key/cert/identity management | Peer lifecycle/controller | PKI/EAP/SA and policy | PKI/IdP/sessions/plugins and policy |
+| Observability | Handshakes/peers/bytes; needs extra logs | IKE/SA/ESP status, gateway logs | TLS/auth/session/application logs per product |
 
-Bảng mô tả **khuynh hướng kỹ thuật**, không phải công bố rằng mọi sản phẩm đều có tính năng như nhau. Lựa chọn phải kiểm tra phiên bản đang dùng, hệ điều hành, yêu cầu pháp lý và hỗ trợ của nhà cung cấp.
+This table describes **technical tendencies**, not a claim that every product offers identical features. Always verify active versions, operating systems, regulatory rules, and vendor support.
 
-### 7.1. “Nhanh hơn” và “an toàn hơn” cần đo theo điều kiện
+### 7.1. "Faster" and "safer" must be measured under conditions
 
-Kết quả đo throughput/latency phụ thuộc CPU, khả năng tăng tốc mật mã, driver/kernel/userspace, MTU, UDP/TCP, phần cứng thiết bị, packet size, đường truyền, session count, NIC offload và policy logging. Một benchmark trên laptop không dự báo chính xác hiệu năng của firewall HA có IPS hoặc gateway cloud.
+Throughput/latency results depend on CPU, crypto acceleration, kernel/userspace drivers, MTU, UDP/TCP, hardware, packet sizes, link quality, session counts, NIC offload, and policy logging. A laptop benchmark does not accurately predict an HA firewall running IPS or a cloud gateway.
 
-**Mật mã mạnh không bù được cấu hình authorization yếu.** Một VPN hiệu năng cao có thể rủi ro nếu cấp route Any→Any hoặc dùng chung khóa quá lâu.
+**Strong cryptography cannot compensate for weak authorization.** A high-speed VPN remains risky if it grants Any→Any routes or shares keys for too long.
 
-## 8. So sánh theo mô hình triển khai thực tế
+## 8. Comparing by practical deployment model
 
-### 8.1. Nhân viên dùng máy doanh nghiệp được quản trị
+### 8.1. Employees using corporate managed machines
 
-Yêu cầu thường gồm **SSO/MFA, thiết bị đạt posture, tài khoản theo nhóm, thu hồi nhanh, split/full tunnel, DNS nội bộ, hoạt động khi chuyển Wi-Fi/4G và logging**.
+Common needs include **SSO/MFA, compliant device posture, group-based accounts, fast revocation, split/full tunnel, internal DNS, Wi-Fi/4G transition continuity, and logging**.
 
-- **IKEv2/IPsec:** đáng cân nhắc khi hệ điều hành có client phù hợp, tổ chức đã có PKI/IdP và gateway hỗ trợ profile quản trị.
-- **TLS VPN:** đáng cân nhắc khi sản phẩm có IdP/SSO, client posture, policy nhóm và hỗ trợ những mạng chỉ cho HTTPS.
-- **WireGuard:** phù hợp nếu được bổ sung hệ thống enrollment, MFA trước cấp quyền, phân quyền và thu hồi peer theo danh tính.
+- **IKEv2/IPsec:** worth considering when OSes have suitable clients, the organization already runs PKI/IdP, and gateways support managed profiles.
+- **TLS VPN:** worth considering when the product offers IdP/SSO, client posture, group policies, and traversal of HTTPS-only networks.
+- **WireGuard:** suitable if augmented with an enrollment system, pre-grant MFA, authorization, and identity-tied peer revocation.
 
-Không chọn chỉ vì client đã tích hợp sẵn trong OS. Cần kiểm tra chính sách thiết bị và khả năng chặn truy cập sau khi session bị thu hồi.
+Do not choose solely because a client comes built into the OS. Verify device policies and session termination after revocation.
 
-### 8.2. Quản trị viên truy cập mạng nhạy cảm
+### 8.2. Administrators accessing sensitive networks
 
-Đối với Management, DB và hạ tầng điều khiển, nên hạn chế mặt phẳng truy cập:
+For Management, DBs, and control infrastructure, restrict the access plane:
 
-- Yêu cầu MFA và thiết bị quản trị đáng tin.
-- Tách VPN role/network zone cho admin.
-- Chỉ cho admin vào **jump host hoặc ứng dụng quản trị được phê duyệt**, không mở toàn bộ Data subnet.
-- Có session logging và log xác thực của SSH/RDP/DB.
-- Định kỳ review quyền, khóa/chứng chỉ, session duration và emergency access.
-- Có thể sử dụng ZTNA/bastion bổ sung hoặc thay thế route VPN rộng.
+- Require MFA and trusted administrative devices.
+- Separate admin VPN roles/network zones.
+- Allow admins only into **approved jump hosts or administrative apps**, never open entire Data subnets.
+- Maintain session logging and authentication logs for SSH/RDP/DB.
+- Periodically review privileges, keys/certs, session durations, and emergency access.
+- Consider ZTNA/bastions supplementing or replacing broad VPN routes.
 
-**Giao thức tunnel không được quyết định thay cho mô hình least privilege.**
+**The tunnel protocol must never decide permissions in place of least privilege.**
 
-### 8.3. Site-to-site giữa chi nhánh và trung tâm
+### 8.3. Site-to-site between branches and central sites
 
-**IKEv2/IPsec** thường là lựa chọn đáng kiểm tra sớm khi hai đầu là router/firewall doanh nghiệp, yêu cầu interoperability và hỗ trợ chính thức từ nhà mạng/cloud. **WireGuard** cũng có thể hợp lý khi hai đầu do tổ chức quản lý, muốn cấu hình peer rõ và vận hành khóa tốt.
+**IKEv2/IPsec** is usually an early candidate to evaluate when both ends are enterprise routers/firewalls needing interoperability and official carrier/cloud support. **WireGuard** can also make sense when both ends are organization-managed, favoring explicit peer configs and sound key operations.
 
-Hãy đánh giá **route-based vs policy-based, BGP/static routing, NAT, HA, key rotation, vendor interoperability, route filtering và failover**. TLS VPN có thể phù hợp trong các sản phẩm nhất định, nhưng phải xác minh khả năng chuyển lưu lượng giữa hai mạng và HA thực tế.
+Evaluate **route-based vs. policy-based, BGP/static routing, NAT, HA, key rotation, vendor interoperability, route filtering, and failover**. TLS VPNs can fit specific products, provided inter-network routing and real HA are verified.
 
-### 8.4. Truy cập ứng dụng web của đối tác trên thiết bị không quản trị
+### 8.4. Partner web app access on unmanaged devices
 
-**Application proxy/portal TLS có SSO/MFA và quyền theo ứng dụng** thường đáng cân nhắc vì không cần cấp route cả subnet. Tuy nhiên còn phụ thuộc chính sách BYOD, browser security, session handling, DLP và dữ liệu ứng dụng. Nếu cần SSH/UDP/custom protocols, portal HTTPS đơn giản có thể không đủ.
+**TLS application portals/proxies with SSO/MFA and per-app permissions** are often worth considering because they avoid granting full-subnet routes. Still, weigh BYOD policies, browser security, session handling, DLP, and application data sensitivity. If SSH/UDP/custom protocols are required, a simple HTTPS portal may fall short.
 
-### 8.5. IoT hoặc thiết bị nhúng
+### 8.5. IoT or embedded devices
 
-Kiểm tra bộ nhớ, CPU, khả năng cập nhật, lưu khóa an toàn, hỗ trợ VPN stack và cách đổi/revoke key. Nếu endpoint không đáp ứng yêu cầu, có thể đặt tunnel tại gateway quản trị của mạng IoT thay vì cấp khóa và route cho từng thiết bị không đáng tin.
+Evaluate memory, CPU, patchability, secure key storage, VPN stack support, and key rotation/revocation. If endpoints fall short, terminate tunnels at a managed gateway serving the IoT network instead of issuing keys and routes to untrusted devices.
 
-### 8.6. Cloud, Kubernetes và hạ tầng hybrid
+### 8.6. Cloud, Kubernetes, and hybrid infrastructure
 
-Cloud provider có thể hỗ trợ site-to-site IPsec managed, VPN client service, private connectivity hoặc đối tác WireGuard/TLS. Tiêu chí quan trọng là **phạm vi dịch vụ managed, HA/region, IAM, route propagation, security group/network ACL, DNS/private zone, logging và chi phí**.
+Cloud providers may offer managed site-to-site IPsec, client VPN services, private connectivity, or WireGuard/TLS partner solutions. Key criteria include **managed service scope, HA/regions, IAM, route propagation, security groups/network ACLs, DNS/private zones, logging, and cost**.
 
-Trong Kubernetes, không coi Pod IP là identity ổn định; nếu workload cần VPN ra ngoài, quản lý qua **gateway/sidecar/egress policy hoặc service identity** theo kiến trúc được phê duyệt. VPN không tự thay thế Kubernetes NetworkPolicy hoặc mTLS.
+In Kubernetes, do not treat Pod IPs as stable identities; if workloads require outbound VPN, manage via **approved gateways/sidecars/egress policies or service identities**. VPN does not replace Kubernetes NetworkPolicies or mTLS.
 
-## 9. Xác thực: thiết bị, người dùng và dịch vụ là ba lớp khác nhau
+## 9. Authentication: device, user, and service are three distinct layers
 
-Một chương trình remote access cần xác định **ai** và **cái gì** đang truy cập:
+A remote access program must determine **who** and **what** is accessing:
 
-1. **Identity người dùng:** tài khoản trong IdP, MFA, nhóm và trạng thái nhân sự.
-2. **Identity thiết bị:** certificate, enrollment, MDM/EDR posture, khóa gắn thiết bị hoặc hardware-backed key.
-3. **Identity peer/gateway:** chứng chỉ hoặc public key được client xác thực.
-4. **Danh tính workload/tài nguyên:** ứng dụng, host, subnet, service account và policy.
-5. **Phiên và thời hạn:** giờ bắt đầu/kết thúc, thay role, revoke, token expiry và reconnect.
+1. **User identity:** IdP account, MFA, groups, and HR/employment status.
+2. **Device identity:** certificate, enrollment, MDM/EDR posture, device-bound keys or hardware-backed keys.
+3. **Peer/gateway identity:** certificate or public key authenticated by the client.
+4. **Workload/resource identity:** applications, hosts, subnets, service accounts, and policies.
+5. **Session and lifetime:** start/end times, role changes, revocation, token expiry, and reconnects.
 
-### 9.1. Những nhầm lẫn phổ biến
+### 9.1. Common confusions
 
-- **Biết WireGuard private key** chứng minh peer sở hữu khóa, không tự chứng minh người hiện đang dùng máy đã hoàn thành MFA.
-- **IKEv2 tạo CHILD SA** nghĩa tunnel data plane được thương lượng, không chứng minh mọi user trong tổ chức được phép vào DB.
-- **TLS server certificate hợp lệ** chứng minh client đã xác thực đúng endpoint theo chính sách, không chứng minh user đã đăng nhập vào dịch vụ phía sau.
-- **MFA lúc enrollment** không tự đồng nghĩa MFA được kiểm tra cho mỗi phiên hoặc khi thay quyền, nếu sản phẩm không thiết kế như vậy.
-- **Device posture lúc kết nối** có thể trở nên lỗi thời; cần chính sách re-evaluate khi rủi ro thay đổi.
+- **Knowing a WireGuard private key** proves peer key possession; it does not prove the current operator completed MFA.
+- **IKEv2 creating a CHILD SA** means the data-plane tunnel was negotiated; it does not prove every employee may access DBs.
+- **A valid TLS server certificate** proves the client verified the right endpoint per policy; it does not prove the user logged into downstream services.
+- **MFA at enrollment** does not mean MFA is checked per session or upon privilege changes unless designed that way.
+- **Device posture at connect time** can go stale; re-evaluation policies are needed when risk shifts.
 
-### 9.2. Quản lý vòng đời
+### 9.2. Lifecycle management
 
-| Sự kiện | Cần làm gì |
+| Event | What must be done |
 |---|---|
-| Nhân sự mới | Xác minh danh tính, role, thiết bị quản trị và cấp quyền tối thiểu |
-| Thiết bị mới | Enrollment, key/cert riêng, posture, log người phê duyệt |
-| Chuyển nhóm | Cập nhật VPN role, network group, app policy; thu hồi quyền cũ |
-| Mất thiết bị | Thu hồi/revoke key/cert/session/token trong hệ thống áp dụng |
-| Nhân sự nghỉ | Disable IdP, revoke peers/certs, dừng session và xóa quyền ứng dụng |
-| Lộ khóa | Rotating key và khóa được tin, điều tra thời gian exposure |
-| Chứng chỉ hết hạn | Quy trình thay/renew với giám sát để tránh outage |
-| Gateway bị thay | Cập nhật trust material và kiểm chứng client xác thực đúng gateway |
+| New hire | Verify identity, role, managed device, and grant minimum access |
+| New device | Enrollment, unique key/cert, posture, approver log |
+| Team transfer | Update VPN role, network groups, app policies; revoke old privileges |
+| Lost device | Revoke keys/certs/sessions/tokens across applicable systems |
+| Departure | Disable IdP, revoke peers/certs, end sessions, and remove app permissions |
+| Key compromise | Rotate keys and trusted material, investigate exposure window |
+| Certificate expiry | Renewal workflow with monitoring to avoid outages |
+| Gateway replacement | Update trust material and confirm clients validate the new gateway |
 
-**Thu hồi trên hệ thống quản lý không luôn làm mọi session đang mở biến mất ngay.** Phải kiểm chứng chính sách session termination/rekey/cache và kiểm tra các lớp truy cập ứng dụng.
+**Revoking in a management console does not always close open sessions immediately.** Verify session termination/rekey/cache policies and inspect application-layer access.
 
-## 10. Lựa chọn thuật toán và cấu hình mật mã
+## 10. Algorithm selection and cryptographic configuration
 
-Không nên dùng tuyên bố “giao thức X không cần kiểm tra crypto”. Mỗi lựa chọn cần có quy trình cấu hình và bảo trì.
+Avoid claiming "protocol X needs no crypto checks." Every choice requires configuration and maintenance procedures.
 
 ### 10.1. WireGuard
 
-Ưu điểm là tập primitive giao thức được chuẩn hóa/gọn; người vận hành ít phải thương lượng một danh sách cipher suite dài. Vẫn cần:
+The benefit is a compact, standardized set of primitives; operators rarely negotiate long cipher-suite lists. Still required:
 
-- Private key đủ ngẫu nhiên, lưu an toàn và không xuất ra log.
-- Key riêng cho từng peer; hạn chế key sharing.
-- Quy trình rotate/revoke, xóa peer cũ và đổi public keys.
-- Kiểm tra client/gateway được cập nhật bảo mật.
-- Quản lý optional PSK nếu có, bao gồm lưu và thay khóa.
-- Giám sát handshake và traffic mà không lưu secret.
+- Sufficiently random private keys stored securely and never logged.
+- Unique keys per peer; avoid key sharing.
+- Rotation/revocation workflows, removing stale peers and rotating public keys.
+- Keeping clients/gateways patched with security updates.
+- Managing optional PSKs if used, including storage and rotation.
+- Monitoring handshakes and traffic without logging secrets.
 
 ### 10.2. IKEv2/IPsec
 
-Do tính linh hoạt, cần thống nhất **crypto proposal** phù hợp với chính sách tổ chức, các loại thuật toán được hỗ trợ và năng lực phần cứng:
+Due to flexibility, agree on **crypto proposals** aligned with organizational policy, supported algorithm classes, and hardware capabilities:
 
-- Chọn thuật toán mã hóa/xác thực mạnh, ưu tiên AEAD phù hợp khi triển khai hỗ trợ.
-- Chọn nhóm trao đổi khóa và mức bảo vệ phù hợp cho IKE/CHILD SA.
-- Cấu hình lifetime/rekey và PFS theo policy.
-- Tránh phương thức PSK chia sẻ tràn lan hoặc proposal yếu/lỗi thời.
-- Kiểm tra anti-replay window, DPD, NAT-T và authentication.
-- Kiểm soát certificate validation và trust chain đầy đủ.
+- Select strong encryption/authentication algorithms, preferring suitable AEAD when supported.
+- Choose strong key-exchange groups and protection levels for IKE/CHILD SAs.
+- Configure lifetimes/rekey and PFS per policy.
+- Avoid widely shared PSKs or weak/obsolete proposals.
+- Check anti-replay windows, DPD, NAT-T, and authentication.
+- Enforce full certificate validation and trust chains.
 
-**Đừng copy một profile IPsec trên Internet mà không kiểm tra version và hỗ trợ cụ thể** của gateway/client: mismatch IKE proposals, authentication hoặc selectors có thể làm tunnel không lên hoặc âm thầm dùng cấu hình không mong muốn.
+**Do not copy a random IPsec profile from the Internet without checking exact versions and support** of gateways/clients: mismatched IKE proposals, authentication, or selectors can stop tunnels or silently pick undesired settings.
 
 ### 10.3. TLS VPN
 
-- Sử dụng phiên bản và cấu hình TLS còn được tổ chức chấp nhận, với certificate validation đúng.
-- Xác định rõ data channel sử dụng cơ chế nào, key negotiation và rekey thế nào.
-- Kiểm tra host/client trust, revocation, hostname verification và quy trình cấp cert.
-- Vô hiệu hóa authentication mode yếu hoặc fallback plaintext nếu có.
-- Kiểm soát session cookies/tokens, SSO/MFA, CSRF/session fixation và browser security cho portal.
-- Kiểm tra chính sách HTTPS proxy hoặc TLS interception tác động ra sao tới xác thực gateway.
+- Use organizationally approved TLS versions and profiles with proper certificate validation.
+- Clarify how the data channel works, including key negotiation and rekeying.
+- Verify host/client trust, revocation, hostname checks, and cert issuance workflows.
+- Disable weak authentication modes or plaintext fallbacks if any exist.
+- Control session cookies/tokens, SSO/MFA, CSRF/session fixation, and portal browser security.
+- Check how HTTPS proxies or TLS inspection affect gateway authentication.
 
-**Một sản phẩm TLS VPN không tự mạnh hơn IPsec/WireGuard chỉ vì “dùng TLS”.** Cần kiểm tra threat model, chính sách và implementation.
+**A TLS VPN product is not inherently stronger than IPsec/WireGuard simply for "using TLS."** Inspect the threat model, policies, and implementation.
 
-## 11. NAT, firewall và khả năng kết nối trong mạng hạn chế
+## 11. NAT, firewalls, and connectivity in restricted networks
 
-Nhiều người dùng làm việc qua Wi-Fi khách sạn, mạng di động, proxy công ty hoặc CGNAT. Khả năng tiếp cận gateway có thể quyết định trải nghiệm.
+Many users work over hotel Wi-Fi, cellular networks, corporate proxies, or CGNAT. Gateway reachability can define user experience.
 
-| Môi trường | WireGuard | IKEv2/IPsec | TLS VPN |
+| Environment | WireGuard | IKEv2/IPsec | TLS VPN |
 |---|---|---|---|
-| Wi-Fi gia đình hỗ trợ UDP | Thường thuận tiện nếu UDP tới endpoint được phép | Có thể hoạt động với IKE/ESP hoặc NAT-T | Tùy sản phẩm và transport |
-| CGNAT phía client | Có thể dùng outbound UDP + NAT binding/keepalive | NAT-T thường giúp vượt NAT nếu gateway và đường hỗ trợ | Tùy cơ chế, thường client chủ động mở kết nối |
-| Chỉ outbound TCP/443 | UDP WireGuard có thể bị chặn | UDP/500/4500 thường bị chặn | Một số sản phẩm TCP/443 có lợi thế, cần xác minh proxy |
-| Corporate HTTP proxy | WireGuard UDP trực tiếp thường không đi qua proxy HTTP đơn giản | IPsec có thể không qua HTTP proxy | Một số TLS VPN có proxy support; không mặc định |
-| Mạng di động chuyển IP | Peer roaming có thể giúp cập nhật endpoint | MOBIKE nếu hỗ trợ và cấu hình | Client reconnect/session resume tùy sản phẩm |
-| Site có IP public cố định | Thường thuận tiện cho cả hai bên | Phù hợp với site-to-site truyền thống | Phụ thuộc sản phẩm |
-| Đường mất gói cao | Cần đo latency/MTU/packet loss | Cần đo NAT-T/ESP/CPU/SA | UDP variant hoặc TCP variant có hành vi khác |
+| Home Wi-Fi allowing UDP | Usually smooth if UDP to endpoint permitted | Works with IKE/ESP or NAT-T | Product and transport dependent |
+| Client behind CGNAT | Can use outbound UDP + NAT binding/keepalive | NAT-T usually traverses NAT if supported by gateway and path | Mechanism dependent; client usually initiates |
+| Outbound TCP/443 only | WireGuard UDP may be blocked | UDP/500/4500 often blocked | Certain TCP/443 products have an edge; verify proxies |
+| Corporate HTTP proxy | Raw WireGuard UDP usually fails over simple HTTP proxy | IPsec may fail over HTTP proxy | Some TLS VPNs support proxies; not guaranteed |
+| Mobile IP switching | Peer roaming can update endpoints | MOBIKE if supported and enabled | Client reconnect/session resume varies by product |
+| Site with static public IP | Generally smooth for both sides | Well-suited for classic site-to-site | Product dependent |
+| High-loss links | Measure latency/MTU/packet loss | Measure NAT-T/ESP/CPU/SA | UDP vs. TCP variants behave differently |
 
-**Không có giao thức nào bảo đảm “vượt mọi firewall”.** Một mạng có chính sách chặn VPN có thể từ chối các kết nối không được phép; người quản trị nên chọn giải pháp đáp ứng chính sách thay vì cố che giấu traffic để vượt hạn chế.
+**No protocol guarantees "bypassing every firewall."** Networks enforcing VPN blocks may reject unauthorized tunnels; administrators should choose policy-compliant architectures rather than disguising traffic to evade controls.
 
-### 11.1. Các luồng cần cho phép ở biên
+### 11.1. Perimeter flows to permit
 
-- **WireGuard:** UDP listener được cấu hình; ví dụ 51820.
-- **IKEv2/IPsec:** thường UDP/500 và UDP/4500, cùng ESP protocol 50 khi không encapsulate trong UDP, tùy topology.
-- **TLS VPN:** port/transport do gateway công bố; không áp đặt tất cả là TCP/443.
+- **WireGuard:** configured UDP listener; e.g., 51820.
+- **IKEv2/IPsec:** typically UDP/500 and UDP/4500, plus IP protocol 50 (ESP) when unencapsulated, per topology.
+- **TLS VPN:** ports/transports published by the gateway; do not assume all are TCP/443.
 
-Sau khi xác thực tunnel, còn phải cho phép **traffic nội bộ hợp lệ**, đường trả về, DNS, NTP/PKI endpoints hoặc những phụ thuộc cần thiết theo thiết kế. **Mở port listener không đồng nghĩa tunnel hoặc ứng dụng đang hoạt động**.
+After tunnel authentication, you must also allow **valid internal traffic**, return paths, DNS, NTP/PKI endpoints, or required dependencies. **Opening a listener port does not mean tunnels or apps are working.**
 
-### 11.2. NAT mapping và source attribution
+### 11.2. NAT mapping and source attribution
 
-VPN gateway có thể ghi:
-- Public source IP/port trước tunnel.
-- Tunnel virtual IP được cấp cho peer/client.
+VPN gateways may record:
+- Pre-tunnel public source IP/port.
+- Assigned virtual tunnel IP for peer/client.
 - User/Device ID, key fingerprint/cert identifier, session ID.
-- NAT translation nếu gateway xử lý egress.
-- Thời điểm gắn kết và ngắt kết nối.
+- NAT translation if gateway performs egress NAT.
+- Connect and disconnect timestamps.
 
-Nếu nhiều client cùng xuất hiện từ một public IP của mạng di động, **public IP không đủ để xác định người dùng**. Cần session ID hoặc identity và đúng khoảng thời gian.
+If many clients share one mobile carrier public IP, **public IP alone cannot identify a user**. Session ID or verified identity plus exact timestamps are required.
 
-## 12. Roaming, mất mạng và phục hồi phiên
+## 12. Roaming, link drops, and session recovery
 
-Một người dùng có thể chuyển Wi-Fi → 4G, suspend laptop, đóng/mở nắp máy hoặc thay public IP trong lúc VPN đang hoạt động.
+Users may switch Wi-Fi → 4G, suspend laptops, close/open lids, or change public IPs mid-session.
 
 ### 12.1. WireGuard
 
-Các peer có thể cập nhật endpoint từ những packet đã được xác thực hợp lệ, thuận lợi khi client đổi IP. Nhưng:
-- Client vẫn cần có route/UDP connectivity tới gateway.
-- DNS endpoint của gateway phải phân giải đúng khi client thay mạng.
-- Ứng dụng TCP có thể reconnect sau mất mạng.
-- NAT keepalive và battery impact cần cân nhắc.
-- Identity/session management của lớp sản phẩm bổ sung phải đồng bộ.
+Peers can update endpoints from valid authenticated packets, aiding client IP changes. However:
+- Clients still need UDP connectivity/routes to the gateway.
+- Gateway endpoint DNS must resolve properly after network changes.
+- TCP applications may reconnect after drops.
+- NAT keepalives and battery impact require evaluation.
+- Supplemental identity/session management layers must stay synchronized.
 
 ### 12.2. IKEv2/IPsec
 
-IKEv2 có thể dùng cơ chế DPD/keepalive và **MOBIKE** khi cả hai phía hỗ trợ để xử lý thay đổi địa chỉ. Nếu không, có thể phải thiết lập lại IKE/CHILD SA. **MOBIKE không thay thế kiểm tra route chiều về, gateway HA và policy.**
+IKEv2 can use DPD/keepalives and **MOBIKE** when supported by both sides to handle address changes. Otherwise, IKE/CHILD SAs must be re-established. **MOBIKE does not replace checking return routes, gateway HA, and policies.**
 
 ### 12.3. TLS VPN
 
-Một số client hỗ trợ reconnect, session resumption hoặc transport fallback. Tuy nhiên thay gateway, nguồn IP hoặc đường vận chuyển có thể làm TCP/TLS/ứng dụng gián đoạn. Với mô hình portal, browser session còn phụ thuộc cookie/token và chính sách identity.
+Some clients support reconnect, session resumption, or transport fallback. However, gateway switches, source IP shifts, or transport changes can disrupt TCP/TLS/apps. With portal models, browser sessions also rely on cookies/tokens and identity policies.
 
-### 12.4. Định nghĩa “phục hồi” có nhiều mức
+### 12.4. "Recovery" has multiple levels
 
-| Chỉ báo | Ý nghĩa |
+| Indicator | Meaning |
 |---|---|
-| Client hiển thị “Connected” | Giao diện người dùng tin rằng một trạng thái kết nối đạt |
-| Handshake/SA mới | Kênh bảo mật được thiết lập hoặc cập nhật |
-| Route/DNS hợp lệ | Client đã nhận/chọn đường tới tài nguyên cần dùng |
-| Lưu lượng hai chiều | Packet tới đích và phản hồi quay về theo policy |
-| App transaction thành công | HTTPS/API/SSH/DB hoạt động với auth và permission hợp lệ |
-| Existing session survives | Session đang mở không bị mất hoặc ứng dụng tự phục hồi |
+| Client shows "Connected" | UI believes a connected state was reached |
+| New handshake/SA | Security channel established or refreshed |
+| Valid routes/DNS | Client received/selected paths to target resources |
+| Bidirectional traffic | Packets reach destination and responses return per policy |
+| App transaction succeeds | HTTPS/API/SSH/DB operates with valid auth and permissions |
+| Existing session survives | Open sessions stay intact or applications recover seamlessly |
 
-**Sự kiện handshake thành công không đủ để tuyên bố ứng dụng đã phục hồi.**
+**A successful handshake event is insufficient to declare applications recovered.**
 
-## 13. Full tunnel và split tunnel
+## 13. Full tunnel and split tunnel
 
-**Full tunnel** thường hướng phần lớn hoặc toàn bộ Internet-bound traffic của client qua VPN gateway (ví dụ route 0.0.0.0/0 và ::/0 nếu áp dụng IPv6). **Split tunnel** chỉ hướng một tập mạng hoặc ứng dụng qua VPN, còn lưu lượng khác đi theo kết nối local.
+**Full tunnel** generally directs most or all client Internet-bound traffic via the VPN gateway (e.g., 0.0.0.0/0 and ::/0 routes if IPv6 applies). **Split tunnel** routes only specific networks or applications via VPN while other traffic uses the local connection.
 
 ~~~mermaid
 flowchart TD
     U[Remote Client]
     U -->|Corporate destinations| T[VPN tunnel]
     T --> G[Gateway + Firewall + DNS]
-    U -->|Internet khác khi split tunnel| I[Local Internet]
+    U -->|Other Internet on split tunnel| I[Local Internet]
     G --> A[Internal Applications]
-    G --> E[Managed Internet Egress nếu full tunnel]
+    G --> E[Managed Internet Egress on full tunnel]
 ~~~
 
-### 13.1. So sánh theo mục tiêu
+### 13.1. Comparison by objective
 
-| Tiêu chí | Full tunnel | Split tunnel |
+| Criterion | Full tunnel | Split tunnel |
 |---|---|---|
-| Giám sát Internet egress | Có thể tập trung ở gateway nếu không có đường bypass | Một phần lưu lượng đi trực tiếp, cần endpoint/security controls |
-| Băng thông gateway | Tốn hơn vì mang thêm traffic | Giảm tải đường vào VPN |
-| Độ trễ tới dịch vụ Internet gần client | Có thể tăng do hairpin | Thường thuận lợi hơn cho dịch vụ public |
-| DNS và quản lý policy | Có thể tập trung nhưng vẫn cần kiểm chứng leak | Cần tách DNS theo suffix và routing |
-| Khả năng dùng LAN/printer local | Có thể bị hạn chế theo policy | Thường thuận tiện hơn, cũng tăng bề mặt tiếp xúc |
-| Risk exposure | VPN gateway tập trung thành điểm nghẽn | Endpoint có đường ngoài VPN đồng thời |
-| Người dùng ở mạng không ổn định | Có thể chịu tác động tới mọi ứng dụng | Có thể giảm ảnh hưởng tới app ngoài tunnel |
+| Internet egress monitoring | Can be centralized at gateway if no bypass exists | Partial traffic exits directly; needs endpoint/security controls |
+| Gateway bandwidth | Higher as it carries extra traffic | Reduces inbound VPN load |
+| Latency to nearby public services | Can increase due to hairpinning | Usually better for public services |
+| DNS and policy management | Can centralize yet still requires leak verification | Requires splitting DNS by suffix and routing |
+| Local LAN/printer access | May be restricted by policy | Often smoother, also expands exposure surface |
+| Risk exposure | Centralized VPN gateway becomes bottleneck | Endpoint maintains simultaneous off-VPN links |
+| Users on unstable links | Can degrade all applications | May reduce impact on out-of-tunnel apps |
 
-**Không mặc định full tunnel luôn an toàn hơn.** Một full tunnel thiếu giám sát, phân quyền hay HA vẫn rủi ro. Ngược lại split tunnel có thể phù hợp nếu endpoint được quản trị, DNS policy rõ và các ứng dụng nhạy cảm được bảo vệ độc lập.
+**Do not assume full tunnel is always safer.** A full tunnel lacking monitoring, authorization, or HA remains risky. Conversely, split tunnel can fit well when endpoints are managed, DNS policies are clear, and sensitive apps have independent protection.
 
-### 13.2. Tính cả IPv6
+### 13.2. Include IPv6
 
-Nếu chỉ định tuyến **0.0.0.0/0** qua VPN nhưng client có IPv6 Internet trực tiếp, một số ứng dụng có thể đi qua IPv6 ngoài tunnel. Với full tunnel dual-stack, cần xác định **::/0**, IPv6 firewall, DNS AAAA và hành vi của ứng dụng. Nếu gateway không hỗ trợ IPv6, phải có chính sách rõ để tránh leak hoặc mất kết nối.
+Routing only **0.0.0.0/0** through VPN while the client has direct IPv6 Internet allows apps to use IPv6 outside the tunnel. Dual-stack full tunnels must cover **::/0**, IPv6 firewalls, AAAA DNS, and application behavior. If the gateway lacks IPv6 support, enforce explicit policies to prevent leaks or broken connectivity.
 
-### 13.3. Kill switch và điều kiện mất VPN
+### 13.3. Kill switch and VPN-loss conditions
 
-Một số client hoặc host firewall có thể chặn traffic bên ngoài VPN khi tunnel mất (**kill switch**). Đây là chính sách quan trọng với những nhóm thiết bị nhạy cảm, nhưng có thể gây gián đoạn nếu áp dụng sai, nhất là captive portal, DHCP, DNS bootstrap và phần mềm quản trị.
+Some clients or host firewalls can block out-of-tunnel traffic if the VPN drops (**kill switch**). This is important for sensitive device groups, yet can cause outages if misapplied—especially around captive portals, DHCP, DNS bootstrap, and management tools.
 
-Cần thử **tunnel mất, reconnect, boot/login, sleep/wake và network switching** để xác định có traffic rò ra ngoài hay không và liệu người dùng còn đường hỗ trợ/khôi phục hợp lệ.
+Test **tunnel drops, reconnects, boot/login, sleep/wake, and network switching** to verify whether traffic leaks and whether users retain valid recovery/support paths.
 
-## 14. DNS, split DNS và quyền riêng tư trong VPN
+## 14. DNS, split DNS, and privacy in VPNs
 
-VPN làm thay đổi **đường đi tới resolver**, nhưng không tự bảo đảm mọi ứng dụng dùng resolver doanh nghiệp.
+A VPN alters the **path to resolvers**, yet does not automatically force every application to use enterprise resolvers.
 
-### 14.1. Các vấn đề phổ biến
+### 14.1. Common issues
 
-- **Split DNS:** tên nội bộ chỉ được resolver công ty phân giải đúng.
-- **Browser DoH override:** browser có thể chọn resolver riêng khác OS/VPN.
-- **DNS leak:** query đi ngoài đường DNS mong muốn theo policy.
-- **IPv6 resolver ngoài chính sách:** client vẫn dùng resolver IPv6 không thuộc VPN.
-- **DNS cache:** tên được phân giải trước khi kết nối có thể còn trong cache.
-- **Gateway HA:** khi VPN gateway thay đổi, địa chỉ DNS hoặc route tới DNS phải còn hợp lệ.
-- **DNSSEC validation và DNS filtering:** là lớp khác với mã hóa tunnel; cần quyết định nơi thực thi.
+- **Split DNS:** internal names resolve properly only via corporate resolvers.
+- **Browser DoH override:** browsers may choose independent resolvers bypassing OS/VPN.
+- **DNS leak:** queries traverse an unintended DNS path against policy.
+- **Out-of-policy IPv6 resolvers:** clients continue querying non-VPN IPv6 resolvers.
+- **DNS cache:** names resolved pre-connect may linger in caches.
+- **Gateway HA:** when switching VPN gateways, DNS addresses or routes to DNS must stay valid.
+- **DNSSEC validation and DNS filtering:** separate layers from tunnel encryption; decide where they are enforced.
 
-### 14.2. Ma trận minh họa
+### 14.2. Illustrative matrix
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Máy managed vào app.corp.example qua VPN | Truy vấn tới resolver private đã phê duyệt và nhận IP nội bộ đúng |
-| Full-tunnel client tìm public site | DNS policy và Internet egress đi đúng đường được quản lý |
-| Split-tunnel client tìm public site | Có thể dùng resolver ngoài nếu policy cho phép, cần ghi rõ |
-| Browser bật DoH riêng | Phải phù hợp enterprise/browser policy và không làm hỏng private zones |
-| VPN mất | Không gửi truy vấn private zone tới resolver public ngoài ý muốn |
-| Client IPv6 | DNS và route IPv6 không tạo đường rò ra ngoài |
+| Managed machine accessing app.corp.example via VPN | Queries approved private resolver and receives right internal IP |
+| Full-tunnel client reaching public site | DNS policy and Internet egress take managed path |
+| Split-tunnel client reaching public site | May use external resolver if policy permits; document clearly |
+| Browser with custom DoH enabled | Must comply with enterprise/browser policy without breaking private zones |
+| VPN drops | Must not send private-zone queries to public resolvers unexpectedly |
+| IPv6 client | IPv6 DNS and routes create no out-of-policy leaks |
 
-Không thể xác định DNS leak chỉ từ một kết nối HTTPS tới IP public, vì đó có thể là truy cập ứng dụng thông thường. Cần biết **resolver thực tế, giao diện mạng, thời điểm và tên/loại query**.
+You cannot determine a DNS leak solely from an HTTPS connection to a public IP, as that may be normal app traffic. Inspect **actual resolvers, network interfaces, timestamps, and query names/types**.
 
-## 15. Phân đoạn, firewall và quyền sau khi VPN kết nối
+## 15. Segmentation, firewalls, and post-connect permissions
 
-Một cấu hình VPN có thể bảo vệ lưu lượng tốt nhưng vẫn tạo **lateral movement path** quá rộng nếu cấp route tới tất cả subnet.
+A VPN setup can encrypt traffic well yet still create an overly broad **lateral movement path** if it opens routes to all subnets.
 
-### 15.1. Ma trận phân quyền đề xuất
+### 15.1. Recommended authorization matrix
 
-Giả sử doanh nghiệp có:
+Suppose an enterprise has:
 
 - VPN subnet: 10.77.0.0/24.
 - Staff application: 10.20.20.0/24.
@@ -597,527 +597,527 @@ Giả sử doanh nghiệp có:
 - Management jump host: 10.20.99.10.
 - Internal DNS: 10.20.1.53.
 
-| Vai trò | Nguồn đã xác thực | Đích/port | Kỳ vọng |
+| Role | Authenticated source | Target/port | Expected |
 |---|---|---|---|
-| Employee | Client thuộc role Employee | App HTTPS TCP/443 | Allow |
-| Employee | Client thuộc role Employee | DB TCP/5432 | Deny |
-| Employee | Client thuộc role Employee | Jump host TCP/22 | Deny |
-| Admin | Client đạt Admin role + posture | Jump host TCP/22 hoặc giao thức quản trị được duyệt | Allow theo policy |
-| Admin | Client thuộc Admin role | DB direct TCP/5432 | Deny trừ khi có quyền riêng |
-| Managed client | Tunnel endpoint đã hợp lệ | Resolver nội bộ UDP/TCP 53 hoặc giao thức DNS đã duyệt | Allow |
-| Unknown/unmanaged | Không hoàn tất xác thực/authorization | Mọi mạng nội bộ | Deny |
+| Employee | Client in Employee role | App HTTPS TCP/443 | Allow |
+| Employee | Client in Employee role | DB TCP/5432 | Deny |
+| Employee | Client in Employee role | Jump host TCP/22 | Deny |
+| Admin | Client meeting Admin role + posture | Jump host TCP/22 or approved admin protocol | Allow per policy |
+| Admin | Client in Admin role | Direct DB TCP/5432 | Deny unless separate grant |
+| Managed client | Valid tunnel endpoint | Internal resolver UDP/TCP 53 or approved DNS protocol | Allow |
+| Unknown/unmanaged | Incomplete authN/authZ | All internal networks | Deny |
 
-**Một AllowedIPs của WireGuard hoặc traffic selector IPsec không thay cho ma trận trên.** Cần enforcement tại gateway/firewall/ZTNA và xác minh cả luồng được phép lẫn bị cấm.
+**WireGuard AllowedIPs or IPsec traffic selectors do not replace this matrix.** Enforce at the gateway/firewall/ZTNA and verify both permitted and denied flows.
 
 ### 15.2. Identity-aware segmentation
 
-Nếu tổ chức gắn user/session với virtual IP động, policy phải xác định **identity→address/session mapping theo thời gian**. Nếu IP pool tái sử dụng nhưng firewall policy cache hoặc log không cập nhật, một kết nối cũ có thể bị gán nhầm role.
+If users/sessions get dynamic virtual IPs, policies must track **identity→address/session mapping over time**. If pool IPs are reused while firewall policy caches or logs lag, a stale mapping can apply the wrong role.
 
-Với workload thay IP thường xuyên, cân nhắc policy theo identity/nhóm được quản lý nếu gateway hỗ trợ thực thi đáng tin. Dù dùng role, phải bảo vệ quyền sửa nhóm trong IdP, controller và control plane.
+For workloads or users with changing IPs, consider managed identity/group-based policies if the gateway enforces them reliably. Even with role-based controls, protect group modification rights in IdP, controllers, and the control plane.
 
-### 15.3. Không quên return path
+### 15.3. Do not forget the return path
 
-Client có virtual IP 10.77.0.2 tới App 10.20.20.15. Nếu App hoặc gateway nội bộ không có route trả về 10.77.0.0/24 (hoặc NAT phù hợp), request có thể đi đến nhưng response mất. Firewall stateful có thể chặn response đi sai đường.
+A client with virtual IP 10.77.0.2 reaches App 10.20.20.15. If the App or internal gateway lacks a return route to 10.77.0.0/24 (or proper NAT), requests arrive yet responses vanish. Stateful firewalls may drop responses taking asymmetric paths.
 
-**Một đường đi VPN thành công phải có chiều đi, chiều về, NAT/route và policy phù hợp ở từng điểm.**
+**A working VPN path requires valid forward path, return path, NAT/routing, and policies at every hop.**
 
-## 16. Logging, giám sát và IDS/IPS đối với VPN
+## 16. Logging, monitoring, and IDS/IPS for VPN
 
-Trong tunnel đã mã hóa, sensor trên Internet thường chỉ nhìn thấy **metadata lớp ngoài** và không đọc được packet IP nội bộ. Khi VPN kết thúc tại gateway, các lớp giám sát phía sau có thể nhìn thấy traffic đã giải mã nếu được đặt đúng chỗ.
+In an encrypted tunnel, Internet-side sensors see only **outer metadata** and cannot read inner IP packets. Once the VPN terminates at the gateway, downstream monitoring layers can inspect decrypted traffic if placed appropriately.
 
 ~~~mermaid
 flowchart LR
     C[Remote Client] -->|Encrypted tunnel| G[VPN Gateway]
     OBS1[External firewall / NIDS] -.Outer metadata.-> G
-    G -->|Inner traffic sau kiểm tra| FW[Internal firewall]
+    G -->|Inner traffic after checks| FW[Internal firewall]
     FW --> APP[Application]
     G -.Auth/session logs.-> SIEM[SIEM]
     FW -.Flow/deny logs.-> SIEM
     APP -.App/identity logs.-> SIEM
 ~~~
 
-### 16.1. Nguồn dữ liệu nên ghép
+### 16.1. Data sources to correlate
 
-| Nguồn | Dữ liệu có thể cho biết | Không chứng minh riêng lẻ |
+| Source | Data it provides | What it does not prove alone |
 |---|---|---|
-| WireGuard peer stats | Last handshake, transfer bytes, peer key identity | User hiện tại đã qua MFA hay đã mở API thành công |
-| IKEv2/IPsec gateway | IKE/CHILD SA, authentication result, rekey, tunnel errors | Mọi ứng dụng phía sau đã được cấp quyền |
-| TLS VPN gateway | User/session, source IP, endpoint, authorization/profile | Host không nhiễm mã độc |
-| IdP/RADIUS/MFA | Identity, policy result, thời điểm xác thực | Người đó thực hiện mọi flow từ endpoint |
-| DHCP/IPAM/VPN pool | Mapping IP tunnel với session/peer | Mapping hiện tại đúng cho log lịch sử |
-| Firewall/flow/NIDS | Source, destination, port, rule, allow/deny, behavior | Một deny nghĩa tấn công thành công |
-| EDR/MDM | Thiết bị, posture, process theo khả năng agent | Tất cả traffic ở các host khác |
-| App/SSH/DB logs | Đăng nhập/authorization và kết quả nghiệp vụ | Toàn bộ đường mạng an toàn |
+| WireGuard peer stats | Last handshake, transfer bytes, peer key identity | Current user passed MFA or opened API successfully |
+| IKEv2/IPsec gateway | IKE/CHILD SA, auth result, rekey, tunnel errors | Downstream apps authorized the user |
+| TLS VPN gateway | User/session, source IP, endpoint, authorization/profile | Host is free of malware |
+| IdP/RADIUS/MFA | Identity, policy result, authentication timestamp | That person initiated every flow from endpoint |
+| DHCP/IPAM/VPN pool | Mapping tunnel IP to session/peer | Current mapping applies to historical logs |
+| Firewall/flow/NIDS | Source, destination, port, rule, allow/deny, behavior | A deny means an attack succeeded |
+| EDR/MDM | Device, posture, processes per agent capability | All traffic on other hosts |
+| App/SSH/DB logs | Login/authorization and business outcome | Entire network path is secure |
 
-### 16.2. Những trường quan trọng cho VPN log
+### 16.2. Important fields for VPN logs
 
-- Event time có timezone/UTC và ingest time.
-- Gateway instance/region và version chính sách.
-- Peer key ID hoặc certificate fingerprint, **không log private key**.
-- User identity, IdP session/role và MFA result khi có.
-- Device ID/posture status và phương thức quản trị nếu có.
+- Event time with timezone/UTC and ingest time.
+- Gateway instance/region and policy version.
+- Peer key ID or certificate fingerprint; **never log private keys**.
+- User identity, IdP session/role, and MFA result where available.
+- Device ID/posture status and management method if available.
 - Public source IP/port, virtual tunnel IP, routing domain.
-- Session start/end, reconnect/rekey, nguyên nhân lỗi.
-- VPN protocol/transport, cipher/profile được thương lượng khi áp dụng.
-- Rule/zone, đường vào những tài nguyên quan trọng.
-- Alert mất log/collector, clock drift hoặc HA failover.
+- Session start/end, reconnect/rekey, failure reason.
+- VPN protocol/transport, negotiated cipher/profile where applicable.
+- Rule/zone and paths into critical resources.
+- Alerts for log/collector loss, clock drift, or HA failover.
 
-**Gắn một event với user phải dựa trên mapping tại thời điểm đó.** NAT, DHCP, VPN IP pool và cloud workload đều có thể tái sử dụng địa chỉ.
+**Attributing an event to a user must rely on point-in-time mappings.** NAT, DHCP, VPN IP pools, and cloud workloads reuse addresses.
 
-### 16.3. Phát hiện bất thường
+### 16.3. Anomaly detection
 
-Các tín hiệu đáng xem:
-- Nhiều đăng nhập thất bại vào gateway hoặc account.
-- Một user đăng nhập từ thiết bị/địa điểm khác baseline (cần thận trọng với IP geolocation).
-- Client mới truy cập nhiều subnet/port quản trị ngoài role.
-- Peer key/certificate từng bị thu hồi vẫn cố kết nối.
-- Tăng session, CPU, handshake errors hoặc tunnel churn.
-- Đổi route/DNS/role bất thường sau kết nối.
-- Khối lượng egress từ tài sản nhạy cảm vượt baseline.
+Signals worth watching:
+- Multiple failed logins to gateway or account.
+- User logging in from a baseline-anomalous device/location (treat IP geolocation carefully).
+- Client probing multiple unauthorized subnets/admin ports.
+- Previously revoked peer keys/certificates attempting connection.
+- Spikes in sessions, CPU, handshake errors, or tunnel churn.
+- Unexpected route/DNS/role shifts post-connect.
+- Egress volume from sensitive assets exceeding baseline.
 
-Một cảnh báo này **không tự chứng minh account bị chiếm**. Cần xác minh IdP/EDR, thay đổi kinh doanh, NAT/ISP và kết quả ứng dụng.
+A single alert **does not prove account compromise**. Cross-check IdP/EDR, business changes, NAT/ISPs, and application results.
 
-## 17. Gateway HA, route failover và độ sẵn sàng
+## 17. Gateway HA, route failover, and availability
 
-Remote-access VPN có thể trở thành điểm lỗi tập trung. Khi gateway mất, việc hai ISP vẫn hoạt động không đủ để duy trì phiên.
+Remote-access VPNs can become single points of failure. When a gateway drops, having dual ISPs is insufficient to keep sessions alive.
 
-### 17.1. Các câu hỏi HA cần trả lời
+### 17.1. HA questions to answer
 
-- Có nhiều gateway/region/AZ không, hoạt động active-active hay active-standby?
-- Client khám phá gateway dự phòng bằng DNS, load balancer hay cơ chế của sản phẩm?
-- Khi endpoint/gateway IP đổi, WireGuard/IPsec/TLS VPN có cần re-handshake hoặc reconnect không?
-- Có chia sẻ session/SA state không, hay application session phải khởi tạo lại?
-- Tunnel IP/DNS/route có đổi làm rơi các TCP session đang mở không?
-- Backend firewall/ACL và policy giống nhau trên mọi gateway?
-- Gateway còn đủ CPU, băng thông và license khi toàn bộ user dồn về một phía?
-- Monitoring, IdP, PKI và DNS có đường dự phòng tương ứng không?
+- Are there multiple gateways/regions/AZs running active-active or active-standby?
+- Do clients discover backup gateways via DNS, load balancer, or product mechanisms?
+- When endpoint/gateway IPs switch, do WireGuard/IPsec/TLS VPNs need to re-handshake or reconnect?
+- Is session/SA state shared, or must application sessions re-initiate?
+- Do tunnel IP/DNS/route changes drop open TCP sessions?
+- Are backend firewalls/ACLs and policies identical across all gateways?
+- Do surviving gateways have enough CPU, bandwidth, and licenses when all users fail over to one side?
+- Do monitoring, IdP, PKI, and DNS have matching redundancy?
 
-### 17.2. Failover không bảo đảm continuity của mọi kết nối
+### 17.2. Failover does not guarantee continuity of all connections
 
-Một gateway mới có thể không sở hữu session state cũ, và public IP/source NAT có thể đổi. Giao thức/client có thể phục hồi tunnel nhanh nhưng **TCP/SSH/DB session đang mở vẫn có thể mất**, tùy topology và hỗ trợ HA.
+A failover gateway may lack prior session state, and public/source NAT IPs may change. Protocols/clients may recover the tunnel quickly while **active TCP/SSH/DB sessions still drop**, depending on topology and HA support.
 
-Nên định nghĩa:
+Define separately:
 - **Tunnel reconnection time**.
-- **Application recovery time** cho giao dịch mới.
-- **Session continuity** riêng cho phiên đang mở.
-- **Security policy parity** khi chuyển gateway.
-- **Failback stability** và các lỗi flapping.
+- **Application recovery time** for new transactions.
+- **Session continuity** specifically for open sessions.
+- **Security policy parity** when switching gateways.
+- **Failback stability** and flapping risks.
 
-### 17.3. Lưu lượng quản trị khi sự cố
+### 17.3. Administrative traffic during incidents
 
-Đường truy cập **out-of-band** tới gateway, PKI và control plane quan trọng nếu sự cố VPN chặn chính nhóm vận hành. Tuy nhiên OOB cũng phải được bảo vệ bằng identity, MFA, logging và quy trình emergency access.
+**Out-of-band** access to gateways, PKI, and the control plane is vital if a VPN outage locks out operations staff. Still, OOB must also be protected with identity, MFA, logging, and emergency access procedures.
 
-## 18. MTU, encapsulation, latency và năng lực gateway
+## 18. MTU, encapsulation, latency, and gateway capacity
 
-Một tunnel thêm header/metadata, làm **effective MTU** của packet bên trong giảm so với đường vật lý. Nếu không được xử lý, có thể xuất hiện tình huống **ping nhỏ thành công nhưng tải file hoặc TLS handshake lớn lại chậm/timeout**.
+A tunnel adds headers/metadata, lowering **effective MTU** of inner packets relative to the physical path. If unaddressed, **small pings succeed yet file transfers or large TLS handshakes stall/timeout**.
 
-### 18.1. MTU và Path MTU Discovery
+### 18.1. MTU and Path MTU Discovery
 
-- WireGuard thường chạy qua UDP và thêm overhead của UDP/IP/tunnel.
-- IPsec ESP/NAT-T thêm overhead theo mode, cipher và đường NAT.
-- TLS VPN có thêm overhead của transport, TLS/control/data framing và interface tunnel tùy sản phẩm.
-- Với IPv4/IPv6, Path MTU Discovery và ICMP lỗi liên quan cần hoạt động phù hợp.
-- TCP MSS clamping có thể là một công cụ xử lý một số tình huống TCP tunnel, không thay cho sửa nguyên nhân.
+- WireGuard normally runs over UDP and adds UDP/IP/tunnel overhead.
+- IPsec ESP/NAT-T adds overhead based on mode, cipher, and NAT path.
+- TLS VPN adds transport, TLS/control/data framing, and virtual interface overhead per product.
+- For IPv4/IPv6, Path MTU Discovery and related ICMP errors must function properly.
+- TCP MSS clamping can mitigate certain TCP tunnel issues, though it does not fix root causes.
 
-Không dùng một MTU “chuẩn cho mọi VPN” khi môi trường còn có PPPoE, GRE, cloud overlay hoặc IPsec bọc thêm nhiều lớp. Hãy đo và kiểm chứng ở đường thực tế được cấp phép.
+Do not apply a single "universal VPN MTU" when environments involve PPPoE, GRE, cloud overlays, or nested IPsec layers. Measure and verify on authorized actual paths.
 
-### 18.2. Đo throughput/latency công bằng
+### 18.2. Fair throughput/latency benchmarking
 
-Nếu benchmark ba lựa chọn, giữ các điều kiện giống nhau:
-- Cùng client/server, OS/kernel, CPU và năng lực NIC.
-- Cùng đường mạng, loss/jitter, cùng tải và thời điểm.
-- Cùng policy firewall, logging và TLS/application workload.
-- Đo cả **single flow và multi-flow** nếu cần.
-- Có thử small/large packet, long-lived session, reconnect và roaming.
-- Theo dõi CPU per packet, packet drop, p95/p99 và application success.
+When benchmarking the three options, hold conditions equal:
+- Same client/server, OS/kernel, CPU, and NIC capabilities.
+- Same network path, loss/jitter, load, and test window.
+- Same firewall policy, logging, and TLS/application workload.
+- Measure both **single-flow and multi-flow** where needed.
+- Test small/large packets, long-lived sessions, reconnects, and roaming.
+- Track per-packet CPU, packet drops, p95/p99, and application success.
 
-**Throughput VPN cao không bảo đảm latency ứng dụng thấp**, nếu DB, DNS, authentication hoặc route backend là nút nghẽn.
+**High VPN throughput does not ensure low application latency** if DB, DNS, authentication, or backend routing is the bottleneck.
 
-### 18.3. DDoS và bảo vệ gateway
+### 18.3. DDoS and gateway protection
 
-VPN gateway có thể đối mặt với:
-- UDP/ESP floods hoặc lưu lượng kết nối lớn.
+VPN gateways can face:
+- UDP/ESP floods or high connection volumes.
 - IKE/TLS handshake/authentication overload.
-- Credential stuffing/password spraying vào cổng đăng nhập.
-- Khai thác lỗ hổng sản phẩm, giao diện quản trị public.
-- Log pipeline đầy và monitoring bị mất trong giờ cao điểm.
+- Credential stuffing/password spraying against login portals.
+- Product vulnerability exploits or exposed public admin UIs.
+- Saturated log pipelines and blind monitoring during peaks.
 
-Cần bảo vệ **network edge, rate limiting/anti-abuse phù hợp, patching, MFA, admin plane isolation, upstream DDoS protection và capacity/HA**. Không công bố địa chỉ quản trị gateway trên cùng giao diện truy cập người dùng nếu không có chính sách bảo vệ phù hợp.
+Protect **network edges, suitable rate limiting/anti-abuse, patching, MFA, admin plane isolation, upstream DDoS protection, and capacity/HA**. Never expose gateway admin interfaces on the same user access surface without strong protection.
 
-## 19. Quy trình ra quyết định có cấu trúc
+## 19. Structured decision-making process
 
-Để chọn VPN, nhóm kiến trúc nên viết **yêu cầu bắt buộc** trước rồi mới đánh giá ưu/nhược điểm.
+To select a VPN, architecture teams should write **mandatory requirements** first before weighing pros and cons.
 
-### 19.1. Bước 1 — Xác định use case
+### 19.1. Step 1 — Define the use case
 
-- Nhân viên từ xa truy cập app theo role?
-- Kỹ sư cần SSH/RDP vào jump host?
-- Chi nhánh kết nối trung tâm qua hai ISP?
-- Đối tác BYOD chỉ cần một website?
-- Service cloud liên lạc tới data center?
-- Thiết bị IoT/OT không có khả năng cài client mới?
+- Remote employees accessing apps by role?
+- Engineers needing SSH/RDP into jump hosts?
+- Branch sites linking to headquarters over dual ISPs?
+- BYOD partners needing only one website?
+- Cloud services talking to on-prem data centers?
+- IoT/OT devices unable to install modern clients?
 
-**Không gộp những use case này vào một kết luận chung.**
+**Do not collapse these distinct use cases into one generic verdict.**
 
-### 19.2. Bước 2 — Phân loại yêu cầu bắt buộc
+### 19.2. Step 2 — Classify mandatory requirements
 
-Ví dụ:
+Example:
 
-| Nhóm | Câu hỏi / yêu cầu |
+| Group | Questions / requirements |
 |---|---|
-| Identity | SSO, MFA, user/device certificate, posture có bắt buộc? |
-| Connectivity | Chỉ TCP/443 được phép hay UDP/IKEv2 dùng được? |
-| Application | Truy cập full subnet, một ứng dụng web, SSH/RDP hay UDP custom? |
-| Client | OS/browser/version có hỗ trợ, có cần agent? |
-| Security | Quản lý khóa, authorization theo role, revoke, audit, segmentation |
-| Privacy | DNS/Internet egress, split tunnel, địa điểm xử lý log |
-| Availability | Gateway HA, roaming, RTO, failover và capacity |
+| Identity | Are SSO, MFA, user/device certificates, posture mandatory? |
+| Connectivity | Only TCP/443 permitted, or can UDP/IKEv2 run? |
+| Application | Full subnet access, one web app, SSH/RDP, or custom UDP? |
+| Client | Supported OSes/browsers/versions; is an agent feasible? |
+| Security | Key management, role-based AuthZ, revocation, audit, segmentation |
+| Privacy | DNS/Internet egress, split tunnel, log processing location |
+| Availability | Gateway HA, roaming, RTO, failover, and capacity |
 | Operations | IaC/MDM, API controller, PKI, IdP, monitoring, support |
-| Compliance | Yêu cầu thuật toán, chứng chỉ, lưu log, cách đánh giá sản phẩm |
-| Cost | License, appliance, cloud egress, support và vận hành |
+| Compliance | Algorithm mandates, certifications, log retention, product assessment |
+| Cost | Licensing, appliances, cloud egress, support, and operations |
 
-Nếu một giải pháp **không đáp ứng yêu cầu bắt buộc**, không nên chọn chỉ vì đạt điểm throughput cao.
+If a solution **fails a mandatory requirement**, do not choose it simply for high throughput scores.
 
-### 19.3. Bước 3 — Chọn ứng viên phù hợp
+### 19.3. Step 3 — Shortlist suitable candidates
 
-Ví dụ khung đánh giá, dùng dấu **cần xác minh** thay vì mặc định PASS:
+Example evaluation framework marking **needs verification** rather than assuming PASS:
 
-| Trường hợp | Ứng viên hợp lý để đánh giá trước | Điều kiện bắt buộc kiểm chứng |
+| Scenario | Reasonable candidates to evaluate first | Mandatory verification items |
 |---|---|---|
-| Site-to-site router/firewall–cloud managed | IKEv2/IPsec | Profile của provider, BGP, HA, PSK/cert rotation, policy |
-| Remote access trên laptop được quản trị | IKEv2/IPsec hoặc TLS VPN; WireGuard có controller | SSO/MFA, posture, revoke, OS client và DNS |
-| Remote access trong mạng chỉ cho proxy/HTTPS | TLS VPN phù hợp transport/proxy | Gateway thật sự hỗ trợ mạng/proxy đó và xác thực đúng |
-| Tunnel giữa host/service do đội vận hành quản lý | WireGuard hoặc IKEv2/IPsec | Key lifecycle, route, policy và automation |
-| Clientless web của đối tác | TLS application portal/proxy | Per-app authorization, MFA, browser/SSO và dữ liệu |
-| Thiết bị nhúng ít tài nguyên | Chọn theo stack được hỗ trợ và bảo trì | Cryptographic support, secure key storage và update path |
+| Router/firewall–managed cloud site-to-site | IKEv2/IPsec | Provider profiles, BGP, HA, PSK/cert rotation, policies |
+| Remote access on managed laptops | IKEv2/IPsec or TLS VPN; WireGuard with controller | SSO/MFA, posture, revocation, OS clients, and DNS |
+| Remote access on proxy/HTTPS-only links | TLS VPN with matching transport/proxy | Gateway genuinely supports that network/proxy and proper auth |
+| Tunnels between ops-managed hosts/services | WireGuard or IKEv2/IPsec | Key lifecycle, routes, policies, and automation |
+| Partner clientless web access | TLS application portal/proxy | Per-app authorization, MFA, browser/SSO, and data controls |
+| Resource-constrained embedded devices | Select by supported and maintained stack | Crypto support, secure key storage, and update path |
 
-### 19.4. Bước 4 — Bảng điểm có trọng số
+### 19.4. Step 4 — Weighted scoring matrix
 
-Có thể dùng mô hình nội bộ để so sánh **sản phẩm và cấu hình cụ thể**, không chấm điểm “giao thức trừu tượng”:
+Use an internal scoring model to compare **specific products and configurations**, not "abstract protocols":
 
 ~~~text
-Điểm ứng viên = tổng (trọng số yêu cầu_i × điểm kiểm chứng_i)
+Candidate score = sum (requirement_weight_i × verified_score_i)
 
-Trọng số tổng = 100%
-Điểm kiểm chứng_i: chỉ chấm sau demo/POC/tài liệu đã xác minh
-Yêu cầu bắt buộc: FAIL thì loại ứng viên, không cộng điểm bù.
+Total weight = 100%
+verified_score_i: scored only after verified demo/POC/docs
+Mandatory requirements: FAIL disqualifies candidate; no compensating points.
 ~~~
 
-Một ví dụ phân bổ trọng số cho remote access của doanh nghiệp:
+Illustrative weight allocation for enterprise remote access:
 
-| Tiêu chí | Trọng số minh họa |
+| Criterion | Illustrative weight |
 |---|---:|
-| Xác thực/SSO/MFA, posture và revoke | 30% |
-| Phân quyền/segmentation và audit | 25% |
+| Auth/SSO/MFA, posture, and revocation | 30% |
+| Authorization/segmentation and audit | 25% |
 | Client compatibility + NAT/proxy/roaming | 20% |
-| HA, performance và DNS | 15% |
+| HA, performance, and DNS | 15% |
 | Automation, support, cost | 10% |
-| **Tổng** | **100%** |
+| **Total** | **100%** |
 
-Các tỷ trọng là ví dụ để giải thích phương pháp, không phải chuẩn công nghiệp. Với kết nối site-to-site, interoperability và dynamic routing có thể cần trọng số cao hơn.
+Weights are illustrative to explain the method, not an industry standard. For site-to-site links, interoperability and dynamic routing may warrant higher weights.
 
-### 19.5. Bước 5 — POC và lựa chọn có điều kiện
+### 19.5. Step 5 — POC and conditional selection
 
-Thử kết nối từ **mạng/thiết bị đại diện** và so sánh các sản phẩm theo cùng test matrix. Báo cáo:
+Test connectivity from **representative networks/devices** and compare products against the same test matrix. Report:
 
-- Kịch bản, threat model, requirement ID.
-- Sản phẩm/version/profile, không chỉ tên WireGuard/IPsec/TLS VPN.
-- Kết quả positive/negative testing và SSO/MFA/revoke.
+- Scenarios, threat model, requirement IDs.
+- Specific product/version/profile, not just WireGuard/IPsec/TLS VPN.
+- Positive/negative test results and SSO/MFA/revocation.
 - Throughput, latency, roaming, NAT/proxy, HA, IPv6/DNS.
-- Đường quản trị, audit, ownership và cost.
-- Các giới hạn đã biết và phương án giảm rủi ro.
+- Management paths, audit, ownership, and cost.
+- Known limitations and risk mitigations.
 
-## 20. Ma trận kiểm thử trước khi triển khai
+## 20. Pre-deployment test matrix
 
-| ID | Điều kiện | Kỳ vọng | Nguồn bằng chứng |
+| ID | Condition | Expected | Evidence source |
 |---|---|---|---|
-| T01 | Client được cấp quyền, gateway bình thường | Kênh được xác thực và tunnel/portal hoạt động | VPN session + identity log |
-| T02 | Chứng chỉ gateway sai/tên không khớp | Client từ chối xác thực sai | TLS/IKE client logs |
-| T03 | Peer key/client cert không được cấp phép | Không mở quyền truy cập | Gateway deny + config |
-| T04 | Tài khoản chưa hoàn tất MFA | Không cấp session theo policy | IdP + VPN gateway logs |
-| T05 | User hợp lệ truy cập app được cấp quyền | HTTPS/API transaction thành công | Firewall + app logs |
-| T06 | User thường truy cập DB quản trị trực tiếp | Bị deny | Gateway/segmentation logs |
-| T07 | Peer/user được thu hồi | Không tạo mới session; xử lý session đang có theo policy | Revocation + session logs |
-| T08 | Client chuyển Wi-Fi sang mạng di động | Reconnect/roam theo mục tiêu | Client logs + app SLO |
-| T09 | IPv4 full tunnel | Không rò traffic ngoài policy | Route, firewall, flow |
-| T10 | IPv6 dual-stack | IPv6 đi đúng policy hoặc bị hạn chế rõ ràng | IPv6 route/flow |
-| T11 | Truy vấn tên private qua VPN | Resolver được duyệt, đáp ứng đúng | DNS client + resolver logs |
-| T12 | Browser dùng DoH riêng | Không bypass private DNS/policy ngoài ý muốn | Browser settings + DNS telemetry |
-| T13 | Client sau CGNAT | Kết nối được nếu transport được phép | Outer flow, handshake, session |
-| T14 | Client trong mạng có HTTP proxy | Chỉ PASS khi sản phẩm hỗ trợ cấu hình này | Client/proxy/gateway logs |
-| T15 | Gateway primary mất trong lab | Backup hoạt động, vẫn giữ access policy | HA, routing, app logs |
-| T16 | MTU thấp hơn đường chính | Request dữ liệu lớn không treo ngoài ngưỡng | PMTU/trace/app logs |
-| T17 | DNS hoặc IdP tạm lỗi | Fallback đúng policy, không tự mở quyền | Gateway/IdP logs |
-| T18 | Device posture không đạt | Không cấp tài nguyên nhạy cảm | MDM/EDR + policy |
-| T19 | User logout/disable account | Phiên và quyền được thu hồi theo thiết kế | IdP/VPN/app events |
-| T20 | Sensor/SIEM pipeline lỗi | Có cảnh báo thiếu telemetry | Health/ingestion logs |
-| T21 | Tunnel hoạt động nhưng route trả lời thiếu | Phát hiện lỗi và không đánh dấu PASS giả | Route/NAT + flow |
-| T22 | Gateway quá tải theo POC được duyệt | Thời gian/chi phí phục vụ trong giới hạn thiết kế | CPU/pps/bandwidth/SLO |
+| T01 | Authorized client, normal gateway | Authenticated channel and working tunnel/portal | VPN session + identity logs |
+| T02 | Bad gateway cert / name mismatch | Client rejects invalid authentication | TLS/IKE client logs |
+| T03 | Unauthorized peer key/client cert | Access not granted | Gateway deny + config |
+| T04 | Account incomplete MFA | Session denied per policy | IdP + VPN gateway logs |
+| T05 | Valid user accesses permitted app | HTTPS/API transaction succeeds | Firewall + app logs |
+| T06 | Regular user accesses admin DB directly | Denied | Gateway/segmentation logs |
+| T07 | Revoked peer/user | No new sessions; existing sessions handled per policy | Revocation + session logs |
+| T08 | Client switches Wi-Fi to cellular | Reconnect/roam meets target | Client logs + app SLO |
+| T09 | IPv4 full tunnel | No out-of-policy traffic leaks | Routes, firewall, flows |
+| T10 | IPv6 dual-stack | IPv6 follows policy or is explicitly restricted | IPv6 routes/flows |
+| T11 | Private name query over VPN | Approved resolver answers accurately | DNS client + resolver logs |
+| T12 | Browser uses custom DoH | Does not bypass private DNS/policy unintendedly | Browser settings + DNS telemetry |
+| T13 | Client behind CGNAT | Connects if transport is permitted | Outer flows, handshake, session |
+| T14 | Client behind HTTP proxy | PASS only if product supports this setup | Client/proxy/gateway logs |
+| T15 | Primary gateway loss in lab | Backup operates while preserving access policies | HA, routing, app logs |
+| T16 | MTU lower than main path | Large data requests do not hang past threshold | PMTU/trace/app logs |
+| T17 | Temporary DNS or IdP failure | Falls back per policy, never auto-opens access | Gateway/IdP logs |
+| T18 | Non-compliant device posture | Sensitive resources withheld | MDM/EDR + policy |
+| T19 | User logout/account disabled | Sessions and permissions revoked per design | IdP/VPN/app events |
+| T20 | Sensor/SIEM pipeline failure | Telemetry gap alert triggered | Health/ingestion logs |
+| T21 | Tunnel works yet return route missing | Failure caught; not falsely marked PASS | Route/NAT + flows |
+| T22 | Gateway under approved POC overload | Service time/cost stays within design limits | CPU/pps/bandwidth/SLO |
 
-Không test nào nên được ghi **PASSED** nếu không có thời gian, môi trường, dữ liệu kiểm chứng và owner. Những ca làm gián đoạn phải chạy trong **lab hoặc change window được phê duyệt** với rollback.
+No test should be marked **PASSED** without timestamp, environment, verification data, and owner. Disruptive cases must run in **lab or approved change windows** with rollback.
 
-### 20.1. Hai loại thử nghiệm bảo mật quan trọng
+### 20.1. Two crucial security test types
 
-**Positive tests**: tài khoản/thiết bị được phép truy cập đúng ứng dụng qua VPN và hoàn thành giao dịch.
+**Positive tests:** authorized accounts/devices reach permitted apps over VPN and complete transactions.
 
-**Negative tests**: khóa bị thu hồi, cert sai, user chưa MFA, device không đạt posture, guest/employee truy cập DB hoặc management trái quyền **vẫn bị chặn**.
+**Negative tests:** revoked keys, wrong certs, incomplete MFA, non-compliant devices, and unauthorized guest/employee access to DBs or management **remain blocked**.
 
-Chỉ kiểm thử “tunnel connected” mà không kiểm thử negative cases là chưa đủ để chốt giải pháp.
+Testing only "tunnel connected" without negative cases is insufficient to sign off on a solution.
 
-## 21. Thực hành quan sát an toàn trên máy được quản trị
+## 21. Safe observation practice on managed machines
 
-Các lệnh dưới đây nhằm **xem thông tin** trong lab hoặc trên máy đã được cấp quyền. Không cần tự triển khai gateway thật hoặc thử cấu hình vào hệ thống sản xuất.
+Commands below **inspect information** in labs or on authorized machines. No need to deploy real gateways or test configs against production systems.
 
-### 21.1. Linux: kiểm tra route và interface
+### 21.1. Linux: checking routes and interfaces
 
 ~~~bash
-# Xem interface và các địa chỉ IPv4/IPv6
+# View interfaces and IPv4/IPv6 addresses
 ip -br addr
 
-# Xem route hiện hành
+# View current routes
 ip -4 route show
 ip -6 route show
 
-# Xem luật policy routing
+# View policy routing rules
 ip rule show
 
-# Xem địa chỉ DNS và routing domains nếu dùng systemd-resolved
+# View DNS addresses and routing domains if using systemd-resolved
 resolvectl status
 ~~~
 
-Nếu máy dùng **WireGuard** và người học được cấp quyền kiểm tra:
+If the machine uses **WireGuard** and learners have inspection authorization:
 
 ~~~bash
-# Hiển thị trạng thái WireGuard peer/handshake/transfer, không xuất private key
+# Show WireGuard peer/handshake/transfer status without printing private keys
 sudo wg show
 
-# Quan sát quyết định route tới một server private của lab
+# Inspect route decision to a lab private server
 ip route get 10.20.20.15
 ~~~
 
-**Lưu ý:** output một số lệnh có thể chứa public IP, peer public key và tên interface nhạy cảm; không chia sẻ ra ngoài phạm vi quản trị. **Không dùng lệnh xuất toàn bộ cấu hình bao gồm private key** trong tài liệu, log hoặc ticket.
+**Note:** output from some commands may expose public IPs, peer public keys, and sensitive interface names; do not share outside administrative scope. **Never use commands that dump full configs containing private keys** into docs, logs, or tickets.
 
-### 21.2. Windows PowerShell: kiểm tra mạng client
+### 21.2. Windows PowerShell: checking client networking
 
 ~~~powershell
-# Xem interface/địa chỉ và route
+# View interfaces/addresses and routes
 Get-NetIPConfiguration
 Get-NetRoute |
   Select-Object DestinationPrefix, NextHop, InterfaceIndex, RouteMetric
 
-# Xem DNS server mà OS được cấu hình
+# View OS-configured DNS servers
 Get-DnsClientServerAddress
 
-# Kết nối kiểm tra TCP tới endpoint lab do mình quản trị
+# Test TCP connectivity to a self-managed lab endpoint
 Test-NetConnection -ComputerName 10.20.20.15 -Port 443
 ~~~
 
-Lệnh Test-NetConnection tạo một phép thử kết nối nhỏ tới port TCP; **không chứng minh tunnel bảo mật hoặc ứng dụng đã xác thực thành công**. Với sản phẩm VPN cụ thể, xem client/gateway logs theo hướng dẫn nhà sản xuất và chính sách doanh nghiệp.
+Test-NetConnection runs a small TCP port connection check; **it does not prove the tunnel is secure or the application authenticated**. For specific VPN products, check client/gateway logs per vendor guidance and corporate policy.
 
-### 21.3. IPsec trạng thái không đồng nghĩa application success
+### 21.3. IPsec status does not equal application success
 
-Nếu thiết bị/gateway có giao diện đọc status IKE/CHILD SA, cần kiểm tra:
+If an appliance/gateway exposes IKE/CHILD SA status, verify:
 
-- Peer được xác thực nào, đúng identity/certificate không.
-- IKE SA/CHILD SA có up/rekey đúng.
-- Traffic selectors, next-hop, route và NAT-T.
-- Counters hai chiều, replay/authentication failures.
-- Session/route sau khi roaming hoặc HA failover.
+- Which peer authenticated, matching expected identity/certificate.
+- IKE SA/CHILD SA are up and rekeying properly.
+- Traffic selectors, next-hop, routes, and NAT-T.
+- Bidirectional counters and replay/authentication failures.
+- Sessions/routes after roaming or HA failover.
 
-Sau đó mới kiểm tra ứng dụng thông qua request nhỏ **được cấp quyền**. Không lấy trạng thái “IKE SA established” làm bằng chứng app đã hoàn thành giao dịch.
+Only then test the application via a small **authorized request**. Never use "IKE SA established" as proof that an application completed a transaction.
 
-### 21.4. TLS VPN status không đồng nghĩa HTTPS tới app thành công
+### 21.4. TLS VPN status does not equal HTTPS to app success
 
-VPN portal có thể xác thực user thành công nhưng backend API vẫn trả 403, TLS certificate app sai hoặc proxy không hỗ trợ protocol cần dùng. Nên kiểm tra:
-- Gateway/portal authentication và authorization decision.
-- Per-app route/proxy rule.
-- HTTPS/TLS chứng chỉ backend.
-- Response code và application-level logs.
-- Session timeout/SSO token refresh.
+A VPN portal may authenticate a user successfully while the backend API still returns 403, the app's TLS certificate fails, or a proxy rejects the needed protocol. Inspect:
+- Gateway/portal authentication and authorization decisions.
+- Per-app route/proxy rules.
+- Backend HTTPS/TLS certificates.
+- Response codes and application-level logs.
+- Session timeouts/SSO token refreshes.
 
-## 22. Quy trình triển khai có kiểm soát
+## 22. Controlled deployment workflow
 
-### Giai đoạn A — Chuẩn bị thiết kế
+### Phase A — Design preparation
 
-1. Xác định danh sách tài sản, mạng, ứng dụng và nhóm người dùng.
-2. Chọn **loại truy cập cần cấp**: full network, subnet, per-app hoặc site-to-site.
-3. Dựng threat model và tiêu chí đánh giá theo mục 19.
-4. Thống nhất identity provider, MFA, device posture, secret/PKI, authorization.
-5. Thiết kế DNS, split/full tunnel, IPv6, NAT, firewall và route return.
-6. Chọn HA, capacity, monitoring, lifecycle và phương án recovery.
-7. Review data protection, logging retention và quyền truy cập.
-8. Có owner, approval và tài liệu rollback.
+1. Inventory assets, networks, apps, and user groups.
+2. Choose **access type to grant**: full network, subnet, per-app, or site-to-site.
+3. Build threat model and evaluation criteria per Section 19.
+4. Align identity provider, MFA, device posture, secrets/PKI, and authorization.
+5. Design DNS, split/full tunnel, IPv6, NAT, firewalls, and return routes.
+6. Select HA, capacity, monitoring, lifecycle, and recovery plans.
+7. Review data protection, log retention, and access rights.
+8. Secure owners, approvals, and rollback documentation.
 
-### Giai đoạn B — Pilot
+### Phase B — Pilot
 
-1. Chọn nhóm thiết bị/OS và vị trí mạng đại diện.
-2. Cấp identity/key/cert qua kênh an toàn, không dùng cùng credential cho nhiều thiết bị.
-3. Áp policy theo nhóm nhỏ, mặc định không mở toàn bộ subnet.
-4. Chạy positive và negative tests.
-5. Đo roaming, latency, DNS, IPv6, captive portal và client compatibility.
-6. Thu phản hồi user và số liệu vận hành.
-7. Sửa lỗi mà không tắt certificate validation/MFA để “cho chạy”.
+1. Select representative devices/OSes and network locations.
+2. Issue identities/keys/certs over secure channels; never reuse credentials across devices.
+3. Apply policies to a small group; do not open entire subnets by default.
+4. Run positive and negative tests.
+5. Measure roaming, latency, DNS, IPv6, captive portals, and client compatibility.
+6. Gather user feedback and operational telemetry.
+7. Fix defects without disabling certificate validation/MFA just to "make it work."
 
-### Giai đoạn C — Mở rộng và vận hành
+### Phase C — Rollout and operations
 
-1. Gán quyền/thiết bị theo quy trình onboarding.
-2. Tự động hóa certificate/key rotation và revoke nơi được hỗ trợ.
-3. Theo dõi VPN active sessions, auth failures, gateway health, HA và bandwidth.
-4. Tương quan traffic với firewall/IDS/EDR/app logs.
-5. Review access groups, idle peers và các key/cert không sử dụng.
-6. Cập nhật bản vá hệ điều hành, client/gateway và control plane.
-7. Diễn tập failover, expired cert, mất thiết bị và sự cố IdP/DNS.
-8. Hủy quyền khi offboarding và bảo toàn audit theo retention.
+1. Provision privileges/devices via onboarding workflows.
+2. Automate certificate/key rotation and revocation where supported.
+3. Track active VPN sessions, auth failures, gateway health, HA, and bandwidth.
+4. Correlate traffic with firewall/IDS/EDR/app logs.
+5. Review access groups, idle peers, and unused keys/certs.
+6. Patch OSes, clients/gateways, and control planes.
+7. Drill failover, expired certs, lost devices, and IdP/DNS outages.
+8. Revoke access on offboarding and preserve audits per retention.
 
-### Giai đoạn D — Thay đổi hoặc thay thế giao thức
+### Phase D — Changing or replacing protocols
 
-Nếu chuyển từ TLS VPN sang IKEv2 hoặc WireGuard, cần **giai đoạn song song có kiểm soát**:
-- Mapping lại user/group/role, route, DNS, app access và posture.
-- Thu hồi credential ở VPN cũ sau khi kiểm tra VPN mới.
-- Bảo đảm không có đường bypass do cả hai gateway cùng mở rộng policy.
-- Đo ảnh hưởng tới ứng dụng và các session lâu dài.
-- Có rollback được phê duyệt và thời hạn ngừng hệ thống cũ.
+When migrating from TLS VPN to IKEv2 or WireGuard, run a **controlled parallel phase**:
+- Remap user/group/role, routes, DNS, app access, and posture.
+- Revoke old VPN credentials after verifying the new VPN.
+- Ensure neither gateway exposes overly broad bypass policies.
+- Measure impact on apps and long-lived sessions.
+- Have approved rollback and an end-of-life date for the old system.
 
-Không coi đổi giao thức là tự động cải thiện bảo mật nếu **quyền, key hygiene và giám sát** vẫn yếu như trước.
+Never assume changing protocols improves security if **permissions, key hygiene, and monitoring** stay weak.
 
-## 23. Những rủi ro và sai lầm phổ biến khi lựa chọn VPN
+## 23. Common risks and pitfalls when selecting a VPN
 
-1. **Chọn chỉ theo throughput benchmark.** Bỏ qua MFA, posture, revoke và least privilege.
-2. **Gọi WireGuard “không thể có MFA”.** Lõi không có MFA nhưng giải pháp controller có thể tích hợp, phải kiểm chứng.
-3. **Cho mọi WireGuard peer cùng AllowedIPs rất rộng trên gateway.** Dễ mất ranh giới phân biệt peer và routing policy.
-4. **Coi AllowedIPs là ứng dụng firewall toàn diện.** Nó không thay thế quyền theo user/app.
-5. **Dùng chung một WireGuard private key cho cả nhóm.** Khó truy nguồn và thu hồi từng thiết bị.
-6. **Không có key rotation/revoke process.** Thiết bị cũ hoặc thất lạc có thể còn quyền.
-7. **Cho rằng IKEv2 luôn có MFA.** Cần cấu hình EAP/IdP/gateway và client cụ thể.
-8. **Bỏ qua kiểm tra cert gateway.** Client có thể tin sai đầu kết nối hoặc bị điều hướng.
-9. **Coi IPsec = chỉ UDP/500.** NAT-T, ESP và routing traffic có yêu cầu khác.
-10. **Nói ESP dùng TCP/50.** ESP là IP protocol 50, không phải TCP port 50.
-11. **Đồng nhất mọi TLS VPN với HTTPS tunnel trên 443.** Sản phẩm khác nhau về control/data channel và transport.
-12. **Cho rằng TLS VPN qua mọi proxy.** HTTP proxy/TLS inspection có thể chặn hoặc yêu cầu support riêng.
-13. **Giả định UDP chắc chắn nhanh hơn.** Cần đo thực tế theo path/loss/CPU/policy.
-14. **Không xét TCP-over-TCP khi tunnel trên TCP.** Một số đường mất gói có thể suy giảm đáng kể.
-15. **Chọn full tunnel nhưng quên IPv6.** Có thể rò egress ngoài VPN hoặc làm lỗi ứng dụng.
-16. **Split tunnel nhưng quên DNS private zone.** Browser hoặc OS không phân giải được hostname nội bộ.
-17. **Mở route vào Data/Management cho mọi user.** VPN kết nối đúng vẫn có nguy cơ lateral movement.
-18. **Không kiểm tra return path/NAT.** Tunnel up nhưng ứng dụng không nhận response.
-19. **Chỉ nhìn handshake/SA rồi đánh dấu PASS.** Cần kiểm chứng application-level success.
-20. **Không test certificate/key revocation.** Quyền còn tồn tại sau khi mất thiết bị hoặc user nghỉ.
-21. **Không test mạng khách sạn, CGNAT, IPv6 và roaming.** Pilot mạng LAN có thể tạo cảm giác thành công giả.
-22. **Không giám sát đường sau giải mã.** NIDS Internet không thấy payload bên trong tunnel.
-23. **VPN HA không có identity/DNS dự phòng.** Gateway còn hoạt động nhưng user vẫn không đăng nhập/giải quyết tên.
-24. **Chặn traffic ngoài policy bằng cách tắt TLS verification.** Làm mất bảo vệ identity của gateway.
-25. **Thiếu bảo vệ admin plane.** Gateway có MFA cho user nhưng giao diện cấu hình lại bị lộ và yếu.
-26. **Tin rằng VPN thay thế HTTPS, DB auth hoặc ứng dụng ZTNA.** Các lớp kiểm soát có mục tiêu khác nhau.
-27. **Không kiểm thử negative case.** Một quyền bị cấm vẫn mở có thể nguy hiểm hơn việc app tạm chậm.
-28. **Không có owner và incident response.** Khi lộ khóa hoặc gateway lỗi, không biết ai chịu trách nhiệm.
+1. **Choosing purely on throughput benchmarks.** Ignoring MFA, posture, revocation, and least privilege.
+2. **Claiming WireGuard "cannot have MFA."** The core lacks MFA, yet controller solutions can integrate it—verify carefully.
+3. **Giving every WireGuard peer the same wide AllowedIPs on the gateway.** Blurs peer distinction and routing policy.
+4. **Treating AllowedIPs as a full application firewall.** It does not replace user/app destination/port rules.
+5. **Sharing one WireGuard private key across a team.** Prevents attribution and individual device revocation.
+6. **Lacking key rotation/revocation processes.** Old or lost devices retain access.
+7. **Assuming IKEv2 always has MFA.** Specific EAP/IdP/gateway and client configs are required.
+8. **Skipping gateway cert verification.** Clients may trust fake endpoints or be redirected.
+9. **Assuming IPsec = only UDP/500.** NAT-T, ESP, and traffic routing have separate requirements.
+10. **Saying ESP uses TCP/50.** ESP is IP protocol 50, not TCP port 50.
+11. **Equating every TLS VPN with an HTTPS tunnel on 443.** Products vary in control/data channels and transport.
+12. **Assuming TLS VPN passes every proxy.** HTTP proxies/TLS inspection may block it or require dedicated support.
+13. **Assuming UDP is definitely faster.** Measure realistically by path/loss/CPU/policy.
+14. **Overlooking TCP-over-TCP when tunneling over TCP.** Lossy links can suffer severe degradation.
+15. **Picking full tunnel while forgetting IPv6.** May leak egress outside the VPN or break apps.
+16. **Split tunnel forgetting private DNS zones.** Browsers or OSes fail to resolve internal hostnames.
+17. **Opening Data/Management routes to all users.** Even a properly authenticated VPN creates lateral movement risk.
+18. **Not checking return paths/NAT.** Tunnel up yet applications receive no responses.
+19. **Checking only handshake/SA and marking PASS.** Application-level success must be verified.
+20. **Not testing certificate/key revocation.** Access lingers after lost devices or departures.
+21. **Not testing hotel networks, CGNAT, IPv6, and roaming.** LAN-only pilots create false confidence.
+22. **Not monitoring post-decryption paths.** External NIDS cannot inspect encrypted tunnel payloads.
+23. **VPN HA without identity/DNS redundancy.** Gateways stay up while users cannot sign in or resolve names.
+24. **Fixing out-of-policy blocks by disabling TLS verification.** Destroys gateway identity protection.
+25. **Neglecting admin plane security.** Gateway enforces user MFA while its admin UI is exposed and weak.
+26. **Believing VPN replaces HTTPS, DB auth, or ZTNA apps.** Each control layer serves a distinct purpose.
+27. **Skipping negative test cases.** An unintended open privilege can be far worse than temporary app slowness.
+28. **Lacking owners and incident response.** Nobody owns key leaks or gateway outages.
 
-## 24. Tình huống thực hành và đáp án gợi ý
+## 24. Practice scenarios and suggested answers
 
-### Tình huống A — Nhóm phát triển có 200 laptop được quản trị
+### Scenario A — Dev team with 200 managed laptops
 
-Doanh nghiệp có IdP, MFA, MDM, VPN gateway sẵn và yêu cầu truy cập HTTPS/API nội bộ từ Windows/macOS/Linux.
+The company has IdP, MFA, MDM, an existing VPN gateway, and needs internal HTTPS/API access from Windows/macOS/Linux.
 
-**Câu hỏi:** nên chọn giao thức nào?
+**Question:** Which protocol should be chosen?
 
-**Gợi ý:** lập yêu cầu bắt buộc SSO/MFA/posture/revoke, client OS, DNS/split tunnel và logging rồi POC **IKEv2/IPsec, TLS VPN** hoặc **WireGuard có controller hỗ trợ identity**. Không thể kết luận một giao thức thuần túy chỉ từ số người dùng; nên chọn **triển khai** đáp ứng các tiêu chí.
+**Guidance:** Define mandatory requirements for SSO/MFA/posture/revocation, client OSes, DNS/split tunnel, and logging, then POC **IKEv2/IPsec, TLS VPN**, or **WireGuard with an identity-capable controller**. A raw protocol cannot be picked purely from headcount; select the **implementation** satisfying the criteria.
 
-### Tình huống B — Kỹ sư dùng WireGuard để vào Management
+### Scenario B — Engineers using WireGuard to access Management
 
-Tunnel kết nối được, nhưng key của mọi người dùng chung một public key và AllowedIPs được cấu hình quá rộng. Firewall phía sau gateway cho phép mọi VPN client vào tất cả subnet.
+The tunnel connects, yet everyone shares one public key and AllowedIPs is overly broad. The firewall behind the gateway permits all VPN clients to all subnets.
 
-**Gợi ý:** cấp **khóa riêng cho từng thiết bị**, xác định danh tính/owner, quy trình revoke, tách role và subnet/quyền. Cấu hình firewall mặc định deny tới DB/Management trừ vai trò được duyệt. Không coi handshake thành công là đủ bảo mật.
+**Guidance:** Issue **unique keys per device**, identify owners, establish revocation, and separate roles and subnets/permissions. Configure default-deny firewalls to DB/Management except approved roles. Never treat handshake success as sufficient security.
 
-### Tình huống C — IKEv2 thất bại trong Wi-Fi khách sạn
+### Scenario C — IKEv2 fails on hotel Wi-Fi
 
-Laptop truy cập website HTTPS được nhưng IKEv2 luôn timeout khi thiết lập SA.
+A laptop opens HTTPS websites fine, yet IKEv2 consistently times out establishing SAs.
 
-**Gợi ý:** xác minh UDP/500/4500, ESP/NAT-T, DNS endpoint, gateway logs, NAT và policy mạng. Có thể mạng hạn chế UDP; một **TLS VPN có transport phù hợp và được phê duyệt** có thể là phương án khác, nhưng phải kiểm chứng proxy, cert, MFA và policy. Không cố vượt hạn chế mạng trái quyền.
+**Guidance:** Check UDP/500/4500, ESP/NAT-T, endpoint DNS, gateway logs, NAT, and network policies. The network may restrict UDP; an **approved TLS VPN with suitable transport/proxy support** may be an alternative, provided proxy, certs, MFA, and policy are verified. Do not bypass network policies unauthorized.
 
-### Tình huống D — Đối tác chỉ cần portal tài liệu
+### Scenario D — Partners needing only a documentation portal
 
-Đối tác dùng BYOD chỉ cần một web app, không cần truy cập subnet hay giao thức custom.
+BYOD partners need only one web app, without subnet access or custom protocols.
 
-**Gợi ý:** xem **TLS application portal/proxy với SSO/MFA, per-app authorization và session controls** thay vì cấp full L3 VPN. Đánh giá posture, DLP và khả năng proxy ứng dụng theo sản phẩm; không coi clientless tự an toàn.
+**Guidance:** Evaluate a **TLS application portal/proxy with SSO/MFA, per-app authorization, and session controls** rather than granting full L3 VPN. Check posture, DLP, and app-proxy capabilities per product; do not treat clientless as inherently safe.
 
-### Tình huống E — Tunnel lên, DB vẫn không truy cập được
+### Scenario E — Tunnel up, DB still unreachable
 
-Client nhận virtual IP 10.77.0.2, route App subnet đúng, nhưng request TCP/5432 timeout.
+The client receives virtual IP 10.77.0.2 and correct App subnet routes, yet TCP/5432 requests time out.
 
-**Gợi ý:** kiểm tra **đúng destination**, firewall role/zone, route phản hồi, NAT, DB listener, MTU và DB authentication. Handshake/tunnel status không chứng minh TCP path hoặc DB authorization.
+**Guidance:** Verify **exact destination**, firewall role/zone, return routes, NAT, DB listener, MTU, and DB authentication. Handshake/tunnel status does not prove TCP path or DB authorization.
 
-### Tình huống F — Client đổi Wi-Fi sang 4G
+### Scenario F — Client switches Wi-Fi to 4G
 
-WireGuard có handshake lại sau chuyển mạng; IKEv2 client khác phải kết nối mới. Ứng dụng WebSocket vẫn mất một khoảng thời gian.
+WireGuard re-handshakes after the switch; another IKEv2 client must establish a fresh connection. WebSocket apps still drop briefly.
 
-**Gợi ý:** phân biệt **roaming của peer, thiết lập lại VPN và khả năng phục hồi của session ứng dụng**. Với IKEv2 kiểm tra MOBIKE/DPD nếu được hỗ trợ; với WireGuard kiểm tra UDP/NAT. Đánh giá SLO ứng dụng thay vì chỉ đo thời gian handshake.
+**Guidance:** Distinguish **peer roaming, VPN re-establishment, and application session recovery**. Check MOBIKE/DPD if supported on IKEv2; check UDP/NAT on WireGuard. Measure application SLOs rather than handshake duration alone.
 
-### Tình huống G — Full tunnel bị DNS/IPv6 leak
+### Scenario G — Full tunnel suffers DNS/IPv6 leak
 
-IPv4 Internet traffic qua VPN, nhưng truy vấn DNS/HTTPS từ browser một số lần đi ra ngoài qua IPv6 hoặc DoH resolver riêng.
+IPv4 Internet traffic crosses the VPN, yet some browser DNS/HTTPS queries exit via IPv6 or a private DoH resolver.
 
-**Gợi ý:** kiểm tra route ::/0, IPv6 firewall, browser enterprise DoH policy, OS resolver, DNS suffix và kill switch. Không khẳng định “full tunnel” khi chỉ mới kiểm chứng IPv4.
+**Guidance:** Inspect `::/0` routes, IPv6 firewalls, enterprise browser DoH policies, OS resolvers, DNS suffixes, and kill switch behavior. Do not claim "full tunnel" after testing only IPv4.
 
-### Tình huống H — Nhân viên nghỉ nhưng vẫn có session
+### Scenario H — Departed employee still holds an active session
 
-IdP đã disable account nhưng client vẫn giữ tunnel đang mở một khoảng thời gian.
+IdP disabled the account, yet the client retains an open tunnel for a period.
 
-**Gợi ý:** xác định cơ chế revoke session tại gateway, token caching, cert/peer key còn được phép và thời điểm re-auth/rekey. Cần offboarding tích hợp cả IdP **và** VPN controller/gateway, không giả định disable ở một nơi sẽ vô hiệu ngay mọi quyền.
+**Guidance:** Inspect gateway session revocation, token caching, still-trusted certs/peer keys, and re-auth/rekey intervals. Offboarding must integrate both IdP **and** VPN controller/gateway, rather than assuming disabling in one place immediately ends all access.
 
-### Tình huống I — Hai data center cần kết nối thường trực
+### Scenario I — Two data centers need persistent links
 
-Hai bên có firewall/router hỗ trợ IPsec managed, cần dynamic routing BGP và failover, peer public IP ổn định.
+Both sides have firewalls/routers supporting managed IPsec, need dynamic BGP routing and failover, and have stable public peer IPs.
 
-**Gợi ý:** **IKEv2/IPsec route-based** thường là ứng viên thực tế để POC nhờ interoperability và tính năng của thiết bị, nhưng phải kiểm tra selectors, crypto proposals, BGP, HA, NAT-T, route filters, log và quyền ứng dụng. WireGuard cũng có thể đánh giá nếu hai đầu quản trị được và đủ hỗ trợ.
+**Guidance:** **Route-based IKEv2/IPsec** is usually a practical POC candidate given interoperability and appliance features, provided selectors, crypto proposals, BGP, HA, NAT-T, route filters, logs, and app permissions are verified. WireGuard can also be evaluated if both ends are self-managed with sufficient support.
 
-### Tình huống J — TLS VPN qua TCP hoạt động nhưng tải file chậm
+### Scenario J — TLS VPN over TCP works but file downloads are slow
 
-Kết nối qua mạng mất gói; dữ liệu ứng dụng TCP đi trong VPN data channel vận chuyển TCP.
+Connection traverses a lossy link; TCP application data rides inside a TCP-based VPN data channel.
 
-**Gợi ý:** xem packet loss, retransmissions, head-of-line blocking, tunnel CPU/MTU, TCP-over-TCP và throughput. Đánh giá UDP transport phù hợp trong lab nếu sản phẩm hỗ trợ; không chỉ tăng băng thông khi nút nghẽn nằm ở packet loss.
+**Guidance:** Check packet loss, retransmissions, head-of-line blocking, tunnel CPU/MTU, TCP-over-TCP, and throughput. Evaluate suitable UDP transport in the lab if supported; do not merely increase bandwidth when loss is the bottleneck.
 
-### Tình huống K — VPN chuyển gateway sau sự cố
+### Scenario K — VPN fails over to another gateway after outage
 
-Gateway A lỗi, client kết nối lại gateway B và nhận virtual IP khác. SSH session cũ bị mất, nhưng HTTPS request mới hoạt động.
+Gateway A fails; the client reconnects to Gateway B receiving a different virtual IP. Old SSH sessions drop while new HTTPS requests succeed.
 
-**Gợi ý:** phân biệt **reconnection và session continuity**. Kịch bản có thể đạt RTO cho giao dịch mới nhưng không đạt tiêu chí giữ session nếu đó là yêu cầu bắt buộc. Kiểm tra policy parity và negative cases khi chuyển gateway.
+**Guidance:** Distinguish **reconnection and session continuity**. The scenario may satisfy RTO for new transactions yet fail session-preservation requirements if mandated. Check policy parity and negative cases upon gateway switch.
 
-### Tình huống L — VPN an toàn nhưng truy cập trái quyền được phép
+### Scenario L — Secure VPN allows unauthorized access
 
-Client Employee kết nối qua IKEv2 chứng chỉ hợp lệ và MFA thành công. Sau đó có thể truy cập SSH tới máy quản trị vì firewall cho toàn VPN subnet vào Management.
+An Employee client connects via IKEv2 with a valid certificate and passes MFA, then reaches SSH on management hosts because the firewall opens the entire VPN subnet to Management.
 
-**Gợi ý:** **thất bại về authorization và segmentation** dù tunnel có mật mã đúng. Thu hẹp rule theo identity/role, chỉ cho đường cần thiết qua jump host, kiểm chứng denied flows và review mapping từ session VPN sang firewall.
+**Guidance:** **Authorization and segmentation failure** despite sound tunnel crypto. Narrow rules by identity/role, restrict paths through a jump host, test denied flows, and review VPN session-to-firewall mappings.
 
-## 25. Checklist chọn và vận hành WireGuard, IPsec và TLS VPN
+## 25. Checklist for selecting and operating WireGuard, IPsec, and TLS VPN
 
-- [ ] Xác định remote access, site-to-site hay per-app access; không gộp yêu cầu.
-- [ ] Có threat model, tài sản nhạy cảm, trust boundary và hành vi đối thủ.
-- [ ] Có tiêu chí bắt buộc SSO/MFA, device posture, PKI/key lifecycle và revoke.
-- [ ] Biết mỗi giao thức/triển khai xác thực **gateway, thiết bị, user** ra sao.
-- [ ] Đã phân biệt WireGuard public key/AllowedIPs với authorization ứng dụng.
-- [ ] Đã phân biệt IKEv2 control SA/CHILD SA, ESP và NAT-T.
-- [ ] Đã kiểm tra TLS VPN là full tunnel, application portal hay data channel riêng.
-- [ ] Đã xác minh transport, port và khả năng đi qua NAT/proxy/captive portal.
-- [ ] Đã kiểm tra tính tương thích OS, client version và MDM/endpoint management.
-- [ ] Đã đánh giá thuật toán, certificate validation, crypto proposals và key storage.
-- [ ] Mỗi peer/device có identity/credential riêng hoặc cơ chế truy nguồn tương đương.
-- [ ] Có lịch rotate/revoke keys, certs, tokens, sessions và quy trình offboarding.
-- [ ] Có ma trận allow/deny từ từng VPN role tới ứng dụng, DB và Management.
-- [ ] Có kiểm chứng return route, NAT, stateful firewall và HA trên các đường.
-- [ ] Quyết định split/full tunnel có xét IPv4, IPv6, DNS, DoH và kill switch.
-- [ ] Có resolver private, split DNS, DNS policy và tránh leak theo yêu cầu.
-- [ ] Có kiểm tra chuyển Wi-Fi/4G, CGNAT, mất UDP và reconnect.
-- [ ] Có capacity test được duyệt, MTU/PMTUD, latency, session limits và gateway CPU.
-- [ ] Có gateway HA, IdP/DNS/PKI availability và kịch bản failback.
-- [ ] Có log session/identity/virtual IP, firewall/IDS/EDR và app transactions.
-- [ ] Có monitoring gateway health, denied logins, brute-force signals và log loss.
-- [ ] Có quyền quản trị gateway tách biệt, MFA và audit thay đổi policy.
-- [ ] Có positive và negative test cases, không chỉ test tunnel “connected”.
-- [ ] Có quy trình rollback khi pilot hoặc migration ảnh hưởng người dùng.
-- [ ] Có owner, tài liệu vận hành, incident runbook và review định kỳ.
-- [ ] Có báo cáo so sánh **sản phẩm + cấu hình + môi trường**, không chỉ tên giao thức.
+- [ ] Identified remote access, site-to-site, or per-app access; did not conflate requirements.
+- [ ] Built threat model, sensitive assets, trust boundaries, and adversary assumptions.
+- [ ] Defined mandatory criteria for SSO/MFA, device posture, PKI/key lifecycle, and revocation.
+- [ ] Understood how each protocol/deployment authenticates **gateway, device, and user**.
+- [ ] Distinguished WireGuard public keys/AllowedIPs from application authorization.
+- [ ] Distinguished IKEv2 control SA/CHILD SA, ESP, and NAT-T.
+- [ ] Checked whether TLS VPN is a full tunnel, application portal, or proprietary data channel.
+- [ ] Verified transport, ports, and traversal across NAT/proxies/captive portals.
+- [ ] Checked OS compatibility, client versions, and MDM/endpoint management.
+- [ ] Evaluated algorithms, certificate validation, crypto proposals, and key storage.
+- [ ] Every peer/device has a distinct identity/credential or equivalent attribution mechanism.
+- [ ] Established rotation/revocation schedules for keys, certs, tokens, sessions, and offboarding.
+- [ ] Built allow/deny matrices from each VPN role to apps, DBs, and Management.
+- [ ] Verified return routes, NAT, stateful firewalls, and HA across paths.
+- [ ] Evaluated split/full tunnel decisions across IPv4, IPv6, DNS, DoH, and kill switches.
+- [ ] Configured private resolvers, split DNS, DNS policies, and leak prevention per requirements.
+- [ ] Tested Wi-Fi/4G handoffs, CGNAT, UDP blocks, and reconnects.
+- [ ] Ran approved capacity tests, MTU/PMTUD, latency, session limits, and gateway CPU checks.
+- [ ] Established gateway HA, IdP/DNS/PKI availability, and failback scenarios.
+- [ ] Enabled session/identity/virtual IP logs, firewall/IDS/EDR, and app transaction logs.
+- [ ] Monitored gateway health, denied logins, brute-force signals, and log drops.
+- [ ] Isolated gateway management rights with MFA and policy change audits.
+- [ ] Executed positive and negative test cases, not merely tunnel "connected" checks.
+- [ ] Prepared rollback procedures if pilots or migrations impact users.
+- [ ] Assigned owners, operational docs, incident runbooks, and periodic reviews.
+- [ ] Produced a comparison report by **product + configuration + environment**, not protocol name alone.
 
-## 26. Tổng kết
+## 26. Summary
 
-**WireGuard, IPsec và TLS VPN** đều có thể là lựa chọn tốt nếu chúng phù hợp với bối cảnh và được triển khai đúng. **WireGuard** nổi bật với mô hình peer public key rõ ràng và tunnel UDP gọn, nhưng thường cần lớp quản trị danh tính/MFA và vòng đời key bổ sung. **IKEv2/IPsec** là lựa chọn rất thực tế cho nhiều thiết bị mạng, site-to-site và remote access nhờ hệ sinh thái hiện có, với điều kiện cấu hình chuẩn xác SA, crypto, PKI/EAP và NAT-T. **TLS VPN** bao phủ cả routed tunnel lẫn portal/proxy ứng dụng, thuận lợi trong một số môi trường HTTPS/SSO nhưng cần xem cụ thể data channel, proxy support và quyền theo ứng dụng.
+**WireGuard, IPsec, and TLS VPN** can all be strong choices when matched to context and properly deployed. **WireGuard** stands out for explicit public-key peer modeling and a lean UDP tunnel, though it typically needs added identity/MFA and key-lifecycle management layers. **IKEv2/IPsec** is highly practical across network gear, site-to-site, and remote access given broad ecosystem support, provided SAs, crypto, PKI/EAP, and NAT-T are configured accurately. **TLS VPN** spans both routed tunnels and application portals/proxies, offering advantages in HTTPS/SSO environments while requiring close inspection of data channels, proxy support, and per-app permissions.
 
-Trong kiến trúc **SECURITY_NETWORK_SECURITY**, lựa chọn đúng không chỉ bảo vệ packet trên đường đi mà còn phải **xác thực đúng người và thiết bị, thu hẹp quyền sau tunnel, giữ DNS/IPv6/route đúng chính sách, kiểm chứng luồng được phép và bị cấm, giám sát IDS/IPS, bảo vệ gateway và thu hồi quyền kịp thời**. Quyết định nên được chốt bằng **ma trận yêu cầu, proof of concept và bằng chứng kiểm thử end-to-end**, thay vì khẳng định một giao thức luôn an toàn hoặc nhanh hơn tất cả giao thức khác.
+Within **SECURITY_NETWORK_SECURITY**, the right choice protects packets in transit while also **authenticating the right people and devices, scoping post-tunnel permissions, enforcing DNS/IPv6/route policies, verifying allowed and denied flows, monitoring with IDS/IPS, hardening gateways, and revoking access promptly**. Decisions should be finalized through **requirement matrices, proof of concepts, and end-to-end test evidence**, rather than claiming any single protocol is always safer or faster than all others.

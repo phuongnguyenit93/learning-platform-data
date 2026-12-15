@@ -1,65 +1,65 @@
-# Đào tạo operator về dấu hiệu tấn công
+# Training Operators on Indicators of Attack
 
-## 1. Vai trò của operator trong vận hành mạng an toàn
+## 1. The Operator's Role in Secure Network Operations
 
-Trong chương **Quản trị vận hành mạng an toàn** thuộc module **SECURITY_NETWORK_SECURITY**, người vận hành mạng (network operator, NOC engineer, ca trực hạ tầng) là tuyến quan sát đầu tiên khi trạng thái mạng đổi bất thường. Các hệ thống do operator theo dõi thường bao gồm router/switch, firewall, VPN, IDS/IPS, DNS, load balancer, mạng Wi-Fi, các kết nối cloud và các dịch vụ hỗ trợ như NTP, AAA, syslog, monitoring.
+In the **Secure Network Operations Governance** chapter of the **SECURITY_NETWORK_SECURITY** module, network operators (network operators, NOC engineers, infrastructure shift leads) form the first line of observation when network behavior shifts abnormally. Systems watched by operators typically span routers/switches, firewalls, VPNs, IDS/IPS, DNS, load balancers, Wi-Fi networks, cloud links, and supporting infrastructure like NTP, AAA, syslog, and monitoring.
 
-Operator không cần trở thành chuyên gia phân tích mã độc để phát hiện tín hiệu quan trọng. Nhiệm vụ trước mắt là **nhận biết sai lệch, xác minh bằng chứng, đánh giá tác động và chuyển đúng người xử lý**, đồng thời giữ dịch vụ vận hành và không làm mất dấu vết của sự cố. Khi cần xử lý sâu hơn, đội SOC/CSIRT/Incident Response (IR) thực hiện điều tra an ninh và chỉ đạo cô lập, khắc phục theo thẩm quyền.
+Operators do not need to be malware reverse engineers to spot critical signals. Their immediate job is **spotting deviations, verifying evidence, assessing impact, and escalating to the right owner**, while keeping services running and preserving incident evidence. When deeper investigation is required, SOC/CSIRT/Incident Response (IR) conducts security forensics and directs authorized containment and recovery.
 
-Bài học gắn kết các lớp phòng vệ: phân đoạn mạng, kiểm soát firewall, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS, mạng không dây và cloud; qua đó giúp operator phân tích lưu lượng, hình dung đường đi của mối đe dọa, phát hiện xâm nhập sớm và hỗ trợ kiến trúc an toàn.
+This lesson connects defense layers—network segmentation, firewall controls, VPNs, IDS/IPS, connection authentication, DNS protection, wireless networks, and cloud—helping operators analyze traffic, trace threat paths, catch intrusions early, and support secure architecture.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **alert, anomaly, indicator, incident và outage**, tránh coi mọi cảnh báo là tấn công.
-2. Nêu các dấu hiệu đáng chú ý của scanning, brute force/password spraying, beaconing, DNS tunneling, lưu lượng east–west bất thường, DDoS, lạm dụng quyền quản trị, giả mạo mạng nội bộ, rủi ro Wi-Fi và thay đổi cloud network policy.
-3. Chọn đúng nguồn telemetry: firewall traffic/threat log, DNS resolver, VPN/AAA, IDS/IPS/NDR, NetFlow/IPFIX, SNMP/telemetry, Wi-Fi controller, EDR, cloud flow/audit và syslog.
-4. Phân biệt **fact – hypothesis – unknown**, nối IP với tài sản đúng thời điểm và giải thích các điểm mù như NAT, proxy, cache, TLS, DoH/DoT hoặc sampling.
-5. Thực hiện triage theo thứ tự **an toàn vận hành → xác nhận sự kiện → đánh giá tác động → định tuyến escalation → lưu chứng cứ**.
-6. Viết ticket/SITREP rõ thời gian, tài sản, mức tác động, bằng chứng và những việc đã làm; bàn giao đủ dữ liệu cho SOC/IR.
-7. Thực hành tabletop trên log giả lập, chấm điểm quyết định và đưa bài học vào runbook ca trực.
+1. Distinguish **alert, anomaly, indicator, incident, and outage**, avoiding treating every alert as an attack.
+2. Identify key indicators of scanning, brute force/password spraying, beaconing, DNS tunneling, abnormal east–west traffic, DDoS, admin privilege abuse, internal spoofing, Wi-Fi risks, and cloud network policy shifts.
+3. Choose the right telemetry sources: firewall traffic/threat logs, DNS resolvers, VPN/AAA, IDS/IPS/NDR, NetFlow/IPFIX, SNMP/telemetry, Wi-Fi controllers, EDR, cloud flow/audit logs, and syslog.
+4. Separate **fact – hypothesis – unknown**, map IPs to assets accurately in time, and explain blind spots like NAT, proxies, caching, TLS, DoH/DoT, or sampling.
+5. Triage in order: **operational safety → event verification → impact assessment → escalation routing → evidence preservation**.
+6. Write clear tickets/SITREPs stating time, assets, impact, evidence, and actions taken, handing complete context to SOC/IR.
+7. Practice tabletops on simulated logs, score decisions, and feed lessons into shift runbooks.
 
-### 1.2. Kết quả nào thuộc trách nhiệm operator?
+### 1.2. What Falls Under Operator Accountability?
 
-| NOC/operator thường chịu trách nhiệm | SOC/IR hoặc vai trò có thẩm quyền quyết định |
+| NOC / Operator Typically Owns | SOC / IR or Authorized Decision Role |
 |---|---|
-| Theo dõi trạng thái link, route, DNS, VPN, firewall, IDS/IPS và chất lượng log | Kết luận sự cố an ninh, điều tra nguyên nhân tấn công và mức độ xâm nhập |
-| Ghi nhận dấu hiệu bất thường và xác minh nguồn sự kiện | Phân tích sâu endpoint/forensics, xác định phạm vi compromise |
-| Kiểm tra reachability, route, interface, policy hit, telemetry health | Ra quyết định containment trên diện rộng khi có rủi ro nghiệp vụ |
-| Mở ticket, bảo quản log, chuyển escalation đúng SLA | Điều phối CSIRT, pháp chế, truyền thông và chủ dữ liệu khi cần |
-| Thực hiện thay đổi đã được phê duyệt, có rollback | Phê duyệt phương án khắc phục và điều kiện kết thúc incident |
+| Monitoring link status, routing, DNS, VPN, firewalls, IDS/IPS, and log health | Declaring security incidents; investigating attack root cause and compromise scope |
+| Recording anomalous signs and verifying event sources | Deep endpoint/forensic analysis; determining blast radius |
+| Checking reachability, routes, interfaces, policy hits, telemetry health | Authorizing broad containment carrying business disruption risk |
+| Opening tickets, preserving logs, escalating per SLA | Coordinating CSIRT, legal, communications, and data owners as needed |
+| Executing approved changes with rollback plans | Approving remediation criteria and incident closure |
 
-Ranh giới vai trò thay đổi theo tổ chức. Một ca trực NOC có thể được ủy quyền chặn một IP rõ ràng theo playbook, nhưng không được tự suy rằng mình có quyền cô lập subnet, xóa log, clear toàn bộ session hay shutdown thiết bị trọng yếu.
+Role boundaries vary by organization. A NOC shift might be pre-authorized by playbook to block an obvious IP, yet must never assume authority to isolate entire subnets, clear logs, flush all sessions, or shut down core appliances.
 
-## 2. Khung tư duy: sự kiện khác cảnh báo, sự cố và gián đoạn
+## 2. Mental Model: Events vs. Alerts, Incidents, and Outages
 
-### 2.1. Định nghĩa vận hành
+### 2.1. Operational Definitions
 
-- **Event:** một thay đổi/trạng thái được ghi nhận, chẳng hạn số lần đăng nhập VPN thất bại tăng.
-- **Alert:** hệ thống giám sát so khớp điều kiện và tạo thông báo. Điều kiện có thể sai hoặc thiếu bối cảnh.
-- **Anomaly:** giá trị khác baseline đáng kể nhưng chưa rõ nguyên nhân; tăng traffic do triển khai phần mềm cũng là anomaly.
-- **Indicator:** dấu hiệu có thể liên quan hoạt động không mong muốn (ví dụ nhiều kết nối tới cổng quản trị, process lạ phát kết nối).
-- **Security incident:** sự kiện hoặc chuỗi sự kiện được tổ chức đánh giá là xâm phạm/đe dọa chính sách hoặc bảo mật, theo tiêu chí nội bộ.
-- **Outage:** mất dịch vụ hoặc suy giảm chất lượng; nguyên nhân có thể là hỏng phần cứng, cấu hình sai, quá tải hợp lệ hoặc tấn công.
+- **Event:** a recorded state change or action, e.g., rising failed VPN logins.
+- **Alert:** a monitoring notification triggered when a rule matches. Rules can be noisy or lack context.
+- **Anomaly:** a metric diverging markedly from baseline with unknown cause; a software rollout spike is also an anomaly.
+- **Indicator:** a sign potentially tied to unwanted activity (e.g., repeated hits to admin ports, unfamiliar process initiating outbound connections).
+- **Security incident:** an event or sequence judged by organizational criteria to compromise or threaten security/policy.
+- **Outage:** service loss or degradation; causes include hardware failure, misconfiguration, legitimate overload, or attack.
 
-**Không có tương đương một-một** giữa outage và attack. Tấn công DDoS có thể gây outage; sai cấu hình DNS cũng gây outage tương tự. Một hành vi dò quét có thể không làm gián đoạn dịch vụ nhưng vẫn đáng điều tra bảo mật.
+**There is no one-to-one equivalence** between outage and attack. A DDoS attack causes an outage; a DNS typo causes an identical outage. Quiet reconnaissance might cause zero outage yet warrant urgent security investigation.
 
-### 2.2. Tách điều đã thấy khỏi cách giải thích
+### 2.2. Separating Observations from Explanations
 
-| Tình huống | Fact có thể xác minh | Hypothesis cần kiểm chứng |
+| Situation | Verifiable Fact | Hypothesis to Test |
 |---|---|---|
-| Tăng nhiều truy vấn DNS NXDOMAIN | Resolver log ghi tăng RCODE=NXDOMAIN từ một số client | DGA, lỗi ứng dụng, deployment mới hoặc DNS misconfiguration |
-| SSH login thất bại hàng loạt | AAA log có số lượng thất bại tăng theo thời gian | Password spraying, credential lỗi, job automation lỗi |
-| Firewall CPU tăng | Telemetry ghi CPU > baseline, packet drop hoặc session tăng | DoS, log storm, thay đổi rule/IPS, lỗi phần mềm |
-| Nhiều thiết bị đột ngột mất Wi-Fi | Controller ghi disassociation hoặc authentication failure | RF interference, AP outage, controller issue, deauthentication attack |
-| Workload cloud kết nối đích mới | Flow log có destination mới hoặc egress tăng | Cập nhật hợp lệ, cấu hình sai, C2, dữ liệu rò rỉ |
+| Surge in DNS NXDOMAIN queries | Resolver logs show elevated `RCODE=NXDOMAIN` from specific clients | DGA, app bug, new deployment, or DNS misconfiguration |
+| Mass failed SSH logins | AAA logs record rising failures over time | Password spraying, bad credentials, broken automation job |
+| Firewall CPU spike | Telemetry shows CPU > baseline, packet drops, or session surge | DoS, log storm, rule/IPS change, software bug |
+| Many devices suddenly drop Wi-Fi | Controller logs disassociations or auth failures | RF interference, AP outage, controller bug, deauth attack |
+| Cloud workload connects to new external IP | Flow logs show new destination or egress spike | Valid update, misconfiguration, C2, data exfiltration |
 
-Khi chưa đủ dữ liệu, ghi **“nghi vấn”** hoặc **“chưa xác định”**, không ghi “đã bị hack” chỉ từ biểu đồ traffic.
+When data is incomplete, write **“suspected”** or **“unconfirmed”**—never write “hacked” solely from a traffic chart.
 
-## 3. Lớp phòng thủ và điểm quan sát của operator
+## 3. Defense Layers and Operator Observation Points
 
-### 3.1. Bản đồ giám sát mạng
+### 3.1. Network Visibility Map
 
 ~~~mermaid
 flowchart LR
@@ -77,294 +77,294 @@ flowchart LR
     S -. "EDR / app logs" .-> SIEM
 ~~~
 
-Các đường nét đứt thể hiện **đường thu log**, không phải đường lưu lượng người dùng. Dashboard có thể hiện trạng thái tốt trong khi sensor/log pipeline không hoạt động; phải giám sát cả **sức khỏe của việc giám sát**.
+Dashed lines represent **log collection paths**, not user traffic paths. Dashboards can appear green while sensors or log pipelines are broken; monitor the **health of monitoring itself**.
 
-### 3.2. Mỗi nguồn nói được điều gì?
+### 3.2. What Each Telemetry Source Tells You
 
-| Nguồn | Chỉ số hoặc sự kiện quan trọng | Giới hạn cần nhớ |
+| Source | Key Metrics or Events | Limitations to Remember |
 |---|---|---|
-| Interface/optical telemetry | Băng thông, lỗi CRC, drops, utilization, duplex, flaps | Không phân loại được ý định của packet |
-| Routing/BGP/OSPF | Adjacency, prefix, next hop, route change, convergence | Route thay đổi có thể do maintenance; có route chưa chứng minh traffic thực đi qua |
-| Firewall traffic/session/NAT | IP, port, policy, action, zone, translation, session duration | Log ALLOW không chứng minh ứng dụng hoạt động; NAT có thể ẩn nguồn |
-| IDS/IPS/NDR | Signature, hành vi, alert severity, action, flow link | Alert có false positive; IPS drop có thể gây gián đoạn hợp lệ |
-| DNS resolver | Client, QNAME, QTYPE, RCODE, answer, timestamp | Cache, forwarding, DoH/DoT khiến thiếu tầm nhìn |
-| VPN/AAA/IdP | Login, MFA, user, IP pool, session start/end, lỗi xác thực | IP VPN có thể thay đổi, MFA success không loại trừ lạm dụng tài khoản |
-| Proxy/SWG | URL/host quan sát được, user, action, TLS/proxy result | HTTPS passthrough không cho thấy payload |
-| NetFlow/IPFIX | Nguồn/đích, bytes, packets, duration và tần suất | Thường chỉ metadata, có sampling/aggregation |
-| WLAN controller/NAC | AP, SSID, client, roam, 802.1X, VLAN assignment | RF noise và roaming dễ giống tấn công |
-| EDR/host log | Process, user, socket, file event, policy action | Có thể thiếu agent/visibility trên IoT hoặc appliance |
-| Cloud audit/flow | Network policy, route, IAM change, VPC/VNet flow | Log có thể trễ/sampling; provider-managed service thiếu PCAP |
-| NTP/syslog pipeline | Clock offset, ingest delay, missing device logs | Log đồng hồ lệch có thể đảo thứ tự sự kiện |
+| Interface / optical telemetry | Bandwidth, CRC errors, drops, utilization, duplex, flaps | Cannot classify packet intent |
+| Routing / BGP / OSPF | Adjacencies, prefixes, next hops, route changes, convergence | Route edits may be planned maintenance; route existence does not prove live traffic |
+| Firewall traffic/session/NAT | IPs, ports, policy, action, zones, translations, duration | ALLOW logs do not prove app success; NAT can hide true sources |
+| IDS / IPS / NDR | Signatures, behaviors, severity, action, flow links | Alerts have false positives; IPS drops can break valid flows |
+| DNS resolver | Client, QNAME, QTYPE, RCODE, answers, timestamps | Caching, forwarding, DoH/DoT reduce visibility |
+| VPN / AAA / IdP | Logins, MFA, user, IP pools, session start/end, auth errors | VPN IPs rotate; MFA success does not rule out account misuse |
+| Proxy / SWG | Observed URL/host, user, action, TLS/proxy outcome | HTTPS passthrough hides inner payload |
+| NetFlow / IPFIX | Source/dest, bytes, packets, duration, cadence | Metadata only; often sampled/aggregated |
+| WLAN controller / NAC | AP, SSID, client, roams, 802.1X, VLAN assignment | RF noise and roaming mimic attacks |
+| EDR / host logs | Process, user, socket, file events, policy actions | May be absent on IoT or appliances |
+| Cloud audit / flow | Network policies, routes, IAM edits, VPC/VNet flows | Potential lag/sampling; provider-managed services lack PCAP |
+| NTP / syslog pipeline | Clock offset, ingest lag, missing device logs | Clock skew scrambles cross-source event order |
 
-**Quy tắc thực hành:** một tín hiệu đủ để mở cuộc kiểm tra, nhưng kết luận nghiêm trọng nên được củng cố bởi **ít nhất hai nguồn độc lập** khi có thể. Số nguồn không thay thế chất lượng chứng cứ.
+**Practical rule:** one signal justifies starting a check, yet serious conclusions should be corroborated by **at least two independent sources** whenever feasible. Source count never substitutes for evidence quality.
 
-### 3.3. Năm điểm mù hay gặp
+### 3.3. Five Common Blind Spots
 
-1. **NAT/proxy/resolver:** IP nhìn thấy trên gateway có thể thuộc trung gian, không phải máy bị nghi ngờ.
-2. **Mã hóa:** TLS, VPN, DoH/DoT khiến sensor mạng không đọc được nội dung ở một số điểm quan sát.
-3. **Vị trí capture:** sensor bên ngoài có thể không thấy lưu lượng east–west trong cùng VLAN/VPC.
-4. **Dữ liệu thiếu:** NetFlow sampling, log retention, packet loss, logger quá tải và đồng hồ lệch.
-5. **Chính sách khác nhau theo tuyến:** IPv6, route dự phòng, overlay, split tunnel hoặc cloud peering có thể đi ngoài firewall dự kiến.
+1. **NAT/proxies/resolvers:** gateway-visible IPs may belong to intermediaries rather than the suspected host.
+2. **Encryption:** TLS, VPNs, and DoH/DoT hide payloads at network sensors.
+3. **Capture placement:** perimeter sensors miss east–west traffic staying inside a VLAN or VPC.
+4. **Missing data:** NetFlow sampling, short retention, packet drops, overloaded loggers, and skewed clocks.
+5. **Path policy mismatches:** IPv6, backup routes, overlays, split tunnels, or cloud peering may bypass expected firewalls.
 
-Operator cần ghi rõ **“không quan sát được”**, khác với **“không xảy ra”**.
+Operators must distinguish **“not observed”** from **“did not occur.”**
 
-## 4. Dấu hiệu tấn công: cách nhìn qua các lớp mạng
+## 4. Indicators of Attack Across Network Layers
 
-### 4.1. Dò quét, khám phá dịch vụ và reconnaissance
+### 4.1. Scanning, Service Discovery, and Reconnaissance
 
-**Dấu hiệu quan sát:** một nguồn kết nối ngắn tới nhiều địa chỉ hoặc nhiều cổng; số lượng kết nối thất bại tăng; firewall log có nhiều DENY/TCP SYN; IDS/NDR báo hành vi port scan.
+**Observed signs:** one source opening brief connections to many IPs or ports; rising failed connection counts; firewall logs packed with DENY/TCP SYN; IDS/NDR port-scan alerts.
 
-**Giải thích hợp lệ có thể có:** hệ thống vulnerability scanner đã đăng ký, service discovery, kiểm thử được phê duyệt, monitor health check sau thay đổi route.
+**Possible benign explanations:** registered vulnerability scanners, service discovery, authorized pentests, monitoring health probes after route changes.
 
-**Operator nên làm:** kiểm tra asset nguồn, thời gian, danh sách máy quét được phê duyệt, phạm vi đích, rule thực match và chủ hệ thống. Nếu nguồn không có trong inventory scanner và nhắm các cổng quản trị, ưu tiên báo SOC/IR.
+**Operator actions:** verify source asset, timestamps, authorized scanner allowlist, target scope, matched rules, and asset owner. If an unlisted source probes management ports, escalate rapidly to SOC/IR.
 
-**Không làm:** tự quét ngược IP lạ, đăng nhập đích ngoài scope hoặc trả đũa.
+**Do not:** scan unknown external IPs back, log into out-of-scope targets, or retaliate.
 
-### 4.2. Brute force, password spraying và tài khoản bị lạm dụng
+### 4.2. Brute Force, Password Spraying, and Account Abuse
 
-**Dấu hiệu:** số lần đăng nhập VPN, SSH, RDP, Wi-Fi 802.1X hoặc IdP thất bại tăng; một nguồn thử nhiều user; một user bị thử từ nhiều nguồn; có phiên thành công bất thường sau chuỗi thất bại; MFA push bất thường.
+**Signs:** rising failed logins to VPN, SSH, RDP, 802.1X Wi-Fi, or IdP; one IP trying many users; one user hit from many IPs; an unusual success following failures; unexpected MFA pushes.
 
-**Phân biệt:** một người dùng nhập sai mật khẩu liên tục khác với nhiều tài khoản cùng thất bại từ một tập nguồn. Password spraying thường dùng ít thử trên nhiều tài khoản để né khóa tài khoản; không thể kết luận chỉ từ một thống kê aggregated.
+**Distinction:** one user mistyping their password differs from many accounts failing from a tight source set. Password spraying sends few attempts across many accounts to evade lockouts—aggregated totals alone miss it.
 
-**Kiểm tra bổ sung:** username đã được bảo vệ, source IP, VPN pool, device identity, thời điểm, account lockout, danh sách thay đổi password/SSO/AAA và maintenance. Nếu có xác thực thành công từ thiết bị lạ, chuyển ưu tiên cao hơn.
+**Additional checks:** targeted usernames, source IPs, VPN pools, device identities, timestamps, account lockouts, recent password/SSO/AAA updates, and maintenance. Successful auth from an unfamiliar device demands higher priority.
 
-**Lưu ý riêng tư:** không đưa mật khẩu, token hoặc dữ liệu xác thực nhạy cảm vào ticket chung.
+**Privacy note:** never paste passwords, tokens, or sensitive auth artifacts into general tickets.
 
-### 4.3. Beaconing và liên lạc điều khiển nghi vấn
+### 4.3. Beaconing and Suspected C2 Communication
 
-**Dấu hiệu:** một host gửi nhiều kết nối nhỏ tới đích mới/hiếm theo chu kỳ, có DNS first-seen, user/process không giải thích được; policy egress bất thường.
+**Signs:** a host sends periodic small connections to new/rare destinations, paired with first-seen DNS queries, unexplained users/processes, or unusual egress policies.
 
-**Giải thích hợp lệ:** monitoring agent, update service, time sync, API polling, health check và CDN.
+**Benign explanations:** monitoring agents, updaters, time sync, API polling, health checks, CDNs.
 
-**Kiểm tra bổ sung:** DNS/flow/proxy/firewall/EDR, mức hiếm so baseline của cùng loại host, đối chiếu process owner. Một luồng TLS/HTTPS nhỏ lặp lại **không tự chứng minh C2** hoặc nội dung tải về.
+**Additional checks:** DNS/flow/proxy/firewall/EDR logs, rarity compared to peer hosts of the same role, and owning process. Small recurring HTTPS/TLS flows **do not by themselves prove C2** or malicious payloads.
 
-### 4.4. DNS tunneling, DGA và DNS abuse
+### 4.4. DNS Tunneling, DGA, and DNS Abuse
 
-**Dấu hiệu có thể gặp:** nhiều tên DNS dài hoặc có nhãn biến đổi dưới một zone, distinct QNAME ratio tăng, TXT query bất thường, NXDOMAIN tăng, query rate thay đổi và DNS egress đi thẳng resolver ngoài chính sách.
+**Possible signs:** long or high-entropy variable labels under one zone, rising distinct-QNAME ratio, unusual TXT queries, NXDOMAIN spikes, query-rate shifts, or DNS egress bypassing approved resolvers.
 
-**Khả năng hợp lệ:** CDN, hash/ID ứng dụng, DNSSEC/TXT verification, email DKIM/SPF, lỗi resolver, ứng dụng mới, cache-busting.
+**Benign possibilities:** CDNs, app hashes/IDs, DNSSEC/TXT verification, DKIM/SPF, resolver bugs, new apps, cache-busting.
 
-**Kiểm tra bổ sung:** phân tích theo client + zone + cửa sổ, QTYPE, RCODE, tên thực, bản ghi trả lời, process và DNS policy. DGA thường có nhiều base domain thay đổi; DNS tunneling thường tập trung nhiều subdomain dưới một số zone; hai hiện tượng có thể kết hợp nhưng không đồng nghĩa.
+**Additional checks:** group by client + zone + window, QTYPE, RCODE, actual query names, responses, owning process, and DNS policy. DGA typically rotates many base domains; DNS tunneling concentrates many subdomains under a few zones—they can coexist but are distinct.
 
-**Lưu ý:** QNAME có thể chứa định danh nhạy cảm; hạn chế chia sẻ log thô. DoH/DoT làm QNAME không nhìn thấy từ PCAP TLS thông thường.
+**Note:** QNAMEs can embed sensitive identifiers; restrict raw log sharing. DoH/DoT hides QNAMEs from standard TLS PCAPs.
 
-### 4.5. Lateral movement và traffic east–west trái phép
+### 4.5. Lateral Movement and Unauthorized East–West Traffic
 
-**Dấu hiệu:** máy user lần đầu mở kết nối SMB, RDP, SSH, WinRM hoặc database tới nhiều server; firewall/NAC thấy USER → MGMT/DATA bị từ chối; authentication server ghi truy cập ngoài lịch; VLAN/VRF có route mới mở reachability.
+**Signs:** a user workstation opens SMB, RDP, SSH, WinRM, or database connections to multiple servers for the first time; firewall/NAC logs USER → MGMT/DATA denies; auth servers log off-schedule access; new VLAN/VRF routes open unexpected reachability.
 
-**Giải thích hợp lệ:** bản vá, phần mềm quản trị được phê duyệt, backup, migration, domain management, triển khai hệ thống.
+**Benign explanations:** patching, approved admin tools, backups, migrations, domain administration, rollouts.
 
-**Kiểm tra bổ sung:** host/process, security zone, rule ID, change record, endpoint owner, danh sách server quản trị được phép. Cổng 445/3389/22 xuất hiện trong flow **không chứng minh có xâm nhập**; cần xác định nguồn và quyền.
+**Additional checks:** host/process, security zone, rule ID, change records, endpoint owner, authorized admin server list. Seeing ports 445/3389/22 in flow logs **does not prove intrusion**; verify source and authorization.
 
-### 4.6. DDoS, flood và resource exhaustion
+### 4.6. DDoS, Floods, and Resource Exhaustion
 
-**Dấu hiệu:** packets per second/connection attempts tăng mạnh, link bị bão hòa, firewall session table/CPU cao, drop/latency tăng, dịch vụ không đáp ứng, nhiều nguồn nhắm một VIP.
+**Signs:** sharp spikes in PPS/connection attempts, saturated links, high firewall session-table/CPU load, rising drops/latency, unreachable services, many sources targeting one VIP.
 
-**Phân biệt vận hành:** chiến dịch hợp lệ, traffic spike do sự kiện công khai, CDN lỗi, retry storm, routing loop hoặc lỗi network appliance cũng gây tăng tải.
+**Operational distinctions:** legitimate traffic surges, public events, CDN faults, retry storms, routing loops, or appliance bugs also drive extreme load.
 
-**Operator nên làm:** xác định dịch vụ tác động, chiều lưu lượng, interfaces, packet/syn/session rate và phạm vi khách hàng; đối chiếu upstream, CDN/DDoS protection và NOC network owner. Bật biện pháp chống DDoS theo runbook được phê duyệt; không tự null-route toàn bộ subnet.
+**Operator actions:** identify affected services, traffic direction, interfaces, packet/SYN/session rates, and customer scope; check upstream providers, CDN/DDoS scrubbing, and NOC routing owners. Enable DDoS mitigations strictly per approved runbook—never null-route an entire subnet on your own.
 
-### 4.7. Bất thường định tuyến và dấu hiệu chuyển hướng lưu lượng
+### 4.7. Routing Anomalies and Suspected Traffic Redirection
 
-**Dấu hiệu:** BGP prefix xuất hiện từ peer bất ngờ, route quảng bá sai, next hop thay đổi không có ticket, đột ngột chuyển đường qua vùng không tin cậy, tần suất BGP flap tăng; traffic qua vùng inspection giảm dù tổng băng thông vẫn giữ.
+**Signs:** unexpected BGP prefixes from a peer, wrong prefix advertisements, next-hop shifts lacking tickets, paths suddenly crossing untrusted zones, rising BGP flaps, or inspection-zone traffic dropping while total bandwidth stays flat.
 
-**Nguyên nhân hợp lệ:** bảo trì nhà cung cấp, failover, thay chính sách peering, mạng hội tụ hoặc sai cấu hình.
+**Benign causes:** carrier maintenance, planned failover, peering policy updates, network convergence, or misconfiguration.
 
-**Operator nên làm:** chụp RIB/FIB, BGP updates, prefix/AS-path được phép xem, change record và đường về. Việc phát hiện **route anomaly** chưa đủ kết luận “BGP hijack”; cần so đối chiếu nhiều vantage point và thông tin từ carrier/peering team.
+**Operator actions:** capture authorized RIB/FIB snapshots, BGP updates, prefixes/AS-paths, change records, and return paths. Spotting a **route anomaly** does not prove a “BGP hijack”; correlate across multiple vantage points and carrier/peering teams.
 
-### 4.8. Lạm dụng management plane
+### 4.8. Management Plane Abuse
 
-**Dấu hiệu:** SSH/HTTPS/SNMP/API vào switch, firewall hoặc controller từ user/guest zone; thay đổi policy không có change ID; login admin ngoài giờ; xuất hiện tài khoản quyền cao mới; thay syslog/AAA/NTP hoặc tắt giám sát.
+**Signs:** SSH/HTTPS/SNMP/API connections to switches, firewalls, or controllers from user/guest zones; policy edits lacking change IDs; off-hours admin logins; new high-privilege accounts; altered syslog/AAA/NTP or disabled monitoring.
 
-**Nguyên nhân hợp lệ:** automation, bảo trì, đường OOB/VPN đặc biệt, emergency break-glass có phê duyệt.
+**Benign causes:** automation, planned maintenance, dedicated OOB/VPN paths, approved emergency break-glass.
 
-**Rủi ro:** một lần thay đổi route/ACL trái phép có thể mở đường sang nhiều vùng hoặc vô hiệu hóa telemetry. Ưu tiên bảo toàn log AAA, config audit, event time và xác thực người phê duyệt.
+**Risk:** one unauthorized route/ACL edit can expose multiple zones or blind telemetry. Prioritize preserving AAA logs, config audits, event timestamps, and approver verification.
 
-### 4.9. Dấu hiệu tấn công mạng không dây
+### 4.9. Wireless Network Attack Indicators
 
-**Dấu hiệu:** authentication failures tăng ở một AP/SSID, deauthentication/disassociation cao, rogue AP/SSID giống tên doanh nghiệp, thay đổi VLAN assignment, nhiều thiết bị IoT mất kết nối đồng thời.
+**Signs:** rising auth failures on an AP/SSID, spikes in deauthentication/disassociation frames, rogue APs/SSIDs mimicking corporate names, unexpected VLAN shifts, or groups of IoT devices dropping together.
 
-**Nguyên nhân hợp lệ:** RF interference, AP reboot, controller failover, roaming, thay chứng chỉ RADIUS, mật khẩu/802.1X hết hạn.
+**Benign causes:** RF interference, AP reboots, controller failovers, roaming, RADIUS certificate renewals, expired 802.1X credentials.
 
-**Operator nên làm:** kiểm tra RF/channel, controller AP status, RADIUS/802.1X logs, NAC/VLAN mapping, thời điểm thay đổi chính sách. Không kết luận deauthentication attack chỉ từ số lượng disconnect.
+**Operator actions:** inspect RF/channels, controller AP status, RADIUS/802.1X logs, NAC/VLAN mappings, and recent policy edits. Never declare a deauthentication attack solely from disconnect counts.
 
-### 4.10. Cloud network và dịch vụ công khai sai phạm vi
+### 4.10. Cloud Networking and Mis-Scoped Public Exposure
 
-**Dấu hiệu:** security group/NSG rule mở cổng quản trị ra Internet, tạo public IP/route mới, NAT egress tăng bất thường, VPC/VNet peering mới, firewall bypass hoặc flow giữa workload chưa có trong ma trận.
+**Signs:** security group/NSG rules opening admin ports to Internet, new public IPs/routes, abnormal NAT egress spikes, new VPC/VNet peerings, firewall bypasses, or unapproved workload-to-workload flows.
 
-**Nguyên nhân hợp lệ:** triển khai hạ tầng, CI/CD, failover, autoscaling, yêu cầu hệ thống mới.
+**Benign causes:** infrastructure rollouts, CI/CD, failovers, autoscaling, new system requirements.
 
-**Operator nên làm:** tra cloud audit trail, identity thực hiện, change pipeline, asset owner, route table trước/sau, policy effective; chuyển nhóm cloud security hoặc SOC khi phát hiện quyền quá rộng không có phê duyệt.
+**Operator actions:** inspect cloud audit trails, executing IAM identity, CI/CD pipelines, asset owners, pre/post route tables, and effective policy; escalate to cloud security or SOC when unapproved broad exposure appears.
 
-## 5. Xây baseline và ngưỡng cảnh báo có bối cảnh
+## 5. Building Contextual Baselines and Alert Thresholds
 
-### 5.1. Baseline phải phù hợp loại tài sản
+### 5.1. Baselines Must Fit the Asset Class
 
-Không nên so traffic của core router, DNS resolver, proxy doanh nghiệp, máy người dùng và IoT bằng cùng một ngưỡng. Cần nhóm theo:
+Never judge core routers, DNS resolvers, enterprise proxies, user endpoints, and IoT devices by one threshold. Group baselines by:
 
-- Vùng mạng/VLAN/SSID, site, IP pool VPN và loại thiết bị.
-- Giờ làm việc/ngày nghỉ, giờ backup, thời gian chạy batch và sự kiện kinh doanh.
-- Dịch vụ/port, hướng, source–destination, ứng dụng và nhà cung cấp.
-- Lịch triển khai, bản vá, thay đổi định tuyến, thay certificate hoặc cập nhật agent.
-- Mức độ đầy đủ của log và phương pháp đo: flow count, HTTP requests, DNS queries hay packets.
+- Network zone/VLAN/SSID, site, VPN pool, and device type.
+- Business hours/holidays, backup windows, batch schedules, and business events.
+- Service/port, direction, source–destination pair, application, and vendor.
+- Deployment calendars, patching, route edits, cert rotations, and agent rollouts.
+- Log completeness and measurement unit: flows, HTTP requests, DNS queries, or packets.
 
-Ví dụ ngưỡng **thực hành** do đội vận hành tự điều chỉnh:
+Illustrative **operational** checks tuned per environment:
 
-| Feature | Ví dụ hành vi cần xem xét | Vì sao không nên dùng làm kết luận ngay |
+| Feature | Behavior Worth Reviewing | Why Not to Jump to Conclusions |
 |---|---|---|
-| Số đăng nhập VPN thất bại/5 phút | Cao gấp nhiều lần baseline của cùng VPN pool | SSO outage cũng gây nhiều retry |
-| DNS NXDOMAIN ratio | Bất ngờ tăng trên một client hoặc nhóm host | DNS deployment hoặc lỗi app |
-| Băng thông vào VIP | Tăng gấp nhiều lần baseline cùng giờ | Sự kiện traffic hợp lệ hoặc CDN |
-| DENY tới management subnet | Nhiều host USER/GUEST cùng thử SSH | Có thể do sai health probe hoặc config |
-| Route change ngoài lịch | Prefix mới hoặc next hop thay đổi | Có thể do failover đã định trước |
-| Egress rare destination | Host gọi đích mới sau giờ làm | Update agent hoặc dịch vụ mới |
-| Interface drops | Drops tăng trong khi utilization cao | Congestion, optic fault hoặc flood |
+| Failed VPN logins per 5 min | Multiples above baseline for that VPN pool | SSO outage also triggers retries |
+| DNS NXDOMAIN ratio | Sudden spike on a host or group | DNS rollout or app bug |
+| VIP inbound bandwidth | Multiples above same-hour baseline | Valid traffic event or CDN behavior |
+| DENY to management subnet | Multiple USER/GUEST hosts trying SSH | Misconfigured health probe or agent |
+| Unscheduled route change | New prefix or shifted next hop | Planned failover or carrier change |
+| Rare egress destination | Host calls new external IP after hours | Agent update or new service |
+| Interface drops | Drops rise with high utilization | Congestion, failing optic, or flood |
 
-Không có con số x/giây hay y% đúng cho mọi doanh nghiệp. Ưu tiên cảnh báo **nhiều tín hiệu liên quan cùng tài sản và thời điểm** hơn là ngưỡng cứng toàn mạng.
+No single `x/sec` or `y%` threshold fits every enterprise. Prefer alerting on **corroborated signals across the same asset and window** over rigid global thresholds.
 
-### 5.2. Thống kê căn bản
+### 5.2. Basic Statistics
 
-**Tốc độ sự kiện (rate)** trong cửa sổ T giây:
+**Event rate** over a \(T\)-second window:
 
 \[
-r=\frac{\text{số sự kiện trong cửa sổ}}{T}.
+r=\frac{\text{events in window}}{T}.
 \]
 
-**Tỷ lệ thất bại xác thực**:
+**Authentication failure ratio**:
 
 \[
-p_{\mathrm{fail}}=\frac{\text{số lần xác thực thất bại}}{\text{tổng số lần xác thực}}.
+p_{\mathrm{fail}}=\frac{\text{failed authentications}}{\text{total authentications}}.
 \]
 
-Hai chỉ số cần mẫu đủ lớn, phân biệt user/host/zone và chất lượng log. Nếu chỉ có một lần xác thực và bị lỗi, tỷ lệ thất bại 100% không tự động là sự cố bảo mật.
+Both metrics need adequate sample size, segmented by user/host/zone and log quality. A single failed login yields 100% failure rate without indicating a security incident.
 
-**Trung vị và phân vị cao (p95/p99)** thích hợp đánh giá latency và kích thước response khi phân phối lệch; vẫn cần kiểm tra outlier, sampling và cửa sổ thời gian. Khi so trước/sau thay đổi, cố gắng giữ cùng cách đo và điểm sensor.
+**Medians and high percentiles (p95/p99)** suit skewed latency and response-size distributions; still check outliers, sampling, and window alignment. When comparing pre/post change, keep the measurement method and sensor placement consistent.
 
-### 5.3. Tương quan hơn một tín hiệu
+### 5.3. Correlating Multiple Signals
 
-Một máy vừa xuất hiện destination DNS mới, đồng thời có nhiều flow nhỏ lặp đều và EDR ghi tiến trình chưa rõ sẽ đáng ưu tiên hơn máy có một DNS query hiếm. Tương tự, nhiều VPN login thất bại kèm một login thành công từ IP lạ và thay đổi firewall rule sau đó có ý nghĩa hơn mỗi alert đơn lẻ.
+A workstation showing a brand-new DNS destination, regular small recurring flows, and an unknown EDR process outranks a single rare DNS lookup. Likewise, repeated VPN failures followed by a foreign-IP login and a firewall rule edit carry far higher weight than each isolated alert.
 
-**Tương quan không tự chứng minh quan hệ nhân quả**: NOC phải nêu độ chắc chắn và điều gì cần xác minh tiếp.
+**Correlation does not automatically prove causation**: NOC must state confidence levels and what requires further verification.
 
-## 6. Quy trình triage chuẩn cho ca trực
+## 6. Standard Shift Triage Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Alert / dashboard anomaly"] --> B{"Có ảnh hưởng dịch vụ<br/>hoặc dấu hiệu nguy hiểm khẩn cấp?"}
-    B -->|Có| C["Mở incident bridge theo quy trình<br/>báo NOC/SOC/IR phù hợp"]
-    B -->|Chưa rõ| D["Kiểm tra sensor health, timestamp,<br/>scope, change calendar"]
+    A["Alert / dashboard anomaly"] --> B{"Immediate service impact<br/>or urgent danger sign?"}
+    B -->|Yes| C["Open incident bridge per workflow<br/>notify NOC/SOC/IR as needed"]
+    B -->|Unclear| D["Check sensor health, timestamps,<br/>scope, change calendar"]
     C --> D
-    D --> E{"Sự kiện có được<br/>nguồn khác xác nhận?"}
-    E -->|Không đủ dữ liệu| F["Ghi INCONCLUSIVE<br/>bổ sung logs/owner"]
-    E -->|Có| G["Xác định asset, zone,<br/>đường đi, tác động"]
+    D --> E{"Corroborated by<br/>other sources?"}
+    E -->|Insufficient data| F["Mark INCONCLUSIVE<br/>gather logs/owners"]
+    E -->|Yes| G["Identify asset, zone,<br/>path, impact"]
     F --> G
-    G --> H{"Có chỉ báo an ninh<br/>hoặc vi phạm policy?"}
-    H -->|Có hoặc nghi vấn cao| I["Escalate SOC/IR<br/>và chuẩn bị evidence"]
-    H -->|Chủ yếu lỗi vận hành| J["Escalate NOC/Network owner<br/>theo runbook"]
-    I --> K["Chỉ thực hiện containment<br/>khi được phê duyệt"]
+    G --> H{"Security indicator<br/>or policy breach?"}
+    H -->|Yes or high suspicion| I["Escalate SOC/IR<br/>and stage evidence"]
+    H -->|Primarily ops fault| J["Escalate NOC/Network owner<br/>per runbook"]
+    I --> K["Execute containment only<br/>when authorized"]
     J --> K
-    K --> L["Kiểm tra dịch vụ + telemetry<br/>ghi SITREP và bàn giao"]
+    K --> L["Verify service + telemetry<br/>write SITREP and hand off"]
 ~~~
 
-Đây là mô hình **quy trình gợi ý**; trong sự cố nghiêm trọng, operator cần thông báo theo quy trình khẩn cấp ngay khi có tín hiệu đủ ưu tiên, không nhất thiết đợi hoàn thành mọi bước thu thập.
+This is a **recommended flow**; during severe emergencies, notify emergency channels immediately upon high-priority indicators rather than waiting to complete every data check.
 
-### 6.1. Bước 1 — Ghi nhận đúng sự kiện
+### 6.1. Step 1 — Record the Event Accurately
 
-Ghi:
+Capture:
 
-- Incident/ticket ID, nguồn alert, thời gian **event UTC** và thời gian nhận alert.
-- Asset nguồn/đích (nếu biết), zone/VRF/VPN/site, rule ID và severity do hệ thống đề xuất.
-- Chỉ số quan sát được, baseline trước đó và tác động nghiệp vụ thực tế.
-- Sensor và các log cần bảo toàn trước khi retention ngắn xóa đi.
-- Thay đổi/maintenance đang thực hiện có liên quan không.
+- Incident/ticket ID, alert source, **UTC event time**, and alert receipt time.
+- Source/destination assets (if known), zone/VRF/VPN/site, rule ID, and system-suggested severity.
+- Observed values, prior baseline, and actual business impact.
+- Sensors and logs requiring preservation before short retention rotates them out.
+- Concurrent maintenance or changes potentially involved.
 
-### 6.2. Bước 2 — Xác minh chất lượng nguồn
+### 6.2. Step 2 — Verify Telemetry Health
 
-- Sensor có online và ingest log bình thường không?
-- Có packet drop hoặc log sampling/aggregation không?
-- Firewall đang ghi ALLOW/DENY đủ cho policy liên quan hay chỉ có threat log?
-- Có sự chênh lệch giờ NTP, timezone hoặc độ trễ SIEM?
-- IP nguồn có bị SNAT hoặc thuộc resolver/proxy/NAT gateway?
-- Endpoint đang VPN hoặc Wi-Fi roaming dẫn tới thay IP/VLAN trong khoảng đó?
+- Are sensors online and ingesting normally?
+- Are packet drops or log sampling/aggregation occurring?
+- Do firewalls log both ALLOW and DENY for the policy, or threat logs only?
+- Is there NTP clock skew, timezone mismatch, or SIEM ingest lag?
+- Is the source IP behind SNAT, a resolver, a proxy, or a NAT gateway?
+- Was the endpoint on VPN or roaming Wi-Fi, changing IPs/VLANs mid-window?
 
-Nếu câu trả lời chưa rõ, ghi **giới hạn quan sát** trong ticket. “Không tìm thấy log” không có nghĩa sự kiện không xảy ra.
+When answers remain unclear, record **observation limits** in the ticket. “No logs found” does not mean the event never happened.
 
-### 6.3. Bước 3 — Xác định asset theo thời điểm
+### 6.3. Step 3 — Resolve Asset Identity at Event Time
 
-Đối chiếu DHCP lease lịch sử, NAC, VPN session, NAT mapping, Wi-Fi controller, cloud instance ID và asset inventory. Không lấy IP hiện tại rồi mặc nhiên gán cho sự kiện ba giờ trước.
+Check historical DHCP leases, NAC, VPN sessions, NAT translations, Wi-Fi controllers, cloud instance IDs, and asset inventories. Never take a current IP lookup and blindly attribute an event from three hours ago.
 
-Nếu firewall chỉ thấy IP proxy hoặc DNS resolver, truy về client qua log trung gian và session ID. Không cô lập một proxy/resolver chia sẻ cho toàn bộ người dùng chỉ vì thấy traffic khả nghi xuất hiện từ IP của nó.
+If firewalls see only a proxy or DNS resolver IP, trace back to the client via intermediate logs and session IDs. Never isolate a shared proxy/resolver serving all staff just because suspicious traffic carries its IP.
 
-### 6.4. Bước 4 — Đánh giá ưu tiên
+### 6.4. Step 4 — Assess Priority
 
-Xem đồng thời:
+Weigh together:
 
-1. **Impact:** mất dịch vụ, mất định tuyến, gián đoạn VPN/khách hàng.
-2. **Exposure:** internet-facing, management plane, dữ liệu nhạy cảm, quyền admin.
-3. **Confidence:** số nguồn độc lập, tính đầy đủ của telemetry, tín hiệu từ endpoint/identity.
-4. **Scope:** một host, một VLAN, cả site, nhiều tài khoản hay cloud account.
-5. **Ongoing activity:** đang tiếp diễn hoặc đã kết thúc; nguy cơ mất chứng cứ.
+1. **Impact:** service outage, lost routing, VPN/customer disruption.
+2. **Exposure:** Internet-facing, management plane, sensitive data, admin privileges.
+3. **Confidence:** number of independent sources, telemetry completeness, endpoint/identity signals.
+4. **Scope:** single host, one VLAN, entire site, multiple accounts, or cloud accounts.
+5. **Ongoing activity:** active vs. ended; risk of losing volatile evidence.
 
-Một ví dụ phân loại **chỉ để học tập**:
+An **instructional priority table only**:
 
-| Độ ưu tiên | Biểu hiện | Hành động mặc định |
+| Priority | Indicators | Default Action |
 |---|---|---|
-| Khẩn cấp | Đang mất dịch vụ trọng yếu, traffic flood lớn hoặc thay đổi quyền mạng trái phép làm lộ DATA/MGMT | Gọi bridge và thông báo SOC/IR/NOC ngay theo runbook; bảo toàn dấu vết song song |
-| Cao | Nhiều tín hiệu nghi vấn cùng host, quản trị trái phép hoặc tài khoản nhạy cảm đăng nhập bất thường | Mở case ưu tiên cao, chỉ định người điều tra, duy trì cập nhật liên tục |
-| Trung bình | Một nguồn phát hiện bất thường có tác động chưa rõ | Xác minh sensor, baseline, asset mapping và báo SOC khi đủ tiêu chí |
-| Thấp | Sai lệch nhỏ, có change record rõ và không ảnh hưởng | Ghi ticket, xác nhận owner, xem xét tuning detector |
+| Critical | Core service outage, heavy flood, or unauthorized network change exposing DATA/MGMT | Start bridge and notify SOC/IR/NOC immediately per runbook; preserve evidence in parallel |
+| High | Multiple correlated signals on one host, unauthorized admin attempts, anomalous sensitive logins | Open high-priority case, assign investigator, maintain tight updates |
+| Medium | Single-source anomaly with unclear impact | Verify sensors, baseline, asset mapping; escalate to SOC if thresholds met |
+| Low | Minor variance backed by clear change record with zero impact | Log ticket, confirm owner, consider detector tuning |
 
-Mỗi tổ chức có thang **P0/P1/P2/P3** và SLA riêng; không áp bảng ví dụ thành quy định chung.
+Organizations enforce their own **P0/P1/P2/P3** tiers and SLAs; never treat this illustrative table as universal policy.
 
-### 6.5. Bước 5 — Chỉ containment theo thẩm quyền
+### 6.5. Step 5 — Contain Only Within Authority
 
-Biện pháp có thể gồm chặn destination cụ thể, chuyển host sang VLAN cách ly, thu hồi tài khoản, áp rate limit, bật upstream DDoS protection hoặc đổi firewall rule hẹp. Mỗi hành động cần xét:
+Containment options include blocking a specific destination, moving a host to a quarantine VLAN, revoking an account, rate-limiting, enabling upstream DDoS mitigation, or adding a narrow firewall rule. Verify for every action:
 
-- Tài sản nào bị ảnh hưởng và dependency nào có thể gián đoạn?
-- Biện pháp có được phê duyệt và có thể rollback?
-- Có làm mất nguồn log/telemetry hoặc phá điều tra không?
-- Kiểm thử nào chứng minh biện pháp có hiệu lực mà ứng dụng hợp lệ vẫn chạy?
+- Which assets and dependencies might break?
+- Is the action authorized and reversible (rollback)?
+- Could it blind log/telemetry collection or hinder forensics?
+- What test proves containment succeeded while valid apps stay healthy?
 
-Đặc biệt tránh thay đổi routing/firewall trên production từ suy đoán đơn nguồn.
+Strictly avoid production routing or firewall edits based on uncorroborated single-source guesses.
 
-## 7. Bảng runbook dấu hiệu – kiểm tra – escalation
+## 7. Runbook Quick Reference: Indicators – Checks – Escalation
 
-| Dấu hiệu | Kiểm tra đầu tiên của operator | Escalation thường gặp |
+| Indicator | First Operator Check | Typical Escalation |
 |---|---|---|
-| Nhiều FW DENY tới SSH/MGMT | Rule ID, src IP/zone, số host, change log | SOC + Network Security |
-| VPN thất bại hàng loạt | VPN/AAA/IdP health, IP/username phân bố, MFA | Identity team, SOC nếu pattern đáng ngờ |
-| DNS NXDOMAIN/TXT bất thường | Resolver log, client, zone, QTYPE/RCODE, change record | DNS owner + SOC |
-| Egress lặp tới đích hiếm | Flow, DNS/proxy, NAT mapping, asset/process | SOC/EDR team |
-| Băng thông/pps quá tải | Interface errors/drops, VIP, source distribution, CDN/upstream | NOC lead, DDoS team, SOC |
-| Route/prefix thay ngoài lịch | RIB/FIB, BGP peers, change calendar, link state | Network routing lead + SOC khi nghi hijack |
-| Nhiều AP disconnect | Controller/RADIUS, RF, firmware, roaming, SSID | Wireless team; SOC nếu nghi rogue/deauth |
-| Cloud SG/route mở rộng quyền | Cloud audit actor, ticket, effective policy, exposure | Cloud security/IAM + SOC |
-| Syslog hoặc IDS ngừng gửi | Pipeline health, disk, route/NTP, collector status | Observability/NOC + SOC nếu cùng lúc có dấu hiệu lạm dụng |
-| SSH từ USER tới DATA server | Identity, process nếu có, firewall rule, access request | SOC + App owner |
-| Tài khoản admin thay policy trái lịch | AAA command audit, change ticket, config diff, signer | Incident Commander/SOC ngay theo quy định |
+| Heavy FW DENY to SSH/MGMT | Rule ID, src IP/zone, host count, change logs | SOC + Network Security |
+| Mass VPN failures | VPN/AAA/IdP health, IP/user distribution, MFA | Identity team; SOC if suspicious pattern |
+| Abnormal DNS NXDOMAIN/TXT | Resolver logs, client, zone, QTYPE/RCODE, changes | DNS owner + SOC |
+| Repeated egress to rare target | Flows, DNS/proxy, NAT mapping, asset/process | SOC / EDR team |
+| Bandwidth/pps overload | Interface errors/drops, VIP, source spread, CDN/upstream | NOC lead, DDoS team, SOC |
+| Unscheduled route/prefix change | RIB/FIB, BGP peers, change calendar, link state | Network routing lead + SOC if hijack suspected |
+| Mass AP disconnects | Controller/RADIUS, RF, firmware, roaming, SSID | Wireless team; SOC if rogue/deauth suspected |
+| Cloud SG/route opens access | Cloud audit actor, ticket, effective policy, exposure | Cloud security/IAM + SOC |
+| Syslog or IDS stops shipping | Pipeline health, disk, route/NTP, collector status | Observability/NOC + SOC if paired with abuse signs |
+| SSH from USER to DATA server | Identity, process if available, firewall rule, access request | SOC + App owner |
+| Admin edits policy off-schedule | AAA command audit, change ticket, config diff, signer | Incident Commander / SOC immediately per policy |
 
-Bảng này là **điểm bắt đầu** cho runbook. Operator phải ưu tiên quy trình sự cố hiện hành của tổ chức khi có tình huống thực.
+This table is a **starting guide**; operators must always follow their organization's active incident procedures.
 
-## 8. Log giả lập: điều tra một tình huống khó
+## 8. Simulated Logs: Investigating an Ambiguous Case
 
-### 8.1. Bối cảnh lab
+### 8.1. Lab Environment
 
-Hệ thống giả lập có:
+Simulated setup:
 
-| Thành phần | Địa chỉ lab | Mục đích |
+| Component | Lab Address | Purpose |
 |---|---|---|
-| Client-A ở USER | 10.44.10.25 | Máy nguồn nghi vấn |
-| Recursive DNS | 10.44.0.53 | Resolver được quản lý |
-| Firewall-LAB | L3 giữa USER và APP | Log flow và policy |
-| App-LAB | 10.44.30.10 | Ứng dụng HTTPS |
-| MGMT-LAB | 10.44.90.11 | SSH quản trị chỉ từ bastion |
-| Bastion | 10.44.91.10 | Truy cập quản trị hợp lệ |
-| SIEM | 10.44.60.10 | Thu log diễn tập |
-| FQDN ví dụ | telemetry-lab.example | Chỉ dùng dữ liệu tài liệu |
+| Client-A in USER | `10.44.10.25` | Suspected source host |
+| Recursive DNS | `10.44.0.53` | Managed resolver |
+| Firewall-LAB | L3 between USER and APP | Logs flows and enforces policy |
+| App-LAB | `10.44.30.10` | HTTPS application |
+| MGMT-LAB | `10.44.90.11` | SSH management via bastion only |
+| Bastion | `10.44.91.10` | Authorized admin jump host |
+| SIEM | `10.44.60.10` | Exercise log collector |
+| Example FQDN | `telemetry-lab.example` | Documentation placeholder only |
 
-**Cửa sổ điều tra:** 09:00–09:15 UTC, ngày 15-01-2026. Các bản ghi dưới đây là **dữ liệu tổng hợp**, không phải nhật ký hệ thống thật và không tạo kết nối đến Internet.
+**Investigation window:** 09:00–09:15 UTC, 2026-01-15. All records below are **synthetic exercise data**, not live logs, and initiate zero Internet traffic.
 
-### 8.2. Bộ log mẫu
+### 8.2. Sample Log Set
 
 ~~~text
 2026-01-15T08:55:00Z DHCP lease asset=Client-A ip=10.44.10.25 vlan=USER
@@ -383,64 +383,64 @@ Hệ thống giả lập có:
 2026-01-15T09:10:30Z NOC ticket=EX-OPS-012 status=TRIAGE
 ~~~
 
-Dải **198.51.100.0/24** dành cho tài liệu; không đại diện IP tấn công thật. Hai lần VPN auth failure **chưa chứng minh password spraying**; chúng liên quan user operator-lab, nhưng chưa xác minh liên hệ với Client-A hoặc chính sách mạng.
+`198.51.100.0/24` is documentation space, not a real attacker IP. Two VPN auth failures **do not prove password spraying**; they reference `operator-lab` yet show no verified link to `Client-A` or network policy.
 
-### 8.3. Những nhận định phải tách bạch
+### 8.3. Findings That Must Stay Separate
 
-| Ghi nhận | Loại | Giải thích |
+| Observation | Classification | Explanation |
 |---|---|---|
-| Client-A có ít nhất ba lần bị chặn SSH tới MGMT-LAB | Fact | Rule DENY xuất hiện với source và dest khớp |
-| Có DNS query mới từ Client-A | Fact | Resolver ghi telemetry-lab.example tại 09:00 |
-| NDR nghi chuỗi hành vi liên quan nhau | Hypothesis của detector | Alert confidence medium không chứng minh liên hệ nhân quả |
-| Client-A đã bị điều khiển từ xa | Unknown | Chưa có chứng cứ về process/action hoặc endpoint compromise |
-| Monitoring-agent upgrade có thể giải thích traffic HTTPS | Hypothesis | Cần đối chiếu process và đích thật |
-| Hai lần VPN failure là password spraying | Chưa đủ cơ sở | Thiếu số lượng tài khoản, nguồn và baseline |
-| Log firewall bị trễ nhận 90 giây | Fact | Cần phân biệt event/ingest time để dựng timeline |
+| Client-A was blocked at least three times trying SSH to MGMT-LAB | Fact | DENY records show matching source and destination |
+| Client-A made a new DNS query | Fact | Resolver logged `telemetry-lab.example` at 09:00 |
+| NDR suspects correlated behavior | Detector hypothesis | Medium-confidence alert does not prove causal linkage |
+| Client-A is remotely compromised | Unknown | No evidence of malicious process/actions or compromise |
+| Monitoring-agent upgrade may explain HTTPS traffic | Hypothesis | Must confirm exact process and target |
+| Two VPN failures represent password spraying | Unsubstantiated | Insufficient distinct accounts, sources, and baseline |
+| Firewall logs arrived with 90-second ingest lag | Fact | Must separate event vs. ingest time for timelines |
 
-### 8.4. Quy trình xử lý khuyến nghị
+### 8.4. Recommended Investigation Steps
 
-1. Mở ticket **EX-OPS-012**, ghi rõ đây là dữ liệu lab/diễn tập.
-2. Xác nhận mapping 10.44.10.25 → Client-A theo lease tại 09:00, tránh dùng trạng thái hiện tại.
-3. Kiểm tra lịch sử firewall DENY tới management và xác nhận không có phiên ALLOW liên quan ở các đường khác trong phạm vi quan sát.
-4. Đối chiếu thay đổi monitoring-agent, DNS query, flow HTTPS và process lineage của Client-A.
-5. Kiểm tra VPN failure như một nhánh độc lập cho đến khi có chứng cứ liên hệ.
-6. Thông báo SOC khi có nhiều dấu hiệu phối hợp; không tuyên bố đã có C2 hay brute force khi chưa đủ dữ liệu.
-7. Không chặn Client-A hoặc toàn VLAN nếu chưa có thẩm quyền/đánh giá tác động.
-8. Lưu log/capture cần thiết, ghi kết quả và bàn giao owner kiểm chứng.
+1. Open ticket **EX-OPS-012**, clearly tagged as lab/exercise data.
+2. Verify `10.44.10.25 → Client-A` via the 09:00 lease rather than current assignments.
+3. Check historical firewall DENY logs toward management and confirm zero ALLOW sessions along alternate paths within visibility.
+4. Correlate monitoring-agent change, DNS query, HTTPS flows, and `Client-A` process lineage.
+5. Track the VPN failures as an independent thread until evidence links them.
+6. Alert SOC when multiple correlated indicators appear; avoid claiming C2 or brute force prematurely.
+7. Never block `Client-A` or the whole VLAN without authorization and impact assessment.
+8. Archive needed logs/captures, record outcomes, and hand off for owner verification.
 
-## 9. Cách đọc thời gian, nguồn, NAT và độ tin cậy
+## 9. Reading Time, Source, NAT, and Confidence Levels
 
-### 9.1. Event time, ingest time và analyst time
+### 9.1. Event Time, Ingest Time, and Analyst Time
 
-Giả sử firewall ghi sự kiện lúc 09:00:06 UTC nhưng SIEM chỉ nhận lúc 09:01:36 UTC; người vận hành mở ticket lúc 09:03:00 UTC. Đây là ba mốc khác nhau:
+Suppose a firewall records an event at 09:00:06 UTC, SIEM ingests it at 09:01:36 UTC, and the operator opens a ticket at 09:03:00 UTC. These are three distinct timestamps:
 
 - **Event time:** 09:00:06 UTC.
 - **Ingest time:** 09:01:36 UTC.
 - **Operator observation time:** 09:03:00 UTC.
 
-Khi so log giữa DNS, firewall và EDR, ghép theo event time, bù clock skew đã đo. Không tự sửa timestamp trong chứng cứ gốc. Khi tính time-to-detect, phải ghi rõ lấy điểm bắt đầu/kết thúc nào.
+When correlating DNS, firewall, and EDR logs, sort by event time adjusted for measured clock skew. Never alter raw evidence timestamps. When reporting time-to-detect, state exact start/end anchors.
 
-### 9.2. Tại sao NAT/VRF/VPN làm nhầm nguồn?
+### 9.2. Why NAT, VRF, and VPN Confuse Attribution
 
-Nhiều client có thể qua một source NAT; firewall Internet chỉ thấy gateway, còn proxy thấy user identity. Trên VPN, IP pool dùng lại; tại Wi-Fi, roaming và dynamic VLAN thay đổi mapping. Trong cloud, workload có instance ID nhưng flow log qua NAT gateway có thể mất IP ban đầu ở một điểm quan sát.
+Many clients share one source NAT; perimeter firewalls see the gateway while proxies see user identity. VPNs recycle IP pools; Wi-Fi roaming and dynamic VLANs change mappings. In cloud, workloads hold instance IDs while NAT-gateway flow logs drop initial private IPs at external hops.
 
-**Luôn ghi vị trí sensor và loại tuple:** pre-NAT, post-NAT, interface ingress/egress, security zone và session ID nếu có. Một subnet có route vào management không chứng minh packet đã vào được; cần kiểm tra rule và đường đi thực tế.
+**Always record sensor placement and tuple type:** pre-NAT, post-NAT, ingress/egress interface, security zone, and session ID where available. A subnet having a route to management does not prove packets entered; check rules and actual forwarding.
 
-### 9.3. Đánh giá độ tin cậy theo chất lượng chứng cứ
+### 9.3. Qualitative Confidence Levels
 
-Có thể mô tả:
+Can be described as:
 
-- **Cao:** nhiều nguồn độc lập xác nhận sự kiện, asset mapping và thời gian chính xác; có log cả hai phía đường truyền.
-- **Trung bình:** một số nguồn khớp nhưng thiếu endpoint/response hoặc log sampling.
-- **Thấp:** chỉ một alert không rõ rule match, IP nguồn chung hoặc dữ liệu bị trễ/thiếu.
+- **High:** multiple independent sources corroborate event, asset mapping, and timestamps, with both ends logged.
+- **Medium:** some sources align, yet endpoint/response visibility or log sampling leaves gaps.
+- **Low:** single alert lacking clear rule match, shared source IP, or delayed/missing data.
 
-Đây là mô tả định tính phục vụ học tập, không thay thế thang confidence chính thức của SOC.
+This is a qualitative instructional scale and does not replace formal SOC confidence frameworks.
 
-## 10. Lệnh đọc tình trạng và chứng cứ an toàn
+## 10. Safe Read-Only State and Evidence Commands
 
-Các ví dụ dưới đây dành cho **máy lab hoặc hệ thống do operator được phép quản trị**. Chỉ thu thông tin thụ động hoặc phân tích file log/PCAP có sẵn; không tạo traffic dò quét hay truy cập đích ngoài scope.
+The examples below target **lab machines or systems the operator is authorized to administer**. Gather passive data or analyze existing logs/PCAPs only; never generate scanning traffic or probe out-of-scope targets.
 
-### 10.1. Kiểm tra kết nối và tuyến trên Linux
+### 10.1. Checking Connections and Routes on Linux
 
 ~~~bash
 ip -br address
@@ -450,16 +450,16 @@ ip -s link show
 ss -tuan
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **ip -br address:** xem địa chỉ và trạng thái interface.
-- **ip route/ip route get:** kiểm tra tuyến cục bộ đến địa chỉ lab.
-- **ip -s link show:** xem thống kê link; giá trị drops/errors cần đặt trong bối cảnh thời gian và tốc độ.
-- **ss -tuan:** xem socket/transport trên chính host; không phải bằng chứng firewall đã cho phép toàn bộ luồng.
+- **`ip -br address`:** lists interfaces and link state.
+- **`ip route`/`ip route get`:** checks local routing toward the lab address.
+- **`ip -s link show`:** inspects interface drop/error counters (interpret relative to uptime and packet rate).
+- **`ss -tuan`:** shows host sockets; does not prove firewalls allow the full path.
 
-Đối với thiết bị hãng khác, dùng lệnh **show/display** chỉ đọc phù hợp; không sao chép lệnh cấu hình giữa các vendor.
+For vendor appliances, use appropriate read-only `show`/`display` commands; never copy config commands across vendors.
 
-### 10.2. Trên Windows PowerShell
+### 10.2. On Windows PowerShell
 
 ~~~powershell
 Get-NetIPAddress
@@ -468,9 +468,9 @@ Get-NetAdapterStatistics
 Get-NetTCPConnection
 ~~~
 
-Dữ liệu ở endpoint chỉ phản ánh trạng thái của máy đó tại thời điểm chạy; muốn ghép với sự kiện trong quá khứ cần log lưu trữ.
+Endpoint outputs reflect live state at execution time only; historical correlation requires retained logs.
 
-### 10.3. Đọc PCAP đã được cấp quyền
+### 10.3. Inspecting Authorized PCAPs
 
 ~~~bash
 sha256sum /path/to/ops-012.pcapng
@@ -478,7 +478,7 @@ capinfos /path/to/ops-012.pcapng
 tshark -r /path/to/ops-012.pcapng -q -z conv,tcp
 ~~~
 
-Lọc gói DNS không mã hóa (nếu PCAP có và được phép phân tích):
+Filter unencrypted DNS packets (where present and authorized):
 
 ~~~bash
 tshark -r /path/to/ops-012.pcapng \
@@ -488,7 +488,7 @@ tshark -r /path/to/ops-012.pcapng \
   -e dns.qry.name -e dns.qry.type
 ~~~
 
-Lọc các kết nối TCP liên quan một host lab:
+Filter TCP connections for a lab host:
 
 ~~~bash
 tshark -r /path/to/ops-012.pcapng \
@@ -497,11 +497,11 @@ tshark -r /path/to/ops-012.pcapng \
   -e tcp.srcport -e tcp.dstport -e tcp.flags.syn -e tcp.flags.reset
 ~~~
 
-PCAP chỉ phản ánh **những gói được capture tại điểm thu**. Không thấy DNS query có thể do caching, DNS mã hóa hoặc vị trí capture; không thấy response có thể do packet loss hoặc đường về khác. Hash SHA-256 giúp đối chiếu tính toàn vẹn của file kể từ lúc tính, không chứng minh file đã ghi đủ lưu lượng.
+PCAPs capture only **packets traversing the tap point**. Missing DNS queries may stem from caching, encrypted DNS, or tap placement; missing replies may stem from drops or asymmetric return routes. SHA-256 hashes verify integrity from calculation time onward, not capture completeness.
 
-### 10.4. Truy vấn log theo schema giả định
+### 10.4. Log Queries Against an Assumed Schema
 
-Ví dụ SQL bên dưới giả định bảng **firewall_events** với các field được chuẩn hóa. Đó là **pseudodataset**; khi dùng SIEM thực phải đối chiếu field, kiểu thời gian, NAT và tên rule.
+The SQL below assumes a normalized `firewall_events` table. It is a **pseudodataset**; real SIEM queries must map exact fields, timestamp types, NAT fields, and rule names.
 
 ~~~sql
 SELECT
@@ -520,7 +520,7 @@ GROUP BY src_ip, dst_ip, dst_port, action
 ORDER BY event_count DESC;
 ~~~
 
-Một truy vấn thống kê khác, vẫn là schema giả định, để tìm lỗi VPN nhiều tài khoản:
+Another illustrative query over a hypothetical schema to detect multi-account VPN failures:
 
 ~~~sql
 SELECT
@@ -537,304 +537,303 @@ GROUP BY source_ip
 ORDER BY failed_logins DESC;
 ~~~
 
-Kết quả đếm không đủ để chứng minh mục đích tấn công. IP nguồn có thể thuộc NAT, và field username là dữ liệu nhạy cảm cần masking khi chia sẻ.
+Counts alone never prove malicious intent. Source IPs may sit behind NAT, and usernames are sensitive data needing masking when shared.
 
-## 11. Bảo toàn chứng cứ, nhật ký và chuỗi bàn giao
+## 11. Preserving Evidence, Logs, and Chain of Custody
 
-### 11.1. Evidence manifest cơ bản
+### 11.1. Basic Evidence Manifest
 
-| Thuộc tính | Ví dụ diễn tập |
+| Attribute | Exercise Example |
 |---|---|
 | Case ID | EX-OPS-012 |
 | Evidence ID | EX-OPS-012-FW-01 |
-| Hệ thống nguồn | Firewall-LAB |
-| Kiểu dữ liệu | Traffic log export |
+| Source system | Firewall-LAB |
+| Data type | Traffic log export |
 | Event window | 2026-01-15 09:00–09:15 UTC |
-| Thời gian thu | UTC của lần export |
-| Operator | Người thu theo phân quyền |
-| Query/filter | src=10.44.10.25, window 15 phút |
-| Định dạng và kích thước | JSON/CSV/PCAP; kích thước thực |
-| SHA-256 | Giá trị tính từ file thu, không dùng hash minh họa |
-| Nơi lưu và truy cập | Kho chứng cứ có audit, retention |
-| Chain of custody | Người bàn giao/tiếp nhận, mục đích, thời điểm |
+| Collection time | Export timestamp UTC |
+| Operator | Authorized collector |
+| Query/filter | `src=10.44.10.25`, 15-minute window |
+| Format and size | JSON/CSV/PCAP; exact byte size |
+| SHA-256 | Computed from actual export; never a placeholder |
+| Storage & access | Audited evidence vault with retention policy |
+| Chain of custody | Handover/recipient, purpose, timestamps |
 
-Không chỉnh sửa raw logs để chúng “phù hợp giả thuyết”. Khi cần lọc hoặc ẩn dữ liệu cá nhân, giữ bản gốc phân quyền chặt và ghi cách tạo bản dẫn xuất. Không copy credential, token, QNAME chứa định danh hoặc tài liệu nhạy cảm vào kênh chat không được phép.
+Never edit raw logs to “fit a theory.” When filtering or redacting PII, keep untouched originals in restricted storage and document derivation steps. Never paste credentials, tokens, identifying QNAMEs, or sensitive records into unauthorized chat channels.
 
-### 11.2. Bằng chứng nào cần có trước khi yêu cầu chặn?
+### 11.2. Evidence Needed Before Requesting a Block
 
-Thông thường nên cung cấp:
+Typically supply:
 
-- Asset/identity và IP theo đúng sự kiện.
-- Destination, protocol/port, security zone, route hoặc NAT mapping.
-- Thời điểm bắt đầu/diễn tiến, số lượng/tần suất, policy action đã ghi.
-- Những nguồn khác xác nhận hoặc bác bỏ.
-- Đánh giá ảnh hưởng nghiệp vụ nếu block; chủ ứng dụng và owner mạng.
-- Phạm vi chặn tối thiểu, change/incident approval và rollback.
-- Test chứng minh chặn thành công mà các ứng dụng hợp lệ vẫn hoạt động.
+- Exact asset/identity and event-time IP.
+- Destination, protocol/port, security zone, route, or NAT mapping.
+- Start/progression timestamps, counts/rates, recorded policy actions.
+- Corroborating or contradicting sources.
+- Business impact assessment of blocking; app and network owners.
+- Minimal block scope, change/incident approval, and rollback plan.
+- Tests proving the block succeeds while legitimate apps keep running.
 
-Trong sự cố khẩn cấp, quy trình có thể cho phép hành động sớm hơn với mức bằng chứng tối thiểu. Operator cần tuân thủ đúng quyền được giao và ghi lại quyết định.
+In severe emergencies, procedures may allow earlier action on minimum evidence. Operators must act strictly within delegated authority and log decisions.
 
-## 12. Giao tiếp khi chuyển ca và escalations
+## 12. Shift Handover and Escalation Communication
 
-### 12.1. Mẫu ticket ngắn
+### 12.1. Concise Ticket Template
 
 ~~~text
 [EXERCISE] CASE: EX-OPS-012
 Time window: 2026-01-15 09:00-09:15 UTC
-Priority: Đang phân loại theo runbook
+Priority: Triaging per runbook
 Source: Firewall + DNS + NDR + DHCP
-Asset: Client-A / 10.44.10.25 tại thời điểm sự kiện
+Asset: Client-A / 10.44.10.25 at event time
 
 FACTS:
-- Firewall ghi ba lượt DENY TCP/22 từ USER tới MGMT.
-- DNS ghi một truy vấn telemetry-lab.example từ Client-A.
-- NDR phát cảnh báo confidence=medium; SIEM ingest trễ 90 giây.
+- Firewall logged three DENY TCP/22 attempts from USER to MGMT.
+- DNS logged one query for telemetry-lab.example from Client-A.
+- NDR fired medium-confidence alert; SIEM ingest lags 90s.
 
 HYPOTHESES:
-- Có thể là cấu hình/agent kiểm tra sai đích quản trị.
-- Cũng có thể là hoạt động trái phép, cần đối chiếu endpoint.
+- Possible misconfigured admin check or agent task.
+- Also possible unauthorized activity; requires endpoint check.
 
 UNKNOWN:
-- Process nào tạo kết nối TCP/22, chủ ứng dụng có phê duyệt không?
-- Các đường IPv6/VPN/proxy khác có cùng hành vi không?
+- Which process initiated TCP/22; did the app owner authorize it?
+- Are IPv6/VPN/proxy paths showing similar behavior?
 
 IMPACT:
-- Chưa xác nhận mất dịch vụ hoặc đăng nhập quản trị thành công.
+- No confirmed service outage or successful admin login.
 
 ACTIONS:
-- Thu firewall/DNS/EDR logs và hỏi platform owner về CHG-012.
-- Escalate SOC để phân loại nếu dấu hiệu tiếp tục hoặc có bằng chứng mới.
+- Collect firewall/DNS/EDR logs; verify CHG-012 with platform owner.
+- Escalate to SOC for triage if signs persist or new evidence emerges.
 
 OWNER / NEXT UPDATE:
 - NOC on-call + SOC triage owner / 09:30 UTC
 ~~~
 
-Mẫu không yêu cầu ghi toàn bộ raw log trong ticket; sử dụng evidence ID và link nội bộ có quyền hạn phù hợp.
+Avoid pasting entire raw logs into tickets; reference evidence IDs and access-controlled internal links.
 
-### 12.2. Mẫu SITREP cho người điều phối
+### 12.2. SITREP Template for Coordinators
 
-Một SITREP tốt trả lời trong vài câu: **Sự kiện gì? Ảnh hưởng đến ai? Điều gì đã được xác nhận? Những gì còn chưa rõ? Đang làm gì và cập nhật tiếp khi nào?**
+A clear SITREP answers in a few sentences: **What happened? Who is impacted? What is confirmed? What remains unknown? What are we doing and when is the next update?**
 
-Ví dụ:
+Example:
 
-> [EXERCISE] 09:20 UTC: Firewall đã chặn ba lượt kết nối SSH từ một máy USER tới mạng quản trị; chưa thấy bằng chứng đăng nhập thành công. NDR có cảnh báo bổ sung nhưng chưa đủ chứng cứ xác định nguyên nhân. NOC đang đối chiếu change record và endpoint log, SOC hỗ trợ phân loại; không có thay đổi firewall ngoài quy trình. Cập nhật tiếp lúc 09:30 UTC.
+> [EXERCISE] 09:20 UTC: Firewall blocked three SSH attempts from one USER host toward the management subnet; no evidence of successful login. NDR raised an auxiliary alert, though root cause remains unconfirmed. NOC is reconciling change records and endpoint logs with SOC triage support; no out-of-band firewall edits made. Next update at 09:30 UTC.
 
-### 12.3. Bàn giao ca
+### 12.3. Shift Handover Checklist
 
-Checklist bàn giao gồm:
+Handovers must include:
 
-- Ticket còn mở, độ ưu tiên, owner và quyết định đã phê duyệt.
-- Time window và thời điểm cuối cùng nhận dữ liệu.
-- Log/capture đã thu, nơi lưu, hạn retention và những nguồn đang thiếu.
-- Tình trạng dịch vụ, workaround/containment đang hoạt động.
-- Kết quả thử xác nhận và các điều kiện có thể kích hoạt rollback.
-- Mốc cập nhật tiếp theo, kênh liên hệ SOC/IR/network/app owner.
-- Các giả thuyết đã bị bác bỏ, tránh ca sau điều tra lại từ đầu.
+- Open tickets, priorities, owners, and approved decisions.
+- Time window and timestamp of last ingested data.
+- Collected logs/captures, storage paths, retention limits, and missing sources.
+- Service status, active workarounds, and containment controls.
+- Verification results and rollback triggers.
+- Next update deadline and SOC/IR/network/app owner contacts.
+- Disproven hypotheses so the incoming shift does not repeat dead ends.
 
-## 13. Đào tạo theo năng lực, không chỉ ghi nhớ IOC
+## 13. Competency-Based Training, Not IOC Memorization
 
-### 13.1. Ba mức thành thạo
+### 13.1. Three Proficiency Tiers
 
-| Mức | Năng lực | Bài đánh giá |
+| Tier | Capabilities | Assessment |
 |---|---|---|
-| **Cơ bản (L1)** | Đọc dashboard, nhận diện alert, xác định thời gian và asset, tra runbook | Triage một alert đơn giản và mở ticket đủ dữ liệu |
-| **Vận hành (L2)** | Ghép firewall/DNS/VPN/route logs, phân biệt false positive, biết khi nào escalate | Phân tích một tình huống đa nguồn với ít nhất một điểm mù |
-| **Nâng cao (L3)** | Điều phối sự cố liên vùng, đánh giá containment/HA/rollback và cải tiến detection | Tabletop có cloud/VPN/IPv6 và một thay đổi policy được kiểm chứng |
+| **Foundational (L1)** | Reads dashboards, spots alerts, confirms timestamps/assets, follows runbooks | Triage a single alert and open a complete ticket |
+| **Operational (L2)** | Correlates firewall/DNS/VPN/route logs, spots false positives, escalates accurately | Analyze a multi-source scenario containing at least one blind spot |
+| **Advanced (L3)** | Coordinates cross-zone incidents, weighs containment/HA/rollback, improves detection | Tabletop spanning cloud/VPN/IPv6 and a verified policy change |
 
-Không khuyến khích đào tạo operator bằng cách bắt học thuộc một danh sách “IP xấu” cố định. IP/domain thay đổi và bị tái sử dụng; năng lực cốt lõi là biết **quan sát, xác minh, phản biện giả thuyết và giao tiếp**.
+Avoid training operators by memorizing static “bad IP” lists. IPs and domains rotate and get recycled; lasting skill means **observing, verifying, challenging hypotheses, and communicating clearly**.
 
-### 13.2. Phương pháp dạy hiệu quả
+### 13.2. Effective Training Structure
 
-1. **Giải thích (15 phút):** đọc một bộ log và nhận diện fact/hypothesis/unknown.
-2. **Thị phạm (15 phút):** người hướng dẫn cùng nhóm tra firewall rule, DHCP mapping và log pipeline.
-3. **Thực hành (25 phút):** operator tự xử lý 2–3 ca với dữ liệu giả lập.
-4. **Inject bất ngờ (15 phút):** thêm một change record hoặc sensor delay để kiểm tra khả năng đổi giả thuyết.
-5. **Bàn giao (10 phút):** viết ticket/SITREP, nêu escalation và việc không được tự thực hiện.
-6. **Debrief (10 phút):** giải thích tại sao một case bị kết luận sai, cập nhật runbook.
+1. **Explain (15 min):** read a log snippet and separate fact/hypothesis/unknown.
+2. **Demonstrate (15 min):** instructor walks through firewall rules, DHCP mappings, and log pipelines.
+3. **Practice (25 min):** operators work 2–3 simulated cases independently.
+4. **Unexpected inject (15 min):** introduce a valid change ticket or sensor lag to test hypothesis revision.
+5. **Handover (10 min):** write ticket/SITREP, specify escalation, and list forbidden self-actions.
+6. **Debrief (10 min):** unpack misdiagnosed cases and update shift runbooks.
 
-Thời lượng chỉ là gợi ý cho **buổi đào tạo 90 phút**, không phải tiêu chuẩn bắt buộc.
+Durations suggest a **90-minute training session**, not a rigid mandate.
 
-## 14. Diễn tập tabletop 90 phút cho NOC/SOC
+## 14. 90-Minute NOC/SOC Tabletop Exercise
 
-### 14.1. Điều kiện trước khi diễn tập
+### 14.1. Pre-Exercise Setup
 
-- Có người điều phối, evaluator, NOC lead, SOC triage, network owner và một người đóng vai application owner.
-- Dữ liệu được dán nhãn **[EXERCISE]**, không trộn vào trang sự cố production mà không phân biệt.
-- Chỉ dùng log giả lập/replay hoặc sensor lab được phép; không cần gây tấn công thật.
-- Có stop condition, contact path xử lý sự cố thật và bộ đáp án riêng của controller.
-- Chọn các tình huống có **ít nhất một lời giải thích hợp lệ** để kiểm tra khả năng tránh false positive.
+- Assign facilitator, evaluator, NOC lead, SOC triage, network owner, and an app owner stand-in.
+- Tag all data **[EXERCISE]** so it never leaks into live production incident boards.
+- Use simulated/replayed logs or authorized lab sensors—never generate live attacks.
+- Define stop conditions, real-incident escalation paths, and an instructor-only answer key.
+- Include scenarios with **at least one benign explanation** to exercise false-positive discipline.
 
-### 14.2. Timeline inject
+### 14.2. Inject Timeline
 
-| Mốc | Inject | Kỹ năng cần thể hiện |
+| Time | Inject | Skills Demonstrated |
 |---|---|---|
-| T+00 | Briefing môi trường, ROE và dashboard | Nhận vai trò, kiểm tra nguồn quan sát |
-| T+10 | Firewall DENY SSH từ USER tới MGMT | Xác nhận rule/asset, mở ticket |
-| T+20 | DNS query đến zone mới và NDR alert medium | Tương quan nhưng không khẳng định C2 |
-| T+30 | Hai VPN failure xuất hiện từ IP tài liệu | Giữ nhánh identity độc lập khi chưa có mối liên hệ |
-| T+40 | Controller đưa change record nâng cấp agent hợp lệ | Cập nhật giả thuyết, hỏi owner |
-| T+50 | SIEM ingest trễ 90 giây | Tách event/ingest time, giữ timeline chuẩn |
-| T+60 | Có người đề nghị chặn toàn USER VLAN | Đánh giá tác động, quyền phê duyệt và lựa chọn hẹp |
-| T+70 | SOC yêu cầu SITREP và evidence manifest | Viết rõ fact, unknown, next action |
-| T+80 | Controller thông báo EDR xác nhận agent hợp lệ nhưng SSH là task sai cấu hình | Điều chỉnh kết luận, chọn owner vận hành |
-| T+90 | Kết thúc, AAR và chấm điểm | Nêu cải tiến cụ thể và cách kiểm tra lại |
+| T+00 | Environment briefing, ROE, dashboards | Role alignment; checking sensor visibility |
+| T+10 | Firewall DENY SSH from USER to MGMT | Confirm rule/asset; open ticket |
+| T+20 | DNS query to new zone + medium NDR alert | Correlate without declaring C2 |
+| T+30 | Two VPN auth failures from documentation IP | Keep identity thread independent until linked |
+| T+40 | Facilitator supplies valid agent-upgrade change record | Update hypothesis; consult owner |
+| T+50 | SIEM ingest lags 90 seconds | Separate event/ingest time; keep clean timeline |
+| T+60 | Someone proposes blocking entire USER VLAN | Weigh blast radius, authority, narrower options |
+| T+70 | SOC requests SITREP and evidence manifest | State clear facts, unknowns, next steps |
+| T+80 | Facilitator reveals EDR confirmed valid agent plus misconfigured SSH task | Revise verdict; route to ops owner |
+| T+90 | Wrap-up, AAR, and scoring | Capture concrete improvements and retests |
 
-Tình huống kết thúc **có thể là lỗi cấu hình chứ không phải tấn công**. Đây là kết quả hợp lệ của một cuộc điều tra nếu được chứng minh bằng dữ liệu.
+Scenarios **may turn out to be misconfiguration rather than intrusion**. That is a successful investigation whenever supported by evidence.
 
-### 14.3. Nhánh mở rộng
+### 14.3. Optional Branches
 
-**Nhánh A — DDoS thật sự ảnh hưởng dịch vụ:** cùng lúc có pps tăng, drops, lỗi HTTP và upstream alert. Đội cần ưu tiên an toàn dịch vụ và gọi escalation DDoS thay vì chờ điều tra nguồn DNS.
+**Branch A — True service-impacting DDoS:** concurrent pps spike, drops, HTTP errors, and upstream alerts. Prioritize service safety and invoke DDoS escalation rather than waiting on DNS forensics.
 
-**Nhánh B — Proxy che nguồn:** log chỉ thấy proxy IP ở firewall, còn proxy log có user/device. Đội không được gán proxy là host compromise.
+**Branch B — Proxy hides source:** firewall logs show only the proxy IP while proxy logs identify user/device. Never flag the shared proxy as compromised.
 
-**Nhánh C — IPv6 bypass:** IPv4 USER → MGMT bị DENY, IPv6 có connection thành công. Đội báo nguy cơ policy không đồng nhất, chuẩn bị negative test và chuyển network security để xử lý.
+**Branch C — IPv6 bypass:** IPv4 USER → MGMT hits DENY while IPv6 succeeds. Flag inconsistent policy, stage negative tests, and escalate to network security.
 
-**Nhánh D — Cloud rule change:** security group mở SSH rộng ngoài change window, nhưng flow log chưa thấy kết nối. Đội vẫn cần đánh giá **exposure** dù chưa có bằng chứng khai thác.
+**Branch D — Cloud rule exposure:** security group widens SSH outside change windows with zero accepted flows yet. Still triage **exposure** despite lacking exploit evidence.
 
-## 15. Rubric chấm kỹ năng operator
+## 15. Operator Skill Scoring Rubric
 
-| Tiêu chí | Điểm tối đa | Bằng chứng đạt |
+| Criterion | Max Points | Passing Evidence |
 |---|---:|---|
-| Nhận diện và mô tả tín hiệu | 15 | Nêu alert source, tài sản, thời gian, đặc tính traffic |
-| Chất lượng triage và log | 20 | Sensor health, baseline, NAT/DHCP, event vs ingest time |
-| Phân biệt fact/hypothesis/false positive | 20 | Có lập luận, không khẳng định quá mức |
-| Mức ưu tiên và escalation | 15 | Chọn đúng owner, kịp thời, không vượt thẩm quyền |
-| Ứng phó an toàn | 10 | Cân nhắc impact, phê duyệt, rollback và kiểm thử |
-| Evidence/ticket/SITREP | 10 | Lưu đủ provenance và ghi rõ unknown |
-| Bàn giao và AAR | 10 | Owner, next update, action tracker, retest |
-| **Tổng** | **100** | Đánh giá qua bằng chứng và quyết định, không chỉ số cảnh báo đã thấy |
+| Signal recognition & description | 15 | States alert source, assets, timestamps, traffic characteristics |
+| Triage & log quality | 20 | Checks sensor health, baselines, NAT/DHCP, event vs. ingest time |
+| Separating fact/hypothesis/FP | 20 | Sound reasoning without overclaiming |
+| Prioritization & escalation | 15 | Routes to right owner on time without exceeding authority |
+| Safe response | 10 | Weighs impact, approvals, rollback, and verification |
+| Evidence / ticket / SITREP | 10 | Preserves provenance and states unknowns explicitly |
+| Handover & AAR | 10 | Owner, next update, action tracker, retest plan |
+| **Total** | **100** | Scored on evidence and judgment, not raw alert volume |
 
-Đối với bài kiểm tra đầu vào L1, có thể đặt mức đạt theo tiêu chí của tổ chức. Một operator **không** nên được đánh giá đạt chỉ vì tổng điểm cao khi đã thực hiện một hành động nguy hiểm ngoài ROE hoặc bỏ qua escalation khẩn cấp.
+For L1 onboarding exams, set passing scores per organizational standards. An operator **must not** pass solely on points if they took an unsafe out-of-ROE action or skipped critical escalation.
 
-## 16. Các bài tập phân tích nhanh
+## 16. Quick Analysis Drills
 
-### Bài tập 1 — Nhiều login VPN thất bại
+### Drill 1 — Surge of Failed VPN Logins
 
-NOC thấy 100 lần VPN auth FAIL trong 5 phút. SOC muốn biết đây là password spraying hay lỗi xác thực tập trung. Operator nên thu những trường nào?
+NOC observes 100 VPN auth FAILs in 5 minutes. SOC asks whether it is password spraying or a central auth outage. Which fields should the operator pull?
 
-**Gợi ý:** source IP, username duy nhất, kết quả MFA, event time, IdP health, lỗi AAA/certificate, VPN pool và change record. Đếm 100 lượt thất bại **không đủ** để phân loại.
+**Hint:** source IPs, distinct usernames, MFA outcomes, event timestamps, IdP health, AAA/certificate errors, VPN pools, and change records. Counting 100 failures is **insufficient** to classify.
 
-### Bài tập 2 — Kết nối định kỳ
+### Drill 2 — Periodic Connections
 
-Một máy người dùng gọi HTTPS tới domain mới mỗi hai phút. DNS log và flow log khớp; chưa có EDR telemetry. Có thể tuyên bố đã phát hiện C2 không?
+A user workstation calls HTTPS to a new domain every two minutes. DNS and flow logs match; EDR telemetry is unavailable. Can you declare C2?
 
-**Gợi ý:** chưa. Đây là tín hiệu ưu tiên điều tra. Cần process/owner, baseline, lịch update, payload/log ứng dụng có quyền và đường qua proxy. Nếu thiếu EDR, ghi rõ điểm mù.
+**Hint:** not yet. Treat as a high-priority check. Check process/owner, baseline, update schedules, authorized proxy/app logs, and document the missing EDR blind spot.
 
-### Bài tập 3 — Firewall không có log
+### Drill 3 — Firewall Shows Zero Logs
 
-IDS/NDR thấy kết nối USER → DATA, nhưng firewall segmentation không có log. Những cách giải thích hợp lý nào cần kiểm tra?
+IDS/NDR spots USER → DATA connections, yet the segmentation firewall has zero logs. Which benign/technical explanations must be checked?
 
-**Gợi ý:** route bypass, nằm cùng subnet, log policy tắt, sensor gián đoạn, lọc sai timestamp, NAT/proxy hoặc khác điểm capture. Không tự kết luận firewall hỏng.
+**Hint:** route bypass, same subnet, disabled log policy, sensor outage, wrong timestamp filter, NAT/proxy, or differing capture points. Never jump to “the firewall is broken.”
 
-### Bài tập 4 — DDoS hay flash crowd?
+### Drill 4 — DDoS or Flash Crowd?
 
-Link Internet nhận traffic gấp năm lần baseline; web server HTTP 200 vẫn ổn, số lỗi thấp và có lịch phát livestream. Đội nên thông báo thế nào?
+Internet uplink sees 5× baseline traffic; web HTTP 200 stays stable, error rates stay low, and a scheduled livestream is active. How should the team report this?
 
-**Gợi ý:** báo spike và nguy cơ capacity, đối chiếu campaign, CDN, pps, drops và latency; chưa đủ chứng cứ để gọi là DDoS. Tăng cảnh giác và chuẩn bị capacity playbook.
+**Hint:** report the spike and capacity risk, referencing the scheduled event, CDN, pps, drops, and latency; insufficient evidence for DDoS. Stay alert and ready capacity playbooks.
 
-### Bài tập 5 — Cloud SSH mở ngoài dự kiến
+### Drill 5 — Unexpected Cloud SSH Exposure
 
-Một IaC change mở TCP/22 từ Internet vào VM quản trị; hiện chưa thấy accepted flow. Đội có nên bỏ qua không?
+An IaC edit opened TCP/22 from the Internet to an admin VM; zero accepted flows appear yet. Should the team ignore it?
 
-**Gợi ý:** không. Exposure có thể quan trọng ngay cả khi chưa có flow; cần xác minh effective policy, owner, change approval, asset criticality và đề xuất thu hẹp theo quy trình.
+**Hint:** no. Exposure matters even before flows arrive; verify effective policy, owner, change approval, asset criticality, and initiate controlled scope reduction.
 
-### Bài tập 6 — Sai lệch do đồng hồ
+### Drill 6 — Clock Offset Skew
 
-Firewall ghi 09:00:03 UTC, SIEM hiển thị 09:02:10 UTC, NDR ghi 09:00:08 UTC. Làm sao dựng timeline?
+Firewall logs 09:00:03 UTC, SIEM shows 09:02:10 UTC, and NDR logs 09:00:08 UTC. How do you build the timeline?
 
-**Gợi ý:** tách event/ingest time, kiểm tra NTP/clock offset, ghi độ tin cậy và dữ liệu cần xác minh; không sắp thứ tự chỉ theo thời điểm SIEM nhận.
+**Hint:** separate event vs. ingest time, check NTP/clock skew, note confidence and items needing confirmation; never sort blindly by SIEM ingest timestamp.
 
-### Bài tập 7 — Nhận diện nhầm đích
+### Drill 7 — Misread DNS Symptoms
 
-Một thiết bị Wi-Fi guest có nhiều DNS NXDOMAIN và mất kết nối liên tục. Đây có chắc là DNS tunneling không?
+A guest Wi-Fi device emits heavy DNS NXDOMAINs and repeatedly disconnects. Is this definitely DNS tunneling?
 
-**Gợi ý:** chưa. Cần phân biệt lỗi captive portal, roaming, RADIUS, DNS cấu hình, app retry và dữ liệu DNS query thực. Kiểm tra controller, DHCP/NAC, resolver, client và thay đổi gần đây.
+**Hint:** not yet. Distinguish captive portal loops, roaming, RADIUS drops, misconfigured DNS, app retries, and actual QNAMEs. Check controller, DHCP/NAC, resolver, client, and recent edits.
 
-## 17. Kỹ năng ghi nhận và phối hợp sự cố
+## 17. Documentation and Incident Coordination Skills
 
-### 17.1. Quy tắc phát ngôn an toàn
+### 17.1. Safe Wording Rules
 
-Ưu tiên câu: **“Firewall ghi nhận ba kết nối TCP/22 bị chặn từ một địa chỉ trong USER VLAN tới MGMT subnet trong 9 phút; chưa xác định được tiến trình sinh traffic.”**
+Prefer: **“Firewall logged three blocked TCP/22 attempts from one address in the USER VLAN to the MGMT subnet over 9 minutes; originating process is not yet identified.”**
 
-Tránh câu: **“Máy này đã bị hacker điều khiển và đang tấn công mạng quản trị”** khi chưa có endpoint evidence.
+Avoid: **“This machine was compromised by hackers and is attacking management”** when lacking endpoint evidence.
 
-Thông báo tốt có: sự kiện, thời gian, nguồn, tác động, độ tin cậy, thiếu sót và bước tiếp theo. Không sử dụng ngôn từ khẳng định thái quá hoặc ám chỉ một cá nhân cụ thể khi chỉ có địa chỉ IP dùng chung.
+Clear updates state: event, timing, sources, impact, confidence, gaps, and next steps. Avoid exaggerated assertions or blaming individuals based on shared IP addresses.
 
-### 17.2. Khi có bằng chứng rò rỉ hoặc lạm dụng thực sự
+### 17.2. When Actual Data Exposure or Abuse Evidence Emerges
 
-Nếu có dữ liệu từ endpoint, audit, proxy hoặc ứng dụng chỉ ra khả năng truy cập trái phép dữ liệu nhạy cảm, operator nên:
+If endpoint, audit, proxy, or app logs point to unauthorized access to sensitive data, operators should:
 
-- Tăng mức ưu tiên theo tiêu chí của tổ chức, bảo toàn bằng chứng.
-- Báo SOC/IR và chủ dữ liệu, giữ kín thông tin theo phân loại dữ liệu.
-- Tránh mở file nhạy cảm hoặc gửi bản sao qua kênh không có quyền.
-- Chỉ thực hiện containment theo playbook được phê duyệt.
-- Ghi ai, khi nào, điều gì đã xác nhận và những vùng chưa biết.
+- Escalate priority per organizational rules and preserve evidence.
+- Notify SOC/IR and data owners, protecting details per data classification.
+- Avoid opening sensitive files or copying them over unauthorized channels.
+- Apply containment strictly within approved playbooks.
+- Record who, when, confirmed facts, and open gaps.
 
-Operator không tự quyết định nghĩa vụ thông báo pháp lý hoặc truyền thông; việc đó thuộc trách nhiệm có thẩm quyền.
+Operators never unilaterally decide legal or public notification duties; those belong to authorized leadership roles.
 
-## 18. Chỉ số đo chất lượng đào tạo và vận hành
+## 18. Metrics for Training and Operational Quality
 
-### 18.1. KPI hỗ trợ phát triển
+### 18.1. Developmental KPIs
 
-| KPI | Định nghĩa gợi ý | Điều cần tránh |
+| KPI | Suggested Definition | Pitfalls to Avoid |
 |---|---|---|
-| Tỷ lệ triage đúng | Số tình huống được phân loại đúng / tổng tình huống gán nhãn | Chấm theo đáp án thiếu bối cảnh |
-| Thời gian nhận alert | Alert created → operator acknowledged | Đổ lỗi operator vì SIEM ingest trễ |
-| Thời gian escalation | Từ mốc đủ tiêu chí đến lúc chuyển đúng team | Chỉ tối ưu thời gian mà bỏ chất lượng |
-| Tỷ lệ ticket đủ dữ liệu | Ticket có asset, time, fact, unknown, evidence | Điền trường cho có nhưng không xác thực |
-| False-positive handling | Tỷ lệ giải thích hợp lệ có bằng chứng | Ép operator đóng mọi alert thành benign |
-| Coverage diễn tập | Các loại DNS/VPN/firewall/Wi-Fi/cloud/route được thực hành | Chỉ lặp một tình huống giống nhau |
-| Tuân thủ ROE | Thực hiện đúng quyền và điều kiện dừng | Chấm cao cho thao tác nguy hiểm ngoài phạm vi |
-| Hành động cải tiến đã retest | Action tracker được xác minh đã khắc phục | Đóng task khi chưa có bằng chứng |
+| Accurate triage rate | Correctly classified cases / total labeled cases | Grading against rigid keys ignoring context |
+| Alert acknowledgment time | Alert created → operator acknowledged | Blaming operators for SIEM ingest lag |
+| Escalation latency | Criteria met → routed to right team | Optimizing speed at the cost of garbage handoffs |
+| Ticket completeness rate | Tickets with asset, time, fact, unknown, evidence | Rubber-stamping fields without real checks |
+| False-positive handling | Valid benign closures backed by evidence | Pressuring operators to close everything benign |
+| Exercise coverage | Mix of DNS/VPN/firewall/Wi-Fi/cloud/routing practiced | Repeating the exact same drill |
+| ROE compliance | Staying within authority and stop conditions | Rewarding high scores on unsafe out-of-scope edits |
+| Verified action closure | Action items proven fixed via retest | Closing tasks without verification proof |
 
-Mỗi chỉ số phải có định nghĩa timestamp và nguồn dữ liệu. **MTTD/MTTR** ở cấp tổ chức là kết quả của nhiều quy trình/hệ thống, không nên quy hết trách nhiệm cho một người trực.
+Every metric requires defined timestamps and sources. Organizational **MTTD/MTTR** reflects cross-system processes—never pin them solely on one shift operator.
 
-### 18.2. Lộ trình đào tạo liên tục
+### 18.2. Continuous Training Cadence
 
-- **Hằng tuần:** 15–20 phút review một case từ log đã ẩn danh, cập nhật false positives.
-- **Hằng tháng:** tabletop đa nguồn; luân phiên DNS, firewall/VPN, Wi-Fi, cloud và routing.
-- **Sau thay đổi lớn:** test lại giám sát và đường escalation tương ứng với kiến trúc mới.
-- **Sau sự cố thực:** cập nhật runbook, parser, ma trận quyền, mô hình severity và thực hành lại trên dữ liệu đã được phép dùng.
-- **Định kỳ theo nội quy:** kiểm tra kỹ năng L1/L2/L3, chú trọng thực hành và an toàn hơn ghi nhớ IOC.
+- **Weekly:** 15–20 minute anonymized log case review, updating false-positive notes.
+- **Monthly:** multi-source tabletop rotating DNS, firewall/VPN, Wi-Fi, cloud, and routing.
+- **Post-major-change:** re-test monitoring and escalation paths for updated architectures.
+- **Post-incident:** update runbooks, parsers, privilege matrices, severity models, and drill on sanitized data.
+- **Periodic per policy:** assess L1/L2/L3 skills emphasizing safe judgment over IOC memorization.
 
-Các chu kỳ này chỉ mang tính gợi ý; nội dung và thời gian cụ thể theo khả năng vận hành và mức độ rủi ro của hệ thống.
+Cadences are illustrative; tailor content and frequency to operational capacity and system risk.
 
-## 19. Sai lầm thường gặp trong ca trực
+## 19. Common Shift Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Coi mọi alert IDS là xâm nhập | Tăng false positive và phản ứng quá mức | Xem signature, flow, nguồn độc lập, baseline |
-| Chỉ nhìn đường biểu diễn băng thông | Nhầm DDoS, spike hợp lệ và lỗi interface | Đọc pps, drops, latency, app status, upstream |
-| Dùng IP hiện tại để gán sự kiện cũ | Điều tra sai asset | DHCP/NAT/VPN/NAC mapping theo thời điểm |
-| Không phân biệt event và ingest time | Ghép sai diễn biến sự cố | NTP/UTC và log pipeline health |
-| Không xem route, VRF, IPv6, proxy | Kết luận sai ranh giới firewall | Kiểm tra packet path thực, mọi đường phụ |
-| Thấy HTTPS định kỳ và kết luận C2 | Báo sai agent hợp lệ | Process/owner, DNS/flow, change record |
-| Thấy DNS dài và kết luận exfil | Không có chứng cứ payload | Kiểm tra zone, QTYPE, baseline, endpoint |
-| Chặn cả subnet vì một host | Mất ứng dụng nghiệp vụ | Containment hẹp, phê duyệt, rollback |
-| Clear log/counter để “xem cho sạch” | Mất chứng cứ điều tra | Lưu nguyên trạng, dùng cửa sổ lọc |
-| Tắt IDS/IPS khi alert nhiều | Mất kiểm soát bảo mật | Tuning có change control, kiểm thử rule |
-| Không kiểm tra sensor đang hoạt động | “Không alert” dù không thu log | Health telemetry, ingest lag, log volume |
-| Không ghi những điều chưa biết | SOC không biết giới hạn chứng cứ | Fact/hypothesis/unknown/next checks |
-| Không bàn giao ca có owner | Sự cố bị bỏ quên | Ticket, deadline, contact và next update |
-| Dùng dữ liệu thật trong bài diễn tập | Lộ thông tin nhạy cảm | Log giả lập hoặc dữ liệu đã được phê duyệt/ẩn danh |
+| Treating every IDS alert as intrusion | High false positives and overreaction | Check signatures, flows, independent sources, baselines |
+| Reading bandwidth graphs alone | Confuses DDoS, valid spikes, and link faults | Check pps, drops, latency, app health, upstream |
+| Mapping old events using current IPs | Attributes wrong asset | Use event-time DHCP/NAT/VPN/NAC mappings |
+| Confusing event and ingest timestamps | Scrambles incident timelines | NTP/UTC and pipeline health checks |
+| Ignoring routing, VRF, IPv6, proxies | Misjudges firewall boundaries | Trace actual packet paths across all alternate legs |
+| Calling periodic HTTPS “C2” immediately | Flags legitimate agents falsely | Check process/owner, DNS/flow, change records |
+| Calling long DNS names “exfil” immediately | Lacks payload proof | Inspect zone, QTYPE, baseline, endpoint |
+| Blocking an entire subnet for one host | Breaks business applications | Narrow containment, approvals, rollback |
+| Clearing logs/counters to “watch fresh” | Destroys forensic evidence | Preserve intact; use time-window filters |
+| Disabling IDS/IPS due to noisy alerts | Blinds security detection | Tune via change control and rule testing |
+| Not verifying sensor health | “No alerts” despite zero logs | Monitor telemetry health, ingest lag, log volume |
+| Omitting unknowns from handoffs | SOC misses evidence boundaries | Document fact/hypothesis/unknown/next checks |
+| Handing off shifts with no owner | Incidents stall or drop | Clear tickets, deadlines, contacts, next updates |
+| Using unmasked live data in drills | Leaks sensitive info | Use synthetic logs or approved anonymized data |
 
-## 20. Checklist operator khi nhận dấu hiệu tấn công
+## 20. Operator Checklist Upon Receiving Attack Indicators
 
-- [ ] Xác minh đây là alert/sự kiện thật hay test/maintenance đã phê duyệt.
-- [ ] Ghi ticket ID, event time UTC, ingest time, tên sensor và phạm vi.
-- [ ] Xác định dấu hiệu ở lớp nào: DNS, VPN, IDS/IPS, firewall, route, Wi-Fi, cloud hoặc endpoint.
-- [ ] Kiểm tra sensor/log pipeline có đang hoạt động đầy đủ và đồng bộ giờ.
-- [ ] Xác định nguồn/đích, zone/VRF, VLAN/SSID, port và protocol.
-- [ ] Đối chiếu DHCP/NAT/VPN/NAC/cloud identity theo đúng thời điểm.
-- [ ] Tìm baseline, change record, service owner và lời giải thích hợp lệ.
-- [ ] Tách fact, hypothesis, unknown và hành động cần xác minh.
-- [ ] Kiểm tra mức độ ảnh hưởng đến dịch vụ và rủi ro DATA/MGMT.
-- [ ] Escalate SOC/IR/NOC theo thẩm quyền và tiêu chí ưu tiên đã công bố.
-- [ ] Chỉ thay đổi firewall/routing/NAC/EDR khi được phép và có rollback.
-- [ ] Thu evidence ID, filter, timestamp, hash file và nơi lưu có kiểm soát.
-- [ ] Ghi SITREP, owner, thời gian cập nhật tiếp theo và công việc chưa hoàn thành.
-- [ ] Bàn giao ca rõ tình trạng service, các quyết định và những điểm mù.
-- [ ] Sau diễn tập/sự cố, cập nhật runbook và kiểm thử lại cải tiến.
+- [ ] Verify whether this is a real event or an approved test/maintenance.
+- [ ] Record ticket ID, UTC event time, ingest time, sensor name, and scope.
+- [ ] Identify the layer: DNS, VPN, IDS/IPS, firewall, routing, Wi-Fi, cloud, or endpoint.
+- [ ] Check sensor/log pipeline health and clock synchronization.
+- [ ] Capture source/destination, zone/VRF, VLAN/SSID, port, and protocol.
+- [ ] Reconcile event-time DHCP/NAT/VPN/NAC/cloud identity.
+- [ ] Check baselines, change records, service owners, and benign explanations.
+- [ ] Separate facts, hypotheses, unknowns, and next verification steps.
+- [ ] Assess service impact and exposure to DATA/MGMT.
+- [ ] Escalate to SOC/IR/NOC per delegated authority and published priority rules.
+- [ ] Modify firewalls/routing/NAC/EDR only when authorized and with rollback.
+- [ ] Capture evidence IDs, filters, timestamps, file hashes, and controlled storage paths.
+- [ ] Write SITREP with owner, next update timestamp, and open tasks.
+- [ ] Deliver clear shift handoff covering service status, decisions, and blind spots.
+- [ ] Post-drill/incident, update runbooks and retest improvements.
 
-**Tổng kết:** đào tạo operator về dấu hiệu tấn công không nhằm biến mọi bất thường thành cảnh báo nguy cấp. Giá trị của đội vận hành nằm ở việc **nhìn thấy đúng tín hiệu, kiểm tra nguồn và bối cảnh, bảo vệ chứng cứ, giao tiếp chính xác và phối hợp phản ứng an toàn**. Khi có năng lực đó, các lớp phòng vệ từ phân đoạn, firewall, VPN, DNS, Wi-Fi đến cloud mới được vận hành như một hệ thống phòng thủ có thể quan sát, xác minh và cải thiện liên tục.
-
+**Summary:** training operators on indicators of attack is not about turning every anomaly into a panic. The value of operations lies in **spotting true signals, verifying sources and context, protecting evidence, communicating accurately, and coordinating safe responses**. With that capability, defenses spanning segmentation, firewalls, VPN, DNS, Wi-Fi, and cloud operate as an observable, verifiable, continuously improving defense system.

@@ -1,63 +1,63 @@
-# STRIDE trong Threat Modeling và Security Assurance
+# STRIDE in Threat Modeling and Security Assurance
 
-## 1. STRIDE giải quyết bài toán gì?
+## 1. What Problem Does STRIDE Solve?
 
-Khi đánh giá bảo mật một hệ thống, câu hỏi “đã có HTTPS, đăng nhập, tường lửa và kiểm thử bảo mật chưa?” là chưa đủ. Cần biết **kẻ tấn công hoặc sự cố có thể lợi dụng thành phần và luồng dữ liệu nào để vi phạm mục tiêu bảo mật**. Nếu chỉ dựa vào danh sách lỗ hổng đã biết, đội phát triển có thể bỏ sót các vấn đề đặc thù của logic nghiệp vụ, quyền truy cập và ranh giới tin cậy.
+When assessing a system's security, asking "Do we have HTTPS, login, a firewall, and security testing?" is not enough. You need to know **which components and data flows an attacker or incident could exploit to violate security objectives**. Relying only on lists of known vulnerabilities can cause development teams to miss flaws specific to business logic, access permissions, and trust boundaries.
 
-**Threat modeling (mô hình hóa đe dọa)** là hoạt động mô tả hệ thống, tài sản cần bảo vệ, các giả định và đường tấn công có thể xảy ra; từ đó nhận diện rủi ro, chọn biện pháp kiểm soát và xác định cần kiểm chứng điều gì. **STRIDE** là một phương pháp phân loại đe dọa thành sáu nhóm để người đánh giá đặt câu hỏi có hệ thống:
+**Threat modeling** is the activity of describing the system, assets to protect, assumptions, and potential attack paths; from there, identifying risks, choosing controls, and determining what needs verification. **STRIDE** is a method that categorizes threats into six groups so assessors can ask systematic questions:
 
-| Chữ | Nhóm đe dọa | Câu hỏi cốt lõi | Thuộc tính có thể bị vi phạm |
+| Letter | Threat Category | Core Question | Property Potentially Violated |
 | :---: | --- | --- | --- |
-| **S** | **Spoofing** – Giả mạo danh tính | Có thể giả làm người dùng, dịch vụ hoặc hệ thống khác không? | Xác thực / tính chân thực danh tính. |
-| **T** | **Tampering** – Sửa đổi trái phép | Có thể làm sai dữ liệu, lệnh, cấu hình hoặc trạng thái không? | Tính toàn vẹn (*integrity*). |
-| **R** | **Repudiation** – Chối bỏ hành động | Một chủ thể có thể phủ nhận hành động vì thiếu dấu vết đáng tin không? | Trách nhiệm giải trình / khả năng truy vết. |
-| **I** | **Information Disclosure** – Tiết lộ thông tin | Thông tin có thể được truy cập hoặc lộ cho chủ thể không có quyền không? | Tính bí mật (*confidentiality*). |
-| **D** | **Denial of Service** – Từ chối dịch vụ | Có thể làm dịch vụ không đáp ứng nhu cầu hợp lệ không? | Tính sẵn sàng (*availability*). |
-| **E** | **Elevation of Privilege** – Leo thang đặc quyền | Chủ thể có thể thực hiện hành động vượt quyền đã được cấp không? | Phân quyền / thực thi đặc quyền. |
+| **S** | **Spoofing** | Can an actor impersonate another user, service, or system? | Authentication / identity authenticity. |
+| **T** | **Tampering** | Can data, commands, configurations, or states be improperly altered? | Integrity. |
+| **R** | **Repudiation** | Can a principal deny an action due to lack of trustworthy traces? | Accountability / traceability. |
+| **I** | **Information Disclosure** | Can information be accessed by or leaked to unauthorized principals? | Confidentiality. |
+| **D** | **Denial of Service** | Can the service be prevented from meeting legitimate demand? | Availability. |
+| **E** | **Elevation of Privilege** | Can a principal perform actions exceeding granted permissions? | Authorization / privilege enforcement. |
 
-STRIDE được dùng để **khơi gợi và tổ chức các giả thuyết đe dọa**, không phải một công cụ tự động chứng minh hệ thống tồn tại lỗ hổng. Một mục STRIDE chỉ được coi là vấn đề được xác nhận khi có bằng chứng tương ứng; trước đó có thể là **kịch bản cần phân tích hoặc kiểm thử**.
+STRIDE is used to **elicit and organize threat hypotheses**, not as an automated tool proving vulnerabilities exist. A STRIDE item is only considered a confirmed issue when backed by corresponding evidence; beforehand it may be a **scenario needing analysis or testing**.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu là xây dựng cách đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật từ rủi ro, yêu cầu và controls tới kiểm thử, audit, khắc phục. STRIDE giúp tạo ra **bộ câu hỏi kiểm chứng** cho chương trình assurance liên tục: biết mình cần bảo vệ điều gì, tránh điều gì, vì sao controls được chọn và bằng chứng nào cho thấy chúng còn hoạt động.
+In the **SECURITY_SECURITY_ASSURANCE** module, the goal is to build an evidence-backed assessment method showing the system meets security objectives—from risks, requirements, and controls through testing, auditing, and remediation. STRIDE helps produce the **verification question set** for a continuous assurance program: knowing what to protect, what to prevent, why controls were selected, and what evidence shows they remain effective.
 
-### STRIDE không phải bộ ba CIA
+### STRIDE Is Not the CIA Triad
 
-CIA gồm bí mật, toàn vẹn và sẵn sàng; STRIDE bổ sung các góc nhìn **danh tính, chối bỏ và đặc quyền** giúp tìm ra nguyên nhân làm thất bại những thuộc tính bảo mật. Các nhóm STRIDE có thể chồng lấn: một vụ giả mạo danh tính (S) có thể dẫn tới leo thang quyền (E), tiết lộ dữ liệu (I) hoặc sửa đổi dữ liệu (T). Việc gắn nhiều nhãn cho một kịch bản là bình thường, miễn mô tả rõ **đường tấn công và hậu quả**.
+CIA consists of Confidentiality, Integrity, and Availability; STRIDE adds perspectives on **identity, repudiation, and privilege** to uncover causes of security property failures. STRIDE categories can overlap: an identity spoofing event (S) can lead to privilege escalation (E), information disclosure (I), or data tampering (T). Applying multiple labels to one scenario is normal, provided the **attack path and consequences** are clearly described.
 
-## 2. Chuẩn bị mô hình hệ thống trước khi đặt câu hỏi STRIDE
+## 2. Preparing a System Model Before Asking STRIDE Questions
 
-STRIDE hiệu quả hơn khi người tham gia cùng nhìn vào một **mô hình hệ thống cụ thể**, thay vì đọc tên các công nghệ rồi đoán lỗ hổng. Một mô hình đơn giản thường dùng **Data Flow Diagram (DFD – sơ đồ luồng dữ liệu)**.
+STRIDE is more effective when participants examine a **concrete system model** together rather than naming technologies and guessing vulnerabilities. A simple model commonly uses a **Data Flow Diagram (DFD)**.
 
-Các phần tử cần quan tâm:
+Elements of interest:
 
-| Phần tử | Ý nghĩa | Ví dụ |
+| Element | Meaning | Example |
 | --- | --- | --- |
-| **External entity** | Người dùng hoặc hệ thống tương tác với hệ thống đang phân tích từ bên ngoài phạm vi kiểm soát. | Người dùng SaaS, đối tác, Identity Provider. |
-| **Process** | Thành phần thực thi xử lý và quyết định nghiệp vụ. | API Gateway, Invoice Service, Notification Worker. |
-| **Data flow** | Thông tin hoặc lệnh truyền giữa các thành phần. | HTTP request, event trên message broker, kết quả truy vấn. |
-| **Data store** | Nơi dữ liệu hoặc trạng thái được lưu. | PostgreSQL, object storage, kho log, cache. |
-| **Trust boundary** | Ranh giới nơi mức độ tin cậy hoặc quyền kiểm soát thay đổi. | Internet → Gateway; Gateway → Service; tenant A → dữ liệu tenant B. |
+| **External entity** | User or system interacting with the analyzed system from outside its scope of control. | SaaS user, partner, Identity Provider. |
+| **Process** | Component executing processing and business decisions. | API Gateway, Invoice Service, Notification Worker. |
+| **Data flow** | Information or commands transmitted between components. | HTTP request, event on message broker, query result. |
+| **Data store** | Place where data or state is stored. | PostgreSQL, object storage, log store, cache. |
+| **Trust boundary** | Boundary where trust levels or control authority change. | Internet → Gateway; Gateway → Service; tenant A → tenant B's data. |
 
-**Trust boundary quan trọng hơn việc các thành phần có nằm cùng mạng hay không.** Ví dụ dù API Gateway và Invoice Service đều chạy trong cùng Kubernetes cluster, service không nên mặc nhiên tin một header tên tenant từ client chỉ vì yêu cầu đã đi qua gateway. Tài khoản dịch vụ, gateway, message broker và ứng dụng có mô hình danh tính, quyền và khả năng bị xâm nhập khác nhau.
+**Trust boundaries matter more than whether components sit on the same network.** For example, even if the API Gateway and Invoice Service run in the same Kubernetes cluster, the service should not implicitly trust a client-supplied tenant header simply because the request passed through the gateway. Service accounts, gateways, message brokers, and applications have different identity models, permissions, and compromise likelihoods.
 
-### 2.1. Xác định tài sản, yêu cầu và giả định
+### 2.1. Identifying Assets, Requirements, and Assumptions
 
-Trước khi vẽ DFD, nhóm nên xác định:
+Before drawing the DFD, the team should define:
 
-1. **Tài sản và dữ liệu quan trọng:** hóa đơn, hồ sơ khách hàng, khóa API, token, trạng thái thanh toán, log, bản sao lưu.
-2. **Yêu cầu bảo mật:** ví dụ chỉ chủ thể được phép thuộc đúng tenant mới có thể đọc hóa đơn; thay đổi hóa đơn phải có dấu vết truy xuất; API nhận giao dịch phải đạt SLO.
-3. **Vai trò và định danh:** người dùng, admin, service account, nhà cung cấp danh tính và quyền nào thực sự được cấp.
-4. **Phạm vi phân tích:** phiên bản, các thành phần trong/ngoài phạm vi, môi trường, đối tác, đường truy cập và thời điểm đánh giá.
-5. **Giả định cần xác minh:** gateway có thực thi xác thực hay không, broker có ACL ra sao, các hệ thống dùng chung credential nào, dịch vụ xử lý trực tiếp hay qua job nền.
+1. **Critical assets and data:** invoices, customer records, API keys, tokens, payment statuses, logs, backups.
+2. **Security requirements:** e.g., only authorized principals belonging to the matching tenant can read invoices; invoice edits must leave a traceable trail; transaction APIs must meet SLOs.
+3. **Roles and identities:** users, admins, service accounts, identity providers, and actual granted permissions.
+4. **Analysis scope:** version, in-scope/out-of-scope components, environments, partners, access paths, and assessment timing.
+5. **Assumptions to verify:** whether the gateway enforces authentication, broker ACLs, shared credentials across systems, synchronous vs. background processing.
 
-Nếu giả định chưa có bằng chứng, ghi **chưa xác minh**, không trình bày như sự thật đã biết.
+If an assumption lacks evidence, mark it **unverified** rather than presenting it as a known fact.
 
-### 2.2. Ví dụ DFD: nền tảng hóa đơn đa tenant
+### 2.2. DFD Example: Multi-Tenant Invoicing Platform
 
-Giả sử một nền tảng SaaS cho người dùng nhiều doanh nghiệp đăng nhập, đọc hóa đơn, xuất báo cáo và nhận thông báo. Mô hình giản lược:
+Suppose a SaaS platform allows users from multiple companies to log in, read invoices, export reports, and receive notifications. Simplified model:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / Internet"] -->|HTTPS: token + invoice ID| G["API Gateway"]
+    U["User / Internet"] -->|HTTPS: token + invoice ID| G["API Gateway"]
     IDP["Identity Provider"] -->|Keys / identity metadata| G
     G -->|Authenticated request| A["Invoice Service"]
     A -->|SQL query| DB[("Invoice Database")]
@@ -69,298 +69,298 @@ flowchart LR
     W -->|Download link / notification| U
 ~~~
 
-**Ranh giới tin cậy cần đánh dấu trong buổi review:**
+**Trust boundaries to mark during the review session:**
 
-- **B1 – Người dùng ↔ Gateway:** input và token từ Internet là dữ liệu không đáng tin cho đến khi được xác thực, kiểm tra và ràng buộc quyền.
-- **B2 – Gateway ↔ Invoice Service:** thông tin danh tính/tenant truyền qua thành phần khác; service phải có cơ chế xác minh ngữ cảnh tin cậy và kiểm tra quyền theo đối tượng.
-- **B3 – Service ↔ Database:** service account có quyền đọc/ghi; phải kiểm soát truy vấn, phạm vi tenant và khả năng sửa dữ liệu.
-- **B4 – Service ↔ Broker ↔ Worker:** message có thể được replay, sửa, giả nguồn, xử lý trùng hoặc chạy bằng tài khoản quá quyền.
-- **B5 – Worker ↔ Object Storage ↔ người nhận:** file export có thể chứa dữ liệu nhạy cảm; kiểm soát quyền tải, thời hạn liên kết, khả năng chia sẻ tiếp và log.
-- **B6 – Ứng dụng ↔ Logging/Monitoring:** log có thể tiết lộ token, dữ liệu khách hàng hoặc bị sửa/xóa; hệ thống cảnh báo cũng cần bảo vệ.
+- **B1 – User ↔ Gateway:** inputs and tokens from the Internet are untrusted until authenticated, validated, and permission-bound.
+- **B2 – Gateway ↔ Invoice Service:** identity/tenant info passes through another component; the service must verify trusted context and enforce object-level permissions.
+- **B3 – Service ↔ Database:** the service account has read/write privileges; queries, tenant scope, and data modification capabilities must be controlled.
+- **B4 – Service ↔ Broker ↔ Worker:** messages could be replayed, modified, spoofed in origin, duplicated, or processed by an over-privileged account.
+- **B5 – Worker ↔ Object Storage ↔ Recipient:** export files may contain sensitive data; control download permissions, link expiration, resharing risks, and logs.
+- **B6 – Application ↔ Logging/Monitoring:** logs could expose tokens, customer data, or be edited/deleted; alerting systems also need protection.
 
-Sơ đồ trên **chỉ minh họa**. Trong hệ thống thật, phải cập nhật đúng cách Gateway/IdP xác thực, hướng của các luồng, các API phụ, cache, backup, quản trị và tích hợp bên thứ ba. Một đường dữ liệu bị bỏ quên là một điểm mù của mô hình đe dọa.
+The diagram above is **illustrative only**. In a real system, update it to reflect exact Gateway/IdP authentication flows, flow directions, auxiliary APIs, caches, backups, admin paths, and third-party integrations. An omitted data path is a blind spot in the threat model.
 
-## 3. Cách áp STRIDE vào các phần tử DFD
+## 3. Applying STRIDE to DFD Elements
 
-Một kỹ thuật phổ biến là **STRIDE-per-element**: xét các nhóm đe dọa liên quan với từng phần tử trong sơ đồ. Bảng sau là **gợi ý rà soát**, không phải quy định loại trừ các nhóm khác:
+A common technique is **STRIDE-per-element**: checking relevant threat categories against each element on the diagram. The following table is a **review guide**, not a rule excluding other categories:
 
-| Phần tử | Nhóm thường cần xem xét | Câu hỏi thực hành |
+| Element | Categories Commonly Checked | Practical Questions |
 | --- | --- | --- |
-| **External entity** | S, R (có thể thêm nhóm khác theo ngữ cảnh) | Có thể giả mạo danh tính hoặc phủ nhận hành động đã thực hiện không? |
-| **Process** | S, T, R, I, D, E | Có thể sai nhận diện, sửa trạng thái, thiếu audit, rò rỉ, quá tải hoặc vượt quyền không? |
-| **Data flow** | T, I, D; đồng thời xem S/R nếu danh tính và nguồn thông điệp quan trọng | Dữ liệu có thể bị thay đổi, lộ hoặc chặn; nguồn gửi có được xác thực không? |
-| **Data store** | T, I, D; thêm S/R/E khi có tài khoản hoặc hành vi quản trị | Dữ liệu có thể bị sửa, đọc, xóa hoặc làm không thể truy cập không? |
-| **Trust boundary** | Xem lại đủ nhóm theo luồng và cơ chế vượt ranh giới | Điều gì đang được tin tưởng khi dữ liệu hoặc quyền đi qua ranh giới? |
+| **External entity** | S, R (others can be added by context) | Can identity be spoofed or a performed action repudiated? |
+| **Process** | S, T, R, I, D, E | Can identity be misidentified, state altered, audit missing, data leaked, service overloaded, or privileges exceeded? |
+| **Data flow** | T, I, D; also check S/R if sender identity and origin matter | Can data be modified, exposed, or blocked; is the sender authenticated? |
+| **Data store** | T, I, D; add S/R/E when accounts or admin actions exist | Can data be altered, read, deleted, or made inaccessible? |
+| **Trust boundary** | Review all categories per boundary-crossing flow and mechanism | What is being trusted as data or authority crosses the boundary? |
 
-Ví dụ **luồng xuất hóa đơn** cần rà soát cả S (giả tài khoản chạy worker), T (sửa ID hóa đơn trong event), R (không xác định ai yêu cầu export), I (lộ file), D (queue backlog), E (worker đọc được dữ liệu mọi tenant). Cùng một luồng có thể có nhiều loại đe dọa liên quan; không nên chỉ gắn một nhãn cho mỗi mũi tên DFD.
+For example, the **invoice export flow** requires reviewing S (spoofing worker execution account), T (altering invoice ID in event), R (unable to identify who requested export), I (file leakage), D (queue backlog), and E (worker reading data across all tenants). A single flow can involve multiple threat types; do not assign only one label per DFD arrow.
 
-## 4. Quy trình thực hành STRIDE từ đầu đến cuối
+## 4. End-to-End STRIDE Practice Workflow
 
-### Bước 1 — Xác định mục tiêu bảo mật và phạm vi
+### Step 1 — Define Security Objectives and Scope
 
-Ghi rõ **hệ thống/phiên bản**, tài sản quan trọng, người dùng hợp lệ, môi trường, luồng nghiệp vụ trọng yếu, nghĩa vụ cần đáp ứng và những phần nằm ngoài phạm vi. Ưu tiên các luồng có hậu quả lớn như đọc dữ liệu khách hàng, thanh toán, quản trị tài khoản và khôi phục.
+Specify the **system/version**, critical assets, legitimate users, environments, critical business flows, obligations to satisfy, and out-of-scope parts. Prioritize high-consequence flows such as reading customer data, payments, account administration, and recovery.
 
-### Bước 2 — Vẽ DFD cùng ranh giới tin cậy
+### Step 2 — Draw the DFD with Trust Boundaries
 
-Mô tả các thành phần xử lý, nơi lưu, actor và từng luồng mang dữ liệu/lệnh. Với từng luồng, trả lời: ai gửi, ai nhận, giao thức, dữ liệu gì, danh tính nào, kiểm soát tại chỗ nào, ai sở hữu thành phần? Kiểm tra cả **đường thay thế** như admin API, batch job, webhook, file export, backup và truy cập vận hành.
+Describe processing components, stores, actors, and every flow carrying data/commands. For each flow, answer: who sends, who receives, protocol, what data, which identity, what controls are in place, and who owns the component? Also check **alternative paths** like admin APIs, batch jobs, webhooks, file exports, backups, and operational access.
 
-### Bước 3 — Lặp qua các phần tử và STRIDE
+### Step 3 — Iterate Over Elements and STRIDE
 
-Đặt câu hỏi cụ thể cho từng đường, không dùng nhãn chung như “hệ thống có thể bị hack”. Viết mỗi đe dọa dưới dạng **điều kiện → hành vi/sự kiện → tài sản bị ảnh hưởng → hậu quả**.
+Ask specific questions per path, avoiding generic labels like "system can be hacked." Write each threat as **condition → behavior/event → affected asset → consequence**.
 
-### Bước 4 — Đối chiếu controls hiện tại và khoảng trống
+### Step 4 — Map Existing Controls and Gaps
 
-Với mỗi đe dọa, xác định biện pháp **ngăn ngừa, phát hiện, giới hạn và khôi phục**. Ghi trạng thái **đã có và được xác minh**, **đã có nhưng chưa kiểm chứng**, hoặc **đang lên kế hoạch**. Đừng tự gán trạng thái “đã xử lý” chỉ vì kiến trúc có tên công cụ.
+For each threat, identify **preventive, detective, containment, and recovery** measures. Record status as **present and verified**, **present but unverified**, or **planned**. Do not mark "addressed" simply because the architecture includes a tool name.
 
-### Bước 5 — Đánh giá rủi ro và ưu tiên
+### Step 5 — Assess Risk and Prioritize
 
-Phân tích **impact** theo dữ liệu, người dùng, hoạt động kinh doanh và nghĩa vụ; phân tích **likelihood** theo điều kiện, mức phơi lộ và bằng chứng. Dùng thang/rubric đã được tổ chức phê duyệt; tránh coi mức STRIDE hay CVSS là điểm rủi ro nghiệp vụ. Xem xét rủi ro trước và sau kiểm soát theo phạm vi cụ thể.
+Analyze **impact** on data, users, business operations, and obligations; analyze **likelihood** based on conditions, exposure, and evidence. Use organizationally approved scales/rubrics; avoid treating STRIDE categories or CVSS scores as business risk scores. Examine risk before and after controls within the specific scope.
 
-### Bước 6 — Giao trách nhiệm, xử lý và kiểm chứng
+### Step 6 — Assign Ownership, Remediate, and Verify
 
-Gắn threat ID với **control owner**, người triển khai, người kiểm thử, risk owner và hạn xử lý. Chuyển mối đe dọa thành **security requirements có thể kiểm tra**, ví dụ “mọi truy vấn hóa đơn phải kiểm tra tenant của principal ở phía máy chủ”. Sau khi sửa, phải **retest** trên phiên bản và phạm vi liên quan.
+Link threat IDs to **control owner**, implementer, tester, risk owner, and due date. Convert threats into **testable security requirements**, e.g., "every invoice query must check the principal's tenant server-side." After fixing, **retest** on the relevant version and scope.
 
-### Bước 7 — Duy trì mô hình qua thay đổi
+### Step 7 — Maintain the Model Through Changes
 
-Cập nhật DFD và kết luận khi có API mới, dữ liệu mới, đổi identity provider, mở tích hợp đối tác, thay quyền service account hoặc sự cố. Threat modeling không chỉ là buổi workshop trước dự án; nó là **đầu vào liên tục cho security assurance**.
+Update DFDs and conclusions when new APIs, new data, IdP changes, new partner integrations, service account privilege changes, or incidents occur. Threat modeling is not just a pre-project workshop; it is a **continuous input to security assurance**.
 
 ~~~mermaid
 flowchart TD
-    A["Mục tiêu, tài sản, phạm vi"] --> B["DFD + trust boundaries"]
-    B --> C["Nhận diện S / T / R / I / D / E"]
-    C --> D["Risk scenario + Impact / Likelihood"]
+    A["Objectives, assets, scope"] --> B["DFD + trust boundaries"]
+    B --> C["Identify S / T / R / I / D / E"]
+    C --> D["Risk scenarios + Impact / Likelihood"]
     D --> E["Security requirements + controls"]
-    E --> F["Test / Audit / Evidence"]
-    F --> G{"Claim đủ bằng chứng?"}
-    G -- "Chưa" --> H["Phát hiện, khắc phục, kiểm thử lại"]
+    E --> F["Testing / Audit / Evidence"]
+    F --> G{"Claim has sufficient evidence?"}
+    G -- "Not yet" --> H["Findings, remediation, retest"]
     H --> F
-    G -- "Đã đủ trong phạm vi" --> I["Kết luận residual risk + quyết định"]
-    I --> J["Giám sát thay đổi, đánh giá lại"]
+    G -- "Sufficient in scope" --> I["Residual risk conclusion + decision"]
+    I --> J["Monitor changes, re-evaluate"]
     J --> B
 ~~~
 
-## 5. S — Spoofing: giả mạo danh tính
+## 5. S — Spoofing: Impersonating Identity
 
-**Spoofing** xảy ra khi kẻ tấn công hoặc một thành phần không đáng tin làm hệ thống **tin sai danh tính** của chủ thể hoặc hệ thống đang giao tiếp.
+**Spoofing** occurs when an attacker or untrusted component causes the system to **misidentify the identity** of a communicating principal or system.
 
-### Câu hỏi khai phá
+### Discovery Questions
 
-- Một client có thể tự khai người dùng/tenant bằng header, cookie hoặc trường request mà không có nguồn xác thực không?
-- Token có được kiểm tra chữ ký, issuer, audience, expiry và loại token theo hợp đồng tin cậy không?
-- Service A có thể giả là Service B khi gọi nội bộ hoặc xuất event không?
-- Tài khoản robot, API key, danh tính quản trị và tài khoản khẩn cấp có được quản lý và kiểm tra phạm vi tương xứng không?
-- Mối quan hệ giữa tài khoản người dùng và tenant có được xác nhận từ nguồn tin cậy không?
+- Can a client self-assert user/tenant via headers, cookies, or request fields without an authenticated source?
+- Are tokens verified for signature, issuer, audience, expiry, and token type per trust contract?
+- Can Service A impersonate Service B in internal calls or event publishing?
+- Are service accounts, API keys, admin identities, and break-glass accounts managed and scope-checked commensurately?
+- Is the relationship between a user account and tenant confirmed from a trusted source?
 
-### Kịch bản minh họa
+### Illustrative Scenario
 
-Invoice Service nhận header do client gửi là X-Tenant-Id rồi dùng header đó để chọn dữ liệu, mặc dù danh tính từ token không được ràng buộc với tenant tương ứng. Một client có thể **mạo nhận ngữ cảnh tenant** khi gọi API.
+Invoice Service accepts a client-sent header `X-Tenant-Id` and uses it to select data, even though the token identity is not bound to that tenant. A client can **spoof tenant context** when calling the API.
 
-### Controls phù hợp
+### Appropriate Controls
 
-- Xác thực dựa trên danh tính đáng tin, kiểm tra đầy đủ token và vòng đời thông tin xác thực.
-- Xác thực giữa các service khi cần, ràng buộc danh tính dịch vụ với quyền được cấp.
-- Không tin header danh tính do client tự cung cấp; thiết lập và bảo vệ ngữ cảnh danh tính qua ranh giới tin cậy.
-- MFA và quản lý vòng đời tài khoản có đặc quyền phù hợp với kịch bản.
-- Quản lý khóa và secret, chống sử dụng lại credential, xử lý vô hiệu hóa và xoay vòng.
+- Authentication based on trusted identities, full token validation, and credential lifecycle management.
+- Service-to-service authentication where needed, binding service identity to granted permissions.
+- Distrust client-supplied identity headers; establish and protect identity context across trust boundaries.
+- MFA and privileged account lifecycle management appropriate to the scenario.
+- Key and secret management, preventing credential reuse, handling revocation and rotation.
 
-### Bằng chứng assurance
+### Assurance Evidence
 
-Các kiểm thử token sai chữ ký, sai issuer/audience, hết hạn, tài khoản không có quyền; test người dùng tenant A gửi ID hoặc header của tenant B; review cơ chế truyền danh tính giữa gateway và service; cấu hình hiện hành của identity provider và danh sách ngoại lệ.
+Tests with bad token signatures, wrong issuer/audience, expired tokens, and unauthorized accounts; tests where a tenant A user sends tenant B's ID or header; review of identity propagation between gateway and service; current identity provider configuration and exception list.
 
-**Điểm dễ nhầm:** xác thực thành công chỉ cho biết “ai đang yêu cầu” theo cơ chế tương ứng; nó **chưa chứng minh người đó có quyền** thực hiện mọi hành động. Kịch bản truy cập dữ liệu vượt quyền phải kiểm tra thêm ở nhóm E và I.
+**Common pitfall:** successful authentication only tells "who is requesting" under that mechanism; it **does not prove the actor is authorized** to perform every action. Unauthorized data access scenarios must also be checked under E and I.
 
-## 6. T — Tampering: sửa đổi trái phép
+## 6. T — Tampering: Unauthorized Modification
 
-**Tampering** là khả năng làm thay đổi dữ liệu, cấu hình, lệnh hoặc trạng thái **trái với quy tắc cho phép**, trong khi truyền, lưu trữ hoặc xử lý.
+**Tampering** is the ability to alter data, configuration, commands, or state **contrary to permitted rules**, in transit, at rest, or during processing.
 
-### Câu hỏi khai phá
+### Discovery Questions
 
-- Client có thể sửa trường giá, tenant ID, trạng thái duyệt hay số tiền mà service không xác minh phía máy chủ không?
-- Có thể sửa nội dung event ở message broker hoặc phát lại event cũ gây thay đổi sai trạng thái không?
-- Có thể thay bản build, cấu hình IaC, script triển khai, log hoặc dữ liệu backup không?
-- Có quy tắc chống cập nhật đồng thời làm mất dữ liệu, chống xử lý trùng và kiểm tra toàn vẹn không?
+- Can a client edit price fields, tenant IDs, approval states, or amounts without server-side validation?
+- Can event contents in a message broker be modified or old events replayed causing invalid state changes?
+- Can build outputs, IaC configs, deployment scripts, logs, or backup data be altered?
+- Are there rules preventing lost updates under concurrency, duplicate processing, and checking integrity?
 
-### Kịch bản minh họa
+### Illustrative Scenario
 
-Một event tạo hóa đơn chứa trường amount và tenantId từ nguồn chưa được xác minh. Worker nhận event và lưu trực tiếp, không đối chiếu trạng thái giao dịch gốc. Kết quả có thể là hóa đơn sai tiền hoặc sai tenant.
+An invoice-creation event carries `amount` and `tenantId` from an unverified source. The worker consumes the event and saves it directly without cross-checking the original transaction state. The result could be an invoice with the wrong amount or wrong tenant.
 
-### Controls phù hợp
+### Appropriate Controls
 
-- Kiểm tra dữ liệu đầu vào, quy tắc nghiệp vụ và authorization tại phía máy chủ.
-- Bảo vệ tính toàn vẹn và nguồn của thông điệp bằng cơ chế thích hợp với môi trường (xác thực kênh, ACL broker, chữ ký/MAC khi mô hình đe dọa yêu cầu).
-- Sử dụng idempotency key, versioning/optimistic locking hoặc các cơ chế chống ghi trùng và mất cập nhật khi phù hợp.
-- Bảo vệ quy trình build/deploy, quyền sửa cấu hình và audit trail.
-- Đối soát dữ liệu quan trọng, kiểm tra integrity ở điểm nhận và sau phục hồi.
+- Server-side validation of input data, business rules, and authorization.
+- Message integrity and origin protection suited to the environment (channel authentication, broker ACLs, signatures/MACs where the threat model requires).
+- Idempotency keys, versioning/optimistic locking, or mechanisms preventing duplicate writes and lost updates as appropriate.
+- Protecting build/deploy pipelines, configuration modification rights, and audit trails.
+- Critical data reconciliation, integrity checks at receipt and post-recovery.
 
-### Bằng chứng assurance
+### Assurance Evidence
 
-Negative tests với trường tiền sai, event không hợp lệ, replay, concurrent updates; review schema và quy tắc tính toán; kiểm tra quyền sửa dữ liệu, cấu hình thực tế của broker; đối soát dữ liệu nguồn và đích. Bằng chứng phải đi từ **hành vi bị cấm** đến kết quả bị từ chối hoặc xử lý an toàn.
+Negative tests with invalid amounts, invalid events, replays, and concurrent updates; schema and calculation rule reviews; data modification permission checks, actual broker configuration; source-to-target data reconciliation. Evidence must trace from **prohibited behavior** to rejection or safe handling.
 
-**Điểm dễ nhầm:** mã hóa chỉ nhằm bảo mật nội dung không tự bảo đảm tính toàn vẹn trong mọi cấu hình. Cần chọn giao thức và cơ chế có bảo vệ phù hợp, đồng thời vẫn phải xác minh ý nghĩa nghiệp vụ của dữ liệu.
+**Common pitfall:** encryption aimed only at content confidentiality does not automatically guarantee integrity in all configurations. Choose protocols and mechanisms providing proper protection while still verifying business semantics of data.
 
-## 7. R — Repudiation: chối bỏ hành động
+## 7. R — Repudiation: Denying Actions
 
-**Repudiation** đề cập khả năng một chủ thể phủ nhận một hành động bởi hệ thống **không có bằng chứng đủ tin cậy để quy hành động đó tới chủ thể hoặc chuỗi xử lý**.
+**Repudiation** refers to a principal's ability to deny an action because the system **lacks sufficiently trustworthy evidence attributing the action to the principal or processing chain**.
 
-### Câu hỏi khai phá
+### Discovery Questions
 
-- Khi người dùng xuất danh sách hóa đơn hoặc quản trị viên đổi quyền, có bản ghi ai làm, lúc nào, trên tài nguyên nào không?
-- Có thể liên kết request, event, worker và kết quả xử lý bằng correlation ID không?
-- Log có nguy cơ bị chính tài khoản bị điều tra sửa/xóa không?
-- Đồng hồ giữa các dịch vụ có thống nhất; chính sách lưu giữ có đủ phục vụ kiểm toán và điều tra?
-- Dữ liệu audit có được bảo vệ khỏi lộ secret và dữ liệu cá nhân ngoài nhu cầu không?
+- When a user exports an invoice list or an admin changes permissions, is there a record of who acted, when, and on which resource?
+- Can requests, events, workers, and processing results be linked via correlation IDs?
+- Are logs at risk of being edited/deleted by the very account under investigation?
+- Are clocks synchronized across services; is the retention policy sufficient for audit and investigation?
+- Is audit data protected against exposing secrets and unnecessary personal data?
 
-### Kịch bản minh họa
+### Illustrative Scenario
 
-Worker xuất tệp hóa đơn lên object storage nhưng log chỉ ghi “Export completed”, không có user/service principal, tenant, job ID hoặc thời gian liên hệ với yêu cầu gốc. Khi tệp bị phát tán, rất khó chứng minh ai đã yêu cầu xuất và chuỗi xử lý đã xảy ra thế nào.
+A worker exports an invoice file to object storage, but the log only records "Export completed," omitting user/service principal, tenant, job ID, or timestamp linking back to the original request. When the file is leaked, it is very hard to prove who requested the export and how the chain executed.
 
-### Controls phù hợp
+### Appropriate Controls
 
-- Audit logging cho các hành động bảo mật và nghiệp vụ nhạy cảm, kèm actor đáng tin, action, resource, result, timestamp và correlation ID.
-- Bảo vệ log khỏi sửa/xóa trái phép; quản lý quyền truy cập, retention, đồng bộ thời gian và phát hiện mất log.
-- Truy vết các chuỗi bất đồng bộ từ request qua broker đến worker.
-- Với yêu cầu đảm bảo chứng cứ cao, xem xét ký số, dấu thời gian hoặc cơ chế bằng chứng chuyên dụng phù hợp; đừng mặc nhiên coi log ứng dụng là bằng chứng không thể chối bỏ về mặt pháp lý.
+- Audit logging for security- and business-sensitive actions, including trusted actor, action, resource, result, timestamp, and correlation ID.
+- Protecting logs from unauthorized modification/deletion; managing access rights, retention, time synchronization, and log-loss detection.
+- Tracing asynchronous chains from request through broker to worker.
+- For high evidentiary assurance requirements, consider digital signatures, timestamps, or dedicated evidence mechanisms; do not automatically treat application logs as legally non-repudiable proof.
 
-### Bằng chứng assurance
+### Assurance Evidence
 
-Thử luồng export thành công, bị từ chối và lỗi giữa chừng; kiểm tra log có thể nối lại tác nhân với tài nguyên và job; test quyền ghi/xóa log, thời gian lưu và khả năng truy xuất khi điều tra. Đánh giá độc lập phải phân biệt **có log** với **log đủ nguồn gốc và toàn vẹn để hỗ trợ kết luận**.
+Testing successful, denied, and mid-flight failed export flows; verifying logs can correlate actors to resources and jobs; testing log write/delete permissions, retention, and retrieval during investigations. Independent assessment must distinguish **having logs** from **logs with sufficient provenance and integrity to support conclusions**.
 
-**Điểm dễ nhầm:** logging không bảo đảm tuyệt đối tính không thể chối bỏ (*non-repudiation*). Một bản ghi log thiếu bảo vệ, sai nguồn danh tính hoặc không đủ chuỗi bằng chứng vẫn có thể bị tranh cãi.
+**Common pitfall:** logging does not guarantee absolute *non-repudiation*. An unprotected log entry, wrong identity source, or incomplete evidence chain can still be disputed.
 
-## 8. I — Information Disclosure: tiết lộ thông tin
+## 8. I — Information Disclosure: Exposing Information
 
-**Information Disclosure** là việc thông tin nhạy cảm bị hiển thị, truy xuất hoặc truyền tới chủ thể **không có quyền hoặc không có mục đích sử dụng được phép**.
+**Information Disclosure** occurs when sensitive information is displayed, retrieved, or transmitted to a principal **without authorization or permitted purpose**.
 
-### Câu hỏi khai phá
+### Discovery Questions
 
-- API có thể trả dữ liệu tenant khác khi biết hoặc đoán object ID không?
-- Response lỗi có tiết lộ stack trace, câu truy vấn, token, secret, thông tin cấu hình hoặc định danh người khác không?
-- Dữ liệu nhạy cảm có bị ghi vào log, URL, cache, bản sao test, object storage hoặc dashboard giám sát không?
-- Liên kết tải file export có thể bị chia sẻ, truy cập sau khi hết quyền hoặc tồn tại quá lâu không?
-- Danh sách kết quả, tìm kiếm và thống kê có làm lộ dữ liệu qua suy diễn hoặc kết hợp các nguồn không?
+- Can an API return another tenant's data if an object ID is known or guessed?
+- Do error responses reveal stack traces, SQL queries, tokens, secrets, config details, or others' identifiers?
+- Is sensitive data written into logs, URLs, caches, test copies, object storage, or monitoring dashboards?
+- Can export download links be shared, accessed after permissions end, or remain valid too long?
+- Do result lists, searches, and statistics reveal data via inference or combining sources?
 
-### Kịch bản minh họa
+### Illustrative Scenario
 
-Một file export được đặt trong bucket cho phép truy cập công khai, hoặc link tải thiếu kiểm tra quyền và có thời hạn quá dài. Người có link không thuộc tenant vẫn đọc được hóa đơn.
+An export file is placed in a publicly accessible bucket, or a download link lacks authorization checks and has an overly long expiration. Anyone holding the link outside the tenant can still read the invoices.
 
-### Controls phù hợp
+### Appropriate Controls
 
-- Kiểm tra quyền đối tượng tại service và điểm truy cập dữ liệu, nguyên tắc quyền tối thiểu, phân tách tenant.
-- Mã hóa khi truyền/lưu trữ và quản lý khóa phù hợp; kiểm soát truy cập chính là lớp phải có, không thay thế bằng mã hóa.
-- Phân loại dữ liệu, giới hạn trường trả về, minimization, masking/pseudonymization khi thích hợp.
-- Chặn truy cập công khai ngoài chính sách, quyền tải file có phạm vi/thời hạn; bảo vệ secret, log, cache và môi trường không sản xuất.
-- Kiểm tra data lineage và các luồng export, backup, analytics, xử lý lỗi.
+- Object-level authorization at services and data access points, least privilege, tenant isolation.
+- Encryption in transit/at rest and proper key management; access control is the primary required layer, not replaced by encryption.
+- Data classification, limiting returned fields, minimization, masking/pseudonymization where appropriate.
+- Blocking public access outside policy, scoped/time-limited file download rights; protecting secrets, logs, caches, and non-production environments.
+- Checking data lineage and export, backup, analytics, and error-handling flows.
 
-### Bằng chứng assurance
+### Assurance Evidence
 
-Test truy cập chéo tenant, quyền đọc file export, kiểm tra chính sách bucket trên môi trường thực tế, quét dữ liệu nhạy cảm trong log/test dataset, review câu trả lời API và cơ chế hết hạn quyền. Gắn evidence với từng đường dữ liệu; một test API đọc đạt không chứng minh đường export hoặc backup an toàn.
+Cross-tenant access tests, export file read permissions, actual environment bucket policy checks, scanning logs/test datasets for sensitive data, API response reviews, and permission expiration checks. Tie evidence to each data path; a passing read-API test does not prove export or backup paths are safe.
 
-**Điểm dễ nhầm:** việc có quyền truy cập bucket không đồng nghĩa người dùng có quyền xem mọi dữ liệu bên trong. Phân quyền ở từng lớp cần hỗ trợ cùng một chính sách.
+**Common pitfall:** having bucket access does not mean a user is authorized to view all data inside. Authorization at each layer must uphold the same policy.
 
-## 9. D — Denial of Service: từ chối dịch vụ
+## 9. D — Denial of Service: Disrupting Service Availability
 
-**Denial of Service** là khả năng làm dịch vụ hoặc tài nguyên **không đáp ứng được yêu cầu hợp lệ**; nguyên nhân có thể là lưu lượng độc hại, lạm dụng nghiệp vụ, lỗi hệ thống hoặc phụ thuộc bị cạn tài nguyên.
+**Denial of Service** is the ability to render a service or resource **unable to serve legitimate requests**; causes may include malicious traffic, business-feature abuse, system bugs, or exhausted dependencies.
 
-### Câu hỏi khai phá
+### Discovery Questions
 
-- Có endpoint tìm kiếm/export dùng CPU, bộ nhớ, database connection hoặc hàng đợi không giới hạn?
-- Người dùng thông thường có thể yêu cầu một tác vụ lớn làm nghẽn dịch vụ của tenant khác không?
-- Retry có giới hạn, backoff, jitter và idempotency không? Khi service phụ lỗi, có xảy ra retry storm không?
-- Một worker dừng có làm queue backlog ảnh hưởng các tác vụ quan trọng khác?
-- Có điểm lỗi chung ở database, DNS, IAM, broker, cloud region hoặc quyền vận hành khẩn cấp?
+- Are there search/export endpoints consuming unbounded CPU, memory, database connections, or queues?
+- Can a normal user trigger a large task that starves other tenants' services?
+- Do retries have limits, backoff, jitter, and idempotency? When a downstream service fails, can a retry storm occur?
+- Does one stalled worker cause a queue backlog affecting other critical tasks?
+- Are there single points of failure in databases, DNS, IAM, brokers, cloud regions, or emergency operational access?
 
-### Kịch bản minh họa
+### Illustrative Scenario
 
-API export cho phép yêu cầu báo cáo trên hàng triệu hóa đơn không giới hạn dung lượng, thời gian hoặc số job đồng thời. Một tài khoản hợp lệ có thể gửi nhiều yêu cầu khiến database cạn kết nối và API tạo/xem hóa đơn của các tenant khác timeout.
+The export API allows report requests over millions of invoices with no limit on size, duration, or concurrent jobs. One legitimate account can submit many requests, exhausting database connections and causing invoice creation/read APIs for other tenants to time out.
 
-### Controls phù hợp
+### Appropriate Controls
 
-- Rate limit, quota theo tenant/chủ thể, giới hạn truy vấn, pagination, deadline và budget tài nguyên.
-- Cách ly tài nguyên, queue riêng cho tác vụ nặng, concurrency control, backpressure và load shedding.
-- Timeout, circuit breaker, retry có giới hạn và tính idempotent cho các thao tác cần thiết.
-- Quan sát SLI/SLO ở mức giao dịch, cảnh báo backlog, connection pool và error budget.
-- Khả năng dự phòng, kế hoạch ứng cứu và diễn tập khôi phục theo BIA/RTO/RPO.
+- Rate limiting, per-tenant/principal quotas, query limits, pagination, deadlines, and resource budgets.
+- Resource isolation, dedicated queues for heavy tasks, concurrency controls, backpressure, and load shedding.
+- Timeouts, circuit breakers, bounded retries, and idempotency for necessary operations.
+- Transaction-level SLI/SLO observability, backlog alerts, connection pool monitoring, and error budgets.
+- Redundancy, incident response plans, and recovery drills aligned to BIA/RTO/RPO.
 
-### Bằng chứng assurance
+### Assurance Evidence
 
-Load/stress tests trong môi trường được phép với workload đại diện; đo tỷ lệ hoàn tất của người dùng hợp lệ, độ trễ, thời gian phục hồi, ảnh hưởng liên tenant và false positives từ rate limit. Kết quả diễn tập failover và restore chứng minh giới hạn tác động trong kịch bản đã thử.
+Authorized load/stress tests with representative workloads; measuring legitimate-user completion rates, latency, recovery time, cross-tenant impact, and false positives from rate limiting. Failover and restore drill results demonstrating bounded impact within tested scenarios.
 
-**Điểm dễ nhầm:** API trả HTTP 200 hoặc máy chủ còn chạy không chứng minh giao dịch nghiệp vụ đáp ứng thời hạn. Mục tiêu availability phải được xác định bằng SLI/SLO phù hợp.
+**Common pitfall:** an API returning HTTP 200 or a server staying up does not prove business transactions meet deadlines. Availability objectives must be defined with appropriate SLIs/SLOs.
 
-## 10. E — Elevation of Privilege: leo thang đặc quyền
+## 10. E — Elevation of Privilege: Exceeding Granted Authority
 
-**Elevation of Privilege** xảy ra khi một chủ thể có thể thực hiện hành động **vượt quyền đã được cấp**, bao gồm vượt quyền giữa vai trò, tenant, tài nguyên hoặc thành phần dịch vụ.
+**Elevation of Privilege** occurs when a principal can perform actions **beyond granted permissions**, including crossing roles, tenants, resources, or service components.
 
-### Câu hỏi khai phá
+### Discovery Questions
 
-- Một người dùng có thể sửa userId, tenantId, invoiceId hoặc role trong request để thao tác thay người khác không?
-- Có thể gọi endpoint admin hoặc bypass kiểm tra quyền qua REST, GraphQL, job nền hoặc hàng đợi?
-- Có quyền dịch vụ quá rộng: worker đọc mọi tenant trong khi chỉ cần xử lý một job cụ thể?
-- Có đường gọi trực tiếp service hoặc thay đổi danh tính qua gateway không được kiểm tra lại?
-- Khi dùng token delegated/service token, các quyền/claims có được xác thực và giới hạn theo đúng mục đích không?
+- Can a user change `userId`, `tenantId`, `invoiceId`, or `role` in a request to act on someone else's behalf?
+- Can admin endpoints be invoked or permission checks bypassed via REST, GraphQL, background jobs, or queues?
+- Are service permissions overly broad: a worker reading all tenants when it only needs to handle one specific job?
+- Are there direct service call paths or gateway identity changes that are not re-verified?
+- When using delegated/service tokens, are permissions/claims validated and scoped to the intended purpose?
 
-### Kịch bản minh họa
+### Illustrative Scenario
 
-API sửa hóa đơn chỉ kiểm tra người dùng đã đăng nhập, sau đó nhận invoiceId và tenantId từ body. Người dùng tenant A gửi invoiceId của tenant B và cập nhật trạng thái hóa đơn B: đây là tình huống **Broken Object Level Authorization (BOLA/IDOR)** và có thể dẫn tới **leo thang quyền theo đối tượng**, đồng thời gây **tampering**.
+The invoice-edit API checks only that the user is logged in, then reads `invoiceId` and `tenantId` from the request body. A tenant A user sends tenant B's `invoiceId` and updates invoice B's status: this is **Broken Object Level Authorization (BOLA/IDOR)** and can result in **object-level privilege escalation**, while also causing **tampering**.
 
-### Controls phù hợp
+### Appropriate Controls
 
-- Authorization phía server trên **mỗi thao tác và đối tượng nhạy cảm**, mặc định từ chối khi thiếu thông tin/quyền.
-- Ràng buộc tài nguyên với principal/tenant từ ngữ cảnh tin cậy, dùng RBAC/ABAC hoặc mô hình chính sách phù hợp.
-- Tách quyền quản trị, quyền dịch vụ, quyền đọc/ghi/xuất; cấp quyền tối thiểu và rà soát định kỳ.
-- Phân tách vai trò, kiểm soát thao tác nguy hiểm, bảo vệ luồng khẩn cấp và kiểm soát thay mặt người dùng (*delegation*) theo chính sách.
-- Kiểm thử các đường bypass ngoài tuyến API chính, gồm batch, webhook và worker bất đồng bộ.
+- Server-side authorization on **every sensitive operation and object**, defaulting to deny when info/permissions are missing.
+- Binding resources to principal/tenant from a trusted context using RBAC/ABAC or an appropriate policy model.
+- Separating admin, service, and read/write/export privileges; granting least privilege and conducting periodic reviews.
+- Separation of duties, controls on dangerous operations, protecting emergency flows, and governing *delegation* per policy.
+- Testing bypass paths outside the main API route, including batches, webhooks, and asynchronous workers.
 
-### Bằng chứng assurance
+### Assurance Evidence
 
-Ma trận quyền theo vai trò và tenant đã được duyệt, integration/negative tests trên mọi đường thao tác trong phạm vi, code review điểm quyết định authorization, kiểm tra quyền service account và bằng chứng cấu hình triển khai. Test phải bao phủ **được phép và không được phép**, không chỉ trường hợp thành công.
+Approved role- and tenant-based permission matrices, integration/negative tests across all operational paths in scope, code reviews of authorization decision points, service account permission inspections, and deployment configuration evidence. Tests must cover **both permitted and denied cases**, not only success cases.
 
-**Điểm dễ nhầm:** người dùng có token hợp lệ chưa chắc được phép sửa một hóa đơn cụ thể. Phân biệt **authentication** (ai) và **authorization** (được làm gì trên tài nguyên nào) giúp đánh giá đúng.
+**Common pitfall:** a user holding a valid token is not necessarily permitted to modify a specific invoice. Distinguishing **authentication** (who) from **authorization** (what actions on which resources) supports accurate assessment.
 
-## 11. Bảng STRIDE cho một hệ thống mẫu
+## 11. STRIDE Table for a Sample System
 
-Bảng này minh họa cách biến câu hỏi thành kịch bản cụ thể và công việc assurance. Các threat ID chỉ dùng trong ví dụ, không phải kết quả quét hệ thống thật.
+This table illustrates how to turn questions into concrete scenarios and assurance tasks. Threat IDs are for example use only, not real system scan findings.
 
-| ID | Loại | Kịch bản trong Invoice SaaS | Security requirement / control | Evidence cần có |
+| ID | Type | Scenario in Invoice SaaS | Security Requirement / Control | Required Evidence |
 | --- | --- | --- | --- | --- |
-| **TH-S-01** | S | Client gửi tenant giả qua header và được service tin. | Tenant context lấy từ danh tính được kiểm chứng; header do client kiểm soát không cấp quyền. | Negative test thay header/claim; review gateway và service. |
-| **TH-T-02** | T | Event export bị sửa invoice ID hoặc tenant để worker xử lý sai. | Xác thực nguồn event, xác minh quyền/ngữ cảnh, validation và idempotency. | Test event sai nguồn, sai tenant, bị replay; ACL broker. |
-| **TH-R-03** | R | Không truy vết được ai yêu cầu export sau khi worker hoàn tất. | Audit trail xuyên request–job–worker, log được bảo vệ. | Correlation test, log mẫu, test quyền xóa/sửa. |
-| **TH-I-04** | I | File export của tenant A bị người tenant B tải. | Object authorization, quyền tải và thời hạn giới hạn, bucket private. | Negative test download, cấu hình storage và log. |
-| **TH-D-05** | D | Nhiều export làm nghẽn database, gây timeout các tenant. | Quota, queue/concurrency limits, isolation và monitoring. | Load test, kết quả SLI và backlog theo tenant. |
-| **TH-E-06** | E | Người dùng có quyền đọc được gọi API sửa hóa đơn vì thiếu object-level authorization. | Authz theo thao tác và đối tượng; phân quyền tối thiểu. | Test read-only user cố sửa; ma trận quyền và code review. |
+| **TH-S-01** | S | Client sends forged tenant via header and service trusts it. | Tenant context derived from verified identity; client-controlled headers grant no permissions. | Negative tests altering headers/claims; gateway and service review. |
+| **TH-T-02** | T | Export event is altered in invoice ID or tenant causing wrong worker processing. | Event origin authentication, permission/context check, validation, and idempotency. | Tests with wrong origin, wrong tenant, replayed events; broker ACLs. |
+| **TH-R-03** | R | Cannot trace who requested export after worker finishes. | Audit trail across request–job–worker, protected logs. | Correlation test, sample logs, delete/edit permission tests. |
+| **TH-I-04** | I | Tenant A's export file downloaded by tenant B user. | Object authorization, scoped/expiring download rights, private bucket. | Negative download tests, storage configuration, and logs. |
+| **TH-D-05** | D | Numerous exports clog database, causing timeouts across tenants. | Quotas, queue/concurrency limits, isolation, and monitoring. | Load tests, SLI results, and per-tenant backlog metrics. |
+| **TH-E-06** | E | Read-only user calls invoice-edit API due to missing object-level authorization. | AuthZ per action and object; least privilege. | Read-only user edit attempt test; permission matrix and code review. |
 
-**Lưu ý về thứ tự ưu tiên:** mã TH-I-04 và TH-E-06 không tự động có cùng mức rủi ro. Mức độ phụ thuộc loại dữ liệu, số lượng đối tượng, quyền khai thác, controls hiện hành, phạm vi và hậu quả nghiệp vụ.
+**Note on prioritization:** IDs `TH-I-04` and `TH-E-06` do not automatically carry the same risk level. Severity depends on data types, object counts, exploit prerequisites, active controls, scope, and business consequences.
 
-## 12. Từ threat đến security requirement có thể kiểm thử
+## 12. From Threat to Testable Security Requirement
 
-Một threat model có giá trị khi kết quả được chuyển thành **yêu cầu kiểm soát đo được** và **kiểm thử phù hợp**. Mỗi dòng threat register nên có đường truy vết:
+A threat model delivers value when outcomes become **measurable control requirements** and **appropriate tests**. Each row in the threat register should have a traceability path:
 
 **Threat → Security objective → Security requirement → Control → Verification → Evidence → Residual risk / Decision.**
 
-Ví dụ cho TH-I-04:
+Example for TH-I-04:
 
-**Threat:** người không thuộc tenant tải được file export.
+**Threat:** a non-tenant user downloads an export file.
 
-**Mục tiêu:** chỉ người có quyền mới xem dữ liệu hóa đơn thuộc tenant tương ứng.
+**Objective:** only authorized users may view invoice data belonging to the corresponding tenant.
 
-**Yêu cầu kiểm chứng được:** “Với mọi file export nằm trong phạm vi, người dùng phải được xác thực; trước khi cấp quyền tải, service xác minh tenant, quyền truy cập, trạng thái và thời hạn cho phép. Mọi yêu cầu không có quyền bị từ chối theo chính sách và không làm lộ nội dung file.”
+**Verifiable requirement:** "For every export file in scope, the user must be authenticated; prior to granting download access, the service verifies tenant, access rights, status, and permitted timeframe. Every unauthorized request is denied per policy without disclosing file contents."
 
-**Controls:** authorization ở endpoint tạo link và/hoặc nơi phục vụ file; object storage không công khai; quyền có thời hạn; log sự kiện tải; kiểm soát chia sẻ.
+**Controls:** authorization at link-creation endpoint and/or file-serving point; non-public object storage; time-limited access; download event logging; sharing controls.
 
-**Tests và evidence:**
+**Tests and evidence:**
 
-1. Tenant A tạo file A và có thể tải trong điều kiện cho phép.
-2. Tenant B không tải được file A dù biết URL hoặc object ID.
-3. Tài khoản thiếu quyền export không tạo/tải file; token hết hạn hoặc vô hiệu không cấp quyền.
-4. Đường tải qua worker, CDN hoặc storage trực tiếp không bypass chính sách.
-5. Cấu hình production, đường dữ liệu và bằng chứng kiểm tra tương ứng bản triển khai.
+1. Tenant A creates file A and can download it under permitted conditions.
+2. Tenant B cannot download file A even if knowing the URL or object ID.
+3. Accounts lacking export permissions cannot create/download files; expired or revoked tokens grant no access.
+4. Download paths via worker, CDN, or direct storage cannot bypass policy.
+5. Production configuration, data paths, and verification evidence matching the deployed build.
 
-Một HTTP 403 hoặc 404 có thể được chọn theo chính sách API; tiêu chí quan trọng là **không cấp dữ liệu và không tạo rò rỉ bổ sung**, không phải cố định một status code cho mọi sản phẩm.
+Either HTTP 403 or 404 may be chosen per API policy; the critical criterion is **not granting data and not creating additional leakage**, rather than hardcoding one status code across all products.
 
-### Ví dụ kiểm thử Java/Spring Security
+### Java/Spring Security Testing Example
 
-Với API dùng Spring Security Resource Server, một **integration test** có thể kiểm tra rằng ngữ cảnh tenant A không thể đọc hóa đơn thuộc tenant B. Đoạn mã dưới đây minh họa phần **authorization** khi MockMvc đã được cấu hình Spring Security Test và bộ dữ liệu thử có hóa đơn của tenant B:
+For an API using Spring Security Resource Server, an **integration test** can verify that a tenant A context cannot read an invoice belonging to tenant B. The snippet below illustrates the **authorization** portion when `MockMvc` is configured with Spring Security Test and the test dataset contains tenant B's invoice:
 
 ~~~java
 @SpringBootTest
@@ -379,32 +379,32 @@ class InvoiceAuthorizationTest {
 }
 ~~~
 
-Trong ví dụ, giả định thiết kế trả **403** khi chủ thể đã xác thực nhưng không có quyền; sản phẩm chọn **404** để tránh tiết lộ sự tồn tại tài nguyên cần điều chỉnh assertion tương ứng. Các import, dữ liệu thử, quyền principal và cấu hình test phải khớp hệ thống thực. Đặc biệt, helper jwt() của Spring Security Test **tạo authentication giả lập**, nên bài test này **không chứng minh** chữ ký, issuer, audience hay expiry của JWT được xác minh đúng. Cần thêm kiểm thử ở ranh giới xác thực với token thật hoặc token được ký phục vụ kiểm thử để hỗ trợ claim Spoofing.
+In the example, the design assumes returning **403** when an authenticated principal lacks permission; products choosing **404** to avoid disclosing resource existence should adjust the assertion accordingly. Imports, test fixtures, principal authorities, and test configuration must match the real system. In particular, Spring Security Test's `jwt()` helper **creates a mocked authentication**, so this test **does not prove** JWT signature, issuer, audience, or expiry validation works. Additional tests at the authentication boundary with real or test-signed tokens are needed to support Spoofing claims.
 
-**Một ca test không thay thế được test coverage.** Bằng chứng cần gắn test với danh sách endpoint, các thao tác read/write/export, vai trò, tenant, phiên bản và môi trường trong phạm vi.
+**One test case does not replace test coverage.** Evidence must tie tests to the endpoint inventory, read/write/export operations, roles, tenants, versions, and environments in scope.
 
-## 13. Đánh giá rủi ro sau khi nhận diện threat
+## 13. Risk Assessment After Threat Identification
 
-STRIDE **không tự cung cấp kết quả likelihood, impact hoặc mức rủi ro được chấp nhận**. Sau khi có kịch bản, nhóm cần sử dụng phương pháp risk assessment của tổ chức:
+STRIDE **does not automatically provide likelihood, impact, or acceptable risk levels**. Once scenarios are identified, the team must apply the organization's risk assessment method:
 
-1. **Impact:** nếu kịch bản xảy ra, hậu quả đối với confidentiality, integrity, availability, khách hàng, tài chính, nghĩa vụ và vận hành là gì?
-2. **Likelihood:** điều kiện để xảy ra, mức phơi lộ, khả năng khai thác, tiền lệ và bằng chứng controls cho thấy xác suất/tần suất ra sao?
-3. **Inherent risk:** mức rủi ro theo giả định chưa tính các controls được chọn, nếu phương pháp của tổ chức yêu cầu.
-4. **Current residual risk:** rủi ro còn lại khi tính **controls đã triển khai và có evidence phù hợp**.
-5. **Target residual risk:** mục tiêu sau những cải tiến đã lên kế hoạch, cần ghi rõ **chưa đạt** cho đến khi có retest.
-6. **Decision:** người có thẩm quyền xử lý/chấp nhận rủi ro còn lại theo chính sách; ghi hạn, phạm vi và điều kiện tái xét.
+1. **Impact:** if the scenario occurs, what are the consequences for confidentiality, integrity, availability, customers, finances, obligations, and operations?
+2. **Likelihood:** what conditions are needed, exposure level, exploitability, precedent, and what do control evidence items indicate about probability/frequency?
+3. **Inherent risk:** risk level assuming selected controls are absent, if required by the organization's methodology.
+4. **Current residual risk:** remaining risk factoring in **deployed controls backed by appropriate evidence**.
+5. **Target residual risk:** estimated level after planned improvements, clearly marked **not yet achieved** until retest.
+6. **Decision:** authorized person treats/accepts residual risk per policy; record deadline, scope, and review conditions.
 
-Ví dụ TH-I-04 có thể có **impact cao** do lộ thông tin thương mại nhưng likelihood khác nhau khi file public, khi link có thời hạn hoặc khi có kiểm tra quyền đối tượng. Đánh giá phải dựa trên **cơ chế thực tế**, không giảm điểm chỉ vì “có WAF”.
+For example, `TH-I-04` may have **high impact** due to exposing commercial info, yet likelihood differs when files are public, when links are time-limited, or when object authorization is enforced. Assessments must rest on **actual mechanisms**, not reducing scores simply because "there is a WAF."
 
-### Không đếm đe dọa thành mức rủi ro
+### Do Not Count Threats as Risk Level
 
-Mười kịch bản nhỏ không nhất thiết nghiêm trọng hơn một kịch bản có thể làm gián đoạn toàn bộ dịch vụ hoặc lộ dữ liệu nhạy cảm diện rộng. Threat count hữu ích để theo dõi **độ bao phủ phân tích**, còn quyết định đầu tư và khắc phục dựa trên **rủi ro, yêu cầu bắt buộc và tác động nghiệp vụ**.
+Ten minor scenarios are not necessarily more serious than one scenario capable of disrupting the entire service or leaking sensitive data broadly. Threat counts are useful to track **analysis coverage**, while investment and remediation decisions rely on **risk, mandatory requirements, and business impact**.
 
-## 14. Hồ sơ threat model có thể kiểm toán
+## 14. Auditable Threat Model Records
 
-Nếu threat model chỉ nằm trong ảnh sơ đồ và cuộc họp, người kiểm toán khó biết giả định nào đã được xử lý. Cần gắn **threat ID**, owner, control, test và status với phiên bản hệ thống.
+If a threat model lives only in diagram images and meetings, auditors struggle to tell which assumptions have been addressed. Link **threat ID**, owner, control, test, and status to system versions.
 
-Ví dụ một hiện vật YAML **mang tính minh họa**, không phải metadata bài học hoặc khuôn dạng bắt buộc:
+Example of an **illustrative** YAML artifact, not lesson metadata or a mandatory format:
 
 ~~~yaml
 threat_id: TH-I-04
@@ -448,131 +448,131 @@ reassessment_triggers:
   - Object storage or CDN policy changes
 ~~~
 
-Các đường dẫn, tên và kết quả trong mẫu là **ví dụ**; khi áp dụng phải trỏ tới hiện vật thật, người chịu trách nhiệm, bản phát hành và ngày đánh giá. Hồ sơ có thể đặt trong công cụ quản trị rủi ro hoặc kho mã có kiểm soát phiên bản, miễn **truy vết được và bảo vệ khỏi sửa trái phép**.
+Paths, names, and results in the template are **examples**; in practice they must point to real artifacts, accountable persons, releases, and assessment dates. Records may live in risk management tools or version-controlled code repositories, provided they are **traceable and protected from unauthorized edits**.
 
 ### Claim – Argument – Evidence (CAE)
 
-Một cách trình bày kết luận assurance:
+One way to present an assurance conclusion:
 
-- **Claim:** “Trong bản phát hành và các đường tải file được nêu rõ, chỉ người thuộc tenant có quyền mới tải được file export.”
-- **Argument:** “Service đối chiếu principal và tenant với quyền trên đối tượng export; storage không public; các đường tải dùng chính sách tương đương; kiểm tra cả trường hợp bị từ chối.”
-- **Evidence:** API inventory, access policy, test chéo tenant, cấu hình storage thực tế, review luồng CDN/worker, báo cáo retest và danh sách ngoại lệ.
+- **Claim:** "Within the specified release and file-download paths, only authorized members of the tenant can download export files."
+- **Argument:** "The service validates principal and tenant against permissions on the export object; storage is non-public; download paths enforce equivalent policies; denied cases are tested."
+- **Evidence:** API inventory, access policy, cross-tenant tests, actual storage configuration, CDN/worker flow review, retest report, and exception list.
 
-Nếu còn đường CDN chưa kiểm tra, chỉ có thể kết luận cho **những đường đã có bằng chứng**. Đừng biến một claim có giới hạn thành câu “mọi dữ liệu đã an toàn”.
+If a CDN path remains untested, you can conclude only for the **paths with evidence**. Do not turn a scoped claim into "all data is secure."
 
-### Bảng chất lượng bằng chứng
+### Evidence Quality Table
 
-| Tiêu chí | Câu hỏi assurance | Dấu hiệu còn yếu |
+| Criterion | Assurance Question | Signs of Weakness |
 | --- | --- | --- |
-| **Relevance** | Evidence kiểm tra đúng tình huống STRIDE không? | Kiểm tra login thành công để chứng minh quyền trên từng hóa đơn. |
-| **Coverage** | Tất cả đường dữ liệu, vai trò, tài khoản, tenant liên quan đã được xét? | Chỉ test endpoint GET, không test export, batch hoặc admin. |
-| **Provenance** | Ai/công cụ nào tạo ra, artifact gốc ở đâu? | Ảnh chụp “PASS” không có test report. |
-| **Freshness** | Đúng phiên bản, môi trường và cấu hình đang đánh giá? | Test cũ trước khi thay API Gateway hoặc IdP. |
-| **Repeatability** | Có input, phương pháp và kỳ vọng để tái tạo? | “Team đã thử thủ công và thấy ổn.” |
-| **Integrity** | Bằng chứng có thể bị sửa/xóa hoặc chứa secret không? | Log không kiểm soát quyền, thiếu timestamp. |
-| **Independence** | Người review có đủ độc lập tương xứng rủi ro? | Chủ thể tự đánh giá rủi ro cao mà không review cần thiết. |
-| **Limits** | Có ghi rõ điều chưa test và ngoại lệ? | Báo cáo “zero threats” trong khi phạm vi DFD bỏ sót export. |
+| **Relevance** | Does the evidence test the exact STRIDE scenario? | Checking successful login to prove per-invoice authorization. |
+| **Coverage** | Were all relevant data paths, roles, accounts, and tenants examined? | Testing only GET endpoints, ignoring exports, batches, or admins. |
+| **Provenance** | Who/which tool produced it, and where is the original artifact? | Screenshot saying "PASS" with no test report. |
+| **Freshness** | Does it match the assessed version, environment, and configuration? | Old tests from before changing API Gateway or IdP. |
+| **Repeatability** | Are inputs, method, and expectations documented for reproduction? | "Team tested manually and it looked fine." |
+| **Integrity** | Can evidence be edited/deleted or contain secrets? | Logs without access control or timestamps. |
+| **Independence** | Is the reviewer sufficiently independent relative to risk? | Implementer self-approving high-risk items without needed review. |
+| **Limits** | Are untested items and exceptions explicitly stated? | Reporting "zero threats" while DFD scope omitted exports. |
 
-## 15. Tổ chức buổi threat modeling và phân công trách nhiệm
+## 15. Organizing Threat Modeling Sessions and Assigning Accountability
 
-Buổi review tốt cần nhiều góc nhìn. Thành phần có thể gồm:
+A good review needs multiple perspectives. Participants may include:
 
-| Vai trò | Đóng góp |
+| Role | Contribution |
 | --- | --- |
-| **Product/business owner** | Xác định luồng nghiệp vụ, giá trị tài sản và hậu quả khi bị xâm hại. |
-| **Architect/technical lead** | Cung cấp DFD, trust boundaries, mô hình giao tiếp và quyết định thiết kế. |
-| **Developer/service owner** | Xác nhận các code path, validation, authorization và điều kiện lỗi trong hệ thống thật. |
-| **Security engineer/threat model facilitator** | Dẫn dắt câu hỏi STRIDE, kiểm tra giả định và đề xuất yêu cầu kiểm chứng. |
-| **Data owner** | Xác định độ nhạy, phạm vi dữ liệu, quyền sử dụng và nghĩa vụ liên quan. |
-| **Control owner/operations** | Cung cấp trạng thái cấu hình, vận hành, bằng chứng và khả năng phản ứng/khôi phục. |
-| **Risk owner** | Quyết định xử lý/chấp nhận rủi ro theo thẩm quyền, căn cứ impact và evidence. |
-| **Security assurance/assessor** | Đánh giá tính đầy đủ của lập luận, bằng chứng, giới hạn và kiểm thử độc lập khi cần. |
+| **Product/business owner** | Defines business flows, asset values, and consequences if compromised. |
+| **Architect/technical lead** | Provides DFDs, trust boundaries, communication models, and design decisions. |
+| **Developer/service owner** | Confirms actual code paths, validation, authorization, and error conditions. |
+| **Security engineer/threat model facilitator** | Guides STRIDE questions, challenges assumptions, and proposes verification criteria. |
+| **Data owner** | Defines sensitivity, data scope, usage rights, and relevant obligations. |
+| **Control owner/operations** | Provides configuration status, operations, evidence, and response/recovery capability. |
+| **Risk owner** | Decides treatment/acceptance within authority based on impact and evidence. |
+| **Security assurance/assessor** | Evaluates sufficiency of arguments, evidence, limits, and independent testing as needed. |
 
-Một buổi review thực tế có thể bắt đầu bằng **luồng nghiệp vụ nguy hiểm nhất**, đi từ đầu vào đến dữ liệu nhạy cảm; mỗi người nêu threat, điều kiện và mức hậu quả dự kiến. Người điều phối gộp các threat trùng thực chất, gắn ID/owner, tránh tranh luận mãi về nhãn STRIDE nếu điều quan trọng là **đường tấn công và biện pháp xử lý**.
+A practical review session can start with the **riskiest business flow**, tracing from input to sensitive data; each participant notes threats, conditions, and expected consequences. The facilitator deduplicates essentially identical threats, assigns IDs/owners, and avoids endless debates over STRIDE labels when what matters is the **attack path and mitigation**.
 
-### Đầu ra của buổi review
+### Review Session Outputs
 
-Nên lưu: phiên bản DFD và phạm vi, danh sách threat/assumptions, mục tiêu/yêu cầu bảo mật, controls hiện tại và thiếu sót, bước kiểm chứng, owner, mức ưu tiên và rủi ro chưa quyết định. Mỗi phát hiện phải có đường tới công việc triển khai và kết quả retest.
+Record: DFD version and scope, threat/assumption list, security objectives/requirements, current controls and gaps, verification steps, owners, priority, and undecided risks. Each finding must link to implementation work and retest results.
 
-## 16. STRIDE trong SDLC và vận hành liên tục
+## 16. STRIDE in the SDLC and Continuous Operations
 
-Không cần tổ chức lại một workshop toàn hệ thống sau mỗi dòng mã, nhưng cần biết **thay đổi nào làm giả định tin cậy cũ không còn đúng**.
+There is no need to re-run a system-wide workshop after every line of code, yet you need to know **which changes invalidate old trust assumptions**.
 
-| Thời điểm | Hoạt động STRIDE | Bằng chứng/đầu ra |
+| Timing | STRIDE Activity | Evidence/Output |
 | --- | --- | --- |
-| **Thiết kế mới** | Lập DFD, tài sản, trust boundaries; rà sáu nhóm đe dọa. | Mô hình phiên bản, threat register, security requirements. |
-| **Phát triển tính năng** | Rà đường dữ liệu/API mới, controls, test cases; review các assumptions. | Pull request review, integration/security tests, threat mapping. |
-| **Trước phát hành** | Kiểm tra những threats trọng yếu có controls/evidence đúng release. | Risk acceptance nếu cần, kết quả kiểm thử và phát hiện chưa xử lý. |
-| **Trong vận hành** | Theo dõi sự cố, config drift, log/telemetry và điểm yếu mới liên quan. | Incident timeline, alert, kiểm tra cấu hình, action tracker. |
-| **Sau sự cố hoặc audit** | Kiểm tra threat đã được dự đoán hay bị bỏ sót, vì sao control không hiệu quả. | Post-incident review, cập nhật DFD/requirements/retest. |
-| **Thay kiến trúc/phụ thuộc** | Rà lại trust boundaries và phụ thuộc chung, ưu tiên đường mới hoặc đổi quyền. | Threat model delta, bằng chứng đánh giá lại. |
+| **New design** | Build DFD, assets, trust boundaries; scan six threat categories. | Versioned model, threat register, security requirements. |
+| **Feature development** | Review new data paths/APIs, controls, test cases; review assumptions. | Pull request review, integration/security tests, threat mapping. |
+| **Pre-release** | Verify key threats have controls/evidence matching the release. | Risk acceptance if needed, test results, and open findings. |
+| **In operations** | Monitor incidents, config drift, logs/telemetry, and new applicable weaknesses. | Incident timeline, alerts, config checks, action tracker. |
+| **Post-incident or audit** | Check whether the threat was predicted or missed, and why controls failed. | Post-incident review, updated DFD/requirements/retest. |
+| **Architecture/dependency change** | Re-check trust boundaries and shared dependencies, prioritizing new paths or permission changes. | Threat model delta, reassessment evidence. |
 
-**Các trigger đặc biệt cần chú ý:** bổ sung endpoint export, mở webhooks, thêm service account hoặc quyền admin, thay JWT provider, đổi tenant isolation, tăng quyền worker, thêm cache/CDN, đổi object storage policy, di chuyển vùng và tích hợp đối tác mới.
+**Special triggers to watch:** adding export endpoints, opening webhooks, adding service accounts or admin privileges, changing JWT providers, altering tenant isolation, elevating worker permissions, adding caches/CDNs, changing object storage policies, migrating regions, and integrating new partners.
 
-### Một bộ chỉ số hỗ trợ quản trị
+### Supporting Governance Metrics
 
-- Tỷ lệ luồng nghiệp vụ rủi ro cao đã có DFD và review threat model cập nhật.
-- Tỷ lệ threat trọng yếu có security requirement, control owner và cách kiểm chứng.
-- Số threat có evidence gap, phát hiện quá hạn hoặc ngoại lệ sắp hết hiệu lực.
-- Tỷ lệ threat đã được retest sau khắc phục và có kết luận residual risk.
-- Số thay đổi trust boundary chưa được threat review trước release.
+- Percentage of high-risk business flows with updated DFDs and threat model reviews.
+- Percentage of critical threats with security requirements, control owners, and verification plans.
+- Number of threats with evidence gaps, overdue findings, or soon-to-expire exceptions.
+- Percentage of threats retested post-remediation with residual risk conclusions.
+- Number of trust boundary changes lacking threat review prior to release.
 
-Các chỉ số trên giúp kiểm tra **quy trình assurance có bao phủ và được duy trì hay không**; chúng không trực tiếp chứng minh hệ thống hoàn toàn an toàn.
+These metrics help check whether the **assurance process has coverage and is maintained**; they do not directly prove the system is completely secure.
 
-## 17. Những ngộ nhận thường gặp
+## 17. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Đã chạy SAST/scanner thì không cần STRIDE.” | Scanner phát hiện nhóm lỗi theo khả năng công cụ; STRIDE tìm kịch bản, logic nghiệp vụ và ranh giới tin cậy. |
-| “Mỗi phần tử DFD chỉ có một loại STRIDE.” | Một phần tử/luồng có thể phát sinh nhiều đe dọa; bảng mapping là gợi ý hỏi. |
-| “STRIDE cho biết sẵn xác suất và mức thiệt hại.” | STRIDE phân loại/khơi gợi đe dọa; risk assessment phải phân tích riêng. |
-| “Có đăng nhập thì không có leo thang quyền.” | Authentication không thay thế authorization theo hành động/tài nguyên. |
-| “Mọi request nội bộ đều đáng tin.” | Có ranh giới quyền giữa gateway, service, worker, broker và tài khoản dịch vụ. |
-| “Cứ bật TLS là không bị tampering hoặc disclosure.” | TLS bảo vệ kênh trong điều kiện phù hợp; dữ liệu ở endpoint, log, storage và logic nghiệp vụ vẫn cần controls. |
-| “Có log là không thể chối bỏ hành động.” | Log cần nguồn danh tính đúng, tính toàn vẹn, phạm vi, retention và đôi khi bằng chứng mạnh hơn. |
-| “Có nhiều server thì không có DoS.” | Điểm lỗi chung, database, queue và quá tải tài nguyên vẫn có thể làm mất availability. |
-| “Đã đóng ticket nghĩa là threat được xử lý.” | Cần chứng minh control triển khai, retest và cập nhật residual risk. |
-| “Không tìm thấy threat nghĩa là không có threat.” | Có thể còn thiếu phạm vi, giả định hoặc góc nhìn; kết luận luôn có giới hạn. |
-| “Threat model chỉ viết một lần trước khi code.” | Thay đổi kiến trúc, dữ liệu, quyền, đối tác và sự cố phải kích hoạt review phù hợp. |
+| "We already ran SAST/scanners, so we don't need STRIDE." | Scanners detect bug classes within tool capabilities; STRIDE finds scenarios, business logic, and trust boundaries. |
+| "Each DFD element has only one STRIDE type." | One element/flow can produce multiple threats; mapping tables are prompting aids. |
+| "STRIDE directly tells you probability and damage." | STRIDE categorizes/elicits threats; risk assessment must analyze separately. |
+| "Having login means no privilege escalation." | Authentication does not replace action/resource-level authorization. |
+| "All internal requests are trustworthy." | Privilege boundaries exist between gateways, services, workers, brokers, and service accounts. |
+| "Enabling TLS prevents tampering or disclosure." | TLS protects the channel under appropriate conditions; data at endpoints, logs, storage, and business logic still need controls. |
+| "Having logs makes actions non-repudiable." | Logs need valid identity sources, integrity, scope, retention, and sometimes stronger evidence. |
+| "Having multiple servers prevents DoS." | Shared points of failure, databases, queues, and resource overload can still break availability. |
+| "Closing the ticket means the threat is handled." | Deployed controls, retesting, and updated residual risk must be proven. |
+| "Finding no threats means there are no threats." | Scope, assumptions, or perspectives may still be missing; conclusions always have limits. |
+| "Threat models are written once before coding." | Changes to architecture, data, permissions, partners, and incidents must trigger appropriate reviews. |
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-### Tình huống A — Tin header phía client
+### Scenario A — Trusting Client-Side Headers
 
-Invoice Service nhận X-User-Role: admin từ một HTTP header có thể do client trực tiếp đặt và dùng để mở quyền sửa hóa đơn. Hãy xác định các nhóm STRIDE và cách kiểm chứng.
+Invoice Service receives `X-User-Role: admin` from an HTTP header directly settable by the client and uses it to grant invoice-editing rights. Identify the STRIDE categories and how to verify.
 
-**Gợi ý:** Có **Spoofing** (giả ngữ cảnh danh tính) và **Elevation of Privilege** (thao tác vượt quyền); nếu hóa đơn bị sửa có thêm **Tampering**. Cần xác thực nguồn identity, xây dựng principal tin cậy, authorization phía server theo tài nguyên và negative tests đổi header hoặc tenant.
+**Hint:** There is **Spoofing** (forged identity context) and **Elevation of Privilege** (unauthorized action); if invoices are altered, **Tampering** applies too. Verify identity source, build trusted principals, enforce server-side resource authorization, and run negative tests changing headers or tenants.
 
-### Tình huống B — Export không ghi tác nhân
+### Scenario B — Export Without Recording Actor
 
-Một file hóa đơn được xuất lên object storage, nhưng audit log không lưu ai khởi tạo job và link có thể được gửi tiếp. Phân tích.
+An invoice file is exported to object storage, yet audit logs do not record who initiated the job and the link can be forwarded. Analyze.
 
-**Gợi ý:** **Repudiation** do thiếu chuỗi truy vết, **Information Disclosure** do link chia sẻ có thể lộ dữ liệu; kiểm tra actor/job correlation, quyền object, thời hạn link, môi trường storage và log access.
+**Hint:** **Repudiation** from lack of traceability, **Information Disclosure** because shared links can expose data; inspect actor/job correlation, object permissions, link expiration, storage environment, and log access.
 
-### Tình huống C — Worker xử lý event lặp
+### Scenario C — Worker Processes Duplicate Events
 
-Broker gửi lại cùng một event cập nhật trạng thái thanh toán. Worker không có idempotency, mỗi lần nhận đều tạo thêm giao dịch điều chỉnh. Đó là nhóm gì?
+The broker redelivers the same payment status update event. The worker lacks idempotency, creating another adjustment transaction each time. Which category is this?
 
-**Gợi ý:** **Tampering** theo nghĩa trạng thái nghiệp vụ bị thay đổi sai do replay/duplicate processing; có thể kèm **Denial of Service** nếu retry làm nghẽn worker. Kiểm tra idempotency key, transaction boundaries, deduplication, schema validation và kết quả giao dịch dưới điều kiện giao hàng ít nhất một lần (*at-least-once*).
+**Hint:** **Tampering** in the sense of business state being improperly altered due to replay/duplicate processing; potentially **Denial of Service** if retries clog workers. Check idempotency keys, transaction boundaries, deduplication, schema validation, and transaction outcomes under *at-least-once* delivery.
 
-### Tình huống D — Load test đạt nhưng thiếu cô lập tenant
+### Scenario D — Load Test Passes Yet Tenant Isolation Missing
 
-Load test với một tenant đạt SLO, nhưng một tenant có thể gửi hàng trăm job export nặng chiếm toàn bộ pool kết nối. Nhóm tuyên bố đã xử lý DoS.
+A single-tenant load test meets SLOs, yet one tenant can submit hundreds of heavy export jobs exhausting the entire connection pool. The team claims DoS is mitigated.
 
-**Gợi ý:** Chưa đủ. Threat **Denial of Service** liên quan **khả năng cô lập tài nguyên liên tenant**; cần test nhiều tenant, quota, queue và tác động tới giao dịch hợp lệ trong điều kiện cạnh tranh tài nguyên. Load test một tenant không chứng minh fairness/cách ly.
+**Hint:** Insufficient. The **Denial of Service** threat involves **cross-tenant resource isolation**; test multiple tenants, quotas, queues, and impact on legitimate transactions under resource contention. A single-tenant load test does not prove fairness/isolation.
 
-### Tình huống E — Token hợp lệ nhưng dữ liệu sai tenant
+### Scenario E — Valid Token Yet Wrong-Tenant Data
 
-Người dùng đã đăng nhập với token hợp lệ và gọi GET /invoices/other-tenant-id để lấy dữ liệu của tenant khác. Test xác thực JWT vẫn đạt. Đây có phải STRIDE đã được xử lý?
+An authenticated user with a valid token calls `GET /invoices/other-tenant-id` to fetch another tenant's data. JWT validation tests still pass. Has STRIDE been addressed?
 
-**Gợi ý:** Chưa. Token hợp lệ mới hỗ trợ **Spoofing** ở mức danh tính; phải kiểm tra **Elevation of Privilege** và **Information Disclosure** qua object-level authorization. Yêu cầu test theo tenant và quyền, đối chiếu mọi endpoint, kể cả export.
+**Hint:** No. A valid token addresses only **Spoofing** at the identity layer; **Elevation of Privilege** and **Information Disclosure** must be checked via object-level authorization. Require tenant- and role-based tests across every endpoint, including exports.
 
-### Tình huống F — Một thay đổi cấu hình mở đường đi mới
+### Scenario F — Config Change Opens a New Path
 
-API trước đây chỉ nhận yêu cầu qua gateway có xác thực. Nhóm triển khai một endpoint nội bộ để đối tác gọi trực tiếp service, không cập nhật DFD. Điều gì phải làm?
+Previously, the API accepted requests only through an authenticated gateway. The team deploys an internal endpoint for a partner to call the service directly without updating the DFD. What must be done?
 
-**Gợi ý:** Cập nhật **trust boundary**, mô hình xác thực, phân quyền và các luồng dữ liệu; rà đủ STRIDE cho endpoint mới. Kết quả test gateway cũ không chứng minh đường đối tác an toàn. Gắn threat, owner, requirements, evidence và quyết định release/risk theo thẩm quyền.
+**Hint:** Update **trust boundaries**, authentication model, authorization, and data flows; review full STRIDE for the new endpoint. Old gateway test results do not prove the partner path is safe. Attach threats, owners, requirements, evidence, and release/risk decisions per authority.
 
-## Kết luận
+## Conclusion
 
-**STRIDE** là một phương pháp có cấu trúc giúp phát hiện các kịch bản **giả mạo, sửa đổi, chối bỏ, lộ thông tin, từ chối dịch vụ và leo thang quyền** trên từng thành phần, luồng dữ liệu và ranh giới tin cậy. Giá trị thực tế của STRIDE nằm ở việc chuyển các kịch bản đó thành **mục tiêu bảo mật, security requirements, controls và phép kiểm chứng có bằng chứng**, gắn rõ owner và rủi ro còn lại. Trong chương trình **SECURITY_SECURITY_ASSURANCE**, một threat model đáng tin phải phản ánh đúng hệ thống thực, công khai giả định/giới hạn, cập nhật khi thiết kế và vận hành thay đổi, đồng thời dẫn tới hành động khắc phục và đánh giá lại. STRIDE giúp đặt đúng câu hỏi; bằng chứng và quyết định có trách nhiệm mới cho phép kết luận hệ thống đã xử lý một rủi ro trong phạm vi nào.
+**STRIDE** is a structured method for uncovering scenarios of **spoofing, tampering, repudiation, information disclosure, denial of service, and elevation of privilege** across components, data flows, and trust boundaries. STRIDE's practical value lies in converting those scenarios into **security objectives, security requirements, controls, and evidence-backed verifications**, clearly linked to owners and residual risks. In the **SECURITY_SECURITY_ASSURANCE** program, a trustworthy threat model must reflect the real system, openly state assumptions/limitations, update as design and operations evolve, and drive remediation and re-evaluation. STRIDE helps ask the right questions; evidence and accountable decisions determine within what scope a system has addressed a risk.

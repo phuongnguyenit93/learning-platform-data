@@ -1,14 +1,14 @@
-# Đầu vào truy vấn (Query input)
+# Query input
 
-Đầu vào truy vấn (query input) là dữ liệu mà client gửi để chọn, lọc, tìm kiếm, sắp xếp, phân trang hoặc xác định tài nguyên trong một request. Dữ liệu này thường xuất hiện trong query string của URL, nhưng cũng có thể nằm trong path parameter, request body, header, cookie hoặc message được chuyển tiếp giữa các service. Vì đầu vào có thể do client kiểm soát, mọi giá trị cần được phân tích cú pháp, xác thực và sử dụng theo đúng ngữ cảnh trước khi tác động tới dữ liệu hoặc hành vi hệ thống.
+Query input is data sent by a client to select, filter, search, sort, paginate, or identify resources in a request. This data commonly appears in URL query strings, but can also reside in path parameters, request bodies, headers, cookies, or messages forwarded between services. Because inputs may be client-controlled, every value must be parsed, validated, and used in its proper context before affecting data or system behavior.
 
-Một tham số như `id` có thể chọn một bản ghi; `sort` có thể chọn cột sắp xếp; `redirect` có thể quyết định nơi trình duyệt chuyển tới; `url` có thể khiến backend gọi một địa chỉ mạng; `filter` có thể trở thành điều kiện truy vấn database. Nếu ứng dụng nối trực tiếp các giá trị này vào câu SQL, biểu thức NoSQL, lệnh hệ điều hành, đường dẫn tệp hoặc template, dữ liệu đầu vào có thể thay đổi cấu trúc của thao tác thay vì chỉ cung cấp giá trị.
+A parameter like `id` can select a record; `sort` can select a sort column; `redirect` can decide where a browser navigates; `url` can trigger the backend to call a network address; `filter` can become a database query condition. If an application concatenates these values directly into SQL statements, NoSQL expressions, OS commands, file paths, or templates, input data can alter the structure of the operation instead of merely supplying values.
 
-Rà soát query input cần xem cả nguồn dữ liệu, cách parse, quy tắc chuẩn hóa, kiểm tra kiểu và miền giá trị, nơi sử dụng, ranh giới tin cậy và phản hồi khi dữ liệu không hợp lệ. Bài học này tập trung vào cách kiểm kê đầu vào, thiết kế schema và validation, phòng tránh injection và parameter pollution, xử lý encoding nhất quán, kiểm thử an toàn và theo dõi các thay đổi của bề mặt đầu vào.
+Reviewing query input requires examining data sources, parsing behavior, normalization rules, type and domain checks, consumption points, trust boundaries, and responses when data is invalid. This lesson focuses on inventorying inputs, designing schemas and validation, preventing injection and parameter pollution, handling encoding consistently, safe testing, and tracking changes to the input surface.
 
-## 1. Query input trong bề mặt tấn công
+## 1. Query input in the attack surface
 
-Trong HTTP, query string thường nằm sau dấu ? trong URL và chứa các cặp tên-giá trị. Ví dụ:
+In HTTP, the query string typically follows `?` in the URL and contains name-value pairs. For example:
 
 ~~~http
 GET /api/orders?status=pending&page=2&limit=25 HTTP/1.1
@@ -16,83 +16,83 @@ Host: app.example.org
 Accept: application/json
 ~~~
 
-Trong ví dụ, `status`, `page` và `limit` là đầu vào do client cung cấp. Server cần quyết định tên nào được hỗ trợ, mỗi tham số có kiểu gì, giá trị hợp lệ ra sao và chúng được phép ảnh hưởng tới truy vấn nào.
+In this example, `status`, `page`, and `limit` are client-supplied inputs. The server must decide which parameter names are supported, what type each has, what valid values look like, and which queries they are permitted to influence.
 
-Không phải mọi đầu vào đều là query string. Bề mặt đầu vào có thể gồm:
+Not all inputs are query strings. The input surface can include:
 
-| Nguồn | Ví dụ | Rủi ro cần xem xét |
+| Source | Example | Risks to consider |
 |---|---|---|
-| Query string | `?id=42&sort=createdAt` | SQL/NoSQL injection, tham số trùng, lộ dữ liệu qua URL |
-| Path parameter | `/users/{id}` | Truy cập object ngoài quyền, path confusion |
+| Query string | `?id=42&sort=createdAt` | SQL/NoSQL injection, duplicate params, data leakage via URL |
+| Path parameter | `/users/{id}` | Out-of-scope object access, path confusion |
 | Request body | JSON, form, XML | Mass assignment, parser ambiguity, injection |
-| Header | `X-Tenant-ID`, `X-Filter` | Giả mạo context, parser khác nhau |
-| Cookie | Session state, preference | Session tampering, dữ liệu không tin cậy |
-| File metadata | Tên file, content type | Path traversal, parser abuse |
-| Message / event | Queue payload, webhook | Dữ liệu không tin cậy được xử lý bất đồng bộ |
-| Search expression | Filter, query language | Biểu thức quá rộng, injection hoặc tiêu thụ tài nguyên |
+| Header | `X-Tenant-ID`, `X-Filter` | Context spoofing, divergent parsers |
+| Cookie | Session state, preferences | Session tampering, untrusted data |
+| File metadata | File name, content type | Path traversal, parser abuse |
+| Message / event | Queue payload, webhook | Untrusted data processed asynchronously |
+| Search expression | Filter, query language | Overly broad expressions, injection, or resource consumption |
 
-Một đầu vào có thể đi qua nhiều thành phần: CDN, WAF, reverse proxy, API gateway, framework, middleware, service và database. Nếu các lớp diễn giải cùng một chuỗi theo cách khác nhau, ứng dụng có thể kiểm tra một giá trị nhưng lại sử dụng một giá trị khác.
+An input can pass through many components: CDN, WAF, reverse proxy, API gateway, framework, middleware, service, and database. If layers interpret the same string differently, an application may validate one value yet act upon another.
 
-## 2. Lập inventory cho đầu vào
+## 2. Inventorying inputs
 
-Bắt đầu bằng cách liệt kê mọi điểm nhận dữ liệu từ bên ngoài và các tham số có ảnh hưởng tới quyết định nghiệp vụ hoặc kỹ thuật.
+Start by listing every external data ingestion point and every parameter that influences business or technical decisions.
 
-### 2.1. Nguồn thu thập
+### 2.1. Collection sources
 
-Kết hợp các nguồn có thẩm quyền:
+Combine authoritative sources:
 
-- OpenAPI hoặc API specification.
-- Route, controller, resolver và DTO trong source code.
-- API gateway, ingress và reverse proxy configuration.
-- Form, search, filter và URL trong frontend.
-- GraphQL schema và resolver.
-- Webhook, queue consumer và scheduled job.
-- Log request đã được che dữ liệu nhạy cảm.
-- Tài liệu tích hợp với đối tác.
-- Test case và contract test hiện có.
+- OpenAPI or API specifications.
+- Routes, controllers, resolvers, and DTOs in source code.
+- API gateway, ingress, and reverse proxy configurations.
+- Forms, searches, filters, and URLs in the frontend.
+- GraphQL schemas and resolvers.
+- Webhooks, queue consumers, and scheduled jobs.
+- Request logs with sensitive data masked.
+- Partner integration documentation.
+- Existing test cases and contract tests.
 
-Tài liệu API có thể thiếu endpoint cũ hoặc tham số được hỗ trợ ngầm. Đối chiếu specification với route thực tế và nơi tham số được đọc trong code.
+API documentation can omit legacy endpoints or implicitly supported parameters. Reconcile specifications against actual routes and where parameters are read in code.
 
-### 2.2. Trường thông tin cho mỗi tham số
+### 2.2. Information fields for each parameter
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| Input ID | Mã định danh tham số |
-| Endpoint / operation | API hoặc chức năng nhận dữ liệu |
-| Tên và nguồn | Tên tham số và vị trí truyền |
-| Kiểu dữ liệu | String, integer, boolean, enum, array, object |
-| Cardinality | Một giá trị hay nhiều giá trị |
-| Required / optional | Có bắt buộc hay không |
-| Default | Giá trị mặc định nếu thiếu |
-| Allowed domain | Miền giá trị, range hoặc enum |
-| Max size | Độ dài, số phần tử hoặc kích thước |
-| Normalization | Quy tắc decode và chuẩn hóa |
-| Consumer | Thành phần sử dụng dữ liệu |
-| Security impact | Có ảnh hưởng truy vấn, quyền, URL, file hoặc command không |
-| Owner | Nhóm chịu trách nhiệm |
-| Evidence | Schema, code path, test và thời điểm xác minh |
+| Input ID | Parameter identifier |
+| Endpoint / operation | API or function receiving the data |
+| Name and source | Parameter name and transmission location |
+| Data type | String, integer, boolean, enum, array, object |
+| Cardinality | Single-valued or multi-valued |
+| Required / optional | Whether mandatory |
+| Default | Default value when omitted |
+| Allowed domain | Value domain, range, or enum |
+| Max size | Length, element count, or size |
+| Normalization | Decoding and normalization rules |
+| Consumer | Component consuming the data |
+| Security impact | Whether it affects queries, permissions, URLs, files, or commands |
+| Owner | Accountable team |
+| Evidence | Schema, code path, tests, and verification timestamp |
 
-Không ghi giá trị token, mật khẩu hoặc dữ liệu cá nhân thật vào inventory. Nếu tham số có thể chứa dữ liệu nhạy cảm, chỉ lưu tên, kiểu, quy tắc và ví dụ giả lập.
+Never record real tokens, passwords, or personal data in the inventory. If a parameter can hold sensitive data, record only name, type, rules, and synthetic examples.
 
-### 2.3. Phân loại mức độ ảnh hưởng
+### 2.3. Impact classification
 
-Có thể chia tham số thành các nhóm:
+Parameters can be grouped into categories:
 
-- **Presentation:** ngôn ngữ, theme, định dạng hiển thị.
+- **Presentation:** language, theme, display formatting.
 - **Selection:** ID, status, category, date range.
 - **Query control:** filter, search, sort, page, limit.
 - **Routing:** redirect, return URL, callback.
 - **Network target:** URL, hostname, IP, port.
 - **File selection:** filename, path, object key.
 - **Identity context:** tenant, account, user, organization.
-- **Security control:** role, permission, includeHidden, debug.
-- **Expression:** query language, filter expression, template hoặc rule.
+- **Security control:** role, permission, `includeHidden`, `debug`.
+- **Expression:** query language, filter expression, template, or rule.
 
-Những nhóm điều khiển truy vấn, định tuyến, mạng, tệp, danh tính và quyền cần được xem xét kỹ vì chúng có thể làm thay đổi phạm vi dữ liệu hoặc hành động của hệ thống.
+Groups controlling queries, routing, networks, files, identity, and permissions require close scrutiny because they can alter data scope or system actions.
 
-## 3. Ranh giới tin cậy và luồng xử lý
+## 3. Trust boundaries and processing flow
 
-Dữ liệu từ client luôn phải được xem là không đáng tin cậy, kể cả khi giao diện chỉ cung cấp dropdown hoặc date picker. Người gọi có thể tạo request trực tiếp và gửi giá trị không xuất hiện trong giao diện.
+Client data must always be treated as untrusted, even when the UI offers only a dropdown or date picker. Callers can craft requests directly and supply values absent from the UI.
 
 ~~~mermaid
 flowchart LR
@@ -108,125 +108,125 @@ flowchart LR
     A --> L
 ~~~
 
-Ở mỗi chặng cần trả lời:
+At each stage, answer:
 
-1. Dữ liệu được parse ở đâu?
-2. Có decode hoặc normalize bao nhiêu lần?
-3. Schema nào xác định kiểu và số lượng giá trị?
-4. Validation được thực hiện trước hay sau authorization?
-5. Tham số có thể tác động tới câu truy vấn, đường dẫn hoặc đích mạng nào?
-6. Thành phần downstream có parse lại dữ liệu không?
-7. Lỗi validation được xử lý nhất quán ra sao?
-8. Log có ghi dữ liệu thô hoặc dữ liệu nhạy cảm không?
+1. Where is the data parsed?
+2. How many times is it decoded or normalized?
+3. Which schema defines types and value counts?
+4. Does validation run before or after authorization?
+5. Which queries, paths, or network targets can the parameter influence?
+6. Do downstream components re-parse the data?
+7. How are validation failures handled consistently?
+8. Do logs record raw or sensitive data?
 
-Validation tại frontend chỉ cải thiện trải nghiệm. Quy tắc bảo mật phải được thực thi ở server-side và ở mọi service nhận dữ liệu trực tiếp.
+Frontend validation improves user experience only. Security rules must be enforced server-side and at every service receiving data directly.
 
-## 4. Parse, decode và canonicalization
+## 4. Parsing, decoding, and canonicalization
 
-Một chuỗi có thể có nhiều biểu diễn tương đương hoặc gần tương đương do percent-encoding, Unicode, dấu phân cách, khoảng trắng và quy tắc của framework. Nếu WAF, gateway và ứng dụng chuẩn hóa khác nhau, một giá trị có thể vượt qua kiểm tra ở lớp trước nhưng được hiểu khác ở lớp sau.
+A string can have multiple equivalent or near-equivalent representations due to percent-encoding, Unicode, separators, whitespace, and framework rules. If WAF, gateway, and application normalize differently, a value can pass an upstream check yet mean something else downstream.
 
-### 4.1. Quy tắc xử lý
+### 4.1. Handling rules
 
-- Chọn một parser chuẩn cho từng định dạng.
-- Xác định rõ query string có cho phép tham số lặp hay không.
-- Decode theo đúng quy tắc giao thức và đúng số lần.
-- Không decode lặp lại dữ liệu đã được decode.
-- Chuẩn hóa Unicode khi nghiệp vụ cần so sánh chuỗi.
-- Giữ nguyên phân biệt chữ hoa/thường nếu hệ thống đích phân biệt.
-- Xác định cách xử lý dấu +, %20, dấu & và dấu =.
-- Từ chối encoding sai định dạng hoặc ký tự không hợp lệ.
-- Không tự động sửa dữ liệu mơ hồ rồi tiếp tục dùng cho quyết định bảo mật.
+- Choose one standard parser per format.
+- Explicitly define whether query strings permit repeated parameters.
+- Decode per protocol rules and the exact required number of times.
+- Never re-decode already decoded data.
+- Normalize Unicode when business logic requires string comparison.
+- Preserve case sensitivity if the target system is case-sensitive.
+- Define how `+`, `%20`, `&`, and `=` are handled.
+- Reject malformed encoding or invalid characters.
+- Never auto-fix ambiguous data and continue using it for security decisions.
 
-### 4.2. Raw value và canonical value
+### 4.2. Raw value vs. canonical value
 
-Trong một số hệ thống, có thể cần giữ metadata về giá trị gốc để điều tra và một giá trị đã parse để xử lý. Hai giá trị phải được phân biệt rõ:
+In some systems, it may be necessary to keep metadata about the original value for investigation alongside a parsed value for processing. Keep the two strictly separate:
 
-- `raw_input`: chuỗi nhận được từ request, chỉ dùng theo chính sách bảo toàn bằng chứng.
-- `parsed_value`: giá trị sau khi parser chuẩn xử lý.
-- `validated_value`: giá trị đã vượt qua schema và business validation.
+- `raw_input`: string received in the request, used solely under evidence preservation policy.
+- `parsed_value`: value produced by the standard parser.
+- `validated_value`: value that passed schema and business validation.
 
-Không dùng raw input sau khi đã quyết định dựa trên validated value. Không tạo một canonical value bằng cách loại bỏ tùy tiện ký tự có thể thay đổi ý nghĩa của dữ liệu.
+Never revert to `raw_input` after making decisions based on `validated_value`. Never create a canonical value by arbitrarily stripping characters that could alter the data's meaning.
 
-### 4.3. Percent-encoding và Unicode
+### 4.3. Percent-encoding and Unicode
 
-Một ký tự có thể xuất hiện trực tiếp hoặc dưới dạng percent-encoded trong URL. Một số ký tự Unicode có thể có nhiều biểu diễn. Cần xác định parser và quy tắc chuẩn hóa trước khi so sánh hoặc áp dụng allowlist.
+A character can appear literally or percent-encoded in a URL. Some Unicode characters have multiple representations. Specify the parser and normalization rules before performing comparisons or allowlist checks.
 
-Đối với tên tài khoản, hostname, identifier và đường dẫn, dùng quy tắc canonicalization phù hợp với chuẩn của từng loại dữ liệu. Không áp dụng cùng một phép biến đổi cho mọi chuỗi.
+For account names, hostnames, identifiers, and paths, apply canonicalization rules matching the standards of each data type. Do not apply the same transformation to every string.
 
-## 5. Thiết kế schema và validation
+## 5. Schema and validation design
 
-Validation xác nhận đầu vào phù hợp với hợp đồng mà ứng dụng hỗ trợ. Một schema tốt định nghĩa kiểu, miền giá trị, cardinality, giới hạn kích thước và quan hệ giữa các trường.
+Validation confirms input adheres to the contract supported by the application. A solid schema defines types, value domains, cardinality, size bounds, and cross-field relationships.
 
-### 5.1. Các lớp validation
+### 5.1. Validation layers
 
-| Lớp | Kiểm tra | Ví dụ |
+| Layer | Check | Example |
 |---|---|---|
-| Presence | Có bắt buộc không? | `page` phải có hoặc dùng default |
-| Type | Đúng kiểu dữ liệu không? | `limit` là số nguyên |
-| Syntax | Đúng định dạng không? | UUID, ngày ISO 8601, email |
-| Range | Có nằm trong miền cho phép? | `limit` từ 1 đến 100 |
-| Length | Có quá dài không? | `q` tối đa 200 ký tự |
-| Cardinality | Có bao nhiêu giá trị? | `sort` chỉ được xuất hiện một lần |
-| Enum / allowlist | Có thuộc tập giá trị cho phép? | `status` là pending, paid hoặc cancelled |
-| Relationship | Các trường có nhất quán không? | `startDate` không sau `endDate` |
-| Business rule | Có hợp lệ theo trạng thái nghiệp vụ? | Chỉ hủy đơn khi chưa giao |
+| Presence | Is it required? | `page` must exist or use default |
+| Type | Correct data type? | `limit` is an integer |
+| Syntax | Correct format? | UUID, ISO 8601 date, email |
+| Range | Within allowed bounds? | `limit` from 1 to 100 |
+| Length | Too long? | `q` max 200 characters |
+| Cardinality | How many values? | `sort` may appear only once |
+| Enum / allowlist | Within allowed set? | `status` is `pending`, `paid`, or `cancelled` |
+| Relationship | Are fields consistent? | `startDate` is not after `endDate` |
+| Business rule | Valid per business state? | Cancel order only before shipment |
 
-Validation phải chạy ở server-side. Có thể dùng schema validation library hoặc framework binding, nhưng cần hiểu hành vi của parser và cách xử lý trường không được khai báo.
+Validation must execute server-side. Schema validation libraries or framework binding can help, provided you understand parser behavior and how undeclared fields are handled.
 
-### 5.2. Allowlist thay vì denylist
+### 5.2. Allowlist over denylist
 
-Ưu tiên xác định giá trị hợp lệ:
+Prefer defining valid values:
 
-- Enum cho trạng thái.
-- Số nguyên trong range cho page và limit.
-- UUID hoặc identifier theo định dạng cụ thể.
-- Hostname thuộc danh sách đã cấu hình.
-- Sort key ánh xạ tới tên cột được phép.
-- Ngôn ngữ hoặc locale trong tập hỗ trợ.
+- Enums for statuses.
+- Bounded integers for `page` and `limit`.
+- UUIDs or identifiers matching exact formats.
+- Hostnames from configured lists.
+- Sort keys mapped to permitted column names.
+- Languages or locales within supported sets.
 
-Denylist thường bỏ sót biến thể encoding, cú pháp hoặc ngữ cảnh. Việc loại một vài ký tự nguy hiểm không bảo đảm dữ liệu còn lại an toàn cho mọi nơi sử dụng.
+Denylists routinely miss encoding variants, syntax forms, or contexts. Removing a few dangerous characters does not guarantee the remaining data is safe across every sink.
 
-### 5.3. Validation không thay thế authorization
+### 5.3. Validation does not replace authorization
 
-Một `tenantId` đúng định dạng UUID vẫn có thể thuộc tenant khác. Một `orderId` hợp lệ vẫn có thể không thuộc về người gọi. Sau validation, server cần kiểm tra principal có quyền với tài nguyên và hành động cụ thể.
+A `tenantId` in valid UUID format can still belong to another tenant. A valid `orderId` can still belong to someone else. After validation, the server must verify the principal holds permission for that specific resource and action.
 
-## 6. Tham số lặp và HTTP Parameter Pollution
+## 6. Repeated parameters and HTTP Parameter Pollution
 
-HTTP Parameter Pollution (HPP) xảy ra khi cùng một tên tham số xuất hiện nhiều lần và các thành phần xử lý khác nhau. Ví dụ:
+HTTP Parameter Pollution (HPP) occurs when the same parameter name appears multiple times and different components handle it differently. For example:
 
 ~~~http
 GET /search?role=user&role=admin HTTP/1.1
 Host: app.example.org
 ~~~
 
-Một parser có thể lấy giá trị đầu, parser khác lấy giá trị cuối, một framework có thể tạo array và một middleware có thể nối thành chuỗi. Nếu gateway kiểm tra một giá trị nhưng ứng dụng sử dụng giá trị khác, quyết định bảo mật có thể bị sai lệch.
+One parser might take the first value, another the last value, a framework might build an array, and middleware might join them into a string. If the gateway inspects one value while the application uses another, security decisions can diverge.
 
-Cần xác định cho từng tham số:
+Determine for each parameter:
 
-- Có cho phép xuất hiện nhiều lần không?
-- Nếu có, thứ tự có ý nghĩa không?
-- Parser trả về scalar hay array?
-- Gateway và ứng dụng có cùng quy tắc không?
-- Tham số lặp có bị từ chối ở điểm biên không?
-- Có tham số nào bị gộp giữa query và body không?
+- Can it appear multiple times?
+- If so, is ordering significant?
+- Does the parser return a scalar or an array?
+- Do the gateway and application follow the same rule?
+- Are repeated parameters rejected at the edge?
+- Are parameters ever merged across query and body?
 
-Đối với tham số nhạy cảm như `role`, `tenant`, `redirect`, `sort` hoặc `limit`, nên từ chối trường hợp lặp nếu nghiệp vụ chỉ cho phép một giá trị. Nếu tham số thực sự là danh sách, định nghĩa rõ schema array và giới hạn số phần tử.
+For sensitive parameters such as `role`, `tenant`, `redirect`, `sort`, or `limit`, reject duplicates when business logic expects a single value. If a parameter is legitimately a list, define an explicit array schema and cap element count.
 
-Không giả định mọi framework đều xử lý tham số lặp giống nhau. Kiểm thử qua toàn bộ đường đi từ edge tới ứng dụng.
+Never assume every framework handles duplicate parameters identically. Test end-to-end from edge to application.
 
-## 7. SQL injection và truy vấn dữ liệu
+## 7. SQL injection and data queries
 
-SQL injection có thể xảy ra khi dữ liệu đầu vào được ghép trực tiếp vào câu SQL và làm thay đổi cấu trúc truy vấn.
+SQL injection can happen when input data is concatenated directly into SQL statements, altering query structure.
 
-### 7.1. Dùng parameterized query
+### 7.1. Use parameterized queries
 
-Ví dụ minh họa không an toàn:
+Unsafe illustration:
 
 ~~~text
 sql = "SELECT * FROM users WHERE email = '" + input + "'"
 ~~~
 
-Cách an toàn hơn là bind giá trị qua parameter:
+A safer approach binds values via parameters:
 
 ~~~sql
 SELECT id, display_name
@@ -234,11 +234,11 @@ FROM users
 WHERE email = :email
 ~~~
 
-Ứng dụng truyền giá trị `email` riêng qua API parameter binding của driver hoặc ORM. Database xử lý giá trị như dữ liệu, không phải cú pháp SQL.
+The application passes the `email` value separately via the driver or ORM parameter-binding API. The database treats the value as data rather than SQL syntax.
 
-### 7.2. Dynamic identifier
+### 7.2. Dynamic identifiers
 
-Parameter binding thường áp dụng cho giá trị, không áp dụng trực tiếp cho tên bảng, tên cột hoặc từ khóa SQL. Nếu người dùng chọn sort field, ánh xạ từ enum sang identifier được định nghĩa sẵn:
+Parameter binding typically applies to values, not table names, column names, or SQL keywords. If users choose a sort field, map from an enum to predefined identifiers:
 
 ~~~text
 allowedSort = {
@@ -253,324 +253,324 @@ if column is absent:
 query = buildQueryUsingTrustedIdentifier(column)
 ~~~
 
-Không nối trực tiếp `sort` hoặc `order` từ client vào SQL. Với ASC/DESC, dùng enum hoặc lựa chọn boolean đã xác thực.
+Never concatenate client-supplied `sort` or `order` directly into SQL. For `ASC`/`DESC`, use an enum or validated boolean choice.
 
-### 7.3. Search và wildcard
+### 7.3. Search and wildcards
 
-Tham số tìm kiếm có thể chứa wildcard như % hoặc _. Nếu nghiệp vụ yêu cầu tìm literal, cần escape wildcard theo quy tắc của database. Đồng thời giới hạn độ dài, số kết quả, timeout và độ phức tạp của truy vấn.
+Search parameters may contain wildcards such as `%` or `_`. If business logic requires literal matching, escape wildcards per database rules. Also limit length, result counts, timeouts, and query complexity.
 
-## 8. NoSQL, search engine và query language
+## 8. NoSQL, search engines, and query languages
 
-NoSQL database và search engine cũng có cấu trúc biểu thức. Nếu ứng dụng chuyển JSON đầu vào thành query object trực tiếp, client có thể đưa operator hoặc cấu trúc ngoài dự kiến.
+NoSQL databases and search engines also use structured expressions. If an application passes incoming JSON directly as a query object, clients can inject unexpected operators or structures.
 
-Các rủi ro:
+Risks:
 
-- Nhận object thay vì scalar khi schema chỉ cho phép chuỗi.
-- Cho phép operator do client gửi thay vì giá trị dữ liệu.
-- Dùng trực tiếp filter JSON làm điều kiện database.
-- Không giới hạn độ sâu hoặc số phần tử của query.
-- Cho phép wildcard hoặc regular expression tốn tài nguyên.
-- Dùng field name tùy ý làm đường dẫn truy vấn.
+- Receiving an object instead of a scalar when the schema expects only a string.
+- Allowing client-sent operators instead of data values.
+- Using raw JSON filters directly as database conditions.
+- Failing to limit query depth or element counts.
+- Allowing expensive wildcards or regular expressions.
+- Using arbitrary field names as query paths.
 
-Kiểm soát:
+Controls:
 
-- Định nghĩa schema cho từng filter.
-- Chỉ cho phép field và operator nằm trong allowlist.
-- Chuyển dữ liệu client thành query object do server xây dựng.
-- Giới hạn depth, số điều kiện, số phần tử và thời gian thực thi.
-- Không chấp nhận operator hoặc field control ngoài hợp đồng.
-- Áp dụng authorization cho từng record và tenant.
-- Dùng timeout, quota và pagination có giới hạn.
+- Define schemas for every filter.
+- Allow only allowlisted fields and operators.
+- Translate client data into server-constructed query objects.
+- Bound depth, condition counts, element counts, and execution time.
+- Reject operators or control fields outside the contract.
+- Enforce authorization per record and tenant.
+- Apply timeouts, quotas, and bounded pagination.
 
-Với search engine, cần kiểm soát cả query syntax, analyzer, wildcard, regex, aggregation và quyền truy cập index. Một truy vấn hợp lệ về cú pháp vẫn có thể gây tải lớn hoặc trả dữ liệu ngoài phạm vi.
+For search engines, control query syntax, analyzers, wildcards, regexes, aggregations, and index permissions. A syntactically valid query can still generate heavy load or return out-of-scope data.
 
-## 9. Command injection và tham số hệ điều hành
+## 9. Command injection and OS arguments
 
-Rủi ro command injection xuất hiện khi ứng dụng đưa đầu vào vào shell command hoặc chương trình hệ điều hành theo cách có thể làm thay đổi cấu trúc lệnh.
+Command injection risk occurs when an application passes input into shell commands or OS programs in ways that can alter command structure.
 
-Ưu tiên không gọi shell nếu có thư viện hoặc API chuyên dụng. Nếu cần gọi process:
+Prefer avoiding shells when dedicated libraries or APIs exist. When spawning a process is necessary:
 
-- Dùng API truyền executable và từng argument riêng, không ghép thành command string.
-- Không cho client quyết định executable hoặc đường dẫn chương trình.
-- Dùng allowlist cho argument và giới hạn kiểu dữ liệu.
-- Chạy với user và quyền hệ điều hành tối thiểu.
-- Giới hạn environment, working directory, file và network access.
-- Đặt timeout và giới hạn output.
-- Không đưa dữ liệu đầu vào vào shell expansion hoặc script.
-- Ghi log metadata nhưng không ghi secret.
+- Use APIs passing the executable and each argument separately rather than concatenating a command string.
+- Never let clients choose the executable or program path.
+- Use allowlists for arguments and constrain data types.
+- Run with least-privilege user and OS permissions.
+- Restrict environment variables, working directory, file, and network access.
+- Enforce timeouts and output limits.
+- Never feed input data into shell expansion or scripts.
+- Log metadata without logging secrets.
 
-Escape chuỗi theo một shell không phải giải pháp phổ quát vì cú pháp khác nhau giữa shell, hệ điều hành và API process. Thiết kế tốt nhất là tránh diễn giải dữ liệu như mã lệnh.
+Shell escaping is not a universal solution because syntax varies across shells, operating systems, and process APIs. The best design avoids interpreting data as command syntax.
 
-## 10. LDAP, template và các ngữ cảnh biểu thức khác
+## 10. LDAP, templates, and other expression contexts
 
-Đầu vào có thể được dùng trong LDAP filter, template engine, expression language, regular expression hoặc rule engine. Mỗi ngữ cảnh có cú pháp và cách escape riêng.
+Inputs may enter LDAP filters, template engines, expression languages, regular expressions, or rule engines. Each context has its own syntax and escaping rules.
 
 ### 10.1. LDAP
 
-Dùng API xây dựng filter và escaping theo chuẩn LDAP cho từng loại giá trị. Không nối chuỗi đầu vào trực tiếp vào filter. Giới hạn base DN, attribute được tìm và phạm vi kết quả; áp dụng quyền truy cập directory.
+Use filter-building APIs and standard LDAP escaping per value type. Never concatenate input strings directly into filters. Restrict base DN, searchable attributes, and result scope; enforce directory access permissions.
 
-### 10.2. Template
+### 10.2. Templates
 
-Không coi dữ liệu người dùng là template. Dùng template cố định do ứng dụng kiểm soát, truyền dữ liệu qua biến và bật auto-escaping phù hợp với context HTML, attribute, JavaScript hoặc URL.
+Never treat user data as a template. Use fixed application-controlled templates, pass data through variables, and enable auto-escaping suited to HTML, attribute, JavaScript, or URL context.
 
-### 10.3. Regular expression
+### 10.3. Regular expressions
 
-Nếu người dùng cung cấp pattern, giới hạn độ dài và độ phức tạp, dùng engine có timeout hoặc giới hạn tài nguyên khi hỗ trợ. Tránh để một biểu thức gây backtracking quá lớn. Nếu chỉ cần tìm chuỗi literal, escape theo API của regex engine hoặc dùng phép tìm chuỗi thông thường.
+If users provide patterns, cap length and complexity, and use engines with timeouts or resource limits where supported. Avoid expressions prone to catastrophic backtracking. If literal substring matching suffices, escape via the regex engine API or use plain string search.
 
-### 10.4. Expression và rule engine
+### 10.4. Expression and rule engines
 
-Không thực thi expression tùy ý từ client trong context có quyền của ứng dụng. Định nghĩa DSL hẹp, parser an toàn, operator allowlist, giới hạn độ sâu và tập hàm được phép.
+Never evaluate arbitrary client expressions with application privileges. Define a narrow DSL, safe parser, operator allowlist, depth limits, and permitted function set.
 
-## 11. SSRF và đầu vào URL
+## 11. SSRF and URL inputs
 
-Tham số URL có thể khiến backend kết nối tới địa chỉ do client chọn. Đây là bề mặt thường gặp của Server-Side Request Forgery (SSRF), nhất là với chức năng import từ URL, preview link, webhook test hoặc fetch ảnh.
+URL parameters can cause the backend to connect to client-chosen addresses. This is a common surface for Server-Side Request Forgery (SSRF), particularly in URL import, link preview, webhook testing, or image fetching features.
 
-Không chỉ kiểm tra chuỗi URL bằng regex. Cần:
+Do not rely solely on URL regex checks. Apply:
 
-- Chỉ cho phép scheme cần thiết, thường là HTTPS.
-- Dùng allowlist hostname hoặc destination theo nghiệp vụ.
-- Parse URL bằng thư viện chuẩn và kiểm tra từng thành phần.
-- Xác minh DNS resolution và địa chỉ IP đích theo chính sách.
-- Chặn loopback, link-local, private network và metadata endpoint khi không được phép.
-- Xử lý DNS rebinding và thay đổi địa chỉ sau redirect.
-- Tắt redirect hoặc kiểm tra lại mọi hop.
-- Giới hạn port, response size, timeout và số redirect.
-- Áp dụng egress firewall hoặc proxy kiểm soát.
-- Không gửi credential nội bộ tới destination do client chọn.
+- Allow only necessary schemes, typically HTTPS.
+- Use a hostname or destination allowlist per business logic.
+- Parse URLs using standard libraries and inspect every component.
+- Verify DNS resolution and destination IP addresses per policy.
+- Block loopback, link-local, private networks, and metadata endpoints when disallowed.
+- Handle DNS rebinding and destination changes across redirects.
+- Disable redirects or re-verify every hop.
+- Cap ports, response sizes, timeouts, and redirect counts.
+- Enforce egress firewalls or controlled proxies.
+- Never send internal credentials to client-chosen destinations.
 
-Nếu nghiệp vụ cần fetch tài nguyên bên ngoài, dùng proxy fetcher được cô lập và giới hạn domain, loại nội dung, kích thước, thời gian và giao thức. Không cho phép URL trở thành đường truy cập tùy ý vào mạng nội bộ.
+If business logic needs to fetch external resources, use an isolated proxy fetcher restricting domains, content types, sizes, timeouts, and protocols. Never allow URLs to become arbitrary paths into internal networks.
 
-## 12. Open redirect và callback URL
+## 12. Open redirects and callback URLs
 
-Tham số `redirect`, `returnUrl` hoặc `next` có thể điều khiển nơi trình duyệt chuyển tới sau đăng nhập hoặc thao tác. Nếu chấp nhận URL tùy ý, ứng dụng có thể trở thành trung gian chuyển hướng tới trang lừa đảo hoặc làm rò rỉ dữ liệu trong một số luồng.
+`redirect`, `returnUrl`, or `next` parameters can control where browsers navigate after login or an action. Accepting arbitrary URLs turns the application into an intermediary redirecting to phishing sites or leaking data in certain flows.
 
-Biện pháp:
+Controls:
 
-- Ưu tiên route tương đối trong ứng dụng thay vì URL tuyệt đối.
-- Dùng allowlist origin hoặc callback URI đã đăng ký.
-- Parse URL theo thư viện chuẩn, không so sánh bằng prefix chuỗi đơn giản.
-- Kiểm tra scheme, hostname, port và path.
-- Chuẩn hóa trước khi so sánh và kiểm tra lại sau redirect nếu có.
-- Không dùng wildcard domain rộng nếu không cần.
-- Với OAuth, so khớp redirect URI chính xác theo cấu hình client.
-- Tránh đặt token hoặc mã xác thực trong URL redirect.
+- Prefer relative in-app routes over absolute URLs.
+- Use an allowlist of origins or registered callback URIs.
+- Parse URLs with standard libraries; never match via naive string prefixes.
+- Verify scheme, hostname, port, and path.
+- Normalize before comparing and re-check after redirects if any.
+- Avoid broad domain wildcards unless necessary.
+- For OAuth, enforce exact redirect URI matching per client configuration.
+- Avoid placing tokens or verification codes inside redirect URLs.
 
-Một URL bắt đầu bằng tên miền hợp lệ vẫn có thể chứa hostname khác sau ký tự @ hoặc biến thể encoding. Dùng parser chuẩn và so sánh thành phần hostname thực tế.
+A URL starting with a valid domain can still hide a different hostname after `@` or encoding variants. Use standard parsers and compare the actual parsed hostname component.
 
-## 13. Path, filename và file selection
+## 13. Paths, filenames, and file selection
 
-Tham số `file`, `path`, `name` hoặc object key có thể dẫn tới path traversal nếu được dùng để truy cập filesystem trực tiếp.
+`file`, `path`, `name`, or object key parameters can cause path traversal if used to access the filesystem directly.
 
-Kiểm soát:
+Controls:
 
-- Ưu tiên nhận object ID hoặc logical key, rồi ánh xạ server-side tới vị trí tệp.
-- Không nối path do client cung cấp vào thư mục gốc.
-- Chuẩn hóa đường dẫn bằng API filesystem phù hợp.
-- Kiểm tra canonical path vẫn nằm trong thư mục được phép.
-- Xử lý separator khác nhau, symlink và case sensitivity theo hệ điều hành.
-- Không dựa vào loại bỏ `../` đơn giản.
-- Giới hạn extension, MIME type, kích thước và nội dung file theo nhu cầu.
-- Tách vùng upload khỏi vùng thực thi.
-- Dùng tên file do server tạo khi lưu.
-- Áp dụng authorization cho object và thao tác download.
+- Prefer accepting object IDs or logical keys, then map server-side to file locations.
+- Never concatenate client-supplied paths onto root directories.
+- Normalize paths using platform filesystem APIs.
+- Verify canonical paths remain inside permitted directories.
+- Handle separators, symlinks, and case sensitivity per operating system.
+- Do not rely on simple `../` removal.
+- Restrict extensions, MIME types, sizes, and file contents per requirements.
+- Separate upload directories from execution directories.
+- Use server-generated file names when storing.
+- Enforce authorization on objects and downloads.
 
-Không cho phép người dùng chọn đường dẫn hệ thống tùy ý. Với object storage, kiểm tra bucket, prefix, tenant và quyền của object thay vì chỉ kiểm tra chuỗi key.
+Never let users pick arbitrary system paths. For object storage, check bucket, prefix, tenant, and object permissions rather than validating only key strings.
 
-## 14. JSON input, mass assignment và prototype pollution
+## 14. JSON input, mass assignment, and prototype pollution
 
-JSON có thể chứa object lồng nhau, array và thuộc tính do client tự chọn. Nếu server ánh xạ toàn bộ JSON vào model nội bộ, các trường không được phép có thể bị cập nhật.
+JSON can carry nested objects, arrays, and client-chosen properties. If the server maps the entire JSON payload onto internal models, disallowed fields can be modified.
 
-Ví dụ, API cập nhật hồ sơ chỉ cần `displayName` và `phone` nhưng client gửi thêm `role`, `tenantId` hoặc `isAdmin`. Validation kiểu dữ liệu không đủ; cần input DTO hoặc field allowlist.
+For example, a profile update API needs only `displayName` and `phone`, yet the client adds `role`, `tenantId`, or `isAdmin`. Type validation is insufficient; input DTOs or field allowlists are required.
 
-Kiểm soát:
+Controls:
 
-- Định nghĩa schema cho object và nested object.
-- Từ chối hoặc bỏ qua trường ngoài hợp đồng theo chính sách rõ ràng.
-- Dùng DTO riêng cho request và entity nội bộ.
-- Không bind trực tiếp JSON vào model có thuộc tính quyền hoặc trạng thái.
-- Kiểm tra quyền theo từng thuộc tính.
-- Giới hạn độ sâu, số phần tử và kích thước JSON.
-- Xử lý duplicate key theo parser có quy tắc xác định.
-- Cập nhật parser và thư viện để xử lý prototype-related keys an toàn.
-- Không merge object không tin cậy vào cấu hình hoặc prototype dùng chung.
+- Define schemas for objects and nested objects.
+- Reject or ignore out-of-contract fields per explicit policy.
+- Use separate DTOs for requests vs. internal entities.
+- Never bind JSON directly onto models carrying permission or status properties.
+- Check permissions per property.
+- Limit depth, element count, and JSON size.
+- Handle duplicate keys using parsers with deterministic rules.
+- Keep parsers and libraries patched to handle prototype-related keys safely.
+- Never merge untrusted objects into shared configuration or prototype objects.
 
-Prototype pollution chủ yếu liên quan tới môi trường và thư viện JavaScript khi object không tin cậy được merge hoặc xử lý không an toàn. Cần kiểm tra dependency và dùng cấu trúc dữ liệu phù hợp; không giả định mọi parser JSON đều có cùng hành vi.
+Prototype pollution primarily affects JavaScript environments and libraries when untrusted objects are merged or manipulated unsafely. Audit dependencies and use safe data structures; never assume every JSON parser behaves identically.
 
-## 15. GraphQL và query complexity
+## 15. GraphQL and query complexity
 
-GraphQL cho phép client chọn field, nested relation, alias và fragment. Query có thể hợp lệ về schema nhưng quá sâu hoặc quá rộng, tạo tải lớn hoặc truy cập dữ liệu ngoài phạm vi nếu resolver thiếu authorization.
+GraphQL lets clients select fields, nested relations, aliases, and fragments. A query can be schema-valid yet overly deep or broad, generating heavy load or exposing out-of-scope data if resolvers lack authorization.
 
-Cần:
+Requirements:
 
-- Xác thực và phân quyền tại resolver hoặc service layer.
-- Kiểm tra quyền trên từng object và field nhạy cảm.
-- Giới hạn query depth, complexity và số alias.
-- Giới hạn pagination và batch size.
-- Dùng allowlist operation hoặc persisted query khi phù hợp.
-- Bảo vệ introspection theo chính sách môi trường.
-- Giới hạn timeout và tài nguyên.
-- Tách cache theo principal và tenant.
-- Theo dõi query bất thường và resolver tốn tài nguyên.
+- Authenticate and authorize at resolvers or service layers.
+- Enforce permissions per object and sensitive field.
+- Cap query depth, complexity, and alias count.
+- Cap pagination and batch sizes.
+- Use operation allowlists or persisted queries when appropriate.
+- Protect introspection per environment policy.
+- Enforce timeouts and resource limits.
+- Partition caches by principal and tenant.
+- Monitor anomalous queries and expensive resolvers.
 
-Không dựa vào việc GraphQL chỉ có một endpoint để xem nhẹ inventory. Cần kiểm kê query, mutation, field và resolver như các operation có thể tác động tới dữ liệu.
+Do not underestimate inventories simply because GraphQL exposes a single endpoint. Inventory queries, mutations, fields, and resolvers as operations capable of affecting data.
 
-## 16. Pagination, filter, sort và search
+## 16. Pagination, filtering, sorting, and searching
 
-Các tham số truy vấn thường được dùng để điều khiển khối lượng dữ liệu. Chúng có thể gây rò rỉ hoặc tiêu thụ tài nguyên nếu không có giới hạn.
+Query parameters often control data volume. They can cause data leakage or resource exhaustion without limits.
 
 ### 16.1. Pagination
 
-- Giới hạn `limit` hoặc page size tối đa.
-- Xác thực `page`, `offset` hoặc cursor.
-- Không cho phép số âm hoặc overflow.
-- Ưu tiên cursor pagination cho tập dữ liệu lớn khi phù hợp.
-- Kiểm tra quyền trên toàn bộ tập kết quả.
-- Không để cursor có thể truy cập tenant hoặc filter khác.
-- Giới hạn thời gian truy vấn và tổng số bản ghi xuất.
+- Cap maximum `limit` or page size.
+- Validate `page`, `offset`, or cursor.
+- Disallow negative numbers or integer overflows.
+- Prefer cursor pagination for large datasets when appropriate.
+- Enforce permissions across the entire result set.
+- Ensure cursors cannot access another tenant or filter.
+- Cap query duration and total exported records.
 
-### 16.2. Filter
+### 16.2. Filtering
 
-- Định nghĩa field và operator được hỗ trợ.
-- Xác thực kiểu dữ liệu cho từng field.
-- Không chuyển filter JSON tùy ý thành query database.
-- Giới hạn số điều kiện và độ sâu lồng nhau.
-- Áp dụng tenant và authorization filter ở server-side.
-- Xác định cách xử lý null, empty và duplicate value.
+- Define supported fields and operators.
+- Validate data types for each field.
+- Never pass arbitrary JSON filters directly into database queries.
+- Cap condition count and nesting depth.
+- Apply tenant and authorization filters server-side.
+- Define handling for null, empty, and duplicate values.
 
-### 16.3. Sort
+### 16.3. Sorting
 
-- Dùng allowlist tên field.
-- Chỉ cho phép hướng ASC hoặc DESC theo enum.
-- Không nối tên cột từ client trực tiếp vào SQL.
-- Xác định sort ổn định để pagination không bỏ sót hoặc lặp bản ghi.
-- Hạn chế sort trên field tốn tài nguyên nếu không cần.
+- Use a field-name allowlist.
+- Allow only `ASC` or `DESC` per enum.
+- Never concatenate client column names directly into SQL.
+- Specify deterministic tie-breakers so pagination neither drops nor duplicates records.
+- Restrict sorting on expensive fields when unnecessary.
 
-### 16.4. Search
+### 16.4. Searching
 
-- Giới hạn độ dài và số token tìm kiếm.
-- Giới hạn wildcard, regex và toán tử.
-- Áp dụng timeout và quota.
-- Kiểm tra quyền trên kết quả, snippet và suggestion.
-- Không để autocomplete làm lộ dữ liệu từ tenant khác.
+- Limit search length and token count.
+- Limit wildcards, regexes, and operators.
+- Enforce timeouts and quotas.
+- Enforce permissions on results, snippets, and suggestions.
+- Ensure autocomplete does not leak data from other tenants.
 
-## 17. Lỗi validation và phản hồi
+## 17. Validation errors and responses
 
-Phản hồi khi input không hợp lệ cần nhất quán và không tiết lộ chi tiết nội bộ. Có thể trả lỗi 400 cho cú pháp hoặc schema sai, 422 cho dữ liệu đúng cú pháp nhưng không hợp lệ về ngữ nghĩa, tùy hợp đồng API.
+Responses to invalid input must be consistent and avoid disclosing internal details. Return `400` for syntax/schema errors and `422` for syntactically valid but semantically invalid data, depending on the API contract.
 
-Nguyên tắc:
+Principles:
 
-- Dùng mã lỗi và cấu trúc response nhất quán.
-- Nêu tên trường và quy tắc ở mức đủ giúp client sửa request.
-- Không trả stack trace, câu SQL, filesystem path hoặc cấu hình nội bộ.
-- Không phản hồi chi tiết làm lộ object hoặc tenant ngoài quyền.
-- Không tự động chuyển input không hợp lệ thành hành động khác.
-- Ghi log reason code và request ID ở phía server.
-- Không log raw payload chứa secret hoặc dữ liệu cá nhân.
-- Không trả lại nguyên giá trị nguy hiểm trong HTML mà không encoding.
+- Use consistent error codes and response structures.
+- State field names and rules sufficiently to help clients fix requests.
+- Never return stack traces, SQL statements, filesystem paths, or internal config.
+- Never return details exposing out-of-scope objects or tenants.
+- Never silently coerce invalid input into another action.
+- Log reason codes and request IDs server-side.
+- Never log raw payloads holding secrets or personal data.
+- Never reflect raw dangerous values in HTML without encoding.
 
-Validation lỗi nên fail closed: không tiếp tục thực hiện một phần thao tác nếu chưa có chính sách atomic hoặc xử lý partial success rõ ràng.
+Validation failures should fail closed: never proceed with partial actions unless an explicit atomic or partial-success policy exists.
 
-## 18. Logging và giám sát query input
+## 18. Logging and monitoring query input
 
-Log giúp nhận diện xu hướng lạm dụng và hỗ trợ điều tra, nhưng không nên lưu mọi giá trị đầu vào.
+Logs help detect abuse patterns and aid investigation, yet should not retain every input value.
 
-Các tín hiệu hữu ích:
+Useful signals:
 
-- Tham số không được khai báo hoặc xuất hiện nhiều lần.
-- Giá trị vượt giới hạn kích thước hoặc cardinality.
-- Kiểu dữ liệu không khớp schema.
-- Encoding sai hoặc parser error.
-- Nhiều request tìm kiếm với độ phức tạp cao.
-- Giá trị sort, filter hoặc operator ngoài allowlist.
-- URL đích không thuộc allowlist.
-- Tham số path hoặc file có dấu hiệu traversal.
-- Tỷ lệ validation failure tăng đột biến.
-- Một principal truy vấn nhiều object hoặc tenant bất thường.
+- Undeclared or repeated parameters.
+- Values exceeding size or cardinality bounds.
+- Data types failing schema checks.
+- Invalid encodings or parser errors.
+- High-complexity search requests.
+- Sort, filter, or operator values outside allowlists.
+- Destination URLs outside allowlists.
+- Path or file parameters showing traversal patterns.
+- Spikes in validation failure rates.
+- A principal querying abnormally many objects or tenants.
 
-Trường log có thể gồm:
+Log fields may include:
 
-| Trường | Cách ghi |
+| Field | Recording approach |
 |---|---|
-| Request ID | Mã tương quan |
-| Endpoint / operation | Route hoặc operation |
-| Input name | Tên tham số |
-| Input source | Query, path, body, header hoặc message |
-| Validation rule | Quy tắc bị vi phạm |
-| Error code | Mã lỗi chuẩn hóa |
-| Principal / tenant | Danh tính đã xác minh, theo chính sách |
-| Timestamp | Thời điểm |
-| Outcome | Reject, allow hoặc rate-limited |
+| Request ID | Correlation identifier |
+| Endpoint / operation | Route or operation |
+| Input name | Parameter name |
+| Input source | Query, path, body, header, or message |
+| Validation rule | Violated rule |
+| Error code | Standardized error code |
+| Principal / tenant | Verified identity, per policy |
+| Timestamp | Event time |
+| Outcome | Reject, allow, or rate-limited |
 
-Che hoặc loại bỏ giá trị nhạy cảm. Không ghi token, password, reset code hoặc dữ liệu cá nhân không cần thiết. Nếu cần điều tra, dùng sample đã làm sạch hoặc fingerprint được thiết kế riêng.
+Mask or strip sensitive values. Never log tokens, passwords, reset codes, or unnecessary personal data. When investigation requires samples, use sanitized samples or purpose-built fingerprints.
 
-## 19. Quy trình rà soát và kiểm thử đầu vào
+## 19. Input review and testing workflow
 
-### Bước 1: Xác định phạm vi
+### Step 1: Define scope
 
-Ghi rõ hostname, API, version, môi trường, principal thử nghiệm, nguồn request và giới hạn. Chỉ kiểm tra endpoint và dữ liệu thuộc phạm vi được phê duyệt.
+Record hostnames, APIs, versions, environments, test principals, request sources, and constraints. Test only endpoints and data within the approved scope.
 
-### Bước 2: Lập inventory
+### Step 2: Build inventory
 
-Liệt kê query, path, body, header và message input. Gắn mỗi tham số với schema, consumer, owner và tác động bảo mật.
+List query, path, body, header, and message inputs. Link each parameter to its schema, consumer, owner, and security impact.
 
-### Bước 3: Lần theo luồng sử dụng
+### Step 3: Trace usage flows
 
-Tìm nơi dữ liệu đi vào database query, search engine, command, file path, URL fetcher, redirect, template hoặc policy. Xác định nơi có thể diễn giải lại dữ liệu.
+Identify where data flows into database queries, search engines, commands, file paths, URL fetchers, redirects, templates, or policies. Identify where data might be re-interpreted.
 
-### Bước 4: Đối chiếu parser và validation
+### Step 4: Compare parsers and validation
 
-So sánh quy tắc tại CDN/WAF, gateway, framework và service. Kiểm tra decode, duplicate parameter, Unicode, content type, nested JSON và giới hạn kích thước.
+Compare rules at CDN/WAF, gateway, framework, and service. Check decoding, duplicate parameters, Unicode, content types, nested JSON, and size limits.
 
-### Bước 5: Kiểm thử positive và negative
+### Step 5: Positive and negative testing
 
-Dùng dữ liệu giả lập để kiểm tra:
+Use synthetic data to verify:
 
-- Giá trị hợp lệ được xử lý đúng.
-- Kiểu sai, range sai hoặc field lạ bị từ chối.
-- Tham số lặp được xử lý theo hợp đồng.
-- Sort/filter chỉ chấp nhận field và operator cho phép.
-- Input không thể thay đổi cấu trúc query.
-- URL và redirect bị giới hạn theo allowlist.
-- File selection không thoát khỏi vùng cho phép.
-- Tenant và authorization được áp dụng sau validation.
-- Query complexity và rate limit hoạt động.
+- Valid values process correctly.
+- Wrong types, out-of-range values, or unknown fields are rejected.
+- Repeated parameters follow the contract.
+- Sort/filter accept only permitted fields and operators.
+- Inputs cannot alter query structure.
+- URLs and redirects are bounded by allowlists.
+- File selection cannot escape permitted zones.
+- Tenant and authorization checks run after validation.
+- Query complexity limits and rate limits operate properly.
 
-### Bước 6: Ghi nhận kết quả
+### Step 6: Record results
 
-Mỗi phát hiện cần có endpoint, tham số, nguồn, thành phần sử dụng, điều kiện tái hiện an toàn, tác động, owner và khuyến nghị. Che dữ liệu nhạy cảm và giữ request ID để đối chiếu log.
+Each finding must include endpoint, parameter, source, consuming component, safe reproduction steps, impact, owner, and recommendations. Mask sensitive data and retain request IDs for log correlation.
 
-### Giới hạn an toàn
+### Safety boundaries
 
-- Không dùng dữ liệu khách hàng thật để thử injection.
-- Không chạy payload gây thay đổi dữ liệu hoặc thực thi lệnh trên production.
-- Không thử SSRF tới metadata service hoặc mạng nội bộ thật.
-- Không tải hoặc đọc file ngoài phạm vi.
-- Không gửi request gây tải lớn hoặc truy vấn không giới hạn.
-- Dùng staging, test tenant và dữ liệu giả lập cho kiểm thử chuyên sâu.
-- Dừng khi thấy dữ liệu không thuộc phạm vi hoặc hành vi ngoài dự kiến.
+- Never use real customer data to test injection.
+- Never run data-modifying or command-executing payloads in production.
+- Never test SSRF against real metadata services or live internal networks.
+- Never upload or read out-of-scope files.
+- Never send heavy-load requests or unbounded queries.
+- Use staging, test tenants, and synthetic data for deep testing.
+- Halt immediately upon encountering out-of-scope data or unexpected behavior.
 
-## 20. Ví dụ: API tìm kiếm đơn hàng
+## 20. Example: order search API
 
-Một API cung cấp chức năng tìm đơn hàng theo trạng thái, ngày và sắp xếp:
+An API provides order search by status, date, and sorting:
 
 ~~~http
 GET /api/orders?status=paid&from=2026-01-01&to=2026-01-31&sort=created&page=1&limit=25
 ~~~
 
-Thiết kế an toàn:
+Secure design:
 
-1. Parser chỉ chấp nhận các tham số đã khai báo.
-2. `status` được kiểm tra theo enum.
-3. `from` và `to` được parse theo định dạng ngày và kiểm tra quan hệ.
-4. `sort` được ánh xạ qua allowlist tới cột được hỗ trợ.
-5. `page` là số nguyên dương; `limit` nằm trong range cho phép.
-6. Tham số lặp bị từ chối vì hợp đồng chỉ cho phép một giá trị.
-7. Server xác định tenant từ principal đã xác thực.
-8. Truy vấn dùng parameter binding cho giá trị và tenant filter do server tạo.
-9. Response chỉ chứa field mà principal được phép đọc.
-10. Log ghi request ID, filter name, kết quả validation và thời gian xử lý, không ghi dữ liệu nhạy cảm.
+1. Parser accepts only declared parameters.
+2. `status` is checked against an enum.
+3. `from` and `to` are parsed as dates and checked for valid relationship.
+4. `sort` maps via an allowlist to supported columns.
+5. `page` is a positive integer; `limit` sits within allowed range.
+6. Repeated parameters are rejected because the contract allows single values only.
+7. Server derives tenant from the authenticated principal.
+8. Query uses parameter binding for values and a server-generated tenant filter.
+9. Response returns only fields the principal is authorized to read.
+10. Logs record request ID, filter names, validation outcome, and processing time without sensitive data.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
@@ -588,72 +588,71 @@ flowchart TD
     Z --> L
 ~~~
 
-Nếu client gửi một `sort` không được hỗ trợ hoặc nhiều giá trị `tenantId`, API từ chối request thay vì chọn ngầm một giá trị. Tenant được xác định từ danh tính đã xác thực và policy server-side, không lấy từ tham số do client tự đặt.
+If the client sends an unsupported `sort` or multiple `tenantId` values, the API rejects the request rather than silently choosing one value. Tenant is derived from the authenticated identity and server-side policy, never taken from client-set parameters.
 
-## 21. Checklist rà soát query input
+## 21. Query input review checklist
 
-- [ ] Đã kiểm kê query, path, body, header, cookie và message input.
-- [ ] Mỗi tham số có kiểu, cardinality, required/default và giới hạn.
-- [ ] Parser và quy tắc decode được xác định rõ.
-- [ ] Không decode hoặc normalize lặp lại ngoài thiết kế.
-- [ ] Tham số nhạy cảm có quy tắc xử lý duplicate rõ ràng.
-- [ ] Validation server-side dùng schema và allowlist.
-- [ ] Validation tách biệt với authorization và business rules.
-- [ ] SQL dùng parameterized query.
-- [ ] Dynamic identifier được ánh xạ qua allowlist.
-- [ ] NoSQL/search query được xây dựng từ schema và operator cho phép.
-- [ ] Không ghép input trực tiếp vào shell command.
-- [ ] LDAP, template và regex có escaping hoặc API phù hợp ngữ cảnh.
-- [ ] URL fetch và redirect được giới hạn theo allowlist.
-- [ ] File selection không cho truy cập path tùy ý.
-- [ ] JSON input chống mass assignment và object merge không an toàn.
-- [ ] GraphQL có authorization và giới hạn complexity.
-- [ ] Pagination, filter, sort và search có quota và timeout.
-- [ ] Error response không tiết lộ stack trace hoặc dữ liệu nội bộ.
-- [ ] Log được che dữ liệu nhạy cảm và có request ID.
-- [ ] Có positive/negative tests trong phạm vi được phê duyệt.
-- [ ] Thay đổi schema hoặc endpoint kích hoạt rà soát lại.
+- [ ] Query, path, body, header, cookie, and message inputs are inventoried.
+- [ ] Every parameter has type, cardinality, required/default, and bounds.
+- [ ] Parsers and decoding rules are explicitly defined.
+- [ ] No unintended repeated decoding or normalization occurs.
+- [ ] Sensitive parameters have explicit duplicate-handling rules.
+- [ ] Server-side validation uses schemas and allowlists.
+- [ ] Validation is separated from authorization and business rules.
+- [ ] SQL uses parameterized queries.
+- [ ] Dynamic identifiers are mapped via allowlists.
+- [ ] NoSQL/search queries are built from schemas and permitted operators.
+- [ ] Input is never concatenated directly into shell commands.
+- [ ] LDAP, templates, and regexes use context-appropriate escaping or APIs.
+- [ ] URL fetches and redirects are bounded by allowlists.
+- [ ] File selection prevents arbitrary path access.
+- [ ] JSON input defends against mass assignment and unsafe object merges.
+- [ ] GraphQL enforces authorization and complexity limits.
+- [ ] Pagination, filtering, sorting, and search enforce quotas and timeouts.
+- [ ] Error responses do not leak stack traces or internal data.
+- [ ] Logs redact sensitive data and include request IDs.
+- [ ] Positive/negative tests exist within approved scope.
+- [ ] Schema or endpoint changes trigger re-review.
 
-## 22. Sai lầm thường gặp
+## 22. Common mistakes
 
-**Chỉ validate ở frontend.** Client có thể gửi request trực tiếp. Mọi quy tắc bảo mật phải được thực thi ở server-side.
+**Validating only on the frontend.** Clients can send requests directly. All security rules must be enforced server-side.
 
-**Dùng denylist ký tự.** Các biến thể encoding và cú pháp khác nhau có thể vượt qua. Xác định schema và allowlist theo ngữ cảnh.
+**Using character denylists.** Encoding and syntax variants bypass them. Define schemas and allowlists per context.
 
-**Nối chuỗi input vào SQL.** Dữ liệu có thể thay đổi cấu trúc truy vấn. Dùng parameter binding và allowlist cho identifier động.
+**Concatenating input into SQL.** Data can alter query structure. Use parameter binding and allowlists for dynamic identifiers.
 
-**Tin tham số lặp luôn có một cách xử lý.** Gateway và framework có thể chọn giá trị khác nhau. Định nghĩa cardinality và từ chối trường hợp mơ hồ.
+**Assuming repeated parameters have uniform handling.** Gateways and frameworks may select different values. Define cardinality and reject ambiguity.
 
-**Decode nhiều lần.** Một lớp có thể kiểm tra biểu diễn khác với lớp sử dụng. Chọn parser chuẩn và chỉ decode theo quy tắc giao thức.
+**Decoding multiple times.** One layer may inspect a different representation than the consumer uses. Choose standard parsers and decode strictly per protocol rules.
 
-**Dùng regex để xác thực URL hoặc path.** Cú pháp phức tạp và canonicalization dễ bị bỏ sót. Dùng parser chuẩn, allowlist và kiểm soát ở lớp mạng hoặc filesystem.
+**Using regexes to validate URLs or paths.** Complex syntax and canonicalization edge cases are easily missed. Use standard parsers, allowlists, and network or filesystem controls.
 
-**Cho client gửi filter JSON tùy ý.** Operator và field ngoài dự kiến có thể thay đổi truy vấn. Chuyển input thành query object do server xây dựng.
+**Letting clients send arbitrary JSON filters.** Unexpected operators and fields can alter queries. Translate input into server-built query objects.
 
-**Chỉ kiểm tra định dạng ID.** UUID hợp lệ không chứng minh người gọi có quyền trên object. Kiểm tra authorization và tenant boundary.
+**Checking only ID format.** A valid UUID does not prove the caller has permission on the object. Enforce authorization and tenant boundaries.
 
-**Không giới hạn query complexity.** Search hoặc filter hợp lệ vẫn có thể gây tải lớn. Đặt timeout, quota, depth và page size.
+**Omitting query complexity limits.** Valid searches or filters can still cause heavy load. Enforce timeouts, quotas, depth, and page sizes.
 
-**Ghi toàn bộ request vào log.** Query có thể chứa token hoặc dữ liệu cá nhân. Dùng allowlist và redaction.
+**Logging entire requests.** Queries can carry tokens or personal data. Use allowlists and redaction.
 
-**Coi validation thành công là an toàn ở mọi ngữ cảnh.** Một chuỗi hợp lệ cho HTML có thể không an toàn cho SQL, shell hoặc URL. Dùng API và encoding phù hợp với nơi sử dụng.
+**Treating successful validation as safe across all contexts.** A string valid for HTML may be unsafe for SQL, shell, or URLs. Use APIs and encoding matched to each sink.
 
-## 23. Đầu ra cần có
+## 23. Expected deliverables
 
-Một hoạt động rà soát query input nên tạo ra:
+A query input review activity should produce:
 
-1. **Input inventory:** endpoint, tham số, nguồn, kiểu, cardinality, giới hạn và owner.
-2. **Schema và validation rules:** required, enum, range, length, normalization và lỗi.
-3. **Data-flow map:** nơi parse, validate, authorize và sử dụng input.
-4. **Parser consistency record:** quy tắc decode, duplicate parameter, Unicode và canonicalization giữa các lớp.
-5. **Injection review:** database, search, command, LDAP, template, URL và file path.
-6. **Authorization mapping:** tham số chọn object hoặc tenant được kiểm tra theo principal ra sao.
-7. **Resource limit policy:** kích thước, số phần tử, pagination, complexity, timeout và quota.
-8. **Test evidence:** positive/negative cases, môi trường, principal giả lập và kết quả.
-9. **Monitoring plan:** validation failure, parser error, input anomaly và query abuse.
-10. **Exception register:** endpoint cũ, parser khác biệt, input chưa có schema và kế hoạch khắc phục.
+1. **Input inventory:** endpoints, parameters, sources, types, cardinality, limits, and owners.
+2. **Schemas and validation rules:** required flags, enums, ranges, lengths, normalization, and errors.
+3. **Data-flow map:** where input is parsed, validated, authorized, and consumed.
+4. **Parser consistency record:** decoding, duplicate parameters, Unicode, and canonicalization across layers.
+5. **Injection review:** database, search, command, LDAP, template, URL, and file path.
+6. **Authorization mapping:** how object- or tenant-selecting parameters are checked against principals.
+7. **Resource limit policy:** sizes, element counts, pagination, complexity, timeouts, and quotas.
+8. **Test evidence:** positive/negative cases, environment, test principals, and outcomes.
+9. **Monitoring plan:** validation failures, parser errors, input anomalies, and query abuse.
+10. **Exception register:** legacy endpoints, parser discrepancies, unschemaed inputs, and remediation plans.
 
-Các đầu ra cần nối được tham số với endpoint, parser, consumer và quyết định mà nó ảnh hưởng. Khi một API thêm filter, sort key, callback URL hoặc file selector, nhóm có thể xác định dữ liệu được parse thế nào, giới hạn ra sao, có thể tác động tới tài nguyên nào và policy nào cần được kiểm tra.
+Deliverables must connect parameters to endpoints, parsers, consumers, and the decisions they affect. Whenever an API adds a filter, sort key, callback URL, or file selector, teams can determine how data is parsed, what limits apply, which resources it can touch, and which policies must be verified.
 
-Query input là điểm bắt đầu của nhiều đường tấn công vì nó nối dữ liệu không tin cậy với logic và tài nguyên nội bộ. Khi hệ thống parse nhất quán, xác thực theo schema, kiểm tra quyền riêng biệt, sử dụng API an toàn theo từng ngữ cảnh và giới hạn tài nguyên, tổ chức có thể giảm injection, parser confusion, truy cập ngoài phạm vi và lạm dụng truy vấn.
-
+Query input is the starting point for many attack paths because it connects untrusted data to internal logic and resources. When systems parse consistently, validate against schemas, enforce authorization separately, use context-safe APIs, and cap resources, organizations reduce injection, parser confusion, out-of-scope access, and query abuse.

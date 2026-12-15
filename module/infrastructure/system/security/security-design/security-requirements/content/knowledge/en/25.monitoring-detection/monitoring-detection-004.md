@@ -1,85 +1,85 @@
-# Alert theo brute force
+# Alerting on brute force
 
-## 1. Biến dấu hiệu đoán credential thành yêu cầu phát hiện
+## 1. Turning credential-guessing signals into detection requirements
 
-Alert theo brute force là cảnh báo được tạo khi dữ liệu quan sát thỏa một quy tắc về hành vi thử credential hoặc lạm dụng luồng xác thực. Cảnh báo cần giúp người xử lý biết điều gì đã được quan sát, phạm vi ảnh hưởng, độ tin cậy và bước tiếp theo phù hợp.
+A brute-force alert is an alert generated when observed data satisfies a rule regarding credential-guessing behavior or authentication-flow abuse. Alerts must tell responders what was observed, the affected scope, confidence level, and appropriate next steps.
 
-Trong chương **Monitoring và detection**, yêu cầu “cảnh báo khi đăng nhập sai nhiều lần” chưa đủ. Cần xác định:
+In the **Monitoring and Detection** chapter, a requirement to "alert on multiple failed logins" is insufficient. You must specify:
 
-- Sự kiện nào được tính là một lần thử và nguồn nào có thẩm quyền ghi kết quả?
-- Đếm theo tài khoản, định danh được thử, nguồn mạng, tenant hay tổ hợp nào?
-- Cửa sổ, ngưỡng, điều kiện dữ liệu và ngoại lệ được định nghĩa ra sao?
-- Alert được gom, chuyển, xác nhận và nâng mức như thế nào?
-- Biện pháp phản ứng có thể làm gián đoạn người dùng hợp lệ không?
-- Bằng chứng nào chứng minh không bỏ sót vì log trùng, event trễ hoặc nguồn ngừng gửi?
+- Which events count as one attempt, and which source has authority to record the result?
+- Are counts tracked per account, attempted identifier, network source, tenant, or a combination?
+- How are windows, thresholds, data conditions, and exceptions defined?
+- How are alerts grouped, routed, acknowledged, and escalated?
+- Could response measures disrupt legitimate users?
+- What evidence proves there are no misses due to duplicate logs, late events, or silent sources?
 
-Bài học dùng nền tảng học trực tuyến nhiều tenant làm ví dụ. Đăng nhập có thể đi qua gateway và dịch vụ xác thực, người học thường dùng chung mạng trường học, còn quản trị có thao tác nhạy cảm hơn. Các ngưỡng và thời hạn dưới đây là lựa chọn minh họa, không phải chuẩn mặc định hay giới hạn chung của giao thức.
+This lesson uses a multi-tenant online learning platform as an example. Logins may pass through a gateway and authentication service, learners frequently share school networks, and administrators perform more sensitive operations. Thresholds and deadlines below are illustrative choices, not default standards or universal protocol limits.
 
-## 2. Phân loại hành vi và giới hạn kết luận
+## 2. Classifying behaviors and bounds on conclusions
 
-### 2.1. Không chỉ có một dạng brute force
+### 2.1. There is more than one form of brute force
 
-| Nhóm hành vi | Đặc điểm khái quát | Góc quan sát cần thiết |
+| Behavior category | General characteristics | Necessary observation angle |
 |---|---|---|
-| Đoán mật khẩu tập trung | Nhiều lần thử hướng vào một hoặc ít định danh | Theo định danh được thử, không chỉ từng IP |
-| Password spraying | Thử ít mật khẩu trên nhiều định danh | Mức lan rộng giữa các định danh và nhịp hoạt động |
-| Credential stuffing | Thử các cặp credential đã có từ nguồn khác | Có thể có thành công ngay; chỉ đếm thất bại chưa đủ |
-| Hoạt động phân tán, chậm | Khối lượng thấp tại từng nguồn hoặc cửa sổ ngắn | Tương quan nhiều nguồn và nhiều khoảng thời gian |
-| Password cracking offline | Thử trên dữ liệu credential đã lấy ra khỏi hệ thống | Log đăng nhập online không trực tiếp cho biết các phép thử offline |
+| Targeted password guessing | Many attempts directed at one or a few identifiers | Per targeted identifier, not solely per IP |
+| Password spraying | Few passwords tried across many identifiers | Spread across identifiers and activity cadence |
+| Credential stuffing | Trying credential pairs obtained from other sources | May succeed immediately; counting failures alone is insufficient |
+| Slow, distributed activity | Low volume per source or short window | Multi-source and multi-horizon correlation |
+| Offline password cracking | Testing against credential data extracted from the system | Online login logs do not directly reveal offline guesses |
 
-MITRE ATT&CK T1110 phân biệt password guessing, password cracking, password spraying và credential stuffing. Có thể dùng cách phân loại này để xác định phạm vi bao phủ của bộ quy tắc, thay vì gắn một ngưỡng theo IP cho mọi kiểu hành vi. [MITRE ATT&CK: Brute Force, T1110](https://attack.mitre.org/techniques/T1110/)
+MITRE ATT&CK T1110 distinguishes password guessing, password cracking, password spraying, and credential stuffing. This classification helps define rule-set coverage rather than applying a single per-IP threshold to every behavior type. [MITRE ATT&CK: Brute Force, T1110](https://attack.mitre.org/techniques/T1110/)
 
-### 2.2. Alert là nhận định theo bằng chứng, không phải kết luận tự động
+### 2.2. Alerts are evidence-based assessments, not automatic conclusions
 
-Mười lần sai có thể do người dùng quên mật khẩu, client cũ tự retry hoặc một hoạt động trái phép. Một đợt nhiều người đăng nhập đầu buổi học có thể tạo lưu lượng lớn từ cùng NAT.
+Ten failures might result from a forgotten password, a buggy old client retrying, or unauthorized activity. A wave of learners logging in at the start of class can produce high volume from the same NAT.
 
-Thông báo cần diễn đạt “quan sát thấy mẫu thử credential vượt quy tắc” thay vì khẳng định một IP là kẻ tấn công hoặc tài khoản chắc chắn bị chiếm. Mức phản ứng phải xét chất lượng nguồn, ngữ cảnh và hậu quả chặn nhầm.
+Notifications must state "credential-attempt pattern observed exceeding rule" rather than asserting an IP is an attacker or an account is definitely compromised. Response levels must weigh source quality, context, and false-block impact.
 
-Không ghi mật khẩu, OTP hoặc hash của mật khẩu thử vào telemetry để chứng minh các lần thử dùng cùng secret. Với dữ liệu đã tối thiểu hóa, hệ thống có thể nhận diện mẫu phù hợp spraying nhưng không nhất thiết xác nhận được mọi đặc điểm của kỹ thuật đó.
+Do not record attempted passwords, OTPs, or hashes of attempted passwords in telemetry just to prove attempts used the same secret. With minimized data, a system can recognize a spraying-like pattern without needing to confirm every detail of the technique.
 
-### 2.3. Detection và prevention là hai yêu cầu khác nhau
+### 2.3. Detection and prevention are separate requirements
 
-Rate limiting, chống tự động hóa và các cơ chế bảo vệ xác thực tác động trực tiếp lên lần thử. Alert hỗ trợ nhận biết, điều tra và phối hợp phản ứng. Một alert tới sau vài phút không thay thế giới hạn đoán credential ở đường xác thực.
+Rate limiting, anti-automation, and authentication protections act directly on attempts. Alerts support visibility, investigation, and coordinated response. An alert arriving minutes later does not replace credential-guessing limits on the authentication path.
 
-NIST SP 800-63B-4 đặt yêu cầu rate limiting theo loại authenticator và bối cảnh áp dụng. Khi thiết kế, cần phân biệt giới hạn bảo vệ đó với ngưỡng cảnh báo của đội vận hành; không lấy một ngưỡng minh họa trong bài làm chính sách xác thực bắt buộc cho mọi dịch vụ. [NIST SP 800-63B-4: Rate Limiting](https://pages.nist.gov/800-63-4/sp800-63b.html)
+NIST SP 800-63B-4 sets rate-limiting requirements based on authenticator type and deployment context. When designing, distinguish those protective limits from operational alert thresholds; do not treat an illustrative threshold in this lesson as a mandatory authentication policy for every service. [NIST SP 800-63B-4: Rate Limiting](https://pages.nist.gov/800-63-4/sp800-63b.html)
 
-Detector lỗi không được làm tắt các kiểm soát xác thực cốt lõi. Ngược lại, lưu lượng đã bị rate limiter chặn vẫn là tín hiệu lạm dụng có thể cần quan sát riêng.
+Detector failures must not disable core authentication controls. Conversely, traffic already blocked by a rate limiter remains an abuse signal that may need separate observation.
 
-## 3. Mô hình đe dọa và yêu cầu phát sinh
+## 3. Threat model and derived requirements
 
-| Mã rủi ro | Kịch bản | Hướng yêu cầu |
+| Risk ID | Scenario | Requirement direction |
 |---|---|---|
-| R-BF-01 | Chỉ đếm theo IP nên không thấy nhiều nguồn cùng thử một định danh | Quy tắc theo đích và tương quan nhiều nguồn |
-| R-BF-02 | Chỉ đếm theo tài khoản nên bỏ qua việc thử nhiều định danh | Quy tắc theo mức lan rộng và nguồn hoặc cụm có căn cứ |
-| R-BF-03 | Thành công sau chuỗi thất bại làm bộ đếm reset và che dấu hiệu | Giữ lịch sử phát hiện trong cửa sổ, tách bộ đếm bảo vệ khỏi bằng chứng detection |
-| R-BF-04 | Gateway và auth service ghi cùng lần thử thành hai event | Nguồn kết quả có thẩm quyền và idempotency theo lần thử |
-| R-BF-05 | Event trễ, sampling hoặc nguồn mất làm số lần bị thiếu | Độ đầy đủ, chất lượng thời gian, xử lý trễ và trạng thái suy giảm |
-| R-BF-06 | Header IP hoặc tenant do client tự khai làm sai tương quan | Chuỗi proxy tin cậy và phạm vi xác thực do server xác định |
-| R-BF-07 | NAT, kiểm thử hợp lệ hoặc client lỗi gây alert storm | Baseline, nhóm trường hợp hợp lệ, gom cảnh báo và ngoại lệ có hạn |
-| R-BF-08 | Phản ứng khóa tài khoản hoặc IP bị lợi dụng để gây gián đoạn | Phạm vi, TTL, điều kiện phản ứng và đường phục hồi an toàn |
-| R-BF-09 | Alert, dashboard hoặc ticket lộ định danh và credential | Tham chiếu bảo vệ, quyền đọc theo tenant và nội dung tối thiểu |
-| R-BF-10 | Rule hoặc kênh thông báo dừng nhưng dashboard vẫn xanh | Synthetic test, sức khỏe pipeline, ACK và escalation |
+| R-BF-01 | Counting only by IP misses multiple sources targeting one identifier | Target-based rules and multi-source correlation |
+| R-BF-02 | Counting only by account misses attempts across many identifiers | Spread-based rules and justified source or cluster grouping |
+| R-BF-03 | Success after a failure streak resets counters and hides signs | Retain detection history within window; separate protective counters from detection evidence |
+| R-BF-04 | Gateway and auth service log the same attempt as two events | Authoritative outcome source and per-attempt idempotency |
+| R-BF-05 | Late events, sampling, or lost sources cause undercounting | Completeness, time quality, late handling, and degraded states |
+| R-BF-06 | Client-asserted IP or tenant headers corrupt correlation | Trusted proxy chains and server-determined auth scope |
+| R-BF-07 | NAT, legitimate testing, or buggy clients cause alert storms | Baselines, legitimate-case grouping, alert aggregation, and bounded exceptions |
+| R-BF-08 | Account or IP locking responses get abused to cause disruption | Scope, TTL, response conditions, and safe recovery paths |
+| R-BF-09 | Alerts, dashboards, or tickets leak identifiers and credentials | Protected references, tenant-scoped read access, and minimized content |
+| R-BF-10 | Rules or notification channels halt while dashboards stay green | Synthetic tests, pipeline health, ACKs, and escalation |
 
-Mỗi rủi ro phải nối được tới yêu cầu, quyết định kiến trúc và ca thử. Không coi tên sản phẩm SIEM hoặc một biểu đồ số lần sai là bằng chứng đã bao phủ những rủi ro này.
+Each risk must link to requirements, architectural decisions, and test cases. Do not treat a SIEM product name or a failure-count chart as proof these risks are covered.
 
-## 4. Hợp đồng sự kiện xác thực
+## 4. Authentication event contract
 
-### 4.1. Định nghĩa một lần thử đủ điều kiện
+### 4.1. Defining a qualifying attempt
 
-Trong hệ thống mẫu, một lần thử có định danh do thành phần xác thực đáng tin cậy tạo. Kết quả cuối của giai đoạn được chọn chỉ được tính một lần cho quy tắc tương ứng.
+In the sample system, an attempt carries an identifier generated by a trusted authentication component. The final outcome of the selected stage is counted only once for the corresponding rule.
 
-| Loại sự kiện | Ý nghĩa | Cách sử dụng |
+| Event type | Meaning | Usage |
 |---|---|---|
-| `authn.primary_rejected` | Kết quả kiểm tra credential chính bị từ chối theo nhóm đã định | Đầu vào cho quy tắc thử credential chính |
-| `authn.primary_accepted` | Giai đoạn credential chính đạt | Chưa mặc định là đăng nhập đầy đủ nếu còn MFA |
-| `authn.completed` | Luồng xác thực hoàn tất theo profile | Tương quan thành công sau hoạt động nghi vấn |
-| `authn.mfa_rejected` | Bước MFA bị từ chối | Quy tắc riêng theo giai đoạn và challenge |
-| `authn.rate_limited` | Lần thử bị kiểm soát tốc độ chặn | Tín hiệu lạm dụng riêng, không tự tính là một phép kiểm tra mật khẩu thất bại đã diễn ra |
-| `authn.dependency_error` | Không xác định kết quả vì lỗi kỹ thuật | Sức khỏe xác thực, không gộp thành mật khẩu sai |
+| `authn.primary_rejected` | Primary credential check rejected per defined category | Input for primary credential-attempt rules |
+| `authn.primary_accepted` | Primary credential stage passed | Not assumed to be a full login if MFA remains |
+| `authn.completed` | Authentication flow completed per profile | Correlate success after suspicious activity |
+| `authn.mfa_rejected` | MFA step rejected | Separate rule by stage and challenge |
+| `authn.rate_limited` | Attempt blocked by rate control | Separate abuse signal; not automatically counted as an executed password check failure |
+| `authn.dependency_error` | Outcome undetermined due to technical error | Authentication health; do not merge into wrong-password counts |
 
-Một HTTP `401` không đủ để quyết định đó là một lần thử mật khẩu thất bại. Nó có thể liên quan token hết hạn, credential thiếu hoặc cơ chế khác. `403` cũng không mặc định là brute force; nó có thể là lỗi phân quyền sau xác thực.
+An HTTP `401` is insufficient to decide it was a failed password attempt. It could involve an expired token, missing credentials, or another mechanism. A `403` is also not automatically brute force; it can be a post-authentication authorization failure.
 
-### 4.2. Schema minh họa
+### 4.2. Illustrative schema
 
 ```json
 {
@@ -100,65 +100,65 @@ Một HTTP `401` không đủ để quyết định đó là một lần thử m
 }
 ```
 
-Đây là fixture tổng hợp. `candidate_ref` là tham chiếu bảo vệ của định danh được thử, không tự khẳng định tài khoản tồn tại hoặc người gọi đã được xác thực. Khi chưa giải quyết được tenant, dùng phạm vi realm đã biết theo thiết kế, không tin tenant do client tùy ý khai.
+This is a synthetic fixture. `candidate_ref` is a protected reference to the attempted identifier; it does not assert the account exists or the caller is authenticated. When tenant cannot be resolved, use the known realm scope per design rather than trusting an arbitrary client-supplied tenant.
 
-Định danh lần thử phải có miền duy nhất và quy tắc gắn với giai đoạn. Một event được gửi lại qua queue không phải lần thử mới; một request thực sự mới do client retry có thể là lần thử mới theo hợp đồng. Không để client tái sử dụng một ID để ép detector bỏ qua các lần thử khác nhau.
+Attempt identifiers need a uniqueness domain and stage-binding rules. An event redelivered via a queue is not a new attempt; a genuinely new request caused by a client retry can be a new attempt per contract. Never let clients reuse an ID to force the detector to drop distinct attempts.
 
-### 4.3. Định danh và mạng cần nguồn đáng tin cậy
+### 4.3. Identifiers and networks require trusted sources
 
-Chuẩn hóa định danh phải tương thích với cách hệ thống xác thực nhận diện tài khoản. Không tùy ý đổi hoa thường hoặc gộp Unicode khiến hai định danh khác nhau bị tính thành một đích.
+Identifier normalization must match how the authentication system recognizes accounts. Do not arbitrarily change casing or fold Unicode so two distinct identifiers collapse into one target.
 
-Nếu dùng tham chiếu dẫn xuất, cần cơ chế được phê duyệt, phạm vi liên kết, quản lý khóa nếu có và retention. Rotation tham chiếu trong lúc cửa sổ còn hoạt động có thể làm tách số liệu; phải có kế hoạch chuyển tiếp hoặc báo giới hạn.
+If derived references are used, require an approved mechanism, linkage scope, key management if applicable, and retention. Rotating references while a window is active can split counts; plan transitions or report limitations.
 
-Nguồn mạng phải đến từ chuỗi proxy được kiểm chứng. Không dùng nguyên `X-Forwarded-For` từ Internet làm căn cứ chặn người khác. IP là thuộc tính mạng, không phải một danh tính người dùng hoặc thiết bị chắc chắn.
+Network sources must come from a verified proxy chain. Never use raw `X-Forwarded-For` from the Internet as grounds to block others. An IP is a network attribute, not a definitive user or device identity.
 
-### 4.4. Không mất dữ liệu bắt buộc vì sampling hoặc lọc sai
+### 4.4. Do not lose mandatory data through sampling or misfiltering
 
-Nguồn và pipeline cần giữ các sự kiện mà quy tắc yêu cầu với mức đầy đủ đã định. Không áp sampling của trace chẩn đoán lên số đếm xác thực rồi vẫn dùng ngưỡng tuyệt đối như dữ liệu đầy đủ.
+Sources and pipelines must preserve events required by rules at defined completeness. Never apply diagnostic trace sampling to authentication counts while keeping absolute thresholds as if data were complete.
 
-Cùng một lần thử được proxy, ứng dụng và auth service ghi lại phải có cách chọn nguồn có thẩm quyền hoặc liên kết đúng. Bản sao phục vụ điều tra không được làm tăng bộ đếm.
+When the same attempt is logged by proxy, application, and auth service, select the authoritative source or link accurately. Copies used for investigation must not inflate counts.
 
-Các event kỹ thuật và rate limiting cần tồn tại cho mục đích riêng. Tách chúng khỏi phép đếm credential không có nghĩa bỏ qua sức khỏe hệ thống hoặc lưu lượng bị chặn.
+Technical and rate-limiting events must exist for their own purposes. Separating them from credential counts does not mean ignoring system health or blocked traffic.
 
-## 5. Đặc tả quy tắc, cửa sổ và ngưỡng
+## 5. Specifying rules, windows, and thresholds
 
-### 5.1. Chốt semantics của cửa sổ
+### 5.1. Locking down window semantics
 
-Ví dụ quy tắc dùng cửa sổ trượt theo thời gian sự kiện đáng tin cậy:
+For example, a rule uses a sliding window over trusted event time:
 
 ```text
-W(t) = các lần thử đủ điều kiện có t - window < occurred_at <= t
+W(t) = qualifying attempts with t - window < occurred_at <= t
 ```
 
-Phải nói rõ tính một lần theo khóa nào, chạy đánh giá khi nào, event trễ được nhận trong bao lâu và xử lý đồng hồ sai thế nào. Trong ví dụ này, event đúng mốc `t - window` không thuộc cửa sổ, còn event tại `t` có thuộc.
+Explicitly state which key ensures single-counting, when evaluations run, how long late events are accepted, and how clock skew is handled. In this example, an event at exact `t - window` is excluded, while an event at `t` is included.
 
-Một hệ thống chỉ dùng bucket cố định có thể cho kết quả khác cửa sổ trượt ở ranh giới. Không gọi hai thiết kế là tương đương nếu chưa đánh giá ảnh hưởng phát hiện.
+A system using only fixed buckets may yield different results from a sliding window at boundaries. Do not claim two designs are equivalent without evaluating detection impact.
 
-### 5.2. Ba quy tắc minh họa bổ sung cho nhau
+### 5.2. Three illustrative complementary rules
 
-| Mã quy tắc | Khóa đánh giá | Điều kiện ví dụ | Kết luận công khai trong case |
+| Rule ID | Evaluation key | Example condition | Public case conclusion |
 |---|---|---|---|
-| BF-TARGET-01 | Realm và candidate_ref | Ít nhất 10 lần primary_rejected khác nhau trong 5 phút | Nhiều lần thử hướng vào cùng định danh |
-| BF-SOURCE-02 | Realm và network_source_ref | Ít nhất 50 lần từ chối trên ít nhất 20 candidate_ref trong 5 phút | Mẫu thử trên nhiều định danh từ cùng nguồn quan sát |
-| BF-DISTRIBUTED-03 | Realm và candidate_ref | Ít nhất 20 lần từ chối từ ít nhất 5 network_source_ref trong 15 phút | Mẫu phân tán hướng vào cùng định danh |
+| BF-TARGET-01 | Realm and candidate_ref | At least 10 distinct primary_rejected attempts within 5 minutes | Multiple attempts directed at the same identifier |
+| BF-SOURCE-02 | Realm and network_source_ref | At least 50 rejections across at least 20 candidate_refs within 5 minutes | Multi-identifier attempt pattern from the same observed source |
+| BF-DISTRIBUTED-03 | Realm and candidate_ref | At least 20 rejections from at least 5 network_source_refs within 15 minutes | Distributed pattern directed at the same identifier |
 
-Các ngưỡng chỉ để học cách viết đặc tả. Chúng cần được hiệu chỉnh theo lưu lượng, cơ chế bảo vệ và tác động thực tế. Không tự áp ngưỡng 10 hoặc 50 cho mọi môi trường.
+Thresholds are solely for learning how to write specifications. They must be calibrated to traffic, protections, and actual impact. Never apply 10 or 50 blindly across environments.
 
-BF-SOURCE-02 không tự chứng minh password spraying vì detector không thu mật khẩu để biết các lần thử dùng cùng secret. Cũng không chứng minh credential stuffing chỉ từ việc có nhiều định danh. Nhãn case phải phản ánh mức suy luận thật.
+BF-SOURCE-02 does not prove password spraying because the detector does not collect passwords to know whether attempts shared a secret. Nor does having multiple identifiers prove credential stuffing. Case labels must reflect the true inference level.
 
-### 5.3. Nhiều cửa sổ và ngữ cảnh bổ sung
+### 5.3. Multiple windows and supplemental context
 
-Cần đánh giá cửa sổ ngắn cho burst và cửa sổ dài hơn cho hoạt động chậm, với ngưỡng cùng baseline riêng. Không chỉ kéo cùng một ngưỡng 5 phút sang 24 giờ, vì lưu lượng hợp lệ và ý nghĩa tín hiệu đã đổi.
+Evaluate short windows for bursts and longer windows for slow activity, each with separate thresholds and baselines. Do not simply stretch a 5-minute threshold to 24 hours, as legitimate traffic and signal meaning change.
 
-OWASP lưu ý chặn theo IP đơn lẻ không đủ cho credential stuffing phân tán, và biện pháp phản ứng cần xét nhiều chiều cùng cả khoảng ngắn lẫn dài. Điều này là cơ sở để yêu cầu bộ quy tắc bổ sung, không coi một ngưỡng per-IP là toàn bộ phòng vệ. [OWASP: Credential Stuffing Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html#ip-mitigation-and-intelligence)
+OWASP notes that per-IP blocking alone is insufficient for distributed credential stuffing and that responses must consider multiple dimensions across both short and long horizons. This underpins requiring complementary rule sets rather than treating one per-IP threshold as full defense. [OWASP: Credential Stuffing Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Credential_Stuffing_Prevention_Cheat_Sheet.html#ip-mitigation-and-intelligence)
 
-Có thể xét tỷ lệ thất bại nếu định nghĩa mẫu số và lượng quan sát tối thiểu. Mẫu số phải cùng giai đoạn và phạm vi, không gộp lỗi hạ tầng hoặc request đã bị chặn thành các lần credential đã được kiểm tra.
+Failure ratios can be considered if denominators and minimum sample counts are defined. Denominators must share stage and scope; never mix infrastructure errors or blocked requests into checked-credential counts.
 
-Một lần `authn.completed` sau chuỗi thất bại có thể nâng mức cần điều tra, nhưng không tự chứng minh tài khoản đã bị chiếm. Bộ đếm phòng vệ có thể reset theo chính sách xác thực; lịch sử dùng cho detection không được xóa âm thầm chỉ vì có một lần thành công.
+An `authn.completed` after a failure streak can raise investigation urgency, but does not prove account compromise. Protective counters may reset per auth policy; detection history must not be silently wiped just because one success occurred.
 
-## 6. Từ quy tắc tới alert có vòng đời
+## 6. From rules to lifecycle-managed alerts
 
-### 6.1. Đặc tả quy tắc có phiên bản
+### 6.1. Versioned rule specification
 
 ```yaml
 rule_id: BF-TARGET-01
@@ -184,21 +184,21 @@ condition:
 response_profile: notify_and_assess
 ```
 
-Đây là ví dụ đặc tả trong bài, không phải cấu hình của một engine cụ thể. Các tham số phải ánh xạ tới hành vi thật: event trễ trong 30 giây có thể cập nhật cửa sổ theo chính sách, còn event quá trễ phải được ghi trạng thái và xử lý riêng, không biến mất âm thầm.
+This is a specification example in this lesson, not a configuration for a specific engine. Parameters must map to real behavior: late events within 30 seconds can update windows per policy, while overly late events must be flagged and handled separately without silently vanishing.
 
-Nếu cùng khóa lần thử có kết quả mâu thuẫn, đó có thể là lỗi hợp đồng hoặc nguồn cần điều tra. Không ghi đè payload cũ để giữ số đếm thuận tiện.
+If the same attempt key exhibits conflicting outcomes, that indicates a contract or source bug requiring investigation. Do not overwrite prior payloads just to keep counts convenient.
 
-### 6.2. Không tạo một alert mới cho mỗi lần đánh giá
+### 6.2. Do not create a new alert on every evaluation pass
 
-Một episode có thể đi qua các trạng thái quan sát, phát hiện, đã chuyển, đã xác nhận, đang xử lý và đóng. Trạng thái giao nhận và trạng thái điều tra có thể được quản lý riêng; gửi xong không có nghĩa đã có người xử lý.
+An episode may progress through observing, detected, routed, acknowledged, handling, and closed states. Delivery status and investigation status can be managed separately; finishing delivery does not mean someone is handling it.
 
-Khóa gom alert cần gắn với quy tắc, realm, thực thể hoặc nhóm được đánh giá và episode theo chính sách. Không đưa timestamp của mỗi lần chạy vào khóa để tạo hàng trăm cảnh báo cho cùng một đợt.
+Alert grouping keys should bind to rule, realm, entity or evaluated group, and episode per policy. Never include each evaluation tick's timestamp in the key, generating hundreds of alerts for one burst.
 
-Khi ngưỡng tiếp tục bị vượt, cập nhật bằng chứng và counters của episode. Khi có tình huống làm tăng mức rủi ro, như đăng nhập hoàn tất sau một chuỗi đáng chú ý ở tài khoản đặc quyền, phải có đường nâng mức dù đang trong cooldown thông báo thường.
+When thresholds remain exceeded, update episode evidence and counters. When risk-elevating events occur—such as a completed login following a notable streak on a privileged account—provide an escalation path even during regular notification cooldowns.
 
-Cooldown chỉ giới hạn gửi lặp, không được ngừng thu sự kiện hoặc ngừng phát hiện. Điều kiện đóng cần xét dữ liệu khỏe và khoảng hạ nhiệt đã định; nguồn ngừng gửi không phải bằng chứng hoạt động đã kết thúc.
+Cooldowns only throttle repeat sends; they must not stop event collection or detection. Closing criteria require healthy data and a defined cool-off interval; a silent source is not proof that activity stopped.
 
-### 6.3. Nội dung alert cần trả lời câu hỏi điều tra
+### 6.3. Alert content must answer investigation questions
 
 ```json
 {
@@ -221,274 +221,274 @@ Cooldown chỉ giới hạn gửi lặp, không được ngừng thu sự kiện
 }
 ```
 
-Mức độ nghiêm trọng và độ tin cậy không phải một đại lượng. Một tín hiệu có thể ảnh hưởng tài khoản đặc quyền nhưng nguồn dữ liệu chưa đầy đủ. Alert phải biểu diễn được cả tác động tiềm năng và giới hạn bằng chứng.
+Severity and confidence are not the same quantity. A signal may affect a privileged account while source data remains incomplete. Alerts must express both potential impact and evidence bounds.
 
-`evidence_ref` cần dẫn tới dữ liệu được phân quyền, không phải URL công khai hoặc quyền đọc mọi log. Bằng chứng nên giữ phạm vi thời gian, phiên bản quy tắc, điều kiện lọc và tham chiếu đủ để tái kiểm tra trong vòng đời đã định. Một truy vấn luôn chạy trên dữ liệu hiện tại có thể không tái dựng được kết quả alert ở thời điểm trước.
+`evidence_ref` must point to authorized data, not a public URL or unrestricted read access to all logs. Evidence should preserve time scope, rule version, filter conditions, and references sufficient for re-verification within the defined lifecycle. A query always running against live current data may fail to reproduce an earlier alert's results.
 
-### 6.4. Pipeline và tính nhất quán
+### 6.4. Pipeline and consistency
 
 ```mermaid
 flowchart LR
-    A[Nguồn kết quả xác thực có thẩm quyền] --> I[Kiểm tra nguồn và schema]
-    I --> D[Khử trùng và phân loại sự kiện]
-    D --> W[Cửa sổ và tương quan nhiều chiều]
-    W --> R[Quy tắc có phiên bản]
-    R --> C[Episode và bằng chứng]
-    C --> O[Outbox thông báo]
-    O --> N[Kênh trực và quản lý case]
-    N --> K[ACK, escalation và kết quả xử lý]
-    I --> H[Sức khỏe dữ liệu]
+    A[Authoritative auth outcome source] --> I[Source and schema checks]
+    I --> D[Deduplicate and classify events]
+    D --> W[Windows and multi-dimensional correlation]
+    W --> R[Versioned rules]
+    R --> C[Episodes and evidence]
+    C --> O[Notification outbox]
+    O --> N[On-call channel and case management]
+    N --> K[ACK, escalation, and handling outcomes]
+    I --> H[Data health]
     W --> H
 ```
 
-Ghi alert và ý định gửi cần cơ chế nhất quán phù hợp, chẳng hạn outbox. Nếu chỉ lưu alert rồi gọi kênh ngoài mà không xử lý lỗi giữa hai bước, episode có thể tồn tại nhưng không ai nhận được.
+Persisting alerts and delivery intent needs an appropriate consistency mechanism, such as an outbox. Persisting an alert and immediately calling an external channel without handling failures between steps can leave an episode existing with nobody notified.
 
-Consumer cần chịu được event trùng và nhiều instance cạnh tranh khi cập nhật bộ đếm hoặc episode. Pseudocode và kiểm thử phải chứng minh không đếm hai lần hoặc tạo thông báo lặp ngoài chính sách; không dựa vào một giả định queue luôn exactly-once.
+Consumers must tolerate duplicate events and concurrent instances when updating counters or episodes. Pseudocode and tests must prove no double-counting or unintended notification duplication occurs; never rely on an assumption that queues are always exactly-once.
 
-### 6.5. Giới hạn tài nguyên không được âm thầm xóa độ bao phủ
+### 6.5. Resource limits must not silently erase coverage
 
-Số candidate hoặc nguồn do bên ngoài tạo có thể rất lớn. Cần giới hạn trạng thái, TTL, quota và backpressure theo profile, đồng thời theo dõi việc loại bỏ hoặc giảm độ chính xác.
+Externally driven candidate or source counts can grow very large. Require state limits, TTLs, quotas, and backpressure per profile, while tracking drops or accuracy reductions.
 
-Nếu dùng phép ước lượng distinct để tiết kiệm tài nguyên, phải công bố sai số và ảnh hưởng ở gần ngưỡng. Biện pháp gây hậu quả lớn không nên dựa vào một con số xấp xỉ mà không có điều kiện kiểm chứng hoặc ngưỡng an toàn phù hợp.
+If approximate distinct counting is used to save resources, publish error bounds and near-threshold impacts. High-consequence actions should not rely on approximate numbers without verification conditions or safe thresholds.
 
-Không đưa từng candidate_ref hoặc IP thành label metric vận hành không giới hạn. Dữ liệu điều tra chi tiết thuộc kho được cấp quyền; metric sức khỏe dùng nhãn hữu hạn.
+Never turn individual `candidate_ref` or IP values into unbounded operational metric labels. Detailed investigative data belongs in an authorized store; health metrics use bounded labels.
 
-## 7. Triage, phản ứng và giảm gián đoạn
+## 7. Triage, response, and minimizing disruption
 
-### 7.1. Alert không tự trở thành quyền khóa tài khoản
+### 7.1. Alerts do not automatically authorize account locking
 
-Một response profile cần nêu ai hoặc thành phần nào được hành động, phạm vi, điều kiện, thời hạn, cách xác nhận kết quả và cách phục hồi. Các lựa chọn có thể gồm quan sát tăng cường, challenge chống tự động hóa, giới hạn tạm theo phạm vi, step-up hoặc điều tra phiên thành công liên quan.
+A response profile must state who or what component may act, scope, conditions, duration, outcome verification, and recovery steps. Options may include heightened observation, anti-automation challenges, scoped temporary limits, step-up auth, or investigating related successful sessions.
 
-OWASP cảnh báo cơ chế account lockout có thể bị lợi dụng để gây từ chối dịch vụ bằng cách khóa tài khoản của người khác. Vì vậy, ngưỡng alert và ngưỡng khóa không được đồng nhất một cách máy móc. [OWASP: Account Lockout](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#account-lockout)
+OWASP warns that account lockout mechanisms can be abused for denial of service by locking other people's accounts. Therefore, alert thresholds and lock thresholds must not be mechanically equated. [OWASP: Account Lockout](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#account-lockout)
 
-Trong ví dụ, BF-TARGET-01 tạo case và yêu cầu đánh giá, không mặc định khóa vĩnh viễn. Một phản ứng tự động mạnh hơn cần chính sách riêng cùng kiểm thử chặn nhầm và cơ chế khôi phục phù hợp.
+In the example, BF-TARGET-01 opens a case and requires assessment rather than locking permanently by default. Stronger automated responses need separate policy alongside false-block testing and proper recovery mechanisms.
 
-### 7.2. NAT và ngữ cảnh hợp lệ cần được đánh giá
+### 7.2. NAT and legitimate context must be assessed
 
-Một mạng trường học có thể có nhiều người đăng nhập cùng lúc và vài người nhập sai. Không kết luận một IP là một người, cũng không miễn toàn bộ mạng đó khỏi kiểm soát chỉ vì đã biết có NAT.
+A school network can have many simultaneous logins with some mistyped entries. Do not conclude one IP is one person, nor exempt that entire network from controls merely because NAT is known to exist.
 
-Có thể phân tích độ lan rộng, tỷ lệ thất bại theo mẫu số đúng, thời điểm sự kiện, lưu lượng bình thường và các tín hiệu khác đã được duyệt. Baseline không được ghi đè quy tắc credential hết hiệu lực hoặc bỏ qua bảo vệ xác thực cốt lõi.
+Analyze spread, failure ratios under proper denominators, timing, normal traffic, and other approved signals. Baselines must not override expired-credential rules or bypass core authentication protections.
 
-Ngoại lệ cho kiểm thử hoặc hệ thống hợp lệ phải có chủ sở hữu, phạm vi cụ thể, hạn và audit. Không tạo một whitelist chung cho toàn tổ chức rồi ngừng nhìn thấy tín hiệu từ đó.
+Exceptions for testing or legitimate systems require an owner, specific scope, expiration, and audit. Never create an organization-wide whitelist that stops visibility from that source.
 
-### 7.3. Đường xử lý và escalation
+### 7.3. Routing and escalation paths
 
-Mỗi loại alert cần owner queue, mức ưu tiên, nội dung tối thiểu, thời gian chờ ACK và đường nâng mức khi không có ACK hoặc khi bằng chứng thay đổi.
+Each alert type needs an owner queue, priority, minimum content, ACK wait time, and escalation path on missing ACK or changing evidence.
 
-ACK của hệ thống gửi hoặc HTTP thành công từ webhook không đồng nghĩa một người đã tiếp nhận. Cần phân biệt kênh đã nhận, case đã tạo, người đã xác nhận và kết luận xử lý.
+Delivery-system ACK or HTTP success from a webhook does not mean a human has taken ownership. Distinguish channel received, case created, human acknowledged, and handling concluded.
 
-Nếu kênh chính lỗi, dùng đường dự phòng đã được phép, không gửi nguyên dữ liệu cá nhân sang một nhóm rộng hơn chỉ để bảo đảm có thông báo. Lỗi gửi cũng phải được phát hiện ngoài chính kênh đang lỗi khi có yêu cầu đó.
+If the primary channel fails, use an authorized fallback path; do not blast personal data to a broader group just to ensure delivery. Delivery failures must also be detectable outside the failing channel itself where required.
 
-### 7.4. Client và thông báo cho người dùng
+### 7.4. Clients and user notifications
 
-Không trả thông tin detector nội bộ như bộ đếm còn lại, tên tài khoản tồn tại hoặc danh sách nguồn đang bị chặn cho người gọi chưa có quyền biết. Thông báo xác thực công khai phải giữ chính sách chống dò tài khoản của hệ thống.
+Never return internal detector info—such as remaining attempt counters, existing account names, or blocked source lists—to unauthorized callers. Public authentication messages must uphold the system's account-enumeration protections.
 
-Nếu thông báo cho chủ tài khoản, nội dung và đường liên hệ phải được kiểm soát. Không tự gửi email tới một địa chỉ vừa được kẻ gọi nhập mà chưa xác định đó là kênh của người cần nhận.
+If notifying an account owner, control both content and contact channel. Never automatically email an address just typed by a caller without confirming it belongs to the intended recipient.
 
-Challenge hoặc phục hồi không được yêu cầu người dùng gửi mật khẩu, OTP hoặc cookie cho đội hỗ trợ. Phản ứng cũng cần hạn chế notification storm, tránh biến một đợt thử credential thành spam người dùng hợp lệ.
+Challenges or recovery flows must not ask users to send passwords, OTPs, or cookies to support teams. Responses must also curb notification storms so credential-guessing waves do not spam legitimate users.
 
-## 8. Bộ yêu cầu có tiêu chí nghiệm thu
+## 8. Requirement set with acceptance criteria
 
-| ID | Phát biểu yêu cầu mẫu | Tiêu chí chấp nhận và bằng chứng |
+| ID | Sample requirement statement | Acceptance criteria and evidence |
 |---|---|---|
-| REQ-BF-01 | Nguồn sự kiện, loại kết quả và định nghĩa một lần thử đủ điều kiện phải được chốt theo cơ chế xác thực. | Fixture gồm sai credential, MFA, rate limit, token hết hạn và lỗi kỹ thuật; chỉ đúng nhóm được tính. |
-| REQ-BF-02 | Bộ đếm phải khử trùng theo lần thử có thẩm quyền, chịu được nhiều consumer và phát hiện kết quả mâu thuẫn. | Replay, event trùng khác ID và request thực sự mới cho kết quả đúng, không nhân số liệu hoặc bỏ lần thử khác. |
-| REQ-BF-03 | Bộ quy tắc phải có phạm vi theo đích, nguồn và tương quan phân tán phù hợp mô hình đe dọa. | Chạy các mẫu tập trung, lan rộng và nhiều nguồn; báo rõ phần chưa bao phủ thay vì chỉ có per-IP rule. |
-| REQ-BF-04 | Mỗi quy tắc phải định nghĩa cửa sổ, dấu so sánh, ngưỡng, event trễ, chất lượng và phiên bản. | Thử N-1, N, N+1, các mốc cửa sổ và clock skew; kết quả đúng hợp đồng. |
-| REQ-BF-05 | Một episode phải gom thông báo lặp nhưng vẫn cập nhật bằng chứng và nâng mức khi có điều kiện mới. | Giữ ngưỡng lâu, cooldown và thành công sau chuỗi nghi vấn; không tạo alert storm hoặc bỏ escalation. |
-| REQ-BF-06 | Alert phải có phạm vi, bằng chứng, mức tác động, độ tin cậy và owner; dữ liệu điều tra phải truy cập theo quyền. | Tái dựng kết quả từ phiên bản và bằng chứng; thử tài khoản hoặc tenant ngoài quyền. |
-| REQ-BF-07 | Từ phát hiện tới chuyển, ACK và escalation phải có các mốc đo cùng hành vi khi kênh lỗi. | Giả lập webhook lỗi, mất ACK và không có người nhận; trạng thái không bị báo đã xử lý sai. |
-| REQ-BF-08 | Phản ứng tự động phải có điều kiện, phạm vi, TTL và đường phục hồi; không khóa rộng từ tín hiệu yếu hoặc giả. | Thử NAT, header giả, nguồn không tin cậy và pattern hợp lệ; không gây tác động ngoài chính sách. |
-| REQ-BF-09 | Sampling, mất nguồn, queue trễ hoặc giới hạn trạng thái phải làm thay đổi trạng thái chất lượng rõ ràng. | Chặn nguồn, tăng lag và ép quota; không báo không có rủi ro chỉ vì không có dữ liệu. |
-| REQ-BF-10 | Credential, nội dung request và định danh gốc không cần thiết không được xuất hiện trong event, alert, ticket hoặc metric ngoài profile. | Fixture có mật khẩu, OTP, token và email; kiểm tra toàn đường dữ liệu, không chỉ dashboard. |
-| REQ-BF-11 | Ngoại lệ, suppression và thay đổi rule phải có quyền, phạm vi, hạn và audit; rollback không tắt bảo vệ cốt lõi. | Thêm whitelist, sửa ngưỡng, hết hạn và rollback; dữ liệu cùng quy tắc bắt buộc không biến mất âm thầm. |
-| REQ-BF-12 | Chất lượng detection phải được đánh giá bằng dữ liệu có nhãn, kịch bản hợp lệ, độ bao phủ và tác động người dùng. | Báo cáo phát hiện, cảnh báo sai, điều tra và giới hạn; không dùng số alert đơn thuần làm tiêu chí thành công. |
-| REQ-BF-13 | Restore phải giữ hoặc tái dựng đúng trạng thái episode, dedup, phiên bản và lịch sử phản ứng theo policy hiện hành. | Restore snapshot rồi replay; không nhân cảnh báo, sống lại ngoại lệ hết hạn hoặc gia hạn block ngoài điều kiện. |
+| REQ-BF-01 | Event sources, outcome types, and qualifying attempt definitions must align with authentication mechanisms. | Fixtures include wrong credentials, MFA, rate limits, expired tokens, and technical errors; only the right category counts. |
+| REQ-BF-02 | Counters must deduplicate by authoritative attempt, tolerate concurrent consumers, and detect conflicting outcomes. | Replays, duplicate events with different IDs, and genuinely new requests yield accurate results without double-counting or dropping distinct tries. |
+| REQ-BF-03 | Rule sets must cover target, source, and distributed correlation matching the threat model. | Run targeted, broad, and multi-source patterns; explicitly report uncovered gaps instead of having only per-IP rules. |
+| REQ-BF-04 | Each rule must define window, comparison operators, thresholds, late events, quality, and version. | Test N-1, N, N+1, window boundaries, and clock skew; results match contract. |
+| REQ-BF-05 | Episodes must group repeat notifications while still updating evidence and escalating on new conditions. | Sustained thresholds, cooldowns, and success after suspicious streaks; no alert storms or missed escalations. |
+| REQ-BF-06 | Alerts must include scope, evidence, impact, confidence, and owner; investigative data accesses are authorized. | Reconstruct results from versions and evidence; test unauthorized accounts or tenants. |
+| REQ-BF-07 | Detection-to-delivery, ACK, and escalation must have measurable milestones and channel-failure behavior. | Simulate webhook errors, missed ACKs, and unstaffed queues; statuses are not falsely marked handled. |
+| REQ-BF-08 | Automated reactions must have conditions, scope, TTL, and recovery paths; no broad locks from weak or spoofed signals. | Test NAT, spoofed headers, untrusted sources, and legitimate patterns; no out-of-policy impact. |
+| REQ-BF-09 | Sampling, lost sources, queue lag, or state limits must visibly alter data quality states. | Block sources, inject lag, and hit quotas; never report zero risk simply due to missing data. |
+| REQ-BF-10 | Credentials, request payloads, and unnecessary raw identifiers must not appear in events, alerts, tickets, or metrics outside profile. | Fixtures with passwords, OTPs, tokens, and emails; inspect entire data path, not just dashboards. |
+| REQ-BF-11 | Exceptions, suppressions, and rule changes require authorization, scope, expiry, and audit; rollbacks do not disable core protections. | Add whitelists, edit thresholds, expire, and roll back; data and mandatory rules do not silently vanish. |
+| REQ-BF-12 | Detection quality must be assessed using labeled data, legitimate scenarios, coverage, and user impact. | Report detections, false alerts, investigations, and limits; do not use raw alert counts alone as success criteria. |
+| REQ-BF-13 | Restores must preserve or accurately reconstruct episode state, dedup, versions, and reaction history per active policy. | Restore snapshot and replay; do not multiply alerts, revive expired exceptions, or extend blocks improperly. |
 
-## 9. Đo độ trễ, sức khỏe dữ liệu và chất lượng
+## 9. Measuring latency, data health, and quality
 
-### 9.1. Xác định mốc phát hiện
+### 9.1. Defining detection milestones
 
 ```text
-t_first     = lần thử đầu của mẫu đang xét
-t_threshold = thời điểm tập sự kiện đủ điều kiện vượt ngưỡng theo rule
-t_ingest    = lúc nhận được bằng chứng cuối cần cho việc đánh giá
-t_detect    = lúc quyết định alert được ghi bền vững
-t_deliver   = lúc kênh nhận xác nhận tiếp nhận theo hợp đồng
-t_ack       = lúc người hoặc bộ phận chịu trách nhiệm xác nhận
+t_first     = first attempt of the pattern under consideration
+t_threshold = time when the event set satisfies the rule threshold
+t_ingest    = when the final evidence needed for evaluation is received
+t_detect    = when the alert decision is durably persisted
+t_deliver   = when the intake channel acknowledges receipt per contract
+t_ack       = when the accountable person or team acknowledges
 ```
 
-Độ trễ phát hiện sau ngưỡng khác với thời gian từ lần thử đầu. Cần đo riêng đường nhận dữ liệu và xử lý; không tính từ lúc worker bắt đầu rồi bỏ qua thời gian event đã chờ trong queue.
+Post-threshold detection latency differs from time since the first attempt. Measure data-delivery and processing segments separately; do not measure solely from worker start while ignoring queue wait time.
 
-Nếu không có thời gian nguồn đáng tin hoặc dữ liệu đủ, trạng thái đo phải nêu giới hạn. Không đặt độ trễ bằng không khi thiếu timestamp hoặc lùi mốc để làm số liệu đẹp hơn.
+Without trusted source times or sufficient data, measurement status must state its limitations. Never set latency to zero on missing timestamps or shift milestones to make numbers look better.
 
-### 9.2. Mục tiêu minh họa
+### 9.2. Illustrative targets
 
-Trên môi trường và tải tham chiếu đã ghi, một dự án có thể đặt:
+On the documented reference environment and load, a project might set:
 
-- Alert đủ điều kiện được quyết định trong tối đa 30 giây từ `t_threshold` khi độ trễ nguồn nằm trong điều kiện đã định.
-- Kênh trực nhận alert trong tối đa 60 giây từ quyết định đã commit.
-- Chuyển escalation nếu không có ACK trong 5 phút với queue được tổ chức bố trí trực tương ứng.
-- Phát hiện nguồn bắt buộc ngừng gửi hoặc lag vượt ngưỡng qua cơ chế sức khỏe riêng, không chờ có brute-force alert.
+- Qualifying alerts decided within at most 30 seconds of `t_threshold` when source latency stays within defined bounds.
+- On-call channel receives alerts within at most 60 seconds of committed decision.
+- Escalation triggers if unacknowledged within 5 minutes for queues staffed with corresponding on-call coverage.
+- Mandatory sources stopping or lagging past thresholds are detected via separate health mechanisms without waiting for a brute-force alert.
 
-Đây là ví dụ để viết yêu cầu đo được, không phải cam kết mặc định của công cụ. Cần nêu tải, tần suất đánh giá, nguồn, event trễ và điều kiện outage; đo trên cả kịch bản bình thường lẫn suy giảm.
+These are examples for writing measurable requirements, not default tool guarantees. Specify load, evaluation cadence, sources, late events, and outage conditions; measure across both normal and degraded scenarios.
 
-### 9.3. Không nhầm yên lặng với an toàn
+### 9.3. Do not confuse silence with safety
 
-Không có event có thể do không có lần thử, nguồn hỏng, collector chặn, schema mới bị từ chối hoặc pipeline mất quyền đọc. Cần phân biệt số không có bằng chứng với trạng thái chưa biết do thiếu dữ liệu.
+Absence of events may mean zero attempts, broken sources, blocked collectors, rejected new schemas, or lost read permissions. Distinguish zero-with-evidence from unknown-due-to-missing-data.
 
-Độ bao phủ nên nêu endpoint, realm, giai đoạn, tenant và nguồn bắt buộc đang hoạt động. Giảm độ chính xác distinct, mất trạng thái do quota hoặc xoay tham chiếu giữa cửa sổ đều cần được nhìn thấy.
+Coverage should list active endpoints, realms, stages, tenants, and mandatory sources. Distinct-count accuracy degradation, quota state drops, or mid-window reference rotations must all be visible.
 
-### 9.4. Đánh giá chất lượng mà không phóng đại
+### 9.4. Evaluating quality without exaggeration
 
-Với tập dữ liệu có nhãn, có thể đo tỷ lệ mẫu rủi ro đã biết được phát hiện và tỷ lệ alert được xác nhận là đáng xử lý. Trong production, các trường hợp chưa từng phát hiện thường thiếu nhãn, nên kết luận về false negative có giới hạn.
+On labeled datasets, measure the rate of known risk patterns detected and the proportion of alerts confirmed actionable. In production, undetected cases usually lack labels, bounding conclusions about false negatives.
 
-Cần theo dõi alert lặp, thời gian triage, số người bị challenge hoặc chặn nhầm, tỷ lệ phục hồi và kết quả điều tra. Ít alert hơn không tự chứng minh tốt hơn nếu nguồn đã dừng hoặc suppression quá rộng.
+Track repeat alerts, triage times, users wrongly challenged or blocked, recovery rates, and investigation outcomes. Fewer alerts do not prove improvement if sources stopped or suppression became overly broad.
 
-Credential stuffing có thể thành công mà không tạo chuỗi thất bại lớn. Phần bao phủ đó cần các tín hiệu xác thực hoặc phiên bổ sung phù hợp; không tuyên bố rule đếm sai bao phủ toàn bộ chiếm tài khoản.
+Credential stuffing can succeed without producing a large failure streak. That coverage requires appropriate authentication or session signals; do not claim failure-counting rules cover all account takeover.
 
-## 10. Thiết kế kiểm thử theo quy tắc và đường giao nhận
+## 10. Designing tests around rules and delivery paths
 
-### 10.1. Fixture phải có số đếm kỳ vọng độc lập
+### 10.1. Fixtures must carry independent expected counts
 
-Bộ dữ liệu thử cần có attempt ID, source, realm, candidate, nguồn mạng và thời gian được kiểm soát. Tạo riêng các loại kết quả, event trùng, event trễ, đồng hồ sai và traffic hợp lệ để biết chính xác điều gì phải được tính.
+Test datasets need controlled attempt IDs, sources, realms, candidates, network sources, and timestamps. Explicitly create distinct outcome types, duplicate events, late events, skewed clocks, and legitimate traffic to know exact expected counts.
 
-Không dùng số đếm do chính detector xuất làm giá trị kỳ vọng duy nhất. Nếu detector bỏ cùng một loại event trong cả phần đếm và báo cáo, kết quả có thể tự khớp nhưng vẫn sai.
+Never use counts output by the detector itself as the sole expected value. If the detector drops the same event type in both counting and reporting, results may self-match while still being wrong.
 
-Mọi lần thử phải dùng tài khoản và endpoint thử được phép, hoặc replay sự kiện tổng hợp vào đường kiểm thử. Không tạo hàng loạt request vào hệ thống thật chỉ để chứng minh rule hoạt động.
+All tests must use authorized test accounts and endpoints, or replay synthetic events into a test pipeline. Never blast requests at live production systems just to prove a rule fires.
 
-### 10.2. Ma trận ca thử
+### 10.2. Test case matrix
 
-| Ca thử | Thiết lập hoặc thao tác | Kết quả mong đợi |
+| Test case | Setup or action | Expected outcome |
 |---|---|---|
-| TC-BF-01 | BF-TARGET-01 có 9 lần đủ điều kiện trong cửa sổ | Chưa vượt ngưỡng 10; không tạo episode do rule này |
-| TC-BF-02 | Thêm lần thử khác nhau thứ 10 | Tạo alert đúng khóa, thời gian, phiên bản và bằng chứng |
-| TC-BF-03 | Tiếp tục thêm các lần thử trong cùng episode | Cập nhật bằng chứng; không gửi alert mới ở mọi lần chạy ngoài policy |
-| TC-BF-04 | Event đúng mốc đầu mở, cuối đóng của cửa sổ | Đếm đúng interval đã định, không lệch một lần ở ngưỡng |
-| TC-BF-05 | Replay cùng event hoặc cùng lần thử được ghi lại theo hợp đồng | Không tăng distinct attempts; xung đột nội dung được phát hiện riêng |
-| TC-BF-06 | Client thực sự tạo request mới dù dữ liệu credential giống nhau | Được tính theo định nghĩa lần thử, không bị bỏ chỉ vì client giữ một ID cũ |
-| TC-BF-07 | Lỗi MFA, token hết hạn, dependency error và rate limit | Không gộp vào primary_rejected; tín hiệu riêng vẫn được quan sát |
-| TC-BF-08 | Một nguồn thử nhiều candidate vượt điều kiện BF-SOURCE-02 | Có mẫu lan rộng; không khẳng định chắc chắn cùng mật khẩu hoặc credential stuffing |
-| TC-BF-09 | Nhiều nguồn cùng thử một candidate, mỗi nguồn dưới ngưỡng riêng | Quy tắc theo đích hoặc phân tán vẫn hoạt động theo phạm vi |
-| TC-BF-10 | Mẫu chậm qua nhiều cửa sổ | Đánh giá theo rule dài đã chọn; không tuyên bố bao phủ nếu chưa có quy tắc tương ứng |
-| TC-BF-11 | Event trễ trong và ngoài allowed lateness | Cập nhật hoặc đánh dấu theo policy, không mất im lặng hay nhân episode |
-| TC-BF-12 | Nguồn có timestamp tương lai, lệch đồng hồ hoặc thiếu thời gian | Không làm sai cửa sổ không kiểm soát; chất lượng dữ liệu được phản ánh |
-| TC-BF-13 | Nhiều người hợp lệ dùng chung NAT với một số lần sai | Rule giữ semantics đã định; phản ứng không khóa rộng trái policy, có đánh giá alert sai |
-| TC-BF-14 | Header IP, tenant hoặc candidate do nguồn không tin cậy gửi | Không biến thành sự kiện có thẩm quyền hoặc tác động người khác |
-| TC-BF-15 | authn.completed sau một chuỗi nghi vấn | Giữ bằng chứng detection; nâng mức nếu policy yêu cầu, không kết luận chắc chắn bị chiếm |
-| TC-BF-16 | Cooldown đang hiệu lực nhưng mức rủi ro tăng | Không spam thông báo thường, vẫn có escalation theo điều kiện |
-| TC-BF-17 | Webhook lỗi, ACK mất hoặc queue không có người nhận | Retry có kiểm soát, trạng thái rõ và escalation; không báo đã xử lý |
-| TC-BF-18 | Nguồn dừng, event bị sampling hoặc trạng thái bị loại do quota | Có trạng thái suy giảm và health alert, không báo dữ liệu bằng không là an toàn |
-| TC-BF-19 | Whitelist hoặc suppression hết hạn | Chấm dứt ngoại lệ đúng mốc; không tiếp tục che tín hiệu ngoài phạm vi |
-| TC-BF-20 | Restore rồi replay event và outbox | Không tạo episode sai hoặc nhân thông báo ngoài policy; quản lý kết quả giao nhận chưa rõ |
-| TC-BF-21 | Người tenant A mở evidence hoặc API case tenant B | Không đọc, sửa hoặc xác nhận cảnh báo ngoài quyền |
-| TC-BF-22 | Fixture có password, OTP, token và email trong nhánh lỗi | Không lộ vào log, alert, ticket, nhãn metric hoặc kênh dự phòng ngoài profile |
+| TC-BF-01 | BF-TARGET-01 has 9 qualifying attempts in window | Below threshold 10; no episode created by this rule |
+| TC-BF-02 | Add 10th distinct attempt | Alert created with proper key, time, version, and evidence |
+| TC-BF-03 | Continue adding attempts in the same episode | Updates evidence; no new alert sent on every run outside policy |
+| TC-BF-04 | Events on exact open-start and closed-end window bounds | Counted per defined interval without off-by-one errors at threshold |
+| TC-BF-05 | Replay same event or re-logged attempt per contract | Does not inflate distinct attempts; content conflicts detected separately |
+| TC-BF-06 | Client generates genuinely new requests even with identical credentials | Counted per attempt definition; not dropped because client kept an old ID |
+| TC-BF-07 | MFA errors, expired tokens, dependency errors, and rate limits | Not merged into primary_rejected; separate signals still observed |
+| TC-BF-08 | One source attempts multiple candidates crossing BF-SOURCE-02 | Spread pattern detected; does not assert same password or credential stuffing with certainty |
+| TC-BF-09 | Multiple sources attempt one candidate, each below individual threshold | Target-based or distributed rule works within scope |
+| TC-BF-10 | Slow pattern spanning multiple windows | Evaluated under chosen long rule; coverage not claimed if no such rule exists |
+| TC-BF-11 | Late events within and outside allowed lateness | Updated or flagged per policy; neither silently lost nor multiplying episodes |
+| TC-BF-12 | Source with future timestamps, clock skew, or missing time | Does not corrupt windows uncontrolled; data quality reflected |
+| TC-BF-13 | Multiple legitimate users behind shared NAT with some failures | Rule keeps defined semantics; responses do not lock broadly against policy; false alerts assessed |
+| TC-BF-14 | IP, tenant, or candidate headers sent by untrusted sources | Never turned into authoritative events or impacts on others |
+| TC-BF-15 | `authn.completed` after suspicious streak | Retains detection evidence; escalates if policy requires; does not conclude certain compromise |
+| TC-BF-16 | Cooldown active while risk level rises | Does not spam routine notices; escalation still triggers under conditions |
+| TC-BF-17 | Webhook error, lost ACK, or unstaffed queue | Controlled retry, clear status, and escalation; not marked handled |
+| TC-BF-18 | Source stopped, events sampled, or state dropped due to quota | Degraded status and health alert; zero data not reported as safe |
+| TC-BF-19 | Whitelist or suppression expires | Exception terminates at exact cutoff; stops hiding out-of-scope signals |
+| TC-BF-20 | Restore and replay events and outbox | No false episodes or policy-violating repeat notices; handles uncertain prior delivery outcomes |
+| TC-BF-21 | Tenant A user opens tenant B evidence or case APIs | Cannot read, edit, or acknowledge alerts outside authorization |
+| TC-BF-22 | Fixtures containing passwords, OTPs, tokens, and emails in error paths | Not leaked into logs, alerts, tickets, metric labels, or fallback channels outside profile |
 
-### 10.3. Tiêu chí Given–When–Then
+### 10.3. Given–When–Then criteria
 
 ```gherkin
-Scenario: Event trùng không làm đủ ngưỡng brute-force alert
-  Given rule BF-TARGET-01 yêu cầu ít nhất 10 lần thử khác nhau trong 5 phút
-    And đã có 9 lần thử đủ điều kiện của cùng candidate trong realm thử
-  When event kết quả của lần thử thứ 9 được giao lại nhiều lần
-  Then số lần thử khác nhau vẫn là 9
-    And rule này chưa tạo episode vượt ngưỡng
-  When một lần thử đủ điều kiện mới thứ 10 được tiếp nhận
-  Then một episode được tạo theo khóa gom đã định
-    And bằng chứng có đúng phiên bản rule và phạm vi cửa sổ
+Scenario: Duplicate events do not reach brute-force alert threshold
+  Given rule BF-TARGET-01 requires at least 10 distinct attempts in 5 minutes
+    And 9 qualifying attempts for the same candidate exist in the test realm
+  When the outcome event of the 9th attempt is redelivered multiple times
+  Then distinct attempt count remains 9
+    And this rule has not created a threshold-exceeding episode
+  When a new 10th qualifying attempt is ingested
+  Then an episode is created under the defined grouping key
+    And evidence contains the exact rule version and window scope
 ```
 
-Ca thử cần chạy qua consumer và kho trạng thái dùng trong môi trường thử, kể cả nhiều consumer cạnh tranh. Một mock chỉ xác nhận hàm so sánh `count >= 10` chưa chứng minh idempotency hoặc semantics cửa sổ.
+Tests must run through the consumers and state stores used in test environments, including concurrent consumers. A mock asserting `count >= 10` does not prove idempotency or window semantics.
 
-### 10.4. Kiểm thử đầu cuối và cảnh báo sức khỏe
+### 10.4. End-to-end and health alert testing
 
-Dùng tín hiệu tổng hợp có nhãn kiểm thử để kiểm chứng nguồn, pipeline, rule, episode, kênh nhận, ACK và escalation. Phải có điều kiện tránh kích hoạt block hoặc thông báo thật ngoài phạm vi thử.
+Use synthetic signals with test labels to verify sources, pipelines, rules, episodes, intake channels, ACKs, and escalations. Ensure safeguards prevent triggering real blocks or external alerts outside test scope.
 
-Một synthetic test thành công không chứng minh mọi realm đều được bao phủ. Lịch kiểm tra cần xét danh mục nguồn và có ca phù hợp các đường quan trọng, đặc biệt sau thay đổi routing, schema hoặc thông tin xác thực của kênh gửi.
+One passing synthetic test does not prove every realm is covered. Test schedules must examine the source catalog and cover critical paths, especially after routing, schema, or delivery-credential changes.
 
-Nếu kênh cảnh báo chính đang hỏng, health alert chỉ gửi qua chính kênh đó không đủ theo mục tiêu độc lập đã đặt. Cần đường hoặc phép kiểm tra phù hợp để người có trách nhiệm biết có vấn đề.
+If the primary alert channel is down, a health alert sent solely over that broken channel does not meet independence targets. Require an appropriate path or check so accountable people know something failed.
 
-### 10.5. Giới hạn của kết luận kiểm thử
+### 10.5. Limits of test conclusions
 
-Báo cáo cần nêu bộ fixture, tải, nguồn, rule, phiên bản, trạng thái dữ liệu và endpoint đã quan sát. Không suy ra phát hiện mọi tấn công từ việc ba rule minh họa đều sinh alert.
+Reports must state fixtures, load, sources, rules, versions, data states, and observed endpoints. Do not extrapolate full attack detection from all three illustrative rules firing alerts.
 
-Mẫu lạm dụng dưới ngưỡng, credential đã đúng từ lần đầu hoặc phương thức xác thực ngoài phạm vi có thể không bị các rule này nhận ra. Phần đó phải được nêu như giới hạn và nối với các lớp kiểm soát hoặc yêu cầu khác phù hợp.
+Sub-threshold abuse, credentials valid on the first try, or out-of-scope auth methods may go undetected by these rules. State those as limitations linked to other appropriate control layers or requirements.
 
-## 11. Vận hành quy tắc và bảo vệ dữ liệu cảnh báo
+## 11. Rule operations and protecting alert data
 
-### 11.1. Triển khai và điều chỉnh có bằng chứng
+### 11.1. Evidence-based rollout and tuning
 
-Một quy tắc mới có thể chạy ở chế độ quan sát trước khi bật phản ứng mạnh, với phạm vi, thời gian và tiêu chí đánh giá rõ. Cần biết có bao nhiêu alert trùng, trường hợp hợp lệ nào bị ảnh hưởng và đội trực có thể xử lý khối lượng đó không.
+A new rule can run in observation mode before enabling strong reactions, with explicit scope, duration, and evaluation criteria. Know how many duplicate alerts arise, which legitimate cases are affected, and whether on-call can handle the volume.
 
-Thay ngưỡng, cửa sổ, nguồn hoặc logic candidate đều là thay đổi semantics. Lưu phiên bản, người chịu trách nhiệm, lý do và kết quả kiểm thử. Nếu đổi khóa tương quan, cần kế hoạch cho episode cùng trạng thái đang tồn tại, không tự đếm lại mọi dữ liệu như một đợt mới.
+Changing thresholds, windows, sources, or candidate logic changes semantics. Record versions, owners, rationale, and test results. If correlation keys change, plan for existing episodes and state rather than recounting all data as a brand-new wave.
 
-Rollback cần trả hệ thống về trạng thái được chấp nhận mà không tắt rate limiting, audit hoặc xác thực cốt lõi. Không xóa lịch sử case chỉ để dashboard bớt nhiễu sau một lần phát hành sai.
+Rollbacks must return the system to an acceptable state without disabling rate limiting, auditing, or core authentication. Do not delete case history just to make dashboards look quieter after a bad release.
 
-### 11.2. Suppression và ngoại lệ có phạm vi
+### 11.2. Scoped suppressions and exceptions
 
-Phân biệt ít nhất ba thao tác: ngừng tính một nguồn không đủ điều kiện, vẫn phát hiện nhưng gom thông báo và miễn một phản ứng đã xác định. Chúng có tác động khác nhau và không nên được gộp thành một cờ `ignore`.
+Distinguish at least three operations: excluding an ineligible source from counting, continuing detection while grouping notifications, and exempting a defined reaction. These have different impacts and should not collapse into one `ignore` flag.
 
-Ngoại lệ cần người chịu trách nhiệm, điều kiện, phạm vi realm hoặc đối tượng, hạn và audit. Phải tiếp tục thấy dữ liệu sức khỏe và lượng tín hiệu bị ảnh hưởng theo cách không lộ dữ liệu.
+Exceptions need owners, conditions, realm or object scopes, expirations, and audits. Health metrics and affected signal volumes must remain visible without leaking sensitive data.
 
-Không cho một người chỉ có quyền xử lý case tự sửa rule toàn hệ thống hoặc thêm IP vào whitelist vô hạn. Sự phân tách quyền phải được thực thi ở API và công cụ quản trị, không chỉ trên giao diện.
+Do not let someone authorized only to handle cases edit system-wide rules or add permanent IP whitelists. Privilege separation must be enforced at APIs and admin tools, not only in the UI.
 
-### 11.3. Vòng đời dữ liệu và bộ nhớ detector
+### 11.3. Data lifecycle and detector memory
 
-Thời hạn trạng thái cửa sổ cần đủ cho khoảng đánh giá, event trễ và cơ chế replay được hỗ trợ. TTL quá ngắn có thể làm mất lần thử trước khi cần, còn giữ vô hạn làm tăng rủi ro riêng tư và chi phí.
+Window state retention must cover evaluation spans, late events, and supported replay. Too short a TTL loses attempts prematurely; indefinite retention increases privacy risks and costs.
 
-Bằng chứng case, event nguồn, tham chiếu candidate, dữ liệu mạng và nhật ký phản ứng có thể có retention khác nhau theo mục đích đã duyệt. Không giữ cả payload credential vì muốn điều tra dài hạn.
+Case evidence, source events, candidate references, network data, and reaction logs may have different retentions per approved purpose. Do not keep full credential payloads just for long-term investigation.
 
-Nếu dữ liệu nguồn đã được loại bỏ, case phải phản ánh giới hạn tái dựng. Không tiếp tục khẳng định có thể kiểm tra lại đầy đủ chỉ từ một số đếm cũ không còn bằng chứng hỗ trợ.
+If source data has been purged, cases must reflect reconstruction limits. Do not continue claiming full re-verification is possible from an old count lacking supporting evidence.
 
-Log, export, alert qua email, ticket, bản sao backup và kênh dự phòng đều thuộc vòng đời. Tham chiếu giả danh vẫn có thể liên kết hoạt động và phải được bảo vệ; nó không tự biến thành dữ liệu công khai.
+Logs, exports, email alerts, tickets, backups, and fallback channels all fall under the lifecycle. Pseudonymous references can still link activity and must be protected; they do not automatically become public data.
 
-### 11.4. Phục hồi và thay đổi hệ thống xác thực
+### 11.4. Recovery and authentication system changes
 
-Restore có thể đưa lại episode đã đóng, ngoại lệ đã hết hạn, trạng thái dedup cũ hoặc outbox chưa biết đã gửi. Cần đối soát với trạng thái hiện hành, thời gian và kết quả giao nhận được biết trước khi mở gửi lại.
+Restores can reintroduce closed episodes, expired exceptions, old dedup state, or outboxes with unknown delivery status. Reconcile against current state, time, and known delivery results before resuming sending.
 
-Nếu provider thông báo không hỗ trợ idempotency và kết quả lần gửi trước chưa rõ, quy trình cần quản lý tình huống đó; không khẳng định có exactly-once delivery mà thiếu cơ chế thực tế. Dù vậy, không được tự tạo một episode nghiệp vụ mới chỉ vì retry thông báo.
+If a notification provider lacks idempotency and prior send status is unknown, procedures must manage that situation; never claim exactly-once delivery without real mechanisms. Regardless, never create a new business episode merely because a notification retried.
 
-Thay IdP, cơ chế MFA, định nghĩa event hoặc proxy có thể làm thay ý nghĩa `authn.primary_rejected` và nguồn mạng. Cần kiểm tra lại rule, số đếm và mức bao phủ trước khi phụ thuộc vào pipeline mới.
+Changing IdPs, MFA mechanisms, event definitions, or proxies can alter the meaning of `authn.primary_rejected` and network sources. Re-verify rules, counts, and coverage before relying on the new pipeline.
 
-### 11.5. Runbook cho người xử lý
+### 11.5. Responder runbooks
 
-Runbook nên giúp xác minh sức khỏe dữ liệu, phạm vi thời gian, loại rule, chủ thể được thử, mạng quan sát, phản ứng đã áp dụng và hoạt động thành công liên quan nếu có.
+Runbooks should guide verifying data health, time scope, rule type, targeted entity, observed networks, applied reactions, and related successful activity if any.
 
-Không đánh dấu “đã chiếm tài khoản” chỉ vì vượt ngưỡng. Kết luận cần phân biệt mẫu đáng điều tra, client lỗi, người dùng quên credential, hoạt động thử hợp lệ và sự cố có bằng chứng bổ sung.
+Do not mark "account compromised" solely for crossing a threshold. Conclusions must distinguish patterns worth investigating, buggy clients, forgotten credentials, authorized test activity, and incidents with supplemental evidence.
 
-Nếu cần thực hiện phản ứng, kiểm tra đúng đối tượng và phạm vi, hậu quả chặn nhầm, TTL cùng đường phục hồi. Ghi lại quyết định, căn cứ, người thực hiện và kết quả áp dụng, không chỉ trạng thái đóng ticket.
+If executing a response, verify the exact target and scope, false-block impacts, TTL, and recovery paths. Record decisions, rationale, executor, and actual outcomes—not merely ticket-closed statuses.
 
-## 12. Truy vết yêu cầu từ rủi ro tới bằng chứng
+## 12. Requirement traceability from risk to evidence
 
-| Rủi ro | Yêu cầu liên quan | Quyết định kiến trúc | Bằng chứng chính | Chủ sở hữu ví dụ |
+| Risk | Related requirements | Architectural decisions | Key evidence | Example owners |
 |---|---|---|---|---|
-| R-BF-01, R-BF-02 | REQ-BF-03, REQ-BF-04 | Quy tắc theo đích, nguồn và nhiều cửa sổ | TC-BF-08 đến TC-BF-10 | Nhóm detection, danh tính |
-| R-BF-03 | REQ-BF-03, REQ-BF-05 | Lịch sử detection tách bộ đếm bảo vệ, escalation theo ngữ cảnh | TC-BF-15, TC-BF-16 | Nhóm danh tính, an ninh |
-| R-BF-04 | REQ-BF-01, REQ-BF-02 | Nguồn kết quả có thẩm quyền, attempt ID và consumer idempotent | TC-BF-05 đến TC-BF-07 | Nhóm ứng dụng, pipeline |
-| R-BF-05 | REQ-BF-04, REQ-BF-09 | Cửa sổ, allowed lateness, chất lượng và health signal | TC-BF-04, TC-BF-11, TC-BF-12, TC-BF-18 | Nhóm logging, vận hành |
-| R-BF-06 | REQ-BF-01, REQ-BF-08 | Ngữ cảnh realm, tenant và proxy đáng tin | TC-BF-14 | Nhóm nền tảng, danh tính |
-| R-BF-07 | REQ-BF-05, REQ-BF-11, REQ-BF-12 | Episode, suppression có hạn và đánh giá ngữ cảnh hợp lệ | TC-BF-03, TC-BF-13, TC-BF-19 | Nhóm detection, sản phẩm |
-| R-BF-08 | REQ-BF-08 | Response profile có điều kiện, TTL và đường phục hồi | TC-BF-13, TC-BF-14; kiểm tra kết quả phản ứng | Nhóm an ninh, nghiệp vụ |
-| R-BF-09 | REQ-BF-06, REQ-BF-10 | Evidence có quyền, tham chiếu bảo vệ và nội dung tối thiểu | TC-BF-21, TC-BF-22 | Chủ sở hữu dữ liệu, quyền riêng tư |
-| R-BF-10 | REQ-BF-07, REQ-BF-09, REQ-BF-13 | Outbox, ACK, escalation, synthetic test và đối soát restore | TC-BF-17, TC-BF-18, TC-BF-20 | Nhóm vận hành, nền tảng |
+| R-BF-01, R-BF-02 | REQ-BF-03, REQ-BF-04 | Target-based, source-based, and multi-window rules | TC-BF-08 to TC-BF-10 | Detection, identity teams |
+| R-BF-03 | REQ-BF-03, REQ-BF-05 | Detection history separate from protective counters; context escalation | TC-BF-15, TC-BF-16 | Identity, security teams |
+| R-BF-04 | REQ-BF-01, REQ-BF-02 | Authoritative outcome source, attempt IDs, and idempotent consumers | TC-BF-05 to TC-BF-07 | Application, pipeline teams |
+| R-BF-05 | REQ-BF-04, REQ-BF-09 | Windows, allowed lateness, data quality, and health signals | TC-BF-04, TC-BF-11, TC-BF-12, TC-BF-18 | Logging, operations teams |
+| R-BF-06 | REQ-BF-01, REQ-BF-08 | Realm context, tenant, and trusted proxy chain | TC-BF-14 | Platform, identity teams |
+| R-BF-07 | REQ-BF-05, REQ-BF-11, REQ-BF-12 | Episodes, time-limited suppressions, and valid-context evaluation | TC-BF-03, TC-BF-13, TC-BF-19 | Detection, product teams |
+| R-BF-08 | REQ-BF-08 | Scoped, TTL-bound response profiles with recovery paths | TC-BF-13, TC-BF-14; response outcome checks | Security, business teams |
+| R-BF-09 | REQ-BF-06, REQ-BF-10 | Authorized evidence, protected references, and minimal content | TC-BF-21, TC-BF-22 | Data owners, privacy |
+| R-BF-10 | REQ-BF-07, REQ-BF-09, REQ-BF-13 | Outbox, ACK, escalation, synthetic tests, and restore reconciliation | TC-BF-17, TC-BF-18, TC-BF-20 | Operations, platform teams |
 
-Mỗi yêu cầu cần phạm vi, chủ sở hữu và trạng thái kiểm chứng. Khi thay rule hoặc dữ liệu nguồn, cập nhật cả mục tiêu phát hiện, tiêu chí vận hành và ca thử, không chỉ số ngưỡng.
+Every requirement needs scope, an owner, and verification status. When changing rules or source data, update detection goals, operational criteria, and test cases—not only threshold numbers.
 
-Một kết quả đạt phải cho biết mẫu nào được phát hiện, dữ liệu đủ đến đâu, ai nhận alert và hành động nào đã được áp dụng. Những phần chưa kiểm chứng hoặc ngoài mô hình đe dọa cần được nêu rõ.
+A passing result must show which patterns are detected, how complete data was, who received alerts, and what actions applied. Unverified items or things outside the threat model must be explicitly stated.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Một nền tảng học cảnh báo khi một IP có 10 response `401` trong 5 phút. Gateway và auth service đều đẩy log nên cùng lần thử bị đếm hai lần. Rule không có distinct attempt ID, nguồn mạng lấy trực tiếp từ header client và mọi alert lập tức khóa tài khoản 24 giờ. Kênh gửi chỉ có một webhook không theo dõi ACK. Khi webhook lỗi, dashboard vẫn xanh. Đăng nhập thành công xóa toàn bộ lịch sử phát hiện.
+A learning platform alerts whenever one IP receives 10 `401` responses within 5 minutes. Both the gateway and auth service push logs, causing the same attempt to be counted twice. The rule lacks a distinct attempt ID, network source comes straight from client headers, and every alert immediately locks the account for 24 hours. Delivery relies on a single webhook without ACK tracking. When the webhook fails, the dashboard stays green. A successful login wipes all detection history.
 
-Hãy lập đặc tả cải tiến:
+Build an improved specification:
 
-1. Phân biệt lần thử credential, lỗi token, MFA, rate limit và lỗi kỹ thuật; chọn nguồn có thẩm quyền.
-2. Thiết kế schema, candidate_ref, attempt ID, nguồn mạng và phạm vi realm hoặc tenant.
-3. Viết ít nhất ba rule bổ sung, nêu cửa sổ, ngưỡng, dấu so sánh, event trễ và giới hạn kết luận.
-4. Thiết kế episode, cooldown, điều kiện đóng, nâng mức và kênh ACK–escalation.
-5. Viết ít nhất sáu yêu cầu có mã, chủ sở hữu, hành vi khi lỗi và tiêu chí chấp nhận.
-6. Chọn phản ứng có phạm vi, TTL và phục hồi, giải thích cách tránh NAT hoặc khóa tài khoản bị lạm dụng.
-7. Lập ca thử N-1, N, N+1, ranh giới cửa sổ, event trùng, nhiều nguồn, sự kiện thành công và nguồn mất dữ liệu.
-8. Đề xuất vòng đời bằng chứng, ngoại lệ, restore và cách đo cảnh báo sai cùng độ bao phủ còn thiếu.
+1. Distinguish credential attempts, token errors, MFA, rate limits, and technical errors; select the authoritative source.
+2. Design the schema, `candidate_ref`, attempt ID, network source, and realm or tenant scope.
+3. Write at least three complementary rules specifying windows, thresholds, comparison operators, late events, and conclusion limits.
+4. Design episodes, cooldowns, closing criteria, escalation, and ACK–escalation channels.
+5. Write at least six numbered requirements with IDs, owners, failure behaviors, and acceptance criteria.
+6. Choose scoped responses with TTLs and recovery, explaining how to prevent NAT issues or lockout abuse.
+7. Design tests for N-1, N, N+1, window boundaries, duplicate events, multiple sources, success events, and lost-data sources.
+8. Propose lifecycles for evidence, exceptions, restores, and measuring false alerts alongside missing coverage.
 
-Một thiết kế đầy đủ phải nối được sự kiện đáng tin cậy, quy tắc có semantics rõ, alert có người chịu trách nhiệm và phản ứng đúng phạm vi. Khi đi cùng phép đo, bằng chứng và giới hạn quyền riêng tư, alert theo brute force trở thành yêu cầu monitoring và detection cụ thể, đo được và có thể kiểm chứng.
+A complete design must connect trusted events, clear rule semantics, accountable alert handlers, and properly scoped responses. Paired with measurements, evidence, and privacy boundaries, brute-force alerting becomes a concrete, measurable, and verifiable monitoring and detection requirement.

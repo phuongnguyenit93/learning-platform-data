@@ -1,478 +1,478 @@
-# Bỏ qua service account
+# Ignoring service accounts
 
-## 1. Anti-pattern: chỉ quản lý người đăng nhập, bỏ quên danh tính chạy hệ thống
+## 1. Anti-pattern: managing human logins while forgetting identities running systems
 
-Một chương trình quản lý truy cập đặc quyền (Privileged Access Management — PAM) có thể kiểm soát chặt tài khoản quản trị viên nhưng vẫn để ứng dụng, agent và tác vụ định kỳ sử dụng quyền rất lớn mà không được kiểm kê. Đây là anti-pattern **bỏ qua service account**: coi tài khoản dịch vụ là chi tiết vận hành của ứng dụng, nằm ngoài phạm vi quản trị đặc quyền.
+A Privileged Access Management (PAM) program may tightly govern administrator accounts while letting applications, agents, and scheduled jobs exercise broad uninventoried rights. This is the **ignoring service accounts** anti-pattern: treating service accounts as application operational details lying outside privileged access governance.
 
-Service account là danh tính được một dịch vụ, tiến trình hoặc tác vụ tự động sử dụng để truy cập tài nguyên. Tùy hệ thống, nó có thể là tài khoản hệ điều hành, người dùng cơ sở dữ liệu, danh tính ứng dụng, tài khoản cloud hoặc một principal đại diện cho workload. Không phải mọi nền tảng đều gọi các đối tượng này bằng cùng một tên.
+A service account is an identity used by a service, process, or automated job to access resources. Depending on the system, it may be an OS account, database user, application identity, cloud account, or workload principal. Platforms do not all call these objects by the same name.
 
-Một tài khoản dịch vụ không nhất thiết có đặc quyền. Tuy nhiên, nó cần được đánh giá nếu có thể đọc dữ liệu nhạy cảm, ghi cấu hình quan trọng, thay đổi quyền, quản lý credential, triển khai mã hoặc tác động đến hạ tầng trọng yếu. Phạm vi PAM nên dựa vào **khả năng thực tế và đường đi đến quyền nhạy cảm**, không chỉ dựa vào nhãn “admin”.
+A service account is not necessarily privileged. However, it requires assessment if it can read sensitive data, write critical configs, modify permissions, manage credentials, deploy code, or affect vital infrastructure. PAM scope should rest on **actual capabilities and paths to sensitive privileges**, not merely an "admin" label.
 
-Ví dụ, một công ty đưa toàn bộ quản trị viên vào vault và ghi hình phiên SSH. Trong khi đó, ứng dụng đối soát vẫn dùng tài khoản cơ sở dữ liệu có quyền quản lý toàn bộ schema, mật khẩu không đổi trong nhiều năm và được dùng chung ở cả production lẫn staging. Báo cáo “100% tài khoản admin đã qua PAM” vẫn đúng theo mẫu số cũ, nhưng không phản ánh đường truy cập này.
+For instance, a company onboards all human admins to a vault and records SSH sessions. Meanwhile, a reconciliation app uses a database account holding full schema-management rights, an unrotated multi-year password, shared across both production and staging. Reporting "100% of admin accounts managed by PAM" stays true under the old denominator yet completely misses this access path.
 
-Bài học cần rút ra: quản lý đặc quyền phải bao gồm cả danh tính con người và danh tính máy. Biện pháp kiểm soát cần phù hợp với cách mỗi loại danh tính hoạt động.
+Key lesson: privileged access governance must cover both human and machine identities. Controls must match how each identity type operates.
 
-## 2. Phân biệt danh tính, credential, workload và quyền
+## 2. Distinguishing identity, credential, workload, and privilege
 
-Bỏ qua service account thường bắt đầu từ việc đồng nhất tài khoản với một chuỗi mật khẩu. Muốn kiểm soát đầy đủ, cần tách các thành phần sau.
+Ignoring service accounts often starts by equating an account with a password string. Full governance requires separating these components:
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 |---|---|---|
-| Danh tính | Hệ thống đang công nhận chủ thể nào? | Principal của dịch vụ đối soát production |
-| Workload | Tiến trình hoặc tác vụ nào sử dụng danh tính? | Job đối soát chạy mỗi đêm |
-| Credential | Workload chứng minh danh tính bằng gì? | Mật khẩu, khóa riêng, chứng thư hoặc token |
-| Quyền | Sau xác thực, chủ thể được làm gì? | Đọc giao dịch và ghi kết quả đối soát |
-| Quan hệ tin cậy | Chủ thể nào được nhận hoặc sử dụng danh tính? | Một workload trong đúng môi trường được cấp token |
-| Owner | Ai chịu trách nhiệm về mục đích và vòng đời? | Nhóm vận hành dịch vụ thanh toán |
+| Identity | Which subject does the system recognize? | Principal of production reconciliation service |
+| Workload | Which process or task uses the identity? | Nightly reconciliation job |
+| Credential | How does the workload prove its identity? | Password, private key, certificate, or token |
+| Privileges | Post-auth, what may the subject do? | Read transactions and write reconciliation results |
+| Trust relationship | Which subjects may obtain or use the identity? | A workload in the right environment issued tokens |
+| Owner | Who is accountable for purpose and lifecycle? | Payments service operations team |
 
-Các thành phần có quan hệ nhưng không thay thế nhau:
+Components interrelate yet do not substitute for each other:
 
-- Đưa mật khẩu vào vault không tự thu hẹp quyền của tài khoản.
-- Đổi mật khẩu không giải quyết việc nhiều ứng dụng dùng chung một danh tính.
-- Dùng token ngắn hạn không bảo đảm workload nhận token có nguồn gốc hợp lệ.
-- Gắn tên owner không chứng minh owner đã xác nhận dependency hoặc rà soát quyền.
-- Có log truy cập vault không chứng minh đã ghi nhận mọi thao tác tại tài nguyên đích.
+- Putting a password in a vault does not narrow the account's rights.
+- Rotating a password does not fix multiple apps sharing one identity.
+- Using short-lived tokens does not guarantee requesting workloads come from valid origins.
+- Naming an owner does not prove that owner verified dependencies or reviewed rights.
+- Having vault access logs does not prove target resource operations were logged.
 
-Credential cũng có thể cấp khả năng truy cập gián tiếp. Một tài khoản chỉ đọc kho cấu hình có thể lấy được secret của tài khoản mạnh hơn. Vì vậy, cần xem cả quyền truy cập secret, quyền sửa pipeline và quyền thay đổi quan hệ tin cậy, thay vì chỉ liệt kê vai trò trực tiếp.
+Credentials can also confer indirect access. A read-only account accessing a config store may retrieve secrets belonging to stronger accounts. Inspect secret access, pipeline edit rights, and trust-relationship changes rather than listing direct roles alone.
 
-## 3. Vì sao tài khoản dịch vụ dễ bị bỏ sót?
+## 3. Why are service accounts easily missed?
 
-### 3.1. Tiêu chí kiểm kê thiên về con người
+### 3.1. Human-biased inventory criteria
 
-Nguồn kiểm kê thường là danh sách nhân viên, nhóm quản trị hoặc tài khoản được phép đăng nhập tương tác. Các danh tính chạy nền không xuất hiện trong những nguồn này, hoặc được loại ra vì “không có người dùng”.
+Inventories often pull from employee directories, admin groups, or accounts permitted interactive login. Background identities do not appear in those sources or get filtered out as "no human user."
 
-Việc không có phiên đăng nhập của con người không làm mất khả năng đọc dữ liệu, thay đổi hệ thống hay sử dụng credential. Nó chỉ làm thay đổi cách cần xác thực và quy trách nhiệm.
+Lacking human login sessions does not remove the ability to read data, alter systems, or use credentials. It only changes how authentication and accountability must work.
 
-### 3.2. Sợ gián đoạn nên miễn trừ vô thời hạn
+### 3.2. Fear of outages leads to indefinite exemptions
 
-Một ứng dụng cũ có thể phụ thuộc vào mật khẩu được nhúng trong cấu hình. Nhóm vận hành chưa biết hết nơi dùng nên không dám đổi mật khẩu hoặc giảm quyền. Ngoại lệ ban đầu để giữ dịch vụ hoạt động dần trở thành trạng thái mặc định.
+A legacy application may rely on a password embedded in configuration. Operations does not know every usage site, so they hesitate to rotate passwords or trim permissions. Initial exemptions to keep services running gradually become the default state.
 
-Giữ tính sẵn sàng là yêu cầu thực tế. Sai lầm là không biến sự thiếu hiểu biết về dependency thành một công việc cần giải quyết, có owner, phạm vi và thời hạn.
+Maintaining availability is a practical requirement. The mistake is failing to turn ignorance of dependencies into a tracked remediation task with an owner, scope, and deadline.
 
-### 3.3. Quyền cấp lúc triển khai không được thu lại
+### 3.3. Deployment-time privileges are never dialed back
 
-Trong giai đoạn cài đặt, ứng dụng có thể cần tạo bảng, sửa schema hoặc đăng ký thành phần. Sau triển khai, cùng tài khoản tiếp tục chạy tác vụ thông thường với toàn bộ quyền ban đầu.
+During installation, an app may need to create tables, modify schemas, or register components. Post-deployment, the same account continues running routine tasks with all initial privileges intact.
 
-Kết quả là một tiến trình chỉ cần đọc và ghi dữ liệu nghiệp vụ lại có thể quản trị cấu trúc hoặc thay đổi chính sách của hệ thống.
+Consequently, a process needing only to read and write business data retains power to administer schemas or alter system policies.
 
-### 3.4. Trách nhiệm bị chia cắt
+### 3.4. Fragmented responsibility
 
-Nhóm ứng dụng quản lý cấu hình; nhóm nền tảng quản lý tài khoản; nhóm bảo mật quản lý vault; nhóm dữ liệu cấp quyền. Mỗi nhóm có một phần thông tin nhưng không ai chịu trách nhiệm xuyên suốt.
+App teams manage configs; platform teams manage accounts; security manages the vault; data teams grant database rights. Each group holds part of the picture, yet nobody owns the end-to-end view.
 
-Khi xảy ra lỗi, các bên đều biết tài khoản tồn tại nhưng không ai biết ai được quyết định ngừng nó, ai phải kiểm thử rotation và ai xác nhận các consumer đã chuyển đổi.
+When trouble hits, everyone knows the account exists, yet nobody knows who has authority to disable it, test rotations, or verify consumer cutovers.
 
-### 3.5. Tên gọi tạo cảm giác an toàn
+### 3.5. Naming creates a false sense of security
 
-Các tên như `svc-report`, `backup-agent` hoặc `readonly-bot` chỉ mô tả ý định đặt tên. Chúng không phải bằng chứng rằng quyền thực tế chỉ đọc, tài khoản chỉ có một consumer hay credential được bảo vệ đúng cách.
+Names like `svc-report`, `backup-agent`, or `readonly-bot` describe naming intent. They are not proof that effective rights are read-only, that only one consumer uses the account, or that credentials are properly protected.
 
-## 4. Hậu quả: quyền tồn tại liên tục nhưng khó quy trách nhiệm
+## 4. Consequence: persistent privilege with weak accountability
 
-Giả sử một dịch vụ xuất báo cáo sử dụng tài khoản dùng chung với hệ thống sao lưu:
+Suppose a reporting export service shares an account with a backup system:
 
 ```text
-Dịch vụ báo cáo ─┐
-                ├── svc_shared ── đọc dữ liệu khách hàng
-Agent sao lưu ──┘              └─ quản lý kho sao lưu
+Reporting service ─┐
+                   ├── svc_shared ── reads customer data
+Backup agent      ─┘              └─ manages backup vault
 ```
 
-Nếu credential bị lộ từ cấu hình của dịch vụ báo cáo, phạm vi ảnh hưởng không còn giới hạn ở báo cáo. Kẻ nắm credential có thể có khả năng truy cập kho sao lưu tùy quyền thực tế, điều kiện truy cập và các biện pháp bảo vệ khác.
+If the credential leaks from the reporting service's config, blast radius is no longer confined to reporting. Anyone holding the credential may reach the backup vault depending on actual permissions, access conditions, and other safeguards.
 
-Việc dùng chung còn làm giảm chất lượng điều tra. Bản ghi “svc_shared thực hiện thao tác” chưa cho biết thao tác đến từ ứng dụng nào, phiên triển khai nào hoặc tiến trình cụ thể nào.
+Sharing also degrades investigations. A log saying "svc_shared executed operation" does not indicate which application, deployment instance, or specific process initiated it.
 
-Những hậu quả điển hình gồm:
+Typical consequences include:
 
-| Thiếu kiểm soát | Hậu quả có thể xảy ra |
+| Missing control | Potential consequence |
 |---|---|
-| Không có owner hoạt động | Tài khoản tồn tại sau khi dịch vụ đã bị bỏ |
-| Dùng chung danh tính giữa nhiều workload | Khó tách quyền và khó xác định nguồn thao tác |
-| Credential lâu dài, nhiều bản sao | Khó xác định nơi cần thu hồi khi bị lộ |
-| Quyền triển khai dùng cho runtime | Một lỗi ở runtime có thể tác động ngoài nhu cầu nghiệp vụ |
-| Production và môi trường thử nghiệm dùng chung credential | Sự cố ở môi trường ít được kiểm soát có thể ảnh hưởng production |
-| Không kiểm thử rotation | Đến lúc bắt buộc đổi credential mới phát hiện dependency bị thiếu |
-| Chỉ thu log tại vault | Bỏ sót hành vi trực tiếp tại cơ sở dữ liệu, hệ điều hành hoặc dịch vụ đích |
-| Ngoại lệ không có ngày xem xét | Khoảng trống kiểm soát kéo dài mà không được đánh giá lại |
+| No active owner | Accounts linger after services are retired |
+| Identity shared across workloads | Hard to split privileges and pinpoint action sources |
+| Long-lived credentials, multiple copies | Hard to find everywhere needing revocation after exposure |
+| Deployment rights kept for runtime | Runtime bugs can impact beyond business needs |
+| Production and test share credentials | Incidents in less-controlled environments can hit production |
+| Untested rotation | Missing dependencies surface only during forced emergency changes |
+| Logging solely at the vault | Misses direct actions at databases, OS hosts, or target services |
+| Exceptions lacking review dates | Control gaps persist without reassessment |
 
-Không nên mặc định rằng credential bị lộ luôn dẫn tới toàn bộ hậu quả trên. Tác động phụ thuộc quyền, mạng, quan hệ tin cậy và khả năng sử dụng credential. Chính các yếu tố đó phải được kiểm kê để xác định rủi ro.
+Do not assume a leaked credential automatically yields every consequence above. Impact depends on permissions, networks, trust relationships, and credential usability. Those exact factors must be inventoried to size risk.
 
-## 5. Nhận diện service account bằng nhiều nguồn
+## 5. Identifying service accounts across multiple sources
 
-Một danh sách tài khoản đơn lẻ thường không đủ. Cần đối chiếu cấu hình và bằng chứng sử dụng từ các hệ thống thuộc phạm vi được phép kiểm kê.
+A single account directory is usually insufficient. Cross-reference configurations and usage evidence across authorized inventory scope.
 
-Các nguồn hữu ích có thể gồm:
+Helpful sources may include:
 
-- Cấu hình dịch vụ hệ điều hành, tác vụ theo lịch và agent vận hành.
-- Principal và quyền tại cơ sở dữ liệu.
-- Danh tính workload, vai trò ứng dụng và quan hệ tin cậy trên nền tảng.
-- Tham chiếu đến secret trong cấu hình triển khai, pipeline và công cụ quản lý cấu hình.
-- Metadata của secret trong vault và log cấp credential.
-- Log xác thực, truy cập tài nguyên và lịch sử thay đổi quyền.
-- Danh mục ứng dụng cùng thông tin owner nghiệp vụ, vận hành.
+- OS service definitions, scheduled tasks, and operational agents.
+- Database principals and grants.
+- Workload identities, app roles, and platform trust policies.
+- Secret references in deployment configs, pipelines, and config management tools.
+- Vault secret metadata and credential issuance logs.
+- Authentication logs, resource access logs, and permission change history.
+- Application catalogs alongside business and operational owners.
 
-Mục tiêu là tìm **danh tính và quan hệ sử dụng**, không thu gom giá trị secret vào báo cáo. Bản kiểm kê chỉ nên lưu tham chiếu phù hợp, chẳng hạn đường dẫn đối tượng secret hoặc mã credential; không chép mật khẩu, private key hay token.
+The goal is finding **identities and usage relationships**, never harvesting secret values into reports. Inventories should record safe references like secret object paths or credential IDs—never copying passwords, private keys, or tokens.
 
-### 5.1. Tách “được cấu hình” khỏi “đã quan sát thấy”
+### 5.1. Separate "configured" from "observed"
 
-Hai loại bằng chứng có vai trò khác nhau:
+Two evidence types serve different roles:
 
-- Cấu hình cho biết một workload có ý định dùng danh tính.
-- Log cho biết trong khoảng quan sát đã có một hoạt động cụ thể.
-- Owner giải thích mục đích và xác nhận hoạt động dự kiến.
-- Kiểm thử có kiểm soát giúp xác nhận các đường chạy ít xuất hiện.
+- Configuration shows a workload intends to use an identity.
+- Logs show specific activity occurred during the observation window.
+- Owners explain purpose and confirm expected usage.
+- Controlled testing verifies infrequently triggered code paths.
 
-Không thấy truy cập trong một tuần không đủ để kết luận tài khoản vô dụng nếu job chỉ chạy cuối tháng. Ngược lại, không thấy tài khoản trong cấu hình chính không có nghĩa nó không được sử dụng bởi tác vụ phụ hoặc cấu hình triển khai khác.
+Seeing zero logins over a week does not prove an account is unused if a job runs only at month-end. Conversely, missing an account in main configs does not mean auxiliary jobs or deployment overrides do not use it.
 
-### 5.2. Trường kiểm kê tối thiểu
+### 5.2. Minimum inventory fields
 
-| Trường | Nội dung cần ghi |
+| Field | What to record |
 |---|---|
-| Identity ID | Định danh ổn định tại hệ thống quản lý danh tính |
-| Loại danh tính | Hệ điều hành, database, ứng dụng, workload hoặc loại tương ứng |
-| Workload và môi trường | Dịch vụ nào sử dụng, production hay môi trường khác |
-| Owner và đầu mối dự phòng | Nhóm chịu trách nhiệm, không chỉ tên một cá nhân |
-| Mục đích | Nghiệp vụ hoặc thao tác hệ thống cần thực hiện |
-| Tài nguyên và quyền | Tài nguyên được truy cập, quyền trực tiếp và quan hệ cấp quyền liên quan |
-| Cơ chế xác thực | Secret tĩnh, chứng thư, token ngắn hạn hoặc phương thức khác |
-| Credential reference | Tham chiếu quản lý; không lưu giá trị bí mật |
-| Consumer và dependency | Tiến trình, job, connector, cache hoặc bản triển khai liên quan |
-| Bằng chứng sử dụng | Nguồn log, khoảng quan sát, lần dùng đã xác nhận |
-| Kiểm soát vòng đời | Quy trình cấp mới, rotation, thu hồi và rà soát |
-| Ngoại lệ | Lý do, phạm vi, owner phê duyệt, hạn xem xét và kế hoạch xử lý |
+| Identity ID | Stable identifier in the identity management system |
+| Identity type | OS, database, application, workload, or equivalent type |
+| Workload and environment | Which service uses it, production or non-production |
+| Owner and backup contact | Accountable team, not just a single person's name |
+| Purpose | Business function or system operation required |
+| Resources and privileges | Accessible targets, direct rights, and related grant mappings |
+| Auth mechanism | Static secret, certificate, short-lived token, or other method |
+| Credential reference | Management reference; never store secret values |
+| Consumers and dependencies | Related processes, jobs, connectors, caches, or deployments |
+| Usage evidence | Log source, observation window, confirmed runs |
+| Lifecycle controls | Provisioning, rotation, revocation, and review processes |
+| Exceptions | Reason, scope, approving owner, review date, remediation plan |
 
-Nếu một trường chưa biết, nên ghi rõ “chưa xác minh” cùng việc cần thực hiện. Điền một owner hoặc ngày sử dụng suy đoán sẽ làm báo cáo có vẻ đầy đủ nhưng gây khó khăn khi xử lý sự cố.
+When a field is unknown, clearly record "unverified" alongside follow-up actions. Guessing an owner or last-used date makes reports look full while hurting incident response.
 
-## 6. Lập bản đồ dependency trước khi thay đổi
+## 6. Mapping dependencies before making changes
 
-Mật khẩu của một service account có thể được dùng bởi nhiều thành phần hơn dự kiến: một job định kỳ, bản triển khai chưa được cập nhật, connection pool, agent dự phòng hoặc hệ thống khôi phục.
+A service account password may be used by more components than expected: scheduled jobs, stale deployments, connection pools, standby agents, or recovery systems.
 
-Bản đồ cần trả lời bốn quan hệ:
+Mapping must answer four relationships:
 
 ```mermaid
 flowchart LR
-    O[Nhóm owner] -->|chịu trách nhiệm| W[Workload]
-    W -->|sử dụng| I[Service identity]
-    I -->|được cấp quyền trên| R[Tài nguyên]
-    C[Credential hoặc cơ chế cấp token] -->|xác thực cho| I
-    W -->|lấy hoặc nhận| C
+    O[Owner team] -->|accountable for| W[Workload]
+    W -->|uses| I[Service identity]
+    I -->|granted rights on| R[Resources]
+    C[Credential or token issuer] -->|authenticates| I
+    W -->|fetches or receives| C
 ```
 
-Với mỗi đường sử dụng, cần biết cách cập nhật và cách xác nhận đã chuyển đổi. Ví dụ:
+For each path, know how to update and confirm cutover. For example:
 
-| Consumer | Cách nhận credential | Điều cần kiểm tra khi đổi |
+| Consumer | How credential is received | What to check when changing |
 |---|---|---|
-| Ứng dụng chạy liên tục | Nạp lúc khởi động | Có hỗ trợ nạp lại hay cần triển khai lại? |
-| Job cuối tháng | Đọc lúc bắt đầu job | Có thể kiểm thử đường chạy trước kỳ thực tế không? |
-| Connection pool | Tạo kết nối bằng credential đã nạp | Kết nối mới và kết nối đang mở phản ứng thế nào? |
-| Agent dự phòng | Cấu hình riêng tại site dự phòng | Có bị bỏ quên khi cập nhật site chính không? |
-| Pipeline triển khai | Lấy secret theo quyền của runner | Runner nào được phép lấy và log có che giá trị secret không? |
+| Continuously running app | Loaded at startup | Supports hot reload or requires redeploy? |
+| Month-end job | Read at job start | Can execution path be tested before month-end? |
+| Connection pool | Opens connections with loaded credential | How do fresh connections vs. open ones react? |
+| Standby agent | Separate config at DR site | Easily missed when updating primary site? |
+| Deployment pipeline | Fetches secrets via runner identity | Which runners may fetch and do logs mask secrets? |
 
-Không nên chỉ kiểm tra “ứng dụng vẫn trả HTTP 200”. Một kết nối cũ có thể vẫn hoạt động trong khi mọi kết nối mới đều thất bại. Kiểm thử cần bao phủ hành vi mà thay đổi credential thực sự tác động tới.
+Do not merely check "app still returns HTTP 200." Old connections may stay healthy while every new connection fails. Testing must exercise behaviors actually affected by credential changes.
 
-Nếu chưa xác định đủ dependency, chưa nên thu hồi hàng loạt chỉ để tăng tỷ lệ hoàn thành. Cần thu hẹp phạm vi thay đổi, bổ sung quan sát và kiểm thử, đồng thời ghi nhận phần chưa được xác minh.
+If dependencies remain insufficiently clear, do not bulk-revoke just to raise completion percentages. Narrow change scope, add observation and testing, and track unverified parts.
 
-## 7. Ưu tiên xử lý theo quyền và tác động
+## 7. Prioritizing remediation by privilege and impact
 
-Không phải mọi service account cần cùng mức kiểm soát hoặc cùng thứ tự xử lý. Một tài khoản ghi số liệu tổng hợp ít nhạy cảm khác với tài khoản quản lý backup, kho secret hoặc hạ tầng định danh.
+Not all service accounts warrant identical controls or priority order. An account writing low-sensitivity aggregate stats differs from one managing backups, secret stores, or identity infrastructure.
 
-Có thể xem xét đồng thời các yếu tố:
+Consider these factors jointly:
 
-1. **Tác động:** dữ liệu và chức năng nào bị ảnh hưởng nếu danh tính bị sử dụng sai?
-2. **Phạm vi quyền:** một tài nguyên, một môi trường hay nhiều hệ thống?
-3. **Khả năng tiếp cận credential:** credential có nhiều bản sao, xuất hiện trong cấu hình hoặc được nhiều workload dùng chung không?
-4. **Quan hệ tin cậy:** ai có thể nhận token, đảm nhận vai trò hoặc sửa workload sử dụng danh tính?
-5. **Khả năng phát hiện:** có nhận diện được nguồn thao tác và hành vi khác thường không?
-6. **Khả năng thu hồi:** có biết hết consumer và đã thử quy trình chuyển đổi chưa?
-7. **Mức chắc chắn của kiểm kê:** có owner xác nhận và bằng chứng đủ chu kỳ hoạt động không?
+1. **Impact:** which data and functions suffer if the identity is misused?
+2. **Privilege scope:** one resource, one environment, or multiple systems?
+3. **Credential reachability:** are there many copies, config embeds, or shared workloads?
+4. **Trust relationships:** who can request tokens, assume roles, or modify workloads using it?
+5. **Detectability:** can action sources and anomalous behaviors be spotted?
+6. **Revocability:** are all consumers known and cutover workflows tested?
+7. **Inventory certainty:** has an owner confirmed purpose and full operational cycles?
 
-Một tài khoản có tác động lớn nhưng dependency chưa rõ thường cần ưu tiên **làm rõ và giảm rủi ro có kiểm soát**, không phải tự động vô hiệu hóa ngay.
+A high-impact account with unclear dependencies generally prioritizes **controlled clarification and risk reduction**, not immediate blind disabling.
 
-Ví dụ thứ tự công việc cho một tài khoản dùng chung nhiều quyền có thể là: xác nhận owner → lập dependency → hạn chế nơi được lấy credential → tách consumer → thu hẹp quyền → triển khai rotation. Thứ tự cụ thể phụ thuộc kiến trúc và khả năng thay đổi của hệ thống.
+A sample sequence for an over-privileged shared account might be: confirm owner → map dependencies → restrict secret retrieval → separate consumers → narrow rights → enable rotation. Exact sequencing depends on system architecture and change flexibility.
 
-## 8. Thiết kế quyền phù hợp với workload
+## 8. Designing workload-appropriate permissions
 
-### 8.1. Tách danh tính theo ranh giới trách nhiệm
+### 8.1. Separate identities along accountability boundaries
 
-Một nguyên tắc hữu ích là tách danh tính khi cần tách quyền, vòng đời hoặc khả năng quy trách nhiệm. Thông thường, các ứng dụng độc lập và các môi trường có mức tin cậy khác nhau không nên dùng chung credential.
+A practical rule is splitting identities whenever privileges, lifecycles, or attribution need separation. Generally, independent applications and environments with differing trust levels should not share credentials.
 
-Không cần máy móc tạo một danh tính cho từng tiến trình nếu nền tảng đã có mô hình danh tính phù hợp. Điều quan trọng là có thể giải thích ranh giới: ai quản lý, workload nào được dùng, được truy cập gì và có thể thu hồi riêng hay không.
+Avoid mechanically creating an identity per sub-process if platforms already provide fitting identity models. What matters is explaining boundaries: who manages it, which workloads use it, what it accesses, and whether it revokes independently.
 
-### 8.2. Tách quyền triển khai khỏi quyền runtime
+### 8.2. Separate deployment privileges from runtime privileges
 
-Ví dụ minh họa:
-
-```text
-Danh tính triển khai:
-- Thực hiện migration đã được phê duyệt.
-- Chỉ hoạt động trong luồng triển khai được kiểm soát.
-- Không được ứng dụng runtime sử dụng.
-
-Danh tính runtime:
-- Đọc các bảng cần thiết.
-- Ghi kết quả nghiệp vụ trong phạm vi đã xác định.
-- Không tạo người dùng, cấp quyền hoặc sửa schema nếu không có nhu cầu.
-```
-
-Danh sách trên mô tả thiết kế, không phải cú pháp cấp quyền của một sản phẩm cụ thể. Khi triển khai thực tế, phải đối chiếu quyền hiệu lực, quyền kế thừa và các khả năng gián tiếp tại nền tảng đích.
-
-### 8.3. Giới hạn sử dụng tương tác có mục đích
-
-Nếu tài khoản chỉ phục vụ chạy nền, cần kiểm soát khả năng con người dùng nó cho công việc tương tác. Tuy nhiên, không áp dụng một thay đổi như khóa đăng nhập hoặc đổi login shell hàng loạt mà chưa hiểu mô hình chạy dịch vụ của hệ điều hành và nền tảng.
-
-Công việc vận hành của con người nên dùng danh tính cá nhân với quyền phù hợp và khả năng truy vết. Nếu có tình huống cần thao tác bằng danh tính dịch vụ, phải xác định phạm vi, người chịu trách nhiệm và bằng chứng của lần sử dụng đó.
-
-### 8.4. Áp dụng JIT/JEA theo cách workload có thể vận hành
-
-Just-in-Time (JIT) và Just Enough Administration (JEA) thể hiện mục tiêu cấp quyền đúng lúc, đúng mức. Với workload, có thể hiện thực mục tiêu bằng credential hoặc quyền có thời hạn, thao tác giới hạn và cơ chế cấp tự động dựa trên chính sách.
-
-Một tác vụ chạy nền mỗi giờ không thể mặc định chờ con người phê duyệt từng lần như phiên quản trị tương tác. Có thể phê duyệt trước chính sách của tác vụ và kiểm soát việc cấp quyền theo danh tính workload, phạm vi tài nguyên, thời hạn cùng điều kiện thực thi.
-
-Nếu dịch vụ cần hoạt động liên tục, thiết kế phải bao gồm cấp lại trước khi hết hạn, xử lý lỗi và khả năng chịu gián đoạn của hệ thống cấp credential. Thời hạn ngắn không thay thế thiết kế về tính sẵn sàng.
-
-## 9. Chọn cơ chế xác thực và bảo vệ đường cấp credential
-
-Khi nền tảng hỗ trợ phù hợp, danh tính workload được xác minh và credential có thời hạn có thể giảm nhu cầu phân phối secret tĩnh lâu dài. Nhưng cần kiểm soát cả cơ chế cấp, không chỉ thời gian sống của token.
-
-Những điều cần làm rõ gồm:
-
-- Workload phải chứng minh nguồn gốc bằng bằng chứng gì?
-- Quan hệ tin cậy có giới hạn đúng ứng dụng, môi trường và nơi thực thi không?
-- Token được cấp để dùng tại tài nguyên hoặc audience nào?
-- Quyền nhận được có đúng phạm vi tác vụ không?
-- Thành phần nào có thể sửa chính sách cấp hoặc giả mạo đầu vào của quy trình?
-- Khi nghi ngờ compromise, có thể ngăn cấp mới và xử lý credential đã phát hành thế nào?
-
-Nếu vẫn cần secret tĩnh, vault hỗ trợ quản lý truy cập, phân phối, rotation và ghi nhận việc lấy secret. Workload cần có quyền lấy đúng secret cần thiết, không được đọc cả thư mục hoặc cả kho chỉ vì thuận tiện.
-
-Vấn đề “secret để lấy secret” cũng phải được giải quyết. Nếu một token vault lâu dài được nhúng trong cùng cấu hình với ứng dụng và có quyền rộng, việc chuyển mật khẩu đích vào vault chỉ di chuyển một phần rủi ro.
-
-Không áp MFA tương tác một cách máy móc cho tài khoản chạy nền. Việc phê duyệt chính sách và thao tác quản trị vẫn có thể yêu cầu xác thực mạnh của con người; còn workload cần cơ chế xác thực máy phù hợp và có thể kiểm tra nguồn gốc.
-
-## 10. Rotation phải bao gồm consumer và khả năng phục hồi
-
-Rotation là thay credential và chuyển các consumer sang trạng thái mới có kiểm soát. Chỉ cập nhật giá trị trong vault chưa chứng minh rotation đã hoàn tất.
-
-Một quy trình tổng quát có thể gồm:
-
-1. Xác nhận owner, danh sách consumer và phạm vi tài nguyên.
-2. Kiểm tra các giới hạn của hệ thống đích: có hỗ trợ nhiều credential đồng thời hay chỉ một?
-3. Xác định cách phân phối giá trị mới, hành vi cache và cách tạo kết nối mới.
-4. Thực hiện thay đổi trong phạm vi đã thử nghiệm.
-5. Xác nhận từng consumer đã dùng đường xác thực mới.
-6. Vô hiệu hóa credential cũ khi đạt điều kiện chuyển đổi.
-7. Xác nhận đường cũ không còn xác thực được và theo dõi tác vụ liên quan.
-8. Lưu bằng chứng cùng các điểm còn cần theo dõi.
-
-### 10.1. Khi hỗ trợ chuyển đổi có khoảng chồng lấn
-
-Nếu hệ thống cho phép hai credential hoặc hai danh tính cùng hoạt động trong giai đoạn ngắn, có thể chuyển consumer theo đợt. Khoảng chồng lấn phải được giới hạn và có owner xác nhận kết thúc.
-
-Không suy diễn rằng mọi nền tảng đều hỗ trợ hai mật khẩu cho cùng một tài khoản. Đôi khi cần một danh tính thay thế với quyền tương đương đã được kiểm tra; đôi khi cần một cửa sổ bảo trì.
-
-### 10.2. Khi chỉ có một credential
-
-Cần điều phối thời điểm thay đổi và cập nhật consumer, chuẩn bị cách khôi phục dịch vụ nếu có lỗi. Việc kiểm thử trước, quan sát kết nối mới và xác nhận các job ít chạy trở nên đặc biệt quan trọng.
-
-Rollback không mặc định là đưa lại credential cũ. Nếu giá trị cũ đã bị lộ hoặc nghi ngờ bị lộ, khôi phục nó có thể khôi phục cả đường truy cập không mong muốn. Phương án phục hồi nên sử dụng credential mới khác hoặc điều chỉnh cấu hình theo kế hoạch ứng phó.
-
-### 10.3. Credential hết hiệu lực chưa chắc mọi phiên đã kết thúc
-
-Thay mật khẩu hoặc thu hồi một khóa có thể ngăn xác thực mới nhưng không nhất thiết kết thúc các phiên đã xác thực. Token đã phát hành cũng có thể còn hiệu lực tùy cơ chế kiểm tra tại tài nguyên.
-
-Do đó, kế hoạch thu hồi cần phân biệt:
-
-- Ngăn cấp thêm credential.
-- Ngăn xác thực mới bằng credential cũ.
-- Xử lý token còn hiệu lực.
-- Kết thúc phiên hoặc kết nối đang hoạt động khi cần và khi nền tảng hỗ trợ.
-- Kiểm tra lại quyền hoặc quan hệ tin cậy đã bị thay đổi.
-
-Đây là các điều kiện riêng; không nên gộp thành một dấu kiểm “đã rotate”.
-
-## 11. Giám sát hành vi và lưu bằng chứng ở nhiều lớp
-
-Nhiều hoạt động của service account không có phiên SSH/RDP để ghi hình. Bằng chứng phù hợp có thể nằm ở log cấp credential, log ứng dụng, log xác thực, audit của tài nguyên và lịch sử thay đổi chính sách.
-
-Một chuỗi liên kết hữu ích là:
+Illustrative example:
 
 ```text
-Lần thực thi workload
-    → danh tính hoặc lần cấp credential
-    → yêu cầu xác thực tại tài nguyên
-    → thao tác được thực hiện
-    → kết quả và thay đổi phát sinh
+Deployment identity:
+- Runs approved migrations.
+- Operates only inside controlled deployment flows.
+- Never used by runtime applications.
+
+Runtime identity:
+- Reads required tables.
+- Writes business results within defined scope.
+- Does not create users, grant rights, or alter schemas unless needed.
 ```
 
-Tùy nền tảng, có thể liên kết bằng workload ID, deployment ID, job/run ID, principal ID hoặc mã tương quan. Không đưa giá trị token hay secret vào log để tạo liên kết.
+The list above describes design, not grant syntax for a specific product. When deploying, inspect effective rights, inherited rights, and indirect capabilities on target platforms.
 
-### 11.1. Những thay đổi đáng chú ý
+### 8.3. Restrict interactive usage intentionally
 
-| Dấu hiệu | Điều cần kiểm tra |
+If an account exists solely for background execution, control whether humans can use it interactively. However, do not bulk-apply login locks or shell changes without understanding how the OS and platform launch services.
+
+Human operational work should use personal identities with suitable privileges and traceability. If a situation requires acting under a service identity, define scope, accountable owner, and evidence for that occurrence.
+
+### 8.4. Apply JIT/JEA in ways workloads can operate
+
+Just-in-Time (JIT) and Just Enough Administration (JEA) express the goal of right-time, right-sized privilege. For workloads, this translates to time-bound credentials or rights, constrained operations, and policy-driven automated issuance.
+
+An hourly background job cannot wait for human approval every run like an interactive admin session. Pre-approve task policies and govern issuance by workload identity, resource scope, duration, and execution conditions.
+
+If a service runs continuously, designs must include renewal before expiration, failure handling, and tolerance for credential-issuer outages. Short lifetimes do not replace availability engineering.
+
+## 9. Selecting authentication and protecting credential issuance
+
+Where platforms support it, verified workload identities and short-lived credentials reduce distributing static long-lived secrets. Yet issuance mechanics must be governed too, not solely token lifetimes.
+
+Clarify these points:
+
+- Which proof must the workload present to verify its origin?
+- Are trust relationships pinned to the right app, environment, and execution location?
+- For which target resources or audiences are tokens issued?
+- Do received permissions match task scope?
+- Which components can alter issuance policies or spoof workflow inputs?
+- Upon suspected compromise, how are new issuances blocked and already issued credentials handled?
+
+Where static secrets remain necessary, vaults govern access, distribution, rotation, and retrieval logging. Workloads should fetch only their needed secrets—never read entire folders or whole vaults for convenience.
+
+The "secret zero" problem must also be solved. If a long-lived vault token sits embedded beside the app with broad rights, moving target passwords into a vault shifts only part of the risk.
+
+Never force interactive human MFA onto background accounts mechanically. Policy approvals and admin changes can still require strong human auth; workloads need verifiable machine authentication checking origin.
+
+## 10. Rotation must cover consumers and recovery
+
+Rotation means replacing credentials and transitioning consumers under control. Updating a value in the vault alone does not prove rotation finished.
+
+A general workflow may include:
+
+1. Confirm owner, consumer list, and resource scope.
+2. Check target constraints: multiple concurrent credentials supported or single only?
+3. Determine new-value delivery, cache behavior, and fresh connection creation.
+4. Execute change within tested scope.
+5. Confirm each consumer uses the new auth path.
+6. Invalidate the old credential once transition criteria are met.
+7. Confirm the old path fails authentication and monitor related tasks.
+8. Retain evidence alongside items still needing follow-up.
+
+### 10.1. When overlap transitions are supported
+
+If systems allow two credentials or two identities concurrently for a brief period, transition consumers in waves. Overlap windows must be bounded and closed with owner confirmation.
+
+Never infer that every platform supports two concurrent passwords per account. Sometimes an alternate identity with verified equivalent rights is needed; sometimes a maintenance window is required.
+
+### 10.2. When only one credential is valid
+
+Coordinate change timing and consumer updates, preparing service recovery steps if errors arise. Pre-testing, watching fresh connections, and verifying infrequent jobs become especially critical.
+
+Rollback does not default to restoring the old credential. If the old value leaked or is suspected leaked, restoring it reopens unwanted access paths. Recovery plans should use another fresh credential or adjust configs per incident plan.
+
+### 10.3. Invalid credentials may leave active sessions alive
+
+Changing a password or revoking a key prevents new authentications yet does not necessarily drop already authenticated sessions. Already issued tokens may also stay valid depending on resource verification mechanics.
+
+Consequently, revocation plans must distinguish:
+
+- Preventing further credential issuance.
+- Blocking fresh logins with old credentials.
+- Handling still-valid tokens.
+- Terminating active sessions or connections where needed and supported.
+- Re-checking altered rights or trust relationships.
+
+These are distinct conditions; never collapse them into a single "rotated" checkmark.
+
+## 11. Monitoring behavior and retaining multi-layer evidence
+
+Many service account activities lack SSH/RDP sessions for video capture. Appropriate evidence lies in credential issuance logs, application logs, auth logs, resource audits, and policy change history.
+
+A helpful correlation chain is:
+
+```text
+Workload execution
+    → identity or credential issuance
+    → authentication request at resource
+    → executed operation
+    → outcome and resulting changes
+```
+
+Depending on the platform, correlate via workload ID, deployment ID, job/run ID, principal ID, or correlation IDs. Never log token values or secrets to create links.
+
+### 11.1. Notable anomalies
+
+| Signal | What to inspect |
 |---|---|
-| Danh tính xuất hiện ở môi trường mới | Có triển khai hợp lệ hay credential bị dùng sai nơi? |
-| Có hành vi tương tác từ tài khoản chạy nền | Có quy trình vận hành được duyệt hay sử dụng ngoài mục đích? |
-| Truy cập tài nguyên ngoài phạm vi đã xác nhận | Quyền dư, cấu hình sai hay hành vi không hợp lệ? |
-| Tăng mạnh lỗi xác thực sau rotation | Consumer nào chưa chuyển hoặc cache nào còn giá trị cũ? |
-| Thay đổi trust policy hoặc quyền lấy secret | Ai thực hiện, có phê duyệt và bằng chứng triển khai không? |
-| Tài khoản ít hoạt động bỗng truy cập lượng lớn | Có job hợp lệ theo chu kỳ hay cần điều tra thêm? |
-| Credential cũ tiếp tục được sử dụng | Còn consumer bị bỏ sót hay một nguồn dùng không được phép? |
+| Identity appears in new environment | Legitimate deployment or credential misused elsewhere? |
+| Interactive behavior from background account | Approved operational procedure or out-of-purpose use? |
+| Access to out-of-scope resources | Excess rights, misconfiguration, or unauthorized behavior? |
+| Spike in auth errors post-rotation | Unmigrated consumers or stale caches? |
+| Trust policy or secret-read changes | Who executed, with approval and deployment proof? |
+| Rarely active account suddenly accesses bulk data | Valid periodic job or warrants investigation? |
+| Old credential continues seeing use | Missed consumer or unauthorized usage source? |
 
-Một tín hiệu đơn lẻ không tự chứng minh có tấn công. Cần đối chiếu lịch công việc, thay đổi đã phê duyệt và đặc điểm workload trước khi kết luận.
+A single signal does not prove an attack. Cross-reference job schedules, approved changes, and workload profiles before concluding.
 
-### 11.2. Bằng chứng cho kiểm toán
+### 11.2. Audit evidence
 
-Một hồ sơ quản lý service account có thể gồm owner đã xác nhận, mục đích sử dụng, quyền được duyệt, bản đồ consumer, bằng chứng rotation, kết quả thử thu hồi và lịch sử ngoại lệ.
+A service account management record may include confirmed owner, intended use, approved rights, consumer map, rotation evidence, revocation test outcomes, and exception history.
 
-Những bằng chứng đó cần ghi nhận phạm vi và thời điểm. Báo cáo rotation thành công hôm nay không chứng minh dependency vẫn đầy đủ sau một lần triển khai vào tháng tới.
+Such evidence must record scope and timestamps. A passing rotation report today does not prove dependencies remain complete after next month's deployment.
 
-Nội dung log và báo cáo phải được bảo vệ phù hợp vì chúng có thể chứa định danh hệ thống, đường dẫn secret hoặc thông tin nghiệp vụ. Không cần lưu giá trị bí mật để chứng minh hoạt động kiểm soát.
+Logs and reports require proper protection since they can hold system IDs, secret paths, or business context. Secret values are never needed to prove controls work.
 
-## 12. Tình huống: sửa anti-pattern cho job đối soát
+## 12. Scenario: fixing the anti-pattern for a reconciliation job
 
-### 12.1. Trạng thái ban đầu
+### 12.1. Initial state
 
-Job đối soát chạy lúc 02:00 và một báo cáo cuối tháng cùng dùng `svc_reconcile`. Tài khoản này có quyền quản trị database do được cấp lúc cài đặt. Secret nằm trong cấu hình của hai consumer; chỉ job hằng ngày được biết đến trong danh mục ứng dụng.
+A 02:00 reconciliation job and a month-end report both use `svc_reconcile`. This account holds database admin privileges granted during installation. The secret sits in both consumers' configs; only the daily job is listed in the app catalog.
 
-Nhóm PAM ban đầu định đưa secret vào vault rồi đặt lịch rotation hằng ngày. Nếu thực hiện ngay, báo cáo cuối tháng có thể thất bại vì vẫn dùng bản sao cũ.
+The PAM team initially planned to put the secret in a vault and set daily rotation. Executing immediately could break the month-end report still using an old copy.
 
-### 12.2. Làm rõ trước khi đổi
+### 12.2. Clarify before changing
 
-Nhóm ứng dụng xác nhận các thao tác cần thiết của job và báo cáo. Nhóm dữ liệu kiểm tra quyền hiệu lực. Nhóm vận hành đối chiếu log với lịch chạy, xác định được cả consumer cuối tháng và môi trường dự phòng.
+The app team confirms operations needed by both job and report. Data teams inspect effective rights. Operations matches logs against schedules, uncovering both the month-end consumer and a standby environment.
 
-Kết quả kiểm kê:
+Inventory findings:
 
-| Hạng mục | Phát hiện | Thay đổi cần thiết |
+| Item | Finding | Required change |
 |---|---|---|
-| Quyền | Runtime đang có quyền quản trị | Tách quyền triển khai và quyền nghiệp vụ |
-| Danh tính | Hai consumer dùng chung | Tách khi cần quyền và vòng đời riêng |
-| Credential | Có bản sao cấu hình cũ | Dùng cơ chế phân phối được kiểm soát |
-| Owner | Chỉ có người cài đặt đã chuyển nhóm | Giao trách nhiệm cho nhóm dịch vụ hiện tại |
-| Dependency | Chưa ghi nhận job cuối tháng | Bổ sung lịch chạy và cách kiểm thử |
-| Thu hồi | Chưa thử kết nối mới sau rotation | Đưa kiểm tra kết nối mới vào điều kiện nghiệm thu |
+| Privileges | Runtime holds admin rights | Split deployment and business runtime rights |
+| Identity | Shared by two consumers | Split where separate privileges and lifecycles apply |
+| Credential | Old config copies exist | Adopt controlled delivery mechanism |
+| Owner | Installer transferred teams | Assign ownership to current service team |
+| Dependencies | Month-end job undocumented | Add schedule and test approach |
+| Revocation | Fresh logins untested post-rotation | Make fresh-auth checks acceptance criteria |
 
-### 12.3. Chuyển đổi theo đợt
+### 12.3. Phased transition
 
-Đầu tiên, nhóm triển khai một danh tính runtime có quyền tối thiểu đã kiểm thử cho job đối soát. Migration dùng một danh tính riêng trong luồng triển khai.
+First, the team deploys a least-privilege tested runtime identity for the reconciliation job. Migrations use a separate identity within deployment flows.
 
-Sau đó, nhóm chuyển job hằng ngày, kiểm tra kết nối mới và kết quả nghiệp vụ. Consumer cuối tháng được kiểm thử bằng một lần chạy có kiểm soát với dữ liệu phù hợp, thay vì chỉ chờ đến cuối tháng mới phát hiện lỗi.
+Next, the team switches the daily job, checking fresh connections and business outputs. The month-end consumer is tested via a controlled run with safe data rather than waiting until month-end to find bugs.
 
-Chỉ khi xác nhận cả các consumer đã biết và đường dự phòng, nhóm mới thu hồi đường cũ theo kế hoạch. Họ kiểm tra xem còn kết nối hoặc tác vụ nào dùng danh tính cũ, đồng thời giữ quan sát đủ các chu kỳ cần thiết.
+Only after confirming known consumers and standby routes does the team retire the old path as planned. They watch for lingering connections or tasks using the old identity across required cycles.
 
-### 12.4. Điều kiện hoàn tất
+### 12.4. Completion criteria
 
-Công việc không kết thúc ở “secret đã vào vault”. Điều kiện hoàn tất phải bao gồm:
+Work does not finish at "secret is in the vault." Completion criteria must include:
 
-- Owner hiện tại đã xác nhận mục đích và trách nhiệm.
-- Consumer cùng chu kỳ hoạt động đã được kiểm kê trong phạm vi xác định.
-- Quyền runtime phù hợp với tác vụ được kiểm thử.
-- Credential được phân phối theo cơ chế kiểm soát và không còn các bản sao sử dụng đã biết ngoài kế hoạch.
-- Rotation và thu hồi đã được thử trên các đường sử dụng liên quan.
-- Log đủ liên kết hành vi với workload trong khả năng nền tảng hỗ trợ.
-- Các giới hạn hoặc ngoại lệ còn lại có hồ sơ xử lý.
+- Current owner confirmed purpose and accountability.
+- Consumers and operating cycles inventoried within defined scope.
+- Runtime rights fit tested tasks.
+- Credentials distributed via controlled mechanics with no known unplanned copies remaining.
+- Rotation and revocation tested across relevant paths.
+- Logs suffice to trace actions to workloads within platform support.
+- Residual limits or exceptions carry tracking records.
 
-Không thể bảo đảm đã tìm hết mọi bản sao secret chỉ từ một nguồn log. Vì vậy, kết luận cần nêu rõ bằng chứng sử dụng, nguồn cấu hình được kiểm kê và giới hạn quan sát.
+No single log source guarantees finding every secret copy. Conclusions must explicitly state usage evidence, inventoried config sources, and observation limits.
 
-## 13. Xử lý legacy và ngoại lệ có kiểm soát
+## 13. Handling legacy apps and controlled exceptions
 
-Một ứng dụng cũ chưa hỗ trợ token ngắn hạn hoặc lấy secret động không nhất thiết phải dừng hoạt động ngay. Cần chọn biện pháp trong khả năng hệ thống và có kế hoạch giảm khoảng trống.
+Legacy apps lacking short-lived tokens or dynamic secret retrieval do not necessarily have to shut down immediately. Pick measures within system limits paired with gap-reduction plans.
 
-Ví dụ, trong thời gian chờ nâng cấp, có thể tách tài khoản riêng cho ứng dụng, giảm quyền tài nguyên, hạn chế nơi được sử dụng credential, giới hạn quyền đọc cấu hình, tăng quan sát và thực hiện rotation theo quy trình bảo trì đã kiểm thử.
+For example, while awaiting upgrades, split dedicated app accounts, trim resource rights, restrict where credentials work, lock down config read access, heighten monitoring, and rotate via tested maintenance workflows.
 
-Hồ sơ ngoại lệ nên trả lời:
+Exception records should answer:
 
-| Nội dung | Yêu cầu |
+| Element | Requirement |
 |---|---|
-| Lý do kỹ thuật | Hạn chế cụ thể nào khiến chưa áp dụng kiểm soát mục tiêu? |
-| Phạm vi | Những danh tính, workload và tài nguyên nào nằm trong ngoại lệ? |
-| Owner | Ai chịu trách nhiệm và ai chấp nhận rủi ro? |
-| Kiểm soát hiện tại | Biện pháp nào đang giảm tác động hoặc khả năng sử dụng sai? |
-| Khả năng thu hồi | Có thể xử lý thế nào nếu credential bị lộ? |
-| Hạn xem xét | Khi nào phải đánh giá lại, dựa trên điều kiện nào? |
-| Kế hoạch xử lý | Việc cần làm, dependency và điều kiện kết thúc ngoại lệ |
+| Technical reason | What specific constraint blocks target controls? |
+| Scope | Which identities, workloads, and resources fall under the exception? |
+| Owner | Who is accountable and who accepts risk? |
+| Current controls | Which measures reduce impact or misuse likelihood? |
+| Revocability | How can it be handled if the credential leaks? |
+| Review deadline | When must it be re-evaluated and under what conditions? |
+| Remediation plan | Action items, dependencies, and exit criteria |
 
-“Service account không áp dụng PAM” không phải một lý do kỹ thuật. Một ngoại lệ có thể hợp lệ vì giới hạn cụ thể, nhưng cần tiếp tục nằm trong kiểm kê và giám sát.
+"PAM does not apply to service accounts" is not a technical reason. An exception may be valid for concrete limitations, yet must stay inside inventories and monitoring.
 
-Nếu không tìm được owner, tài khoản cần được xử lý như đối tượng chưa rõ trách nhiệm. Hành động tiếp theo là xác minh consumer, mục đích và tác động; không mặc định bỏ qua, cũng không tự động xóa chỉ dựa trên tên lạ hoặc thời gian không đăng nhập tương tác.
+If no owner can be found, handle the account as unowned. Next steps verify consumers, purpose, and impact—never silently ignoring it, nor auto-deleting based solely on odd names or zero interactive logins.
 
-## 14. Ứng phó khi credential dịch vụ bị nghi lộ
+## 14. Responding when a service credential is suspected leaked
 
-Ứng phó cần vừa giảm khả năng truy cập không được phép vừa hiểu tác động đến dịch vụ. Cách xử lý phụ thuộc mức khẩn cấp và quyền của danh tính, nhưng cần phân biệt các lớp công việc.
+Response must balance cutting unauthorized access with understanding service impact. Actions depend on urgency and identity privileges, yet workstreams stay distinct:
 
-1. **Xác định phạm vi:** credential nào, danh tính nào, những consumer và tài nguyên nào có liên quan?
-2. **Giữ bằng chứng:** ghi nhận log và thời điểm liên quan theo quy trình, tránh làm lộ thêm giá trị secret trong trao đổi xử lý.
-3. **Ngăn đường truy cập tiếp tục:** xem xét khóa nguồn cấp credential, hạn chế quan hệ tin cậy hoặc chặn đường sử dụng không hợp lệ.
-4. **Thay và chuyển đổi:** cấp credential mới theo cơ chế được kiểm soát, cập nhật consumer hợp lệ và xác nhận hoạt động.
-5. **Thu hồi hiệu lực cũ:** xử lý khóa, token, phiên và kết nối theo khả năng nền tảng; không giả định một thao tác sẽ giải quyết tất cả.
-6. **Tìm thay đổi tồn tại sau sự cố:** quyền mới, principal mới, cấu hình triển khai hoặc trust policy bị sửa.
-7. **Khôi phục và theo dõi:** xác nhận tác vụ nghiệp vụ, quan sát lỗi xác thực và kiểm tra đường truy cập cũ.
-8. **Cập nhật kiểm kê:** bổ sung consumer bị bỏ sót và điều chỉnh nguyên nhân khiến credential có thể bị lộ.
+1. **Scope impact:** which credentials, identities, consumers, and resources are involved?
+2. **Preserve evidence:** capture relevant logs and timestamps per process without leaking secrets in response chats.
+3. **Block continued access:** consider locking secret-issuance sources, tightening trust policies, or blocking invalid usage routes.
+4. **Replace and transition:** issue new credentials via controlled paths, update valid consumers, and confirm health.
+5. **Revoke old validity:** handle keys, tokens, sessions, and connections per platform capability; never assume one click handles all.
+6. **Hunt persistence:** new rights, new principals, modified deployment configs, or altered trust policies.
+7. **Restore and monitor:** verify business jobs, watch auth errors, and check old access routes.
+8. **Update inventory:** add missed consumers and fix root causes enabling exposure.
 
-Nếu có bằng chứng truy cập trái phép đang diễn ra, có thể cần cô lập hoặc thu hồi trước khi hoàn thành toàn bộ kiểm kê. Đây là quyết định ứng phó dựa trên tác động, không phải lý do để bỏ qua việc ghi nhận hành động và khôi phục dịch vụ.
+Where active unauthorized access is evident, isolation or revocation may precede finishing full inventory. That is an impact-driven response decision, not an excuse to skip logging actions or service recovery.
 
-Ngược lại, một đợt rotation định kỳ không nên được điều hành như sự cố khẩn cấp nếu chưa có dấu hiệu compromise. Hai tình huống có mức ưu tiên và điều kiện chấp nhận gián đoạn khác nhau.
+Conversely, routine scheduled rotation should not be run like an emergency outage without signs of compromise. The two scenarios carry different priorities and downtime tolerances.
 
-## 15. Đo lường để thấy khoảng trống thay vì che nó
+## 15. Measuring to expose gaps rather than hide them
 
-Chỉ số phải có mẫu số, phạm vi và thời điểm rõ ràng. “Đã quản lý 50 tài khoản” không cho biết còn bao nhiêu danh tính chưa được phát hiện hoặc chưa có owner.
+Metrics require explicit denominators, scopes, and timestamps. "Managed 50 accounts" fails to reveal how many identities remain undiscovered or ownerless.
 
-Một số chỉ số có thể dùng:
+Usable metrics include:
 
-| Chỉ số | Cách diễn giải |
+| Metric | Interpretation |
 |---|---|
-| Tỷ lệ owner đã xác nhận | Số danh tính có owner xác nhận còn hiệu lực / số danh tính trong kiểm kê thuộc phạm vi |
-| Tỷ lệ dependency đã xác minh | Số danh tính có consumer và chu kỳ sử dụng được xác minh / tổng danh tính thuộc phạm vi |
-| Tỷ lệ rà soát quyền | Số danh tính có quyền đã được kiểm tra trong kỳ / tổng danh tính phải rà soát trong kỳ |
-| Tỷ lệ rotation đã kiểm chứng | Số danh tính đạt cả chuyển consumer và thu hồi đường cũ / số danh tính phải rotation trong kỳ |
-| Số credential tĩnh dùng chung | Theo dõi các trường hợp nhiều workload dùng cùng giá trị bí mật |
-| Số ngoại lệ quá hạn | Các ngoại lệ đã hết hạn xem xét nhưng chưa được xử lý hoặc gia hạn hợp lệ |
-| Thời gian thu hồi trong kiểm thử | Thời gian từ quyết định thu hồi đến khi đạt các điều kiện hiệu lực đã định nghĩa |
+| Confirmed-owner rate | Identities with valid confirmed owners / inventoried identities in scope |
+| Verified-dependency rate | Identities with verified consumers and usage cycles / total identities in scope |
+| Privilege-review rate | Identities with permissions checked in period / total due for review |
+| Verified-rotation rate | Identities passing both consumer transition and old-path revocation / due rotations |
+| Shared static credential count | Tracks cases where multiple workloads share one secret value |
+| Overdue exception count | Exceptions past review deadline without handling or valid renewal |
+| Tested revocation latency | Time from revocation decision to meeting defined effective closure conditions |
 
-Không trộn “đã phát hiện”, “đã đưa vào vault” và “đã kiểm soát đầy đủ” thành một trạng thái. Một danh tính có thể đã vào vault nhưng chưa giảm quyền hoặc chưa kiểm thử thu hồi.
+Never blend "discovered," "onboarded to vault," and "fully controlled" into one status. An identity may sit inside a vault while holding excessive rights or untested revocation.
 
-Tỷ lệ cũng không thay thế đánh giá tác động. Một tài khoản còn ngoài kiểm soát nhưng quản lý toàn bộ kho backup có thể quan trọng hơn nhiều tài khoản quyền hẹp đã hoàn tất. Cần xem thêm phân bố theo mức ảnh hưởng và các đối tượng chưa đủ bằng chứng.
+Ratios do not replace impact assessments either. One unmanaged account controlling entire backup stores can outweigh dozens of completed narrow-privilege accounts. Inspect distribution by impact tier and insufficiently evidenced items too.
 
-## 16. Thực hành: kiểm kê và đề xuất chuyển đổi một tài khoản
+## 16. Practice: inventory and propose cutover for an account
 
-Giả sử một tổ chức có `svc_ops` được dùng bởi ba thành phần:
+Suppose an organization has `svc_ops` used by three components:
 
 ```text
-backup-agent       chạy liên tục
-inventory-sync     chạy mỗi ngày
-recovery-check     chạy theo đợt diễn tập
+backup-agent       runs continuously
+inventory-sync     runs daily
+recovery-check     runs during drills
 
 svc_ops:
-- Truy cập hệ thống quản lý backup.
-- Đọc thông tin tài sản.
-- Thực hiện một số thao tác phục hồi.
-- Credential được khai báo trong nhiều cấu hình.
+- Accesses backup management system.
+- Reads asset details.
+- Performs certain recovery actions.
+- Credential declared across multiple configs.
 ```
 
-Hãy lập một bảng làm việc chỉ chứa metadata và tham chiếu, không ghi giá trị credential. Với mỗi consumer, xác định owner, tài nguyên, thao tác cần thiết, cách nhận credential, chu kỳ sử dụng và bằng chứng cần thu thập.
+Create a worksheet holding only metadata and references—never credential values. For each consumer, specify owner, resources, required actions, credential retrieval, usage cadence, and evidence to collect.
 
-Sau đó, đề xuất ranh giới danh tính. Chẳng hạn, tác vụ đồng bộ inventory có thể cần một danh tính chỉ đọc, tách khỏi quyền phục hồi. Agent backup và tác vụ diễn tập cần được đánh giá riêng theo chức năng thực tế; không mặc định chúng cần cùng quyền vì cùng thuộc nhóm vận hành.
+Next, propose identity boundaries. For example, inventory sync likely needs a read-only identity separate from recovery rights. Backup agents and drill tasks need evaluation by actual function; never assume identical privileges just because they belong to operations.
 
-Kế hoạch chuyển đổi cần nêu:
+Cutover plans should state:
 
-- Consumer nào có thể chuyển trước và lý do.
-- Quyền nào sẽ được giữ, bỏ hoặc tách.
-- Cách kiểm tra credential mới bằng kết nối hoặc lần chạy mới.
-- Cách kiểm thử tác vụ chỉ chạy trong đợt diễn tập.
-- Điều kiện thu hồi credential cũ.
-- Cách khôi phục nếu một consumer thất bại.
-- Những giới hạn còn chưa xác minh và ai xử lý.
+- Which consumer transitions first and why.
+- Which privileges are kept, dropped, or split.
+- How new credentials are tested via fresh connections or runs.
+- How drill-only tasks are verified safely.
+- Criteria to revoke the old credential.
+- Recovery steps if a consumer fails.
+- Remaining unverified limits and assigned owners.
 
-Một phương án tốt phải giải thích được cả hiệu quả kiểm soát lẫn tác động vận hành. Câu trả lời chỉ có “đưa tất cả vào vault” chưa xử lý ranh giới quyền, consumer và vòng đời.
+A sound plan explains both control gains and operational impact. Answering merely "put everything in the vault" misses privilege boundaries, consumers, and lifecycles.
 
-## 17. Những cách sửa dễ biến thành anti-pattern mới
+## 17. Fixes that easily morph into new anti-patterns
 
-| Cách làm | Vì sao chưa đủ | Hướng điều chỉnh |
+| Practice | Why it falls short | Adjustment |
 |---|---|---|
-| Bỏ qua vì tài khoản không có người dùng | Workload vẫn có thể thực hiện thao tác nhạy cảm | Đánh giá quyền và tài nguyên thực tế |
-| Chuyển secret vào vault rồi tuyên bố hoàn tất | Quyền dư và bản sao cũ có thể vẫn tồn tại | Kiểm tra cả quyền, consumer và hiệu lực cũ |
-| Bật MFA tương tác cho mọi tài khoản dịch vụ | Có thể làm hỏng luồng chạy tự động | Dùng cơ chế xác thực workload phù hợp |
-| Đổi mật khẩu đồng loạt để đạt KPI | Dependency chưa rõ có thể gây gián đoạn | Chuyển theo phạm vi đã xác minh và kiểm thử |
-| Dùng một service account cho mọi ứng dụng | Khó tách quyền, truy vết và thu hồi riêng | Tách theo ranh giới quyền, môi trường và vòng đời |
-| Coi token ngắn hạn là đủ | Trust policy sai vẫn cho chủ thể khác nhận token | Kiểm soát nguồn cấp, audience và phạm vi |
-| Xóa tài khoản vì lâu không thấy đăng nhập | Có thể bỏ sót job hiếm chạy hoặc đường dự phòng | Đối chiếu cấu hình, chu kỳ và owner |
-| Lưu secret trong biên bản để làm bằng chứng | Tạo thêm nơi chứa credential | Lưu tham chiếu và kết quả kiểm chứng |
-| Giữ ngoại lệ mãi vì ứng dụng legacy | Khoảng trống không còn được đánh giá | Có owner, hạn xem xét và kế hoạch xử lý |
+| Ignore because account lacks human users | Workloads still perform sensitive actions | Evaluate actual rights and resources |
+| Move secret to vault and declare done | Excess rights and old copies may remain | Verify rights, consumers, and old validity |
+| Enable interactive MFA on all service accounts | Breaks automated execution | Use fitting workload authentication |
+| Mass-rotate passwords to hit KPIs | Unclear dependencies can cause outages | Transition per verified scope and test |
+| Use one service account for all apps | Hard to split rights, trace, and revoke independently | Split by privilege, environment, and lifecycle boundaries |
+| Assume short-lived tokens suffice | Loose trust policies let wrong subjects obtain tokens | Control issuers, audiences, and scopes |
+| Delete accounts lacking recent logins | Can miss rare jobs or fallback routes | Cross-check configs, cadences, and owners |
+| Paste secrets into logs/tickets as proof | Creates extra credential stores | Save references and verification outcomes |
+| Keep exceptions forever for legacy apps | Gaps cease getting assessed | Assign owners, review dates, and remediation plans |
 
-Service account được quản lý tốt khi tổ chức biết nó phục vụ workload nào, ai chịu trách nhiệm, có quyền gì, xác thực bằng cơ chế nào và thu hồi ra sao. Tránh anti-pattern này là đưa các danh tính chạy hệ thống vào cùng vòng đời quản trị đặc quyền, với cách kiểm soát phù hợp cho hoạt động tự động.
+Service accounts are well governed when organizations know which workloads they serve, who owns them, what rights they hold, how they authenticate, and how they revoke. Avoiding this anti-pattern brings machine identities into the same privileged access lifecycle using controls suited to automation.

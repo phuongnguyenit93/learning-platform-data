@@ -1,232 +1,232 @@
-# Ngoại lệ SoD trong IAM: phê duyệt, kiểm soát bù trừ và thu hồi quyền xung đột
+# SoD Exceptions in IAM: Approval, Compensating Controls, and Revoking Conflicting Access
 
-## 1. Ngoại lệ SoD là gì?
+## 1. What Is an SoD Exception?
 
-**Segregation of Duties (SoD)**, hay **phân tách nhiệm vụ**, là nguyên tắc không để một chủ thể đơn lẻ có thể thực hiện trọn vẹn những bước nhạy cảm mà lẽ ra phải được kiểm tra độc lập. Mục tiêu không chỉ là hạn chế quyền truy cập, mà còn **giảm khả năng tự phê duyệt, tự sửa kết quả, che giấu sai phạm hoặc vượt qua một lớp kiểm soát nghiệp vụ**.
+**Segregation of Duties (SoD)** is the principle of preventing a single principal from executing end-to-end sensitive steps that should receive independent oversight. The objective is not merely restricting access, but **reducing the ability to self-approve, alter outcomes, conceal misconduct, or bypass a business control layer**.
 
-**Ngoại lệ SoD** (*SoD exception*) là trường hợp tổ chức **xem xét cho phép một sự kết hợp quyền hoặc nhiệm vụ có xung đột theo quy tắc SoD thông thường**, vì có nhu cầu nghiệp vụ được chứng minh và có **quyết định chấp nhận rủi ro bởi người có thẩm quyền**, đi cùng **biện pháp kiểm soát bù trừ, phạm vi và thời hạn rõ ràng**.
+An **SoD exception** occurs when an organization **considers permitting a combination of permissions or duties that conflict under normal SoD rules**, backed by a demonstrated business justification and an **authorized risk-acceptance decision**, accompanied by **explicit compensating controls, scope, and time limits**.
 
-Ví dụ, bộ phận tài chính quy định người **tạo nhà cung cấp** không được là người **phê duyệt thanh toán cho nhà cung cấp đó**. Một doanh nghiệp nhỏ thiếu nhân sự có thể cần một nhân viên kiêm hai trách nhiệm trong thời gian ngắn. Đây là **xung đột SoD**; nếu muốn tiếp tục, tổ chức phải quyết định xem có một cơ chế **kiểm tra độc lập ở từng giao dịch** đủ để giảm rủi ro hay không. Không thể chỉ thêm nhãn “ngoại lệ” rồi cho người đó tự tạo và tự duyệt mọi khoản thanh toán.
+For instance, Finance requires that whoever **creates a vendor** must not **approve payments to that vendor**. A small enterprise lacking staff may briefly need one employee to perform both duties. That creates an **SoD conflict**; to proceed, the organization must decide whether **independent per-transaction verification** sufficiently reduces risk. You cannot simply attach an "exception" label and let that person create and self-approve all payments.
 
-Nguyên tắc trung tâm:
+Core principle:
 
-> **Ngoại lệ SoD không phải là quyền miễn trừ mọi kiểm soát.** Đó là một quyết định quản trị rủi ro có chủ sở hữu, điều kiện, thời hạn, bằng chứng thực thi và kế hoạch chấm dứt.
+> **An SoD exception is not an exemption from all controls.** It is a risk-governance decision with an owner, conditions, time bound, enforcement evidence, and an exit plan.
 
-Trong vòng đời **Identity and Access Management (IAM)** theo **Joiner–Mover–Leaver (JML)**, ngoại lệ có thể phát sinh lúc cấp quyền cho nhân viên mới, chuyển vị trí kiêm nhiệm, bàn giao công việc hoặc xử lý sự cố khẩn cấp. Việc quản lý ngoại lệ phải kết nối **HRIS, IAM/IGA, IdP/SSO, SCIM, RBAC/ABAC/PBAC, workload identity, audit và account reconciliation** để ngăn xung đột bị giữ vô thời hạn.
+Across the **Joiner–Mover–Leaver (JML)** **Identity and Access Management (IAM)** lifecycle, exceptions can arise during newcomer provisioning, temporary dual-hatting, job handovers, or emergency incident recovery. Exception management must connect **HRIS, IAM/IGA, IdP/SSO, SCIM, RBAC/ABAC/PBAC, workload identities, audit, and account reconciliation** to prevent conflicts from lasting indefinitely.
 
-## 2. Tại sao SoD cần ngoại lệ mà không thể chỉ từ chối tất cả?
+## 2. Why Does SoD Need Exceptions Rather Than Blanket Denials?
 
-Trong thiết kế chuẩn, nhiệm vụ có xung đột nên được phân công cho những chủ thể khác nhau. Nhưng thực tế có những giới hạn vận hành:
+Ideally, conflicting duties belong to distinct principals. Operational constraints sometimes intervene:
 
-- Đội nhỏ không đủ người để chia mọi bước nghiệp vụ.
-- Nhân viên đang **kiêm nhiệm có phê duyệt** trong giai đoạn chuyển giao dự án.
-- Người phụ trách chính nghỉ phép, cần người thay thế trong thời gian xác định.
-- Quy trình phục hồi sự cố yêu cầu thao tác nhanh ở môi trường production.
-- Hệ thống cũ có role quá thô, chưa tách được permission theo nhiệm vụ.
-- Tình huống đặc biệt cần một người vừa có quyền vận hành vừa kiểm tra tính toàn vẹn của một số kết quả.
+- Small teams lack enough staff to split every business step.
+- An employee temporarily holds **approved dual duties** during a project handover.
+- The primary owner is on leave, requiring a defined backup.
+- Incident recovery procedures demand rapid actions in production.
+- Legacy systems have coarse roles unable to separate permissions by duty.
+- Special scenarios require one person to both operate and verify integrity of specific outcomes.
 
-**Nhu cầu không tự tạo quyền**. Trước khi dùng ngoại lệ, phải kiểm tra liệu có phương án tốt hơn như phân công người độc lập, thay đổi quy trình, role hẹp hơn, **Just-in-Time (JIT)**, **Privileged Access Management (PAM)** hoặc kiểm soát SoD tại cấp giao dịch hay không.
+**Need alone does not create entitlement.** Before using an exception, check whether better options exist—assigning an independent person, redesigning workflows, narrower roles, **Just-in-Time (JIT)**, **Privileged Access Management (PAM)**, or transaction-level SoD controls.
 
-Ngoại lệ có thể cần thiết nhưng luôn tạo **rủi ro tồn dư**. Không phải mọi xung đột đều được phép có ngoại lệ: chính sách nội bộ, nghĩa vụ hợp đồng hoặc quy định áp dụng có thể quy định một số cặp nhiệm vụ **không thể miễn trừ**. Bài này không mặc định mọi SoD rule đều có thể được vượt qua.
+Exceptions may be necessary yet always introduce **residual risk**. Not every conflict may receive an exception: internal policies, contractual duties, or applicable regulations may designate certain duty pairs **non-waivable**. This lesson does not assume every SoD rule can be overridden.
 
-## 3. Phân biệt SoD violation, SoD exception và compensating control
+## 3. Distinguishing SoD Violations, SoD Exceptions, and Compensating Controls
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **SoD rule** | Quy tắc phân tách nhiệm vụ đã được phê duyệt | Người tạo thanh toán không được tự duyệt thanh toán đó |
-| **SoD conflict** | Hai quyền hoặc trách nhiệm có thể xung đột | Một người giữ CreatePayment và ApprovePayment |
-| **SoD violation** | Điều kiện bị cấm thực sự xảy ra hoặc tổ hợp quyền trái policy | Người tự duyệt giao dịch mình tạo khi policy cấm |
-| **SoD exception request** | Đề nghị xử lý xung đột theo cách khác thông thường | Xin quyền kiêm nhiệm một tháng |
-| **Approved SoD exception** | Ngoại lệ được chủ thể có thẩm quyền chấp thuận, có điều kiện | Được giữ hai role, nhưng giao dịch phải có kiểm tra độc lập |
-| **Compensating control** | Kiểm soát thay thế/bù trừ nhằm giảm rủi ro | Reviewer độc lập kiểm tra giao dịch trước khi giải ngân |
-| **Residual risk** | Rủi ro còn lại sau khi áp dụng biện pháp | Vẫn có khả năng thông đồng hoặc kiểm soát thất bại |
-| **Unauthorized override** | Bỏ qua quy tắc không có căn cứ hợp lệ | Tự sửa policy để cấp quyền admin |
+| **SoD rule** | Approved segregation-of-duties rule | A payment creator must not self-approve that payment |
+| **SoD conflict** | Two permissions or duties that can conflict | One person holds CreatePayment and ApprovePayment |
+| **SoD violation** | Prohibited condition actually occurs or access breaches policy | User self-approves a transaction they created against policy |
+| **SoD exception request** | Proposal to handle a conflict outside normal rules | Requesting one-month dual coverage |
+| **Approved SoD exception** | Exception accepted by an authorized party with conditions | Allowed to hold both roles, provided transactions receive independent review |
+| **Compensating control** | Alternate/mitigating control reducing risk | Independent reviewer checks transactions prior to disbursement |
+| **Residual risk** | Risk remaining after controls are applied | Collusion or control failure remains possible |
+| **Unauthorized override** | Bypassing rules without valid basis | Self-editing policy to grant admin rights |
 
-**Xung đột được phát hiện chưa chắc đã là một vi phạm giao dịch thực tế**. Ví dụ một người giữ cả hai role có thể vi phạm **static SoD** dù chưa dùng quyền; trong khi với **dynamic SoD**, việc giữ hai role có thể được cho phép nhưng **không được thực hiện hai bước xung đột trên cùng một giao dịch**.
+**A detected conflict is not necessarily an actual transaction violation.** Holding both roles may violate **static SoD** even before using access; under **dynamic SoD**, holding both may be allowed provided **two conflicting steps are never executed on the same transaction**.
 
-**Một ngoại lệ được phê duyệt cũng không chứng minh biện pháp bù trừ đã hoạt động**. Cần kiểm tra ở workflow/PDP/PEP và có bằng chứng kiểm soát, không chỉ có một ticket phê duyệt.
+**An approved exception does not prove compensating controls are operating.** Verification in workflows/PDP/PEP and control evidence are needed, not merely an approval ticket.
 
-## 4. Static SoD và Dynamic SoD: ngoại lệ áp dụng ở đâu?
+## 4. Static SoD and Dynamic SoD: Where Do Exceptions Apply?
 
-| Mô hình | Quy tắc | Ví dụ | Ý nghĩa khi xin ngoại lệ |
+| Model | Rule | Example | Implication for Exceptions |
 | --- | --- | --- | --- |
-| **Static Separation of Duties (SSD)** | Không được đồng thời nắm một tổ hợp role xung đột trong phạm vi đã định | Một user không được có cả UserCreator và PrivilegeApprover trên cùng tenant | Cần xem có thể tách role, dùng thời điểm luân phiên, thu hẹp scope hoặc có ngoại lệ được phép không |
-| **Dynamic Separation of Duties (DSD)** | Có thể có các role, nhưng không được kích hoạt/sử dụng đồng thời theo điều kiện hoặc trên cùng giao dịch | Một nhân viên có thể tạo và duyệt, nhưng không được duyệt chính phiếu mình tạo | Kiểm soát ở lúc thực hiện hành động và theo transaction context |
-| **Workflow/four-eyes control** | Một hành động có bước kiểm tra độc lập | Thay đổi limit thanh toán cần người thứ hai xác nhận | Ngoại lệ phải chỉ rõ ai kiểm tra, khi nào và bằng chứng |
-| **Conflict-of-interest policy** | Không để người có lợi ích liên quan quyết định việc của mình | Chủ thể không duyệt request cấp admin cho chính mình | Không thể chỉ chuyển button approve sang cùng danh tính qua tài khoản khác |
+| **Static Separation of Duties (SSD)** | Must not concurrently hold conflicting role combinations in defined scope | One user must not hold UserCreator and PrivilegeApprover in the same tenant | Check whether roles can split, alternate by schedule, narrow scope, or permit an allowed exception |
+| **Dynamic Separation of Duties (DSD)** | May hold roles, yet must not activate/use concurrently under conditions or on the same transaction | An employee can create and approve, yet must not approve vouchers they created | Enforce at action execution time and by transaction context |
+| **Workflow/four-eyes control** | An action requires an independent verification step | Changing payment limits requires second-person confirmation | Exception must state who verifies, when, and with what evidence |
+| **Conflict-of-interest policy** | Interested parties must not decide their own matters | Subject must not approve an admin request for themselves | Cannot shift the approve button to the same identity via another account |
 
-**Static conflict** kiểm tra thông qua **tập quyền có thể sở hữu**. **Dynamic conflict** cần biết **ai đã thực hiện hành động trước đó, trên đối tượng nào, dưới quan hệ nào**, nên chỉ kiểm tra membership của nhóm IdP thường là không đủ.
+**Static conflicts** examine **holdable permission sets**. **Dynamic conflicts** depend on **who acted earlier, on which object, under which relationship**, so checking IdP group membership alone is usually insufficient.
 
-Ví dụ, hai quyền **CREATE_INVOICE** và **APPROVE_INVOICE** có thể nằm ở một tài khoản, nhưng policy DSD cấm **approve(invoice)** nếu **invoice.createdBy == subject**. Đây là kiểm soát gắn với **đối tượng giao dịch**; một ngoại lệ trong role catalog không được vô hiệu hóa logic đó nếu chưa có phê duyệt rủi ro và thiết kế kiểm soát thay thế phù hợp.
+For example, **CREATE_INVOICE** and **APPROVE_INVOICE** might sit on one account while DSD policy forbids **approve(invoice)** whenever **invoice.createdBy == subject**. That control binds to the **transaction object**; an exception in the role catalog must not disable that logic without risk approval and proper substitute controls.
 
-## 5. Các ví dụ SoD conflict trong IAM và nghiệp vụ
+## 5. Examples of SoD Conflicts in IAM and Business Operations
 
-| Quyền A | Quyền B | Rủi ro khi kết hợp | Kiểm soát thường áp dụng |
+| Permission A | Permission B | Combined Risk | Typical Control |
 | --- | --- | --- | --- |
-| CreateVendor | ApproveVendorPayment | Tạo đối tượng thụ hưởng rồi tự chuyển tiền | Hai người khác nhau hoặc duyệt độc lập giao dịch |
-| CreateInvoice | ApproveInvoice | Tự tạo và tự phê duyệt hóa đơn | Kiểm tra creator != approver |
-| CreateIdentity | GrantPrivilegedRole | Tự tạo danh tính rồi cấp admin | Tách provisioning và privileged approval |
-| RequestPrivilegedAccess | ApprovePrivilegedAccess | Self-approval | Approver độc lập theo policy |
-| DevelopCode | ApproveCodeAndDeploy | Bỏ qua kiểm tra thay đổi | Code review độc lập, deployment gate |
-| ManageSecrets | AlterAuditLogs | Dùng credential rồi sửa dấu vết | Tách quyền và log bất biến/giám sát độc lập |
-| ChangeFinancialLimits | AuthorizeTransactions | Tự tăng hạn mức rồi giao dịch | Approval bổ sung, hạn mức và hậu kiểm |
-| ModifyIAMPolicy | DisableSecurityDetection | Mở quyền rồi che cảnh báo | PAM/JIT, giới hạn scope, audit độc lập |
+| CreateVendor | ApproveVendorPayment | Create payee and self-disburse funds | Two distinct people or independent transaction approval |
+| CreateInvoice | ApproveInvoice | Self-create and self-approve invoices | Enforce creator != approver |
+| CreateIdentity | GrantPrivilegedRole | Create identity and self-grant admin | Separate provisioning and privileged approvals |
+| RequestPrivilegedAccess | ApprovePrivilegedAccess | Self-approval | Independent approver per policy |
+| DevelopCode | ApproveCodeAndDeploy | Skip change checks | Independent code review, deployment gates |
+| ManageSecrets | AlterAuditLogs | Use credentials then erase trails | Separate access and immutable/independent logs |
+| ChangeFinancialLimits | AuthorizeTransactions | Raise own limits and transact | Additional approval, caps, and post-review |
+| ModifyIAMPolicy | DisableSecurityDetection | Open access and suppress alerts | PAM/JIT, scope limits, independent audit |
 
-Danh sách chỉ mang tính minh họa. Một SoD conflict phải có **mã rule, mục tiêu kiểm soát, phạm vi tenant/resource, điều kiện và nguồn thẩm quyền**. Không dùng một tên role toàn cục như Admin để kết luận mọi tổ hợp đều xung đột giống nhau.
+This list is purely illustrative. An SoD conflict requires a **rule ID, control objective, tenant/resource scope, conditions, and authoritative source**. Never use a global role name like Admin to assume every combination conflicts identically.
 
-**Tổ hợp quyền có thể xung đột chỉ trong cùng tenant hoặc cùng tài nguyên**. Người tạo hóa đơn của org-a không tự nhiên vi phạm rule duyệt hóa đơn ở org-b nếu hai phạm vi hoàn toàn độc lập và policy không đặt hạn chế xuyên tổ chức.
+**Permission combinations may conflict only within the same tenant or resource.** An invoice creator in org-a does not automatically violate an invoice approval rule in org-b when the two scopes are fully isolated and policy sets no cross-org restriction.
 
-## 6. Cặp quyền xung đột khác quyền thừa
+## 6. Conflicting Permission Pairs Differ From Excess Privileges
 
-**Least Privilege** hỏi liệu mỗi quyền có cần thiết không. **SoD** hỏi liệu **kết hợp các quyền hoặc cách thực hiện nhiệm vụ** có tạo cơ hội vượt qua sự kiểm tra độc lập không.
+**Least Privilege** asks whether each permission is necessary. **SoD** asks whether **combining permissions or execution steps** creates an opportunity to bypass independent oversight.
 
-Một nhân viên có thể thực sự cần cả quyền **ManageInventory** và **ApprovePurchase** cho hai nhiệm vụ hợp lệ, nhưng tổ hợp quyền vẫn nguy hiểm nếu người đó có thể **đặt hàng, sửa tồn kho và duyệt cùng một giao dịch**. Ngược lại, một role **OrganizationAdministrator** chỉ một mình đã có thể quá rộng so với nhiệm vụ, ngay cả khi không xung đột với role nào khác.
+An employee might genuinely need both **ManageInventory** and **ApprovePurchase** for two valid tasks, yet the combination stays risky if they can **place orders, alter inventory, and approve the same transaction**. Conversely, an **OrganizationAdministrator** role alone can be overly broad for a duty even without conflicting against another role.
 
-Khi xem ngoại lệ:
+When reviewing an exception:
 
-1. Xác định **tập quyền thực tế (effective permissions)** chứ không chỉ tên role.
-2. Phân tích **đường tạo rủi ro**: có thể thực hiện những bước nào trên tài nguyên nào?
-3. Kiểm tra **SoD static, dynamic, workflow** và các quyền gián tiếp.
-4. So sánh với **quyền tối thiểu** để xem có cần giữ cả hai hay không.
-5. Chỉ xét ngoại lệ cho phần xung đột **thật sự không thể tránh bằng thiết kế tốt hơn**.
+1. Determine **effective permissions**, not solely role names.
+2. Analyze **risk paths**: which steps can be performed on which resources?
+3. Check **static, dynamic, workflow SoD**, and indirect permissions.
+4. Compare against **least privilege** to verify whether both are truly needed.
+5. Consider exceptions only for conflicts **genuinely unavoidable via better design**.
 
-Một yêu cầu ngoại lệ không phải giấy phép **tự thêm quyền ngoài nhiệm vụ**. Phải tách **căn cứ cấp entitlement** và **căn cứ chấp nhận xung đột SoD** thành hai quyết định có thể truy vết.
+An exception request is not a license to **tack on unneeded permissions**. Separate **basis for granting the entitlement** from **basis for accepting the SoD conflict** as two traceable decisions.
 
-## 7. Điều kiện tiên quyết trước khi đề nghị ngoại lệ
+## 7. Prerequisites Before Proposing an Exception
 
-Một yêu cầu nên chứng minh:
+A request should demonstrate:
 
-- **Nhu cầu nghiệp vụ cụ thể**: nhiệm vụ, kết quả, thời điểm cần và ảnh hưởng nếu không được thực hiện.
-- **Danh tính đúng**: beneficiary, requester, employment relation hoặc workloadId đã xác minh.
-- **Phạm vi rõ**: role/permission, action, application, resource, tenant và môi trường.
-- **Xung đột xác định**: mã SoD rule, hai hay nhiều đường quyền gây xung đột.
-- **Phương án thay thế đã cân nhắc**: phân công người khác, phân quyền hẹp, JIT/PAM, thay workflow.
-- **Rủi ro và kiểm soát bù trừ**: những điều kiện nào giảm khả năng lạm dụng/phát hiện sai phạm.
-- **Owner và approver độc lập**: người chịu trách nhiệm về quyền và người có thẩm quyền chấp nhận rủi ro.
-- **Thời hạn kết thúc**: endAt hoặc điều kiện kết thúc gắn với dự án/incident.
-- **Kế hoạch thu hồi** và **cách chứng minh thu hồi** tại hệ thống đích.
+- **Specific business need**: task, deliverable, timing, and impact if unperformed.
+- **Verified identity**: verified beneficiary, requester, employment relationship, or workloadId.
+- **Explicit scope**: roles/permissions, actions, application, resources, tenant, and environment.
+- **Identified conflict**: SoD rule ID and the two or more conflicting access paths.
+- **Alternatives considered**: reassigning to others, narrower permissions, JIT/PAM, workflow adjustments.
+- **Risks and compensating controls**: conditions reducing abuse probability or enabling detection.
+- **Owner and independent approvers**: accountable access owner and authorized risk acceptor.
+- **End date**: endAt or termination condition tied to the project/incident.
+- **Revocation plan** and **verification method** at target systems.
 
-Nếu requester không chỉ rõ tài nguyên hoặc xin **Admin mọi tenant không thời hạn** để “phòng khi cần”, thông tin không đủ để đánh giá một ngoại lệ hợp lý. Cần thu hẹp yêu cầu hoặc từ chối theo policy.
+If a requester omits resources or asks for **indefinite all-tenant Admin** "just in case," evidence is insufficient to evaluate a sound exception. Narrow the request or deny per policy.
 
-## 8. Quy trình xử lý ngoại lệ SoD từ đầu đến cuối
+## 8. End-to-End SoD Exception Handling Process
 
 ~~~mermaid
 flowchart TD
-    A["Access request / Recertification / Phát hiện conflict"] --> B["Identity correlation và SoD rule matching"]
-    B --> C{"Conflict có thật và nằm trong scope?"}
-    C -->|"Không / dữ liệu mơ hồ"| D["Sửa dữ liệu hoặc điều tra; không tự grant"]
-    C -->|"Có"| E["Xem phương án không cần ngoại lệ"]
-    E --> F{"Có thể loại conflict bằng cách hẹp hơn?"}
-    F -->|"Có"| G["Chọn role/quan hệ/phạm vi không xung đột"]
-    F -->|"Không"| H["Đánh giá risk và compensating controls"]
-    H --> I{"Rule có cho phép ngoại lệ?"}
-    I -->|"Cấm miễn trừ"| J["REJECT / thiết kế lại quy trình"]
-    I -->|"Có điều kiện"| K["Phê duyệt độc lập, scope, expiry và owner"]
+    A["Access request / Recertification / Conflict detected"] --> B["Identity correlation and SoD rule matching"]
+    B --> C{"Real conflict within scope?"}
+    C -->|"No / ambiguous data"| D["Fix data or investigate; do not auto-grant"]
+    C -->|"Yes"| E["Evaluate non-exception options"]
+    E --> F{"Eliminate conflict via narrower scope?"}
+    F -->|"Yes"| G["Select non-conflicting role/relation/scope"]
+    F -->|"No"| H["Assess risk and compensating controls"]
+    H --> I{"Rule permits exceptions?"}
+    I -->|"Non-waivable"| J["REJECT / redesign process"]
+    I -->|"Conditionally allowed"| K["Independent approval, scope, expiry, and owner"]
     K --> L{"Approved?"}
-    L -->|"Không / timeout"| J
-    L -->|"Có"| M["Revalidate JML + role + policy trước cấp"]
-    M --> N["Provision/Activate ngoại lệ theo policy"]
-    N --> O["PEP/workflow thực thi kiểm soát bù trừ"]
-    O --> P["Giám sát, audit, review và incident response"]
-    P --> Q["Hết hạn / Mover / Leaver / thu hồi khẩn"]
-    Q --> R["Revoke grant và exception, readback target"]
-    R --> S{"Đã chứng minh Deny đúng phạm vi?"}
-    S -->|"Có"| T["VERIFIED_CLOSED"]
-    S -->|"Chưa/UNKNOWN"| U["BLOCKED/UNVERIFIED, owner và SLA"]
+    L -->|"No / timeout"| J
+    L -->|"Yes"| M["Revalidate JML + role + policy pre-grant"]
+    M --> N["Provision/Activate exception per policy"]
+    N --> O["PEP/workflow enforces compensating controls"]
+    O --> P["Monitoring, audit, review, and incident response"]
+    P --> Q["Expiry / Mover / Leaver / emergency revoke"]
+    Q --> R["Revoke grant and exception, target readback"]
+    R --> S{"Properly scoped Deny verified?"}
+    S -->|"Yes"| T["VERIFIED_CLOSED"]
+    S -->|"No/UNKNOWN"| U["BLOCKED/UNVERIFIED, owner and SLA"]
     U --> R
 ~~~
 
-Quy trình không kết thúc tại nút **Approve**. Với quyền nguy hiểm, tổ chức phải xác nhận **compensating control thực sự được thực thi** và **quyền chấm dứt đúng lúc**. Nếu reviewer từ chối, API/connector không được dùng nhánh khác để âm thầm cấp role.
+The workflow does not finish at **Approve**. For risky permissions, verify that **compensating controls actually run** and **access terminates on time**. When rejected, APIs/connectors must never silently provision the role via an alternate branch.
 
-## 9. Phân biệt người yêu cầu, người hưởng quyền và người duyệt
+## 9. Separating Requester, Beneficiary, and Approver
 
-| Vai trò | Trách nhiệm | Không được mặc định |
+| Role | Responsibility | Must Not Assume |
 | --- | --- | --- |
-| **Requester** | Đề nghị ngoại lệ và cung cấp lý do | Tự duyệt chính yêu cầu của mình |
-| **Beneficiary** | Người/workload nhận quyền hoặc khả năng thực hiện hành động | Tự chấp nhận rủi ro không có thẩm quyền |
-| **Line manager/sponsor** | Xác nhận công việc và nhu cầu của chủ thể | Thay data/resource owner duyệt mọi quyền |
-| **Resource/business owner** | Đánh giá tác động và phê duyệt trong phạm vi tài nguyên | Tự bỏ hard security control |
-| **Risk/security/IGA owner** | Kiểm tra SoD, residual risk và quyền cấp ngoại lệ | Cấp mọi quyền ngoài phạm vi governance |
-| **Control owner** | Thiết kế/xác minh kiểm soát bù trừ | Chỉ mô tả kiểm soát mà không vận hành |
-| **Provisioning actor** | Áp dụng quyết định đã được duyệt | Tự sửa role/scope/expiry khác approval |
-| **Independent monitor/auditor** | Theo dõi, kiểm tra bằng chứng và tác động | Trở thành bên duy nhất tự tạo và tự kiểm tra quyền |
+| **Requester** | Propose exception and supply justification | Self-approving their own request |
+| **Beneficiary** | Person/workload receiving access or action capability | Self-accepting risk without authority |
+| **Line manager/sponsor** | Confirm job duties and subject need | Replacing data/resource owners for every approval |
+| **Resource/business owner** | Assess impact and approve within resource scope | Waiving hard security controls |
+| **Risk/security/IGA owner** | Inspect SoD, residual risk, and exception authority | Granting arbitrary access outside governance |
+| **Control owner** | Design/verify compensating controls | Documenting controls without operating them |
+| **Provisioning actor** | Apply approved decisions accurately | Altering role/scope/expiry beyond approval |
+| **Independent monitor/auditor** | Monitor, inspect evidence, and assess impact | Serving as sole creator and verifier of access |
 
-Một request có thể do manager tạo cho nhân viên hoặc chủ service tạo cho workload. **Requester không nhất thiết là beneficiary**, và người duyệt không được suy từ trường email của requester.
+A manager may submit a request for an employee, or a service owner for a workload. **Requester is not always beneficiary**, and approvers must never be derived from the requester's email domain.
 
-**Phê duyệt độc lập** cần được kiểm tra trên danh tính thật, không chỉ tài khoản hiển thị. Một người không thể vượt kiểm soát self-approval bằng cách đăng nhập qua account phụ có cùng person identity.
+**Independent approval** must be checked against real identities, not merely display accounts. A person must not bypass self-approval controls by signing into a secondary account sharing the same person identity.
 
-## 10. Quyền phê duyệt ngoại lệ không mặc định giống quyền phê duyệt access request
+## 10. Exception Approval Authority Differs From Standard Access Approval
 
-Với role bình thường, một resource owner có thể duyệt nhu cầu truy cập. Nhưng **chấp nhận xung đột SoD** là quyết định rủi ro bổ sung. Tổ chức có thể yêu cầu:
+For ordinary roles, a resource owner may approve access needs. **Accepting an SoD conflict**, however, is an additional risk decision. Organizations may require:
 
-1. **Business owner** xác nhận không có phương án thay thế hợp lý.
-2. **Resource/data owner** đánh giá tài nguyên và scope.
-3. **Security/IAM governance** xác nhận rule cho phép ngoại lệ và các biện pháp bù trừ.
-4. **Risk owner** có thẩm quyền chấp nhận residual risk theo ngưỡng đã định.
-5. Với giao dịch nhạy cảm, **một reviewer độc lập** phải thực thi kiểm soát ở cấp giao dịch.
+1. **Business owner** confirming no reasonable alternative exists.
+2. **Resource/data owner** evaluating resources and scope.
+3. **Security/IAM governance** verifying the rule permits exceptions and validates compensating controls.
+4. **Risk owner** authorized to accept residual risk within defined thresholds.
+5. For sensitive transactions, **an independent reviewer** enforcing controls at the transaction level.
 
-Không mặc định mọi yêu cầu cần đúng năm bước; tuyến phê duyệt phải được định nghĩa trong **policy và risk tier**. Điều quan trọng là **không để người xung đột lợi ích tự chấp nhận rủi ro của chính mình**, và không dùng manager approval thông thường làm bằng chứng được miễn SoD.
+Not every request requires exactly five steps; routing must be defined in **policy and risk tiers**. What matters is **never letting conflicted parties self-accept their own risk**, and never treating routine manager approval as an SoD waiver.
 
-Nếu người có thẩm quyền **timeout, Leaver hoặc mất role approver**, hệ thống phải **escalate/reassign hợp lệ** hoặc giữ **PENDING/BLOCKED**, không coi im lặng là chấp thuận.
+If an authorized reviewer **times out, leaves (Leaver), or loses approver roles**, the system must **escalate/reassign properly** or hold **PENDING/BLOCKED**, never treating silence as consent.
 
-## 11. Những trường hợp nên từ chối ngoại lệ
+## 11. When Exceptions Should Be Denied
 
-Ngoại lệ cần bị từ chối hoặc chuyển thiết kế lại khi:
+Exceptions should be denied or sent for redesign when:
 
-- Rule được chính sách/quy định xác định là **không thể miễn trừ**.
-- Không có căn cứ nhiệm vụ hoặc rủi ro không thể chấp nhận.
-- Có phương án tách nhiệm vụ khả thi mà không gây tác động bất hợp lý.
-- Quyền yêu cầu quá rộng so với nhiệm vụ hoặc không giới hạn tenant/resource.
-- Không có **owner chịu trách nhiệm**, không có người duyệt độc lập hợp lệ.
-- Không xác định được identity/account mapping chắc chắn.
-- Không có biện pháp bù trừ đủ hiệu lực đối với đường rủi ro chính.
-- Không có expiration hoặc kế hoạch thu hồi khi policy yêu cầu có hạn.
-- Beneficiary đã Leaver hoặc không còn quan hệ bảo trợ hợp lệ.
-- Ngoại lệ yêu cầu vô hiệu hóa log, che dấu kiểm toán hoặc tự phê duyệt không có kiểm tra độc lập.
+- Policy/regulation designates the rule **non-waivable**.
+- No valid duty basis exists or risk is unacceptable.
+- Feasible duty-separation options exist without unreasonable impact.
+- Requested access is broader than the task or lacks tenant/resource bounds.
+- No **accountable owner** or valid independent approver exists.
+- Identity/account mapping cannot be resolved reliably.
+- No sufficiently effective compensating control covers the primary risk path.
+- Expiry or revocation plan is missing where policy requires bounds.
+- Beneficiary is a Leaver or lacks an active sponsor relationship.
+- The exception asks to disable logging, hide audits, or self-approve without independent checks.
 
-**Đặc quyền không thể kiểm chứng ở hệ thống đích** là một yếu tố rủi ro, không được che bằng nhãn “APPROVED” mà bỏ qua giới hạn observability.
+**Unverifiable privileges at target systems** represent a risk factor that must never be masked by an "APPROVED" tag ignoring observability gaps.
 
-## 12. Compensating control là gì?
+## 12. What Is a Compensating Control?
 
-**Compensating control (kiểm soát bù trừ)** là cơ chế được áp dụng khi không thể thực thi nguyên tắc phân tách nhiệm vụ theo cách thông thường, nhằm **ngăn, giới hạn hoặc kịp thời phát hiện** hành vi mà SoD muốn phòng tránh.
+A **compensating control** is a mechanism applied when standard segregation of duties cannot be implemented directly, designed to **prevent, limit, or promptly detect** the behavior SoD aims to stop.
 
-Ví dụ, nếu cùng người được phép nhập dữ liệu và đề nghị phê duyệt chi phí, một kiểm soát bù trừ có thể yêu cầu **người khác kiểm tra độc lập bằng chứng, số tiền và bên nhận trước khi thanh toán được thực hiện**.
+For example, if the same person enters data and submits expense approvals, a compensating control might require **another person to independently check supporting documents, amounts, and payees before payment execution**.
 
-Các loại cơ chế:
+Control categories:
 
-| Loại | Ví dụ | Giới hạn |
+| Category | Example | Limitation |
 | --- | --- | --- |
-| **Preventive** — phòng ngừa | API chặn user duyệt giao dịch do chính user tạo | Phải được thực thi ở backend trên cùng object |
-| **Detective** — phát hiện | Đối soát giao dịch hàng ngày bởi người độc lập | Không ngăn giao dịch ngay; cần SLA xử lý sự kiện |
-| **Corrective** — khắc phục | Hoàn tác thay đổi sai, thu hồi credential và điều tra | Một số tác động có thể không đảo ngược được |
-| **Limiting** — giới hạn | Trần giá trị, scope dự án, TTL ngắn, JIT activation | Giảm phạm vi tác động, không loại bỏ toàn bộ rủi ro |
-| **Oversight** — giám sát | Session recording, alert cho owner và hậu kiểm | Cần bảo đảm log không bị người bị giám sát sửa/xóa |
+| **Preventive** | API blocks users from approving transactions they created | Must be enforced server-side on the same object |
+| **Detective** | Daily transaction reconciliation by an independent reviewer | Does not stop immediate transactions; requires incident SLAs |
+| **Corrective** | Revert erroneous changes, revoke credentials, investigate | Some impacts may be irreversible |
+| **Limiting** | Value caps, project scopes, short TTLs, JIT activation | Reduces blast radius without eliminating all risk |
+| **Oversight** | Session recording, owner alerts, post-reviews | Must protect logs from alteration/deletion by monitored actors |
 
-**Một biện pháp phát hiện sau sự kiện không mặc nhiên tương đương một kiểm soát phòng ngừa**. Với giao dịch không thể hoàn tác hoặc dữ liệu nhạy cảm, chỉ log rồi xem cuối tháng có thể không đủ để chấp nhận rủi ro.
+**Post-event detection is not automatically equivalent to prevention.** For irreversible transactions or sensitive data, logging and month-end review may be insufficient to accept risk.
 
-## 13. Thiết kế kiểm soát bù trừ đáp ứng mục tiêu SoD
+## 13. Designing Compensating Controls That Meet SoD Objectives
 
-Một biện pháp bù trừ chất lượng cần chỉ rõ:
+A solid compensating control specifies:
 
-1. **Control objective:** rủi ro nào đang được xử lý? Ví dụ ngăn tự chuyển tiền.
-2. **Control owner:** ai chịu trách nhiệm vận hành, không trùng lợi ích với beneficiary?
-3. **Trigger và population:** những giao dịch/tài nguyên nào được kiểm tra, có bỏ sót đường batch/API không?
-4. **Frequency và timing:** trước khi quyết định có hiệu lực hay sau, độ trễ chấp nhận được bao nhiêu?
-5. **Independence:** người kiểm tra không chính là người tạo hành động bị kiểm soát.
-6. **Evidence:** log, chữ ký/phê duyệt, case ID, immutable event và kết quả đối soát.
-7. **Failure handling:** khi kiểm soát không chạy, hệ thống chặn hay tạo incident theo risk policy?
-8. **Testing:** có negative test chứng minh không thể đi vòng kiểm soát không?
-9. **Sunset:** khi ngoại lệ hết hạn, cơ chế này kết thúc hoặc được điều chỉnh ra sao?
+1. **Control objective:** which risk is mitigated? E.g., prevent self-disbursement.
+2. **Control owner:** who operates it, free of conflict of interest with the beneficiary?
+3. **Trigger and population:** which transactions/resources are checked, ensuring batch/API paths are not missed?
+4. **Frequency and timing:** before decisions take effect or after, and acceptable latency?
+5. **Independence:** the verifier is never the actor who initiated the controlled action.
+6. **Evidence:** logs, signatures/approvals, case IDs, immutable events, reconciliation outcomes.
+7. **Failure handling:** when the control fails to run, does the system block or raise an incident per risk policy?
+8. **Testing:** are negative tests run proving the control cannot be bypassed?
+9. **Sunset:** how does the control terminate or adjust upon exception expiry?
 
-Ví dụ, nếu kiểm soát bù trừ yêu cầu **review tất cả các giao dịch được tạo bởi người có ngoại lệ trong ngày**, cần chứng minh hệ thống không bỏ qua giao dịch **qua API, import hàng loạt, batch job và giao diện mobile**.
+For instance, if a control requires **daily review of all transactions created by the exception holder**, prove the system does not miss transactions coming via **APIs, bulk imports, batch jobs, or mobile interfaces**.
 
-Không nên ghi “log đã bật” là kiểm soát đầy đủ khi người có ngoại lệ đồng thời được phép **xóa hoặc sửa log**, hoặc không ai được giao nhiệm vụ xem log.
+Never claim "logging enabled" as sufficient control when the exception holder can also **delete or edit logs**, or when nobody is assigned to review them.
 
-## 14. SoD exception ở cấp role khác exception ở cấp giao dịch
+## 14. Role-Level vs. Transaction-Level SoD Exceptions
 
-Một chính sách có thể cho phép **ngoại lệ ở cấp gán role** mà vẫn **bắt buộc SoD ở cấp giao dịch**.
+Policy may allow a **role-assignment exception** while still **enforcing transaction-level SoD**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Subject: accountant-482
@@ -235,8 +235,8 @@ Roles:
     InvoiceApprover
 
 Approved role-level exception:
-    Có thể giữ cả hai role từ 01/12 đến 15/12
-    Chỉ áp dụng org-a, cost-center C7
+    May hold both roles from Dec 1 to Dec 15
+    Applies only to org-a, cost-center C7
 
 Transaction-level rule:
     invoice.createdBy != currentApprover.identityId
@@ -244,100 +244,100 @@ Transaction-level rule:
     invoice.amount <= approvedLimit
 
 Decision:
-    Dù giữ hai role, không được tự duyệt invoice mình tạo.
+    Despite holding both roles, may not self-approve invoices created by self.
 ~~~
 
-Điều này thường giảm rủi ro hơn ngoại lệ cho phép **người đó tự hoàn thành mọi bước**. Nếu nghiệp vụ thật sự yêu cầu **cùng một người thực hiện cả hai bước trên cùng giao dịch**, đó là mức rủi ro khác và cần phê duyệt/kiểm soát bù trừ mạnh hơn — thậm chí có thể không được phép.
+This carries far lower risk than an exception allowing **one person to complete every step alone**. If business truly requires **the same person executing both steps on the same transaction**, that represents a higher risk tier needing stronger approvals and compensating controls—or may simply be prohibited.
 
-**Quyền role không chứng minh việc thực thi nghiệp vụ đã tuân thủ SoD.** Phải theo dõi lịch sử actor, giao dịch và decision tại PEP/workflow.
+**Role permissions do not prove runtime compliance with SoD.** Track actor history, transactions, and PEP/workflow decisions.
 
-## 15. Ví dụ nghiệp vụ: tạo và duyệt nhà cung cấp
+## 15. Business Example: Creating and Approving Vendors
 
-Một công ty có quy tắc:
+A company enforces:
 
-| Bước | Role | Chủ thể cần tách |
+| Step | Role | Principal to Segregate |
 | --- | --- | --- |
-| Tạo hồ sơ vendor | VendorCreator | Người A |
-| Xác minh thông tin vendor | VendorVerifier | Người B |
-| Phê duyệt thanh toán | PaymentApprover | Người C hoặc người độc lập theo policy |
+| Create vendor profile | VendorCreator | Person A |
+| Verify vendor info | VendorVerifier | Person B |
+| Approve payment | PaymentApprover | Person C or independent person per policy |
 
-Nếu công ty thiếu người trong tuần cao điểm và muốn A kiêm role VendorVerifier, hãy xác định:
+If staffing drops during peak week and the company wants A to hold VendorVerifier as well, determine:
 
-- A có được **tự xác minh hồ sơ do chính A tạo** không?
-- Nếu không, có workflow enforce **creator != verifier** không?
-- Nếu A chỉ được xác minh hồ sơ do người khác tạo, xung đột ở cấp role có thể được giải quyết bằng **dynamic SoD** thay vì miễn trừ giao dịch.
-- Nếu buộc phải tự xác minh, có **người thứ ba kiểm tra độc lập trước thanh toán** và giới hạn số tiền hoặc số vendor không?
-- Exception có **khoảng thời gian, danh sách tài nguyên và người owner** rõ không?
+- May A **self-verify profiles created by A**?
+- If not, does the workflow enforce **creator != verifier**?
+- If A only verifies others' profiles, the role conflict may be solved via **dynamic SoD** rather than transaction waivers.
+- If self-verification is unavoidable, is there an **independent third party checking before payment** alongside amount or vendor caps?
+- Does the exception specify **time window, resource list, and owner**?
 
-Kịch bản ngoại lệ nên ưu tiên **ràng buộc đối tượng giao dịch**. Không nên dùng câu “được cấp cả hai role nên được phép làm mọi bước” làm bằng chứng kiểm soát.
+Exception scenarios should favor **transaction-object constraints**. Never use "granted both roles, therefore permitted all steps" as control evidence.
 
-## 16. Ngoại lệ SoD trong quản trị IAM: ai tạo account, ai cấp admin?
+## 16. SoD Exceptions in IAM Administration: Who Creates Accounts, Who Grants Admin?
 
-Một tổ hợp xung đột điển hình:
+A classic conflicting combination:
 
-| Role | Năng lực |
+| Role | Capability |
 | --- | --- |
-| **IdentityProvisioner** | Tạo và cập nhật tài khoản |
-| **PrivilegedAccessApprover** | Phê duyệt cấp role đặc quyền |
-| **RoleGrantOperator** | Thực thi grant đã được duyệt |
-| **AuditLogAdministrator** | Cấu hình/quan sát một số nhật ký |
+| **IdentityProvisioner** | Create and update accounts |
+| **PrivilegedAccessApprover** | Approve privileged role grants |
+| **RoleGrantOperator** | Execute approved grants |
+| **AuditLogAdministrator** | Configure/inspect certain logs |
 
-Nếu một người có thể **tự tạo tài khoản, tự duyệt cấp admin rồi xóa dấu vết**, họ có thể tạo đường truy cập ngoài kiểm soát. Một ngoại lệ vận hành IAM phải:
+If one person can **create accounts, self-approve admin grants, and erase trails**, they can establish unmanaged access paths. An IAM operations exception must:
 
-1. Tách **ý định yêu cầu** khỏi **phê duyệt quyền** và **lệnh cấp quyền**.
-2. Giới hạn role, target tenant và thời gian nếu buộc phải kiêm nhiệm.
-3. **Cấm self-approval** tại workflow theo verified person identity.
-4. Bảo đảm **audit độc lập** mà người thao tác không thể sửa.
-5. Kiểm tra **grant được duyệt thực sự trùng role/scope/expiry được áp dụng**.
-6. Theo dõi những tài khoản/nhóm mới được tạo trong khoảng ngoại lệ.
-7. Thu hồi role tạm và session/token cần thiết, sau đó đối soát.
+1. Separate **request intent** from **access approval** and **provisioning commands**.
+2. Restrict roles, target tenants, and duration when dual-hatting is unavoidable.
+3. **Forbid self-approval** in workflows by verified person identity.
+4. Maintain **independent audit** immutable to the operator.
+5. Verify **approved grants match applied roles/scopes/expiries**.
+6. Monitor accounts/groups created during the exception window.
+7. Revoke temporary roles and relevant sessions/tokens, then reconcile.
 
-**Một tài khoản phụ hoặc service account không được dùng để che cùng người thật kiểm soát toàn bộ chuỗi công việc**. Cần xem owner và actor ở từng bước, không chỉ username khác nhau.
+**A secondary account or service account must not mask one natural person controlling the whole chain.** Inspect owners and actors at every step, not just distinct usernames.
 
-## 17. Đánh giá rủi ro trước khi duyệt ngoại lệ
+## 17. Risk Assessment Before Approving Exceptions
 
-Không phải mọi xung đột có mức nghiêm trọng giống nhau. Các chiều cần đánh giá:
+Not all conflicts carry identical severity. Dimensions to assess:
 
-| Chiều | Câu hỏi |
+| Dimension | Question |
 | --- | --- |
-| **Business impact** | Nếu quy trình dừng vì không có ngoại lệ, thiệt hại gì? |
-| **Fraud/abuse opportunity** | Chủ thể có thể tự khởi tạo và hoàn tất giao dịch nhạy cảm không? |
-| **Resource sensitivity** | Dữ liệu/tài nguyên là production, tài chính hay thông tin cá nhân? |
-| **Privilege breadth** | Action/resource scope một dự án hay toàn tổ chức? |
-| **Duration** | Một ca trực, hai tuần hay không giới hạn? |
-| **Number of affected users** | Một chủ thể hay cả nhóm? |
-| **Detection quality** | Kiểm soát độc lập có phát hiện đủ loại hành vi không? |
-| **Reversibility** | Có thể đảo ngược một thay đổi hay lệnh thanh toán không? |
-| **Compensating strength** | Kiểm soát phòng ngừa hay chỉ hậu kiểm? |
-| **Residual risk appetite** | Ai có thẩm quyền chấp nhận mức rủi ro còn lại? |
+| **Business impact** | If work halts without an exception, what is the loss? |
+| **Fraud/abuse opportunity** | Can the subject initiate and finish a sensitive transaction alone? |
+| **Resource sensitivity** | Are data/resources production, financial, or personal data? |
+| **Privilege breadth** | Is action/resource scope one project or enterprise-wide? |
+| **Duration** | One shift, two weeks, or unbounded? |
+| **Number of affected users** | One subject or an entire group? |
+| **Detection quality** | Do independent controls catch all action paths? |
+| **Reversibility** | Can a change or payment order be reversed? |
+| **Compensating strength** | Preventive controls or solely post-facto review? |
+| **Residual risk appetite** | Who holds authority to accept remaining risk? |
 
-### Risk statement minh họa
+### Illustrative Risk Statement
 
 ~~~text
 Risk:
-    Employee có thể tạo và duyệt cùng một giao dịch,
-    dẫn tới bỏ qua kiểm tra độc lập.
+    Employee can create and approve the same transaction,
+    leading to bypassing independent checks.
 
 Likelihood drivers:
-    Tập quyền xung đột, quyền thường trực, giám sát không đầy đủ.
+    Conflicting permission set, standing access, incomplete monitoring.
 
 Impact drivers:
-    Hạn mức giao dịch, khả năng chuyển tiền, dữ liệu liên quan.
+    Transaction limits, fund transfer capability, exposed data.
 
 Proposed controls:
-    Cấm tự duyệt ở backend; người thứ hai xác nhận trước giải ngân;
-    giới hạn cost-center và số tiền; JIT trong ca trực; audit độc lập.
+    Block self-approval in backend; second person confirms before release;
+    restrict cost-center and amount; shift-scoped JIT; independent audit.
 
 Residual risk:
-    Do risk owner có thẩm quyền đánh giá/chấp nhận,
-    không tự coi là bằng 0 khi đã thêm một số kiểm soát.
+    Assessed/accepted by authorized risk owner;
+    never assumed zero merely by adding controls.
 ~~~
 
-Không có một công thức điểm số chung cho mọi tổ chức. **Risk score** giúp ưu tiên review, không thay quyết định của người có thẩm quyền hoặc những hard deny không được miễn trừ.
+No single scoring formula fits every enterprise. **Risk scores** help prioritize reviews; they never replace authorized sign-off or non-waivable hard denies.
 
-## 18. Scope và duration: ngoại lệ càng hẹp càng tốt
+## 18. Scope and Duration: Keep Exceptions as Narrow as Possible
 
-Một exception nên định nghĩa ít nhất:
+An exception should specify at least:
 
 ~~~text
 subject            = iam-482
@@ -354,35 +354,35 @@ condition          = actor != creator of the same invoice
 controlOwner       = independent-finance-controller
 ~~~
 
-Đây là dữ liệu minh họa, không phải rule engine chính thức. Điều kiện **actor != creator** phải dùng **stable identity IDs** và dữ liệu giao dịch tin cậy, không so tên hiển thị hay email.
+This is illustrative data, not a formal rule-engine syntax. The condition **actor != creator** must rely on **stable identity IDs** and trusted transaction records, never display names or emails.
 
-Nếu exception chỉ cần cho một batch, nên giới hạn vào **batch, repository, project, environment hoặc giao dịch cụ thể**. Nếu chỉ cần trong lúc xử lý incident, có thể dùng **JIT activation** với tự hết hạn. Không vì tiện cấu hình mà cấp **global admin vô thời hạn**.
+If an exception covers one batch, restrict it to that **batch, repository, project, environment, or specific transaction**. If needed only during an incident, use **JIT activation** with automatic expiration. Never grant **indefinite global admin** for configuration convenience.
 
-**Time-bound grant chưa đủ nếu sau expiresAt API vẫn chấp nhận token đã cấp**. Cần chính sách thu hồi/recheck phù hợp với resource server và thời hạn yêu cầu.
+**Time-bound grants fail if the API keeps honoring issued tokens past expiresAt.** Enforce revocation/rechecks matched to resource servers and required cutoffs.
 
-## 19. Quyết định phê duyệt: approval cho quyền khác approval cho ngoại lệ
+## 19. Approval Decisions: Access Approval Differs From Exception Approval
 
-Khi một người yêu cầu giữ hai role xung đột, thường có **ít nhất hai câu hỏi riêng**:
+When someone requests two conflicting roles, at least **two distinct questions** arise:
 
-1. Có căn cứ hợp lệ để cấp từng role theo **least privilege** không?
-2. Có được chấp nhận **rủi ro kết hợp hai role** dưới các kiểm soát bổ sung không?
+1. Is there valid justification for each role under **least privilege**?
+2. Is accepting **the risk of combining both roles** permitted under supplemental controls?
 
-Manager có thể duyệt nhiệm vụ, nhưng chưa chắc được phép chấp nhận rủi ro SoD. Resource owner có thể cấp quyền trên tài nguyên nhưng cần security/risk owner đồng ý với một số ngoại lệ.
+A manager may approve duty needs yet lack authority to accept SoD risk. A resource owner may authorize resource access yet need security/risk owner sign-off for certain exceptions.
 
-Ví dụ:
+Example:
 
-| Phê duyệt | Mục đích | Bằng chứng |
+| Approval | Purpose | Evidence |
 | --- | --- | --- |
-| Access approval | Có được cấp role cho nhiệm vụ và scope không? | Business justification, target, duration |
-| SoD exception approval | Có chấp nhận xung đột với điều kiện nào không? | Rule, residual risk, compensating controls |
-| Control owner acceptance | Biện pháp bù trừ có khả thi và được vận hành không? | Quy trình, người kiểm tra, tần suất, test |
-| Privileged/PAM approval | Có được activate role nhạy cảm tại một thời điểm không? | Incident/ticket, JIT window, authentication assurance |
+| Access approval | Should the role be granted for the duty and scope? | Business justification, target, duration |
+| SoD exception approval | Is the conflict accepted and under which conditions? | Rule, residual risk, compensating controls |
+| Control owner acceptance | Are compensating controls feasible and operational? | Procedure, verifier, frequency, test |
+| Privileged/PAM approval | May the sensitive role activate at a specific time? | Incident/ticket, JIT window, auth assurance |
 
-**APPROVED_SOD_EXCEPTION không đồng nghĩa role đã được cấp**. IAM/IGA còn phải kiểm tra quyền, identity, tenant và approval khi gửi provisioning.
+**APPROVED_SOD_EXCEPTION does not mean the role is provisioned.** IAM/IGA must still verify entitlements, identities, tenants, and approvals at provisioning time.
 
-## 20. Dữ liệu một bản ghi SoD exception
+## 20. Data Inside an SoD Exception Record
 
-Một bản ghi nên giúp giải thích chính xác **ai được phép làm gì, tại sao, ai chấp nhận rủi ro và khi nào hết hiệu lực**.
+A record should clarify **who may do what, why, who accepted the risk, and when it expires**.
 
 ~~~json
 {
@@ -419,164 +419,164 @@ Một bản ghi nên giúp giải thích chính xác **ai được phép làm g�
 }
 ~~~
 
-Đây là **schema minh họa**; không phải SCIM/OIDC hay chuẩn luật định. Các trường **ruleVersion, beneficiary, tenant, scope, controls, approver, expiry** phải được ràng buộc với nhau. Nếu role hoặc SoD rule đổi nội dung sau approval, cần đánh giá lại, không tự áp dụng ngoại lệ cũ cho permission rộng hơn.
+This is an **illustrative schema**, not SCIM/OIDC or a regulatory standard. **ruleVersion, beneficiary, tenant, scope, controls, approvers, and expiry** must be tightly bound. If a role or SoD rule changes content post-approval, re-evaluate rather than applying an old exception to broader permissions.
 
-Không lưu mật khẩu, OAuth token, client secret hay private key trong bản ghi exception.
+Never store passwords, OAuth tokens, client secrets, or private keys in exception records.
 
-## 21. State machine quản lý vòng đời ngoại lệ
+## 21. Exception Lifecycle State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DETECTED_CONFLICT
-    DETECTED_CONFLICT --> REQUESTED: Có lý do xin ngoại lệ
-    DETECTED_CONFLICT --> RESOLVED_WITHOUT_EXCEPTION: Thu hẹp/tách role
+    DETECTED_CONFLICT --> REQUESTED: Exception justification provided
+    DETECTED_CONFLICT --> RESOLVED_WITHOUT_EXCEPTION: Scope narrowed / roles split
     REQUESTED --> RISK_REVIEW
-    RISK_REVIEW --> REJECTED: Rule cấm hoặc rủi ro không chấp nhận
-    RISK_REVIEW --> NEEDS_INFO: Thiếu căn cứ/control
-    NEEDS_INFO --> RISK_REVIEW: Bổ sung thông tin
-    RISK_REVIEW --> APPROVED_NOT_ACTIVATED: Có đủ approval độc lập
-    APPROVED_NOT_ACTIVATED --> ACTIVE_CONTROLLED: Revalidate và activate
-    APPROVED_NOT_ACTIVATED --> CANCELLED: Mất eligibility hoặc hủy
-    ACTIVE_CONTROLLED --> SUSPENDED: Control thất bại hoặc incident
-    SUSPENDED --> ACTIVE_CONTROLLED: Phê duyệt tái kích hoạt hợp lệ
-    ACTIVE_CONTROLLED --> EXPIRING: Gần đến hạn
-    EXPIRING --> REVOKING: Hết hạn/không gia hạn
-    ACTIVE_CONTROLLED --> REVOKING: Mover/Leaver hoặc revoke khẩn
-    SUSPENDED --> REVOKING: Yêu cầu thu hồi
-    REVOKING --> UNVERIFIED: Đã gửi revoke, chưa đủ readback
-    UNVERIFIED --> VERIFIED_CLOSED: Quyền và exception đã bị chặn đúng
-    UNVERIFIED --> BLOCKED: Target còn quyền hoặc lỗi connector
-    BLOCKED --> UNVERIFIED: Khắc phục và thử lại
+    RISK_REVIEW --> REJECTED: Prohibited by rule or unacceptable risk
+    RISK_REVIEW --> NEEDS_INFO: Missing justification/controls
+    NEEDS_INFO --> RISK_REVIEW: Information updated
+    RISK_REVIEW --> APPROVED_NOT_ACTIVATED: Independent approvals complete
+    APPROVED_NOT_ACTIVATED --> ACTIVE_CONTROLLED: Revalidate and activate
+    APPROVED_NOT_ACTIVATED --> CANCELLED: Lost eligibility or canceled
+    ACTIVE_CONTROLLED --> SUSPENDED: Control failure or incident
+    SUSPENDED --> ACTIVE_CONTROLLED: Valid reactivation approval
+    ACTIVE_CONTROLLED --> EXPIRING: Approaching deadline
+    EXPIRING --> REVOKING: Expired/not renewed
+    ACTIVE_CONTROLLED --> REVOKING: Mover/Leaver or emergency revoke
+    SUSPENDED --> REVOKING: Revocation requested
+    REVOKING --> UNVERIFIED: Revoke sent, insufficient readback
+    UNVERIFIED --> VERIFIED_CLOSED: Access and exception verified blocked
+    UNVERIFIED --> BLOCKED: Target retains access or connector error
+    BLOCKED --> UNVERIFIED: Remediated and retried
     REJECTED --> [*]
     CANCELLED --> [*]
     RESOLVED_WITHOUT_EXCEPTION --> [*]
     VERIFIED_CLOSED --> [*]
 ~~~
 
-**Hết hạn một exception không đồng nghĩa mọi role thành viên đều phải bị xóa** nếu có role vẫn được phê duyệt độc lập. Cần thu hồi **phần quyền hoặc tổ hợp xung đột được cấp trên căn cứ ngoại lệ**, và giữ quyền hợp lệ không xung đột.
+**Expiring an exception does not mean every member role must be deleted** if another role remains independently approved. Revoke **the conflicting access or combination granted under the exception**, while preserving valid non-conflicting access.
 
-**Đóng ticket không phải bằng chứng quyền đã mất**. Trạng thái **UNVERIFIED/BLOCKED** phải có owner và deadline khi connector hoặc hệ thống đích không xác nhận được.
+**Closing a ticket is not proof access is gone.** **UNVERIFIED/BLOCKED** states need an owner and deadline when connectors or targets fail to confirm.
 
-## 22. Quản lý ngoại lệ theo Joiner lifecycle
+## 22. Managing Exceptions in the Joiner Lifecycle
 
-Khi một người mới tham gia tổ chức, hệ thống thường tính **birthright access** từ job, department hoặc organization. Một role mapping sơ suất có thể tự cấp **tổ hợp quyền xung đột** ngay lúc Joiner.
+At Joiner, organizations compute **birthright access** from job, department, or organization. Careless role mappings can automatically grant **conflicting permission sets** upon onboarding.
 
-Quy trình an toàn:
+Safe flow:
 
-1. **HRIS/nguồn bảo trợ** xác minh person, employment, start date và job.
-2. **IAM/IGA** tạo hoặc liên kết identity và tính tập quyền mục tiêu.
-3. **SoD engine** kiểm tra xung đột **trước khi grant**, bao gồm role kế thừa và quyền trực tiếp ở target.
-4. Với xung đột, thử **role ít quyền hơn** hoặc chia nhiệm vụ.
-5. Nếu thật sự cần ngoại lệ, lấy **approval và compensating controls** trước khi activate.
-6. **IdP/SCIM/API provisioning** chỉ cấp quyền đúng phạm vi đã duyệt.
-7. **PDP/PEP/workflow** kiểm tra dynamic SoD và mọi điều kiện còn hiệu lực.
-8. Đọc lại role/ACL và kiểm thử đường **được phép/bị từ chối**.
+1. **HRIS/sponsor source** verifies person, employment, start date, and job.
+2. **IAM/IGA** creates or links identity and computes target access.
+3. **SoD engine** checks conflicts **pre-grant**, including inherited roles and direct target permissions.
+4. For conflicts, try **narrower roles** or splitting duties.
+5. If an exception is truly needed, obtain **approvals and compensating controls** prior to activation.
+6. **IdP/SCIM/API provisioning** grants only within approved scope.
+7. **PDP/PEP/workflows** enforce dynamic SoD and active conditions.
+8. Read back roles/ACLs and test **allowed/denied** paths.
 
-**Người mới có thể được tạo account trước ngày bắt đầu nhưng không được tự nhận quyền xung đột sớm**, trừ một chính sách onboarding độc lập có phạm vi hợp lệ. Không dùng ngoại lệ SoD để che sai role baseline.
+**New hires may have accounts created prior to start date, yet must not receive conflicting access early**, absent a separate, validly scoped onboarding policy. Never use SoD exceptions to mask defective baseline roles.
 
-## 23. Quản lý ngoại lệ theo Mover lifecycle
+## 23. Managing Exceptions in the Mover Lifecycle
 
-**Mover** thường là nguyên nhân của **privilege accumulation**: quyền từ dự án/nhóm trước còn lại trong khi quyền mới được cấp.
+**Mover** transitions frequently cause **privilege accumulation**: prior project/team rights remain while new access is granted.
 
-Ví dụ nhân viên Hà chuyển từ vai trò **InvoiceCreator** sang **InvoiceApprover**:
+Example: employee Ha transitions from **InvoiceCreator** to **InvoiceApprover**:
 
-| Quyền | Trước Mover | Sau Mover mong muốn | Rủi ro |
+| Permission | Before Mover | Desired After Mover | Risk |
 | --- | --- | --- | --- |
-| InvoiceCreator | Có | Thu hồi nếu không còn nhiệm vụ | Vẫn có thể tự tạo |
-| InvoiceApprover | Chưa có | Cấp sau phê duyệt | Có thể tự duyệt cùng giao dịch |
-| Direct ACL tạo hóa đơn | Có ở SaaS | Cần kiểm tra/gỡ | SoD conflict dù đã xóa group |
-| OAuth PAT ghi dữ liệu | Có thể còn | Cần xem token và grant | Đường quyền tồn dư ngoài IdP |
+| InvoiceCreator | Held | Revoke if no longer needed | Could still create invoices |
+| InvoiceApprover | Not held | Grant after approval | Could self-approve same transactions |
+| Direct invoice-create ACL | Held in SaaS | Inspect/remove | SoD conflict persists despite group removal |
+| OAuth write PAT | Possibly present | Inspect tokens and grants | Residual access outside IdP |
 
-Nếu cần bàn giao hai vai trò trong **một tuần**, ngoại lệ có thể được đề nghị, nhưng phải:
+If a **one-week** handover requires both roles, an exception may be proposed, provided it:
 
-- Chỉ rõ **hạn, scope, role và những giao dịch áp dụng**.
-- Áp dụng **dynamic SoD** để Hà không tự duyệt hóa đơn mình tạo, nếu policy yêu cầu.
-- Có reviewer độc lập cho nghiệp vụ nhạy cảm.
-- Thu hồi **InvoiceCreator và các đường quyền liên quan** sau bàn giao.
-- Đối soát quyền còn hiệu lực tại API, không chỉ nhóm IdP.
+- Specifies **duration, scope, roles, and covered transactions**.
+- Enforces **dynamic SoD** so Ha cannot self-approve created invoices, if policy requires.
+- Assigns an independent reviewer for sensitive operations.
+- Revokes **InvoiceCreator and related paths** post-handover.
+- Reconciles effective access at the API, not merely IdP groups.
 
-**Một SoD exception được phê duyệt ở vị trí cũ không tự đi theo nhân viên sang vị trí mới**. Khi nhiệm vụ/tenant/risk context thay đổi materially, cần đánh giá lại eligibility và phạm vi ngoại lệ.
+**An SoD exception approved in an old role does not automatically follow an employee into a new role.** Material shifts in duties, tenants, or risk context require re-evaluating eligibility and exception scope.
 
-## 24. Leaver: kết thúc quan hệ không được giữ ngoại lệ tồn dư
+## 24. Leaver: Terminating Relationships Must Leave No Residual Exceptions
 
-Khi **Leaver** được xác nhận từ nguồn có thẩm quyền, quyền và ngoại lệ phát sinh từ quan hệ đó phải được xử lý theo mốc cắt quyền. Không chờ đến chiến dịch recertification mới thu hồi.
+When **Leaver** takes effect from an authoritative source, access and exceptions tied to that relationship must end per cutoff policy. Never wait for periodic recertification campaigns.
 
-Các bước:
+Steps:
 
-1. Liên kết đúng **employmentRelationId** với exception và role/grant.
-2. Đóng hoặc hủy những **request ngoại lệ đang chờ** của quan hệ đã kết thúc.
-3. Ngăn callback approval cũ hoặc job retry **tái cấp role**.
-4. Thu hồi role, nhóm, direct ACL, ownership, session, PAT/API key và OAuth grant liên quan theo hệ thống.
-5. Nếu IdP account disabled, vẫn kiểm tra **SaaS local account/token/phiên riêng**.
-6. Readback ở target, đánh giá **effective access** và ghi bằng chứng.
+1. Map exact **employmentRelationId** to exceptions and roles/grants.
+2. Close or cancel **pending exception requests** for the ended relationship.
+3. Block stale approval callbacks or job retries from **re-granting roles**.
+4. Revoke roles, groups, direct ACLs, ownerships, sessions, PATs/API keys, and OAuth grants per system.
+5. Even when IdP accounts are disabled, inspect **SaaS local accounts/tokens/standalone sessions**.
+6. Read back targets, evaluate **effective access**, and record evidence.
 
-**SCIM deactivate không bảo đảm JWT access token đã cấp mất hiệu lực ngay**. API chỉ xác minh chữ ký và exp có thể còn chấp nhận token đến hạn nếu không có denylist, introspection, security epoch hoặc policy recheck. Với quyền xung đột nhạy cảm, thời gian cắt thực tế cần phù hợp yêu cầu bảo mật.
+**SCIM deactivation does not ensure issued JWT access tokens expire immediately.** APIs checking only signatures and exp may honor tokens until expiry absent denylists, introspection, security epochs, or policy rechecks. For sensitive conflicting access, actual cutoff latency must meet security requirements.
 
-Nếu person còn một hợp đồng hợp lệ ở **org-b** dù đã Leaver **org-a**, thu hồi đúng exception/role của org-a. Không tự xóa quyền org-b nếu được phê duyệt độc lập.
+If a person retains a valid contract in **org-b** after leaving **org-a**, revoke only org-a exceptions/roles. Do not automatically delete org-b access approved independently.
 
-## 25. Workload/service account và ngoại lệ SoD
+## 25. Workloads/Service Accounts and SoD Exceptions
 
-**Service account, service principal, CI/CD job và workload identity** cũng có thể tạo xung đột SoD:
+**Service accounts, service principals, CI/CD jobs, and workload identities** can also create SoD conflicts:
 
-- Một pipeline có thể **build, approve và deploy** production mà không có người kiểm tra độc lập.
-- Một bot có thể vừa **tạo giao dịch** vừa **xác nhận giao dịch**.
-- Một service principal có thể **cấp role IAM** và **thay đổi log/monitoring**.
-- Một automation có thể quản lý **secret** đồng thời sửa cơ chế phát hiện sự cố.
+- A pipeline can **build, approve, and deploy** production without independent verification.
+- A bot can **create transactions** and **confirm transactions**.
+- A service principal can **grant IAM roles** and **modify logs/monitoring**.
+- Automation can manage **secrets** while modifying incident-detection settings.
 
-| Thuộc tính workload | Cần xác minh |
+| Workload Attribute | What to Verify |
 | --- | --- |
-| **serviceId/issuer** | Workload nào thật sự gọi API? |
-| **ownerTeam/sponsor** | Ai chịu trách nhiệm, còn active không? |
-| **deployment/environment** | Dev, staging hay production? |
-| **source repository/pipeline** | Ai được sửa code/config điều khiển workload? |
-| **permittedActions/resources** | Scope role/credential có đúng nhiệm vụ? |
-| **approval chain** | Có người độc lập xem xét thay đổi nhạy cảm không? |
-| **credential lifecycle** | Secret, certificate, federation, token có hạn/rotate không? |
-| **SoD control** | Có tách build, review, deploy và audit khi cần không? |
+| **serviceId/issuer** | Which workload actually calls the API? |
+| **ownerTeam/sponsor** | Who is accountable, and are they still active? |
+| **deployment/environment** | Dev, staging, or production? |
+| **source repository/pipeline** | Who can edit code/configs controlling the workload? |
+| **permittedActions/resources** | Do role/credential scopes fit the task? |
+| **approval chain** | Does an independent party review sensitive changes? |
+| **credential lifecycle** | Are secrets, certificates, federations, and tokens bounded/rotated? |
+| **SoD control** | Are build, review, deploy, and audit separated where needed? |
 
-Nếu workload cần tạm thời kiêm hai bước vì incident, ngoại lệ phải gắn với **serviceId, phiên bản deployment, môi trường và task/incident**, có **owner đủ thẩm quyền** và log phù hợp.
+If a workload temporarily needs dual steps during an incident, bind the exception to **serviceId, deployment version, environment, and task/incident**, with an **authorized owner** and proper logging.
 
-**Không dùng một nhân viên bấm MFA push thay cho mọi call máy–máy**. Workload cần chứng thực máy, quyền tối thiểu, policy về môi trường và kiểm soát change approval; việc con người duyệt một lần không làm mọi hành động sau đó mặc nhiên hợp lệ.
+**Never have an employee tap MFA push to blanket-approve machine-to-machine calls.** Workloads need machine authentication, least privilege, environment policies, and change-approval controls; one human tap does not legitimize all subsequent automated actions.
 
-## 26. Emergency access và break-glass: trường hợp đặc biệt
+## 26. Emergency Access and Break-Glass: Special Cases
 
-**Break-glass** là quy trình truy cập khẩn cấp khi các cơ chế thông thường không thể đáp ứng yêu cầu phục hồi hoặc an toàn. Nó có thể liên quan SoD nhưng **không đồng nghĩa ngoại lệ SoD thông thường**.
+**Break-glass** is an emergency access procedure when ordinary mechanisms cannot meet recovery or safety needs. It may intersect SoD yet **is not equivalent to routine SoD exceptions**.
 
-Một đường break-glass nên được **thiết kế, chấp thuận và thử nghiệm trước**, với:
+A break-glass path should be **designed, approved, and tested in advance**, with:
 
-- Điều kiện kích hoạt sự cố rõ ràng.
-- Identity/account/cơ chế chứng thực đã được quản lý.
-- Scope và thời hạn quyền tối thiểu có thể.
-- Tín hiệu khẩn cấp/ticket incident và người chịu trách nhiệm.
-- Audit độc lập và cảnh báo gần thời gian thực.
-- Kiểm tra sau sự kiện bởi người không thực hiện thao tác.
-- Thu hồi session/credential/role và review lại nguyên nhân.
+- Explicit incident activation criteria.
+- Managed identities/accounts/credentials.
+- Minimal possible scope and duration.
+- Emergency signal/incident ticket and accountable responder.
+- Independent audit and near-real-time alerting.
+- Post-event review by someone who did not execute the actions.
+- Revocation of sessions/credentials/roles and root-cause review.
 
-Nếu có **hard SoD rule không được miễn trừ**, break-glass không tự tạo quyền vi phạm. Tùy nghĩa vụ áp dụng, có thể cần quy trình sự cố khác mà vẫn giữ kiểm soát độc lập ở giao dịch không thể đảo ngược.
+Where a **non-waivable hard SoD rule** applies, break-glass does not automatically authorize violating it. Depending on obligations, an alternate emergency workflow preserving independent controls on irreversible transactions may be required.
 
-**Tránh đường “cứ ghi incidentId thì được phép tất cả”**. IncidentId do client nhập chỉ là tham chiếu, phải được xác minh với hệ thống sự cố/approval đáng tin.
+**Avoid paths where "supplying any incidentId grants everything."** Client-submitted incidentIds are mere references and must be verified against trusted incident/approval systems.
 
-## 27. IdP/SSO/MFA: xác thực mạnh không tự giải quyết SoD
+## 27. IdP/SSO/MFA: Strong Authentication Does Not Solve SoD
 
-**IdP/SSO** giúp xác minh chủ thể và phát hành kết quả authentication. **MFA/phishing-resistant authentication** giảm khả năng mạo danh, nhưng không ngăn một người **đã xác thực hợp lệ** tự duyệt công việc của mình.
+**IdP/SSO** verifies subjects and issues authentication assertions. **MFA/phishing-resistant authentication** lowers impersonation risk, yet does not stop an **authentically verified person** from self-approving their own work.
 
-| Điều kiện | Bảo vệ gì? | Không tự bảo vệ gì? |
+| Condition | What It Protects | What It Does Not Automatically Protect |
 | --- | --- | --- |
-| IdP login thành công | Nhận dạng/đăng nhập theo trust | Không chứng minh được role xung đột là hợp lệ |
-| MFA đầy đủ | Nâng assurance của phiên | Không chứng minh SoD độc lập |
-| SSO tại SaaS | Dùng kết quả xác thực chung | Không tự thu hồi direct ACL hoặc PAT |
-| IdP group update | Thay một đường quyền | Không bảo đảm session/JWT/role cục bộ đã đổi |
-| Reauthentication/step-up | Xác minh lại chủ thể khi thao tác nhạy cảm | Không thay yêu cầu người thứ hai phê duyệt |
+| Successful IdP login | Identity/sign-in via trust | Does not prove conflicting roles are valid |
+| Strong MFA | Raises session assurance | Does not prove SoD independence |
+| SaaS SSO | Shared authentication outcome | Does not revoke direct ACLs or PATs |
+| IdP group update | Changes one permission path | Does not prove sessions/JWTs/local roles changed |
+| Reauthentication/step-up | Re-verifies subject on sensitive actions | Does not replace second-person approval |
 
-Một ngoại lệ SoD cho **role quản trị IAM** có thể yêu cầu MFA chống phishing và phiên mới, nhưng vẫn phải có **approval độc lập và kiểm soát giới hạn nhiệm vụ**.
+An SoD exception for an **IAM admin role** may require phishing-resistant MFA and fresh sessions, yet still demands **independent approval and duty-limiting controls**.
 
-Trong OIDC, các claim như **acr, amr và auth_time** chỉ hữu ích khi ứng dụng và IdP thống nhất ngữ nghĩa. Không tự suy một chuỗi amr bất kỳ đã đáp ứng quy định về step-up.
+In OIDC, claims like **acr, amr, and auth_time** help only when applications and IdPs agree on semantics. Never assume an arbitrary amr string satisfies step-up rules.
 
-## 28. RBAC, ABAC và PBAC thực thi ngoại lệ thế nào?
+## 28. How RBAC, ABAC, and PBAC Enforce Exceptions
 
-**RBAC** quản lý role và quan hệ kế thừa; **ABAC** thêm điều kiện thuộc tính subject/resource/action/environment; **PBAC (Policy-Based Access Control)** tổ chức chính sách được **PDP** đánh giá và **PEP** thực thi.
+**RBAC** manages roles and inheritance; **ABAC** adds attribute conditions across subject/resource/action/environment; **PBAC (Policy-Based Access Control)** organizes policies evaluated by a **PDP** and enforced by a **PEP**.
 
-Ngoại lệ SoD không nhất thiết phải cấp một role siêu quyền. Có thể giữ role nghiệp vụ nhưng thêm điều kiện ở authorization:
+An SoD exception need not grant a super-admin role. You can preserve business roles while adding authorization conditions:
 
 ~~~text
 ALLOW APPROVE_INVOICE(invoice) IF
@@ -590,9 +590,9 @@ ALLOW APPROVE_INVOICE(invoice) IF
 OTHERWISE DENY
 ~~~
 
-Nếu công ty cho phép người dùng kiêm role InvoiceCreator, điều kiện **creator != approver** vẫn được thực thi tại cấp giao dịch. Đây là **dynamic SoD** hiệu quả hơn việc chỉ ẩn nút Approve khi người dùng tạo invoice trên UI.
+If the company lets the user hold InvoiceCreator as well, **creator != approver** remains enforced at the transaction layer. This **dynamic SoD** is far stronger than hiding the Approve button in the UI for invoices the user created.
 
-Đối với một ngoại lệ thay đổi điều kiện SoD, policy nên kiểm tra:
+For an exception modifying SoD conditions, policy should verify:
 
 ~~~text
 exception = trustedExceptionStore.findActive(
@@ -612,11 +612,11 @@ else:
        enforceNormalSoDRule()
 ~~~
 
-Đây là **mã giả**, không phải quy tắc ngôn ngữ XACML, OPA/Rego hay Spring Security. **Một record ngoại lệ tồn tại không đủ để Permit**; cần đúng subject, scope, thời hạn, policy và tình trạng kiểm soát bù trừ.
+This is **pseudocode**, not XACML, OPA/Rego, or Spring Security syntax. **Having an exception record is insufficient to Permit**; subject, scope, expiry, policy, and compensating-control status must all align.
 
-## 29. Đừng tin scope hoặc role do client tự khai
+## 29. Never Trust Client-Declared Scopes or Roles
 
-Ví dụ request HTTP:
+Example HTTP request:
 
 ~~~http
 POST /api/org-a/invoices/inv-77/approve HTTP/1.1
@@ -626,31 +626,31 @@ X-SOD-Exception: sod-ex-2026-019
 X-Role: FinanceAdmin
 ~~~
 
-**Header X-SOD-Exception và X-Role không phải bằng chứng có quyền**. Client có thể tự đặt chúng. API/PEP phải:
+**Headers X-SOD-Exception and X-Role are never proof of authority.** Clients can forge them freely. The API/PEP must:
 
-1. Xác minh token/session đúng issuer, audience, hạn, scope và trạng thái thu hồi.
-2. Xác định **identity ổn định**, không tin userId do request body tự khai.
-3. Tải **invoice metadata, createdBy và organization** từ backend tin cậy.
-4. Truy vấn exception từ kho có thẩm quyền, kiểm tra trạng thái/version/time/scope.
-5. Áp dụng SoD rule, workflow obligations và compensating controls.
-6. Chặn khi policy Deny, NotApplicable hoặc không thể xác minh điều kiện bắt buộc.
-7. Ghi decision và enforcement với correlation ID, không log token.
+1. Verify token/session issuer, audience, expiry, scope, and revocation status.
+2. Resolve **stable identity**, ignoring userIds in request bodies.
+3. Load **invoice metadata, createdBy, and organization** from a trusted backend.
+4. Query exceptions from an authoritative store, verifying status/version/time/scope.
+5. Enforce SoD rules, workflow obligations, and compensating controls.
+6. Block on policy Deny, NotApplicable, or inability to verify mandatory conditions.
+7. Log decisions and enforcement with correlation IDs, never logging tokens.
 
-**ID token OIDC không dùng thay access token ở API**. OAuth scope **invoices:approve** chỉ là một điều kiện của token/client, không miễn SoD ở giao dịch.
+**OIDC ID tokens are not API access tokens.** OAuth scope **invoices:approve** constrains only token/client scope and never waives transaction-level SoD.
 
-## 30. Kết hợp quyền, role hierarchy và SoD conflict gián tiếp
+## 30. Combining Permissions, Role Hierarchies, and Indirect SoD Conflicts
 
-Một người có thể không được cấp hai role xung đột dưới tên chính thức, nhưng vẫn có quyền thông qua:
+Someone may lack two officially named conflicting roles yet acquire access via:
 
-- Group lồng nhau hoặc kế thừa role.
-- **Direct ACL** bên ngoài IdP.
-- Quản lý ownership của tài nguyên.
-- OAuth token/PAT có scope thao tác tương đương.
-- Cloud IAM permission cho phép **tự cấp role, impersonate hoặc giả lập service principal**.
-- Permission thay đổi policy/workflow, từ đó tạo đường vượt SoD.
-- Workload do cùng người điều khiển thực hiện bước thứ hai.
+- Nested groups or role inheritance.
+- **Direct ACLs** outside the IdP.
+- Resource ownership management.
+- OAuth tokens/PATs carrying equivalent scopes.
+- Cloud IAM permissions to **self-assign roles, impersonate, or act as service principals**.
+- Permissions editing policies/workflows to bypass SoD.
+- Workloads controlled by the same person executing step two.
 
-Ví dụ:
+Example:
 
 ~~~text
 User roles:
@@ -667,59 +667,59 @@ Effective:
     CREATE_INVOICE + APPROVE_INVOICE + EDIT_INVOICE
 ~~~
 
-Nếu chỉ kiểm tra tên role cấp trực tiếp, hệ thống có thể **không phát hiện conflict**. SoD engine hoặc quá trình review cần tính **effective permissions và actor capability**, bao gồm đường delegation/impersonation có thể liên quan.
+Checking only directly assigned role names **misses the conflict**. The SoD engine or review process must compute **effective permissions and actor capabilities**, including relevant delegation/impersonation paths.
 
-Tuy nhiên **khả năng thực thi thật** còn phụ thuộc explicit deny, ABAC, resource scope và workflow gates. Một role có wildcard là tín hiệu rủi ro nhưng không tự chứng minh mọi action đều được ALLOW.
+Even then, **practical executability** depends on explicit denies, ABAC, resource scope, and workflow gates. A wildcard role is a strong risk signal without automatically proving every action is ALLOWED.
 
-## 31. Phát hiện ngoại lệ SoD hợp lệ và bất hợp lệ
+## 31. Distinguishing Valid vs. Invalid SoD Exceptions
 
-Nên phân biệt:
+Distinguish clearly:
 
-| Tình huống | Phân loại |
+| Scenario | Classification |
 | --- | --- |
-| Conflict có approval ngoại lệ hợp lệ, control đang hoạt động, còn hạn | **APPROVED_CONTROLLED_EXCEPTION** |
-| Conflict có approval nhưng control không hoạt động | **CONTROL_FAILURE / SUSPEND_REVIEW** |
-| Conflict có ngoại lệ đã hết hạn | **EXPIRED_EXCEPTION / REMEDIATION_REQUIRED** |
-| Conflict có role thực tế nhưng không thấy exception | **UNAPPROVED_CONFLICT** hoặc cần điều tra nguồn dữ liệu |
-| Chỉ thấy hai role có tên tương tự nhưng không cùng resource scope | **POSSIBLE_FALSE_POSITIVE**, cần phân tích effective |
-| Identity/account mapping không chắc chắn | **UNVERIFIED_IDENTITY_LINK** |
-| Target không thể đọc ACL/token hoặc PEP decision | **UNVERIFIED_EFFECTIVE_ACCESS** |
-| Ngoại lệ dành cho org-a bị dùng tại org-b | **OUT_OF_SCOPE_EXCEPTION** |
-| Ngoại lệ từng hợp lệ nhưng beneficiary đã Mover/Leaver | **REVALIDATION_REQUIRED / REVOKE** |
+| Conflict has valid exception approval, operational controls, unexpired | **APPROVED_CONTROLLED_EXCEPTION** |
+| Conflict has approval yet controls are non-operational | **CONTROL_FAILURE / SUSPEND_REVIEW** |
+| Conflict has an expired exception | **EXPIRED_EXCEPTION / REMEDIATION_REQUIRED** |
+| Real role conflict exists with no exception visible | **UNAPPROVED_CONFLICT** or investigate data sources |
+| Similar role names only, disjoint resource scopes | **POSSIBLE_FALSE_POSITIVE**, verify effective access |
+| Uncertain identity/account mapping | **UNVERIFIED_IDENTITY_LINK** |
+| Target cannot expose ACLs/tokens or PEP decisions | **UNVERIFIED_EFFECTIVE_ACCESS** |
+| Exception issued for org-a used in org-b | **OUT_OF_SCOPE_EXCEPTION** |
+| Exception once valid, yet beneficiary moved/left | **REVALIDATION_REQUIRED / REVOKE** |
 
-**Ngoại lệ đã được phê duyệt không xóa sự tồn tại của rủi ro**. Trong dashboard, nên phân biệt xung đột **được xử lý bằng ngoại lệ có điều kiện** với xung đột **đã được loại bỏ hoàn toàn**.
+**An approved exception does not erase the existence of risk.** Dashboards should separate conflicts **managed via conditional exceptions** from conflicts **completely eliminated**.
 
-Không coi **Không tìm thấy log sử dụng** là bằng chứng không có conflict. Một quyền ít dùng hoặc chưa dùng vẫn có thể tạo khả năng gian lận hoặc leo thang quyền.
+Never treat **no usage logs found** as proof of no conflict. Unused or rarely used access still poses fraud or escalation exposure.
 
-## 32. Quản lý thời hạn, gia hạn và recertification ngoại lệ
+## 32. Managing Exception Expiry, Renewal, and Recertification
 
-SoD exception thường nên có **expiresAt**, kỳ review và điều kiện mất hiệu lực. Mốc review được định nghĩa theo mức rủi ro, không có một khoảng 30/60/90 ngày phù hợp cho mọi tổ chức.
+SoD exceptions should carry **expiresAt**, review cycles, and termination triggers. Review intervals depend on risk tier; no single 30/60/90-day period suits every enterprise.
 
-Trước khi gia hạn:
+Before renewing:
 
-1. **Nhu cầu** còn tồn tại không? Dự án hoặc ca trực đã kết thúc chưa?
-2. **Role và SoD rule** có thay đổi phiên bản hoặc phạm vi không?
-3. **Reviewer/owner** còn có thẩm quyền và độc lập không?
-4. **Compensating controls** có được thực thi và có bằng chứng hiệu quả không?
-5. Có **vi phạm SoD giao dịch**, incident hoặc điều tra chưa đóng không?
-6. Có thể thay thế bằng **role hẹp hơn hoặc JIT** không?
-7. Scope, thời hạn mới và residual risk có được duyệt lại không?
+1. Does the **business need** still exist? Has the project or shift ended?
+2. Did **roles or SoD rules** change version or scope?
+3. Are **reviewers/owners** still authorized and independent?
+4. Did **compensating controls** execute with proof of effectiveness?
+5. Were there **transaction SoD violations**, incidents, or open investigations?
+6. Can **narrower roles or JIT** replace the exception?
+7. Were scope, new duration, and residual risk re-approved?
 
-**Không tự gia hạn khi approver im lặng hoặc recertification timeout**. Một exception hết hạn mà chưa có phê duyệt mới cần được xử lý theo policy an toàn, không mặc định tiếp tục Permit.
+**Never auto-renew on approver silence or recertification timeout.** Expired exceptions lacking fresh approval must follow safe revocation policies, never defaulting to ongoing Permit.
 
-Với các ngoại lệ đã cấp quyền tồn tại ở nhiều đích, **cần thu hồi tại đích và đọc lại**, không chỉ thay nhãn trạng thái exception từ ACTIVE sang EXPIRED.
+For exceptions provisioned across multiple targets, **revoke at targets and read back**, rather than only flipping exception status from ACTIVE to EXPIRED.
 
-## 33. Nguyên tắc khi mất kiểm soát bù trừ
+## 33. Principles When Compensating Controls Fail
 
-Giả sử một ngoại lệ cho phép operator xử lý giao dịch với điều kiện **reviewer độc lập phải kiểm tra trước giải ngân**. Nếu hệ thống review bị lỗi:
+Suppose an exception lets an operator process transactions provided an **independent reviewer inspects before disbursement**. If the review system breaks:
 
-- Không được tự động cho phép giao dịch vì “đã có ngoại lệ”.
-- PEP/workflow phải tuân theo **fail-closed hoặc đường vận hành dự phòng được phê duyệt**, đặc biệt với thao tác không thể hoàn tác.
-- Hệ thống cần phân biệt **DENY vì policy** với **INDETERMINATE/ERROR vì thiếu bằng chứng kiểm soát**.
-- Phải cảnh báo control owner và record sự cố.
-- Nếu policy cho phép fallback, cơ chế dự phòng phải bảo đảm **tính độc lập và bằng chứng tương đương đã được chấp thuận**, không phải một người tự xác nhận hai lần.
+- Never auto-allow transactions just because "an exception exists."
+- PEP/workflows must enforce **fail-closed or an approved fallback path**, especially for irreversible operations.
+- Distinguish **policy DENY** from **INDETERMINATE/ERROR due to missing control evidence**.
+- Alert the control owner and log an incident.
+- If policy permits a fallback, it must preserve **approved equivalent independence and evidence**, never one person confirming twice.
 
-Ví dụ:
+Example:
 
 ~~~text
 Control status:
@@ -731,23 +731,23 @@ Decision:
     Route to approved alternative control or incident process.
 ~~~
 
-**Sự tồn tại của log không tự là cơ chế bù trừ hợp lệ khi chẳng ai giám sát và không có quy trình xử lý ngoại lệ.**
+**Having logs is not a valid compensating control when nobody monitors them and no exception-handling process exists.**
 
-## 34. Audit: ngoại lệ cần lưu những bằng chứng nào?
+## 34. Audit: What Evidence Must Exceptions Retain?
 
-Một bản ghi audit phải giúp trả lời:
+An audit log must answer:
 
-- SoD rule nào bị xung đột, **phiên bản** nào, phạm vi nào?
-- Chủ thể nào yêu cầu, beneficiary là ai, account/workload nào thực thi?
-- Tại sao không thể giải quyết bằng cách tách nhiệm vụ hoặc thu hẹp role?
-- Ai chấp thuận **access entitlement**, ai chấp nhận **residual risk**?
-- Kiểm soát bù trừ là gì, ai vận hành, bằng chứng ở đâu?
-- Ngoại lệ được kích hoạt khi nào, hết hạn khi nào, có bị sửa giữa chừng không?
-- Có giao dịch thực tế nào thuộc exception, có vi phạm dynamic SoD không?
-- Có incident/control failure/break-glass nào liên quan không?
-- Khi thu hồi, **quyền đã bị chặn thật ở hệ thống đích** chưa?
+- Which SoD rule conflicted, **which version**, and which scope?
+- Who requested, who was the beneficiary, and which account/workload executed?
+- Why couldn't it be solved by separating duties or narrowing roles?
+- Who approved **access entitlement**, and who accepted **residual risk**?
+- What compensating controls applied, who operated them, and where is evidence?
+- When was the exception activated, when did it expire, and was it altered mid-flight?
+- Which real transactions fell under the exception, and did dynamic SoD hold?
+- Were any incidents/control failures/break-glass uses linked?
+- Upon revocation, **was access genuinely blocked at target systems**?
 
-Ví dụ JSON audit metadata:
+Example audit metadata JSON:
 
 ~~~json
 {
@@ -775,13 +775,13 @@ Ví dụ JSON audit metadata:
 }
 ~~~
 
-Đây là **schema minh họa**, không phải định dạng chuẩn của một sản phẩm. Không lưu **bearer token, refresh token, password, private key, OTP seed hoặc toàn bộ hồ sơ HR**. Audit quyền nhạy cảm cần có **phân quyền đọc và bảo vệ chống sửa đổi trái phép**.
+This is an **illustrative schema**, not a vendor standard format. Never log **bearer tokens, refresh tokens, passwords, private keys, OTP seeds, or full HR records**. Protect sensitive audit trails with read controls and tamper protection.
 
-**Log approval và log enforcement là hai loại bằng chứng khác nhau**. Người có ngoại lệ được duyệt không có nghĩa API đã thực thi đúng kiểm soát khi thực hiện hành động.
+**Approval logs and enforcement logs are distinct types of evidence.** An approved exception does not mean APIs enforced controls properly at execution time.
 
-## 35. Mã giả xử lý quyết định cấp SoD exception
+## 35. Pseudocode for Exception Activation Decisions
 
-Đây là mã giả nghiệp vụ, không phải API trực tiếp của một IGA hay policy engine cụ thể:
+This is business pseudocode, not a direct API of any specific IGA or policy engine:
 
 ~~~text
 activateSoDException(exceptionId, actor, now):
@@ -824,9 +824,9 @@ activateSoDException(exceptionId, actor, now):
     return ACTIVATION_PENDING_TARGET_VERIFICATION
 ~~~
 
-**Hàm chỉ đánh dấu đã được phép kích hoạt**, chưa tuyên bố quyền đã có tại target. Kết quả provisioning và quyền thực thi cần **readback/kiểm chứng**. Khi hệ thống hoạt động bất đồng bộ, phải tránh worker retry hoặc event cũ làm cấp lại role sau khi exception đã hết hạn.
+**The function only marks activation as authorized**, without claiming target access exists yet. Provisioning outcomes and runtime rights require **readback/verification**. In asynchronous systems, guard against worker retries or stale events re-granting roles after exception expiry.
 
-## 36. Mã giả thực thi Dynamic SoD tại giao dịch
+## 36. Pseudocode for Enforcing Dynamic SoD at Transactions
 
 ~~~text
 approveInvoice(actorSession, invoiceId, exceptionReference):
@@ -855,241 +855,241 @@ approveInvoice(actorSession, invoiceId, exceptionReference):
     return executeApprovalAtomicallyWithAudit(invoice, actor)
 ~~~
 
-Đây là ví dụ **bảo thủ**: ngay cả khi có exception cấp role, **self-approval vẫn bị cấm**. Nếu có chính sách khác cho một tình huống đặc biệt, cần thiết kế kiểm soát độc lập có căn cứ rõ; không thay điều kiện bằng **exceptionReference != null**.
+This is a **conservative** example: even with a role-grant exception, **self-approval remains denied**. If a special policy mandates otherwise, design clear independent controls; never substitute **exceptionReference != null** for real checks.
 
-Với thao tác giao dịch, có nguy cơ **Time-of-Check-to-Time-of-Use (TOCTOU)**: invoice có thể đổi người tạo, tổ chức, số tiền hoặc trạng thái giữa lúc kiểm tra và lúc phê duyệt. Cần **transaction/locking/version check** hoặc cơ chế nhất quán tương đương để đảm bảo quyết định dựa trên dữ liệu được áp dụng.
+Transaction operations carry **Time-of-Check-to-Time-of-Use (TOCTOU)** risk: the invoice may change creator, org, amount, or state between check and approval. Use **transactions/locking/version checks** or equivalent consistency mechanisms so decisions reflect applied data.
 
-## 37. Phê duyệt đến muộn, phiên bản và race condition
+## 37. Late Approvals, Versioning, and Race Conditions
 
-Một exception có thể bị ảnh hưởng bởi nhiều sự kiện cùng lúc:
+Multiple events can affect an exception concurrently:
 
 ~~~text
-09:00  User xin exception cho quyền Atlas
-09:02  Risk owner Approve
-09:03  HRIS ghi sự kiện Mover Atlas -> Nova
-09:04  Job cấp role nhận approval event đến trễ
-09:05  Job thu hồi Atlas cũng đang chạy
-09:06  Nếu không revalidate, role Atlas có thể bị cấp lại
+09:00  User requests exception for Atlas access
+09:02  Risk owner Approves
+09:03  HRIS emits Mover Atlas -> Nova
+09:04  Role-grant job receives delayed approval event
+09:05  Atlas-revocation job is also running
+09:06  Without revalidation, Atlas role can be re-granted
 ~~~
 
-Các kiểm soát:
+Controls:
 
-1. Lưu **exceptionId, version, grantId, sourceEventId và effectiveAt**.
-2. **Atomic state transition/optimistic locking** ngăn vừa APPROVED vừa EXPIRED trái quy tắc.
-3. Mọi worker trước khi cấp phải kiểm tra **employment/assignment, approval, rule version và thời hạn hiện hành**.
-4. Dùng **idempotency key** để retry không tạo grant trùng hoặc mở rộng expiry.
-5. Nếu connector timeout, **readback target trước khi retry**, không giả định lệnh chưa áp dụng.
-6. Khi có Leaver/emergency revoke, ưu tiên trạng thái thu hồi theo chính sách và **không cho event cũ ghi đè**.
-7. Nếu exception đổi scope/role/control, phải **re-review delta** trước khi áp dụng.
+1. Store **exceptionId, version, grantId, sourceEventId, and effectiveAt**.
+2. **Atomic state transitions/optimistic locking** prevent contradictory APPROVED and EXPIRED states.
+3. Before granting, every worker verifies **current employment/assignment, approvals, rule version, and deadline**.
+4. Use **idempotency keys** so retries never duplicate grants or extend expiry.
+5. On connector timeouts, **read back target before retrying**, never assuming commands failed to apply.
+6. On Leaver/emergency revokes, prioritize revocation state per policy and **prevent older events from overwriting**.
+7. If exception scope/role/controls change, **re-review deltas** before applying.
 
-**Một approval hợp lệ ở thời điểm phát hành không tự động còn hợp lệ tại lúc cấp** nếu căn cứ nghiệp vụ đã thay đổi.
+**An approval valid when issued is not automatically valid at grant time** if business grounds shifted.
 
-## 38. Reconciliation: chứng minh ngoại lệ đã chấm dứt thật
+## 38. Reconciliation: Proving Exceptions Truly Terminated
 
-Khi đến **validUntil**, cần:
+Upon reaching **validUntil**, perform:
 
-| Bước | Mục tiêu |
+| Step | Goal |
 | --- | --- |
-| **Stop new activation** | Không phát sinh phiên/quyền mới dựa trên exception hết hạn |
-| **Revoke scoped grant** | Gỡ role/group/ACL được cấp trên căn cứ exception |
-| **Invalidate decision cache** | Không dùng Permit từ policy/PIP snapshot cũ |
-| **Handle token/session** | Chặn đường access token/PAT/session theo yêu cầu từng ứng dụng |
-| **Read back target** | Xác nhận grant, direct role, nhóm, ACL thực tế |
-| **Test effective access** | Những action bị cấm phải DENY trong scope |
-| **Preserve other legitimate access** | Không vô tình xóa role độc lập không xung đột |
-| **Audit and close** | Lưu evidence và trạng thái VERIFIED_CLOSED |
+| **Stop new activation** | Prevent new sessions/access under the expired exception |
+| **Revoke scoped grant** | Remove roles/groups/ACLs granted under the exception |
+| **Invalidate decision cache** | Prevent Permits from stale policy/PIP snapshots |
+| **Handle tokens/sessions** | Cut off access tokens/PATs/sessions per each app's capability |
+| **Read back target** | Confirm actual grants, direct roles, groups, ACLs |
+| **Test effective access** | Prohibited actions must DENY in scope |
+| **Preserve other legitimate access** | Do not accidentally delete unrelated non-conflicting roles |
+| **Audit and close** | Retain evidence and VERIFIED_CLOSED state |
 
-Một quyết định **REVOKE** chỉ là **ý định thu hồi**. SCIM Update/PATCH thành công chỉ cho biết connector/Service Provider xử lý theo contract, **không tự chứng minh local role, JWT hoặc PAT đã hết hiệu lực**.
+A **REVOKE** decision is only **revocation intent**. SCIM Update/PATCH success shows the connector/Service Provider processed the request per contract, **not that local roles, JWTs, or PATs lost validity**.
 
-Nếu không kiểm tra được quyền tại target vì API thiếu khả năng đọc hoặc phiên giám sát không có quyền, trạng thái nên là **UNVERIFIED**, có owner, hạn và biện pháp giảm rủi ro phù hợp.
+If target access cannot be checked because APIs lack read capability or monitors lack access, status should remain **UNVERIFIED**, with an owner, deadline, and proportionate mitigation.
 
-## 39. Phát hiện vi phạm ngoại lệ trong vận hành
+## 39. Detecting Exception Violations in Operations
 
-Các tín hiệu giám sát quan trọng:
+Key monitoring signals:
 
-| Tín hiệu | Ý nghĩa | Hành động |
+| Signal | Meaning | Action |
 | --- | --- | --- |
-| Self-approval được hệ thống cho phép | Dynamic SoD bypass | Điều tra bảo mật, chặn đường sai |
-| Role xung đột tồn tại không có exception | Unapproved conflict | Kiểm tra mapping và thu hồi theo risk |
-| Exception ACTIVE sau validUntil | Residual exception | Revoke/reconciliation khẩn theo mức rủi ro |
-| Compensating control không có log hoạt động | Có thể không được thực thi | Kiểm tra coverage, không suy control đạt |
-| Người reviewer đồng nhất beneficiary | SoD của approval bị phá | Kiểm tra stable identity, sửa tuyến duyệt |
-| Ngoại lệ org-a được dùng ở org-b | Cross-tenant misuse | PEP check đúng tenant/resource |
-| Access token cũ còn Permit sau revoke | Stale authorization | Token/session/cache remediation |
-| Workload đổi owner nhưng exception vẫn giữ owner cũ | Governance drift | Reassign, revalidate risk approval |
-| Audit log bị sửa bởi beneficiary | Control independence failure | Bảo vệ log và quyền của monitor |
-| Rule version đổi, exception không re-review | Policy drift | Require renewed authorization |
+| System permits self-approval | Dynamic SoD bypass | Security investigation, block faulty path |
+| Conflicting roles exist without exception | Unapproved conflict | Check mappings and revoke per risk |
+| Exception ACTIVE past validUntil | Residual exception | Urgent revoke/reconciliation per risk tier |
+| Compensating control lacks execution logs | May not be operating | Check coverage; do not assume controls work |
+| Reviewer matches beneficiary | Approval SoD broken | Check stable identity, fix approval routing |
+| org-a exception used in org-b | Cross-tenant misuse | Enforce PEP tenant/resource checks |
+| Stale access token still Permits post-revoke | Stale authorization | Token/session/cache remediation |
+| Workload changes owner while exception keeps old owner | Governance drift | Reassign, revalidate risk approval |
+| Beneficiary edits audit logs | Control independence failure | Protect logs and monitor permissions |
+| Rule version changes without exception re-review | Policy drift | Require renewed authorization |
 
-**Không có alert không chứng minh không có vi phạm**, đặc biệt khi dữ liệu giao dịch không đầy đủ hoặc API phụ không ghi audit. Cần đo tỷ lệ endpoint/control coverage và khả năng giải thích từng decision.
+**Zero alerts does not prove zero violations**, especially when transaction data is incomplete or secondary APIs skip logging. Measure endpoint/control coverage and decision explainability.
 
-## 40. KPI chương trình ngoại lệ SoD
+## 40. KPIs for an SoD Exception Program
 
-| KPI | Mục tiêu | Lưu ý |
+| KPI | Target | Notes |
 | --- | --- | --- |
-| **Open SoD conflicts** | Số xung đột chưa được xử lý | Phân loại theo severity và nguồn |
-| **Approved controlled exceptions** | Số ngoại lệ còn hiệu lực có điều kiện | Không coi bằng 0 rủi ro |
-| **Expired exceptions still effective** | Quyền xung đột sau hạn | Phân biệt pending vs verified removal |
-| **Exceptions without owner** | Phát hiện thiếu trách nhiệm | Owner đổi vai trò cần cập nhật |
-| **Compensating control failure rate** | Đánh giá tính vận hành của control | Ghi coverage và tần suất test |
-| **Self-approval blocked rate** | Khả năng chặn quyết định trái SoD | Nhiều block không tự bằng nhiều gian lận |
-| **Time to verified revocation** | Tốc độ chặn quyền sau expiry/Mover/Leaver | Dựa trên target effective access |
-| **Standing vs JIT exception usage** | Mức hạn chế thời gian quyền | Không làm giảm sẵn sàng ngoài kiểm soát |
-| **Cross-tenant conflict exposure** | Nguy cơ vượt phạm vi pháp nhân | Dựa trên quyền thực, không chỉ role name |
-| **Unverified exception ratio** | Độ đầy đủ của bằng chứng | UNKNOWN khác an toàn |
-| **Recurring exception rate** | Tìm vấn đề thiết kế role/quy trình gốc | Đề xuất remediation lâu dài |
-| **Independent review completion** | Hậu kiểm bởi người độc lập | Không chỉ đếm checkbox |
+| **Open SoD conflicts** | Count of unresolved conflicts | Categorize by severity and source |
+| **Approved controlled exceptions** | Count of active conditional exceptions | Never equate to zero risk |
+| **Expired exceptions still effective** | Conflicting access persisting past expiry | Distinguish pending vs verified removal |
+| **Exceptions without owner** | Detect missing accountability | Update when owners change roles |
+| **Compensating control failure rate** | Assess control operational health | Record coverage and test frequency |
+| **Self-approval blocked rate** | Ability to block SoD-violating approvals | High blocks do not automatically equal high fraud |
+| **Time to verified revocation** | Speed of blocking access post-expiry/Mover/Leaver | Measure from target effective access |
+| **Standing vs JIT exception usage** | Extent of time-bounding privileges | Do not degrade availability uncontrollably |
+| **Cross-tenant conflict exposure** | Risk of crossing legal entity boundaries | Based on actual permissions, not role names alone |
+| **Unverified exception ratio** | Completeness of evidence | UNKNOWN differs from safe |
+| **Recurring exception rate** | Spot root role/process design flaws | Recommend long-term remediation |
+| **Independent review completion** | Post-hoc review by an independent reviewer | Not mere checkbox counting |
 
-Không có một ngưỡng KPI chung phù hợp mọi tổ chức. Số lượng ngoại lệ giảm không tự chứng minh an toàn hơn nếu quy trình **ẩn xung đột hoặc ngừng thu thập quyền thực tế**.
+No single KPI threshold fits every organization. A drop in exception counts does not prove stronger security if the workflow **hides conflicts or stops collecting effective permissions**.
 
-## 41. Bộ kiểm thử ngoại lệ SoD
+## 41. SoD Exception Test Suite
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected Result |
 | --- | --- | --- |
-| T01 | User thiếu role nghiệp vụ, nhưng có exception | Không tự grant role |
-| T02 | Hai role xung đột, chưa có exception | Deny/hold theo policy |
-| T03 | Exception có đủ approval, đúng tenant và còn hạn | Chỉ cho trong giới hạn đã duyệt |
-| T04 | Beneficiary tự duyệt exception | Chặn nếu vi phạm SoD |
-| T05 | Người tạo invoice tự duyệt chính invoice | DENY theo dynamic SoD |
-| T06 | Người có hai role duyệt invoice của người khác | Có thể ALLOW nếu đủ điều kiện và exception |
-| T07 | Compensating control bị timeout | Không tự cho phép đường rủi ro |
-| T08 | Exception của org-a được dùng trên resource org-b | DENY |
-| T09 | Scope cho cost-center C7, request C8 | DENY |
-| T10 | Ngoại lệ hết hạn, token cũ còn claim role | Chặn theo policy thu hồi |
-| T11 | User Mover sang project khác | Revalidate/thu hồi exception cũ |
-| T12 | User Leaver đúng employment | Hủy pending exception và revoke |
-| T13 | Person còn employment hợp lệ tại org-b | Không xóa nhầm quyền org-b |
-| T14 | Workload owner nghỉ việc | Reassign owner và rà soát secret/grant |
-| T15 | Role kế thừa tạo conflict không thấy ở direct role | Detector phải phát hiện effective conflict |
-| T16 | Callback approval muộn sau EXPIRED | Không re-activate exception |
-| T17 | Retry provisioning chạy hai lần | Idempotent, không mở rộng duration |
-| T18 | Target SCIM báo success nhưng ACL vẫn ALLOW | Không VERIFIED_CLOSED |
-| T19 | Reviewer không đủ quyền với classification | Không được phê duyệt rủi ro |
-| T20 | Control audit chỉ tồn tại trên UI, API bypass | Integration test phát hiện |
-| T21 | Rule version thay đổi permission materially | Re-review trước khi dùng exception cũ |
-| T22 | SoD rule không cho phép miễn trừ | Hard deny dù có requester/manager approval |
+| T01 | User lacks business role, holds exception | Do not auto-grant role |
+| T02 | Two conflicting roles, no exception | Deny/hold per policy |
+| T03 | Exception has full approvals, right tenant, unexpired | Permit strictly within approved limits |
+| T04 | Beneficiary self-approves exception | Blocked when violating SoD |
+| T05 | Invoice creator self-approves same invoice | DENY per dynamic SoD |
+| T06 | Holder of both roles approves another's invoice | May ALLOW if conditions and exception hold |
+| T07 | Compensating control times out | Do not auto-allow risky path |
+| T08 | org-a exception used on org-b resource | DENY |
+| T09 | Scoped to cost-center C7, requests C8 | DENY |
+| T10 | Exception expired, stale token still claims role | Block per revocation policy |
+| T11 | User moves (Mover) to another project | Revalidate/revoke old exception |
+| T12 | User leaves (Leaver) that employment | Cancel pending exceptions and revoke |
+| T13 | Person holds another valid employment in org-b | Do not erroneously delete org-b access |
+| T14 | Workload owner leaves | Reassign owner and review secrets/grants |
+| T15 | Inherited role creates conflict invisible in direct roles | Detector catches effective conflict |
+| T16 | Late approval callback arrives post-EXPIRED | Do not reactivate exception |
+| T17 | Provisioning retry executes twice | Idempotent; never extends duration |
+| T18 | Target SCIM returns success while ACL still ALLOWS | Not VERIFIED_CLOSED |
+| T19 | Reviewer lacks authority for classification | Cannot approve risk |
+| T20 | Control audit exists only in UI, API bypassed | Caught by integration test |
+| T21 | Rule version materially alters permissions | Re-review before using old exception |
+| T22 | SoD rule is non-waivable | Hard deny despite requester/manager approval |
 
-**Unit test policy không thay integration test tại API/PEP**. Một rule có thể đúng nhưng endpoint batch, export hoặc service-to-service không gọi decision engine, dẫn tới bypass. Nên dùng dữ liệu kiểm thử đã được cho phép và kiểm tra đường **ALLOW** lẫn **DENY**.
+**Policy unit tests never replace API/PEP integration tests.** A rule can be sound while batch, export, or service-to-service endpoints skip the decision engine, creating bypasses. Use authorized test data and verify both **ALLOW** and **DENY** paths.
 
-## 42. Tình huống thực hành: ngoại lệ SoD do thiếu người khi kết sổ
+## 42. Practical Scenario: Month-End Close Staffing-Gap Exception
 
-**Bối cảnh:** Bộ phận kế toán của **org-a** cần xử lý hóa đơn cuối tháng cho **cost-center C7**. Nhân viên An đang giữ role **InvoiceCreator**. Người có role **InvoiceApprover** dự kiến nghỉ phép một tuần, nên manager đề nghị cấp thêm role Approver cho An từ **01/12 đến 07/12**.
+**Context:** **org-a** accounting must process month-end invoices for **cost-center C7**. Employee An holds **InvoiceCreator**. The **InvoiceApprover** will be on leave for one week, so the manager requests adding Approver for An from **Dec 1 to Dec 7**.
 
-Rule SoD hiện hành:
+Active SoD rule:
 
 ~~~text
 SOD-AP-007:
-    Một identity không được tự tạo và tự phê duyệt
-    cùng một invoice trong cùng organization.
+    One identity must not create and self-approve
+    the same invoice within the same organization.
 
 Review for static role conflict:
-    Nếu có InvoiceCreator và InvoiceApprover,
-    yêu cầu exception được kiểm soát theo policy.
+    If holding InvoiceCreator and InvoiceApprover,
+    policy requires a controlled exception.
 ~~~
 
-### Bước 1 — Nhận diện xung đột và lựa chọn thay thế
+### Step 1 — Identify Conflict and Alternatives
 
-IAM tính **effective access** của An tại SaaS, không chỉ xem nhóm IdP. Hệ thống phát hiện An đã có quyền CREATE và yêu cầu thêm APPROVE. Đội tài chính thử tìm reviewer dự phòng khác; không có người phù hợp trong ca trực, nên đề nghị **ngoại lệ role-level có thời hạn**, nhưng giữ **dynamic SoD ở cấp invoice**.
+IAM computes An's **effective access** in SaaS, not solely IdP groups. It detects An already holds CREATE and requests APPROVE. Finance looks for a backup reviewer; none is available for that shift, so they propose a **time-bound role-level exception**, while preserving **invoice-level dynamic SoD**.
 
-### Bước 2 — Đánh giá và phê duyệt
+### Step 2 — Assess and Approve
 
-Resource owner xác nhận nhu cầu với cost-center C7. Risk/security owner xác nhận rule cho phép ngoại lệ có điều kiện. Kiểm soát bù trừ yêu cầu:
+The resource owner confirms need for cost-center C7. Risk/security owners confirm the rule allows conditional exceptions. Compensating controls require:
 
-- Chỉ dùng role tại **org-a / cost-center C7**.
-- An **không được duyệt invoice do An tạo**.
-- Những invoice do An phê duyệt phải qua **kiểm tra độc lập** theo mức tiền đã quy định.
-- Role Approver hoạt động trong **khoảng hạn đã duyệt** và được giám sát.
-- Không dùng role để thay đổi SoD policy hoặc quyền log.
+- Role usable only in **org-a / cost-center C7**.
+- An **must not approve invoices created by An**.
+- Invoices approved by An undergo **independent verification** above defined thresholds.
+- Approver role operates within the **approved window** under monitoring.
+- Role cannot edit SoD policies or log permissions.
 
-### Bước 3 — Provision và thực thi
+### Step 3 — Provision and Enforce
 
-IAM/IGA ghi exception, kiểm tra lại employment ACTIVE, resource scope, approval và risk decision. SCIM/API cấp role theo mapping của sản phẩm; resource server có PDP/PEP kiểm tra creatorId, organizationId và điều kiện control.
+IAM/IGA logs the exception and rechecks ACTIVE employment, resource scope, approvals, and risk decision. SCIM/APIs provision the role per product mapping; the resource server enforces PDP/PEP checks on creatorId, organizationId, and control status.
 
-### Bước 4 — Kiểm thử
+### Step 4 — Test
 
-| Tình huống | Expected |
+| Scenario | Expected |
 | --- | --- |
-| An tạo invoice ở C7 | ALLOW nếu có quyền CREATE hợp lệ |
-| An tự duyệt invoice An đã tạo | **DENY** |
-| An duyệt invoice do người khác tạo ở C7, control đầy đủ | ALLOW khi đạt mọi điều kiện |
-| An duyệt invoice ở C8 | **DENY** |
-| An dùng exception tại org-b | **DENY** |
-| Independent control không hoạt động | Không cho phép bước nhạy cảm |
-| Đến 08/12, role Approver còn dùng được | **Không được**; phải thu hồi và kiểm chứng |
+| An creates invoice in C7 | ALLOW if valid CREATE access |
+| An self-approves invoice An created | **DENY** |
+| An approves invoice created by someone else in C7, controls active | ALLOW when all conditions pass |
+| An approves invoice in C8 | **DENY** |
+| An uses exception in org-b | **DENY** |
+| Independent control unavailable | Block sensitive step |
+| On Dec 8, Approver role still usable | **Not permitted**; must be revoked and verified |
 
-### Bước 5 — Hết hạn và đối soát
+### Step 5 — Expiry and Reconciliation
 
-Ngày kết thúc, hệ thống ngăn activate mới, revoke role Approver được cấp theo exception, xử lý session/token/cached policy và kiểm tra API. Role **InvoiceCreator** của An có thể được giữ nếu còn công việc độc lập hợp lệ. Không xóa cả account hoặc toàn bộ quyền chỉ vì exception hết hạn.
+At end date, prevent new activations, revoke the exception-granted Approver role, handle sessions/tokens/cached policies, and probe APIs. An's **InvoiceCreator** role can remain if valid independent duties persist. Never delete the entire account or all roles merely because an exception expired.
 
-### Biến thể: An chuyển bộ phận giữa thời gian hiệu lực
+### Variant: An Transfers Departments Mid-Window
 
-Nếu HRIS xác nhận An **Mover** sang Nova ngày 04/12, IAM phải tính lại nhu cầu của exception ngay lúc sự kiện có hiệu lực. Approval tới ngày 07/12 không tự cho phép giữ role nếu An không còn nhiệm vụ tại C7.
+If HRIS confirms An **Moves** to Nova on Dec 4, IAM must re-evaluate exception need immediately as of the effective date. Approval through Dec 7 does not permit keeping the role once An leaves C7 duties.
 
-## 43. Câu hỏi tự kiểm tra
+## 43. Self-Check Questions
 
-**Câu 1: Ngoại lệ SoD có phải là cho phép bỏ kiểm soát SoD không?**
+**Q1: Is an SoD exception permission to turn off SoD controls?**
 
-**Trả lời:** Không. Đây là quyết định chấp nhận rủi ro có điều kiện, thường kèm kiểm soát bù trừ, scope, hạn, người owner và kiểm toán. Một số rule không cho ngoại lệ.
+**Answer:** No. It is a conditional risk-acceptance decision normally paired with compensating controls, scope, expiry, owner, and audit. Some rules allow no exceptions.
 
-**Câu 2: Nếu An giữ cả Creator và Approver nhưng không được tự duyệt invoice do mình tạo, tổ chức đang dựa vào dạng SoD nào?**
+**Q2: If An holds both Creator and Approver yet is barred from self-approving her own invoices, which form of SoD is the organization relying on?**
 
-**Trả lời:** Dynamic SoD ở cấp giao dịch, có thể kết hợp ngoại lệ cấp role nếu static conflict cần được xét riêng.
+**Answer:** Transaction-level dynamic SoD, potentially combined with a role-level exception if static conflicts require separate review.
 
-**Câu 3: Manager duyệt role Approver có đủ để chấp nhận SoD exception?**
+**Q3: Is a manager approving the Approver role enough to accept an SoD exception?**
 
-**Trả lời:** Không nhất thiết. Tùy policy, cần resource owner và risk/security owner xác nhận rủi ro và kiểm soát bù trừ.
+**Answer:** Not necessarily. Depending on policy, resource owners and risk/security owners must approve risk and compensating controls.
 
-**Câu 4: Phê duyệt ngoại lệ đã có nhưng API vẫn cho An duyệt invoice của mình thì có đạt kiểm soát không?**
+**Q4: If an exception is approved yet the API lets An approve her own invoice, does the control pass?**
 
-**Trả lời:** Không. Đây là lỗi enforcement hoặc workflow control cần được chặn/điều tra.
+**Answer:** No. That is an enforcement or workflow control defect requiring blocking/investigation.
 
-**Câu 5: Nếu ngoại lệ hết hạn nhưng SCIM đã gỡ group còn PAT vẫn có thể thao tác thì đã hoàn tất chưa?**
+**Q5: If an exception expires and SCIM removes the group while a PAT can still execute actions, is it complete?**
 
-**Trả lời:** Chưa. Phải đánh giá quyền hiệu lực từ mọi đường liên quan và ghi trạng thái chưa xác minh nếu thiếu bằng chứng.
+**Answer:** No. Evaluate effective access across all related paths and retain an unverified status if evidence is missing.
 
-**Câu 6: Một service account có được xin ngoại lệ SoD không?**
+**Q6: Can a service account request an SoD exception?**
 
-**Trả lời:** Có thể theo chính sách với serviceId, owner, purpose, scope và kiểm soát độc lập; không tự cho phép máy tự tạo–tự duyệt chỉ vì không có người dùng đăng nhập.
+**Answer:** Yes per policy with serviceId, owner, purpose, scope, and independent controls; never allow machines to self-create–self-approve solely because no human signs in.
 
-**Câu 7: Tại sao exception của org-a không được dùng tại org-b?**
+**Q7: Why cannot an org-a exception be used in org-b?**
 
-**Trả lời:** Vì approval, resource owner, rủi ro và quan hệ làm việc được xét trong phạm vi org-a; quyền không tự lan sang tổ chức khác.
+**Answer:** Because approvals, resource owners, risks, and employment relationships were assessed for org-a; rights never silently propagate across organizations.
 
-**Câu 8: Có thể tự gia hạn ngoại lệ nếu reviewer quên phản hồi không?**
+**Q8: Can an exception auto-renew if a reviewer forgets to respond?**
 
-**Trả lời:** Không. Hết hạn phải xử lý theo chính sách thu hồi/chặn; gia hạn cần revalidation và phê duyệt hợp lệ.
+**Answer:** No. Expiry must follow revocation/blocking policy; renewal requires revalidation and valid new approval.
 
-## 44. Checklist quản lý ngoại lệ SoD
+## 44. SoD Exception Management Checklist
 
-| Câu hỏi | Bằng chứng hoặc kiểm soát cần có |
+| Question | Required Evidence or Control |
 | --- | --- |
-| SoD rule có định danh và version rõ? | RuleId, static/dynamic scope, policy owner |
-| Rule có cho phép ngoại lệ? | Danh sách hard deny và điều kiện miễn trừ |
-| Có chứng minh nhu cầu công việc? | Business justification, incident/project/task |
-| Đã xét phương án không cần exception? | Tách nhiệm vụ, role hẹp, JIT, alternate approver |
-| Beneficiary được xác minh đúng? | Stable identity, person/employment/account mapping |
-| Có phân biệt requester/approver/beneficiary? | Phê duyệt độc lập và SoD của approval |
-| Các role/entitlement thực sự xung đột? | Effective permissions, hierarchy, direct ACL |
-| Tenant và tài nguyên có giới hạn? | App, org, project, cost-center, action |
-| Có thời hạn và mốc hiệu lực? | validFrom, validUntil, timezone/effectiveAt |
-| Access approval và risk approval đủ? | Resource owner, risk/security authority theo tier |
-| Biện pháp bù trừ có owner? | Control objective, trigger, independent reviewer |
-| Kiểm soát bù trừ có hoạt động được? | Test, evidence, xử lý khi control lỗi |
-| Static/dynamic SoD có phân biệt? | Role assignment và transaction-level enforcement |
-| Có bảo đảm không tự duyệt cùng giao dịch? | Backend comparison theo stable actor/creator ID |
-| Có giới hạn quyền admin/secret? | Least privilege, PAM/JIT, MFA assurance |
-| Có giám sát cross-tenant/batch/API? | PEP checks và integration tests |
-| Joiner có ngăn cấp tổ hợp xung đột mặc định? | SoD checks trước provisioning |
-| Mover có đánh giá lại exception? | Expected access mới, revoke old access |
-| Leaver có vô hiệu exception và pending jobs? | Source version, effective cutoff, token/session revoke |
-| Workload có owner và policy riêng? | serviceId, environment, secret lifecycle |
-| Có chống callback/event cũ? | State/version, idempotency, revalidation |
-| Có recertification và gia hạn rõ? | Review cadence, new approval, không auto-renew |
-| Có readback quyền sau khi thu hồi? | Assigned/effective rights ở target |
-| Có audit và metric? | Decision, control evidence, expiry, exception status |
-| Có cơ chế xử lý thiếu bằng chứng? | UNKNOWN/UNVERIFIED, owner và deadline |
+| Does the SoD rule have clear ID and version? | RuleId, static/dynamic scope, policy owner |
+| Does the rule allow exceptions? | Hard-deny list and waiver conditions |
+| Is business need demonstrated? | Business justification, incident/project/task |
+| Were non-exception alternatives assessed? | Duty split, narrow roles, JIT, alternate approvers |
+| Is the beneficiary verified accurately? | Stable identity, person/employment/account mapping |
+| Are requester/approver/beneficiary separated? | Independent approvals and approval SoD |
+| Do roles/entitlements actually conflict? | Effective permissions, hierarchies, direct ACLs |
+| Are tenants and resources bounded? | App, org, project, cost-center, actions |
+| Are duration and effective dates defined? | validFrom, validUntil, timezone/effectiveAt |
+| Are access and risk approvals sufficient? | Resource owner, risk/security authority per tier |
+| Do compensating controls have owners? | Control objective, trigger, independent reviewer |
+| Are compensating controls actually operational? | Tests, evidence, control-failure handling |
+| Are static and dynamic SoD distinguished? | Role assignment vs. transaction-level enforcement |
+| Is same-transaction self-approval prevented? | Backend comparison by stable actor/creator ID |
+| Are admin/secret permissions bounded? | Least privilege, PAM/JIT, MFA assurance |
+| Are cross-tenant/batch/API paths monitored? | PEP checks and integration tests |
+| Are Joiner default toxic combos blocked? | Pre-provisioning SoD checks |
+| Do Movers re-evaluate exceptions? | New expected access, revoke old access |
+| Do Leavers void exceptions and pending jobs? | Source version, effective cutoff, token/session revoke |
+| Do workloads have dedicated owners and policies? | serviceId, environment, secret lifecycle |
+| Are stale callbacks/events blocked? | State/version, idempotency, revalidation |
+| Are recertification and renewal explicit? | Review cadence, new approval, no auto-renew |
+| Is post-revocation access read back? | Assigned/effective rights at target |
+| Are audit and metrics tracked? | Decisions, control evidence, expiry, exception status |
+| Is missing evidence handled? | UNKNOWN/UNVERIFIED, owner and deadline |
 
-## 45. Tổng kết
+## 45. Summary
 
-**Ngoại lệ SoD** là một cơ chế quản trị rủi ro có điều kiện khi **phân tách nhiệm vụ thông thường không thể áp dụng đầy đủ** cho một nhu cầu hợp lệ. Nó không xóa bản chất xung đột, không cho phép tự duyệt trái policy và không thay thế **least privilege, static/dynamic SoD, approval độc lập hoặc kiểm soát tại giao dịch**. Ngoại lệ đúng phải có **phạm vi hẹp, thời hạn rõ, người chấp nhận rủi ro đủ thẩm quyền, biện pháp bù trừ được thực thi và bằng chứng kiểm toán**.
+**SoD exceptions** are a conditional risk-governance mechanism when **normal segregation of duties cannot be fully applied** for a valid business need. They do not erase the underlying conflict, do not authorize policy-violating self-approval, and do not replace **least privilege, static/dynamic SoD, independent approvals, or transaction-level controls**. Valid exceptions require **narrow scope, clear expiry, authorized risk acceptance, enforced compensating controls, and audit evidence**.
 
-Trong mô hình **Joiner–Mover–Leaver**, **HRIS/nguồn bảo trợ** xác nhận quan hệ lao động; **IAM/IGA** tính quyền mục tiêu, kiểm tra SoD và quản lý exception; **IdP/SSO/MFA** xác thực chủ thể; **SCIM/API** cấp hoặc thu hồi group/role; **RBAC/ABAC/PBAC với PDP/PEP** kiểm soát quyền hiệu lực theo role, thuộc tính, hành động, tài nguyên và ngữ cảnh. **Service/workload identities** cần owner và kiểm soát xung đột riêng. Tổ chức chỉ quản lý ngoại lệ đáng tin cậy khi **quyết định cấp quyền và quyết định chấp nhận rủi ro được tách bạch, quyền được giám sát trong suốt thời hạn, và trạng thái thu hồi thật sự được xác minh tại hệ thống đích** — từ đó hạn chế **quyền truy cập tồn dư** mà không làm mất những nhiệm vụ nghiệp vụ hợp lệ.
+Across the **Joiner–Mover–Leaver** model, **HRIS/sponsor sources** confirm employment; **IAM/IGA** computes target access, checks SoD, and governs exceptions; **IdP/SSO/MFA** authenticates subjects; **SCIM/APIs** provision or revoke groups/roles; **RBAC/ABAC/PBAC with PDP/PEP** enforces effective access by role, attribute, action, resource, and context. **Service/workload identities** require dedicated owners and conflict controls. Organizations manage exceptions reliably only when **grant decisions and risk acceptance are separated, access is monitored throughout its lifetime, and revocation is genuinely verified at target systems**—curbing **residual access** without stalling legitimate business work.

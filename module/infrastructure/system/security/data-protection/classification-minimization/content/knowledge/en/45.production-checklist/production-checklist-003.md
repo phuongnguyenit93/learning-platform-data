@@ -1,399 +1,399 @@
-# Đã xác định purpose: Checklist production trước khi thu thập, xử lý và chia sẻ dữ liệu
+# Purpose Defined: Production Checklist Before Collecting, Processing, and Sharing Data
 
-> **Chương:** Checklist production  
-> **Chủ đề:** Đã xác định purpose  
-> **Mô-đun:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ. Người học áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+> **Chapter:** Production checklist  
+> **Topic:** Purpose defined  
+> **Module:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Designing data classification and minimization policies from inventorying and sensitivity labeling to defining usage purposes and sharing scope. Learners apply masking, collection restriction, retention, data deletion, and protection of logs, copies, and test data across the entire lifecycle.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Đánh giá tiêu chí **“Đã xác định purpose”** như một **production release gate có bằng chứng**, không chỉ một ô checkbox trong ticket.
-2. Viết purpose statement **cụ thể, tách biệt, hiểu được, kiểm thử được và có người chịu trách nhiệm** cho từng hoạt động xử lý dữ liệu.
-3. Phân biệt **purpose, business objective, legal basis/điều kiện áp dụng, consent, technical capability, use case, feature và processing operation**.
-4. Lập **purpose-to-asset/field/record/precision/frequency/recipient/retention matrix** và giải thích vì sao những dữ liệu khác không được xử lý mặc định.
-5. Xác định **nguồn thẩm quyền cho purpose**, owner/steward/security/privacy/legal approvals và trạng thái khi thiếu/phát sinh xung đột.
-6. Chuyển purpose đã duyệt thành **điểm thực thi kỹ thuật** tại frontend SDK, Spring Boot API, SQL/DB, Kafka, BI/AI, exports, SaaS và telemetry.
-7. Định nghĩa **bằng chứng release** gồm contract version, actual emitted bytes, effective permission probes, synthetic negative tests và target/copy coverage.
-8. Phân biệt việc có **mục đích hợp lệ ở source** với sự **tái sử dụng cho purpose mới hoặc chia sẻ cho recipient khác**; đánh giá thay đổi khi schema/SDK/vendor đổi.
-9. Liên kết purpose với **classification, minimization, retention, restriction, data subject rights, delete, backup/restore và exception/hold**.
-10. Thực hành **YAML policy-as-code, PostgreSQL catalog/decision ledger, Java 17 service authorization, JUnit tests và end-to-end release checks**.
-11. Đề xuất tiêu chí **GO / CONDITIONAL / NO-GO**, owner của finding, deadline theo policy và residual UNKNOWN khi thiếu dữ liệu kiểm chứng.
-12. Vận dụng **case study nền tảng giao vận đa tenant**, ma trận kiểm thử production và checklist ký duyệt release.
+1. Evaluate the **“Purpose defined”** criterion as an **evidence-backed production release gate**, not merely a checkbox in a ticket.
+2. Write purpose statements that are **specific, distinct, understandable, testable, and accountable** for each data processing activity.
+3. Distinguish **purpose, business objective, legal basis/applicable conditions, consent, technical capability, use case, feature, and processing operation**.
+4. Build a **purpose-to-asset/field/record/precision/frequency/recipient/retention matrix** and explain why other data must not be processed by default.
+5. Identify the **source of authority for a purpose**, owner/steward/security/privacy/legal approvals, and states when approvals are missing or conflict arises.
+6. Translate an approved purpose into **technical enforcement points** across frontend SDKs, Spring Boot APIs, SQL/DB, Kafka, BI/AI, exports, SaaS, and telemetry.
+7. Define **release evidence** including contract version, actual emitted bytes, effective permission probes, synthetic negative tests, and target/copy coverage.
+8. Distinguish having a **valid purpose at the source** from **reusing data for a new purpose or sharing with another recipient**; assess changes when schemas/SDKs/vendors change.
+9. Link purpose to **classification, minimization, retention, restriction, data subject rights, deletion, backup/restore, and exceptions/holds**.
+10. Practice **YAML policy-as-code, PostgreSQL catalog/decision ledger, Java 17 service authorization, JUnit tests, and end-to-end release checks**.
+11. Propose **GO / CONDITIONAL / NO-GO** criteria, finding owners, policy-driven deadlines, and residual UNKNOWNs when verification data is lacking.
+12. Apply a **multi-tenant delivery platform case study**, a production test matrix, and a release sign-off checklist.
 
-## 1. “Đã xác định purpose” có ý nghĩa gì khi lên production?
+## 1. What does “Purpose defined” mean before going to production?
 
-**Purpose** là mục đích cụ thể mà tổ chức định dùng dữ liệu cho một hoạt động xử lý. Một purpose đáng tin cậy phải trả lời **vì sao xử lý dữ liệu, để tạo ra kết quả nào, cho ai, trong bối cảnh nào và đến khi nào**, đủ rõ để data owner, kỹ sư, người kiểm thử và người chịu trách nhiệm về điều kiện áp dụng có thể đánh giá **data need, permitted operations và giới hạn**.
+**Purpose** is the specific objective for which an organization intends to use data in a processing activity. A credible purpose must answer **why the data is processed, to produce what outcome, for whom, in what context, and until when**, clearly enough for data owners, engineers, testers, and those responsible for applicable conditions to evaluate **data need, permitted operations, and boundaries**.
 
-Trong checklist production, xác nhận **“Đã xác định purpose”** là kiểm tra rằng:
+In the production checklist, confirming **“Purpose defined”** means verifying that:
 
-- Một hoặc nhiều purpose của feature/data flow đã được **mô tả rõ và gắn stable purposeRef/version**.
-- Purpose có **business owner**, phạm vi dữ liệu và hoạt động xử lý được liệt kê.
-- Những **điều kiện sử dụng/phê duyệt theo policy/pháp lý/hợp đồng** đã được rà soát bởi đúng vai trò.
-- Mỗi field, dataset, dữ liệu dẫn xuất và recipient được **đối chiếu với purpose** thay vì đưa vào vì tiện.
-- **Data collection, query, access, export, sharing, retention và lifecycle controls** áp dụng đúng purpose ở runtime.
-- Có **test và evidence** để chứng minh claim trong scope của release.
-- Có cơ chế **ngăn sử dụng ngoài purpose** và kích hoạt review khi use case thay đổi.
+- One or more purposes of the feature/data flow have been **clearly described and bound to a stable purposeRef/version**.
+- The purpose has a **business owner**, with data scope and processing activities enumerated.
+- **Usage/approval conditions under policy/law/contract** have been reviewed by the appropriate roles.
+- Every field, dataset, derived data item, and recipient is **mapped against the purpose** rather than included out of convenience.
+- **Data collection, query, access, export, sharing, retention, and lifecycle controls** enforce the right purpose at runtime.
+- **Tests and evidence** exist to prove the claim within the release scope.
+- Mechanisms exist to **prevent out-of-purpose use** and trigger review when the use case changes.
 
-Một dòng tài liệu ghi **purpose=business_operation** hoặc “để cải thiện trải nghiệm” mà không biết data categories/recipient/output thường **chưa đạt** gate.
+A documentation line saying **purpose=business_operation** or “to improve user experience” without knowing data categories/recipients/outputs usually **fails** the gate.
 
-### 1.1. Tại sao kiểm tra purpose phải xảy ra trước release?
+### 1.1. Why must purpose checks happen before release?
 
-Sau production, dữ liệu thừa có thể lan vào **database, logs, APM, message queues, analytics, AI, SaaS, QA exports và backups**. Chặn new overcollection tại nguồn thường dễ kiểm soát hơn việc phải thu hồi historical copies từ nhiều bên sau khi phát hành.
+Once in production, excess data can spread into **databases, logs, APM, message queues, analytics, AI, SaaS, QA exports, and backups**. Blocking new overcollection at the source is far easier to control than recalling historical copies from multiple parties post-release.
 
-### 1.2. “Đã ghi purpose” khác “đã chứng minh purpose”
+### 1.2. “Purpose documented” differs from “purpose verified”
 
-Có description trên ticket là **DOCUMENTED**. Được owner và reviewers đánh giá là **APPROVED_FOR_SCOPE**. API/SDK/database thực thi đúng restriction là **IMPLEMENTED**. Test và runtime evidence chứng minh đúng trong scope là **VERIFIED_FOR_RELEASE**. Không gộp bốn trạng thái thành true.
+Having a description in a ticket is **DOCUMENTED**. Being evaluated by owners and reviewers is **APPROVED_FOR_SCOPE**. Having APIs/SDKs/databases enforce the restriction is **IMPLEMENTED**. Having tests and runtime evidence prove correctness in scope is **VERIFIED_FOR_RELEASE**. Do not collapse these four states into true.
 
-### 1.3. Một release có thể có nhiều purposes
+### 1.3. A single release can have multiple purposes
 
-Một ứng dụng giao vận có thể xử lý contact để **giao đơn đang hoạt động**, status để **tra cứu đơn**, aggregates để **phân tích tỷ lệ trễ**, và record category riêng để **bảo toàn bằng chứng theo chính sách áp dụng**. Mỗi purpose cần **scope và rules riêng**; không lấy “vận hành giao hàng” làm một super-purpose bao trùm mọi dữ liệu.
+A delivery application may process contact details to **deliver an active order**, status to **look up an order**, aggregates to **analyze late delivery rates**, and a separate record category to **preserve evidence under applicable policy**. Each purpose needs its own **scope and rules**; never treat “delivery operations” as a single super-purpose covering all data.
 
-### 1.4. Không mặc định có cùng luật, deadline hay vai trò trên mọi tổ chức
+### 1.4. Do not assume identical laws, deadlines, or roles across all organizations
 
-Mục đích và điều kiện được phép xử lý phải được xác nhận theo **jurisdiction, organization role, luật/hợp đồng/chính sách có hiệu lực và data category**. Tài liệu này đưa **production engineering checklist**, không khẳng định một legal basis, consent form, retention period hay deadline cụ thể áp dụng cho mọi hệ thống.
+Processing purposes and permitted conditions must be confirmed according to **jurisdiction, organization role, effective laws/contracts/policies, and data category**. This document provides a **production engineering checklist**, and does not assert a specific legal basis, consent form, retention period, or deadline applicable to all systems.
 
-## 2. Acceptance criteria của production gate
+## 2. Production gate acceptance criteria
 
-Release reviewer cần thấy **artifacts có thể tra cứu**, chứ không chỉ người phụ trách nói “purpose đã rõ”. Bảng sau là gate mẫu cần điều chỉnh theo risk policy của tổ chức.
+Release reviewers need to see **traceable artifacts**, not merely someone stating “the purpose is clear”. The following table is a sample gate to tailor to the organization's risk policy.
 
-| Check | Câu hỏi nghiệm thu | Evidence kỳ vọng | Nếu thiếu |
+| Check | Acceptance question | Expected evidence | If missing |
 | --- | --- | --- | --- |
-| P-01. Purpose identity | Có purposeRef và version? | Catalog entry/decisionRef | REVIEW |
-| P-02. Specificity | Có đầu ra, actor, context, giới hạn rõ? | Statement được duyệt | NO-GO cho new processing |
-| P-03. Owner | Có owner quyết định purpose? | Current owner assignment | REVIEW/ESCALATE |
-| P-04. Applicability | Có đánh giá rule/authority cần thiết? | Policy/legal/privacy reviewRef | NO-GO nếu phụ thuộc bắt buộc |
-| P-05. Data necessity | Mỗi field/copy có lý do? | Field-purpose matrix | Không thu field chưa duyệt |
-| P-06. Scope | Tenant/subject/record/action/precision? | Data contract và negative tests | NO-GO khi risk cao |
-| P-07. Recipients | Internal/external users, apps, vendor? | Recipient contract/data flow | Chặn destination unknown |
-| P-08. Source control | SDK/form/API chỉ thu đúng fields? | Actual emitted-payload tests | FAILED |
-| P-09. Access | Purpose/role/tenant controls có hiệu lực? | ABAC/DB probes | FAILED |
-| P-10. Derived flows | Logs, events, search, BI/AI/copies mapped? | Lineage target list | PARTIAL/REVIEW |
-| P-11. Retention | End event/retention/hold theo purpose? | PolicyRef và disposal design | REVIEW/NO-GO tùy rule |
+| P-01. Purpose identity | Is there a purposeRef and version? | Catalog entry/decisionRef | REVIEW |
+| P-02. Specificity | Are output, actor, context, and limits clear? | Approved statement | NO-GO for new processing |
+| P-03. Owner | Is there an owner deciding the purpose? | Current owner assignment | REVIEW/ESCALATE |
+| P-04. Applicability | Were required rule/authority checks assessed? | Policy/legal/privacy reviewRef | NO-GO if mandatory dependency |
+| P-05. Data necessity | Does every field/copy have a reason? | Field-purpose matrix | Do not collect unapproved fields |
+| P-06. Scope | Tenant/subject/record/action/precision? | Data contract and negative tests | NO-GO if high risk |
+| P-07. Recipients | Internal/external users, apps, vendors? | Recipient contract/data flow | Block unknown destinations |
+| P-08. Source control | Do SDK/form/API collect only approved fields? | Actual emitted-payload tests | FAILED |
+| P-09. Access | Are purpose/role/tenant controls effective? | ABAC/DB probes | FAILED |
+| P-10. Derived flows | Are logs, events, search, BI/AI/copies mapped? | Lineage target list | PARTIAL/REVIEW |
+| P-11. Retention | End event/retention/hold per purpose? | PolicyRef and disposal design | REVIEW/NO-GO per rule |
 | P-12. Subject rights | Access/correct/restrict/delete impact? | Target plan and tests | REVIEW |
-| P-13. Verification | Effective tests đúng version/scope? | CI/E2E evidence | NOT_VERIFIED |
-| P-14. Monitoring | Có drift alerts và owner review trigger? | Runtime monitoring plan | REVIEW |
-| P-15. Change control | New purpose/field/vendor có gate? | Schema/SDK/recipient checks | REVIEW |
-| P-16. Release decision | GO/NO-GO có owner và giới hạn? | Signed metadata-only review | Không tự GO |
+| P-13. Verification | Effective tests match version/scope? | CI/E2E evidence | NOT_VERIFIED |
+| P-14. Monitoring | Drift alerts and owner review triggers exist? | Runtime monitoring plan | REVIEW |
+| P-15. Change control | New purpose/field/vendor gated? | Schema/SDK/recipient checks | REVIEW |
+| P-16. Release decision | GO/NO-GO has owner and limitations? | Signed metadata-only review | Do not auto-GO |
 
-### 2.1. Không phải ô nào cũng áp cùng mức severity
+### 2.1. Not every row carries the same severity
 
-Việc thiếu purpose cho **sensitive data truyền sang vendor mới** có thể là NO-GO. Thiếu mô tả của một metric tổng hợp nội bộ có thể cần review theo policy. Tuy nhiên, không được **tự hạ severity** để bỏ qua requirement hoặc quyền phê duyệt bắt buộc.
+Lacking a purpose for **sensitive data sent to a new vendor** may be NO-GO. Lacking a description for an internal aggregate metric may require review per policy. However, one must never **arbitrarily downgrade severity** to bypass mandatory requirements or approvals.
 
-### 2.2. Không có evidence không được tô xanh
+### 2.2. Never mark green without evidence
 
-Nếu source API đã PASS nhưng mobile SDK egress hoặc vendor retention chưa được test, release state có thể là **PARTIAL/NOT_VERIFIED** và cần quyết định có thẩm quyền về **exposure, mitigation và rollout scope**. Không dùng “có test trong backlog” như bằng chứng PASS.
+If the source API passed while mobile SDK egress or vendor retention has not been tested, the release state may be **PARTIAL/NOT_VERIFIED** and requires an authorized decision on **exposure, mitigation, and rollout scope**. Never treat “test ticket in backlog” as PASS evidence.
 
-### 2.3. Tách design sign-off và operating sign-off
+### 2.3. Separate design sign-off from operating sign-off
 
-Một data owner có thể chấp thuận purpose/field scope; kỹ thuật chứng minh implementation; QA/security kiểm thử hiệu lực; privacy/legal/records kiểm tra điều kiện chuyên biệt. Một tên trong ticket không tự thay thế mọi mắt xích.
+A data owner may approve purpose/field scope; engineering proves implementation; QA/security tests effectiveness; privacy/legal/records verify specialized conditions. A single name on a ticket does not replace every link in the chain.
 
-## 3. Mẫu viết purpose statement đủ cụ thể
+## 3. Template for writing a sufficiently specific purpose statement
 
-Một statement dùng được để triển khai production nên mô tả **hành động xử lý, đối tượng dữ liệu, đầu ra nghiệp vụ, đối tượng được hưởng, giới hạn và end condition**, không chỉ tính từ mơ hồ.
+A statement usable for production deployment should describe the **processing action, data subject/object, business output, beneficiary, limits, and end condition**, rather than vague adjectives.
 
-### 3.1. Mẫu gợi ý
+### 3.1. Suggested template
 
 ~~~text
-Mục đích:
-  [Động từ xử lý] [loại dữ liệu/đối tượng]
-  để [đầu ra chức năng/obligation có thể chứng minh]
-  phục vụ [actor/subject/customer segment được xác định]
-  trong [bối cảnh giao dịch/quan hệ/feature],
-  với [field/row/precision/time scope tối thiểu],
-  bởi [service/team/recipient có thẩm quyền].
-Điều kiện kết thúc hoặc review:
-  [lifecycle event hoặc policy reference].
-Không bao gồm:
-  [purpose/recipient/operation bị loại trừ].
-Owner và rule applicability:
+Purpose:
+  [Processing verb] [data category/object]
+  to [demonstrable functional output/obligation]
+  for [defined actor/subject/customer segment]
+  within [transaction/relationship/feature context],
+  with [minimum field/row/precision/time scope],
+  by [authorized service/team/recipient].
+End or review condition:
+  [lifecycle event or policy reference].
+Exclusions:
+  [excluded purposes/recipients/operations].
+Owner and rule applicability:
   [ownerRef, authority/policy decisionRef].
 ~~~
 
-### 3.2. Các ví dụ yếu và có thể nghiệm thu
+### 3.2. Weak vs. acceptable examples
 
-| Purpose mơ hồ | Purpose cụ thể hơn |
+| Vague purpose | More specific purpose |
 | --- | --- |
-| Cải thiện trải nghiệm | Trả trạng thái và ETA theo đơn đã được customer xác thực |
-| Phục vụ kinh doanh | Đồng bộ trạng thái đã giao tới partner được giao quản lý shipment |
-| Làm phân tích | Tính tỷ lệ giao trễ theo regionZone/timeBucket từ aggregate được duyệt |
-| Chống gian lận | Đánh giá một tập event/indicator có định nghĩa cho case review được phê duyệt |
-| Debug vận hành | Ghi event type, errorCode, traceRef để chẩn đoán lỗi status API |
-| Tối ưu AI | Đánh giá mô hình trên bộ synthetic route scenarios để đo accuracy đã định |
-| Lưu compliance | Bảo toàn nhóm transaction evidence theo retention policy/hold có thẩm quyền |
+| Improve experience | Return order status and ETA for a customer's authenticated order |
+| Serve business operations | Sync delivered status to the partner assigned to manage the shipment |
+| Perform analytics | Compute late-delivery rates by regionZone/timeBucket from approved aggregates |
+| Prevent fraud | Evaluate a defined set of events/indicators for approved case review |
+| Operational debugging | Record event type, errorCode, traceRef to diagnose status API errors |
+| Optimize AI | Evaluate model on synthetic route scenarios to measure defined accuracy |
+| Compliance retention | Preserve a defined group of transaction evidence under authorized retention policy/hold |
 
-Đây là **purpose statements mẫu**, không phải xác nhận tính hợp pháp của xử lý trong một tình huống thực. Cần kiểm tra applicability, categories, actual necessity và quyền liên quan.
+These are **sample purpose statements**, not confirmation of lawfulness in a real scenario. Must inspect applicability, categories, actual necessity, and relevant rights.
 
-### 3.3. “Why” phải gắn được vào “What”
+### 3.3. “Why” must map to “What”
 
-Nếu purpose nói “gửi trạng thái đơn”, nhưng data contract cho phép **recipientPhone, paymentToken và fullDeliveryNote**, purpose không biện minh cho tất cả fields. Cần mapping **purpose-to-field** và kiểm chứng hoạt động.
+If the purpose states “send order status”, yet the data contract allows **recipientPhone, paymentToken, and fullDeliveryNote**, the purpose does not justify all those fields. **Purpose-to-field** mapping and behavioral verification are required.
 
-### 3.4. Tiêu chí phân biệt hai purposes
+### 3.4. Criteria to split two purposes
 
-Tách riêng khi **đầu ra, actor/recipient, categories, điều kiện áp dụng, retention hoặc rights** khác đáng kể. Ví dụ **operational status lookup** và **marketing profiling** không nên chia một purposeRef vì cùng đọc bảng Customer.
+Separate them when **output, actor/recipient, categories, applicable conditions, retention, or rights** differ materially. For example, **operational status lookup** and **marketing profiling** must not share a single purposeRef just because both read the Customer table.
 
-## 4. Purpose không đồng nghĩa legal basis, consent hoặc chức năng kỹ thuật
+## 4. Purpose is not legal basis, consent, or technical feature
 
-Một trong các lỗi production phổ biến là lưu một trường purpose="consent" hoặc purpose="legitimate_interest", rồi coi đã mô tả mục đích. Cần tách các khái niệm.
+A common production mistake is storing `purpose="consent"` or `purpose="legitimate_interest"` and considering the purpose described. Separate these concepts.
 
-| Khái niệm | Trả lời | Ví dụ |
+| Concept | Answers | Example |
 | --- | --- | --- |
-| Purpose | Vì sao và để làm gì? | Cung cấp trạng thái đơn cho người có quyền |
-| Business goal | Giá trị kỳ vọng | Giảm yêu cầu hỗ trợ về tiến độ |
-| Processing activity | Hành động lên dữ liệu | Collect, store, query, export, aggregate |
-| Legal basis/applicability | Điều kiện pháp lý có thể cho phép xử lý | Do authority có thẩm quyền xác nhận |
-| Consent/preference | Một cơ chế/ý chí của chủ thể khi áp dụng | Status và scope có version |
-| Technical feature | Cách phần mềm hoạt động | Spring REST handler, Kafka consumer |
-| Security control | Cách giảm rủi ro | ABAC, projection, KMS, DLP |
-| Data owner decision | Ai xác nhận purpose và necessity? | DecisionRef theo domain |
-| Retention policy | Giữ đến khi nào vì điều gì? | Trigger+exception được phê duyệt |
-| Disclosure notice | Thông tin cung cấp tới chủ thể theo rule | Version/language/channel phù hợp |
+| Purpose | Why and to what end? | Provide order status to an authorized party |
+| Business goal | Expected value | Reduce progress-related support inquiries |
+| Processing activity | Action on data | Collect, store, query, export, aggregate |
+| Legal basis/applicability | Legal condition possibly permitting processing | Confirmed by authorized authority |
+| Consent/preference | A subject's mechanism/choice where applicable | Versioned status and scope |
+| Technical feature | How software operates | Spring REST handler, Kafka consumer |
+| Security control | How risk is reduced | ABAC, projection, KMS, DLP |
+| Data owner decision | Who confirms purpose and necessity? | Domain-level decisionRef |
+| Retention policy | Keep until when and why? | Approved trigger + exception |
+| Disclosure notice | Information provided to subject per rule | Appropriate version/language/channel |
 
-### 4.1. Có consent không tự cho mọi purpose
+### 4.1. Having consent does not automatically grant all purposes
 
-Một sự đồng ý cho **nhận một loại thông tin cụ thể** không tự mở quyền **training AI, quảng cáo, định vị liên tục hoặc chia sẻ mọi provider**. Kiểm tra **scope, granularity, validity, withdrawal/changes và actual applicable rules**.
+Consent to **receive a specific type of information** does not automatically authorize **AI training, advertising, continuous location tracking, or sharing with arbitrary providers**. Check **scope, granularity, validity, withdrawal/changes, and actual applicable rules**.
 
-### 4.2. Có mục đích cụ thể không tự hợp pháp
+### 4.2. Having a specific purpose does not make it automatically lawful
 
-Purpose cụ thể là điều kiện cần cho review, nhưng **không tự đủ** nếu policy/contract/law yêu cầu các điều kiện khác. Tổ chức cần các vai trò có thẩm quyền làm rõ **applicability, allowed operations, restrictions và notices**.
+A specific purpose is a necessary condition for review, yet **insufficient on its own** if policy/contract/law requires other conditions. The organization needs authorized roles to establish **applicability, allowed operations, restrictions, and notices**.
 
-### 4.3. Role “internal” không phải purpose
+### 4.3. “Internal” role is not a purpose
 
-Một nhân viên có role Support có thể chỉ được đọc dữ liệu trong **case được phân công**. “Internal access” không giải thích vì sao dùng dữ liệu, không thay subject/tenant/record scope.
+An employee with the Support role may only be allowed to read data in **assigned cases**. “Internal access” does not explain why data is used and does not replace subject/tenant/record scoping.
 
-### 4.4. Không lẫn bảo mật với mục đích sử dụng
+### 4.4. Do not confuse security with purpose of use
 
-Encrypt dữ liệu giúp giảm disclosure risk, nhưng không làm data tự trở nên **necessary**. Dữ liệu được mã hóa gửi cho vendor ngoài approved purpose vẫn có thể là processing không được duyệt.
+Encrypting data reduces disclosure risk, yet does not automatically make data **necessary**. Encrypted data sent to a vendor outside an approved purpose can still be unapproved processing.
 
-## 5. Purpose catalog: Tạo nguồn xác thực trước khi code phụ thuộc nó
+## 5. Purpose catalog: establishing an authoritative source before code depends on it
 
-Một production platform cần **nguồn quản trị purpose đã được duyệt**; UI checkbox không đủ nếu service/SDK không sử dụng cùng semantics.
+A production platform needs a **governed source of approved purposes**; a UI checkbox is insufficient if services/SDKs do not share the same semantics.
 
-### 5.1. Thuộc tính nên có
+### 5.1. Recommended attributes
 
-| Thuộc tính | Nội dung |
+| Attribute | Content |
 | --- | --- |
-| purposeRef | Stable identifier, không chứa raw PII |
-| purposeVersion | Phiên bản semantics/conditions |
-| statement | Purpose cụ thể dễ hiểu |
+| purposeRef | Stable identifier, containing no raw PII |
+| purposeVersion | Version of semantics/conditions |
+| statement | Specific, understandable purpose |
 | processingActivities | Collect/read/transform/export/... |
 | businessOutput | Feature, report, obligation |
-| subjectsCategories | Những đối tượng dữ liệu liên quan |
+| subjectsCategories | Relevant data subject categories |
 | assetRefs | Sources, files, events, derived data |
 | allowedFieldSetRefs | Fields/nested paths, precision |
 | rowScopeRef | Tenant/assignment/case/time window |
 | recipientRefs | Services, roles, vendors, projects |
 | collectionPointRefs | Form/SDK/API/ingest |
 | category/classificationRefs | Sensitivity mapping |
-| requiredReviewRefs | Security/privacy/legal/records approval theo risk |
-| applicabilityDecisionRef | Căn cứ/rules được thẩm định khi cần |
-| ownerAssignmentRef | Người có authority |
-| dataContractVersionRefs | DTO/SQL/event/API/SDK schema |
+| requiredReviewRefs | Security/privacy/legal/records approvals per risk |
+| applicabilityDecisionRef | Assessed basis/rules where needed |
+| ownerAssignmentRef | Person with authority |
+| dataContractVersionRefs | DTO/SQL/event/API/SDK schemas |
 | retentionPolicyRef | Start/end/hold decisions |
 | lifecycleOperationRefs | Restrict/correct/dispose/restore |
-| effectiveFrom/expiresAt | Effective scope hoặc review policy |
+| effectiveFrom/expiresAt | Effective scope or review policy |
 | status | PROPOSED/APPROVED/SUSPENDED/RETIRED |
-| evidenceIndexRef | Tests và operating outcomes |
+| evidenceIndexRef | Tests and operating outcomes |
 | changeTriggers | New field/vendor/purpose/source/AI tool... |
 
-### 5.2. Một purposeRef không nên bị tái sử dụng với nghĩa mới
+### 5.2. A purposeRef must not be reused with a new meaning
 
-Nếu purposeRef **shipment_status_sync** được đổi nghĩa để bao gồm **marketing personalization**, consumers cũ sẽ thực thi grants sai. Semantic change cần **version mới/explicit migration và reassessment**, không sửa label rồi coi mọi old approval vẫn hợp lệ.
+If purposeRef **shipment_status_sync** is redefined to include **marketing personalization**, older consumers will enforce wrong grants. Semantic changes require a **new version/explicit migration and reassessment**, rather than editing the label and assuming all old approvals remain valid.
 
-### 5.3. Catalog không chứa raw customer data
+### 5.3. The catalog must not contain raw customer data
 
-Purpose catalog chỉ cần **category, field paths, safe references, policy version, owner, review/evidence pointers**. Đưa raw phone, addresses, identity document scans hoặc unredacted prompts vào catalog tạo một bản sao PII khác.
+The purpose catalog only needs **categories, field paths, safe references, policy versions, owners, and review/evidence pointers**. Putting raw phone numbers, addresses, ID document scans, or unredacted prompts into the catalog creates another PII copy.
 
-### 5.4. APPROVED purpose không tự là authorization cho actor
+### 5.4. An APPROVED purpose does not automatically authorize an actor
 
-Một catalog entry cho phép **giao hàng dùng contact** không nghĩa bất kỳ partner nào khai purposeRef đó đều đọc được contact. Current **identity, assignment, row/tenant/resource mapping và allowed action** phải được kiểm tra riêng.
+A catalog entry allowing **delivery to use contact info** does not mean any partner declaring that purposeRef can read contacts. Current **identity, assignment, row/tenant/resource mapping, and allowed actions** must be checked separately.
 
-## 6. Mô hình purpose-to-processing-activity
+## 6. Purpose-to-processing-activity model
 
-Một mục đích có thể dẫn tới nhiều hoạt động xử lý, mỗi hoạt động cần **boundary và control** riêng. Nếu chỉ review dữ liệu ở database, bỏ qua egress và derived copies.
+A single purpose can lead to multiple processing activities, each requiring its own **boundary and controls**. Reviewing data solely at the database ignores egress and derived copies.
 
 ### 6.1. Activity matrix
 
-| Activity | Câu hỏi cần trả lời | Bằng chứng |
+| Activity | Question to answer | Evidence |
 | --- | --- | --- |
-| COLLECT | Thu fields nào và từ đâu? | Schema/form/SDK egress |
-| VALIDATE | Có chạm/lưu raw invalid input? | Gateway/error-path test |
-| STORE | Lưu raw hay transformed, ở đâu? | DB/object schema and ACL |
-| READ | Ai có quyền đọc field/record nào? | Authz/row scope probes |
-| UPDATE | Ai có quyền sửa và đồng bộ derived? | Versioned correction tests |
-| AGGREGATE | Có giữ direct IDs/low-cardinality groups? | BI query and inference review |
-| SHARE | Gửi tới recipient/project nào? | Contract and actual sink bytes |
-| LOG | Audit/monitoring cần metadata nào? | Telemetry capture test |
-| INFER/AI | Prompt/tool/provider có nhận raw data? | Retrieval/context boundary tests |
-| RESTRICT | Purpose nào ngừng được dùng? | Effective denied purpose test |
-| DELETE | Target nào phải xử lý khi end? | Per-target evidence |
-| BACKUP/RESTORE | Old data có hồi sinh không? | Current-decision restore gate |
+| COLLECT | Which fields are collected and from where? | Schema/form/SDK egress |
+| VALIDATE | Is raw invalid input touched/stored? | Gateway/error-path test |
+| STORE | Stored raw or transformed, and where? | DB/object schema and ACL |
+| READ | Who is authorized to read which field/record? | Authz/row scope probes |
+| UPDATE | Who can modify and sync derived copies? | Versioned correction tests |
+| AGGREGATE | Are direct IDs/low-cardinality groups retained? | BI query and inference review |
+| SHARE | Sent to which recipient/project? | Contract and actual sink bytes |
+| LOG | What metadata do audit/monitoring need? | Telemetry capture test |
+| INFER/AI | Do prompts/tools/providers receive raw data? | Retrieval/context boundary tests |
+| RESTRICT | Which purpose stops being used? | Effective denied purpose test |
+| DELETE | Which targets must be processed upon end? | Per-target evidence |
+| BACKUP/RESTORE | Can old data resurface? | Current-decision restore gate |
 
-### 6.2. Mỗi operation có thể cần restrictions khác nhau
+### 6.2. Each operation may require distinct restrictions
 
-READ một trường đã được masking không tự cho phép **EXPORT, BULK_READ, SHARE_EXTERNAL hoặc AI_TRAIN**. Purpose mapping phải có **operation** và **recipient** để policy không biến một allow decision thành super-access.
+READing a masked field does not automatically permit **EXPORT, BULK_READ, SHARE_EXTERNAL, or AI_TRAIN**. Purpose mapping must include **operation** and **recipient** so policies do not turn one allow decision into super-access.
 
-### 6.3. Bản sao ngoài use case ban đầu phải được ghi nhận
+### 6.3. Copies outside the initial use case must be recorded
 
-API status có thể tạo **request logs, errors, Kafka event, search index, BI extract và vendor webhook**. Một purpose được xác định đúng ở API nhưng secondary logging giữ raw request cho “debug sau” là **một processing path cần review riêng**.
+A status API may generate **request logs, errors, Kafka events, search indexes, BI extracts, and vendor webhooks**. A purpose well-defined at the API while secondary logging keeps raw requests “for later debugging” is **a processing path needing separate review**.
 
-### 6.4. Error path cũng là activity
+### 6.4. Error paths are also activities
 
-Khi parse JSON lỗi, gateway hoặc framework có thể log body. Một test HTTP 400 chưa chứng minh không thu dữ liệu thừa; cần kiểm tra **pre-validation collection and downstream telemetry**.
+When JSON parsing fails, a gateway or framework may log the body. An HTTP 400 test does not prove excess data wasn't collected; **pre-validation collection and downstream telemetry** must be checked.
 
-## 7. Trọng tâm gate: Mapping purpose-to-field và necessity
+## 7. Core of the gate: Mapping purpose-to-field and necessity
 
-Một statement chuẩn vẫn không đủ nếu chưa chỉ rõ **mỗi field hoặc loại dữ liệu phục vụ mục đích đó như thế nào**. Đây là điểm kết nối trực tiếp với data minimization.
+A clean statement is still insufficient without specifying **how each field or data category serves that purpose**. This connects directly to data minimization.
 
-### 7.1. Mẫu decision matrix cho giao vận
+### 7.1. Sample decision matrix for delivery
 
-| Field | Courier giao đơn đang active | Customer status lookup | Status partner | BI on-time analytics |
+| Field | Courier delivering active order | Customer status lookup | Status partner | BI on-time analytics |
 | --- | --- | --- | --- | --- |
-| partnerShipmentRef | Có thể cần | Theo authorized scope | Có | Không raw nếu aggregate |
-| shipmentStatus | Có | Có | Có | Aggregate/category |
-| occurredAt | Có thể | Có thể | Có | Time bucket |
-| recipientPhone | Theo assignment/task | Không mặc định | Không | Không |
-| deliveryAddress | Theo assignment/task | Không mặc định | Không | Không |
-| recipientName | Có thể cần | Không mặc định | Không | Không |
-| deliveryNote free-text | Chỉ task được duyệt | Không | Không | Không |
-| exactGPS | Chỉ có approved operational purpose | Không | Không | Không mặc định |
-| regionZone | Có thể | Có thể | Có thể | Có |
-| proofDocument bytes | Restricted evidence task | Không trực tiếp | Không | Không |
-| JWT/credential | Auth boundary | Auth boundary | Auth boundary | Không bao giờ data field |
-| tenantRef | Trusted auth context | Trusted resource scope | Recipient scoping | Không làm public identifier |
+| partnerShipmentRef | Possibly needed | Per authorized scope | Yes | No raw if aggregated |
+| shipmentStatus | Yes | Yes | Yes | Aggregate/category |
+| occurredAt | Possibly needed | Possibly needed | Yes | Time bucket |
+| recipientPhone | Per assignment/task | Not by default | No | No |
+| deliveryAddress | Per assignment/task | Not by default | No | No |
+| recipientName | Possibly needed | Not by default | No | No |
+| deliveryNote free-text | Approved task only | No | No | No |
+| exactGPS | Only with approved operational purpose | No | No | Not by default |
+| regionZone | Possibly needed | Possibly needed | Possibly needed | Yes |
+| proofDocument bytes | Restricted evidence task | Not directly | No | No |
+| JWT/credential | Auth boundary | Auth boundary | Auth boundary | Never a data field |
+| tenantRef | Trusted auth context | Trusted resource scope | Recipient scoping | Not as public identifier |
 
-Bảng là **ví dụ nghiệp vụ giả định**, không xác nhận requirements của mọi doanh nghiệp giao vận. Owner phải review **classification, applicable rules, accepted precision và data source** theo service thực.
+This table is a **hypothetical business example** and does not confirm requirements for every delivery enterprise. Owners must review **classification, applicable rules, accepted precision, and data sources** per real service.
 
-### 7.2. Evidence “field cần thiết”
+### 7.2. Evidence that a “field is necessary”
 
-Một dòng field-purpose matrix nên có **business requirementRef, output dependency, alternative đánh giá, expected record/precision/frequency và reviewer decision**. Không cần copy production records vào ticket để chứng minh.
+A row in the field-purpose matrix should include **business requirementRef, output dependency, alternatives evaluated, expected record/precision/frequency, and reviewer decision**. Copying production records into a ticket is unnecessary to prove this.
 
-### 7.3. “Hiện đang dùng” khác “cần dùng”
+### 7.3. “Currently used” differs from “necessary to use”
 
-Một report SELECT recipientPhone vì query viết SELECT * không biến phone thành necessary. Ngược lại một trường ít được truy cập có thể liên quan **dispute/legal evidence được phê duyệt**; activity metrics chỉ là signal, không thay retention decision.
+A report executing `SELECT recipientPhone` because the query wrote `SELECT *` does not make phone necessary. Conversely, a rarely accessed field may relate to **approved dispute/legal evidence**; usage metrics are only signals and do not replace retention decisions.
 
-### 7.4. Chọn mức dữ liệu nhỏ hơn trước khi mã hóa/masking
+### 7.4. Choose smaller data before encrypting/masking
 
-Nếu dashboard chỉ cần **zone và status counts**, tốt hơn không đưa raw address/phone vào BI. Encryption, tokenization, pseudonymization và masking có giá trị trong đúng trường hợp nhưng **không tự biện minh cho collection thừa**.
+If a dashboard only needs **zone and status counts**, it is better not to ingest raw addresses/phones into BI at all. Encryption, tokenization, pseudonymization, and masking are valuable in the right context, yet **do not justify excess collection**.
 
-## 8. Purpose scope phải bao phủ row, precision, frequency, thời gian và copies
+## 8. Purpose scope must cover rows, precision, frequency, time, and copies
 
-**Tối thiểu hóa** không chỉ là số cột. Một field có thể cần cho đúng purpose nhưng **quá nhiều rows hoặc quá chính xác** so với đầu ra.
+**Minimization** is not just column count. A field may be necessary for the right purpose yet cover **too many rows or excessive precision** relative to the output.
 
-| Dimension | Ví dụ đúng scope | Failure mode |
+| Dimension | Properly scoped example | Failure mode |
 | --- | --- | --- |
-| Row/subject | Chỉ đơn được phân công | Service lấy mọi tenant |
-| Precision | RegionZone cho analytics | Exact GPS mọi giây |
+| Row/subject | Assigned orders only | Service fetches all tenants |
+| Precision | RegionZone for analytics | Exact GPS every second |
 | Frequency | On-change status event | Continuous full profile snapshot |
-| History window | TimeBucket theo approved report | Raw history vô hạn |
+| History window | TimeBucket per approved report | Infinite raw history |
 | Access operation | Read current status | Bulk export entire account |
-| Recipient | Assigned courier/approved partner | Mọi SaaS connector |
-| Derived copy | Approved aggregate dataset | Full CDC raw lake vô chủ |
-| Retention | Purpose end + approved policy | Giữ cho “có thể dùng sau” |
-| Evidence | Category/result/version | Full contact record ở CI logs |
+| Recipient | Assigned courier/approved partner | Every SaaS connector |
+| Derived copy | Approved aggregate dataset | Unowned raw CDC lake |
+| Retention | Purpose end + approved policy | Keeping “for possible later use” |
+| Evidence | Category/result/version | Full contact record in CI logs |
 
-### 8.1. Test dữ liệu cùng local ID khác tenant
+### 8.1. Test data with identical local IDs across tenants
 
-Sử dụng **SYN-TENANT-A** và **SYN-TENANT-B** cùng localOrderRef để xác minh authorization không tin ID client hoặc chỉ lọc theo orderRef. Purpose “tra cứu trạng thái đơn của mình” chưa đủ nếu subject resolution trả sai tenant.
+Use **SYN-TENANT-A** and **SYN-TENANT-B** with the same localOrderRef to verify authorization does not trust client IDs or filter solely by orderRef. The purpose “look up my own order status” is insufficient if subject resolution returns the wrong tenant.
 
-### 8.2. Lựa chọn nguồn dữ liệu với privacy impact thấp
+### 8.2. Prefer data sources with lower privacy impact
 
-Có thể dùng **precomputed status projection** thay full OrderEntity; **aggregate query** thay raw ETL; **current-on-demand retrieval** thay tích trữ lâu dài. Cần đánh giá performance/availability, nhưng không biến optimization thành quyền thu thêm mặc định.
+One can use **precomputed status projections** instead of full OrderEntity; **aggregate queries** instead of raw ETL; **current-on-demand retrieval** instead of long-term hoarding. Evaluate performance/availability, without turning optimization into default overcollection.
 
-### 8.3. Kiểm chứng ở những nơi user không nhìn thấy
+### 8.3. Verify where users cannot see
 
-UI hiển thị masked phone không chứng minh API/network/SDK/warehouse không nhận raw phone. Kiểm thử phải quan sát **actual data boundaries and copies**, không chỉ màn hình.
+A UI showing a masked phone does not prove API/network/SDK/warehouse did not receive the raw phone. Tests must observe **actual data boundaries and copies**, not just the screen.
 
-### 8.4. Purpose của security monitoring cũng cần scope
+### 8.4. Security monitoring purposes also need scope
 
-Audit/incident controls có mục đích chính đáng nhưng **không nhất thiết cần raw request body hoặc Authorization header**. Test safe metadata, retention và restricted forensic exceptions.
+Audit/incident controls have legitimate purposes, yet **do not necessarily require raw request bodies or Authorization headers**. Test safe metadata, retention, and restricted forensic exceptions.
 
-## 9. Purpose-to-recipient: Ai thực sự nhận và dùng dữ liệu?
+## 9. Purpose-to-recipient: Who actually receives and uses the data?
 
-Một purpose nói đúng business outcome nhưng không nêu **recipient và onward processors** có thể cho phép dữ liệu đi sai chỗ. Production checklist cần phân biệt **source owner, internal consumer owner, external processor/vendor, audience và actual destination account/project**.
+A purpose stating the right business outcome without naming **recipients and onward processors** can allow data to travel to the wrong place. The production checklist must distinguish **source owner, internal consumer owner, external processor/vendor, audience, and actual destination account/project**.
 
 ### 9.1. Recipient-specific mapping
 
-| Thuộc tính | Yêu cầu tối thiểu |
+| Attribute | Minimum requirement |
 | --- | --- |
-| purposeRef | Mục đích được phê duyệt |
-| sourceAssetRef | Dữ liệu nguồn và classification |
-| recipientRef | Actor/service/vendor/account/project cụ thể |
+| purposeRef | Approved purpose |
+| sourceAssetRef | Source data and classification |
+| recipientRef | Specific actor/service/vendor/account/project |
 | transferOperation | Read, webhook, export, async topic, tool call |
-| fieldContractRef | Trường/nested paths được phép |
+| fieldContractRef | Permitted fields/nested paths |
 | rowScopeRef | Tenants, assignments, cases, time range |
-| recipientPurposeRef | Mục đích thực sự của consumer |
-| contractualRoleRef | Vai trò/điều kiện xử lý được thẩm định |
-| region/processorRefs | Vị trí/subprocessor khi có ý nghĩa |
-| retentionPolicyRef | Lifecycle ở phía nhận |
-| onwardTransferRules | Có thể chuyển tiếp không, điều kiện gì |
+| recipientPurposeRef | Consumer's actual purpose |
+| contractualRoleRef | Assessed processing role/conditions |
+| region/processorRefs | Location/subprocessors where meaningful |
+| retentionPolicyRef | Lifecycle on the receiving side |
+| onwardTransferRules | Can it be forwarded, under what conditions |
 | evidenceRefs | Network/payload/ACL/processor checks |
 | reviewTriggers | New recipient/project/field/purpose |
 
-### 9.2. Internal không đồng nghĩa được dùng chung
+### 9.2. Internal does not mean free to share
 
-Một dataset nằm trong cùng doanh nghiệp vẫn có thể được dùng cho **marketing profiling, AI training hoặc incident forensics** khác mục đích thu thập. Internal service cần **approved consumer purpose và least-privilege data contract**, không đơn giản “đã có quyền trong VPC”.
+A dataset within the same enterprise can still be used for **marketing profiling, AI training, or incident forensics** distinct from the collection purpose. Internal services need an **approved consumer purpose and least-privilege data contract**, not simply “already authorized inside the VPC”.
 
-### 9.3. Vendor contract khác technical field authorization
+### 9.3. Vendor contract differs from technical field authorization
 
-Một hợp đồng xử lý dữ liệu có thể ràng buộc cách sử dụng, nhưng không biến mọi field thành cần thiết. API/webhook phải gửi **đúng fields được phê duyệt và đúng recipient account**. Test **actual payload bytes, nested metadata, Kafka key/header, query params, error logs và retries**.
+A data processing agreement can bind usage terms, yet does not make every field necessary. APIs/webhooks must send **only approved fields to the right recipient account**. Test **actual payload bytes, nested metadata, Kafka keys/headers, query params, error logs, and retries**.
 
-### 9.4. Đường chuyển tiếp làm purpose scope thay đổi
+### 9.4. Onward paths alter purpose scope
 
-Nếu SaaS SDK bật session replay hoặc gửi telemetry tới subprocessor mới, data flow có thể mở rộng ngoài approved purpose. New destination/region/subprocessor là **review trigger**, không tự dùng lại approval chỉ vì endpoint chính không đổi.
+If a SaaS SDK enables session replay or sends telemetry to a new subprocessor, the data flow may expand beyond the approved purpose. A new destination/region/subprocessor is a **review trigger**—do not reuse approval merely because the primary endpoint didn't change.
 
-### 9.5. Offboarding không xóa historical copies
+### 9.5. Offboarding does not erase historical copies
 
-Revoke OAuth grant hoặc ngắt partner chỉ ngăn access tương lai. Export/download đã phát, caches và processor archives có thể còn. Production checklist phải xác định **retention/disposition responsibility và evidence giới hạn**, không hứa xóa tuyệt đối khi chưa có chứng cứ.
+Revoking an OAuth grant or disconnecting a partner only blocks future access. Previously issued exports/downloads, caches, and processor archives may remain. The production checklist must define **retention/disposition responsibility and evidence limits**, without promising absolute erasure lacking proof.
 
-## 10. Tái sử dụng purpose: Khi nào cần đánh giá lại?
+## 10. Purpose reuse: When is reassessment required?
 
-Việc data hiện có sẵn không chứng minh purpose mới được phép. **Purpose compatibility** cần được đánh giá theo chính sách và điều kiện áp dụng trước khi dùng lại, thay vì đặt tên mới cho cùng raw dataset rồi xem như không thay đổi gì.
+Existing data availability does not prove a new purpose is permitted. **Purpose compatibility** must be assessed against policies and applicable conditions prior to reuse, rather than renaming the same raw dataset and pretending nothing changed.
 
-### 10.1. Các dấu hiệu thay đổi purpose
+### 10.1. Signs of purpose change
 
-- Status event ban đầu chỉ phục vụ courier, nay dùng **marketing personalization**.
-- CRM customer profile chuyển sang **LLM fine-tuning hoặc embeddings**.
-- Log lỗi vận hành chuyển sang **behavioral analytics**.
-- Invoice evidence được sao vào **general support knowledge base**.
-- Location cần tính ETA chuyển thành **tracking liên tục**.
-- Analytics aggregate chuyển thành **individual risk score**.
-- Vendor fulfillment đổi thành **ad measurement processor**.
-- Internal report chuyển thành **public dashboard hoặc downloadable CSV**.
-- Data được giữ sau khi feature ngừng hoạt động để “có thể làm AI sau”.
+- Status events originally for couriers now used for **marketing personalization**.
+- CRM customer profiles fed into **LLM fine-tuning or embeddings**.
+- Operational error logs repurposed for **behavioral analytics**.
+- Invoice evidence copied into a **general support knowledge base**.
+- Location needed for ETA converted into **continuous tracking**.
+- Analytics aggregates turned into **individual risk scores**.
+- Fulfillment vendor switched to an **ad measurement processor**.
+- Internal report turned into a **public dashboard or downloadable CSV**.
+- Data retained after feature deprecation “in case we do AI later”.
 
-### 10.2. Checklist trước khi tái sử dụng
+### 10.2. Checklist before reuse
 
-1. **Purpose mới có khác output/recipient/action/data category không?**
-2. Rule applicability và các điều kiện được phê duyệt **có cho phép việc dùng lại** không?
-3. Có thể dùng **aggregate, synthetic hoặc ít fields hơn** không?
-4. Dữ liệu đã thu trước đó có đúng phạm vi được phép dùng cho purpose mới không?
-5. Có **notice/choice/consent/contract updates** nào cần thiết theo rule?
-6. Classification/sensitivity, re-identification và risks có thay đổi không?
-7. Có thêm vendor, region, model provider hoặc human audience không?
-8. Retention/subject rights/holds có cần decision mới không?
-9. Có test nào chứng minh **new purpose boundary** và không có bypass?
-10. Ai có thẩm quyền **approve/reject/hold**, decisionRef nào ghi nhận?
+1. **Does the new purpose differ in output/recipient/action/data category?**
+2. Do rule applicability and approved conditions **permit this reuse**?
+3. Can **aggregate, synthetic, or fewer fields** be used?
+4. Was previously collected data collected within a scope permitting the new purpose?
+5. Are **notice/choice/consent/contract updates** required per rules?
+6. Did classification/sensitivity, re-identification, and risks change?
+7. Are new vendors, regions, model providers, or human audiences added?
+8. Do retention/subject rights/holds need a new decision?
+9. Are there tests proving the **new purpose boundary** with no bypasses?
+10. Who has authority to **approve/reject/hold**, and which decisionRef records it?
 
-### 10.3. Đừng đổi purpose string tại client rồi xem là hợp lệ
+### 10.3. Do not swap a client purpose string and treat it as valid
 
-Nếu một API cho client truyền purposeRef=marketing mà backend chỉ kiểm tra có chuỗi khác rỗng, attacker hoặc consumer có thể tự cấp purpose. Cần **trusted purpose catalog, actor/recipient grants, allowed operations, asset and record scope, policy version**.
+If an API lets a client pass `purposeRef=marketing` and the backend only checks non-emptiness, an attacker or consumer can self-grant purposes. Requires a **trusted purpose catalog, actor/recipient grants, allowed operations, asset and record scope, and policy version**.
 
-### 10.4. Migration và dual-use
+### 10.4. Migration and dual-use
 
-Một service có thể vừa phục vụ old và new purposes trong transition. Thiết kế **separate contracts/grants/logs và rollout flags**, không mở toàn bộ data theo union của hai purposes cho mọi client. Test new feature OFF vẫn không thu mới.
+A service may serve old and new purposes during transition. Design **separate contracts/grants/logs and rollout flags**, rather than opening the union of both purposes to all clients. Test that with the new feature OFF, no new collection occurs.
 
 ### 10.5. Purpose retirement
 
-Khi purpose kết thúc, dữ liệu có thể cần **delete, restrict, preserve scoped evidence hoặc chuyển sang approved new purpose** theo điều kiện áp dụng. Không tự kéo dài old purposeRef để tránh lifecycle xử lý.
+When a purpose ends, data may need to be **deleted, restricted, preserved as scoped evidence, or transitioned to an approved new purpose** under applicable conditions. Never artificially extend an old purposeRef to avoid lifecycle handling.
 
-## 11. Classification gắn purpose, nhưng không được thay purpose
+## 11. Classification ties to purpose, but cannot replace purpose
 
-Sensitivity labels hỗ trợ lựa chọn controls, trong khi purpose xác định **vì sao và bao nhiêu dữ liệu cần dùng**. Một field Internal có thể vẫn thừa, còn Restricted field có thể cần trong **operation được ủy quyền và có safeguards**.
+Sensitivity labels help choose controls, whereas purpose establishes **why and how much data is needed**. An Internal field may still be unnecessary, while a Restricted field may be necessary in an **authorized operation with safeguards**.
 
 ### 11.1. Purpose-classification matrix
 
-| Data category | Purpose ví dụ | Điều cần đánh giá |
+| Data category | Sample purpose | What must be evaluated |
 | --- | --- | --- |
 | Personal contact | Assigned delivery | Assignment/tenant scope, masking, expiry |
 | Exact location | Active route guidance | Necessity, precision/frequency, recipient |
@@ -406,33 +406,33 @@ Sensitivity labels hỗ trợ lựa chọn controls, trong khi purpose xác đ�
 | OCR/vector embedding | Approved search/retrieval | Derived classification and deletion |
 | Raw SQL debug output | Incident troubleshooting exception | Approval, restricted access, cleanup |
 
-### 11.2. Unknown label hoặc unknown purpose
+### 11.2. Unknown label or unknown purpose
 
-Không suy unknown/unclassified = Public; không suy scanner không tìm match = dữ liệu vô hại. Production gate nên **restrict/review theo policy**, nhất là trước external egress và khi new nested fields xuất hiện.
+Do not infer unknown/unclassified = Public; do not infer scanner no-match = harmless data. Production gates should **restrict/review per policy**, especially before external egress and when new nested fields appear.
 
-### 11.3. Data derivatives cần kế thừa bối cảnh
+### 11.3. Data derivatives must inherit context
 
-Một PDF proof được OCR và chunked thành vector store có thể giữ data subject linkage. Purpose của **indexing, retrieval và model/provider access** phải được ghi trong lineage. Bản gốc được duyệt lưu không tự làm mọi derived copy hợp lệ.
+An OCR'd PDF proof chunked into a vector store can retain data subject linkage. Purposes for **indexing, retrieval, and model/provider access** must appear in lineage. Approval to store the original does not automatically validate every derived copy.
 
-### 11.4. Purpose conflict với label-based controls
+### 11.4. Purpose conflicts with label-based controls
 
-Nếu purpose được duyệt nhưng classification/taxonomy yêu cầu controls chưa triển khai, **APPROVED_PURPOSE không override classification**. Cần reconciliation theo owners và required security/privacy approvals.
+If a purpose is approved yet classification/taxonomy requires unimplemented controls, **APPROVED_PURPOSE does not override classification**. Reconcile with owners and required security/privacy approvals.
 
-### 11.5. Thay đổi nhãn kích hoạt review
+### 11.5. Label changes trigger reviews
 
-Khi một trường hoặc dataset đổi từ Internal sang Restricted, phải đánh giá lại **SDK events, API DTOs, column grants, logs, exports, processors, backup ACL và AI retrieval** đang áp dụng purpose đó.
+When a field or dataset shifts from Internal to Restricted, re-evaluate **SDK events, API DTOs, column grants, logs, exports, processors, backup ACLs, and AI retrieval** operating under that purpose.
 
-## 12. Frontend form, mobile SDK và collection tại nguồn
+## 12. Frontend forms, mobile SDKs, and collection at the source
 
-Một backend strict DTO không ngăn **browser/mobile SDK thu raw form state, device IDs hoặc GPS** trước khi server nhận request. Production checklist phải xem **collection point thực**.
+A strict backend DTO does not stop a **browser/mobile SDK from collecting raw form state, device IDs, or GPS** before the server receives the request. The production checklist must examine the **actual collection point**.
 
-### 12.1. Các test trường hợp thường gặp
+### 12.1. Common test cases
 
-| Collector | Purpose phải làm rõ | Test hiệu lực |
+| Collector | Purpose to clarify | Effectiveness test |
 | --- | --- | --- |
-| Checkout form | Từng field cho fulfillment | Field necessity and optionality |
-| Courier GPS | Route/ETA task được duyệt | Precision, rate, start/stop boundaries |
-| Analytics SDK | Event/metric outcome cụ thể | Exact emitted body/headers/destination |
+| Checkout form | Each field for fulfillment | Field necessity and optionality |
+| Courier GPS | Approved route/ETA task | Precision, rate, start/stop boundaries |
+| Analytics SDK | Specific event/metric outcome | Exact emitted body/headers/destination |
 | Session replay | Necessity for troubleshooting | Input masking/not collected and retention |
 | Crash reporter | Debugging reliability | No contact/credential in crash uploads |
 | Browser tag | Allowed events/consumers | New third-party destination denied |
@@ -441,42 +441,42 @@ Một backend strict DTO không ngăn **browser/mobile SDK thu raw form state, d
 | Photo upload | Proof of delivery task | Metadata/EXIF/category review |
 | Customer support widget | Case resolution | No broad contact-autosync without need |
 
-### 12.2. “Optional field” có thể vẫn là overcollection
+### 12.2. An “optional field” can still be overcollection
 
-Một field optional nhưng UI mặc định bật, SDK tự capture hoặc client được khuyến khích nhập thì **vẫn là collection**. Cần xem actual events và user experience, không chỉ database nullable column.
+An optional field enabled by default in UI, autocaptured by an SDK, or nudged on clients is **still collection**. Inspect actual events and user experience, not just database column nullability.
 
-### 12.3. Chặn trước egress
+### 12.3. Block before egress
 
-Nếu purpose analytics cần latencyBucket, SDK nên **chỉ tạo event với screenRef/latencyBand được duyệt**, không gửi raw input rồi hy vọng vendor bỏ. Test bằng fake sensitive marker và isolated sink.
+If an analytics purpose needs latencyBucket, the SDK should **emit events containing only approved screenRef/latencyBand**, rather than sending raw inputs hoping the vendor drops them. Test using fake sensitive markers and isolated sinks.
 
-### 12.4. Remote config và dependency upgrade
+### 12.4. Remote config and dependency upgrades
 
-Production config có thể bật session replay hoặc autocapture qua remote flags khác staging. Evidence ghi **SDK version, remote config version, environment, feature flags, destination và observation window**. Change gate phải kiểm tra upgrade và rollback.
+Production config may enable session replay or autocapture via remote flags differing from staging. Evidence records **SDK version, remote config version, environment, feature flags, destination, and observation window**. Change gates must verify upgrades and rollbacks.
 
-### 12.5. Offline replay với purpose đã thay đổi
+### 12.5. Offline replay after purpose changes
 
-Một client giữ event cũ trong queue rồi gửi sau khi user withdrawal/restriction hoặc shipment assignment kết thúc phải được **current policy check** ở sending/ingestion boundaries. Event timestamp/old purpose string không tự là authority.
+A client holding old events in a queue and sending them after user withdrawal/restriction or shipment reassignment must undergo a **current policy check** at sending/ingestion boundaries. Event timestamps/old purpose strings are not themselves authority.
 
-## 13. Spring Boot API: Binding purpose với resource authorization
+## 13. Spring Boot API: Binding purpose to resource authorization
 
-API xử lý theo purpose cần **trusted identity + current purpose policy + resource/tenant authorization + minimal data projection**. Một request chứa purposeRef do client điền không tạo quyền.
+Purpose-bound API processing requires **trusted identity + current purpose policy + resource/tenant authorization + minimal data projection**. A request carrying a client-filled purposeRef grants no authority.
 
-### 13.1. Anti-pattern thường thấy
+### 13.1. Common anti-pattern
 
 ~~~java
-// Ví dụ anti-pattern: KHÔNG dùng cho production.
+// Anti-pattern example: DO NOT use in production.
 @GetMapping("/orders/{orderId}")
 public OrderEntity getOrder(
         @PathVariable String orderId,
         @RequestParam String purpose) {
-    // purpose được nhận nhưng không kiểm tra quyền.
+    // purpose is accepted but permissions are not checked.
     return orderRepository.findById(orderId).orElseThrow();
 }
 ~~~
 
-Một endpoint trả full OrderEntity vì client khai purpose="status" là sai ranh giới. Nó có thể làm rò **phone, address, payment, support notes và field mới sau schema migration**.
+An endpoint returning a full OrderEntity because the client passed `purpose="status"` violates boundaries. It can leak **phone, address, payment, support notes, and new fields after schema migrations**.
 
-### 13.2. Contract khả kiểm
+### 13.2. Auditable contract
 
 ~~~text
 Authenticated principal
@@ -489,47 +489,47 @@ Authenticated principal
   -> Recipient-specific sink
 ~~~
 
-### 13.3. Điểm kiểm soát bắt buộc
+### 13.3. Mandatory control points
 
-- Source identity không được là **role string từ request body**.
-- PurposeRef phải có **registry + version + role/recipient constraints**.
-- Resource tenant/case/assignment phải lấy từ **trusted source**, không direct client claim.
-- Query **minimum columns/rows**, không SELECT * mặc định.
-- DTO tách khỏi persistence entity; nested object/unknown keys cần kiểm tra.
-- Error handling không log raw request body hoặc SQL bind PII.
-- Exports/files/streams phải dùng **same authorization semantics**.
-- New operation BULK_EXPORT không được tự thừa kế READ_VIEW.
-- Retry/queue callbacks cần recheck **current state**.
-- Có negative tests wrong tenant, wrong purpose, expired grant, old link.
+- Source identity must not be a **role string from the request body**.
+- PurposeRef must have **registry + version + role/recipient constraints**.
+- Resource tenant/case/assignment must come from a **trusted source**, not direct client claims.
+- Query **minimum columns/rows**, avoiding SELECT * by default.
+- Separate DTOs from persistence entities; validate nested objects/unknown keys.
+- Error handling must not log raw request bodies or SQL bind PII.
+- Exports/files/streams must apply the **same authorization semantics**.
+- A new operation BULK_EXPORT must not implicitly inherit READ_VIEW.
+- Retry/queue callbacks must recheck **current state**.
+- Include negative tests for wrong tenant, wrong purpose, expired grant, old link.
 
-### 13.4. API schema pass không phải purpose pass
+### 13.4. API schema pass is not purpose pass
 
-OpenAPI/JSON Schema có thể đảm bảo shape nhưng không biết **user A có quyền order B** hoặc analytics consumer có legitimate use. Cần **business policy và effective authorization tests**.
+OpenAPI/JSON Schema ensures shape but does not know whether **user A is authorized for order B** or an analytics consumer has a legitimate use. **Business policy and effective authorization tests** are required.
 
-### 13.5. Khi thiếu purpose hay policy service unavailable
+### 13.5. When purpose is missing or policy service is unavailable
 
-Không tự default purpose="generic_business" hoặc ALLOW mọi data. Risk policy có thể chọn **deny, restrict, defer hoặc safe degraded mode**, có escalation rõ. Production checklist phải xác định behavior khi dependency lỗi.
+Never default to `purpose="generic_business"` or ALLOW all data. Risk policy may choose **deny, restrict, defer, or safe degraded mode**, with clear escalation. The production checklist must define behavior when dependencies fail.
 
-## 14. SQL/database: Chứng minh purpose tối thiểu hóa tại data access
+## 14. SQL/database: Proving purpose minimization at data access
 
-Một database có thể đáp ứng các feature khác nhau, nhưng việc cấp quyền SELECT toàn bảng cho mọi workload khiến purpose-bound data use chỉ còn là ý định.
+A database may serve multiple features, yet granting table-wide SELECT to every workload reduces purpose-bound data use to mere intent.
 
-### 14.1. Ma trận data access
+### 14.1. Data access matrix
 
-| Workload/purpose | Query/view dự kiến | Không nên được |
+| Workload/purpose | Expected query/view | Should not receive |
 | --- | --- | --- |
-| Customer status lookup | Status+authorized opaque reference | Unrelated tenant contacts |
+| Customer status lookup | Status + authorized opaque reference | Unrelated tenant contacts |
 | Assigned courier delivery | Active case contact/address projection | Historical bulk customer export |
 | Partner status sync | Status-only projection | Payment/contact/free text |
 | Analytics reporting | Aggregate zone/time bucket | Raw phone, raw exactGPS |
 | Support ticket | Assigned case scoped view | All customer profiles |
 | Financial evidence review | Restricted approved record view | Marketing use |
-| Incident forensics | Approved restricted evidence | Unbounded raw query by default |
+| Incident forensics | Approved restricted evidence | Unbounded raw queries by default |
 
 ### 14.2. Practical SQL projection
 
 ~~~sql
--- Ví dụ minh họa, tham số lấy từ trusted authorization context.
+-- Illustrative example; parameters sourced from trusted authorization context.
 SELECT partner_shipment_ref, delivery_status, status_updated_at
 FROM shipment_status_view
 WHERE tenant_ref = :verified_tenant_ref
@@ -538,23 +538,23 @@ WHERE tenant_ref = :verified_tenant_ref
   AND shipment_ref = :verified_shipment_ref;
 ~~~
 
-**:verified_tenant_ref** và **:verified_shipment_ref** phải từ trusted auth/resource lookup; nếu truyền thẳng từ client thì predicate chưa đủ bảo vệ.
+**:verified_tenant_ref** and **:verified_shipment_ref** must come from trusted auth/resource lookups; if passed straight from the client, the predicate offers insufficient protection.
 
-### 14.3. Database role còn quan trọng
+### 14.3. Database roles still matter
 
-Một query ít field nhưng workload role vẫn có SELECT trên raw customer_table có thể bị bypass qua path khác. Test **effective DB role/column/view privileges, RLS/session context, connection pool reuse và bulk export**.
+A narrow query where the workload role still holds SELECT on raw customer_table can be bypassed via other paths. Test **effective DB role/column/view privileges, RLS/session context, connection pool reuse, and bulk export**.
 
-### 14.4. Purpose catalog không cần trở thành SQL comment
+### 14.4. The purpose catalog should not become a SQL comment
 
-Một SQL comment /* purpose=status */ không cấp quyền hoặc chặn việc tái sử dụng. Purpose binding phải có **authenticated workload/authorization decision + tested query/view/roles**.
+A SQL comment `/* purpose=status */` neither grants permission nor blocks reuse. Purpose binding requires **authenticated workload/authorization decisions + tested queries/views/roles**.
 
-### 14.5. DB optimization không hợp thức hóa overfetch
+### 14.5. DB optimization does not validate overfetching
 
-Nếu ORM eager-load CustomerEntity để render một status field, đây là **excess read**, ngay cả khi response được redacted. Review **query execution/read sets** và cân nhắc source projection, index hoặc prepared view.
+If an ORM eager-loads CustomerEntity just to render a status field, that is an **excess read**, even if the response is redacted. Review **query execution/read sets** and consider source projections, indexes, or prepared views.
 
-## 15. Kafka, CDC, webhooks và async purpose drift
+## 15. Kafka, CDC, webhooks, and async purpose drift
 
-Dữ liệu phát qua broker có thể đến **nhiều consumers với purposes khác nhau**, gồm retry, DLQ, replay, mirrors và BI sinks. Producer không nên dùng một “universal customer event” nếu các consumers cần ít dữ liệu hơn.
+Data emitted through a broker can reach **multiple consumers with different purposes**, including retries, DLQs, replays, mirrors, and BI sinks. Producers should avoid a “universal customer event” if consumers need less data.
 
 ### 15.1. Purpose-bound status event
 
@@ -568,91 +568,91 @@ Dữ liệu phát qua broker có thể đến **nhiều consumers với purposes
 }
 ~~~
 
-Event này **không chứa recipientPhone, fullDeliveryNote, exactGPS, identity proof hoặc raw authorization tokens**. Đây là ví dụ hư cấu; bản thân event vẫn có thể linkable và cần đúng controls.
+This event **contains no recipientPhone, fullDeliveryNote, exactGPS, identity proof, or raw authorization tokens**. This is a synthetic example; the event itself can still be linkable and requires proper controls.
 
 ### 15.2. Broker-specific checks
 
-- Payload, **key, header** đều có field contract.
-- Topic role/ACL chặn subscriber không có purpose/grant.
-- Consumer chỉ nhận records theo tenant/case/partner assignment phù hợp.
-- Retry/DLQ/error stack không giữ raw entity ngoài retention policy.
-- CDC raw lane không được mở chung cho status/BI consumers.
-- New optional schema fields cần **purpose/recipient review** dù backward-compatible.
-- Mirrors/cross-region recipients có mapping và authority.
-- Replay không làm sống lại dữ liệu đã delete/restrict/correct.
-- Lifecycle jobs có idempotency và per-target evidence.
-- Old event purposeRef không bypass **current decisions**.
+- Payload, **key, and headers** all have field contracts.
+- Topic roles/ACLs block subscribers lacking purpose/grant.
+- Consumers receive only records matching appropriate tenant/case/partner assignments.
+- Retry/DLQ/error stacks do not retain raw entities beyond retention policy.
+- Raw CDC lanes are not shared openly with status/BI consumers.
+- New optional schema fields require **purpose/recipient review** even if backward-compatible.
+- Mirrors/cross-region recipients have mapping and authority.
+- Replays do not resurrect deleted/restricted/corrected data.
+- Lifecycle jobs have idempotency and per-target evidence.
+- Old event purposeRefs do not bypass **current decisions**.
 
-### 15.3. ACK không phải chứng minh recipient dùng đúng
+### 15.3. ACK is not proof of proper recipient usage
 
-Kafka ACK chỉ nói message được chấp nhận ở mức broker/protocol. Nó không chứng minh consumer của vendor áp field scope, retention hay deletion. **Producer payload test + consumer role + destination evidence** là các lớp khác nhau.
+A Kafka ACK only indicates the message was accepted at the broker/protocol level. It does not prove a vendor consumer enforces field scope, retention, or deletion. **Producer payload tests + consumer roles + destination evidence** are separate layers.
 
-### 15.4. Event history và end-of-purpose
+### 15.4. Event history and end-of-purpose
 
-Có các mục đích hợp lệ để giữ event history, nhưng việc **preserve immutable record** khác quyền **replay raw event cho analytics hoặc phục vụ user**. Purpose và retention phải phân biệt archive/forensic với operational serving.
+Valid purposes exist to retain event history, yet **preserving an immutable record** differs from permission to **replay raw events for analytics or user serving**. Purpose and retention must distinguish archive/forensics from operational serving.
 
-### 15.5. Concurrency của purpose change
+### 15.5. Concurrency of purpose changes
 
-User withdrawal, reassignment, retention hold hoặc deletion quyết định mới có thể xảy ra khi queue đang đầy. Test **version ordering, idempotency, current policy check** và không cho event cũ làm mở quyền mới.
+User withdrawal, reassignment, retention holds, or new deletion decisions can occur while queues are backed up. Test **version ordering, idempotency, current policy checks**, and prevent old events from reopening permissions.
 
-## 16. Third-party SaaS và cross-boundary purpose alignment
+## 16. Third-party SaaS and cross-boundary purpose alignment
 
-Một integration đến SaaS/vendor là production boundary quan trọng vì sau khi dữ liệu đã gửi, tổ chức nguồn có thể **không tự kiểm soát mọi copies**.
+An integration to a SaaS/vendor is a critical production boundary because once data is sent, the source organization may **not directly control all copies**.
 
-### 16.1. Điều kiện release đối với recipient
+### 16.1. Release conditions for recipients
 
-| Check | Kỳ vọng |
+| Check | Expectation |
 | --- | --- |
-| Approved purpose | PurposeRef rõ, đúng business requirement |
-| Data contract | Allowed fields và nested attributes |
-| Recipient identity | Đúng account/project/client/workload |
-| Vendor/processor review | Contractual role và obligations phù hợp |
-| Subprocessors/region | Known và được review khi cần |
+| Approved purpose | Clear purposeRef matching business requirement |
+| Data contract | Allowed fields and nested attributes |
+| Recipient identity | Exact account/project/client/workload |
+| Vendor/processor review | Appropriate contractual role and obligations |
+| Subprocessors/region | Known and reviewed when required |
 | Security | Authenticated channel, least privilege, key grants |
-| Logging | No raw payloads trong gateway/vendor telemetry ngoài decision |
-| Retention | Purpose-end handling và processing restriction |
-| Data subject flows | Correction/deletion/restriction propagation khi áp dụng |
-| Offboarding | Revoke access và historical copy review |
+| Logging | No raw payloads in gateway/vendor telemetry outside decisions |
+| Retention | Purpose-end handling and processing restriction |
+| Data subject flows | Correction/deletion/restriction propagation where applicable |
+| Offboarding | Revoke access and review historical copies |
 | Evidence | Synthetic sink bytes, callback/ack interpretation |
 | Change trigger | SDK/vendor/product/region/field/contract version |
 
-### 16.2. Purpose của source không tự là purpose của recipient
+### 16.2. Source purpose is not automatically recipient purpose
 
-Source có quyền xử lý phone cho assigned courier không tự cho marketing SaaS dùng phone. Recipient phải có **business function và approved use riêng**, cùng field contract phù hợp.
+A source authorized to process phone for an assigned courier does not permit marketing SaaS to use phone. The recipient must have its **own business function and approved use**, plus a matching field contract.
 
-### 16.3. DPA/hợp đồng không làm full payload cần thiết
+### 16.3. DPA/contract does not make full payloads necessary
 
-Ngay cả khi có DPA hoặc thỏa thuận xử lý, full CustomerEntity gửi tới provider status vẫn có thể **quá phạm vi**. Egress tests phải xác minh bytes thật và recipient scope.
+Even with a DPA or processing agreement, sending a full CustomerEntity to a status provider can still be **out of scope**. Egress tests must verify actual bytes and recipient scope.
 
-### 16.4. ACK, APPLIED và VERIFIED là ba điều khác nhau
+### 16.4. ACK, APPLIED, and VERIFIED are three different things
 
-Vendor trả HTTP 202 khi xóa hoặc sửa chỉ là **task accepted** theo protocol, không chứng minh đã áp ở mọi subprocessor/backup. Production lifecycle design cần **state model phản ánh được PENDING/UNKNOWN và owner follow-up**.
+A vendor returning HTTP 202 for deletion or correction is only **task accepted** at the protocol level, not proof it was applied across all subprocessors/backups. Production lifecycle design needs a **state model reflecting PENDING/UNKNOWN and owner follow-up**.
 
-### 16.5. New vendor hoặc new AI provider
+### 16.5. New vendor or new AI provider
 
-Đổi account, project, data region, vendor model API hoặc subprocessors có thể làm purpose assessment khác đi, dù DTO không đổi. **Review before new egress**, không rely chỉ vào shared OAuth token hoặc name của vendor.
+Changing accounts, projects, data regions, vendor model APIs, or subprocessors can alter the purpose assessment even if the DTO is unchanged. **Review before new egress**—never rely solely on a shared OAuth token or vendor name.
 
-## 17. Analytics, BI và AI/RAG: Purpose không tự mở quyền với dữ liệu nguồn
+## 17. Analytics, BI, and AI/RAG: Purpose does not open source data by default
 
-Analytics và AI thường có lợi ích chưa định lượng đủ khi dự án mới khởi động. Production checklist cần **tách mục đích đã được xác định và đánh giá** với câu “sau này data hữu ích”, đồng thời kiểm tra xem **đầu ra có thể đạt được bằng ít data hơn không**.
+Analytics and AI often have unquantified benefits when a project starts. The production checklist must **separate defined, evaluated purposes** from “data might be useful later”, while checking whether the **output can be achieved with less data**.
 
 ### 17.1. BI/analytics purpose readiness
 
-| Câu hỏi | Điều cần thấy |
+| Question | What must be shown |
 | --- | --- |
-| Báo cáo hoặc quyết định nghiệp vụ là gì? | Output metrics/kpis đã xác định |
-| Ai tiêu thụ kết quả? | Audience và roles cụ thể |
-| Có cần subject-level data? | Counterfactual/aggregate evaluation |
-| Có dùng join nhiều nguồn? | Linkability/inference review |
-| Cần exact location/time không? | Precision choice |
-| Có bulk export hoặc researcher notebook không? | Access/retention/export rules |
-| Có external analytics SDK/provider không? | Recipient/region/processing contract |
-| Khi source correction/delete thì sao? | Reconciliation and lifecycle |
-| Experiment kết thúc khi nào? | End/review trigger và disposal |
+| What is the report or business decision? | Defined output metrics/KPIs |
+| Who consumes the results? | Specific audience and roles |
+| Is subject-level data needed? | Counterfactual/aggregate evaluation |
+| Are multiple sources joined? | Linkability/inference review |
+| Is exact location/time needed? | Precision choice |
+| Are there bulk exports or researcher notebooks? | Access/retention/export rules |
+| Is there an external analytics SDK/provider? | Recipient/region/processing contract |
+| What happens on source correction/deletion? | Reconciliation and lifecycle |
+| When does the experiment end? | End/review trigger and disposal |
 
 ### 17.2. AI-specific mapping
 
-Một use case **trả lời tình trạng shipment** có thể dùng authorized **status projection**, không full customer profile. Tool access và prompt context cần thiết kế trước khi đưa dữ liệu vào model.
+A use case **answering shipment status** can use an authorized **status projection**, not a full customer profile. Tool access and prompt context must be designed before passing data to a model.
 
 ~~~mermaid
 flowchart LR
@@ -667,41 +667,41 @@ flowchart LR
     H --> E
 ~~~
 
-### 17.3. Output filtering không chặn input overcollection
+### 17.3. Output filtering does not prevent input overcollection
 
-Nếu LLM được dặn “đừng tiết lộ phone” nhưng prompt đã chứa phone, data vẫn đã được đưa vào model/provider. Test **tool query, prompt context bytes, provider request policy, output authorization và provider logs**; không dùng một redaction regex ở cuối làm bằng chứng đủ.
+If an LLM is instructed “do not reveal phone” while the prompt already contains the phone number, data has already been sent to the model/provider. Test **tool queries, prompt context bytes, provider request policies, output authorization, and provider logs**; never rely on a trailing redaction regex as sufficient proof.
 
-### 17.4. Embeddings không tự anonymous
+### 17.4. Embeddings are not automatically anonymous
 
-Vector embeddings, chunks và OCR metadata có thể còn linkable và subject-related. Inventory ghi **source lineage, classification, purpose, access, retention, correction/deletion path**. Không tự hạ sensitivity vì một field đã được băm.
+Vector embeddings, chunks, and OCR metadata can remain linkable and subject-related. Inventory records **source lineage, classification, purpose, access, retention, and correction/deletion paths**. Do not downgrade sensitivity merely because a field was hashed.
 
-### 17.5. Purpose của training khác của inference
+### 17.5. Training purpose differs from inference purpose
 
-Model inference cho hỗ trợ khách hàng và model training/evaluation có thể có **different recipients, retention, consent/conditions, scope và data copies**. Không tự lấy production prompts hoặc support tickets làm training corpus chỉ vì inference đã được duyệt.
+Model inference for customer support and model training/evaluation can have **different recipients, retention, consent/conditions, scope, and data copies**. Never pull production prompts or support tickets as a training corpus simply because inference was approved.
 
-### 17.6. Thử nghiệm AI với synthetic data
+### 17.6. Testing AI with synthetic data
 
-Đối với một hypothesis chưa được kiểm chứng, hãy cân nhắc **synthetic scenarios, minimized curated samples, offline evaluation, no-live recipients và time-bounded experiment**. Khi mở rộng collection cho model mới, trigger **new purpose review and deployment checks**.
+For an unvalidated hypothesis, consider **synthetic scenarios, minimized curated samples, offline evaluation, no-live recipients, and time-bounded experiments**. When expanding collection for a new model, trigger a **new purpose review and deployment checks**.
 
-## 18. Logs, audit, observability và security telemetry cũng phải có purpose
+## 18. Logs, audits, observability, and security telemetry also require purpose
 
-Các nhóm vận hành có thể có nhu cầu quan sát hệ thống; nhưng **raw request body, Authorization headers, phone, support notes, location và AI prompts** thường không phải field bắt buộc để biết lỗi gì xảy ra.
+Operations teams need system observability; however, **raw request bodies, Authorization headers, phones, support notes, locations, and AI prompts** are rarely mandatory to know what error occurred.
 
 ### 18.1. Purpose-specific telemetry design
 
-| Mục tiêu | Dữ liệu có thể đủ | Không nên mặc định lưu |
+| Objective | Sufficient data | Should not store by default |
 | --- | --- | --- |
-| Đếm lỗi API | endpoint category, statusCode, errorCode | Full JSON body |
-| Đo latency | traceRef, latencyBucket, serviceVersion | Customer phone/email |
-| Điều tra failed webhook | recipientRef, operationRef, retryCount | Raw profile/secret |
-| Thống kê abuse | Safe indicator, risk bucket, event type | All raw messages |
+| Count API errors | endpoint category, statusCode, errorCode | Full JSON body |
+| Measure latency | traceRef, latencyBucket, serviceVersion | Customer phone/email |
+| Investigate failed webhooks | recipientRef, operationRef, retryCount | Raw profile/secret |
+| Abuse statistics | Safe indicator, risk bucket, event type | All raw messages |
 | DLP alerts | ruleRef, fieldCategory, action, evidenceRef | Matched raw substring |
 | AI inference latency | modelRef, token count band, toolRef | Full prompt/completion |
 | SQL performance | queryFingerprint, duration band | Sensitive bind params |
 | Data deletion verification | targetRef, outcome, version | Entire deleted record |
 | Forensic exception | Case-scoped restricted evidence | Global always-on full capture |
 
-### 18.2. Safe event minh họa
+### 18.2. Illustrative safe event
 
 ~~~json
 {
@@ -716,52 +716,52 @@ Các nhóm vận hành có thể có nhu cầu quan sát hệ thống; nhưng **
 }
 ~~~
 
-Event giả định này không ghi phone, token hay nguyên HTTP body. Các opaque refs vẫn có thể liên kết với hệ thống nội bộ và cần access/retention.
+This hypothetical event records no phone, token, or full HTTP body. Opaque refs can still link back to internal systems and require access/retention controls.
 
-### 18.3. Debugging exception cũng phải time-bound và có owner
+### 18.3. Debugging exceptions must also be time-bound and owned
 
-Nếu bắt buộc raw evidence phục vụ incident, cần **approved case, narrow data scope, restricted vault, actor/reason/time limit, audit, disposal/hold policy**. Không bật raw body logging cho tất cả user trong nhiều tháng vì “phòng khi cần debug”.
+If raw evidence is strictly needed for an incident, require an **approved case, narrow data scope, restricted vault, actor/reason/time limit, audit, and disposal/hold policy**. Never leave raw body logging on for all users for months “just in case we need to debug”.
 
-### 18.4. Collector order có thể phá minimization
+### 18.4. Collector ordering can defeat minimization
 
-Một API có thể reject unknown field nhưng gateway/APM đã capture full input trước controller. E2E cần kiểm tra **pre-validation capture points, error logs, traces, exceptions và external telemetry sink**, không chỉ HTTP response.
+An API may reject unknown fields while a gateway/APM already captured the full input before the controller. E2E testing must verify **pre-validation capture points, error logs, traces, exceptions, and external telemetry sinks**, not just the HTTP response.
 
 ### 18.5. False sense of compliance
 
-DLP zero-alert khi scanner offline không phải proof không có PII. Unsupported encrypted formats hoặc nested metadata phải report **UNSCANNABLE/UNKNOWN**, không CLEAN. Purpose gate ghi limitations của detection method.
+Zero DLP alerts when a scanner is offline is not proof there is no PII. Unsupported encrypted formats or nested metadata must report **UNSCANNABLE/UNKNOWN**, not CLEAN. The purpose gate records limitations of detection methods.
 
-## 19. Purpose liên kết retention, end event và deletion ngay từ thiết kế
+## 19. Linking purpose to retention, end events, and deletion from design time
 
-Purpose có thể được xác định rất cụ thể, nhưng production vẫn chưa sẵn sàng nếu **không biết khi nào mục đích kết thúc, dữ liệu nào còn được giữ vì nghĩa vụ khác và bản sao nào phải xử lý**.
+A purpose can be defined very specifically, yet production remains unready if **it is unclear when the purpose ends, what data remains retained due to other obligations, and which copies must be processed**.
 
 ### 19.1. Retention decision fields
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| purposeRef/version | Mục đích hiện hành |
-| assetRef/fieldScopeRef | Dữ liệu nào |
-| startEventRef | Mốc để áp retention rule |
-| purposeEndEventRef | Khi business purpose kết thúc |
-| retentionPolicyRef | Policy được review theo role có thẩm quyền |
-| preservationHoldRef | Exception/hold có scope |
-| allowedOperationsWhenHeld | Preserve khác serve/share |
+| purposeRef/version | Current purpose |
+| assetRef/fieldScopeRef | Which data |
+| startEventRef | Anchor for applying the retention rule |
+| purposeEndEventRef | When business purpose ends |
+| retentionPolicyRef | Policy reviewed by authorized roles |
+| preservationHoldRef | Scoped exception/hold |
+| allowedOperationsWhenHeld | Preserving differs from serving/sharing |
 | dispositionStrategyRef | Delete/restrict/aggregate/archive... |
 | targetInventoryRef | DB/cache/search/BI/vendor/backup... |
-| verificationMethodRef | Cách xác nhận từng target |
-| reviewer/ownerRef | Authority và trách nhiệm |
+| verificationMethodRef | How each target is verified |
+| reviewer/ownerRef | Authority and accountability |
 | nextReviewTrigger | Policy change, case resolution, hold release... |
 
-### 19.2. Không đặt số ngày phổ quát
+### 19.2. Do not set a universal day count
 
-Một invoice/evidence có thể có retention khác app analytics event. Thời hạn, start event, quyền và ngoại lệ phụ thuộc **legal/contract/policy applicability đã được người có thẩm quyền xác nhận**. Không tự mặc định “90 ngày” cho mọi category hoặc coi end-of-purpose = instant hard delete mọi bản vật lý.
+An invoice/evidence record may have different retention from an app analytics event. Duration, start events, rights, and exceptions depend on **legal/contract/policy applicability confirmed by an authorized role**. Never default to “90 days” for every category or equate end-of-purpose with instant hard deletion of all physical copies.
 
-### 19.3. End-of-purpose phải là event có thể kiểm thử
+### 19.3. End-of-purpose must be a testable event
 
-Các sự kiện gợi ý: **shipment fulfilled and active task ended, support case closed, approved experiment expired, partner integration retired, consent/preference changed khi áp dụng**. Event chỉ là signal để **đánh giá current policy**, không luôn tự tương đương phải xóa.
+Suggested events: **shipment fulfilled and active task ended, support case closed, approved experiment expired, partner integration retired, consent/preference changed where applicable**. The event is only a signal to **evaluate current policy**, not always an automatic mandate to delete.
 
-### 19.4. One purpose end không làm mọi obligations biến mất
+### 19.4. One purpose ending does not erase all obligations
 
-Dữ liệu contact phục vụ giao hàng có thể ngừng cần nhưng một phần transaction evidence có approved preservation scope. Cần **field/record/asset-specific decision**, không giữ toàn bộ CustomerEntity vì một invoice hold.
+Delivery contact data may cease to be needed while part of transaction evidence holds an approved preservation scope. **Field/record/asset-specific decisions** are required—never retain an entire CustomerEntity because of one invoice hold.
 
 ### 19.5. State per target
 
@@ -780,59 +780,59 @@ Approved financial evidence:          SCOPED_EXCEPTION
 Aggregate state: PARTIAL
 ~~~
 
-Đây là kết quả mô phỏng. ACK/worker success không tự đồng nghĩa mọi copies được xóa; thông báo cần trung thực theo scope.
+This is a simulated outcome. Worker/ACK success does not mean all copies are deleted; reporting must stay honest about scope.
 
-## 20. Data subject rights và thay đổi purpose trong runtime
+## 20. Data subject rights and runtime purpose changes
 
-Khi một yêu cầu của chủ thể dữ liệu được tiếp nhận, hệ thống cần hiểu **mỗi purpose đang xử lý gì** để xác định ảnh hưởng phù hợp. Không phải mọi yêu cầu đều có quyền áp dụng hoặc kết quả giống nhau; legal/privacy authority phải xác nhận applicability và exceptions.
+When a data subject request arrives, the system must understand **what each purpose processes** to determine appropriate impact. Not every request has the same applicability or outcome; legal/privacy authority must confirm applicability and exceptions.
 
-### 20.1. Phối hợp quyền với purpose
+### 20.1. Aligning rights with purpose
 
-| Request type có thể áp dụng | Vai trò purpose mapping |
+| Applicable request type | Role of purpose mapping |
 | --- | --- |
-| ACCESS | Xác định sources/fields/recipients và excluded third-party data |
-| RECTIFY | Xác định authoritative fields và derived copies |
-| DELETE | Tìm eligible targets và preservation exceptions |
-| RESTRICT | Dừng operations cho purpose bị hạn |
-| OBJECT | Đánh giá purpose liên quan theo rule |
-| WITHDRAW_CONSENT | Xác định processing dựa trên consent khi áp dụng |
-| PORTABILITY | Approved data subset và secure format/delivery |
-| REQUEST_STATUS | Bảo vệ requester/tenant và truthful per-target state |
+| ACCESS | Identifies sources/fields/recipients and excluded third-party data |
+| RECTIFY | Identifies authoritative fields and derived copies |
+| DELETE | Locates eligible targets and preservation exceptions |
+| RESTRICT | Halts operations for restricted purposes |
+| OBJECT | Evaluates affected purposes per rule |
+| WITHDRAW_CONSENT | Identifies consent-based processing where applicable |
+| PORTABILITY | Approved data subset and secure format/delivery |
+| REQUEST_STATUS | Protects requester/tenant and truthful per-target state |
 
-### 20.2. Consent withdrawal và active queues
+### 20.2. Consent withdrawal and active queues
 
-Một mobile event được tạo dưới policy V2, nhưng consent/purpose đã rút trước khi queue flush theo rule áp dụng. Consumer cần **current purpose policy**, không tin payload cũ. Test **offline replay, retry, stale cache và data copy reconciliation**.
+A mobile event created under policy V2 may face consent/purpose withdrawal before the queue flushes under applicable rules. Consumers need **current purpose policy**, not trusting old payloads. Test **offline replay, retries, stale caches, and data copy reconciliation**.
 
-### 20.3. Purpose không được dùng làm lý do blanket-deny rights
+### 20.3. Purpose cannot be used to blanket-deny rights
 
-Một mục đích có thể có exceptions nhưng không có nghĩa “vì giao hàng nên không hỗ trợ xóa/sửa/truy cập gì cả”. Quyền và exceptions cần **case review, per-field/purpose decision và evidence**.
+A purpose may have exceptions, yet that does not mean “because of delivery, we support no deletion/rectification/access at all”. Rights and exceptions require **case review, per-field/purpose decisions, and evidence**.
 
-### 20.4. Identity proof collection phải tối thiểu
+### 20.4. Identity proof collection must be minimal
 
-Request flow có thể tự tạo PII mới nếu buộc upload passport ảnh cho mọi case. Cần purpose **identity verification** rõ scope, risk-adapted methods và retention của proof, không tự biến evidence thành data lake.
+Request flows can create new PII if they force passport photo uploads for every case. Require a clear **identity verification** purpose scope, risk-adapted methods, and proof retention—avoiding turning verification evidence into a data lake.
 
-### 20.5. Response production phải phản ánh sự thật
+### 20.5. Production responses must reflect reality
 
-Không trả “all data deleted” khi vendor còn PENDING hoặc backup UNKNOWN. Có thể báo **scoped verified dispositions, approved exceptions, unresolved downstream steps** theo quy định và disclosure constraints.
+Never return “all data deleted” while a vendor is PENDING or backup is UNKNOWN. Report **scoped verified dispositions, approved exceptions, and unresolved downstream steps** per rules and disclosure constraints.
 
-## 21. Backup, DR và restored data không được hồi sinh purpose cũ
+## 21. Backups, DR, and restored data must not resurrect old purposes
 
-Backup phục vụ availability có thể cần thiết, nhưng **backup data preservation** khác quyền **phục vụ old values cho user, partner, BI hoặc AI** sau khi purpose đã hết hoặc subject đã restrict/delete/correct.
+Backups for availability may be necessary, yet **backup data preservation** differs from permission to **serve old values to users, partners, BI, or AI** after a purpose ended or a subject restricted/deleted/rectified data.
 
-### 21.1. Checklist backup-purpose
+### 21.1. Backup-purpose checklist
 
-- Backup purpose/retention policyRef được phê duyệt.
-- Source/asset/category/owner và snapshot versions được inventory.
-- Destination region/account/recipient của DR có authority.
-- Encryption/key grants/access đúng sensitivity và operation.
-- Backup contains historical values có lifecycle/hold review.
-- Restore không tự mở old IAM grants hoặc old public object ACL.
-- Current deletion/correction/restriction decisions được reapply trước serving.
-- Search/index/BI/Kafka consumers sau restore không tái ingest old raw.
-- Restore test dùng synthetic data và isolated environment.
-- Per-snapshot/target evidence có limitation, không claim universal erasure.
+- Backup purpose/retention policyRef approved.
+- Sources/assets/categories/owners and snapshot versions inventoried.
+- DR destination region/account/recipient has authority.
+- Encryption/key grants/access match sensitivity and operation.
+- Backups holding historical values have lifecycle/hold review.
+- Restore does not automatically reopen old IAM grants or old public object ACLs.
+- Current deletion/correction/restriction decisions are reapplied before serving.
+- Post-restore search/index/BI/Kafka consumers do not re-ingest old raw data.
+- Restore tests use synthetic data and isolated environments.
+- Per-snapshot/target evidence states limitations, avoiding universal erasure claims.
 
-### 21.2. Sơ đồ restore decision gate
+### 21.2. Restore decision gate diagram
 
 ~~~mermaid
 flowchart TD
@@ -846,51 +846,51 @@ flowchart TD
     G -->|No| I[Hold affected data and escalate]
 ~~~
 
-### 21.3. Backup job PASS khác restore privacy PASS
+### 21.3. Backup job PASS differs from restore privacy PASS
 
-SUCCESS backup nghĩa snapshot tạo được. RESTORE_COMPLETED nghĩa dữ liệu được khôi phục theo thao tác kỹ thuật. **PURPOSE_RECONCILED** chỉ được ghi khi current policy và actual serving được kiểm tra. Một mục tiêu RTO/RPO không cho phép bỏ qua authorization hoặc subject decisions.
+SUCCESS backup means a snapshot was created. RESTORE_COMPLETED means data was technically recovered. **PURPOSE_RECONCILED** can only be recorded once current policies and actual serving are checked. An RTO/RPO target never permits bypassing authorization or subject decisions.
 
-### 21.4. Không tự tuyên bố xóa mọi backup
+### 21.4. Do not claim all backups are erased
 
-Một source DELETE không xóa ngay old immutable snapshots. Scope, retention, restrictions, restore handling và exceptions phải được quyết định bởi policy có thẩm quyền, với report **what was verified vs unknown**.
+A source DELETE does not immediately erase old immutable snapshots. Scope, retention, restrictions, restore handling, and exceptions must be decided by an authorized policy, reporting **what was verified vs unknown**.
 
-## 22. Data owner, product, privacy/legal và technical custodian: Ai ký gate?
+## 22. Data owner, product, privacy/legal, and technical custodian: Who signs the gate?
 
-Production purpose readiness là quyết định liên chức năng. Người viết API không nên tự xác định **legal applicability** hoặc cấp quyền bulk data use, nhưng business owner cũng không nên nhận trách nhiệm một mình kiểm tra từng Kafka header.
+Production purpose readiness is a cross-functional decision. An API developer should not unilaterally decide **legal applicability** or grant bulk data use, nor should a business owner alone be responsible for inspecting every Kafka header.
 
-### 22.1. RACI tham khảo
+### 22.1. Reference RACI
 
-| Hoạt động | Business data owner | Product | Steward | Platform | Security/privacy/legal |
+| Activity | Business data owner | Product | Steward | Platform | Security/privacy/legal |
 | --- | --- | --- | --- | --- | --- |
-| Mô tả business purpose | A | R | C | C | C theo rule |
+| Describe business purpose | A | R | C | C | C per rule |
 | Field necessity | A | R/C | R | C | C |
-| Data inventory/lineage | A cho scope | I | R | R | C |
+| Data inventory/lineage | A for scope | I | R | R | C |
 | Classification proposal | A | C | R | C | C |
-| Applicable rules review | C/A theo charter | C | C | I | A/R theo authority |
-| DTO/SQL/event contract | A cho data scope | C | C | R | C |
-| IAM/tenant enforcement | A cho business scope | C | C | R | R/C |
-| SDK/vendor/AI sharing | A cho purpose | R/C | R/C | R | Required reviews theo risk |
-| Retention/hold decision | A cho data scope | C | R | C | Legal/records authority khi cần |
-| E2E/privacy/security tests | A nhận outcome | C | R/C | R | R/C/independent verification |
-| Production release sign-off | Theo release charter | R | C | R | Approval dependencies |
+| Applicable rules review | C/A per charter | C | C | I | A/R per authority |
+| DTO/SQL/event contract | A for data scope | C | C | R | C |
+| IAM/tenant enforcement | A for business scope | C | C | R | R/C |
+| SDK/vendor/AI sharing | A for purpose | R/C | R/C | R | Required reviews per risk |
+| Retention/hold decision | A for data scope | C | R | C | Legal/records authority when needed |
+| E2E/privacy/security tests | A accepts outcome | C | R/C | R | R/C/independent verification |
+| Production release sign-off | Per release charter | R | C | R | Approval dependencies |
 
-**RACI chỉ là ví dụ**; vai trò controller/processor/DPO, approval chain và accountability pháp lý không được suy tự động từ chức danh data owner nội bộ.
+**RACI is only an example**; controller/processor/DPO roles, approval chains, and legal accountability must not be inferred automatically from an internal data owner job title.
 
-### 22.2. Có đủ người ký nhưng sai quyền vẫn không đạt
+### 22.2. Having enough signatures with wrong authority still fails
 
-Hai approvals từ cùng người hoặc delegate hết hạn không tạo independent review. Gate cần **role authority, current owner assignment, delegation scope/expiry, required reviewers, decision version và conflict handling**.
+Two approvals from the same person or an expired delegate do not form an independent review. The gate requires **role authority, current owner assignment, delegation scope/expiry, required reviewers, decision version, and conflict handling**.
 
-### 22.3. Unknown owner là blocker cần triage
+### 22.3. Unknown owner is a blocker needing triage
 
-Nếu một asset/collector không có owner, không tự gán developer là approver hợp lệ rồi release new sensitive sharing. Theo policy, **restrict, assign interim accountable authority, review hoặc no-go**, có documented reason.
+If an asset/collector lacks an owner, never arbitrarily assign a developer as valid approver to ship new sensitive sharing. Per policy, **restrict, assign interim accountable authority, review, or NO-GO**, with documented reasons.
 
-### 22.4. Steering discussion không là evidence
+### 22.4. Steering discussions are not evidence
 
-Họp thống nhất “thu đủ dữ liệu để linh hoạt” không thay **approved purpose statement, field scope, privacy assessment và test results**. Chỉ dùng meeting note như một trong các decision artifacts, không tự làm runtime pass.
+Meeting notes agreeing to “collect enough data for flexibility” do not replace **approved purpose statements, field scopes, privacy assessments, and test results**. Treat meeting notes only as one decision artifact, never as a runtime pass.
 
-## 23. Control mapping: Nối requirement tới production evidence
+## 23. Control mapping: Connecting requirements to production evidence
 
-Purpose gate chỉ có thể kiểm toán nếu có đường nối từ **purpose statement/requirement** đến **technical controls và bằng chứng thực thi**. Một control hiện diện trong YAML không chứng minh hiệu lực nếu bypass ở SDK hoặc vendor.
+A purpose gate is auditable only when a chain connects the **purpose statement/requirement** to **technical controls and execution evidence**. A control present in YAML proves nothing if bypassed in an SDK or vendor.
 
 ### 23.1. Traceability chain
 
@@ -908,37 +908,37 @@ flowchart TD
     J --> F
 ~~~
 
-### 23.2. Ví dụ mục tiêu và kiểm soát
+### 23.2. Sample objectives and controls
 
 | Objective | Preventive | Detective/verification |
 | --- | --- | --- |
-| Partner chỉ thấy status | DTO+schema+recipient ABAC | Test sink emitted bytes |
-| Không cross-tenant | Trusted tenant predicate/RLS | A/B same orderRef test |
-| Analytics không lấy contact | Aggregate SQL view/column grants | Reporting role access probe |
-| AI không overfetch | Tool query projection/ACL | Prompt and retrieval inspection |
-| SDK không autocapture | Config/field allowlist | Network/remote config test |
-| Logs không raw PII | Structured metadata logging | Fake marker absent in APM |
-| Data hết purpose được xử lý | Retention/restriction/deletion workflow | Per-target outcomes |
-| Restore không hồi sinh old data | Reconciliation gate | Restore drill and API probes |
-| Vendor không nhận extra fields | Recipient-specific egress policy | Independent vendor test sink |
+| Partner sees only status | DTO+schema+recipient ABAC | Test sink emitted bytes |
+| No cross-tenant access | Trusted tenant predicate/RLS | A/B same orderRef test |
+| Analytics cannot read contact | Aggregate SQL view/column grants | Reporting role access probe |
+| AI does not overfetch | Tool query projection/ACL | Prompt and retrieval inspection |
+| SDK does not autocapture | Config/field allowlist | Network/remote config test |
+| Logs contain no raw PII | Structured metadata logging | Fake marker absent in APM |
+| Data past purpose is handled | Retention/restriction/deletion workflow | Per-target outcomes |
+| Restore does not resurrect old data | Reconciliation gate | Restore drill and API probes |
+| Vendor receives no extra fields | Recipient-specific egress policy | Independent vendor test sink |
 
-### 23.3. Approved nhưng chưa verified vẫn là gap
+### 23.3. Approved but unverified remains a gap
 
-Một requirement **P-07 recipients approved** có thể là PASS về governance, nhưng webhook thực gửi thêm contact. Khi đó **P-08 implementation/effective sharing verification FAIL**, release state không thể tổng hợp thành VERIFIED toàn scope.
+Requirement **P-07 recipients approved** may pass governance, while the live webhook actually sends contact info. Then **P-08 implementation/effective sharing verification FAILS**, and the overall release state cannot aggregate to VERIFIED across scope.
 
-### 23.4. Mỗi evidence phải có giới hạn
+### 23.4. Every piece of evidence has limits
 
-Unit test DTO kiểm field names không biết **runtime APM captures**. DB permission probe không chứng minh **downloaded CSV copies**. Lưu **controlRef, targetRef, method, environment, configVersion, observedAt, negative cases và limitations**.
+A DTO unit test checking field names knows nothing about **runtime APM captures**. A DB permission probe does not verify **downloaded CSV copies**. Record **controlRef, targetRef, method, environment, configVersion, observedAt, negative cases, and limitations**.
 
-### 23.5. DLP chỉ phát hiện không tự ngăn
+### 23.5. DLP alone detects and does not always prevent
 
-Nếu DLP alert matched personal.contact nhưng receiver đã nhận dữ liệu, **prevention objective FAIL**. Purpose test phải nhìn **actual data movement**, không chỉ scanner matched status.
+If a DLP alert matches `personal.contact` after the receiver already got the data, the **prevention objective FAILS**. Purpose tests must look at **actual data movement**, not just scanner match statuses.
 
-## 24. Decision states và GO / NO-GO với purpose gate
+## 24. Decision states and GO / NO-GO for the purpose gate
 
-Một checkbox Yes/No duy nhất thường giấu phần thiếu evidence. Production readiness nên có trạng thái minh bạch cho **purpose documented, approved, implemented, verified, exceptions và unresolved dependencies**.
+A single Yes/No checkbox hides missing evidence. Production readiness should track transparent states for **purpose documented, approved, implemented, verified, exceptions, and unresolved dependencies**.
 
-### 24.1. State machine minh họa
+### 24.1. Illustrative state machine
 
 ~~~mermaid
 flowchart TD
@@ -961,33 +961,33 @@ flowchart TD
 
 ### 24.2. Release decision table
 
-| Tình trạng | Quyết định gợi ý | Lưu ý |
+| Condition | Suggested decision | Note |
 | --- | --- | --- |
-| No explicit purpose for new sensitive collection | NO-GO | Không tự thu để “review later” |
-| Purpose cụ thể nhưng required legal review thiếu | NO-GO | Phụ thuộc rule/charter |
-| Purpose/fields approved, implementation chưa có | NO-GO cho path đó | Documented != deployed |
-| Runtime egress vượt allowed fields | NO-GO/containment | Không che bằng owner sign-off |
-| Cross-tenant negative test FAIL | NO-GO | High-risk authorization defect |
-| Vendor/SDK mới chưa được xác định | HOLD/NO-GO new egress | Review recipient/copy path |
-| Một noncritical path chưa test | CONDITIONAL chỉ nếu policy cho phép | Có scope, mitigation, owner và expiry |
-| Full required scope tests/evidence PASS | GO trong scope đã kiểm | Không bảo đảm mọi tương lai |
-| Historic vendor copies còn UNKNOWN khi rollout limited | Decision theo risk/obligation | Không report universal VERIFIED |
+| No explicit purpose for new sensitive collection | NO-GO | Never collect now to “review later” |
+| Specific purpose but required legal review missing | NO-GO | Depends on rule/charter |
+| Purpose/fields approved, implementation missing | NO-GO for that path | Documented != deployed |
+| Runtime egress exceeds allowed fields | NO-GO/containment | Never hide behind owner sign-off |
+| Cross-tenant negative test FAILS | NO-GO | High-risk authorization defect |
+| New vendor/SDK unidentified | HOLD/NO-GO new egress | Review recipient/copy path |
+| Noncritical path untested | CONDITIONAL only if policy permits | Needs scope, mitigation, owner, expiry |
+| Full required scope tests/evidence PASS | GO within tested scope | Does not guarantee all futures |
+| Historic vendor copies remain UNKNOWN on limited rollout | Decision per risk/obligation | Never report universal VERIFIED |
 
-### 24.3. Conditional release phải cụ thể
+### 24.3. Conditional releases must be concrete
 
-Nếu cho rollout hẹp, ghi **enabled tenants, feature flags, data categories, recipients, expiry/review trigger, rollback plan, compensating controls, monitoring thresholds và owner approval**. Không dùng CONDITIONAL như cách mặc định vượt NO-GO.
+If allowing a narrow rollout, record **enabled tenants, feature flags, data categories, recipients, expiry/review triggers, rollback plans, compensating controls, monitoring thresholds, and owner approval**. Do not use CONDITIONAL as a default way around NO-GO.
 
-### 24.4. NO-GO không phải dự án thất bại
+### 24.4. NO-GO is not project failure
 
-Một gate phát hiện purpose mơ hồ hoặc collector gửi PII thừa **trước production** đã giảm rủi ro rất lớn. Dùng finding để sửa requirement/architecture hoặc chọn smaller dataset, không cần “ký ngoại lệ” vô thời hạn.
+A gate catching a vague purpose or a collector sending excess PII **before production** drastically reduces risk. Use findings to fix requirements/architecture or pick a smaller dataset, rather than signing indefinite “exceptions”.
 
-### 24.5. Phân biệt current vs historic scope
+### 24.5. Distinguish current vs. historic scope
 
-Một new SDK đã được sửa để không gửi raw phone, nhưng old provider archive chưa xác minh. Có thể có **future egress VERIFIED cho phiên bản hiện tại** và **historical copies PARTIAL**, thay vì một green badge chung cho cả hệ thống.
+A new SDK may be fixed to stop sending raw phone numbers, while an old provider archive remains unverified. You can have **future egress VERIFIED for the current version** and **historical copies PARTIAL**, instead of one system-wide green badge.
 
-## 25. YAML policy-as-code: Purpose registry và release gate
+## 25. YAML policy-as-code: Purpose registry and release gate
 
-YAML sau là **mẫu thiết kế** để thảo luận về purpose, field necessity, recipient scope, control bindings và release requirements. Đây **không phải** format native của Spring Security, IAM, Kafka, một cloud product hoặc phần mềm GRC.
+The YAML below is a **design template** for discussing purpose, field necessity, recipient scope, control bindings, and release requirements. It is **not** a native format of Spring Security, IAM, Kafka, a cloud product, or GRC software.
 
 ~~~yaml
 policy_id: production_purpose_defined_gate
@@ -1012,8 +1012,8 @@ purposes:
     purpose_version: 3
     owner_role_ref: LOGISTICS-DATA-OWNER
     statement: >
-      Cung cấp trạng thái và thời điểm cập nhật cho đối tác
-      được phép theo shipment đang được phân công.
+      Provide status and update timestamp to the authorized partner
+      for an assigned shipment.
     processing_activities:
       - READ_STATUS
       - SHARE_STATUS
@@ -1050,8 +1050,8 @@ purposes:
     purpose_version: 2
     owner_role_ref: ANALYTICS-DATA-OWNER
     statement: >
-      Tính tổng số đơn giao theo trạng thái, khu vực và
-      nhóm thời gian cho dashboard chất lượng giao vận.
+      Compute total delivered orders by status, zone, and
+      time bucket for the delivery quality dashboard.
     processing_activities:
       - AGGREGATE
       - READ_AGGREGATE
@@ -1079,8 +1079,8 @@ purposes:
     purpose_version: 2
     owner_role_ref: FINANCE-RECORDS-DATA-OWNER
     statement: >
-      Bảo toàn nhóm tài liệu giao dịch được xác định
-      theo chính sách lưu hồ sơ áp dụng và quyết định liên quan.
+      Preserve a defined group of transaction documents
+      under applicable recordkeeping policy and related decisions.
     processing_activities:
       - PRESERVE
       - RESTRICTED_REVIEW
@@ -1121,27 +1121,27 @@ production_gate:
     - BACKUP_RESTORE
 ~~~
 
-### 25.1. YAML nên được validate cả cú pháp và semantics
+### 25.1. YAML should be validated both syntactically and semantically
 
-Một schema/linter có thể kiểm tra **purposeRef uniqueness, approved field existence, owner assignment, recipientRef, valid operations, requiredReviewRefs, expiry/version compatibility**. Nhưng linter không chứng minh **actual emitted payload hoặc effective DB privileges**.
+A schema/linter can check **purposeRef uniqueness, approved field existence, owner assignment, recipientRef, valid operations, requiredReviewRefs, expiry/version compatibility**. However, a linter does not prove **actual emitted payloads or effective DB privileges**.
 
-### 25.2. Client không được tự cấp purpose
+### 25.2. Clients must not self-grant purpose
 
-Client gửi purposeRef=approved_transaction_evidence không có quyền đọc invoice nếu không có **trusted identity, role, case, approved operation và current policy**. Purpose registry phải được bind với authorization service, không dùng làm nhãn tùy chọn cho logging.
+A client sending `purposeRef=approved_transaction_evidence` has no right to read an invoice without **trusted identity, role, case, approved operation, and current policy**. The purpose registry must bind to the authorization service rather than serving as an optional logging label.
 
-### 25.3. Scope runtime phải nhất quán
+### 25.3. Runtime scope must be consistent
 
-Version của data contract, implementation và evidence cần khớp. Một DTO V2 test PASS không chứng minh production đã deploy V2; remote SDK config hoặc alternate consumer có thể khác. Nêu rõ **environment, deployment hash/config version, observation time và exclusions**.
+Versions of the data contract, implementation, and evidence must match. A DTO V2 passing tests does not prove production deployed V2; remote SDK config or alternate consumers may differ. State **environment, deployment hash/config version, observation time, and exclusions** explicitly.
 
-### 25.4. Approval và verification không có cùng authority
+### 25.4. Approval and verification do not share the same authority
 
-Owner duyệt business purpose; team kỹ thuật enforce; verifier kiểm tra. YAML không tự tạo quyền legal hoặc tự là một legal basis. Những decision refs cần **trusted writer/ACL và audit**.
+Owners approve business purpose; engineering enforces; verifiers check. YAML does not grant legal authority or serve as a legal basis. Decision refs require **trusted writers/ACLs and auditing**.
 
-## 26. PostgreSQL: Purpose catalog, data flow bindings và evidence
+## 26. PostgreSQL: Purpose catalog, data flow bindings, and evidence
 
-Một bản ghi purpose không nên chỉ là String trong mỗi service. Có thể dùng **catalog read model** để liên kết purpose với processing paths, recipient và evidence. SQL sau là schema minh họa, không phải migration production hoàn chỉnh.
+A purpose record should not be just a String inside each service. A **catalog read model** can link purposes to processing paths, recipients, and evidence. The SQL below is an illustrative schema, not a complete production migration.
 
-### 26.1. Purpose decision và binding
+### 26.1. Purpose decisions and bindings
 
 ~~~sql
 CREATE TABLE governance_purpose (
@@ -1197,7 +1197,7 @@ CREATE TABLE governance_purpose_evidence (
 );
 ~~~
 
-### 26.2. Tìm bindings không có implementation
+### 26.2. Finding bindings without implementation
 
 ~~~sql
 SELECT b.binding_ref, b.purpose_ref, b.asset_ref,
@@ -1216,9 +1216,9 @@ WHERE p.approval_state = 'APPROVED'
   );
 ~~~
 
-Đây là **triage query** cho những bindings đã biết; nó không phát hiện **shadow SDK collectors, unregistered event consumers hay toàn bộ obligations chưa catalog**.
+This is a **triage query** for known bindings; it does not discover **shadow SDK collectors, unregistered event consumers, or uncataloged obligations**.
 
-### 26.3. Tìm bindings chưa có PASS đúng implementation
+### 26.3. Finding bindings lacking a PASS for the exact implementation
 
 ~~~sql
 SELECT b.binding_ref, b.purpose_ref,
@@ -1234,9 +1234,9 @@ WHERE NOT EXISTS (
 );
 ~~~
 
-Query này chỉ là **screening**, chưa đánh giá **environment, required test suite completeness, evidence freshness, target/field scope, signature và fail case khác**. Một PASS trong sandbox không tự đủ cho production.
+This query is only **screening** and does not assess **environment, required test suite completeness, evidence freshness, target/field scope, signatures, or other fail cases**. A PASS in sandbox is not automatically enough for production.
 
-### 26.4. Tìm purpose quá thời điểm review
+### 26.4. Finding purposes past their review due date
 
 ~~~sql
 SELECT purpose_ref, purpose_version,
@@ -1248,17 +1248,17 @@ WHERE approval_state = 'APPROVED'
 ORDER BY review_due_at;
 ~~~
 
-Quá kỳ review không tự làm dữ liệu cần bị xóa ngay; nó cần **review/expiry semantics theo policy**. Đừng dùng database query này để chạy mass delete, hoặc auto cấp quyền mới.
+Being past review does not automatically mean data must be deleted immediately; it requires **policy-driven review/expiry semantics**. Never use this database query to run mass deletes or auto-grant new permissions.
 
-### 26.5. Bảo vệ governance metadata
+### 26.5. Protecting governance metadata
 
-Ngay cả purposeRef, assetRef, workflow evidence có thể tiết lộ tổ chức và data flows. Registry cần **ACL, limited writers, change history, retention và metadata-only logging**, tránh raw customer records, credentials, health/identity docs trong ledger.
+Even purposeRef, assetRef, and workflow evidence can reveal organization structure and data flows. The registry needs **ACLs, limited writers, change history, retention, and metadata-only logging**, avoiding raw customer records, credentials, or health/identity docs in the ledger.
 
-## 27. Java 17: Enforce purpose trước truy vấn status
+## 27. Java 17: Enforcing purpose before querying status
 
-Ví dụ Java theo kiểu Spring Boot domain service dưới đây minh họa cách **bind purpose đã duyệt với actor và resource được xác thực**, rồi chỉ trả một DTO tối thiểu. Đây là **design skeleton**, không phải endpoint bảo mật production hoàn chỉnh.
+The Spring Boot-style Java domain service example below illustrates **binding an approved purpose with an authenticated actor and resource**, then returning only a minimal DTO. This is a **design skeleton**, not a complete production security endpoint.
 
-### 27.1. Các records và ports
+### 27.1. Records and ports
 
 ~~~java
 import java.time.Instant;
@@ -1309,7 +1309,7 @@ interface StatusProjectionRepository {
 }
 ~~~
 
-### 27.2. Service kiểm purpose và resource scope
+### 27.2. Service checking purpose and resource scope
 
 ~~~java
 import java.util.Optional;
@@ -1377,31 +1377,31 @@ public final class StatusPurposeService {
 }
 ~~~
 
-### 27.3. Tại sao không truyền purposeRef từ client?
+### 27.3. Why not accept purposeRef from the client?
 
-Trong ví dụ, purpose **gắn với endpoint/use case đã duyệt**. Nếu một service phục vụ nhiều purposes, lựa chọn purpose phải được **authenticate/authorize theo workload và operation**, không tin string từ query/body. Current catalog phải là **nguồn có authority**, có cache/version/expiry handling được thiết kế.
+In this example, the purpose is **bound to the approved endpoint/use case**. If a service handles multiple purposes, purpose selection must be **authenticated/authorized by workload and operation**, never trusting a query/body string. The current catalog must be an **authoritative source** with designed cache/version/expiry handling.
 
-### 27.4. Các ranh giới chưa được ví dụ bao phủ
+### 27.4. Boundaries not covered by the example
 
-- **Authentication implementation** và token/session validation.
-- Role/partner/grant/tenant/resource assignment trong hệ thống thật.
-- Operation authority theo current delegated grants.
-- Legal/policy applicability được phê duyệt.
-- DB column/row grants, SQL query implementation và caching.
-- Recipient-specific outbound egress policy và webhook DTO.
-- Exception/legal hold, concurrency và audit/monitoring.
+- **Authentication implementation** and token/session validation.
+- Role/partner/grant/tenant/resource assignment in a real system.
+- Operation authority under current delegated grants.
+- Approved legal/policy applicability.
+- DB column/row grants, SQL query implementation, and caching.
+- Recipient-specific outbound egress policies and webhook DTOs.
+- Exceptions/legal holds, concurrency, and auditing/monitoring.
 - Multi-region/provider state, TTL, purpose version egress.
-- Error sanitization và rate limiting.
+- Error sanitization and rate limiting.
 
-Không coi service sample production-ready chỉ vì nó dùng record bất biến và một số security exceptions.
+Do not treat the sample service as production-ready merely because it uses immutable records and security exceptions.
 
-### 27.5. Gắn annotation Spring Boot ở lớp ngoài
+### 27.5. Attaching Spring Boot annotations at the outer layer
 
-Một controller nên lấy **TrustedActor từ SecurityContext đã được validate**, gọi service và trả DTO. Không cho request JSON tùy ý truyền authenticatedTenantRef hoặc effectiveRoleRefs. Integration test cần chứng minh **real HTTP serialization, identity provider bindings và repository projections** tương ứng.
+A controller should obtain a **validated `TrustedActor` from `SecurityContext`**, invoke the service, and return a DTO. Do not allow arbitrary JSON requests to pass `authenticatedTenantRef` or `effectiveRoleRefs`. Integration tests must prove corresponding **real HTTP serialization, identity provider bindings, and repository projections**.
 
-## 28. JUnit: Positive và negative tests cho purpose gate
+## 28. JUnit: Positive and negative tests for the purpose gate
 
-Một gate phải chứng minh cả **đúng purpose được dùng** lẫn **sai purpose/actor/tenant bị từ chối**. Các tests sau dùng Java 17/JUnit Jupiter và records từ mục 27, với giả lập các ports để rõ logic.
+A gate must prove both that **the right purpose works** and that **wrong purposes/actors/tenants are rejected**. The tests below use Java 17/JUnit Jupiter and records from Section 27, mocking ports for clarity.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1536,34 +1536,34 @@ class StatusPurposeServiceTest {
 }
 ~~~
 
-### 28.1. Tests này chứng minh điều gì?
+### 28.1. What do these tests prove?
 
-Chúng chứng minh logic **purpose phải active, operation đúng, authorization/resource tenant phải khớp và DTO nhỏ** trong phạm vi unit test. Không kiểm tra **Spring SecurityContext, actual SQL grants, Kafka payload, serializer, APM, remote SDK hoặc vendor**.
+They prove the logic that **the purpose must be active, the operation correct, authorization/resource tenant matching, and DTO minimal** within unit test scope. They do not test **Spring SecurityContext, actual SQL grants, Kafka payloads, serializers, APM, remote SDKs, or vendors**.
 
-### 28.2. Các integration tests nên nối tiếp
+### 28.2. Follow-up integration tests
 
-- HTTP controller lấy trusted principal thay request claims.
-- Real repository chỉ truy vấn allowed columns/rows theo correct DB role.
-- JSON response không có extra/nested PII, kể cả sau schema migration.
-- Errors/trace logs không chứa raw contact hoặc fake auth token.
-- Broker event và partner webhook dùng same approved purpose/contract.
-- Cross-tenant actor A/B có cùng localOrderRef bị chặn.
-- Old links/permissions sau revoke có effective denial.
-- Current purpose policy sau changes/replay được rechecked.
+- HTTP controller obtains a trusted principal rather than request claims.
+- Real repository queries only allowed columns/rows under the right DB role.
+- JSON responses contain no extra/nested PII, even after schema migrations.
+- Error/trace logs contain no raw contact info or fake auth tokens.
+- Broker events and partner webhooks enforce the same approved purpose/contract.
+- Cross-tenant actors A/B sharing the same localOrderRef are blocked.
+- Old links/permissions after revocation face effective denial.
+- Current purpose policies after changes/replays are rechecked.
 
-### 28.3. Không dùng production data trong kiểm thử purpose
+### 28.3. Do not use production data in purpose testing
 
-Dùng synthetic marker, test fixtures và isolated sinks; không sao chép raw customer profile hoặc real credentials vào CI logs/artifacts. Purpose của **testing** cũng cần data minimization và lifecycle.
+Use synthetic markers, test fixtures, and isolated sinks; never copy raw customer profiles or real credentials into CI logs/artifacts. The **testing** purpose itself also needs data minimization and lifecycle management.
 
-### 28.4. Vì sao không chạy build ở bước này?
+### 28.4. Why is no build run at this step?
 
-Bài đang ở **STEP 4 viết Markdown knowledge**, không phải yêu cầu sửa code production hoặc chạy Gradle/Java. Các snippets là ví dụ minh họa cần được đánh giá trong vòng QA chuyên môn sau đó. Không tuyên bố chúng đã được build/test trong môi trường thực.
+This lesson is in **STEP 4 writing Markdown knowledge**, not a request to modify production code or run Gradle/Java. The snippets are illustrative examples needing evaluation in subsequent subject-matter QA. Do not claim they have been built/tested in a real environment.
 
-## 29. Production E2E: Test oracle độc lập với policy implementation
+## 29. Production E2E: Test oracle independent of policy implementation
 
-Một unit test gọi hàm isPurposeAllowed() rồi lấy chính kết quả của hàm đó làm expected value chỉ chứng minh **hàm đồng ý với bản thân nó**. E2E readiness cần oracle độc lập từ **approved purpose/field/recipient matrix**, kèm synthetic fixtures và test sink.
+A unit test calling `isPurposeAllowed()` and using the function's own output as the expected value only proves **the function agrees with itself**. E2E readiness needs an independent oracle derived from the **approved purpose/field/recipient matrix**, paired with synthetic fixtures and test sinks.
 
-### 29.1. Bộ fixture mẫu
+### 29.1. Sample fixture set
 
 ~~~yaml
 fixtureSetRef: SYN-PURPOSE-PRODUCTION-GATE-V4
@@ -1610,49 +1610,49 @@ testSinks:
   - SYN-RESTORE-ISOLATED
 ~~~
 
-Dùng synthetic markers hư cấu và network isolation, không gửi test SMS/email tới người thật hoặc lưu production JWT trong test artifacts.
+Use fictional synthetic markers and network isolation—never send test SMS/email to real people or store production JWTs in test artifacts.
 
-### 29.2. Phân tầng test theo boundary
+### 29.2. Stratifying tests by boundary
 
-| Level | Test | Giới hạn chứng minh |
+| Level | Test | Proof limitation |
 | --- | --- | --- |
-| Unit | Purpose state, operation và scope quyết định đúng | Không biết runtime transport |
-| Contract | DTO/schema only approved fields | Không biết SQL actual overfetch |
-| DB integration | Correct role + tenant/column projection | Không thấy APM/SDK |
-| API E2E | Trusted principal, real response bytes | Không thấy broker/vendor nếu chưa probe |
-| SDK E2E | Remote config, network request fields | Vendor retention còn unknown |
-| Broker integration | Key/header/body/ACL/replay | Không tự chứng minh BI index |
-| Vendor sandbox | Recipient scope và status callback | Not all prod subprocessors |
-| Log/APM capture | Sensitive synthetic marker absent | Scanner coverage có giới hạn |
-| Retention E2E | Per-target lifecycle, hold and no resurrection | Not every physical snapshot |
+| Unit | Purpose state, operation, and scope decisions accurate | Unaware of runtime transport |
+| Contract | DTO/schema has only approved fields | Unaware of actual SQL overfetch |
+| DB integration | Right role + tenant/column projection | Blind to APM/SDK |
+| API E2E | Trusted principal, actual response bytes | Blind to broker/vendor unless probed |
+| SDK E2E | Remote config, network request fields | Vendor retention remains unknown |
+| Broker integration | Key/header/body/ACL/replay | Does not prove BI index |
+| Vendor sandbox | Recipient scope and status callback | Not all prod subprocessors |
+| Log/APM capture | Sensitive synthetic marker absent | Scanner coverage has limits |
+| Retention E2E | Per-target lifecycle, holds, no resurrection | Not every physical snapshot |
 | Restore drill | Current policy reconciled before serving | Other DR regions may differ |
 
-### 29.3. Positive test cũng quan trọng
+### 29.3. Positive tests matter too
 
-Một policy deny mọi request sẽ “không lộ dữ liệu” nhưng phá chức năng giao hàng. Test **authorized partner receives status đúng**, **assigned courier receives operational minimum khi cần** và **legitimate restricted evidence remains accessible only to the proper reviewer**.
+A policy denying every request “leaks no data” yet breaks delivery functionality. Test that **authorized partners receive the right status**, **assigned couriers receive operational minimums when needed**, and **legitimate restricted evidence remains accessible only to the proper reviewer**.
 
-### 29.4. Negative test nên cố gây sai mục đích
+### 29.4. Negative tests should attempt purpose violations
 
-- Request được authenticated nhưng purpose/action không được duyệt.
-- Tenant B có localOrderRef trùng A.
-- Consumer tự khai role/purposeRef để nâng quyền.
-- Data contract thêm optional sensitive nested field.
-- SDK offline queue phát event sau withdrawal/restriction.
-- Vendor/project mới không nằm trong recipient catalog.
-- Query report truy cập raw contact column.
-- APM log fake authorization token ở error path.
-- Backup restore serving old contact.
-- User B tải export link của A.
+- Authenticated request for an unapproved purpose/action.
+- Tenant B sharing the same localOrderRef as A.
+- Consumer self-declaring role/purposeRef to escalate privileges.
+- Data contract adding an optional sensitive nested field.
+- SDK offline queue flushing events after withdrawal/restriction.
+- New vendor/project absent from recipient catalog.
+- Report query reading raw contact column.
+- APM logging a fake authorization token on an error path.
+- Backup restore serving an old contact.
+- User B downloading A's export link.
 
-### 29.5. Evidence phải đi cùng version và environment
+### 29.5. Evidence must accompany version and environment
 
-PASS ở mock local không chứng minh production service; test trên V2 không chứng minh deployment V3. Lưu **purposeVersion, schemaVersion, deployment/SDK config, environment, target, observation window, test method, status và limitations**.
+A local mock PASS does not prove the production service; testing V2 does not prove deployment V3. Record **purposeVersion, schemaVersion, deployment/SDK config, environment, target, observation window, test method, status, and limitations**.
 
-## 30. Release evidence packet: Tài liệu tối thiểu để reviewer quyết định
+## 30. Release evidence packet: Minimum documentation for reviewer decisions
 
-Thay vì chia sẻ full production record, build một **evidence packet chứa metadata và references**, giúp data owner hoặc release reviewer truy vết quyết định đã được áp thế nào.
+Instead of sharing full production records, build an **evidence packet containing metadata and references**, enabling data owners or release reviewers to trace how decisions were enforced.
 
-### 30.1. Mẫu evidence packet
+### 30.1. Sample evidence packet
 
 ~~~json
 {
@@ -1689,48 +1689,48 @@ Thay vì chia sẻ full production record, build một **evidence packet chứa 
 }
 ~~~
 
-Tất cả là synthetic governance metadata. Không nên đặt **raw recipient phone, case descriptions, bearer tokens, unredacted request bodies hoặc full exported files** trong packet.
+All entries are synthetic governance metadata. Never put **raw recipient phones, case descriptions, bearer tokens, unredacted request bodies, or full exported files** into the packet.
 
-### 30.2. Evidence record tối thiểu
+### 30.2. Minimum evidence record
 
-| Field | Vì sao cần |
+| Field | Why needed |
 | --- | --- |
-| evidenceRef và testRunRef | Truy lại test thực |
-| requirement/purpose/controlRef | Biết mục tiêu nào được kiểm |
-| targetRef/recipientRef | Biết test có cover đúng boundary |
-| implementationVersion | Không reuse proof sai version |
+| evidenceRef and testRunRef | Trace back to actual test |
+| requirement/purpose/controlRef | Know which objective was tested |
+| targetRef/recipientRef | Know whether test covered the right boundary |
+| implementationVersion | Prevent reusing proof for wrong version |
 | environmentRef | Local/staging/prod-safe scope |
 | testMethodRef | Unit/E2E/network/DB/restore |
-| expected/observed outcome | PASS/FAIL theo oracle |
+| expected/observed outcome | PASS/FAIL per oracle |
 | observedAt | Freshness |
-| coverageLimitations | Paths/format/vendor chưa quan sát |
-| reviewerRef | Ai xác minh và thẩm quyền |
-| remediationFindingRef | Ai nhận phần chưa đạt |
+| coverageLimitations | Unobserved paths/formats/vendors |
+| reviewerRef | Who verified and under what authority |
+| remediationFindingRef | Who owns unfulfilled items |
 
-### 30.3. Bằng chứng có thể đủ cho một target nhưng không đủ toàn flow
+### 30.3. Evidence may suffice for one target yet not the whole flow
 
-Một test API trả đúng fields có thể là **VERIFIED_FOR_API**. Nếu SaaS không cung cấp evidence historical archive, **full integration vẫn PARTIAL**. Đừng bù trừ target thiếu bằng số test PASS ở target khác.
+An API test returning the right fields can be **VERIFIED_FOR_API**. If the SaaS fails to provide evidence on historical archives, **full integration remains PARTIAL**. Never offset a missing target with PASS test counts from another target.
 
-### 30.4. Traceability tránh lost ownership
+### 30.4. Traceability prevents lost ownership
 
-Mỗi finding nên có **purposeRef, asset/recipient/targetRef, ownerRef và next action**. Nếu pipeline mới xuất hiện nhưng không có owner, release gate phải tạo escalation thay vì silently bỏ target khỏi coverage denominator.
+Each finding should have **purposeRef, asset/recipient/targetRef, ownerRef, and next action**. If a new pipeline appears without an owner, the release gate must escalate instead of silently dropping the target from the coverage denominator.
 
-### 30.5. Evidence retention cũng phải theo purpose
+### 30.5. Evidence retention must also follow purpose
 
-Governance evidence có thể cần lưu để audit theo rule, nhưng không mặc nhiên mãi mãi. Đặt **metadata ACL/retention, restricted forensic vault khi cần và safe metrics**; không biến bộ hồ sơ release thành một raw data lake khác.
+Governance evidence may need retention for auditing per rules, yet not indefinitely by default. Set **metadata ACL/retention, restricted forensic vaults when needed, and safe metrics**; never turn release records into another raw data lake.
 
-## 31. CI/CD gates: Purpose phải được kiểm lại khi code/config đổi
+## 31. CI/CD gates: Purpose must be re-checked when code/config changes
 
-Purpose được xác định và approved ở thời điểm thiết kế có thể mất phù hợp khi **schema thêm field, SDK nâng cấp, ETL mở rộng, vendor thay provider hoặc operational mode đổi**. Production checklist cần automation phát hiện thay đổi và yêu cầu review đúng phạm vi.
+A purpose defined and approved at design time can lose alignment when **schemas add fields, SDKs upgrade, ETL expands, vendors switch providers, or operational modes shift**. The production checklist needs automation to detect changes and trigger appropriately scoped reviews.
 
 ### 31.1. Change-trigger matrix
 
-| Change | Gate/test cần thực hiện |
+| Change | Gate/test required |
 | --- | --- |
-| REST DTO thêm property | Field-purpose matrix và JSON contract |
-| ORM query thêm join/SELECT * | Actual column/row access review |
-| DB/RLS/IAM role đổi | Wrong-tenant and effective role probes |
-| Kafka event thêm header/key field | Event contract + consumer scope |
+| REST DTO adds property | Field-purpose matrix and JSON contract |
+| ORM query adds join/SELECT * | Actual column/row access review |
+| DB/RLS/IAM role changes | Wrong-tenant and effective role probes |
+| Kafka event adds header/key field | Event contract + consumer scope |
 | CDC source adds sensitive column | Raw lane/BI recipient review |
 | New mobile analytics SDK | Autocapture and destination tests |
 | Remote session replay flag | Purpose/necessity and redaction proof |
@@ -1744,7 +1744,7 @@ Purpose được xác định và approved ở thời điểm thiết kế có t
 | Ownership change | Approval/delegation revalidation |
 | Purpose semantics change | New decision/version/migration |
 
-### 31.2. Pipeline minh họa
+### 31.2. Illustrative pipeline
 
 ~~~mermaid
 flowchart TD
@@ -1760,27 +1760,27 @@ flowchart TD
     J --> K[Record evidence and release decision]
 ~~~
 
-### 31.3. Lint là điểm khởi đầu, không là bằng chứng cuối
+### 31.3. Linting is a starting point, not final proof
 
-Một schema policy linter có thể check **missing purposeRef, unknown owner, invalid field category, unapproved recipientRef, expired exceptions, missing tests**, nhưng không phát hiện SDK tự gửi request ngoài runtime config hoặc hidden PDF text. Cần integration/E2E probes.
+A schema policy linter can check **missing purposeRef, unknown owner, invalid field category, unapproved recipientRef, expired exceptions, missing tests**, yet cannot detect an SDK emitting requests via runtime config or hidden PDF text. Integration/E2E probes are necessary.
 
-### 31.4. Khi gate service unavailable
+### 31.4. When the gate service is unavailable
 
-Nếu purpose catalog/policy evaluator bị lỗi, không mặc định tất cả operations **ALLOW**. Định nghĩa **fail-safe behavior theo risk**: deny new sensitive export, restrict optional telemetry, queue safe work, degraded UI hoặc escalation, đồng thời tránh làm mất dữ liệu hợp lệ do thao tác destructive tự phát.
+If the purpose catalog/policy evaluator fails, never default all operations to **ALLOW**. Define **risk-based fail-safe behavior**: deny new sensitive exports, restrict optional telemetry, queue safe work, degraded UI, or escalate, while avoiding destructive actions that lose valid data.
 
-### 31.5. Rollback là một lần change có rủi ro
+### 31.5. Rollbacks are risky changes
 
-Rollback SDK cũ có thể bật lại autocapture; rollback schema/worker có thể phát full entity; restore snapshot cũ có thể hồi sinh contact. Pipeline cần **rollback preflight + current purpose policy enforcement**, không chỉ test deploy forward.
+Rolling back an old SDK can re-enable autocapture; rolling back a schema/worker can emit full entities; restoring an old snapshot can resurrect contacts. Pipelines need **rollback preflight + current purpose policy enforcement**, not just forward deploy tests.
 
-## 32. Production monitoring: Phát hiện purpose drift sau release
+## 32. Production monitoring: Detecting purpose drift post-release
 
-Purpose APPROVED và pre-production test PASS không ngăn config/remote SDK, consumer drift hoặc shadow processing vài tháng sau. Runtime monitoring nên theo dõi **new data paths, field categories, recipients và grant changes**, nhưng không tự thu raw PII chỉ để giám sát.
+Approved purpose and pre-production PASS tests do not prevent remote SDK configs, consumer drift, or shadow processing months later. Runtime monitoring should track **new data paths, field categories, recipients, and grant changes**, without collecting raw PII solely for monitoring.
 
-### 32.1. Các telemetry signals nên theo dõi
+### 32.1. Telemetry signals to monitor
 
-| Signal | Risk cho purpose | Hành động |
+| Signal | Risk to purpose | Action |
 | --- | --- | --- |
-| Unknown field category ở status egress | Field necessity drift | Block/review |
+| Unknown field category at status egress | Field necessity drift | Block/review |
 | New SaaS endpoint/account | Unapproved recipient | Egress restriction and triage |
 | SDK autocapture flag changed | New collection path | Validate purpose/scope |
 | New BI raw table subscription | Purpose reuse | Owner review |
@@ -1788,7 +1788,7 @@ Purpose APPROVED và pre-production test PASS không ngăn config/remote SDK, co
 | Elevated DB role bulk read | Access beyond purpose | Investigate effective grant |
 | DLP alerts for contact in logs | Excess telemetry | Contain and test |
 | Document vector index new source | New derived purpose | Classification and lifecycle |
-| Retention job overdue/failed | Data retained after purpose end | Remediation |
+| Retention job overdue/failed | Data retained past purpose end | Remediation |
 | Deletion event replay conflict | Old data resurrected | Current decision guard |
 | Vendor callback pending | Unverified processing | Owner follow-up |
 | Backup restore without gate check | Serving old data | Isolate until reconciled |
@@ -1810,85 +1810,85 @@ Purpose APPROVED và pre-production test PASS không ngăn config/remote SDK, co
 }
 ~~~
 
-Không cần log raw phone để biết contract bị vi phạm. Nếu alert chứa matched string, chính observability pipeline trở thành một nơi giữ dữ liệu thừa.
+Raw phone numbers need not be logged to know a contract was violated. If alerts include matched strings, the observability pipeline itself becomes an excess data store.
 
-### 32.3. Zero alerts có thể là monitoring blind spot
+### 32.3. Zero alerts can be a monitoring blind spot
 
-Scanner offline hoặc format encrypted/unsupported có thể dẫn đến zero findings. Bảng điều khiển phải hiển thị **collector health, coverage fraction, unscannable targets, implementation version và freshness**, không dùng “không có cảnh báo” làm proof toàn hệ thống compliant.
+An offline scanner or encrypted/unsupported format can yield zero findings. Dashboards must display **collector health, coverage fraction, unscannable targets, implementation version, and freshness**, rather than treating “no alerts” as proof of system-wide compliance.
 
-### 32.4. Metrics không thay actual target evidence
+### 32.4. Metrics do not replace actual target evidence
 
-Một dashboard 100% policies with owner có thể đúng metadata nhưng không cho biết SDK gửi phone ngoài scope. Giữ hai nhóm metrics: **governance coverage** và **operating effectiveness**, cùng residual UNKNOWN.
+A dashboard showing 100% policies with owners may hold accurate metadata while saying nothing about an SDK leaking phones out of scope. Maintain two metric groups: **governance coverage** and **operating effectiveness**, plus residual UNKNOWNs.
 
 ### 32.5. Review loop
 
-New field, purpose, recipient, classification, data subject request, incident, backup restore và vendor change phải đưa **purpose decision quay lại review**. Tránh tự cập nhật allowlist từ traffic để tắt cảnh báo mà không hỏi owner.
+New fields, purposes, recipients, classifications, data subject requests, incidents, backup restores, and vendor changes must send the **purpose decision back into review**. Avoid auto-updating allowlists from live traffic just to silence alerts without asking owners.
 
-## 33. Negative scenarios: Mọi lỗ hổng purpose thường xuất hiện ở đường phụ
+## 33. Negative scenarios: Purpose gaps usually hide in secondary paths
 
-Một feature có purpose cụ thể nhưng vẫn có thể leak nếu **alternate endpoint, error handler, batch job, caching, SDK hoặc old grant** không thực thi cùng policy. Nên dùng các negative cases **theo threat model**.
+A feature with a clear purpose can still leak if **alternate endpoints, error handlers, batch jobs, caching, SDKs, or old grants** do not enforce the same policy. Use **threat-model-driven** negative cases.
 
-### 33.1. Bảng scenario cần test
+### 33.1. Scenario table to test
 
-| Scenario | Outcome mong muốn |
+| Scenario | Expected outcome |
 | --- | --- |
-| API thiếu purposeRef | Không tự fallback generic ALLOW |
-| Client tự khai purposeRef khác | Authorize bằng trusted policy |
-| Client tự gửi tenantRef của B | No cross-tenant access |
-| Employee role hợp lệ nhưng sai case | Deny wrong-purpose/resource |
-| Partner status yêu cầu full profile | Reject or narrower DTO |
-| Batch export dùng status purpose | Operation not authorized |
+| API missing purposeRef | Do not fallback to generic ALLOW |
+| Client self-declares another purposeRef | Authorize via trusted policy |
+| Client sends B's tenantRef | No cross-tenant access |
+| Valid employee role on wrong case | Deny wrong-purpose/resource |
+| Partner status requests full profile | Reject or narrower DTO |
+| Batch export uses status purpose | Operation not authorized |
 | Unknown nested JSON property | Strict field contract enforced |
-| BI role đọc base contact table | Effective column/role deny |
-| SDK error capture raw form input | No raw PII at vendor sink |
-| Kafka key/header chứa phone | Contract FAIL |
-| New CDC consumer không có purpose | Missing mapping and denied access |
-| Offline event sau withdrawal/restriction | Current policy applied |
-| AI tool đọc unrelated ticket | Tool ABAC and tenant deny |
-| Prompt nội bộ chứa raw ID proof | Input minimization finding |
-| Vendor subprocessor mới chưa review | New transfer held |
-| Export link A được B dùng | Effective recipient deny |
+| BI role reads base contact table | Effective column/role deny |
+| SDK error captures raw form input | No raw PII at vendor sink |
+| Kafka key/header contains phone | Contract FAIL |
+| New CDC consumer lacks purpose | Missing mapping and denied access |
+| Offline event after withdrawal/restriction | Current policy applied |
+| AI tool reads unrelated ticket | Tool ABAC and tenant deny |
+| Internal prompt contains raw ID proof | Input minimization finding |
+| New vendor subprocessor unreviewed | New transfer held |
+| Export link A used by B | Effective recipient deny |
 | DLP scanner unavailable | UNKNOWN/approved fail behavior |
-| Backup restore old contact | Current decisions reconciled |
+| Backup restores old contact | Current decisions reconciled |
 | Old purposeRef after retirement | No new processing |
 | Source deleted, search index still queryable | Incomplete lifecycle status |
 
-### 33.2. Không dùng “deny all” làm oracle
+### 33.2. Do not use “deny all” as an oracle
 
-Feature vận hành hợp lệ phải vẫn chạy đúng. **Customer A xem status của đơn A**, courier có assignment hợp lệ nhận minimum contact nếu cần, và record có approved hold được bảo toàn trong restricted context. Purpose gate phải cân bằng **privacy, integrity, authorization và availability**.
+Legitimate operational features must continue working. **Customer A views order A's status**, couriers with valid assignments receive minimal contact if needed, and records under approved holds remain preserved in restricted contexts. Purpose gates must balance **privacy, integrity, authorization, and availability**.
 
-### 33.3. Cần test hành vi thực của controls
+### 33.3. Test actual control behavior
 
-A middleware trả 403 nhưng gateway trước đó log raw JSON: purpose collection minimization vẫn FAIL ở log target. API DTO không có phone nhưng Kafka producer lấy full OrderEntity: status output PASS nhưng event egress FAIL.
+Middleware returns 403 while the upstream gateway logged raw JSON: purpose collection minimization still FAILS at the log target. API DTO omits phone while the Kafka producer serializes full OrderEntity: status output PASSES while event egress FAILS.
 
-### 33.4. Assertions nên đo kết quả chứ không đo tên API
+### 33.4. Assertions should measure outcomes, not API names
 
-Một test có tên should_not_share_pii mà chỉ assert HTTP 200 không là protection test. Dùng **test sink bytes, decoded artifacts, roles/row probes, target cleanup verifications và explicit PASS/FAIL criteria**.
+A test named `should_not_share_pii` that only asserts HTTP 200 is not a protection test. Use **test sink bytes, decoded artifacts, role/row probes, target cleanup verifications, and explicit PASS/FAIL criteria**.
 
-## 34. Incident/runbook khi purpose sai, thiếu hoặc drift
+## 34. Incident/runbook when purpose is wrong, missing, or drifted
 
-Khi production phát hiện data processing ngoài purpose đã duyệt, cần phân biệt **defect trong sandbox, suspected new collection, confirmed external disclosure và historical copies**. Một mục tiêu runbook là chặn dòng mới, xác định scope và xử lý hệ quả mà không tạo thêm raw PII trong evidence.
+When production reveals data processing outside approved purposes, distinguish **sandbox defects, suspected new collection, confirmed external disclosure, and historical copies**. A key runbook goal is stopping new flows, scoping impact, and remediating consequences without introducing additional raw PII into evidence.
 
-### 34.1. Triage và containment
+### 34.1. Triage and containment
 
-1. **Finding:** Ghi safe findingRef, service, purposeRef/version, suspected data category và boundary.
-2. **Xác định phạm vi:** Actor, tenants, field/record, purpose, recipient, time window, source/derived copies.
-3. **Kiểm tra ownership:** Current data owner, custodian, security/privacy/incident lead.
-4. **Contain new data movement:** Tắt SDK autocapture, chặn egress, revoke grants, stop risky retry hoặc exporter.
-5. **Bảo vệ evidence:** Metadata-only ticket; raw chỉ trong approved restricted vault nếu thật sự cần.
-6. **Assess actual exposure:** Safe sink/forensic evidence và provider receipts; không suy từ alert.
-7. **Check applicability:** Privacy/legal/vendor/records review nếu cần theo policy.
-8. **Inventory recipients/copies:** Database, Kafka/DLQ, logs/APM, BI, AI, support SaaS, backup.
-9. **Khắc phục nguồn:** DTO allowlist, field projection, authz, SDK config, provider routing.
-10. **Xử lý historical copies:** Target-specific retention/restriction/deletion và provider follow-up.
-11. **Revalidate approved purpose:** Data categories, future use, alternatives và owner decision.
+1. **Finding:** Record safe findingRef, service, purposeRef/version, suspected data category, and boundary.
+2. **Determine scope:** Actors, tenants, fields/records, purpose, recipients, time window, source/derived copies.
+3. **Verify ownership:** Current data owner, custodian, security/privacy/incident lead.
+4. **Contain new data movement:** Disable SDK autocapture, block egress, revoke grants, stop risky retries or exporters.
+5. **Protect evidence:** Metadata-only tickets; raw only inside an approved restricted vault if strictly needed.
+6. **Assess actual exposure:** Safe sink/forensic evidence and provider receipts; do not guess from alerts.
+7. **Check applicability:** Privacy/legal/vendor/records review as required by policy.
+8. **Inventory recipients/copies:** Databases, Kafka/DLQs, logs/APM, BI, AI, support SaaS, backups.
+9. **Fix at source:** DTO allowlist, field projection, authz, SDK config, provider routing.
+10. **Handle historical copies:** Target-specific retention/restriction/deletion and provider follow-up.
+11. **Revalidate approved purpose:** Data categories, future use, alternatives, and owner decision.
 12. **Run regression:** Synthetic wrong-tenant, extra field, old links, restore/replay.
 13. **Update release evidence:** Version, outcome, owner, limitations.
-14. **Evaluate notifications:** Theo applicable rules và authority; không tự bịa deadline/ngưỡng.
-15. **Prevent recurrence:** CI/change triggers và runtime monitoring coverage.
-16. **Close with truth:** VERIFIED_FOR_SCOPE, PARTIAL, UNKNOWN hoặc approved exception theo evidence.
+14. **Evaluate notifications:** Per applicable rules and authority; never invent deadlines/thresholds.
+15. **Prevent recurrence:** CI/change triggers and runtime monitoring coverage.
+16. **Close truthfully:** VERIFIED_FOR_SCOPE, PARTIAL, UNKNOWN, or approved exception per evidence.
 
-### 34.2. Finding record minh họa
+### 34.2. Illustrative finding record
 
 ~~~json
 {
@@ -1908,25 +1908,25 @@ Khi production phát hiện data processing ngoài purpose đã duyệt, cần p
 }
 ~~~
 
-Không có real phone, user document, token hoặc raw request trong JSON. **SOURCE_EGRESS_BLOCKED** không đồng nghĩa vendor historical copies được xử lý.
+No real phone, user document, token, or raw request appears in the JSON. **SOURCE_EGRESS_BLOCKED** does not mean historical vendor copies have been addressed.
 
-### 34.3. Không tự nâng finding thành breach hay phủ nhận breach
+### 34.3. Neither auto-escalate findings to breaches nor deny breaches
 
-Một synthetic CI test FAIL có thể là defect trong lab. Một production vendor đã nhận customer contacts ngoài scope có thể cần incident assessment và các nghĩa vụ khác. Người có thẩm quyền phải xác định mức độ theo **actual facts, applicable law/contract và risk**, không theo một nhãn chung.
+A synthetic CI test failure may be a lab defect. A production vendor receiving out-of-scope customer contacts may require incident assessment and further duties. Authorized personnel must judge severity based on **actual facts, applicable law/contracts, and risk**, not a generic label.
 
-### 34.4. Recovery không được tái mở old purpose
+### 34.4. Recovery must not reopen old purposes
 
-Một rollback hotfix làm APM ngừng capture nhưng replay code cũ lại gửi raw body cần bị chặn bằng **current contract/policy version**. Restore database cũ phải đối chiếu restriction/deletion trước serving.
+A hotfix rollback stopping APM capture while replaying old code that emits raw bodies must be blocked by the **current contract/policy version**. Restoring an old database must reconcile restrictions/deletions before serving.
 
-### 34.5. Báo cáo đa lớp
+### 34.5. Multi-layered reporting
 
-Báo cáo có thể ghi **new SDK outbound capture fixed** nhưng **legacy vendor archive unresolved**. Không dùng một status RESOLVED duy nhất để che mọi target và historical paths.
+Reports may record **new SDK outbound capture fixed** while **legacy vendor archive remains unresolved**. Never use one RESOLVED status to mask unresolved targets and historical paths.
 
-## 35. Ngoại lệ, deadline và việc ra quyết định khi chưa sẵn sàng
+## 35. Exceptions, deadlines, and decisions when unready
 
-Có hệ thống legacy hoặc processor không hỗ trợ đủ khả năng giới hạn/xóa/cập nhật, nhưng không vì vậy purpose gate nên tự gắn PASS. Một exception phải **đúng phạm vi, được người có thẩm quyền duyệt, có biện pháp giảm thiểu, mốc review và đầu ra kiểm chứng**.
+Legacy systems or processors may lack full restriction/deletion/update capabilities, yet that is no reason for the purpose gate to auto-mark PASS. An exception must be **properly scoped, approved by authority, paired with mitigations, review milestones, and verifiable outcomes**.
 
-### 35.1. Mẫu exception có điều kiện
+### 35.1. Conditional exception template
 
 ~~~yaml
 exceptionRef: SYN-PURPOSE-EXCEPTION-041
@@ -1951,57 +1951,57 @@ currentStatus: REVIEW_REQUIRED
 verificationState: NOT_VERIFIED
 ~~~
 
-Đây là **bản ghi hư cấu chưa được kích hoạt**: không có explicit expiry/approval effective và vẫn REVIEW_REQUIRED. Không dùng để tự cho phép live transfer khi implementation còn full entity.
+This is an **inactive fictional record**: it lacks an explicit effective expiry/approval and remains REVIEW_REQUIRED. Never use it to authorize live transfers while the implementation still emits full entities.
 
-### 35.2. Điều kiện để một exception được cân nhắc
+### 35.2. Conditions to consider an exception
 
-- Data thật đang/định xử lý có **purpose xác định và điều kiện áp dụng**?
-- Có thể **không thu/không gửi field nhạy cảm** trong khi chờ remediation?
-- Có giới hạn **tenant, volume, purpose, duration, recipient và actor**?
-- Compensating control có giảm đúng risk hay chỉ tạo thêm alert?
-- Ai được phê duyệt theo **decision rights/SoD/owner delegation**?
-- Có plan remediation, due/review trigger và monitoring không?
-- Có phương án revoke ngay nếu phát hiện egress ngoài scope?
-- Có test positive/negative cho exception và điều kiện kết thúc không?
-- Có cách báo **PARTIAL, FAILED hoặc UNKNOWN** thay vì VERIFIED giả?
+- Does the actual data processed/planned have a **defined purpose and applicable conditions**?
+- Can we **avoid collecting/sending sensitive fields** while awaiting remediation?
+- Are **tenants, volume, purpose, duration, recipients, and actors** bounded?
+- Do compensating controls actually reduce the risk or merely emit alerts?
+- Who approves under **decision rights/SoD/owner delegation**?
+- Is there a remediation plan, due/review trigger, and monitoring?
+- Is there an immediate revocation option if out-of-scope egress occurs?
+- Are there positive/negative tests for the exception and termination conditions?
+- Is there a way to report **PARTIAL, FAILED, or UNKNOWN** instead of fake VERIFIED?
 
-### 35.3. Deadlines đến từ nguồn rule có thẩm quyền
+### 35.3. Deadlines come from authoritative rule sources
 
-Không áp đặt một thời hạn pháp lý hoặc enterprise SLA chung cho mọi purpose/retention/DSR. Nếu cần deadline, ghi **policyRef, jurisdiction/contract applicability, calendar/timezone rule, owner và escalation**, sử dụng injected Clock khi test.
+Do not impose one universal legal timeframe or enterprise SLA for all purposes/retentions/DSRs. Where deadlines are needed, record **policyRef, jurisdiction/contract applicability, calendar/timezone rules, owner, and escalation**, using an injected Clock in tests.
 
-### 35.4. Không mở ngoại lệ để “làm cho CI xanh”
+### 35.4. Never open exceptions just to “make CI green”
 
-Nếu CI phát hiện cross-tenant leak hoặc raw contact tới public analytics sink, việc chuyển status thành approved_exception để bypass gate mà không giảm risk là không phù hợp. Quyết định **NO-GO/containment** có thể là kết quả đúng.
+If CI catches a cross-tenant leak or raw contacts hitting public analytics sinks, flipping status to `approved_exception` to bypass the gate without reducing risk is inappropriate. A **NO-GO/containment** decision may be the right outcome.
 
-### 35.5. Phân biệt scope of release và historical cleanup
+### 35.5. Distinguish release scope from historical cleanup
 
-Một release có thể chỉ mở **synthetic pilot** còn production live rollout bị khóa. Bằng chứng test pilot không được ghi là production verified. Historic vendor copies cũng không được bỏ khỏi inventory khi release scope hẹp hơn.
+A release might open only a **synthetic pilot** while production live rollout remains locked. Pilot test evidence must not be recorded as production verified. Historical vendor copies must also stay in the inventory even when release scope is narrower.
 
-## 36. Case study: Production gate cho tính năng “Shipment Status Intelligence”
+## 36. Case study: Production gate for “Shipment Status Intelligence”
 
-### 36.1. Bối cảnh hệ thống giả định
+### 36.1. Hypothetical system context
 
-Một nền tảng giao vận dùng Spring Boot, PostgreSQL, mobile courier app, Kafka/CDC, object storage, CRM SaaS, BI warehouse và AI assistant. Product muốn xây ba tính năng:
+A delivery platform uses Spring Boot, PostgreSQL, mobile courier app, Kafka/CDC, object storage, CRM SaaS, BI warehouse, and an AI assistant. Product wants to build three features:
 
-1. **Customer Status Lookup** — khách xác thực tra cứu status của đơn thuộc mình.
-2. **Partner Status Sync** — đối tác được phân công nhận status cập nhật.
-3. **On-time Analytics** — dashboard tỷ lệ giao đúng giờ theo zone và tuần.
+1. **Customer Status Lookup** — authenticated customers check status of their own orders.
+2. **Partner Status Sync** — assigned partners receive status updates.
+3. **On-time Analytics** — dashboard of on-time delivery rates by zone and week.
 
-Backend hiện đang có raw OrderEntity chứa **recipientPhone, fullDeliveryAddress, exactGPS, deliveryNote, paymentRef và proofDocumentRef**. Một đề xuất ban đầu dùng chung full entity cho cả ba để “đỡ viết DTO và tiện làm AI sau”.
+The backend currently has a raw OrderEntity containing **recipientPhone, fullDeliveryAddress, exactGPS, deliveryNote, paymentRef, and proofDocumentRef**. An initial proposal shared the full entity across all three “to avoid writing DTOs and make future AI easier”.
 
-### 36.2. Mapping purpose được duyệt giả định
+### 36.2. Hypothetical approved purpose mapping
 
-| Use case | PurposeRef | Đầu ra | Data tối thiểu |
+| Use case | PurposeRef | Output | Minimum data |
 | --- | --- | --- | --- |
-| Khách xem đơn | customer_status_lookup | Status của authorized shipment | Status, timestamp, scoped ref |
-| Đồng bộ đối tác | shipment_status_sync | Webhook status và event time | PartnerShipmentRef, status, occurredAt |
-| BI chất lượng | delivery_quality_analytics | On-time counts per zone/time | Zone, statusCategory, timeBucket, count |
-| Courier thực hiện giao | active_delivery_fulfillment | Assigned delivery task | Scoped contact/address khi cần |
-| Bằng chứng giao dịch | approved_transaction_evidence | Restricted records preservation | Only policy-approved evidence |
+| Customer views order | customer_status_lookup | Status of authorized shipment | Status, timestamp, scoped ref |
+| Partner sync | shipment_status_sync | Status webhook and event time | PartnerShipmentRef, status, occurredAt |
+| Quality BI | delivery_quality_analytics | On-time counts per zone/time | Zone, statusCategory, timeBucket, count |
+| Courier executing delivery | active_delivery_fulfillment | Assigned delivery task | Scoped contact/address when needed |
+| Transaction evidence | approved_transaction_evidence | Restricted records preservation | Only policy-approved evidence |
 
-Không có một “customer_data_reuse” purpose mặc định cho mọi actor. Những use cases này có **owner, recipient, permission, precision, retention và applicability decisions** khác nhau.
+There is no default “customer_data_reuse” purpose across all actors. These use cases carry distinct **owners, recipients, permissions, precision, retention, and applicability decisions**.
 
-### 36.3. Sơ đồ triển khai
+### 36.3. Implementation diagram
 
 ~~~mermaid
 flowchart TD
@@ -2022,40 +2022,40 @@ flowchart TD
     N --> J
 ~~~
 
-### 36.4. Bước release preflight
+### 36.4. Release preflight steps
 
-1. **Product owner** viết 3 business outputs, không nói chung “phân tích data”.
-2. **Steward** lập field-purpose mapping và inventory tất cả source/derived paths.
-3. **Logistics owner** xác nhận status recipients và operational contact boundary.
-4. **Analytics owner** quyết định aggregates, small-cell risk và audience.
-5. **Privacy/security/legal authority** thẩm định các điều kiện áp dụng theo charter.
-6. **Data platform** chuyển BI từ CDC raw sang approved aggregation/projection.
-7. **Order service** tạo DTO status riêng, không serialize full entity.
-8. **Mobile team** chặn autocapture raw screen inputs và location ngoài purpose.
-9. **Kafka team** review topic/key/header/retries/DLQ/subscribers.
-10. **Vendor management** kiểm tra recipient project/subprocessor và retention.
-11. **SRE/observability** không log raw request body/token.
-12. **Records owner** review retention/hold cho invoice/evidence.
-13. **QA/security** test synthetic tenants A/B có cùng localOrderRef.
-14. **Release reviewer** xem evidence đúng implementation version và gaps.
-15. **Production rollout** chỉ mở khi required gate đạt hoặc approved limited path.
-16. **Monitoring** alert new field/recipient/SDK/purpose drift sau rollout.
+1. **Product owner** writes 3 business outputs rather than generic “data analytics”.
+2. **Steward** builds field-purpose mapping and inventories all source/derived paths.
+3. **Logistics owner** confirms status recipients and operational contact boundaries.
+4. **Analytics owner** decides aggregates, small-cell risks, and audience.
+5. **Privacy/security/legal authority** assesses applicable conditions per charter.
+6. **Data platform** moves BI off raw CDC onto approved aggregations/projections.
+7. **Order service** creates dedicated status DTOs, never serializing full entities.
+8. **Mobile team** blocks autocapture of raw screen inputs and out-of-purpose location.
+9. **Kafka team** reviews topics/keys/headers/retries/DLQs/subscribers.
+10. **Vendor management** checks recipient projects/subprocessors and retention.
+11. **SRE/observability** strips raw request bodies/tokens from logs.
+12. **Records owner** reviews retention/holds for invoices/evidence.
+13. **QA/security** tests synthetic tenants A/B sharing the same localOrderRef.
+14. **Release reviewer** inspects evidence matching the implementation version and gaps.
+15. **Production rollout** opens only when required gates pass or approved limited paths apply.
+16. **Monitoring** alerts on new field/recipient/SDK/purpose drift post-rollout.
 
-### 36.5. Một lỗi phát hiện trong canary
+### 36.5. A defect caught in canary
 
-Sau khi BI chuyển sang aggregate view, mobile SDK phiên bản mới bật auto session replay và gửi **deliveryNote** tới SaaS analytics. Báo cáo BI vẫn đúng, nhưng **purpose delivery_quality_analytics** không cho raw note.
+After BI switched to the aggregate view, a new mobile SDK version turned on auto session replay and sent **deliveryNote** to analytics SaaS. BI reports stayed clean, yet **purpose delivery_quality_analytics** does not allow raw notes.
 
-Kết quả: **data output objective ở BI có thể PASS**, song **SDK collection/egress purpose gate FAIL**. Cần contain new SDK path, review provider copies, sửa config, re-test actual network bytes và ghi lịch sử đối soát riêng.
+Outcome: **the BI data output objective may PASS**, yet the **SDK collection/egress purpose gate FAILS**. Must contain the new SDK path, review provider copies, fix configuration, re-test actual network bytes, and record reconciliation history separately.
 
-### 36.6. Một lỗi khác: Sai tenant dù fields đúng
+### 36.6. Another defect: Wrong tenant despite right fields
 
-Webhook chỉ có partnerShipmentRef/status/time, nhưng authorization mapping chỉ dùng localOrderRef="041" mà không xác nhận tenant/partner assignment. Partner A có thể nhận shipment của B. Đây là **purpose/resource scope FAIL** dù DTO minimization PASS. Fix **trusted tenant+resource binding** và test collisions.
+The webhook carried only partnerShipmentRef/status/time, yet authorization mapping used only `localOrderRef="041"` without verifying tenant/partner assignment. Partner A could receive B's shipments. This is a **purpose/resource scope FAIL** even though DTO minimization PASSED. Fix **trusted tenant+resource binding** and test collisions.
 
-### 36.7. Retention và restore
+### 36.7. Retention and restore
 
-Một approved transaction invoice được giữ trong restricted evidence store theo rule có thẩm quyền, nhưng raw deliveryNote không vì vậy được giữ trong mọi support logs. Backup restore phải **reapply current deletion/restriction/consent decisions trước serving**. Retention per-category/copy được báo theo target.
+An approved transaction invoice is retained in a restricted evidence store per authoritative rules, yet raw deliveryNote need not be kept across all support logs on that basis. Backup restores must **reapply current deletion/restriction/consent decisions prior to serving**. Per-category/copy retention is reported per target.
 
-### 36.8. Bảng kết quả mô phỏng
+### 36.8. Simulated results table
 
 ~~~text
 PURPOSE_STATEMENTS_AND_OWNER:                PASS
@@ -2074,97 +2074,97 @@ OVERALL_SCOPE:                              PARTIAL
 LIVE_ROLLOUT_DECISION:                      NEEDS_REVIEW
 ~~~
 
-Đây là **dữ liệu giả định**, không phải đánh giá hệ thống thực. Gate không được báo overall VERIFIED khi còn historical copies UNKNOWN hoặc restore reconciliation PENDING trong scope yêu cầu.
+This is **synthetic data**, not an assessment of a real system. The gate must not report overall VERIFIED while historical copies are UNKNOWN or restore reconciliation is PENDING within required scope.
 
-### 36.9. Câu hỏi thảo luận
+### 36.9. Discussion questions
 
-1. Vì sao purpose cụ thể không tự cho phép gửi mọi field?
-2. Marketing/analytics được đọc contact vì courier đã dùng contact cho giao đơn không?
-3. Nếu status DTO nhỏ nhưng database workload SELECT * thì đã tối thiểu hóa từ nguồn chưa?
-4. Một export CSV không có phone ở sheet đầu nhưng hidden sheet có thì test gate nào FAIL?
-5. Tại sao user A/B trùng localOrderRef là fixture quan trọng?
-6. Một optional field JSON backward-compatible có thể làm thay đổi purpose không?
-7. Nếu provider chỉ trả HTTP 202 cho delete, có thể ghi VERIFIED không?
-8. Khi một invoice cần giữ, làm sao hạn marketing use của cùng chủ thể?
-9. Vì sao AI output không lộ phone vẫn có thể là input overcollection?
-10. Bằng chứng nào phân biệt approved recipient với data thật đã gửi đúng destination?
-11. Khi mobile offline queue flush event sau withdrawal, quyền phải được kiểm tra ở đâu?
-12. Vì sao RTO/RPO không thay restore privacy gate?
-13. Nếu scanner zero alerts nhưng unsupported PDF format, state nên là gì?
-14. Một GO cho internal BI có tự cho SaaS analytics live traffic không?
-15. Khi status purpose đã retired, cần kiểm tra những copy/retention nào?
-16. Điều kiện nào để khẳng định scope VERIFIED mà không overclaim?
+1. Why does a specific purpose not automatically authorize sending every field?
+2. May marketing/analytics read contact info because couriers used it for delivery?
+3. If the status DTO is small yet the database workload runs SELECT *, is source minimization achieved?
+4. A CSV export omits phone on sheet one while a hidden sheet contains it—which test gate FAILS?
+5. Why is user A/B with colliding localOrderRef an essential fixture?
+6. Can a backward-compatible optional JSON field alter purpose?
+7. If a provider returns only HTTP 202 for deletion, can it be marked VERIFIED?
+8. When an invoice must be retained, how do you restrict marketing use for the same subject?
+9. Why can an AI output omitting phone still represent input overcollection?
+10. What evidence distinguishes an approved recipient from actual data delivered to the right destination?
+11. When a mobile offline queue flushes events post-withdrawal, where must permissions be checked?
+12. Why do RTO/RPO not replace a restore privacy gate?
+13. If a scanner shows zero alerts yet an unsupported PDF format exists, what should the state be?
+14. Does a GO for internal BI automatically grant live SaaS analytics traffic?
+15. When a status purpose is retired, which copies/retentions must be checked?
+16. What conditions allow asserting VERIFIED in scope without overclaiming?
 
-## 37. Ma trận kiểm thử production cho tiêu chí “Đã xác định purpose”
+## 37. Production test matrix for “Purpose defined”
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| Feature mới không có purpose statement | NO-GO cho new processing |
-| Statement chỉ ghi “improve experience” | NEEDS_SPECIFICITY |
-| Purpose cụ thể nhưng owner trống | ASSIGN_OWNER/REVIEW |
-| Purpose có owner nhưng required legal review thiếu | HOLD/NO-GO theo charter |
-| PurposeRef được tái dùng với nghĩa mới | Version/change review |
-| Processing có catalog entry nhưng không mapped field | Field necessity gap |
-| Field được dùng trong code nhưng không có approved purpose | REVIEW |
-| Data category mới không classification | Restricted/review default |
-| Purpose có source contact, analytics muốn copy raw | New purpose/recipient review |
-| Purpose có consent but scope không gồm marketing | DENY marketing processing |
-| User withdrawal thay policy | Future applicable processing restricted |
-| Tenant A và B trùng localOrderRef | Cross-tenant DENY |
-| Client tự đặt authenticatedTenantRef | Do not trust request claim |
-| Client tự chọn purposeRef cao quyền hơn | Trusted policy+role check |
-| Support agent xem case khác | Authorization DENY |
-| Courier assignment hết hạn | Contact access revoke |
-| Active courier operation cần minimum contact | Authorized positive PASS |
-| Status customer response có phone | Field contract FAIL |
-| Partner status JSON có nested deliveryNote | Egress FAIL |
-| BI view chỉ trả aggregate counts | Approved output test |
-| BI role có SELECT raw customer contact | Least-privilege FAIL |
+| New feature without a purpose statement | NO-GO for new processing |
+| Statement only says “improve experience” | NEEDS_SPECIFICITY |
+| Specific purpose but owner blank | ASSIGN_OWNER/REVIEW |
+| Purpose has owner but required legal review missing | HOLD/NO-GO per charter |
+| PurposeRef reused with a new meaning | Version/change review |
+| Processing has catalog entry but unmapped fields | Field necessity gap |
+| Field used in code without approved purpose | REVIEW |
+| New data category lacks classification | Restricted/review default |
+| Purpose covers source contact, analytics wants raw copy | New purpose/recipient review |
+| Purpose has consent but scope excludes marketing | DENY marketing processing |
+| User withdrawal changes policy | Future applicable processing restricted |
+| Tenants A and B collide on localOrderRef | Cross-tenant DENY |
+| Client sets authenticatedTenantRef itself | Do not trust request claim |
+| Client chooses higher-privilege purposeRef | Trusted policy+role check |
+| Support agent views another case | Authorization DENY |
+| Courier assignment expired | Contact access revoked |
+| Active courier operation needs minimal contact | Authorized positive PASS |
+| Customer status response includes phone | Field contract FAIL |
+| Partner status JSON includes nested deliveryNote | Egress FAIL |
+| BI view returns only aggregate counts | Approved output test |
+| BI role has SELECT on raw customer contact | Least-privilege FAIL |
 | Small-cell zone/time aggregate re-identifiable | Inference risk review |
-| SDK tự bật session replay | Collection purpose REVIEW/FAIL |
-| SDK remote config khác staging | Evidence scope mismatch |
-| Mobile offline event gửi sau restriction | Current decision guard |
-| New SDK vendor destination không inventory | NO-GO new egress |
-| API error 400 nhưng gateway log full body | Telemetry minimization FAIL |
-| Metrics label chứa raw email | Safe telemetry FAIL |
-| DLP alert chứa matched phone | Evidence minimization FAIL |
+| SDK auto-enables session replay | Collection purpose REVIEW/FAIL |
+| SDK remote config differs from staging | Evidence scope mismatch |
+| New SDK vendor destination uninventoried | NO-GO new egress |
+| Mobile offline event sent after restriction | Current decision guard |
+| API error 400 yet gateway logs full body | Telemetry minimization FAIL |
+| Metrics label contains raw email | Safe telemetry FAIL |
+| DLP alert contains matched phone | Evidence minimization FAIL |
 | DLP scanner offline, zero alerts | UNKNOWN, not CLEAN |
-| Kafka topic status chứa phone trong key | Event contract FAIL |
-| CDC raw lane mở cho status consumer | Recipient purpose FAIL |
-| Kafka V1 replay hồi sinh old contact | Lifecycle guard FAIL |
-| BI/AI consumer mới đọc raw lake | New purpose review |
-| AI tool đọc documents tenant B | Tool authorization FAIL |
-| Prompt chứa phone dù output đã mask | Input minimization FAIL |
-| Vector index không còn source permission | Derived data review |
-| OCR PDF hidden text vẫn có PII | Content/lifecycle FAIL |
-| External webhook nhận extra field | Actual egress FAIL |
-| Gateway báo BLOCK nhưng sink vẫn nhận | Preventive control FAIL |
+| Kafka status topic holds phone in key | Event contract FAIL |
+| Raw CDC lane open to status consumer | Recipient purpose FAIL |
+| Kafka V1 replay resurrects old contact | Lifecycle guard FAIL |
+| New BI/AI consumer reads raw lake | New purpose review |
+| AI tool reads tenant B documents | Tool authorization FAIL |
+| Prompt contains phone despite masked output | Input minimization FAIL |
+| Vector index loses source permissions | Derived data review |
+| OCR PDF hidden text still holds PII | Content/lifecycle FAIL |
+| External webhook receives extra field | Actual egress FAIL |
+| Gateway reports BLOCK yet sink receives data | Preventive control FAIL |
 | SaaS 202 DELETE ACK, no verification | PENDING_EXTERNAL |
-| Vendor subprocessor đổi không review | Recipient review |
-| CRM integration offboard nhưng exported CSV còn | Copies unresolved |
-| Export file link dùng được bởi user B | Secure delivery FAIL |
-| File ACCESS chứa người khác | Subject scope FAIL |
-| Legal hold invoice áp lên mọi marketing row | Hold scope FAIL |
-| Retention hết purpose nhưng no lifecycle plan | Purpose gate REVIEW |
-| Primary DB deletion success, search index còn | Per-target PARTIAL |
-| Backup restore old consent and contact | Restore gate FAIL |
-| DR job success nhưng chưa check current policy | NOT_VERIFIED |
-| Synthetic test gửi SMS tới live phone | Sandbox guard FAIL |
-| CI test dùng production data snapshot không duyệt | Test purpose FAIL |
-| Approved purpose được merge nhưng config chưa deploy | IMPLEMENTATION_PENDING |
-| Unit DTO tests PASS, real serializer extra fields | Runtime enforcement FAIL |
-| Evidence PASS trên impl V2, production impl V3 | STALE/REVIEW_REQUIRED |
-| Evidence từ wrong recipient target | No coverage claim |
-| Owner delegation hết hạn nhưng approval còn chạy | Authority FAIL |
-| New schema field không có purpose mapping | CI HOLD/REVIEW |
-| Conditional rollout không có expiry/mitigation | Invalid exception |
-| Rollback bật lại old raw logger | Regression/NO-GO |
-| No alerts because collector down | Monitoring coverage gap |
-| All known test cases PASS but shadow vendor unknown | Overall PARTIAL/UNKNOWN |
-| Release notes báo all compliant khi target pending | Assurance reporting FAIL |
+| Vendor subprocessor changed unreviewed | Recipient review |
+| CRM integration offboarded yet exported CSV remains | Unresolved copies |
+| Export file link usable by user B | Secure delivery FAIL |
+| ACCESS file contains another person | Subject scope FAIL |
+| Legal hold on invoice applied to all marketing rows | Hold scope FAIL |
+| Retention past purpose end without lifecycle plan | Purpose gate REVIEW |
+| Primary DB deletion succeeds, search index remains | Per-target PARTIAL |
+| Backup restores old consent and contact | Restore gate FAIL |
+| DR job succeeds without checking current policy | NOT_VERIFIED |
+| Synthetic test sends SMS to live phone | Sandbox guard FAIL |
+| CI test uses unapproved production data snapshot | Test purpose FAIL |
+| Approved purpose merged yet config undeployed | IMPLEMENTATION_PENDING |
+| Unit DTO tests PASS, real serializer emits extra fields | Runtime enforcement FAIL |
+| Evidence PASS on impl V2, production impl V3 | STALE/REVIEW_REQUIRED |
+| Evidence from wrong recipient target | No coverage claim |
+| Owner delegation expired yet approval still runs | Authority FAIL |
+| New schema field lacks purpose mapping | CI HOLD/REVIEW |
+| Conditional rollout lacks expiry/mitigation | Invalid exception |
+| Rollback re-enables old raw logger | Regression/NO-GO |
+| No alerts because collector is down | Monitoring coverage gap |
+| All known test cases PASS yet shadow vendor unknown | Overall PARTIAL/UNKNOWN |
+| Release notes claim all compliant while target pending | Assurance reporting FAIL |
 | Purpose retired, still collecting analytics events | Runtime drift FAIL |
 
-### 37.1. Given–When–Then: Purpose chưa approved
+### 37.1. Given–When–Then: Unapproved purpose
 
 ~~~text
 Given:
@@ -2206,7 +2206,7 @@ Then:
   - Evidence names producer version and tested destination
 ~~~
 
-### 37.4. Given–When–Then: Hold và data subject restriction
+### 37.4. Given–When–Then: Hold and data subject restriction
 
 ~~~text
 Given:
@@ -2222,7 +2222,7 @@ Then:
   - Target outcomes and exceptions remain distinct
 ~~~
 
-### 37.5. Given–When–Then: Restore và stale purpose
+### 37.5. Given–When–Then: Restore and stale purpose
 
 ~~~text
 Given:
@@ -2236,33 +2236,33 @@ Then:
   - Restoration PASS is separate from purpose reconciliation PASS
 ~~~
 
-## 38. Bài tập release review: Một pull request và dữ liệu bị thu thừa
+## 38. Release review exercise: A pull request and overcollected data
 
-### 38.1. Đề bài
+### 38.1. Prompt
 
-Một pull request thêm sự kiện mobile **shipment_status_screen_viewed**. Product yêu cầu biết tỷ lệ màn hình status bị chậm theo phiên bản app. SDK mặc định thu **screen text, exact GPS, customerRef, recipientPhone, session video và crash dump**; developer ghi mục đích **“improve UX”**.
+A pull request adds the mobile event **shipment_status_screen_viewed**. Product wants to know the rate at which the status screen is slow by app version. The SDK captures **screen text, exact GPS, customerRef, recipientPhone, session video, and crash dumps** by default; the developer wrote the purpose **“improve UX”**.
 
-Người học đóng vai release reviewer, phải xác định **purpose cụ thể, business output, alternative data contract, owner/reviewers và tests**, không chỉ sửa ticket description.
+Acting as release reviewer, the learner must specify a **specific purpose, business output, alternative data contract, owner/reviewers, and tests**, rather than merely editing the ticket description.
 
-### 38.2. Nhiệm vụ
+### 38.2. Tasks
 
-1. Viết purpose statement tối thiểu, có output và end/review event.
-2. Chọn fields cần cho latency metrics.
-3. Đánh dấu raw fields không nên thu mặc định.
-4. Xác định SDK, remote flags, APM và vendor destinations.
-5. Review conditions/notice/consent/contract khi áp dụng.
-6. Xác định retention policy và access audience cho telemetry.
-7. Thiết kế no-live-recipient synthetic fixture.
-8. Đặt 5 negative tests và 2 positive tests.
-9. Ghi release evidenceRef và limitations.
-10. Chọn GO/NO-GO/CONDITIONAL, nêu rõ owner và remediation.
+1. Write a minimal purpose statement with output and end/review event.
+2. Select fields needed for latency metrics.
+3. Flag raw fields that should not be collected by default.
+4. Identify SDKs, remote flags, APMs, and vendor destinations.
+5. Review conditions/notice/consent/contract where applicable.
+6. Define retention policy and access audience for telemetry.
+7. Design a no-live-recipient synthetic fixture.
+8. Specify 5 negative tests and 2 positive tests.
+9. Record release evidenceRef and limitations.
+10. Choose GO/NO-GO/CONDITIONAL, explicitly naming owners and remediation.
 
-### 38.3. Một đề xuất tối thiểu có thể biện minh
+### 38.3. A defensible minimal proposal
 
 ~~~json
 {
   "purposeRef": "status_screen_performance_metrics",
-  "purposeStatement": "Đo thời gian tải màn trạng thái đơn theo app version và screen category để phát hiện lỗi hiệu năng",
+  "purposeStatement": "Measure order status screen load time by app version and screen category to detect performance defects",
   "allowedFields": [
     "appVersion",
     "screenCategory",
@@ -2285,62 +2285,56 @@ Người học đóng vai release reviewer, phải xác định **purpose cụ t
 }
 ~~~
 
-Đây là **đề xuất hư cấu chưa được duyệt**, không phải kết quả về một SDK thực. Cần review xem appVersion/screenCategory/latencyBucket đã đủ hay cần dữ liệu khác được biện minh.
+This is an **unapproved fictional proposal**, not an evaluation of a real SDK. Review whether appVersion/screenCategory/latencyBucket suffice or if other data is justified.
 
-### 38.4. Đáp án thảo luận: Nên chọn GO ngay không?
+### 38.4. Discussion answer: Should we GO immediately?
 
-**Không GO ngay** chỉ dựa câu “improve UX” và một config disable autocapture chưa test. Cần **purpose owner approval, appropriate applicability review, allowed event schema, actual network sink/remote SDK tests và evidence**. Khi mọi mandatory conditions đã pass trong scope, release có thể được cân nhắc theo charter.
+**Do not GO immediately** based solely on “improve UX” and an untested config disabling autocapture. Requires **purpose owner approval, appropriate applicability review, allowed event schema, actual network sink/remote SDK tests, and evidence**. Once all mandatory conditions pass within scope, release may be considered per charter.
 
-## 39. Checklist trước khi ký “Đã xác định purpose”
+## 39. Checklist before signing off “Purpose defined”
 
-- **Statement:** Purpose có hành động, đầu ra, actor/context và giới hạn rõ?
-- **Specificity:** Không dùng “improve business/AI someday” làm mục đích duy nhất?
-- **Multiplicity:** Các purposes khác nhau được tách khi necessary?
-- **Identity:** Stable purposeRef/version, không bị tái sử dụng âm thầm?
-- **Owner:** Current accountable data owner và steward/custodian?
-- **Authority:** Required privacy/legal/security/records review đúng scope?
-- **Basis/applicability:** Conditions được xác nhận, không nhầm consent với purpose?
-- **Source:** Inventory asset, source và collection points?
-- **Field necessity:** Mỗi field/category có rationale và approved alternative?
+- **Statement:** Does the purpose clearly state action, output, actor/context, and limits?
+- **Specificity:** Avoid using “improve business/AI someday” as a catch-all purpose?
+- **Multiplicity:** Are distinct purposes separated when necessary?
+- **Identity:** Stable purposeRef/version, not silently reused?
+- **Owner:** Current accountable data owner and steward/custodian?
+- **Authority:** Required privacy/legal/security/records reviews within scope?
+- **Basis/applicability:** Conditions confirmed, not confusing consent with purpose?
+- **Source:** Assets, sources, and collection points inventoried?
+- **Field necessity:** Each field/category has rationale and evaluated alternatives?
 - **Row scope:** Trusted tenant/assignment/case/subject/time window?
-- **Precision:** Exact vs coarse data có necessity proof?
-- **Frequency:** Continuous collection có thật sự cần?
-- **Operations:** COLLECT/READ/EXPORT/INFER/SHARE/DELETE rõ?
-- **Recipients:** Service/vendor/project/region/subprocessor được review?
-- **Classification:** Unknown/conflict/derived categories được xử lý?
-- **Collection:** SDK/forms/telemetry không tự thu thêm?
-- **API:** Typed DTO, minimal query, nested field validation?
-- **Authz:** Purpose không tin client claim, role/grants current?
-- **Database:** Reporting role/columns/tenant predicates được kiểm tra?
-- **Events:** Kafka key/header/body/DLQ/CDC và replay guards?
-- **AI/Analytics:** Model provider/tool/prompt/BI re-use có purpose riêng?
-- **Logging:** Không raw body/tokens/contact trong APM/DLP alerts?
-- **Retention:** Start/end trigger, approved lifecycle policy và holds?
+- **Precision:** Exact vs. coarse data justified by necessity proof?
+- **Frequency:** Continuous collection genuinely required?
+- **Operations:** COLLECT/READ/EXPORT/INFER/SHARE/DELETE explicit?
+- **Recipients:** Services/vendors/projects/regions/subprocessors reviewed?
+- **Classification:** Unknown/conflict/derived categories handled?
+- **Collection:** SDKs/forms/telemetry do not auto-collect extras?
+- **API:** Typed DTOs, minimal queries, nested field validation?
+- **Authz:** Purpose does not trust client claims, roles/grants current?
+- **Database:** Reporting roles/columns/tenant predicates verified?
+- **Events:** Kafka keys/headers/bodies/DLQs/CDC and replay guards?
+- **AI/Analytics:** Model providers/tools/prompts/BI reuse have separate purposes?
+- **Logging:** No raw bodies/tokens/contacts in APM/DLP alerts?
+- **Retention:** Start/end triggers, approved lifecycle policies, and holds?
 - **Subject rights:** Data subject request/correction/restriction/deletion mapping?
-- **Backup:** Restore current decisions trước serving?
-- **Data copies:** Search/OCR/vector/BI/SaaS/backups/nonprod đều inventory?
-- **Controls:** Preventive vs detective vs corrective/recovery được phân biệt?
+- **Backup:** Current decisions reconciled upon restore before serving?
+- **Data copies:** Search/OCR/vector/BI/SaaS/backups/nonprod inventoried?
+- **Controls:** Preventive vs. detective vs. corrective/recovery distinguished?
 - **Tests:** Synthetic positive/negative, wrong tenant, unknown field/recipient?
 - **Evidence:** Actual bytes/effective grants, implementation version/time/env?
-- **CI:** Field/SDK/vendor/AI/policy change triggers review?
+- **CI:** Field/SDK/vendor/AI/policy changes trigger reviews?
 - **Monitoring:** Unknown destinations/field drift, scanner health, safe metrics?
 - **Exceptions:** Bounded scope, authority, expiry, compensating controls?
-- **Findings:** Có owner, remediation, retest và residual risks?
-- **Coverage:** UNKNOWN/PARTIAL được hiển thị, không tự gắn green?
-- **Rollout:** GO/NO-GO/CONDITIONAL có reason và actual feature flags?
-- **Rollback:** Không bật lại old collector hoặc old purpose policy?
-- **Closure:** Evidence đủ cho đúng scope mới ký VERIFIED_FOR_RELEASE?
+- **Findings:** Assigned owner, remediation, retest, and residual risks?
+- **Coverage:** UNKNOWN/PARTIAL visible, never auto-marked green?
+- **Rollout:** GO/NO-GO/CONDITIONAL has rationale and actual feature flags?
+- **Rollback:** Does not re-enable old collectors or old purpose policies?
+- **Closure:** Sufficient evidence for exact scope before signing VERIFIED_FOR_RELEASE?
 
-## 40. Tổng kết
+## 40. Summary
 
-Tiêu chí **“Đã xác định purpose”** trong Checklist production không được hiểu là “đã nhập một câu giải thích vào form”. Nó có nghĩa **mục đích cụ thể đã được nhận diện và phê duyệt đúng thẩm quyền**, liên kết với **hoạt động xử lý, loại dữ liệu, field/row/precision/frequency, actor/recipient, classification, conditions, retention và lifecycle**, đồng thời được thực thi và xác minh tại **những data boundaries thực tế**.
+The **“Purpose defined”** criterion in the Production Checklist does not mean “a sentence was typed into a form”. It means **specific purposes have been identified and approved by the proper authority**, linked to **processing activities, data categories, fields/rows/precision/frequency, actors/recipients, classification, conditions, retention, and lifecycle**, and enforced and verified at **actual data boundaries**.
 
-Luồng nghiệm thu hợp lý là **purpose statement và applicability review → data owner decision → purpose-to-field/recipient/operation contract → kiểm soát collection/API/DB/event/AI/SaaS/logs → synthetic positive/negative tests và actual effective observations → evidence packet/version → GO/NO-GO với limitations → production monitoring và review khi thay đổi**. Purpose rõ nhưng code vẫn gửi toàn bộ CustomerEntity, SDK tự capture input, worker replay policy cũ hoặc vendor không có approved recipient scope thì **production gate chưa đạt** cho đường dữ liệu đó.
+A sound acceptance flow is **purpose statement and applicability review → data owner decision → purpose-to-field/recipient/operation contract → collection/API/DB/event/AI/SaaS/log controls → synthetic positive/negative tests and actual effective observations → evidence packet/version → GO/NO-GO with limitations → production monitoring and review upon change**. A clear purpose while code still emits full CustomerEntity, SDKs autocapture inputs, workers replay old policies, or vendors lack approved recipient scopes means the **production gate has not passed** for that data path.
 
-Một quyết định APPROVED, một YAML config, unit test PASS, HTTP 202 từ processor hay một dashboard không có DLP alerts **không tự chứng minh toàn bộ processing đúng purpose**. Phải thể hiện **VERIFIED_FOR_SCOPE** nơi có bằng chứng và **PENDING, PARTIAL, UNKNOWN hoặc NO-GO** nơi thiếu coverage hoặc kiểm soát thất bại. Mục tiêu cuối cùng là đảm bảo dữ liệu chỉ được **thu, sử dụng, chia sẻ và giữ** cho những mục đích đã xác định rõ, theo đúng quyền, đúng lượng dữ liệu, đúng thời gian và có khả năng giải trình khi bước vào production.
-
-
-
-
-
-
+An APPROVED decision, a YAML config, a unit test PASS, an HTTP 202 from a processor, or a dashboard with zero DLP alerts **does not by itself prove all processing aligns with purpose**. Present **VERIFIED_FOR_SCOPE** where evidence exists and **PENDING, PARTIAL, UNKNOWN, or NO-GO** where coverage is lacking or controls fail. The ultimate goal is ensuring data is **collected, used, shared, and retained** strictly for clearly defined purposes, with proper authorization, minimal data, proper duration, and accountability entering production.

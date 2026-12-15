@@ -1,206 +1,206 @@
-# Đối chiếu thời gian giữa nhiều nguồn log
+# Correlating Time Across Multiple Log Sources
 
-Trong điều tra số trên mạng (*network forensics*), cùng một hành động có thể để lại dấu vết tại VPN, DNS, firewall, IDS/IPS, bản ghi gói tin (PCAP), hệ điều hành, EDR và nền tảng đám mây. Những hệ thống này không nhất thiết ghi cùng múi giờ, có đồng hồ chính xác như nhau hoặc đánh dấu cùng một thời điểm trong vòng đời sự kiện. Vì vậy, sắp xếp các chuỗi thời gian nguyên bản theo thứ tự tăng dần có thể dẫn đến một kết luận sai về trình tự tấn công.
+In *network forensics*, a single action can leave traces across VPNs, DNS, firewalls, IDS/IPS, packet captures (PCAP), operating systems, EDR, and cloud platforms. These systems do not necessarily log in the same timezone, share identical clock accuracy, or stamp the same point in an event's lifecycle. Consequently, sorting raw timestamps in ascending order can produce a false conclusion about the attack sequence.
 
-Bài học này tập trung vào cách **chuẩn hóa, hiệu chỉnh, đối chiếu và đánh giá độ tin cậy của mốc thời gian** giữa các nguồn chứng cứ mạng; từ đó tái dựng một timeline có thể giải thích và kiểm chứng.
+This lesson focuses on how to **normalize, adjust, correlate, and assess the reliability of timestamps** across network evidence sources, enabling an explainable and verifiable timeline reconstruction.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Phân biệt thời gian sự kiện, thời gian quan sát, thời gian nhận log và thời gian xuất bản ghi.
-2. Chuẩn hóa timestamp từ nhiều định dạng và múi giờ về UTC mà không làm mất thông tin gốc.
-3. Xác định ảnh hưởng của **clock offset**, **clock drift**, độ phân giải thời gian và độ trễ truyền/ghi log.
-4. Dùng mốc chung (*anchor event*) để ước lượng sai lệch đồng hồ, đồng thời lượng hóa khoảng bất định.
-5. Ghép VPN, DNS, firewall, IDS, PCAP và endpoint thành chuỗi sự kiện phục vụ điều tra xâm nhập.
-6. Bảo toàn chứng cứ và trình bày được cơ sở cho mỗi phép hiệu chỉnh thời gian.
+1. Distinguish event time, observation time, log receipt time, and record export time.
+2. Normalize timestamps from diverse formats and timezones to UTC without losing original information.
+3. Identify the effects of **clock offset**, **clock drift**, timestamp precision, and log transmission/write latency.
+4. Use common reference events (*anchor events*) to estimate clock skew while quantifying uncertainty bounds.
+5. Merge VPN, DNS, firewall, IDS, PCAP, and endpoint records into an event sequence for intrusion investigation.
+6. Preserve evidence and document the justification for every time adjustment.
 
-## 2. Vì sao log của cùng một sự kiện lại có thời gian khác nhau?
+## 2. Why Do Logs of the Same Event Have Different Timestamps?
 
-Một luồng TCP có thể được quan sát theo nhiều góc nhìn:
+A TCP flow can be observed from multiple perspectives:
 
-- **PCAP:** thời điểm card mạng hoặc tiến trình bắt gói đóng dấu cho một gói tin.
-- **Firewall:** thời điểm một rule được áp dụng, một phiên được tạo hoặc một phiên bị đóng; các loại bản ghi này không đồng nghĩa.
-- **IDS/IPS:** thời điểm bộ phát hiện quyết định tạo cảnh báo, có thể sau khi nhiều gói đã được xử lý.
-- **DNS:** thời điểm truy vấn/đáp ứng được resolver ghi nhận.
-- **VPN:** thời điểm xác thực thành công, cấp phiên hoặc ngắt kết nối.
-- **Endpoint/EDR:** thời điểm tiến trình, kết nối hay hành động trên máy đích được ghi nhận.
-- **SIEM:** thời điểm bản ghi tới bộ thu hoặc được lập chỉ mục, đôi khi trễ nhiều giây hoặc phút.
+- **PCAP:** when the network card or capture process stamped a packet.
+- **Firewall:** when a rule was evaluated, a session was created, or a session closed; these record types are not synonymous.
+- **IDS/IPS:** when the detection engine decided to emit an alert, potentially after processing multiple packets.
+- **DNS:** when the resolver recorded a query or response.
+- **VPN:** when authentication succeeded, a session was assigned, or a tunnel disconnected.
+- **Endpoint/EDR:** when a process, socket connection, or host action was recorded.
+- **SIEM:** when the record reached a collector or was indexed, sometimes seconds or minutes later.
 
-Có ít nhất bốn khái niệm cần phân biệt:
+Distinguish at least four time concepts:
 
-| Loại mốc thời gian | Ý nghĩa | Giá trị trong điều tra |
+| Timestamp Type | Meaning | Value in Investigation |
 |---|---|---|
-| **Event time** | Sự kiện xảy ra theo đồng hồ của nguồn sinh log | Dùng để tái dựng trình tự sau khi đã hiệu chỉnh |
-| **Observation/capture time** | Cảm biến thực sự quan sát gói tin hay hành động | Mốc quan sát tại vị trí cụ thể trên mạng |
-| **Receive/ingest time** | Bộ thu log/SIEM tiếp nhận bản ghi | Giúp phát hiện độ trễ gửi log; không mặc nhiên là thời điểm sự kiện |
-| **Export/processing time** | Bản ghi được truy xuất, chuyển đổi hoặc đưa vào báo cáo | Phục vụ chuỗi bảo quản chứng cứ; không thay thế event time |
+| **Event time** | When the event occurred per the source's clock | Used to reconstruct sequence after adjustment |
+| **Observation/capture time** | When a sensor actually observed the packet or action | Observation point at a specific network location |
+| **Receive/ingest time** | When a log collector/SIEM received the record | Helps spot log delivery delays; not automatically event time |
+| **Export/processing time** | When a record was queried, transformed, or reported | Supports chain of custody; never replaces event time |
 
-**Ví dụ:** Firewall tạo log lúc kết thúc một kết nối kéo dài 10 phút, còn PCAP ghi SYN lúc bắt đầu. Chênh lệch 10 phút ở đây không có nghĩa là đồng hồ firewall sai 10 phút. Trước khi ước lượng sai lệch, phải kiểm tra **ý nghĩa của trường timestamp**.
+**Example:** A firewall logs at the close of a 10-minute connection, while PCAP stamps the SYN at the start. The 10-minute difference here does not mean the firewall clock is off by 10 minutes. Before estimating clock skew, verify the **semantics of the timestamp field**.
 
-## 3. Ba lớp sai lệch phải xử lý riêng
+## 3. Three Layers of Discrepancy to Handle Separately
 
-### 3.1. Định dạng và múi giờ
+### 3.1. Formats and Timezones
 
-Cùng một thời điểm có thể biểu diễn theo nhiều cách:
+The same instant can be represented in multiple ways:
 
-| Timestamp nguồn | Diễn giải | UTC |
+| Source Timestamp | Interpretation | UTC |
 |---|---|---|
-| `2026-11-28T16:15:00.500+07:00` | Giờ Việt Nam (UTC+07:00) | `2026-11-28T09:15:00.500Z` |
-| `2026-11-28T09:15:00.500Z` | ISO 8601 đã ghi UTC | `2026-11-28T09:15:00.500Z` |
-| `2026-11-28 09:15:00.500` | Không kèm múi giờ | **Chưa đủ dữ kiện để chuyển đổi** |
-| Unix epoch (giây hoặc mili giây) | Số giây/ms từ mốc 1970-01-01 UTC theo quy ước hệ thống | Cần xác định rõ đơn vị trước khi chuyển |
+| `2026-11-28T16:15:00.500+07:00` | Vietnam time (UTC+07:00) | `2026-11-28T09:15:00.500Z` |
+| `2026-11-28T09:15:00.500Z` | ISO 8601 already in UTC | `2026-11-28T09:15:00.500Z` |
+| `2026-11-28 09:15:00.500` | No timezone attached | **Insufficient data to convert** |
+| Unix epoch (seconds or milliseconds) | Seconds/ms since 1970-01-01 UTC per system convention | Must confirm exact unit before converting |
 
-Ký hiệu `Z` nghĩa là UTC, `+07:00` nghĩa là lệch 7 giờ về phía Đông của UTC. Không được tự cho rằng một timestamp thiếu thông tin múi giờ là UTC. Trước khi chuyển đổi phải kiểm tra cấu hình của máy, phiên bản ứng dụng, tài liệu về trường dữ liệu và thiết lập tại **thời điểm xảy ra sự kiện**.
+`Z` denotes UTC; `+07:00` denotes 7 hours east of UTC. Never assume a timestamp without timezone info is UTC. Before converting, check machine configuration, application version, field documentation, and settings **at the time of the incident**.
 
-Đối với múi giờ có giờ mùa hè (*daylight saving time*, DST), một giờ địa phương có thể xảy ra hai lần hoặc hoàn toàn không tồn tại vào ngày chuyển giờ. Cần lưu **múi giờ vùng** (chẳng hạn `America/New_York`), offset thực tế tại ngày xảy ra sự kiện và, nếu có, dấu hiệu phân biệt lần xuất hiện của giờ bị lặp. Không lấy offset hiện tại áp cho log lịch sử.
+For timezones observing *daylight saving time* (DST), one local hour can occur twice or not exist at all on transition days. Record the **IANA region timezone** (e.g., `America/New_York`), the actual offset on the incident date, and if applicable, indicators distinguishing repeated hours. Never apply today's offset blindly to historical logs.
 
-### 3.2. Sai lệch đồng hồ: offset và drift
+### 3.2. Clock Skew: Offset and Drift
 
-Giả sử thời gian UTC thực tế là `t` và timestamp quan sát được từ nguồn `i` sau khi xử lý múi giờ là `C_i(t)`. Mô hình gần đúng:
+Let true UTC time be `t` and the timezone-normalized timestamp observed from source `i` be `C_i(t)`. An approximate model is:
 
 \[
 C_i(t) = t + \delta_i(t)
 \]
 
-Trong đó `δ_i(t)` là sai lệch đồng hồ. Quy ước dấu:
+where `δ_i(t)` is the clock error. Sign convention:
 
-- `δ > 0`: đồng hồ nguồn **chạy nhanh** so với mốc tham chiếu.
-- `δ < 0`: đồng hồ nguồn **chạy chậm**.
-- Timestamp hiệu chỉnh: `t_corrected = t_observed_UTC − δ`.
+- `δ > 0`: the source clock **runs fast** relative to reference time.
+- `δ < 0`: the source clock **runs slow**.
+- Corrected timestamp: `t_corrected = t_observed_UTC − δ`.
 
-Nếu đồng hồ firewall nhanh **120,6 giây**, timestamp đã chuẩn hóa là `09:17:00.700Z` thì thời gian hiệu chỉnh sẽ là `09:15:00.100Z`. Cần trừ sai lệch **sau** khi quy đổi múi giờ; không trừ cùng độ lệch hai lần.
+If a firewall clock runs **120.6 seconds fast** and its normalized timestamp is `09:17:00.700Z`, the corrected time is `09:15:00.100Z`. Subtract offset **after** timezone conversion; never subtract the same offset twice.
 
-Sai lệch có thể biến đổi theo thời gian (*clock drift*):
+Skew may change over time (*clock drift*):
 
 \[
 \delta_i(t) \approx \delta_{0,i} + d_i(t-t_0)
 \]
 
-Ở đây `δ₀` là offset gần một mốc tham chiếu `t₀`; `d` là tốc độ trôi đồng hồ (ví dụ ppm). Với cửa sổ điều tra ngắn và đồng hồ ổn định, có thể xấp xỉ offset cố định. Với sự kiện kéo dài nhiều ngày, mất đồng bộ NTP, khởi động lại máy hoặc thay đổi giờ thủ công, phải ước lượng offset theo từng giai đoạn.
+Here `δ₀` is the offset near a reference time `t₀`, and `d` is the drift rate (e.g., in ppm). For short investigation windows with stable clocks, a constant offset suffices. Over multi-day events, NTP sync loss, reboots, or manual clock edits, estimate offsets per segment.
 
-### 3.3. Độ phân giải, độ trễ và độ bất định
+### 3.3. Resolution, Latency, and Uncertainty
 
-Không phải timestamp có đủ 3 chữ số mili giây đều chính xác tới mili giây:
+Having three millisecond digits does not mean a timestamp is accurate to the millisecond:
 
-- Log làm tròn đến **giây** có thể gây sai số lượng tử hóa khoảng ±0,5 giây nếu làm tròn gần nhất; hệ thống cắt phần lẻ có khoảng bất định khác.
-- Timestamp PCAP có thể có độ phân giải micro/nano giây nhưng độ chính xác thực phụ thuộc đồng hồ và cách timestamp tại điểm capture.
-- Một log được đẩy theo lô có **ingest time** muộn hơn event time đáng kể.
-- Sự kiện đi qua nhiều điểm đo có độ trễ mạng, xử lý, hàng đợi và ghi đĩa khác nhau.
+- Logs rounded to whole **seconds** introduce quantization error around ±0.5 seconds if rounded to nearest; truncation produces asymmetric bounds.
+- PCAP timestamps may carry micro/nanosecond precision while actual accuracy depends on the capture host's clock and stamping mechanism.
+- Batch-shipped logs have an **ingest time** noticeably later than event time.
+- Events traversing multiple points experience differing network, processing, queuing, and disk-write latencies.
 
-Với mỗi mốc đã hiệu chỉnh, nên ghi một **khoảng thời gian khả dĩ**:
+For each corrected timestamp, record a **plausible time interval**:
 
 \[
 t_{\mathrm{event}} \in [t_{\mathrm{corrected}}-\epsilon,\;t_{\mathrm{corrected}}+\epsilon]
 \]
 
-Trong đó `ε` gồm độ bất định của offset, độ phân giải và các thành phần chưa thể loại trừ. Đây là ước lượng được giải thích, **không phải** chỉ số chính xác tuyệt đối. Nếu hai khoảng bất định chồng lấn, không được khẳng định chắc chắn sự kiện nào xảy ra trước chỉ nhờ vào timestamp.
+where `ε` combines offset uncertainty, resolution, and uneliminated latency components. This is a documented estimate, **not** absolute accuracy. Whenever two uncertainty intervals overlap, you cannot definitively assert which event occurred first from timestamps alone.
 
-## 4. Quy trình đối chiếu có thể kiểm chứng
+## 4. Verifiable Correlation Workflow
 
 ```mermaid
 flowchart TD
-    A["Thu thập log và PCAP; ghi hash, nguồn, phạm vi"] --> B["Xác nhận ý nghĩa timestamp và múi giờ từng nguồn"]
-    B --> C["Chuẩn hóa raw timestamp thành observed UTC"]
-    C --> D["Chọn anchor chung; ước lượng offset/drift"]
-    D --> E["Hiệu chỉnh và gán khoảng bất định"]
-    E --> F["Ghép sự kiện bằng IP, port, user, session, flow ID..."]
-    F --> G["Đối chiếu nhân quả, kiểm tra mâu thuẫn"]
-    G --> H["Lập timeline, ghi giả định và mức tin cậy"]
-    G -->|"Thiếu dữ kiện hoặc anchor không khớp"| D
+    A["Collect logs and PCAP; record hash, source, scope"] --> B["Confirm timestamp semantics and timezone per source"]
+    B --> C["Normalize raw timestamps to observed UTC"]
+    C --> D["Select shared anchors; estimate offset/drift"]
+    D --> E["Adjust timestamps and assign uncertainty bounds"]
+    E --> F["Join events via IP, port, user, session, flow ID..."]
+    F --> G["Check causal order and inspect conflicts"]
+    G --> H["Build timeline, document assumptions and confidence"]
+    G -->|"Missing data or anchors mismatch"| D
 ```
 
-### Bước 1. Thu thập và bảo toàn dữ liệu gốc
+### Step 1. Collect and Preserve Original Data
 
-Ghi lại tối thiểu: nguồn/hostname, loại log, phiên bản và vị trí cảm biến, đường dẫn và thời điểm thu thập, người thực hiện, khoảng thời gian truy xuất, timezone đã cấu hình và checksum (ví dụ SHA-256). Giữ file gốc ở chế độ chỉ đọc theo quy trình chứng cứ; sử dụng bản sao để phân tích.
+Record at minimum: source/hostname, log type, sensor version and placement, path and collection time, collector identity, query range, configured timezone, and checksum (e.g., SHA-256). Keep originals read-only per evidence procedures; analyze on working copies.
 
-Với PCAP cần ghi giao diện bắt gói, điểm đặt cảm biến, cơ chế timestamp và liệu thiết bị có sử dụng đồng bộ thời gian phần cứng hay không. Với thiết bị ảo/cloud, ghi khu vực, múi giờ hiển thị, loại event và metadata thời gian của dịch vụ.
+For PCAPs, record capture interface, sensor placement, timestamping mechanism, and whether hardware time sync is used. For virtual/cloud resources, record region, displayed timezone, event type, and service time metadata.
 
-Chính sách thời gian cũng là chứng cứ: nguồn NTP/PTP, trạng thái đồng bộ, thay đổi cấu hình giờ, các lần điều chỉnh bất thường, sự kiện restart, resume của VM. Kết quả kiểm tra đồng hồ **sau sự cố** chỉ phản ánh trạng thái lúc kiểm tra; không tự chứng minh offset trong quá khứ.
+Time configuration itself is evidence: NTP/PTP sources, sync status, clock config changes, anomalous time steps, reboots, and VM resumes. Checking a clock **after an incident** reflects only current status; it does not prove historical offset.
 
-### Bước 2. Lập bảng đặc tính thời gian của từng nguồn
+### Step 2. Build a Per-Source Time Profile Table
 
-Bảng đầu vào nên chứa:
+Your input table should contain:
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question to Answer |
 |---|---|
-| `source_id` | Thiết bị/dịch vụ nào sinh log? |
-| `event_field` | Trường nào là thời gian sự kiện thực sự? |
-| `raw_timestamp` | Chuỗi thời gian nguyên vẹn từ log là gì? |
-| `timestamp_semantics` | Bắt đầu phiên, phát hiện, kết thúc phiên hay ingest? |
-| `timezone` | Gắn offset/múi giờ nào theo thời điểm sự kiện? |
-| `precision` | Đơn vị thời gian và phương thức làm tròn? |
-| `clock_reference` | NTP/PTP nào, có lịch sử đồng bộ không? |
-| `estimated_offset` | Đồng hồ nhanh/chậm bao nhiêu so với tham chiếu? |
-| `uncertainty` | Độ bất định ước lượng và căn cứ? |
-| `evidence_ref` | File gốc, record ID, dòng log hoặc packet number? |
+| `source_id` | Which device/service generated the log? |
+| `event_field` | Which field represents actual event time? |
+| `raw_timestamp` | What is the exact raw timestamp string from the log? |
+| `timestamp_semantics` | Session start, detection, session close, or ingest? |
+| `timezone` | Which offset/timezone applied at incident time? |
+| `precision` | Time unit and rounding/truncation behavior? |
+| `clock_reference` | Which NTP/PTP server, and is sync history available? |
+| `estimated_offset` | How fast/slow is the clock relative to reference? |
+| `uncertainty` | Estimated uncertainty bound and justification? |
+| `evidence_ref` | Original file, record ID, log line, or packet number? |
 
-Không sửa timestamp nguyên bản thành timestamp hiệu chỉnh trong file chứng cứ. Đưa bản chuẩn hóa vào một **trường mới**, giữ cả giá trị và quy tắc chuyển đổi.
+Never overwrite raw timestamps with adjusted timestamps inside original evidence files. Place normalized values in a **new field**, keeping both original values and conversion rules.
 
-### Bước 3. Chọn sự kiện neo (*anchor*) phù hợp
+### Step 3. Choose Suitable Anchor Events
 
-Anchor là một sự kiện có thể xác định là **cùng một hiện tượng** ở ít nhất hai nguồn, đủ rõ về định danh và thời điểm quan sát. Một số ví dụ:
+An anchor is an event identifiable as the **same occurrence** in at least two sources, with clear identifiers and observation times. Examples:
 
-- Cùng gói TCP SYN tại hai điểm bắt gói, đối chiếu IP, cổng, TCP sequence number, hướng lưu lượng và hoàn cảnh NAT.
-- Cùng giao dịch DNS nhờ query name, transaction ID, client/server, cổng và nội dung phản hồi.
-- Cùng phiên VPN từ session ID, username, địa chỉ cấp phát và thông tin xác thực.
-- Cùng HTTP request nhờ request ID/trace ID (nếu được bảo toàn trên các hệ thống).
+- The same TCP SYN packet at two capture points, matched by IP, ports, TCP sequence number, direction, and NAT context.
+- The same DNS transaction matched by query name, transaction ID, client/server, ports, and response content.
+- The same VPN session matched by session ID, username, assigned IP, and auth details.
+- The same HTTP request matched by request ID/trace ID (if preserved across systems).
 
-Không dùng riêng IP hay username để ghép, vì NAT, DHCP, địa chỉ tái sử dụng và nhiều phiên song song có thể tạo các sự kiện khác nhau trông giống nhau. Với các hệ thống có độ trễ xử lý, cần biết anchor phản ánh cùng **điểm đo** hay chỉ cùng **chuỗi xử lý**.
+Never join solely on IP or username, as NAT, DHCP, reused addresses, and concurrent sessions make distinct events look alike. Where processing latency exists, know whether the anchor reflects the same **measurement point** or the same **processing chain**.
 
-Nếu một sự kiện thực tế được ghi `09:15:00.000Z` tại cảm biến tham chiếu và `09:15:00.250Z` tại cảm biến B, chênh 250 ms có thể do đồng hồ, độ trễ đường truyền và độ trễ capture. Không gán toàn bộ 250 ms cho đồng hồ B nếu chưa ước lượng các thành phần này.
+If an event is stamped `09:15:00.000Z` at a reference sensor and `09:15:00.250Z` at sensor B, the 250 ms gap may combine clock skew, network propagation delay, and capture delay. Do not attribute all 250 ms to sensor B's clock without estimating those components.
 
-Ưu tiên dùng **nhiều anchor độc lập** trong cửa sổ thời gian, kiểm tra chênh lệch nhất quán, loại bỏ các cặp ghép sai có bằng chứng. Nếu offset tăng tuyến tính qua thời gian, cân nhắc mô hình drift; nếu chênh lệch nhảy đột ngột, chia timeline thành các giai đoạn và tìm bằng chứng về chỉnh giờ, khởi động lại hoặc sự cố đồng bộ.
+Prefer **multiple independent anchors** across the timeframe, verify consistent offsets, and discard mismatched pairs with justification. If offset grows linearly over time, model drift; if differences jump abruptly, split the timeline into intervals and look for clock-change, reboot, or sync-loss evidence.
 
-### Bước 4. Chuẩn hóa và hiệu chỉnh
+### Step 4. Normalize and Adjust
 
-Thực hiện theo thứ tự:
+Execute in order:
 
-1. Parse định dạng và xác định rõ timezone/offset của timestamp gốc.
-2. Chuyển sang UTC, giữ độ chính xác nguyên bản và ghi phương thức parse.
-3. Ước lượng `δ` cho từng nguồn trong khoảng thời gian tương ứng.
-4. Tính `corrected_utc = observed_utc − δ`.
-5. Gắn khoảng bất định cùng nguồn gốc phép ước lượng.
-6. Ghép event với các trường định danh: `src_ip`, `dst_ip`, `src_port`, `dst_port`, protocol, NAT mapping, `session_id`, `event_id`, `trace_id` và thông tin DNS/DHCP.
+1. Parse the format and confirm the raw timestamp's timezone/offset.
+2. Convert to UTC, preserving original precision and logging the parsing rule.
+3. Estimate `δ` for each source over the relevant interval.
+4. Compute `corrected_utc = observed_utc − δ`.
+5. Attach uncertainty bounds alongside the estimation basis.
+6. Join events using identity keys: `src_ip`, `dst_ip`, `src_port`, `dst_port`, protocol, NAT mapping, `session_id`, `event_id`, `trace_id`, and DNS/DHCP context.
 
-Trong báo cáo, cần phân biệt **thời gian hiển thị từ log**, **thời gian UTC sau chuyển đổi**, và **thời gian UTC ước lượng sau hiệu chỉnh đồng hồ**. Một trường ghi nhận offset không có nguồn kiểm chứng phải được đánh dấu là giả định.
+Reports must distinguish **log-displayed time**, **converted UTC time**, and **clock-adjusted UTC estimate**. Any offset lacking corroboration must be flagged as an assumption.
 
-### Bước 5. Đối chiếu thứ tự nhân quả
+### Step 5. Check Causal Ordering
 
-Sắp xếp theo thời gian hiệu chỉnh giúp tìm mẫu, nhưng cần kiểm tra ngữ nghĩa. Ví dụ: SYN phải xuất hiện trước các gói dữ liệu của cùng kết nối; câu truy vấn DNS có thể xuất hiện trước kết nối tới IP được trả về, nhưng DNS cache khiến điều đó **không bắt buộc**. Log IDS tạo sau khi xử lý gói có thể tới SIEM trước log firewall nhờ đường truyền khác nhau.
+Sorting by adjusted time reveals patterns, yet semantics must still be checked. For example, a SYN must precede data packets of the same connection; a DNS query often precedes connecting to the returned IP, though DNS caching makes that **not strictly mandatory**. An IDS log generated after packet inspection may reach the SIEM before a firewall log due to different transport paths.
 
-Khi nguồn mâu thuẫn, kiểm tra lần lượt: sai múi giờ, làm tròn timestamp, loại trường sự kiện, clock offset/drift, độ trễ ghi/gửi log, định danh ghép nhầm, sự kiện thất lạc hoặc can thiệp log. Nếu không đủ dữ kiện để phân xử, giữ cả hai giả thuyết và ghi mức tin cậy.
+When sources conflict, check sequentially: wrong timezone, timestamp truncation/rounding, event-type semantics, clock offset/drift, log shipping/write lag, mis-joined identifiers, lost events, or log tampering. If evidence cannot resolve a conflict, preserve both hypotheses and state confidence levels.
 
-## 5. Tình huống thực hành: truy cập đáng ngờ qua VPN
+## 5. Practical Scenario: Suspicious Access Over VPN
 
-Giả sử đội ứng cứu đang điều tra một phiên VPN và các kết nối ngay sau đó. Dữ liệu sau là **ví dụ giả lập** để minh họa việc hiệu chỉnh, không phải sự cố thực tế. Offset được ước lượng bằng các anchor và hồ sơ đồng bộ riêng; bảng dùng cùng quy ước **offset = đồng hồ nguồn − đồng hồ tham chiếu**.
+Suppose responders investigate a VPN session and immediately following connections. The data below is a **simulated example** illustrating time adjustment, not a real incident. Offsets were estimated from separate anchors and sync records; the table uses **offset = source clock − reference clock**.
 
-| Nguồn / sự kiện | Timestamp nguyên bản | Offset ước lượng | UTC hiệu chỉnh | Bất định (±) |
+| Source / Event | Raw Timestamp | Estimated Offset | Corrected UTC | Uncertainty (±) |
 |---|---|---:|---|---:|
-| VPN: xác thực thành công | `2026-11-28T16:14:58.200+07:00` | 0 ms | **09:14:58.200Z** | 100 ms |
-| DNS: truy vấn tên miền | `2026-11-28T09:14:59.050Z` | 0 ms | **09:14:59.050Z** | 50 ms |
-| Firewall: cho phép luồng TCP | `2026-11-28T09:17:00.700Z` | +120.600 ms | **09:15:00.100Z** | 500 ms |
-| PCAP: gói SYN quan sát | `2026-11-28T09:15:00.000Z` | −250 ms | **09:15:00.250Z** | 10 ms |
-| IDS: cảnh báo trên luồng | `2026-11-28T09:15:00.300+00:00` | 0 ms | **09:15:00.300Z** | 100 ms |
-| EDR: tiến trình tạo kết nối | `2026-11-28T09:15:06.000Z` | +4.000 ms | **09:15:02.000Z** | 200 ms |
+| VPN: auth succeeded | `2026-11-28T16:14:58.200+07:00` | 0 ms | **09:14:58.200Z** | 100 ms |
+| DNS: domain query | `2026-11-28T09:14:59.050Z` | 0 ms | **09:14:59.050Z** | 50 ms |
+| Firewall: TCP flow allowed | `2026-11-28T09:17:00.700Z` | +120.600 ms | **09:15:00.100Z** | 500 ms |
+| PCAP: SYN packet observed | `2026-11-28T09:15:00.000Z` | −250 ms | **09:15:00.250Z** | 10 ms |
+| IDS: alert on flow | `2026-11-28T09:15:00.300+00:00` | 0 ms | **09:15:00.300Z** | 100 ms |
+| EDR: process opened connection | `2026-11-28T09:15:06.000Z` | +4.000 ms | **09:15:02.000Z** | 200 ms |
 
-Lưu ý trong bảng, dấu chấm ở cột offset dùng cách viết số của Việt Nam: `+120.600 ms` là **+120.600 mili giây = +120,6 giây**, còn `+4.000 ms` là **+4 giây**. Để tránh nhầm lẫn khi trao đổi giữa hệ thống quốc tế, trong dữ liệu máy nên dùng số nguyên `120600` và `4000` với tên trường `offset_ms`.
+Note that in the table above, periods in the offset column follow Vietnamese numeric formatting: `+120.600 ms` means **+120,600 milliseconds = +120.6 seconds**, and `+4.000 ms` means **+4 seconds**. To avoid ambiguity when exchanging machine-readable data internationally, store integers `120600` and `4000` in a field named `offset_ms`.
 
-**Cách suy ra timeline:**
+**Deriving the timeline:**
 
-1. VPN xác thực lúc 09:14:58.200Z; DNS xuất hiện khoảng 850 ms sau.
-2. Firewall có timestamp quan sát 09:17:00.700Z nhưng đồng hồ nhanh 120,6 giây, nên mốc hiệu chỉnh là 09:15:00.100Z.
-3. Cảm biến PCAP có đồng hồ chậm 250 ms; gói ghi 09:15:00.000Z được hiệu chỉnh thành 09:15:00.250Z.
-4. IDS cảnh báo xấp xỉ 09:15:00.300Z, EDR ghi sự kiện khoảng 09:15:02.000Z.
+1. VPN authenticated at 09:14:58.200Z; DNS query occurred roughly 850 ms later.
+2. Firewall logged 09:17:00.700Z but its clock ran 120.6 seconds fast, yielding corrected time 09:15:00.100Z.
+3. The PCAP sensor ran 250 ms slow; the packet stamped 09:15:00.000Z corrects to 09:15:00.250Z.
+4. IDS alerted around 09:15:00.300Z, and EDR recorded the connection around 09:15:02.000Z.
 
-Có thể kết luận **đáng tin cậy hơn** rằng đăng nhập VPN và truy vấn DNS xảy ra trước cụm hoạt động TCP. Tuy nhiên, khoảng bất định của firewall là [09:14:59.600Z, 09:15:00.600Z], chồng lấn với khoảng của PCAP là [09:15:00.240Z, 09:15:00.260Z]. Vì vậy, chỉ từ hai timestamp trên **chưa thể kết luận chặt chẽ** log firewall xảy ra trước gói SYN. Cần đối chiếu ý nghĩa log firewall (thời điểm decision, session creation hay session closure) và ID của luồng.
+We can **more reliably conclude** that the VPN login and DNS query preceded the cluster of TCP activity. However, the firewall's uncertainty interval is [09:14:59.600Z, 09:15:00.600Z], which overlaps the PCAP interval [09:15:00.240Z, 09:15:00.260Z]. Therefore, from those two timestamps alone **we cannot strictly prove** the firewall log preceded the SYN packet. You must verify firewall log semantics (decision time, session creation, or session close) and flow IDs.
 
-Cũng không được mặc định DNS query, kết nối TCP và cảnh báo IDS thuộc cùng một hoạt động chỉ vì chúng gần nhau. Phải có chứng cứ liên kết như bản ghi DNS answer, IP đích, NAT mapping, 5-tuple, session ID hoặc payload phù hợp.
+Nor should you assume the DNS query, TCP connection, and IDS alert belong to the same activity merely because they occurred close together. Linking evidence requires DNS answers, destination IP, NAT mappings, 5-tuples, session IDs, or matching payloads.
 
-### Sơ đồ mốc đã hiệu chỉnh
+### Adjusted Timestamp Diagram
 
 ```text
-UTC (giả lập)
+UTC (simulated)
 09:14:58.200   VPN login
       |
 09:14:59.050   DNS query
@@ -212,40 +212,40 @@ UTC (giả lập)
 09:15:02.000   EDR connection
 ```
 
-Sơ đồ là thứ tự **mốc giữa** đã hiệu chỉnh. Nó không tự động chứng minh thứ tự tuyệt đối của mọi cặp sự kiện.
+This diagram displays the order of corrected **midpoints**. It does not automatically prove strict chronological order for every pair of events.
 
-## 6. Công cụ hỗ trợ điều tra
+## 6. Investigative Tools
 
-### 6.1. Linux: xác nhận timezone, đồng bộ, truy xuất journal
+### 6.1. Linux: Checking Timezone, Sync, and Querying Journal
 
 ```bash
-# Kiểm tra cấu hình múi giờ và đồng bộ hiện tại
+# Inspect current timezone and synchronization configuration
 timedatectl
 
-# Với máy dùng chrony: trạng thái đồng bộ hiện tại
+# On hosts using chrony: current synchronization status
 chronyc tracking
 chronyc sources -v
 
-# Truy xuất một khoảng thời gian, in timestamp với UTC
+# Query a time window, printing UTC timestamps
 journalctl --utc \
   --since "2026-11-28 09:10:00 UTC" \
   --until "2026-11-28 09:20:00 UTC" \
   --output=short-iso-precise
 
-# Tính SHA-256 trên bản chứng cứ đã được thu thập
+# Compute SHA-256 on collected evidence
 sha256sum firewall.log
 ```
 
-`chronyc tracking` cung cấp thông tin offset và trạng thái **tại thời điểm chạy**. Muốn điều tra sự kiện lịch sử, cần lưu log đồng bộ/chỉnh giờ trong cùng khoảng thời gian, cấu hình, lịch sử monitoring hoặc mốc đối chiếu độc lập; không lấy offset hiện tại làm số hiệu chỉnh cho mọi log cũ.
+`chronyc tracking` provides offset and sync status **at runtime**. Investigating past incidents requires preserving sync/clock-step logs from the incident window, config, monitoring history, or independent reference marks; never apply current offset blindly to historical logs.
 
-### 6.2. Windows: đối chiếu thời gian sự kiện
+### 6.2. Windows: Correlating Event Times
 
 ```powershell
-# Trạng thái và peers đồng bộ thời gian hiện tại
+# Current time synchronization status and peers
 w32tm /query /status
 w32tm /query /peers
 
-# Ví dụ đọc log Security và hiện mốc UTC
+# Example reading Security log and outputting UTC timestamps
 Get-WinEvent -FilterHashtable @{
     LogName = 'Security'
     StartTime = [datetime]'2026-11-28T16:10:00'
@@ -255,13 +255,13 @@ Get-WinEvent -FilterHashtable @{
     Expression = { $_.TimeCreated.ToUniversalTime().ToString('o') }
 }, Message
 
-# Hash chứng cứ để ghi vào manifest
+# Hash evidence to record in manifest
 Get-FileHash -Algorithm SHA256 -LiteralPath '.\security.evtx'
 ```
 
-Đoạn lọc trên giả định máy truy vấn đặt múi giờ địa phương phù hợp với giá trị giờ truyền vào. Trong XML của Windows Event Log, thuộc tính `System/TimeCreated/@SystemTime` thường thể hiện thời gian UTC; cần xác nhận đối với công cụ xuất dữ liệu cụ thể. `TimeCreated` do PowerShell hiển thị có thể đã chuyển sang múi giờ máy đang đọc log, nên phải ghi rõ cách xuất.
+This filter assumes the querying host's local timezone matches the input timestamps. In Windows Event Log XML, `System/TimeCreated/@SystemTime` normally stores UTC; verify behavior for your export tool. PowerShell's `TimeCreated` property may reflect the viewer machine's local timezone, so document the export method explicitly.
 
-### 6.3. PCAP: lấy thời gian gói tin có thể xử lý bằng máy
+### 6.3. PCAP: Extracting Machine-Readable Packet Timestamps
 
 ```bash
 tshark -r capture.pcapng \
@@ -271,17 +271,17 @@ tshark -r capture.pcapng \
   -e ip.src -e ip.dst -e tcp.srcport -e tcp.dstport
 ```
 
-`frame.time_epoch` biểu diễn thời gian frame theo Unix epoch để tránh nhầm giữa múi giờ hiển thị trên máy phân tích. **Không** vì thế mà mặc định đồng hồ tại máy bắt gói luôn chính xác. Phải kiểm tra nguồn timestamp, chất lượng đồng bộ và vị trí thu thập. Nếu gói đi qua NAT, đối chiếu thêm bảng NAT hoặc các thuộc tính không đổi phù hợp.
+`frame.time_epoch` outputs frame time in Unix epoch seconds to avoid display-timezone confusion on the analyst machine. **Do not** assume the capture host's clock was accurate. Verify timestamp source, sync quality, and collection point. If packets traversed NAT, correlate with NAT tables or invariant fields.
 
-### 6.4. SIEM và log dịch vụ đám mây
+### 6.4. SIEM and Cloud Service Logs
 
-Khi dùng SIEM, thường cần xuất đồng thời cả `event.timestamp` (do nguồn phát sinh), `ingested_at`/`@timestamp` (tùy định nghĩa schema) và `collector_received_at`. Không suy đoán ý nghĩa các trường chỉ từ tên; kiểm tra mapping và pipeline thật. Với cloud audit log, so sánh **event time của dịch vụ**, thời gian delivery, thời gian lập chỉ mục và timezone hiển thị của giao diện.
+When using SIEM, often export `event.timestamp` (source-generated), `ingested_at`/`@timestamp` (per schema definition), and `collector_received_at` together. Never guess field meaning from names alone; check mappings and actual pipelines. For cloud audit logs, compare **service event time**, delivery time, indexing time, and UI display timezone.
 
-Đặc biệt, log cloud có thể đến trễ hoặc không xuất hiện trong khoảng truy vấn ngắn; một sự kiện được **nhìn thấy muộn** không nhất thiết **xảy ra muộn**.
+Specifically, cloud logs can arrive late or be omitted in short live queries; an event **seen late** did not necessarily **happen late**.
 
-## 7. Tự động hóa phép chuẩn hóa bằng Python
+## 7. Automating Normalization with Python
 
-Đoạn mã sau minh họa với dữ liệu giả lập của tình huống trên. Script chỉ xử lý timestamp có timezone/offset rõ ràng; các timestamp không kèm timezone phải được nghiên cứu trước khi đưa vào pipeline. Số `offset_ms` là **giả định đã được điều tra và xác nhận từ nguồn khác**, không phải thứ script tự suy ra từ việc sắp xếp.
+The code below demonstrates the simulated scenario above. The script processes only timestamps carrying explicit timezone/offset; timestamps lacking timezone metadata must be investigated before entering the pipeline. `offset_ms` values are **assumptions investigated and confirmed from other sources**, never guessed by the script from sorting.
 
 ```python
 import csv
@@ -300,7 +300,7 @@ edr,2026-11-28T09:15:06.000Z,4000,200,connection
 def parse_aware_timestamp(value: str) -> datetime:
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise ValueError(f"Timestamp thiếu múi giờ: {value}")
+        raise ValueError(f"Timestamp missing timezone: {value}")
     return parsed.astimezone(timezone.utc)
 
 def iso_utc(value: datetime) -> str:
@@ -312,7 +312,7 @@ for row in csv.DictReader(StringIO(data)):
     offset = timedelta(milliseconds=int(row["offset_ms"]))
     uncertainty = timedelta(milliseconds=int(row["uncertainty_ms"]))
 
-    # offset dương: đồng hồ nhanh, phải trừ để về tham chiếu
+    # positive offset: clock runs fast, subtract to align with reference
     corrected_utc = observed_utc - offset
     records.append({
         **row,
@@ -334,7 +334,7 @@ for item in records:
     )
 ```
 
-Đầu ra mong đợi, rút gọn:
+Expected output, abbreviated:
 
 ```text
 vpn      login_success 2026-11-28T09:14:58.200Z
@@ -345,29 +345,29 @@ ids      ids_alert     2026-11-28T09:15:00.300Z
 edr      connection    2026-11-28T09:15:02.000Z
 ```
 
-Script thực tế nên bổ sung trường `evidence_ref`, timezone gốc, độ phân giải, phương pháp ước lượng offset, giai đoạn hiệu lực của offset, thời điểm thu thập và phiên bản pipeline. Với thiết bị bị đổi giờ đột ngột, cần ánh xạ offset theo **nhiều khoảng** thay vì một hằng số. Khi kết hợp hàng triệu bản ghi, chuẩn hóa tại khâu ETL và lưu bản log gốc/manifest riêng để có thể truy vết ngược.
+Production scripts should additionally preserve `evidence_ref`, original timezone, precision, offset estimation method, offset validity window, collection time, and pipeline version. For hosts with abrupt clock changes, map offsets across **multiple intervals** rather than one constant. When joining millions of records, normalize at ETL while keeping raw logs and manifests separate for backward traceability.
 
-## 8. Những lỗi điều tra thường gặp và cách phát hiện
+## 8. Common Investigative Errors and How to Spot Them
 
-| Tình huống | Dấu hiệu | Cách xử lý |
+| Scenario | Symptom | Handling |
 |---|---|---|
-| Nhầm giờ địa phương với UTC | Chênh đúng 7 giờ hoặc số giờ nguyên | Kiểm tra timezone thực của nguồn, cách parser/SIEM chuyển đổi |
-| Nhầm giây với mili giây của epoch | Năm 1970 hoặc ngày rất xa tương lai | Kiểm tra schema, độ dài giá trị và đơn vị timestamp |
-| Đồng hồ lệch nhưng không ghi hiệu chỉnh | PCAP và firewall dường như đảo thứ tự | Đối chiếu nhiều anchor, nguồn NTP lịch sử và các cặp gói chung |
-| Đồng hồ trôi qua nhiều giờ/ngày | Offset đầu và cuối khoảng điều tra khác nhau | Ước lượng drift hoặc chia đoạn theo thời gian |
-| Lẫn event time và ingest time | Một loạt log cùng xuất hiện trễ | Xuất cả hai trường, xác minh pipeline và hàng đợi |
-| Lấy thời điểm đóng phiên làm lúc bắt đầu | Firewall đứng sau toàn bộ lưu lượng | Đọc loại sự kiện, flow start/end, duration và counters |
-| Chỉ ghép bằng địa chỉ IP | Các phiên không liên quan bị nhập chung | Dùng NAT/DHCP lease, 5-tuple, session/trace ID |
-| Timestamp hiển thị quá nhiều chữ số | Có nano giây nhưng clock sai hàng giây | Phân biệt độ phân giải và độ chính xác, ghi bất định |
-| DST hoặc thay đổi múi giờ | Giờ bị lặp hoặc có khoảng trống | Dùng timezone theo ngày lịch sử và offset rõ ràng |
-| Leap second và *clock smear* | Sai khác cỡ giây quanh thời điểm đặc biệt | Xác minh chính sách thời gian của từng bên; không giả định mọi nguồn xử lý giống nhau |
-| NTP bị can thiệp hoặc chỉnh giờ thủ công | Độ lệch nhảy bất thường, thứ tự đảo liên tục | Đối chiếu log hệ thống, anchor ngoài và độ tin cậy của nguồn thời gian |
+| Confusing local time with UTC | Off by exact 7 hours or whole hours | Check actual source timezone and parser/SIEM conversion |
+| Confusing epoch seconds vs. ms | Year 1970 or far future dates | Check schema, digit length, and timestamp unit |
+| Unadjusted skewed clock | PCAP and firewall appear inverted | Correlate multiple anchors, historical NTP, and shared packet pairs |
+| Clock drift over hours/days | Offset differs between start and end of window | Estimate drift or split into time segments |
+| Mixing event time and ingest time | Batch of logs appears delayed together | Export both fields; check pipeline and queues |
+| Treating session-close time as start | Firewall appears after all traffic | Check event type, flow start/end, duration, and counters |
+| Joining solely by IP address | Unrelated sessions merged together | Use NAT/DHCP leases, 5-tuples, session/trace IDs |
+| Many decimal digits displayed | Nanoseconds shown despite seconds of clock error | Distinguish precision from accuracy; record uncertainty |
+| DST or timezone change | Repeated hour or missing hour | Use historical date timezone rules and explicit offset |
+| Leap seconds and *clock smear* | Second-level skew around special events | Check each system's time policy; do not assume identical handling |
+| NTP tampering or manual clock edit | Sudden offset jumps, repeated inversions | Cross-check system logs, external anchors, and time-source trust |
 
-**Lưu ý bảo mật:** Kẻ tấn công có thể sửa timestamp, thay đổi đồng hồ hoặc xóa/giả mạo log. Vì vậy, một timeline không nên dựa độc quyền vào đồng hồ của máy bị nghi xâm nhập. Ưu tiên các nguồn độc lập (cảm biến mạng, hệ thống log tập trung, audit đám mây), hash chứng cứ và giải thích các mâu thuẫn chưa giải quyết được.
+**Security note:** Attackers can modify timestamps, alter clocks, or delete/forge logs. Therefore, a timeline must never depend exclusively on the suspected compromised host's clock. Prioritize independent sources (network sensors, centralized logging, cloud audits), hash evidence, and explain unresolved conflicts.
 
-## 9. Cách báo cáo timeline phục vụ ứng cứu sự cố
+## 9. Reporting Timelines for Incident Response
 
-Một bản ghi kết quả tối thiểu nên có các cột:
+A minimal output record should include:
 
 ```text
 event_id
@@ -389,34 +389,34 @@ confidence
 analyst_note
 ```
 
-Có thể dùng khoảng bất định **không đối xứng** nếu độ trễ xử lý được biết chỉ có một hướng hoặc nếu nguồn cắt phần mili giây thay vì làm tròn. Trường `confidence` phải dựa trên căn cứ cụ thể (số anchor, mức nhất quán, tình trạng đồng bộ, chất lượng log), không chỉ là cảm nhận.
+**Asymmetric** uncertainty bounds can be used when processing lag is known to be one-directional or when a source truncates milliseconds instead of rounding. The `confidence` field must rest on concrete criteria (number of anchors, consistency, sync status, log quality), not intuition.
 
-Một mẫu ghi chú kết luận:
+Sample conclusion note:
 
-> Trong cửa sổ 09:14:58–09:15:02 UTC, phiên VPN và truy vấn DNS xuất hiện trước cụm kết nối TCP và cảnh báo IDS theo các timestamp đã hiệu chỉnh. Đồng hồ firewall được ước lượng nhanh 120,6 giây và đồng hồ cảm biến PCAP chậm 250 ms tại giai đoạn liên quan. Do khoảng bất định của bản ghi firewall chồng lấn với gói TCP SYN, thứ tự tuyệt đối của hai bản ghi này chưa xác định bằng thời gian đơn thuần. Việc liên kết chúng với cùng phiên cần được kiểm tra bằng thông tin luồng/NAT và semantics của bản ghi firewall.
+> Within 09:14:58–09:15:02 UTC, the VPN session and DNS query appear prior to the cluster of TCP connections and IDS alert based on corrected timestamps. The firewall clock was estimated 120.6 seconds fast and the PCAP sensor clock 250 ms slow during the relevant period. Because the firewall record's uncertainty interval overlaps the TCP SYN packet, strict ordering between these two entries cannot be established by time alone. Linking them to the same session must be verified using flow/NAT records and firewall log semantics.
 
-**Nguyên tắc trình bày:** mỗi kết luận phải phân biệt được **quan sát trực tiếp**, **giá trị được tính/hiệu chỉnh** và **suy luận**. Ghi rõ nguồn của mỗi phép hiệu chỉnh và những giả định còn tồn tại để người điều tra khác có thể tái dựng lại.
+**Presentation principle:** every conclusion must distinguish **direct observations**, **calculated/adjusted values**, and **inferences**. Document the basis for every adjustment and remaining assumptions so another investigator can reproduce the work.
 
-## 10. Bài tập vận dụng và câu hỏi tự kiểm tra
+## 10. Practical Exercises and Self-Check Questions
 
-**Bài tập 1 — Chuẩn hóa giờ.** Thiết bị A ghi `2026-11-28T16:20:12.000+07:00`; thiết bị B ghi `2026-11-28T09:20:13.200Z`. Cả hai được mô tả là thời điểm quan sát cùng một gói, song B đặt sau A trên đường truyền. Hãy cho biết timestamp UTC của A, độ chênh giữa các timestamp và vì sao chưa thể kết luận đồng hồ B nhanh 1,2 giây.
+**Exercise 1 — Time Normalization.** Device A logs `2026-11-28T16:20:12.000+07:00`; device B logs `2026-11-28T09:20:13.200Z`. Both are described as observing the same packet, with B downstream of A. State A's UTC timestamp, the difference between timestamps, and why we cannot yet conclude B's clock is 1.2 seconds fast.
 
-*Gợi ý đáp án:* A tương ứng `09:20:12.000Z`; B ghi muộn hơn 1,2 giây. Khoảng chênh còn bao gồm thời gian gói đi qua mạng/thiết bị, thời gian capture và độ sai lệch của cả hai đồng hồ. Cần xác minh cùng gói và dùng thêm anchor.
+*Answer hint:* A equals `09:20:12.000Z`; B logged 1.2 seconds later. The difference also includes network/device transit time, capture delay, and clock errors on both devices. Confirm it is the exact same packet and check additional anchors.
 
-**Bài tập 2 — Hiệu chỉnh offset.** Log C ghi `09:18:01.750Z`; các anchor cho thấy đồng hồ C chạy nhanh `+90.000 ms` trong cửa sổ này. Tính UTC hiệu chỉnh.
+**Exercise 2 — Offset Adjustment.** Log C records `09:18:01.750Z`; anchors show clock C ran `+90.000 ms` (+90,000 ms) fast during this window. Compute the corrected UTC time.
 
-*Đáp án:* `09:16:31.750Z` (trừ 90 giây).
+*Answer:* `09:16:31.750Z` (subtract 90 seconds).
 
-**Bài tập 3 — Khoảng bất định.** Sự kiện X được ước lượng ở `10:00:00.300Z ± 400 ms`; Y ở `10:00:00.500Z ± 50 ms`. Có thể khẳng định X trước Y không?
+**Exercise 3 — Uncertainty Bounds.** Event X is estimated at `10:00:00.300Z ± 400 ms`; Y is at `10:00:00.500Z ± 50 ms`. Can we assert X occurred before Y?
 
-*Đáp án:* Không. Khoảng X là [09:59:59.900Z, 10:00:00.700Z], Y là [10:00:00.450Z, 10:00:00.550Z]; hai khoảng chồng lấn.
+*Answer:* No. X's interval is [09:59:59.900Z, 10:00:00.700Z], Y's is [10:00:00.450Z, 10:00:00.550Z]; the two intervals overlap.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-1. Khi nào `event_time` và `ingest_time` có thể chênh nhau đáng kể?
-2. Vì sao cần lưu timestamp gốc ngay cả khi đã có `corrected_utc`?
-3. Làm sao phân biệt lệch timezone với offset đồng hồ?
-4. Vì sao không thể lấy một anchor duy nhất làm bằng chứng offset cho mọi thời điểm?
-5. Những khóa nào giúp xác minh một log firewall và một packet trong PCAP thuộc cùng kết nối?
+1. When can `event_time` and `ingest_time` differ substantially?
+2. Why preserve the raw timestamp even after computing `corrected_utc`?
+3. How do you distinguish a timezone error from a clock offset?
+4. Why can't a single anchor serve as proof of clock offset across all timestamps?
+5. Which keys help confirm a firewall log and a PCAP packet belong to the same connection?
 
-Để trả lời đúng, người học cần giải thích được **ý nghĩa thời gian của nguồn log, căn cứ hiệu chỉnh, khoảng bất định và chứng cứ liên kết sự kiện**. Một timeline hữu ích cho network forensics là timeline có thể kiểm tra lại nguồn và mức tin cậy, chứ không chỉ là bảng đã sắp xếp theo giờ.
+To answer accurately, learners must explain **source timestamp semantics, justification for adjustments, uncertainty bounds, and event-linking evidence**. An effective network forensics timeline allows auditing both sources and confidence levels, rather than merely presenting a time-sorted table.

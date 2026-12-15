@@ -1,8 +1,8 @@
-# DNS trong cluster và CoreDNS: service discovery, đường phân giải tên và bảo mật mạng Kubernetes
+# Cluster DNS and CoreDNS: Service Discovery, Name Resolution Paths, and Kubernetes Network Security
 
-## 1. Vì sao DNS trong Kubernetes là thành phần bảo mật quan trọng?
+## 1. Why Is DNS in Kubernetes a Critical Security Component?
 
-Trong Kubernetes, các Pod có thể bị tạo lại, chuyển node, thay địa chỉ IP sau khi rollout hoặc autoscale. Một API không nên buộc phải lưu IP tĩnh của từng Pod database, queue hoặc backend. Thay vào đó, ứng dụng thường truy cập **tên DNS của Service**:
+In Kubernetes, Pods can be recreated, moved across nodes, or assigned different IP addresses after a rollout or autoscale event. An API should not be forced to store static IPs for each database, queue, or backend Pod. Instead, applications typically connect using the **Service DNS name**:
 
 ```text
 orders-api.payments.svc.cluster.local
@@ -10,124 +10,124 @@ postgres.data.svc.cluster.local
 kubernetes.default.svc.cluster.local
 ```
 
-Ở đây, `cluster.local` là **ví dụ tên miền cluster phổ biến**, không phải giá trị bắt buộc của mọi Kubernetes cluster. Các nhãn `payments`, `data` và Service names cũng chỉ minh họa. Với Kubernetes DNS, client phân giải tên thành địa chỉ phù hợp thông qua **CoreDNS hoặc triển khai DNS cluster tương đương**. Sau phân giải, **network dataplane và chính sách truy cập** mới quyết định có kết nối tới đích được hay không.
+Here, `cluster.local` is a **common cluster domain example**, not a mandatory value for every Kubernetes cluster. Labels like `payments`, `data`, and Service names are also illustrative. With Kubernetes DNS, a client resolves names into appropriate addresses via **CoreDNS or an equivalent cluster DNS implementation**. After resolution, the **network dataplane and access policies** determine whether a connection to the destination is permitted.
 
-Nếu DNS bị cấu hình sai hoặc bị điều khiển trái phép:
+If DNS is misconfigured or manipulated without authorization:
 
-- API không tìm thấy database hoặc gọi nhầm service.
-- Các truy vấn lộ tên namespace, workload, dịch vụ nhạy cảm hoặc hành vi ứng dụng.
-- Ứng dụng mất kết nối theo chu kỳ do cache cũ hoặc EndpointSlices thay đổi.
-- DNS forwarding bị vòng lặp, timeout hoặc quá tải.
-- Pod bị chiếm quyền dùng DNS để tìm nội bộ, thử truy vấn tên nhạy cảm hoặc vận chuyển dữ liệu trái chính sách.
-- Một thay đổi `ExternalName`/service discovery có thể dẫn client sang hostname ngoài dự kiến nếu application không kiểm tra TLS identity.
+- APIs fail to locate databases or call the wrong service.
+- Queries expose namespace names, workloads, sensitive services, or application behavior.
+- Applications suffer periodic disconnects due to stale caches or changing EndpointSlices.
+- DNS forwarding enters loops, times out, or becomes overloaded.
+- A compromised Pod uses DNS for internal reconnaissance, probing sensitive names, or exfiltrating data against policy.
+- An `ExternalName`/service discovery change can steer clients to an unintended hostname if the application does not validate TLS identity.
 
-Vì vậy, trong mô-đun **SECURITY_NETWORK_SECURITY**, DNS cluster là lớp quan trọng bên cạnh **network segmentation, firewall, VPN, Kubernetes NetworkPolicy, IDS/IPS, mTLS, IAM/RBAC và giám sát lưu lượng**.
+Therefore, in the **SECURITY_NETWORK_SECURITY** module, cluster DNS is an essential layer alongside **network segmentation, firewalls, VPNs, Kubernetes NetworkPolicy, IDS/IPS, mTLS, IAM/RBAC, and traffic monitoring**.
 
-> **Nguyên tắc:** DNS trả lời **“tên này có thể ánh xạ đến đích nào?”**, không trả lời **“ai được truy cập đích?”**. Không dùng sự tồn tại của một bản ghi DNS hoặc địa chỉ private như chứng nhận ứng dụng đã được xác thực hoặc cấp quyền.
+> **Principle:** DNS answers **"which destination can this name map to?"**, not **"who is allowed to access the destination?"**. Never treat the existence of a DNS record or a private address as proof that an application is authenticated or authorized.
 
-### Mục tiêu bài học
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, you can:
 
-1. Mô tả Pod DNS resolution, kube-dns Service và luồng CoreDNS → Kubernetes API/cache → upstream.
-2. Giải thích tên DNS của **ClusterIP, headless Service, EndpointSlices, SRV và ExternalName**.
-3. Phân tích `/etc/resolv.conf`, search domains, `ndots`, `dnsPolicy`, `dnsConfig` và `hostNetwork`.
-4. Đọc hiểu các plugin quan trọng trong **Corefile**, phân biệt authoritative cluster lookups với DNS forwarding.
-5. Giảm rủi ro từ **DNS spoofing, unauthorized service changes, upstream misrouting, DNS tunneling, exfiltration và denial of service**.
-6. Thiết kế **NetworkPolicy, RBAC, egress rules, TLS/mTLS, cache và observability** cho đường DNS.
-7. Xử lý sự cố bằng **lệnh kiểm tra ít xâm nhập**, ma trận test và playbook có bằng chứng.
+1. Describe Pod DNS resolution, the `kube-dns` Service, and the flow CoreDNS → Kubernetes API/cache → upstream.
+2. Explain DNS names for **ClusterIP, headless Service, EndpointSlices, SRV, and ExternalName**.
+3. Analyze `/etc/resolv.conf`, search domains, `ndots`, `dnsPolicy`, `dnsConfig`, and `hostNetwork`.
+4. Read and understand key plugins in **Corefile**, distinguishing authoritative cluster lookups from DNS forwarding.
+5. Mitigate risks from **DNS spoofing, unauthorized service changes, upstream misrouting, DNS tunneling, exfiltration, and denial of service**.
+6. Design **NetworkPolicy, RBAC, egress rules, TLS/mTLS, caching, and observability** for DNS paths.
+7. Troubleshoot using **low-intrusiveness inspection commands**, test matrices, and evidence-backed playbooks.
 
-## 2. DNS trong cluster gồm những đối tượng nào?
+## 2. Which Components Make Up Cluster DNS?
 
-| Đối tượng | Vai trò | Bề mặt rủi ro |
+| Component | Role | Risk Surface |
 |---|---|---|
-| **Pod application** | dùng resolver để hỏi tên Service hoặc hostname ngoài | thay đổi `dnsPolicy`, app bỏ TLS verification, egress tùy ý |
-| **Pod `/etc/resolv.conf`** | chứa nameserver, search domains, options theo chính sách DNS | nameserver/search path khác dự kiến, query amplification |
-| **Service `kube-dns`** | tên Service thường dùng để đưa Pod đến endpoint DNS trong cluster | ClusterIP/service routing, endpoint không sẵn sàng |
-| **CoreDNS** | DNS server thường được Kubernetes triển khai để trả lời vùng cluster và forward truy vấn khác | Corefile, plugins, resource exhaustion, RBAC, upstream |
-| **Kubernetes API** | nguồn dữ liệu cho Services, EndpointSlices, Namespaces và tài nguyên liên quan | quyền thay đổi Service/Endpoints/EndpointSlices, quyền đọc của CoreDNS |
-| **kubelet** | cấu hình DNS cho Pods dựa vào cluster DNS/domain và Pod DNS policy | kubelet/node resolver cấu hình sai |
-| **CNI/dataplane** | chuyển traffic Pod→DNS Service/endpoint | NetworkPolicy/NAT/Service routing khác kỳ vọng |
-| **NodeLocal DNSCache** | cache DNS gần Pod/node khi được triển khai | địa chỉ listener node-local và bypass assumptions |
-| **Upstream DNS resolvers** | trả lời tên nằm ngoài zone được CoreDNS quản lý | trust, transport, latency, dữ liệu truy vấn rời cluster |
-| **Client DNS library** | cache và xử lý response trong ứng dụng | cache TTL âm/dương, search/timeout, khác nhau giữa runtime |
+| **Pod application** | uses resolver to query Service names or external hostnames | altering `dnsPolicy`, app skipping TLS verification, unrestricted egress |
+| **Pod `/etc/resolv.conf`** | contains nameservers, search domains, and options per DNS policy | unexpected nameservers/search paths, query amplification |
+| **Service `kube-dns`** | Service name commonly used to direct Pods to cluster DNS endpoints | ClusterIP/service routing, unready endpoints |
+| **CoreDNS** | DNS server commonly deployed by Kubernetes to answer cluster zones and forward other queries | Corefile, plugins, resource exhaustion, RBAC, upstream |
+| **Kubernetes API** | data source for Services, EndpointSlices, Namespaces, and related resources | permissions to alter Service/Endpoints/EndpointSlices, CoreDNS read permissions |
+| **kubelet** | configures DNS for Pods based on cluster DNS/domain and Pod DNS policy | misconfigured kubelet/node resolver |
+| **CNI/dataplane** | forwards Pod→DNS Service/endpoint traffic | NetworkPolicy/NAT/Service routing differing from expectations |
+| **NodeLocal DNSCache** | caches DNS near Pods/nodes when deployed | node-local listener addresses and bypass assumptions |
+| **Upstream DNS resolvers** | answers names outside zones managed by CoreDNS | trust, transport, latency, query data leaving the cluster |
+| **Client DNS library** | caches and processes responses inside the application | negative/positive TTL caching, search/timeout, runtime differences |
 
-**CoreDNS không phải bắt buộc là DNS engine duy nhất.** Một cụm có thể dùng triển khai DNS khác, DNS provider-managed, NodeLocal caching hoặc resolver của mesh/ứng dụng; nhiều hướng dẫn mặc định tên `kube-dns` nhưng cần kiểm tra cluster thật.
+**CoreDNS is not necessarily the only DNS engine.** A cluster may run a different DNS implementation, provider-managed DNS, NodeLocal caching, or a mesh/application resolver; many guides default to the name `kube-dns`, so you must inspect the actual cluster.
 
-### 2.1. Đường đi điển hình
+### 2.1. Typical Path
 
 ```mermaid
 flowchart LR
-    APP["Pod application<br/>resolver"] -->|"UDP/TCP 53"| SVC["Cluster DNS Service<br/>(thường là kube-dns)"]
+    APP["Pod application<br/>resolver"] -->|"UDP/TCP 53"| SVC["Cluster DNS Service<br/>(typically kube-dns)"]
     SVC -->|"Service routing"| COREDNS["CoreDNS Pods"]
     COREDNS -->|"Kubernetes plugin cache/watch"| API["Kubernetes API<br/>Services + EndpointSlices"]
     COREDNS -->|"Forward non-cluster name"| UP["Approved upstream DNS"]
-    APP -->|"Sau khi có địa chỉ"| BACK["Destination Service / Pod"]
+    APP -->|"After obtaining address"| BACK["Destination Service / Pod"]
 ```
 
-Sơ đồ tách **DNS query path** khỏi **application data path**. Client không gửi toàn bộ HTTP request qua CoreDNS. CoreDNS xử lý truy vấn phân giải tên; kết nối HTTPS/gRPC/DB diễn ra theo network routing và bảo mật riêng.
+The diagram separates the **DNS query path** from the **application data path**. Clients do not send entire HTTP requests through CoreDNS. CoreDNS handles name resolution queries; HTTPS/gRPC/DB connections follow separate network routing and security controls.
 
-### 2.2. Ai trả lời bản ghi nội bộ?
+### 2.2. Who Answers Internal Records?
 
-Trong cấu hình phổ biến, **CoreDNS `kubernetes` plugin** có dữ liệu Service/Pod-related records thông qua việc theo dõi tài nguyên Kubernetes theo quyền được cấp. Nó không nhất thiết **gọi API server trực tiếp cho từng DNS query**; bộ nhớ/cache và các cơ chế watch được dùng để đáp ứng truy vấn.
+In common configurations, the **CoreDNS `kubernetes` plugin** holds Service/Pod-related record data by watching Kubernetes resources within its granted permissions. It does not necessarily **call the API server directly for every DNS query**; in-memory caching and watch mechanisms are used to serve queries.
 
-Đối với hostname ngoài vùng do `kubernetes` plugin xử lý, truy vấn có thể tiếp tục tới **forward plugin hoặc resolver khác** theo thứ tự cấu hình Corefile. Không suy mọi truy vấn DNS đều được gửi ra Internet: việc chuyển tiếp phụ thuộc zone, plugin chain và upstream.
+For hostnames outside the zones handled by the `kubernetes` plugin, queries may proceed to the **forward plugin or another resolver** according to Corefile configuration order. Do not assume every DNS query is sent out to the Internet: forwarding depends on zones, the plugin chain, and upstream settings.
 
-## 3. Kubernetes Service DNS: tên ổn định, địa chỉ có thể thay
+## 3. Kubernetes Service DNS: Stable Names, Changeable Addresses
 
-Một Service tên `orders-api` trong namespace `payments` thường được truy vấn dưới dạng:
+A Service named `orders-api` in the `payments` namespace is typically queried as:
 
 ```text
 orders-api.payments.svc.cluster.local
 ```
 
-Quy tắc tên điển hình:
+Typical naming pattern:
 
 ```text
 <service-name>.<namespace>.svc.<cluster-domain>
 ```
 
-**Cluster domain thực có thể khác `cluster.local`.** Phải đọc cấu hình DNS của cluster và Pod, không hard-code giả định ở application library nếu nền tảng cho phép chọn domain.
+**The actual cluster domain may differ from `cluster.local`.** Inspect the DNS configuration of the cluster and Pod rather than hard-coding assumptions in application libraries if the platform allows choosing the domain.
 
-### 3.1. Tên ngắn trong cùng namespace
+### 3.1. Short Names Within the Same Namespace
 
-Pod ở namespace `payments` có thể gọi:
+A Pod in the `payments` namespace can call:
 
 ```text
 http://orders-api:8080
 ```
 
-Resolver Pod thường có search domain cho namespace hiện tại, nên `orders-api` có thể được mở rộng thành tên Service cùng namespace. Nhưng Pod ở `reporting` gọi cùng short name có thể tìm **Service khác** hoặc không tìm thấy.
+A Pod's resolver typically includes a search domain for its current namespace, so `orders-api` can expand to the Service name in the same namespace. However, a Pod in `reporting` calling the same short name might resolve a **different Service** or fail to find it.
 
-**Dùng FQDN phù hợp cho phụ thuộc cross-namespace hoặc security-sensitive**, thay vì phụ thuộc vào tên ngắn dễ nhầm.
+**Use appropriate FQDNs for cross-namespace or security-sensitive dependencies**, rather than relying on ambiguous short names.
 
-### 3.2. DNS answer của Service không đồng nghĩa danh sách Pods
+### 3.2. A Service DNS Answer Is Not a Pod List
 
-Với Service dạng **ClusterIP thông thường**, DNS trả về Service virtual IP (IPv4 `A`, IPv6 `AAAA` trong môi trường hỗ trợ); **kube-proxy, eBPF hoặc dataplane khác** mới xử lý việc đưa traffic tới backend endpoints.
+For a standard **ClusterIP** Service, DNS returns the Service virtual IP (IPv4 `A`, IPv6 `AAAA` in supporting environments); **kube-proxy, eBPF, or another dataplane** handles forwarding traffic to backend endpoints.
 
-Do đó:
+Therefore:
 
 ```text
 getent hosts orders-api.payments.svc.cluster.local
-  -> 10.96.18.42  (Service VIP ví dụ)
+  -> 10.96.18.42  (example Service VIP)
 
-Client TCP tới 10.96.18.42:8080
-  -> Service routing chọn một backend Pod phù hợp
+Client TCP to 10.96.18.42:8080
+  -> Service routing selects an eligible backend Pod
 ```
 
-Địa chỉ ví dụ dùng dải private; **không có nghĩa mọi cluster đều dùng 10.96.0.0/12**. DNS không phải load balancer L7 và không tự áp application authorization.
+The example address uses a private range; **this does not mean every cluster uses `10.96.0.0/12`**. DNS is not an L7 load balancer and does not enforce application authorization.
 
-### 3.3. Service không có endpoint sẵn sàng
+### 3.3. Services Without Ready Endpoints
 
-Một Service có thể vẫn tồn tại và tên DNS vẫn phân giải được **ClusterIP**, nhưng **không có backend endpoint healthy/ready**. Kết quả: DNS lookup thành công song request kết nối thất bại hoặc timeout.
+A Service can continue existing and its DNS name can still resolve to a **ClusterIP**, yet have **no healthy/ready backend endpoints**. Result: DNS lookup succeeds while connection requests fail or time out.
 
-**Phải phân biệt sự cố phân giải tên và sự cố chuyển tiếp traffic tới Pods.**
+**You must distinguish name resolution failures from failures forwarding traffic to Pods.**
 
-## 4. Headless Service: DNS trả endpoints thay vì virtual IP
+## 4. Headless Services: DNS Returns Endpoints Instead of a Virtual IP
 
-Với `clusterIP: None`, Service dạng **headless** thường dùng để khám phá trực tiếp các endpoint IP phù hợp. Đây là lựa chọn thường gặp cho StatefulSet, databases/replication và một số hệ thống cần biết từng thành viên.
+With `clusterIP: None`, a **headless** Service is commonly used to directly discover eligible endpoint IPs. This pattern is common for StatefulSets, databases/replication, and systems needing to know individual members.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: v1
@@ -146,37 +146,37 @@ spec:
       protocol: TCP
 ```
 
-Khi có endpoint phù hợp, truy vấn:
+When eligible endpoints exist, querying:
 
 ```text
 ledger-headless.data.svc.cluster.local
 ```
 
-có thể trả **nhiều A/AAAA records** tương ứng với endpoint addresses. Số lượng/địa chỉ đáp án tùy trạng thái endpoints, address families, DNS/cache và cấu hình.
+can return **multiple A/AAAA records** corresponding to endpoint addresses. The number and exact addresses depend on endpoint states, address families, DNS/cache behavior, and configuration.
 
-### 4.1. Sự khác biệt quan trọng
+### 4.1. Key Differences
 
-| Thuộc tính | ClusterIP Service thông thường | Headless Service |
+| Property | Standard ClusterIP Service | Headless Service |
 |---|---|---|
-| DNS trả về | virtual IP của Service theo address families | endpoint addresses đủ điều kiện |
-| Chọn backend | dataplane/service load balancing | client/library thường xử lý danh sách IP |
-| Tác động của Pod thay IP | Service VIP thường ổn định | response addresses có thể thay khi endpoints thay |
-| Dùng cho | phần lớn application-to-service | StatefulSet hoặc peer discovery cần địa chỉ từng thành viên |
-| Network controls | policy trên Pods/Service path theo dataplane | policy tới endpoint/POD IP theo cơ chế nền tảng |
+| DNS returns | virtual IP of the Service per address families | eligible endpoint addresses |
+| Backend selection | dataplane/service load balancing | client/library typically handles the IP list |
+| Impact of Pod IP changes | Service VIP generally remains stable | response addresses may change when endpoints change |
+| Used for | most application-to-service calls | StatefulSets or peer discovery needing individual member addresses |
+| Network controls | policy on Pods/Service path per dataplane | policy to endpoint/Pod IPs per platform mechanism |
 
-**Headless không phải "bỏ bảo mật".** Nó thay đổi service discovery, nhưng vẫn cần **NetworkPolicy, authentication, TLS identity validation và client resilience**. Người vận hành cần kiểm soát thời gian cache/re-resolve vì DNS answer có thể thay nhanh.
+**Headless does not mean "skipping security".** It changes service discovery, while still requiring **NetworkPolicy, authentication, TLS identity validation, and client resilience**. Operators must manage cache/re-resolution intervals since DNS answers can change rapidly.
 
-### 4.2. Readiness và publish-not-ready
+### 4.2. Readiness and Publish-Not-Ready
 
-CoreDNS/Kubernetes thông thường dựa vào các endpoints đủ điều kiện để công bố dữ liệu DNS. Một Service có `publishNotReadyAddresses: true` có thể dùng cho discovery khi thành viên chưa ready (ví dụ một số giao thức bootstrap), nhưng **không nên bật mặc định**.
+CoreDNS/Kubernetes normally relies on ready endpoints to publish DNS data. A Service with `publishNotReadyAddresses: true` can be used for discovery when members are not yet ready (for example, certain bootstrap protocols), but **should not be enabled by default**.
 
-Nếu client tự dùng address của Pod chưa ready, nó có thể kết nối thất bại hoặc gửi yêu cầu đến một instance chưa phục vụ an toàn. Cần hiểu **EndpointSlice conditions** và logic client.
+If a client uses an unready Pod's address, connections may fail or send requests to an instance not yet serving safely. You must understand **EndpointSlice conditions** and client logic.
 
-## 5. EndpointSlices, selectors và quyền thay đổi đích
+## 5. EndpointSlices, Selectors, and Permissions to Alter Destinations
 
-**EndpointSlice** là tài nguyên Kubernetes biểu diễn nhóm network endpoints gắn với một Service và các điều kiện/metadata liên quan. Trong môi trường hiện đại, CoreDNS và dataplane có thể sử dụng EndpointSlices để xác định địa chỉ cho các bản ghi cần endpoint data.
+**EndpointSlice** is a Kubernetes resource representing a group of network endpoints bound to a Service along with related conditions/metadata. In modern environments, CoreDNS and the dataplane can use EndpointSlices to determine addresses for records requiring endpoint data.
 
-Luồng logic:
+Logical flow:
 
 ```mermaid
 flowchart TD
@@ -192,32 +192,32 @@ flowchart TD
     C -->|"Service/headless DNS answers"| RES["Client resolver"]
 ```
 
-**Selector-based Service** và **Service không có selector** có thể có cách quản lý endpoints khác nhau. Việc chỉnh **Service selector, Pod labels, EndpointSlices hoặc đối tượng quản lý tương ứng** có thể làm client kết nối tới workload không như dự kiến.
+**Selector-based Services** and **selectorless Services** may manage endpoints differently. Editing a **Service selector, Pod labels, EndpointSlices, or corresponding management objects** can cause clients to connect to unintended workloads.
 
-### 5.1. Tấn công/rủi ro qua control plane
+### 5.1. Control-Plane Attacks and Risks
 
-Ví dụ một principal quá quyền có thể:
+For example, an over-privileged principal can:
 
-- Thay `spec.selector` của Service để chọn Pod khác.
-- Tạo Pod cùng label mà Service cho phép; endpoint controller có thể đưa Pod vào tập endpoints.
-- Thay EndpointSlice của Service selectorless hoặc sửa các đối tượng liên quan nếu được cấp quyền.
-- Tạo Service trùng short name ở namespace khác khiến client dựa tên ngắn đi sai đích.
+- Change a Service's `spec.selector` to pick different Pods.
+- Create a Pod with the label allowed by the Service; the endpoint controller may add that Pod to the endpoint set.
+- Alter EndpointSlices of a selectorless Service or edit related objects if permitted.
+- Create a Service with a colliding short name in another namespace, causing short-name clients to hit the wrong target.
 
-**Biện pháp:** Kubernetes RBAC tối thiểu, admission controls cho selectors/labels, GitOps review, workload identity, audit log và TLS/mTLS ở application hop. DNS chỉ phản ánh state được cluster quản lý; **DNS data đúng theo API nhưng Service selector bị sửa sai vẫn gây rủi ro**.
+**Mitigations:** least-privilege Kubernetes RBAC, admission controls for selectors/labels, GitOps review, workload identity, audit logging, and TLS/mTLS on the application hop. DNS merely reflects cluster-managed state; **DNS data matching the API while a Service selector is tampered with still creates risk**.
 
-## 6. DNS records A, AAAA, SRV và hành vi thực tế
+## 6. DNS Record Types: A, AAAA, SRV, and Real-World Behavior
 
-| Record | Trường hợp dùng | Ví dụ minh họa | Điều cần hiểu |
+| Record | Use Case | Illustrative Example | What to Understand |
 |---|---|---|---|
-| **A** | IPv4 address | `orders-api.payments.svc.cluster.local` | ClusterIP VIP hoặc endpoint IP tùy loại Service |
-| **AAAA** | IPv6 address | cùng hostname trong dual-stack cluster | chỉ có khi cơ chế address family/service phù hợp |
-| **SRV** | khám phá hostname + port cho **named Service port** | `_grpc._tcp.orders-api.payments.svc.cluster.local` | Service phải khai báo named port/protocol; kết quả phụ thuộc loại Service |
-| **CNAME** | alias tới tên khác, thường với ExternalName | `billing-proxy.payments.svc.cluster.local` | không tự mở tunnel hoặc xác minh TLS |
-| **PTR** | reverse DNS trong các vùng hỗ trợ/cấu hình | reverse lookup địa chỉ | không được xem là chứng cứ danh tính |
+| **A** | IPv4 address | `orders-api.payments.svc.cluster.local` | ClusterIP VIP or endpoint IP depending on Service type |
+| **AAAA** | IPv6 address | same hostname in a dual-stack cluster | present only when address-family/service mechanisms align |
+| **SRV** | hostname + port discovery for a **named Service port** | `_grpc._tcp.orders-api.payments.svc.cluster.local` | Service must declare a named port/protocol; outcome depends on Service type |
+| **CNAME** | alias to another name, typically with ExternalName | `billing-proxy.payments.svc.cluster.local` | does not open a tunnel or verify TLS by itself |
+| **PTR** | reverse DNS in supported/configured zones | reverse address lookup | must not be treated as proof of identity |
 
-### 6.1. Tại sao SRV cần tên port?
+### 6.1. Why Does SRV Require a Port Name?
 
-Nếu Service định nghĩa:
+If a Service defines:
 
 ```yaml
 ports:
@@ -227,76 +227,76 @@ ports:
     protocol: TCP
 ```
 
-thì client phù hợp có thể truy vấn record dạng:
+then a compatible client can query a record of the form:
 
 ```text
 _grpc._tcp.ledger-headless.data.svc.cluster.local
 ```
 
-Không phải mọi client gRPC tự dùng SRV discovery. Java HTTP/gRPC SDK thường có resolver/service discovery behavior riêng. **Có SRV record không có nghĩa ứng dụng sẽ tự đọc nó**.
+Not every gRPC client automatically uses SRV discovery. Java HTTP/gRPC SDKs often have their own resolver/service discovery behavior. **Having an SRV record does not mean the application will automatically read it.**
 
-### 6.2. Dual-stack: IPv4 và IPv6
+### 6.2. Dual-Stack: IPv4 and IPv6
 
-Một Service dual-stack có thể có địa chỉ thuộc hai families theo cấu hình `ipFamilies`/`ipFamilyPolicy` và khả năng cluster. DNS library có thể ưu tiên IPv4/IPv6 khác nhau. NetworkPolicy, cloud firewall, TLS SNI và routing phải nhất quán cho cả hai paths.
+A dual-stack Service can have addresses in both families depending on `ipFamilies`/`ipFamilyPolicy` configuration and cluster capabilities. DNS libraries may prefer IPv4 or IPv6 differently. NetworkPolicy, cloud firewalls, TLS SNI, and routing must be consistent across both paths.
 
-Không suy rằng “truy vấn A thành công” bảo đảm các Pod IPv6-only/dual-stack sẽ truy cập được Service.
+Do not assume "an A query succeeded" guarantees IPv6-only/dual-stack Pods can reach the Service.
 
-## 7. DNS tên Pod: đừng dựa vào record không được bảo đảm
+## 7. Pod DNS Names: Do Not Rely on Unguaranteed Records
 
-Kubernetes hỗ trợ một số cách đặt hostname/subdomain cho Pods, nhưng **không nên tự suy tên DNS cho mọi Pod IP**.
+Kubernetes supports several ways to configure hostnames/subdomains for Pods, but **you should not assume DNS names exist for every Pod IP**.
 
-### 7.1. Hostname/subdomain với governing headless Service
+### 7.1. Hostname/Subdomain with a Governing Headless Service
 
-Trong trường hợp phù hợp, Pod có `hostname` và `subdomain` và tồn tại headless Service tương ứng trong namespace, có thể có tên dạng:
+Where applicable, a Pod with `hostname` and `subdomain` backed by a corresponding headless Service in the same namespace can have a name like:
 
 ```text
 <hostname>.<subdomain>.<namespace>.svc.<cluster-domain>
 ```
 
-Ví dụ một Pod StatefulSet `ledger-0` được quản lý qua headless Service `ledger-headless` trong namespace `data`:
+For example, a StatefulSet Pod `ledger-0` governed by headless Service `ledger-headless` in namespace `data`:
 
 ```text
 ledger-0.ledger-headless.data.svc.cluster.local
 ```
 
-Khả năng record xuất hiện còn tùy **pod readiness, Service configuration, EndpointSlice conditions và DNS implementation**. Đừng dùng tên Pod FQDN không có governing service/contract rồi coi nó luôn tồn tại.
+Whether the record appears also depends on **pod readiness, Service configuration, EndpointSlice conditions, and DNS implementation**. Do not assume a Pod FQDN without a governing service/contract will always exist.
 
-### 7.2. Legacy Pod-IP-style DNS
+### 7.2. Legacy Pod-IP-Style DNS
 
-CoreDNS `kubernetes` plugin có tùy chọn liên quan `pods`, chẳng hạn các chế độ xử lý record theo Pod IP. **Không nên bật chế độ không kiểm chứng tùy nhu cầu**: một số cách sinh record có thể tạo alias cho địa chỉ không thực sự thuộc Pod trong namespace đó. Cần đọc chính sách/plugin hiện hành và chỉ bật tính năng khi có use case rõ.
+The CoreDNS `kubernetes` plugin has `pods`-related options, such as modes generating records based on Pod IPs. **Do not enable unverified modes casually**: certain record generation modes can synthesize aliases for addresses not genuinely owned by Pods in that namespace. Review current plugin policies and only enable features with a clear use case.
 
-**Khuyến nghị:** ứng dụng thường nên kết nối qua **Service DNS** hoặc workload identity đã được quản lý, không phụ thuộc Pod IP-style names tự dựng. Nếu cần peer identities trong StatefulSet, dùng governing headless Service và xác minh TLS identity thích hợp.
+**Recommendation:** applications should typically connect via **Service DNS** or managed workload identity rather than self-constructed Pod-IP-style names. When StatefulSet peer identities are needed, use a governing headless Service and verify appropriate TLS identity.
 
-## 8. Namespace và phạm vi DNS tên ngắn
+## 8. Namespaces and Short-Name DNS Scope
 
-Một namespace tạo vùng tên cho Services:
+Namespaces scope Services into distinct name spaces:
 
 ```text
 orders-api.team-a.svc.cluster.local
 orders-api.team-b.svc.cluster.local
 ```
 
-Hai Service có cùng short name nhưng nằm ở namespace khác nhau không nhất thiết trỏ cùng workload.
+Two Services sharing the same short name in different namespaces do not necessarily point to the same workload.
 
-### 8.1. Namespace là vùng tên, không phải tường lửa
+### 8.1. A Namespace Is a Naming Scope, Not a Firewall
 
-Một Pod ở `team-a` vẫn có thể hỏi DNS của `orders-api.team-b.svc.cluster.local` nếu resolver/service phục vụ truy vấn đó. Việc tên phân giải thành IP **không chứng minh** Pod được phép kết nối:
+A Pod in `team-a` can still query DNS for `orders-api.team-b.svc.cluster.local` if the resolver/service serves that lookup. Resolving a name to an IP **does not prove** the Pod is permitted to connect:
 
-- NetworkPolicy/CNI có thể chặn đường traffic.
-- Service mesh hoặc mTLS server có thể từ chối peer.
-- Backend authorization có thể từ chối user/tenant.
+- NetworkPolicy/CNI may block the traffic path.
+- A service mesh or mTLS server may reject the peer.
+- Backend authorization may reject the user/tenant.
 
-Ngược lại, **“giấu tên DNS” không phải network isolation**: client có thể biết IP bằng cách khác, hoặc tìm qua metadata nếu control-plane permissions quá rộng.
+Conversely, **"hiding DNS names" is not network isolation**: a client might learn the IP via other means or discover it through metadata if control-plane permissions are overly broad.
 
-### 8.2. Rủi ro nhầm namespace
+### 8.2. Cross-Namespace Confusion Risks
 
-Ứng dụng chạy ở `dev`, gọi tên ngắn `payments` và bất ngờ kết nối một service `payments.dev` thay vì `payments.prod`. Tình huống này có thể gây sai dữ liệu, đặc biệt nếu ứng dụng tin bất kỳ response nào có cùng HTTP path.
+An application running in `dev` calls the short name `payments` and unexpectedly hits a `payments.dev` service instead of `payments.prod`. This can cause data corruption, especially if the application trusts any response matching the same HTTP path.
 
-Nên dùng **cross-namespace FQDN chính xác**, TLS hostname verification hoặc workload identity và **explicit authorization**. Với service có cùng short name ở nhiều namespace, CI/tests cần phát hiện thay đổi nhầm đích.
+Use **accurate cross-namespace FQDNs**, TLS hostname verification or workload identity, and **explicit authorization**. When Services share short names across namespaces, CI/tests should detect unintended target changes.
 
-## 9. Tập tin `/etc/resolv.conf` của Pod: nameserver, search, ndots
+## 9. A Pod's `/etc/resolv.conf`: nameserver, search, ndots
 
-Trong nhiều Pod dùng `dnsPolicy: ClusterFirst`, nội dung có thể tương tự:
+In many Pods using `dnsPolicy: ClusterFirst`, the contents may resemble:
 
 ```text
 nameserver 10.96.0.10
@@ -304,15 +304,15 @@ search payments.svc.cluster.local svc.cluster.local cluster.local
 options ndots:5
 ```
 
-**Đây là ví dụ**, không bảo đảm mọi cluster đều dùng cùng IP, search suffixes, `ndots` hoặc cùng resolver. Cụm có custom cluster domain, node-local DNS cache, IPv6 hoặc pod-specific `dnsConfig` có thể khác.
+**This is an example** and does not guarantee every cluster uses the same IP, search suffixes, `ndots`, or resolver. Clusters with custom domains, node-local DNS caches, IPv6, or pod-specific `dnsConfig` can differ.
 
 ### 9.1. `nameserver`
 
-Địa chỉ `nameserver` là nơi resolver của Pod gửi DNS queries theo cấu hình. Trong Kubernetes tiêu chuẩn, nó có thể là **ClusterIP của DNS Service**; khi dùng NodeLocal DNSCache, địa chỉ mà Pod hỏi có thể là **node-local listener** theo mode triển khai.
+The `nameserver` address is where the Pod's resolver sends DNS queries per configuration. In standard Kubernetes, this may be the **ClusterIP of the DNS Service**; when using NodeLocal DNSCache, the address queried by the Pod may be a **node-local listener** depending on deployment mode.
 
 ### 9.2. `search`
 
-Search domains hỗ trợ sử dụng short name:
+Search domains enable short-name lookups:
 
 ```text
 Input: orders-api
@@ -323,43 +323,43 @@ Possible expanded names in a payments Pod:
   orders-api
 ```
 
-Thứ tự và số lượng thử nghiệm thực tế phụ thuộc resolver implementation, `ndots`, cache và chính sách. Ví dụ không mô tả chính xác từng packet của mọi glibc, musl, Go, Java hoặc Windows-based container.
+Actual ordering and number of attempts depend on the resolver implementation, `ndots`, caching, and policy. The example does not describe every exact packet of every glibc, musl, Go, Java, or Windows container.
 
-### 9.3. `ndots:5` và chi phí DNS
+### 9.3. `ndots:5` and DNS Overhead
 
-`ndots` là một tham số ảnh hưởng thứ tự resolver thử **tên nguyên dạng** so với **tên gắn search suffix**. Khi hostname có ít dấu chấm hơn ngưỡng, resolver thường ưu tiên thử các biến thể search trước; kết quả là:
+`ndots` is a parameter affecting whether the resolver tries the **literal name** before **names with search suffixes**. When a hostname has fewer dots than the threshold, resolvers typically try search variants first; consequently:
 
-- Ứng dụng gọi nhiều hostname ngoài cluster có thể tạo **nhiều DNS queries** hơn dự đoán.
-- DNS latency/negative response tăng khi upstream kém.
-- Một phần metadata hostname có thể đi qua các vùng DNS không mong muốn theo forwarding/search behavior.
-- CoreDNS/NodeLocal DNSCache chịu tải tăng, nhất là khi ứng dụng retry quá nhanh.
+- Applications calling many external hostnames may generate **far more DNS queries** than anticipated.
+- DNS latency/negative responses increase when upstreams are degraded.
+- Portions of hostname metadata may traverse unintended DNS zones depending on forwarding/search behavior.
+- CoreDNS/NodeLocal DNSCache load spikes, especially when applications retry aggressively.
 
-**Không có một giá trị `ndots` tối ưu toàn cục.** Hạ xuống 1 có thể giảm truy vấn cho public FQDN nhưng làm thay đổi hành vi tìm short names của ứng dụng. Cần đo và test theo application client/resolver.
+**There is no single globally optimal `ndots` value.** Lowering it to 1 can reduce queries for public FQDNs while altering how applications resolve short names. Measure and test per application client/resolver.
 
-### 9.4. Dấu chấm cuối của FQDN
+### 9.4. Trailing Dot in FQDNs
 
-Trong DNS, tên kết thúc bằng dấu chấm biểu thị **tên tuyệt đối**:
+In DNS, a trailing dot denotes an **absolute name**:
 
 ```text
 orders-api.payments.svc.cluster.local.
 ```
 
-Một số công cụ resolver dùng nó để tránh search expansion. Tuy nhiên **không tự thêm dấu chấm vào mọi URL HTTPS** vì client TLS hostname validation, HTTP Host, cookies hoặc ứng dụng có thể xử lý hostname có dấu chấm cuối khác nhau. Cần test **resolver và application semantics**.
+Some resolver tools use it to bypass search expansion. However, **do not blindly append a trailing dot to every HTTPS URL**, as client TLS hostname validation, HTTP `Host`, cookies, or applications may handle trailing-dot hostnames differently. Test both **resolver and application semantics**.
 
-## 10. `dnsPolicy` và `dnsConfig` trên Pod
+## 10. `dnsPolicy` and `dnsConfig` on Pods
 
-PodSpec có thể chọn cách kubelet cấu hình DNS. Các giá trị thường được hỗ trợ:
+`PodSpec` lets you select how kubelet configures DNS. Commonly supported values include:
 
-| `dnsPolicy` | Ý định sử dụng | Điều cần kiểm |
+| `dnsPolicy` | Intended Use | What to Check |
 |---|---|---|
-| **ClusterFirst** | dùng cluster DNS cho tên cluster, forward những tên khác theo cấu hình | chính sách phổ biến cho Pod không hostNetwork |
-| **Default** | kế thừa DNS settings của node theo kubelet/runtime | có thể không phân giải Service names như ClusterFirst nếu node resolver không hỗ trợ |
-| **None** | cấu hình DNS riêng bằng `dnsConfig` | phải cung cấp nameservers/search/options hợp lệ và kiểm soát upstream |
-| **ClusterFirstWithHostNet** | cluster DNS cho Pod dùng `hostNetwork: true` | cần xét host network exposure và node-level policy |
+| **ClusterFirst** | uses cluster DNS for cluster names, forwards others per config | common default for non-hostNetwork Pods |
+| **Default** | inherits node DNS settings per kubelet/runtime | may fail to resolve Service names like ClusterFirst if the node resolver lacks support |
+| **None** | custom DNS settings via `dnsConfig` | must supply valid nameservers/search/options and govern upstream destinations |
+| **ClusterFirstWithHostNet** | cluster DNS for Pods using `hostNetwork: true` | evaluate host network exposure and node-level policies |
 
-Với `hostNetwork: true`, dùng `ClusterFirstWithHostNet` khi muốn bảo đảm cluster DNS resolution theo thiết kế; nếu không, Pod có thể theo hành vi DNS khác dự kiến tùy kubelet/runtime.
+With `hostNetwork: true`, use `ClusterFirstWithHostNet` when you want designed cluster DNS resolution; otherwise, the Pod may follow unexpected DNS behavior depending on kubelet/runtime.
 
-### 10.1. Ví dụ custom DNS có giới hạn
+### 10.1. Bounded Custom DNS Example
 
 ```yaml
 apiVersion: v1
@@ -383,50 +383,50 @@ spec:
       command: ["sleep", "3600"]
 ```
 
-**Chỉ để minh họa**, digest là placeholder và Pod name/namespace phải tồn tại đúng policy; không áp dụng trực tiếp. Giá trị `ndots:2` hoặc timeout/attempts này **không phải khuyến nghị production universal**. Chúng cần tương thích với resolver của image, cluster DNS và app retry budget.
+**Illustrative only**: the digest is a placeholder and Pod name/namespace must fit policy; do not apply verbatim. These `ndots:2` or timeout/attempts values **are not universal production recommendations**. They must fit the image's resolver, cluster DNS, and application retry budget.
 
-### 10.2. Rủi ro của `dnsPolicy: None`
+### 10.2. Risks of `dnsPolicy: None`
 
-Một Pod đặt nameserver ra ngoài tổ chức có thể:
+A Pod pointing `nameservers` outside the organization can:
 
-- Bỏ qua CoreDNS/cluster monitoring.
-- Không phân giải Service names.
-- Gửi tên internal services ra external DNS server.
-- Gây đường egress trái chính sách nếu NetworkPolicy/cloud firewall mở.
+- Bypass CoreDNS/cluster monitoring.
+- Fail to resolve internal Service names.
+- Leak internal service names to external DNS servers.
+- Create an unauthorized egress channel if NetworkPolicy/cloud firewalls allow it.
 
-**Chỉ dùng custom DNS cho trường hợp có owner và chính sách**, kèm admission/IaC review và network egress enforcement. Đừng chỉ dựa vào Kubernetes PodSpec để khẳng định nameserver bên ngoài sẽ thực sự reachable.
+**Use custom DNS only when there is an owner and policy**, backed by admission/IaC review and network egress enforcement. Do not infer from a Kubernetes `PodSpec` alone that an external nameserver will actually be reachable.
 
-## 11. CoreDNS chạy ở đâu? Service kube-dns, Deployment và dữ liệu cấu hình
+## 11. Where Does CoreDNS Run? Service kube-dns, Deployment, and Config Data
 
-Trong cluster phổ biến, CoreDNS chạy trong namespace `kube-system` và được truy cập qua một Service tên `kube-dns`. Tên Deployment/Pods/labels có thể khác theo phiên bản và managed provider.
+In typical clusters, CoreDNS runs in the `kube-system` namespace and is accessed via a Service named `kube-dns`. Deployment/Pod/label names can vary by version and managed provider.
 
 ```text
 Namespace: kube-system
 Service: kube-dns (ClusterIP, UDP/TCP 53)
-Deployment: coredns (nhiều replicas theo cấu hình)
-ConfigMap: coredns (có trường Corefile trong nhiều cluster)
+Deployment: coredns (multiple replicas per configuration)
+ConfigMap: coredns (contains Corefile entry in many clusters)
 Pod -> DNS Service -> ready CoreDNS endpoint
 ```
 
-Không nên tự kết luận cấu hình production có đúng những tên này. Từ cluster được cấp quyền, cần **inventory bằng API**, đọc Service, endpoints, deployment và ConfigMap theo đúng naming thực tế.
+Do not assume production uses these exact names. On an authorized cluster, **inventory via API**, inspecting the actual Service, endpoints, deployment, and ConfigMap names.
 
-### 11.1. Vì sao DNS Service có tên kube-dns dù dùng CoreDNS?
+### 11.1. Why Is the DNS Service Named `kube-dns` Even When Running CoreDNS?
 
-Nhiều cluster giữ tên Service `kube-dns` để **các Pod và thành phần khác sử dụng cùng endpoint chuẩn**, trong khi implementation là CoreDNS. Tên Service mang tính tương thích; nó **không chứng minh implementation là kube-dns legacy**.
+Many clusters preserve the Service name `kube-dns` so **Pods and other components use a single standard endpoint**, while the backing implementation is CoreDNS. The Service name is for compatibility; it **does not prove the implementation is legacy kube-dns**.
 
-### 11.2. Tách availability của DNS khỏi app service
+### 11.2. Separating DNS Availability from App Services
 
-Nếu CoreDNS Pods không ready, Service không có endpoints hoặc DNS service routing lỗi, nhiều workloads có thể vẫn chạy nhưng **không tạo được kết nối mới theo hostname**. Đây là **shared dependency có blast radius lớn**: không được chỉ đặt một replica không có HA/monitoring khi cluster và availability requirements đòi hỏi cao hơn.
+If CoreDNS Pods are not ready, the Service has no endpoints, or DNS service routing fails, many workloads may stay running yet **fail to establish new connections by hostname**. This is a **shared dependency with a large blast radius**: never run a single unmonitored non-HA replica when cluster availability requirements demand higher resilience.
 
-### 11.3. DNS port và protocol
+### 11.3. DNS Ports and Protocols
 
-DNS truyền thống dùng **UDP/53 và TCP/53**. TCP có thể cần khi response không phù hợp UDP hoặc với các hành vi protocol khác. Chỉ allow UDP/53 có thể tạo lỗi phân giải tên khó tái hiện khi kích thước câu trả lời lớn hoặc resolver chuyển sang TCP.
+Traditional DNS uses **UDP/53 and TCP/53**. TCP can be required when responses do not fit UDP or for other protocol behaviors. Allowing only UDP/53 can cause intermittent resolution failures when answers are large or resolvers fall back to TCP.
 
-**Port 53 không có nghĩa “mọi DNS”**: DNS over HTTPS (DoH) thường đi qua HTTPS, DNS over TLS (DoT) dùng transport khác và có thể bypass policy chỉ dựa trên cổng 53.
+**Port 53 does not mean "all DNS"**: DNS over HTTPS (DoH) typically uses HTTPS, and DNS over TLS (DoT) uses another transport and can bypass policies based solely on port 53.
 
-## 12. Corefile là gì? Plugin chain quyết định cách xử lý query
+## 12. What Is a Corefile? Plugin Chains Govern Query Processing
 
-CoreDNS được cấu hình bằng **Corefile**, mô tả server blocks, zones, ports và các plugins. Một ví dụ mang tính học thuật:
+CoreDNS is configured via a **Corefile**, defining server blocks, zones, ports, and plugins. An academic example:
 
 ```caddyfile
 .:53 {
@@ -450,94 +450,94 @@ CoreDNS được cấu hình bằng **Corefile**, mô tả server blocks, zones,
 }
 ```
 
-**Ví dụ không phải cấu hình bắt buộc** của mọi Kubernetes version/CoreDNS build và không nên áp vào cluster mà không có review. Plugin availability, cú pháp và default settings phụ thuộc bản CoreDNS và provider.
+**This example is not a mandatory configuration** for every Kubernetes version or CoreDNS build and should not be applied without review. Plugin availability, syntax, and defaults depend on CoreDNS version and provider.
 
-### 12.1. Vai trò từng plugin
+### 12.1. Role of Each Plugin
 
-| Plugin/chỉ thị | Vai trò thông thường | Lưu ý an ninh/vận hành |
+| Plugin/Directive | Typical Role | Security/Operational Notes |
 |---|---|---|
-| **`kubernetes`** | phục vụ vùng Service/Pod DNS từ cluster resources | quyền API, zone/sync, service/endpoint integrity |
-| **`forward`** | chuyển truy vấn không được xử lý sang upstream | upstream trust, timeout, DNS loop và metadata rò ra ngoài |
-| **`cache`** | lưu positive/negative answers theo cấu hình | TTL/staleness, cache poisoning và behavior sau rollout |
-| **`errors`** | log lỗi DNS server theo plugin | chống log flooding, bảo vệ dữ liệu |
-| **`health`** | expose endpoint phục vụ health check | listener/port và source cần kiểm |
-| **`ready`** | báo trạng thái readiness theo plugins hỗ trợ | cần phân biệt Pod ready và dependency thực |
-| **`prometheus`** | expose metrics | bảo vệ metrics endpoint và collector identity |
-| **`loop`** | phát hiện một số tình huống forward loop | không bảo đảm phát hiện mọi loại loop |
-| **`reload`** | reload Corefile khi thay đổi được hỗ trợ | phải giám sát reload success/failure |
-| **`loadbalance`** | điều chỉnh thứ tự các bản ghi A/AAAA trong response theo cơ chế plugin | không phải một L7 balancer hay DB failover manager |
+| **`kubernetes`** | serves Service/Pod DNS zones from cluster resources | API permissions, zone/sync, service/endpoint integrity |
+| **`forward`** | forwards unhandled queries to upstream | upstream trust, timeouts, DNS loops, and metadata leakage |
+| **`cache`** | stores positive/negative answers per config | TTL/staleness, cache poisoning, and post-rollout behavior |
+| **`errors`** | logs DNS server errors per plugin | prevent log flooding, protect sensitive data |
+| **`health`** | exposes endpoint for health checks | check listener/port and allowed sources |
+| **`ready`** | reports readiness status per supporting plugins | distinguish Pod ready vs. real upstream dependency |
+| **`prometheus`** | exposes metrics | protect metrics endpoint and collector identity |
+| **`loop`** | detects certain forwarding loop scenarios | does not guarantee detection of every loop variant |
+| **`reload`** | reloads Corefile on supported changes | must monitor reload success/failure |
+| **`loadbalance`** | reorders A/AAAA records in responses per plugin logic | not an L7 load balancer or DB failover manager |
 
-### 12.2. Plugin order và zone
+### 12.2. Plugin Order and Zones
 
-**Thứ tự xử lý trong CoreDNS không đơn giản bằng thứ tự các dòng người dùng viết.** Plugins có thứ tự chain theo CoreDNS build/runtime. Khi troubleshooting cần xem tài liệu và effective config của bản triển khai, không suy “dòng `forward` đứng trước thì luôn chạy trước”.
+**Processing order in CoreDNS is not simply the order lines appear in the file.** Plugins follow a chain order defined by the CoreDNS build/runtime. When troubleshooting, consult documentation and effective configuration for your build rather than assuming "a `forward` line written first always executes first".
 
-`kubernetes cluster.local in-addr.arpa ip6.arpa` cho phép plugin xử lý các zones đã định; `fallthrough` trong ví dụ liên quan reverse zones, **không có nghĩa mọi tên không tồn tại trong `cluster.local` đều được chuyển sang public DNS**.
+`kubernetes cluster.local in-addr.arpa ip6.arpa` enables the plugin for those defined zones; `fallthrough` in the example applies to reverse zones and **does not mean every nonexistent name in `cluster.local` gets forwarded to public DNS**.
 
-### 12.3. `pods` directive
+### 12.3. The `pods` Directive
 
-Một số Corefile mẫu cũ/cluster-specific có `pods insecure` hoặc `pods verified` trong `kubernetes` plugin. **Không bật `pods insecure` chỉ để khắc phục một ứng dụng dùng tên Pod-IP-style** nếu không hiểu cơ chế tạo records; cách này có thể tạo câu trả lời mà không kiểm tra Pod thật theo những giới hạn của mode đó.
+Some older or cluster-specific Corefile examples include `pods insecure` or `pods verified` inside the `kubernetes` plugin. **Do not enable `pods insecure` just to fix an app using Pod-IP-style names** without understanding record generation; it can synthesize answers without verifying an actual Pod within that mode's constraints.
 
-Ưu tiên **Service discovery được quản lý**, và chỉ dùng Pod records tùy chọn khi use case, RBAC và trust model rõ ràng.
+Prefer **managed Service discovery**, enabling optional Pod records only when the use case, RBAC, and trust model are clear.
 
-## 13. CoreDNS và Kubernetes API: data source có thể bị sửa qua RBAC
+## 13. CoreDNS and the Kubernetes API: A Data Source Modifiable via RBAC
 
-CoreDNS cần **đọc các Kubernetes objects liên quan** để trả lời service discovery. Quyền đọc thường được cấp qua ServiceAccount và ClusterRole/RoleBinding của deployment tương ứng; quyền chính xác phụ thuộc phiên bản và plugin features.
+CoreDNS needs **read access to relevant Kubernetes objects** to serve service discovery. Read permissions are typically granted via a ServiceAccount and ClusterRole/RoleBinding for the deployment; exact permissions depend on version and plugin features.
 
-### 13.1. RBAC tối thiểu
+### 13.1. Least-Privilege RBAC
 
-Phạm vi đọc phổ biến cần đánh giá gồm:
+Common read scopes to evaluate include:
 
 - `services`.
-- `endpointslices.discovery.k8s.io` hoặc `endpoints` theo phiên bản/chế độ.
+- `endpointslices.discovery.k8s.io` or `endpoints` depending on version/mode.
 - `namespaces`.
-- `pods` trong những cấu hình/plugin features cần.
+- `pods` when required by configuration/plugin features.
 
-**Không cấp `*:*` hoặc write permissions cho CoreDNS** chỉ vì muốn DNS hoạt động. Hãy đối chiếu quyền cần thiết với bản Kubernetes/CoreDNS thực và managed-provider policy.
+**Do not grant `*:*` or write permissions to CoreDNS** just to make DNS work. Align required permissions with the actual Kubernetes/CoreDNS version and managed-provider policy.
 
-### 13.2. Các kiểu rủi ro quyền thay đổi
+### 13.2. Mutation Permission Risks
 
-Một attacker không cần tấn công daemon CoreDNS nếu họ đã có quyền:
+An attacker does not need to exploit the CoreDNS daemon if they already have permission to:
 
-- Thay Service `ExternalName` sang tên attacker-controlled.
-- Thay Pod labels/Service selector để trỏ sang workload của họ.
-- Tạo/sửa EndpointSlices của Service không có selector theo phạm vi được phép.
-- Chỉnh ConfigMap `Corefile` để thêm forward zone hoặc resolver không được phê duyệt.
-- Patch deployment/Service của CoreDNS, thay image hoặc chỉnh DNS Service endpoints.
+- Change a Service's `ExternalName` to an attacker-controlled name.
+- Modify Pod labels/Service selectors to point to their own workload.
+- Create/edit EndpointSlices for a selectorless Service within granted scope.
+- Edit the `Corefile` ConfigMap to add an unapproved forward zone or resolver.
+- Patch the CoreDNS deployment/Service, swap its image, or alter DNS Service endpoints.
 
-Biện pháp là **Kubernetes RBAC, admission policy, GitOps review, image provenance, audit events và segregation of duties**; CoreDNS không có cách tự biết một thay đổi API được cấp quyền nhưng trái nghiệp vụ là độc hại.
+Mitigations are **Kubernetes RBAC, admission policies, GitOps review, image provenance, audit events, and segregation of duties**; CoreDNS cannot independently tell whether an authorized API change violating business intent is malicious.
 
-## 14. Forwarding ra upstream: đường DNS rời cluster
+## 14. Forwarding to Upstream: Where DNS Leaves the Cluster
 
-CoreDNS thường trả lời nội bộ cho các zones Kubernetes và **forward những hostname khác** đến resolver theo `forward` (ví dụ resolver của node hoặc một DNS nội bộ đã được phê duyệt).
+CoreDNS typically answers Kubernetes zones internally and **forwards other hostnames** to a resolver per `forward` (for example, the node resolver or an approved internal DNS).
 
 ```mermaid
 flowchart TD
     POD["Application Pod"] --> DNS["CoreDNS"]
     DNS --> LOCAL{"Cluster DNS zone?"}
-    LOCAL -->|Có| K8S["kubernetes plugin / indexed objects"]
-    LOCAL -->|Không| FOR["forward plugin"]
+    LOCAL -->|Yes| K8S["kubernetes plugin / indexed objects"]
+    LOCAL -->|No| FOR["forward plugin"]
     FOR --> CORP["Approved corporate/cloud resolver"]
     CORP --> PUB["Authoritative DNS path as needed"]
 ```
 
-### 14.1. Những rủi ro cần phân tích
+### 14.1. Risks to Analyze
 
-1. **Upstream sai nguồn:** tổ chức dự kiến private resolver nhưng CoreDNS lại dùng public resolver không phê duyệt.
-2. **DNS query leakage:** tên service/nội bộ hoặc hostname chứa metadata xuất khỏi boundary mong muốn qua forwarding/search.
-3. **Recursive loop:** upstream trỏ trở lại cluster DNS, gây vòng lặp SERVFAIL/crash.
-4. **Timeout/latency:** upstream không reachable từ CoreDNS egress, khiến mọi external lookups chậm.
-5. **Trả lời không tin cậy:** forged/poisoned answers theo threat model, tác động kết nối sau phân giải.
-6. **Single upstream dependency:** DNS outage lan rộng khi upstream/resolver nội bộ hỏng.
+1. **Wrong upstream source:** the organization expects a private resolver, yet CoreDNS uses an unapproved public resolver.
+2. **DNS query leakage:** internal service names or metadata-bearing hostnames escape the intended boundary via forwarding/search.
+3. **Recursive loop:** upstream points back to cluster DNS, triggering SERVFAIL loops/crashes.
+4. **Timeout/latency:** upstream is unreachable from CoreDNS egress, slowing all external lookups.
+5. **Untrusted responses:** forged/poisoned answers under the threat model affecting post-resolution connections.
+6. **Single upstream dependency:** widespread DNS outage if a single internal upstream/resolver fails.
 
-### 14.2. `/etc/resolv.conf` của CoreDNS Pod
+### 14.2. `/etc/resolv.conf` Inside the CoreDNS Pod
 
-Nếu Corefile dùng `forward . /etc/resolv.conf`, nội dung file resolver **bên trong CoreDNS Pod** ảnh hưởng đích forward. Tùy cluster, kubelet cấu hình `dnsPolicy` cho CoreDNS đặc biệt để tránh vòng lặp. Không sửa ngẫu nhiên `dnsPolicy`/Corefile khi chưa hiểu đường upstream.
+If the Corefile uses `forward . /etc/resolv.conf`, the resolver file **inside the CoreDNS Pod** determines the forwarding target. Depending on the cluster, kubelet sets a specific `dnsPolicy` for CoreDNS to avoid loops. Never randomly edit `dnsPolicy`/Corefile without understanding the upstream path.
 
-`loop` plugin có thể phát hiện một số vòng lặp forward đơn giản và khiến CoreDNS từ chối vận hành hoặc crash để tránh tệ hơn; **không coi xóa `loop` là cách sửa nguyên nhân**. Phải sửa nguồn DNS/upstream.
+The `loop` plugin can detect some simple forwarding loops and cause CoreDNS to refuse to run or crash to prevent worse damage; **never treat removing `loop` as a root-cause fix**. Fix the underlying DNS/upstream loop.
 
-### 14.3. Split-horizon và private zones
+### 14.3. Split-Horizon and Private Zones
 
-Doanh nghiệp có thể muốn:
+An enterprise may want:
 
 ```text
 *.svc.cluster.local    → CoreDNS kubernetes plugin
@@ -545,13 +545,13 @@ Doanh nghiệp có thể muốn:
 other public domains   → approved recursive upstream path
 ```
 
-Các zone và hostname ở đây chỉ là tài liệu mẫu. CoreDNS có thể dùng **server blocks/forwarding theo zone** hoặc tích hợp resolver phù hợp để đạt yêu cầu. Khi triển khai cần kiểm thử **thứ tự xử lý, DNS search paths, split horizon, TTL và failover**, nhất là khi nhiều upstreams phục vụ các views khác nhau.
+These zones and hostnames are illustrative samples. CoreDNS can use **per-zone server blocks/forwarding** or integrate appropriate resolvers to achieve this. When deploying, test **evaluation order, DNS search paths, split horizon, TTL, and failover**, especially when multiple upstreams serve different views.
 
-**Không forward mọi query cho vùng Kubernetes ra external resolver để “chữa NXDOMAIN”**; có thể làm rò internal names, che giấu lỗi Service configuration và tạo kết quả không dự đoán được.
+**Never forward all queries for Kubernetes zones to an external resolver to "fix NXDOMAIN"**; doing so leaks internal names, masks Service configuration errors, and produces unpredictable behavior.
 
-## 15. NodeLocal DNSCache: tăng hiệu năng nhưng thêm điểm cần kiểm soát
+## 15. NodeLocal DNSCache: Boosting Performance While Adding a Control Point
 
-**NodeLocal DNSCache** là một lựa chọn triển khai để có DNS cache ở gần workload/node, giảm một số vấn đề latency, conntrack load hoặc truy vấn lặp qua cluster DNS Service. Cách áp dụng khác nhau theo **kube-proxy/IPVS/iptables/eBPF mode, CNI và managed provider**.
+**NodeLocal DNSCache** is a deployment option providing DNS caching close to workloads/nodes, reducing latency, conntrack pressure, and repeated queries hitting the cluster DNS Service. Implementation varies by **kube-proxy/IPVS/iptables/eBPF mode, CNI, and managed provider**.
 
 ```mermaid
 flowchart LR
@@ -561,25 +561,25 @@ flowchart LR
     NL -->|"External resolution path"| UP["Approved upstream DNS"]
 ```
 
-### 15.1. Những gì NodeLocal thay đổi
+### 15.1. What NodeLocal Changes
 
-- Pod có thể nhìn `nameserver` là **node-local IP** thay vì ClusterIP; một số modes dùng địa chỉ/dịch vụ với intercept behavior khác.
-- Truy vấn có thể được trả lời từ **cache trên node**.
-- NetworkPolicy rule “chỉ cho Pod egress tới CoreDNS Pod labels” có thể **không mô tả đúng** đường DNS thực.
-- Sự cố một node-local cache có thể ảnh hưởng Pods trên node đó dù CoreDNS cluster-wide vẫn khỏe.
-- Logging/metrics thu ở CoreDNS trung tâm có thể **không thấy từng query** vì cache hit tại node.
+- Pods may see `nameserver` set to a **node-local IP** instead of ClusterIP; some modes use addresses/services with different intercept behavior.
+- Queries may be answered from the **on-node cache**.
+- A NetworkPolicy rule saying "allow Pod egress only to CoreDNS Pod labels" may **fail to match** the real DNS path.
+- A failure in a node-local cache can affect Pods on that node even while cluster-wide CoreDNS remains healthy.
+- Logs/metrics collected centrally at CoreDNS may **miss individual queries** due to node-level cache hits.
 
-### 15.2. An ninh NodeLocal
+### 15.2. NodeLocal Security
 
-Kiểm soát image/privileges của DNS cache daemon, node networking, ConfigMap, RBAC, upstream destinations và network policy. Một DaemonSet dùng host networking hoặc có quyền chỉnh packet routing có **blast radius lớn**; không cấp quyền đó cho application container thông thường.
+Govern the DNS cache daemon's image/privileges, node networking, ConfigMaps, RBAC, upstream destinations, and network policies. A DaemonSet using host networking or allowed to manipulate packet routing has a **large blast radius**; never grant such privileges to ordinary application containers.
 
-### 15.3. Đừng áp policy theo IP ví dụ
+### 15.3. Do Not Hardcode Example IPs in Policies
 
-Một số tài liệu minh họa node-local DNS ở `169.254.x.x`, nhưng **không được dùng địa chỉ mẫu làm cấu hình cứng**. Phải đọc cấu hình thực tế của cluster và provider; địa chỉ node-local có thể thuộc link-local hoặc range khác.
+Some documentation illustrates node-local DNS at `169.254.x.x`, but **example addresses must not be hardcoded**. Read the actual cluster and provider configuration; the node-local address may be link-local or from another range.
 
-## 16. DNS không đồng nghĩa Service routing, load balancing hay health check
+## 16. DNS Is Not Service Routing, Load Balancing, or Health Checking
 
-Đường gọi API:
+API call path:
 
 ```text
 App resolves orders-api.payments.svc.cluster.local
@@ -593,33 +593,33 @@ Service dataplane routes to a selected endpoint
 Backend TLS/application authenticates and authorizes
 ```
 
-Những sự cố riêng biệt:
+Distinct failure modes:
 
-| Hiện tượng | Có thể là | Không nên vội kết luận |
+| Symptom | Possible Cause | What Not to Conclude Hastily |
 |---|---|---|
-| `NXDOMAIN` cho một Service name | sai namespace/name/domain, Service không có, cache/zone config | firewall đang chặn backend |
-| DNS trả ClusterIP nhưng TCP timeout | endpoint không có, CNI/NetworkPolicy, upstream app, node path | CoreDNS đang trả sai |
-| DNS trả headless endpoint cũ | TTL/client cache/EndpointSlice readiness/drift | luôn là lỗi CoreDNS |
-| TLS hostname mismatch | client dùng tên không khớp SAN, cert sai/rogue endpoint | DNS record không tồn tại |
-| HTTP 403 sau DNS thành công | service nhận request nhưng authorization từ chối | DNS hoặc routing bị chặn |
-| gRPC `UNAVAILABLE` | nhiều nguyên nhân: DNS, connect, TLS, deadline, server unavailable | chắc chắn là DNS |
+| `NXDOMAIN` for a Service name | wrong namespace/name/domain, Service missing, cache/zone config | firewall is blocking backend |
+| DNS returns ClusterIP but TCP times out | no endpoints, CNI/NetworkPolicy, upstream app, node path | CoreDNS is returning wrong data |
+| DNS returns stale headless endpoint | TTL/client cache/EndpointSlice readiness/drift | always a CoreDNS bug |
+| TLS hostname mismatch | client uses name not matching SAN, wrong cert/rogue endpoint | DNS record does not exist |
+| HTTP 403 after successful DNS | service received request but authorization denied | DNS or routing is blocked |
+| gRPC `UNAVAILABLE` | multiple causes: DNS, connect, TLS, deadline, server unavailable | definitely DNS |
 
-**Phân tích theo thứ tự:** phân giải tên → địa chỉ/endpoint → network reachability → TLS identity → application protocol → authorization.
+**Analyze in order:** name resolution → address/endpoints → network reachability → TLS identity → application protocol → authorization.
 
-## 17. DNS là metadata chưa đủ cho workload identity
+## 17. DNS Metadata Is Insufficient for Workload Identity
 
-CoreDNS có thể trả đúng địa chỉ của Service, nhưng **DNS response không tự chứng minh workload ở đích là service được phép nhận dữ liệu**. Điều này đặc biệt quan trọng trong môi trường multi-tenant, shared cluster hoặc nơi Kubernetes RBAC/admission chưa chặt.
+CoreDNS can return the right address for a Service, yet **a DNS response does not itself prove the workload at that destination is authorized to receive the data**. This is especially important in multi-tenant, shared clusters, or where Kubernetes RBAC/admission is permissive.
 
-### 17.1. Server authentication
+### 17.1. Server Authentication
 
-Khi client gọi `https://orders-api.payments.svc.cluster.local` qua TLS:
+When a client calls `https://orders-api.payments.svc.cluster.local` over TLS:
 
-- Client cần xác minh **certificate chain hoặc trust anchor phù hợp**.
-- Danh tính trong **SAN** phải đáp ứng policy của ứng dụng; không chỉ là “IP nằm trong cluster”.
-- Một số service mesh sử dụng **URI-based workload identity (ví dụ SPIFFE ID)**, với verifier phù hợp.
-- Application vẫn kiểm tra **authorization theo principal/tenant/action**.
+- The client must verify an appropriate **certificate chain or trust anchor**.
+- Identities in **SAN** must satisfy application policy, not merely "an IP inside the cluster".
+- Some service meshes use **URI-based workload identity (such as SPIFFE ID)** with an appropriate verifier.
+- The application still enforces **authorization per principal/tenant/action**.
 
-### 17.2. Service DNS và mTLS
+### 17.2. Service DNS and mTLS
 
 ```mermaid
 sequenceDiagram
@@ -628,35 +628,35 @@ sequenceDiagram
     participant S as Service routing
     participant B as Backend workload
     A->>D: DNS query: orders-api.payments.svc.cluster.local
-    D-->>A: ClusterIP hoặc endpoints
-    A->>S: TCP/TLS tới service endpoint
-    S->>B: Chuyển lưu lượng
-    A->>B: Xác minh TLS/mTLS identity theo thiết kế
+    D-->>A: ClusterIP or endpoints
+    A->>S: TCP/TLS to service endpoint
+    S->>B: Forward traffic
+    A->>B: Verify TLS/mTLS identity as designed
     B->>B: Application authorization
 ```
 
-Đây là **sơ đồ khái niệm**, không phải từng message của TLS/Envoy hoặc đường data path bắt buộc. Trong service mesh, proxy có thể thay ứng dụng xử lý phần TLS và service identity; policies phải được kiểm chứng trên **đường đi thực**.
+This is a **conceptual diagram**, not individual TLS/Envoy handshake messages or a mandatory data path. In a service mesh, a proxy may handle TLS and service identity on the application's behalf; policies must be verified along the **actual path**.
 
-### 17.3. DNSSEC không tự thay mTLS
+### 17.3. DNSSEC Does Not Replace mTLS
 
-**DNSSEC** nhằm xác thực tính toàn vẹn/nguồn gốc dữ liệu DNS trong một chuỗi DNSSEC trust phù hợp, **không phải cơ chế xác thực người dùng hoặc workload**. Không tự giả định CoreDNS `kubernetes` plugin đã ký/validate toàn bộ private cluster zone theo DNSSEC. Với tên Service nội bộ, **RBAC/cluster API integrity, network controls và TLS/mTLS** vẫn cần thiết.
+**DNSSEC** authenticates the integrity/origin of DNS data within an appropriate DNSSEC trust chain, **not user or workload identity**. Do not assume the CoreDNS `kubernetes` plugin signs/validates all private cluster zones with DNSSEC. For internal Service names, **RBAC/cluster API integrity, network controls, and TLS/mTLS** remain essential.
 
-## 18. Kubernetes NetworkPolicy cho DNS egress của application Pods
+## 18. Kubernetes NetworkPolicy for Application Pod DNS Egress
 
-Khi áp **default-deny egress**, Pod có thể đột ngột mất khả năng phân giải tên vì không được gửi UDP/TCP 53 tới DNS resolver. Ngược lại, mở `0.0.0.0/0:53` hoặc `::/0:53` cho mọi Pod có thể để chúng truy vấn **resolver trái chính sách** nếu dataplane/route cho phép.
+When applying **default-deny egress**, Pods can suddenly lose name resolution because UDP/TCP 53 to DNS resolvers is blocked. Conversely, opening `0.0.0.0/0:53` or `::/0:53` for every Pod lets them query **unapproved resolvers** if the dataplane/routes permit.
 
-Một chính sách thường cần:
+A policy typically needs to:
 
-1. Xác định **DNS endpoint mà Pod thật sự dùng**, ClusterIP/NodeLocal hay resolver tùy biến.
-2. Xác định **nguồn đích được NetworkPolicy/CNI đánh giá** trước hay sau Service DNAT/NAT.
-3. Cho phép UDP/TCP 53 **chỉ đến resolver được phép** theo selector/IP/policy hỗ trợ.
-4. Tách **allow DNS egress** khỏi những flows ứng dụng khác.
-5. Kiểm tra DNS resolver thực sự phục vụ truy vấn và không có đường DoH/DoT bypass nếu threat model yêu cầu.
+1. Identify the **actual DNS endpoint the Pod uses**—ClusterIP, NodeLocal, or a custom resolver.
+2. Determine whether the **target assessed by NetworkPolicy/CNI** is before or after Service DNAT/NAT.
+3. Allow UDP/TCP 53 **only to approved resolvers** via supported selectors/IPs/policies.
+4. Separate **allow DNS egress** from other application flows.
+5. Verify the DNS resolver genuinely serving queries and ensure no DoH/DoT bypass paths exist if required by the threat model.
 
-### 18.1. Ví dụ NetworkPolicy chỉ cho một nhóm Pod hỏi CoreDNS
+### 18.1. Example NetworkPolicy Allowing One Pod Group to Query CoreDNS
 
 ```yaml
-# Chỉ dùng trong staging/lab; phụ thuộc nhãn, CNI và topology thật.
+# For staging/lab use only; depends on actual labels, CNI, and topology.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -683,61 +683,61 @@ spec:
           port: 53
 ```
 
-Ở đây, **`namespaceSelector` và `podSelector` cùng nằm trong một peer** nên chỉ chọn các Pod có label `k8s-app=kube-dns` trong namespace `kube-system`. Nếu tách làm hai peers, rule có thể mở rộng thành **hai tập đích** thay vì giao nhau.
+Here, **`namespaceSelector` and `podSelector` sit inside the same peer entry**, so it selects only Pods labeled `k8s-app=kube-dns` in the `kube-system` namespace. Splitting them into two separate peers widens the rule to **two target sets** instead of their intersection.
 
-**Quan trọng:**
+**Important:**
 
-- Nhãn CoreDNS không phải lúc nào là `k8s-app=kube-dns`. Đọc labels của DNS Pod thực tế trước khi viết.
-- Đường từ app tới **Service ClusterIP** có thể bị dịch địa chỉ trước/sau enforcement theo CNI. Rule dựa Pod selectors cần kiểm thử trên dataplane thật.
-- Với **NodeLocal DNSCache**, DNS đích có thể là **node-local IP/host-network daemon**, không thuộc Pods được selector trong ví dụ. Policy này có thể chặn DNS hợp lệ.
-- Policy **chỉ cho DNS** trong direction Egress đối với các Pods được chọn nếu không có policy khác bổ sung allow. Muốn app gọi DB/IdP, cần rules hoặc policies tương ứng.
-- Kubernetes NetworkPolicies **cộng dồn các allow rules**; một rule egress rộng ở policy khác vẫn có thể mở đường không mong muốn.
+- CoreDNS labels are not always `k8s-app=kube-dns`. Inspect actual DNS Pod labels before authoring.
+- Paths from apps to a **Service ClusterIP** may undergo address translation before/after enforcement depending on CNI. Pod-selector rules must be tested on the real dataplane.
+- With **NodeLocal DNSCache**, the DNS destination may be a **node-local IP/host-network daemon** outside the Pods selected in this example. This policy could break legitimate DNS.
+- The policy **allows only DNS** on Egress for selected Pods if no other policy adds allows. For apps to call a DB/IdP, corresponding rules or policies are required.
+- Kubernetes NetworkPolicies **additively unite allow rules**; a broad egress rule in another policy can still open unintended paths.
 
-### 18.2. Giới hạn của standard NetworkPolicy
+### 18.2. Limitations of Standard NetworkPolicy
 
-Standard NetworkPolicy **không cho phép trực tiếp** kiểu “Pod được hỏi `*.svc.cluster.local` nhưng không được hỏi tên khác”. Nó kiểm soát kết nối L3/L4 tới resolver, không kiểm tra từng DNS question/answer. Muốn policy theo **FQDN/domain**, cần DNS security gateway/proxy, CNI extensions hoặc công cụ tương đương có khả năng thực thi và quản trị được kiểm chứng.
+Standard NetworkPolicy **cannot directly express** rules like "Pod may query `*.svc.cluster.local` but not other names". It controls L3/L4 connectivity to resolvers rather than inspecting individual DNS questions/answers. Enforcing **FQDN/domain** policies requires a DNS security gateway/proxy, CNI extensions, or equivalent tools with verified enforcement and governance.
 
-### 18.3. DNS query không nên trở thành service authorization
+### 18.3. DNS Queries Must Not Become Service Authorization
 
-Cho Pod hỏi DNS về Service `database.prod` không có nghĩa Pod được phép truy cập database. Cần **ingress NetworkPolicy tại DB, egress policy tại caller, TLS/mTLS identity, database credentials và per-object authorization**.
+Allowing a Pod to query DNS for `database.prod` does not mean the Pod is permitted to access the database. You still need **ingress NetworkPolicy on the DB, egress policy on the caller, TLS/mTLS identity, database credentials, and per-object authorization**.
 
-## 19. Bảo vệ chính CoreDNS Pods và đường DNS Service
+## 19. Protecting CoreDNS Pods Themselves and the DNS Service Path
 
-CoreDNS là một **shared network service**; nếu bị quá tải hoặc bị thay cấu hình, nhiều namespaces có thể bị ảnh hưởng. Hardening cần cân bằng giữa an ninh và độ sẵn sàng.
+CoreDNS is a **shared network service**; if overloaded or misconfigured, many namespaces can be affected. Hardening must balance security and availability.
 
-### 19.1. Các lớp nên đánh giá
+### 19.1. Layers to Evaluate
 
-| Lớp | Kiểm soát | Lưu ý |
+| Layer | Controls | Notes |
 |---|---|---|
-| Image/supply chain | registry/digest phê duyệt, SBOM/CVE scanning, ký artifact nếu dùng | managed cluster có cơ chế cập nhật riêng; không sửa image tùy ý |
-| Container runtime | non-root nếu phù hợp, drop capabilities, seccomp, read-only FS nếu sản phẩm hỗ trợ | phải kiểm tra quyền bind port 53, writable paths và networking |
-| Kubernetes RBAC | chỉ đọc API resources cần thiết | tránh cấp write/admin không cần |
-| Corefile ConfigMap | GitOps/review/audit, không cho tự ý forward hoặc bật query logging | thay một field có thể ảnh hưởng mọi Pod |
-| Service/EndpointSlice | bảo vệ selector/metadata, readiness, health checks | không cho namespace user tùy ý điều khiển DNS Service |
-| Network ingress | cho UDP/TCP 53 từ các nguồn cần thiết; hạn chế health/metrics/admin ports | cluster DNS phải phục vụ rộng theo topology; tránh block node-local |
-| Network egress | API server/upstream resolvers và dependencies đã duyệt | không mở unrestricted egress nếu không cần |
-| Availability | replicas, resource limits, topology spread/anti-affinity, scaling và PDB theo yêu cầu | kiểm tra provider constraints, HPA, admission |
-| Observability | metrics, errors, saturation, cache/forward health | log DNS queries có thể nhạy cảm |
+| Image/supply chain | approved registry/digest, SBOM/CVE scanning, artifact signing if used | managed clusters have their own update mechanisms; do not edit images ad hoc |
+| Container runtime | non-root where appropriate, drop capabilities, seccomp, read-only FS if supported | must verify port-53 bind permissions, writable paths, and networking |
+| Kubernetes RBAC | read only required API resources | avoid unnecessary write/admin permissions |
+| Corefile ConfigMap | GitOps/review/audit; disallow unapproved forwarding or query logging | changing one field can impact every Pod |
+| Service/EndpointSlice | protect selectors/metadata, readiness, health checks | do not let namespace users arbitrarily control the DNS Service |
+| Network ingress | allow UDP/TCP 53 from required sources; restrict health/metrics/admin ports | cluster DNS must serve broadly per topology; avoid blocking node-local |
+| Network egress | API server/approved upstream resolvers and approved dependencies | do not open unrestricted egress unnecessarily |
+| Availability | replicas, resource limits, topology spread/anti-affinity, scaling, and PDB per requirements | check provider constraints, HPA, admission |
+| Observability | metrics, errors, saturation, cache/forward health | DNS query logs can be sensitive |
 
-### 19.2. Không áp một NetworkPolicy mẫu lên CoreDNS một cách mù quáng
+### 19.2. Do Not Blindly Apply a Sample NetworkPolicy to CoreDNS
 
-Nếu CoreDNS Pods cũng bị **ingress/egress isolation**, cần cho:
+If CoreDNS Pods are also placed under **ingress/egress isolation**, you must permit:
 
-- DNS queries từ các **Pod/node/network sources** mà DNS Service thật sự phục vụ.
-- Kết nối tới **Kubernetes API server** nếu plugin yêu cầu dữ liệu từ API/watch.
-- DNS forwarding tới resolvers được phê duyệt.
-- Health/readiness probes theo kiểu kubelet/cluster đang dùng.
-- Metrics scraping và management được cho phép, nếu có.
+- DNS queries from **Pod/node/network sources** that the DNS Service genuinely serves.
+- Connections to the **Kubernetes API server** if plugins need API/watch data.
+- DNS forwarding to approved resolvers.
+- Health/readiness probes matching the cluster's kubelet/probe mechanism.
+- Authorized metrics scraping and management, if applicable.
 
-Một policy chỉ allow UDP/53 ở CoreDNS egress nhưng **chặn TCP/443 tới API server** có thể khiến `kubernetes` plugin không sync được Service/EndpointSlice data. Ngược lại, mở toàn bộ kube-system egress có thể rộng quá mức. **Cần xem effective routes/policies của platform**, không suy theo port name.
+A policy allowing only UDP/53 on CoreDNS egress while **blocking TCP/443 to the API server** can prevent the `kubernetes` plugin from syncing Service/EndpointSlice state. Conversely, opening all `kube-system` egress can be overly broad. **Inspect the platform's effective routes/policies** rather than guessing by port name.
 
-### 19.3. Bảo vệ metrics/admin endpoints
+### 19.3. Protecting Metrics/Admin Endpoints
 
-CoreDNS có thể có health/ready/Prometheus listeners **khác UDP/TCP 53**. Chúng phục vụ quản trị/observability nhưng không phải API công khai cho mọi tenant. Áp hạn chế nguồn, xác thực nếu nền tảng hỗ trợ và giới hạn thông tin/log retention. Không mở metrics endpoints ra Internet để “test nhanh”.
+CoreDNS may expose health/ready/Prometheus listeners **distinct from UDP/TCP 53**. These serve operations/observability and are not public APIs for every tenant. Enforce source restrictions, authentication where supported by the platform, and bounded information/log retention. Never expose metrics endpoints to the Internet for a "quick test".
 
-## 20. ExternalName Service: CNAME có thể đổi hướng kết nối
+## 20. ExternalName Services: CNAMEs Can Redirect Connections
 
-Một Service dạng **`ExternalName`** khai báo alias tới hostname khác:
+An **`ExternalName`** Service declares an alias to another hostname:
 
 ```yaml
 apiVersion: v1
@@ -750,100 +750,100 @@ spec:
   externalName: api.partner.example.com
 ```
 
-DNS query tới tên Service có thể trả **CNAME** dẫn đến `api.partner.example.com`, thay vì ClusterIP/EndpointSlice như Service thông thường.
+DNS queries for the Service name can return a **CNAME** pointing to `api.partner.example.com`, rather than a ClusterIP/EndpointSlice like regular Services.
 
-### 20.1. Vì sao ExternalName cần review bảo mật?
+### 20.1. Why ExternalName Requires Security Review
 
-- Người có quyền sửa Service có thể thay `externalName`, khiến client resolve sang tên khác.
-- Client có thể gửi request theo **hostname nội bộ** trong khi endpoint thật là đối tác; TLS certificate identity/SNI/HTTP Host phải phù hợp theo application contract.
-- ExternalName **không tự proxy traffic**, không tự sửa HTTP Host hoặc TLS SNI và không tự giới hạn egress.
-- Một số phần mềm có thể coi CNAME và redirect khác nhau; cần xác minh client thực sự kết nối tới đâu.
-- Nếu alias trỏ tới domain hết quyền sở hữu, nguy cơ **dangling hostname/domain takeover** phải được đánh giá trong inventory.
+- Anyone authorized to modify the Service can change `externalName`, causing clients to resolve a different name.
+- Clients may issue requests using the **internal hostname** while the real endpoint belongs to a partner; TLS certificate identity/SNI/HTTP `Host` must fit the application contract.
+- `ExternalName` **does not proxy traffic**, does not rewrite HTTP `Host` or TLS SNI, and does not restrict egress.
+- Some software treats CNAMEs and redirects differently; verify where the client actually connects.
+- If the alias points to an expired/unowned domain, **dangling hostname/domain takeover** risks must be tracked in inventory.
 
-### 20.2. Không sửa lỗi TLS bằng bỏ xác minh
+### 20.2. Never Fix TLS Errors by Disabling Verification
 
-Giả sử client mở `https://partner-api.payments.svc.cluster.local`, trong khi endpoint bên ngoài dùng cert cho `api.partner.example.com`. Tùy client và cấu hình, **hostname verification có thể thất bại** vì peer certificate không khớp hostname mà client cần kiểm.
+Suppose a client opens `https://partner-api.payments.svc.cluster.local`, while the external endpoint presents a cert for `api.partner.example.com`. Depending on client and configuration, **hostname verification may fail** because the peer certificate does not match the hostname expected by the client.
 
-Giải pháp phải xác định **canonical origin/service identity** và mô hình gateway/TLS tương ứng, không bật `insecureSkipVerify` hoặc `verify=False` để bỏ qua mâu thuẫn tên.
+The solution must define the **canonical origin/service identity** and corresponding gateway/TLS model—never enable `insecureSkipVerify` or `verify=False` to ignore a name mismatch.
 
-### 20.3. Quyền tạo Service có thể mở rủi ro vượt namespace
+### 20.3. Service Creation Permissions Can Introduce Cross-Boundary Risk
 
-Một namespace user có quyền tạo ExternalName Service chưa chắc có quyền sửa một Service Production; nhưng họ có thể làm các ứng dụng trong namespace mình truy cập một hostname ngoài mong muốn. Với môi trường multi-tenant, cần đánh giá **RBAC, admission policy, allowed external destinations và egress enforcement**.
+A namespace user allowed to create `ExternalName` Services might not have permission to edit Production Services, yet they can cause applications in their namespace to contact an unintended external hostname. In multi-tenant environments, assess **RBAC, admission policies, allowed external destinations, and egress enforcement**.
 
-## 21. DNS spoofing, poisoning và kiểm soát nguồn câu trả lời
+## 21. DNS Spoofing, Poisoning, and Answer Provenance Control
 
-DNS trả lời có thể bị sai vì **config drift, upstream compromise, thay records có quyền, resolver hijack, cache issues hoặc attack**. Để đánh giá, cần biết nguồn câu trả lời:
+DNS answers can become wrong due to **config drift, upstream compromise, unauthorized record changes, resolver hijacking, cache issues, or attacks**. To evaluate them, identify the answer's source:
 
-1. Service record do Kubernetes plugin suy từ **Kubernetes API objects**.
-2. Record đến từ **headless endpoints** theo EndpointSlice state.
-3. Record `ExternalName` mang một CNAME do Service author khai.
-4. Record public/internal domain do **forwarded recursive resolver** trả.
-5. Record do **NodeLocal/CoreDNS/application cache** trả từ lần truy vấn trước.
+1. Service records derived by the `kubernetes` plugin from **Kubernetes API objects**.
+2. Records from **headless endpoints** per EndpointSlice state.
+3. `ExternalName` records carrying a CNAME declared by the Service author.
+4. Public/internal domain records returned by a **forwarded recursive resolver**.
+5. Records served from **NodeLocal/CoreDNS/application caches** from earlier lookups.
 
-### 21.1. Defense in depth
+### 21.1. Defense in Depth
 
-- Khóa quyền thay **Service selectors, EndpointSlices, Corefile, DNS Service và forwarders**.
-- Quản lý **upstream resolver trust**, network path và DNSSEC validation **khi hỗ trợ và phù hợp**.
-- Hạn chế Pod tự đổi DNS endpoint và egress tới resolver lạ.
-- Dùng TLS hostname verification/mTLS cho dữ liệu nhạy cảm, không tin DNS answer là danh tính.
-- Quan sát anomalies: record thay đột ngột, CNAME trỏ ra ngoài, NXDOMAIN/SERVFAIL spike, query domains không hợp đồng.
-- Có alert và review với **change approval**, tránh coi mọi IP đổi do autoscale là dấu hiệu tấn công.
+- Lock down permissions to modify **Service selectors, EndpointSlices, Corefile, DNS Service, and forwarders**.
+- Manage **upstream resolver trust**, network paths, and DNSSEC validation **where supported and appropriate**.
+- Restrict Pods from switching DNS endpoints and egressing to unknown resolvers.
+- Use TLS hostname verification/mTLS for sensitive data; never trust a DNS answer as identity.
+- Monitor anomalies: sudden record changes, outbound-pointing CNAMEs, NXDOMAIN/SERVFAIL spikes, queries to uncontracted domains.
+- Pair alerts and reviews with **change approval** to avoid mistaking every autoscale IP change for an attack.
 
-### 21.2. Cache poisoning không đồng nghĩa mọi cache hit nguy hiểm
+### 21.2. Cache Poisoning Does Not Mean Every Cache Hit Is Dangerous
 
-Caching là cần thiết cho performance. Rủi ro phát sinh khi dữ liệu **không còn phù hợp, bị sửa ngoài quyền hoặc resolver tin upstream không đúng**. Tham số cache TTL/negative cache phải cân bằng giữa latency và tốc độ phát hiện endpoint change; không cần vô hiệu hóa cache toàn cluster để tăng an ninh.
+Caching is necessary for performance. Risk arises when data is **stale beyond policy, altered outside authorized channels, or resolvers trust improper upstreams**. Cache TTL/negative-cache parameters must balance latency against endpoint-change detection speed; disabling cluster-wide caching is not needed to improve security.
 
-## 22. DNS tunneling, exfiltration và lọc egress
+## 22. DNS Tunneling, Exfiltration, and Egress Filtering
 
-Một Pod bị xâm nhập có thể cố dùng các truy vấn DNS làm kênh truyền dữ liệu bằng cách đưa thông tin vào **các nhãn hostname do nó tạo**, hoặc gửi nhiều queries tới domain attacker-controlled.
+A compromised Pod may attempt to use DNS queries as a covert channel by embedding data inside **crafted hostname labels**, or sending high query volumes to an attacker-controlled domain.
 
-Đây là mối đe dọa **DNS-based exfiltration**; không nên đánh đồng với mọi DNS query dài hoặc lạ vì các CDN/telemetry/verification workflows cũng có thể dùng tên phức tạp.
+This is a **DNS-based exfiltration** threat; do not equate every long or unusual DNS query with exfiltration, as CDNs/telemetry/verification workflows can also produce complex names.
 
-### 22.1. Các dấu hiệu điều tra
+### 22.1. Investigation Indicators
 
-- Số query cao bất thường từ một Pod/namespace so với baseline.
-- Nhiều subdomains **độc nhất và có độ dài lớn** dưới cùng một registered domain.
-- Bất thường về entropy/tần suất nhãn, nhiều NXDOMAIN/NOERROR ít tái sử dụng.
-- Workload vốn chỉ gọi nội bộ nhưng phát sinh nhiều queries public mới.
-- DNS queries tới resolver ngoài approved path hoặc DoH/DoT endpoint không có contract.
-- Mối tương quan với process mới, credential access, HTTP egress hoặc Kubernetes RBAC events.
+- Unusually high query volume from a Pod/namespace compared to baseline.
+- Many **unique, high-length** subdomains under the same registered domain.
+- Label entropy/frequency anomalies, high NXDOMAIN/NOERROR counts with low reuse.
+- Workloads that normally call only internal services suddenly generating many new public queries.
+- DNS queries reaching resolvers outside approved paths or uncontracted DoH/DoT endpoints.
+- Correlation with new processes, credential access, HTTP egress, or Kubernetes RBAC events.
 
-**Không dùng một heuristic đơn lẻ để kết luận exfiltration.** Phải xem asset owner, release, ứng dụng, destination/domain và traffic thực.
+**Never rely on a single heuristic to conclude exfiltration.** Check asset owner, release history, application behavior, destination/domain, and actual traffic.
 
-### 22.2. Những lớp kiểm soát
+### 22.2. Control Layers
 
-1. **Network egress** chỉ cho DNS tới resolver được kiểm soát khi topology hỗ trợ.
-2. **DNS security gateway** có khả năng logging/policy tên miền nếu doanh nghiệp yêu cầu.
-3. **Cloud IAM/resource restrictions** giảm dữ liệu mà Pod bị chiếm có thể đọc.
-4. **Runtime monitoring** process/connect activity.
-5. **Outbound HTTPS policy** với DoH/DoT nếu muốn tránh bypass DNS controls; chỉ chặn cổng 53 là không đủ.
-6. **Rate limits/quotas** cho resolver/tenant hoặc detection controls nếu platform có hỗ trợ và không gây false positive.
-7. **DLP/secret protection** theo lớp ứng dụng và hệ thống lưu trữ.
+1. **Network egress** permitting DNS only to controlled resolvers where supported by topology.
+2. **DNS security gateway** capable of domain logging/policy enforcement if required by the enterprise.
+3. **Cloud IAM/resource restrictions** limiting what data a compromised Pod can read.
+4. **Runtime monitoring** of process/connect activity.
+5. **Outbound HTTPS policy** addressing DoH/DoT to prevent bypassing DNS controls; blocking port 53 alone is insufficient.
+6. **Rate limits/quotas** on resolvers/tenants or detection controls if platform-supported without excessive false positives.
+7. **DLP/secret protection** at application and storage layers.
 
-### 22.3. DNS query privacy
+### 22.3. DNS Query Privacy
 
-Tên nội bộ có thể tiết lộ **service names, project codes, namespace, environment và sự tồn tại của hệ thống**. Không bật full DNS query logs ở cluster Production vô thời hạn mà chưa có **mục đích rõ, phân quyền, redaction, retention, privacy review và giới hạn tải**.
+Internal names can disclose **service names, project codes, namespaces, environments, and system existence**. Do not leave full DNS query logging enabled indefinitely in Production without a **clear purpose, authorization, redaction, retention limits, privacy review, and load bounds**.
 
-## 23. DNS performance: cache, TTL và truy vấn lặp
+## 23. DNS Performance: Caching, TTL, and Repeated Queries
 
-Kubernetes vận hành nhiều Pods, request retries và autoscaling có thể làm DNS QPS tăng mạnh. CoreDNS không chỉ cần đúng chức năng mà còn phải **chịu tải dự đoán**.
+Running many Pods, request retries, and autoscaling in Kubernetes can dramatically elevate DNS QPS. CoreDNS must not only function accurately, it must also handle **predictable load**.
 
-### 23.1. Nguồn tạo tải
+### 23.1. Sources of Load
 
-- Ứng dụng resolve FQDN mỗi request thay vì dùng connection pools.
-- `ndots` và search paths khiến một logical lookup tạo nhiều queries.
-- Client libraries có **negative caching** rất ngắn hoặc không có.
-- DNS timeouts khiến retry ở app, proxy và runtime **nhân tải**.
-- Pods liên tục restart/rollout làm cache lạnh.
-- Headless Service thay endpoints thường xuyên, client re-resolve dày.
-- Upstream resolver chậm gây **concurrency pile-up** ở forward plugin.
+- Applications resolve FQDNs per request instead of reusing connection pools.
+- `ndots` and search paths multiply one logical lookup into many queries.
+- Client libraries have very short or absent **negative caching**.
+- DNS timeouts trigger retries across apps, proxies, and runtimes, **multiplying load**.
+- Frequent Pod restarts/rollouts keep caches cold.
+- Headless Services churn endpoints often, prompting frequent client re-resolution.
+- Slow upstream resolvers cause **concurrency pile-ups** in the `forward` plugin.
 
-### 23.2. Các mức cache
+### 23.2. Caching Layers
 
 ```text
 Application/JVM/OS resolver cache
      ↓
-NodeLocal DNSCache (nếu có)
+NodeLocal DNSCache (if present)
      ↓
 CoreDNS cache
      ↓
@@ -852,97 +852,97 @@ Upstream recursive resolver cache
 Authoritative DNS servers
 ```
 
-**TTL hiệu lực không đơn giản là TTL DNS response gốc.** Từng lớp cache có configuration, negative cache, expiry/retry và behavior riêng. Khi Service endpoints đổi nhanh, một JVM cache dài có thể giữ địa chỉ headless cũ dù CoreDNS đã cập nhật.
+**Effective TTL is not simply the origin DNS response TTL.** Each cache layer has its own configuration, negative caching, expiry/retry, and behavior. When Service endpoints shift quickly, a long JVM cache can cling to stale headless addresses even after CoreDNS updates.
 
-### 23.3. Đặc thù Java DNS caching
+### 23.3. Java DNS Caching Specifics
 
-Java có cơ chế DNS address caching riêng theo Java runtime/security properties và các thư viện/network stacks đang dùng. Một service Java dùng HTTP client connection pool còn có **socket connections mở lâu** không phụ thuộc việc DNS được re-resolve thường xuyên.
+Java maintains its own DNS address caching controlled by Java runtime/security properties and networking libraries in use. A Java service using an HTTP client connection pool also keeps **long-lived socket connections** independent of periodic DNS re-resolution.
 
-Khi troubleshoot, phải hỏi:
+When troubleshooting, ask:
 
-- JVM/JDK version và DNS cache policy thực tế.
-- HTTP/gRPC/DB client resolver, connection pooling, TTL và reconnect behavior.
-- DNS response ngay tại Pod hiện tại so với address app đang dùng.
-- Có dùng **headless endpoint IP** hay **ClusterIP ổn định**?
+- What are the actual JVM/JDK version and DNS cache policy?
+- What are the HTTP/gRPC/DB client resolver, connection pooling, TTL, and reconnect behaviors?
+- How does the live DNS answer inside the Pod compare to the address the app uses?
+- Is it using **headless endpoint IPs** or a **stable ClusterIP**?
 
-**Không chỉnh global JVM DNS TTL một cách mù quáng** để “sửa DNS”, vì có thể gây QPS spike hoặc làm client giữ endpoint cũ lâu hơn trong một số luồng.
+**Do not blindly alter global JVM DNS TTL** to "fix DNS", as this can cause QPS spikes or make clients hold stale endpoints longer in certain flows.
 
-### 23.4. Cache và availability
+### 23.4. Caching and Availability
 
-Cache giảm tải nhưng có thể làm thay đổi thời gian phát hiện endpoint mới/cũ. Việc bật `serve_stale` hoặc tính năng tương tự trong CoreDNS/upstream, nếu sử dụng, cần hiểu hành vi trả record cũ khi upstream gặp lỗi; **không phù hợp mọi security-sensitive workload**.
+Caching reduces load but alters how fast new/stale endpoints are discovered. Enabling `serve_stale` or similar features in CoreDNS/upstreams—if used—requires understanding stale-record behavior during upstream outages; it is **not suitable for all security-sensitive workloads**.
 
-## 24. Observability: nhìn gì ở CoreDNS và các resolver khác?
+## 24. Observability: What to Watch in CoreDNS and Other Resolvers
 
-Nên kết hợp **CoreDNS metrics, kube-dns Service status, Kubernetes API events, CNI flows, NodeLocal metrics và application telemetry**.
+Combine **CoreDNS metrics, kube-dns Service status, Kubernetes API events, CNI flows, NodeLocal metrics, and application telemetry**.
 
-| Nhóm tín hiệu | Câu hỏi |
+| Signal Group | Question |
 |---|---|
-| DNS request rate/QPS | tải tăng do autoscale, search path hay abuse? |
-| RCODE distribution: NOERROR/NXDOMAIN/SERVFAIL/REFUSED | tên không tồn tại, upstream lỗi hay policy đang từ chối? |
-| Query latency histogram | CoreDNS xử lý chậm hay forward upstream chậm? |
-| Forward plugin health/latency/failures | upstream nào gây timeout? |
-| Cache hits/misses/evictions | cache có giảm tải hay đang quá nhỏ? |
-| CoreDNS Pod restarts/OOM/CPU | process/server có bất ổn hoặc quá tải? |
-| DNS Service endpoints/ready replicas | Service có trỏ tới DNS Pods sẵn sàng không? |
-| Kubernetes API sync/read errors | CoreDNS có theo dõi được Service/EndpointSlice state? |
-| NodeLocal cache per-node errors | sự cố cục bộ trên một node hay toàn cluster? |
-| Application DNS lookup duration/failures | user experience thực tế có bị ảnh hưởng? |
-| NetworkPolicy/firewall deny events | Pod bị chặn UDP/TCP 53 hay upstream/API? |
-| Control-plane audit | ai sửa Corefile, Service, EndpointSlice, RBAC? |
+| DNS request rate/QPS | Is load rising due to autoscaling, search paths, or abuse? |
+| RCODE distribution: NOERROR/NXDOMAIN/SERVFAIL/REFUSED | Nonexistent names, upstream errors, or policy refusals? |
+| Query latency histogram | Is CoreDNS slow locally, or is upstream forwarding slow? |
+| Forward plugin health/latency/failures | Which upstream is timing out? |
+| Cache hits/misses/evictions | Is caching absorbing load or undersized? |
+| CoreDNS Pod restarts/OOM/CPU | Is the server unstable or overloaded? |
+| DNS Service endpoints/ready replicas | Does the Service point to ready DNS Pods? |
+| Kubernetes API sync/read errors | Can CoreDNS watch Service/EndpointSlice state? |
+| NodeLocal cache per-node errors | Local failure on one node or cluster-wide? |
+| Application DNS lookup duration/failures | Is real user experience impacted? |
+| NetworkPolicy/firewall deny events | Are Pods blocked on UDP/TCP 53 or upstream/API? |
+| Control-plane audit | Who edited Corefile, Services, EndpointSlices, or RBAC? |
 
-### 24.1. Metrics names có thể thay theo phiên bản
+### 24.1. Metric Names Can Vary Across Versions
 
-CoreDNS `prometheus` plugin có các bộ đếm/histogram cho DNS requests/responses, cache, forward, errors theo plugin/build. **Không hard-code mọi dashboard theo một tên metric đã thấy ở blog cũ**: kiểm tra metrics endpoint và tài liệu CoreDNS version thực. Một số plugin chỉ phát metrics khi được bật.
+The CoreDNS `prometheus` plugin exposes counters/histograms for DNS requests/responses, cache, forward, and errors per plugin/build. **Do not hardcode every dashboard to a metric name seen in an old blog post**: inspect the live metrics endpoint and documentation for your CoreDNS version. Some plugins only emit metrics when enabled.
 
-### 24.2. Cẩn trọng với full query logging
+### 24.2. Caution with Full Query Logging
 
-`log` plugin có thể hữu ích khi điều tra nhưng sinh **log volume lớn** và mang metadata tên miền nhạy cảm. Nên ưu tiên:
+The `log` plugin helps during investigations but generates **high log volume** carrying sensitive domain metadata. Prefer:
 
-- Mẫu thống kê aggregate về RCODE, latency, source/workload theo khả năng.
-- Query logs trong **cửa sổ có thời hạn**, với approval và privacy controls.
-- Redact/mask dữ liệu cần thiết; không ghi secrets vào DNS labels.
-- Alert gắn **namespace/Pod identity** bằng correlation ở CNI/cluster telemetry, không chỉ source IP đã NAT.
+- Aggregate statistics on RCODE, latency, and source/workload where possible.
+- Time-bounded query logs **within a fixed window**, with approval and privacy controls.
+- Redacting/masking required fields; never embed secrets in DNS labels.
+- Alerts tagged with **namespace/Pod identity** correlated via CNI/cluster telemetry rather than NATted source IPs alone.
 
-### 24.3. DNS availability SLO
+### 24.3. DNS Availability SLO
 
-SLO không chỉ là “CoreDNS Deployment có replicas Ready”. Cần **synthetic lookup từ workload/namespace đại diện**, độ trễ resolver, tỷ lệ thành công nội bộ/external, egress path, và ảnh hưởng tới ứng dụng. CoreDNS Pods có thể Healthy nhưng **upstream DNS thất bại**, hoặc NodeLocal cache trên vài nodes bị lỗi.
+An SLO is more than "CoreDNS Deployment has Ready replicas". Require **synthetic lookups from representative workloads/namespaces**, resolver latency, internal/external success rates, egress paths, and application impact. CoreDNS Pods can report Healthy while **upstream DNS fails** or NodeLocal cache breaks on a few nodes.
 
-## 25. Bộ lệnh đọc thông tin cluster: kiểm tra không sửa tài nguyên
+## 25. Cluster Inspection Commands: Checking Without Modifying Resources
 
-Chỉ chạy trên **cluster/context và namespace được cấp quyền**. Các lệnh `get`/`describe` là đọc trạng thái Kubernetes API, **không sửa objects**; output có thể chứa internal names/IPs/annotations nên phải bảo vệ theo chính sách.
+Run only against **authorized clusters/contexts and namespaces**. `get`/`describe` commands read Kubernetes API state and **do not modify objects**; output may contain internal names/IPs/annotations and must be protected per policy.
 
-### 25.1. Xác định DNS service và CoreDNS deployment
+### 25.1. Identify the DNS Service and CoreDNS Deployment
 
 ```bash
-# Chỉ trên cluster đã được cấp phép.
+# Only on authorized clusters.
 kubectl config current-context
 kubectl -n kube-system get services
 kubectl -n kube-system get deployments
 kubectl -n kube-system get pods -o wide
 
-# Thường có tên kube-dns/coredns; kiểm tra sự tồn tại trước.
+# Commonly named kube-dns/coredns; check existence first.
 kubectl -n kube-system get service kube-dns -o wide
 kubectl -n kube-system get endpointslices \
   -l kubernetes.io/service-name=kube-dns
 ```
 
-Nếu `kube-dns` không tồn tại, **không tự kết luận cluster không có DNS**. Managed provider hoặc cấu hình custom có thể dùng tên/namespace khác.
+If `kube-dns` does not exist, **do not assume the cluster lacks DNS**. Managed providers or custom setups may use different names or namespaces.
 
-### 25.2. Kiểm tra Corefile và trạng thái rollout
+### 25.2. Inspect Corefile and Rollout Status
 
 ```bash
-# Với cluster dùng ConfigMap/Deployment tên coredns.
+# For clusters using a ConfigMap/Deployment named coredns.
 kubectl -n kube-system get configmap coredns -o yaml
 kubectl -n kube-system describe deployment coredns
 kubectl -n kube-system get deployment coredns -o yaml
 
-# Theo dõi logs trong giới hạn cho phép; có thể chứa thông tin nội bộ.
+# Inspect logs within authorized bounds; may contain internal details.
 kubectl -n kube-system logs deployment/coredns --tail=150
 ```
 
-Một số deployment có nhiều containers/replicas; `kubectl logs deployment/coredns` không nhất thiết thể hiện đầy đủ **tất cả Pods/nodes**. Sự cố xảy ra ở một replica cần điều tra theo Pod/node.
+Deployments often have multiple containers/replicas; `kubectl logs deployment/coredns` does not necessarily show **all Pods/nodes**. Single-replica issues require per-Pod/node investigation.
 
-### 25.3. Kiểm tra Service và EndpointSlice của ứng dụng
+### 25.3. Inspect Application Service and EndpointSlices
 
 ```bash
 kubectl -n payments get service orders-api -o wide
@@ -953,166 +953,166 @@ kubectl -n payments get pods -o wide
 kubectl -n payments get networkpolicy
 ```
 
-Đối chiếu **Service selector, Pod labels, EndpointSlice address/ready conditions và Pod readiness**. Đừng chỉ nhìn `ClusterIP`.
+Cross-check **Service selector, Pod labels, EndpointSlice addresses/ready conditions, and Pod readiness**. Do not stop at `ClusterIP`.
 
-### 25.4. Xem Pod DNS policy qua Kubernetes API
+### 25.4. Inspect Pod DNS Policy via the Kubernetes API
 
 ```bash
 kubectl -n payments get pod <approved-pod-name> -o yaml
 ```
 
-`<approved-pod-name>` là placeholder. Trong PodSpec, kiểm tra `dnsPolicy`, `dnsConfig`, `hostNetwork`, containers/sidecars và deployment labels. Tên trường phải được đối chiếu với API Kubernetes trên cluster đang dùng.
+`<approved-pod-name>` is a placeholder. In `PodSpec`, inspect `dnsPolicy`, `dnsConfig`, `hostNetwork`, containers/sidecars, and deployment labels. Field names should match the Kubernetes API version running on the cluster.
 
-### 25.5. Khi cần xem resolver trong running container
+### 25.5. When Resolver Inspection Inside a Running Container Is Needed
 
 ```bash
-# Chỉ sau khi đã được phép chạy exec trên workload phù hợp.
+# Only after obtaining authorization to exec into the target workload.
 kubectl -n payments exec <approved-pod-name> -c app -- cat /etc/resolv.conf
 ```
 
-Lệnh `kubectl exec` **tạo một process mới trong container**, nên **không hoàn toàn read-only ở runtime** dù `cat` chỉ đọc file. Với production forensic hoặc image không có shell/cat, ưu tiên platform telemetry, PodSpec/kubelet config và debug workflow được phê duyệt.
+`kubectl exec` **spawns a new process inside the container**, so it is **not purely read-only at runtime** even though `cat` only reads a file. For production forensics or distroless images lacking a shell/`cat`, prefer platform telemetry, `PodSpec`/kubelet configs, and approved debug workflows.
 
-## 26. Dùng `dig`/`nslookup` để phân loại sự cố trong lab được cấp phép
+## 26. Using `dig`/`nslookup` to Triage Failures in an Authorized Lab
 
-Những ví dụ dưới dùng resolver tools **đã có trong một debug Pod/lab được phê duyệt**, không yêu cầu thêm packages vào production application image.
+Examples below use resolver tools **already present in an approved debug/lab Pod**, without adding packages to production application images.
 
-### 26.1. So sánh short name và FQDN
+### 26.1. Comparing Short Names and FQDNs
 
 ```bash
-# Từ một lab Pod thuộc namespace payments:
+# From a lab Pod in the payments namespace:
 nslookup orders-api
 nslookup orders-api.payments.svc.cluster.local
 nslookup kubernetes.default.svc.cluster.local
 
-# Nếu dig có sẵn:
+# If dig is available:
 dig orders-api.payments.svc.cluster.local. A +time=2 +tries=1
 dig orders-api.payments.svc.cluster.local. AAAA +time=2 +tries=1
 ```
 
-**Không kỳ vọng AAAA luôn có**; điều đó phụ thuộc Service IP families/cluster IPv6 support. Nếu short name thành công còn FQDN thất bại, cần xem **search path, cluster domain thực và cách công cụ resolver xử lý input**.
+**Do not expect AAAA to always exist**; that depends on Service IP families and cluster IPv6 support. If a short name succeeds while an FQDN fails, examine **search paths, the actual cluster domain, and how the resolver tool processes input**.
 
-### 26.2. Query tới một resolver xác định
+### 26.2. Querying a Specific Resolver
 
 ```bash
-# DNS_SERVER_IP là IP đã xác minh từ Pod /etc/resolv.conf.
-# Không dùng IP đoán hoặc gửi query tới DNS của bên thứ ba ngoài phạm vi.
+# DNS_SERVER_IP is the verified IP from the Pod's /etc/resolv.conf.
+# Do not guess IPs or send queries to out-of-scope third-party DNS.
 dig @DNS_SERVER_IP orders-api.payments.svc.cluster.local. A \
   +time=2 +tries=1
 
-# Test TCP nếu resolver và policy cho phép.
+# Test TCP if permitted by resolver and policy.
 dig @DNS_SERVER_IP orders-api.payments.svc.cluster.local. A \
   +tcp +time=2 +tries=1
 ```
 
-Ở đây `DNS_SERVER_IP` là placeholder không phải literal hostname để chạy. Dùng đúng resolver của cluster; so sánh UDP/TCP để phát hiện firewall/MTU/framing/buffering differences theo bằng chứng.
+Here `DNS_SERVER_IP` is a placeholder, not a literal hostname to execute. Target the cluster's actual resolver; compare UDP vs. TCP using evidence to surface firewall/MTU/framing/buffering differences.
 
-### 26.3. Quan sát SRV cho named Service port
+### 26.3. Observing SRV Records for a Named Service Port
 
 ```bash
 dig _grpc._tcp.ledger-headless.data.svc.cluster.local. SRV \
   +time=2 +tries=1
 ```
 
-Kết quả cần được diễn giải theo **Service tồn tại thật, named port, headless/ClusterIP mode và EndpointSlices**. Không nên tạo Services hoặc sửa production chỉ để thử một truy vấn.
+Interpret results against the **actual existing Service, named ports, headless/ClusterIP mode, and EndpointSlices**. Do not create Services or alter production merely to test a lookup.
 
-### 26.4. Đọc RCODE đúng cách
+### 26.4. Interpreting RCODEs Correctly
 
-| Kết quả | Ý nghĩa thường gặp | Hướng điều tra |
+| Outcome | Typical Meaning | Investigation Direction |
 |---|---|---|
-| **NOERROR + answer** | resolver có dữ liệu trả | kiểm tra record type, address, TTL, service/endpoint thật |
-| **NOERROR nhưng không có record type hỏi** | có thể là NODATA hoặc behavior tương ứng | hỏi đúng A/AAAA/SRV, xem dual-stack và records |
-| **NXDOMAIN** | tên được hỏi không tồn tại theo resolver/zone tại thời điểm đó | namespace, tên, search suffix, cache âm |
-| **SERVFAIL** | server gặp lỗi xử lý/forwarding/validation theo tình huống | CoreDNS logs, upstream, API sync, loop |
-| **REFUSED** | DNS server từ chối xử lý query theo policy/context | DNS ACL, query source, plugin behavior |
-| **timeout** | không nhận phản hồi kịp trong thời gian test | network path, UDP/TCP, DNS Pod health, upstream latency |
+| **NOERROR + answer** | resolver returned data | inspect record type, address, TTL, actual service/endpoints |
+| **NOERROR without the queried record type** | may be NODATA or equivalent behavior | query exact A/AAAA/SRV, check dual-stack and records |
+| **NXDOMAIN** | queried name does not exist per resolver/zone at that time | namespace, name, search suffixes, negative cache |
+| **SERVFAIL** | server hit a processing/forwarding/validation error | CoreDNS logs, upstream, API sync, loop |
+| **REFUSED** | DNS server refused the query per policy/context | DNS ACL, query source, plugin behavior |
+| **timeout** | no timely response within test window | network path, UDP/TCP, DNS Pod health, upstream latency |
 
-**Timeout khác NXDOMAIN; NXDOMAIN khác TCP connection refused tới application.** Không gộp mọi lỗi thành “DNS đang chết”.
+**Timeout differs from NXDOMAIN; NXDOMAIN differs from TCP connection refused by an application.** Never lump all errors into "DNS is down".
 
-## 27. Troubleshooting theo lớp: từ Pod tới DNS và backend
+## 27. Layered Troubleshooting: From Pod to DNS and Backend
 
-### 27.1. Checklist theo thứ tự
+### 27.1. Ordered Checklist
 
-1. **Xác định client Pod/namespace/node** bị lỗi, thời điểm và hostname thực nó hỏi.
-2. **Xem dnsPolicy/dnsConfig**, nameserver/search/ndots và hostNetwork/NodeLocal mode.
-3. Kiểm tra **Service DNS ClusterIP, DNS endpoints, CoreDNS/NodeLocal readiness**.
-4. Kiểm tra **UDP/TCP 53 reachability** theo CNI/NetworkPolicy/cloud firewall.
-5. Phân biệt query **cluster zone** và **external forwarded zone**.
-6. Kiểm tra Service/EndpointSlice/selectors/readiness của **tên đích**.
-7. So sánh **DNS answer từ resolver** và **hostname/IP mà application thực dùng**.
-8. Kiểm tra TLS hostname, SNI, service mesh authorization và application errors.
-9. Xem DNS retries/cache/timeout và các thay đổi vừa deploy.
-10. Xác định blocker ở **DNS, routing, TLS, API authorization hay application availability** trước khi chỉnh cấu hình.
+1. **Identify the failing client Pod/namespace/node**, timestamp, and exact queried hostname.
+2. **Inspect `dnsPolicy`/`dnsConfig`**, nameservers/search/`ndots`, and `hostNetwork`/NodeLocal mode.
+3. Verify **DNS Service ClusterIP, DNS endpoints, and CoreDNS/NodeLocal readiness**.
+4. Verify **UDP/TCP 53 reachability** across CNI/NetworkPolicy/cloud firewalls.
+5. Separate **cluster zone** queries from **external forwarded zone** queries.
+6. Check the **target name's** Service/EndpointSlices/selectors/readiness.
+7. Compare **DNS answers from the resolver** with **the hostname/IP actually used by the application**.
+8. Check TLS hostname, SNI, service mesh authorization, and application errors.
+9. Review DNS retries/caches/timeouts and recent deployments.
+10. Pinpoint the blocker in **DNS, routing, TLS, API authorization, or application availability** before modifying configuration.
 
-### 27.2. Bảng nguyên nhân thường gặp
+### 27.2. Common Root-Cause Table
 
-| Biểu hiện | Khả năng | Cách kiểm |
+| Symptom | Likely Causes | How to Check |
 |---|---|---|
-| Tất cả namespaces có SERVFAIL external names | upstream/forward/CoreDNS egress lỗi | Corefile, forward health, CNI egress và upstream status |
-| Service nội bộ NXDOMAIN sau rollout | sai namespace/name/cluster domain, Service chưa tồn tại, cache | Service inventory, query FQDN, TTL |
-| Chỉ Pods trên một node timeout | NodeLocal cache, node DNS route hoặc CNI issue | so node, daemon, local cache metrics |
-| Chỉ một namespace lỗi | NetworkPolicy, dnsConfig override hoặc names trùng | namespace PodSpec và policy |
-| DNS query thành công, HTTP request fail | endpoint/route/TLS/app hoặc RBAC/AuthZ | curl/gRPC logs, EndpointSlice, auth logs |
-| CoreDNS CrashLoop với loop detection | CoreDNS forwarding quay lại chính resolver | resolv.conf/upstream, Corefile, kubelet DNS settings |
-| Một vài client Java dùng IP cũ | JVM DNS cache hoặc connection pool | app runtime config, headless endpoints, restart/reconnect evidence |
-| CORS/UI bị lỗi sau DNS đổi | HTTP/TLS/Host/Origin mismatch, không chỉ DNS | browser/app/proxy logs |
-| SRV không có nhưng A có | missing named port hoặc plugin/record conditions | Service ports và target record type |
-| UDP works, TCP DNS fails | TCP/53 policy, resolver listen/route differences | TCP test + effective firewall |
-| Truy vấn external hostname chậm | ndots/search expansion, forward/upstream latency | dig timing, resolver logs, CoreDNS metrics |
-| Metrics healthy nhưng user DNS fail | NodeLocal, namespace policy, app cache hoặc path khác | synthetic tests từ đúng affected Pod |
+| All namespaces get SERVFAIL on external names | upstream/forward/CoreDNS egress failure | Corefile, forward health, CNI egress, and upstream status |
+| Internal Service NXDOMAIN after rollout | wrong namespace/name/cluster domain, missing Service, cache | Service inventory, FQDN query, TTL |
+| Only Pods on one node time out | NodeLocal cache, node DNS route, or CNI issue | compare nodes, daemon, local cache metrics |
+| Only one namespace fails | NetworkPolicy, `dnsConfig` override, or name collision | namespace `PodSpec` and policies |
+| DNS succeeds, HTTP request fails | endpoint/route/TLS/app or RBAC/AuthZ | curl/gRPC logs, EndpointSlice, auth logs |
+| CoreDNS CrashLoop with loop detection | CoreDNS forwarding loops back to itself | `resolv.conf`/upstream, Corefile, kubelet DNS settings |
+| Some Java clients stick to stale IPs | JVM DNS cache or connection pool | app runtime config, headless endpoints, restart/reconnect evidence |
+| CORS/UI fails after DNS change | HTTP/TLS/Host/Origin mismatch, not just DNS | browser/app/proxy logs |
+| Missing SRV while A exists | missing named port or plugin/record conditions | Service ports and target record type |
+| UDP works, TCP DNS fails | TCP/53 policy, resolver listen/route mismatch | TCP test + effective firewall |
+| External hostname lookups are slow | `ndots`/search expansion, forward/upstream latency | `dig` timing, resolver logs, CoreDNS metrics |
+| Metrics look healthy while user DNS fails | NodeLocal, namespace policy, app cache, or alternate path | synthetic tests from exact affected Pod |
 
-### 27.3. Đừng sửa bằng cách bật public DNS tùy ý
+### 27.3. Never Fix Outages by Switching Arbitrarily to Public DNS
 
-Khi CoreDNS không trả lời, đổi Pod sang public resolver ngẫu nhiên có thể:
+When CoreDNS stops responding, pointing Pods to a random public resolver can:
 
-- Làm mất khả năng tìm Service nội bộ.
-- Gửi internal names ra ngoài.
-- Bỏ qua DNS monitoring/security policies.
-- Che khuất nguyên nhân upstream/NetworkPolicy thực.
+- Break internal Service name resolution.
+- Leak internal names externally.
+- Bypass DNS monitoring/security policies.
+- Mask the underlying upstream/NetworkPolicy root cause.
 
-Giải pháp cần khôi phục **cluster DNS chain được phê duyệt**, không tạo bypass tạm thời thiếu owner.
+Fixes must restore the **approved cluster DNS chain**, not create ownerless temporary bypasses.
 
-## 28. Multi-cluster, hybrid DNS và service discovery vượt ranh giới
+## 28. Multi-Cluster, Hybrid DNS, and Cross-Boundary Service Discovery
 
-Một doanh nghiệp có thể chạy nhiều Kubernetes clusters, nhiều VPC/VNet và dịch vụ on-premises. Tên `orders-api.payments.svc.cluster.local` **chỉ có ý nghĩa trong DNS scope được triển khai**, không mặc nhiên chỉ cùng Service trên cluster khác.
+An enterprise may run multiple Kubernetes clusters, multiple VPCs/VNets, and on-premises services. A name like `orders-api.payments.svc.cluster.local` **is only meaningful within its deployed DNS scope**, and does not automatically denote the same Service on another cluster.
 
-### 28.1. Các mô hình có thể gặp
+### 28.1. Common Models
 
-- **Independent cluster domains:** mỗi cluster phân giải Services của chính mình; cross-cluster gọi qua API gateway hoặc ingress/egress gateway.
-- **Multi-cluster Services (MCS):** API/implementation hỗ trợ service discovery liên cluster theo các cơ chế và tên miền riêng, ví dụ `clusterset.local` trong triển khai MCS tương ứng.
-- **Service mesh multi-cluster:** workload identity, DNS capture, service registry hoặc gateway routing theo nền tảng.
-- **Private DNS zones/split-horizon:** CoreDNS forward một số suffix sang resolver của doanh nghiệp hoặc network khác.
-- **Hybrid DNS:** Pod cần phân giải cả Service trong cluster và hostname của database/on-premises.
+- **Independent cluster domains:** each cluster resolves its own Services; cross-cluster calls traverse an API gateway or ingress/egress gateway.
+- **Multi-Cluster Services (MCS):** APIs/implementations supporting cross-cluster service discovery via specific mechanisms and domains, such as `clusterset.local` in compliant MCS deployments.
+- **Multi-cluster service mesh:** platform-managed workload identity, DNS capture, service registries, or gateway routing.
+- **Private DNS zones/split-horizon:** CoreDNS forwards specific suffixes to corporate or cross-network resolvers.
+- **Hybrid DNS:** Pods must resolve both in-cluster Services and on-premises/database hostnames.
 
-### 28.2. Rủi ro an ninh
+### 28.2. Security Risks
 
-1. Hai clusters dùng tên ngắn giống nhau nhưng thuộc **trust domains khác nhau**.
-2. Forwarding zone trỏ sai network hoặc public DNS, làm lộ metadata nội bộ.
-3. Cross-cluster routing cho phép một Service chưa được phê duyệt tiếp cận sensitive backend.
-4. Client TLS validation dựa trên tên không tương ứng với backend service identity.
-5. NetworkPolicy trong **cluster A** không tự thực thi policies ở **cluster B**.
-6. Quyền sửa một ConfigMap DNS của cluster không được bảo vệ chặt như quyền sửa cross-cluster routes.
+1. Two clusters share identical short names while belonging to **different trust domains**.
+2. A forwarding zone points to the wrong network or public DNS, leaking internal metadata.
+3. Cross-cluster routing lets an unapproved Service reach a sensitive backend.
+4. Client TLS validation relies on names that do not match actual backend service identity.
+5. NetworkPolicy in **cluster A** does not automatically enforce policies in **cluster B**.
+6. Permissions to edit a cluster's DNS ConfigMap are not protected as tightly as permissions to edit cross-cluster routes.
 
-### 28.3. Cần một hợp đồng rõ cho mỗi liên kết
+### 28.3. Clear Contract Required for Every Link
 
-| Thành phần | Hợp đồng cần ghi |
+| Component | Contract Items to Document |
 |---|---|
-| Nguồn tên | zone nào authoritative, ai quản lý record/service |
-| Resolver path | Pod → CoreDNS/NodeLocal → resolver/upstream/gateway nào |
-| Network | VPN/peering/transit/gateway path, firewall và egress |
-| Identity | TLS/mTLS server/client identities, trust anchors và authorization |
-| Data classification | có cho phép dữ liệu/tên dịch vụ vượt cluster boundary không |
-| Availability | fallback/timeout/cache behavior, dependency khi một cluster mất |
-| Change governance | owner, cross-team approval, logging và rollback |
+| Name source | which zone is authoritative, who owns records/services |
+| Resolver path | Pod → CoreDNS/NodeLocal → which resolver/upstream/gateway |
+| Network | VPN/peering/transit/gateway path, firewalls, and egress |
+| Identity | TLS/mTLS server/client identities, trust anchors, and authorization |
+| Data classification | whether data/service names are permitted across cluster boundaries |
+| Availability | fallback/timeout/cache behavior, dependency impact if one cluster drops |
+| Change governance | owner, cross-team approval, logging, and rollback |
 
-**DNS service discovery không biến một kết nối liên cluster thành an toàn**. Cần kiểm soát kết nối, identity và data access như với mọi biên tin cậy khác.
+**DNS service discovery does not make an inter-cluster connection secure.** Connectivity, identity, and data access still require the same controls as any other trust boundary.
 
-## 29. STRIDE threat modeling cho DNS Kubernetes
+## 29. STRIDE Threat Modeling for Kubernetes DNS
 
-### 29.1. Tài sản và trust boundaries
+### 29.1. Assets and Trust Boundaries
 
-**Tài sản:** Kubernetes API Service/EndpointSlice records, CoreDNS Corefile, DNS Service, CoreDNS/NodeLocal images, upstream resolvers, DNS query metadata, workload TLS identities, DNS-related logs và ứng dụng phụ thuộc.
+**Assets:** Kubernetes API Service/EndpointSlice records, CoreDNS Corefile, DNS Service, CoreDNS/NodeLocal images, upstream resolvers, DNS query metadata, workload TLS identities, DNS-related logs, and dependent applications.
 
-**Biên tin cậy:**
+**Trust boundaries:**
 
 ```mermaid
 flowchart LR
@@ -1130,218 +1130,218 @@ flowchart LR
     SVC -. "AuthN/AuthZ independent of DNS" .-> POD
 ```
 
-### 29.2. STRIDE matrix
+### 29.2. STRIDE Matrix
 
-| Nhóm | Kịch bản | Điều kiện tạo rủi ro | Kiểm soát |
+| Category | Scenario | Risk-Enabling Condition | Controls |
 |---|---|---|---|
-| **Spoofing** | client kết nối endpoint giả sau DNS lookup | upstream/record thay sai, app bỏ hostname verification | resolver trust, TLS/mTLS, service identity |
-| **Spoofing** | Pod giả được Service selector chọn | quyền tạo Pod/labels rộng | RBAC, admission, workload attestation |
-| **Tampering** | thay Corefile forward sang resolver lạ | ConfigMap change không được review | GitOps, immutable policy, audit, approval |
-| **Tampering** | sửa ExternalName sang domain ngoài | quyền mutate Service không được giới hạn | admission/allowed external domains, ownership |
-| **Repudiation** | không biết ai sửa DNS Service hoặc EndpointSlice | thiếu API audit/CI identity | cloud/Kubernetes audit logs, request IDs, policy version |
-| **Information disclosure** | internal query names rời cluster | upstream/search path sai | split DNS, restricted forward, privacy-aware logs |
-| **Information disclosure** | DNS tunneling gửi dữ liệu trái phép | unrestricted DNS/DoH egress, workload compromise | egress controls, detection, IAM/DLP |
-| **Denial of Service** | CoreDNS bị quá tải bởi search-path amplification | ndots, retries, thiếu cache/limits | caching, QPS metrics, scaling, retry budgets |
-| **Denial of Service** | CoreDNS crash/loop do forwarding | upstream trỏ lại chính resolver | review Corefile/resolv.conf, loop detection, fallback design |
-| **Denial of Service** | NetworkPolicy chặn UDP/TCP 53 | default deny triển khai không có DNS allow | dependency inventory, canary, DNS positive tests |
-| **Elevation of Privilege** | dev đổi selector để tiếp cận backend nhạy cảm | thiếu policy trên resource mutation | RBAC/admission, NetworkPolicy, mTLS/AuthZ |
-| **Elevation of Privilege** | trust một DNS name như user identity | app bỏ AuthN/AuthZ | workload/user identity, per-object authorization |
+| **Spoofing** | client connects to spoofed endpoint after DNS lookup | altered upstream/record, app skips hostname verification | resolver trust, TLS/mTLS, service identity |
+| **Spoofing** | rogue Pod picked up by Service selector | overly broad Pod/label creation permissions | RBAC, admission, workload attestation |
+| **Tampering** | Corefile forward changed to untrusted resolver | unreviewed ConfigMap edits | GitOps, immutable policy, audit, approval |
+| **Tampering** | `ExternalName` modified to external domain | unrestricted Service mutation permissions | admission/allowed external domains, ownership |
+| **Repudiation** | unknown who edited DNS Service or EndpointSlice | missing API audit/CI identity | cloud/Kubernetes audit logs, request IDs, policy version |
+| **Information Disclosure** | internal query names leave cluster | misconfigured upstream/search paths | split DNS, restricted forwarding, privacy-aware logs |
+| **Information Disclosure** | DNS tunneling exfiltrates unauthorized data | unrestricted DNS/DoH egress, workload compromise | egress controls, detection, IAM/DLP |
+| **Denial of Service** | CoreDNS overloaded by search-path amplification | `ndots`, retries, missing cache/limits | caching, QPS metrics, scaling, retry budgets |
+| **Denial of Service** | CoreDNS crash/loop from forwarding | upstream loops back to same resolver | review Corefile/`resolv.conf`, loop detection, fallback design |
+| **Denial of Service** | NetworkPolicy blocks UDP/TCP 53 | default deny deployed without DNS allow | dependency inventory, canary, positive DNS tests |
+| **Elevation of Privilege** | dev modifies selector to reach sensitive backend | missing resource-mutation controls | RBAC/admission, NetworkPolicy, mTLS/AuthZ |
+| **Elevation of Privilege** | trusting a DNS name as user identity | app omits AuthN/AuthZ | workload/user identity, per-object authorization |
 
-### 29.3. Rủi ro còn lại
+### 29.3. Residual Risk
 
-Ngay khi DNS response đúng và resolver không bị xâm nhập, kẻ tấn công có thể khai thác **ứng dụng, credential, network policy, service mesh hoặc cloud IAM**. CoreDNS chỉ là một lớp trong hệ thống. **Không coi bảo mật DNS thay thế bảo mật request và dữ liệu**.
+Even when DNS responses are accurate and the resolver is uncompromised, attackers can exploit **applications, credentials, network policies, service meshes, or cloud IAM**. CoreDNS is just one layer in the system. **Do not treat DNS security as a replacement for request and data security.**
 
-## 30. Case study: sau khi áp default-deny, chỉ một số Pods mất DNS
+## 30. Case Study: Only Some Pods Lose DNS After Default-Deny Rollout
 
-### 30.1. Bối cảnh giả định
+### 30.1. Simulated Context
 
-Một nhóm vận hành đã triển khai:
+An operations team deployed:
 
 ```text
 orders-api namespace payments
   dnsPolicy: ClusterFirst
   NetworkPolicy: default-deny egress
-  NetworkPolicy: allow UDP/TCP 53 tới Pods label k8s-app=kube-dns
+  NetworkPolicy: allow UDP/TCP 53 to Pods labeled k8s-app=kube-dns
 
 Cluster:
-  CoreDNS có nhiều replicas, Service kube-dns hoạt động
-  Một số nodes dùng NodeLocal DNSCache
+  CoreDNS has multiple replicas, kube-dns Service is active
+  Some nodes run NodeLocal DNSCache
 ```
 
-Sau canary, Pods trên một nhóm nodes nhận **DNS timeout**, trong khi Pods khác resolve thành công. Dashboard CoreDNS ở cluster-wide có ít lỗi và Service `kube-dns` vẫn Ready.
+After a canary rollout, Pods on one group of nodes suffer **DNS timeouts**, while other Pods resolve normally. The cluster-wide CoreDNS dashboard shows few errors and the `kube-dns` Service remains Ready.
 
-### 30.2. Những giả thuyết cần kiểm tra
+### 30.2. Hypotheses to Test
 
-1. Các Pod gặp lỗi có `nameserver` trỏ tới **node-local IP**, không tới DNS Service path được policy cho phép.
-2. CNI áp egress policy trên địa chỉ đích **trước/sau NAT** khác assumptions.
-3. DNSCache daemon lỗi hoặc không ready trên các nodes đó.
-4. NetworkPolicy có một allow rule khác trên những Pods hoạt động, khiến kết quả không đồng nhất.
-5. Cấu hình `dnsPolicy`/`dnsConfig` hoặc Pod labels khác nhau giữa replicas.
-6. Chỉ UDP/53 được phép trong một path nhưng TCP/53 bị chặn theo một điều kiện.
-7. Pod DNS resolver hoặc Java application cache gây khác biệt giữa requests mới và connections cũ.
+1. Failing Pods have `nameserver` pointing to a **node-local IP**, not the DNS Service path allowed by policy.
+2. The CNI evaluates egress policy against destination addresses **before/after NAT** differently than assumed.
+3. The DNSCache daemon is failing or unready on those specific nodes.
+4. Healthy Pods are covered by another allow rule in NetworkPolicy, causing inconsistent behavior.
+5. `dnsPolicy`/`dnsConfig` or Pod labels differ across replicas.
+6. UDP/53 is permitted along one path while TCP/53 is blocked under certain conditions.
+7. Pod DNS resolvers or Java application caches cause differences between new lookups and existing connections.
 
-### 30.3. Phân tích có bằng chứng
+### 30.3. Evidence-Based Analysis
 
-Thực hiện trong **staging/cluster được cấp quyền**:
+Perform in **authorized staging/cluster**:
 
-- So sánh PodSpec, `/etc/resolv.conf` và effective policy của Pod bị lỗi/không lỗi.
-- Đối chiếu NodeLocal DaemonSet/network mode, CoreDNS endpoints, CNI logs và node metrics.
-- Test một hostname cluster FQDN bằng UDP/TCP tới **resolver được cấu hình thực**.
-- Dùng Service/EndpointSlice data để loại trừ nguyên nhân target Service không tồn tại.
-- So sánh DNS query latency/error theo node và application request IDs.
+- Compare `PodSpec`, `/etc/resolv.conf`, and effective policies of failing vs. working Pods.
+- Cross-check NodeLocal DaemonSet/network mode, CoreDNS endpoints, CNI logs, and node metrics.
+- Test a cluster FQDN via UDP/TCP against the **actually configured resolver**.
+- Use Service/EndpointSlice state to rule out missing target Services.
+- Compare per-node DNS query latency/errors against application request IDs.
 
-### 30.4. Sửa đúng
+### 30.4. Proper Remediation
 
-Điều chỉnh **DNS egress contract** theo dataplane thực được hỗ trợ, ví dụ cho đúng đường tới NodeLocal DNSCache và CoreDNS/upstream khi cần; kiểm tra host-level policy và CNI implementation. Không mở toàn bộ egress `0.0.0.0/0` để chữa timeout nếu có thể xác định endpoint cụ thể.
+Adjust the **DNS egress contract** to match the supported active dataplane—for example, permitting the actual path to NodeLocal DNSCache and CoreDNS/upstream as needed; verify host-level policies and CNI behavior. Do not open full egress `0.0.0.0/0` to cure timeouts when exact endpoints can be identified.
 
-Sau sửa, xác minh:
+After remediation, verify:
 
-1. Cluster-internal names phân giải ổn định từ mọi nhóm nodes.
-2. External names được forward theo policy, không sang resolver lạ.
-3. TCP/UDP DNS hoạt động đúng khi cần.
-4. API connections và TLS/auth tiếp tục đạt SLO.
-5. Những Pods ngoài chính sách **không có DNS egress bypass** hoặc đường ra trái phép.
+1. Cluster-internal names resolve reliably across all node groups.
+2. External names forward according to policy, never to unapproved resolvers.
+3. TCP/UDP DNS both work when needed.
+4. API connections and TLS/auth continue meeting SLOs.
+5. Out-of-policy Pods **have no DNS egress bypass** or unauthorized outbound paths.
 
-### 30.5. Bài học
+### 30.5. Takeaway
 
-**NetworkPolicy mẫu đúng về cú pháp không chứng minh nó đúng với NodeLocal DNSCache và CNI thật.** DNS failure có thể nằm ở Pod→node-local path dù CoreDNS trung tâm hoàn toàn khỏe.
+**A syntactically valid sample NetworkPolicy does not prove compatibility with NodeLocal DNSCache and the actual CNI.** DNS failures can occur on the Pod→node-local path even when central CoreDNS is completely healthy.
 
-## 31. Case study: ExternalName bị đổi đích và ứng dụng báo lỗi TLS
+## 31. Case Study: ExternalName Redirected and Application Reports TLS Errors
 
-### 31.1. Bối cảnh
+### 31.1. Context
 
-Một namespace có Service:
+A namespace contains the Service:
 
 ```text
 partner-api.payments.svc.cluster.local
     CNAME api.partner.example.com
 ```
 
-Sau một thay đổi không qua review, `externalName` chuyển sang hostname khác. Ứng dụng bắt đầu gặp TLS hostname mismatch và HTTP errors.
+Following an unreviewed change, `externalName` was switched to another hostname. Applications begin throwing TLS hostname mismatches and HTTP errors.
 
-### 31.2. Không đổ lỗi cho TLS
+### 31.2. Do Not Blame TLS
 
-Việc TLS từ chối endpoint **có thể là một kiểm soát đúng**. Nếu operator sửa bằng `verify=False`, application sẽ bỏ qua ranh giới xác thực máy chủ và có thể trao đổi dữ liệu với đích không được ủy quyền.
+TLS rejecting the endpoint **may be a working security control**. If an operator "fixes" it with `verify=False`, the application disables server authentication boundaries and can exchange data with an unauthorized destination.
 
-### 31.3. Hướng xử lý
+### 31.3. Response Steps
 
-1. Xác nhận Service spec/last change actor và Kubernetes audit.
-2. Kiểm tra owner/allowlist của ExternalName.
-3. Truy vấn CNAME theo cluster resolver và kiểm tra cached answers.
-4. Đối chiếu đích theo **egress network policy, proxy policy và TLS expected identity**.
-5. Khôi phục Service definition đã duyệt qua GitOps/IaC và khóa quyền sửa.
-6. Kiểm tra secrets/data có thể đã được gửi ra ngoài hay không bằng logs có quyền và telemetry.
-7. Thêm admission/CI rule để cảnh báo Service `ExternalName` đổi tới domains ngoài policy.
+1. Confirm Service spec, last-modifying actor, and Kubernetes audit events.
+2. Verify ownership/allowlist status of the `ExternalName`.
+3. Query the CNAME through the cluster resolver and inspect cached answers.
+4. Cross-check the target against **egress network policies, proxy policies, and expected TLS identity**.
+5. Restore the approved Service definition via GitOps/IaC and lock down edit permissions.
+6. Check whether secrets/data may have been transmitted externally using authorized logs and telemetry.
+7. Add admission/CI rules alerting when Service `ExternalName` targets domains outside policy.
 
-**Không chỉ sửa CNAME:** xác định vì sao một actor có thể thay hostname và liệu còn route/secret nào bị ảnh hưởng.
+**Do not stop at fixing the CNAME:** determine how an actor was able to change the hostname and whether other routes or secrets were impacted.
 
-## 32. Playbook ứng phó sự cố CoreDNS hoặc DNS exfiltration
+## 32. Incident Response Playbook: CoreDNS Outage or DNS Exfiltration
 
-### Giai đoạn A — Triage
+### Phase A — Triage
 
-1. Xác định **cluster, namespace, affected Pods/nodes, time window, error pattern và FQDN**.
-2. Phân biệt **availability incident** (timeout/SERVFAIL/loop) và **security incident** (forward sai, Service mutation, exfil suspicion); cả hai có thể cùng xảy ra.
-3. Lập đường đi query: Pod resolver → NodeLocal (nếu có) → CoreDNS Service/Pods → Kubernetes plugin/upstream.
-4. Thu thập **Corefile/deployment revisions, endpoints, Service/EndpointSlice changes, NodeLocal config, CNI verdicts, API audit**.
-5. Kiểm tra application TLS/network/auth logs để biết có **kết nối sai đích hoặc đọc dữ liệu trái phép** không.
+1. Identify **cluster, namespace, affected Pods/nodes, time window, error pattern, and FQDN**.
+2. Distinguish **availability incidents** (timeout/SERVFAIL/loop) from **security incidents** (rogue forwarding, Service mutation, suspected exfiltration); both can occur together.
+3. Map the query path: Pod resolver → NodeLocal (if present) → CoreDNS Service/Pods → Kubernetes plugin/upstream.
+4. Collect **Corefile/deployment revisions, endpoints, Service/EndpointSlice changes, NodeLocal config, CNI verdicts, and API audit logs**.
+5. Inspect application TLS/network/auth logs to determine if **unauthorized destinations were contacted or data was read**.
 
-### Giai đoạn B — Containment
+### Phase B — Containment
 
-- Nếu bị sửa ConfigMap/Service/EndpointSlice trái quyền, khóa quyền thay đổi và khôi phục config theo incident authority.
-- Nếu upstream resolver bị nghi compromise, điều chỉnh DNS forwarding và egress theo **đường thay thế được phê duyệt**, tránh public resolver ngẫu nhiên.
-- Nếu DNS tunneling có bằng chứng, giới hạn workload/namespace egress, bảo vệ secrets/IAM, không xóa log cần điều tra.
-- Nếu CoreDNS bị quá tải, giảm retry/query load từ source phù hợp và scale/restore service theo SLO, không chỉ restart Pods liên tục.
-- Nếu có network policy lỗi, rollback/canary hẹp đủ khôi phục DNS mà không mở toàn bộ Production egress.
+- If a ConfigMap/Service/EndpointSlice was altered without authorization, revoke mutation access and restore config under incident authority.
+- If an upstream resolver is suspected compromised, redirect DNS forwarding and egress along an **approved fallback path**, avoiding arbitrary public resolvers.
+- If DNS tunneling is evidenced, restrict workload/namespace egress, protect secrets/IAM, and preserve investigative logs.
+- If CoreDNS is overloaded, throttle retry/query load at appropriate sources and scale/restore service per SLO instead of blindly loop-restarting Pods.
+- If a bad network policy broke resolution, perform a narrow rollback/canary sufficient to restore DNS without opening all Production egress.
 
-### Giai đoạn C — Phục hồi
+### Phase C — Recovery
 
-1. Xác minh **kubernetes plugin sync**, cluster DNS resolution và upstream forwarding.
-2. Kiểm tra external/internal names từ representative namespaces/nodes.
-3. Xác minh HTTP/gRPC/DB endpoints và TLS identity ở các luồng nghiệp vụ.
-4. Kiểm tra cache/TTL/JVM client behavior sau đổi Service/endpoints.
-5. Rà soát NetworkPolicy, RBAC/admission, ConfigMap access và GitOps drift.
-6. Giám sát NXDOMAIN/SERVFAIL/timeout/QPS, NodeLocal errors và app SLO sau recovery.
+1. Verify **kubernetes plugin sync**, cluster DNS resolution, and upstream forwarding.
+2. Test external/internal names from representative namespaces/nodes.
+3. Verify HTTP/gRPC/DB endpoints and TLS identity on business flows.
+4. Check cache/TTL/JVM client behavior after Service/endpoint changes.
+5. Audit NetworkPolicy, RBAC/admission, ConfigMap access, and GitOps drift.
+6. Monitor NXDOMAIN/SERVFAIL/timeouts/QPS, NodeLocal errors, and application SLOs post-recovery.
 
-### Giai đoạn D — Hậu kiểm
+### Phase D — Post-Incident Review
 
-- Ghi timeline, chủ sở hữu thay đổi, impacted workloads và phạm vi dữ liệu.
-- Bổ sung kiểm tra DNS trong CI/CD/staging, policy test cases và alert.
-- Chỉnh resource limits/scaling/backoff/forwarding theo tải thực tế.
-- Đặt expiry cho exception DNS egress tạm.
-- Diễn tập tình huống node DNS cache lỗi, upstream timeout hoặc misconfigured Service selector.
+- Document timeline, change owner, impacted workloads, and data scope.
+- Add DNS checks to CI/CD/staging, policy test suites, and alerting.
+- Tune resource limits, scaling, backoff, and forwarding to real load.
+- Set expiry dates on any temporary DNS egress exceptions.
+- Run drills covering node DNS cache failures, upstream timeouts, or misconfigured Service selectors.
 
-**Không tuyên bố “DNS đã bình thường” chỉ vì CoreDNS Pods Ready**: phải chứng minh client thật phân giải tên và ứng dụng hoàn thành tác vụ.
+**Never declare "DNS is healthy" solely because CoreDNS Pods are Ready**: prove real clients resolve names and applications complete tasks.
 
-## 33. Thiết kế thay đổi CoreDNS và NetworkPolicy an toàn
+## 33. Designing Safe CoreDNS and NetworkPolicy Changes
 
-### 33.1. Trước thay đổi
+### 33.1. Before Change
 
-- Inventory CoreDNS/NodeLocal versions, Service/EndpointSlice paths, upstreams, zones, Corefile, DNS policies và owners.
-- Xác định dependency của **kube-system controllers, admission webhooks, identity services, observability, CI/CD và business workloads**.
-- Đo baseline metrics: QPS, latency, RCODE, cache hit ratio, CPU/memory, restart count, application DNS failures.
-- Chuẩn bị **rollback artifact/ConfigMap** và người có quyền, kiểm thử plan trong staging.
+- Inventory CoreDNS/NodeLocal versions, Service/EndpointSlice paths, upstreams, zones, Corefile, DNS policies, and owners.
+- Map dependencies across **kube-system controllers, admission webhooks, identity services, observability, CI/CD, and business workloads**.
+- Measure baseline metrics: QPS, latency, RCODEs, cache hit ratio, CPU/memory, restart counts, and application DNS failures.
+- Prepare **rollback artifacts/ConfigMaps** and authorized responders; test the plan in staging.
 
-### 33.2. Thay đổi có kiểm soát
+### 33.2. Controlled Rollout
 
-1. Sửa Corefile/NodeLocal settings thông qua **versioned IaC/GitOps hoặc provider-supported mechanism**.
-2. Review zone/plugin order và forwarding targets, tránh loop/accidental external leakage.
-3. Kiểm tra CoreDNS/plugin config syntax bằng công cụ phù hợp phiên bản.
-4. Cập nhật NetworkPolicy/CNI egress theo dependency.
-5. Chạy canary nếu cluster architecture cho phép; không ép một ConfigMap chung vào toàn bộ environment khi thiếu khả năng rollback.
-6. Quan sát rollout/reload health, readiness, errors, cache behavior và user-facing SLO.
+1. Modify Corefile/NodeLocal settings via **versioned IaC/GitOps or provider-supported mechanisms**.
+2. Review zone/plugin order and forwarding targets to avoid loops/accidental external leakage.
+3. Validate CoreDNS/plugin config syntax with version-appropriate tools.
+4. Update NetworkPolicy/CNI egress according to dependencies.
+5. Run a canary if cluster architecture permits; do not push a single global ConfigMap across all environments without rollback capability.
+6. Watch rollout/reload health, readiness, errors, cache behavior, and user-facing SLOs.
 
-### 33.3. Sau thay đổi
+### 33.3. After Change
 
-- Query các Service FQDN trong **nhiều namespaces**, headless và external zone.
-- Test **UDP và TCP 53**, NodeLocal/cluster DNS paths, IPv4/IPv6 khi có.
-- Kiểm thử TLS/mTLS ở ứng dụng, không chỉ DNS answers.
-- Test mạng bị deny và egress không được phép.
-- Xác nhận logs/metrics/audit không bị mất và không ghi dữ liệu nhạy cảm ngoài quy định.
+- Query Service FQDNs across **multiple namespaces**, headless Services, and external zones.
+- Test **UDP and TCP 53**, NodeLocal/cluster DNS paths, and IPv4/IPv6 where enabled.
+- Verify TLS/mTLS in applications, not just DNS answers.
+- Verify network denies and blocked unauthorized egress.
+- Confirm logs/metrics/audits remain intact and do not capture sensitive data beyond policy.
 
-### 33.4. Không sửa nhà cung cấp managed DNS theo cách unsupported
+### 33.4. Do Not Modify Managed Provider DNS in Unsupported Ways
 
-Một số managed Kubernetes dịch vụ kiểm soát deployment/add-on CoreDNS qua hệ thống của họ. Sửa trực tiếp một Deployment/ConfigMap có thể bị ghi đè khi nâng cấp hoặc làm mất hỗ trợ. Hãy dùng **đường cấu hình chính thức** của môi trường thật, lưu diff/audit và kiểm tra version compatibility.
+Some managed Kubernetes services manage CoreDNS deployments/add-ons via their own control plane. Directly editing a managed Deployment/ConfigMap may be overwritten during upgrades or void support. Use the **official configuration path** of your actual environment, save diffs/audits, and check version compatibility.
 
-## 34. Ma trận kiểm thử nghiệm thu DNS security
+## 34. DNS Security Acceptance Test Matrix
 
-| Test case | Kỳ vọng | Bằng chứng |
+| Test Case | Expectation | Evidence |
 |---|---|---|
-| Pod cùng namespace gọi short Service name | phân giải đúng Service theo search path | Pod resolver info + DNS query |
-| Pod khác namespace dùng FQDN | phân giải đúng Service đã nêu | answer, namespace, Service spec |
-| Truy vấn `kubernetes.default.svc` theo domain thật | thành công khi DNS cluster hoạt động | DNS response và Service |
-| Service ClusterIP có Ready backend | DNS trả VIP, application kết nối thành công | A/AAAA + CNI + app health |
-| Service ClusterIP không có endpoints | DNS VIP có thể tồn tại nhưng kết nối app fail | Service/EndpointSlice/ready checks |
-| Headless Service có nhiều endpoints | trả các địa chỉ đủ điều kiện | EndpointSlice conditions + DNS A/AAAA |
-| Headless Service member chưa ready | answer theo readiness/publishNotReady policy | Service settings + records |
-| SRV của named port | trả SRV khi cấu hình phù hợp | Service ports + dig SRV |
-| ExternalName trỏ allowed domain | CNAME phù hợp, TLS identity kiểm đúng | Service spec, DNS/TLS checks |
-| ExternalName trỏ domain ngoài policy | reject hoặc alert từ admission/review | policy/audit evidence |
-| Pod `dnsPolicy: Default` | behavior phù hợp node DNS policy | PodSpec/resolver + known names |
-| Pod `dnsPolicy: None` trái policy | bị admission/review phát hiện | PodSpec + admission log |
-| Pod hostNetwork dùng cluster DNS | có DNS policy phù hợp và traffic path rõ | PodSpec + resolver test |
-| CoreDNS forwarding external zone | chỉ gửi tới upstream được duyệt | Corefile, egress logs, response |
-| CoreDNS upstream mất kết nối | lỗi được quan sát, fallback đúng policy | forward errors + synthetic DNS |
-| CoreDNS recursive loop trong staging | được phát hiện, không làm mất toàn cluster | test môi trường cô lập + logs |
-| DNS `UDP/53` bị chặn trong lab | DNS client fail theo kỳ vọng | NetworkPolicy/CNI verdict |
-| DNS `TCP/53` được cho khi cần | query TCP thành công | dig +tcp + firewall logs |
-| Application Pod bị default-deny | DNS vẫn hoạt động qua policy approved | app+DNS positive test |
-| App chỉ được hỏi approved resolver | unknown resolver bị network deny | egress negative test |
-| NodeLocal cache trên một node lỗi | phát hiện theo node, fallback/recovery policy | NodeLocal metrics + Pod tests |
-| CoreDNS deployment không có ready endpoints | alert và ứng dụng báo ảnh hưởng | Service endpoints + SLO |
-| CoreDNS ConfigMap sửa trái phép | detection/deny và rollback mechanism | API audit, GitOps drift |
-| RBAC requester không được đổi Service selector | Kubernetes API deny | RBAC decision/audit |
-| IPv6-only/dual-stack DNS query | records/transport theo address families | AAAA, IPv6 route/policy |
-| DNS name hợp lệ nhưng TLS identity sai | client từ chối peer | TLS validation logs |
-| DNS NXDOMAIN nhiều do search path | phát hiện và có kế hoạch tối ưu | RCODE metrics + ndots evidence |
-| DNS query log chứa thông tin nhạy cảm | redaction/retention/access đúng | log access review |
-| Exfil-like queries trong lab | alert có triage, không tạo kết luận sai | detection rule + analyst review |
-| Java client cache endpoint cũ | được phát hiện/khôi phục theo cache policy | JVM/client + EndpointSlice records |
-| Multi-cluster name resolution | chỉ đúng trust domain và network path | DNS route + mTLS/service identity |
+| Same-namespace Pod calls short Service name | resolves intended Service via search path | Pod resolver info + DNS query |
+| Cross-namespace Pod uses FQDN | resolves specified Service | answer, namespace, Service spec |
+| Query `kubernetes.default.svc` under real domain | succeeds when cluster DNS operates | DNS response and Service |
+| ClusterIP Service with Ready backend | DNS returns VIP, app connection succeeds | A/AAAA + CNI + app health |
+| ClusterIP Service with zero endpoints | DNS VIP may exist but app connection fails | Service/EndpointSlice/ready checks |
+| Headless Service with multiple endpoints | returns eligible addresses | EndpointSlice conditions + DNS A/AAAA |
+| Headless Service unready member | answered per readiness/publishNotReady policy | Service settings + records |
+| Named port SRV lookup | returns SRV when properly configured | Service ports + `dig` SRV |
+| ExternalName pointing to allowed domain | valid CNAME, TLS identity passes | Service spec, DNS/TLS checks |
+| ExternalName pointing outside policy | rejected or alerted by admission/review | policy/audit evidence |
+| Pod `dnsPolicy: Default` | matches node DNS policy behavior | `PodSpec`/resolver + known names |
+| Disallowed Pod `dnsPolicy: None` | caught by admission/review | `PodSpec` + admission log |
+| `hostNetwork` Pod using cluster DNS | uses proper DNS policy and clear path | `PodSpec` + resolver test |
+| CoreDNS forwarding external zone | queries sent only to approved upstream | Corefile, egress logs, response |
+| CoreDNS upstream unreachable | failure observed, fallback follows policy | forward errors + synthetic DNS |
+| CoreDNS recursive loop in staging | detected without taking down cluster | isolated lab test + logs |
+| DNS `UDP/53` blocked in lab | DNS client fails as expected | NetworkPolicy/CNI verdict |
+| DNS `TCP/53` allowed where needed | TCP queries succeed | `dig +tcp` + firewall logs |
+| Default-denied application Pod | DNS continues via approved policy | positive app+DNS test |
+| App restricted to approved resolvers | unknown resolver denied at network layer | negative egress test |
+| NodeLocal cache fails on one node | detected per node, policy fallback/recovery works | NodeLocal metrics + Pod tests |
+| CoreDNS deployment has zero ready endpoints | alerts fire and impact is tracked | Service endpoints + SLO |
+| Unauthorized CoreDNS ConfigMap edit | detected/denied with rollback mechanism | API audit, GitOps drift |
+| Unprivileged RBAC user alters Service selector | Kubernetes API denies | RBAC decision/audit |
+| IPv6-only/dual-stack DNS query | records/transport match address families | AAAA, IPv6 route/policy |
+| Valid DNS name but wrong TLS identity | client rejects peer | TLS validation logs |
+| High DNS NXDOMAIN from search path | detected with optimization plan | RCODE metrics + `ndots` evidence |
+| DNS query logs containing sensitive info | proper redaction/retention/access | log access review |
+| Exfil-like queries in lab | alert triaged without false conclusions | detection rule + analyst review |
+| Java client caching stale endpoints | detected/recovered per cache policy | JVM/client + EndpointSlice records |
+| Multi-cluster name resolution | valid only for intended trust domain and path | DNS route + mTLS/service identity |
 
-### 34.1. Mẫu record test có thể audit
+### 34.1. Auditable Test Record Template
 
 ```yaml
-# Test record minh họa, không phải Kubernetes API object.
+# Illustrative test record, not a Kubernetes API object.
 test_id: K8S-DNS-011-RESOLUTION-PATH
 environment: authorized-staging
 source:
@@ -1366,101 +1366,101 @@ result: PENDING
 owner: platform-security
 ```
 
-**Không nhầm kết quả:** một bản ghi DNS hợp lệ không chứng minh endpoint TLS đã được xác minh; cần kiểm tra riêng trường `endpoint_identity_verified_by_tls` tại application/service mesh.
+**Do not misread results:** a valid DNS record does not prove endpoint TLS was verified; verify `endpoint_identity_verified_by_tls` separately at the application/service mesh layer.
 
-## 35. Những hiểu lầm phổ biến
+## 35. Common Misconceptions
 
-1. **“CoreDNS là proxy nhận toàn bộ HTTP.”** Nó xử lý DNS; application data đi bằng network path riêng.
-2. **“Mọi Kubernetes cluster dùng `cluster.local`.”** Cluster domain có thể tùy chỉnh.
-3. **“Pod DNS luôn trả Pod IP cho Service.”** ClusterIP Service thường trả virtual IP; headless trả endpoints.
-4. **“Service DNS có record nghĩa backend đang ready.”** ClusterIP record có thể tồn tại dù không có ready endpoint.
-5. **“Headless Service là bypass authorization.”** Nó thay service discovery; network/TLS/AuthZ vẫn cần.
-6. **“Mọi Pod IP đều có DNS record theo công thức giống nhau.”** Phụ thuộc plugin/Service/hostname/subdomain.
-7. **“DNS namespace đồng nghĩa network isolation.”** DNS namespacing không chặn kết nối cross-namespace.
-8. **“Tên ngắn luôn trỏ cùng Service ở mọi namespace.”** Search path thay đổi tên được phân giải.
-9. **“`/etc/resolv.conf` của mọi Pod giống nhau.”** dnsPolicy, dnsConfig, node-local và hostNetwork làm khác.
-10. **“`ndots:5` luôn là cấu hình tối ưu.”** Cần đo search amplification và compatibility.
-11. **“Thêm dấu chấm cuối cho mọi HTTPS URL sẽ không ảnh hưởng gì.”** Resolver và TLS/HTTP semantics cần test.
-12. **“`dnsPolicy: None` an toàn vì cluster vẫn có CoreDNS.”** Pod có thể dùng resolver khác, bỏ DNS zone nội bộ.
-13. **“Service tên kube-dns nghĩa cluster vẫn chạy kube-dns legacy.”** Service name có thể là compatibility layer cho CoreDNS.
-14. **“CoreDNS gọi Kubernetes API cho từng query.”** Plugin có thể theo dõi và cache object state.
-15. **“Corefile chạy plugin theo đúng thứ tự dòng viết.”** CoreDNS plugin order phụ thuộc build/chain.
-16. **“`forward . /etc/resolv.conf` luôn dùng resolver đáng tin.”** Phải kiểm tra file/upstream thực.
-17. **“Xóa `loop` plugin là sửa DNS recursive loop.”** Phải sửa nguyên nhân forwarding.
-18. **“NodeLocal DNSCache chỉ là bản CoreDNS thứ hai nên network path không đổi.”** Địa chỉ/caching/enforcement có thể khác.
-19. **“Chỉ allow UDP/53 là đủ.”** Một số DNS workloads cần TCP/53.
-20. **“NetworkPolicy allow DNS theo CoreDNS Pod labels chạy trên mọi CNI.”** Cần kiểm tra Service NAT và NodeLocal.
-21. **“Standard NetworkPolicy giới hạn được hostname queried.”** Nó không lọc DNS QNAME/FQDN theo mặc định.
-22. **“Có DNS answer là user được quyền gọi service.”** Cần AuthN/AuthZ và network policy.
-23. **“DNSSEC thay được mTLS trong cluster.”** Chúng bảo vệ những thuộc tính khác nhau.
-24. **“ExternalName hoạt động như reverse proxy và tự đổi TLS certificate.”** Nó là DNS alias/CNAME, không proxy.
-25. **“DNS chỉ dùng port 53 nên chặn port 53 ngoài là hết exfil.”** DoH/DoT và các egress paths khác vẫn tồn tại.
-26. **“Mọi NXDOMAIN spike đều là tấn công.”** Search paths/SDK changes cũng có thể tạo nhiều NXDOMAIN.
-27. **“CoreDNS Pods Ready nghĩa DNS luôn hoạt động.”** Upstream, NodeLocal hoặc CNI path có thể lỗi.
-28. **“Không thấy query trong CoreDNS logs nghĩa Pod không hỏi DNS.”** NodeLocal/app cache, sampling/log settings có thể che.
-29. **“DNS timeout và NXDOMAIN là một.”** Một lỗi transport/thời gian, một là response về tên không tồn tại.
-30. **“Service DNS đúng mà API fail thì chắc chắn CoreDNS sai.”** Xem endpoint/route/TLS/authorization.
-31. **“Kubernetes namespace user không ảnh hưởng DNS của ai.”** Quyền sửa Service/EndpointSlice/ExternalName có thể ảnh hưởng client.
-32. **“Một cloud network policy tự chặn mọi custom resolver trong Pod.”** Phải kiểm tra egress path và thực thi trên platform.
+1. **"CoreDNS is a proxy receiving all HTTP traffic."** It handles DNS; application data travels a separate network path.
+2. **"Every Kubernetes cluster uses `cluster.local`."** The cluster domain is configurable.
+3. **"Pod DNS always returns Pod IPs for a Service."** ClusterIP Services normally return a virtual IP; headless Services return endpoints.
+4. **"A Service DNS record existing means backends are ready."** ClusterIP records can exist even with zero ready endpoints.
+5. **"Headless Services bypass authorization."** They change service discovery; network/TLS/AuthZ controls remain required.
+6. **"Every Pod IP gets a DNS record following the same formula."** Depends on plugins, Services, hostnames, and subdomains.
+7. **"DNS namespaces equal network isolation."** DNS namespacing does not block cross-namespace connections.
+8. **"Short names always point to the same Service in every namespace."** Search paths change resolved names.
+9. **"`/etc/resolv.conf` is identical in every Pod."** `dnsPolicy`, `dnsConfig`, node-local caching, and `hostNetwork` change it.
+10. **"`ndots:5` is always optimal."** Search amplification and compatibility must be measured.
+11. **"Appending a trailing dot to every HTTPS URL is harmless."** Resolver and TLS/HTTP semantics must be tested.
+12. **"`dnsPolicy: None` is safe because the cluster still runs CoreDNS."** Pods can point to external resolvers, bypassing internal DNS zones.
+13. **"A Service named `kube-dns` means the cluster still runs legacy kube-dns."** The Service name is often a compatibility layer for CoreDNS.
+14. **"CoreDNS queries the Kubernetes API for every lookup."** The plugin watches and caches object state.
+15. **"Corefile runs plugins in exact line order."** CoreDNS plugin ordering depends on the compiled build/chain.
+16. **"`forward . /etc/resolv.conf` always uses a trusted resolver."** You must inspect the actual underlying file and upstreams.
+17. **"Deleting the `loop` plugin fixes recursive DNS loops."** You must fix the forwarding loop root cause.
+18. **"NodeLocal DNSCache is just a second CoreDNS so the network path is unchanged."** Addresses, caching, and policy enforcement points can differ.
+19. **"Allowing UDP/53 alone is enough."** Some DNS workloads require TCP/53.
+20. **"NetworkPolicy allowing DNS by CoreDNS Pod labels works on every CNI."** Service NAT and NodeLocal behavior must be checked.
+21. **"Standard NetworkPolicy restricts queried hostnames."** It does not filter DNS QNAME/FQDN by default.
+22. **"Getting a DNS answer means the user is authorized to call the service."** AuthN/AuthZ and network policy are still required.
+23. **"DNSSEC replaces mTLS inside the cluster."** They protect completely different security properties.
+24. **"ExternalName works like a reverse proxy and swaps TLS certificates."** It is a DNS alias/CNAME, not a proxy.
+25. **"DNS only uses port 53 so blocking outbound port 53 stops all exfil."** DoH/DoT and other egress channels exist.
+26. **"Every NXDOMAIN spike is an attack."** Search paths or SDK changes can also generate heavy NXDOMAIN traffic.
+27. **"CoreDNS Pods Ready means DNS always works."** Upstreams, NodeLocal, or CNI paths can fail.
+28. **"No query in CoreDNS logs means the Pod did not do DNS."** NodeLocal/app caches and sampling/log settings can hide queries.
+29. **"DNS timeout and NXDOMAIN are the same thing."** One is a transport/timing failure; the other is a negative response stating the name does not exist.
+30. **"If Service DNS is right and the API fails, CoreDNS must be broken."** Inspect endpoints, routes, TLS, and authorization.
+31. **"Kubernetes namespace users cannot affect anyone's DNS."** Permissions to alter Services/EndpointSlices/`ExternalName` can affect clients.
+32. **"A cloud network policy automatically blocks custom resolvers in Pods."** Egress paths and platform enforcement must be verified.
 
-## 36. Câu hỏi tự kiểm tra và bài tập
+## 36. Self-Check Questions and Exercises
 
-**Câu 1.** Vẽ đường đi của một DNS query từ Pod `orders-api` tới CoreDNS và một truy vấn public hostname được forward tới upstream. Phân biệt DNS traffic với data traffic tới backend.
+**Question 1.** Trace a DNS query from Pod `orders-api` to CoreDNS and a public-hostname query forwarded to upstream. Distinguish DNS traffic from backend data traffic.
 
-**Câu 2.** So sánh DNS records trả về bởi **ClusterIP Service** và **headless Service**. EndpointSlice/readiness ảnh hưởng như thế nào?
+**Question 2.** Compare DNS records returned by a **ClusterIP Service** vs. a **headless Service**. How do EndpointSlices/readiness affect each?
 
-**Câu 3.** Khi nào cần SRV record? Tại sao một Service có TCP/9090 chưa chắc có SRV `_grpc._tcp`?
+**Question 3.** When is an SRV record needed? Why might a Service exposing TCP/9090 still lack an `_grpc._tcp` SRV record?
 
-**Câu 4.** Namespace ảnh hưởng short name resolution như thế nào? Vì sao nó không thay network isolation?
+**Question 4.** How do namespaces affect short-name resolution? Why does that not replace network isolation?
 
-**Câu 5.** Phân tích `nameserver`, `search`, `options ndots:5` trong `/etc/resolv.conf` của một Pod. Tại sao external hostname có thể phát sinh nhiều queries?
+**Question 5.** Analyze `nameserver`, `search`, and `options ndots:5` in a Pod's `/etc/resolv.conf`. Why can external hostnames generate many queries?
 
-**Câu 6.** So sánh `ClusterFirst`, `Default`, `None` và `ClusterFirstWithHostNet`. Rủi ro nào phát sinh nếu Pod tự chọn public nameserver?
+**Question 6.** Compare `ClusterFirst`, `Default`, `None`, and `ClusterFirstWithHostNet`. What risks arise if a Pod chooses its own public nameserver?
 
-**Câu 7.** Vai trò của `kubernetes`, `forward`, `cache`, `loop`, `ready` và `prometheus` CoreDNS plugins là gì?
+**Question 7.** What are the roles of the `kubernetes`, `forward`, `cache`, `loop`, `ready`, and `prometheus` CoreDNS plugins?
 
-**Câu 8.** Một CoreDNS Deployment báo Ready nhưng ứng dụng chỉ fail khi resolve external domains. Hãy phân tích nguồn lỗi khả dĩ.
+**Question 8.** A CoreDNS Deployment reports Ready, yet applications fail only when resolving external domains. Analyze potential sources of failure.
 
-**Câu 9.** Giải thích vì sao tạo NetworkPolicy chỉ allow DNS tới Pod label `k8s-app=kube-dns` có thể không hoạt động trong cluster dùng NodeLocal DNSCache.
+**Question 9.** Explain why creating a NetworkPolicy allowing DNS only to Pod label `k8s-app=kube-dns` may fail in a cluster using NodeLocal DNSCache.
 
-**Câu 10.** Vì sao Standard Kubernetes NetworkPolicy không tự giới hạn được query name `*.corp.example.com`?
+**Question 10.** Why cannot Standard Kubernetes NetworkPolicy directly restrict queried names like `*.corp.example.com`?
 
-**Câu 11.** Service `ExternalName` có CNAME trỏ external hostname. Những điểm nào cần kiểm tra về TLS SNI, hostname verification, network egress và IAM?
+**Question 11.** An `ExternalName` Service has a CNAME pointing to an external hostname. Which items must be checked regarding TLS SNI, hostname verification, network egress, and IAM?
 
-**Câu 12.** Điều gì có thể xảy ra nếu một actor có quyền sửa Service selector/Pod labels nhưng không có quyền truy cập trực tiếp DB?
+**Question 12.** What can happen if an actor has permission to modify Service selectors/Pod labels without direct DB access?
 
-**Câu 13.** Vì sao một DNS response A thành công không chứng minh TCP connection và application authorization sẽ thành công?
+**Question 13.** Why does a successful DNS `A` response not prove TCP connectivity and application authorization will succeed?
 
-**Câu 14.** Khi thấy nhiều NXDOMAIN, làm sao phân biệt search-path amplification với DNS tunneling dựa trên nhiều tín hiệu?
+**Question 14.** When observing a surge in NXDOMAINs, how do you distinguish search-path amplification from DNS tunneling across multiple signals?
 
-**Câu 15.** Một Java gRPC client vẫn dùng endpoint cũ sau khi Pod được thay. Hãy nêu cách phân biệt JVM cache, connection pooling, CoreDNS cache và EndpointSlice.
+**Question 15.** A Java gRPC client keeps hitting an old endpoint after Pods are replaced. Describe how to distinguish JVM caching, connection pooling, CoreDNS caching, and EndpointSlices.
 
-**Câu 16.** Phân biệt DNSSEC với TLS/mTLS trong việc bảo vệ danh tính của một Service.
+**Question 16.** Distinguish DNSSEC from TLS/mTLS in protecting a Service's identity.
 
-**Câu 17.** Nếu cluster sử dụng multi-cluster services, vì sao không được giả định `cluster.local` có cùng ý nghĩa ở mọi cluster?
+**Question 17.** If a cluster uses multi-cluster services, why must you not assume `cluster.local` means the same thing across every cluster?
 
-**Bài tập A — sơ đồ phân giải:** thiết kế namespace `payments` và `data` với ClusterIP Service, headless Service và external hostname. Vẽ DNS query/data path, RBAC và NetworkPolicy boundaries.
+**Exercise A — Resolution diagram:** design namespaces `payments` and `data` with a ClusterIP Service, a headless Service, and an external hostname. Draw DNS query/data paths, RBAC, and NetworkPolicy boundaries.
 
-**Bài tập B — Corefile review:** phân tích Corefile mẫu, liệt kê authoritative zones, upstream forwarding, cache/loop/metrics và những cấu hình cần kiểm tra trước khi deploy; không sửa CoreDNS production.
+**Exercise B — Corefile review:** analyze a sample Corefile, listing authoritative zones, upstream forwarding, caching/loop/metrics, and items to verify before deploying; do not alter production CoreDNS.
 
-**Bài tập C — Pod resolver lab:** tạo một debug Pod trong **cluster staging được cấp phép**, so sánh short name/FQDN, `ndots`, `dnsPolicy`, A/AAAA/SRV queries và quyền egress. Ghi expected/actual.
+**Exercise C — Pod resolver lab:** launch a debug Pod in an **authorized staging cluster**, compare short names/FQDNs, `ndots`, `dnsPolicy`, A/AAAA/SRV queries, and egress permissions. Record expected vs. actual results.
 
-**Bài tập D — NodeLocal migration:** lập kế hoạch triển khai NodeLocal DNSCache trên một nhóm nodes canary; xác định địa chỉ resolver thực, CNI policy, metrics, failover và negative tests. Không mở all-egress làm workaround.
+**Exercise D — NodeLocal migration:** plan deploying NodeLocal DNSCache on a canary node group; determine real resolver addresses, CNI policies, metrics, failover, and negative tests. Do not open all-egress as a workaround.
 
-**Bài tập E — Security controls:** thiết kế RBAC/admission ngăn người không có quyền sửa Corefile, ExternalName và Service selectors; kết hợp TLS/mTLS và NetworkPolicy để bảo vệ API dữ liệu nhạy cảm.
+**Exercise E — Security controls:** design RBAC/admission preventing unauthorized edits to Corefile, `ExternalName`, and Service selectors; pair TLS/mTLS and NetworkPolicy to protect sensitive data APIs.
 
-**Bài tập F — Incident simulation:** giả lập mất upstream DNS trong lab; ghi RCODE, latency, CoreDNS/NodeLocal errors và ảnh hưởng tới Java client. Kiểm tra retry/timeout budget và hồi phục.
+**Exercise F — Incident simulation:** simulate upstream DNS loss in a lab; capture RCODEs, latency, CoreDNS/NodeLocal errors, and impact on Java clients. Validate retry/timeout budgets and recovery.
 
-**Bài tập G — DNS exfil threat model:** xây STRIDE table cho một Pod bị chiếm, DNS gateway, DoH egress, cloud IAM và DLP. Đưa ra dấu hiệu quan sát và false-positive scenarios, không truyền dữ liệu nhạy cảm thật.
+**Exercise G — DNS exfil threat model:** build a STRIDE table covering a compromised Pod, DNS gateway, DoH egress, cloud IAM, and DLP. Provide observable indicators and false-positive scenarios without transmitting real sensitive data.
 
-**Bài tập H — Migration/test matrix:** viết ít nhất 15 checks cho internal Service DNS, headless, ExternalName, TCP/UDP 53, IPv6, TLS verification, default-deny egress và audit trail; yêu cầu bằng chứng về **network policy enforcement**, không chỉ ping/lookup.
+**Exercise H — Migration/test matrix:** author at least 15 checks covering internal Service DNS, headless Services, `ExternalName`, TCP/UDP 53, IPv6, TLS verification, default-deny egress, and audit trails; require **network policy enforcement evidence**, not just ping/lookup.
 
-## 37. Tổng kết
+## 37. Summary
 
-**DNS trong Kubernetes và CoreDNS** tạo nền tảng service discovery khi Pod IP và workloads thay đổi liên tục. **ClusterIP Service** thường có DNS trả virtual IP, **headless Service** trả endpoint addresses đủ điều kiện; SRV/ExternalName, EndpointSlices, namespaces và Pod DNS policies làm thay đổi cách client tìm đích. Việc hiểu **`/etc/resolv.conf`, `ndots`, search paths, Corefile plugins, forwarding, caching và NodeLocal DNSCache** là điều kiện để vừa vận hành ổn định vừa nhận diện ranh giới tin cậy.
+**Cluster DNS in Kubernetes and CoreDNS** underpins service discovery while Pod IPs and workloads churn continuously. **ClusterIP Services** typically resolve to virtual IPs, while **headless Services** return eligible endpoint addresses; SRV/`ExternalName`, EndpointSlices, namespaces, and Pod DNS policies shape how clients find destinations. Understanding **`/etc/resolv.conf`, `ndots`, search paths, Corefile plugins, forwarding, caching, and NodeLocal DNSCache** is essential for both stable operations and recognizing trust boundaries.
 
-Về an ninh, tổ chức cần bảo vệ **Kubernetes RBAC/admission, CoreDNS Corefile, DNS Service/EndpointSlices, upstream resolvers, egress paths và logs**, đồng thời kiểm tra **NetworkPolicy/CNI hiệu lực**, giới hạn DNS tunneling/exfiltration và giám sát QPS/RCODE/latency theo namespace/node. **DNS không cấp quyền truy cập**: TLS/mTLS, firewall/segmentation, service identity, IAM và application authorization vẫn cần bảo vệ các kết nối sau phân giải.
+On the security side, organizations must protect **Kubernetes RBAC/admission, CoreDNS Corefile, the DNS Service/EndpointSlices, upstream resolvers, egress paths, and logs**, while verifying **effective NetworkPolicy/CNI enforcement**, containing DNS tunneling/exfiltration, and monitoring QPS/RCODE/latency by namespace and node. **DNS never grants access authorization**: TLS/mTLS, firewalls/segmentation, service identity, IAM, and application authorization must still protect post-resolution connections.
 
-Một hệ thống được đánh giá đúng không chỉ trả `NOERROR` cho vài tên mẫu, mà phải chứng minh **tên đúng được phân giải qua resolver được phê duyệt, đích thực được xác minh, ứng dụng hoạt động, đường không được phép bị chặn và các sự cố có thể truy vết/khôi phục**. Đó là cách gắn DNS cluster với mục tiêu phòng vệ mạng nhiều lớp.
+A properly evaluated system does not merely return `NOERROR` for a few sample names; it proves **the right names resolve through approved resolvers, true endpoints are verified, applications work, unauthorized paths stay blocked, and incidents can be traced and recovered**. That integrates cluster DNS into multi-layered network defense.
 
-**Tài liệu tham khảo để đọc sâu:** Kubernetes documentation (*DNS for Services and Pods*, *Customizing DNS Service*, *Debugging DNS Resolution*, *NetworkPolicy*, *Service*, *EndpointSlice*, *Pod DNS Policy*, *Multi-Cluster Services* khi được hỗ trợ); CoreDNS documentation (*Corefile*, *kubernetes*, *forward*, *cache*, *loop*, *health*, *ready*, *prometheus*, *reload*, *loadbalance*, *errors* plugins); Kubernetes NodeLocal DNSCache documentation; RFC 1034/1035 (*Domain Names*); RFC 2308 (*Negative Caching of DNS Queries*); RFC 2782 (*DNS SRV*); RFC 4033–4035 (*DNSSEC*); RFC 8446 (*TLS 1.3*); RFC 9525 (*Service Identity in TLS*); NIST SP 800-207 (*Zero Trust Architecture*); NIST SP 800-190 (*Application Container Security Guide*); tài liệu CNI/CoreDNS/Kubernetes của nhà cung cấp cluster đang dùng; OWASP guidance về SSRF, service authentication và logging.
+**Further Reading:** Kubernetes documentation (*DNS for Services and Pods*, *Customizing DNS Service*, *Debugging DNS Resolution*, *NetworkPolicy*, *Service*, *EndpointSlice*, *Pod DNS Policy*, *Multi-Cluster Services* where supported); CoreDNS documentation (*Corefile*, *kubernetes*, *forward*, *cache*, *loop*, *health*, *ready*, *prometheus*, *reload*, *loadbalance*, *errors* plugins); Kubernetes NodeLocal DNSCache documentation; RFC 1034/1035 (*Domain Names*); RFC 2308 (*Negative Caching of DNS Queries*); RFC 2782 (*DNS SRV*); RFC 4033–4035 (*DNSSEC*); RFC 8446 (*TLS 1.3*); RFC 9525 (*Service Identity in TLS*); NIST SP 800-207 (*Zero Trust Architecture*); NIST SP 800-190 (*Application Container Security Guide*); CNI/CoreDNS/Kubernetes documentation for your cluster provider; OWASP guidance on SSRF, service authentication, and logging.

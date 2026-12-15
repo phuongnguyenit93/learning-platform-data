@@ -1,873 +1,873 @@
-# Thu thập trực tiếp từ chủ thể
+# Direct Collection from the Data Subject
 
-> **Chương:** Thu thập dữ liệu  
-> **Mô-đun:** SECURITY_DATA_PROTECTION_PRIVACY  
-> **Trọng tâm:** Thiết kế và vận hành việc thu thập dữ liệu cá nhân trực tiếp từ người liên quan một cách có mục đích, minh bạch, tối thiểu, an toàn và có thể giải trình; phân biệt dữ liệu do người dùng chủ động cung cấp với dữ liệu được ghi nhận qua tương tác, cũng như phân biệt **nguồn thu trực tiếp** với **căn cứ pháp lý để xử lý**.
+> **Chapter:** Data Collection  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY  
+> **Focus:** Designing and operating personal data collection directly from the data subject in a purposeful, transparent, minimal, secure, and accountable manner; distinguishing data actively provided by the user from data recorded through interaction, as well as distinguishing **direct collection source** from **legal basis for processing**.
 
-Một ứng dụng học tập muốn mở tài khoản mới. Biểu mẫu yêu cầu tên, email, mật khẩu, ngày sinh đầy đủ, địa chỉ nhà, số điện thoại, nơi làm việc và danh sách liên hệ trên thiết bị. Đội sản phẩm lý giải rằng “người dùng tự điền nên không có vấn đề quyền riêng tư”. Một người học phản đối: để truy cập bài học, tại sao cần địa chỉ nhà và danh bạ? Một người khác muốn biết số điện thoại sẽ dùng để bảo mật tài khoản hay tiếp thị. Nhân viên hỗ trợ không trả lời được vì tất cả trường cùng được lưu trong một bảng không có nhãn mục đích.
+A learning application wants to open a new account. The form asks for name, email, password, full date of birth, home address, phone number, workplace, and the contact list on the device. The product team argues that "the user fills it in themselves, so there is no privacy issue." A learner objects: to access lessons, why are home address and contacts needed? Another wants to know whether the phone number will be used for account security or marketing. Support staff cannot answer because all fields are stored in a single table with no purpose labels.
 
-Rủi ro bắt đầu ngay tại **thời điểm thu thập**. Khi hệ thống xin quá nhiều trường, đặt trường tùy chọn thành bắt buộc, bỏ qua giải thích hoặc gửi dữ liệu sang công cụ thứ ba trước khi người dùng có thể đưa ra lựa chọn cần thiết, việc bảo vệ ở những bước lưu trữ và xóa về sau sẽ khó hơn nhiều.
+Risk begins right at the **point of collection**. When a system asks for too many fields, marks optional fields as required, omits explanations, or sends data to a third-party tool before the user can make a necessary choice, protecting data in later storage and deletion steps becomes much harder.
 
-Thu thập trực tiếp từ chủ thể dữ liệu không đơn thuần là đặt một biểu mẫu trên màn hình. Đó là một **hoạt động xử lý dữ liệu cá nhân** cần được thiết kế theo nguyên tắc quyền riêng tư trong toàn bộ vòng đời: mục đích, giới hạn dữ liệu, thông tin đúng lúc, cơ sở/điều kiện xử lý phù hợp, quyền lựa chọn, bảo vệ kênh thu, chất lượng dữ liệu, quản lý bên nhận, thời hạn lưu, sửa/xóa và đánh giá tác động.
+Direct collection from the data subject is not merely placing a form on a screen. It is a **personal data processing activity** that must be designed according to privacy principles across the entire lifecycle: purpose, data limitation, just-in-time information, appropriate legal basis/conditions for processing, choice, collection channel security, data quality, recipient management, retention period, rectification/erasure, and impact assessment.
 
-> **Lưu ý pháp lý:** Quyền, nghĩa vụ thông báo, điều kiện sự đồng ý, yêu cầu xử lý dữ liệu nhạy cảm, trẻ em, hồ sơ tuyển dụng và thời hạn lưu khác nhau theo luật hiện hành, lĩnh vực, quan hệ với người liên quan và quốc gia. GDPR có thể được dùng làm ví dụ khái niệm về minh bạch khi thu dữ liệu trực tiếp, nhưng **không mặc định GDPR áp dụng cho mọi tổ chức tại Việt Nam**, cũng không mặc định mọi hoạt động thu thập trực tiếp đều cần một nút “Tôi đồng ý”. Bài học là hướng dẫn thiết kế và vận hành, không thay thế đánh giá pháp lý cho hoạt động thực tế.
+> **Legal Note:** Rights, notice obligations, consent conditions, requirements for sensitive data, children, recruitment records, and retention periods vary depending on applicable law, sector, relationship with the individual, and country. GDPR can be used as a conceptual example of transparency in direct data collection, but **do not assume GDPR applies to every organization in Vietnam**, nor assume every direct collection activity requires an "I agree" button. This lesson is a design and operational guide and does not replace legal assessment for actual operations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **thu thập trực tiếp từ chủ thể dữ liệu** và phân biệt với dữ liệu nhận từ tổ chức/cá nhân khác, dữ liệu quan sát từ hành vi, dữ liệu suy luận.
-2. Phân tích mục đích và tính cần thiết của từng trường dữ liệu trước khi đưa vào biểu mẫu, API hoặc kênh hỗ trợ.
-3. Phân loại **bắt buộc**, **tùy chọn**, **phát sinh theo ngữ cảnh** và **không nên thu** trên cơ sở mục đích và điều kiện xử lý cụ thể.
-4. Thiết kế thông báo tại thời điểm thu với ngôn ngữ rõ ràng, thông tin cần thiết và đường dẫn giải thích chi tiết.
-5. Phân biệt việc chủ thể **tự nhập dữ liệu** với việc có **sự đồng ý hợp lệ**, hợp đồng, nghĩa vụ pháp lý hoặc cơ sở xử lý khác theo luật áp dụng.
-6. Kiểm soát dữ liệu nhạy cảm, dữ liệu trẻ em, thông tin người thứ ba và dữ liệu người dùng vô tình gửi quá mức.
-7. Tích hợp Privacy by Design vào giao diện, xác thực, API, sự kiện, log, đối tác và vòng đời lưu/xóa.
-8. Xây danh mục trường, mô tả luồng và bằng chứng về mục đích, thông báo, lựa chọn, kiểm chứng và thay đổi.
-9. Nhận diện các dấu hiệu dark pattern, thông báo không đúng lúc, bật theo dõi trước điều kiện áp dụng và trường bắt buộc giả.
-10. Áp dụng bảng kiểm, ví dụ mã và tình huống để thử nghiệm quy trình thu trực tiếp trên sản phẩm thực tế.
+1. Explain **direct collection from the data subject** and distinguish it from data received from another organization/individual, behavioral observed data, and inferred data.
+2. Analyze the purpose and necessity of each data field before adding it to a form, API, or support channel.
+3. Classify fields into **required**, **optional**, **contextual**, and **should not be collected** based on specific purposes and processing conditions.
+4. Design point-of-collection notices with clear language, essential information, and links to detailed explanations.
+5. Distinguish between the data subject **self-entering data** and having **valid consent**, a contract, a legal obligation, or another processing basis under applicable law.
+6. Control sensitive data, children's data, third-party information, and data users inadvertently submit in excess.
+7. Integrate Privacy by Design into interfaces, validation, APIs, events, logs, partners, and the retention/deletion lifecycle.
+8. Build a field inventory, flow descriptions, and evidence of purpose, notice, choice, verification, and changes.
+9. Identify signs of dark patterns, poorly timed notices, enabling tracking before applicable conditions are met, and false mandatory fields.
+10. Apply checklists, code examples, and scenarios to test direct collection workflows on real products.
 
-## 2. Thu thập trực tiếp từ chủ thể là gì?
+## 2. What Is Direct Collection from the Data Subject?
 
-### 2.1. Định nghĩa vận hành
+### 2.1. Operational Definition
 
-**Thu thập trực tiếp từ chủ thể dữ liệu** là khi tổ chức lấy hoặc nhận dữ liệu cá nhân từ chính người mà dữ liệu liên quan đến, qua tương tác, kênh hoặc thiết bị được sử dụng trong một hoạt động đã xác định. Tùy khung pháp luật và tình huống, điều này có thể bao gồm người dùng chủ động khai báo thông tin, cung cấp tài liệu, gửi phản hồi, cũng như một số dữ liệu phát sinh từ tương tác của người đó với dịch vụ.
+**Direct collection from the data subject** occurs when an organization obtains or receives personal data from the very person to whom the data relates, via an interaction, channel, or device used in a defined activity. Depending on the legal framework and situation, this may include information the user actively declares, documents they provide, feedback they submit, as well as certain data generated from that person's interaction with the service.
 
-Ví dụ phổ biến:
+Common examples:
 
-- Người đăng ký nhập email và tên hiển thị trên biểu mẫu.
-- Người mua cung cấp địa chỉ giao hàng trong bước đặt đơn.
-- Ứng viên gửi CV để tham gia tuyển dụng.
-- Khách hàng nói với tổng đài viên thông tin cần giải quyết vấn đề.
-- Người học tải lên bài làm hoặc lựa chọn cấu hình tài khoản.
-- Người dùng gửi tin nhắn cho bộ phận hỗ trợ trong ứng dụng.
-- Thiết bị ghi lại sự kiện người dùng tương tác với tính năng, nếu bản chất và nguồn của hoạt động được phân loại đúng.
+- A registrant enters their email and display name on a form.
+- A buyer provides a shipping address during checkout.
+- A candidate submits a CV to participate in recruitment.
+- A customer tells a call center agent the information needed to resolve an issue.
+- A learner uploads an assignment or selects account configuration options.
+- A user sends a message to support inside the application.
+- A device records events of user interaction with a feature, provided the nature and source of the activity are properly classified.
 
-**Quan trọng:** “Thu thập trực tiếp” mô tả **nguồn và cách có dữ liệu**, không phải kết luận rằng hoạt động đó **hợp pháp, tự nguyện, có sự đồng ý hoặc được phép dùng cho mọi mục đích**.
+**Important:** "Direct collection" describes **the source and manner of obtaining data**, not a conclusion that the activity is **lawful, voluntary, consented to, or permitted for all purposes**.
 
-### 2.2. Bốn khái niệm dễ nhầm
+### 2.2. Four Easily Confused Concepts
 
-| Khái niệm | Trọng tâm | Ví dụ | Điều không tự suy ra |
+| Concept | Focus | Example | What Cannot Be Inferred Automatically |
 | --- | --- | --- | --- |
-| **Thu trực tiếp từ chủ thể** | Dữ liệu đi vào tổ chức từ người liên quan hoặc tương tác với họ | Người dùng gửi thông tin hồ sơ qua ứng dụng | Không tự có consent hay cơ sở xử lý phù hợp |
-| **Dữ liệu chủ thể chủ động cung cấp** | Người dùng chủ động nhập, tải lên hoặc gửi | Email, nội dung tin nhắn, ảnh hồ sơ tự tải | Không mặc nhiên tất cả trường đều cần thiết |
-| **Dữ liệu quan sát** | Hệ thống ghi nhận hoạt động, trạng thái, hành vi | Lượt mở bài, thời gian tương tác, sự kiện ứng dụng | Người dùng có thể không nhận biết mọi trường được ghi |
-| **Dữ liệu suy luận/dẫn xuất** | Tổ chức tạo ra từ phân tích hoặc mô hình | Điểm dự đoán nhu cầu, phân nhóm hành vi | Không phải dữ liệu người dùng đã trực tiếp khai |
+| **Direct collection from the subject** | Data enters the organization from the individual concerned or interaction with them | User submits profile info through the app | Does not automatically imply consent or a valid processing basis |
+| **Data actively provided by the subject** | User actively types, uploads, or submits | Email, message content, self-uploaded profile photo | Not every field is necessarily required |
+| **Observed data** | System records activities, states, or behaviors | Lesson views, interaction duration, app events | User may not be aware of every field recorded |
+| **Inferred/derived data** | Organization generates from analysis or models | Need prediction score, behavioral segment | Not data the user directly declared |
 
-Một dịch vụ có thể **nhận trực tiếp email** rồi **tự suy luận sở thích**. Hai hoạt động phải được phân loại riêng: nguồn và mục đích của email khác cơ chế tạo điểm suy luận. Dữ liệu quan sát qua thiết bị có những sắc thái về nguồn thu và quyền tương ứng tùy luật; không nên chỉ vì tên trường là “event” mà khẳng định nó hoàn toàn tự nguyện hoặc nằm ngoài phạm vi bảo vệ dữ liệu cá nhân.
+A service may **directly receive an email** and then **infer interests**. The two activities must be classified separately: the source and purpose of the email differ from the mechanism generating inferred scores. Device-observed data carries nuances regarding collection source and corresponding rights depending on the law; one should not assert it is completely voluntary or outside personal data protection scope merely because a field is named "event".
 
-### 2.3. Đơn vị thu trực tiếp không nhất thiết là ứng dụng do tổ chức tự sở hữu
+### 2.3. The Direct Collector Is Not Necessarily an App Owned by the Organization
 
-Một tổ chức có thể thuê nhà cung cấp biểu mẫu hoặc tổng đài nhận dữ liệu **thay mặt mình**. Dù dữ liệu được nhập qua giao diện của nhà cung cấp, cần xác định **vai trò và trách nhiệm thực tế** của tổ chức và bên xử lý. Ngược lại, một SDK bên thứ ba trên website có thể tự thu dữ liệu gửi **trực tiếp đến bên thứ ba** theo mục đích riêng; không thể gọi toàn bộ hoạt động đó là “dữ liệu trực tiếp chỉ nằm trong hệ thống của chúng tôi”.
+An organization may hire a form provider or call center to receive data **on its behalf**. Even if data is entered through the provider's interface, the **actual roles and responsibilities** of the organization and the processor must be determined. Conversely, a third-party SDK on a website may collect data and send it **directly to a third party** for its own purposes; the entire activity cannot be labeled "direct data residing only in our systems."
 
-### 2.4. Thời điểm bắt đầu thu không chỉ khi bấm “Gửi”
+### 2.4. Collection Does Not Start Only When Clicking "Submit"
 
-Dữ liệu có thể được thu:
+Data may be collected:
 
-- Khi mở trang hoặc khởi tạo SDK.
-- Khi nhập vào trường có cơ chế lưu nháp/autosave.
-- Khi người dùng tải tệp lên nhưng chưa hoàn tất biểu mẫu.
-- Khi ứng dụng gửi sự kiện về độ dài nhập, phím bấm hoặc trạng thái.
-- Khi người dùng nhấn nút gửi cuối cùng.
-- Khi chatbot tự lưu bản hội thoại theo phiên.
+- When opening a page or initializing an SDK.
+- When typing into a field with an autosave/draft mechanism.
+- When a user uploads a file before completing the form.
+- When the app sends events about input length, keystrokes, or status.
+- When the user clicks the final submit button.
+- When a chatbot automatically saves session transcripts.
 
-Nếu thông báo chỉ xuất hiện **sau khi bấm Gửi**, nhưng dữ liệu đã được truyền trước đó, trải nghiệm có thể không đáp ứng yêu cầu thông tin hoặc điều kiện xử lý áp dụng tại thời điểm thu. Đội kỹ thuật cần **kiểm tra network request**, không chỉ đọc tài liệu giao diện.
+If the notice only appears **after clicking Submit**, while data has already been transmitted earlier, the experience may fail to meet applicable information requirements or processing conditions at the time of collection. Engineering teams need to **inspect network requests**, not just read UI documentation.
 
-## 3. Thu trực tiếp khác thu gián tiếp như thế nào?
+## 3. How Does Direct Collection Differ from Indirect Collection?
 
-### 3.1. Thu trực tiếp
+### 3.1. Direct Collection
 
-Ví dụ, người dùng tạo tài khoản và khai tên, email. Tổ chức nhìn thấy nguồn cung cấp, thời điểm và giao diện thu. Điều đó có thể giúp:
+For example, a user creates an account and enters their name and email. The organization sees the source, timing, and collection interface. This can help:
 
-- Thông tin mục đích ngay tại điểm thu.
-- Đặt trường bắt buộc/tùy chọn theo nhu cầu.
-- Hỏi lại hoặc cho sửa thông tin.
-- Ghi lựa chọn phù hợp và quản lý bản sao.
-- Xây bằng chứng thông tin đã cung cấp cho người dùng.
+- Inform the purpose right at the point of collection.
+- Set required/optional fields according to need.
+- Re-confirm or allow correcting information.
+- Record appropriate choices and manage copies.
+- Build evidence of information provided to the user.
 
-### 3.2. Thu gián tiếp
+### 3.2. Indirect Collection
 
-Ví dụ, doanh nghiệp nhận danh sách khách hàng từ đối tác hoặc nguồn công khai, mua dữ liệu tiếp thị, nhận thông tin từ người đại diện, hoặc đồng bộ một tập dữ liệu từ hệ thống của bên khác.
+For example, a business receives a customer list from a partner or public source, buys marketing data, receives information from a representative, or syncs a dataset from another party's system.
 
-Trong trường hợp này, tổ chức có thể cần xem:
+In this case, the organization may need to review:
 
-- Nguồn gốc và quyền cung cấp của bên chuyển.
-- Mục đích và cơ sở/điều kiện xử lý của mỗi bên.
-- Nghĩa vụ thông báo khác nhau theo pháp luật.
-- Độ chính xác, thời điểm thu ban đầu và hạn lưu.
-- Quyền của người liên quan, đặc biệt khi chưa từng tương tác với tổ chức nhận.
+- Provenance and the transferring party's right to provide the data.
+- Each party's purpose and legal basis/conditions for processing.
+- Different notice obligations under the law.
+- Accuracy, initial collection time, and retention limit.
+- Data subject rights, especially when they have never interacted with the receiving organization.
 
-### 3.3. Ví dụ tham khảo về nghĩa vụ thông tin
+### 3.3. Reference Example on Information Obligations
 
-Trong khung GDPR, **Điều 13** đề cập thông tin cần cung cấp khi dữ liệu cá nhân **được thu từ chính người liên quan**, còn **Điều 14** đề cập các tình huống thông tin **không được thu từ người liên quan**, với yêu cầu và ngoại lệ tương ứng. Đây là ví dụ giúp thấy **nguồn thu có thể ảnh hưởng nghĩa vụ minh bạch**, không phải một công thức pháp lý áp dụng nguyên dạng tại mọi nơi.
+In the GDPR framework, **Article 13** addresses information to be provided where personal data **are collected from the data subject**, whereas **Article 14** addresses situations where personal data **have not been obtained from the data subject**, with corresponding requirements and exceptions. This example illustrates how **the collection source can affect transparency obligations**, rather than being a legal formula applied verbatim everywhere.
 
-### 3.4. Thông tin của người khác nhập qua biểu mẫu không phải dữ liệu “từ chính họ”
+### 3.4. Another Person's Information Entered via a Form Is Not Data "From That Person"
 
-Người mua nhập địa chỉ và số điện thoại **người nhận quà**. Với dữ liệu của người mua, nguồn có thể là trực tiếp. Nhưng với **người nhận quà**, thông tin có thể được thu qua người khác. Cần phân tích chủ thể, nguồn, mục đích, vai trò và nghĩa vụ riêng; không mặc định người mua được ủy quyền đồng ý thay cho mọi mục đích.
+A buyer enters the address and phone number of a **gift recipient**. For the buyer's data, the source may be direct. But for the **gift recipient**, the information may be collected via another person. The data subject, source, purpose, roles, and separate obligations must be analyzed; do not assume the buyer is authorized to consent on the recipient's behalf for all purposes.
 
-## 4. Trước khi thêm một trường dữ liệu: xác định mục đích
+## 4. Before Adding a Data Field: Define the Purpose
 
-### 4.1. Mỗi trường phải có mục đích có thể diễn đạt
+### 4.1. Every Field Must Have an Articulable Purpose
 
-Đội sản phẩm cần trả lời:
+The product team needs to answer:
 
-1. Chức năng hoặc nghĩa vụ cụ thể nào cần trường này?
-2. Nếu không thu, điều gì không thể thực hiện hoặc chất lượng dịch vụ giảm thế nào?
-3. Có thể dùng thông tin ít chi tiết hơn không?
-4. Có thể xin trường này **đúng lúc cần** thay vì ngay khi đăng ký không?
-5. Có hoạt động phụ như phân tích, tiếp thị, cá nhân hóa hoặc chia sẻ không?
-6. Trường sẽ được dùng ở hệ thống và bên nhận nào?
-7. Cơ sở và điều kiện xử lý tương ứng là gì theo luật áp dụng?
-8. Khi nào trường không còn cần thiết và phải được xem xét xóa/hạn chế?
+1. Which specific function or obligation requires this field?
+2. If it is not collected, what becomes impossible to perform, or how does service quality degrade?
+3. Can less detailed information be used instead?
+4. Can this field be requested **at the moment it is needed** rather than during initial registration?
+5. Are there secondary activities such as analytics, marketing, personalization, or sharing?
+6. Which systems and recipients will use the field?
+7. What are the corresponding legal basis and processing conditions under applicable law?
+8. When is the field no longer needed and subject to deletion/restriction review?
 
-Ví dụ học tập: **email** có thể phục vụ tạo tài khoản và khôi phục truy cập; **địa chỉ giao hàng** chỉ cần khi mua sản phẩm vật lý; **ngày sinh chính xác** không nên mặc định cần nếu dịch vụ chỉ muốn xác minh người dùng thuộc một nhóm tuổi theo cách ít xâm lấn hơn.
+Learning example: **email** may serve account creation and access recovery; **shipping address** is only needed when purchasing physical goods; **exact date of birth** should not be needed by default if the service only needs to verify that the user belongs to an age group in a less intrusive way.
 
-### 4.2. Phân biệt mục đích chính và mục đích phụ
+### 4.2. Distinguish Primary Purpose and Secondary Purpose
 
-| Trường/hoạt động | Mục đích chính có thể có | Mục đích phụ cần xem riêng |
+| Field/Activity | Possible Primary Purpose | Secondary Purpose Requiring Separate Review |
 | --- | --- | --- |
-| Email đăng ký | Gửi xác thực, quản lý tài khoản | Email quảng cáo, chia sẻ cho mạng quảng cáo |
-| Số điện thoại giao hàng | Phối hợp giao nhận | Nhắn tiếp thị về sản phẩm mới |
-| Địa chỉ | Giao hàng tại địa chỉ được chọn | Phân tích giá trị bất động sản hoặc vị trí thói quen |
-| Lịch sử học | Hiển thị tiến độ và hoàn thành khóa | Chấm điểm hành vi, chia sẻ cho nhà tuyển dụng |
-| Bản ghi hỗ trợ | Giải quyết lỗi, lưu diễn biến phù hợp | Huấn luyện mô hình bên ngoài hoặc tạo hồ sơ tiếp thị |
+| Registration email | Send verification, manage account | Promotional emails, sharing with ad networks |
+| Delivery phone number | Coordinate delivery | Marketing messages about new products |
+| Address | Deliver to the selected address | Analyzing property value or location habits |
+| Learning history | Display progress and course completion | Behavioral scoring, sharing with employers |
+| Support logs | Resolve bugs, record relevant history | Training external models or building marketing profiles |
 
-Tổ chức không nên dùng mục đích chính để “kéo theo” quyền sử dụng vô hạn cho mục đích phụ. **Được cung cấp email để xác nhận giao dịch không tự đồng nghĩa người dùng đồng ý nhận quảng cáo**.
+Organizations should not use a primary purpose to "piggyback" unlimited usage rights for secondary purposes. **Providing an email to confirm a transaction does not automatically mean the user agrees to receive advertisements.**
 
-### 4.3. Thực hành mục đích bằng bản đồ dữ liệu
+### 4.3. Operationalize Purposes Through a Data Map
 
-Một mục đích cần có:
+A purpose needs:
 
-- Tên ngắn và mô tả dễ hiểu.
-- Hoạt động xử lý cụ thể.
-- Dữ liệu cần thiết và nguồn.
-- Nhóm cá nhân liên quan.
-- Cơ sở/điều kiện xử lý được xác định theo luật.
-- Bên nhận và quy tắc chia sẻ.
-- Thời hạn lưu hoặc tiêu chí xác định.
-- Quyền và lựa chọn có liên quan.
-- Chủ sở hữu nghiệp vụ, kỹ thuật và đầu mối hỗ trợ.
+- A short name and understandable description.
+- Specific processing activities.
+- Required data and source.
+- Categories of individuals concerned.
+- Identified legal basis/conditions under law.
+- Recipients and sharing rules.
+- Retention period or determination criteria.
+- Relevant rights and choices.
+- Business owner, technical owner, and support contact.
 
-**Không dùng nhãn “cải thiện trải nghiệm” làm mục đích bao trùm mọi dữ liệu**, khi người dùng không thể hiểu dữ liệu nào được thu và sử dụng cụ thể thế nào.
+**Do not use the label "improve experience" as a catch-all purpose for all data**, when users cannot understand which data is collected and how it is specifically used.
 
-## 5. Tối thiểu hóa dữ liệu ngay tại điểm thu
+## 5. Data Minimization Right at the Point of Collection
 
-### 5.1. Tối thiểu hóa không chỉ là “ít trường nhất”
+### 5.1. Minimization Is Not Just "Fewest Fields"
 
-Nguyên tắc là **chỉ thu dữ liệu phù hợp, liên quan và cần thiết cho mục đích đã xác định**, ở mức chi tiết, thời điểm, tần suất và thời hạn hợp lý.
+The principle is to **only collect data that is adequate, relevant, and necessary for the specified purpose**, at a reasonable level of detail, timing, frequency, and duration.
 
-Có bốn chiều đáng hỏi:
+There are four dimensions worth questioning:
 
-1. **Số trường:** Có thật cần địa chỉ đầy đủ, số điện thoại, ngày sinh, thông tin công ty cùng lúc không?
-2. **Độ chi tiết:** Chỉ cần tỉnh/thành hay phải có tọa độ chính xác từng giây?
-3. **Thời điểm/tần suất:** Có cần thu từ khi tạo tài khoản hay chỉ khi thực hiện giao hàng? Có cần thu liên tục?
-4. **Phạm vi người xem và lưu:** Sau khi thu, cần giữ chi tiết bao lâu và ai cần truy cập?
+1. **Number of fields:** Are full address, phone number, date of birth, and company details truly needed all at once?
+2. **Granularity:** Is province/city sufficient, or are second-by-second exact coordinates required?
+3. **Timing/frequency:** Must it be collected at account creation, or only when fulfilling delivery? Must it be collected continuously?
+4. **Audience and retention scope:** After collection, how long must details be kept and who needs access?
 
-Một biểu mẫu có ít trường nhưng thu vị trí chính xác liên tục vẫn có thể gây rủi ro lớn hơn biểu mẫu nhiều trường có mục đích rõ và thời hạn ngắn.
+A form with few fields that continuously collects precise location can still pose greater risk than a form with more fields that has clear purposes and short retention.
 
-### 5.2. Phân loại trường: bắt buộc, tùy chọn, theo ngữ cảnh, không thu
+### 5.2. Field Classification: Required, Optional, Contextual, Do Not Collect
 
-| Loại | Đặc điểm | Ví dụ giả định | Thiết kế cần có |
+| Category | Characteristics | Hypothetical Example | Required Design |
 | --- | --- | --- | --- |
-| **Bắt buộc** | Cần cho chức năng hoặc điều kiện hợp lệ cụ thể tại thời điểm đó | Email để tạo tài khoản sử dụng đăng nhập bằng email | Nhãn rõ, lý do, validation tương xứng |
-| **Tùy chọn** | Không cung cấp vẫn dùng được chức năng chính | Tên xưng hô ưa thích | Không mặc định điền, giải thích lợi ích, dễ bỏ qua |
-| **Theo ngữ cảnh** | Chỉ cần khi kích hoạt một tính năng hoặc giao dịch khác | Địa chỉ giao khi mua hàng vật lý | Hỏi đúng lúc, không bắt khi đăng ký chung |
-| **Không nên thu** | Không có mục đích/căn cứ đủ rõ hoặc có phương án ít xâm lấn hơn | Danh bạ điện thoại cho ứng dụng đọc bài học | Loại khỏi giao diện, API, sự kiện, log và SDK |
+| **Required** | Needed for a specific function or valid condition at that moment | Email to create an account using email-based login | Clear label, reason, proportionate validation |
+| **Optional** | Core function still works if not provided | Preferred salutation/pronoun | Not pre-filled, explain benefit, easy to skip |
+| **Contextual** | Only needed when activating another feature or transaction | Shipping address when buying physical goods | Ask just in time, do not require at general signup |
+| **Should not collect** | Lacks sufficiently clear purpose/basis or has less intrusive alternative | Phone contacts for an app that only reads lessons | Remove from UI, API, events, logs, and SDKs |
 
-Phân loại là **theo mục đích và bối cảnh**, không phải quy tắc cố định cho mọi tổ chức. Một trường có thể bắt buộc ở nghiệp vụ này và không cần ở nghiệp vụ khác.
+Classification is **purpose- and context-dependent**, not a fixed rule across all organizations. A field may be mandatory in one business workflow and unnecessary in another.
 
-### 5.3. Bắt buộc giả và hệ quả của thiết kế ép cung cấp
+### 5.3. False Mandatory Fields and Consequences of Forced Provision
 
-Các dấu hiệu:
+Warning signs:
 
-- Số điện thoại được đánh dấu bắt buộc khi toàn bộ tương tác có thể thực hiện qua email, nhưng chưa có lý do rõ.
-- Người dùng không thể đăng ký nếu không chấp nhận tiếp thị không cần thiết cho dịch vụ chính.
-- Biểu mẫu yêu cầu ngày sinh chính xác để chỉ xác định người dùng trên hay dưới một ngưỡng tuổi, dù có phương án ít dữ liệu hơn.
-- Trường “tùy chọn” vẫn bị API trả lỗi nếu để trống.
-- Người dùng phải tải lên giấy tờ định danh chỉ để hỏi một câu hỏi hỗ trợ thông thường.
+- Phone number is marked required when all interactions can occur via email, without a clear reason.
+- Users cannot register unless they accept marketing unnecessary for the core service.
+- Form requires exact date of birth merely to determine whether the user is above or below an age threshold, despite less data-intensive options.
+- An "optional" field still causes an API error if left blank.
+- Users must upload an identity document just to ask a routine support question.
 
-Không tự kết luận mọi ví dụ như vậy đều bất hợp pháp: cần xem mục đích, điều kiện và nghĩa vụ thực tế. Nhưng đây là những **tín hiệu buộc đội thiết kế giải thích tính cần thiết**.
+Do not automatically conclude all such examples are unlawful: actual purpose, conditions, and obligations must be reviewed. However, these are **signals forcing the design team to justify necessity**.
 
-### 5.4. Thu theo từng bước (progressive collection)
+### 5.4. Progressive Collection
 
-Thay vì yêu cầu mọi dữ liệu ngay từ đầu:
+Instead of demanding all data upfront:
 
-1. Khi tạo tài khoản: chỉ lấy dữ liệu cần để bắt đầu.
-2. Khi bật tính năng gửi chứng nhận: xin tên hiển thị trên chứng nhận nếu cần.
-3. Khi đặt hàng vật lý: hỏi địa chỉ giao.
-4. Khi yêu cầu hỗ trợ chuyên sâu: hỏi đúng thông tin phục vụ chẩn đoán.
-5. Khi cần xử lý dữ liệu đặc thù: trình bày rõ điều kiện và lựa chọn phù hợp trước bước thu.
+1. At account creation: collect only data needed to start.
+2. When enabling certificate issuance: ask for display name on the certificate if needed.
+3. When placing a physical order: ask for shipping address.
+4. When requesting deep support: ask only for diagnostic information.
+5. When specialized data processing is needed: clearly present applicable conditions and choices before the collection step.
 
-**Thu đúng lúc** giảm lưu dữ liệu chưa chắc sẽ dùng, tăng khả năng người dùng hiểu mục đích và dễ xác định thời hạn giữ.
+**Just-in-time collection** reduces storing data that may never be used, increases the likelihood users understand the purpose, and makes retention periods easier to define.
 
-## 6. Thu trực tiếp không đồng nghĩa có sự đồng ý
+## 6. Direct Collection Does Not Mean Consent Exists
 
-### 6.1. Phân biệt hành vi cung cấp với căn cứ xử lý
+### 6.1. Distinguish the Act of Providing Data from the Legal Basis for Processing
 
-Người dùng tự điền email vào biểu mẫu có thể vì:
+A user may self-enter an email into a form because:
 
-- Họ muốn đăng ký tài khoản.
-- Họ phải khai để nhận hóa đơn hoặc thực hiện giao dịch.
-- Họ cần liên hệ hỗ trợ.
-- Họ muốn đăng ký nhận bản tin.
-- Họ chỉ trả lời một câu hỏi nhưng không muốn lập hồ sơ tiếp thị.
+- They want to register an account.
+- They must provide it to receive an invoice or complete a transaction.
+- They need to contact support.
+- They want to subscribe to a newsletter.
+- They are only answering one question and do not want a marketing profile created.
 
-Các tình huống này có thể có **cơ sở và điều kiện xử lý khác nhau theo luật áp dụng**. Không dùng công thức “tự nhập = đã đồng ý với tất cả mục đích”. Cũng không có công thức “mọi biểu mẫu đều bắt buộc phải có checkbox đồng ý”, vì một số hoạt động có thể dựa trên cơ sở hợp lệ khác trong hệ thống luật tương ứng.
+These situations may have **different legal bases and processing conditions under applicable law**. Do not use the formula "self-entered = consented to all purposes." Nor is there a formula that "every form must have a consent checkbox," because certain activities may rely on other valid bases under the respective legal system.
 
-### 6.2. Sự đồng ý, khi được dùng, phải gắn với mục đích thật
+### 6.2. Consent, When Used, Must Be Tied to a Real Purpose
 
-Khi tổ chức lựa chọn hoặc pháp luật yêu cầu dựa vào sự đồng ý, cần xem các điều kiện của hệ thống luật áp dụng, có thể gồm:
+When an organization chooses or law requires relying on consent, the conditions of the applicable legal system must be examined, which may include:
 
-- Người dùng biết họ đồng ý với **điều gì và dữ liệu nào**.
-- Mục đích đủ cụ thể, không bị gộp vô lý với các mục đích độc lập.
-- Lựa chọn thực sự có ý nghĩa, không bị ép thông qua thiết kế giao diện.
-- Hành động đồng ý được ghi nhận phù hợp và không nhầm với việc chỉ đọc chính sách.
-- Có cách rút lại hoặc thay đổi lựa chọn khi luật yêu cầu.
-- Hệ thống kỹ thuật tôn trọng trạng thái lựa chọn ở thời điểm phải tôn trọng.
+- The user knows **what and which data** they are consenting to.
+- The purpose is sufficiently specific, not unreasonably bundled with independent purposes.
+- The choice is genuinely meaningful, not coerced through interface design.
+- The consent action is appropriately recorded and not confused with merely reading a policy.
+- There is a way to withdraw or change the choice when required by law.
+- Technical systems respect the choice state at the moments it must be respected.
 
-Trong khung GDPR, có các yêu cầu cụ thể về sự đồng ý tại Điều 4(11), 6 và 7 cùng hướng dẫn liên quan; ví dụ một ô chọn được đánh dấu sẵn thường không thể được xem như hành động chủ động hợp lệ cho một sự đồng ý cần chủ động. **Không được suy rằng chỉ cần có một checkbox là mọi hoạt động đều đủ điều kiện**.
+Under GDPR, specific consent requirements exist under Articles 4(11), 6, and 7 and related guidance; for example, a pre-ticked box generally cannot count as a valid affirmative action where active consent is required. **Do not assume that having a checkbox makes every activity compliant.**
 
-### 6.3. Không gộp “điều khoản” và “tùy chọn quảng cáo” thành một nút
+### 6.3. Do Not Bundle "Terms" and "Advertising Preferences" into One Button
 
-Một giao diện có:
+An interface stating:
 
-> “Bằng cách đăng ký, bạn đồng ý với điều khoản, chính sách và mọi hình thức quảng cáo.”
+> "By registering, you agree to the terms, policy, and all forms of advertising."
 
-có thể khiến người dùng khó phân biệt **điều kiện dịch vụ chính** với **mục đích tiếp thị độc lập**. Nên mô tả riêng các mục đích, thiết kế lựa chọn thích hợp theo luật và bảo đảm các luồng tương ứng hoạt động đúng trạng thái.
+can make it difficult for users to distinguish **core service conditions** from **independent marketing purposes**. Describe purposes separately, design appropriate choices under the law, and ensure corresponding flows operate accurately according to state.
 
-### 6.4. Căn cứ hợp đồng không phải tấm giấy phép thu mọi thứ
+### 6.4. Contractual Necessity Is Not a Blank Check to Collect Everything
 
-Nếu xử lý một trường để thực hiện hợp đồng được phép theo khung luật áp dụng, vẫn cần xem **mức cần thiết thật sự**. Điều khoản ghi “chúng tôi cần danh bạ của bạn để tạo tài khoản” không tự chứng minh danh bạ là cần thiết.
+If processing a field for contract performance is permitted under the applicable legal framework, **genuine necessity** must still be assessed. A clause stating "we need your contacts to create an account" does not by itself prove contacts are necessary.
 
-### 6.5. Không chuyển đổi căn cứ tùy tiện khi người dùng rút lại lựa chọn
+### 6.5. Do Not Arbitrarily Switch Legal Basis When Users Withdraw Choice
 
-Nếu một luồng dữ liệu trước đây được thiết kế dựa vào đồng ý mà người dùng rút lại, không được tự thay đổi nhãn nội bộ thành “hợp đồng” hoặc một cơ sở khác **chỉ để tiếp tục mục đích cũ** mà không phân tích đúng điều kiện pháp lý. Đội sản phẩm, vận hành và pháp lý cần xem mục đích/luồng cụ thể.
+If a data flow was previously designed on consent and the user withdraws it, do not arbitrarily relabel it internally as "contract" or another basis **just to continue the old purpose** without properly analyzing legal conditions. Product, operations, and legal teams must review the specific purpose/flow.
 
-## 7. Minh bạch đúng thời điểm thu thập
+## 7. Transparency Right at the Time of Collection
 
-### 7.1. Thông tin phải đến khi người dùng cần để quyết định
+### 7.1. Information Must Arrive When Users Need It to Decide
 
-Một đường dẫn chính sách dài nằm ở cuối website chưa chắc giúp người dùng hiểu **vì sao trường này đang được hỏi** hoặc **dữ liệu nào đang tự động được ghi**. Thiết kế tốt kết hợp:
+A long policy link at the bottom of a website does not necessarily help users understand **why this field is being asked** or **what data is being recorded automatically**. Good design combines:
 
-- **Thông tin ngắn tại điểm thu:** Trường được dùng làm gì, có bắt buộc hay không, lựa chọn quan trọng.
-- **Giải thích theo lớp:** Đường dẫn đến thông báo chi tiết, phạm vi xử lý, bên nhận, retention và quyền.
-- **Dấu hiệu tại bước phát sinh:** Khi bật tính năng khác, xin quyền thiết bị hoặc chia sẻ dữ liệu, thông tin xuất hiện đúng ngữ cảnh.
-- **Giao diện nhất quán:** Mô tả không mâu thuẫn với API, SDK, server hoặc nhà cung cấp.
+- **Short point-of-collection info:** What the field is used for, whether it is required, and key choices.
+- **Layered explanation:** Link to detailed notice, processing scope, recipients, retention, and rights.
+- **Contextual cues:** When enabling another feature, requesting device permissions, or sharing data, information appears in context.
+- **Consistent interface:** Descriptions do not contradict the API, SDK, server, or providers.
 
-### 7.2. Các nhóm thông tin cần xem xét
+### 7.2. Information Categories to Consider
 
-Tùy luật áp dụng, thông báo khi thu trực tiếp có thể cần nêu những nội dung như:
+Depending on applicable law, a notice upon direct collection may need to state items such as:
 
-1. Danh tính và thông tin liên hệ của tổ chức/bên chịu trách nhiệm phù hợp.
-2. Mục đích cụ thể và cơ sở/điều kiện xử lý.
-3. Nhóm dữ liệu được thu, nếu cần để người dùng hiểu.
-4. Bên nhận hoặc nhóm bên nhận, bao gồm nhà cung cấp có liên quan.
-5. Thông tin về chuyển dữ liệu hoặc điều kiện xử lý ở nơi khác khi được yêu cầu.
-6. Thời hạn lưu hoặc tiêu chí xác định.
-7. Quyền và cách sử dụng quyền của chủ thể dữ liệu.
-8. Lựa chọn, cơ chế rút lại sự đồng ý hoặc phản đối khi áp dụng.
-9. Hệ quả nếu không cung cấp trường bắt buộc theo điều kiện được phép.
-10. Hoạt động lập hồ sơ/quyết định tự động và thông tin liên quan theo nghĩa vụ cụ thể.
-11. Kênh liên hệ, khiếu nại hoặc cơ chế khắc phục theo luật.
+1. Identity and contact details of the organization/appropriate responsible party.
+2. Specific purposes and legal basis/conditions for processing.
+3. Categories of data collected, if needed for user understanding.
+4. Recipients or categories of recipients, including relevant providers.
+5. Information on data transfers or processing conditions elsewhere when required.
+6. Retention period or criteria used to determine it.
+7. Data subject rights and how to exercise them.
+8. Choices, mechanism to withdraw consent, or object where applicable.
+9. Consequences of failing to provide a mandatory field under permitted conditions.
+10. Profiling/automated decision-making activities and related information per specific obligations.
+11. Contact channels, complaint mechanisms, or redress mechanisms under the law.
 
-Không có nghĩa **mọi mục phải nằm trong một hộp thoại nhỏ**. Có thể thiết kế nhiều lớp rõ ràng, nhưng không được dùng lớp thứ hai quá khó tìm để che giấu thông tin quan trọng.
+This does not mean **every item must fit inside one tiny dialog**. Clear layered design is acceptable, provided a hard-to-find second layer is not used to hide important information.
 
-### 7.3. Ví dụ thông tin ngắn cho địa chỉ giao hàng
+### 7.3. Example Short Notice for Shipping Address
 
-> “Địa chỉ giao hàng được dùng để giao đơn này và liên hệ khi phát sinh vấn đề giao nhận. Trường này bắt buộc nếu bạn chọn giao hàng tận nơi. Thông tin về đơn vị vận chuyển, thời hạn lưu và cách thực hiện quyền được trình bày tại [thông báo quyền riêng tư].”
+> "Your shipping address is used to deliver this order and contact you if delivery issues arise. This field is required if you choose home delivery. Information about the carrier, retention period, and how to exercise your rights is provided in the [privacy notice]."
 
-Đây là mẫu minh họa cần điều chỉnh theo hoạt động thật. Nếu địa chỉ còn được dùng cho phân tích vị trí hoặc tiếp thị, không nên giấu hoạt động phụ trong một câu “giao hàng”.
+This is an illustrative template that must be adapted to actual operations. If the address is also used for location analytics or marketing, do not hide secondary activities behind a single "delivery" sentence.
 
-### 7.4. Ví dụ thông tin ngắn cho trường tùy chọn
+### 7.4. Example Short Notice for an Optional Field
 
-> “Tên xưng hô ưa thích (không bắt buộc): Chúng tôi chỉ dùng để hiển thị cách xưng hô trong giao diện và hỗ trợ. Bạn có thể bỏ qua hoặc thay đổi sau.”
+> "Preferred salutation (optional): We only use this to display how to address you in the interface and support. You can skip this or change it later."
 
-Đây là thiết kế giúp người dùng hiểu **lợi ích của việc cung cấp** và khả năng từ chối, không phải lời hứa phù hợp cho mọi hệ thống nếu dữ liệu thực tế còn bị gửi cho bên khác.
+This design helps users understand **the benefit of providing it** and the ability to decline—it is not an appropriate promise for any system if the data is actually sent to other parties.
 
-### 7.5. Tránh thông báo sai lệch với xử lý thực tế
+### 7.5. Avoid Notices That Diverge from Actual Processing
 
-Nếu biểu mẫu nói “chỉ dùng cho xác minh tài khoản” nhưng SDK gửi email đã băm đến mạng quảng cáo, cần đánh giá cả **sai lệch mục đích** lẫn **thông tin thiếu**. Không sửa bằng cách lặng lẽ thay một câu trong chính sách rồi tiếp tục luồng chưa được xem xét.
+If a form says "used only for account verification" while an SDK sends hashed emails to an ad network, evaluate both **purpose deviation** and **incomplete information**. Do not fix it by quietly changing one sentence in the policy and continuing an unreviewed flow.
 
-## 8. Giao diện thu thập và thiết kế tôn trọng lựa chọn
+## 8. Collection Interfaces and Choice-Respecting Design
 
-### 8.1. Thiết kế nhập liệu có trách nhiệm
+### 8.1. Responsible Input Design
 
-- Gắn nhãn rõ trường bắt buộc và tùy chọn.
-- Giải thích mục đích tại nơi người dùng nhập.
-- Đặt giới hạn độ dài và kiểu dữ liệu phù hợp.
-- Dùng nút bỏ qua thực sự hoạt động cho trường tùy chọn.
-- Không chặn nút tiếp tục bằng một trường không cần.
-- Không mặc định yêu cầu quyền thiết bị như vị trí, danh bạ, camera nếu tính năng chưa cần.
-- Tạo cách kiểm tra/sửa thông tin trước khi gửi khi phù hợp.
-- Không thay đổi ngầm lựa chọn khi giao diện cập nhật.
+- Clearly label required and optional fields.
+- Explain purpose where the user enters data.
+- Set appropriate length limits and data types.
+- Provide a genuinely working skip option for optional fields.
+- Do not block the continue button with an unnecessary field.
+- Do not request device permissions such as location, contacts, or camera by default when the feature does not yet need them.
+- Provide a way to review/edit information before submitting where appropriate.
+- Do not silently alter choices during UI updates.
 
-### 8.2. Mẫu gây thao túng lựa chọn (dark patterns)
+### 8.2. Manipulative Choice Patterns (Dark Patterns)
 
-Các tín hiệu cần xem lại:
+Signals requiring review:
 
-| Thiết kế | Tác động có thể có |
+| Design | Possible Impact |
 | --- | --- |
-| Nút “Đồng ý mọi mục đích” rất nổi, nút từ chối bị giấu sâu | Người dùng khó đưa ra lựa chọn cân bằng |
-| Một ô checkbox gộp điều khoản với tiếp thị không cần thiết | Khó xác định sự đồng ý cụ thể khi cần |
-| Câu “Nếu không cho dữ liệu này, bạn không quan tâm bảo mật” | Gây áp lực, không giải thích tính cần thiết thật |
-| Mọi trường mang dấu * dù một số chỉ nhằm cá nhân hóa | Ép thu dữ liệu ngoài nhu cầu chính |
-| Nút bỏ qua xuất hiện nhưng API vẫn yêu cầu trường | Giao diện và backend mâu thuẫn |
-| Sau khi từ chối, hệ thống liên tục bật lại prompt gây khó chịu | Có thể làm suy yếu ý nghĩa lựa chọn |
+| "Accept all purposes" button is prominent while reject button is buried | Users struggle to make balanced choices |
+| Single checkbox bundling terms with unnecessary marketing | Difficult to establish specific consent when needed |
+| "If you don't give this data, you don't care about security" | Exerts pressure without explaining genuine necessity |
+| Every field marked `*` even when some are only for personalization | Coerces collection beyond core need |
+| Skip button is shown but API still requires the field | UI and backend contradict each other |
+| After declining, system repeatedly pops up annoying prompts | May undermine the meaningfulness of choice |
 
-Không phải mọi sự khác biệt về thiết kế đều là vi phạm pháp luật. Tuy nhiên, các mẫu trên có thể làm **mất tính minh bạch hoặc tự nguyện**, nên phải kiểm tra điều kiện pháp lý và trải nghiệm thực tế.
+Not every design difference is a legal violation. However, the patterns above can **undermine transparency or voluntariness**, so legal conditions and real-world experience must be checked.
 
-### 8.3. Phân biệt “cần thiết để hoạt động” với “hữu ích cho công ty”
+### 8.3. Distinguish "Necessary to Operate" from "Useful for the Company"
 
-Một trường có thể giúp tăng doanh số, phân khúc khách hàng hoặc giảm chi phí vận hành. Nhưng lợi ích đó **không tự chứng minh trường bắt buộc đối với người dùng**. Hãy hỏi:
+A field may help boost sales, segment customers, or lower operating costs. Yet that benefit **does not by itself prove the field is mandatory for the user**. Ask:
 
-> “Nếu người dùng bỏ qua trường này, chức năng chính có thể được cung cấp một cách hợp lý không? Có phương án ít xâm lấn hơn không?”
+> "If the user skips this field, can the core function still be reasonably provided? Is there a less intrusive alternative?"
 
-Trong những lĩnh vực có nghĩa vụ định danh riêng, cần xem luật cụ thể thay vì tự suy rằng mọi trường định danh đều tùy chọn.
+In sectors with specific identification obligations, consult the specific law instead of assuming all identification fields are optional.
 
-## 9. Dữ liệu nhập tay, tải lên, nói qua điện thoại và trò chuyện
+## 9. Manual Entry, Uploads, Phone Calls, and Chat
 
-### 9.1. Trường có cấu trúc
+### 9.1. Structured Fields
 
-Biểu mẫu tên, email, địa chỉ và mã số nghiệp vụ thường dễ xác định mục đích và validation. Tuy nhiên cần xem:
+Forms for name, email, address, and business IDs usually have clear purposes and validation. Still, check:
 
-- Trường nào thu từ cá nhân, trường nào lấy từ nguồn khác?
-- Có tự điền thông tin cũ chưa được người dùng kiểm tra không?
-- Có mã xác thực hoặc bí mật bị lưu vào lịch sử biểu mẫu không?
-- Dữ liệu có được đưa vào analytics khi người dùng chỉ đang nhập không?
+- Which fields are collected from the individual, and which come from another source?
+- Is old data auto-filled without the user reviewing it?
+- Are verification codes or secrets saved into form history?
+- Is data sent to analytics while the user is only typing?
 
-### 9.2. Trường văn bản tự do
+### 9.2. Free-Text Fields
 
-Người dùng có thể viết:
+A user might write:
 
-> “Tôi cần hoàn tiền. Tôi đang điều trị bệnh, đây là số định danh và tình trạng của con tôi…”
+> "I need a refund. I am undergoing medical treatment, here is my ID number and my child's condition..."
 
-Phần lớn thông tin riêng tư đó có thể **không cần để giải quyết hoàn tiền**. Các biện pháp nên xem xét:
+Most of that private information may **not be needed to process a refund**. Measures to consider:
 
-- Hướng dẫn trước ô nhập: chỉ cung cấp thông tin liên quan, không gửi mật khẩu/OTP hoặc thông tin nhạy cảm không cần.
-- Tách trường chuyên biệt thay vì bắt người dùng kể mọi thứ trong một ô rộng.
-- Giới hạn truy cập của nhân viên và nhà cung cấp.
-- Có quy trình che/xóa nội dung nhạy cảm gửi nhầm trong điều kiện phù hợp.
-- Không đưa nguyên văn hội thoại vào hệ thống tiếp thị hoặc huấn luyện AI ngoài mục đích.
+- Guidance before the input box: provide only relevant details, do not send passwords/OTPs or unnecessary sensitive info.
+- Split out structured fields instead of forcing users to tell everything in one wide box.
+- Restrict employee and vendor access.
+- Have a process to mask/delete mistakenly sent sensitive content under appropriate conditions.
+- Do not feed verbatim conversations into marketing or AI training outside the purpose.
 
-### 9.3. Tải tệp đính kèm
+### 9.3. File Attachments
 
-CV, tài liệu định danh, ảnh màn hình hoặc tệp hỗ trợ có thể chứa nhiều dữ liệu ngoài dự kiến:
+CVs, identity documents, screenshots, or support files can contain much unintended data:
 
-- Metadata ảnh, vị trí chụp hoặc dữ liệu EXIF.
-- Tên người khác trong tài liệu.
-- Ảnh màn hình chứa email, token hoặc tài khoản khác.
-- CV có dữ liệu gia đình, địa chỉ, ngày sinh và ảnh.
-- Tệp log có địa chỉ IP, khóa và mã phiên.
+- Photo metadata, capture location, or EXIF data.
+- Other people's names in documents.
+- Screenshots containing emails, tokens, or other accounts.
+- CVs with family data, address, date of birth, and photo.
+- Log files with IP addresses, keys, and session IDs.
 
-Cần đánh giá **tính cần thiết của cả tệp**, loại tệp, kích thước, quét nội dung độc hại, giới hạn người truy cập, xử lý metadata và hạn lưu. Không mặc định tệp upload là “an toàn để chia sẻ nội bộ” vì chính người dùng đã gửi.
+Evaluate **the necessity of the file itself**, file types, size, malicious content scanning, access restrictions, metadata handling, and retention. Do not assume an uploaded file is "safe to share internally" just because the user sent it.
 
-### 9.4. Gọi điện và ghi âm
+### 9.4. Phone Calls and Recordings
 
-Một cuộc gọi hỗ trợ có thể ghi nhận nội dung do người dùng nói **và** dữ liệu phát sinh như số gọi, thời lượng, giọng nói hoặc bản ghi âm. Phải phân biệt:
+A support call may capture what the user says **and** generated data such as caller number, duration, voice, or audio recording. Distinguish:
 
-- Dữ liệu người dùng chủ động nói.
-- Metadata hệ thống ghi nhận.
-- Ghi âm/tự động chuyển giọng nói thành chữ nếu có.
-- Phân tích cảm xúc hoặc chấm điểm từ giọng nói nếu được sử dụng.
+- Data the user actively speaks.
+- System-recorded metadata.
+- Audio recording / automatic speech-to-text transcription if present.
+- Sentiment analysis or voice scoring if used.
 
-Mỗi lớp có thể có mục đích, nghĩa vụ thông tin, điều kiện pháp lý và rủi ro riêng. Việc người dùng gọi đến **không tự là sự đồng ý cho mọi loại phân tích giọng nói**.
+Each layer may have separate purposes, information obligations, legal conditions, and risks. The user calling in **is not automatically consent for every kind of voice analysis**.
 
-### 9.5. Chatbot và trợ lý AI
+### 9.5. Chatbots and AI Assistants
 
-Nếu chatbot thu nội dung hỏi đáp trực tiếp từ người dùng, cần biết:
+If a chatbot collects Q&A content directly from users, know:
 
-- Nhà cung cấp nào xử lý văn bản và metadata?
-- Nội dung có dùng để huấn luyện hay kiểm tra chất lượng không?
-- Có thông báo đúng lúc và cơ sở/điều kiện phù hợp chưa?
-- Có giới hạn lưu, phân quyền và cách xóa không?
-- Có thể tránh thu dữ liệu quá mức bằng gợi ý và cơ chế kiểm soát không?
+- Which provider processes the text and metadata?
+- Is content used for training or quality assurance?
+- Are just-in-time notice and appropriate basis/conditions in place?
+- Are there retention limits, access controls, and deletion mechanisms?
+- Can excessive collection be avoided via prompts and control mechanisms?
 
-Không yêu cầu người dùng gửi thêm bệnh án, số giấy tờ hoặc nhật ký chứa token chỉ để mô hình “trả lời chính xác hơn” nếu mục đích không cần.
+Do not ask users to submit additional medical records, ID numbers, or token-containing logs just so the model can "answer more accurately" if the purpose does not require it.
 
-## 10. Dữ liệu cảm biến, cookie, SDK và dữ liệu quan sát
+## 10. Sensor Data, Cookies, SDKs, and Observed Data
 
-### 10.1. Thu tự động cũng cần phân tích mục đích
+### 10.1. Automatic Collection Also Needs Purpose Analysis
 
-Người dùng có thể không tự gõ:
+Users may not manually type:
 
-- Địa chỉ IP, user-agent, mã thiết bị.
-- Vị trí từ cảm biến hoặc quyền hệ điều hành.
-- Sự kiện mở màn hình, chạm nút, độ dài phiên.
-- Dữ liệu chuyển động, sức khỏe hoặc hoạt động từ thiết bị.
-- URL trang, referrer hoặc thông tin được đính trong query string.
-- Cookie hoặc định danh có thể liên kết nhiều lần sử dụng.
+- IP address, user-agent, device ID.
+- Location from sensors or OS permissions.
+- Screen open events, button taps, session duration.
+- Motion, health, or activity data from the device.
+- Page URL, referrer, or info appended in query strings.
+- Cookies or identifiers linkable across sessions.
 
-Việc hệ thống ghi nhận từ tương tác với người liên quan không làm các trường này **nằm ngoài phạm vi dữ liệu cá nhân**. Cần xem khả năng nhận diện, liên kết, mục đích, căn cứ/điều kiện và thông tin người dùng có thể hiểu.
+That a system records fields from interaction with the individual does not place those fields **outside personal data scope**. Assess identifiability, linkability, purpose, basis/conditions, and understandable user information.
 
-### 10.2. Khác biệt giữa dữ liệu chủ động cung cấp và quan sát
+### 10.2. Difference Between Actively Provided and Observed Data
 
-Người dùng gõ chiều cao vào biểu mẫu là một cách chủ động cung cấp. Thiết bị đo số bước và gửi lên server là dữ liệu được quan sát từ hoạt động. Một hệ thống phân tích dữ liệu đó thành “mức rủi ro sức khỏe” là dữ liệu suy luận/dẫn xuất.
+A user typing their height into a form is actively providing data. A device measuring steps and sending them to a server is observed data from activity. A system analyzing that data into a "health risk level" is inferred/derived data.
 
-Ba loại dữ liệu có thể cùng tồn tại trong một tài khoản nhưng **không có cùng nguồn, mục đích, điều kiện và quyền trong mọi khuôn khổ pháp lý**. Data catalog cần ghi nguồn phát sinh, không chỉ tên cột.
+All three types may coexist in one account, yet **do not share the same source, purpose, conditions, and rights across all legal frameworks**. The data catalog needs to record provenance, not just column names.
 
-### 10.3. Trước khi người dùng đưa ra lựa chọn
+### 10.3. Before the User Makes a Choice
 
-Nếu một SDK tùy chọn thuộc hoạt động cần một điều kiện trước khi xử lý, không được cho SDK tự chạy rồi mới hiển thị thông báo/lựa chọn. Cần kiểm tra:
+If an optional SDK belongs to an activity requiring a condition prior to processing, do not let the SDK run on its own and display the notice/choice only afterward. Check:
 
-1. Network request khi vừa mở trang/app.
-2. Lần mở đầu chưa có lựa chọn.
-3. Khi người dùng từ chối.
-4. Khi người dùng đồng ý trong phạm vi phù hợp.
-5. Khi người dùng thay đổi hoặc rút lại lựa chọn.
-6. Khi đăng xuất, đổi tài khoản, dùng thiết bị khác.
-7. Khi cập nhật SDK/tag manager hoặc cấu hình từ xa.
+1. Network requests immediately upon opening the page/app.
+2. First launch with no choice made yet.
+3. When the user declines.
+4. When the user consents within the appropriate scope.
+5. When the user changes or withdraws their choice.
+6. Upon logout, account switch, or using another device.
+7. Upon updating the SDK/tag manager or remote configuration.
 
-Không phải mọi cookie hoặc log kỹ thuật đều có cùng yêu cầu đồng ý; phải phân loại theo chức năng, mục đích và luật áp dụng, tránh “chặn mọi thứ” hoặc “cho phép mọi thứ” một cách máy móc.
+Not all cookies or technical logs share the same consent requirements; classify them by function, purpose, and applicable law, avoiding blanket "block everything" or "allow everything" rules.
 
-### 10.4. Thu vị trí
+### 10.4. Location Collection
 
-Với một chức năng tìm địa điểm, có thể:
+For a place-finder feature, consider:
 
-- Cho người dùng nhập thành phố/khu vực thay vì cấp quyền GPS.
-- Chỉ xin vị trí khi bật tính năng cần nó.
-- Dùng vị trí gần đúng nếu đủ mục đích.
-- Hạn chế lưu lịch sử thay vì gửi liên tục.
-- Giải thích bên nhận hoặc dịch vụ bản đồ có liên quan.
-- Cho cách tiếp tục bằng nhập thủ công khi khả thi.
+- Letting users enter a city/region instead of granting GPS permission.
+- Requesting location only when the feature needing it is activated.
+- Using approximate location if sufficient for the purpose.
+- Limiting history storage rather than sending continuously.
+- Explaining relevant recipients or map services.
+- Allowing manual entry to continue when feasible.
 
-Quyền hệ điều hành **không thay thế toàn bộ thông báo, căn cứ và nghĩa vụ dữ liệu cá nhân của tổ chức**.
+OS permissions **do not replace the organization's entire personal data notice, legal basis, and obligations**.
 
-## 11. Thu thập dữ liệu nhạy cảm và nhóm cần bảo vệ đặc biệt
+## 11. Collecting Sensitive Data and Specially Protected Groups
 
-### 11.1. Vì sao cần đánh giá trước khi thu?
+### 11.1. Why Assess Before Collecting?
 
-Dữ liệu về sức khỏe, vị trí chi tiết, sinh trắc, tài chính, đời sống riêng hoặc những nhóm được luật coi là nhạy cảm có thể gây hậu quả đáng kể khi xử lý sai. Tuy vậy **ngữ cảnh** cũng quan trọng: lịch học của một người ở môi trường thông thường có thể khác với lịch đến một cơ sở hỗ trợ đặc biệt.
+Data on health, precise location, biometrics, finance, private life, or categories legally deemed sensitive can cause significant harm if mishandled. Still, **context** matters: a person's class schedule in an ordinary setting differs from an attendance schedule at a specialized support facility.
 
-Đội triển khai cần xem:
+Implementation teams must check:
 
-- Có thật cần dữ liệu chi tiết ở mức này không?
-- Có dùng cách chứng minh thuộc nhóm tuổi hoặc điều kiện mà không giữ ngày sinh/giấy tờ đầy đủ không?
-- Ai được quyền truy cập, trong bao lâu?
-- Có xử lý tự động hoặc chia sẻ bên thứ ba không?
-- Luật có yêu cầu điều kiện bổ sung, hình thức đồng ý, đánh giá tác động hoặc quy trình riêng không?
-- Thông báo đã giải thích được hậu quả và lựa chọn quan trọng chưa?
+- Is data at this level of detail truly necessary?
+- Can belonging to an age group or condition be proven without keeping full date of birth/full documents?
+- Who has access, and for how long?
+- Is there automated processing or third-party sharing?
+- Does law require additional conditions, specific consent forms, impact assessments, or dedicated procedures?
+- Does the notice explain significant consequences and choices?
 
-### 11.2. Người dùng dưới tuổi thành niên
+### 11.2. Users Under the Age of Majority
 
-Thiết kế cần căn cứ vào **tuổi và quan hệ pháp lý thực tế theo luật áp dụng**, không tự áp một ngưỡng toàn cầu. Những điểm cần xem:
+Design must be based on **actual age and legal relationship under applicable law**, rather than applying a single global threshold. Points to review:
 
-- Phương thức xác định/kiểm tra tuổi ít xâm lấn phù hợp.
-- Điều kiện của người đại diện hợp pháp nếu pháp luật yêu cầu.
-- Ngôn ngữ giải thích dễ hiểu cho người liên quan.
-- Giảm theo dõi, lập hồ sơ và chia sẻ không cần.
-- Không dùng giao diện gây áp lực hoặc đánh đổi bất hợp lý để thu thêm thông tin.
-- Biện pháp xác minh thẩm quyền mà không tạo kho giấy tờ trẻ em quá mức.
+- Proportionate, minimally intrusive age determination/verification methods.
+- Conditions involving a legal representative if required by law.
+- Clear language understandable to the individuals concerned.
+- Minimizing tracking, profiling, and unnecessary sharing.
+- Avoiding pressuring UI or unreasonable trade-offs to collect extra info.
+- Verification of authority without creating an excessive repository of children's ID documents.
 
-### 11.3. Người ở quan hệ lệ thuộc
+### 11.3. Individuals in Dependent Relationships
 
-Nhân viên trong quan hệ lao động, học sinh với nhà trường hoặc người nhận dịch vụ thiết yếu có thể khó từ chối một yêu cầu thông tin. Đánh giá **sự tự nguyện của lựa chọn**, tính cần thiết và cơ sở xử lý phải xét mất cân bằng quyền lực trong bối cảnh luật áp dụng. Không dùng checkbox chung như bằng chứng chắc chắn rằng cá nhân đã có lựa chọn thực chất.
+Employees in an employment relationship, students with a school, or recipients of essential services may find it hard to refuse an information request. Assessing **voluntariness of choice**, necessity, and processing basis must account for power imbalances under applicable law. Do not treat a generic checkbox as conclusive proof that the individual had a genuine choice.
 
-### 11.4. Không thu dữ liệu nhạy cảm chỉ để “đề phòng”
+### 11.4. Do Not Collect Sensitive Data "Just in Case"
 
-Ví dụ thu toàn bộ hồ sơ sức khỏe “để hỗ trợ tốt hơn nếu sau này có sự cố” khi dịch vụ chỉ cần xác nhận một điều kiện đơn giản có thể vượt mức cần thiết. Thực hành ưu tiên là **không thu, giảm chi tiết, thu theo thời điểm cần, giới hạn phạm vi và có kế hoạch xóa**.
+For example, collecting full health records "to provide better support if an incident happens later" when the service only needs confirmation of a simple condition may exceed necessity. Priority practice is **do not collect, reduce detail, collect when needed, limit scope, and plan deletion**.
 
-## 12. Dữ liệu của người thứ ba được cung cấp qua chủ thể khác
+## 12. Third-Party Data Provided Through Another Subject
 
-### 12.1. Các trường hợp phổ biến
+### 12.1. Common Scenarios
 
-Một người dùng có thể nhập dữ liệu liên quan đến người khác khi:
+A user may enter data relating to another person when:
 
-- Đặt hàng cho người nhận quà.
-- Gửi lời mời bạn bè, người thân hoặc đồng nghiệp.
-- Tải lên ảnh nhóm hoặc danh sách liên hệ.
-- Điền người liên hệ khẩn cấp.
-- Gửi báo cáo sự cố có tên người bị ảnh hưởng.
-- Đề nghị thanh toán thay hoặc hỗ trợ tài khoản của người khác.
-- Nộp đơn tuyển dụng có người tham chiếu.
+- Ordering for a gift recipient.
+- Sending invitations to friends, relatives, or colleagues.
+- Uploading group photos or contact lists.
+- Filling in an emergency contact.
+- Submitting an incident report naming affected individuals.
+- Requesting payment on behalf of or support for someone else's account.
+- Submitting a job application with references.
 
-Đây là điểm dễ bỏ sót vì trường dữ liệu được nhập **trực tiếp từ người đang sử dụng ứng dụng**, nhưng **dữ liệu có thể liên quan đến một chủ thể khác**.
+This is easily overlooked because the field is entered **directly by the person using the app**, yet **the data may relate to another data subject**.
 
-### 12.2. Những câu hỏi bắt buộc xem xét
+### 12.2. Mandatory Questions to Consider
 
-1. Người nhập là ai, người được nhắc đến là ai?
-2. Có cần thu dữ liệu của người thứ ba để thực hiện chức năng không?
-3. Người nhập có thẩm quyền hoặc căn cứ phù hợp để cung cấp dữ liệu không?
-4. Tổ chức có nghĩa vụ thông tin riêng cho người được nhắc đến không, và trong trường hợp nào?
-5. Dữ liệu có bị dùng lại cho tiếp thị, lập hồ sơ hoặc mục đích ngoài giao dịch không?
-6. Có thể giảm dữ liệu, ví dụ thay vì tự tải toàn bộ danh bạ thì chỉ gửi một lời mời qua cơ chế ít dữ liệu hơn không?
-7. Nếu cá nhân liên quan thực hiện quyền, hệ thống xác định được nguồn và vai trò của họ không?
+1. Who is the person entering the data, and who is the person mentioned?
+2. Is third-party data required to perform the function?
+3. Does the submitter have authority or an appropriate basis to provide the data?
+4. Does the organization have separate information obligations toward the mentioned individual, and in what cases?
+5. Will the data be reused for marketing, profiling, or non-transactional purposes?
+6. Can data be minimized—for example, sending an invite via a lower-data mechanism instead of uploading the entire address book?
+7. If the concerned individual exercises rights, can the system identify their source and role?
 
-Không mặc định “người mua đã đồng ý” cho phép tổ chức đưa số điện thoại người nhận vào chiến dịch quảng cáo.
+Do not assume "the buyer consented" permits adding the recipient's phone number to an ad campaign.
 
-### 12.3. Thiết kế an toàn cho người nhận hàng
+### 12.3. Safe Design for Delivery Recipients
 
-Tại bước giao hàng, chỉ hỏi thông tin cần cho việc giao. Trường “Số điện thoại người nhận” có thể cần theo dịch vụ vận chuyển cụ thể; cần xem liệu có cách thay thế hợp lý không. Không tự dùng số đó để:
+At the delivery step, ask only for information needed for delivery. A "Recipient phone number" field may be required by a specific carrier; check if a reasonable alternative exists. Do not automatically use that number to:
 
-- Tạo tài khoản người nhận.
-- Gửi quảng cáo.
-- Tra cứu hồ sơ từ nguồn khác.
-- Kết hợp thành điểm đánh giá.
-- Chia sẻ với vendor ngoài mục đích.
+- Create a recipient account.
+- Send advertisements.
+- Look up profiles from other sources.
+- Combine into an evaluation score.
+- Share with out-of-purpose vendors.
 
-Những hoạt động khác phải được đánh giá **độc lập**.
+Other activities must be evaluated **independently**.
 
-### 12.4. Không cấm mọi dữ liệu về người khác một cách máy móc
+### 12.4. Do Not Mechanically Ban All Data About Others
 
-Một số giao dịch thực sự cần thông tin người nhận, người bảo hộ hoặc người đại diện. Vấn đề không phải luôn từ chối thu, mà là **giới hạn đúng nhu cầu, minh bạch trong điều kiện luật định, bảo vệ người thứ ba và kiểm soát cách dùng tiếp**.
+Some transactions genuinely require recipient, guardian, or representative information. The issue is not always refusing collection, but **limiting to true need, ensuring transparency within legal conditions, protecting third parties, and controlling downstream use**.
 
-## 13. Chất lượng và độ chính xác của dữ liệu trực tiếp
+## 13. Quality and Accuracy of Directly Collected Data
 
-### 13.1. Người tự khai vẫn có thể nhập sai
+### 13.1. Self-Reported Data Can Still Be Wrong
 
-Dữ liệu trực tiếp không tự chính xác: người dùng có thể gõ nhầm email, số điện thoại cũ, địa chỉ không đầy đủ hoặc chọn nhầm tháng/ngày. Thiết kế nên giúp:
+Direct data is not automatically accurate: users can mistype emails, enter old phone numbers, give incomplete addresses, or swap month/day. Design should help:
 
-- Thấy rõ kiểu thông tin cần nhập.
-- Kiểm tra cú pháp ở mức hợp lý.
-- Xem lại trước bước không thể đảo ngược.
-- Sửa sau khi gửi, theo phạm vi phù hợp.
-- Phân biệt “chưa cung cấp” với “không áp dụng”.
-- Hiển thị ngày/tháng, đơn vị, tiền tệ và định dạng địa phương rõ ràng.
+- Clearly show the expected format of information.
+- Validate syntax at a reasonable level.
+- Review before irreversible steps.
+- Edit after submission, within an appropriate scope.
+- Distinguish "not provided" from "not applicable."
+- Clearly display day/month, units, currency, and local formats.
 
-### 13.2. Validation không phải giấy phép thu nhiều hơn
+### 13.2. Validation Is Not a License to Collect More
 
-Để kiểm tra email có đúng cú pháp, không cần thu thêm nghề nghiệp hoặc địa chỉ nhà. Để xác minh một nhóm tuổi, không nhất thiết phải giữ bản sao giấy tờ đầy đủ nếu phương pháp khác đủ theo nghĩa vụ áp dụng.
+To check email syntax, there is no need to also collect occupation or home address. To verify an age group, keeping a full ID document copy is not necessarily required if another method suffices under applicable obligations.
 
-Khi xây validation, phải xem:
+When building validation, examine:
 
-| Kiểm tra | Giá trị | Rủi ro nếu triển khai không phù hợp |
+| Check | Value | Risk If Implemented Inappropriately |
 | --- | --- | --- |
-| Cú pháp email | Phát hiện lỗi nhập thông thường | Xác minh “email tồn tại” bằng cách gửi dữ liệu cho nhà cung cấp không được đánh giá |
-| Chuẩn hóa số điện thoại | Hạn chế lỗi vùng/quốc gia | Tự thu vị trí hoặc thông tin khác không cần |
-| Ngày tháng | Tránh nhầm ngày/tháng | Mặc định ghi ngày sinh chính xác dù chỉ cần tuổi |
-| Chống nhập lặp | Giảm dữ liệu trùng không cần | Ghép hồ sơ sai người chỉ vì cùng tên |
-| Kiểm tra tệp độc hại | Bảo vệ hệ thống nhận upload | Chuyển tệp cá nhân tới bên phân tích không phù hợp mà không đánh giá |
+| Email syntax | Detects common typing errors | Verifying "email exists" by sending data to an unassessed provider |
+| Phone normalization | Reduces region/country errors | Unnecessarily collecting location or extra details |
+| Dates | Avoids day/month confusion | Recording exact birth date by default when only age is needed |
+| Duplicate prevention | Reduces unnecessary duplicate data | Merging profiles of different people just because names match |
+| Malicious file checks | Protects upload-receiving systems | Forwarding personal files to unsuitable analyzers without assessment |
 
-### 13.3. Nguồn gốc và khả năng đính chính
+### 13.3. Provenance and Rectifiability
 
-Hồ sơ nên biết:
+Records should track:
 
-- Trường được khai ở kênh nào và mục đích nào.
-- Khi nào được tạo/cập nhật ở mức cần thiết.
-- Giá trị là **người dùng khai**, **xác minh**, **quan sát** hay **suy luận**.
-- Khi nào phải đối chiếu lại hoặc cho chủ thể sửa.
-- Bên nhận nào cần nhận thông tin sửa đổi trong những điều kiện luật áp dụng.
+- Which channel and purpose the field was declared under.
+- When it was created/updated at the needed granularity.
+- Whether the value is **user-declared**, **verified**, **observed**, or **inferred**.
+- When it must be reconciled or editable by the subject.
+- Which recipients must receive corrections under applicable law.
 
-Không nên giữ toàn bộ lịch sử giá trị cũ vô thời hạn nếu không còn mục đích hợp lệ. Trường ghi nguồn cần phù hợp mục đích kiểm chứng, hạn lưu và quyền của cá nhân.
+Do not retain full historical values indefinitely if no valid purpose remains. Source-tracking fields must align with verification needs, retention limits, and individual rights.
 
-### 13.4. Không biến “dữ liệu do người dùng tự khai” thành kết luận tuyệt đối
+### 13.4. Do Not Turn "Self-Declared Data" into Absolute Fact
 
-Thông tin do người dùng nhập không tự chứng minh họ là chủ của số điện thoại, địa chỉ hoặc email được nhập. Trong bối cảnh có hậu quả đáng kể, có thể cần xác minh phù hợp trước khi dùng thông tin để giao hàng, chuyển tiền, cung cấp dữ liệu cá nhân hoặc liên hệ với người khác.
+Information entered by a user does not by itself prove they own the entered phone number, address, or email. In contexts with significant consequences, appropriate verification may be needed before using the information to deliver goods, transfer funds, disclose personal data, or contact another person.
 
-## 14. Bảo vệ an toàn tại điểm thu
+## 14. Securing the Point of Collection
 
-### 14.1. Điểm thu là một ranh giới tin cậy
+### 14.1. The Point of Collection Is a Trust Boundary
 
-Biểu mẫu, ứng dụng di động, API và hệ thống hỗ trợ là nơi dữ liệu cá nhân đi từ thiết bị hoặc người dùng vào một hệ thống xử lý. Cần bảo vệ:
+Forms, mobile apps, APIs, and support systems are where personal data moves from a device or user into a processing system. Protect:
 
-- **Đường truyền** và endpoint tiếp nhận.
-- **Quyền truy cập** theo tài khoản/đối tượng/tenant.
-- **Tính toàn vẹn** của dữ liệu nhập, chống giả mạo thao tác.
-- **Khả năng xử lý an toàn** tệp và nội dung tự do.
-- **Giới hạn dữ liệu** được ghi ở log, analytics, crash report.
-- **Bảo vệ trước tự động hóa/lạm dụng** đối với tài khoản và hồ sơ.
-- **Dữ liệu lưu nháp hoặc tạm** trước khi hoàn tất biểu mẫu.
+- **Transport** and ingestion endpoints.
+- **Access rights** per account/object/tenant.
+- **Integrity** of submitted data, preventing action spoofing.
+- **Safe handling** of files and free-text content.
+- **Data limits** recorded in logs, analytics, and crash reports.
+- **Anti-automation/abuse defenses** for accounts and profiles.
+- **Draft or temporary data** prior to form completion.
 
-### 14.2. Những kiểm soát kỹ thuật thường cần
+### 14.2. Commonly Needed Technical Controls
 
-| Lớp | Kiểm soát cần xem xét | Rủi ro nếu bỏ qua |
+| Layer | Control to Consider | Risk If Omitted |
 | --- | --- | --- |
-| Giao diện | Chỉ hiện trường cần, không tự điền trường nhạy cảm ngoài nhu cầu | Thu quá mức, nhập sai |
-| Truyền | Kênh TLS, endpoint đáng tin cậy và kiểm tra chứng chỉ phù hợp | Dữ liệu bị đọc/sửa trên đường truyền |
-| Server | Validate và allowlist field, kiểm soát schema | Khách gửi thêm trường mà server vẫn lưu |
-| Quyền | Kiểm tra tài khoản và object/tenant tại backend | Ghi dữ liệu vào tài khoản khác |
-| Tệp | Giới hạn loại/kích thước, kiểm tra nội dung độc hại, sandbox phù hợp | Tệp độc hại hoặc dữ liệu ngoài phạm vi |
-| Log | Redact/loại dữ liệu nhạy cảm và token | Tạo kho dữ liệu cá nhân thứ cấp |
-| API | Giới hạn yêu cầu, chống lạm dụng, chống enumeration | Thu/gửi dữ liệu giả mạo hoặc dò thông tin tài khoản |
-| Tạm lưu | TTL, phân quyền, bảo vệ dữ liệu nháp và upload chưa gửi | Dữ liệu tồn tại ngoài kỳ vọng |
-| Vendor | Cấu hình quyền, mục đích, nơi nhận và hạn lưu | Chia sẻ ngoài luồng được đánh giá |
-| Giám sát | Phát hiện lỗi, truy cập bất thường và sự kiện lộ dữ liệu | Không biết dữ liệu đang bị xử lý sai |
+| UI | Show only needed fields, do not auto-fill sensitive fields beyond need | Over-collection, erroneous input |
+| Transport | TLS channels, trusted endpoints, appropriate certificate checks | Data read/modified in transit |
+| Server | Validate and field allowlist, schema control | Client sends extra fields that server still saves |
+| Authorization | Verify account and object/tenant on backend | Writing data into someone else's account |
+| Files | Type/size limits, malware checks, appropriate sandbox | Malicious files or out-of-scope data |
+| Logs | Redact/omit sensitive data and tokens | Creating a secondary personal data store |
+| API | Rate limits, anti-abuse, anti-enumeration | Fake data collection/submission or account probing |
+| Temporary storage | TTL, access control, protection for drafts and unsubmitted uploads | Data persists beyond expectations |
+| Vendor | Configure permissions, purpose, destination, and retention | Sharing outside assessed flows |
+| Monitoring | Detect errors, anomalous access, and data exposure events | Unaware of improper data processing |
 
-Không có một bộ điều khiển “mặc định đúng” cho mọi loại biểu mẫu. Cần đánh giá rủi ro theo dữ liệu, người dùng, hệ thống và hoạt động.
+There is no single "default right" control set for every form. Risks must be assessed by data, users, systems, and activities.
 
-### 14.3. Frontend validation không thay thế server validation
+### 14.3. Frontend Validation Does Not Replace Server Validation
 
-Người dùng hoặc tác nhân ngoài có thể gọi thẳng API mà không qua giao diện. Nếu biểu mẫu chỉ hiển thị tên/email nhưng backend nhận cả trường **contacts**, **deviceFingerprint** hoặc **internalNotes** không được phê duyệt, thiết kế thu tối thiểu chỉ trên UI là chưa đủ.
+Users or external actors can call the API directly bypassing the UI. If a form only displays name/email while the backend accepts unapproved **contacts**, **deviceFingerprint**, or **internalNotes** fields, minimal collection on the UI alone is insufficient.
 
-Server cần có **schema cho phép cụ thể**, không tự ghi mọi thuộc tính từ request body vào database.
+The server needs a **specific allowlisted schema**, rather than automatically writing every property from the request body to the database.
 
-### 14.4. Tránh log payload nhạy cảm
+### 14.4. Avoid Logging Sensitive Payloads
 
-Các lỗi phổ biến:
+Common mistakes:
 
-- Log toàn bộ request body chứa tên, số điện thoại, địa chỉ hoặc sức khỏe.
-- Ghi session token và mã xác thực vào debug log.
-- Gửi URL query string có email sang analytics.
-- Gửi ảnh tệp đính kèm cho công cụ báo lỗi bên ngoài.
-- Lưu request trong APM với thời hạn dài hơn dữ liệu nguồn.
+- Logging the full request body containing name, phone, address, or health details.
+- Writing session tokens and verification codes into debug logs.
+- Sending URL query strings containing emails to analytics.
+- Sending attachment images to external error reporting tools.
+- Retaining requests in APM longer than the source data.
 
-Nên ghi mã yêu cầu, mã lỗi, thời gian, tên endpoint, chỉ số và thông tin kỹ thuật được tối thiểu hóa. Nếu phải kiểm tra dữ liệu thật trong trường hợp đặc biệt, cần **thẩm quyền, thời hạn, kênh và bảo vệ tương xứng**.
+Log request IDs, error codes, timestamps, endpoint names, metrics, and minimized technical details instead. If inspecting real data is necessary in exceptional cases, require **authority, time limits, channels, and proportionate safeguards**.
 
-### 14.5. Thu thập không thành công cũng có thể tạo dữ liệu
+### 14.5. Incomplete Collection Can Still Create Data
 
-Người dùng tải CV lên nhưng sau đó bỏ form. Tệp có thể đã được lưu trong object storage, thumbnail, queue scan và công cụ kiểm tra. Hệ thống phải biết **khi nào, vì sao và theo tiêu chí nào** xóa dữ liệu chưa hoàn tất.
+A user uploads a CV and then abandons the form. The file may already have been saved in object storage, thumbnails, scan queues, and inspection tools. The system must know **when, why, and by what criteria** to delete incomplete data.
 
-## 15. Mô hình luồng thu trực tiếp
+## 15. Direct Collection Flow Model
 
-Một biểu mẫu thu trực tiếp có thể được minh họa như sau:
+A direct collection form can be illustrated as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Chủ thể dữ liệu] --> B[Biểu mẫu hoặc giao diện hỗ trợ]
-    B --> C[Thông tin tại điểm thu và lựa chọn phù hợp]
-    C --> D[Client validation và kiểm soát dữ liệu hiển thị]
-    D --> E[API thu thập bảo vệ bằng TLS]
-    E --> F[Server: xác thực, scope và allowlist]
-    F --> G[Data store theo mục đích]
-    F --> H[Log tối thiểu, không chứa payload nhạy cảm]
-    G --> I[Luồng nghiệp vụ đã được phê duyệt]
-    I --> J[Nhà xử lý hoặc bên nhận đúng phạm vi]
-    G --> K[Retention, đính chính, quyền và xóa]
+    A[Data Subject] --> B[Form or Support Interface]
+    B --> C[Point-of-Collection Notice and Appropriate Choice]
+    C --> D[Client Validation and Displayed Data Control]
+    D --> E[Collection API Protected by TLS]
+    E --> F[Server: Auth, Scope, and Allowlist]
+    F --> G[Purpose-Scoped Data Store]
+    F --> H[Minimal Logs Without Sensitive Payloads]
+    G --> I[Approved Business Flow]
+    I --> J[Scoped Processor or Recipient]
+    G --> K[Retention, Rectification, Rights, and Deletion]
     J --> K
 ~~~
 
-**Giới hạn sơ đồ:** Không phải mọi hoạt động luôn yêu cầu một hành vi “chọn đồng ý”. Nút “lựa chọn phù hợp” thể hiện việc đánh giá điều kiện xử lý theo mục đích và luật áp dụng; một số luồng có thể cần thông tin, cơ sở hợp đồng hoặc điều kiện khác. Đồng thời, các SDK bên thứ ba có thể thu trực tiếp trước khi API của tổ chức nhận được dữ liệu, nên phải kiểm tra luồng thực tế ngoài sơ đồ.
+**Diagram Limitations:** Not every activity always requires an "opt-in consent action." The "Appropriate Choice" node represents assessing processing conditions by purpose and applicable law; some flows may rely on notice, contractual basis, or other conditions. Additionally, third-party SDKs may collect directly before the organization's API receives data, so actual flows outside the diagram must be inspected.
 
-### 15.1. Bản đồ nguồn, đích và bản sao
+### 15.1. Source, Destination, and Copy Map
 
-| Điểm | Dữ liệu có thể hiện diện | Câu hỏi privacy |
+| Point | Data Potentially Present | Privacy Question |
 | --- | --- | --- |
-| Trình duyệt/app | Dữ liệu người dùng nhập, state/nháp | Có lưu ở local storage hoặc gửi telemetry không? |
-| API gateway | Request metadata, IP, headers, body | Log gì, TTL bao lâu, ai truy cập? |
-| Backend | Các trường trong allowlist | Có nhận trường ngoài schema không? |
-| Database nguồn | Hồ sơ đã xác định mục đích | Có nhãn nguồn, thời điểm, retention không? |
-| Event bus | Sự kiện nghiệp vụ và ID | Có gửi quá nhiều trường cho consumer không? |
-| Analytics | Sự kiện/định danh và thuộc tính | Mục đích, điều kiện, bên nhận có phù hợp không? |
-| Vendor | Dữ liệu để thực hiện dịch vụ | Vai trò, hợp đồng, nơi lưu, xóa và chia sẻ tiếp |
-| Backup/log | Bản sao vận hành và kiểm chứng | Hạn lưu, truy cập, cơ chế phục hồi/xóa phù hợp? |
+| Browser/app | User-entered data, state/drafts | Stored in local storage or sent via telemetry? |
+| API gateway | Request metadata, IP, headers, body | What is logged, TTL duration, who has access? |
+| Backend | Allowlisted fields | Accepts out-of-schema fields? |
+| Source database | Purpose-defined record | Has source label, timestamp, retention? |
+| Event bus | Business events and IDs | Sends too many fields to consumers? |
+| Analytics | Events/identifiers and properties | Are purpose, conditions, and recipients appropriate? |
+| Vendor | Data for service execution | Role, contract, storage location, deletion, onward sharing |
+| Backup/logs | Operational and audit copies | Appropriate retention, access, restore/deletion mechanisms? |
 
-Định nghĩa “thu trực tiếp” không chấm dứt tại API đầu tiên. Phải biết **dữ liệu đi đâu sau khi được nhập** để có thể thông báo minh bạch và thực hiện quyền của cá nhân.
+Defining "direct collection" does not end at the first API. One must know **where data goes after entry** to provide transparent notice and fulfill individual rights.
 
-## 16. Quản trị danh mục trường và data contract
+## 16. Field Catalog and Data Contract Governance
 
-### 16.1. Mỗi trường nên có “hồ sơ lý do thu”
+### 16.1. Each Field Should Have a "Collection Rationale Record"
 
-Một data dictionary không chỉ ghi kiểu dữ liệu. Nó nên ghi:
+A data dictionary does more than document data types. It should record:
 
-- **Tên trường** và ý nghĩa.
-- **Nguồn thu**: người dùng khai, quan sát, bên thứ ba, suy luận.
-- **Chủ thể liên quan**: người mua, người nhận, nhân viên, người học...
-- **Mục đích cụ thể** và mức cần thiết.
-- **Bắt buộc/tùy chọn/theo ngữ cảnh** ở thao tác nào.
-- **Cơ sở/điều kiện xử lý** đã được đầu mối phụ trách xem.
-- **Thông báo/lựa chọn** tương ứng tại điểm thu.
-- **Hệ thống nguồn, bên nhận và luồng biến đổi**.
-- **Thời hạn lưu hoặc tiêu chí xác định**.
-- **Cách sửa, xóa, xuất hoặc giới hạn** theo quyền.
-- **Chủ sở hữu trường và mốc rà soát**.
+- **Field name** and meaning.
+- **Collection source**: user-declared, observed, third-party, inferred.
+- **Subject concerned**: buyer, recipient, employee, learner...
+- **Specific purpose** and necessity level.
+- **Required/optional/contextual** in which operation.
+- **Processing basis/conditions** reviewed by the responsible lead.
+- **Corresponding notice/choice** at the point of collection.
+- **Source system, recipients, and transformation flows**.
+- **Retention period or determination criteria**.
+- **How to rectify, erase, export, or restrict** per rights.
+- **Field owner and review milestone**.
 
-### 16.2. Ví dụ ma trận cho ứng dụng học tập
+### 16.2. Example Matrix for a Learning App
 
-| Trường | Nguồn và thời điểm | Mục đích | Phân loại giao diện | Kiểm soát |
+| Field | Source and Timing | Purpose | UI Classification | Controls |
 | --- | --- | --- | --- | --- |
-| email | Người học nhập lúc đăng ký | Định danh tài khoản, xác nhận/quản lý truy cập | Có thể bắt buộc cho mô hình đăng nhập email | Xác minh phù hợp, không tự bật tiếp thị |
-| displayName | Người học chọn lúc đăng ký hoặc sau | Cách hiển thị trong giao diện | Có thể tùy chọn hoặc dùng tên mặc định | Dễ sửa, không tự công khai tên thật |
-| shippingAddress | Người mua nhập lúc chọn giao hàng | Giao hàng vật lý | Theo ngữ cảnh | Chỉ gửi cho dịch vụ giao phù hợp, hạn lưu |
-| dateOfBirth | Chỉ khi có nhu cầu được chứng minh | Xác định điều kiện độ tuổi cụ thể | Không mặc định bắt buộc | Cân nhắc tuổi/băng tuổi hoặc bằng chứng ít dữ liệu |
-| learningEvent | Quan sát khi học | Tiếp tục bài học/ghi tiến độ | Thu theo hoạt động; không phải ô biểu mẫu | Data catalog, thông tin phù hợp và quyền |
-| inferredInterest | Hệ thống phân tích | Gợi ý/cá nhân hóa nếu có | Dữ liệu suy luận, không phải dữ liệu khai trực tiếp | Phân tích mục đích và quyền/điều kiện riêng |
-| marketingChoice | Người dùng thực hiện lựa chọn | Quản lý mục đích tiếp thị | Lựa chọn riêng khi phù hợp | Ghi trạng thái/phạm vi và đồng bộ thực tế |
+| email | Learner enters at signup | Account ID, verification/access management | Can be required for email-login model | Appropriate verification, do not auto-enable marketing |
+| displayName | Learner chooses at signup or later | Display name in UI | Optional or default name | Easy to edit, do not auto-publish real name |
+| shippingAddress | Buyer enters when selecting delivery | Physical delivery | Contextual | Send only to appropriate carrier, retention limit |
+| dateOfBirth | Only when a proven need exists | Determine specific age conditions | Not required by default | Consider age/age-band or less-data evidence |
+| learningEvent | Observed while learning | Resume lesson/record progress | Activity-based; not a form input | Data catalog, appropriate notice, and rights |
+| inferredInterest | System analytics | Recommendations/personalization if present | Inferred data, not directly declared | Separate purpose and rights/conditions analysis |
+| marketingChoice | User takes choice action | Manage marketing purpose | Separate choice when appropriate | Record state/scope and sync in practice |
 
-Bảng là **ví dụ theo một thiết kế giả định**, không tuyên bố các trường bắt buộc theo luật. Ngay cả email cũng có thể không cần cho một dịch vụ dùng tài khoản ẩn danh hoặc hoạt động không có tài khoản.
+This table is an **example for a hypothetical design**, not a claim of legally mandated fields. Even email may be unnecessary for a service using anonymous accounts or accountless activity.
 
-### 16.3. Lưu dấu thông tin và lựa chọn mà không lưu quá mức
+### 16.3. Recording Notice and Choice Evidence Without Over-Collecting
 
-Một tổ chức có thể cần bằng chứng rằng tại thời điểm thu, người dùng đã được hiển thị thông tin và thực hiện lựa chọn phù hợp. Chỉ nên ghi những dữ kiện cần chứng minh như:
+An organization may need evidence that at the time of collection, the user was shown information and made an appropriate choice. Record only necessary facts such as:
 
-- Phiên bản thông báo hoặc màn hình.
-- Mục đích và trạng thái lựa chọn liên quan.
-- Thời điểm và kênh.
-- Định danh tham chiếu phù hợp.
-- Trạng thái rút lại/thay đổi khi có.
+- Notice or screen version.
+- Relevant purpose and choice state.
+- Timestamp and channel.
+- Appropriate reference identifier.
+- Withdrawal/change status when applicable.
 
-Không nhất thiết phải chụp màn hình chứa toàn bộ hồ sơ cá nhân mỗi lần người dùng bấm nút. **Lịch sử consent hoặc thông báo cũng là dữ liệu cần được quản trị và bảo vệ**.
+There is no need to capture a screenshot containing the entire personal profile every time a user clicks a button. **Consent or notice history is itself data that needs governance and protection.**
 
-## 17. Thu trực tiếp rồi dữ liệu đi đâu?
+## 17. Where Does Data Go After Direct Collection?
 
-### 17.1. Đối chiếu từng mục đích với xử lý tiếp theo
+### 17.1. Mapping Each Purpose to Subsequent Processing
 
-Sau khi nhập địa chỉ giao:
+After entering a shipping address:
 
-1. Hệ thống lưu tạm trong giỏ hàng.
-2. Khi xác nhận đơn, địa chỉ được ghi vào hồ sơ đơn.
-3. Dữ liệu cần thiết được chia sẻ với đơn vị giao nhận theo quy trình.
-4. Bộ phận hỗ trợ có thể truy cập trong phạm vi xử lý khiếu nại.
-5. Một số chứng từ/hồ sơ có thể tiếp tục được giữ theo nghĩa vụ phù hợp.
-6. Các bản sao ở cache, log hoặc vendor có vòng đời cần kiểm tra.
-7. Nếu người dùng muốn sửa hoặc xóa, cần xác định dữ liệu/hoạt động thuộc phạm vi yêu cầu.
+1. System temporarily stores it in the cart.
+2. On order confirmation, address is written to the order record.
+3. Necessary data is shared with the delivery carrier per workflow.
+4. Support may access it within complaint-handling scope.
+5. Some vouchers/records may continue to be kept per appropriate obligations.
+6. Copies in cache, logs, or vendors have lifecycles requiring review.
+7. If the user requests correction or deletion, determine data/activities within request scope.
 
-Đây không còn là một thao tác nhập liệu đơn lẻ. **Mọi luồng sau thu phải bảo toàn giới hạn mục đích và điều kiện liên quan**.
+This is no longer a single input operation. **Every post-collection flow must preserve purpose limitation and related conditions.**
 
-### 17.2. Sử dụng cho mục đích mới
+### 17.2. Use for a New Purpose
 
-Ví dụ nhóm sản phẩm muốn dùng địa chỉ giao cũ để phân tích nơi sinh sống và bán sản phẩm theo khu vực. Đó có thể là **mục đích khác với giao đơn**. Cần đánh giá tính phù hợp, thông báo và cơ sở/điều kiện theo luật; không tự suy “khách đã cung cấp thì tổ chức có thể dùng bất kỳ cách nào”.
+Suppose the product team wants to use old shipping addresses to analyze residential areas and sell products regionally. That may be a **different purpose from order delivery**. Suitability, notice, and legal basis/conditions must be evaluated; do not assume "because the customer provided it, the organization can use it any way."
 
-### 17.3. Dữ liệu rời sản phẩm qua đường ít được chú ý
+### 17.3. Data Leaving the Product Through Overlooked Paths
 
-Các đường thường bị bỏ qua:
+Commonly missed paths:
 
-- Error/observability platform nhận body của request.
-- SDK quảng cáo nhận event chứa email đã băm hoặc ID liên kết.
-- Tệp CSV export thủ công gửi qua email.
-- Chatbot bên ngoài nhận nội dung form để gợi ý trả lời.
-- Hệ thống fraud nhận thêm trường không cần.
-- Dashboard BI tổng hợp nhưng còn bảng chi tiết theo định danh.
+- Error/observability platform receiving request bodies.
+- Ad SDK receiving events containing hashed emails or linkable IDs.
+- Manual CSV exports sent over email.
+- External chatbot receiving form content to suggest replies.
+- Fraud system receiving unnecessary extra fields.
+- Aggregated BI dashboard still containing identifiable detail tables.
 
-Việc hash hoặc đặt tên “metadata” **không mặc định biến dữ liệu thành vô danh**. Cần xem khả năng liên kết lại cá nhân.
+Hashing or labeling something "metadata" **does not make it anonymous by default**. Re-linkability to individuals must be evaluated.
 
-## 18. Retention, sửa và xóa từ lúc thiết kế thu
+## 18. Retention, Rectification, and Erasure Built into Collection Design
 
-### 18.1. Không chờ dữ liệu đầy kho mới hỏi khi nào xóa
+### 18.1. Do Not Wait Until Storage Is Full to Ask When to Delete
 
-Ngay khi yêu cầu trường dữ liệu, người thiết kế nên ghi:
+Right when requesting a data field, the designer should document:
 
-- Dùng trong giai đoạn nào?
-- Khi giao dịch, hỗ trợ hoặc mục đích kết thúc thì dữ liệu còn cần gì?
-- Có nghĩa vụ giữ hồ sơ cụ thể không?
-- Có thể lưu dạng ít chi tiết hơn sau một mốc không?
-- Những bản sao ở log, analytics, cache, queue và vendor sẽ ra sao?
-- Khi cá nhân thực hiện quyền, ai tìm và xử lý dữ liệu?
+- During which phase is it used?
+- When the transaction, support, or purpose ends, what remains needed?
+- Is there a specific record-keeping obligation?
+- Can it be stored in less detailed form after a milestone?
+- What happens to copies in logs, analytics, cache, queues, and vendors?
+- When an individual exercises rights, who locates and processes the data?
 
-Thời hạn lưu cần xuất phát từ **mục đích và nghĩa vụ**, không mặc định “vĩnh viễn để cải thiện sản phẩm”.
+Retention periods must stem from **purpose and obligations**, not default to "forever to improve the product."
 
-### 18.2. Thu trong biểu mẫu bỏ dở
+### 18.2. Collection in Abandoned Forms
 
-Khi người dùng bắt đầu nhưng không hoàn tất biểu mẫu:
+When a user starts but does not complete a form:
 
-- Dữ liệu có được autosave chưa?
-- Có upload tệp lên server trước khi gửi không?
-- Có cần lưu nháp để người dùng tiếp tục không?
-- Có giới hạn thời gian và cơ chế xóa không?
-- Người dùng có được thông tin về việc lưu nháp phù hợp không?
-- Có hoạt động tiếp thị dựa trên nháp bị bỏ dở không, và điều kiện xử lý là gì?
+- Is data already autosaved?
+- Are files uploaded to the server before submission?
+- Is draft saving needed for the user to resume?
+- Are there time limits and deletion mechanisms?
+- Is the user appropriately informed about draft saving?
+- Is marketing conducted based on abandoned drafts, and under what processing conditions?
 
-Các luồng “khách đã bỏ qua bước cuối” vẫn cần được đánh giá: **dữ liệu đã phát sinh trước khi gửi có thể là dữ liệu cá nhân đã thu**.
+"Customer abandoned the final step" flows still require evaluation: **data generated before submission can be collected personal data**.
 
-### 18.3. Quyền sửa và độ chính xác
+### 18.3. Right to Rectification and Accuracy
 
-Một hệ thống chỉ cho người dùng nhập địa chỉ một lần, sau đó không sửa được, có thể gây lỗi khi giao hàng hoặc giữ dữ liệu cũ không chính xác. Cần cơ chế cập nhật ở nguồn và xác định bản ghi lịch sử nào vẫn cần giữ nguyên theo nghĩa vụ riêng.
+A system that lets a user enter an address only once and never edit it can cause delivery errors or keep inaccurate legacy data. Provide a source update mechanism and identify which historical records must remain unchanged under separate obligations.
 
-### 18.4. Xóa không đồng nghĩa vô hiệu hóa tài khoản
+### 18.4. Deletion Does Not Equal Account Deactivation
 
-Đóng tài khoản có thể chỉ khóa đăng nhập. Dữ liệu có thể còn ở CRM, lịch sử giao dịch, log và nhà cung cấp. Khi nhận yêu cầu xóa, Support/Operations phải theo quy trình xác định phạm vi, ngoại lệ, kiểm chứng và phản hồi đúng thực tế.
+Closing an account may only lock login. Data can remain in CRM, transaction history, logs, and vendors. Upon receiving an erasure request, Support/Operations must follow a process determining scope, exceptions, verification, and truthful response.
 
-### 18.5. Không tái tạo dữ liệu đã được xử lý
+### 18.5. Do Not Recreate Already Processed Data
 
-Một job đồng bộ cũ có thể ghi lại email sau khi người dùng đã yêu cầu xóa hoặc đổi lựa chọn. Thiết kế phải xem replay event, backup restore, queue retry, connector vendor và các chỉ mục tìm kiếm. Một lệnh xóa thành công ở database chính **không chứng minh mọi luồng đã dừng**.
+An old sync job may re-write an email after a user requested deletion or changed preferences. Design must examine event replay, backup restore, queue retries, vendor connectors, and search indexes. One successful delete in the primary database **does not prove all flows have stopped**.
 
-## 19. Thông báo khi thay đổi việc thu thập
+## 19. Notice When Changing Collection
 
-### 19.1. Thay đổi nhỏ về giao diện có thể là thay đổi lớn về privacy
+### 19.1. Small UI Changes Can Be Major Privacy Changes
 
-Một bản cập nhật thêm:
+An update adding:
 
-- Trường số điện thoại bắt buộc mới.
-- Yêu cầu vị trí chính xác thay cho chọn thành phố.
-- SDK analytics theo dõi chi tiết thao tác.
-- Ghi âm hoặc chuyển giọng nói thành văn bản trong hỗ trợ.
-- Chia sẻ dữ liệu cho nhà cung cấp mới.
-- Tự động kết hợp hồ sơ giữa nhiều sản phẩm.
+- A new required phone number field.
+- Precise location instead of city selection.
+- An analytics SDK tracking detailed actions.
+- Call recording or speech-to-text transcription in support.
+- Sharing data with a new provider.
+- Automatic profile merging across products.
 
-có thể thay đổi **loại dữ liệu, mục đích, bên nhận, mức rủi ro và kỳ vọng người dùng**. Không được xem thay đổi chỉ vì nó “không ảnh hưởng trang thanh toán” hoặc “chỉ thêm vài thuộc tính vào event”.
+can alter **data categories, purposes, recipients, risk levels, and user expectations**. Never dismiss a change just because it "doesn't affect checkout" or "just adds a few event properties."
 
-### 19.2. Quy trình trước khi triển khai
+### 19.2. Pre-Deployment Process
 
-1. Cập nhật bản đồ trường và luồng.
-2. Đối chiếu mục đích và tính cần thiết.
-3. Rà soát cơ sở/điều kiện xử lý và những nghĩa vụ thông tin.
-4. Cập nhật nội dung thông báo/lựa chọn đúng thời điểm, nếu cần.
-5. Kiểm thử SDK, API, log và vendor bằng request thực tế hoặc dữ liệu giả phù hợp.
-6. Kiểm tra lựa chọn cũ của người dùng và các trường hợp đã từ chối.
-7. Đánh giá rủi ro/PIA/DPIA khi điều kiện áp dụng.
-8. Có cổng phát hành và kế hoạch rollback/khắc phục dữ liệu đã phát sinh.
+1. Update the field and flow map.
+2. Reconcile purposes and necessity.
+3. Review legal basis/conditions and information obligations.
+4. Update point-of-collection notices/choices if needed.
+5. Test SDKs, APIs, logs, and vendors with real requests or appropriate synthetic data.
+6. Check existing user preferences and prior opt-outs.
+7. Conduct risk assessment/PIA/DPIA when conditions apply.
+8. Establish a release gate and rollback/remediation plan for already generated data.
 
-### 19.3. Thay chính sách không tự sửa luồng
+### 19.3. Policy Changes Do Not Fix Code Flows
 
-Nếu website cập nhật một đoạn về phân tích hành vi nhưng SDK vẫn tự gửi dữ liệu ở thời điểm không đáp ứng điều kiện, phải xử lý **hành vi thật của hệ thống**, không chỉ tài liệu. Ngược lại, tắt SDK nhưng quên thông báo cho người dùng về một thay đổi quan trọng cũng cần rà soát nghĩa vụ minh bạch.
+If a website updates a paragraph on behavioral analytics while the SDK still sends data when conditions are unmet, **actual system behavior** must be fixed, not just documentation. Conversely, disabling an SDK while forgetting to inform users of a material change also requires reviewing transparency obligations.
 
-### 19.4. Rollback không thu hồi được mọi bản sao
+### 19.4. Rollback Does Not Recall Every Copy
 
-Khi một phiên bản đã gửi dữ liệu tới bên nhận, rollback ứng dụng không tự xóa bản sao ở vendor hoặc dữ liệu đã phân tích. Cần xác định phạm vi đã gửi, nghĩa vụ và phương án khắc phục phù hợp.
+Once a release has sent data to recipients, rolling back the app does not delete vendor copies or already analyzed data. Determine the transmitted scope, obligations, and appropriate remediation.
 
-## 20. Vai trò và trách nhiệm trong thu trực tiếp
+## 20. Roles and Responsibilities in Direct Collection
 
-### 20.1. Ai làm gì?
+### 20.1. Who Does What?
 
-| Vai trò | Trách nhiệm mẫu |
+| Role | Example Responsibilities |
 | --- | --- |
-| **Product/Business owner** | Chỉ rõ mục đích, tính cần thiết, thời điểm thu và trải nghiệm người dùng |
-| **UX/Content** | Nhãn trường, giải thích ngắn, lựa chọn thực chất, khả năng tiếp cận |
-| **Engineering** | Allowlist, validation, quyền, logic thu và đồng bộ, dữ liệu nháp |
-| **Security** | Bảo vệ API, kênh, log, file upload và phát hiện truy cập trái phép |
-| **Privacy/Legal** | Xem nghĩa vụ thông báo, cơ sở/điều kiện, dữ liệu nhạy cảm, quyền và đánh giá tác động |
-| **Data/Analytics** | Giới hạn sự kiện, metadata, kết hợp dữ liệu, thời hạn lưu và luồng bên nhận |
-| **Operations** | Kiểm soát SDK/vendor, retention, quyền, xóa bản sao và bằng chứng vận hành |
-| **Support** | Trả lời mục đích thu, giúp sửa/xóa, ghi nhận phản ánh thu quá mức |
-| **Vendor owner/Procurement** | Vai trò, hợp đồng, điều kiện xử lý và quản trị nhà cung cấp |
+| **Product/Business owner** | Specify purpose, necessity, collection timing, and user experience |
+| **UX/Content** | Field labels, short explanations, meaningful choices, accessibility |
+| **Engineering** | Allowlists, validation, authorization, collection/sync logic, draft data |
+| **Security** | Protect APIs, channels, logs, file uploads, and detect unauthorized access |
+| **Privacy/Legal** | Review notice obligations, basis/conditions, sensitive data, rights, and impact assessments |
+| **Data/Analytics** | Limit events, metadata, data combining, retention, and recipient flows |
+| **Operations** | Control SDKs/vendors, retention, rights, copy deletion, and operational evidence |
+| **Support** | Answer collection purpose questions, help rectify/erase, log over-collection complaints |
+| **Vendor owner/Procurement** | Roles, contracts, processing conditions, and provider governance |
 
-Không có nghĩa một doanh nghiệp phải có đủ phòng ban như trên. Quan trọng là **có người chịu trách nhiệm cho mỗi quyết định và bước kiểm chứng**, dù một người kiêm nhiệm nhiều vai.
+Not every company needs all these separate departments. What matters is **someone is accountable for each decision and verification step**, even if one person wears multiple hats.
 
-### 20.2. Tách quyết định khỏi thao tác
+### 20.2. Separate Decision from Action
 
-Một kỹ sư có thể thêm trường vào API nhưng không tự quyết định dữ liệu đó cần cho hợp đồng. Nhân viên hỗ trợ có thể nhìn thấy giấy tờ khách gửi nhưng không được tự lưu thành bộ dữ liệu phân tích. Người phát hành tính năng phải kiểm tra quyết định về mục đích và điều kiện xử lý **đã được đưa vào code và cấu hình**.
+An engineer can add a field to an API but does not unilaterally decide that data is necessary for a contract. A support agent can see a customer's uploaded document but must not save it as an analytics dataset. Whoever releases a feature must verify that purpose and processing condition decisions **have been reflected in code and configuration**.
 
-### 20.3. RACI thu trực tiếp minh họa
+### 20.3. Illustrative Direct Collection RACI
 
-Trong RACI, R = người thực hiện; A = người chịu trách nhiệm quyết định/giải trình trong quy trình nội bộ; C = tham vấn; I = được thông tin. Đây là mẫu để điều chỉnh theo tổ chức, không thay thế vai trò pháp lý.
+In RACI, R = Responsible (executes); A = Accountable (decides/accounts in internal process); C = Consulted; I = Informed. This is a template to adapt to the organization, not a substitute for legal roles.
 
-| Hoạt động | Product | Engineering/Ops | UX | Privacy/Legal | Security |
+| Activity | Product | Engineering/Ops | UX | Privacy/Legal | Security |
 | --- | --- | --- | --- | --- | --- |
-| Quyết định trường cần cho mục đích | **A/R** | C | C | C | I |
-| Rà soát cơ sở/điều kiện xử lý | C | C | I | **A/R** theo quy chế | C |
-| Thiết kế thông báo tại điểm thu | A | C | **R** | C/duyệt điều kiện phù hợp | I |
-| Triển khai allowlist/schema | C | **A/R** | I | C | C |
-| Kiểm tra quyền và bảo mật điểm thu | I | **R** | I | C | **A** |
-| Kiểm tra SDK/nhà cung cấp | A | **R** | I | C | C |
-| Retention/xóa bản nháp và dữ liệu nguồn | A về mục đích | **R** kỹ thuật | I | C | C |
-| Quyết định phát hành sau review | **A** trong thẩm quyền | R thực thi | C | C theo quy chế | C |
+| Decide fields needed for purpose | **A/R** | C | C | C | I |
+| Review processing basis/conditions | C | C | I | **A/R** per charter | C |
+| Design point-of-collection notice | A | C | **R** | C/approve applicable terms | I |
+| Implement allowlist/schema | C | **A/R** | I | C | C |
+| Verify point-of-collection authz & security | I | **R** | I | C | **A** |
+| Audit SDKs/providers | A | **R** | I | C | C |
+| Draft and source data retention/deletion | A on purpose | **R** technical | I | C | C |
+| Release decision after review | **A** within authority | R execution | C | C per charter | C |
 
-Nếu một bước liên quan nghĩa vụ pháp lý bắt buộc, phải tôn trọng cơ chế phê duyệt riêng của tổ chức, không dùng RACI tự đặt để vượt thẩm quyền.
+If a step involves mandatory legal obligations, the organization's dedicated approval process must be respected; do not use a self-made RACI to bypass authority.
 
-## 21. Mẫu YAML: hợp đồng thu thập cho từng trường
+## 21. YAML Example: Field-by-Field Collection Contract
 
-Mẫu bên dưới mô tả một **biểu mẫu đăng ký ứng dụng học tập giả định**. Nó cho thấy mỗi trường nên được định nghĩa theo mục đích, nguồn, mức bắt buộc và luồng dữ liệu. Không có dữ liệu cá nhân thật trong ví dụ; các căn cứ pháp lý chỉ là **nội dung cần được đánh giá**, không được suy từ nhãn YAML.
+The template below describes a **hypothetical learning app registration form**. It shows how each field should be defined by purpose, source, mandatory level, and data flow. No real personal data appears in the example; legal bases are **items requiring assessment**, not inferred from YAML labels.
 
 ~~~yaml
 form_id: "learning-account-registration"
 schema_version: "1.0"
 collection_mode: "direct_from_data_subject"
 service: "SECURITY_DATA_PROTECTION_PRIVACY"
-context: "Mẫu học tập giả định"
-primary_purpose: "Tạo và quản lý tài khoản học tập"
-controller_assessment: "Đầu mối trách nhiệm phải được xác định cho hệ thống thật"
+context: "Hypothetical learning template"
+primary_purpose: "Create and manage learning account"
+controller_assessment: "Accountable party must be determined for real systems"
 notice:
-  point_of_collection_summary: "Mô tả ngắn tại biểu mẫu"
-  detail_reference: "Tham chiếu đến thông báo quyền riêng tư hiện hành"
+  point_of_collection_summary: "Short description on form"
+  detail_reference: "Reference to current privacy notice"
   version: "NOTICE-DEMO-1"
-  evidence_policy: "Ghi bản thông báo được hiển thị khi cần, không chụp payload"
+  evidence_policy: "Record notice version displayed when needed, do not capture payload"
 fields:
   - name: "email"
     source: "user_provided"
     data_subject: "account_holder"
     type: "string"
     required_for: "email_based_account"
-    purpose: "Đăng nhập/khôi phục và thông tin thiết yếu tài khoản"
-    necessity_reason: "Dịch vụ mẫu chọn cơ chế đăng nhập bằng email"
+    purpose: "Login/recovery and essential account communications"
+    necessity_reason: "Sample service selects email-based login mechanism"
     handling:
       max_length: 254
       share_to_advertising: false
       logging: "redacted"
-      retention: "Theo vòng đời tài khoản và nghĩa vụ phù hợp"
+      retention: "Per account lifecycle and applicable obligations"
   - name: "displayName"
     source: "user_provided"
     data_subject: "account_holder"
     type: "string"
     required_for: null
-    purpose: "Hiển thị tên do người dùng lựa chọn"
+    purpose: "Display user-chosen name"
     optional: true
     max_length: 80
     public_by_default: false
@@ -875,16 +875,16 @@ fields:
     source: "user_action"
     data_subject: "account_holder"
     type: "boolean"
-    purpose: "Lưu lựa chọn mục đích tiếp thị, nếu được áp dụng hợp lệ"
-    condition: "Thẩm định theo luật/cơ sở xử lý của mục đích riêng"
+    purpose: "Store marketing purpose choice, if validly applied"
+    condition: "Assess under law/basis of separate purpose"
     optional_for_main_service: true
     separate_from_terms: true
-    technical_gate: "Luồng tiếp thị chỉ hoạt động khi điều kiện đáp ứng"
+    technical_gate: "Marketing flow operates only when conditions are met"
 deferred_fields:
   - name: "shippingAddress"
-    collect_when: "Người dùng chọn giao hàng vật lý"
+    collect_when: "User selects physical delivery"
     not_required_at_registration: true
-    purpose: "Giao đơn đã được người dùng yêu cầu"
+    purpose: "Deliver user-requested order"
 prohibited_by_this_form:
   - "contacts"
   - "preciseLocation"
@@ -896,13 +896,13 @@ backend:
   log_raw_request_body: false
   require_authenticated_scope_for_follow_up: true
 data_flow_review:
-  analytics_sdk: "Kiểm tra điều kiện kích hoạt và payload thực tế"
-  processors: "Danh sách bên nhận được đánh giá theo thực tế"
-  backups: "Quản lý vòng đời theo chính sách được phê duyệt"
+  analytics_sdk: "Check trigger conditions and actual payload"
+  processors: "Recipient list evaluated against reality"
+  backups: "Lifecycle managed under approved policy"
 rights:
-  rectify: "Định tuyến cập nhật trường và bản sao liên quan"
-  erase: "Đánh giá phạm vi và ngoại lệ theo luật"
-  access: "Có thể truy xuất đúng dữ liệu người liên quan"
+  rectify: "Route updates to fields and related copies"
+  erase: "Evaluate scope and legal exceptions"
+  access: "Able to retrieve exact subject data"
 release_gate:
   field_purpose_reviewed: false
   notice_reviewed: false
@@ -910,30 +910,30 @@ release_gate:
   privacy_impact_screening: "pending"
 ~~~
 
-### 21.1. Hồ sơ trường giúp phát hiện yêu cầu không cần
+### 21.1. Field Records Help Detect Unnecessary Requests
 
-Nếu Product muốn thêm **phoneNumber** vào đăng ký, cần bổ sung:
+If Product wants to add **phoneNumber** to registration, they must provide:
 
-- Mục đích mới và lý do không thể dùng email trong ngữ cảnh đó.
-- Khi nào trường bắt buộc hoặc tùy chọn.
-- Có gửi tới vendor nào không.
-- Quy tắc giữ/xóa riêng.
-- Thông báo tại điểm thu có thay đổi không.
-- Rủi ro của việc xác minh sai số điện thoại hoặc liên hệ ngoài mục đích.
+- New purpose and why email cannot be used in that context.
+- When the field is required or optional.
+- Whether it is sent to any vendor.
+- Separate retention/deletion rules.
+- Whether the point-of-collection notice changes.
+- Risks of mis-verifying phone numbers or out-of-purpose contact.
 
-Nếu không điền được một lý do có cơ sở, lựa chọn tốt có thể là **chưa thêm trường**.
+If a substantiated reason cannot be filled in, the better choice may be **not adding the field yet**.
 
-### 21.2. Tách cấu hình biểu mẫu và quyết định pháp lý
+### 21.2. Separate Form Config from Legal Decisions
 
-Trường **optional_for_main_service: true** không tự chứng minh một consent đã hợp lệ; **field_purpose_reviewed: true** cũng không tạo bằng chứng nếu chỉ do một công cụ ghi mặc định. Cần cơ chế owner, phê duyệt, tài liệu và kiểm thử phù hợp.
+Setting **optional_for_main_service: true** does not prove consent is valid; **field_purpose_reviewed: true** also creates no evidence if written automatically by a tool. Proper owners, approvals, documentation, and testing are required.
 
-### 21.3. Danh mục dữ liệu phải khớp hệ thống thật
+### 21.3. Data Inventory Must Match the Real System
 
-Nếu YAML nói không thu **preciseLocation** nhưng SDK bật GPS hoặc thêm trường geolocation vào crash report, tài liệu đã sai. Phải kiểm tra dữ liệu thực tế từ frontend, mobile SDK, backend và bên nhận, không chỉ đọc contract.
+If YAML states **preciseLocation** is not collected yet an SDK enables GPS or adds geolocation to crash reports, the documentation is wrong. Actual data from frontend, mobile SDKs, backend, and recipients must be inspected—not just the contract.
 
-## 22. Ví dụ TypeScript: allowlist và thu đúng ngữ cảnh ở server
+## 22. TypeScript Example: Server-Side Allowlist and Contextual Collection
 
-Đoạn code minh họa cách tránh **mass assignment** (vô tình lưu mọi trường người gửi) trong một API đăng ký. Nó không phải một hệ thống xác thực hoàn chỉnh, không xử lý bí mật đăng nhập thực và không tự đánh giá cơ sở pháp lý. Dữ liệu được dùng là dữ liệu thử nghiệm.
+The code below illustrates how to prevent **mass assignment** (inadvertently saving every field the sender submits) in a registration API. It is not a full authentication system, does not handle real login secrets, and does not automatically evaluate legal bases. Data used is test data.
 
 ~~~ts
 type RegistrationInput = {
@@ -961,8 +961,8 @@ function parseRegistration(payload: unknown): Parsed {
     return { ok: false, code: "INVALID_INPUT" };
   }
 
-  // Không cho client tự thêm số điện thoại, GPS, danh bạ,
-  // internal flags hay trường marketing ngoài flow riêng.
+  // Prevent clients from injecting phone numbers, GPS, contacts,
+  // internal flags, or marketing fields outside separate flows.
   for (const key of Object.keys(payload)) {
     if (!allowedKeys.has(key)) {
       return { ok: false, code: "UNKNOWN_FIELD" };
@@ -974,8 +974,8 @@ function parseRegistration(payload: unknown): Parsed {
   }
 
   const email = payload.email.trim();
-  // Kiểm tra cú pháp tối giản để minh họa; hệ thống thật cần
-  // validation đáng tin cậy phù hợp nghiệp vụ và xác minh khi cần.
+  // Minimal syntax check for illustration; production systems need
+  // reliable business-appropriate validation and verification when required.
   if (
     email.length === 0 ||
     email.length > 254 ||
@@ -1007,632 +1007,632 @@ function parseRegistration(payload: unknown): Parsed {
 
 const demonstration = parseRegistration({
   email: "learner@example.invalid",
-  displayName: "Người học mẫu",
-  preciseLocation: "Không được phép qua endpoint này"
+  displayName: "Sample Learner",
+  preciseLocation: "Not allowed via this endpoint"
 });
 
-// demonstration.ok === false, vì trường preciseLocation
-// nằm ngoài allowlist của biểu mẫu đăng ký.
-// Ứng dụng thật cần thêm xác thực, rate limits,
-// chống lạm dụng, quản lý session, chính sách log,
-// kiểm soát mục đích và các luồng đồng bộ sau thu.
+// demonstration.ok === false, because preciseLocation
+// is outside the registration form's allowlist.
+// Production apps also need authentication, rate limits,
+// anti-abuse, session management, logging policies,
+// purpose controls, and post-collection sync flows.
 void demonstration;
 ~~~
 
-### 22.1. Vì sao phải kiểm tra phía server?
+### 22.1. Why Must Checks Run on the Server?
 
-Một người dùng có thể gửi request tự tạo, plugin trình duyệt có thể thêm trường hoặc SDK bị cấu hình sai. Backend không nên viết kiểu “copy toàn bộ payload vào hồ sơ”, vì dữ liệu ngoài nhu cầu có thể lọt vào database, log, analytics và backup dù giao diện không có trường đó.
+A user can craft requests manually, browser plugins can inject fields, or an SDK can be misconfigured. The backend must not write code like "copy entire payload into profile," because unneeded data can enter databases, logs, analytics, and backups even when the UI lacks that field.
 
-### 22.2. Không tự lưu lựa chọn tiếp thị qua trường tùy ý
+### 22.2. Do Not Store Marketing Choices via Arbitrary Fields
 
-Ví dụ trên **không nhận marketingChoice** trong endpoint đăng ký. Nếu sản phẩm triển khai lựa chọn tiếp thị ở một luồng được đánh giá riêng, cần:
+The example above **does not accept marketingChoice** in the registration endpoint. If the product implements marketing choice in a separately evaluated flow, ensure:
 
-- Thông tin mục đích rõ tại thời điểm lựa chọn.
-- Điều kiện và cơ sở xử lý được xác định.
-- Quy tắc trạng thái và khả năng thay đổi/rút lại khi áp dụng.
-- Gating tại hệ thống gửi và vendor, không chỉ ở cờ UI.
-- Bằng chứng phiên bản thông tin/trạng thái tương xứng.
+- Clear purpose notice at the time of choice.
+- Defined processing conditions and basis.
+- State rules and ability to change/withdraw where applicable.
+- Gating at sending systems and vendors, not just a UI flag.
+- Proportionate notice-version/state evidence.
 
-### 22.3. Validation không phải kiểm soát quyền duy nhất
+### 22.3. Validation Is Not the Only Access Control
 
-Định dạng email hợp lệ không chứng minh người gửi là chủ của email. Một tài khoản đăng ký bằng địa chỉ của người khác cần cơ chế xác minh thích hợp trước khi gửi dữ liệu nhạy cảm, liên kết tài khoản hoặc thực hiện hành động gây hậu quả. API thu dữ liệu cũng cần kiểm soát rate limit, truy cập chéo, logging và quản lý tệp.
+Valid email format does not prove the sender owns that email. An account registered with someone else's address requires appropriate verification before sending sensitive data, linking accounts, or performing impactful actions. Collection APIs also need rate limits, cross-access checks, logging controls, and file management.
 
-### 22.4. Không log payload khi có lỗi
+### 22.4. Do Not Log Payloads on Error
 
-Khi server trả mã **UNKNOWN_FIELD**, không nên ghi toàn bộ payload để “debug” vì payload có thể chứa mật khẩu, mã xác thực, vị trí hoặc thông tin người khác. Có thể ghi mã endpoint, mã lỗi, mã yêu cầu và metadata đã được giảm phù hợp; giới hạn quyền và hạn lưu theo mục đích vận hành.
+When the server returns **UNKNOWN_FIELD**, do not log the full payload to "debug" because the payload may contain passwords, verification codes, location, or third-party info. Log endpoint ID, error code, request ID, and minimized metadata; limit access and retention per operational purpose.
 
-## 23. Kiểm thử luồng thu thập trực tiếp
+## 23. Testing Direct Collection Flows
 
-### 23.1. Kiểm thử chức năng biểu mẫu
+### 23.1. Form Functional Testing
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Result |
 | --- | --- |
-| Bỏ trống trường thật sự tùy chọn | Vẫn hoàn thành chức năng chính |
-| Bỏ trống trường thật sự bắt buộc | Có giải thích rõ lý do và cách sửa |
-| Không điền trường chưa cần theo ngữ cảnh | Không tạo dữ liệu rỗng giả hoặc API lỗi |
-| Nhập trường dài, Unicode tiếng Việt, ký tự đặc biệt | Hệ thống xử lý nhất quán, không ghi tràn hoặc lộ dữ liệu |
-| Gửi trường không có trong schema | Server loại bỏ/từ chối theo thiết kế, không lưu ngầm |
-| Đổi thông tin đã khai | Nguồn cập nhật đúng và bản sao liên quan được xử lý |
-| Người dùng bỏ dở trước bước gửi | Dữ liệu nháp có mục đích và vòng đời phù hợp |
-| Người dùng chọn không cung cấp trường tùy chọn | Không bị khóa chức năng chính một cách không có lý do |
+| Leave truly optional field blank | Core function still completes |
+| Leave truly required field blank | Clear explanation of why and how to fix |
+| Omit contextual field not yet needed | No fake empty values or API errors |
+| Enter long strings, Vietnamese Unicode, special characters | Consistent handling, no truncation overflow or data leakage |
+| Submit out-of-schema field | Server strips/rejects per design, does not silently save |
+| Edit previously declared info | Source updates accurately and related copies handled |
+| User abandons before submit | Draft data has appropriate purpose and lifecycle |
+| User opts not to provide optional field | Core function not blocked without reason |
 
-### 23.2. Kiểm thử thông tin và lựa chọn
+### 23.2. Information and Choice Testing
 
-1. Có thông báo rõ **trước hoặc tại thời điểm thu** theo điều kiện áp dụng không?
-2. Người dùng có thể hiểu trường bắt buộc vì sao và trường tùy chọn dùng cho việc gì?
-3. Lựa chọn khác nhau có dẫn đến luồng gửi khác nhau không?
-4. Khi từ chối hoặc rút lại, SDK, queue, API và vendor có ngừng hoạt động thuộc phạm vi không?
-5. Có trường hợp dark pattern, nút bỏ qua giả hoặc cài đặt bị bật lại không?
-6. Khi bản thông báo thay đổi, hệ thống có biết phiên bản đã hiển thị cho người dùng không?
-7. Lựa chọn ở thiết bị này có được xử lý phù hợp khi đăng nhập ở thiết bị khác không?
+1. Is clear notice shown **before or at the time of collection** per applicable conditions?
+2. Can users understand why required fields are needed and what optional fields are used for?
+3. Do different choices lead to different transmission flows?
+4. On decline or withdrawal, do SDKs, queues, APIs, and vendors stop in-scope activity?
+5. Are there any dark patterns, fake skip buttons, or settings flipping back on?
+6. When a notice changes, does the system know which version was shown to the user?
+7. Is a choice made on this device handled appropriately when logging in on another device?
 
-### 23.3. Kiểm thử network trước và sau gửi
+### 23.3. Pre- and Post-Submit Network Testing
 
-Không chỉ kiểm tra database. Dùng môi trường thử hoặc dữ liệu giả phù hợp để quan sát:
+Do not check only the database. Use a test environment or appropriate synthetic data to observe:
 
-| Mốc | Điểm cần kiểm tra |
+| Milestone | Inspection Points |
 | --- | --- |
-| Mở trang lần đầu | SDK nào chạy, request nào được gửi, cookie/ID nào xuất hiện |
-| Bắt đầu nhập trường | Có autosave, analytics thu nội dung hoặc log gõ phím không |
-| Chưa bấm gửi | Đã có payload hoặc tệp nháp đi lên server chưa |
-| Sau từ chối mục đích tùy chọn | Luồng liên quan có thực sự bị chặn không |
-| Sau đồng ý hợp lệ cho mục đích phù hợp | Chỉ những dữ liệu/recipient thuộc phạm vi được gửi |
-| Sau rút lại | Không còn xử lý ngoài phạm vi được phép; kiểm tra batch/retry |
-| Sau cập nhật ứng dụng/SDK | Contract, trường và bên nhận vẫn khớp không |
+| First page load | Which SDKs run, which requests fire, which cookies/IDs appear |
+| Starting to type in a field | Any autosave, analytics capturing input content, or keystroke logging |
+| Before clicking submit | Any draft payload or file already sent to server |
+| After declining optional purpose | Is the related flow genuinely blocked |
+| After valid consent for appropriate purpose | Only in-scope data/recipients receive data |
+| After withdrawal | No out-of-scope processing remains; check batch/retry |
+| After app/SDK update | Do contract, fields, and recipients still match |
 
-### 23.4. Kiểm thử bảo mật
+### 23.4. Security Testing
 
-- Endpoint có xác thực/ủy quyền đúng yêu cầu không?
-- Người dùng A có thể ghi dữ liệu vào hồ sơ B không?
-- Có endpoint tải tệp cho người khác ngoài quyền không?
-- Dữ liệu có xuất trong log, error report hoặc URL không?
-- Tệp đính kèm có được kiểm tra và giới hạn đúng không?
-- Giao diện có làm lộ thông tin tài khoản của người khác qua lỗi xác minh không?
-- Có rate limit và chống lạm dụng hợp lý không?
-- Các giá trị từ client có được coi là không đáng tin cậy tại server không?
+- Does the endpoint enforce authentication/authorization properly?
+- Can user A write data into user B's profile?
+- Is there an endpoint downloading someone else's files without authorization?
+- Does data appear in logs, error reports, or URLs?
+- Are attachments properly checked and constrained?
+- Does the UI leak another person's account details through validation errors?
+- Are reasonable rate limits and anti-abuse controls in place?
+- Are client-supplied values treated as untrusted on the server?
 
-### 23.5. Kiểm thử dữ liệu lưu và xóa
+### 23.5. Storage and Deletion Testing
 
-Kiểm tra một bản ghi sau khi:
+Inspect a record after:
 
-1. Người dùng hoàn tất biểu mẫu.
-2. Người dùng bỏ dở và hết hạn nháp.
-3. Người dùng sửa một trường.
-4. Người dùng thay đổi lựa chọn.
-5. Người dùng đóng tài khoản hoặc thực hiện quyền được xác định.
-6. Hệ thống replay queue hoặc restore backup.
-7. Vendor nhận yêu cầu xử lý tương ứng.
+1. User completes the form.
+2. User abandons and draft expires.
+3. User edits a field.
+4. User changes a choice.
+5. User closes account or exercises defined rights.
+6. System replays queues or restores backups.
+7. Vendor receives the corresponding processing request.
 
-Trạng thái “đã xóa” trong một bảng không đủ chứng minh toàn bộ vòng đời phù hợp; cần đối chiếu các bản sao/luồng liên quan.
+A "deleted" status in one table does not prove full lifecycle compliance; reconcile related copies/flows.
 
-## 24. Sàng lọc rủi ro và Privacy Impact Assessment
+## 24. Risk Screening and Privacy Impact Assessment
 
-### 24.1. Kịch bản rủi ro ngay khi thu
+### 24.1. Collection-Time Risk Scenarios
 
-| Kịch bản | Hậu quả đối với cá nhân | Phương án phòng ngừa/giảm thiểu |
+| Scenario | Consequence to Individual | Prevention/Mitigation |
 | --- | --- | --- |
-| Form yêu cầu địa chỉ nhà không cần | Mất kiểm soát thông tin riêng, tăng rủi ro khi lộ | Không thu hoặc hỏi đúng lúc cần |
-| SDK gửi email đã băm sang bên ngoài | Có thể liên kết danh tính/hành vi ngoài kỳ vọng | Xem mục đích, điều kiện, payload và bên nhận; không gửi nếu không phù hợp |
-| Tải lên giấy tờ đầy đủ để mở ticket đơn giản | Tập trung dữ liệu nhạy cảm không cần | Dùng xác minh ít dữ liệu hơn, hạn chế upload |
-| Chatbot lưu hội thoại có dữ liệu người thứ ba | Bên ngoài tiếp cận thông tin ngoài phạm vi | Tách dữ liệu, giới hạn vendor, tránh gửi nguyên văn |
-| Form ghi dữ liệu trước khi hiển thị thông báo | Cá nhân mất cơ hội hiểu/lựa chọn | Điều chỉnh thứ tự kỹ thuật, kiểm tra autosave và SDK |
-| Người dùng nhập sai email chưa xác minh | Thông tin nhạy cảm gửi nhầm người | Xác minh email trước hành động có hậu quả |
-| Tệp nháp không bao giờ hết hạn | Dữ liệu không cần tiếp tục tồn tại | TTL, cleanup và kiểm chứng |
-| Trường optional hóa required trên server | Người dùng phải tiết lộ dữ liệu để tiếp tục | Đồng bộ contract frontend/backend và kiểm thử |
+| Form requires unneeded home address | Loss of control over private info, higher breach impact | Do not collect or ask only when needed |
+| SDK sends hashed email externally | Possible unexpected identity/behavior linking | Review purpose, conditions, payload, and recipients; do not send if inappropriate |
+| Full ID upload required for simple ticket | Concentrates unnecessary sensitive data | Use lower-data verification, limit uploads |
+| Chatbot stores chats with third-party data | Outsiders access out-of-scope info | Separate data, restrict vendor, avoid verbatim forwarding |
+| Form records data before showing notice | Individual loses opportunity to understand/choose | Fix technical order, inspect autosave and SDKs |
+| User enters unverified typo email | Sensitive info sent to wrong person | Verify email before consequential actions |
+| Draft files never expire | Unneeded data persists indefinitely | TTL, cleanup, and verification |
+| Optional UI field enforced as required on server | Users forced to disclose data to proceed | Sync frontend/backend contracts and test |
 
-### 24.2. Đánh giá likelihood và impact
+### 24.2. Assessing Likelihood and Impact
 
-Đối với từng kịch bản:
+For each scenario:
 
-- **Likelihood:** Trong điều kiện và khoảng thời gian nào, sự kiện xảy ra với mức khả thi thế nào? Ví dụ SDK tự truyền ở mỗi phiên sẽ có likelihood khác lỗi gửi nhầm hiếm gặp.
-- **Impact:** Nếu xảy ra, người liên quan có thể mất quyền kiểm soát, bị nhận diện, bị phân biệt đối xử, chịu nguy cơ tài chính/thể chất/tâm lý hoặc khó sửa/xóa thế nào?
-- **Độ bất định:** Có test network, sơ đồ vendor, lịch sử lỗi, data dictionary và bằng chứng tương ứng chưa?
-- **Biện pháp:** Giảm dữ liệu/mục đích, thay đổi mặc định, thêm kiểm soát và theo dõi hiệu lực.
+- **Likelihood:** Under what conditions and timeframe, and how probable is the event? For example, an SDK transmitting every session has a different likelihood than a rare mis-send error.
+- **Impact:** If it occurs, how might the individual lose control, be identified, face discrimination, suffer financial/physical/psychological harm, or struggle to rectify/erase?
+- **Uncertainty:** Have network tests, vendor maps, bug histories, data dictionaries, and corresponding evidence been gathered?
+- **Controls:** Reduce data/purpose, change defaults, add controls, and monitor effectiveness.
 
-Không chấm impact chỉ bằng chi phí pháp lý hoặc uy tín tổ chức. Hậu quả với cá nhân, đặc biệt nhóm dễ bị tổn thương và những tình huống rất nghiêm trọng, cần được đánh giá trực tiếp.
+Do not score impact solely by legal fines or organizational reputation. Harm to individuals—especially vulnerable groups and severe situations—must be evaluated directly.
 
-### 24.3. Khi nào cần đánh giá chuyên sâu?
+### 24.3. When Is Deep Assessment Needed?
 
-Có thể cần sàng lọc PIA/DPIA, ý kiến chuyên môn hoặc điều kiện theo luật khi:
+PIA/DPIA screening, specialist review, or statutory conditions may be needed when:
 
-- Thu dữ liệu rất nhạy cảm hoặc liên quan trẻ em trên quy mô đáng kể.
-- Theo dõi vị trí, hành vi chi tiết hoặc tự động lập hồ sơ.
-- Kết hợp dữ liệu từ nhiều nguồn để tạo suy luận ảnh hưởng quyền lợi.
-- Dùng nhận diện sinh trắc hoặc công nghệ mới có tác động mạnh.
-- Chia sẻ dữ liệu rộng cho nhiều bên hoặc không rõ khả năng dùng tiếp.
-- Có quan hệ quyền lực mất cân bằng hoặc cá nhân khó từ chối.
-- Bản thiết kế có khả năng gây ảnh hưởng nghiêm trọng nếu sai.
+- Collecting highly sensitive or children's data on a significant scale.
+- Tracking location, detailed behavior, or automated profiling.
+- Combining data from multiple sources to infer attributes affecting rights/benefits.
+- Using biometric recognition or high-impact new technologies.
+- Sharing data broadly with many parties or with unclear downstream reuse.
+- Power imbalances exist making refusal difficult.
+- The design could cause serious harm if wrong.
 
-**PIA/DPIA có điều kiện và yêu cầu khác nhau theo pháp luật**, không phải mọi form đều tự động cần DPIA, và cũng không được bỏ đánh giá chỉ vì một công thức chấm điểm nội bộ thấp.
+**PIA/DPIA conditions and requirements vary by law**; not every form automatically needs a DPIA, nor should assessment be skipped merely due to a low internal score formula.
 
-### 24.4. “Phát hành được” không chỉ có nghĩa code chạy
+### 24.4. "Ready to Ship" Does Not Just Mean Code Runs
 
-Trước khi mở tính năng thu thập mới, cần biết:
+Before launching a new collection feature, know:
 
-- Mục đích và dữ liệu có được duyệt đúng thẩm quyền?
-- Thông báo và lựa chọn hoạt động đúng lúc?
-- Data flow thực tế đã được test?
-- Bên nhận và retention được xác định?
-- Quyền của người liên quan có thể được thực hiện?
-- Các rủi ro cần xử lý đã có kiểm soát được xác minh?
+- Are purposes and data approved by the right authority?
+- Do notices and choices work at the right time?
+- Has the actual data flow been tested?
+- Are recipients and retention defined?
+- Can data subject rights be exercised?
+- Do identified risks have verified controls?
 
-Một bản cập nhật hoàn thành chức năng có thể vẫn **chưa đủ điều kiện phát hành về privacy** nếu chưa đáp ứng những nghĩa vụ áp dụng.
+A functionally complete update may still be **ineligible to ship for privacy** if applicable obligations are unmet.
 
-## 25. Quy trình thực thi từ đề xuất trường đến vận hành
+## 25. End-to-End Execution Process from Field Proposal to Operations
 
-### Bước 1 — Đề xuất nhu cầu
+### Step 1 — Propose Need
 
-Product/Business owner mô tả chức năng và dữ liệu dự định thu, tách mục đích chính/phụ. Không viết yêu cầu chung “thu đủ dữ liệu để phân tích sau”.
+Product/Business owner describes the feature and planned data, separating primary/secondary purposes. Do not write generic requests like "collect enough data to analyze later."
 
-### Bước 2 — Phân tích tính cần thiết
+### Step 2 — Necessity Analysis
 
-Liệt kê từng trường, lý do, phương án ít dữ liệu hơn, tính bắt buộc/tùy chọn/theo ngữ cảnh và hậu quả nếu không cung cấp.
+List each field, rationale, less-data alternatives, required/optional/contextual status, and consequences if omitted.
 
-### Bước 3 — Rà soát điều kiện xử lý
+### Step 3 — Processing Condition Review
 
-Đầu mối phù hợp xác định cơ sở/điều kiện theo luật, thông báo, nhóm cá nhân đặc thù, quyền lựa chọn, bên nhận và nghĩa vụ đánh giá chuyên sâu nếu có.
+Appropriate lead determines legal basis/conditions, notices, special subject groups, choice rights, recipients, and specialized assessment obligations if any.
 
-### Bước 4 — Thiết kế trải nghiệm
+### Step 4 — Experience Design
 
-UX/Content thiết kế nhãn, trợ giúp đúng lúc, phân tách mục đích, nút bỏ qua, đường dẫn thông báo và cơ chế sửa/rút lại lựa chọn khi áp dụng.
+UX/Content designs labels, just-in-time help, purpose separation, skip options, notice links, and edit/withdrawal mechanisms where applicable.
 
-### Bước 5 — Thiết kế kỹ thuật
+### Step 5 — Technical Design
 
-Engineering/Ops thiết kế allowlist, phân quyền, validation, luồng SDK và telemetry, data contract, logging tối thiểu, cơ chế retention và xóa.
+Engineering/Ops designs allowlists, authorization, validation, SDK/telemetry flows, data contracts, minimal logging, retention, and deletion mechanisms.
 
-### Bước 6 — Kiểm chứng thử nghiệm
+### Step 6 — Verification Testing
 
-Test cả giao diện, API, network, bản sao, trạng thái lựa chọn, dữ liệu của người thứ ba và quyền truy cập. Dùng dữ liệu giả phù hợp, không tự gửi dữ liệu production ra vendor để test.
+Test UI, API, network, copies, choice states, third-party data, and access rights. Use appropriate synthetic data; never send production data to vendors just to test.
 
-### Bước 7 — Quyết định phát hành
+### Step 7 — Release Decision
 
-Owner xác minh điều kiện đã đáp ứng; những phần cần Privacy/Security/Legal review được hoàn tất theo quy trình. Có phương án giảm phạm vi hoặc tạm hoãn khi còn rủi ro chưa xử lý.
+Owner verifies conditions are met; parts needing Privacy/Security/Legal review are completed per process. Have scope-reduction or deferral plans if unresolved risks remain.
 
-### Bước 8 — Giám sát sau phát hành
+### Step 8 — Post-Release Monitoring
 
-Ghi nhận lỗi form, phản ánh “hỏi quá nhiều”, yêu cầu sửa/xóa, sự cố, thay đổi SDK/vendor và sai lệch payload. Rà soát khi mục đích hoặc công nghệ thay đổi.
+Track form errors, "asking too much" feedback, rectification/erasure requests, incidents, SDK/vendor changes, and payload drift. Re-review when purposes or technologies change.
 
-### 25.1. Sơ đồ luồng quyết định
+### 25.1. Decision Flow Diagram
 
 ~~~mermaid
 flowchart TD
-    A[Đề xuất thu trường dữ liệu] --> B[Viết mục đích và người liên quan]
-    B --> C{Thực sự cần cho mục đích này?}
-    C -- Không --> D[Không thu hoặc dùng phương án ít dữ liệu]
-    C -- Có --> E[Phân loại bắt buộc/tùy chọn/theo ngữ cảnh]
-    E --> F[Đánh giá cơ sở, điều kiện và thông báo]
-    F --> G{Có rủi ro hoặc nghĩa vụ đánh giá thêm?}
-    G -- Có --> H[PIA/DPIA hoặc review chuyên môn khi cần]
-    G -- Không --> I[Thiết kế UI, schema API và luồng dữ liệu]
+    A[Propose Collecting Data Field] --> B[Document Purpose and Individuals Concerned]
+    B --> C{Truly Needed for This Purpose?}
+    C -- No --> D[Do Not Collect or Use Lower-Data Alternative]
+    C -- Yes --> E[Classify Required / Optional / Contextual]
+    E --> F[Assess Basis, Conditions, and Notice]
+    F --> G{Risks or Additional Assessment Obligations?}
+    G -- Yes --> H[PIA/DPIA or Specialist Review When Needed]
+    G -- No --> I[Design UI, API Schema, and Data Flow]
     H --> I
-    I --> J[Test điều kiện, payload, vendor, retention và quyền]
-    J --> K{Đã đạt cổng phát hành?}
-    K -- Chưa --> L[Giảm dữ liệu, sửa thiết kế hoặc tạm hoãn]
+    I --> J[Test Conditions, Payload, Vendors, Retention, and Rights]
+    J --> K{Passed Release Gate?}
+    K -- Not Yet --> L[Reduce Data, Fix Design, or Hold]
     L --> I
-    K -- Đạt --> M[Phát hành và giám sát]
-    M --> N[Rà soát khi thay đổi mục đích, dữ liệu hoặc bên nhận]
+    K -- Passed --> M[Release and Monitor]
+    M --> N[Re-review When Purpose, Data, or Recipients Change]
     N --> B
 ~~~
 
-Đây là sơ đồ quản trị **không thay thế luật áp dụng**. Một số trường hợp cần tham vấn hoặc điều kiện riêng trước xử lý; khi đó cổng phát hành phải phản ánh nghĩa vụ đó.
+This is a governance diagram and **does not replace applicable law**. Some cases require prior consultation or specific conditions before processing; in those cases, the release gate must reflect that obligation.
 
-## 26. Những trường hợp biên dễ bị bỏ qua
+## 26. Edge Cases Frequently Overlooked
 
-### 26.1. Người dùng nhập nhưng chưa bấm “Gửi”
+### 26.1. User Types Without Clicking "Submit"
 
-Một form có chế độ autosave gửi nội dung lên server mỗi vài giây. Người dùng rời trang và tưởng chưa cung cấp gì. Trong trường hợp này, hệ thống thực tế đã nhận một phần dữ liệu.
+A form has autosave sending content to the server every few seconds. The user leaves the page thinking they provided nothing. In reality, the system already received partial data.
 
-**Việc cần làm:** Xác định sự kiện nào tạo bản lưu, giải thích phù hợp, cân nhắc lưu nháp cục bộ hoặc giới hạn dữ liệu, bảo vệ bản lưu tạm và đặt hạn xóa. Đừng căn cứ vào nhãn nút “Gửi” để xác định duy nhất thời điểm thu.
+**What to do:** Identify which events create saved records, explain appropriately, consider local draft storage or data limits, secure temporary records, and set deletion limits. Do not rely on the "Submit" button label as the sole indicator of collection time.
 
-### 26.2. Dữ liệu được điền tự động
+### 26.2. Auto-Filled Data
 
-Trình duyệt hoặc ứng dụng có thể tự điền họ tên, địa chỉ hoặc số điện thoại cũ. Người dùng có thể chưa nhận biết các trường. Cần tạo cơ chế kiểm tra và không gửi dữ liệu ngoài phạm vi chỉ vì autocomplete đã thêm giá trị.
+Browsers or apps may autofill old full names, addresses, or phone numbers. Users may not notice those fields. Provide review mechanisms and do not transmit out-of-scope data merely because autocomplete populated a value.
 
-**Điểm kiểm chứng:** Trường tự điền nào thực sự được đưa vào request, có được người dùng xác nhận phù hợp và có mức cần thiết không?
+**Verification point:** Which autofilled fields actually enter the request, are appropriately confirmed by the user, and meet necessity?
 
-### 26.3. Dữ liệu trong trường ẩn
+### 26.3. Data in Hidden Fields
 
-Một biểu mẫu có thể chứa hidden field về campaign, device ID, referral hoặc mã nhân viên. Dữ liệu không xuất hiện với người dùng vẫn có thể là dữ liệu cá nhân hoặc làm tăng khả năng liên kết. Cần đánh giá mục đích và điều kiện như các trường khác, không coi “ẩn trong HTML” là miễn nghĩa vụ.
+A form may include hidden fields for campaign, device ID, referral, or employee ID. Data invisible to the user can still be personal data or increase linkability. Assess purpose and conditions like any other field; do not treat "hidden in HTML" as exempt from obligations.
 
-### 26.4. Đường dẫn URL làm lộ nội dung
+### 26.4. URLs Leaking Content
 
-Nếu email hoặc thông tin riêng được đặt trong query string, nó có thể xuất hiện trong browser history, log, referrer, SDK hoặc công cụ phân tích. Nên dùng thiết kế truyền/giữ phù hợp, không đặt dữ liệu nhạy cảm trong URL chỉ vì tiện triển khai.
+If an email or private detail is placed in a query string, it can appear in browser history, logs, referrers, SDKs, or analytics tools. Use proper transmission/storage designs; do not put sensitive data in URLs just for implementation convenience.
 
-### 26.5. Thu trực tiếp từ người dùng ở vai trò đại diện
+### 26.5. Direct Collection via a Representative
 
-Một người đại diện có thể đăng ký tài khoản cho người phụ thuộc hoặc khách hàng của mình. Cần làm rõ:
+A representative may register an account for a dependent or their client. Clarify:
 
-- Người nhập có thẩm quyền gì?
-- Dữ liệu liên quan đến ai?
-- Ai được quyền nhận thông báo hoặc thực hiện quyền?
-- Có cần xác minh tuổi/tư cách theo luật không?
-- Có thể phân tách hồ sơ người đại diện với hồ sơ chủ thể dữ liệu không?
+- What authority does the submitter hold?
+- Who does the data relate to?
+- Who is entitled to receive notices or exercise rights?
+- Is age/capacity verification required by law?
+- Can the representative's profile be separated from the data subject's profile?
 
-Không tự hợp nhất hai cá nhân thành một “user ID” rồi cho người đại diện truy cập vĩnh viễn tất cả dữ liệu.
+Do not merge two individuals into a single "user ID" giving the representative perpetual access to all data.
 
-### 26.6. Thông tin công khai vẫn cần mục đích
+### 26.6. Public Information Still Needs a Purpose
 
-Người dùng tự công khai tên trên mạng xã hội rồi nhập lại tên ở một biểu mẫu không có nghĩa tổ chức được tự dùng tên đó để ghép với nguồn dữ liệu khác hoặc xây hồ sơ đời tư. Nguồn công khai và cách dùng lại cần phân tích riêng theo luật và mục đích.
+That a user publicly displays their name on social media and re-enters it on a form does not mean the organization can automatically match that name with other datasets or build a private-life profile. Public sources and reuse must be analyzed separately under law and purpose.
 
-### 26.7. Thu tại sự kiện ngoại tuyến
+### 26.7. Offline Event Collection
 
-Doanh nghiệp có thể nhận:
+Businesses may receive:
 
-- Danh thiếp tại hội thảo.
-- Phiếu đăng ký giấy.
-- Chữ ký tham dự lớp.
-- Ghi âm hoặc ảnh sự kiện.
-- Thông tin do nhân viên ghi lại trong cuộc phỏng vấn.
+- Business cards at conferences.
+- Paper registration slips.
+- Class attendance signatures.
+- Event audio recordings or photos.
+- Notes taken by staff during interviews.
 
-Không có form điện tử không có nghĩa không có nghĩa vụ thông tin và bảo vệ. Cần xem **ai nhận giấy, dữ liệu đi đâu, được số hóa, phân quyền, lưu giữ và hủy thế nào**. Danh thiếp được đưa trong bối cảnh kết nối công việc không tự cấp quyền cho mọi chiến dịch hoặc chia sẻ tiếp.
+Having no digital form does not mean having no information and protection obligations. Check **who receives the paper, where data goes, how it is digitized, access-controlled, retained, and destroyed**. A business card handed over in a professional networking context does not automatically grant permission for every campaign or onward sharing.
 
-### 26.8. Số định danh và dữ liệu được “xác minh hộ”
+### 26.8. ID Numbers and Data "Verified on Behalf"
 
-Một dịch vụ thuê bên định danh kiểm tra thông tin do người dùng cung cấp. Có thể tồn tại hai luồng:
+A service hires an identity vendor to verify user-provided info. Two flows may exist:
 
-1. Người dùng trực tiếp gửi thông tin cho dịch vụ hoặc provider xử lý thay mặt.
-2. Dịch vụ nhận kết quả xác minh, dữ liệu tham chiếu hoặc dữ liệu từ nguồn khác.
+1. User sends info directly to the service or a provider acting on its behalf.
+2. Service receives verification results, reference data, or data from another source.
 
-Cần phân biệt **nguồn, vai trò, mục đích, thời hạn lưu và quyền truy cập** của từng luồng. Không tự lưu ảnh giấy tờ nếu chỉ cần một kết quả xác minh được thiết kế phù hợp.
+Distinguish **source, role, purpose, retention, and access rights** for each flow. Do not automatically store ID images if a properly designed verification outcome suffices.
 
-## 27. Tám tình huống thực hành
+## 27. Eight Practical Scenarios
 
-### Tình huống A — Đăng ký học nhưng phải khai địa chỉ nhà
+### Scenario A — Course Signup Requiring Home Address
 
-Một nền tảng học trực tuyến chỉ cung cấp nội dung số. Form đăng ký bắt buộc nhập địa chỉ nhà và số điện thoại, dù xác nhận tài khoản được thực hiện qua email. Product cho rằng dữ liệu có thể hữu ích cho phân tích thị trường về sau.
+An online learning platform offers only digital content. The signup form requires home address and phone number, even though account verification uses email. Product argues the data might be useful for market analysis later.
 
-**Phân tích:** Địa chỉ và số điện thoại chưa có lý do rõ cho chức năng chính; “có thể hữu ích” không chứng minh tính cần thiết. Cần phân biệt mục đích tạo tài khoản với mục đích phụ và lựa chọn khác nhau.
+**Analysis:** Address and phone lack a clear reason for the core function; "might be useful" does not prove necessity. Separate account creation from secondary purposes and distinct choices.
 
-**Hướng xử lý:** Xem lại trường bắt buộc, bỏ hoặc chuyển thành thu theo ngữ cảnh nếu có dịch vụ giao hàng hay hỗ trợ cần thiết; cập nhật schema, UI, thông báo và retention; kiểm tra dữ liệu cũ có mục đích giữ phù hợp không.
+**Remediation:** Review required fields, remove or move to contextual collection if a physical delivery or support need exists; update schema, UI, notice, and retention; review whether legacy data has a valid retention purpose.
 
-**Bài học:** **Thu từ chính người dùng không đồng nghĩa được thu quá nhu cầu.**
+**Takeaway:** **Collecting from the user themselves does not mean collecting beyond need.**
 
-### Tình huống B — Tích hợp marketing được bật trước khi chọn
+### Scenario B — Marketing Integration Fires Before Selection
 
-Trang đăng ký hiển thị thông báo quyền riêng tư và nút lựa chọn tiếp thị sau phần form, nhưng SDK quảng cáo đã gửi mã thiết bị và sự kiện tải trang từ lúc mở website.
+A signup page displays a privacy notice and marketing toggle below the form, but the ad SDK already sends device IDs and page-load events as soon as the website opens.
 
-**Phân tích:** Luồng kỹ thuật có thể đã thu/gửi dữ liệu trước thời điểm người dùng có khả năng đưa ra lựa chọn cần thiết theo hoạt động và luật áp dụng. Một tấm banner không sửa được trạng thái request đã phát sinh.
+**Analysis:** The technical flow may have collected/sent data before the user could make the choice required by the activity and applicable law. A banner does not retroactively fix already fired requests.
 
-**Hướng xử lý:** Kiểm tra network trace trước và sau từng lựa chọn, phân loại mục đích SDK, xác định điều kiện xử lý, chặn khởi tạo nếu cần, cập nhật tag manager và rà soát dữ liệu đã chuyển.
+**Remediation:** Inspect network traces before and after each choice, classify SDK purposes, determine processing conditions, block initialization if needed, update tag manager, and review already transferred data.
 
-**Bài học:** **Thời điểm thu thực tế phải khớp với điều kiện xử lý và thông báo.**
+**Takeaway:** **Actual collection timing must match processing conditions and notices.**
 
-### Tình huống C — Người mua nhập số điện thoại người nhận quà
+### Scenario C — Buyer Enters Gift Recipient's Phone Number
 
-Một khách mua quà, nhập số điện thoại người nhận để shipper liên lạc. Công ty sau đó đưa số đó vào tập đối tượng quảng cáo và tạo tài khoản tự động.
+A customer buys a gift and enters the recipient's phone number for the courier. The company later adds that number to an ad audience and automatically creates an account.
 
-**Phân tích:** Người mua là người trực tiếp nhập nhưng số điện thoại có thể là dữ liệu của người khác. Việc thu cho giao hàng không tự biện minh cho lập tài khoản hoặc tiếp thị.
+**Analysis:** The buyer enters it directly, yet the phone number may belong to someone else. Collecting for delivery does not justify account creation or marketing.
 
-**Hướng xử lý:** Chỉ dùng cho hoạt động giao nhận trong phạm vi phù hợp, đánh giá nguồn gián tiếp đối với người nhận, thông báo/điều kiện theo luật, giới hạn bên nhận và retention.
+**Remediation:** Use strictly for delivery operations within scope, assess indirect source obligations toward the recipient, apply statutory notices/conditions, limit recipients and retention.
 
-**Bài học:** **Người nhập và chủ thể mà dữ liệu liên quan có thể là hai người khác nhau.**
+**Takeaway:** **The person typing and the subject to whom the data relates can be two different people.**
 
-### Tình huống D — Form hỗ trợ vô tình thu hồ sơ sức khỏe
+### Scenario D — Support Form Inadvertently Captures Health Records
 
-Khách báo không vào được tài khoản và tải ảnh hồ sơ y tế, giấy tờ định danh cùng ảnh màn hình có mã OTP để “chứng minh”. Hệ thống ticket lưu mọi tệp 10 năm và tự gửi sang công cụ AI tóm tắt.
+A customer reports being unable to log in and attaches medical record photos, an ID document, and a screenshot containing an OTP code "as proof." The ticketing system keeps all files for 10 years and sends them to an AI summarizer.
 
-**Phân tích:** Dữ liệu thừa và nhạy cảm có thể đã đi vào nhiều hệ thống, tạo rủi ro cao hơn nhiều so với nhu cầu xử lý lỗi đăng nhập.
+**Analysis:** Excess and sensitive data may have entered multiple systems, creating far higher risk than resolving a login error requires.
 
-**Hướng xử lý:** Hướng dẫn khách không cung cấp OTP/giấy tờ không cần; khoanh vùng tệp đã nhận, giới hạn quyền và xem cách xóa/che theo điều kiện; rà soát vendor AI, retention và cơ chế xác minh thay thế.
+**Remediation:** Guide customers not to send unneeded OTPs/IDs; quarantine received files, restrict access, and evaluate deletion/masking per conditions; review AI vendor, retention, and alternative verification mechanisms.
 
-**Bài học:** **Ô tải lên và hội thoại hỗ trợ là điểm thu dữ liệu cần quản trị đầy đủ.**
+**Takeaway:** **Upload boxes and support chats are collection points requiring full governance.**
 
-### Tình huống E — Người dùng bỏ dở hồ sơ tuyển dụng
+### Scenario E — User Abandons Job Application
 
-Ứng viên tải CV và nhập thông tin nhưng chưa bấm nộp. Hệ thống lưu bản nháp mãi, email marketing tuyển dụng được gửi dựa trên dữ liệu nhập dở và một nhà phân tích tải dữ liệu để lập hồ sơ ứng viên.
+A candidate uploads a CV and enters details without clicking submit. The system keeps drafts forever, recruitment marketing emails are sent based on partial input, and an analyst downloads data to profile candidates.
 
-**Phân tích:** Dữ liệu đã có thể được thu trong bước autosave, nhưng mục đích nộp hồ sơ chưa hoàn tất. Cần đánh giá thông báo tại thời điểm lưu nháp, điều kiện dùng cho email, retention và việc chia sẻ.
+**Analysis:** Data may have been collected during autosave, yet the submission purpose was never completed. Review notice at draft-save time, conditions for email use, retention, and sharing.
 
-**Hướng xử lý:** Giới hạn thời gian và mục đích lưu nháp, giải thích trước autosave khi phù hợp, không tự dùng dữ liệu chưa hoàn tất cho mục đích phụ, kiểm tra việc xóa nháp và bản sao.
+**Remediation:** Limit draft duration and purpose, explain before autosave when appropriate, do not automatically use incomplete data for secondary purposes, verify draft and copy deletion.
 
-**Bài học:** **Bỏ dở biểu mẫu không có nghĩa hệ thống chưa thu bất kỳ dữ liệu nào.**
+**Takeaway:** **Abandoning a form does not mean the system collected no data.**
 
-### Tình huống F — Ứng dụng muốn xác minh độ tuổi
+### Scenario F — App Wants to Verify Age
 
-Một dịch vụ cần biết người dùng đáp ứng điều kiện tuổi tối thiểu. Nhóm đề xuất thu ngày sinh đầy đủ, giấy tờ định danh và ảnh khuôn mặt của mọi người, lưu vĩnh viễn để “có bằng chứng”.
+A service needs to know users meet a minimum age requirement. The team proposes collecting full date of birth, ID document, and facial photo from everyone, stored forever "for proof."
 
-**Phân tích:** Cần xác định yêu cầu pháp lý và mức chứng minh thực sự. Có thể tồn tại phương án ít dữ liệu hơn, nhưng một số ngành/bối cảnh có nghĩa vụ xác minh riêng.
+**Analysis:** Legal requirements and actual proof level must be identified. Lower-data options may exist, though some industries/contexts carry specific verification mandates.
 
-**Hướng xử lý:** Đánh giá cách chứng minh thuộc ngưỡng tuổi, mức rủi ro gian lận, dữ liệu cần lưu, bên xác minh, thời hạn lưu và điều kiện bổ sung đối với trẻ em/nhóm dữ liệu nhạy cảm. Không tự coi phương án đơn giản nhất luôn đủ hoặc phương án nhiều dữ liệu nhất luôn an toàn.
+**Remediation:** Assess how to verify the age threshold, fraud risk level, data needed to store, verifying party, retention period, and extra conditions for children/sensitive data. Never assume the simplest method always suffices or the most data-heavy method is safest.
 
-**Bài học:** **Tính cần thiết và tương xứng phải được chứng minh theo bối cảnh.**
+**Takeaway:** **Necessity and proportionality must be justified in context.**
 
-### Tình huống G — Dữ liệu hợp lệ ở UI nhưng API lưu thêm trường
+### Scenario G — UI-Minimal Data, API Saves Extra Fields
 
-Giao diện chỉ có email và tên hiển thị. Một công cụ thử nghiệm gửi payload kèm thuộc tính **contacts**, **preciseLocation** và **internalRole**. Backend dùng cơ chế sao chép toàn bộ object nên các trường này được ghi vào database và log.
+The UI only has email and display name. A test tool sends a payload with **contacts**, **preciseLocation**, and **internalRole**. The backend copies the entire object, saving those fields into the database and logs.
 
-**Phân tích:** Thiết kế tối thiểu ở frontend không bảo vệ server trước trường ngoài schema hoặc request tự tạo. Dữ liệu không cần có thể được giữ ở nhiều kho và bên nhận.
+**Analysis:** Minimal frontend design does not protect the server from out-of-schema fields or crafted requests. Unneeded data can persist across stores and recipients.
 
-**Hướng xử lý:** Allowlist và validation ở backend, hạn chế mass assignment, test các trường ngoài schema, rà soát log/analytics đã nhận dữ liệu, giới hạn quyền và xử lý các bản sao không cần theo quy trình.
+**Remediation:** Backend allowlist and validation, prevent mass assignment, test out-of-schema fields, review logs/analytics that received data, restrict access, and handle unneeded copies per procedure.
 
-**Bài học:** **Chính sách trường phải được thực thi ở điểm tin cậy, không chỉ trên màn hình.**
+**Takeaway:** **Field policies must be enforced at the trust boundary, not just on screen.**
 
-### Tình huống H — Dịch vụ vị trí nâng cấp ứng dụng
+### Scenario H — Location Service App Upgrade
 
-Ứng dụng trước đây cho người dùng chọn thành phố để tìm dịch vụ gần đó. Phiên bản mới yêu cầu GPS chính xác và giữ đường đi mỗi phút trong nhiều tháng, viện dẫn “giúp kết quả tốt hơn”.
+An app previously let users pick a city to find nearby services. A new version requests precise GPS and keeps minute-by-minute tracks for months, citing "better results."
 
-**Phân tích:** Độ chi tiết, tần suất, thời hạn, mục đích và hậu quả đã thay đổi đáng kể. Không thể coi đây là bản nâng cấp giao diện thông thường.
+**Analysis:** Granularity, frequency, duration, purpose, and consequences changed significantly. This cannot be treated as a routine UI upgrade.
 
-**Hướng xử lý:** So sánh mục tiêu và phương án ít dữ liệu, kiểm tra điều kiện quyền thiết bị và thông báo, sàng lọc PIA/DPIA theo luật, giới hạn lưu/chia sẻ và cung cấp cách dùng khu vực thủ công khi phù hợp.
+**Remediation:** Compare objectives with lower-data alternatives, check device permission and notice conditions, screen for PIA/DPIA under law, limit retention/sharing, and offer manual area entry when appropriate.
 
-**Bài học:** **Thu trực tiếp qua cảm biến cũng cần giới hạn mục đích, mức độ chi tiết và vòng đời.**
+**Takeaway:** **Direct collection via sensors also requires purpose, granularity, and lifecycle limits.**
 
-## 28. Các chỉ số giám sát chất lượng thu thập
+## 28. Metrics for Monitoring Collection Quality
 
-### 28.1. Không chỉ đo tỷ lệ hoàn tất biểu mẫu
+### 28.1. Do Not Measure Only Form Completion Rate
 
-Một biểu mẫu buộc mọi người khai số điện thoại có thể tăng dữ liệu thu nhưng cũng tạo rủi ro riêng tư, tăng tỷ lệ bỏ dở hoặc chất lượng dữ liệu kém. Một chỉ số thành công chỉ dựa vào **số trường đã điền** có thể khuyến khích thiết kế thu quá mức.
+A form forcing everyone to enter a phone number might increase collected data while creating privacy risk, higher abandonment, or poor data quality. A success metric based solely on **filled fields** can encourage over-collection.
 
-Nên theo dõi cả:
+Track also:
 
-| Chỉ số | Câu hỏi quản trị |
+| Metric | Governance Question |
 | --- | --- |
-| Tỷ lệ trường có mục đích và owner rõ | Có trường không ai giải thích được vì sao cần? |
-| Tỷ lệ trường optional hoạt động thật | Server có ép người dùng cung cấp dù UI nói tùy chọn? |
-| Số trường bị loại sau review | Privacy by Design có giảm thu thập ở nguồn không? |
-| Tỷ lệ form có thông tin tại điểm thu | Người dùng có thể hiểu ngay khi cần quyết định không? |
-| Sai lệch giữa schema và payload thực tế | SDK/API có gửi trường ngoài danh mục không? |
-| Trạng thái lựa chọn được áp dụng ở các hệ thống | Người dùng từ chối/rút lại có ngừng luồng liên quan không? |
-| Số tệp nháp quá hạn chưa được xóa | Autosave/upload có vòng đời phù hợp không? |
-| Tỷ lệ yêu cầu sửa dữ liệu được thực thi đúng | Chất lượng dữ liệu và quyền có được hỗ trợ không? |
-| Số phản ánh “bị yêu cầu thông tin không liên quan” | Form hoặc hỗ trợ có thu quá mức không? |
-| Số vụ lộ dữ liệu ở điểm thu/log | Kiểm soát kênh và logging có hiệu quả không? |
-| Số thay đổi SDK/vendor chưa qua review | Có luồng mới không được đánh giá không? |
+| % of fields with clear purpose and owner | Are there fields no one can justify? |
+| % of optional fields genuinely working | Does the server force entry despite UI saying optional? |
+| Number of fields removed after review | Is Privacy by Design reducing collection at source? |
+| % of forms with point-of-collection info | Can users understand right when deciding? |
+| Drift between schema and actual payloads | Do SDKs/APIs send unlisted fields? |
+| Choice state enforced across systems | Do decline/withdrawal stop related flows? |
+| Number of expired unpurged draft files | Do autosaves/uploads have proper lifecycles? |
+| % of rectification requests executed accurately | Are data quality and rights supported? |
+| Count of "asked for irrelevant info" complaints | Are forms or support over-collecting? |
+| Count of collection-point/log exposure incidents | Are channel and logging controls effective? |
+| Number of unreviewed SDK/vendor changes | Are unassessed new flows emerging? |
 
-### 28.2. Không tối ưu sai chỉ số
+### 28.2. Do Not Optimize the Wrong Metric
 
-- Giảm tỷ lệ bỏ dở bằng cách tự tick ô lựa chọn có thể làm yếu quyền riêng tư.
-- Tăng tốc hỗ trợ bằng cách yêu cầu gửi toàn bộ hồ sơ có thể làm phát sinh dữ liệu nhạy cảm không cần.
-- Loại bỏ tất cả log có thể làm mất khả năng điều tra sai quyền; cần **log tối thiểu có mục đích**.
-- Ép thông tin giả vào trường bắt buộc có thể giảm độ chính xác và gây gửi sai người.
+- Reducing abandonment by pre-ticking choice boxes can weaken privacy.
+- Speeding up support by demanding full records can generate unneeded sensitive data.
+- Eliminating all logs can destroy the ability to investigate unauthorized access; use **purposeful minimal logs**.
+- Forcing fake values into required fields degrades accuracy and risks misdirected communications.
 
-### 28.3. Lấy phản hồi làm tín hiệu thay đổi thiết kế
+### 28.3. Treat User Feedback as a Design-Change Signal
 
-Các câu hỏi người dùng như “Tại sao cần ngày sinh?”, “Tôi đã từ chối mà vẫn nhận quảng cáo?”, “Dữ liệu này đi đâu?” hoặc “Tôi nhập nhưng chưa gửi, sao các bạn đã biết?” là **tín hiệu đánh giá**, không chỉ phiếu cần đóng nhanh. Support nên có đường đưa phản hồi tới Product, Engineering, Operations và Privacy.
+User questions like "Why do you need my date of birth?", "I opted out—why am I still getting ads?", "Where does this data go?", or "I typed without submitting—how did you know?" are **assessment signals**, not just tickets to close quickly. Support should have a channel to feed them back to Product, Engineering, Operations, and Privacy.
 
-## 29. Bảng kiểm trước và sau khi triển khai
+## 29. Pre- and Post-Deployment Checklists
 
-### 29.1. Trước khi mở một điểm thu
+### 29.1. Before Opening a Collection Point
 
-| Câu hỏi | Bằng chứng hoặc kết quả mong đợi |
+| Question | Expected Evidence or Outcome |
 | --- | --- |
-| Hoạt động có mục đích cụ thể chưa? | Mô tả chức năng, mục đích chính/phụ và owner |
-| Dữ liệu thu từ ai và liên quan đến ai? | Phân biệt người nhập, chủ thể, người đại diện/người nhận |
-| Đây là dữ liệu khai, quan sát hay suy luận? | Data dictionary có nguồn và cách phát sinh |
-| Từng trường có lý do cần thiết chưa? | Bản đồ trường-mục đích và phương án ít dữ liệu hơn |
-| Trường bắt buộc/tùy chọn/theo ngữ cảnh có hợp lý không? | Ma trận chức năng và điều kiện thu |
-| Dữ liệu nhạy cảm, trẻ em hoặc nhóm dễ bị tổn thương có liên quan không? | Sàng lọc điều kiện và tác động theo luật/bối cảnh |
-| Có cơ sở/điều kiện xử lý phù hợp theo luật chưa? | Hồ sơ đánh giá có người chịu trách nhiệm |
-| Thông tin tại điểm thu đã rõ và đúng lúc chưa? | Bản UI/notice có phiên bản và kiểm tra trải nghiệm |
-| Lựa chọn nếu cần có độc lập và thực chất không? | Test trạng thái, không precheck/bundling không phù hợp |
-| Dữ liệu tự động thu qua SDK/cookie có được kiểm tra không? | Network trace lần đầu, trước/sau lựa chọn |
-| Backend chỉ nhận trường trong schema không? | Test unknown fields/mass assignment |
-| Có giảm nội dung trong log, telemetry và crash report không? | Cấu hình redact và test payload |
-| Có bảo vệ người nhập sai, dữ liệu người thứ ba và tệp upload không? | Validation, phân quyền và chính sách xử lý |
-| Có biết dữ liệu đi đến hệ thống/bên nhận nào không? | Data flow, hợp đồng, quyền, nơi lưu theo phạm vi |
-| Có retention và khả năng sửa/xóa theo vòng đời không? | Lịch lưu, job, chính sách bản sao/nháp |
-| Có kênh để chủ thể sử dụng quyền không? | Hướng dẫn Support và khả năng truy xuất dữ liệu |
-| Rủi ro đã được xem trước phát hành chưa? | PIA/DPIA screening khi cần, quyết định rõ |
-| Có thử dữ liệu giả và tình huống người dùng từ chối không? | Test UX, API, vendor, bảo mật, logging |
-| Có kế hoạch kiểm tra sau cập nhật không? | Trigger SDK/schema/recipient và người phụ trách |
+| Does the activity have a specific purpose? | Feature description, primary/secondary purposes, and owner |
+| Who is data collected from and who does it relate to? | Distinguish submitter, subject, representative/recipient |
+| Is it declared, observed, or inferred data? | Data dictionary with source and generation method |
+| Does every field have a necessity rationale? | Field-to-purpose map and lower-data alternatives |
+| Are required/optional/contextual statuses justified? | Feature matrix and collection conditions |
+| Are sensitive data, children, or vulnerable groups involved? | Conditions and impact screening per law/context |
+| Is an appropriate legal basis/processing condition in place? | Review record with accountable person |
+| Is point-of-collection notice clear and timely? | Versioned UI/notice and UX check |
+| Are choices, if needed, independent and meaningful? | State tests, no pre-checking/improper bundling |
+| Is auto-collected SDK/cookie data verified? | First-load network trace, before/after choices |
+| Does the backend accept only in-schema fields? | Unknown fields / mass assignment tests |
+| Is content minimized in logs, telemetry, and crash reports? | Redaction config and payload tests |
+| Are typos, third-party data, and uploads protected? | Validation, access control, and handling policy |
+| Are destination systems/recipients known? | Data flow, contracts, rights, scoped storage locations |
+| Are retention and lifecycle rectification/erasure in place? | Retention schedule, jobs, copy/draft policies |
+| Is there a channel for subjects to exercise rights? | Support guide and data retrieval capability |
+| Were risks reviewed before launch? | PIA/DPIA screening when needed, clear decision |
+| Tested with synthetic data and user-decline cases? | UX, API, vendor, security, logging tests |
+| Is there a post-update check plan? | SDK/schema/recipient triggers and responsible owner |
 
-### 29.2. Sau khi phát hành
+### 29.2. After Release
 
-| Câu hỏi | Cách kiểm tra |
+| Question | How to Verify |
 | --- | --- |
-| Payload thực tế có còn khớp data contract không? | So sánh request với schema và bên nhận |
-| Trường tùy chọn có thật sự được bỏ qua không? | Test form và backend |
-| Thông báo có còn đúng với hành vi sản phẩm không? | Kiểm tra phiên bản, tính năng, vendor |
-| Lựa chọn của người dùng có được thực thi xuyên hệ thống không? | Test SDK, API, batch, provider và retry |
-| Dữ liệu nháp/đính kèm có bị giữ lâu hơn cần không? | Audit TTL, storage và cleanup |
-| Có phát sinh dữ liệu mới do bản cập nhật không? | Change review và network inspection |
-| Người dùng có thể sửa/xóa trong phạm vi quyền được xác định không? | Chạy tình huống DSR thử với dữ liệu giả |
-| Quyền nhân viên hỗ trợ có tăng ngoài nhu cầu không? | IAM review và test access |
-| Có dấu hiệu lộ dữ liệu trong log, URL hoặc ticket không? | Kiểm tra logging và bảo vệ môi trường |
-| Có bằng chứng giải quyết phản ánh thu quá mức không? | Ticket, hành động Product/Ops/Privacy và kết quả |
+| Do actual payloads still match the data contract? | Compare requests with schema and recipients |
+| Are optional fields genuinely skippable? | Test form and backend |
+| Does the notice still match product behavior? | Check version, features, vendors |
+| Are user choices enforced cross-system? | Test SDK, API, batch, providers, and retries |
+| Are drafts/attachments retained longer than needed? | Audit TTL, storage, and cleanup |
+| Did updates introduce new data collection? | Change review and network inspection |
+| Can users rectify/erase within defined rights? | Run synthetic DSR scenarios |
+| Have support staff permissions expanded beyond need? | IAM review and access testing |
+| Any signs of data exposure in logs, URLs, or tickets? | Inspect logging and environment protections |
+| Is there evidence resolving over-collection complaints? | Tickets, Product/Ops/Privacy actions, and outcomes |
 
-### 29.3. Điểm dừng khi không đủ điều kiện
+### 29.3. Stop Gate When Conditions Are Unmet
 
-Nếu phát hiện một trong những tình huống:
+If any of these are found:
 
-- Không xác định được dữ liệu đang được gửi cho ai.
-- Tổ chức không thể giải thích mục đích hoặc tính cần thiết.
-- SDK tự gửi dữ liệu ngoài điều kiện xử lý được yêu cầu.
-- Form thu dữ liệu nhạy cảm nhưng chưa có cơ chế bảo vệ phù hợp.
-- Backend nhận trường ngoài phạm vi và tự lưu.
-- Data store hoặc vendor không có cách kiểm soát dữ liệu nháp/tạm trong ngữ cảnh rủi ro.
-- Không có đầu mối ra quyết định đối với nghĩa vụ và ngoại lệ quan trọng.
+- Unclear who data is being sent to.
+- Organization cannot explain purpose or necessity.
+- SDK sends data outside required processing conditions.
+- Form collects sensitive data without appropriate safeguards.
+- Backend accepts and silently saves out-of-scope fields.
+- Data store or vendor lacks controls for draft/temp data in a risky context.
+- No decision lead for critical obligations and exceptions.
 
-thì cần **báo owner và đầu mối phù hợp, giảm phạm vi hoặc tạm hoãn hoạt động thu mới** theo runbook/quy chế, thay vì chỉ ghi một mục “sẽ khắc phục sau” rồi phát hành. Biện pháp cụ thể phải tương xứng với rủi ro, nghĩa vụ và hệ quả cho người dùng.
+then **notify the owner and appropriate lead, reduce scope, or pause new collection** per runbook/policy, rather than logging a "fix later" ticket and shipping anyway. Specific measures must be proportionate to risk, obligations, and user impact.
 
-## 30. Những nhầm lẫn thường gặp
+## 30. Common Misconceptions
 
-**“Người dùng tự điền nên mọi hoạt động xử lý về sau đều được phép.”** Không. Nguồn thu trực tiếp không quyết định tính hợp pháp, mục đích và điều kiện sử dụng lại.
+**"The user entered it themselves, so all subsequent processing is permitted."** No. Direct source does not determine lawfulness, purpose, or reuse conditions.
 
-**“Form có checkbox thì chắc chắn có sự đồng ý hợp lệ.”** Không. Phải xem mục đích, thông tin, tự nguyện, tính cụ thể, hành vi lựa chọn và luật áp dụng.
+**"The form has a checkbox, so valid consent certainly exists."** No. Purpose, information, voluntariness, specificity, choice action, and applicable law must all be checked.
 
-**“Mọi thu thập trực tiếp đều phải dựa trên consent.”** Không nhất thiết. Một số hoạt động có thể dựa trên căn cứ/điều kiện khác được luật công nhận. Cần xác định theo mục đích và hoạt động.
+**"Every direct collection must rely on consent."** Not necessarily. Some activities may rely on other legally recognized bases/conditions. Determine per purpose and activity.
 
-**“Người dùng nhập cho chính mình thì không có dữ liệu của người khác.”** Có thể nhập người nhận hàng, người liên hệ khẩn, đồng nghiệp hoặc nội dung hội thoại; cần phân biệt chủ thể.
+**"User enters data for themselves, so no one else's data is involved."** They may enter gift recipients, emergency contacts, colleagues, or conversation content; distinguish subjects.
 
-**“Bắt buộc vì Product muốn có dữ liệu để phân tích.”** Lợi ích kinh doanh không tự chứng minh trường bắt buộc cho dịch vụ chính.
+**"Required because Product wants data for analytics."** Business benefit does not automatically make a field mandatory for the core service.
 
-**“Chỉ cần giảm số trường là đã tối thiểu hóa.”** Phải xem cả độ chi tiết, tần suất, thời điểm, người nhận và thời hạn.
+**"Reducing field count alone achieves minimization."** Granularity, frequency, timing, recipients, and retention must also be considered.
 
-**“Chưa bấm Gửi thì hệ thống chưa thu dữ liệu.”** Autosave, SDK và upload có thể truyền trước bước gửi.
+**"Before clicking Submit, the system has not collected data."** Autosave, SDKs, and uploads may transmit before submission.
 
-**“Thu trực tiếp chỉ là thông tin do người dùng gõ.”** Có thể có dữ liệu quan sát và metadata từ tương tác, với những điều kiện và phạm vi cần phân loại.
+**"Direct collection means only typed info."** Observed data and interaction metadata may exist, with conditions and scope requiring classification.
 
-**“Dữ liệu đã băm chắc chắn vô danh.”** Hash và pseudonym vẫn có thể liên kết hoặc nhận diện trong nhiều bối cảnh.
+**"Hashed data is definitely anonymous."** Hashes and pseudonyms can still be linked or re-identified in many contexts.
 
-**“Đã có quyền của hệ điều hành thì có đủ mọi điều kiện quyền riêng tư.”** Quyền truy cập cảm biến không thay thế việc xác định mục đích, căn cứ/điều kiện, thông báo và quyền theo luật.
+**"OS permission satisfies all privacy conditions."** Sensor access permissions do not replace determining purpose, basis/conditions, notice, and statutory rights.
 
-**“Cookie hoặc log kỹ thuật luôn cần cùng một nút đồng ý.”** Điều kiện pháp lý khác nhau theo loại xử lý và quốc gia; cần phân loại thực chất.
+**"Cookies or technical logs always need the same consent button."** Legal conditions vary by processing type and country; classify substantively.
 
-**“Đưa thông báo ở cuối trang là đủ dù SDK gửi dữ liệu trước.”** Cần kiểm tra thời điểm và nội dung thông tin so với luồng xử lý thật.
+**"A footer notice suffices even if an SDK sends earlier."** Check timing and content of information against actual processing flows.
 
-**“Trường optional trên UI có thể required ở API.”** Cách triển khai đó tạo mâu thuẫn và có thể ép thu không phù hợp.
+**"A field optional on UI can be required in the API."** That implementation creates contradiction and can coerce improper collection.
 
-**“Frontend không có trường nghĩa là server không thể nhận trường đó.”** Nếu backend sao chép toàn bộ payload, trường ngoài schema vẫn có thể được lưu.
+**"Frontend lacks the field, so server cannot receive it."** If the backend copies the full payload, out-of-schema fields can still be saved.
 
-**“Thông tin trong ticket hỗ trợ không phải dữ liệu cá nhân.”** Ticket, chat, ảnh và ghi âm có thể chứa nhiều dữ liệu nhạy cảm.
+**"Info in support tickets is not personal data."** Tickets, chats, images, and recordings can contain highly sensitive data.
 
-**“Tệp do người dùng tải lên có thể đem huấn luyện AI nội bộ thoải mái.”** Cần mục đích và điều kiện phù hợp, phân tích nhà cung cấp, quyền và giới hạn lưu.
+**"User-uploaded files can be freely used to train internal AI."** Appropriate purpose and conditions, vendor analysis, rights, and retention limits are needed.
 
-**“Có thể giữ toàn bộ form bỏ dở vì sau này người dùng sẽ quay lại.”** Cần mục đích hợp lý, thông tin, thời hạn và cách xóa nháp/tạm.
+**"We can keep all abandoned forms because the user might return later."** Valid purpose, notice, retention limit, and draft/temp deletion mechanisms are needed.
 
-**“Một lần xóa database chính là đã xóa mọi dữ liệu.”** Có thể còn log, analytics, queue, cache, backup và nhà cung cấp.
+**"One primary-database delete deletes all data."** Logs, analytics, queues, caches, backups, and vendors may still hold copies.
 
-**“Cập nhật chính sách là đủ để bật thu dữ liệu mới.”** Cần xem điều kiện xử lý và triển khai thực tế, thông báo/ lựa chọn và hiệu lực kiểm soát.
+**"Updating the policy suffices to enable new collection."** Processing conditions, actual implementation, notice/choice, and control effectiveness must be reviewed.
 
-**“Không có hacker nên không có rủi ro privacy.”** Thu quá mức, công khai ngoài kỳ vọng hoặc dùng sai mục đích vẫn có thể làm hại cá nhân.
+**"No hackers means no privacy risk."** Over-collection, unexpected disclosure, or purpose misuse can still harm individuals.
 
-**“Dữ liệu về người khác do khách nhập là trách nhiệm của khách, tổ chức không cần quan tâm.”** Tổ chức vẫn phải xem vai trò, mục đích, nguồn, nghĩa vụ và quyền của người liên quan theo luật.
+**"Third-party data entered by customers is the customer's responsibility; the organization need not care."** The organization must still assess roles, purpose, provenance, obligations, and the third party's statutory rights.
 
-**“Mọi trường có validation chặt đều là dữ liệu chất lượng và cần thiết.”** Validation không chứng minh một dữ liệu nên được thu.
+**"Every strictly validated field is quality, necessary data."** Validation does not prove data should be collected.
 
-**“Nhiều dữ liệu luôn giúp hỗ trợ tốt hơn.”** Thu quá mức có thể làm tăng rủi ro, chi phí, sai sót và gánh nặng quyền riêng tư.
+**"More data always enables better support."** Over-collection increases risk, cost, errors, and privacy burden.
 
-**“PIA/DPIA chỉ cần sau khi có sự cố.”** Nhiều rủi ro nên được xem ngay trong thiết kế, và pháp luật có thể yêu cầu đánh giá trước một số hoạt động.
+**"PIA/DPIA is only needed after an incident."** Many risks should be addressed in design, and law may require assessment prior to certain activities.
 
-## 31. Câu hỏi tự kiểm tra và bài tập
+## 31. Self-Check Questions and Exercises
 
-### 31.1. Câu hỏi hiểu khái niệm
+### 31.1. Conceptual Questions
 
-1. Hãy nêu điểm khác giữa “thu trực tiếp từ chủ thể”, “dữ liệu người dùng chủ động cung cấp” và “dữ liệu hệ thống quan sát”.
-2. Vì sao người dùng tự nhập email không tự đồng nghĩa họ đã đồng ý nhận quảng cáo?
-3. Một người mua nhập số điện thoại người nhận quà. Tổ chức cần phân loại nguồn và chủ thể của trường này thế nào?
-4. Khi biểu mẫu chỉ cần khu vực sinh sống, việc thu GPS chính xác liên tục khác gì về mục đích, độ chi tiết và rủi ro?
-5. Một trường tùy chọn được UI cho bỏ qua, nhưng API từ chối request thiếu trường đó. Rủi ro về thiết kế và minh bạch là gì?
-6. Vì sao kiểm tra network request có thể phát hiện vấn đề mà chỉ đọc form và chính sách không thấy?
-7. Khi nào một dữ liệu được nhập ở form có thể nằm trong log, queue, vendor và backup?
-8. Vì sao việc người dùng bỏ dở form không chứng minh hệ thống chưa có dữ liệu của họ?
-9. Một tệp upload chứa dữ liệu sức khỏe không liên quan đến yêu cầu hỗ trợ. Ops và Support nên đánh giá những yếu tố nào?
-10. Phân biệt thông tin ngắn tại điểm thu và thông báo quyền riêng tư chi tiết. Vì sao cần nhất quán?
-11. Khi một trường thu cho giao dịch được sử dụng lại để tiếp thị, cần phân tích những yếu tố nào?
-12. Hash email có loại bỏ mọi nghĩa vụ với dữ liệu cá nhân không? Vì sao?
-13. Một tính năng thu theo ngữ cảnh giảm dữ liệu so với bắt nhập tất cả khi đăng ký như thế nào?
-14. Data dictionary cần những trường nào để thực hiện quyền đính chính hoặc xóa trong vòng đời?
-15. Vì sao backend allowlist và validation không thay thế đánh giá cơ sở/điều kiện xử lý?
-16. Điều gì cần thay đổi khi vendor hoặc SDK mới bắt đầu nhận dữ liệu thu trực tiếp?
-17. Khi một người rút lại lựa chọn đối với mục đích phụ, đội vận hành phải kiểm chứng ở đâu ngoài UI?
-18. Vì sao một bản PIA/DPIA có thể cần xem tác động của điểm thu dù hệ thống bảo mật tốt?
+1. State the differences between "direct collection from the subject," "data actively provided by the user," and "system-observed data."
+2. Why does a user self-entering their email not automatically mean they consented to advertising?
+3. A buyer enters a gift recipient's phone number. How should the organization classify the source and subject of this field?
+4. When a form only needs residential area, how does continuous precise GPS collection differ in purpose, granularity, and risk?
+5. An optional field can be skipped in the UI, yet the API rejects requests missing that field. What are the design and transparency risks?
+6. Why can network request inspection reveal issues invisible when only reading the form and policy?
+7. When can form-entered data end up in logs, queues, vendors, and backups?
+8. Why does a user abandoning a form not prove the system holds none of their data?
+9. An uploaded file contains health data unrelated to the support request. What factors should Ops and Support evaluate?
+10. Distinguish a short point-of-collection notice from a detailed privacy notice. Why must they be consistent?
+11. When a field collected for a transaction is reused for marketing, what factors must be analyzed?
+12. Does hashing an email eliminate all personal data obligations? Why or why not?
+13. How does contextual collection reduce data compared to asking everything at signup?
+14. What fields does a data dictionary need to execute rectification or erasure across the lifecycle?
+15. Why do backend allowlists and validation not replace assessing processing basis/conditions?
+16. What must change when a new vendor or SDK starts receiving directly collected data?
+17. When an individual withdraws a choice for a secondary purpose, where should operations verify beyond the UI?
+18. Why might a PIA/DPIA need to examine collection-point impacts even when system security is strong?
 
-### 31.2. Bài tập A — Thiết kế lại đăng ký học tập
+### 31.2. Exercise A — Redesign Learning Registration
 
-**Bối cảnh giả định:** Biểu mẫu yêu cầu email, mật khẩu, tên thật, số điện thoại, ngày sinh, địa chỉ, nghề nghiệp và danh bạ. Dịch vụ chủ yếu cung cấp bài học số. Một vài người học muốn chứng chỉ có tên thật và mua tài liệu in.
+**Hypothetical Context:** A form requests email, password, real name, phone number, date of birth, address, occupation, and contacts. The service mainly delivers digital lessons. A few learners want certificates bearing their real name and buy printed materials.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tạo danh mục từng trường và mục đích được đề xuất.
-2. Phân loại thành bắt buộc, tùy chọn, theo ngữ cảnh hoặc chưa nên thu.
-3. Đề xuất thời điểm hỏi tên thật để in chứng chỉ và địa chỉ giao tài liệu.
-4. Viết mẫu thông tin ngắn cho hai trường theo ngữ cảnh.
-5. Xác định luồng dữ liệu cần kiểm tra khi thêm email provider và nhà vận chuyển.
-6. Thiết kế bài kiểm tra để trường tùy chọn được bỏ qua thật ở API.
-7. Ghi những điều kiện còn phải rà soát theo luật trước khi chốt giao diện.
+1. Create an inventory of each field and its proposed purpose.
+2. Classify as required, optional, contextual, or should not collect yet.
+3. Propose when to ask for real name for certificate printing and shipping address for materials.
+4. Draft short notice samples for the two contextual fields.
+5. Identify data flows to inspect when adding an email provider and a courier.
+6. Design a test ensuring optional fields are genuinely skippable in the API.
+7. List conditions still requiring legal review before finalizing the interface.
 
-**Tiêu chí đạt:** Có mục đích thực chất cho từng trường, giảm thu ở bước đăng ký, không tự áp một căn cứ pháp lý cho mọi mục đích.
+**Success Criteria:** Substantive purpose per field, reduced collection at signup, no single legal basis blindly applied across all purposes.
 
-### 31.3. Bài tập B — Rà soát autosave và analytics
+### 31.3. Exercise B — Autosave and Analytics Audit
 
-**Bối cảnh giả định:** Một form tư vấn hỗ trợ cho phép người dùng viết tự do. Chưa nhấn “Gửi” nhưng browser đã autosave mỗi 5 giây và một SDK gửi sự kiện chứa nội dung nhập.
+**Hypothetical Context:** A counseling/support form lets users write free text. Without clicking "Submit," the browser autosaves every 5 seconds and an SDK sends events containing typed text.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ sơ đồ dữ liệu từ lúc bắt đầu gõ đến server, SDK và vendor.
-2. Phân biệt những dữ liệu người dùng có chủ đích gửi với dữ liệu bị thu trước bước gửi.
-3. Xác định mục đích, điều kiện và thông tin cần xem lại.
-4. Thiết kế phương án không gửi nội dung tự do sang analytics.
-5. Đặt vòng đời cho bản nháp và tệp đính kèm bỏ dở.
-6. Đề xuất test trước/sau lựa chọn và khi rời trang.
+1. Draw a data diagram from typing start to server, SDK, and vendor.
+2. Distinguish data the user intended to send from data collected before submission.
+3. Identify purposes, conditions, and notices requiring review.
+4. Design an approach that avoids sending free-text content to analytics.
+5. Set lifecycles for abandoned drafts and attachments.
+6. Propose tests before/after choices and upon leaving the page.
 
-**Tiêu chí đạt:** Nhận diện thời điểm thu thực, giảm dữ liệu truyền, không dùng nút “Gửi” làm ranh giới giả.
+**Success Criteria:** Identifies actual collection timing, reduces transmitted data, avoids using the "Submit" button as a false boundary.
 
-### 31.4. Bài tập C — Thu thông tin người nhận giao hàng
+### 31.4. Exercise C — Collecting Delivery Recipient Info
 
-**Bối cảnh giả định:** Người mua muốn giao quà cho người khác. Form có trường tên, số điện thoại và địa chỉ người nhận, và một cờ “đồng ý nhận khuyến mãi” được hệ thống mặc định bật cho người nhận.
+**Hypothetical Context:** A buyer wants to send a gift to someone else. The form has recipient name, phone number, and address, plus a "consent to promotions" flag enabled by default for the recipient.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Phân biệt hai chủ thể và nguồn cung cấp của từng trường.
-2. Xác định dữ liệu cần cho việc giao hàng và dữ liệu nào có thể giảm.
-3. Đánh giá việc dùng số người nhận cho tiếp thị có phải mục đích độc lập không.
-4. Nêu nghĩa vụ thông tin/quyền cần xác minh theo luật áp dụng.
-5. Đề xuất data contract để không tự đẩy người nhận vào marketing CRM.
-6. Thiết kế cách xử lý khi người nhận yêu cầu ngừng liên hệ ngoài giao hàng.
+1. Distinguish the two subjects and collection sources of each field.
+2. Identify data needed for delivery and data that can be minimized.
+3. Assess whether using the recipient's number for marketing is an independent purpose.
+4. State information/rights obligations to verify under applicable law.
+5. Propose a data contract preventing automatic push of recipients into marketing CRM.
+6. Design handling when the recipient requests no contact outside delivery.
 
-**Tiêu chí đạt:** Không đồng nhất người nhập với người có dữ liệu; không tự suy một consent hộ cho mục đích ngoài giao dịch.
+**Success Criteria:** Does not conflate submitter with data subject; does not infer proxy consent for non-transactional purposes.
 
-### 31.5. Bài tập D — Kiểm thử API thu và log
+### 31.5. Exercise D — Testing Collection API and Logs
 
-**Bối cảnh giả định:** Backend nhận JSON và ghi mọi key vào database. Log lỗi bao gồm request body. Nhóm Product thêm một trường tùy chọn nhưng backend đặt required. Một plugin trình duyệt có thể chèn dữ liệu vị trí vào payload.
+**Hypothetical Context:** Backend accepts JSON and writes all keys to the database. Error logs include request bodies. Product adds an optional field, yet backend marks it required. A browser plugin can inject location data into payloads.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chỉ ra những điểm khiến dữ liệu ngoài phạm vi được thu và lan truyền.
-2. Thiết kế allowlist và schema validation ở server.
-3. Nêu cách ghi log lỗi mà không lưu payload cá nhân thừa.
-4. Viết trường hợp kiểm thử unknown key, trường tùy chọn, dữ liệu Unicode và request chứa token.
-5. Xác định cách xử lý dữ liệu đã bị ghi vào log hoặc vendor do lỗi.
-6. Lập cổng phát hành để đảm bảo UI/API/notice/data catalog khớp nhau.
+1. Point out where out-of-scope data is collected and propagated.
+2. Design server-side allowlist and schema validation.
+3. Explain how to log errors without storing excess personal payloads.
+4. Write test cases for unknown keys, optional fields, Unicode data, and requests containing tokens.
+5. Determine how to handle data erroneously written to logs or vendors.
+6. Establish a release gate ensuring UI/API/notice/data catalog align.
 
-**Tiêu chí đạt:** Sửa nguyên nhân phía server và luồng dữ liệu, không chỉ ẩn trường ở UI.
+**Success Criteria:** Fixes server-side root cause and data flows, not merely hiding fields in the UI.
 
-### 31.6. Bài tập E — Thu dữ liệu từ cảm biến
+### 31.6. Exercise E — Sensor Data Collection
 
-**Bối cảnh giả định:** Ứng dụng gợi ý địa điểm theo khu vực. Phiên bản mới xin quyền GPS liên tục, giữ hành trình 180 ngày và chia sẻ ID thiết bị cho hai SDK khác nhau.
+**Hypothetical Context:** An app recommends nearby locations by area. A new version requests continuous GPS, keeps tracks for 180 days, and shares device IDs with two different SDKs.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết các kịch bản rủi ro đối với quyền và tự do của cá nhân.
-2. So sánh sử dụng thành phố nhập tay, vị trí gần đúng khi cần và GPS liên tục.
-3. Phân tích thay đổi mục đích, dữ liệu, bên nhận và retention.
-4. Xác định thông tin và điều kiện xử lý cần rà soát theo luật.
-5. Nêu trường hợp cần sàng lọc PIA/DPIA hoặc review chuyên môn.
-6. Đề xuất test với người dùng từ chối quyền vị trí và test SDK trước khi bật.
+1. Write risk scenarios affecting individual rights and freedoms.
+2. Compare manual city entry, on-demand approximate location, and continuous GPS.
+3. Analyze changes in purpose, data, recipients, and retention.
+4. Identify notice and processing conditions requiring legal review.
+5. State when PIA/DPIA screening or specialist review is needed.
+6. Propose tests with users denying location permission and SDK tests before activation.
 
-**Tiêu chí đạt:** Có lựa chọn thiết kế ít xâm lấn, rủi ro theo bối cảnh và kiểm chứng kỹ thuật thật.
+**Success Criteria:** Less intrusive design alternatives, contextual risk assessment, and genuine technical verification.
 
-### 31.7. Bài tập nhóm — Phản biện “trường bắt buộc”
+### 31.7. Group Exercise — "Mandatory Field" Critique
 
-Chia thành:
+Divide into:
 
-- **Product:** Trình bày giá trị sản phẩm và vì sao muốn thu.
-- **Engineering:** Nêu cách thu, lưu, gửi, log và xóa.
-- **UX:** Kiểm tra người dùng hiểu/lựa chọn ra sao.
-- **Privacy/Legal:** Đánh giá mục đích, điều kiện và quyền.
-- **Support/Operations:** Nêu phản ánh thực tế và khả năng xử lý dữ liệu sau thu.
+- **Product:** Presents product value and why collection is desired.
+- **Engineering:** Explains collection, storage, transmission, logging, and deletion.
+- **UX:** Checks how users understand/choose.
+- **Privacy/Legal:** Evaluates purpose, conditions, and rights.
+- **Support/Operations:** Reports real-world feedback and post-collection data handling capability.
 
-Mỗi nhóm phải trả lời:
+Each group must answer:
 
-1. Nếu bỏ trường, tính năng mất điều gì cụ thể?
-2. Có giải pháp ít dữ liệu hơn không?
-3. Có thể thu trường ở thời điểm khác không?
-4. Dữ liệu đến những ai và tồn tại bao lâu?
-5. Người dùng được biết và sử dụng quyền thế nào?
-6. Kiểm thử nào chứng minh thiết kế được triển khai đúng?
+1. If the field is removed, what specific feature is lost?
+2. Is there a lower-data solution?
+3. Can the field be collected at another time?
+4. Who receives the data and how long does it persist?
+5. How are users informed and how do they exercise rights?
+6. What tests prove the design is implemented accurately?
 
-**Đầu ra:** Một danh mục trường đã được rà soát, các điểm chưa chắc chắn, owner, quyết định thực hiện hoặc không thu, cùng các điều kiện trước phát hành.
+**Output:** A reviewed field catalog, uncertainties, owners, decisions to collect or refrain, and pre-release conditions.
 
-### 31.8. Đáp án định hướng
+### 31.8. Guiding Answers
 
-Không có một biểu mẫu đúng cho mọi sản phẩm. Lời giải tốt cần:
+There is no single right form for every product. A strong solution requires:
 
-- **Nguồn dữ liệu rõ:** Biết ai nhập, dữ liệu liên quan đến ai, đâu là quan sát/suy luận.
-- **Mục đích rõ:** Từng trường có lý do thu tương ứng, không dựa vào lợi ích mơ hồ.
-- **Ít dữ liệu:** Cân nhắc không thu, giảm chi tiết, tùy chọn và thu theo ngữ cảnh.
-- **Điều kiện đúng:** Không đồng nhất thao tác nhập với consent; đối chiếu luật áp dụng.
-- **Minh bạch:** Người dùng hiểu điểm thu và hoạt động phụ trong phạm vi nghĩa vụ.
-- **Kỹ thuật khớp:** Frontend, backend, SDK, log và bên nhận cùng thực thi phạm vi đã xác định.
-- **Vòng đời rõ:** Có retention, quyền sửa/xóa và xử lý bản sao/nháp.
-- **Có bằng chứng:** Kiểm thử, network trace, data contract, owner và hồ sơ quyết định.
-- **Có sàng lọc rủi ro:** Nhận diện bối cảnh nhạy cảm và nghĩa vụ đánh giá chuyên sâu nếu cần.
+- **Clear data source:** Know who inputs, who data relates to, and what is observed/inferred.
+- **Clear purpose:** Each field has a corresponding collection rationale, not vague benefits.
+- **Minimal data:** Consider not collecting, reducing detail, optionality, and contextual collection.
+- **Right conditions:** Do not equate typing with consent; cross-check applicable law.
+- **Transparency:** Users understand point of collection and secondary activities within obligations.
+- **Matching engineering:** Frontend, backend, SDKs, logs, and recipients enforce the defined scope.
+- **Clear lifecycle:** Retention, rectification/erasure rights, and copy/draft handling exist.
+- **Evidence:** Tests, network traces, data contracts, owners, and decision records.
+- **Risk screening:** Recognizes sensitive contexts and obligations for deeper assessment if needed.
 
-## Kết luận
+## Conclusion
 
-**Thu thập trực tiếp từ chủ thể** là điểm khởi đầu của một phần lớn vòng đời dữ liệu cá nhân, nhưng không tự bảo đảm rằng dữ liệu được cung cấp tự nguyện, cần thiết hoặc được phép sử dụng cho mọi mục đích. Nguồn thu, hành vi cung cấp, dữ liệu quan sát, dữ liệu suy luận, căn cứ xử lý và quyền của chủ thể **phải được phân biệt rõ**.
+**Direct collection from the data subject** is the starting point of much of the personal data lifecycle, yet does not guarantee data was provided voluntarily, is necessary, or may be used for every purpose. Collection source, act of provision, observed data, inferred data, processing basis, and data subject rights **must be clearly distinguished**.
 
-Một thiết kế tốt bắt đầu bằng câu hỏi **“Chúng ta thật sự cần thu gì, để làm gì, tại thời điểm nào và trong bao lâu?”**. Sau đó tổ chức cần làm rõ trường bắt buộc/tùy chọn/theo ngữ cảnh, cung cấp thông tin đúng lúc, tạo lựa chọn có ý nghĩa khi luật yêu cầu, giới hạn dữ liệu nhạy cảm và của người khác, bảo vệ biểu mẫu/API/tệp/SDK, kiểm soát nhà cung cấp và log, xây khả năng sửa/xóa cũng như đánh giá tác động theo điều kiện phù hợp.
+Good design begins by asking **"What do we truly need to collect, for what purpose, at what moment, and for how long?"**. The organization must then clarify required/optional/contextual fields, deliver just-in-time information, provide meaningful choices when required by law, limit sensitive and third-party data, secure forms/APIs/files/SDKs, govern providers and logs, build rectification/erasure capabilities, and assess impacts under appropriate conditions.
 
-Khi những yêu cầu đó được thể hiện trong data contract, UX, backend allowlist, luồng SDK, retention, kiểm thử và quy trình hỗ trợ, **Privacy by Design** không còn là lời hứa trên trang chính sách. Nó trở thành cơ chế giúp cá nhân hiểu và kiểm soát dữ liệu được thu từ họ, giảm rủi ro và giữ trách nhiệm của tổ chức **xuyên suốt vòng đời dữ liệu cá nhân**.
+When those requirements are embodied in data contracts, UX, backend allowlists, SDK flows, retention, testing, and support workflows, **Privacy by Design** ceases to be a promise on a policy page. It becomes the mechanism helping individuals understand and control data collected from them, reducing risk and preserving organizational accountability **throughout the entire personal data lifecycle**.

@@ -1,406 +1,406 @@
-# Traceability matrix: truy vết yêu cầu bảo mật từ rủi ro đến bằng chứng
+# Traceability Matrix: Tracing Security Requirements from Risk to Evidence
 
-## 1. Vì sao cần ma trận truy vết?
+## 1. Why Do We Need a Traceability Matrix?
 
-Một nhóm đã viết yêu cầu xác thực, thêm middleware phân quyền và chạy bộ kiểm thử thành công. Khi chuẩn bị phát hành, người duyệt vẫn cần biết: các thay đổi này xử lý rủi ro nào, đã bao phủ mọi đường truy cập chưa và kết quả kiểm thử có đúng với phiên bản sắp triển khai không?
+A team has written authentication requirements, added authorization middleware, and run a passing test suite. Preparing for release, the approver still needs to know: which risks do these changes address, do they cover every access path, and do test results match the exact version about to deploy?
 
-**Traceability matrix**, hay ma trận truy vết, là cách tổ chức các liên kết giữa yêu cầu và những đối tượng liên quan trong vòng đời phát triển. Với bảo mật, những đối tượng đó thường gồm mục tiêu bảo vệ, nguồn yêu cầu, rủi ro, kiểm soát, thiết kế, công việc triển khai, tiêu chí xác minh, kết quả thực thi và quyết định về rủi ro còn lại.
+A **traceability matrix** is a way of organizing links between requirements and related artifacts across the development lifecycle. For security, those artifacts typically include protection objectives, requirement sources, risks, controls, design, implementation tasks, verification criteria, execution results, and residual risk decisions.
 
-Ma trận giúp trả lời hai nhóm câu hỏi:
+The matrix helps answer two groups of questions:
 
-- Đi xuôi: một rủi ro hoặc nghĩa vụ đã dẫn đến những yêu cầu nào, được thực thi ở đâu và được chứng minh bằng gì?
-- Đi ngược: một cơ chế, phép kiểm tra hoặc bằng chứng đang phục vụ yêu cầu nào, và vì sao yêu cầu đó tồn tại?
+- Forward: which requirements did a risk or obligation lead to, where are they enforced, and by what are they proven?
+- Backward: which requirement does a mechanism, check, or piece of evidence serve, and why does that requirement exist?
 
-Điểm quan trọng là **một liên kết không tự chứng minh quan hệ đó đúng hoặc đủ**. Một ô ghi tên ca kiểm thử chỉ cho thấy có tham chiếu tới kiểm thử; cần đọc tiêu chí, phạm vi và kết quả để biết nó có chứng minh yêu cầu hay không.
+Crucially, **a link does not by itself prove the relationship is right or sufficient**. A cell naming a test case shows only a reference to a test; you must read criteria, scope, and results to know whether it proves the requirement.
 
-Sau bài học, người học có thể thiết kế ma trận vừa đủ, giữ định danh và phiên bản ổn định, đánh giá độ bao phủ, phát hiện khoảng trống và sử dụng truy vết để quyết định thay đổi hoặc phát hành. Các định danh, số liệu và ngưỡng trong ví dụ là dữ liệu minh họa, không phải quy định chung cho mọi hệ thống.
+After this lesson, learners can design a lean matrix, keep identifiers and versions stable, evaluate coverage, spot gaps, and use traceability to decide changes or releases. Identifiers, numbers, and thresholds in examples are illustrative data, not universal rules for every system.
 
-## 2. Ma trận là một cách nhìn của mạng liên kết
+## 2. The Matrix Is One View of a Link Network
 
-### 2.1. Các đối tượng cần phân biệt
+### 2.1. Artifacts to Distinguish
 
-| Đối tượng | Vai trò | Ví dụ minh họa |
+| Artifact | Role | Illustrative Example |
 | --- | --- | --- |
-| Mục tiêu bảo vệ | Nêu kết quả an toàn cần đạt | Không tiết lộ báo cáo cho tổ chức khác |
-| Nguồn yêu cầu | Giải thích căn cứ và thẩm quyền | Chính sách nội bộ đã được phê duyệt, hợp đồng hoặc quyết định nghiệp vụ |
-| Rủi ro, kịch bản đe dọa | Mô tả điều có thể gây hại và tác động | Tải tệp của khách hàng khác bằng định danh tác vụ |
-| Kiểm soát | Biện pháp xử lý rủi ro ở mức khái quát | Phân quyền theo tài nguyên và tổ chức |
-| Yêu cầu bảo mật | Nêu hành vi hoặc thuộc tính bắt buộc có thể xác minh | Điểm tải phải kiểm tra quyền đối với tổ chức sở hữu báo cáo |
-| Thiết kế | Chỉ ra nơi và cách thực thi | Cổng tải lấy quyền từ nguồn có thẩm quyền |
-| Triển khai | Ghi nhận phần mềm, cấu hình hoặc quy trình cụ thể | Thay đổi API, worker và chính sách kho lưu trữ |
-| Tiêu chí và phương pháp xác minh | Xác định cần chứng minh điều gì, bằng cách nào | Kiểm thử chéo tổ chức, kiểm tra cấu hình và đánh giá thiết kế |
-| Kết quả và bằng chứng | Ghi nhận điều đã quan sát ở một phạm vi cụ thể | Kết quả một lần chạy trên bản dựng xác định |
-| Quyết định xử lý | Ghi trách nhiệm với khoảng trống và rủi ro tồn dư | Chặn phát hành hoặc ngoại lệ có phạm vi, thời hạn |
+| Protection objective | States security outcome to achieve | Do not disclose reports to another organization |
+| Requirement source | Explains basis and authority | Approved internal policy, contract, or business decision |
+| Risk, threat scenario | Describes potential harm and impact | Downloading another customer's file using a job ID |
+| Control | High-level measure handling risk | Authorization by resource and organization |
+| Security requirement | States verifiable mandatory behavior or property | Download endpoint must check permission for report's owning org |
+| Design | Indicates where and how enforcement occurs | Download gateway fetches permissions from authoritative source |
+| Implementation | Records concrete software, config, or procedure | Changes to API, worker, and object storage policy |
+| Verification criteria & method | Defines what must be proven and how | Cross-org tests, config inspection, and design review |
+| Results and evidence | Records what was observed in a specific scope | Result of one run on a specific build |
+| Handling decision | Records accountability for gaps and residual risk | Block release or scoped, time-bound exception |
 
-Không cần ép tất cả các đối tượng vào một bảng rất rộng. Có thể dùng nhiều bảng liên kết, cơ sở dữ liệu hoặc công cụ quản lý yêu cầu, rồi tạo các góc nhìn phục vụ từng câu hỏi.
+Do not force every artifact into one giant wide table. Multiple linked tables, a database, or a requirements tool can be used to generate views tailored to each question.
 
-### 2.2. Quan hệ thường là nhiều với nhiều
+### 2.2. Relationships Are Often Many-to-Many
 
-Một yêu cầu có thể xử lý nhiều rủi ro. Một rủi ro có thể cần nhiều yêu cầu phối hợp. Một yêu cầu phân quyền có thể được thực thi ở API, worker và điểm tải, đồng thời cần nhiều phép xác minh. Ngược lại, một buổi diễn tập phục hồi có thể cung cấp bằng chứng cho cả thời gian phục hồi, tính toàn vẹn và quyền truy cập sau khôi phục.
+One requirement can address multiple risks. One risk can require multiple coordinating requirements. One authorization requirement can be enforced across API, worker, and download endpoint while needing multiple verification checks. Conversely, a single recovery drill can supply evidence for recovery time, integrity, and post-restore access permissions.
 
 ```mermaid
 flowchart LR
-    R1[Rủi ro đọc sai tổ chức] --> S1[Yêu cầu phân quyền]
-    R2[Rủi ro tải sau thu hồi] --> S1
-    R2 --> S2[Yêu cầu hiệu lực thu hồi]
-    S1 --> D1[API và worker]
-    S1 --> D2[Điểm cấp nội dung]
+    R1[Wrong-org read risk] --> S1[Authorization requirement]
+    R2[Post-revocation download risk] --> S1
+    R2 --> S2[Revocation effectiveness requirement]
+    S1 --> D1[API and worker]
+    S1 --> D2[Content-serving endpoint]
     S2 --> D2
-    S1 --> V1[Kiểm thử theo tài nguyên]
-    S2 --> V2[Kiểm tra đường tải và thời gian]
-    V1 --> E[Bằng chứng theo phiên bản]
+    S1 --> V1[Resource-based tests]
+    S2 --> V2[Download path & timing checks]
+    V1 --> E[Versioned evidence]
     V2 --> E
 ```
 
-Nếu một ô chứa nhiều liên kết, cần giữ rõ vai trò của từng liên kết. Việc gắn một kiểm thử vào hai yêu cầu không có nghĩa kiểm thử đó đã chứng minh đầy đủ cả hai.
+If a cell holds multiple links, keep each link's role clear. Attaching one test to two requirements does not mean that test fully proves both.
 
-### 2.3. Truy vết hai chiều phải có ý nghĩa
+### 2.3. Bidirectional Traceability Must Be Meaningful
 
-Từ yêu cầu có thể tìm ra tất cả thành phần bắt buộc thực thi. Từ một thành phần có thể tìm ra các yêu cầu bị ảnh hưởng khi nó thay đổi. Từ một rủi ro có thể tìm ra kiểm soát hiện có và khoảng trống còn mở.
+From a requirement, you can locate all components obligated to enforce it. From a component, you can locate requirements affected when it changes. From a risk, you can locate existing controls and open gaps.
 
-Hai chiều không bắt buộc phải nhập thủ công hai lần. Công cụ có thể sinh liên kết ngược từ một nguồn dữ liệu duy nhất. Điều cần bảo đảm là truy vấn được đúng quan hệ, không tạo hai danh sách độc lập rồi để chúng lệch nhau.
+Bidirectional does not require manual double entry. Tools can derive reverse links from a single data source. What matters is querying true relationships rather than keeping two independent lists that drift out of sync.
 
-## 3. Chọn độ chi tiết trước khi dựng bảng
+## 3. Choosing Granularity Before Building the Table
 
-Một hàng quá rộng như “hệ thống phải bảo mật” không thể được xác minh có ý nghĩa. Một hàng quá nhỏ như “dòng mã gọi hàm kiểm tra quyền” lại phụ thuộc quá chặt vào triển khai và không nói rõ mục tiêu bảo vệ.
+A row too broad like "system must be secure" cannot be meaningfully verified. A row too tiny like "code line calling permission check function" couples too tightly to implementation and omits the protection goal.
 
-Đơn vị phù hợp thường là một yêu cầu có nghĩa độc lập và tiêu chí chấp nhận rõ. Khi yêu cầu chứa nhiều cam kết độc lập, nên tách để có thể theo dõi riêng.
+An appropriate unit is usually one requirement with independent meaning and clear acceptance criteria. When a requirement holds multiple independent commitments, split it for separate tracking.
 
-Ví dụ, câu “phải ghi log an toàn, lưu đủ lâu, tìm nhanh và cảnh báo kịp thời” nên được tách thành yêu cầu về sự kiện bắt buộc, dữ liệu không được ghi, kiểm soát đọc và sửa log, thời hạn giữ, độ trễ tra cứu và độ trễ cảnh báo. Một phép kiểm tra trường sự kiện không chứng minh được tất cả các cam kết này.
+For example, "must log securely, retain long enough, search fast, and alert promptly" should split into requirements for mandatory events, prohibited log data, log read/edit controls, retention period, query latency, and alert latency. Checking event fields does not prove all these commitments.
 
-Phạm vi của từng yêu cầu cũng phải rõ: người dùng hay workload, môi trường nào, tài nguyên nào, đường truy cập nào và điều kiện lỗi nào. Khi cùng một yêu cầu áp dụng cho nhiều điểm thực thi, có thể giữ yêu cầu cha rồi liệt kê các phần thực thi bắt buộc. Không đóng yêu cầu cha chỉ vì một phần đã đạt.
+Scope of each requirement must also be clear: users or workloads, which environments, which resources, which access paths, and which error conditions. When one requirement applies across multiple enforcement points, keep a parent requirement and list mandatory enforcement parts. Do not close the parent just because one part passed.
 
-Một ma trận tối thiểu nên cho phép biết:
+A minimal matrix should reveal:
 
-1. Yêu cầu có nguồn và phạm vi nào.
-2. Nó xử lý rủi ro hoặc mục tiêu bảo vệ nào.
-3. Ai thực hiện, tại thành phần nào.
-4. Điều kiện nào cần được xác minh và bằng phương pháp gì.
-5. Bằng chứng nào còn hiệu lực đối với phiên bản đang đánh giá.
-6. Khoảng trống nào còn tồn tại và ai quyết định xử lý.
+1. Which source and scope a requirement has.
+2. Which risk or protection goal it addresses.
+3. Who implements it, in which component.
+4. Which conditions need verifying and by which method.
+5. Which evidence remains valid for the version under evaluation.
+6. Which gaps remain and who decides handling.
 
-## 4. Thiết kế cấu trúc dữ liệu và định danh
+## 4. Designing Data Structure and Identifiers
 
-### 4.1. Giữ định danh ổn định, quản lý phiên bản riêng
+### 4.1. Keep Identifiers Stable, Manage Versions Separately
 
-Định danh dùng để tham chiếu đối tượng lâu dài; phiên bản dùng để phân biệt nội dung tại từng thời điểm. Ví dụ `SR-EXP-03` có thể giữ nguyên định danh khi nhóm sửa giới hạn thu hồi, nhưng phải có bản sửa đổi mới và ghi tác động tới thiết kế, kiểm thử, bằng chứng.
+Identifiers provide long-term references; versions distinguish content at specific points in time. For instance, `SR-EXP-03` can keep its ID when the team edits revocation limits, while getting a new revision and recording impacts on design, tests, and evidence.
 
-Không tái sử dụng định danh của yêu cầu đã bỏ cho một yêu cầu khác. Khi tách hoặc thay thế yêu cầu, giữ quan hệ kế thừa như “thay thế”, “được tách thành” và lý do. Những liên kết lịch sử giúp hiểu vì sao một bản phát hành cũ đã được phê duyệt.
+Do not reuse a retired requirement's ID for another requirement. When splitting or superseding requirements, retain lineage relationships like "replaces" or "split into" with rationale. Historical links explain why an older release was approved.
 
-Số dòng trong bảng tính hoặc số thứ tự hiển thị không phù hợp làm định danh duy nhất vì dễ thay đổi khi sắp xếp và chèn hàng.
+Spreadsheet row numbers or display sequence numbers do not work as unique IDs because sorting and row insertions change them.
 
-### 4.2. Một mô hình gọn gồm ba bảng
+### 4.2. A Lean Three-Table Model
 
-| Bảng | Trường chính | Mục đích |
+| Table | Key Fields | Purpose |
 | --- | --- | --- |
-| Đối tượng | Định danh, loại, phiên bản, mô tả, phạm vi, người phụ trách, trạng thái | Quản lý nội dung gốc và vòng đời |
-| Liên kết | Nguồn, phiên bản nguồn, loại quan hệ, đích, phiên bản đích, phạm vi, lý do | Ghi quan hệ cụ thể, có thể kiểm tra |
-| Bằng chứng | Định danh lần thực thi, đối tượng được xác minh, phiên bản, môi trường, thời điểm, kết quả, vị trí lưu | Gắn kết luận với điều thực sự đã quan sát |
+| Artifacts | ID, type, version, description, scope, owner, status | Manage core content and lifecycle |
+| Links | Source, source version, relation type, target, target version, scope, rationale | Record concrete, inspectable relationships |
+| Evidence | Execution ID, verified artifact, version, environment, timestamp, outcome, storage location | Bind conclusions to actual observations |
 
-Các bảng có thể được biểu diễn thành nhiều trang tính hoặc các loại bản ghi trong công cụ sẵn có. Điểm chính là tránh trộn định nghĩa ca kiểm thử với kết quả của một lần chạy.
+Tables can appear as multiple sheets or record types in existing tools. The key point is avoiding mixing test case definitions with a single execution result.
 
-Ví dụ, `TC-REV-02` là ca kiểm thử; `RUN-117` là một lần chạy ca đó. Ca kiểm thử có thể được sửa đổi, chạy nhiều lần và cho kết quả khác nhau trên các bản dựng khác nhau.
+For example, `TC-REV-02` is a test case; `RUN-117` is one execution of it. A test case can be updated, run repeatedly, and yield different outcomes across builds.
 
-### 4.3. Đặt tên cho loại quan hệ
+### 4.3. Naming Relationship Types
 
-Những quan hệ hữu ích gồm:
+Useful relationships include:
 
-- Nguồn yêu cầu **làm căn cứ cho** yêu cầu bảo mật.
-- Yêu cầu **xử lý** rủi ro hoặc **cụ thể hóa** mục tiêu bảo vệ.
-- Thiết kế hoặc thành phần **thực thi** yêu cầu.
-- Ca kiểm thử hoặc phương pháp đánh giá **xác minh** một tiêu chí của yêu cầu.
-- Kết quả thực thi **cung cấp bằng chứng cho** tiêu chí trong phạm vi đã chạy.
-- Ngoại lệ **áp dụng đối với** khoảng trống của một yêu cầu trong phạm vi xác định.
-- Yêu cầu mới **thay thế** hoặc **được tách từ** yêu cầu cũ.
+- Requirement source **provides basis for** security requirement.
+- Requirement **addresses** risk or **specifies** protection objective.
+- Design or component **enforces** requirement.
+- Test case or assessment method **verifies** a requirement criterion.
+- Execution result **provides evidence for** criterion within executed scope.
+- Exception **applies to** gap in a requirement within defined scope.
+- New requirement **supersedes** or **splits from** old requirement.
 
-Quan hệ chung chung “có liên quan” có thể dùng để điều hướng, nhưng không đủ để tính độ bao phủ hoặc chứng minh yêu cầu đã đáp ứng.
+A generic "relates to" link aids navigation, but cannot compute coverage or prove requirement fulfillment.
 
-## 5. Xây dựng ma trận theo từng bước
+## 5. Building the Matrix Step by Step
 
-### Bước 1: Chốt phạm vi đánh giá
+### Step 1: Lock Assessment Scope
 
-Xác định hệ thống, chức năng, bản phát hành, môi trường và tập yêu cầu áp dụng. Ghi thời điểm hoặc phiên bản chốt. Nếu tập yêu cầu thay đổi trong lúc đánh giá, phải biết hàng nào được thêm, sửa, bỏ hoặc đang chờ quyết định.
+Identify system, feature, release, environment, and applicable requirement set. Record freeze timestamp or version. If requirements change during assessment, know which rows were added, edited, dropped, or await decision.
 
-Phân biệt rõ tập yêu cầu hiện hành với danh sách đề xuất. Một ý tưởng chưa được phê duyệt không nên âm thầm trở thành yêu cầu bắt buộc; một yêu cầu đang áp dụng cũng không được tự bỏ khỏi mẫu số để cải thiện báo cáo.
+Clearly separate active requirement sets from proposed lists. An unapproved idea should not silently become mandatory; an applicable requirement must not be dropped from the denominator to improve reports.
 
-### Bước 2: Liên kết nguồn và rủi ro
+### Step 2: Link Sources and Risks
 
-Với mỗi yêu cầu, ghi nguồn đủ cụ thể để tìm lại nội dung và phiên bản áp dụng. Không chỉ ghi “theo compliance”. Nếu nguồn là nghĩa vụ bên ngoài, người có trách nhiệm cần xác nhận tính áp dụng và phạm vi; ma trận chỉ lưu lại kết quả đó, không tự quyết định nghĩa vụ.
+For each requirement, record sources specific enough to retrieve exact content and applicable version. Do not write merely "per compliance." If sourced from external obligations, a responsible person must confirm applicability and scope; the matrix stores that outcome rather than deciding obligations itself.
 
-Với rủi ro, liên kết tới kịch bản có tài sản, chủ thể, hành vi và tác động rõ. “Mất an toàn thông tin” quá rộng để đánh giá liệu một yêu cầu đã xử lý được phần nào.
+For risks, link to scenarios with clear assets, actors, behaviors, and impacts. "Loss of information security" is too broad to evaluate what portion a requirement addressed.
 
-### Bước 3: Liên kết thiết kế và phần thực thi
+### Step 3: Link Design and Implementation Parts
 
-Chỉ ra thành phần, ranh giới tin cậy và nơi quyết định được thực thi. Với một luồng có API, hàng đợi, worker và kho tệp, cần biết điểm nào kiểm tra danh tính, điểm nào kiểm tra quyền trên tài nguyên và đường nào cấp nội dung trực tiếp.
+Point out components, trust boundaries, and where decisions are enforced. In a flow with API, queue, worker, and file store, know which point checks identity, which checks resource permissions, and which serves content directly.
 
-Một ticket hoàn tất chỉ cho thấy công việc được đánh dấu xong theo quy trình ticket. Muốn kết luận triển khai đáp ứng yêu cầu, cần đối chiếu thiết kế, mã nguồn hoặc cấu hình có liên quan và kết quả xác minh phù hợp.
+A closed ticket shows only that work was marked finished in a ticketing workflow. Concluding implementation meets the requirement requires inspecting relevant design, code, or configs alongside proper verification results.
 
-### Bước 4: Liên kết tiêu chí và phương pháp xác minh
+### Step 4: Link Criteria and Verification Methods
 
-Mỗi cam kết trong yêu cầu cần được bao phủ bởi tiêu chí tương ứng. Phương pháp có thể là kiểm thử hành vi, đánh giá thiết kế, kiểm tra cấu hình, quan sát vận hành, kiểm tra hồ sơ hoặc diễn tập.
+Each commitment in a requirement needs corresponding criteria coverage. Methods may include behavioral tests, design reviews, config checks, operational observation, record reviews, or drills.
 
-Ví dụ, không ghi bí mật vào log cần kiểm tra cả dữ liệu sự kiện và đường lỗi liên quan. Phục hồi được trong thời gian mục tiêu cần diễn tập thực tế với mốc đo và phạm vi nghiệp vụ; một ca kiểm thử đơn vị không thay thế bằng chứng này.
+For example, excluding secrets from logs needs checks on both event data and related failure paths. Recovering within target time needs real drills with timing marks and business scope; a unit test does not replace that evidence.
 
-### Bước 5: Gắn kết quả với phiên bản thực tế
+### Step 5: Attach Results to Actual Versions
 
-Lưu định danh bản dựng, bộ cấu hình có liên quan, môi trường, bộ dữ liệu kiểm thử, phiên bản tiêu chí và thời điểm thực thi. Cần biết đường đi nào đã chạy, đường nào không chạy, có bỏ qua hoặc bị chặn hay không.
+Record build ID, relevant config set, environment, test dataset, criterion version, and execution time. Know which paths ran, which did not, and whether any were skipped or blocked.
 
-Thành công trên một môi trường có thể cung cấp bằng chứng cho môi trường khác chỉ khi có đánh giá tính tương đương phù hợp. Khác biệt về chính sách lưu trữ, nguồn quyền hoặc cấu hình cache có thể làm kết luận thay đổi.
+Success in one environment provides evidence for another only after proper equivalence evaluation. Differences in storage policy, permission sources, or cache configs can alter conclusions.
 
-### Bước 6: Ghi kết luận và công việc còn mở
+### Step 6: Record Conclusions and Open Work
 
-Người có trách nhiệm đánh giá mức đáp ứng trên toàn bộ phạm vi yêu cầu, không chỉ đọc kết quả xanh của một lần chạy. Nếu chưa đủ bằng chứng, giữ trạng thái chưa xác minh hoặc một phần. Nếu có thất bại, ghi phần thất bại, tác động và đầu việc xử lý.
+A responsible person evaluates fulfillment across the entire requirement scope, not merely reading green status on a single run. If evidence is insufficient, keep status as unverified or partial. If failures occur, log failed portions, impacts, and remediation items.
 
-Quyết định phát hành sau đó cần xét các khoảng trống và thẩm quyền chấp nhận rủi ro. Ma trận cung cấp đầu vào; nó không thay người có trách nhiệm ra quyết định.
+Release decisions then examine gaps and risk acceptance authority. The matrix supplies input; it does not replace accountable decision-makers.
 
-## 6. Ví dụ xuyên suốt: xuất báo cáo học viên
+## 6. Running Example: Student Report Export
 
-### 6.1. Bối cảnh và tập yêu cầu
+### 6.1. Context and Requirement Set
 
-Giả sử một nền tảng phục vụ nhiều tổ chức. Quản trị viên tạo tác vụ xuất báo cáo; worker đọc dữ liệu và tạo tệp; người dùng tải qua điểm cấp nội dung. Hệ thống có dịch vụ danh tính, nguồn quyền, kho tệp, kênh audit và bản sao lưu.
+Suppose a multi-organization platform. Admins create export jobs; a worker reads data and creates files; users download via a content-serving endpoint. The system has an identity service, permission source, file store, audit channel, and backups.
 
-Các rủi ro được dùng trong ví dụ:
+Risks used in the example:
 
-- `R-01`: tài khoản bị chiếm đoạt được dùng để xuất dữ liệu nhạy cảm.
-- `R-02`: người của tổ chức A đọc báo cáo thuộc B.
-- `R-03`: đường tải cũ tiếp tục hoạt động sau thu hồi quyền.
-- `R-04`: dữ liệu bị lộ qua tệp tạm, bản sao hoặc truy cập lưu trữ ngoài phạm vi.
-- `R-05`: không quy được thao tác xuất, xử lý và tải cho đúng chủ thể.
-- `R-06`: mất dữ liệu hoặc gián đoạn kéo dài do không phục hồi được an toàn.
+- `R-01`: compromised account used to export sensitive data.
+- `R-02`: user of org A reads report belonging to B.
+- `R-03`: old download paths remain active after permission revocation.
+- `R-04`: data exposed via temp files, copies, or out-of-scope storage access.
+- `R-05`: cannot attribute export, processing, and download actions to the right subject.
+- `R-06`: data loss or prolonged outage due to inability to recover safely.
 
-Nhóm chốt sáu yêu cầu minh họa cho bản phát hành đang xét:
+The team locks six illustrative requirements for the release under review:
 
-| Định danh | Nội dung tóm tắt | Điểm cần đo hoặc xác minh |
+| ID | Summary | Points to Measure or Verify |
 | --- | --- | --- |
-| SR-01 v2 | Tạo báo cáo nhạy cảm phải có bằng chứng MFA phù hợp, hoàn thành không quá 10 phút trước yêu cầu | Kiểm tra tại API; từ chối bằng chứng thiếu, quá hạn hoặc không hợp lệ |
-| SR-02 v3 | API, worker và điểm tải phải kiểm tra quyền đối với đúng tổ chức sở hữu tài nguyên | Đường hợp lệ, sai tổ chức, thiếu quyền và tác vụ có thông tin không khớp |
-| SR-03 v1 | Thu hồi quyền có hiệu lực với yêu cầu tải mới trên mọi đường cấp nội dung trong tối đa 60 giây | Tính từ ghi nhận thành công tại nguồn quyền tới hiệu lực ở điểm cấp nội dung |
-| SR-04 v2 | Tệp kết quả, tệp tạm và bản sao trong phạm vi phải đáp ứng chính sách bảo vệ dữ liệu đã chốt | Bao phủ truy cập, mã hóa và quyền giải mã theo chính sách được tham chiếu |
-| SR-05 v1 | Các quyết định tạo, xử lý, cấp nội dung phải có dấu vết theo đúng chủ thể và tổ chức, không chứa bí mật | Bao phủ các loại sự kiện bắt buộc và hành vi khi kênh audit lỗi |
-| SR-06 v2 | Khôi phục nghiệp vụ thiết yếu an toàn trong tối đa 2 giờ, dữ liệu phục hồi không cũ hơn 15 phút trước gián đoạn | Phạm vi diễn tập, mốc bắt đầu, điểm dữ liệu, khóa và quyền sau phục hồi |
+| SR-01 v2 | Creating sensitive reports requires valid MFA evidence completed at most 10 min before request | Check at API; reject missing, expired, or invalid evidence |
+| SR-02 v3 | API, worker, and download point must check permissions for the resource's owning org | Valid paths, wrong org, missing permission, and mismatched job info |
+| SR-03 v1 | Revocation takes effect for new download requests across all content paths within at most 60 sec | Measured from successful write at permission source to effect at content endpoint |
+| SR-04 v2 | Output files, temp files, and in-scope copies must meet locked data protection policy | Cover access, encryption, and decryption rights per referenced policy |
+| SR-05 v1 | Create, process, and content-serving decisions must leave trails with actor & org, free of secrets | Cover mandatory event types and behavior when audit channel fails |
+| SR-06 v2 | Critical business recovers safely within at most 2 hours, data no older than 15 min pre-outage | Drill scope, start mark, data point, keys, and post-recovery permissions |
 
-Đây là bảng tóm tắt. Nội dung đầy đủ của mỗi yêu cầu phải định nghĩa phạm vi, điều kiện lỗi và tiêu chí chi tiết. Các giá trị 10 phút, 60 giây, 2 giờ và 15 phút là giả định được chọn cho bài học.
+This is a summary table. Full content of each requirement must define scope, failure conditions, and detailed criteria. Values of 10 min, 60 sec, 2 hours, and 15 min are assumptions chosen for this lesson.
 
-### 6.2. Góc nhìn từ yêu cầu tới thiết kế và xác minh
+### 6.2. View from Requirement to Design and Verification
 
-| Yêu cầu | Rủi ro | Phần thiết kế thực thi | Phương pháp xác minh dự kiến | Người phụ trách |
+| Requirement | Risk | Enforcing Design Part | Planned Verification Method | Owner |
 | --- | --- | --- | --- | --- |
-| SR-01 v2 | R-01 | D-ID-01: xác minh bằng chứng tại API | TC-ID-01, TC-ID-02 và kiểm tra cấu hình tích hợp | Nhóm danh tính và API |
-| SR-02 v3 | R-02 | D-AZ-02: ràng buộc tổ chức tại API, worker, điểm tải | Bộ TC-AZ và rà soát các đường cấp nội dung | Nhóm ứng dụng |
-| SR-03 v1 | R-03 | D-REV-03: nguồn quyền, cache và cơ chế tải | Bộ TC-REV, đánh giá giới hạn các độ trễ | Nhóm ứng dụng và nền tảng |
-| SR-04 v2 | R-04 | D-DATA-04: kho chính, tệp tạm, bản sao, quyền khóa | Kiểm tra cấu hình, quyền và đường ghi tệp | Nhóm dữ liệu và nền tảng |
-| SR-05 v1 | R-05 | D-AUD-05: sự kiện tương quan và đường xử lý lỗi audit | Bộ TC-AUD và kiểm tra dữ liệu sự kiện | Nhóm ứng dụng và vận hành |
-| SR-06 v2 | R-06 | D-DR-06: dữ liệu, khóa, danh tính, cấu hình phục hồi | DR-01: diễn tập và kiểm tra nghiệp vụ sau phục hồi | Nhóm vận hành và chủ nghiệp vụ |
+| SR-01 v2 | R-01 | D-ID-01: verify evidence at API | TC-ID-01, TC-ID-02, and integration config checks | Identity & API teams |
+| SR-02 v3 | R-02 | D-AZ-02: org binding at API, worker, download | TC-AZ suite and review of content-serving paths | Application team |
+| SR-03 v1 | R-03 | D-REV-03: permission source, cache, and download mechanism | TC-REV suite, latency bound evaluation | App & platform teams |
+| SR-04 v2 | R-04 | D-DATA-04: primary store, temp files, copies, key permissions | Config checks, permissions, and file-write paths | Data & platform teams |
+| SR-05 v1 | R-05 | D-AUD-05: correlated events and audit failure path | TC-AUD suite and event data checks | App & operations teams |
+| SR-06 v2 | R-06 | D-DR-06: data, keys, identities, recovery config | DR-01: drill and post-recovery business checks | Ops & business owner |
 
-Bảng này có đủ liên kết thiết kế và phương pháp dự kiến cho cả sáu yêu cầu. Nó chưa cho biết yêu cầu nào đã được đáp ứng. Cần góc nhìn bằng chứng riêng.
+This table links design and planned methods for all six requirements. It does not yet show which requirements are met. A separate evidence view is required.
 
-### 6.3. Góc nhìn kết quả của một bản phát hành
+### 6.3. Result View for a Release
 
-Giả sử nhóm đang đánh giá bản dựng `build-42`, với tập cấu hình `cfg-9`. Các kết luận sau chỉ áp dụng cho phạm vi và phiên bản đã được lưu cùng bằng chứng.
+Suppose the team evaluates build `build-42`, with config set `cfg-9`. Conclusions below apply strictly to the scope and versions stored with the evidence.
 
-| Yêu cầu | Bằng chứng minh họa | Kết luận hiện tại | Việc còn mở |
+| Requirement | Illustrative Evidence | Current Conclusion | Open Work |
 | --- | --- | --- | --- |
-| SR-01 v2 | E-101: API xử lý đúng bằng chứng hợp lệ, thiếu, quá hạn và không hợp lệ; cấu hình đã đối chiếu | Đã xác minh trong phạm vi | Theo dõi thay đổi tích hợp danh tính |
-| SR-02 v3 | E-102: bộ kiểm tra API, worker, điểm tải và đánh giá đường truy cập đều đạt | Đã xác minh trong phạm vi | Mở lại khi thêm đường cấp nội dung |
-| SR-03 v1 | E-103: đường tải qua ứng dụng đạt; đường tải trực tiếp vẫn cấp nội dung sau giới hạn | Không đạt | Sửa đường tải trực tiếp và xác minh lại |
-| SR-04 v2 | Chưa có kết quả thực thi của phương pháp đánh giá đã lập | Đã triển khai, chưa xác minh | Thu thập cấu hình và thử quyền của tệp tạm, bản sao |
-| SR-05 v1 | E-105: sự kiện trên đường bình thường đạt; chưa kiểm tra lỗi kênh audit | Đã xác minh một phần | Xác minh hành vi lỗi và bảo đảm không bỏ thao tác cần audit |
-| SR-06 v2 | E-106: diễn tập đạt 83 phút, điểm phục hồi cũ hơn gián đoạn 11 phút; kiểm tra khóa và quyền đạt | Đã xác minh trong phạm vi | Giữ lịch diễn tập và mở lại khi kiến trúc đổi |
+| SR-01 v2 | E-101: API handles valid, missing, expired, invalid evidence; configs reconciled | Verified within scope | Monitor identity integration changes |
+| SR-02 v3 | E-102: API, worker, download tests and access-path review pass | Verified within scope | Reopen if content-serving paths are added |
+| SR-03 v1 | E-103: app download path passes; direct download path still serves past limit | Failing | Fix direct download path and re-verify |
+| SR-04 v2 | No execution results yet for planned assessment method | Implemented, unverified | Collect configs and test temp-file, copy permissions |
+| SR-05 v1 | E-105: normal-path events pass; audit channel failure untested | Partially verified | Verify failure behavior and ensure no audited ops dropped |
+| SR-06 v2 | E-106: drill took 83 min, recovery point 11 min pre-outage; key and permission checks passed | Verified within scope | Maintain drill schedule and reopen on architecture change |
 
-Ở SR-06, điểm bắt đầu đo 83 phút phải trùng với mốc bắt đầu đã đặc tả. Nếu mốc là lúc công bố bắt đầu phục hồi, không được báo con số đó như tổng thời gian gián đoạn bao gồm phát hiện và ra quyết định. Bằng chứng cũng chỉ bao phủ kịch bản mất mát đã diễn tập.
+For SR-06, the 83-minute measurement start point must match the specified start mark. If the mark was when recovery execution was declared, do not report that figure as total outage time including detection and decision-making. Evidence also covers only the drilled loss scenario.
 
-SR-03 cho thấy một sai sót thường gặp: kiểm thử tại thành phần chính đạt nhưng yêu cầu áp dụng cho mọi đường cấp nội dung. Kết luận toàn yêu cầu phải là không đạt khi còn một đường trong phạm vi vi phạm giới hạn.
+SR-03 illustrates a common pitfall: primary component tests pass while the requirement applies to all content-serving paths. Overall requirement conclusion must be failing if any in-scope path breaches the limit.
 
-## 7. Bằng chứng cần có ngữ cảnh và khả năng kiểm tra lại
+## 7. Evidence Needs Context and Re-Inspectability
 
-### 7.1. Tách định nghĩa kiểm tra khỏi lần thực thi
+### 7.1. Separating Test Definitions from Executions
 
-| Trường bằng chứng | Ví dụ | Vì sao cần |
+| Evidence Field | Example | Why Needed |
 | --- | --- | --- |
-| Định danh bằng chứng | E-103 | Tham chiếu ổn định từ ma trận |
-| Yêu cầu và phiên bản | SR-03 v1 | Biết cam kết nào đang được đánh giá |
-| Tiêu chí và phiên bản phương pháp | TC-REV-02 v2, đánh giá D-REV-03 | Tránh dùng kết quả của phép kiểm tra đã lỗi thời |
-| Bản dựng, cấu hình | build-42, cfg-9 | Gắn kết quả với trạng thái triển khai |
-| Môi trường và dữ liệu | Môi trường đánh giá, hai tổ chức giả lập, các đường tải trong phạm vi | Hiểu điều kiện và giới hạn của phép kiểm tra |
-| Thời điểm và mốc đo | T0 tại nguồn quyền, thời điểm yêu cầu tới từng điểm cấp nội dung | Đánh giá đúng giới hạn thu hồi |
-| Kết quả và phạm vi | Đường A đạt, đường B không đạt | Tránh che thất bại trong kết quả tổng hợp |
-| Vị trí lưu và người đánh giá | Tham chiếu tới báo cáo được kiểm soát truy cập | Có thể xem lại và chịu trách nhiệm kết luận |
+| Evidence ID | E-103 | Stable reference from matrix |
+| Requirement & version | SR-03 v1 | Know which commitment is under evaluation |
+| Criteria & method version | TC-REV-02 v2, D-REV-03 assessment | Avoid relying on outdated check results |
+| Build, config | build-42, cfg-9 | Bind results to deployment state |
+| Environment & data | Assessment env, two synthetic orgs, in-scope download paths | Understand test conditions and limits |
+| Timestamps & marks | T0 at permission source, request arrival at each endpoint | Accurately evaluate revocation limits |
+| Outcome & scope | Path A passes, path B fails | Prevent hiding failures in aggregated scores |
+| Storage location & assessor | Reference to access-controlled report | Enables review and conclusion accountability |
 
-Không nên chỉ lưu ảnh chụp chữ “PASS” hoặc một đường dẫn tới lần chạy mới nhất. Cần tham chiếu tới lần chạy cụ thể và giữ báo cáo đủ lâu theo mục đích, chính sách và yêu cầu áp dụng đã xác nhận.
+Do not save merely a screenshot saying "PASS" or a URL pointing to "latest run." Reference specific runs and retain reports long enough per purpose, policy, and confirmed applicable requirements.
 
-### 7.2. Hiệu lực bằng chứng không chỉ phụ thuộc tuổi
+### 7.2. Evidence Validity Does Not Depend Solely on Age
 
-Bằng chứng mới có thể không phù hợp nếu kiểm tra sai phiên bản hoặc bỏ một đường truy cập. Bằng chứng cũ có thể còn được sử dụng trong phạm vi hẹp nếu những thành phần và giả định liên quan chưa đổi, có đánh giá tác động rõ ràng.
+Fresh evidence can still be invalid if testing the wrong version or omitting an access path. Older evidence can remain usable within a narrow scope if related components and assumptions have not changed, backed by clear impact assessment.
 
-Những thay đổi cần xem xét lại bằng chứng gồm: sửa nội dung yêu cầu, đổi chính sách, thêm API, thay nguồn quyền, thay tuổi thọ cache, đổi kho tệp, đổi cấu hình audit hoặc thay cơ chế phục hồi. Không mặc định mọi thay đổi đều buộc chạy lại mọi phép kiểm tra, nhưng phải đánh giá phần bị ảnh hưởng.
+Changes requiring evidence review include: editing requirement text, changing policies, adding APIs, changing permission sources, altering cache TTLs, swapping file stores, changing audit configs, or altering recovery mechanisms. Do not assume every change forces re-running every test, but assess affected parts.
 
-Một trạng thái như “cần xác minh lại” nên giữ được bằng chứng lịch sử cùng lý do nó không còn đủ cho quyết định hiện tại. Không xóa kết quả cũ rồi làm mất lịch sử đánh giá.
+A status like "needs re-verification" should retain historical evidence alongside why it no longer suffices for current decisions. Do not delete old results and erase assessment history.
 
-### 7.3. Bảo vệ chính ma trận và kho bằng chứng
+### 7.3. Protecting the Matrix and Evidence Store Themselves
 
-Ma trận có thể tiết lộ ranh giới hệ thống, khoảng trống và đường lạm dụng. Kho bằng chứng có thể chứa định danh nội bộ hoặc dữ liệu kiểm thử nhạy cảm. Cần kiểm soát ai được đọc, sửa, duyệt và xóa, đồng thời giữ lịch sử thay đổi phù hợp.
+Matrices can reveal system boundaries, gaps, and abuse paths. Evidence stores can hold internal IDs or sensitive test data. Control who can read, edit, approve, and delete, while keeping proper change history.
 
-Không đặt mật khẩu, token, khóa hoặc dữ liệu khách hàng vào các ô để tiện tái hiện. Ma trận nên trỏ tới bằng chứng đã xử lý dữ liệu và được cấp quyền phù hợp. Việc người duyệt không có quyền xem bằng chứng là một trở ngại xác minh cần giải quyết, không phải lý do coi đường dẫn là bằng chứng đã đủ.
+Do not paste passwords, tokens, keys, or customer data into cells for convenience. Matrices should point to sanitized evidence with proper access controls. An approver lacking access to view evidence is a verification blocker to resolve, not grounds to treat a URL as sufficient proof.
 
-## 8. Đo độ bao phủ mà không nhầm với mức an toàn
+## 8. Measuring Coverage Without Confusing It for Security Level
 
-### 8.1. Định nghĩa rõ mẫu số
+### 8.1. Clearly Defining the Denominator
 
-Một chỉ số có nghĩa cần ghi phạm vi, phiên bản và điều kiện được tính vào tử số. Ví dụ:
+A meaningful metric records scope, version, and numerator qualification rules. Example:
 
 ```text
-Độ bao phủ phương pháp xác minh
-  = Số yêu cầu áp dụng có phương pháp và tiêu chí xác minh phù hợp
-    / Tổng số yêu cầu áp dụng trong tập đã chốt
+Verification method coverage
+  = Number of applicable requirements with suitable verification methods and criteria
+    / Total applicable requirements in locked set
 
-Tỷ lệ yêu cầu đã xác minh đầy đủ
-  = Số yêu cầu có bằng chứng còn hiệu lực cho toàn bộ tiêu chí bắt buộc
-    / Tổng số yêu cầu áp dụng trong tập đã chốt
+Fully verified requirement rate
+  = Number of requirements with valid evidence for all mandatory criteria
+    / Total applicable requirements in locked set
 ```
 
-Có phương pháp được ghi tên chưa chắc là có phương pháp phù hợp. Điều kiện tính phải bao gồm đánh giá rằng phương pháp bao phủ các cam kết của yêu cầu.
+Having a named method does not guarantee a suitable method. Numerator criteria must include assessing that the method covers the requirement's commitments.
 
-Với ví dụ sáu yêu cầu, nếu cả sáu đã có tiêu chí và phương pháp phù hợp, độ bao phủ phương pháp là `6/6`. Nếu cả sáu đã có thiết kế được liên kết, độ bao phủ liên kết thiết kế cũng là `6/6`. Nhưng chỉ SR-01, SR-02 và SR-06 đã xác minh đầy đủ, nên tỷ lệ đã xác minh là `3/6 = 50%`.
+In the six-requirement example, if all six have suitable criteria and methods, method coverage is `6/6`. If all six link to design, design link coverage is `6/6`. Yet only SR-01, SR-02, and SR-06 are fully verified, so verified rate is `3/6 = 50%`.
 
-Năm yêu cầu có ít nhất một kết quả thực thi, còn SR-04 chưa có. Chỉ số `5/6` này chỉ phản ánh sự hiện diện kết quả, bao gồm cả kết quả thất bại hoặc một phần. Nó không được đặt tên là tỷ lệ tuân thủ hoặc tỷ lệ đạt.
+Five requirements have at least one execution result, while SR-04 has none. That `5/6` figure reflects only presence of results, including failures and partial passes. Never label it compliance rate or pass rate.
 
-### 8.2. Không để tỷ lệ tổng hợp che yêu cầu quan trọng
+### 8.2. Do Not Let Aggregate Ratios Mask Critical Requirements
 
-Một yêu cầu phân quyền chưa đạt có thể đủ để chặn phát hành dù nhiều yêu cầu ít quan trọng khác đã hoàn tất. Quy tắc phát hành cần xét mức quan trọng, nghĩa vụ bắt buộc và khoảng trống cụ thể; không chỉ đặt ngưỡng phần trăm chung.
+One failing authorization requirement can block release even when many minor requirements are complete. Release rules must weigh criticality, mandatory obligations, and specific gaps; do not set a bare overall percentage threshold.
 
-Không lấy số ca kiểm thử đạt chia cho số ca đã chạy rồi gọi đó là độ bao phủ yêu cầu. Một yêu cầu có thể có hàng chục phép kiểm tra tương tự nhưng thiếu một đường truy cập quyết định. Các ca bị bỏ qua, bị chặn và chưa được tạo cũng không xuất hiện trong tỷ lệ đó nếu mẫu số chỉ gồm ca đã chạy.
+Do not divide passing tests by executed tests and call that requirement coverage. One requirement could have dozens of similar checks while missing one crucial access path. Skipped, blocked, and unbuilt tests also vanish from that ratio if the denominator counts only executed tests.
 
-### 8.3. Xử lý không áp dụng và ngoại lệ minh bạch
+### 8.3. Handling Non-Applicability and Exceptions Transparently
 
-Yêu cầu chỉ được loại khỏi tập áp dụng sau khi có căn cứ, phạm vi và phê duyệt theo quy trình. “Chưa triển khai”, “chưa có công cụ” hoặc “chưa chạy test” không phải lý do không áp dụng.
+Requirements leave the applicable set only with rationale, scope, and process approval. "Not built yet," "no tool," or "tests not run" are not reasons for non-applicability.
 
-Một ngoại lệ được phê duyệt không biến yêu cầu chưa đạt thành đã xác minh. Nên hiển thị riêng yêu cầu áp dụng, không áp dụng, chưa đạt có ngoại lệ và đã đạt có bằng chứng. Khi phạm vi hoặc điều kiện ngoại lệ thay đổi, trạng thái cần được xem lại.
+An approved exception does not turn an unmet requirement into verified. Display separately: applicable, non-applicable, unmet with exception, and passing with evidence. When scope or exception terms change, re-examine status.
 
-Nếu có báo cáo theo trọng số, phải công khai cách tính và giới hạn diễn giải. Trọng số là hỗ trợ quản lý, không tự chuyển thành xác suất hệ thống bị tấn công hoặc phần trăm rủi ro đã loại bỏ.
+If weighted reporting is used, publish calculation rules and interpretation limits. Weights aid management; they do not transform into attack probability or percentage of risk eliminated.
 
-## 9. Dùng truy vết để phân tích tác động thay đổi
+## 9. Using Traceability for Change Impact Analysis
 
-Giả sử nhóm đổi thiết kế để cấp URL tải trực tiếp thay vì đi qua cổng ứng dụng. Từ D-REV-03 và D-AZ-02, ma trận cho thấy cần xem lại SR-02, SR-03, các kịch bản đọc sai tổ chức và tải sau thu hồi, cùng các phép kiểm tra liên quan. Cơ chế audit của SR-05 cũng có thể bị ảnh hưởng vì hành vi cấp nội dung đã chuyển sang thành phần khác.
+Suppose the team changes design to issue direct download URLs instead of routing through the application gateway. From D-REV-03 and D-AZ-02, the matrix shows SR-02, SR-03, wrong-org read and post-revocation download scenarios, and related checks must be reviewed. Audit mechanisms for SR-05 may also be affected because content delivery moved to another component.
 
-Quy trình cập nhật có thể gồm:
+An update workflow can include:
 
-1. Ghi thay đổi, lý do và phiên bản đối tượng bị sửa.
-2. Đi theo liên kết để tìm yêu cầu, rủi ro, thiết kế và bằng chứng phụ thuộc.
-3. Đánh giá phần nào còn đúng, phần nào cần sửa hoặc xác minh lại.
-4. Cập nhật tiêu chí và phạm vi kiểm tra nếu đường thực thi thay đổi.
-5. Thu thập bằng chứng mới và ghi quyết định cho khoảng trống còn lại.
-6. Chốt lại tập yêu cầu và bằng chứng cho bản phát hành.
+1. Record the change, reason, and version of the modified artifact.
+2. Follow links to find dependent requirements, risks, designs, and evidence.
+3. Assess what remains valid, what needs editing, or what needs re-verification.
+4. Update criteria and test scope if execution paths changed.
+5. Collect new evidence and record decisions for remaining gaps.
+6. Re-lock the requirement and evidence set for the release.
 
-Không được sửa yêu cầu thành yếu hơn chỉ để khớp thiết kế đã chọn mà không đánh giá lại tác động và xin quyết định đúng thẩm quyền. Cũng không cần sao chép toàn bộ ma trận sang một tệp mới cho mỗi lần thay đổi nếu công cụ đã giữ được lịch sử và ảnh chụp trạng thái theo phiên bản.
+Do not weaken a requirement merely to match a chosen design without reassessing impact and securing proper authority. Also avoid copying the whole matrix into a new file on every change if your tool preserves history and versioned snapshots.
 
-Trường hợp tách yêu cầu cần chú ý dữ liệu lịch sử. Nếu SR-05 được tách thành yêu cầu trường sự kiện và yêu cầu hành vi khi audit lỗi, bằng chứng trước đây chỉ đủ cho phần sự kiện không được tự động đánh dấu đạt cho cả hai yêu cầu mới.
+When splitting requirements, watch historical data. If SR-05 splits into event-field requirements and audit-failure behavior, prior evidence covering only fields must not automatically mark both new requirements passing.
 
-## 10. Vai trò của ma trận trong quyết định phát hành
+## 10. Role of the Matrix in Release Decisions
 
-### 10.1. Tạo một trạng thái đánh giá có thể xem lại
+### 10.1. Creating an Inspectable Assessment Snapshot
 
-Trước phát hành, cần biết chính xác tập yêu cầu áp dụng, bản dựng, cấu hình, kết quả và các quyết định còn hiệu lực. Một ma trận luôn hiển thị dữ liệu mới nhất nhưng không giữ trạng thái tại thời điểm duyệt sẽ khó giải thích một quyết định trong quá khứ.
+Before release, know the exact applicable requirement set, build, config, results, and active decisions. A live matrix showing only latest values without preserving state at approval time struggles to explain past decisions.
 
-Trạng thái đánh giá nên cho thấy:
+An assessment snapshot should display:
 
-- Các yêu cầu quan trọng và nghĩa vụ đã xác định có bằng chứng phù hợp hay chưa.
-- Các kết quả thất bại, chưa chạy, bị chặn và xác minh một phần.
-- Phạm vi không được bao phủ hoặc chưa có kết luận.
-- Ngoại lệ, biện pháp tạm thời, hạn dùng và người phê duyệt.
-- Phụ thuộc dùng chung và điều kiện kế thừa kiểm soát.
-- Chủ thể chịu trách nhiệm với quyết định phát hành và rủi ro tồn dư.
+- Whether critical requirements and confirmed obligations have suitable evidence.
+- Failing, unexecuted, blocked, and partially verified results.
+- Uncovered or inconclusive scope.
+- Exceptions, temporary measures, expirations, and approvers.
+- Shared dependencies and control-inheritance conditions.
+- Who holds accountability for the release decision and residual risk.
 
-### 10.2. Áp dụng vào ví dụ
+### 10.2. Applying to the Example
 
-Trong ví dụ, SR-03 chưa đạt vì đường tải trực tiếp tiếp tục tiết lộ dữ liệu sau giới hạn. Nếu quy tắc phát hành coi yêu cầu này là điều kiện bắt buộc, nhóm phải sửa hoặc thay đổi phạm vi phát hành để không còn đường vi phạm, rồi xác minh lại.
+In the example, SR-03 fails because direct download paths still leak data past the limit. If release rules treat this requirement as mandatory, the team must fix it or alter release scope to remove the violating path, then re-verify.
 
-Nếu quy trình cho phép xem xét ngoại lệ, hồ sơ phải chỉ rõ tổ chức, dữ liệu, đường tải, thời hạn, kiểm soát tạm thời, tác động và người có thẩm quyền. Ngoại lệ không tự miễn trừ nghĩa vụ bên ngoài đã được xác nhận là bắt buộc.
+If process permits considering an exception, the record must specify organization, data, download paths, duration, temporary controls, impact, and authorized approver. Exceptions do not automatically waive external obligations confirmed as mandatory.
 
-SR-04 chưa có bằng chứng và SR-05 mới xác minh một phần cũng phải hiện rõ. Không thể kết luận phát hành an toàn chỉ vì SR-01, SR-02 và SR-06 đạt hoặc vì mọi yêu cầu đều có ticket triển khai.
+Unverified SR-04 and partially verified SR-05 must also remain visible. Never declare a release safe just because SR-01, SR-02, and SR-06 passed or every requirement has an implementation ticket.
 
-### 10.3. Giữ phân biệt giữa trạng thái triển khai và kết luận xác minh
+### 10.3. Keeping Implementation Status Separate from Verification Conclusions
 
-Có thể theo dõi hai trục riêng:
+Track two separate axes:
 
-| Trục | Trạng thái minh họa |
+| Axis | Illustrative States |
 | --- | --- |
-| Triển khai | Chưa làm, đang làm, đã triển khai, đã thay thế |
-| Xác minh | Chưa đánh giá, đạt một phần, không đạt, đạt trong phạm vi, cần xác minh lại |
+| Implementation | Not started, in progress, implemented, superseded |
+| Verification | Unassessed, partial pass, fail, pass within scope, needs re-verification |
 
-Thông tin áp dụng và ngoại lệ nên là các thuộc tính riêng. Cách này tránh một cột “Done” vừa có nghĩa mã đã gộp, vừa có nghĩa kiểm thử đạt, vừa có nghĩa rủi ro đã được chấp nhận.
+Applicability and exceptions should be separate attributes. This prevents a single "Done" column from simultaneously meaning code merged, tests passed, and risk accepted.
 
-## 11. Duy trì ma trận trong công việc hằng ngày
+## 11. Maintaining the Matrix in Daily Work
 
-Ma trận dễ lỗi thời nếu chỉ được cập nhật trước kỳ kiểm tra. Nên gắn cập nhật vào những điểm đã có trong vòng đời yêu cầu: đề xuất yêu cầu, duyệt thiết kế, thay đổi triển khai, xác minh và duyệt phát hành.
+Matrices go stale if updated only before audits. Tie updates to existing lifecycle checkpoints: proposing requirements, design reviews, implementation changes, verification, and release approvals.
 
-| Vai trò | Trách nhiệm cần rõ |
+| Role | Accountability to Clarify |
 | --- | --- |
-| Người sở hữu yêu cầu | Nội dung, phạm vi, nguồn, phiên bản và tiêu chí chấp nhận |
-| Nhóm bảo mật hoặc quản lý rủi ro | Liên kết kịch bản, mục tiêu bảo vệ và khoảng trống |
-| Nhóm thiết kế, phát triển | Các phần thực thi và ảnh hưởng của thay đổi |
-| Người xác minh | Phương pháp, kết quả, ngữ cảnh và giới hạn bằng chứng |
-| Vận hành, nền tảng | Kiểm soát dùng chung, cấu hình và diễn tập liên quan |
-| Người có thẩm quyền quyết định | Phê duyệt trong phạm vi, ngoại lệ và rủi ro tồn dư |
+| Requirement owner | Content, scope, source, version, and acceptance criteria |
+| Security or risk team | Links to scenarios, protection goals, and gaps |
+| Design, development teams | Enforcing parts and change impacts |
+| Verifier | Methods, results, context, and evidence limits |
+| Operations, platform | Shared controls, configs, and relevant drills |
+| Authorized decision-maker | Approvals in scope, exceptions, and residual risk |
 
-### 11.1. Những kiểm tra có thể tự động hóa
+### 11.1. Checks Suitable for Automation
 
-Các kiểm tra cấu trúc hữu ích gồm định danh duy nhất, liên kết không trỏ tới đối tượng không tồn tại, phiên bản hợp lệ, yêu cầu hiện hành có người phụ trách, bằng chứng có bản dựng và trạng thái không dùng giá trị không xác định.
+Useful structural checks include unique IDs, links not pointing to nonexistent objects, valid versions, active requirements having owners, evidence citing builds, and statuses using no undefined values.
 
-Có thể phát hiện yêu cầu không có nguồn, rủi ro quan trọng chưa có hướng xử lý, tiêu chí chưa có phương pháp xác minh, yêu cầu thay đổi nhưng bằng chứng vẫn tham chiếu bản cũ, hoặc ngoại lệ hết hạn.
+Automation can flag requirements lacking sources, critical risks lacking handling directions, criteria lacking verification methods, requirements modified while evidence still points to old versions, or expired exceptions.
 
-Tự động hóa không thể chỉ từ sự hiện diện của liên kết mà kết luận thiết kế đúng, kiểm thử đủ sâu hoặc rủi ro đã được xử lý. Những đánh giá này cần hiểu nội dung và có người chịu trách nhiệm.
+Automation cannot conclude from link presence alone that design is sound, testing is deep enough, or risk is resolved. Those judgments require understanding content and human accountability.
 
-### 11.2. Đừng duy trì hai nguồn sự thật thủ công
+### 11.2. Do Not Maintain Two Manual Sources of Truth
 
-Nếu yêu cầu ở một công cụ và kết quả kiểm thử ở công cụ khác, nên chọn nơi quản lý gốc cho từng loại đối tượng và dùng định danh, tham chiếu hoặc đồng bộ có kiểm soát. Một bản xuất ra bảng tính có thể phục vụ báo cáo, nhưng cần ghi thời điểm và phạm vi để không bị hiểu là dữ liệu trực tiếp.
+If requirements live in one tool and test results in another, pick a system of record per artifact type and use IDs, references, or controlled sync. Spreadsheet exports can support reporting, but stamp timestamp and scope so they aren't mistaken for live data.
 
-Khi không có công cụ chuyên dụng, một bảng tính có lịch sử phiên bản và quy tắc nhập liệu vẫn có thể đáp ứng quy mô nhỏ. Ưu tiên chất lượng quan hệ, trách nhiệm và bằng chứng trước khi tăng độ phức tạp của công cụ.
+Lacking specialized tools, a versioned spreadsheet with entry rules can still serve small scales. Prioritize link quality, ownership, and evidence over tool complexity.
 
-## 12. Những lỗi thường gặp và cách sửa
+## 12. Common Mistakes and Fixes
 
-| Biểu hiện | Vấn đề | Cách sửa |
+| Symptom | Problem | Fix |
 | --- | --- | --- |
-| Một hàng “Security” liên kết mọi kiểm thử | Không biết yêu cầu cụ thể nào được chứng minh | Tách thành yêu cầu có phạm vi và tiêu chí rõ |
-| Chỉ có yêu cầu và ticket | Thiếu nguồn, rủi ro và bằng chứng đáp ứng | Thêm các quan hệ cần cho câu hỏi quyết định |
-| Có ca kiểm thử nên đánh dấu đạt | Nhầm kế hoạch với kết quả thực thi | Gắn lần chạy, phiên bản và kết luận theo phạm vi |
-| Liên kết tới kết quả mới nhất | Kết luận quá khứ có thể đổi khi lần chạy mới xuất hiện | Giữ tham chiếu tới lần thực thi cụ thể |
-| Kiểm tra API đạt nên đóng yêu cầu toàn luồng | Bỏ worker, đường tải trực tiếp hoặc luồng quản trị | Liệt kê mọi điểm thực thi bắt buộc và bằng chứng tương ứng |
-| Yêu cầu sửa nhưng bằng chứng vẫn xanh | Không đánh giá tác động phiên bản | Đánh dấu cần xem lại và xác minh phần bị ảnh hưởng |
-| Không đạt được đổi thành không áp dụng | Làm sai tập yêu cầu và mẫu số báo cáo | Tách tính áp dụng khỏi mức đáp ứng, giữ căn cứ phê duyệt |
-| Ngoại lệ được tính như đã đạt | Che khoảng trống và hạn dùng | Báo cáo riêng ngoại lệ và phần rủi ro còn lại |
-| Mọi ô đều có liên kết nên coi là hoàn tất | Liên kết có thể sai nghĩa hoặc không đủ phạm vi | Đánh giá nội dung, loại quan hệ và giới hạn bằng chứng |
-| Sao chép bí mật vào ma trận | Tạo thêm nơi lộ thông tin nhạy cảm | Dùng tham chiếu được cấp quyền và dữ liệu đã xử lý |
+| One "Security" row links every test | Unclear which specific requirement is proven | Split into requirements with clear scope and criteria |
+| Only requirements and tickets | Missing sources, risks, and fulfillment evidence | Add relations needed for decision questions |
+| Marking pass because test cases exist | Confuses plans with execution results | Bind runs, versions, and scoped conclusions |
+| Linking to "latest result" | Past conclusions shift when new runs arrive | Keep references to specific executions |
+| API check passed so close full-flow requirement | Misses worker, direct download, or admin flows | List all mandatory enforcement points and matching evidence |
+| Requirement edited yet evidence stays green | No version impact review | Flag for review and verify affected parts |
+| Failed changed to non-applicable | Distorts requirement set and reporting denominator | Separate applicability from fulfillment, keep approval basis |
+| Exceptions counted as passing | Masks gaps and expirations | Report exceptions and residual risk separately |
+| Every cell populated so called complete | Links may carry wrong meaning or narrow scope | Evaluate content, relation types, and evidence limits |
+| Copying secrets into matrix | Creates another exposure point for sensitive info | Use authorized references and sanitized data |
 
-## 13. Bài tập tự thực hành
+## 13. Self-Practice Exercise
 
-Một hệ thống cho phép cấp quyền quản trị tạm thời. Quyền được phê duyệt bởi người khác, tự hết hạn và phải có audit. Nhóm muốn đổi từ kiểm tra quyền tại mỗi yêu cầu sang cache quyền ở các nút ứng dụng. Sau sự cố, hệ thống có thể khôi phục cấu hình từ bản sao lưu.
+A system allows temporary administrative privilege grants. Grants require peer approval, auto-expire, and must be audited. The team wants to switch from per-request permission checks to caching permissions on application nodes. After an incident, the system can restore config from backups.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Viết ít nhất bốn yêu cầu riêng cho phê duyệt, phạm vi quyền, hết hạn hoặc thu hồi, audit và điều kiện an toàn sau phục hồi.
-2. Xác định rủi ro và nguồn quyết định cho từng yêu cầu; ghi giả định chưa xác nhận.
-3. Dựng một góc nhìn từ yêu cầu tới thiết kế và phương pháp xác minh.
-4. Dựng bảng kết quả trong đó một yêu cầu đạt, một yêu cầu chỉ đạt một phần và một yêu cầu chưa có bằng chứng; ghi rõ phần còn mở.
-5. Cho một ví dụ về bằng chứng không còn đủ sau thay đổi cache dù ca kiểm thử trước đây đã đạt.
-6. Tính riêng độ bao phủ phương pháp và tỷ lệ yêu cầu đã xác minh đầy đủ, nêu rõ mẫu số.
-7. Phân tích những liên kết cần theo dõi khi đổi thời hạn quyền hoặc khôi phục bản sao cũ.
-8. Viết quyết định phát hành có căn cứ từ các khoảng trống, không chỉ từ tỷ lệ tổng hợp.
+1. Write at least four separate requirements covering approval, permission scope, expiry or revocation, audit, and post-recovery safety conditions.
+2. Identify risks and decision sources per requirement; record unverified assumptions.
+3. Build a view from requirements to design and verification methods.
+4. Build a result table where one requirement passes, one partially passes, and one lacks evidence; explicitly list open items.
+5. Give an example of evidence becoming insufficient after the cache change even though prior tests passed.
+6. Calculate method coverage and fully verified rate separately, stating the denominator.
+7. Analyze links to watch when changing permission duration or restoring old backups.
+8. Write a release decision grounded in the gaps rather than just aggregate ratios.
 
-Bài làm cần giữ được truy vết hai chiều và không dùng trạng thái “đã triển khai” thay cho “đã xác minh”. Mọi giá trị thời gian cần có mốc đo, phạm vi và cơ sở lựa chọn, không chỉ là một con số trong ô.
+Work should retain bidirectional traceability and never substitute "implemented" for "verified." Every time value needs measurement marks, scope, and selection rationale—not just a bare number in a cell.
 
-## 14. Điểm kiểm tra khi bàn giao ma trận
+## 14. Checkpoints When Handing Over a Matrix
 
-Một ma trận có thể phục vụ đánh giá khi:
+A matrix can support assessment when:
 
-- Tập yêu cầu áp dụng, phiên bản và phạm vi phát hành đã được xác định.
-- Định danh ổn định; thay thế, tách và loại bỏ yêu cầu có lịch sử.
-- Mỗi yêu cầu có nguồn, phạm vi, người phụ trách và tiêu chí chấp nhận phù hợp.
-- Các liên kết rủi ro, thiết kế, thực thi và xác minh có loại quan hệ rõ.
-- Những điểm thực thi bắt buộc trên toàn luồng được bao phủ, kể cả phụ thuộc và đường truy cập phụ.
-- Kết quả gắn với lần thực thi, bản dựng, cấu hình và phiên bản yêu cầu cụ thể.
-- Thất bại, thiếu bằng chứng, xác minh một phần và bằng chứng cần xem lại được hiển thị.
-- Chỉ số có định nghĩa tử số, mẫu số và giới hạn diễn giải.
-- Ngoại lệ, tính không áp dụng và rủi ro tồn dư có căn cứ, thẩm quyền và điều kiện xem lại.
-- Có người cập nhật, lịch sử thay đổi và cách bảo vệ ma trận cùng kho bằng chứng.
+- Applicable requirement set, versions, and release scope are defined.
+- IDs are stable; superseded, split, and retired requirements keep history.
+- Each requirement has sources, scope, owner, and proper acceptance criteria.
+- Links to risk, design, implementation, and verification carry clear relation types.
+- Mandatory enforcement points across the entire flow are covered, including dependencies and side paths.
+- Results bind to specific runs, builds, configs, and requirement versions.
+- Failures, missing evidence, partial verifications, and evidence needing review are visible.
+- Metrics define numerators, denominators, and interpretation limits.
+- Exceptions, non-applicability, and residual risks have rationale, authority, and review conditions.
+- Updaters, change history, and protections for the matrix and evidence store exist.
 
-Giá trị của ma trận truy vết nằm ở khả năng giải thích một quyết định: vì sao yêu cầu tồn tại, nó được thực thi ở đâu, điều gì đã được chứng minh và điều gì còn chưa chắc chắn. Một bảng có đầy đủ đường dẫn chỉ hữu ích khi các liên kết đó đúng nghĩa, đúng phiên bản và đủ phạm vi cho quyết định đang đưa ra.
+The value of a traceability matrix lies in explaining a decision: why a requirement exists, where it is enforced, what has been proven, and what remains uncertain. A table full of links helps only when those links carry accurate meaning, versions, and sufficient scope for the decision at hand.

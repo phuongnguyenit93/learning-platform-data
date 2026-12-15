@@ -1,80 +1,80 @@
-# PEP và PDP separation
+# PEP and PDP Separation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **PEP (Policy Enforcement Point)** và **PDP (Policy Decision Point)** theo nhiệm vụ, đầu vào, đầu ra và quyền hạn.
-2. Giải thích vì sao cần **tách việc ra quyết định** khỏi **việc cưỡng chế quyết định**, đồng thời hiểu đây là tách biệt **về trách nhiệm**, không nhất thiết phải triển khai thành hai microservice.
-3. Thiết kế luồng yêu cầu qua PEP, PDP, **PIP** và **PAP**, với dữ liệu tin cậy về chủ thể, hành động, tài nguyên và ngữ cảnh.
-4. Viết ví dụ phân quyền ở server cho RBAC/ABAC, quyền đối tượng và tenant; bảo đảm các nhánh từ chối, lỗi và thay đổi đồng thời không dẫn đến truy cập trái phép.
-5. Kiểm thử riêng logic PDP và khả năng thực thi của PEP; ghi nhật ký kiểm toán đủ để giải thích quyết định và kết quả thao tác.
+1. Distinguish **PEP (Policy Enforcement Point)** and **PDP (Policy Decision Point)** by responsibilities, inputs, outputs, and authority.
+2. Explain why **decision making** should be separated from **decision enforcement**, while understanding this is a separation of **responsibilities**, not necessarily deployment as two separate microservices.
+3. Design request flows through PEP, PDP, **PIP**, and **PAP**, using trustworthy data for subject, action, resource, and context.
+4. Write server-side authorization examples for RBAC/ABAC, object permissions, and multi-tenancy; ensure denials, failures, and concurrent changes do not lead to unauthorized access.
+5. Test PDP logic and PEP enforcement capabilities independently; record audit logs sufficient to explain decisions and operation outcomes.
 
-## 1. Hai câu hỏi khác nhau trong một yêu cầu
+## 1. Two Distinct Questions Within One Request
 
-**Authentication (xác thực)** trả lời “ai đang yêu cầu?”. **Authorization (phân quyền)** trả lời “chủ thể đó có được làm hành động này với tài nguyên này, trong ngữ cảnh này hay không?”. Một phiên đăng nhập hợp lệ không mặc nhiên có quyền đọc, sửa, xóa hoặc xuất dữ liệu.
+**Authentication** answers "who is making the request?". **Authorization** answers "is that subject permitted to perform this action on this resource, in this context?". A valid login session does not implicitly grant permission to read, edit, delete, or export data.
 
-Trong kiến trúc phân quyền, việc trả lời câu hỏi cấp quyền được chia thành hai trách nhiệm:
+In an authorization architecture, answering the access question is split into two responsibilities:
 
-- **PDP** phân tích thông tin yêu cầu và **chính sách** để đưa ra quyết định, ví dụ `PERMIT` hoặc `DENY`.
-- **PEP** là điểm nằm trên đường thực thi nghiệp vụ, **chặn thao tác**, yêu cầu quyết định quyền và **cưỡng chế** kết quả trước khi dữ liệu được đọc hoặc thay đổi.
+- **PDP** analyzes request information and **policy** to produce a decision, such as `PERMIT` or `DENY`.
+- **PEP** sits on the business execution path, **intercepts operations**, requests an authorization decision, and **enforces** the result before data is read or modified.
 
-Ví dụ: Lan gọi `PATCH /tenants/A/documents/D1` để sửa một tài liệu. PEP của API xác thực Lan, nạp tài liệu D1 cùng quyền theo tenant và yêu cầu PDP đánh giá `document:update`. PDP trả `PERMIT` nếu chính sách cho phép. **Chính PEP** phải ngăn thao tác sửa nếu PDP trả `DENY`, lỗi hoặc chưa có quyết định cho phép hợp lệ.
+Example: Lan calls `PATCH /tenants/A/documents/D1` to edit a document. The API's PEP authenticates Lan, loads document D1 along with tenant-scoped permissions, and asks PDP to evaluate `document:update`. PDP returns `PERMIT` if policy allows it. **PEP itself** must block the update if PDP returns `DENY`, errors out, or lacks a valid permit decision.
 
-| Khía cạnh | PEP | PDP |
+| Aspect | PEP | PDP |
 | --- | --- | --- |
-| Câu hỏi | **Có được cho yêu cầu đi tiếp và thực hiện các điều kiện đi kèm không?** | **Theo policy, yêu cầu này được phép hay bị từ chối?** |
-| Vị trí logic | Trên đường đọc/ghi thực tế: API, service, resolver, data access | Trong hàm/thư viện policy hoặc dịch vụ đánh giá chính sách |
-| Đầu vào | Request thật, actor đã xác thực, kết quả PDP và trạng thái xử lý | `subject`, `action`, `resource`, `context` và thuộc tính cần thiết |
-| Đầu ra | Trả dữ liệu, thực hiện ghi hoặc từ chối (`401/403/404`...), áp dụng nghĩa vụ | Quyết định `PERMIT/DENY`, đôi khi có `NOT_APPLICABLE/INDETERMINATE`, mã lý do và nghĩa vụ |
-| Quyền hạn | **Cưỡng chế** kết quả, áp dụng kiểm soát ở điểm truy cập | **Đưa ra** quyết định, không tự động làm thay nghiệp vụ |
-| Kiểm thử quan trọng | Đường đi trái quyền có bị chặn thật không? | Policy có đánh giá đúng từng tổ hợp dữ kiện không? |
+| Question | **Should the request proceed and accompanying conditions be fulfilled?** | **According to policy, is this request permitted or denied?** |
+| Logic location | On the actual read/write path: API, service, resolver, data access | Inside policy function/library or policy evaluation service |
+| Inputs | Real request, authenticated actor, PDP outcome, and processing state | `subject`, `action`, `resource`, `context`, and required attributes |
+| Outputs | Return data, perform write or reject (`401/403/404`...), apply obligations | Decision `PERMIT/DENY`, sometimes `NOT_APPLICABLE/INDETERMINATE`, reason code, and obligations |
+| Authority | **Enforces** outcome, applies controls at access points | **Makes** decisions; does not perform business operations itself |
+| Key testing | Are unauthorized paths genuinely blocked? | Does policy evaluate every combination of facts accurately? |
 
-Nếu PDP quyết định đúng nhưng controller không gọi nó trước khi ghi DB, hệ thống vẫn có lỗ hổng. Nếu PEP luôn gọi PDP nhưng truyền `ownerId` hoặc `role` do client tự khai, quyết định có thể sai. Cần **cả hai phần đúng và kết nối đúng**.
+If PDP decides properly yet the controller fails to invoke it before writing to the DB, the system still has a vulnerability. If PEP always calls PDP yet passes client-supplied `ownerId` or `role`, decisions can be wrong. **Both parts must be right and connected properly.**
 
-## 2. “Separation” có ý nghĩa gì trong thiết kế?
+## 2. What Does "Separation" Mean in Design?
 
-**PEP–PDP separation** là nguyên tắc tách **đánh giá chính sách** khỏi **thực thi thao tác**. Có thể giữ chúng trong cùng tiến trình, dùng một thư viện policy, hoặc tách PDP thành dịch vụ chuyên trách. Sự tách biệt quan trọng nhất là ranh giới nhiệm vụ và hợp đồng gọi:
+**PEP–PDP separation** is the principle of decoupling **policy evaluation** from **operation enforcement**. They can live in the same process via a policy library, or PDP can be separated into a dedicated service. What matters most is the boundary of duties and the invocation contract:
 
 ```text
 PEP:
-  xác thực và kiểm tra đầu vào
-  lấy dữ liệu đáng tin về đối tượng
-  gọi PDP với subject, action, resource, context
-  chỉ thực hiện khi quyết định cuối cho phép
-  áp dụng nghĩa vụ, ghi nhận kết quả thật
+  authenticate and validate input
+  fetch trustworthy object data
+  call PDP with subject, action, resource, context
+  execute only when final decision permits
+  apply obligations, record actual outcome
 
 PDP:
-  chọn chính sách phù hợp với action/resource
-  xét role, thuộc tính, ACL/quan hệ, tenant, ngữ cảnh
-  kết hợp các rule và xử lý xung đột
-  trả kết quả có thể giải thích/kiểm thử
+  select policy matching action/resource
+  evaluate role, attributes, ACL/relationships, tenant, context
+  combine rules and resolve conflicts
+  return explainable/testable result
 ```
 
-### Lợi ích của việc tách trách nhiệm
+### Benefits of Separating Responsibilities
 
-1. **Một chính sách, nhiều điểm gọi:** API REST, GraphQL, job nền hay batch export có thể dùng chung ngữ nghĩa quyền, giảm nguy cơ các endpoint tự viết điều kiện khác nhau.
-2. **Kiểm thử độc lập:** PDP có thể kiểm thử bằng ma trận đầu vào/đầu ra; PEP có thể kiểm thử rằng mọi kết quả khác `PERMIT` đều bị chặn.
-3. **Quản lý và kiểm toán dễ hơn:** Policy có tên, phiên bản và mã lý do; biết vì sao một yêu cầu bị chặn.
-4. **Thay đổi nghiệp vụ có kiểm soát:** Chuyển từ RBAC đơn giản sang ABAC hoặc quyền đối tượng mà không phải sao chép logic phức tạp ở mọi controller.
-5. **Đặc quyền tối thiểu:** PEP có quyền thao tác tài nguyên nhưng chỉ được thực hiện theo quyết định; PDP không cần có quyền cập nhật tài nguyên.
+1. **One policy, multiple callers:** REST APIs, GraphQL, background jobs, or batch exports can share identical authorization semantics, reducing the chance of endpoints writing divergent checks.
+2. **Independent testing:** PDP can be tested with input/output matrices; PEP can be tested to verify every non-`PERMIT` result is blocked.
+3. **Easier governance and auditing:** Policies have names, versions, and reason codes; it is clear why a request was blocked.
+4. **Controlled business evolution:** Move from simple RBAC to ABAC or object permissions without duplicating complex logic across every controller.
+5. **Least privilege:** PEP holds authority to act on resources but only as authorized by decisions; PDP needs no permission to mutate resources.
 
-**Không đồng nghĩa với “chỉ cần một service policy tập trung”.** Một PDP dùng chung không giải quyết vấn đề nếu có endpoint bỏ qua PEP. Ngược lại, có thể dùng các PDP cục bộ (cùng thư viện và phiên bản policy) để giảm độ trễ nhưng vẫn đảm bảo logic nhất quán. Chọn mô hình triển khai dựa trên dữ liệu tin cậy, độ trễ, tính sẵn sàng và yêu cầu đồng bộ chính sách.
+**Does not equate to "a single central policy service is all you need."** A shared PDP solves nothing if an endpoint bypasses PEP. Conversely, local PDPs (sharing the same library and policy version) can lower latency while keeping logic consistent. Choose deployment topology based on trusted data, latency, availability, and policy-sync needs.
 
-### Phân biệt PAP và PIP
+### Distinguishing PAP and PIP
 
-PEP và PDP không hoạt động trong chân không:
+PEP and PDP do not operate in a vacuum:
 
-| Thành phần | Tên đầy đủ | Trách nhiệm |
+| Component | Full Name | Responsibility |
 | --- | --- | --- |
-| **PEP** | Policy Enforcement Point | Chặn request và áp dụng quyết định |
-| **PDP** | Policy Decision Point | Đánh giá chính sách và kết hợp các rule |
-| **PIP** | Policy Information Point | Cung cấp các thuộc tính đáng tin: tenant membership, role, ACL, owner, trạng thái tài nguyên |
-| **PAP** | Policy Administration Point | Tạo, rà soát, phát hành và quản lý phiên bản policy |
+| **PEP** | Policy Enforcement Point | Intercepts requests and applies decisions |
+| **PDP** | Policy Decision Point | Evaluates policies and combines rules |
+| **PIP** | Policy Information Point | Supplies trustworthy attributes: tenant membership, role, ACL, owner, resource state |
+| **PAP** | Policy Administration Point | Authors, reviews, publishes, and versions policies |
 
-Một hệ thống có thể để **PEP nạp thuộc tính từ PIP rồi gửi sang PDP**, hoặc PDP tự truy vấn PIP qua giao diện tin cậy. Cách nào cũng cần định nghĩa rõ nguồn dữ liệu, trách nhiệm cache và xử lý thuộc tính thiếu. PAP quản trị chính sách, không tự xác thực hoặc cho phép yêu cầu của người dùng.
+A system may have **PEP load attributes from PIP and send them to PDP**, or have PDP query PIP directly through a trusted interface. Either approach requires clear definitions of data sources, cache responsibility, and missing-attribute handling. PAP administers policies; it does not directly authenticate or authorize user requests.
 
-## 3. Luồng một request khi PEP và PDP được phân tách
+## 3. Request Flow When PEP and PDP Are Separated
 
 ```mermaid
 sequenceDiagram
@@ -84,39 +84,39 @@ sequenceDiagram
     participant PDP as Policy / PDP
     participant DB as Database
     U->>PEP: PATCH /tenants/A/documents/D1
-    PEP->>PEP: Xác thực actor, chuẩn hóa action
-    PEP->>PIP: Đọc membership và tài liệu đúng tenant
-    PIP-->>PEP: Role, owner, status, ACL đã xác minh
+    PEP->>PEP: Authenticate actor, normalize action
+    PEP->>PIP: Read membership and document in exact tenant
+    PIP-->>PEP: Verified role, owner, status, ACL
     PEP->>PDP: subject, document:update, D1, context
-    PDP-->>PEP: PERMIT hoặc DENY + reason, policyVersion
-    alt Quyết định cuối PERMIT
-        PEP->>DB: Cập nhật có ràng buộc quyền/trạng thái
-        DB-->>PEP: Committed hoặc conflict
-        PEP-->>U: Kết quả hợp lệ
-    else DENY / lỗi / thiếu quyết định cho phép
-        PEP-->>U: Từ chối theo chính sách
+    PDP-->>PEP: PERMIT or DENY + reason, policyVersion
+    alt Final decision PERMIT
+        PEP->>DB: Update with permission/state guards
+        DB-->>PEP: Committed or conflict
+        PEP-->>U: Valid response
+    else DENY / error / missing permit decision
+        PEP-->>U: Reject per policy
     end
 ```
 
-Để triển khai luồng này an toàn, cần những điểm kiểm soát cụ thể:
+To implement this flow securely, specific checkpoints are needed:
 
-**Bước 1 – Xác thực actor.** Chỉ dữ liệu sau kiểm chứng phiên/token mới dùng làm danh tính chủ thể. Nếu phiên không hợp lệ, PEP thường trả `401` trước khi hỏi PDP.
+**Step 1 – Authenticate the actor.** Only post-verification session/token data may identify the subject. If the session is invalid, PEP typically returns `401` before consulting PDP.
 
-**Bước 2 – Xác định action nghiệp vụ.** `PATCH` là HTTP verb; policy nên xét action cụ thể như `document:update`, `document:share` hoặc `invoice:approve`. Không để client gửi `action=read` để đi vào endpoint thực sự thực hiện `update`.
+**Step 2 – Identify the business action.** `PATCH` is an HTTP verb; policy should inspect explicit actions such as `document:update`, `document:share`, or `invoice:approve`. Do not let clients send `action=read` to hit an endpoint that actually performs `update`.
 
-**Bước 3 – Nạp tài nguyên, membership và ngữ cảnh.** `tenantId`, `resourceId` từ URL chỉ xác định tài nguyên được yêu cầu. Server phải kiểm tra chúng với DB và quyền thực của actor; các trường `role`, `isAdmin`, `ownerId` trong body không có giá trị xác nhận quyền.
+**Step 3 – Load resource, membership, and context.** `tenantId` and `resourceId` from the URL merely identify the target resource. The server must check them against the DB and the actor's real permissions; `role`, `isAdmin`, or `ownerId` in the body hold no authorization authority.
 
-**Bước 4 – PDP đánh giá.** Chính sách kết hợp vai trò theo tenant, quyền theo bản ghi, trạng thái, hành động và ràng buộc ngữ cảnh. PDP không cần biết HTTP response sẽ là gì.
+**Step 4 – PDP evaluates.** Policy combines tenant-scoped roles, per-record rights, status, action, and contextual constraints. PDP does not need to know what the HTTP response will look like.
 
-**Bước 5 – PEP cưỡng chế.** Chỉ quyết định cuối `PERMIT` hợp lệ mới được đi tiếp. Nếu chính sách trả yêu cầu lọc trường hoặc audit bắt buộc, PEP phải thi hành; không hiểu nghĩa vụ bắt buộc thì chặn.
+**Step 5 – PEP enforces.** Only a valid final `PERMIT` may proceed. If the policy returns field-filtering or mandatory audit requirements, PEP must execute them; if a mandatory obligation is unrecognized, block.
 
-**Bước 6 – Giữ điều kiện đến thời điểm đọc/ghi.** Với cập nhật nhạy cảm, phải tính tới chuyện quyền hoặc trạng thái tài nguyên thay đổi giữa lúc đánh giá và commit. Dùng giao dịch, điều kiện cập nhật, khóa hoặc cơ chế tái kiểm tra phù hợp. Quyết định `PERMIT` trước đó **không chứng minh rằng thao tác đã commit**.
+**Step 6 – Hold conditions through read/write time.** For sensitive updates, account for permissions or resource state changing between evaluation and commit. Use transactions, conditional updates, locks, or appropriate re-checks. A prior `PERMIT` **does not prove the write committed**.
 
-**Bước 7 – Kiểm toán.** Ghi riêng quyết định và kết quả thực thi, gồm policy version, actor, tenant, action, resource và lý do nội bộ.
+**Step 7 – Audit.** Record decision and execution outcome separately, including policy version, actor, tenant, action, resource, and internal reason.
 
-## 4. Hợp đồng PEP ↔ PDP cần rõ ràng
+## 4. The PEP ↔ PDP Contract Must Be Explicit
 
-Một hợp đồng tối thiểu cho việc kiểm tra quyền thường có cấu trúc:
+A minimal authorization check contract often looks like:
 
 ```json
 {
@@ -135,9 +135,9 @@ Một hợp đồng tối thiểu cho việc kiểm tra quyền thường có c�
 }
 ```
 
-Đây là **hình thức minh họa**. Trong API nội bộ thực tế, ID, role, owner, trạng thái và tenant cần được **server lấy và xác minh**, không lấy nguyên JSON do client gửi. Nếu PDP nhận dữ liệu từ một dịch vụ khác, cần cơ chế xác thực service-to-service và xác định bên nào chịu trách nhiệm chứng thực thuộc tính.
+This is an **illustrative shape**. In real internal APIs, ID, role, owner, status, and tenant must be **fetched and verified server-side**, never forwarded verbatim from client JSON. If PDP accepts data from another service, service-to-service authentication is needed along with clear ownership of attribute verification.
 
-Phản hồi có thể là:
+The response may look like:
 
 ```json
 {
@@ -148,43 +148,43 @@ Phản hồi có thể là:
 }
 ```
 
-Một số engine trả thêm `NOT_APPLICABLE` (không rule áp dụng) và `INDETERMINATE` (không đánh giá được). PEP phải coi mọi kết quả **khác quyết định cuối `PERMIT` hợp lệ** là chưa được cấp quyền. `obligations` là khả năng mở rộng tùy giao thức; nếu một nghĩa vụ bắt buộc chưa thể thi hành thì không được cho request chạy tiếp.
+Some engines also return `NOT_APPLICABLE` (no matching rule) and `INDETERMINATE` (unable to evaluate). PEP must treat anything **other than a valid final `PERMIT`** as unauthorized. `obligations` are protocol-dependent extensions; if a mandatory obligation cannot be fulfilled, the request must not proceed.
 
-### Những bất biến của hợp đồng
+### Contract Invariants
 
-| Bất biến | Hậu quả nếu bỏ qua |
+| Invariant | Consequence If Ignored |
 | --- | --- |
-| PEP xác định action thực tế và resource thực tế | Client có thể đánh tráo action/ID để có quyền rộng hơn |
-| PDP dùng đúng thuộc tính đã được xác minh | Role/owner/tenant giả mạo có thể dẫn đến `PERMIT` sai |
-| Quyết định gắn với resource ID và tenant đang xử lý | Dùng `PERMIT` cho tài liệu A để truy cập tài liệu B |
-| Không có quyết định cuối `PERMIT` thì từ chối | `NOT_APPLICABLE` hoặc lỗi hệ thống bị biến thành fail-open |
-| Nghĩa vụ đi kèm được PEP áp dụng | Quyền được cấp nhưng dữ liệu trả về/ghi log không đúng chính sách |
-| Có policy version và thông tin tương quan request | Khó tái dựng quyết định và phân tích thay đổi quyền |
+| PEP establishes actual action and actual resource | Clients can swap actions/IDs to gain broader permissions |
+| PDP evaluates verified attributes | Spoofed role/owner/tenant can lead to false `PERMIT` |
+| Decision binds to current resource ID and tenant | `PERMIT` for document A reused to access document B |
+| Deny unless final decision is `PERMIT` | `NOT_APPLICABLE` or system errors turn into fail-open |
+| Accompanying obligations are enforced by PEP | Access granted while returned data/logs violate policy |
+| Includes policy version and request correlation | Hard to reproduce decisions and analyze permission changes |
 
-## 5. Thí dụ chính sách RBAC + ABAC + quyền đối tượng + tenant
+## 5. Example Policy: RBAC + ABAC + Object Permissions + Tenant
 
-Một dịch vụ tài liệu nhiều tenant có các quy tắc nghiệp vụ sau:
+A multi-tenant document service has these business rules:
 
-1. Actor phải **được xác thực**, đang hoạt động và có membership hợp lệ tại tenant đang chọn.
-2. Tài liệu cần truy cập thực sự thuộc tenant này; các grant liên tenant cần **policy chia sẻ riêng**, không được ngầm bỏ điều kiện.
-3. `document:read` được phép nếu tài liệu mở cho tenant, actor là chủ sở hữu, được chia sẻ đích danh hoặc là `admin` của đúng tenant.
-4. `document:update` chỉ được phép khi tài liệu chưa khóa, và actor là `admin` của tenant hoặc là `editor` **đồng thời là chủ sở hữu** tài liệu.
-5. Action chưa khai báo, role không đủ, thiếu membership hoặc thiếu dữ liệu tin cậy đều không tạo `PERMIT`.
+1. The actor must be **authenticated**, active, and hold a valid membership in the selected tenant.
+2. The target document actually belongs to that tenant; cross-tenant grants require **explicit sharing policies**, never silently skipped checks.
+3. `document:read` is allowed if the document is open to the tenant, the actor is owner, explicitly shared, or `admin` of that tenant.
+4. `document:update` is allowed only when the document is unlocked, and the actor is tenant `admin` or an `editor` **who also owns** the document.
+5. Undeclared actions, insufficient roles, missing memberships, or missing trusted data never produce `PERMIT`.
 
-| Actor / vai trò tại tenant | Tài liệu | Action | Kỳ vọng |
+| Actor / Tenant Role | Document | Action | Expected |
 | --- | --- | --- | --- |
-| Lan, `editor` tại A, owner D1 | D1 thuộc A, `active` | `document:update` | `PERMIT` |
-| Minh, `editor` tại A, không là owner D1 | D1 thuộc A, `active` | `document:update` | `DENY` |
-| Hương, `viewer` tại A | D1 thuộc A, `visibility=tenant` | `document:read` | `PERMIT` |
-| Hương, `viewer` tại A | D1 `private`, chưa được chia sẻ | `document:read` | `DENY` |
-| Lan, `admin` tại A | D2 thuộc B | `document:read/update` | `DENY` |
-| Lan, `admin` tại A | D1 thuộc A, `locked` | `document:update` | `DENY` |
+| Lan, `editor` in A, owner of D1 | D1 in A, `active` | `document:update` | `PERMIT` |
+| Minh, `editor` in A, not owner of D1 | D1 in A, `active` | `document:update` | `DENY` |
+| Huong, `viewer` in A | D1 in A, `visibility=tenant` | `document:read` | `PERMIT` |
+| Huong, `viewer` in A | D1 `private`, not shared | `document:read` | `DENY` |
+| Lan, `admin` in A | D2 in B | `document:read/update` | `DENY` |
+| Lan, `admin` in A | D1 in A, `locked` | `document:update` | `DENY` |
 
-Trong ví dụ này, “admin” không mặc nhiên vượt qua tất cả điều kiện: vẫn phải đúng tenant và không được sửa tài liệu đã khóa. Đây là **lựa chọn chính sách nghiệp vụ của ví dụ**, không phải tiêu chuẩn bắt buộc cho mọi sản phẩm.
+In this example, "admin" does not automatically override all conditions: tenant must still match and locked documents cannot be modified. This is a **business policy choice of the example**, not a universal rule for every product.
 
-## 6. Ví dụ TypeScript: PDP chỉ ra quyết định
+## 6. TypeScript Example: PDP Only Makes Decisions
 
-Phần này triển khai **PDP như một hàm xác định kết quả từ facts đã xác minh**. Nó không biết về HTTP, không trả dữ liệu tài liệu và không thực hiện thao tác với DB. Vì vậy có thể kiểm thử bằng cách đưa các bộ facts vào hàm và so sánh kết quả.
+This section implements **PDP as a pure function computing outcomes from verified facts**. It knows nothing about HTTP, returns no document content, and performs no DB operations. It can therefore be tested by supplying fact bundles and comparing outcomes.
 
 ```ts
 type Role = "viewer" | "editor" | "admin";
@@ -263,39 +263,39 @@ function evaluateDocumentPolicy(facts: AuthzFacts): Decision {
       : decide("DENY", "UPDATE_POLICY_NOT_MATCHED");
   }
 
-  // Mặc định từ chối cả khi runtime gửi action ngoài union TypeScript.
+  // Deny by default even if runtime sends an action outside the TypeScript union.
   return decide("DENY", "UNKNOWN_ACTION");
 }
 ```
 
-Đoạn mã giả định `AuthzFacts` đã được kiểm tra schema tại biên tin cậy: `subject.id`, role, `sharedWith`, trạng thái, visibility và tenant phải có kiểu/giá trị hợp lệ. Trong sản phẩm thật, không được chỉ dựa vào kiểm tra kiểu TypeScript để tin dữ liệu JSON. Nếu PIP không cung cấp được thuộc tính bắt buộc, PEP/PDP phải trả lỗi hoặc từ chối an toàn (**fail closed**); không được tự gán mặc định `admin`, owner hay quyền đọc.
+The code assumes `AuthzFacts` has been schema-validated at a trust boundary: `subject.id`, role, `sharedWith`, status, visibility, and tenant must hold valid types/values. In production, never rely on TypeScript type checking alone to trust JSON payloads. If PIP fails to provide required attributes, PEP/PDP must return an error or deny safely (**fail closed**); never assign default `admin`, owner, or read permissions.
 
-Lưu ý khi tích hợp **RBAC/ABAC/ACL**: ví dụ dùng role (RBAC), thuộc tính trạng thái/visibility (ABAC), quan hệ owner và `sharedWith` (quyền đối tượng). Một PDP phức tạp hơn có thể đọc role bindings, group membership hoặc chính sách có phiên bản từ PAP. Việc đó không thay đổi vai trò của PEP: chỉ thực thi khi kết quả đã được cho phép.
+Note on integrating **RBAC/ABAC/ACL**: the example uses roles (RBAC), status/visibility attributes (ABAC), and owner plus `sharedWith` (object permissions). A more complex PDP might read role bindings, group memberships, or versioned policies from PAP. That does not change PEP's role: execute only when authorized.
 
-## 7. Ví dụ TypeScript: PEP cưỡng chế ở API
+## 7. TypeScript Example: PEP Enforces at the API
 
-Sau đây là **pseudocode endpoint** thể hiện nơi cưỡng chế quyền; các hàm xác thực, đọc dữ liệu, cập nhật có điều kiện và ghi log phụ thuộc vào dự án cụ thể.
+Below is **endpoint pseudocode** showing where enforcement occurs; authentication, data reads, conditional updates, and logging depend on the specific project.
 
 ```ts
 async function updateDocumentHandler(request) {
   const identity = await verifySession(request);
   if (!identity) return http(401);
 
-  // Không tin subjectId hay action do client tự đưa trong body.
+  // Do not trust client-supplied subjectId or action in the body.
   const action: Action = "document:update";
   const tenantId = request.params.tenantId;
   const documentId = request.params.documentId;
   const patch = parseAllowedEditableFields(request.body);
   if (!patch.ok) return http(422);
 
-  // PIP: dữ liệu từ server, bao gồm vai trò ở đúng tenant.
+  // PIP: server-sourced data, including role in exact tenant.
   const subject = await loadVerifiedPrincipal(identity.id);
   const doc = await db.documents.findFirst({
     where: { id: documentId, tenantId },
   });
   if (!doc) return http(404);
 
-  // PDP: một lời hỏi tương ứng đúng action và đúng resource.
+  // PDP: one query corresponding to exact action and exact resource.
   let decision: Decision;
   try {
     decision = evaluateDocumentPolicy({
@@ -306,7 +306,7 @@ async function updateDocumentHandler(request) {
     });
   } catch (error) {
     recordPolicyFailure(error);
-    return http(503); // Không thực thi thao tác khi policy lỗi.
+    return http(503); // Do not execute operation on policy error.
   }
 
   auditAuthorizationDecision({
@@ -319,141 +319,141 @@ async function updateDocumentHandler(request) {
   });
   if (decision.effect !== "PERMIT") return http(403);
 
-  // Khi ghi: bảo vệ lại các tiền điều kiện, quyền và trạng thái
-  // bằng giao dịch / điều kiện cập nhật tùy DB và hợp đồng thu hồi.
+  // On write: re-guard preconditions, permissions, and state
+  // via transaction / conditional update depending on DB and revocation contract.
   return updateDocumentWithRevalidatedGuards({
     subjectId: identity.id, tenantId, documentId, patch: patch.value,
   });
 }
 ```
 
-**Đây là pseudocode định hướng thiết kế**, không phải endpoint chạy độc lập. Hàm `updateDocumentWithRevalidatedGuards` phải bảo vệ các điều kiện còn hiệu lực tại thời điểm commit; ví dụ dùng transaction nạp lại vai trò/owner/trạng thái cùng conditional update hoặc version check. Nếu chỉ đọc dữ kiện rồi cập nhật ở thời điểm sau mà không bảo vệ điều kiện, có nguy cơ **TOCTOU** (time of check to time of use).
+**This is design-oriented pseudocode**, not a standalone runnable endpoint. `updateDocumentWithRevalidatedGuards` must preserve conditions still valid at commit time; e.g., using a transaction that reloads role/owner/status along with conditional updates or version checks. Reading facts and updating later without protecting conditions introduces **TOCTOU** (time of check to time of use) risk.
 
-Không đưa các trường bảo mật như `tenantId`, `ownerId`, `createdBy`, `role` hoặc `acl` vào danh sách trường có thể sửa chỉ vì chúng xuất hiện trong body (**mass assignment**). Cần một action/quy trình có kiểm tra quyền riêng khi thay đổi chủ sở hữu hoặc chia sẻ.
+Do not include security fields like `tenantId`, `ownerId`, `createdBy`, `role`, or `acl` in editable-field lists simply because they appear in the body (**mass assignment**). Separate actions/workflows with dedicated permission checks are needed to change owners or sharing.
 
-### Cách PEP xử lý các kết quả
+### How PEP Handles Each Outcome
 
-| Kết quả đánh giá | Hành vi của PEP |
+| Evaluation Result | PEP Behavior |
 | --- | --- |
-| Quyết định cuối `PERMIT` | Thực thi khi các nghĩa vụ và tiền điều kiện còn hợp lệ |
-| `DENY` | Chặn; trả `403` hoặc `404` theo chính sách tiết lộ thông tin |
-| `NOT_APPLICABLE` (không rule khớp) | Chặn: không có quyền được cấp |
-| `INDETERMINATE` (không đánh giá được) | Không thực thi; ghi lỗi và trả mã phù hợp, không fail-open |
-| PDP không phản hồi/timeout | Không thực thi; xử lý timeout, log/cảnh báo và mã lỗi dịch vụ thích hợp |
-| Chưa xác thực hợp lệ | Trả `401` từ bước xác thực, không xem là `PERMIT` |
+| Valid final `PERMIT` | Execute while obligations and preconditions remain valid |
+| `DENY` | Block; return `403` or `404` per information-disclosure policy |
+| `NOT_APPLICABLE` (no rule matched) | Block: no permission granted |
+| `INDETERMINATE` (unable to evaluate) | Do not execute; log error and return appropriate code, never fail-open |
+| PDP unresponsive/timeout | Do not execute; handle timeout, log/alert, and return appropriate service error |
+| Not validly authenticated | Return `401` at authentication step; never treat as `PERMIT` |
 
-PEP không được viết theo cách “chỉ từ chối khi `effect === DENY`”; logic đó sẽ vô tình cho qua `NOT_APPLICABLE` và lỗi. Hợp đồng an toàn ở biên thực thi là **chỉ cho phép khi nhận được quyết định cuối `PERMIT`** đã được xác thực và kiểm tra.
+PEP must not be written as "deny only when `effect === DENY`"; that logic accidentally allows `NOT_APPLICABLE` and errors through. The safe contract at the enforcement boundary is **allow only upon receiving a valid, authenticated, and verified final `PERMIT`**.
 
-## 8. Quyết định đặt PEP/PDP ở đâu?
+## 8. Deciding Where to Place PEP and PDP
 
-Sự phân tách không buộc tất cả chức năng chạy trên các máy khác nhau. Có thể chọn các mô hình sau:
+Separation does not force all functions to run on different machines. Options include:
 
-| Mô hình | Ví dụ triển khai | Phù hợp khi | Cần chú ý |
+| Model | Deployment Example | Best Fit When | Watch Out For |
 | --- | --- | --- | --- |
-| **Trong cùng ứng dụng** | PEP gọi hàm/thư viện PDP ở service layer | Hệ thống gọn, cần độ trễ thấp | Tránh copy policy vào nhiều controller; đảm bảo mọi đường truy cập đều gọi |
-| **PDP là dịch vụ dùng chung** | API PEP gọi Policy Service qua RPC | Nhiều dịch vụ cần dùng chung chính sách | Xác thực service, timeout, tính sẵn sàng, version policy, bảo vệ dữ liệu thuộc tính |
-| **PDP nhúng ở mỗi service (sidecar/SDK)** | Mỗi PEP gọi engine gần nó, policy được phân phối tập trung | Nhiều điểm thực thi, cần giảm vòng gọi mạng | Đồng bộ phiên bản policy, cache/invalidation và cách thu hồi quyền |
-| **PEP ở nhiều lớp** | Gateway kiểm tra quyền thô, service kiểm tra quyền đối tượng, DB dùng RLS bổ sung | Hệ thống đa tenant, nhiều đường vào dữ liệu | Định nghĩa trách nhiệm không chồng chéo mơ hồ; service vẫn kiểm tra quyền nghiệp vụ |
+| **In the same app** | PEP calls PDP function/library in service layer | Compact system needing low latency | Avoid copying policies into controllers; ensure all access paths call it |
+| **PDP as shared service** | API PEP calls Policy Service over RPC | Multiple services need shared policies | Service auth, timeouts, availability, policy versioning, protecting attribute data |
+| **PDP embedded per service (sidecar/SDK)** | Each PEP calls a nearby engine; policies distributed centrally | Many enforcement points needing lower network hops | Policy version sync, cache/invalidation, and revocation handling |
+| **Multi-layer PEP** | Gateway checks coarse scope, service checks object rights, DB adds RLS | Multi-tenant systems with multiple data paths | Define clear non-overlapping duties; services still check business permissions |
 
-**Gateway thường thiếu thông tin về đối tượng.** Nó có thể xác thực token và kiểm tra phạm vi thô, nhưng khó biết tài liệu D1 thuộc tenant nào, ai là owner, có khóa hay không. Vì vậy **PEP trong service hoặc lớp dữ liệu** phải kiểm tra quyền cấp đối tượng trước khi đọc/ghi.
+**Gateways usually lack object-level context.** They can verify tokens and check coarse scopes, yet rarely know which tenant document D1 belongs to, who owns it, or whether it is locked. Therefore, **PEP in the service or data layer** must check object-level rights before reading/writing.
 
-**PDP dùng chung không nhất thiết là nguồn sự thật cho tất cả thuộc tính.** Role/membership có thể nằm trong kho danh tính, resource status ở DB nghiệp vụ, ACL ở dịch vụ quyền. Hệ thống cần nguồn dữ liệu rõ và cơ chế đảm bảo độ mới. Việc **lấy role từ JWT đã hết hiệu lực về mặt nghiệp vụ** có thể tạo `PERMIT` sai dù chữ ký JWT còn hợp lệ.
+**A shared PDP is not necessarily the source of truth for all attributes.** Roles/memberships may live in an identity store, resource status in the business DB, ACLs in a permission service. The system needs clear data sources and freshness mechanisms. **Taking roles from a JWT that is stale from a business perspective** can yield wrong `PERMIT`s even while the JWT signature remains valid.
 
-## 9. Lỗi khi tách PEP/PDP và cách phòng ngừa
+## 9. Common Mistakes When Separating PEP/PDP and Prevention
 
-### 9.1. Bỏ sót PEP trên một đường truy cập
+### 9.1. Missing PEP on an Access Path
 
-API thường kiểm tra quyền ở controller HTTP, nhưng một job export, GraphQL resolver hoặc API nội bộ lại gọi thẳng repository. Hệ thống sẽ có một đường đi vòng qua chính sách. Cần đặt điểm cưỡng chế ở nơi **mọi đường gọi tới hành động nhạy cảm đều phải đi qua**, ví dụ service method dùng chung, đồng thời kiểm soát truy vấn và tác vụ nền.
+An API checks permissions in the HTTP controller, yet an export job, GraphQL resolver, or internal API calls the repository directly. The system now has a bypass route around policy. Place enforcement where **every call to sensitive operations must pass through**, such as a shared service method, while controlling queries and background tasks.
 
-### 9.2. PDP nhận dữ liệu client không đáng tin
+### 9.2. PDP Receives Untrusted Client Data
 
-Ví dụ body chứa `role:"admin"` và `tenantId:"A"`. Nếu PEP đưa nguyên body vào PDP, rule dựa trên role có thể ra quyết định sai. Phải xác thực actor và tra cứu role, membership, owner/ACL từ nguồn được server quản lý.
+For example, the body contains `role:"admin"` and `tenantId:"A"`. If PEP passes the raw body to PDP, role-based rules can produce wrong decisions. Authenticate the actor and retrieve roles, memberships, and owner/ACL from server-managed sources.
 
-### 9.3. Một quyết định được tái sử dụng sai phạm vi
+### 9.3. Reusing a Decision in the Wrong Scope
 
-Cache `PERMIT` cho `user:lan, document:read, D1` không được áp dụng cho `document:update` hoặc D2. Cache key cần phản ánh các yếu tố quyết định: subject, tenant, action, resource, phiên bản policy và các thuộc tính thay đổi có ảnh hưởng. Với quyền nhạy cảm, có thể cần không cache hoặc tái xác nhận khi thu hồi quyền.
+A cached `PERMIT` for `user:lan, document:read, D1` must not apply to `document:update` or D2. Cache keys must reflect all decision factors: subject, tenant, action, resource, policy version, and influential mutable attributes. For sensitive permissions, disable caching or re-verify upon revocation.
 
-### 9.4. Dữ liệu thay đổi giữa lúc hỏi PDP và lúc thực thi
+### 9.4. Data Changes Between PDP Query and Execution
 
-Sau khi PDP cho phép, tài liệu có thể bị khóa hoặc quyền của Lan bị thu hồi. Giao dịch/điều kiện cập nhật phải duy trì hoặc tái xác nhận các tiền đề quan trọng. Với tác vụ bất đồng bộ, cần xác định rõ quyền áp dụng tại lúc đặt job hay lúc thực thi, tránh sử dụng đặc quyền rộng của service account để vượt quyền của actor (**confused deputy**).
+After PDP permits, the document may become locked or Lan's permission may be revoked. Transactions/conditional updates must uphold or re-verify critical premises. For async tasks, define clearly whether permissions apply at enqueue time or execution time, avoiding broad service-account privileges bypassing the actor's permissions (**confused deputy**).
 
-### 9.5. PDP không sẵn sàng hoặc lỗi kết hợp policy
+### 9.5. PDP Unavailability or Policy Combining Failure
 
-Nếu PDP timeout, PIP lỗi hoặc policy mới không hợp lệ, PEP không được “tạm cho qua”. Thiết kế timeout, mã lỗi dịch vụ, giám sát và fallback an toàn. Nếu dùng phiên bản policy dự phòng đã được xác thực, phải bảo đảm tính hợp lệ và yêu cầu thu hồi quyền trước khi dùng.
+If PDP times out, PIP fails, or a new policy is invalid, PEP must not "temporarily allow through". Design timeouts, service error codes, monitoring, and safe fallbacks. If using a verified fallback policy version, ensure its validity and revocation requirements before use.
 
-### 9.6. Chính sách cho phép nhưng nghĩa vụ không được thực thi
+### 9.6. Policy Permits, Yet Obligations Are Not Enforced
 
-Một hệ thống có thể trả `PERMIT` kèm nghĩa vụ “audit”, “che trường dữ liệu”, “yêu cầu phê duyệt thứ hai”. PEP phải hiểu hợp đồng nghĩa vụ và chặn nếu không thể thực thi nghĩa vụ bắt buộc. Không nên coi trường `obligations` chỉ là metadata trang trí.
+A system may return `PERMIT` with obligations like "audit", "redact fields", or "require secondary approval". PEP must understand the obligation contract and block if mandatory obligations cannot be fulfilled. Do not treat `obligations` as decorative metadata.
 
-## 10. Kiểm toán quyết định và kết quả thực thi
+## 10. Auditing Decisions and Execution Outcomes
 
-Sự phân tách khiến việc **liên kết log PDP với log PEP** đặc biệt quan trọng. PDP biết rule nào khớp; PEP biết thao tác thực sự có hoàn tất hay không. Hai điều đó không tương đương.
+Separation makes **linking PDP logs with PEP logs** especially vital. PDP knows which rule matched; PEP knows whether the operation actually completed. Those two are not equivalent.
 
-| Trường log | Ví dụ | Ý nghĩa |
+| Log Field | Example | Meaning |
 | --- | --- | --- |
-| `timestamp`, `requestId` / `decisionId` | ID tương quan | Ghép một quyết định với request và thao tác |
-| `actorId`, `tenantId` | `user:lan`, `A` | Biết ai yêu cầu, trong phạm vi nào |
-| `action`, `resourceType`, `resourceId` | `document:update`, `document`, `D1` | Biết đối tượng và hành động |
-| `effect`, `reason`, `policyVersion` | `DENY`, `DOCUMENT_NOT_EDITABLE`, `documents-v3` | Giải thích vì sao chính sách ra kết quả |
-| `obligationsApplied` | `audit_document_change` | Chứng minh yêu cầu kèm theo đã thực thi |
-| `executionOutcome` | `blocked`, `committed`, `conflict`, `failed` | Phân biệt quyền được cấp và kết quả giao dịch |
+| `timestamp`, `requestId` / `decisionId` | Correlation ID | Joins one decision to its request and operation |
+| `actorId`, `tenantId` | `user:lan`, `A` | Identifies who requested and within which scope |
+| `action`, `resourceType`, `resourceId` | `document:update`, `document`, `D1` | Identifies target object and action |
+| `effect`, `reason`, `policyVersion` | `DENY`, `DOCUMENT_NOT_EDITABLE`, `documents-v3` | Explains why policy reached the result |
+| `obligationsApplied` | `audit_document_change` | Proves accompanying requirements were fulfilled |
+| `executionOutcome` | `blocked`, `committed`, `conflict`, `failed` | Distinguishes granted permission from transaction outcome |
 
-Tránh ghi raw access token, mật khẩu, nội dung tài liệu và dữ liệu nhạy cảm không cần thiết. Mã lý do nội bộ có thể chứa thông tin về nhóm, owner hoặc tenant khác; PEP nên trả thông báo ra client theo chính sách tiết lộ thông tin, đồng thời giới hạn quyền đọc log và thời hạn lưu.
+Avoid logging raw access tokens, passwords, document contents, and unnecessary sensitive data. Internal reason codes may leak details about groups, owners, or other tenants; PEP should return client messages per information-disclosure policy while restricting log access and retention.
 
-Giám sát các dấu hiệu như tỷ lệ `DENY` tăng đột biến, PDP không phản hồi, sự khác biệt phiên bản policy giữa các service, hoặc một endpoint mới phát sinh nhiều `NOT_APPLICABLE`. Các dấu hiệu này giúp phát hiện lỗi triển khai hoặc khoảng trống policy trước khi gây sự cố rộng hơn.
+Monitor signals such as `DENY` spikes, unresponsive PDP, policy version divergence across services, or a new endpoint generating high `NOT_APPLICABLE` counts. These signals help spot rollout bugs or policy gaps before wider incidents occur.
 
-## 11. Kiểm thử PEP/PDP separation có hệ thống
+## 11. Systematic Testing of PEP/PDP Separation
 
-Hãy kiểm thử cả **quyết định đúng** lẫn **việc cưỡng chế có hiệu lực**. Với policy ở mục 5, có thể bắt đầu bằng ma trận:
+Test both **correct decisions** and **effective enforcement**. Using the policy from section 5, start with a matrix:
 
-| Ca | Subject / tài nguyên / hành động | Kết quả PDP mong đợi | Hành vi PEP mong đợi |
+| Case | Subject / Resource / Action | Expected PDP Outcome | Expected PEP Behavior |
 | --- | --- | --- | --- |
-| 1 | Lan `editor` A, owner D1 active, `update` | `PERMIT` | Cập nhật hợp lệ nếu điều kiện giữ tới commit |
-| 2 | Minh `editor` A, không owner D1, `update` | `DENY` | `403`, DB không thay đổi |
-| 3 | `viewer` A, D1 private, không share, `read` | `DENY` | Không trả dữ liệu D1 |
-| 4 | `viewer` A, D1 tenant-visible, `read` | `PERMIT` | Chỉ trả các trường được phép |
-| 5 | `admin` A truy cập D2 thuộc B | `DENY` | Không truy cập chéo tenant; có thể `404` |
-| 6 | `admin` A sửa D1 locked | `DENY` | Không ghi |
-| 7 | Đổi ID D1 sang tài liệu khác cùng tenant, không có quyền | `DENY` | Không đọc/ghi đối tượng khác (**BOLA/IDOR**) |
-| 8 | `document:delete` chưa có policy | `DENY` / `NOT_APPLICABLE` cuối cùng | Không xóa |
-| 9 | PDP trả `INDETERMINATE` hoặc timeout | Không có `PERMIT` hợp lệ | PEP fail closed, không ghi |
-| 10 | PEP nhận `PERMIT` có obligation bắt buộc không hỗ trợ | `PERMIT` kèm obligation | Chặn hoặc không hoàn tất cho tới khi thi hành được |
-| 11 | Role bị thu hồi giữa đánh giá và commit | Quyết định cũ có thể đã `PERMIT` | Giao dịch đáp ứng hợp đồng thu hồi quyền |
-| 12 | Client gửi `role=admin` hoặc `ownerId=Lan` trong body | Dữ kiện client không được dùng để cấp quyền | Không nâng quyền; từ chối trường không hợp lệ |
-| 13 | Job nền gọi thẳng thao tác cập nhật không đi qua HTTP controller | PDP phải được hỏi qua PEP phù hợp | Không có đường bỏ qua chính sách |
+| 1 | Lan `editor` A, owner of active D1, `update` | `PERMIT` | Valid update if conditions hold until commit |
+| 2 | Minh `editor` A, not owner of D1, `update` | `DENY` | `403`, DB unchanged |
+| 3 | `viewer` A, private D1, not shared, `read` | `DENY` | D1 data not returned |
+| 4 | `viewer` A, tenant-visible D1, `read` | `PERMIT` | Only permitted fields returned |
+| 5 | `admin` A accesses D2 in B | `DENY` | No cross-tenant access; possibly `404` |
+| 6 | `admin` A edits locked D1 | `DENY` | No write |
+| 7 | Swap D1 ID to another unauthorized document in same tenant | `DENY` | No read/write of other object (**BOLA/IDOR**) |
+| 8 | `document:delete` lacks policy | Final `DENY` / `NOT_APPLICABLE` | No deletion |
+| 9 | PDP returns `INDETERMINATE` or times out | No valid `PERMIT` | PEP fails closed, no write |
+| 10 | PEP receives `PERMIT` with unsupported mandatory obligation | `PERMIT` with obligation | Blocks or does not complete until enforceable |
+| 11 | Role revoked between evaluation and commit | Stale decision might be `PERMIT` | Transaction honors revocation contract |
+| 12 | Client sends `role=admin` or `ownerId=Lan` in body | Client facts ignored for grant | No escalation; invalid fields rejected |
+| 13 | Background job directly updates DB skipping HTTP controller | PDP must be queried via appropriate PEP | No policy-bypass path |
 
-**Ba lớp kiểm thử cần phân biệt:**
+**Three testing layers to distinguish:**
 
-1. **Unit test PDP:** Truyền facts đáng tin, kiểm tra kết quả theo role, tenant, owner, trạng thái, action và những tổ hợp `PERMIT/DENY`. Không phụ thuộc HTTP, DB hoặc UI.
-2. **Contract test PEP–PDP:** Giả lập PDP trả `PERMIT`, `DENY`, `NOT_APPLICABLE`, `INDETERMINATE`, timeout và obligations; kiểm tra PEP gọi đúng action/resource, chỉ cho phép khi đủ điều kiện và ghi đúng kết quả.
-3. **Integration/end-to-end test:** Gọi API và kiểm tra DB/trường dữ liệu; đổi ID, tenant, body, đường export/import hoặc worker; chứng minh không thể đi vòng qua PEP. Thêm thử nghiệm thu hồi quyền và race condition.
+1. **PDP unit tests:** Pass trusted facts, verify outcomes across role, tenant, owner, state, action, and `PERMIT/DENY` combinations. Independent of HTTP, DB, or UI.
+2. **PEP–PDP contract tests:** Stub PDP to return `PERMIT`, `DENY`, `NOT_APPLICABLE`, `INDETERMINATE`, timeouts, and obligations; verify PEP passes exact action/resource, permits only when qualified, and logs accurately.
+3. **Integration/end-to-end tests:** Call APIs and inspect DB/fields; swap IDs, tenants, bodies, export/import routes, or workers; prove PEP cannot be bypassed. Add revocation and race-condition tests.
 
-Kiểm thử chỉ ở giao diện (ví dụ ẩn nút “Sửa”) là chưa đủ: client vẫn có thể gửi request HTTP trực tiếp. Đồng thời, unit test của PDP trả đúng `DENY` **không chứng minh** API thực sự chặn nếu PEP không được gọi. Test phải xác minh cả hai.
+Testing only the UI (e.g., hiding an "Edit" button) is insufficient: clients can still send direct HTTP requests. Likewise, PDP unit tests returning `DENY` **do not prove** the API blocks requests if PEP is never invoked. Tests must verify both.
 
-## 12. Bài tập vận dụng
+## 12. Application Exercise
 
-Một dịch vụ lưu tài liệu trong hai tenant `North` và `South`, có PDP đánh giá quyền `document:update`. An là `editor` của `North` và sở hữu tài liệu `N-1` đang `active`. Bình là `admin` của `South`. Dịch vụ còn có endpoint GraphQL và job nền cập nhật tài liệu.
+A service stores documents across two tenants `North` and `South`, with a PDP evaluating `document:update`. An is an `editor` in `North` and owns active document `N-1`. Binh is an `admin` in `South`. The service also exposes a GraphQL endpoint and a background document-update job.
 
-Hãy trả lời các tình huống sau:
+Answer the following scenarios:
 
-1. PEP của REST API gọi PDP với đúng subject, action `document:update` và `N-1`; PDP trả `PERMIT`. PEP cần làm gì tiếp?
-2. Bình gọi sửa `N-1` bằng vai trò admin của `South`. PDP trả `DENY`; PEP nên xử lý ra sao?
-3. REST API có PEP, nhưng GraphQL resolver cập nhật trực tiếp DB. Chỗ nào cần sửa?
-4. PDP không phản hồi trong thời gian chờ; API đang xử lý một yêu cầu update.
-5. PDP cho `PERMIT`, nhưng trước khi ghi `N-1` bị chuyển sang `locked`.
-6. Một policy mới trả `PERMIT` kèm nghĩa vụ ghi audit bắt buộc; PEP không hỗ trợ nghĩa vụ đó.
+1. The REST API's PEP calls PDP with the right subject, action `document:update`, and `N-1`; PDP returns `PERMIT`. What must PEP do next?
+2. Binh attempts to edit `N-1` using his `South` admin role. PDP returns `DENY`; how should PEP respond?
+3. The REST API has PEP, but the GraphQL resolver updates the DB directly. What needs fixing?
+4. PDP does not respond within timeout; the API is handling an update request.
+5. PDP returns `PERMIT`, yet before writing, `N-1` transitions to `locked`.
+6. A new policy returns `PERMIT` with a mandatory audit obligation; PEP does not support that obligation.
 
-**Đáp án tham khảo:**
+**Reference Answers:**
 
-| Câu | Hành vi đúng | Giải thích |
+| Question | Proper Behavior | Explanation |
 | --- | --- | --- |
-| 1 | Thực hiện kiểm tra/ghi có bảo vệ ở server và ghi audit | `PERMIT` mới là quyết định, cần PEP cưỡng chế và DB kiểm tra tiền đề |
-| 2 | Chặn (`403/404` theo chính sách), không ghi | Role ở tenant South không mở quyền tại North |
-| 3 | Đặt enforcement tại service/command dùng chung hoặc PEP thích hợp cho mọi đường gọi | Không cho GraphQL/worker đi vòng qua policy |
-| 4 | Không thực hiện update; trả lỗi an toàn và ghi cảnh báo | Fail closed khi không có quyết định cuối `PERMIT` |
-| 5 | Ngăn update khi trạng thái khóa có hiệu lực tại commit | Chống TOCTOU bằng transaction/điều kiện ghi phù hợp |
-| 6 | Không cho thao tác hoàn tất khi chưa đáp ứng nghĩa vụ bắt buộc | `PERMIT` không miễn yêu cầu PEP thực hiện obligations |
+| 1 | Execute server-side guarded check/write and log audit | `PERMIT` is only a decision; PEP must enforce and DB verify preconditions |
+| 2 | Block (`403/404` per policy), do not write | Admin role in South does not grant access in North |
+| 3 | Place enforcement in a shared service/command or appropriate PEPs for all call paths | Do not allow GraphQL/workers to bypass policy |
+| 4 | Do not perform update; return safe error and log alert | Fail closed when no final `PERMIT` decision exists |
+| 5 | Block update when lock status is active at commit | Prevent TOCTOU via transaction/appropriate write conditions |
+| 6 | Do not let operation complete until mandatory obligations are met | `PERMIT` does not exempt PEP from fulfilling obligations |
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**PDP quyết định, PEP cưỡng chế.** Đây là sự phân tách **trách nhiệm** giữa việc đánh giá chính sách và việc cho request đi qua điểm bảo vệ thực tế. PDP cần dữ liệu đáng tin về **subject – action – resource – context** do PIP cung cấp; PAP quản lý policy có phiên bản. PEP phải hiện diện trên **mọi đường truy cập nhạy cảm**, chỉ thực thi khi nhận được **quyết định cuối `PERMIT`**, áp dụng đầy đủ nghĩa vụ, bảo vệ điều kiện đọc/ghi tới thời điểm thực thi và ghi nhật ký. Khi cả logic PDP và enforcement của PEP đều được kiểm thử với RBAC, ABAC, quyền cấp đối tượng và tenant, các lỗi cấp quyền ngang hàng, vượt quyền hoặc xuyên tenant mới được ngăn chặn một cách có hệ thống.
+**PDP decides, PEP enforces.** This is a separation of **responsibilities** between evaluating policies and letting requests pass actual protection checkpoints. PDP needs trustworthy data on **subject – action – resource – context** supplied by PIP; PAP manages versioned policies. PEP must stand on **every sensitive access path**, execute only upon receiving a **final `PERMIT` decision**, apply all obligations, preserve read/write preconditions through execution time, and maintain audit logs. When both PDP logic and PEP enforcement are tested across RBAC, ABAC, object-level, and tenant boundaries, horizontal, vertical, and cross-tenant privilege bugs are prevented systematically.

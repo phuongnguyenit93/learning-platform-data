@@ -1,56 +1,56 @@
-# Image Security trong Platform Assurance: bảo đảm an toàn image từ lúc xây dựng đến khi chạy
+# Image Security in Platform Assurance: Securing Images from Build to Runtime
 
-## 1. Image Security là gì?
+## 1. What Is Image Security?
 
-Trong **Platform Assurance**, *image* chủ yếu là **hiện vật có thể được dùng để tạo hoặc chạy một môi trường tính toán**: container image theo chuẩn OCI, image máy ảo (VM image), golden image của máy chủ hoặc image dùng cho node/workload. Đây không phải hình ảnh đồ họa. Một image thường chứa hệ điều hành hoặc các thành phần runtime, thư viện, dependency và ứng dụng; những thành phần này trở thành một phần của bề mặt tấn công khi image được triển khai.
+In **Platform Assurance**, an *image* primarily refers to an **artifact used to instantiate or run a compute environment**: an OCI container image, a virtual machine (VM) image, a host golden image, or a node/workload image. It is not a graphical picture. An image typically bundles an operating system or runtime components, libraries, dependencies, and the application; all of these become part of the attack surface once deployed.
 
-**Image Security** là tập các hoạt động kiểm soát để biết **image được tạo từ đâu, chứa những gì, do ai tạo/phê duyệt, có lỗ hổng hoặc dữ liệu bí mật không, có bị thay thế trên đường phân phối không, được cấu hình để chạy với quyền nào và image đang chạy có đúng là phiên bản đã được kiểm tra không**.
+**Image Security** is the set of controls ensuring we know **where an image was built, what it contains, who created/approved it, whether it has vulnerabilities or embedded secrets, whether it was tampered with in transit, what privileges it is configured to run with, and whether the running image matches the inspected version**.
 
-Trong module **SECURITY_SECURITY_ASSURANCE**, mục tiêu không chỉ là chạy một lần quét vulnerability. Chương trình phải cung cấp **bằng chứng có thể truy vết** rằng các mục tiêu bảo mật và security controls đã được đánh giá, gắn với phân tích rủi ro, yêu cầu, kiểm thử, audit, khắc phục phát hiện và tái xác minh trong phát triển/vận hành.
+In the **SECURITY_SECURITY_ASSURANCE** module, the goal goes beyond running a single vulnerability scan. The program must provide **traceable evidence** that security objectives and controls have been evaluated, tied to risk analysis, requirements, testing, auditing, finding remediation, and re-verification across development and operations.
 
-Một image quét “không có Critical” vẫn có thể không an toàn nếu:
+An image scanning “zero Criticals” can still be insecure if:
 
-- Bị kéo từ nguồn registry không đáng tin, chữ ký không được xác minh hoặc digest bị thay đổi.
-- Chứa token, private key hoặc tệp cấu hình chứa dữ liệu nhạy cảm trong một layer cũ.
-- Sử dụng dependency độc hại hoặc build process bị chiếm quyền dù scanner không biết CVE.
-- Chạy với quyền root và quyền host quá rộng, hoặc được khởi chạy với cấu hình runtime thiếu an toàn.
-- Image thực tế trên cluster khác digest đã scan/phê duyệt.
-- Không được cập nhật khi xuất hiện lỗ hổng mới sau ngày build.
+- It is pulled from an untrusted registry, its signature goes unverified, or its digest was altered.
+- It contains tokens, private keys, or sensitive config files inside an earlier layer.
+- It uses a malicious dependency or a compromised build process with no CVE known to scanners.
+- It runs with root and overly broad host privileges, or launches with an insecure runtime configuration.
+- The actual image running on the cluster has a different digest than the scanned/approved one.
+- It goes unpatched when new vulnerabilities are disclosed after the build date.
 
-**Kết quả học tập:** người học có thể thiết kế baseline, kiểm tra nguồn gốc và nội dung image, đánh giá lỗ hổng theo ngữ cảnh, thiết lập chính sách registry/admission, thu bằng chứng lúc build và runtime, quản lý ngoại lệ và lập kế hoạch sửa hoặc thay image.
+**Learning outcomes:** learners can design baselines, inspect image provenance and contents, triage vulnerabilities in context, establish registry/admission policies, collect build and runtime evidence, manage exceptions, and plan image fixes or replacements.
 
-## 2. Các loại image cần đưa vào phạm vi
+## 2. Types of Images to Bring into Scope
 
-| Loại hiện vật | Thành phần chính | Bề mặt rủi ro đặc trưng | Cách kiểm chứng |
+| Artifact Type | Main Components | Typical Risk Surface | Verification Approach |
 |---|---|---|---|
-| **OCI/container image** | Layers filesystem, manifest, config, entrypoint | Base image, package, secrets trong layers, privilege, nguồn registry | Image scan, SBOM, digest, signature, provenance, workload/runtime check |
-| **Golden VM image** | OS, packages, agent, cấu hình nền, đôi khi ứng dụng | Tài khoản mặc định, SSH key, dịch vụ thừa, kernel, hardening, bản vá | Image build log, OS inventory, CIS-like baseline, VM boot test |
-| **Node image** cho cluster | OS, container runtime, agent, node bootstrap | Cấu hình host, runtime version, quyền node, cấp phát credential | Kiểm tra pipeline build và node đang chạy, rollout/replacement |
-| **Machine snapshot/template** | Trạng thái disk từ hệ thống có sẵn | Credential tồn dư, dữ liệu nhạy cảm, drift từ image chuẩn | Scan artifact và kiểm tra nội dung/metadata snapshot |
-| **Image cho serverless hoặc job** | Container hoặc package runtime theo dịch vụ | Dependency, quyền thực thi, nguồn registry/artifact | Verify image, service identity, runtime policy |
+| **OCI/container image** | Filesystem layers, manifest, config, entrypoint | Base image, packages, secrets in layers, privileges, registry origin | Image scan, SBOM, digest, signature, provenance, workload/runtime check |
+| **Golden VM image** | OS, packages, agents, base config, sometimes apps | Default accounts, SSH keys, extra services, kernel, hardening, patches | Image build logs, OS inventory, CIS-like baseline, VM boot test |
+| **Node image** for clusters | OS, container runtime, agents, node bootstrap | Host config, runtime version, node permissions, credential provisioning | Inspect build pipeline and running nodes, rollout/replacement |
+| **Machine snapshot/template** | Disk state from an existing system | Residual credentials, sensitive data, drift from standard image | Scan artifact and inspect snapshot contents/metadata |
+| **Image for serverless or jobs** | Container or service-specific runtime package | Dependencies, execution permissions, registry/artifact origin | Verify image, service identity, runtime policy |
 
-Giới hạn trách nhiệm cũng thay đổi: cloud provider có thể quản lý phần host của một nền tảng serverless nhưng **người dùng vẫn kiểm soát source/dependency, quyền ứng dụng, image và cấu hình trong phạm vi họ triển khai**. Với node image do provider quản lý, bằng chứng có thể là phiên bản/patch policy và trạng thái node, thay vì tự sửa nội dung image.
+Responsibility boundaries also shift: a cloud provider may manage the underlying host of a serverless platform, yet **users still control source/dependencies, app permissions, images, and configs within their deployment scope**. For provider-managed node images, evidence may consist of version/patch policies and node state rather than modifying image internals directly.
 
-### Image, registry và workload không phải một đối tượng
+### Image, Registry, and Workload Are Not the Same Object
 
-- **Image** là nội dung và metadata của artifact.
-- **Registry/repository** là hệ thống lưu trữ, phân phối, quản lý quyền đẩy/kéo và có thể có chính sách lưu trữ.
-- **Workload** là nơi image được chạy với identity, quyền, filesystem, network, secret và tài nguyên thực tế.
+- **Image** is the artifact's contents and metadata.
+- **Registry/repository** is the system storing, distributing, enforcing push/pull permissions, and optionally managing retention policies.
+- **Workload** is where the image runs with actual identity, privileges, filesystem, networking, secrets, and resources.
 
-Vì vậy, bảo đảm image chỉ là **một phần của platform security**. Phải kết hợp kiểm tra artifact với chính sách triển khai và runtime. Một image được xây sạch vẫn có thể tạo workload nguy hiểm nếu container được cấp quyền truy cập host filesystem hoặc service account quá mạnh.
+Thus, image assurance is only **one part of platform security**. Artifact checks must combine with deployment and runtime policies. A cleanly built image can still yield a dangerous workload if the container is granted host filesystem access or an overly powerful service account.
 
-## 3. Threat model và các ranh giới tin cậy
+## 3. Threat Model and Trust Boundaries
 
-Một chuỗi cung ứng phần mềm có thể bị tấn công trước khi ứng dụng chạy. Image phải đi qua nhiều hệ thống, mỗi điểm có một **trust boundary**.
+A software supply chain can be attacked before an application ever executes. Images traverse multiple systems, each introducing a **trust boundary**.
 
 ```mermaid
 flowchart LR
-    A["Source + dependency + base image"] --> B["Build runner / image builder"]
+    A["Source + dependencies + base image"] --> B["Build runner / image builder"]
     B --> C["Image digest + SBOM + provenance"]
     C --> D["Registry"]
     D --> E["Deploy policy / admission"]
-    E --> F["Cluster, VM hoặc workload runtime"]
-    G["Sign/attest identity và key policy"] --> C
+    E --> F["Cluster, VM, or workload runtime"]
+    G["Sign/attest identity and key policy"] --> C
     H["Vulnerability + secret + config scanning"] --> C
     I["Inventory / drift / runtime telemetry"] --> F
     C --> J["Evidence / assurance decision"]
@@ -58,81 +58,81 @@ flowchart LR
     F --> J
 ```
 
-| Rủi ro | Điểm có thể sai | Điều cần chứng minh |
+| Risk | Potential Failure Point | What Must Be Proven |
 |---|---|---|
-| **Image không đáng tin** | Registry hoặc base image bị thay thế | Nguồn được phê duyệt, digest và chữ ký/provenance hợp lệ theo chính sách |
-| **Dependency dễ bị khai thác** | Package OS, framework, thư viện ứng dụng | Scan/SBOM, phiên bản, triage theo tác động và kế hoạch xử lý |
-| **Secret bị nhúng** | Dockerfile, build args, layer, file đã xóa ở layer sau | Build secret đúng cách, image không chứa secret/credential |
-| **Build pipeline bị chiếm** | CI token, runner, job không cô lập | Build identity, permissions, immutable artifact và provenance từ nguồn đáng tin |
-| **Artifact bị thay trên đường phân phối** | Mutable tag, registry misconfiguration | Deploy bằng digest được phê duyệt; verify trước khi chạy |
-| **Runtime quyền quá rộng** | Container root/privileged, capability, mount host | Policy, deployment spec và trạng thái Pod/VM thực tế |
-| **Mất cập nhật sau ngày scan** | CVE mới, base image cũ, workload không được rollout | Tái đánh giá, lịch rebuild, inventory digest đang chạy |
-| **Xóa/mất bằng chứng** | Registry GC, log không lưu, build không truy vết | Lưu metadata, digests, artifacts, retention và quyền truy cập |
+| **Untrusted image** | Registry or base image swapped | Approved source, valid digest and signature/provenance per policy |
+| **Exploitable dependency** | OS packages, frameworks, app libraries | Scan/SBOM, version, impact-based triage, and remediation plan |
+| **Embedded secrets** | Dockerfile, build args, layers, files deleted in later layers | Proper build secrets; image contains no secrets/credentials |
+| **Compromised build pipeline** | CI tokens, runners, unisolated jobs | Build identity, permissions, immutable artifacts, and trusted-origin provenance |
+| **Artifact swapped in transit** | Mutable tags, registry misconfiguration | Deploy by approved digest; verify before execution |
+| **Over-privileged runtime** | Root/privileged container, capabilities, host mounts | Policy, deployment spec, and actual Pod/VM state |
+| **Stale post-scan state** | New CVEs, old base images, unrolled workloads | Re-evaluation, rebuild schedule, inventory of running digests |
+| **Lost/deleted evidence** | Registry GC, unretained logs, untraceable builds | Retained metadata, digests, artifacts, retention and access controls |
 
-Trước khi viết rule, cần xác định asset, attacker capability, điểm vào, hậu quả và control owner. Chẳng hạn một image dùng cho công cụ build có thể chứa credential tải dependency; một image runtime của API lại cần bảo đảm không mang theo các credential hoặc công cụ build đó.
+Before authoring rules, identify assets, attacker capabilities, entry points, impact, and control owners. For instance, a build-tool image might temporarily access dependency-download credentials, whereas an API runtime image must be proven free of those credentials and build tools.
 
-## 4. Baseline an toàn cho image
+## 4. Security Baseline for Images
 
-Baseline là tập tiêu chí có thể kiểm tra đối với từng **loại image + mức độ rủi ro + môi trường**. Các control ID dưới đây chỉ là ví dụ cho bài học.
+A baseline is a testable set of criteria tailored to **image type + risk tier + environment**. The control IDs below are illustrative for study.
 
-| Control ID | Yêu cầu | Bằng chứng tối thiểu |
+| Control ID | Requirement | Minimum Evidence |
 |---|---|---|
-| `IMG-SRC-01` | Base image và registry nguồn được phê duyệt | Registry/repository, digest, quyết định cho phép, lịch sử thay đổi |
-| `IMG-BUILD-02` | Build theo quy trình kiểm soát, không nhúng credential | Source commit, build identity, Dockerfile/recipe, log, secret scan |
-| `IMG-INVENTORY-03` | Có SBOM hoặc inventory gói phù hợp, gắn chính xác image | SBOM + digest, tool version, thời điểm, coverage/giới hạn |
-| `IMG-VULN-04` | Vulnerability được triage và xử lý theo policy | Scan report gắn digest, trạng thái finding, owner, SLA/ngoại lệ |
-| `IMG-INTEGRITY-05` | Image được định danh bất biến và xác minh nguồn gốc | Manifest digest, signature/attestation và policy verify |
-| `IMG-RUNTIME-06` | Workload được chạy với quyền tối thiểu | Deployment spec, admission result, running state, runtime policy |
-| `IMG-REGISTRY-07` | Quyền push/pull/delete và retention được quản trị | IAM registry, audit events, policy và inventory |
-| `IMG-LIFECYCLE-08` | Image đang chạy được cập nhật khi có rủi ro mới | Rebuild/retest, rollout digest, runtime inventory và aging report |
+| `IMG-SRC-01` | Base images and source registries are approved | Registry/repository, digest, allowlist decision, change history |
+| `IMG-BUILD-02` | Built via controlled workflow without embedded credentials | Source commit, build identity, Dockerfile/recipe, logs, secret scan |
+| `IMG-INVENTORY-03` | Accurate SBOM or package inventory tied to exact image | SBOM + digest, tool version, timestamp, coverage/limitations |
+| `IMG-VULN-04` | Vulnerabilities triaged and treated per policy | Digest-bound scan report, finding status, owner, SLA/exception |
+| `IMG-INTEGRITY-05` | Image immutably identified and provenance verified | Manifest digest, signature/attestation, and policy verification |
+| `IMG-RUNTIME-06` | Workload runs with least privilege | Deployment spec, admission result, running state, runtime policy |
+| `IMG-REGISTRY-07` | Push/pull/delete permissions and retention governed | Registry IAM, audit events, policies, and inventory |
+| `IMG-LIFECYCLE-08` | Running images updated when new risks emerge | Rebuild/retest, digest rollout, runtime inventory, and aging reports |
 
-Để tránh “pass trên giấy”, mỗi control nên được diễn đạt thành **điều kiện áp dụng + quan sát + quyết định**. Ví dụ, `IMG-INTEGRITY-05` có thể yêu cầu: “Mọi image production trong namespace đặt hàng phải có digest và xác minh được signature do identity CI được phê duyệt tạo cho repository tương ứng.” Một image ký bởi bất cứ ai không đáp ứng điều kiện đó.
+To avoid “passing on paper,” express each control as **applicability + observation + decision**. For instance, `IMG-INTEGRITY-05` can require: “All production images in the orders namespace must use a digest and pass signature verification issued by the approved CI identity for the matching repository.” An image signed by just anyone fails this requirement.
 
-### Baseline không phải một rule cho mọi workload
+### Baselines Are Not One-Size-Fits-All Across Workloads
 
-Image phát triển có thể có debugger và compiler; image production thường không nên chứa các công cụ không cần thiết. Mức yêu cầu cho container chạy dữ liệu nhạy cảm cần khác image demo cô lập. Tuy nhiên, môi trường dev cũng không được nhúng secret thật hoặc tạo lỗ hổng lan sang production thông qua registry/pipeline dùng chung.
+Development images may include debuggers and compilers; production images generally should exclude unneeded tools. Requirements for containers handling sensitive data differ from isolated demo images. Still, dev environments must never embed real secrets or create cross-contamination paths into production via shared registries/pipelines.
 
-## 5. Nguồn gốc và quản lý base image
+## 5. Base Image Provenance and Management
 
-**Base image** mang theo OS packages, runtime, CA trust store, timezone, shell và một số công cụ. Việc chọn base ảnh hưởng bề mặt tấn công và khả năng vá.
+A **base image** brings OS packages, runtimes, CA trust stores, timezones, shells, and utilities. Base selection affects attack surface and patchability.
 
-Các tiêu chí lựa chọn:
+Selection criteria:
 
-1. **Nguồn:** nhà phát hành, repository, registry hoặc bản phân phối được tổ chức chấp thuận; có kênh thông tin về bản vá và vòng đời hỗ trợ.
-2. **Độ tối giản:** chỉ có thành phần runtime cần thiết, nhưng không làm mất khả năng vá/quan sát bắt buộc.
-3. **Khả năng cập nhật:** biết version, ngày rebuild và cách nhận bản vá; tránh base image hết hỗ trợ.
-4. **Kiến trúc:** `amd64`, `arm64` hoặc các biến thể cần deploy; kiểm tra đúng manifest cho kiến trúc chạy thực tế.
-5. **Danh tính artifact:** giữ digest và thông tin nguồn thay vì chỉ một tag có thể được đổi trỏ.
-6. **Bản quyền và compliance:** kiểm kê license/dependency nếu policy yêu cầu.
+1. **Source:** publisher, repository, registry, or distribution approved by the organization, with clear patch channels and support lifecycles.
+2. **Minimality:** includes only needed runtime components without breaking mandatory patching or observability.
+3. **Patchability:** clear version, rebuild date, and patch delivery; avoid end-of-support base images.
+4. **Architecture:** `amd64`, `arm64`, or required deployment variants; inspect the exact manifest for the target execution architecture.
+5. **Artifact identity:** record digest and source details rather than only a reassignable tag.
+6. **Licensing and compliance:** inventory licenses/dependencies if policy requires.
 
-**Tag và digest:**
+**Tag vs. digest:**
 
 ```text
 registry.example.test/team/order-api:1.8.0
 registry.example.test/team/order-api@sha256:<sha256-digest>
 ```
 
-Tag như `:1.8.0` dễ đọc nhưng thường **có thể được gán lại**. Digest chỉ nội dung manifest hoặc index cụ thể và là định danh phù hợp cho xác minh bất biến. Với image đa kiến trúc, digest có thể chỉ tới **OCI image index**; runtime chọn manifest theo kiến trúc. Cần ghi rõ đã quét những kiến trúc nào và digest nào đang chạy.
+Tags like `:1.8.0` are human-friendly but commonly **mutable**. A digest identifies a specific manifest or index and is the proper identifier for immutable verification. For multi-architecture images, a digest may point to an **OCI image index**; the runtime selects a platform-specific manifest. Record which architectures were scanned and which digest is running.
 
-**Digest không chứng minh image an toàn.** Nó chỉ giúp xác định nội dung và tránh thay đổi âm thầm so với digest đã chọn. Muốn tin vào nguồn phát hành cần thêm xác minh chữ ký/provenance, build policy và quy trình phê duyệt.
+**A digest does not prove an image is secure.** It only identifies contents and prevents silent swaps relative to the chosen digest. Trusting the publisher requires verifying signatures/provenance, build policies, and approval workflows.
 
-### Quy tắc để tránh phụ thuộc “latest”
+### Rules to Avoid Relying on “latest”
 
-Trong production, tránh dùng `latest` làm định danh duy nhất của bản phát hành. Một quy trình hợp lý:
+In production, avoid `latest` as the sole release identifier. A sound workflow:
 
-- Resolve base image sang digest được phê duyệt ở thời điểm build.
-- Scan base và output image; giữ SBOM/source revision.
-- Xây lại định kỳ khi có bản vá (ngay cả khi code ứng dụng không thay đổi).
-- Cập nhật digest mới sau khi kiểm thử và review; deploy theo digest.
+- Resolve the base image to an approved digest at build time.
+- Scan both base and output images; retain SBOMs and source revisions.
+- Rebuild periodically when patches release (even if application code has not changed).
+- Update to new digests after testing and review; deploy by digest.
 
-Không nên pin digest rồi bỏ mặc nhiều tháng: **pinning tăng tính xác định**, không thay thế chiến lược cập nhật.
+Do not pin a digest and ignore it for months: **pinning increases determinism**, not a replacement for an update strategy.
 
-## 6. Dockerfile an toàn: ví dụ multi-stage Java
+## 6. Secure Dockerfiles: Multi-Stage Java Example
 
-Ví dụ sau xây một ứng dụng Java thành JAR bằng Maven rồi dùng image runtime riêng. Nó minh họa một số thực hành, không phải Dockerfile áp dụng nguyên trạng cho mọi dự án.
+The example below builds a Java application into a JAR with Maven and packages it in a separate runtime image. It illustrates key practices rather than a copy-paste Dockerfile for every project.
 
 ```dockerfile
-# Ví dụ học tập; trong production hãy thay base bằng digest đã duyệt.
+# Learning example; in production replace bases with approved digests.
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /src
 COPY pom.xml ./
@@ -142,7 +142,7 @@ RUN mvn -B -DskipTests package
 FROM eclipse-temurin:21-jre AS runtime
 WORKDIR /app
 
-# Không chạy ứng dụng với root nếu không có nhu cầu thực tế.
+# Do not run the application as root unless genuinely necessary.
 RUN groupadd --system appgroup \
     && useradd --system --gid appgroup --home-dir /app appuser
 
@@ -154,29 +154,29 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-**Giả định cần biết:** ví dụ giả định `mvn package` tạo `target/app.jar` và runtime base có `groupadd/useradd`. Tên JAR, hành vi plugin đóng gói, cách tạo user và filesystem có thể khác theo dự án/base. `-DskipTests` chỉ được dùng ở **bước package minh họa**; trong pipeline thực tế test phải được chạy tại job bắt buộc khác và có evidence, không dùng tham số này để bỏ qua kiểm thử. Không coi `EXPOSE 8080` là cổng đã được firewall giới hạn.
+**Assumptions to know:** this example assumes `mvn package` outputs `target/app.jar` and the runtime base includes `groupadd`/`useradd`. JAR names, packaging plugins, user creation commands, and filesystems vary across projects and base images. `-DskipTests` is used here strictly in the **illustrative packaging step**; in real pipelines tests must execute in a mandatory separate job with evidence, never skipped via this flag. Do not treat `EXPOSE 8080` as a firewall restriction.
 
-### Vì sao multi-stage giúp bảo mật?
+### Why Do Multi-Stage Builds Help Security?
 
-- Build image có compiler, Maven và cache; runtime image không cần mang toàn bộ công cụ build đó.
-- Image runtime nhỏ hơn thường giảm số thành phần phải vá và phạm vi scanner cảnh báo, nhưng **nhỏ hơn không đồng nghĩa chắc chắn an toàn hơn**.
-- Không chạy root trong container giảm một phần tác động của compromise, nhưng chưa giải quyết quyền service account, Linux capabilities, privileged mode hoặc lỗ hổng kernel/container runtime.
-- Kết quả build được copy từ stage trước; cần đảm bảo build stage không bị chèn artifact độc hại và dependency được quản lý.
+- The build image holds compilers, Maven, and caches; the runtime image leaves those build tools behind.
+- Smaller runtime images typically reduce packages requiring patches and scanner noise, though **smaller does not automatically mean more secure**.
+- Running non-root inside the container reduces some compromise impact, yet does not address service account permissions, Linux capabilities, privileged mode, or kernel/runtime flaws.
+- Build artifacts are copied from an earlier stage; ensure the build stage cannot be poisoned and dependencies are governed.
 
-### Checklist thực hành Dockerfile
+### Dockerfile Practice Checklist
 
-| Thực hành | Vì sao | Điều phải kiểm chứng |
+| Practice | Why | What Must Be Verified |
 |---|---|---|
-| Dùng base đã duyệt, pin digest | Giảm nguy cơ base bị thay không kiểm soát | Manifest digest, nguồn, policy phê duyệt |
-| Multi-stage, tối thiểu công cụ | Giảm bề mặt tấn công runtime | Runtime filesystem không có tool/credential build |
-| Chạy non-root | Giảm quyền tiến trình | Image `USER` và actual runtime UID/GID |
-| Không lưu secret trong `ARG`/`ENV` hoặc `COPY` | Secret có thể còn trong layer/history/metadata | Secret scan trên **toàn bộ image và build output** |
-| Giới hạn file đưa vào build context | Tránh copy `.git`, key, cấu hình local | `.dockerignore`, source tree và image layer inspection |
-| Kiểm tra dependency và OS packages | Giảm vulnerable components | SBOM, scanner, triage, rebuild |
-| Không cài package không cần | Giảm attack surface và gánh bảo trì | Package inventory và quy trình update |
-| Thiết lập quyền file thích hợp | Hạn chế sửa trái phép và lỗi runtime | Permission thực tế, `readOnlyRootFilesystem` nếu áp dụng |
+| Use approved base, pin digest | Reduces uncontrolled base image changes | Manifest digest, source, approval policy |
+| Multi-stage, minimal tools | Shrinks runtime attack surface | Runtime filesystem free of build tools/credentials |
+| Run non-root | Limits process privileges | Image `USER` and actual runtime UID/GID |
+| Never store secrets in `ARG`/`ENV` or `COPY` | Secrets linger in layers/history/metadata | Secret scan across **entire image and build outputs** |
+| Restrict build context files | Avoid copying `.git`, keys, local configs | `.dockerignore`, source tree, and image layer inspection |
+| Check dependencies and OS packages | Reduce vulnerable components | SBOM, scanner, triage, rebuild |
+| Omit unneeded packages | Reduce attack surface and maintenance load | Package inventory and update workflow |
+| Set appropriate file permissions | Prevent unauthorized edits and runtime errors | Actual permissions, `readOnlyRootFilesystem` if applicable |
 
-Ví dụ `.dockerignore` phù hợp cần tùy cấu trúc dự án:
+An appropriate `.dockerignore` depends on project layout:
 
 ```gitignore
 .git
@@ -190,40 +190,40 @@ node_modules/
 secrets/
 ```
 
-`.dockerignore` giúp giảm dữ liệu có thể lọt vào build context, **không** thay thế kiểm tra secret và quy trình quản lý build credential. Không đặt secret trong file của repository rồi coi việc exclude ở Docker build là đủ an toàn.
+`.dockerignore` reduces data entering the build context; it does **not** replace secret scanning and build-credential governance. Never store secrets in repository files assuming Docker build exclusions keep them safe.
 
-### Build secret đúng cách
+### Proper Build Secrets
 
-Nếu builder cần token để tải dependency private, ưu tiên **secret mount/credential injection có kiểm soát, thời hạn ngắn** được hệ thống build hỗ trợ; không truyền password vào Dockerfile `ENV` hoặc `ARG`, không copy credential rồi xóa ở layer sau. Dữ liệu đã nằm trong layer cũ hoặc build log có thể vẫn khôi phục được dù file không xuất hiện ở filesystem cuối.
+When a builder needs a token to fetch private dependencies, prefer **controlled, short-lived secret mounts/credential injection** supported by the build system; never pass passwords in Dockerfile `ENV` or `ARG`, and never `COPY` credentials and delete them in a later layer. Data written to earlier layers or build logs can still be recovered even if absent from the final filesystem.
 
-Đối với image VM/golden image, nguyên tắc tương tự: không bake SSH private key, API token, user password hay machine identity tái sử dụng vào template. Bootstrap nên cấp identity/secret lúc triển khai theo policy, và image phải được làm sạch dấu vết nhạy cảm trước khi publish.
+For VM/golden images, the same principle applies: never bake SSH private keys, API tokens, user passwords, or reusable machine identities into templates. Bootstrapping should provision identities/secrets at deployment time per policy, and images must be scrubbed of sensitive traces before publishing.
 
-## 7. Software Bill of Materials (SBOM) và kiểm kê thành phần
+## 7. Software Bill of Materials (SBOM) and Component Inventory
 
-**SBOM** là danh sách có cấu trúc về các thành phần phần mềm của một artifact: package OS, thư viện ứng dụng, dependency, phiên bản, quan hệ và các metadata liên quan. Các định dạng phổ biến bao gồm SPDX và CycloneDX; lựa chọn định dạng cần phù hợp với công cụ, yêu cầu trao đổi và mức chi tiết cần kiểm chứng.
+An **SBOM** is a structured inventory of an artifact's software components: OS packages, application libraries, dependencies, versions, relationships, and metadata. Common formats include SPDX and CycloneDX; choose formats matching tooling, exchange needs, and required verification detail.
 
-SBOM có ích để trả lời:
+SBOMs help answer:
 
-- Image này có phiên bản Java, OpenSSL, glibc hoặc thư viện ứng dụng nào?
-- Có package nào đang hết hỗ trợ hoặc phụ thuộc vào thành phần có CVE đã công bố?
-- Khi một dependency mới bị phát hiện có vấn đề, những digest nào chịu ảnh hưởng?
-- Sau khi rebuild, thành phần cần vá đã được thay thế ở **image xuất ra thực tế** chưa?
+- Which Java, OpenSSL, glibc, or application library versions are inside this image?
+- Are any packages EOL or dependent on components with disclosed CVEs?
+- When a new dependency flaw emerges, which image digests are affected?
+- After a rebuild, was the vulnerable component actually replaced in the **output image**?
 
-**SBOM không phải chứng nhận “không có lỗ hổng”.** Inventory có thể thiếu dependency được tải lúc runtime, mã đóng gói tĩnh, binary không được nhận diện hoặc thành phần bên ngoài image. Cần ghi tool/version, chiến lược phân tích, phạm vi và những thành phần chưa xác định.
+**An SBOM is not a certificate of “zero vulnerabilities.”** Inventories may miss runtime-downloaded dependencies, statically linked code, unrecognized binaries, or components outside the image. Record tool/version, analysis strategy, scope, and unidentified components.
 
-### 7.1. Tạo SBOM trên artifact cuối cùng
+### 7.1. Generating an SBOM on the Final Artifact
 
-Ví dụ lệnh trong môi trường được phép, giả sử đã cài công cụ và được cấp quyền đọc image:
+Example command in an authorized environment assuming tooling and image read access:
 
 ```bash
-# Placeholder <digest> phải thay bằng digest thật của manifest/image.
+# Replace placeholder <digest> with the actual manifest/image digest.
 syft registry.example.test/team/order-api@sha256:<digest> \
   -o spdx-json=sbom.spdx.json
 ```
 
-Đây là **ví dụ cú pháp định hướng**, không phải lệnh chạy nguyên văn với `<digest>`. Phiên bản công cụ cần được kiểm tra theo tài liệu đang triển khai. Nếu dùng PowerShell, shell escape và cách redirect có thể khác. SBOM nên được tạo/đối chiếu trên **image đã build và push**, không chỉ trên source repository, vì runtime image có thể khác dependency trong source.
+This is a **directional syntax example**, not a literal command to run with `<digest>`. Check tool syntax against the deployed version. In PowerShell, escaping and redirection may differ. Generate/verify SBOMs against the **built and pushed image**, not solely the source repository, as runtime images may differ from source dependencies.
 
-Một bản ghi evidence có thể giữ:
+An evidence record might store:
 
 ```yaml
 sbom:
@@ -236,89 +236,89 @@ sbom:
     - "Runtime-downloaded plugins not included"
 ```
 
-Giá trị trong ví dụ là placeholder. Nếu ứng dụng tải plugin hoặc model động sau khi chạy, phải quản lý chúng như một thành phần khác trong inventory; SBOM của image tại build không tự bao gồm nội dung phát sinh sau triển khai.
+Values above are placeholders. If an application downloads plugins or models dynamically at runtime, track them as separate inventory components; a build-time image SBOM does not capture post-deployment additions.
 
-### 7.2. Ràng buộc SBOM với digest
+### 7.2. Binding SBOMs to Digests
 
-Một SBOM được tạo cho tag `order-api:1.8.0` hôm trước có thể không còn đúng nếu tag được gán lại hôm nay. Vì vậy cần lưu **subject digest**, kiến trúc image, build ID và nguồn gốc SBOM; có thể đính kèm hoặc ký attestation theo quy trình chuỗi cung ứng. SBOM ở một digest không được dùng mặc nhiên làm chứng cứ cho image cùng tag nhưng digest khác.
+An SBOM generated yesterday for tag `order-api:1.8.0` may no longer match today if the tag was repointed. Record the **subject digest**, image architecture, build ID, and SBOM provenance; attach or sign attestations per supply-chain workflow. Never treat an SBOM for one digest as evidence for another digest sharing the same tag.
 
-## 8. Quét lỗ hổng và đánh giá phát hiện theo ngữ cảnh
+## 8. Vulnerability Scanning and Contextual Finding Triage
 
-**Vulnerability scanner** so sánh package/version, metadata và các nguồn lỗ hổng để phát hiện thành phần có khả năng bị ảnh hưởng. Scanner cũng có thể kiểm tra cấu hình hoặc secret tùy sản phẩm. Kết quả phải được coi là **tín hiệu cần xác minh**, không là kết luận duy nhất về khả năng khai thác.
+A **vulnerability scanner** compares packages/versions, metadata, and vulnerability feeds to flag potentially affected components. Scanners may also check configs or secrets depending on the tool. Treat results as **signals requiring verification**, never as standalone proof of exploitability.
 
-### 8.1. Quét đúng artifact và đúng thời điểm
+### 8.1. Scan the Right Artifact at the Right Time
 
-| Thời điểm | Câu hỏi | Lý do |
+| Timing | Question | Reason |
 |---|---|---|
-| Khi chọn base image | Base có issue nghiêm trọng hoặc hết hỗ trợ không? | Tránh kế thừa rủi ro ngay từ đầu |
-| Trong PR/build | Thay đổi code/dependency làm xuất hiện issue mới không? | Phản hồi sớm cho developer |
-| Sau build cuối/push | Artifact thực tế chứa gì? | Không phụ thuộc chỉ vào source hoặc intermediate stage |
-| Trước deploy | Digest dự định triển khai có đạt policy hiện hành không? | Tag hoặc image có thể thay sau scan |
-| Theo lịch sau deploy | Có CVE mới hoặc threat intelligence mới ảnh hưởng digest đang chạy không? | Trạng thái rủi ro thay đổi theo thời gian |
-| Sau rebuild/retest | Image mới đã loại bỏ thành phần bị lỗi và đang chạy thật chưa? | “Đã sửa source” chưa chứng minh runtime đã thay |
+| Base image selection | Does the base carry critical issues or EOL status? | Avoid inheriting risk upfront |
+| During PR/build | Do code/dependency changes introduce new issues? | Fast developer feedback |
+| After final build/push | What does the actual artifact contain? | Do not rely solely on source or intermediate stages |
+| Pre-deployment | Does the target digest satisfy current policy? | Tags or images may change post-scan |
+| Scheduled post-deploy | Do new CVEs or threat intel affect running digests? | Risk state changes over time |
+| Post-rebuild/retest | Has the new image removed the flaw and actually deployed? | “Fixed in source” does not prove runtime updated |
 
-Ví dụ lệnh quét registry artifact bằng một công cụ vulnerability:
+Example command scanning a registry artifact:
 
 ```bash
 grype registry.example.test/team/order-api@sha256:<digest> \
   -o json > vulnerabilities.json
 ```
 
-Lệnh minh họa phụ thuộc công cụ và quyền registry đang dùng. **Đọc báo cáo bằng chứng phải kèm database cập nhật đến thời điểm nào**: kết quả một lần quét có thể đổi khi nguồn dữ liệu CVE hoặc thông tin ảnh hưởng package thay đổi.
+This illustrative command depends on tooling and registry permissions. **Any evidence report must record the vulnerability database update timestamp**: scan outputs change as CVE feeds and package-impact advisories update.
 
-### 8.2. Severity, reachability và exploitability
+### 8.2. Severity, Reachability, and Exploitability
 
-Một vulnerability record có thể gồm CVE, package, installed version, fixed version, nguồn advisory và mức severity. Nhưng severity trong feed khác **mức ưu tiên khắc phục của workload**.
+A vulnerability record may list CVE, package, installed version, fixed version, advisory source, and severity. Feed severity differs from **workload remediation priority**.
 
-Khi triage, xét:
+During triage, evaluate:
 
-1. **Đúng thành phần không?** Phiên bản, distro, packaging, kiến trúc, bản vá backport có được scanner nhận diện đúng?
-2. **Thành phần có nằm trong image chạy không?** Đôi khi finding chỉ thuộc build stage, cache hoặc thành phần không được đưa vào runtime image.
-3. **Vulnerable code có được sử dụng không?** Reachability evidence có thể giúp ưu tiên nhưng thiếu chứng minh reachability không có nghĩa rủi ro bằng 0.
-4. **Điều kiện khai thác?** Cần mạng, xác thực, quyền tương tác, cấu hình dễ bị ảnh hưởng hay dữ liệu không tin cậy?
-5. **Bề mặt phơi bày?** Internet-facing, nội bộ, worker cô lập, chạy với quyền nào?
-6. **Có bản vá và phương án cập nhật không?** Update package, base image, runtime, loại dependency hoặc giảm thiểu tạm thời.
-7. **Có thông tin bị khai thác thực tế?** Nếu tổ chức có nguồn threat intelligence đáng tin, ghi nguồn và thời điểm để hỗ trợ ưu tiên.
+1. **Right component?** Did the scanner accurately recognize version, distro, packaging, architecture, and backported patches?
+2. **Present in the running image?** Sometimes findings exist only in build stages, caches, or artifacts excluded from runtime.
+3. **Is vulnerable code invoked?** Reachability evidence aids prioritization, though lacking proof of reachability does not mean zero risk.
+4. **Exploitation preconditions?** Does it require network access, authentication, interactive rights, vulnerable configuration, or untrusted data?
+5. **Exposure surface?** Internet-facing, internal, isolated worker, and under what runtime privileges?
+6. **Is a fix/update path available?** Package update, base image update, runtime update, dropping dependency, or temporary mitigation.
+7. **Active exploitation signals?** If the organization has credible threat intel, record source and timestamp to aid prioritization.
 
-**Không xóa finding chỉ vì chưa có exploit công khai hoặc image đang chạy non-root.** Ngược lại, không nhất thiết chặn mọi CVE có điểm số cao nếu cần đánh giá tính áp dụng và có quy trình ngoại lệ rủi ro được phê duyệt.
+**Do not dismiss a finding solely because no public exploit exists or the image runs non-root.** Conversely, you need not block every high-scoring CVE without evaluating applicability and approved risk-exception processes.
 
-### 8.3. Phân biệt TP, FP, inconclusive và accepted risk
+### 8.3. Distinguishing TP, FP, Inconclusive, and Accepted Risk
 
-| Trạng thái | Nội dung kết luận | Hành động |
+| Status | Meaning | Action |
 |---|---|---|
-| **True positive** | Package/binary bị ảnh hưởng thực sự xuất hiện trong artifact được kiểm tra | Đánh giá rủi ro, fix/rebuild hoặc biện pháp bù trừ |
-| **False positive** | Bằng chứng cụ thể cho thấy scanner ghép sai phiên bản/ảnh hưởng theo advisory | Lưu link chứng cứ, rule/source, người review |
-| **Inconclusive** | Không đủ thông tin để xác nhận package/version hoặc đường dẫn image | Bổ sung SBOM, metadata, image layer hoặc nguồn advisory |
-| **Not applicable** | Control không áp dụng với loại artifact/tài sản xác định | Ghi rationale theo baseline |
-| **Accepted risk** | Rủi ro còn tồn tại nhưng được người có thẩm quyền chấp nhận có điều kiện | Owner, compensating controls, expiry và review trigger |
-| **Verified fixed** | Rebuild và scan image mới; không còn điều kiện lỗi, rollout được xác nhận | Giữ digest cũ/mới và bằng chứng runtime |
+| **True positive** | Affected package/binary is actually present in the inspected artifact | Assess risk, fix/rebuild, or apply compensating controls |
+| **False positive** | Specific evidence proves scanner misidentified version/impact per advisory | Link proof, rule/source, reviewer |
+| **Inconclusive** | Insufficient data to confirm package/version or image path | Gather SBOM, metadata, image layers, or advisory details |
+| **Not applicable** | Control does not apply to the defined artifact/asset type | Record rationale per baseline |
+| **Accepted risk** | Risk persists yet is conditionally accepted by authorized approver | Owner, compensating controls, expiry, and review trigger |
+| **Verified fixed** | Rebuilt and scanned new image; defect absent and rollout verified | Retain old/new digests and runtime evidence |
 
-**False positive không phải “không có cách sửa”**. Một image vẫn chứa thư viện dễ bị ảnh hưởng nhưng chưa có bản vá phải đi theo quy trình xử lý/chấp nhận rủi ro, không đổi nhãn thành FP.
+**False positive does not mean “no fix exists.”** An image still containing a vulnerable library with no available patch must follow risk treatment/acceptance, never be relabeled FP.
 
-### 8.4. Đừng quên secret, malware và license
+### 8.4. Do Not Overlook Secrets, Malware, and Licensing
 
-Vulnerability scan dựa trên CVE thường **không phát hiện** credential đã bị copy vào layer, mã độc tùy biến hoặc một số vấn đề license. Cần kiểm tra tách biệt, chẳng hạn secret scanning trong source/build/image, chính sách nguồn dependency, đánh giá package bất thường và kiểm tra license khi có yêu cầu. Quét thiếu quyền hoặc không hỗ trợ định dạng không thể được ghi thành “pass”.
+CVE-based vulnerability scanners typically **miss** credentials copied into layers, custom malware, or licensing issues. Run separate checks such as secret scanning across source/build/images, dependency-source policies, anomalous-package checks, and license checks when required. Scans failing due to missing permissions or unsupported formats must never be logged as “pass.”
 
-## 9. Image signing, provenance và attestation
+## 9. Image Signing, Provenance, and Attestation
 
-**Image signature** giúp chứng minh một chủ thể ký đã phê chuẩn hoặc xác nhận một **digest** theo một cơ chế mật mã cụ thể. **Provenance/attestation** ghi các tuyên bố về quá trình build: source revision, builder identity, materials, parameters, thời điểm và artifact output. Các tiêu chuẩn/hệ sinh thái như OCI, in-toto và SLSA cung cấp khái niệm hoặc định dạng liên quan, nhưng việc sử dụng đúng phải dựa vào chính sách kiểm chứng cụ thể của tổ chức.
+An **image signature** proves a signing principal endorsed or attested a **digest** under a specific cryptographic scheme. **Provenance/attestation** records statements about the build process: source revision, builder identity, materials, parameters, timestamps, and output artifacts. Standards/ecosystems such as OCI, in-toto, and SLSA provide related concepts or formats, yet proper use depends on organization-specific verification policies.
 
-### 9.1. Signature không tự chứng minh “an toàn”
+### 9.1. Signatures Do Not Automatically Prove “Secure”
 
-Giả sử một image bị chèn thư viện độc hại trước khi build, sau đó pipeline hợp lệ ký digest. Signature có thể xác thực **ai đã ký artifact nào**, nhưng không thể tự cho biết thư viện đó an toàn. Tương tự, provenance đáng tin chứng minh quy trình được khai báo và identity builder theo mức đảm bảo của hệ thống, nhưng không tự chứng minh code không có bug.
+Suppose a malicious library is injected before build, and a valid pipeline subsequently signs the digest. The signature verifies **who signed which artifact**, not that the library is safe. Similarly, trustworthy provenance proves declared steps and builder identity up to the system's assurance level, not that code is bug-free.
 
-Một chính sách thường cần kiểm tra đồng thời:
+A policy typically verifies multiple factors together:
 
-- **Artifact identity:** digest đúng là đối tượng đang được deploy.
-- **Signer/builder identity:** thuộc tổ chức hoặc nguồn được phê duyệt.
-- **Repository/source:** đúng repo, nhánh/ref và commit theo deployment policy.
-- **Build workflow:** từ builder/phương pháp được chấp nhận, không từ runner tùy ý.
-- **Attestation claims:** subject digest, materials và bước kiểm tra cần thiết khi có.
-- **Verification material:** chứng chỉ/khóa/tín nhiệm và thông tin hết hạn, thu hồi, sự kiện audit theo cơ chế dùng.
+- **Artifact identity:** digest matches the exact item being deployed.
+- **Signer/builder identity:** belongs to the organization or approved source.
+- **Repository/source:** matches approved repo, branch/ref, and commit per deployment policy.
+- **Build workflow:** originated from an accepted builder/method, not an arbitrary runner.
+- **Attestation claims:** subject digest, materials, and required verification steps if present.
+- **Verification material:** certificates/keys/trust anchors plus expiration, revocation, and audit events per mechanism.
 
-### 9.2. Ví dụ xác minh chữ ký với key-based policy
+### 9.2. Signature Verification Example with Key-Based Policy
 
-Trong hệ thống đã cấu hình `cosign` và phân phối **public key đáng tin cậy qua kênh được kiểm soát**, một ví dụ:
+In an environment configured with `cosign` and **trusted public keys distributed via controlled channels**:
 
 ```bash
 cosign verify \
@@ -326,11 +326,11 @@ cosign verify \
   registry.example.test/team/order-api@sha256:<digest>
 ```
 
-Lệnh chỉ minh họa: thay `<digest>` bằng digest thật và xác minh cách dùng CLI theo phiên bản triển khai. Chỉ dùng public key tải từ **nguồn đã được xác thực**; nếu kẻ tấn công có thể thay cả image và public key đối chiếu, phép kiểm chữ ký không thiết lập được nguồn tin cậy. Nếu dùng keyless signing, policy còn phải kiểm tra identity/issuer được phép và dữ liệu transparency/certificate theo cơ chế triển khai.
+Illustrative command only: replace `<digest>` with an actual digest and verify CLI usage for the deployed version. Use only public keys fetched from **authenticated sources**; if an attacker can swap both the image and the verification public key, signature checks establish no trust root. For keyless signing, policy must also verify allowed identity/issuer and transparency/certificate records per deployment mechanism.
 
-### 9.3. Provenance và SBOM attestation
+### 9.3. Provenance and SBOM Attestation
 
-Một pipeline có thể lưu ba loại chứng cứ gắn cùng digest:
+A pipeline can bind multiple evidence artifacts to a single digest:
 
 ```text
 registry.example.test/team/order-api@sha256:<digest>
@@ -340,55 +340,55 @@ registry.example.test/team/order-api@sha256:<digest>
   └─ image signature            (approved signer / certificate identity)
 ```
 
-Các tệp hoặc attestation phải gắn với **đúng subject digest**. Cần biết artifact được ký **bởi chủ thể nào**, có được tạo từ builder đã duyệt và có bị thay thế sau khi policy pass hay không. Nếu một người có quyền push tag nhưng không có quyền ký bằng identity đã duyệt, admission policy có thể chặn artifact không đạt điều kiện.
+Files or attestations must bind to the **exact subject digest**. Know **who** signed the artifact, whether an approved builder produced it, and whether it changed after passing policy. If someone can push a tag without permission to sign with the approved identity, admission policy can block the non-compliant artifact.
 
-## 10. Bảo mật registry và phân phối image
+## 10. Registry Security and Image Distribution
 
-Registry không chỉ là nơi lưu file. Nó là **điểm tin cậy trung gian** giữa build và runtime, có quyền upload, pull, retag, xóa và quản lý metadata/attestation.
+A registry is not merely file storage. It is an **intermediary trust point** between build and runtime with privileges to upload, pull, retag, delete, and manage metadata/attestations.
 
-### 10.1. Các kiểm soát nên đánh giá
+### 10.1. Controls to Assess
 
-| Kiểm soát | Câu hỏi | Bằng chứng |
+| Control | Question | Evidence |
 |---|---|---|
-| **Repository allowlist** | Image được phép đến từ registry/namespace nào? | Admission policy, build config, repo list |
-| **Authentication/authorization** | Ai có quyền pull/push/delete/retag? | IAM, service identity, RBAC registry |
-| **Credential lifecycle** | CI và cluster có dùng credential thời hạn ngắn hoặc cơ chế an toàn? | Auth method, scope, rotation/revocation policy |
-| **Transport security** | Registry được truy cập qua TLS và trust store đã kiểm soát? | Endpoint configuration, client settings |
-| **Tag immutability** | Tag release có bị ghi đè được không? | Registry policy và event audit |
-| **Image retention** | Digest/attestation cần cho rollback, audit, incident có còn truy xuất được? | Retention rule, artifact inventory |
-| **Audit** | Có nhận diện push/delete/change policy và principal không? | Registry events, log destination, retention |
-| **Replication/mirror** | Mirror có giữ đúng digest và metadata cần verify không? | Digest đối chiếu, quy trình đồng bộ, kiểm tra signature |
+| **Repository allowlist** | Which registries/namespaces are permitted sources? | Admission policy, build config, repo list |
+| **Authentication/authorization** | Who can pull/push/delete/retag? | IAM, service identities, registry RBAC |
+| **Credential lifecycle** | Do CI and clusters use short-lived credentials or secure auth? | Auth method, scope, rotation/revocation policy |
+| **Transport security** | Is the registry accessed over TLS with managed trust stores? | Endpoint config, client settings |
+| **Tag immutability** | Can release tags be overwritten? | Registry policy and audit events |
+| **Image retention** | Are digests/attestations needed for rollback, audits, or incidents still retrievable? | Retention rules, artifact inventory |
+| **Auditing** | Are pushes/deletes/policy changes and principals logged? | Registry events, log destination, retention |
+| **Replication/mirrors** | Do mirrors preserve exact digests and verifiable metadata? | Digest comparison, sync workflow, signature checks |
 
-Các registry có thể có cơ chế bảo vệ khác nhau. Nếu tag đã bị thay, chỉ log “đã deploy version 1.8” không đủ tái lập chính xác artifact; **digest trong deployment record** mới có khả năng liên kết tới bản đã scan.
+Registries vary in built-in protections. If a tag is overwritten, logging only “deployed version 1.8” cannot reconstruct the exact artifact; **digests in deployment records** link to the scanned build.
 
-### 10.2. Tránh lộ pull/push credential
+### 10.2. Preventing Pull/Push Credential Exposure
 
-Không nhúng registry password vào Dockerfile, image config, biến môi trường ghi log hoặc manifest public. Ưu tiên workload identity/CI identity có scope hẹp. Credential cho pull ở cluster không cần quyền push; quyền xóa image cần phân tách khỏi quyền đọc. Với multi-tenant registry, kiểm tra isolation giữa repository của các đội.
+Never embed registry passwords in Dockerfiles, image configs, logged environment variables, or public manifests. Prefer narrow-scoped workload identities or CI identities. Cluster pull credentials should not hold push rights; image deletion rights should be separated from read rights. In multi-tenant registries, inspect isolation across team repositories.
 
-### 10.3. Image retention và điều tra
+### 10.3. Image Retention and Investigation
 
-Garbage collection có thể xóa image cũ sau khi tag bị chuyển, trong khi incident response hoặc rollback còn cần digest đó. Retention nên cân bằng chi phí với yêu cầu audit, phục hồi và pháp lý. Nếu không thể giữ image cũ, ít nhất phải lưu metadata/manifest, SBOM, provenance và scan report đúng nguồn; nhưng **metadata không hoàn toàn thay được artifact gốc** khi cần tái dựng hoặc phân tích forensic.
+Garbage collection may prune older images after a tag moves, while incident response or rollbacks still need that digest. Balance retention costs against audit, recovery, and legal requirements. If old images cannot be kept, at minimum retain manifests/metadata, SBOMs, provenance, and properly sourced scan reports—recognizing **metadata cannot fully replace original artifacts** for reconstruction or forensics.
 
-## 11. Triển khai an toàn: policy, admission và runtime
+## 11. Secure Deployment: Policy, Admission, and Runtime
 
-Một image có nguồn gốc hợp lệ vẫn có thể được sử dụng sai. Trước khi workload chạy, nền tảng cần kiểm tra **artifact identity và security posture của deployment**.
+Even an image with valid provenance can be misused. Before a workload runs, the platform must check **artifact identity and deployment security posture**.
 
-### 11.1. Kiểm tra tại admission
+### 11.1. Admission-Time Checks
 
-Đối với Kubernetes, admission controller hoặc policy engine có thể kiểm tra yêu cầu trước khi workload được tạo/cập nhật:
+For Kubernetes, admission controllers or policy engines can validate requests before workloads are created/updated:
 
-1. Image đến từ registry/repository được cho phép.
-2. Image được định danh bằng **digest**, không chỉ một tag có thể thay đổi.
-3. Chữ ký hoặc attestation hợp lệ và gắn đúng digest.
-4. Source/builder/signer identity phù hợp quy định, không chỉ “có chữ ký”.
-5. Scan/risk decision còn hiệu lực theo policy, gồm ngoại lệ được duyệt.
-6. Pod/deployment không yêu cầu cấu hình bị cấm như `privileged: true` hoặc hostPath nguy hiểm.
+1. Image originates from an allowed registry/repository.
+2. Image is referenced by **digest**, not merely a mutable tag.
+3. Signature or attestation is valid and bound to that exact digest.
+4. Source/builder/signer identity matches rules, not just “any signature present.”
+5. Scan/risk decisions remain valid under policy, including approved exceptions.
+6. Pod/Deployment does not request banned settings like `privileged: true` or dangerous `hostPath` mounts.
 
-**Chú ý ranh giới thời điểm kiểm tra:** admission chỉ đánh giá request được gửi vào API server và dữ liệu policy tại thời điểm đó. Nó không tự bảo đảm image đã được scan sau khi có CVE mới, không phát hiện mọi hành vi runtime và không luôn ngăn image đã chạy trước khi policy được bật. Cần cơ chế tái đánh giá và kiểm kê các workload hiện hữu.
+**Note the check-time boundary:** admission evaluates requests sent to the API server against policy state at that moment. It does not ensure images were rescanned after new CVEs, detect all runtime behavior, or automatically remove images already running before policy activation. Reassessment and inventory of existing workloads are still needed.
 
-### 11.2. Ví dụ Deployment theo nguyên tắc quyền tối thiểu
+### 11.2. Example Least-Privilege Deployment
 
-Ví dụ sau minh họa một phần cấu hình. Chuỗi `<verified-64-hex-digest>` phải được thay bằng digest thật trước khi dùng; các tham số Kubernetes, filesystem và cơ chế đăng nhập registry phải phù hợp ứng dụng và cluster:
+The partial config below is illustrative. Replace `<verified-64-hex-digest>` with a real digest before use; adapt Kubernetes settings, filesystems, and registry auth to the application and cluster:
 
 ```yaml
 apiVersion: apps/v1
@@ -428,136 +428,136 @@ spec:
           emptyDir: {}
 ```
 
-**Đây không phải cấu hình production đầy đủ.** Ứng dụng cần được kiểm tra khả năng chạy với read-only root filesystem và thư mục `/tmp`, có thể cần `runAsUser/runAsGroup` cụ thể, resource requests/limits, probes, NetworkPolicy và `serviceAccountName` hạn chế quyền. `emptyDir` ghi được và có vòng đời theo Pod; ứng dụng có nhu cầu lưu trữ bền vững phải thiết kế volume và quyền phù hợp. Admission rule về image và runtime là các control bổ sung, không thay thế nhau.
+**This is not a complete production configuration.** Test application compatibility with a read-only root filesystem and `/tmp`, add explicit `runAsUser`/`runAsGroup` if needed, resource requests/limits, probes, NetworkPolicies, and a least-privilege `serviceAccountName`. `emptyDir` is writable and Pod-scoped; persistent storage needs tailored volumes and permissions. Image admission rules and runtime rules complement rather than replace one another.
 
-### 11.3. Phân biệt image được khai báo với image đang chạy
+### 11.3. Distinguishing Declared Image from Running Image
 
-Đối với Kubernetes, cần so sánh:
+In Kubernetes, compare:
 
-- **Desired image:** deployment/pod template dùng repository/tag/digest nào?
-- **Resolved/running image:** container runtime báo image ID và digest nào sau khi pull?
-- **Policy evaluation:** digest đó có trong evidence scan/signature/approval không?
-- **Runtime settings:** effective UID, capability, mount, seccomp, service account và quyền network có phù hợp baseline không?
+- **Desired image:** what repository/tag/digest does the Deployment/Pod template specify?
+- **Resolved/running image:** what `imageID` and digest does the container runtime report post-pull?
+- **Policy evaluation:** is that digest backed by scan/signature/approval evidence?
+- **Runtime settings:** do effective UID, capabilities, mounts, seccomp, service account, and network permissions meet baseline?
 
-Ví dụ lệnh quan sát trên namespace được phép:
+Example observation commands in an authorized namespace:
 
 ```bash
 kubectl -n orders get deploy order-api -o yaml
 kubectl -n orders get pods -l app=order-api -o json
 ```
 
-Trong JSON Pod, thường có trường `spec.containers[].image` và `status.containerStatuses[].imageID`. Định dạng `imageID` phụ thuộc container runtime; không nên giả định chuỗi này luôn giống hệt digest OCI index trong manifest source. Với multi-architecture image, registry index digest và manifest digest của từng platform có thể khác; cần đối chiếu đúng mối quan hệ.
+Pod JSON typically includes `spec.containers[].image` and `status.containerStatuses[].imageID`. `imageID` formatting depends on the container runtime; do not assume it always identically matches the source OCI index digest. For multi-architecture images, registry index digests and per-platform manifest digests differ; correlate their exact relationship.
 
-**Điểm cốt lõi:** chạy `kubectl get deploy` cho thấy ý định rollout, nhưng không chứng minh mọi Pod đã chuyển sang image mới. Phải kiểm tra trạng thái rollout, Pod thực tế, ReplicaSet cũ và những workload/job khác thuộc scope.
+**Key takeaway:** running `kubectl get deploy` shows rollout intent, not that all Pods have switched to the new image. Inspect rollout status, actual Pods, old ReplicaSets, and other in-scope workloads/Jobs.
 
-## 12. VM và golden image: những điều container scan không bao phủ
+## 12. VMs and Golden Images: What Container Scans Miss
 
-Với VM/golden image, image có thể bao gồm **toàn bộ filesystem của hệ điều hành, package, systemd services, network configuration, local accounts và agent**. Vì thế kiểm soát cần mở rộng ngoài CVE.
+For VMs/golden images, an image can include **the entire OS filesystem, packages, systemd services, network config, local accounts, and agents**. Controls must therefore extend beyond CVEs.
 
-### 12.1. Quá trình tạo golden image
+### 12.1. Golden Image Creation Workflow
 
-1. Chọn **base OS image đáng tin**, ghi publisher, version, image ID và thời điểm.
-2. Áp dụng hardening baseline theo hệ điều hành và mục đích của máy.
-3. Cài đúng agent/workload cần thiết, loại bỏ service/package không dùng.
-4. Áp dụng security updates, kiểm tra cấu hình SSH/RDP, host firewall, audit, logging.
-5. Xóa credential, machine identity và dữ liệu build không được phép tồn tại trong template.
-6. Scan vulnerability/secret/config; ghi bằng chứng và ngoại lệ.
-7. **Khởi động VM thử nghiệm từ image** để xác minh bootstrap, quyền, agent và kết nối.
-8. Publish image version/ID bất biến theo cơ chế dịch vụ; triển khai bằng version đã duyệt.
-9. Theo dõi instance đang chạy có dùng đúng image hay không, và thay thế/patch khi cần.
+1. Select a **trusted base OS image**, recording publisher, version, image ID, and timestamp.
+2. Apply the hardening baseline matching the OS and machine purpose.
+3. Install only required agents/workloads; strip unused services/packages.
+4. Apply security updates and inspect SSH/RDP, host firewall, auditing, and logging configs.
+5. Scrub credentials, machine identities, and build artifacts disallowed in templates.
+6. Scan for vulnerabilities/secrets/configs; record evidence and exceptions.
+7. **Boot a test VM from the image** to verify bootstrapping, permissions, agents, and connectivity.
+8. Publish an immutable image version/ID via the service mechanism; deploy by approved version.
+9. Track running instances to confirm they use the right image, replacing/patching as needed.
 
-Một image đạt scan tại thời điểm tạo nhưng các VM đã khởi chạy nhiều tháng trước có thể có **runtime drift** khác image gốc: package được nâng cấp riêng, credential thay đổi hoặc agent không hoạt động. Kiểm chứng golden image phải được nối với **fleet patch/compliance monitoring**.
+An image clean at build time can experience **runtime drift** on VMs launched months ago: individual package upgrades, altered credentials, or inactive agents. Golden image verification must link to **fleet patch/compliance monitoring**.
 
-### 12.2. Hardening không phải quét CVE
+### 12.2. Hardening Is Not CVE Scanning
 
-| Nhóm | Câu hỏi thực tế |
+| Area | Practical Questions |
 |---|---|
-| Accounts / authentication | Có user mặc định, mật khẩu dùng chung, SSH key còn sót? |
-| OS services | Có service không cần thiết đang bật/listen? |
-| Access control | SSH/RDP, sudo, local policy và host firewall có phù hợp? |
-| Logging / audit | Sự kiện quản trị, xác thực và thay đổi cấu hình có được ghi? |
-| Updates | Kernel/agent/runtime có bản vá, có kế hoạch reboot hoặc restart cần thiết? |
-| Image cleanliness | Có dữ liệu người dùng, secret, cache token hoặc file dump để lại? |
-| Boot/restore | Instance mới khởi chạy ổn định từ image và đăng ký đúng quản lý cấu hình? |
+| Accounts / authentication | Are default users, shared passwords, or leftover SSH keys present? |
+| OS services | Are unneeded services enabled/listening? |
+| Access control | Are SSH/RDP, sudo, local policies, and host firewalls appropriate? |
+| Logging / audit | Are admin, auth, and config-change events recorded? |
+| Updates | Are kernels/agents/runtimes patched, with needed reboot or restart plans? |
+| Image cleanliness | Are user data, secrets, token caches, or dump files left behind? |
+| Boot/restore | Do new instances boot cleanly from the image and enroll in configuration management? |
 
-Nếu cloud provider quản lý node image, cần xác minh **release/version, lịch update và trạng thái node pool**, không suy đoán người sử dụng có thể sửa trực tiếp image do provider duy trì.
+If the cloud provider manages node images, verify **release/version, update schedules, and node pool state**, rather than assuming users can directly edit provider-maintained images.
 
-## 13. Minh họa quy trình bảo đảm một image Java API
+## 13. Illustrating Assurance Workflow for a Java API Image
 
-### 13.1. Tình huống
+### 13.1. Scenario
 
-Nhóm phát triển `order-api` từ commit giả lập `abc123`. Image dùng một JRE base được duyệt, build trong CI, đẩy lên registry nội bộ rồi triển khai ở namespace `orders`. Security requirement:
+A development team builds `order-api` from hypothetical commit `abc123`. The image uses an approved JRE base, builds in CI, pushes to an internal registry, and deploys to namespace `orders`. Security requirement:
 
-> **`IMG-PROD-01`:** Workload production chỉ được chạy image có digest thuộc repository được duyệt, được build và ký bởi workflow CI đáng tin, đã được scan và triage theo policy hiện hành.
+> **`IMG-PROD-01`:** Production workloads may run only images identified by digest in an approved repository, built and signed by a trusted CI workflow, and scanned and triaged per current policy.
 
-Yêu cầu thứ hai:
+Second requirement:
 
-> **`IMG-RUNTIME-02`:** Workload API chạy non-root, không privileged, không được mount host filesystem ngoài ngoại lệ có phép, và sử dụng service identity có quyền tối thiểu.
+> **`IMG-RUNTIME-02`:** API workloads run non-root, non-privileged, without host filesystem mounts outside approved exceptions, and using a least-privilege service identity.
 
-Hai yêu cầu này có **nguồn bằng chứng khác nhau**: yêu cầu thứ nhất cần chứng cứ chuỗi cung ứng; yêu cầu thứ hai cần kiểm tra cấu hình và trạng thái runtime.
+These two requirements draw from **different evidence sources**: the first needs supply-chain evidence; the second needs configuration and runtime-state verification.
 
-### 13.2. Các bước kiểm tra có đối chứng
+### 13.2. Cross-Checked Verification Steps
 
-| Bước | Expected | Bằng chứng |
+| Step | Expected | Evidence |
 |---|---|---|
-| Build | Từ source commit và base đã duyệt | Commit ID, runner/builder identity, build log |
-| Package/SBOM | Inventory cho image cuối đúng digest | SBOM, package inventory và tool version |
-| Scan | Không còn finding vượt ngưỡng mà chưa được xử lý | Scan report, policy, decision/exception |
-| Sign/attest | Subject đúng digest và identity CI được phép | Signature verification và provenance |
-| Push | Registry/repository hợp lệ, digest không bị thay | Registry event, manifest digest |
-| Deploy | Deployment trỏ digest được duyệt | Manifest/PR/deploy event |
-| Admission | Policy từ chối image không đạt tiêu chí | Admission result, policy revision |
-| Runtime | Running image ID khớp artifact đã xác minh qua quan hệ manifest đúng | Pod status, rollout, runtime security settings |
-| Recheck | Digest đang chạy được đánh giá lại khi có thông tin CVE mới | Scheduled scan, inventory, triage |
+| Build | From approved source commit and base | Commit ID, runner/builder identity, build log |
+| Package/SBOM | Inventory for final image matching digest | SBOM, package inventory, and tool version |
+| Scan | No unaddressed findings above threshold | Scan report, policy, decision/exception |
+| Sign/attest | Exact subject digest and authorized CI identity | Signature verification and provenance |
+| Push | Valid registry/repository, digest unaltered | Registry event, manifest digest |
+| Deploy | Deployment references approved digest | Manifest/PR/deploy event |
+| Admission | Policy denies non-compliant images | Admission result, policy revision |
+| Runtime | Running image ID maps to verified artifact cleanly | Pod status, rollout, runtime security settings |
+| Recheck | Running digests re-evaluated when new CVE info arrives | Scheduled scans, inventory, triage |
 
-Không kiểm thử admission bằng cách đưa image không đáng tin lên production. Tạo **namespace hoặc cluster thử được ủy quyền**, dùng artifact vô hại không có chữ ký phù hợp, xác minh policy chặn và quan sát event; tránh làm gián đoạn workload thật.
+Never test admission by pushing untrusted images to production. Use an **authorized test namespace or cluster** with a harmless, improperly signed artifact, verify the policy blocks it, and inspect the event without disrupting live workloads.
 
-### 13.3. Một ca lỗi: image ký đúng nhưng không đúng build
+### 13.3. Failure Case: Valid Signature Yet Wrong Build
 
-Giả sử registry có hai manifest:
+Suppose the registry holds two manifests:
 
 ```text
-order-api:1.8.0 → sha256:AAAA...   (build đã kiểm tra)
-order-api:1.8.0 → sha256:BBBB...   (tag bị gán lại về sau)
+order-api:1.8.0 → sha256:AAAA...   (tested build)
+order-api:1.8.0 → sha256:BBBB...   (repointed tag later)
 ```
 
-Các chuỗi `AAAA...`/`BBBB...` chỉ minh họa hai digest khác nhau, không phải SHA-256 thực. Nếu deployment chỉ giữ `:1.8.0`, nhóm có nguy cơ rollout image B trong khi báo cáo scan/chữ ký của build A được đưa vào hồ sơ. Bài kiểm tra phải so sánh digest thực tế và policy; chữ ký hợp lệ của **A** không chứng minh **B** đạt yêu cầu.
+`AAAA...`/`BBBB...` simply denote two distinct digests, not real SHA-256 values. If Deployment keeps `:1.8.0`, the team risks rolling out image B while filing build A's scan/signature reports as evidence. Checks must verify the actual digest against policy; **A**'s valid signature does not certify **B**.
 
-**Tương tự:** một signer đáng tin có thể ký cả image B. Nếu policy quy định B phải đến từ commit/branch/workflow được duyệt nhưng provenance không khớp, image vẫn phải bị chặn hoặc chờ review. Vì vậy **verify signer + provenance + digest + policy** tốt hơn “có chữ ký là pass”.
+**Similarly:** a trusted signer might sign image B as well. If policy requires B to come from an approved commit/branch/workflow and provenance does not match, the image must still be blocked or held for review. Hence **verifying signer + provenance + digest + policy** beats “signature exists = pass.”
 
-### 13.4. Xử lý sau phát hiện
+### 13.4. Post-Finding Remediation
 
-Giả sử B chứa một dependency nghiêm trọng theo policy. Nhóm cần:
+Suppose B contains a policy-critical dependency flaw. The team must:
 
-1. Xác minh finding đúng package/version và digest, có dữ liệu về bản sửa.
-2. Đánh giá có image B thực sự chạy trong workload nào không; xác định thời điểm và phạm vi.
-3. Cập nhật dependency hoặc base rồi rebuild; không sửa thủ công filesystem của container đang chạy rồi gọi đó là đã fix image.
-4. Quét lại image mới `sha256:CCCC...`, tạo SBOM và chứng cứ nguồn gốc mới.
-5. Ký/attest digest mới theo pipeline được phép, triển khai rollout và kiểm tra Pod đã chuyển sang digest mới.
-6. Lưu ticket, commit, run IDs, bằng chứng scan trước/sau và điều kiện retest.
+1. Confirm the finding's exact package/version, digest, and available fix data.
+2. Check whether image B actually runs in any workload; determine timing and scope.
+3. Update the dependency or base and rebuild; never manually patch a running container's filesystem and call the image fixed.
+4. Rescan new image `sha256:CCCC...`, generating a new SBOM and provenance evidence.
+5. Sign/attest the new digest via the authorized pipeline, roll out, and verify Pods switched to the new digest.
+6. Retain tickets, commits, run IDs, before/after scan evidence, and retest criteria.
 
-Nếu không có bản vá, áp dụng quyết định xử lý rủi ro có thẩm quyền: giảm quyền, cô lập mạng, tắt chức năng dễ bị ảnh hưởng hoặc hạn chế exposure theo tình huống; ghi hạn xem lại. Không thay đổi nhãn finding thành FP chỉ vì chưa có fix.
+If no patch exists, apply an authorized risk decision: reduce privileges, segment the network, disable vulnerable functionality, or limit exposure contextually; set a review date. Never relabel a finding FP solely because no fix exists.
 
-## 14. Evidence package: chứng minh chuỗi image đến runtime
+## 14. Evidence Package: Proving the Chain from Image to Runtime
 
-Một bằng chứng tốt không phải một ảnh dashboard scanner. Nó là **hồ sơ có nguồn gốc, đối tượng và phép thử xác định**, đủ để reviewer đối chiếu từ code đến artifact và runtime.
+Good evidence is not a scanner dashboard screenshot. It is a **record with defined provenance, targets, and checks**, allowing a reviewer to trace code through artifact to runtime.
 
-### 14.1. Những thành phần nên có
+### 14.1. Recommended Components
 
-| Thành phần | Trường quan trọng | Vai trò |
+| Component | Key Fields | Role |
 |---|---|---|
-| **Image identity** | Registry, repository, digest, kiến trúc, tag ở thời điểm build | Định danh artifact được đánh giá |
-| **Build metadata** | Commit, CI job, builder identity, base digest, tool versions, timestamp | Truy vết nguồn và điều kiện tạo |
-| **SBOM** | Subject digest, format, generator, output | Thấy package inventory và giới hạn |
-| **Scan report** | Subject digest, scanner/database timestamp, findings, verdict | Đánh giá rủi ro thành phần |
-| **Signature/provenance** | Subject digest, signer/builder identity, verification result | Xác minh nguồn gốc theo trust policy |
-| **Registry metadata** | Push event, permissions, retention, revision | Chứng minh phân phối và kiểm soát artifact |
-| **Deployment evidence** | GitOps/manifest, desired digest, approval, policy revision | Chứng minh quyết định triển khai |
-| **Runtime evidence** | Pod/VM ID, resolved image identity, security context, thời điểm | Chứng minh thứ thực sự chạy |
-| **Triage/remediation** | Finding ID, owner, classification, exception, fix, retest | Khép vòng kiểm soát và quyết định |
-| **Coverage** | Cluster, namespace, architecture, environment không được quét | Giới hạn kết luận |
+| **Image identity** | Registry, repository, digest, architecture, build-time tag | Identifies the evaluated artifact |
+| **Build metadata** | Commit, CI job, builder identity, base digest, tool versions, timestamp | Traces origin and build conditions |
+| **SBOM** | Subject digest, format, generator, output | Shows package inventory and limits |
+| **Scan report** | Subject digest, scanner/DB timestamp, findings, verdict | Assesses component risk |
+| **Signature/provenance** | Subject digest, signer/builder identity, verification outcome | Verifies origin per trust policy |
+| **Registry metadata** | Push event, permissions, retention, revision | Proves distribution and artifact control |
+| **Deployment evidence** | GitOps/manifest, desired digest, approval, policy revision | Proves deployment decision |
+| **Runtime evidence** | Pod/VM ID, resolved image identity, security context, timestamp | Proves what is actually executing |
+| **Triage/remediation** | Finding ID, owner, classification, exception, fix, retest | Closes the control and decision loop |
+| **Coverage** | Unscanned clusters, namespaces, architectures, environments | Bounds the conclusion |
 
-### 14.2. Manifest ví dụ
+### 14.2. Example Manifest
 
 ```yaml
 evidence_id: IMG-EV-DEMO-006
@@ -597,9 +597,9 @@ limits:
   - "Only selected staging namespace and linux/amd64 checked"
 ```
 
-Mẫu trên là **minh họa, không phải chứng cứ thực tế**. Trạng thái `approved-by-policy` và `passed_for_tested_scope` chỉ được dùng khi kết quả kiểm tra thực sự hỗ trợ. Mọi digest placeholder, thời điểm và danh tính phải được thay bằng dữ liệu được thu thập; không ký một manifest với giá trị giả để làm evidence.
+This template is **illustrative, not real evidence**. Statuses like `approved-by-policy` and `passed_for_tested_scope` may be used only when actual checks support them. All digest placeholders, timestamps, and identities must be replaced with collected data; never sign a manifest with dummy values as evidence.
 
-### 14.3. Cấu trúc lưu trữ gợi ý
+### 14.3. Suggested Storage Structure
 
 ```text
 image-assurance/
@@ -617,74 +617,74 @@ image-assurance/
   checksums.sha256
 ```
 
-Nếu tính checksum, phải ghi rõ **file nào đã được hash và bản nào được khử nhạy cảm**. Hash chỉ chứng minh bản file so với giá trị đối chiếu, không tự xác nhận người tạo hay toàn bộ dữ liệu bên trong là đúng. Kho bằng chứng cần phân quyền, audit và retention phù hợp; tránh công khai registry credentials, token CI, key ký riêng, các chi tiết nội bộ nhạy cảm hoặc log chứa secret.
+When computing checksums, record **which files were hashed and which were redacted**. A hash proves file consistency against a reference, not that the creator or all internal data is valid. The evidence store requires proper access controls, auditing, and retention; avoid exposing registry credentials, CI tokens, private signing keys, sensitive internal details, or secret-bearing logs.
 
-## 15. CI/CD quality gate và quản lý chính sách
+## 15. CI/CD Quality Gates and Policy Management
 
-Một pipeline hợp lý cần chặn việc đẩy hoặc triển khai image không đủ bằng chứng **mà không che giấu trạng thái kiểm tra thất bại**.
+A sound pipeline blocks pushing or deploying images lacking sufficient evidence **without masking failed check states**.
 
-### 15.1. Quy trình tham khảo
+### 15.1. Reference Flow
 
 ```text
-1. Checkout commit đã chọn; xác định repo và build identity.
-2. Kiểm tra source, dependency và cấu hình Dockerfile/VM recipe.
-3. Build artifact trong môi trường được kiểm soát, không nhúng secret.
-4. Xác định digest của image cuối, ghi base và architecture.
-5. Tạo SBOM, secret scan, vulnerability scan và đánh giá policy.
-6. Triage finding mới; xử lý hoặc có quyết định ngoại lệ hợp lệ.
-7. Tạo provenance/attestation và ký digest bằng identity được phê duyệt.
-8. Publish registry; xác minh signature và subject digest sau push.
-9. Deploy bằng digest, áp dụng admission và runtime policy.
-10. Đối chiếu image đang chạy, coverage, rollout và runtime settings.
-11. Lưu evidence package, lập lịch rescan và theo dõi image aging.
+1. Check out selected commit; verify repo and build identity.
+2. Check source, dependencies, and Dockerfile/VM recipe configuration.
+3. Build artifact in a controlled environment without embedding secrets.
+4. Determine final image digest; record base and architecture.
+5. Generate SBOM, secret scan, vulnerability scan, and evaluate policy.
+6. Triage new findings; remediate or record valid exception decision.
+7. Generate provenance/attestation and sign digest with approved identity.
+8. Publish to registry; verify signature and subject digest post-push.
+9. Deploy by digest, enforcing admission and runtime policies.
+10. Reconcile running images, coverage, rollout, and runtime settings.
+11. Archive evidence package, schedule rescans, and track image aging.
 ```
 
-### 15.2. Các trạng thái quality gate
+### 15.2. Quality Gate Statuses
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| Status | Meaning | Handling |
 |---|---|---|
-| **PASS** | Các control bắt buộc có bằng chứng hợp lệ trong phạm vi | Có thể tiếp tục theo change policy |
-| **FAIL** | Có vi phạm policy được xác nhận và chưa xử lý | Chặn hoặc escalate theo quy định |
-| **PENDING_REVIEW** | Finding chưa triage hoặc đang chờ phê duyệt | Không tự động chuyển thành PASS |
-| **INCOMPLETE** | Scanner, registry, attestation hoặc runtime check không chạy được | Báo lỗi thực thi, khắc phục việc thiếu bằng chứng |
-| **EXCEPTION_APPROVED** | Vi phạm có thật được chấp nhận có điều kiện, còn hiệu lực | Theo dõi scope, owner, expiry và điều kiện rà soát |
+| **PASS** | Mandatory controls hold valid evidence within scope | Can proceed per change policy |
+| **FAIL** | Confirmed, untreated policy violation | Block or escalate per rules |
+| **PENDING_REVIEW** | Findings untriaged or awaiting approval | Never auto-convert to PASS |
+| **INCOMPLETE** | Scanner, registry, attestation, or runtime check failed to run | Report execution error; fix missing evidence |
+| **EXCEPTION_APPROVED** | Real violation conditionally accepted and currently valid | Track scope, owner, expiry, and review triggers |
 
-**Không đánh đồng scanner lỗi với “0 lỗ hổng”.** Ví dụ job hết quyền pull image hoặc database của scanner không được tải về: đây là trạng thái **INCOMPLETE**, không phải image an toàn.
+**Do not equate a failed scanner with “0 vulnerabilities.”** For instance, if a job loses registry pull rights or fails to fetch the vulnerability database, that is **INCOMPLETE**, not a clean image.
 
-### 15.3. Policy revision và hiệu lực đánh giá
+### 15.3. Policy Revision and Assessment Validity
 
-Mỗi báo cáo cần ghi **phiên bản policy** và thời điểm quyết định. Một image từng đạt gate có thể không còn đạt khi vulnerability database, yêu cầu signer hoặc security baseline thay đổi. Điều đó không có nghĩa artifact tự biến đổi; **ngữ cảnh đánh giá đã đổi**. Cần có lịch tái đánh giá theo mức rủi ro và cơ chế cập nhật/rút quyền triển khai khi cần.
+Every report must log the **policy version** and decision timestamp. An image that once passed a gate can fail later when vulnerability feeds, signer rules, or security baselines update. That does not mean the artifact mutated; **the evaluation context changed**. Maintain a risk-based re-evaluation schedule and mechanisms to revoke deployment eligibility when needed.
 
-## 16. Image lifecycle: bản vá, ngoại lệ, rebuild và rollback
+## 16. Image Lifecycle: Patching, Exceptions, Rebuilds, and Rollbacks
 
-Image không tồn tại độc lập với runtime: khi OS package hoặc framework phát sinh lỗ hổng mới, image cũ vẫn có rủi ro dù không ai thay đổi source code. Vì thế phải có quy trình **continuous image assurance**.
+Images do not exist independently of runtime: when an OS package or framework develops a new flaw, older images still carry risk even if source code never changed. Therefore **continuous image assurance** is required.
 
-### 16.1. Rebuild khác update trực tiếp trong container
+### 16.1. Rebuilding vs. In-Container Updates
 
-- **Rebuild image:** lấy base/dependency đã được cập nhật, build artifact mới, scan, ký và phát hành digest mới.
-- **Rollout:** chuyển workload sang digest mới, kiểm tra behavior và chính sách runtime.
-- **Patch trực tiếp trong container đang chạy:** có thể làm trạng thái runtime khác artifact đã ký, khó tái lập và có thể bị mất khi container khởi tạo lại. Không nên coi là quy trình sửa lỗi chuẩn cho immutable container.
-- **Rollback:** quay về digest đã kiểm tra trước đó khi phát sinh lỗi vận hành, nhưng phải cân nhắc CVE/rủi ro của image cũ; rollback sang image dễ bị khai thác có thể cần quyết định rủi ro tạm thời.
+- **Rebuild image:** pull updated base/dependencies, build a new artifact, scan, sign, and release a new digest.
+- **Rollout:** transition workloads to the new digest, verifying behavior and runtime policies.
+- **Patching directly inside a running container:** diverges runtime state from signed artifacts, resists reproducibility, and disappears on container recreation. Never use it as a standard fix workflow for immutable containers.
+- **Rollback:** reverting to a previously tested digest during an operational issue must weigh the older image's CVEs/risk; rolling back to an exploitable image may require a temporary risk decision.
 
-Với VM, in-place patch có thể là một phần chiến lược vận hành hợp lệ tùy tổ chức; song image baseline và fleet instance phải được kiểm tra riêng để tránh chỉ image template được vá còn máy chạy thực tế thì không.
+For VMs, in-place patching may be a valid operational strategy depending on the organization; however, base templates and fleet instances must both be checked so templates are not patched while live machines remain unpatched.
 
-### 16.2. Ví dụ xử lý khi có CVE mới
+### 16.2. Example Response to a New CVE
 
-Giả sử một feed đáng tin cập nhật advisory ảnh hưởng package trong base image. Quy trình:
+Suppose a trusted feed issues an advisory affecting a package in the base image. Workflow:
 
-1. Tìm **mọi digest** chứa package/version theo SBOM/inventory; không chỉ image mới nhất.
-2. Ánh xạ digest tới namespace/cluster, VM/node hoặc môi trường đang sử dụng.
-3. Xác minh mức độ áp dụng của advisory, điều kiện khai thác và phạm vi exposure.
-4. Xác định bản vá/base mới, rebuild và chạy test/scan lại.
-5. Xác minh signer/provenance và triển khai bản sửa bằng digest.
-6. Kiểm tra rollout, không còn workload mục tiêu đang chạy digest rủi ro, hoặc ghi rõ lý do còn tồn tại.
-7. Lưu evidence trước/sau và lịch rà soát cho các instance không thể sửa ngay.
+1. Locate **every digest** containing that package/version via SBOM/inventory, not just the latest image.
+2. Map affected digests to namespaces/clusters, VMs/nodes, or environments in use.
+3. Verify advisory applicability, exploitation preconditions, and exposure scope.
+4. Identify the fix/new base, rebuild, and re-run tests/scans.
+5. Verify signer/provenance and deploy the fix by digest.
+6. Verify rollout so no target workloads remain on the risky digest, or document why any remain.
+7. Store before/after evidence and review schedules for instances that cannot be fixed immediately.
 
-Đây là lý do **SBOM phải liên kết được với runtime inventory**. Một báo cáo “đã sửa CVE trong repo” không chứng minh tất cả Pod và VM của hệ thống đã cập nhật.
+This is why **SBOMs must link to runtime inventory**. “Fixed CVE in repo” does not prove every Pod and VM in the system updated.
 
-### 16.3. Ngoại lệ có trách nhiệm
+### 16.3. Accountable Exceptions
 
-Một finding không thể sửa ngay có thể cần **risk acceptance** hoặc biện pháp bù trừ. Hồ sơ ngoại lệ nên ghi:
+A finding that cannot be fixed immediately may require **risk acceptance** or compensating measures. The exception record should state:
 
 ```yaml
 exception_id: IMG-EXAMPLE-EX-042
@@ -706,76 +706,76 @@ review_triggers:
   - "Evidence of exploitation becomes available"
 ```
 
-Các giá trị đều giả lập. Ngoại lệ nên được gắn với **digest, finding, environment và workload** thay vì tắt vĩnh viễn rule cho cả registry. Một phiên bản image mới hoặc thay đổi đường truy cập có thể cần review lại ngay cả trước ngày hết hạn.
+All values are synthetic. Bind exceptions to specific **digests, findings, environments, and workloads** rather than disabling a rule across an entire registry forever. A new image version or changed access path may trigger re-review even before expiration.
 
-## 17. Vai trò, KPI và phát hiện khoảng trống assurance
+## 17. Roles, KPIs, and Detecting Assurance Gaps
 
-Image assurance đòi hỏi nhiều nhóm cùng duy trì:
+Image assurance requires multiple teams working together:
 
-| Vai trò | Trách nhiệm trọng tâm |
+| Role | Core Responsibility |
 |---|---|
-| **Developer / application owner** | Dependency ứng dụng, Dockerfile, test, nhu cầu runtime và khắc phục issue |
-| **Platform team** | Base image catalog, VM golden images, registry, admission policy, runtime baseline |
-| **DevSecOps / CI owner** | Build runner, secret handling, ký/provenance, scan, quản lý artifacts và quality gate |
-| **Security Assurance / AppSec** | Security controls, triage quan trọng, evidence completeness, kiểm tra chính sách và ngoại lệ |
-| **Risk owner** | Chấp nhận rủi ro còn lại trong thẩm quyền, điều kiện bù trừ, hạn xem lại |
-| **Operations / SRE** | Runtime inventory, rollout, incident response, patch và xác nhận đang chạy digest đúng |
-| **Audit / compliance** | Kiểm tra tính truy vết và phạm vi của bằng chứng/quyết định |
+| **Developer / application owner** | App dependencies, Dockerfiles, tests, runtime needs, and fixing issues |
+| **Platform team** | Base image catalog, VM golden images, registries, admission policies, runtime baselines |
+| **DevSecOps / CI owner** | Build runners, secret handling, signing/provenance, scanning, artifact governance, and quality gates |
+| **Security Assurance / AppSec** | Security controls, critical triage, evidence completeness, policy and exception checks |
+| **Risk owner** | Residual risk acceptance within authority, compensating controls, review deadlines |
+| **Operations / SRE** | Runtime inventory, rollouts, incident response, patching, and verifying running digests |
+| **Audit / compliance** | Inspecting traceability and scope of evidence/decisions |
 
-### 17.1. Các chỉ số nên theo dõi
+### 17.1. Metrics to Track
 
-| KPI | Cách tính/đọc | Sai lầm cần tránh |
+| KPI | Calculation / Reading | Pitfall to Avoid |
 |---|---|---|
-| **Image inventory coverage** | Tỷ lệ digest/image đang chạy đã được inventory nhận diện | Nhầm số tag với số image thực tế |
-| **Attestation verification coverage** | Tỷ lệ artifact thuộc scope có xác minh signer/provenance đúng policy | “Có chữ ký” không đồng nghĩa đúng identity |
-| **Scan freshness** | Tuổi của lần scan so với chu kỳ yêu cầu | Scan mới nhưng vulnerability database cũ vẫn có thể thiếu |
-| **Critical finding backlog** | Finding được xác nhận chưa khắc phục theo ngưỡng rủi ro | Đếm duplicate giữa các image như các lỗ hổng độc lập |
-| **Time to remediate** | Từ khi vấn đề được xác nhận tới khi image mới đã chạy và retest | Chỉ đo thời điểm merge PR |
-| **Outdated running images** | Workload chạy digest đã superseded hoặc hết hỗ trợ | Một digest cũ có thể có ngoại lệ hợp lệ, cần owner |
-| **Policy exceptions overdue** | Ngoại lệ đã hết hạn hoặc cần review | Không đánh đồng risk accepted với false positive |
-| **Running digest mismatch** | Workload đang chạy digest ngoài danh sách đã được phê duyệt | Không chỉ kiểm tra desired deployment spec |
-| **Evidence completeness** | Run/finding có đủ source, digest, scan, signer, deploy, owner và retest | Có đủ trường nhưng dữ liệu không chính xác vẫn không đạt |
+| **Image inventory coverage** | Share of running digests/images identified in inventory | Confusing tag count with actual unique images |
+| **Attestation verification coverage** | Share of in-scope artifacts passing signer/provenance policy | “Signed” does not mean authorized identity |
+| **Scan freshness** | Age of latest scan vs. required cadence | Fresh scan with stale vulnerability DB still misses flaws |
+| **Critical finding backlog** | Confirmed unaddressed findings by risk threshold | Counting duplicates across images as independent bugs |
+| **Time to remediate** | From confirmation until the fixed image runs and passes retest | Measuring only PR merge time |
+| **Outdated running images** | Workloads running superseded or EOL digests | Old digests may have valid exceptions; track owners |
+| **Policy exceptions overdue** | Expired or due-for-review exceptions | Equating accepted risk with false positives |
+| **Running digest mismatch** | Workloads running unapproved digests | Inspecting only desired deployment specs |
+| **Evidence completeness** | Runs/findings with source, digest, scan, signer, deploy, owner, and retest | Populated fields with inaccurate data still fail |
 
-### 17.2. Ví dụ tính coverage
+### 17.2. Coverage Calculation Example
 
-Giả sử inventory ghi nhận **120 container đang chạy** trong các namespace được quản lý. Có 105 container được gắn đúng digest và có bằng chứng đánh giá image theo policy hiện hành; 10 container chưa xác định được digest do quyền telemetry, 5 container có digest nhưng chưa được đánh giá.
+Suppose inventory records **120 running containers** across managed namespaces. 105 containers have resolved digests and valid image-assurance evidence under current policy; 10 containers lack digest visibility due to telemetry permissions; 5 containers have digests yet lack evaluation.
 
 \[
-\text{Coverage theo instance}=\frac{105}{120}\times100\%=87.5\%
+\text{Instance coverage}=\frac{105}{120}\times100\%=87.5\%
 \]
 
-Kết quả nên trình bày: **105/120 running containers có bằng chứng phù hợp, 10 thiếu dữ liệu, 5 chưa có đánh giá**. Đừng gọi 87,5% là “mức an toàn của cluster”; nó là **tỷ lệ bao phủ bằng chứng** trong tập đã định nghĩa. Nếu cần đo theo **unique digest**, phải ghi mẫu số riêng vì nhiều Pod có thể dùng chung một image.
+Report: **105/120 running containers hold valid evidence, 10 lack data, and 5 remain unassessed**. Never call 87.5% “cluster security level”; it is **evidence coverage** over the defined set. If measuring by **unique digests**, track a separate denominator because multiple Pods can share one image.
 
-### 17.3. Coverage gaps thường bị bỏ sót
+### 17.3. Commonly Missed Coverage Gaps
 
-- Container chạy bằng digest đã kéo từ trước khi chính sách admission có hiệu lực.
-- Job ngắn hạn, CronJob, init container, sidecar và ephemeral workload không nằm trong bộ inventory thường trực.
-- Node pool khác kiến trúc CPU nên chọn manifest khác khi deploy image đa kiến trúc.
-- VM/golden image nằm ngoài registry container nên không được scanner OCI kiểm tra.
-- Cluster, namespace, region hoặc registry mirror chưa được onboarding.
-- Công cụ mất quyền đọc manifest/SBOM hoặc xác minh signature không chạy được.
-- Workload kéo artifact lúc runtime, nên SBOM image không bao phủ toàn bộ thành phần đang chạy.
+- Containers running digests pulled before admission policies took effect.
+- Short-lived Jobs, CronJobs, init containers, sidecars, and ephemeral workloads omitted from steady-state inventory.
+- Node pools with different CPU architectures pulling different manifests for multi-arch images.
+- VM/golden images outside container registries skipped by OCI scanners.
+- Clusters, namespaces, regions, or registry mirrors not yet onboarded.
+- Tools losing manifest/SBOM read permissions or signature checks failing to run.
+- Workloads pulling runtime artifacts not covered by the image SBOM.
 
-Với mỗi khoảng trống, ghi **owner, tác động, kế hoạch mở rộng coverage và trạng thái kiểm tra**. Không được tính các trường hợp chưa đánh giá là PASS.
+For each gap, record **owner, impact, coverage-expansion plan, and assessment status**. Never count unassessed items as PASS.
 
-## 18. Bài thực hành: xây bằng chứng bảo đảm image Java API
+## 18. Hands-On Exercise: Building Image Assurance Evidence for a Java API
 
-**Bối cảnh:** nhóm được cấp một repository ứng dụng Java thử nghiệm, Dockerfile, CI test pipeline, registry staging và namespace Kubernetes staging có quyền quan sát. Mục tiêu là chuẩn bị image để có thể triển khai theo `IMG-PROD-01` và `IMG-RUNTIME-02`. Không dùng credential thật hay can thiệp production.
+**Context:** the team is given a test Java app repository, Dockerfile, CI test pipeline, staging registry, and observable staging Kubernetes namespace. Goal: prepare the image for deployment per `IMG-PROD-01` and `IMG-RUNTIME-02`. Never use real credentials or touch production.
 
-### 18.1. Nhiệm vụ
+### 18.1. Tasks
 
-1. **Lập threat model:** chỉ ra các trust boundary từ source, builder, registry đến runtime, và ba rủi ro quan trọng nhất.
-2. **Xác định base:** ghi registry, publisher, version, digest, vòng đời hỗ trợ và giả định kiến trúc CPU.
-3. **Xem Dockerfile:** xác định công cụ thừa, quyền chạy, layer có thể chứa secret, build context và cách giảm attack surface.
-4. **Build với dữ liệu an toàn:** dùng base được phép, chạy test ứng dụng ở pipeline tương ứng; ghi commit, CI run và digest artifact cuối.
-5. **Tạo SBOM:** liên kết package inventory với digest, ghi tool và giới hạn phát hiện.
-6. **Quét lỗ hổng và secret:** phân loại một finding theo `TP/FP/inconclusive`, mô tả mức độ ảnh hưởng và hành động.
-7. **Xác minh nguồn gốc:** tạo hoặc kiểm tra chữ ký/attestation bằng cơ chế được cấp quyền; nêu ai được phép ký và các claim cần kiểm.
-8. **Triển khai bằng digest:** dùng staging admission policy, không tự ý bypass rule nếu test bị chặn.
-9. **Kiểm tra workload:** so sánh desired image, running image identity, UID, capability, filesystem và service identity.
-10. **Gây một tình huống kiểm thử an toàn:** trong cluster thử, gửi Deployment với image không đủ chứng cứ và xác minh policy từ chối; không đưa image nguy hiểm vào production.
-11. **Giả lập lỗ hổng mới:** đánh dấu một package cần nâng phiên bản, trình bày quy trình rebuild–rescan–sign–rollout–retest.
-12. **Lưu evidence package:** manifest, scan, SBOM, signature/provenance verification, admission result, pod state, ticket và limits.
+1. **Build threat model:** identify trust boundaries from source, builder, and registry to runtime, plus the top three risks.
+2. **Identify base:** record registry, publisher, version, digest, support lifecycle, and CPU architecture assumptions.
+3. **Review Dockerfile:** identify extra tools, execution user, layers that could retain secrets, build context, and attack-surface reductions.
+4. **Build safely:** use an approved base, run app tests in the proper pipeline job; record commit, CI run, and final artifact digest.
+5. **Generate SBOM:** link package inventory to digest; record tool and detection limits.
+6. **Scan vulnerabilities and secrets:** classify one finding as `TP/FP/inconclusive`, describing impact and action.
+7. **Verify provenance:** generate or verify signature/attestation via authorized mechanism; state allowed signers and checked claims.
+8. **Deploy by digest:** use staging admission policy; never bypass rules if a test is denied.
+9. **Inspect workload:** compare desired image, running image identity, UID, capabilities, filesystem, and service identity.
+10. **Run a safe denial test:** in a test cluster, submit a Deployment with an under-evidenced image and verify policy rejects it; never send risky images to production.
+11. **Simulate a new flaw:** flag a package requiring an upgrade; walk through rebuild–rescan–sign–rollout–retest.
+12. **Archive evidence package:** manifest, scans, SBOM, signature/provenance verification, admission result, Pod state, ticket, and limits.
 
 ### 18.2. Worksheet
 
@@ -810,43 +810,43 @@ Coverage gaps / exceptions:
 Reviewer and approval:
 ```
 
-**Tiêu chí đạt:** bằng chứng phải gắn **đúng digest** xuyên suốt build, SBOM, scan, verify, deploy và runtime; phân biệt nguồn đã duyệt với nội dung an toàn; không lưu secret; có negative control được phép; phân loại kết quả chưa đủ dữ liệu trung thực; và thể hiện vòng khắc phục–retest.
+**Passing criteria:** evidence must bind to the **exact digest** across build, SBOM, scan, verification, deployment, and runtime; distinguish approved source from secure contents; store no secrets; include authorized negative controls; classify incomplete data honestly; and demonstrate the remediation–retest loop.
 
-### 18.3. Tự đánh giá tình huống
+### 18.3. Self-Check Scenarios
 
-| Quan sát | Kết luận hoặc hành động đúng |
+| Observation | Correct Conclusion or Action |
 |---|---|
-| SBOM có cho tag nhưng image đang chạy digest khác | Chưa có bằng chứng SBOM cho artifact đang chạy; cần resolve lại |
-| Signature hợp lệ nhưng signer không được policy chấp nhận | Không đạt yêu cầu provenance/identity; không tự động pass |
-| Scan không có Critical nhưng job secret scanning không chạy | Quality gate thiếu bằng chứng; không gọi toàn bộ kiểm tra đã đạt |
-| Base đã được pin digest từ năm trước và không rebuild | Có thể lỗi thời; cần rescan/rebuild theo rủi ro |
-| Deployment khai báo `:1.8.0` nhưng tag đã bị gán lại | Cần xác nhận actual digest và kiểm soát immutable deploy |
-| Workload chạy image đúng digest nhưng `privileged: true` | Image integrity không thay thế runtime hardening |
-| CVE trong build-stage tool không nằm trong runtime image | Phải đánh giá riêng rủi ro build chain và runtime, không tự coi ảnh hưởng ngang nhau |
-| Artifact ký bởi builder đáng tin nhưng source commit không khớp release | Provenance không đạt policy; kiểm tra build source và phê duyệt |
-| VM được tạo từ golden image mới nhưng instance cũ chưa thay | Image template đã cập nhật, fleet chưa chắc đã an toàn |
+| SBOM exists for tag, yet running image has a different digest | No SBOM evidence for the running artifact; re-resolve |
+| Signature valid, yet signer is not accepted by policy | Fails provenance/identity requirement; does not auto-pass |
+| Scan shows zero Criticals, yet secret scanning job did not run | Quality gate lacks evidence; cannot declare full checks passed |
+| Base digest pinned last year and never rebuilt | Likely stale; rescan/rebuild per risk |
+| Deployment specifies `:1.8.0`, yet tag was repointed | Confirm actual digest and enforce immutable deployments |
+| Workload runs right digest, yet `privileged: true` | Image integrity does not replace runtime hardening |
+| CVE sits in a build-stage tool absent from runtime image | Assess build-chain vs. runtime risk separately; do not treat identically |
+| Artifact signed by trusted builder, yet commit mismatches release | Provenance violates policy; verify build source and approvals |
+| VM built from new golden image, yet old instances unreplaced | Image template updated, fleet not yet proven safe |
 
-## 19. Những sai lầm phổ biến
+## 19. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Chỉ xem tag, không lưu digest | Không chứng minh artifact nào đã được kiểm tra | Gắn mọi evidence với manifest digest |
-| Cho rằng digest = hình thức xác thực nguồn | Nội dung có thể bất biến nhưng độc hại | Verify signer, provenance và trust policy |
-| Có chữ ký là coi image sạch | Artifact bị lỗi vẫn có thể được ký | Kết hợp scan, review, build control và policy |
-| Scan source nhưng không scan final image | Bỏ qua package/runtime thực tế | Scan sau build/push, ghi digest và kiến trúc |
-| Bỏ qua SBOM hoặc dùng SBOM của tag cũ | Không biết thành phần đang chạy | Tạo SBOM đúng subject digest và công bố giới hạn |
-| Chỉ đo số lượng CVE theo severity | Thiếu thông tin exploitability, reachability và exposure | Triage theo asset, quyền, context và risk owner |
-| Dùng `latest` làm release identity | Tag chuyển có thể gây sai lệch so với bằng chứng | Pin/verify digest và quản lý rollout |
-| Copy secret rồi xóa trong layer sau | Secret có thể còn trong layer/history | Build secret mechanism, secret scanning, credential rotation |
-| Chạy non-root rồi bỏ qua runtime policy | Vẫn có thể bị cấp quyền rộng qua host, service account | Admission và runtime control riêng |
-| Merge bản sửa dependency nhưng không rollout | Workload vẫn chạy image có lỗ hổng | Rebuild, ký digest mới, xác minh actual runtime image |
-| Bật policy mới rồi tin toàn bộ cluster tuân thủ | Workload cũ hoặc cluster khác chưa được đánh giá | Continuous inventory và tái kiểm tra |
-| Chấp nhận rủi ro bằng cách gọi finding là FP | Sai hồ sơ và che rủi ro còn lại | Tách triage kỹ thuật với phê duyệt rủi ro |
-| Xóa image cũ và evidence quá sớm | Mất khả năng điều tra, rollback, audit | Retention theo yêu cầu và chính sách artifact |
-| Scan bị lỗi nhưng ghi “0 finding” | Tạo kết luận assurance sai | Quản lý trạng thái INCOMPLETE và coverage gap |
+| Tracking only tags, not digests | Cannot prove which artifact was inspected | Bind all evidence to manifest digests |
+| Treating digest = source authentication | Contents are immutable yet could be malicious | Verify signer, provenance, and trust policy |
+| Signature present = image clean | Vulnerable artifacts can still be signed | Combine scanning, reviews, build controls, and policies |
+| Scanning source without scanning final image | Misses actual runtime packages | Scan post-build/push, logging digest and architecture |
+| Skipping SBOM or reusing old tag's SBOM | Unknown running components | Generate SBOM for exact subject digest and disclose limits |
+| Measuring only CVE counts by severity | Lacks exploitability, reachability, and exposure context | Triage by asset, privilege, context, and risk owner |
+| Using `latest` as release identity | Moving tags cause mismatch with evidence | Pin/verify digests and govern rollouts |
+| Copying secrets then deleting in next layer | Secrets persist in layer history | Build secret injection, secret scanning, credential rotation |
+| Running non-root and ignoring runtime policy | Broad host or service-account rights may remain | Separate admission and runtime controls |
+| Merging dependency fixes without rolling out | Workloads still run vulnerable images | Rebuild, sign new digest, verify actual runtime image |
+| Enabling new policy and assuming whole cluster complies | Old workloads or other clusters remain unassessed | Continuous inventory and re-verification |
+| Accepting risk by marking a finding FP | Corrupts records and hides residual risk | Separate technical triage from risk approval |
+| Pruning old images and evidence too early | Loses investigation, rollback, and audit capability | Retention aligned with requirements and artifact policies |
+| Scan error logged as “0 findings” | Produces false assurance conclusion | Manage `INCOMPLETE` status and coverage gaps |
 
-## 20. Tổng kết
+## 20. Summary
 
-**Image Security** trong **Platform Assurance** là việc bảo đảm có căn cứ rằng **image được tạo từ nguồn phù hợp, có nội dung và cấu hình đạt chính sách, được phân phối không bị tráo đổi, và được triển khai/chạy đúng như artifact đã đánh giá**. Điều này đòi hỏi sự phối hợp giữa kiểm soát Dockerfile/VM recipe, base image, dependency và SBOM, vulnerability/secret scanning, signing và provenance, registry permissions, admission, runtime hardening và quản lý bản vá liên tục.
+**Image Security** in **Platform Assurance** provides justified confidence that **images originate from approved sources, contain compliant contents and configs, remain unaltered during distribution, and run as the exact evaluated artifact**. This requires coordinating Dockerfile/VM recipes, base images, dependencies and SBOMs, vulnerability/secret scanning, signing and provenance, registry permissions, admission, runtime hardening, and continuous patch governance.
 
-Giá trị quan trọng nhất đối với **SECURITY_SECURITY_ASSURANCE** là chuỗi truy vết **rủi ro → security control → source/build → image digest → SBOM/scan → signature/provenance → registry → deployment/runtime → quyết định → khắc phục → retest**. Mọi kết luận phải nêu rõ digest, kiến trúc, build, môi trường, policy revision, thời điểm và phạm vi đã xác minh. Những điều chưa được quan sát hoặc chưa kiểm tra phải được báo cáo thành khoảng trống bằng chứng, thay vì coi là đã an toàn.
+The most valuable outcome for **SECURITY_SECURITY_ASSURANCE** is the traceability chain **risk → security control → source/build → image digest → SBOM/scan → signature/provenance → registry → deployment/runtime → decision → remediation → retest**. Every conclusion must specify digest, architecture, build, environment, policy revision, timestamp, and verified scope. Anything unobserved or untested must be reported as an evidence gap rather than assumed safe.

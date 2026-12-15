@@ -1,28 +1,28 @@
-# Không dựa vào ID ngẫu nhiên — Phải kiểm tra quyền trên server cho từng tài nguyên
+# Do Not Rely on Random IDs — Enforce Per-Resource Authorization on the Server
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong mô-đun **SECURITY_AUTHORIZATION_FUNDAMENTALS**, người học cần hiểu quyết định phân quyền phụ thuộc **principal, action, resource và context**; kết hợp RBAC, ABAC, quyền ở cấp đối tượng và tenant, đồng thời thực thi ở server. Bài **Không dựa vào ID ngẫu nhiên**, thuộc chương **Server-side enforcement**, giải thích vì sao một URL chứa UUID, ULID, chuỗi token dài hoặc ID khó đoán **không thể thay thế kiểm tra authorization**.
+In the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, learners need to understand that authorization decisions depend on **principal, action, resource, and context**, combining RBAC, ABAC, object-level and tenant-level permissions, and server-side enforcement. The **Do Not Rely on Random IDs** lesson, in the **Server-side enforcement** chapter, explains why a URL containing a UUID, ULID, long token string, or hard-to-guess ID **cannot replace authorization checks**.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-1. Phân biệt **định danh tài nguyên**, **khả năng đoán được ID** và **quyền truy cập hợp lệ**.
-2. Giải thích các lỗ hổng **IDOR (Insecure Direct Object Reference)** và **BOLA (Broken Object Level Authorization)**, kể cả khi ID là UUID ngẫu nhiên.
-3. Viết luồng server-side authorization theo **chủ thể–hành động–tài nguyên–tenant/context**, không tin ID, owner hay tenant do client tự khai.
-4. Áp dụng kiểm tra cho GET, PUT/PATCH, DELETE, endpoint lồng nhau, danh sách, batch, GraphQL, tìm kiếm, export và file downloads.
-5. Phân biệt **opaque resource identifier** với **bearer capability/signed URL** được thiết kế đặc biệt, có scope, expiry và kiểm soát riêng.
-6. Thiết kế thử nghiệm ID tampering, cross-tenant access, race, stale authorization cache và audit để chứng minh việc chặn truy cập không dựa vào tính bí mật của ID.
+1. Distinguish **resource identifiers**, **ID predictability**, and **valid access permissions**.
+2. Explain **IDOR (Insecure Direct Object Reference)** and **BOLA (Broken Object Level Authorization)** vulnerabilities, even when IDs are random UUIDs.
+3. Write server-side authorization flows based on **subject–action–resource–tenant/context**, without trusting client-declared IDs, owners, or tenants.
+4. Apply checks to GET, PUT/PATCH, DELETE, nested endpoints, lists, batches, GraphQL, search, exports, and file downloads.
+5. Distinguish an **opaque resource identifier** from a purpose-built **bearer capability/signed URL** with explicit scope, expiry, and controls.
+6. Design tests for ID tampering, cross-tenant access, race conditions, stale authorization caches, and auditing to prove access blocking never relies on ID secrecy.
 
-## 1. ID ngẫu nhiên giải quyết việc gì — và không giải quyết việc gì?
+## 1. What Do Random IDs Solve — and What Do They Not Solve?
 
-Một hệ thống có endpoint:
+A system exposes an endpoint:
 
 ~~~http
 GET /api/documents/4bb4715a-9cb8-4700-a3e8-d8f5e08fd3aa
 Authorization: Bearer <verified-user-token>
 ~~~
 
-ID có thể là UUID phiên bản 4, khó đoán bằng thử ngẫu nhiên nếu được sinh đúng. Nhưng nếu server chỉ thực hiện:
+The ID may be a version-4 UUID, hard to guess by random trials if generated properly. Yet if the server simply runs:
 
 ~~~sql
 SELECT *
@@ -30,98 +30,98 @@ FROM documents
 WHERE id = $1;
 ~~~
 
-rồi trả bản ghi, bất kỳ người nào **biết ID** có thể đọc tài liệu, dù không có quyền.
+and returns the record, anyone who **knows the ID** can read the document, even without permission.
 
-**ID trả lời “đối tượng nào?”; authorization trả lời “ai được làm gì trên đối tượng ấy, trong điều kiện nào?”.** Hai câu hỏi độc lập.
+**An ID answers "which object?"; authorization answers "who may do what on that object, under which conditions?"** The two questions are independent.
 
-Một kẻ tấn công không nhất thiết phải *đoán* ID. Họ có thể biết ID qua:
+An attacker does not even need to *guess* IDs. They can learn IDs via:
 
-- Link hoặc file được chia sẻ, lịch sử chat, ticket hỗ trợ, email hay ảnh chụp màn hình.
-- Dữ liệu trả từ API danh sách, search, autocomplete, notification hoặc activity feed.
-- Log, telemetry, analytics, referrer, lỗi debug hoặc file export.
-- Quan hệ giữa các đối tượng, ID cha/con, kết quả API GraphQL, event hoặc webhook.
-- Tài khoản của chính họ, liên kết nội bộ và các workflow nhiều tenant.
-- Một lỗ hổng khác làm lộ ID nhưng **chưa cấp permission**.
+- Shared links or files, chat history, support tickets, emails, or screenshots.
+- Responses from list, search, autocomplete, notification, or activity feed APIs.
+- Logs, telemetry, analytics, referrers, debug errors, or export files.
+- Object relationships, parent/child IDs, GraphQL responses, events, or webhooks.
+- Their own account, internal links, and multi-tenant workflows.
+- Another bug that leaks IDs without **granting permission**.
 
-Vì vậy, **độ khó đoán không đồng nghĩa bằng chứng được cấp quyền**.
+Therefore, **unpredictability never equals proof of authorization**.
 
-### 1.1. So sánh ba mô hình
+### 1.1. Comparing Four Models
 
-| Thiết kế | Cách hệ thống quyết định | Kết quả |
+| Design | How the System Decides | Result |
 | --- | --- | --- |
-| **Chỉ biết ID** | Có bản ghi matching ID thì trả dữ liệu | Không an toàn cho tài nguyên bảo vệ |
-| **ID + đăng nhập** | Có token xác thực và ID tồn tại thì trả | Vẫn thiếu kiểm tra đúng object/scope |
-| **ID + authorization** | Xác thực principal, resolve resource thật, kiểm tra action, tenant, owner/grant, context | Hướng thiết kế đúng |
-| **Capability được thiết kế riêng** | Chứng minh sở hữu bearer credential có scope/expiry và chính sách sử dụng | Mô hình khác, cần bảo vệ credential và khả năng thu hồi |
+| **Knows ID only** | If a record matches the ID, return data | Unsafe for protected resources |
+| **ID + login** | Valid auth token and ID exists => return | Still lacks exact object/scope checks |
+| **ID + authorization** | Authenticate principal, resolve real resource, check action, tenant, owner/grant, context | Correct design direction |
+| **Purpose-built capability** | Proves possession of scoped/expiring bearer credential under usage policy | Different model; requires credential protection and revocation |
 
-**Đã đăng nhập** không có nghĩa được truy cập tài nguyên của người khác. Xác thực và phân quyền là hai bước khác nhau.
+**Being logged in** does not mean permission to access another user's resources. Authentication and authorization are two separate steps.
 
-### 1.2. UUIDv4, UUIDv7, ULID và ID tuần tự
+### 1.2. UUIDv4, UUIDv7, ULID, and Sequential IDs
 
-| Dạng ID | Đặc tính thường gặp | Ý nghĩa bảo mật |
+| ID Format | Common Characteristics | Security Implications |
 | --- | --- | --- |
-| **ID tăng dần** | 101, 102, 103 | Dễ dò nhiều tài nguyên, nhưng vẫn an toàn nếu authorization đúng |
-| **UUIDv4** | Phần lớn bit ngẫu nhiên, khó đoán nếu sinh đúng | Giảm tính dễ dò; **không cấp quyền** |
-| **UUIDv7** | Phần đầu mang thông tin thời gian, thuận sắp xếp | Không nên coi toàn bộ chuỗi là bí mật ngẫu nhiên; vẫn cần authorization |
-| **ULID** | Có cấu phần thời gian và ngẫu nhiên, thường có tính sắp thứ tự | Không phải authorization; có thể tiết lộ thời điểm |
-| **Slug / external ID** | Ví dụ invoice-2026-814 | Có thể đoán/thu thập; không phải căn cứ cho PERMIT |
-| **Opaque ID server-generated** | Không chứa ngữ nghĩa rõ ràng đối với client | Tốt cho encapsulation nhưng không chứng minh quyền |
-| **Signed token/capability** | Có bằng chứng toàn vẹn cùng scope/expiry được kiểm tra | Có thể là credential có chủ đích, không còn là “ID thuần” |
+| **Auto-increment ID** | 101, 102, 103 | Easy to scan resources, yet still safe with proper authorization |
+| **UUIDv4** | Mostly random bits, hard to guess if well-generated | Reduces enumerability; **grants zero permissions** |
+| **UUIDv7** | Leading bits encode timestamp, friendly for sorting | Do not treat the whole string as random secret; authorization still required |
+| **ULID** | Combines timestamp and randomness, generally sortable | Not authorization; can reveal creation timing |
+| **Slug / external ID** | E.g., invoice-2026-814 | Guessable/harvestable; never grounds for PERMIT |
+| **Server-generated opaque ID** | Hides internal semantics from client | Good for encapsulation, does not prove permission |
+| **Signed token/capability** | Carries integrity proof plus verified scope/expiry | Intentional credential, no longer a "plain ID" |
 
-Không nên hiểu rằng UUIDv7 hoặc ULID **luôn có thể dự đoán đầy đủ**. Mức khó đoán phụ thuộc biến thể và cách sinh. Điểm đúng ở mọi trường hợp là **khả năng đoán ID không được dùng làm rào chắn authorization**.
+Do not assume UUIDv7 or ULID are **always fully predictable**. Guessability depends on variants and generators. What holds universally is that **ID predictability must never serve as an authorization barrier**.
 
-### 1.3. Random ID vẫn có ích
+### 1.3. Random IDs Are Still Useful
 
-ID khó đoán có thể giúp:
+Hard-to-guess IDs can help:
 
-- Giảm việc **dò quét quy mô lớn** từ các ID tuần tự.
-- Tránh tiết lộ số lượng bản ghi hoặc thứ tự tạo thông qua ID tăng dần.
-- Hạn chế va chạm và giảm một số thông tin nghiệp vụ nhúng trong identifier.
-- Làm locator ít mang ý nghĩa nội bộ.
+- Reduce **large-scale scraping** of sequential IDs.
+- Avoid leaking record counts or creation order via incrementing IDs.
+- Minimize collisions and avoid embedding business details in identifiers.
+- Act as locators exposing fewer internal semantics.
 
-Nhưng nếu người gọi đã biết ID, tất cả những lợi ích đó **không bảo vệ được resource thiếu kiểm tra quyền**.
+Yet once a caller knows the ID, all those benefits **cannot protect a resource missing permission checks**.
 
-## 2. IDOR và BOLA: lỗi nằm ở quyết định quyền
+## 2. IDOR and BOLA: The Bug Lives in the Permission Decision
 
-**IDOR** xảy ra khi ứng dụng dùng tham chiếu object do người dùng kiểm soát mà không kiểm tra đầy đủ người gọi có quyền trên object đó.
+**IDOR** occurs when an application uses a user-controlled object reference without thoroughly verifying whether the caller holds permissions on that object.
 
-**BOLA** nhấn mạnh lỗi kiểm tra quyền **ở cấp đối tượng** trong API. Một request có thể xác thực thành công và có quyền gọi endpoint, nhưng vẫn không có quyền truy cập **object cụ thể**.
+**BOLA** emphasizes missing authorization checks **at the object level** in APIs. A request may authenticate successfully and be permitted to call an endpoint, yet lack permission to access **the specific object**.
 
-Ví dụ ứng dụng quản lý dự án:
+Example project-management app:
 
 ~~~text
 Tenant north:
-  user An  -> được đọc document doc-A
-  user Bình -> được đọc document doc-B
+  user An   -> permitted to read document doc-A
+  user Binh -> permitted to read document doc-B
 
 Tenant south:
-  user Chi -> được đọc document doc-C
+  user Chi  -> permitted to read document doc-C
 
-GET /api/documents/doc-A    với token An -> có thể PERMIT
-GET /api/documents/doc-B    với token An -> DENY nếu không có grant
-GET /api/documents/doc-C    với token An -> DENY do khác tenant
+GET /api/documents/doc-A    with An's token -> may PERMIT
+GET /api/documents/doc-B    with An's token -> DENY without grant
+GET /api/documents/doc-C    with An's token -> DENY due to different tenant
 ~~~
 
-Nếu server chỉ có middleware **requireAuthenticatedUser** và **documentId có dạng UUID hợp lệ**, thì việc đổi ID trong URL có thể dẫn tới đọc chéo object.
+If the server uses only **requireAuthenticatedUser** middleware and validates that **documentId looks like a valid UUID**, swapping IDs in the URL can cause cross-object reads.
 
-### 2.1. Phân biệt endpoint-level và object-level
+### 2.1. Distinguishing Endpoint-Level and Object-Level
 
-Một user có permission **document.read** tại một workspace cụ thể không mặc nhiên có quyền **mọi document.read** trên toàn hệ thống.
+Having the **document.read** permission in a workspace does not implicitly grant **every document.read** across the entire system.
 
 ~~~text
 Endpoint-level:
-  principal được gọi API GET /documents/:id ?
+  May the principal call GET /documents/:id ?
 
 Object-level:
-  principal được đọc document có ID này,
-  thuộc tenant/project này, với owner/grant/context này ?
+  May the principal read the document with this ID,
+  in this tenant/project, with this owner/grant/context ?
 ~~~
 
-Cả hai đều cần thiết. Với **document.update**, phải xét action khác **document.read**; một kết quả PERMIT đọc không thể tái dùng để sửa hoặc xóa.
+Both are required. For **document.update**, evaluate a distinct action from **document.read**; a read PERMIT cannot be reused to edit or delete.
 
-### 2.2. Resource ID là input chưa được tin
+### 2.2. Resource ID Is Untrusted Input
 
-Client được phép chọn **đối tượng muốn truy cập**, nhưng không được tự định nghĩa:
+The client may choose **which object it wants to access**, but must never define:
 
 ~~~json
 {
@@ -132,19 +132,19 @@ Client được phép chọn **đối tượng muốn truy cập**, nhưng khôn
 }
 ~~~
 
-Các field **tenantId**, **ownerUserId**, **isAuthorized** do client gửi **không phải bằng chứng quyền**. Server phải resolve metadata thật từ nguồn có thẩm quyền.
+Fields like **tenantId**, **ownerUserId**, and **isAuthorized** sent by the client **are not authorization evidence**. The server must resolve real metadata from authoritative sources.
 
-Không chỉ sửa URL; attacker có thể thay ID trong:
+Attackers can tamper with IDs not only in the URL, but also in:
 
-- JSON body, form data, multipart field.
-- GraphQL arguments và nested mutations.
-- Headers như X-Project-Id hoặc X-Tenant-Id.
-- Path chứa parent ID, query string, pagination cursor.
-- Webhook payload và sự kiện queue nếu nguồn chưa được xác thực.
+- JSON bodies, form data, multipart fields.
+- GraphQL arguments and nested mutations.
+- Headers such as `X-Project-Id` or `X-Tenant-Id`.
+- Paths carrying parent IDs, query strings, pagination cursors.
+- Webhook payloads and queue events if sources are unauthenticated.
 
-## 3. Mô hình kiểm tra server-side cho một đối tượng
+## 3. Server-Side Verification Model for a Single Object
 
-Một quyết định chuẩn:
+A standard decision:
 
 ~~~text
 decision = authorize({
@@ -155,22 +155,22 @@ decision = authorize({
 })
 ~~~
 
-Điều kiện ví dụ:
+Example conditions:
 
 ~~~text
 PERMIT document.read ONLY IF
   principal.active
   AND resource.active
-  AND principal có tenant membership/ủy quyền hợp lệ
+  AND principal has valid tenant membership/delegation
   AND resource.tenantId == effective authorized tenant
-  AND principal có grant/role/relationship đúng scope object
-  AND các điều kiện ABAC (classification, time, MFA...) thỏa
-  AND không có explicit DENY hoặc policy bắt buộc ngăn truy cập
+  AND principal has grant/role/relationship within object scope
+  AND ABAC conditions (classification, time, MFA...) hold
+  AND no explicit DENY or mandatory blocking policy applies
 ~~~
 
-Nếu một điều kiện cần thiết **không xác minh được**, không được trả PERMIT.
+If any necessary condition **cannot be verified**, never return PERMIT.
 
-### 3.1. Luồng PEP–PDP–PIP–PAP
+### 3.1. PEP–PDP–PIP–PAP Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -200,30 +200,30 @@ sequenceDiagram
     E->>A: Decision + enforcement outcome
 ~~~
 
-| Vai trò | Nhiệm vụ |
+| Role | Responsibility |
 | --- | --- |
-| **PEP** | Đặt chốt kiểm tra tại server, chặn nếu không có PERMIT |
-| **PDP** | Quyết định theo role, grant, ACL, ABAC, ReBAC, deny rules |
-| **PIP** | Cung cấp metadata resource/tenant/owner, membership và điều kiện từ nguồn tin cậy |
-| **PAP** | Quản lý chính sách, permission/action catalog, cấp grant và version |
-| **Resource store** | Bảo vệ scope và data consistency trong truy vấn thực tế |
-| **Audit** | Phân biệt được quyết định cấp quyền và dữ liệu đã thực thi/trả |
+| **PEP** | Places enforcement checkpoint on server, blocks without PERMIT |
+| **PDP** | Decides per role, grant, ACL, ABAC, ReBAC, and deny rules |
+| **PIP** | Provides trusted resource/tenant/owner metadata, memberships, and conditions |
+| **PAP** | Manages policies, permission/action catalog, grants, and versions |
+| **Resource store** | Protects scope and data consistency in actual queries |
+| **Audit** | Distinguishes authorization decision from executed/returned outcome |
 
-Không bắt buộc mọi thành phần nằm ở một process riêng. Điều quan trọng là **nguồn dữ liệu và ranh giới thực thi có thẩm quyền**.
+Components do not have to run in separate processes. What matters is **authoritative data sources and enforcement boundaries**.
 
-### 3.2. Hợp đồng tối thiểu của API
+### 3.2. Minimum API Contract
 
-1. **Authentication:** principal từ token/session đã kiểm tra issuer, audience, expiry, chữ ký hoặc chứng cứ tương ứng.
-2. **Action:** server ánh xạ route/method thành permission cụ thể, không dùng action client tự khai.
-3. **Resource:** server tải đúng ID và metadata tenant/project/owner/current state.
-4. **Authorization:** PDP xét cả principal, action, object và context; DENY/unknown không biến thành ALLOW.
-5. **Enforcement:** PEP chặn trước protected read/write, thực thi obligations và field projection.
-6. **Consistency:** với mutation, xử lý race khi resource/role/owner thay đổi giữa check và commit.
-7. **Audit:** record principal, action, resource ID/type, tenant, policy version, decision và execution outcome.
+1. **Authentication:** principal from token/session verified for issuer, audience, expiry, signature, or matching proof.
+2. **Action:** server maps route/method to specific permission, never using client-declared actions.
+3. **Resource:** server loads exact ID and tenant/project/owner/current state metadata.
+4. **Authorization:** PDP evaluates principal, action, object, and context; DENY/unknown never turns into ALLOW.
+5. **Enforcement:** PEP blocks before protected reads/writes, enforces obligations and field projections.
+6. **Consistency:** for mutations, handle races if resource/role/owner changes between check and commit.
+7. **Audit:** record principal, action, resource ID/type, tenant, policy version, decision, and execution outcome.
 
-## 4. Multi-tenant: phải tin tenant của resource thật
+## 4. Multi-Tenant: Trust the Actual Resource's Tenant
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ~~~http
 GET /api/tenants/north/documents/doc-south-99
@@ -231,120 +231,120 @@ Authorization: Bearer <north-user-token>
 X-Tenant-Id: north
 ~~~
 
-Nhưng database ghi **doc-south-99.tenantId = south**. Server không được lấy tenant trong URL/header làm bằng chứng doc thuộc north.
+Yet the database records **`doc-south-99.tenantId = south`**. The server must not treat the URL/header tenant as proof the document belongs to `north`.
 
-Phải kiểm tra:
+Verify:
 
-- Principal có membership hoặc delegation hợp lệ tại tenant nào?
-- Resource thực sự thuộc tenant nào trong nguồn dữ liệu?
-- Permission đó có bao phủ **resource** cụ thể, không chỉ một tenant chung?
-- Nếu resource được chia sẻ xuyên tenant, có **policy và relationship tường minh** cho việc chia sẻ hay không?
-- Tenant scope có được đưa vào mọi đường query/write/cache/search/export không?
+- Which tenants does the principal hold valid membership or delegation in?
+- Which tenant does the resource actually belong to in the data store?
+- Does the permission cover the specific **resource**, not just the tenant broadly?
+- If the resource is shared across tenants, are there **explicit sharing policies and relationships**?
+- Is tenant scope applied across all query/write/cache/search/export paths?
 
-**UUID của document có khó đoán đến đâu cũng không đổi quyền ở tenant south.**
+**No matter how unpredictable the document's UUID is, it cannot alter permissions in tenant `south`.**
 
-### 4.1. Không dùng global uniqueness thay cho tenant isolation
+### 4.1. Never Substitute Global Uniqueness for Tenant Isolation
 
-Ngay cả khi document ID là unique trên toàn hệ thống, query **SELECT WHERE id = ?** không tự kiểm tra permission. Một index toàn cục chỉ giúp database tìm đúng row, không chứng minh actor được xem row đó.
+Even when document IDs are globally unique, `SELECT WHERE id = ?` does not check permissions. A global index only helps the database locate a row; it does not prove the actor may view that row.
 
-Nếu ID chỉ unique bên trong tenant, dùng cùng ID trong hai tenant càng cần scope tenant đúng. Không được resolve bằng tenant do attacker tự khai rồi giả định user được phép.
+If IDs are unique only within a tenant, using the same ID across two tenants makes proper tenant scoping even more vital. Never resolve by an attacker-supplied tenant assuming the user is permitted.
 
-### 4.2. Sự khác biệt giữa tenant-level và object-level grant
+### 4.2. Difference Between Tenant-Level and Object-Level Grants
 
-Một số policy cho **tenant_document_reader** xem tất cả documents trong tenant; policy khác chỉ cho **project_member** xem documents thuộc project có grant; policy thứ ba dùng ACL ở từng document.
+One policy may let a **tenant_document_reader** view all documents in a tenant; another lets a **project_member** view only documents in granted projects; a third uses per-document ACLs.
 
-Vì vậy một phép **tenant match** có thể là **điều kiện cần**, không luôn là **điều kiện đủ**. Cần áp dụng đúng rule cho resource type/action.
+Hence a **tenant match** may be a **necessary condition**, not always a **sufficient condition**. Apply the exact rule for the resource type and action.
 
-## 5. Đừng “bảo vệ bằng giao diện” hoặc tên ID
+## 5. Do Not "Protect with UI" or ID Naming
 
-Một số anti-pattern:
+Anti-patterns:
 
 ~~~typescript
-// SAI: client đã ẩn nút Edit nên API ghi không có authz.
+// WRONG: client hid Edit button so write API lacks authz.
 await db.documents.update({ id: req.params.id }, req.body);
 
-// SAI: UUID hợp lệ được hiểu là có quyền.
+// WRONG: valid UUID treated as permission.
 if (isValidUuid(req.params.id)) {
   return db.documents.findUnique({ id: req.params.id });
 }
 
-// SAI: user đã đăng nhập được đọc mọi document tìm thấy.
+// WRONG: any logged-in user can read any found document.
 if (req.user) {
   return db.documents.findUnique({ id: req.params.id });
 }
 
-// SAI: tin ownerId do client tự khai.
+// WRONG: trusts client-declared ownerId.
 if (req.body.ownerId === req.user.id) {
   return deleteDocument(req.body.documentId);
 }
 ~~~
 
-Những kiểm tra ở client như **disabled button**, **route guard**, **hidden menu** chỉ giúp UX. Người dùng có thể gọi API bằng công cụ khác, thay URL, sửa JavaScript hoặc tạo request thủ công.
+Client checks like **disabled buttons**, **route guards**, and **hidden menus** only aid UX. Users can call APIs with other tools, edit URLs, alter JavaScript, or craft requests manually.
 
-**Enforcement phải ở backend nơi dữ liệu được đọc/ghi hoặc tại một PEP không thể bypass bởi các đường xử lý khác.**
+**Enforcement must live on the backend where data is read/written, or at a PEP unbypassable by other execution paths.**
 
-## 6. Cần phân quyền theo action, không chỉ theo ID
+## 6. Authorize by Action, Not Only by ID
 
-Cùng một document có thể được cấp những quyền khác nhau:
+The same document can require distinct permissions:
 
-| Action | Ai có thể được PERMIT | Điều kiện cần |
+| Action | Who May Receive PERMIT | Required Conditions |
 | --- | --- | --- |
-| document.read_summary | Viewer/editor/owner theo policy | Scope + projection |
-| document.read_sensitive | Người có grant dữ liệu nhạy cảm | Field-level permission + ABAC |
-| document.update | Editor/owner phù hợp | Không bị lock, đúng version |
-| document.delete | Owner/admin có thẩm quyền | Retention/legal hold và approval |
-| document.share | Người được quản trị chia sẻ | Subject nhận quyền, tenant, share policy |
-| document.export | Người được xuất dữ liệu | Action riêng, field/record scope |
-| document.move | Người có quyền tại nguồn và đích | Quan hệ parent/scope thay đổi |
-| document.search | Người có quyền discover/search | Tránh leaks qua snippet/count |
-| document.audit.read | Người kiểm toán hợp lệ | Không mặc định cho document viewer |
+| `document.read_summary` | Viewer/editor/owner per policy | Scope + projection |
+| `document.read_sensitive` | Holder of sensitive-data grant | Field-level permission + ABAC |
+| `document.update` | Eligible editor/owner | Unlocked, matching version |
+| `document.delete` | Authorized owner/admin | Retention/legal hold and approval |
+| `document.share` | Authorized sharer | Recipient, tenant, share policy |
+| `document.export` | Authorized exporter | Dedicated action, field/record scope |
+| `document.move` | Authorized at both source and destination | Changing parent/scope relationships |
+| `document.search` | Authorized to discover/search | Prevent leaks via snippets/counts |
+| `document.audit.read` | Valid auditor | Not granted by default to document viewers |
 
-**PERMIT read không đồng nghĩa PERMIT update, delete, export hay share.** ID không quyết định loại action; server phải ánh xạ endpoint hoặc workflow thực tế sang action chuẩn.
+**PERMIT read does not mean PERMIT update, delete, export, or share.** An ID does not dictate the action; the server must map the endpoint or real workflow to the canonical action.
 
-### 6.1. Nested resources phải kiểm tra parent lẫn child
+### 6.1. Nested Resources Must Check Both Parent and Child
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /api/projects/project-A/documents/doc-B
 ~~~
 
-Một lỗi phổ biến: kiểm tra user được đọc **project-A**, nhưng sau đó tải **doc-B** theo ID mà không xác minh **doc-B thuộc project-A** hoặc user có quyền trên doc-B.
+A common bug: verifying the user can read **project-A**, then loading **doc-B** by ID without verifying **doc-B belongs to project-A** or that the user has permission on `doc-B`.
 
 ~~~text
 Authorized project-A + arbitrary doc-B
   != authorized doc-B
 ~~~
 
-Server cần xác minh quan hệ cha–con thật và chính sách kế thừa. Nếu doc-B thuộc project-C, không được cho phép chỉ vì attacker chọn project-A mà họ có quyền.
+The server must verify the actual parent–child relationship and inheritance policy. If `doc-B` belongs to `project-C`, never permit access simply because the attacker put an accessible `project-A` in the path.
 
-### 6.2. Parent mutation có thể mở quyền gián tiếp
+### 6.2. Parent Mutation Can Indirectly Grant Access
 
-Một endpoint cho phép đổi **projectId** hoặc **folderId** của document có thể làm tài liệu chuyển vào nơi attacker có quyền. Phải kiểm tra action **document.move**, quyền trên nguồn và đích, cross-tenant rules, inheritance và transaction. Không coi projectId chỉ là một thuộc tính chỉnh sửa thông thường.
+An endpoint allowing changes to a document's **projectId** or **folderId** can move the document into a container the attacker controls. Enforce the **document.move** action, permissions on both source and destination, cross-tenant rules, inheritance, and transactions. Never treat `projectId` as a casual editable attribute.
 
-## 7. Chọn mã trả về và bảo vệ thông tin tồn tại
+## 7. Choosing Status Codes and Protecting Existence Information
 
-Một server có thể trả:
+A server may return:
 
-- **401 Unauthorized:** chưa có authentication hợp lệ.
-- **403 Forbidden:** đã xác định không được phép.
-- **404 Not Found:** tài nguyên không tồn tại, hoặc **cố tình che giấu sự tồn tại** của tài nguyên ngoài scope theo contract.
-- **409 Conflict:** trạng thái/version hiện hành không còn phù hợp cho mutation.
-- **503 Service Unavailable:** hệ thống policy/PIP không thể phục vụ, nhưng **không thực thi protected action**.
+- **401 Unauthorized:** no valid authentication yet.
+- **403 Forbidden:** explicitly determined unauthorized.
+- **404 Not Found:** resource does not exist, or **intentionally hiding existence** of out-of-scope resources per contract.
+- **409 Conflict:** current state/version is no longer valid for the mutation.
+- **503 Service Unavailable:** policy/PIP system unavailable, while **not executing the protected action**.
 
-Không có quy tắc bắt buộc mọi BOLA phải trả 404; lựa chọn tùy API contract và yêu cầu che giấu tồn tại. Quan trọng là **không trả dữ liệu hoặc side effect trái quyền**.
+There is no rigid rule that all BOLA must return 404; the choice depends on API contract and existence-hiding requirements. What matters is **never returning unauthorized data or side effects**.
 
-### 7.1. Tránh side channels từ response
+### 7.1. Avoiding Response Side Channels
 
-Nếu người dùng không có quyền biết resource tồn tại, response khác nhau giữa “không tồn tại” và “tồn tại nhưng không có quyền” có thể gây **enumeration**. Phải cân nhắc thống nhất thông báo/response shape, thời gian xử lý khi khả thi, rate limit và nội dung audit.
+When users lack permission to know a resource exists, differing responses between "does not exist" and "exists but forbidden" can allow **enumeration**. Consider uniform messages/response shapes, consistent processing times where feasible, rate limits, and clean auditing.
 
-Không cần khẳng định mọi endpoint đạt constant-time; cần giảm tín hiệu lộ thông tin **theo mức rủi ro**, đặc biệt với object ID tuần tự hoặc tính năng tìm kiếm.
+Every endpoint does not have to achieve strict constant time; mitigate disclosure signals **proportionally to risk**, especially with sequential object IDs or search features.
 
-## 8. Ví dụ TypeScript: đọc một document với kiểm tra object-level
+## 8. TypeScript Example: Reading a Document with Object-Level Checks
 
-Giả sử API **GET /api/documents/:documentId** chỉ trả thông tin tóm tắt khi principal thật sự có quyền đọc đối tượng. ID có thể là UUID hoặc mã tuần tự; **cùng một policy phải hoạt động với cả hai**.
+Suppose **GET /api/documents/:documentId** returns summary details only when the principal genuinely holds permission to read the object. IDs may be UUIDs or sequential codes; **the exact same policy must work for both**.
 
-### 8.1. Kiểu dữ liệu và trust boundary
+### 8.1. Data Types and Trust Boundaries
 
 ~~~typescript
 type Decision =
@@ -373,11 +373,11 @@ type DocumentView = {
 };
 
 interface TrustedDocumentRepository {
-  // Chỉ lấy metadata cần cho authorization.
+  // Fetches only metadata needed for authorization.
   loadMetadataById(id: string): Promise<DocumentMetadata | null>;
 
-  // Ràng buộc document ID, tenant và version đã xác minh.
-  // Chỉ chọn field của read_summary projection.
+  // Constrains document ID, verified tenant, and version.
+  // Selects only fields in the read_summary projection.
   loadReadProjection(
     id: string, tenantId: string, expectedVersion: number
   ): Promise<DocumentView | null>;
@@ -392,9 +392,9 @@ interface TrustedAuthorization {
 }
 ~~~
 
-Chữ **Verified/Trusted** trong tên kiểu là hợp đồng lập trình, không tự bảo đảm dữ liệu runtime an toàn. Identity adapter và repository phải kiểm tra nguồn, trạng thái principal/tenant, resource metadata, policy version và grants đáng tin.
+Words like **Verified/Trusted** in type names are programming contracts, not runtime guarantees of safety. Identity adapters and repositories must verify source, principal/tenant status, resource metadata, policy version, and trusted grants.
 
-### 8.2. PEP cho đường đọc
+### 8.2. PEP for the Read Path
 
 ~~~typescript
 async function getDocumentSummary(
@@ -405,13 +405,13 @@ async function getDocumentSummary(
 ): Promise<DocumentView | null> {
   if (!principal.active) return null;
 
-  // Chỉ là kiểm tra cú pháp/độ dài; KHÔNG phải authorization.
+  // Syntax/length validation only; NOT authorization.
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(requestedId)) return null;
 
   const doc = await repo.loadMetadataById(requestedId);
   if (doc === null || doc.deleted) return null;
 
-  // Tenant thật đến từ metadata của database.
+  // Real tenant comes from database metadata.
   if (doc.tenantId !== principal.activeTenantId) return null;
 
   const decision = await authz.check(
@@ -425,28 +425,28 @@ async function getDocumentSummary(
 }
 ~~~
 
-**Điểm bảo vệ:**
+**Protections:**
 
-1. Client chỉ chọn **requestedId**; không gửi principal, owner, action hoặc tenant như bằng chứng cấp quyền.
-2. Regex không chứng minh quyền: nó chỉ hạn chế định dạng ID mà endpoint chấp nhận.
-3. Server tải **tenant và metadata thật** từ nguồn có thẩm quyền.
-4. **Document.read_summary** phải được PDP đánh giá trên đúng resource. DENY, NOT_APPLICABLE và INDETERMINATE đều không trả dữ liệu.
-5. Repository chỉ trả **DocumentView** thay vì raw ORM entity.
-6. Việc dùng expectedVersion giúp phát hiện một số resource races; không tự giải quyết thay đổi ACL/role ở hệ thống khác.
+1. Client chooses only **requestedId**; never supplies principal, owner, action, or tenant as permission proof.
+2. Regex does not prove permission: it only limits ID formats accepted by the endpoint.
+3. Server loads **real tenant and metadata** from an authoritative source.
+4. **document.read_summary** must be evaluated by the PDP on the exact resource. DENY, NOT_APPLICABLE, and INDETERMINATE never return data.
+5. Repository returns only **DocumentView** instead of a raw ORM entity.
+6. Using `expectedVersion` detects certain resource races; it does not by itself address ACL/role changes in other systems.
 
-**Production còn cần:** identity/session verification, PDP kiểm tra tenant membership và role/ACL/ABAC/ReBAC, xử lý exception fail closed, audit, response 403/404 phù hợp, data classification và cache freshness. Nếu audit là obligation bắt buộc, phải đảm bảo nghĩa vụ này qua một cơ chế bền vững trước khi coi request là hoàn tất.
+**Production also requires:** identity/session verification, PDP checking tenant membership and role/ACL/ABAC/ReBAC, fail-closed exception handling, auditing, proper 403/404 responses, data classification, and cache freshness. If auditing is a mandatory obligation, guarantee it via a durable mechanism before treating the request as complete.
 
-### 8.3. Ví dụ sai cần tránh
+### 8.3. Bad Example to Avoid
 
 ~~~typescript
-// SAI: UUID hợp lệ không chứng minh người gọi được đọc row.
+// WRONG: a valid UUID does not prove the caller can read the row.
 async function getDocumentUnsafe(id: string) {
   if (!looksLikeUuid(id)) throw new Error("bad_id");
   return database.document.findUnique({ where: { id } });
 }
 ~~~
 
-Quy trình đúng:
+Proper sequence:
 
 ~~~text
 Authenticate principal
@@ -457,11 +457,11 @@ Authenticate principal
   -> authorized read projection + audit
 ~~~
 
-## 9. Ví dụ TypeScript: mutation phải phân quyền và chống race
+## 9. TypeScript Example: Mutations Must Enforce Authorization and Prevent Races
 
-Endpoint **PATCH /api/documents/:documentId** cũng có thể bị BOLA nếu UPDATE theo ID mà không xét người gọi có được sửa chính document ấy hay không.
+**PATCH /api/documents/:documentId** can also suffer from BOLA if updating by ID without checking whether the caller may edit that exact document.
 
-### 9.1. Schema và service cho action riêng
+### 9.1. Schema and Service for a Dedicated Action
 
 ~~~typescript
 type TitlePatch = { title: string };
@@ -469,7 +469,7 @@ type TitlePatch = { title: string };
 interface TrustedMutationRepository {
   loadMetadataById(id: string): Promise<DocumentMetadata | null>;
 
-  // Transaction / conditional UPDATE thực sự, không chỉ so ở app.
+  // Actual transaction / conditional UPDATE, not just app-level compare.
   updateTitleIfVersion(
     id: string,
     tenantId: string,
@@ -535,44 +535,44 @@ async function updateDocumentTitle(
 }
 ~~~
 
-**Vì sao chưa thể copy thẳng vào production?**
+**Why can this not be copied straight into production?**
 
-- **parseTitlePatch** minh họa chống mass assignment cho một trường, chặn payload chứa **tenantId, ownerUserId, projectId, role**. Mỗi thuộc tính nhạy cảm cần action/permission và workflow riêng.
-- **updateTitleIfVersion** phải thực thi ràng buộc ID + tenant + expectedVersion tại DB; trả **committed** chỉ khi transaction thực sự commit.
-- **authz.check** phải xác minh action update trên đúng object và grant còn hiệu lực, không tái dùng permission document.read_summary.
-- Một version document có thể không đổi khi membership hoặc ACL trong service khác bị revoke. Cần cơ chế freshness/revision phù hợp với cam kết quyền tại commit.
-- Phải audit decision và commit outcome; exception từ PDP không được catch rồi cho phép.
-- Chữ ký hàm không bảo đảm input principal đáng tin. PEP phải nhận principal từ identity adapter đã xác minh, action cố định theo endpoint.
-- Validation cần giới hạn request size và schema runtime đầy đủ.
-- Phần mềm phải kiểm tra cả các đường update khác, kể cả GraphQL mutation, batch và admin tooling.
+- **parseTitlePatch** illustrates single-field anti-mass-assignment, rejecting **tenantId, ownerUserId, projectId, role**. Each sensitive attribute needs its own action/permission and workflow.
+- **updateTitleIfVersion** must enforce ID + tenant + expectedVersion constraints in the DB; return **committed** only when the transaction actually commits.
+- **authz.check** must verify the update action on the exact object with an active grant, never reusing `document.read_summary`.
+- Document version may not change when membership or ACLs in another service are revoked. Freshness/revision mechanisms matching commit-time permission guarantees are required.
+- Decision and commit outcomes must be audited; PDP exceptions must never be caught and permitted.
+- Function signatures do not guarantee `principal` is trustworthy. The PEP must receive principal from a verified identity adapter, with action fixed per endpoint.
+- Validation needs request size limits and complete runtime schemas.
+- Software must cover other update paths too, including GraphQL mutations, batches, and admin tooling.
 
-### 9.2. TOCTOU không biến mất nhờ UUID
+### 9.2. TOCTOU Does Not Vanish Because of UUIDs
 
 ~~~text
-t0  An là editor của doc-81.
-t1  PDP trả PERMIT document.update_title.
-t2  Owner gỡ An khỏi ACL editor.
-t3  API vẫn UPDATE theo kết quả PERMIT t1.
+t0  An is an editor of doc-81.
+t1  PDP returns PERMIT document.update_title.
+t2  Owner removes An from editor ACL.
+t3  API still runs UPDATE based on t1's PERMIT.
 ~~~
 
-Nếu ACL nằm trong dịch vụ khác, document.version không tự phản ánh thay đổi quyền. Cần xác định SLA thu hồi quyền và thiết kế transaction/authorization epoch/recheck có bảo đảm nhất quán tương ứng.
+If ACLs live in another service, `document.version` does not automatically reflect permission changes. Define the revocation SLA and design transactions/authorization epochs/re-checks providing matching consistency.
 
-**Gọi PDP thêm một lần không tự loại bỏ race** nếu permission vẫn có thể đổi sau lần check cuối và trước commit. Đừng tuyên bố revoke tức thời khi hệ thống chỉ bảo đảm eventual consistency.
+**Calling the PDP one more time does not eliminate races** if permissions can still change after the last check and before commit. Never claim instant revocation when the system guarantees only eventual consistency.
 
-## 10. PostgreSQL: truy vấn phải giới hạn theo quyền, không chỉ ID
+## 10. PostgreSQL: Queries Must Constrain by Permission, Not Only ID
 
-### 10.1. Truy vấn không an toàn nếu đứng một mình
+### 10.1. Unsafe Query Standalone
 
 ~~~sql
--- SAI cho endpoint cần bảo vệ object:
+-- WRONG for endpoints protecting object access:
 SELECT id, tenant_id, title, private_note
 FROM documents
 WHERE id = $1;
 ~~~
 
-### 10.2. Ví dụ owner/direct ACL cho action đọc tóm tắt
+### 10.2. Owner/Direct-ACL Example for Summary Read
 
-Giả sử ứng dụng có:
+Suppose the application has:
 
 ~~~text
 documents(id, tenant_id, project_id, owner_user_id,
@@ -582,12 +582,12 @@ document_grants(tenant_id, document_id, principal_id,
                 action, active, expires_at)
 ~~~
 
-Một truy vấn ví dụ:
+An example query:
 
 ~~~sql
--- $1 = document ID client yêu cầu
--- $2 = verified user ID từ session server
--- $3 = verified tenant ID của session/request
+-- $1 = client-requested document ID
+-- $2 = verified user ID from server session
+-- $3 = verified tenant ID of session/request
 SELECT d.id, d.title, d.updated_at
 FROM documents AS d
 WHERE d.id = $1
@@ -616,23 +616,23 @@ WHERE d.id = $1
   );
 ~~~
 
-Giải thích:
+Explanation:
 
-1. ID chỉ **chọn object**, còn tenant membership và owner/ACL là căn cứ quyền trong **mô hình ví dụ**.
-2. Điều kiện tenant lấy theo **row thật**, không suy từ chuỗi ID.
-3. Chỉ trả các trường tóm tắt; không lấy **private_note**.
-4. Principal không có grant hợp lệ dù biết ID sẽ không nhận row.
+1. ID only **selects the object**, while tenant membership and owner/ACL ground permission in this **example model**.
+2. Tenant condition matches the **real row**, not inferred from the ID string.
+3. Returns only summary fields; omits **private_note**.
+4. Principals lacking a valid grant receive no row even when knowing the ID.
 
-**Giới hạn:** SQL không diễn tả hết role hierarchy, group, ReBAC, DENY, ABAC classification, suspended account, nested scope hoặc cross-tenant sharing. Việc owner có thể đọc tài liệu cũng là lựa chọn policy riêng. Không dùng trực tiếp làm authorization engine tổng quát.
+**Limits:** SQL cannot easily express full role hierarchies, groups, ReBAC, DENY rules, ABAC classification, suspended accounts, nested scopes, or cross-tenant sharing. Letting owners read documents is also a specific policy choice. Never use it directly as a general-purpose authorization engine.
 
-### 10.3. Conditional update
+### 10.3. Conditional Update
 
 ~~~sql
 -- $1 = document ID
 -- $2 = verified tenant ID
 -- $3 = expected document version
 -- $4 = validated title
--- PEP/PDP PHẢI cấp PERMIT document.update_title trên object thật.
+-- PEP/PDP MUST have granted PERMIT document.update_title on the real object.
 
 UPDATE documents AS d
 SET title = $4,
@@ -644,57 +644,57 @@ WHERE d.id = $1
 RETURNING d.id, d.tenant_id, d.version;
 ~~~
 
-Phải xác minh **UPDATE trả đúng một row**, dùng transaction và audit đúng outcome. Điều kiện tenant/version **không tự xác minh editor grant**. Nếu mô hình đơn giản và quyền cùng database, có thể đưa predicate grant vào UPDATE với locking/transaction phù hợp. Nếu quyền ở dịch vụ khác, cần xử lý TOCTOU tương ứng.
+Verify **UPDATE returns exactly one row**, use transactions, and audit the actual outcome. Tenant/version predicates **do not verify the editor grant themselves**. When the model is simple and permissions share the same database, grant predicates can be placed directly in `UPDATE` with suitable locking/transactions. When permissions live in another service, handle TOCTOU accordingly.
 
-### 10.4. Row-Level Security (RLS) là defense in depth
+### 10.4. Row-Level Security (RLS) as Defense in Depth
 
-RLS có thể giúp giới hạn row ở database, nhưng nếu mọi API request dùng cùng một **database service principal** mà không xác minh danh tính ứng dụng một cách đáng tin, RLS không tự biết user thực.
+RLS can constrain rows in the database, yet if every API request shares a single **database service principal** without reliably binding application identity, RLS does not automatically know the real user.
 
-Cần kiểm tra trusted tenant/user context, transaction boundaries, database roles bypass RLS, quyền table owner, hiệu lực của policy và cơ chế field-level projection. **RLS bổ trợ application authorization, không thay thế một cách mù quáng các kiểm tra nghiệp vụ ở server.**
+Verify trusted tenant/user context, transaction boundaries, database roles with `BYPASSRLS`, table-owner privileges, policy effectiveness, and field-level projections. **RLS complements application authorization; it never blindly replaces server-side business checks.**
 
-## 11. Ba lớp phòng vệ không thể thay thế nhau
+## 11. Complementary Defense Layers Do Not Replace One Another
 
-| Biện pháp | Giá trị chính | Không thay thế |
+| Control | Primary Value | Does Not Replace |
 | --- | --- | --- |
-| ID khó đoán | Giảm khả năng quét và tiết lộ thứ tự ID | Per-object permission |
-| Authentication | Biết actor là ai | Authorization trên từng object |
-| Authorization | Xác định actor có làm action trên resource không | Input validation, rate limit, data integrity |
-| Input validation | Bảo vệ parser, kiểu dữ liệu, độ dài | Tenant/ACL/RBAC check |
-| Tenant scope/RLS | Giảm cross-tenant reach | Project/object permission nếu policy yêu cầu |
-| Rate limiting | Giảm brute-force, enumeration, DoS | DENY với ID đã bị lộ |
-| Data minimization | Tránh trả field ngoài nhu cầu/quyền | Chứng minh quyền trên row |
-| Audit/monitoring | Phát hiện và điều tra | Ngăn side effect trái quyền |
+| Hard-to-guess ID | Reduces scanning and sequence leakage | Per-object permissions |
+| Authentication | Identifies who the actor is | Per-object authorization |
+| Authorization | Decides whether actor can run action on resource | Input validation, rate limiting, data integrity |
+| Input validation | Protects parsers, types, lengths | Tenant/ACL/RBAC checks |
+| Tenant scope/RLS | Reduces cross-tenant reach | Project/object permissions when policy requires |
+| Rate limiting | Slows brute-force, enumeration, DoS | DENY on already-exposed IDs |
+| Data minimization | Avoids returning unrequired/unauthorized fields | Proving row-level access |
+| Audit/monitoring | Detection and investigation | Blocking unauthorized side effects |
 
-Một ứng dụng có UUIDv4 ngẫu nhiên, JWT hợp lệ, rate limiting và WAF **vẫn có thể bị BOLA** nếu route trả object theo ID mà không kiểm tra quyền trên chính object đó.
+An application with random UUIDv4s, valid JWTs, rate limiting, and a WAF **can still suffer from BOLA** if a route returns an object by ID without checking permissions on that object.
 
-## 12. Resource ID khác bearer capability và signed URL
+## 12. Resource IDs Differ from Bearer Capabilities and Signed URLs
 
-Có một trường hợp cần phân biệt: một hệ thống **cố ý phát hành bearer capability** để cho phép người nhận truy cập tài nguyên theo một scope xác định mà không dùng đăng nhập thông thường.
+One case must be clearly separated: a system **intentionally issuing a bearer capability** so recipients access a resource within a defined scope without ordinary login.
 
-Ví dụ:
+For example:
 
 ~~~text
 https://files.example/download?token=<opaque-capability>
 ~~~
 
-Điều này **không chứng minh “ID ngẫu nhiên là authorization”**. Capability là **credential được phát hành có thẩm quyền**, có ngữ nghĩa cấp quyền rõ. Nó chỉ có hiệu lực sau khi server xác minh credential đúng scope và policy.
+This **does not prove "random IDs are authorization."** A capability is an **authoritatively issued credential** with explicit permission semantics. It takes effect only after the server verifies the credential against scope and policy.
 
-### 12.1. So sánh hai loại
+### 12.1. Comparing the Two
 
-| Thuộc tính | Resource ID thuần | Bearer capability có thiết kế |
+| Attribute | Plain Resource ID | Purpose-Built Bearer Capability |
 | --- | --- | --- |
-| Mục đích | Chỉ ra object nào | Bằng chứng một quyền đã được cấp |
-| Xuất hiện trong URL/log | Thường là locator, không nên coi bí mật | Bí mật có thể bị lợi dụng nếu lộ |
-| Có action scope | Không mặc định | Phải chỉ rõ action được phép |
-| Có expiry/revocation | Không mặc định | Nên hỗ trợ theo rủi ro |
-| Có recipient/session binding | Không mặc định | Có thể bind khi cần |
-| Cấp phát theo policy | Không bắt buộc | Phải kiểm tra người tạo link có quyền |
-| Kiểm tra khi sử dụng | Object permission | Validity/scope/expiry và các ràng buộc của capability |
-| Biết một object ID khác | Không tạo PERMIT | Không có credential tương ứng thì DENY |
+| Purpose | Indicates which object | Proof that an access right was granted |
+| Appearance in URLs/logs | Usually a locator, should not be treated as secret | Secret that can be abused if leaked |
+| Action scope | None by default | Must explicitly specify allowed action |
+| Expiry/revocation | None by default | Should be supported per risk |
+| Recipient/session binding | None by default | Can be bound when required |
+| Issuance policy | Not required | Must verify link creator has share permission |
+| Check on use | Object permission | Validity/scope/expiry and capability constraints |
+| Knowing another object ID | Creates no PERMIT | Missing matching credential => DENY |
 
-**UUID của primary key không nên ngầm trở thành public bearer capability chỉ vì nó khó đoán.**
+**Primary-key UUIDs should never silently become public bearer capabilities simply because they are hard to guess.**
 
-### 12.2. Ví dụ capability được quản lý
+### 12.2. Example Managed Capability
 
 ~~~json
 {
@@ -712,40 +712,40 @@ https://files.example/download?token=<opaque-capability>
 }
 ~~~
 
-Đây là **bản ghi thuộc phía server**, không phải token JSON do client được sửa. Nếu token được ký, phải xác minh integrity, issuer, audience và expiry; nếu token là chuỗi ngẫu nhiên, phải sinh bằng CSPRNG và bảo vệ như secret.
+This is a **server-side record**, not a client-editable JSON token. If signed, verify integrity, issuer, audience, and expiry; if an opaque random string, generate with a CSPRNG and protect like a secret.
 
-Điều kiện sử dụng:
+Usage requirements:
 
-1. Actor phát hành có permission **document.share** với đúng object/tenant, không chỉ document.read.
-2. Token có **action/resource/expiry/use-count** và ràng buộc context được định nghĩa.
-3. Người sở hữu một **bearer token hợp lệ** có thể dùng quyền trong phạm vi nó cho phép, trừ khi hệ thống yêu cầu thêm recipient/session binding.
-4. Một link one-time phải **check và consume atomically**, tránh hai request cùng dùng.
-5. Có cách revoke và TTL/revalidation/cache management rõ.
-6. Không đưa token vào logs, referrer, telemetry, chat hoặc URL analytics không phù hợp.
-7. Revoke link **không thể thu hồi dữ liệu đã được tải/copy**.
-8. Nếu CDN/cache đang lưu file, phải xét thời hạn và policy truy cập của bản cache.
+1. Issuing actor holds **document.share** on that exact object/tenant, not just `document.read`.
+2. Token carries **action/resource/expiry/use-count** and defined context constraints.
+3. Anyone holding a **valid bearer token** may exercise its scoped rights, unless the system additionally enforces recipient/session binding.
+4. One-time links must **check and consume atomically**, preventing concurrent duplicate uses.
+5. Clear revocation and TTL/revalidation/cache-control mechanisms exist.
+6. Never leak tokens into logs, referrers, telemetry, chats, or improper URL analytics.
+7. Revoking a link **cannot recall data already downloaded/copied**.
+8. If CDNs/caches store the file, account for cache expiry and access policies.
 
-### 12.3. “Anyone with the link” là một quyết định policy
+### 12.3. "Anyone with the Link" Is a Policy Decision
 
-Một ứng dụng có thể cho phép **anyone with link** tải tài liệu. Khi đó việc **sở hữu một capability được cấp rõ** là phương thức authorization mà sản phẩm chủ ý thiết kế.
+An application may allow **anyone with the link** to download a document. In that case, **possessing an explicitly granted capability** is the authorization mechanism the product deliberately designed.
 
-Khác biệt:
+The difference:
 
 ~~~text
-Không an toàn:
-  client biết documentId -> server mặc định PERMIT.
+Unsafe:
+  client knows documentId -> server defaults to PERMIT.
 
-Thiết kế có chủ đích:
-  actor có document.share -> tạo capability cho document.download
-  -> server kiểm tra token, expiry, action, resource và revoke
-  -> trả projection/file theo scope được cấp.
+Intentional design:
+  actor has document.share -> creates capability for document.download
+  -> server verifies token, expiry, action, resource, and revocation
+  -> returns projection/file per granted scope.
 ~~~
 
-Không nên tái sử dụng ID chính làm secret cấp quyền nếu ứng dụng cần xoay/thu hồi link mà không đổi identity của resource.
+Never reuse primary IDs as permission-granting secrets if the app needs to rotate/revoke links without changing resource identities.
 
-## 13. GraphQL, REST nested endpoint và DataLoader
+## 13. GraphQL, Nested REST Endpoints, and DataLoaders
 
-GraphQL cho phép tham chiếu object qua ID, sau đó truy cập các quan hệ lồng nhau:
+GraphQL allows referencing an object by ID and traversing nested relationships:
 
 ~~~graphql
 query ShowDocuments {
@@ -767,30 +767,30 @@ query ShowDocuments {
 }
 ~~~
 
-Bảo vệ tại resolver **document** chưa đủ nếu resolver **owner.privateEmail** hoặc **project.documents** dùng ID để đọc resource liên quan mà không xét permission trên object đích.
+Protecting the **document** resolver is not enough if **owner.privateEmail** or **project.documents** uses IDs to load related resources without checking permissions on target objects.
 
-### 13.1. Nested path là bước authorization mới
+### 13.1. Nested Paths Are New Authorization Steps
 
-Ví dụ:
+Example:
 
 ~~~text
-user được đọc document doc-81.
-doc-81.owner là usr-binh.
-user không có quyền đọc privateEmail của usr-binh.
+user can read document doc-81.
+doc-81.owner is usr-binh.
+user lacks permission to read usr-binh's privateEmail.
 
-document.title -> có thể PERMIT
-owner.privateEmail -> DENY/omit theo field policy
+document.title -> may PERMIT
+owner.privateEmail -> DENY/omit per field policy
 ~~~
 
-Owner ID và relation không tự cấp quyền xem toàn bộ profile của owner. Khi resolver đi sang document khác, phải xét lại object/tenant/action thích hợp.
+Owner IDs and relations do not automatically grant access to the owner's full profile. When resolvers traverse to other documents, re-evaluate object/tenant/action rules.
 
-### 13.2. Alias, fragment và DataLoader
+### 13.2. Aliases, Fragments, and DataLoaders
 
-GraphQL alias/fragment có thể đưa cùng field vào nhiều đường đọc; guard phải gắn đúng **principal, action, resource** chứ không phụ thuộc alias hiển thị.
+GraphQL aliases/fragments can request the same field through multiple paths; guards must bind to **principal, action, and resource**, never display aliases.
 
-DataLoader nên có scope phù hợp với request/actor, hoặc cache có policy-aware isolation. Shared DataLoader trả raw entity được load bởi user đặc quyền có thể làm lộ private fields cho một request khác.
+DataLoaders must be scoped to the request/actor, or use policy-aware cache isolation. A shared DataLoader returning raw entities loaded for a privileged user can leak private fields to another request.
 
-### 13.3. Nested mutation
+### 13.3. Nested Mutations
 
 ~~~graphql
 mutation {
@@ -803,11 +803,11 @@ mutation {
 }
 ~~~
 
-Phải kiểm tra document thật, project nguồn, project đích, **document.move** permission, tenant, quan hệ cha–con và trạng thái hiện hành. Chỉ kiểm tra destinationProjectId có dạng UUID hoặc actor được xem project đích là không đủ.
+Verify the real document, source project, destination project, **document.move** permission, tenant, parent–child relations, and current state. Checking only that `destinationProjectId` is a valid UUID or that the actor can view the destination project is insufficient.
 
-## 14. List, search, pagination và filtering
+## 14. List, Search, Pagination, and Filtering
 
-Các API dưới đây đều nhận ID hoặc context từ client:
+All of these APIs accept IDs or context from the client:
 
 ~~~http
 GET /api/documents?projectId=project-7
@@ -816,22 +816,22 @@ GET /api/documents?sortBy=createdAt
 GET /api/documents?cursor=<opaque-value>
 ~~~
 
-Rủi ro:
+Risks:
 
-- Đổi projectId sang project khác.
-- Đổi ownerId rồi xem tài liệu không thuộc quyền.
-- Query trả row ngoài tenant nhưng UI chỉ ẩn nút Open.
-- Search snippet/title chứa nội dung không được phép xem.
-- Count/facets/aggregates làm lộ sự tồn tại hoặc phân loại dữ liệu.
-- Dùng pagination cursor của user khác; server lầm tưởng cursor là permission.
+- Swapping `projectId` to another project.
+- Swapping `ownerId` to view unowned documents.
+- Query returning out-of-tenant rows while the UI merely hides the Open button.
+- Search snippets/titles exposing unauthorized content.
+- Counts/facets/aggregates revealing existence or classification.
+- Reusing another user's pagination cursor; server mistakenly treats cursor as permission.
 
-**Cursor chỉ là trạng thái phân trang, không tự cấp quyền trên các row tiếp theo**. Ngay cả cursor được ký để chống sửa vẫn không thay kiểm tra object và field permission.
+**Cursors represent pagination state, never permission on subsequent rows.** Even a tamper-signed cursor does not replace object and field checks.
 
-### 14.1. Luồng tìm kiếm an toàn
+### 14.1. Secure Search Flow
 
 ~~~text
 Verify principal/action
-  -> apply tenant and allowed project/object constraints
+  -> apply tenant and permitted project/object constraints
   -> query authorized candidate set
   -> reauthorize per object when required
   -> apply permitted field projection
@@ -839,9 +839,9 @@ Verify principal/action
   -> return results
 ~~~
 
-Nếu search index không thể thực thi đầy đủ ACL/ABAC, có thể prefilter theo tenant rồi **reauthorize candidates**. Cẩn thận: totalHits, facets hoặc pagination metadata vẫn có thể lộ thông tin trước bước lọc.
+If a search index cannot express full ACL/ABAC rules, prefilter by tenant and **reauthorize candidates**. Beware: `totalHits`, facets, or pagination metadata can still leak data prior to filtering.
 
-### 14.2. Export và batch
+### 14.2. Exports and Batches
 
 ~~~http
 POST /api/documents/export
@@ -856,31 +856,31 @@ Content-Type: application/json
 }
 ~~~
 
-Không kiểm tra document đầu rồi cho cả mảng. Cần:
+Do not check only the first document and allow the whole array. Require:
 
-1. Quyền **document.export** phù hợp, khác read.
-2. Tenant, owner/grant và policy **cho từng document thật**.
-3. Field/projection được phép đưa vào file.
-4. Destination, người nhận, TTL, signed download URL và audit.
-5. Semantics atomic hoặc partial theo API contract.
-6. Quyền tại thời điểm worker xử lý hoặc scoped delegation hợp lệ.
+1. Proper **document.export** permission, distinct from read.
+2. Tenant, owner/grant, and policy **for each real document**.
+3. Fields/projections permitted in the export file.
+4. Destination, recipient, TTL, signed download URL, and audit.
+5. Atomic or partial semantics per API contract.
+6. Valid permissions when the worker processes or via valid scoped delegation.
 
-**PERMIT cho doc-81 không tự áp dụng cho doc-82 hay doc-south-99.**
+**A PERMIT for `doc-81` never transfers to `doc-82` or `doc-south-99`.**
 
-## 15. Job bất đồng bộ và service principal có quyền rộng
+## 15. Asynchronous Jobs and Over-Privileged Service Principals
 
-Một lỗi BOLA có thể diễn ra muộn hơn request gốc:
+A BOLA bug can trigger later than the originating request:
 
 ~~~text
-t0  User An đưa document IDs vào một yêu cầu export.
-t1  API chỉ xác thực An rồi enqueue job.
-t2  Worker svc-report có quyền DB rộng nhận ID list.
-t3  Job chạy sau 20 phút và xuất mọi resource ID.
+t0  User An supplies document IDs to an export request.
+t1  API only authenticates An and enqueues job.
+t2  Worker svc-report with broad DB rights receives ID list.
+t3  Job runs 20 minutes later and exports every resource ID.
 ~~~
 
-Nếu worker dùng quyền kỹ thuật của mình thay cho quyền nghiệp vụ của An, nó trở thành **confused deputy**: service có đặc quyền bị dùng để thực hiện một yêu cầu mà user không được phép.
+If the worker exercises its own technical privileges in place of An's business permissions, it becomes a **confused deputy**: a privileged service tricked into fulfilling an unauthorized user request.
 
-Dữ liệu công việc cần lưu có thẩm quyền, không chỉ các ID:
+Job records must carry authoritative state, not just IDs:
 
 ~~~text
 actorPrincipalId = usr-an
@@ -892,17 +892,17 @@ delegatedScope = specific actions/resources/time
 authorizationPolicyVersion = known revision
 ~~~
 
-Tại thời điểm xử lý, worker phải tuân theo một trong những hợp đồng được định nghĩa:
+At execution time, the worker must follow a defined contract:
 
-- **Reauthorize at execution:** kiểm lại quyền actor hiện hành cho action/resource thật.
-- **Scoped delegation:** dùng ủy quyền được cấp trước có integrity, scope, thời hạn và quy tắc revoke rõ.
-- **System-purpose workflow:** dùng quyền hệ thống riêng cho tác vụ hệ thống thực, không trả kết quả cho người dùng ngoài quyền.
+- **Reauthorize at execution:** re-check actor's current permissions for the real action/resource.
+- **Scoped delegation:** use an approved prior delegation with integrity, scope, expiry, and explicit revocation rules.
+- **System-purpose workflow:** use dedicated system privileges for genuine system tasks without returning unauthorized results to users.
 
-Không được tin bất kỳ ID nào trong queue chỉ vì “API đã enqueue rồi”; cần xác minh message provenance/integrity, scope và freshness ở điểm thực thi.
+Never trust any ID in a queue simply because "the API already enqueued it"; verify message provenance/integrity, scope, and freshness at execution.
 
-### 15.1. Tác vụ download file
+### 15.1. File Download Tasks
 
-Một file được lưu trong object storage có thể dùng object key dài, khó đoán. Nhưng nếu API tải file chỉ nhận key và gọi storage với credential service:
+A file in object storage may have a long, unpredictable object key. Yet if the download API takes a key and calls storage with service credentials:
 
 ~~~text
 GET /api/files/<opaque-storage-key>
@@ -910,23 +910,23 @@ GET /api/files/<opaque-storage-key>
   -> streams object without checking user/resource/tenant
 ~~~
 
-thì đó vẫn là BOLA. Server phải ánh xạ storage key tới record/tenant có thẩm quyền và kiểm tra **file.read** trên resource, hoặc có capability download được phát đúng policy. Không được coi storage key là proof-of-access.
+that is still BOLA. The server must map the storage key to an authoritative record/tenant and check **file.read** on the resource, or require a properly issued download capability. Never treat a storage key as proof of access.
 
-### 15.2. Retry không bỏ qua kiểm tra quyền
+### 15.2. Retries Do Not Skip Permission Checks
 
-Một job từng có PERMIT ở lần đầu có thể retry sau khi user bị revoke hoặc file chuyển tenant. Retry phải tuân theo chính sách quyền tại thời điểm thực thi hoặc delegation còn hiệu lực; không tự dùng success từ attempt cũ làm giấy phép vô hạn.
+A job Permitted on its first attempt might retry after the user's access was revoked or the file changed tenants. Retries must follow execution-time authorization policy or still-valid delegation; never treat an earlier attempt's success as a permanent license.
 
-## 16. Cache, CDN và authorization freshness
+## 16. Caches, CDNs, and Authorization Freshness
 
-Một cache key quá rộng:
+An overly broad cache key:
 
 ~~~text
 cache["doc-81"] = {title, private_note, owner_id}
 ~~~
 
-có thể khiến response giàu quyền của owner bị trả cho viewer hoặc tenant khác. Ngay cả khi **doc-81** là ID rất khó đoán, việc cache key chỉ chứa ID vẫn bỏ qua actor/permission.
+can serve an owner's privileged response to a viewer or another tenant. Even when **doc-81** is highly unpredictable, keying solely on ID bypasses actor/permission checks.
 
-Các yếu tố cần cân nhắc để ràng buộc cache hoặc revalidate:
+Dimensions to bind or revalidate against:
 
 ~~~text
 principalId, effectivePrincipalId, action,
@@ -935,33 +935,33 @@ resourceVersion, policyVersion,
 grantRevision, membershipEpoch, relevantABACContext
 ~~~
 
-Không phải mọi yếu tố phải được nối thành một key literal, nhưng **mọi đầu vào ảnh hưởng đến PERMIT** phải được bảo vệ trước tái sử dụng kết quả.
+Not every factor must be concatenated into one literal key, yet **every input affecting PERMIT** must be protected against stale reuse.
 
-### 16.1. CDN và HTTP cache
+### 16.1. CDNs and HTTP Caching
 
-Với dữ liệu cá nhân hóa, cần chọn **private/no-store** khi phù hợp; nếu cache công khai, phải có chính sách authorization cho chính nội dung đó. Không đẩy response private lên CDN public chỉ vì URL là UUID.
+For personalized data, choose **private/no-store** where appropriate; if publicly cached, apply an authorization policy suited to that exact content. Never push private responses onto a public CDN merely because the URL is a UUID.
 
-Cần kiểm tra Vary semantics, cookie/authentication partitioning, cache-control, TTL và các đường signed URL. CDN hoặc reverse proxy không được làm mất tenant/subject context.
+Check `Vary` semantics, cookie/authentication partitioning, `Cache-Control`, TTLs, and signed URL paths. CDNs or reverse proxies must never drop tenant/subject context.
 
-### 16.2. Revocation và stale PERMIT
+### 16.2. Revocation and Stale PERMITs
 
-Sau khi user mất group membership, owner chuyển, document bị khóa hoặc classification đổi, PERMIT cũ có thể còn trong PDP/PEP cache.
+After a user loses group membership, ownership transfers, a document locks, or classification changes, an old PERMIT may linger in PDP/PEP caches.
 
-Có thể dùng:
+Mitigations:
 
-- TTL phù hợp mức rủi ro.
-- Event invalidation có outbox/retry.
-- Authz/tenant/grant revision hoặc epoch.
-- Online PDP check cho action nhạy cảm.
-- Reconciliation và giám sát propagation lag.
+- Risk-appropriate TTLs.
+- Event-driven invalidation with outbox/retries.
+- Authz/tenant/grant revisions or epochs.
+- Online PDP checks for sensitive actions.
+- Reconciliation and monitoring propagation lag.
 
-**Cache key đúng không đồng nghĩa thu hồi quyền tức thì.** Phải mô tả và đo được SLA thực tế, đặc biệt với mutation, export và hành động tài chính.
+**A proper cache key does not equal instant revocation.** Document and measure the actual SLA, especially for mutations, exports, and financial actions.
 
-## 17. Rate limiting chống enumeration nhưng không sửa BOLA
+## 17. Rate Limiting Curb Enumeration, Yet Cannot Fix BOLA
 
-Nếu attacker có thể đoán ID tuần tự, họ có thể gửi nhiều request. Rate limiting, query complexity limit, IP/session throttling, chống scraping và error consistency là các biện pháp hỗ trợ.
+If attackers can guess sequential IDs, they can send many requests. Rate limiting, query complexity caps, IP/session throttling, anti-scraping, and consistent errors are helpful defenses.
 
-Tuy nhiên, nếu attacker **đã biết một ID hợp lệ của người khác**, một request duy nhất có thể làm lộ dữ liệu nếu thiếu object authorization. Vì vậy:
+However, if the attacker **already knows one valid ID belonging to someone else**, a single request leaks data without object authorization. Therefore:
 
 ~~~text
 Unpredictable ID + rate limiting + authentication
@@ -971,57 +971,57 @@ Verified actor + action + object + scope + context + DENY rules
   -> authorization decision
 ~~~
 
-**Không đặt ngưỡng request thấp rồi coi đó là giải pháp cho IDOR.** Test phải chứng minh request trái quyền bị chặn **ngay khi ID đã biết chính xác**.
+**Never set a low request threshold and treat it as a fix for IDOR.** Tests must prove unauthorized requests fail **even when the exact ID is known**.
 
-### 17.1. Chặn resource enumeration và side-channel
+### 17.1. Preventing Resource Enumeration and Side Channels
 
-Khi yêu cầu bảo vệ sự tồn tại của resource:
+When resource existence must be protected:
 
-- Không trả lỗi khác nhau tiết lộ “ID này tồn tại” cho user ngoài quyền khi không cần thiết.
-- Hạn chế lộ totalHits, facets, preview, file metadata và thumbnail.
-- Cân nhắc thời gian xử lý/response shape nhất quán theo mức rủi ro.
-- Không ghi raw secrets hay dữ liệu ngoài quyền vào error/log để tiện debug.
-- Theo dõi nhiều denied object IDs liên tiếp hoặc cross-tenant IDs bất thường.
+- Avoid differing error messages revealing "this ID exists" to unauthorized callers unnecessarily.
+- Restrict exposure of `totalHits`, facets, previews, file metadata, and thumbnails.
+- Consider consistent processing times/response shapes proportional to risk.
+- Never log raw secrets or unauthorized data in errors/logs for debugging convenience.
+- Alert on repeated denied object IDs or anomalous cross-tenant IDs.
 
-Không cần tuyên bố xử lý mọi trường hợp trong thời gian hằng số; điều quan trọng là giảm kênh suy diễn có rủi ro, đồng thời **không thay enforcement bằng che giấu**.
+You need not claim strict constant-time execution everywhere; reduce high-risk inference channels while **never substituting hiding for enforcement**.
 
-## 18. Những biến thể của IDOR thường bị bỏ sót
+## 18. Commonly Overlooked IDOR Variants
 
-| Đường truy cập | Tham chiếu do caller kiểm soát | Sai sót dễ gặp | Phải kiểm tra |
+| Access Path | Caller-Controlled Reference | Easy Mistake | What Must Be Checked |
 | --- | --- | --- | --- |
-| **GET detail** | documentId | Chỉ xác thực user và lấy row | document.read đúng object |
-| **PATCH update** | documentId | Chỉ check role editor chung | document.update + scope/status |
-| **DELETE** | fileId | Xóa khi user biết ID | file.delete + retention |
-| **Nested URL** | projectId/documentId | Check projectId nhưng đọc doc bất kỳ | Quan hệ parent thực và child authz |
-| **GraphQL field** | objectId, ownerId | Nested resolver thiếu guard | Permission trên từng resource/field |
-| **Batch** | array ID | Check item đầu hoặc count | Mỗi object + action |
-| **Search** | projectId, ownerId, cursor | Trả raw hit/counter | Discover/filter/projection |
-| **Export** | selected IDs | Worker dùng service credential | Export action, mỗi row/field, delegation |
-| **File storage** | storageKey | Key dài được coi secret | File mapping và authorization/capability |
-| **Webhook** | resourceId trong event | Tin event không được xác minh | Producer provenance và effective authorization |
-| **Admin tooling** | arbitrary userId/objectId | Superuser endpoint thiếu giới hạn | Permission admin đúng tenant/resource |
-| **Owner transfer** | ownerUserId/newOwnerId | Client tự đổi owner bằng PUT | Quyền transfer + target eligibility |
-| **Move/reparent** | folderId/projectId | Gắn vào parent mình có quyền | Quyền nguồn/đích và invariant |
-| **Shared cache** | ID-only key | Response của admin trả cho viewer | Authz-aware caching |
-| **Async retry** | IDs từ queue | Reuse PERMIT đã hết hiệu lực | Freshness/delegated scope |
+| **GET detail** | `documentId` | Authenticate user and fetch row only | `document.read` on exact object |
+| **PATCH update** | `documentId` | Check generic editor role only | `document.update` + scope/status |
+| **DELETE** | `fileId` | Delete whenever user knows ID | `file.delete` + retention |
+| **Nested URL** | `projectId`/`documentId` | Check `projectId` then read any doc | Real parent relation and child authz |
+| **GraphQL field** | `objectId`, `ownerId` | Nested resolver lacks guard | Permission per resource/field |
+| **Batch** | ID array | Check only first item or count | Every object + action |
+| **Search** | `projectId`, `ownerId`, cursor | Return raw hits/counters | Discover/filter/projection |
+| **Export** | selected IDs | Worker uses service credential | Export action, each row/field, delegation |
+| **File storage** | `storageKey` | Long key treated as secret | File mapping and authz/capability |
+| **Webhook** | `resourceId` in event | Trust unverified event | Producer provenance and effective authz |
+| **Admin tooling** | arbitrary `userId`/`objectId` | Superuser endpoint lacks bounds | Tenant/resource-scoped admin permission |
+| **Owner transfer** | `ownerUserId`/`newOwnerId` | Client changes owner via PUT | Transfer permission + target eligibility |
+| **Move/reparent** | `folderId`/`projectId` | Attach to parent caller owns | Source/target permissions and invariants |
+| **Shared cache** | ID-only key | Admin response served to viewer | Authz-aware caching |
+| **Async retry** | IDs from queue | Reuses expired PERMIT | Freshness/delegated scope |
 
-### 18.1. Một ID mới sinh cũng phải được kiểm soát
+### 18.1. Newly Created IDs Must Also Be Controlled
 
-Không chỉ các ID đã tồn tại mới đáng chú ý. Với **POST /projects/:projectId/documents**, caller có thể chọn một project ID thuộc người khác làm parent cho tài liệu mới. Server phải kiểm tra **document.create** trong project đích, tenant và quota/policy, không chỉ xem projectId là UUID hợp lệ.
+Existing IDs are not the only concern. On **POST /projects/:projectId/documents**, a caller may supply someone else's project ID as the parent for a new document. The server must check **document.create** in the target project, tenant, and quota/policy, not merely whether `projectId` is a valid UUID.
 
-Một upload file có thể tạo object mới với **ownerId** hoặc **tenantId** do client gửi. Phải gán metadata chủ sở hữu từ **server-side verified context** và xác minh quyền tạo trong scope, không lấy owner/tenant từ body làm sự thật.
+A file upload can create a new object with client-sent **ownerId** or **tenantId**. Assign owner metadata from **server-side verified context** and verify creation permission in scope, never treating body owner/tenant as truth.
 
-### 18.2. ID dạng slug và ID object tương đương
+### 18.2. Slug IDs and Equivalent Object Identifiers
 
-Một đối tượng đôi khi có cả **internal UUID**, **externalReference**, **slug**, **legacy numeric ID** và **storage key**. Tất cả các đường resolve phải ràng buộc cùng resource/policy.
+An object may simultaneously have an **internal UUID**, **externalReference**, **slug**, **legacy numeric ID**, and **storage key**. Every resolution path must enforce the same resource/policy.
 
-Không chỉ bảo vệ endpoint mới sử dụng UUID trong khi endpoint legacy còn truy cập bằng numeric ID mà thiếu guard. **Đổi cách biểu diễn ID không tự sửa lỗ hổng** nếu mọi alias vẫn có thể dẫn tới cùng object.
+Never protect only the new UUID endpoint while leaving a legacy numeric-ID endpoint unguarded. **Changing ID representation never fixes a vulnerability** if aliases still resolve to the same object.
 
-## 19. Audit: phát hiện truy cập bằng ID trái quyền
+## 19. Auditing: Detecting Unauthorized ID Access
 
-Audit phục vụ kiểm toán và điều tra BOLA mà không tạo thêm kênh tiết lộ dữ liệu.
+Audits support compliance and BOLA investigations without opening a new disclosure channel.
 
-Một record minh họa:
+An illustrative record:
 
 ~~~json
 {
@@ -1041,9 +1041,9 @@ Một record minh họa:
 }
 ~~~
 
-Đây là ví dụ schema nội bộ. Không bắt buộc phải ghi đầy đủ ID nếu metadata resource quá nhạy cảm với mọi nhân viên; có thể băm/giới hạn trường theo mục đích kiểm toán và quyền truy cập log.
+This is an internal schema example. Full IDs need not be visible to all staff if resource metadata is sensitive; hash or restrict fields per audit purpose and log access controls.
 
-### 19.1. Decision khác enforcement và execution
+### 19.1. Decision vs. Enforcement vs. Execution
 
 ~~~text
 PDP decision = DENY
@@ -1051,7 +1051,7 @@ PEP enforcement = blocked
 Business outcome = not_started
 ~~~
 
-khác với:
+differs from:
 
 ~~~text
 PDP decision = PERMIT
@@ -1059,117 +1059,117 @@ PEP enforcement = allowed
 Business outcome = committed / not_found / conflict / rolled_back
 ~~~
 
-Nếu **DENY** nhưng database vẫn update, đó là dấu hiệu **PEP bypass hoặc sai sót audit**. Nếu PDP PERMIT nhưng transaction fail, không báo business outcome thành công.
+If **DENY** yet the database updated, that signals a **PEP bypass or auditing bug**. If the PDP PERMITs yet the transaction fails, never report a successful business outcome.
 
-### 19.2. Audit không nên tiết lộ dữ liệu bị chặn
+### 19.2. Audits Should Not Expose Blocked Data
 
-Không nên log toàn bộ document, private note, token hoặc row chỉ để giải thích vì sao user bị từ chối. Có thể ghi **reason code, scope ID, policy version, principal/action/resource type và outcome**.
+Never log entire documents, private notes, tokens, or rows just to explain why a user was denied. Record **reason code, scope ID, policy version, principal/action/resource type, and outcome**.
 
-Audit cần được bảo vệ theo tenant và role. Một support agent không được xem mọi denied resourceId/owner metadata toàn hệ thống nếu không có quyền audit.
+Audits must be protected by tenant and role. Support agents must not read denied `resourceId`/owner metadata system-wide without audit permissions.
 
-### 19.3. Metrics và cảnh báo
+### 19.3. Metrics and Alerts
 
-| Tín hiệu | Mục đích |
+| Signal | Purpose |
 | --- | --- |
-| **authz_object_denied_total** | Số request bị chặn cấp object |
-| **authz_cross_tenant_denied_total** | Nhiều request vượt tenant |
-| **authz_pdp_indeterminate_total** | PIP/PDP lỗi hoặc dữ liệu thiếu |
-| **authz_enforcement_mismatch_total** | DENY nhưng side effect thành công |
-| **authz_batch_partial_denied_total** | Batch có item không có permission |
-| **authz_cache_stale_total** | Cached ALLOW thiếu freshness |
-| **authz_unscoped_query_alert_total** | Truy vấn dữ liệu không có scope cần thiết |
-| **authz_unknown_action_total** | Action API chưa được khai báo policy |
-| **authz_signed_capability_abuse_total** | Capability replay/expiry/recipient sai |
-| **authz_suspicious_id_probe_total** | Nhiều object IDs khác nhau bị từ chối |
-| **authz_export_scope_denied_total** | Export định tải object ngoài quyền |
+| **authz_object_denied_total** | Count of object-level blocks |
+| **authz_cross_tenant_denied_total** | High cross-tenant attempt volume |
+| **authz_pdp_indeterminate_total** | PIP/PDP failures or missing data |
+| **authz_enforcement_mismatch_total** | DENY yet side effect succeeded |
+| **authz_batch_partial_denied_total** | Batch containing unauthorized items |
+| **authz_cache_stale_total** | Cached ALLOW lacking freshness |
+| **authz_unscoped_query_alert_total** | Data queries missing required scope |
+| **authz_unknown_action_total** | API actions missing declared policy |
+| **authz_signed_capability_abuse_total** | Capability replay/expiry/wrong-recipient |
+| **authz_suspicious_id_probe_total** | Many distinct object IDs denied |
+| **authz_export_scope_denied_total** | Export attempting out-of-scope objects |
 
-Tránh dùng từng **resourceId, userId hoặc raw token** làm metric label cardinality cao. Những dữ liệu đó thuộc audit có truy cập hạn chế.
+Avoid high-cardinality labels like individual `resourceId`, `userId`, or raw tokens on metrics. Keep those details in access-controlled audit logs.
 
-## 20. Ma trận kiểm thử “không dựa vào ID ngẫu nhiên”
+## 20. "Do Not Rely on Random IDs" Test Matrix
 
-Thiết lập:
+Setup:
 
-- Tenant **north** và **south**.
-- User **An** có quyền đọc document **doc-A** thuộc north/project-alpha.
-- User **Bình** có quyền đọc/sửa **doc-B** thuộc north/project-beta, An không có grant trên doc-B.
-- User **Chi** có quyền đọc **doc-C** ở south.
-- Tài liệu có cả ID UUIDv4, UUIDv7, ULID hoặc numeric legacy để test tính độc lập của quyền khỏi định dạng.
-- Endpoint GET/PATCH/DELETE, nested project URL, GraphQL, batch/export, search, file download, CDN/cache và async worker.
+- Tenants **north** and **south**.
+- User **An** has read access to **doc-A** in north/project-alpha.
+- User **Binh** has read/edit access to **doc-B** in north/project-beta; An has no grant on doc-B.
+- User **Chi** has read access to **doc-C** in south.
+- Documents have UUIDv4, UUIDv7, ULID, and legacy numeric IDs to test format independence.
+- Endpoints cover GET/PATCH/DELETE, nested project URLs, GraphQL, batch/export, search, file download, CDN/cache, and async workers.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| An GET doc-A của mình, có read grant | Có thể PERMIT |
-| An GET doc-B cùng tenant nhưng không có object grant | DENY/404 theo contract |
-| An GET doc-C của south bằng ID chính xác | DENY/404 |
-| An biết UUIDv4 doc-C do link bị chia sẻ | Vẫn DENY |
-| An biết ULID hoặc UUIDv7 doc-C từ notification | Vẫn DENY |
-| An đoán numeric ID legacy của doc-B | Vẫn DENY |
-| An tự đổi một ký tự UUID trong URL | Không cấp quyền chỉ vì format hợp lệ |
-| An gửi ID sai định dạng | Reject input, không truy cập raw object |
-| An là viewer của doc-A thử PATCH doc-A | DENY nếu chỉ có read |
-| Bình có editor doc-B thử DELETE doc-B | DENY nếu không có delete permission |
-| An có read doc-A thử export doc-A không có export grant | DENY export |
-| An đổi ownerUserId trong JSON thành chính mình | Không tạo owner grant |
-| An đổi tenantId trong body/header thành north cho doc-C | Server dùng tenant thật, DENY |
-| An truyền project-alpha rồi doc-B ở project-beta vào nested URL | Phải xác minh child thật thuộc parent và quyền tương ứng |
-| An chuyển doc-B sang project-alpha qua PATCH parentId | Không bypass document.move |
-| Actor có tenant reader role nhưng project ACL giới hạn | Phải thực thi đúng chính sách object/project |
-| User bị disable nhưng JWT chưa hết hạn | Không cho phép vượt SLA revoke |
-| Membership north bị revoke | Không ALLOW chỉ vì ID doc-A còn được biết |
-| Document restricted yêu cầu MFA nhưng session không có MFA | DENY |
-| Document legal hold, user thử delete | DENY theo policy ngay cả khi owner |
-| Document bị soft-delete | Không trả dữ liệu như tài liệu active |
-| Bản ghi PIP thiếu classification | Không tự cho PERMIT |
-| PDP timeout | INDETERMINATE/fail closed |
-| Unknown action ở API mới | Default DENY |
-| Client gửi action=read trong body của route export | Route vẫn enforce export action |
-| GraphQL resolver document có guard, owner.privateEmail không có | Test phải phát hiện lộ field liên quan |
-| GraphQL fragment/alias truy cập cùng field nhạy cảm | Không bypass quyền |
-| GraphQL nested documents từ project khác | Check từng object |
-| GraphQL mutation đổi projectId | Kiểm tra move/tenant và transaction |
-| Batch chứa doc-A, doc-B, doc-C | Kiểm từng item; không xuất object trái quyền |
-| Batch chỉ check item đầu | Integration test phải phát hiện lỗi |
-| Search query projectId của người khác | Không trả hit/metadata ngoài quyền |
-| TotalHits/facets tính trên tài liệu ẩn | Không lộ thông tin nhạy cảm |
-| Cursor của Bình dùng trong session của An | Không cấp quyền từ cursor |
-| Signed pagination cursor hợp lệ nhưng quyền bị revoke | Không bypass authz |
-| File storage key khó đoán được lộ | Không đọc nếu thiếu quyền/capability |
-| User có document.read nhưng không có document.share | Không tự tạo public share capability |
-| Signed download URL quá hạn | DENY |
-| Signed capability đúng token nhưng sai action/resource | DENY |
-| Bearer capability one-time bị dùng đồng thời hai request | Không vượt maxUses nếu policy yêu cầu |
-| Capability bị revoke trước thời điểm dùng | DENY theo consistency contract |
-| CDN cache owner rich response được dùng cho viewer | Không lộ field ngoài quyền |
-| Cache tenant south dùng cho north | Không cross-tenant reuse |
-| Cached PERMIT sau revoke ACL | Không dùng vượt freshness SLA |
-| User đổi role giữa PDP check và PATCH commit | Xử lý race theo mô hình nhất quán |
-| UPDATE không có expectedVersion | Test cạnh tranh phát hiện ghi trên snapshot cũ |
-| Async export worker có global DB credential | Không dùng service permission để vượt user authorization |
-| Export job chạy sau khi user mất grant | Reauthorize/delegation theo policy |
-| Queue message bị giả ID/tenant | Worker không tin message không xác thực |
-| REST endpoint mới có guard nhưng legacy ID endpoint không có | Test phát hiện BOLA ở đường legacy |
-| 401/403/404 khác nhau tiết lộ resource existence | Cân nhắc contract chống enumeration |
-| Audit ghi DENY nhưng row vẫn bị sửa | Phát hiện PEP bypass |
-| Audit ghi toàn bộ private document khi DENY | Test phát hiện rò dữ liệu trong log |
-| Tài liệu mới thêm field secret, serializer cũ trả raw entity | Test schema evolution phát hiện |
-| User truyền mảng IDs quá lớn | Giới hạn input/complexity, không làm hỏng authz |
-| Rate limit chặn scanning nhưng một ID known vẫn bị đọc trái quyền | Test chỉ ra rate limit không sửa BOLA |
+| An GETs own doc-A with read grant | May PERMIT |
+| An GETs same-tenant doc-B without object grant | DENY/404 per contract |
+| An GETs south's doc-C using exact ID | DENY/404 |
+| An learns doc-C UUIDv4 from shared link | Still DENY |
+| An learns doc-C ULID or UUIDv7 from notification | Still DENY |
+| An guesses legacy numeric ID of doc-B | Still DENY |
+| An flips one UUID character in URL | Format validity grants zero permission |
+| An sends malformed ID | Input rejected, no raw object lookup |
+| Viewer An tries PATCH on doc-A | DENY if read-only |
+| Editor Binh tries DELETE on doc-B | DENY without delete permission |
+| An has read on doc-A, tries export without export grant | DENY export |
+| An sets `ownerUserId` to self in JSON | Creates no owner grant |
+| An sets `tenantId` to `north` in body/header for doc-C | Server uses real tenant, DENY |
+| An passes `project-alpha` and `project-beta`'s doc-B in nested URL | Verifies child actually belongs to parent and permissions |
+| An moves doc-B into `project-alpha` via PATCH `parentId` | Cannot bypass `document.move` |
+| Actor holds tenant reader role while project ACL restricts | Enforces exact object/project policy |
+| Disabled user with unexpired JWT | Denied within revocation SLA |
+| North membership revoked | Cannot ALLOW solely because doc-A ID is known |
+| Restricted document requires MFA, session lacks MFA | DENY |
+| Document on legal hold, user tries delete | DENY per policy even for owner |
+| Soft-deleted document | Not returned as active document |
+| PIP record missing classification | Never defaults to PERMIT |
+| PDP timeout | INDETERMINATE / fail closed |
+| Unknown action on new API | Default DENY |
+| Client sends `action=read` in body on export route | Route still enforces export action |
+| GraphQL document resolver guarded, `owner.privateEmail` unguarded | Test catches related-field leak |
+| GraphQL fragment/alias accessing sensitive field | Cannot bypass permissions |
+| GraphQL nested documents from another project | Checks each object |
+| GraphQL mutation changing `projectId` | Checks move/tenant and transaction |
+| Batch with doc-A, doc-B, doc-C | Checks each item; exports no unauthorized objects |
+| Batch checks only first item | Integration test catches bug |
+| Search querying someone else's `projectId` | Returns no out-of-scope hits/metadata |
+| `totalHits`/facets computed over hidden documents | No sensitive info leaked |
+| Binh's cursor used in An's session | Cursor grants no permissions |
+| Valid signed pagination cursor after access revoked | Cannot bypass authz |
+| Unpredictable file storage key leaked | Unreadable without permission/capability |
+| User has `document.read` without `document.share` | Cannot mint public share capability |
+| Expired signed download URL | DENY |
+| Valid signed capability token used on wrong action/resource | DENY |
+| One-time bearer capability hit concurrently by two requests | Does not exceed `maxUses` per policy |
+| Capability revoked before use | DENY per consistency contract |
+| CDN caches owner's rich response served to viewer | No unauthorized fields leaked |
+| South tenant cache served to north | No cross-tenant reuse |
+| Cached PERMIT after ACL revocation | Does not exceed freshness SLA |
+| User role changes between PDP check and PATCH commit | Race handled per consistency model |
+| UPDATE missing `expectedVersion` | Concurrency test catches stale-snapshot write |
+| Async export worker with global DB credentials | Cannot use service privilege to bypass user authz |
+| Export job runs after user loses grant | Reauthorize/delegation per policy |
+| Queue message with forged ID/tenant | Worker rejects unverified message |
+| New REST endpoint guarded while legacy ID endpoint unguarded | Test catches BOLA on legacy path |
+| Different 401/403/404 reveals resource existence | Review anti-enumeration contract |
+| Audit records DENY yet row still modified | Catches PEP bypass |
+| Audit logs entire private document on DENY | Test catches log leak |
+| New secret field added, old serializer returns raw entity | Schema-evolution test catches leak |
+| User passes huge ID array | Input/complexity bounded without breaking authz |
+| Rate limit blocks scanning yet one known ID reads unauthorized | Test proves rate limit does not fix BOLA |
 
-**Một negative test tốt sử dụng ID hoàn toàn chính xác và hợp lệ của người khác.** Nếu kết quả vẫn DENY, ta mới kiểm tra được ranh giới authorization; thử toàn UUID ngẫu nhiên không tồn tại chỉ kiểm tra chức năng not-found.
+**A good negative test uses someone else's exact valid ID.** Only when the outcome stays DENY have you tested the authorization boundary; testing non-existent random UUIDs only tests not-found handling.
 
-### 20.1. Kiểm thử “đổi một biến” theo principal–action–resource–context
+### 20.1. "Change One Variable" Testing Across Principal–Action–Resource–Context
 
-Để tách nguyên nhân:
+To isolate root causes:
 
-1. Giữ principal An và action **document.read**, thay doc-A bằng doc-B: kiểm object permission.
-2. Giữ doc-A, thay principal An bằng user không có grant: kiểm principal scope.
-3. Giữ An/doc-A, thay **read** bằng **update**: kiểm action mapping.
-4. Giữ An/doc-A/read, đổi tenant membership hoặc classification: kiểm context và ABAC.
-5. Giữ mọi thứ, đổi định dạng document ID từ UUID sang legacy numeric trong test fixture: quyết định phải vẫn dựa trên policy.
-6. Giữ PERMIT nhưng revoke permission giữa kiểm tra và commit: kiểm consistency.
-7. Giữ object ID chính xác, gọi bằng GraphQL/batch/storage API: kiểm các PEP khác nhau.
+1. Keep principal An and **document.read**, swap `doc-A` for `doc-B`: tests object permission.
+2. Keep `doc-A`, swap An for a user without a grant: tests principal scope.
+3. Keep An/`doc-A`, swap **read** for **update**: tests action mapping.
+4. Keep An/`doc-A`/read, change tenant membership or classification: tests context and ABAC.
+5. Keep everything else, switch document ID format from UUID to legacy numeric in fixtures: decision must still come from policy.
+6. Keep PERMIT while revoking permission between check and commit: tests consistency.
+7. Keep the exact object ID, call via GraphQL/batch/storage APIs: tests distinct PEPs.
 
-### 20.2. Bất biến không phụ thuộc tính ngẫu nhiên của ID
+### 20.2. Invariant Independent of ID Randomness
 
 ~~~text
 For every protected operation:
@@ -1183,98 +1183,89 @@ For every protected operation:
   mutations must respect transaction/consistency rules.
 ~~~
 
-Một bất biến hữu ích: **nếu thay ID bằng một ID hợp lệ khác mà principal không có quyền, kết quả phải không cấp truy cập** bất kể ID có đoán được hay không.
+A useful invariant: **replacing an ID with any other valid ID on which the principal lacks permission must never grant access**, regardless of ID guessability.
 
-## 21. Bài tập tình huống: UUID không ngăn được lộ hóa đơn
+## 21. Case Study: UUIDs Did Not Prevent Invoice Leakage
 
-**Bối cảnh:** Nền tảng SaaS có tenant **atlas** và **nova**. Hóa đơn được gán UUIDv4 ngẫu nhiên do server tạo.
+**Context:** A SaaS platform has tenants **atlas** and **nova**. Invoices carry server-generated random UUIDv4s.
 
-- An thuộc atlas, có quyền xem hóa đơn **INV-A** của project-alpha.
-- Bình thuộc atlas, có quyền xem hóa đơn **INV-B** của project-beta. An không có quyền xem INV-B.
-- Chi thuộc nova, quản lý hóa đơn **INV-C**.
-- API **GET /invoices/{invoiceId}** yêu cầu đăng nhập nhưng trả row theo ID.
-- API **PATCH /invoices/{invoiceId}** có middleware role invoice_editor ở cấp tenant, không kiểm tra project/object ACL.
-- UI chỉ hiển thị hóa đơn An được xem và ẩn nút Edit nếu user là viewer.
-- An nhận được UUID của INV-B trong notification gửi nhầm.
-- An có thể biết ID của INV-C qua một file export không đúng scope.
-- Có endpoint **POST /invoices/export** nhận mảng UUID; worker có quyền DB toàn cục.
-- Có share link sinh token dài được lưu trong bảng riêng, expiry 24 giờ.
-- Một endpoint GraphQL nested **project.documents** có DataLoader dùng chung giữa requests.
-- API dùng cache key chỉ chứa invoice ID.
-- Admin thu hồi quyền của An nhưng PDP cache còn PERMIT cũ.
+- An belongs to atlas, permitted to view invoice **INV-A** in project-alpha.
+- Binh belongs to atlas, permitted to view invoice **INV-B** in project-beta. An lacks permission on INV-B.
+- Chi belongs to nova, managing invoice **INV-C**.
+- `GET /invoices/{invoiceId}` requires login yet returns the row by ID.
+- `PATCH /invoices/{invoiceId}` has tenant-level `invoice_editor` role middleware, checking neither project nor object ACL.
+- UI lists only invoices An can view and hides Edit for viewers.
+- An receives INV-B's UUID in a misdirected notification.
+- An learns INV-C's ID from an improperly scoped export file.
+- `POST /invoices/export` accepts an array of UUIDs; the worker holds global DB privileges.
+- Share links generate long tokens stored in a separate table with 24-hour expiry.
+- A GraphQL nested endpoint `project.documents` uses a DataLoader shared across requests.
+- The API uses a cache key containing only the invoice ID.
+- An admin revokes An's permissions while an old PERMIT stays in the PDP cache.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao UUIDv4 không bảo vệ INV-B nếu An đã biết ID?
-2. Middleware yêu cầu đăng nhập đã giải quyết authorization chưa?
-3. An có quyền ở atlas nhưng không ở project-beta; cần kiểm tra scope nào khi GET INV-B?
-4. Vì sao UI ẩn Edit không ngăn PATCH trực tiếp?
-5. Middleware invoice_editor ở tenant đã đủ chưa nếu policy hạn chế theo project/object?
-6. Đổi URL tenant thành atlas cho INV-C thuộc nova có giúp An được đọc không?
-7. Khi query nested project.documents, cần kiểm tra những quyền và quan hệ nào?
-8. Shared DataLoader/cache key invoice ID có thể tạo lỗi gì?
-9. Export worker có thể dùng quyền DB của mình để xuất mọi UUID client yêu cầu không?
-10. Share token khác invoice UUID ở điểm nào và cần ràng buộc gì?
-11. Nếu share link đã hết hạn nhưng CDN vẫn giữ file, có rủi ro gì?
-12. Khi quyền An bị thu hồi, PERMIT cache cũ cần được xử lý thế nào?
-13. Một audit record BOLA bị chặn nên ghi gì, không nên ghi gì?
-14. Nên viết test nào để chứng minh hệ thống bảo vệ cả ID đã bị lộ, không chỉ ID không tồn tại?
-15. Cần sửa đường GET, PATCH và export theo những nguyên tắc gì?
+1. Why does UUIDv4 fail to protect INV-B once An knows the ID?
+2. Does login middleware solve authorization?
+3. An has permissions in atlas but not project-beta; which scopes must be checked on GET INV-B?
+4. Why does hiding Edit in the UI not stop a direct PATCH?
+5. Is tenant-level `invoice_editor` middleware enough if policy restricts by project/object?
+6. Does changing the URL tenant to atlas for nova's INV-C let An read it?
+7. When querying nested `project.documents`, which permissions and relations must be checked?
+8. What bug can a shared DataLoader or invoice-ID-only cache key cause?
+9. May the export worker use its DB rights to export every UUID requested by the client?
+10. How does a share token differ from an invoice UUID and what constraints does it need?
+11. If a share link expired while the CDN still holds the file, what risk exists?
+12. When An's permissions are revoked, how must old cached PERMITs be handled?
+13. What should a blocked BOLA audit record log, and what must it avoid logging?
+14. What tests should be written to prove protection covers leaked IDs, not just non-existent IDs?
+15. Which principles should fix the GET, PATCH, and export paths?
 
-**Gợi ý lời giải:**
+**Solution Hints:**
 
-1. UUID là locator. Khi ID đã lộ, chỉ kiểm tra ID tồn tại sẽ trả INV-B trái quyền.
-2. **Chưa.** Authentication chứng minh An là ai, không chứng minh An được đọc INV-B.
-3. Kiểm tra tenant thật và project/object grant cụ thể, theo policy của loại invoice.
-4. Người dùng gọi API trực tiếp được; PEP phải chặn tại server.
-5. Chưa đủ nếu policy buộc giới hạn project/object; phải xét action **invoice.update** trên đúng hóa đơn và context.
-6. **Không.** Tenant thật của INV-C là nova, client không được tự định nghĩa tenant của resource.
-7. Permission project/discover, quan hệ parent thật và permission trên từng document/field đích theo policy.
-8. Response hoặc cached entity của user đặc quyền có thể bị dùng cho user khác; phải isolation/projection/revalidation.
-9. **Không.** Quyền kỹ thuật service không phải delegation tự động; cần action export, từng invoice và actor scope.
-10. Share token là capability được cấp với action/resource/expiry/revoke, không chỉ là ID chính.
-11. Nội dung có thể vẫn được tải ngoài thời hạn token nếu CDN cấu hình thiếu kiểm soát.
-12. Invalidation, TTL/epoch hoặc online recheck để đáp ứng SLA; không coi cache ID-only là authority.
-13. Principal, action, resource/type, tenant thật, policy version, decision/outcome và requestId; không log nội dung hóa đơn hoặc token bí mật.
-14. Dùng **UUID chính xác của INV-B và INV-C** với token An, kỳ vọng DENY; test cả read, update, export và GraphQL.
-15. GET kiểm tra object/tenant rồi trả projection; PATCH check update permission và conditional mutation; export kiểm tra từng object/field ở worker hoặc delegated scope đáng tin.
+1. A UUID is a locator. Once leaked, checking only ID existence returns INV-B unlawfully.
+2. **No.** Authentication proves who An is, not that An may read INV-B.
+3. Check the real tenant and specific project/object grant per the invoice type's policy.
+4. Users can call APIs directly; the PEP must block on the server.
+5. Insufficient if policy constrains by project/object; evaluate **invoice.update** on that exact invoice and context.
+6. **No.** INV-C's real tenant is nova; clients cannot redefine a resource's tenant.
+7. Project/discover permission, real parent relationship, and permissions on each target document/field per policy.
+8. Privileged user's responses or cached entities can be served to others; isolate/project/revalidate.
+9. **No.** Technical service rights are not automatic delegation; require export action, per-invoice checks, and actor scope.
+10. Share tokens are capabilities issued with action/resource/expiry/revocation, unlike primary IDs.
+11. Content may remain downloadable past token expiry if the CDN lacks access controls.
+12. Invalidation, TTL/epoch, or online recheck to meet SLA; never treat ID-only cache as authority.
+13. Principal, action, resource/type, real tenant, policy version, decision/outcome, and requestId; never log invoice contents or secret tokens.
+14. Use the **exact UUIDs of INV-B and INV-C** with An's token, expecting DENY; test read, update, export, and GraphQL.
+15. GET checks object/tenant and returns a projection; PATCH checks update permission and conditional mutation; export checks each object/field in the worker or trusted delegated scope.
 
-## 22. Checklist triển khai
+## 22. Implementation Checklist
 
-- [ ] Mọi resource ID được coi là **locator**, không phải bằng chứng PERMIT.
-- [ ] Authentication và authorization được phân biệt ở server.
-- [ ] UUIDv4/UUIDv7/ULID/numeric ID không làm thay đổi yêu cầu object-level authorization.
-- [ ] Mỗi endpoint ánh xạ đúng action theo business semantics.
-- [ ] PEP xác minh principal, action, resource thật, tenant và context trước protected read/write.
-- [ ] Tenant được xác minh từ session và resource store, không tin body/header/path tùy ý.
-- [ ] Object ACL, RBAC, ABAC, ReBAC và mandatory DENY được kết hợp đúng policy.
-- [ ] Parent–child relation được xác minh trong nested routes và move/reparent.
-- [ ] Không dùng regex UUID, disabled UI hoặc rate limit để thay permission.
-- [ ] DENY, NOT_APPLICABLE hoặc INDETERMINATE không được biến thành ALLOW.
-- [ ] Data projection loại bỏ field ngoài quyền; không serialize raw ORM entity.
-- [ ] PUT/PATCH/JSON Patch kiểm tra action và field write, chống mass assignment.
-- [ ] Mutation ràng buộc ID/tenant/version, bảo vệ ACL/grant freshness theo SLA.
-- [ ] List/search/filter/count/cursor không tiết lộ object ngoài scope.
-- [ ] GraphQL nested resolvers, aliases, DataLoader và batch đều được bảo vệ.
-- [ ] Export kiểm tra từng resource/action/field, không chỉ một item đầu tiên.
-- [ ] Storage keys, signed URLs, share capabilities và tải file được kiểm soát riêng.
-- [ ] Capability được phát hành bởi actor có share permission, có scope/expiry/revoke thích hợp.
-- [ ] Async worker không dùng service privilege vượt actor/delegation.
-- [ ] Cache và CDN không chia sẻ trái quyền giữa user, tenant, action, projection.
-- [ ] Audit phân biệt decision, enforcement và business execution outcome, không rò dữ liệu.
-- [ ] Negative tests dùng ID hợp lệ của người khác, không chỉ ID random không tồn tại.
-- [ ] Test các đường legacy, admin tools, GraphQL, batch, worker, file storage và cache.
-- [ ] Có giám sát enumeration và rate limiting như lớp phụ, không thay authorization.
+- [ ] Every resource ID is treated strictly as a **locator**, never PERMIT evidence.
+- [ ] Authentication and authorization are separated on the server.
+- [ ] UUIDv4/UUIDv7/ULID/numeric IDs never weaken object-level authorization requirements.
+- [ ] Each endpoint maps to the right action per business semantics.
+- [ ] PEP verifies principal, action, real resource, tenant, and context prior to protected reads/writes.
+- [ ] Tenant is verified from session and resource store, never trusted from arbitrary body/header/path.
+- [ ] Object ACL, RBAC, ABAC, ReBAC, and mandatory DENY rules combine per policy.
+- [ ] Parent–child relationships are verified in nested routes and move/reparent operations.
+- [ ] UUID regexes, disabled UIs, and rate limits never replace permissions.
+- [ ] DENY, NOT_APPLICABLE, or INDETERMINATE never turns into ALLOW.
+- [ ] Data projections strip out-of-scope fields; raw ORM entities are never serialized.
+- [ ] PUT/PATCH/JSON Patch check action and field writes, preventing mass assignment.
+- [ ] Mutations bind ID/tenant/version and maintain ACL/grant freshness per SLA.
+- [ ] List/search/filter/count/cursor never disclose out-of-scope objects.
+- [ ] GraphQL nested resolvers, aliases, DataLoaders, and batches are all protected.
+- [ ] Exports check every resource/action/field, not just the first item.
+- [ ] Storage keys, signed URLs, share capabilities, and file downloads are guarded separately.
+- [ ] Capabilities are issued only by actors with share permission, with proper scope/expiry/revocation.
+- [ ] Async workers never use service privileges beyond actor/delegation bounds.
+- [ ] Caches and CDNs never share unlawfully across users, tenants, actions, or projections.
+- [ ] Audits separate decision, enforcement, and business execution outcomes without leaking data.
+- [ ] Negative tests use valid IDs belonging to other users, not only non-existent random IDs.
+- [ ] Tests cover legacy paths, admin tools, GraphQL, batches, workers, file storage, and caches.
+- [ ] Enumeration monitoring and rate limiting operate as secondary layers, never replacing authorization.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Một ID ngẫu nhiên, kể cả UUIDv4 khó đoán, không phải cơ chế phân quyền.** ID xác định tài nguyên, còn **authorization** phải chứng minh principal được phép thực hiện **action cụ thể trên resource thật trong tenant/context hiện hành**. Khi attacker đã biết một ID hợp lệ, server vẫn phải **DENY** nếu không có grant đúng scope. Vì vậy, cần **PEP tại backend, PDP/PIP đáng tin, tenant/object checks, field projection, conditional mutation, cache/revocation và negative tests** cho GET, PATCH, GraphQL, search, export, worker và file downloads. **Capability/signed URL** chỉ là ngoại lệ có chủ đích khi được phát hành như một credential có scope/expiry và policy riêng, không phải quyền phát sinh tự nhiên từ một resource ID khó đoán.
-
-
-
-
-
-
-
-
-
+**A random ID, even an unguessable UUIDv4, is not an authorization mechanism.** IDs identify resources, whereas **authorization** must prove the principal is permitted to perform a **specific action on the real resource in the current tenant/context**. When an attacker already knows a valid ID, the server must still **DENY** without a properly scoped grant. Therefore, you need **backend PEPs, trusted PDP/PIPs, tenant/object checks, field projections, conditional mutations, cache/revocation controls, and negative tests** covering GET, PATCH, GraphQL, search, exports, workers, and file downloads. **Capabilities/signed URLs** are an intentional exception only when issued as scoped, expiring credentials with dedicated policy—never permissions born organically from an unpredictable resource ID.

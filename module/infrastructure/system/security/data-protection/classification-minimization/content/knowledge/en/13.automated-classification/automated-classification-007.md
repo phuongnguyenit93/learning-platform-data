@@ -1,253 +1,253 @@
 # Human-in-the-loop
 
-## 1. Human-in-the-loop trong phân loại dữ liệu là gì?
+## 1. What is human-in-the-loop in data classification?
 
-**Human-in-the-loop (HITL)** là cơ chế đưa con người có thẩm quyền vào những điểm quyết định của quy trình phân loại tự động: xác minh kết quả chưa chắc chắn, đánh giá những trường hợp nhạy cảm hoặc có tác động lớn, xử lý bất đồng và phản hồi để nâng chất lượng hệ thống. HITL không có nghĩa **mỗi tài liệu đều phải đọc thủ công**; thay vào đó, con người tham gia ở những nơi việc tự động ra quyết định có thể dẫn đến mất an toàn, dùng sai mục đích hoặc hạ nhãn thiếu căn cứ.
+**Human-in-the-loop (HITL)** is the mechanism of placing authorized humans at key decision points in an automated classification workflow: verifying uncertain outcomes, evaluating sensitive or high-impact cases, resolving disagreements, and providing feedback to improve system quality. HITL does not mean **every document must be read manually**; rather, humans step in where automated decision-making could lead to insecurity, misuse, or unsubstantiated downgrades.
 
-Ví dụ, một công cụ quét PDF đề xuất nhãn **INTERNAL** vì tài liệu có vẻ là hướng dẫn nội bộ. Nhưng tiêu đề có tên dự án chưa công bố và phần phụ lục chứa số liên hệ khách hàng. Nếu cho phép xuất bản tự động theo kết quả đầu tiên, hệ thống có thể làm lộ thông tin. HITL cho phép **giữ trạng thái chờ kiểm tra**, đưa tài liệu tới người được phép xem, ghi nhận quyết định và chỉ mở quyền khi những điều kiện cần thiết đã được xác minh.
+For example, a PDF scanner proposes **INTERNAL** because a document appears to be an internal guide. Yet the title names an unreleased project and the appendix contains customer contact numbers. Auto-publishing based on that initial output could expose sensitive information. HITL enables **holding a pending-review state**, routing the document to authorized viewers, recording the decision, and opening access only after required conditions are verified.
 
-Bài **“Human-in-the-loop”** thuộc chương **Phân loại tự động** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Module tập trung thiết kế chính sách phân loại, tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm tới xác định mục đích và phạm vi chia sẻ; thực hành masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời. HITL là cơ chế **nối đề xuất của công cụ với trách nhiệm phê duyệt, thực thi và kiểm chứng**.
+The **“Human-in-the-loop”** lesson belongs to the **Automated Classification** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. The module focuses on designing classification and data minimization policies from inventory and sensitivity labeling to defining processing purposes and sharing scopes; practicing masking, collection limits, retention, data deletion, and protecting logs, copies, and test data throughout the lifecycle. HITL is the mechanism **bridging tool recommendations with approval, enforcement, and verification accountability**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **dự đoán của công cụ**, **đề xuất nhãn**, **nhãn được phê duyệt** và **quyết định truy cập thực tế**.
-2. Xác định trường hợp được xử lý tự động, trường hợp bắt buộc rà soát và trường hợp phải từ chối hoặc cách ly.
-3. Thiết kế luồng phân công reviewer có quyền tối thiểu, xử lý bất đồng, leo thang và lưu bằng chứng.
-4. Đánh giá chất lượng phân loại bằng precision, recall, false negative, kiểm toán mẫu và độ ổn định theo nhóm tài sản.
-5. Giữ thông tin nhạy cảm khỏi ticket, log, tập huấn luyện, bản sao và môi trường kiểm thử ngoài phạm vi.
-6. Đảm bảo quyết định gắn nhãn được lan truyền tới API, search, BI, message, cache, backup, retention và xóa.
+1. Distinguish **tool predictions**, **proposed labels**, **approved labels**, and **effective access decisions**.
+2. Determine cases eligible for automation, cases requiring mandatory review, and cases requiring denial or quarantine.
+3. Design reviewer assignment flows with least privilege, disagreement handling, escalation, and evidence storage.
+4. Evaluate classification quality via precision, recall, false negatives, sample audits, and stability across asset groups.
+5. Keep sensitive data out of tickets, logs, training sets, copies, and out-of-scope test environments.
+6. Ensure labeling decisions propagate to APIs, search, BI, messages, caches, backups, retention, and deletion.
 
-## 2. Thuật ngữ và ranh giới trách nhiệm
+## 2. Terminology and responsibility boundaries
 
-| Thuật ngữ | Ý nghĩa | Có phải quyết định cuối cùng? |
+| Term | Meaning | Is it the final decision? |
 | --- | --- | --- |
-| **Classification taxonomy** | Danh mục nhãn và tiêu chí, ví dụ PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED | Chính sách nền, không phải nhãn của từng tệp |
-| **Category tag** | Dấu hiệu loại dữ liệu: personal_contact, health_context, secret, financial | Chỉ hỗ trợ đánh giá; có thể cần quy tắc riêng |
-| **Detector/rule/model** | Bộ dò theo biểu thức, schema, DLP, OCR, mô hình ngôn ngữ hoặc phân loại thống kê | Không; có thể nhầm và bỏ sót |
-| **Prediction** | Nhãn hoặc category dự đoán kèm dấu hiệu và độ tin cậy | Không; phải xét chính sách và ngữ cảnh |
-| **Proposed label** | Nhãn đề xuất sau khi tổng hợp tín hiệu | Chưa chắc được phép dùng để giảm quyền |
-| **Approved label** | Nhãn có hiệu lực theo policy hoặc sau quyết định của người được ủy quyền | Có hiệu lực trong phạm vi, phiên bản và thời hạn xác định |
-| **Review-required** | Trạng thái chưa đủ căn cứ hoặc có tình huống rủi ro | Không phải một nhãn có thể coi là Public |
-| **Policy enforcement** | Thực thi quyền, giới hạn trường, người nhận và retention dựa trên quyết định tin cậy | Phải kiểm tra cả danh tính, purpose và record scope |
-| **Human reviewer** | Người rà soát được chỉ định và có quyền xem phạm vi phù hợp | Có quyền trong thẩm quyền được giao, không phải mọi quyền |
-| **Data owner** | Vai trò chịu trách nhiệm quản trị tài sản và phê duyệt phạm vi sử dụng trong quyền hạn | Không thay thế căn cứ xử lý hoặc thẩm quyền pháp lý khác |
+| **Classification taxonomy** | Label catalog and criteria, e.g., PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED | Foundational policy, not an individual file's label |
+| **Category tag** | Data-type indicator: personal_contact, health_context, secret, financial | Aids assessment only; may require specific rules |
+| **Detector/rule/model** | Recognizers via regex, schemas, DLP, OCR, language models, or statistical classifiers | No; can make mistakes and miss items |
+| **Prediction** | Predicted label or category with indicators and confidence | No; must consider policy and context |
+| **Proposed label** | Label suggested after aggregating signals | May not be permitted to reduce restrictions |
+| **Approved label** | Effective label under policy or authorized decision | Valid within defined scope, version, and duration |
+| **Review-required** | State indicating insufficient grounds or risky condition | Never a label treated as Public |
+| **Policy enforcement** | Enforcing rights, field limits, recipients, and retention from trusted decisions | Must also check identity, purpose, and record scope |
+| **Human reviewer** | Designated reviewer authorized to view appropriate scope | Acts within delegated authority, not unlimited rights |
+| **Data owner** | Role accountable for asset governance and approving usage scope within authority | Does not replace processing grounds or other legal authorities |
 
-Nên lưu **proposed label** và **approved label** riêng biệt. Nếu công cụ dự đoán INTERNAL nhưng nhãn đã được data owner phê duyệt là RESTRICTED, việc chạy lại mô hình **không được tự hạ nhãn**. Nếu phát hiện tín hiệu cho thấy cần mức cao hơn, hệ thống có thể **nâng mức bảo vệ tạm thời hoặc chặn chia sẻ** theo chính sách và chuyển xử lý chính thức.
+Store **proposed labels** and **approved labels** separately. If a tool predicts INTERNAL while the data owner approved RESTRICTED, re-running the model **must never auto-downgrade the label**. When signals indicate a higher level is needed, the system may **temporarily raise protection or block sharing** per policy and route for formal handling.
 
-### 2.1. Ba tầng quyết định
+### 2.1. Three layers of decision-making
 
-**Tầng 1 – Phân loại:** tài sản chứa thông tin gì và hậu quả nếu bị lộ, sai lệch hoặc mất? **Tầng 2 – Điều kiện xử lý:** mục đích đã rõ, có sự cần thiết và được phép theo chính sách, hợp đồng, quy định áp dụng không? **Tầng 3 – Quyền tại thời điểm sử dụng:** người hoặc dịch vụ hiện tại được phép xem trường, bản ghi hoặc message nào?
+**Layer 1 – Classification:** what information does the asset hold and what harm results from disclosure, alteration, or loss? **Layer 2 – Processing conditions:** is the purpose clear, necessary, and permitted under applicable policies, contracts, and regulations? **Layer 3 – Runtime permissions:** which fields, records, or messages may the current user or service access?
 
-HITL ở tầng phân loại giúp đưa ra **nhãn đáng tin**, nhưng **không thay thế** tầng 2 và 3. Nhãn CONFIDENTIAL không tự cấp quyền truy cập; chữ ký của data owner không tự tạo căn cứ xử lý hợp lệ; sự đồng ý của một cá nhân (khi áp dụng) không tự làm dữ liệu bớt nhạy cảm.
+HITL at the classification layer yields **trustworthy labels**, yet **does not replace** Layers 2 and 3. A CONFIDENTIAL label does not itself grant access; a data owner's signature does not itself create a lawful basis; an individual's consent (where applicable) does not make data less sensitive.
 
-## 3. Vì sao không thể chỉ dựa vào tự động hóa?
+## 3. Why automation alone is not enough
 
-Mỗi phương pháp có thế mạnh và kiểu sai sót riêng:
+Each method carries distinct strengths and failure modes:
 
-| Phương pháp | Thế mạnh | Điểm yếu cần người giám sát |
+| Method | Strengths | Weaknesses requiring human oversight |
 | --- | --- | --- |
-| **Quy tắc theo schema** | Dễ giải thích, nhanh, áp dụng nhất quán cho cột đã biết | Bỏ sót thông tin nhạy cảm dán vào trường ghi chú hoặc file |
-| **Pattern/regex** | Nhận diện số định danh hoặc cấu trúc có mẫu | False positive với mã giả; false negative khi định dạng khác |
-| **Metadata và nguồn gốc** | Biết người tạo, ứng dụng, folder, nhãn nguồn, người nhận | Tên tệp/tag có thể sai, bị giả hoặc chưa cập nhật |
-| **OCR/transcript** | Đưa nội dung ảnh và âm thanh vào phạm vi phát hiện | Bỏ sót bản scan kém, sai ngôn ngữ, nội dung bị che |
-| **Mô hình ML/NLP/LLM** | Phát hiện ngữ cảnh, câu diễn đạt linh hoạt và dữ liệu suy luận | Sai do mơ hồ, thay đổi dữ liệu, prompt injection hoặc tự tin không phù hợp |
-| **Người rà soát** | Hiểu mục đích và tác động, xử lý ngoại lệ khó | Có thể thiếu nhất quán, mệt mỏi, thiếu ngữ cảnh hoặc cấp quyền sai |
+| **Schema-based rules** | Explainable, fast, consistent on known columns | Misses sensitive details pasted into notes or files |
+| **Patterns/regex** | Spots IDs or structured formats | False positives on dummy codes; false negatives on variant formats |
+| **Metadata and provenance** | Tracks creator, app, folder, source label, recipients | Filenames/tags can be wrong, spoofed, or stale |
+| **OCR/transcripts** | Brings images and audio into detection scope | Misses poor scans, wrong languages, occluded text |
+| **ML/NLP/LLM models** | Detects context, flexible phrasing, inferred data | Fails on ambiguity, data drift, prompt injection, or miscalibrated confidence |
+| **Human reviewers** | Understands purpose and impact, handles hard exceptions | Can be inconsistent, fatigued, lack context, or mis-assign access |
 
-**False negative** nguy hiểm khi một tài liệu RESTRICTED bị gắn nhãn PUBLIC và trở nên có thể tải công khai. **False positive** cũng có chi phí: tài liệu thực sự công khai bị khóa, gây chậm nghiệp vụ hoặc làm quá tải hàng đợi rà soát. HITL phải cân đối cả hai, nhưng trọng số phụ thuộc hậu quả và nơi dữ liệu sắp được đưa đến.
+**False negatives** are dangerous when a RESTRICTED document gets labeled PUBLIC and exposed for public download. **False positives** also carry costs: genuinely public docs get locked, slowing business or flooding review queues. HITL balances both, weighted by impact and data destination.
 
-Ví dụ, một kết quả quét không phát hiện dữ liệu cá nhân **không chứng minh dữ liệu không có thông tin cá nhân**. Nếu parser chưa đọc phần attachment hoặc OCR thất bại, phải lưu trạng thái **không kiểm tra được**, thay vì coi là kết quả âm tính đáng tin.
+For instance, a scan finding zero personal data **does not prove personal data is absent**. If a parser skipped attachments or OCR failed, store an **uninspectable** status rather than treating it as a reliable negative.
 
-### 3.1. Những điều detector thường không tự biết
+### 3.1. What detectors usually cannot know on their own
 
-- Một số điện thoại trong tài liệu là **số liên hệ khách hàng**, hotline đã công khai hay dữ liệu giả cho test?
-- Một bản PDF chứa thông tin sức khỏe được gửi cho nhóm chuyên môn có quyền hay được chuẩn bị để đăng công khai?
-- Một bảng thống kê đã loại tên nhưng **nhóm quá nhỏ** có thể suy ra một cá nhân không?
-- Tài liệu có **phụ lục ẩn, revision, comment, ảnh chụp thông tin** hoặc liên kết ngoài không?
-- Mục đích xử lý, căn cứ/điều kiện xử lý và quyền chia sẻ đã được xác minh bởi bên có thẩm quyền chưa?
+- Is a phone number in a document a **customer contact number**, a published hotline, or dummy test data?
+- Is a PDF containing health info going to authorized specialists or queued for public posting?
+- Could an aggregated table with names removed still identify an individual due to **small group size**?
+- Does the document hold **hidden appendices, revisions, comments, screenshots**, or external links?
+- Have processing purpose, legal/processing conditions, and sharing rights been verified by authorized roles?
 
-Những câu hỏi này cần đối chiếu inventory, lineage, data owner, business necessity và nguồn chứng cứ; mô hình đơn thuần không có đủ bối cảnh để phê duyệt tất cả.
+These questions require cross-checking inventory, lineage, data owners, business necessity, and evidence; models alone lack sufficient context to approve everything.
 
-## 4. Các dạng Human-in-the-loop
+## 4. Forms of human-in-the-loop
 
-| Mô hình | Khi nào dùng | Lưu ý |
+| Pattern | When to use | Notes |
 | --- | --- | --- |
-| **Review trước hành động (pre-action)** | Trước khi xuất bản, chia sẻ ngoài hoặc hạ nhãn với hậu quả lớn | Chặn luồng đến khi có quyết định đủ điều kiện |
-| **Review theo ngoại lệ (exception-based)** | Mẫu trái chính sách, classifier bất đồng, không đọc được tệp | Cần điều kiện phát hiện và queue cách ly an toàn |
-| **Kiểm tra mẫu (sampling/post-decision audit)** | Quy tắc ổn định, tác động thấp, lưu lượng lớn | Nếu phát hiện sai phải sửa toàn bộ phạm vi liên quan, không chỉ mẫu |
-| **Hai người duyệt (four-eyes)** | Hạ nhãn dữ liệu rất nhạy cảm hoặc phát hành cho công chúng | Hai reviewer phải độc lập theo chính sách, không chỉ hai lần click |
-| **Phân xử (adjudication)** | Hai reviewer hoặc model và reviewer kết luận khác nhau | Có người có thẩm quyền chốt, lý do và bằng chứng |
-| **Active learning/feedback** | Muốn chọn mẫu khó để cải thiện detector | Dữ liệu dùng cho học lại phải được phép và giảm dữ liệu |
+| **Pre-action review** | Before publishing, external sharing, or high-impact downgrades | Blocks flow until a qualified decision arrives |
+| **Exception-based review** | Policy-violating patterns, classifier conflicts, unreadable files | Needs clear triggers and secure quarantine queues |
+| **Sampling / post-decision audit** | Stable rules, low impact, high volume | Discovered errors must remediate the full affected scope, not just the sample |
+| **Four-eyes review** | Downgrading highly sensitive data or public releases | Two reviewers must be independent per policy, not merely two clicks |
+| **Adjudication** | Disagreement between reviewers or between model and reviewer | Needs an authoritative resolver, rationale, and evidence |
+| **Active learning / feedback** | Selecting hard samples to improve detectors | Training reuse must be permitted and minimized |
 
-**Human-on-the-loop** thường dùng để chỉ giám sát hoạt động của hệ thống tự động thay vì xét từng quyết định. Trong thực tế có nhiều cách đặt tên; quan trọng hơn là xác định **điểm nào con người bắt buộc can thiệp, có quyền dừng hay sửa quyết định và bằng chứng nào được ghi lại**.
+**Human-on-the-loop** typically denotes supervising automated system operations rather than reviewing every decision. Naming varies in practice; what matters is defining **where humans must intervene, hold authority to halt or revise decisions, and what evidence is recorded**.
 
-## 5. Kiến trúc phân loại tự động có vòng rà soát
+## 5. Automated classification architecture with a review loop
 
-Một pipeline nên bắt đầu từ **nguồn tin cậy và chính sách**, thực hiện phân loại tự động, phân luồng theo rủi ro rồi mới chuyển nhãn thành quyền truy cập:
+A pipeline should begin with **trusted sources and policies**, run automated classification, triage by risk, and only then translate labels into access rights:
 
 ~~~mermaid
 flowchart TD
-    A[Data inventory: owner, purpose, nhãn nguồn] --> B[Tiếp nhận đối tượng và xác thực nguồn]
-    B --> C[Extractor giới hạn quyền, schema/OCR/metadata]
-    C --> D[Rule, DLP, model đề xuất nhãn và category]
-    D --> E[Policy engine đánh giá hậu quả, độ tin cậy, thay đổi]
-    E --> F{Có trường hợp bị cấm hoặc không đủ điều kiện?}
-    F -->|Có| G[Chặn chia sẻ, cách ly và chuyển đúng thẩm quyền]
-    F -->|Không| H{Có thể quyết định tự động theo policy?}
-    H -->|Không| I[Hàng đợi review với quyền tối thiểu]
-    I --> J[Reviewer kiểm tra bằng chứng, mục đích, nguồn]
-    J --> K{Quyết định có đủ thẩm quyền?}
-    K -->|Không| L[Leo thang hoặc yêu cầu bổ sung]
+    A[Data inventory: owner, purpose, source label] --> B[Ingest object and verify source]
+    B --> C[Least-privilege extractor, schema/OCR/metadata]
+    C --> D[Rules, DLP, models propose labels and categories]
+    D --> E[Policy engine assesses impact, confidence, changes]
+    E --> F{Prohibited or ineligible condition?}
+    F -->|Yes| G[Block sharing, quarantine, escalate to authority]
+    F -->|No| H{Eligible for policy-based auto-decision?}
+    H -->|No| I[Least-privilege review queue]
+    I --> J[Reviewer inspects evidence, purpose, source]
+    J --> K{Decision within authority?}
+    K -->|No| L[Escalate or request more info]
     L --> I
-    K -->|Có| M[Approved label, điều kiện và phiên bản]
-    H -->|Có| N[Áp dụng policy tự động đã phê duyệt]
+    K -->|Yes| M[Approved label, conditions, and version]
+    H -->|Yes| N[Apply pre-approved automated policy]
     N --> M
-    M --> O[Thực thi quyền, masking, retention, sharing]
-    O --> P[Đồng bộ nhãn tới bản sao và dữ liệu dẫn xuất]
-    P --> Q[Kiểm thử, giám sát, kiểm toán mẫu và feedback]
-    Q -->|Thay nguồn, purpose, policy hoặc model| D
+    M --> O[Enforce access, masking, retention, sharing]
+    O --> P[Sync labels to copies and derived data]
+    P --> Q[Testing, monitoring, sample audits, feedback]
+    Q -->|Source, purpose, policy, or model changes| D
 ~~~
 
-Sơ đồ **không nói rằng mọi detector phải đọc toàn bộ dữ liệu thô**. Thiết kế nên dùng những tín hiệu tối thiểu đủ phân loại; có thể quét tại nguồn, chỉ chuyển dấu hiệu/category hoặc trích đoạn đã giảm nhạy cảm. Với dữ liệu đặc biệt, cần xác minh điều kiện xử lý trước khi chuyển sang công cụ hoặc reviewer mới.
+This diagram **does not imply every detector must read full raw data**. Designs should use minimal sufficient signals; scanning can run at the source, transmitting only indicators/categories or sensitivity-reduced snippets. For special data, verify processing conditions before routing to new tools or reviewers.
 
-### 5.1. Điểm fail-closed
+### 5.1. Fail-closed checkpoints
 
-Đối với luồng đòi nhãn đã phê duyệt, các trường hợp **thiếu nhãn, policy không tìm thấy, sai schema, extractor lỗi, quyền reviewer hết hạn hoặc nhãn mâu thuẫn** không được tự rơi về PUBLIC. Hệ thống có thể:
+For flows requiring approved labels, **missing labels, missing policies, schema errors, extractor failures, expired reviewer permissions, or conflicting labels** must never fall back to PUBLIC. The system can:
 
-1. Từ chối xuất ngoài hoặc truy cập không đủ quyền.
-2. Đặt trạng thái **REVIEW_REQUIRED** và bảo vệ tạm theo mức thận trọng.
-3. Gửi vào quarantine có TTL, quyền hạn chế và quy trình xử lý.
-4. Trả mã lỗi hoặc mã tham chiếu không chứa dữ liệu nhạy cảm.
+1. Deny external exports or under-privileged access.
+2. Set **REVIEW_REQUIRED** and apply cautious interim protection.
+3. Quarantine with TTL, restricted access, and handling workflows.
+4. Return error or reference codes free of sensitive data.
 
-Để không gây gián đoạn vô hạn, phải có **chủ sở hữu queue, thời hạn xử lý và phương án leo thang**. Nhưng việc trễ SLA không biến một quyết định thiếu căn cứ thành hợp lệ.
+To avoid indefinite disruption, establish **queue owners, SLAs, and escalation paths**. Still, SLA delays never make an unsubstantiated decision valid.
 
-## 6. Ma trận phân luồng review theo rủi ro
+## 6. Risk-based review triage matrix
 
-Không nên dùng **một ngưỡng confidence chung** cho mọi nhãn và mọi hành động. Mức độ chắc chắn của model, tác động nếu sai, nguồn gốc nhãn và hành động sắp thực hiện là các trục khác nhau.
+Never use **a single global confidence threshold** across all labels and actions. Model certainty, error impact, label provenance, and intended actions are distinct axes.
 
-| Tình huống | Hậu quả nếu sai | Hành động gợi ý |
+| Scenario | Consequence if wrong | Suggested action |
 | --- | --- | --- |
-| Tài liệu công khai đã có nhãn được duyệt, nội dung không đổi, không thêm metadata | Thấp trong phạm vi đã kiểm chứng | Có thể tự duy trì nhãn với kiểm toán mẫu |
-| Message từ tài sản Mật, chuẩn bị chuyển cho consumer đã duyệt | Có thể lộ hoặc mở rộng bản sao | Giữ nhãn nguồn, kiểm tra policy, schema và bên nhận |
-| Classifier đề xuất **nâng** từ Internal lên Confidential vì phát hiện PII | Tiết lộ nếu bỏ qua | Bảo vệ tạm ở mức cao hơn, rà soát khi cần và ghi nguyên nhân |
-| Classifier đề xuất **hạ** từ Restricted xuống Public | Rất lớn nếu hạ sai | Bắt buộc kiểm tra phép biến đổi, phê duyệt của cấp phù hợp |
-| File OCR thất bại hoặc attachment mã hóa | Chưa thể định lượng đầy đủ | Không mặc định sạch; giữ hạn chế, bổ sung kiểm tra |
-| Tài liệu chứa secret có thể đang hoạt động | Có thể dẫn tới truy cập trái phép | Chặn phát tán, chuyển xử lý bảo mật/credential |
-| Tập thống kê từ nhiều nguồn nhạy cảm, nhóm rất nhỏ | Rủi ro suy luận/tái nhận dạng | Review về nguồn, mục đích, độ chi tiết và bên nhận |
-| Gửi dataset sang nhà cung cấp mới hoặc mục đích AI mới | Ranh giới xử lý thay đổi | Rà soát điều kiện, owner, hợp đồng, retention trước khi gửi |
-| Mẫu thông thường có tín hiệu ổn định nhưng confidence thấp | Tùy nhãn và nơi chia sẻ | Review ưu tiên theo tác động, dùng kiểm toán/triage |
+| Public doc with approved label, unchanged content, no added metadata | Low within verified scope | May auto-maintain label with sample audits |
+| Message from Confidential asset prepared for approved consumer | Potential exposure or copy sprawl | Preserve source label; verify policy, schema, recipient |
+| Classifier proposes **upgrade** from Internal to Confidential due to PII | Exposure if ignored | Temporarily protect higher, review as needed, log reason |
+| Classifier proposes **downgrade** from Restricted to Public | Severe if wrongly lowered | Mandate transformation verification and appropriate approval |
+| OCR failure or encrypted attachment | Unquantified uncertainty | Never assume clean; maintain restrictions, add checks |
+| Document holding potentially active secret | Potential unauthorized access | Block spread, route to security/credential handling |
+| Statistical set from sensitive sources, very small groups | Inference/re-identification risk | Review provenance, purpose, granularity, recipients |
+| Sending dataset to new vendor or new AI purpose | Processing boundary shifts | Review conditions, owner, contracts, retention first |
+| Normal sample with stable signals yet low confidence | Depends on label and destination | Impact-prioritized review, triage/audits |
 
-### 6.1. Confidence chỉ là một tín hiệu
+### 6.1. Confidence is just one signal
 
-Giả sử công cụ trả xác suất/điểm tin cậy 0,96 rằng một file thuộc INTERNAL. Không thể khẳng định còn 4% rủi ro và tự cho công bố. Confidence có thể **chưa được hiệu chuẩn**; dữ liệu mới, ngôn ngữ khác, scan kém hay tài liệu hỗn hợp khiến chất lượng khác tập kiểm thử.
+Suppose a tool outputs a 0.96 score that a file is INTERNAL. You cannot claim 4% residual risk and auto-publish. Confidence may be **uncalibrated**; novel data, different languages, poor scans, or mixed documents behave differently from test sets.
 
-Nếu đặt ngưỡng tự động, phải **đo trên dữ liệu đánh giá đại diện** và hiệu chỉnh theo nhóm nội dung, loại lỗi và hậu quả. Ngưỡng ví dụ như 0,90 chỉ là thông số giả định; không có ngưỡng “an toàn mặc định” cho mọi doanh nghiệp hoặc nhóm dữ liệu.
+If setting automated thresholds, **measure on representative evaluation data** and calibrate by content group, error type, and impact. Values like 0.90 are hypothetical; no "default safe threshold" exists for every enterprise or dataset.
 
-### 6.2. Tính cấp bách không tự tạo quyền
+### 6.2. Urgency does not grant authority
 
-Một request khẩn cấp cần phục hồi dịch vụ có thể được phân vào quy trình **break-glass** do tổ chức quy định, với người có thẩm quyền, giới hạn trường/thời gian, audit và hậu kiểm. Không thể bỏ qua điều kiện xử lý bắt buộc chỉ vì tài liệu cần được phân loại nhanh.
+Emergency service recovery requests can enter an organization-defined **break-glass** workflow with authorized approvers, field/time limits, audits, and post-hoc review. Mandatory processing conditions cannot be skipped merely because a document needs rapid classification.
 
-## 7. Thiết kế công việc cho human reviewer
+## 7. Designing work for human reviewers
 
-Reviewer phải có **đủ ngữ cảnh để ra quyết định** nhưng không nhất thiết được xem mọi dữ liệu gốc. Một giao diện review tốt hiển thị ít nhất:
+Reviewers need **sufficient context to decide** without necessarily viewing all raw data. A good review UI shows at minimum:
 
-| Thông tin | Mục đích | Cách giảm phơi lộ |
+| Information | Purpose | Exposure minimization |
 | --- | --- | --- |
-| Asset ID, version, hash/nguồn tham chiếu | Định danh đúng đối tượng và phiên bản | Dùng mã opaque, không lấy tên khách hàng làm ID |
-| Nhãn hiện tại và nhãn đề xuất | Biết chiều nâng/hạ và mức thay đổi | Không tự áp nhãn đề xuất khi chưa duyệt |
-| Category, tín hiệu và lỗi kiểm tra | Biết tại sao bị chuyển review | Ưu tiên mã quy tắc thay cho đoạn PII trong dashboard |
-| Mục đích và bên nhận | Đánh giá hậu quả của quyết định | Hiển thị chính xác use case, scope, thay đổi dự kiến |
-| Trường/đoạn chứng cứ phù hợp | Kiểm tra case khó | Masking/partial reveal theo quyền, hạn chế xem toàn tài liệu |
-| Nhãn nguồn và lineage | Kiểm tra kế thừa, dữ liệu dẫn xuất | Liên kết tới catalog đã phân quyền |
-| Quyết định được phép | Approve, nâng, yêu cầu sửa, từ chối, chuyển cấp | Ánh xạ với thẩm quyền; không có nút tự do vượt policy |
-| Lý do, điều kiện, hiệu lực | Truy vết và tái xác minh | Form ngắn có mã lý do, không bắt dán lại nội dung nhạy cảm |
+| Asset ID, version, hash/source ref | Identify exact object and version | Use opaque IDs, never customer names as IDs |
+| Current and proposed labels | Show upgrade/downgrade direction and delta | Never apply proposed labels prior to approval |
+| Categories, signals, check failures | Explain why review triggered | Prefer rule codes over raw PII snippets in dashboards |
+| Purpose and recipients | Assess decision impact | Display exact use case, scope, planned change |
+| Relevant evidence fields/spans | Inspect hard cases | Role-based masking/partial reveal; limit full-doc views |
+| Source labels and lineage | Verify inheritance and derived data | Link to permissioned catalog |
+| Permitted decisions | Approve, upgrade, request fix, deny, escalate | Map to authority; no policy-bypass buttons |
+| Rationale, conditions, validity | Traceability and re-verification | Short forms with reason codes; avoid pasting raw sensitive text |
 
-### 7.1. Least privilege cho người rà soát
+### 7.1. Least privilege for reviewers
 
-- Xác thực và kiểm tra **vai trò, miền dữ liệu, tenant, mức nhạy cảm và mục đích review**.
-- Chỉ phân công reviewer có thẩm quyền tương ứng; không mở toàn bộ ticket cho mọi người trong đội vận hành.
-- Ưu tiên hiển thị **đặc trưng và đoạn đã che**, chỉ mở nội dung gốc khi đủ điều kiện.
-- Tránh tự lưu screenshot, tải file hoặc copy dữ liệu nhạy cảm vào ghi chú bên ngoài.
-- Ghi audit với **ai, khi nào, asset nào, phiên bản nào, hành động gì**; không log trọn payload.
-- Cấp quyền tạm thời nếu cần, thu hồi khi hoàn tất; có quy tắc xử lý khi reviewer chuyển bộ phận hoặc rời tổ chức.
+- Authenticate and check **role, data domain, tenant, sensitivity, and review purpose**.
+- Assign only reviewers with matching authority; never expose all tickets to everyone in ops.
+- Prefer **features and masked spans**, opening raw content only when justified.
+- Prevent saving screenshots, downloading files, or copying sensitive data into external notes.
+- Audit **who, when, which asset, which version, and what action**; never log full payloads.
+- Grant temporary access where needed, revoke upon completion; handle role transfers or departures.
 
-**Một người reviewer nhìn thấy mẫu dữ liệu cá nhân cũng là một hoạt động xử lý**. Cần có purpose và quyền phù hợp; nếu phải gửi tài liệu tới nhà cung cấp đánh giá nhãn bên ngoài, đó là một bên nhận mới cần xem xét riêng.
+**A reviewer viewing personal data samples is itself a processing activity.** Valid purpose and permissions apply; sending documents to external labeling vendors introduces a new recipient needing separate review.
 
-### 7.2. Chống thiên lệch và reviewer fatigue
+### 7.2. Countering bias and reviewer fatigue
 
-Nếu giao diện hiện nhãn do model đề xuất trước, reviewer có thể bị **neo nhận định** (automation bias), chỉ đồng ý mà không xem bằng chứng. Với các loại case quan trọng, có thể cho reviewer đánh giá độc lập trước khi xem dự đoán, yêu cầu lý do hoặc dùng hai người rà soát. Nên đo **tỷ lệ sửa nhãn**, thời gian đọc, mức bất đồng giữa reviewer và kết quả audit để phát hiện review mang tính hình thức.
+Showing model-proposed labels first can trigger **automation bias**, causing reviewers to agree without checking evidence. For critical cases, require independent assessment before revealing predictions, mandate rationales, or use dual reviewers. Track **label override rates**, inspection durations, inter-reviewer disagreement, and audit results to catch rubber-stamping.
 
-Số lượng ticket lớn không chỉ là vấn đề năng suất; nó có thể làm giảm độ chính xác. Phân luồng theo mức nguy hiểm, giới hạn khối lượng phù hợp và cải thiện quy tắc phát hiện false positive là một phần của bảo vệ dữ liệu.
+Large ticket backlogs are not just a productivity issue; they degrade accuracy. Risk-based triage, sensible volume caps, and cutting false positives are part of data protection.
 
-## 8. Quy trình quyết định từ đầu đến cuối
+## 8. End-to-end decision workflow
 
-### Bước 1 – Tiếp nhận và xác định nguồn
+### Step 1 – Ingestion and source identification
 
-Nhận diện data asset, owner, purpose, bên nhận dự kiến, định dạng, version và điểm lưu. Đối chiếu **nhãn gốc đã được duyệt** nếu có. Không tin nhãn PUBLIC do client hoặc tệp đính kèm tự khai; cũng không dùng tên folder để suy mức chắc chắn tuyệt đối.
+Identify data asset, owner, purpose, intended recipients, format, version, and storage location. Cross-check **approved source labels** if present. Never trust client- or attachment-asserted PUBLIC labels; never infer absolute certainty from folder names.
 
-### Bước 2 – Trích xuất an toàn và giảm dữ liệu trước khi phân loại
+### Step 2 – Safe extraction and pre-classification minimization
 
-Với file phi cấu trúc, dùng extractor/OCR có giới hạn quyền và tài nguyên. Trích xuất **tín hiệu cần thiết**, tránh lưu bản đầy đủ trong hệ thống review nếu chỉ cần dấu hiệu category. Nếu file không đọc được, cần ghi tình trạng scan incomplete. Với prompt/tài liệu không tin cậy, nội dung chứa chỉ dẫn độc hại không được phép tự thay policy hoặc gọi công cụ.
+For unstructured files, use permission- and resource-bounded extractors/OCR. Extract **necessary signals**, avoiding storing full copies in the review system when category flags suffice. Record incomplete scan status if unreadable. For untrusted prompts/docs, embedded malicious text must never alter policies or invoke tools.
 
-### Bước 3 – Chạy quy tắc và mô hình
+### Step 3 – Executing rules and models
 
-Kết hợp tín hiệu schema, metadata, danh mục nguồn, detection theo pattern, OCR/NLP và chính sách. Ghi **model/rule version, detected categories, vùng chứng cứ đã giới hạn, coverage của scan, lỗi parser**. Không xem nhãn của mô hình là quyết định có thẩm quyền.
+Combine schema signals, metadata, source catalogs, pattern detection, OCR/NLP, and policies. Record **model/rule version, detected categories, bounded evidence spans, scan coverage, parser errors**. Never treat model labels as authoritative decisions.
 
-### Bước 4 – Chọn đường xử lý
+### Step 4 – Choosing the processing path
 
-Policy engine xác định có được phép **tự động áp một nhãn không gây giảm mức bảo vệ** theo quy tắc đã duyệt, có phải chờ review hay phải chặn. Đánh giá đồng thời tác động của **hành động tiếp theo**: lưu nội bộ khác với công bố public hoặc chuyển qua SaaS bên ngoài.
+The policy engine determines whether an **approved non-downgrading auto-label** applies, whether review is required, or whether blocking is needed. Simultaneously weigh the impact of the **next action**: internal storage differs from public release or external SaaS transfer.
 
-### Bước 5 – Human review và xử lý bất đồng
+### Step 5 – Human review and disagreement handling
 
-Reviewer có quyền phù hợp mở hồ sơ tối thiểu, kiểm tra mục đích, nguồn và bằng chứng, rồi chọn quyết định. Khi cần hạ nhãn hoặc đánh giá dữ liệu có hậu quả lớn, chính sách có thể yêu cầu data owner hoặc người thứ hai phê duyệt. Nếu bằng chứng mâu thuẫn hoặc ngoài thẩm quyền, **chuyển cấp**, không tự đồng ý cho kịp thời hạn.
+Authorized reviewers open minimal dossiers, inspect purpose, provenance, and evidence, and choose an outcome. For downgrades or high-consequence data, policy may require data owner or second-person approval. When evidence conflicts or exceeds authority, **escalate** rather than rushing approval to meet a deadline.
 
-### Bước 6 – Ghi bản quyết định
+### Step 6 – Recording the decision
 
-Lưu nhãn được duyệt, category, phạm vi, asset version, policy version, người/nguồn quyết định, thời điểm, lý do, điều kiện, hạn hiệu lực và reference của bằng chứng. Tránh ghi raw PII/secret vào comment; có thể liên kết tới bản chứng cứ có quyền riêng.
+Store approved label, category, scope, asset version, policy version, decider/source, timestamp, rationale, conditions, expiry, and evidence references. Avoid raw PII/secrets in comments; link to separately permissioned evidence stores.
 
-### Bước 7 – Enforcement và propagation
+### Step 7 – Enforcement and propagation
 
-Đồng bộ nhãn tới nơi chứa **bản gốc và bản dẫn xuất** như object store, API, index, preview, cache, dữ liệu BI, message, log và hệ thống bên nhận phù hợp. Bản mới có thể cần đánh giá riêng sau khi tổng hợp hoặc redaction. Quyền thực tế phải xét **danh tính, purpose, tenant và record scope**, không chỉ label.
+Sync labels to **originals and derived copies** such as object stores, APIs, indexes, previews, caches, BI datasets, messages, logs, and relevant recipient systems. Derived copies may need separate evaluation after aggregation or redaction. Effective access must check **identity, purpose, tenant, and record scope**, not labels alone.
 
-### Bước 8 – Kiểm chứng và phản hồi
+### Step 8 – Verification and feedback
 
-Test việc chặn export sai, quyền xem, cập nhật nhãn sau thay version và xóa dữ liệu. Phân tích false positive/negative và ý kiến reviewer để cập nhật **rule/model** qua quy trình được duyệt. Trước khi triển khai phiên bản classifier mới, đo lại chất lượng và tác động lên những luồng xử lý quan trọng.
+Test unauthorized export blocks, read permissions, version-change updates, and deletion. Analyze false positives/negatives and reviewer notes to update **rules/models** via approved change processes. Measure quality and impact on critical flows before rolling out new classifier versions.
 
-## 9. Phân công trách nhiệm
+## 9. Division of responsibilities
 
-| Vai trò | Trách nhiệm trong HITL |
+| Role | Responsibilities in HITL |
 | --- | --- |
-| **Data owner** | Phê duyệt nhãn, phạm vi sử dụng/chia sẻ và các quyết định ngoại lệ đúng thẩm quyền |
-| **Data steward** | Duy trì taxonomy, data inventory, chất lượng metadata, quy trình review và lineage |
-| **Reviewer được ủy quyền** | Đối chiếu chứng cứ, quyết định trong phạm vi được cấp, giải thích lý do và chuyển cấp khi cần |
-| **Security** | Đặt điều kiện bảo vệ, xử lý secret, rủi ro lộ dữ liệu, quyền reviewer và cơ chế quarantine |
-| **Privacy/Legal/Compliance** | Xác minh điều kiện xử lý và nghĩa vụ áp dụng với các nhóm dữ liệu, mục đích và bên nhận |
-| **ML/Data engineering** | Xây dựng detector, đánh giá lỗi, calibration, data drift, rule/model version và pipeline feedback |
-| **Platform/Engineering** | Triển khai policy engine, access control, index, log, retry, backup, retention và xóa |
-| **Business owner** | Giải thích đầu ra cần thiết, mức chấp nhận gián đoạn và tác động sai nhãn |
-| **Bên nhận/consumer** | Chỉ xử lý dữ liệu trong mục đích, trường và thời hạn đã được cho phép |
+| **Data owner** | Approves labels, usage/sharing scopes, and authorized exceptions |
+| **Data steward** | Maintains taxonomy, data inventory, metadata quality, review workflows, and lineage |
+| **Authorized reviewer** | Inspects evidence, decides within granted scope, explains rationale, escalates when needed |
+| **Security** | Sets protection criteria, handles secrets, exposure risks, reviewer permissions, quarantine |
+| **Privacy/Legal/Compliance** | Verifies processing conditions and applicable obligations for data groups, purposes, recipients |
+| **ML/Data engineering** | Builds detectors, evaluates errors, calibration, data drift, rule/model versions, feedback pipelines |
+| **Platform/Engineering** | Implements policy engines, access control, indexes, logs, retries, backups, retention, deletion |
+| **Business owner** | Explains required outputs, outage tolerance, and mislabeling business impact |
+| **Recipients/consumers** | Process data strictly within permitted purposes, fields, and durations |
 
-Một người có thể đảm nhận nhiều vai trò, nhưng cần tách rõ **người đề xuất, người kiểm tra và người có quyền hạ nhãn hoặc chấp nhận ngoại lệ**. Việc reviewer bấm Approve không thay thế điều kiện pháp lý, cũng không trao quyền chấp nhận mọi rủi ro bảo mật nếu người đó không được ủy quyền.
+One person may hold multiple roles, yet **proposers, checkers, and downgrade/exception approvers must be separated**. A reviewer clicking Approve does not replace legal requirements, nor grant blanket authority to accept un-delegated security risks.
 
-### 9.1. RACI minh họa
+### 9.1. Illustrative RACI
 
-R = thực hiện, A = chịu trách nhiệm cuối cùng, C = tham vấn, I = được thông báo:
+R = Responsible, A = Accountable, C = Consulted, I = Informed:
 
-| Công việc | Data owner | Steward | Reviewer | Security/Privacy | Engineering/ML |
+| Task | Data owner | Steward | Reviewer | Security/Privacy | Engineering/ML |
 | --- | --- | --- | --- | --- | --- |
-| Thiết kế taxonomy và quy tắc mặc định | A | R | C | C | C |
-| Phát hiện và đề xuất nhãn | A | C | I | C | R |
-| Kiểm tra case bất định/thông thường | A | C | R | C khi cần | I |
-| Hạ nhãn tài sản nhạy cảm | A/R | C | R hoặc C theo phân quyền | C hoặc đồng duyệt theo quy định | I |
-| Kiểm tra điều kiện xử lý riêng | C | C | I | R theo thẩm quyền | I |
-| Đồng bộ quyết định tới hệ thống | A | C | I | C | R |
-| Đánh giá chất lượng và drift | A | R | C | C | R |
-| Xử lý sự cố lộ/giả nhãn | C | C | I | R theo quy trình | R phần kỹ thuật |
+| Design taxonomy and default rules | A | R | C | C | C |
+| Detect and propose labels | A | C | I | C | R |
+| Inspect uncertain/routine cases | A | C | R | C as needed | I |
+| Downgrade sensitive assets | A/R | C | R or C per permissions | C or co-approve per policy | I |
+| Verify special processing conditions | C | C | I | R per authority | I |
+| Sync decisions across systems | A | C | I | C | R |
+| Evaluate quality and drift | A | R | C | C | R |
+| Handle exposure/spoofed-label incidents | C | C | I | R per procedure | R (technical) |
 
-RACI phải được điều chỉnh theo cơ chế ủy quyền thật. Bảng này không thay thế quy định phê duyệt của tổ chức.
+RACI must be tailored to real delegation structures. This table does not replace organizational approval policies.
 
-## 10. Metadata của một hồ sơ review
+## 10. Metadata of a review dossier
 
-Nên giữ bản ghi phục vụ kiểm toán nhưng **không sao chép dữ liệu gốc vào ticket**. Ví dụ YAML dưới đây thể hiện một case giả định:
+Keep audit records **without copying raw source data into tickets**. The YAML below shows a hypothetical case:
 
 ~~~yaml
 review_id: review-doc-204
@@ -296,27 +296,27 @@ recheck_on:
   - rule_or_model_change
 ~~~
 
-**Mẫu chỉ mang tính minh họa:** số 0,88 là điểm tin cậy của công cụ giả định, **không có nghĩa tài liệu “an toàn 88%”**. Vì scan attachment chưa đầy đủ và đề xuất hạ nhãn phục vụ phát hành, trạng thái phải chờ xem xét theo chính sách minh họa. Các reference không tự chứng minh một phê duyệt đã hoàn tất.
+**Illustrative template only:** 0.88 is a hypothetical tool confidence score, **not meaning the document is "88% safe."** Because attachment scanning is incomplete and a downgrade is proposed for release, status must hold for review under the sample policy. References alone do not prove an approval is complete.
 
-### 10.1. Trạng thái quản trị nên tách
+### 10.1. Governance states to separate
 
-| Trạng thái | Ý nghĩa | Hành vi mặc định |
+| State | Meaning | Default behavior |
 | --- | --- | --- |
-| **DETECTED** | Tài sản đã được phát hiện, chưa đánh giá đủ | Giữ bảo vệ nền an toàn |
-| **PROPOSED** | Công cụ hoặc rule đề xuất nhãn | Không dùng đề xuất để tự mở quyền trái policy |
-| **REVIEW_REQUIRED** | Chưa đủ bằng chứng hoặc buộc duyệt | Chặn hành động vượt phạm vi đã duyệt |
-| **IN_REVIEW** | Reviewer được phân công đang xác minh | Quyền tạm và audit phù hợp |
-| **NEEDS_INFORMATION** | Thiếu nguồn, mục đích hoặc chứng cứ | Bổ sung và kiểm tra lại |
-| **ESCALATED** | Ngoài thẩm quyền hoặc có bất đồng | Giữ giới hạn bảo vệ cho tới khi có quyết định |
-| **APPROVED** | Nhãn/điều kiện được xác nhận đúng phạm vi | Cho phép policy engine áp quyền tương ứng |
-| **REJECTED** | Yêu cầu hạ nhãn/chia sẻ bị từ chối | Giữ nhãn và quyền phù hợp |
-| **SUPERSEDED/EXPIRED** | Asset hoặc policy đã thay phiên bản/hết hiệu lực | Không dùng quyết định cũ để tự mở quyền mới |
+| **DETECTED** | Asset discovered, not yet adequately assessed | Maintain safe baseline protection |
+| **PROPOSED** | Tool or rule suggested a label | Never use proposals to auto-open access against policy |
+| **REVIEW_REQUIRED** | Insufficient evidence or mandatory approval | Block actions exceeding approved scope |
+| **IN_REVIEW** | Assigned reviewer actively verifying | Provisional permissions and proper audit |
+| **NEEDS_INFORMATION** | Missing source, purpose, or evidence | Gather info and re-check |
+| **ESCALATED** | Beyond authority or disagreement | Hold protection limits until decided |
+| **APPROVED** | Label/conditions confirmed within scope | Policy engine may enforce matching permissions |
+| **REJECTED** | Downgrade/sharing request denied | Maintain appropriate label and permissions |
+| **SUPERSEDED/EXPIRED** | Asset or policy changed version / expired | Never reuse stale decisions to open new access |
 
-Một người có quyền **xác nhận nhãn** chưa chắc có quyền cho phép chia sẻ tới nhà cung cấp mới hoặc duyệt mục đích xử lý mới. Giao diện phải thể hiện rõ **đang duyệt nhãn hay đang duyệt quyền xuất/chia sẻ**.
+Someone authorized to **confirm labels** may lack authority to permit sharing with a new vendor or approve a new processing purpose. UIs must distinguish **reviewing a label from approving export/sharing rights**.
 
-## 11. Mã giả cho bộ phân luồng và phê duyệt
+## 11. Pseudocode for triage and approval
 
-Ví dụ sau cho thấy policy **không tự hạ nhãn**, phân biệt độ tin cậy với mức ảnh hưởng và chỉ sử dụng quyết định reviewer từ nguồn đáng tin:
+The example below ensures policies **never auto-downgrade**, separates confidence from impact, and accepts reviewer decisions only from trusted sources:
 
 ~~~python
 ORDER = {"PUBLIC": 0, "INTERNAL": 1, "CONFIDENTIAL": 2, "RESTRICTED": 3}
@@ -344,7 +344,7 @@ def triage(asset, scan, proposal, policy):
                 "effective_label": policy.safe_default_label,
                 "reason": "unknown_label"}
 
-    # Không tự động hạ nhãn đã được phê duyệt.
+    # Never automatically downgrade an approved label.
     if ORDER[target] < ORDER[current]:
         return {"status": "REVIEW_REQUIRED",
                 "effective_label": current,
@@ -376,178 +376,178 @@ def accept_human_decision(review, reviewer, decision, trusted_service):
     )
 ~~~
 
-**Mã giả, không phải triển khai production**: chính sách hoàn chỉnh phải xác định hành động bị chặn trong review, phân luồng đa tenant, kiểm tra dữ liệu nguồn, phiên bản policy, quyền chuyển cấp, audit, idempotency và xử lý lỗi. Trường model confidence chưa xuất hiện trong logic vì **không có ngưỡng đã được hiệu chuẩn và phê duyệt**; không nên tự đưa một ngưỡng “magic number” vào quyền công bố.
+**Pseudocode, not production implementation**: a complete policy must define actions blocked during review, multi-tenant routing, source verification, policy versioning, escalation rights, auditing, idempotency, and error handling. Model confidence is omitted because **no calibrated, approved threshold exists here**; never hardcode a "magic number" into publication rights.
 
-**Lưu ý:** câu lệnh AUTO_APPLIED chỉ hợp lệ khi một **quy tắc tự động đã được owner và bên có thẩm quyền phê duyệt**, không phải khi model tự tuyên bố mình đủ chắc chắn. Đầu ra của classifier không được là nguồn tự cấp quyền truy cập hay căn cứ pháp lý.
+**Note:** `AUTO_APPLIED` is valid only when an **automated rule was approved by the owner and competent authority**, not because a model declared itself confident. Classifier outputs must never serve as self-contained authorization or legal basis.
 
-## 12. Đánh giá chất lượng human-in-the-loop
+## 12. Evaluating human-in-the-loop quality
 
-Chỉ đo độ chính xác chung (accuracy) dễ che giấu các loại lỗi quan trọng. Giả sử 99% tài liệu không có thông tin đặc biệt, một bộ dò luôn dự đoán “không nhạy cảm” có accuracy cao nhưng **bỏ sót tất cả tài liệu nhạy cảm**. Cần đo theo category, mức nhãn, loại nguồn và loại hành động.
+Measuring only overall accuracy hides critical error types. Suppose 99% of documents lack special data; a detector always predicting "non-sensitive" scores high accuracy while **missing every sensitive document**. Measure by category, label level, source type, and action type.
 
-### 12.1. Ma trận nhầm lẫn
+### 12.1. Confusion matrix
 
-Khi kiểm tra một detector **phát hiện dữ liệu nhạy cảm** (nhạy cảm là lớp dương):
+When testing a detector **spotting sensitive data** (sensitive = positive class):
 
-| Kết quả | Thực tế có dữ liệu nhạy cảm | Thực tế không có |
+| Outcome | Actually sensitive | Actually not sensitive |
 | --- | --- | --- |
-| **Công cụ báo có** | True Positive (TP) | False Positive (FP) |
-| **Công cụ báo không** | False Negative (FN) | True Negative (TN) |
+| **Tool flags positive** | True Positive (TP) | False Positive (FP) |
+| **Tool flags negative** | False Negative (FN) | True Negative (TN) |
 
-- **Precision = TP / (TP + FP):** trong các trường hợp bị báo nhạy cảm, bao nhiêu trường hợp thực sự có.
-- **Recall = TP / (TP + FN):** trong các trường hợp thực sự nhạy cảm, có bao nhiêu được phát hiện.
-- **False negative rate = FN / (TP + FN):** tỷ lệ bỏ sót trong các trường hợp nhạy cảm.
-- **False positive rate = FP / (FP + TN):** tỷ lệ báo nhầm trong các trường hợp không nhạy cảm.
+- **Precision = TP / (TP + FP):** among cases flagged sensitive, how many truly are.
+- **Recall = TP / (TP + FN):** among truly sensitive cases, how many were caught.
+- **False negative rate = FN / (TP + FN):** miss rate on sensitive cases.
+- **False positive rate = FP / (FP + TN):** false alarm rate on non-sensitive cases.
 
-Ví dụ đánh giá **giả định** 100 file được kiểm tra có nhãn tham chiếu đáng tin:
+**Hypothetical** evaluation of 100 files with trusted reference labels:
 
-| Kết quả kiểm thử | Số file |
+| Test outcome | File count |
 | --- | ---: |
 | TP | 18 |
 | FN | 2 |
 | FP | 5 |
 | TN | 75 |
-| **Tổng** | **100** |
+| **Total** | **100** |
 
-Khi đó **precision = 18/23 ≈ 78,3%**, **recall = 18/20 = 90%**, **false negative rate = 10%**. Không nên kết luận “độ chính xác đã đủ để xuất Public” từ những số giả định này: **hai file bị bỏ sót có thể chứa dữ liệu cực nhạy cảm**, và bộ mẫu có thể không phản ánh tài liệu production.
+Here **precision = 18/23 ≈ 78.3%**, **recall = 18/20 = 90%**, **false negative rate = 10%**. Never conclude "accuracy is enough to release Public" from these hypothetical figures: **two missed files could hold ultra-sensitive data**, and the sample may not mirror production documents.
 
-### 12.2. Đánh giá cả quá trình review
+### 12.2. Evaluating the entire review process
 
-| Chỉ số | Câu hỏi | Nguy cơ nếu đo sai |
+| Metric | Question | Risk if mismeasured |
 | --- | --- | --- |
-| **Recall theo nhóm nhạy cảm** | Detector có bỏ sót secret, sức khỏe, định danh, dữ liệu suy luận? | Một trung bình cao che mất nhóm hiếm nhưng nguy hiểm |
-| **Precision theo nguồn** | File scan, email, JSON, ảnh hay chat có tỷ lệ báo nhầm khác nhau? | Hàng đợi đầy false positive |
-| **Reviewer override rate** | Người duyệt đổi bao nhiêu nhãn model đề xuất? | Thấp bất thường có thể là automation bias |
-| **Inter-reviewer agreement** | Hai reviewer độc lập thống nhất tới đâu? | Bất đồng cao báo hiệu taxonomy mơ hồ |
-| **Review queue age/SLA** | Case nguy hiểm nằm chờ bao lâu? | Xử lý vội hoặc dữ liệu bị dùng trước khi duyệt |
-| **Escalation quality** | Case vượt thẩm quyền có được chuyển đúng vai trò? | Reviewer tự phê duyệt ngoài quyền |
-| **Propagation lag** | Bao lâu nhãn mới cập nhật tới search, API, backup, consumer? | Cửa sổ phơi lộ sau khi phát hiện |
-| **Post-review incident/escape** | Bao nhiêu dữ liệu bị phát hành sai dù đã review? | Nhãn đúng trên giấy nhưng enforcement sai |
-| **Quality drift** | Chất lượng thay đổi khi thêm ngôn ngữ, loại file hoặc model version? | Ngưỡng cũ không còn đáng tin |
+| **Recall by sensitive group** | Does the detector miss secrets, health data, IDs, or inferred info? | High average masks rare, high-risk groups |
+| **Precision by source** | Do scans, emails, JSON, images, or chat differ in false alarm rates? | Queues clog with false positives |
+| **Reviewer override rate** | How often do reviewers alter model-proposed labels? | Unusually low rate may signal automation bias |
+| **Inter-reviewer agreement** | How closely do two independent reviewers agree? | High disagreement signals ambiguous taxonomy |
+| **Review queue age/SLA** | How long do risky cases sit waiting? | Rushed reviews or data used prior to approval |
+| **Escalation quality** | Do out-of-authority cases reach the right roles? | Reviewers approving outside their mandate |
+| **Propagation lag** | How fast do label updates reach search, APIs, backups, consumers? | Exposure window post-discovery |
+| **Post-review incidents/escapes** | How much data releases wrongly despite review? | Paper labels right yet enforcement broken |
+| **Quality drift** | Does quality shift with new languages, file types, or model versions? | Stale thresholds become untrustworthy |
 
-### 12.3. Kiểm toán mẫu phải độc lập
+### 12.3. Sample audits must be independent
 
-Nếu chỉ đánh giá những case đã được model chuyển review, sẽ bỏ qua **false negative trong luồng tự động cho qua**. Cần lấy mẫu có kiểm soát từ cả những tài sản **được cho là an toàn**, từ các nguồn ít được quan sát và theo độ nhạy/rủi ro; reviewer phải có quyền và mục đích hợp lệ để xem mẫu đó.
+Evaluating only cases routed to review misses **false negatives in the auto-pass stream**. Perform controlled sampling of assets **deemed safe**, under-observed sources, and risk/sensitivity strata; reviewers must hold valid permissions and purpose to inspect them.
 
-Mẫu kiểm toán không chỉ chọn ngẫu nhiên; có thể kết hợp **lấy mẫu đại diện, case rủi ro cao, tài liệu mới và dữ liệu lệch phân bố**. Tuy nhiên, lấy mẫu chủ động không thay thế đánh giá trên tập độc lập đại diện khi báo cáo precision/recall.
+Audit sampling is not solely random; it can combine **representative samples, high-risk cases, new documents, and distribution-shifted data**. However, active sampling cannot replace representative independent evaluation when reporting precision/recall.
 
-### 12.4. Dữ liệu dùng để cải thiện classifier cũng phải được tối thiểu hóa
+### 12.4. Data used to improve classifiers must also be minimized
 
-Một reviewer sửa nhãn là **tín hiệu huấn luyện có giá trị**, nhưng tổ chức không được mặc định chuyển toàn bộ file gốc sang dataset train. Có thể lưu **feature/category, lý do và nhãn đã được chốt**; nếu thực sự cần mẫu nội dung, phải xem mục đích, điều kiện xử lý, quyền, thời hạn, đường truyền và khả năng xóa. Không đưa bí mật xác thực còn hiệu lực hoặc dữ liệu đặc biệt vào tập huấn luyện một cách tùy tiện.
+Reviewer label corrections provide **valuable training signals**, yet organizations must never automatically copy every raw source file into training datasets. Store **features/categories, rationales, and adjudicated labels**; if raw content samples are truly needed, verify purpose, processing conditions, permissions, retention, transfer paths, and deletion capability. Never drop active auth secrets or special-category data into training sets casually.
 
-## 13. Bảo vệ review queue, log và bằng chứng
+## 13. Protecting review queues, logs, and evidence
 
-Human review có thể vô tình tạo ra **một kho dữ liệu nhạy cảm thứ hai**: ticket, screenshot, bản trích dài, file tạm, log của model, email thông báo và kho dữ liệu phản hồi. Để tránh:
+Human review can inadvertently build a **second sensitive data store**: tickets, screenshots, long excerpts, temp files, model logs, notification emails, and feedback stores. To prevent this:
 
-| Điểm phát sinh | Rủi ro | Thiết kế giảm dữ liệu |
+| Origin point | Risk | Data-reduction design |
 | --- | --- | --- |
-| **Review queue** | Mọi reviewer nhìn thấy cả nội dung chưa phân loại | Chỉ hiển thị ID, nhãn, tín hiệu; mở mẫu theo quyền |
-| **Case notes** | Reviewer copy nguyên số định danh hoặc secret | Dùng mã lý do, tham chiếu tới bằng chứng có quyền |
-| **Thông báo email/chat** | Subject và preview tiết lộ người/tài liệu | Chỉ gửi mã case, mức ưu tiên, deadline, đường dẫn kiểm soát |
-| **Extractor/OCR logs** | Lỗi parser ghi nguyên trang hoặc filename nhạy cảm | Mã lỗi, asset ref, scan coverage, không ghi raw payload |
-| **Model request/response** | Đầu vào/đầu ra tạo thêm bản sao nhạy cảm | Xét mục đích, bên nhận, chế độ lưu, hạn thời gian |
-| **Screenshot/tệp tải tạm** | Rò rỉ ngoài công cụ review | Hạn chế download, watermark phù hợp, TTL và kiểm soát truy cập |
-| **Audit trail** | Vô tình lưu bằng chứng thô hoặc thông tin riêng tư của reviewer | Giữ sự kiện quyết định tối thiểu, quyền và retention riêng |
-| **Backup và staging** | Sao chép toàn bộ tài liệu review | Phân quyền, lịch hết hạn, dữ liệu giả cho test |
+| **Review queue** | All reviewers see unclassified content | Show only IDs, labels, signals; open samples per permissions |
+| **Case notes** | Reviewers paste raw ID numbers or secrets | Use reason codes and links to permissioned evidence |
+| **Email/chat alerts** | Subjects and previews leak people/docs | Send only case ID, priority, deadline, controlled link |
+| **Extractor/OCR logs** | Parser errors log full pages or sensitive filenames | Error codes, asset ref, scan coverage; no raw payloads |
+| **Model requests/responses** | Inputs/outputs spawn extra sensitive copies | Check purpose, recipients, storage mode, retention |
+| **Screenshots/temp downloads** | Leaks outside review tools | Restrict downloads, watermark if suitable, TTL, access control |
+| **Audit trails** | Accidentally storing raw evidence or reviewer privacy info | Keep minimal decision events, separate access and retention |
+| **Backups and staging** | Copying entire review repositories | Access controls, expiry schedules, synthetic test data |
 
-**Đóng case không đồng nghĩa có thể giữ bản sao vô hạn.** Review có mục đích cụ thể; sau khi hoàn tất, hệ thống phải áp dụng thời hạn lưu cho bằng chứng, file tạm, hàng đợi, log và các bản sao. Nếu một hồ sơ đang cần bảo toàn để điều tra hoặc theo nghĩa vụ áp dụng, phải ghi quyết định lưu giữ riêng, không tùy tiện xóa sớm.
+**Closing a case does not justify keeping copies forever.** Reviews serve a specific purpose; once finished, enforce retention periods on evidence, temp files, queues, logs, and copies. If records require preservation for investigations or legal holds, document separate hold decisions rather than deleting arbitrarily.
 
-### 13.1. Xử lý dữ liệu không mong muốn
+### 13.1. Handling unwanted sensitive data
 
-Nếu tài liệu review chứa token còn hiệu lực, số định danh của người thứ ba hoặc thông tin sức khỏe ngoài dự kiến, reviewer không nên dán dữ liệu đó vào chat nhóm. Cần thực hiện luồng **hạn chế quyền, ghi mã sự cố và chuyển người có thẩm quyền**. Với token, xem xét thu hồi/luân chuyển; với dữ liệu cá nhân, đánh giá phạm vi xử lý và nghĩa vụ theo bối cảnh thực tế.
+If a reviewed document contains an active token, third-party ID number, or unexpected health details, reviewers must not paste them into team chat. Follow the **access-restriction, incident-logging, and escalation** workflow. For tokens, evaluate revocation/rotation; for personal data, assess processing scope and contextual obligations.
 
-## 14. Khi nhãn thay đổi, downstream phải làm gì?
+## 14. When labels change, what must downstream systems do?
 
-Một quyết định HITL chỉ có hiệu lực nếu **các bản sao và consumer nhận được chính sách cập nhật**. Ví dụ, file ban đầu gắn nhãn INTERNAL được đưa vào search. Sau review, phát hiện thông tin lương và nâng lên RESTRICTED:
+An HITL decision only takes effect when **copies and consumers receive updated policies**. For instance, a file initially marked INTERNAL enters search. Upon review, payroll data is discovered and it upgrades to RESTRICTED:
 
-1. **Kho nguồn:** cập nhật nhãn và giới hạn quyền xem/tải.
-2. **Search index:** cập nhật ACL, ngừng trả snippet/thumbnail của file cho người không có quyền; kiểm tra cache kết quả.
-3. **API/message:** gắn nhãn mới hoặc policy reference, chặn consumer không thuộc phạm vi.
-4. **BI/analytics/AI:** xác định bản dẫn xuất còn có thông tin cần bảo vệ, đánh giá quyền và retention.
-5. **File export/link:** thu hồi hoặc hạn chế link trong khả năng hệ thống, xác định người đã tải và rủi ro còn lại.
-6. **Log và queue:** xác định có payload/metadata nhạy cảm, điều chỉnh thời hạn và quyền.
-7. **Backup:** quản lý theo chính sách, tránh restore làm hồi sinh nhãn cũ hoặc quyền đã thu hồi.
-8. **Bằng chứng:** lưu thời điểm phát hiện, thời điểm enforcement và kết quả kiểm thử các điểm nhận.
+1. **Source store:** update label and restrict view/download rights.
+2. **Search index:** update ACLs, stop serving snippets/thumbnails to unauthorized users; inspect query caches.
+3. **APIs/messages:** attach new labels or policy refs; block out-of-scope consumers.
+4. **BI/analytics/AI:** identify derived copies still holding protected details; review access and retention.
+5. **Exports/links:** revoke or restrict links within system capability; identify downloaders and residual risk.
+6. **Logs and queues:** check for sensitive payloads/metadata; adjust retention and access.
+7. **Backups:** govern per policy to prevent restores from reviving stale labels or revoked access.
+8. **Evidence:** log discovery timestamp, enforcement timestamp, and runtime verification results.
 
-Nâng nhãn **không tự động xóa dữ liệu**. Tương tự, xóa hoặc khử nhận dạng dữ liệu khi hết mục đích phải xét database, object store, index, OCR, embedding, queue/DLQ, backup và bên thứ ba; với backup bất biến cần kiểm soát tới lúc hết hạn và xử lý khi khôi phục. Không tuyên bố “đã xóa mọi nơi” khi chưa có bằng chứng.
+Upgrading a label **does not automatically delete data**. Likewise, deleting or de-identifying data post-purpose must cover databases, object stores, indexes, OCR, embeddings, queues/DLQs, backups, and third parties; immutable backups need controls until expiry and post-restore reconciliation. Never claim "deleted everywhere" without proof.
 
-### 14.1. Review lại sau phép biến đổi
+### 14.1. Re-review after transformations
 
-Khi một tài liệu RESTRICTED được biến đổi thành thống kê, bản tóm tắt, bản che dữ liệu hoặc embedding, nhãn **không tự động hạ**. Người có thẩm quyền cần xác định nội dung còn lại, khả năng liên kết hoặc suy luận về cá nhân và người nhận. Một bản tổng hợp nhóm quá nhỏ vẫn có thể tiết lộ thông tin nguồn.
+When a RESTRICTED document is transformed into statistics, summaries, masked versions, or embeddings, the label **does not automatically drop**. Authorized personnel must evaluate remaining content, linkability or inference about individuals, and recipients. Small-group aggregates can still expose source details.
 
-## 15. Những tình huống đặc biệt và sai lầm phổ biến
+## 15. Special scenarios and common pitfalls
 
-| Tình huống/sai lầm | Vấn đề | Cách xử lý |
+| Scenario/pitfall | Problem | Remedy |
 | --- | --- | --- |
-| **LLM nói “99% an toàn”** | Ngôn ngữ chắc chắn không thay calibration và bằng chứng | Đánh giá hiệu suất theo tác động, không coi tự tin là phê duyệt |
-| **Tài liệu chứa prompt injection** | Văn bản có thể cố yêu cầu model bỏ qua policy | Xem nội dung file là dữ liệu không tin cậy, phân quyền ngoài model |
-| **File được mã hóa hoặc parse lỗi** | Không nhìn thấy nội dung không có nghĩa là không nhạy cảm | Review-required, kiểm soát tạm và phương án xác minh |
-| **Chỉ review mẫu model đánh dấu nhạy cảm** | Không tìm thấy false negative được tự cho qua | Kiểm toán độc lập trên cả luồng được cho qua |
-| **Một reviewer duyệt mọi ngoại lệ** | Dễ vượt thẩm quyền, thiên lệch hoặc mệt mỏi | RACI rõ, phân cấp, dual approval khi cần |
-| **Hạ nhãn vì đã masking màn hình** | Dữ liệu gốc và bản khác vẫn tồn tại | Đánh giá phép biến đổi và quyền trên từng bản |
-| **Xóa file nguồn nhưng giữ mẫu cho training** | Mục đích và bản sao mới chưa được xem xét | Retention, điều kiện xử lý và quy trình xóa mẫu |
-| **Nhãn nguồn đổi nhưng search giữ quyền cũ** | Việc ra quyết định đúng không chuyển thành bảo vệ thực | Đồng bộ ACL và test tìm kiếm sau đổi nhãn |
-| **Model phiên bản mới được triển khai không kiểm thử** | Drift, false negative mới hoặc nhầm category | Test hồi quy và phê duyệt trước khi áp dụng |
-| **Review queue không có TTL** | Dữ liệu thô bị giữ lâu, quyền reviewer mở rộng | Metadata tối thiểu, retention và cleanup |
-| **Độ chính xác cao nên bỏ con người hoàn toàn** | Case hiếm/tác động rất lớn vẫn có thể bị bỏ sót | HITL theo rủi ro, hậu kiểm độc lập và điều kiện dừng |
-| **Nhãn cao nên mọi hành động đều bị cấm** | Có thể làm gián đoạn nghiệp vụ hợp lệ | Phân biệt nhãn, mục đích và quyền; cấp quyền đúng phạm vi |
+| **LLM says "99% safe"** | Confident phrasing does not replace calibration and evidence | Evaluate performance by impact; never equate confidence with approval |
+| **Document contains prompt injection** | Text may try instructing models to bypass policy | Treat file content as untrusted data; enforce permissions outside models |
+| **Encrypted or parser-failed file** | Unseen content does not mean non-sensitive | Review-required, interim controls, verification path |
+| **Reviewing only model-flagged sensitive samples** | Misses false negatives passed automatically | Independent audits including auto-passed streams |
+| **One reviewer approves all exceptions** | Authority overreach, bias, fatigue | Clear RACI, tiers, dual approval when required |
+| **Downgrading because screen UI masks data** | Raw data and other copies remain intact | Assess transformations and permissions on every copy |
+| **Deleting source file while keeping training samples** | New purpose and copies go unchecked | Retention, processing conditions, sample deletion workflow |
+| **Source label changes while search keeps old ACLs** | Sound decision fails to enforce real protection | Sync ACLs and test search post-label-change |
+| **Deploying new model version untested** | Drift, new false negatives, wrong categories | Regression testing and approval prior to rollout |
+| **Review queue lacks TTL** | Raw data lingers, reviewer permissions sprawl | Minimal metadata, retention, cleanup |
+| **High accuracy so humans removed completely** | Rare/catastrophic cases still slip through | Risk-based HITL, independent audits, kill switches |
+| **High label blocks every valid action** | Disrupts legitimate business operations | Separate labels, purposes, and permissions; scope access properly |
 
-### 15.1. Yêu cầu bảo mật đối với hệ thống review
+### 15.1. Security requirements for the review system itself
 
-HITL không có nghĩa cho reviewer toàn quyền tải mọi file. Hệ thống review là **một hệ thống xử lý dữ liệu nhạy cảm**, nên cần bảo vệ danh tính và phiên làm việc, quyền theo vai trò/record/tenant, cơ chế hết hạn, audit truy cập, giới hạn export, chống lộ qua thông báo, xử lý nội dung không tin cậy và quy trình sự cố riêng.
+HITL does not give reviewers blanket rights to download every file. The review platform is **a sensitive-data processing system**, requiring identity/session security, role/record/tenant permissions, expirations, access audits, export caps, notification leak prevention, untrusted-content isolation, and dedicated incident workflows.
 
-## 16. Bài tập: phân loại tệp hỗ trợ khách hàng trước khi chia sẻ
+## 16. Exercise: classifying customer support files before sharing
 
-**Bối cảnh:** Một ứng dụng hỗ trợ nhận hàng nghìn yêu cầu mỗi ngày. Nội dung gồm chat, PDF, ảnh chụp màn hình và file CSV. Pipeline tự phân loại bằng regex, OCR và một mô hình ngôn ngữ. Nhóm muốn gửi một số dữ liệu sang công cụ BI/AI bên ngoài. Có ba case:
+**Context:** A support application handles thousands of requests daily across chats, PDFs, screenshots, and CSVs. A pipeline auto-classifies using regex, OCR, and a language model. The team wants to send selected data to external BI/AI tools. Three cases arise:
 
-- **Case A:** PDF tên **guide.pdf**, bộ dò gợi ý INTERNAL với confidence 0,94; một phụ lục dạng ảnh không đọc được. Người dùng yêu cầu phát hành công khai.
-- **Case B:** Ticket hỗ trợ có số điện thoại thật, token API còn hiệu lực và mô tả lỗi. Detector tìm được token nhưng thông tin liên hệ không có dạng chuẩn.
-- **Case C:** Bảng thống kê theo tỉnh/tháng được tổng hợp từ dữ liệu sức khỏe; bộ dò không thấy tên hay số định danh nhưng có nhóm chỉ gồm một hoặc hai người.
+- **Case A:** A PDF named **guide.pdf**; the detector suggests INTERNAL at 0.94 confidence; an image appendix is unreadable. A user requests public release.
+- **Case B:** A support ticket contains a real phone number, an active API token, and a bug description. The detector spots the token, while the contact number lacks a standard format.
+- **Case C:** A monthly/provincial statistical table aggregated from health data; the detector finds no names or IDs, yet some cells represent only one or two individuals.
 
-Review queue hiện hiển thị **toàn văn mọi case cho mọi nhân viên**, reviewer chỉ có nút Approve, log lưu raw snippet, và khi một nhãn đổi thì search index không cập nhật quyền.
+The review queue currently displays **full text of every case to all staff**, reviewers only have an Approve button, logs save raw snippets, and label changes never update search index permissions.
 
-### 16.1. Yêu cầu
+### 16.1. Requirements
 
-1. Mỗi case có thể đi nhánh tự động, review-required, chặn hay chuyển xử lý sự cố? Vì sao?
-2. Confidence 0,94 của Case A có chứng minh an toàn để xuất bản không?
-3. Cần sửa giao diện review, phân quyền và bằng chứng thế nào để giảm lộ dữ liệu?
-4. Case B cần những hành động bảo vệ ngoài việc thay label?
-5. Case C cần đánh giá những phép suy luận và ranh giới chia sẻ nào?
-6. Đề xuất cách đo hiệu suất detector và chất lượng reviewer, bao gồm kiểm toán false negative.
-7. Nêu test end-to-end chứng minh nhãn mới được thực thi trên source, search, API, BI, log, backup và test.
+1. Which path should each case take—automated, review-required, block, or incident escalation? Why?
+2. Does Case A's 0.94 confidence prove it is safe to publish?
+3. How must the review UI, permissions, and evidence change to reduce data exposure?
+4. What protective actions beyond relabeling does Case B require?
+5. What inferences and sharing boundaries must Case C evaluate?
+6. Propose how to measure detector performance and reviewer quality, including false-negative audits.
+7. List end-to-end tests proving new labels enforce across sources, search, APIs, BI, logs, backups, and test environments.
 
-### 16.2. Đáp án định hướng
+### 16.2. Reference answer guide
 
-**Case A:** chặn phát hành và yêu cầu review. Kết quả scan chưa đầy đủ vì không kiểm tra được phụ lục ảnh, còn hành động sắp thực hiện là chia sẻ công khai. Confidence cao không loại trừ thông tin nhạy cảm trong vùng chưa đọc hoặc những loại dữ liệu model bỏ sót. Reviewer phải kiểm tra bản gốc/đường dẫn phụ lục trong phạm vi được phép và có thể tạo bản đã redaction để phát hành nếu đáp ứng điều kiện.
+**Case A:** block release and require review. Scan is incomplete due to the unreadable image appendix, and the requested action is public release. High confidence does not rule out sensitive data in unread regions or missed categories. Reviewers must inspect originals/appendix paths within authorized scope and optionally produce a redacted version if conditions pass.
 
-**Case B:** phân loại thận trọng, chặn xuất tới người nhận không được duyệt và chuyển quy trình xử lý **secret còn hiệu lực**. Không sao chép token vào ticket/log; đánh giá phạm vi lộ và thu hồi/luân chuyển khi cần. Nhân viên được phân công hỗ trợ có thể xem phần dữ liệu cần giải quyết lỗi, còn BI hoặc mô hình ngoài chỉ nhận bản dữ liệu đã giảm đến mức được phép.
+**Case B:** classify cautiously, block sharing to unapproved recipients, and escalate to handle the **active secret**. Do not copy the token into tickets/logs; scope exposure and revoke/rotate as needed. Assigned support staff may view data needed to resolve the bug, while BI or external models receive only data minimized to permitted levels.
 
-**Case C:** thiếu định danh trực tiếp không chứng minh ẩn danh; nhóm một hoặc hai người dễ bị suy ra khi ghép với lịch hoặc dữ liệu ngoài. Cần kiểm tra nhóm nhỏ, bộ lọc chồng lấn, khả năng liên kết và điều kiện xử lý/chia sẻ của bên nhận. Có thể chọn mức tổng hợp rộng hơn hoặc không phát hành kết quả chi tiết.
+**Case C:** lacking direct identifiers does not prove anonymity; one- or two-person groups are easily inferred when paired with schedules or external data. Evaluate small groups, overlapping filters, linkability, and recipient processing conditions. Choose coarser aggregation or withhold granular results.
 
-**Review UI:** reviewer được phân theo asset owner, tenant và mức nhạy cảm; màn hình hiển thị ID, version, nhãn và dấu hiệu tối thiểu, chỉ mở nội dung khi cần. Có quyết định approve/deny/revise/escalate và mã lý do, không yêu cầu copy raw snippet. Nhãn hạ/đưa ra ngoài cần đúng thẩm quyền; queue và bằng chứng có retention.
+**Review UI:** scope reviewers by asset owner, tenant, and sensitivity; display IDs, versions, labels, and minimal signals, opening raw content only when needed. Provide approve/deny/revise/escalate choices with reason codes, never requiring pasting raw snippets. Downgrades/external releases require proper authority; queues and evidence require retention.
 
-**Đo chất lượng:** dùng tập kiểm chứng có nhãn tham chiếu đáng tin, đo precision/recall từng nhóm, false negative từ những case tự cho qua, bất đồng giữa reviewer, override rate, thời gian chờ và lỗi lan truyền quyền. Sau khi sửa pipeline, thử lại với OCR lỗi, nhãn giả, tệp đã thay phiên bản, file mã hóa, dữ liệu nhóm nhỏ và nguồn không thuộc phạm vi.
+**Quality measurement:** use reference-labeled verification sets, measuring per-group precision/recall, false negatives on auto-passed cases, inter-reviewer disagreement, override rates, queue wait times, and permission-propagation errors. After pipeline fixes, test poor OCR, spoofed labels, versioned file edits, encrypted files, small-group stats, and out-of-scope sources.
 
-**End-to-end:** khi nhãn được nâng, kiểm thử người không có quyền không tải được nguồn và không thấy snippet; API chỉ trả trường được phép; BI/AI không nhận payload chưa duyệt; log không chứa secret/PII thô; backup và restore không làm nhãn/quyền cũ sống lại; staging dùng dữ liệu giả; có bằng chứng xử lý các bản sao và retention.
+**End-to-end:** when a label upgrades, verify unauthorized users cannot download sources or view snippets; APIs return only allowed fields; BI/AI receive no unapproved payloads; logs exclude raw secrets/PII; backups and restores do not resurrect stale labels/permissions; staging uses synthetic data; copy handling and retention evidence exists.
 
-## 17. Checklist triển khai Human-in-the-loop
+## 17. Human-in-the-loop implementation checklist
 
-- [ ] Taxonomy, category và chính sách gắn nhãn có owner, version và tiêu chí rõ.
-- [ ] Đã phân biệt **prediction, proposed label, approved label** và quyết định quyền thực tế.
-- [ ] Có phân luồng theo tác động, mục đích, loại hành động, nguồn và mức tin cậy đã hiệu chuẩn.
-- [ ] **Không tự downgrade** nhãn hoặc mở quyền chia sẻ ngoài chỉ vì model tự tin.
-- [ ] Parser/OCR lỗi, thiếu nhãn hoặc policy không xác định dẫn tới trạng thái an toàn và review.
-- [ ] Review queue có owner, ưu tiên theo rủi ro, thời hạn, kiểm soát backlog và chuyển cấp.
-- [ ] Reviewer có quyền tối thiểu; chỉ xem nội dung cần thiết và có audit phù hợp.
-- [ ] Giao diện hiển thị nguồn, phiên bản, category, lý do, mục đích và bên nhận.
-- [ ] Có cơ chế xử lý bất đồng, chốt bởi người có thẩm quyền và dual approval khi chính sách yêu cầu.
-- [ ] Quyết định ghi lại nhãn, asset version, policy version, reason, evidence, điều kiện và ngày.
-- [ ] Kết quả được thực thi tại nguồn, API, search, index, event, cache, BI, AI và các bản sao.
-- [ ] Có test truy cập phủ định và test thay nhãn/thu hồi quyền sau khi triển khai.
-- [ ] Đã kiểm soát log, ticket, screenshot, queue, mẫu huấn luyện, staging, backup và retention.
-- [ ] Đo precision, recall, false negative theo category và audit mẫu được tự cho qua.
-- [ ] Theo dõi override, bất đồng reviewer, thời gian chờ, drift và chất lượng enforcement.
-- [ ] Có quy trình xử lý secret, dữ liệu cá nhân, trường hợp ngoài thẩm quyền và sự cố.
-- [ ] Hết purpose hoặc retention có quy trình xóa dữ liệu/bản dẫn xuất và kiểm soát restore/replay.
-- [ ] Việc đổi model, rule, schema, mục đích, đối tác hoặc nơi lưu kích hoạt đánh giá lại.
+- [ ] Taxonomy, categories, and labeling policies have owners, versions, and clear criteria.
+- [ ] Separated **prediction, proposed label, approved label**, and runtime access decisions.
+- [ ] Triage considers impact, purpose, action type, provenance, and calibrated confidence.
+- [ ] **No auto-downgrades** or external sharing expansions solely because a model is confident.
+- [ ] Parser/OCR errors, missing labels, or undefined policies trigger safe defaults and review.
+- [ ] Review queues have owners, risk-based prioritization, SLAs, backlog controls, and escalation.
+- [ ] Reviewers have least privilege, view only needed content, and are audited.
+- [ ] UIs display provenance, version, categories, rationale, purpose, and recipients.
+- [ ] Disagreement resolution, authoritative sign-off, and dual approval exist where policy requires.
+- [ ] Decisions record label, asset version, policy version, reason, evidence, conditions, and date.
+- [ ] Outcomes enforce at sources, APIs, search, indexes, events, caches, BI, AI, and copies.
+- [ ] Negative access tests and post-relabel/revocation tests exist.
+- [ ] Governed logs, tickets, screenshots, queues, training samples, staging, backups, and retention.
+- [ ] Precision, recall, and false negatives measured per category alongside audits of auto-passed samples.
+- [ ] Tracked overrides, reviewer disagreement, wait times, drift, and enforcement quality.
+- [ ] Workflows exist for secrets, personal data, out-of-authority cases, and incidents.
+- [ ] Deletion workflows for data/derived copies and restore/replay checks exist post-purpose/retention.
+- [ ] Model, rule, schema, purpose, partner, or storage changes trigger re-evaluation.
 
-**Ghi nhớ:** Human-in-the-loop biến phân loại tự động từ **“mô hình đoán nhãn”** thành **“quy trình ra quyết định có trách nhiệm và bằng chứng”**. Con người không cần đọc mọi tệp, nhưng phải tham gia đúng nơi có bất định, xung đột hoặc hậu quả lớn; chỉ người có thẩm quyền mới được hạ nhãn hay duyệt ngoại lệ. Nhãn được phê duyệt còn phải được thực thi và kiểm chứng trên mọi điểm dữ liệu, đồng thời bảo vệ chính review queue, log, bản sao, dữ liệu test và vòng đời xóa.
+**Key takeaway:** Human-in-the-loop transforms automated classification from **"models guessing labels"** into **"accountable, evidence-backed decision workflows."** Humans do not need to read every file, yet must engage wherever uncertainty, conflicts, or severe consequences arise; only authorized roles may downgrade labels or approve exceptions. Approved labels must then be enforced and verified across every data touchpoint, while protecting review queues, logs, copies, test data, and deletion lifecycles themselves.

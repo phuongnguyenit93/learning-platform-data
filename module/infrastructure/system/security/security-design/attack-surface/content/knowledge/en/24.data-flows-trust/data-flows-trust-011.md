@@ -1,58 +1,58 @@
-# Data transformation: kiểm kê và bảo vệ bề mặt chuyển đổi dữ liệu
+# Data transformation: inventorying and protecting the data transformation surface
 
-**Data transformation** là tập hợp thao tác làm thay đổi biểu diễn, cấu trúc, kiểu, ngữ nghĩa, mức chi tiết hoặc vị trí của dữ liệu khi dữ liệu đi qua ứng dụng, API, dịch vụ tích hợp, hạ tầng cloud và pipeline xử lý. Các thao tác thường gặp gồm parse, deserialize, validate, normalize, map, enrich, join, filter, aggregate, redact, tokenize, encrypt, compress, serialize, encode, decode và chuyển đổi định dạng.
+**Data transformation** is the set of operations that alter the representation, structure, type, semantics, granularity, or location of data as it moves through applications, APIs, integration services, cloud infrastructure, and processing pipelines. Common operations include parsing, deserializing, validating, normalizing, mapping, enriching, joining, filtering, aggregating, redacting, tokenizing, encrypting, compressing, serializing, encoding, decoding, and converting formats.
 
-Trong quản lý bề mặt tấn công, **data transformation surface** bao gồm mọi thành phần nhận dữ liệu đầu vào rồi diễn giải hoặc tạo ra một biểu diễn mới: parser, serializer, schema registry, mapping rule, template engine, ETL job, stream processor, API gateway, message broker, data lake, thư viện xử lý file, dịch vụ chuyển đổi tài liệu, bộ giải mã và các tác vụ chạy theo lịch. Một lỗi ở bất kỳ bước nào có thể làm thay đổi ý nghĩa dữ liệu, bỏ qua kiểm soát, làm lộ thông tin, gây lỗi toàn pipeline hoặc biến dữ liệu không đáng tin thành dữ liệu được hệ thống tin cậy.
+In attack surface management, the **data transformation surface** encompasses every component that accepts input data and interprets or produces a new representation: parsers, serializers, schema registries, mapping rules, template engines, ETL jobs, stream processors, API gateways, message brokers, data lakes, file-processing libraries, document conversion services, decoders, and scheduled jobs. A flaw at any stage can alter data meaning, bypass controls, expose information, break an entire pipeline, or turn untrusted data into data trusted by the system.
 
-Bề mặt này liên quan trực tiếp đến nhiều ranh giới tin cậy. Dữ liệu có thể đến từ người dùng, đối tác, thiết bị, webhook, service khác, file tải lên hoặc hệ thống cũ. Sau khi parse hay chuẩn hóa, dữ liệu vẫn giữ nguyên nguồn gốc và mức độ tin cậy ban đầu. Việc chuyển từ JSON sang object, từ CSV sang bảng, từ văn bản sang HTML hoặc từ một schema sang schema khác không tự làm cho dữ liệu trở nên an toàn.
+This surface directly touches multiple trust boundaries. Data may come from users, partners, devices, webhooks, other services, uploaded files, or legacy systems. After parsing or normalization, the data retains its original provenance and trust level. Converting JSON to an object, CSV to a table, text to HTML, or one schema to another does not automatically make the data safe.
 
-## 1. Data transformation trong bề mặt tấn công
+## 1. Data Transformation in the Attack Surface
 
-Một hệ thống thường biến đổi dữ liệu nhiều lần trước khi lưu trữ hoặc thực hiện nghiệp vụ. Ví dụ, một request API có thể được giải mã, parse thành object, kiểm tra schema, chuẩn hóa identifier, ánh xạ sang model nội bộ, bổ sung thông tin tenant, ghi vào database, phát event JSON và được một consumer chuyển thành bản ghi phân tích.
+A system typically transforms data many times before storing it or executing business logic. For example, an API request may be decoded, parsed into an object, schema-validated, identifier-normalized, mapped to an internal model, enriched with tenant context, persisted to a database, emitted as a JSON event, and converted by a consumer into an analytics record.
 
-Mỗi bước có thể tạo ra một cách diễn giải mới. Nếu các thành phần không thống nhất về encoding, kiểu dữ liệu, quy tắc chuẩn hóa hoặc schema, attacker có thể khai thác sự khác biệt để vượt kiểm tra, truy cập nhầm tài nguyên, chèn nội dung hoặc làm sai kết quả nghiệp vụ.
+Every step can introduce a new interpretation. If components disagree on encoding, data types, normalization rules, or schemas, attackers can exploit those discrepancies to bypass checks, access the wrong resources, inject content, or distort business outcomes.
 
-Các nhóm thao tác phổ biến:
+Common operation categories:
 
-| Nhóm thao tác | Ví dụ | Rủi ro bảo mật cần xem xét |
+| Operation Group | Examples | Security Risks to Consider |
 |---|---|---|
-| Parse và deserialize | JSON, XML, YAML, CSV, Protobuf | Parser ambiguity, parser exploit, object construction không an toàn |
-| Normalize và canonicalize | Unicode, URL, path, email, hostname | Kiểm tra trên một dạng nhưng xử lý trên dạng khác |
-| Validate và coerce | Schema, type casting, enum, date | Bỏ sót giá trị biên, overflow, type confusion |
-| Mapping và enrichment | DTO sang domain model, thêm tenant/owner | Gán nhầm trường, mass assignment, sai nguồn dữ liệu |
-| Join và aggregate | SQL join, stream aggregation, ETL | Rò rỉ liên tenant, sai phạm vi, mất lineage |
-| Encode và serialize | JSON, HTML, XML, CSV, URL | Injection, mất ranh giới dữ liệu và cú pháp |
-| Redact và tokenize | Mask PII, token hóa account | Rò rỉ qua field phụ, khả năng liên kết lại |
-| Encrypt và sign | Mã hóa payload, ký event | Ký sai biểu diễn, xác minh sai thứ tự, quản lý key yếu |
-| Compress và archive | gzip, ZIP, Parquet | Decompression bomb, path traversal khi giải nén |
-| Convert file/media | PDF, image, office document, OCR | Parser lỗi, metadata leakage, nội dung ẩn |
+| Parse and deserialize | JSON, XML, YAML, CSV, Protobuf | Parser ambiguity, parser exploits, unsafe object construction |
+| Normalize and canonicalize | Unicode, URL, path, email, hostname | Checking one form while processing another |
+| Validate and coerce | Schemas, type casting, enums, dates | Missing boundary checks, overflows, type confusion |
+| Mapping and enrichment | DTO to domain model, adding tenant/owner | Misassigned fields, mass assignment, untrusted lookup sources |
+| Join and aggregate | SQL joins, stream aggregation, ETL | Cross-tenant leaks, wrong scopes, lost lineage |
+| Encode and serialize | JSON, HTML, XML, CSV, URL | Injection, blurred boundaries between data and syntax |
+| Redact and tokenize | Masking PII, tokenizing accounts | Leakage via secondary fields, re-linking risks |
+| Encrypt and sign | Encrypting payloads, signing events | Signing wrong representation, wrong verification order, weak key management |
+| Compress and archive | gzip, ZIP, Parquet | Decompression bombs, path traversal on extraction |
+| Convert files/media | PDF, images, office docs, OCR | Parser bugs, metadata leakage, hidden active content |
 
-Không nên đánh giá transformation chỉ bằng câu hỏi “đầu vào có hợp lệ không”. Cần xác định dữ liệu đến từ đâu, ai kiểm soát nó, thành phần nào diễn giải dữ liệu, bước biến đổi có thể thay đổi điều gì và consumer tiếp theo dùng kết quả cho quyết định nào.
+Do not evaluate transformations solely by asking "is the input valid?" Determine where data originates, who controls it, which component interprets it, what each transformation can alter, and which decisions downstream consumers base on the output.
 
-### 1.1. Transformation không phải trust upgrade
+### 1.1. Transformation Is Not a Trust Upgrade
 
-Parse thành công chỉ chứng minh parser tạo được một cấu trúc theo quy tắc của nó. Validation thành công chỉ chứng minh dữ liệu đáp ứng các điều kiện đã khai báo. Normalize thành công chỉ tạo một dạng biểu diễn theo thuật toán đã chọn. Những kết quả này không chứng minh người gửi có quyền cung cấp dữ liệu, dữ liệu phản ánh sự thật hoặc dữ liệu được phép dùng cho mọi mục đích.
+Successful parsing proves only that the parser built a structure according to its rules. Successful validation proves only that the data satisfies declared constraints. Successful normalization produces only a canonical form per a chosen algorithm. None of these outcomes proves the sender is authorized to submit the data, that the data is truthful, or that it may be used for every purpose.
 
-Ví dụ, một request chứa tenant_id có thể hợp lệ về kiểu UUID nhưng vẫn không được phép chọn tenant đó. Một file CSV có header đúng vẫn có thể chứa dữ liệu của khách hàng khác. Một event được serialize thành JSON đúng cú pháp vẫn có thể mang actor hoặc resource giả mạo.
+For example, a request containing `tenant_id` may be a valid UUID yet unauthorized for that tenant. A CSV file with valid headers can still contain another customer's records. A syntactically valid JSON event can still carry a spoofed actor or resource.
 
-Giữ riêng các thuộc tính sau trong suốt pipeline:
+Track these attributes separately throughout the pipeline:
 
-- **Nguồn gốc:** user, partner, workload, system job hay nguồn đã xác minh.
-- **Mức tin cậy:** untrusted, validated, internally generated hoặc verified theo một cơ chế cụ thể.
-- **Chủ thể chịu trách nhiệm:** principal hoặc service identity đã tạo/gửi dữ liệu.
-- **Phạm vi:** tenant, project, region, environment và purpose được phép sử dụng.
-- **Phân loại:** public, internal, confidential, restricted hoặc phân loại nội bộ tương đương.
-- **Lịch sử biến đổi:** bước, phiên bản rule, schema và thời điểm đã xử lý.
+- **Provenance:** user, partner, workload, system job, or verified source.
+- **Trust level:** untrusted, validated, internally generated, or verified via a specific mechanism.
+- **Accountable principal:** principal or service identity that created/sent the data.
+- **Scope:** tenant, project, region, environment, and permitted purpose.
+- **Classification:** public, internal, confidential, restricted, or internal equivalents.
+- **Transformation history:** steps, rule versions, schemas, and processing timestamps.
 
-### 1.2. Phạm vi cần kiểm kê
+### 1.2. Scope to Inventory
 
-Inventory phải bao gồm transformation đồng bộ trong request path, transformation bất đồng bộ trong queue/stream, batch/ETL theo lịch và thao tác thủ công qua console hoặc công cụ vận hành. Đừng bỏ qua script migration, data import, export, reporting, backup restore và công cụ hỗ trợ khách hàng.
+The inventory must cover synchronous transformations on the request path, asynchronous transformations in queues/streams, scheduled batch/ETL jobs, and manual actions through consoles or ops tools. Do not overlook migration scripts, data imports, exports, reporting, backup restores, and customer support tools.
 
-Một ứng dụng có thể dùng nhiều thư viện cho cùng một định dạng. API gateway parse JSON, service parse lại JSON, ORM ánh xạ sang model, worker serialize event và data warehouse đọc lại event đó. Mỗi parser hoặc serializer có thể có mặc định khác nhau.
+A single application may use multiple libraries for the same format. An API gateway parses JSON, a service re-parses JSON, an ORM maps to models, a worker serializes events, and a data warehouse ingests those events. Each parser or serializer may carry different defaults.
 
-## 2. Kiến trúc pipeline và ranh giới tin cậy
+## 2. Pipeline Architecture and Trust Boundaries
 
-Một pipeline điển hình có các bước nhận dữ liệu, kiểm tra transport, parse, validate, normalize, enrich, transform nghiệp vụ, ghi dữ liệu và phát kết quả đến consumer. Cần thể hiện cả đường dữ liệu lỗi, retry, dead-letter và các bản sao được tạo ra.
+A typical pipeline receives data, checks transport, parses, validates, normalizes, enriches, applies business transformations, persists data, and emits results to consumers. Model error paths, retries, dead-letter queues, and generated copies as well.
 
 ~~~mermaid
 flowchart LR
@@ -76,128 +76,128 @@ flowchart LR
     K --> F
 ~~~
 
-Các trust boundary cần xác định:
+Trust boundaries to identify:
 
-- Từ client, partner hoặc file upload đến ingress.
-- Từ byte stream đến parser và object trong bộ nhớ.
-- Từ dữ liệu đã parse đến dữ liệu đã validate.
-- Từ giá trị do client gửi đến giá trị được hệ thống bổ sung.
-- Từ một schema/version đến schema/version khác.
-- Từ service hoặc tenant này sang service hoặc tenant khác.
-- Từ transformation engine đến database, object storage, queue và external API.
-- Từ dữ liệu gốc đến bản sao đã redact, aggregate hoặc export.
-- Từ người cấu hình mapping/rule đến runtime thực thi transformation.
-- Từ pipeline chính đến retry, dead-letter, replay và backfill.
+- Client, partner, or file upload to ingress.
+- Byte stream to parser and in-memory objects.
+- Parsed data to validated data.
+- Client-supplied values to system-enriched values.
+- One schema/version to another schema/version.
+- One service or tenant to another service or tenant.
+- Transformation engine to databases, object storage, queues, and external APIs.
+- Raw data to redacted, aggregated, or exported copies.
+- Mapping/rule authors to runtime transformation execution.
+- Primary pipeline to retries, dead-letter queues, replays, and backfills.
 
-Với mỗi boundary, ghi nhận identity, quyền, data classification, giao thức, parser, schema, validation, encryption, logging, failure behavior và consumer. Một boundary vẫn tồn tại khi hai service nằm cùng VPC hoặc cùng cluster; network location không thay thế xác thực và authorization.
+At each boundary, document identity, permissions, data classification, protocols, parsers, schemas, validation, encryption, logging, failure behavior, and consumers. Boundaries still exist when two services share a VPC or cluster; network location does not replace authentication and authorization.
 
-## 3. Kiểm kê transformation surface
+## 3. Inventorying the Transformation Surface
 
-Bắt đầu bằng danh sách tất cả luồng dữ liệu và các bước biến đổi trên từng luồng. Một transformation có thể được khai báo trong code, cấu hình, schema registry, SQL, notebook, workflow engine, template, plugin hoặc giao diện quản trị.
+Start with a list of all data flows and the transformation steps along each flow. Transformations may be declared in code, configs, schema registries, SQL, notebooks, workflow engines, templates, plugins, or admin UIs.
 
-| Thành phần | Thông tin cần ghi nhận | Câu hỏi kiểm kê |
+| Component | Details to Record | Inventory Questions |
 |---|---|---|
-| Data source | Owner, identity, tenant, origin, classification | Ai tạo hoặc kiểm soát dữ liệu? |
-| Entry point | API, webhook, upload, queue, database, batch | Dữ liệu vào hệ thống qua đâu? |
-| Parser | Library, version, format, options | Byte được diễn giải theo quy tắc nào? |
-| Schema | Name, version, compatibility, owner | Cấu trúc nào được chấp nhận? |
-| Validation | Syntax, type, range, business rules | Điều kiện nào được thực thi ở đâu? |
-| Normalization | Unicode, case, path, date, number | Giá trị được đưa về dạng nào? |
-| Mapping | Source field, target field, defaults | Trường nào được sao chép hoặc thay thế? |
-| Enrichment | Lookup source, cache, external call | Dữ liệu bổ sung có đáng tin không? |
-| Transformation code | Runtime, package, image, commit | Logic nào thực thi và ai thay đổi? |
-| Destination | Database, object store, topic, API | Kết quả được ghi hoặc gửi đến đâu? |
-| Identity and access | Service account, role, secret | Transformation có quyền gì? |
-| Failure path | Retry, quarantine, DLQ, fallback | Dữ liệu lỗi được xử lý thế nào? |
-| Observability | Metrics, logs, trace, audit | Có phát hiện sai lệch hoặc mất dữ liệu không? |
-| Lineage | Input reference, rule version, output reference | Có truy vết nguồn và phép biến đổi không? |
-| Lifecycle | Owner, review, deprecation, expiry | Rule/schema còn được sử dụng không? |
+| Data source | Owner, identity, tenant, origin, classification | Who creates or controls the data? |
+| Entry point | API, webhook, upload, queue, database, batch | Where does data enter the system? |
+| Parser | Library, version, format, options | How are raw bytes interpreted? |
+| Schema | Name, version, compatibility, owner | What structure is accepted? |
+| Validation | Syntax, type, range, business rules | Which rules are enforced where? |
+| Normalization | Unicode, case, path, date, number | Which canonical form are values normalized to? |
+| Mapping | Source fields, target fields, defaults | Which fields are copied or substituted? |
+| Enrichment | Lookup sources, caches, external calls | Are enrichment sources trustworthy? |
+| Transformation code | Runtime, package, image, commit | What logic runs and who modifies it? |
+| Destination | Database, object store, topic, API | Where are results written or sent? |
+| Identity and access | Service account, role, secret | What permissions does the transformation hold? |
+| Failure path | Retry, quarantine, DLQ, fallback | How is invalid data handled? |
+| Observability | Metrics, logs, traces, audits | Are drift or data losses detected? |
+| Lineage | Input ref, rule version, output ref | Are origins and transformations traceable? |
+| Lifecycle | Owner, review, deprecation, expiry | Are rules/schemas still in use? |
 
-Nguồn phát hiện gồm API contract, route/controller, serializer, DTO/model mapper, ORM, database view/trigger, migration, event schema, message consumer, ETL workflow, scheduled job, notebook, serverless function, container image, object storage event, cloud data processing service và cấu hình của gateway.
+Discovery sources include API contracts, routes/controllers, serializers, DTO/model mappers, ORMs, database views/triggers, migrations, event schemas, message consumers, ETL workflows, scheduled jobs, notebooks, serverless functions, container images, object storage events, cloud data-processing services, and gateway configs.
 
-Ghi nhận cả transformation được thực thi tự động lẫn transformation chỉ chạy khi có sự cố hoặc yêu cầu hỗ trợ. Các đường ít được dùng thường thiếu kiểm thử và vẫn có quyền truy cập dữ liệu quan trọng.
+Capture both automated transformations and transformations executed only during incidents or support requests. Rarely used paths often lack testing while still holding access to critical data.
 
-### 3.1. Effective transformation
+### 3.1. Effective Transformations
 
-Cấu hình khai báo có thể khác với hành vi runtime do default, override, version drift hoặc thứ tự áp dụng. Cần quan sát effective configuration trên từng instance/job, gồm:
+Declared configurations can differ from runtime behavior due to defaults, overrides, version drift, or execution order. Observe the effective configuration per instance/job, including:
 
-- Parser và serializer thực tế được nạp.
-- Schema/version thực tế được consumer sử dụng.
-- Thứ tự decode, normalize, validate và map.
-- Rule precedence giữa default, environment, tenant và request.
-- Feature flag, plugin, custom function và runtime expression.
-- Locale, timezone, encoding và runtime option.
-- Package/image digest và phiên bản dependency.
-- Quyền đọc nguồn, ghi đích và gọi dịch vụ ngoài.
+- Actual parsers and serializers loaded.
+- Actual schemas/versions used by consumers.
+- Exact order of decoding, normalization, validation, and mapping.
+- Rule precedence across defaults, environments, tenants, and requests.
+- Feature flags, plugins, custom functions, and runtime expressions.
+- Locales, timezones, encodings, and runtime options.
+- Package/image digests and dependency versions.
+- Permissions to read sources, write destinations, and call external services.
 
-Không dựa vào tên file hoặc tên rule để kết luận hành vi. Kiểm tra cấu hình đã triển khai, đường gọi và dữ liệu đầu ra trong môi trường được phép.
+Never deduce behavior from filenames or rule names alone. Inspect deployed configs, call paths, and output data in authorized environments.
 
-## 4. Nguồn gốc, phân loại và lineage của dữ liệu
+## 4. Provenance, Classification, and Data Lineage
 
-Transformation thường tạo ra nhiều bản sao có mức nhạy cảm và quyền truy cập khác nhau. Một trường PII có thể được copy sang event, cache, search index, data lake, dashboard hoặc file export. Nếu chỉ phân loại database nguồn, tổ chức sẽ bỏ sót các bản sao phát sinh trong pipeline.
+Transformations often create multiple copies with different sensitivity levels and access rights. A PII field may be copied into events, caches, search indexes, data lakes, dashboards, or export files. Classifying only the source database overlooks copies spawned along the pipeline.
 
-Mỗi luồng cần định nghĩa:
+Each flow should define:
 
-- Data owner và business purpose.
-- Source system, source identity và thời điểm nhận.
-- Tenant, region, environment và data residency.
-- Classification của từng field hoặc nhóm field.
-- Các consumer được phép nhận dữ liệu.
-- Field nào được giữ, loại bỏ, mask, tokenize hoặc aggregate.
-- Retention và deletion propagation cho từng bản sao.
-- Cách liên kết output với input và transformation version.
+- Data owner and business purpose.
+- Source system, source identity, and receipt time.
+- Tenant, region, environment, and data residency.
+- Classification of each field or field group.
+- Consumers authorized to receive data.
+- Which fields are retained, stripped, masked, tokenized, or aggregated.
+- Retention and deletion propagation for each copy.
+- How outputs link back to inputs and transformation versions.
 
-Lineage nên ghi nhận định danh nguồn, phiên bản schema, phiên bản rule/code, thời điểm xử lý, job/run ID và định danh output. Tránh ghi raw payload nhạy cảm vào metadata lineage; dùng reference có kiểm soát hoặc hash phù hợp khi cần đối chiếu.
+Lineage should record source identifiers, schema versions, rule/code versions, processing timestamps, job/run IDs, and output identifiers. Avoid storing raw sensitive payloads inside lineage metadata; use controlled references or appropriate hashes for reconciliation.
 
-### 4.1. Không tin provenance chỉ vì metadata có mặt
+### 4.1. Do Not Trust Provenance Merely Because Metadata Exists
 
-Các field như source, tenant, created_by, verified, is_internal hoặc trusted có thể do client gửi. Chỉ đánh dấu provenance đã xác minh khi hệ thống suy ra từ authenticated principal, chữ ký hợp lệ, workload identity hoặc nguồn dữ liệu đã được xác thực.
+Fields such as `source`, `tenant`, `created_by`, `verified`, `is_internal`, or `trusted` can be submitted by clients. Mark provenance as verified only when derived from an authenticated principal, valid signature, workload identity, or verified data source.
 
-Nếu cần chuyển tiếp provenance qua message broker, bảo vệ metadata bằng envelope được xác thực hoặc tạo metadata mới ở trusted boundary. Consumer phải biết metadata nào do producer kiểm soát và metadata nào do platform gắn.
+When propagating provenance across message brokers, protect metadata inside an authenticated envelope or generate fresh metadata at trusted boundaries. Consumers must distinguish producer-controlled metadata from platform-attached metadata.
 
-### 4.2. Data minimization trong từng bước
+### 4.2. Step-by-Step Data Minimization
 
-Chỉ truyền các field cần cho bước tiếp theo. Mapping toàn bộ object nguồn sang object đích dễ làm xuất hiện trường mới ngoài dự kiến khi schema nguồn được mở rộng. Dùng allowlist field và kiểm tra thay đổi schema để hạn chế việc dữ liệu nhạy cảm tự động lan sang consumer mới.
+Pass only fields needed by the next step. Blindly mapping whole source objects to destination objects easily leaks newly added fields when upstream schemas expand. Use field allowlists and review schema changes to prevent sensitive fields from silently reaching new consumers.
 
-## 5. Parse và deserialize dữ liệu đầu vào
+## 5. Parsing and Deserializing Input Data
 
-Parsing chuyển byte hoặc text thành cấu trúc mà chương trình có thể xử lý. Parser là thành phần quan trọng của bề mặt tấn công vì nó tiếp xúc trực tiếp với dữ liệu thường do bên ngoài kiểm soát.
+Parsing converts bytes or text into structures programs can manipulate. Parsers form a critical attack surface because they directly touch externally controlled data.
 
-Rủi ro phổ biến:
+Common risks:
 
-- Parser hoặc thư viện có lỗ hổng memory corruption, denial of service hoặc code execution.
-- Nested structure quá sâu, object quá lớn hoặc số lượng phần tử vượt giới hạn.
-- JSON có duplicate key được các parser diễn giải khác nhau.
-- XML external entity, entity expansion hoặc truy cập tài nguyên ngoài.
-- YAML cho phép tag/object construction không an toàn hoặc alias expansion quá lớn.
-- CSV có quoted field, newline, delimiter hoặc encoding bất thường.
-- Binary format có length field, offset hoặc nesting không hợp lệ.
-- Parser chấp nhận dữ liệu trailing sau object hợp lệ.
-- MIME type, file extension và định dạng thực tế không khớp.
+- Parsers or libraries with memory corruption, denial-of-service, or code-execution vulnerabilities.
+- Deeply nested structures, oversized objects, or excessive element counts.
+- JSON with duplicate keys interpreted differently across parsers.
+- XML external entities, entity expansion, or external resource fetching.
+- YAML allowing unsafe tags/object construction or excessive alias expansion.
+- CSV with malformed quoted fields, newlines, delimiters, or encodings.
+- Binary formats with invalid length fields, offsets, or nesting.
+- Parsers accepting trailing data after a valid object.
+- Mismatches among MIME type, file extension, and actual format.
 
-Biện pháp kiểm soát:
+Controls:
 
-- Chọn parser được duy trì, cập nhật bản vá và theo dõi advisory.
-- Tắt tính năng không cần như external entity, remote schema fetch hoặc arbitrary object construction.
-- Giới hạn kích thước byte, độ sâu nesting, số field, số record và thời gian xử lý.
-- Đặt timeout và giới hạn CPU/memory cho parser xử lý file hoặc payload phức tạp.
-- Từ chối duplicate key hoặc định nghĩa rõ cách xử lý thống nhất.
-- Kiểm tra trailing bytes, malformed input và unsupported format.
-- Phân biệt parse error với dữ liệu hợp lệ có giá trị rỗng.
-- Chạy parser rủi ro cao trong worker/container có quyền tối thiểu.
-- Không thực thi macro, script, template hoặc code nhúng từ file không tin cậy.
+- Choose actively maintained parsers, patch promptly, and monitor advisories.
+- Disable unnecessary features such as external entities, remote schema fetching, or arbitrary object construction.
+- Enforce limits on byte size, nesting depth, field count, record count, and processing time.
+- Set timeouts and CPU/memory caps for parsers handling files or complex payloads.
+- Reject duplicate keys or enforce a single consistent handling rule.
+- Check for trailing bytes, malformed input, and unsupported formats.
+- Distinguish parse errors from valid empty values.
+- Run high-risk parsers inside least-privilege workers/containers.
+- Never execute macros, scripts, templates, or embedded code from untrusted files.
 
-### 5.1. Kiểm tra file thực tế
+### 5.1. Real File Verification
 
-Không tin riêng phần mở rộng hoặc Content-Type do client gửi. Kết hợp allowlist loại file, signature/magic bytes, parser thực tế và giới hạn kích thước. Nếu một file được chuyển qua nhiều công cụ, kiểm tra lại định dạng sau mỗi bước chuyển đổi.
+Never rely solely on client-sent extensions or `Content-Type` headers. Combine file-type allowlists, magic-byte signatures, real parser checks, and size limits. If a file passes through multiple tools, re-verify format after each conversion step.
 
-Đối với PDF, ảnh, audio/video và tài liệu office, parser có thể xử lý metadata, font, embedded object, attachment hoặc nội dung nén. Giới hạn thời gian và tài nguyên; cô lập worker; cập nhật thư viện; loại bỏ nội dung active nếu nghiệp vụ không cần.
+For PDFs, images, audio/video, and office documents, parsers may process metadata, fonts, embedded objects, attachments, or compressed streams. Enforce time and resource limits, isolate workers, keep libraries patched, and strip active content when unneeded.
 
-### 5.2. JSON và duplicate key
+### 5.2. JSON and Duplicate Keys
 
-Một số parser giữ giá trị đầu tiên, parser khác giữ giá trị cuối cùng khi object có key lặp. Nếu gateway kiểm tra một giá trị nhưng service dùng giá trị còn lại, attacker có thể tạo parser differential.
+Some parsers keep the first value while others keep the last when a JSON object repeats a key. If a gateway inspects one value while a backend uses the other, attackers can exploit the parser differential.
 
-Ví dụ minh họa payload có trường lặp:
+Illustrative payload with duplicate keys:
 
 ~~~json
 {
@@ -206,32 +206,32 @@ Ví dụ minh họa payload có trường lặp:
 }
 ~~~
 
-Chọn một chính sách thống nhất, ưu tiên từ chối duplicate key ở ranh giới nhận dữ liệu. Kiểm thử parser của gateway, service và consumer bằng cùng bộ fixture.
+Adopt one consistent policy—preferring rejecting duplicate keys at the ingress boundary. Test gateway, service, and consumer parsers against the same fixture suite.
 
-### 5.3. XML và YAML
+### 5.3. XML and YAML
 
-XML cần cấu hình parser an toàn, tắt external entity và external DTD nếu không có nhu cầu rõ ràng; giới hạn entity expansion và schema retrieval. YAML cần dùng safe loader, giới hạn alias/nesting và không cho phép tag khởi tạo object tùy ý. Schema validation không thay thế parser hardening.
+Configure XML parsers safely: disable external entities and external DTDs unless explicitly justified; cap entity expansion and schema retrieval. For YAML, use safe loaders, bound alias/nesting depth, and disallow arbitrary object-instantiation tags. Schema validation never replaces parser hardening.
 
-## 6. Normalize và canonicalize
+## 6. Normalization and Canonicalization
 
-Normalization đưa nhiều cách biểu diễn của cùng một giá trị về dạng chuẩn theo một quy tắc cụ thể. Canonicalization chọn biểu diễn duy nhất để so sánh, định danh, ký hoặc kiểm tra quyền.
+Normalization converts multiple representations of the same value into a standard form under defined rules. Canonicalization picks a unique representation for comparison, identification, signing, or authorization checks.
 
-Các trường thường cần chuẩn hóa gồm:
+Fields commonly needing normalization:
 
-- Unicode text, case folding và whitespace.
-- URL, hostname, path và query parameter.
-- Email, phone number và account identifier.
-- Timestamp, timezone và locale.
-- Currency, decimal và unit of measure.
-- MIME type, filename và archive path.
-- JSON/XML khi tạo nội dung ký hoặc hash.
-- Identifier dùng trong cache key, database key và authorization.
+- Unicode text, case folding, and whitespace.
+- URLs, hostnames, paths, and query parameters.
+- Emails, phone numbers, and account identifiers.
+- Timestamps, timezones, and locales.
+- Currencies, decimals, and units of measure.
+- MIME types, filenames, and archive paths.
+- JSON/XML when producing content for signing or hashing.
+- Identifiers used in cache keys, database keys, and authorization.
 
-### 6.1. Thứ tự xử lý
+### 6.1. Processing Order
 
-Một lỗi thường gặp là kiểm tra một dạng rồi sử dụng một dạng khác. Ví dụ, ứng dụng kiểm tra path trước khi URL decode nhưng filesystem nhận path sau khi decode; hoặc gateway chuẩn hóa một lần trong khi backend decode lần thứ hai.
+A classic bug is validating one representation and consuming another—for instance, checking a path before URL decoding while the filesystem receives the decoded path, or normalizing once at the gateway while the backend decodes a second time.
 
-Định nghĩa pipeline chuẩn cho từng loại dữ liệu. Các bước decode phải có số lần và thứ tự xác định; từ chối encoding lỗi hoặc double encoding ngoài contract. Chỉ normalize một lần tại ranh giới được quy định, sau đó truyền giá trị canonical cùng metadata cần thiết.
+Define a standard pipeline per data type. Decoding steps must have an explicit count and order; reject malformed encodings or out-of-contract double encoding. Normalize once at the designated boundary, then propagate the canonical value with necessary metadata.
 
 ~~~mermaid
 flowchart TD
@@ -243,77 +243,77 @@ flowchart TD
     F --> G[Use the same canonical value downstream]
 ~~~
 
-### 6.2. Unicode và ký tự tương tự
+### 6.2. Unicode and Lookalike Characters
 
-Unicode có nhiều cách biểu diễn một ký tự nhìn giống nhau. Normalization form NFC/NFKC, case folding và xử lý ký tự combining mark có thể thay đổi kết quả so sánh. Không áp dụng một quy tắc toàn cục cho mọi field vì có thể làm thay đổi nội dung hợp lệ hoặc ý nghĩa nghiệp vụ.
+Unicode allows multiple representations of visually identical characters. Normalization forms (`NFC`/`NFKC`), case folding, and combining marks can alter comparison outcomes. Never apply a blanket normalization rule to every field, as it may corrupt valid content or business meaning.
 
-Với username, domain hoặc identifier, định nghĩa alphabet được phép, normalization form và quy tắc uniqueness. Với nội dung tự do, bảo toàn nội dung theo yêu cầu nghiệp vụ và encode an toàn tại nơi hiển thị. Cân nhắc ký tự confusable trong tên miền, tài khoản và nhãn quản trị.
+For usernames, domains, or identifiers, define allowed alphabets, normalization forms, and uniqueness rules. For free-form text, preserve business-required content and encode safely at output sinks. Account for confusable characters in domain names, accounts, and administrative labels.
 
-### 6.3. URL và path
+### 6.3. URLs and Paths
 
-URL có thể chứa percent encoding, separator khác nhau, dot segment, query lặp và hostname Unicode. Path traversal có thể xảy ra khi kiểm tra trước decode, giải mã nhiều lần hoặc ghép path từ nhiều nguồn.
+URLs can contain percent-encoding, mixed separators, dot segments, duplicate query parameters, and Unicode hostnames. Path traversal occurs when checks precede decoding, run across multiple decodes, or combine paths from multiple sources.
 
-Kiểm soát:
+Controls:
 
-- Dùng parser URL/path chuẩn của nền tảng.
-- Xác định rõ quy tắc percent decode và từ chối chuỗi malformed.
-- Chuẩn hóa separator và dot segment trước khi kiểm tra containment.
-- Kiểm tra đường dẫn canonical nằm trong root được phép sau khi resolve symlink.
-- Không dùng chuỗi URL thô làm quyết định authorization.
-- Không tự nối hostname, path hoặc query bằng string concatenation.
-- Với outbound URL, kiểm tra scheme, hostname, port, DNS resolution và redirect theo policy.
+- Use standard platform URL/path parsers.
+- Specify percent-decoding rules and reject malformed strings.
+- Normalize separators and dot segments before containment checks.
+- Verify the canonical path sits inside the allowed root after resolving symlinks.
+- Never make authorization decisions on raw URL strings.
+- Never build hostnames, paths, or queries via string concatenation.
+- For outbound URLs, validate scheme, hostname, port, DNS resolution, and redirects per policy.
 
-### 6.4. Email, hostname và identifier
+### 6.4. Emails, Hostnames, and Identifiers
 
-Không dùng regex tự viết làm nguồn chân lý cho mọi chuẩn email/hostname. Quy định normalization phù hợp với loại identifier, kiểm tra uniqueness ở dạng canonical và bảo vệ quy trình đổi tên. Tránh tự động lowercase toàn bộ giá trị nếu semantics của hệ thống đích phân biệt chữ hoa/thường.
+Do not use custom regexes as the source of truth for all email/hostname standards. Define normalization per identifier type, enforce uniqueness on canonical forms, and protect rename workflows. Avoid blindly lowercasing values if target systems are case-sensitive.
 
-## 7. Validation cú pháp, kiểu và nghiệp vụ
+## 7. Syntactic, Type, and Business Validation
 
-Validation cần được chia thành nhiều lớp để mỗi lớp có mục đích rõ ràng:
+Divide validation into clear layers with distinct purposes:
 
-1. **Syntax validation:** dữ liệu có đúng định dạng không?
-2. **Structural validation:** field bắt buộc, kiểu, độ sâu và cardinality có đúng không?
-3. **Semantic validation:** giá trị có ý nghĩa hợp lệ trong domain không?
-4. **Authorization validation:** principal có quyền dùng giá trị hoặc tác động lên resource không?
-5. **State validation:** thao tác có hợp lệ với trạng thái hiện tại không?
-6. **Destination validation:** dữ liệu có được phép gửi đến consumer hoặc vùng lưu trữ đó không?
+1. **Syntax validation:** does the data match the required format?
+2. **Structural validation:** are required fields, types, nesting depth, and cardinality valid?
+3. **Semantic validation:** are values meaningful within the domain?
+4. **Authorization validation:** is the principal permitted to use the value or modify the resource?
+5. **State validation:** is the operation valid given the current state?
+6. **Destination validation:** is the data permitted to be sent to that consumer or storage zone?
 
-Ví dụ, amount có thể là decimal hợp lệ, nằm trong range, nhưng principal không được phép sửa amount của order đã thanh toán. account_id có thể tồn tại nhưng thuộc tenant khác. Không gộp tất cả thành một hàm isValid khiến ranh giới bảo mật khó kiểm tra.
+For example, `amount` may be a valid decimal within bounds, yet the principal may lack permission to modify an already-paid order. `account_id` may exist yet belong to another tenant. Never collapse all checks into a single `isValid` helper that obscures security boundaries.
 
-### 7.1. Allowlist và giới hạn
+### 7.1. Allowlists and Limits
 
-Dùng allowlist cho enum, field, format, destination và operation. Đặt giới hạn tối đa/tối thiểu cho độ dài, số lượng, range, precision, nesting, batch size và thời gian. Giới hạn cần phù hợp với nghiệp vụ và được thực thi trước khi cấp tài nguyên lớn.
+Use allowlists for enums, fields, formats, destinations, and operations. Enforce min/max bounds on lengths, counts, ranges, precision, nesting, batch size, and execution time. Bounds should align with business needs and run before allocating heavy resources.
 
-Không dựa vào việc loại bỏ một vài ký tự nguy hiểm để làm sạch mọi input. Validation nên từ chối dạng không hợp lệ theo contract; encoding/escaping phải được thực hiện theo context ở nơi sử dụng.
+Do not rely on stripping a few dangerous characters to sanitize every input. Validation should reject invalid forms per contract; encoding/escaping belongs at the output sink context.
 
-### 7.2. Schema validation không thay thế authorization
+### 7.2. Schema Validation Does Not Replace Authorization
 
-Schema có thể xác nhận owner_id là UUID, nhưng không xác nhận người gửi được phép thay đổi owner. Không map trực tiếp toàn bộ request vào entity nhạy cảm. Dùng request DTO với field allowlist, sau đó gán các field được phép thay đổi sau khi kiểm tra quyền và trạng thái.
+A schema can verify `owner_id` is a UUID, not whether the sender is allowed to change ownership. Never map whole requests directly onto sensitive entities. Use request DTOs with field allowlists, then assign mutable fields only after authorization and state checks.
 
-### 7.3. Validation ở nhiều tầng
+### 7.3. Multi-Layer Validation
 
-Gateway có thể kiểm tra kích thước và định dạng chung; service chịu trách nhiệm kiểm tra business rule và authorization; database enforce constraint và referential integrity. Không xem validation ở gateway là đủ vì request có thể đến từ internal caller, queue, batch import hoặc đường đi khác.
+Gateways can enforce sizes and generic formats; services enforce business rules and authorization; databases enforce constraints and referential integrity. Never treat gateway validation as sufficient, since requests can also arrive via internal callers, queues, batch imports, or alternate paths.
 
-## 8. Type coercion, precision và biểu diễn số
+## 8. Type Coercion, Precision, and Numeric Representation
 
-Ép kiểu tự động có thể làm thay đổi dữ liệu. Một giá trị string có thể được chuyển thành number, boolean hoặc date theo quy tắc khác nhau giữa ngôn ngữ, database và serializer.
+Implicit type coercion can silently alter data. Strings may convert to numbers, booleans, or dates differently across languages, databases, and serializers.
 
-Rủi ro thường gặp:
+Common risks:
 
-- Overflow hoặc underflow khi chuyển integer.
-- Truncation khi chuyển decimal sang integer.
-- Sai precision khi dùng floating point cho tiền.
-- NaN, Infinity hoặc exponent cực lớn vượt kỳ vọng.
-- Boolean được diễn giải từ chuỗi không thống nhất.
-- Timestamp bị hiểu theo timezone mặc định hoặc locale của máy.
-- Số lớn bị mất chính xác khi đi qua JavaScript number hoặc JSON consumer.
-- Unit conversion sai do nhầm đơn vị hoặc làm tròn nhiều lần.
+- Integer overflow or underflow.
+- Truncation when converting decimals to integers.
+- Precision loss using floating point for money.
+- `NaN`, `Infinity`, or extreme exponents beyond expectations.
+- Booleans parsed inconsistently from strings.
+- Timestamps interpreted in machine default timezones or locales.
+- Large integers losing precision in JavaScript numbers or JSON consumers.
+- Unit conversion errors from mismatched units or repeated rounding.
 
-Với dữ liệu tài chính, dùng decimal/fixed-point với scale và rounding mode được định nghĩa. Với integer, xác định signedness và range. Với timestamp, dùng định dạng có timezone rõ ràng, chuẩn hóa UTC khi phù hợp và lưu precision cần thiết. Với unit, mang theo đơn vị hoặc schema thể hiện rõ đơn vị đo.
+For financial data, use decimal/fixed-point types with defined scale and rounding modes. For integers, specify signedness and bounds. For timestamps, require explicit timezones, normalize to UTC where appropriate, and preserve required precision. For measurements, carry units explicitly or enforce them in schemas.
 
-Không chấp nhận giá trị đặc biệt như NaN/Infinity nếu business contract không cho phép. Kiểm tra trước và sau coercion; không để một giá trị vượt range trở thành giá trị hợp lệ do wraparound hoặc truncation.
+Reject special values like `NaN`/`Infinity` unless explicitly permitted by business contracts. Validate both before and after coercion; never let out-of-range inputs wrap around or truncate into seemingly valid numbers.
 
-### 8.1. Ví dụ kiểm tra số tiền
+### 8.1. Example Money Validation
 
 ~~~python
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -336,35 +336,35 @@ def parse_amount(raw_value):
     return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 ~~~
 
-Đây là ví dụ minh họa. Range, currency, scale và rounding mode phải được xác định theo nghiệp vụ; không dùng kiểm tra kiểu dữ liệu thay cho quyền thay đổi giao dịch.
+This is an illustrative example. Ranges, currencies, scales, and rounding modes must come from business requirements; type checks never replace transaction authorization.
 
-## 9. Mapping, projection và mass assignment
+## 9. Mapping, Projection, and Mass Assignment
 
-Mapping chuyển field từ cấu trúc nguồn sang cấu trúc đích. Projection chọn một tập field; enrichment bổ sung thông tin từ nguồn khác. Các bước này thường làm phát sinh rủi ro khi mapping tự động hoặc dùng cấu hình rộng.
+Mapping copies fields from source structures to target structures. Projection selects a subset of fields; enrichment merges data from external sources. Automated or overly broad mappings frequently introduce vulnerabilities.
 
-Các lỗi thường gặp:
+Common errors:
 
-- Copy mọi field từ request vào entity nội bộ.
-- Mapping field cùng tên nhưng khác ý nghĩa hoặc trust level.
-- Ghi đè owner, tenant, role, status, price hoặc approval_state.
-- Dùng default value làm mất phân biệt giữa “không gửi” và “gửi giá trị rỗng”.
-- Field mới trong schema nguồn tự động xuất hiện trong schema đích.
-- Enrichment lấy dữ liệu từ nguồn chưa xác thực hoặc cache sai tenant.
-- Join theo identifier không duy nhất hoặc không kiểm tra tenant.
-- Mapping lỗi nhưng fallback sang giá trị mặc định có quyền cao hơn.
+- Copying every request field directly onto internal entities.
+- Mapping identically named fields with differing meanings or trust levels.
+- Overwriting `owner`, `tenant`, `role`, `status`, `price`, or `approval_state`.
+- Applying defaults that blur "omitted" versus "explicitly empty."
+- Newly added source schema fields leaking into destination schemas automatically.
+- Enrichment querying unverified sources or tenant-unscoped caches.
+- Joining on non-unique identifiers or omitting tenant checks.
+- Mapping errors falling back to higher-privilege defaults.
 
-Kiểm soát:
+Controls:
 
-- Dùng explicit mapping và allowlist field.
-- Tách input DTO, domain model và persistence model.
-- Tạo field quản trị từ authenticated context hoặc trusted source.
-- Phân biệt absent, null, empty và default.
-- Xác định precedence giữa client, server và nguồn enrichment.
-- Enforce tenant/owner relationship trong truy vấn và tại database khi phù hợp.
-- Review mapping khi schema nguồn hoặc đích thay đổi.
-- Kiểm thử trường nhạy cảm không thể bị client ghi đè.
+- Use explicit mappings and field allowlists.
+- Separate input DTOs, domain models, and persistence models.
+- Populate governance fields from authenticated context or trusted sources.
+- Distinguish absent, `null`, empty, and default values.
+- Define precedence among client, server, and enrichment sources.
+- Enforce tenant/owner relationships in queries and database constraints where appropriate.
+- Review mappings whenever source or target schemas change.
+- Test that sensitive fields cannot be overwritten by clients.
 
-### 9.1. Ví dụ mapping an toàn
+### 9.1. Example Safe Mapping
 
 ~~~python
 def create_profile(request, authenticated_user):
@@ -379,30 +379,30 @@ def create_profile(request, authenticated_user):
     return profile
 ~~~
 
-Ví dụ chỉ đưa các trường được phép từ request vào model và lấy owner/tenant từ principal đã xác thực. Luồng cập nhật cần kiểm tra quyền, field mutable và trạng thái hiện tại trước khi ghi.
+This example copies only permitted fields from the request and takes owner/tenant from the authenticated principal. Update flows must check permissions, mutable fields, and current state before writing.
 
-### 9.2. Enrichment và lookup
+### 9.2. Enrichment and Lookups
 
-Enrichment có thể gọi directory, billing service, CRM, metadata API hoặc database khác. Kiểm tra identity của nguồn, tenant scope, freshness, cache key và fallback. Không dùng kết quả cache của tenant A cho tenant B chỉ vì key thiếu tenant dimension.
+Enrichment may query directories, billing services, CRMs, metadata APIs, or other databases. Verify source identity, tenant scope, freshness, cache keys, and fallbacks. Never serve tenant A's cached enrichment result to tenant B because the cache key omitted the tenant dimension.
 
-Nếu enrichment gọi URL hoặc endpoint dựa trên dữ liệu đầu vào, áp dụng kiểm soát outbound request và SSRF. Không cho mapping rule tùy ý truy cập metadata endpoint, file system hoặc secret store.
+If enrichment fetches input-derived URLs or endpoints, apply outbound request and SSRF controls. Never let arbitrary mapping rules read metadata endpoints, filesystems, or secret stores.
 
-## 10. Join, aggregation và phân vùng tenant
+## 10. Joins, Aggregations, and Tenant Partitioning
 
-Join kết hợp dữ liệu từ nhiều nguồn. Sai join condition có thể làm lộ dữ liệu, gán nhầm chủ sở hữu hoặc làm sai báo cáo. Aggregation có thể tiết lộ thông tin cá nhân qua nhóm nhỏ hoặc truy vấn lặp.
+Joins combine data from multiple sources. Faulty join conditions can leak data, misattribute ownership, or corrupt reports. Aggregations can expose individuals via small groups or repeated queries.
 
-Cần xác minh:
+Verify:
 
-- Join key có uniqueness và semantics rõ.
-- Tenant, region và classification được giữ trong join condition.
-- Authorization được thực thi ở nguồn và consumer.
-- Không tin tenant ID do record không tin cậy cung cấp.
-- Null/missing key không làm join thành cross product ngoài ý muốn.
-- Aggregation có giới hạn group size và chống suy luận khi cần.
-- Cache, materialized view và index có partition đúng.
-- Quyền export phản ánh classification của toàn bộ dữ liệu hợp nhất.
+- Join keys have clear uniqueness and semantics.
+- Tenant, region, and classification remain in join conditions.
+- Authorization is enforced at both source and consumer.
+- Untrusted records cannot dictate tenant IDs.
+- Null/missing keys cannot turn joins into unintended cross products.
+- Aggregations enforce minimum group sizes and inference resistance where needed.
+- Caches, materialized views, and indexes are properly partitioned.
+- Export permissions reflect the classification of the combined dataset.
 
-Ví dụ SQL minh họa việc ràng buộc tenant ở cả hai phía:
+Example SQL illustrating tenant binding on both sides:
 
 ~~~sql
 SELECT o.order_id, c.display_name
@@ -413,431 +413,431 @@ JOIN customers AS c
 WHERE o.tenant_id = :authorized_tenant_id;
 ~~~
 
-Giá trị authorized_tenant_id phải được lấy từ principal hoặc context đã xác minh. Không dùng giá trị tenant do client tự gửi làm nguồn authorization. Với dữ liệu lớn, kiểm tra cả query plan, row-level security và quyền truy cập trực tiếp vào view/table.
+`authorized_tenant_id` must come from a verified principal or context—never from client-supplied values. For large datasets, also check query plans, row-level security, and direct table/view access permissions.
 
-## 11. Serialize, encode và output context
+## 11. Serialization, Encoding, and Output Contexts
 
-Serialization chuyển object thành byte hoặc text để lưu trữ, truyền qua network hoặc gửi cho consumer. Encoding chuyển dữ liệu sang biểu diễn phù hợp với một context. Lỗi phổ biến là dùng một dạng escaping cho mọi nơi.
+Serialization turns objects into bytes or text for storage, network transit, or delivery to consumers. Encoding formats data safely for a specific target context. A common error is applying one escaping scheme everywhere.
 
-| Context đầu ra | Kiểm soát cần dùng |
+| Output Context | Required Control |
 |---|---|
 | HTML text | HTML text encoding |
-| HTML attribute | Attribute encoding và quote phù hợp |
-| JavaScript | Serialize thành literal an toàn, tránh nối chuỗi |
+| HTML attribute | Attribute encoding and proper quoting |
+| JavaScript | Safe literal serialization; avoid string concatenation |
 | URL component | URL component encoding |
-| SQL value | Parameterized query |
-| Shell argument | Tránh shell; dùng API argument an toàn |
-| CSV | Escape quote/delimiter và xử lý formula injection |
-| JSON | Serializer chuẩn, schema và giới hạn field |
-| XML | Serializer chuẩn, kiểm soát entity và namespace |
-| Log | Structured logging, field allowlist, redaction |
+| SQL value | Parameterized queries |
+| Shell argument | Avoid shell; use safe argument APIs |
+| CSV | Quote/delimiter escaping and formula-injection handling |
+| JSON | Standard serializers, schemas, and field limits |
+| XML | Standard serializers, entity and namespace controls |
+| Logs | Structured logging, field allowlists, redaction |
 
-Không serialize bằng cách ghép chuỗi thủ công khi có serializer chuẩn. Không dùng HTML escaping để bảo vệ SQL hoặc shell. Output encoding phải dựa trên nơi dữ liệu sẽ được diễn giải.
+Never serialize by manual string concatenation when standard serializers exist. Never use HTML escaping to protect SQL or shells. Output encoding must match the exact context where data will be interpreted.
 
-### 11.1. CSV và spreadsheet formula injection
+### 11.1. CSV and Spreadsheet Formula Injection
 
-CSV export có thể được mở bằng spreadsheet. Cell bắt đầu bằng ký tự như =, +, - hoặc @ có thể bị diễn giải thành công thức tùy phần mềm. Khi xuất dữ liệu không tin cậy, áp dụng chính sách an toàn cho spreadsheet export, escape đúng theo định dạng và kiểm tra lại file bằng công cụ consumer thực tế.
+CSV exports may be opened in spreadsheet software. Cells starting with `=`, `+`, `-`, or `@` may be evaluated as formulas depending on the viewer. When exporting untrusted data, apply spreadsheet-safe export policies, escape per format conventions, and verify outputs in real consumer tools.
 
-Không làm biến đổi dữ liệu gốc âm thầm. Nếu cần tạo phiên bản an toàn cho spreadsheet, ghi nhận đó là một export transformation riêng và mô tả cách xử lý trong contract.
+Never silently mutate original stored data. If producing a spreadsheet-safe representation, treat it as an explicit export transformation documented in the contract.
 
-### 11.2. Content type và response negotiation
+### 11.2. Content Types and Response Negotiation
 
-Không để client điều khiển serializer hoặc template không giới hạn thông qua Accept, query parameter hay header tùy ý. Allowlist định dạng được hỗ trợ; kiểm tra quyền export; giới hạn kích thước; và áp dụng policy bảo vệ dữ liệu cho từng format.
+Never let clients freely dictate serializers or templates via `Accept`, query parameters, or arbitrary headers. Allowlist supported formats, verify export permissions, cap sizes, and enforce format-specific data protections.
 
-## 12. Injection do transformation sai context
+## 12. Context-Mismatch Injection During Transformation
 
-Một giá trị an toàn ở nguồn có thể trở thành cú pháp có ý nghĩa khi được đưa vào context khác. Ví dụ, text được nối vào HTML, SQL, shell command, LDAP filter, XPath, template hoặc log message.
+A value safe in its source context can become executable syntax in another—for instance, text concatenated into HTML, SQL, shell commands, LDAP filters, XPath, templates, or log messages.
 
-Nguyên tắc:
+Principles:
 
-- Giữ dữ liệu và cú pháp tách biệt.
-- Dùng parameterized API cho SQL và truy vấn tương tự.
-- Dùng serializer/template engine có auto-escaping phù hợp.
-- Không cho user input trở thành tên class, module, expression hoặc function.
-- Không tạo shell command từ string có dữ liệu không tin cậy.
-- Validate tên cột, sort key và identifier bằng allowlist vì parameter binding không thay thế được cho mọi identifier.
-- Kiểm tra dữ liệu sau transformation trước khi gửi đến consumer có khả năng thực thi.
+- Keep data and syntax strictly separated.
+- Use parameterized APIs for SQL and similar queries.
+- Use serializers/template engines with context-aware auto-escaping.
+- Never allow user input to become class, module, expression, or function names.
+- Never build shell commands from strings containing untrusted data.
+- Validate column names, sort keys, and identifiers via allowlists, since parameter binding does not cover all identifiers.
+- Validate post-transformation data before sending it to execution-capable consumers.
 
-Template engine, expression language và mapping DSL có thể trở thành môi trường thực thi code. Tắt reflection, arbitrary function call, file/network access và dynamic import nếu không cần. Nếu phải hỗ trợ rule tùy chỉnh, chạy trong sandbox có giới hạn tài nguyên, quyền và thời gian.
+Template engines, expression languages, and mapping DSLs can become code execution environments. Disable reflection, arbitrary function calls, file/network access, and dynamic imports unless strictly required. If custom rules are supported, run them in sandboxes with resource, permission, and time limits.
 
-## 13. Redaction, masking và tokenization
+## 13. Redaction, Masking, and Tokenization
 
-Transformation thường được dùng để giảm dữ liệu nhạy cảm trước khi chia sẻ hoặc phân tích. Những thao tác này có semantics khác nhau:
+Transformations are widely used to minimize sensitive data prior to sharing or analytics. Each technique carries different semantics:
 
-- **Masking:** che một phần hiển thị, ví dụ chỉ giữ bốn ký tự cuối.
-- **Redaction:** loại bỏ hoặc thay thế dữ liệu nhạy cảm.
-- **Pseudonymization:** thay identifier bằng giá trị giả có thể liên kết lại bằng thông tin bổ sung.
-- **Tokenization:** thay giá trị bằng token và lưu mapping trong hệ thống được kiểm soát.
-- **Hashing:** tạo digest một chiều theo thuật toán; không tự động làm dữ liệu vô danh.
-- **Aggregation:** gộp nhiều record thành số liệu hoặc nhóm.
+- **Masking:** obscures part of a display value, e.g., keeping only the last four characters.
+- **Redaction:** removes or replaces sensitive data.
+- **Pseudonymization:** replaces identifiers with pseudonyms linkable using auxiliary information.
+- **Tokenization:** substitutes tokens whose mappings reside in a controlled vault.
+- **Hashing:** produces one-way digests; does not automatically anonymize data.
+- **Aggregation:** combines multiple records into counts or groups.
 
-Rủi ro:
+Risks:
 
-- Chỉ che UI nhưng raw value vẫn có trong API, export hoặc log.
-- Redaction chạy sau khi raw data đã được ghi vào queue hoặc temporary file.
-- Field nhạy cảm được copy sang field alias hoặc nested object chưa được xử lý.
-- Token có thể được liên kết lại qua mapping store bị lộ.
-- Hash không salt của email hoặc số điện thoại dễ bị dò từ từ điển.
-- Aggregate group quá nhỏ cho phép suy luận cá nhân.
-- Backup, cache và dead-letter giữ bản chưa redacted.
-- Policy redaction thay đổi nhưng consumer cũ vẫn nhận dữ liệu raw.
+- Masking only the UI while raw values remain in APIs, exports, or logs.
+- Redacting only after raw data hits queues or temporary files.
+- Sensitive fields copied into aliases or unredacted nested objects.
+- Tokens re-linkable through exposed mapping stores.
+- Unsalted hashes of emails or phone numbers cracked via dictionaries.
+- Overly small aggregate groups enabling individual inference.
+- Backups, caches, and dead-letter queues keeping unredacted copies.
+- Redaction policies updating while legacy consumers still receive raw data.
 
-Kiểm soát:
+Controls:
 
-- Phân loại field trước transformation.
-- Áp dụng data minimization ở nguồn và redaction trước điểm chia sẻ.
-- Dùng schema-aware policy thay vì chỉ dựa vào regex.
-- Kiểm tra nested object, array, exception, metadata và attachment.
-- Bảo vệ token mapping, salt và key riêng biệt.
-- Giới hạn quyền re-identification.
-- Xác định bản sao nào cần xóa khi sửa hoặc xóa dữ liệu nguồn.
-- Dùng canary value giả để kiểm tra rò rỉ end-to-end.
+- Classify fields before transforming.
+- Enforce minimization at the source and redaction prior to sharing points.
+- Use schema-aware policies rather than regexes alone.
+- Inspect nested objects, arrays, exceptions, metadata, and attachments.
+- Isolate token mappings, salts, and keys.
+- Restrict re-identification permissions.
+- Identify which copies require deletion when source data is edited or deleted.
+- Verify leakage prevention end-to-end using synthetic canary values.
 
-### 13.1. Hash không đồng nghĩa anonymization
+### 13.1. Hashing Does Not Equal Anonymization
 
-Hash ổn định của giá trị ít entropy vẫn có thể bị dò. Nếu cần correlation có kiểm soát, cân nhắc keyed HMAC hoặc tokenization với key được quản lý riêng. Xác định ai có thể thực hiện liên kết lại, key rotation ảnh hưởng ra sao và output có thể kết hợp với dữ liệu công khai nào.
+Deterministic hashes of low-entropy inputs can still be brute-forced. For controlled correlation, consider keyed HMACs or tokenization with separately managed keys. Define who may re-link, how key rotation impacts linkages, and which public datasets could assist re-identification.
 
-### 13.2. Thứ tự redaction
+### 13.2. Redaction Order
 
-Nếu dữ liệu được serialize hoặc copy sang nhiều sink trước khi redact, một nhánh có thể giữ raw value. Xác định điểm redaction duy nhất được enforce trước các nhánh phân phối; kiểm tra cả queue, retry, local spool, archive và error path.
+If data is serialized or fanned out to multiple sinks before redaction, one branch may retain raw values. Establish a single enforced redaction point ahead of fan-out; audit queues, retries, local spools, archives, and error paths.
 
-## 14. Encryption, signing và canonical representation
+## 14. Encryption, Signing, and Canonical Representation
 
-Encryption bảo vệ confidentiality; signing/MAC bảo vệ integrity và authenticity theo key. Transformation trước hoặc sau các thao tác này có thể làm thay đổi byte, thứ tự field, encoding hoặc semantics.
+Encryption protects confidentiality; signing/MACs protect integrity and key-bound authenticity. Transformations before or after cryptographic operations can alter bytes, field ordering, encodings, or semantics.
 
-Cần định nghĩa rõ:
+Explicitly define:
 
-- Dữ liệu nào được mã hóa và ở boundary nào.
-- Encryption algorithm, mode, nonce/IV và key source.
-- Key ownership, rotation, revocation và access policy.
-- Signing format và canonicalization algorithm.
-- Thành phần nào xác minh chữ ký và trước/sau bước decode nào.
-- Metadata nào nằm trong authenticated envelope.
-- Replay protection, timestamp, sequence và event identity.
-- Cách xử lý khi signature invalid hoặc key unavailable.
+- Which data is encrypted and at which boundaries.
+- Encryption algorithm, mode, nonce/IV, and key source.
+- Key ownership, rotation, revocation, and access policies.
+- Signing format and canonicalization algorithm.
+- Which component verifies signatures and around which decoding steps.
+- Which metadata is covered inside the authenticated envelope.
+- Replay protection, timestamps, sequences, and event identity.
+- Behavior when signatures are invalid or keys are unavailable.
 
-Không xác minh chữ ký trên một biểu diễn rồi thực hiện authorization trên biểu diễn khác mà không có quy tắc canonicalization được chuẩn hóa. Với JSON/XML signature, dùng canonicalization chuẩn phù hợp với protocol và thư viện đáng tin cậy. Không tự sắp xếp field hoặc serialize lại theo quy tắc không được hai phía thống nhất.
+Never verify a signature over one representation and authorize against another without standardized canonicalization. For JSON/XML signatures, use protocol-standard canonicalization and trusted libraries. Never sort fields or re-serialize ad hoc without mutual agreement.
 
-### 14.1. Encrypt-then-transform
+### 14.1. Encrypt-Then-Transform
 
-Nếu ciphertext bị parse, normalize hoặc chuyển đổi định dạng như text trước khi decrypt, dữ liệu có thể hỏng hoặc phát sinh cách diễn giải không mong muốn. Thường cần xác thực envelope, kiểm tra metadata và giải mã theo protocol đã định nghĩa trước khi xử lý nội dung. Chỉ thực hiện transformation sau khi xác minh tính toàn vẹn phù hợp.
+If ciphertext is parsed, normalized, or text-converted prior to decryption, data can corrupt or invite misinterpretation. Authenticate the envelope, inspect metadata, and decrypt per protocol before processing contents. Transform only after verifying integrity.
 
-### 14.2. Không để metadata vượt qua bảo vệ
+### 14.2. Do Not Leave Metadata Unprotected
 
-Encryption payload nhưng để tenant, owner, routing key hoặc classification không được xác thực có thể cho phép thay đổi cách xử lý. Dùng authenticated additional data hoặc chữ ký bao phủ metadata quan trọng khi protocol hỗ trợ.
+Encrypting payloads while leaving tenant, owner, routing key, or classification unauthenticated allows tampering with how payloads are handled. Use Authenticated Additional Data (AAD) or signatures covering critical metadata wherever protocols support them.
 
-## 15. Compression, archive và giới hạn tài nguyên
+## 15. Compression, Archives, and Resource Limits
 
-Compression và archive giúp giảm dung lượng nhưng có thể tạo ra chênh lệch lớn giữa kích thước nén và kích thước giải nén. ZIP/TAR còn có đường dẫn, symlink, nested archive và metadata.
+Compression and archives reduce size but can hide huge ratios between compressed and uncompressed sizes. ZIP/TAR files also introduce paths, symlinks, nested archives, and metadata.
 
-Rủi ro:
+Risks:
 
-- Decompression bomb tiêu tốn CPU, memory hoặc disk.
-- Archive path traversal ghi file ra ngoài thư mục đích.
-- Symlink trong archive trỏ đến vị trí nhạy cảm.
-- Nested archive làm vượt giới hạn kiểm tra.
-- File giải nén ghi đè file đã có.
-- Metadata hoặc tên file chứa ký tự điều khiển.
-- Compression side channel trong giao thức trộn secret với input attacker kiểm soát.
+- Decompression bombs exhausting CPU, memory, or disk.
+- Archive path traversal writing outside target directories.
+- Symlinks inside archives pointing to sensitive locations.
+- Nested archives bypassing inspection limits.
+- Extracted files overwriting existing files.
+- Metadata or filenames containing control characters.
+- Compression side channels in protocols mixing secrets with attacker-controlled input.
 
-Kiểm soát:
+Controls:
 
-- Giới hạn compressed size, uncompressed size, expansion ratio và số entry.
-- Giới hạn nesting, thời gian và tài nguyên giải nén.
-- Resolve canonical path và xác nhận nằm trong destination root.
-- Từ chối absolute path, traversal, symlink hoặc hardlink ngoài policy.
-- Không ghi đè file hiện hữu nếu chưa có quy trình an toàn.
-- Dùng thư viện archive được cập nhật.
-- Quét và parse trong worker cô lập.
-- Không đưa secret và attacker-controlled content vào cùng compression context khi có nguy cơ side channel.
+- Limit compressed size, uncompressed size, expansion ratio, and entry count.
+- Limit nesting depth, extraction time, and resources.
+- Resolve canonical paths and confirm containment inside the destination root.
+- Reject absolute paths, traversal, symlinks, and hardlinks outside policy.
+- Never overwrite existing files without safe procedures.
+- Keep archive libraries patched.
+- Scan and parse inside isolated workers.
+- Never compress secrets together with attacker-controlled content where side channels apply.
 
-## 16. ETL, batch và data warehouse
+## 16. ETL, Batch Jobs, and Data Warehouses
 
-ETL/ELT thường đọc dữ liệu từ nhiều nguồn, biến đổi theo rule và ghi sang data warehouse hoặc lake. Đây là bề mặt lớn vì job có thể chạy với quyền đọc rộng, xử lý khối lượng lớn và tạo bản sao lâu dài.
+ETL/ELT pipelines typically read from many sources, apply transformation rules, and write to data warehouses or lakes. This forms a massive surface because jobs run with broad read rights, handle high volumes, and create long-lived copies.
 
-Inventory cần ghi nhận:
+Inventories must record:
 
-- Source connector, identity, scope và quyền đọc.
-- Job definition, code/image, package và owner.
-- Transformation SQL, notebook, UDF, stored procedure và dependency.
-- Secret/credential được dùng để truy cập nguồn và đích.
-- Staging bucket, temporary table, checkpoint và output.
-- Partition, tenant key, region và classification.
-- Schedule, trigger, retry, backfill và replay.
-- Data quality rule, reconciliation và lineage.
-- Retention, deletion và quyền truy cập warehouse.
+- Source connectors, identities, scopes, and read permissions.
+- Job definitions, code/images, packages, and owners.
+- Transformation SQL, notebooks, UDFs, stored procedures, and dependencies.
+- Secrets/credentials used for source and destination access.
+- Staging buckets, temporary tables, checkpoints, and outputs.
+- Partitions, tenant keys, regions, and classifications.
+- Schedules, triggers, retries, backfills, and replays.
+- Data quality rules, reconciliation, and lineage.
+- Retention, deletion, and warehouse access rights.
 
-Kiểm soát:
+Controls:
 
-- Tách service identity theo job và data domain.
-- Giới hạn source/destination và egress.
-- Dùng staging area riêng, encryption và lifecycle rõ.
-- Không dùng quyền admin warehouse cho mọi job.
-- Parameterize truy vấn và giới hạn dynamic SQL.
-- Kiểm tra tenant isolation ở cả staging, intermediate table và output.
-- Version hóa job, schema và transformation code.
-- Review thay đổi UDF, notebook và package.
-- Kiểm tra record count, checksum hoặc reconciliation khi cần.
-- Audit truy cập dữ liệu và thay đổi pipeline.
-- Có cơ chế quarantine record lỗi thay vì âm thầm loại bỏ.
+- Separate service identities per job and data domain.
+- Restrict sources, destinations, and egress.
+- Use dedicated staging areas with encryption and clear lifecycles.
+- Never grant warehouse admin rights to every job.
+- Parameterize queries and restrict dynamic SQL.
+- Enforce tenant isolation across staging, intermediate tables, and outputs.
+- Version jobs, schemas, and transformation code.
+- Review UDF, notebook, and package changes.
+- Verify record counts, checksums, or reconciliations where needed.
+- Audit data accesses and pipeline modifications.
+- Quarantine invalid records rather than dropping them silently.
 
-### 16.1. Batch import và export
+### 16.1. Batch Imports and Exports
 
-Batch file thường có header, encoding, delimiter và schema do bên gửi khai báo. Kiểm tra manifest, checksum hoặc chữ ký nếu protocol yêu cầu; xác minh sender identity; giới hạn số record và kích thước; validate từng record; và ghi nhận tổng số record nhận, chấp nhận, từ chối, ghi thành công.
+Batch files rely on submitter-declared headers, encodings, delimiters, and schemas. Verify manifests, checksums, or signatures per protocol; authenticate senders; cap record counts and file sizes; validate every record; and log total received, accepted, rejected, and written counts.
 
-Export cần áp dụng quyền theo từng dataset và field, không mặc định người có quyền xem dashboard được phép tải toàn bộ raw data. Link tải cần có expiry, scope và audit.
+Exports must enforce dataset- and field-level permissions rather than assuming anyone viewing a dashboard may download raw data. Download links require expirations, scopes, and audits.
 
-### 16.2. Backfill và replay
+### 16.2. Backfills and Replays
 
-Backfill có thể chạy lại logic cũ trên dữ liệu mới hoặc logic mới trên dữ liệu cũ. Kiểm tra schema compatibility, side effect, idempotency và quyền truy cập. Không replay message từ dead-letter queue bằng principal quá rộng hoặc đích không được xác minh.
+Backfills may rerun legacy logic on new data or new logic on historical data. Check schema compatibility, side effects, idempotency, and access rights. Never replay dead-letter messages using overly broad principals or unverified destinations.
 
-## 17. Stream processing và message transformation
+## 17. Stream Processing and Message Transformations
 
-Stream processor thường parse event, enrich, filter, aggregate, route và publish sang topic khác. Một event có thể được xử lý nhiều lần do retry hoặc consumer rebalance.
+Stream processors routinely parse events, enrich, filter, aggregate, route, and republish to downstream topics. Events can be processed multiple times due to retries or consumer rebalances.
 
-Kiểm soát:
+Controls:
 
-- Xác thực producer và topic ACL.
-- Ràng buộc tenant, event type và schema version.
-- Dùng bounded buffer, timeout và backpressure.
-- Đặt giới hạn event size, key size và batch size.
-- Thiết kế idempotency và duplicate handling.
-- Quản lý ordering, sequence và late-arriving event.
-- Không tin routing key hoặc tenant field do producer tùy ý đặt.
-- Bảo vệ schema registry và quyền publish schema.
-- Audit rule change, topic change và consumer group access.
-- Giới hạn retry; dùng dead-letter có quyền và retention riêng.
+- Authenticate producers and enforce topic ACLs.
+- Bind tenant, event type, and schema version.
+- Use bounded buffers, timeouts, and backpressure.
+- Cap event size, key size, and batch size.
+- Design idempotency and duplicate handling.
+- Manage ordering, sequences, and late-arriving events.
+- Never trust arbitrary producer-set routing keys or tenant fields.
+- Protect schema registries and schema-publishing permissions.
+- Audit rule changes, topic changes, and consumer group access.
+- Limit retries; enforce dedicated permissions and retention on dead-letter topics.
 
-### 17.1. Schema evolution
+### 17.1. Schema Evolution
 
-Schema mới có thể thêm field, đổi type, đổi meaning hoặc làm field cũ optional. Một consumer cũ có thể bỏ qua field mới, diễn giải sai default hoặc deserialize khác. Định nghĩa backward/forward compatibility, version policy và migration window; kiểm tra producer/consumer matrix trước rollout.
+New schemas can add fields, change types, alter meanings, or make prior fields optional. Legacy consumers may ignore new fields, misapply defaults, or deserialize differently. Define backward/forward compatibility, version policies, and migration windows; test the producer/consumer matrix prior to rollout.
 
-Không để consumer tự suy luận semantics từ field name. Ghi rõ đơn vị, enum, nullability, timestamp precision và default behavior trong schema contract.
+Never let consumers guess semantics from field names. Document units, enums, nullability, timestamp precision, and default behavior in the schema contract.
 
-### 17.2. Idempotency và duplicate
+### 17.2. Idempotency and Duplicates
 
-Retry có thể khiến một event được xử lý nhiều lần. Nếu transformation tạo payment, entitlement hoặc account state, duplicate có thể gây tác động nghiệp vụ. Dùng idempotency key có nguồn tin cậy, lưu trạng thái xử lý và xác định transaction boundary. Không dùng payload hash đơn thuần làm idempotency key nếu payload có thể thay đổi giữa lần gửi hoặc collision có ý nghĩa nghiệp vụ.
+Retries can cause events to execute multiple times. When transformations create payments, entitlements, or account states, duplicates cause business harm. Use idempotency keys from trusted sources, persist processing state, and align transaction boundaries. Never use raw payload hashes alone as idempotency keys if payloads vary across deliveries or hash collisions matter.
 
-## 18. API gateway và service-to-service transformation
+## 18. API Gateway and Service-to-Service Transformations
 
-Gateway thường decode, validate, rewrite header, map path, transform body và chuyển tiếp request. Sai khác giữa gateway và backend có thể tạo request smuggling, authorization bypass hoặc validation bypass.
+Gateways commonly decode, validate, rewrite headers, map paths, transform bodies, and forward requests. Discrepancies between gateway and backend enable request smuggling, authorization bypass, or validation bypass.
 
-Kiểm tra:
+Inspect:
 
-- Content-Length và Transfer-Encoding parsing.
-- Duplicate header và header case normalization.
-- Path rewrite, percent decoding và query parameter lặp.
-- JSON duplicate key, content type và charset.
-- Header do proxy gắn so với header client có thể giả mạo.
-- Request/response body transformation và giới hạn streaming.
-- Redirect, retry và outbound destination.
-- Identity propagation và tenant context.
-- Authorization trước/sau rewrite.
-- Error mapping và response filtering.
+- `Content-Length` and `Transfer-Encoding` parsing.
+- Duplicate headers and header case normalization.
+- Path rewrites, percent-decoding, and duplicate query parameters.
+- JSON duplicate keys, content types, and charsets.
+- Proxy-added headers versus client-spoofable headers.
+- Request/response body transformations and streaming limits.
+- Redirects, retries, and outbound destinations.
+- Identity propagation and tenant context.
+- Authorization before versus after rewrites.
+- Error mapping and response filtering.
 
-Gateway cần xóa hoặc ghi đè header trust-sensitive do client gửi, sau đó gắn metadata từ authenticated context. Backend phải xác thực gateway identity và không tin mọi request chỉ vì đi qua mạng nội bộ.
+Gateways must strip or overwrite trust-sensitive headers sent by clients, then attach metadata from authenticated context. Backends must authenticate gateway identity rather than trusting any request arriving over the internal network.
 
-### 18.1. Request smuggling và parser differential
+### 18.1. Request Smuggling and Parser Differentials
 
-Nếu proxy và backend không thống nhất cách diễn giải framing, header hoặc body length, hai thành phần có thể nhìn thấy hai request khác nhau. Dùng cấu hình parser nhất quán, từ chối framing mơ hồ, cập nhật proxy/backend và kiểm thử ở ranh giới thực tế. Không chỉ kiểm thử handler ứng dụng khi lỗi nằm ở chuỗi proxy.
+If proxies and backends disagree on framing, headers, or body length, they can see different requests. Standardize parser configurations, reject ambiguous framing, patch proxies/backends, and test across real proxy boundaries. Do not test only application handlers when vulnerabilities live in the proxy chain.
 
-### 18.2. Header và context propagation
+### 18.2. Header and Context Propagation
 
-Không forward tùy tiện header như X-User, X-Tenant, X-Role, Forwarded hoặc header nội bộ khác. Xác định proxy tin cậy, xóa header từ client và tạo lại giá trị từ identity đã xác minh. Giới hạn độ dài và số lượng header để tránh resource exhaustion.
+Never blindly forward headers such as `X-User`, `X-Tenant`, `X-Role`, `Forwarded`, or internal headers. Define trusted proxies, strip client-supplied headers, and regenerate values from verified identities. Cap header lengths and counts to prevent resource exhaustion.
 
-## 19. Authorization sau transformation
+## 19. Post-Transformation Authorization
 
-Transformation có thể thay đổi resource identifier, owner, tenant, role, path hoặc trạng thái. Authorization phải được áp dụng trên resource và semantics cuối cùng mà thao tác sẽ sử dụng.
+Transformations can change resource identifiers, owners, tenants, roles, paths, or states. Authorization must execute against the final canonical resource and semantics that the operation acts on.
 
-Ví dụ, hệ thống kiểm tra quyền trên chuỗi path thô, sau đó normalize và resolve symlink thành một file khác. Hoặc kiểm tra tenant_id trước khi enrichment thay tenant theo lookup. Trong cả hai trường hợp, quyết định quyền không còn gắn với resource cuối cùng.
+For example, checking permissions on a raw path string before normalizing and resolving a symlink hits a different file; checking `tenant_id` before enrichment swaps the tenant breaks isolation. In both cases, the authorization decision no longer matches the final target.
 
-Nguyên tắc:
+Principles:
 
-- Xác định canonical resource identity trước khi quyết định quyền.
-- Kiểm tra quyền trên object đích sau mapping/enrichment.
-- Không cho client gán owner, tenant, role hoặc approval state.
-- Re-check authorization khi transformation đổi resource hoặc destination.
-- Enforce tenant boundary trong query và storage layer.
-- Bảo vệ cache key khỏi thiếu tenant hoặc classification.
-- Ghi audit actor, resource trước/sau, transformation version và outcome.
-- Không coi chữ ký hoặc checksum là bằng chứng authorization.
+- Establish canonical resource identity before making authorization decisions.
+- Enforce permissions against the target object after mapping/enrichment.
+- Never allow clients to assign owner, tenant, role, or approval state.
+- Re-check authorization whenever transformations change the resource or destination.
+- Enforce tenant boundaries inside queries and storage layers.
+- Protect cache keys against omitting tenant or classification dimensions.
+- Audit actor, pre/post resources, transformation version, and outcome.
+- Never treat signatures or checksums as authorization proof.
 
-Nếu transformation có thể đổi destination, cần kiểm tra quyền gửi dữ liệu đến destination mới và data residency tương ứng. Nếu transformation làm dữ liệu nhạy cảm hơn hoặc kết hợp nhiều nguồn, áp classification cao nhất phù hợp với output.
+If a transformation alters the destination, verify permissions to send data there and check data residency. If a transformation elevates sensitivity or merges datasets, apply the highest matching output classification.
 
-## 20. Transformation config, rule engine và supply chain
+## 20. Transformation Configs, Rule Engines, and Supply Chain
 
-Mapping, schema, template, UDF và transformation package có thể được triển khai như cấu hình hoặc code. Người có quyền sửa rule có thể tác động lên dữ liệu của nhiều tenant hoặc nhiều hệ thống.
+Mappings, schemas, templates, UDFs, and transformation packages may deploy as config or code. Anyone permitted to modify rules can impact data across many tenants or systems.
 
-Rủi ro:
+Risks:
 
-- Rule có thể gọi file, network, environment variable hoặc secret.
-- Template có thể thực thi expression ngoài dự kiến.
-- Package dependency bị thay thế hoặc chứa mã độc.
-- Schema registry cho phép producer độc hại đăng ký schema gây lỗi consumer.
-- Rule được sửa trực tiếp trong production mà không review.
-- Dynamic config thay đổi thứ tự xử lý hoặc tắt validation.
-- Một bản build khác nhau giữa worker khiến kết quả không nhất quán.
+- Rules invoking files, networks, environment variables, or secrets.
+- Templates executing unintended expressions.
+- Dependency packages replaced or containing malicious code.
+- Schema registries allowing malicious producers to break consumers.
+- Rules edited directly in production without review.
+- Dynamic configs altering execution order or disabling validation.
+- Build discrepancies across workers causing inconsistent results.
 
-Kiểm soát:
+Controls:
 
-- Version hóa transformation code, config, schema và package.
-- Review và phê duyệt thay đổi theo mức ảnh hưởng dữ liệu.
-- Pin dependency và image digest; xác minh provenance/signature.
-- Giới hạn quyền read/write/network của runtime.
-- Sandbox UDF, template và rule tùy chỉnh.
-- Không nhúng secret trong rule hoặc notebook.
-- Tách quyền author, approve, deploy và execute.
-- Có rollback, immutable revision và audit before/after.
-- Test bằng dữ liệu tổng hợp trước khi chạy production.
-- Theo dõi drift giữa instance/job và source of truth.
+- Version transformation code, configs, schemas, and packages.
+- Review and approve changes proportionate to data impact.
+- Pin dependencies and image digests; verify provenance/signatures.
+- Restrict runtime file/write/network permissions.
+- Sandbox UDFs, templates, and custom rules.
+- Never embed secrets in rules or notebooks.
+- Separate author, approve, deploy, and execute duties.
+- Maintain rollbacks, immutable revisions, and before/after audits.
+- Test with synthetic data before production runs.
+- Monitor drift between running instances/jobs and source of truth.
 
-### 20.1. Quyền quản trị rule
+### 20.1. Rule Administration Privileges
 
-Một rule có thể đọc nhiều nguồn và ghi nhiều đích. Quyền sửa rule nên được đánh giá như quyền thay đổi code có thể tác động đến dữ liệu. Ghi nhận người tạo, reviewer, ticket, version, thời điểm triển khai và job đã áp dụng version đó.
+A single rule can read multiple sources and write multiple destinations. Treat rule-editing access like production code access impacting data integrity. Record author, reviewer, ticket, version, deployment timestamp, and which jobs adopted each version.
 
-### 20.2. Secret và credential
+### 20.2. Secrets and Credentials
 
-Dùng secret manager hoặc workload identity; giới hạn scope theo job; rotate và revoke khi nghi ngờ lộ. Không để debug output, exception, notebook output hoặc artifact chứa credential. Kiểm tra temporary file, environment dump và cache khi job kết thúc.
+Use secret managers or workload identities; scope per job; rotate and revoke on suspected exposure. Keep credentials out of debug outputs, exceptions, notebook outputs, and artifacts. Clean temporary files, environment dumps, and caches when jobs end.
 
-## 21. Error handling, quarantine và fallback
+## 21. Error Handling, Quarantine, and Fallbacks
 
-Transformation lỗi có thể dẫn đến mất dữ liệu, xử lý sai hoặc mở quyền ngoài dự kiến. Error path cần được thiết kế như một phần của pipeline chính.
+Transformation errors can cause data loss, misprocessing, or unintended privilege exposure. Design error paths as part of the main pipeline.
 
-Phân loại lỗi:
+Error categories:
 
-- Parse error hoặc format không hỗ trợ.
-- Schema/type mismatch.
-- Business validation failure.
-- Authorization failure.
-- Dependency/lookup unavailable.
-- Destination unavailable hoặc timeout.
-- Partial write hoặc transaction conflict.
-- Transformation rule exception.
-- Data quality anomaly.
+- Parse errors or unsupported formats.
+- Schema/type mismatches.
+- Business validation failures.
+- Authorization failures.
+- Unavailable dependencies/lookups.
+- Unavailable destinations or timeouts.
+- Partial writes or transaction conflicts.
+- Transformation rule exceptions.
+- Data quality anomalies.
 
-Kiểm soát:
+Controls:
 
-- Từ chối dữ liệu không hợp lệ với error code ổn định.
-- Quarantine record lỗi cùng metadata tối thiểu và quyền truy cập hạn chế.
-- Không ghi raw payload nhạy cảm vào log lỗi.
-- Không fallback sang rule ít kiểm tra hơn khi dependency lỗi.
-- Không tự chuyển tenant, owner hoặc destination sang giá trị mặc định có quyền cao.
-- Retry có giới hạn, backoff và idempotency.
-- Tách transient error khỏi permanent data error.
-- Có dead-letter retention, access control và quy trình replay.
-- Bảo đảm partial processing có thể phát hiện và reconcile.
-- Cảnh báo khi tỷ lệ reject, drop hoặc retry tăng bất thường.
+- Reject invalid data with stable error codes.
+- Quarantine failed records with minimal metadata and restricted access.
+- Never write raw sensitive payloads into error logs.
+- Never fall back to weaker validation rules when dependencies fail.
+- Never default tenant, owner, or destination to privileged fallback values.
+- Enforce bounded retries, backoff, and idempotency.
+- Separate transient errors from permanent data errors.
+- Enforce dead-letter retention, access controls, and replay procedures.
+- Ensure partial processing is detectable and reconcilable.
+- Alert on abnormal spikes in rejections, drops, or retries.
 
-Fallback phải bảo toàn security invariant. Nếu không thể xác minh identity, schema hoặc destination, dừng thao tác nhạy cảm và đưa record vào trạng thái cần xử lý. Không âm thầm bỏ qua validation để giữ pipeline chạy.
+Fallbacks must preserve security invariants. If identity, schema, or destination cannot be verified, halt sensitive actions and route records to controlled handling. Never silently skip validation just to keep a pipeline running.
 
-## 22. Observability và audit cho transformation
+## 22. Observability and Auditing for Transformations
 
-Cần quan sát cả trạng thái kỹ thuật lẫn chất lượng và tính toàn vẹn của dữ liệu. Metrics hữu ích gồm:
+Monitor both technical health and data integrity/quality. Useful metrics include:
 
-- Số record nhận, parse thành công, reject, quarantine và publish.
-- Tỷ lệ lỗi theo schema/version, source và transformation rule.
-- Input/output bytes, expansion ratio và thời gian xử lý.
-- Retry, duplicate, timeout, backlog và dead-letter count.
-- Record count hoặc reconciliation mismatch giữa các bước.
-- Transformation version và schema version đang chạy.
-- Thay đổi destination, permission, rule và secret reference.
-- Dữ liệu nhạy cảm bị phát hiện trong output test hoặc kiểm tra policy.
+- Records received, parsed, rejected, quarantined, and published.
+- Error rates by schema/version, source, and transformation rule.
+- Input/output bytes, expansion ratios, and processing duration.
+- Retries, duplicates, timeouts, backlog, and dead-letter counts.
+- Record count or reconciliation mismatches across stages.
+- Running transformation versions and schema versions.
+- Changes to destinations, permissions, rules, and secret references.
+- Sensitive data detected in output tests or policy checks.
 
-Log nên ghi job/run ID, event ID, source reference, rule version, schema version, outcome và reason code. Tránh ghi raw payload hoặc toàn bộ field nhạy cảm. Correlation ID cần có giới hạn kích thước và không được dùng thay identity.
+Logs should capture job/run ID, event ID, source reference, rule version, schema version, outcome, and reason code. Avoid logging raw payloads or full sensitive fields. Bound correlation ID sizes and never use them in place of identity.
 
-Audit cho transformation quản trị nên ghi actor, action, object, before/after hoặc revision reference, approval, timestamp và outcome. Lưu audit ở nơi người có quyền sửa pipeline không thể tự xóa dấu vết của mình.
+Administrative transformation audits should log actor, action, object, before/after or revision reference, approval, timestamp, and outcome. Store audits where pipeline editors cannot erase their own trails.
 
-### 22.1. Data quality và security signal
+### 22.1. Data Quality and Security Signals
 
-Một thay đổi nhỏ có thể làm số lượng record output tăng hoặc giảm đột ngột. Đặt baseline và cảnh báo cho volume drift, null rate, unique key count, distribution shift, field mới, field biến mất và tenant distribution. Data quality signal không tự chứng minh có tấn công, nhưng giúp phát hiện lỗi mapping, schema drift hoặc truy cập dữ liệu bất thường.
+A minor change can abruptly spike or drop output record counts. Establish baselines and alert on volume drift, null rates, unique key counts, distribution shifts, new fields, missing fields, and tenant distributions. Data quality anomalies do not prove an attack on their own, but surface mapping bugs, schema drift, or unusual data accesses.
 
-### 22.2. Không log dữ liệu để debug quá mức
+### 22.2. Avoid Over-Logging Data for Debugging
 
-Dùng synthetic fixture, masked sample hoặc reference đến record có kiểm soát. Nếu cần xem raw record cho incident, yêu cầu quyền có thời hạn, scope và audit. Xóa bản sao tạm sau khi hoàn thành theo retention policy.
+Use synthetic fixtures, masked samples, or controlled record references. If raw records must be viewed during an incident, require time-bounded, scoped, audited access. Delete temporary debug copies once resolved per retention policy.
 
-## 23. Kiểm thử transformation có phạm vi
+## 23. Scoped Transformation Testing
 
-Kiểm thử cần xác định source, principal, tenant, format, parser, schema, rule, destination và consumer thuộc phạm vi. Ưu tiên môi trường test, dữ liệu giả, destination cô lập và tài khoản thử nghiệm.
+Testing must specify in-scope sources, principals, tenants, formats, parsers, schemas, rules, destinations, and consumers. Prefer test environments, synthetic data, isolated destinations, and test accounts.
 
-Các bước xác minh:
+Verification steps:
 
-1. Đối chiếu inventory với parser, schema, mapping, rule và version thực tế.
-2. Kiểm tra kích thước, nesting, số record và timeout ở input boundary.
-3. Thử malformed input, duplicate key, encoding lỗi và trailing data.
-4. Kiểm tra normalization với Unicode, percent encoding, case và path edge case.
-5. Thử overflow, underflow, NaN, Infinity, precision và timezone.
-6. Xác minh field allowlist và thử mass assignment vào owner, tenant, role, status.
-7. Kiểm tra join condition, tenant partition và cache key.
-8. Kiểm tra output encoding trong HTML, JSON, CSV, SQL và log context.
-9. Dùng canary data để xác minh redaction/tokenization end-to-end.
-10. Kiểm tra signature, canonicalization, replay và metadata integrity.
-11. Mô phỏng archive expansion, nested archive và path traversal trong sandbox.
-12. Kiểm tra retry, duplicate, idempotency, partial write và dead-letter.
-13. Xác minh schema evolution với producer/consumer version đang hỗ trợ.
-14. Kiểm tra quyền của service account, job, rule editor và destination.
-15. Xác minh audit và lineage có thể nối input, rule version và output.
-16. So sánh record count/checksum/reconciliation giữa các bước.
-17. Kiểm tra rollback và replay không tạo side effect ngoài dự kiến.
-18. Xác nhận log/error output không chứa secret hoặc raw PII.
+1. Reconcile the inventory against actual parsers, schemas, mappings, rules, and versions.
+2. Verify size, nesting, record count, and timeout limits at ingress boundaries.
+3. Test malformed inputs, duplicate keys, bad encodings, and trailing data.
+4. Test normalization with Unicode, percent-encoding, casing, and path edge cases.
+5. Test overflow, underflow, `NaN`, `Infinity`, precision, and timezones.
+6. Verify field allowlists and attempt mass assignment on `owner`, `tenant`, `role`, and `status`.
+7. Verify join conditions, tenant partitions, and cache keys.
+8. Test output encoding across HTML, JSON, CSV, SQL, and log contexts.
+9. Use canary values to verify end-to-end redaction/tokenization.
+10. Verify signatures, canonicalization, replay protection, and metadata integrity.
+11. Simulate archive expansion, nested archives, and path traversal in a sandbox.
+12. Verify retries, duplicates, idempotency, partial writes, and dead-letter queues.
+13. Test schema evolution across supported producer/consumer versions.
+14. Verify permissions of service accounts, jobs, rule editors, and destinations.
+15. Confirm audits and lineage link input, rule version, and output.
+16. Reconcile record counts and checksums across stages.
+17. Verify rollbacks and replays cause no unintended side effects.
+18. Confirm logs/errors contain no secrets or raw PII.
 
-Không gửi payload độc hại đến hệ thống production ngoài phạm vi được phép. Dùng fixture có kiểm soát và worker cô lập cho parser/file test. Kiểm thử phải đo cả output lẫn side effect, không chỉ status code.
+Never send malicious payloads to production systems outside authorized scope. Use controlled fixtures and isolated workers for parser/file tests. Tests must inspect outputs and side effects, not just HTTP status codes.
 
-### 23.1. Property-based và fuzz testing
+### 23.1. Property-Based and Fuzz Testing
 
-Property-based testing kiểm tra các thuộc tính phải luôn đúng với nhiều input khác nhau, ví dụ normalization phải idempotent, parse-serialize phải bảo toàn semantics theo contract hoặc output không được vượt giới hạn. Fuzz testing giúp tìm crash, hang và parser differential với dữ liệu bất thường.
+Property-based testing verifies invariants across broad inputs—for example, normalization must be idempotent, parse-serialize must preserve contract semantics, or outputs must stay within bounds. Fuzz testing uncovers crashes, hangs, and parser differentials on malformed inputs.
 
-Giới hạn CPU, memory và thời gian của fuzz target. Lưu seed và input tái hiện lỗi; phân loại lỗi theo parser, transformation rule và consumer.
+Cap CPU, memory, and execution time for fuzz targets. Save seeds and minimal reproducers; triage bugs across parsers, transformation rules, and consumers.
 
-### 23.2. Differential testing
+### 23.2. Differential Testing
 
-Khi nhiều thành phần parse cùng một format, chạy cùng fixture qua gateway, service, worker và consumer. So sánh cấu trúc và semantics. Nếu kết quả khác nhau, thống nhất parser option hoặc từ chối dạng dữ liệu mơ hồ trước khi nó đi qua nhiều trust boundary.
+When multiple components parse the same format, run identical fixtures through gateway, service, worker, and consumer. Compare parsed structures and semantics. Where results diverge, align parser options or reject ambiguous inputs before they cross multiple trust boundaries.
 
-### 23.3. Metamorphic testing
+### 23.3. Metamorphic Testing
 
-Metamorphic testing kiểm tra quan hệ giữa input và output khi không dễ xác định output chính xác cho mọi trường hợp. Ví dụ, áp dụng normalization hai lần phải cho kết quả như một lần; thay đổi thứ tự field JSON không được thay đổi semantics; hoặc retry cùng event phải không tạo side effect thứ hai khi contract yêu cầu idempotency.
+Metamorphic testing checks input-output relationships when exact outputs are hard to enumerate—for instance, normalizing twice must equal normalizing once, reordering JSON fields must not alter semantics, or retrying an event must not create a second side effect under idempotent contracts.
 
-## 24. Attack path thường gặp
+## 24. Common Attack Paths
 
-| Điểm bắt đầu | Điều kiện yếu | Đường tác động có thể xảy ra |
+| Entry Condition | Weakness | Potential Impact Path |
 |---|---|---|
-| Request có duplicate JSON key | Gateway và backend chọn giá trị khác nhau | Validation bypass hoặc thay đổi role/tenant |
-| URL/path được decode nhiều lần | Authorization kiểm tra trước canonicalization | Path traversal hoặc truy cập resource ngoài scope |
-| Import file có nested archive | Không giới hạn expansion và nesting | Resource exhaustion hoặc ghi file ngoài thư mục |
-| Client gửi owner/tenant field | Mass assignment và mapping toàn object | Chiếm quyền sở hữu hoặc truy cập liên tenant |
-| Schema producer thay đổi | Consumer cũ diễn giải field/type khác | Sai nghiệp vụ, bỏ qua policy hoặc crash |
-| CSV export chứa formula | Không xử lý spreadsheet context | Formula injection khi người dùng mở file |
-| ETL join thiếu tenant key | Quyền query rộng và partition sai | Rò rỉ dữ liệu giữa tenant |
-| Rule engine nhận expression tùy ý | Có file/network/secret access | Code execution hoặc data exfiltration |
-| Redaction chỉ áp dụng cho UI | Queue/archive vẫn giữ raw value | Rò rỉ PII qua bản sao |
-| Hash identifier không key | Giá trị dễ đoán | Re-identification bằng dictionary |
-| Signature kiểm tra sai canonical form | Hai bên chuẩn hóa khác nhau | Giả mạo hoặc từ chối nhầm event |
-| Retry không idempotent | Consumer tạo side effect lặp | Double charge hoặc cấp quyền trùng |
-| Enrichment dùng cache thiếu tenant | Cache key không có tenant scope | Trả dữ liệu của tenant khác |
-| Parser XML/YAML không an toàn | External entity hoặc object construction | SSRF, đọc file hoặc code execution |
-| Transformation fallback bỏ validation | Dependency lỗi kích hoạt chế độ permissive | Dữ liệu sai hoặc quyền vượt scope |
+| Request with duplicate JSON keys | Gateway and backend pick different values | Validation bypass or altered role/tenant |
+| Multi-decoded URL/path | Authorization runs before canonicalization | Path traversal or out-of-scope resource access |
+| Imported file with nested archive | Unbounded expansion and nesting | Resource exhaustion or arbitrary file write |
+| Client supplies `owner`/`tenant` fields | Mass assignment and whole-object mapping | Ownership takeover or cross-tenant access |
+| Producer schema changes | Legacy consumer misinterprets fields/types | Logic errors, policy bypass, or crashes |
+| CSV export contains formulas | Spreadsheet context unescaped | Formula injection when users open file |
+| ETL join omits tenant key | Broad query rights and flawed partitioning | Cross-tenant data leakage |
+| Rule engine accepts arbitrary expressions | File/network/secret access enabled | Code execution or data exfiltration |
+| Redaction applied only in UI | Queues/archives keep raw values | PII leakage via copies |
+| Unsalted hashed identifiers | Predictable values | Dictionary-based re-identification |
+| Signature verified on wrong canonical form | Parties canonicalize differently | Forgery or false event rejections |
+| Non-idempotent retries | Consumer repeats side effects | Double charges or duplicate entitlements |
+| Enrichment cache lacks tenant scope | Cache key omits tenant dimension | Returning another tenant's data |
+| Unsafe XML/YAML parser | External entities or object construction | SSRF, file read, or code execution |
+| Transformation fallback skips validation | Dependency failure enables permissive mode | Corrupt data or out-of-scope privilege |
 
-## 25. Ưu tiên phát hiện và hướng xử lý
+## 25. Prioritizing Findings and Initial Remediation
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential Impact | Initial Remediation |
 |---|---|---|
-| Parser không giới hạn tài nguyên | Denial of service | Giới hạn bytes, depth, count, CPU và timeout |
-| Parser/serializer có version lỗi thời | Exploit parser hoặc sai semantics | Patch, pin version và kiểm tra advisory |
-| Gateway/backend parse khác nhau | Validation hoặc authorization bypass | Từ chối input mơ hồ, thống nhất parser |
-| Normalize sau authorization | Dùng resource khác với resource đã kiểm tra | Canonicalize trước quyết định quyền |
-| Mapping tự động toàn object | Mass assignment | Explicit allowlist và DTO riêng |
-| Join thiếu tenant boundary | Cross-tenant disclosure | Enforce tenant key ở query/storage |
-| Rule engine có quyền rộng | RCE, SSRF hoặc exfiltration | Sandbox và least privilege |
-| Redaction sau khi phân phối | Raw PII tồn tại ở bản sao | Redact trước fan-out và rà soát mọi sink |
-| Không có schema versioning | Consumer hiểu sai dữ liệu | Contract/version compatibility |
-| Retry không idempotent | Side effect trùng lặp | Idempotency key và transaction design |
-| Không có lineage/audit | Không điều tra được thay đổi | Ghi rule version, actor và run reference |
-| Export không kiểm soát | Rò rỉ dữ liệu quy mô lớn | Scope, approval, expiry và audit |
+| Unbounded parser resources | Denial of service | Cap bytes, depth, counts, CPU, and timeouts |
+| Outdated parser/serializer versions | Parser exploits or semantic bugs | Patch, pin versions, monitor advisories |
+| Gateway/backend parse mismatches | Validation or authorization bypass | Reject ambiguous inputs, align parsers |
+| Normalization after authorization | Acting on different resource than checked | Canonicalize prior to authorization decisions |
+| Whole-object automatic mapping | Mass assignment | Explicit allowlists and dedicated DTOs |
+| Joins lacking tenant boundaries | Cross-tenant disclosure | Enforce tenant keys in queries/storage |
+| Over-privileged rule engines | RCE, SSRF, or exfiltration | Sandboxing and least privilege |
+| Redaction after fan-out | Raw PII in downstream copies | Redact before fan-out and audit all sinks |
+| Missing schema versioning | Consumers misinterpret data | Enforce contract/version compatibility |
+| Non-idempotent retries | Duplicate side effects | Idempotency keys and transactional design |
+| Missing lineage/audits | Inability to trace changes | Log rule version, actor, and run references |
+| Uncontrolled exports | Large-scale data leaks | Scoping, approvals, expirations, and audits |
 
-Ưu tiên cao với đường biến đổi có thể thay đổi identity, tenant, owner, permission, destination hoặc dữ liệu nhạy cảm. Parser có thể thực thi code, rule engine có quyền truy cập rộng, join liên tenant và redaction sai cũng cần xử lý sớm.
+Prioritize transformation paths capable of altering identity, tenant, owner, permissions, destinations, or sensitive data. Code-executing parsers, over-privileged rule engines, cross-tenant joins, and broken redaction also demand urgent attention.
 
-## 26. Ví dụ policy cho transformation pipeline
+## 26. Example Transformation Pipeline Policy
 
-Ví dụ YAML sau mô tả baseline cho một pipeline nhận event từ partner, chuẩn hóa và chuyển tiếp đến hệ thống nội bộ. Đây là cấu trúc minh họa; schema thực tế phải được định nghĩa theo nền tảng triển khai.
+The following YAML illustrates a baseline policy for a pipeline ingesting partner events, normalizing them, and forwarding them internally. This structure is illustrative; actual schemas must align with your deployment platform.
 
 ~~~yaml
 transformation_policy:
@@ -923,11 +923,11 @@ transformation_policy:
     raw_payload_logging: prohibited
 ~~~
 
-Khai báo policy không tự chứng minh runtime enforce. Cần kiểm tra parser option, mapping implementation, service identity, topic ACL, tenant partition, redaction point, retry behavior và quyền đọc quarantine thực tế.
+Declaring a policy does not prove runtime enforcement. Verify actual parser options, mapping code, service identities, topic ACLs, tenant partitions, redaction points, retry behavior, and quarantine access rights.
 
-## 27. Ví dụ event sau transformation
+## 27. Example Post-Transformation Event
 
-Ví dụ JSON dưới đây minh họa event đã được chuẩn hóa và gắn metadata từ trusted ingress. Các identifier là dữ liệu giả.
+The JSON below illustrates a normalized event enriched with metadata from trusted ingress. Identifiers are dummy data.
 
 ~~~json
 {
@@ -956,11 +956,11 @@ Ví dụ JSON dưới đây minh họa event đã được chuẩn hóa và gắ
 }
 ~~~
 
-Trong hệ thống thực tế, identity_verified, tenant_ref, received_at và transformation_version phải được tạo hoặc xác minh bởi thành phần tin cậy. Không cho partner tự đặt các metadata này trong payload rồi consumer coi là bằng chứng.
+In production systems, `identity_verified`, `tenant_ref`, `received_at`, and `transformation_version` must be generated or verified by trusted components. Never allow partners to set these metadata fields in payloads and let consumers treat them as proof.
 
-## 28. Ví dụ pipeline có kiểm soát
+## 28. Example Controlled Pipeline
 
-Pseudocode sau minh họa thứ tự xử lý ở một ingress. Chi tiết triển khai phải phù hợp với protocol, framework và business rule thực tế.
+The following pseudocode illustrates processing order at an ingress point. Actual implementations must align with platform protocols, frameworks, and business rules.
 
 ~~~python
 def handle_partner_event(raw_body, authenticated_partner):
@@ -999,59 +999,58 @@ def handle_partner_event(raw_body, authenticated_partner):
     )
 ~~~
 
-Các hàm trong ví dụ đại diện cho những kiểm soát độc lập. Không gom mọi logic vào một helper không rõ semantics. authenticated_partner phải đến từ xác thực transport/token/signature đã thành công; tenant phải được resolve từ quan hệ đã được quản lý; destination phải được chọn từ registry được phê duyệt.
+Each function represents an independent control. Avoid collapsing everything into an opaque helper with unclear semantics. `authenticated_partner` must come from verified transport/token/signature authentication; `tenant` must resolve from managed relationships; `destination` must come from an approved registry.
 
-## 29. Vòng đời và quản lý thay đổi
+## 29. Lifecycle and Change Management
 
-Transformation thay đổi khi source thêm field, schema nâng version, business rule cập nhật, consumer mới được thêm hoặc destination được chuyển. Một thay đổi có thể tác động đến nhiều bản sao và consumer mà người sửa rule không nhìn thấy.
+Transformations change when sources add fields, schemas bump versions, business rules evolve, new consumers onboard, or destinations move. One edit can affect copies and consumers invisible to the rule author.
 
-Vòng đời tham khảo:
+Reference lifecycle:
 
-1. **Đăng ký:** ghi source, destination, owner, purpose và data classification.
-2. **Thiết kế:** mô tả schema, trust boundary, mapping và canonicalization.
-3. **Đánh giá:** xác định threat, quyền runtime, dữ liệu nhạy cảm và side effect.
-4. **Phê duyệt:** review code, rule, schema, dependency và destination.
-5. **Kiểm thử:** dùng fixture, fuzz, differential test và test tenant.
-6. **Triển khai:** phát hành version bất biến và rollout có kiểm soát.
-7. **Xác minh:** đối chiếu effective config, output, lineage và record count.
-8. **Giám sát:** theo dõi error rate, drift, duplicate, drop và data quality.
-9. **Rà soát:** kiểm tra quyền, dependency, consumer và retention định kỳ.
-10. **Ngừng sử dụng:** thu hồi identity/secret, dừng job và xử lý bản sao theo policy.
+1. **Register:** record source, destination, owner, purpose, and data classification.
+2. **Design:** specify schema, trust boundaries, mapping, and canonicalization.
+3. **Assess:** identify threats, runtime permissions, sensitive data, and side effects.
+4. **Approve:** review code, rules, schemas, dependencies, and destinations.
+5. **Test:** run fixtures, fuzzing, differential tests, and tenant isolation tests.
+6. **Deploy:** release immutable versions with controlled rollouts.
+7. **Verify:** reconcile effective configs, outputs, lineage, and record counts.
+8. **Monitor:** track error rates, drift, duplicates, drops, and data quality.
+9. **Review:** periodically audit permissions, dependencies, consumers, and retention.
+10. **Decommission:** revoke identities/secrets, halt jobs, and dispose of copies per policy.
 
-Các thay đổi cần kích hoạt review gồm đổi parser, serializer, normalization, schema, field mapping, join key, redaction, encryption, destination, service account, retry, UDF, package hoặc data retention. Ngoại lệ cần owner, lý do, phạm vi, thời hạn và kiểm soát bù.
+Changes requiring review include updates to parsers, serializers, normalization, schemas, field mappings, join keys, redaction, encryption, destinations, service accounts, retries, UDFs, packages, or data retention. Exceptions need owners, justifications, scopes, expirations, and compensating controls.
 
-## 30. Checklist kiểm kê data transformation
+## 30. Data Transformation Inventory Checklist
 
-- [ ] Đã liệt kê source, entry point, parser, schema, transformation và destination của từng luồng.
-- [ ] Đã xác định owner, principal, tenant, region, purpose và classification.
-- [ ] Đã kiểm kê parser/serializer, version và cấu hình runtime thực tế.
-- [ ] Đã giới hạn payload size, nesting, record count, runtime và tài nguyên.
-- [ ] Parser từ chối input malformed, duplicate key hoặc dạng mơ hồ theo policy.
-- [ ] XML/YAML và parser file đã tắt tính năng nguy hiểm không cần thiết.
-- [ ] Decode, normalization và canonicalization có thứ tự và số lần rõ ràng.
-- [ ] Authorization dùng canonical resource identity sau transformation.
-- [ ] Type coercion, numeric range, precision, timezone và unit được định nghĩa.
-- [ ] Schema validation tách biệt với semantic validation và authorization.
-- [ ] Mapping dùng allowlist; field owner, tenant, role và status được bảo vệ.
-- [ ] Enrichment, join, cache và aggregate giữ tenant boundary.
-- [ ] Output encoding phù hợp với HTML, SQL, shell, URL, CSV, JSON và log context.
-- [ ] Rule/template/UDF không có quyền file, network hoặc secret vượt nhu cầu.
-- [ ] Redaction xảy ra trước fan-out; mọi queue, retry, archive và export được kiểm tra.
-- [ ] Tokenization, hashing và pseudonymization có kiểm soát re-identification.
-- [ ] Encryption/signature dùng canonicalization và authenticated metadata rõ ràng.
-- [ ] Archive/compression có giới hạn expansion, nesting và path traversal.
-- [ ] ETL/stream job có identity riêng, versioning, lineage và tenant isolation.
-- [ ] Retry, replay, duplicate và partial write có idempotency/reconciliation.
-- [ ] Error path có quarantine, dead-letter, retention và access policy.
-- [ ] Transformation config, schema và dependency có version, review và audit.
-- [ ] Observability ghi được rule version, schema version, run ID và outcome.
-- [ ] Log/error không chứa raw secret hoặc payload nhạy cảm ngoài policy.
-- [ ] Có test malformed input, parser differential, fuzz, property và regression.
-- [ ] Có thể truy vết input reference, transformation version và output reference.
-- [ ] Rollback/backfill/replay không tạo side effect ngoài dự kiến.
-- [ ] Offboarding thu hồi credential, dừng job và xử lý bản sao theo retention.
+- [ ] Sources, entry points, parsers, schemas, transformations, and destinations are listed for every flow.
+- [ ] Owners, principals, tenants, regions, purposes, and classifications are identified.
+- [ ] Parsers/serializers, versions, and actual runtime configs are inventoried.
+- [ ] Payload size, nesting, record count, runtime, and resource limits are enforced.
+- [ ] Parsers reject malformed inputs, duplicate keys, or ambiguous forms per policy.
+- [ ] XML/YAML and file parsers disable unnecessary dangerous features.
+- [ ] Decoding, normalization, and canonicalization have explicit order and counts.
+- [ ] Authorization uses canonical resource identity post-transformation.
+- [ ] Type coercion, numeric ranges, precision, timezones, and units are defined.
+- [ ] Schema validation is separated from semantic validation and authorization.
+- [ ] Mappings use allowlists; `owner`, `tenant`, `role`, and `status` fields are protected.
+- [ ] Enrichment, joins, caches, and aggregations preserve tenant boundaries.
+- [ ] Output encoding matches HTML, SQL, shell, URL, CSV, JSON, and log contexts.
+- [ ] Rules, templates, and UDFs lack unnecessary file, network, or secret access.
+- [ ] Redaction occurs before fan-out; queues, retries, archives, and exports are verified.
+- [ ] Tokenization, hashing, and pseudonymization include re-identification controls.
+- [ ] Encryption/signatures use clear canonicalization and authenticated metadata.
+- [ ] Archives/compression enforce expansion, nesting, and path-traversal limits.
+- [ ] ETL/stream jobs use dedicated identities, versioning, lineage, and tenant isolation.
+- [ ] Retries, replays, duplicates, and partial writes enforce idempotency/reconciliation.
+- [ ] Error paths enforce quarantine, dead-letter handling, retention, and access policies.
+- [ ] Transformation configs, schemas, and dependencies are versioned, reviewed, and audited.
+- [ ] Observability logs rule versions, schema versions, run IDs, and outcomes.
+- [ ] Logs/errors exclude raw secrets or sensitive payloads outside policy.
+- [ ] Tests cover malformed inputs, parser differentials, fuzzing, properties, and regressions.
+- [ ] Input references, transformation versions, and output references are traceable.
+- [ ] Rollbacks, backfills, and replays produce no unintended side effects.
+- [ ] Offboarding revokes credentials, stops jobs, and handles copies per retention.
 
-## Kết luận
+## Conclusion
 
-Data transformation là bề mặt tấn công trải dài từ parser đầu vào đến mapping, normalization, enrichment, serialization, ETL, stream processing và consumer cuối. Mỗi bước có thể thay đổi biểu diễn hoặc ngữ nghĩa dữ liệu, tạo bản sao mới và tác động đến quyết định authorization. Cần kiểm kê đầy đủ source, parser, schema, rule, identity, destination và failure path; duy trì provenance và lineage; giới hạn tài nguyên; chuẩn hóa trước khi so sánh hoặc cấp quyền; dùng mapping allowlist; bảo vệ tenant boundary; encode theo output context; redact trước khi phân phối; và kiểm soát rule/dependency như code. Khi effective transformation, output và quyền truy cập được xác minh xuyên suốt, tổ chức có thể duy trì tính toàn vẹn của dữ liệu và giảm nguy cơ injection, disclosure, privilege bypass, resource exhaustion hoặc sai lệch nghiệp vụ.
-
+Data transformation spans an attack surface stretching from input parsers through mapping, normalization, enrichment, serialization, ETL, stream processing, and final consumers. Every stage can alter data representation or meaning, create new copies, and influence authorization decisions. Inventory all sources, parsers, schemas, rules, identities, destinations, and failure paths; preserve provenance and lineage; bound resources; canonicalize before comparing or authorizing; use allowlist mappings; protect tenant boundaries; encode per output context; redact before fan-out; and govern rules/dependencies as code. When effective transformations, outputs, and access rights are verified end-to-end, organizations maintain data integrity and reduce risks of injection, disclosure, privilege bypass, resource exhaustion, and business logic errors.

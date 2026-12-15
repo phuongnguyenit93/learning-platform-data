@@ -1,489 +1,489 @@
 # Identity claims
 
-**Identity claims** là những khẳng định có cấu trúc về một chủ thể do một nguồn phát hành đưa ra trong một ngữ cảnh xác định. Claim có thể mô tả subject là ai, được nhận diện trong tenant nào, có thuộc tính nào đã được xác minh, hoặc đã trải qua phương thức xác thực nào. Ví dụ gồm subject identifier, email đã xác minh, tên hiển thị, tenant identifier, authentication time và authentication context.
+**Identity claims** are structured assertions about a subject made by an issuing authority within a defined context. A claim can describe who the subject is, which tenant they are recognized in, which verified attributes they hold, or which authentication method they underwent. Examples include subject identifier, verified email, display name, tenant identifier, authentication time, and authentication context.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, người học tìm hiểu xác thực danh tính từ credential, password, MFA, passkey và certificate đến token, session, federation và account recovery. Identity claims kết nối các phần này: sau khi một issuer xác thực hoặc nhận diện chủ thể, nó phát hành các claim để client hoặc resource server hiểu assertion đó trong phạm vi tin cậy đã thỏa thuận.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, learners study identity authentication from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, federation, and account recovery. Identity claims connect these parts: after an issuer authenticates or identifies a subject, it issues claims so that clients or resource servers can interpret that assertion within an agreed trust boundary.
 
-Điểm cốt lõi: **claim là lời khẳng định của issuer, không phải sự thật tự chứng minh và cũng không tự động là quyền truy cập**. Chữ ký số có thể chứng minh token không bị sửa và được ký bởi một khóa được tin cậy; nó không chứng minh mọi thuộc tính trong token luôn đúng, còn mới hoặc đủ để cấp quyền cho mọi tài nguyên. Ứng dụng phải xác minh issuer, subject, audience, thời hạn, ngữ cảnh và policy trước khi sử dụng claim.
+Core point: **a claim is an issuer's assertion, not a self-proving truth and not automatically an access permission**. A digital signature can prove that a token was not altered and was signed by a trusted key; it does not prove that every attribute in the token is always accurate, fresh, or sufficient to grant access to every resource. Applications must verify issuer, subject, audience, lifetime, context, and policy before using claims.
 
-## 1. Identity claim là gì?
+## 1. What is an identity claim?
 
-Một claim là một cặp tên và giá trị hoặc một cấu trúc có kiểu, được gắn với một subject trong một miền tin cậy. Ví dụ, issuer có thể khẳng định subject có identifier là một chuỗi ổn định, email đã được xác minh, thuộc một tổ chức hoặc đã đăng nhập bằng một phương thức nhất định.
+A claim is a name-value pair or a typed structure attached to a subject within a trust domain. For example, an issuer may assert that a subject has a stable identifier string, a verified email, belongs to an organization, or signed in using a particular method.
 
-Claim thường xuất hiện trong:
-- ID Token của OpenID Connect (OIDC).
-- Access token do authorization server phát hành.
-- SAML assertion.
-- Token hoặc assertion nội bộ giữa các service.
-- Hồ sơ directory được đồng bộ qua một giao thức provisioning.
-- Thông điệp identity federation giữa các tổ chức.
+Claims commonly appear in:
+- OpenID Connect (OIDC) ID Tokens.
+- Access tokens issued by an authorization server.
+- SAML assertions.
+- Internal tokens or assertions between services.
+- Directory records synchronized through a provisioning protocol.
+- Identity federation messages between organizations.
 
-Một claim chỉ có ý nghĩa khi consumer biết ai phát hành, phát hành cho ai, trong bối cảnh nào, theo schema nào và có thể tin issuer tới mức nào.
+A claim is meaningful only when the consumer knows who issued it, for whom it was issued, in what context, under what schema, and to what extent the issuer can be trusted.
 
-### 1.1. Ví dụ về các claim thường gặp
+### 1.1. Examples of common claims
 
-| Claim hoặc thuộc tính | Ý nghĩa | Lưu ý khi sử dụng |
+| Claim or attribute | Meaning | Usage notes |
 | --- | --- | --- |
-| **iss** | Issuer phát hành token/assertion. | Phải khớp chính xác issuer được cấu hình tin cậy. |
-| **sub** | Subject identifier trong phạm vi issuer. | Thường là định danh chính để liên kết subject trong issuer đó; không mặc định toàn cầu duy nhất. |
-| **aud** | Audience được phép nhận token. | Consumer phải xác minh mình nằm trong audience được phép. |
-| **exp** | Thời điểm token hết hạn. | Không chấp nhận token sau expiry, trừ tolerance nhỏ được policy quy định. |
-| **iat** | Thời điểm token được phát hành. | Hữu ích để đánh giá tuổi token và phát hiện thời gian bất hợp lý. |
-| **nbf** | Thời điểm token bắt đầu có hiệu lực. | Token chưa tới thời điểm này chưa được chấp nhận. |
-| **jti** | Identifier của token. | Có thể hỗ trợ audit hoặc replay detection nếu hệ thống duy trì trạng thái tương ứng. |
-| **email** | Địa chỉ email được issuer cung cấp. | Email có thể thay đổi hoặc được tái cấp; không nên mặc định là khóa identity. |
-| **email_verified** | Issuer khẳng định email đã được xác minh theo policy của họ. | Consumer cần hiểu semantics và mức tin cậy của issuer. |
-| **name** | Tên hiển thị của subject. | Thuộc tính mô tả, không phải định danh ổn định. |
-| **preferred_username** | Tên đăng nhập hoặc tên người dùng ưu tiên. | Có thể đổi, trùng hoặc chỉ duy nhất trong một miền. |
-| **auth_time** | Thời điểm user được xác thực. | Dùng khi policy cần authentication freshness. |
-| **acr** | Authentication Context Class Reference. | Chỉ hiểu được theo profile và mapping đã thỏa thuận với issuer. |
-| **amr** | Authentication Methods References. | Mô tả phương thức theo vocabulary của issuer; không tự suy ra assurance nếu chưa có mapping. |
-| **groups / roles** | Nhóm hoặc vai trò do issuer cung cấp. | Thường là claim mở rộng; cần kiểm tra scope, tenant, nguồn và độ mới. |
+| **iss** | Issuer that issued the token/assertion. | Must match the trusted configured issuer exactly. |
+| **sub** | Subject identifier within the issuer's scope. | Typically the primary identifier to link the subject within that issuer; not assumed globally unique. |
+| **aud** | Audience permitted to receive the token. | Consumer must verify that it is in the allowed audience. |
+| **exp** | Time when the token expires. | Do not accept tokens after expiry, except for small policy-defined clock tolerance. |
+| **iat** | Time when the token was issued. | Useful to assess token age and detect anomalous timestamps. |
+| **nbf** | Time before which the token is not valid. | Tokens before this time must not be accepted. |
+| **jti** | Token identifier. | Can support auditing or replay detection if the system maintains corresponding state. |
+| **email** | Email address supplied by the issuer. | Email can change or be reassigned; should not default as an identity key. |
+| **email_verified** | Issuer asserts the email was verified per its policy. | Consumer needs to understand the issuer's semantics and level of trust. |
+| **name** | Display name of the subject. | Descriptive attribute, not a stable identifier. |
+| **preferred_username** | Preferred login or username. | Can change, collide, or be unique only within one domain. |
+| **auth_time** | Time when the user was authenticated. | Used when policy requires authentication freshness. |
+| **acr** | Authentication Context Class Reference. | Interpretable only per agreed profile and mapping with the issuer. |
+| **amr** | Authentication Methods References. | Describes methods per issuer vocabulary; do not infer assurance without a mapping. |
+| **groups / roles** | Groups or roles provided by the issuer. | Usually extension claims; check scope, tenant, source, and freshness. |
 
-Không phải mọi token đều chứa mọi claim. Một số claim là chuẩn trong một profile; các claim khác là custom hoặc phụ thuộc nhà cung cấp. Consumer phải xác định schema và semantics theo hợp đồng, không suy đoán từ tên trường.
+Not every token contains every claim. Some claims are standard within a profile; others are custom or vendor-specific. Consumers must determine schema and semantics by contract, rather than guessing from field names.
 
-### 1.2. Claim, attribute, credential và permission
+### 1.2. Claim, attribute, credential, and permission
 
-Các khái niệm liên quan nhưng không đồng nghĩa:
+Related concepts that are not synonymous:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Identity attribute** | Dữ liệu mô tả một subject trong hệ thống nguồn. | Ngày bắt đầu làm việc trong HR directory. |
-| **Identity claim** | Assertion về subject được issuer phát hành cho một consumer/ngữ cảnh. | Issuer khẳng định subject thuộc tenant A. |
-| **Credential/authenticator** | Bằng chứng được dùng để xác thực quyền kiểm soát. | Passkey, password, client certificate. |
-| **Authentication result** | Kết quả của một lần xác thực. | Đăng nhập thành công bằng WebAuthn có user verification. |
-| **Authorization permission** | Quyền thực hiện action trên resource theo policy. | Được phép đọc hồ sơ của chính mình. |
-| **Session** | Trạng thái truy cập được tạo sau khi xác thực. | Phiên browser có cookie opaque. |
+| **Identity attribute** | Data describing a subject in a source system. | Start date in an HR directory. |
+| **Identity claim** | Assertion about a subject issued by an issuer for a consumer/context. | Issuer asserts subject belongs to tenant A. |
+| **Credential/authenticator** | Evidence used to authenticate proof of control. | Passkey, password, client certificate. |
+| **Authentication result** | Outcome of an authentication event. | Successful sign-in via WebAuthn with user verification. |
+| **Authorization permission** | Right to perform an action on a resource per policy. | Permitted to read one's own record. |
+| **Session** | Access state created after authentication. | Browser session with an opaque cookie. |
 
-Directory có thể lưu thuộc tính chức vụ; issuer có thể phát hành claim về chức vụ đó; ứng dụng có thể ánh xạ claim vào policy. Nhưng việc một người có chức vụ “Manager” không tự động chứng minh họ được phép phê duyệt mọi yêu cầu.
+A directory may store a job title attribute; an issuer may issue a claim about that title; an application may map the claim into policy. However, someone holding the title "Manager" does not automatically prove they are authorized to approve every request.
 
-## 2. Issuer, subject và audience tạo nên ngữ cảnh claim
+## 2. Issuer, subject, and audience form the claim context
 
-Ba thành phần quan trọng nhất để hiểu một assertion là ai phát hành, assertion nói về ai và assertion dành cho ai.
+The three most important elements for interpreting an assertion are who issued it, who it is about, and who it is intended for.
 
 ### 2.1. Issuer
 
-Issuer là hệ thống phát hành token hoặc assertion. Trong OIDC, issuer thường là một Identity Provider hoặc OpenID Provider. Trong SAML, assertion được phát hành bởi Identity Provider. Với service-to-service, issuer có thể là authorization server hoặc workload identity provider.
+The issuer is the system that produces the token or assertion. In OIDC, the issuer is usually an Identity Provider or OpenID Provider. In SAML, assertions are issued by an Identity Provider. In service-to-service communication, the issuer can be an authorization server or workload identity provider.
 
-Consumer phải có cấu hình trust rõ:
-- Issuer identifier chính xác.
-- Cách lấy signing keys hoặc certificate đáng tin.
-- Thuật toán chữ ký được phép.
-- Audience và token type mong đợi.
-- Claim schema, mapping và policy.
-- Quy trình key rotation và xử lý issuer compromise.
+Consumers must have explicit trust configuration:
+- Exact issuer identifier.
+- How to obtain trusted signing keys or certificates.
+- Allowed signature algorithms.
+- Expected audience and token type.
+- Claim schema, mapping, and policy.
+- Key rotation procedures and issuer compromise handling.
 
-Không chọn issuer dựa trên một URL tùy ý do browser, callback hoặc token không xác minh cung cấp. Nếu ứng dụng hỗ trợ nhiều issuer, phải xác định issuer dự kiến cho từng tenant hoặc transaction trước khi chấp nhận response.
+Do not select an issuer based on an arbitrary URL supplied by a browser, callback, or unverified token. If an application supports multiple issuers, it must determine the expected issuer for each tenant or transaction before accepting a response.
 
 ### 2.2. Subject
 
-Subject là thực thể mà claim nói tới. Trong OIDC, claim **sub** là subject identifier trong phạm vi issuer. Một cặp issuer và subject thường được dùng để xác định external identity:
+The subject is the entity the claim speaks about. In OIDC, the **sub** claim is the subject identifier scoped to the issuer. An issuer and subject pair is commonly used to identify an external identity:
 
     external_identity_key = (issuer, subject)
 
-Không nên dùng riêng subject nếu hệ thống có nhiều issuer. Hai issuer khác nhau có thể cùng phát hành giá trị sub giống nhau cho hai người khác nhau.
+Do not use subject alone if the system has multiple issuers. Two different issuers can issue the exact same sub value for two different people.
 
-Subject cũng không nhất thiết là con người. Nó có thể đại diện workload, service principal, thiết bị hoặc một thực thể khác tùy profile. Consumer cần biết loại principal đang xử lý trước khi áp dụng policy.
+A subject is also not necessarily a human. It can represent a workload, service principal, device, or another entity depending on the profile. Consumers must know what type of principal they are handling before applying policy.
 
 ### 2.3. Audience
 
-Audience xác định consumer được phép nhận hoặc sử dụng token. Một ID Token được phát hành cho OIDC client không phải access token để gửi tới API. Một access token dành cho API A không nên được API B chấp nhận chỉ vì chữ ký hợp lệ.
+Audience identifies the consumer permitted to receive or use the token. An ID Token issued for an OIDC client is not an access token to send to an API. An access token intended for API A should not be accepted by API B simply because the signature is valid.
 
-Ví dụ:
-- ID Token có audience là client application.
-- Access token có audience là resource server/API.
-- Token nội bộ có audience là service cụ thể.
+For example:
+- ID Token has the client application as its audience.
+- Access token has the resource server/API as its audience.
+- Internal token has a specific service as its audience.
 
-Audience validation ngăn token được phát hành trong một ngữ cảnh bị dùng ở ngữ cảnh khác. Không chấp nhận token chỉ vì issuer tin cậy và chữ ký đúng.
+Audience validation prevents a token issued for one context from being used in another. Do not accept a token merely because the issuer is trusted and the signature is valid.
 
-### 2.4. Issuer-subject không phải account nội bộ
+### 2.4. Issuer-subject is not an internal account
 
-Ứng dụng thường ánh xạ external identity vào account nội bộ bằng một bảng liên kết. Bảng đó cần giữ issuer, subject, internal account ID, tenant, trạng thái liên kết, thời điểm xác minh và nguồn approval.
+Applications typically map an external identity to an internal account via a linking table. That table must hold the issuer, subject, internal account ID, tenant, link status, verification timestamp, and approval source.
 
-Email hoặc username có thể được dùng để gợi ý tìm account trong một quy trình kiểm soát, nhưng không nên tự động liên kết chỉ vì chuỗi email giống nhau. Account linking phải chứng minh quyền kiểm soát account đích và tin cậy issuer.
+Email or username can be used to suggest candidate accounts in a controlled workflow, but accounts should not be automatically linked merely because email strings match. Account linking must prove control over the target account and trust in the issuer.
 
-## 3. Claims trong OpenID Connect
+## 3. Claims in OpenID Connect
 
-OIDC xây dựng trên OAuth 2.0 và cung cấp lớp identity cho client. ID Token là một JWT chứa claims về authentication event và subject. UserInfo Endpoint có thể cung cấp thêm claims theo access token và quyền được cấp.
+OIDC builds on OAuth 2.0 and provides an identity layer for clients. The ID Token is a JWT containing claims about the authentication event and the subject. The UserInfo Endpoint can supply additional claims based on the access token and granted permissions.
 
-### 3.1. ID Token và Access Token phục vụ mục đích khác nhau
+### 3.1. ID Token and Access Token serve different purposes
 
-| Token | Consumer chính | Mục đích |
+| Token | Primary consumer | Purpose |
 | --- | --- | --- |
-| **ID Token** | OIDC client/Relying Party. | Truyền assertion về authentication và subject cho client. |
-| **Access Token** | Resource server/API. | Cấp quyền truy cập resource theo scope/audience/policy. |
-| **Refresh Token** | OAuth client với authorization server. | Xin access token mới theo grant và policy. |
+| **ID Token** | OIDC client/Relying Party. | Conveys assertions about authentication and subject to the client. |
+| **Access Token** | Resource server/API. | Grants access to resources per scope/audience/policy. |
+| **Refresh Token** | OAuth client with the authorization server. | Requests new access tokens per grant and policy. |
 
-Không gửi ID Token tới API để thay access token. Không dùng Access Token như bằng chứng đăng nhập giao diện nếu token/profile không được thiết kế cho mục đích đó. Một JWT có chữ ký đúng vẫn có thể sai loại hoặc sai audience.
+Do not send an ID Token to an API in place of an access token. Do not use an Access Token as UI login proof if the token/profile is not designed for that purpose. A validly signed JWT can still have the wrong type or wrong audience.
 
-### 3.2. Standard claims và custom claims
+### 3.2. Standard claims and custom claims
 
-OIDC định nghĩa các standard claims như name, given_name, family_name, preferred_username, email, email_verified, picture, locale và một số thuộc tính khác. Việc phát hành phụ thuộc scope, consent, claim request và policy của OP.
+OIDC defines standard claims such as name, given_name, family_name, preferred_username, email, email_verified, picture, locale, and several others. Issuance depends on scopes, consent, claim requests, and OP policy.
 
-Custom claims có thể chứa tenant, employee number, groups hoặc entitlement. Cần:
-- Namespace rõ để tránh đụng tên claim chuẩn.
-- Kiểu dữ liệu và semantics được tài liệu hóa.
-- Giới hạn kích thước và số lượng.
-- Quy tắc phát hành theo client, tenant và scope.
-- Quy trình versioning khi thay schema.
-- Không đưa dữ liệu nhạy cảm vào token nếu consumer không cần.
+Custom claims may contain tenant, employee number, groups, or entitlements. Requirements:
+- Clear namespace to avoid colliding with standard claim names.
+- Documented data types and semantics.
+- Size and count limits.
+- Issuance rules per client, tenant, and scope.
+- Versioning process when modifying schemas.
+- Do not place sensitive data into tokens if consumers do not need it.
 
-### 3.3. Claim về email và username
+### 3.3. Email and username claims
 
-Email và preferred username hữu ích để hiển thị hoặc liên hệ, nhưng thường không phải định danh bền vững. Email có thể đổi, domain có thể thay đổi, mailbox có thể được tái cấp cho nhân viên khác. Claim email_verified chỉ nói issuer đã xác minh email theo quy trình của họ tại thời điểm liên quan; consumer cần biết mức đảm bảo và thời điểm của quy trình đó.
+Email and preferred username are useful for display or contact, but are generally not durable identifiers. Emails can change, domains can change, and mailboxes can be reassigned to another employee. The email_verified claim only says the issuer verified the email per its own process at the relevant time; consumers must understand the assurance level and timing of that process.
 
-Nếu email được dùng để tìm account, hãy dùng một luồng linking an toàn:
-1. Xác minh token và issuer.
-2. Xác định external subject bằng issuer-subject.
-3. Yêu cầu người dùng chứng minh quyền kiểm soát account nội bộ hiện tại.
-4. Kiểm tra tenant và policy.
-5. Tạo liên kết có audit và thông báo.
-6. Xử lý xung đột nếu email đã gắn với account khác.
+If email is used to look up an account, use a secure linking flow:
+1. Verify the token and issuer.
+2. Identify the external subject via issuer-subject.
+3. Require the user to prove control over the existing internal account.
+4. Check tenant and policy.
+5. Create the link with auditing and notification.
+6. Handle conflicts if the email is already bound to another account.
 
-### 3.4. Claim authentication context
+### 3.4. Authentication context claims
 
-Các claim như auth_time, acr và amr giúp client đánh giá lần xác thực. Chúng không thay thế việc xác minh ID Token và không tự mô tả đầy đủ threat model.
+Claims like auth_time, acr, and amr help the client evaluate the authentication event. They do not replace ID Token verification and do not by themselves describe the full threat model.
 
-- **auth_time** cho biết thời điểm authentication theo issuer.
-- **acr** mô tả class/context theo profile.
-- **amr** liệt kê phương thức xác thực theo vocabulary của issuer.
+- **auth_time** states the authentication timestamp according to the issuer.
+- **acr** describes the class/context per profile.
+- **amr** lists authentication methods per the issuer's vocabulary.
 
-Client cần mapping cụ thể. Không giả định mọi OP dùng cùng giá trị acr hoặc cùng tên amr; không xếp hạng một chuỗi theo chữ “high”, “strong” hoặc “mfa” nếu chưa có thỏa thuận.
+Clients need explicit mappings. Do not assume all OPs use the same acr values or amr names; do not rank a string by words like "high", "strong", or "mfa" without an explicit agreement.
 
-## 4. Claims trong JWT và chữ ký số
+## 4. Claims in JWTs and digital signatures
 
-JWT là định dạng biểu diễn claims. JWT có thể được ký (JWS), mã hóa (JWE), hoặc vừa ký vừa mã hóa. Trong luồng xác thực phổ biến, consumer thường nhận JWS và xác minh chữ ký trước khi tin payload.
+JWT is a format for representing claims. A JWT can be signed (JWS), encrypted (JWE), or both signed and encrypted. In typical authentication flows, consumers receive a JWS and verify the signature before trusting the payload.
 
-### 4.1. Chữ ký bảo vệ điều gì?
+### 4.1. What does a signature protect?
 
-Chữ ký số có thể chứng minh:
-- Payload không bị thay đổi kể từ khi được ký.
-- Token được ký bằng private key tương ứng với public key đã được consumer tin cậy.
-- Token có thể được kiểm tra theo thuật toán và key được cấu hình.
+A digital signature can prove:
+- The payload has not been altered since it was signed.
+- The token was signed with the private key corresponding to a public key trusted by the consumer.
+- The token can be verified using the configured algorithm and key.
 
-Chữ ký không chứng minh:
-- Issuer đã nhập dữ liệu đúng.
-- Email vẫn thuộc chủ thể hiện tại.
-- Role chưa bị thu hồi sau lúc token được phát hành.
-- Token được gửi đúng API nếu consumer không kiểm tra audience.
-- Token chưa bị replay.
-- Subject không bị liên kết nhầm với account nội bộ.
+A signature does not prove:
+- The issuer entered accurate data.
+- The email still belongs to the current subject.
+- The role was not revoked after token issuance.
+- The token was sent to the right API if the consumer does not check audience.
+- The token has not been replayed.
+- The subject was not linked erroneously to an internal account.
 
-Trust bắt đầu từ việc consumer tin đúng issuer và key. Nếu cấu hình JWKS hoặc trust anchor bị chiếm, chữ ký hợp lệ có thể xác nhận một assertion độc hại.
+Trust begins with the consumer trusting the right issuer and key. If JWKS configuration or a trust anchor is compromised, a valid signature can authenticate a malicious assertion.
 
-### 4.2. Các kiểm tra JWT cơ bản
+### 4.2. Basic JWT checks
 
-Trước khi dùng claims, consumer cần:
-1. Chọn issuer từ cấu hình tin cậy.
-2. Lấy key từ JWKS/metadata của issuer đã xác minh.
-3. Chỉ chấp nhận thuật toán chữ ký được policy cho phép.
-4. Xác minh chữ ký bằng key phù hợp; xử lý kid như một key identifier, không phải URL hay lệnh.
-5. So khớp issuer chính xác.
-6. Kiểm tra audience và authorized party khi profile yêu cầu.
-7. Kiểm tra exp, nbf, iat và clock tolerance.
-8. Xác minh token type và mục đích sử dụng.
-9. Với ID Token, kiểm tra nonce khi flow yêu cầu và ràng buộc với authentication transaction.
-10. Kiểm tra claim bắt buộc, schema, tenant và policy trước khi sử dụng.
+Before using claims, the consumer must:
+1. Select the issuer from trusted configuration.
+2. Fetch keys from the verified issuer's JWKS/metadata.
+3. Accept only signature algorithms permitted by policy.
+4. Verify the signature with the right key; treat kid as a key identifier, not a URL or command.
+5. Match the issuer exactly.
+6. Check audience and authorized party when required by profile.
+7. Check exp, nbf, iat, and clock tolerance.
+8. Verify token type and intended usage.
+9. For ID Tokens, verify nonce when required by flow and bind to the authentication transaction.
+10. Check required claims, schema, tenant, and policy before use.
 
-Không tự động tải key từ URL do header token cung cấp. Không cho client chọn thuật toán hoặc issuer tùy ý. Không dùng decode payload như thể đó là verify signature.
+Do not automatically fetch keys from a URL supplied in the token header. Do not allow the client to choose an arbitrary algorithm or issuer. Do not treat decoding the payload as verifying the signature.
 
-### 4.3. Key rotation và cache
+### 4.3. Key rotation and caching
 
-Issuer có thể xoay signing key và công bố nhiều key trong JWKS. Consumer cần:
-- Cache JWKS trong thời gian phù hợp.
-- Refresh khi gặp kid chưa biết theo cách có giới hạn.
-- Không thực hiện fetch không giới hạn theo mỗi token lỗi.
-- Cho phép overlap key cũ/mới trong giai đoạn chuyển đổi theo policy.
-- Xử lý key bị compromise bằng trust update/denylist và thu hồi token liên quan.
-- Theo dõi issuer metadata và thay đổi trust configuration.
+Issuers can rotate signing keys and publish multiple keys in JWKS. Consumers must:
+- Cache JWKS for an appropriate duration.
+- Refresh on encountering an unknown kid in a bounded, rate-limited way.
+- Do not perform unbounded fetches on every failed token.
+- Allow old/new key overlap during transition periods per policy.
+- Handle compromised keys via trust updates/denylists and revoking affected tokens.
+- Monitor issuer metadata and trust configuration changes.
 
-Không tiếp tục tin key đã bị thu hồi chỉ vì nó còn trong cache lâu. Với action nhạy cảm, cân nhắc trạng thái trust mới nhất.
+Do not continue trusting a revoked key just because it remains in a long-lived cache. For sensitive actions, consider the latest trust state.
 
 ### 4.4. Token type confusion
 
-Một số hệ thống nhận nhiều loại JWT: ID Token, access token, logout token, client assertion hoặc token nội bộ. Nếu cùng một validator chấp nhận mọi token mà không phân biệt mục đích, token hợp lệ ở flow này có thể bị dùng nhầm ở flow khác.
+Some systems accept multiple kinds of JWTs: ID Tokens, access tokens, logout tokens, client assertions, or internal tokens. If a single validator accepts every token without distinguishing purpose, a token valid in one flow can be misused in another.
 
-Cần tách validator hoặc profile theo token type, issuer, audience, required claims và thuật toán. Kiểm tra claim typ khi profile sử dụng; không tự suy đoán loại token chỉ từ việc nó có ba phần phân cách bằng dấu chấm.
+Separate validators or profiles by token type, issuer, audience, required claims, and algorithms. Check the typ claim when used by the profile; do not guess token type merely from having three dot-separated segments.
 
-## 5. Claims trong SAML
+## 5. Claims in SAML
 
-SAML assertion là cấu trúc XML do Identity Provider phát hành cho Service Provider. Nó có thể chứa subject, conditions, authentication statement và attribute statement.
+A SAML assertion is an XML structure issued by an Identity Provider to a Service Provider. It may contain a subject, conditions, an authentication statement, and an attribute statement.
 
-### 5.1. Các thành phần quan trọng
+### 5.1. Key components
 
-| Thành phần | Ý nghĩa | Kiểm tra cần có |
+| Component | Meaning | Required checks |
 | --- | --- | --- |
-| **Issuer** | IdP phát hành assertion. | Phải thuộc danh sách issuer được tin cậy. |
-| **Subject / NameID** | Định danh subject theo format/profile. | Mapping ổn định và đúng tenant. |
-| **Conditions** | Điều kiện thời gian và audience. | Kiểm tra NotBefore, NotOnOrAfter và AudienceRestriction. |
-| **Recipient / Destination** | Endpoint nhận response/assertion. | Khớp endpoint đã cấu hình. |
-| **InResponseTo** | Liên kết response với AuthnRequest. | Kiểm tra request correlation khi SP-initiated flow. |
-| **AuthnStatement** | Thông tin authentication event. | Kiểm tra context và thời điểm theo policy. |
-| **AttributeStatement** | Các thuộc tính/claims về subject. | Kiểm tra namespace, source và mapping. |
-| **Signature** | Bằng chứng toàn vẹn và issuer signing key. | Xác minh đúng node/element được sử dụng. |
+| **Issuer** | IdP issuing the assertion. | Must belong to the trusted issuer allowlist. |
+| **Subject / NameID** | Subject identifier per format/profile. | Stable mapping and correct tenant. |
+| **Conditions** | Time and audience conditions. | Check NotBefore, NotOnOrAfter, and AudienceRestriction. |
+| **Recipient / Destination** | Endpoint receiving the response/assertion. | Matches configured endpoint. |
+| **InResponseTo** | Links response to AuthnRequest. | Check request correlation in SP-initiated flows. |
+| **AuthnStatement** | Authentication event details. | Check context and timing per policy. |
+| **AttributeStatement** | Subject attributes/claims. | Check namespace, source, and mapping. |
+| **Signature** | Integrity proof and issuer signing key. | Verify the exact node/element being used. |
 
-### 5.2. XML signature wrapping và parsing an toàn
+### 5.2. XML signature wrapping and safe parsing
 
-SAML dùng XML Signature, vì vậy cách parse và xác định node đã ký rất quan trọng. Một lỗi phổ biến là thư viện xác minh một element nhưng ứng dụng lại đọc một element khác có cùng tên hoặc ID. Điều này có thể dẫn tới signature wrapping.
+SAML uses XML Signature, making how elements are parsed and identified critical. A common vulnerability occurs when the library verifies one element while the application reads a different element with the same name or ID. This can lead to signature wrapping.
 
-Sử dụng thư viện SAML đã được kiểm chứng, bật kiểm tra signature và schema phù hợp, ràng buộc ID duy nhất, xác định chính xác assertion đã ký và dùng đúng node đó cho authorization. Không tự viết XML signature validation hoặc tắt kiểm tra để “tương thích”.
+Use a vetted SAML library, enable proper signature and schema validation, enforce unique IDs, pinpoint the exact signed assertion, and use that exact node for authorization. Do not write custom XML signature validation or disable checks for "compatibility."
 
-### 5.3. NameID không phải lúc nào cũng là email
+### 5.3. NameID is not always an email
 
-NameID có thể là persistent, transient, email-address hoặc format khác. Ý nghĩa và vòng đời phụ thuộc IdP/SP agreement. Không mặc định NameID là email hoặc giá trị bất biến giữa mọi service provider.
+NameID can be persistent, transient, email-address, or another format. Its meaning and lifecycle depend on the IdP/SP agreement. Do not assume NameID is an email or immutable across all service providers.
 
-## 6. Claim mapping và federation boundary
+## 6. Claim mapping and federation boundaries
 
-Trong federation, một tổ chức phát hành claims theo schema của họ, còn consumer ánh xạ chúng vào mô hình nội bộ. Đây là một ranh giới tin cậy quan trọng.
+In federation, one organization issues claims under its schema, and the consumer maps them into its internal model. This is a critical trust boundary.
 
-Ví dụ:
-- IdP phát hành claim department = Finance.
-- Ứng dụng ánh xạ Finance thành nhóm nội bộ finance-readers.
-- Policy cho nhóm đó quyền đọc một tập tài liệu.
-- Một action khác như phê duyệt thanh toán vẫn yêu cầu role riêng và approval.
+For example:
+- IdP issues claim department = Finance.
+- The application maps Finance to internal group finance-readers.
+- Policy grants that group read access to a set of documents.
+- Another action, such as approving a payment, still requires a separate role and approval.
 
-### 6.1. Mapping phải rõ và có phiên bản
+### 6.1. Mappings must be explicit and versioned
 
-Mỗi mapping cần định nghĩa:
-- Issuer và tenant áp dụng.
-- Claim name, type và allowed values.
-- Nguồn dữ liệu và owner.
-- Quy tắc normalize/case sensitivity.
-- Giá trị thiếu, null, duplicate hoặc không hợp lệ được xử lý ra sao.
-- Mapping sang group/role/entitlement nội bộ.
-- Version, ngày hiệu lực và quy trình rollback.
+Every mapping must define:
+- Applicable issuer and tenant.
+- Claim name, type, and allowed values.
+- Data source and owner.
+- Normalization/case-sensitivity rules.
+- How missing, null, duplicate, or invalid values are handled.
+- Mapping to internal groups/roles/entitlements.
+- Version, effective date, and rollback procedure.
 
-Không dùng quy tắc “mọi claim có tên admin đều là admin”. Một IdP đối tác có thể phát hành group tên administrators với nghĩa khác. Chỉ mapping chính xác từ issuer và tenant đã tin cậy mới có thể tham gia policy.
+Do not use a rule like "any claim named admin is an admin." A partner IdP might issue a group called administrators with a different meaning. Only exact mappings from trusted issuers and tenants may participate in policy.
 
-### 6.2. Không để claim tự chọn tenant
+### 6.2. Do not let claims choose the tenant
 
-Trong hệ thống multi-tenant, tenant context phải được ràng buộc với issuer, client, subject và request. Không tin tenant ID do browser tự gửi hoặc một claim custom không có mapping đã phê duyệt.
+In multi-tenant systems, tenant context must be bound to issuer, client, subject, and request. Do not trust a tenant ID sent by the browser or a custom claim without an approved mapping.
 
-API cần kiểm tra:
-- Token có audience là API đang gọi.
-- Subject đã được liên kết với account trong tenant.
-- Membership còn active.
-- Resource thuộc tenant tương ứng.
-- Claim/role có nguồn và scope phù hợp.
-- Action được phép trên object cụ thể.
+APIs must verify:
+- Token audience is the API being called.
+- Subject is linked to an account within the tenant.
+- Membership is active.
+- Resource belongs to the corresponding tenant.
+- Claim/role has an appropriate source and scope.
+- Action is permitted on the specific object.
 
-Một token có tenant = A không tự cấp quyền lên mọi object của tenant A; authorization vẫn cần resource-level check.
+A token with tenant = A does not automatically grant access to every object in tenant A; authorization still requires resource-level checks.
 
-### 6.3. Group overage và claim quá lớn
+### 6.3. Group overage and oversized claims
 
-Một user có thể thuộc hàng trăm hoặc hàng nghìn group. Đưa toàn bộ group vào token làm token lớn, tăng độ trễ và có thể vượt giới hạn header/cookie. Một số IdP dùng overage indicator hoặc endpoint riêng để truy vấn group membership.
+A user may belong to hundreds or thousands of groups. Putting all groups into a token bloats token size, increases latency, and can exceed header/cookie limits. Some IdPs use an overage indicator or a separate endpoint to query group membership.
 
-Consumer cần:
-- Hiểu semantics của overage indicator theo provider.
-- Gọi endpoint bổ sung bằng token và audience phù hợp.
-- Không coi thiếu group trong token là không có membership nếu provider báo overage.
-- Cache membership có TTL và xử lý revoke.
-- Giới hạn group được phát hành theo client/tenant và mục đích.
+Consumers must:
+- Understand the provider's overage indicator semantics.
+- Call the supplementary endpoint with an appropriate token and audience.
+- Not treat missing groups in a token as lack of membership if the provider signals overage.
+- Cache membership with TTL and handle revocation.
+- Limit issued groups per client/tenant and purpose.
 
-Không tự suy ra group membership từ display name hoặc dữ liệu client.
+Do not infer group membership from display names or client-supplied data.
 
-## 7. Identity claims không phải authorization decision
+## 7. Identity claims are not authorization decisions
 
-Authentication trả lời “principal nào đã được xác thực và bằng cách nào?”. Authorization trả lời “principal này có được phép thực hiện action trên resource cụ thể không?”.
+Authentication answers "which principal was authenticated and how?". Authorization answers "is this principal allowed to perform this action on this specific resource?".
 
-Claims có thể là đầu vào của authorization, nhưng policy cần kết hợp:
-- Subject và actor.
-- Issuer và mức tin cậy của claim.
-- Tenant, organization và resource ownership.
-- Action và scope.
-- Membership/role còn hiệu lực.
-- Authentication assurance và freshness.
-- Context của request.
-- Approval hoặc business constraints.
+Claims can be an input to authorization, but policies must combine:
+- Subject and actor.
+- Issuer and claim trust level.
+- Tenant, organization, and resource ownership.
+- Action and scope.
+- Active membership/role.
+- Authentication assurance and freshness.
+- Request context.
+- Approvals or business constraints.
 
-Ví dụ, claim department = Finance không tự cấp quyền đọc mọi dữ liệu tài chính. Policy có thể yêu cầu user thuộc tenant đúng, role finance-reader còn active, resource thuộc phạm vi được giao và session đáp ứng assurance cần thiết.
+For example, the claim department = Finance does not automatically grant permission to read all financial data. A policy may require the user to belong to the right tenant, hold an active finance-reader role, have the resource within their assigned scope, and have a session meeting required assurance.
 
-### 7.1. Scope không đồng nghĩa role
+### 7.1. Scope is not synonymous with role
 
-OAuth scope thường mô tả quyền mà client được cấp đối với API/resource, chẳng hạn đọc hồ sơ hoặc ghi dữ liệu. Scope không nhất thiết mô tả chức danh hay vai trò của con người. Một client có scope đọc dữ liệu vẫn phải kiểm tra user/subject và object-level authorization nếu API hoạt động thay mặt người dùng.
+OAuth scopes typically describe permissions granted to a client for an API/resource, such as reading records or writing data. Scopes do not necessarily describe a human's job title or role. A client with a read scope must still check user/subject and object-level authorization when the API acts on behalf of a user.
 
-### 7.2. Claims không thay thế kiểm tra trạng thái hiện tại
+### 7.2. Claims do not replace current state checks
 
-Một access token có thể chứa role admin tại thời điểm phát hành. Sau đó người dùng bị gỡ role, rời tenant hoặc account bị suspend. Nếu resource server chỉ kiểm chữ ký và expiry, claim cũ có thể tiếp tục được chấp nhận.
+An access token may contain an admin role at issuance time. Later, the user loses the role, leaves the tenant, or has their account suspended. If the resource server checks only signature and expiry, the stale claim may continue to be accepted.
 
-Các cách giảm stale authorization:
-- Access token lifetime phù hợp.
-- Introspection hoặc state lookup cho action nhạy cảm.
-- Account/session version hoặc authorization epoch.
+Ways to reduce stale authorization:
+- Appropriate access token lifetimes.
+- Introspection or state lookup for sensitive actions.
+- Account/session version or authorization epoch.
 - Event-driven cache invalidation.
-- Kiểm tra membership/resource ownership gần thời điểm sử dụng.
-- Thu hồi grant/session khi có thay đổi lifecycle.
+- Checking membership/resource ownership close to time of use.
+- Revoking grants/sessions upon lifecycle changes.
 
-Không phải mọi API cần truy vấn directory ở mỗi request; mức nhất quán phải theo hậu quả của quyết định và khả năng revoke.
+Not every API needs to query the directory on every request; consistency requirements must match the decision's consequences and revocation capabilities.
 
-## 8. Freshness và nguồn gốc của claim
+## 8. Freshness and provenance of claims
 
-Claim có thể đúng lúc phát hành nhưng sai sau đó. Email thay đổi, nhân viên rời tổ chức, role bị thu hồi, tenant membership hết hạn hoặc thiết bị bị đánh dấu không compliant.
+A claim may be accurate at issuance time but become wrong afterward. Emails change, employees leave the organization, roles are revoked, tenant memberships expire, or devices are flagged non-compliant.
 
-Mỗi claim quan trọng nên có semantics về:
-- Nguồn phát hành và provenance.
-- Thời điểm dữ liệu gốc được cập nhật.
-- Thời điểm token/assertion được phát hành.
-- Thời gian sống và cache policy.
-- Sự kiện nào làm claim mất hiệu lực.
-- Cách consumer nhận biết dữ liệu mới.
+Each important claim should have defined semantics regarding:
+- Issuing source and provenance.
+- When the underlying data was updated.
+- When the token/assertion was issued.
+- Lifetime and caching policy.
+- Which events invalidate the claim.
+- How consumers obtain fresh data.
 
-### 8.1. Token lifetime không phải attribute freshness
+### 8.1. Token lifetime is not attribute freshness
 
-Token được phát hành một phút trước vẫn có thể chứa group membership được đồng bộ từ directory hôm qua. iat cho biết token được tạo khi nào, không nhất thiết cho biết dữ liệu nguồn được cập nhật khi nào.
+A token issued one minute ago can still contain group memberships synced from a directory yesterday. iat indicates when the token was created, not necessarily when the source data was updated.
 
-Nếu cần freshness cho một thuộc tính, cần claim riêng hoặc truy vấn nguồn có thẩm quyền. Không suy ra dữ liệu vừa được xác minh chỉ từ token mới.
+If freshness is needed for an attribute, require a dedicated claim or query the authoritative source. Do not infer that data was freshly verified solely from a new token.
 
-### 8.2. Authentication freshness và claim freshness
+### 8.2. Authentication freshness and claim freshness
 
-auth_time liên quan tới thời điểm xác thực người dùng; nó không nói rằng mọi profile attribute vừa được kiểm tra. Một người có thể xác thực bằng passkey ngay bây giờ nhưng claim department trong directory vẫn cũ.
+auth_time relates to when the user authenticated; it does not mean every profile attribute was just checked. Someone can authenticate with a passkey right now while the department claim in the directory remains outdated.
 
-Policy phải xác định freshness cần cho từng mục đích:
-- Xác thực mới cho thay đổi recovery.
-- Membership mới cho cấp quyền admin.
-- Employment status mới cho tài nguyên nhân viên.
-- Certificate status mới cho xác thực workload.
-- Device posture mới cho export dữ liệu nhạy cảm.
+Policy must define required freshness per purpose:
+- Fresh authentication for recovery changes.
+- Fresh membership for granting admin privileges.
+- Fresh employment status for employee resources.
+- Fresh certificate status for workload authentication.
+- Fresh device posture for exporting sensitive data.
 
-## 9. Pairwise subject và bảo vệ quyền riêng tư
+## 9. Pairwise subjects and privacy protection
 
-OIDC hỗ trợ pairwise subject identifier để cùng một người có thể có sub khác nhau ở các client/sector khác nhau. Điều này hạn chế việc các RP dễ dàng liên kết hoạt động của cùng một người qua nhiều dịch vụ.
+OIDC supports pairwise subject identifiers so the same person can have different sub values across different clients/sectors. This makes it harder for RPs to easily correlate a person's activity across services.
 
-### 9.1. Vì sao cần pairwise subject?
+### 9.1. Why are pairwise subjects needed?
 
-Nếu mọi ứng dụng nhận cùng một subject identifier toàn cục, các bên có thể đối chiếu dữ liệu và xây dựng hồ sơ sử dụng xuyên dịch vụ. Pairwise subject giảm khả năng liên kết trực tiếp này.
+If every application receives the same global subject identifier, parties can cross-reference data and build cross-service usage profiles. Pairwise subjects reduce this direct linkability.
 
-Tổ chức cần:
-- Hiểu sector identifier và quy tắc tạo pairwise sub của OP.
-- Giữ mapping nội bộ trong phạm vi kiểm soát và mục đích hợp lệ.
-- Không giả định sub của hai client sẽ giống nhau.
-- Có quy trình account linking/consent khi cần chia sẻ identity.
-- Xem xét tác động khi đổi sector identifier hoặc chuyển client.
+Organizations need to:
+- Understand the OP's sector identifiers and pairwise sub generation rules.
+- Keep internal mappings within controlled scope and legitimate purposes.
+- Not assume sub values across two clients will match.
+- Have account linking/consent procedures when identity sharing is required.
+- Consider impacts when changing sector identifiers or migrating clients.
 
 ### 9.2. Data minimization
 
-Chỉ phát hành claim mà client cần. Tránh đưa:
-- Số định danh cá nhân không cần thiết.
-- Ngày sinh hoặc địa chỉ chính xác nếu không có mục đích.
-- Nhóm/role nội bộ cho client không cần biết.
-- Dữ liệu sức khỏe, tài chính hoặc thuộc tính nhạy cảm.
-- Thông tin thiết bị chi tiết có thể fingerprint người dùng.
+Issue only the claims a client needs. Avoid including:
+- Unnecessary personal identification numbers.
+- Birthdates or exact addresses when there is no purpose.
+- Internal groups/roles for clients that do not need to know them.
+- Health, financial, or sensitive attributes.
+- Detailed device information capable of fingerprinting the user.
 
-Claims trong JWT có thể được lưu trong log, browser tooling, proxy hoặc telemetry. Không coi token là nơi chứa hồ sơ cá nhân đầy đủ.
+Claims in JWTs can end up in logs, browser tooling, proxies, or telemetry. Do not treat tokens as full personal dossiers.
 
-### 9.3. Consent và purpose limitation
+### 9.3. Consent and purpose limitation
 
-User consent có thể là một phần của việc chia sẻ claim, nhưng consent screen phải mô tả rõ client, publisher, dữ liệu và quyền. Với dữ liệu tổ chức hoặc xử lý dựa trên policy khác, không phải lúc nào consent cá nhân cũng là căn cứ duy nhất. Consumer phải tuân theo agreement, luật và policy áp dụng.
+User consent can be part of sharing claims, and consent screens must clearly describe the client, publisher, data, and permissions. For organizational data or processing based on other policies, individual consent is not always the sole basis. Consumers must follow applicable agreements, laws, and policies.
 
-## 10. Bảo vệ claim trong token và log
+## 10. Protecting claims in tokens and logs
 
-Claims thường chứa dữ liệu có giá trị cao. Cần bảo vệ cả khi truyền, lưu và xử lý.
+Claims often contain high-value data. They must be protected in transit, at rest, and during processing.
 
-- Dùng TLS cho các endpoint token, userinfo, federation và API.
-- Chỉ gửi token tới đúng audience.
-- Tránh đặt token trong URL query string.
-- Không log raw ID Token, access token, refresh token hoặc SAML assertion.
-- Không lưu token trong nơi client-side dễ bị đọc nếu kiến trúc có lựa chọn an toàn hơn.
-- Giới hạn claim payload và tránh secret trong custom claim.
-- Mã hóa token nếu payload chứa dữ liệu cần confidentiality và profile hỗ trợ.
-- Bảo vệ signing key trong HSM/KMS hoặc secret management phù hợp.
-- Phân quyền và audit truy cập JWKS/signing configuration.
-- Mask hoặc loại bỏ dữ liệu cá nhân trong telemetry.
+- Use TLS for token, userinfo, federation, and API endpoints.
+- Send tokens only to the intended audience.
+- Avoid placing tokens in URL query strings.
+- Do not log raw ID Tokens, access tokens, refresh tokens, or SAML assertions.
+- Do not store tokens in easily readable client-side locations when architecture offers safer options.
+- Limit claim payloads and avoid secrets in custom claims.
+- Encrypt tokens if payloads contain data requiring confidentiality and the profile supports it.
+- Protect signing keys in HSM/KMS or appropriate secret management.
+- Restrict and audit access to JWKS/signing configuration.
+- Mask or strip personal data in telemetry.
 
-JWS bảo vệ tính toàn vẹn nhưng payload thường có thể đọc được bởi người giữ token. Không đặt password, private key, recovery code hoặc dữ liệu bí mật vào JWT đã ký nhưng không mã hóa.
+JWS protects integrity, yet payloads are generally readable by anyone holding the token. Do not put passwords, private keys, recovery codes, or confidential secrets into signed-but-unencrypted JWTs.
 
-## 11. Threat model: lạm dụng identity claims
+## 11. Threat model: abusing identity claims
 
-| Mối đe dọa | Cách xảy ra | Tác động | Kiểm soát |
+| Threat | How it happens | Impact | Controls |
 | --- | --- | --- | --- |
-| **Issuer confusion** | Chấp nhận token từ issuer không được cấu hình. | Attacker tự phát hành claim giả. | Issuer allowlist và exact match. |
-| **Audience confusion** | API nhận ID Token hoặc access token dành cho service khác. | Token hợp lệ bị dùng sai ngữ cảnh. | Audience và token type validation. |
-| **Subject collision** | Dùng sub mà không kèm issuer. | Liên kết nhầm hai người/identity. | Khóa external identity bằng issuer-subject. |
-| **Claim injection** | Tin header/body/client field thay vì claim đã xác minh. | Attacker tự khai role, tenant hoặc email verified. | Chỉ đọc claims từ validated assertion; server-side mapping. |
-| **Privilege escalation** | Ánh xạ group/role từ issuer không đúng hoặc quá rộng. | Cấp quyền admin ngoài ý muốn. | Issuer/tenant-scoped mapping, least privilege và approval. |
-| **Stale claim** | Token chứa membership/role đã bị thu hồi. | Quyền cũ tiếp tục có hiệu lực. | TTL, introspection/state check, event invalidation. |
-| **Token replay** | Token bị sao chép và dùng lại trong thời hạn. | Truy cập trái phép bằng bearer token. | Short lifetime, sender constraint, replay controls và revoke. |
-| **Token type confusion** | Dùng ID Token làm access token hoặc ngược lại. | Bypass kiểm tra consumer/audience. | Validator/profile riêng và token type checks. |
-| **SAML signature wrapping** | Ứng dụng đọc node khác với node đã ký. | Assertion không được xác minh được dùng để cấp quyền. | Thư viện SAML tin cậy, schema/ID checks và signed-node binding. |
-| **Tenant confusion** | Claim tenant không được ràng buộc với resource. | Truy cập chéo tenant. | Tenant-scoped authorization và object-level checks. |
-| **Privacy leakage** | Phát hành hoặc log quá nhiều claims. | Lộ thông tin cá nhân và liên kết hoạt động. | Data minimization, pairwise subject, retention và access control. |
+| **Issuer confusion** | Accepting tokens from an unconfigured issuer. | Attacker issues forged claims. | Issuer allowlist and exact match. |
+| **Audience confusion** | API accepts an ID Token or access token meant for another service. | Valid token used in wrong context. | Audience and token type validation. |
+| **Subject collision** | Using sub without issuer. | Mislinking two people/identities. | Key external identity by issuer-subject. |
+| **Claim injection** | Trusting headers/body/client fields instead of verified claims. | Attacker self-asserts role, tenant, or verified email. | Read claims only from validated assertions; server-side mapping. |
+| **Privilege escalation** | Mapping groups/roles from an incorrect or overly broad issuer. | Unintended admin privileges granted. | Issuer/tenant-scoped mapping, least privilege, and approval. |
+| **Stale claim** | Token contains a revoked membership/role. | Old permissions remain effective. | TTL, introspection/state check, event invalidation. |
+| **Token replay** | Token copied and reused within validity window. | Unauthorized access via bearer token. | Short lifetime, sender constraint, replay controls, and revocation. |
+| **Token type confusion** | Using ID Token as access token or vice versa. | Bypasses consumer/audience checks. | Separate validators/profiles and token type checks. |
+| **SAML signature wrapping** | Application reads a different node than the signed node. | Unverified assertion used to grant access. | Trusted SAML library, schema/ID checks, and signed-node binding. |
+| **Tenant confusion** | Tenant claim not bound to resource. | Cross-tenant access. | Tenant-scoped authorization and object-level checks. |
+| **Privacy leakage** | Issuing or logging excessive claims. | Exposure of personal data and activity correlation. | Data minimization, pairwise subjects, retention, and access control. |
 
-## 12. Tình huống thực hành: claim role cũ sau khi nhân viên chuyển bộ phận
+## 12. Practical scenario: stale role claim after employee transfers departments
 
-**Bối cảnh:** Nhân viên Lan chuyển từ Finance sang Operations. HR directory đã cập nhật department và hệ thống IAM đã gỡ Lan khỏi nhóm finance-approvers. Tuy nhiên, access token của Lan còn hiệu lực thêm 45 phút và vẫn chứa claim role finance-approver. Trong khoảng thời gian đó, Lan gọi API phê duyệt một giao dịch.
+**Context:** Employee Lan transfers from Finance to Operations. The HR directory has updated her department and the IAM system has removed Lan from the finance-approvers group. However, Lan's access token remains valid for another 45 minutes and still contains the finance-approver role claim. During that window, Lan calls the API to approve a transaction.
 
-**Phân tích:**
+**Analysis:**
 
-1. Token có thể có chữ ký hợp lệ và chưa hết hạn.
-2. Claim role phản ánh trạng thái lúc token được phát hành.
-3. Việc gỡ membership trong directory không tự thay đổi payload token đã phát hành.
-4. Nếu API chỉ kiểm chữ ký, audience và expiry, role cũ có thể được chấp nhận.
-5. Authentication thành công không chứng minh quyền phê duyệt còn hiệu lực tại thời điểm request.
+1. The token may have a valid signature and not yet be expired.
+2. The role claim reflects state at the time the token was issued.
+3. Removing membership in the directory does not alter payloads of already-issued tokens.
+4. If the API checks only signature, audience, and expiry, the stale role may be accepted.
+5. Successful authentication does not prove approval authority remains valid at request time.
 
-**Thiết kế lại:**
+**Redesign:**
 
-- Dùng token lifetime ngắn phù hợp với rủi ro.
-- Phát event membership/role change để cập nhật authorization cache hoặc session version.
-- Với giao dịch phê duyệt, kiểm tra membership và entitlement hiện tại từ nguồn có thẩm quyền hoặc introspection/state service.
-- Ràng buộc quyền với tenant, account, action và resource cụ thể.
-- Thu hồi session/grant nếu thay đổi là một phần của incident hoặc policy yêu cầu.
-- Ghi audit decision, claim source/version và trạng thái membership đã kiểm tra.
+- Use short token lifetimes commensurate with risk.
+- Emit membership/role change events to update authorization caches or session versions.
+- For approval transactions, check current membership and entitlement from an authoritative source or introspection/state service.
+- Bind permission to the specific tenant, account, action, and resource.
+- Revoke sessions/grants if the change is part of an incident or policy requirement.
+- Audit the decision, claim source/version, and verified membership state.
 
-**Bài tập:** Nếu Lan vừa xác thực lại bằng passkey sau khi chuyển bộ phận, claim role cũ trong access token có trở nên mới không? Không. auth_time mới chỉ nói lần xác thực mới; nó không tự làm mới dữ liệu role. Authorization phải lấy membership mới hoặc token mới được phát hành từ nguồn đã cập nhật.
+**Exercise:** If Lan just reauthenticated with a passkey after transferring departments, does the stale role claim in her access token become fresh? No. A fresh auth_time only reflects a fresh authentication event; it does not refresh role data. Authorization must fetch fresh membership or a newly issued token from updated sources.
 
-## 13. Checklist thiết kế và sử dụng identity claims
+## 13. Checklist for designing and using identity claims
 
-- [ ] Xác định issuer, subject, audience và token/assertion type trước khi dùng claim.
-- [ ] Dùng cặp issuer-subject cho external identity; không dùng email làm khóa bất biến.
-- [ ] Phân biệt identity attribute, claim, credential, authentication result và permission.
-- [ ] Tách ID Token, access token, refresh token và assertion theo consumer/mục đích.
-- [ ] Xác minh chữ ký bằng key từ issuer tin cậy và thuật toán allowlist.
-- [ ] Kiểm tra issuer, audience, expiry, not-before, issued-at và token type.
-- [ ] Với OIDC, kiểm tra nonce và authentication context theo flow/policy.
-- [ ] Với SAML, kiểm tra signature, conditions, audience, recipient, destination và request correlation.
-- [ ] Dùng thư viện federation/JWT đã được kiểm chứng; tránh tự viết parser/validator.
-- [ ] Version hóa claim schema và mapping; xử lý null, duplicate, overage và unknown values.
-- [ ] Ràng buộc group/role mapping với issuer, tenant, client và nguồn có thẩm quyền.
-- [ ] Không để claim tự chọn tenant hoặc tự cấp quyền trên mọi resource.
-- [ ] Kiểm tra authorization riêng theo subject, actor, tenant, action và object.
-- [ ] Đánh giá freshness của dữ liệu nguồn; token iat mới không có nghĩa attribute mới.
-- [ ] Có cơ chế xử lý stale role/membership: TTL, introspection, version hoặc event invalidation.
-- [ ] Dùng pairwise subject khi phù hợp và có quy trình linking được kiểm soát.
-- [ ] Chỉ phát hành claims cần thiết; tránh dữ liệu nhạy cảm và token payload quá lớn.
-- [ ] Không log raw token/assertion hoặc secret.
-- [ ] Bảo vệ signing keys, JWKS configuration và trust metadata.
-- [ ] Kiểm thử issuer confusion, audience confusion, claim injection, replay, stale claims và tenant boundary.
+- [ ] Verify issuer, subject, audience, and token/assertion type before using claims.
+- [ ] Use the issuer-subject pair for external identities; do not use email as an immutable key.
+- [ ] Distinguish identity attribute, claim, credential, authentication result, and permission.
+- [ ] Separate ID Token, access token, refresh token, and assertions by consumer/purpose.
+- [ ] Verify signatures with keys from a trusted issuer and allowlisted algorithms.
+- [ ] Check issuer, audience, expiry, not-before, issued-at, and token type.
+- [ ] For OIDC, verify nonce and authentication context per flow/policy.
+- [ ] For SAML, verify signature, conditions, audience, recipient, destination, and request correlation.
+- [ ] Use vetted federation/JWT libraries; avoid writing custom parsers/validators.
+- [ ] Version claim schemas and mappings; handle null, duplicate, overage, and unknown values.
+- [ ] Bind group/role mappings to issuer, tenant, client, and authoritative sources.
+- [ ] Do not let claims select the tenant or grant permissions across all resources.
+- [ ] Enforce separate authorization by subject, actor, tenant, action, and object.
+- [ ] Evaluate freshness of underlying source data; a recent token iat does not mean fresh attributes.
+- [ ] Handle stale roles/memberships via TTL, introspection, versioning, or event invalidation.
+- [ ] Use pairwise subjects when appropriate and enforce controlled linking workflows.
+- [ ] Issue only necessary claims; avoid sensitive data and oversized token payloads.
+- [ ] Do not log raw tokens/assertions or secrets.
+- [ ] Protect signing keys, JWKS configuration, and trust metadata.
+- [ ] Test issuer confusion, audience confusion, claim injection, replay, stale claims, and tenant boundaries.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-**1. Identity claim là gì?**  
-Là assertion có cấu trúc do issuer phát hành về một subject trong một ngữ cảnh xác định, chẳng hạn subject ID, email verified, tenant hoặc authentication context.
+**1. What is an identity claim?**  
+A structured assertion issued by an issuer about a subject in a defined context, such as subject ID, verified email, tenant, or authentication context.
 
-**2. Chữ ký JWT hợp lệ chứng minh điều gì?**  
-Nó chứng minh payload không bị sửa và được ký bằng key tương ứng với key consumer tin cậy. Nó không chứng minh claim luôn đúng, mới hoặc đủ để cấp quyền.
+**2. What does a valid JWT signature prove?**  
+It proves the payload has not been altered and was signed with the key matching what the consumer trusts. It does not prove claims are always accurate, fresh, or sufficient to grant permissions.
 
-**3. Vì sao phải kiểm tra issuer và audience?**  
-Issuer xác định nguồn assertion; audience xác định consumer được phép dùng token. Bỏ qua một trong hai có thể cho phép token từ nguồn hoặc mục đích khác bị chấp nhận.
+**3. Why must issuer and audience be checked?**  
+Issuer identifies the source of the assertion; audience identifies the consumer permitted to use the token. Skipping either can allow tokens from another source or purpose to be accepted.
 
-**4. Có thể dùng email làm định danh account ổn định không?**  
-Không nên mặc định. Email có thể đổi hoặc tái cấp; dùng issuer-subject hoặc internal account ID ổn định và linking có proof of control.
+**4. Can email be used as a stable account identifier?**  
+It should not be by default. Emails can change or be reassigned; use issuer-subject or a stable internal account ID and linking with proof of control.
 
-**5. ID Token và Access Token khác nhau thế nào?**  
-ID Token truyền identity/authentication claims cho OIDC client; Access Token cấp quyền truy cập resource cho API theo audience/scope/policy.
+**5. How do ID Token and Access Token differ?**  
+ID Token conveys identity/authentication claims to an OIDC client; Access Token grants resource access to an API per audience/scope/policy.
 
-**6. Claim role trong token còn hiệu lực sau khi user bị gỡ role không?**  
-Có thể còn được chấp nhận tới khi token hết hạn nếu resource server không kiểm tra trạng thái mới. Cần TTL, introspection, version hoặc invalidation phù hợp.
+**6. Does a role claim in a token remain effective after a user loses the role?**  
+It may continue to be accepted until the token expires if the resource server does not check current state. Appropriate TTL, introspection, versioning, or invalidation is needed.
 
-**7. auth_time có chứng minh department vừa được cập nhật không?**  
-Không. auth_time chỉ nói thời điểm authentication; freshness của thuộc tính department cần nguồn hoặc timestamp riêng.
+**7. Does auth_time prove a department attribute was just updated?**  
+No. auth_time only states the authentication timestamp; freshness of a department attribute requires a separate source or timestamp.
 
-**8. Vì sao cần issuer-subject pair?**  
-Vì cùng một giá trị sub có thể xuất hiện ở nhiều issuer khác nhau; kết hợp cả hai giúp xác định external identity đúng miền tin cậy.
+**8. Why is an issuer-subject pair needed?**  
+Because the same sub value can appear across different issuers; combining both uniquely identifies the external identity within its trust domain.
 
-**9. Scope có đồng nghĩa với role của người dùng không?**  
-Không. Scope thường mô tả quyền client được cấp trên API/resource; role là một thuộc tính authorization khác và cần mapping/policy rõ.
+**9. Is scope synonymous with a user's role?**  
+No. Scope typically describes permissions granted to a client on an API/resource; role is a separate authorization attribute requiring clear mapping and policy.
 
-**10. Vì sao phải giảm số lượng claims?**  
-Để hạn chế lộ dữ liệu cá nhân, token quá lớn, liên kết hoạt động xuyên dịch vụ và việc consumer nhận dữ liệu không cần thiết.
+**10. Why minimize the number of claims?**  
+To limit personal data exposure, oversized tokens, cross-service activity correlation, and consumers receiving unnecessary data.
 
-**Ghi nhớ:** Identity claims là assertion do issuer phát hành về một subject cho audience cụ thể. Hãy xác minh nguồn, chữ ký, audience, thời hạn và semantics; ánh xạ claims theo issuer/tenant có kiểm soát; đánh giá freshness; bảo vệ quyền riêng tư; và luôn thực hiện authorization riêng trên resource/action. Một claim đáng tin trong một flow không tự trở thành quyền phổ quát ở mọi nơi.
+**Key takeaway:** Identity claims are assertions issued by an issuer about a subject for a specific audience. Verify source, signature, audience, lifetime, and semantics; map claims in a controlled way by issuer/tenant; assess freshness; protect privacy; and always perform separate authorization on resources and actions. A claim trusted in one flow does not automatically become a universal permission everywhere.

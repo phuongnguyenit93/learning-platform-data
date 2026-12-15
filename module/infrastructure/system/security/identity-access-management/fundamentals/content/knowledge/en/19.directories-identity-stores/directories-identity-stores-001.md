@@ -1,12 +1,12 @@
-# Identity store — Kho lưu trữ danh tính
+# Identity Store
 
-## 1. Identity store dùng để làm gì?
+## 1. What is an identity store used for?
 
-Một nền tảng học tập có học viên, giảng viên, nhân viên hỗ trợ và các dịch vụ chạy tự động. Hệ thống cần biết mỗi chủ thể có khóa định danh nào, đang ở trạng thái gì, thuộc tổ chức nào và liên kết với phương thức đăng nhập nào.
+A learning platform has learners, instructors, support staff, and automated services. The system needs to know which identifier key each principal has, what state it is in, which organization it belongs to, and which login methods it is linked to.
 
-**Identity store** là kho dữ liệu lưu và quản lý những bản ghi biểu diễn danh tính số cùng các thông tin liên quan. Nó có thể là một cơ sở dữ liệu của ứng dụng, một directory, kho tích hợp trong dịch vụ IAM hoặc nhiều kho được tổ chức dưới một mô hình logic thống nhất.
+An **identity store** is a data repository that stores and manages records representing digital identities along with related information. It can be an application database, a directory, an integrated store within an IAM service, or multiple stores organized under a unified logical model.
 
-Một bản ghi ví dụ:
+An example record:
 
 ```json
 {
@@ -18,52 +18,52 @@ Một bản ghi ví dụ:
 }
 ```
 
-Bản ghi cho biết ứng dụng đang quản lý subject nào và trạng thái đã lưu. Nó không chứng minh người gửi request hiện tại là Linh, cũng không tự cho biết Linh được phép đọc tài nguyên nào.
+The record indicates which subject the application manages and its stored status. It does not prove that the sender of the current request is Linh, nor does it by itself indicate which resources Linh is allowed to read.
 
-Trong IAM, identity store hỗ trợ nhiều quy trình:
+In IAM, an identity store supports many workflows:
 
-- Tạo và cập nhật hồ sơ danh tính.
-- Liên kết danh tính ngoài với tài khoản nội bộ.
-- Lưu membership và dữ liệu phục vụ phân quyền.
-- Theo dõi trạng thái hoạt động, đình chỉ hoặc kết thúc.
-- Tham chiếu authenticator đã gắn với tài khoản.
-- Cung cấp dữ liệu cho xác thực, cấp quyền và kiểm toán theo phạm vi.
+- Creating and updating identity profiles.
+- Linking external identities to internal accounts.
+- Storing memberships and data for authorization.
+- Tracking active, suspended, or terminated status.
+- Referencing authenticators bound to an account.
+- Providing data for authentication, authorization, and scoped auditing.
 
-Không phải mọi chức năng trên đều nằm trong cùng một database. Điều cần rõ là mỗi loại dữ liệu được ai quản lý và có ý nghĩa thế nào đối với truy cập.
+Not all of the functions above reside in the same database. What needs to be clear is who manages each type of data and what it means for access.
 
-## 2. Tách kho dữ liệu khỏi các quyết định bảo mật
+## 2. Separating the data store from security decisions
 
-Các thành phần có thể được đóng gói trong cùng một sản phẩm nhưng vẫn có trách nhiệm khác nhau:
+Components may be packaged in the same product while still having different responsibilities:
 
-| Thành phần | Vai trò | Điều không tự suy ra |
+| Component | Role | What cannot be inferred automatically |
 | --- | --- | --- |
-| Identity store | Lưu bản ghi danh tính và quan hệ | Có bản ghi không có nghĩa đã xác thực |
-| Dịch vụ xác thực | Kiểm tra bằng chứng của người hoặc workload | Xác thực thành công không trao mọi quyền |
-| Identity provider | Cung cấp kết quả xác thực và claim theo giao thức | Mọi claim không tự có thẩm quyền cho mọi mục đích |
-| Bộ phân quyền | Đánh giá hành động trên tài nguyên theo chính sách | Một role lưu trong hồ sơ không bỏ qua điều kiện khác |
-| Session store | Quản lý trạng thái phiên khi kiến trúc cần | Khóa tài khoản không tự xóa mọi phiên |
-| Secret store hoặc vault | Bảo vệ và quản lý bí mật | Không phải hồ sơ danh tính hay danh mục người dùng |
-| Hệ thống kiểm toán | Ghi nhận thay đổi và quyết định quan trọng | Log không thay cho trạng thái đang có hiệu lực |
+| Identity store | Stores identity records and relationships | Having a record does not mean authenticated |
+| Authentication service | Verifies evidence of a person or workload | Successful authentication does not grant all permissions |
+| Identity provider | Provides authentication results and claims per protocol | Not all claims are authoritative for every purpose |
+| Authorization engine | Evaluates actions on resources according to policy | A role stored in a profile does not bypass other conditions |
+| Session store | Manages session state when the architecture requires it | Locking an account does not automatically delete every session |
+| Secret store or vault | Protects and manages secrets | It is not an identity profile or user directory |
+| Audit system | Records important changes and decisions | Logs do not replace the currently effective state |
 
-Ví dụ luồng đăng nhập:
+Example login flow:
 
 ```text
-Nhận yêu cầu
-    -> xác minh bằng chứng xác thực
-    -> xác định subject nội bộ
-    -> kiểm tra trạng thái và điều kiện tài khoản
-    -> thiết lập phiên theo chính sách
+Receive request
+    -> verify authentication evidence
+    -> identify internal subject
+    -> check account status and conditions
+    -> establish session per policy
 ```
 
-Sau đó, mỗi thao tác nghiệp vụ vẫn phải được phân quyền theo thiết kế. Việc API tìm thấy `subjectId` trong database không phải là cơ chế đăng nhập.
+Afterward, each business operation still must be authorized by design. The fact that an API finds `subjectId` in the database is not a login mechanism.
 
-Một ứng dụng dùng SSO vẫn có thể cần identity store cục bộ để quản lý membership, tham chiếu dữ liệu nghiệp vụ và quyền riêng của mình. Nó không nhất thiết phải lưu mật khẩu của người dùng.
+An application using SSO may still need a local identity store to manage memberships, business data references, and its own permissions. It does not necessarily have to store user passwords.
 
-## 3. Những loại dữ liệu thường xuất hiện
+## 3. Types of data that commonly appear
 
-### 3.1. Subject và loại chủ thể
+### 3.1. Subject and principal type
 
-Subject là thực thể được hệ thống nhận diện khi ra quyết định. Nó có thể là người dùng, service account hoặc workload.
+A subject is the entity recognized by the system when making decisions. It can be a user, a service account, or a workload.
 
 ```text
 subjectId
@@ -74,57 +74,57 @@ updatedAt
 version
 ```
 
-Loại chủ thể giúp áp dụng lifecycle và phương thức xác thực phù hợp. Một workload không nên phải giả làm nhân viên có ngày sinh hoặc dùng chung tài khoản của một người vận hành.
+The principal type helps apply an appropriate lifecycle and authentication method. A workload should not have to pretend to be an employee with a date of birth or share an operator's account.
 
-Thông tin người chịu trách nhiệm cho workload là quan hệ quản trị riêng. Khi người phụ trách nghỉ việc, cần chuyển trách nhiệm hoặc ngừng workload theo quy trình, thay vì mặc định workload chính là danh tính của người đó.
+Information about the person responsible for a workload is a separate administrative relationship. When the responsible person leaves, responsibility must be transferred or the workload decommissioned according to procedure, rather than assuming the workload itself is that person's identity.
 
-### 3.2. Hồ sơ và thuộc tính
+### 3.2. Profile and attributes
 
-Hồ sơ có thể chứa tên hiển thị, địa chỉ liên hệ, ngôn ngữ hoặc phòng ban. Nguồn dữ liệu có thể là người dùng, directory hoặc hệ thống nhân sự.
+A profile may contain display name, contact address, language, or department. The data source may be the user, a directory, or an HR system.
 
-Không phải thuộc tính nào cũng được tự sửa. Field dùng để cấp đặc quyền cần có nguồn có thẩm quyền và kiểm soát cập nhật tương ứng.
+Not every attribute is self-editable. Fields used to grant privileges need an authoritative source and corresponding update controls.
 
-Một thiết kế nên phân biệt:
+A design should distinguish:
 
 ```text
-Giá trị được lưu
-Nguồn khẳng định
-Bằng chứng hoặc trạng thái xác minh
-Thời điểm có hiệu lực
-Giới hạn sử dụng
+Stored value
+Asserting source
+Verification evidence or status
+Effective time
+Usage constraints
 ```
 
-Giữ thông tin nguồn giúp tránh việc một lần đồng bộ ghi đè dữ liệu tin cậy bằng giá trị tự khai.
+Keeping source information helps prevent a synchronization run from overwriting trusted data with self-declared values.
 
-### 3.3. Membership trong tenant
+### 3.3. Tenant membership
 
-Một người có thể thuộc nhiều tổ chức trong cùng sản phẩm:
+One person can belong to multiple organizations within the same product:
 
 ```text
 usr-1042
-    tenant-a: giảng viên
-    tenant-b: học viên
+    tenant-a: instructor
+    tenant-b: learner
 ```
 
-Đình chỉ membership của tenant A không nhất thiết phải khóa toàn bộ subject ở tenant B. Ngược lại, vô hiệu hóa subject toàn cục có thể cần chặn mọi membership theo chính sách của sản phẩm.
+Suspending membership in tenant A does not necessarily lock the entire subject in tenant B. Conversely, globally disabling the subject may need to block all memberships depending on product policy.
 
-Do đó, trạng thái subject và trạng thái membership nên được mô hình hóa rõ, thay vì dùng một cờ `enabled` để đại diện cho mọi phạm vi.
+Therefore, subject status and membership status should be explicitly modeled rather than using a single `enabled` flag to represent every scope.
 
-### 3.4. Liên kết danh tính ngoài
+### 3.4. External identity links
 
-Ứng dụng cần biết một chủ thể được xác thực tại IdP ngoài ánh xạ vào subject nội bộ nào.
+The application needs to know which internal subject a principal authenticated at an external IdP maps to.
 
 ```text
 issuer + externalSubject -> internalSubjectId
 ```
 
-Trong OIDC, cặp `iss` và `sub` được dùng cùng nhau làm định danh ổn định tại issuer; email không có bảo đảm tương đương về tính duy nhất và độ ổn định. Xem [OpenID Connect Core, mục 5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
+In OIDC, the `iss` and `sub` pair are used together as a stable identifier at the issuer; email does not have equivalent guarantees of uniqueness and stability. See [OpenID Connect Core, Section 5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability).
 
-Quan hệ liên kết phải được tạo bằng quy trình phù hợp. Tìm thấy cùng email không tự đủ để hợp nhất hai tài khoản hoặc chuyển quyền giữa chúng.
+Link relationships must be created through an appropriate process. Finding the same email is not by itself sufficient to merge two accounts or transfer permissions between them.
 
-### 3.5. Authenticator và credential
+### 3.5. Authenticators and credentials
 
-Kho danh tính có thể lưu thông tin tham chiếu tới authenticator:
+The identity store may store reference information pointing to an authenticator:
 
 ```text
 credentialId
@@ -136,74 +136,74 @@ revokedAt
 credentialReference
 ```
 
-Dữ liệu xác minh thực tế phụ thuộc loại authenticator. Không nên có một cột mật khẩu thuần văn bản dùng chung cho mọi tài khoản.
+Actual verification data depends on the authenticator type. There should not be a plaintext password column shared across all accounts.
 
-Nếu verifier lưu mật khẩu, chúng cần được bảo vệ bằng cơ chế băm mật khẩu có salt phù hợp để chống dò ngoại tuyến; mã hóa có thể đảo ngược không thay cho việc đó. Xem [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html).
+If verifiers store passwords, they need to be protected by an appropriate salted password hashing mechanism to resist offline guessing; reversible encryption is no substitute for that. See [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html).
 
-Với xác thực bằng khóa công khai, server có thể lưu dữ liệu khóa công khai và metadata cần thiết; khóa riêng của authenticator không được giả định là một field hồ sơ server phải thu thập.
+For public-key authentication, the server may store public key data and necessary metadata; the authenticator's private key must not be assumed to be a profile field that the server must collect.
 
-Một số bí mật của hệ thống cần được truy xuất để gọi dịch vụ khác. Chúng có yêu cầu bảo vệ khác với password verifier và thường cần cơ chế quản lý bí mật chuyên biệt. Không đưa tất cả vào API đọc hồ sơ.
+Some system secrets must be retrieved to call other services. They have different protection requirements from password verifiers and typically need a dedicated secret management mechanism. Do not put all of them into a profile-reading API.
 
-### 3.6. Nhóm, role và entitlement
+### 3.6. Groups, roles, and entitlements
 
-Có thể lưu nhóm, role hoặc grant cạnh hồ sơ danh tính, nhưng cần phân biệt chúng với thuộc tính tự khai.
+Groups, roles, or grants can be stored alongside identity profiles, but they must be distinguished from self-declared attributes.
 
-Ví dụ, `department=FINANCE` là thuộc tính; `report.approve` là permission; một grant gắn permission với subject có căn cứ cấp và vòng đời riêng.
+For example, `department=FINANCE` is an attribute; `report.approve` is a permission; a grant binding a permission to a subject has its own basis for issuance and lifecycle.
 
-Mô hình hóa riêng giúp truy vết quyền đến từ role, quy tắc thuộc tính hay phê duyệt thủ công. Khi nhân sự đổi nhiệm vụ, hệ thống có thể xem lại đúng quyền phát sinh từ căn cứ đã thay đổi.
+Modeling them separately helps trace whether a permission came from a role, an attribute rule, or manual approval. When personnel change duties, the system can accurately review permissions arising from the changed basis.
 
-## 4. Identity store và directory có quan hệ như thế nào?
+## 4. How do identity stores and directories relate?
 
-Directory là một cách tổ chức và cung cấp thông tin danh tính. LDAP mô tả mô hình directory với entry, attribute và schema; đó là một dạng kho mà ứng dụng có thể sử dụng. Xem [RFC 4512](https://www.rfc-editor.org/rfc/rfc4512.html).
+A directory is one way to organize and serve identity information. LDAP describes a directory model with entries, attributes, and schema; it is one form of store that an application can use. See [RFC 4512](https://www.rfc-editor.org/rfc/rfc4512.html).
 
-Identity store là khái niệm rộng hơn: một bảng người dùng trong database cũng có thể đảm nhận vai trò này nếu nó được thiết kế và quản lý như dữ liệu danh tính.
+Identity store is a broader concept: a users table in a database can also serve this role if it is designed and managed as identity data.
 
-| Cách tổ chức | Điểm cần cân nhắc |
+| Organizational approach | Points to consider |
 | --- | --- |
-| Database ứng dụng | Dễ gắn với dữ liệu nghiệp vụ và transaction, cần tự quản trị schema và API |
-| Directory | Phù hợp hệ sinh thái tra cứu và nhóm theo mô hình directory, cần hiểu schema và quyền quản trị |
-| Kho trong dịch vụ IAM/IdP | Có thể tích hợp lifecycle và phương thức xác thực, cần hiểu khả năng mở rộng và xuất dữ liệu |
-| Nhiều kho kết hợp | Giữ được nhu cầu của từng miền, cần ánh xạ và đồng bộ rõ ràng |
+| Application database | Easy to tie to business data and transactions; requires managing schema and APIs yourself |
+| Directory | Fits directory-model lookup and group ecosystems; requires understanding schema and administrative permissions |
+| Store inside IAM/IdP service | Can integrate lifecycle and authentication methods; requires understanding scalability and data export capabilities |
+| Multiple combined stores | Meets the needs of each domain; requires clear mapping and synchronization |
 
-Không cần chọn một nơi chứa toàn bộ mọi dữ liệu. Một kiến trúc có thể dùng:
+It is not necessary to choose a single place to hold all data. An architecture might use:
 
 ```text
-HR: dữ liệu nhân sự có thẩm quyền
-Directory: nhóm và thông tin công việc
-IdP: xác thực và liên kết danh tính
-Ứng dụng: subject nội bộ, membership và quyền nghiệp vụ
-Vault: bí mật hệ thống
+HR: authoritative personnel data
+Directory: groups and work information
+IdP: authentication and identity linking
+Application: internal subject, memberships, and business permissions
+Vault: system secrets
 ```
 
-Điều quan trọng là chỉ rõ kho nào quyết định dữ liệu nào. Nếu mọi nơi đều có thể sửa cùng một field mà không có quy tắc ưu tiên, hệ thống dễ có nhiều phiên bản mâu thuẫn.
+What matters is specifying which store is authoritative for which data. If every place can modify the same field without precedence rules, the system easily ends up with conflicting versions.
 
-## 5. Thiết kế khóa định danh và phạm vi
+## 5. Designing identifier keys and scope
 
-### 5.1. Khóa ổn định, không phụ thuộc thông tin hiển thị
+### 5.1. Stable keys independent of display information
 
-Không nên dùng tên hiển thị hoặc email làm khóa tham chiếu lâu dài cho bài nộp, phê duyệt hoặc audit.
+Display name or email should not be used as a long-term reference key for submissions, approvals, or audits.
 
-Khi email của Linh đổi, các dữ liệu đó vẫn phải gắn với đúng subject. Khi một địa chỉ được cấp lại cho người khác, người mới không nên nhận dữ liệu lịch sử chỉ vì trùng chuỗi email.
+When Linh's email changes, those records must still remain attached to the right subject. When an address is reassigned to someone else, the new person should not receive historical data merely due to a matching email string.
 
-Khóa nội bộ cần có chính sách không tái sử dụng theo lifecycle của sản phẩm. Định dạng UUID không tự thực thi chính sách đó; ứng dụng vẫn phải quản lý tạo, liên kết và xóa đúng.
+Internal keys need a non-reuse policy according to the product lifecycle. The UUID format does not enforce that policy by itself; the application must still properly manage creation, linking, and deletion.
 
-### 5.2. Namespace của danh tính ngoài
+### 5.2. Namespaces of external identities
 
-Mã `123` của directory A không tự giống mã `123` của directory B. Tương tự, `sub` ở hai issuer không tự thuộc cùng chủ thể.
+ID `123` from directory A is not automatically the same as ID `123` from directory B. Similarly, `sub` values from two issuers do not automatically belong to the same principal.
 
-Khi có nhiều connector, khóa đối chiếu có thể cần thêm `connectionId` hoặc tenant theo mô hình phạm vi. Phải xác định namespace trước khi tạo unique constraint.
+When there are multiple connectors, the reconciliation key may need to include `connectionId` or tenant according to the scoping model. The namespace must be defined before creating a unique constraint.
 
-Trong SCIM, `id` do service provider cấp là định danh ổn định không được cấp lại, còn `externalId` do provisioning client cấp và được hiểu trong provisioning domain tương ứng. Xem [RFC 7643, mục 3.1](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
+In SCIM, `id` issued by the service provider is a stable, non-reassigned identifier, whereas `externalId` is provided by the provisioning client and interpreted within the corresponding provisioning domain. See [RFC 7643, Section 3.1](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
 
-### 5.3. Unique constraint phải đúng với chính sách
+### 5.3. Unique constraints must match the policy
 
-Nếu username chỉ duy nhất trong tenant, khóa duy nhất phải có tenant. Nếu sản phẩm chọn một subject toàn cục cho mọi tenant, cần giữ tính nhất quán của mô hình đó ở các API liên kết.
+If usernames are only unique within a tenant, the unique key must include the tenant. If the product chooses a global subject across all tenants, consistency of that model must be maintained across linking APIs.
 
-Không chỉ kiểm tra “chưa tồn tại” rồi mới ghi. Hai request đồng thời có thể cùng thấy chưa có bản ghi. Kho dữ liệu cần ràng buộc duy nhất hoặc cơ chế tương đương, và ứng dụng cần xử lý xung đột có kiểm soát.
+Do not simply check "does not exist yet" and then write. Two concurrent requests may both see no record. The data store needs a unique constraint or equivalent mechanism, and the application must handle conflicts in a controlled manner.
 
-## 6. Ví dụ lược đồ dữ liệu tối thiểu
+## 6. Minimal data schema example
 
-Ví dụ PostgreSQL dưới đây chọn mô hình một subject nội bộ toàn cục, có membership riêng trong từng tenant. Một cặp issuer–subject ngoài ánh xạ tới một subject nội bộ trong sản phẩm.
+The PostgreSQL example below chooses a model with one global internal subject having separate memberships in each tenant. An external issuer–subject pair maps to an internal subject in the product.
 
 ```sql
 CREATE TABLE identity_subject (
@@ -244,34 +244,34 @@ CREATE TABLE external_identity (
 );
 ```
 
-Các trạng thái là lựa chọn của ví dụ, không phải tên trạng thái bắt buộc của OIDC, SCIM hoặc mọi hệ thống IAM. Trạng thái `DELETED` ở đây biểu thị bản ghi đã đóng theo mô hình giữ dấu, chưa phải thao tác xóa vật lý.
+The statuses are choices made for the example, not mandatory status names for OIDC, SCIM, or every IAM system. The `DELETED` status here represents a closed record under a retention model, not a physical deletion operation.
 
-Primary key và foreign key giúp giữ ràng buộc định danh và tham chiếu trong kho dữ liệu. Chúng không tự thực hiện phân quyền cho người gọi. Cơ chế các constraint được mô tả trong [PostgreSQL — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html).
+Primary keys and foreign keys help preserve identity and referential constraints in the data store. They do not perform authorization for callers. Constraint mechanisms are described in [PostgreSQL — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html).
 
-Lược đồ chưa có thông tin liên hệ, credential, role, nguồn dữ liệu hoặc audit. Việc tách các nhóm dữ liệu đó giúp tránh coi một bảng ví dụ là toàn bộ hệ thống IAM.
+The schema does not yet include contact details, credentials, roles, data sources, or audits. Separating those data groups helps avoid treating an example table as the entire IAM system.
 
-### 6.1. Những điều lược đồ không tự bảo đảm
+### 6.1. What the schema does not guarantee by itself
 
-- Người tạo membership có quyền thêm subject vào tenant hay không.
-- Liên kết issuer–subject đã được chứng minh đúng hay chưa.
-- Một chủ thể đang bị đình chỉ có được cập nhật lại thành active hay không.
-- Connector chỉ được quản lý dữ liệu trong phạm vi đã cấp.
-- Role quản trị không được thêm qua API sửa hồ sơ.
-- Session và cache đã được cập nhật sau thay đổi lifecycle hay chưa.
+- Whether the person creating a membership has permission to add the subject to the tenant.
+- Whether the issuer–subject link has been properly proven.
+- Whether a suspended principal can be updated back to active.
+- Whether a connector only manages data within its granted scope.
+- Whether administrative roles cannot be added via a profile-editing API.
+- Whether sessions and caches have been updated after a lifecycle change.
 
-Những bất biến đó cần nghiệp vụ và kiểm tra ở các ranh giới phù hợp.
+Those invariants require business logic and checks at appropriate boundaries.
 
-`updated_at` cũng không tự thay đổi sau mọi UPDATE chỉ vì có giá trị mặc định. Ứng dụng hoặc cơ chế database được triển khai phải thực sự cập nhật nó.
+`updated_at` also does not automatically change on every UPDATE just because it has a default value. The application or a deployed database mechanism must actually update it.
 
-### 6.2. Nếu danh tính được tách riêng theo tenant
+### 6.2. If identities are isolated per tenant
 
-Một sản phẩm khác có thể chọn subject chỉ tồn tại trong phạm vi tenant. Khi đó, khóa chính, khóa liên kết ngoài và foreign key phải phản ánh mô hình đó.
+Another product might choose subjects that exist only within a tenant scope. In that case, primary keys, external link keys, and foreign keys must reflect that model.
 
-Không nên giữ schema toàn cục nhưng cho từng tenant tự tạo liên kết cùng issuer–subject sang các tài khoản khác nhau mà không có chính sách. Đây là thay đổi mô hình định danh, không chỉ là thêm một điều kiện tìm kiếm.
+Do not keep a global schema while letting each tenant independently link the same issuer–subject to different accounts without a policy. That is a change in the identity model, not just adding a search condition.
 
-## 7. Tra cứu danh tính đúng phạm vi
+## 7. Scoped identity lookup
 
-Một truy vấn minh họa để lấy trạng thái subject và membership:
+An illustrative query to fetch subject and membership status:
 
 ```sql
 SELECT
@@ -291,89 +291,89 @@ WHERE e.issuer = :issuer
   AND m.tenant_id = :tenantId;
 ```
 
-Các ký hiệu `:issuer`, `:externalSubject` và `:tenantId` đại diện tham số bind của lớp truy cập dữ liệu; chúng không phải cú pháp để chép nguyên xi vào mọi SQL client.
+The symbols `:issuer`, `:externalSubject`, and `:tenantId` represent bind parameters of the data access layer; they are not syntax to copy verbatim into every SQL client.
 
-Issuer và external subject phải đến từ phản hồi xác thực đã được kiểm tra theo giao thức. Tenant có thể là lựa chọn của người dùng, nhưng backend phải kiểm tra membership và phạm vi tương ứng.
+Issuer and external subject must come from a protocol-verified authentication response. Tenant may be a user choice, but the backend must verify the corresponding membership and scope.
 
-Không ghép các giá trị bên ngoài trực tiếp vào câu lệnh SQL hoặc bộ lọc directory. Dùng cơ chế tham số hóa hoặc escaping đúng với giao thức đang sử dụng.
+Do not concatenate external values directly into SQL statements or directory filters. Use parameterization or escaping appropriate for the protocol in use.
 
-Kết quả truy vấn chỉ là snapshot. Ứng dụng cần kiểm tra trạng thái và các điều kiện nghiệp vụ trước khi sử dụng. Với thao tác nhạy cảm có cập nhật đồng thời, cần thiết kế ranh giới nhất quán phù hợp.
+The query result is only a snapshot. The application must check status and business conditions before using it. For sensitive operations with concurrent updates, an appropriate consistency boundary must be designed.
 
-### 7.1. Không nhầm “không thấy” và “không đọc được”
+### 7.1. Do not confuse "not found" with "unreadable"
 
-Có ít nhất ba kết quả khác nhau:
+There are at least three distinct outcomes:
 
 ```text
-FOUND: tìm thấy dữ liệu trong phạm vi
-NOT_FOUND: kho đã trả lời nhưng không có bản ghi phù hợp
-UNAVAILABLE: chưa xác định được vì lỗi truy cập kho
+FOUND: data found within scope
+NOT_FOUND: store responded, but no matching record exists
+UNAVAILABLE: undetermined due to store access failure
 ```
 
-Nếu database timeout, không nên coi đó là “người dùng mới” rồi tự tạo tài khoản khác. Nếu membership bị mất do lỗi đồng bộ, không tự thêm role mặc định để bỏ qua lỗi.
+If the database times out, it should not be treated as a "new user" to create another account. If a membership is missing due to a sync failure, do not automatically add a default role to bypass the error.
 
-API có thể chọn trả thông báo chung nhằm hạn chế lộ thông tin tài khoản, nhưng phía server vẫn cần phân biệt nguyên nhân để xử lý và kiểm toán đúng.
+The API may choose to return a generic message to limit account information disclosure, but the server side still needs to distinguish the root cause for proper handling and auditing.
 
-### 7.2. Hạn chế dữ liệu trả về
+### 7.2. Limiting returned data
 
-Dịch vụ cần kiểm tra membership thường chỉ cần ID, trạng thái và một số thuộc tính. Nó không cần nhận password hash, secret MFA hoặc toàn bộ hồ sơ nhân sự.
+A service needing to check membership usually only needs the ID, status, and certain attributes. It does not need to receive password hashes, MFA secrets, or the entire HR profile.
 
-Tách đối tượng đọc công khai khỏi entity lưu trữ giúp tránh vô tình serialize dữ liệu nhạy cảm ra JSON. Quyền đọc kho dữ liệu cũng cần được giới hạn theo chức năng, không mặc định cho mọi service toàn quyền đọc mọi bảng.
+Separating public read objects from storage entities helps avoid accidentally serializing sensitive data to JSON. Data store read permissions also need to be restricted by function, rather than granting every service full read access to every table by default.
 
-## 8. Vòng đời dữ liệu danh tính
+## 8. Identity data lifecycle
 
-Một mô hình trạng thái minh họa:
+An illustrative state model:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Pending
-    Pending --> Active: Hoàn tất điều kiện kích hoạt
-    Active --> Suspended: Tạm đình chỉ
-    Suspended --> Active: Được phép khôi phục
-    Active --> Disabled: Kết thúc quyền sử dụng
-    Suspended --> Disabled: Kết thúc quyền sử dụng
-    Pending --> Disabled: Hủy tạo tài khoản
-    Disabled --> Deleted: Hoàn tất điều kiện đóng hồ sơ
+    Pending --> Active: Activation conditions completed
+    Active --> Suspended: Temporarily suspended
+    Suspended --> Active: Permitted to restore
+    Active --> Disabled: Access ended
+    Suspended --> Disabled: Access ended
+    Pending --> Disabled: Account creation canceled
+    Disabled --> Deleted: Record closure conditions completed
 ```
 
-Tên trạng thái và đường chuyển cụ thể tùy sản phẩm. Không phải mọi hệ thống đều cho phép phục hồi từ cùng một trạng thái.
+Specific state names and transitions depend on the product. Not every system allows recovery from the same state.
 
-### 8.1. Tạo
+### 8.1. Creation
 
-Một yêu cầu tạo cần được kiểm tra nguồn, phạm vi và điều kiện trùng lặp. Hồ sơ được tạo không nhất thiết hoạt động ngay.
+A creation request must be checked for source, scope, and duplicate conditions. A created profile is not necessarily immediately active.
 
-Một tài khoản đang chờ xác minh hoặc chờ phê duyệt cần được phân biệt với tài khoản đã đủ điều kiện truy cập.
+An account awaiting verification or approval must be distinguished from an account eligible for access.
 
-### 8.2. Thay đổi
+### 8.2. Modification
 
-Khi người dùng đổi tên hoặc đơn vị, ứng dụng cập nhật đúng thuộc tính và version. Nếu thay đổi ảnh hưởng quyền, cần kích hoạt tính lại hoặc xem xét quyền liên quan.
+When a user changes name or unit, the application updates the exact attributes and version. If the change affects permissions, recalculation or review of related permissions must be triggered.
 
-Một màn hình sửa hồ sơ không nên được phép cập nhật `status`, liên kết IdP hoặc role chỉ vì các field đó nằm trong cùng entity.
+A profile-editing screen should not be allowed to update `status`, IdP links, or roles simply because those fields reside in the same entity.
 
-### 8.3. Đình chỉ và vô hiệu hóa
+### 8.3. Suspension and disabling
 
-Cần phân biệt đình chỉ toàn subject, đình chỉ một membership và khóa một authenticator.
+Suspension of an entire subject, suspension of a single membership, and locking of an authenticator must be distinguished.
 
-Ví dụ, một passkey bị mất có thể cần thu hồi authenticator đó. Điều này không nhất thiết yêu cầu xóa subject hoặc tất cả dữ liệu nghiệp vụ của người dùng.
+For example, a lost passkey may require revoking that authenticator. This does not necessarily require deleting the subject or all of the user's business data.
 
-Ngược lại, nghỉ việc có thể đòi hỏi vô hiệu hóa subject, thu hồi quyền và xử lý phiên ở nhiều ứng dụng. Chỉ đổi một field trong identity store không chứng minh các điểm sử dụng đã thực thi thay đổi.
+Conversely, termination of employment may require disabling the subject, revoking permissions, and handling sessions across multiple applications. Changing a single field in the identity store does not prove that consuming points have enforced the change.
 
-### 8.4. Xóa và giữ dấu
+### 8.4. Deletion and retention
 
-Xóa vật lý, ẩn danh hóa hồ sơ và đặt trạng thái đã đóng có mục đích khác nhau. Cần chọn theo yêu cầu dữ liệu, kiểm toán và vận hành thực tế.
+Physical deletion, profile anonymization, and setting a closed status serve different purposes. One must choose based on actual data, audit, and operational requirements.
 
-Không đặt cascade xóa toàn bộ dữ liệu nghiệp vụ chỉ vì xóa một hồ sơ mà chưa xác định hệ quả. Các phê duyệt, tài liệu hoặc lịch sử hoạt động có thể cần giữ tham chiếu ổn định.
+Do not set cascading deletion on all business data merely because a profile is deleted without determining the consequences. Approvals, documents, or activity history may need to retain stable references.
 
-Nếu giữ bản ghi đã xóa, mọi đường tra cứu có thể dẫn tới truy cập phải tôn trọng trạng thái đó. Soft delete không tự có hiệu lực nếu API cũ vẫn coi bản ghi tồn tại là được sử dụng.
+If deleted records are retained, every lookup path that could lead to access must respect that status. Soft delete does not take effect automatically if legacy APIs still treat an existing record as usable.
 
-## 9. Cập nhật đồng thời và đồng bộ thay đổi
+## 9. Concurrent updates and change synchronization
 
-### 9.1. Tránh ghi đè quyết định mới bằng bản cũ
+### 9.1. Avoiding overwriting newer decisions with stale versions
 
-Hai nhân viên quản trị cùng đọc version 7. Người thứ nhất vô hiệu hóa tài khoản thành version 8. Người thứ hai gửi biểu mẫu cũ chỉ để sửa tên.
+Two administrators both read version 7. The first disables the account to version 8. The second submits an old form just to edit the name.
 
-Nếu backend ghi đè toàn bộ entity từ biểu mẫu cũ, tài khoản có thể bị đặt lại thành active ngoài ý muốn.
+If the backend overwrites the entire entity from the old form, the account may be unintentionally set back to active.
 
-Cập nhật có điều kiện giúp phát hiện xung đột:
+Conditional updates help detect conflicts:
 
 ```sql
 UPDATE identity_subject
@@ -384,113 +384,113 @@ WHERE subject_id = :subjectId
   AND version = :expectedVersion;
 ```
 
-Lớp nghiệp vụ cần kiểm tra số hàng thực sự cập nhật. Không có hàng nào được cập nhật có thể là xung đột hoặc đối tượng không còn phù hợp; không nên tự bỏ điều kiện version rồi thử ghi lại.
+The business layer needs to check the number of rows actually updated. Zero rows updated may indicate a conflict or an object that is no longer eligible; one should not strip the version condition and retry writing.
 
-Câu lệnh trên chỉ sửa tên, không sửa trạng thái. Giới hạn field cập nhật cũng giúp giảm nguy cơ thao tác hồ sơ làm thay đổi lifecycle.
+The statement above only edits the name, not the status. Limiting updatable fields also helps reduce the risk of profile operations altering the lifecycle.
 
-### 9.2. Đồng bộ database và sự kiện
+### 9.2. Synchronizing database and events
 
-Giả sử database đã vô hiệu hóa tài khoản nhưng tiến trình bị dừng trước khi gửi sự kiện thu hồi cache. Các hệ thống khác có thể tiếp tục dùng trạng thái cũ.
+Suppose the database has disabled an account, but the process stops before sending a cache revocation event. Other systems may continue using the old state.
 
-Một cách tổ chức là transactional outbox:
+One way to organize this is the transactional outbox:
 
 ```text
-Bắt đầu transaction
-    kiểm tra quyền và phiên bản cần thiết
-    cập nhật trạng thái subject
-    ghi sự kiện lifecycle vào outbox cùng database
+Begin transaction
+    check required permissions and version
+    update subject status
+    write lifecycle event to outbox in the same database
 Commit
 
-Tiến trình phát sự kiện:
-    đọc outbox đã commit
-    gửi sự kiện
-    ghi nhận kết quả và retry có kiểm soát
+Event publisher process:
+    read committed outbox
+    send event
+    record result and retry in a controlled manner
 ```
 
-Outbox giúp tránh mất sự kiện do khoảng hở giữa commit và gửi. Nó không làm mọi hệ thống cập nhật đồng thời, cũng không tự bảo đảm consumer chỉ nhận đúng một lần.
+The outbox helps avoid losing events due to the gap between commit and send. It does not make all systems update simultaneously, nor does it by itself guarantee that consumers receive an event exactly once.
 
-Consumer cần xử lý lặp và thứ tự theo hợp đồng, ví dụ dựa vào ID sự kiện và version subject. Không để một sự kiện kích hoạt cũ ghi đè trạng thái vô hiệu hóa mới.
+Consumers must handle duplicates and ordering according to contract, for example based on event ID and subject version. Do not let an old activation event overwrite a newer disable state.
 
 ### 9.3. Reconciliation
 
-Ngoài luồng cập nhật liên tục, có thể cần đối soát định kỳ trạng thái mong đợi với trạng thái thực tế tại các hệ thống đích.
+In addition to continuous update streams, periodic reconciliation between expected state and actual state at target systems may be needed.
 
-Đối soát giúp tìm membership mồ côi, grant không còn căn cứ hoặc tài khoản ứng dụng chưa được khóa. Nó không thay thế kiểm soát truy cập tại thời điểm xử lý yêu cầu.
+Reconciliation helps find orphaned memberships, grants that no longer have a basis, or application accounts not yet locked. It does not replace access control at request-processing time.
 
-## 10. Cache, bản sao và hiệu lực thu hồi
+## 10. Caches, replicas, and revocation effectiveness
 
-### 10.1. Dữ liệu đã đổi chưa chắc quyết định đã đổi
+### 10.1. Changed data does not mean changed decisions
 
-Một tình huống giả định:
+A hypothetical scenario:
 
 ```text
-10:00 — Subject bị vô hiệu hóa trong identity store
-10:01 — Replica đọc vẫn trả trạng thái active
-10:03 — Cache ứng dụng vẫn còn bản trước đó
-10:15 — Token cũ vẫn chưa hết hạn
+10:00 — Subject disabled in the identity store
+10:01 — Read replica still returns active status
+10:03 — Application cache still holds the previous version
+10:15 — Old token has not yet expired
 ```
 
-Nếu ứng dụng chỉ xác minh token rồi tin mọi claim bên trong, thay đổi ở kho có thể chưa tác động đến truy cập theo thời điểm mong muốn.
+If an application only verifies the token and trusts every claim inside, changes in the store may not affect access at the desired time.
 
-Cần xác định yêu cầu hiệu lực thu hồi cho từng loại chức năng. Cơ chế có thể bao gồm kiểm tra trạng thái hiện hành, cache có thời hạn, sự kiện vô hiệu hóa, phiên bản bảo mật hoặc token có thời hạn phù hợp.
+Revocation effectiveness requirements must be defined for each type of function. Mechanisms may include current-state checks, bounded-TTL caches, invalidation events, security versions, or appropriately scoped token lifetimes.
 
-Một field `securityVersion` chỉ có ích khi các điểm sử dụng thật sự kiểm tra nó. Tăng số trong database mà không có nơi đối chiếu không thu hồi được phiên.
+A `securityVersion` field is only useful when consuming points actually check it. Incrementing a number in the database with nothing checking against it does not revoke sessions.
 
-### 10.2. Chọn cách đọc theo rủi ro
+### 10.2. Choosing read strategies by risk
 
-Dữ liệu hiển thị tên người dùng có thể chấp nhận độ trễ khác với dữ liệu quyết định tài khoản còn được chuyển tiền hay không.
+Data displaying a user's name can tolerate different latency than data deciding whether an account is still allowed to transfer money.
 
-Không cần buộc mọi truy vấn dùng cùng một mức nhất quán. Nhưng những đường truy cập quan trọng cần biết đang đọc từ đâu và dữ liệu có thể cũ bao lâu.
+Not every query needs to be forced to use the same consistency level. However, critical access paths need to know where they are reading from and how stale the data can be.
 
-Khi kho không khả dụng, không nên cho phép mọi thao tác để “duy trì hoạt động”. Có thể dùng một chính sách cache được giới hạn cho các chức năng cụ thể, còn thao tác cần trạng thái mới phải dừng trước tác dụng phụ nếu không xác định được.
+When the store is unavailable, one should not allow all operations to "keep running." A bounded cache policy may be used for specific functions, while operations needing fresh state must stop before side effects if the state cannot be determined.
 
-### 10.3. Khóa cache phải giữ phạm vi
+### 10.3. Cache keys must preserve scope
 
-Cache membership chỉ theo `subjectId` có thể trả quyền tenant A khi người dùng đang thao tác tenant B.
+A membership cache keyed only by `subjectId` may return tenant A permissions when the user is operating in tenant B.
 
-Khóa và dữ liệu cache cần phản ánh các đầu vào liên quan:
+Cache keys and cached data need to reflect relevant inputs:
 
 ```text
 tenantId
 subjectId
-loại dữ liệu hoặc truy vấn
-version hoặc giới hạn độ mới khi có
+data or query type
+version or freshness bound when applicable
 ```
 
-Cũng cần xử lý cache kết quả “không có bản ghi”. Nếu thời hạn quá dài và không vô hiệu hóa khi tạo membership, người dùng có thể vẫn bị từ chối sau khi đã được cấp quyền hợp lệ.
+Negative caching of "no record" results must also be handled. If the TTL is too long and not invalidated upon membership creation, a user may still be denied after being legitimately granted access.
 
-## 11. Bảo vệ identity store
+## 11. Protecting the identity store
 
-### 11.1. Kho danh tính là mục tiêu có giá trị cao
+### 11.1. The identity store is a high-value target
 
-Kẻ có quyền sửa liên kết IdP, trạng thái, phương thức khôi phục hoặc role có thể kiểm soát tài khoản mà không cần biết mật khẩu.
+Anyone with permission to modify IdP links, status, recovery methods, or roles can take over an account without knowing the password.
 
-Vì vậy, bảo vệ kho bao gồm cả dữ liệu, API quản trị, tài khoản kết nối, công cụ vận hành và bản sao lưu.
+Therefore, protecting the store encompasses data, administrative APIs, connection accounts, operational tools, and backups.
 
-Một ví dụ phân quyền nội bộ:
+An internal authorization example:
 
-| Thành phần | Dữ liệu cần thiết | Giới hạn |
+| Component | Required data | Restrictions |
 | --- | --- | --- |
-| API hồ sơ | Tên hiển thị và thông tin được phép sửa | Không tự sửa role hoặc trạng thái xác minh |
-| Dịch vụ xác thực | Tham chiếu authenticator và trạng thái cần kiểm tra | Không trả credential verifier ra API hồ sơ |
-| Connector provisioning | Subject và field thuộc phạm vi nguồn | Không quản lý tenant ngoài phạm vi |
-| Dịch vụ phân quyền | Membership, grant và thuộc tính được chấp nhận | Không mặc định cần mọi bí mật |
-| Công cụ hỗ trợ | Những thao tác đã được giao và có kiểm toán | Không mặc định được liên kết lại mọi tài khoản |
-| Tác vụ sao lưu | Dữ liệu cần phục hồi | Bản sao cũng phải được bảo vệ và giới hạn truy cập |
+| Profile API | Display name and allowed editable info | Cannot modify roles or verification status itself |
+| Authentication service | Authenticator references and status needed for checks | Does not return credential verifiers via profile API |
+| Provisioning connector | Subjects and fields within source scope | Does not manage out-of-scope tenants |
+| Authorization service | Memberships, grants, and accepted attributes | Does not need all secrets by default |
+| Support tool | Delegated operations with auditing | Not allowed by default to relink any account |
+| Backup job | Data required for recovery | Backups must also be protected and access-restricted |
 
-Quyền quản trị database hoặc sửa migration có thể vượt các kiểm tra ở ứng dụng. Cần quản lý các quyền đó như đặc quyền, không chỉ kiểm soát tài khoản người dùng cuối.
+Database administration or schema migration privileges can bypass application-level checks. Those permissions must be managed as privileges, not just controlling end-user accounts.
 
-### 11.2. Tách dữ liệu nhạy cảm và dữ liệu cần công bố
+### 11.2. Separating sensitive data from publishable data
 
-Password verifier không phải dữ liệu được trả cho người dùng chỉ vì nó nằm trong bản ghi của chính họ. Secret, token khôi phục và thông tin xác thực hệ thống cũng cần ranh giới riêng.
+A password verifier is not data to be returned to users simply because it resides in their own record. Secrets, recovery tokens, and system authentication info also need separate boundaries.
 
-Bảo vệ dữ liệu khi truyền và lưu trữ là cần thiết, nhưng không thay cho quyền truy cập theo chức năng. Nếu một service có thể đọc mọi dữ liệu sau giải mã, mã hóa lưu trữ không giới hạn việc service đó sử dụng chúng.
+Protecting data in transit and at rest is necessary, but does not replace functional access permissions. If a service can read all data after decryption, storage encryption does not restrict how that service uses it.
 
-Các API liệt kê, tìm kiếm và xuất danh tính cũng phải được phân quyền. Cho phép một người dùng biết tài khoản của mình không có nghĩa được tải toàn bộ danh sách email hoặc thông tin nhân sự.
+Identity listing, search, and export APIs must also be authorized. Allowing a user to know about their own account does not mean they can download the entire email list or HR directory.
 
-### 11.3. Không để binding tự động tạo đường tăng quyền
+### 11.3. Do not let automatic binding create privilege escalation paths
 
-Một request sửa hồ sơ có thể chứa field ngoài dự kiến:
+A profile-editing request may contain unexpected fields:
 
 ```json
 {
@@ -501,140 +501,140 @@ Một request sửa hồ sơ có thể chứa field ngoài dự kiến:
 }
 ```
 
-Nếu backend bind toàn bộ JSON vào entity rồi lưu, người gọi có thể sửa dữ liệu bảo mật qua một endpoint tưởng chỉ sửa tên.
+If the backend binds the entire JSON to an entity and saves it, the caller can alter security data through an endpoint intended only to edit a name.
 
-Nên có DTO riêng, allowlist field và thao tác nghiệp vụ riêng cho trạng thái, liên kết hoặc quyền. Server tự xác định subject đang được sửa và kiểm tra phạm vi, thay vì tin mọi ID do client cung cấp.
+There should be separate DTOs, field allowlists, and dedicated business operations for status, links, or permissions. The server determines the subject being modified and checks scope itself, rather than trusting every ID provided by the client.
 
-### 11.4. Theo dõi thay đổi có ý nghĩa
+### 11.4. Tracking meaningful changes
 
-Sự kiện audit nên mô tả actor, đối tượng, loại thao tác, kết quả và mã tương quan. Với thay đổi nhạy cảm, cần đủ bằng chứng để biết ai sửa liên kết hoặc trạng thái và căn cứ nào cho phép.
+Audit events should describe the actor, target, operation type, result, and correlation ID. For sensitive changes, sufficient evidence is needed to know who changed a link or status and what basis authorized it.
 
-Không ghi nguyên mật khẩu, token, secret hoặc toàn bộ request chứa dữ liệu nhạy cảm vào log.
+Do not log raw passwords, tokens, secrets, or entire requests containing sensitive data.
 
-Nếu lưu giá trị cũ và mới để điều tra, cần kho và quyền đọc phù hợp. Audit cần phục vụ truy vết mà không trở thành một bản sao hồ sơ mở cho mọi người.
+If old and new values are stored for investigation, an appropriate store and read permissions are required. Audits need to support traceability without becoming a profile replica open to everyone.
 
-## 12. Nguồn dữ liệu, provisioning và SSO
+## 12. Data sources, provisioning, and SSO
 
-### 12.1. Identity store không tự là nguồn có thẩm quyền cho mọi field
+### 12.1. The identity store is not automatically authoritative for every field
 
-Ứng dụng có thể lưu bản sao phòng ban từ HR nhưng quản lý role nghiệp vụ cục bộ. Việc cả hai nằm trong cùng database không làm chúng có cùng nguồn quyết định.
+An application may store a copy of departments from HR while managing business roles locally. Being in the same database does not give both the same authoritative source.
 
-Nên xác định:
-
-```text
-Thuộc tính nào được quản lý ở đâu?
-Ai được sửa?
-Bản sao có thể cũ bao lâu?
-Khi nguồn rút lại dữ liệu, hệ thống đích xử lý ra sao?
-```
-
-Nếu dùng dữ liệu nguồn để cấp role tự động, cần giữ căn cứ cấp để thu hồi hoặc tính lại khi thuộc tính đổi.
-
-### 12.2. Provisioning và đăng nhập theo nhu cầu
-
-Có thể tạo tài khoản trước qua provisioning, hoặc tạo hồ sơ ứng dụng khi người dùng đăng nhập lần đầu bằng SSO theo chính sách JIT.
-
-Hai cách này không tự tương đương. Một hồ sơ được tạo JIT vẫn cần membership và quyền theo quy trình; không nên mặc định cho mọi người từ một IdP cùng role quản trị.
-
-Provisioning cũng cần idempotency để retry không tạo nhiều subject. Khóa idempotency và khóa đối chiếu cần gắn với đúng kết nối hoặc phạm vi, không dùng một email làm quy tắc gộp tùy ý.
-
-### 12.3. Không đồng bộ credential không cần thiết
-
-Nếu IdP chịu trách nhiệm xác thực, ứng dụng có thể chỉ giữ liên kết danh tính ngoài và các dữ liệu cục bộ cần dùng.
-
-Không thu thập mật khẩu của IdP chỉ để “đủ hồ sơ”. Không tạo một mật khẩu mặc định hoặc một đường đăng nhập cục bộ yếu hơn mà người dùng không biết, vì nó có thể trở thành đường bỏ qua bảo vệ ở SSO.
-
-Quy trình thêm phương thức đăng nhập mới cho tài khoản hiện có cũng cần kiểm soát riêng; đó là thay đổi khả năng kiểm soát tài khoản.
-
-## 13. Sao lưu, phục hồi và di chuyển kho
-
-### 13.1. Khôi phục không chỉ là đọc lại được dữ liệu
-
-Một bản backup từ hôm qua có thể chứa tài khoản khi đó còn active. Nếu phục hồi mà bỏ qua các sự kiện vô hiệu hóa sau thời điểm backup, người đã bị thu hồi có thể lấy lại quyền.
-
-Kế hoạch phục hồi cần xem xét trạng thái lifecycle, grant, liên kết ngoài và những phiên hoặc token còn tồn tại trong các hệ thống khác.
-
-Cần biết dữ liệu nào được phục hồi, dữ liệu nào phải đối soát với nguồn hiện hành và thời điểm hệ thống được phép phục vụ trở lại.
-
-### 13.2. Giữ định danh khi chuyển hệ thống
-
-Di chuyển identity store không nên làm mọi subject nhận một khóa mới rồi mất liên kết với dữ liệu nghiệp vụ.
-
-Nếu bắt buộc đổi khóa, cần bảng ánh xạ và kiểm tra đầy đủ tham chiếu. Cũng phải giữ đúng quan hệ issuer–subject và namespace của nguồn provisioning.
-
-Thay IdP không có nghĩa có thể liên kết mọi tài khoản mới với tài khoản cũ chỉ bằng email. Việc nối hai miền danh tính cần quy trình và bằng chứng tương ứng.
-
-### 13.3. Di chuyển dữ liệu xác thực
-
-Không phải credential nào cũng có thể sao chép sang hệ thống mới. Khả năng chuyển phụ thuộc loại authenticator, dữ liệu verifier, giao thức và cách ràng buộc với ứng dụng.
-
-Cần có kế hoạch duy trì hoặc đăng ký lại phương thức xác thực phù hợp. Không “giải quyết” việc không chuyển được verifier bằng cách đặt mật khẩu mặc định cho tất cả tài khoản.
-
-Bản staging, file xuất và backup phát sinh trong migration cũng là dữ liệu danh tính cần bảo vệ và có lifecycle riêng.
-
-## 14. Tình huống xuyên suốt: một người ở hai tenant
-
-Linh có subject toàn cục `usr-1042` và hai membership:
+It is important to determine:
 
 ```text
-tenant-a: ACTIVE, giảng viên
-tenant-b: ACTIVE, học viên
+Which attribute is managed where?
+Who is allowed to modify it?
+How stale can the copy be?
+When the source withdraws data, how does the target system handle it?
 ```
 
-Linh đăng nhập bằng IdP đã liên kết. Ứng dụng xác định đúng subject rồi yêu cầu chọn tenant.
+If source data is used to grant roles automatically, the basis of the grant must be retained to revoke or recalculate when attributes change.
 
-### Bước 1: Truy cập tenant A
+### 12.2. Provisioning and on-demand login
 
-Backend lấy membership của đúng cặp `tenant-a` và `usr-1042`. Quyền giảng viên được tính trong phạm vi tenant A và vẫn chịu kiểm tra tài nguyên.
+Accounts can be created upfront via provisioning, or application profiles can be created when a user first signs in via SSO under a JIT policy.
 
-Không được lấy role giảng viên của tenant A để thực hiện thao tác giảng viên ở tenant B.
+These two approaches are not automatically equivalent. A JIT-created profile still needs memberships and permissions per procedure; everyone from an IdP should not be given an administrative role by default.
 
-### Bước 2: Tenant A đình chỉ Linh
+Provisioning also needs idempotency so retries do not create multiple subjects. Idempotency keys and correlation keys must be bound to the right connection or scope, not using an email as an arbitrary merge rule.
 
-Membership tenant A chuyển sang suspended. Subject toàn cục và membership tenant B vẫn giữ trạng thái theo chính sách của ví dụ.
+### 12.3. Do not synchronize unnecessary credentials
 
-Các cache và điểm kiểm tra truy cập tenant A cần nhận được thay đổi trong giới hạn hiệu lực đã thiết kế. Linh vẫn có thể được học ở tenant B.
+If an IdP is responsible for authentication, the application may retain only the external identity link and necessary local data.
 
-### Bước 3: Subject bị vô hiệu hóa vì sự cố bảo mật
+Do not collect the IdP's password just to "complete the profile." Do not create a default password or a weaker local login path that the user does not know about, because it can become a bypass around SSO protections.
 
-Đây là thay đổi toàn subject. Theo chính sách của ví dụ, mọi truy cập dựa trên subject đó phải bị chặn, đồng thời xử lý phiên và authenticator liên quan.
+The workflow for adding a new login method to an existing account also needs separate controls; it is a change to account control capability.
 
-Chỉ lọc membership active là chưa đủ nếu truy vấn hoặc bộ phân quyền quên xét trạng thái subject.
+## 13. Backups, recovery, and store migration
 
-### Bước 4: Đổi email liên hệ
+### 13.1. Recovery is not just being able to read data back
 
-Sau khi sự cố được xử lý theo quy trình riêng, email có thể thay đổi mà `subjectId` vẫn giữ nguyên. Bài nộp, lịch sử giảng dạy và audit không bị chuyển sang một subject khác.
+A backup from yesterday may contain an account that was active at that time. If restored while ignoring disable events that occurred after the backup time, someone whose access was revoked could regain permissions.
 
-Tình huống cho thấy mô hình dữ liệu quyết định việc ứng dụng có thể diễn đạt đúng phạm vi thay đổi hay không.
+A recovery plan must consider lifecycle status, grants, external links, and sessions or tokens still existing in other systems.
 
-## 15. Kiểm thử và tiêu chí đánh giá
+One must know which data is restored, which data must be reconciled against current authoritative sources, and when the system is permitted to resume serving.
 
-| Tình huống | Kết quả cần kiểm tra |
+### 13.2. Preserving identities during system migration
+
+Migrating an identity store should not cause every subject to receive a new key and lose links to business data.
+
+If changing keys is unavoidable, a mapping table and thorough referential checks are required. Issuer–subject relationships and provisioning source namespaces must also be preserved accurately.
+
+Changing IdPs does not mean all new accounts can be linked to old accounts solely by email. Connecting two identity domains requires an appropriate process and evidence.
+
+### 13.3. Migrating authentication data
+
+Not every credential can be copied to a new system. Portability depends on authenticator type, verifier data, protocol, and how it is bound to the application.
+
+There must be a plan to maintain or re-enroll appropriate authentication methods. Do not "solve" non-portable verifiers by setting a default password for all accounts.
+
+Staging copies, export files, and backups generated during migration are also identity data that must be protected and given their own lifecycle.
+
+## 14. End-to-end scenario: one person across two tenants
+
+Linh has global subject `usr-1042` and two memberships:
+
+```text
+tenant-a: ACTIVE, instructor
+tenant-b: ACTIVE, learner
+```
+
+Linh signs in using a linked IdP. The application identifies the exact subject and then prompts to select a tenant.
+
+### Step 1: Accessing tenant A
+
+The backend retrieves the membership for the exact pair `tenant-a` and `usr-1042`. Instructor permissions are evaluated within tenant A's scope and remain subject to resource checks.
+
+Tenant A's instructor role must not be used to perform instructor actions in tenant B.
+
+### Step 2: Tenant A suspends Linh
+
+The tenant A membership transitions to suspended. The global subject and tenant B membership retain their statuses per the example's policy.
+
+Tenant A's caches and access enforcement points must receive the change within the designed effectiveness window. Linh can still study in tenant B.
+
+### Step 3: Subject is disabled due to a security incident
+
+This is a subject-wide change. Under the example's policy, all access based on that subject must be blocked, while handling associated sessions and authenticators.
+
+Filtering only for active memberships is insufficient if queries or the authorization engine forget to check subject status.
+
+### Step 4: Changing contact email
+
+After the incident is resolved via a separate process, the email can change while `subjectId` remains the same. Submissions, teaching history, and audits are not transferred to another subject.
+
+The scenario demonstrates that the data model determines whether the application can accurately express the scope of changes.
+
+## 15. Testing and evaluation criteria
+
+| Scenario | Expected outcome to verify |
 | --- | --- |
-| Hai request tạo cùng định danh ngoài | Không tạo liên kết mâu thuẫn hoặc hai subject ngoài ý định |
-| Người dùng đổi email hoặc tên hiển thị | Khóa subject và tham chiếu nghiệp vụ giữ đúng |
-| Cùng subject ở hai tenant | Membership và quyền không bị trộn |
-| Membership bị đình chỉ | Đúng phạm vi bị chặn |
-| Subject toàn cục bị vô hiệu hóa | Không bỏ sót đường chỉ kiểm tra membership |
-| API sửa hồ sơ nhận field role hoặc trạng thái | Field bảo vệ không bị sửa trái quyền |
-| Database timeout khi tra cứu | Không tự coi là người mới để tạo tài khoản khác |
-| Update từ version cũ | Phát hiện xung đột, không ghi đè thay đổi mới |
-| Sự kiện lifecycle bị gửi lại | Consumer xử lý lặp theo thiết kế |
-| Sự kiện kích hoạt cũ đến sau vô hiệu hóa | Không làm sống lại quyền |
-| Cache hoặc replica còn bản cũ | Hành vi nằm trong cam kết độ mới và thu hồi |
-| Soft delete một subject | Không còn đường truy cập coi bản ghi đó là active |
-| Xóa liên kết IdP | Không tạo đường chiếm hoặc hợp nhất tài khoản ngoài ý muốn |
-| Phục hồi backup cũ | Không khôi phục quyền đã bị thu hồi mà chưa đối soát |
-| Service chỉ cần đọc membership | Không nhận credential hoặc dữ liệu nhạy cảm ngoài nhu cầu |
+| Two requests create the same external identity | Does not create conflicting links or two unintended subjects |
+| User changes email or display name | Subject key and business references remain intact |
+| Same subject in two tenants | Memberships and permissions are not mixed |
+| Membership suspended | Exact scope is blocked |
+| Global subject disabled | No paths that only check membership are missed |
+| Profile-edit API receives role or status field | Protected fields are not modified without authorization |
+| Database timeout during lookup | Not treated as a new user to create another account |
+| Update from stale version | Conflict detected, newer changes not overwritten |
+| Lifecycle event redelivered | Consumer handles duplicates as designed |
+| Old activation event arrives after disable | Does not resurrect permissions |
+| Cache or replica holds stale version | Behavior falls within freshness and revocation commitments |
+| Soft delete of a subject | No access paths treat that record as active |
+| Removal of IdP link | Does not create unintended account takeover or merge paths |
+| Restoring an old backup | Does not restore revoked permissions without reconciliation |
+| Service only needing to read membership | Does not receive credentials or unneeded sensitive data |
 
-Kiểm thử schema giúp kiểm tra constraint; kiểm thử nghiệp vụ giúp kiểm tra ai được sửa gì; kiểm thử tích hợp giúp kiểm tra đường dữ liệu và hiệu lực ở ứng dụng thật. Không một loại kiểm tra đơn lẻ chứng minh toàn bộ kho danh tính đã an toàn.
+Schema testing helps verify constraints; business-logic testing helps verify who can edit what; integration testing helps verify data paths and effectiveness in the real application. No single type of test proves the entire identity store is secure.
 
-Trong vận hành, có thể theo dõi độ trễ đồng bộ, số lỗi ánh xạ, tài khoản hoặc grant mồ côi, xung đột version và thời gian thu hồi có hiệu lực. Một database khỏe chưa chắc có dữ liệu đúng hoặc quyền đã được thu hồi đúng.
+In operations, one can monitor sync lag, mapping error counts, orphaned accounts or grants, version conflicts, and revocation effective time. A healthy database does not guarantee accurate data or properly revoked permissions.
 
-## 16. Những điều cần vận dụng
+## 16. Practical takeaways
 
-Identity store cung cấp nền tảng dữ liệu để IAM nhận diện và quản lý chủ thể, nhưng các quyết định xác thực, phân quyền và vòng đời phải được thực thi bằng cơ chế tương ứng.
+An identity store provides the data foundation for IAM to identify and manage principals, but authentication, authorization, and lifecycle decisions must be enforced by corresponding mechanisms.
 
-Một thiết kế rõ ràng giữ khóa ổn định, tách subject khỏi membership, quản lý liên kết ngoài theo đúng namespace và giới hạn dữ liệu nhạy cảm. Nó cũng mô tả được dữ liệu đến từ đâu, thay đổi lan truyền thế nào và cách kiểm chứng hiệu lực thu hồi.
+A clear design keeps keys stable, separates subjects from memberships, manages external links in the proper namespace, and restricts sensitive data. It also describes where data originates, how changes propagate, and how revocation effectiveness is verified.
 
-Khi đọc một mô hình kho danh tính, hãy lần theo một chủ thể từ lúc được tạo đến lúc ngừng hoạt động. Nếu hệ thống vẫn giữ đúng tham chiếu, đúng phạm vi quyền và đủ bằng chứng ở mỗi bước, kho đó mới đang phục vụ đầy đủ vai trò của nó trong IAM.
+When reviewing an identity store model, trace a principal from creation to decommissioning. Only if the system maintains accurate references, proper permission scope, and sufficient evidence at every step is that store fulfilling its full role in IAM.

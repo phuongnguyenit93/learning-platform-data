@@ -1,179 +1,179 @@
-# Không dùng account người cho service
+# Do not use human accounts for services
 
-Một tác vụ đối soát thanh toán chạy mỗi đêm bằng tài khoản của người đã viết nó. Tài khoản ấy có quyền đọc dữ liệu sản xuất, chỉnh cấu hình và truy cập nhiều hệ thống để phục vụ công việc hằng ngày. Khi người đó đổi vai trò, bật chính sách xác thực mới hoặc nghỉ việc, tác vụ có thể ngừng chạy. Khi tác vụ bị xâm nhập, kẻ tấn công có thể nhận luôn những quyền vốn dành cho con người.
+A payment reconciliation task runs every night using the account of the person who wrote it. That account has permissions to read production data, adjust configurations, and access multiple systems for daily work. When that person changes roles, enables new authentication policies, or leaves the company, the task can stop running. When the task is compromised, an attacker can inherit the privileges meant for a human.
 
-Vấn đề không chỉ nằm ở mật khẩu được lưu trong cấu hình. Danh tính thực thi, vòng đời quyền và trách nhiệm giải trình đang bị gắn sai đối tượng.
+The problem does not lie solely in passwords stored in configuration. Execution identity, permission lifecycle, and accountability are bound to the wrong entity.
 
-Trong quản lý truy cập đặc quyền — Privileged Access Management, viết tắt là PAM — một nguyên tắc thiết kế quan trọng là:
+In Privileged Access Management (PAM), an important design principle is:
 
-> Workload phải sử dụng danh tính được cấp cho chính workload đó. Người xây dựng, phê duyệt và vận hành workload phải được nhận diện riêng.
+> Workloads must use identities provisioned for those workloads themselves. The humans who build, approve, and operate workloads must be identified separately.
 
-Bài học này giải thích cách áp dụng nguyên tắc đó cho service account, tác vụ theo lịch, ứng dụng, pipeline và các thành phần hạ tầng. Mục tiêu là tách quyền chạy máy khỏi quyền của người vận hành, kiểm soát credential và giữ đủ bằng chứng để truy vết hoặc ứng phó sự cố.
+This lesson explains how to apply that principle to service accounts, scheduled tasks, applications, pipelines, and infrastructure components. The goal is to separate machine execution privileges from operator privileges, control credentials, and preserve sufficient evidence for traceability or incident response.
 
-## 1. Kết quả cần đạt
+## 1. Desired outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt danh tính con người, danh tính workload và danh tính hệ điều hành mà tiến trình chạy dưới đó.
-- Nhận ra các cách service sử dụng ngầm quyền của người, kể cả khi không có mật khẩu trong cấu hình.
-- Thiết kế danh tính riêng theo workload và môi trường, với chủ sở hữu và quyền được giải thích rõ.
-- Lập kế hoạch chuyển đổi một service đang dùng account người mà không bỏ sót phụ thuộc.
-- Xây dựng kiểm thử chứng minh workload không còn phụ thuộc vào phiên đăng nhập hoặc vòng đời tài khoản cá nhân.
+- Distinguish human identities, workload identities, and OS identities under which processes run.
+- Recognize ways services implicitly use human privileges, even when no password appears in configuration.
+- Design dedicated identities by workload and environment, with clear owners and justified permissions.
+- Plan the migration of a service using a human account without missing dependencies.
+- Build tests proving a workload no longer depends on interactive login sessions or personal account lifecycles.
 
-## 2. Ba câu hỏi phải trả lời riêng
+## 2. Three questions that must be answered separately
 
-Khi đọc một log truy cập, hãy tách ba câu hỏi:
+When reading an access log, separate three questions:
 
-1. **Ai chịu trách nhiệm về workload?** Đây là trách nhiệm quản trị của đội hoặc người được chỉ định.
-2. **Danh tính nào thực hiện yêu cầu?** Đây là principal được hệ thống đích xác thực.
-3. **Ai đã thay đổi hoặc kích hoạt hành động?** Đây có thể là người triển khai, người phê duyệt, hệ thống lập lịch hoặc một service khác.
+1. **Who is accountable for the workload?** This is the governance responsibility of a designated team or person.
+2. **Which identity executes the request?** This is the principal authenticated by the target system.
+3. **Who changed or triggered the action?** This may be a deployer, approver, scheduler, or another service.
 
-Một người có thể sở hữu quy trình nghiệp vụ mà không phải là principal chạy quy trình đó.
+A person may own a business process without being the principal running that process.
 
-Ví dụ:
+Example:
 
-| Thành phần | Danh tính phù hợp | Trách nhiệm |
+| Component | Appropriate identity | Accountability |
 | --- | --- | --- |
-| Kỹ sư sửa mã nguồn | Tài khoản cá nhân của kỹ sư | Tạo thay đổi có thể truy vết |
-| Người duyệt phát hành | Tài khoản cá nhân của người duyệt | Phê duyệt theo phạm vi được giao |
-| Pipeline triển khai | Danh tính riêng của pipeline | Đưa bản phát hành đã duyệt lên môi trường đích |
-| Service đang chạy | Danh tính runtime của service | Thực hiện chức năng nghiệp vụ được cấp |
-| Nhân sự xử lý sự cố | Tài khoản cá nhân và cơ chế nâng quyền được kiểm soát | Điều tra, can thiệp trong thời gian được phép |
+| Engineer modifying source code | Engineer's personal account | Create traceable changes |
+| Release approver | Approver's personal account | Approve within assigned scope |
+| Deployment pipeline | Pipeline's dedicated identity | Deliver approved releases to target environment |
+| Running service | Service's runtime identity | Perform assigned business functions |
+| Incident responder | Personal account and controlled privilege elevation | Investigate and intervene within authorized window |
 
-Không có lý do mặc định để pipeline kế thừa toàn bộ quyền của người bấm nút triển khai, hoặc để service kế thừa toàn bộ quyền của pipeline.
+There is no default reason for a pipeline to inherit all permissions of the person clicking deploy, or for a service to inherit all permissions of the pipeline.
 
-Một thiết kế rõ ràng phải trả lời được cả ba câu hỏi mà không phải đoán từ tên một account dùng chung.
+A clear design must answer all three questions without guessing from the name of a shared account.
 
-## 3. “Account người” không chỉ là username và password
+## 3. “Human accounts” are more than username and password
 
-Account người là danh tính được quản trị theo vòng đời của một cá nhân và phục vụ hoạt động tương tác của cá nhân đó. Nó thường liên quan đến đăng nhập, thiết bị cá nhân, nhóm quyền công việc, phiên làm việc và quy trình nhân sự.
+A human account is an identity governed by an individual's lifecycle and serving that individual's interactive activities. It typically relates to logins, personal devices, job role groups, sessions, and HR processes.
 
-Workload có thể phụ thuộc vào account người qua nhiều đường:
+A workload can depend on a human account through many paths:
 
-- Service đăng nhập hệ thống đích bằng username và password cá nhân.
-- Cron job chạy dưới user cá nhân trên máy chủ.
-- Tác vụ theo lịch dùng credential đã lưu của một nhân viên.
-- Ứng dụng sử dụng API key hoặc personal access token do một người tạo.
-- Pipeline dùng refresh token của người từng cấu hình tích hợp.
-- Container nhận file credential từ thư mục cá nhân của người triển khai.
-- Một SDK tự tìm credential trong phiên đăng nhập của nhà phát triển khi cấu hình workload bị thiếu.
-- Script dùng SSH agent hoặc phiên xác thực còn hiệu lực của người đang mở terminal.
+- A service logging into a target system using a personal username and password.
+- A cron job running under a personal user on a host.
+- A scheduled task using an employee's saved credentials.
+- An application using an API key or personal access token created by an individual.
+- A pipeline using the refresh token of whoever originally configured the integration.
+- A container receiving credential files from the deployer's home directory.
+- An SDK falling back to credentials in the developer's login session when workload config is missing.
+- A script using an SSH agent or an active authentication session of someone with an open terminal.
 
-Vì vậy, câu hỏi kiểm tra không chỉ là “Có mật khẩu cá nhân trong file không?” mà còn là:
+Therefore, the verification question is not just “Is there a personal password in a file?” but also:
 
-> Nếu toàn bộ phiên đăng nhập, token cá nhân và quyền của người tạo service bị thu hồi, service có tiếp tục hoạt động đúng thiết kế không?
+> If all login sessions, personal tokens, and permissions of the service's creator are revoked, does the service continue operating as designed?
 
-Câu trả lời phải được chứng minh bằng cấu hình và thử nghiệm phù hợp, không chỉ bằng việc đổi tên biến môi trường từ `USER_PASSWORD` thành `SERVICE_PASSWORD`.
+The answer must be proven through appropriate configuration and testing, not merely by renaming an environment variable from `USER_PASSWORD` to `SERVICE_PASSWORD`.
 
-## 4. Phân biệt các lớp danh tính
+## 4. Distinguish identity layers
 
-Một tiến trình có thể mang nhiều danh tính ở các ranh giới khác nhau.
+A single process can carry different identities across different boundaries.
 
-### 4.1. Danh tính tại hệ điều hành
+### 4.1. Identity at the operating system
 
-Danh tính này quyết định tiến trình được đọc file nào, mở tài nguyên nào và thực hiện thao tác cục bộ nào.
+This identity determines which files a process can read, which resources it can open, and which local operations it can perform.
 
-Ví dụ, một tiến trình trên Linux có thể chạy dưới user chuyên dụng `svc_invoice_export`; một dịch vụ trên Windows có thể chạy dưới account dịch vụ phù hợp với mô hình quản trị của tổ chức.
+For example, a process on Linux might run under a dedicated user `svc_invoice_export`; a service on Windows might run under a service account aligned with the organization's governance model.
 
-Danh tính cục bộ không tự động trở thành danh tính truy cập database hoặc API.
+A local identity does not automatically become the identity accessing a database or API.
 
-### 4.2. Danh tính khi truy cập hệ thống đích
+### 4.2. Identity when accessing target systems
 
-Đây là principal mà database, kho dữ liệu, API hoặc nền tảng cloud nhìn thấy.
+This is the principal seen by databases, data stores, APIs, or cloud platforms.
 
-Một ứng dụng chạy dưới user chuyên dụng vẫn vi phạm nguyên tắc tách danh tính nếu nó kết nối database bằng account cá nhân của quản trị viên.
+An application running under a dedicated OS user still violates identity separation if it connects to the database using an administrator's personal account.
 
-Ngược lại, ứng dụng dùng danh tính workload để gọi API nhưng chạy với quyền hệ điều hành quá rộng vẫn có rủi ro vượt quá nhu cầu.
+Conversely, an application using a workload identity to call an API yet running with overly broad OS privileges still carries unnecessary risk.
 
-Cần kiểm tra từng ranh giới: tiến trình → hệ điều hành, tiến trình → kho bí mật, tiến trình → database, tiến trình → API.
+Each boundary must be checked: process → OS, process → secret store, process → database, process → API.
 
-### 4.3. Danh tính của tác nhân khởi tạo
+### 4.3. Identity of the initiating actor
 
-Người dùng có thể bấm nút yêu cầu tạo báo cáo. Service xử lý yêu cầu bằng danh tính của service và ghi nhận người đã yêu cầu báo cáo.
+A user may click a button requesting a report. The service processes the request using the service's identity and records who requested the report.
 
-Trong trường hợp này:
+In this case:
 
-- Người dùng là tác nhân nghiệp vụ.
-- Service là tác nhân thực thi.
-- Quyền của người dùng với báo cáo và quyền của service với hệ thống lưu trữ là hai phạm vi khác nhau.
+- The user is the business actor.
+- The service is the execution actor.
+- The user's permissions on the report and the service's permissions on the storage system are two separate scopes.
 
-Không cần cho service đăng nhập bằng password của người dùng để ghi lại người đã yêu cầu thao tác.
+The service does not need to log in with the user's password to record who requested the operation.
 
-### 4.4. Luồng ủy quyền thay mặt người dùng
+### 4.4. Delegated on-behalf-of flows
 
-Một số ứng dụng thực sự cần gọi hệ thống khác trong ngữ cảnh người dùng. Đây là trường hợp ủy quyền được thiết kế rõ ràng, không phải lý do để lưu credential cá nhân và dùng vô thời hạn.
+Some applications genuinely need to call other systems in a user's context. This is an explicitly designed delegation case, not a reason to store personal credentials and use them indefinitely.
 
-Luồng đó cần xác định được:
+Such a flow must clearly specify:
 
-- Ứng dụng nào được phép nhận ủy quyền.
-- Người dùng nào đã cấp hoặc khởi tạo ủy quyền.
-- Phạm vi và thời hạn của quyền.
-- Cách thu hồi quyền.
-- Cách hệ thống đích và log phân biệt ứng dụng với người được đại diện.
+- Which applications are permitted to receive delegation.
+- Which user granted or initiated delegation.
+- Scope and duration of the permissions.
+- How to revoke permissions.
+- How target systems and logs distinguish the application from the represented user.
 
-Nếu một tác vụ nền phải tiếp tục chạy kể cả khi người khởi tạo rời tổ chức, cần xem lại liệu đó có thật sự là tác vụ thay mặt người dùng hay là chức năng tổ chức cần danh tính workload riêng.
+If a background task must keep running even after the initiator leaves the organization, reconsider whether it is truly an on-behalf-of task or an organizational function requiring its own workload identity.
 
-Không tự chuyển một luồng ủy quyền người dùng thành quyền ứng dụng rộng hơn chỉ để tránh lỗi token. Việc thay đổi mô hình quyền cần được chủ tài nguyên phê duyệt.
+Do not unilaterally convert a user-delegated flow into broader application-level permissions just to avoid token errors. Changing the permission model requires approval from the resource owner.
 
-## 5. Vì sao account người gây khó cho PAM?
+## 5. Why do human accounts complicate PAM?
 
-### 5.1. Quyền bị phình theo công việc của cá nhân
+### 5.1. Permissions bloat with individual work
 
-Nhân viên có thể được cấp thêm quyền để xử lý một dự án khác. Nếu service dùng cùng account, service có thể nhận thêm quyền không liên quan.
+An employee may be granted extra permissions to handle another project. If a service uses the same account, the service may inherit unrelated permissions.
 
-Chiều ngược lại cũng xảy ra: để service hoạt động, đội vận hành giữ quyền đặc biệt trên tài khoản của nhân viên, dù người đó không còn cần quyền ấy.
+The reverse also happens: to keep the service working, operations retains elevated privileges on an employee's account even when that person no longer needs them.
 
-PAM cần quyền được giải thích bằng nhiệm vụ và tài nguyên cụ thể. Một account vừa phục vụ con người vừa phục vụ máy làm mối quan hệ này khó đánh giá.
+PAM requires permissions to be justified by specific duties and resources. An account serving both human and machine makes this relationship difficult to evaluate.
 
-### 5.2. Vòng đời nhân sự trở thành vòng đời dịch vụ
+### 5.2. HR lifecycle becomes service lifecycle
 
-Các sự kiện hợp lệ như đổi mật khẩu, nghỉ phép dài hạn, thay thiết bị, đổi vai trò hoặc nghỉ việc có thể gây gián đoạn workload.
+Legitimate events like password changes, extended leave, device replacement, role changes, or departures can disrupt workloads.
 
-Khi đó, đội vận hành dễ đề nghị ngoại lệ: không đổi mật khẩu, bỏ yêu cầu xác thực hoặc giữ account của người đã nghỉ việc. Những ngoại lệ này kéo dài một thiết kế sai và tạo thêm điểm khó kiểm soát.
+When that happens, operations teams easily request exceptions: skip password rotation, disable authentication requirements, or keep a departed employee's account active. Those exceptions prolong a flawed design and create additional hard-to-control exposure points.
 
-### 5.3. Log mất khả năng phân biệt nguồn hành động
+### 5.3. Logs lose the ability to distinguish action sources
 
-Nếu cùng account thực hiện truy vấn từ laptop và tác vụ đêm, log chỉ ghi username sẽ không đủ để quy trách nhiệm.
+If the same account runs queries from a laptop and a nightly job, logs recording only the username will be insufficient to assign accountability.
 
-Địa chỉ IP hoặc giờ chạy hỗ trợ điều tra nhưng không thay thế danh tính tách biệt. Proxy, máy dùng chung, failover và truy cập từ xa có thể làm những dấu hiệu đó không còn rõ ràng.
+IP addresses or execution times aid investigation, but do not replace separate identities. Proxies, shared hosts, failover, and remote access can blur those signals.
 
-### 5.4. Sự cố workload có thể lan sang quyền của con người
+### 5.4. Workload incidents can spill into human privileges
 
-Khi kẻ tấn công lấy được credential mà service sử dụng, phạm vi tác động phụ thuộc vào quyền của credential đó.
+When an attacker obtains a credential used by a service, the blast radius depends on that credential's permissions.
 
-Nếu credential thuộc account cá nhân có quyền quản trị rộng, một lỗi trong ứng dụng có thể trở thành điểm vào nhiều hệ thống khác. Tách danh tính giúp tạo ranh giới quyền; mức giảm rủi ro còn phụ thuộc vào phân quyền, bảo vệ credential và kiểm soát sử dụng.
+If the credential belongs to a personal account with broad administrative rights, an application flaw can become an entry point into many other systems. Separating identities helps establish permission boundaries; actual risk reduction also depends on authorization, credential protection, and usage controls.
 
-### 5.5. Thu hồi quyền trở thành lựa chọn khó
+### 5.5. Revocation becomes a difficult choice
 
-Nếu account vừa dùng cho service vừa dùng cho người, khóa account để xử lý nghi vấn có thể làm gián đoạn dịch vụ. Giữ account hoạt động lại có thể kéo dài rủi ro.
+If an account is used by both a service and a human, locking the account to handle a suspicion can disrupt the service. Keeping the account active can prolong risk.
 
-Danh tính tách biệt cho phép điều tra và thu hồi theo đối tượng chính xác hơn. Tuy nhiên, vẫn phải tính đến token đã phát hành, phiên đang mở và cache quyền; đổi mật khẩu hoặc khóa account không bảo đảm mọi phiên đều chấm dứt tức thì.
+Separate identities allow more precise investigation and revocation per entity. However, issued tokens, open sessions, and permission caches must still be accounted for; changing a password or locking an account does not guarantee all sessions terminate immediately.
 
-## 6. Service account đúng nghĩa cần có gì?
+## 6. What does a proper service account need?
 
-Một tên bắt đầu bằng `svc_` chỉ là quy ước nhận diện. Để trở thành danh tính được quản trị, service account cần có hồ sơ tối thiểu:
+A name starting with `svc_` is only an identification convention. To become a governed identity, a service account needs a minimum record:
 
-| Thuộc tính | Câu hỏi phải trả lời |
+| Attribute | Question to answer |
 | --- | --- |
-| Workload sử dụng | Account phục vụ ứng dụng hoặc tác vụ nào? |
-| Môi trường | Dùng ở development, test hay production? |
-| Chủ sở hữu | Đội nào chịu trách nhiệm và ai là đầu mối dự phòng? |
-| Chủ tài nguyên | Ai có quyền phê duyệt truy cập hệ thống đích? |
-| Phạm vi quyền | Được làm gì, trên tài nguyên nào, vì lý do nào? |
-| Cơ chế xác thực | Dùng danh tính nền tảng, chứng thư, token hay secret? |
-| Nơi chạy hợp lệ | Workload được xác thực từ nền tảng hoặc ngữ cảnh nào? |
-| Quản lý vòng đời | Ai tạo, rà soát, đổi quyền, xoay credential và thu hồi? |
-| Quan sát và bằng chứng | Log nào chứng minh account được sử dụng đúng mục đích? |
+| Consuming workload | Which application or task does the account serve? |
+| Environment | Used in development, test, or production? |
+| Owner | Which team is accountable and who is the backup contact? |
+| Resource owner | Who has authority to approve access to target systems? |
+| Permission scope | What can it do, on which resources, and why? |
+| Authentication mechanism | Platform identity, certificate, token, or secret? |
+| Valid execution context | From which platform or context may the workload authenticate? |
+| Lifecycle management | Who creates, reviews, updates permissions, rotates credentials, and revokes? |
+| Observability and evidence | Which logs prove the account is used for its intended purpose? |
 
-Chủ sở hữu phải có thể được bàn giao khi nhân sự thay đổi. Hồ sơ “người sở hữu là anh A” mà không có đội chịu trách nhiệm và quy trình tiếp quản vẫn tạo phụ thuộc cá nhân.
+Ownership must be transferable when staff change. A record saying “owner is Person A” without an accountable team and takeover process still creates individual dependency.
 
-Ví dụ hồ sơ dưới đây là **mẫu tài liệu nội bộ**, không phải cấu hình có thể đưa trực tiếp vào một sản phẩm PAM:
+The example record below is an **internal documentation template**, not a configuration that can be loaded directly into a PAM product:
 
 ```yaml
 identity_record:
   workload: invoice-export
   environment: production
-  purpose: "Đọc hóa đơn đủ điều kiện và ghi tệp xuất theo lịch"
+  purpose: "Read eligible invoices and write scheduled export files"
   owner_team: finance-platform
   backup_team: platform-operations
   resource_approver: finance-data-owner
@@ -192,88 +192,88 @@ identity_record:
     - scheduled-review
 ```
 
-Cụm `interactive_login: prohibited-by-policy` thể hiện chủ đích quản trị. Muốn biến nó thành kiểm soát thực tế phải cấu hình phù hợp ở hệ điều hành, hệ thống đích và nền tảng danh tính.
+The `interactive_login: prohibited-by-policy` line expresses governance intent. Turning it into an actual control requires appropriate configuration across the OS, target systems, and identity platform.
 
-Không chỉ đổi tên account cá nhân hiện có thành account dịch vụ. Cách đó có thể giữ nguyên nhóm quyền thừa, credential cũ và lịch sử ủy quyền. Thông thường cần tạo principal riêng, cấp quyền có chủ đích rồi chuyển workload sang principal mới.
+Do not simply rename an existing personal account into a service account. That can preserve leftover permission groups, old credentials, and delegation history. Usually, a separate principal must be created, deliberately granted permissions, and workloads migrated to the new principal.
 
-## 7. Chọn mức tách danh tính phù hợp
+## 7. Choosing the right level of identity separation
 
-Mục tiêu là cô lập theo ranh giới cần kiểm soát, không phải tạo số account lớn nhất có thể.
+The goal is isolation along boundaries that need control, not creating the largest possible number of accounts.
 
-### 7.1. Tách người khỏi workload
+### 7.1. Separate humans from workloads
 
-Đây là ranh giới bắt buộc trong thiết kế bài học này. Người triển khai không cho service mượn credential cá nhân để chạy lâu dài.
+This is a mandatory boundary in this lesson's design. Deployers do not lend personal credentials to services for long-term execution.
 
-### 7.2. Tách môi trường
+### 7.2. Separate environments
 
-Danh tính test không nên truy cập production chỉ vì hai môi trường chạy cùng mã nguồn. Môi trường phát triển thường có phạm vi người truy cập và cách vận hành khác production.
+Test identities should not access production just because both environments run the same source code. Development environments typically have different user access scopes and operational practices from production.
 
-Nếu cùng credential được dùng ở nhiều môi trường, một sự cố ở môi trường ít được bảo vệ có thể ảnh hưởng tài nguyên nhạy cảm hơn.
+If the same credential is used across environments, an incident in a less-protected environment can impact more sensitive resources.
 
-### 7.3. Tách workload có quyền và vòng đời khác nhau
+### 7.3. Separate workloads with different permissions and lifecycles
 
-Một tác vụ xuất báo cáo không nên dùng chung account với tác vụ thay đổi cấu trúc dữ liệu.
+A report export job should not share an account with a schema migration task.
 
-Có thể tách thêm theo tenant, miền dữ liệu hoặc mức nhạy cảm khi yêu cầu cô lập đòi hỏi. Ngược lại, nhiều bản sao của cùng một workload có thể sử dụng cùng danh tính logic nếu nền tảng hỗ trợ và log vẫn phân biệt được instance thực thi.
+Further separation by tenant, data domain, or sensitivity level may be applied when isolation demands it. Conversely, multiple replicas of the same workload can use the same logical identity if the platform supports it and logs still distinguish executing instances.
 
-### 7.4. Tách triển khai khỏi runtime
+### 7.4. Separate deployment from runtime
 
-Quyền sửa cấu hình hoặc triển khai bản phát hành không đồng nghĩa với quyền mà ứng dụng cần khi chạy.
+Permissions to modify configurations or deploy releases do not equal the permissions an application needs at runtime.
 
-Runtime thường không cần quản lý tài khoản, sửa chính sách truy cập hoặc thay đổi hạ tầng. Nếu service chỉ cần đọc một view và ghi tệp xuất, credential triển khai không nên được giữ trong container sau khi triển khai.
+Runtime usually does not need to manage accounts, alter access policies, or change infrastructure. If a service only needs to read a view and write export files, deployment credentials should not remain inside the container after deployment.
 
-Việc tách này cũng giúp đội điều tra phân biệt “ai thay đổi chương trình” với “chương trình đã làm gì”.
+This separation also helps investigators distinguish “who changed the program” from “what the program did”.
 
-## 8. Chọn cơ chế xác thực cho workload
+## 8. Choosing workload authentication mechanisms
 
-Chọn theo khả năng của nền tảng và hệ thống đích, đồng thời giảm lượng credential dài hạn mà ứng dụng phải giữ.
+Choose based on platform and target system capabilities while reducing long-lived credentials the application must hold.
 
-### 8.1. Danh tính workload do nền tảng cung cấp
+### 8.1. Platform-provided workload identity
 
-Trong một số môi trường, nền tảng có thể xác nhận workload và cấp credential có thời hạn hoặc hỗ trợ liên kết danh tính với hệ thống đích.
+In some environments, the platform can attest to the workload and issue time-bound credentials or support identity federation with target systems.
 
-Thiết kế cần giới hạn rõ workload nào được nhận danh tính nào. Nếu bất kỳ pod, máy hoặc repository nào cũng có thể nhận cùng quyền production, việc loại bỏ password chưa giải quyết đúng ranh giới truy cập.
+The design must strictly restrict which workloads can receive which identities. If any pod, host, or repository can obtain the same production privileges, eliminating passwords has not properly solved access boundaries.
 
-Cần xem xét điều kiện tin cậy như môi trường, namespace, service account của nền tảng, nguồn triển khai hoặc thuộc tính tương đương mà hệ thống thực tế hỗ trợ.
+Evaluate trust conditions such as environment, namespace, platform service account, deployment source, or equivalent attributes actually enforced by the system.
 
-### 8.2. Account dịch vụ được quản lý
+### 8.2. Managed service accounts
 
-Một số nền tảng hỗ trợ account dịch vụ với cơ chế quản lý credential thay cho việc con người tự phân phối mật khẩu.
+Some platforms support service accounts with automated credential management replacing manual password distribution by humans.
 
-Lợi ích chỉ phát huy khi workload và hệ thống đích hỗ trợ đúng cơ chế đó. Vẫn phải kiểm soát máy hoặc workload được phép sử dụng danh tính và quyền mà danh tính nhận được.
+Benefits materialize only when workloads and target systems support that exact mechanism. Hosts or workloads permitted to use the identity and the permissions it receives must still be controlled.
 
-### 8.3. Secret hoặc chứng thư khi hệ thống đích yêu cầu
+### 8.3. Secrets or certificates when required by target systems
 
-Nếu phải dùng password, API key, private key hoặc chứng thư, credential phải thuộc danh tính workload và được quản lý theo vòng đời riêng.
+If passwords, API keys, private keys, or certificates must be used, credentials must belong to the workload identity and be managed under a dedicated lifecycle.
 
-Cần xác định:
+Specify:
 
-- Nơi lưu bí mật và cơ chế workload lấy bí mật.
-- Ai hoặc principal nào được đọc credential.
-- Cách ứng dụng nhận phiên bản credential mới.
-- Cách thu hồi credential cũ và xử lý phiên còn hiệu lực.
-- Cách giám sát việc đọc và sử dụng credential.
-- Quy trình xử lý khi nghi ngờ lộ bí mật.
+- Where secrets are stored and how the workload retrieves them.
+- Who or which principal is allowed to read credentials.
+- How the application receives new credential versions.
+- How old credentials are revoked and active sessions handled.
+- How credential reads and usage are monitored.
+- Procedures when secret exposure is suspected.
 
-Vault giải quyết việc lưu và phân phối bí mật khi được cấu hình đúng. Vault không tự biến password cá nhân thành credential phù hợp cho service.
+A vault solves secret storage and distribution when configured properly. A vault does not turn a personal password into an appropriate service credential.
 
-Một service lấy password của quản trị viên từ vault vẫn đang dùng danh tính quản trị viên.
+A service fetching an administrator's password from a vault is still using the administrator's identity.
 
-### 8.4. Không tự động quay về credential cá nhân
+### 8.4. Do not silently fall back to personal credentials
 
-Một lỗi thiết kế thường gặp là chuỗi xác thực có nhánh dự phòng:
+A common design flaw is an authentication chain with fallback branches:
 
 ```text
-Thử credential của workload
-    ↓ thất bại
-Thử credential trong thư mục người dùng
-    ↓ thất bại
-Thử phiên đăng nhập tương tác còn lưu
+Try workload credential
+    ↓ fails
+Try credential in user home directory
+    ↓ fails
+Try cached interactive login session
 ```
 
-Nhánh dự phòng như vậy có thể làm bài kiểm thử chạy thành công trên máy nhà phát triển nhưng thất bại trong production, hoặc làm runtime vô tình dùng quyền của người.
+Such fallback branches can make tests pass on a developer's machine yet fail in production, or cause runtime to unintentionally use human privileges.
 
-Mã giả dưới đây minh họa nguyên tắc kiểm tra; các hàm là khái niệm, không phải API của một SDK cụ thể:
+The pseudocode below illustrates the validation principle; functions are conceptual, not an API of a specific SDK:
 
 ```text
 identity = load_expected_workload_identity(runtime_configuration)
@@ -289,176 +289,176 @@ if identity.principal_id != expected_runtime_principal:
 connect_to_target_using(identity)
 ```
 
-Trong triển khai thực tế, dùng cách kiểm tra principal hoặc cấu hình ràng buộc mà nền tảng hỗ trợ. Kiểm tra ở ứng dụng là lớp bổ sung; hệ thống cấp danh tính và hệ thống đích vẫn phải thực thi ranh giới quyền.
+In real implementations, use principal checks or binding configurations supported by the platform. Application-level checks are an additional layer; the identity provider and target systems must still enforce permission boundaries.
 
-Không ghi access token, password hoặc private key vào log để chứng minh danh tính.
+Do not log access tokens, passwords, or private keys to prove identity.
 
-## 9. Ví dụ thiết kế: tác vụ xuất hóa đơn
+## 9. Design example: invoice export job
 
-Giả sử `invoice-export` chạy theo lịch, đọc hóa đơn đủ điều kiện và ghi tệp vào vùng đầu ra. Nó không cần tạo người dùng, sửa quyền, xóa dữ liệu gốc hoặc đọc toàn bộ dữ liệu tài chính.
+Suppose `invoice-export` runs on a schedule, reads eligible invoices, and writes files to an output area. It does not need to create users, modify permissions, delete source data, or read all financial data.
 
-### 9.1. Hiện trạng
-
-```text
-Người vận hành Lan
-  ├── đăng nhập bằng lan.personal
-  ├── triển khai bằng lan.personal
-  └── tác vụ đêm cũng kết nối database bằng lan.personal
-
-Database chỉ nhìn thấy: lan.personal
-```
-
-Tác vụ đêm kế thừa các quyền của Lan và phụ thuộc vào vòng đời account của Lan. Log database không phân biệt được truy vấn tương tác với truy vấn từ workload nếu thiếu bằng chứng bổ sung.
-
-### 9.2. Thiết kế đích
+### 9.1. Current state
 
 ```text
-Lan ── thay đổi / phê duyệt theo quyền cá nhân ──> Quy trình phát hành
-                                                     │
-                                                     ▼
-                                      Danh tính triển khai riêng
-                                                     │
-                                                     ▼
-                                             invoice-export
-                                                     │
-                                         Danh tính runtime riêng
-                                            ┌────────┴────────┐
-                                            ▼                 ▼
-                                     View hóa đơn       Vùng đầu ra
+Operator Lan
+  ├── logs in using lan.personal
+  ├── deploys using lan.personal
+  └── nightly job also connects to database using lan.personal
+
+Database only sees: lan.personal
 ```
 
-Bảng quyền minh họa:
+The nightly job inherits Lan's permissions and depends on Lan's account lifecycle. Database logs cannot distinguish interactive queries from workload queries without supplemental evidence.
 
-| Danh tính | Được phép | Không có trong quyền mặc định |
+### 9.2. Target design
+
+```text
+Lan ── changes / approves per personal permissions ──> Release workflow
+                                                             │
+                                                             ▼
+                                              Dedicated deploy identity
+                                                             │
+                                                             ▼
+                                                     invoice-export
+                                                             │
+                                                 Dedicated runtime identity
+                                                    ┌────────┴────────┐
+                                                    ▼                 ▼
+                                              Invoice view       Output area
+```
+
+Illustrative permission table:
+
+| Identity | Permitted | Not in default permissions |
 | --- | --- | --- |
-| Người vận hành | Xem trạng thái, yêu cầu chạy lại theo quy trình | Dùng credential runtime để đăng nhập tùy ý |
-| Danh tính triển khai | Cập nhật đúng thành phần ứng dụng | Đọc dữ liệu hóa đơn chỉ vì có quyền triển khai |
-| Danh tính runtime | Đọc view đã duyệt, tạo tệp ở vùng đầu ra được chỉ định | Sửa schema, quản lý account, cấp quyền |
-| Danh tính điều tra tạm thời | Thao tác theo phê duyệt và thời hạn sự cố | Giữ quyền quản trị vô thời hạn |
+| Operator | View status, request reruns per process | Use runtime credentials for arbitrary logins |
+| Deploy identity | Update the specific application component | Read invoice data merely because of deploy rights |
+| Runtime identity | Read approved view, create files in designated output area | Alter schemas, manage accounts, grant permissions |
+| Temporary investigation identity | Operate per incident approval and time limit | Retain administrative privileges indefinitely |
 
-Tên view và vùng đầu ra phải ánh xạ sang cơ chế phân quyền thực tế của hệ thống đích. Nếu kho lưu trữ cần thao tác bổ sung để hoàn tất ghi tệp, đội triển khai phải xác minh chính xác những thao tác đó rồi cấp quyền tương ứng.
+View names and output areas must map to actual authorization mechanisms of the target system. If storage requires additional operations to finalize file writes, the implementation team must verify those exact operations and grant corresponding permissions.
 
-Không chỉ cấp quyền trên tài liệu rồi giả định hệ thống đã giới hạn đúng.
+Do not merely grant permissions on paper and assume the system has constrained them properly.
 
-### 9.3. Lưu ý về quyền triển khai
+### 9.3. Note on deployment permissions
 
-Một principal có thể sửa mã nguồn hoặc cấu hình đang chạy có khả năng làm workload sử dụng quyền runtime theo cách khác.
+A principal that can modify running source code or configuration has the potential to make the workload use runtime permissions differently.
 
-Vì vậy, tách principal triển khai và runtime là cần thiết nhưng chưa đủ. Cần kiểm soát nguồn bản phát hành, phê duyệt thay đổi, quyền sửa tham số danh tính và khả năng đưa mã tùy ý vào production.
+Therefore, separating deploy and runtime principals is necessary but insufficient. Control release sources, change approvals, rights to edit identity parameters, and ability to push arbitrary code into production.
 
-Không được kết luận rằng “pipeline không có quyền đọc database” đồng nghĩa với “người sửa pipeline hoàn toàn không thể tác động đến dữ liệu”.
+Do not conclude that “the pipeline has no database read permission” means “someone editing the pipeline cannot affect data at all”.
 
-## 10. Chuyển đổi service đang dùng account người
+## 10. Migrating a service using a human account
 
-Chuyển đổi cần thực hiện theo từng phụ thuộc và có cửa sổ quan sát. Không khóa account cá nhân ngay sau khi tạo được một account mới.
+Migration must be executed dependency-by-dependency with an observation window. Do not lock the personal account immediately after creating a new account.
 
-### Bước 1: Lập danh sách điểm sử dụng
+### Step 1: List usage points
 
-Với từng workload, ghi nhận:
+For each workload, record:
 
-- Máy, container, service hoặc bộ lập lịch nơi nó chạy.
-- Hệ thống đích và hành động thực sự cần.
-- Principal hiện tại mà hệ thống đích ghi nhận.
-- Nguồn credential và đường nạp credential.
-- Lịch chạy, retry, job ít chạy và tiến trình phụ.
-- Chủ sở hữu nghiệp vụ, chủ kỹ thuật và chủ tài nguyên.
-- Hành vi khi mất xác thực hoặc mất quyền.
+- Host, container, service, or scheduler where it runs.
+- Target systems and actions actually required.
+- Current principal recorded by target systems.
+- Credential source and credential loading path.
+- Run schedule, retries, infrequent jobs, and sub-processes.
+- Business owner, technical owner, and resource owner.
+- Behavior when authentication or permissions are lost.
 
-Bao gồm cả đường xử lý lỗi, tiến trình dọn dẹp, script hỗ trợ và tác vụ chạy theo tháng hoặc quý. Một phụ thuộc ít hoạt động vẫn có thể gây sự cố sau thời điểm chuyển đổi.
+Include error-handling paths, cleanup processes, helper scripts, and monthly or quarterly jobs. An infrequent dependency can still cause incidents after cutover.
 
-Khi thu thập, ưu tiên metadata về vị trí và loại credential. Không chép password hoặc token vào bảng kiểm kê hay ticket.
+When collecting, prioritize metadata on credential location and type. Do not copy passwords or tokens into inventory sheets or tickets.
 
-### Bước 2: Xác nhận account nguồn có phải account người không
+### Step 2: Confirm whether the source account is a human account
 
-Kiểm tra vòng đời và cách quản trị account, không chỉ tên.
+Check the account's lifecycle and governance, not just its name.
 
-Một account tên `batch-admin` nhưng do một người tự tạo, dùng tương tác hằng ngày và giữ token riêng vẫn có thể mang đầy đủ vấn đề của account cá nhân.
+An account named `batch-admin` created manually by an individual, used interactively every day, and holding personal tokens may still carry all the issues of a personal account.
 
-Ngược lại, một danh tính có tên lịch sử khó hiểu có thể đã được quản trị như account workload. Trường hợp đó cần làm rõ hồ sơ và quyền trước khi quyết định tạo mới.
+Conversely, an identity with a cryptic legacy name might already be governed as a workload account. In that case, clarify records and permissions before deciding to create a new one.
 
-### Bước 3: Thiết kế quyền và danh tính đích
+### Step 3: Design target permissions and identity
 
-Tách yêu cầu thành hành động cụ thể trên tài nguyên cụ thể.
+Break requirements down into specific actions on specific resources.
 
-Ví dụ, “cần quyền database” chưa đủ rõ. Có thể yêu cầu thực là “đọc các cột đã được duyệt từ view xuất hóa đơn ở production”. Chủ tài nguyên phải xác nhận phạm vi này.
+For example, “needs database access” is not specific enough. The actual requirement might be “read approved columns from the invoice export view in production”. The resource owner must confirm this scope.
 
-Tạo principal workload mới khi cần. Không sao chép toàn bộ nhóm quyền của người sang principal mới và gọi đó là least privilege.
+Create a new workload principal when needed. Do not copy all of a human's permission groups to the new principal and call it least privilege.
 
-### Bước 4: Thiết lập đường cấp credential
+### Step 4: Establish credential delivery path
 
-Cấu hình nguồn danh tính hoặc kho bí mật phù hợp; giới hạn workload nào được sử dụng.
+Configure the appropriate identity source or secret store; restrict which workloads can use it.
 
-Nếu hệ thống dùng secret, tạo credential mới cho principal mới thay vì dùng lại giá trị bí mật của account cá nhân. Nếu có certificate hoặc trust relationship, kiểm tra ràng buộc với đúng workload và môi trường.
+If the system uses secrets, generate a new credential for the new principal rather than reusing the personal account's secret value. If certificates or trust relationships exist, verify bindings to the exact workload and environment.
 
-Cập nhật cấu hình để đường lấy credential rõ ràng và không còn nhánh dự phòng về phiên của người.
+Update configuration so the credential retrieval path is explicit and no longer has a fallback branch to human sessions.
 
-### Bước 5: Kiểm thử chức năng và ranh giới quyền
+### Step 5: Test functionality and permission boundaries
 
-Thử đường thành công lẫn đường bị từ chối trong môi trường được phép:
+Test both allowed and denied paths in an authorized environment:
 
-- Workload hoàn tất nghiệp vụ tối thiểu.
-- Workload không đọc hoặc sửa tài nguyên ngoài phạm vi.
-- Workload vẫn chạy khi không có phiên tương tác của người.
-- Workload không tiếp tục bằng credential cá nhân khi danh tính đích bị thiếu.
-- Log hệ thống đích ghi nhận principal mới.
-- Retry không che giấu lỗi xác thực hoặc tạo vòng lặp gây quá tải.
+- Workload completes minimum business functionality.
+- Workload cannot read or modify out-of-scope resources.
+- Workload still runs without an interactive human session.
+- Workload does not continue using personal credentials when the target identity is missing.
+- Target system logs record the new principal.
+- Retries do not mask authentication errors or create overload loops.
 
-Nếu tác vụ tạo tác động bên ngoài như chuyển tiền, gửi email hoặc phát hành hóa đơn, không chạy song song hai phiên bản chỉ để so sánh. Dùng môi trường thử nghiệm, chế độ đối chiếu không tạo tác động hoặc kế hoạch chuyển đổi có kiểm soát trùng lặp.
+If the task produces external side effects like transferring funds, sending emails, or issuing invoices, do not run two versions in parallel merely to compare. Use a test environment, dry-run reconciliation mode, or a duplicate-controlled cutover plan.
 
-### Bước 6: Chuyển đổi có kiểm soát
+### Step 6: Controlled cutover
 
-Chọn cửa sổ phù hợp với lịch chạy và mức ảnh hưởng. Ghi lại:
+Select a window suited to run schedules and impact level. Record:
 
-- Thời điểm chuyển và người chịu trách nhiệm.
-- Phiên bản cấu hình trước và sau.
-- Principal mới dự kiến xuất hiện ở hệ thống đích.
-- Điều kiện xác định thành công.
-- Điều kiện và cách quay lui.
-- Cách xử lý job đang chạy, connection pool và credential cache.
+- Cutover time and accountable person.
+- Configuration versions before and after.
+- New principal expected to appear in target systems.
+- Success criteria.
+- Rollback conditions and procedure.
+- How to handle running jobs, connection pools, and credential caches.
 
-Quay lui phải phục hồi một trạng thái đã được phê duyệt và ghi nhận. Nếu sự cố bắt nguồn từ credential cũ bị lộ, quay lại dùng credential đó không phải phương án khôi phục phù hợp.
+Rollback must restore an approved, documented state. If the effort originated from a compromised old credential, rolling back to that credential is not an appropriate recovery option.
 
-Với job có khóa, hàng đợi hoặc tác dụng phụ, phải kiểm tra cơ chế bảo đảm chỉ một lượt thực thi hợp lệ khi chuyển phiên bản. Đổi principal có thể làm thay đổi quyền trên file khóa, vùng tạm hoặc checkpoint.
+For jobs with locks, queues, or side effects, verify mechanisms ensuring only one valid execution occurs during version transition. Changing principals can alter permissions on lock files, temp areas, or checkpoints.
 
-### Bước 7: Loại bỏ phụ thuộc cũ
+### Step 7: Remove old dependencies
 
-Sau khi có bằng chứng vận hành đủ theo lịch chạy:
+After sufficient operational evidence across run schedules:
 
-- Xóa tham chiếu credential cũ khỏi cấu hình và hệ thống phân phối.
-- Thu hồi token, grant hoặc quyền từng được cấp riêng để workload dùng account người.
-- Xử lý bản sao secret còn trong cấu hình cũ, bản sao lưu vận hành hoặc nơi lưu khác theo quy trình của tổ chức.
-- Kiểm tra truy cập còn lại từ principal cũ.
-- Cập nhật hồ sơ sở hữu và hướng dẫn vận hành.
+- Remove old credential references from configurations and distribution systems.
+- Revoke tokens, grants, or permissions specifically granted so the workload could use the human account.
+- Handle leftover secret copies in old configurations, operational backups, or other stores per organizational process.
+- Check for remaining access from the old principal.
+- Update ownership records and runbooks.
 
-Không xóa hoặc khóa toàn bộ account người nếu account đó vẫn phục vụ công việc hợp lệ khác. Phạm vi thu hồi phải nhắm đúng credential và quyền phụ thuộc của workload; việc xử lý account nhân sự tuân theo quy trình riêng.
+Do not delete or lock the entire human account if that account still serves other legitimate duties. Revocation scope must target the workload's dependent credentials and permissions; personnel account handling follows a separate process.
 
-Nếu credential cá nhân từng được nhúng trong mã nguồn hoặc phát tán, cần xử lý như khả năng lộ credential: thu hồi hoặc thay credential liên quan và rà soát phạm vi. Chỉ xóa một dòng khỏi phiên bản cấu hình hiện tại không làm các bản sao cũ mất hiệu lực.
+If personal credentials were ever embedded in source code or dispersed, treat it as potential credential exposure: revoke or rotate relevant credentials and review scope. Simply deleting a line from the current config version does not invalidate old copies.
 
-## 11. Kiểm chứng “không còn phụ thuộc vào người”
+## 11. Verifying “no remaining human dependency”
 
-Một service chạy thành công một lần chưa đủ để chứng minh đã tách danh tính.
+A service running successfully once is insufficient to prove identity separation.
 
-Bộ kiểm thử dưới đây là các tiêu chí thiết kế. Chọn phạm vi thử nghiệm đã được phê duyệt; không khóa account production của người khác để thử tùy ý.
+The test suite below represents design criteria. Choose an approved test scope; do not arbitrarily lock someone else's production account to test.
 
-| Kiểm tra | Kết quả mong đợi | Bằng chứng |
+| Check | Expected outcome | Evidence |
 | --- | --- | --- |
-| Không có phiên đăng nhập cá nhân trên runtime thử nghiệm | Workload vẫn xác thực bằng danh tính đích | Cấu hình nguồn danh tính và log principal ở hệ thống đích |
-| Không cấp credential workload | Tác vụ báo lỗi rõ hoặc áp dụng chính sách lỗi đã duyệt | Log lỗi không chứa secret, không có lần truy cập bằng account người |
-| Đổi quyền của người triển khai trong môi trường thử nghiệm | Không tự làm thay đổi quyền runtime đã thiết kế | So sánh principal và kết quả kiểm thử quyền |
-| Thử thao tác ngoài phạm vi | Hệ thống đích từ chối | Sự kiện từ chối có principal và tài nguyên |
-| Thu hồi quyền workload trong môi trường thử nghiệm | Truy cập bị chặn theo đặc tính hiệu lực của hệ thống | Thời điểm thu hồi, hết hiệu lực token/phiên và kết quả truy cập |
-| Chạy lại sau khởi động mới | Không cần người đăng nhập trước | Kết quả chạy từ runtime mới, không có cache credential cá nhân |
-| Chuyển người sở hữu theo quy trình | Dịch vụ vẫn vận hành và hồ sơ được bàn giao | Hồ sơ sở hữu cùng bằng chứng vận hành |
+| No personal login session on test runtime | Workload still authenticates with target identity | Identity source config and principal logs on target system |
+| Workload credential not provisioned | Task reports clear error or applies approved failure policy | Error logs without secrets, no access attempts using human account |
+| Change deployer's permissions in test environment | Does not automatically alter designed runtime permissions | Principal comparison and permission test results |
+| Attempt out-of-scope operation | Target system denies | Denial event showing principal and resource |
+| Revoke workload permissions in test environment | Access blocked per system's enforcement characteristics | Revocation timestamp, token/session expiry, and access result |
+| Rerun after fresh startup | No prior human login required | Execution results from fresh runtime, no personal credential cache |
+| Transfer owner per process | Service stays operational and records hand over | Ownership record with operational evidence |
 
-Khi đánh giá phép thử thu hồi, ghi rõ có token tự chứa, phiên dài hạn, connection pool hay cache quyền hay không. Phải biết cơ chế nào làm quyền mất hiệu lực và giới hạn thời gian nào được chấp nhận.
+When evaluating revocation tests, note whether self-contained tokens, long-lived sessions, connection pools, or permission caches exist. You must know which mechanism invalidates permissions and what time delay is acceptable.
 
-Nếu workload dùng ủy quyền thay mặt người dùng, kỳ vọng khác với workload tổ chức độc lập: thu hồi quyền ủy quyền của người dùng có thể phải khiến tác vụ liên quan dừng. Điều cần chứng minh là hành vi đúng mô hình đã thiết kế, không phải mọi tác vụ đều phải sống độc lập với mọi người dùng.
+If the workload uses on-behalf-of delegation, expectations differ from an independent organizational workload: revoking a user's delegation may require related tasks to stop. What must be proven is behavior matching the designed model, not that every task must survive independently of every user.
 
-## 12. Log và bằng chứng cần giữ
+## 12. Logs and evidence to retain
 
-Log tốt giúp nối chuỗi “ai thay đổi → workload nào chạy → principal nào truy cập → tài nguyên nào bị tác động”.
+Good logs connect the chain “who changed → which workload ran → which principal accessed → which resource was affected”.
 
-Ví dụ sự kiện dưới đây là cấu trúc minh họa, không phải schema bắt buộc:
+The event example below is an illustrative structure, not a mandatory schema:
 
 ```json
 {
@@ -474,107 +474,107 @@ Ví dụ sự kiện dưới đây là cấu trúc minh họa, không phải sch
 }
 ```
 
-Với hành động do người yêu cầu, có thể ghi thêm định danh người khởi tạo ở trường riêng theo chính sách dữ liệu và cơ chế tin cậy của hệ thống.
+For user-requested actions, the initiator's identity may be recorded in a separate field per data policy and system trust mechanisms.
 
-Không lấy một chuỗi `requested_by` do client tự gửi rồi coi đó là bằng chứng xác thực. Cần gắn thông tin tác nhân với ngữ cảnh đã được xác thực ở ranh giới nhận yêu cầu.
+Do not take a client-supplied `requested_by` string and treat it as verified proof. Bind actor information to an authenticated context at the request ingress boundary.
 
-Ngoài log ứng dụng, giữ bằng chứng từ hệ thống danh tính và hệ thống đích khi có thể. Một ứng dụng bị xâm nhập có thể ghi sai thông tin về chính nó.
+Beyond application logs, retain evidence from the identity system and target systems when possible. A compromised application can log false information about itself.
 
-Không đưa các giá trị sau vào log, ticket hoặc ảnh chụp bằng chứng:
+Do not place the following values into logs, tickets, or evidence screenshots:
 
-- Password hoặc private key.
-- Access token, refresh token và session cookie.
-- Chuỗi kết nối có credential.
-- Toàn bộ bản ghi secret từ vault.
+- Passwords or private keys.
+- Access tokens, refresh tokens, and session cookies.
+- Connection strings containing credentials.
+- Full secret records from the vault.
 
-Định danh principal, phiên bản credential không bí mật, thời điểm và mã sự kiện thường hữu ích hơn việc thu thập chính giá trị bí mật.
+Principal identifiers, non-secret credential versions, timestamps, and event codes are usually more useful than collecting raw secret values.
 
-## 13. Các nhầm lẫn thường gặp
+## 13. Common misconceptions
 
-### “Đã lưu password trong vault nên account cá nhân dùng cho service cũng được”
+### “The password is stored in the vault, so using a personal account for the service is fine”
 
-Vault cải thiện cách bảo vệ và phân phối password; principal đích vẫn là người đó. Vòng đời, quyền và log vẫn bị trộn.
+A vault improves password protection and distribution; the target principal is still that human. Lifecycles, permissions, and logs remain mixed.
 
-Cần chuyển sang danh tính workload phù hợp, rồi quản lý credential của danh tính ấy.
+Migrate to an appropriate workload identity, then manage that identity's credentials.
 
-### “Tạo một account service toàn quyền để mọi ứng dụng dùng chung”
+### “Create one all-powerful service account for all applications to share”
 
-Đây là thay phụ thuộc một người bằng phụ thuộc một danh tính dùng chung có phạm vi quá rộng.
+This replaces dependency on one person with dependency on an overly broad shared identity.
 
-Khi account bị lộ hoặc bị khóa, nhiều workload cùng bị ảnh hưởng. Khi audit, khó gắn hành động với workload cụ thể. Cần tách theo ranh giới quyền, môi trường và vòng đời thực tế.
+When the account is compromised or locked, multiple workloads are affected together. During audits, it is hard to tie actions to specific workloads. Separate by actual permission boundaries, environments, and lifecycles.
 
-### “Account bị cấm đăng nhập tương tác thì đã đủ an toàn”
+### “An account prohibited from interactive login is already secure enough”
 
-Cấm đăng nhập tương tác là một kiểm soát, không phải toàn bộ thiết kế. API key hoặc password của account vẫn có thể bị dùng từ nơi khác nếu hệ thống đích và điều kiện xác thực cho phép.
+Prohibiting interactive login is one control, not the entire design. The account's API keys or passwords can still be used elsewhere if target systems and authentication conditions permit.
 
-Cần kiểm soát nguồn sử dụng, quyền trên tài nguyên và credential.
+Control usage sources, resource permissions, and credentials.
 
-### “Service account bắt buộc phải có quyền quản trị”
+### “Service accounts must have administrative rights”
 
-Service account mô tả đối tượng sử dụng danh tính, không mô tả mức đặc quyền. Nhiều service chỉ cần quyền nghiệp vụ hẹp.
+Service account describes who uses the identity, not the privilege level. Many services only need narrow business permissions.
 
-Nếu workload thật sự cần thao tác quản trị, hãy cấp phạm vi nhỏ nhất có thể và xem xét giới hạn thời gian, phê duyệt hoặc thành phần thực thi chuyên trách tùy khả năng hệ thống.
+If a workload genuinely needs administrative operations, grant the smallest possible scope and consider time limits, approvals, or dedicated execution components depending on system capabilities.
 
-### “Cứ cho service dùng MFA của nhân viên là đúng”
+### “Just have the service use the employee's MFA”
 
-Workload không nên phụ thuộc vào việc một người chấp nhận yêu cầu xác thực lặp lại để chạy tác vụ định kỳ.
+Workloads should not depend on a human approving repeated authentication prompts to run scheduled tasks.
 
-Cần chọn cơ chế xác thực dành cho máy. Đối với người quản trị việc tạo và sử dụng danh tính workload, vẫn áp dụng kiểm soát xác thực và nâng quyền phù hợp.
+Select machine-oriented authentication mechanisms. For humans managing workload identity creation and use, continue applying appropriate authentication and privilege elevation controls.
 
-### “Người vận hành cần sửa sự cố nên phải biết password runtime”
+### “Operators need to know the runtime password to fix incidents”
 
-Quyền vận hành không mặc nhiên đồng nghĩa với quyền lấy credential ứng dụng.
+Operational authority does not implicitly equal permission to retrieve application credentials.
 
-Ưu tiên thao tác quản trị qua danh tính cá nhân, đường truy cập được kiểm soát và phạm vi được phê duyệt. Nếu có tình huống bắt buộc tiếp cận credential runtime, phải ghi nhận mục đích, người thực hiện, thời hạn và xử lý credential sau sử dụng theo chính sách.
+Prefer administrative actions via personal identities, controlled access paths, and approved scope. If an exceptional situation forces accessing runtime credentials, record the purpose, actor, deadline, and post-use credential handling per policy.
 
-Không dùng account service như tài khoản đăng nhập chung cho đội.
+Do not use service accounts as shared login accounts for the team.
 
-## 14. Tình huống thực hành
+## 14. Practical scenario
 
-Đội tài chính có job `settlement-summary` chạy lúc cuối ngày. Job chạy dưới user cá nhân trên một máy chủ và lấy token API từ thư mục người dùng. Người tạo job sắp chuyển nhóm.
+The finance team has a `settlement-summary` job running at end of day. The job runs under a personal user on a server and reads an API token from the user's directory. The job creator is about to transfer teams.
 
-Job thực hiện ba việc:
+The job performs three tasks:
 
-1. Đọc giao dịch đã chốt.
-2. Ghi báo cáo vào vùng lưu trữ của đội tài chính.
-3. Gửi thông báo hoàn tất qua một tích hợp.
+1. Read finalized transactions.
+2. Write reports to the finance team's storage area.
+3. Send completion notifications via an integration.
 
-Token hiện tại thuộc người tạo job và có thêm quyền quản lý cấu hình tích hợp. Một script dọn dẹp theo tuần cũng dùng cùng token.
+The current token belongs to the job creator and also has permission to manage integration configurations. A weekly cleanup script also uses the same token.
 
-### Yêu cầu phân tích
+### Analysis requirements
 
-- Xác định các ranh giới danh tính đang bị trộn.
-- Đề xuất danh tính hệ điều hành và danh tính truy cập từng hệ thống đích.
-- Chỉ ra quyền nào không nên chuyển sang runtime mới.
-- Lập kế hoạch chuyển đổi có tính đến script chạy theo tuần.
-- Xác định bằng chứng chứng minh job không dùng token cá nhân.
-- Mô tả cách xử lý nếu hệ thống thông báo chỉ hỗ trợ token gắn với người dùng.
+- Identify which identity boundaries are currently mixed.
+- Propose OS identities and access identities for each target system.
+- Point out which permissions should not be migrated to the new runtime.
+- Plan a migration accounting for the weekly script.
+- Define evidence proving the job does not use personal tokens.
+- Describe how to handle the case where the notification system only supports user-bound tokens.
 
-### Hướng giải thích
+### Explanation guide
 
-Trước hết, cần tách người tạo job khỏi principal chạy tiến trình và khỏi principal gọi API. Quyền quản lý cấu hình tích hợp không thuộc chức năng gửi thông báo nên không được sao chép mặc định.
+First, separate the job creator from the process-running principal and from the API-calling principal. Permission to manage integration configurations does not belong to sending notifications and must not be copied by default.
 
-Có thể sử dụng một danh tính runtime cho cùng workload nếu cơ chế xác thực và các ranh giới quyền cho phép; cũng có thể cần nhiều principal đích do mỗi hệ thống có mô hình danh tính riêng. Điều quan trọng là các principal ấy đều được gắn với workload, môi trường và chủ sở hữu rõ ràng.
+One runtime identity may be used for the same workload if authentication mechanisms and permission boundaries allow; multiple target principals may also be needed because each system has its own identity model. Crucially, those principals must all tie clearly to the workload, environment, and owner.
 
-Script dọn dẹp phải được phân tích riêng về phạm vi xóa và vòng đời. Không mặc định chuyển quyền xóa sang job xuất báo cáo nếu chức năng này có thể tách biệt.
+The cleanup script must be analyzed separately regarding deletion scope and lifecycle. Do not implicitly carry deletion rights into the reporting job if those functions can be separated.
 
-Nếu hệ thống thông báo chỉ hỗ trợ token người dùng, cần xác minh các lựa chọn tích hợp được hệ thống hỗ trợ và làm rõ luồng ủy quyền. Có thể cần thay đổi tích hợp hoặc chấp nhận một ngoại lệ được quản trị trong thời gian chuyển đổi. Không tự tạo một account “người giả” và tuyên bố đã có danh tính workload được hỗ trợ.
+If the notification system only supports user tokens, verify integration options supported by the system and clarify the authorization flow. Changing the integration or accepting a governed transitional exception may be necessary. Do not fabricate a “fake human” account and claim you have a supported workload identity.
 
-Ngoại lệ phải ghi nhận hạn chế kỹ thuật, phạm vi, chủ sở hữu, thời hạn xem xét và kế hoạch xử lý. Nó không xóa rủi ro hay thay thế nhu cầu chuyển sang mô hình phù hợp.
+Exceptions must document technical limitations, scope, owner, review deadline, and remediation plan. They neither remove risk nor replace the need to move to an appropriate model.
 
-Bằng chứng cần nối được cấu hình đã triển khai, nguồn cấp credential, principal xuất hiện ở hệ thống đích và kết quả chạy qua các chu kỳ liên quan. Không lấy việc job chạy thành công khi người tạo vẫn đang đăng nhập làm kết luận cuối cùng.
+Evidence must connect deployed configuration, credential source, principal appearing in target systems, and execution results across relevant cycles. Do not take the job succeeding while the creator is still logged in as final proof.
 
-## 15. Tiêu chí hoàn thành một lần chuyển đổi
+## 15. Completion criteria for a migration
 
-Một lần chuyển đổi đạt yêu cầu khi có thể trả lời rõ các điểm sau:
+A migration meets requirements when it clearly satisfies the following points:
 
-- Workload có danh tính thực thi phù hợp với từng hệ thống đích và không còn mượn credential cá nhân ngoài luồng ủy quyền đã thiết kế.
-- Danh tính và quyền được tách theo môi trường, phạm vi nhiệm vụ và vòng đời cần kiểm soát.
-- Chủ sở hữu và người phê duyệt tài nguyên được ghi nhận, có cơ chế bàn giao.
-- Runtime không âm thầm sử dụng credential cá nhân làm dự phòng.
-- Credential được cấp, lưu, thay thế và thu hồi theo quy trình của danh tính workload.
-- Kiểm thử đã bao phủ cả chức năng, từ chối quyền ngoài phạm vi và các phụ thuộc ít chạy.
-- Log phân biệt được người thay đổi, tác nhân khởi tạo và principal thực thi.
-- Tham chiếu và quyền cũ phục vụ workload đã được xử lý, với bằng chứng đủ để kiểm tra lại.
+- The workload has an execution identity suited to each target system and no longer borrows personal credentials outside designed delegation flows.
+- Identities and permissions are separated by environment, duty scope, and controllable lifecycle.
+- Owners and resource approvers are documented, with a handoff mechanism.
+- Runtime does not silently use personal credentials as a fallback.
+- Credentials are issued, stored, rotated, and revoked per workload identity workflows.
+- Testing covers functionality, denial of out-of-scope permissions, and infrequent dependencies.
+- Logs distinguish changers, initiating actors, and executing principals.
+- Old references and permissions serving the workload have been cleaned up, with sufficient audit evidence.
 
-Tách account người khỏi service tạo nền tảng cho least privilege, quản lý credential, giám sát và ứng phó sự cố. Giá trị của việc tách nằm ở ranh giới danh tính có thể kiểm chứng: con người chịu trách nhiệm bằng danh tính cá nhân, còn workload thực thi bằng quyền được cấp cho đúng nhiệm vụ của nó.
+Separating human accounts from services lays the foundation for least privilege, credential management, monitoring, and incident response. The value of separation lies in verifiable identity boundaries: humans are accountable via personal identities, while workloads execute using permissions granted for their exact tasks.

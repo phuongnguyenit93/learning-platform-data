@@ -1,286 +1,286 @@
-# Approval record trong Release Assurance: Hồ sơ phê duyệt phát hành có thể kiểm chứng
+# Approval Record in Release Assurance: Verifiable Release Authorization Records
 
-Một đội sản phẩm chuẩn bị triển khai phiên bản mới của dịch vụ thanh toán. Pipeline CI/CD hiển thị màu xanh; một quản lý nhắn trong nhóm chat “OK, release đi”. Sau đó, một lỗ hổng phân quyền xuất hiện ở production. Nhóm audit hỏi: **Ai đã phê duyệt đúng bản build được triển khai? Người duyệt đã nhìn thấy kết quả kiểm thử bảo mật nào? Ngoại lệ nào được chấp nhận? Quyết định có còn hiệu lực khi cấu hình và artifact thay đổi?** Một tin nhắn “OK” không tự trả lời được những câu hỏi này.
+A product team prepares to deploy a new version of a payment service. The CI/CD pipeline shows green; a manager messages in chat, “OK, release it.” Later, an authorization flaw surfaces in production. Auditors ask: **Who approved the exact build that was deployed? Which security test results did the approver inspect? Which exceptions were accepted? Did the decision remain valid when configurations and artifacts changed?** An “OK” message cannot answer these questions.
 
-**Approval record** (hồ sơ phê duyệt) trong release assurance là **bản ghi có thể truy vết về một quyết định cho phép, từ chối hoặc yêu cầu bổ sung điều kiện trước khi một phiên bản phần mềm/cấu hình được phát hành tới phạm vi xác định**. Nó liên kết danh tính và thẩm quyền của người ra quyết định với **đúng release candidate, môi trường mục tiêu, các điều kiện kiểm soát, bằng chứng được review, rủi ro còn lại, thời hạn hiệu lực và dấu vết thay đổi quyết định**.
+An **approval record** in release assurance is a **traceable record of a decision to authorize, reject, or require additional conditions before a software or configuration version is released to a defined scope**. It binds the decision-maker's identity and authority to the **exact release candidate, target environment, control conditions, reviewed evidence, residual risks, validity period, and decision change trail**.
 
-Trong chương **Release assurance** của module **SECURITY_SECURITY_ASSURANCE**, approval record không phải giấy chứng nhận “sản phẩm hoàn toàn an toàn”. Đây là một mắt xích của **security assurance dựa trên bằng chứng**, liên kết rủi ro và yêu cầu bảo mật với các security controls, kiểm thử, audit, remediation, release gates và giám sát sau phát hành. Một approval record tốt phải cho phép người khác tái dựng **đã quyết định điều gì, căn cứ vào đâu và giới hạn quyết định ở đâu**.
+In the **Release assurance** chapter of the **SECURITY_SECURITY_ASSURANCE** module, an approval record is not a certificate that “the product is completely secure”. It is a link in **evidence-based security assurance**, connecting risks and security requirements to security controls, testing, audits, remediation, release gates, and post-release monitoring. A strong approval record enables anyone to reconstruct **what was decided, on what basis, and where the decision's boundaries lie**.
 
-Sau bài học, người học có thể xây dựng approval record đúng phạm vi, phân quyền người duyệt, ràng buộc quyết định với artifact bất biến và kết quả kiểm thử, đánh giá GO/NO-GO, xử lý conditional release, tái phê duyệt khi thay đổi, bảo vệ dấu vết audit và sử dụng hồ sơ trong điều tra, kiểm toán và cải tiến quy trình phát hành.
+After this lesson, learners can construct properly scoped approval records, assign approver authorities, bind decisions to immutable artifacts and test results, evaluate GO/NO-GO, handle conditional releases, manage re-approvals upon changes, protect audit trails, and use records in investigations, audits, and release-process improvements.
 
-## 1. Approval record thực chất chứng minh điều gì?
+## 1. What Does an Approval Record Actually Prove?
 
-Approval record có giá trị khi làm rõ **quyết định quản trị** dựa trên trạng thái kỹ thuật đã được xác minh. Nó không thay thế kiểm thử, deployment log hay retest sau phát hành.
+An approval record has value when it clarifies a **governance decision** grounded in verified technical state. It does not replace testing, deployment logs, or post-release retesting.
 
-| Câu hỏi | Approval record có thể trả lời | Điều không tự chứng minh |
+| Question | What an Approval Record Answers | What It Does Not Prove on Its Own |
 |---|---|---|
-| Ai quyết định? | Approver identity, vai trò và quyền được ủy quyền tại mốc quyết định. | Người đó đã trực tiếp kiểm thử mọi tính năng. |
-| Quyết định cho phép gì? | Phát hành artifact/revision cụ thể vào môi trường, nhóm người dùng và cửa sổ xác định. | Mọi phiên bản tương lai hoặc môi trường khác cũng được phép. |
-| Tại sao quyết định được đưa ra? | Risk assessment, gate results, test references, exceptions và điều kiện. | Những bằng chứng nguồn chắc chắn đầy đủ nếu không được kiểm tra. |
-| Quyết định có hiệu lực khi nào? | Thời điểm phê duyệt, thời gian hết hạn, điều kiện tái đánh giá. | Môi trường không drift sau thời điểm duyệt. |
-| Việc gì xảy ra tiếp theo? | Gắn approval với deployment run, post-release verification và closure. | Deployment đã thành công chỉ vì được duyệt. |
-| Có thể kiểm toán lại không? | Version history, actor, timestamp, event trail, bản evidence được xem. | Không còn rủi ro khai thác hoặc lỗi mới. |
+| Who decided? | Approver identity, role, and delegated authority at decision time. | That that person personally tested every feature. |
+| What was permitted? | Releasing a specific artifact/revision to a defined environment, user group, and window. | That future versions or other environments are also permitted. |
+| Why was it decided? | Risk assessment, gate results, test references, exceptions, and conditions. | That underlying evidence was necessarily complete if left unverified. |
+| When is it valid? | Approval timestamp, expiration time, and re-evaluation triggers. | That the environment did not drift after approval. |
+| What happened next? | Linkage from approval to deployment run, post-release verification, and closure. | That deployment succeeded merely because it was approved. |
+| Is it auditable? | Version history, actor, timestamp, event trail, and viewed evidence snapshot. | That zero exploitation risk or new bugs remain. |
 
-**Phê duyệt hợp lệ** có nghĩa là chủ thể có quyền đã ra quyết định trong phạm vi quyền đó, dựa trên điều kiện và thông tin được yêu cầu. **Release assurance thành công** còn đòi artifact đúng, control gates đúng, deployment đúng mục tiêu và kết quả kiểm chứng sau release phù hợp.
+**Valid approval** means an authorized actor made a decision within their authority based on required conditions and information. **Successful release assurance** also requires the right artifact, effective control gates, matching deployment target, and satisfactory post-release verification.
 
-### 1.1. Phân biệt ba tầng “được duyệt”
+### 1.1. Distinguishing Three Tiers of “Approved”
 
-- **Design approval:** phương án kiến trúc/thay đổi được đánh giá phù hợp về mặt thiết kế.
-- **Release approval:** release candidate và phạm vi phát hành cụ thể được phép thực thi.
-- **Operational acceptance / post-release sign-off:** trạng thái sau triển khai đã được nghiệm thu theo các tiêu chí kỹ thuật/nghiệp vụ đã chốt.
+- **Design approval:** the architecture/change approach is evaluated as design-appropriate.
+- **Release approval:** a specific release candidate and release scope are authorized for execution.
+- **Operational acceptance / post-release sign-off:** post-deployment state meets finalized technical/business criteria.
 
-Ba tầng có thể cùng một workflow hoặc là các hồ sơ liên kết, nhưng **không được suy từ design approval sang production release approval**, hoặc từ release approval sang post-deployment PASS.
+These three tiers may share one workflow or live in linked records, yet **one must never extrapolate from design approval to production release approval**, or from release approval to post-deployment PASS.
 
-## 2. Approval record khác release ticket, change record và risk acceptance như thế nào?
+## 2. How Does an Approval Record Differ from Release Tickets, Change Records, and Risk Acceptances?
 
-Các hệ thống GRC, DevOps và ITSM thường chứa nhiều đối tượng có tên tương tự.
+GRC, DevOps, and ITSM systems often hold several similarly named records.
 
-| Hồ sơ | Trọng tâm | Quan hệ với approval record |
+| Record | Focus | Relationship to Approval Record |
 |---|---|---|
-| **Release manifest** | Những package, image, cấu hình và tài liệu tạo nên một release. | Là đầu vào định danh thứ được duyệt. |
-| **Build provenance / artifact attestation** | Nguồn, quá trình tạo, digest, người/công cụ ký khi có. | Hỗ trợ xác minh artifact là bản đã được kiểm tra. |
-| **Security test report** | Kết quả kiểm thử, công cụ, scope, findings và giới hạn. | Là evidence được đánh giá, không tự là quyết định release. |
-| **Change request/record** | Lý do thay đổi, hệ thống ảnh hưởng, lịch, triển khai và rollback. | Approval có thể nằm trong hoặc liên kết với change record. |
-| **Release approval record** | Ai ra quyết định gì, trên release nào, tại sao, với điều kiện nào. | Bản ghi thẩm quyền và căn cứ của quyết định. |
-| **Security exception** | Cho phép lệch khỏi một yêu cầu nội bộ theo scope, quyền và thời hạn. | Phải liên kết khi release có deviation; không thay thế approval phát hành. |
-| **Risk acceptance** | Chủ thể có quyền chấp nhận residual risk trong giới hạn cụ thể. | Là một input/quyết định riêng; không chứng minh kiểm soát đã PASS. |
-| **Deployment record** | Thực tế đã deploy artifact nào, ở đâu, lúc nào và kết quả. | Cần đối chiếu với approval để xác định execution đúng thẩm quyền. |
-| **Post-release verification** | Kiểm tra security/functional/monitoring và rollback sau deployment. | Cung cấp hậu chứng, có thể làm phát sinh thu hồi/finding. |
-| **Audit log** | Lịch sử thao tác tạo, sửa, phê duyệt, revoke và đọc hồ sơ. | Bảo vệ khả năng giải trình và truy vết. |
+| **Release manifest** | Packages, images, configs, and docs forming a release. | Input identifying what is being approved. |
+| **Build provenance / artifact attestation** | Origin, creation process, digest, and signer/tool when present. | Helps verify the artifact is the tested build. |
+| **Security test report** | Test results, tools, scope, findings, and limitations. | Evidence evaluated; not itself a release decision. |
+| **Change request/record** | Change rationale, affected systems, schedule, rollout, and rollback. | Approval may reside inside or link to the change record. |
+| **Release approval record** | Who decided what, on which release, why, and under what conditions. | Record of decision authority and rationale. |
+| **Security exception** | Permits deviation from an internal requirement by scope, authority, and expiry. | Must be linked when a release has a deviation; does not replace release approval. |
+| **Risk acceptance** | Authorized actor accepts residual risk within explicit bounds. | Separate input/decision; does not prove a control passed. |
+| **Deployment record** | Which artifact actually deployed, where, when, and outcome. | Must reconcile against approval to confirm authorized execution. |
+| **Post-release verification** | Security/functional/monitoring and rollback checks post-deployment. | Supplies post-check evidence; may trigger revocation/findings. |
+| **Audit log** | History of creating, editing, approving, revoking, and viewing records. | Protects accountability and traceability. |
 
-Một release có thể yêu cầu nhiều approval: security, business, change authority, data/privacy hoặc operator theo risk policy. Hệ thống nên ghi **mỗi quyết định riêng** và tạo kết quả tổng hợp theo quy tắc được duyệt; không nén thành một checkbox “Approved” mất thông tin.
+A release may require multiple approvals: security, business, change authority, data/privacy, or operators per risk policy. Systems should store **each decision separately** and derive the combined result via approved rules, rather than compressing everything into one lossy “Approved” checkbox.
 
-## 3. Gắn quyết định với chính xác thứ sẽ được phát hành
+## 3. Binding Decisions to the Exact Subject Being Released
 
-Nguy cơ phổ biến là phê duyệt tên dễ thay đổi như “latest”, “main”, “release candidate hiện tại”, rồi triển khai một artifact đã thay sau review.
+A common risk is approving mutable labels like “latest”, “main”, or “current release candidate”, then deploying an artifact altered after review.
 
-### 3.1. Release identity tối thiểu
+### 3.1. Minimum Release Identity
 
-| Thành phần | Ví dụ minh họa | Vì sao cần |
+| Component | Illustrative Example | Why Needed |
 |---|---|---|
-| **release_id** | REL-PAY-2026-014 | Định danh nghiệp vụ duy nhất của đợt phát hành. |
-| **service/application** | payment-api | Xác định ứng dụng được phép thay. |
-| **source_revision** | Git commit ID cố định | Ràng buộc mã nguồn được review. |
-| **build_run_id** | CI build 8351 | Truy vết build workflow và kết quả. |
-| **artifact_digest** | OCI image digest SHA-256 hoặc package checksum | Phân biệt binary khác dù cùng version tag. |
-| **deployment_manifest/plan version** | Helm chart digest, IaC plan ID, config revision | Gắn cả cấu hình và hạ tầng với quyết định. |
-| **target environment** | Production account/cluster/region xác định | Approval ở staging không tự áp dụng production. |
-| **deployment scope** | Canary 5% → 25% → 100% theo điều kiện | Quyền rollout theo từng giai đoạn. |
-| **approved window** | Khoảng UTC được quyết định | Không phát hành ngoài thời gian cho phép nếu policy giới hạn. |
-| **recovery reference** | Known-good artifact, backup/rollback plan | Giúp đánh giá khả năng giảm thiểu tác động. |
+| **release_id** | REL-PAY-2026-014 | Unique business identifier for the release wave. |
+| **service/application** | payment-api | Identifies the application permitted to change. |
+| **source_revision** | Fixed Git commit ID | Locks the reviewed source code. |
+| **build_run_id** | CI build 8351 | Traces build workflow and outputs. |
+| **artifact_digest** | SHA-256 OCI image digest or package checksum | Distinguishes different binaries sharing a version tag. |
+| **deployment_manifest/plan version** | Helm chart digest, IaC plan ID, config revision | Binds configuration and infrastructure to the decision. |
+| **target environment** | Specific production account/cluster/region | Staging approval does not automatically cover production. |
+| **deployment scope** | Canary 5% → 25% → 100% under conditions | Authorizes staged rollout progression. |
+| **approved window** | Decided UTC window | Prevents out-of-window release where policy restricts it. |
+| **recovery reference** | Known-good artifact, backup/rollback plan | Supports assessing impact mitigation readiness. |
 
-Một service deploy bằng image có tag `v2.4` nhưng tag có thể bị ghi đè. Để chứng minh đã deploy đúng bản, cần đối chiếu **digest bất biến** hoặc cách định danh tương đương, cùng runtime attest/observed deployment. Chữ ký số của artifact giúp kiểm tra nguồn ký và toàn vẹn theo trust model nhưng **không tự chứng minh mã an toàn**.
+A service deploying an image tagged `v2.4` risks tag overwrites. Proving the right version deployed requires checking the **immutable digest** or equivalent identifier alongside runtime attestation/observed state. Artifact digital signatures verify signer origin and integrity under a trust model, yet **do not prove code is secure**.
 
-### 3.2. Approval trên một tập artifact
+### 3.2. Approving a Multi-Artifact Bundle
 
-Một release có thể gồm nhiều microservices, schema migration, feature flags và API gateway rules. Hồ sơ phải nêu rõ tập artifact được duyệt hoặc **release manifest có hash/version**, không chỉ tên service chính. Nếu database migration thay sau khi các thành phần khác được duyệt, cần xác định phê duyệt trước còn hợp lệ hay phải review lại.
+A release can span multiple microservices, schema migrations, feature flags, and API gateway rules. The record must state the full approved artifact set or a **hashed/versioned release manifest**, not just the primary service name. If a database migration changes after other components were approved, evaluate whether prior approvals remain valid or require re-review.
 
-### 3.3. Chống lỗi “đã test A nhưng deploy B”
+### 3.3. Preventing “Tested A, Deployed B”
 
 ~~~mermaid
 flowchart LR
     SRC["Source revision A"] --> BUILD["Build run + artifact digest H"]
-    BUILD --> TEST["Security/functional tests trên H"]
-    TEST --> REVIEW["Approval record gắn H + manifest + scope"]
+    BUILD --> TEST["Security/functional tests on H"]
+    TEST --> REVIEW["Approval record bound to H + manifest + scope"]
     REVIEW --> GATE{"Pre-deploy verification"}
-    GATE -->|Khớp H, gates và quyền| DEP["Deploy đúng artifact"]
-    GATE -->|Khác digest/revision/scope| STOP["NO-GO / yêu cầu đánh giá lại"]
-    DEP --> OBS["Runtime evidence + hậu kiểm"]
+    GATE -->|Matches H, gates, and authority| DEP["Deploy exact artifact"]
+    GATE -->|Mismatch in digest/revision/scope| STOP["NO-GO / require re-evaluation"]
+    DEP --> OBS["Runtime evidence + post-check"]
 ~~~
 
-Cần xem cả các **config thay đổi tại deploy-time**, secret references và target manifests. Artifact binary khớp digest nhưng deployment mở thêm cổng public ngoài scope duyệt vẫn có thể vi phạm điều kiện approval.
+Also inspect **deploy-time config changes**, secret references, and target manifests. Even with a matching binary digest, a deployment opening an extra public port outside the approved scope violates approval conditions.
 
-## 4. Yêu cầu bảo mật và risk context phải được nhìn thấy trong record
+## 4. Security Requirements and Risk Context Must Be Visible in the Record
 
-Quyết định phát hành phải liên hệ với **security objectives** và các điều kiện chấp nhận đã được tổ chức phê duyệt. Không đủ khi field “security reviewed” chỉ chứa một dấu tick không có tiêu chí.
+Release decisions must connect to **security objectives** and acceptance criteria approved by the organization. A “security reviewed” checkbox lacking criteria is insufficient.
 
-### 4.1. Những nguồn cần map
+### 4.1. Sources to Map
 
-- **Business/security objective:** bảo vệ dữ liệu khách hàng, đảm bảo thanh toán chính xác, duy trì auditability.
-- **Threat model và risk register:** kịch bản lạm dụng quyền, truy xuất trái phép, mất dữ liệu, supply-chain compromise.
-- **Requirements và controls:** IAM, encryption, secrets, input validation, logging, monitoring, backup, hardening, release gates.
-- **Findings và remediation:** lỗ hổng còn mở, ticket sửa, retest kết quả và risk exceptions.
-- **Data/privacy/legal context:** loại dữ liệu, retention, chuyển vùng, nhà cung cấp và nghĩa vụ thông báo nếu có.
-- **Operational readiness:** SLO, rollback, on-call, incident runbook, monitoring.
-- **Change impact:** phạm vi mới, dependency và thay đổi so với release trước.
+- **Business/security objectives:** protecting customer data, ensuring payment accuracy, maintaining auditability.
+- **Threat model and risk register:** privilege abuse, unauthorized access, data loss, supply-chain compromise scenarios.
+- **Requirements and controls:** IAM, encryption, secrets, input validation, logging, monitoring, backups, hardening, release gates.
+- **Findings and remediation:** open vulnerabilities, fix tickets, retest outcomes, and risk exceptions.
+- **Data/privacy/legal context:** data types, retention, cross-region transfers, vendors, and notification obligations if any.
+- **Operational readiness:** SLOs, rollback, on-call, incident runbooks, monitoring.
+- **Change impact:** new scope, dependencies, and deltas from the prior release.
 
-### 4.2. Approval record cần có “warrant”
+### 4.2. An Approval Record Needs a “Warrant”
 
-Một warrant (cơ sở suy luận) của quyết định GO có thể diễn đạt:
+A warrant (reasoning basis) for a GO decision might state:
 
-> Nếu release candidate được định danh bất biến, phạm vi triển khai và phụ thuộc được chốt, tất cả gate bắt buộc có evidence đủ độ tin cậy, residual risk còn lại nằm trong thẩm quyền được chấp nhận và có phương án kiểm chứng/khôi phục phù hợp, thì hội đồng có cơ sở phê duyệt phát hành **trong phạm vi và điều kiện đã xác định**.
+> Given that the release candidate is immutably identified, deployment scope and dependencies are locked, all mandatory gates hold sufficiently trustworthy evidence, remaining residual risk falls within delegated authority, and suitable verification/recovery plans exist, the board has grounds to approve release **within the defined scope and conditions**.
 
-Lập luận này có thể **bị phá vỡ** nếu release artifact đổi, xuất hiện critical finding mới, mất khả năng rollback, mở rộng region hoặc SOC không còn giám sát. Vì vậy record phải ghi rõ các **reapproval/stop triggers**.
+This argument can be **defeated** if the release artifact changes, a new critical finding emerges, rollback capability is lost, region scope expands, or SOC monitoring goes blind. Therefore the record must state clear **reapproval/stop triggers**.
 
-## 5. Thành phần bắt buộc của một Approval record có thể kiểm toán
+## 5. Mandatory Elements of an Auditable Approval Record
 
-Một record chất lượng nên gồm các nhóm trường sau.
+A high-quality record should include these field groups.
 
-| Nhóm | Các trường đề xuất | Câu hỏi auditor có thể trả lời |
+| Group | Proposed Fields | Audit Questions Answered |
 |---|---|---|
-| **Identity** | approval_id, release_id, decision_version, created_at, source system | Quyết định nào đang được xem và có bản nào trước đó? |
-| **Subject** | artifact digest, source revision, build ID, deployment manifest, service | Phê duyệt đúng mã, binary và cấu hình nào? |
-| **Scope** | environment, account, region, cluster, users, rollout stage, time window | Quyết định được phép áp dụng ở đâu và tới ai? |
-| **Purpose** | change reason, security objective, change/risk/finding IDs | Vì sao phát hành và mục tiêu nào bị ảnh hưởng? |
-| **Gate snapshot** | required gates, test outcomes, evidence IDs, exceptions | Điều kiện nào được kiểm chứng tại lúc duyệt? |
-| **Residual risk** | risk rating, source obligations, risk owner decision, limitations | Rủi ro nào còn được cho phép và quyền của ai? |
-| **Approvers** | principal ID, role, authority basis, signature/ack, timestamp | Ai duyệt, có thẩm quyền và độc lập phù hợp không? |
-| **Decision** | GO/NO-GO/CONDITIONAL_GO/PENDING, rationale, exact conditions | Được làm gì và không được làm gì? |
-| **Validity** | effective_from, expires_at, superseded_by, revoke triggers | Khi nào quyết định không còn dùng được? |
-| **Execution linkage** | deployment run IDs, observed digest, target IDs | Triển khai thực có khớp với quyết định không? |
-| **Post-release gates** | smoke/security tests, monitoring criteria, rollback thresholds | Kiểm chứng kết quả và phản ứng sai lệch thế nào? |
-| **Governance** | audit trail, change history, retention, classification | Dấu vết có thể tái dựng và được bảo vệ không? |
+| **Identity** | approval_id, release_id, decision_version, created_at, source system | Which decision is under review, and are there prior versions? |
+| **Subject** | artifact digest, source revision, build ID, deployment manifest, service | Which exact code, binary, and configuration were approved? |
+| **Scope** | environment, account, region, cluster, users, rollout stage, time window | Where and for whom is the decision permitted? |
+| **Purpose** | change reason, security objective, change/risk/finding IDs | Why release, and which objectives are affected? |
+| **Gate snapshot** | required gates, test outcomes, evidence IDs, exceptions | Which conditions were verified at approval time? |
+| **Residual risk** | risk rating, source obligations, risk owner decision, limitations | Which risks remain permitted and by whose authority? |
+| **Approvers** | principal ID, role, authority basis, signature/ack, timestamp | Who approved, with proper authority and independence? |
+| **Decision** | GO/NO-GO/CONDITIONAL_GO/PENDING, rationale, exact conditions | What is permitted and what is prohibited? |
+| **Validity** | effective_from, expires_at, superseded_by, revoke triggers | When does the decision cease to be usable? |
+| **Execution linkage** | deployment run IDs, observed digest, target IDs | Did actual deployment match the decision? |
+| **Post-release gates** | smoke/security tests, monitoring criteria, rollback thresholds | How are results verified and deviations handled? |
+| **Governance** | audit trail, change history, retention, classification | Is the trail reconstructible and protected? |
 
-Mỗi nhóm quan trọng có thể là trường trực tiếp hoặc đường dẫn tham chiếu trong công cụ GRC/ITSM; điều cần bảo toàn là **tính ổn định của ID, phiên bản và bằng chứng**. Không nhất thiết nhồi log nhạy cảm vào ticket rộng quyền.
+Each major group can hold direct fields or references into GRC/ITSM tools; what must be preserved is **stability of IDs, versions, and evidence**. Avoid stuffing sensitive logs into broad-access tickets.
 
-### 5.1. Viết decision rationale như một lập luận
+### 5.1. Writing Decision Rationale Like an Argument
 
-**Yếu:** “Security team approved.”
+**Weak:** “Security team approved.”
 
-**Tốt hơn:** “Đã đối chiếu image digest H với bản SAST/SCA/DAST và policy-gate runs được duyệt; các findings thuộc threshold bắt buộc đã khắc phục và retest; backup/rollback prerequisites đạt; rollout canary cho account/region chỉ định được phép từ T1 đến T2. Ngoại lệ EX-17 cho logging feature phụ chưa đạt vẫn còn hạn và được giám sát; nếu synthetic audit check thất bại hoặc runtime digest đổi, tạm dừng rollout và xin quyết định mới.”
+**Better:** “Reconciled image digest H against approved SAST/SCA/DAST and policy-gate runs; findings exceeding mandatory thresholds were remediated and retested; backup/rollback prerequisites passed; canary rollout for designated account/region is permitted from T1 to T2. Exception EX-17 for the secondary logging feature remains active and monitored; if synthetic audit checks fail or runtime digest shifts, pause rollout and seek a new decision.”
 
-Ví dụ minh họa này cho thấy **điều kiện, phạm vi và phản chứng**, không chỉ vai trò người duyệt.
+This illustration shows **conditions, scope, and defeaters**, not merely the approver's role.
 
-## 6. Quy trình tạo và hoàn thiện Approval record
+## 6. Workflow for Creating and Completing an Approval Record
 
 ~~~mermaid
 flowchart TD
-    A["Release candidate + manifest được chốt"] --> B["Thu evidence từ CI/CD, security, change, risk"]
-    B --> C["Validate scope, nguồn, freshness, digest và test coverage"]
-    C --> D{"Các release gates bắt buộc đạt?"}
-    D -->|Không| E["NO-GO / PENDING: findings, gap, replan"]
-    D -->|Có| F["Review residual risk + ngoại lệ + nghĩa vụ"]
-    F --> G{"Đúng thẩm quyền và điều kiện?"}
-    G -->|Không| E
-    G -->|Có| H["Ghi approvals + decision rationale + validity"]
+    A["Release candidate + manifest locked"] --> B["Collect evidence from CI/CD, security, change, risk"]
+    B --> C["Validate scope, origin, freshness, digest, and test coverage"]
+    C --> D{"Mandatory release gates passed?"}
+    D -->|No| E["NO-GO / PENDING: findings, gaps, replan"]
+    D -->|Yes| F["Review residual risk + exceptions + obligations"]
+    F --> G{"Proper authority and conditions?"}
+    G -->|No| E
+    G -->|Yes| H["Record approvals + decision rationale + validity"]
     H --> I["Pre-deploy revalidation: artifact/scope/freshness"]
-    I --> J{"Quyết định còn hợp lệ?"}
-    J -->|Không| E
-    J -->|Có| K["Triển khai + lưu execution evidence"]
+    I --> J{"Decision still valid?"}
+    J -->|No| E
+    J -->|Yes| K["Deploy + store execution evidence"]
     K --> L["Post-release verification + monitoring"]
-    L --> M{"Đạt tiêu chí?"}
-    M -->|Không| N["Containment/rollback, incident, finding, revoke"]
-    M -->|Có| O["Operational acceptance + closure"]
+    L --> M{"Criteria met?"}
+    M -->|No| N["Containment/rollback, incident, finding, revoke"]
+    M -->|Yes| O["Operational acceptance + closure"]
 ~~~
 
-### Bước 1 — Chốt release candidate
+### Step 1 — Lock the Release Candidate
 
-Có bản candidate duy nhất, source commit, build run, artifact digest, manifests và dependencies. Nếu còn dự kiến thay code, record ở trạng thái **DRAFT**; không phê duyệt một đối tượng chưa biết chính xác.
+Have a single candidate, source commit, build run, artifact digest, manifests, and dependencies. While code changes remain planned, keep the record in **DRAFT**; never approve an undefined subject.
 
-### Bước 2 — Thu evidence tương xứng rủi ro
+### Step 2 — Collect Risk-Proportionate Evidence
 
-Các team cung cấp kết quả kiểm thử, threat/risk review, inventory, open findings, exceptions, dữ liệu rollback và readiness. Tập evidence phải nói rõ **được chạy trên phiên bản nào, phạm vi và thời điểm nào**.
+Teams supply test results, threat/risk reviews, inventories, open findings, exceptions, rollback data, and readiness checks. Evidence must state **which version, scope, and timestamp** it reflects.
 
-### Bước 3 — Kiểm tra quality và completeness
+### Step 3 — Check Quality and Completeness
 
-Đối chiếu test runs với artifact, environment và scope; kiểm tra các job SKIPPED, failed-to-run hoặc permission errors. Kết quả “0 critical findings” từ scanner thiếu credential không đủ để kết luận artifact sạch. Khi thiếu bằng chứng, ghi **INCONCLUSIVE** thay vì PASS.
+Match test runs to artifact, environment, and scope; check SKIPPED, failed-to-run, or permission-error jobs. “0 critical findings” from a scanner lacking credentials does not prove a clean artifact. When evidence is missing, mark **INCONCLUSIVE** instead of PASS.
 
-### Bước 4 — Tạo quyết định có thẩm quyền
+### Step 4 — Issue an Authorized Decision
 
-Phân tách technical reviewer, người chấp nhận residual risk và người phê duyệt phát hành theo RACI. Lưu danh tính/timestamp, phiên bản nội dung đã xem và điều kiện. Approval chỉ có hiệu lực theo policy.
+Separate technical reviewers, residual risk acceptors, and release approvers per RACI. Store identity/timestamp, reviewed content revisions, and conditions. Approvals apply strictly under policy.
 
-### Bước 5 — Kiểm tra lại ngay trước execution
+### Step 5 — Re-Verify Right Before Execution
 
-Xác minh artifact digest, environment, gate freshness, status ngoại lệ, cửa sổ và các thay đổi rủi ro mới. Nếu một condition sai, dừng hoặc xin lại approval.
+Verify artifact digest, environment, gate freshness, exception status, change window, and new risk changes. If any condition fails, halt or request re-approval.
 
-### Bước 6 — Gắn deployment và verification
+### Step 6 — Bind Deployment and Verification
 
-Ghi deployment run, version thực tế, rollout stages và post-release tests. Một hồ sơ GO có thể đúng tại lúc quyết định nhưng triển khai **FAIL**; không sửa lại quyết định lịch sử để che lỗi, mà bổ sung execution outcome và finding.
+Log the deployment run, actual deployed version, rollout stages, and post-release tests. A GO record may be valid at decision time yet **FAIL** during deployment; never rewrite the historical decision to hide failures—append the execution outcome and finding instead.
 
-## 7. Định nghĩa release gates và evidence cho từng gate
+## 7. Defining Release Gates and Evidence per Gate
 
-Approval record chỉ đáng tin nếu các gate bắt buộc được định nghĩa rõ trước khi quyết định.
+An approval record is only as trustworthy as the mandatory gates defined prior to the decision.
 
-| Gate minh họa | Acceptance criteria | Evidence cần liên kết |
+| Illustrative Gate | Acceptance Criteria | Evidence to Link |
 |---|---|---|
-| **G1 — Artifact identity** | Artifact/manifest và source revision được review đúng bản deploy. | Build provenance, digest, artifact registry, PR/source review. |
-| **G2 — Security findings** | Findings phải xử lý theo policy hoặc có quyết định ngoại lệ hợp lệ nếu được phép. | SAST/SCA/container/DAST reports, triage, remediation/retest, exceptions. |
-| **G3 — Functional integrity** | Business-critical flows và regression tests đạt. | Integration/e2e tests, contract tests, smoke tests. |
-| **G4 — IAM/data protection** | Không có quyền mới ngoài scope; bí mật và dữ liệu được bảo vệ. | Effective IAM diffs, secret scans, encryption/permissions checks. |
-| **G5 — Deployment safety** | Rollout staged, rollback/forward-fix readiness và runbook rõ. | Change plan, recovery rehearsal, target readiness, on-call. |
-| **G6 — Observability/IR** | Audit logging, detection và alerting đủ để giám sát release. | Synthetic logs, SIEM ingest, alert routing và response test. |
-| **G7 — Risk & obligations** | Residual risk được đánh giá, nghĩa vụ bắt buộc được xử lý phù hợp. | Risk record, legal/compliance review nếu cần, accepted exceptions. |
-| **G8 — Approver authority** | Required approvers còn quyền, không có conflict bị cấm. | Authority matrix, role snapshot, identity/audit record. |
-| **G9 — Post-release verification** | Tiêu chí thành công/dừng/rollback và người trực được xác định. | Validation script, thresholds, maintenance window, escalation route. |
+| **G1 — Artifact identity** | Artifact/manifest and reviewed source revision match what deploys. | Build provenance, digest, artifact registry, PR/source review. |
+| **G2 — Security findings** | Findings resolved per policy or covered by valid exceptions if allowed. | SAST/SCA/container/DAST reports, triage, remediation/retest, exceptions. |
+| **G3 — Functional integrity** | Business-critical flows and regression tests pass. | Integration/e2e tests, contract tests, smoke tests. |
+| **G4 — IAM/data protection** | No out-of-scope privilege growth; secrets and data protected. | Effective IAM diffs, secret scans, encryption/permissions checks. |
+| **G5 — Deployment safety** | Staged rollout, rollback/forward-fix readiness, and clear runbook. | Change plan, recovery rehearsal, target readiness, on-call. |
+| **G6 — Observability/IR** | Audit logging, detection, and alerting suffice to monitor release. | Synthetic logs, SIEM ingest, alert routing, and response tests. |
+| **G7 — Risk & obligations** | Residual risk evaluated; mandatory obligations addressed properly. | Risk record, legal/compliance review if needed, accepted exceptions. |
+| **G8 — Approver authority** | Required approvers hold active authority with no prohibited conflicts. | Authority matrix, role snapshot, identity/audit record. |
+| **G9 — Post-release verification** | Success/stop/rollback criteria and on-call owners defined. | Validation scripts, thresholds, maintenance window, escalation route. |
 
-Không có “danh sách gate chuẩn cho mọi release”. Một thay đổi tài liệu đơn giản khác với migration dữ liệu khách hàng nhạy cảm. Nhưng **một gate được xác định là bắt buộc thì không được coi là đạt chỉ bằng sự vắng mặt của lỗi được quan sát**.
+There is no single “standard gate list for all releases”. A simple doc update differs from migrating sensitive customer data. Yet **once a gate is designated mandatory, it cannot be considered satisfied merely by the absence of observed errors**.
 
-### 7.1. Trạng thái gate và trạng thái quyết định là hai trục khác nhau
+### 7.1. Gate Status and Decision Status Are Two Separate Axes
 
-- **Gate PASS:** có evidence đủ tin cậy, đúng scope/phiên bản chứng minh điều kiện đạt.
-- **Gate FAIL:** test/evidence cho thấy yêu cầu không đạt.
-- **Gate INCONCLUSIVE:** chưa đủ bằng chứng hoặc môi trường không cho phép suy ra kết luận.
-- **Gate NOT_APPLICABLE:** có căn cứ rằng điều kiện không áp dụng; được xác nhận đúng quyền.
-- **Decision GO/NO-GO:** kết luận cho phép hay không cho phép release, dựa trên gates và thẩm quyền.
+- **Gate PASS:** sufficiently trustworthy evidence for the right scope/version proves the condition is met.
+- **Gate FAIL:** tests/evidence show the requirement is unmet.
+- **Gate INCONCLUSIVE:** insufficient evidence or environment prevents drawing a conclusion.
+- **Gate NOT_APPLICABLE:** substantiated basis that the condition does not apply; confirmed with proper authority.
+- **Decision GO/NO-GO:** conclusion authorizing or denying release, based on gates and authority.
 
-Một gate FAIL về security control có thể dẫn đến NO-GO. Nếu nguồn yêu cầu cho phép exception với điều kiện chặt, hồ sơ có thể ghi **conditional release** sau khi ngoại lệ được quản trị hợp lệ. Không dùng approval để đổi trạng thái FAIL thành PASS.
+A security control gate FAIL may drive NO-GO. If requirement sources allow a strictly conditioned exception, the record may record **conditional release** after proper exception governance. Never use approval to flip FAIL to PASS.
 
-## 8. Phân quyền phê duyệt và Segregation of Duties
+## 8. Approval Authority and Segregation of Duties
 
-Một release có thể chịu áp lực deadline, doanh thu hoặc khắc phục sự cố. Quy trình cần xác định quyền quyết định mà không coi mỗi chữ ký của cấp quản lý là thay thế cho đánh giá kỹ thuật.
+Releases face deadline, revenue, or incident-response pressure. Processes must assign decision authority without treating every management signature as a substitute for technical evaluation.
 
-| Vai trò | Chịu trách nhiệm gì? | Không nên tự ý làm gì? |
+| Role | What Are They Accountable For? | What Must They Not Do Unilaterally? |
 |---|---|---|
-| **Release Owner/Manager** | Tập hợp candidate, tài liệu và plan, điều phối review/rollout. | Tự chứng nhận tất cả security gates khi thiếu quyền. |
-| **Engineering/QA** | Chạy/đánh giá functional, integration và regressions. | Sửa test result hoặc bỏ test fail mà không có lịch sử. |
-| **Security Assessor** | Xác minh security tests, vulnerabilities, control impact và evidence quality. | Thay business risk owner chấp nhận rủi ro vượt thẩm quyền. |
-| **Control Owner** | Diễn giải yêu cầu và acceptance criteria của control. | Miễn nghĩa vụ pháp lý/hợp đồng bên ngoài quyền của mình. |
-| **Business/Data Risk Owner** | Chấp nhận rủi ro trong phạm vi ủy quyền; đánh giá impact. | Gọi một control chưa đạt là PASS để thuận tiện release. |
-| **Change Authority/CAB** | Cho phép thời gian, phương thức, scope triển khai theo chính sách. | Bỏ qua mandatory security/legal gates nếu không có cơ chế hợp lệ. |
-| **Legal/Compliance/Privacy** | Kiểm tra nghĩa vụ bên ngoài và quyền thay đổi điều kiện. | Tự kết luận runtime an toàn mà không có evidence kỹ thuật. |
-| **Operations/SRE** | Kiểm tra observability, on-call, rollback/DR và runtime readiness. | Triển khai artifact khác bản đã duyệt mà không xét reapproval. |
-| **Independent Reviewer/Audit** | Thẩm định tính đầy đủ, trung thực và khả năng truy vết. | Trở thành người duyệt release nếu điều đó gây xung đột vai trò. |
+| **Release Owner/Manager** | Assembling candidate, docs, and plan; coordinating review/rollout. | Self-certifying all security gates without authority. |
+| **Engineering/QA** | Executing/evaluating functional, integration, and regression tests. | Modifying test results or dropping failing tests without history. |
+| **Security Assessor** | Verifying security tests, vulnerabilities, control impact, and evidence quality. | Accepting business risk beyond delegated authority on behalf of risk owner. |
+| **Control Owner** | Interpreting control requirements and acceptance criteria. | Waiving legal/contractual obligations outside their authority. |
+| **Business/Data Risk Owner** | Accepting risk within delegated bounds; assessing impact. | Marking an unmet control as PASS for release convenience. |
+| **Change Authority/CAB** | Authorizing deployment timing, method, and scope per policy. | Bypassing mandatory security/legal gates without valid mechanism. |
+| **Legal/Compliance/Privacy** | Checking external obligations and authority to alter terms. | Declaring runtime safe without technical evidence. |
+| **Operations/SRE** | Verifying observability, on-call, rollback/DR, and runtime readiness. | Deploying an artifact different from approved without re-approval review. |
+| **Independent Reviewer/Audit** | Assessing completeness, integrity, and traceability. | Acting as release approver if it creates a role conflict. |
 
-### 8.1. Authority matrix nên dựa trên rủi ro
+### 8.1. Authority Matrices Should Be Risk-Based
 
-Tổ chức có thể phân cấp phê duyệt theo mức ảnh hưởng: standard/low-risk có mô hình approval lặp lại, normal cần security/change review, high-risk đòi business risk owner cùng security assurance, privacy-sensitive cần tham vấn chuyên môn, emergency có incident commander. **Tên chức danh và ngưỡng cụ thể phải do tổ chức ban hành**.
+Organizations can tier approvals by impact: standard/low-risk releases may use repeatable pre-approved models; normal changes require security/change review; high-risk changes require business risk owners alongside security assurance; privacy-sensitive changes require specialist consultation; emergencies invoke an incident commander. **Exact titles and thresholds must be established by the organization.**
 
-### 8.2. Tránh self-approval nguy hiểm
+### 8.2. Avoiding Dangerous Self-Approval
 
-Khi kỹ sư có quyền merge code đồng thời có quyền sửa kết quả scanner, tự phê duyệt release và xóa audit trail, hồ sơ khó có giá trị assurance. Cần tách chức năng, ít nhất ở những control trọng yếu; nếu tổ chức nhỏ không thể tách hoàn toàn, thiết lập reviewer chéo, dấu vết bất biến, giới hạn quyền và review sau triển khai tương xứng.
+When an engineer can merge code, alter scanner results, self-approve release, and delete audit trails, the record lacks assurance value. Enforce segregation of duties, at least on critical controls; where small organizations cannot achieve full separation, institute cross-reviewers, immutable trails, scoped permissions, and post-deployment reviews.
 
-### 8.3. Xác minh thẩm quyền tại thời điểm duyệt
+### 8.3. Verifying Authority at Approval Time
 
-Một người từng có vai trò Security Lead nhưng đã chuyển bộ phận không mặc nhiên có quyền duyệt production. Approval record nên tham chiếu **effective authority tại timestamp**, nhóm role hoặc ma trận phân quyền được áp dụng. Không chỉ lưu tên hiển thị có thể trùng hoặc đổi.
+Someone who used to hold the Security Lead role before transferring departments does not automatically retain production approval authority. Approval records should reference **effective authority at the timestamp**, role group, or applied authority matrix—not merely a display name that may collide or change.
 
-## 9. Quyết định GO, NO-GO và Conditional GO
+## 9. GO, NO-GO, and Conditional GO Decisions
 
 ### 9.1. GO
 
-Quyết định **GO** chỉ hợp lệ khi tất cả gates bắt buộc đã đáp ứng theo chính sách, thông tin còn đủ mới, người duyệt đúng quyền và điều kiện vận hành sẵn sàng. GO có thể giới hạn riêng một **stage**, account, region hoặc cohort; không tự cho phép full rollout.
+A **GO** decision is valid only when all mandatory gates pass under policy, information is sufficiently fresh, approvers hold valid authority, and operational conditions are ready. GO may be scoped to a specific **stage**, account, region, or cohort without authorizing full rollout.
 
 ### 9.2. NO-GO
 
-**NO-GO** là một kết quả assurance có giá trị khi evidence cho thấy rủi ro chưa được xử lý, không có khả năng rollback, thiếu approval hoặc chưa đủ dữ liệu. NO-GO cần có reason codes và việc phải hoàn thành trước khi xem xét lại; tránh “Security không đồng ý” mà không có tiêu chí.
+**NO-GO** is a valuable assurance outcome when evidence reveals untreated risk, absent rollback capability, missing approvals, or insufficient data. NO-GO requires reason codes and exit criteria before reconsideration—avoid vague notes like “Security disagrees”.
 
 ### 9.3. Conditional GO
 
-**Conditional GO** là quyết định cho phép phát hành **khi những điều kiện đã xác định được đáp ứng và cơ chế governance cho phép**. Ví dụ chỉ canary 5%, có on-call, logging đầy đủ và rollback trigger, không tự mở rộng lên 100%. Nếu policy bắt buộc hoàn tất một security gate trước production và không cho waiver, không được tạo Conditional GO để vượt rào.
+**Conditional GO** authorizes release **when defined conditions are met and governance permits**. For example, a 5% canary with on-call staffing, full logging, and rollback triggers—never auto-expanding to 100%. If policy mandates completing a security gate before production without waiver, never invent Conditional GO to bypass it.
 
-Có thể tách các trạng thái:
+Lifecycle statuses can be separated:
 
-| Trạng thái | Ý nghĩa | Có quyền deploy? |
+| Status | Meaning | Permitted to Deploy? |
 |---|---|---|
-| **DRAFT** | Hồ sơ chưa hoàn chỉnh. | Không. |
-| **UNDER_REVIEW** | Đang review evidence và thẩm quyền. | Không mặc định. |
-| **NEEDS_EVIDENCE** | Thiếu test/scope/authorization. | Không. |
-| **APPROVED_GO** | Đủ điều kiện release trên scope và thời hạn. | Có, khi revalidation ngay trước deploy PASS. |
-| **APPROVED_CONDITIONAL** | Chỉ được release theo điều kiện có quyền. | Có trong phần điều kiện đã đạt và đúng phạm vi. |
-| **REJECTED_NO_GO** | Không đủ điều kiện hoặc không được cho phép. | Không. |
-| **EXPIRED** | Hết thời gian cho phép hoặc điều kiện hiệu lực. | Không có quyền từ quyết định này. |
-| **REVOKED** | Quyết định bị thu hồi vì lỗi/rủi ro/drift. | Không. |
-| **SUPERSEDED** | Có bản phê duyệt mới thay thế. | Chỉ dùng bản mới có hiệu lực. |
-| **EXECUTED** | Đã liên kết deployment thực tế. | Không tự có nghĩa post-release PASS. |
+| **DRAFT** | Record incomplete. | No. |
+| **UNDER_REVIEW** | Reviewing evidence and authority. | Not by default. |
+| **NEEDS_EVIDENCE** | Missing tests/scope/authorization. | No. |
+| **APPROVED_GO** | Meets release conditions for scope and window. | Yes, upon pre-deploy revalidation PASS. |
+| **APPROVED_CONDITIONAL** | Permitted only under authorized conditions and scope. | Yes, within satisfied conditions and exact scope. |
+| **REJECTED_NO_GO** | Fails criteria or unauthorized. | No. |
+| **EXPIRED** | Permitted window or validity conditions lapsed. | No authorization from this decision. |
+| **REVOKED** | Decision withdrawn due to failure/risk/drift. | No. |
+| **SUPERSEDED** | Replaced by a newer approval. | Only the active newer approval applies. |
+| **EXECUTED** | Linked to actual deployment. | Does not imply post-release PASS. |
 
-### 9.4. Risk acceptance là hồ sơ khác
+### 9.4. Risk Acceptance Is a Separate Record
 
-Nếu một lỗ hổng high severity còn mở và người có thẩm quyền chấp nhận tạm, record phải tham chiếu **risk decision và exception còn hiệu lực** đúng điều kiện. Approval phát hành không tự miễn yêu cầu hợp đồng/luật hoặc cho phép lách kiểm soát chương trình chứng nhận có quy tắc riêng.
+If a high-severity vulnerability remains open and an authorized owner grants temporary acceptance, the record must cite the **valid risk decision and active exception** matching conditions. Release approval never waives contractual/statutory requirements or bypasses certification schemes with independent rules.
 
-## 10. Bằng chứng nguồn và tính đầy đủ của review
+## 10. Source Evidence and Review Completeness
 
-Approval record chỉ mạnh bằng tập evidence mà nó đã dựa vào. Một bảng tổng hợp “All checks green” có thể không trung thực nếu scanner bỏ qua microservice hoặc pipeline fail nhưng báo thành success.
+An approval record is only as strong as the evidence behind it. An “All checks green” summary is misleading if a scanner skipped a microservice or a failing pipeline reported success.
 
-### 10.1. Thu thập artifact theo evidence chain
+### 10.1. Collecting Artifacts Along the Evidence Chain
 
 ~~~text
 Control / Requirement ID
@@ -293,64 +293,64 @@ Control / Requirement ID
    -> Deployment + post-change verification
 ~~~
 
-Các artifact cần có **event time, collected time, collector identity, source locator, target revision, tool version, scope/population, filters, errors, integrity metadata và lưu trữ** phù hợp.
+Artifacts must capture **event time, collected time, collector identity, source locator, target revision, tool version, scope/population, filters, errors, integrity metadata, and storage**.
 
-### 10.2. Các câu hỏi chất lượng bằng chứng
+### 10.2. Evidence Quality Questions
 
-- **Relevance:** báo cáo quét có kiểm tra đúng công nghệ và attack paths của release?
-- **Completeness:** có bỏ account, region, container, dependency hoặc test job nào?
-- **Authenticity:** nguồn tạo có xác thực, artifact có đúng từ pipeline được phép?
-- **Integrity:** file hoặc bản report có thay đổi sau thu thập không?
-- **Timeliness:** còn áp dụng cho commit, artifact, cấu hình và threat hiện tại?
-- **Reproducibility:** có thể chạy lại test với cùng input/version/scope?
-- **Independence:** reviewer có thể xác minh mà không phụ thuộc hoàn toàn người sửa code?
-- **Confidentiality:** artifact chứa PII/secrets có được bảo vệ và chỉ gửi người cần biết?
+- **Relevance:** did the scan inspect the release's actual technologies and attack paths?
+- **Completeness:** were any accounts, regions, containers, dependencies, or test jobs omitted?
+- **Authenticity:** is the origin verifiable, and did the artifact come from an authorized pipeline?
+- **Integrity:** was the file or report modified after collection?
+- **Timeliness:** does it still reflect the current commit, artifact, config, and threats?
+- **Reproducibility:** can tests be rerun with identical inputs/versions/scope?
+- **Independence:** can reviewers verify without relying wholly on the code author?
+- **Confidentiality:** is evidence containing PII/secrets protected and restricted to need-to-know?
 
-Một hash giúp phát hiện dữ liệu thay đổi sau mốc được tin cậy; **hash không chứng minh scanner đã kiểm tra đủ hoặc dữ liệu nguồn trước lúc băm là đúng**. Một chữ ký số phù hợp chứng minh kiểm tra nguồn ký theo trust model, không mặc nhiên chứng minh decision có nội dung hợp lệ.
+Hashes detect changes after a trusted snapshot; **hashes do not prove the scanner checked enough or that source data was accurate prior to hashing**. Valid digital signatures verify origin under a trust model, not that decision content is valid.
 
-## 11. Dấu vết phê duyệt: Identity, timestamp, signature và audit trail
+## 11. Approval Trail: Identity, Timestamps, Signatures, and Audit Trails
 
-Approval record có thể lưu trong ITSM, GRC, GitOps policy repository hoặc hệ thống release management. Dù ở đâu, cần giảm khả năng chỉnh sửa lặng lẽ những thông tin quyết định.
+Approval records may reside in ITSM, GRC, GitOps policy repos, or release management systems. Wherever stored, prevent silent tampering with decision data.
 
-### 11.1. Bản ghi tối thiểu cho từng approver
+### 11.1. Minimum Record per Approver
 
-| Trường | Mục tiêu |
+| Field | Purpose |
 |---|---|
-| approver_principal_id | Định danh ổn định, không chỉ tên hiển thị. |
-| role_at_decision | Vai trò/thẩm quyền tại đúng thời điểm. |
+| approver_principal_id | Stable identifier, not merely display name. |
+| role_at_decision | Role/authority at the exact decision timestamp. |
 | decision | APPROVE/REJECT/REQUEST_CHANGES/ABSTAIN. |
-| decision_at_utc | Thời gian UTC/offset chính xác. |
-| approved_subject_digest | Bản manifest/revision được quyết định. |
-| reviewed_evidence_snapshot | Các evidence/test IDs và version đã được xem. |
-| conditions_and_rationale | Điều kiện, rủi ro, giới hạn và lý do. |
-| authentication/attestation | Cơ chế xác thực hành động ký/duyệt. |
-| audit_event_id | Đường truy vết đến log hành động. |
+| decision_at_utc | Accurate UTC timestamp/offset. |
+| approved_subject_digest | Manifest/revision being decided upon. |
+| reviewed_evidence_snapshot | Evidence/test IDs and versions inspected. |
+| conditions_and_rationale | Conditions, risks, limitations, and reasoning. |
+| authentication/attestation | Authentication mechanism for signing/approving. |
+| audit_event_id | Trace link to the action log. |
 
-### 11.2. Khi nào chữ ký có giá trị?
+### 11.2. When Is a Signature Meaningful?
 
-Click “Approve” trong ứng dụng được xác thực có thể đủ theo chính sách nội bộ; với rủi ro cao hoặc yêu cầu pháp lý, có thể cần ký điện tử/chữ ký số theo cơ chế được công nhận và kiểm soát khóa. Không tự tuyên bố “có chữ ký số thì không thể chối bỏ” trong mọi trường hợp; giá trị pháp lý, xác thực danh tính, quản lý khóa và tính toàn vẹn phụ thuộc quy định và trust model.
+Clicking “Approve” inside an authenticated app may suffice under internal policy; for high risk or legal needs, recognized electronic/digital signatures with key controls may be required. Never claim “digital signature guarantees non-repudiation” universally; legal force, identity proofing, key management, and integrity depend on regulations and the trust model.
 
-### 11.3. Bảo vệ lịch sử quyết định
+### 11.3. Protecting Decision History
 
-Không nên cho người có quyền thay đổi artifact cũng có thể xóa mọi log duyệt. Áp dụng RBAC, phân tách quyền, versioning, audit append-only hoặc cơ chế bất biến phù hợp. Khi quyết định bị đổi, **giữ bản cũ và thêm bản mới** thay vì ghi đè “approved_by”.
+Prevent actors who can modify artifacts from erasing approval logs. Enforce RBAC, separation of privileges, versioning, append-only audits, or suitable immutability. When a decision changes, **keep the old record and append a new version** rather than overwriting `approved_by`.
 
-## 12. Approval validity, expiration, reapproval và revocation
+## 12. Approval Validity, Expiration, Re-Approval, and Revocation
 
-Đây là nguồn lỗi lớn trong phát hành nhanh: một approval đúng lúc 10:00 có thể không còn đủ căn cứ lúc 18:00.
+A major failure mode in rapid delivery: an approval valid at 10:00 lacks sufficient basis by 18:00.
 
-### 12.1. Những sự kiện buộc xét lại
+### 12.1. Events Triggering Reassessment
 
-- **Artifact đổi:** source commit, image digest, package list hoặc database migration khác bản được duyệt.
-- **Config/manifest đổi:** firewall, IAM, feature flags, secret references, chart values tác động phạm vi.
-- **Scope tăng:** từ canary sang full rollout, thêm customer cohort, region, account hoặc dữ liệu.
-- **Test hết hiệu lực:** scanner/policy/test result không còn đại diện sau thay đổi.
-- **New critical finding:** có lỗ hổng mới, exploit đang diễn ra hoặc incident liên quan.
-- **Control bị mất:** audit logging, backup, on-call, rollback path hoặc compensating control không hoạt động.
-- **Risk/exception đổi:** ngoại lệ hết hạn, residual risk vượt quyền cho phép, source obligation thay đổi.
-- **Time window hết:** change thực hiện ngoài cửa sổ duyệt hoặc approver/owner không còn đúng điều kiện.
-- **Supply chain integrity fail:** artifact registry mismatch, signer bị thu hồi, build provenance không xác minh được.
+- **Artifact changes:** source commit, image digest, package list, or database migration differs from approved.
+- **Config/manifest changes:** firewall, IAM, feature flags, secret references, or chart values affecting scope.
+- **Scope increases:** canary to full rollout, adding customer cohorts, regions, accounts, or data.
+- **Tests invalidated:** scanner/policy/test results no longer representative after changes.
+- **New critical finding:** newly disclosed vulnerability, active exploit, or related incident.
+- **Control lost:** audit logging, backups, on-call, rollback path, or compensating control stops working.
+- **Risk/exception changes:** exception expires, residual risk exceeds authority, or source obligations change.
+- **Window expires:** deployment occurs outside approved window or approver/owner no longer qualifies.
+- **Supply-chain integrity fails:** registry mismatch, revoked signer, or unverifiable build provenance.
 
-### 12.2. Quy tắc so sánh trước triển khai
+### 12.2. Pre-Deployment Verification Logic
 
 ~~~text
 release.approval.manifest_digest == deployment.target_manifest_digest
@@ -365,143 +365,143 @@ ELSE
 => STOP_OR_REASSESS_PER_POLICY
 ~~~
 
-Đoạn trên mô tả logic quản trị, không phải mã có thể thực thi trực tiếp. Trong thực tế cần kiểm tra cả **atomicity/race condition**: giữa lúc check gate và lúc deploy, artifact/target có thể đổi; nên dùng version lock, signed manifest và runtime checks để hạn chế TOCTOU (*time-of-check to time-of-use*).
+This snippet expresses governance logic, not directly executable code. Real systems must handle **atomicity/race conditions**: artifacts or targets can shift between gate check and deploy; use version locks, signed manifests, and runtime checks to curb TOCTOU (*time-of-check to time-of-use*).
 
-### 12.3. Reapproval phải lưu khác biệt
+### 12.3. Re-Approvals Must Record Deltas
 
-Nếu release candidate B chỉ sửa một mô tả nhỏ so với A, policy có thể cho review rút gọn. Nhưng record vẫn phải lưu **diff, người quyết định không cần full retest, lý do và bằng chứng rằng thay đổi không ảnh hưởng control liên quan**. Không mặc định mọi sửa nhỏ đều vô hại; một thay đổi cấu hình một dòng có thể mở Internet exposure.
+If release candidate B only edits a minor description relative to A, policy may permit a streamlined review. Still, the record must store the **diff, who waived full retesting, the rationale, and evidence that the change does not affect relevant controls**. Never assume small edits are harmless; a one-line config change can expose a service to the Internet.
 
-### 12.4. Revocation không xóa sự thật lịch sử
+### 12.4. Revocation Never Erases Historical Fact
 
-Nếu release đã GO và triển khai rồi bị phát hiện sai, ghi **revoked_at, actor, reason, action/incident ID**; giữ bản duyệt ban đầu để phân tích vì sao điều kiện bị vượt qua. Rollback/containment cần có runbook riêng, không chỉ đổi một field trong approval.
+If an approved and deployed release turns out flawed, record **revoked_at, actor, reason, and action/incident ID**, keeping the original approval to analyze how the flaw bypassed checks. Rollback and containment require dedicated runbooks, not merely toggling an approval field.
 
-## 13. Nhiều approval và quy tắc tổng hợp
+## 13. Multiple Approvals and Aggregation Rules
 
-Một release có thể có bốn luồng quyết định: Engineering, Security, Business và Change Authority. Việc **hai trong bốn người duyệt** không nhất thiết cho phép release; mỗi gate có thể có tính bắt buộc khác nhau.
+A release may have four decision streams: Engineering, Security, Business, and Change Authority. **Two of four approvals** does not automatically authorize release; gates carry distinct mandatory statuses.
 
-### 13.1. Mô hình tổng hợp minh họa
+### 13.1. Illustrative Aggregation Model
 
 ~~~text
 Required:
   Engineering QA sign-off = PASS
-  Security gates = PASS (hoặc exception hợp lệ nếu policy cho phép)
+  Security gates = PASS (or valid exception if policy permits)
   Change Authority = APPROVE
-  Business Owner = APPROVE cho release high-impact
+  Business Owner = APPROVE for high-impact releases
 Optional/conditional:
-  Privacy/Legal = required nếu có thay đổi data processing
-  DR/SRE = required nếu thay đổi recovery critical path
+  Privacy/Legal = required if data processing changes
+  DR/SRE = required if recovery critical path changes
 
 Overall decision:
-  GO khi mọi required condition được thỏa
-  NO-GO khi có blocking failure
-  NEEDS_EVIDENCE khi chưa xác định trạng thái bắt buộc
+  GO when all required conditions are satisfied
+  NO-GO when a blocking failure exists
+  NEEDS_EVIDENCE when a required status is undetermined
 ~~~
 
-Không dùng công thức “đa số phiếu” nếu policy yêu cầu một veto hoặc một approval đặc biệt. Ngược lại, không thêm gate hành chính không cần thiết khiến hotfix khẩn bị trì hoãn; thiết kế luồng phù hợp rủi ro.
+Do not apply “majority vote” when policy mandates a veto right or a specific sign-off. Conversely, avoid unnecessary bureaucratic gates that delay urgent hotfixes; tailor flows to risk.
 
-### 13.2. Reviewer có thể nêu dissent
+### 13.2. Reviewers Can Record Dissent
 
-Một security reviewer có thể ghi rõ objection/limitation dù business owner có quyền quyết định trong phạm vi được phép. Record nên giữ ý kiến và risk rationale; không xóa phản đối để tạo ấn tượng đồng thuận. Với nghĩa vụ bên ngoài không được waived, risk owner nội bộ **không có quyền biến vi phạm thành được phép**.
+A security reviewer can log an explicit objection/limitation even if a business owner authorizes release within delegated limits. The record must preserve that dissent and risk rationale; never delete objections to project false consensus. For non-waivable external obligations, an internal risk owner **has no authority to turn a violation into an allowed act**.
 
-### 13.3. Không được tự động nhận ủy quyền vô thời hạn
+### 13.3. Never Assume Indefinite Auto-Delegation
 
-Nếu approver vắng mặt, phải dùng delegation có hiệu lực, scope, expiry và người được ủy quyền; không sao chép token hoặc cho bot ký thay người ngoài quyền. Tự động hóa chuẩn có thể phát quyết định dựa trên **policy đã được phê duyệt**, cùng nguồn định nghĩa và audit về automation identity.
+When an approver is absent, use formal time-bound delegation specifying scope, expiry, and delegate; never share tokens or have bots sign outside authority. Standard automation may issue decisions based on **approved policy**, with clear definitions and automation-identity auditing.
 
-## 14. Conditional release, exceptions và residual risk
+## 14. Conditional Releases, Exceptions, and Residual Risk
 
-Một bản phát hành có thể chưa đáp ứng mọi security gate nhưng tổ chức có trường hợp cần vận hành hạn chế. Chỉ có thể xét khi **nguồn yêu cầu và thẩm quyền cho phép**, và record phải minh bạch.
+A release may fail a security gate while the organization has a business need for constrained operation. This can be considered only when **requirement sources and authorities permit**, and the record remains transparent.
 
-| Nội dung | Yêu cầu |
+| Content | Requirement |
 |---|---|
-| **Deviated control** | Requirement/control ID, nguồn, tiêu chí chưa đạt. |
-| **Finding** | Bằng chứng cho thấy điều gì chưa đạt, asset và time window. |
-| **Risk scenario** | Đường tấn công, dữ liệu, impact, exposure, residual risk. |
-| **Compensating control** | Biện pháp đã triển khai và test, limitations, monitoring. |
-| **Exception authority** | Chủ thể có quyền cho phép lệch và thẩm quyền riêng của release approver. |
+| **Deviated control** | Requirement/control ID, source, unmet criterion. |
+| **Finding** | Evidence of what failed, affected asset, and time window. |
+| **Risk scenario** | Attack path, data, impact, exposure, residual risk. |
+| **Compensating control** | Deployed and tested measures, limitations, monitoring. |
+| **Exception authority** | Actor authorized to grant deviation, separate from release approver. |
 | **Conditions** | Canary fraction, feature flag, data class, network isolation, on-call, rollback triggers. |
-| **Expiry/reassessment** | Ngày hết hạn, milestone fix, sự kiện buộc dừng/đánh giá lại. |
-| **Communication** | Ai phải được thông báo, đặc biệt khi có nghĩa vụ với khách hàng/bên thứ ba. |
+| **Expiry/reassessment** | Expiration date, fix milestone, stop/reassessment triggers. |
+| **Communication** | Who must be notified, especially under customer/third-party obligations. |
 
-**Ví dụ:** một tính năng nội bộ rủi ro thấp chưa hoàn tất performance test được release canary giới hạn, với monitoring chặt và mốc test bổ sung nếu chính sách cho phép. **Phản ví dụ:** một lỗi authorization đang cho phép đọc dữ liệu khách hàng ngoài quyền không thể được coi “PASS về bảo mật” chỉ vì có chữ ký chấp nhận rủi ro. Nếu luật/hợp đồng không cho phép, phải xử lý theo cơ chế phù hợp hoặc NO-GO.
+**Example:** a low-risk internal feature lacking completed performance testing gets a limited canary release with tight monitoring and a follow-up test deadline if policy allows. **Counter-example:** an authorization bug permitting unauthorized reads of customer data cannot be marked “security PASS” via a risk-acceptance signature. If laws/contracts forbid it, remediate or issue NO-GO.
 
-### 14.1. Khi nào phải nói NO-GO dù có risk acceptance?
+### 14.1. When Must NO-GO Be Issued Despite Risk Acceptance?
 
-Nếu một security requirement bắt buộc không được phép miễn, người ký không có thẩm quyền, thẩm định dữ liệu chưa hoàn tất hoặc control bù trừ thất bại, record không thể đưa ra GO hợp lệ. Có thể chọn thay đổi thiết kế, thu hẹp phạm vi, dừng chức năng hoặc xử lý thỏa thuận bên ngoài trước khi xét lại.
+If a mandatory security requirement is non-waivable, the signer lacks authority, data assessment is incomplete, or compensating controls fail, the record cannot produce a valid GO. Options include redesigning, narrowing scope, halting the feature, or resolving external agreements before reconsideration.
 
-## 15. Approval record cho Standard, Normal và Emergency releases
+## 15. Approval Records for Standard, Normal, and Emergency Releases
 
-### 15.1. Standard release
+### 15.1. Standard Releases
 
-Một release ít rủi ro lặp lại có thể được phép theo **pre-approved release model**: quy trình, versioned gates, rollout hạn chế và automation identity. Record của từng lần phát hành vẫn cần chỉ rõ artifact, scope, test runs, mô hình phê duyệt được áp dụng và kết quả kiểm tra; không dùng “standard” để miễn mọi dấu vết.
+Repeatable low-risk releases may use a **pre-approved release model** with defined process, versioned gates, constrained rollout, and automation identity. Each execution record must still identify the artifact, scope, test runs, applied approval model, and check outcomes—never use “standard” to eliminate traceability.
 
-### 15.2. Normal release
+### 15.2. Normal Releases
 
-Có review theo risk tier, approval từ các vai trò được yêu cầu, cửa sổ triển khai, test và rollback plan. Record nên gắn vào change ticket và evidence package của đúng candidate.
+Reviewed per risk tier, with approvals from required roles, deployment window, tests, and rollback plan. Records tie to the change ticket and the exact candidate's evidence package.
 
-### 15.3. Emergency release/hotfix
+### 15.3. Emergency Releases / Hotfixes
 
-Khi cần khắc phục lỗ hổng đang bị khai thác hoặc incident đang diễn ra, thời gian là yếu tố an toàn. Một workflow khẩn có thể **rút gọn bằng chứng trước deploy**, nhưng phải có **trigger, quyền khẩn, phạm vi tối thiểu, risk rationale, test thiết yếu, monitoring, recording và hậu kiểm**. Không được backdate phê duyệt để làm như đủ gates đã chạy.
+When patching an actively exploited vulnerability or live incident, time is a safety factor. An emergency workflow may **streamline pre-deploy evidence**, yet must record **trigger, emergency authority, minimal scope, risk rationale, essential tests, monitoring, execution record, and retrospective review**. Never backdate approvals to pretend full gates ran beforehand.
 
 ~~~mermaid
 flowchart TD
-    INC["Incident/emergency trigger"] --> AUTH["Thẩm quyền khẩn xác nhận scope + urgency"]
-    AUTH --> MIN["Minimum viable security evidence và an toàn triển khai"]
-    MIN --> DEC{"Cho phép hotfix?"}
-    DEC -->|Không| ALT["Containment thay thế, xử lý blocker"]
-    DEC -->|Có| DEP["Deploy hạn chế + audit events + stop triggers"]
-    DEP --> VERIFY["Kiểm tra hiệu lực fix và tác động"]
-    VERIFY --> REVIEW["Retrospective approval review + bổ sung evidence"]
-    REVIEW --> RCA["Finding, root cause và cải tiến release model"]
+    INC["Incident/emergency trigger"] --> AUTH["Emergency authority confirms scope + urgency"]
+    AUTH --> MIN["Minimum viable security evidence and deployment safety"]
+    MIN --> DEC{"Authorize hotfix?"}
+    DEC -->|No| ALT["Alternative containment, address blocker"]
+    DEC -->|Yes| DEP["Constrained deploy + audit events + stop triggers"]
+    DEP --> VERIFY["Verify fix effectiveness and impact"]
+    VERIFY --> REVIEW["Retrospective approval review + complete evidence"]
+    REVIEW --> RCA["Finding, root cause, and release model improvement"]
 ~~~
 
-Một hotfix an ninh không tự bảo đảm an toàn nếu chưa biết nó phá production IAM, mã hóa, log hay khả năng phục hồi. Thủ tục emergency cân bằng **rủi ro trì hoãn** với **rủi ro triển khai**, thay vì yêu cầu “mọi tài liệu phải đủ trước khi cô lập tấn công”.
+A security hotfix is not automatically safe if it breaks production IAM, encryption, logging, or recoverability. Emergency procedures balance the **risk of delay** against the **risk of deployment**, rather than demanding “all paperwork before containing an attack”.
 
-## 16. Approval record trong pipeline CI/CD và GitOps
+## 16. Approval Records in CI/CD and GitOps Pipelines
 
-Công cụ CI/CD có thể kiểm tra tự động các điều kiện trước khi chấp nhận deployment. Tuy nhiên, automation cần rõ **ai ban hành policy và bot thực thi theo quyền nào**.
+CI/CD tooling can automate pre-deployment checks. However, automation must clarify **who authors policy and which privileges the bot uses**.
 
-### 16.1. Các tầng kiểm soát
+### 16.1. Control Layers
 
-1. **Source control:** branch protection, peer review, signed changes khi cần, change ownership.
-2. **Build:** workflow được bảo vệ, build provenance, artifact digest và registry access.
-3. **Security/QA tests:** SAST, SCA, container, IaC, functional và negative tests tương xứng; không che SKIP/ERROR.
-4. **Policy gate:** xác minh requirement mapping, exceptions có hiệu lực và required security review.
-5. **Approval gate:** human decision hoặc policy-automation decision đúng thẩm quyền.
-6. **Pre-deploy attestation:** so digest, environment, rollout stage và thời hạn hiệu lực.
-7. **Deployment control:** service account chỉ được triển khai artifact đã được ủy quyền tới target.
-8. **Post-release monitoring:** smoke/security checks, drift, SLO, rollback và incident response.
+1. **Source control:** branch protection, peer review, signed changes when required, change ownership.
+2. **Build:** protected workflows, build provenance, artifact digests, and registry access.
+3. **Security/QA tests:** proportionate SAST, SCA, container, IaC, functional, and negative tests; never hide SKIP/ERROR.
+4. **Policy gate:** verifies requirement mappings, active exceptions, and required security reviews.
+5. **Approval gate:** properly authorized human decision or policy-automation decision.
+6. **Pre-deploy attestation:** matches digest, environment, rollout stage, and validity window.
+7. **Deployment control:** service account authorized to deploy only approved artifacts to target.
+8. **Post-release monitoring:** smoke/security checks, drift, SLOs, rollback, and incident response.
 
-### 16.2. Record cần lưu version policy
+### 16.2. Records Must Store Policy Version
 
-Nếu gate dùng rule `security-release-policy-v5`, nên lưu policy version và hash/commit để auditor biết **điều kiện nào được áp dụng lúc phê duyệt**. Một thay đổi policy ngày hôm sau không tự thay đổi tính hợp lệ lịch sử, nhưng có thể làm phát sinh yêu cầu đánh giá lại những release còn hoạt động.
+If a gate evaluates `security-release-policy-v5`, store the policy version and hash/commit so auditors know **which rules applied at approval time**. A policy change the next day does not retroactively invalidate historical validity, though it may trigger re-evaluation of active releases.
 
-### 16.3. Không coi bot “APPROVED” như chữ ký người dùng
+### 16.3. Do Not Equate a Bot “APPROVED” with a Human Signature
 
-Một automated decision phải chỉ rõ service identity, evaluation inputs, policy ID/version, rule outcomes, thời gian và người có quyền thay policy. Không ghi `approved_by: Security Team` nếu thực chất do một bot quyết định; điều đó che accountability. Ngược lại, một người click approve có thể xác nhận policy output nhưng vẫn cần review rõ căn cứ.
+An automated decision must state service identity, evaluation inputs, policy ID/version, rule outcomes, timestamps, and who has authority to modify policy. Never log `approved_by: Security Team` if a bot actually made the call; that obscures accountability. Conversely, a human clicking approve on policy outputs still needs clear review of the underlying basis.
 
-## 17. Multi-stage rollout: Approval theo phạm vi và từng giai đoạn
+## 17. Multi-Stage Rollout: Scoped and Phased Approvals
 
-Canary, blue/green, ring deployment và progressive delivery giúp giảm blast radius, nhưng **phê duyệt cho canary không tự cho phép full rollout**.
+Canary, blue/green, ring deployment, and progressive delivery shrink blast radius, yet **canary approval does not authorize full rollout**.
 
-| Stage | Quyết định và evidence cần có | Trigger dừng |
+| Stage | Decision and Evidence Needed | Stop Trigger |
 |---|---|---|
-| **Staging readiness** | Tests và artifact identity phù hợp, không suy trực tiếp production. | Security/functional test fail; artifact khác. |
-| **Canary 1–5%** | Scope nhỏ được phê duyệt, on-call, baseline và metrics so sánh. | Auth/permission regression, dữ liệu sai, alert pipeline mất. |
-| **Partial rollout** | Canary nghiệm thu, business/error/security metrics đạt; quyền mở rộng được xác minh. | Drift, critical finding, signal vượt ngưỡng. |
-| **Full rollout** | Gate mở rộng theo policy, data consistency và capacity chứng minh. | Bất kỳ blocking condition mới theo risk policy. |
-| **Operational acceptance** | Bản thực chạy đúng digest/scope, audit/monitoring và rollback state rõ. | Không tái lập được evidence hoặc còn lỗi critical. |
+| **Staging readiness** | Tests and artifact identity valid; do not extrapolate directly to prod. | Security/functional test fail; different artifact. |
+| **Canary 1–5%** | Approved small scope, on-call, baseline, and comparison metrics. | Auth/permission regression, data corruption, alert pipeline loss. |
+| **Partial rollout** | Canary accepted, business/error/security metrics met; expansion authority verified. | Drift, critical finding, signal exceeding threshold. |
+| **Full rollout** | Expansion gate per policy, data consistency, and capacity proven. | Any new blocking condition under risk policy. |
+| **Operational acceptance** | Live runtime matches digest/scope; audit/monitoring and rollback state clear. | Unreproducible evidence or remaining critical flaws. |
 
-### 17.1. Gate mở rộng dựa trên bằng chứng mới
+### 17.1. Expansion Gates Driven by Fresh Evidence
 
-Mẫu: Approval A cho phép canary 5% trong 30 phút. Khi quan sát đạt và nhận đủ chứng cứ, Approval B hoặc automated gate theo chính sách cho phép 25%; Approval C cho full rollout. Có thể đặt toàn bộ lộ trình trong một quyết định ban đầu nếu **điều kiện chuyển stage đã được phê duyệt rõ và được xác minh tự động**, không nhất thiết mỗi lần mở rộng đều cần người click mới.
+Pattern: Approval A permits a 5% canary for 30 minutes. Once observations pass with sufficient evidence, Approval B or a policy-sanctioned automated gate permits 25%; Approval C authorizes full rollout. The full path may sit in one initial decision if **stage-transition conditions are pre-approved and automatically verified**, avoiding unnecessary manual clicks at each increment.
 
-### 17.2. Scope theo tenant và dữ liệu
+### 17.2. Tenant and Data Scope
 
-Một SaaS phục vụ nhiều khách hàng có thể rollout theo tenant/tier/region. Nếu release làm thay đổi nơi xử lý dữ liệu, loại subprocessor hay quyền truy xuất, cần kiểm tra nghĩa vụ ngoài kỹ thuật; một tenant đã đồng ý thử beta không tự suy ra mọi tenant đã chấp thuận điều kiện xử lý dữ liệu mới.
+Multi-tenant SaaS may roll out by tenant, tier, or region. If a release alters data processing locations, subprocessor types, or access privileges, check non-technical obligations; one tenant agreeing to beta testing does not imply all tenants consented to new data processing terms.
 
-## 18. Mẫu Approval record dạng YAML
+## 18. Sample Approval Record in YAML
 
-Mẫu sau **chỉ phục vụ học tập** và là ví dụ một release **chưa được chấp thuận** do còn thiếu bằng chứng. Đây không phải schema chuẩn của công cụ release, GRC hoặc chữ ký điện tử. Các ID, dữ liệu, thời gian và kết quả là giả định.
+The sample below is **purely educational** and depicts a release that is **not approved** due to missing evidence. It is not a standard schema for any release tool, GRC system, or electronic signature. IDs, data, timestamps, and outcomes are hypothetical.
 
 ~~~yaml
 release_approval:
@@ -602,9 +602,9 @@ decision:
   release_authorized: false
   status: "NO_GO"
   rationale: >
-    Một số security tests đạt nhưng rollback readiness FAIL;
-    migration và audit coverage còn INCONCLUSIVE;
-    required risk approval chưa có.
+    Some security tests pass, yet rollback readiness FAILS;
+    migration and audit coverage remain INCONCLUSIVE;
+    required risk approval is absent.
   effective_from_utc: null
   expires_at_utc: null
   permitted_scope: null
@@ -640,94 +640,94 @@ governance:
     - "gate-invalidated"
 ~~~
 
-### 18.1. Đọc đúng kết quả của mẫu
+### 18.1. Reading the Sample Correctly
 
-- `G2-SECURITY-TESTS: PASS` chỉ nói các security tests trong **phạm vi đã kiểm tra** đạt, không tự đồng nghĩa release GO.
-- `G5-ROLLBACK-READINESS: FAIL` là một điều kiện chặn nếu policy yêu cầu rollback capability trước release.
-- `G3` và `G4` **INCONCLUSIVE** phải dẫn tới thu thập thêm evidence; không tự đổi thành PASS.
-- Engineering QA có thể approve phần đã kiểm thử, nhưng Security reviewer đang yêu cầu thay đổi và risk owner chưa quyết định.
-- `release_authorized: false` là kết luận nhất quán; deployment run vẫn `null` vì chưa có quyền thực thi.
-- Record giữ nguyên **source/artifact/manifest IDs** để khi review lại không phê duyệt nhầm candidate khác.
+- `G2-SECURITY-TESTS: PASS` states only that security tests within the **tested scope** passed; it does not imply release GO.
+- `G5-ROLLBACK-READINESS: FAIL` is a blocking condition if policy mandates rollback capability prior to release.
+- `G3` and `G4` as **INCONCLUSIVE** require gathering additional evidence; never flip them to PASS.
+- Engineering QA can approve tested scope while the Security reviewer requests changes and the risk owner has not decided.
+- `release_authorized: false` is the consistent conclusion; deployment run remains `null` because no execution authority exists.
+- The record retains **source/artifact/manifest IDs** so re-review cannot accidentally approve a different candidate.
 
-### 18.2. Sau khi khắc phục thiếu sót
+### 18.2. After Addressing Deficiencies
 
-Cần tạo **gate evidence mới**, giữ record cũ, cập nhật hoặc sinh decision version mới theo quy trình, yêu cầu approvers đã được ủy quyền review đúng revision, chốt cửa sổ/scope và pre-deploy validation. Không chỉ sửa `status` sang GO mà bỏ những kết quả FAIL/INCONCLUSIVE trước đó.
+Generate **new gate evidence**, preserve the old record, update or issue a new decision version per workflow, have authorized approvers review the exact revision, lock window/scope, and run pre-deploy validation. Never simply flip `status` to GO while deleting prior FAIL/INCONCLUSIVE results.
 
-## 19. Một bảng approval đơn giản và quy tắc đọc
+## 19. A Compact Approval Table and Reading Rules
 
-Trong hệ thống nhỏ, thay vì YAML đầy đủ, có thể dùng bảng:
+In smaller systems, instead of full YAML, a table may be used:
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 |---|---|
 | Release / subject | payment-api candidate R14, image digest H, manifest M |
 | Scope | Production account A, region A, canary 5% |
-| Purpose | Sửa lỗi authorization, giữ ổn định thanh toán |
+| Purpose | Fix authorization bug, preserve payment stability |
 | Mandatory gates | Security PASS, Data INCONCLUSIVE, Recovery FAIL |
-| Residual risk | Chưa có quyết định được ủy quyền |
-| Approver(s) | QA approve tested scope, Security request changes |
+| Residual risk | Lacks authorized decision |
+| Approver(s) | QA approves tested scope, Security requests changes |
 | Overall decision | **NO-GO** |
-| Required actions | Test rollback, audit events, migration invariants, xin duyệt lại |
-| Next review | Khi đã có evidence mới và revision không đổi |
+| Required actions | Test rollback, audit events, migration invariants, seek re-approval |
+| Next review | Once new evidence exists and revision is unchanged |
 | Record lineage | approval ID, change ID, run IDs, audit events |
 
-Ưu điểm của cấu trúc gọn là dễ dùng; rủi ro là **quá tóm tắt**. Các cell phải trỏ tới evidence và điều kiện tương ứng, không chỉ ghi “PASS” do người soạn tự điền.
+The strength of a compact format is usability; its risk is **over-summarization**. Every cell must point to underlying evidence and conditions rather than a manual “PASS” typed by the author.
 
-## 20. Tình huống thực hành: Approval đúng người nhưng sai artifact
+## 20. Practical Scenario: Right Approver, Wrong Artifact
 
-Một tổ chức phát hành dịch vụ quản lý tài khoản. Security reviewer đã duyệt release candidate A vào 16:00 sau khi kiểm tra SAST, SCA và kiểm thử phân quyền. QA đã nghiệm thu bản A, Change Authority duyệt rollout production vào 22:00. Release Manager lập lịch triển khai.
+An organization is releasing an account management service. The Security reviewer approves release candidate A at 16:00 after checking SAST, SCA, and authorization tests. QA accepts build A, and Change Authority approves production rollout at 22:00. The Release Manager schedules deployment.
 
-Từ 16:00 đến 22:00 xảy ra các việc:
+Between 16:00 and 22:00:
 
-- Một kỹ sư sửa một dòng cấu hình để mở debug endpoint; commit mới tạo candidate B.
-- Tag `release-latest` được đẩy lại trỏ tới image B, trong khi approval chỉ ghi tên tag mà không lưu digest.
-- Bản SAST/SCA mới chưa chạy; một integration test bị SKIP vì agent lỗi.
-- Rollout mở rộng sang region thứ hai để tận dụng change window, nhưng CAB ban đầu chỉ duyệt region đầu.
-- Nhà cung cấp thông báo một dependency có vulnerability nghiêm trọng đang được đánh giá.
-- Lúc 21:30, SOC phát hiện pipeline audit log của region thứ hai không nhận event thử.
-- Release Manager nói “Security đã duyệt và trễ deadline sẽ ảnh hưởng khách hàng”.
+- An engineer edits one configuration line to enable a debug endpoint; the new commit creates candidate B.
+- Tag `release-latest` is pushed again to point to image B, while the approval recorded only the tag name without a digest.
+- New SAST/SCA have not run; an integration test was SKIPPED due to an agent error.
+- Rollout expands to a second region to leverage the change window, though CAB originally approved only the first region.
+- A vendor announces a critical dependency vulnerability under evaluation.
+- At 21:30, SOC discovers the second region's audit log pipeline fails to receive test events.
+- The Release Manager says, “Security already approved, and missing the deadline will impact customers.”
 
-### 20.1. Câu hỏi
+### 20.1. Questions
 
-1. Approval ở 16:00 có còn đủ căn cứ để deploy candidate B vào hai region không?
-2. Những thuộc tính nào của approval record đã thiếu khiến việc đối chiếu khó khăn?
-3. Chỉ cần thay tag về image A rồi triển khai luôn có đủ không?
-4. Security finding về dependency và mất log ở region B ảnh hưởng quyết định thế nào?
-5. Những điều kiện nào cần trước khi phát hành có kiểm soát?
+1. Does the 16:00 approval still provide sufficient basis to deploy candidate B to two regions?
+2. Which approval record attributes were missing, making reconciliation difficult?
+3. Is simply pointing the tag back to image A and deploying enough?
+4. How do the dependency finding and region B log loss affect the decision?
+5. What conditions are required before a controlled release?
 
-### 20.2. Hướng giải theo chuỗi assurance
+### 20.2. Guided Solution Along the Assurance Chain
 
-**Bước 1 — Xác định subject bất biến.** Bản A khác B về commit và image. Quyết định đã duyệt **không tự bao phủ B**, dù tag giống nhau. Cần ghi digest của A/B và manifest, truy vết build provenance. Thay tag về A có thể giải quyết khác biệt binary nhưng vẫn phải xác minh deployment manifest, scope, cửa sổ và các gate còn hiệu lực.
+**Step 1 — Identify immutable subject.** Build A differs from B in commit and image. The prior decision **does not cover B**, despite sharing a tag. Record A/B digests and manifests, and trace build provenance. Repointing the tag to A resolves binary differences, yet deployment manifest, scope, window, and gate validity must still be verified.
 
-**Bước 2 — Phân tích scope drift.** CAB duyệt một region; rollout hai region làm tăng blast radius, thay đổi dữ liệu và monitoring. Cần approval bổ sung theo chính sách hoặc giới hạn scope trở lại phạm vi đã được duyệt.
+**Step 2 — Analyze scope drift.** CAB approved one region; two-region rollout increases blast radius and changes data and monitoring scope. Additional approval per policy is required, or scope must be narrowed back to what was approved.
 
-**Bước 3 — Kiểm tra test validity.** SAST/SCA/test A không chứng minh B an toàn. Integration test SKIP phải được phân loại **INCONCLUSIVE** nếu là required gate. Không được sửa kết quả SKIP thành PASS bằng xác nhận miệng.
+**Step 3 — Check test validity.** SAST/SCA/tests on A do not prove B is secure. A SKIPPED integration test must be classified **INCONCLUSIVE** if required by the gate. Never convert SKIP to PASS verbally.
 
-**Bước 4 — Xử lý lỗ hổng mới.** Thông báo vulnerability của dependency là sự kiện yêu cầu assessment. Nếu thuộc phần sử dụng của release và vượt ngưỡng blocking, phải sửa, kiểm soát bù trừ hoặc xử lý ngoại lệ hợp lệ khi được phép. Không tự giả định mọi advisory là exploit thực, nhưng cũng không bỏ qua chỉ vì approval trước đó được cấp.
+**Step 4 — Handle the new vulnerability.** A dependency vulnerability advisory triggers assessment. If it affects code used in the release and crosses blocking thresholds, remediate, apply compensating controls, or process a valid exception where permitted. Do not assume every advisory is exploitable, yet never ignore it simply because approval predated it.
 
-**Bước 5 — Kiểm tra observability.** Log SIEM không nhận từ region thứ hai làm suy yếu khả năng phát hiện/điều tra. Nếu audit logging là release gate bắt buộc, region B phải **NO-GO** cho tới khi có test đủ tin cậy hoặc phương án được phép. Không dùng tình trạng vùng A làm bằng chứng vùng B đạt.
+**Step 5 — Check observability.** SIEM missing logs from region B weakens detection and investigation. If audit logging is a mandatory release gate, region B must be **NO-GO** until reliable test evidence or a permitted alternative exists. Never use region A's health as proof for region B.
 
-**Bước 6 — Decision và reapproval.** Cho B/two-region rollout: NO-GO tại mốc hiện tại. Có thể xem lại bản A, region A, nếu còn phù hợp với obligations, risk/threat mới, digest xác minh được, gate và approvals đúng scope, cùng pre-deploy revalidation. Trong mọi trường hợp, quyết định phải có người có thẩm quyền và evidence mới cho các điểm đã thay đổi.
+**Step 6 — Decision and re-approval.** For B / two-region rollout: NO-GO right now. Build A in region A may be reconsidered if still compliant with obligations, new risks/threats, verified digests, scoped gates and approvals, plus pre-deploy revalidation. In every case, decisions require authorized decision-makers and fresh evidence for changed elements.
 
-**Bước 7 — Bảo toàn lịch sử.** Giữ approval cũ cho A, tạo record đánh giá mới cho B hoặc scope mới, lưu lý do, diff, gate runs, người duyệt và kết quả triển khai. Không chỉnh sửa approval lúc 16:00 thành “đã duyệt B” để làm dashboard liên tục xanh.
+**Step 7 — Preserve history.** Keep the old approval for A, create a new evaluation record for B or the expanded scope, and save rationale, diffs, gate runs, approvers, and deployment outcomes. Never edit the 16:00 approval to read “approved B” just to keep dashboards continuously green.
 
-### 20.3. Verdict tại thời điểm kiểm tra
+### 20.3. Verdict at Inspection Time
 
-| Claim/gate | Evidence | Kết luận |
+| Claim / Gate | Evidence | Conclusion |
 |---|---|---|
-| Artifact deploy đúng bản đã review | Tag trỏ sang B, approval không giữ digest | **FAIL/INCONCLUSIVE** tùy khả năng đối chiếu A; không thể GO cho B. |
-| Required tests cho B đạt | Scan chưa chạy, integration SKIP | **INCONCLUSIVE**, không PASS. |
-| Scope được phê duyệt | Approval region A, yêu cầu thêm region B | **FAIL** cho scope mở rộng. |
-| Risk profile vẫn hợp lệ | Advisory mới chưa đánh giá | **INCONCLUSIVE**, cần reassessment. |
-| Audit logging region B sẵn sàng | Synthetic event không đến SIEM | **FAIL** nếu quy tắc yêu cầu end-to-end event arrival. |
-| Release authorization toàn bộ candidate B/hai region | Nhiều gate/điều kiện không thỏa | **NO-GO**. |
+| Deployed artifact matches reviewed build | Tag points to B; approval lacks digest | **FAIL/INCONCLUSIVE** depending on A traceability; cannot GO for B. |
+| Required tests for B pass | Scans not run; integration SKIPPED | **INCONCLUSIVE**, not PASS. |
+| Approved scope | Approved region A; requested region B addition | **FAIL** for expanded scope. |
+| Risk profile remains valid | New advisory unassessed | **INCONCLUSIVE**, requires reassessment. |
+| Region B audit logging ready | Synthetic event did not reach SIEM | **FAIL** if rules mandate end-to-end event arrival. |
+| Overall release authorization for B / two regions | Multiple gates/conditions unmet | **NO-GO**. |
 
-Điều quan trọng không phải release phải luôn bị chặn, mà là **quyết định không được vượt quá những gì thực sự được đánh giá và cho phép**.
+What matters is not always blocking releases, but ensuring **decisions never exceed what was actually evaluated and authorized**.
 
-## 21. Audit, forensic và retention của approval record
+## 21. Audit, Forensics, and Retention of Approval Records
 
-Khi có sự cố hoặc tranh chấp về thay đổi, câu hỏi đầu tiên thường là **ai đã ra quyết định và tại sao**. Approval record phải sống lâu đủ để trả lời trong phạm vi policy và nghĩa vụ áp dụng, không phụ thuộc nhân viên hiện tại còn ở tổ chức hay không.
+When an incident or change dispute occurs, the first question is usually **who made the decision and why**. Approval records must survive long enough to answer within policy and applicable obligations, independent of whether current staff remain at the organization.
 
-### 21.1. Cấu trúc audit trail
+### 21.1. Audit Trail Structure
 
 ~~~text
 2026-11-28T04:00Z  Approval draft created for candidate A
@@ -741,92 +741,92 @@ Khi có sự cố hoặc tranh chấp về thay đổi, câu hỏi đầu tiên 
 2026-11-28T07:20Z  Post-deploy verification recorded
 ~~~
 
-Đây là timeline giả định. Record phải giữ **event time và actor**, không tạo dữ liệu giả sau sự kiện hoặc ghi lùi thời gian để làm đẹp approval.
+This is a hypothetical timeline. Records must preserve **event time and actor**, without fabricating post-hoc data or backdating entries to beautify approvals.
 
-### 21.2. Retention và quyền riêng tư
+### 21.2. Retention and Privacy
 
-Giữ release approvals theo chính sách lưu hồ sơ, hợp đồng, kiểm toán và nhu cầu điều tra. Không có một thời hạn chung áp dụng mọi loại release. Evidence có thể chứa PII, thông tin network, security findings và secrets metadata, vì vậy cần phân loại, phân quyền, mã hóa, redaction và giới hạn sao chép.
+Retain release approvals per record-retention policies, contracts, audits, and investigative needs. No single retention window fits all release types. Evidence may contain PII, network details, security findings, and secret metadata, requiring classification, RBAC, encryption, redaction, and copy controls.
 
-### 21.3. Không nhầm chain of custody với audit trail thông thường
+### 21.3. Do Not Confuse Chain of Custody with Ordinary Audit Trails
 
-Với forensic/legal evidence, có thể cần chuỗi bàn giao chứng cứ chính thức: collector, bản gốc, hash, mỗi lần chuyển quyền nắm giữ, bản sao phân tích và yêu cầu pháp lý. Approval record/audit log thường phục vụ kiểm toán nội bộ; chỉ khi ngữ cảnh yêu cầu mới áp dụng quy trình chain of custody chặt theo chính sách điều tra.
+Forensic/legal evidence may require formal chain-of-custody documentation: collector, original copy, hashes, each custody transfer, analysis copies, and legal requirements. Approval records/audit logs normally serve internal audits; apply strict forensic chain-of-custody procedures per investigation policy when context demands.
 
-## 22. Metrics đánh giá chất lượng phê duyệt phát hành
+## 22. Metrics for Evaluating Release Approval Quality
 
-Mục tiêu không phải tăng số lượng APPROVED nhanh nhất; một quy trình thông qua mọi thứ có thể cho hiệu suất giấy tờ rất tốt mà kiểm soát thực tế rất kém.
+The goal is not maximizing the fastest APPROVED count; a rubber-stamp workflow yields great paperwork metrics with poor real-world control.
 
-| Chỉ số | Câu hỏi quản trị | Lưu ý |
+| Metric | Governance Question | Notes |
 |---|---|---|
-| **Approval evidence completeness** | Tỷ lệ approval có subject, gates, scope, identity, risk và test references đầy đủ? | Đủ trường không đồng nghĩa evidence chính xác. |
-| **Artifact-to-approval match rate** | Deployments có digest/manifest khớp phê duyệt? | Cần kiểm tra cả config, secret reference và runtime. |
-| **Unauthorized deployment rate** | Bao nhiêu deployment thiếu quyết định hợp lệ hoặc ngoài scope? | Đừng che bằng cách backdate approval sau deploy. |
-| **Gate bypass frequency** | Có bao nhiêu bypass, lý do, thẩm quyền và expiry? | Phân biệt emergency có quyền với bypass trái chính sách. |
-| **Conditional releases outstanding** | Bao nhiêu release vẫn chưa hoàn thành điều kiện hậu kiểm? | Không gộp thành CLOSED khi chưa chứng minh. |
-| **Post-release security regression** | Có bao nhiêu release làm xuất hiện control failures mới? | Phải phân biệt lỗi cũ và regression có căn cứ baseline. |
-| **Approval rework/reapproval** | Cần duyệt lại bao nhiêu lần do artifact/scope đổi? | Không mặc định nhiều reapproval là xấu; có thể phản ánh kiểm soát tốt. |
-| **Missing/invalid evidence age** | Gap quan trọng tồn tại bao lâu tới khi được giải quyết? | Không chỉ đếm file thiếu; ưu tiên theo risk tier. |
-| **Revoked approvals** | Bao nhiêu approval bị thu hồi và nguyên nhân? | Theo dõi incident/new threat/automation failure. |
-| **Reviewer independence** | Các quyết định high-risk có review tách quyền phù hợp? | Cần đánh giá SoD theo policy, không chỉ tên người. |
-| **Time-to-decision** | Mất bao lâu từ candidate đủ evidence tới quyết định? | Không nên tối ưu giảm thời gian bằng cách bỏ gates. |
+| **Approval evidence completeness** | Share of approvals with complete subject, gates, scope, identity, risk, and test refs? | Populated fields do not equate to accurate evidence. |
+| **Artifact-to-approval match rate** | Deployments whose digest/manifest matches approval? | Check configs, secret refs, and runtime too. |
+| **Unauthorized deployment rate** | How many deployments lack a valid decision or exceed scope? | Never mask by backdating approvals post-deploy. |
+| **Gate bypass frequency** | How many bypasses, reasons, authority, and expiry? | Distinguish authorized emergencies from policy-violating bypasses. |
+| **Conditional releases outstanding** | How many releases have unfinished post-check conditions? | Do not mark CLOSED before verification. |
+| **Post-release security regression** | How many releases introduced new control failures? | Separate legacy bugs from baseline-evidenced regressions. |
+| **Approval rework/reapproval** | How often re-approval is needed due to artifact/scope changes? | More re-approvals are not inherently bad; may show working controls. |
+| **Missing/invalid evidence age** | How long significant gaps stay unresolved? | Prioritize by risk tier rather than raw file counts. |
+| **Revoked approvals** | How many approvals were revoked and why? | Track incidents, new threats, or automation failures. |
+| **Reviewer independence** | Do high-risk decisions have proper role-separated review? | Assess SoD per policy, not merely names. |
+| **Time-to-decision** | Time from candidate having sufficient evidence to decision? | Do not optimize speed by dropping gates. |
 
-### 22.1. Ví dụ diễn giải
+### 22.1. Interpretation Example
 
-Giả sử có 40 production releases trong tháng: 36 có approval gắn digest khớp deployment, 2 có approval chỉ bằng tag mutable, 1 deploy không có record và 1 deploy ngoài region được duyệt. Khi đó **36/40 = 90%** có match được xác minh theo quy tắc đã nêu; không đồng nghĩa 90% releases an toàn. Ba loại gap còn lại cần triage theo severity và nghĩa vụ, không chỉ gộp vào “10% paperwork incomplete”.
+Suppose 40 production releases occur in a month: 36 have digest-bound approvals matching deployment, 2 use mutable-tag approvals, 1 deploys without a record, and 1 deploys outside the approved region. Thus **36/40 = 90%** have verified matches under the stated rule—this does not mean 90% of releases are secure. The other three gap types require triage by severity and obligations, not lumping into “10% incomplete paperwork”.
 
-Nếu tháng sau cải thiện lên 100% digest match nhưng số production regressions tăng, chương trình cần xem lại test quality/coverage, monitoring và risk decisions. **Evidence chất lượng và quyết định đúng là những điều kiện cần, không phải bằng chứng hệ thống không có lỗi**.
+If next month improves to 100% digest match yet production regressions rise, inspect test quality/coverage, monitoring, and risk decisions. **Quality evidence and sound decisions are necessary conditions, not proof that systems are defect-free.**
 
-## 23. Sai lầm phổ biến và cách phòng tránh
+## 23. Common Mistakes and Prevention
 
-| Sai lầm | Vì sao nguy hiểm | Cách xử lý |
+| Mistake | Why Dangerous | Remedy |
 |---|---|---|
-| Approval là một câu “OK” không có subject. | Không biết đang duyệt bản và phạm vi nào. | Release ID, digest, scope, validity, decision rationale. |
-| Duyệt tên tag mutable. | Có thể deploy artifact khác bản đã test. | Digest/manifest/version bất biến và runtime match check. |
-| Dùng PR approve như release approval. | PR review không bao phủ môi trường/rollback/risk. | Tách gate source review và production authorization. |
-| Chỉ kiểm tra pipeline xanh. | Gate bị SKIP, parser lỗi hoặc coverage thiếu. | Review status per gate, raw evidence, missing/error paths. |
-| Cho phép người không đủ quyền ký release high-risk. | Vượt thẩm quyền, conflict of interest. | Authority matrix + effective role at decision. |
-| Dùng risk acceptance để biến control FAIL thành PASS. | Assurance sai; nghĩa vụ có thể vẫn vi phạm. | Tách technical verdict, exception và risk decision. |
-| Approve release A rồi deploy B. | Chứng cứ không còn hỗ trợ subject. | Pre-deploy digest/scope checks, reapproval triggers. |
-| Không xem config, migration và data flows. | Binary đúng nhưng hệ thống thay đổi ngoài review. | Manifest, IaC plan, data/secret/network dependencies. |
-| Approval không có expiry/conditions. | Quyết định cũ dùng cho scope mới và threats mới. | Validity window, recency, drift, revoke/reapprove. |
-| Canary approved nhưng full rollout tự động không có gate. | Blast radius tăng không được kiểm chứng. | Progressive approval hoặc transitions đã được duyệt. |
-| Không có rollback authority hoặc restore test. | Gặp lỗi không thể khôi phục an toàn. | Recovery readiness, owner, stop conditions. |
-| Dùng ảnh screenshot thay cho nguồn test truy vết được. | Không kiểm chứng run, scope, authenticity. | Test run IDs, raw artifacts, tool/version/filters. |
-| Người duyệt sửa được lịch sử không dấu vết. | Không thể tái dựng quyết định ban đầu. | Versioned records, audit, SoD và integrity control. |
-| Emergency approval bị backdate. | Hợp thức hóa giả việc vượt quy trình. | Ghi thời điểm thật, incident context và hậu kiểm. |
-| Deploy PASS được hiểu là security acceptance PASS. | Bỏ qua runtime, regression và monitoring. | Post-release control tests và incident/finding integration. |
-| Chỉ đo tốc độ duyệt. | Khuyến khích click nhanh, bỏ test/risk. | Kèm quality metrics, unauthorized deployment, regressions. |
+| Approval is a bare “OK” lacking subject. | Unknown which version and scope were approved. | Release ID, digest, scope, validity, decision rationale. |
+| Approving mutable tag names. | A different artifact than tested can deploy. | Immutable digest/manifest/version and runtime match checks. |
+| Treating PR approval as release approval. | PR review misses environment/rollback/risk. | Separate source-review gates from production authorization. |
+| Checking only green pipelines. | Gates may be SKIPPED, parsers broken, or coverage lacking. | Review per-gate statuses, raw evidence, missing/error paths. |
+| Letting under-authorized people sign high-risk releases. | Exceeded authority, conflict of interest. | Authority matrix + effective role at decision time. |
+| Using risk acceptance to mark FAIL as PASS. | Distorts assurance; obligations may still be breached. | Separate technical verdicts, exceptions, and risk decisions. |
+| Approving release A then deploying B. | Evidence no longer supports the subject. | Pre-deploy digest/scope checks and re-approval triggers. |
+| Ignoring configs, migrations, and data flows. | Binary matches while system shifts outside review. | Manifest, IaC plan, data/secret/network dependencies. |
+| Approvals lacking expiry/conditions. | Old decisions applied to new scopes and threats. | Validity windows, recency, drift, revoke/re-approve. |
+| Canary approved yet full rollout automates without gates. | Blast radius grows unverified. | Progressive approvals or pre-approved stage transitions. |
+| Missing rollback authority or restore tests. | Unable to recover safely on failure. | Recovery readiness, owner, stop conditions. |
+| Using screenshots instead of traceable test sources. | Cannot verify run, scope, or authenticity. | Test run IDs, raw artifacts, tool/version/filters. |
+| Allowing approvers to alter history untraceably. | Original decision cannot be reconstructed. | Versioned records, audits, SoD, and integrity controls. |
+| Backdating emergency approvals. | Falsely legitimizes bypassing process. | Record actual timestamps, incident context, and post-checks. |
+| Treating deploy PASS as security acceptance PASS. | Misses runtime, regressions, and monitoring. | Post-release control tests and incident/finding linkage. |
+| Measuring only approval speed. | Encourages rubber-stamping and skipping tests/risks. | Pair with quality metrics, unauthorized deploys, regressions. |
 
-## 24. Checklist đánh giá một Approval record
+## 24. Checklist for Evaluating an Approval Record
 
-Trước khi tuyên bố một release **được phê duyệt hợp lệ**, reviewer nên xác minh:
+Before declaring a release **validly approved**, reviewers should verify:
 
-1. **Release identity:** Có release ID, service, source revision, build run, artifact digest và manifest version?
-2. **Binding:** Approval có gắn đúng những artifact/config/migration mà deployment sẽ sử dụng?
-3. **Scope:** Environment, accounts, regions, cohorts, rollout stages, thời hạn và người thực thi được xác định?
-4. **Security objectives:** Những controls, threats, risk IDs và findings liên quan được map tới gates?
-5. **Gate applicability:** Bắt buộc/không áp dụng có lý do và nguồn policy/version rõ?
-6. **Test validity:** Kết quả security/QA chạy trên đúng candidate, đúng môi trường/độ đại diện và đúng thời gian?
-7. **Coverage:** Có kiểm tra test SKIP/ERROR, nguồn thiếu, findings chưa phân loại, asset/dependency bỏ sót?
-8. **Supply-chain provenance:** Artifact từ workflow tin cậy, digest/attestation và registry access đã được xác minh?
-9. **Risk:** Residual risk và nghĩa vụ hợp đồng/pháp luật được xem đúng thẩm quyền?
-10. **Exceptions:** Mọi deviation còn lại có exception hợp lệ, điều kiện, expiry và compensating tests không?
-11. **Approvers:** Danh tính và vai trò còn hiệu lực, có segregation of duties và quyền ký?
-12. **Decision rationale:** Có GO/NO-GO/CONDITIONAL_GO với lý do, phạm vi và điều kiện?
-13. **Validity:** Có effective/expiry, stop triggers, reapproval rules và quyền revoke?
-14. **Readiness:** Rollout, rollback/forward-fix, data integrity, on-call, incident path và communication sẵn sàng?
-15. **Auditability:** Mỗi approval có timestamp, quyết định, reviewed evidence snapshot và history được bảo vệ?
-16. **Pre-deploy check:** Artifact/manifest/scope/gates có được kiểm lại sát thời điểm execution?
-17. **Execution linkage:** Deployment run/observed digest và environment có khớp bản duyệt?
-18. **Post-release verification:** Có security/functional checks, log/alert tests và hành động khi FAIL?
-19. **Continuous assurance:** Có monitor drift, new findings, control failure và incident sau release?
-20. **Closure:** Record bảo toàn lịch sử quyết định, kết quả deployment và nghiệm thu cuối đúng bản không?
+1. **Release identity:** Are release ID, service, source revision, build run, artifact digest, and manifest version present?
+2. **Binding:** Does the approval bind to the exact artifacts/configs/migrations that deployment will use?
+3. **Scope:** Are environment, accounts, regions, cohorts, rollout stages, validity window, and executor defined?
+4. **Security objectives:** Are relevant controls, threats, risk IDs, and findings mapped to gates?
+5. **Gate applicability:** Are mandatory/N/A determinations justified with clear policy/version sources?
+6. **Test validity:** Did security/QA checks run on the right candidate, representative environment, and valid timeframe?
+7. **Coverage:** Were SKIP/ERROR tests, missing sources, untriaged findings, and omitted assets/dependencies checked?
+8. **Supply-chain provenance:** Were trusted workflows, digests/attestations, and registry access verified?
+9. **Risk:** Were residual risk and contractual/legal obligations reviewed under proper authority?
+10. **Exceptions:** Do all remaining deviations have valid exceptions, conditions, expiry, and compensating tests?
+11. **Approvers:** Are identities and roles active, with segregation of duties and signing authority?
+12. **Decision rationale:** Is GO/NO-GO/CONDITIONAL_GO accompanied by rationale, scope, and conditions?
+13. **Validity:** Are effective/expiry times, stop triggers, re-approval rules, and revocation authority set?
+14. **Readiness:** Are rollout, rollback/forward-fix, data integrity, on-call, incident paths, and communications ready?
+15. **Auditability:** Does each approval retain protected timestamps, decisions, reviewed evidence snapshots, and history?
+16. **Pre-deploy check:** Are artifact/manifest/scope/gates re-verified right before execution?
+17. **Execution linkage:** Do the deployment run, observed digest, and environment match the approved record?
+18. **Post-release verification:** Are security/functional checks, log/alert tests, and FAIL actions defined?
+19. **Continuous assurance:** Are drift, new findings, control failures, and incidents monitored post-release?
+20. **Closure:** Does the record preserve decision history, deployment outcomes, and final acceptance on the exact version?
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Question
 
-Một kỹ sư đã được QA và Security phê duyệt bản image X cho staging. Trong cùng ngày, họ muốn deploy image X sang production. Digest không đổi, functional tests đạt, nhưng quyền IAM tại production rộng hơn staging và rollback plan chưa được kiểm thử. Người quản lý sản phẩm nói “binary giống hệt, nên cứ dùng approval staging”.
+An engineer obtains QA and Security approval for image X in staging. Later that day, they want to deploy image X to production. The digest is unchanged and functional tests pass, yet production IAM permissions are broader than staging and the rollback plan is untested. The product manager says, “The binary is identical, so just reuse the staging approval.”
 
-**Có đủ căn cứ để deploy production không?**
+**Is there sufficient basis to deploy to production?**
 
-**Gợi ý:** **Chưa.** Artifact identity chỉ là một điều kiện; approval staging không tự bao phủ production scope, quyền IAM, data risk và readiness khác biệt. Cần risk/impact review production, effective IAM diff và test đường được phép/bị cấm, recovery readiness, monitoring và người có thẩm quyền phê duyệt môi trường production theo policy. Nếu rollback là required gate mà chưa có evidence, kết quả NO-GO/NEEDS_EVIDENCE phù hợp. Khi điều kiện đạt, record phải gắn digest X với đúng manifest/scope và decision mới, sau đó kiểm chứng hậu triển khai.
+**Hint:** **Not yet.** Artifact identity is only one condition; staging approval does not cover production scope, IAM privileges, data risks, and differing readiness. You need a production risk/impact review, effective IAM diff and allow/deny path tests, recovery readiness, monitoring, and authorization from production-scoped approvers per policy. If rollback is a required gate lacking evidence, NO-GO/NEEDS_EVIDENCE is appropriate. Once conditions are satisfied, bind digest X to the exact production manifest/scope and new decision, then perform post-deployment verification.
 
-**Approval record có giá trị trong release assurance khi nó tạo được đường truy vết không đứt từ release candidate và yêu cầu bảo mật, qua các test/risk/exception evidence, tới người ra quyết định đúng thẩm quyền và đúng phạm vi, rồi tới deployment thực tế và post-release verification. Một chữ ký không thay thế kiểm thử; một pipeline xanh không thay thế quyết định; và một quyết định GO không thay thế trách nhiệm tiếp tục theo dõi rủi ro sau phát hành.**
+**An approval record holds value in release assurance when it creates an unbroken traceability trail from the release candidate and security requirements, through test/risk/exception evidence, to an appropriately authorized and scoped decision-maker, and onward to actual deployment and post-release verification. A signature does not replace testing; a green pipeline does not replace a decision; and a GO decision never ends accountability for monitoring risk post-release.**

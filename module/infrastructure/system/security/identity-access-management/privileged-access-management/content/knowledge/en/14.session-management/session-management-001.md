@@ -1,101 +1,101 @@
 # Privileged session broker
 
-## 1. Session broker giải quyết vấn đề gì?
+## 1. What problem does a session broker solve?
 
-Trong quản lý truy cập đặc quyền (Privileged Access Management — PAM), một người có thể cần quyền quản trị máy chủ hoặc cơ sở dữ liệu trong thời gian ngắn để xử lý công việc cụ thể. Nếu chỉ đưa password cho họ, hệ thống khó bảo đảm credential được sử dụng đúng tài nguyên, đúng mục đích và qua đường có giám sát.
+In Privileged Access Management (PAM), a person may need administrative access to a server or database for a short period to handle a specific task. Simply handing out a password makes it difficult for the system to ensure the credential is used on the right resource, for the right purpose, and through a monitored path.
 
-**Privileged session broker** là thành phần tiếp nhận một yêu cầu truy cập đã được xác thực, phối hợp quyết định cấp quyền và điều phối việc thiết lập phiên đặc quyền trên tài nguyên đích. Tùy kiến trúc, broker có thể trực tiếp tham gia đường truyền phiên hoặc phối hợp một proxy, gateway hay agent thực hiện việc đó.
+A **privileged session broker** is the component that receives an authenticated access request, coordinates the authorization decision, and orchestrates establishing a privileged session on the target resource. Depending on the architecture, the broker may sit directly in the session traffic path or coordinate a proxy, gateway, or agent to do so.
 
-Một ví dụ là kỹ sư cần khởi động lại dịch vụ trên máy chủ production. Broker không chỉ đưa ra một địa chỉ SSH. Nó phải gắn yêu cầu với danh tính cá nhân, tài nguyên, tài khoản đích, profile quyền, thời hạn và các điều kiện như phê duyệt, MFA hoặc ghi phiên; sau đó chỉ mở phiên qua thành phần có thể thực thi những điều kiện đó.
+For example, an engineer needs to restart a service on a production server. The broker does not merely hand out an SSH address. It must bind the request to an individual identity, resource, target account, permission profile, duration, and conditions such as approval, MFA, or session recording; then it opens the session only through a component capable of enforcing those conditions.
 
-Trong phạm vi PAM cho tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm, session broker giúp:
+Within the scope of PAM for administrative accounts, service accounts, and sensitive infrastructure, a session broker helps to:
 
-- Tách danh tính người yêu cầu khỏi tài khoản đặc quyền dùng tại đích.
-- Điều phối kết nối mà không cần tiết lộ credential đích cho người dùng khi mô hình hỗ trợ.
-- Áp dụng least privilege, quyền tạm JIT và profile tác vụ JEA phù hợp.
-- Liên kết phê duyệt, quyết định, hoạt động phiên và kết quả thu hồi.
-- Giảm những đường truy cập trực tiếp không được quản lý.
+- Separate the requester's identity from the privileged account used at the target.
+- Orchestrate connections without disclosing the target credential to the user when the model supports it.
+- Apply least privilege, temporary JIT access, and appropriate JEA task profiles.
+- Link approvals, decisions, session activity, and revocation outcomes.
+- Reduce unmanaged direct access paths.
 
-Broker không tự tạo ra những bảo đảm này chỉ bằng việc tồn tại trên sơ đồ. Phải chỉ ra điểm nào xác minh và thực thi từng ràng buộc, cùng cách xử lý nếu điểm đó không sẵn sàng.
+A broker does not automatically create these assurances merely by existing on a diagram. It must be clear where each constraint is verified and enforced, along with how to handle cases where that enforcement point is unavailable.
 
-## 2. Phân biệt broker, proxy, gateway và vault
+## 2. Distinguishing broker, proxy, gateway, and vault
 
-Tên thành phần có thể khác nhau giữa sản phẩm. Cách phân biệt hữu ích là theo hành vi, không theo tên thương mại.
+Component names can vary across products. A useful way to distinguish them is by behavior, not by commercial name.
 
-| Vai trò | Trách nhiệm chính | Giới hạn cần hiểu |
+| Role | Primary responsibility | Limitations to understand |
 |---|---|---|
-| Policy engine | Quyết định có cho phép hay không, với phạm vi và điều kiện nào | Không tự đóng phiên hoặc giới hạn lệnh nếu không có điểm thực thi |
-| Session broker | Điều phối yêu cầu, chọn đường kết nối, liên kết grant và vòng đời phiên | Có thể không nằm trên đường chuyển tiếp mọi byte |
-| Session proxy | Trung gian xử lý/chuyển tiếp phiên và áp dụng kiểm soát theo giao thức | Khả năng quan sát, lọc và ghi nhận phụ thuộc mô hình giao thức |
-| Gateway | Cung cấp điểm truy cập hoặc đường kết nối đến vùng tài nguyên | Không mặc nhiên có chức năng dùng credential thay hoặc ghi mọi thao tác |
-| Vault / credential service | Bảo vệ và quản lý việc sử dụng/cấp credential | Không tự biết toàn bộ hoạt động của phiên sau khi credential đã được dùng |
-| Agent / endpoint control | Thực thi quyền hoặc profile tại hệ thống đích | Chỉ hiệu quả trong phạm vi được triển khai và bảo vệ |
+| Policy engine | Decides whether to allow access, with what scope and conditions | Cannot close a session or restrict commands on its own without an enforcement point |
+| Session broker | Coordinates requests, selects connection paths, links grants and session lifecycle | May not sit in the forwarding path of every byte |
+| Session proxy | Intermediary that processes/relays sessions and applies protocol-level controls | Visibility, filtering, and recording capabilities depend on the protocol model |
+| Gateway | Provides an entry point or connectivity path to a resource zone | Does not inherently provide credential substitution or capture every operation |
+| Vault / credential service | Protects and manages credential usage/issuance | Does not inherently know all session activity once a credential has been used |
+| Agent / endpoint control | Enforces permissions or profiles on the target system | Effective only within the scope where it is deployed and protected |
 
-Một dịch vụ có thể gộp nhiều vai trò. Ví dụ, broker cùng tiến trình với proxy có thể vừa điều phối vừa chuyển tiếp SSH. Ngược lại, một broker chỉ phát hành dữ liệu bắt đầu kết nối cần phối hợp điểm thực thi khác để đóng phiên hoặc ghi nhận hoạt động.
+A single service may combine multiple roles. For example, a broker running in the same process as a proxy can both orchestrate and relay SSH. Conversely, a broker that only issues connection initialization data needs to coordinate with another enforcement point to terminate sessions or record activity.
 
-### Ba mô hình triển khai thường gặp về mặt logic
+### Three common logical deployment models
 
-| Mô hình | Broker làm gì? | Nơi cưỡng chế trong phiên |
+| Model | What does the broker do? | Where is in-session enforcement performed? |
 |---|---|---|
-| Điều phối kết nối | Chọn đích và cấp khả năng bắt đầu phiên | Proxy, agent hoặc chính hệ thống đích; broker không tự quan sát được mọi nội dung |
-| Broker kết hợp proxy | Xác minh quyền, thiết lập và chuyển tiếp phiên | Thành phần trung gian, kết hợp quyền tại đích |
-| Điều phối với agent | Cấp quyền/lease rồi yêu cầu agent mở hoặc kiểm soát hoạt động | Agent/endpoint cùng cơ chế của hệ thống đích |
+| Connection orchestration | Selects target and grants session startup capability | Proxy, agent, or the target system itself; the broker cannot observe all content on its own |
+| Combined broker and proxy | Verifies permissions, establishes, and relays the session | The intermediary component, combined with permissions at the target |
+| Orchestration with agent | Grants permissions/leases and instructs the agent to open or control activity | Agent/endpoint alongside target system mechanisms |
 
-Nếu lưu lượng được chuyển tiếp nguyên vẹn và nội dung mã hóa không được thành phần trung gian xử lý, không thể mặc định thành phần đó đọc, lọc hoặc ghi nội dung phiên. Kiến trúc phải xác định nó quan sát được metadata hay cả nội dung, và điều đó đáp ứng yêu cầu nào.
+If traffic is forwarded intact and encrypted content is not processed by the intermediary component, that component cannot be assumed to read, filter, or record session content. The architecture must define whether it observes metadata or full content, and which requirements that satisfies.
 
-## 3. Kiến trúc tham chiếu và ranh giới tin cậy
+## 3. Reference architecture and trust boundaries
 
 ```mermaid
 flowchart LR
-    U[Người dùng / client] -->|Danh tính và yêu cầu| B[Session broker]
-    B --> P[Policy và phê duyệt]
-    P -->|Quyết định có phạm vi| B
-    B -->|Điều phối phiên| X[Session proxy / điểm thực thi]
-    X -->|Dùng credential được phép| V[Vault]
-    X -->|Kết nối được kiểm soát| T[Tài nguyên đích]
-    E[Danh mục và cấu hình tin cậy] --> B
-    B --> A[Bằng chứng quyết định và vòng đời]
-    X --> R[Bằng chứng phiên]
+    U[User / client] -->|Identity and request| B[Session broker]
+    B --> P[Policy and approvals]
+    P -->|Scoped decision| B
+    B -->|Session orchestration| X[Session proxy / enforcement point]
+    X -->|Uses permitted credential| V[Vault]
+    X -->|Controlled connection| T[Target resource]
+    E[Inventory and trust config] --> B
+    B --> A[Decision and lifecycle evidence]
+    X --> R[Session evidence]
     T --> A
 ```
 
-Đây là sơ đồ logic. Client có thể kết nối trực tiếp tới proxy sau khi được broker cấp quyền bắt đầu phiên; broker không nhất thiết chuyển tiếp nội dung client trong mô hình đó.
+This is a logical diagram. A client may connect directly to the proxy after being granted session startup authorization by the broker; the broker does not necessarily relay client traffic in that model.
 
-Những ranh giới cần bảo vệ gồm:
+Trust boundaries that must be protected include:
 
-- **Client → broker:** xác thực danh tính, kiểm tra quyền đề nghị và không tin tài nguyên/tài khoản tự khai ngoài danh mục.
-- **Broker → policy:** truyền yêu cầu có nguồn tin cậy, nhận quyết định đúng phiên bản và phạm vi.
-- **Broker → proxy/agent:** xác thực dịch vụ, bảo vệ tính toàn vẹn và ràng buộc grant với đúng điểm thực thi.
-- **Proxy/broker → vault:** chỉ được sử dụng credential của tài khoản được cấp, không có quyền đọc toàn kho vì tiện tích hợp.
-- **Điểm thực thi → đích:** chọn đúng đích và xác minh danh tính đích theo giao thức trước khi dùng credential.
-- **Các thành phần → bằng chứng:** bảo vệ nội dung, tính toàn vẹn, quyền đọc và trạng thái lưu bền vững.
+- **Client → broker:** authenticate identity, check requester permissions, and do not trust self-asserted resources/accounts outside the inventory.
+- **Broker → policy:** pass requests from a trusted source, and receive decisions with the right version and scope.
+- **Broker → proxy/agent:** authenticate services, protect integrity, and bind grants to the right enforcement point.
+- **Proxy/broker → vault:** permit using only the credential for the granted account, without broad read access to the entire vault for integration convenience.
+- **Enforcement point → target:** select the right target and verify target identity per protocol before using credentials.
+- **Components → evidence:** protect content, integrity, read permissions, and durable storage state.
 
-Broker là thành phần nhạy cảm vì nó có thể dẫn tới hoạt động đặc quyền. Cần bảo vệ cả danh tính dịch vụ, cấu hình, plugin, pipeline triển khai và runtime; một API không cho đọc secret chưa đủ nếu người khác có thể thay code của thành phần xử lý secret.
+The broker is a sensitive component because it can lead to privileged activity. Service identity, configuration, plugins, deployment pipelines, and runtime must all be protected; an API that disallows reading secrets is insufficient if someone can replace the code of the component that handles secrets.
 
-## 4. Hai danh tính trong một phiên
+## 4. Two identities in one session
 
-Một phiên thường có ít nhất hai danh tính cần liên kết:
+A session typically involves at least two identities that must be linked:
 
-1. **Danh tính khởi tạo:** người dùng hoặc workload đã được xác thực và được phép đề nghị phiên.
-2. **Danh tính tại đích:** tài khoản, role hoặc credential được sử dụng để thực hiện công việc trên tài nguyên.
+1. **Initiating identity:** the authenticated user or workload authorized to request the session.
+2. **Target identity:** the account, role, or credential used to perform work on the resource.
 
-Ví dụ, `user:linh` yêu cầu sử dụng `account:payments-operator` trên `server:payments-prod-02`. Broker phải lưu được mối liên kết này cùng quyết định, phê duyệt và phiên thực tế.
+For example, `user:linh` requests to use `account:payments-operator` on `server:payments-prod-02`. The broker must persist this linkage alongside the decision, approval, and actual session.
 
-Nếu nhiều người dùng cùng một tài khoản đích, log ở đích có thể chỉ thấy tài khoản chung. Chuỗi bằng chứng PAM giúp ánh xạ người khởi tạo với phiên, nhưng không nên khẳng định hệ thống đích tự biết danh tính cá nhân nếu giao thức không truyền hoặc ánh xạ được thông tin đó.
+If multiple users share a single target account, target logs may show only the shared account. The PAM evidence chain helps map the initiator to the session, but one should not claim the target system inherently knows the individual identity if the protocol does not transmit or map that information.
 
-Người dùng không mặc nhiên cần xem password hoặc private key của tài khoản đích. Broker/proxy có thể dùng credential thay họ theo mô hình được hỗ trợ. Tuy nhiên, nếu credential được chuyển đến launcher hoặc client cục bộ, phải đánh giá đúng rủi ro endpoint; tự điền password không đồng nghĩa secret chưa từng đến máy người dùng.
+Users do not inherently need to view the password or private key of the target account. The broker/proxy can use the credential on their behalf where the model supports it. However, if the credential is delivered to a local launcher or client, endpoint risk must be properly assessed; auto-filling a password does not mean the secret never reached the user's machine.
 
-### Không biến broker thành đường truy cập tùy ý
+### Do not turn the broker into an arbitrary access path
 
-Broker không nên nhận một hostname, URL, account và secret ID bất kỳ do client gửi rồi kết nối thay. Các giá trị đó phải được ánh xạ từ danh mục được quản trị và kiểm tra với quyền được cấp.
+A broker should not accept an arbitrary hostname, URL, account, and secret ID sent by a client and connect on its behalf. Those values must be mapped from a governed inventory and checked against granted permissions.
 
-Một kết nối được mã hóa đến sai máy chủ vẫn là sai đích. Kiểm tra chứng thư, host identity hoặc cơ chế tương ứng phải phù hợp với giao thức và cấu hình tin cậy; không bỏ qua chỉ vì tài nguyên nằm trong mạng nội bộ.
+An encrypted connection to the wrong host is still the wrong target. Certificate verification, host identity checks, or equivalent mechanisms must match the protocol and trust configuration; do not skip them simply because the resource is on an internal network.
 
-## 5. Yêu cầu phiên và quyết định cấp quyền
+## 5. Session requests and authorization decisions
 
-Một yêu cầu nên diễn đạt rõ chủ thể, tài nguyên, hành động, profile và khoảng thời gian. Những trường như lý do hoặc ticket không tự tạo quyền; chúng là đầu vào cần được xác minh.
+A request should clearly express the subject, resource, action, profile, and duration. Fields like justification or ticket do not grant permission by themselves; they are inputs that must be verified.
 
-Ví dụ yêu cầu minh họa:
+Illustrative request example:
 
 ```json
 {
@@ -107,35 +107,35 @@ Ví dụ yêu cầu minh họa:
   "profile_id": "service-restart",
   "requested_duration_seconds": 900,
   "change_reference": "change:406",
-  "purpose": "Khoi dong lai dich vu theo thay doi da duyet"
+  "purpose": "Restart service per approved change"
 }
 ```
 
-Danh tính khởi tạo phải được broker xác định từ ngữ cảnh xác thực đáng tin cậy, không chỉ từ một trường username trong body. Tài nguyên, tài khoản và profile cũng cần được giải quyết theo định danh có thẩm quyền.
+The initiating identity must be determined by the broker from a trusted authentication context, not solely from a username field in the body. Resources, accounts, and profiles must also be resolved via authoritative identifiers.
 
-Policy có thể đánh giá nhóm/vai trò, trạng thái danh tính, MFA, thiết bị, rủi ro, ticket, người phê duyệt, cửa sổ thay đổi và khả năng thực thi. Thuộc tính thiếu hoặc quá cũ phải có hành vi rõ; không coi rủi ro chưa biết là thấp hoặc ticket không kiểm tra được là đã được duyệt.
+Policy may evaluate groups/roles, identity state, MFA, device posture, risk, ticket, approver, change window, and enforcement capability. Missing or stale attributes must have explicit behavior; do not treat unknown risk as low or an unverifiable ticket as approved.
 
-Kết quả có thể là từ chối, chờ hoàn tất điều kiện hoặc cho phép trong phạm vi xác định. Trạng thái chờ phê duyệt chưa được dùng credential, tạo quyền đặc biệt cho người dùng sử dụng hoặc mở phiên.
+The outcome may be deny, pending fulfillment of conditions, or allow within a defined scope. A pending-approval state must not use credentials, grant special permissions for the user to consume, or open a session.
 
-Khi điều kiện như MFA/phê duyệt hoàn tất, yêu cầu cần được đánh giá lại trước kích hoạt. Trong thời gian chờ, tài khoản, ticket, thiết bị hoặc tài nguyên có thể đã thay đổi.
+Once conditions such as MFA/approval are fulfilled, the request must be re-evaluated before activation. During the wait, the account, ticket, device, or resource may have changed.
 
-## 6. Grant, lease và dữ liệu bắt đầu phiên
+## 6. Grants, leases, and session startup data
 
-Broker cần một hợp đồng rõ với điểm thực thi. Một cờ `ALLOW` đứng riêng không đủ để xác định ai được kết nối tới đâu và giới hạn nào phải áp dụng.
+The broker needs a clear contract with the enforcement point. A standalone `ALLOW` flag is not enough to determine who may connect where and which limits must apply.
 
-| Thuộc tính hợp đồng | Mục đích |
+| Contract attribute | Purpose |
 |---|---|
-| Request/grant ID | Liên kết quyết định và tác vụ, hỗ trợ phát hiện xử lý trùng |
-| Chủ thể | Ràng buộc quyền với danh tính/phiên xác thực được phép |
-| Tài nguyên, tài khoản, giao thức, hành động | Giới hạn đích và cách sử dụng |
-| Profile quyền | Liên kết với cơ chế JEA hoặc role thực tế |
-| Audience / điểm thực thi | Hạn chế nơi được phép nhận và sử dụng quyết định |
-| Hạn kích hoạt | Mốc cuối để dùng quyết định bắt đầu phiên |
-| Hạn truy cập | Mốc cuối quyền sử dụng trong phạm vi đã cấp |
-| Ràng buộc bắt buộc | Ghi phiên, giới hạn chức năng, điều kiện kết thúc hoặc đánh giá lại |
-| Phiên bản policy | Giải thích và truy vết quyết định |
+| Request/grant ID | Links decisions and operations, supports duplicate processing detection |
+| Subject | Binds authorization to an authorized identity/authenticated session |
+| Resource, account, protocol, action | Constrains target and usage |
+| Permission profile | Maps to actual JEA mechanism or role |
+| Audience / enforcement point | Restricts where the decision may be received and used |
+| Activation deadline | Cutoff to use the decision to start a session |
+| Access expiration | Cutoff for usage rights within the granted scope |
+| Mandatory obligations | Session recording, feature restrictions, termination or re-evaluation conditions |
+| Policy version | Explains and traces the decision |
 
-Một phản hồi minh họa cho điểm thực thi:
+Illustrative response for the enforcement point:
 
 ```json
 {
@@ -157,235 +157,235 @@ Một phản hồi minh họa cho điểm thực thi:
 }
 ```
 
-Đây là dữ liệu khái niệm, không phải schema sản phẩm hoặc bằng chứng xác thực tự thân. Quyết định cần được bảo vệ bằng giao thức có xác thực/tính toàn vẹn, và điểm thực thi phải kiểm tra nguồn, phạm vi, thời hạn, trạng thái thu hồi cùng cơ chế chống phát lại.
+This is conceptual data, not a product schema or self-authenticating proof. Decisions must be protected by a protocol with authentication/integrity, and the enforcement point must verify source, scope, expiration, revocation status, and anti-replay protection.
 
-Grant ID không tự ngăn sử dụng lại. Nếu grant chỉ cho một lần mở phiên, cần trạng thái kích hoạt hoặc cơ chế tương đương để hai yêu cầu đồng thời không cùng tạo phiên ngoài policy. Retry của cùng tác vụ phải có ngữ nghĩa rõ, không trở thành cách mở thêm phiên.
+A Grant ID does not prevent reuse on its own. If a grant allows only a single session start, activation state or an equivalent mechanism is needed so two concurrent requests do not both create sessions outside policy. Retries of the same operation must have clear semantics and not become a way to open extra sessions.
 
-Dữ liệu client nhận để bắt đầu phiên có thể chứa token hoặc một khả năng truy cập ngắn hạn. Dù không phải credential đích, nó vẫn nhạy cảm và cần tránh lộ qua URL, log, lịch sử, file cấu hình hoặc phản hồi lỗi.
+Startup data received by a client to start a session may contain a token or short-lived access capability. Even though it is not the target credential, it remains sensitive and must be kept out of URLs, logs, history, configuration files, or error responses.
 
-Hạn kích hoạt khác hạn truy cập. Kích hoạt gần cuối khoảng được duyệt không tự làm thời hạn truy cập kéo dài thêm toàn bộ thời lượng. Thời hạn thực tế phải nằm trong mọi giới hạn áp dụng của policy, phê duyệt và danh tính/credential.
+The activation deadline differs from access expiration. Activating near the end of an approved window must not extend access duration by the full amount. Actual duration must stay within all applicable limits of policy, approval, and identity/credential.
 
-## 7. Thiết lập phiên với các cổng thực thi
+## 7. Establishing sessions with enforcement gates
 
-Một luồng thiết lập có thể gồm:
+A setup flow may include:
 
-1. Broker nhận yêu cầu từ danh tính đã xác thực và chuẩn hóa đối tượng.
-2. Policy kiểm tra điều kiện, hoàn tất phê duyệt/MFA nếu cần rồi đánh giá lại.
-3. Broker chọn proxy/agent đúng vùng, giao thức và khả năng bắt buộc.
-4. Điểm thực thi xác minh grant, chủ thể, audience, trạng thái sử dụng và thời hạn.
-5. Nếu cần JIT, bộ điều phối chuẩn bị quyền tạm và xác minh có thể thu hồi; profile JEA được áp dụng tại nơi cưỡng chế thật.
-6. Recorder hoặc cơ chế bằng chứng được chuẩn bị theo yêu cầu trước hoạt động phải ghi nhận.
-7. Điểm thực thi xác minh đích, dùng credential được phép và mở kết nối.
-8. Hệ thống gắn session ID với grant, chủ thể, tài nguyên, tài khoản và bằng chứng; chỉ báo phiên hoạt động khi các cổng cần thiết đã đạt.
+1. Broker receives a request from an authenticated identity and normalizes objects.
+2. Policy checks conditions, completes approval/MFA if needed, and re-evaluates.
+3. Broker selects a proxy/agent matching the right zone, protocol, and required capabilities.
+4. Enforcement point verifies the grant, subject, audience, usage state, and expiration.
+5. If JIT is required, the orchestrator provisions temporary rights and verifies they can be revoked; the JEA profile is applied at the actual enforcement point.
+6. Recorder or evidence mechanism is prepared as required before activities must be captured.
+7. Enforcement point verifies the target, uses the permitted credential, and opens the connection.
+8. System links session ID with grant, subject, resource, account, and evidence; marks the session active only after required gates have been satisfied.
 
-Nếu một ràng buộc bắt buộc không được hỗ trợ, phải chặn luồng tương ứng hoặc chọn điểm thực thi khác đủ khả năng. Không bỏ qua ghi phiên hoặc profile chỉ vì proxy đã nhận một quyết định cho phép.
+If a mandatory obligation is unsupported, the corresponding flow must be blocked or another capable enforcement point selected. Do not skip session recording or profiles merely because the proxy received an allow decision.
 
-Thất bại sau bước chuẩn bị có thể để lại quyền JIT, kết nối một phần hoặc chỗ giữ tài khoản. Cần dọn dẹp và đối soát; nếu chưa biết kết quả, giữ trạng thái chưa xác minh thay vì báo hoàn tác thành công.
+Failures after provisioning steps can leave behind JIT privileges, partial connections, or account locks/holds. Cleanup and reconciliation are required; if the outcome is unknown, keep an unverified state rather than reporting rollback succeeded.
 
-## 8. Vòng đời phiên và chính sách thời gian
+## 8. Session lifecycle and time policies
 
-Broker cần quản lý vòng đời phiên rõ hơn hai giá trị “đang chạy” và “đã đóng”. Tên trạng thái có thể khác giữa nền tảng; mô hình dưới đây dùng để phân tích trách nhiệm.
+A broker must manage session lifecycle more granularly than just two values, "running" and "closed". State names may differ across platforms; the model below is used to analyze responsibilities.
 
-| Trạng thái logic | Ý nghĩa |
+| Logical state | Meaning |
 |---|---|
-| Chờ điều kiện | Yêu cầu chưa đủ phê duyệt/xác thực; chưa được sử dụng đặc quyền |
-| Được cấp, chưa kích hoạt | Có grant hợp lệ nhưng chưa mở phiên, bị giới hạn bởi hạn kích hoạt |
-| Đang chuẩn bị | Tạo quyền tạm, chọn điểm thực thi, chuẩn bị ghi và kết nối |
-| Hoạt động | Phiên đã mở và những kiểm soát bắt buộc được áp dụng |
-| Mất kết nối / chờ tái kết nối | Client hoặc đường truyền gián đoạn; trạng thái tại đích có thể vẫn tồn tại |
-| Đang kết thúc | Đã yêu cầu đóng và dọn quyền, còn chờ kết quả |
-| Kết thúc được xác nhận | Những điều kiện kết thúc trong phạm vi đã được kiểm chứng |
-| Chưa xác minh | Có lỗi/timeout khiến chưa đủ bằng chứng về trạng thái phiên hoặc quyền |
+| Pending conditions | Request lacks required approvals/authentication; privileges cannot yet be used |
+| Granted, unactivated | Valid grant exists but session has not opened, bounded by activation deadline |
+| Preparing | Provisioning temporary rights, selecting enforcement point, preparing capture and connection |
+| Active | Session is open and mandatory controls are applied |
+| Disconnected / awaiting reconnect | Client or transport interrupted; state at target may still exist |
+| Terminating | Closure and privilege cleanup requested, awaiting outcome |
+| Confirmed terminated | Termination conditions within scope have been verified |
+| Unverified | Error/timeout left insufficient evidence of session or privilege state |
 
-### Các đồng hồ cần phân biệt
+### Timers to distinguish
 
-- **Hạn chờ phê duyệt:** quá hạn thì yêu cầu không tiếp tục dùng một phê duyệt ngoài hiệu lực.
-- **Hạn kích hoạt grant:** ngăn dùng quyết định cũ để bắt đầu phiên muộn.
-- **Thời hạn tuyệt đối:** giới hạn quyền dù người dùng vẫn hoạt động liên tục.
-- **Idle timeout:** giới hạn không hoạt động theo định nghĩa của giao thức và sản phẩm.
-- **Khoảng tái đánh giá/lease:** giới hạn việc tiếp tục sử dụng quyết định khi cần xác nhận điều kiện.
+- **Approval wait limit:** once expired, the request cannot continue using an out-of-date approval.
+- **Grant activation deadline:** prevents using an old decision to start a session late.
+- **Absolute lifetime:** bounds privileges even if the user remains continuously active.
+- **Idle timeout:** bounds inactivity as defined by the protocol and product.
+- **Re-evaluation/lease interval:** bounds continued use of a decision when condition confirmation is required.
 
-Ví dụ một tình huống học tập có thể cho phiên tối đa 15 phút và giới hạn không hoạt động riêng. Các con số chỉ là minh họa; cần chọn theo công việc, mức nhạy cảm và khả năng thực thi, không coi là chuẩn chung.
+For example, a learning scenario may allow a 15-minute maximum session and a separate inactivity limit. Numbers are illustrative only; they must be chosen based on task, sensitivity, and enforcement capability, not treated as universal defaults.
 
-Keepalive hoặc lưu lượng nền không nhất thiết là hoạt động của người dùng. Một lệnh dài đang chạy cũng có thể không tạo tương tác phím trong một khoảng thời gian. Cần định nghĩa idle phù hợp để tránh vừa cho phiên sống vô hạn vừa ngắt sai tác vụ hợp lệ.
+Keepalives or background traffic do not necessarily constitute user activity. A long-running command may also produce no keystrokes for some period. Idle must be defined appropriately to avoid both keeping sessions alive indefinitely and prematurely interrupting legitimate tasks.
 
-Yêu cầu gia hạn là một quyết định quyền mới hoặc một bước đánh giá lại theo policy, không chỉ sửa đồng hồ trên giao diện. Phải kiểm tra điều kiện hiện tại, phạm vi và thẩm quyền phê duyệt; xác thực lại không tự kéo dài cửa sổ truy cập đã duyệt.
+An extension request is a new authorization decision or a policy re-evaluation step, not just editing a timer in the UI. Current conditions, scope, and approval authority must be checked; re-authentication alone does not extend an approved access window.
 
-### Tái kết nối
+### Reconnect
 
-Mất tab trình duyệt hoặc ngắt mạng không đồng nghĩa phiên tại đích đã đăng xuất. Broker cần quy định có cho reconnect không, trong bao lâu, bằng danh tính nào và phải đánh giá lại điều kiện gì.
+Losing a browser tab or dropping network connectivity does not mean the session on the target has logged out. The broker must specify whether reconnect is allowed, for how long, under which identity, and what conditions must be re-evaluated.
 
-Tái kết nối phải gắn đúng người với đúng phiên và thời hạn còn lại, không tạo một phiên đặc quyền mới ngoài policy. Session ID hay một đường dẫn được biết không được đủ để người khác chiếm phiên.
+Reconnecting must bind the right person to the right session and remaining duration, not create a new privileged session outside policy. Knowing a session ID or path must not be sufficient for someone else to hijack a session.
 
-## 9. Least privilege, JIT/JEA và kiểm soát chức năng
+## 9. Least privilege, JIT/JEA, and feature controls
 
-Broker phải điều phối đúng quyền mà công việc cần, thay vì mặc định mở shell root hoặc desktop quản trị toàn quyền. Profile được ghi trong request chỉ có giá trị khi có cơ chế cưỡng chế tại proxy, endpoint hoặc tài nguyên đích.
+The broker must orchestrate the exact privileges the task needs, rather than opening a root shell or full-privilege administrative desktop by default. A profile listed in a request has value only when enforced at the proxy, endpoint, or target resource.
 
-| Nhu cầu | Hướng giới hạn quyền | Điểm cần kiểm tra |
+| Need | Direction of privilege restriction | Points to verify |
 |---|---|---|
-| Xem trạng thái dịch vụ | Profile chỉ đọc | Không có lệnh hoặc công cụ cho phép đổi cấu hình/thoát ra shell mạnh hơn |
-| Khởi động lại dịch vụ cụ thể | JEA hoặc quyền đích chỉ cho tác vụ được giao | Không mở quyền quản trị toàn hệ thống chỉ để thực hiện một tác vụ |
-| Bảo trì cần quyền nâng cao tạm | JIT với phạm vi, thời hạn và phê duyệt phù hợp | Quyền hết hạn và phiên/token cũ được xử lý theo thiết kế |
-| Truy cập dữ liệu qua công cụ quản trị | Role dữ liệu và chức năng cần thiết | Proxy không thay thế quyền ở database hoặc ứng dụng |
+| View service status | Read-only profile | No commands or tools allowing config changes or escaping to a stronger shell |
+| Restart a specific service | JEA or target permissions limited to the assigned task | Do not grant system-wide admin privileges just to perform one task |
+| Maintenance requiring temporary elevation | JIT with appropriate scope, duration, and approval | Privileges expire and old sessions/tokens are handled per design |
+| Data access via admin tools | Required data and functional roles | Proxy does not replace database or application permissions |
 
-Một bộ lọc chuỗi lệnh có thể không đủ nếu công cụ được phép thực thi code, mở shell, đọc tệp nhạy cảm hoặc thay cấu hình xác thực. Cần đánh giá khả năng của toàn bộ tập tác vụ, không chỉ tên lệnh.
+Command string filtering may be insufficient if permitted tools can execute code, open a shell, read sensitive files, or alter authentication settings. Capabilities of the entire allowed toolset must be evaluated, not just command names.
 
-Những chức năng như chuyển tệp, clipboard, port forwarding, tunnel hoặc mount có thể tạo đường truyền dữ liệu hoặc truy cập khác. Broker cần phối hợp policy và điểm thực thi tương ứng; không giả định tắt một nút giao diện đã chặn mọi kênh của giao thức.
+Features such as file transfer, clipboard, port forwarding, tunneling, or drive mounting can create alternative data or access channels. The broker must coordinate policy and corresponding enforcement points; do not assume disabling a UI button blocks every protocol channel.
 
-Nếu tài khoản đích được phép tạo user, thêm key hoặc thay policy, người dùng có thể tạo một đường truy cập không còn phụ thuộc phiên ban đầu. Giữ credential gốc ngoài tầm nhìn không tự ngăn được điều này. Cần quyền tối thiểu, kiểm soát thay đổi và đối soát theo mức nhạy cảm.
+If the target account is allowed to create users, add keys, or change policies, a user can establish an access path no longer dependent on the original session. Keeping the original credential out of sight does not prevent this. Least privilege, change control, and reconciliation matching sensitivity are required.
 
-### Người dùng và workload
+### Humans and workloads
 
-Session broker thường phục vụ truy cập quản trị tương tác, nhưng có thể có tích hợp tự động hóa theo khả năng nền tảng. Với workload, cần danh tính máy được kiểm chứng và quyền theo tác vụ; không áp luồng MFA tương tác cho mỗi lần chạy chỉ vì người dùng tương tác cần MFA.
+Session brokers primarily serve interactive administrative access, though automation integrations may exist depending on platform capabilities. For workloads, verified machine identity and task-scoped permissions are needed; do not impose interactive MFA flows on every run simply because interactive users require MFA.
 
-Cũng không cần ép mọi tác vụ nền thành một phiên RDP/SSH có ghi màn hình. Có thể cần một cơ chế broker API, credential ngắn hạn hoặc quyền đích phù hợp, với bằng chứng nhận diện workload và hành động tương ứng.
+Nor is it necessary to force every background task into a screen-recorded RDP/SSH session. A broker API mechanism, short-lived credentials, or appropriate target permissions may be needed, along with evidence identifying the workload and corresponding actions.
 
-## 10. Giám sát và bằng chứng phiên
+## 10. Monitoring and session evidence
 
-Cần phân biệt **ghi nhận**, **quan sát** và **can thiệp**. Một bản ghi được lưu để xem lại không có nghĩa hệ thống chặn được hành vi trong thời gian thực. Một người xem phiên cũng không mặc nhiên có quyền nhập liệu hoặc kết thúc phiên.
+**Recording**, **live observation**, and **intervention** must be distinguished. A stored recording for later playback does not mean the system blocks actions in real time. Nor does a session viewer inherently have permission to send input or terminate the session.
 
-| Khả năng | Câu hỏi cần xác minh |
+| Capability | Questions to verify |
 |---|---|
-| Metadata phiên | Có biết người khởi tạo, tài khoản đích, tài nguyên, thời hạn và trạng thái không? |
-| Ghi nội dung | Ghi những gì: video, terminal, thao tác giao thức hay sự kiện? Có khoảng trống không? |
-| Quan sát trực tiếp | Ai được xem, có audit việc xem và có giới hạn nội dung không? |
-| Can thiệp | Ai được khóa nhập liệu, yêu cầu xác thực lại hoặc kết thúc? Điểm nào thực sự thực hiện? |
-| Tra cứu | Có nối bản ghi với request, grant, phê duyệt và policy không? |
+| Session metadata | Are initiator, target account, resource, duration, and status known? |
+| Content recording | What is recorded: video, terminal, protocol actions, or events? Are there gaps? |
+| Live observation | Who may view, is viewing audited, and is content restricted? |
+| Intervention | Who may lock input, require re-authentication, or terminate? Which point actually enforces it? |
+| Lookup | Can the recording be linked to request, grant, approval, and policy? |
 
-Không nên gọi mọi bản ghi terminal là danh sách lệnh hoàn chỉnh hoặc mọi video là audit ngữ nghĩa của hành động. Khả năng phân tích phụ thuộc công cụ, giao thức, ứng dụng và những kênh khác trong phiên.
+Not every terminal recording should be called a complete command list, nor every video a semantic audit of actions. Analytical capability depends on tools, protocols, applications, and other channels within the session.
 
-Bản ghi có thể chứa dữ liệu nhạy cảm mà người dùng nhìn thấy trên tài nguyên. Password đăng nhập không hiển thị không làm toàn bộ nội dung phiên hết nhạy cảm. Cần kiểm soát người xem, bảo vệ tính toàn vẹn, quyền tải xuống và thời hạn lưu phù hợp.
+Recordings may contain sensitive data viewed by the user on the resource. Hiding the login password does not make the rest of the session content non-sensitive. Viewer access control, integrity protection, download permissions, and appropriate retention periods are required.
 
-Không đưa password, private key hoặc token đầy đủ vào log quyết định, chẩn đoán hay dữ liệu bắt đầu phiên. Nếu bước xác thực được tự động hóa, cần kiểm tra không vô tình ghi credential vào video, terminal hoặc support bundle.
+Do not put passwords, private keys, or full tokens into decision logs, diagnostics, or session startup data. If authentication is automated, verify credentials are not inadvertently captured into video, terminal logs, or support bundles.
 
-### Liên kết bằng chứng
+### Linking evidence
 
-Một hồ sơ phiên nên nối những định danh phù hợp: chủ thể, request ID, approval ID, grant/lease ID, session ID, điểm thực thi, tài nguyên/tài khoản đích, phiên bản policy và tham chiếu bản ghi. Cần phân biệt thời điểm sự kiện phát sinh với thời điểm kho tập trung nhận sự kiện.
+A session record should link appropriate identifiers: subject, request ID, approval ID, grant/lease ID, session ID, enforcement point, target resource/account, policy version, and recording reference. Event occurrence timestamps must be distinguished from when the central store ingested the event.
 
-Bằng chứng control plane cho biết quyết định gì đã được đưa ra; bằng chứng điểm thực thi và đích giúp xác định điều gì đã xảy ra. Tính toàn vẹn của log đã lưu không tự chứng minh một thành phần bị xâm nhập đã phát đầy đủ sự kiện, nên có thể cần đối chiếu nhiều nguồn.
+Control plane evidence shows what decision was made; enforcement point and target evidence help determine what occurred. Integrity of stored logs does not by itself prove a compromised component emitted every event, so cross-referencing multiple sources may be needed.
 
-## 11. Kết thúc phiên, thu hồi và tác động tại đích
+## 11. Session termination, revocation, and target impact
 
-Kết thúc phiên là một chuỗi hành động cần xác minh. Có thể được kích hoạt bởi người dùng check-in, hết hạn, idle timeout, rủi ro cao, ticket bị hủy hoặc người có thẩm quyền yêu cầu.
+Session termination is a sequence of actions requiring verification. It may be triggered by user check-in, expiration, idle timeout, high risk, canceled ticket, or an authorized requester.
 
-Một luồng mẫu:
+A sample flow:
 
 ```text
-Nhận sự kiện kết thúc hoặc thu hồi
-    -> Chặn mở/reconnect ngoài phạm vi được phép
-    -> Ra lệnh tới proxy/agent/đích phù hợp
-    -> Đóng đường truy cập và xử lý phiên đích theo policy
-    -> Gỡ quyền JIT, vô hiệu token hoặc xử lý credential nếu cần
-    -> Chốt bằng chứng, đối soát trạng thái
-    -> Xác nhận kết thúc hoặc ghi phần chưa xác minh để khắc phục
+Receive termination or revocation event
+    -> Block start/reconnect outside permitted scope
+    -> Issue command to appropriate proxy/agent/target
+    -> Close access path and handle target session per policy
+    -> Remove JIT rights, invalidate tokens, or handle credentials if needed
+    -> Finalize evidence, reconcile state
+    -> Confirm termination or record unverified parts for remediation
 ```
 
-Phải ghi rõ đang xác nhận điều gì:
+What is being confirmed must be explicitly stated:
 
-| Hành động hoặc sự kiện | Điều chưa thể tự suy ra |
+| Action or event | What cannot be automatically inferred |
 |---|---|
-| Người dùng đóng tab | Phiên đích, quyền và tiến trình đã kết thúc |
-| TCP tới proxy bị đóng | Mọi session hoặc tác vụ tại đích đều dừng |
-| RDP bị disconnect | Người dùng đã logoff và mọi tiến trình đã kết thúc |
-| SSH bị ngắt | Những tiến trình chạy tách rời hoặc tác vụ đã khởi động đều bị dừng |
-| Role/nhóm JIT bị gỡ | Token/phiên đã nhận quyền trước đó lập tức mất mọi quyền |
-| Password được rotation | Mọi kết nối và token cũ đều bị vô hiệu |
+| User closes tab | Target session, permissions, and processes have ended |
+| TCP to proxy is closed | All sessions or tasks on the target have stopped |
+| RDP is disconnected | User has logged off and all processes have terminated |
+| SSH is dropped | Detached processes or started tasks have stopped |
+| JIT role/group is removed | Tokens/sessions that previously received rights immediately lose all privileges |
+| Password is rotated | All old connections and tokens are invalidated |
 
-Kết thúc kết nối không hoàn tác tác động nghiệp vụ. Một lệnh đã sửa dữ liệu hoặc một job đã được gửi có thể tiếp tục hoặc đã hoàn thành. Nếu cần hủy/khôi phục tác vụ, đó là thao tác ở ứng dụng hoặc hệ thống đích, cần quyền và quy trình phù hợp.
+Closing a connection does not undo business impact. A command that modified data or a submitted job may continue or have already completed. If canceling/reverting a task is needed, that is an application or target-system operation requiring appropriate permissions and procedures.
 
-Rotation sau phiên phải theo policy của tài khoản và dependency. Một tài khoản dịch vụ còn consumer khác không thể được đổi password tùy tiện sau mỗi phiên mà không xét cách cập nhật consumer.
+Post-session rotation must follow account policy and dependencies. A service account with other consumers cannot have its password rotated arbitrarily after every session without accounting for how consumers are updated.
 
-Nếu điểm thực thi không phản hồi, phải giữ trạng thái như đang thu hồi/chưa xác minh theo mô hình hệ thống. Message đã gửi không phải bằng chứng quyền đã bị dừng. Cần đối soát và cảnh báo với phần quyền còn tồn tại.
+If the enforcement point does not respond, the state must remain revoking/unverified per the system model. A sent message is not proof that privileges have stopped. Reconciliation and alerting for remaining privileges are required.
 
-## 12. Lỗi phụ thuộc và tính sẵn sàng
+## 12. Dependency failures and availability
 
-Broker nằm trên đường cấp quyền, còn proxy có thể nằm trên đường truy cập. Hành vi lỗi của hai lớp cần được mô tả riêng cho yêu cầu mới và phiên đang chạy.
+The broker sits on the authorization path, while the proxy may sit on the access path. Failure behavior of both layers must be specified separately for new requests and active sessions.
 
-| Tình huống | Hành vi cần xác định |
+| Scenario | Behavior to define |
 |---|---|
-| Policy không đánh giá được | Không tự chuyển lỗi thành quyền mở phiên |
-| Vault không sẵn sàng | Không mở kết nối cần credential chưa lấy được; chỉ dùng cache nếu được cho phép và còn hiệu lực |
-| Recorder lỗi trước mở phiên | Chặn nếu ghi phiên là ràng buộc bắt buộc |
-| Recorder mất trong lúc hoạt động | Chặn, tạm dừng hoặc kết thúc theo policy/khả năng; không âm thầm bỏ yêu cầu ghi |
-| Không chuyển bằng chứng về trung tâm | Giới hạn và bảo vệ phần đệm bền vững nếu được cho phép; xử lý khi đầy/hết hạn |
-| Mất control plane trong phiên | Áp dụng lease/hạn tiếp tục đã định; không tự kéo dài vô hạn |
-| Proxy lỗi hoặc khởi động lại | Ghi gián đoạn, xác định trạng thái ở đích và dọn quyền còn tồn tại |
-| Lệnh kết thúc timeout | Giữ kết quả chưa xác minh, thử lại/đối soát theo ngữ nghĩa an toàn |
+| Policy cannot be evaluated | Do not turn an error into permission to open a session |
+| Vault unavailable | Do not open connections requiring unretrieved credentials; use cache only if allowed and still valid |
+| Recorder fails before session start | Block if session recording is a mandatory obligation |
+| Recorder lost while active | Block, pause, or terminate per policy/capability; do not silently drop recording requirement |
+| Cannot ship evidence centrally | Bound and protect durable buffering if permitted; handle when full/expired |
+| Control plane lost mid-session | Apply defined lease/continuation deadline; do not extend indefinitely |
+| Proxy fails or restarts | Record interruption, determine target state, and clean up remaining privileges |
+| Termination command times out | Keep unverified outcome, retry/reconcile under safe semantics |
 
-“Fail closed” cần được diễn giải theo giai đoạn: chặn cấp quyền mới không tự quyết định phải đóng mọi phiên hiện hữu ngay lập tức. Thiết kế cần quy tắc đã được chấp thuận cho phiên đang chạy, dựa vào mức nhạy cảm và tác động vận hành.
+"Fail closed" must be interpreted by stage: blocking new authorizations does not automatically dictate immediately killing all existing sessions. Designs need approved rules for active sessions based on sensitivity and operational impact.
 
-Khi data plane không kết nối control plane, nó có thể xác minh thời hạn hoặc dữ liệu cục bộ nhưng không tự biết mọi sự kiện đình chỉ/thu hồi mới. Lease ngắn và cơ chế sự kiện/đối soát có thể giới hạn độ trễ; không nên tuyên bố thu hồi tức thời khi đường truyền thông tin không còn hoạt động.
+When the data plane loses connectivity to the control plane, it can verify local expirations or data but cannot inherently know all new suspension/revocation events. Short leases and event/reconciliation mechanisms can bound delay; instant revocation should not be claimed when the communication path is down.
 
-### HA không đồng nghĩa di chuyển phiên không gián đoạn
+### HA does not mean seamless session migration
 
-Nhiều broker có thể giúp tiếp nhận yêu cầu mới khi một node lỗi. Tuy nhiên, phiên SSH/RDP hoặc trạng thái tại proxy có thể không chuyển sang node khác được nếu nền tảng không hỗ trợ. Cần phân biệt bảo đảm cho yêu cầu mới, quyền đang giữ, phiên đang chạy và dữ liệu ghi chưa chuyển xong.
+Multiple brokers can help handle new requests when a node fails. However, SSH/RDP sessions or state on a proxy may not migrate to another node if the platform does not support it. Assurances must be distinguished for new requests, held permissions, active sessions, and unshipped recording data.
 
-Khi nâng cấp hoặc phân phối policy, điểm thực thi cũ có thể không hiểu ràng buộc mới. Cần hợp đồng phiên bản/khả năng và chặn ràng buộc bắt buộc không được hỗ trợ; không bỏ qua để tiếp tục kết nối.
+During upgrades or policy rollout, older enforcement points might not understand new obligations. A version/capability contract is required to block unsupported mandatory obligations rather than ignoring them to let the connection proceed.
 
-Đường truy cập khẩn cấp cần được thiết kế trước với phạm vi, danh tính, bằng chứng và đối soát. Lỗi broker không phải lý do mở một đường trực tiếp toàn quyền cho mọi người có quyền gửi yêu cầu.
+Emergency access paths must be designed beforehand with scope, identity, evidence, and reconciliation. Broker failure is not a reason to open a full-privilege direct path for everyone allowed to submit requests.
 
-## 13. Tình huống minh họa
+## 13. Illustrative scenario
 
-Kỹ sư Linh cần khởi động lại dịch vụ thanh toán production. Họ có quyền đề nghị profile `service-restart`, ticket đúng phạm vi đã được phê duyệt độc lập và thiết bị đạt điều kiện. Trong ví dụ học tập, quyền truy cập tối đa 15 phút và phiên bắt buộc được ghi.
+Engineer Linh needs to restart the production payments service. They are permitted to request the `service-restart` profile, have an independently approved ticket with matching scope, and meet device conditions. In this learning example, access is capped at 15 minutes and session recording is mandatory.
 
-### Thiết lập
+### Setup
 
-Broker xác định Linh từ phiên xác thực cá nhân, giải quyết tài nguyên và tài khoản đích theo danh mục, rồi gọi policy. Sau khi đủ điều kiện, broker chọn proxy production có khả năng ghi phiên và áp dụng profile. Proxy xác minh grant, chuẩn bị bằng chứng, xác minh đích và dùng credential từ vault mà không trả secret đích cho Linh.
+The broker identifies Linh from their individual authenticated session, resolves the target resource and account from the inventory, and calls policy. Once conditions pass, the broker selects a production proxy capable of session recording and enforcing the profile. The proxy verifies the grant, prepares evidence, verifies the target, and uses the credential from the vault without returning the target secret to Linh.
 
-Một yêu cầu thay resource ID sang máy chủ khác bị từ chối. Một lời gọi đọc password bằng danh tính của Linh cũng không được cho phép chỉ vì họ có quyền mở phiên. Profile được cưỡng chế tại điểm phù hợp, thay vì mở shell quản trị rộng rồi chỉ ghi lý do trong metadata.
+A request changing the resource ID to another server is rejected. A call to read the password using Linh's identity is also disallowed simply because they have session-start permission. The profile is enforced at the appropriate point rather than opening a broad admin shell and merely logging the justification in metadata.
 
-### Gián đoạn
+### Interruption
 
-Kết nối trình duyệt của Linh mất trong vài phút. Broker không báo phiên đã kết thúc chỉ từ việc client biến mất. Điểm thực thi xác định trạng thái tại đích và áp dụng quy tắc reconnect theo policy.
+Linh's browser connection drops for a few minutes. The broker does not report the session as ended solely from the client disappearing. The enforcement point determines target state and applies reconnect rules per policy.
 
-Nếu Linh quay lại trong khoảng được phép, hệ thống xác thực và kiểm tra quyền tiếp tục theo thiết kế, gắn đúng phiên và chỉ cho thời hạn còn lại. Nếu grant/lease đã hết hoặc có thu hồi, không được mở lại chỉ vì còn biết session ID.
+If Linh returns within the permitted window, the system authenticates and checks continuation permissions per design, reattaching to the right session and granting only the remaining duration. If the grant/lease has expired or been revoked, reopening must not be allowed merely because the session ID is known.
 
-### Kết thúc
+### Termination
 
-Đến hạn, proxy đóng đường truy cập; bộ điều phối gỡ quyền tạm và kiểm tra kết quả. Nếu dịch vụ đã nhận lệnh restart, đóng phiên không hoàn tác việc restart. Bản ghi cuối cùng nối được người phê duyệt, policy, grant, session ID, tài nguyên và kết quả thu hồi.
+At expiration, the proxy closes the access path; the orchestrator removes temporary privileges and checks the outcome. If the service already received the restart command, closing the session does not undo the restart. The final record links the approver, policy, grant, session ID, resource, and revocation result.
 
-Nếu endpoint chưa xác nhận gỡ quyền, broker giữ hạng mục đó chưa hoàn tất và cảnh báo người xử lý. Báo “kết nối proxy đã đóng, thu hồi quyền đích chưa xác minh” phản ánh thực tế rõ hơn một nhãn “session ended” dùng cho mọi thứ.
+If the endpoint has not confirmed privilege removal, the broker keeps that item open and alerts operators. Reporting "proxy connection closed, target privilege revocation unverified" reflects reality more clearly than a catch-all "session ended" label.
 
-## 14. Kiểm tra thiết kế và những lỗi thường gặp
+## 14. Design testing and common mistakes
 
-Các tình huống dưới đây dùng để lập kế hoạch kiểm chứng trong phạm vi được cho phép; không cần mở phiên quản trị production để thử mọi nhánh.
+The scenarios below serve for planning verification within authorized scope; there is no need to open production admin sessions to test every branch.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Yêu cầu hợp lệ, đủ điều kiện | Mở đúng phiên, đúng đích và áp dụng mọi ràng buộc bắt buộc |
-| Yêu cầu còn chờ phê duyệt | Không mở phiên hoặc cho sử dụng quyền đặc biệt trước |
-| Sửa account/resource/profile trong request | Không dùng được grant cho phạm vi khác |
-| Người khác dùng session ID/token bắt đầu | Không chiếm được quyền ngoài ràng buộc danh tính và giao thức |
-| Dùng lại grant một lần hoặc kích hoạt đồng thời | Không tạo thêm phiên trái policy |
-| Đích không đúng danh tính tin cậy | Không dùng credential với đích đó |
-| Proxy không hỗ trợ ghi/profile bắt buộc | Không âm thầm bỏ ràng buộc |
-| Client mất kết nối rồi quay lại | Áp dụng đúng quy tắc reconnect và thời hạn còn lại |
-| Thu hồi giữa phiên | Điểm thực thi xử lý, kết quả được xác nhận hoặc báo chưa xác minh |
-| Proxy khởi động lại hoặc recorder lỗi | Có hành vi suy giảm rõ và đối soát phần trạng thái còn tồn tại |
-| Quyền JIT hết hạn | Phiên/token/quyền thực tế được xử lý theo policy, không chỉ đổi trạng thái portal |
+| Valid request, conditions met | Opens right session, right target, and enforces all mandatory obligations |
+| Request pending approval | Does not open session or allow advance use of special privileges |
+| Modifying account/resource/profile in request | Grant cannot be used for a different scope |
+| Another person uses session ID/startup token | Cannot hijack access outside identity and protocol bindings |
+| Reusing single-use grant or concurrent activation | Does not create extra sessions violating policy |
+| Target fails trusted identity check | Credential is not used with that target |
+| Proxy lacks required recording/profile support | Does not silently drop obligations |
+| Client disconnects and returns | Applies reconnect rules and remaining duration properly |
+| Mid-session revocation | Enforcement point handles it; outcome confirmed or flagged unverified |
+| Proxy restarts or recorder fails | Explicit degraded behavior and reconciliation of remaining state |
+| JIT privilege expires | Actual session/token/privilege handled per policy, not just portal state change |
 
-Những lỗi thường gặp:
+Common mistakes:
 
-| Lỗi | Hệ quả | Hướng khắc phục |
+| Mistake | Consequence | Remediation |
 |---|---|---|
-| Coi broker nào cũng là proxy quan sát toàn bộ nội dung | Kỳ vọng sai về ghi nhận và chặn hành vi | Xác định rõ broker nằm ở đâu và điểm thực thi quan sát được gì |
-| Chỉ ẩn password trên giao diện | Credential có thể vẫn đến client | Kiểm tra luồng dữ liệu, API, launcher và log |
-| Cấp shell rộng cho tác vụ hẹp | Người dùng có thể vượt mục đích hoặc tạo đường truy cập mới | JEA/role đích được cưỡng chế và rà soát khả năng công cụ |
-| Tin tài nguyên/tài khoản tự khai | Broker trở thành đường truy cập ngoài phạm vi | Danh mục có thẩm quyền và grant ràng buộc rõ |
-| Đóng tab được coi là kết thúc phiên | Phiên/quyền ở đích còn sống | Theo dõi trạng thái các lớp, xác nhận kết thúc theo phạm vi |
-| Chỉ lưu video nhưng không nối grant/danh tính | Khó quy trách nhiệm và giải thích cấp quyền | Liên kết ID và bằng chứng quyết định–thực thi |
-| Lệnh thu hồi đã gửi được coi là thành công | Bỏ sót quyền tồn dư | Xác nhận điểm thực thi, đối soát và cảnh báo chưa hoàn tất |
-| Thêm node được coi là HA cho mọi phiên | Phiên đang chạy vẫn gián đoạn hoặc mất bằng chứng | Nêu đúng bảo đảm về yêu cầu mới, trạng thái phiên và phần đệm |
+| Treating every broker as a full-content proxy | False expectations about recording and action blocking | Clarify where the broker sits and what the enforcement point observes |
+| Only hiding passwords in the UI | Credentials may still reach the client | Inspect data flows, APIs, launchers, and logs |
+| Granting a broad shell for a narrow task | Users can exceed purpose or create new access paths | Enforced JEA/target roles and review tool capabilities |
+| Trusting self-asserted resources/accounts | Broker becomes an out-of-scope access path | Authoritative inventory and tightly bound grants |
+| Treating tab closure as session end | Target session/privileges remain alive | Track multi-layer states, confirm closure within scope |
+| Storing video without linking grants/identities | Difficult attribution and authorization explanation | Correlate IDs and decision–enforcement evidence |
+| Treating sent revocation commands as success | Missed residual privileges | Confirm enforcement point, reconcile, and alert on incomplete items |
+| Assuming adding nodes gives HA for all sessions | Active sessions still drop or lose evidence | State exact assurances for new requests, session state, and buffers |
 
-Để tự kiểm tra thiết kế, hãy trả lời:
+To self-verify a design, answer:
 
-1. Broker điều phối những bước nào, và điểm nào thực sự thực thi từng ràng buộc?
-2. Credential đích có đi qua client hoặc launcher do người dùng kiểm soát không?
-3. Điều gì ngăn grant bị dùng sai người, sai tài nguyên, sai thời hạn hoặc quá số lần cho phép?
-4. Nếu proxy không đọc được nội dung mã hóa, hệ thống còn ghi/kiểm soát được những gì?
-5. Khi client disconnect, phiên đích, tiến trình và quyền JIT còn tồn tại thế nào?
-6. Khi có rủi ro cao, bao lâu sau điểm thực thi xác nhận quyền thực sự đã bị chặn?
-7. Từ một phiên trên tài nguyên, có truy ngược được đến người khởi tạo, phê duyệt và policy không?
-8. Nếu broker, recorder hoặc control plane lỗi, hành vi với yêu cầu mới và phiên hiện hữu là gì?
+1. Which steps does the broker orchestrate, and which point actually enforces each constraint?
+2. Does the target credential pass through a user-controlled client or launcher?
+3. What prevents a grant from being used by the wrong person, on the wrong resource, past expiration, or more times than allowed?
+4. If the proxy cannot read encrypted content, what can the system still record/control?
+5. When a client disconnects, how do the target session, processes, and JIT rights persist?
+6. Under high risk, how long until the enforcement point confirms privileges are actually blocked?
+7. From a session on a resource, can you trace back to the initiator, approval, and policy?
+8. If the broker, recorder, or control plane fails, what is the behavior for new requests and existing sessions?
 
-Privileged session broker có giá trị khi nối quyết định quyền với một đường thực thi cụ thể và vòng đời phiên có thể kiểm chứng. Danh tính rõ, phạm vi hẹp, credential được bảo vệ, giới hạn phiên được cưỡng chế và bằng chứng về kết quả kết thúc là nền tảng để quản lý truy cập đặc quyền trong vận hành và ứng phó sự cố.
+A privileged session broker delivers value when it connects authorization decisions to a concrete execution path and a verifiable session lifecycle. Clear identities, narrow scope, protected credentials, enforced session bounds, and evidence of termination outcomes form the foundation for managing privileged access in operations and incident response.

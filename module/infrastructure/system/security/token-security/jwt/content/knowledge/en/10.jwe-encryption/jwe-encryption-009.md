@@ -1,21 +1,21 @@
-# Nén dữ liệu trước mã hóa và rủi ro rò rỉ qua độ dài
+# Compressing Data Before Encryption and Length-Leakage Risks
 
-## 1. Nén trước mã hóa hoạt động như thế nào trong JWE?
+## 1. How Does Pre-Encryption Compression Work in JWE?
 
-**JSON Web Encryption (JWE)** có thể nén plaintext trước khi mã hóa. Tham số JOSE Header `zip` chỉ định thuật toán nén được áp dụng lên plaintext trước bước mã hóa nội dung.
+**JSON Web Encryption (JWE)** can compress plaintext prior to encryption. The JOSE Header parameter `zip` specifies the compression algorithm applied to the plaintext before the content encryption step.
 
-Luồng xử lý tổng quát:
+General processing flow:
 
 ```mermaid
 flowchart LR
-    A[Plaintext JWT] --> B[Compression theo zip]
+    A[JWT Plaintext] --> B[Compression per zip]
     B --> C[Compressed plaintext]
-    C --> D[Mã hóa bằng CEK và enc]
+    C --> D[Encrypt using CEK and enc]
     D --> E[Ciphertext + authentication tag]
     E --> F[JWE]
 ```
 
-Trong JWE, RFC 7518 định nghĩa giá trị `DEF` cho DEFLATE. Ví dụ protected header:
+In JWE, RFC 7518 defines the value `DEF` for DEFLATE. Example protected header:
 
 ```json
 {
@@ -26,103 +26,103 @@ Trong JWE, RFC 7518 định nghĩa giá trị `DEF` cho DEFLATE. Ví dụ protec
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `alg` quản lý CEK.
-- `enc` mã hóa nội dung.
-- `zip` yêu cầu nén plaintext trước khi mã hóa.
-- `kid` gợi ý định danh khóa theo kho khóa tin cậy.
+- `alg` manages the CEK.
+- `enc` encrypts the content.
+- `zip` requests compressing the plaintext before encryption.
+- `kid` suggests a key identifier from the trusted key store.
 
-Tham số `zip` phải nằm trong protected header để được bảo vệ toàn vẹn. Header vẫn có thể đọc được; Base64url không che giấu tên thuật toán nén. Nếu policy không cho phép nén, bên nhận phải từ chối JWE có `zip` thay vì âm thầm bỏ qua tham số.
+The `zip` parameter must reside in the protected header to be integrity-protected. The header remains readable; Base64url does not hide the compression algorithm name. If policy disallows compression, the recipient must reject a JWE containing `zip` rather than silently ignoring the parameter.
 
-**Điểm cần nhớ:** encryption che giấu nội dung nhưng không tự che giấu độ dài ciphertext. Nếu độ dài plaintext sau nén thay đổi theo dữ liệu bí mật, kích thước JWE có thể tiết lộ một phần thông tin.
+**Key point:** encryption hides content but does not inherently hide ciphertext length. If the compressed plaintext length varies with secret data, the JWE size can reveal partial information.
 
-Bài học này thuộc phần **Mã hóa JWE** của học phần **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`). Nội dung tập trung vào nén trước mã hóa, rò rỉ thông tin qua độ dài và cách thiết kế an toàn theo chuẩn JOSE, không phụ thuộc Java hoặc Spring Security.
+This lesson belongs to the **JWE Encryption** section of the **Security - JSON Web Token (JWT)** (`SECURITY_TOKEN_SECURITY_JWT`) module. The content focuses on pre-encryption compression, length-based information leakage, and secure design per JOSE standards, independent of Java or Spring Security.
 
-## 2. Vì sao độ dài ciphertext vẫn có thể làm lộ thông tin?
+## 2. Why Can Ciphertext Length Still Reveal Information?
 
-Mã hóa bảo vệ nội dung nhưng đầu ra thường giữ mối quan hệ nhất định với kích thước đầu vào:
+Encryption protects content, yet the output typically retains a relationship to the input size:
 
-- Với AES-GCM, ciphertext có độ dài bằng plaintext đưa vào GCM; authentication tag được truyền riêng.
-- Với AES-CBC-HMAC, ciphertext được đệm theo block AES, nên độ dài phản ánh gần đúng kích thước plaintext sau nén và quy tắc padding.
-- JWE còn có header, encrypted key, IV, tag và Base64url overhead. Khi các phần này cố định hoặc gần như cố định, thay đổi độ dài ciphertext có thể làm tổng độ dài token thay đổi theo.
+- With AES-GCM, the ciphertext has the same length as the plaintext fed into GCM; the authentication tag is transmitted separately.
+- With AES-CBC-HMAC, the ciphertext is padded to AES blocks, so its length approximately reflects the compressed plaintext size and padding rules.
+- JWE also includes header, encrypted key, IV, tag, and Base64url overhead. When these portions are fixed or nearly fixed, changes in ciphertext length cause the total token length to vary accordingly.
 
-Khi bật nén, kích thước sau nén phụ thuộc vào mức độ lặp lại và cấu trúc của dữ liệu. Hai plaintext có cùng độ dài ban đầu vẫn có thể tạo ra kích thước sau nén khác nhau.
+When compression is enabled, the compressed size depends on repetition and structure within the data. Two plaintexts of identical initial length can still yield different compressed sizes.
 
-Ví dụ:
+For example:
 
-| Nội dung trước nén | Đặc điểm | Kết quả nén có thể xảy ra |
+| Pre-Compression Content | Characteristics | Possible Compression Result |
 | --- | --- | --- |
-| Chuỗi lặp lại nhiều lần | Có nhiều mẫu trùng nhau | Nén tốt, đầu ra ngắn |
-| Dữ liệu ngẫu nhiên hoặc đã mã hóa | Ít mẫu lặp | Nén kém, đầu ra gần kích thước ban đầu hoặc lớn hơn |
-| Văn bản có một đoạn trùng với secret | Mức nén thay đổi theo phần trùng | Độ dài có thể tiết lộ thông tin về mức độ khớp |
+| Highly repetitive string | Contains many repeated patterns | Compresses well, short output |
+| Random or already-encrypted data | Few repeated patterns | Compresses poorly, output close to original size or larger |
+| Text containing a substring matching a secret | Compression ratio varies with match | Length may reveal information about the degree of match |
 
-Kẻ quan sát không nhất thiết đọc được ciphertext. Chỉ cần đo được kích thước token hoặc phản hồi qua nhiều lần thử, họ có thể thu thập tín hiệu về dữ liệu đã nén.
+An observer does not necessarily need to decrypt the ciphertext. Merely measuring token or response size across repeated attempts can collect signals about the compressed data.
 
-## 3. Compression side-channel: khi secret và input do attacker kiểm soát cùng được nén
+## 3. Compression Side-Channel: When Secrets and Attacker-Controlled Input Are Compressed Together
 
-Rủi ro đáng chú ý xuất hiện khi **secret và dữ liệu do kẻ tấn công kiểm soát hoặc lựa chọn được đưa vào cùng một ngữ cảnh nén**.
+A notable risk arises when **a secret and attacker-controlled or attacker-chosen data are placed into the same compression context**.
 
-Ví dụ, một hệ thống phát hành JWE chứa:
+For example, a system issues a JWE containing:
 
-- Một claim bí mật như mã xác minh, API credential hoặc định danh riêng tư.
-- Một trường phản chiếu giá trị do người dùng gửi lên, ví dụ nội dung tìm kiếm hoặc tham số truy vấn.
-- Cả hai trường được nén cùng nhau trước khi mã hóa.
+- A secret claim such as a verification code, API credential, or private identifier.
+- A field reflecting user-submitted values, such as a search query or query parameter.
+- Both fields are compressed together before encryption.
 
-Kẻ tấn công có thể gửi nhiều giá trị thử khác nhau và quan sát độ dài JWE trả về. Nếu giá trị thử trùng với một phần của secret, bộ nén có thể tạo đầu ra ngắn hơn. Bằng cách thay đổi từng ký tự và so sánh kích thước qua nhiều lần thử, kẻ tấn công có thể suy luận dần nội dung bí mật.
+An attacker can submit many different trial values and observe the resulting JWE length. If a trial value matches part of the secret, the compressor may produce a shorter output. By varying characters one by one and comparing sizes across attempts, the attacker can gradually infer the secret content.
 
-Đây là nhóm rủi ro cùng nguyên lý với các compression side-channel như CRIME và BREACH: **sự tương quan giữa dữ liệu bí mật và dữ liệu do attacker lựa chọn làm thay đổi tỷ lệ nén, từ đó lộ tín hiệu qua kích thước đầu ra**.
+This belongs to the same class of risk as compression side-channels like CRIME and BREACH: **correlation between secret data and attacker-chosen data alters the compression ratio, leaking signals through output size**.
 
-### 3.1. Điều kiện để rủi ro có ý nghĩa
+### 3.1. Conditions for the risk to be meaningful
 
-Thông thường cần nhiều điều kiện cùng xuất hiện:
+Typically several conditions must coincide:
 
-1. Plaintext có chứa secret mà kẻ tấn công không được biết.
-2. Kẻ tấn công có thể ảnh hưởng đến một phần dữ liệu được nén cùng secret.
-3. Bộ nén có thể khai thác mẫu lặp hoặc phần trùng giữa hai vùng dữ liệu.
-4. Kẻ tấn công có thể tạo nhiều lần thử với đầu vào thay đổi.
-5. Kẻ tấn công quan sát được kích thước JWE, ciphertext hoặc phản hồi chứa JWE đủ chính xác.
-6. Các lần thử có thể so sánh trong điều kiện tương đối ổn định, chẳng hạn cùng cấu trúc header, key management và nội dung cố định khác.
+1. The plaintext contains a secret unknown to the attacker.
+2. The attacker can influence part of the data compressed alongside the secret.
+3. The compressor can exploit repeated patterns or overlaps between the two data regions.
+4. The attacker can generate many trials with varying inputs.
+5. The attacker can observe the size of the JWE, ciphertext, or responses carrying the JWE with sufficient precision.
+6. Trials can be compared under relatively stable conditions, such as the same header structure, key management, and other fixed content.
 
-Không phải mọi JWE có nén đều tự động làm lộ secret. Rủi ro phụ thuộc vào cách dữ liệu được tạo, khả năng điều khiển input, khả năng quan sát độ dài và số lần thử. Tuy nhiên, nếu các điều kiện này tồn tại, mã hóa không loại bỏ được side-channel.
+Not every compressed JWE automatically leaks secrets. Risk depends on how data is constructed, input controllability, length observability, and attempt count. However, when these conditions hold, encryption does not eliminate the side-channel.
 
-### 3.2. Ví dụ tình huống
+### 3.2. Scenario example
 
-Một dịch vụ phát hành token có payload:
+A service issues tokens with the payload:
 
 ```json
 {
   "sub": "user-42",
   "verification_code": "Q7M4K9",
   "display_message": "Your verification code is Q7M4K9",
-  "user_supplied_text": "<nội dung do người dùng nhập>"
+  "user_supplied_text": "<user-entered content>"
 }
 ```
 
-Giả sử toàn bộ payload được nén bằng DEFLATE trước khi mã hóa JWE. Người dùng có thể thay đổi `user_supplied_text` và nhận được JWE mới. Nếu phản hồi hoặc token có thể quan sát được độ dài, họ có thể thử các chuỗi khác nhau để tìm chuỗi nào làm kích thước sau nén giảm.
+Suppose the entire payload is compressed with DEFLATE before JWE encryption. The user can vary `user_supplied_text` and obtain a new JWE. If the response or token length is observable, they can test different strings to see which one shrinks the compressed size.
 
-Khi một chuỗi thử có phần trùng với secret hoặc với nội dung phản chiếu secret, bộ nén có thể mã hóa tham chiếu tới mẫu đã xuất hiện thay vì lặp lại toàn bộ chuỗi. Độ dài đầu ra giảm có thể trở thành tín hiệu về ký tự hoặc đoạn secret đang được đoán.
+When a trial string overlaps with the secret or with text reflecting the secret, the compressor can encode a back-reference to the earlier pattern instead of repeating the full string. The reduced output length can become a signal about the guessed character or secret segment.
 
 ```mermaid
 flowchart TD
-    S[Secret trong payload] --> C[Ngữ cảnh nén chung]
-    U[Input do attacker điều khiển] --> C
+    S[Secret in payload] --> C[Shared compression context]
+    U[Attacker-controlled input] --> C
     C --> Z[Compressed plaintext]
-    Z --> E[Mã hóa JWE]
-    E --> L[Độ dài token / phản hồi]
-    L --> O[Attacker quan sát]
-    O --> Q[Thử input tiếp theo]
+    Z --> E[JWE encryption]
+    E --> L[Token / response length]
+    L --> O[Attacker observes]
+    O --> Q[Try next input]
     Q --> U
 ```
 
-Đây là ví dụ minh họa cơ chế, không phải một khai thác có thể áp dụng cho mọi bộ nén hoặc mọi cấu trúc JWT. Mức độ rò rỉ phụ thuộc thuật toán nén, định dạng plaintext, thứ tự trường, cách phản chiếu dữ liệu và độ chính xác của phép đo.
+This example illustrates the mechanism, not an exploit universally applicable to every compressor or every JWT structure. Leakage severity depends on the compression algorithm, plaintext format, field ordering, how data is reflected, and measurement precision.
 
-## 4. Vì sao encryption không giải quyết được compression side-channel?
+## 4. Why Doesn't Encryption Solve a Compression Side-Channel?
 
-Encryption biến compressed plaintext thành ciphertext, nhưng kích thước đầu vào vẫn ảnh hưởng đến kích thước đầu ra.
+Encryption transforms compressed plaintext into ciphertext, yet input size still influences output size.
 
 ```text
-Plaintext chứa secret + attacker-controlled input
+Plaintext containing secret + attacker-controlled input
                      |
                      v
                 Compression
@@ -137,36 +137,36 @@ Plaintext chứa secret + attacker-controlled input
               Ciphertext length
                      |
                      v
-           Quan sát được từ bên ngoài
+           Observable externally
 ```
 
-Kẻ tấn công không cần giải mã JWE. Họ chỉ so sánh độ dài của nhiều token hoặc phản hồi.
+The attacker does not need to decrypt the JWE. They simply compare the lengths of multiple tokens or responses.
 
-Với AES-GCM, thay đổi một byte của plaintext nén thường làm thay đổi một byte ciphertext tương ứng, trong khi tag vẫn có độ dài cố định. Với AES-CBC-HMAC, padding theo block có thể làm độ dài thay đổi theo nấc block, nhưng vẫn có thể cung cấp tín hiệu khi có đủ lần thử hoặc khi dữ liệu vượt qua ranh giới block.
+With AES-GCM, changing the compressed plaintext by one byte normally changes the ciphertext by one byte, while the tag remains fixed-length. With AES-CBC-HMAC, block padding shifts length in block increments, yet can still yield signals given enough trials or when data crosses block boundaries.
 
-Một số yếu tố khác cũng có thể làm nhiễu phép đo:
+Other factors can also add measurement noise:
 
-- Header thay đổi theo key version hoặc recipient.
-- Encrypted key có độ dài khác nhau.
-- Token được đóng gói hoặc truyền qua lớp giao thức có thêm framing.
-- Padding ở tầng ứng dụng hoặc tầng vận chuyển.
-- Nhiễu do nén HTTP ở lớp khác.
+- Headers varying by key version or recipient.
+- Encrypted keys of differing lengths.
+- Tokens wrapped or transmitted over protocol layers adding framing.
+- Application-layer or transport-layer padding.
+- Noise from HTTP compression at another layer.
 
-Không nên xem các yếu tố gây nhiễu này là biện pháp bảo vệ. Nếu thiết kế vẫn để secret và input của attacker chung ngữ cảnh nén, side-channel có thể còn tồn tại.
+Do not treat such noise factors as security controls. If the design still places secrets and attacker input in the same compression context, the side-channel may still exist.
 
-## 5. Khuyến nghị: tránh nén đầu vào trước khi mã hóa JWT
+## 5. Recommendation: Avoid Compressing Input Before Encrypting a JWT
 
-RFC 8725 (JSON Web Token Best Current Practices), mục 3.6, khuyến nghị **tránh nén đầu vào trước khi mã hóa JWT** vì có thể tạo side-channel làm lộ thông tin.
+RFC 8725 (JSON Web Token Best Current Practices), Section 3.6, recommends **avoiding compressing input before encrypting a JWT** because doing so can create an information-leaking side-channel.
 
-Đối với JWE chứa dữ liệu nhạy cảm, lựa chọn an toàn mặc định là:
+For JWEs carrying sensitive data, the safe default is:
 
-- Không thêm tham số `zip`.
-- Không nén payload trước khi đưa vào thư viện JWE.
-- Bên nhận từ chối JWE có `zip` nếu profile quy định không hỗ trợ compression.
-- Không dựa vào việc token đã mã hóa để kết luận độ dài không tiết lộ thông tin.
-- Đưa claim nhạy cảm tối thiểu vào token; cân nhắc token tham chiếu nếu dữ liệu lớn hoặc cần bảo mật cao.
+- Do not include the `zip` parameter.
+- Do not compress the payload before passing it to the JWE library.
+- Recipients reject JWEs containing `zip` if the profile specifies no compression support.
+- Do not rely on a token being encrypted to conclude its length reveals no information.
+- Minimize sensitive claims in the token; consider reference tokens if data is large or requires high confidentiality.
 
-Ví dụ protected header không dùng compression:
+Example protected header without compression:
 
 ```json
 {
@@ -177,110 +177,110 @@ Ví dụ protected header không dùng compression:
 }
 ```
 
-Không có `zip` nghĩa là plaintext được đưa trực tiếp vào bước mã hóa nội dung, không có bước nén JWE được yêu cầu.
+Absence of `zip` means the plaintext goes directly into content encryption with no JWE compression step requested.
 
-### 5.1. Khi nào có thể cân nhắc compression?
+### 5.1. When might compression be considered?
 
-Chỉ cân nhắc nếu có nhu cầu thực tế và đã phân tích rủi ro. Ví dụ, payload lớn chứa dữ liệu không nhạy cảm, không có đầu vào do attacker kiểm soát được nén chung với secret và việc tiết lộ độ dài không ảnh hưởng đến an toàn.
+Consider it only when there is a genuine need and a risk analysis has been done. For example, a large payload containing non-sensitive data, with no attacker-controlled input compressed alongside secrets, where length disclosure does not impact security.
 
-Ngay cả khi đó, cần:
+Even then, you must:
 
-1. Xác định chính xác dữ liệu nào được nén.
-2. Chứng minh secret không cùng compression context với input do attacker điều khiển.
-3. Đánh giá khả năng quan sát độ dài và số lần thử.
-4. Kiểm soát kích thước trước/sau nén và tài nguyên giải nén.
-5. Thống nhất `zip` trong interoperability profile.
-6. Kiểm thử side-channel và các ca từ chối.
+1. Identify exactly which data is compressed.
+2. Prove secrets do not share a compression context with attacker-controlled input.
+3. Evaluate length observability and attempt limits.
+4. Bound pre-/post-decompression sizes and decompression resources.
+5. Agree on `zip` in the interoperability profile.
+6. Test for side-channels and rejection cases.
 
-Nếu không thể chứng minh các điều kiện trên, hãy tắt compression.
+If these conditions cannot be proven, disable compression.
 
-## 6. Các biện pháp giảm thiểu nếu không thể bỏ nén
+## 6. Mitigations If Compression Cannot Be Removed
 
-Tắt nén là biện pháp đơn giản và mạnh nhất. Nếu một hệ thống cũ buộc phải duy trì nén, cần giảm thiểu nhiều lớp; không có một thủ thuật đơn lẻ nào bảo đảm loại bỏ mọi side-channel.
+Disabling compression is the simplest and strongest measure. If a legacy system must retain compression, layer multiple mitigations; no single trick guarantees eliminating every side-channel.
 
-### 6.1. Không đặt secret và attacker-controlled input trong cùng compression context
+### 6.1. Never place secrets and attacker-controlled input in the same compression context
 
-Đây là biện pháp quan trọng nhất nếu vẫn giữ compression:
+This is the most important measure if compression is kept:
 
-- Không phản chiếu input do người dùng gửi vào cùng payload với secret.
-- Không đặt CSRF token, mã xác minh, credential hoặc session secret cạnh dữ liệu do attacker có thể lựa chọn.
-- Tách dữ liệu nhạy cảm sang một thông điệp hoặc kênh riêng không dùng chung compression context.
-- Nếu cần đưa thông tin người dùng vào payload, chỉ đưa sau khi đã đánh giá xem có thể tương quan với secret hay không.
+- Do not reflect user-submitted input into the same payload as secrets.
+- Do not place CSRF tokens, verification codes, credentials, or session secrets next to attacker-selectable data.
+- Move sensitive data into a separate message or channel that does not share a compression context.
+- If user data must enter the payload, do so only after evaluating whether it can correlate with secrets.
 
-Tách trường trong JSON nhưng vẫn nén toàn bộ JSON cùng lúc **không tạo ranh giới compression**. Bộ nén vẫn có thể tìm mẫu lặp xuyên qua các trường.
+Separating JSON fields while compressing the entire JSON at once **does not create a compression boundary**. The compressor can still find repeated patterns across fields.
 
-### 6.2. Giảm khả năng điều khiển và quan sát của attacker
+### 6.2. Reduce attacker control and observability
 
-Có thể giảm số lần thử và chất lượng tín hiệu bằng cách:
+Trial count and signal quality can be reduced by:
 
-- Giới hạn tần suất phát hành token và số lần thử.
-- Không phản hồi độ dài token nếu giao thức không cần hiển thị.
-- Tránh endpoint cho phép lặp lại cùng một secret với input do người dùng tùy ý thay đổi.
-- Không đưa ciphertext hoặc độ dài token vào kênh phân tích mà attacker có thể truy cập.
+- Rate-limiting token issuance and retry attempts.
+- Not returning token length if the protocol does not require exposing it.
+- Avoiding endpoints that allow repeating the same secret alongside arbitrarily varied user input.
+- Not exposing ciphertexts or token lengths to analytics channels accessible to an attacker.
 
-Rate limit và che giấu độ dài có thể làm khó khai thác nhưng không loại bỏ nguyên nhân gốc nếu compression context vẫn chứa secret và input điều khiển được.
+Rate limiting and hiding length can raise attack difficulty, yet do not eliminate the root cause if the compression context still mixes secrets and controllable input.
 
-### 6.3. Padding để giảm rò rỉ độ dài
+### 6.3. Padding to reduce length leakage
 
-Một hệ thống có thể thêm padding ở tầng ứng dụng sau khi nén và trước khi mã hóa, để plaintext đưa vào JWE được đệm đến các bucket kích thước cố định. Việc này có thể làm giảm độ chính xác của tín hiệu độ dài.
+A system can add application-layer padding after compression and before encryption so the plaintext fed into JWE is padded to fixed-size buckets. This can reduce the precision of length signals.
 
-Tuy nhiên:
+However:
 
-- JWE không định nghĩa một tham số padding tổng quát cho mọi payload; hai bên phải thống nhất framing ở tầng ứng dụng.
-- Padding phải được xác thực cùng ciphertext và được loại bỏ sau khi JWE giải mã thành công.
-- Padding theo bucket có thể vẫn để lộ khoảng kích thước.
-- Padding không ngăn được mọi compression oracle nếu attacker có đủ lần thử hoặc có thể tạo thay đổi đủ lớn để vượt bucket.
-- Không nên dùng padding như lý do để bật compression khi có thể tắt nén.
+- JWE does not define a universal padding parameter for arbitrary payloads; both sides must agree on application-layer framing.
+- Padding must be authenticated along with the ciphertext and stripped after JWE decryption succeeds.
+- Bucketed padding can still leak size ranges.
+- Padding does not prevent every compression oracle if an attacker has enough attempts or can force changes large enough to cross bucket boundaries.
+- Never use padding as an excuse to enable compression when compression can simply be turned off.
 
-### 6.4. Không thay compression bằng một bước nén khác mà không đánh giá
+### 6.4. Do not swap compression for another compression step without evaluation
 
-Đổi DEFLATE sang thuật toán khác không tự động giải quyết side-channel. Nếu bộ nén mới vẫn khai thác mẫu lặp và độ dài đầu ra vẫn quan sát được, nguyên lý rò rỉ vẫn tồn tại.
+Switching DEFLATE to another algorithm does not automatically solve side-channels. If the new compressor still exploits repeated patterns and output length remains observable, the leakage principle persists.
 
-Cũng không nên nén ciphertext: dữ liệu đã mã hóa có tính chất gần ngẫu nhiên, thường không nén được và có thể làm tăng kích thước.
+Also avoid compressing ciphertext: encrypted data is near-random, generally incompressible, and may increase size.
 
-## 7. Rủi ro tài nguyên: decompression bomb và payload quá lớn
+## 7. Resource Risks: Decompression Bombs and Oversized Payloads
 
-Compression không chỉ tạo side-channel. Bên nhận còn phải giải nén dữ liệu và có thể gặp payload được nén có tỷ lệ mở rộng rất lớn.
+Compression does not only create side-channels. The recipient must also decompress data and can encounter compressed payloads with extreme expansion ratios.
 
-**Decompression bomb** là dữ liệu nén nhỏ nhưng khi giải nén tạo ra lượng dữ liệu rất lớn, tiêu tốn bộ nhớ, CPU hoặc thời gian xử lý. Nếu hệ thống giải nén không giới hạn, một token có thể làm cạn tài nguyên.
+A **decompression bomb** is small compressed data that expands into massive data upon decompression, exhausting memory, CPU, or processing time. If a system decompresses without bounds, a single token can exhaust resources.
 
-Trong JWE, bên nhận phải xác thực và giải mã thành công trước khi giải nén plaintext. Tuy nhiên, điều đó không loại bỏ nguy cơ DoS: một JWE hợp lệ nhưng chứa compressed data rất lớn sau giải nén vẫn có thể tiêu tốn tài nguyên. Với mã hóa bằng public key của recipient, bất kỳ ai có public key cũng có thể tạo JWE hướng tới recipient; do đó, không thể chỉ dựa vào việc tag hợp lệ để coi payload là đáng tin về mặt tài nguyên.
+In JWE, the recipient must authenticate and decrypt before decompressing plaintext. However, that does not eliminate DoS risk: a valid JWE containing compressed data that expands massively can still exhaust resources. With public-key encryption to the recipient, anyone with the public key can create a JWE aimed at the recipient; therefore, a valid tag alone cannot be trusted for resource safety.
 
-### 7.1. Các giới hạn cần có
+### 7.1. Required limits
 
-Nếu profile cho phép compression, bên nhận cần áp dụng ít nhất:
+If a profile permits compression, the recipient must enforce at least:
 
-- **Giới hạn kích thước token đầu vào:** từ chối token vượt giới hạn trước khi parse sâu.
-- **Giới hạn ciphertext và compressed plaintext:** tránh cấp phát bộ nhớ không giới hạn.
-- **Giới hạn kích thước sau giải nén:** dừng khi vượt ngưỡng đã cấu hình.
-- **Giới hạn tỷ lệ mở rộng:** từ chối payload có tỷ lệ nén bất thường theo policy.
-- **Giới hạn CPU và thời gian:** áp dụng timeout hoặc quota cho quá trình giải nén.
-- **Giải nén theo luồng có kiểm soát:** không ghi dữ liệu chưa được xác thực ra hệ thống khác; chỉ giải nén sau khi JWE authentication thành công.
-- **Giới hạn độ sâu và cấu trúc nội dung:** kiểm tra JSON hoặc nested JWT sau giải nén để tránh parser tiêu tốn tài nguyên quá mức.
+- **Input token size limit:** reject oversized tokens before deep parsing.
+- **Ciphertext and compressed plaintext limits:** avoid unbounded memory allocation.
+- **Post-decompression size limit:** abort when exceeding a configured threshold.
+- **Expansion ratio limit:** reject payloads with abnormal compression ratios per policy.
+- **CPU and time limits:** apply timeouts or quotas to decompression.
+- **Controlled streaming decompression:** never write unauthenticated data to external systems; decompress only after JWE authentication succeeds.
+- **Content depth and structural limits:** validate JSON or nested JWT after decompression to prevent parser resource exhaustion.
 
-Các giới hạn phải được thực hiện ở phía nhận. Không tin kích thước khai báo hoặc metadata do token gửi lên nếu chưa kiểm tra thực tế.
+Limits must be enforced on the receiving side. Never trust declared sizes or metadata sent in the token without verifying them in practice.
 
-### 7.2. Thứ tự xử lý an toàn
+### 7.2. Safe processing order
 
 ```mermaid
 flowchart TD
-    A[Nhận JWE] --> B[Giới hạn kích thước token]
-    B --> C[Parse và kiểm tra profile]
-    C --> D[Khôi phục CEK]
+    A[Receive JWE] --> B[Bound token size]
+    B --> C[Parse and check profile]
+    C --> D[Recover CEK]
     D --> E[Authenticated decryption]
-    E -->|Tag sai| X[Từ chối]
-    E -->|Tag hợp lệ| F{zip có được policy cho phép?}
-    F -->|Không| X
-    F -->|Có| G[Giải nén với giới hạn tài nguyên]
-    G -->|Vượt giới hạn| X
-    G -->|Hợp lệ| H[Parse plaintext và kiểm tra claim]
+    E -->|Invalid tag| X[Reject]
+    E -->|Valid tag| F{Is zip allowed by policy?}
+    F -->|No| X
+    F -->|Yes| G[Decompress with resource limits]
+    G -->|Exceeds limits| X
+    G -->|Valid| H[Parse plaintext and validate claims]
 ```
 
-Không giải nén dữ liệu trước khi xác minh tag. Nếu tag không hợp lệ, phải từ chối JWE mà không chuyển compressed plaintext sang bộ giải nén.
+Never decompress data before verifying the tag. If the tag is invalid, reject the JWE without passing compressed plaintext to the decompressor.
 
-## 8. Cấu hình profile cho JWE không dùng compression
+## 8. Profile Configuration for JWE Without Compression
 
-Một profile có thể quy định rõ rằng `zip` không được phép:
+A profile can explicitly forbid `zip`:
 
 ```yaml
 profile: jwt-jwe-no-compression-v1
@@ -307,69 +307,69 @@ failure:
   no_algorithm_fallback: true
 ```
 
-Đây là ví dụ profile nội bộ để minh họa, không phải schema chuẩn của RFC. Các giới hạn kích thước phải được điều chỉnh theo payload, giao thức và hạ tầng thực tế.
+This is an illustrative internal profile example, not a standard RFC schema. Size limits must be tuned to actual payloads, protocols, and infrastructure.
 
-Bên nhận cần kiểm tra `zip` ngay trong bước policy:
+The recipient should check `zip` right in the policy step:
 
-- Nếu không có `zip`: tiếp tục theo profile không nén.
-- Nếu có `zip`: từ chối theo policy.
-- Không bỏ qua `zip` rồi coi compressed bytes là JSON/JWT bình thường.
-- Không tự giải nén theo thuật toán mà token khai báo nếu thuật toán đó không nằm trong danh sách được phê duyệt.
+- If `zip` is absent: continue under the no-compression profile.
+- If `zip` is present: reject per policy.
+- Never ignore `zip` and treat compressed bytes as normal JSON/JWT.
+- Never automatically decompress using an algorithm declared by the token if that algorithm is not on the approved list.
 
-## 9. Kiểm thử compression side-channel và giới hạn giải nén
+## 9. Testing Compression Side-Channels and Decompression Limits
 
-Kiểm thử cần xác nhận cả hành vi hợp lệ lẫn việc từ chối đúng.
+Testing must verify both valid behavior and proper rejection.
 
-### 9.1. Kiểm thử side-channel
+### 9.1. Side-channel testing
 
-- So sánh kích thước JWE khi payload có và không có compression.
-- Kiểm tra endpoint có cho attacker thay đổi input trong cùng payload với secret hay không.
-- Dùng dữ liệu thử nghiệm giả lập, không dùng credential hoặc secret production.
-- Thay đổi từng phần input và đo độ dài đầu ra qua nhiều lần để xác định có tín hiệu tương quan hay không.
-- Kiểm tra các lớp proxy, HTTP compression, logging hoặc telemetry có làm lộ thêm độ dài hay không.
+- Compare JWE sizes for payloads with and without compression.
+- Check whether endpoints let an attacker vary input in the same payload as a secret.
+- Use synthetic test data, never production credentials or secrets.
+- Vary parts of the input and measure output lengths across trials to detect correlation signals.
+- Check whether proxies, HTTP compression, logging, or telemetry expose additional length signals.
 
-Không cần cố khai thác secret thật để đánh giá rủi ro. Có thể dùng một chuỗi canary giả và dữ liệu do tester điều khiển.
+You do not need to attempt exploiting a real secret to assess risk. A synthetic canary string and tester-controlled input can be used.
 
-### 9.2. Kiểm thử giải nén
+### 9.2. Decompression testing
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| JWE không có `zip` trong profile no-compression | Xử lý bình thường |
-| JWE có `zip` trong profile cấm nén | Từ chối |
-| `zip` khai báo thuật toán không hỗ trợ | Từ chối |
-| Tag JWE không hợp lệ | Từ chối trước khi giải nén |
-| Compressed plaintext vượt kích thước tối đa sau giải nén | Dừng và từ chối |
-| Tỷ lệ mở rộng vượt ngưỡng policy | Từ chối |
-| Quá trình giải nén vượt thời gian/CPU quota | Dừng và từ chối |
-| Plaintext sau giải nén không phải định dạng được profile cho phép | Từ chối |
-| Input do attacker điều khiển được nén chung với secret | Thiết kế cần loại bỏ hoặc chứng minh không tạo side-channel |
-| Token bị phát hành lặp lại với input thử khác nhau | Không để lộ tín hiệu độ dài có thể khai thác |
+| JWE without `zip` in a no-compression profile | Processed normally |
+| JWE with `zip` in a compression-disallowed profile | Rejected |
+| `zip` declares an unsupported algorithm | Rejected |
+| Invalid JWE tag | Rejected before decompression |
+| Compressed plaintext exceeds maximum decompressed size | Aborted and rejected |
+| Expansion ratio exceeds policy threshold | Rejected |
+| Decompression exceeds time/CPU quota | Aborted and rejected |
+| Decompressed plaintext is not in a profile-permitted format | Rejected |
+| Attacker-controlled input compressed together with a secret | Design must remove or prove absence of side-channel |
+| Tokens repeatedly issued with varied trial inputs | Does not expose exploitable length signals |
 
-### 9.3. Kiểm thử liên thông
+### 9.3. Interoperability testing
 
-Nếu một đối tác vẫn yêu cầu `zip`, hai bên phải thống nhất:
+If a partner still requires `zip`, both sides must agree on:
 
-- Thuật toán nén chính xác, chẳng hạn `DEF`.
-- Vị trí protected header và cách xử lý `zip`.
-- Thứ tự nén, mã hóa, giải mã và giải nén.
-- Giới hạn kích thước trước/sau giải nén.
-- Hành vi khi không hỗ trợ compression hoặc gặp payload quá lớn.
+- Exact compression algorithm, such as `DEF`.
+- Protected header placement and `zip` handling.
+- Order of compression, encryption, decryption, and decompression.
+- Pre-/post-decompression size limits.
+- Behavior when compression is unsupported or payloads are oversized.
 
-Không tự động bật compression chỉ vì thư viện JOSE có hỗ trợ nó.
+Never enable compression automatically merely because a JOSE library supports it.
 
-## 10. Ví dụ mã giả xử lý JWE an toàn
+## 10. Pseudocode Example of Safe JWE Handling
 
-Đoạn mã sau minh họa profile **không cho phép compression**. Tên hàm mang tính khái niệm, không phải API của một ngôn ngữ cụ thể.
+The code below illustrates a profile that **disallows compression**. Function names are conceptual and not the API of a specific language.
 
 ```text
-// BÊN NHẬN
+// RECIPIENT
 if byteLength(receivedToken) > MAX_TOKEN_BYTES:
     reject()
 
 jwe = JOSE.parse(receivedToken)
 
 if jwe.protectedHeader contains "zip":
-    reject()  // Profile này không chấp nhận compression.
+    reject()  // This profile does not accept compression.
 
 if not allowedPair(
     jwe.protectedHeader.alg,
@@ -377,7 +377,7 @@ if not allowedPair(
 ):
     reject()
 
-// Thư viện lấy CEK, xác thực tag và giải mã.
+// Library obtains CEK, verifies tag, and decrypts.
 plaintext = JOSE.decryptAndAuthenticate(
     jwe,
     trustedRecipientKey,
@@ -385,7 +385,7 @@ plaintext = JOSE.decryptAndAuthenticate(
     allowedEncs = ["A256GCM"]
 )
 
-// Chỉ parse plaintext sau authenticated decryption thành công.
+// Parse plaintext only after authenticated decryption succeeds.
 if byteLength(plaintext) > MAX_PLAINTEXT_BYTES:
     reject()
 
@@ -393,26 +393,26 @@ claims = parseJWTOrJSON(plaintext)
 validateIssuerAudienceExpiryAndAuthorization(claims)
 ```
 
-Nếu một profile cũ bắt buộc dùng `zip`, phải xác thực và giải mã JWE thành công trước, sau đó giải nén trong môi trường có giới hạn kích thước, tỷ lệ mở rộng và thời gian. Không được dùng đoạn mã profile không nén này cho một profile cho phép compression mà không bổ sung bước giải nén được kiểm soát.
+If a legacy profile mandates `zip`, you must successfully authenticate and decrypt the JWE first, then decompress inside an environment enforcing size, expansion-ratio, and time limits. Do not reuse this no-compression snippet for a compression-enabled profile without adding controlled decompression.
 
-## 11. Checklist quyết định có nén JWE hay không
+## 11. Checklist for Deciding Whether to Compress JWE
 
-- [ ] Đã xác định payload có chứa secret, token, credential hoặc dữ liệu nhạy cảm không.
-- [ ] Đã xác định attacker có thể điều khiển input nào được nén cùng secret không.
-- [ ] Đã xác định attacker có thể quan sát kích thước token hoặc phản hồi và lặp lại yêu cầu không.
-- [ ] Mặc định không dùng `zip` cho JWT/JWE chứa dữ liệu nhạy cảm.
-- [ ] Nếu policy cấm nén, bên nhận từ chối JWE có `zip`.
-- [ ] Nếu ngoại lệ cho phép nén, đã chứng minh secret không chia sẻ compression context với input do attacker điều khiển.
-- [ ] Đã đánh giá rò rỉ qua độ dài ciphertext và các lớp truyền tải/log.
-- [ ] Đã xem xét padding nếu cần giảm tín hiệu độ dài, nhưng không coi padding là giải pháp thay thế việc tắt nén.
-- [ ] Chỉ giải nén sau khi JWE authentication tag hợp lệ.
-- [ ] Có giới hạn token đầu vào, kích thước sau giải nén, tỷ lệ mở rộng, CPU và thời gian.
-- [ ] Có kiểm thử compression side-channel bằng dữ liệu canary giả.
-- [ ] Các bên đã thống nhất thuật toán `zip` và giới hạn tài nguyên nếu compression được cho phép.
+- [ ] Determined whether the payload contains secrets, tokens, credentials, or sensitive data.
+- [ ] Determined whether an attacker can control any input compressed alongside secrets.
+- [ ] Determined whether an attacker can observe token or response sizes and repeat requests.
+- [ ] Disabled `zip` by default for JWTs/JWEs containing sensitive data.
+- [ ] If policy bans compression, recipient rejects JWEs with `zip`.
+- [ ] If an exception permits compression, proved secrets do not share a compression context with attacker-controlled input.
+- [ ] Evaluated leakage via ciphertext length and transport/logging layers.
+- [ ] Considered padding if length signal reduction is needed, without treating padding as a substitute for disabling compression.
+- [ ] Decompress only after the JWE authentication tag validates.
+- [ ] Enforced input token size, post-decompression size, expansion ratio, CPU, and time limits.
+- [ ] Tested for compression side-channels using synthetic canary data.
+- [ ] Agreed on `zip` algorithm and resource limits across parties if compression is permitted.
 
-**Kết luận:** Nén trước mã hóa có thể làm giảm kích thước JWE, nhưng cũng có thể tạo side-channel qua độ dài khi secret và input do attacker điều khiển được nén trong cùng ngữ cảnh. Encryption không che giấu sự thay đổi kích thước sau nén. RFC 8725 khuyến nghị tránh nén đầu vào trước khi mã hóa JWT. Với JWE chứa dữ liệu nhạy cảm, nên tắt `zip`; nếu hệ thống cũ buộc phải nén, cần tách compression context, giảm khả năng quan sát, kiểm soát giải nén và kiểm thử side-channel. Bên nhận chỉ giải nén sau khi xác thực JWE thành công và phải giới hạn tài nguyên để chống decompression bomb.
+**Conclusion:** Pre-encryption compression can shrink JWE size, yet can also create length side-channels when secrets and attacker-controlled inputs share a compression context. Encryption does not conceal post-compression size variations. RFC 8725 recommends avoiding compressing input before encrypting a JWT. For JWEs containing sensitive data, disable `zip`; if a legacy system requires compression, isolate compression contexts, reduce observability, bound decompression, and test for side-channels. Recipients must decompress only after JWE authentication succeeds and enforce resource limits against decompression bombs.
 
-### Tài liệu tiêu chuẩn
+### Standard References
 
 - [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516)
 - [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518)

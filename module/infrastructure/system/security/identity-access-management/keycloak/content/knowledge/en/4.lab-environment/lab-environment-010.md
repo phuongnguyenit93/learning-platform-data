@@ -1,247 +1,247 @@
-# Dọn môi trường và xử lý dữ liệu thử nghiệm
+# Cleaning Up the Environment and Handling Test Data
 
-Một bài thực hành Keycloak có thể để lại nhiều thứ hơn một container: user thử nghiệm, client secret, phiên SSO, tài khoản tại IdP ngoài, bản export realm, email chứa link hành động và log có dữ liệu cá nhân. Dừng tiến trình chỉ kết thúc việc chạy server; nó không tự xử lý toàn bộ các dấu vết này.
+A Keycloak lab exercise can leave behind much more than a single container: test users, client secrets, SSO sessions, accounts at external IdPs, realm exports, emails containing action links, and logs with personal data. Stopping a process only ends server execution; it does not automatically clean up all of these traces.
 
-Bài học thuộc chương **Môi trường thực hành**, hướng dẫn một quy trình dọn có phạm vi rõ ràng, giữ lại phần cần học hoặc tái tạo và loại bỏ dữ liệu không còn cần thiết. Các nguyên tắc áp dụng cho nền tảng danh tính dùng chung, độc lập với ngôn ngữ hay framework của ứng dụng tích hợp.
+This lesson belongs to the **Lab Environment** chapter and outlines a clearly scoped cleanup workflow that preserves what is needed for study or reproduction while removing unneeded data. The principles apply to shared identity platforms, independent of the language or framework of integrated applications.
 
-## 1. Kết quả cần đạt
+## 1. Expected outcomes
 
-Khi hoàn thành, người học có thể:
+Upon completion, learners will be able to:
 
-- Lập danh mục tài nguyên và dữ liệu sinh ra trong một lần thực hành.
-- Chọn giữa giữ môi trường, dọn chọn lọc, reset realm hoặc tháo toàn bộ lab riêng.
-- Phân biệt ngừng sử dụng, thu hồi truy cập và xóa dữ liệu.
-- Xác nhận đúng server, realm, container, volume hoặc namespace trước thao tác xóa.
-- Dọn dữ liệu thử nghiệm bằng giao diện và API được hỗ trợ, không sửa trực tiếp bảng DB tùy tiện.
-- Xử lý secret, phiên, log, export và backup theo vòng đời riêng.
-- Kiểm chứng tài nguyên ngoài phạm vi vẫn hoạt động và dữ liệu thử không tự xuất hiện trở lại.
+- Inventory resources and data generated during a lab run.
+- Choose among keeping the environment, selective cleanup, resetting a realm, or tearing down a dedicated lab entirely.
+- Distinguish stopping usage, revoking access, and deleting data.
+- Verify the right server, realm, container, volume, or namespace before deleting anything.
+- Clean up test data via supported UIs and APIs without arbitrarily editing DB tables directly.
+- Handle secrets, sessions, logs, exports, and backups according to their distinct lifecycles.
+- Verify that out-of-scope resources remain operational and test data does not unexpectedly reappear.
 
-Mục tiêu không phải xóa nhiều nhất hoặc nhanh nhất. Mục tiêu là đạt trạng thái kết thúc đã chọn với phạm vi tác động được biết trước.
+The goal is not to delete the most things or delete fastest. The goal is reaching the chosen end state with a known impact scope.
 
-## 2. Xác định trạng thái kết thúc
+## 2. Determine the target end state
 
-Trước khi thao tác, chọn một mục tiêu cụ thể:
+Before taking action, select a concrete goal:
 
-| Mục tiêu | Giữ lại | Dọn hoặc thu hồi |
+| Goal | Keep | Clean up or revoke |
 |---|---|---|
-| Tạm dừng để học tiếp | Realm, dữ liệu và cấu hình cần dùng | Phiên không cần thiết, secret tạm và dữ liệu rác |
-| Dọn chọn lọc một lần chạy | Hạ tầng và cấu hình chung | User/client/tài nguyên riêng của lần chạy đã xác định |
-| Reset realm lab | Hạ tầng và mẫu cấu hình sạch | Trạng thái của realm lab theo kế hoạch reset |
-| Kết thúc lab riêng | Bằng chứng tối thiểu không chứa secret | Workload, dữ liệu và tài nguyên riêng không còn dùng |
+| Pause to resume studying | Needed realms, data, and configuration | Unneeded sessions, temporary secrets, and clutter |
+| Selective cleanup of one run | Shared infrastructure and config | Users/clients/resources belonging to the identified run |
+| Reset lab realm | Infrastructure and clean config template | State of the lab realm per the reset plan |
+| End a dedicated lab | Minimal secret-free evidence | Unused workloads, data, and dedicated resources |
 
-Một quyết định như “xóa volume” có thể đúng khi kết thúc lab riêng nhưng sai khi chỉ tạm dừng. Tương tự, xóa cả realm không phù hợp nếu nhiều người đang dùng chung một realm thực hành.
+A decision such as "delete the volume" may be right when ending a dedicated lab, yet wrong when only pausing. Similarly, deleting an entire realm is inappropriate if multiple people share one practice realm.
 
-Đặt tên rõ cho phạm vi:
+Name the scope explicitly:
 
 ```text
-Môi trường: lab cục bộ của cá nhân
+Environment: personal local lab
 Keycloak URL: http://localhost:8080
 Realm: acme-lab
-Lần thực hành: run-2026-11-30-a
+Practice run: run-2026-11-30-a
 Container: keycloak-cleanup-lab
 Volume: keycloak-cleanup-lab-data
-Tài nguyên chia sẻ: DB hoặc IdP chung nếu có
+Shared resources: shared DB or IdP if any
 ```
 
-Tên ví dụ không tự chứng minh quyền sở hữu. Cần đối chiếu với cấu hình đã tạo và những người đang sử dụng.
+Example names do not automatically prove ownership. Cross-check against created configurations and active users.
 
-## 3. Dữ liệu nào có thể còn tồn tại?
+## 3. What data may still remain?
 
-### 3.1. Bên trong Keycloak
+### 3.1. Inside Keycloak
 
-- User thử nghiệm, hồ sơ và thuộc tính tùy biến.
-- Credential như password hash, OTP hoặc WebAuthn đã đăng ký.
-- Liên kết tới danh tính ở provider bên ngoài.
-- Client, client secret, service account và role mapping.
-- Group, role, client scope và các mapper được tạo cho lab.
-- Phiên thường, offline session hoặc các trạng thái liên quan theo cấu hình.
-- Sự kiện đăng nhập, sự kiện quản trị và cấu hình thu thập sự kiện.
+- Test users, profiles, and custom attributes.
+- Credentials such as password hashes, enrolled OTP, or WebAuthn keys.
+- Links to identities at external providers.
+- Clients, client secrets, service accounts, and role mappings.
+- Groups, roles, client scopes, and mappers created for the lab.
+- Regular sessions, offline sessions, or related state depending on configuration.
+- Login events, admin events, and event collection settings.
 
-Không phải mọi tài nguyên có tên “test” đều được phép xóa. Một client tên `test-runner` có thể là hạ tầng dùng chung của cả nhóm.
+Not every resource with "test" in its name is safe to delete. A client named `test-runner` could be shared infrastructure for the whole team.
 
-### 3.2. Ngoài Keycloak
+### 3.2. Outside Keycloak
 
-| Nơi lưu | Ví dụ còn lại |
+| Storage location | Remaining artifacts |
 |---|---|
-| Ứng dụng nghiệp vụ | Hồ sơ học viên, tiến độ học và phiên cục bộ |
-| Trình duyệt | Cookie, local storage hoặc dữ liệu profile thử nghiệm |
-| CLI/công cụ HTTP | Token đã lưu, lịch sử request, file cấu hình xác thực |
-| Container runtime | Container dừng, volume, metadata môi trường và image |
-| Kubernetes/cloud | Secret, PVC/PV, snapshot, DB hoặc tài nguyên ngoài namespace |
-| IdP ngoài | Client đăng ký riêng cho broker, consent và phiên provider |
-| SMTP hoặc hộp thư lab | Email xác minh, reset password hoặc link hành động |
-| Log và giám sát | Username, email, IP và thông tin request |
-| File cục bộ | Export realm, response mẫu, ảnh màn hình và HAR |
-| Backup | Bản sao trước đó còn chứa dữ liệu đã xóa ở hệ thống đang chạy |
+| Business applications | Learner profiles, study progress, and local sessions |
+| Browsers | Cookies, local storage, or test profile data |
+| CLI/HTTP tools | Saved tokens, request history, authentication config files |
+| Container runtime | Stopped containers, volumes, environment metadata, and images |
+| Kubernetes/cloud | Secrets, PVC/PVs, snapshots, DBs, or out-of-namespace resources |
+| External IdPs | Clients registered for brokering, consent, and provider sessions |
+| SMTP or lab mailboxes | Verification emails, password resets, or action links |
+| Logs and monitoring | Usernames, emails, IPs, and request details |
+| Local files | Realm exports, sample responses, screenshots, and HARs |
+| Backups | Earlier copies still holding data deleted from the live system |
 
-Một thao tác trong Admin Console không tự xóa dữ liệu tại ứng dụng học tập hoặc tài khoản thật tại IdP ngoài. Ngược lại, xóa user ở ứng dụng không tự thu hồi phiên và credential ở Keycloak.
+An action in the Admin Console does not automatically delete data in a learning app or a real account at an external IdP. Conversely, deleting a user in an application does not automatically revoke sessions and credentials in Keycloak.
 
-## 4. Thiết kế dữ liệu lab để dễ dọn từ đầu
+## 4. Design lab data to be easy to clean from the start
 
-Việc dọn sẽ chính xác hơn khi tài nguyên có dấu nhận diện ngay từ lúc tạo:
+Cleanup is far more accurate when resources carry identifying markers at creation time:
 
 ```text
-Tên realm riêng: acme-lab
-Prefix user riêng: lab-run-a-user-...
-Client riêng: learning-web-run-a
-Thuộc tính marker nếu cấu hình hỗ trợ: labRunId=run-2026-11-30-a
-Label hạ tầng: purpose=keycloak-lab
-Nhãn người sở hữu hoặc nhóm chịu trách nhiệm
-Ngày dự kiến kết thúc sử dụng
+Dedicated realm name: acme-lab
+Dedicated user prefix: lab-run-a-user-...
+Dedicated client: learning-web-run-a
+Marker attribute if supported by config: labRunId=run-2026-11-30-a
+Infrastructure label: purpose=keycloak-lab
+Owner or responsible team label
+Planned end-of-use date
 ```
 
-Marker giúp tìm ứng viên để rà soát, không tự tạo quyền xóa. Một người dùng có thể bị gắn nhầm marker; một tên prefix cũng có thể trùng với tài nguyên khác.
+Markers help locate candidates for review; they do not by themselves grant deletion authority. A user might be mislabeled with a marker, and a prefix could match unrelated resources.
 
-Ưu tiên dữ liệu tổng hợp thay cho việc chép danh sách nhân viên thật vào lab. Nếu cần địa chỉ email để thử giao diện, dùng dữ liệu theo thiết kế sandbox và không gửi thư ra hộp thư thật ngoài dự kiến.
+Prefer synthetic data over copying real employee lists into a lab. If email addresses are needed to test UI flows, use sandbox-designed data and avoid sending emails to unintended real inboxes.
 
-Không dùng lại secret production cho tiện. Một lab có thể bị chụp màn hình, export hoặc tái tạo thường xuyên; việc dùng credential thật làm tăng số nơi phải xử lý sau đó.
+Never reuse production secrets for convenience. A lab may be screenshotted, exported, or recreated frequently; using real credentials multiplies the locations that must be remediated later.
 
-## 5. Quy trình dọn có thể kiểm chứng
+## 5. A verifiable cleanup workflow
 
 ```mermaid
 flowchart TD
-    A[Chọn trạng thái kết thúc] --> I[Lập danh mục và nhận diện phạm vi]
-    I --> R[Đánh giá phụ thuộc và dữ liệu cần giữ]
-    R --> Q[Ngừng nguồn sinh dữ liệu mới]
-    Q --> T[Thu hồi phiên và credential tạm]
-    T --> D[Dọn tài nguyên theo danh sách cụ thể]
-    D --> O[Xử lý file, log, backup và hệ thống ngoài]
-    O --> V[Kiểm chứng sau dọn]
-    V --> C[Ghi kết quả không chứa secret]
+    A[Choose end state] --> I[Inventory and identify scope]
+    I --> R[Assess dependencies and data to keep]
+    R --> Q[Stop sources generating new data]
+    Q --> T[Revoke temporary sessions and credentials]
+    T --> D[Clean up resources from specific list]
+    D --> O[Handle files, logs, backups, and external systems]
+    O --> V[Verify after cleanup]
+    V --> C[Record secret-free results]
 ```
 
-Nếu đang làm trong môi trường chia sẻ, cần có thống nhất của chủ sở hữu cho phạm vi tác động trước khi xóa tài nguyên. Việc đã được cấp quyền quản trị không có nghĩa mọi tài nguyên nhìn thấy đều thuộc bài thực hành của bạn.
+If working in a shared environment, get owner agreement on the impact scope before deleting resources. Holding administrative privileges does not mean every visible resource belongs to your lab exercise.
 
-Một bước dọn nên có ba dữ kiện: đối tượng chính xác, lý do thuộc phạm vi và kết quả mong đợi. Nếu chưa xác định được ba dữ kiện đó, tiếp tục kiểm kê thay vì chạy lệnh xóa rộng.
+Every cleanup step should have three facts: exact target object, reason it is in scope, and expected outcome. If those three facts are not established, keep inventorying instead of running broad deletion commands.
 
-## 6. Bước 1 — Ngừng nguồn tạo lại dữ liệu
+## 6. Step 1 — Stop sources that recreate data
 
-Trước khi xóa user hoặc client, xem có nguồn nào sẽ tạo lại chúng:
+Before deleting users or clients, check if anything will recreate them:
 
-- Script seed hoặc pipeline CI đang chạy theo lịch.
-- File import realm được nạp khi khởi động theo cấu hình.
-- Operator, GitOps hoặc công cụ cấu hình đang duy trì trạng thái mong muốn.
-- User federation hoặc identity broker có quy tắc cấp phát tài khoản khi đăng nhập.
-- Bài kiểm thử tự động liên tục tạo user hoặc phiên mới.
+- Scheduled seed scripts or CI pipelines.
+- Realm import files loaded at startup per configuration.
+- Operators, GitOps, or configuration tools enforcing desired state.
+- User federation or identity brokers with just-in-time provisioning rules on login.
+- Automated tests continuously creating new users or sessions.
 
-Ví dụ, user bị xóa rồi lại xuất hiện sau lần đăng nhập qua IdP có thể là kết quả đúng của chính sách cấp phát, không phải lệnh xóa thất bại.
+For example, a user deleted and then reappearing after an IdP login may be the expected behavior of a provisioning policy, not a failed deletion.
 
-Dừng hoặc điều chỉnh đúng nguồn của lần thực hành theo thẩm quyền. Không tắt đồng bộ dùng chung cho toàn doanh nghiệp chỉ để dọn một nhóm user lab.
+Stop or adjust only the source belonging to your lab run within your authority. Do not disable enterprise-wide synchronization just to clean up a small group of lab users.
 
-Nếu tài nguyên do controller quản lý, chỉnh nguồn khai báo hoặc tài nguyên cấp cao mà controller sở hữu theo quy trình. Chỉ xóa tài nguyên con có thể khiến controller tạo lại ngay.
+If a resource is managed by a controller, edit the declarative source or higher-level resource owned by the controller per procedure. Deleting only child resources can cause the controller to recreate them immediately.
 
-## 7. Bước 2 — Kiểm kê và chốt danh sách tác động
+## 7. Step 2 — Inventory and finalize the impact list
 
-### 7.1. Kiểm tra đúng server và realm
+### 7.1. Verify the right server and realm
 
-Trong Admin Console, xác nhận hostname, môi trường và realm. Với một công cụ API, kiểm tra cấu hình server, realm và chủ thể xác thực trước mỗi đợt dọn.
+In the Admin Console, confirm hostname, environment, and realm. With an API tool, verify server configuration, realm, and authenticated principal before every cleanup pass.
 
-Bảng rà soát có thể gồm:
+A review table can include:
 
-| Loại | Định danh chính xác | Dấu hiệu thuộc lab | Phụ thuộc cần giữ | Hành động |
+| Type | Exact identifier | Lab indicator | Dependencies to preserve | Action |
 |---|---|---|---|---|
-| User | ID nội bộ và username | Thuộc lần chạy đã ghi nhận | Dữ liệu ứng dụng liên quan | Xóa hoặc giữ |
-| Client | UUID và `client_id` | Đăng ký riêng cho bài | Client scope/group dùng chung | Xóa hoặc thu hồi secret |
-| Group/role | ID và tên | Do lab tạo riêng | User hoặc composite khác đang dùng | Rà soát trước khi xóa |
-| Realm | Tên realm | Realm riêng của lab | Người dùng khác và tích hợp ngoài | Giữ hoặc reset có kế hoạch |
+| User | Internal ID and username | Belongs to recorded run | Related application data | Delete or keep |
+| Client | UUID and `client_id` | Registered specifically for lesson | Shared client scopes/groups | Delete or revoke secret |
+| Group/role | ID and name | Created specifically by lab | Other users or composites using it | Review before deleting |
+| Realm | Realm name | Dedicated lab realm | Other users and external integrations | Keep or reset as planned |
 
-Không nhầm `client_id` với UUID client trong Admin REST API. Không nhầm username với user ID. Khi cùng tên xuất hiện ở nhiều realm, phải giữ realm trong khóa nhận diện.
+Do not confuse `client_id` with the client UUID in the Admin REST API. Do not confuse username with user ID. When the same name appears across multiple realms, always include the realm in the identifying key.
 
-### 7.2. Tìm kiếm để kiểm kê, không nối thẳng vào xóa
+### 7.2. Search to inventory, never pipe straight into deletion
 
-Có thể dùng bộ lọc tên hoặc marker để tìm ứng viên. Sau đó đọc từng bản ghi hoặc tạo danh sách ID đã rà soát. Nếu kết quả có phân trang, phải xử lý toàn bộ trang theo API; trang đầu không đại diện cho toàn bộ dữ liệu.
+You can use name filters or markers to find candidates. Then inspect individual records or build a reviewed ID list. If results are paginated, iterate through all pages per the API; the first page does not represent the entire dataset.
 
-Tránh quy trình kiểu:
-
-```text
-Tìm tất cả user có chuỗi "lab" → xóa ngay mọi kết quả
-```
-
-Một quy trình có thể kiểm chứng là:
+Avoid workflows like:
 
 ```text
-Tìm ứng viên → đối chiếu realm/ID/marker/chủ sở hữu → chốt danh sách → xóa từng ID → đọc lại
+Find all users containing "lab" -> immediately delete every match
 ```
 
-Không biến email domain thành điều kiện xóa duy nhất, nhất là domain có người dùng thật.
+A verifiable workflow is:
 
-## 8. Bước 3 — Thu hồi truy cập trước khi kết thúc dữ liệu
+```text
+Find candidates -> cross-check realm/ID/marker/owner -> lock list -> delete by ID -> read back
+```
 
-Ngừng một container, khóa user, logout và xóa user là những thao tác khác nhau.
+Never make an email domain the sole deletion criterion, especially domains with real users.
 
-| Thao tác | Mục tiêu | Điều không nên suy ra |
+## 8. Step 3 — Revoke access before removing data
+
+Stopping a container, disabling a user, logging out, and deleting a user are distinct operations.
+
+| Action | Objective | What not to infer |
 |---|---|---|
-| Ngừng workload | Dừng tiến trình xử lý request | Mọi dữ liệu đã bị xóa |
-| Vô hiệu hóa user/client | Ngăn một số hoạt động mới theo chính sách | Mọi token và phiên ở mọi hệ thống đều mất ngay |
-| Kết thúc phiên | Đóng trạng thái phiên được quản lý | Phiên ứng dụng ngoài Keycloak luôn được xóa đồng thời |
-| Thu hồi credential | Ngăn tiếp tục dùng credential đó | Mọi bản token đã phát hành đều tự biến mất |
-| Xóa tài nguyên | Loại đối tượng khỏi hệ thống đích | Bản sao log/backup/hệ thống ngoài đã được dọn |
+| Stop workload | Halt request-handling process | All data has been deleted |
+| Disable user/client | Block certain new activities per policy | All tokens and sessions everywhere disappear immediately |
+| Terminate session | Close managed session state | App sessions outside Keycloak are always deleted simultaneously |
+| Revoke credential | Prevent further use of that credential | All already-issued token copies vanish automatically |
+| Delete resource | Remove object from target system | Copies in logs/backups/external systems were cleaned |
 
-### 8.1. User và phiên thử nghiệm
+### 8.1. Test users and sessions
 
-Khi dọn chọn lọc, xem và kết thúc phiên của đúng user thử nghiệm theo chức năng được hỗ trợ. Nếu lab dùng offline token, phải đánh giá offline session riêng theo cấu hình và quy trình.
+During selective cleanup, inspect and terminate sessions for the exact test user using supported capabilities. If the lab used offline tokens, evaluate offline sessions separately per configuration and procedure.
 
-Client có thể giữ phiên cục bộ; IdP ngoài cũng có thể giữ phiên của nó. Kiểm tra từng chủ thể thay vì chỉ xóa cookie ở một tab trình duyệt. Keycloak có thể thông báo logout đến client theo cơ chế đã được cấu hình, nhưng hiệu quả cuối cùng còn phụ thuộc tích hợp của client. [Quản lý phiên và logout trong Keycloak](https://www.keycloak.org/docs/latest/server_admin/).
+Clients may hold local sessions; external IdPs may also keep their own sessions. Check each party rather than just clearing cookies in one browser tab. Keycloak can notify clients of logout via configured mechanisms, though final effectiveness still depends on client integration. [Keycloak session and logout management](https://www.keycloak.org/docs/latest/server_admin/).
 
-Một API xác minh JWT cục bộ có thể tiếp tục chấp nhận access token còn hợp lệ theo chính sách. Không dùng một lần logout để tuyên bố mọi token đã phát hành không thể sử dụng nữa ở mọi nơi.
+An API verifying JWTs locally may continue accepting still-valid access tokens per policy. Do not use a single logout action to claim already-issued tokens are unusable everywhere.
 
-### 8.2. Credential dùng cho lab
+### 8.2. Lab credentials
 
-Rà soát các credential tạm:
+Review temporary credentials:
 
-- User bootstrap hoặc user phục hồi.
-- Client secret của ứng dụng thử nghiệm.
-- Service account dùng bởi script.
-- Credential đăng ký broker tại IdP ngoài.
-- SMTP hoặc API credential nếu đã cấp riêng cho lab.
+- Bootstrap or recovery users.
+- Client secrets of test applications.
+- Service accounts used by scripts.
+- Broker registration credentials at external IdPs.
+- SMTP or API credentials provisioned specifically for the lab.
 
-Nếu credential từng bị đưa vào log, ảnh hoặc repository, xóa file lộ thông tin chưa đủ. Cần thu hồi hoặc xoay credential ở nơi có thẩm quyền rồi xử lý các bản sao theo phạm vi phù hợp.
+If a credential ever appeared in logs, screenshots, or repositories, deleting the leaking file is not enough. Revoke or rotate the credential at its authoritative source, then handle copies within the appropriate scope.
 
-Không đổi một secret dùng chung mà chưa đánh giá các ứng dụng khác. Nếu ngay từ đầu lab dùng chung credential, việc dọn đòi hỏi phối hợp với các bên phụ thuộc.
+Never rotate a shared secret without assessing other applications. If a lab shared credentials from the start, cleanup requires coordinating with dependent parties.
 
-## 9. Bước 4 — Dọn dữ liệu trong Keycloak
+## 9. Step 4 — Clean up data inside Keycloak
 
-### 9.1. Dọn chọn lọc user thử nghiệm
+### 9.1. Selective cleanup of test users
 
-Với số lượng ít, Admin Console giúp người vận hành xác nhận từng user trước khi xóa. Với tự động hóa, dùng Admin REST API được hỗ trợ và danh sách ID đã rà soát.
+For small counts, the Admin Console lets operators confirm each user before deletion. For automation, use the supported Admin REST API with a reviewed list of IDs.
 
-Ví dụ thông điệp để hiểu đối tượng bị xóa, không phải lệnh chạy hàng loạt:
+Illustrative message to understand the target object, not a bulk-run command:
 
 ```http
-DELETE /admin/realms/acme-lab/users/<user-id-da-xac-nhan> HTTP/1.1
+DELETE /admin/realms/acme-lab/users/<confirmed-user-id> HTTP/1.1
 Host: sso-lab.example.com
-Authorization: Bearer <token-quan-tri-du-quyen>
+Authorization: Bearer <appropriately-scoped-admin-token>
 ```
 
-API dùng tên realm ở `{realm}` và ID user ở `{user-id}`. Phản hồi `204` thể hiện thành công theo hợp đồng endpoint, nhưng vẫn cần đọc lại trạng thái và kiểm tra các hệ thống liên quan. [API xóa người dùng Keycloak](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
+The API uses the realm name in `{realm}` and the user ID in `{user-id}`. A `204` response indicates success per the endpoint contract, though state should still be re-read and related systems checked. [Keycloak user deletion API](https://www.keycloak.org/docs-api/latest/rest-api/index.html).
 
-Không đưa token thật vào tài liệu. Không sửa trực tiếp bảng user hoặc credential bằng SQL để bỏ qua các quan hệ mà server quản lý.
+Never put real tokens into documentation. Never modify user or credential tables directly with SQL to bypass server-managed relationships.
 
-Nếu user bắt nguồn từ một nguồn liên kết, cần hiểu nơi sở hữu vòng đời tài khoản và khả năng ghi của cấu hình trước khi xóa. Dữ liệu có thể được nhập lại hoặc thao tác có thể tác động đến nguồn ngoài tùy thiết kế; không suy đoán chỉ từ một dòng user trên console.
+If a user originated from a federated source, understand account lifecycle ownership and write capabilities of the configuration before deleting. Data might be re-imported or the action might affect the external source depending on design; do not guess from a single user row in the console.
 
-### 9.2. Client, role, group và mapper
+### 9.2. Clients, roles, groups, and mappers
 
-Sau user, rà soát những đối tượng riêng của lab. Một thứ tự hợp lý là xác định client và cấu hình phụ thuộc, gỡ các liên kết riêng rồi xóa tài nguyên không còn cần thiết.
+After users, review lab-specific objects. A sensible order is identifying clients and dependent configurations, removing custom associations, and then deleting resources no longer needed.
 
-Không xóa role hoặc group dùng chung chỉ vì lần thực hành đã gán chúng cho user thử. Cũng không xóa các client hoặc cấu hình tích hợp do hệ thống tạo sẵn khi chưa hiểu chức năng của chúng.
+Do not delete shared roles or groups simply because the exercise assigned them to a test user. Nor delete system-created built-in clients or configurations without understanding their function.
 
-Với một client được giữ lại để học tiếp, có thể chỉ cần thu hồi credential cũ và khôi phục cấu hình về mẫu đã xác định. Nếu client bị xóa và tạo lại, UUID hoặc các quan hệ khác có thể thay đổi; công cụ phía ngoài phải được cập nhật tương ứng.
+For a client retained for continued study, revoking the old credential and restoring configuration to the defined template may suffice. If a client is deleted and recreated, its UUID or other relationships may change; external tools must be updated accordingly.
 
-### 9.3. Realm riêng của lab
+### 9.3. Dedicated lab realm
 
-Xóa realm là thao tác có phạm vi lớn: tài khoản, client và cấu hình trong realm đó không còn là một tập tài nguyên nhỏ có thể giữ nguyên tùy ý.
+Deleting a realm is a broad operation: accounts, clients, and configurations in that realm are no longer a small set of resources you can selectively preserve at will.
 
-Chỉ chọn cách này khi realm hoàn toàn thuộc lab đã kết thúc, các phụ thuộc đã được kiểm tra và dữ liệu cần giữ đã được xử lý. Không xóa `master` hoặc một realm chia sẻ chỉ để “làm sạch nhanh”.
+Choose this option only when the realm belongs completely to a finished lab, dependencies have been checked, and data worth keeping has been handled. Never delete `master` or a shared realm just for a "quick cleanup."
 
-Nếu cần reset để học lại, chuẩn bị mẫu cấu hình sạch và xác định cách tạo dữ liệu tổng hợp mới. Tạo lại realm cùng tên có thể giữ hình thức URL issuer nhưng không bảo đảm khóa ký, user ID và trạng thái trước đó còn giống. Ứng dụng và cache khóa phải được xét trong kế hoạch reset.
+If you need to reset to re-learn, prepare a clean configuration template and plan how to generate fresh synthetic data. Recreating a realm with the same name may preserve the issuer URL string, but does not guarantee signing keys, user IDs, and prior state remain identical. Applications and key caches must be accounted for in the reset plan.
 
-## 10. Bước 5 — Dọn container và volume theo phạm vi
+## 10. Step 5 — Clean up containers and volumes by scope
 
-### 10.1. Dừng container khác với xóa dữ liệu
+### 10.1. Stopping a container differs from deleting data
 
-Container có thể đã dừng nhưng vẫn còn filesystem và cấu hình môi trường. Volume có thể tồn tại sau khi container bị xóa. Nếu DB ở bên ngoài, xóa container Keycloak không xóa DB đó.
+A container may be stopped while retaining its filesystem and environment configuration. Volumes can survive after the container is removed. If the DB is external, removing the Keycloak container does not remove that DB.
 
-Kiểm kê đúng tài nguyên lab, tránh xuất toàn bộ cấu hình có thể chứa secret:
+Inventory the exact lab resources, avoiding printing full configs that might contain secrets:
 
 ```powershell
 docker ps --all --filter name=keycloak-cleanup-lab
@@ -251,42 +251,42 @@ docker inspect --format '{{.Name}} {{json .Mounts}}' keycloak-cleanup-lab
 docker volume inspect --format '{{.Name}} {{json .Labels}}' keycloak-cleanup-lab-data
 ```
 
-Bộ lọc tên có thể trả nhiều kết quả. Đối chiếu tên chính xác, ID, mount và label với danh mục lab trước khi thực hiện bước thay đổi.
+Name filters can match multiple results. Cross-check exact names, IDs, mounts, and labels against the lab inventory before making changes.
 
-### 10.2. Chỉ xóa container khi đã chọn kết thúc workload
+### 10.2. Remove the container only when ending the workload
 
-Sau khi xác nhận container chính xác thuộc lab, không còn sử dụng và dữ liệu cần giữ đã được xử lý:
+After confirming the exact container belongs to the lab, is no longer in use, and data to keep has been handled:
 
 ```powershell
 docker stop keycloak-cleanup-lab
 docker rm keycloak-cleanup-lab
 ```
 
-Không dùng danh sách tất cả container trên máy làm đầu vào cho lệnh xóa. Nếu runtime báo lỗi, dừng để xem lỗi thay vì thêm tùy chọn cưỡng chế ngay.
+Never feed the list of all containers on the machine into a removal command. If the runtime reports an error, stop and read the error rather than immediately adding force flags.
 
-### 10.3. Volume cần quyết định riêng
+### 10.3. Volumes require an explicit decision
 
-Trước khi xóa volume, kiểm tra còn container nào tham chiếu:
+Before removing a volume, check whether any containers still reference it:
 
 ```powershell
 docker ps --all --filter volume=keycloak-cleanup-lab-data
 ```
 
-Sau khi đã xác nhận đúng volume, không còn phụ thuộc và mục tiêu là bỏ dữ liệu lab này:
+Once you have verified the exact volume, confirmed no dependencies remain, and intend to discard this lab's data:
 
 ```powershell
 docker volume rm keycloak-cleanup-lab-data
 ```
 
-Docker không cho xóa volume đang được container sử dụng. Một thông báo “in use” là lý do kiểm tra phụ thuộc, không phải lý do tự xóa các container lạ. [Tham chiếu `docker volume rm`](https://docs.docker.com/reference/cli/docker/volume/rm/).
+Docker will not delete a volume currently used by a container. An "in use" message is a reason to inspect dependencies, not a reason to blindly delete unfamiliar containers. [`docker volume rm` reference](https://docs.docker.com/reference/cli/docker/volume/rm/).
 
-Không dùng `docker system prune --volumes` cho việc dọn riêng bài học trên máy có nhiều dự án. Một hành động dọn toàn máy có phạm vi khác hoàn toàn danh sách tài nguyên lab.
+Never run `docker system prune --volumes` to clean up a single lesson on a machine with multiple projects. A machine-wide prune has an entirely different scope than the lab resource inventory.
 
-Nếu dùng bind mount, dữ liệu là thư mục trên host. Không coi nó như Docker named volume hoặc xóa đường dẫn host chưa được xác minh. Khi phải dọn file host, xác nhận đường dẫn tuyệt đối nằm đúng thư mục lab; tránh ghép chuỗi đường dẫn từ dữ liệu không tin cậy rồi xóa đệ quy.
+If using bind mounts, the data is a directory on the host. Do not treat it like a Docker named volume or delete unverified host paths. When cleaning host files, verify the absolute path lies inside the exact lab directory; never concatenate path strings from untrusted input and delete recursively.
 
-## 11. Kubernetes: workload, namespace và lưu trữ khác vòng đời
+## 11. Kubernetes: workloads, namespaces, and storage have different lifecycles
 
-Kiểm tra đúng context trước khi xem hoặc thay đổi tài nguyên:
+Check the exact context before inspecting or modifying resources:
 
 ```powershell
 kubectl config current-context
@@ -294,132 +294,132 @@ kubectl --context=<LAB_CONTEXT> --namespace=iam-lab get deploy,pod,svc,ingress,p
 kubectl --context=<LAB_CONTEXT> get namespace iam-lab --show-labels
 ```
 
-Thay `<LAB_CONTEXT>` bằng context đã xác nhận. Không dựa vào namespace mặc định của terminal khi máy có cả cluster lab và production.
+Replace `<LAB_CONTEXT>` with the confirmed context. Do not rely on the terminal's current default namespace when a machine has both lab and production clusters.
 
-Những điểm cần quyết định riêng:
+Points requiring separate decisions:
 
-- Workload do Operator/GitOps quản lý phải được dọn qua nguồn quản lý tương ứng.
-- Xóa Pod có thể làm controller tạo Pod mới; đây không phải cách kết thúc toàn bộ lab.
-- Namespace có thể chứa tài nguyên của nhiều người; không xóa namespace chia sẻ.
-- DB bên ngoài cluster hoặc ngoài namespace không tự bị xóa cùng workload.
-- Secret, PVC, snapshot và tài nguyên cloud cần có danh mục xử lý rõ.
+- Workloads managed by Operators/GitOps must be cleaned up through their managing source.
+- Deleting a Pod may cause a controller to create a new Pod; that is not how you tear down the entire lab.
+- Namespaces may hold resources belonging to multiple people; never delete shared namespaces.
+- DBs outside the cluster or outside the namespace are not automatically deleted with the workload.
+- Secrets, PVCs, snapshots, and cloud resources require an explicit disposition list.
 
-Reclaim policy của PersistentVolume quyết định một phần hành vi khi PVC bị xóa. Với `Delete`, tài nguyên lưu trữ có thể bị xóa theo cơ chế hỗ trợ; với `Retain`, dữ liệu và tài nguyên có thể còn cần xử lý thủ công. Đối chiếu StorageClass, PV và nhà cung cấp thay vì đoán rằng xóa namespace luôn giữ hoặc luôn xóa dữ liệu. [Vòng đời persistent volume Kubernetes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/).
+A PersistentVolume's reclaim policy partly determines behavior when a PVC is deleted. With `Delete`, underlying storage resources may be deleted as supported; with `Retain`, data and resources may still require manual handling. Check the StorageClass, PV, and provider rather than assuming deleting a namespace always preserves or always deletes data. [Kubernetes persistent volume lifecycle](https://kubernetes.io/docs/concepts/storage/persistent-volumes/).
 
-Không gỡ finalizer hoặc xóa cưỡng chế để làm trạng thái “Terminating” biến mất khi chưa hiểu tiến trình dọn đang chờ điều gì. Việc bỏ cơ chế bảo vệ có thể để lại tài nguyên ngoài cluster hoặc làm mất dữ liệu ngoài dự kiến.
+Do not strip finalizers or force-delete to make a "Terminating" status disappear before understanding what the cleanup process is waiting for. Bypassing safeguards can leave orphaned resources outside the cluster or cause unintended data loss.
 
-## 12. Bước 6 — Xử lý file, log, export và backup
+## 12. Step 6 — Handle files, logs, exports, and backups
 
-### 12.1. Phân loại trước khi giữ lại
+### 12.1. Classify before keeping
 
-| Loại dữ liệu | Hướng xử lý cần xác định |
+| Data type | Handling decision to make |
 |---|---|
-| Mẫu cấu hình đã làm sạch | Có thể giữ để tái tạo lab |
-| Dữ liệu user tổng hợp | Giữ nếu còn mục đích học tập rõ, nếu không thì dọn |
-| Export có credential hoặc thông tin cá nhân | Kiểm tra nội dung, hạn chế truy cập và xử lý theo chính sách |
-| HAR hoặc request trace | Làm sạch cookie, token và dữ liệu nhận diện trước khi lưu/chia sẻ |
-| Log vận hành | Giữ theo mục đích và thời hạn được quy định |
-| Backup DB | Có chủ sở hữu, thời hạn và phạm vi truy cập riêng |
-| Seed OTP, password hoặc secret tạm | Thu hồi/xoay tại nguồn nếu cần và dọn các bản lưu không còn hợp lệ |
+| Sanitized configuration templates | May be kept to reproduce the lab |
+| Synthetic user data | Keep if a clear learning purpose remains; otherwise clean up |
+| Exports with credentials or personal info | Inspect contents, restrict access, and handle per policy |
+| HARs or request traces | Redact cookies, tokens, and identifying data before saving/sharing |
+| Operational logs | Retain per defined purpose and retention period |
+| DB backups | Have dedicated owners, retention periods, and access scopes |
+| OTP seeds, passwords, or temporary secrets | Revoke/rotate at source if needed and purge obsolete copies |
 
-Không mặc định export realm là file vô hại chỉ vì có đuôi JSON. Nội dung có thể khác theo công cụ, phương thức export và tùy chọn; phải kiểm tra trước khi đưa vào repository.
+Do not assume a realm export is harmless merely because it has a `.json` extension. Contents vary by tool, export method, and options; inspect before putting into a repository.
 
-Dọn môi trường không có nghĩa xóa toàn bộ log sự kiện để che dấu vết thao tác. Nếu log cần cho kiểm tra hoặc điều tra, giữ theo quy trình có thẩm quyền và giới hạn dữ liệu. Không tự đặt một thời hạn lưu tùy ý cho mọi loại dữ liệu.
+Cleaning up an environment does not mean deleting all event logs to hide audit trails. If logs are required for auditing or investigation, retain them under authorized procedures with appropriate data minimization. Never set arbitrary retention periods across all data types.
 
-### 12.2. File đã xóa chưa chắc mọi bản sao đã mất
+### 12.2. Deleted files do not guarantee all copies are gone
 
-Một response mẫu có thể đã được đồng bộ lên cloud drive, commit vào Git, gửi qua chat hoặc nằm trong snapshot. Xóa file cục bộ chỉ xử lý một bản sao.
+A sample response may have been synced to a cloud drive, committed to Git, sent in chat, or captured in snapshots. Deleting a local file only removes one copy.
 
-Nếu secret đã bị lộ, ưu tiên vô hiệu hóa giá trị còn hiệu lực. Việc xóa file hoặc sửa lịch sử chia sẻ không biến một secret đã bị sao chép thành an toàn trở lại.
+If a secret was exposed, prioritize invalidating the live value. Deleting files or rewriting shared history does not make a copied secret safe again.
 
-Không hứa “xóa an toàn tuyệt đối” chỉ bằng một lệnh xóa file thông thường. Khả năng còn bản sao phụ thuộc hệ thống lưu trữ, đồng bộ, snapshot và backup.
+Do not promise "guaranteed absolute erasure" from a standard file deletion command alone. Whether copies persist depends on storage systems, syncing, snapshots, and backups.
 
-### 12.3. Backup có dữ liệu thử nghiệm
+### 12.3. Backups containing test data
 
-Nếu dữ liệu thử đã đi vào backup, ghi nhận bản sao và thời hạn xử lý theo chính sách. Khi restore, có nguy cơ user thử hoặc secret cũ quay trở lại.
+If test data entered backups, note the backup copies and retention schedules per policy. During a restore, there is a risk that test users or old secrets reappear.
 
-Một quy trình phục hồi có thể cần bước đối chiếu lại danh sách đã thu hồi để không vô tình kích hoạt lại tài khoản hoặc credential không còn được phép sử dụng. Không chỉ kiểm tra restore thành công về kỹ thuật rồi đưa toàn bộ dữ liệu cũ vào hoạt động.
+A recovery procedure may need a step cross-checking against a revocation list so accounts or credentials no longer permitted are not accidentally reactivated. Do not merely verify a technically successful restore and put all old data straight back into service.
 
-## 13. Bước 7 — Dọn các hệ thống tích hợp
+## 13. Step 7 — Clean up integrated systems
 
-### 13.1. Ứng dụng nghiệp vụ
+### 13.1. Business applications
 
-Xóa hoặc xử lý dữ liệu học tập thử theo hệ thống sở hữu chúng. User Keycloak bị xóa không tự làm biến mất bài nộp, tiến độ học hoặc bản ghi liên kết trong DB ứng dụng.
+Delete or handle test learning data in the systems that own it. Deleting a Keycloak user does not automatically erase submissions, progress records, or linked rows in an application's DB.
 
-Nếu ứng dụng liên kết theo `(issuer, subject)`, tài khoản được tạo lại có thể có subject mới. Không tái gán dữ liệu cũ cho một user mới chỉ dựa vào email giống nhau mà bỏ qua quy tắc sở hữu dữ liệu.
+If an application links accounts by `(issuer, subject)`, a recreated account may have a new subject. Do not reassign old data to a new user solely based on a matching email while bypassing data-ownership rules.
 
-### 13.2. IdP ngoài và broker
+### 13.2. External IdPs and brokers
 
-Nếu lab có đăng ký client riêng tại IdP ngoài, thu hồi hoặc xóa đúng đăng ký đó khi kết thúc. Nếu chỉ dùng một đăng ký chung, phối hợp để xử lý phần lab mà không làm hỏng người dùng khác.
+If the lab registered a dedicated client at an external IdP, revoke or delete that exact registration when finished. If a shared registration was used, coordinate to clean up only the lab portion without breaking other users.
 
-Xem xét consent, phiên ở provider và token ngoài được lưu theo cấu hình. Xóa liên kết broker trong Keycloak không đồng nghĩa đã xóa tài khoản thật của người dùng tại provider; cũng không nên yêu cầu xóa tài khoản thật để dọn một bài học.
+Review consent grants, provider sessions, and stored external tokens per configuration. Removing a broker link in Keycloak does not mean deleting the user's real account at the provider; nor should deleting real accounts be required to clean up a lesson.
 
-### 13.3. Hộp thư và công cụ thực hành
+### 13.3. Mailboxes and practice tools
 
-Dọn email lab có link hành động theo phạm vi hộp thư sandbox. Làm sạch profile trình duyệt riêng, bộ sưu tập request và token cache của công cụ quản trị nếu không còn dùng.
+Clean up lab emails containing action links within the sandbox mailbox scope. Clean dedicated browser profiles, request collections, and admin tool token caches if no longer used.
 
-Không xóa toàn bộ hồ sơ trình duyệt hoặc mọi credential CLI trên máy khi chỉ cần dọn một môi trường. Kiểm tra đúng profile hoặc file cấu hình chuyên dùng cho lab.
+Do not wipe all browser profiles or every CLI credential on the machine when only one environment needs cleanup. Verify the exact profile or configuration file dedicated to the lab.
 
-## 14. Kiểm chứng sau dọn
+## 14. Post-cleanup verification
 
-Dọn xong cần kiểm tra cả điều đã biến mất và điều cần còn lại.
+After cleaning up, verify both what disappeared and what must remain.
 
-| Kiểm chứng | Kết quả mong đợi |
+| Verification | Expected outcome |
 |---|---|
-| Danh sách user/client thuộc lần chạy | Không còn các ID đã chọn hoặc ở trạng thái giữ theo kế hoạch |
-| Đăng nhập mới bằng tài khoản đã thu hồi | Không tạo được truy cập trái với mục tiêu dọn |
-| Phiên ở ứng dụng và provider | Được xử lý theo phạm vi đã cam kết |
-| Credential tạm | Không còn được phép sử dụng ở nguồn có thẩm quyền |
-| Container/workload riêng | Đã dừng hoặc đã xóa đúng đối tượng |
-| Volume/DB | Được giữ hoặc xóa đúng quyết định, không chỉ suy từ container |
-| Tài nguyên dùng chung | Vẫn hoạt động bình thường |
-| Sau restart hoặc lần seed tiếp theo | Dữ liệu đã dọn không tự quay lại ngoài kế hoạch |
-| File và bản sao liên quan | Có trạng thái xử lý và chủ sở hữu rõ |
+| Run-scoped user/client lists | Selected IDs are gone or in their planned retained state |
+| Fresh sign-in with revoked accounts | Cannot establish access contrary to cleanup goals |
+| App and provider sessions | Handled within committed scope |
+| Temporary credentials | No longer permitted at authoritative sources |
+| Dedicated containers/workloads | Exact target objects stopped or removed |
+| Volumes/DB | Kept or removed per explicit decision, not inferred from container |
+| Shared resources | Continue operating normally |
+| After restart or next seed cycle | Cleaned data does not reappear unexpectedly |
+| Related files and copies | Have clear disposition status and owners |
 
-Nếu có sự cố, báo đúng trạng thái một phần. Ví dụ: “workload đã dừng, volume còn giữ chờ xác nhận dữ liệu” chính xác hơn “đã dọn xong” khi dữ liệu vẫn chưa được phân loại.
+If an error occurs, report partial state accurately. For instance, "workload stopped, volume retained pending data verification" is more accurate than "cleanup complete" when data has not yet been classified.
 
-Không dùng số lượng user giảm làm bằng chứng duy nhất. Có thể đã xóa nhầm người dùng và bỏ sót đúng user thử; việc đối chiếu theo ID và phạm vi giúp phát hiện điều đó.
+Do not rely on a drop in user count as sole proof. You might have deleted the wrong users while leaving the test users behind; verifying by ID and scope catches that mistake.
 
-## 15. Bài thực hành kết thúc một lần chạy
+## 15. Practice exercise: closing out a lab run
 
-Dùng một lab riêng và dữ liệu tổng hợp đã được phép dọn:
+Use a dedicated lab and synthetic data authorized for cleanup:
 
-1. Ghi mục tiêu: giữ môi trường hay kết thúc hoàn toàn.
-2. Lập danh sách user, client, session, credential và tài nguyên hạ tầng của một lần chạy.
-3. Đối chiếu nguồn seed/import/controller để tránh tạo lại.
-4. Xác định dữ liệu cần giữ và làm sạch mọi artifact được giữ.
-5. Thu hồi truy cập thử theo chính sách.
-6. Xóa tài nguyên Keycloak theo danh sách cụ thể.
-7. Dọn workload, storage và tích hợp ngoài theo quyết định riêng.
-8. Kiểm tra lại tài nguyên đã dọn và tài nguyên chia sẻ cần giữ.
-9. Ghi các phần chưa xử lý cùng lý do và người chịu trách nhiệm.
+1. Record the goal: preserve environment or tear down completely.
+2. List users, clients, sessions, credentials, and infrastructure resources from one run.
+3. Check seed/import/controller sources to prevent recreation.
+4. Identify data to retain and sanitize any retained artifacts.
+5. Revoke test access per policy.
+6. Delete Keycloak resources from the concrete list.
+7. Clean up workloads, storage, and external integrations per separate decisions.
+8. Verify cleaned resources and shared resources that must remain.
+9. Document remaining items along with rationale and responsible owner.
 
-Mẫu báo cáo không chứa secret:
+Secret-free report template:
 
 ```text
-Môi trường và realm:
-Lần thực hành:
-Mục tiêu kết thúc:
-Phạm vi tài nguyên đã xác nhận:
-Dữ liệu được giữ và nơi lưu:
-Tài khoản/credential đã thu hồi:
-Tài nguyên đã xóa:
-Volume/DB/snapshot còn lại:
-Tích hợp ngoài đã xử lý:
-Kiểm chứng sau dọn:
-Phần còn lại và người chịu trách nhiệm:
+Environment and realm:
+Practice run:
+End-state goal:
+Confirmed resource scope:
+Retained data and storage location:
+Revoked accounts/credentials:
+Deleted resources:
+Remaining volumes/DB/snapshots:
+External integrations handled:
+Post-cleanup verification:
+Remaining items and responsible owner:
 ```
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao dừng container Keycloak chưa có nghĩa dữ liệu thử đã bị xóa?
-2. Marker `labRunId` giúp gì và vì sao nó không tự là quyền xóa tài nguyên?
-3. Tại sao không nên nối trực tiếp kết quả tìm kiếm user vào một lệnh xóa hàng loạt?
-4. User bị xóa rồi xuất hiện lại có thể đến từ những nguồn nào?
-5. Kết thúc phiên Keycloak còn khác việc xóa phiên ứng dụng và phiên IdP ở đâu?
-6. Vì sao phải xem reclaim policy trước khi xóa PVC hoặc namespace?
-7. Một client secret đã bị commit thì ngoài xóa file còn cần xử lý gì?
-8. Tại sao backup cần được xem trong kế hoạch dọn và phục hồi?
-9. Sau khi tạo lại realm cùng tên, những định danh hoặc vật liệu mật mã nào không nên mặc định còn giống?
+1. Why does stopping a Keycloak container not mean test data has been deleted?
+2. What does a `labRunId` marker help with, and why does it not itself grant authority to delete a resource?
+3. Why should you not pipe user search results directly into a bulk delete command?
+4. From what sources can a deleted user reappear?
+5. How does terminating a Keycloak session differ from clearing an application session and an IdP session?
+6. Why must you check the reclaim policy before deleting a PVC or namespace?
+7. If a client secret was committed, what else is needed besides deleting the file?
+8. Why must backups be considered in cleanup and recovery plans?
+9. After recreating a realm with the same name, which identifiers or cryptographic materials should not be assumed to remain identical?
 
-Một lần thực hành chỉ kết thúc rõ ràng khi quyền truy cập, dữ liệu và tài nguyên đều có trạng thái được xác nhận. Quy trình dọn tốt giúp lần học tiếp theo bắt đầu từ một môi trường hiểu được, đồng thời tránh để lại credential hoặc dữ liệu ngoài phạm vi cần thiết.
+A practice run ends cleanly only when access, data, and resources all have verified states. A solid cleanup workflow lets the next study session start from a well-understood environment while preventing leftover credentials or out-of-scope data.

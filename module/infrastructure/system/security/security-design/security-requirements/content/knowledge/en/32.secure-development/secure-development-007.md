@@ -1,326 +1,326 @@
-# Dynamic application testing — Kiểm thử bảo mật ứng dụng đang chạy
+# Dynamic application testing
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Dynamic application testing là hoạt động quan sát và tương tác với một ứng dụng đang chạy để đánh giá hành vi bảo mật từ các giao diện có thể tiếp cận. Trong bối cảnh bảo mật, DAST thường chỉ các kỹ thuật và công cụ kiểm thử động qua giao diện ứng dụng mà không cần dựa hoàn toàn vào phân tích mã nguồn.
+Dynamic application testing is the activity of observing and interacting with a running application to evaluate security behavior from accessible interfaces. In security contexts, DAST generally refers to dynamic testing techniques and tools operating through application interfaces without relying entirely on source code analysis.
 
-DAST có thể phát hiện một số vấn đề chỉ thể hiện khi ứng dụng, cấu hình, proxy, danh tính và dữ liệu phối hợp với nhau. Tuy nhiên, công cụ chỉ đánh giá được những hành vi mà nó thực sự tiếp cận và kiểm tra. Một báo cáo không có phát hiện không chứng minh toàn bộ ứng dụng an toàn.
+DAST can uncover issues that only manifest when the application, configuration, proxies, identities, and data work together. However, tools only evaluate behaviors they actually reach and test. A report with zero findings does not prove the entire application is secure.
 
-Trong chương **Secure development**, bài học này tập trung vào việc chuyển mục tiêu an toàn thông tin và mô hình đe dọa thành yêu cầu DAST cụ thể, đo được và có thể kiểm chứng. Phạm vi bao gồm xác thực, phân quyền, dữ liệu, logging, trạng thái nghiệp vụ, khả dụng và phục hồi; đồng thời liên kết kết quả với rủi ro, kiến trúc và quyết định phát hành.
+In the **Secure development** chapter, this lesson focuses on translating information security objectives and threat models into concrete, measurable, verifiable DAST requirements. Scope covers authentication, authorization, data, logging, business state, availability, and recovery, while linking results to risks, architecture, and release decisions.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định DAST cần kiểm chứng yêu cầu nào và giới hạn nào phải được công bố.
-- Lập phạm vi mục tiêu, danh tính, dữ liệu và luồng nghiệp vụ.
-- Phân biệt bề mặt được khám phá với kiểm soát thực sự được kiểm tra.
-- Thiết kế bằng chứng đủ xác minh phát hiện mà không làm lộ dữ liệu.
-- Đưa DAST vào vòng đời phát triển với tiêu chí xử lý, kiểm thử lại và báo cáo rõ ràng.
+- Determine which requirements DAST should verify and which limitations must be disclosed.
+- Define target scope, identities, data, and business flows.
+- Distinguish discovered surface from controls actually tested.
+- Design evidence sufficient to confirm findings without exposing sensitive data.
+- Embed DAST into the development lifecycle with clear handling, retesting, and reporting criteria.
 
-Tên hệ thống, ngưỡng và tình huống trong bài là ví dụ học tập. Chúng cần được điều chỉnh theo mức rủi ro, môi trường và khả năng thực tế của công cụ.
+System names, thresholds, and scenarios in this lesson are learning examples. They must be adapted to actual risk, environment, and tool capabilities.
 
-## 2. DAST trả lời được những câu hỏi nào?
+## 2. Which questions can DAST answer?
 
-### 2.1. Vị trí trong tập hoạt động kiểm chứng
+### 2.1. Position within verification activities
 
-| Hoạt động | Đầu vào chính | Điều có thể đánh giá | Giới hạn cần nhận biết |
+| Activity | Primary inputs | What can be evaluated | Limitations to recognize |
 | --- | --- | --- | --- |
-| Rà soát thiết kế | Luồng dữ liệu, kiến trúc, yêu cầu | Quyết định và ranh giới tin cậy | Chưa chứng minh bản chạy thực thi đúng |
-| Phân tích tĩnh | Mã và cấu hình thuộc phạm vi công cụ | Một số mẫu lỗi và luồng dữ liệu trong mã | Có thể thiếu ngữ cảnh triển khai |
-| DAST | Ứng dụng đang chạy, request và response | Hành vi quan sát được qua giao diện | Phụ thuộc khả năng tiếp cận và điều khiển trạng thái |
-| Kiểm thử bảo mật có thông tin hỗ trợ | Kiến trúc, tài khoản và quyền truy cập phù hợp | Kịch bản sâu theo rủi ro | Cần thiết kế tình huống và bằng chứng cụ thể |
-| Kiểm tra triển khai | Mạng, proxy, quyền và credential | Kiểm soát có hiệu lực của môi trường | Không thay thế kiểm tra mọi luồng ứng dụng |
-| Diễn tập phục hồi | Hệ thống, runbook và tình huống lỗi | Khả năng khôi phục và giữ bất biến | Không được bao phủ chỉ bởi một lần quét HTTP |
+| Design review | Data flows, architecture, requirements | Decisions and trust boundaries | Does not prove runtime executes accurately |
+| Static analysis | In-scope code and configs | Certain bug patterns and code data flows | May lack deployment context |
+| DAST | Running application, requests, and responses | Observable behavior through interfaces | Depends on reachability and state control |
+| Informed security testing | Architecture, accounts, and proper access | Deep risk-driven scenarios | Requires explicit scenarios and evidence |
+| Deployment checks | Networking, proxies, permissions, and credentials | Effective environmental controls | Does not replace testing all app flows |
+| Recovery drills | Systems, runbooks, and failure scenarios | Recoverability and invariant preservation | Not covered by an HTTP scan alone |
 
-Các nhóm có thể dùng thuật ngữ khác nhau cho kiểm thử động thủ công hoặc có thông tin nội bộ. Điều cần chốt là phương pháp, phạm vi và yêu cầu được kiểm chứng, thay vì chỉ ghi “đã chạy DAST”.
+Teams may use different terms for manual or informed dynamic testing. What must be agreed is the method, scope, and verified requirements rather than merely writing "ran DAST."
 
-### 2.2. Phân biệt phát hiện tự động và kiểm thử theo nghiệp vụ
+### 2.2. Distinguishing automated detection from business-logic testing
 
-Một scanner có thể phát hiện phản hồi bất thường, dữ liệu phản chiếu hoặc cấu hình giao tiếp không phù hợp. Nó thường không tự hiểu đầy đủ:
+A scanner can detect anomalous responses, reflected data, or improper communication settings. It usually cannot fully understand on its own:
 
-- Người dùng này chỉ được đọc đơn hàng nào.
-- Một thao tác hoàn tiền có được thực hiện hai lần không.
-- Tenant nào sở hữu một file xuất.
-- Quyền đã bị thu hồi có phải làm dừng job đang chờ không.
-- Một trạng thái chuyển đổi có vi phạm quy tắc nghiệp vụ không.
+- Which orders this specific user is permitted to read.
+- Whether a refund action can be executed twice.
+- Which tenant owns an exported file.
+- Whether revoked permissions must halt a pending job.
+- Whether a state transition violates business rules.
 
-Vì vậy, yêu cầu DAST cần kết hợp khám phá tự động với các kịch bản có ngữ cảnh, nhất là phân quyền và hành vi nhiều bước.
+Therefore, DAST requirements should combine automated discovery with contextual scenarios, especially for authorization and multi-step behaviors.
 
-### 2.3. Không dùng trạng thái hoàn tất của công cụ làm kết luận bảo mật
+### 2.3. Never treat tool completion as a security conclusion
 
-Một lần chạy có thể kết thúc bình thường nhưng:
+A run can finish normally yet:
 
-- Không đăng nhập thành công.
-- Chỉ quét trang đăng nhập.
-- Bỏ qua API không có liên kết trên giao diện.
-- Không tạo được đối tượng cần thiết để tới bước nhạy cảm.
-- Bị proxy chặn trước khi chạm vào ứng dụng.
-- Không hỗ trợ một giao thức hoặc kiểu tương tác.
-- Chạy trên bản cấu hình khác với bản dự định phát hành.
+- Fail to log in successfully.
+- Scan only the login page.
+- Miss APIs unlinked in the UI.
+- Fail to create prerequisite objects to reach sensitive steps.
+- Get blocked by a proxy before reaching the app.
+- Lack support for a protocol or interaction style.
+- Run against a configuration differing from the planned release.
 
-Cần chứng minh đường kiểm thử đã đạt tới đúng kiểm soát cần đánh giá, cùng công bố phần chưa kiểm tra được.
+One must prove test paths reached the exact controls being evaluated and disclose uninspected areas.
 
-## 3. Từ mô hình đe dọa tới hợp đồng kiểm thử
+## 3. From threat model to test contract
 
-### 3.1. Bắt đầu từ tài sản và bất biến
+### 3.1. Starting from assets and invariants
 
-Giả sử một nền tảng nhiều tenant có API quản lý đơn hàng, luồng tạo yêu cầu hoàn tiền và chức năng xuất dữ liệu. Các bất biến gồm:
+Suppose a multi-tenant platform has an order management API, a refund request flow, and a data export feature. Invariants include:
 
-- Người dùng chỉ truy cập đối tượng trong phạm vi được cấp.
-- Tenant không thể tự được xác lập bằng thuộc tính client khai báo.
-- Đầu vào không được thay đổi ý nghĩa truy vấn hoặc lệnh ngoài thiết kế.
-- Lỗi xác thực hoặc phân quyền không tạo tác động nghiệp vụ.
-- Request lặp không tạo thêm tác động vượt quy tắc.
-- Secret và dữ liệu nhạy cảm không bị trả hoặc ghi log ngoài chính sách.
-- Luồng bị kiểm thử vẫn tuân theo giới hạn tài nguyên.
+- Users access only objects within their granted scope.
+- Tenants cannot be self-asserted via client-declared attributes.
+- Inputs must not alter query or command semantics outside design.
+- Authentication or authorization failures produce no business side effects.
+- Repeated requests do not create extra effects beyond rules.
+- Secrets and sensitive data are not returned or logged outside policy.
+- Tested flows continue obeying resource limits.
 
-Từ đó mới chọn mục tiêu và phương pháp thử. Không bắt đầu bằng việc bật mọi tùy chọn của công cụ rồi suy ra yêu cầu từ những gì công cụ tìm thấy.
+From there, select targets and testing methods. Never start by enabling every tool option and deriving requirements from whatever the tool happens to find.
 
-### 3.2. Một yêu cầu DAST cần những trường gì?
+### 3.2. Which fields does a DAST requirement need?
 
-| Thuộc tính | Nội dung cần xác định |
+| Attribute | Content to specify |
 | --- | --- |
-| ID và rủi ro | Bất biến nào cần kiểm chứng, kịch bản nào có thể vi phạm |
-| Đối tượng | Bản ứng dụng, môi trường, endpoint hoặc luồng |
-| Danh tính | Người gọi, role, tenant và trạng thái phiên |
-| Điều kiện ban đầu | Dữ liệu, trạng thái job và feature flag cần có |
-| Hành động | Request hoặc chuỗi tương tác nào được thực hiện |
-| Kết quả mong đợi | Phản hồi, trạng thái dữ liệu và tác động được phép |
-| Giới hạn | Phạm vi, cường độ, thời gian, số đối tượng và điều kiện dừng |
-| Bằng chứng | Request đã lọc, audit, marker hoặc kiểm tra trạng thái |
-| Chủ sở hữu | Người thiết kế, xử lý phát hiện và xác minh lại |
+| ID and risk | Which invariant needs verification; which scenario could violate it |
+| Target | Application build, environment, endpoints, or flows |
+| Identity | Caller, role, tenant, and session state |
+| Initial conditions | Required data, job states, and feature flags |
+| Action | Which requests or interaction sequences are executed |
+| Expected outcome | Permitted responses, data state, and side effects |
+| Limits | Scope, rate, duration, object count, and stop conditions |
+| Evidence | Filtered requests, audits, markers, or state checks |
+| Owner | Who designs, resolves findings, and re-verifies |
 
-Ví dụ:
+Example:
 
-> **DAST-AUTHZ-01:** Với người dùng thuộc tenant A, thay mã đơn hàng trong request đọc hoặc cập nhật bằng mã đơn thử nghiệm của tenant B phải bị từ chối theo hợp đồng API. Không được trả dữ liệu tenant B hoặc tạo thay đổi trên đối tượng đó. Phép thử phải xác nhận cả phản hồi và trạng thái phía máy chủ.
+> **DAST-AUTHZ-01:** For a user belonging to Tenant A, replacing an order ID in a read or update request with a synthetic order ID from Tenant B must be rejected per API contract. No Tenant B data may be returned and no modifications may occur on that object. The test must confirm both the response and server-side state.
 
-HTTP 403 hoặc 404 có thể phù hợp theo hợp đồng đã chọn, nhưng mã phản hồi đơn lẻ chưa đủ. Nếu request đã tạo tác động rồi mới bị trả lỗi, yêu cầu vẫn bị vi phạm.
+HTTP 403 or 404 may fit depending on the chosen contract, yet response status alone is insufficient. If the request created side effects before returning an error, the requirement is still violated.
 
-### 3.3. Ma trận rủi ro ban đầu
+### 3.3. Initial risk matrix
 
-| Rủi ro | Kịch bản kiểm thử | Bằng chứng cần có |
+| Risk | Test scenario | Required evidence |
 | --- | --- | --- |
-| Truy cập chéo tenant | Đổi mã đối tượng với hai tenant kiểm thử | Không có dữ liệu hoặc thay đổi trái phép |
-| Quyền chức năng quá rộng | Role chỉ đọc gọi thao tác có ghi | Bị từ chối ở điểm thực thi thích hợp |
-| Đầu vào thay đổi ngữ nghĩa xử lý | Gửi biến thể đầu vào được thiết kế cho môi trường thử | Không tạo truy vấn hoặc tác động ngoài dữ liệu kiểm soát |
-| XSS | Đưa marker kiểm thử qua đường nhập và hiển thị | Ngữ cảnh hiển thị được xử lý đúng; không có hành vi thực thi ngoài dự kiến |
-| SSRF | Đầu vào URL trỏ tới collector thử nghiệm | Chỉ đích được phép có thể được truy cập theo policy |
-| Request lặp hoặc race | Lặp thao tác hoặc thực hiện đồng thời ở mức đã duyệt | Bất biến trạng thái và idempotency được giữ |
-| Rò rỉ dữ liệu | Gây lỗi có kiểm soát và xem phản hồi, log | Không lộ secret hoặc dữ liệu ngoài hợp đồng |
-| Lạm dụng tài nguyên | Tăng đầu vào trong giới hạn thử | Giới hạn và phản ứng có kiểm soát |
+| Cross-tenant access | Swap object IDs across two test tenants | Zero unauthorized data or modifications |
+| Excessive functional privileges | Read-only role invokes write operations | Rejected at appropriate enforcement point |
+| Input alters processing semantics | Send input variants tailored for test environment | Creates no queries or effects outside controlled data |
+| XSS | Submit test markers through input and render paths | Display context handled safely; zero unexpected execution |
+| SSRF | URL input points to test collector | Only policy-permitted targets are reachable |
+| Duplicate requests or races | Repeat actions or execute concurrently at approved levels | State invariants and idempotency preserved |
+| Data leakage | Induce controlled errors and inspect responses, logs | Zero secrets or out-of-contract data exposed |
+| Resource abuse | Increase input within test bounds | Controlled limits and responses |
 
-Mọi tình huống cần dùng tài sản, dữ liệu và hạ tầng kiểm thử trong phạm vi được phép. Phép thử SSRF không cần truy cập metadata cloud thật hoặc một hệ thống nội bộ ngoài phạm vi để tạo bằng chứng.
+All scenarios must use authorized test assets, data, and infrastructure. SSRF tests do not need to access real cloud metadata endpoints or out-of-scope internal systems to produce evidence.
 
-## 4. Xác định phạm vi và ranh giới của lần chạy
+## 4. Defining run scope and boundaries
 
-### 4.1. Phạm vi phải có thể thực thi
+### 4.1. Scope must be enforceable
 
-Một hostname không đủ mô tả phạm vi. Cần xác định:
+A hostname alone does not define scope. Specify:
 
-- Scheme, hostname, cổng và các đường dẫn được phép.
-- API, giao thức hoặc luồng được hỗ trợ.
-- Môi trường và revision ứng dụng.
-- Danh tính, tenant và dữ liệu thử nghiệm.
-- Endpoint hoặc thao tác không được gọi trong lần chạy.
-- Đích callback, email, thanh toán và lưu trữ được sử dụng.
-- Ngân sách request, đồng thời, dữ liệu và thời gian.
-- Người theo dõi, cơ chế dừng và kế hoạch dọn dữ liệu.
+- Allowed schemes, hostnames, ports, and paths.
+- Supported APIs, protocols, or flows.
+- Target environment and application revision.
+- Test identities, tenants, and datasets.
+- Endpoints or operations excluded from the run.
+- Permitted callback, email, payment, and storage destinations.
+- Budgets for requests, concurrency, data, and duration.
+- Monitors, stop mechanisms, and data cleanup plans.
 
-> **DAST-SCOPE-01:** Bộ điều phối phải giới hạn tương tác vào mục tiêu và hành động đã được xác định. Redirect, liên kết được khám phá hoặc URL trong nội dung không được tự mở rộng phạm vi kiểm thử.
+> **DAST-SCOPE-01:** Orchestrators must constrain interactions to defined targets and actions. Redirects, discovered links, or URLs inside content must not automatically expand test scope.
 
-Không chỉ giới hạn scanner. Ứng dụng đích có thể gửi email, tạo giao dịch hoặc gọi hệ thống khác khi nhận request. Mạng và cấu hình của môi trường thử cũng cần giới hạn tác động ra ngoài.
+Do not constrain only the scanner. The target application itself may send emails, create transactions, or call external systems on request. Test environment networking and configuration must also limit outbound side effects.
 
-### 4.2. Kiến trúc môi trường thử tham chiếu
+### 4.2. Reference test environment architecture
 
 ```mermaid
 flowchart LR
-    T["Bộ điều phối kiểm thử"] --> S["Kiểm soát phạm vi và ngân sách"]
-    S --> R["Runner hoặc trình duyệt thử nghiệm"]
-    R --> P["Proxy hoặc gateway trong phạm vi"]
-    P --> A["Ứng dụng theo revision xác định"]
-    A --> D["Dữ liệu tổng hợp nhiều tenant"]
-    A --> Q["Queue và worker thử nghiệm"]
+    T["Test orchestrator"] --> S["Scope and budget controls"]
+    S --> R["Runner or test browser"]
+    R --> P["In-scope proxy or gateway"]
+    P --> A["Application at defined revision"]
+    A --> D["Multi-tenant synthetic data"]
+    A --> Q["Test queue and workers"]
     Q --> D
-    A --> E["Dịch vụ phụ thuộc mô phỏng hoặc sandbox"]
-    A --> C["Collector callback được kiểm soát"]
-    A --> L["Audit và log đã lọc"]
-    T --> O["Quan sát tác động và điều kiện dừng"]
+    A --> E["Mocked or sandboxed dependencies"]
+    A --> C["Controlled callback collector"]
+    A --> L["Filtered audit and logs"]
+    T --> O["Side-effect monitor and stop conditions"]
     O --> L
 ```
 
-Mô hình cần phù hợp đường triển khai muốn kiểm chứng. Môi trường có proxy khác production chỉ cung cấp bằng chứng trong phạm vi đó; không tự chứng minh chính sách production đã đúng.
+The model must match the deployment path being verified. An environment whose proxy differs from production yields evidence only within that scope; it does not prove production policies are right.
 
-### 4.3. Phân biệt kiểm soát ngoại vi và kiểm soát ứng dụng
+### 4.3. Distinguishing perimeter controls from application controls
 
-Nếu WAF chặn một request, có thể kết luận đường đi được thử đã bị chặn ở lớp đó. Không tự kết luận ứng dụng xử lý an toàn cùng đầu vào nếu request chưa tới ứng dụng.
+If a WAF blocks a request, you can conclude the tested path was blocked at that layer. Never conclude the application safely handles that input if the request never reached the application.
 
-Theo rủi ro, có thể cần:
+Depending on risk, you may need:
 
-- Kiểm thử qua đường ngoại vi tương đương triển khai.
-- Kiểm thử riêng lớp ứng dụng trong môi trường cô lập có kiểm soát.
-- Liên kết kết quả để xác định lớp nào thực thi yêu cầu.
+- Testing through an equivalent deployment perimeter path.
+- Testing the application layer separately in a controlled isolated environment.
+- Correlating results to identify which layer enforces the requirement.
 
-Không tắt kiểm soát bảo vệ của hệ thống thật chỉ để tăng số phát hiện. Mọi biến thể môi trường và mục đích kiểm thử cần được ghi nhận rõ.
+Never disable real production protections just to raise finding counts. Every environment variant and test purpose must be clearly documented.
 
-### 4.4. Kiểm soát tác động ngoài dự định
+### 4.4. Controlling unintended side effects
 
-Các luồng cần chú ý gồm tạo thanh toán, gửi email/SMS, xóa tài khoản, đổi mật khẩu, thu hồi quyền và tác vụ nền. Trong môi trường thử, cần dùng tài khoản và điểm nhận được kiểm soát.
+Flows requiring care include initiating payments, sending emails/SMS, deleting accounts, changing passwords, revoking privileges, and background tasks. In test environments, use controlled accounts and sinks.
 
-Không mặc định GET luôn vô hại hoặc chỉ POST mới có tác động. Hành vi thực tế và hợp đồng endpoint mới là căn cứ.
+Never assume GET is always harmless or only POST mutates state. Actual behavior and endpoint contracts are the basis.
 
-Trước lần chạy, nên xác nhận có thể dừng runner, hủy tác vụ nền phù hợp và phục hồi dữ liệu thử. Dừng request không nhất thiết hủy được công việc đã vào queue.
+Before starting a run, confirm the ability to halt runners, cancel background tasks appropriately, and restore test data. Stopping HTTP requests does not automatically cancel queued jobs.
 
-## 5. Danh tính, phiên và điều kiện ban đầu
+## 5. Identities, sessions, and initial conditions
 
-### 5.1. Thiết kế tập tài khoản có mục đích
+### 5.1. Designing purposeful account sets
 
-Ví dụ tập danh tính:
+Example identity set:
 
-| Danh tính | Vai trò | Mục đích |
+| Identity | Role | Purpose |
 | --- | --- | --- |
-| Anonymous | Không đăng nhập | Kiểm tra bề mặt công khai và yêu cầu xác thực |
-| Tenant A reader | Chỉ đọc trong tenant A | Kiểm tra quyền chức năng và đối tượng |
-| Tenant A operator | Được thao tác trong phạm vi | Tạo dữ liệu và kiểm thử đường hợp lệ |
-| Tenant B operator | Tenant khác | Kiểm tra cô lập tenant |
-| Disabled hoặc revoked user | Không còn quyền hợp lệ | Kiểm tra vòng đời phiên và thu hồi |
-| Tài khoản vận hành giới hạn | Chỉ chức năng được cấp | Kiểm tra bề mặt quản trị theo phạm vi |
+| Anonymous | Unauthenticated | Test public surface and authentication requirements |
+| Tenant A reader | Read-only in Tenant A | Test functional and object permissions |
+| Tenant A operator | Authorized within scope | Seed data and test legitimate paths |
+| Tenant B operator | Different tenant | Test tenant isolation |
+| Disabled or revoked user | No longer holds valid privileges | Test session lifecycle and revocation |
+| Scoped ops account | Only granted functions | Test administrative surface within scope |
 
-Không dùng một tài khoản quản trị cho toàn bộ lần quét rồi báo đã kiểm tra phân quyền. Tài khoản quá rộng có thể che các khác biệt cần đánh giá.
+Never use a single admin account for the entire scan and claim authorization was tested. Over-privileged accounts hide boundaries that need evaluation.
 
-### 5.2. Xác minh đăng nhập thực sự thành công
+### 5.2. Verifying login truly succeeded
 
-> **DAST-SESSION-01:** Runner phải xác nhận trạng thái xác thực và ngữ cảnh danh tính trước và trong các kịch bản cần đăng nhập. Mất phiên hoặc sai role/tenant phải được ghi thành thiếu bao phủ hoặc lỗi thực thi, không thành kết quả không có phát hiện.
+> **DAST-SESSION-01:** Runners must verify authentication status and identity context before and during authenticated scenarios. Lost sessions or wrong roles/tenants must record as missing coverage or execution errors, never as zero findings.
 
-Một HTTP 200 có thể là trang đăng nhập. Cần một dấu hiệu phù hợp, chẳng hạn endpoint danh tính đã được cho phép hoặc bằng chứng từ môi trường thử cho thấy đúng chủ thể đang gọi.
+An HTTP 200 might be the login page. Use a proper indicator, such as an allowed identity endpoint or test-environment evidence showing the exact principal is calling.
 
-Các role cần session, cookie jar, token và dữ liệu trình duyệt được tách biệt. Không để cache của một tài khoản làm một phép thử khác trông như thành công.
+Different roles need isolated sessions, cookie jars, tokens, and browser data. Never let one account's cache make another test appear to succeed.
 
-Cơ chế đăng nhập tự động phải tuân theo mô hình danh tính của môi trường thử. Không tạo đường bỏ MFA hoặc secret dùng chung ở production chỉ để scanner thuận tiện.
+Automated login mechanisms must obey the test environment's identity model. Never build MFA bypasses or shared production secrets solely for scanner convenience.
 
-### 5.3. Quản lý credential của chính công cụ
+### 5.3. Managing the tool's own credentials
 
-Credential kiểm thử cần quyền tối thiểu, thời hạn phù hợp và nguồn cấp được kiểm soát. Báo cáo, lịch sử lệnh, file cấu hình và tracing không được lưu token hoặc cookie đầy đủ.
+Test credentials require least privilege, appropriate lifetimes, and controlled provisioning. Reports, command histories, config files, and traces must not retain raw tokens or cookies.
 
-Khi cần tạo request tái hiện, thay secret bằng placeholder hoặc tham chiếu đến nguồn cấp hợp lệ. Người xử lý phát hiện chỉ được nhận dữ liệu cần thiết, không mặc nhiên nhận toàn bộ credential runner.
+When producing reproducible requests, replace secrets with placeholders or references to valid provisioning sources. Finding handlers receive only needed data, not automatically every runner credential.
 
-### 5.4. Chuẩn bị trạng thái nghiệp vụ
+### 5.4. Preparing business state
 
-Một endpoint hoàn tất job không thể được kiểm tra có ý nghĩa nếu chưa tạo được job đúng trạng thái. Cần mô tả fixture, quyền sở hữu và bước chuẩn bị.
+A job completion endpoint cannot be meaningfully tested unless a job exists in the right state. Specify fixtures, ownership, and setup steps.
 
-Với luồng nhiều bước, cần giữ được:
+For multi-step flows, preserve:
 
-- Liên kết đối tượng và tenant.
-- Token chống giả mạo request nếu áp dụng.
-- Idempotency key hoặc mã tương quan theo hợp đồng.
-- Trạng thái đối tượng trước và sau thao tác.
-- Cơ chế dọn hoặc phục hồi dữ liệu thử.
+- Object and tenant bindings.
+- Anti-CSRF tokens if applicable.
+- Idempotency keys or correlation IDs per contract.
+- Pre- and post-operation object states.
+- Cleanup or restoration mechanisms for test data.
 
-Nếu công cụ không đi qua được một bước, phải báo luồng chưa được bao phủ thay vì quét lặp màn hình đầu tiên.
+If the tool cannot get past a step, report the flow as uncovered instead of repeatedly scanning the initial screen.
 
-## 6. Độ bao phủ phải có mẫu số
+## 6. Coverage requires a denominator
 
-### 6.1. Khám phá không đồng nghĩa kiểm tra
+### 6.1. Discovery does not equal testing
 
-Cần phân biệt:
+Distinguish:
 
-- Đường dẫn được liệt kê trong tài liệu.
-- Đường dẫn được công cụ khám phá.
-- Request đã gửi.
-- Request tới được đúng handler hoặc trạng thái cần thử.
-- Kiểm soát cụ thể đã được đánh giá bằng một oracle phù hợp.
+- Paths listed in documentation.
+- Paths discovered by the tool.
+- Requests sent.
+- Requests reaching the target handler or state to test.
+- Specific controls evaluated with an appropriate oracle.
 
-Oracle là căn cứ phân biệt hành vi đúng và sai, như trạng thái đối tượng, sự kiện audit hoặc một marker kiểm thử được kiểm soát. Nó không chỉ là việc response có chứa một chuỗi.
+An oracle is the basis distinguishing right from wrong behavior, such as object state, an audit event, or a controlled test marker. It is not merely checking if a response contains a string.
 
-### 6.2. Xác định đơn vị bao phủ
+### 6.2. Defining coverage units
 
-Đơn vị có thể là tổ hợp thao tác, danh tính và trạng thái, chẳng hạn:
+A unit can be a combination of operation, identity, and state, such as:
 
 ```text
 HTTP method + route pattern + role/tenant context + workflow state
 ```
 
-Với GraphQL, WebSocket hoặc giao thức khác, cần mô hình hóa thao tác thích hợp. Một URL dùng chung có thể chứa nhiều khả năng nghiệp vụ, nên số URL không phản ánh đầy đủ độ bao phủ.
+For GraphQL, WebSockets, or other protocols, model operations appropriately. A single shared URL may multiplex many business capabilities, so URL counts do not reflect true coverage.
 
-> **DAST-COVER-01:** Báo cáo phải đối chiếu danh mục thao tác có phiên bản với những kịch bản đã chạy hợp lệ, ghi rõ phần chưa tiếp cận, không hỗ trợ hoặc thiếu dữ liệu. Không được dùng số request làm bằng chứng thay thế cho độ bao phủ kiểm soát.
+> **DAST-COVER-01:** Reports must reconcile a versioned operation inventory against validly executed scenarios, listing unreachable, unsupported, or data-blocked items. Request counts must never substitute for control coverage.
 
-Ví dụ, 100% route đã được gọi chưa chứng minh 100% kiểm tra phân quyền được thực hiện, vì mỗi route có thể cần nhiều role và trạng thái đối tượng.
+For example, calling 100% of routes does not prove 100% of authorization checks were exercised, as each route may require multiple roles and object states.
 
-### 6.3. Chọn mục tiêu theo rủi ro
+### 6.3. Targeting by risk
 
-Một dự án có thể yêu cầu mọi thao tác xuất dữ liệu và hoàn tiền trong phạm vi thay đổi đều có kịch bản quyền hợp lệ, sai quyền, chéo tenant và lỗi phụ thuộc. Đây là yêu cầu bao phủ rõ hơn “quét ít nhất một giờ”.
+A project might require every export and refund operation in change scope to have authorized, unauthorized, cross-tenant, and dependency-failure scenarios. That is a clearer coverage requirement than "scan for at least one hour."
 
-Không nhất thiết thử mọi tổ hợp của mọi thuộc tính. Cần chỉ ra những tổ hợp giữ bất biến bảo mật, các nhánh có rủi ro và phần chưa được kiểm chứng.
+Testing every combination of every attribute is unnecessary. Identify combinations upholding security invariants, risky branches, and unverified areas.
 
-Khi một feature flag tắt khiến luồng không thể chạy, đó là giới hạn của lần thử. Không suy ra nhánh sẽ an toàn khi flag được bật về sau.
+When a disabled feature flag makes a flow unreachable, that is a limitation of the run. Do not infer the branch will be safe once enabled later.
 
-## 7. Thiết kế kịch bản và căn cứ kết luận
+## 7. Scenario design and conclusion basis
 
-### 7.1. Kiểm tra quyền trên chức năng và đối tượng
+### 7.1. Testing functional and object permissions
 
-Một tập kịch bản hữu ích cho endpoint cập nhật đơn hàng gồm:
+A useful scenario set for an order update endpoint includes:
 
-1. Chủ thể hợp lệ cập nhật đối tượng được phép.
-2. Chủ thể cùng tenant nhưng chỉ có quyền đọc.
-3. Chủ thể tenant khác dùng mã đối tượng có thật trong dữ liệu thử.
-4. Không có hoặc có credential đã hết hiệu lực.
-5. Client thêm thuộc tính quyền, chủ sở hữu hoặc tenant không được phép thay đổi.
-6. Lặp lại sau khi quyền bị thu hồi theo chính sách.
+1. Authorized subject updates a permitted object.
+2. Same-tenant subject with read-only permissions.
+3. Different-tenant subject using an existing object ID in test data.
+4. Missing or expired credentials.
+5. Client adds unauthorized permission, owner, or tenant fields.
+6. Retry after permissions are revoked per policy.
 
-Kết quả mong đợi phải bao gồm dữ liệu và tác động, không chỉ response. Có thể dùng truy vấn kiểm tra từ fixture service, audit hoặc giao diện quan sát được kiểm soát trong môi trường thử.
+Expected outcomes must cover data and side effects, not just responses. Use verification queries from fixture services, audits, or controlled observability views in the test environment.
 
-Nếu cập nhật đi qua queue, phản hồi HTTP không đủ kết luận. Cần theo dõi công việc tới trạng thái phù hợp và đối chiếu tác động trong cửa sổ quan sát được định nghĩa theo thiết kế.
+If updates flow via a queue, HTTP responses are inconclusive. Track the job to an appropriate state and verify effects within the design's defined observation window.
 
-Không thấy thay đổi sau vài mili giây chưa chứng minh một tác vụ bất đồng bộ sẽ không thực hiện về sau. Báo cáo cần nêu phạm vi quan sát và bằng chứng về trạng thái bền vững.
+Seeing no change after a few milliseconds does not prove an async task will not execute later. Reports must state the observation scope and durable state evidence.
 
-### 7.2. Kiểm thử đầu vào phải phân biệt dấu hiệu và bằng chứng
+### 7.2. Input testing must distinguish signals from proof
 
-Biến thể đầu vào có thể làm xuất hiện lỗi, độ trễ hoặc phản chiếu nội dung. Những dấu hiệu đó cần được phân tích trước khi kết luận:
+Input variants can provoke errors, latency, or reflected content. Analyze those signals before concluding:
 
-- HTTP 500 không tự chứng minh injection.
-- Chuỗi được phản chiếu không tự chứng minh XSS.
-- Thay đổi thời gian phản hồi có thể do tải hoặc cache.
-- Callback tới collector có thể là hành vi hợp lệ của một tính năng được phép.
+- HTTP 500 does not automatically prove injection.
+- Reflected strings do not automatically prove XSS.
+- Response-time shifts may stem from load or caches.
+- Callbacks to a collector may be legitimate behavior of an allowed feature.
 
-Với mỗi loại kiểm tra, cần định nghĩa oracle. Ví dụ, một phép thử XSS trong trình duyệt kiểm soát có thể dùng tín hiệu vô hại để xác nhận hành vi thực thi ngoài ngữ cảnh được phép. Không cần dùng dữ liệu hoặc hành động gây thiệt hại.
+Define an oracle for each test type. For instance, an XSS test in a controlled browser can use a harmless signal confirming execution outside permitted context. No destructive data or actions are needed.
 
-Với kiểm tra truy vấn, sử dụng dữ liệu tổng hợp và quan sát có kiểm soát để xác định đầu vào có làm thay đổi ý nghĩa xử lý ngoài hợp đồng hay không. Không lấy dữ liệu thật hoặc phá cấu trúc dữ liệu để tăng độ chắc chắn.
+For query testing, use synthetic data and controlled observation to determine whether input altered processing semantics outside the contract. Never extract real data or corrupt structures to boost certainty.
 
-### 7.3. Kiểm tra SSRF và tương tác ngoài băng
+### 7.3. Testing SSRF and out-of-band interactions
 
-Nếu ứng dụng xử lý URL, có thể cần một collector do nhóm kiểm thử kiểm soát, với mã tương quan riêng cho mỗi tình huống.
+If the app processes URLs, a tester-controlled collector with per-scenario correlation IDs may be needed.
 
-Yêu cầu phải xác định đích nào được phép và đích nào phải bị chặn trong môi trường thử. Collector nhận được request chỉ tạo bằng chứng có ý nghĩa khi đã liên kết với đúng thử nghiệm và chính sách đích.
+Requirements must specify permitted vs. blocked targets in the test environment. A collector receiving a request only yields meaningful evidence when tied to the exact test and target policy.
 
-Cần hạn chế cả egress của ứng dụng đích. Giới hạn mạng của runner không ngăn ứng dụng nhận đầu vào rồi gọi một địa chỉ khác.
+Restrict the target application's egress as well. Runner network limits do not prevent the app from taking input and calling another address.
 
-Không dùng endpoint metadata thật hoặc dịch vụ ngoài phạm vi làm “đích thử”. Có thể mô phỏng vùng đích bị hạn chế trong hạ tầng thử được phép.
+Never use real cloud metadata endpoints or out-of-scope services as "test targets." Simulate restricted target zones inside authorized test infrastructure.
 
-### 7.4. Luồng trình duyệt, phiên và CSRF
+### 7.4. Browser flows, sessions, and CSRF
 
-Một số yêu cầu cần hành vi trình duyệt, không thể kết luận chỉ bằng một HTTP client đơn giản:
+Some requirements depend on browser behavior and cannot be verified with a plain HTTP client:
 
-- Cookie có được gửi trong ngữ cảnh liên quan không?
-- Nguồn khác có đọc được dữ liệu theo chính sách thực tế không?
-- Thao tác có credential tự động đính kèm có được bảo vệ khỏi giả mạo request không?
-- Đăng xuất hoặc thu hồi có tác động tới phiên mới và phiên hiện tại thế nào?
-- Dữ liệu được hiển thị trong ngữ cảnh nào?
+- Are cookies sent in the relevant context?
+- Can another origin read data under the effective policy?
+- Are actions with auto-attached credentials protected against request forgery?
+- How do logout or revocation affect new and existing sessions?
+- In what context is data rendered?
 
-CORS không thay thế phân quyền; việc thiếu một header bảo vệ cũng cần ngữ cảnh trước khi xác định tác động. Mô hình cookie tự gửi và bearer token do client chủ động gắn có những khác biệt cần được phản ánh trong kịch bản.
+CORS does not replace authorization; a missing protective header also needs context before determining impact. Auto-sent cookies vs. client-attached bearer tokens carry differences that scenarios must reflect.
 
-Nếu có nguồn danh tính bên ngoài, phạm vi có thể cho phép runner thực hiện luồng đăng nhập mà không cho phép fuzz hoặc quét chính hệ thống danh tính đó. Hai quyền này phải được phân biệt.
+If an external identity provider exists, scope may permit runners to execute login flows without allowing fuzzing or scanning of the identity system itself. Separate these two permissions.
 
-### 7.5. Trạng thái, idempotency và cạnh tranh
+### 7.5. State, idempotency, and concurrency
 
-Ví dụ yêu cầu:
+Example requirement:
 
-> **DAST-STATE-01:** Trong kịch bản hai request đồng thời cho cùng một thao tác logic theo hợp đồng idempotency, hệ thống không được tạo tác động vượt số lần được phép. Bằng chứng phải đối chiếu trạng thái bền vững và lời gọi tới dịch vụ phụ thuộc thử nghiệm.
+> **DAST-STATE-01:** Under a scenario of two concurrent requests for the same logical operation per idempotency contract, the system must not create effects exceeding permitted counts. Evidence must reconcile durable state and calls to test dependent services.
 
-Kịch bản cần số request, mức đồng thời và dữ liệu cụ thể. Không biến kiểm thử race thành một lần tạo tải không giới hạn.
+Scenarios require specific request counts, concurrency, and data. Never turn race testing into unbounded load generation.
 
-Một response trùng hoặc khác nhau không tự chứng minh tác động trùng. Cần quan sát kết quả nghiệp vụ và giới hạn của dịch vụ phụ thuộc.
+Identical or differing responses do not prove duplicate effects. Observe business outcomes and limits on dependent services.
 
-## 8. Điều phối lần chạy và bảo vệ môi trường thử
+## 8. Orchestrating runs and protecting test environments
 
-### 8.1. Một quy trình tham chiếu
+### 8.1. A reference workflow
 
 ```text
 runDynamicSecurityTests(plan):
@@ -345,194 +345,194 @@ runDynamicSecurityTests(plan):
     reportFindingsCoverageAndExecutionFailures()
 ```
 
-Mã giả mô tả trách nhiệm, không phải API có sẵn của một scanner. Việc các bước có tồn tại trong script chưa chứng minh chúng thực thi đúng; cần kiểm thử cơ chế chặn ngoài phạm vi và điều kiện dừng.
+Pseudocode describes responsibilities, not built-in scanner APIs. Having steps in a script does not prove they enforce properly; test out-of-scope blocking and stop conditions.
 
-### 8.2. Ngân sách và điều kiện dừng
+### 8.2. Budgets and stop conditions
 
-Ví dụ kế hoạch của một môi trường thử có thể quy định:
+An environment test plan might specify:
 
-| Đại lượng | Giới hạn minh họa | Hành vi khi chạm giới hạn |
+| Metric | Illustrative limit | Behavior on limit |
 | --- | --- | --- |
-| Lưu lượng runner | Tối đa 10 request/giây | Giảm tốc hoặc chờ trong ngân sách |
-| Request đang xử lý | Tối đa 2 request đồng thời, trừ kịch bản đã chỉ rõ | Không tự tăng đồng thời |
-| Thời gian tương tác chủ động | Tối đa 45 phút | Dừng tạo thử mới và tổng hợp phần chưa chạy |
-| Số job hoặc đối tượng | Theo hạn mức dữ liệu đã chuẩn bị | Dừng trước khi vượt phạm vi |
-| Tình trạng môi trường | Chỉ số sức khỏe vượt ngưỡng đã phê duyệt | Dừng hoặc tạm dừng theo kế hoạch |
-| Phát hiện gọi ra ngoài phạm vi | Bất kỳ tương tác xác nhận được | Dừng nhánh liên quan và điều tra |
+| Runner throughput | Max 10 requests/second | Throttle or wait within budget |
+| In-flight requests | Max 2 concurrent requests, unless scenario specifies | Do not auto-increase concurrency |
+| Active interaction time | Max 45 minutes | Stop new probes and summarize unrun items |
+| Job or object count | Per prepared data quota | Stop before exceeding scope |
+| Environment health | Health metrics cross approved threshold | Pause or halt per plan |
+| Out-of-scope call detected | Any confirmed interaction | Halt relevant branch and investigate |
 
-Các con số chỉ là ví dụ. Giới hạn thực tế phải dựa trên năng lực môi trường và loại phép thử.
+Numbers are examples only. Actual limits depend on environment capacity and test types.
 
-Điều kiện sức khỏe nên dùng các tín hiệu phù hợp, chẳng hạn request kiểm tra bình thường bị lỗi hoặc độ trễ tăng ngoài giới hạn, thay vì coi mọi 4xx do thử đầu vào là sự cố môi trường.
+Health checks should use meaningful signals, such as normal baseline requests failing or latency spiking above bounds, rather than treating every 4xx from input fuzzing as an environment outage.
 
-Khi gặp rate limit, runner cần tuân theo chính sách chờ, phản hồi hướng dẫn nếu có và ngân sách tổng. Không retry vô hạn hoặc tăng số nguồn gọi để vượt hạn mức.
+When hitting rate limits, runners must obey backoff, retry headers if present, and overall budgets. Never retry infinitely or multiply source IPs to evade limits.
 
-### 8.3. Phục hồi và dọn dữ liệu
+### 8.3. Recovery and data cleanup
 
-Cần có mã tương quan hoặc namespace dữ liệu thử để tìm artifact đã tạo. Dọn dữ liệu phải tránh đụng vào dữ liệu ngoài phạm vi.
+Use correlation IDs or test-data namespaces to locate created artifacts. Cleanup must avoid touching out-of-scope data.
 
-Với job đang chạy, dừng scanner không tự hủy job. Kế hoạch cần xác định giữ lại, hủy, chờ hoàn tất hoặc cách ly kết quả.
+For running jobs, stopping the scanner does not cancel them. Plans must state whether to retain, cancel, await completion, or quarantine results.
 
-Nếu phát hiện cần điều tra, giữ bằng chứng tối thiểu trước khi dọn. Không xóa toàn bộ môi trường rồi mất khả năng xác minh một phát hiện chưa kết luận.
+When a finding needs investigation, retain minimal evidence before cleanup. Never wipe the entire environment and lose the ability to verify an unresolved finding.
 
-Restore snapshot có thể hữu ích, nhưng phải xét queue, storage, email và dịch vụ phụ thuộc. Khôi phục cơ sở dữ liệu đơn lẻ không tự đảo ngược mọi tác động ngoài hệ thống.
+Snapshot restores can help, yet queues, storage, emails, and dependent services must be considered. Restoring a database alone does not undo all external effects.
 
-## 9. Bằng chứng, phân loại và xác minh phát hiện
+## 9. Evidence, triage, and finding verification
 
-### 9.1. Hồ sơ phát hiện có thể tái hiện
+### 9.1. Reproducible finding records
 
-Một hồ sơ nên chứa:
+A record should contain:
 
-- ID phát hiện, yêu cầu và rủi ro liên quan.
-- Build, revision cấu hình và môi trường.
-- Công cụ, tập kiểm tra hoặc kịch bản sử dụng.
-- Danh tính logic, role và tenant dưới dạng không lộ credential.
-- Điều kiện dữ liệu cùng bước chuẩn bị.
-- Request/response đã lọc và bằng chứng tác động.
-- Kết quả mong đợi, kết quả quan sát và giới hạn kết luận.
-- Thời điểm, mã tương quan, độ tin cậy và mức ưu tiên.
-- Chủ sở hữu xử lý và tiêu chí kiểm thử lại.
+- Finding ID, related requirements, and risks.
+- Build, config revision, and environment.
+- Tool, test suite, or scenario used.
+- Logical identity, role, and tenant without exposing credentials.
+- Data preconditions and setup steps.
+- Filtered requests/responses and side-effect evidence.
+- Expected result, observed result, and conclusion limits.
+- Timestamp, correlation ID, confidence, and priority.
+- Remediation owner and retest criteria.
 
-Dữ liệu báo cáo phải được phân loại và giới hạn quyền đọc. Request có thể chứa PII, token, cookie hoặc giá trị dùng làm credential. Ảnh chụp màn hình, trace trình duyệt và file đính kèm cũng cần được xử lý.
+Report data must be classified with restricted read access. Requests may contain PII, tokens, cookies, or credential values. Screenshots, browser traces, and attachments must be handled similarly.
 
-> **DAST-EVID-01:** Bằng chứng phải đủ xác minh kịch bản trong phạm vi cho phép nhưng không được làm lộ credential hoặc dữ liệu nhạy cảm ngoài chính sách. Các bản chia sẻ và request tái hiện phải được lọc phù hợp.
+> **DAST-EVID-01:** Evidence must suffice to verify the scenario within permitted scope without leaking credentials or sensitive data outside policy. Shared copies and reproduction requests must be suitably filtered.
 
-### 9.2. Phân loại một kết quả
+### 9.2. Classifying a result
 
-Có thể phân biệt:
+Distinguish:
 
-- Phát hiện đã được xác nhận.
-- Dấu hiệu cần xác minh.
-- False positive có căn cứ.
-- Chưa thể kết luận vì thiếu dữ liệu hoặc lỗi môi trường.
-- Kịch bản đạt tiêu chí trong phạm vi đã thử.
-- Kịch bản chưa được chạy hoặc không tiếp cận được.
+- Confirmed finding.
+- Signal needing verification.
+- Evidenced false positive.
+- Inconclusive due to missing data or environment errors.
+- Scenario passed within tested scope.
+- Scenario unrun or unreachable.
 
-“Không tái hiện được” không tự đồng nghĩa false positive. Có thể có điều kiện phiên, thời gian, dữ liệu, callback trễ hoặc revision đã thay đổi.
+"Not reproducible" does not automatically mean false positive. Session, timing, data, delayed callback, or revision differences may explain it.
 
-Tương tự, việc một scanner không còn báo sau khi đổi rule chưa chứng minh ứng dụng đã được sửa.
+Similarly, a scanner stopping reporting after a rule change does not prove the application was fixed.
 
-### 9.3. Xác minh theo tác động và nguyên nhân
+### 9.3. Verifying by impact and root cause
 
-Ví dụ một phát hiện truy cập chéo tenant cần làm rõ:
+For example, a cross-tenant access finding must clarify:
 
-- Mã đối tượng có thực sự thuộc tenant khác trong fixture không?
-- Danh tính gọi có đúng quyền giới hạn không?
-- Dữ liệu trả về có phải nội dung đối tượng đó không?
-- Có cache hoặc phiên của tài khoản khác làm sai phép thử không?
-- Request đã tới lớp quyết định nào?
-- Có tác động hoặc dữ liệu ngoài response không?
+- Did the object ID truly belong to another tenant in the fixture?
+- Did the calling identity hold the exact restricted permissions?
+- Was the returned data genuinely that object's content?
+- Did another account's cache or session skew the test?
+- Which decision layer did the request reach?
+- Were there side effects or data outside the response?
 
-Các câu hỏi này giúp tránh cả báo sai và bỏ sót. Mức độ cần xét dữ liệu, điều kiện khai thác, phạm vi và tác động nghiệp vụ; điểm do công cụ gán chỉ là một đầu vào.
+These questions prevent both false positives and missed flaws. Severity must consider data, exploitation conditions, scope, and business impact; tool scores are only one input.
 
-Có thể nhóm nhiều endpoint theo một nguyên nhân chung, nhưng tiêu chí sửa và kiểm thử lại phải bao phủ các đối tượng bị ảnh hưởng. Không đóng toàn bộ nhóm chỉ vì một route đã được sửa.
+Multiple endpoints sharing a root cause can be grouped, yet fix and retest criteria must cover all affected targets. Never close an entire group just because one route was fixed.
 
-### 9.4. Ví dụ phát hiện minh họa
+### 9.4. Illustrative finding example
 
-> **F-DAST-04 — Role chỉ đọc tạo được yêu cầu xuất dữ liệu.** Trong môi trường thử theo build đã ghi nhận, danh tính reader của tenant A gửi thao tác tạo job xuất dữ liệu cho tenant A. Hợp đồng quyền không cho role này xuất. API trả trạng thái nhận xử lý và một job có thể tải được xuất hiện sau đó. Bằng chứng cần gồm ngữ cảnh danh tính, request đã lọc, job tương ứng và kiểm tra trạng thái, thay vì chỉ một response thành công.
+> **F-DAST-04 — Read-only role can create data export requests.** In the test environment on the recorded build, Tenant A's reader identity submits a create-export-job operation for Tenant A. The permission contract denies exports to this role. The API returns accepted status and a downloadable job appears later. Evidence must include identity context, filtered request, corresponding job, and state checks rather than a single success response.
 
-Phát hiện trên là tình huống học tập. Nó cho thấy một lỗi quyền chức năng có thể không phải truy cập chéo tenant nhưng vẫn vi phạm yêu cầu.
+This finding is a learning scenario. It shows a functional authorization flaw need not cross tenants to violate requirements.
 
-Tiêu chí sửa là chặn thao tác và tác động không được phép ở các đường liên quan, đồng thời giữ đường hợp lệ hoạt động.
+Fix criteria are blocking unauthorized operations and side effects across relevant paths while keeping legitimate paths working.
 
-## 10. Ma trận yêu cầu, kiểm chứng và quyết định phát hành
+## 10. Requirement, verification, and release decision matrix
 
-### 10.1. Ma trận truy vết
+### 10.1. Traceability matrix
 
-| ID | Rủi ro chính | Điểm thực thi hoặc kiểm thử | Tiêu chí chấp nhận tiêu biểu |
+| ID | Primary risk | Enforcement or test point | Typical acceptance criteria |
 | --- | --- | --- | --- |
-| DAST-SCOPE-01 | Tương tác ngoài phạm vi | Bộ điều phối, redirect và môi trường đích | URL ngoài phạm vi không được tự quét; tác động phụ bị giới hạn |
-| DAST-SESSION-01 | Quét sai danh tính nhưng báo đạt | Quản lý phiên và oracle danh tính | Mất phiên tạo trạng thái thiếu bao phủ, không thành không có phát hiện |
-| DAST-COVER-01 | Bỏ sót luồng hoặc role | Inventory thao tác và báo cáo | Mỗi hạng mục quan trọng có kịch bản hợp lệ hoặc khoảng trống được nêu rõ |
-| DAST-AUTHZ-01 | Truy cập đối tượng chéo tenant | API và bằng chứng phía máy chủ | Không trả dữ liệu hoặc tạo thay đổi trên đối tượng không được phép |
-| DAST-FUNC-01 | Role thực hiện chức năng vượt quyền | Ma trận quyền và kịch bản chức năng | Role chỉ đọc không tạo job, giao dịch hoặc tác động bị cấm |
-| DAST-INPUT-01 | Đầu vào đổi ngữ nghĩa xử lý | Kịch bản đầu vào và oracle theo ngữ cảnh | Không có hành vi ngoài hợp đồng với dữ liệu thử được kiểm soát |
-| DAST-STATE-01 | Tác động lặp hoặc chuyển trạng thái sai | Luồng nhiều bước và kiểm tra bền vững | Request lặp hoặc cạnh tranh không vượt bất biến nghiệp vụ |
-| DAST-DATA-01 | Lộ dữ liệu qua lỗi hoặc quan sát | Phản hồi, log và tracing | Không có dữ liệu nhạy cảm ngoài trường được phép |
-| DAST-EVID-01 | Báo cáo làm lộ credential | Kho bằng chứng và quy trình chia sẻ | Token, cookie và secret thử nghiệm không xuất hiện trong bản được chia sẻ |
-| DAST-RETEST-01 | Đóng phát hiện khi chưa sửa đủ | Kiểm thử lại trên bản xác định | Kịch bản gốc và đường liên quan đạt; đường hợp lệ vẫn hoạt động |
+| DAST-SCOPE-01 | Out-of-scope interaction | Orchestrator, redirects, and target environment | Out-of-scope URLs not scanned; side effects bounded |
+| DAST-SESSION-01 | Scanning as wrong identity yet reporting pass | Session management and identity oracle | Lost session records missing coverage, not zero findings |
+| DAST-COVER-01 | Missed flows or roles | Operation inventory and reports | Every critical item has valid scenarios or explicit gaps |
+| DAST-AUTHZ-01 | Cross-tenant object access | API and server-side evidence | No unauthorized data returned or object mutated |
+| DAST-FUNC-01 | Role exceeds functional permissions | Permission matrix and functional scenarios | Read-only role creates no prohibited jobs, transactions, or effects |
+| DAST-INPUT-01 | Input alters processing semantics | Input scenarios and contextual oracles | Zero out-of-contract behavior on controlled test data |
+| DAST-STATE-01 | Duplicate effects or invalid transitions | Multi-step flows and durable checks | Repeated or concurrent requests preserve business invariants |
+| DAST-DATA-01 | Data exposure via errors or observability | Responses, logs, and tracing | Zero sensitive data outside allowed fields |
+| DAST-EVID-01 | Reports leak credentials | Evidence store and sharing workflow | Test tokens, cookies, and secrets omitted from shared copies |
+| DAST-RETEST-01 | Closing findings without sufficient fix | Retesting on defined build | Original scenario and related paths pass; legitimate paths still work |
 
-Các ID bổ sung cần được viết thành yêu cầu đầy đủ trong kế hoạch dự án, với chủ sở hữu, phạm vi, giới hạn và bằng chứng. Bảng không thay thế đặc tả hành vi chi tiết.
+Additional IDs must be written as full project requirements with owners, scope, limits, and evidence. The table does not replace detailed behavioral specifications.
 
-### 10.2. Tiêu chí phát hành phải phân biệt chất lượng lần chạy
+### 10.2. Release criteria must separate run quality
 
-Một cổng kiểm chứng có thể đánh giá riêng:
+A verification gate may separately assess:
 
-1. Lần chạy có hợp lệ không: đúng target, revision, danh tính, dữ liệu và cơ chế kiểm soát?
-2. Kịch bản bắt buộc có được thực hiện và có bằng chứng không?
-3. Các phát hiện có vi phạm policy phát hành không?
-4. Phần chưa kết luận và rủi ro còn lại đã được xử lý thế nào?
-5. Ngoại lệ có đúng phạm vi, thẩm quyền và thời hạn không?
+1. Was the run valid: right target, revision, identities, data, and controls?
+2. Were mandatory scenarios executed with evidence?
+3. Do findings violate release policy?
+4. How are inconclusive items and residual risks handled?
+5. Are exceptions within scope, authority, and expiration?
 
-Một lần chạy lỗi hạ tầng nhưng không có finding không được coi là đạt. Một báo cáo đủ kỹ thuật nhưng bỏ toàn bộ luồng nhạy cảm cũng không đáp ứng yêu cầu bao phủ.
+An infrastructure-failed run with zero findings must never pass. A technically complete report that skipped all sensitive flows also fails coverage requirements.
 
-### 10.3. Phát hiện cũ không tự được miễn xử lý
+### 10.3. Old findings are not automatically exempted
 
-Có thể dùng baseline phát hiện để nhận diện vấn đề mới, nhưng vấn đề có từ trước vẫn có thể vi phạm policy hiện hành.
+Finding baselines can spot new issues, yet pre-existing issues may still violate current policy.
 
-Không tự bỏ qua mọi finding cũ hoặc mọi finding ít tự tin. Dấu hiệu có tác động cao có thể cần xác minh trước quyết định của phạm vi liên quan.
+Never automatically ignore all old findings or all low-confidence findings. Potentially high-impact signals may require verification before deciding for the relevant scope.
 
-Chấp nhận rủi ro phải nêu đối tượng, tác động, lý do, biện pháp thay thế, người có thẩm quyền và hạn xem xét lại. Việc công cụ có nút suppress không tự tạo thành quyết định chấp nhận rủi ro.
+Risk acceptance must specify target, impact, rationale, compensating controls, authorized approver, and review deadline. A tool having a suppress button does not constitute a risk-acceptance decision.
 
-### 10.4. Kiểm thử lại sau sửa
+### 10.4. Retesting after fixes
 
-> **DAST-RETEST-01:** Phát hiện chỉ được đóng theo tiêu chí đã định khi kiểm thử lại trên bản xác định cho thấy kịch bản vi phạm không còn thành công trong phạm vi liên quan, đồng thời hành vi hợp lệ vẫn đáp ứng hợp đồng.
+> **DAST-RETEST-01:** Findings close per defined criteria only when retesting on the exact build shows the violating scenario no longer succeeds within relevant scope while legitimate behavior continues meeting the contract.
 
-Nên thử cả kịch bản gốc và các biến thể có chung nguyên nhân, như route khác, phương thức khác hoặc role tương ứng. Cần ghi build và policy được thử lại.
+Test both the original scenario and variants sharing the root cause, such as alternate routes, methods, or equivalent roles. Record the retested build and policy.
 
-Nếu chỉ thêm chặn ở proxy, báo cáo phải nói rõ lớp đã sửa và phạm vi đảm bảo. Không mô tả thành thay đổi logic phân quyền trong ứng dụng nếu chưa có bằng chứng đó.
+If only a proxy block was added, reports must state the fixed layer and assurance scope. Do not describe it as an application authorization logic fix without that evidence.
 
-## 11. Đưa DAST vào vòng đời phát triển
+## 11. Embedding DAST in the development lifecycle
 
-### 11.1. Giai đoạn yêu cầu và thiết kế
+### 11.1. Requirements and design phases
 
-Từ mô hình đe dọa, xác định các bất biến có thể quan sát và môi trường cần thiết. Thiết kế khả năng tạo dữ liệu tổng hợp, mã tương quan và oracle phù hợp mà không expose thêm dữ liệu nhạy cảm.
+From the threat model, identify observable invariants and needed environments. Design synthetic data generation, correlation IDs, and suitable oracles without exposing extra sensitive data.
 
-Nếu một yêu cầu không thể kiểm chứng qua giao diện, hãy chọn bằng chứng khác thay vì ép DAST trả lời. Ví dụ, một số yêu cầu quản lý khóa, backup hoặc nguồn gốc build cần đánh giá và kiểm thử riêng.
+If a requirement cannot be verified via interfaces, pick alternate evidence instead of forcing DAST to answer. For example, key management, backups, or build provenance require separate reviews and tests.
 
-### 11.2. Trong phát triển và CI/CD
+### 11.2. During development and CI/CD
 
-Có thể chạy tập kịch bản trọng tâm trên thay đổi nhạy cảm và tập rộng hơn ở các mốc phù hợp. Phạm vi nên dựa trên rủi ro và phần thay đổi, không chỉ thời gian scan.
+Run focused scenario suites on sensitive changes and broader suites at appropriate milestones. Scope should follow risk and changed surfaces, not just scan duration.
 
-Giữ kế hoạch, inventory và dữ liệu fixture có phiên bản. Tách cấu hình kiểm thử khỏi credential; quyền chạy công cụ không nên tự kèm quyền đọc mọi báo cáo.
+Keep plans, inventories, and fixture data versioned. Separate test configs from credentials; permission to run tools should not automatically grant permission to read all reports.
 
-Các check nhanh có thể hỗ trợ phản hồi sớm. Một tập nhỏ đạt không được trình bày như kiểm chứng toàn bộ ứng dụng.
+Quick checks aid early feedback. A small passing subset must not be presented as verification of the entire application.
 
-### 11.3. Trước phát hành và trong vận hành
+### 11.3. Pre-release and operations
 
-Trước phát hành, liên kết kết quả với đúng artifact và cấu hình dự định triển khai, đồng thời nêu chênh lệch môi trường thử. Những yêu cầu về mạng hoặc quyền có hiệu lực cần bằng chứng triển khai bổ sung.
+Before release, bind results to the exact artifact and configuration intended for deployment, noting test-environment discrepancies. Networking or effective-permission requirements need supplementary deployment evidence.
 
-Nếu kiểm thử trên hệ thống đang phục vụ là một phần kế hoạch, cần phạm vi, cường độ, dữ liệu và giám sát riêng phù hợp. Quyền chạy thử ở môi trường cô lập không tự áp dụng cho production.
+If testing against a serving environment is part of the plan, require dedicated scope, rate, data, and monitoring. Permission to test in isolation does not carry over to production.
 
-Sau khi đổi nguồn danh tính, proxy, luồng nghiệp vụ, role, feature flag hoặc API, cần đánh giá lại kịch bản và khả năng tiếp cận của công cụ. Một scanner vẫn chạy thành công có thể đã mất phần bao phủ sau thay đổi đăng nhập.
+After changing identity sources, proxies, business flows, roles, feature flags, or APIs, re-evaluate scenarios and tool reachability. A scanner still exiting cleanly may have lost coverage after a login change.
 
-### 11.4. Đo hiệu quả
+### 11.4. Measuring effectiveness
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Tỷ lệ kịch bản rủi ro quan trọng đã chạy hợp lệ.
-- Số luồng hoặc tổ hợp danh tính còn thiếu bằng chứng.
-- Thời gian xác minh và khắc phục phát hiện theo mức tác động.
-- Tỷ lệ phát hiện được kiểm thử lại đúng phạm vi.
-- Số lần chạy sai phiên, sai target hoặc thiếu dữ liệu.
-- Số ngoại lệ quá hạn.
-- Mức độ truy vết từ yêu cầu tới bằng chứng.
+- Rate of critical risk scenarios validly executed.
+- Number of flows or identity combinations missing evidence.
+- Verification and remediation times by impact tier.
+- Rate of findings retested across proper scope.
+- Runs with wrong session, wrong target, or missing data.
+- Overdue exceptions.
+- Traceability from requirements to evidence.
 
-Số payload, số request hoặc số giờ chạy không nên là chỉ số chất lượng duy nhất. Một phép thử phân quyền đúng ngữ cảnh có thể cung cấp bằng chứng quan trọng hơn nhiều request không tới được luồng cần bảo vệ.
+Payload counts, request counts, or run hours should not be sole quality metrics. One contextual authorization test can yield more vital evidence than thousands of requests never reaching protected flows.
 
-## 12. Bài tập áp dụng
+## 12. Applied exercise
 
-Một nền tảng có API quản lý hóa đơn, job xuất dữ liệu và chức năng gửi thông báo. Đội phát triển đề xuất dùng một tài khoản quản trị, quét từ trang chủ trong một giờ và chấp nhận phát hành nếu không có cảnh báo nghiêm trọng.
+A platform has an invoice management API, an export job, and a notification feature. The dev team proposes scanning from the homepage with one admin account for one hour and approving release if there are no critical alerts.
 
-Hãy xây dựng kế hoạch thay thế gồm:
+Build an alternative plan covering:
 
-1. Tài sản, bất biến và sáu kịch bản rủi ro quan trọng.
-2. Phạm vi mục tiêu, revision, dữ liệu và dịch vụ phụ thuộc thử nghiệm.
-3. Bộ danh tính có ít nhất hai tenant cùng các role khác nhau.
-4. Inventory thao tác theo role và trạng thái nghiệp vụ.
-5. Tám yêu cầu có ID, oracle, tiêu chí chấp nhận và giới hạn thử.
-6. Cách xác nhận phiên còn hợp lệ và các luồng đã thực sự được tiếp cận.
-7. Ngân sách, điều kiện dừng, xử lý tác vụ nền và dọn dữ liệu.
-8. Mẫu phát hiện đã lọc credential cùng kế hoạch kiểm thử lại.
-9. Tiêu chí phát hành phân biệt finding, lỗi thực thi và phần chưa được bao phủ.
+1. Assets, invariants, and six critical risk scenarios.
+2. Target scope, revision, data, and test dependent services.
+3. Identity set covering at least two tenants and distinct roles.
+4. Operation inventory by role and business state.
+5. Eight requirements with IDs, oracles, acceptance criteria, and test limits.
+6. How to verify sessions stayed valid and flows were genuinely reached.
+7. Budgets, stop conditions, background task handling, and data cleanup.
+8. Credential-filtered finding template and retesting plan.
+9. Release criteria distinguishing findings, execution errors, and uncovered items.
 
-Kế hoạch cần giải thích được đang kiểm chứng điều gì, bằng chứng nào phân biệt đúng sai và vì sao kết luận chỉ áp dụng cho phạm vi đã thử. Khi các câu trả lời gắn với rủi ro, kiến trúc và hành vi đo được, dynamic application testing trở thành một phần có thể truy vết của yêu cầu bảo mật trong vòng đời phát triển.
+The plan must explain what is being verified, what evidence separates right from wrong, and why conclusions apply only to tested scope. When answers tie to risks, architecture, and measurable behavior, dynamic application testing becomes a traceable part of security requirements in the development lifecycle.

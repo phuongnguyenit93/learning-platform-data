@@ -1,53 +1,53 @@
-# Data leakage trong pipeline học máy
+# Data Leakage in Machine Learning Pipelines
 
-## 1. Data leakage là gì và vì sao liên quan đến quyền riêng tư?
+## 1. What Is Data Leakage and Why Does It Relate to Privacy?
 
-Một nhóm xây dựng mô hình dự đoán người dùng có rời bỏ dịch vụ hay không. Khi chuẩn bị dữ liệu, nhóm vô tình đưa vào một trường chỉ được tạo **sau khi người dùng đã rời bỏ**. Mô hình đạt độ chính xác gần như tuyệt đối trong báo cáo thử nghiệm, nhưng khi triển khai thực tế thì hiệu quả giảm mạnh vì trường đó không tồn tại tại thời điểm dự đoán. Đây là một dạng **data leakage** trong đánh giá học máy.
+A team builds a model to predict whether users will churn from a service. During data preparation, the team inadvertently includes a field that is only generated **after a user has already churned**. The model achieves near-perfect accuracy in evaluation reports, yet production performance drops sharply because that field does not exist at prediction time. This is a form of **data leakage** in machine learning evaluation.
 
-Một tình huống khác: nhóm phát triển ghi toàn bộ request, nhãn, văn bản huấn luyện và ví dụ dữ liệu thật vào log; sau đó đẩy log sang nền tảng quan sát hoặc kho thử nghiệm có nhiều người truy cập. Pipeline vẫn chạy đúng về mặt kỹ thuật, nhưng dữ liệu cá nhân đã đi sang những nơi không cần thiết. Một mô hình được huấn luyện trên dữ liệu nhạy cảm cũng có thể ghi nhớ một số ví dụ và vô tình tiết lộ thông tin qua đầu ra.
+In another scenario, developers log full requests, labels, training texts, and real data samples; then forward those logs to an observability platform or test repository accessible to many people. The pipeline runs properly from a technical standpoint, yet personal data has traveled to unnecessary locations. A model trained on sensitive data can also memorize certain examples and inadvertently disclose information through its outputs.
 
-**Data leakage trong pipeline học máy** là tình trạng thông tin đi vào một bước, tập dữ liệu, thành phần hoặc người nhận **không được phép hoặc không đúng thời điểm/mục đích**, khiến đánh giá mô hình sai lệch, làm lộ dữ liệu, cho phép suy luận thông tin cá nhân hoặc vượt ranh giới kiểm soát dự kiến. Thuật ngữ *data leakage* có thể chỉ nhiều vấn đề khác nhau; cần nói rõ đang đề cập đến:
+**Data leakage in machine learning pipelines** is a condition where information enters a step, dataset, component, or recipient **without authorization or at the wrong time/purpose**, skewing model evaluation, exposing data, enabling personal data inference, or crossing intended control boundaries. The term *data leakage* can refer to distinct issues; always specify which one is meant:
 
-- **Leakage làm sai đánh giá mô hình:** thông tin từ validation/test hoặc từ tương lai lọt vào huấn luyện, làm kết quả đo hiệu năng quá lạc quan.
-- **Leakage về quyền riêng tư/bảo mật:** dữ liệu cá nhân, nhãn nhạy cảm, định danh hoặc thông tin có thể tái nhận diện đi vào nơi không có quyền, bị sao chép hoặc bị tiết lộ.
-- **Leakage qua mô hình:** mô hình hoặc hệ thống truy xuất cho phép suy luận về dữ liệu huấn luyện, ví dụ membership inference, model inversion hoặc trích xuất ví dụ đã ghi nhớ.
+- **Evaluation-skewing leakage:** information from validation/test sets or from the future leaks into training, producing overly optimistic performance metrics.
+- **Privacy/security leakage:** personal data, sensitive labels, identifiers, or re-identifiable information enters unauthorized locations, gets copied, or is disclosed.
+- **Model-mediated leakage:** the model or retrieval system enables inference about training data, such as membership inference, model inversion, or extraction of memorized examples.
 
-Ba loại này có thể cùng xuất hiện nhưng không đồng nhất. Một mô hình có test score sai lệch chưa chắc đã làm lộ dữ liệu cá nhân; ngược lại, một pipeline có thể rò rỉ dữ liệu dù mô hình được đánh giá thống kê đúng.
+These three types can occur together but are not identical. A model with skewed test scores does not necessarily leak personal data; conversely, a pipeline can leak personal data even when the model is statistically evaluated properly.
 
-Trong module **SECURITY_DATA_PROTECTION_PRIVACY**, chương **Privacy trong Machine Learning và AI** xem data leakage qua toàn bộ vòng đời dữ liệu: mục đích xử lý, thu thập tối thiểu, chuẩn bị dữ liệu, huấn luyện, đánh giá, triển khai, chia sẻ mô hình, lưu giữ và xóa dữ liệu. Privacy by Design yêu cầu kiểm soát ngay trong kiến trúc pipeline, không đợi tới khi phát hiện một file bị công khai.
+In the **SECURITY_DATA_PROTECTION_PRIVACY** module, the **Privacy in Machine Learning and AI** chapter examines data leakage across the entire data lifecycle: processing purpose, collection minimization, data preparation, training, evaluation, deployment, model sharing, retention, and deletion. Privacy by Design requires embedding controls directly into pipeline architecture rather than waiting until a file is discovered publicly exposed.
 
-### Sau bài học, bạn có thể
+### After this lesson, you can
 
-- Vẽ các điểm dữ liệu đi qua trong pipeline và xác định trust boundary, bản sao, người nhận, thời hạn.
-- Phân biệt leakage giữa train/validation/test với rò rỉ dữ liệu cá nhân qua log, artifact, feature store hoặc mô hình.
-- Nhận diện các tấn công suy luận và trích xuất thông tin từ mô hình ở mức khái niệm.
-- Thiết kế tách tập dữ liệu, preprocessing, feature engineering và kiểm soát truy cập để giảm leakage.
-- Lập biện pháp phòng ngừa, kiểm thử, theo dõi và xử lý sự cố khi dữ liệu đi sai nơi.
-- Liên kết kiểm soát kỹ thuật với DPIA/PIA, retention, quyền của chủ thể dữ liệu và quản lý nhà cung cấp.
+- Map data flows through pipelines and identify trust boundaries, copies, recipients, and retention limits.
+- Distinguish leakage across train/validation/test splits from personal data leakage through logs, artifacts, feature stores, or models.
+- Recognize model inference and extraction attacks at a conceptual level.
+- Design dataset splitting, preprocessing, feature engineering, and access controls to reduce leakage.
+- Establish prevention, testing, monitoring, and incident response controls when data goes to the wrong place.
+- Link technical controls with DPIA/PIA, retention, data subject rights, and vendor management.
 
-## 2. Nhìn pipeline như một chuỗi luồng dữ liệu
+## 2. Viewing Pipelines as a Chain of Data Flows
 
-Pipeline ML thường không chỉ là một tập lệnh huấn luyện. Nó có thể gồm:
+An ML pipeline is rarely just a single training script. It may comprise:
 
-1. Nguồn dữ liệu nghiệp vụ, thiết bị, đối tác hoặc nguồn công khai.
-2. Ingestion, staging, kho dữ liệu thô và xử lý định dạng.
-3. Làm sạch, lọc, gán nhãn, join và feature engineering.
-4. Chia tập train/validation/test, sampling và augmentation.
-5. Feature store, data loader, môi trường huấn luyện và hyperparameter tuning.
-6. Model artifact, checkpoint, optimizer state, evaluation report.
-7. Registry, CI/CD, inference API, batch scoring và vector database.
-8. Logging, tracing, monitoring, human review và hệ thống downstream.
-9. Backup, archive, chia sẻ đối tác và quy trình xóa/hết hạn.
+1. Business, device, partner, or public data sources.
+2. Ingestion, staging, raw data lakes, and format processing.
+3. Cleaning, filtering, labeling, joining, and feature engineering.
+4. Train/validation/test splitting, sampling, and augmentation.
+5. Feature stores, data loaders, training environments, and hyperparameter tuning.
+6. Model artifacts, checkpoints, optimizer states, evaluation reports.
+7. Registries, CI/CD, inference APIs, batch scoring, and vector databases.
+8. Logging, tracing, monitoring, human review, and downstream systems.
+9. Backups, archives, partner sharing, and deletion/expiration workflows.
 
 ~~~mermaid
 flowchart LR
-    A[Nguồn dữ liệu] --> B[Ingestion / staging]
-    B --> C[Lọc, chuẩn hóa, gán nhãn]
+    A[Data sources] --> B[Ingestion / staging]
+    B --> C[Filtering, normalization, labeling]
     C --> D[Feature engineering]
     D --> E[Train / validation / test]
-    E --> F[Huấn luyện và đánh giá]
+    E --> F[Training and evaluation]
     F --> G[Model artifact / registry]
-    G --> H[Inference / ứng dụng]
+    G --> H[Inference / application]
     H --> I[Logs / monitoring / downstream]
     B -.-> J[Backup / archive]
     C -.-> K[Feature store]
@@ -55,68 +55,68 @@ flowchart LR
     H -.-> M[Vector store / cache]
 ~~~
 
-Mỗi mũi tên là một **đường chuyển dữ liệu** cần được hiểu: ai là chủ sở hữu, mục đích gì, trường nào đi qua, nơi nhận có quyền gì, dữ liệu được giữ bao lâu và có thể bị xuất hoặc khôi phục không.
+Every arrow is a **data transfer path** that must be understood: who owns it, what is the purpose, which fields cross it, what permissions the destination has, how long data is kept, and whether it can be exported or restored.
 
-### Bảng kiểm kê điểm có thể rò rỉ
+### Inventory Table of Potential Leakage Points
 
-| Thành phần | Dữ liệu có thể xuất hiện | Rủi ro điển hình |
+| Component | Data That May Appear | Typical Risks |
 | --- | --- | --- |
-| Staging/raw lake | Bản ghi gốc, định danh, payload | Truy cập rộng, sao chép lâu dài |
-| Notebook và máy cá nhân | CSV, parquet, ảnh, sample | Download ngoài kiểm soát, chia sẻ nhầm |
-| Feature store | Thuộc tính, nhãn, ID liên kết | Kết hợp nhiều nguồn, truy vấn quá rộng |
-| Train/validation/test | Ví dụ, nhãn, nhóm hiếm | Leakage giữa tập, tái nhận diện |
-| Experiment tracker | Params, metrics, sample, code | Log input hoặc sample nhạy cảm |
-| Checkpoint/model artifact | Trọng số, optimizer, buffer | Có thể ghi nhớ hoặc chứa thông tin nhạy cảm |
-| Vector store/embedding | Vector, văn bản nguồn, metadata | Truy xuất hoặc suy luận lại nội dung |
-| Inference logs | Prompt, response, user/session context | Lưu nội dung người dùng ngoài mục đích |
-| Monitoring/support | Trace, exception, screenshot | Mở rộng người được xem dữ liệu |
-| Vendor/cloud service | Dữ liệu xử lý, bản sao, telemetry | Chia sẻ và retention ngoài kiểm soát trực tiếp |
+| Staging/raw lake | Raw records, identifiers, payloads | Broad access, prolonged copying |
+| Notebooks & personal machines | CSV, parquet, images, samples | Uncontrolled downloads, accidental sharing |
+| Feature store | Attributes, labels, linkage IDs | Cross-source joins, overly broad queries |
+| Train/validation/test | Examples, labels, rare groups | Cross-split leakage, re-identification |
+| Experiment tracker | Params, metrics, samples, code | Logging sensitive inputs or samples |
+| Checkpoint/model artifact | Weights, optimizers, buffers | May memorize or contain sensitive info |
+| Vector store/embeddings | Vectors, source texts, metadata | Retrieval or reconstruction of content |
+| Inference logs | Prompts, responses, user/session context | Retaining user content beyond purpose |
+| Monitoring/support | Traces, exceptions, screenshots | Expanding who can view data |
+| Vendor/cloud service | Processed data, copies, telemetry | Sharing and retention outside direct control |
 
-Không chỉ kiểm tra bucket chính. Rất nhiều bản sao xuất hiện từ thao tác debug, notebook, file tải về, log CI hoặc báo cáo thử nghiệm. Một sơ đồ pipeline chỉ thể hiện luồng “chuẩn” mà bỏ qua các đường phụ sẽ đánh giá thấp rủi ro.
+Do not inspect only the primary bucket. Many copies originate from debugging, notebooks, local downloads, CI logs, or experiment reports. A pipeline diagram showing only the "happy path" while ignoring side paths will underestimate risk.
 
-## 3. Leakage giữa train, validation và test
+## 3. Leakage Between Train, Validation, and Test Sets
 
-Mục đích của validation/test là ước lượng hiệu năng trên dữ liệu mà mô hình chưa được học theo quy trình đánh giá đã xác định. Khi thông tin từ test vô tình ảnh hưởng tới quá trình huấn luyện hoặc lựa chọn mô hình, kết quả không còn là đánh giá độc lập.
+The goal of validation/test sets is to estimate performance on data the model has not learned under a defined evaluation protocol. When test information inadvertently influences training or model selection, the result is no longer an independent evaluation.
 
-### 3.1. Các dạng phổ biến
+### 3.1. Common Forms
 
-| Dạng leakage | Ví dụ | Hệ quả |
+| Leakage Type | Example | Consequence |
 | --- | --- | --- |
-| **Train-test contamination** | Một bản ghi hoặc bản sao gần như trùng xuất hiện ở cả train và test | Mô hình nhận ra ví dụ thay vì học khả năng tổng quát |
-| **Preprocessing leakage** | Tính mean/std hoặc feature selection trên toàn bộ dữ liệu trước khi chia tập | Thông tin phân phối từ test đi vào quá trình huấn luyện |
-| **Target leakage** | Dùng trường chỉ hình thành sau sự kiện cần dự đoán | Điểm số cao giả tạo; không áp dụng được khi triển khai |
-| **Temporal leakage** | Chia ngẫu nhiên dữ liệu thời gian mà không giữ thứ tự | Dữ liệu tương lai có thể hỗ trợ dự đoán quá khứ |
-| **Entity/group leakage** | Các giao dịch của cùng người xuất hiện ở cả train và test trong bài toán cần đánh giá trên người mới | Đánh giá thấp sai số khi gặp người chưa thấy |
-| **Duplicate/near-duplicate leakage** | Ảnh, văn bản hoặc hồ sơ trùng lặp bị chia sang nhiều tập | Mô hình có thể ghi nhớ ví dụ test |
-| **Label leakage** | Nhãn hoặc thông tin tạo nhãn bị đưa thẳng vào feature | Mô hình “biết trước” kết quả |
+| **Train-test contamination** | A record or near-duplicate appears in both train and test | Model recognizes examples instead of learning generalization |
+| **Preprocessing leakage** | Computing mean/std or feature selection across the full dataset before splitting | Test distribution info enters training |
+| **Target leakage** | Using a field created only after the event being predicted | Artificially high scores; unusable in deployment |
+| **Temporal leakage** | Randomly splitting time-series data without preserving order | Future data helps predict the past |
+| **Entity/group leakage** | Transactions from the same person appear in train and test when evaluating on new users | Underestimates error on unseen individuals |
+| **Duplicate/near-duplicate leakage** | Identical images, texts, or records split across sets | Model may memorize test examples |
+| **Label leakage** | Labels or label-generating info placed directly into features | Model "knows the answer ahead of time" |
 
-### 3.2. Ví dụ target leakage
+### 3.2. Target Leakage Example
 
-Mục tiêu là dự báo khách hàng có quá hạn thanh toán trong 30 ngày tiếp theo. Một feature \`late_fee_assessed_at\` chỉ xuất hiện sau khi đã quá hạn. Nếu dùng nó để dự đoán trước thời điểm quá hạn, mô hình đang nhận thông tin về tương lai. Cần xác định rõ **prediction time** và chỉ cho phép feature đã sẵn có tại thời điểm đó.
+The goal is predicting whether a customer will become overdue on payment within the next 30 days. A feature `late_fee_assessed_at` only appears after payment is already overdue. Using it to predict prior to the due date feeds future information into the model. Define **prediction time** clearly and allow only features already available at that time.
 
-### 3.3. Chia tập theo đúng câu hỏi đánh giá
+### 3.3. Splitting According to the Evaluation Question
 
-Không có một cách chia tập phù hợp cho mọi bài toán:
+No single splitting strategy suits every problem:
 
-- Nếu mục tiêu là dự đoán tương lai, cân nhắc **time-based split**: train ở giai đoạn trước, validation/test ở giai đoạn sau.
-- Nếu mục tiêu là khả năng tổng quát tới người dùng mới, cân nhắc **group split** theo cá nhân, hộ gia đình, tổ chức hoặc thực thể liên quan.
-- Nếu có bản sao/biến thể rất gần nhau, cần deduplicate hoặc group theo nguồn gốc trước khi chia.
-- Nếu dữ liệu nhỏ hoặc nhãn mất cân bằng, dùng chiến lược đánh giá phù hợp và ghi rõ bất định thay vì tối ưu score bằng cách làm rò rỉ.
+- If predicting the future, consider a **time-based split**: train on earlier periods, validation/test on later periods.
+- If generalizing to new users, consider a **group split** by individual, household, organization, or related entity.
+- If near-identical copies/variants exist, deduplicate or group by origin prior to splitting.
+- If data is small or labels imbalanced, use appropriate evaluation strategies and document uncertainty rather than optimizing scores via leakage.
 
-Chia tập theo người dùng có thể giảm leakage thống kê nhưng không tự giải quyết quyền riêng tư. Tập test vẫn chứa dữ liệu cá nhân, cần quyền truy cập, mục đích, retention và biện pháp xóa phù hợp.
+Splitting by user reduces statistical leakage but does not resolve privacy by itself. The test set still contains personal data requiring appropriate access controls, purpose, retention, and deletion measures.
 
-## 4. Preprocessing và feature engineering: fit ở đâu?
+## 4. Preprocessing and Feature Engineering: Where to Fit?
 
-Một lỗi phổ biến là tính toán thống kê toàn bộ dữ liệu trước khi tách train/test:
+A common mistake is computing statistics across the whole dataset before splitting train/test:
 
 ~~~python
-# KHÔNG AN TOÀN cho đánh giá độc lập:
+# UNSAFE for independent evaluation:
 scaler.fit(X_all)
 X_all_scaled = scaler.transform(X_all)
 X_train, X_test = split(X_all_scaled)
 ~~~
 
-Ở đây scaler đã nhìn thấy phân phối của test. Cách đúng là đưa bước preprocessing vào pipeline và **fit chỉ trên train**, sau đó transform validation/test bằng các tham số đã học:
+Here the scaler has seen the test distribution. The right approach is placing preprocessing inside a pipeline and **fitting only on train**, then transforming validation/test using learned parameters:
 
 ~~~python
 from sklearn.compose import ColumnTransformer
@@ -152,179 +152,179 @@ model.fit(X_train, y_train)
 score = model.score(X_test, y_test)
 ~~~
 
-Ví dụ chỉ minh họa **ngăn thống kê preprocessing của test đi vào train**. Cách chia ngẫu nhiên và \`stratify\` không phù hợp với mọi bài toán, nhất là dữ liệu theo thời gian hoặc nhiều bản ghi trên một người. Cần chọn group/time split theo mục tiêu đánh giá.
+This example illustrates **preventing test preprocessing statistics from entering training**. Random splitting and `stratify` do not fit every problem, especially time-series data or multiple records per person. Select group/time splits aligned with the evaluation objective.
 
-### Các bước thường bị bỏ ngoài pipeline
+### Steps Often Left Outside the Pipeline
 
-- Imputation, scaling, normalization và encoding.
-- Feature selection, dimensionality reduction và dictionary learning.
-- Target encoding, frequency encoding và tính thống kê theo thực thể.
-- Oversampling/undersampling, SMOTE và augmentation.
-- Lựa chọn ngưỡng, calibrate xác suất và chọn hyperparameter.
-- Chọn vocabulary, tokenizer, embedding hoặc từ điển từ toàn bộ corpus.
+- Imputation, scaling, normalization, and encoding.
+- Feature selection, dimensionality reduction, and dictionary learning.
+- Target encoding, frequency encoding, and entity-level statistics.
+- Oversampling/undersampling, SMOTE, and augmentation.
+- Threshold selection, probability calibration, and hyperparameter tuning.
+- Building vocabularies, tokenizers, embeddings, or dictionaries from the entire corpus.
 
-Các thao tác có tham số học từ dữ liệu phải được fit trên phần huấn luyện tương ứng trong từng fold. Với cross-validation, preprocessing phải được lặp lại bên trong mỗi fold, không fit một lần trên toàn bộ dữ liệu trước CV.
+Operations with parameters learned from data must be fit on the corresponding training portion within each fold. With cross-validation, preprocessing must repeat inside every fold—not fit once on the full dataset before CV.
 
-### Target encoding cần cẩn trọng
+### Care with Target Encoding
 
-Nếu tính tỷ lệ chuyển đổi trung bình của từng mã khách hàng bằng toàn bộ dữ liệu rồi đưa vào train, nhãn của test có thể ảnh hưởng feature. Cần dùng out-of-fold encoding hoặc phương án smoothing phù hợp và chỉ sử dụng thông tin sẵn có tại prediction time.
+Computing average conversion rates per customer ID across all data before feeding training lets test labels influence features. Use out-of-fold encoding or appropriate smoothing, and rely strictly on information available at prediction time.
 
-## 5. Rủi ro privacy trong data preparation
+## 5. Privacy Risks in Data Preparation
 
-Leakage thống kê thường làm kết quả mô hình sai; data preparation còn có thể tạo đường rò rỉ dữ liệu cá nhân trực tiếp:
+Statistical leakage distorts model results; data preparation can also create direct personal data leakage paths:
 
-### 5.1. Join quá rộng
+### 5.1. Overly Broad Joins
 
-Nhóm ML join dữ liệu sự kiện với CRM để tạo feature. Bảng CRM có email, số điện thoại và địa chỉ nhưng mô hình chỉ cần nhóm khách hàng. Nếu query lấy \`SELECT *\`, toàn bộ trường có thể đi vào staging, notebook, cache hoặc snapshot.
+An ML team joins event data with CRM tables to engineer features. The CRM table contains email, phone number, and address, though the model only needs customer tier. If the query runs `SELECT *`, every field can enter staging, notebooks, caches, or snapshots.
 
-**Kiểm soát:** projection allowlist, data contract, quyền theo cột, view giới hạn, kiểm tra schema và từ chối trường không nằm trong danh sách được phê duyệt.
+**Controls:** projection allowlists, data contracts, column-level permissions, restricted views, schema validation, and rejecting unapproved fields.
 
-### 5.2. Copy dữ liệu sang notebook và staging
+### 5.2. Copying Data to Notebooks and Staging
 
-Một analyst tải CSV production về máy cá nhân để thử vài thuật toán, sau đó chia sẻ notebook cho đồng nghiệp. File và output cell có thể giữ dữ liệu lâu hơn dataset chính.
+An analyst downloads production CSVs to a local machine to test algorithms, then shares the notebook with colleagues. Local files and cell outputs may retain data longer than the primary dataset.
 
-**Kiểm soát:** môi trường phân tích được quản lý, workspace cách ly, dữ liệu giả/pseudonymized phù hợp, cấm export theo mặc định, thời hạn tự xóa và kiểm soát chia sẻ.
+**Controls:** managed analytics environments, isolated workspaces, appropriate synthetic/pseudonymized data, export disabled by default, auto-expiration limits, and sharing controls.
 
-### 5.3. Gán nhãn có nội dung nhạy cảm
+### 5.3. Labeling Containing Sensitive Content
 
-Người gán nhãn có thể nhìn thấy dữ liệu sức khỏe, trẻ em hoặc văn bản riêng tư. Việc chia dữ liệu cho vendor gán nhãn tạo thêm một bên nhận và có thể lưu ảnh chụp, bản tải hoặc lịch sử thao tác.
+Labelers may view health, children's, or private text data. Sending data to labeling vendors creates another recipient and may retain screenshots, downloads, or action logs.
 
-**Kiểm soát:** giảm trường, mask nội dung không cần, giới hạn mẫu, phân quyền và đào tạo; đánh giá vendor, nhà thầu phụ, nơi xử lý, retention và quy trình xóa.
+**Controls:** field minimization, masking unneeded content, sample limits, access control, and training; assess vendors, subcontractors, processing locations, retention, and deletion processes.
 
-### 5.4. Dữ liệu phát sinh trong xử lý
+### 5.4. Data Generated During Processing
 
-Các trường dẫn xuất như risk score, embedding, segmentation, label và nhóm hành vi vẫn có thể phản ánh hoặc cho phép suy luận về cá nhân. Việc thay ID bằng mã ngẫu nhiên không tự làm các trường này vô danh.
+Derived fields such as risk scores, embeddings, segmentations, labels, and behavioral clusters can still reflect or enable inference about individuals. Replacing IDs with random codes does not automatically anonymize these fields.
 
-## 6. Leakage qua logs, experiment tracker và model artifacts
+## 6. Leakage Through Logs, Experiment Trackers, and Model Artifacts
 
-### 6.1. Logs và tracing
+### 6.1. Logs and Tracing
 
-Các thư viện huấn luyện thường ghi tham số, metric, ví dụ input/output, exception và đường dẫn file. Debug code có thể in cả batch dữ liệu hoặc nội dung prompt. Một log có thể được nhân bản sang nhiều hệ thống observability với chính sách retention khác nhau.
+Training libraries often log parameters, metrics, sample inputs/outputs, exceptions, and file paths. Debug code may print entire data batches or prompt contents. A single log can replicate across multiple observability systems with differing retention policies.
 
-Không nên:
+Avoid:
 
-- Log nguyên row dữ liệu, prompt, response hoặc nhãn nhạy cảm.
-- Đưa access token, API key, signed URL hoặc thông tin định danh vào experiment metadata.
-- Ghi raw request/response vào trace dùng chung.
-- Upload notebook chứa output thật lên issue tracker hoặc hệ thống tài liệu mở quyền.
+- Logging raw data rows, prompts, responses, or sensitive labels.
+- Putting access tokens, API keys, signed URLs, or identifiers into experiment metadata.
+- Writing raw requests/responses into shared traces.
+- Uploading notebooks containing real outputs to issue trackers or open documentation systems.
 
-Nên dùng mã tham chiếu giả, metric tổng hợp, schema allowlist, lọc trường nhạy cảm trước khi ghi và phân quyền/TTL riêng cho experiment tracker.
+Instead use pseudonymous references, aggregated metrics, schema allowlists, pre-write sensitive field filtering, and dedicated permissions/TTLs for experiment trackers.
 
-### 6.2. Checkpoint và model artifact
+### 6.2. Checkpoints and Model Artifacts
 
-Model file có thể bao gồm nhiều thứ hơn trọng số: optimizer state, scheduler, vocabulary, embedding table, metadata, sample hoặc config. Một số định dạng serialize đối tượng phức tạp có thể kéo theo mã thực thi khi tải không an toàn. Chỉ tải artifact từ nguồn tin cậy, kiểm tra chữ ký/hash và dùng định dạng an toàn phù hợp hệ sinh thái.
+Model files can contain more than weights: optimizer states, schedulers, vocabularies, embedding tables, metadata, samples, or configs. Some complex object serialization formats can execute arbitrary code if loaded unsafely. Load artifacts only from trusted sources, verify signatures/hashes, and use safe formats suited to the ecosystem.
 
-Việc chia sẻ model artifact nội bộ hoặc công khai phải được đánh giá dựa trên:
+Sharing model artifacts internally or publicly must be evaluated based on:
 
-- Mô hình được huấn luyện từ loại dữ liệu nào và theo mục đích nào?
-- Có nguy cơ ghi nhớ hoặc tiết lộ ví dụ hiếm/nhạy cảm không?
-- Artifact có metadata, vocabulary, sample, ID hoặc đường dẫn nội bộ không?
-- Người nhận có quyền, hợp đồng và mục đích phù hợp không?
-- Có yêu cầu hạn chế phân phối, xóa hoặc thu hồi phiên bản không?
+- What types of data and for what purposes was the model trained?
+- Is there a risk of memorizing or disclosing rare/sensitive examples?
+- Do artifacts contain metadata, vocabularies, samples, IDs, or internal paths?
+- Do recipients have appropriate permissions, contracts, and purposes?
+- Are there distribution restrictions, deletion, or version revocation requirements?
 
-### 6.3. Embedding và vector database
+### 6.3. Embeddings and Vector Databases
 
-Embedding thường không phải dữ liệu đọc hiểu trực tiếp như văn bản gốc, nhưng không được mặc định coi là anonymous. Embedding có thể hỗ trợ khôi phục đặc điểm/ngữ nghĩa, liên kết với tài liệu nguồn hoặc làm lộ qua truy vấn và kết hợp metadata. Cần kiểm soát truy cập, mục đích truy xuất, nguồn gốc document, xóa vector khi tài liệu hết hạn và đánh giá khả năng tái dựng phù hợp với mô hình sử dụng.
+Embeddings are generally not human-readable like raw text, yet must not be assumed anonymous by default. Embeddings can aid reconstruction of features/semantics, link to source documents, or leak via queries and metadata combinations. Control access, retrieval purpose, document provenance, vector deletion upon source expiry, and evaluate reconstructability suited to the deployment model.
 
-## 7. Leakage qua mô hình: các kiểu tấn công suy luận
+## 7. Model-Mediated Leakage: Inference Attack Types
 
-### 7.1. Membership inference
+### 7.1. Membership Inference
 
-Kẻ tấn công muốn biết một bản ghi cụ thể có nằm trong tập huấn luyện hay không. Họ có thể quan sát confidence, logits, loss hoặc phản hồi từ API nếu hệ thống cung cấp quá nhiều chi tiết. Mô hình ghi nhớ quá mức hoặc được huấn luyện trên dữ liệu hiếm có thể tạo tín hiệu phân biệt giữa mẫu đã thấy và chưa thấy.
+An attacker wants to know whether a specific record was included in the training set. They may observe confidence scores, logits, loss, or API responses if the system reveals excessive detail. Overfitted models or models trained on rare data can exhibit distinguishable signals between seen and unseen samples.
 
-**Tác động:** xác nhận một người từng sử dụng dịch vụ, có tình trạng hoặc thuộc nhóm dữ liệu nhạy cảm, dù tổ chức không trực tiếp công bố tập huấn luyện.
+**Impact:** confirms a person used a service, had a condition, or belonged to a sensitive dataset, even if the organization never directly published the training set.
 
-### 7.2. Model inversion / attribute inference
+### 7.2. Model Inversion / Attribute Inference
 
-Kẻ tấn công cố suy luận thông tin thuộc tính hoặc tái dựng một phần đặc điểm của dữ liệu huấn luyện từ đầu ra mô hình, đặc biệt khi có truy vấn lặp lại hoặc kiến thức phụ trợ. Kết quả không phải lúc nào cũng khôi phục chính xác bản ghi, nhưng có thể làm lộ thuộc tính riêng tư.
+An attacker attempts to infer attribute values or partially reconstruct features of training data from model outputs, especially with repeated queries or auxiliary knowledge. Results do not always reconstruct exact records, yet can expose private attributes.
 
-### 7.3. Training data extraction / memorization
+### 7.3. Training Data Extraction / Memorization
 
-Mô hình có thể ghi nhớ một số chuỗi hiếm, dữ liệu lặp lại hoặc ví dụ được nhấn mạnh trong quá trình huấn luyện. Trong một số điều kiện, đầu ra được truy vấn có thể tiết lộ chuỗi đã học. Rủi ro tăng khi dữ liệu huấn luyện chứa bí mật, nội dung tự do hoặc thông tin định danh nguyên văn.
+Models can memorize rare sequences, repeated records, or emphasized training examples. Under certain conditions, queried outputs can expose learned sequences. Risk rises when training data contains secrets, free text, or verbatim identifiers.
 
-### 7.4. Prompt/data leakage trong hệ thống RAG
+### 7.4. Prompt/Data Leakage in RAG Systems
 
-Một hệ thống retrieval-augmented generation (RAG) có thể trả tài liệu mà người dùng không được quyền xem nếu:
+A retrieval-augmented generation (RAG) system may return documents a user is unauthorized to view if:
 
-- Vector search không áp filter theo tenant/quyền trước khi retrieval.
-- Prompt chứa tài liệu của nhiều người dùng nhưng không phân tách context.
-- Cache response được dùng chung sai phạm vi.
-- Model được yêu cầu tóm tắt kết quả tìm kiếm mà service đã truy xuất quá quyền.
-- Log lưu prompt, retrieved chunks hoặc response có thông tin cá nhân.
+- Vector search lacks tenant/permission filtering prior to retrieval.
+- Prompts contain documents from multiple users without context isolation.
+- Response caches are shared across improper scopes.
+- The model is asked to summarize search results over-fetched by the service.
+- Logs record prompts, retrieved chunks, or responses containing personal info.
 
-**Quyền phải được kiểm tra tại nơi truy xuất dữ liệu**, không chỉ yêu cầu mô hình “đừng tiết lộ”. Guardrail trong prompt không thay thế authorization, tenant isolation và kiểm soát retrieval.
+**Permissions must be enforced at data retrieval**, rather than simply instructing the model "do not disclose". Prompt guardrails do not replace authorization, tenant isolation, and retrieval controls.
 
-| Kiểu leakage | Tài sản có nguy cơ | Kiểm soát chính |
+| Leakage Type | Asset at Risk | Primary Controls |
 | --- | --- | --- |
-| Membership inference | Việc một người xuất hiện trong tập train | Giảm ghi nhớ, hạn chế API output, differential privacy khi phù hợp |
-| Model inversion | Thuộc tính hoặc đặc điểm cá nhân | Giảm dữ liệu nhạy cảm, giới hạn truy vấn, đánh giá tấn công |
-| Data extraction | Ví dụ đã ghi nhớ hoặc bí mật | Loại secret/PII khỏi corpus, dedup, kiểm thử trích xuất |
-| RAG retrieval leakage | Tài liệu người dùng/tenant khác | Authorization trước retrieval, filter metadata, test cross-tenant |
-| Artifact leakage | Checkpoint, metadata, vocabulary, sample | Artifact scanning, signed registry, quyền và retention |
+| Membership inference | Whether a person appeared in training | Reduce memorization, restrict API outputs, differential privacy where suitable |
+| Model inversion | Personal attributes or traits | Minimize sensitive data, query limits, attack evaluation |
+| Data extraction | Memorized examples or secrets | Strip secrets/PII from corpus, deduplication, extraction testing |
+| RAG retrieval leakage | Other users'/tenants' documents | Pre-retrieval authorization, metadata filtering, cross-tenant tests |
+| Artifact leakage | Checkpoints, metadata, vocabulary, samples | Artifact scanning, signed registry, permissions, and retention |
 
-## 8. Biện pháp giảm rủi ro theo từng giai đoạn
+## 8. Stage-by-Stage Risk-Mitigation Controls
 
-| Giai đoạn | Kiểm soát | Bằng chứng xác minh |
+| Stage | Controls | Verification Evidence |
 | --- | --- | --- |
-| Intake | Mục đích, nguồn, căn cứ, data contract, trường được phép | Data inventory, schema approval |
-| Staging | Phân vùng quyền, mã hóa, TTL, cấm export không duyệt | IAM/config scan, access test |
-| Preparation | Tách train/test đúng mục tiêu, preprocessing trong pipeline | Split report, code review, reproducible experiment |
-| Feature store | Field-level access, scope theo tenant/mục đích | Policy tests, query audit |
-| Training | Workspace cách ly, hạn chế log, dữ liệu tối thiểu | Training config, log scan, access records |
-| Evaluation | Test độc lập, chống trùng lặp, đánh giá leakage | Dataset lineage, leakage test report |
-| Artifact | Scan metadata, kiểm tra model memorization/extraction, ký artifact | Registry report, artifact hash, approval |
-| Deployment | API authorization, rate limit, giới hạn output | Red-team/test report, policy config |
-| Monitoring | Theo dõi truy vấn bất thường, output, drift và log privacy | Alert drill, monitoring dashboard |
-| End-of-life | Xóa dữ liệu, checkpoint, cache, vector, backup theo phạm vi | Deletion evidence, post-restore check |
+| Intake | Purpose, source, basis, data contract, allowed fields | Data inventory, schema approval |
+| Staging | Permission partitioning, encryption, TTL, disable unapproved export | IAM/config scans, access tests |
+| Preparation | Goal-aligned train/test split, preprocessing inside pipeline | Split report, code review, reproducible experiments |
+| Feature store | Field-level access, tenant/purpose scoping | Policy tests, query audits |
+| Training | Isolated workspace, restricted logs, minimized data | Training config, log scans, access records |
+| Evaluation | Independent testing, deduplication, leakage assessment | Dataset lineage, leakage test reports |
+| Artifact | Scan metadata, test model memorization/extraction, sign artifacts | Registry reports, artifact hashes, approvals |
+| Deployment | API authorization, rate limits, output restrictions | Red-team/test reports, policy configs |
+| Monitoring | Monitor anomalous queries, outputs, drift, and privacy logs | Alert drills, monitoring dashboards |
+| End-of-life | Delete data, checkpoints, caches, vectors, backups per scope | Deletion evidence, post-restore checks |
 
-Không có một biện pháp duy nhất ngăn tất cả leakage. Ví dụ mã hóa bảo vệ dữ liệu lưu trữ nhưng không ngăn người có quyền giải mã xuất cả tập; differential privacy có thể giảm một số rủi ro suy luận trong thiết lập phù hợp nhưng không sửa lỗi phân quyền, log lộ PII hoặc bucket công khai.
+No single measure prevents all leakage. For example, encryption protects data at rest but does not stop an authorized user from exporting the entire dataset; differential privacy may mitigate some inference risks in suitable setups without fixing broken access controls, PII-leaking logs, or public buckets.
 
-## 9. Kỹ thuật privacy-preserving ML và giới hạn
+## 9. Privacy-Preserving ML Techniques and Limits
 
-### 9.1. Data minimization và de-identification
+### 9.1. Data Minimization and De-identification
 
-Trước khi huấn luyện, xem có thể bỏ định danh trực tiếp, thay bằng mã giả, giảm độ chính xác thời gian/vị trí, gộp nhóm hoặc chỉ giữ feature cần thiết không. Pseudonymization giảm mức lộ trực tiếp nhưng dữ liệu vẫn có thể liên kết lại qua bảng ánh xạ hoặc feature hiếm. Cần tách khóa/lookup, giới hạn người truy cập và đặt hạn lưu.
+Before training, evaluate removing direct identifiers, substituting pseudonyms, coarsening time/location precision, binning, or keeping only essential features. Pseudonymization reduces direct exposure, yet data remains linkable via mapping tables or rare features. Separate keys/lookups, restrict access, and enforce retention limits.
 
-**De-identification không phải một phép biến đổi đơn lẻ.** Cần xét khả năng kết hợp với dữ liệu khác, quy mô nhóm, tính hiếm và bối cảnh người nhận.
+**De-identification is not a single transformation.** Consider combinability with other data, group sizes, rarity, and recipient context.
 
-### 9.2. Differential privacy (DP)
+### 9.2. Differential Privacy (DP)
 
-Differential privacy là một khuôn khổ toán học giới hạn mức độ mà kết quả tính toán có thể thay đổi khi thêm hoặc bỏ đóng góp của một cá nhân (hoặc đơn vị dữ liệu được định nghĩa). Trong học máy, DP-SGD thường sử dụng clipping gradient và noise để giới hạn ảnh hưởng của từng ví dụ/đơn vị trong quá trình huấn luyện.
+Differential privacy is a mathematical framework bounding how much a computation's output can change when adding or removing an individual's (or defined data unit's) contribution. In ML, DP-SGD typically uses gradient clipping and noise to bound per-example/per-unit influence during training.
 
-Các tham số như \(\varepsilon\) và \(\delta\) cần được quản lý như **privacy budget**; lựa chọn nhỏ hơn thường mang lại bảo đảm mạnh hơn nhưng có thể ảnh hưởng utility. Đơn vị bảo vệ (record, user, household), sampling, composition qua nhiều lần huấn luyện và cách báo cáo phải được nêu rõ.
+Parameters such as \(\varepsilon\) and \(\delta\) must be managed as a **privacy budget**; smaller choices generally yield stronger guarantees while potentially impacting utility. The protection unit (record, user, household), sampling, composition across runs, and reporting method must be explicitly stated.
 
-DP **không tự giải quyết**:
+DP **does not automatically solve**:
 
-- Quyền xử lý dữ liệu gốc trước khi đưa vào thuật toán;
-- Truy cập trái phép vào staging, notebook, log hoặc checkpoint;
-- Data leakage giữa train/test;
-- Sai mục đích, chia sẻ vendor hoặc retention;
-- Rò rỉ qua metadata, prompt, cache hoặc dữ liệu không nằm trong cơ chế DP.
+- Raw data processing rights prior to entering the algorithm;
+- Unauthorized access to staging, notebooks, logs, or checkpoints;
+- Data leakage between train/test;
+- Misuse of purpose, vendor sharing, or retention;
+- Leakage via metadata, prompts, caches, or data outside the DP mechanism.
 
-### 9.3. Federated learning và secure aggregation
+### 9.3. Federated Learning and Secure Aggregation
 
-Federated learning chuyển một phần quá trình huấn luyện tới thiết bị hoặc đơn vị giữ dữ liệu; dữ liệu thô có thể không tập trung ở máy chủ. Tuy nhiên, gradient/update vẫn có thể chứa thông tin có thể suy luận hoặc bị tấn công. Secure aggregation và DP có thể bổ sung biện pháp bảo vệ, nhưng phải xét threat model, số lượng participant, collusion, thiết bị bị kiểm soát và logging.
+Federated learning shifts part of training to devices or data-holding entities; raw data need not be centralized on servers. However, gradients/updates can still carry inferable or attackable information. Secure aggregation and DP can add safeguards, but threat models, participant counts, collusion, compromised devices, and logging must still be assessed.
 
-Không nên kết luận “dữ liệu không rời thiết bị” đồng nghĩa “không có rủi ro leakage”. Cần đánh giá thông tin thực tế được truyền và lưu ở server.
+Do not equate "data never leaves the device" with "zero leakage risk". Assess what information is actually transmitted and stored server-side.
 
-### 9.4. Synthetic data
+### 9.4. Synthetic Data
 
-Dữ liệu tổng hợp có thể giảm việc dùng bản ghi thật trong test hoặc demo, nhưng mô hình tạo synthetic data vẫn có thể ghi nhớ ví dụ nguồn hoặc tạo ra bản ghi gần giống cá nhân thật. Cần kiểm tra disclosure/nearest-neighbor, bảo đảm nguồn dữ liệu tạo ra có căn cứ và không tuyên bố synthetic đồng nghĩa anonymous nếu chưa đánh giá.
+Synthetic data can reduce real record usage in tests or demos, yet generative models can still memorize source examples or produce records closely resembling real individuals. Run disclosure/nearest-neighbor checks, ensure lawful bases for source data, and avoid claiming synthetic equals anonymous without evaluation.
 
-## 10. Kiểm thử leakage trong pipeline
+## 10. Testing Leakage in Pipelines
 
-Một bộ kiểm thử nên bao gồm cả **leakage thống kê** lẫn **leakage quyền riêng tư**.
+A test suite should cover both **statistical leakage** and **privacy leakage**.
 
-### 10.1. Kiểm thử tập dữ liệu
+### 10.1. Dataset Tests
 
-- Kiểm tra ID hoặc nhóm thực thể giao nhau giữa train/validation/test theo split policy.
-- Kiểm tra exact duplicate và near-duplicate.
-- Kiểm tra feature timestamp có sau prediction time không.
-- Kiểm tra nhãn hoặc proxy của nhãn bị đưa vào feature.
-- Xác minh thống kê preprocessing chỉ fit trên train/fold.
-- Kiểm tra feature selection, target encoding và augmentation nằm trong cross-validation đúng cách.
+- Verify IDs or entity groups do not overlap across train/validation/test per split policy.
+- Check exact duplicates and near-duplicates.
+- Check whether feature timestamps occur after prediction time.
+- Check whether labels or label proxies entered features.
+- Verify preprocessing statistics are fit solely on train/fold.
+- Confirm feature selection, target encoding, and augmentation sit properly inside cross-validation.
 
-Ví dụ kiểm tra ID giao nhau:
+Example overlap check:
 
 ~~~python
 def assert_disjoint(train_ids, validation_ids, test_ids):
@@ -336,34 +336,34 @@ def assert_disjoint(train_ids, validation_ids, test_ids):
     assert validation.isdisjoint(test), "validation/test overlap"
 ~~~
 
-Hàm này chỉ kiểm tra ID **được chọn làm grouping key**. Nó không phát hiện near-duplicate, nhiều ID cùng một người hoặc leakage qua thời gian nếu grouping key không đúng.
+This function checks only the ID **selected as the grouping key**. It will not catch near-duplicates, multiple IDs belonging to one person, or temporal leakage if the grouping key is inappropriate.
 
-### 10.2. Kiểm thử log và artifact
+### 10.2. Log and Artifact Tests
 
-1. Tạo fixture giả chứa marker duy nhất như \`SYNTH-PRIVATE-MARKER-42\`.
-2. Chạy pipeline qua ingestion, training, exception, retry và monitoring.
-3. Quét các log sink, experiment tracker, artifact metadata, CI output và object storage trong phạm vi được phép.
-4. Nếu marker xuất hiện ngoài vị trí được duyệt, ghi finding và hạn chế sao chép payload vào ticket.
-5. Sửa allowlist/redaction và chạy lại trên cùng fixture.
+1. Create synthetic fixtures with unique markers like `SYNTH-PRIVATE-MARKER-42`.
+2. Run pipelines through ingestion, training, exceptions, retries, and monitoring.
+3. Scan log sinks, experiment trackers, artifact metadata, CI outputs, and object storage within authorized scope.
+4. If the marker appears outside approved locations, log a finding and avoid copying payloads into tickets.
+5. Fix allowlists/redaction and re-run against the same fixture.
 
-Không dùng marker là thông tin bí mật thật. Kết quả scan chỉ chứng minh phạm vi và môi trường đã quét; nó không đảm bảo các hệ thống bên ngoài hoặc bản sao không được kiểm kê cũng sạch.
+Never use real secrets as markers. Scan results prove cleanliness only for the scanned scope and environment; they do not guarantee external systems or uninventoried copies are clean.
 
-### 10.3. Kiểm thử model privacy
+### 10.3. Model Privacy Tests
 
-- Membership inference audit trên tập kiểm tra phù hợp và baseline rõ ràng.
-- Canary/secret extraction test bằng dữ liệu tổng hợp, không nhúng bí mật thật vào model.
-- Đánh giá khả năng tái dựng hoặc suy luận thuộc tính trong bối cảnh threat model.
-- Kiểm tra API có trả confidence/logits/top-k quá mức nhu cầu không.
-- Thử prompt injection và retrieval authorization trong RAG.
-- Đánh giá output caching, tenant boundary và rate limiting.
+- Membership inference audits on suitable test sets with clear baselines.
+- Canary/secret extraction tests using synthetic data without embedding real secrets into models.
+- Evaluating reconstruction or attribute inference under the threat model.
+- Checking whether APIs return confidence/logits/top-k beyond operational need.
+- Testing prompt injection and retrieval authorization in RAG.
+- Assessing output caching, tenant boundaries, and rate limiting.
 
-Kết quả của một cuộc tấn công thử nghiệm không nên được khái quát vượt khỏi mô hình, phiên bản, tập dữ liệu và quyền truy vấn đã dùng. Ghi rõ attacker capability, access level, query budget và giới hạn.
+Test attack results should not be generalized beyond the tested model, version, dataset, and query permissions. Document attacker capabilities, access levels, query budgets, and limitations.
 
-## 11. Ví dụ kiểm soát pipeline bằng code và cấu hình
+## 11. Examples of Pipeline Controls in Code and Configuration
 
-### 11.1. Schema allowlist trước khi huấn luyện
+### 11.1. Pre-Training Schema Allowlist
 
-Không truyền toàn bộ bảng người dùng vào notebook. Xây dựng một feature view chỉ gồm các trường đã được phê duyệt:
+Do not load entire user tables into notebooks. Construct a feature view containing only approved fields:
 
 ~~~python
 APPROVED_FEATURES = [
@@ -381,7 +381,7 @@ def select_training_features(frame):
         "email", "phone", "identity_number", "full_name",
         "message_body", "precise_location"
     }.intersection(frame.columns)
-    # Đây là guard bổ sung; contract vẫn cần kiểm tra schema đầy đủ.
+    # Additional guard; full schema validation is still needed at contract level.
     if unexpected_sensitive:
         raise ValueError(
             "Sensitive columns present in source; review data contract"
@@ -389,9 +389,9 @@ def select_training_features(frame):
     return frame.loc[:, APPROVED_FEATURES].copy()
 ~~~
 
-Ví dụ trên cố ý thất bại khi các cột nhạy cảm xuất hiện ở DataFrame đầu vào, để nhóm phải rà soát. Ở kiến trúc lớn, tốt hơn là truy vấn projection ngay từ nguồn và kiểm soát quyền theo cột; việc cột đã tải vào memory rồi mới bỏ đi không xóa rủi ro ở tầng ingestion.
+This example intentionally fails when sensitive columns appear in the input DataFrame, forcing a review. In larger architectures, projecting columns directly at the source and enforcing column-level permissions is preferable; loading columns into memory before dropping them does not remove ingestion-layer risks.
 
-### 11.2. Chia tập theo thời gian
+### 11.2. Time-Based Splitting
 
 ~~~python
 import pandas as pd
@@ -407,9 +407,9 @@ def temporal_split(data, timestamp_col, train_end, valid_end):
     return train, validation, test
 ~~~
 
-Đây là ví dụ khung. Phải chọn mốc dựa trên prediction horizon, label window, delay của nhãn và nguồn phát sinh feature. Nếu nhãn được quan sát trong 30 ngày tiếp theo, cần tránh dùng dữ liệu trong cửa sổ đó làm feature trước thời điểm dự đoán.
+This is a skeletal example. Cutoffs must be chosen based on prediction horizon, label window, label delay, and feature generation timing. If labels are observed over the next 30 days, avoid using data from within that window as pre-prediction features.
 
-### 11.3. Metadata lineage cho dataset
+### 11.3. Dataset Lineage Metadata
 
 ~~~yaml
 datasetId: "customer-churn-train-v4"
@@ -433,198 +433,198 @@ ownerRole: "ml-data-owner"
 reviewStatus: "approved"
 ~~~
 
-Mọi giá trị YAML là minh họa. Dataset lineage nên ghi phiên bản schema, nguồn, mục đích, chính sách chia tập, owner và hạn lưu. Tránh đặt tên người, email, ID thực hoặc nội dung mẫu vào metadata rộng quyền.
+All YAML values are illustrative. Dataset lineage should record schema version, sources, purpose, split policy, owner, and retention limit. Avoid placing real names, emails, IDs, or sample content into broadly readable metadata.
 
-### 11.4. Điều kiện release model
+### 11.4. Model Release Gates
 
-Một model artifact chỉ nên được phát hành sau khi:
+A model artifact should only be released after:
 
-- Dataset và mục đích được phê duyệt;
-- Split/preprocessing được kiểm tra leakage;
-- Artifact, checkpoint và metadata được scan;
-- Privacy attack evaluation hoàn thành theo threat model;
-- API inference có phân quyền, giới hạn output và log allowlist;
-- Retention/xóa dữ liệu và quy trình cập nhật/thu hồi mô hình được xác định;
-- Các rủi ro tồn dư đã được người có thẩm quyền chấp thuận theo quy trình.
+- Datasets and purposes are approved;
+- Splits/preprocessing are verified against leakage;
+- Artifacts, checkpoints, and metadata are scanned;
+- Privacy attack evaluation is completed per threat model;
+- Inference APIs enforce authorization, output limits, and log allowlists;
+- Retention/deletion and model update/revocation procedures are defined;
+- Residual risks are accepted by authorized decision makers per process.
 
-## 12. Quản lý dữ liệu cá nhân trong vòng đời model
+## 12. Managing Personal Data Across the Model Lifecycle
 
-Một pipeline có thể có căn cứ xử lý dữ liệu để xây dựng tính năng nhưng không mặc nhiên được dùng dữ liệu cho mọi mô hình, mọi mục đích hoặc mọi lần huấn luyện tiếp theo.
+A pipeline may have a lawful basis to process data for building a feature without automatically holding rights to use that data for every model, purpose, or subsequent training run.
 
-### 12.1. Mục đích và căn cứ
+### 12.1. Purpose and Legal Basis
 
-Mỗi tập dữ liệu cần trả lời:
+Each dataset must answer:
 
-- Dùng để huấn luyện, validation, test, đánh giá fairness hay giám sát production?
-- Nguồn đã được thông báo về mục đích phù hợp chưa?
-- Có thay đổi từ mục đích ban đầu sang mục đích ML mới không?
-- Có cần dữ liệu nhạy cảm, dữ liệu trẻ em hoặc dữ liệu suy luận không?
-- Có điều kiện sử dụng, giới hạn chia sẻ hoặc hạn chế chuyển tiếp từ nguồn không?
+- Is it used for training, validation, testing, fairness evaluation, or production monitoring?
+- Have data subjects/sources been appropriately informed of the purpose?
+- Is there a shift from the original purpose to a new ML purpose?
+- Are sensitive data, children's data, or inferred data required?
+- Are there usage conditions, sharing limits, or onward transfer restrictions from the source?
 
-Không coi dữ liệu công khai là tự do sử dụng không giới hạn. Việc thu thập từ website, dữ liệu do đối tác cung cấp hoặc dữ liệu đã pseudonymize đều cần đánh giá mục đích, căn cứ, quyền và điều khoản liên quan.
+Do not treat public data as free for unlimited use. Website scraping, partner-supplied data, or pseudonymized data all require assessing purpose, legal basis, rights, and relevant terms.
 
-### 12.2. Data subject rights trong ML
+### 12.2. Data Subject Rights in ML
 
-Yêu cầu truy cập, sửa, xóa, hạn chế hoặc phản đối xử lý có thể tác động tới:
+Requests for access, rectification, deletion, restriction, or objection to processing may affect:
 
-- Bản ghi nguồn và bảng liên kết;
-- Feature store, derived features, label và snapshot;
-- Tập huấn luyện đang lưu;
-- Bản sao trong experiment, notebook và artifact;
-- Model checkpoint và model đã triển khai;
-- Vector store, cache và dữ liệu RAG;
-- Bản sao tại vendor và hệ thống backup.
+- Source records and join tables;
+- Feature stores, derived features, labels, and snapshots;
+- Stored training sets;
+- Copies in experiments, notebooks, and artifacts;
+- Model checkpoints and deployed models;
+- Vector stores, caches, and RAG data;
+- Vendor copies and backup systems.
 
-**Xóa bản ghi nguồn không tự động xóa ảnh hưởng của nó khỏi mô hình.** Khả năng thực hiện unlearning, huấn luyện lại, loại bỏ ví dụ khỏi pipeline hoặc áp dụng ngoại lệ phụ thuộc quy định, thiết kế, mức tác động và tính khả thi. Tổ chức phải xác định quy trình, bằng chứng, thời hạn và thông tin phản hồi phù hợp; không hứa rằng bất kỳ model nào cũng có thể xóa chính xác một người khỏi trọng số chỉ bằng một câu lệnh.
+**Deleting a source record does not automatically erase its influence from a model.** Feasibility and requirement for unlearning, retraining, pipeline exclusion, or applying exceptions depend on law, design, impact level, and technical viability. Organizations must define workflows, evidence, timelines, and appropriate responses; never promise that any model can surgically remove a person from weights via a single command.
 
-### 12.3. Retention và model lifecycle
+### 12.3. Retention and Model Lifecycle
 
-Hãy xác định thời hạn riêng cho:
+Define separate retention limits for:
 
-| Tài sản | Ví dụ quyết định retention |
+| Asset | Example Retention Decisions |
 | --- | --- |
-| Raw source data | Giữ theo mục đích nguồn và nghĩa vụ áp dụng |
-| Prepared dataset | Chỉ giữ phiên bản cần thiết cho train/reproducibility trong hạn được duyệt |
-| Test/evaluation set | Quyền truy cập hạn chế, tránh dùng lại làm train |
-| Notebook/export | Hạn ngắn, xóa sau thử nghiệm, kiểm soát workspace |
-| Feature store | TTL và lịch sử theo nhu cầu tính feature, hạn chế copy |
-| Checkpoint/artifact | Theo model lifecycle, registry, điều khoản sử dụng và quy trình xóa |
-| Vector store/cache | Đồng bộ xóa với nguồn; có kiểm tra sau purge |
-| Logs/metrics | Chỉ giữ metadata cần, retention riêng cho observability |
-| Backup | Có vòng đời, quyền và quy trình hậu restore |
+| Raw source data | Retain per source purpose and applicable obligations |
+| Prepared dataset | Keep only versions needed for training/reproducibility within approved limits |
+| Test/evaluation set | Restricted access; avoid reusing as training data |
+| Notebooks/exports | Short retention; delete after experiments; workspace controls |
+| Feature store | TTL and history per feature computation need; minimize copies |
+| Checkpoints/artifacts | Per model lifecycle, registry, usage terms, and deletion workflow |
+| Vector store/cache | Synchronize deletion with source; run post-purge checks |
+| Logs/metrics | Keep only needed metadata; dedicated observability retention |
+| Backups | Lifecycle, permissions, and post-restore suppression workflow |
 
-Nếu có yêu cầu giữ artifact để tái lập một kết quả nghiên cứu, cần cân bằng mục đích, khả năng nhận diện và giới hạn lưu; **reproducibility không phải lý do giữ vô hạn mọi dữ liệu cá nhân**.
+If retaining artifacts is required to reproduce research results, balance purpose, identifiability, and storage limits; **reproducibility is not a justification for retaining all personal data indefinitely**.
 
-## 13. Chia sẻ dữ liệu và quản lý vendor trong ML
+## 13. Data Sharing and Vendor Management in ML
 
-Các dịch vụ notebook managed, GPU cloud, gán nhãn dữ liệu, model hosting, vector database và experiment tracker đều có thể xử lý dữ liệu cá nhân.
+Managed notebook services, cloud GPUs, data labeling services, model hosting, vector databases, and experiment trackers can all process personal data.
 
-Trước khi dùng:
+Before adoption:
 
-1. Xác định vai trò của từng bên và mục đích xử lý thực tế.
-2. Liệt kê trường dữ liệu và metadata gửi đến, kể cả telemetry tự động.
-3. Kiểm tra vùng xử lý/lưu, subprocessor và cơ chế chuyển dữ liệu nếu có.
-4. Xác định quyền nhân viên/vendor, bảo mật, log, incident handling và khả năng xuất dữ liệu.
-5. Thỏa thuận retention, xóa, backup, chấm dứt dịch vụ và hỗ trợ quyền cá nhân.
-6. Kiểm tra cấu hình thật bằng dữ liệu synthetic và traffic test, không chỉ đọc tài liệu marketing.
-7. Đưa vendor vào sơ đồ luồng và DPIA/PIA, cập nhật khi nhà cung cấp hoặc tính năng thay đổi.
+1. Identify each party's role and actual processing purpose.
+2. List transmitted data fields and metadata, including automated telemetry.
+3. Verify processing/storage regions, subprocessors, and data transfer mechanisms if any.
+4. Establish employee/vendor permissions, security, logs, incident handling, and data export capabilities.
+5. Agree on retention, deletion, backups, offboarding, and support for individual rights.
+6. Test actual configurations using synthetic data and traffic tests rather than relying solely on marketing docs.
+7. Include vendors in data flow diagrams and DPIA/PIAs, updating whenever providers or features change.
 
-Đặc biệt, một công cụ experiment tracking có thể mặc định log metrics, parameters và sample; nhóm ML cần kiểm tra trước khi gửi dữ liệu vào. Tắt một checkbox logging không chứng minh các plugin, callback hoặc integration khác cũng đã dừng.
+Notably, an experiment tracking tool may log metrics, parameters, and samples by default; ML teams must verify settings before sending data. Unchecking one logging box does not prove other plugins, callbacks, or integrations have also stopped.
 
-## 14. Đánh giá tác động và quản trị rủi ro ML
+## 14. Impact Assessment and ML Risk Governance
 
-Khi pipeline xử lý dữ liệu quy mô lớn, dữ liệu nhạy cảm, trẻ em, profiling hoặc tạo quyết định có ảnh hưởng lớn, cần đánh giá mức độ rủi ro và thực hiện DPIA/PIA nếu điều kiện pháp lý/chính sách áp dụng yêu cầu.
+When pipelines process large-scale data, sensitive data, children's data, profiling, or generate high-impact decisions, assess risk levels and conduct a DPIA/PIA if required by applicable law/policy.
 
-### Risk register minh họa
+### Illustrative Risk Register
 
-| Risk ID | Kịch bản | Tác hại tới cá nhân | Biện pháp | Bằng chứng cần có |
+| Risk ID | Scenario | Harm to Individuals | Controls | Required Evidence |
 | --- | --- | --- | --- | --- |
-| ML-R01 | Test data bị fit vào scaler | Mô hình được đánh giá quá lạc quan, quyết định sai khi chạy thật | Preprocessing trong pipeline, test split | Code review, reproducibility report |
-| ML-R02 | Raw PII đi vào notebook/log | Tiết lộ thông tin cho người không cần truy cập | Data projection, synthetic fixtures, log redaction | Schema scan, marker scan, access review |
-| ML-R03 | Model ghi nhớ ví dụ nhạy cảm | Trích xuất hoặc suy luận thông tin cá nhân | Data minimization, training controls, DP khi phù hợp, extraction test | Threat model, privacy evaluation |
-| ML-R04 | RAG retrieval không lọc tenant | Người dùng đọc tài liệu của người khác | Authorization trước retrieval, tenant filter | Cross-tenant tests, audit |
-| ML-R05 | Vendor lưu checkpoint lâu hơn mục đích | Bản sao dữ liệu tiếp tục được giữ hoặc chia sẻ | Contract, retention, deletion verification | Vendor assessment, deletion record |
-| ML-R06 | Xóa nguồn nhưng quên vector/feature store | Dữ liệu đã yêu cầu xóa vẫn được truy xuất hoặc dùng tiếp | Lineage, deletion orchestration, restore test | Evidence reconciliation |
+| ML-R01 | Test data fit into scaler | Over-optimistic evaluation, flawed production decisions | Preprocessing in pipeline, test split | Code review, reproducibility report |
+| ML-R02 | Raw PII enters notebooks/logs | Exposure to unauthorized personnel | Data projection, synthetic fixtures, log redaction | Schema scans, marker scans, access reviews |
+| ML-R03 | Model memorizes sensitive examples | Extraction or inference of personal info | Data minimization, training controls, DP when suitable, extraction tests | Threat model, privacy evaluation |
+| ML-R04 | RAG retrieval lacks tenant filter | Users read other people's documents | Pre-retrieval authorization, tenant filter | Cross-tenant tests, audits |
+| ML-R05 | Vendor retains checkpoints past purpose | Data copies continue being kept or shared | Contract, retention, deletion verification | Vendor assessment, deletion records |
+| ML-R06 | Source deleted but vector/feature store missed | Deleted data remains retrievable or usable | Lineage, deletion orchestration, restore tests | Evidence reconciliation |
 
-Điểm số xác suất/tác động nếu dùng phải theo phương pháp của tổ chức. Không đánh giá thấp tác hại chỉ vì mô hình không xuất trực tiếp tên người; một suy luận về sức khỏe, tài chính hoặc sự tham gia của cá nhân cũng có thể gây hậu quả đáng kể.
+Probability/impact scores, if used, must follow organizational methodology. Do not downplay harm simply because a model does not directly output people's names; an inference about health, finances, or participation can still cause substantial harm.
 
-## 15. Giám sát và xử lý khi phát hiện leakage
+## 15. Monitoring and Responding to Detected Leakage
 
-Nếu phát hiện dữ liệu đi vào nhầm log, artifact, notebook hoặc vendor, cần xử lý như một vấn đề dữ liệu và an ninh có phạm vi, không chỉ xóa file nhìn thấy được.
+If data is found entering the wrong logs, artifacts, notebooks, or vendors, treat it as a scoped data and security incident—not merely deleting the visible file.
 
-### 15.1. Trình tự phản ứng
+### 15.1. Response Sequence
 
-1. **Xác nhận tín hiệu:** dữ liệu nào, nguồn nào, môi trường nào, có phải thông tin cá nhân không?
-2. **Khoanh vùng:** hạn chế quyền đọc/tải, dừng pipeline hoặc luồng chia sẻ nếu cần, thu hồi link/credential.
-3. **Bảo toàn chứng cứ:** giữ metadata và log tối thiểu cần thiết trong kho hạn chế; tránh nhân bản raw payload.
-4. **Xác định phạm vi:** notebook, cache, experiment tracker, checkpoint, vendor, backup và downstream.
-5. **Đánh giá tác động:** loại dữ liệu, số người, khả năng truy cập, sử dụng, liên kết và suy luận.
-6. **Khắc phục:** xóa/thu hồi artifact theo căn cứ, sửa policy và pipeline, xử lý bản sao hoặc huấn luyện lại khi cần.
-7. **Đánh giá nghĩa vụ:** phối hợp đầu mối bảo vệ dữ liệu/pháp lý về thông báo và quyền của cá nhân theo quy định áp dụng.
-8. **Ngăn tái diễn:** RCA, CAPA, thêm test và giám sát drift/cấu hình.
+1. **Validate signal:** what data, which source, which environment, does it involve personal info?
+2. **Contain:** restrict read/download access, pause pipelines or sharing flows if needed, revoke links/credentials.
+3. **Preserve evidence:** retain minimal necessary metadata and logs in restricted storage; avoid duplicating raw payloads.
+4. **Determine scope:** notebooks, caches, experiment trackers, checkpoints, vendors, backups, and downstream systems.
+5. **Assess impact:** data types, number of individuals, accessibility, usage, linkage, and inference risk.
+6. **Remediate:** delete/revoke artifacts per lawful basis, fix policies and pipelines, handle copies, or retrain if needed.
+7. **Evaluate obligations:** coordinate with privacy/legal leads on notifications and individual rights under applicable rules.
+8. **Prevent recurrence:** RCA, CAPA, add automated tests, and monitor drift/configuration.
 
-Không xóa toàn bộ log ngay khi phát hiện nếu cần chứng cứ điều tra; đồng thời không giữ raw data vô thời hạn. Bảo toàn có phạm vi, người duyệt, mục đích và thời hạn.
+Do not immediately wipe all logs upon discovery if forensic evidence is needed; conversely, do not keep raw data indefinitely. Preserve evidence with defined scope, approver, purpose, and time limit.
 
-### 15.2. Những câu hỏi khi đóng sự cố
+### 15.2. Incident Closure Questions
 
-- Đường rò rỉ đã thực sự dừng ở mọi điểm phát dữ liệu chưa?
-- Có bản tải, bản clone, checkpoint, vector hoặc report ở nơi khác không?
-- Credential hoặc quyền của người nhận đã được thu hồi phù hợp chưa?
-- Có cần làm sạch lại tập dữ liệu hoặc huấn luyện lại model không?
-- Có người bị ảnh hưởng cần được thông báo hoặc hỗ trợ không?
-- Có test tự động ngăn cùng lỗi khi thêm feature/SDK/vendor mới không?
-- Ai chịu trách nhiệm xác nhận xóa và kiểm tra sau restore?
+- Has the leak path genuinely stopped across every data emission point?
+- Are there downloads, clones, checkpoints, vectors, or reports elsewhere?
+- Have recipient credentials or permissions been appropriately revoked?
+- Must datasets be re-cleaned or models retrained?
+- Do affected individuals need notification or support?
+- Are automated tests in place to prevent the same bug when adding new features/SDKs/vendors?
+- Who is accountable for confirming deletion and running post-restore checks?
 
-## 16. Tình huống thực hành: dự đoán rời bỏ dịch vụ
+## 16. Practical Scenario: Service Churn Prediction
 
-**Bối cảnh:** tổ chức muốn dự đoán người dùng có ngừng sử dụng dịch vụ trong 30 ngày tới. Nguồn gồm lịch sử hoạt động, thông tin gói dịch vụ và yêu cầu hỗ trợ. Pipeline sử dụng object storage, Python notebooks, feature store, experiment tracker, model registry và inference API.
+**Context:** an organization wants to predict whether users will stop using a service in the next 30 days. Sources include activity history, subscription plan info, and support tickets. The pipeline uses object storage, Python notebooks, a feature store, an experiment tracker, a model registry, and an inference API.
 
-**Thiết kế ban đầu:**
+**Initial design:**
 
-- Nhóm tải toàn bộ bảng CRM vào notebook, gồm email, số điện thoại và nội dung yêu cầu hỗ trợ.
-- Chia ngẫu nhiên giao dịch theo dòng; cùng một tài khoản xuất hiện ở train và test.
-- Tính target encoding và scaler trên toàn bộ dataset trước khi chia tập.
-- Experiment tracker lưu raw sample và exception có request data.
-- Model được xuất cùng metadata và một số ví dụ để “dễ debug”.
-- Khi nhận yêu cầu xóa tài khoản, nhóm chỉ xóa bảng CRM mà không rà feature store, vector store và artifact.
+- The team loads the entire CRM table into a notebook, including emails, phone numbers, and support message texts.
+- Transactions are split randomly by row; the same account appears in both train and test.
+- Target encoding and scalers are computed over the full dataset before splitting.
+- The experiment tracker logs raw samples and exceptions containing request data.
+- The model is exported alongside metadata and several examples for "easy debugging".
+- Upon account deletion requests, the team deletes only CRM rows without checking the feature store, vector store, or artifacts.
 
-**Rủi ro:**
+**Risks:**
 
-1. Metric đánh giá không độc lập, không phản ánh dự đoán cho người hoặc giai đoạn chưa thấy.
-2. Dữ liệu định danh và nội dung hỗ trợ bị nhân bản sang nhiều nơi.
-3. Log và artifact có thể cho phép người khác xem hoặc trích xuất thông tin.
-4. Dữ liệu đã yêu cầu xóa vẫn có thể xuất hiện trong snapshot hoặc hệ thống truy xuất.
+1. Evaluation metrics are not independent and do not reflect predictions for unseen users or future periods.
+2. Identifying data and support content are replicated across multiple locations.
+3. Logs and artifacts may allow others to view or extract information.
+4. Data requested for deletion may persist in snapshots or retrieval systems.
 
-### Kế hoạch sửa
+### Remediation Plan
 
-| Ưu tiên | Thay đổi | Bằng chứng nghiệm thu |
+| Priority | Change | Acceptance Evidence |
 | --- | --- | --- |
-| P0 | Hạn chế quyền notebook/tracker và dừng export raw PII | Access review, kiểm tra lại log và storage |
-| P0 | Xác định phạm vi dữ liệu bị sao chép và người nhận | Data lineage, scope report và quyết định xử lý |
-| P1 | Tạo feature view allowlist, bỏ email/phone/messageBody nếu không cần | Schema test, query projection |
-| P1 | Chia tập theo thời gian hoặc theo người tùy mục tiêu; loại trùng | Split report, overlap test |
-| P1 | Đưa scaler/encoding/selection vào pipeline fold | Code review, CV reproducibility |
-| P1 | Tắt sample/raw payload logging, scan marker | Artifact scan, telemetry test |
-| P2 | Quy trình xóa tới feature/vector/artifact và backup theo policy | Deletion orchestration, restore reconciliation |
-| P2 | Đánh giá model memorization và output disclosure | Privacy attack report theo threat model |
-| P2 | Cập nhật DPIA, vendor assessment và release gate | Hồ sơ phê duyệt, CI evidence |
+| P0 | Restrict notebook/tracker permissions and halt raw PII exports | Access reviews, log and storage re-checks |
+| P0 | Scope copied data and recipients | Data lineage, scope report, and handling decisions |
+| P1 | Create allowlisted feature view, drop email/phone/messageBody unless needed | Schema tests, query projections |
+| P1 | Split by time or person per objective; deduplicate | Split reports, overlap tests |
+| P1 | Place scalers/encoding/selection inside fold pipelines | Code reviews, CV reproducibility |
+| P1 | Disable sample/raw payload logging; scan for markers | Artifact scans, telemetry tests |
+| P2 | Extend deletion workflows to feature/vector/artifact stores and backups per policy | Deletion orchestration, restore reconciliation |
+| P2 | Evaluate model memorization and output disclosure | Privacy attack reports per threat model |
+| P2 | Update DPIA, vendor assessment, and release gates | Approval records, CI evidence |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Nếu cùng một khách hàng xuất hiện trong train và test, điều gì có thể bị đánh giá sai?
-2. Vì sao fit scaler trên toàn bộ dataset trước khi split là leakage?
-3. Một embedding không chứa email có thể còn là dữ liệu liên quan tới cá nhân không?
-4. Xóa bản ghi nguồn có tự xóa được dữ liệu trong feature store và model artifact không?
-5. Model score cao có chứng minh pipeline đã bảo vệ quyền riêng tư không?
-6. Nếu vendor không cho xem log nội bộ, hồ sơ DPIA cần ghi nhận giới hạn bằng chứng thế nào?
+1. If the same customer appears in both train and test, what can be mismeasured?
+2. Why is fitting a scaler on the full dataset before splitting considered leakage?
+3. Can an embedding without an email still constitute data relating to an individual?
+4. Does deleting a source record automatically delete data in the feature store and model artifacts?
+5. Does a high model score prove the pipeline protects privacy?
+6. If a vendor prohibits inspecting internal logs, how should the DPIA document evidence limitations?
 
-## 17. Checklist kiểm soát data leakage trong ML
+## 17. Checklist for Controlling Data Leakage in ML
 
-| Nhóm | Điều kiện đạt |
+| Category | Passing Criteria |
 | --- | --- |
-| Mục đích | Dataset và mô hình có mục đích xử lý, nguồn và owner rõ |
-| Data inventory | Đã kiểm kê raw, derived, label, embedding, checkpoint, log và backup |
-| Minimization | Có feature allowlist và lý do cho từng trường |
-| Split policy | Chọn random/group/time split theo mục tiêu và prediction horizon |
-| Preprocessing | Fit chỉ trên train/fold; không dùng thống kê test hoặc tương lai |
-| Deduplication | Kiểm tra exact/near-duplicate và group overlap |
-| Feature lineage | Có nguồn, thời điểm sẵn có và quy tắc cho từng feature |
-| Logging | Không ghi raw PII, secrets, request/prompt hoặc sample ngoài mục đích |
-| Workspace | Notebook, staging và experiment tracker có phân quyền, TTL và export control |
-| Artifact | Scan metadata/sample/checkpoint, kiểm tra nguồn và quyền phân phối |
-| Model privacy | Đánh giá membership/extraction/inversion theo threat model phù hợp |
-| RAG/vector | Authorization trước retrieval, tenant boundary và lifecycle đồng bộ |
-| Vendor | Vai trò, subprocessor, mục đích, nơi xử lý, retention/xóa được xác định |
-| Rights | Có quy trình truy cập/sửa/xóa và đánh giá tác động tới dataset/model |
-| Retention | Raw, prepared, logs, artifacts, vector và backup có hạn riêng |
-| Incident | Có khoanh vùng, bằng chứng, phạm vi, thông báo và CAPA |
-| Release | Có người duyệt, test evidence và rủi ro tồn dư |
+| Purpose | Datasets and models have clear processing purposes, sources, and owners |
+| Data inventory | Raw, derived, labels, embeddings, checkpoints, logs, and backups are inventoried |
+| Minimization | Feature allowlists exist with justification for each field |
+| Split policy | Random/group/time splits match objective and prediction horizon |
+| Preprocessing | Fit only on train/fold; no test or future statistics used |
+| Deduplication | Exact/near-duplicates and group overlaps are checked |
+| Feature lineage | Sources, availability timestamps, and rules exist per feature |
+| Logging | No raw PII, secrets, requests/prompts, or out-of-purpose samples logged |
+| Workspace | Notebooks, staging, and experiment trackers enforce access control, TTL, and export limits |
+| Artifacts | Metadata/samples/checkpoints scanned; origins and distribution rights verified |
+| Model privacy | Membership/extraction/inversion assessed under relevant threat model |
+| RAG/vector | Pre-retrieval authorization, tenant boundaries, and synchronized lifecycles |
+| Vendors | Roles, subprocessors, purposes, processing locations, retention/deletion defined |
+| Rights | Access/rectification/deletion workflows exist with dataset/model impact assessment |
+| Retention | Raw, prepared, logs, artifacts, vectors, and backups have separate limits |
+| Incidents | Containment, evidence preservation, scoping, notifications, and CAPA established |
+| Release | Approver sign-off, test evidence, and residual risk acceptance |
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **Data leakage có nhiều nghĩa.** Leakage giữa train/test làm sai hiệu năng đo; leakage quyền riêng tư làm dữ liệu hoặc thông tin về cá nhân đi sai phạm vi; leakage qua mô hình có thể cho phép suy luận hoặc trích xuất dữ liệu huấn luyện.
-- **Pipeline dài hơn bước fit model.** Staging, notebook, feature store, experiment tracker, checkpoint, vector store, log, vendor và backup đều là nơi cần kiểm soát.
-- **Tách tập và preprocessing phải đúng thời điểm.** Fit tham số trên train/fold, chia theo thực thể hoặc thời gian khi câu hỏi đánh giá yêu cầu, và kiểm tra duplicate/target leakage.
-- **Mô hình và embedding không mặc nhiên vô danh.** Cần xem khả năng ghi nhớ, suy luận, liên kết và truy xuất dữ liệu.
-- **Privacy-preserving ML là một tập biện pháp.** Minimization, pseudonymization, differential privacy, federated learning và synthetic data có lợi ích cùng giới hạn riêng; không biện pháp nào thay thế toàn bộ authorization, retention và quản trị mục đích.
-- **Privacy by Design phải xuyên suốt vòng đời.** Kiểm kê nguồn và bên nhận, kiểm tra, logging an toàn, thực hiện quyền dữ liệu, xóa bản sao và đánh giá lại khi pipeline hoặc model thay đổi.
+- **Data leakage has multiple meanings.** Train/test leakage distorts measured performance; privacy leakage moves personal data or information out of scope; model leakage enables inference or extraction of training data.
+- **Pipelines extend beyond model fitting.** Staging, notebooks, feature stores, experiment trackers, checkpoints, vector stores, logs, vendors, and backups all require controls.
+- **Splitting and preprocessing must respect timing.** Fit parameters on train/fold, split by entity or time when the evaluation question demands it, and check for duplicates and target leakage.
+- **Models and embeddings are not anonymous by default.** Assess memorization, inference, linkage, and data retrieval risks.
+- **Privacy-preserving ML is a suite of controls.** Minimization, pseudonymization, differential privacy, federated learning, and synthetic data each carry benefits and limits; none replace full authorization, retention, and purpose governance.
+- **Privacy by Design must span the lifecycle.** Inventory sources and recipients, test thoroughly, log safely, fulfill data rights, purge copies, and re-assess whenever pipelines or models change.

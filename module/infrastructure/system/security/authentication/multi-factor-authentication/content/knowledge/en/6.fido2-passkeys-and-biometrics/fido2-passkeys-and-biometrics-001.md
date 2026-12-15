@@ -1,568 +1,568 @@
-# Xác thực bằng khóa công khai và bằng chứng sở hữu khóa
+# Public-Key Authentication and Proof of Key Possession
 
-## 1. Bài toán: làm sao chứng minh có khóa bí mật mà không tiết lộ khóa?
+## 1. The Problem: How to Prove You Hold a Secret Key Without Revealing It?
 
-Một người đăng nhập vào dịch vụ bằng khóa bảo mật hoặc passkey. Thay vì gửi mật khẩu hoặc mã dùng một lần, thiết bị tạo **chữ ký số** cho một yêu cầu xác thực mới. Dịch vụ kiểm tra chữ ký bằng **khóa công khai** đã đăng ký từ trước. Nếu các điều kiện khác đều hợp lệ, dịch vụ biết rằng có một thực thể đang kiểm soát **khóa bí mật tương ứng** và đã tham gia vào lần xác thực này.
+A person signs in to a service using a security key or passkey. Instead of sending a password or a one-time code, the device generates a **digital signature** for a fresh authentication request. The service verifies the signature using a pre-registered **public key**. If all other conditions are valid, the service knows that an entity controlling the **corresponding private key** participated in this authentication attempt.
 
-Đây là ý tưởng cốt lõi của **xác thực bằng khóa công khai (public-key authentication)** và **bằng chứng sở hữu hoặc quyền kiểm soát khóa (proof of possession — PoP)**. Dịch vụ **không cần nhận hay lưu khóa bí mật của người dùng** để kiểm tra chữ ký.
+This is the core idea of **public-key authentication** and **proof of possession (PoP) or proof of key control**. The service **does not need to receive or store the user's private key** to verify the signature.
 
-Tuy nhiên, chữ ký hợp lệ không tự trả lời mọi câu hỏi: khóa đó đã được đăng ký cho **đúng tài khoản** chưa? Chữ ký có gắn với **lần yêu cầu mới, đúng website** không? Authenticator có yêu cầu **PIN hoặc sinh trắc** không? Phiên truy cập sau đăng nhập được bảo vệ thế nào? Chương trình MFA chỉ đáng tin khi trả lời được cả những câu hỏi này.
+However, a valid signature does not automatically answer every question: was that key registered to the **right account**? Is the signature bound to a **fresh request on the right website**? Did the authenticator require a **PIN or biometrics**? How is the post-login session protected? An MFA program is only trustworthy when it answers all of these questions.
 
-Bài thuộc chương **FIDO2, passkey và sinh trắc học** của module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, nhằm **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Phạm vi là **bảo mật xác thực tổng quát**, không phụ thuộc ngôn ngữ lập trình, framework hay sản phẩm cụ thể.
+This lesson belongs to the **FIDO2, Passkeys, and Biometrics** chapter of the `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` module, aimed at **understanding the nature of multi-factor authentication and related factors**. The scope is **general authentication security**, independent of any specific programming language, framework, or product.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt **public key**, **private key**, **chữ ký số** và **bằng chứng quyền kiểm soát khóa**.
-2. Giải thích hai giai đoạn **đăng ký credential** và **xác thực challenge–response**.
-3. Mô tả vai trò của **FIDO2, WebAuthn, CTAP, authenticator, client và Relying Party (RP)**.
-4. Nêu các trường mà verifier phải kiểm tra, thay vì chỉ tin rằng “chữ ký đúng”.
-5. Phân biệt bằng chứng sở hữu khóa với **User Presence (UP)**, **User Verification (UV)** và danh tính con người.
-6. So sánh **khóa gắn thiết bị** và **passkey có thể đồng bộ**, hiểu tác động tới assurance.
-7. Đánh giá phishing, replay, thất lạc thiết bị, chiếm quyền đăng ký credential và đánh cắp phiên.
-8. Xây dựng checklist thiết kế và kiểm thử xác thực bằng khóa công khai theo hướng phòng thủ.
+1. Distinguish **public key**, **private key**, **digital signature**, and **proof of key control**.
+2. Explain the two phases: **credential registration** and **challenge–response authentication**.
+3. Describe the roles of **FIDO2, WebAuthn, CTAP, authenticator, client, and Relying Party (RP)**.
+4. Identify the fields a verifier must check rather than merely trusting that "the signature is valid."
+5. Distinguish proof of key possession from **User Presence (UP)**, **User Verification (UV)**, and human identity.
+6. Compare **device-bound keys** and **syncable passkeys**, understanding their impact on assurance.
+7. Assess phishing, replay, lost devices, credential registration hijacking, and session theft.
+8. Build a defensive design and testing checklist for public-key authentication.
 
-## 2. Nền tảng: mật mã bất đối xứng và hai vai trò của khóa
+## 2. Foundation: Asymmetric Cryptography and the Two Roles of Keys
 
-Trong mật mã bất đối xứng, một **cặp khóa** gồm:
+In asymmetric cryptography, a **key pair** consists of:
 
-| Thành phần | Ai quản lý? | Vai trò trong xác thực |
+| Component | Who manages it? | Role in authentication |
 | --- | --- | --- |
-| **Private key (khóa bí mật)** | Authenticator hoặc môi trường bảo vệ credential của người dùng | Tạo chữ ký số; không được chuyển đến verifier như mật khẩu |
-| **Public key (khóa công khai)** | Có thể lưu tại dịch vụ/RP và phân phối cho bên kiểm tra | Xác minh chữ ký có tương ứng với private key hay không |
-| **Credential ID** | Authenticator tạo, RP lưu liên kết với tài khoản | Giúp tìm đúng public key/credential khi xác thực |
-| **Challenge** | Verifier sinh cho một yêu cầu mới | Làm bằng chứng gắn với lần xác thực hiện tại, chống dùng lại assertion cũ |
-| **Signature (chữ ký)** | Được tạo bởi private key | Chứng minh bên tạo chữ ký có quyền sử dụng private key tại thời điểm đó |
+| **Private key** | Authenticator or user's credential protection environment | Generates the digital signature; is not transmitted to the verifier like a password |
+| **Public key** | Can be stored at the service/RP and distributed to the verifying party | Verifies whether a signature corresponds to the private key |
+| **Credential ID** | Generated by the authenticator, stored by the RP linked to the account | Helps locate the right public key/credential during authentication |
+| **Challenge** | Generated by the verifier for a fresh request | Serves as evidence bound to the current authentication attempt, preventing reuse of old assertions |
+| **Signature** | Generated by the private key | Proves the signing party had permission to use the private key at that time |
 
-Mô hình đơn giản:
+Simplified model:
 
 ```text
-ĐĂNG KÝ:
-    Authenticator: sinh (private_key, public_key)
-    Dịch vụ: lưu public_key + credential_id + account_id
+REGISTRATION:
+    Authenticator: generates (private_key, public_key)
+    Service: stores public_key + credential_id + account_id
 
-ĐĂNG NHẬP:
-    Dịch vụ: tạo challenge mới
-    Authenticator: dùng private_key ký dữ liệu được quy định
-    Dịch vụ: dùng public_key đã đăng ký để xác minh chữ ký
+SIGN-IN:
+    Service: generates a fresh challenge
+    Authenticator: uses private_key to sign specified data
+    Service: uses registered public_key to verify the signature
 ```
 
-### 2.1. Chữ ký không phải là mã hóa
+### 2.1. Signing Is Not Encryption
 
-Đừng nhầm các công dụng của khóa công khai:
+Do not confuse the uses of public keys:
 
-- **Ký số:** dùng private key tạo chữ ký; dùng public key kiểm tra chữ ký. Đây là mô hình chính trong xác thực WebAuthn.
-- **Mã hóa:** dùng một cơ chế mật mã để bảo mật nội dung khỏi bên không có quyền giải mã. Đây là mục tiêu khác; việc xác thực bằng chữ ký không có nghĩa dịch vụ đang mã hóa dữ liệu đăng nhập bằng public key.
+- **Digital signing:** uses the private key to create a signature; uses the public key to verify the signature. This is the primary model in WebAuthn authentication.
+- **Encryption:** uses a cryptographic mechanism to keep content confidential from unauthorized parties. That is a different goal; authenticating with a signature does not mean the service is encrypting login data with the public key.
 
-Chữ ký số chứng minh **khả năng dùng private key tương ứng** trên dữ liệu đã ký; nó không mặc nhiên chứng minh tên pháp lý, vai trò tổ chức, quyền chuyển tiền hay ý định phê duyệt nội dung cụ thể.
+A digital signature proves **the ability to use the corresponding private key** over the signed data; it does not implicitly prove legal name, organizational role, authority to transfer funds, or intent to approve specific content.
 
-### 2.2. Vì sao public key có thể lưu trên máy chủ?
+### 2.2. Why Can a Public Key Be Stored on the Server?
 
-Public key **không phải bí mật đăng nhập**. Dịch vụ có thể lưu nó trong cơ sở dữ liệu mà không cần biết private key. Nhưng **tính toàn vẹn của bản ghi public key và liên kết với tài khoản rất quan trọng**: nếu đối tượng tấn công có thể thay public key đang được tin bằng khóa do họ kiểm soát, họ có thể tạo chữ ký hợp lệ cho credential giả.
+A public key **is not a login secret**. A service can store it in its database without needing to know the private key. However, **the integrity of the public key record and its binding to the account is critical**: if an attacker can replace a trusted public key with a key they control, they can generate valid signatures for a rogue credential.
 
-Vì vậy, *không cần giữ kín public key* **khác** với *không cần bảo vệ public key*. Hệ thống phải bảo vệ đăng ký, sửa, xóa, ánh xạ credential và quyền quản trị các bản ghi này.
+Therefore, *not needing to keep a public key confidential* is **different** from *not needing to protect the public key*. The system must protect registration, modification, deletion, credential mapping, and administrative privileges over these records.
 
-## 3. Bằng chứng sở hữu khóa: dịch vụ thực sự xác minh điều gì?
+## 3. Proof of Key Possession: What Does the Service Actually Verify?
 
-Giả sử dịch vụ đã đăng ký public key `K_pub`. Khi cần đăng nhập, dịch vụ tạo challenge `C` không đoán được và chỉ dùng cho lần xác thực đang chờ. Authenticator dùng private key `K_priv` để ký dữ liệu được giao thức quy định.
+Suppose a service has registered a public key `K_pub`. When sign-in is needed, the service generates an unpredictable challenge `C` used only for the pending authentication attempt. The authenticator uses the private key `K_priv` to sign protocol-specified data.
 
-Ở mức khái niệm:
+Conceptually:
 
 \[
 \operatorname{Verify}(K_{\mathrm{pub}},\,M,\,\operatorname{Sign}(K_{\mathrm{priv}},M))=\mathrm{true}
 \]
 
-Trong đó `M` là **dữ liệu xác thực được giao thức ràng buộc**: không đơn giản chỉ là tên tài khoản hay một chuỗi cố định; với WebAuthn, cấu trúc chính xác được trình bày ở mục 6.
+Where `M` is the **protocol-bound authentication data**: it is not simply an account name or a fixed string; for WebAuthn, the exact structure is presented in Section 6.
 
-Để diễn giải chữ ký thành *proof of possession* cho đúng tài khoản, verifier cần biết:
+To interpret a signature as *proof of possession* for the right account, the verifier needs to know:
 
-1. Public key được **đăng ký đáng tin** với tài khoản/credential nào.
-2. Chữ ký kiểm tra đúng trên **dữ liệu hiện tại**, không phải thông điệp cũ.
-3. Dữ liệu chứng minh đúng **dịch vụ/nguồn gốc** theo giao thức áp dụng.
-4. Authenticator và thuật toán có đáp ứng **chính sách bảo mật** của dịch vụ hay không.
-5. Nếu dịch vụ đòi xác minh người sử dụng cục bộ, thuộc tính **UV** đã được xác minh đúng.
+1. Which account/credential the public key is **trustworthily registered** to.
+2. Whether the signature verifies correctly over **current data**, not an old message.
+3. Whether the data proves the right **service/origin** per the applicable protocol.
+4. Whether the authenticator and algorithm meet the service's **security policy**.
+5. If the service requires local user verification, whether the **UV** attribute was properly verified.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Authenticator giữ credential
-    participant V as Dịch vụ / Verifier
-    V->>U: Yêu cầu xác thực + challenge mới
-    U->>A: Chọn credential và thực hiện tương tác theo chính sách
-    A->>A: Sử dụng private key trên dữ liệu xác thực
-    A-->>V: Credential ID + dữ liệu xác thực + chữ ký
-    V->>V: Tìm public key đã đăng ký
-    V->>V: Kiểm tra chữ ký, challenge và ràng buộc ngữ cảnh
-    V->>V: Kiểm tra UP/UV và chính sách
-    V-->>U: Chấp nhận hoặc từ chối
+    participant U as User
+    participant A as Authenticator holding credential
+    participant V as Service / Verifier
+    V->>U: Authentication request + fresh challenge
+    U->>A: Select credential and interact per policy
+    A->>A: Use private key on authentication data
+    A-->>V: Credential ID + authentication data + signature
+    V->>V: Look up registered public key
+    V->>V: Verify signature, challenge, and context bindings
+    V->>V: Verify UP/UV and policy
+    V-->>U: Accept or reject
 ```
 
-**Giới hạn của kết luận:** bên ký có thể là thiết bị vật lý người dùng đang giữ, một authenticator tích hợp, hoặc một bản credential có thể đồng bộ trong hệ sinh thái hỗ trợ. Bằng chứng cho thấy khả năng **sử dụng credential private key**, không tự chứng minh private key chỉ tồn tại trên *một* thiết bị phần cứng duy nhất.
+**Limits of the conclusion:** the signing party could be a physical device the user holds, an integrated platform authenticator, or a syncable credential copy within a supported ecosystem. The evidence shows the ability **to use the credential private key**, and does not by itself prove that the private key exists on *a single* hardware device.
 
-## 4. FIDO2, WebAuthn, CTAP và passkey nằm ở đâu?
+## 4. Where Do FIDO2, WebAuthn, CTAP, and Passkeys Fit?
 
-**FIDO2** là hệ sinh thái tiêu chuẩn cho xác thực mật mã dựa trên khóa công khai. Hai thành phần thường gặp:
+**FIDO2** is a standards ecosystem for public-key cryptographic authentication. Two common components are:
 
-| Thành phần | Nhiệm vụ | Đối tượng trao đổi |
+| Component | Role | Communicating parties |
 | --- | --- | --- |
-| **WebAuthn** | API và mô hình xác thực giữa ứng dụng web (RP), trình duyệt/client và authenticator | Đăng ký credential, tạo assertion, xác minh challenge và origin |
-| **CTAP / CTAP2** | Giao thức giữa client platform và authenticator tương thích | Khám phá/điều khiển authenticator, tạo và sử dụng credentials |
-| **Authenticator** | Quản lý credential private key; có thể kiểm tra UP/UV | Khóa bảo mật rời, nền tảng điện thoại/máy tính |
-| **Relying Party (RP)** | Dịch vụ đăng ký và xác minh credential public key | Quản lý challenge, khóa công khai, tài khoản, chính sách |
-| **Passkey** | Credential FIDO thường hỗ trợ đăng nhập thân thiện, có thể khám phá tài khoản (*discoverable credential*) | Có thể gắn thiết bị hoặc đồng bộ tùy loại và nhà cung cấp |
+| **WebAuthn** | API and authentication model between a web application (RP), browser/client, and authenticator | Registering credentials, creating assertions, verifying challenge and origin |
+| **CTAP / CTAP2** | Protocol between the client platform and a compatible authenticator | Discovering/controlling authenticators, creating and using credentials |
+| **Authenticator** | Manages credential private keys; may check UP/UV | External security keys, phone/computer platforms |
+| **Relying Party (RP)** | Service that registers and verifies credential public keys | Manages challenges, public keys, accounts, policies |
+| **Passkey** | FIDO credential typically supporting user-friendly sign-in and discoverable accounts (*discoverable credential*) | Can be device-bound or synced depending on type and provider |
 
-**WebAuthn không đồng nghĩa mọi dạng xác thực public key**. SSH public-key authentication, xác thực client certificate hoặc chữ ký giao thức khác cũng có thể dùng proof of possession, nhưng có **ngữ nghĩa giao thức và kiểm soát ràng buộc ngữ cảnh riêng**. Không áp quy tắc kiểm tra `origin` của WebAuthn cho SSH, hoặc coi việc máy chủ hỗ trợ TLS là đã triển khai MFA cho người dùng.
+**WebAuthn is not synonymous with every form of public-key authentication.** SSH public-key authentication, client certificate authentication, or other protocol signatures can also use proof of possession, but they have **their own protocol semantics and context-binding controls**. Do not apply WebAuthn's `origin` check rules to SSH, or assume that a server supporting TLS has deployed user MFA.
 
-### 4.1. Khóa bảo mật rời và authenticator nền tảng
+### 4.1. Roaming Security Keys and Platform Authenticators
 
-- **Roaming authenticator:** thiết bị độc lập như khóa bảo mật USB/NFC; người dùng có thể mang giữa các máy tương thích.
-- **Platform authenticator:** authenticator gắn với điện thoại hoặc máy tính, có thể được bảo vệ bằng phần cứng và dùng PIN/sinh trắc cục bộ.
+- **Roaming authenticator:** an independent device such as a USB/NFC security key; the user can carry it between compatible machines.
+- **Platform authenticator:** an authenticator built into a phone or computer, which may be hardware-protected and use local PIN/biometrics.
 
-Cả hai đều có thể tạo bằng chứng mật mã. **Chất lượng bảo vệ private key**, khả năng đồng bộ và chính sách xác minh người dùng quyết định mức assurance cụ thể, không phải đơn thuần tên thiết bị.
+Both can produce cryptographic proof. **The quality of private key protection**, sync capability, and user verification policy determine the specific assurance level, not simply the device form factor name.
 
-### 4.2. Passkey có phải là mật khẩu được mã hóa?
+### 4.2. Is a Passkey an Encrypted Password?
 
-Không. Passkey là credential mật mã dựa trên **cặp khóa bất đối xứng**, không phải mật khẩu dạng văn bản được “bọc” bằng mã hóa rồi gửi tới website. RP thường lưu **public key**, còn quyền sử dụng private key được bảo vệ bởi authenticator hoặc hệ sinh thái credential.
+No. A passkey is a cryptographic credential based on an **asymmetric key pair**, not a plaintext password "wrapped" in encryption and sent to a website. The RP typically stores the **public key**, while permission to use the private key is protected by the authenticator or credential ecosystem.
 
-## 5. Giai đoạn 1 — Đăng ký credential công khai với đúng tài khoản
+## 5. Phase 1 — Registering the Public Credential to the Right Account
 
-Để sau này xác minh được chữ ký, dịch vụ phải **ràng buộc public key với tài khoản** qua một luồng đăng ký được bảo vệ. Nếu người không được phép có thể đăng ký khóa của họ vào tài khoản nạn nhân, chữ ký hợp lệ sau đó không còn chứng minh đúng chủ tài khoản.
+To verify signatures later, the service must **bind the public key to the account** through a protected registration flow. If an unauthorized person can register their key to a victim's account, valid signatures afterward no longer prove the legitimate account owner.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant RP as Relying Party
-    participant C as Trình duyệt / Client
+    participant C as Browser / Client
     participant A as Authenticator
-    U->>RP: Yêu cầu đăng ký authenticator
-    RP->>RP: Xác minh tài khoản và quyền đăng ký
-    RP-->>C: Tùy chọn tạo credential + challenge + RP info
-    C->>A: Yêu cầu tạo cặp khóa cho RP
-    A->>A: Tạo private/public key; kiểm tra UP/UV theo policy
+    U->>RP: Request to register authenticator
+    RP->>RP: Verify account and registration permission
+    RP-->>C: Credential creation options + challenge + RP info
+    C->>A: Request to create key pair for RP
+    A->>A: Create private/public key; check UP/UV per policy
     A-->>C: Credential ID + public key + attestation data
     C-->>RP: WebAuthn registration response
-    RP->>RP: Kiểm tra challenge, origin, RP ID hash, policy
-    RP->>RP: Kiểm tra attestation nếu chính sách yêu cầu
-    RP->>RP: Lưu credential ID + public key với đúng tài khoản
-    RP-->>U: Đăng ký hoàn tất
+    RP->>RP: Verify challenge, origin, RP ID hash, policy
+    RP->>RP: Verify attestation if required by policy
+    RP->>RP: Store credential ID + public key with the right account
+    RP-->>U: Registration complete
 ```
 
-### 5.1. Điều kiện trước khi đăng ký
+### 5.1. Preconditions Before Registration
 
-Đăng ký lần đầu và thêm một authenticator mới là những **hành động bảo mật khác nhau**:
+Initial registration and adding a new authenticator are **different security actions**:
 
-- Đăng ký lần đầu có thể thuộc quy trình tạo tài khoản và xác minh ban đầu.
-- Thêm/thay authenticator cho tài khoản đang tồn tại thường cần **xác thực lại hoặc step-up tương xứng**, tránh dùng một session cũ hay đường recovery yếu để lén gắn khóa của người khác.
+- Initial registration may belong to the account creation and initial verification workflow.
+- Adding/replacing an authenticator for an existing account usually requires **re-authentication or commensurate step-up**, avoiding having a stale session or weak recovery path used to silently attach someone else's key.
 
-Với tài khoản nhạy cảm, nên có cảnh báo khi thêm/xóa credential, lưu lịch sử thay đổi và cho phép thu hồi theo quy trình được kiểm soát.
+For sensitive accounts, alerts should be sent when adding/removing credentials, change history should be logged, and revocation should be allowed under a controlled process.
 
-### 5.2. Verifier lưu gì?
+### 5.2. What Does the Verifier Store?
 
-Một bản ghi credential điển hình có thể có:
+A typical credential record may include:
 
-| Trường | Chức năng |
+| Field | Function |
 | --- | --- |
-| `account_id` | Tài khoản được ràng buộc với credential |
-| `credential_id` | Định danh credential do authenticator tạo |
-| `public_key` | Khóa để xác minh các assertion tiếp theo |
-| `rp_id` hoặc phạm vi RP | Phạm vi dịch vụ mà credential được phép sử dụng |
-| `sign_count` | Giá trị counter quan sát được nếu authenticator hỗ trợ |
-| `created_at`, `last_used_at`, `revoked_at` | Quản lý vòng đời và kiểm toán |
-| `aaguid`, metadata/attestation nếu hợp lệ và cần thiết | Thông tin loại authenticator theo chính sách, có giới hạn quyền riêng tư |
+| `account_id` | The account bound to the credential |
+| `credential_id` | Credential identifier generated by the authenticator |
+| `public_key` | Key used to verify subsequent assertions |
+| `rp_id` or RP scope | Service scope within which the credential is allowed to be used |
+| `sign_count` | Observed counter value if the authenticator supports it |
+| `created_at`, `last_used_at`, `revoked_at` | Lifecycle management and auditing |
+| `aaguid`, metadata/attestation if valid and needed | Authenticator type information per policy, with privacy limits |
 
-**Không lưu private key của người dùng** trong cơ sở dữ liệu RP. Mẫu sinh trắc thô cũng **không cần gửi hoặc lưu tại RP** chỉ để dùng WebAuthn. Cần giới hạn dữ liệu định danh thiết bị thu thập vì mục đích quyền riêng tư.
+**Do not store the user's private key** in the RP database. Raw biometric samples also **do not need to be sent to or stored at the RP** just to use WebAuthn. Collect minimal device-identifying data for privacy purposes.
 
-### 5.3. Attestation không đồng nghĩa proof of possession khi đăng nhập
+### 5.3. Attestation Is Not Proof of Possession at Sign-In
 
-**Attestation** là bằng chứng về đặc tính/nguồn gốc authenticator trong lúc **đăng ký**, nếu hệ thống chọn sử dụng và có chính sách tin cậy phù hợp. Nó **khác** với **assertion chữ ký dùng để xác minh đăng nhập hằng ngày**.
+**Attestation** is evidence of an authenticator's characteristics/provenance during **registration**, if the system chooses to use it and has an appropriate trust policy. It is **different** from the **assertion signature used to verify daily sign-ins**.
 
-Phần lớn dịch vụ phổ thông không cần bắt buộc attestation nhận diện từng thiết bị; có thể chọn chính sách `none` hoặc không dựa vào attestation để giảm phức tạp và rủi ro quyền riêng tư. Môi trường doanh nghiệp có yêu cầu thiết bị được quản lý có thể cần kiểm tra attestation/metadata chặt hơn, nhưng phải thẩm định chuỗi tin cậy và chính sách tương ứng.
+Most consumer services do not need to mandate device-identifying attestation; they can choose `none` or not rely on attestation to reduce complexity and privacy risks. Enterprise environments requiring managed devices may need stricter attestation/metadata checks, but must validate the corresponding trust chain and policy.
 
-Không mặc định rằng **có attestation tức mọi lần đăng nhập đều có user verification**, hoặc rằng thiếu attestation đồng nghĩa chữ ký WebAuthn không có giá trị xác thực.
+Do not assume that **having attestation means every sign-in has user verification**, or that lacking attestation means WebAuthn signatures have no authentication value.
 
-## 6. Giai đoạn 2 — Đăng nhập bằng WebAuthn assertion
+## 6. Phase 2 — Signing In with a WebAuthn Assertion
 
-Sau đăng ký, RP gửi **challenge mới** cho một yêu cầu đăng nhập. Client yêu cầu authenticator tạo assertion bằng credential có thể dùng cho RP. Verifier kiểm tra assertion trước khi hoàn tất phiên.
+After registration, the RP sends a **fresh challenge** for a sign-in request. The client asks the authenticator to generate an assertion using an eligible credential for the RP. The verifier checks the assertion before completing the session.
 
-### 6.1. Dữ liệu được ký gồm những gì?
+### 6.1. What Does the Signed Data Consist Of?
 
-Trong một **WebAuthn authentication assertion** thông thường, chữ ký được kiểm tra trên:
+In a typical **WebAuthn authentication assertion**, the signature is verified over:
 
 \[
 M = \texttt{authenticatorData}\ \Vert\
 \operatorname{SHA256}(\texttt{clientDataJSON})
 \]
 
-Ở đây:
+Here:
 
-- `authenticatorData` chứa **RP ID hash**, các **flags** như UP/UV, `signCount` và những phần khác tùy cấu trúc.
-- `clientDataJSON` bao gồm loại thao tác như `webauthn.get`, **challenge** và **origin** theo định dạng đặc tả.
-- Dấu `\Vert` biểu diễn phép **nối byte**, không phải cộng chuỗi tùy ý.
-- Authenticator dùng private key ký `M`; RP dùng **public key đã lưu** kiểm tra chữ ký.
+- `authenticatorData` contains the **RP ID hash**, **flags** such as UP/UV, `signCount`, and other parts depending on the structure.
+- `clientDataJSON` includes the operation type such as `webauthn.get`, the **challenge**, and the **origin** formatted per the specification.
+- The `\Vert` symbol denotes **byte concatenation**, not arbitrary string addition.
+- The authenticator uses the private key to sign `M`; the RP uses the **stored public key** to verify the signature.
 
-Điều này làm cho **challenge và ngữ cảnh dịch vụ** trở thành một phần của bằng chứng được xác thực theo giao thức. Đó là lý do một chữ ký cũ không thể mặc nhiên dùng cho lần đăng nhập mới.
+This makes the **challenge and service context** part of the protocol-verified evidence. That is why an old signature cannot simply be used for a new sign-in.
 
-### 6.2. Checklist xác minh assertion tại RP
+### 6.2. RP Assertion Verification Checklist
 
-Một verifier đúng không chỉ chạy hàm `verify_signature` và trả về `true`. Nó cần:
+A proper verifier does not just run `verify_signature` and return `true`. It needs to:
 
-1. **Xác định credential:** `credential_id` được nhận diện, chưa bị thu hồi và được phép cho đúng tài khoản/ngữ cảnh.
-2. **Kiểm tra loại thao tác:** `clientDataJSON.type` tương ứng `webauthn.get` cho bước xác thực.
-3. **Đối chiếu challenge:** trùng với yêu cầu đang chờ, đủ mới, còn hiệu lực và được xử lý chống dùng lại.
-4. **Kiểm tra origin:** nguồn web của client thuộc danh sách được RP cho phép; xử lý các ngữ cảnh cross-origin theo đúng chính sách và đặc tả nếu có.
-5. **Kiểm tra RP ID:** `rpIdHash` trong authenticator data khớp hash RP ID dự kiến.
-6. **Kiểm tra chữ ký:** dùng đúng public key và thuật toán đã lưu; xác minh trên đúng cấu trúc byte được quy định.
-7. **Kiểm tra UP/UV:** yêu cầu UP và UV theo chính sách của lần đăng nhập; không suy UV từ một cú chạm.
-8. **Liên kết tài khoản:** kiểm tra `userHandle` khi có và ngữ nghĩa tương ứng; không cho một credential của tài khoản A xác thực thành tài khoản B.
-9. **Đánh giá sign counter:** dùng `signCount` theo khả năng authenticator và quy định của WebAuthn; không coi mọi trường hợp không tăng là bằng chứng chắc chắn bị sao chép khóa.
-10. **Hoàn tất yêu cầu một cách nhất quán:** chỉ tạo phiên sau khi toàn bộ điều kiện và trạng thái request được xác nhận.
+1. **Identify the credential:** `credential_id` is recognized, has not been revoked, and is permitted for the right account/context.
+2. **Check the operation type:** `clientDataJSON.type` corresponds to `webauthn.get` for the authentication step.
+3. **Match the challenge:** matches the pending request, is fresh, is still valid, and is handled to prevent reuse.
+4. **Verify the origin:** the client's web origin belongs to the RP's allowlist; handle cross-origin contexts according to policy and specification if applicable.
+5. **Verify the RP ID:** `rpIdHash` in authenticator data matches the hash of the expected RP ID.
+6. **Verify the signature:** use the stored public key and algorithm; verify over the exact specified byte structure.
+7. **Check UP/UV:** require UP and UV according to the sign-in policy; do not infer UV from a touch.
+8. **Account binding:** verify `userHandle` when present and its corresponding semantics; never let a credential from account A authenticate as account B.
+9. **Evaluate sign counter:** use `signCount` according to authenticator capabilities and WebAuthn rules; do not treat every non-incrementing case as definitive proof of key cloning.
+10. **Complete the request consistently:** create the session only after all conditions and request state are confirmed.
 
-Đối với đăng nhập không cần nhập tên tài khoản (*usernameless*), authenticator có thể trả về credential có thể khám phá; RP phải dùng ánh xạ credential và user handle đã đăng ký để xác định **đúng tài khoản**. Không chấp nhận một tên tài khoản do client tự gửi nếu nó mâu thuẫn với credential.
+For sign-in without entering a username (*usernameless*), the authenticator may return a discoverable credential; the RP must use the registered credential and user handle mapping to identify the **right account**. Do not accept a client-supplied username if it contradicts the credential.
 
-### 6.3. Pseudocode ở mức thiết kế
+### 6.3. Design-Level Pseudocode
 
 ```text
 function verify_public_key_login(response, pending_request):
-    require pending_request còn hạn và chưa được xử lý
+    require pending_request is valid and not yet processed
     require response.type == "webauthn.get"
 
-    credential = tìm_credential_đã_đăng_ký(response.credential_id)
-    require credential tồn tại, được phép và chưa thu hồi
+    credential = find_registered_credential(response.credential_id)
+    require credential exists, is permitted, and is not revoked
 
     require clientData.challenge == pending_request.challenge
-    require clientData.origin nằm trong danh sách hợp lệ
-    require authenticatorData.rpIdHash == SHA256(RP_ID_đã_duyệt)
+    require clientData.origin is in allowed_origins_list
+    require authenticatorData.rpIdHash == SHA256(approved_RP_ID)
 
     signed_bytes = authenticatorData || SHA256(raw_clientDataJSON)
     require verify_signature(credential.public_key,
                              signed_bytes,
                              response.signature)
 
-    require điều_kiện_UP_theo_giao_thức_được_đáp_ứng
+    require protocol_UP_condition_is_satisfied
     if pending_request.policy.requires_UV:
-        require UV được xác minh từ authenticatorData
+        require UV is verified from authenticatorData
 
-    require account_binding và userHandle phù hợp
-    đánh_giá_signCount_và_các_điều_kiện_còn_lại
+    require account_binding and userHandle match
+    evaluate_signCount_and_remaining_conditions
 
-    đánh_dấu_pending_request_đã_được_xử_lý_một_cách_an_toàn
-    tạo_phiên_với_mức_quyền_phù_hợp
+    mark_pending_request_processed_atomically
+    create_session_with_appropriate_privileges
 ```
 
-Đây là **mô hình tư duy**, không phải mã triển khai WebAuthn. Việc giải mã CBOR, xử lý các flags/extensions, loại credential, attestation, chứng thực origin, chính sách thuật toán và chống cạnh tranh phải theo **thư viện/đặc tả đã được kiểm thử**. Không tự viết một verifier mật mã cho production chỉ từ pseudocode này.
+This is a **mental model**, not production WebAuthn code. CBOR decoding, handling flags/extensions, credential types, attestation, origin validation, algorithm policies, and race-condition protection must follow **tested libraries/specifications**. Never write a production cryptographic verifier from scratch based solely on this pseudocode.
 
-### 6.4. Challenge phải mới và có trạng thái
+### 6.4. Challenges Must Be Fresh and Stateful
 
-Verifier cần challenge khó đoán, có thời hạn, gắn với phiên/yêu cầu tương ứng và **không chấp nhận replay** sau khi đã hoàn thành. Với nhiều máy chủ xác minh, việc kiểm tra và tiêu thụ challenge cần phối hợp trạng thái nhất quán; một request đã được chấp nhận không nên tạo thêm các phiên trái phép khi assertion bị gửi lại đồng thời.
+The verifier needs an unpredictable, time-limited challenge bound to the corresponding session/request that **rejects replay** after completion. With multiple verification servers, checking and consuming the challenge requires consistent state coordination; an already accepted request must not create unauthorized additional sessions when assertions are submitted concurrently.
 
-Không dùng **challenge cố định**, challenge dựa hoàn toàn vào đồng hồ dễ đoán hoặc nonce chỉ có giá trị hiển thị nhưng server không kiểm tra.
+Do not use a **static challenge**, a challenge based solely on a predictable clock, or a nonce that is only displayed without server-side verification.
 
-## 7. Vì sao mô hình này chống phishing tốt hơn OTP nhập tay?
+## 7. Why Does This Model Resist Phishing Better Than Manually Entered OTPs?
 
-OTP như TOTP có thể được người dùng đọc rồi nhập vào một trang web giả; kẻ tấn công có thể chuyển tiếp mã còn hiệu lực trong thời gian thực. Với WebAuthn được triển khai đúng, một assertion có ràng buộc với **RP ID**, **origin** và **challenge**. Trang giả trên origin khác không thể đơn giản dùng lại assertion do authenticator tạo cho chính nó để đăng nhập RP thật.
+An OTP such as TOTP can be read by the user and typed into a fake website; an attacker can relay the still-valid code in real time. With properly implemented WebAuthn, an assertion is bound to the **RP ID**, **origin**, and **challenge**. A fake site on a different origin cannot simply reuse an assertion generated for itself by the authenticator to sign in to the real RP.
 
-| Thuộc tính | OTP dạng mã nhập tay | WebAuthn public-key assertion |
+| Property | Manually Entered OTP Code | WebAuthn Public-Key Assertion |
 | --- | --- | --- |
-| Bằng chứng | Mã được nhập vào verifier | Chữ ký do credential private key tạo |
-| Ràng buộc với origin của RP | Không mặc định | Có cơ chế kiểm tra origin/RP ID |
-| Chống phát lại | Cần verifier quản lý một lần và hạn dùng | Challenge mới cùng chữ ký/ràng buộc ngữ cảnh |
-| Bí mật được gửi tới RP | Giá trị OTP, verifier có thể giữ seed liên quan | Public key đã đăng ký; không gửi private key |
-| Chống relay qua trang giả | Hạn chế, tùy kiến trúc | Mạnh hơn nhờ ràng buộc RP/origin khi triển khai đúng |
-| Rủi ro còn lại | Phishing, seed theft, session theft, recovery | Endpoint compromise, session theft, recovery/enrollment yếu |
+| Evidence | Code entered into the verifier | Signature generated by credential private key |
+| Bound to RP origin | Not by default | Has origin/RP ID verification mechanisms |
+| Replay resistance | Requires verifier to enforce single-use and expiry | Fresh challenge with signature/context binding |
+| Secret sent to RP | OTP value; verifier may hold related seed | Registered public key; private key is not sent |
+| Resistance to relay via fake site | Limited, depends on architecture | Stronger due to RP/origin binding when properly implemented |
+| Remaining risks | Phishing, seed theft, session theft, recovery | Endpoint compromise, session theft, weak recovery/enrollment |
 
-**Không có nghĩa mọi hệ thống hiển thị nút “Passkey” đều chống phishing thành công.** Một backend bỏ qua kiểm tra origin, RP ID, challenge hoặc credential binding có thể đánh mất các bảo đảm cốt lõi.
+**Not every system displaying a "Passkey" button automatically resists phishing.** A backend that skips checking origin, RP ID, challenge, or credential binding can lose these core guarantees.
 
-### 7.1. Khả năng chống phishing khác với mức MFA
+### 7.1. Phishing Resistance Differs from MFA Level
 
-Phishing resistance là thuộc tính của **giao thức và việc ràng buộc bằng chứng với dịch vụ**. Multi-factor là yêu cầu **hai loại yếu tố**. Một xác thực public key có thể chống phishing nhưng chỉ sử dụng **một yếu tố sở hữu** nếu authenticator không yêu cầu kích hoạt bằng PIN/sinh trắc và không có yếu tố khác. Ngược lại, mật khẩu + TOTP có thể dùng hai loại yếu tố nhưng vẫn bị phishing thời gian thực.
+Phishing resistance is a property of **the protocol and binding of evidence to the service**. Multi-factor requires **two categories of factors**. A public-key authentication flow can be phishing-resistant yet use only **a single possession factor** if the authenticator does not require PIN/biometric activation and no other factor is present. Conversely, password + TOTP may use two factor categories yet remain vulnerable to real-time phishing.
 
-## 8. User Presence, User Verification và bằng chứng sở hữu
+## 8. User Presence, User Verification, and Proof of Possession
 
-Khi dùng FIDO2/WebAuthn, thường có ba khái niệm liên quan nhưng không trùng nhau:
+When using FIDO2/WebAuthn, there are three related but non-overlapping concepts:
 
-| Khái niệm | Bằng chứng | Không nên suy ra |
+| Concept | Evidence | Do Not Infer |
 | --- | --- | --- |
-| **Quyền kiểm soát private key** | Chữ ký đúng bằng credential key đã đăng ký | Ai là người thao tác, có PIN/sinh trắc hay không |
-| **User Presence (UP)** | Authenticator ghi nhận tương tác/hiện diện theo cơ chế của nó | Đã xác minh đúng người, đã quét vân tay |
-| **User Verification (UV)** | Authenticator đã kiểm tra PIN/sinh trắc hoặc cơ chế cục bộ phù hợp | Danh tính pháp lý tuyệt đối hoặc đã phê duyệt mọi giao dịch |
+| **Control of private key** | Valid signature using registered credential key | Who is operating it, or whether PIN/biometrics were used |
+| **User Presence (UP)** | Authenticator recorded presence/interaction via its mechanism | That the right person was verified, or that a fingerprint was scanned |
+| **User Verification (UV)** | Authenticator verified PIN/biometrics or appropriate local mechanism | Absolute legal identity or approval of every transaction |
 
-Một **cú chạm** trên khóa bảo mật thường có thể đáp ứng UP, không tự tạo UV. Một **PIN do website so sánh** không tự là UV của authenticator. Ngược lại, PIN được kiểm tra **cục bộ bởi authenticator** trước khi sử dụng private key có thể là yếu tố kích hoạt để đạt UV.
+A **touch** on a security key can usually satisfy UP, not automatically UV. A **PIN compared by a website** is not automatically authenticator UV. Conversely, a PIN checked **locally by the authenticator** before using the private key can serve as an activation factor to achieve UV.
 
-### 8.1. Một authenticator có thể cung cấp hai yếu tố
+### 8.1. One Authenticator Can Provide Two Factors
 
-Với authenticator hỗ trợ multi-factor cryptographic authentication:
+With an authenticator supporting multi-factor cryptographic authentication:
 
-1. **Sở hữu/kiểm soát:** authenticator có private key tương ứng với public key đã đăng ký.
-2. **Kiến thức hoặc sinh trắc:** người dùng phải vượt qua **PIN/biometric cục bộ** để dùng khóa.
-3. **Verifier kiểm tra:** assertion có chữ ký hợp lệ và **UV được yêu cầu, xác minh** theo chính sách.
+1. **Possession/control:** the authenticator holds the private key corresponding to the registered public key.
+2. **Knowledge or inherence:** the user must pass a **local PIN/biometric** to use the key.
+3. **Verifier checks:** the assertion has a valid signature and **UV is required and verified** per policy.
 
-Một người có thể chỉ thấy một lần quét vân tay trên điện thoại, nhưng bằng chứng được xác minh gồm **quyền sử dụng credential key** và **yếu tố kích hoạt**. Tên “passkey” không tự bảo đảm UV luôn được yêu cầu.
+A user might only see a single fingerprint scan on their phone, but the verified evidence comprises **permission to use the credential key** and **the activation factor**. The label "passkey" does not automatically guarantee UV is always required.
 
-### 8.2. Khóa bảo mật chỉ cần chạm có thể là MFA không?
+### 8.2. Can a Touch-Only Security Key Be MFA?
 
-- **Chỉ khóa có UP, không UV, không yếu tố khác:** thường là **xác thực một yếu tố sở hữu**.
-- **Mật khẩu độc lập + khóa có UP:** có thể là **MFA kiến thức + sở hữu**, nếu cả hai bằng chứng được xác minh đúng.
-- **Khóa có PIN/sinh trắc cục bộ và UV hợp lệ:** có thể là **MFA qua một authenticator**.
+- **Touch-only key with UP, no UV, no other factor:** usually **single-factor possession authentication**.
+- **Independent password + touch key with UP:** can be **knowledge + possession MFA**, if both pieces of evidence are properly verified.
+- **Key with local PIN/biometrics and valid UV:** can be **MFA via a single authenticator**.
 
-Trong WebAuthn, các giá trị `userVerification` như `required`, `preferred` và `discouraged` định hướng hành vi client/authenticator; **backend phải kiểm tra UV thực tế** khi policy yêu cầu. Gửi `required` từ giao diện nhưng chấp nhận assertion thiếu UV là một lỗi thực thi chính sách.
+In WebAuthn, `userVerification` values such as `required`, `preferred`, and `discouraged` guide client/authenticator behavior; **the backend must check actual UV** when policy requires it. Sending `required` from the UI while accepting an assertion lacking UV is a policy enforcement failure.
 
-## 9. Khóa gắn thiết bị và passkey đồng bộ: cùng xác thực public key, khác bảo đảm lưu giữ khóa
+## 9. Device-Bound Keys and Synced Passkeys: Same Public-Key Authentication, Different Key-Storage Guarantees
 
-Không phải mọi credential private key đều có cùng tính chất lưu trữ:
+Not all credential private keys share the same storage properties:
 
-| Khía cạnh | Credential gắn thiết bị | Passkey có thể đồng bộ |
+| Aspect | Device-Bound Credential | Syncable Passkey |
 | --- | --- | --- |
-| Phạm vi private key | Thường được bảo vệ trên một authenticator/thiết bị, thiết kế không cho xuất khóa | Có thể được sao lưu/đồng bộ bảo vệ qua nhiều thiết bị |
-| Dùng trên thiết bị mới | Cần đăng ký credential khác hoặc dùng thiết bị chứa khóa | Có thể có credential sau đồng bộ/khôi phục |
-| Lợi ích | Giảm bề mặt sao chép khóa nếu phần cứng thực thi không xuất | Thuận tiện, giảm mất quyền truy cập khi đổi/mất thiết bị |
-| Rủi ro chính | Mất thiết bị, cần dự phòng; nguy cơ thiết bị bị chiếm | Bảo mật tài khoản đồng bộ, quy trình phục hồi, thiết bị được liên kết |
-| Proof of possession | Chứng minh khả năng dùng key của authenticator đó | Chứng minh khả năng dùng key; **không mặc định chỉ một thiết bị đang có bản sao** |
-| Assurance | Phụ thuộc phần cứng, giao thức, UV và policy | Phụ thuộc bảo vệ hệ sinh thái, UV và các yêu cầu assurance |
+| Private key scope | Usually protected on a single authenticator/device, designed to prevent key export | Can be backed up/synced securely across multiple devices |
+| Use on a new device | Requires registering another credential or bringing the key-holding device | Credential may be available after sync/recovery |
+| Benefit | Reduces key-copying surface if hardware enforces non-exportability | Convenient, reduces lockout when changing/losing devices |
+| Primary risks | Device loss, backup needed; device compromise | Sync account security, recovery process, linked devices |
+| Proof of possession | Proves ability to use that authenticator's key | Proves ability to use the key; **does not imply only one device holds a copy** |
+| Assurance | Depends on hardware, protocol, UV, and policy | Depends on ecosystem protection, UV, and assurance requirements |
 
-**Đồng bộ không có nghĩa private key bị gửi rõ đến RP.** Thao tác đồng bộ là cơ chế quản trị credential của hệ sinh thái; RP vẫn xác minh chữ ký bằng public key. Nhưng khả năng xuất/đồng bộ ảnh hưởng nhận định về **khóa không thể xuất (non-exportability)** và mức tin cậy.
+**Syncing does not mean the private key is sent in plaintext to the RP.** Syncing is an ecosystem credential-management mechanism; the RP still verifies signatures with the public key. However, exportability/sync capability affects assessments of **non-exportability** and trust level.
 
-Theo NIST SP 800-63B-4, một số authenticator có khóa đồng bộ có thể được sử dụng trong bối cảnh **AAL2** khi đáp ứng các yêu cầu liên quan, nhưng **không mặc nhiên đạt AAL3**: AAL3 có yêu cầu chặt hơn, gồm bảo vệ khóa chống xuất, chống phishing và các đặc tính khác. Không tự kết luận AAL chỉ từ tên “passkey”, “security key” hoặc “biometric”.
+Under NIST SP 800-63B-4, some authenticators with syncable keys may be used in an **AAL2** context when meeting relevant requirements, but **do not automatically meet AAL3**: AAL3 has stricter requirements, including non-exportable key protection, phishing resistance, and other properties. Do not conclude an AAL solely from the name "passkey," "security key," or "biometric."
 
-### 9.1. Dùng passkey giữa các thiết bị
+### 9.1. Using Passkeys Across Devices
 
-Một người có thể dùng authenticator trên điện thoại để xác thực phiên đang bắt đầu trên máy tính qua **cơ chế cross-device** mà hệ sinh thái hỗ trợ. Giao diện có thể sử dụng mã QR hoặc cơ chế xác lập kết nối gần. **Mã QR chỉ là một thành phần hỗ trợ thiết lập luồng**, không tự là bằng chứng sở hữu khóa; RP vẫn phải xác minh WebAuthn assertion và chính sách đăng nhập.
+A person can use an authenticator on their phone to authenticate a session started on a computer via a **cross-device mechanism** supported by the ecosystem. The interface may use a QR code or proximity connection setup. **The QR code is only a component to help establish the flow**, not proof of key possession by itself; the RP must still verify the WebAuthn assertion and sign-in policy.
 
-Luôn yêu cầu người dùng nhận biết đúng dịch vụ và ngữ cảnh; không suy luận QR, Bluetooth hoặc việc hai thiết bị ở gần tự thay thế kiểm tra cryptographic credential.
+Always require users to recognize the right service and context; do not assume QR, Bluetooth, or device proximity automatically replaces cryptographic credential verification.
 
-### 9.2. Sign counter không phải bộ đếm chắc chắn cho mọi passkey
+### 9.2. The Sign Counter Is Not a Reliable Counter for Every Passkey
 
-Một số authenticator cung cấp `signCount` tăng dần, có thể hỗ trợ phát hiện bất thường. Tuy nhiên, có authenticator không hỗ trợ counter hoặc trả 0; credential đồng bộ giữa nhiều thiết bị có thể có ngữ nghĩa counter không tăng tuyến tính.
+Some authenticators provide an incrementing `signCount` that can help detect anomalies. However, some authenticators do not support a counter or return 0; credentials synced across multiple devices may have non-linear counter semantics.
 
-Do vậy, một counter bất thường **có thể là tín hiệu rủi ro**, không phải kết luận chắc chắn khóa đã bị nhân bản; RP cần xử lý đúng đặc tả và chính sách, tránh tự động khóa mọi người dùng passkey hợp lệ.
+Therefore, an anomalous counter **can be a risk signal**, not definitive proof that a key was cloned; the RP needs to handle it according to the specification and policy, avoiding automatically locking out all legitimate passkey users.
 
-## 10. Đánh giá mức bảo đảm xác thực
+## 10. Evaluating Authentication Assurance Levels
 
-**Authentication Assurance Level (AAL)** theo NIST nói về mức tin cậy của quy trình xác thực hoàn chỉnh. Bằng chứng sở hữu khóa là một thành phần quan trọng nhưng **không đủ tự quyết định AAL**.
+NIST **Authentication Assurance Level (AAL)** refers to the confidence level of the complete authentication process. Proof of key possession is an important component, but **not sufficient by itself to determine AAL**.
 
-| Mức bảo đảm | Cách diễn giải liên quan | Điều không được suy luận |
+| Assurance Level | Relevant Interpretation | What Must Not Be Inferred |
 | --- | --- | --- |
-| **AAL1** | Có thể chấp nhận một yếu tố theo các điều kiện áp dụng | Chữ ký public key tự động tương đương MFA |
-| **AAL2** | Cần bằng chứng của **hai loại yếu tố** thông qua phương thức chấp nhận được | Có UV hoặc hai màn hình là đủ cho mọi yêu cầu AAL2 |
-| **AAL3** | Yêu cầu cao hơn với cryptographic authenticator, key protection, phishing resistance và quy định liên quan | Mọi passkey hay khóa bảo mật đều đạt AAL3 |
+| **AAL1** | Single factor may be acceptable under applicable conditions | A public-key signature automatically equals MFA |
+| **AAL2** | Requires evidence of **two factor categories** via an acceptable method | Having UV or two screens suffices for all AAL2 requirements |
+| **AAL3** | Higher requirements for cryptographic authenticators, key protection, phishing resistance, and related rules | Every passkey or security key achieves AAL3 |
 
-Ví dụ minh họa, **chưa phải chứng nhận đạt AAL**:
+Illustrative examples, **not AAL certifications**:
 
-- **Khóa ký challenge không yêu cầu UV, dùng riêng:** có thể là single-factor cryptographic authentication.
-- **Mật khẩu + khóa ký challenge:** có thể là MFA nhờ kiến thức và sở hữu; vẫn cần kiểm tra các yêu cầu AAL2 liên quan.
-- **Authenticator giữ khóa + PIN/sinh trắc cục bộ có UV:** có thể là multi-factor cryptographic authenticator.
-- **Passkey đồng bộ có UV:** có thể cung cấp MFA theo chính sách nhưng không tự thỏa yêu cầu khóa không thể xuất của AAL3.
+- **Key signing a challenge without requiring UV, used alone:** may be single-factor cryptographic authentication.
+- **Password + challenge-signing key:** may be MFA via knowledge and possession; relevant AAL2 requirements must still be checked.
+- **Key-holding authenticator + local PIN/biometrics with UV:** may be a multi-factor cryptographic authenticator.
+- **Synced passkey with UV:** may provide MFA per policy, but does not automatically satisfy AAL3's non-exportable key requirement.
 
-**User Verification không bằng identity proofing**: một người vượt PIN/vân tay của thiết bị không đồng nghĩa dịch vụ đã xác minh danh tính pháp lý ở mức chứng thực danh tính nhất định. Cần tách *Identity Assurance Level (IAL)* với *Authentication Assurance Level (AAL)*.
+**User Verification does not equal identity proofing**: someone passing a device's PIN/fingerprint does not mean the service has verified legal identity at a specific identity assurance level. Separate *Identity Assurance Level (IAL)* from *Authentication Assurance Level (AAL)*.
 
-## 11. Mô hình đe dọa: private key an toàn chưa đủ cho toàn hệ thống
+## 11. Threat Model: A Safe Private Key Is Not Enough for the Whole System
 
-| Mối đe dọa | Khâu bị tác động | Rủi ro | Kiểm soát phòng thủ |
+| Threat | Impacted Stage | Risk | Defensive Controls |
 | --- | --- | --- | --- |
-| Đối tượng tấn công đăng ký khóa của mình vào tài khoản người khác | **Enrollment** | Có public key giả ràng buộc đúng account trong DB | Xác thực lại/step-up, bảo vệ thay yếu tố, thông báo, audit |
-| Khóa riêng bị lấy/sao chép từ môi trường không an toàn | **Authenticator/credential store** | Có thể ký như credential hợp lệ | Hardware key protection, quản lý đồng bộ, thu hồi credential |
-| Chấp nhận challenge cũ hoặc không kiểm tra challenge | **Verifier** | Replay assertion | Challenge mới, hạn dùng và quản lý trạng thái tiêu thụ |
-| Kiểm tra chữ ký nhưng bỏ qua RP ID/origin | **Verifier** | Đánh mất bảo đảm ràng buộc với dịch vụ | Xác minh đầy đủ WebAuthn origin/RP ID |
-| Chỉ kiểm UP trong khi yêu cầu UV | **Verifier/policy** | Người giữ khóa nhưng không được xác minh vẫn có thể dùng | Kiểm tra UV thực tế; từ chối assertion thiếu UV |
-| Chấp nhận credential ID không gắn đúng tài khoản | **Credential binding** | Xác thực nhầm chủ tài khoản | Ràng buộc credential/userHandle và account |
-| Endpoint bị xâm nhập trong lúc đăng nhập | **Client/session** | Có thể thực hiện yêu cầu hoặc lấy phiên sau đăng nhập | Bảo vệ endpoint, giới hạn phiên, step-up |
-| Cookie hoặc access token bị đánh cắp | **Session** | Người khác dùng quyền sau MFA | Cookie/TLS/timeout/revocation, kiểm soát quyền mỗi yêu cầu |
-| Recovery cho xóa passkey bằng kiểm tra yếu | **Recovery** | Vượt qua authenticator mạnh | Quy trình khôi phục tương xứng, đa kênh, nhật ký và cảnh báo |
-| Khóa bị mất, không có authenticator dự phòng | **Availability** | Chủ tài khoản bị khóa | Dự phòng, thu hồi và recovery được thiết kế từ trước |
+| Attacker registers their key to someone else's account | **Enrollment** | Rogue public key bound to the right account in DB | Re-authentication/step-up, factor-change protection, alerts, audit |
+| Private key extracted/copied from insecure environment | **Authenticator/credential store** | Can sign like a legitimate credential | Hardware key protection, sync management, credential revocation |
+| Accepting old challenges or skipping challenge checks | **Verifier** | Assertion replay | Fresh challenge, expiry, and consumption state management |
+| Verifying signature while skipping RP ID/origin | **Verifier** | Loss of service-binding guarantees | Full WebAuthn origin/RP ID verification |
+| Checking only UP when UV is required | **Verifier/policy** | Possessor who is not verified can still use it | Actual UV check; reject assertions lacking UV |
+| Accepting credential ID not bound to right account | **Credential binding** | Authenticating wrong account owner | Binding credential/userHandle and account |
+| Endpoint compromised during sign-in | **Client/session** | Can execute requests or steal post-login session | Endpoint protection, session limits, step-up |
+| Cookie or access token stolen | **Session** | Another party uses post-MFA privileges | Cookie/TLS/timeout/revocation, per-request authorization |
+| Recovery allows passkey deletion via weak checks | **Recovery** | Bypasses strong authenticator | Commensurate recovery process, multi-channel, logging, and alerts |
+| Key lost with no backup authenticator | **Availability** | Account owner locked out | Pre-designed backup, revocation, and recovery |
 
-### 11.1. “Chữ ký đúng” nhưng tài khoản vẫn có thể bị chiếm
+### 11.1. "Valid Signature" Yet the Account Can Still Be Compromised
 
-Nếu một đối tượng khác **thêm khóa của mình** vào tài khoản qua help desk yếu, họ có thể tạo **chữ ký hoàn toàn hợp lệ** trong các lần đăng nhập sau. Đây không phải lỗi toán học của mật mã mà là lỗi **đăng ký và ràng buộc khóa**.
+If someone else **adds their own key** to an account via a weak help desk, they can produce **completely valid signatures** in subsequent logins. This is not a cryptographic math failure, but a **registration and key-binding failure**.
 
-Tương tự, nếu session cookie bị lấy sau đăng nhập, người có cookie có thể truy cập theo quyền phiên mà không cần ký thêm challenge. Việc dùng public-key authentication **không tự biến tất cả session thành khóa ràng buộc với thiết bị**.
+Similarly, if a session cookie is stolen after sign-in, the holder of the cookie can access resources under session privileges without signing another challenge. Using public-key authentication **does not automatically turn every session into a device-bound key**.
 
-### 11.2. Chống phishing không bằng chống mọi dạng lừa đảo
+### 11.2. Phishing Resistance Does Not Equal Resistance to All Scams
 
-WebAuthn đúng giúp ngăn kiểu **đánh cắp bằng chứng rồi dùng cho website khác** vì có ràng buộc với RP/origin. Nhưng người dùng vẫn có thể bị lừa:
+Proper WebAuthn prevents **stealing credentials/assertions and replaying them on another website** thanks to RP/origin binding. However, users can still be tricked into:
 
-- Đăng ký một credential mới cho đối tượng khác nếu UI và chính sách thiếu bảo vệ.
-- Cấp quyền truy cập thông qua tính năng chia sẻ/ủy quyền ngoài luồng xác thực.
-- Thực hiện thao tác nhạy cảm sau khi đăng nhập hợp lệ nhưng hiểu sai nội dung.
-- Tiết lộ thông tin recovery, hoặc bị kẻ khác chiếm phiên trên thiết bị.
+- Registering a new credential for another party if UI and policy lack protection.
+- Granting access through sharing/delegation features outside the authentication flow.
+- Performing sensitive actions after legitimate sign-in while misunderstanding the content.
+- Revealing recovery details, or having their session hijacked on the device.
 
-Do đó, bên cạnh bảo mật xác thực cần kiểm soát **ủy quyền, ý định giao dịch, bảo mật phiên và phản ứng sự cố**.
+Therefore, alongside authentication security, systems must control **authorization, transaction intent, session security, and incident response**.
 
-## 12. Vòng đời credential: từ tạo khóa đến thu hồi
+## 12. Credential Lifecycle: From Key Generation to Revocation
 
-Một hệ thống vận hành an toàn cần quản lý credential như một tài sản có vòng đời:
+A securely operated system must manage credentials as lifecycle assets:
 
 ```mermaid
 flowchart LR
-    A["Đăng ký và liên kết public key"] --> B["Credential hoạt động"]
-    B --> C["Xác thực challenge và kiểm tra policy"]
+    A["Register and bind public key"] --> B["Credential active"]
+    B --> C["Verify challenge and check policy"]
     C --> B
-    B --> D["Thêm khóa dự phòng / thay thiết bị"]
+    B --> D["Add backup key / change device"]
     D --> B
-    B --> E["Mất thiết bị, nghi lộ hoặc thay đổi quyền"]
-    E --> F["Thu hồi credential"]
-    F --> G["Xác minh lại và đăng ký credential mới"]
+    B --> E["Device lost, suspected compromise, or privilege change"]
+    E --> F["Revoke credential"]
+    F --> G["Re-verify and register new credential"]
 ```
 
-**Các kiểm soát tối thiểu:**
+**Minimum controls:**
 
-1. **Đăng ký:** xác thực đủ mạnh cho chủ tài khoản, ghi nhận nguồn thay đổi và kiểm tra public key thuộc credential đáp ứng chính sách.
-2. **Sử dụng:** xác minh chữ ký, challenge, origin/RP ID, account binding và UV/UP.
-3. **Dự phòng:** hỗ trợ đăng ký nhiều authenticator theo giới hạn hợp lý; không buộc người dùng dùng một đường recovery yếu khi mất thiết bị.
-4. **Thu hồi:** cho phép xóa credential đã mất và từ chối mọi assertion tiếp theo dùng credential đó.
-5. **Thông báo:** báo cho chủ tài khoản khi có thay đổi credential, đặc biệt với tài khoản đặc quyền.
-6. **Quản lý phiên:** sau mất thiết bị hoặc sự kiện nghiêm trọng, đánh giá việc thu hồi phiên/token hiện có; xóa public key không tự kết thúc mọi session.
-7. **Audit:** ghi actor, thời điểm, loại thay đổi, credential ID ở mức cần thiết; không ghi private key, PIN, biometric template.
+1. **Registration:** sufficiently strong authentication for the account owner, logging the change source, and checking that the credential's public key meets policy.
+2. **Usage:** verify signature, challenge, origin/RP ID, account binding, and UV/UP.
+3. **Backup:** support registering multiple authenticators within reasonable limits; do not force users onto a weak recovery path when a device is lost.
+4. **Revocation:** allow deleting lost credentials and reject all subsequent assertions using that credential.
+5. **Notification:** alert the account owner when credentials change, especially for privileged accounts.
+6. **Session management:** after device loss or serious events, evaluate revoking existing sessions/tokens; deleting a public key does not automatically terminate all active sessions.
+7. **Audit:** log actor, timestamp, change type, and credential ID as needed; never log private keys, PINs, or biometric templates.
 
-Khôi phục tài khoản phải cân bằng **khả năng truy cập** và **mức bảo đảm**. Không được biến thao tác “xóa tất cả passkey, thêm khóa mới” thành đường bỏ qua yêu cầu xác thực mạnh mà dịch vụ công bố.
+Account recovery must balance **accessibility** and **assurance level**. Do not turn "delete all passkeys, add a new key" into a bypass around the strong authentication requirements the service advertises.
 
-## 13. Đối chiếu với các phương thức xác thực khóa công khai khác
+## 13. Comparison with Other Public-Key Authentication Methods
 
-| Phương thức | Có proof of possession không? | Điểm khác cần nhớ |
+| Method | Has proof of possession? | Key differences to remember |
 | --- | --- | --- |
-| **WebAuthn/FIDO2** | Có, bằng chữ ký của credential private key | Ràng buộc RP ID/origin/challenge, UP/UV, đăng ký credential theo RP |
-| **SSH public-key authentication** | Có, client chứng minh quyền dùng SSH private key | Không có các trường origin/RP ID như WebAuthn; chính sách keys/host trust riêng |
-| **Mutual TLS (mTLS)** | Có thể chứng minh quyền dùng private key của client certificate | Cần PKI, tin cậy certificate, kiểm tra danh tính và ủy quyền riêng |
-| **OAuth sender-constrained tokens (mTLS/DPoP)** | Có bằng chứng sử dụng khóa liên quan đến token theo giao thức | Ràng buộc token với bên sử dụng, không tự thay thế đăng nhập/MFA người dùng |
-| **TOTP/HOTP** | Chứng minh kiểm soát OTP authenticator dựa trên secret chia sẻ | Không phải chữ ký public key; verifier có thông tin bí mật dùng kiểm tra mã |
-| **Password** | Chứng minh kiến thức về secret theo giao thức password | Verifier thường cần lưu password verifier; không có chữ ký private key của client |
+| **WebAuthn/FIDO2** | Yes, via credential private key signature | RP ID/origin/challenge binding, UP/UV, per-RP credential registration |
+| **SSH public-key authentication** | Yes, client proves permission to use SSH private key | No WebAuthn-style origin/RP ID fields; separate key/host-trust policies |
+| **Mutual TLS (mTLS)** | Can prove permission to use client certificate private key | Requires PKI, certificate trust, separate identity checks, and authorization |
+| **OAuth sender-constrained tokens (mTLS/DPoP)** | Has proof of key use tied to the token per protocol | Binds token to sender; does not automatically replace user login/MFA |
+| **TOTP/HOTP** | Proves control of OTP authenticator based on shared secret | Not a public-key signature; verifier holds secret info to verify codes |
+| **Password** | Proves knowledge of secret per password protocol | Verifier usually must store a password verifier; no client private-key signature |
 
-Không được coi **tất cả hệ thống dùng chữ ký số** là tương đương về phishing resistance hoặc AAL. Chính sách nhận diện dịch vụ, lưu private key, tính mới của bằng chứng, kiểm tra chủ thể và ràng buộc phiên khác nhau theo giao thức.
+Do not treat **all systems using digital signatures** as equivalent in phishing resistance or AAL. Service identification policies, private key storage, freshness of evidence, subject verification, and session binding vary by protocol.
 
-## 14. Checklist thiết kế/verifier
+## 14. Design / Verifier Checklist
 
-| Nhóm kiểm tra | Câu hỏi bắt buộc |
+| Check Group | Mandatory Questions |
 | --- | --- |
-| **Key generation** | Private key được tạo/quản lý ở đâu; có export hoặc sync được không; chính sách bảo vệ phù hợp chưa? |
-| **Enrollment** | Ai được thêm credential; có yêu cầu xác thực lại; account binding có thể bị thay trái phép không? |
-| **Public key store** | Credential ID/public key được lưu và bảo vệ toàn vẹn như thế nào? |
-| **Challenge** | Có đủ ngẫu nhiên, thời hạn, gắn request/phiên, ngăn replay và xử lý cạnh tranh không? |
-| **Cryptographic verification** | Kiểm tra chữ ký trên đúng byte, đúng thuật toán, đúng public key chưa? |
-| **RP/origin binding** | Origin, RP ID hash và ngữ cảnh client có được so khớp theo chính sách không? |
-| **UP/UV** | Backend yêu cầu và kiểm tra các thuộc tính cần thiết không? |
-| **Account binding** | User handle, credential ID và tài khoản có khớp nhất quán không? |
-| **Counter/metadata** | Có xử lý authenticator không hỗ trợ signCount và passkey sync hợp lý không? |
-| **Assurance** | AAL được xác định bằng toàn bộ yêu cầu, không chỉ bằng cờ UV hay tên thiết bị chưa? |
-| **Session** | Có tái sinh phiên lúc đăng nhập, giới hạn lifetime, bảo vệ cookie/token, step-up và revocation? |
-| **Recovery** | Mất/đổi khóa, khôi phục và xóa yếu tố có chống social engineering không? |
-| **Privacy** | RP có tránh thu thập biometric/raw identifiers hoặc attestation không cần thiết? |
+| **Key generation** | Where is the private key generated/managed; can it be exported or synced; is the protection policy appropriate? |
+| **Enrollment** | Who can add credentials; is re-authentication required; can account binding be altered without authorization? |
+| **Public key store** | How are credential ID/public keys stored and integrity-protected? |
+| **Challenge** | Is it sufficiently random, time-limited, bound to request/session, replay-protected, and race-condition safe? |
+| **Cryptographic verification** | Is the signature verified over the exact bytes, with the right algorithm and right public key? |
+| **RP/origin binding** | Are origin, RP ID hash, and client context matched against policy? |
+| **UP/UV** | Does the backend require and verify the necessary attributes? |
+| **Account binding** | Do user handle, credential ID, and account match consistently? |
+| **Counter/metadata** | Are authenticators without signCount support and synced passkeys handled appropriately? |
+| **Assurance** | Is AAL determined by all requirements, not just a UV flag or device name? |
+| **Session** | Is the session regenerated at login, lifetime-limited, cookie/token-protected, with step-up and revocation? |
+| **Recovery** | Do key loss/change, recovery, and factor removal resist social engineering? |
+| **Privacy** | Does the RP avoid collecting raw biometrics/identifiers or unnecessary attestation? |
 
-### 14.1. Các lỗi thiết kế thường gặp
+### 14.1. Common Design Mistakes
 
-| Ngộ nhận | Cách sửa |
+| Misconception | How to Fix |
 | --- | --- |
-| “Có public key thì khỏi cần kiểm tra đăng ký.” | Public key phải được **ràng buộc đáng tin** với đúng tài khoản. |
-| “Chữ ký hợp lệ là đủ cấp phiên.” | Còn challenge, origin, RP ID, credential/account, flags và policy. |
-| “Private key không đến server nên không thể chiếm tài khoản.” | Enrollment/recovery/session vẫn có thể bị lạm dụng. |
-| “Touch nghĩa là vân tay, vậy đã MFA.” | Touch thường là UP, không tự là UV hay yếu tố sinh trắc. |
-| “Passkey nào cũng bị khóa cứng vào một máy.” | Có passkey **đồng bộ** và credential **gắn thiết bị**. |
-| “Passkey đồng bộ không thể chống phishing.” | Ràng buộc RP/origin của WebAuthn vẫn có; bảo vệ khóa và assurance cần đánh giá riêng. |
-| “Có UV=true tức đạt AAL3.” | AAL3 còn yêu cầu cryptography và bảo vệ khóa chặt hơn. |
-| “Không có signCount tăng nghĩa chắc chắn bị sao chép.” | Counter có thể không hỗ trợ hoặc khác ngữ nghĩa trên credential đồng bộ. |
-| “RP nên lưu mẫu vân tay để kiểm tra chữ ký.” | RP kiểm tra **public-key assertion**, không cần lưu biometric template. |
-| “Mỗi lần tải trang phải ký lại challenge.” | Phiên có vòng đời riêng; bảo vệ cookie/token và step-up khi cần. |
+| "Once we have a public key, we don't need registration checks." | The public key must be **trustworthily bound** to the right account. |
+| "A valid signature is enough to issue a session." | Also verify challenge, origin, RP ID, credential/account, flags, and policy. |
+| "The private key never reaches the server, so accounts can't be taken over." | Enrollment/recovery/session can still be abused. |
+| "Touch means fingerprint, so it's already MFA." | Touch is usually UP, not automatically UV or a biometric factor. |
+| "Every passkey is locked to one machine." | There are both **synced** passkeys and **device-bound** credentials. |
+| "Synced passkeys cannot resist phishing." | WebAuthn RP/origin binding still applies; key protection and assurance must be evaluated separately. |
+| "UV=true means AAL3 is achieved." | AAL3 also requires stricter cryptography and key protection. |
+| "No incrementing signCount means cloning for sure." | Counters may be unsupported or have different semantics on synced credentials. |
+| "The RP should store fingerprint templates to verify signatures." | The RP verifies **public-key assertions** and does not need to store biometric templates. |
+| "Every page load must re-sign a challenge." | Sessions have their own lifecycle; protect cookies/tokens and use step-up when needed. |
 
-## 15. Ma trận kiểm thử phòng thủ
+## 15. Defensive Testing Matrix
 
-Các ca sau dành cho **tài khoản lab và môi trường được ủy quyền**; chúng mô tả điều kiện kiểm tra và kết quả mong đợi, không hướng dẫn tấn công hệ thống thật.
+The following cases are intended for **lab accounts and authorized environments**; they describe test conditions and expected results, not instructions to attack real systems.
 
-| Mã | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| **K1** | Credential mới được đăng ký qua luồng hợp lệ | Public key/credential ID gắn đúng tài khoản và chính sách |
-| **K2** | Thử thêm khóa mới khi phiên thiếu quyền/reauthentication | Bị từ chối hoặc bắt step-up phù hợp |
-| **A1** | Assertion với chữ ký đúng, challenge hiện hành | Chỉ chấp nhận nếu **mọi kiểm tra còn lại** đạt |
-| **A2** | Chữ ký không khớp public key đã lưu | Từ chối |
-| **A3** | Assertion dùng challenge cũ/đã tiêu thụ | Từ chối replay |
-| **A4** | Origin hoặc RP ID hash không thuộc dịch vụ hợp lệ | Từ chối |
-| **A5** | Credential ID của tài khoản khác | Không xác thực nhầm chủ tài khoản |
-| **A6** | Policy yêu cầu UV nhưng assertion không có UV | Từ chối dù chữ ký đúng |
-| **A7** | Chỉ UP, không UV, trong luồng cho phép one-factor | Áp chính sách one-factor; không gắn nhãn MFA sai |
-| **A8** | Credential đã bị thu hồi | Không cho dùng public key cũ để đăng nhập |
-| **A9** | Hai request cạnh tranh dùng một challenge | Không cấp thành công trái phép nhiều lần |
-| **A10** | Credential đồng bộ có counter không tăng như loại khác | Xử lý theo chính sách và loại authenticator; không suy kết luận sai |
-| **S1** | Đã đăng nhập bằng WebAuthn rồi session bị thu hồi | Session/token bị từ chối sau thu hồi |
-| **R1** | Mất thiết bị, dùng recovery được phê duyệt | Chủ tài khoản phục hồi hợp lệ; không hạ mức bảo vệ tùy tiện |
+| **K1** | New credential registered through valid flow | Public key/credential ID bound to right account and policy |
+| **K2** | Attempt to add a new key when session lacks privilege/re-authentication | Rejected or appropriate step-up prompted |
+| **A1** | Assertion with valid signature and current challenge | Accepted only if **all remaining checks** pass |
+| **A2** | Signature does not match stored public key | Rejected |
+| **A3** | Assertion using old/consumed challenge | Replay rejected |
+| **A4** | Origin or RP ID hash does not belong to valid service | Rejected |
+| **A5** | Credential ID belonging to a different account | Does not authenticate as wrong account owner |
+| **A6** | Policy requires UV, but assertion lacks UV | Rejected despite valid signature |
+| **A7** | UP only, no UV, in a flow allowing one-factor | Applies one-factor policy; does not mislabel as MFA |
+| **A8** | Revoked credential | Disallows using old public key to sign in |
+| **A9** | Two concurrent requests using the same challenge | Does not grant unauthorized multiple successes |
+| **A10** | Synced credential whose counter does not increment like other types | Handled per policy and authenticator type; no false conclusion |
+| **S1** | Signed in with WebAuthn, then session revoked | Session/token rejected after revocation |
+| **R1** | Lost device, using approved recovery | Legitimate account owner recovers access; no arbitrary lowering of protection |
 
-**Đánh giá cả response và trạng thái lưu thực tế**: credential được gắn cho ai, challenge đã bị tiêu thụ chưa, session nào được cấp, credential bị thu hồi có còn được sử dụng không. Chỉ nhìn thông báo “Authentication successful” trên giao diện chưa chứng minh chính sách được thực thi.
+**Evaluate both the response and actual stored state**: who the credential is bound to, whether the challenge was consumed, which session was issued, and whether a revoked credential can still be used. Merely seeing "Authentication successful" on the UI does not prove policy enforcement.
 
-## 16. Bài tập tình huống
+## 16. Scenario Exercises
 
-### Bài tập 1 — Chứng minh quyền dùng private key
+### Exercise 1 — Proving Permission to Use a Private Key
 
-Hãy mô tả bằng lời vì sao RP có thể xác minh chữ ký bằng public key mà không nhận private key. Phân biệt điều được chứng minh (**quyền dùng khóa**) với điều chưa chứng minh (**danh tính pháp lý hoặc quyền phê duyệt giao dịch**).
+Explain in your own words why an RP can verify a signature with a public key without receiving the private key. Distinguish what is proved (**permission to use the key**) from what is not yet proved (**legal identity or transaction approval authority**).
 
-### Bài tập 2 — Hai credential, một tài khoản
+### Exercise 2 — Two Credentials, One Account
 
-Một người có khóa bảo mật rời và passkey trên điện thoại, đều được đăng ký cho cùng một tài khoản. Vẽ sơ đồ cách RP lưu hai `credential_id`/public keys và chọn public key đúng khi xác thực. Giải thích vì sao không dùng public key của khóa A để kiểm tra chữ ký của khóa B.
+A user has a roaming security key and a phone passkey, both registered to the same account. Diagram how the RP stores two `credential_id`/public keys and selects the right public key during authentication. Explain why key A's public key cannot be used to verify key B's signature.
 
-### Bài tập 3 — Chữ ký đúng nhưng đăng nhập phải thất bại
+### Exercise 3 — Valid Signature Yet Sign-In Must Fail
 
-Một assertion có chữ ký đúng nhưng `origin` không thuộc RP, hoặc challenge đã được dùng trước đó. Hãy nêu lý do RP phải từ chối trong từng trường hợp và thuộc tính bảo mật được bảo vệ.
+An assertion has a valid signature, but `origin` does not belong to the RP, or the challenge was already used previously. State why the RP must reject in each case and which security property is protected.
 
-### Bài tập 4 — UP khác UV
+### Exercise 4 — UP vs. UV
 
-So sánh: (a) khóa cần chạm để ký, không có PIN; (b) khóa yêu cầu PIN cục bộ trước khi ký; (c) mật khẩu tài khoản cộng khóa chỉ chạm. Phân loại **bằng chứng sở hữu, UP, UV và số loại yếu tố** ở mỗi trường hợp.
+Compare: (a) a key requiring touch to sign, with no PIN; (b) a key requiring a local PIN before signing; (c) an account password plus a touch-only key. Classify **proof of possession, UP, UV, and number of factor categories** in each case.
 
-### Bài tập 5 — Passkey đồng bộ
+### Exercise 5 — Synced Passkey
 
-Một người đổi điện thoại nhưng vẫn có thể dùng passkey sau khi khôi phục từ hệ sinh thái đồng bộ. Điều đó nói gì về khả năng lưu giữ private key? Vì sao **vẫn có thể có proof of possession**, nhưng không nên kết luận khóa nằm duy nhất trong phần cứng của điện thoại cũ?
+A person changes phones yet can still use their passkey after restoring from the sync ecosystem. What does that say about private key storage? Why can **proof of possession still hold**, yet you must not conclude the key resided solely in the old phone's hardware?
 
-### Bài tập 6 — Đăng ký trái phép
+### Exercise 6 — Unauthorized Registration
 
-Một website dùng WebAuthn đúng, nhưng chức năng “thêm khóa” cho phép một session cũ không cần xác thực lại. Hãy nêu đường rủi ro chiếm tài khoản, rồi đề xuất bước step-up, cảnh báo và revocation.
+A website uses WebAuthn properly, but the "add key" feature allows an old session without re-authentication. Identify the account takeover path, then propose step-up, alerting, and revocation steps.
 
-### Bài tập 7 — Kiểm thử verifier
+### Exercise 7 — Verifier Testing
 
-Thiết kế ít nhất sáu ca kiểm thử gồm chữ ký sai, challenge cũ, origin sai, credential của tài khoản khác, thiếu UV khi bắt buộc và credential đã thu hồi. Mỗi ca cần ghi điều kiện, kết quả mong đợi và chứng cứ không nhạy cảm.
+Design at least six test cases covering invalid signature, stale challenge, wrong origin, another account's credential, missing UV when required, and revoked credential. Each case must state the precondition, expected result, and non-sensitive evidence.
 
-### Bài tập 8 — Xem xét assurance
+### Exercise 8 — Reviewing Assurance
 
-So sánh một khóa rời không yêu cầu UV, một passkey có UV và một credential đồng bộ có UV. Giải thích vì sao chỉ biết loại khóa, cờ UV hoặc hình thức thiết bị **chưa đủ** để kết luận đạt AAL2/AAL3; liệt kê các yếu tố cần đánh giá tiếp.
+Compare a roaming key not requiring UV, a passkey with UV, and a synced credential with UV. Explain why knowing only the key type, UV flag, or device form factor is **insufficient** to conclude AAL2/AAL3; list the additional factors to evaluate.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Public key khác private key ở mục đích và quyền quản lý thế nào?
-2. Chữ ký số chứng minh điều gì, và không chứng minh điều gì?
-3. Vì sao RP phải bảo vệ tính toàn vẹn của public key đã đăng ký dù khóa đó không bí mật?
-4. Hai giai đoạn đăng ký và xác thực khác nhau ở điểm nào?
-5. `credential_id` được dùng để làm gì?
-6. Challenge mới giúp chống kiểu tấn công nào?
-7. Trong assertion WebAuthn, những dữ liệu nào được kết hợp để xác minh chữ ký?
-8. Vì sao phải kiểm tra `origin` và RP ID hash ngoài chữ ký?
-9. Khác biệt giữa UP và UV ảnh hưởng kết luận MFA như thế nào?
-10. Vì sao passkey đồng bộ không đồng nghĩa private key đã được gửi cho RP?
-11. Sign counter có đủ để kết luận credential bị nhân bản không?
-12. Một session bị đánh cắp sau WebAuthn có nghĩa thuật toán chữ ký đã bị phá không?
+1. How do a public key and private key differ in purpose and management control?
+2. What does a digital signature prove, and what does it not prove?
+3. Why must an RP protect the integrity of registered public keys even though they are not secret?
+4. How do the registration and authentication phases differ?
+5. What is `credential_id` used for?
+6. What type of attack does a fresh challenge help prevent?
+7. In a WebAuthn assertion, which data elements are combined to verify the signature?
+8. Why must `origin` and RP ID hash be checked in addition to the signature?
+9. How does the difference between UP and UV affect an MFA conclusion?
+10. Why does a synced passkey not imply the private key was sent to the RP?
+11. Is a sign counter sufficient to conclude a credential was cloned?
+12. Does a stolen session after WebAuthn mean the signature algorithm was broken?
 
-## 17. Gợi ý đáp án và tiêu chí đánh giá
+## 17. Answer Guidelines and Evaluation Criteria
 
-**Bài 1:** Authenticator tạo chữ ký bằng private key; RP kiểm tra bằng public key đã lưu. Kết quả hợp lệ chứng minh khả năng sử dụng credential key tương ứng trên dữ liệu hiện tại, không tự chứng minh chủ thể có danh tính pháp lý cụ thể hoặc đã phê duyệt thao tác nghiệp vụ.
+**Exercise 1:** The authenticator creates the signature using the private key; the RP verifies with the stored public key. A valid result proves the ability to use the corresponding credential key over current data; it does not by itself prove the subject has a specific legal identity or approved a business operation.
 
-**Bài 3:** Chữ ký đúng **không bù được challenge cũ hoặc origin sai**. Challenge cũ tạo rủi ro replay; origin/RP ID không khớp làm mất ràng buộc bằng chứng với dịch vụ dự kiến.
+**Exercise 3:** A valid signature **cannot compensate for an old challenge or wrong origin**. An old challenge creates replay risk; a mismatched origin/RP ID breaks evidence binding to the intended service.
 
-**Bài 4:** (a) quyền kiểm soát khóa + UP, thường một yếu tố sở hữu; (b) quyền kiểm soát khóa + PIN kích hoạt cục bộ có thể cung cấp UV, từ đó có thể là multi-factor authenticator; (c) mật khẩu kiến thức + khóa sở hữu có thể là MFA dù khóa chỉ có UP.
+**Exercise 4:** (a) key control + UP, typically single-factor possession; (b) key control + local activation PIN can provide UV, potentially acting as a multi-factor authenticator; (c) knowledge password + possession key can be MFA even if the key only provides UP.
 
-**Bài 5:** Syncable passkey cho phép cùng credential có thể được sử dụng trên nhiều thiết bị theo cơ chế đồng bộ được bảo vệ. RP vẫn kiểm tra chữ ký bằng public key, nhưng không được suy ra private key **không thể xuất** hoặc chỉ có trên một phần cứng duy nhất.
+**Exercise 5:** A syncable passkey allows the same credential to be used across multiple devices under a protected sync mechanism. The RP still verifies signatures with the public key, but must not infer that the private key is **non-exportable** or exists on only one piece of hardware.
 
-**Bài 6:** Một session cũ bị chiếm có thể thêm khóa của đối tượng tấn công, tạo ra những lần đăng nhập sau với chữ ký mật mã hoàn toàn hợp lệ. Cần step-up khi thêm yếu tố, quản trị phiên, thông báo và khả năng thu hồi.
+**Exercise 6:** A hijacked stale session can add an attacker's key, enabling future logins with completely valid cryptographic signatures. Factor-addition step-up, session governance, notifications, and revocation capabilities are required.
 
-**Bài 8:** AAL phụ thuộc tổ hợp yếu tố, loại authenticator, bảo vệ private key, user verification, phishing resistance, giao thức và chính sách vòng đời. Một passkey có UV không tự là AAL3, đặc biệt nếu private key có thể đồng bộ.
+**Exercise 8:** AAL depends on the factor combination, authenticator type, private key protection, user verification, phishing resistance, protocol, and lifecycle policy. A passkey with UV is not automatically AAL3, especially if the private key can be synced.
 
-**Tiêu chí tự chấm:** Một câu trả lời đạt yêu cầu phải phân biệt **khóa công khai/khóa bí mật**, **quá trình đăng ký/đăng nhập**, **bằng chứng mật mã/UP/UV**, **ràng buộc với RP**, và **mức bảo đảm toàn hệ thống**. Không chỉ trả lời “có chữ ký đúng là an toàn”.
+**Self-grading criteria:** A satisfactory answer must distinguish **public/private key**, **registration/authentication flows**, **cryptographic proof/UP/UV**, **RP binding**, and **system-wide assurance**. Do not simply answer "having a valid signature means it's secure."
 
-## 18. Tổng kết
+## 18. Summary
 
-**Xác thực bằng khóa công khai** cho phép một authenticator chứng minh **quyền kiểm soát private key** bằng cách ký dữ liệu yêu cầu, trong khi dịch vụ chỉ cần **public key đã ràng buộc đúng tài khoản** để xác minh. Để bằng chứng có giá trị, mỗi lần xác thực phải gắn với **challenge mới, đúng dịch vụ và đúng credential**, thay vì chấp nhận một chữ ký hợp lệ ngoài ngữ cảnh.
+**Public-key authentication** allows an authenticator to prove **control over a private key** by signing requested data, while the service only needs a **public key properly bound to the account** for verification. For the evidence to be valid, each authentication attempt must be tied to a **fresh challenge, the right service, and the right credential**, rather than accepting a valid signature out of context.
 
-Trong FIDO2/WebAuthn, điều này còn cần kiểm tra **origin, RP ID, UP/UV theo chính sách và tình trạng credential**. Sở hữu khóa không tự là đa yếu tố; một PIN/sinh trắc cục bộ có thể đóng vai trò yếu tố kích hoạt cho authenticator đa yếu tố, còn một passkey đồng bộ vẫn dùng mật mã public key nhưng có đặc tính bảo vệ khóa khác credential gắn phần cứng.
+In FIDO2/WebAuthn, this also requires verifying **origin, RP ID, UP/UV per policy, and credential status**. Possessing a key is not automatically multi-factor; a local PIN/biometric can act as an activation factor for a multi-factor authenticator, while a synced passkey still uses public-key cryptography but has different key-protection properties than a hardware-bound credential.
 
-Kiến trúc an toàn vì vậy phải nối liền **đăng ký đáng tin → bằng chứng chữ ký đúng ngữ cảnh → phiên được bảo vệ → quản lý mất/đổi/thu hồi credential**. Chính chuỗi kiểm soát này, chứ không phải tên “passkey” hay một màn hình đăng nhập, quyết định mức tin cậy thực sự.
+A secure architecture must therefore connect **trustworthy registration → context-bound signature evidence → protected sessions → lost/changed/revoked credential management**. It is this chain of controls—not the label "passkey" or a login screen—that determines actual trustworthiness.
 
-### Tài liệu tham khảo
+### References
 
-- [W3C — Web Authentication Level 2](https://www.w3.org/TR/webauthn-2/): đăng ký credential, assertion, dữ liệu ký, challenge, origin, RP ID và xác minh phía RP.
-- [W3C — Web Authentication Level 3](https://www.w3.org/TR/webauthn-3/): các nội dung và cập nhật WebAuthn, cần đối chiếu trạng thái phiên bản áp dụng.
-- [FIDO Alliance — FIDO2 overview](https://fidoalliance.org/fido2/): vai trò WebAuthn và CTAP.
-- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): mô hình credential và trải nghiệm passkey.
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): yêu cầu về authenticators và xác thực.
+- [W3C — Web Authentication Level 2](https://www.w3.org/TR/webauthn-2/): credential registration, assertion, signed data, challenge, origin, RP ID, and RP-side verification.
+- [W3C — Web Authentication Level 3](https://www.w3.org/TR/webauthn-3/): WebAuthn contents and updates; check applicable specification version status.
+- [FIDO Alliance — FIDO2 overview](https://fidoalliance.org/fido2/): roles of WebAuthn and CTAP.
+- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): credential model and passkey experience.
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authenticator and authentication requirements.
 - [NIST SP 800-63B-4 — Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): single-factor/multi-factor cryptographic authenticators, activation secrets.
-- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): điều kiện AAL và phishing resistance.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): bảo vệ đăng nhập và vòng đời tài khoản.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): quản trị yếu tố, recovery, phương thức chống phishing.
+- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): AAL conditions and phishing resistance.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): sign-in protection and account lifecycle.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): factor management, recovery, phishing-resistant methods.

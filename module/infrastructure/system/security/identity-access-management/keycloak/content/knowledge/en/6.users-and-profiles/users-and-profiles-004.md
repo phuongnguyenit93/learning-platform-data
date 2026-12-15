@@ -1,80 +1,80 @@
-# Quyền đọc, quyền sửa và kiểm tra hợp lệ thuộc tính
+# Attribute Read, Edit, and Validation Permissions
 
-Thuộc tính hồ sơ có thể chỉ phục vụ hiển thị, nhưng cũng có thể được dùng để chọn tenant, xác định đơn vị công tác hoặc tạo claim trong token. Vì vậy, mỗi thuộc tính cần được thiết kế với ba câu hỏi: ai được nhìn thấy, ai được thay đổi và giá trị nào được chấp nhận. Một trường có mặt trên giao diện không tự có chính sách an toàn; một trường bị ẩn cũng không tự được bảo vệ ở tầng API.
+A profile attribute may simply serve display purposes, or it may be used to select a tenant, identify an organizational unit, or populate a token claim. Therefore, every attribute must be designed around three questions: who can see it, who can change it, and which values are accepted. A field visible in the UI does not automatically carry a safe policy; a hidden field is not automatically protected at the API layer.
 
-Bài học sử dụng cơ chế User Profile của Keycloak để tổ chức các quyền và validation này. Nội dung áp dụng cho các ứng dụng tích hợp danh tính nói chung, không phụ thuộc ngôn ngữ hay framework.
+This lesson uses Keycloak's User Profile mechanism to organize these permissions and validations. The content applies to identity-integrated applications in general, regardless of language or framework.
 
-## 1. Tách ba lớp kiểm soát
+## 1. Separate Three Layers of Control
 
-| Lớp | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| Quyền đọc | Chủ thể có được nhận giá trị thuộc tính không? | Người dùng được xem mã nhân viên của mình |
-| Quyền sửa | Chủ thể có được đặt hoặc thay đổi giá trị không? | Chỉ quy trình quản trị được sửa mã nhân viên |
-| Kiểm tra hợp lệ | Giá trị có đúng schema và quy tắc đầu vào không? | Mã phải theo mẫu `EMP-123456` |
+| Layer | Question | Example |
+|---|---|---|
+| Read permission | May the principal receive the attribute value? | User may view their own employee ID |
+| Edit permission | May the principal set or change the value? | Only administrative workflows may modify employee ID |
+| Validation | Does the value satisfy schema and input rules? | ID must match pattern `EMP-123456` |
 
-Ba lớp không thay thế nhau:
+The three layers do not substitute for one another:
 
-- Một giá trị đúng định dạng vẫn có thể được gửi bởi người không có quyền sửa.
-- Người có quyền sửa vẫn có thể gửi giá trị sai định dạng.
-- Người được xem chưa chắc được sửa.
-- Một thuộc tính không hiển thị trên form vẫn có thể xuất hiện trong request nếu client cố tình gửi.
+- A properly formatted value can still be submitted by someone lacking edit permission.
+- Someone with edit permission can still submit a malformed value.
+- Being permitted to view does not imply being permitted to edit.
+- An attribute omitted from a form can still be sent in a request by a deliberate client.
 
-Hệ thống cần thực thi chính sách tại server. Giao diện giúp người dùng thao tác đúng, còn server quyết định dữ liệu có được đọc hoặc ghi hay không.
+The system must enforce policy on the server. The UI helps users act properly, while the server decides whether data may be read or written.
 
-## 2. Bắt đầu từ bảng thiết kế thuộc tính
+## 2. Start from an Attribute Design Table
 
-Trước khi cấu hình User Profile, lập một bảng nhỏ:
+Before configuring User Profile, draft a concise table:
 
-| Thuộc tính | Mục đích | Nguồn quyết định | User tự xem | User tự sửa | Kiểm tra đầu vào |
-| --- | --- | --- | --- | --- | --- |
-| `displayName` hoặc dữ liệu tên theo mô hình | Hiển thị | Người dùng hoặc quy trình đã chọn | Có | Theo chính sách | Giới hạn độ dài và ký tự phù hợp |
-| `employeeCode` | Liên kết nhân sự | Hệ thống nhân sự hoặc quản trị được phép | Có | Không | Mẫu mã và đối chiếu nguồn |
-| `departmentCode` | Thông tin tổ chức | Nguồn tổ chức | Theo nhu cầu | Không | Tập mã hợp lệ và quy tắc nguồn |
-| `preferredContactChannel` | Lựa chọn liên lạc | Người dùng | Có | Có | Một trong các giá trị được hỗ trợ |
-| `tenantId` nếu mô hình sử dụng | Ngữ cảnh tenant | Quy trình có thẩm quyền | Theo nhu cầu | Không tự gán | Đối chiếu quyền thành viên |
+| Attribute | Purpose | Authoritative Source | User Self-View | User Self-Edit | Input Validation |
+|---|---|---|---|---|---|
+| `displayName` or name data per model | Display | User or chosen workflow | Yes | Per policy | Length limits and suitable characters |
+| `employeeCode` | HR linking | HR system or authorized admin | Yes | No | Code pattern and source verification |
+| `departmentCode` | Organizational info | Organizational source | As needed | No | Valid code set and source rules |
+| `preferredContactChannel` | Contact preference | User | Yes | Yes | One of supported values |
+| `tenantId` if used by model | Tenant context | Authoritative workflow | As needed | No self-assignment | Membership verification |
 
-Các tên là ví dụ thiết kế. Không tạo một trường chỉ vì bảng có nó; mỗi thuộc tính cần có mục đích sử dụng và người chịu trách nhiệm.
+Names are design examples. Do not create a field just because it appears in the table; each attribute needs a clear purpose and owner.
 
-Đặc biệt, dữ liệu tham gia quyết định quyền không nên do người dùng tự khai báo rồi được hệ thống tin ngay. Nếu ai cũng sửa được `departmentCode`, một API dùng trường này để cấp quyền quản lý phòng ban có thể nhận dữ liệu không đủ tin cậy.
+In particular, data involved in authorization decisions should not be self-asserted by users and immediately trusted by the system. If anyone can edit `departmentCode`, an API using that field to grant department management rights could receive untrusted data.
 
-## 3. User Profile quản lý schema hồ sơ
+## 3. User Profile Manages the Profile Schema
 
-Trong phần User Profile của realm, quản trị viên có thể định nghĩa thuộc tính, quyền theo ngữ cảnh, trạng thái bắt buộc, validation và các thông tin phục vụ hiển thị theo khả năng phiên bản.
+In the realm's User Profile section, administrators can define attributes, context-based permissions, required status, validation, and display metadata according to the version's capabilities.
 
-Các thành phần cần phân biệt:
+Components to distinguish:
 
 ```text
-Tên thuộc tính
-    -> Tên kỹ thuật dùng trong dữ liệu
+Attribute name
+    -> Technical name used in data
 
-Tên hiển thị
-    -> Nhãn người dùng đọc được
+Display name
+    -> Human-readable label
 
-Quyền view / edit
-    -> Ngữ cảnh nào được xem hoặc sửa
+View / edit permissions
+    -> Which contexts may view or edit
 
 Required
-    -> Khi nào cần có giá trị
+    -> When a value must be present
 
 Validators
-    -> Giá trị nào được chấp nhận
+    -> Which values are accepted
 
-Annotations và thông tin giao diện
-    -> Cách form trình bày thuộc tính khi được hỗ trợ
+Annotations and UI metadata
+    -> How forms render the attribute when supported
 ```
 
-Một annotation giúp chọn kiểu trường nhập không thay thế validation. Ví dụ, dropdown ở giao diện chưa đủ để ngăn một client gửi giá trị ngoài danh sách.
+An annotation selecting an input widget does not replace validation. For example, a dropdown in the UI does not prevent a client from sending a value outside the list.
 
-## 4. Hiểu ngữ cảnh `user` và `admin`
+## 4. Understanding the `user` and `admin` Contexts
 
-Trong cấu hình User Profile, quyền thường được mô tả bằng các ngữ cảnh như `user` và `admin`.
+In User Profile configuration, permissions are commonly described using contexts such as `user` and `admin`.
 
-- `user` liên quan đến thao tác hồ sơ của người dùng trong những luồng được hỗ trợ, chẳng hạn tự cập nhật tài khoản.
-- `admin` liên quan đến ngữ cảnh quản trị.
+- `user` relates to profile operations performed by the user in supported flows, such as account self-update.
+- `admin` relates to administrative contexts.
 
-Các từ này không phải một danh sách role nghiệp vụ tùy ý. Đặt `edit` cho `admin` không tự tạo hoặc cấp role quản trị cho ai.
+These terms are not an arbitrary list of business roles. Setting `edit` to `admin` does not create or grant an admin role to anyone.
 
-Ví dụ ý định:
+Illustrative intent:
 
 ```json
 {
@@ -85,37 +85,37 @@ Ví dụ ý định:
 }
 ```
 
-Nghĩa là thuộc tính có thể được đọc trong cả hai ngữ cảnh nhưng chỉ được sửa trong ngữ cảnh quản trị theo cơ chế được hỗ trợ. Người gọi quản trị vẫn cần quyền truy cập đối tượng và thao tác tương ứng.
+This means the attribute can be read in both contexts but edited only in the administrative context through supported mechanisms. Administrative callers still need permission to access the target user and perform the operation.
 
-### 4.1. Không nhầm với quyền quản trị chi tiết
+### 4.1. Do Not Confuse with Fine-Grained Admin Permissions
 
-Nếu yêu cầu là “nhóm nhân sự được sửa mã nhân viên, nhóm hỗ trợ chỉ được sửa số điện thoại”, cấu hình `admin` và `user` đơn thuần chưa tự thể hiện đầy đủ sự phân chia giữa các nhóm quản trị đó.
+If the requirement is "HR staff may edit employee IDs, while support staff may only edit phone numbers," basic `admin` and `user` settings alone do not express that separation between admin groups.
 
-Cần đánh giá khả năng quản trị chi tiết được hỗ trợ, quy trình hoặc một dịch vụ trung gian có chính sách phù hợp. Không viết tên role `hr-admin` vào một vị trí chỉ chấp nhận ngữ cảnh rồi giả định nó trở thành điều kiện kiểm tra role.
+You must evaluate supported fine-grained admin permissions, workflows, or an intermediary service with appropriate policies. Do not write a role name like `hr-admin` into a field expecting context names and assume it becomes a role check.
 
-### 4.2. Quyền đọc hồ sơ không phải chính sách phát hành token
+### 4.2. Profile Read Permission Is Not Token Issuance Policy
 
-Một thuộc tính được ẩn khỏi form người dùng vẫn có thể bị đưa vào token nếu mapper và client scope được cấu hình phát hành nó.
+An attribute hidden from user forms can still be included in tokens if mappers and client scopes are configured to emit it.
 
-Do đó, cần kiểm soát riêng:
+Therefore, control separately:
 
-1. Ai được đọc hoặc sửa dữ liệu hồ sơ.
-2. Client nào được nhận dữ liệu qua token, UserInfo hoặc giao diện tương ứng.
-3. API nào thực sự cần sử dụng dữ liệu.
-4. Nơi nào lưu log hoặc bản xuất có chứa thuộc tính.
+1. Who may read or edit profile data.
+2. Which clients receive data via tokens, UserInfo, or corresponding UIs.
+3. Which APIs actually need to consume the data.
+4. Where logs or exports containing the attribute are stored.
 
-Không coi `view` là một cơ chế mã hóa hoặc một quy tắc tự động bao phủ mọi đầu ra của hệ thống.
+Do not treat `view` as an encryption mechanism or a rule that automatically governs every output of the system.
 
-## 5. Ví dụ thuộc tính chỉ quản trị được sửa
+## 5. Example of an Admin-Only Editable Attribute
 
-Giả sử `employeeCode` do quy trình nhân sự cấp. Người dùng được xem để đối chiếu nhưng không tự thay đổi.
+Suppose `employeeCode` is issued by an HR workflow. Users may view it for verification but cannot modify it themselves.
 
-Một phần cấu hình minh họa:
+Illustrative partial configuration:
 
 ```json
 {
   "name": "employeeCode",
-  "displayName": "Mã nhân viên",
+  "displayName": "Employee Code",
   "multivalued": false,
   "permissions": {
     "view": ["admin", "user"],
@@ -133,24 +133,24 @@ Một phần cấu hình minh họa:
 }
 ```
 
-Đây là một thuộc tính nằm trong cấu hình User Profile, không phải toàn bộ cấu hình để nhập đè vào realm. Tên trường và validator phải được đối chiếu với phiên bản đang triển khai.
+This is one attribute inside a User Profile configuration, not a full configuration to import and overwrite a realm. Field names and validators must be checked against the deployed version.
 
-Giá trị như `EMP-123456` đạt hình thức của ví dụ. Nhưng định dạng đúng không chứng minh đó là mã nhân viên có thật hoặc thuộc đúng người. Việc đối chiếu với nguồn nhân sự là một quy tắc bổ sung.
+A value like `EMP-123456` satisfies the example's format. However, valid format does not prove it is a real employee code or belongs to the right person. Cross-checking against the HR source is an additional rule.
 
-### 5.1. Đừng áp một điều kiện bắt buộc mà user không thể hoàn tất
+### 5.1. Do Not Impose a Required Condition Users Cannot Fulfill
 
-Nếu `employeeCode` chỉ admin được sửa nhưng bị yêu cầu bắt buộc trong một luồng người dùng mới, người dùng có thể bị chặn ở một form mà họ không được nhập giá trị cần thiết.
+If `employeeCode` is admin-editable only yet marked required in a new-user flow, users may be blocked on a form where they cannot enter the needed value.
 
-Có thể cần cấp phát thuộc tính trước khi kích hoạt tài khoản, chọn điều kiện required phù hợp hoặc thiết kế lại quy trình tiếp nhận. Không giải quyết bằng cách tạm cho mọi user tự sửa mã rồi tin giá trị đó ở API.
+You may need to provision the attribute before activating the account, choose an appropriate `required` condition, or redesign onboarding. Do not solve this by temporarily letting users edit the code themselves and trusting that value in APIs.
 
-## 6. Ví dụ thuộc tính người dùng tự sửa được
+## 6. Example of a User-Editable Attribute
 
-`preferredContactChannel` là lựa chọn giữa các kênh mà hệ thống thực sự hỗ trợ. Nó có thể do người dùng tự thay đổi.
+`preferredContactChannel` is a choice among channels the system genuinely supports. Users may change it themselves.
 
 ```json
 {
   "name": "preferredContactChannel",
-  "displayName": "Kênh liên lạc ưu tiên",
+  "displayName": "Preferred Contact Channel",
   "multivalued": false,
   "permissions": {
     "view": ["admin", "user"],
@@ -164,49 +164,49 @@ Có thể cần cấp phát thuộc tính trước khi kích hoạt tài khoản
 }
 ```
 
-Nếu cấu hình giao diện hỗ trợ danh sách chọn, có thể trình bày thành các lựa chọn dễ hiểu. Validator phía server vẫn cần giữ danh sách giá trị hợp lệ.
+If UI configuration supports a select list, it can render clear choices. Server-side validation must still enforce the allowed value list.
 
-Chọn `sms` không tự chứng minh số điện thoại đã được xác minh hoặc dịch vụ SMS đã hoạt động. Các điều kiện đó thuộc một quy trình riêng. Tương tự, không dùng một tùy chọn hiển thị để vô tình bỏ qua yêu cầu MFA hoặc kênh khôi phục đã được tổ chức quy định.
+Selecting `sms` does not prove the phone number is verified or that SMS delivery is active. Those conditions belong to a separate process. Similarly, do not let a display preference accidentally bypass an organization's mandated MFA or recovery channel.
 
-## 7. Chọn validation theo ý nghĩa dữ liệu
+## 7. Choosing Validation Based on Data Semantics
 
-### 7.1. Required khác với kiểm tra một giá trị đã có
+### 7.1. Required Differs from Validating a Present Value
 
-Quy tắc bắt buộc trả lời liệu thuộc tính phải có trong ngữ cảnh nào. Validator như pattern hoặc length trả lời giá trị được cung cấp có đúng không.
+Required rules answer whether the attribute must exist in a given context. Validators like pattern or length answer whether a provided value is valid.
 
-Một thuộc tính tùy chọn có thể được bỏ trống nhưng khi có giá trị vẫn phải đúng định dạng. Ngược lại, chỉ thêm một pattern chưa chắc đã thể hiện yêu cầu phải có giá trị trong mọi luồng.
+An optional attribute can be left blank, yet when populated must match the format. Conversely, adding only a pattern does not necessarily require a value in every flow.
 
-Các điều kiện required có thể liên quan ngữ cảnh hoặc scope theo tính năng phiên bản. Cần kiểm tra hành vi của từng form và API, không suy từ nhãn giao diện duy nhất.
+Required conditions may depend on context or scope depending on version features. Test the behavior of each form and API rather than inferring from UI labels alone.
 
-### 7.2. Độ dài
+### 7.2. Length
 
-Giới hạn độ dài giúp kiểm soát dữ liệu không hợp lý và tài nguyên cần xử lý. Tuy nhiên, “độ dài” có thể được tính theo cách không hoàn toàn giống số ký tự người dùng nhìn thấy, nhất là với Unicode và ký tự tổ hợp.
+Length limits help reject unreasonable inputs and control processing resources. However, "length" may be measured differently from the number of characters a human perceives, especially with Unicode and combining characters.
 
-Với tiếng Việt và những ngôn ngữ cần hỗ trợ, thử các giá trị thực tế thay vì chỉ kiểm tra chuỗi ASCII. Không đặt một giới hạn quá ngắn khiến tên hợp lệ bị từ chối.
+For Vietnamese and other supported languages, test real values instead of checking only ASCII strings. Do not set a maximum so short that valid names are rejected.
 
 ### 7.3. Pattern
 
-Dùng pattern cho dữ liệu có cấu trúc rõ, như mã nội bộ. Pattern phải phù hợp với cơ chế biểu thức chính quy của nền tảng và được kiểm tra cả đầu vào bất thường.
+Use patterns for clearly structured data like internal codes. Patterns must match the platform's regex engine and be tested with unusual inputs.
 
-Không dùng một pattern tự viết quá chặt cho tên người để loại bỏ dấu, khoảng trắng hoặc các dạng tên hợp lệ khác. Không áp một biểu thức phức tạp chưa được đánh giá lên đầu vào không giới hạn, vì chi phí xử lý cũng là một yếu tố vận hành.
+Do not write an overly restrictive regex for human names that rejects diacritics, spaces, or other valid name forms. Do not apply an unvetted complex expression to unbounded input, as processing cost is also an operational factor.
 
-### 7.4. Danh sách giá trị
+### 7.4. Allowed Value Lists
 
-Với enum hoặc tập mã nhỏ, danh sách cho phép dễ đánh giá hơn việc nhận mọi chuỗi rồi để ứng dụng xử lý sau. Tuy nhiên, cần có quy trình cập nhật khi mã mới xuất hiện.
+For enums or small code sets, an allowlist is easier to evaluate than accepting arbitrary strings for downstream apps to interpret. Still, maintain an update process when new codes appear.
 
-Nếu danh sách phụ thuộc dữ liệu nghiệp vụ thay đổi thường xuyên, cần xác định hệ thống nào sở hữu nó. Không duy trì nhiều bản sao lệch nhau trong User Profile và các ứng dụng mà không có quy trình đồng bộ.
+If the list depends on frequently changing business data, define which system owns it. Do not maintain drifting copies across User Profile and applications without a synchronization workflow.
 
-### 7.5. Định dạng không phải bằng chứng sở hữu
+### 7.5. Format Is Not Proof of Ownership
 
-Email có hình thức hợp lệ chưa chắc là hộp thư người dùng kiểm soát. URL có đúng định dạng chưa chắc là một đích được phép để server truy cập. Mã tenant có trong danh sách chưa chứng minh user thuộc tenant đó.
+A syntactically valid email is not necessarily a mailbox the user controls. A well-formed URL is not necessarily a safe target for the server to fetch. A tenant code in an allowlist does not prove the user belongs to that tenant.
 
-Validation là một phần của chất lượng dữ liệu, không thay thế xác minh sở hữu và phân quyền nghiệp vụ.
+Validation is part of data quality, not a replacement for ownership verification and business authorization.
 
-## 8. Thuộc tính đơn trị và đa trị
+## 8. Single-Valued and Multi-Valued Attributes
 
-Một thuộc tính đơn trị có một giá trị theo schema hồ sơ. Một thuộc tính đa trị có thể chứa nhiều giá trị theo cấu hình và validation tương ứng.
+A single-valued attribute holds one value under the profile schema. A multi-valued attribute can hold multiple values according to configuration and corresponding validation.
 
-Ở một số biểu diễn Admin API, thuộc tính tùy chỉnh vẫn được thể hiện bằng danh sách ngay cả khi schema chỉ cho một giá trị:
+In some Admin API representations, custom attributes are still represented as arrays even when the schema allows only one value:
 
 ```json
 {
@@ -217,148 +217,148 @@ Một thuộc tính đơn trị có một giá trị theo schema hồ sơ. Một
 }
 ```
 
-Đây là biểu diễn dữ liệu user, khác với đoạn schema User Profile ở trên. Không thay đổi kiểu dữ liệu dựa vào cách field xuất hiện trên form mà không xem hợp đồng API.
+This is a user data representation, distinct from the User Profile schema snippet above. Do not alter data types based on how a field appears on a form without checking the API contract.
 
-Khi thiết kế đa trị, cần xét:
+When designing multi-valued attributes, consider:
 
-- Có chấp nhận danh sách rỗng không?
-- Có cho phép giá trị trùng không?
-- Thứ tự có ý nghĩa không?
-- Có giới hạn số phần tử không?
-- Mỗi phần tử và cả tập hợp có cần quy tắc riêng không?
-- Mapper sẽ tạo claim dạng chuỗi hay mảng?
+- Is an empty list accepted?
+- Are duplicate values allowed?
+- Does ordering matter?
+- Is there a maximum element count?
+- Do individual elements and the collection itself need separate rules?
+- Will mappers emit a string claim or an array claim?
 
-Client và API cần thống nhất kiểu claim; không viết logic chỉ xử lý trường hợp một phần tử rồi thất bại khi danh sách có hai giá trị.
+Clients and APIs must agree on claim types; do not write logic that only handles a single element and fails when a list has two values.
 
-## 9. Thuộc tính không được quản lý
+## 9. Unmanaged Attributes
 
-Một realm có thể có chính sách đối với các thuộc tính chưa được khai báo trong User Profile, thường gọi là unmanaged attributes. Khả năng cho phép, hạn chế đọc hoặc hạn chế sửa tùy thuộc cấu hình được hỗ trợ.
+A realm can have a policy for attributes not declared in User Profile, commonly called unmanaged attributes. Whether reading or editing is allowed or restricted depends on supported configuration.
 
-Cần quyết định có chủ đích:
-
-```text
-Thuộc tính nào thuộc schema chính thức?
-Dữ liệu cũ chưa khai báo sẽ được giữ và nhìn thấy ra sao?
-User hoặc admin có thể gửi thuộc tính lạ không?
-Mapper có đang đọc một thuộc tính ngoài schema không?
-```
-
-Nếu cho phép nhận mọi thuộc tính lạ, client có thể gửi những tên không được dự tính. Nếu siết chính sách mà chưa kiểm kê dữ liệu cũ, các quy trình đang phụ thuộc chúng có thể bị ảnh hưởng.
-
-Không bật chính sách rộng chỉ để một request thiếu schema được chấp nhận. Khai báo thuộc tính và quyền phù hợp nếu đó là dữ liệu cần được quản lý chính thức.
-
-## 10. Nguồn liên kết đặt thêm giới hạn
-
-Khi user đến từ LDAP hoặc một nguồn bên ngoài, provider có thể đặt thuộc tính ở trạng thái chỉ đọc hoặc đồng bộ theo hướng cụ thể.
-
-Cho phép `edit` trong User Profile không tự làm nguồn bên ngoài nhận ghi. Ngược lại, một tác vụ đồng bộ được cho phép có thể cập nhật dữ liệu theo quy trình khác với thao tác tự sửa của người dùng.
-
-Với mỗi thuộc tính liên kết, ghi nhận:
-
-| Câu hỏi | Ví dụ cần làm rõ |
-| --- | --- |
-| Ai là nguồn chuẩn? | Nhân sự giữ mã nhân viên |
-| Keycloak có ghi ngược được không? | Provider cho phép hay từ chối ghi |
-| Khi nguồn thay đổi thì sao? | Đồng bộ cập nhật ở thời điểm nào |
-| Khi có xung đột thì sao? | Giá trị cục bộ bị thay thế hay được giữ |
-| Ai được sửa lỗi? | Đội vận hành nguồn hoặc quản trị realm |
-
-Đừng sửa thủ công liên tục để chống lại một tiến trình đồng bộ được thiết kế làm nguồn chuẩn. Cần sửa chính sách hoặc dữ liệu ở đúng nơi quyết định.
-
-## 11. Kiểm tra server bằng cả giao diện và API
-
-Một trường không có nút sửa trên Account Console mới là bằng chứng ở giao diện. Cần kiểm tra cả việc một client cố tình gửi trường đó.
-
-Ma trận tối thiểu:
-
-| Chủ thể / thao tác | Thuộc tính `employeeCode` | Thuộc tính `preferredContactChannel` |
-| --- | --- | --- |
-| User xem hồ sơ của mình | Nhìn thấy nếu chính sách view cho phép | Nhìn thấy |
-| User dùng form để sửa | Không có khả năng sửa theo chính sách | Sửa được với giá trị hợp lệ |
-| User tự gửi request có trường bảo vệ | Giá trị bảo vệ không bị thay trái phép | Vẫn phải qua validation |
-| Admin có quyền quản trị phù hợp | Sửa được theo chính sách và nguồn dữ liệu | Sửa được theo chính sách |
-| Admin thiếu quyền đối tượng | Không được vượt quyền chỉ vì context là admin | Không được vượt quyền |
-| Gửi định dạng sai | Bị từ chối hoặc xử lý theo hợp đồng, không lưu dữ liệu sai | Giá trị ngoài enum không được chấp nhận |
-
-Khi thử gửi thuộc tính không được sửa, mã lỗi hoặc cách bỏ qua trường có thể tùy endpoint và phiên bản. Tiêu chí chính là dữ liệu được bảo vệ không thay đổi trái phép. Đọc lại trạng thái từ nguồn đáng tin sau request để xác nhận.
-
-### 11.1. Kiểm tra ranh giới qua token và UserInfo
-
-Sau khi sửa hồ sơ, lấy token mới theo luồng phù hợp rồi kiểm tra:
-
-- Thuộc tính nào thực sự được phát hành?
-- Có dữ liệu không cần thiết trong token của một client khác không?
-- Kiểu dữ liệu có đúng hợp đồng không?
-- Token cũ có còn giữ giá trị trước thay đổi không?
-
-Token đã phát hành có thể giữ claim cũ đến khi được thay mới hoặc hết hạn theo chính sách. Đổi quyền sửa hồ sơ không tự làm mọi token đang tồn tại đổi nội dung.
-
-Nếu một claim được dùng để phân quyền, API phải biết độ mới và mức tin cậy cần thiết, không chỉ biết claim có mặt.
-
-## 12. Áp dụng schema mới cho người dùng hiện có
-
-Thêm một thuộc tính bắt buộc hoặc siết pattern có thể làm những user cũ không còn đáp ứng. Tác động có thể xuất hiện khi đăng nhập, cập nhật hồ sơ hoặc thực hiện thao tác quản trị, tùy luồng.
-
-Một quy trình chuyển đổi có thể gồm:
-
-1. Kiểm kê giá trị hiện tại và nguồn sở hữu.
-2. Xác định user thiếu dữ liệu hoặc sai định dạng.
-3. Chuẩn bị cách bổ sung và chuẩn hóa có đối soát.
-4. Kiểm tra trên dữ liệu thử nghiệm đại diện.
-5. Triển khai quyền đọc và sửa trước theo kế hoạch.
-6. Áp điều kiện bắt buộc hoặc validation chặt hơn ở thời điểm phù hợp.
-7. Theo dõi những luồng bị chặn và có cách hỗ trợ người dùng.
-
-Không dùng một tài khoản mới đã đủ dữ liệu để kết luận toàn bộ người dùng cũ không bị tác động.
-
-### 12.1. Chuẩn hóa phải có ý nghĩa rõ
-
-Ví dụ, bỏ khoảng trắng ở đầu cuối của mã nội bộ có thể hợp lý nếu được quy định. Nhưng tự chuyển mọi tên người sang chữ không dấu sẽ làm mất thông tin.
-
-Không âm thầm sửa một giá trị chỉ để nó qua validation nếu việc sửa thay đổi ý nghĩa. Với dữ liệu ảnh hưởng quyền hoặc liên kết nhân sự, cần đối chiếu nguồn.
-
-## 13. Thông báo lỗi và bảo vệ dữ liệu
-
-Thông báo validation nên giúp người dùng sửa lỗi:
+Decide intentionally:
 
 ```text
-Mã nhân viên phải có dạng EMP- và từ 4 đến 12 chữ số.
+Which attributes belong to the official schema?
+How will undeclared legacy data be retained and viewed?
+Can users or admins submit unknown attributes?
+Are any mappers reading an attribute outside the schema?
 ```
 
-Nó không cần lộ pattern nội bộ phức tạp, danh sách tài khoản khác hoặc dữ liệu thuộc người dùng khác.
+If arbitrary unknown attributes are accepted, clients can submit unanticipated names. If policies are tightened without inventorying legacy data, processes depending on them may break.
 
-Với nhiều locale, giữ thuật ngữ và placeholder nhất quán. Form nên hiển thị lỗi gần trường tương ứng và hỗ trợ cách tương tác cần thiết như bàn phím hoặc công cụ đọc màn hình.
+Do not enable a permissive policy just to let a schema-less request pass. Declare the attribute and appropriate permissions if it represents data that needs official governance.
 
-Nhật ký phục vụ điều tra nên ghi trường nào bị từ chối, loại lỗi và mã truy vết phù hợp. Tránh ghi nguyên toàn bộ hồ sơ, giấy tờ, token hoặc secret chỉ để biết một validator thất bại.
+## 10. Federated Sources Impose Additional Constraints
 
-## 14. Bài thực hành đề xuất
+When users come from LDAP or an external source, the provider may mark attributes read-only or sync them in a specific direction.
 
-Trên realm thử nghiệm:
+Allowing `edit` in User Profile does not automatically make an external source writable. Conversely, an authorized sync job may update data via a workflow distinct from user self-service edits.
 
-1. Khai báo `employeeCode` với quyền user xem nhưng không sửa.
-2. Khai báo `preferredContactChannel` cho phép user tự sửa với một tập giá trị.
-3. Tạo user có giá trị khởi tạo hợp lệ bằng quy trình quản trị.
-4. Mở hồ sơ bằng user thường, quan sát trường đọc và trường sửa.
-5. Thử sửa lựa chọn liên lạc bằng một giá trị hợp lệ.
-6. Thử gửi một giá trị ngoài tập cho phép.
-7. Thử gửi thay đổi mã nhân viên bằng danh tính user thường.
-8. Đọc lại cả hai thuộc tính để xác nhận kết quả thực tế.
-9. Kiểm tra token hoặc UserInfo theo mapper đã được cấu hình.
-10. Thử một user cũ thiếu giá trị để đánh giá điều kiện bắt buộc nếu bài có áp dụng.
+For each federated attribute, document:
 
-Chỉ sử dụng tài khoản và dữ liệu lab. Không thay schema của một realm đang phục vụ người dùng thật để thử quyền sửa thuộc tính.
+| Question | Example to Clarify |
+|---|---|
+| Who is the source of truth? | HR holds employee ID |
+| Can Keycloak write back? | Provider permits or rejects writes |
+| What happens when the source changes? | When synchronization updates the value |
+| What happens on conflict? | Local value is overwritten or preserved |
+| Who fixes errors? | Source operations team or realm admin |
 
-## 15. Tiêu chí hoàn thành
+Do not make repeated manual edits to fight a sync process designed as the source of truth. Fix policy or data at the authoritative location.
 
-Một thiết kế đạt yêu cầu khi:
+## 11. Verify Server Enforcement via Both UI and API
 
-- Mỗi thuộc tính có mục đích, nguồn sở hữu và mức nhạy cảm rõ ràng.
-- Quyền view và edit được đặt có chủ đích cho các ngữ cảnh được hỗ trợ.
-- Quyền quản trị đối tượng vẫn được kiểm tra ngoài cấu hình User Profile.
-- Validation phản ánh ý nghĩa dữ liệu và được thực thi ở server.
-- User không tự thay được những thuộc tính quyết định quyền mà họ không có thẩm quyền.
-- Chính sách unmanaged attributes và nguồn liên kết được hiểu rõ.
-- Việc phát hành claim được kiểm soát riêng với quyền hồ sơ.
-- Dữ liệu và luồng của user hiện có đã được xem xét khi schema thay đổi.
+A field lacking an edit button in the Account Console is only UI-level evidence. You must also test what happens when a client deliberately submits that field.
 
-Quyền đọc, quyền sửa và validation cùng tạo thành hợp đồng cho dữ liệu danh tính. Khi hợp đồng đó được thực thi xuyên suốt giao diện, API, nguồn liên kết và token, ứng dụng có thể sử dụng thuộc tính với mức tin cậy rõ ràng hơn và giảm nguy cơ biến dữ liệu người dùng tự khai thành đặc quyền.
+Minimum matrix:
+
+| Principal / Action | `employeeCode` Attribute | `preferredContactChannel` Attribute |
+|---|---|---|
+| User views own profile | Visible if view policy allows | Visible |
+| User uses form to edit | Cannot edit per policy | Editable with valid value |
+| User sends request directly with protected field | Protected value cannot be modified unauthorized | Must still pass validation |
+| Admin with proper permissions | Editable per policy and data source | Editable per policy |
+| Admin lacking object permission | Cannot bypass permissions just because context is admin | Cannot bypass permissions |
+| Sends invalid format | Rejected or handled per contract; invalid data not saved | Values outside enum not accepted |
+
+When attempting to submit a non-editable attribute, the error code or field-ignoring behavior may vary by endpoint and version. The primary criterion is that protected data is not altered unauthorized. Read state back from a trusted source after the request to confirm.
+
+### 11.1. Check Boundaries via Tokens and UserInfo
+
+After editing a profile, obtain a new token via an appropriate flow and verify:
+
+- Which attributes are actually issued?
+- Is unnecessary data present in another client's token?
+- Do data types match the contract?
+- Do older tokens still hold pre-change values?
+
+Already-issued tokens can retain old claims until refreshed or expired per policy. Changing profile edit permissions does not automatically rewrite existing tokens.
+
+If a claim is used for authorization, the API must know required freshness and trust levels, not merely whether the claim is present.
+
+## 12. Applying a New Schema to Existing Users
+
+Adding a required attribute or tightening a pattern may cause existing users to fall out of compliance. The impact may surface during login, profile updates, or administrative operations depending on the flow.
+
+A migration process can include:
+
+1. Inventory current values and owning sources.
+2. Identify users with missing or malformed data.
+3. Prepare reconcilable backfill and normalization steps.
+4. Test on representative test data.
+5. Roll out read and edit permissions first according to plan.
+6. Apply required conditions or stricter validation at the appropriate time.
+7. Monitor blocked flows and provide user support channels.
+
+Do not test with a single newly created user that already has all fields populated and conclude existing users are unaffected.
+
+### 12.1. Normalization Must Preserve Meaning
+
+For example, trimming leading/trailing spaces on an internal code may be sensible if specified. Automatically stripping diacritics from all human names destroys information.
+
+Do not silently mutate a value just to pass validation if the mutation alters its meaning. For data affecting permissions or HR linking, reconcile with the source.
+
+## 13. Error Messages and Data Protection
+
+Validation messages should help users fix errors:
+
+```text
+Employee code must start with EMP- followed by 4 to 12 digits.
+```
+
+They do not need to expose complex internal regexes, lists of other accounts, or data belonging to other users.
+
+With multiple locales, keep terminology and placeholders consistent. Forms should display errors near the corresponding fields and support required interactions such as keyboard navigation or screen readers.
+
+Diagnostic logs should record which field was rejected, the error type, and an appropriate correlation ID. Avoid logging entire profiles, identity documents, tokens, or secrets just to see why a validator failed.
+
+## 14. Suggested Lab Exercise
+
+On a test realm:
+
+1. Declare `employeeCode` as user-viewable but not user-editable.
+2. Declare `preferredContactChannel` as user-editable with a set of allowed values.
+3. Create a user with valid initial values via an administrative workflow.
+4. Open the profile as a regular user and observe readable versus editable fields.
+5. Try editing the contact channel with a valid value.
+6. Try submitting a value outside the allowed set.
+7. Try submitting a change to the employee code using the regular user's identity.
+8. Read both attributes back to verify the actual outcome.
+9. Inspect tokens or UserInfo per configured mappers.
+10. Test a legacy user missing a value to evaluate required conditions if applied in the lab.
+
+Use only lab accounts and synthetic data. Do not alter the schema of a realm serving real users just to test attribute edit permissions.
+
+## 15. Completion Criteria
+
+A design meets requirements when:
+
+- Each attribute has a clear purpose, owning source, and sensitivity level.
+- View and edit permissions are intentionally set for supported contexts.
+- Object-level admin permissions are still enforced outside User Profile configuration.
+- Validation reflects data semantics and is enforced on the server.
+- Users cannot modify authorization-affecting attributes they lack authority over.
+- Unmanaged attribute policies and federated sources are clearly understood.
+- Claim issuance is controlled independently of profile permissions.
+- Existing user data and flows have been evaluated when changing the schema.
+
+Read permissions, edit permissions, and validation together form the contract for identity data. When that contract is enforced across the UI, APIs, federated sources, and tokens, applications can consume attributes with clearer trust levels and reduce the risk of turning user-asserted data into privileges.

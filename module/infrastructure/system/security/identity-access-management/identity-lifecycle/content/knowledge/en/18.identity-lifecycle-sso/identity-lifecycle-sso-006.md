@@ -1,463 +1,463 @@
-# SSO timeout trong quản lý vòng đời danh tính IAM
+# SSO Timeout in IAM Identity Lifecycle Management
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **SSO timeout** là gì và vì sao timeout của phiên đăng nhập tại **Identity Provider (IdP)** khác với timeout ở **Service Provider/Relying Party (SP/RP)**, ứng dụng và API.
-2. Phân biệt **idle timeout**, **absolute session lifetime**, thời hạn **SAML assertion**, **OIDC ID token**, **OAuth access token**, **refresh token** và yêu cầu **reauthentication**.
-3. Thiết kế chính sách timeout phù hợp với rủi ro, trải nghiệm người dùng, **MFA/step-up**, **RBAC/ABAC** và các trạng thái **Joiner–Mover–Leaver (JML)**.
-4. Phân tích những tình huống “hết phiên ứng dụng nhưng không cần nhập lại mật khẩu”, “token hết hạn nhưng SSO vẫn hoạt động” và “đã Leaver nhưng session cũ còn hiệu lực”.
-5. Xử lý clock skew, phiên bất đồng bộ, logout không đồng nhất, tab trình duyệt cũ, API trả lỗi và các thay đổi quyền trong lúc người dùng đang đăng nhập.
-6. Thiết kế quan sát, cảnh báo, kiểm toán, đối soát và kịch bản kiểm thử để hạn chế **residual access** (quyền truy cập tồn dư).
-7. Tránh đánh đồng timeout với vô hiệu account hoặc thu hồi tất cả credential trong IdP, SaaS, ứng dụng local và workload identity.
+1. Explain what **SSO timeout** is and why login session timeouts at the **Identity Provider (IdP)** differ from timeouts at **Service Providers/Relying Parties (SP/RP)**, applications, and APIs.
+2. Distinguish **idle timeout**, **absolute session lifetime**, **SAML assertion** validity, **OIDC ID token**, **OAuth access token**, **refresh token** lifetimes, and **reauthentication** requirements.
+3. Design timeout policies aligned with risk, user experience, **MFA/step-up**, **RBAC/ABAC**, and **Joiner–Mover–Leaver (JML)** states.
+4. Analyze scenarios such as "app session expired without re-entering password", "token expired yet SSO still works", and "Leaver occurred yet old session remains valid".
+5. Handle clock skew, asynchronous sessions, inconsistent logout, stale browser tabs, API error responses, and permission changes while a user is logged in.
+6. Design observability, alerting, auditing, reconciliation, and test cases to curb **residual access**.
+7. Avoid equating timeout with account disablement or credential revocation across IdP, SaaS, local apps, and workload identities.
 
-## 1. SSO timeout là gì?
+## 1. What Is SSO Timeout?
 
-**Single Sign-On (SSO)** cho phép người dùng xác thực qua một **IdP** rồi truy cập nhiều ứng dụng tin cậy mà không cần nhập lại credential ở từng ứng dụng cho mỗi lần truy cập. Sau khi xác thực, IdP có thể giữ **phiên đăng nhập của chính IdP**; mỗi ứng dụng lại có thể tạo **phiên ứng dụng riêng**. Đồng thời, các giao thức SAML/OIDC và OAuth sử dụng các đối tượng mang thời hạn riêng.
+**Single Sign-On (SSO)** allows users to authenticate via an **IdP** and access multiple trusted applications without re-entering credentials at each app per visit. After authenticating, the IdP may hold an **IdP login session**; each application may create its own **application session**. Simultaneously, SAML/OIDC and OAuth protocols use artifacts carrying their own lifetimes.
 
-**SSO timeout** là cách gọi rộng cho việc một **phiên, thông điệp xác thực hoặc thông tin ủy quyền** trong luồng SSO không còn hợp lệ theo điều kiện thời gian và chính sách. Vì có nhiều lớp, câu “SSO hết hạn sau 30 phút” **chưa đủ để mô tả chính xác hành vi**.
+**SSO timeout** is a broad term for when a **session, authentication message, or authorization artifact** in an SSO flow is no longer valid under time and policy conditions. Because multiple layers exist, saying "SSO expires after 30 minutes" **is insufficient to accurately describe behavior**.
 
-Ví dụ: Lan đăng nhập IdP lúc 09:00 rồi vào cổng nhân sự. Cổng nhân sự hết phiên sau 15 phút không hoạt động; IdP vẫn còn session hợp lệ. Khi Lan mở lại cổng, ứng dụng có thể chuyển hướng về IdP và lấy kết quả đăng nhập mới **mà Lan không cần nhập lại mật khẩu**. Người dùng tưởng timeout bị vô hiệu, nhưng thực tế **timeout của ứng dụng đã hoạt động**, chỉ là IdP vẫn chấp nhận phiên cũ.
+For example: Lan logs into the IdP at 09:00 and enters the HR portal. The HR portal times out after 15 minutes of inactivity; the IdP still holds a valid session. When Lan reopens the portal, the app may redirect to the IdP and obtain a fresh login result **without Lan re-entering a password**. Users assume the timeout failed, yet in reality **the app's timeout worked**, only the IdP still accepted its existing session.
 
-Ở chiều ngược lại, IdP có thể hết session trong khi ứng dụng vẫn giữ cookie đăng nhập local. Nếu ứng dụng không hỏi IdP lại hoặc không kiểm tra trạng thái vòng đời khi thao tác nhạy cảm, người dùng có thể tiếp tục dùng ứng dụng một thời gian.
+Conversely, the IdP can expire its session while the application keeps a local login cookie. If the application does not re-query the IdP or check lifecycle state during sensitive actions, the user can keep using the application for a while.
 
-### 1.1. Timeout không giống các thao tác thu hồi
+### 1.1. Timeout is not equivalent to revocation actions
 
-| Thuật ngữ | Ý nghĩa | Điều không được tự suy ra |
+| Term | Meaning | What must not be inferred |
 |---|---|---|
-| **Session timeout** | Phiên không còn hợp lệ sau điều kiện thời gian/hoạt động | Không tự khẳng định account đã disabled |
-| **Token expiration** | Một token quá thời hạn do issuer quy định | Không có nghĩa IdP session hoặc refresh token cũng hết |
-| **Reauthentication** | Yêu cầu chứng minh lại danh tính bằng phương thức phù hợp | Không mặc nhiên xóa quyền đã được cấp |
-| **Logout** | Kết thúc phiên tại một hoặc nhiều bên theo cơ chế có hỗ trợ | Không đảm bảo mọi app và token đã bị thu hồi |
-| **Account disable** | Ngăn account được sử dụng theo chính sách ở hệ thống đích | Không chắc cookie/token đã phát hành hết hiệu lực tức thì |
-| **Deprovisioning** | Thu hồi account, role, group, credential và đường truy cập cần thiết | Không thể hoàn tất chỉ bằng việc giảm một timeout |
-| **Access review** | Xem xét quyền có còn hợp lệ không | Không phải cơ chế kết thúc session |
+| **Session timeout** | Session becomes invalid after time/activity conditions | Does not prove the account is disabled |
+| **Token expiration** | A token passes its issuer-specified lifetime | Does not mean the IdP session or refresh token also expired |
+| **Reauthentication** | Requiring identity proof again via an appropriate method | Does not automatically erase granted permissions |
+| **Logout** | Ending sessions at one or more parties per supported mechanisms | Does not guarantee all apps and tokens were revoked |
+| **Account disable** | Blocking account use per policy at target system | Does not guarantee issued cookies/tokens invalidate instantly |
+| **Deprovisioning** | Revoking necessary accounts, roles, groups, credentials, and access paths | Cannot be completed merely by shrinking a timeout |
+| **Access review** | Reviewing whether permissions remain justified | Not a session termination mechanism |
 
-**Timeout là một lớp kiểm soát thời gian của xác thực và phiên**, còn quản lý vòng đời identity quyết định **ai vẫn được phép có account và quyền**.
+**Timeout is a time-based control on authentication and sessions**, whereas identity lifecycle management decides **who is still allowed to hold accounts and permissions**.
 
-## 2. Những đồng hồ thời gian trong một hệ thống SSO
+## 2. Multiple Clocks in an SSO System
 
-Một hệ thống thường có nhiều “đồng hồ” chạy song song:
+A system typically runs multiple "clocks" in parallel:
 
-| Lớp | Nơi quản lý | Mục đích | Khi hết hạn |
+| Layer | Where managed | Purpose | When expired |
 |---|---|---|---|
-| **IdP SSO session** | IdP | Ghi nhớ người dùng đã xác thực với IdP | Khi app cần xác thực lại, IdP có thể yêu cầu login |
-| **SP/RP application session** | Ứng dụng | Duy trì phiên đăng nhập local | Ứng dụng đòi tạo phiên mới, thường qua SSO |
-| **Idle timeout** | IdP hoặc ứng dụng | Giới hạn thời gian không hoạt động hợp lệ | Phiên bị kết thúc/challenge tùy chính sách |
-| **Absolute session lifetime** | IdP hoặc ứng dụng | Giới hạn tổng thời gian phiên bất kể hoạt động | Buộc làm mới phiên hoặc re-auth theo policy |
-| **SAML assertion validity** | IdP phát assertion; SP kiểm tra | Giới hạn thời gian chấp nhận thông điệp xác thực | Assertion mới hoặc giao dịch SSO mới có thể cần |
-| **SAML session information** | IdP/SP tùy triển khai | Truyền thông tin về phiên xác thực tại IdP | Không tự đồng nghĩa logout mọi ứng dụng |
-| **OIDC ID token expiration** | OpenID Provider phát; RP kiểm tra | Thời hạn ID token được chấp nhận theo giao thức/policy | RP cần xử lý token hết hạn đúng vai trò |
-| **OAuth access token lifetime** | Authorization Server / API | Giới hạn thời gian token được dùng gọi API | API từ chối token hết hạn; client cần token hợp lệ mới |
-| **Refresh token lifetime/revocation** | Authorization Server | Cho phép client nhận access token mới nếu được cấp và còn hợp lệ | Client phải có flow cấp quyền phù hợp hoặc xác thực lại |
-| **MFA/step-up freshness** | IdP/RP/policy engine | Giới hạn thời gian kể từ xác thực đủ mạnh | Buộc reauthentication phù hợp cho thao tác nhạy cảm |
-| **Browser cookie validity** | IdP và ứng dụng | Cơ chế vận chuyển/ràng buộc session | Cookie hết hạn không mặc định thu hồi mọi token phía server |
-| **Device trust/posture TTL** | MDM/IdP/conditional access | Thời hạn đánh giá thiết bị đáng tin | Có thể yêu cầu đánh giá lại hoặc chặn truy cập |
+| **IdP SSO session** | IdP | Remembers the user authenticated with the IdP | When apps require fresh auth, IdP may prompt login |
+| **SP/RP application session** | Application | Maintains local login session | App demands establishing a new session, often via SSO |
+| **Idle timeout** | IdP or application | Limits valid inactivity duration | Session terminated/challenged per policy |
+| **Absolute session lifetime** | IdP or application | Limits total session age regardless of activity | Forces session refresh or re-auth per policy |
+| **SAML assertion validity** | Issued by IdP; checked by SP | Limits acceptance window of authentication message | New assertion or new SSO transaction may be needed |
+| **SAML session information** | IdP/SP per implementation | Conveys info on the IdP authentication session | Does not automatically mean logging out all apps |
+| **OIDC ID token expiration** | Issued by OpenID Provider; checked by RP | Window ID token is accepted per protocol/policy | RP must handle expired token per its role |
+| **OAuth access token lifetime** | Authorization Server / API | Limits window token can call APIs | API rejects expired token; client needs a new valid token |
+| **Refresh token lifetime/revocation** | Authorization Server | Allows client to obtain new access tokens if granted and valid | Client needs new grant flow or re-auth |
+| **MFA/step-up freshness** | IdP/RP/policy engine | Limits time since sufficiently strong authentication | Forces appropriate reauthentication for sensitive actions |
+| **Browser cookie validity** | IdP and applications | Session transport/binding mechanism | Expired cookie does not default-revoke server-side tokens |
+| **Device trust/posture TTL** | MDM/IdP/conditional access | Validity duration of trusted device evaluation | May require re-evaluation or block access |
 
-Các giá trị có thể khác nhau vì từng lớp giải quyết rủi ro khác nhau. **Cấu hình một timeout ở IdP không tự thay đổi timeout của mọi SaaS**, và ngược lại.
+Values can differ because each layer addresses different risks. **Configuring a timeout in the IdP does not automatically alter every SaaS app's timeout**, and vice versa.
 
-### 2.1. Sơ đồ quan hệ thời hạn
+### 2.1. Lifetime relationship diagram
 
 ```mermaid
 flowchart TD
-    U["Người dùng / Browser"]
-    IDP["IdP / OpenID Provider<br/>SSO session riêng"]
-    APP["Ứng dụng SP / RP<br/>app session riêng"]
+    U["User / Browser"]
+    IDP["IdP / OpenID Provider<br/>Separate SSO session"]
+    APP["Application SP / RP<br/>Separate app session"]
     API["Resource API<br/>access token check"]
-    MDM["Device posture / MFA<br/>policy riêng"]
+    MDM["Device posture / MFA<br/>Separate policy"]
     U -->|"Login / redirect"| IDP
-    IDP -->|"SAML Response hoặc OIDC flow"| APP
-    U -->|"Cookie ứng dụng"| APP
-    APP -->|"Access token hợp lệ nếu dùng"| API
+    IDP -->|"SAML Response or OIDC flow"| APP
+    U -->|"App cookie"| APP
+    APP -->|"Valid access token if used"| API
     MDM -->|"Risk / assurance"| IDP
-    MDM -->|"Policy context nếu hỗ trợ"| APP
+    MDM -->|"Policy context if supported"| APP
 ```
 
-Sơ đồ minh họa. Có ứng dụng chỉ sử dụng cookie backend không trực tiếp gọi API bằng OAuth, có ứng dụng SPA sử dụng token, có ứng dụng dùng cả hai. Cần xác định **kiến trúc cụ thể** trước khi quy định timeout.
+Illustrative diagram. Some apps only use backend cookies without calling APIs via OAuth directly, some SPAs use tokens, and some use both. Determine the **specific architecture** before setting timeout policies.
 
-## 3. Idle timeout, absolute timeout và sliding expiration
+## 3. Idle Timeout, Absolute Timeout, and Sliding Expiration
 
 ### 3.1. Idle timeout
 
-**Idle timeout** là khoảng thời gian phiên không có hoạt động được tính là hợp lệ. Ví dụ một ứng dụng kết thúc phiên khi không có hoạt động được chấp nhận trong 15 phút.
+**Idle timeout** is the period during which a session lacks activity counted as valid. For instance, an app ends a session after 15 minutes without accepted activity.
 
-Điểm khó là định nghĩa **hoạt động hợp lệ**:
+The hard part is defining **valid activity**:
 
-- Người dùng tương tác với một chức năng thực sự cần xác thực.
-- Ứng dụng gọi API nền mỗi vài giây.
-- Trang tự refresh dữ liệu không có tương tác con người.
-- Tab ẩn vẫn phát request định kỳ.
-- Thiết bị bị khóa nhưng session cookie vẫn còn.
+- User interacts with a feature actually needing authentication.
+- App polls a background API every few seconds.
+- Page auto-refreshes data without human interaction.
+- Hidden tab emits periodic requests.
+- Device is locked while the session cookie remains.
 
-Nếu mọi request nền đều reset đồng hồ idle, một trang dashboard có thể duy trì phiên vô hạn dù người dùng đã rời bàn làm việc. Vì vậy cần thiết kế **nguồn tín hiệu hoạt động và kiểm tra phía server** phù hợp với rủi ro, không chỉ dựa vào JavaScript đếm thời gian trên browser.
+If every background request resets the idle clock, a dashboard can keep a session alive indefinitely even after the user leaves their desk. Therefore, design **activity signal sources and server-side checks** proportional to risk rather than relying solely on browser JavaScript timers.
 
 ### 3.2. Absolute session lifetime
 
-**Absolute lifetime** giới hạn tuổi của phiên kể từ mốc xác thực/tạo phiên đã xác định, kể cả khi người dùng vẫn hoạt động. Nó giảm khả năng một phiên bị kéo dài không giới hạn qua các thao tác nền hoặc tương tác liên tục.
+**Absolute lifetime** caps a session's age from a defined authentication/creation time, even if the user remains active. It reduces the chance of a session stretching indefinitely via background calls or continuous interaction.
 
-Ví dụ: phiên ứng dụng có idle timeout 15 phút và absolute lifetime 8 giờ. Người dùng tương tác mỗi 5 phút vẫn có thể bị buộc làm mới phiên khi đạt giới hạn tuyệt đối.
+For example: an app session has a 15-minute idle timeout and an 8-hour absolute lifetime. A user interacting every 5 minutes can still be forced to renew their session upon reaching the absolute cap.
 
-Cần phân biệt **làm mới phiên (session renewal)** với **reauthentication thực sự**. Nếu ứng dụng chỉ phát cookie mới bằng phiên IdP cũ mà không kiểm tra độ mới của xác thực, giới hạn tuyệt đối của cookie ứng dụng có thể không tạo ra bước chứng minh danh tính mới.
+Distinguish **session renewal** from **genuine reauthentication**. If an app simply issues a new cookie using an old IdP session without checking authentication freshness, the app cookie's absolute limit might not trigger a fresh proof of identity.
 
 ### 3.3. Sliding expiration
 
-Với **sliding expiration**, mỗi lần hoạt động được chấp nhận có thể kéo dài hạn phiên, thường vẫn chịu giới hạn tuyệt đối nếu được thiết kế an toàn.
+With **sliding expiration**, each accepted activity extends the session deadline, typically still bounded by an absolute limit if safely designed.
 
 ```text
 sessionCreatedAt = 09:00
 lastAcceptedActivityAt = 09:12
-idleTimeout = 15 phút
-absoluteLifetime = 8 giờ
+idleTimeout = 15 minutes
+absoluteLifetime = 8 hours
 
 idleDeadline = 09:27
 absoluteDeadline = 17:00
-effectiveDeadline = mốc sớm hơn trong hai deadline
+effectiveDeadline = earlier of the two deadlines
 ```
 
-Ví dụ chỉ minh họa chính sách. Không nên dùng timestamp trên trình duyệt do client tự gửi làm nguồn quyết định không kiểm chứng; server cần xác định hoặc xác minh thời điểm và hoạt động hợp lệ.
+Example only illustrates policy. Never use unverified client-supplied browser timestamps as the decision source; the server must determine or verify valid timestamps and activities.
 
-### 3.4. Session cookie và session server không nhất thiết hết cùng lúc
+### 3.4. Session cookies and server sessions do not necessarily expire together
 
-Một cookie `Expires` hoặc `Max-Age` quản lý thời gian browser gửi cookie. Server có thể giữ session record riêng, invalidation list hoặc cơ chế session stateless. Vì vậy:
+A cookie's `Expires` or `Max-Age` governs how long the browser sends the cookie. The server may hold its own session record, invalidation list, or stateless session scheme. Thus:
 
-- Cookie còn hiện diện **không bảo đảm** server chấp nhận nó.
-- Cookie bị xóa **không chứng minh** token hoặc session khác đã bị thu hồi.
-- Đổi cookie nhưng giữ session gốc có thể không làm mới mức độ xác thực.
-- Phiên trên nhiều thiết bị có thể có tuổi và quy tắc thu hồi khác nhau.
+- A cookie being present **does not guarantee** the server accepts it.
+- A cookie being deleted **does not prove** other tokens or sessions were revoked.
+- Rotating a cookie while preserving the original session may not refresh authentication assurance.
+- Sessions across multiple devices can have distinct ages and revocation rules.
 
-Thiết kế cần đảm bảo session identifier đủ khó đoán, được rotate khi cần và bảo vệ bằng các thuộc tính cookie phù hợp (`Secure`, `HttpOnly`, `SameSite` theo threat model), TLS và kiểm soát CSRF cho thao tác thay đổi trạng thái.
+Designs must ensure session identifiers are unpredictable, rotated when needed, and protected with appropriate cookie attributes (`Secure`, `HttpOnly`, `SameSite` per threat model), TLS, and CSRF controls on state-changing operations.
 
-## 4. Một ví dụ có nhiều timeout cùng tồn tại
+## 4. An Example with Multiple Concurrent Timeouts
 
-Giả sử chính sách **minh họa, không phải mặc định của một IdP**:
+Assume an **illustrative policy, not any IdP's default**:
 
-| Đối tượng | Giá trị giả định |
+| Object | Assumed value |
 |---|---|
-| IdP idle timeout | 60 phút |
-| IdP absolute lifetime | 10 giờ |
-| Ứng dụng nhân sự idle timeout | 15 phút |
-| Ứng dụng nhân sự absolute lifetime | 4 giờ |
-| OAuth access token | 10 phút |
-| Refresh token (nếu được phát) | 7 ngày hoặc bị revoke sớm hơn theo policy |
-| Step-up freshness cho thao tác nhạy cảm | 5 phút |
+| IdP idle timeout | 60 minutes |
+| IdP absolute lifetime | 10 hours |
+| HR app idle timeout | 15 minutes |
+| HR app absolute lifetime | 4 hours |
+| OAuth access token | 10 minutes |
+| Refresh token (if issued) | 7 days or revoked earlier per policy |
+| Step-up freshness for sensitive actions | 5 minutes |
 
-Lịch sử:
+Timeline:
 
-1. **09:00:** Lan xác thực vào IdP và cổng nhân sự. IdP và ứng dụng tạo hai trạng thái phiên riêng.
-2. **09:15:** Lan không hoạt động ở cổng 15 phút; ứng dụng kết thúc session local.
-3. **09:20:** Lan mở lại cổng. Ứng dụng chuyển hướng SSO. Nếu IdP session còn hợp lệ và policy không buộc reauthentication, Lan có thể vào lại không nhập password.
-4. **09:30:** API token phát trước đó đã hết hạn; ứng dụng có thể lấy token mới qua flow hợp lệ nếu đủ điều kiện. Token hết hạn **không chứng minh** phiên IdP cũng hết.
-5. **10:30:** Nếu Lan không hoạt động ở IdP theo tiêu chí của IdP và session idle đã hết, lần chuyển hướng tiếp theo có thể yêu cầu xác thực.
-6. **13:00:** Giới hạn tuyệt đối 4 giờ của phiên ứng dụng tạo từ 09:00 không còn cho phép kéo dài **chính phiên đó**. Tạo phiên mới vẫn có thể xảy ra qua IdP theo policy.
-7. **Khi duyệt thanh toán:** ứng dụng yêu cầu bước MFA gần đây; việc SSO còn hoạt động không tự đáp ứng yêu cầu step-up 5 phút.
+1. **09:00:** Lan authenticates to the IdP and HR portal. IdP and app create two separate session states.
+2. **09:15:** Lan is inactive in the portal for 15 minutes; the app terminates its local session.
+3. **09:20:** Lan reopens the portal. The app redirects for SSO. If the IdP session remains valid and policy does not force reauthentication, Lan re-enters without entering a password.
+4. **09:30:** A previously issued API token expires; the app can obtain a new token through a valid flow if eligible. Token expiration **does not prove** the IdP session also expired.
+5. **10:30:** If Lan is inactive at the IdP per IdP criteria and its idle session expires, the next redirect may demand authentication.
+6. **13:00:** The 4-hour absolute limit of the app session created at 09:00 prevents extending **that exact session**. Creating a new session can still happen via the IdP per policy.
+7. **When approving a payment:** the app demands a recent MFA step; SSO still working does not satisfy the 5-minute step-up requirement.
 
-**Các giá trị thời gian trên chỉ để luyện phân tích.** Thực tế cần hiểu định nghĩa hoạt động của IdP, SP, browser, token issuer và cách chính sách xử lý refresh/silent login.
+**These timing values are strictly for analysis practice.** In production, understand how the IdP, SP, browser, and token issuer define activity and handle refresh/silent login.
 
-## 5. Timeout trong SAML 2.0
+## 5. Timeout in SAML 2.0
 
-Với **SAML SSO**, IdP gửi một **SAML Response/Assertion** cho SP trong luồng xác thực. Assertion có thời điểm và điều kiện sử dụng, còn SP thường thiết lập **session ứng dụng** sau khi chấp nhận assertion.
+With **SAML SSO**, the IdP sends a **SAML Response/Assertion** to the SP during authentication. The assertion carries timestamps and usage conditions, while the SP typically establishes an **application session** after accepting the assertion.
 
-### 5.1. Các mốc thời gian liên quan
+### 5.1. Relevant timestamps
 
-| Thành phần SAML | Vai trò | Diễn giải cần đúng |
+| SAML element | Role | Accurate interpretation |
 |---|---|---|
-| `Conditions NotBefore` | Mốc sớm nhất để assertion hợp lệ theo conditions | SP không chấp nhận assertion trước mốc theo policy/skew |
-| `Conditions NotOnOrAfter` | Mốc assertion không còn hợp lệ theo conditions | Không đồng nghĩa phiên ứng dụng phải đóng đúng thời điểm này |
-| `SubjectConfirmationData NotOnOrAfter` | Giới hạn dùng xác nhận chủ thể trong bearer profile | Kiểm tra cùng Recipient/InResponseTo và điều kiện liên quan |
-| `AuthnStatement AuthnInstant` | Thời điểm một sự kiện xác thực xảy ra | Hỗ trợ đánh giá độ mới của xác thực |
-| `AuthnStatement SessionNotOnOrAfter` | Thông tin giới hạn phiên liên quan theo giao thức | Cách SP áp dụng đối với local session tùy thiết kế và yêu cầu profile/policy |
-| `SessionIndex` | Chỉ số phiên hữu ích cho cơ chế logout khi hỗ trợ | Không phải token có thể tùy ý dùng để gia hạn phiên |
+| `Conditions NotBefore` | Earliest time assertion is valid per conditions | SP rejects assertion before this time per policy/skew |
+| `Conditions NotOnOrAfter` | Time when assertion is no longer valid per conditions | Does not mean the app session must close at this exact moment |
+| `SubjectConfirmationData NotOnOrAfter` | Limit on using subject confirmation in bearer profile | Verify alongside Recipient/InResponseTo and related conditions |
+| `AuthnStatement AuthnInstant` | Time an authentication event occurred | Supports evaluating authentication freshness |
+| `AuthnStatement SessionNotOnOrAfter` | Protocol-level session boundary info | How SP enforces it on local sessions depends on design and profile/policy |
+| `SessionIndex` | Session index useful for logout mechanisms when supported | Not a token usable arbitrarily to extend a session |
 
-Một assertion SAML có thể chỉ còn hợp lệ trong thời gian ngắn để hạn chế replay. SP kiểm tra assertion tại thời điểm nhận, sau đó tạo session riêng. **Không nên lấy `NotOnOrAfter` của assertion và kết luận phiên browser chắc chắn kết thúc cùng lúc.**
+A SAML assertion may remain valid only briefly to limit replay. The SP checks the assertion on receipt, then creates its own session. **Do not look at an assertion's `NotOnOrAfter` and conclude the browser session definitely ends at the same time.**
 
-### 5.2. Mô tả một giao dịch
+### 5.2. Transaction depiction
 
 ```mermaid
 sequenceDiagram
     actor U as Browser
-    participant SP as SP / Ứng dụng
+    participant SP as SP / Application
     participant IDP as SAML IdP
 
-    U->>SP: Truy cập tài nguyên được bảo vệ
+    U->>SP: Access protected resource
     SP-->>U: Redirect / AuthnRequest
-    U->>IDP: AuthnRequest theo luồng SAML
-    IDP->>IDP: Kiểm tra IdP session và policy
-    alt Cần xác thực lại
-        IDP-->>U: Yêu cầu xác thực / MFA
-        U->>IDP: Hoàn tất xác thực
+    U->>IDP: AuthnRequest per SAML flow
+    IDP->>IDP: Check IdP session and policy
+    alt Reauthentication needed
+        IDP-->>U: Require auth / MFA
+        U->>IDP: Complete auth
     end
-    IDP-->>U: SAML Response được ký theo cấu hình
+    IDP-->>U: Signed SAML Response per config
     U->>SP: POST SAML Response
-    SP->>SP: Kiểm tra signature, audience, conditions, confirmation và replay
-    SP-->>U: Tạo app session riêng
-    U->>SP: Dùng app session cho request tiếp theo
+    SP->>SP: Check signature, audience, conditions, confirmation, and replay
+    SP-->>U: Create separate app session
+    U->>SP: Use app session for subsequent requests
 ```
 
-SP cần kiểm tra chữ ký và nguồn tin cậy, `AudienceRestriction`, recipient/destination, điều kiện thời gian, liên hệ với request qua `InResponseTo` khi applicable, cùng cơ chế chống replay. **Chấp nhận assertion hết hạn hoặc chỉ kiểm tra thời gian mà bỏ các điều kiện khác là sai.**
+The SP must check signature and trusted source, `AudienceRestriction`, recipient/destination, time conditions, request correlation via `InResponseTo` when applicable, and anti-replay controls. **Accepting expired assertions or checking only time while skipping other conditions is wrong.**
 
 ### 5.3. Clock skew
 
-Máy IdP và SP có thể lệch đồng hồ. Nếu hai hệ thống có thời gian khác nhau, assertion có thể bị báo “not yet valid” hoặc “expired” dù vừa phát.
+IdP and SP machines can experience clock drift. If two systems have differing times, an assertion may be flagged "not yet valid" or "expired" despite just being issued.
 
-Nên:
+Recommendations:
 
-- Đồng bộ thời gian server bằng hệ thống time sync phù hợp.
-- Theo dõi độ lệch thời gian của IdP/SP.
-- Chỉ chấp nhận **clock skew allowance nhỏ và có chủ đích** khi giao thức/nền tảng cho phép.
-- Không tăng bừa cửa sổ chấp nhận assertion để che giấu lỗi đồng hồ lớn.
-- Ghi reason code và thời gian server của các bên để điều tra.
-- Không dùng giờ trên máy người dùng làm căn cứ quyết định assertion hợp lệ.
+- Synchronize server clocks using appropriate time-sync systems.
+- Monitor clock drift on IdPs/SPs.
+- Allow only a **small, intentional clock skew allowance** when permitted by protocol/platform.
+- Do not indiscriminately widen assertion validity windows to hide large clock errors.
+- Log reason codes and server timestamps from involved parties for investigation.
+- Never use the user's local machine time to decide assertion validity.
 
-**Clock skew allowance không phải cơ chế gia hạn session cho người dùng**; nó chỉ xử lý sai lệch đồng hồ trong xác minh thông điệp.
+**Clock skew allowance is not a user session extension mechanism**; it strictly handles clock offset during message verification.
 
-## 6. Timeout trong OpenID Connect và OAuth 2.0
+## 6. Timeout in OpenID Connect and OAuth 2.0
 
-**OpenID Connect (OIDC)** sử dụng kết quả xác thực từ **OpenID Provider (OP)** để RP thiết lập trạng thái đăng nhập; **OAuth 2.0** cấp token cho việc ủy quyền truy cập tài nguyên. Chúng có thể được sử dụng cùng nhau nhưng các đối tượng thời gian có chức năng khác nhau.
+**OpenID Connect (OIDC)** uses authentication outcomes from an **OpenID Provider (OP)** for an RP to establish login state; **OAuth 2.0** issues tokens for delegated resource access. They can be used together, yet their timing objects serve different functions.
 
-### 6.1. Đừng nhầm các token
+### 6.1. Do not confuse the tokens
 
-| Đối tượng | Chủ yếu dùng cho | Khi hết hạn |
+| Artifact | Primarily used for | When expired |
 |---|---|---|
-| **OIDC ID token** | Truyền thông tin về sự kiện xác thực và subject tới RP | RP không được chấp nhận ID token quá hạn trong các kiểm tra yêu cầu token hiện hành |
-| **OAuth access token** | Gọi API/resource server theo phạm vi được cấp | Resource server từ chối token hết hiệu lực |
-| **Refresh token** | Xin access token mới nếu được phát và còn hợp lệ | Client có thể cần flow cấp phép/xác thực mới |
-| **Authorization code** | Trao đổi trong authorization flow, ngắn hạn và một lần | Không thể dùng lại hoặc dùng quá hạn |
-| **IdP browser session** | Nhớ người dùng tại OP | Các lần authorization mới có thể yêu cầu login |
-| **RP/app session** | Duy trì phiên ứng dụng | Có thể tiếp tục hoặc hết độc lập với token |
+| **OIDC ID token** | Conveys authentication event and subject info to RP | RP must reject expired ID tokens in checks requiring a current token |
+| **OAuth access token** | Calling APIs/resource servers per granted scope | Resource server rejects invalid/expired token |
+| **Refresh token** | Requesting new access tokens if issued and valid | Client may need a new authorization/auth flow |
+| **Authorization code** | Exchanged in authorization flow, short-lived and single-use | Cannot be reused or used past expiry |
+| **IdP browser session** | Remembering user at OP | New authorizations may require login |
+| **RP/app session** | Maintaining application session | Can persist or expire independently of tokens |
 
-Đặc biệt, **ID token không phải token gọi API**. API nên kiểm tra access token theo đúng issuer, audience, scope/role và thời hạn. Cần tránh thiết kế “ID token còn hạn thì API được phép” hoặc “access token hết hạn tức là người dùng đã logout khỏi IdP”.
+Notably, **an ID token is not an API-calling token**. APIs should verify access tokens by exact issuer, audience, scope/role, and lifetime. Avoid designs like "ID token still valid so API is permitted" or "access token expired means user logged out of IdP".
 
-### 6.2. `exp`, `iat` và `auth_time`
+### 6.2. `exp`, `iat`, and `auth_time`
 
-- `exp` là mốc hết hạn của token có claim đó. Bên xác minh phải kiểm tra thời điểm hiện tại và các điều kiện bắt buộc liên quan.
-- `iat` biểu thị thời điểm token được phát hành, không mặc định là thời điểm người dùng vừa nhập MFA.
-- `auth_time` mô tả thời điểm xác thực người dùng diễn ra trong bối cảnh OIDC khi claim được cung cấp theo yêu cầu/quy tắc liên quan.
-- `max_age` trong OIDC authorization request cho phép RP yêu cầu giới hạn tuổi xác thực; khi dùng đúng, RP cần kiểm tra `auth_time` và các yêu cầu giao thức tương ứng.
-- `prompt=login` có thể được dùng để yêu cầu tương tác đăng nhập lại theo khả năng/giao thức, nhưng ứng dụng vẫn phải kiểm tra kết quả thực tế và đáp ứng policy.
+- `exp` is the expiration timestamp of the token bearing that claim. Verifiers must check against current time and mandatory conditions.
+- `iat` indicates when the token was issued, not by default when the user last entered MFA.
+- `auth_time` describes when user authentication occurred in OIDC when the claim is provided per request/rules.
+- `max_age` in an OIDC authorization request lets the RP cap authentication age; when properly used, the RP must verify `auth_time` and corresponding protocol requirements.
+- `prompt=login` can be used to request interactive re-login per capability/protocol, yet the app must still check the actual outcome and policy compliance.
 
-**Đổi mới access token không tự chứng minh MFA vừa diễn ra.** Refresh token có thể cấp access token mới mà không có bước xác thực tương tác. Nếu thao tác cần chứng cứ xác thực gần đây, phải dùng cơ chế yêu cầu và kiểm tra **authentication freshness**, không chỉ nhìn `iat` của access token mới.
+**Renewing an access token does not prove MFA just occurred.** A refresh token can issue a new access token without interactive authentication. If an operation requires recent authentication proof, use mechanisms to request and verify **authentication freshness**, rather than checking only the new access token's `iat`.
 
-### 6.3. Ví dụ policy step-up với OIDC
+### 6.3. Step-up policy example with OIDC
 
-Giả sử người dùng đã đăng nhập SSO lúc 09:00 và muốn phê duyệt chuyển tiền lúc 10:00. Ứng dụng cần xác thực đủ mạnh trong 5 phút gần nhất.
+Suppose a user logged in via SSO at 09:00 and wants to approve a wire transfer at 10:00. The app requires strong authentication within the last 5 minutes.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
-1. RP kiểm tra session và ngữ cảnh:
-   - Người dùng ACTIVE?
-   - Role phê duyệt còn hợp lệ?
-   - Phương thức xác thực/assurance đạt yêu cầu?
-   - Authn time có đủ mới không?
+1. RP checks session and context:
+   - User ACTIVE?
+   - Approval role still valid?
+   - Auth method/assurance meets requirement?
+   - Authn time fresh enough?
 
-2. Nếu chưa đạt, RP bắt đầu authorization request yêu cầu
-   reauthentication/step-up tương thích với IdP và policy.
-   Có thể sử dụng max_age, acr_values hoặc cơ chế IdP hỗ trợ.
+2. If unmet, RP initiates an authorization request requiring
+   reauthentication/step-up compatible with IdP and policy.
+   May use max_age, acr_values, or IdP-supported mechanisms.
 
-3. Khi nhận kết quả, RP kiểm tra issuer, audience, signature,
-   nonce/state nơi applicable, auth_time, assurance claim và
-   điều kiện token; không chỉ dựa vào redirect thành công.
+3. Upon receiving result, RP validates issuer, audience, signature,
+   nonce/state where applicable, auth_time, assurance claims, and
+   token conditions; never rely solely on redirect success.
 
-4. Chỉ sau đó mới đánh giá authorization cho hành động đích.
+4. Only then evaluate authorization for the target action.
 ```
 
-Đây là ví dụ khái niệm, không phải mọi IdP đều hỗ trợ cùng `acr_values`, `max_age` hoặc claim MFA. Sự hỗ trợ phải được kiểm thử với sản phẩm thực tế.
+This is a conceptual example; not all IdPs support identical `acr_values`, `max_age`, or MFA claims. Support must be tested against actual products.
 
-### 6.4. Refresh token và “đăng nhập liên tục”
+### 6.4. Refresh tokens and "persistent login"
 
-Một client có thể nhận refresh token với thời gian sống dài hơn access token. Khi access token hết hạn, client có thể lấy access token mới nếu refresh token chưa bị thu hồi và policy cho phép.
+A client may receive a refresh token with a longer lifetime than the access token. When the access token expires, the client can obtain a new access token if the refresh token is unrevoked and policy permits.
 
-Điều đó **không đồng nghĩa phiên browser vẫn đang ở cùng mức tin cậy**:
+That **does not mean the browser session remains at the same trust level**:
 
-- Refresh token có thể bị revoke hoặc expire.
-- Refresh token rotation và reuse detection, nếu được hỗ trợ, giúp phát hiện lạm dụng.
-- Client công khai và client bảo mật có mô hình lưu token khác nhau; cần phù hợp threat model.
-- Token có thể bị chặn khi tài khoản Leaver hoặc điều kiện truy cập thay đổi, tùy cơ chế issuer.
-- Một access token JWT tự xác minh có thể còn hiệu lực đến hạn nếu API không kiểm tra revocation/lifecycle.
+- Refresh tokens can be revoked or expire.
+- Refresh token rotation and reuse detection, when supported, help detect abuse.
+- Public clients and confidential clients have distinct token storage models; match the threat model.
+- Tokens can be blocked on account Leaver or access-condition changes, depending on issuer capabilities.
+- A self-verifying JWT access token can remain valid until expiry if the API does not check revocation/lifecycle.
 
-Timeout cần được đánh giá với **refresh/session/token policies kết hợp**, không chọn thời gian token tùy ý rồi xem đã giải quyết hết rủi ro.
+Timeouts must be evaluated with **combined refresh/session/token policies**, rather than picking arbitrary token durations and assuming risks are resolved.
 
-## 7. Timeout, logout và thu hồi phiên không đồng nghĩa
+## 7. Timeout, Logout, and Session Revocation Are Not Identical
 
-### 7.1. Logout từ ứng dụng
+### 7.1. Logging out from an app
 
-Người dùng nhấn “Đăng xuất” tại một ứng dụng. Ứng dụng có thể xóa hoặc invalidate **app session** của chính mình. IdP session và các ứng dụng khác có thể vẫn hoạt động.
+A user clicks "Log out" in an app. The app can clear or invalidate its own **app session**. The IdP session and other apps may stay active.
 
-Khi người dùng quay lại ứng dụng, redirect về IdP có thể tạo session ứng dụng mới mà không yêu cầu nhập lại password. Đây không nhất thiết là lỗi; đó là hệ quả của **SSO session độc lập**.
+When the user returns to the app, redirecting to the IdP can establish a new app session without prompting for a password. This is not necessarily a bug; it is a consequence of **independent SSO sessions**.
 
-### 7.2. Logout ở IdP
+### 7.2. Logging out at the IdP
 
-Kết thúc session IdP có thể làm cho các lần SSO mới yêu cầu xác thực, nhưng **không luôn hủy app-local sessions đã được thiết lập**. Những session này có thể tiếp tục tới lúc ứng dụng tự timeout hoặc nhận tín hiệu logout mà nó hỗ trợ.
+Ending the IdP session may cause new SSO attempts to prompt for authentication, yet **does not always destroy already-established app-local sessions**. Those sessions can persist until the app times out on its own or receives a logout signal it supports.
 
-### 7.3. Single Logout (SLO) và các hạn chế
+### 7.3. Single Logout (SLO) and limitations
 
-- **SAML Single Logout** có thể dùng thông điệp/phiên liên quan để thông báo các bên tham gia, nếu cấu hình và hỗ trợ tương thích.
-- **OIDC Front-Channel Logout** và **Back-Channel Logout** cung cấp các cơ chế thông báo kết thúc phiên theo hỗ trợ của OP/RP.
-- Front-channel phụ thuộc điều kiện browser, cookie và khả năng nhận thông báo.
-- Back-channel có thể đáng tin cậy hơn đối với hệ thống nhận được thông điệp hợp lệ, nhưng vẫn cần triển khai đúng, xác minh nguồn và quản lý lỗi/độ trễ.
-- Không phải mọi SaaS tích hợp các cơ chế này hoặc xử lý mọi loại phiên/token tương ứng.
+- **SAML Single Logout** can use session-linked messages to notify participating parties, if compatibly configured and supported.
+- **OIDC Front-Channel Logout** and **Back-Channel Logout** provide session termination notification mechanisms per OP/RP support.
+- Front-channel depends on browser conditions, cookies, and ability to deliver requests.
+- Back-channel can be more reliable for systems receiving valid messages, yet still requires proper implementation, source verification, and handling failures/latency.
+- Not every SaaS integrates these mechanisms or handles every session/token type accordingly.
 
-**SLO không nên được coi là bằng chứng duy nhất cho deprovisioning hoàn tất.** Cần đọc lại trạng thái account, app session/token khi khả thi, và thực hiện revoke ở từng hệ thống đích.
+**SLO should not be treated as the sole proof of completed deprovisioning.** Read back account status, app sessions/tokens where feasible, and execute target-side revocation.
 
-### 7.4. Tại sao “đăng xuất tất cả” có thể không ngay lập tức?
+### 7.4. Why "log out everywhere" might not be immediate
 
-| Đường truy cập | Vấn đề điển hình | Hướng xử lý |
+| Access path | Typical issue | Remediation direction |
 |---|---|---|
-| App session local | Ứng dụng không nhận hoặc không hỗ trợ SLO | API session revocation hoặc giới hạn TTL, kiểm tra app |
-| JWT access token | Resource server tự xác minh chữ ký và `exp` | TTL phù hợp, introspection/denylist/CAE nếu có hỗ trợ |
-| Refresh token | Token riêng có thể cấp lại access token | Revoke, rotation/reuse detection, policy theo lifecycle |
-| Legacy local login | Người dùng còn password ứng dụng | Disable local account hoặc bỏ đường login |
-| Personal API token | Không phụ thuộc session browser | Revoke tại issuer/ứng dụng |
-| Device credential | Chứng chỉ/khóa thiết bị còn được trust | Xử lý device registration, PKI, VPN/NAC |
-| Session trên thiết bị khác | Logout một browser không ảnh hưởng browser khác | Quản lý phiên theo user/device, admin revocation nếu cần |
+| Local app session | App does not receive or support SLO | Session revocation API or bounded TTL, check app |
+| JWT access token | Resource server independently verifies signature and `exp` | Appropriate TTL, introspection/denylist/CAE if supported |
+| Refresh token | Separate token can re-mint access tokens | Revoke, rotation/reuse detection, lifecycle-tied policy |
+| Legacy local login | User still has app password | Disable local account or remove login path |
+| Personal API token | Independent of browser sessions | Revoke at issuer/application |
+| Device credential | Device certificate/key still trusted | Handle device registration, PKI, VPN/NAC |
+| Session on other devices | Logging out one browser does not affect others | Per-user/device session management, admin revocation if needed |
 
-Cần phân biệt **session timeout để hạn chế thời gian sử dụng** với **server-side revocation để xử lý một sự kiện rủi ro**. Đối với Leaver khẩn cấp, chờ tất cả token hết hạn tự nhiên có thể không đáp ứng yêu cầu.
+Distinguish **session timeout to cap usage time** from **server-side revocation to handle a risk event**. For emergency Leavers, waiting for all tokens to expire naturally may fail requirements.
 
-## 8. Cấu hình timeout theo mức rủi ro và loại ứng dụng
+## 8. Configuring Timeouts by Risk Level and Application Type
 
-Không có một cấu hình chung áp dụng an toàn cho mọi tổ chức. Ngân hàng, ứng dụng HR, cổng tài liệu nội bộ, console quản trị và ứng dụng tự động sẽ có threat model khác nhau.
+No single universal configuration applies safely to every organization. Banks, HR apps, internal doc portals, admin consoles, and automated apps have different threat models.
 
-Ví dụ bảng policy **giả định phục vụ giảng dạy**:
+Illustrative **hypothetical teaching policy table**:
 
-| Loại ứng dụng | Idle timeout ứng dụng | Absolute lifetime ứng dụng | Reauthentication |
+| Application type | App idle timeout | App absolute lifetime | Reauthentication |
 |---|---|---|---|
-| Cổng thông tin đọc nội bộ | 30 phút | 8 giờ | Khi app session hết và IdP/policy yêu cầu |
-| Hồ sơ nhân sự nhạy cảm | 15 phút | 4 giờ | Step-up cho xuất dữ liệu/đổi thông tin quan trọng |
-| Quản trị production | 5–10 phút | 1–2 giờ | Phương thức chống phishing và yêu cầu freshness cao |
-| Kiosk/thiết bị dùng chung | Ngắn theo rủi ro ca làm | Không vượt ca làm | Bắt buộc logout/clear session khi đổi người |
-| Ứng dụng di động có lưu offline | Theo risk và năng lực OS | Có chính sách giới hạn riêng | Re-unlock/step-up, bảo vệ data at rest |
-| Backend workload | Không dùng browser SSO session của người | Token/credential lifetime riêng | Federation/managed identity, không áp idle timeout người dùng |
+| Internal read-only portal | 30 minutes | 8 hours | When app session ends and IdP/policy demands |
+| Sensitive HR records | 15 minutes | 4 hours | Step-up for data export/critical edits |
+| Production admin | 5–10 minutes | 1–2 hours | Phishing-resistant method and high freshness |
+| Kiosk/shared device | Short per shift risk | Not exceeding shift | Mandatory logout/session clear on user switch |
+| Mobile app with offline storage | Per risk and OS capability | Separate bounded policy | Re-unlock/step-up, protect data at rest |
+| Backend workload | No human browser SSO session | Dedicated token/credential lifetime | Federation/managed identity, no human idle timeout |
 
-**Đây không phải ngưỡng chuẩn bắt buộc hoặc khuyến nghị chung của tiêu chuẩn nào.** Hãy chọn dựa trên tài nguyên, rủi ro, kiểu thiết bị, khả năng MFA, điều kiện hoạt động và luật/quy định áp dụng.
+**These are not mandatory baselines or general standard recommendations.** Choose based on resources, risk, device type, MFA capability, operational conditions, and applicable laws/regulations.
 
-### 8.1. Ba tầng chính sách cần phối hợp
+### 8.1. Three policy tiers to coordinate
 
-1. **Tầng IdP:** tuổi IdP session, tần suất yêu cầu xác thực, MFA, conditional access, device trust.
-2. **Tầng SP/RP:** cookie phiên ứng dụng, idle/absolute lifetime, step-up ở hành động nhạy cảm, logout.
-3. **Tầng API/resource:** access token TTL, kiểm tra token, quyền và điều kiện authorization ở thời điểm request.
+1. **IdP tier:** IdP session age, re-auth frequency, MFA, conditional access, device trust.
+2. **SP/RP tier:** app session cookie, idle/absolute lifetime, step-up on sensitive actions, logout.
+3. **API/resource tier:** access token TTL, token checks, permissions, and request-time authorization conditions.
 
-Một chính sách có thể chọn app session ngắn hơn IdP session để bảo vệ màn hình không dùng, nhưng phải hiểu người dùng có thể SSO lại im lặng nếu IdP còn phiên. Với thao tác thật sự phải yêu cầu chứng minh danh tính mới, cần **authentication freshness** ở IdP/RP.
+A policy can set app sessions shorter than IdP sessions to protect unattended screens, yet must recognize users may silently re-SSO if the IdP session lives on. For operations truly requiring fresh identity proof, enforce **authentication freshness** at IdP/RP.
 
-### 8.2. Những điều kiện cần xem xét
+### 8.2. Factors to evaluate
 
-- **Dữ liệu nhạy cảm:** có thông tin tài chính, cá nhân, hồ sơ khách hàng hay secret không?
-- **Quyền của người dùng:** account thường, admin, help desk, service owner hay break-glass?
-- **Thiết bị:** corporate managed, BYOD, kiosk, thiết bị dùng chung hoặc có nguy cơ mất cắp?
-- **Địa điểm/ngữ cảnh:** truy cập từ mạng tin cậy hoặc thiết bị có posture phù hợp?
-- **Kiểu giao diện:** ứng dụng cần thao tác liên tục, có autosave, có tác vụ dài hoặc phiên realtime?
-- **Khả năng hủy phiên:** ứng dụng hỗ trợ back-channel logout, revoke API token, introspection không?
-- **Yêu cầu nghiệp vụ:** timeout đột ngột có thể gây mất dữ liệu hoặc gián đoạn công việc quan trọng không?
+- **Sensitive data:** financial, personal, customer records, or secrets present?
+- **User privileges:** standard account, admin, help desk, service owner, or break-glass?
+- **Devices:** corporate managed, BYOD, kiosk, shared device, or theft-prone?
+- **Location/context:** accessing from trusted network or compliant device posture?
+- **UI pattern:** continuous-interaction app, autosave, long-running tasks, or realtime sessions?
+- **Revocation capability:** does the app support back-channel logout, API token revocation, introspection?
+- **Business needs:** can abrupt timeouts cause data loss or disrupt critical work?
 
-Policy được chọn phải cân bằng **bảo mật, khả năng vận hành và trải nghiệm người dùng**; không thể chỉ rút toàn bộ timeout xuống mức thấp nhất.
+Chosen policies must balance **security, operability, and user experience**; one cannot simply shrink all timeouts to minimum values.
 
-## 9. SSO timeout trong Joiner–Mover–Leaver
+## 9. SSO Timeout in Joiner–Mover–Leaver
 
-Chính sách timeout cần hỗ trợ vòng đời danh tính, nhưng **không thay thế điều kiện cấp/thu hồi quyền theo JML**.
+Timeout policies must support the identity lifecycle, yet **do not replace JML grant/revocation conditions**.
 
-### 9.1. Joiner: phiên chỉ được tạo khi account đủ điều kiện
+### 9.1. Joiner: sessions created only when account is eligible
 
-Trong Joiner, IAM nhận thông tin nhân sự, xác minh identity và tạo account theo chính sách. Trước khi cho SSO, cần kiểm tra:
+In Joiner, IAM receives workforce info, verifies identity, and creates accounts per policy. Before allowing SSO, check:
 
-- Identity có mapping đáng tin với account không?
-- Quy trình proofing đã đạt điều kiện cho quyền đích chưa?
-- Account đã đến ngày hiệu lực, được kích hoạt hợp lệ chưa?
-- Phương thức MFA cần thiết đã được enroll chưa?
-- App role/group có được phê duyệt và provisioning đúng không?
+- Does the identity have a trusted mapping to the account?
+- Has proofing met requirements for target permissions?
+- Has the account reached its effective date and been validly activated?
+- Is the required MFA method enrolled?
+- Are app roles/groups approved and properly provisioned?
 
-Một account pre-provisioned nhưng chưa đến ngày bắt đầu **không được cấp quyền chỉ vì IdP có thể phát SSO token**. Nếu IdP account disabled, ứng dụng không nên có đường login khác tự kích hoạt account đó.
+A pre-provisioned account whose start date has not arrived **must not be granted access merely because the IdP can issue SSO tokens**. If the IdP account is disabled, apps must not have another login path that auto-enables that account.
 
-Ví dụ: nhân viên vào ngày 01/12. SSO session được tạo khi có đủ điều kiện Joiner; timeout sau đó chỉ quyết định thời điểm phải xác thực lại, không quyết định người đó có còn là nhân viên hay không.
+Example: employee starts December 1. SSO session is created once Joiner conditions are met; subsequent timeouts only decide when reauthentication is needed, not whether the person is still employed.
 
-### 9.2. Mover: session cũ có thể mang quyền cũ
+### 9.2. Mover: old sessions may carry old permissions
 
-Khi một nhân viên chuyển từ Sales sang Finance, IAM cần thu hồi quyền Sales và cấp quyền Finance được duyệt. Tuy nhiên, **token hoặc app session cũ có thể tiếp tục mang role/group snapshot của thời điểm đăng nhập**.
+When an employee transfers from Sales to Finance, IAM must revoke Sales permissions and grant approved Finance permissions. However, **old tokens or app sessions may continue carrying the role/group snapshot from login time**.
 
-Các rủi ro:
+Risks:
 
-- Ứng dụng dùng claim nhóm trong token cũ đến khi token hết hạn.
-- RP giữ role trong session server và không cập nhật sau Mover.
-- Cache authorization ở API chưa được invalidated.
-- Người dùng có thể SSO lại bằng IdP session còn hợp lệ nhưng group mapping chưa đồng bộ qua SCIM.
+- App uses group claims from an old token until token expiry.
+- RP holds roles in server sessions without updating post-Mover.
+- Authorization caches at APIs were not invalidated.
+- User can re-SSO via a still-valid IdP session while group mappings have not synced via SCIM.
 
-Biện pháp:
+Controls:
 
-1. Xác định thay đổi quyền ở hệ thống nguồn có thẩm quyền.
-2. Provision/revoke group, role và entitlement tại ứng dụng đích.
-3. Revoke hoặc làm mới session/token có claim lỗi thời khi rủi ro yêu cầu và hệ thống hỗ trợ.
-4. Đối với thao tác nhạy cảm, kiểm tra authorization hiện tại ở backend thay vì hoàn toàn tin claim lâu tuổi.
-5. Đọc lại **effective permissions** và trạng thái token/session có thể quan sát.
+1. Identify permission changes in the authoritative source system.
+2. Provision/revoke groups, roles, and entitlements at target apps.
+3. Revoke or refresh sessions/tokens holding stale claims when risk demands and systems support.
+4. For sensitive actions, check current authorization on the backend rather than trusting long-lived claims blindly.
+5. Read back **effective permissions** and observable token/session states.
 
-**Giảm token TTL** có thể thu hẹp cửa sổ quyền cũ tồn tại nhưng không đảm bảo thu hồi tức thì. Đối với rủi ro cao, cần cơ chế revoke hoặc kiểm tra policy trực tiếp.
+**Reducing token TTLs** narrows the stale-permission window yet does not guarantee instant revocation. For high risk, revocation or direct policy checks are needed.
 
-### 9.3. Leaver: không chờ timeout để thu hồi tài khoản
+### 9.3. Leaver: never wait for timeout to revoke accounts
 
-Leaver từ HR hoặc nguồn hợp đồng là một sự kiện vòng đời có thẩm quyền. Khi đến mốc chấm dứt quyền:
+Leaver from HR or contract sources is an authoritative lifecycle event. Upon reaching the termination milestone:
 
-- Disable account ở IdP và các ứng dụng local liên quan.
-- Thu hồi group/role/entitlement không còn hợp lệ.
-- Revoke session IdP, refresh token, app session, API key và credential khi được hỗ trợ.
-- Chặn đăng nhập qua SSO và các đường fallback/local.
-- Xử lý tài khoản đặc quyền, PAM, VPN, thiết bị và service credential do người nghỉ từng biết.
-- Đối soát trạng thái thực tế; giữ exception có owner nếu một ứng dụng không hỗ trợ revoke lập tức.
+- Disable accounts at IdP and related local apps.
+- Revoke groups/roles/entitlements no longer valid.
+- Revoke IdP sessions, refresh tokens, app sessions, API keys, and credentials where supported.
+- Block logins via SSO and local/fallback paths.
+- Handle privileged accounts, PAM, VPN, devices, and service credentials known to the leaver.
+- Reconcile actual state; maintain owner-assigned exceptions if an app lacks instant revocation.
 
-**Một phiên SSO có absolute lifetime 8 giờ không có nghĩa người đã nghỉ được phép tiếp tục 8 giờ.** Timeout là giới hạn bảo vệ bổ sung, không phải SLA tối đa cho Leaver nếu chính sách thu hồi yêu cầu ngắn hơn.
+**An 8-hour absolute SSO session lifetime does not mean a departed person is permitted 8 more hours.** Timeout is a supplemental protective bound, not a Leaver SLA if revocation policy demands shorter timelines.
 
-### 9.4. Ví dụ Mover và Leaver cùng diễn ra
+### 9.4. Example of Mover and Leaver occurring together
 
 ```text
-09:00  Nhân viên xác thực, token có group SALES_READER.
-10:00  HR cập nhật Mover sang Finance.
-10:01  IAM gỡ quyền Sales và xử lý cấp quyền Finance.
-10:02  API dùng token cũ vẫn thấy SALES_READER nếu chỉ đọc claim.
-10:03  Hệ thống thực hiện revoke/invalidate theo chính sách hoặc
-       API kiểm tra quyền hiện tại ở nguồn authorization.
-17:00  HR phát Leaver có hiệu lực.
-17:01  IdP account bị disable; các session/token/API key được xử lý.
-17:02  Reconciliation xác minh ứng dụng đã chặn truy cập.
+09:00  Employee authenticates; token carries group SALES_READER.
+10:00  HR updates Mover to Finance.
+10:01  IAM removes Sales permissions and processes Finance grants.
+10:02  API using old token still sees SALES_READER if reading claims only.
+10:03  System executes policy-driven revoke/invalidation or
+       API checks current permissions at authorization source.
+17:00  HR emits effective Leaver.
+17:01  IdP account disabled; sessions/tokens/API keys handled.
+17:02  Reconciliation verifies apps blocked access.
 ```
 
-Đây là timeline minh họa. Một số hệ thống không thể revoke JWT đã phát ngay; phải ghi nhận cửa sổ tồn dư và lựa chọn biện pháp giảm rủi ro phù hợp, không tuyên bố `17:01` mọi token đều đã vô hiệu chỉ nhờ IdP disabled.
+Illustrative timeline. Some systems cannot instantly revoke issued JWTs; record the residual window and pick suitable risk mitigations rather than claiming at `17:01` all tokens are invalid solely because the IdP is disabled.
 
-### 9.5. Rehire và account bị giữ
+### 9.5. Rehire and retained accounts
 
-Một người quay lại tổ chức có thể vẫn có account disabled và bản ghi phiên/token lịch sử. Khi tái tuyển dụng, **không tự khôi phục mọi phiên cũ**. Cần xác minh identity mapping, proofing khi cần, credential/MFA, desired roles theo công việc mới và account lifecycle hiện tại.
+Someone returning to the organization may still have a disabled account and historical session/token records. Upon rehire, **never auto-restore old sessions**. Verify identity mapping, proofing when needed, credentials/MFA, desired roles for the new job, and current account lifecycle.
 
-Việc re-enable một account **không được làm token/session từ kỳ làm việc cũ trở lại được chấp nhận** nếu chính sách yêu cầu thiết lập lại trạng thái xác thực.
+Re-enabling an account **must not make tokens/sessions from a prior employment period acceptable again** if policy requires re-establishing authentication state.
 
-## 10. Ảnh hưởng của MFA, step-up và assurance
+## 10. Impact of MFA, Step-Up, and Assurance
 
-SSO giúp người dùng không phải nhập lại credential liên tục, nhưng có những hành động yêu cầu **fresh authentication** hoặc MFA mạnh hơn.
+SSO spares users from repeatedly entering credentials, yet some actions require **fresh authentication** or stronger MFA.
 
-Ví dụ người dùng đăng nhập lúc 08:00 bằng password và MFA, rồi lúc 14:00 muốn thay đổi chính sách IAM. Ứng dụng có thể yêu cầu:
+For example, a user logs in at 08:00 with password and MFA, then at 14:00 wants to alter IAM policies. The application can require:
 
-- Người dùng còn active và có quyền quản trị hợp lệ.
-- Phiên ứng dụng và token còn được chấp nhận.
-- Độ mạnh phương thức xác thực đáp ứng hành động.
-- Bằng chứng xác thực đủ **mới** theo thời hạn do policy quy định.
-- Bối cảnh hiện tại như thiết bị, IP hoặc rủi ro vẫn phù hợp.
+- User remains active and holds valid admin permissions.
+- App session and tokens remain accepted.
+- Authentication method strength satisfies the action.
+- Authentication proof is sufficiently **fresh** per policy limit.
+- Current context such as device, IP, or risk remains appropriate.
 
-Nếu không đủ, ứng dụng yêu cầu **reauthentication/step-up** qua IdP và kiểm tra claim hợp lệ. Không chỉ dựa vào việc cookie ứng dụng vừa được refresh để suy rằng MFA cũng vừa được thực hiện.
+If insufficient, the app requests **reauthentication/step-up** via the IdP and verifies valid claims. Do not rely solely on an app cookie having just been refreshed to infer MFA just occurred.
 
-### 10.1. Định nghĩa ngắn các hành động
+### 10.1. Short definitions of actions
 
-| Hành động | Mục tiêu |
+| Action | Goal |
 |---|---|
-| **Silent SSO** | Dựa vào IdP session còn hợp lệ để lấy kết quả SSO mà không cần tương tác mới |
-| **Reauthentication** | Người dùng thực hiện lại bước xác thực theo yêu cầu của IdP/RP |
-| **Step-up MFA** | Đạt mức bảo đảm cao hơn cho một tác vụ nhạy cảm |
-| **Session renewal** | Tạo hoặc kéo dài session của app theo policy |
-| **Token refresh** | Nhận access token mới từ refresh token nếu được phép |
-| **Authorization reevaluation** | Xác minh người dùng còn quyền vào tài nguyên tại thời điểm hiện tại |
+| **Silent SSO** | Relies on a valid IdP session to obtain SSO results without new interaction |
+| **Reauthentication** | User re-performs authentication steps as required by IdP/RP |
+| **Step-up MFA** | Achieves higher assurance for a sensitive task |
+| **Session renewal** | Creates or extends an app session per policy |
+| **Token refresh** | Obtains a new access token from a refresh token if allowed |
+| **Authorization reevaluation** | Verifies the user still holds resource permissions at the current moment |
 
-**Reauthentication không đồng nghĩa reauthorization**. Sau khi MFA thành công, ứng dụng vẫn phải kiểm tra RBAC/ABAC, tình trạng Leaver, phạm vi tài nguyên và SoD.
+**Reauthentication does not equal reauthorization**. After MFA succeeds, the app must still check RBAC/ABAC, Leaver status, resource scope, and SoD.
 
-## 11. Thiết kế policy timeout an toàn
+## 11. Designing a Secure Timeout Policy
 
-Một hệ thống nên quản lý chính sách ở các lớp riêng và có bằng chứng cấu hình.
+A system should manage policies at separate tiers with configuration evidence.
 
 ```yaml
-# Ví dụ mô hình nội bộ, không phải cú pháp IdP/SSO chuẩn
+# Conceptual internal model, not standard IdP/SSO syntax
 policyId: sso-timeout-risk-v4
 scope:
   accountType: HUMAN_INTERACTIVE
@@ -486,20 +486,20 @@ audit:
   trackRevocationCompletion: true
 ```
 
-**Đây là YAML minh họa khái niệm**, không phải file có thể áp dụng nguyên trạng cho một IdP. Các giá trị chỉ phục vụ giải thích, cần được chủ sở hữu chính sách phê duyệt và kiểm thử theo ứng dụng thực.
+**This is conceptual YAML**, not a file usable verbatim by an IdP. Values serve explanation only and must be approved by policy owners and tested against real applications.
 
-### 11.1. Nguyên tắc khi thiết kế quy tắc
+### 11.1. Principles when designing rules
 
-- Nêu rõ **idle dựa trên hoạt động nào** và cơ chế tính phía server.
-- Có **absolute lifetime** hoặc cơ chế buộc xác thực lại đúng rủi ro khi dùng sliding session.
-- Phân biệt hạn **cookie** với hạn **session record** và **token**.
-- Định nghĩa lớp nào được phép silent SSO, lớp nào cần reauthentication.
-- Định nghĩa freshness của MFA cho thao tác nhạy cảm.
-- Nêu rõ khi lifecycle state đổi sang Mover/Leaver thì xử lý app session, token và role thế nào.
-- Có phương án xử lý ngắt kết nối, autosave và UX khi phiên hết.
-- Gắn owner và version cho policy, có rollback/change review.
-- Không dùng timeout dài của refresh token làm lý do bỏ kiểm tra account state.
-- Không làm giảm khả năng chống session fixation hoặc CSRF chỉ để giữ trải nghiệm liên tục.
+- Explicitly specify **which activity drives idle** and server-side calculation logic.
+- Include **absolute lifetime** or forced re-auth matched to risk when using sliding sessions.
+- Distinguish **cookie** lifetimes from **session record** and **token** lifetimes.
+- Define which layers permit silent SSO and which require reauthentication.
+- Define MFA freshness for sensitive operations.
+- Specify how app sessions, tokens, and roles are handled when lifecycle shifts to Mover/Leaver.
+- Plan for disconnects, autosave, and UX upon session expiration.
+- Assign owners and versions to policies, with rollback/change reviews.
+- Never use long refresh token timeouts as an excuse to skip account state checks.
+- Never weaken session fixation or CSRF defenses solely to keep experience seamless.
 
 ### 11.2. Session renewal pseudocode
 
@@ -541,106 +541,106 @@ function authorizeSessionRequest(request, now):
     return ALLOW
 ```
 
-Pseudocode không mô tả mọi cấu trúc ứng dụng. Trong thực tế cần tính đến concurrency, thời gian server, session storage phân tán, eventual consistency, risk policy và các hoạt động nền. **Không dùng claim lifecycle do browser tự gửi** để quyết định session còn hợp lệ.
+Pseudocode does not depict every app architecture. Real implementations must account for concurrency, server time, distributed session stores, eventual consistency, risk policies, and background activity. **Never rely on browser-supplied lifecycle claims** to decide session validity.
 
-### 11.3. Không nên xử lý timeout hoàn toàn ở frontend
+### 11.3. Do not handle timeouts solely in the frontend
 
-Một đồng hồ JavaScript hiển thị “Còn 03:00” chỉ giúp UX. Nếu backend vẫn chấp nhận cookie sau hạn, việc ẩn màn hình hoặc redirect ở frontend **không tạo kiểm soát bảo mật đáng tin**.
+A JavaScript timer displaying "03:00 left" only aids UX. If the backend still accepts the cookie past expiry, hiding screens or redirecting in the frontend **provides no trustworthy security control**.
 
-Server/API cần kiểm tra tuổi phiên hoặc token thực tế. Client nên cảnh báo và giúp lưu bản nháp khi gần hết phiên, nhưng không được tự quyết định cho phép truy cập tài nguyên nhạy cảm.
+Servers/APIs must check actual session or token age. Clients should warn users and help save drafts near expiry, without deciding permission to sensitive resources.
 
-## 12. Xử lý lỗi khi session/token hết hạn
+## 12. Handling Errors When Sessions/Tokens Expire
 
-Một người dùng có thể gặp redirect loop, màn hình trắng hoặc thông báo “SSO timeout”, nhưng nguyên nhân kỹ thuật nằm ở lớp khác nhau.
+A user may hit redirect loops, blank screens, or "SSO timeout" notices, yet technical causes reside in different layers.
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| App quay lại login sau 15 phút | App idle timeout | Kiểm tra session cookie/server last activity |
-| Redirect về IdP rồi trở lại ngay không hỏi password | App timeout, IdP session còn | Kiểm tra IdP session và login policy |
-| Login lặp vô hạn giữa app và IdP | Cookie không được lưu, SameSite/redirect sai, session mapping lỗi | Kiểm tra browser cookie, redirect URI, correlation/state |
-| SAML báo assertion expired | Assertion validity, clock skew, response bị trễ/replay | Kiểm tra `NotOnOrAfter` và đồng hồ IdP/SP |
-| OIDC `invalid_token` / access token expired | API token hết hạn | Kiểm tra `exp`, audience, issuer và flow refresh |
-| Refresh token rejected | Refresh token hết hạn/revoked/rotation conflict | Kiểm tra issuer logs, reuse và policy |
-| Đăng nhập được nhưng bị 403 | Authorization/role thay đổi, không nhất thiết timeout | Kiểm tra RBAC/ABAC và provisioning |
-| Login thành công nhưng app không tạo session | Cookie bị chặn, session store lỗi, cross-site flow | Kiểm tra server logs/cookie attributes |
-| Bị logout khi Mover | Policy refresh/risk thay đổi, token cũ bị thu hồi | Kiểm tra lifecycle event và audit |
-| Leaver vẫn vào được app sau IdP disable | App-local session hoặc local login còn | Xác minh app session, account và revoke |
-| MFA bị yêu cầu quá thường xuyên | Step-up freshness sai, `auth_time` không được kiểm tra/ghi đúng | Kiểm tra OIDC claims và IdP policy |
-| User hoạt động nhưng bị logout | Idle logic chỉ tính một loại hoạt động; session store phân tán | Kiểm tra events, server timestamps và cache |
+| App returns to login after 15 min | App idle timeout | Check session cookie/server last activity |
+| Redirects to IdP then immediately back without password prompt | App timed out, IdP session alive | Check IdP session and login policy |
+| Infinite login loop between app and IdP | Cookie not saved, wrong SameSite/redirect, broken session mapping | Check browser cookies, redirect URI, correlation/state |
+| SAML reports assertion expired | Assertion validity, clock skew, delayed/replayed response | Check `NotOnOrAfter` and IdP/SP clocks |
+| OIDC `invalid_token` / access token expired | API token expired | Check `exp`, audience, issuer, and refresh flow |
+| Refresh token rejected | Refresh token expired/revoked/rotation conflict | Check issuer logs, reuse, and policy |
+| Logged in successfully yet gets 403 | Authorization/role changed, not necessarily timeout | Check RBAC/ABAC and provisioning |
+| Login succeeds yet app creates no session | Cookie blocked, session store error, cross-site flow | Check server logs/cookie attributes |
+| Logged out on Mover | Policy refresh/risk changed, old token revoked | Check lifecycle event and audit |
+| Leaver still enters app after IdP disable | App-local session or local login remains | Verify app session, account, and revoke |
+| MFA prompted too frequently | Wrong step-up freshness, `auth_time` improperly checked/stored | Check OIDC claims and IdP policy |
+| Active user gets logged out | Idle logic counts only one activity type; distributed session store | Check events, server timestamps, and caches |
 
-### 12.1. Phân biệt HTTP 401, 403 và redirect
+### 12.1. Distinguishing HTTP 401, 403, and redirects
 
-Thông thường:
+Typically:
 
-- **401 Unauthorized** biểu thị request chưa có thông tin xác thực hợp lệ theo cơ chế tài nguyên/API; client có thể phải lấy token mới hoặc đăng nhập lại.
-- **403 Forbidden** biểu thị request bị từ chối do quyền/chính sách, không nhất thiết do phiên hết hạn.
-- **302/303 Redirect** thường được sử dụng ở luồng browser chuyển đến IdP hoặc trang login; không phải mọi request API nên nhận HTML login.
-- **429 Too Many Requests** có thể do rate limiting, không phải timeout xác thực.
-- **5xx** có thể do lỗi dịch vụ; không nên quy thành “session expired” khi chưa có bằng chứng.
+- **401 Unauthorized** indicates the request lacks valid authentication credentials per the resource/API mechanism; the client may need a new token or re-login.
+- **403 Forbidden** indicates the request is denied due to permissions/policy, not necessarily an expired session.
+- **302/303 Redirect** is commonly used in browser flows redirecting to the IdP or login page; not every API call should receive an HTML login page.
+- **429 Too Many Requests** may indicate rate limiting, not authentication timeout.
+- **5xx** indicates a service error; do not label it "session expired" without evidence.
 
-Đây là cách diễn giải phổ biến; ứng dụng thực có thể dùng mã riêng. API frontend cần phân biệt **hết token có thể refresh** và **bị từ chối quyền do Mover/Leaver**; không lặp lại redirect vô hạn khi account đã bị disable.
+These are common interpretations; actual applications may use custom codes. Frontend APIs must distinguish **expired refreshable token** from **permission denial due to Mover/Leaver**, avoiding infinite redirect loops when an account is disabled.
 
-### 12.2. Redirect loop do cấu hình và cookie
+### 12.2. Redirect loops caused by configuration and cookies
 
-Các lỗi hay gặp:
+Common issues:
 
-- Redirect URI/callback cấu hình khác môi trường thực.
-- Cookie `SameSite` hoặc `Secure` không tương thích với luồng giao thức.
-- Reverse proxy thay đổi scheme/host làm sai đường callback.
-- Session state của nhiều node không được chia sẻ nhất quán.
-- `state`/`nonce` của OIDC bị mất khi đổi tab hoặc load balancing.
-- IdP policy yêu cầu MFA nhưng app liên tục yêu cầu authentication context mà IdP không đáp ứng.
-- SAML Response đến sau hạn vì đồng hồ sai hoặc xử lý quá chậm.
-- User bị vô hiệu nhưng app tự retry SSO thay vì hiển thị thông báo phù hợp.
+- Redirect URI/callback configured differently from real environment.
+- `SameSite` or `Secure` cookie incompatible with protocol flow.
+- Reverse proxy alters scheme/host, breaking callback paths.
+- Session state across multiple nodes not consistently shared.
+- OIDC `state`/`nonce` lost across tabs or load balancing.
+- IdP policy requires MFA while app repeatedly requests an authentication context the IdP does not fulfill.
+- SAML Response arrives past expiry due to bad clocks or slow processing.
+- Disabled user causes app to auto-retry SSO instead of displaying an appropriate message.
 
-Khi sửa, cần bảo toàn kiểm soát CSRF, anti-replay, cookie và signature. **Không vô hiệu kiểm tra `state`, `nonce`, chữ ký SAML hoặc tăng clock skew vô hạn để hết redirect loop.**
+When fixing, preserve CSRF, anti-replay, cookie, and signature controls. **Never disable `state`, `nonce`, SAML signatures, or widen clock skew indefinitely just to break a redirect loop.**
 
-## 13. Cơ chế thu hồi nhanh và giới hạn của timeout
+## 13. Fast Revocation Mechanisms and Timeout Limits
 
-Trong hệ thống nhạy cảm, timeout ngắn là một lớp giảm rủi ro, nhưng có lúc cần thu hồi trước thời hạn tự nhiên.
+In sensitive systems, short timeouts are one risk-reduction layer, yet sometimes revocation before natural expiry is required.
 
-### 13.1. Kịch bản rủi ro
+### 13.1. Risk scenarios
 
-- Security xác nhận access token hoặc session cookie bị đánh cắp.
-- Nhân viên bị chấm dứt hợp đồng khẩn.
-- Người dùng chuyển vai trò và mất quyền phê duyệt giao dịch.
-- Thiết bị không còn đáp ứng posture/conditional access.
-- Một tài khoản admin bị khóa do nghi compromise.
+- Security confirms a stolen access token or session cookie.
+- An employee undergoes emergency termination.
+- A user changes roles and loses payment-approval permissions.
+- A device no longer satisfies posture/conditional access.
+- An admin account is locked due to suspected compromise.
 
-Các tình huống này cần cơ chế **server-side revocation hoặc kiểm tra authorization hiện hành** nếu rủi ro không cho phép chờ token hết hạn.
+These scenarios require **server-side revocation or runtime authorization checks** if risk prohibits waiting for tokens to expire.
 
-### 13.2. Những lựa chọn triển khai
+### 13.2. Implementation options
 
-| Cơ chế | Ưu điểm | Giới hạn |
+| Mechanism | Advantage | Limitation |
 |---|---|---|
-| **TTL token ngắn** | Thu hẹp cửa sổ hiệu lực tự nhiên | Không thu hồi tức thì trước `exp` |
-| **Token introspection** | Resource server hỏi nguồn trạng thái token | Phụ thuộc độ sẵn sàng và hiệu năng; không áp dụng mọi token |
-| **Denylist/revocation registry** | Chặn token/session cụ thể khi nhận sự kiện | Cần đồng bộ, bảo trì và kiểm soát vùng cache |
-| **Session store tập trung** | Có thể hủy phiên ở server | Phụ thuộc thiết kế ứng dụng và độ trễ phân tán |
-| **Back-channel logout** | Thông báo logout không cần browser khi hỗ trợ | Cần SP/RP triển khai đúng, có retry/ack/giám sát |
-| **Policy check theo request** | Phát hiện lifecycle/role đã thay đổi | Tăng phụ thuộc vào engine/trạng thái mới nhất |
-| **Continuous access / event-driven reevaluation** | Có thể phản ứng nhanh với sự kiện rủi ro khi hệ thống hỗ trợ | Không mặc định có ở mọi IdP/ứng dụng hoặc mọi loại token |
+| **Short token TTL** | Narrows natural validity window | Does not revoke instantly before `exp` |
+| **Token introspection** | Resource server queries token status source | Depends on availability and performance; not applicable to all tokens |
+| **Denylist/revocation registry** | Blocks specific tokens/sessions on event | Needs synchronization, maintenance, and cache scoping |
+| **Centralized session store** | Allows server-side session termination | Depends on app design and distributed latency |
+| **Back-channel logout** | Browserless logout notification when supported | Requires proper SP/RP implementation, retry/ack/monitoring |
+| **Per-request policy check** | Detects changed lifecycle/roles | Increases dependency on policy engine/latest state |
+| **Continuous access / event-driven reevaluation** | Reacts rapidly to risk events when supported | Not present by default in every IdP/app or token type |
 
-Cần chọn cơ chế dựa trên ứng dụng, chuẩn và năng lực sản phẩm. Không quảng bá một cơ chế “thu hồi ngay mọi JWT” nếu các API đích chỉ tự kiểm tra chữ ký và hạn token.
+Select mechanisms based on applications, standards, and product capabilities. Never advertise "instant revocation of all JWTs" if target APIs only verify signatures and `exp` locally.
 
-### 13.3. Giảm residual access từ ứng dụng legacy
+### 13.3. Reducing residual access from legacy applications
 
-Một ứng dụng không có SLO, không có SCIM và giữ session lâu sẽ là điểm yếu của Leaver. Tổ chức có thể giảm rủi ro bằng cách:
+An app lacking SLO, lacking SCIM, and holding long sessions is a Leaver weak spot. Organizations can reduce risk by:
 
-1. Kiểm kê local accounts và phương thức xác thực ứng dụng.
-2. Tích hợp SSO hoặc gateway phù hợp nếu khả thi.
-3. Rút ngắn session lifetime và chặn login local không cần thiết.
-4. Bổ sung khả năng revoke session/account tại app hoặc xử lý thủ công có SLA.
-5. Giới hạn quyền ứng dụng và giám sát hoạt động sau mốc Leaver.
-6. Rà soát biện pháp thay thế khi không thể đáp ứng thời gian thu hồi theo chính sách.
+1. Inventorying local accounts and app authentication methods.
+2. Integrating SSO or an appropriate gateway if feasible.
+3. Shortening session lifetimes and blocking unneeded local logins.
+4. Adding app-side session/account revocation capabilities or manual SLAs.
+5. Restricting app privileges and monitoring post-Leaver activity.
+6. Reviewing compensating controls when policy revocation timelines cannot be met.
 
-Đây là **quản trị deprovisioning**, không nên chỉ sửa giá trị timeout rồi kết luận vấn đề đã được giải quyết.
+This is **deprovisioning governance**; do not merely tweak a timeout value and declare the problem solved.
 
-## 14. Ghi log và kiểm toán timeout an toàn
+## 14. Secure Timeout Logging and Auditing
 
-Một sự kiện timeout cần cho người vận hành xác định **lớp nào hết hạn và vì sao**, nhưng không được phát tán token hoặc session identifier đầy đủ vào log phổ thông.
+A timeout event must let operators pinpoint **which layer expired and why**, without broadcasting full tokens or session identifiers into general logs.
 
-Ví dụ schema audit nội bộ:
+Example internal audit schema:
 
 ```json
 {
@@ -660,138 +660,138 @@ Ví dụ schema audit nội bộ:
 }
 ```
 
-Đây là **schema ví dụ**, không phải định dạng chuẩn do SAML hoặc OIDC quy định.
+This is an **example schema**, not a standard format mandated by SAML or OIDC.
 
-Nên ghi:
+Record:
 
-- ID identity/account đã được kiểm chứng và ứng dụng/tenant.
-- Loại timeout: IdP session, app session, token expiration, assurance freshness hoặc revocation.
-- Thời điểm do server ghi nhận, time zone chuẩn và version policy.
-- Authenticator/assurance ở mức metadata cần thiết, không lưu dữ liệu bí mật.
-- Kết quả yêu cầu reauthentication, logout, refresh hoặc revoke.
-- Lỗi connector/back-channel logout, SLA và ngoại lệ.
-- Correlation ID cho chuỗi request nhiều dịch vụ.
+- Verified identity/account IDs and application/tenant.
+- Timeout type: IdP session, app session, token expiration, assurance freshness, or revocation.
+- Server-recorded timestamp, standard timezone, and policy version.
+- Authenticator/assurance at necessary metadata level, without secrets.
+- Outcome of reauthentication, logout, refresh, or revocation requests.
+- Connector/back-channel logout errors, SLAs, and exceptions.
+- Correlation ID for multi-service request chains.
 
-**Không đưa SAML assertion nguyên văn, ID/access/refresh token, cookie phiên, private key, recovery code hoặc password vào log.** Các dữ liệu này có thể cho phép replay hoặc tiết lộ thông tin nhạy cảm.
+**Never place raw SAML assertions, ID/access/refresh tokens, session cookies, private keys, recovery codes, or passwords into logs.** Those values enable replay or leak sensitive data.
 
-### 14.1. Chỉ số vận hành
+### 14.1. Operational metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **IdP session timeout count** | Số lần phiên IdP hết theo chính sách |
-| **App idle timeout count** | Số lần phiên ứng dụng bị kết thúc do không hoạt động |
-| **Absolute timeout count** | Số phiên bị kết thúc bởi giới hạn tuổi tuyệt đối |
-| **Reauthentication success rate** | Tỷ lệ người dùng hợp lệ hoàn thành login/step-up lại |
-| **Unexpected logout rate** | Tỷ lệ logout khi người dùng có hoạt động hợp lệ |
-| **SSO redirect loop rate** | Tỷ lệ yêu cầu bị lặp vòng chuyển hướng |
-| **SAML assertion expiration failures** | Lỗi hết hạn/clock skew trong thông điệp SAML |
-| **Token refresh failure rate** | Lỗi xin token mới, cần phân loại revoke/expiry/service |
-| **Stale-authorization window** | Thời gian token/session còn phản ánh quyền cũ sau Mover |
-| **Leaver revocation latency** | Từ mốc Leaver đến khi đường truy cập được xác minh chặn |
-| **Logout propagation coverage** | Bao nhiêu ứng dụng hỗ trợ và xác nhận logout liên thông |
-| **App session exception age** | Thời gian một session chưa thể revoke vẫn đang được quản lý |
+| **IdP session timeout count** | Number of IdP sessions expiring per policy |
+| **App idle timeout count** | Number of app sessions terminated for inactivity |
+| **Absolute timeout count** | Sessions terminated by absolute age cap |
+| **Reauthentication success rate** | Rate of valid users completing re-login/step-up |
+| **Unexpected logout rate** | Rate of logouts while users are validly active |
+| **SSO redirect loop rate** | Rate of requests trapped in redirect loops |
+| **SAML assertion expiration failures** | Expiry/clock-skew failures in SAML messages |
+| **Token refresh failure rate** | Errors minting new tokens, split by revoke/expiry/service |
+| **Stale-authorization window** | Duration tokens/sessions still reflect old permissions post-Mover |
+| **Leaver revocation latency** | From Leaver milestone until access paths are verified blocked |
+| **Logout propagation coverage** | How many apps support and confirm federated logout |
+| **App session exception age** | Time an unrevocable session remains under management |
 
-Mọi KPI cần mẫu số, hệ thống, phiên bản chính sách, khoảng thời gian đo và định nghĩa “đã xác minh”. **Số timeout tăng không mặc nhiên chứng minh an toàn hơn**: có thể đơn giản là cấu hình sai gây khó dùng.
+Every KPI needs a denominator, system scope, policy version, measurement window, and definition of "verified". **Rising timeout counts do not automatically prove stronger security**: they may simply indicate misconfiguration hurting usability.
 
-### 14.2. Cảnh báo có giá trị
+### 14.2. Valuable alerts
 
-- Leaver đã có hiệu lực nhưng vẫn thấy app session có khả năng truy cập.
-- Account bị disable nhưng vẫn refresh được access token.
-- Role bị thu hồi ở IGA nhưng token lâu tuổi vẫn được dùng cho thao tác nhạy cảm.
-- SAML assertions bị từ chối tăng đột biến do `NotOnOrAfter`/clock skew.
-- Refresh token reuse hoặc session cố tiếp tục sau revocation.
-- Đột ngột nhiều người bị logout cùng lúc sau thay đổi policy.
-- Ứng dụng có SLO nhưng không xác nhận được logout hoặc callback lỗi kéo dài.
-- Một account đặc quyền hoạt động dù step-up freshness vượt giới hạn.
+- Leaver effective yet an active app session still retains access capability.
+- Disabled account still successfully refreshing access tokens.
+- Role revoked in IGA yet long-lived token still used for sensitive actions.
+- Spike in SAML assertion rejections due to `NotOnOrAfter`/clock skew.
+- Refresh token reuse or session attempting continuation post-revocation.
+- Sudden wave of concurrent user logouts after a policy change.
+- App supporting SLO fails to confirm logout or shows sustained callback errors.
+- Privileged account operating despite step-up freshness exceeding limits.
 
-Cảnh báo phải được liên kết với khả năng hệ thống quan sát thực tế. Nếu một SaaS không cho phép đọc trạng thái session, báo **mức giới hạn kiểm chứng**, không kết luận mọi session đã hết.
+Alerts must match actual system observability. If a SaaS offers no way to inspect session status, report the **verification limitation** rather than concluding all sessions ended.
 
-## 15. Kiểm thử SSO timeout trước khi triển khai
+## 15. Testing SSO Timeouts Before Deployment
 
-Một policy timeout chỉ đáng tin khi được kiểm tra trên cả **luồng SSO bình thường** và **luồng bất thường do JML/rủi ro**.
+A timeout policy is trustworthy only when verified across both **normal SSO flows** and **JML/risk-driven exceptions**.
 
-| Kiểm thử | Kết quả mong muốn |
+| Test | Expected outcome |
 |---|---|
-| App idle hết, IdP session còn | App tạo flow SSO mới; IdP có thể SSO không tương tác đúng policy |
-| IdP session hết, app session còn | App kiểm tra phiên local theo policy; không tự giả định IdP logout đã đóng app |
-| Absolute lifetime tới hạn dù đang hoạt động | Phiên hiện tại không bị kéo dài vô hạn |
-| Background polling liên tục | Không kéo dài idle trái mục đích nếu policy yêu cầu user activity |
-| Access token hết, refresh token còn hợp lệ | Client xử lý refresh an toàn; API không chấp nhận token cũ hết hạn |
-| Refresh token bị revoke | Client không thể tiếp tục lấy token chỉ bằng credential bị revoke |
-| SAML assertion quá hạn | SP từ chối assertion, giữ kiểm tra chữ ký/conditions |
-| Đồng hồ IdP/SP bị lệch | Báo lỗi rõ, kiểm soát skew nhỏ; không tắt kiểm tra thời gian |
-| App yêu cầu auth freshness 5 phút | Không chấp nhận MFA cũ chỉ vì cookie vừa refresh |
-| Người dùng chuyển role giữa phiên | Quyền cũ không còn được thực thi sau cơ chế revoke/reevaluation đã định |
-| Leaver trong lúc app session đang active | Ngăn truy cập theo chính sách, xử lý session/token, ghi ngoại lệ nếu còn |
-| Hai tab logout/login đồng thời | Không hồi sinh session đã revoke do race condition |
-| Một ứng dụng không hỗ trợ SLO | Có lộ trình deprovision khác và hạn xử lý |
-| Mạng gián đoạn lúc logout | Retry, trạng thái pending/exception, không tự ghi verified |
-| 401 do token expired và 403 do thiếu quyền | Giao diện phân biệt, không loop login vô hạn |
+| App idle expired, IdP session remains | App starts new SSO flow; IdP can non-interactively SSO per policy |
+| IdP session expired, app session remains | App checks local session per policy; never assume IdP logout closed the app |
+| Absolute lifetime reached despite activity | Current session is not extended indefinitely |
+| Continuous background polling | Does not extend idle inappropriately if policy requires user activity |
+| Access token expired, refresh token valid | Client safely refreshes; API rejects old expired token |
+| Refresh token revoked | Client cannot obtain new tokens using the revoked credential |
+| SAML assertion expired | SP rejects assertion, preserving signature/condition checks |
+| IdP/SP clocks skewed | Clear error, tight skew allowance; never disable time checks |
+| App requires 5-minute auth freshness | Rejects old MFA even if cookie was just refreshed |
+| User switches roles mid-session | Old permissions no longer enforced after defined revoke/reevaluation |
+| Leaver while app session is active | Blocks access per policy, handles sessions/tokens, logs remaining exceptions |
+| Two tabs logging out/in concurrently | Race conditions do not resurrect revoked sessions |
+| App lacks SLO support | Alternative deprovisioning path and remediation SLA exist |
+| Network drops during logout | Retries, pending/exception status, never auto-marked verified |
+| 401 from expired token vs. 403 from missing permission | UI distinguishes them without infinite login loops |
 
-Thử nghiệm cần kiểm tra cả cookie browser, session store, API resource và IdP. Không đưa token thật, cookie production hay assertion nhạy cảm vào tài liệu kiểm thử công khai.
+Tests must cover browser cookies, session stores, API resources, and the IdP. Never include real tokens, production cookies, or sensitive assertions in public test docs.
 
-## 16. Tình huống thực hành: “SSO timeout” nhưng người dùng vẫn vào ứng dụng
+## 16. Practical Scenario: "SSO Timeout" Yet User Still Enters App
 
-**Bối cảnh:** Công ty áp dụng IdP SSO cho cổng tài chính. Chính sách cổng ghi “15 phút không hoạt động sẽ logout”, trong khi IdP vẫn duy trì phiên 8 giờ nếu policy cho phép. Nhân viên Lan đóng tab lúc 09:00, quay lại lúc 09:30 và được đưa về IdP rồi trở lại ứng dụng chỉ sau vài giây mà không nhập mật khẩu.
+**Context:** A company enforces IdP SSO for its finance portal. Portal policy states "15 minutes of inactivity logs out", while the IdP maintains an 8-hour session when policy allows. Employee Lan closes the tab at 09:00, returns at 09:30, is redirected to the IdP, and returns to the app in seconds without entering a password.
 
-Đến 11:00, Lan chuyển từ Sales sang Finance. IAM gỡ group Sales ở IdP, nhưng cổng lưu quyền `sales-report-reader` trong app session trước đó. Lúc 12:00, HR đột ngột phát sự kiện Leaver có hiệu lực; IAM disable IdP account. Tuy nhiên một ứng dụng SaaS khác vẫn giữ local session đến 17:00.
+At 11:00, Lan transfers from Sales to Finance. IAM removes the Sales group at the IdP, yet the portal holds `sales-report-reader` in the earlier app session. At 12:00, HR abruptly emits an effective Leaver event; IAM disables the IdP account. However, another SaaS app keeps its local session until 17:00.
 
-### 16.1. Câu hỏi phân tích
+### 16.1. Analysis questions
 
-1. Vì sao Lan được vào lại lúc 09:30 dù app idle timeout là 15 phút?
-2. Sự kiện này có chứng minh timeout “không hoạt động” không?
-3. Việc app session giữ `sales-report-reader` sau Mover gây rủi ro gì?
-4. Có nên chờ 17:00 để SaaS tự hết session khi Lan đã Leaver lúc 12:00?
-5. Những cơ chế nào cần xem xét để thu hồi quyền nhanh?
-6. Bằng chứng nào cần có để kết luận từng lớp timeout/revocation đã hoàn tất?
-7. Thao tác nhạy cảm cần MFA mới có thể chỉ dựa vào thời điểm phát access token không?
+1. Why could Lan re-enter at 09:30 despite a 15-minute app idle timeout?
+2. Does this event prove the timeout is "broken"?
+3. What risk arises from the app session holding `sales-report-reader` post-Mover?
+4. Should one wait until 17:00 for the SaaS session to expire naturally when Lan became a Leaver at 12:00?
+5. Which mechanisms should be evaluated to revoke permissions rapidly?
+6. What evidence is needed to conclude each timeout/revocation layer completed?
+7. Can sensitive actions needing fresh MFA rely solely on access token issuance time?
 
-### 16.2. Hướng giải
+### 16.2. Solution approach
 
-**Bước 1 — Phân biệt IdP và SP session.** Lúc 09:30, ứng dụng có thể đã kết thúc session local vì idle. SSO flow mới vẫn thành công không tương tác vì IdP session của Lan còn hợp lệ. Vì vậy cần phân biệt **app idle expiration** với **IdP reauthentication**.
+**Step 1 — Distinguish IdP and SP sessions.** At 09:30, the app may have ended its local session for inactivity. The new SSO flow succeeded non-interactively because Lan's IdP session remained valid. Thus distinguish **app idle expiration** from **IdP reauthentication**.
 
-**Bước 2 — Kiểm tra bằng chứng kỹ thuật.** Xem timestamp và trạng thái server-side app session, redirect, IdP authentication event, session ID mới và policy. Không dựa vào cảm giác “không hỏi password” để kết luận app chưa timeout.
+**Step 2 — Check technical evidence.** Inspect server-side app session timestamps and state, redirects, IdP auth events, new session ID, and policy. Do not conclude the app failed to time out based merely on "no password prompt".
 
-**Bước 3 — Xử lý stale authorization khi Mover.** Đánh giá session/role cache, xử lý revoke/invalidation nếu được hỗ trợ, và bảo đảm backend kiểm tra quyền hiện hành khi truy cập báo cáo Sales. Không chỉ gỡ group trên IdP mà bỏ qua app-local entitlement.
+**Step 3 — Handle stale authorization on Mover.** Evaluate session/role caches, perform revocation/invalidation if supported, and ensure the backend checks current permissions when accessing Sales reports. Do not merely remove the group on the IdP while ignoring app-local entitlements.
 
-**Bước 4 — Leaver phải ưu tiên revoke.** IdP disabled lúc 12:00 không đồng nghĩa SaaS local session đã mất. App owner cần revoke session/account hoặc chặn truy cập qua biện pháp khác theo khả năng, không đợi đến 17:00 nếu chính sách yêu cầu ngắn hơn.
+**Step 4 — Leaver must prioritize revocation.** IdP disablement at 12:00 does not mean the SaaS local session vanished. App owners must revoke sessions/accounts or block access via other feasible means rather than waiting until 17:00 if policy demands shorter timelines.
 
-**Bước 5 — Đối soát từng lớp.** Kiểm tra IdP account state, app session, token refresh, access token runtime policy, local login, SCIM provisioning và quyền thực tế. Mỗi mục có trạng thái `REQUESTED`, `APPLIED`, `VERIFIED` hoặc exception có owner.
+**Step 5 — Reconcile each layer.** Verify IdP account state, app sessions, token refresh, runtime access token policy, local logins, SCIM provisioning, and actual permissions. Each item tracks `REQUESTED`, `APPLIED`, `VERIFIED`, or owner-assigned exception.
 
-**Bước 6 — Fresh MFA không được suy từ token issuance.** Access token có thể được refresh mà không cần MFA mới. Ứng dụng cần yêu cầu và xác minh độ mới của sự kiện authentication/assurance theo giao thức và chính sách.
+**Step 6 — Fresh MFA cannot be inferred from token issuance.** Access tokens can refresh without fresh MFA. Apps must request and verify freshness of authentication/assurance events per protocol and policy.
 
-### 16.3. Câu hỏi tự kiểm tra đúng/sai
+### 16.3. True/False self-check questions
 
-1. “IdP SSO session và app session luôn có cùng thời gian hết hạn.”
-2. “App session timeout có thể gây redirect tới IdP và silent SSO khi IdP session còn hiệu lực.”
-3. “SAML assertion hết hạn nghĩa là mọi phiên ứng dụng được tạo từ assertion đó phải hết ngay.”
-4. “Absolute lifetime có thể giới hạn phiên dù người dùng liên tục hoạt động.”
-5. “Một API token mới được refresh luôn chứng minh người dùng vừa làm MFA.”
-6. “OIDC `auth_time` có thể hỗ trợ RP đánh giá độ mới xác thực khi được dùng đúng.”
-7. “Một token JWT hết hạn tự nhiên là cơ chế thu hồi quyền tức thời sau Leaver.”
-8. “Ứng dụng có local session có thể còn truy cập sau khi IdP session bị logout.”
-9. “Khi Mover, role cache trong app có thể tồn tại khác với quyền mới ở IGA.”
-10. “SAML `NotOnOrAfter` và SP app idle timeout là hai điều kiện khác nhau.”
-11. “Tắt kiểm tra chữ ký hoặc nới clock skew vô hạn là cách xử lý hợp lệ cho lỗi SSO.”
-12. “401 do token không hợp lệ và 403 do thiếu quyền nên được phân biệt.”
-13. “Logout ở một ứng dụng chắc chắn logout tất cả SaaS khác.”
-14. “Khi Leaver, không được đợi timeout tự nhiên nếu rủi ro/chính sách đòi revoke sớm.”
-15. “Readback và audit phải chỉ rõ đã xử lý lớp IdP, app, token, quyền hay còn ngoại lệ.”
+1. "IdP SSO sessions and app sessions always share the same expiration time."
+2. "An app session timeout can redirect to the IdP and trigger silent SSO when the IdP session remains valid."
+3. "An expired SAML assertion means every app session created from it expires immediately."
+4. "Absolute lifetime can bound a session even when the user stays continuously active."
+5. "A freshly refreshed API token always proves the user just performed MFA."
+6. "OIDC `auth_time` can help an RP evaluate authentication freshness when used properly."
+7. "Natural JWT expiration is an instant post-Leaver permission revocation mechanism."
+8. "An app with a local session may retain access after the IdP session logs out."
+9. "During Mover, role caches in an app can diverge from updated permissions in IGA."
+10. "SAML `NotOnOrAfter` and SP app idle timeout are two separate conditions."
+11. "Disabling signature checks or widening clock skew indefinitely is a valid fix for SSO errors."
+12. "401 from an invalid token and 403 from missing permissions should be distinguished."
+13. "Logging out of one application guarantees logging out of all other SaaS apps."
+14. "On Leaver, do not wait for natural timeout if risk/policy requires early revocation."
+15. "Readback and audit must specify whether IdP, app, token, permission layers were handled or if exceptions remain."
 
-**Đáp án:** 1 Sai; 2 Đúng; 3 Sai; 4 Đúng; 5 Sai; 6 Đúng; 7 Sai; 8 Đúng; 9 Đúng; 10 Đúng; 11 Sai; 12 Đúng; 13 Sai; 14 Đúng; 15 Đúng.
+**Answers:** 1 False; 2 True; 3 False; 4 True; 5 False; 6 True; 7 False; 8 True; 9 True; 10 True; 11 False; 12 True; 13 False; 14 True; 15 True.
 
-## 17. Những nguyên tắc cần ghi nhớ
+## 17. Principles to Remember
 
-1. **SSO timeout không phải một đồng hồ duy nhất.** IdP session, app session, assertion, token và MFA freshness có thời hạn riêng.
-2. **Idle timeout, absolute lifetime và sliding expiration khác nhau**; chỉ tính hoạt động thực sự được policy chấp nhận.
-3. **SAML assertion validity không đồng nghĩa tuổi app session**; SP phải kiểm tra signature, conditions và anti-replay đúng.
-4. **OIDC ID token, OAuth access token và refresh token có vai trò khác nhau**, không dùng thời điểm phát token mới thay bằng chứng xác thực gần đây.
-5. **Silent SSO sau app timeout có thể là hành vi đúng** khi IdP session còn hợp lệ; muốn MFA mới cần yêu cầu reauthentication/step-up phù hợp.
-6. **Logout một nơi không chắc logout mọi nơi.** SAML SLO, OIDC logout và revocation cần được triển khai, giám sát và đối soát.
-7. **Mover có thể để lại role/token cũ trong session**; cần xử lý quyền thực tế và giảm cửa sổ stale authorization.
-8. **Leaver cần disable và revoke theo chính sách, không chờ timeout tự nhiên** để giải quyết residual access.
-9. **Kiểm tra phía server, time synchronization, cookie security và chống redirect/replay** quan trọng hơn đồng hồ UI.
-10. **Readback và audit theo từng lớp** giúp phân biệt timeout hợp lệ, lỗi vận hành và quyền truy cập còn tồn dư.
-11. **Workload identity cần token/credential lifecycle riêng**, không áp idle timeout phiên browser của con người cho máy–máy.
+1. **SSO timeout is not a single clock.** IdP sessions, app sessions, assertions, tokens, and MFA freshness have separate lifetimes.
+2. **Idle timeout, absolute lifetime, and sliding expiration differ**; count only activity genuinely accepted by policy.
+3. **SAML assertion validity does not equal app session age**; SPs must verify signatures, conditions, and anti-replay properly.
+4. **OIDC ID tokens, OAuth access tokens, and refresh tokens have distinct roles**; never use token issuance time as proof of recent authentication.
+5. **Silent SSO after app timeout can be valid behavior** while the IdP session remains active; to require fresh MFA, trigger appropriate reauthentication/step-up.
+6. **Logging out in one place does not guarantee logging out everywhere.** SAML SLO, OIDC logout, and revocation must be implemented, monitored, and reconciled.
+7. **Mover can leave stale roles/tokens inside sessions**; enforce actual permissions and narrow stale-authorization windows.
+8. **Leaver requires disabling and revoking per policy, never waiting for natural timeouts** to clear residual access.
+9. **Server-side validation, time synchronization, cookie security, and anti-redirect/anti-replay** matter more than UI timers.
+10. **Layer-by-layer readback and auditing** distinguish legitimate timeouts, operational bugs, and remaining residual access.
+11. **Workload identities need dedicated token/credential lifecycles**, never applying human browser idle timeouts to machine-to-machine flows.
 
-SSO timeout được thiết kế đúng giúp cân bằng bảo mật và trải nghiệm đăng nhập liên thông. Trong quản lý vòng đời danh tính **Joiner–Mover–Leaver**, chính sách cần gắn thời hạn phiên với IdP, ứng dụng, SAML/OIDC, MFA, quyền RBAC/ABAC và cơ chế thu hồi thực tế để ngăn các phiên hoặc credential còn hoạt động ngoài thời gian được phép.
+Well-designed SSO timeouts balance security and seamless federated login. In **Joiner–Mover–Leaver** identity lifecycle management, policies must link session lifetimes to IdPs, applications, SAML/OIDC, MFA, RBAC/ABAC permissions, and real revocation mechanisms so sessions or credentials never remain active past permitted durations.

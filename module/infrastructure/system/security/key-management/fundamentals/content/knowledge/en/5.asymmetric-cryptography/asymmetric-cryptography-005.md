@@ -1,185 +1,185 @@
 # ECDSA (Elliptic Curve Digital Signature Algorithm)
 
-## 1. ECDSA là gì?
+## 1. What Is ECDSA?
 
-**ECDSA** là thuật toán **chữ ký số dựa trên mật mã đường cong elliptic** (*Elliptic Curve Cryptography – ECC*). Nó cho phép một chủ thể dùng **private key** để ký thông điệp và cho phép bên khác dùng **public key** tương ứng để kiểm tra chữ ký.
+**ECDSA** is a **digital signature algorithm based on elliptic curve cryptography** (*Elliptic Curve Cryptography – ECC*). It allows an entity to use a **private key** to sign a message and allows another party to use the corresponding **public key** to verify the signature.
 
-Chữ ký ECDSA được thiết kế để hỗ trợ hai thuộc tính quan trọng:
+An ECDSA signature is designed to support two key properties:
 
-- **Tính toàn vẹn (integrity):** thay đổi dữ liệu được ký sẽ khiến chữ ký không còn hợp lệ, với điều kiện hàm băm và việc xác minh được dùng đúng.
-- **Xác thực nguồn gốc theo khóa (origin authentication):** một chữ ký hợp lệ cho biết bên tạo chữ ký có khả năng sử dụng private key tương ứng; muốn gắn chữ ký với một cá nhân hoặc dịch vụ cụ thể còn phải **xác thực danh tính chủ sở hữu public key**.
+- **Integrity:** modifying the signed data invalidates the signature, provided the hash function and verification are used properly.
+- **Key-based origin authentication:** a valid signature indicates that the signer was able to use the corresponding private key; binding that signature to a specific person or service additionally requires **authenticating the identity of the public key owner**.
 
-ECDSA **không mã hóa nội dung** và không tự cung cấp **tính bí mật (confidentiality)**. Người có thông điệp, chữ ký và public key vẫn đọc được nội dung nếu thông điệp không được mã hóa bằng cơ chế khác.
+ECDSA **does not encrypt content** and does not provide **confidentiality** on its own. Anyone holding the message, signature, and public key can still read the content unless the message is encrypted by another mechanism.
 
-**Ví dụ:** Dịch vụ phát hành bản cập nhật phần mềm dùng ECDSA để ký hash của gói cập nhật hoặc một manifest quy định rõ nội dung và phiên bản. Thiết bị tải gói, kiểm tra chữ ký bằng public key đáng tin cậy, rồi mới tiến hành cài đặt. Mục đích là phát hiện gói bị sửa hoặc bị giả mạo. Để ngăn việc phát lại bản cập nhật cũ, hệ thống còn cần kiểm tra **version, thời hạn hoặc chính sách chống rollback**.
+**Example:** A software update service uses ECDSA to sign the hash of an update package or a manifest explicitly defining the content and version. The device downloads the package, verifies the signature using a trusted public key, and only then proceeds with installation. The goal is to detect modified or forged packages. To prevent replaying an older update, the system must also check **version, expiration, or anti-rollback policies**.
 
-Trong chương **Mật mã bất đối xứng** của module **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS**, ECDSA là ví dụ quan trọng để kết nối **cặp khóa công khai/riêng tư, chữ ký số, KMS/HSM, vòng đời khóa, xoay vòng, thu hồi, kiểm soát truy cập và kiểm toán**.
+In the **Asymmetric Cryptography** chapter of the **SECURITY_KEY_MANAGEMENT_FUNDAMENTALS** module, ECDSA is an important example connecting **public/private key pairs, digital signatures, KMS/HSM, key lifecycle, rotation, revocation, access control, and auditing**.
 
-> **Phân biệt sớm:** ECDSA dùng để **sign/verify**; ECDH hoặc ECDHE dùng để **thiết lập bí mật chung**; AES-GCM dùng để **mã hóa dữ liệu có xác thực**. Cả ba có thể phối hợp trong một hệ thống nhưng không hoán đổi chức năng cho nhau.
+> **Early distinction:** ECDSA is used to **sign/verify**; ECDH or ECDHE is used to **establish a shared secret**; AES-GCM is used for **authenticated data encryption**. All three can work together in one system, but their functions are not interchangeable.
 
-## 2. Khóa ECDSA gồm những gì?
+## 2. What Does an ECDSA Key Consist Of?
 
-ECDSA hoạt động trên một nhóm điểm của đường cong elliptic với các tham số được xác định trước. Những tham số quan trọng là:
+ECDSA operates over an elliptic curve point group with predefined parameters. The important parameters are:
 
-| Ký hiệu | Ý nghĩa | Tính chất |
+| Symbol | Meaning | Property |
 |---|---|---|
-| **G** | Điểm sinh (*base point/generator*) của nhóm dùng cho ECDSA | Công khai, thuộc thông số đường cong |
-| **n** | Bậc (*order*) của điểm G | Công khai; dùng trong phép tính theo modulo n |
-| **d** | **Private key**: số nguyên thuộc khoảng từ 1 đến n − 1 | Bí mật tuyệt đối |
-| **Q = dG** | **Public key**: điểm trên đường cong tính từ d và G | Có thể công khai; phải được xác thực đúng chủ sở hữu |
-| **z** | Giá trị được rút từ hash của thông điệp theo quy tắc ECDSA | Không phải bí mật |
-| **k** | Số bí mật **riêng cho mỗi lần ký** (*per-signature nonce/ephemeral scalar*) | Rất nhạy cảm; tuyệt đối tránh lặp hoặc làm lộ |
-| **(r, s)** | Hai số nguyên cấu thành chữ ký ECDSA | Được gửi cùng hoặc gắn với thông điệp |
+| **G** | Base point (*generator*) of the group used for ECDSA | Public, part of the curve parameters |
+| **n** | Order of point G | Public; used in arithmetic modulo n |
+| **d** | **Private key**: an integer in the range from 1 to n − 1 | Strictly secret |
+| **Q = dG** | **Public key**: point on the curve computed from d and G | Can be public; must be authenticated to the true owner |
+| **z** | Value derived from the message hash per ECDSA rules | Not secret |
+| **k** | Secret number **unique to each signing operation** (*per-signature nonce/ephemeral scalar*) | Highly sensitive; strictly avoid repeating or leaking |
+| **(r, s)** | Two integers forming the ECDSA signature | Sent alongside or attached to the message |
 
-**Private key d** thường được sinh bằng cơ chế ngẫu nhiên an toàn phù hợp với nhóm đường cong. **Public key Q** được tạo bằng phép nhân vô hướng điểm (*scalar multiplication*); suy ra d từ Q được xem là khó đối với những đường cong được chọn đúng và trong mô hình tính toán cổ điển.
+The **private key d** is typically generated by a secure random mechanism suited to the curve group. The **public key Q** is created via point *scalar multiplication*; deriving d from Q is considered hard for properly chosen curves under the classical computing model.
 
 ~~~text
-                Sinh cặp khóa ECDSA
+                ECDSA Key Pair Generation
 
-          Thông số đường cong: G, n, ...
+          Curve parameters: G, n, ...
                          |
           private key d (1 <= d < n)
                          |
                          v
                 public key Q = dG
 
-Private key d: giữ bí mật trong miền tin cậy.
-Public key Q: phân phối cùng chứng chỉ hoặc trust policy.
+Private key d: kept secret within the trust boundary.
+Public key Q: distributed with certificate or trust policy.
 ~~~
 
-Cùng một chữ ký ECDSA có thể được xác minh nhiều lần; **khóa riêng** có thể ký nhiều thông điệp theo chính sách. Nhưng **k** là bí mật theo từng lần ký, không được xem là một khóa dài hạn để tái sử dụng.
+The same ECDSA signature can be verified multiple times; a **private key** may sign multiple messages according to policy. However, **k** is a per-signature secret and must never be treated as a long-term key to reuse.
 
-### 2.1. Curve là một phần của danh tính khóa
+### 2.1. The Curve Is Part of Key Identity
 
-Public key ECDSA không thể được diễn giải đúng nếu không biết tham số đường cong. Một số lựa chọn quen thuộc:
+An ECDSA public key cannot be interpreted properly without knowing the curve parameters. Familiar choices include:
 
-| Đường cong | Tên thường gặp | Tình huống sử dụng |
+| Curve | Common Names | Usage Context |
 |---|---|---|
-| **NIST P-256** | secp256r1, prime256v1 | ECDSA với SHA-256; các cấu hình PKI, TLS, JWS ES256 |
-| **NIST P-384** | secp384r1 | ECDSA với SHA-384, hệ thống cần mức an toàn cao hơn |
-| **NIST P-521** | secp521r1 | ECDSA với SHA-512 trong các cấu hình phù hợp |
-| **secp256k1** | secp256k1 | Một số giao thức blockchain; hỗ trợ phụ thuộc provider và chuẩn giao thức |
+| **NIST P-256** | secp256r1, prime256v1 | ECDSA with SHA-256; PKI, TLS, JWS ES256 profiles |
+| **NIST P-384** | secp384r1 | ECDSA with SHA-384; systems requiring a higher security margin |
+| **NIST P-521** | secp521r1 | ECDSA with SHA-512 in appropriate profiles |
+| **secp256k1** | secp256k1 | Certain blockchain protocols; support depends on provider and protocol standard |
 
-Độ dài private key hoặc tọa độ điểm **không thể tự suy ra mức an toàn tương đương AES có số bit bằng nhau**. Thuật toán, tham số đường cong, hàm băm và cách triển khai đều ảnh hưởng đến mức bảo mật.
+Private key length or point coordinates **cannot by themselves imply an equivalent security level to an AES key of the same bit count**. The algorithm, curve parameters, hash function, and implementation all affect the security level.
 
-**Ed25519 cũng là chữ ký số đường cong elliptic nhưng thuộc họ EdDSA, không phải ECDSA.** Dù đều dùng ECC, không được thay tên thuật toán, public key hoặc định dạng chữ ký của chúng cho nhau.
+**Ed25519 is also an elliptic-curve digital signature, but belongs to the EdDSA family, not ECDSA.** Although both use ECC, their algorithm names, public keys, and signature formats must not be substituted for one another.
 
-## 3. ECDSA ký và xác minh chữ ký như thế nào?
+## 3. How Does ECDSA Sign and Verify Signatures?
 
-### 3.1. Quy trình ký ở mức khái niệm
+### 3.1. Conceptual Signing Flow
 
-Cho thông điệp **m**, private key **d**, public key **Q = dG**, hàm băm đã chọn và các tham số đường cong:
+Given message **m**, private key **d**, public key **Q = dG**, chosen hash function, and curve parameters:
 
-1. Tính **hash(m)** rồi tạo giá trị **z** theo quy tắc ECDSA (bao gồm cắt bớt bit nếu thông số thuật toán yêu cầu).
-2. Sinh **k** nằm trong khoảng **1 ≤ k < n**, bí mật và thích hợp cho riêng lần ký.
-3. Tính điểm **R = kG**, lấy **r = x(R) mod n**; nếu r = 0 thì chọn k khác.
-4. Tính **s = k⁻¹ × (z + r × d) mod n**; nếu s = 0 thì chọn k khác.
-5. Kết quả chữ ký là cặp **(r, s)** và được mã hóa theo định dạng giao thức.
+1. Compute **hash(m)** and derive **z** per ECDSA rules (including bit truncation if required by algorithm specifications).
+2. Generate **k** in the range **1 ≤ k < n**, secret and suitable specifically for this signing operation.
+3. Compute point **R = kG** and take **r = x(R) mod n**; if r = 0, pick another k.
+4. Compute **s = k⁻¹ × (z + r × d) mod n**; if s = 0, pick another k.
+5. The resulting signature is the pair **(r, s)**, encoded per the protocol format.
 
 ~~~text
              ECDSA SIGN
 
 message m --> Hash --> z -----+
-                               |
-private key d -----------------+--> ECDSA --> (r, s)
-                               |
-nonce bí mật k cho lần ký -----+
+                              |
+private key d ----------------+--> ECDSA --> (r, s)
+                              |
+secret nonce k for signing ---+
 
-Không đưa private key d hoặc nonce k ra chữ ký.
+Never expose private key d or nonce k in the signature.
 ~~~
 
-Các phép nhân điểm và nghịch đảo modulo phía trên dùng để **hiểu thuật toán**, không phải hướng dẫn tự xây thư viện mật mã. Ứng dụng nên sử dụng API chuẩn của Java, thư viện đã kiểm chứng hoặc dịch vụ ký trong KMS/HSM.
+The point multiplication and modular inverse steps above are for **understanding the algorithm**, not instructions for writing your own cryptographic library. Applications should use standard Java APIs, vetted libraries, or signing services in a KMS/HSM.
 
-### 3.2. Quy trình xác minh
+### 3.2. Verification Flow
 
-Bên xác minh nhận **m**, chữ ký **(r, s)** và public key **Q** đã được tin cậy:
+The verifier receives **m**, signature **(r, s)**, and trusted public key **Q**:
 
-1. Kiểm tra **r** và **s** nằm trong khoảng hợp lệ **1 ≤ r, s < n**.
-2. Tính **z** từ đúng nội dung thông điệp theo cùng quy tắc băm.
-3. Tính **w = s⁻¹ mod n**, **u₁ = z × w mod n**, **u₂ = r × w mod n**.
-4. Tính **X = u₁G + u₂Q**; từ chối nếu kết quả là điểm vô cực.
-5. Chấp nhận chữ ký nếu **x(X) mod n = r**.
+1. Verify that **r** and **s** are within the valid range **1 ≤ r, s < n**.
+2. Compute **z** from the exact message content using the same hash rule.
+3. Compute **w = s⁻¹ mod n**, **u₁ = z × w mod n**, **u₂ = r × w mod n**.
+4. Compute **X = u₁G + u₂Q**; reject if the result is the point at infinity.
+5. Accept the signature if **x(X) mod n = r**.
 
 ~~~mermaid
 flowchart LR
-    M["Thông điệp m"] --> V["ECDSA verify"]
-    S["Chữ ký r, s"] --> V
-    P["Public key Q đã xác thực"] --> V
-    V --> D{"Hợp lệ?"}
-    D -->|Có| A["Kiểm tra danh tính, quyền, thời hạn, ngữ cảnh"]
-    D -->|Không| R["Từ chối"]
+    M["Message m"] --> V["ECDSA verify"]
+    S["Signature r, s"] --> V
+    P["Authenticated public key Q"] --> V
+    V --> D{"Valid?"}
+    D -->|Yes| A["Check identity, permissions, expiry, context"]
+    D -->|No| R["Reject"]
 ~~~
 
-**Verify trả về true chỉ khẳng định chữ ký hợp lệ về mặt mật mã với public key đã đưa vào**, không tự chứng minh public key thuộc đúng chủ thể, chứng chỉ còn hiệu lực, token còn thời hạn hay giao dịch được phép thực hiện. Hệ thống phải kiểm tra những điều kiện ấy ở tầng giao thức và quyền truy cập.
+**Verify returning true only confirms the signature is cryptographically valid for the supplied public key**; it does not prove that the public key belongs to the right subject, the certificate is still valid, the token is unexpired, or the transaction is authorized. The system must verify those conditions at the protocol and access-control layers.
 
-## 4. Điểm sống còn: nonce k của ECDSA
+## 4. The Critical Point: ECDSA Nonce k
 
-Trong ECDSA, chữ **nonce** chỉ **số bí mật k dùng cho mỗi lần ký**. Không nhầm nó với **nonce/IV thường được truyền kèm bản mã AES-GCM**.
+In ECDSA, the word **nonce** refers to the **secret number k used for each signing operation**. Do not confuse it with the **nonce/IV commonly passed alongside an AES-GCM ciphertext**.
 
-| Thuộc tính | ECDSA k | AES-GCM nonce |
+| Property | ECDSA k | AES-GCM Nonce |
 |---|---|---|
-| Mục đích | Tham số bí mật tạm thời khi tạo chữ ký | Giá trị xác định luồng mã hóa trong AEAD |
-| Có được công khai? | **Không** | Thường được công khai/lưu cùng bản mã |
-| Phạm vi duy nhất | Mỗi chữ ký dùng k phù hợp, không tái sử dụng giữa các thông điệp với cùng private key | Mỗi phép mã hóa phải có nonce không trùng với cùng khóa |
-| Khi rò rỉ | Có thể suy ra private key ECDSA từ chữ ký và k | Chỉ lộ nonce GCM không đồng nghĩa lộ khóa; reuse lại rất nguy hiểm |
-| Biện pháp | CSPRNG an toàn hoặc thuật toán k xác định được chuẩn hóa | Nonce ngẫu nhiên được kiểm soát xác suất hoặc bộ đếm duy nhất |
+| Purpose | Ephemeral secret parameter during signature creation | Value defining the keystream block sequence in AEAD |
+| Can it be public? | **No** | Commonly public/stored alongside the ciphertext |
+| Uniqueness scope | Each signature uses an appropriate k, never reused across different messages with the same private key | Each encryption must have a non-repeating nonce with the same key |
+| If leaked | Can recover the ECDSA private key from the signature and k | Leaking a GCM nonce alone does not leak the key; reuse is highly dangerous |
+| Mitigation | Secure CSPRNG or standardized deterministic k algorithm | Probabilistically controlled random nonce or unique counter |
 
-### 4.1. Vì sao rò k có thể làm lộ private key?
+### 4.1. Why Can Leaking k Expose the Private Key?
 
-Từ công thức ký:
+From the signing equation:
 
 \[
 s = k^{-1}(z + rd) \bmod n
 \]
 
-Nếu người khác biết **k** của một chữ ký hợp lệ và biết **z, r, s**, họ có thể giải ra **d** theo đại số modulo n. Vì vậy **k phải được giữ bí mật**, dù chữ ký và thông điệp được công khai.
+If someone knows **k** for a valid signature and knows **z, r, s**, they can solve for **d** algebraically modulo n. Therefore, **k must remain secret**, even though the signature and message are public.
 
-Nếu cùng một **k** bị tái sử dụng để ký hai thông điệp **khác nhau** với cùng private key, các phương trình chữ ký có thể làm lộ **k** và cuối cùng là private key. Đây là lỗi đặc biệt nghiêm trọng: một chữ ký sai quy trình có thể đe dọa **toàn bộ lịch sử chữ ký và quyền ký tương lai** của khóa dài hạn.
+If the same **k** is reused to sign two **different** messages with the same private key, the signature equations can expose **k** and ultimately the private key. This is a particularly severe flaw: a single faulty signing operation can compromise **all past signatures and future signing authority** of that long-term key.
 
-Không đưa **k** vào log, telemetry, stack trace, cơ chế cache, trình gỡ lỗi hoặc bản sao bộ nhớ không được bảo vệ. Không sinh k từ timestamp, bộ đếm đơn giản, seed cố định hoặc RNG không phù hợp cho mật mã.
+Never put **k** into logs, telemetry, stack traces, caches, debuggers, or unprotected memory copies. Never generate k from timestamps, simple counters, fixed seeds, or non-cryptographic RNGs.
 
-### 4.2. Random k và deterministic k
+### 4.2. Random k and Deterministic k
 
-Có hai hướng triển khai an toàn khi được thuật toán/chính sách cho phép:
+There are two safe implementation approaches when permitted by the algorithm/policy:
 
-- **Random k:** lấy từ CSPRNG đúng cách, với cách lấy mẫu tránh thiên lệch đáng kể và không lặp/không dự đoán được.
-- **Deterministic k:** dẫn xuất k từ private key và hash thông điệp bằng thuật toán đã chuẩn hóa, chẳng hạn **RFC 6979**. Với cùng private key và cùng thông điệp, kết quả ký có thể có cùng k theo phương pháp này. Điều đó **không đồng nghĩa** dùng lại k cho hai thông điệp khác nhau.
+- **Random k:** drawn from a proper CSPRNG using sampling without significant bias, non-repeating and unpredictable.
+- **Deterministic k:** derived from the private key and message hash using a standardized algorithm, such as **RFC 6979**. For the same private key and the same message, signing can yield the same k under this method. That **does not mean** reusing k across two different messages.
 
-Cách sinh k xác định giúp giảm phụ thuộc vào nguồn ngẫu nhiên **tại mỗi lần ký**, nhưng vẫn cần nguồn ngẫu nhiên an toàn khi tạo private key, triển khai chống kênh kề và kiểm tra đúng thuật toán. Không tự viết công thức k deterministic theo suy đoán.
+Deterministic k generation reduces reliance on randomness **at each signing operation**, yet still requires secure randomness when creating the private key, side-channel-resistant implementation, and proper algorithm verification. Never invent a deterministic k formula by guesswork.
 
-**Lưu ý Java:** Khi gọi **SHA256withECDSA** qua JCA, ứng dụng thường không tự truyền k; provider chịu trách nhiệm sinh hoặc dẫn xuất k. **Không mặc định khẳng định** provider đang dùng RFC 6979 nếu chưa có tài liệu của provider. Cần đánh giá provider và HSM theo chính sách bảo mật của dự án.
+**Java note:** When calling **SHA256withECDSA** through JCA, the application normally does not pass k itself; the provider is responsible for generating or deriving k. **Do not assume** a provider uses RFC 6979 without checking the provider's documentation. Evaluate providers and HSMs according to the project's security policy.
 
-### 4.3. Rủi ro kênh kề
+### 4.3. Side-Channel Risks
 
-Ngay cả khi k không bị log hay tái sử dụng, khóa vẫn có thể rò rỉ qua **side-channel** nếu triển khai tính toán phụ thuộc bí mật gây chênh lệch thời gian, bộ nhớ cache hoặc điện năng. Hệ thống bảo vệ khóa ký lâu dài nên ưu tiên **thư viện và thiết bị đã đánh giá**, cấu hình đúng, cập nhật bản vá và giới hạn ai có quyền gọi sign.
+Even if k is not logged or reused, keys can still leak through **side channels** if implementations perform secret-dependent computations causing variations in timing, cache behavior, or power consumption. Systems protecting long-term signing keys should prefer **vetted libraries and devices**, proper configuration, timely patches, and restrictions on who can invoke signing.
 
-## 5. Định dạng chữ ký ECDSA: DER, P1363 và ES256
+## 5. ECDSA Signature Formats: DER, P1363, and ES256
 
-Về toán học, chữ ký là **hai số nguyên (r, s)**. Nhưng dữ liệu truyền qua API hoặc lưu trong file phải có **encoding**, và đây là nguồn lỗi tương thích phổ biến.
+Mathematically, a signature is **two integers (r, s)**. However, data transmitted over APIs or stored in files must have an **encoding**, which is a common source of interoperability bugs.
 
-| Định dạng | Cách biểu diễn | Nơi thường gặp |
+| Format | Representation | Where Commonly Found |
 |---|---|---|
-| **ASN.1 DER** | Một SEQUENCE chứa hai INTEGER r và s; độ dài có thể thay đổi | Nhiều API JCA ECDSA mặc định, chứng chỉ/chữ ký theo các giao thức ASN.1 |
-| **IEEE P1363 / raw** | Nối hai chuỗi byte độ dài cố định biểu diễn r và s, theo kích thước đường cong | Một số API hoặc giao thức định nghĩa chữ ký raw |
-| **JWS ES256** | Chữ ký raw **r ∥ s**, mỗi số được ghi đúng **32 byte big-endian**, tổng 64 byte trước base64url | JWT/JWS dùng ES256 |
+| **ASN.1 DER** | A SEQUENCE containing two INTEGERs r and s; variable length | Many default JCA ECDSA APIs, certificates/signatures in ASN.1 protocols |
+| **IEEE P1363 / raw** | Concatenation of two fixed-length byte arrays representing r and s, sized to the curve | Certain APIs or protocols defining raw signatures |
+| **JWS ES256** | Raw signature **r ∥ s**, each integer encoded as exactly **32 bytes big-endian**, 64 bytes total before base64url | JWT/JWS using ES256 |
 
-**Ví dụ:** Chữ ký của **SHA256withECDSA** trong nhiều provider JCA được mã hóa dưới dạng **DER** và có thể dài hơn 64 byte. Trong khi đó, **JWS ES256** yêu cầu chuỗi 64 byte **r ∥ s** trước khi base64url-encode. Không thể lấy byte DER rồi gắn thẳng vào JWS.
+**Example:** Signatures from **SHA256withECDSA** in many JCA providers are **DER-encoded** and can exceed 64 bytes. Meanwhile, **JWS ES256** requires a 64-byte **r ∥ s** sequence before base64url-encoding. You cannot take DER bytes and paste them directly into a JWS.
 
-Một số provider Java hỗ trợ tên thuật toán dạng **SHA256withECDSAinP1363Format**. Khả năng hỗ trợ phụ thuộc phiên bản Java và provider. Nếu phải chuyển đổi DER ↔ raw, hãy dùng thư viện đã được kiểm chứng, kiểm tra **r, s**, độ dài, dấu của INTEGER, tính chuẩn tắc của DER và các quy tắc giao thức. Không cắt byte theo vị trí cố định vì DER có thể thêm byte 0 ở đầu INTEGER để biểu diễn số dương.
+Some Java providers support algorithm names like **SHA256withECDSAinP1363Format**. Support depends on Java version and provider. If converting DER ↔ raw, use a vetted library and validate **r, s**, lengths, INTEGER signs, canonical DER rules, and protocol rules. Never slice bytes at fixed offsets because DER may prepend a leading zero byte to an INTEGER to represent a positive number.
 
-### 5.1. Tính biến đổi chữ ký (signature malleability)
+### 5.1. Signature Malleability
 
-Với ECDSA chuẩn, cặp **(r, s)** và **(r, n − s)** có thể cùng xác minh thành công cho một thông điệp. Vì thế:
+In standard ECDSA, both **(r, s)** and **(r, n − s)** can verify successfully for the same message. Thus:
 
-- **Chữ ký hợp lệ về mặt toán học không nhất thiết có duy nhất một chuỗi byte**.
-- Một số giao thức yêu cầu dạng **low-S** để chuẩn hóa hoặc chống khả năng thay đổi định danh giao dịch.
-- Bên ký và bên xác minh cần tuân thủ **chính sách của giao thức cụ thể**. Không áp đặt low-S cho mọi hệ thống ECDSA nếu chuẩn giao thức không yêu cầu hoặc xử lý khác.
+- **A mathematically valid signature does not necessarily have a unique byte sequence**.
+- Some protocols require **low-S** form to normalize signatures or prevent transaction ID malleability.
+- Signer and verifier must follow the **specific protocol's policy**. Do not force low-S on every ECDSA system if the protocol standard does not require it or handles it differently.
 
-Chống replay, chống rollback và xác định giao dịch duy nhất phải được xử lý rõ ràng; chữ ký số tự nó không ngăn kẻ tấn công gửi lại nguyên thông điệp đã được ký hợp lệ.
+Anti-replay, anti-rollback, and unique transaction identification must be handled explicitly; a digital signature by itself does not stop an attacker from re-sending an already validly signed message.
 
-## 6. Java JCA: tạo, ký và xác minh bằng ECDSA P-256
+## 6. Java JCA: Generating, Signing, and Verifying with ECDSA P-256
 
-Đoạn mã sau minh họa **ECDSA với SHA-256** và đường cong **secp256r1 (NIST P-256)** bằng Java Cryptography Architecture. Khóa được tạo trong bộ nhớ chỉ cho mục đích học thuật; mã không trình bày lưu khóa bền vững, cấp chứng chỉ hay tích hợp HSM.
+The following code demonstrates **ECDSA with SHA-256** and curve **secp256r1 (NIST P-256)** using Java Cryptography Architecture. Keys are created in memory for educational purposes only; the code does not demonstrate persistent key storage, certificate issuance, or HSM integration.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -192,7 +192,7 @@ import java.security.spec.ECGenParameterSpec;
 public final class EcdsaExample {
 
     public static void main(String[] args) throws Exception {
-        // 1. Tạo cặp khóa ECDSA trên NIST P-256.
+        // 1. Generate an ECDSA key pair on NIST P-256.
         KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
         generator.initialize(
             new ECGenParameterSpec("secp256r1"),
@@ -200,18 +200,18 @@ public final class EcdsaExample {
         );
         KeyPair pair = generator.generateKeyPair();
 
-        // 2. Chọn chính xác byte của thông điệp được ký.
+        // 2. Select the exact bytes of the message to sign.
         byte[] message = "order=123;amount=5000;currency=VND"
             .getBytes(StandardCharsets.UTF_8);
 
-        // 3. Ký với private key. Provider thực hiện SHA-256
-        //    và sinh/dẫn xuất nonce k theo cách triển khai của nó.
+        // 3. Sign with the private key. The provider performs SHA-256
+        //    and generates/derives nonce k per its implementation.
         Signature signer = Signature.getInstance("SHA256withECDSA");
         signer.initSign(pair.getPrivate(), new SecureRandom());
         signer.update(message);
         byte[] signature = signer.sign();
 
-        // 4. Xác minh với public key tương ứng.
+        // 4. Verify with the corresponding public key.
         Signature verifier = Signature.getInstance("SHA256withECDSA");
         verifier.initVerify(pair.getPublic());
         verifier.update(message);
@@ -220,7 +220,7 @@ public final class EcdsaExample {
             throw new IllegalStateException("Invalid ECDSA signature");
         }
 
-        // 5. Thay đổi thông điệp khiến xác minh thất bại.
+        // 5. Modifying the message causes verification to fail.
         byte[] tampered = "order=123;amount=9000;currency=VND"
             .getBytes(StandardCharsets.UTF_8);
         Signature tamperedVerifier =
@@ -239,272 +239,272 @@ public final class EcdsaExample {
 }
 ~~~
 
-Trong mã này:
+In this code:
 
-1. **ECGenParameterSpec("secp256r1")** chọn curve. **EC** ở KeyPairGenerator chỉ loại khóa; **SHA256withECDSA** ở Signature chọn thao tác chữ ký cùng hash.
-2. **Private key** dùng cho **initSign**, **public key** dùng cho **initVerify**. Không bao giờ gửi private key cho verifier.
-3. **Signature.update(message)** ký **đúng dãy byte** được truyền. Các thao tác thêm khoảng trắng, đổi mã hóa Unicode, đổi thứ tự trường JSON hoặc chuẩn hóa dữ liệu có thể làm thay đổi byte và khiến chữ ký không còn khớp.
-4. **SecureRandom** ở ví dụ không cho phép ứng dụng tự quản lý k; provider thực hiện các phép toán an toàn bên trong. Lựa chọn provider, tính tương thích và chính sách nonce cần được kiểm tra khi đưa vào sản xuất.
-5. **Verify true** chỉ nói chữ ký toán học khớp với public key đã đưa vào. Ứng dụng thực tế cần kiểm tra **nguồn gốc và thời hạn của public key, quyền ký, key usage, dữ liệu giao dịch và chính sách chống replay**.
-6. Với các provider JCA phổ biến, kết quả của **SHA256withECDSA** là **DER**; khi dùng trong JWS ES256 phải chuyển sang dạng **P1363 raw** đúng chuẩn hoặc chọn provider/API hỗ trợ trực tiếp.
+1. **ECGenParameterSpec("secp256r1")** selects the curve. **EC** in `KeyPairGenerator` specifies key type; **SHA256withECDSA** in `Signature` specifies the signing operation and hash.
+2. **Private key** is used for **initSign**, **public key** is used for **initVerify**. Never send the private key to the verifier.
+3. **Signature.update(message)** signs the **exact byte sequence** passed in. Adding whitespace, changing Unicode normalization, reordering JSON fields, or reformatting data alters the bytes and breaks signature verification.
+4. **SecureRandom** in this example does not let the application manage k manually; the provider executes safe operations internally. Provider choice, compatibility, and nonce policy must be verified before going to production.
+5. **Verify true** only states the signature mathematically matches the supplied public key. Real applications must verify **origin and validity of the public key, signing permissions, key usage, transaction data, and anti-replay policy**.
+6. With common JCA providers, **SHA256withECDSA** outputs **DER**; when used in JWS ES256, it must be properly converted to **P1363 raw** format or produced via an API supporting the target format directly.
 
-Trong hệ thống thực tế, private key nên được tạo hoặc import an toàn vào **KMS/HSM** và việc ký được thực hiện qua API có quyền truy cập, thay vì để ứng dụng tùy ý xuất private key ra file.
+In production systems, private keys should be generated inside or securely imported into a **KMS/HSM**, with signing performed through authorized APIs rather than letting applications export private keys to files.
 
-## 7. Chọn ECDSA và hàm băm đúng mục đích
+## 7. Choosing ECDSA and Hash Functions for the Right Purpose
 
-| Thuộc tính | Cặp thông dụng | Lưu ý |
+| Attribute | Common Pairings | Note |
 |---|---|---|
-| Curve | **P-256** | Thường kết hợp SHA-256 trong ECDSA, ký JWS ES256 |
-| Curve | **P-384** | Thường kết hợp SHA-384 |
-| Curve | **P-521** | Thường kết hợp SHA-512 |
-| Hash | **SHA-256 / SHA-384 / SHA-512** | Chọn theo tiêu chuẩn giao thức và mức an toàn mong muốn |
-| Signature API | **SHA256withECDSA** | Tính hash rồi ký bằng ECDSA; khác với API chỉ nhận digest đã băm |
-| Protocol ID | **ES256 / ES384 / ES512** | Mỗi mã quy định tổ hợp curve, hash và định dạng chữ ký theo JWS |
+| Curve | **P-256** | Commonly paired with SHA-256 in ECDSA, signing JWS ES256 |
+| Curve | **P-384** | Commonly paired with SHA-384 |
+| Curve | **P-521** | Commonly paired with SHA-512 |
+| Hash | **SHA-256 / SHA-384 / SHA-512** | Select per protocol standard and desired security level |
+| Signature API | **SHA256withECDSA** | Computes hash then signs with ECDSA; differs from APIs taking a pre-hashed digest |
+| Protocol ID | **ES256 / ES384 / ES512** | Each code defines curve, hash, and signature format per JWS |
 
-Không hiểu **ES256** là "chữ ký dài 256 bit": đối với ES256, P-256 có r và s mỗi giá trị được mã hóa **32 byte**, dẫn đến chữ ký raw **64 byte** trước base64url.
+Do not misunderstand **ES256** as a "256-bit signature": for ES256, P-256 encodes r and s at **32 bytes** each, resulting in a **64-byte** raw signature before base64url.
 
-**Không tự chọn SHA-1 hoặc băm yếu cho chữ ký mới.** Một bản nâng cấp thuật toán phải tương thích với hệ thống xác minh, chứng chỉ, định dạng signature và thời hạn lưu giữ chữ ký. Trong ứng dụng có chuẩn ngành hoặc pháp lý bắt buộc, tuân theo bộ tham số và thư viện được phê duyệt thay vì tự phối curve/hash.
+**Never choose SHA-1 or weak hashes for new signatures.** Any algorithm upgrade must remain compatible with verification systems, certificates, signature formats, and signature retention periods. In applications subject to mandatory industry or regulatory standards, follow approved parameter suites and libraries rather than mixing curves/hashes arbitrarily.
 
-## 8. ECDSA trong PKI, TLS, JWT/JWS và chữ ký phần mềm
+## 8. ECDSA in PKI, TLS, JWT/JWS, and Software Signing
 
-### 8.1. Chứng chỉ số (PKI)
+### 8.1. Digital Certificates (PKI)
 
-Một **chứng chỉ X.509** có thể gắn public key ECDSA với danh tính máy chủ hoặc tổ chức, do CA ký theo cơ chế tin cậy. Khi xác minh chữ ký liên quan, bên nhận phải kiểm tra:
+An **X.509 certificate** can bind an ECDSA public key to a server or organization identity, signed by a CA under a trust framework. When verifying a related signature, the recipient must check:
 
-- **Chuỗi chứng chỉ** đến trust anchor được chấp nhận.
-- **Danh tính** đúng mục đích (chẳng hạn hostname hoặc định danh dịch vụ).
-- **Thời hạn hiệu lực**, **key usage/extended key usage** và các ràng buộc chính sách.
-- **Trạng thái thu hồi** qua cơ chế như CRL/OCSP hoặc cơ chế tin cậy tương ứng với ứng dụng.
-- **Thuật toán, tham số curve, cách mã hóa chữ ký** có được cho phép hay không.
+- **Certificate chain** up to an accepted trust anchor.
+- **Identity** matching the intended purpose (e.g., hostname or service identifier).
+- **Validity period**, **key usage/extended key usage**, and policy constraints.
+- **Revocation status** via mechanisms such as CRL/OCSP or the application's trust mechanism.
+- Whether the **algorithm, curve parameters, and signature encoding** are allowed.
 
-Một chữ ký ECDSA vẫn có thể verify đúng về mặt toán học khi **chứng chỉ đã hết hạn hoặc bị thu hồi**. Hệ thống cần đặt câu hỏi khác nhau: chữ ký có đúng với khóa không, khóa có được tin ở thời điểm cần thiết không, và danh tính có được phép thực hiện hành động ấy không?
+An ECDSA signature can still verify mathematically even when **the certificate has expired or been revoked**. The system must ask distinct questions: does the signature match the key, was the key trusted at the relevant time, and is the identity authorized to perform that action?
 
 ### 8.2. TLS
 
-Trong các cấu hình TLS hiện đại, khóa chứng chỉ ECDSA chủ yếu dùng để **xác thực bắt tay**, trong khi **(EC)DHE** được dùng để thiết lập khóa phiên. Vì vậy ECDSA có thể cùng tồn tại với forward secrecy mà không đóng vai trò mã hóa dữ liệu phiên.
+In modern TLS configurations, ECDSA certificate keys are primarily used to **authenticate the handshake**, while **(EC)DHE** establishes session keys. Thus, ECDSA coexists with forward secrecy without acting as the session data encryption algorithm.
 
-Lộ private key ECDSA của máy chủ là sự cố nghiêm trọng về **mạo danh và tạo chữ ký mới**; nhưng không nên tự suy rằng tất cả bản ghi TLS cũ đã được bảo vệ bằng (EC)DHE sẽ bị giải mã chỉ do lộ khóa xác thực này. Cần phân tích phiên, giao thức và bí mật phiên riêng.
+Compromise of a server's ECDSA private key is a severe incident regarding **impersonation and forging new signatures**; however, one should not assume all past TLS traffic protected by (EC)DHE is automatically decryptable solely from leaking this authentication key. Sessions, protocols, and session secrets must be analyzed separately.
 
 ### 8.3. JWT/JWS
 
-Với **JWS ES256**, hệ thống ký một đầu vào đã định nghĩa rõ từ header và payload được mã hóa, dùng ECDSA P-256 với SHA-256. Khi xác minh JWT, ngoài chữ ký, cần kiểm tra:
+With **JWS ES256**, the system signs a strictly defined input built from encoded header and payload using ECDSA P-256 with SHA-256. When verifying a JWT, beyond the signature, check:
 
-- Thuật toán được cấu hình **cho phép**, không tin tùy tiện giá trị header do người gửi cung cấp.
-- **issuer, audience, expiration, not-before** và scope/claims ứng dụng.
-- **kid** được ánh xạ tới public key đã được xác thực trong trust store hoặc JWKS đáng tin; **kid chỉ là ID**, không phải bằng chứng tin cậy.
-- Cách tải JWKS và **cache** khi xoay/thu hồi khóa; hệ thống xác minh phải ngừng tin khóa cũ theo chính sách khi bị xâm phạm.
+- Configured **allowed** algorithms; never arbitrarily trust header values supplied by the sender.
+- **issuer, audience, expiration, not-before**, and application scopes/claims.
+- **kid** mapped to an authenticated public key in a trusted trust store or JWKS; **kid is only an ID**, not proof of trust.
+- JWKS fetching and **caching** during key rotation/revocation; verifiers must stop trusting compromised keys per policy.
 
-ECDSA ký JWT **không mã hóa** JWT. Nếu payload chứa thông tin bí mật, cần giới hạn nội dung hoặc dùng giải pháp bảo mật khác, chẳng hạn cơ chế mã hóa phù hợp.
+ECDSA signing a JWT **does not encrypt** the JWT. If the payload contains confidential data, restrict the contents or use another confidentiality solution such as an appropriate encryption mechanism.
 
-### 8.4. Gói phần mềm và tài liệu
+### 8.4. Software Packages and Documents
 
-Khi ký một gói phần mềm hoặc văn bản, phải quy định rõ **đối tượng được ký**. Nếu chỉ ký một trường hash nhưng không ràng buộc version, ID nhà phát hành, tenant hay thời điểm, hệ thống có thể bị tráo đổi ngữ cảnh hoặc phát lại hiện vật cũ.
+When signing a software package or document, explicitly specify **the object being signed**. If only a hash field is signed without binding version, publisher ID, tenant, or timestamp, the system may be vulnerable to context swapping or replaying old artifacts.
 
-Có thể dùng **manifest có cấu trúc** chứa tên thành phần, phiên bản, hash, thuật toán và thời hạn, rồi ký **đúng dãy byte đã chuẩn hóa** của manifest. Bên xác minh phải kiểm tra cả tính hợp lệ của chữ ký và chính sách nội dung.
+Use a **structured manifest** containing component name, version, hash, algorithm, and expiration, and sign the **exact canonicalized byte sequence** of the manifest. The verifier must validate both the signature and content policies.
 
-## 9. ECDSA và KMS/HSM: ai được sử dụng private key?
+## 9. ECDSA and KMS/HSM: Who Can Use the Private Key?
 
-**Key Management Service (KMS)** quản lý vòng đời, phiên bản, phân quyền và các phép toán với khóa. **Hardware Security Module (HSM)** cung cấp miền phần cứng được thiết kế để giữ bí mật key material và thực hiện phép toán mật mã. Tùy dịch vụ, private key ECDSA có thể **không được phép export**; ứng dụng gửi hash hoặc thông điệp đến API **Sign** và nhận chữ ký.
+A **Key Management Service (KMS)** manages key lifecycle, versioning, access control, and key operations. A **Hardware Security Module (HSM)** provides a hardware boundary designed to keep key material secret and execute cryptographic operations. Depending on the service, ECDSA private keys can be **non-exportable**; the application sends a hash or message to the **Sign** API and receives the signature.
 
 ~~~mermaid
 flowchart TD
-    U["Dịch vụ ứng dụng"] -->|Kiểm tra quyền ký nghiệp vụ| A["IAM / chính sách ứng dụng"]
-    A -->|Yêu cầu Sign bằng key ID/version| K["KMS / HSM"]
-    K -->|Ký bằng private key được bảo vệ| S["Chữ ký ECDSA"]
-    S --> O["Thông điệp đã ký + key ID"]
-    P["Public key / chứng chỉ đã xác thực"] --> V["Dịch vụ Verify"]
+    U["Application service"] -->|Check business signing permission| A["IAM / application policy"]
+    A -->|Request Sign with key ID/version| K["KMS / HSM"]
+    K -->|Sign using protected private key| S["ECDSA signature"]
+    S --> O["Signed message + key ID"]
+    P["Authenticated public key / certificate"] --> V["Verify service"]
     O --> V
-    V --> T["Kiểm tra quyền, thời hạn, nghiệp vụ, chống replay"]
+    V --> T["Check permissions, expiry, business logic, anti-replay"]
 ~~~
 
-**Lợi ích:**
+**Benefits:**
 
-- Hạn chế số nơi có thể truy cập **private key dạng rõ**.
-- Phân quyền thao tác **sign, verify, rotate, disable, delete** riêng biệt.
-- Có thể kiểm toán **danh tính gọi, key ID/version, thao tác, thời gian và kết quả**.
-- Quản lý việc tạo khóa, thay phiên bản và hủy khóa theo chính sách.
+- Limits the number of places with access to the **plaintext private key**.
+- Separates permissions for **sign, verify, rotate, disable, delete**.
+- Enables auditing of **caller identity, key ID/version, operation, timestamp, and outcome**.
+- Manages key generation, versioning, and destruction per policy.
 
-**Giới hạn:** KMS/HSM không thể tự biết một yêu cầu ký **có đúng nội dung nghiệp vụ** hay không. Nếu dịch vụ có quyền Sign quá rộng bị chiếm quyền, kẻ tấn công có thể yêu cầu HSM tạo chữ ký hợp lệ mà không cần lấy private key. Do đó cần kiểm tra **ai được ký cho tác vụ gì**, phê duyệt khi cần, kiểm soát số lượt, phát hiện ký bất thường và audit.
+**Limitations:** A KMS/HSM cannot know by itself whether a signing request **has valid business content**. If a service with overly broad Sign permission is compromised, an attacker can ask the HSM to produce valid signatures without extracting the private key. Therefore, enforce **who can sign for which tasks**, require approvals when needed, set quotas, detect anomalous signing, and audit.
 
-Một số dịch vụ nhận **message** rồi tự hash; dịch vụ khác nhận **digest đã được hash**. Nếu ứng dụng hash sẵn rồi gọi API đang mong message, có thể xảy ra **double hashing**. Phải xác nhận hợp đồng API, thuật toán và định dạng chữ ký được trả về.
+Some services accept a raw **message** and hash it internally; others accept a **pre-hashed digest**. If an application pre-hashes and calls an API expecting a raw message, **double hashing** occurs. Always confirm the API contract, algorithm, and returned signature encoding.
 
-## 10. Vòng đời khóa ECDSA: tạo, cấp phát, dùng, xoay vòng, thu hồi và hủy
+## 10. ECDSA Key Lifecycle: Generation, Provisioning, Usage, Rotation, Revocation, and Destruction
 
 ~~~mermaid
 flowchart LR
-    A["Sinh cặp khóa trong miền tin cậy"] --> B["Gắn danh tính, chứng chỉ và quyền"]
-    B --> C["Ký và kiểm toán"]
-    C --> D["Rotation / tạo cặp khóa mới"]
-    D --> E["Chuyển sang ký bằng khóa mới"]
-    E --> F["Ngừng ký bằng khóa cũ"]
-    F --> G["Thu hồi tin cậy / vô hiệu hóa"]
-    G --> H["Lưu giữ hoặc hủy có kiểm soát"]
+    A["Generate key pair inside trust boundary"] --> B["Attach identity, certificate, and permissions"]
+    B --> C["Sign and audit"]
+    C --> D["Rotation / generate new key pair"]
+    D --> E["Switch to signing with new key"]
+    E --> F["Stop signing with old key"]
+    F --> G["Revoke trust / disable"]
+    G --> H["Retain or destroy under control"]
 ~~~
 
-| Giai đoạn | Việc cần làm với ECDSA | Rủi ro nếu làm sai |
+| Stage | Actions for ECDSA | Risk if Done Wrong |
 |---|---|---|
-| **Generation** | Chọn curve được cho phép, sinh private key bằng CSPRNG/HSM, kiểm tra public key | Khóa yếu, curve sai hoặc private key lộ từ lúc tạo |
-| **Provisioning** | Phân phối public key/chứng chỉ qua kênh xác thực; gắn danh tính và mục đích | Kẻ tấn công thay public key; verifier tin nhầm chủ thể |
-| **Storage** | Bảo vệ private key trong KMS/HSM hoặc kho khóa phù hợp, quản lý backup | Rò private key từ file, log, bản sao lưu hoặc máy phát triển |
-| **Usage** | Giới hạn người được sign; bảo đảm k an toàn và thông điệp đúng ngữ cảnh | Mạo danh do lạm dụng quyền hoặc lỗi nonce k |
-| **Rotation** | Sinh khóa mới; phát hành public key/chứng chỉ mới trước khi chuyển đường ký | Client không xác minh được chữ ký mới hoặc vẫn tin khóa cũ sai chính sách |
-| **Revocation** | Disable Sign với khóa cũ, thu hồi chứng chỉ/trust và đồng bộ mọi verifier | Chữ ký giả mạo vẫn được chấp nhận tại client chưa cập nhật |
-| **Destruction** | Hủy private key đúng thời điểm sau khi đánh giá lưu giữ và bằng chứng chữ ký | Mất khả năng vận hành hoặc truy xuất chứng cứ; bản sao rò rỉ vẫn tồn tại |
+| **Generation** | Choose permitted curve, generate private key via CSPRNG/HSM, validate public key | Weak key, wrong curve, or private key exposed at creation |
+| **Provisioning** | Distribute public key/certificate via authenticated channel; bind identity and purpose | Attacker replaces public key; verifier trusts wrong entity |
+| **Storage** | Protect private key in KMS/HSM or suitable keystore; manage backups | Private key leaked via files, logs, backups, or developer machines |
+| **Usage** | Restrict who can sign; ensure secure k and proper message context | Impersonation via permission abuse or nonce k bugs |
+| **Rotation** | Generate new key; publish new public key/certificate before switching signing path | Clients fail to verify new signatures or trust old keys against policy |
+| **Revocation** | Disable Sign on old key, revoke certificates/trust, sync all verifiers | Forged signatures continue to be accepted by unupdated clients |
+| **Destruction** | Destroy private key at the right time after assessing retention and signature evidence | Loss of operation or evidence traceability; leaked copies still exist |
 
-### 10.1. Khi xoay vòng khóa ký
+### 10.1. When Rotating a Signing Key
 
-Một quy trình triển khai thường gồm:
+A deployment flow typically includes:
 
-1. **Sinh cặp khóa ECDSA mới** và cấp quyền KMS/HSM theo nguyên tắc đặc quyền tối thiểu.
-2. **Công bố public key/chứng chỉ mới** qua kênh tin cậy, chuẩn bị cho các verifier.
-3. **Chuyển dịch vụ ký** từ key version cũ sang mới; ghi key ID/version hoặc thông tin chứng chỉ cùng hiện vật đã ký.
-4. **Giảm hoặc ngừng quyền Sign** trên private key cũ; theo dõi lỗi xác minh trong giai đoạn chuyển đổi.
-5. **Quyết định chính sách chữ ký lịch sử**: có tiếp tục chấp nhận chữ ký được tạo trước ngày hết hạn hoặc thu hồi không; cần timestamp/chứng cứ nào?
-6. **Vô hiệu hóa, thu hồi và hủy** theo thời hạn đã phê duyệt, khi không còn phụ thuộc chính đáng.
+1. **Generate the new ECDSA key pair** and assign least-privilege KMS/HSM permissions.
+2. **Publish the new public key/certificate** via a trusted channel, preparing verifiers.
+3. **Switch the signing service** from the old key version to the new one; attach key ID/version or certificate info alongside signed artifacts.
+4. **Reduce or remove Sign permission** on the old private key; monitor verification errors during transition.
+5. **Define historical signature policy**: should signatures created before expiration or revocation continue to be accepted; what timestamps/evidence are needed?
+6. **Disable, revoke, and destroy** on the approved schedule once no legitimate dependencies remain.
 
-Với chữ ký số, **thay khóa không cần ký lại mọi dữ liệu lịch sử trong mọi trường hợp**. Để xác minh một chữ ký cũ, thường cần public key/chứng chỉ thích hợp, bằng chứng tin cậy và chính sách thời điểm ký. **Không nên tùy tiện xóa mọi dấu vết public key cũ**, vì việc này có thể gây mất khả năng kiểm tra chữ ký hợp lệ trong kho lưu trữ lâu dài.
+For digital signatures, **rotating keys does not require re-signing all historical data in every case**. Verifying an older signature usually requires the appropriate public key/certificate, trust evidence, and signing-time policy. **Do not arbitrarily delete every trace of old public keys**, as doing so can break verification of valid signatures in long-term archives.
 
-### 10.2. Khi nghi lộ private key
+### 10.2. When Private Key Compromise Is Suspected
 
-Nếu private key ECDSA đã bị lộ, cần:
+If an ECDSA private key has been exposed:
 
-- Ngăn gọi **Sign** tiếp bằng khóa bị ảnh hưởng tại mọi điểm thực thi.
-- Thu hồi hoặc đánh dấu **không còn tin cậy** đối với chứng chỉ/public key theo cơ chế hệ thống.
-- Sinh và phân phối khóa mới, đồng bộ trust store, JWKS, gateway, ứng dụng và cache.
-- Điều tra chữ ký lạ, phiên/token liên quan, thời điểm bắt đầu rò rỉ, các bên đã nhận chữ ký.
-- Quy định cách xử lý **chữ ký lịch sử**, bằng chứng timestamp và những dữ liệu phải ký lại hoặc đánh giá lại.
-- Không coi **xóa khóa khỏi KMS** là phương án đủ nếu private key từng được export hoặc sao chép ngoài KMS.
+- Block further **Sign** calls using the affected key at every enforcement point.
+- Revoke or mark as **untrusted** the certificate/public key per system mechanisms.
+- Generate and distribute a new key, syncing trust stores, JWKS, gateways, applications, and caches.
+- Investigate unusual signatures, related sessions/tokens, exposure start time, and parties that received signatures.
+- Define handling for **historical signatures**, timestamp evidence, and items that must be re-signed or re-evaluated.
+- Never treat **deleting the key from KMS** as sufficient if the private key was ever exported or copied outside KMS.
 
-Thu hồi trong KMS **không vô hiệu hóa** khả năng ký của một kẻ đã giữ được private key ở nơi khác. Chỉ những verifier áp dụng chính sách thu hồi và tin cậy mới từ chối chữ ký liên quan.
+Revocation inside KMS **does not disable** an attacker's ability to sign if they already hold a copy of the private key elsewhere. Only verifiers enforcing revocation and trust policies will reject affected signatures.
 
-## 11. ECDSA, envelope encryption và bảo vệ dữ liệu
+## 11. ECDSA, Envelope Encryption, and Data Protection
 
-ECDSA là thuật toán ký số; nó **không trực tiếp bọc DEK hoặc mã hóa dữ liệu** trong hệ thống envelope encryption. Một kiến trúc bảo mật tổng thể có thể dùng các lớp khác nhau:
+ECDSA is a digital signature algorithm; it **does not directly wrap DEKs or encrypt data** in an envelope encryption system. An overall security architecture may combine distinct layers:
 
 ~~~text
-Dữ liệu hồ sơ
+Record data
    |
-   +-- AES-GCM với DEK --------> ciphertext + tag + nonce
+   +-- AES-GCM with DEK ----------> ciphertext + tag + nonce
    |
-   +-- KMS/HSM bảo vệ KEK -----> encrypted DEK
+   +-- KMS/HSM protecting KEK ----> encrypted DEK
    |
-   +-- ECDSA private key ------> chữ ký của manifest / giao dịch / metadata
-                                 (khi nghiệp vụ thực sự cần chữ ký)
+   +-- ECDSA private key ---------> signature over manifest / transaction / metadata
+                                    (when business logic actually requires a signature)
 ~~~
 
-Những điểm kết nối:
+Key connections:
 
-- **AES-GCM** bảo vệ bí mật và toàn vẹn dữ liệu; **ECDSA** xác minh chữ ký và danh tính gắn với public key.
-- **KEK/DEK** có vòng đời, chính sách và phép toán **wrap/unwrap/encrypt/decrypt** khác với khóa ECDSA **sign/verify**.
-- Không dùng cùng một private key ECDSA như đầu vào tùy tiện để dẫn xuất khóa AES hoặc làm khóa ECDH.
-- Nếu ký manifest chứa hash bản mã và phiên bản, phải quy định rõ **byte nào được ký**, cách chuẩn hóa, cách liên kết với bản ghi và điều kiện chống replay.
-- Khi chuyển DEK/KEK hoặc xoay khóa ECDSA, nên **ghi nhận key ID/version riêng cho từng loại khóa**; không gộp tất cả vào một biến khóa không rõ chức năng.
+- **AES-GCM** protects data confidentiality and integrity; **ECDSA** verifies signatures and identities bound to public keys.
+- **KEK/DEK** have different lifecycles, policies, and **wrap/unwrap/encrypt/decrypt** operations than ECDSA **sign/verify** keys.
+- Never use an ECDSA private key as arbitrary input to derive an AES key or serve as an ECDH key.
+- When signing a manifest containing a ciphertext hash and version, explicitly specify **which bytes are signed**, canonicalization, record binding, and anti-replay conditions.
+- When rotating DEK/KEK or ECDSA keys, **record separate key IDs/versions for each key type**; never collapse them into a single ambiguous key variable.
 
-Một thiết kế có KMS/HSM tốt vẫn cần **IAM, kiểm toán và chính sách dữ liệu**: kẻ có quyền ký tùy tiện có thể tạo chứng từ sai dù private key không rời HSM.
+Even a good KMS/HSM design still needs **IAM, auditing, and data policies**: someone with arbitrary signing permission can produce invalid business documents even though the private key never leaves the HSM.
 
-## 12. Những sai lầm thường gặp khi sử dụng ECDSA
+## 12. Common Mistakes When Using ECDSA
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Tự tạo k từ timestamp, seed cố định hoặc RNG yếu | Có thể rò private key từ chữ ký | Dùng provider/HSM đáng tin, CSPRNG đúng hoặc deterministic k chuẩn hóa |
-| Tái sử dụng cùng k để ký hai thông điệp khác nhau | Có thể khôi phục private key | Bảo đảm thuật toán sinh k đúng; không tự quản lý k bằng code ứng dụng |
-| Để private key trong source, image hoặc log | Mất bí mật khóa và khả năng bị giả mạo chữ ký | KMS/HSM, quyền tối thiểu, hạn chế export, quản lý backup |
-| Xem Verify true là chứng cứ danh tính | Kẻ tấn công đưa public key của mình rồi ký nội dung | Xác minh public key qua chứng chỉ/trust store đã tin cậy |
-| Dùng nhầm đường cong hoặc định dạng signature | Không tương thích; lỗi xác minh hoặc từ chối chữ ký | Kiểm tra curve, hash, DER/P1363 và protocol ID |
-| Đưa DER trực tiếp vào JWS ES256 | Sai định dạng 64 byte r ∥ s | Chuyển mã hóa đúng chuẩn hoặc dùng API hỗ trợ JWS |
-| Tin header JWT tùy ý để chọn thuật toán/khóa | Bỏ qua chính sách xác minh, chọn nhầm trust key | Allowlist thuật toán và khóa theo issuer, xác thực kid/JWKS |
-| Không chuẩn hóa dãy byte thông điệp | Chữ ký hợp lệ ở một dịch vụ nhưng sai ở dịch vụ khác | Định nghĩa canonical bytes, charset và thứ tự trường |
-| Không kiểm tra giới hạn r, s hoặc public key hợp lệ | Tăng bề mặt lỗi xác minh/đầu vào độc hại | Dùng thư viện kiểm chứng đầy đủ và validate khóa được import |
-| Bỏ qua yêu cầu low-S của giao thức | Signature malleability hoặc giao thức từ chối hiện vật | Tuân thủ quy tắc canonical signature của giao thức |
-| Không chuyển trust store khi rotate | Client từ chối chữ ký mới hoặc tin khóa đã thu hồi | Phân phối public key mới, giới hạn cache, kiểm thử verifier |
-| Cho phép dịch vụ gọi Sign mọi nội dung | Bị lạm dụng tạo chữ ký hợp lệ | Phân quyền theo nghiệp vụ, hạn mức và audit |
-| Không bảo vệ chữ ký lịch sử khi hủy khóa | Mất khả năng kiểm tra nguồn gốc tài liệu cũ | Lưu public key/chứng cứ tin cậy và chính sách xác minh lịch sử |
+| Generating k from timestamps, fixed seeds, or weak RNG | Private key may leak from signatures | Use trusted provider/HSM, proper CSPRNG, or standardized deterministic k |
+| Reusing the same k to sign two different messages | Private key can be recovered | Ensure proper k generation; never manage k manually in app code |
+| Leaving private keys in source, images, or logs | Loss of key secrecy and forged signature risk | KMS/HSM, least privilege, export restriction, backup management |
+| Treating Verify true as identity proof | Attacker submits their own public key and signs content | Verify public key via trusted certificate/trust store |
+| Mismatched curve or signature encoding | Incompatibility; verification failure or signature rejection | Verify curve, hash, DER/P1363, and protocol ID |
+| Putting DER bytes directly into JWS ES256 | Wrong 64-byte r ∥ s format | Convert properly or use JWS-aware APIs |
+| Trusting arbitrary JWT headers to choose algorithm/key | Bypassing verification policy, picking untrusted keys | Algorithm and key allowlists per issuer, validate kid/JWKS |
+| Not canonicalizing message byte sequences | Signature passes in one service and fails in another | Define canonical bytes, charset, and field ordering |
+| Not validating r, s bounds or public key validity | Increased verification bug / malicious input surface | Use thorough verification libraries and validate imported keys |
+| Ignoring protocol low-S requirements | Signature malleability or protocol rejection of artifacts | Follow protocol's canonical signature rules |
+| Failing to update trust stores on rotation | Clients reject new signatures or still trust revoked keys | Distribute new public key, bound cache TTLs, test verifiers |
+| Allowing a service to Sign arbitrary content | Abused to mint valid signatures | Business-level authorization, quotas, and audits |
+| Failing to preserve historical signature verification on key destruction | Unable to verify origin of legacy documents | Retain public keys/trust evidence and historical verification policy |
 
-## 13. Kiểm thử ECDSA trong hệ thống thực tế
+## 13. Testing ECDSA in Real Systems
 
-Đối với một dịch vụ ký xác thực giao dịch, tối thiểu cần xác minh:
+For a transaction-signing service, verify at minimum:
 
-| Tình huống kiểm thử | Kết quả kỳ vọng |
+| Test Scenario | Expected Result |
 |---|---|
-| Ký thông điệp m với private key và verify bằng public key cùng cặp | **Thành công** |
-| Thay một byte của m nhưng giữ nguyên chữ ký | **Thất bại** |
-| Thay public key bằng khóa độc lập khác | **Thất bại** |
-| Chữ ký DER hoặc raw sai định dạng/truncated | **Bị từ chối** |
-| Curve hoặc thuật toán không được cho phép | **Bị từ chối** |
-| Chữ ký toán học đúng nhưng chứng chỉ hết hạn/không thuộc chủ thể | **Bị từ chối theo trust policy** |
-| Key version bị disable nhưng caller vẫn gọi Sign trong KMS | **Bị từ chối** |
-| Principal không được phép gọi Sign | **Bị từ chối và được kiểm toán** |
-| JWKS/trust store đã thu hồi public key cũ | **Không chấp nhận hiện vật mới theo khóa cũ theo chính sách** |
-| Ký thông điệp nghiệp vụ có cấu trúc khác cách chuẩn hóa | **Không chấp nhận nhầm** |
+| Sign message m with private key and verify with paired public key | **Success** |
+| Modify one byte of m while keeping the same signature | **Failure** |
+| Replace public key with a different independent key | **Failure** |
+| Malformed/truncated DER or raw signature | **Rejected** |
+| Disallowed curve or algorithm | **Rejected** |
+| Mathematically valid signature but expired/wrong-subject certificate | **Rejected per trust policy** |
+| Disabled key version when caller calls Sign in KMS | **Rejected** |
+| Unauthorized principal calling Sign | **Rejected and audited** |
+| JWKS/trust store has revoked the old public key | **Reject new artifacts under old key per policy** |
+| Signing business message with non-canonical structure | **Not mistakenly accepted** |
 
-**Không cố chứng minh k an toàn chỉ bằng việc thấy chữ ký khác nhau**. Với ECDSA có k ngẫu nhiên, hai lần ký cùng một thông điệp thường tạo chữ ký khác nhau; với deterministic k, chúng có thể tạo cùng chữ ký. Cả hai hành vi có thể hợp lệ. Muốn đánh giá bảo mật k cần xem **tài liệu và chứng nhận provider/HSM, quá trình sinh entropy, chính sách sử dụng khóa và thử nghiệm chuyên môn**.
+**Do not try to prove k is secure merely by observing different signatures.** With random k in ECDSA, signing the same message twice usually produces different signatures; with deterministic k, it may produce identical signatures. Both behaviors can be valid. Assessing k security requires reviewing **provider/HSM documentation and certifications, entropy generation, key usage policies, and specialized testing**.
 
-Về kiểm toán, nên thu **định danh workload, loại thao tác, key ID/version, thời điểm, kết quả, mã lỗi và ngữ cảnh được phép**; tránh ghi **private key, k, token nhạy cảm hoặc toàn bộ bản rõ**. Nếu ghi hash thông điệp để đối chiếu, cần cân nhắc nguy cơ suy đoán thông tin từ nội dung có entropy thấp và giới hạn quyền đọc log.
+For auditing, capture **workload identity, operation type, key ID/version, timestamp, outcome, error code, and permitted context**; avoid logging **private keys, k, sensitive tokens, or full plaintext**. If logging message hashes for correlation, evaluate inference risks for low-entropy content and restrict log read permissions.
 
-## 14. Bài tập tình huống: dịch vụ ký phiếu giao dịch
+## 14. Case Study: Transaction Receipt Signing Service
 
-Giả sử hệ thống đặt hàng sử dụng ECDSA P-256 để ký phiếu giao dịch do backend tạo. Chữ ký được kiểm tra ở service giao hàng và service kế toán.
+Suppose an ordering system uses ECDSA P-256 to sign transaction receipts generated by the backend. Signatures are verified by the shipping service and the accounting service.
 
-**Thiết kế ban đầu có ba vấn đề:**
+**Initial design has three flaws:**
 
-1. Private key được copy vào cả ba service để "dễ kiểm tra chữ ký".
-2. Backend ký chuỗi JSON do client cung cấp mà không xác nhận số tiền và quyền của người dùng.
-3. Khi thay khóa ký, service kế toán vẫn cache public key cũ vô thời hạn.
+1. The private key was copied to all three services "to make verifying signatures easy."
+2. The backend signs client-supplied JSON strings without verifying the amount or user permissions.
+3. When rotating the signing key, the accounting service caches the old public key indefinitely.
 
-**Thiết kế cải tiến:**
+**Improved design:**
 
-1. **Chỉ backend ký** thông qua KMS/HSM có quyền Sign; hai service còn lại dùng **public key tin cậy** để Verify.
-2. Backend xây dựng **payload chuẩn hóa từ dữ liệu đã được phê duyệt**, gồm mã giao dịch, người bán, số tiền, đơn vị tiền tệ, phiên bản và điều kiện thời hạn; thêm nonce giao dịch hoặc ID duy nhất nếu cần chống replay.
-3. Lưu **key ID/version** và thuật toán bên cạnh chữ ký; kiểm tra chính sách được phép và ngữ cảnh nghiệp vụ tại verifier.
-4. Trong đợt rotation, công bố public key mới trước khi đổi đường ký; xác minh khả năng nhận chữ ký mới ở mọi service. Khi private key cũ lộ, **thu hồi niềm tin** đối với public key cũ, loại bỏ cache và xử lý phiếu đã phát hành theo thời điểm.
-5. Audit ai/yêu cầu nào được phép tạo chữ ký, khóa nào đã dùng, trạng thái phê duyệt, kết quả xác minh và sự kiện bất thường. Không đưa private key hoặc nonce k vào log.
+1. **Only the backend signs** via KMS/HSM with Sign permission; the other two services use a **trusted public key** to Verify.
+2. The backend builds a **canonicalized payload from approved data**, including transaction ID, merchant, amount, currency, version, and expiration conditions; adds a transaction nonce or unique ID if anti-replay is needed.
+3. Store **key ID/version** and algorithm alongside the signature; check allowed policies and business context at the verifier.
+4. During rotation, publish the new public key before switching the signing path; verify every service accepts new signatures. When an old private key leaks, **revoke trust** in the old public key, purge caches, and handle issued receipts by timestamp.
+5. Audit who/which request was allowed to sign, which key was used, approval status, verification outcomes, and anomalous events. Never put private keys or nonce k into logs.
 
-Mô hình này tách đúng các trách nhiệm: **ứng dụng quyết định có được phép ký không; KMS/HSM thực hiện phép ký an toàn; verifier kiểm tra chữ ký cùng chính sách tin cậy và nghiệp vụ**.
+This model properly separates responsibilities: **the application decides whether signing is permitted; KMS/HSM performs the signing securely; the verifier checks both the signature and trust/business policies**.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-**Câu 1. ECDSA có giữ bí mật nội dung đã ký không?**
+**Q1. Does ECDSA keep the signed content confidential?**
 
-**Trả lời:** Không. ECDSA tạo và xác minh chữ ký; muốn giữ bí mật nội dung cần cơ chế mã hóa riêng, chẳng hạn AES-GCM với quản lý DEK/KEK phù hợp.
+**Answer:** No. ECDSA creates and verifies signatures; keeping content secret requires a separate encryption mechanism, such as AES-GCM with proper DEK/KEK management.
 
-**Câu 2. Public key có cần giữ bí mật không?**
+**Q2. Does the public key need to be kept secret?**
 
-**Trả lời:** Không. Public key có thể được công bố, nhưng **phải xác thực nguồn gốc và chủ sở hữu** để ngăn thay khóa hoặc mạo danh.
+**Answer:** No. The public key can be published, but **its origin and owner must be authenticated** to prevent key substitution or impersonation.
 
-**Câu 3. Nonce k của ECDSA có thể lưu công khai bên cạnh chữ ký như nonce AES-GCM không?**
+**Q3. Can the ECDSA nonce k be stored publicly next to the signature like an AES-GCM nonce?**
 
-**Trả lời:** Không. k phải được giữ bí mật. Lộ k của chữ ký ECDSA có thể làm lộ private key; việc tái sử dụng k giữa các thông điệp khác nhau với cùng private key cũng cực kỳ nguy hiểm.
+**Answer:** No. k must be kept secret. Leaking k of an ECDSA signature can expose the private key; reusing k across different messages with the same private key is likewise extremely dangerous.
 
-**Câu 4. Dùng RFC 6979 có nghĩa cùng một k được dùng cho mọi thông điệp không?**
+**Q4. Does using RFC 6979 mean the same k is used for every message?**
 
-**Trả lời:** Không. k được dẫn xuất theo **private key và hash của từng thông điệp**, theo thuật toán xác định được chuẩn hóa. Cùng thông điệp có thể cho cùng k, nhưng các thông điệp khác nhau không được làm phát sinh việc tái sử dụng k theo cách gây rò khóa.
+**Answer:** No. k is derived from the **private key and the hash of each message** via a standardized deterministic algorithm. The same message yields the same k, but different messages must not cause k reuse in a way that leaks the key.
 
-**Câu 5. Chữ ký SHA256withECDSA của JCA có thể đưa nguyên byte vào JWT ES256 không?**
+**Q5. Can a JCA `SHA256withECDSA` signature be placed byte-for-byte into a JWT ES256?**
 
-**Trả lời:** Không nhất thiết. Nhiều provider trả chữ ký DER, trong khi JWS ES256 cần 64 byte raw **r ∥ s** trước base64url. Phải chuyển đổi đúng hoặc dùng API hỗ trợ chuẩn đích.
+**Answer:** Not necessarily. Many providers return DER signatures, whereas JWS ES256 requires 64 raw bytes **r ∥ s** before base64url. You must convert properly or use an API supporting the target standard.
 
-**Câu 6. Vì sao một chữ ký ECDSA hợp lệ vẫn có thể bị hệ thống từ chối?**
+**Q6. Why might a valid ECDSA signature still be rejected by a system?**
 
-**Trả lời:** Vì chứng chỉ/public key có thể không được tin, đã hết hạn/thu hồi, chủ thể không có quyền hoặc thông điệp sai ngữ cảnh nghiệp vụ, thời hạn hay chính sách chống replay.
+**Answer:** Because the certificate/public key may be untrusted, expired/revoked, the subject may lack permission, or the message fails business context, expiration, or anti-replay checks.
 
-**Câu 7. Khi khóa ký ECDSA bị lộ, chỉ rotate ở KMS đã đủ chưa?**
+**Q7. When an ECDSA signing key leaks, is rotating inside KMS alone enough?**
 
-**Trả lời:** Chưa. Cần thu hồi quyền ký cũ, phát hành cặp khóa mới, cập nhật mọi verifier/trust store/JWKS, điều tra chữ ký đáng ngờ và đánh giá bản sao private key ngoài KMS.
+**Answer:** No. You must revoke old signing permissions, issue a new key pair, update all verifiers/trust stores/JWKS, investigate suspicious signatures, and evaluate copies of the private key outside KMS.
 
-**Câu 8. Ed25519 có phải là cùng thuật toán với ECDSA P-256 không?**
+**Q8. Is Ed25519 the same algorithm as ECDSA P-256?**
 
-**Trả lời:** Không. Ed25519 thuộc EdDSA; ECDSA P-256 dùng cơ chế và định dạng chữ ký khác. Chỉ thay tên curve/algorithm trong cấu hình sẽ không tạo tương thích.
+**Answer:** No. Ed25519 belongs to EdDSA; ECDSA P-256 uses a different mechanism and signature format. Simply changing curve/algorithm names in configuration will not make them compatible.
 
-**Câu 9. Giữ private key trong HSM có ngăn mọi kiểu giả mạo chữ ký không?**
+**Q9. Does keeping the private key in an HSM prevent all types of forged signatures?**
 
-**Trả lời:** Không. Nếu ứng dụng có quyền Sign bị chiếm quyền, kẻ tấn công vẫn có thể yêu cầu HSM ký nội dung trái phép. Cần IAM, kiểm tra nghiệp vụ, hạn mức và kiểm toán.
+**Answer:** No. If an application with Sign permission is compromised, an attacker can still ask the HSM to sign unauthorized content. IAM, business checks, quotas, and auditing are required.
 
-**Câu 10. ECDSA và ECDHE phối hợp trong TLS ra sao?**
+**Q10. How do ECDSA and ECDHE work together in TLS?**
 
-**Trả lời:** Trong các cấu hình phù hợp, ECDSA xác thực bên tham gia bằng chữ ký, còn (EC)DHE góp phần thiết lập bí mật phiên và có thể cung cấp forward secrecy. Chúng có mục đích khác nhau.
+**Answer:** In appropriate configurations, ECDSA authenticates a participant via signatures, while (EC)DHE helps establish session secrets and can provide forward secrecy. They serve different purposes.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**ECDSA** ký bằng **private key d** và xác minh bằng **public key Q** trên một đường cong elliptic được lựa chọn đúng. Kết quả toán học là cặp số **(r, s)**, nhưng ứng dụng phải xử lý đúng **hash, encoding, public-key trust, chữ ký theo byte, tình trạng chứng chỉ và chính sách nghiệp vụ**.
+**ECDSA** signs with **private key d** and verifies with **public key Q** over a properly chosen elliptic curve. The mathematical output is the pair **(r, s)**, yet applications must properly handle **hashing, encoding, public-key trust, exact signed bytes, certificate status, and business policies**.
 
-Trong quản lý khóa, ưu tiên ba câu hỏi cốt lõi: **private key được bảo vệ ở đâu và ai được quyền ký? Nonce bí mật k cho mỗi chữ ký được tạo an toàn ra sao? Khi xoay vòng hoặc thu hồi khóa, những hệ thống xác minh nào phải thay đổi niềm tin?** Đó là nền tảng để kết nối ECDSA với **KMS/HSM, chữ ký số, IAM, kiểm toán, vòng đời khóa và kiến trúc bảo mật sử dụng mật mã đối xứng lẫn bất đối xứng**.
+In key management, prioritize three core questions: **where is the private key protected and who has Sign permission? How is the secret nonce k for each signature generated securely? When rotating or revoking keys, which verification systems must update their trust?** That is the foundation connecting ECDSA to **KMS/HSM, digital signatures, IAM, auditing, key lifecycle, and security architectures combining symmetric and asymmetric cryptography**.

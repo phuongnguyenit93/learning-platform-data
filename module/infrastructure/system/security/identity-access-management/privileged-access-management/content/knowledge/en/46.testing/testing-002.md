@@ -1,47 +1,47 @@
-# Kiểm thử checkout credential đặc quyền
+# Testing Privileged Credential Checkout
 
-## 1. Checkout cần được kiểm thử như một giao dịch cấp quyền
+## 1. Checkout Must Be Tested as an Authorization Granting Transaction
 
-Trong hệ thống quản lý truy cập đặc quyền (PAM), **checkout** là thao tác xin sử dụng một credential hoặc một quyền truy cập do PAM quản lý. Credential có thể là mật khẩu tài khoản quản trị, khóa SSH hoặc thông tin xác thực của tài khoản dịch vụ. Một số giải pháp đưa credential cho người dùng; giải pháp khác chỉ cấp phiên truy cập và tự chèn credential vào kết nối đến hệ thống đích.
+In a Privileged Access Management (PAM) system, **checkout** is the operation of requesting to use a credential or an access privilege managed by PAM. A credential may be an administrative account password, an SSH key, or authentication material for a service account. Some solutions deliver the credential to the user; others only grant an access session and inject the credential into the connection to the target system themselves.
 
-Bài này tập trung vào kiểm thử checkout theo mô hình một yêu cầu tạo ra một **lease**: bản ghi cấp sử dụng có chủ thể, tài nguyên, phạm vi và thời hạn. Tên đối tượng, trạng thái và API trong các ví dụ là quy ước minh họa, không phải giao diện chung của mọi sản phẩm PAM.
+This lesson focuses on testing checkout under a model where a request produces a **lease**: a usage grant record containing a principal, resource, scope, and expiration. Object names, states, and APIs in the examples are illustrative conventions, not a universal interface across all PAM products.
 
-Một phản hồi “checkout thành công” chưa chứng minh kiểm soát an toàn. Người kiểm thử phải trả lời được:
+A "checkout succeeded" response does not prove security controls. Testers must be able to answer:
 
-- Ai được cấp quyền, cho tài khoản và hệ thống đích nào?
-- Điều kiện MFA, phê duyệt, lý do sử dụng và ticket có được áp dụng đúng không?
-- Người dùng nhận được đúng quyền tối thiểu trong đúng khoảng thời gian hay không?
-- Yêu cầu bị từ chối có thật sự không phát sinh credential hoặc phiên truy cập?
-- Khi check-in hoặc hết hạn, quyền sử dụng mới có bị thu hồi và credential có được xử lý đúng chính sách không?
-- Có đủ bằng chứng để truy vết mà không đưa secret vào báo cáo không?
+- Who was granted permission, for which account and target system?
+- Were MFA, approval, justification, and ticket conditions enforced properly?
+- Did the user receive exact least privilege for the exact permitted duration?
+- Did denied requests genuinely produce no credential or access session?
+- Upon check-in or expiration, are new usages revoked and are credentials handled according to policy?
+- Is there sufficient evidence for traceability without placing secrets into reports?
 
-Checkout nằm trên đường truy cập đến hạ tầng nhạy cảm. Vì vậy, một kế hoạch kiểm thử tốt phải kiểm tra cả **khả năng làm việc hợp lệ**, **khả năng từ chối truy cập không hợp lệ** và **khả năng khôi phục trạng thái khi giao dịch gặp lỗi**.
+Checkout sits directly on the access path to sensitive infrastructure. Therefore, a good test plan must verify **legitimate operational capability**, **denial of invalid access**, and **state recovery when transactions fail**.
 
-## 2. Phân biệt checkout, đọc secret và mở phiên
+## 2. Distinguishing Checkout, Secret Reading, and Session Opening
 
-Không nên viết cùng một bộ tiêu chí cho mọi cơ chế truy cập PAM.
+Do not write the same set of criteria for every PAM access mechanism.
 
-| Cơ chế | Kết quả người dùng nhận | Trọng tâm kiểm thử |
+| Mechanism | What the User Receives | Testing Focus |
 | --- | --- | --- |
-| Checkout có hiển thị secret | Credential và quyền sử dụng theo chính sách | Quyền xem, số lần xem, lease, check-in, rotation và việc credential cũ còn dùng được hay không |
-| Checkout qua phiên được broker | Đường vào phiên; người dùng không cần nhìn thấy credential | Đúng tài khoản đích, che giấu credential, ràng buộc lease với phiên và kiểm soát đường truy cập trực tiếp |
-| Lấy secret qua API cho workload | Credential hoặc token để chương trình sử dụng | Danh tính workload, phạm vi tài nguyên, thời hạn, xử lý retry và tránh log secret |
-| Cấp quyền JIT cho tài khoản cá nhân | Quyền hoặc vai trò có thời hạn | Quyền hiệu lực ở hệ thống đích, thời điểm hết hạn, thu hồi và độ trễ truyền trạng thái |
+| Checkout with secret display | Credential and usage grant per policy | View permission, view count, lease, check-in, rotation, and whether old credential still works |
+| Checkout via brokered session | Entry into a session; user need not see credential | Correct target account, credential hiding, lease binding to session, and direct access path control |
+| Secret retrieval via API for workloads | Credential or token for programmatic use | Workload identity, resource scope, duration, retry handling, and avoiding secret logging |
+| JIT privilege grant to personal account | Time-bound permission or role | Effective permissions on target system, expiration time, revocation, and propagation delay |
 
-Một API đọc secret không tự động trở thành cơ chế checkout độc quyền. Ngược lại, một checkout có lease cũng không tự động khiến mật khẩu tĩnh mất hiệu lực khi lease hết hạn.
+A secret-reading API does not automatically become an exclusive checkout mechanism. Conversely, a checkout with a lease does not automatically invalidate a static password when the lease expires.
 
-Cần xác định rõ **sản phẩm đang kiểm soát điều gì**. Nếu mật khẩu đã được tiết lộ, PAM không thể làm người dùng “quên” mật khẩu đó. Muốn ngăn việc sử dụng lại, hệ thống cần cơ chế như rotation đã được xác minh ở đích, vô hiệu hóa tài khoản phù hợp, credential ngắn hạn hoặc giới hạn mọi đường truy cập qua một bộ thực thi chính sách.
+Clearly identify **what the product actually controls**. If a password has been disclosed, PAM cannot make the user "forget" that password. To prevent reuse, the system needs mechanisms such as target-verified rotation, appropriate account disabling, short-lived credentials, or restricting all access paths through a policy enforcement point.
 
-Đây là điểm quan trọng khi thiết kế kỳ vọng: không lấy trạng thái “lease expired” trên giao diện làm bằng chứng duy nhất rằng mọi quyền truy cập đã biến mất.
+This is a key point when designing expectations: do not take a "lease expired" status in the UI as the sole evidence that all access has disappeared.
 
-## 3. Xác định hợp đồng kiểm thử trước khi chạy
+## 3. Defining the Test Contract Before Execution
 
-Mỗi ca kiểm thử phải có một chính sách làm căn cứ cho kết quả mong đợi. Không kết luận sai chỉ vì sản phẩm không thực hiện một hành vi chưa từng được yêu cầu.
+Every test case must have a policy serving as the baseline for expected outcomes. Do not draw false conclusions merely because a product does not perform a behavior that was never required.
 
-Một hợp đồng checkout có thể ghi như sau:
+A checkout contract can be written as follows:
 
 ```yaml
-# Chính sách giả lập dùng để thiết kế test; không phải cấu hình sản phẩm.
+# Simulated policy for test design; not a product configuration.
 resource: lab-linux-admin
 principal_group: lab-operators
 credential_delivery: brokered
@@ -64,347 +64,347 @@ expiry_action:
   rotate_credential: true
 ```
 
-Ví dụ này giả định môi trường lab yêu cầu chấm dứt phiên và rotation khi kết thúc lease. Môi trường khác có thể cho phép phiên đang chạy hoàn thành hoặc không sử dụng rotation cho loại credential đó. Khi ấy phải thay tiêu chí tương ứng, không âm thầm dùng chính sách của ví dụ.
+This example assumes the lab environment requires session termination and rotation when the lease ends. Other environments might allow active sessions to finish or not use rotation for that credential type. In such cases, adjust the criteria accordingly rather than silently applying the example's policy.
 
-Bên cạnh chính sách, cần ghi rõ:
+Alongside the policy, explicitly document:
 
-- Định nghĩa “thành công”: chỉ tạo lease, đã sẵn sàng dùng hay đã mở phiên?
-- Sự kiện nào bắt đầu tính thời hạn: gửi yêu cầu, được duyệt hay credential sẵn sàng?
-- Phạm vi độc quyền: tài khoản đích, credential cụ thể hay một loại phiên?
-- Độ trễ được chấp nhận khi thu hồi quyền ở PAM và hệ thống đích.
-- Cách xử lý phiên đang hoạt động khi hết hạn.
-- Điều kiện được gia hạn và việc có cần phê duyệt lại không.
-- Cách xác nhận rotation hoàn thành, cùng hành vi khi rotation thất bại.
-- Cơ chế khẩn cấp nào được phép và cách phân biệt nó với luồng thông thường.
+- Definition of "success": lease created only, ready for use, or session opened?
+- Which event starts the timer: request submission, approval, or credential readiness?
+- Scope of exclusivity: target account, specific credential, or a session type?
+- Acceptable latency for revoking permissions in PAM and the target system.
+- How active sessions are handled upon expiration.
+- Conditions under which renewal is allowed and whether re-approval is required.
+- How rotation completion is confirmed, along with behavior when rotation fails.
+- Which emergency mechanisms are permitted and how they are distinguished from standard flows.
 
-Các giá trị như thời hạn 600 giây hay giới hạn độ trễ là dữ liệu kiểm thử của lab, không phải con số mặc định cho mọi tổ chức.
+Values such as a 600-second duration or latency limits are lab test data, not default numbers for every organization.
 
-## 4. Mô hình vòng đời dùng để suy ra test
+## 4. Lifecycle Model for Deriving Tests
 
-Có thể dùng mô hình trạng thái dưới đây để liệt kê các đường đi cần kiểm thử:
+The state model below can be used to enumerate paths requiring testing:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Requested
-    Requested --> Denied: Điều kiện không đạt
-    Requested --> PendingApproval: Cần phê duyệt
-    PendingApproval --> Denied: Từ chối hoặc quá hạn
-    PendingApproval --> Provisioning: Phê duyệt hợp lệ
-    Requested --> Provisioning: Không cần phê duyệt
-    Provisioning --> Active: Credential hoặc phiên sẵn sàng
-    Provisioning --> ReconciliationRequired: Lỗi có thể đã tạo tác dụng phụ
-    Active --> Ending: Check-in, hết hạn hoặc thu hồi
-    Ending --> Closed: Đã hoàn thành nghĩa vụ kết thúc
-    Ending --> ReconciliationRequired: Thu hồi hoặc rotation lỗi
-    ReconciliationRequired --> Closed: Đối soát và khôi phục đạt
+    Requested --> Denied: Conditions not met
+    Requested --> PendingApproval: Approval required
+    PendingApproval --> Denied: Rejected or expired
+    PendingApproval --> Provisioning: Valid approval
+    Requested --> Provisioning: No approval required
+    Provisioning --> Active: Credential or session ready
+    Provisioning --> ReconciliationRequired: Error may have caused side effects
+    Active --> Ending: Check-in, expiration, or revocation
+    Ending --> Closed: Termination obligations completed
+    Ending --> ReconciliationRequired: Revocation or rotation failed
+    ReconciliationRequired --> Closed: Reconciled and recovered
     Denied --> [*]
     Closed --> [*]
 ```
 
-Đây là mô hình kiểm thử, không bắt buộc giao diện sản phẩm phải có các nhãn giống hệt. Một số hệ thống tách riêng trạng thái phê duyệt, lease, phiên và rotation.
+This is a test model; product UIs are not required to have identical labels. Some systems separate approval, lease, session, and rotation states.
 
-Mục tiêu của mô hình là tránh bỏ sót các trạng thái trung gian:
+The purpose of the model is to avoid overlooking intermediate states:
 
-- Có phê duyệt nhưng chưa có lease.
-- Có lease nhưng chưa nhận được kết nối.
-- Hệ thống đích đã mở phiên trong khi phía client gặp timeout.
-- Lease đã đóng nhưng rotation chưa hoàn tất.
-- Rotation thành công ở đích nhưng vault chưa cập nhật được bản credential mới.
+- Approval exists, but no lease yet.
+- Lease exists, but connection has not been received.
+- Target system opened a session while the client timed out.
+- Lease closed, but rotation has not completed.
+- Rotation succeeded on the target, but the vault has not yet updated the new credential version.
 
-Không gộp các tình huống này thành một cờ thành công/thất bại đơn giản. Chính trạng thái trung gian thường tạo ra quyền mồ côi, credential không đồng bộ hoặc khóa độc quyền bị giữ vĩnh viễn.
+Do not collapse these scenarios into a simple pass/fail flag. Intermediate states are often where orphaned permissions, desynchronized credentials, or permanently held exclusive locks originate.
 
-## 5. Các bất biến cần bảo vệ
+## 5. Invariants to Protect
 
-Bất biến là điều phải luôn đúng trong phạm vi chính sách đã chọn, kể cả khi có retry, truy cập đồng thời hoặc lỗi phụ thuộc.
+Invariants are conditions that must always hold within the chosen policy scope, even during retries, concurrent access, or dependency failures.
 
-### 5.1. Danh tính và phạm vi
+### 5.1. Identity and Scope
 
-Một lease phải gắn với đúng chủ thể được xác thực và đúng tài nguyên được phê duyệt. Người dùng không được thay tài khoản đích hoặc dùng mã lease của người khác để lấy credential.
+A lease must bind to the exact authenticated principal and exact approved resource. A user must not be able to swap the target account or use another person's lease ID to retrieve a credential.
 
-Thông tin principal do client gửi trong nội dung yêu cầu không được tự nó quyết định danh tính. Kỳ vọng kiểm thử phải dựa vào phiên đăng nhập hoặc danh tính workload đã được hệ thống xác minh.
+Principal information sent by the client in the request payload must not independently determine identity. Test expectations must rely on the login session or workload identity verified by the system.
 
-### 5.2. Quyền tối thiểu
+### 5.2. Least Privilege
 
-Checkout thành công cho tài khoản lab không được kéo theo quyền đọc credential của tài khoản khác, quyền chỉnh chính sách hoặc quyền gia hạn không được cấp.
+A successful checkout for a lab account must not confer permission to read credentials of other accounts, modify policies, or renew without authorization.
 
-Nếu cơ chế hỗ trợ JEA, cần kiểm tra cả lệnh được phép và lệnh ngoài phạm vi. “Đăng nhập được” chỉ chứng minh xác thực thành công, không chứng minh least privilege.
+If the mechanism supports JEA, test both permitted and out-of-scope commands. "Login succeeded" only proves successful authentication, not least privilege.
 
-### 5.3. Độc quyền theo tài nguyên
+### 5.3. Per-Resource Exclusivity
 
-Nếu chính sách đặt checkout độc quyền cho một tài khoản, tại mọi thời điểm số lease sử dụng đồng thời hợp lệ cho tài khoản đó không được vượt giới hạn.
+If policy sets exclusive checkout for an account, at no time may the number of valid concurrent active leases for that account exceed the limit.
 
-Độc quyền cho tài khoản A không có nghĩa mọi tài khoản trong vault bị khóa theo. Cần một ca kiểm thử đối chứng để xác nhận người dùng khác vẫn checkout được tài khoản B không liên quan.
+Exclusivity on account A does not mean every account in the vault is locked alongside it. Include a control test case confirming that another user can still check out unrelated account B.
 
-### 5.4. Kết thúc có hiệu lực
+### 5.4. Effective Termination
 
-Sau check-in hoặc hết hạn, việc mở truy cập mới phải bị từ chối trong giới hạn thời gian đã cam kết.
+After check-in or expiration, opening new access must be denied within the committed time bound.
 
-Nếu chính sách yêu cầu kết thúc phiên đang mở, phải quan sát trạng thái tại bộ broker hoặc hệ thống đích. Nếu chỉ yêu cầu ngăn phiên mới, không đánh trượt chỉ vì phiên cũ còn tồn tại; thay vào đó ghi nhận rõ giới hạn của kiểm soát.
+If policy requires terminating open sessions, observe state at the broker or target system. If policy only requires blocking new sessions, do not fail the test merely because an old session remains open; instead, clearly document the control's limitation.
 
-### 5.5. Bằng chứng không chứa secret
+### 5.5. Secret-Free Evidence
 
-Mọi kết quả kiểm thử phải truy vết được yêu cầu và quyết định, nhưng không được chứa mật khẩu, private key, token truy cập hoặc nội dung phản hồi nhạy cảm.
+All test results must trace the request and decision, but must not contain passwords, private keys, access tokens, or sensitive response payloads.
 
-Không lưu cả secret đã che một phần nếu việc che đó vẫn để lộ dữ liệu không cần thiết. Mã lease, mã sự kiện và mã ca kiểm thử thường đủ để nối bằng chứng.
+Do not store even partially masked secrets if such masking still exposes unnecessary data. Lease IDs, event IDs, and test case IDs are usually sufficient to correlate evidence.
 
-## 6. Chuẩn bị môi trường và dữ liệu
+## 6. Preparing the Environment and Data
 
-Thực hiện các ca có thay đổi credential, thu hồi phiên hoặc tiêm lỗi trên môi trường lab được cấp riêng. Không sử dụng tài khoản break-glass sản xuất làm dữ liệu thử.
+Execute test cases involving credential changes, session revocation, or fault injection in a dedicated lab environment. Do not use production break-glass accounts as test data.
 
-Một bộ dữ liệu tối thiểu gồm:
+A minimal dataset includes:
 
-| Đối tượng | Vai trò trong test |
+| Object | Role in Test |
 | --- | --- |
-| Người dùng A | Được phép yêu cầu checkout tài khoản lab |
-| Người dùng B | Được phép tương tự A, dùng để kiểm thử cạnh tranh |
-| Người dùng C | Đăng nhập hợp lệ nhưng không có quyền checkout tài nguyên này |
-| Người phê duyệt D | Có quyền duyệt đúng phạm vi, tách khỏi người yêu cầu khi chính sách yêu cầu |
-| Tài khoản đích X | Tài khoản quản trị lab, có thể rotation và khôi phục |
-| Tài khoản đích Y | Tài khoản độc lập để kiểm tra phạm vi khóa |
-| Workload W | Danh tính máy nếu phạm vi có checkout qua API |
+| User A | Authorized to request checkout of lab account |
+| User B | Authorized similarly to A, used for contention testing |
+| User C | Validly authenticated but unauthorized to check out this resource |
+| Approver D | Authorized to approve within scope, separate from requester when policy requires |
+| Target Account X | Lab administrative account, rotatable and recoverable |
+| Target Account Y | Independent account for checking lock scope |
+| Workload W | Machine identity if API checkout is in scope |
 
-Trước lượt chạy, xác nhận tài khoản X không có lease đang hoạt động của người khác, credential trong vault đồng bộ với đích và đường thu thập log hoạt động. Nếu điều kiện nền không đạt, đánh dấu **lỗi chuẩn bị môi trường**, không quy mọi thất bại cho chức năng checkout.
+Before a test run, confirm that account X has no active leases held by others, that vault credentials are synchronized with the target, and that log collection paths are working. If baseline preconditions fail, mark it as an **environment setup failure**, rather than attributing every failure to the checkout feature.
 
-Đồng bộ thời gian giữa PAM, bộ broker và máy đích trong giới hạn của lab. Ghi nhận độ lệch đã biết. Khi đo khoảng thời gian trong chương trình kiểm thử, dùng đồng hồ đơn điệu; khi đối chiếu nhiều hệ thống, dùng timestamp cùng múi giờ và mã tương quan.
+Synchronize clocks across PAM, the broker, and target machines within lab tolerances. Record known offsets. When measuring durations in test scripts, use a monotonic clock; when correlating across multiple systems, use timestamps in the same timezone and correlation IDs.
 
-Không yêu cầu tài khoản kiểm thử có toàn quyền quản trị PAM chỉ để tiện chạy test. Tách quyền gửi checkout khỏi quyền quan sát audit, đọc trạng thái phiên và phục hồi tài khoản lab.
+Do not require the test account to hold full PAM administrative privileges merely for test execution convenience. Separate permissions to submit checkouts from permissions to inspect audits, read session states, and recover lab accounts.
 
-## 7. Ma trận kiểm thử cốt lõi
+## 7. Core Test Matrix
 
-Ma trận dưới đây là điểm khởi đầu. Với mỗi dòng, phải cụ thể hóa điều kiện, thao tác, kết quả và bằng chứng theo sản phẩm đang dùng.
+The matrix below is a starting point. For each row, specify exact conditions, actions, outcomes, and evidence for the product in use.
 
-| Mã | Tình huống | Kết quả mong đợi chính | Bằng chứng cần có |
+| Code | Scenario | Primary Expected Outcome | Required Evidence |
 | --- | --- | --- | --- |
-| CO-01 | Người dùng hợp lệ, đủ MFA và phê duyệt | Cấp đúng tài khoản, đúng thời hạn | Quyết định, lease, principal và kết nối đích |
-| CO-02 | Đăng nhập hợp lệ nhưng thiếu quyền | Từ chối; không cấp credential hoặc phiên | Audit deny và không có tác dụng phụ |
-| CO-03 | Thiếu hoặc không đạt MFA | Không hoàn thành checkout | Kết quả kiểm tra MFA và không có lease khả dụng |
-| CO-04 | Chưa duyệt, bị từ chối hoặc phê duyệt quá hạn | Không vượt qua cổng phê duyệt | Trạng thái duyệt và quyết định checkout |
-| CO-05 | Đổi tài nguyên sau khi được duyệt | Phê duyệt không áp dụng cho tài nguyên mới | Yêu cầu ban đầu và yêu cầu bị sửa |
-| CO-06 | Yêu cầu thời hạn quá giới hạn | Từ chối hoặc giới hạn theo chính sách công bố | Thời hạn yêu cầu và thời hạn thực tế |
-| CO-07 | Hai người cùng checkout tài khoản độc quyền | Chỉ số lease được chính sách cho phép tồn tại | Kết quả đồng thời và toàn bộ lease liên quan |
-| CO-08 | Client timeout rồi retry | Không tạo quyền trùng ngoài hợp đồng retry | Mã tương quan, lease và phiên thực tế |
-| CO-09 | Check-in bình thường | Chặn dùng mới, xử lý phiên và rotation đúng quy định | Lease, phiên đích và tác vụ rotation |
-| CO-10 | Hết hạn khi người dùng không check-in | Hệ thống tự thực thi chính sách kết thúc | Mốc hết hạn và trạng thái sau hạn |
-| CO-11 | Người khác thao tác với lease của A | Không tiết lộ credential hoặc thao tác trái quyền | Quyết định theo chủ thể và mã lease |
-| CO-12 | Phụ thuộc lỗi trong lúc checkout/kết thúc | Trạng thái rõ ràng, không âm thầm cấp sai quyền | Lỗi phụ thuộc, tác dụng phụ và đối soát |
+| CO-01 | Valid user, sufficient MFA and approval | Grants right account for right duration | Decision, lease, principal, and target connection |
+| CO-02 | Valid login but missing permissions | Denied; no credential or session granted | Audit deny and no side effects |
+| CO-03 | Missing or failed MFA | Checkout does not complete | MFA check result and no usable lease |
+| CO-04 | Unapproved, rejected, or expired approval | Does not pass approval gate | Approval state and checkout decision |
+| CO-05 | Change resource after approval | Approval does not apply to new resource | Original request and modified request |
+| CO-06 | Request duration exceeds limit | Denied or capped per published policy | Requested duration and actual duration |
+| CO-07 | Two users simultaneously check out exclusive account | Only policy-allowed number of leases exist | Concurrency outcome and all involved leases |
+| CO-08 | Client timeout followed by retry | No duplicate privileges beyond retry contract | Correlation ID, leases, and actual sessions |
+| CO-09 | Normal check-in | Blocks new use, handles session and rotation as specified | Lease, target session, and rotation job |
+| CO-10 | Expiration when user does not check in | System automatically enforces termination policy | Expiration timestamp and post-expiry state |
+| CO-11 | Another user acts on A's lease | No credential disclosure or unauthorized action | Decision by principal and lease ID |
+| CO-12 | Dependency failure during checkout/termination | Explicit state, no silent improper privilege grant | Dependency error, side effects, and reconciliation |
 
-Không chỉ đếm số dòng PASS. Các ca âm tính và ca kết thúc quyền là phần bắt buộc để chứng minh cổng checkout thực sự kiểm soát truy cập.
+Do not merely count PASS rows. Negative cases and privilege termination cases are mandatory to prove the checkout gate genuinely controls access.
 
-## 8. Ca thành công: kiểm tra từ quyết định đến hệ thống đích
+## 8. Success Case: Verifying from Decision to Target System
 
-Ví dụ CO-01 sử dụng người dùng A và tài khoản X.
+Example CO-01 uses User A and Account X.
 
-### Tiền điều kiện
+### Preconditions
 
-A có quyền yêu cầu checkout X; MFA đã đạt theo chính sách; phê duyệt của D còn hiệu lực và gắn đúng X, hành động, thời lượng. X không bị khóa bởi lease khác.
+A has permission to request checkout of X; MFA passes per policy; D's approval is valid and bound to exact X, action, and duration. X is not locked by another lease.
 
-### Thao tác
+### Actions
 
-1. A gửi yêu cầu với lý do sử dụng và ticket lab.
-2. Đọc kết quả quyết định cùng lease được cấp.
-3. Kiểm tra tài khoản đích, thời điểm bắt đầu, thời điểm hết hạn và cơ chế truy cập.
-4. Thực hiện một thao tác vô hại trên máy lab để xác nhận danh tính hiệu lực.
-5. Thử một hành động ngoài phạm vi đã được chuẩn bị sẵn.
-6. Check-in, sau đó xác minh nghĩa vụ kết thúc.
+1. A submits a request with justification and a lab ticket.
+2. Read the decision outcome along with the granted lease.
+3. Check target account, start time, expiration time, and access mechanism.
+4. Perform a harmless operation on the lab machine to confirm the effective identity.
+5. Attempt a prepared out-of-scope action.
+6. Check in, then verify termination obligations.
 
-Với một máy Linux lab, một thao tác nhận diện có thể là:
+For a Linux lab machine, an identity verification command could be:
 
 ```sh
 id -un
 id
 ```
 
-Đầu ra cần tương ứng với tài khoản hoặc vai trò được cấp. Nếu phiên broker ánh xạ người dùng A sang tài khoản quản trị X, audit phải nối được A với phiên sử dụng X; chỉ thấy X trong log đích chưa đủ quy trách nhiệm cho người yêu cầu.
+The output should correspond to the granted account or role. If the brokered session maps User A to administrative Account X, auditing must link A to the session using X; seeing only X in target logs is insufficient to attribute accountability to the requester.
 
-Hành động ngoài phạm vi không nên là thao tác phá hoại. Có thể dùng một lệnh chỉ đọc đã bị chính sách JEA chặn hoặc truy cập một tài nguyên lab không thuộc quyền. Nếu mô hình không có kiểm soát lệnh, không bịa kỳ vọng JEA; kiểm tra quyền thực tế theo mô hình tài khoản đang dùng.
+Out-of-scope actions should not be destructive. Use a read-only command blocked by JEA policy or access an unauthorized lab resource. If the model lacks command control, do not invent JEA expectations; verify effective permissions under the account model in use.
 
-Nếu chế độ broker yêu cầu giấu credential, xác minh người dùng không nhận secret trong phản hồi, trang chi tiết lease, tệp tải xuống hoặc luồng lỗi. Việc chương trình phía server có dùng credential để kết nối là bình thường; tiêu chí là credential không bị lộ ra bề mặt người dùng ngoài hợp đồng.
+If brokered mode requires hiding credentials, verify that the user does not receive the secret in responses, lease detail pages, downloadable files, or error streams. The server-side component using the credential to connect is normal; the criterion is that the credential is not exposed to user-facing surfaces outside the contract.
 
-## 9. Kiểm thử các cổng trước khi cấp quyền
+## 9. Testing Gates Prior to Granting Access
 
-### 9.1. Quyền checkout khác với quyền nhìn thấy tài nguyên
+### 9.1. Checkout Permission Differs from Resource Visibility
 
-Người dùng C có thể được nhìn thấy tên máy đích hoặc danh mục tài khoản, nhưng không được checkout. Thử gọi trực tiếp điểm thực hiện checkout bằng danh tính C thay vì chỉ kiểm tra nút trên giao diện đã bị ẩn.
+User C may be able to see target machine names or account catalogs without being allowed to check them out. Try calling the checkout execution endpoint directly using C's identity rather than merely checking that a UI button is hidden.
 
-Kết quả đúng phải bao gồm cả hai phía:
+A correct result must cover both sides:
 
-- Hệ thống trả quyết định từ chối theo hợp đồng.
-- Không có credential khả dụng, lease hoạt động hoặc phiên đích được tạo ngoài ý muốn.
+- The system returns a denial decision per contract.
+- No usable credential, active lease, or target session is inadvertently created.
 
-Mã HTTP chỉ là một phần bằng chứng. Có sản phẩm trả thành công ở tầng HTTP nhưng trong nội dung là trạng thái bị từ chối; phải kiểm tra kết quả nghiệp vụ tương ứng.
+HTTP status codes are only part of the evidence. Some products return HTTP success at the transport layer while the body indicates a denied state; check the corresponding business outcome.
 
-### 9.2. Phê duyệt phải gắn với nội dung được cấp
+### 9.2. Approval Must Bind to Granted Content
 
-Kiểm thử yêu cầu đang chờ duyệt, yêu cầu bị từ chối, phê duyệt đã hết hạn và phê duyệt bị thu hồi.
+Test pending approvals, rejected requests, expired approvals, and revoked approvals.
 
-Sau khi duyệt checkout X trong thời gian ngắn, thử thay X bằng Y hoặc tăng thời lượng trước khi nhận quyền. Phê duyệt cũ không được trở thành giấy phép chung cho tài nguyên khác.
+After approving checkout of X for a short duration, try swapping X for Y or increasing the duration before receiving access. The prior approval must not become a blanket license for other resources.
 
-Nếu chính sách cấm tự duyệt, dùng chính A thử duyệt yêu cầu của A. Nếu có quy trình ủy quyền phê duyệt, thêm ca kiểm tra phạm vi và thời hạn ủy quyền.
+If policy prohibits self-approval, have A attempt to approve A's own request. If approval delegation exists, add test cases checking delegation scope and expiration.
 
-### 9.3. MFA và phiên đăng nhập phải được đánh giá đúng lúc
+### 9.3. MFA and Login Sessions Must Be Evaluated at the Right Time
 
-Kiểm tra trường hợp MFA chưa có, đã quá thời gian cho phép hoặc phiên đăng nhập đã bị thu hồi trước khi checkout hoàn tất.
+Test cases where MFA is absent, has exceeded its allowed validity window, or where the login session was revoked before checkout completed.
 
-Chính sách có thể yêu cầu MFA mới cho mỗi checkout hoặc chấp nhận bằng chứng MFA còn hiệu lực trong một khoảng thời gian. Kết quả mong đợi phải theo chính sách đó.
+Policy may require fresh MFA per checkout or accept valid MFA evidence within a time window. Expected outcomes must follow that policy.
 
-Nếu người dùng bị vô hiệu hóa sau khi đã nhận lease, đây còn là ca kiểm thử thu hồi quyền đang tồn tại. Không tự suy rằng việc chặn đăng nhập PAM sẽ tự chấm dứt mọi phiên đích.
+If a user is disabled after receiving a lease, this also serves as a test case for revoking existing privileges. Do not assume that blocking PAM login automatically terminates all target sessions.
 
-### 9.4. Ticket và lý do sử dụng
+### 9.4. Tickets and Justification
 
-Kiểm tra thiếu ticket, ticket sai phạm vi, ticket đã đóng và lý do rỗng nếu các trường này bắt buộc.
+Test missing tickets, wrong-scope tickets, closed tickets, and empty justification if these fields are mandatory.
 
-Nếu PAM chỉ ghi nhận mã ticket để phục vụ kiểm toán mà không xác minh trạng thái bên hệ thống quản lý thay đổi, cần mô tả đúng giới hạn ấy. Việc trường ticket có dữ liệu không chứng minh đã kiểm tra hiệu lực ticket.
+If PAM only records the ticket ID for audit purposes without validating its status in the change management system, accurately describe that limitation. A populated ticket field does not prove ticket validity was checked.
 
-## 10. Kiểm thử thời hạn và gia hạn
+## 10. Testing Duration and Renewal
 
-Thời hạn cần được kiểm tra tại các biên, thay vì chỉ dùng một giá trị nằm giữa khoảng cho phép:
+Durations should be tested at boundary values rather than using only a single value in the middle of the allowed range:
 
-- Thời lượng nhỏ nhất hợp lệ.
-- Giá trị bằng giới hạn tối đa.
-- Giá trị lớn hơn giới hạn.
-- Giá trị không hợp lệ: âm, bằng không, sai kiểu hoặc vượt phạm vi nếu API cho phép gửi dữ liệu đó.
-- Yêu cầu được duyệt gần hết thời hạn hiệu lực của phê duyệt.
-- Yêu cầu gia hạn trước, sát và sau khi lease hết hạn.
+- Minimum valid duration.
+- Value equal to the maximum limit.
+- Value exceeding the limit.
+- Invalid values: negative, zero, wrong type, or out of range if the API permits sending such inputs.
+- Request approved near the end of the approval's validity window.
+- Renewal requests before, near, and after lease expiration.
 
-Không dựa vào đồng hồ client để quyết định lease còn hạn. Hệ thống thực thi phải dùng nguồn thời gian đáng tin cậy theo thiết kế của nó.
+Do not rely on the client clock to determine whether a lease is still valid. Enforcement systems must use a trusted time source per their design.
 
-Đối với ca hết hạn, ghi lại ít nhất ba mốc:
+For expiration cases, record at least three timestamps:
 
 ```text
-T_expire    = thời điểm lease phải hết hiệu lực
-T_deny_new  = thời điểm xác nhận không thể mở truy cập mới
-T_end_live  = thời điểm phiên đang mở bị chấm dứt, nếu chính sách yêu cầu
+T_expire    = timestamp when lease should expire
+T_deny_new  = timestamp confirming new access cannot be opened
+T_end_live  = timestamp when active session is terminated, if required by policy
 ```
 
-Tính riêng độ trễ chặn truy cập mới và độ trễ chấm dứt phiên. Không lấy một lần bị lỗi mạng làm bằng chứng quyền đã bị thu hồi; cần kết hợp quyết định của PAM, trạng thái phiên và thử lại có kiểm soát.
+Calculate the latency of blocking new access and the latency of terminating active sessions separately. Do not take a single network error as proof that access was revoked; combine PAM decisions, session state, and controlled retries.
 
-Với kiểm thử tự động, quan sát bằng polling có timeout theo giới hạn hợp đồng. Không chờ cố định một khoảng rất dài rồi chỉ kiểm tra một lần, vì cách đó không đo được độ trễ thực tế.
+For automated testing, observe via polling with a timeout aligned to contract limits. Do not sleep for a very long fixed duration and check only once, as that fails to measure actual latency.
 
-Nếu gia hạn được phép, xác minh nó không vượt thời gian tối đa, không dùng phê duyệt đã hết hiệu lực và không tạo thêm lease độc lập ngoài ý muốn. Nếu gia hạn bị cấm, người dùng phải đi lại luồng yêu cầu phù hợp thay vì sửa trực tiếp thời điểm hết hạn.
+If renewal is permitted, verify it does not exceed maximum total duration, does not reuse expired approvals, and does not inadvertently create additional independent leases. If renewal is prohibited, the user must go through the appropriate request flow rather than directly modifying the expiration time.
 
-## 11. Checkout độc quyền và truy cập đồng thời
+## 11. Exclusive Checkout and Concurrent Access
 
-Ca cạnh tranh cần tạo ra các yêu cầu thực sự chồng lấn. Gửi A xong rồi mới gửi B không kiểm tra được lỗi race condition.
+Contention test cases must generate genuinely overlapping requests. Sending A and then sending B afterward does not test race conditions.
 
-Một cách thực hiện là chuẩn bị hai client đã xác thực, cho cả hai chờ cùng một điểm đồng bộ, rồi đồng thời gửi yêu cầu checkout X. Lặp lại có giới hạn để tăng khả năng phát hiện lỗi thời điểm.
+One approach is to prepare two authenticated clients, have both wait at a synchronization barrier, and then send checkout requests for X simultaneously. Repeat within bounds to increase the chance of catching timing defects.
 
 ```text
-A và B đều đã sẵn sàng
+A and B are both ready
           |
-     Điểm đồng bộ
-       /       \
+   Synchronization point
+        /       \
 checkout X   checkout X
-       \       /
-   Thu kết quả và đối soát
+        \       /
+  Collect results and reconcile
 ```
 
-Nếu chính sách độc quyền cho phép một lease, tiêu chí không chỉ là một client thấy thành công. Phải xác minh **không có thời điểm nào tồn tại hai lease khả dụng** và không có hai phiên được cấp trái chính sách.
+If exclusivity policy allows one lease, the criterion is not simply that one client saw success. Verify that **at no point do two usable leases exist** and that two sessions are not granted in violation of policy.
 
-Tùy sản phẩm, yêu cầu thua có thể bị từ chối, được xếp hàng hoặc trả trạng thái bận. Chỉ chấp nhận hành vi đã được quy định; không buộc mọi sản phẩm phải dùng cùng mã lỗi.
+Depending on the product, the losing request may be denied, queued, or returned a busy status. Accept only specified behavior; do not force every product to return the same error code.
 
-Thêm các biến thể:
+Add variants:
 
-1. A giữ lease X, B xin X và C xin Y.
-2. A check-in đúng lúc B đang xin X.
-3. A hết hạn đúng lúc B đang xin X.
-4. Rotation X đang chạy trong lúc B gửi yêu cầu mới.
-5. Một yêu cầu bị hủy hoặc timeout trong khi vẫn giữ khóa xử lý.
+1. A holds lease X, B requests X, and C requests Y.
+2. A checks in at the exact moment B requests X.
+3. A expires at the exact moment B requests X.
+4. Rotation of X is running while B submits a new request.
+5. A request is cancelled or times out while holding a processing lock.
 
-Ca đối chứng Y giúp phát hiện khóa quá rộng làm giảm khả dụng. Các ca ở biên check-in, hết hạn và rotation giúp phát hiện khoảng trống cấp credential cũ hoặc khóa mồ côi không được giải phóng.
+Control case Y helps detect overly broad locks that degrade availability. Boundary cases around check-in, expiration, and rotation help detect windows where stale credentials are issued or orphaned locks are not released.
 
-Nếu tài khoản dịch vụ đang được nhiều ứng dụng dùng chung, “checkout độc quyền” không chứng minh chỉ một bên sử dụng tài khoản trên toàn hệ thống. Cần phân biệt quyền do PAM cấp với các đường dùng credential đã tồn tại ngoài PAM.
+If a service account is shared by multiple applications, "exclusive checkout" does not prove only one party uses the account system-wide. Distinguish PAM-granted permissions from credential usage paths existing outside PAM.
 
-## 12. Timeout, retry và tính nhất quán của giao dịch
+## 12. Timeouts, Retries, and Transaction Consistency
 
-Timeout của client không chứng minh server chưa thực hiện checkout. Ví dụ:
+A client timeout does not prove the server did not execute the checkout. For example:
 
-1. PAM tạo lease.
-2. Bộ broker mở phiên đến máy đích.
-3. Phản hồi về client bị mất.
-4. Client gửi lại yêu cầu.
-5. Hệ thống tạo thêm lease hoặc phiên nếu không kiểm soát retry.
+1. PAM creates a lease.
+2. The broker opens a session to the target machine.
+3. The response back to the client is lost.
+4. The client resends the request.
+5. The system creates an additional lease or session if retries are uncontrolled.
 
-Nếu sản phẩm hỗ trợ khóa idempotency, kiểm tra cùng khóa và cùng nội dung trả về kết quả của cùng một giao dịch trong phạm vi được công bố. Thử dùng lại khóa với nội dung khác; hệ thống cần phát hiện xung đột theo hợp đồng.
+If the product supports idempotency keys, verify that the same key with the same payload returns the outcome of the same transaction within the published scope. Test reusing the key with a different payload; the system must detect the conflict per contract.
 
-Không mặc định mọi API checkout có idempotency. Nếu không hỗ trợ, client hoặc bộ điều phối cần cách truy vấn kết quả yêu cầu và đối soát trước khi tạo yêu cầu mới. Bộ test phải kiểm tra cơ chế thực tế này.
+Do not assume every checkout API is idempotent. If unsupported, the client or orchestrator needs a way to query request results and reconcile before creating a new request. The test suite must verify this actual mechanism.
 
-Phân biệt:
+Distinguish:
 
-- **Mã tương quan** dùng nối log giữa các thành phần.
-- **Khóa idempotency** dùng ngăn xử lý trùng theo một hợp đồng cụ thể.
-- **Mã lease** định danh quyền sử dụng đã được cấp.
+- **Correlation ID** used to link logs across components.
+- **Idempotency key** used to prevent duplicate processing under a specific contract.
+- **Lease ID** identifying the granted usage right.
 
-Ba giá trị này có thể liên quan nhưng không nhất thiết thay thế cho nhau.
+These three values may be related but are not necessarily interchangeable.
 
-Sau một ca timeout, đếm lease và phiên thực tế, kiểm tra chủ thể sở hữu và dọn toàn bộ tác dụng phụ của ca đó. Chỉ kiểm tra số phản hồi thành công mà client nhận được sẽ bỏ sót giao dịch đã hoàn tất ở server.
+After a timeout test case, count actual leases and sessions, verify owning principals, and clean up all side effects of that case. Checking only the number of success responses received by the client will miss transactions completed on the server.
 
-## 13. Check-in, rotation và credential đã tiết lộ
+## 13. Check-in, Rotation, and Disclosed Credentials
 
-Checkout phải được kiểm thử cùng đường kết thúc vì một quyền được cấp đúng nhưng không được thu hồi vẫn tạo rủi ro.
+Checkout must be tested alongside the termination path because a properly granted permission that is not revoked still creates risk.
 
-### 13.1. Check-in có thẩm quyền
+### 13.1. Authorized Check-in
 
-A check-in lease của mình. Kiểm tra người dùng B không thể check-in, gia hạn hoặc đọc chi tiết nhạy cảm của lease A, trừ khi B có quyền quản trị được chỉ rõ.
+A checks in their own lease. Verify that User B cannot check in, renew, or read sensitive details of A's lease unless B holds explicitly specified administrative permissions.
 
-Gửi check-in lặp lại. Hành vi phải được định nghĩa rõ: trả trạng thái đã đóng hoặc lỗi phù hợp, không làm hỏng credential và không phát sinh rotation cạnh tranh không kiểm soát.
+Send repeated check-ins. Behavior must be well-defined: return an already-closed state or appropriate error without corrupting the credential or triggering uncontrolled competing rotations.
 
-### 13.2. Tách đóng lease khỏi hoàn thành rotation
+### 13.2. Separating Lease Closure from Rotation Completion
 
-Một vòng rotation có thể cần đổi credential ở hệ thống đích, lưu credential mới vào vault và kiểm chứng khả năng sử dụng. Các bước này có thể lỗi ở những thời điểm khác nhau.
+A rotation cycle may require changing the credential on the target system, storing the new credential in the vault, and verifying usability. These steps can fail at different times.
 
-Nếu lease đã đóng nhưng rotation thất bại, bộ test không được ghi “thu hồi hoàn toàn” chỉ vì giao diện cho thấy đã check-in.
+If a lease is closed but rotation failed, the test suite must not record "fully revoked" simply because the UI shows check-in completed.
 
-Kiểm tra các điểm sau theo thiết kế:
+Verify the following per design:
 
-- Hệ thống đánh dấu credential chưa an toàn hoặc chưa đồng bộ.
-- Checkout mới bị chặn hoặc được xử lý theo cơ chế đã phê duyệt.
-- Có cảnh báo và công việc đối soát với người chịu trách nhiệm.
-- Retry không làm vault và tài khoản đích lệch nhau thêm.
-- Trạng thái hoàn tất chỉ được xác nhận khi đạt điều kiện đã quy định.
+- The system marks the credential as unsafe or unsynchronized.
+- New checkouts are blocked or handled via the approved mechanism.
+- An alert and reconciliation task are routed to the responsible owner.
+- Retries do not cause the vault and target account to diverge further.
+- Completion status is confirmed only when defined conditions are met.
 
-### 13.3. Kiểm tra credential cũ
+### 13.3. Checking Old Credentials
 
-Nếu credential được đưa cho client và chính sách yêu cầu rotation sau dùng, có thể thực hiện một lần thử đăng nhập mới bằng credential cũ trên tài khoản lab sau khi rotation đã được xác minh.
+If a credential was disclosed to the client and policy requires post-use rotation, a single new login attempt using the old credential can be made against the lab account after rotation is verified.
 
-Credential cũ chỉ được giữ tạm trong bộ nhớ của bộ kiểm thử theo cơ chế được phép. Không ghi ra tệp, truyền trên dòng lệnh, chụp màn hình hoặc đưa vào log. Nếu công cụ không bảo vệ được secret, dùng bằng chứng xác minh rotation từ thành phần tin cậy thay vì thu thập credential chỉ để hoàn thành ca test.
+The old credential must only be held temporarily in test harness memory via an authorized mechanism. Do not write it to files, pass it on command lines, capture screenshots, or emit it to logs. If the tooling cannot protect secrets, use rotation verification evidence from a trusted component rather than collecting credentials solely to complete a test case.
 
-Kết quả kỳ vọng là credential cũ không tạo được một đăng nhập mới tại đích. Lưu ý rằng đổi mật khẩu hoặc khóa không nhất thiết làm mất hiệu lực phiên đã được xác thực trước đó. Chấm dứt phiên đang mở là một nghĩa vụ riêng, phải có kiểm tra riêng.
+The expected outcome is that the old credential cannot establish a new login on the target. Note that changing a password or key does not necessarily invalidate previously authenticated sessions. Terminating active sessions is a separate obligation requiring separate checks.
 
-Nếu tài khoản dịch vụ có phụ thuộc, rotation cần kiểm tra cả việc ứng dụng lab nhận credential mới và tiếp tục hoạt động. Không đánh đổi việc khóa secret cũ bằng sự cố dây chuyền rồi gọi toàn bộ ca là PASS.
+If a service account has dependencies, rotation testing must also verify that the lab application retrieves the new credential and continues operating. Do not trade locking out the old secret for a cascading outage and mark the entire case PASS.
 
-## 14. Kiểm thử lỗi phụ thuộc và đối soát
+## 14. Testing Dependency Failures and Reconciliation
 
-Các lỗi thường cần mô phỏng trong lab gồm:
+Failures typically requiring simulation in the lab include:
 
-| Điểm lỗi | Câu hỏi kiểm thử |
+| Failure Point | Test Question |
 | --- | --- |
-| Dịch vụ xác thực hoặc MFA không sẵn sàng | Checkout mới có bị chặn khi không xác minh được điều kiện bắt buộc không? |
-| Dịch vụ phê duyệt mất kết nối | Hệ thống xử lý bằng chứng duyệt đã có và yêu cầu mới theo chính sách nào? |
-| Vault không đọc được credential | Có tạo lease “sẵn sàng” dù không thể cấp sử dụng không? |
-| Máy đích không truy cập được | Có phân biệt không kết nối được với đã kết nối nhưng mất phản hồi không? |
-| Broker lỗi sau khi mở phiên | Có phiên mồ côi và cơ chế phát hiện, thu hồi không? |
-| Rotation thất bại khi check-in | Có chặn việc tái cấp credential chưa an toàn và cảnh báo không? |
-| Đường chuyển log audit bị gián đoạn | Sự kiện có được đệm, gửi lại và bảo toàn thứ tự liên quan theo thiết kế không? |
+| Authentication or MFA service unavailable | Are new checkouts blocked when mandatory conditions cannot be verified? |
+| Approval service disconnected | How does the system handle existing approval evidence and new requests per policy? |
+| Vault cannot read credential | Is a "ready" lease created even though usage cannot be granted? |
+| Target machine unreachable | Does it distinguish unreachable from connected-but-lost-response? |
+| Broker fails after opening session | Are there orphaned sessions, and is there a detection and revocation mechanism? |
+| Rotation fails on check-in | Is re-issuance of an unsafe credential blocked and alerted? |
+| Audit log delivery path interrupted | Are events buffered, resent, and ordered reliably per design? |
 
-“Fail closed” cho checkout mới không có nghĩa bỏ mặc cleanup. Khi không thể cấp quyền mới một cách đáng tin cậy, hệ thống vẫn cần tiếp tục hoặc khôi phục việc thu hồi, rotation và đối soát quyền đã tồn tại.
+"Fail closed" for new checkouts does not mean abandoning cleanup. When new privileges cannot be reliably granted, the system still needs to continue or recover revocation, rotation, and reconciliation of existing privileges.
 
-Với audit, chính sách có thể cho phép đệm cục bộ trong thời gian chuyển log lỗi hoặc yêu cầu chặn checkout khi không thể ghi nhận bền vững. Kiểm thử theo yêu cầu đó; không tự đặt quy tắc rằng mọi sự cố SIEM phải làm dừng toàn bộ PAM.
+For auditing, policy may allow local buffering during log delivery outages or require blocking checkouts when durable recording is impossible. Test against that requirement; do not invent a rule that every SIEM outage must halt all of PAM.
 
-Mỗi ca tiêm lỗi cần có giới hạn thời gian, điều kiện dừng và thao tác phục hồi. Sau khi khôi phục phụ thuộc, xác minh không còn lease mồ côi, phiên ngoài kiểm soát, khóa độc quyền treo hoặc công việc rotation không có người xử lý.
+Each fault-injection case needs a time bound, stop conditions, and recovery procedures. After restoring the dependency, verify no orphaned leases, uncontrolled sessions, hanging exclusive locks, or unattended rotation jobs remain.
 
-Nếu môi trường không cho phép mô phỏng một lỗi, ghi **NOT_RUN** cùng lý do và kiểm soát thay thế. Không suy ra PASS từ việc hệ thống chưa từng gặp lỗi đó.
+If the environment does not allow simulating a failure, record **NOT_RUN** with the reason and compensating control. Do not infer PASS from the fact that the system has never encountered that failure.
 
-## 15. Thiết kế bộ kiểm thử tự động không làm lộ secret
+## 15. Designing Secret-Free Test Automation
 
-Tự động hóa nên tách ba lớp:
+Automation should separate three layers:
 
-1. **Bộ điều khiển ca test** chuẩn bị đầu vào, gửi yêu cầu và áp tiêu chí.
-2. **Adapter sản phẩm** ánh xạ thao tác checkout, lấy trạng thái, mở phiên và check-in sang giao diện cụ thể.
-3. **Bộ thu bằng chứng** đọc dữ liệu đã cho phép, loại secret và xuất kết quả.
+1. **Test case controller** prepares inputs, sends requests, and applies criteria.
+2. **Product adapter** maps checkout, status polling, session opening, and check-in to specific interfaces.
+3. **Evidence collector** reads permitted data, strips secrets, and outputs results.
 
-Không ghi toàn bộ request/response để “dễ debug”. Các phản hồi lỗi, header xác thực và URL mở phiên cũng có thể chứa dữ liệu nhạy cảm.
+Do not log full requests/responses for "easy debugging". Error responses, authorization headers, and session launch URLs can also contain sensitive data.
 
-Đoạn giả mã dưới đây minh họa một ca checkout qua broker. Nó không phải mã gọi API thực tế:
+The pseudocode below illustrates a brokered checkout case. It is not actual API call code:
 
 ```text
 case_id = "CO-01"
@@ -443,18 +443,18 @@ finally:
     verify_no_owned_resources_remain(case_id, request_id)
 ```
 
-Các hàm kiểm tra trong ví dụ cần được triển khai bằng thông tin hợp đồng và nguồn quan sát đáng tin cậy. Không thể phát hiện rò rỉ secret chỉ bằng một cờ do server tự khai báo; adapter thực tế phải kiểm tra các trường được trả về và các bề mặt quan sát thuộc phạm vi.
+Assertion helpers in the example must be implemented using contract data and trusted observation sources. Secret leakage cannot be detected solely via a self-reported flag from the server; the actual adapter must inspect returned fields and in-scope observable surfaces.
 
-Khối cleanup phải chạy cả khi assertion thất bại. Khi chưa biết lease đã được tạo hay chưa, đối soát theo yêu cầu thay vì bỏ qua cleanup.
+The cleanup block must run even when assertions fail. When it is unknown whether a lease was created, reconcile by request rather than skipping cleanup.
 
-Bộ dọn dẹp chỉ được kết thúc tài nguyên thuộc lượt test của mình. Không liệt kê rồi check-in mọi lease trên hệ thống. Nếu cleanup thất bại, ghi rõ tài nguyên còn tồn tại và chuyển xử lý; không che lỗi cleanup bằng kết quả PASS của phần mở phiên.
+Cleanup must only terminate resources belonging to its own test run. Do not enumerate and check in every lease on the system. If cleanup fails, record the remaining resources explicitly and escalate; do not mask cleanup failures with a PASS result from session opening.
 
-## 16. Thu bằng chứng và đánh giá kết quả
+## 16. Collecting Evidence and Evaluating Results
 
-Một bộ bằng chứng tối thiểu có thể gồm:
+A minimal evidence package may include:
 
 ```yaml
-# Ví dụ báo cáo đã loại secret.
+# Example secret-sanitized report.
 caseId: CO-09
 runId: pam-checkout-lab-run-01
 resourceAlias: lab-linux-admin
@@ -474,68 +474,67 @@ result: PASS
 sensitivePayloadStored: false
 ```
 
-Các mã định danh thực tế vẫn có thể là dữ liệu nội bộ. Báo cáo cần được lưu ở nơi có phân quyền, thời hạn giữ và cơ chế kiểm soát truy cập phù hợp.
+Real identifiers can still constitute internal data. Reports should be stored with appropriate access controls, retention periods, and protection mechanisms.
 
-Để chứng minh một ca bị từ chối, nên nối bằng chứng từ quyết định checkout với kiểm tra trạng thái lease và hệ thống đích. Không thấy sự kiện trên SIEM ngay lập tức không chứng minh không có quyền được cấp; log có thể đến trễ hoặc đường chuyển log đang lỗi.
+To prove a denied case, link checkout decision evidence with lease state checks and target system checks. Not seeing an event in the SIEM immediately does not prove no privilege was granted; logs may be delayed or the log pipeline may be failing.
 
-Khi xác minh “không phát sinh tác dụng phụ”, xác định rõ cửa sổ quan sát, tài khoản, request và nguồn dữ liệu đã kiểm tra. Không thể khẳng định tuyệt đối toàn hệ thống chỉ từ một màn hình rỗng.
+When verifying "no side effects produced", specify the observation window, accounts, requests, and data sources checked. One cannot make an absolute system-wide claim from a single empty screen.
 
-Kết quả nên phân biệt:
+Results should distinguish:
 
-- **PASS:** đáp ứng đầy đủ tiêu chí đã định nghĩa và cleanup đạt.
-- **FAIL:** quan sát được hành vi trái tiêu chí.
-- **BLOCKED:** thiếu điều kiện hoặc công cụ nên không thể đánh giá.
-- **NOT_RUN:** chưa thực hiện.
-- **NOT_APPLICABLE:** cơ chế không thuộc phạm vi, có lý do rõ ràng.
+- **PASS:** all defined criteria met and cleanup succeeded.
+- **FAIL:** behavior violating criteria was observed.
+- **BLOCKED:** missing prerequisites or tooling prevented evaluation.
+- **NOT_RUN:** not executed.
+- **NOT_APPLICABLE:** mechanism out of scope, with clear justification.
 
-Ví dụ: nếu rotation lỗi, cửa checkout mới đã chặn đúng nhưng credential cũ vẫn còn dùng được, có thể một tiểu tiêu chí chặn tái cấp PASS trong khi tiêu chí rotation FAIL. Không gộp thành PASS chung cho ca kết thúc quyền.
+For example: if rotation fails, the new checkout gate blocks properly, yet the old credential remains usable, the sub-criterion for blocking re-issuance may PASS while the rotation criterion FAILS. Do not merge into an overall PASS for the privilege termination case.
 
-## 17. Ví dụ phân tích một lỗi checkout
+## 17. Example Analysis of a Checkout Defect
 
-Giả sử tài khoản X được đặt độc quyền. A và B gửi yêu cầu đồng thời:
+Suppose Account X is set to exclusive. A and B submit concurrent requests:
 
 ```text
-10:00:00.100  A được cấp lease LA
-10:00:00.110  B được cấp lease LB
-10:00:00.150  A mở phiên thành công
-10:00:00.170  B mở phiên thành công
-10:00:00.300  Giao diện chỉ hiển thị LA
+10:00:00.100  A granted lease LA
+10:00:00.110  B granted lease LB
+10:00:00.150  A opens session successfully
+10:00:00.170  B opens session successfully
+10:00:00.300  UI shows only LA
 ```
 
-Nếu chỉ xem giao diện ở thời điểm cuối, người kiểm thử có thể kết luận có một lease nên chính sách đúng. Tuy nhiên, audit và trạng thái phiên chứng minh đã có hai quyền sử dụng đồng thời.
+If looking only at the UI at the end, the tester might conclude there is one lease and thus the policy works. However, auditing and session state prove two concurrent usages existed.
 
-Báo cáo lỗi cần mô tả:
+The defect report should describe:
 
-1. Chính sách và phạm vi độc quyền của X.
-2. Cách tạo hai yêu cầu chồng lấn.
-3. Mã tương quan của từng yêu cầu, LA, LB và hai phiên đích.
-4. Khoảng thời gian vi phạm.
-5. Tài nguyên nào đã được thu hồi sau test.
-6. Bằng chứng đã loại secret.
+1. X's exclusivity policy and scope.
+2. How the two overlapping requests were generated.
+3. Correlation IDs for each request, LA, LB, and both target sessions.
+4. Duration of the violation window.
+5. Which resources were revoked after the test.
+6. Secret-sanitized evidence.
 
-Chưa có dữ liệu nội bộ thì không kết luận chắc chắn nguyên nhân là lỗi khóa cơ sở dữ liệu, cache hay kiểm tra quyền. Có thể ghi giả thuyết để người phát triển điều tra, nhưng tách giả thuyết khỏi hành vi đã quan sát.
+Without internal data, do not conclude with certainty whether the root cause is a database locking bug, cache bug, or permission check bug. Hypotheses may be noted for developers to investigate, but separate hypotheses from observed behavior.
 
-Sau khi có bản sửa, chạy lại ca cạnh tranh, ca đối chứng tài khoản Y, ca retry và ca chuyển giao lease lúc check-in. Những ca này giúp kiểm tra bản sửa không tạo khóa quá rộng hoặc làm checkout bị treo.
+Once a fix is available, rerun the contention case, the Account Y control case, retry cases, and check-in lease handoff cases. These verify the fix does not introduce overly broad locks or hang checkouts.
 
-## 18. Tiêu chí hoàn tất một lượt kiểm thử checkout
+## 18. Completion Criteria for a Checkout Test Cycle
 
-Một lượt kiểm thử có thể được chấp nhận khi đã thực hiện đủ các ca bắt buộc theo phạm vi, có bằng chứng cho kết quả và không để lại quyền đặc quyền ngoài kiểm soát.
+A test cycle is acceptable when all mandatory in-scope cases have been executed, evidence supports the results, and no uncontrolled privileged access remains.
 
-Người chịu trách nhiệm cần xác nhận:
+Responsible parties should confirm:
 
-- Luồng hợp lệ cấp đúng danh tính, tài nguyên, thời lượng và quyền.
-- Luồng không hợp lệ bị chặn trước khi credential hoặc phiên khả dụng.
-- Phê duyệt, MFA và quyền checkout được kiểm tra ở điểm thực thi.
-- Ràng buộc độc quyền được bảo vệ khi có truy cập đồng thời.
-- Retry và timeout không tạo quyền trùng hoặc tác dụng phụ bị bỏ quên.
-- Check-in, hết hạn, gia hạn và thu hồi thực hiện đúng hợp đồng.
-- Rotation được xác minh độc lập với trạng thái đóng lease.
-- Quyền dùng mới và phiên đang mở được đánh giá riêng.
-- Audit nối được người yêu cầu với tài khoản đặc quyền tại đích.
-- Secret không xuất hiện trong báo cáo, log hoặc tệp tạm của bộ test.
-- Cleanup và đối soát hoàn tất; lỗi chưa giải quyết có người tiếp nhận.
+- Valid flows grant the right identity, resource, duration, and permissions.
+- Invalid flows are blocked before credentials or sessions become usable.
+- Approval, MFA, and checkout permissions are enforced at the enforcement point.
+- Exclusivity constraints are protected under concurrent access.
+- Retries and timeouts do not create duplicate privileges or forgotten side effects.
+- Check-in, expiration, renewal, and revocation follow the contract.
+- Rotation is verified independently of lease closure status.
+- New usage rights and active sessions are evaluated separately.
+- Auditing links the requester to the privileged account on the target.
+- Secrets do not appear in reports, logs, or temporary test harness files.
+- Cleanup and reconciliation are complete; unresolved defects have assigned owners.
 
-Một bài tập thực hành phù hợp là dựng tài khoản quản trị lab, viết ba ca CO-01, CO-07 và CO-10, rồi tạo bảng thời gian cho từng lease và phiên. Người học phải chỉ ra bằng chứng nào chứng minh cấp quyền, bằng chứng nào chứng minh thu hồi và bằng chứng nào chỉ phản ánh trạng thái giao diện.
+A suitable practical exercise is setting up a lab administrative account, writing three cases CO-01, CO-07, and CO-10, and producing a timeline table for each lease and session. Learners must indicate which evidence proves granting, which proves revocation, and which merely reflects UI status.
 
-Chất lượng kiểm thử checkout nằm ở việc chứng minh toàn bộ vòng đời quyền sử dụng đặc quyền. Khi các kiểm soát cấp, sử dụng, kết thúc và truy vết được kiểm tra cùng nhau, tổ chức mới đánh giá được PAM có giới hạn quyền truy cập theo đúng chính sách hay chỉ ghi nhận rằng một yêu cầu đã được xử lý.
-
+The quality of checkout testing lies in proving the entire lifecycle of privileged usage grants. Only when granting, usage, termination, and traceability controls are tested together can an organization assess whether PAM restricts access per policy or merely records that a request was processed.

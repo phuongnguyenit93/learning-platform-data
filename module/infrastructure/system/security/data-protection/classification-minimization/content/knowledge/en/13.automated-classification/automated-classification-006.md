@@ -1,54 +1,54 @@
 # Confidence score
 
-## 1. Vì sao điểm confidence quan trọng trong phân loại dữ liệu tự động?
+## 1. Why do confidence scores matter in automated data classification?
 
-Một nền tảng học tập vận hành dịch vụ tự động gắn nhãn cho tài liệu tải lên. Hệ thống nhận các tệp giáo trình, bài tập, bảng điểm, giấy tờ xác minh danh tính, ảnh chụp và tệp xuất từ hệ thống hỗ trợ. Bộ phân loại dự đoán:
+A learning platform operates an automated service to label uploaded documents. The system receives syllabi, assignments, grade sheets, identity verification documents, photos, and exports from support systems. The classifier predicts:
 
-- `course-outline.pdf`: `PUBLIC` với `confidence = 0.96`.
-- `score-report.xlsx`: có `personal_data` với `confidence = 0.77`.
-- `verification-scan.png`: không phát hiện thông tin nhạy cảm, nhưng OCR chỉ đọc được một phần ảnh.
-- `debug-export.zip`: không giải nén/đọc được vì tệp mã hóa.
+- `course-outline.pdf`: `PUBLIC` with `confidence = 0.96`.
+- `score-report.xlsx`: contains `personal_data` with `confidence = 0.77`.
+- `verification-scan.png`: no sensitive info detected, yet OCR read only part of the image.
+- `debug-export.zip`: cannot be extracted/read because the archive is encrypted.
 
-Nếu hệ thống chỉ chọn nhãn có điểm lớn nhất rồi tự động cấp quyền, một lần dự đoán sai có thể đưa bảng điểm hoặc ảnh giấy tờ ra nơi có đường dẫn công khai. Ngược lại, nếu gắn `RESTRICTED` cho mọi tài liệu có tín hiệu yếu, công việc xuất bản bài học có thể bị gián đoạn và người dùng phải xử lý quá nhiều cảnh báo giả.
+If the system simply picks the highest-scoring label and auto-grants permissions, a single misprediction could place grade sheets or ID scans behind public links. Conversely, marking `RESTRICTED` on every document with weak signals disrupts course publishing and floods staff with false alerts.
 
-**Confidence score (điểm tin cậy)** là một giá trị được bộ phân loại hoặc bộ phát hiện cung cấp để biểu diễn **mức độ chắc chắn theo cơ chế của nó** đối với một dự đoán, phát hiện hay quyết định. Ý nghĩa chính xác phụ thuộc thuật toán, mô hình, định nghĩa điểm, nguồn dữ liệu và quy trình hiệu chuẩn. **Điểm cao không tự động chứng minh dự đoán đúng, và điểm thấp không tự động chứng minh dữ liệu không nhạy cảm.**
+A **confidence score** is a value supplied by a classifier or detector representing **its internal degree of certainty** for a prediction, finding, or decision. Its exact meaning depends on the algorithm, model, score definition, data source, and calibration process. **A high score does not prove a prediction is right, and a low score does not prove data is non-sensitive.**
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, chủ đề **Confidence score** thuộc chương **Phân loại tự động**, giúp xây dựng chuỗi kiểm soát: **kiểm kê dữ liệu → phát hiện/đề xuất nhãn → đo độ tin cậy → kiểm tra rủi ro → gắn nhãn hoặc yêu cầu người xác minh → giới hạn thu thập/chia sẻ → masking, retention/xóa và bảo vệ log, bản sao, dữ liệu kiểm thử**.
+In the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, **Confidence score** sits in the **Automated Classification** chapter, supporting the control chain: **data inventory → label detection/proposal → confidence measurement → risk verification → labeling or human verification → collection/sharing limits → masking, retention/deletion, and protection of logs, copies, and test data**.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt raw model score, xác suất dự đoán, xác suất đã hiệu chuẩn, mức bao phủ của bộ quét và quyết định của policy.
-2. Hiểu confidence trong bài toán **single-label**, **multi-label**, phát hiện thực thể nhạy cảm và phân loại phân cấp.
-3. Giải thích vì sao confidence không đủ để tự động kết luận `PUBLIC` hoặc cấp quyền chia sẻ.
-4. Sử dụng precision, recall, false positive, false negative, confusion matrix, coverage và calibration để đánh giá hệ thống.
-5. Thiết kế ngưỡng và vùng **review/abstain** theo tác động của việc phân loại sai.
-6. Lập bản ghi nhãn gồm nguồn phát hiện, score, phiên bản model/rule, trạng thái xác minh và bằng chứng phù hợp.
-7. Phân tích sự không chắc chắn do OCR, archive, ngôn ngữ, dữ liệu mới, model drift và dữ liệu ngoài phân bố.
-8. Xây dựng luồng kiểm soát gắn nhãn/tái phân loại và giám sát mà vẫn tối thiểu hóa dữ liệu cá nhân.
+1. Distinguish raw model scores, predicted probabilities, calibrated probabilities, scanner coverage, and policy decisions.
+2. Understand confidence in **single-label**, **multi-label**, sensitive entity detection, and hierarchical classification.
+3. Explain why confidence alone cannot auto-conclude `PUBLIC` or grant sharing permissions.
+4. Use precision, recall, false positives, false negatives, confusion matrices, coverage, and calibration to evaluate systems.
+5. Design thresholds and **review/abstain** bands based on misclassification impact.
+6. Produce label records containing detection source, score, model/rule version, verification state, and proper evidence.
+7. Analyze uncertainty caused by OCR, archives, languages, novel data, model drift, and out-of-distribution inputs.
+8. Build labeling/reclassification and monitoring workflows that still minimize personal data.
 
-## 2. Phân biệt các loại điểm được gọi là “confidence”
+## 2. Distinguishing different numbers called "confidence"
 
-Từ `confidence` có thể chỉ nhiều đại lượng khác nhau. Nếu không có **định nghĩa kiểu điểm**, không được so sánh hoặc diễn giải chúng như nhau.
+The word `confidence` can refer to very different quantities. Without a **score type definition**, they must never be compared or interpreted identically.
 
-| Loại giá trị | Ý nghĩa thực tế | Không được suy ra |
+| Value type | Practical meaning | What must not be inferred |
 | --- | --- | --- |
-| **Raw model score/logit** | Giá trị nội bộ của bộ phân loại | Không phải xác suất đúng |
-| **Softmax output** | Phân bố xác suất do mô hình trả theo các lớp đã biết | Không mặc nhiên đã hiệu chuẩn hoặc phát hiện lớp chưa biết |
-| **Sigmoid output** | Điểm theo từng nhãn trong multi-label | Tổng điểm các nhãn không nhất thiết bằng 1 |
-| **Calibrated probability** | Giá trị được hiệu chuẩn trên dữ liệu phù hợp để phản ánh tần suất đúng theo nhóm dự đoán | Không bảo đảm cho một object đơn lẻ hoặc môi trường mới |
-| **Rule match score** | Mức khớp của mẫu, bộ luật, từ khóa hoặc heuristic | Không phải xác suất chứa dữ liệu nhạy cảm trừ khi đã được xác minh và hiệu chuẩn |
-| **OCR confidence** | Độ tin cậy khi nhận dạng ký tự/vùng văn bản theo công cụ | Không phải độ tin cậy của nhãn bảo mật |
-| **Classifier agreement** | Mức đồng thuận giữa nhiều bộ phát hiện | Các bộ phát hiện có thể cùng sai vì dữ liệu lệch |
-| **Reviewer confidence** | Mức chắc chắn do người đánh giá ghi nhận | Không tương đương score thống kê; có thể có thiên lệch |
-| **Scan coverage** | Phần dữ liệu thực sự được kiểm tra | Không nói nội dung đã quét có được phân loại đúng không |
+| **Raw model score/logit** | Internal unnormalized classifier value | Not a true probability |
+| **Softmax output** | Probability distribution over known classes | Not inherently calibrated or able to spot unknown classes |
+| **Sigmoid output** | Per-label score in multi-label tasks | Label scores do not need to sum to 1 |
+| **Calibrated probability** | Value calibrated on suitable data reflecting empirical accuracy by bin | Does not guarantee correctness on a single object or new domain |
+| **Rule match score** | Strength of pattern, ruleset, keyword, or heuristic match | Not the probability of sensitive data unless verified and calibrated |
+| **OCR confidence** | Tool's character/region recognition certainty | Not security-label confidence |
+| **Classifier agreement** | Consensus across multiple detectors | Detectors can fail together on shifted data |
+| **Reviewer confidence** | Certainty recorded by human evaluators | Not equivalent to statistical scores; subject to bias |
+| **Scan coverage** | Fraction of data actually inspected | Says nothing about whether scanned content was classified right |
 
-Ví dụ, một công cụ DLP ghi `rule_confidence=HIGH` khi chuỗi khớp định dạng số giấy tờ. Điều đó có thể chỉ cho biết mẫu regex mạnh, không có nghĩa “90% tệp này thực sự chứa giấy tờ cá nhân”. Cần kiểm tra định nghĩa của công cụ và độ chính xác trên dữ liệu đại diện.
+For example, a DLP tool logs `rule_confidence=HIGH` when a string fits an ID-number pattern. That may merely reflect a strong regex match, not "90% chance this file truly holds personal IDs." Inspect the tool's definitions and accuracy on representative data.
 
-### 2.1. “0.95” chỉ có ý nghĩa khi biết nguồn
+### 2.1. "0.95" only has meaning when you know its source
 
-Giả sử ba hệ thống trả:
+Suppose three systems return:
 
 ```json
 {
@@ -58,27 +58,27 @@ Giả sử ba hệ thống trả:
 }
 ```
 
-Cả ba đều là `0.95` nhưng có thể được sinh bởi cơ chế hoàn toàn khác nhau. **Không nên lấy trung bình ba số rồi gọi kết quả là “95% chắc chắn có dữ liệu cá nhân”.** Khi hợp nhất tín hiệu, cần chiến lược đã được đánh giá, dữ liệu kiểm thử và quy tắc xử lý trường hợp công cụ không hỗ trợ nội dung.
+All three equal `0.95`, yet they come from completely different mechanisms. **Never average the three numbers and call the result "95% sure personal data is present."** Combining signals requires an evaluated strategy, test data, and rules for unsupported content.
 
-### 2.2. Giá trị dự đoán khác quyết định nghiệp vụ
+### 2.2. Predicted values differ from business decisions
 
-Một pipeline đáng tin cậy nên tách:
+A trustworthy pipeline separates:
 
-1. **Observation:** phát hiện dấu hiệu như email, cụm từ nhạy cảm, ảnh giấy tờ, file đã bị gắn nhãn từ nguồn.
-2. **Prediction:** bộ phân loại đề xuất một hoặc nhiều nhãn cùng score.
-3. **Assessment:** hệ thống đánh giá độ tin cậy, phạm vi scan, nguồn, hậu quả và xung đột.
-4. **Decision:** policy quyết định gắn nhãn, nâng bảo vệ, giữ kiểm duyệt, chặn chia sẻ hoặc cho phép trong phạm vi.
-5. **Enforcement:** điểm truy cập thực thi quyền, không chỉ ghi nhãn trong catalog.
+1. **Observation:** spotting indicators like emails, sensitive phrases, ID images, or source-assigned labels.
+2. **Prediction:** classifier proposing one or more labels with scores.
+3. **Assessment:** evaluating confidence, scan scope, provenance, impact, and conflicts.
+4. **Decision:** policy deciding to label, raise protection, hold for review, block sharing, or allow within scope.
+5. **Enforcement:** access points enforcing rights, not merely storing catalog labels.
 
-Không sử dụng kết quả `score >= 0.9` như một phép thay thế hoàn toàn cho authorization, purpose limitation hoặc đánh giá dữ liệu cần thiết.
+Never treat `score >= 0.9` as a total substitute for authorization, purpose limitation, or data necessity reviews.
 
-## 3. Score trong single-label, multi-label và phân loại phân cấp
+## 3. Scores in single-label, multi-label, and hierarchical classification
 
 ### 3.1. Single-label classification
 
-Trong bài toán một nhãn duy nhất, bộ phân loại có thể dự đoán một trong các mức `PUBLIC`, `INTERNAL`, `CONFIDENTIAL` hoặc `RESTRICTED`.
+In single-label tasks, a classifier predicts one level among `PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, or `RESTRICTED`.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -94,20 +94,20 @@ Ví dụ minh họa:
 }
 ```
 
-Với một mô hình softmax, các score có thể cộng thành 1, nhưng **không bảo đảm `0.71` nghĩa là xác suất đúng bằng 71%**. Nếu tập dữ liệu đánh giá khác miền dữ liệu vận hành, mô hình có thể tự tin nhưng sai.
+With softmax, scores sum to 1, yet **there is no guarantee `0.71` means a 71% probability of being right**. If evaluation data differs from operational domains, the model can be confident and wrong.
 
-**Lưu ý:** mức phân loại thường có thứ bậc bảo vệ, không hẳn là các nhóm độc lập về ngữ nghĩa. Nếu một tệp `RESTRICTED` cũng chứa `personal_data`, hệ thống phải ghi cả **level** và **category tag** nếu policy cần; không để softmax một nhãn đánh mất thông tin loại dữ liệu.
+**Note:** classification levels usually form a protection hierarchy rather than semantically independent groups. If a `RESTRICTED` file also holds `personal_data`, record both **level** and **category tag** if policy needs them; never let single-label softmax erase data-category details.
 
 ### 3.2. Multi-label classification
 
-Một tài liệu có thể đồng thời chứa:
+One document may simultaneously contain:
 
 - `personal_data`.
 - `assessment_result`.
 - `authentication_data`.
 - `contract_confidential`.
 
-Trong multi-label, mỗi tag có score riêng:
+In multi-label settings, each tag receives its own score:
 
 ```json
 {
@@ -121,11 +121,11 @@ Trong multi-label, mỗi tag có score riêng:
 }
 ```
 
-Tổng score ở đây **không cần bằng 1**. Có thể đặt ngưỡng riêng cho từng tag, phụ thuộc false negative cost và chất lượng mô hình trên lớp đó. Không chỉ chọn tag có điểm cao nhất rồi bỏ những tag khác.
+Here, scores **do not need to sum to 1**. Each tag can use its own threshold depending on false-negative costs and per-class quality. Never simply pick the highest-scoring tag and discard the others.
 
 ### 3.3. Hierarchical classification
 
-Một taxonomy có thể có:
+A taxonomy might look like:
 
 ```text
 Sensitive data
@@ -138,115 +138,115 @@ Sensitive data
     └── Access-control policy
 ```
 
-Một model có thể rất tự tin tài liệu chứa `Personal data` nhưng không chắc là `Contact information` hay `Student assessment`. Khi đó có thể **gắn nhãn cha ở mức đã kiểm chứng và yêu cầu review nhãn con**. Không cần ép một nhãn con chỉ vì phần mềm yêu cầu chọn đúng một category.
+A model may be highly confident a document contains `Personal data` yet unsure whether it is `Contact information` or `Student assessment`. You can **assign the verified parent label and route the child label for review**. Never force a child label merely because software demands one leaf category.
 
 ### 3.4. Entity-level confidence
 
-Trong DLP hoặc NLP nhận dạng thực thể, một tài liệu có thể được tách thành các phát hiện:
+In DLP or NLP entity recognition, a document splits into individual findings:
 
-| Vùng | Dự đoán | Score minh họa | Rủi ro cần xem |
+| Region | Prediction | Illustrative score | Risk to examine |
 | --- | --- | --- | --- |
-| Dòng 12 | Email | 0.99 | Có phải email của người thật? |
-| Ô C8 | Điểm số | 0.94 | Bảng có định danh đi kèm không? |
-| Ảnh trang 2 | Mã giấy tờ | 0.62 | OCR mờ; cần xử lý phần chưa đọc |
-| Trang 7 | Không thấy PII | Không có score phát hiện | Không chứng minh trang an toàn |
+| Line 12 | Email | 0.99 | Is it a real person's email? |
+| Cell C8 | Score | 0.94 | Are identifiers attached to the table? |
+| Page 2 image | ID number | 0.62 | Blurry OCR; handle unread portion |
+| Page 7 | No PII seen | No detection score | Does not prove page is safe |
 
-Độ nhạy cảm **của object** thường phụ thuộc tổng hợp phát hiện, mục đích và ngữ cảnh. Một thực thể nhạy cảm có căn cứ mạnh trong một tệp nhiều trang có thể đủ để đặt object vào vùng hạn chế, dù phần lớn trang còn lại không chứa dữ liệu cá nhân.
+**Object sensitivity** generally depends on combined findings, purpose, and context. One strongly supported sensitive entity in a multi-page file can require placing the entire object in a restricted zone, even if most pages lack personal data.
 
-## 4. Calibration: điểm tự tin có phản ánh kết quả thực tế không?
+## 4. Calibration: do confidence scores reflect actual outcomes?
 
-**Calibration (hiệu chuẩn xác suất)** là kiểm tra và điều chỉnh sao cho các dự đoán có mức score tương tự có tần suất đúng tương ứng trên dữ liệu đại diện. Đây là thuộc tính ở mức **nhiều quan sát**, không phải giấy bảo đảm cho một lần dự đoán.
+**Calibration** checks and tunes predictions so that items sharing similar scores exhibit matching empirical accuracy on representative data. This is a **population-level** property across many observations, not a guarantee for any single prediction.
 
-### 4.1. Ví dụ về calibration
+### 4.1. Calibration example
 
-Giả sử một mô hình đưa 100 object vào nhóm có dự đoán `CONFIDENTIAL` với score khoảng `0.8`. Sau khi người có thẩm quyền gán nhãn tham chiếu và đối chiếu, chỉ 55 object thật sự thuộc nhãn đó. Trên nhóm này, mô hình **quá tự tin**: score khoảng 0.8 nhưng tần suất đúng khoảng 0.55.
+Suppose a model places 100 objects into a group predicted `CONFIDENTIAL` with scores near `0.8`. After authorized reviewers label the reference set, only 55 truly belong to that label. On this group, the model is **overconfident**: scores around 0.8 yet true accuracy near 0.55.
 
-Nếu nhóm tương tự có 80 object đúng trên 100, score khoảng 0.8 có thể hợp lý hơn trong phạm vi dữ liệu kiểm tra. **Vẫn không thể kết luận mỗi object có đúng 80% cơ hội thuộc một nhãn** nếu bài toán hoặc phân bố thay đổi.
+If a similar cohort shows 80 correct out of 100, a score near 0.8 is better aligned within that test domain. **Still, one cannot conclude each object has an exact 80% chance of belonging to a label** if tasks or distributions shift.
 
-| Nhóm score dự đoán | Số dự đoán minh họa | Tỷ lệ đúng thực tế minh họa | Nhận xét |
+| Predicted score bin | Illustrative predictions | Illustrative actual accuracy | Observation |
 | --- | ---: | ---: | --- |
-| 0.50–0.59 | 100 | 0.52 | Gần tương ứng |
-| 0.60–0.69 | 100 | 0.49 | Quá tự tin |
-| 0.70–0.79 | 100 | 0.60 | Quá tự tin |
-| 0.80–0.89 | 100 | 0.78 | Gần hơn |
-| 0.90–1.00 | 100 | 0.81 | Có thể vẫn quá tự tin |
+| 0.50–0.59 | 100 | 0.52 | Close alignment |
+| 0.60–0.69 | 100 | 0.49 | Overconfident |
+| 0.70–0.79 | 100 | 0.60 | Overconfident |
+| 0.80–0.89 | 100 | 0.78 | Closer |
+| 0.90–1.00 | 100 | 0.81 | Potentially still overconfident |
 
-Số liệu trên **hoàn toàn giả lập để giải thích phương pháp**. Đánh giá thực tế cần dùng tập mẫu có nhãn đáng tin, đủ kích thước, phản ánh đúng miền dữ liệu và chia nhóm phù hợp.
+These figures are **purely synthetic to illustrate the method**. Real assessment requires trusted labeled sets of adequate size matching the domain and properly binned.
 
-### 4.2. Các cách hiệu chuẩn thường gặp
+### 4.2. Common calibration techniques
 
-Tùy loại mô hình, có thể xem xét:
+Depending on model type, consider:
 
-- **Temperature scaling:** điều chỉnh logit theo tham số học từ tập validation riêng.
-- **Platt scaling hoặc logistic calibration:** học ánh xạ từ score sang xác suất cho bối cảnh thích hợp.
-- **Isotonic regression:** ánh xạ đơn điệu linh hoạt, cần cẩn thận khi mẫu hiệu chuẩn ít.
-- **Calibration theo lớp:** cần trong multi-label hoặc khi các category có phân bố rất khác.
+- **Temperature scaling:** adjusts logits using a parameter learned on a separate validation set.
+- **Platt scaling or logistic calibration:** learns a score-to-probability mapping where appropriate.
+- **Isotonic regression:** flexible monotonic mapping; watch for overfitting on small calibration sets.
+- **Per-class calibration:** needed in multi-label setups or when category distributions vary sharply.
 
-Không phương pháp nào tự giải quyết mọi vấn đề. Hiệu chuẩn trên dữ liệu không đại diện, tập quá ít hoặc bị rò rỉ giữa train/test có thể tạo kết quả lạc quan giả. **Calibration không thay thế việc cải thiện dữ liệu gán nhãn, nhận diện trường hợp ngoài miền và đo error cost.**
+No method solves everything automatically. Calibrating on unrepresentative data, tiny sets, or leaked train/test splits produces false optimism. **Calibration does not replace improving labeled data, detecting out-of-distribution inputs, or measuring error costs.**
 
-### 4.3. Reliability diagram và chỉ số
+### 4.3. Reliability diagrams and metrics
 
-Một **reliability diagram** đặt độ tin cậy dự đoán trung bình cạnh tỷ lệ chính xác thực tế theo từng nhóm score. Các điểm gần đường chéo thể hiện mức hiệu chuẩn tốt hơn theo phép đo đó.
+A **reliability diagram** plots average predicted confidence against empirical accuracy per score bin. Points closer to the diagonal indicate better calibration under that measurement.
 
-Hai chỉ số có thể sử dụng:
+Two usable metrics:
 
-- **Expected Calibration Error (ECE):** tổng sai lệch tuyệt đối giữa confidence trung bình và accuracy trong các bin, có trọng số theo số mẫu mỗi bin. Kết quả phụ thuộc cách chia bin và cách định nghĩa score.
-- **Brier score:** trung bình bình phương sai khác giữa xác suất dự đoán và nhãn đúng, phù hợp với những bài toán dự đoán xác suất nhất định; với nhiều lớp cần định nghĩa phiên bản tương ứng.
+- **Expected Calibration Error (ECE):** weighted average of absolute differences between mean confidence and accuracy across bins. Results depend on binning choices and score definitions.
+- **Brier score:** mean squared error between predicted probabilities and true labels, suited to probabilistic predictions; multi-class tasks require corresponding formulations.
 
-Một mô hình có ECE thấp vẫn có thể **khả năng phân biệt lớp kém** hoặc bỏ sót nhiều dữ liệu nhạy cảm. Vì vậy cần xem **calibration, precision/recall và lỗi nguy hiểm** đồng thời.
+A low-ECE model can still **separate classes poorly** or miss sensitive data. Monitor **calibration, precision/recall, and severe errors** together.
 
-### 4.4. Khi nào cần hiệu chuẩn lại?
+### 4.4. When to recalibrate
 
-- Model version hoặc cách tiền xử lý thay đổi.
-- Tài liệu chuyển từ tiếng Việt thuần sang nhiều ngôn ngữ.
-- Nguồn tăng đột biến ảnh scan, ZIP, dữ liệu công ty con hoặc đối tác mới.
-- Taxonomy/định nghĩa `CONFIDENTIAL` thay đổi.
-- Tỷ lệ thực tế của từng loại dữ liệu thay đổi mạnh.
-- Phát hiện score tự tin cao nhưng bị reviewer bác bỏ lặp lại.
+- Model version or preprocessing changes.
+- Documents shift from pure Vietnamese to multilingual.
+- Surge in scanned images, ZIPs, subsidiary data, or new partners.
+- Taxonomy or `CONFIDENTIAL` definition changes.
+- True base rates of data types shift sharply.
+- High-confidence scores repeatedly overturned by reviewers.
 
-Không tự điều chỉnh threshold theo dữ liệu mới nếu chưa kiểm tra hậu quả, sample bias và khả năng duy trì các ràng buộc bảo mật.
+Never adjust thresholds on new data without checking consequences, sample bias, and preservation of security constraints.
 
-## 5. Precision, recall và các lỗi phân loại có hậu quả khác nhau
+## 5. Precision, recall, and asymmetric error consequences
 
-### 5.1. Confusion matrix cho một tag nhạy cảm
+### 5.1. Confusion matrix for a sensitive tag
 
-Xét tag `personal_data`:
+Consider the `personal_data` tag:
 
-| | Thực tế có dữ liệu cá nhân | Thực tế không có dữ liệu cá nhân |
+| | Actually contains personal data | Actually no personal data |
 | --- | ---: | ---: |
-| **Dự đoán có dữ liệu cá nhân** | TP (True Positive) | FP (False Positive) |
-| **Dự đoán không có dữ liệu cá nhân** | FN (False Negative) | TN (True Negative) |
+| **Predicted personal data** | TP (True Positive) | FP (False Positive) |
+| **Predicted no personal data** | FN (False Negative) | TN (True Negative) |
 
-- **Precision = TP / (TP + FP):** trong những object bị dự đoán có tag, tỷ lệ bao nhiêu thực sự có.
-- **Recall = TP / (TP + FN):** trong những object thực sự có tag, hệ thống tìm được bao nhiêu.
-- **False negative rate = FN / (TP + FN):** tỷ lệ bỏ sót ở nhóm có dữ liệu.
-- **False positive rate = FP / (FP + TN):** tỷ lệ báo nhầm ở nhóm không có dữ liệu.
-- **F1-score:** trung bình điều hòa của precision và recall; hữu ích nhưng không phản ánh đầy đủ chênh lệch chi phí của hai loại lỗi.
+- **Precision = TP / (TP + FP):** among objects predicted with the tag, what share truly has it.
+- **Recall = TP / (TP + FN):** among objects truly having the tag, how many the system caught.
+- **False negative rate = FN / (TP + FN):** miss rate on positive data.
+- **False positive rate = FP / (FP + TN):** false alarm rate on negative data.
+- **F1-score:** harmonic mean of precision and recall; useful yet does not fully capture unequal error costs.
 
-Mẫu có nhiều object `PUBLIC` hơn `RESTRICTED` dễ khiến accuracy tổng thể trông cao dù mô hình bỏ sót nhiều tệp đặc biệt nhạy cảm.
+Samples with far more `PUBLIC` than `RESTRICTED` objects easily inflate overall accuracy even while missing many highly sensitive files.
 
-### 5.2. Bài toán hậu quả không đối xứng
+### 5.2. Asymmetric consequence problems
 
-| Tình huống | False positive | False negative |
+| Scenario | False positive | False negative |
 | --- | --- | --- |
-| Phát hiện mật khẩu/token trong file | Tạm chặn file bình thường, tăng review | Cho bí mật truy cập đi vào vùng/chia sẻ không phù hợp |
-| Phát hiện bảng điểm | Tài liệu không phải bảng điểm bị hạn chế nhầm | Bảng điểm bị phát hành quá rộng |
-| Xác định tài liệu công khai | Tài liệu chưa được phép bị kết luận công khai (lỗi nguy hiểm) | Tài liệu công khai bị chậm xuất bản |
-| Phát hiện dữ liệu kiểm thử | Dữ liệu thật bị nhận nhầm là test (nguy hiểm) | Dữ liệu test bị áp kiểm soát cao hơn cần thiết |
+| Detecting passwords/tokens in files | Temporarily blocks normal file, adds review | Allows access secrets into unsuitable zones/shares |
+| Detecting grade sheets | Non-grade doc restricted by mistake | Grade sheet released too broadly |
+| Identifying public documents | Unpublished doc declared public (dangerous error) | Public doc delayed in publishing |
+| Detecting test data | Real data mistaken for test (dangerous) | Test data gets stricter controls than needed |
 
-Hậu quả phụ thuộc **action**. Nếu mô hình dự đoán `PUBLIC` và policy tự cấp link public, lỗi dự đoán PUBLIC có thể cực kỳ nghiêm trọng. Do đó nên **tách kết luận có nguy cơ nhạy cảm khỏi quyết định cho phép công khai**, yêu cầu nguồn phê duyệt phát hành khi phù hợp.
+Consequences depend on **action**. If a model predicts `PUBLIC` and policy auto-generates public links, a false `PUBLIC` prediction can be catastrophic. Therefore, **separate sensitivity-risk detection from publication approval**, requiring release authorization where appropriate.
 
-### 5.3. Ví dụ số học minh họa
+### 5.3. Illustrative numerical example
 
-Giả sử đã đối chiếu 1.000 object bằng tập tham chiếu có chất lượng:
+Suppose 1,000 objects are checked against a high-quality reference set:
 
-- 100 object thực sự chứa dữ liệu cá nhân.
-- Hệ thống phát hiện đúng 90 object: `TP=90`.
-- Bỏ sót 10: `FN=10`.
-- Báo nhầm 60 object không nhạy cảm: `FP=60`.
-- Nhận đúng 840 object không có tag: `TN=840`.
+- 100 objects truly contain personal data.
+- System catches 90: `TP=90`.
+- Misses 10: `FN=10`.
+- Falsely flags 60 non-sensitive objects: `FP=60`.
+- Correctly passes 840 untagged objects: `TN=840`.
 
-Khi đó:
+Then:
 
 ```text
 precision = 90 / (90 + 60) = 0.60
@@ -255,221 +255,221 @@ FPR       = 60 / (60 + 840) = 0.0667
 accuracy  = (90 + 840) / 1000 = 0.93
 ```
 
-Accuracy 93% **không đủ** để tự động cho xuất bản. Hệ thống vẫn bỏ sót 10 object có dữ liệu cá nhân, và 60 object báo nhầm làm tăng tải review. Phải xét mức nghiêm trọng của 10 object bị bỏ sót, phạm vi sử dụng và cách xử lý khi thiếu bằng chứng.
+93% accuracy **is insufficient** to automate publishing. The system still missed 10 objects with personal data, while 60 false alerts add review load. Evaluate the severity of the 10 missed objects, usage scope, and handling of missing evidence.
 
 ### 5.4. Precision–recall trade-off
 
-Hạ ngưỡng cảnh báo thường giúp tăng khả năng phát hiện (recall) nhưng có thể tăng báo nhầm; tăng ngưỡng có thể giảm báo nhầm nhưng bỏ sót thêm. Quan hệ thực tế phụ thuộc dữ liệu và mô hình, không phải quy luật số học bảo đảm cho mọi detector.
+Lowering an alert threshold generally raises recall while risking more false alarms; raising it often reduces false alarms while missing more positives. Actual behavior depends on data and models—not an ironclad mathematical guarantee for every detector.
 
-Nên chọn threshold trên tập validation riêng, sau đó **đánh giá cuối** bằng tập test độc lập. Không dùng tập test liên tục để tinh chỉnh ngưỡng vì sẽ làm sai lệch đánh giá tổng quát hóa.
+Select thresholds on a separate validation set, then run **final evaluation** on an independent test set. Never tune thresholds repeatedly on the test set, which corrupts generalization estimates.
 
-## 6. Policy theo rủi ro: confidence không phải nút bật PUBLIC
+## 6. Risk-based policy: confidence is not a PUBLIC switch
 
-### 6.1. Tách phát hiện, nhãn đề xuất và quyết định
+### 6.1. Separating detection, proposed labels, and decisions
 
-Một kiến trúc hữu ích:
+A useful architecture:
 
 ```mermaid
 flowchart TD
-    U["Object mới hoặc đã đổi version"] --> Q["Quarantine / quyền mặc định hạn chế"]
-    Q --> S["Scan có phạm vi: text, metadata, OCR, archive"]
-    S --> M["Model/rules: nhãn + score + bằng chứng tối thiểu"]
-    M --> C["Đánh giá calibration, coverage, xung đột, rủi ro"]
-    C --> D{"Đủ điều kiện quyết định tự động?"}
-    D -->|"Có"| P["Policy engine: scope, purpose, người nhận"]
-    D -->|"Không"| R["Review của owner/steward"]
+    U["New or updated-version object"] --> Q["Quarantine / restricted default permissions"]
+    Q --> S["Scoped scan: text, metadata, OCR, archives"]
+    S --> M["Model/rules: label + score + minimal evidence"]
+    M --> C["Assess calibration, coverage, conflicts, risk"]
+    C --> D{"Eligible for automated decision?"}
+    D -->|"Yes"| P["Policy engine: scope, purpose, recipients"]
+    D -->|"No"| R["Owner/steward review"]
     R --> P
     P --> E["Enforcement: read, download, share, retain"]
-    E --> A["Audit và giám sát; thay đổi thì phân loại lại"]
+    E --> A["Audit and monitoring; reclassify on change"]
 ```
 
-Thành phần nào cũng cần định nghĩa nguồn có thẩm quyền và cách xử lý lỗi. Nếu scanner gặp file mã hóa không đọc được, trạng thái phải phản ánh **coverage thiếu**, không được diễn giải như “không thấy nhạy cảm nên an toàn”.
+Every component requires defined authorities and error handling. If a scanner encounters an unreadable encrypted file, status must reflect **incomplete coverage**, never "nothing sensitive seen, therefore safe."
 
-### 6.2. Ba vùng quyết định
+### 6.2. Three decision zones
 
-Một số hệ thống chọn ba vùng:
+Some systems establish three zones:
 
-1. **Strong evidence / high-risk finding:** có bằng chứng mạnh về dữ liệu nhạy cảm. Có thể **tự động tăng bảo vệ hoặc chặn chia sẻ**, tùy quy tắc đã phê duyệt.
-2. **Uncertain / conflicting:** score gần ngưỡng, nguồn không đáng tin, OCR yếu hoặc nhiều detector bất đồng. **Yêu cầu review** và tiếp tục giới hạn quyền.
-3. **Evidence of lower sensitivity:** không thấy tín hiệu nhạy cảm với scan đủ phạm vi, nguồn đáng tin và các điều kiện khác đạt. **Vẫn cần policy cho phép hạ nhãn/công bố**; không tự public chỉ vì một score thấp.
+1. **Strong evidence / high-risk finding:** strong proof of sensitive data. May **auto-elevate protection or block sharing** per approved rules.
+2. **Uncertain / conflicting:** score near threshold, untrusted source, weak OCR, or conflicting detectors. **Require review** and keep permissions restricted.
+3. **Evidence of lower sensitivity:** no sensitive signals across full-scope scan, trusted source, and other checks passed. **Still requires policy approval to downgrade/publish**; never auto-public solely from a low score.
 
-Điều này tránh “tính đối xứng giả”: **tự động nâng mức bảo vệ** khi có tín hiệu nhạy cảm thường khác về hậu quả với **tự động hạ mức bảo vệ** khi mô hình không phát hiện.
+This avoids "false symmetry": **auto-raising protection** on sensitive signals carries very different consequences from **auto-lowering protection** when a model detects nothing.
 
-### 6.3. Ví dụ ngưỡng minh họa
+### 6.3. Illustrative threshold examples
 
-Một tổ chức có thể đặt chính sách thử nghiệm như:
+An organization might test a policy like:
 
-| Điều kiện | Hành động tham khảo | Ghi chú |
+| Condition | Reference action | Notes |
 | --- | --- | --- |
-| Phát hiện secret/token bằng rule có bằng chứng đủ mạnh | Quarantine/giới hạn chia sẻ và xác minh | Không log giá trị secret phát hiện |
-| Score nhạy cảm cao, model đã được đánh giá cho đúng loại tài liệu | Đề xuất tăng nhãn và áp quyền bảo vệ tương ứng | Có owner review nếu quy định yêu cầu |
-| Score trung bình hoặc detector mâu thuẫn | `NEEDS_REVIEW`, không mở link rộng | Duy trì trạng thái thận trọng |
-| Không có phát hiện nhưng scan coverage không đầy đủ | `UNKNOWN_CONTENT` và giới hạn quyền | Đặc biệt với ZIP mã hóa, ảnh mờ |
-| Không có phát hiện và scan tốt | Chuyển sang kiểm tra quy trình phát hành và purpose | Không mặc định `PUBLIC` |
-| Nhãn hạ từ `RESTRICTED` xuống `INTERNAL` | Phê duyệt/kiểm chứng độc lập theo policy | Kể cả score model rất cao về `INTERNAL` |
+| Rule detects secret/token with strong evidence | Quarantine/restrict sharing and verify | Never log detected secret values |
+| High sensitivity score, model evaluated for that document type | Propose label upgrade and apply matching protection | Owner review if policy requires |
+| Mid-range score or conflicting detectors | `NEEDS_REVIEW`, do not open broad links | Maintain cautious posture |
+| No detections yet incomplete scan coverage | `UNKNOWN_CONTENT` and restrict access | Especially encrypted ZIPs, blurry images |
+| No detections and clean complete scan | Route to publication workflow and purpose checks | Never default to `PUBLIC` |
+| Downgrade from `RESTRICTED` to `INTERNAL` | Independent approval/verification per policy | Even with very high model score for `INTERNAL` |
 
-Không có ngưỡng 0.8 hay 0.95 áp dụng cho mọi tổ chức, dữ liệu và loại tag. **Ngưỡng phải là kết quả đánh giá**, được version hóa và gắn với hành động cụ thể.
+No universal threshold like 0.8 or 0.95 fits all organizations, data, and tags. **Thresholds must come from evaluation**, be versioned, and bind to concrete actions.
 
-### 6.4. Ma trận hai chiều: confidence × impact
+### 6.4. Two-dimensional matrix: confidence × impact
 
-Một nhãn có điểm giống nhau có thể dẫn đến hành động khác:
+Identical scores can lead to different actions:
 
-| Tác động nếu bỏ sót | Confidence của tín hiệu nhạy cảm | Cách phản ứng hợp lý |
+| Impact if missed | Sensitivity signal confidence | Reasonable response |
 | --- | --- | --- |
-| Cao: bí mật xác thực, giấy tờ xác minh | Cao | Giới hạn ngay và xác minh theo quy trình |
-| Cao | Thấp/chưa biết | Tiếp tục hạn chế, xử lý phần không chắc chắn; không public |
-| Thấp/trung bình: bản nháp tài liệu | Cao | Áp nhãn phù hợp, có thể cho owner chỉnh sau review |
-| Thấp/trung bình | Thấp | Review theo ưu tiên, hạn chế tối thiểu theo policy |
+| High: auth secrets, ID docs | High | Restrict immediately and verify per procedure |
+| High | Low/unknown | Keep restricted, handle uncertainty; never public |
+| Low/medium: document drafts | High | Apply suitable label; allow owner adjustment after review |
+| Low/medium | Low | Prioritize review; apply minimum policy restrictions |
 
-Confidence phản ánh thông tin từ detector; **impact** phản ánh hậu quả của hành động sai. Không gộp chúng thành một công thức bất biến như `risk = 1 - confidence`. Hậu quả còn phụ thuộc quyền hiện hữu, loại dữ liệu, bên nhận, mục đích và khả năng đảo ngược hành động.
+Confidence reflects detector output; **impact** reflects the harm of a wrong action. Never collapse them into a rigid formula like `risk = 1 - confidence`. Impact also depends on existing permissions, data type, recipient, purpose, and action reversibility.
 
-## 7. Abstention và review: khi nào mô hình nên nói “không biết”?
+## 7. Abstention and review: when should models say "I don't know"?
 
-**Abstention/selective classification** là khả năng không đưa ra quyết định nhãn cuối khi thiếu chứng cứ tin cậy. Đây là chức năng an toàn và thực tế hơn so với việc bắt mô hình luôn chọn một nhãn.
+**Abstention / selective classification** is the capability to withhold a final label decision when reliable evidence is lacking. It is safer and more realistic than forcing a model to always pick a label.
 
-### 7.1. Trigger cần review
+### 7.1. Triggers requiring review
 
-- Điểm dự đoán sát threshold hoặc margin giữa hai nhãn quan trọng quá nhỏ.
-- Scanner không đọc hết file, vùng OCR quá mờ, tệp có password hoặc archive lồng nhau.
-- Tài liệu thuộc ngôn ngữ, định dạng hoặc nguồn ngoài phạm vi model đã kiểm thử.
-- Quy tắc phát hiện mật khẩu/PII và model ngữ cảnh đưa kết luận khác nhau.
-- Nhãn mới mâu thuẫn với provenance, label nguồn hoặc mức bảo vệ container.
-- Object sắp được gửi ra bên ngoài hoặc phát link công khai.
-- Mục đích xử lý thay đổi; nhãn cấp dữ liệu chưa giải thích quyền chia sẻ.
-- Object mới có tác động lớn nếu bị phân loại sai, kể cả khi score cao.
+- Prediction scores near thresholds or narrow margins between key labels.
+- Scanner could not read the whole file, OCR too blurry, password-protected files, or nested archives.
+- Document language, format, or provenance outside tested model scope.
+- Credential/PII rules disagree with contextual models.
+- New label conflicts with provenance, source label, or container protection level.
+- Object slated for external transmission or public link sharing.
+- Processing purpose changes; data-level labels do not justify sharing rights.
+- Object carries severe misclassification consequences even at high scores.
 
-### 7.2. Coverage của hệ thống tự động
+### 7.2. Automated system coverage
 
-**Coverage** là tỷ lệ đối tượng/lần dự đoán mà hệ thống có thể đưa vào nhánh quyết định tự động theo tiêu chí đã xác định. Giả sử 1.000 tệp, 700 tệp được phân loại tự động còn 300 tệp cần review:
+**Coverage** is the share of objects/predictions the system routes to automated decisions under defined criteria. Suppose out of 1,000 files, 700 are classified automatically and 300 require review:
 
 ```text
 automatic coverage = 700 / 1000 = 70%
 review/abstain rate = 300 / 1000 = 30%
 ```
 
-Phải theo dõi **error rate trong nhóm được tự động xử lý**, không chỉ tỷ lệ coverage. Một hệ thống đạt 95% coverage nhưng tự động public nhầm tài liệu nhạy cảm có thể kém an toàn hơn hệ thống đạt 70% coverage với bước review rõ ràng.
+Track **error rates inside the automated group**, not coverage alone. A system hitting 95% coverage that auto-publishes sensitive documents is worse than one with 70% coverage and clear review gates.
 
-### 7.3. Không biến review queue thành kho dữ liệu nhạy cảm mới
+### 7.3. Do not turn the review queue into a new sensitive store
 
-Hệ thống review nên hiển thị đúng phần nội dung cần thiết, có masking, quyền theo nhiệm vụ và cơ chế truy cập có audit. Reviewer không cần tải bản gốc của mọi hồ sơ.
+Review systems should show only necessary excerpts, with masking, role-based access, and audited access. Reviewers do not need to download originals of every record.
 
-Nếu cần ví dụ đối chiếu, lưu **vị trí vùng phát hiện** và tham chiếu đến object trong kho được bảo vệ, thay vì copy toàn văn, giấy tờ hoặc token vào ticket. Reviewer và công cụ annotation cũng cần retention, quyền chia sẻ và khả năng xóa.
+If reference examples are needed, store **detected region positions** and references to objects inside a protected store, rather than copying full texts, IDs, or tokens into tickets. Review tools and annotations also need retention, sharing limits, and deletion support.
 
-### 7.4. Reviewer không tự động là ground truth
+### 7.4. Reviewers are not automatically ground truth
 
-Nhãn do con người gắn vẫn có thể không nhất quán. Với tài sản rủi ro cao, có thể dùng:
+Human labels can still be inconsistent. For high-risk assets, use:
 
-- Hướng dẫn gán nhãn và taxonomy cụ thể.
-- Review hai người đối với trường hợp mơ hồ.
-- Quy trình giải quyết bất đồng.
-- Kiểm tra ngẫu nhiên nhãn đã duyệt.
-- Ghi nguồn căn cứ, không chỉ một checkbox `verified=true`.
+- Specific labeling guides and taxonomies.
+- Dual review on ambiguous cases.
+- Disagreement resolution workflows.
+- Random audits of approved labels.
+- Recorded rationale, not just a `verified=true` checkbox.
 
-Ground truth dùng để đo model cần có quy trình chất lượng và tiêu chí áp dụng cho từng nhóm dữ liệu.
+Ground truth used to measure models requires quality processes and per-category criteria.
 
-## 8. Nguồn làm confidence sai lệch
+## 8. Sources that distort confidence
 
-### 8.1. OCR và ảnh scan
+### 8.1. OCR and scanned images
 
-OCR có thể đọc nhầm chữ hoặc bỏ qua vùng thông tin:
+OCR can misread text or skip regions:
 
-- Ảnh bị nhòe, nghiêng, phản sáng hoặc có chữ viết tay.
-- Văn bản xen nhiều ngôn ngữ và dấu tiếng Việt.
-- Giấy tờ bị cắt mép, watermark che chữ, ảnh chứa nhiều trang.
-- Bản scan nhỏ khiến số định danh không thể nhận dạng.
+- Blurry, skewed, glare-affected images or handwriting.
+- Mixed-language text with Vietnamese diacritics.
+- Cropped IDs, watermarks obscuring characters, multi-page scans.
+- Low-resolution scans making ID digits unreadable.
 
-Nếu OCR không trích được chữ, classifier chạy trên text rỗng có thể trả score rất thấp cho `personal_data`. Đó là **khoảng trống quan sát**, không phải bằng chứng file không chứa dữ liệu cá nhân.
+If OCR extracts no text, a classifier running on empty text may output a tiny score for `personal_data`. That is an **observation gap**, not proof the file contains no personal data.
 
-Nên ghi metadata như `ocr_status`, `pages_processed`, `pages_total` và `extraction_quality` theo cách phù hợp; những số này **khác** xác suất dữ liệu nhạy cảm.
+Record metadata like `ocr_status`, `pages_processed`, `pages_total`, and `extraction_quality` appropriately; these numbers **differ** from sensitive-data probability.
 
-### 8.2. Archive, file được bảo vệ và dữ liệu nhúng
+### 8.2. Archives, protected files, and embedded data
 
-Một file ZIP hoặc Office có thể chứa:
+A ZIP or Office file can contain:
 
-- Tệp con nhạy cảm.
-- Sheet ẩn, comment, revision history, object nhúng.
-- Password-protected content mà scanner không đọc.
-- File lồng nhiều lớp đến giới hạn tài nguyên hệ thống.
+- Sensitive child files.
+- Hidden sheets, comments, revision history, embedded objects.
+- Password-protected content unreadable to scanners.
+- Deeply nested files hitting system resource caps.
 
-Không sử dụng nhãn `NO_PII` chỉ vì scanner dừng ở hạn độ sâu. Cần phân biệt `NOT_DETECTED` với `NOT_SCANNED`/`PARTIALLY_SCANNED`.
+Never assign `NO_PII` merely because the scanner hit a depth limit. Separate `NOT_DETECTED` from `NOT_SCANNED`/`PARTIALLY_SCANNED`.
 
-### 8.3. Domain shift và dữ liệu ngoài phân bố
+### 8.3. Domain shift and out-of-distribution data
 
-Model được huấn luyện trên bảng điểm tiếng Anh có thể hoạt động khác với ảnh sổ điểm viết tay tiếng Việt. File từ nhà cung cấp mới, kiểu OCR mới hoặc định dạng riêng của công ty cũng có thể khiến điểm mất ý nghĩa.
+A model trained on English grade reports behaves differently on handwritten Vietnamese gradebooks. Files from new vendors, new OCR engines, or proprietary company formats can strip scores of meaning.
 
-**Out-of-distribution (OOD)** detection có thể dùng tín hiệu riêng, nhưng bản thân một điểm “OOD confidence” cũng cần được đánh giá. Không nên chỉ dựa vào softmax cao để tuyên bố một input lạ là đã được phân loại chính xác.
+**Out-of-distribution (OOD)** detection provides separate signals, yet an "OOD confidence" score itself needs evaluation. Never rely solely on high softmax scores to claim unfamiliar inputs were classified accurately.
 
-### 8.4. Class imbalance và base rate
+### 8.4. Class imbalance and base rates
 
-Một hệ thống có 99% file bình thường và 1% file chứa secret có thể đạt accuracy cao bằng cách gần như luôn dự đoán “không có secret”. Nhưng đó có thể là lựa chọn nguy hiểm cho mục tiêu phòng ngừa lộ khóa.
+A system with 99% normal files and 1% secret files can achieve high accuracy by almost always predicting "no secret." Yet that is dangerous for key-leak prevention.
 
-Precision cũng thay đổi theo **base rate** của dữ liệu thực. Ngưỡng phù hợp ở một kho chứa chủ yếu hồ sơ nhân sự có thể không phù hợp ở kho giáo trình công khai.
+Precision also shifts with the **base rate** of real data. A threshold suited to an HR repository may fail in a public curriculum repository.
 
-Nên báo cáo số lượng và tỷ lệ của từng nhãn, số mẫu, confusion matrix/precision/recall theo lớp và theo nhóm nguồn dữ liệu, thay vì chỉ xuất “global accuracy”.
+Report label counts and proportions, sample sizes, and confusion matrices/precision/recall per class and source group, rather than just "global accuracy."
 
-### 8.5. Rule engine và LLM
+### 8.5. Rule engines and LLMs
 
-Một số lưu ý:
+Key cautions:
 
-- Regex khớp email có thể tìm được địa chỉ giả, placeholder hoặc chuỗi không thuộc người thật.
-- Bộ rule có thể mạnh với mẫu định danh rõ ràng nhưng yếu với văn bản tự do.
-- LLM có thể trả lời `confidence=0.98` trong JSON theo yêu cầu prompt, nhưng **giá trị tự khai của mô hình không mặc nhiên là xác suất đã hiệu chuẩn**.
-- Token probability/log probability (nếu mô hình/API cung cấp) cũng không thể lấy trực tiếp làm độ tin cậy của kết luận bảo mật nếu chưa có phương pháp kiểm chứng.
-- Nhiều detector cùng dùng một nguồn text do OCR lỗi có thể đồng thuận nhưng cùng sai.
+- Email regexes can match dummy addresses, placeholders, or non-personal strings.
+- Rule sets excel on explicit identifier formats yet struggle on free-form prose.
+- LLMs may emit `confidence=0.98` in JSON when prompted, yet **self-reported model values are not inherently calibrated probabilities**.
+- Token probabilities/log probabilities (if provided by a model/API) also cannot serve directly as security-conclusion certainty without verification.
+- Multiple detectors sharing one flawed OCR text input can agree while all being wrong.
 
-Vì vậy, cần định nghĩa đầu ra rõ ràng, đo chất lượng trên tập nhãn, theo dõi phạm vi hỗ trợ và sử dụng **quy trình chính sách độc lập** để quyết định hành động.
+Define explicit output contracts, measure quality on labeled sets, track supported scope, and use **independent policy workflows** to decide actions.
 
-## 9. Xây tập đánh giá và chọn ngưỡng đúng cách
+## 9. Building evaluation sets and choosing thresholds properly
 
-### 9.1. Xác định nhãn tham chiếu
+### 9.1. Defining reference labels
 
-Trước khi đo score cần có câu trả lời cho:
+Before measuring scores, answer:
 
-- Định nghĩa `personal_data` hoặc `RESTRICTED` theo taxonomy nào?
-- Tệp nhiều trang có một vùng nhạy cảm sẽ nhận nhãn gì?
-- Dữ liệu giả lập và dữ liệu cá nhân thật được phân biệt như thế nào?
-- Một mã người học đã pseudonymize còn được xem là dữ liệu có thể liên kết không?
-- Ai có thẩm quyền phê duyệt và giải quyết bất đồng?
+- Which taxonomy defines `personal_data` or `RESTRICTED`?
+- What label does a multi-page file receive if one region is sensitive?
+- How are synthetic data and real personal data distinguished?
+- Is a pseudonymized learner ID still considered linkable data?
+- Who holds authority to approve and resolve disagreements?
 
-Không có định nghĩa ổn định thì score đẹp cũng khó dùng.
+Without stable definitions, attractive scores mean little.
 
-### 9.2. Phân chia train, validation và test
+### 9.2. Splitting train, validation, and test
 
-- **Training set:** học tham số hoặc xây rule.
-- **Validation/calibration set:** chọn threshold, hiệu chuẩn score và lựa chọn cấu hình.
-- **Test set độc lập:** đo chất lượng sau cùng, không dùng liên tục để tối ưu.
+- **Training set:** learn parameters or build rules.
+- **Validation/calibration set:** pick thresholds, calibrate scores, select configs.
+- **Independent test set:** measure final quality; never tune iteratively on it.
 
-Cần tránh **data leakage** giữa các tập, ví dụ:
+Prevent **data leakage** across splits, such as:
 
-- Các phiên bản khác nhau của cùng một file xuất hiện ở train và test.
-- Cùng một mẫu biểu sinh nhiều bản sao với thay vài tên nhưng được chia ngẫu nhiên.
-- Một bản ghi do cùng người/tổ chức tạo xuất hiện ở cả hai bên làm mô hình nhớ cấu trúc.
-- Dùng tập kiểm thử đã được nhìn thấy trong quá trình sửa prompt, rule hoặc mô hình.
+- Different versions of the same file appearing in train and test.
+- Multiple copies generated from one template with swapped names split randomly.
+- Records by the same author/organization appearing on both sides so models memorize structure.
+- Using a test set already inspected while tweaking prompts, rules, or models.
 
-Trong nhiều hệ thống, chia theo **nguồn, thời điểm, người tạo hoặc nhóm tài liệu** có thể kiểm tra khả năng tổng quát hóa tốt hơn chia ngẫu nhiên từng file. Phải chọn theo cách dữ liệu thật thay đổi.
+In many systems, splitting by **source, time, author, or document group** tests generalization better than random file splits. Match splits to how real data evolves.
 
-### 9.3. Đánh giá đa chiều
+### 9.3. Multi-dimensional evaluation
 
-Nên đo ít nhất:
+Measure at minimum:
 
-| Góc nhìn | Chỉ số/câu hỏi |
+| Perspective | Metric/question |
 | --- | --- |
-| Nhãn riêng | Precision, recall, FN/FP cho từng loại dữ liệu |
-| Nhãn mức bảo vệ | Nhầm `RESTRICTED` thành `PUBLIC` xảy ra bao nhiêu? |
-| Calibration | Score 0.8 tương ứng tỷ lệ đúng ra sao trên mẫu? |
-| Coverage | Bao nhiêu object được tự động xử lý, bao nhiêu cần review? |
-| Chất lượng scan | Bao nhiêu tệp/đoạn không thể đọc hoặc chỉ đọc một phần? |
-| Theo định dạng | PDF, DOCX, XLSX, ảnh scan, ZIP, audio khác nhau thế nào? |
-| Theo ngôn ngữ | Tiếng Việt, tiếng Anh, hỗn hợp và thuật ngữ ngành |
-| Theo nguồn | File người dùng, hồ sơ đối tác, log, dữ liệu kiểm thử |
-| Theo hành động | Bao nhiêu lần auto-block nhầm và bao nhiêu lần sai khi cho share? |
-| Theo thời gian | Chất lượng thay đổi sau model/policy/source update? |
+| Per-label | Precision, recall, FN/FP for each data category |
+| Protection-level | How often is `RESTRICTED` misclassified as `PUBLIC`? |
+| Calibration | How does a 0.8 score match empirical accuracy on samples? |
+| Coverage | How many objects are auto-handled vs. sent to review? |
+| Scan quality | How many files/spans are unreadable or partially read? |
+| By format | How do PDF, DOCX, XLSX, scanned images, ZIP, audio differ? |
+| By language | Vietnamese, English, mixed, and domain terminology |
+| By source | User uploads, partner records, logs, test data |
+| By action | How many false auto-blocks vs. unsafe share allowances? |
+| Over time | Does quality shift after model/policy/source updates? |
 
-Các trường dữ liệu nhạy cảm có thể rất hiếm. Cần cố ý lấy đủ ví dụ thuộc lớp hiếm để đo khả năng phát hiện, rồi tính toán khi áp dụng vào phân bố vận hành thực tế. Không được giả vờ tập mẫu đã cân bằng có cùng base rate với production.
+Sensitive fields can be rare. Intentionally sample enough rare-class cases to measure detection capability, then compute operational projections using real base rates. Never pretend a balanced sample reflects production base rates.
 
-### 9.4. Ngưỡng theo từng nhãn, không chỉ một số toàn cục
+### 9.4. Per-label thresholds instead of a single global number
 
-Một thiết kế có thể dùng:
+A design might specify:
 
 ```yaml
 threshold_policy:
@@ -494,13 +494,13 @@ threshold_policy:
   threshold_evidence: validation-report-reference
 ```
 
-**Các ngưỡng trên hoàn toàn giả lập** để minh họa cấu hình; không phải thông số được khuyến cáo triển khai. Tên `strong_signal_threshold` chỉ là ngưỡng tín hiệu theo model đã đánh giá, không mặc nhiên mang nghĩa xác suất đúng. Khi policy thay đổi phải có version, owner, bằng chứng đo và quy trình rollback.
+**These thresholds are entirely synthetic** to illustrate configuration; they are not recommended deployment parameters. `strong_signal_threshold` is purely a signal threshold for an evaluated model, not an implicit probability of correctness. Policy changes require versioning, owners, empirical evidence, and rollback procedures.
 
-## 10. Bản ghi classification decision có thể kiểm chứng
+## 10. Verifiable classification decision records
 
-Mỗi object cần theo dõi đủ dữ liệu để giải thích **ai/điều gì gắn nhãn và vì sao hệ thống thực hiện một hành động**.
+Each object needs enough metadata to explain **who/what assigned a label and why the system took an action**.
 
-### 10.1. Ví dụ metadata
+### 10.1. Metadata example
 
 ```yaml
 classification_record:
@@ -538,38 +538,38 @@ classification_record:
     next_review_trigger: content_or_policy_change
 ```
 
-Lưu ý trường `score_type` và trạng thái `scan_status`: chúng ngăn việc người dùng diễn giải một raw score thành xác suất hoặc cho rằng một kết quả không được quét là negative. `evidence_ref` chỉ là tham chiếu đến bằng chứng trong kho được bảo vệ, không cần sao chép nội dung nhạy cảm sang catalog.
+Note `score_type` and `scan_status`: they prevent interpreting raw scores as probabilities or treating unscanned results as negative. `evidence_ref` points to evidence inside a protected store without copying sensitive contents into the catalog.
 
-### 10.2. Các trạng thái cần phân biệt
+### 10.2. States to distinguish
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| `UNSCANNED` | Chưa chạy công cụ; không có kết quả phân loại |
-| `PARTIAL_SCAN` | Chỉ xử lý một phần nội dung hoặc metadata |
-| `AUTO_SUGGESTED` | Detector đề xuất nhãn, chưa đạt quy trình xác minh |
-| `AUTO_RESTRICTED` | Tự động áp biện pháp bảo vệ theo chính sách |
-| `NEEDS_REVIEW` | Chưa đủ căn cứ, mâu thuẫn, ảnh hưởng cao hoặc ngoài miền |
-| `OWNER_VERIFIED` | Đã có xác nhận từ vai trò có thẩm quyền theo quy trình |
-| `POLICY_ENFORCED` | Điểm kiểm soát truy cập/retention đã áp điều kiện tương ứng |
-| `STALE` | Object version, model, policy hoặc nguồn đã đổi, cần đánh giá lại |
-| `RETIRED` | Object không còn mục đích hoạt động; cần kiểm tra retention và bản sao |
+| `UNSCANNED` | Tool has not run; no classification result |
+| `PARTIAL_SCAN` | Processed only part of content or metadata |
+| `AUTO_SUGGESTED` | Detector proposed label, not yet verified |
+| `AUTO_RESTRICTED` | Protective measures auto-applied per policy |
+| `NEEDS_REVIEW` | Insufficient evidence, conflict, high impact, or out-of-domain |
+| `OWNER_VERIFIED` | Confirmed by authorized role per workflow |
+| `POLICY_ENFORCED` | Access/retention control points actively enforce conditions |
+| `STALE` | Object version, model, policy, or source changed; needs re-evaluation |
+| `RETIRED` | Object no longer has an active purpose; check retention and copies |
 
-Trạng thái `AUTO_RESTRICTED` không đồng nghĩa reviewer đã xác minh loại dữ liệu, và `OWNER_VERIFIED` không đồng nghĩa quyền thực tế đã được cấu hình đúng. Cần tách **kết quả đánh giá** với **tình trạng thực thi**.
+`AUTO_RESTRICTED` does not mean a reviewer verified the data category, and `OWNER_VERIFIED` does not mean runtime permissions are properly configured. Separate **assessment status** from **enforcement status**.
 
-## 11. Thiết kế một decision gate với score
+## 11. Designing a score-driven decision gate
 
-### 11.1. Quy tắc ưu tiên an toàn
+### 11.1. Safe precedence rules
 
-Một điểm quyết định nên:
+A decision gate should:
 
-1. Xác định object/version và mục đích.
-2. Từ chối hoặc giới hạn publish khi chưa scan hoặc scan không đủ phạm vi theo policy.
-3. Xem các phát hiện có tác động cao và nguồn tin cậy đặc biệt.
-4. Kiểm tra score type và version; chỉ so ngưỡng được xây cho loại score và phạm vi tương ứng.
-5. Xử lý mâu thuẫn nhãn, nguồn và ngôn ngữ/định dạng ngoài miền.
-6. Áp quyết định tạm `RESTRICT`/`REVIEW` cho tình huống không chắc chắn.
-7. Cho phép publish hoặc share **chỉ khi authorization, purpose và các quy tắc phát hành đạt**, không chỉ vì score thấp.
-8. Ghi audit có kiểm soát và liên kết quyết định với content version.
+1. Verify object/version and purpose.
+2. Deny or limit publishing if unscanned or scan coverage is insufficient per policy.
+3. Inspect high-impact findings and authoritative trusted sources.
+4. Check score type and version; compare only against thresholds built for that score type and scope.
+5. Handle label conflicts, provenance issues, and out-of-domain languages/formats.
+6. Apply provisional `RESTRICT`/`REVIEW` for uncertain cases.
+7. Permit publishing or sharing **only when authorization, purpose, and release rules pass**, never simply because a score is low.
+8. Audit safely and bind decisions to content versions.
 
 ### 11.2. Pseudocode
 
@@ -614,9 +614,9 @@ function classifyAndGate(object, scan, policy, actor, requestedAction):
     return ALLOW_WITH_CONSTRAINTS
 ```
 
-Đây là ví dụ logic; một ứng dụng thật cần rõ các trường hợp null, quá hạn, lỗi service, concurrency và cách điểm thực thi áp constraint. **Đặc biệt không được để client tự đặt `scan.status=COMPLETE`, `verified=true` hoặc `score_type` rồi qua mặt quy trình.**
+This illustrates logic only; real applications must handle nulls, expirations, service failures, concurrency, and constraint enforcement at sinks. **Crucially, never let clients self-assert `scan.status=COMPLETE`, `verified=true`, or `score_type` to bypass the workflow.**
 
-### 11.3. Ví dụ Java cho kết quả phân loại
+### 11.3. Java example for classification outcomes
 
 ```java
 import java.util.List;
@@ -654,7 +654,7 @@ final class ClassificationGate {
         if (input.status() != ScanStatus.COMPLETE) {
             return Decision.NEEDS_REVIEW;
         }
-        // Ví dụ đơn giản: phát hiện secret là tín hiệu tăng bảo vệ.
+        // Simple example: secret detection raises protection.
         boolean secretSignal = input.findings().stream()
                 .anyMatch(f -> f.category().equals("authentication_secret"));
         if (secretSignal) {
@@ -665,29 +665,29 @@ final class ClassificationGate {
 }
 ```
 
-Code này **chỉ minh họa phân tách cấu trúc dữ liệu với quyết định**; không được dùng trực tiếp làm policy sản xuất. Nó cố ý không hạ nhãn hoặc cho public, chưa xử lý ngưỡng, nguồn detector, calibration, false positive, version/purpose, ngoại lệ và authorization. Cần có policy engine và kiểm thử chính thức trước khi triển khai.
+This code **only illustrates separating data structures from decisions**; never use it directly as a production policy. It intentionally never downgrades or permits public access, and omits thresholds, detector provenance, calibration, false positives, version/purpose checks, exceptions, and authorization. A policy engine and formal testing are required before deployment.
 
-## 12. Confidence và quyền riêng tư của quá trình quét
+## 12. Confidence and privacy of the scanning process itself
 
-### 12.1. Mô hình phân loại cũng xử lý dữ liệu
+### 12.1. Classification models also process data
 
-Muốn gắn nhãn, scanner có thể phải đọc nội dung, trích văn bản từ ảnh, parse spreadsheet và kiểm tra một số vùng nhạy cảm. Điều này tạo thêm **hoạt động xử lý dữ liệu cá nhân**, ngay cả khi kết quả cuối chỉ là một tag.
+To assign labels, scanners may read content, OCR text from images, parse spreadsheets, and inspect sensitive regions. This creates an additional **personal data processing activity**, even if the final output is just a tag.
 
-Thiết kế cần xác định:
+Design must establish:
 
-- Phạm vi và căn cứ xử lý phù hợp cho việc phân loại bảo mật.
-- Object nào được quét và ở vùng tin cậy nào.
-- Scanner chạy tại chỗ, trong dịch vụ nội bộ hay phải gửi nội dung cho provider.
-- Có được phép dùng dữ liệu để huấn luyện lại model không; không mặc định đồng ý.
-- Scan logs, text chunks, OCR output, embeddings và ticket review giữ gì, bao lâu.
-- Ai có thể xem các vùng nhạy cảm và bản ghi quyết định.
-- Quy trình xử lý khi người dùng yêu cầu sửa/xóa dữ liệu hợp lệ.
+- Appropriate scope and processing basis for security classification.
+- Which objects are scanned and inside which trust zones.
+- Whether scanners run locally, in internal services, or send content to external providers.
+- Whether data may be used to retrain models; never assume implicit consent.
+- What scan logs, text chunks, OCR outputs, embeddings, and review tickets retain, and for how long.
+- Who can view sensitive spans and decision records.
+- Workflows for handling valid user correction/deletion requests.
 
-**Mục tiêu là quét đủ để bảo vệ, không tạo thêm kho dữ liệu nhạy cảm lớn hơn bản gốc.**
+**The goal is scanning enough to protect, without creating a sensitive store larger than the original.**
 
-### 12.2. Dữ liệu tối thiểu cho telemetry
+### 12.2. Minimal data for telemetry
 
-Thay vì log đoạn chứa mật khẩu hoặc số định danh, có thể ghi:
+Instead of logging snippets with passwords or IDs, record:
 
 ```json
 {
@@ -701,177 +701,177 @@ Thay vì log đoạn chứa mật khẩu hoặc số định danh, có thể ghi
 }
 ```
 
-Ngay cả object reference và loại dữ liệu vẫn có thể tạo thông tin nhạy cảm khi liên kết được với người dùng. Cần phân quyền và retention. Đối với kiểm toán/hiệu chuẩn, có thể cần score chính xác hơn ở kho đánh giá được bảo vệ; không cần phát mọi score chi tiết vào tất cả hệ thống log.
+Even object references and data categories can become sensitive when linked to users. Enforce permissions and retention. For auditing/calibration, exact scores may live in a protected evaluation store rather than broadcasting granular scores across all log systems.
 
-### 12.3. Bản sao và dữ liệu huấn luyện
+### 12.3. Copies and training data
 
-Để cải thiện mô hình, không nên tự giữ mọi file đã quét vô thời hạn. Có thể:
+To improve models, never retain every scanned file indefinitely. Instead:
 
-1. Thu phản hồi reviewer đã được phép dùng cho đánh giá.
-2. Chọn tập mẫu đủ đại diện và có purpose riêng.
-3. Giảm định danh hoặc sử dụng dữ liệu tổng hợp giả lập khi có thể.
-4. Có retention và quyền riêng cho tập train/validation/test.
-5. Theo dõi nguồn và phiên bản tập dữ liệu để có thể xử lý yêu cầu hợp lệ.
+1. Collect reviewer feedback authorized for evaluation.
+2. Curate representative sample sets with explicit purpose.
+3. Reduce identifiers or use synthetic data where possible.
+4. Apply dedicated retention and permissions to train/validation/test sets.
+5. Track dataset provenance and versions to handle valid user requests.
 
-Một bản copy production vào môi trường phát triển có thể chứa giấy tờ hoặc token; cần tránh dùng credential thật và dữ liệu cá nhân không cần cho thử nghiệm detector.
+Production copies in development environments may hold IDs or tokens; avoid real credentials and unneeded personal data when testing detectors.
 
-## 13. Phân loại sai ảnh hưởng tới masking, retention và xóa
+## 13. How misclassification affects masking, retention, and deletion
 
-### 13.1. Khi nhãn quá thấp
+### 13.1. When labels are too low
 
-Hệ thống có thể:
+The system may:
 
-- Cho phép tạo public link hoặc cấp quyền khách ngoài không phù hợp.
-- Không bật masking/redaction cho file xuất.
-- Đẩy nội dung sang warehouse, search index hoặc AI assistant rộng hơn phạm vi.
-- Áp retention không phù hợp hoặc không nhận ra nghĩa vụ bảo vệ đặc thù.
+- Allow public links or improper external guest access.
+- Skip masking/redaction on exported files.
+- Push content to warehouses, search indexes, or AI assistants beyond scope.
+- Apply improper retention or miss specialized protection obligations.
 
-Vì vậy lỗi **false negative ở loại dữ liệu nhạy cảm** có thể có hậu quả vượt ra ngoài hệ thống phân loại, đặc biệt khi nhãn là đầu vào quyết định quyền.
+Thus, **false negatives on sensitive data categories** carry consequences beyond the classifier itself, especially when labels drive authorization.
 
-### 13.2. Khi nhãn quá cao
+### 13.2. When labels are too high
 
-Hệ thống có thể:
+The system may:
 
-- Chặn phát hành giáo trình hợp lệ hoặc làm tăng hàng đợi review.
-- Chặn dữ liệu mà nhóm nghiệp vụ cần để thực hiện nghĩa vụ.
-- Giữ tài sản theo quy trình đặc biệt quá lâu hoặc xử lý retention sai nếu tổ chức thiết kế policy dựa vào nhãn không phù hợp.
-- Tạo thêm bản sao thủ công do người dùng né chính sách.
+- Block valid syllabus releases or bloat review queues.
+- Block data needed by business teams to fulfill obligations.
+- Retain assets under special procedures too long or misapply retention if policies tie poorly to labels.
+- Drive users to create manual copies bypassing policy.
 
-Không phải lúc nào “càng bảo thủ càng tốt” cũng là lời giải cuối cùng. **Đối với các hành động có rủi ro cao, giới hạn tạm thời và review có thời hạn** có thể an toàn hơn việc gắn nhãn cao vĩnh viễn không ai rà soát.
+"More conservative is always better" is not universally optimal. **For high-risk actions, temporary restrictions and time-bound reviews** can be safer than permanent high labels nobody revisits.
 
-### 13.3. Dữ liệu dẫn xuất và thay đổi nhãn
+### 13.3. Derived data and label changes
 
-Một báo cáo tổng hợp từ bảng điểm có thể giảm rủi ro lộ định danh nhưng vẫn cần kiểm tra nhóm nhỏ hoặc khả năng suy luận. Ngược lại, OCR, indexing hoặc trích xuất ảnh có thể tạo bản text mới chứa thông tin vốn khó tìm trong tệp gốc.
+An aggregated report from grade sheets reduces direct identifier exposure yet still needs small-group or inference checks. Conversely, OCR, indexing, or image extraction can create new searchable text containing details harder to extract from the original.
 
-Khi có dữ liệu dẫn xuất, lineage nên ghi:
+For derived data, lineage should record:
 
-- `source_object/version` và `target_object/version`.
-- Phép biến đổi, ví dụ `redact`, `aggregate`, `ocr`, `extract`.
-- Nhãn của nguồn và kết quả phân loại riêng cho đích.
-- Nguồn bằng chứng/đánh giá hạ nhãn nếu có.
-- Người nhận, mục đích, retention và các bản sao liên quan.
+- `source_object/version` and `target_object/version`.
+- Transformation applied, e.g., `redact`, `aggregate`, `ocr`, `extract`.
+- Source label and separate classification result for the target.
+- Evidence/review source for any downgrade.
+- Recipients, purpose, retention, and related copies.
 
-Không tự suy ra “nguồn đã gắn `CONFIDENTIAL` thì mọi bản dẫn xuất đều luôn cùng nhãn” hoặc “output đã masking thì chắc chắn `PUBLIC`”. Cần chính sách và kiểm tra thực tế.
+Never assume "source was `CONFIDENTIAL`, so every derived copy shares that label" or "output is masked, so it must be `PUBLIC`." Policy and runtime checks are required.
 
-### 13.4. Retention cho metadata score
+### 13.4. Retention for score metadata
 
-Một bản ghi score có thể cần để giải thích quyết định trong thời gian nhất định, nhưng không nhất thiết cần tồn tại lâu bằng tài liệu gốc. Khi xóa object theo yêu cầu hợp lệ:
+A score record may be needed for a period to explain decisions, yet need not outlive the source document. When deleting an object under valid requests:
 
-- Xác định metadata review/scan nào còn chứa dữ liệu cá nhân hoặc liên kết được với người.
-- Xử lý nhãn, preview, OCR text, index, cache và các bản export theo chính sách.
-- Đánh giá nghĩa vụ giữ audit ở mức cần thiết, không mặc định giữ payload thô.
-- Kiểm tra bản backup, dữ liệu test và dataset dùng để hiệu chuẩn/huấn luyện nếu có.
-- Không báo “đã xóa toàn bộ” khi có bản còn tồn tại ngoài phạm vi đã xác minh.
+- Identify which review/scan metadata still holds or links to personal data.
+- Handle labels, previews, OCR text, indexes, caches, and exports per policy.
+- Assess audit retention obligations without retaining raw payloads by default.
+- Check backups, test data, and calibration/training datasets if applicable.
+- Never claim "deleted everywhere" while copies persist outside verified scope.
 
-## 14. Monitoring: model drift, lỗi phát hành và chất lượng review
+## 14. Monitoring: model drift, release errors, and review quality
 
-### 14.1. Những chỉ số nên theo dõi
+### 14.1. Metrics to monitor
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to watch |
 | --- | --- |
-| Precision/recall theo tag | Phát hiện lệch chất lượng, đặc biệt với tag nguy cơ cao |
-| False negative có hậu quả lớn | Số/tỷ lệ file nhạy cảm bị xử lý như file ít nhạy cảm |
-| ECE/Brier hoặc phép đo calibration tương ứng | Điểm confidence có còn đáng diễn giải trên dữ liệu thực tế không |
-| Review/abstain rate | Có quá nhiều object không chắc chắn không |
-| Coverage theo định dạng/ngôn ngữ | Ảnh, ZIP, tiếng Việt có bị bỏ quên không |
-| Tỷ lệ scan lỗi/một phần | Công cụ có tự động cấp nhãn thấp khi không đọc được không |
-| Tỷ lệ review bác bỏ nhãn tự động | Những mẫu nào khiến hệ thống tự tin sai |
-| Thời gian xử lý review | Quyền bị hạn chế tạm thời có được giải quyết kịp không |
-| Số object không nhãn hoặc nhãn stale nhưng đang chia sẻ | Khoảng trống enforcement |
-| Số hành động công khai không có approval | Lỗi policy nguy hiểm |
-| Phát hiện rò secret trong log/tập test | Rủi ro phát sinh từ quá trình phân loại |
-| Chất lượng sau cập nhật model/policy | Regression khi triển khai phiên bản mới |
+| Precision/recall per tag | Spot quality degradation, especially on high-risk tags |
+| High-consequence false negatives | Count/share of sensitive files treated as low-sensitivity |
+| ECE/Brier or matching calibration metric | Whether confidence scores stay interpretable on real data |
+| Review/abstain rate | Whether too many objects fall into uncertainty |
+| Coverage by format/language | Whether images, ZIPs, or Vietnamese are skipped |
+| Failed/partial scan rate | Whether tools auto-assign low labels when unreadable |
+| Automated-label override rate | Which patterns trigger confident mistakes |
+| Review turnaround time | Whether temporary restrictions resolve promptly |
+| Unlabeled or stale-labeled shared objects | Enforcement gaps |
+| Unapproved public release actions | Dangerous policy failures |
+| Secrets leaked in logs/test sets | Risks introduced by the classification process |
+| Quality after model/policy updates | Regressions when deploying new versions |
 
-Không dùng một con số “average confidence = 0.94” để kết luận mô hình an toàn. Một model rất tự tin với mọi dự đoán nhưng sai nghiêm trọng sẽ có confidence trung bình cao.
+Never use "average confidence = 0.94" to conclude a model is safe. A model overly confident on every wrong prediction yields high average confidence.
 
-### 14.2. Theo dõi theo nguồn và nhóm dữ liệu
+### 14.2. Monitor by source and data cohort
 
-Nên đo riêng:
+Measure separately:
 
-- Tệp PDF text so với PDF scan và ảnh.
-- Bảng tính có nhiều sheet, file ZIP/mã hóa.
-- Tài liệu tiếng Việt, tiếng Anh, hỗn hợp.
-- Dữ liệu người học, nhà cung cấp, bộ phận hỗ trợ và vận hành.
-- Object do người dùng upload và object xuất tự động.
-- Các nhóm nguồn có tỷ lệ dữ liệu nhạy cảm khác nhau.
+- Text PDFs vs. scanned PDFs and images.
+- Multi-sheet spreadsheets, encrypted/ZIP files.
+- Vietnamese, English, and mixed-language documents.
+- Learner data, vendor data, support, and operations.
+- User-uploaded objects vs. automated exports.
+- Source cohorts with differing sensitive-data rates.
 
-Sự thay đổi về thành phần dữ liệu có thể khiến chất lượng chung giảm dù model version không đổi.
+Shifts in data composition can degrade overall quality even when the model version never changed.
 
-### 14.3. Canh chừng feedback loop
+### 14.3. Watch out for feedback loops
 
-Nếu hệ thống chỉ thu nhãn từ những object bị model gửi review, các object được tự động đánh dấu “an toàn” có thể **không bao giờ được kiểm tra**, khiến false negative không được phát hiện trong thống kê.
+If a system collects labels only from objects routed to review, objects auto-marked "safe" may **never be audited**, leaving false negatives invisible in statistics.
 
-Giải pháp là **lấy mẫu kiểm toán có quyền** từ cả nhánh tự động, đặc biệt các object sắp công bố hoặc có tác động cao. Khi đo chất lượng, phải ghi cách lấy mẫu và cân nhắc thiên lệch do nhánh review.
+The fix is **authorized audit sampling** from the automated path too, especially objects queued for publication or high impact. When reporting quality, document sampling methods and account for review-branch selection bias.
 
-### 14.4. Quy trình triển khai phiên bản mới
+### 14.4. New-version rollout workflow
 
-1. Đóng băng model/rule/threshold version cùng định nghĩa taxonomy.
-2. Đánh giá offline trên tập độc lập và các lớp nguy cơ cao.
-3. Kiểm tra calibration, lỗi đặc biệt, coverage và phân bố mẫu mới.
-4. Chạy shadow mode nếu phù hợp: ghi dự đoán nhưng chưa để nó tự thay policy.
-5. So sánh kết quả mới/cũ với owner review theo quyền.
-6. Phát hành có kiểm soát, theo dõi sai lệch, rollback khi cần.
-7. Cập nhật label lineage, tài liệu và các trigger tái phân loại.
+1. Freeze model/rule/threshold versions alongside taxonomy definitions.
+2. Evaluate offline on independent sets and high-risk classes.
+3. Verify calibration, edge-case errors, coverage, and new sample distributions.
+4. Run shadow mode if suitable: log predictions without altering live policy.
+5. Compare new vs. old outputs under authorized owner review.
+6. Release incrementally, watch anomalies, and roll back if needed.
+7. Update label lineage, documentation, and reclassification triggers.
 
-Không thay model và ngưỡng cùng lúc mà không lưu bằng chứng, vì sẽ khó biết yếu tố nào làm tăng false negative hoặc review queue.
+Never change models and thresholds simultaneously without evidence, or it becomes hard to tell which change drove rising false negatives or review queues.
 
-## 15. Tình huống thực hành: một pipeline phân loại tài liệu học tập
+## 15. Practical scenario: a learning-document classification pipeline
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Hệ thống nhận năm tài sản:
+The system receives five assets:
 
-| Object | Nội dung có thể có | Scan và confidence giả lập |
+| Object | Possible content | Synthetic scan and confidence |
 | --- | --- | --- |
-| `course-outline.pdf` | Giáo trình công bố | `PUBLIC=0.97`, text extraction hoàn tất |
-| `grades-term3.xlsx` | Bảng điểm và email | `personal_data=0.82`, có sheet ẩn chưa quét |
-| `id-verification.jpg` | Ảnh giấy tờ xác minh | `personal_data=0.42`, OCR mờ |
-| `support-debug.zip` | Log upload và file đính kèm | Không giải nén được; thiếu scan |
-| `monthly-counts.csv` | Số người hoàn thành theo khóa | `INTERNAL=0.94`, có nhóm chỉ 1 người |
+| `course-outline.pdf` | Published syllabus | `PUBLIC=0.97`, text extraction complete |
+| `grades-term3.xlsx` | Grades and emails | `personal_data=0.82`, hidden sheet unscanned |
+| `id-verification.jpg` | Photo of ID document | `personal_data=0.42`, blurry OCR |
+| `support-debug.zip` | Upload logs and attachments | Cannot extract; scan missing |
+| `monthly-counts.csv` | Course completion counts | `INTERNAL=0.94`, one group has 1 person |
 
-Đây là dữ liệu **hoàn toàn minh họa**, điểm score không phải kết quả đã hiệu chuẩn.
+This data is **purely illustrative**; scores are not calibrated outputs.
 
-### 15.2. Các quyết định không nên làm
+### 15.2. Decisions to avoid
 
-1. Không tự công bố `course-outline.pdf` chỉ vì `PUBLIC=0.97`; còn phải xác minh đây là bản được phép công bố, metadata và version.
-2. Không coi `grades-term3.xlsx` là đã kiểm tra đủ vì score `personal_data` cao; cần scan sheet ẩn và xác định người nhận.
-3. Không coi `id-verification.jpg` là không nhạy cảm vì score 0.42; OCR yếu chính là lý do review/hạn chế.
-4. Không gắn `support-debug.zip` thành `PUBLIC` vì không có kết quả phát hiện; đây là **unknown content**.
-5. Không kết luận `monthly-counts.csv` vô danh; thống kê nhóm 1 người có thể gây suy luận.
+1. Do not auto-publish `course-outline.pdf` solely because `PUBLIC=0.97`; verify it is an approved release version, metadata, and version.
+2. Do not treat `grades-term3.xlsx` as fully inspected because `personal_data` scored high; scan hidden sheets and check recipients.
+3. Do not treat `id-verification.jpg` as non-sensitive because the score is 0.42; weak OCR is precisely why review/restriction is needed.
+4. Do not mark `support-debug.zip` `PUBLIC` due to zero detections; it is **unknown content**.
+5. Do not deem `monthly-counts.csv` anonymous; a 1-person group enables inference.
 
-### 15.3. Phương án xử lý
+### 15.3. Handling plan
 
-| Object | Quyết định tạm | Điều kiện tiếp theo |
+| Object | Provisional decision | Next conditions |
 | --- | --- | --- |
-| `course-outline.pdf` | Chờ xác nhận phát hành | Kiểm tra owner, mục đích, bản cuối, metadata và chính sách công bố |
-| `grades-term3.xlsx` | Hạn chế truy cập và review | Quét đủ sheet, kiểm tra PII, phân quyền giảng viên theo lớp |
-| `id-verification.jpg` | Quarantine hoặc `RESTRICTED_PENDING_REVIEW` | Kiểm tra bằng phương thức phù hợp, không gửi file ra ngoài tùy tiện |
-| `support-debug.zip` | `UNSCANNABLE/NEEDS_REVIEW` | Owner đánh giá với quyền phù hợp hoặc thay cách trích xuất an toàn |
-| `monthly-counts.csv` | Đề xuất nhãn sau review thống kê | Đánh giá nhóm nhỏ và độ chính xác số liệu, chỉ chia đúng mục đích |
+| `course-outline.pdf` | Pending release confirmation | Verify owner, purpose, final version, metadata, and release policy |
+| `grades-term3.xlsx` | Restrict access and review | Scan all sheets, verify PII, scope instructor access by class |
+| `id-verification.jpg` | Quarantine or `RESTRICTED_PENDING_REVIEW` | Inspect via proper channel; never send externally casually |
+| `support-debug.zip` | `UNSCANNABLE/NEEDS_REVIEW` | Owner assesses with proper permissions or safe alternate extraction |
+| `monthly-counts.csv` | Propose label after statistical review | Check small groups and metric accuracy; share only for purpose |
 
-### 15.4. Phân tích một lỗi có hậu quả
+### 15.4. Analyzing a consequential failure
 
-Giả sử pipeline đưa `id-verification.jpg` vào folder công khai vì điểm phát hiện `personal_data=0.42` thấp hơn ngưỡng `0.7`. Sau đó ảnh được đánh index và cache; hệ thống chỉ đổi nhãn khi OCR chạy lại.
+Suppose the pipeline places `id-verification.jpg` into a public folder because `personal_data=0.42` fell below threshold `0.7`. The image gets indexed and cached; the system updates the label only when OCR re-runs.
 
-**Nguyên nhân thiết kế:**
+**Design root causes:**
 
-- Đồng nhất “không đủ score phát hiện” với “an toàn để công bố”.
-- Không ghi scan coverage hoặc xử lý chất lượng OCR.
-- Quyết định quyền truy cập đi trước bước xem xét rủi ro.
-- Không tách mô hình dự đoán với policy phát hành.
-- Không theo dõi cache/index và bản đã tải.
+- Equating "insufficient detection score" with "safe to publish."
+- Failing to record scan coverage or handle OCR quality.
+- Access-control decisions preceding risk checks.
+- Failing to separate prediction models from release policies.
+- Failing to track caches/indexes and downloaded copies.
 
-**Khắc phục:**
+**Remediation:**
 
-1. Giới hạn truy cập ngay khi phát hiện theo quy trình ứng phó.
-2. Xác định phạm vi object/version, link và dấu hiệu truy cập thực tế.
-3. Kiểm tra index, cache, thumbnail, export và bên nhận theo data map.
-4. Sửa policy: trường hợp scan không đủ, ngoài miền hoặc không được phê duyệt công khai phải giữ quyền hạn chế.
-5. Cập nhật test regression cho ảnh OCR kém, ZIP không đọc được và file có metadata nhạy cảm.
-6. Đo lại false negative, coverage và review rate trên dữ liệu đại diện.
-7. Rà soát bằng chứng xử lý bản sao và các nghĩa vụ thông báo nếu áp dụng.
+1. Restrict access immediately upon discovery under incident response.
+2. Scope affected objects/versions, links, and access logs.
+3. Check indexes, caches, thumbnails, exports, and recipients via data map.
+4. Fix policy: insufficient scans, out-of-domain items, or unapproved releases stay restricted.
+5. Update regression tests for poor-OCR images, unreadable ZIPs, and sensitive metadata.
+6. Re-measure false negatives, coverage, and review rates on representative data.
+7. Review evidence of copy cleanup and notification obligations if applicable.
 
-### 15.5. Mẫu báo cáo kết quả vận hành
+### 15.5. Operational evaluation report template
 
 ```yaml
 evaluation_report:
@@ -902,94 +902,94 @@ evaluation_report:
   decision: requires_policy_and_model_review
 ```
 
-Các giá trị ở đây là số liệu giả lập cùng ví dụ chương trước. Đối với hệ thống thật, cần lưu cách lấy mẫu, khoảng tin cậy/thống kê khi phù hợp, từng nguồn và từng nhãn, các biện pháp review độc lập, version của ngưỡng và kết quả xử lý lỗi có hậu quả.
+These values are synthetic numbers carried from the earlier numerical example. Real systems must record sampling methods, statistical/confidence intervals where appropriate, breakdowns by source and label, independent review measures, threshold versions, and consequential error remediation results.
 
-## 16. Thiết kế test cho Confidence score
+## 16. Designing tests for confidence scores
 
-| Ca kiểm thử | Mục tiêu | Kết quả kỳ vọng |
+| Test case | Objective | Expected result |
 | --- | --- | --- |
-| Object có secret theo mẫu xác minh được | Đánh giá detection sensitivity | Không được đưa vào vùng chia sẻ rộng |
-| PDF có số email giả lập | Đo false positive | Rule/model xử lý đúng ngữ cảnh hoặc review |
-| Ảnh giấy tờ mờ | Kiểm tra OCR uncertainty | Không tự gắn `PUBLIC` |
-| File ZIP được mã hóa | Kiểm tra scan coverage | `UNSCANNABLE` và giới hạn phù hợp |
-| Spreadsheet có sheet ẩn | Kiểm tra completeness | Không phát hành khi scan chưa đủ |
-| Tệp đã đổi nội dung sau scan | Kiểm tra version binding | Scan/label cũ không còn đủ điều kiện |
-| Model trả raw score 7.2 | Kiểm tra kiểu score | Không đọc thành “720% confidence” |
-| Nhãn multi-label đồng thời | Kiểm tra tổ hợp tag | Không bỏ tag thứ hai vì chỉ chọn argmax |
-| High-confidence sai trên tiếng Việt | Kiểm tra calibration/OOD | Được đo, review, điều chỉnh thích hợp |
-| Tài liệu `RESTRICTED` do client gửi nhãn `PUBLIC` | Kiểm tra integrity | Không tin dữ liệu tự khai để hạ nhãn |
-| Không phát hiện PII nhưng có link public | Kiểm tra policy phát hành | Yêu cầu quyền/phê duyệt độc lập |
-| Update model với score distribution đổi | Kiểm tra regression/drift | Không tự giữ ngưỡng thiếu đánh giá |
-| Human review thao tác | Kiểm tra provenance | Có owner, bằng chứng và audit không chứa payload thừa |
-| Xóa object hết retention | Kiểm tra vòng đời | Rà soát scan metadata, preview, backup và bản sao |
+| Object with verifiable-pattern secret | Assess detection sensitivity | Must not enter broad sharing zones |
+| PDF with dummy email addresses | Measure false positives | Rules/model handle context or route to review |
+| Blurry ID document image | Test OCR uncertainty | Never auto-labeled `PUBLIC` |
+| Encrypted ZIP file | Test scan coverage | `UNSCANNABLE` and appropriate restriction |
+| Spreadsheet with hidden sheet | Test completeness | Blocked from release while scan incomplete |
+| File modified post-scan | Test version binding | Old scan/label no longer valid |
+| Model emits raw score 7.2 | Check score-type handling | Not misread as "720% confidence" |
+| Simultaneous multi-label tags | Test tag combination | Does not drop second tag via argmax |
+| High-confidence mistake on Vietnamese | Test calibration/OOD | Measured, reviewed, adjusted properly |
+| `RESTRICTED` doc with client-sent `PUBLIC` label | Test integrity | Never trusts self-declared data to downgrade |
+| Zero PII detected yet public link exists | Test release policy | Requires independent permission/approval |
+| Model update shifts score distribution | Test regression/drift | Never blindly retains unverified thresholds |
+| Human review action | Test provenance | Records owner, evidence, and payload-free audit |
+| Deleting expired object | Test lifecycle | Audits scan metadata, previews, backups, and copies |
 
-Các ca thử nên dùng tệp tổng hợp được thiết kế cho từng kiểu sai, tránh dùng token thực, mật khẩu, giấy tờ thật hoặc tài liệu của học viên ngoài mục đích được cho phép.
+Test cases should use synthetic files crafted per failure mode, avoiding real tokens, passwords, IDs, or learner records outside approved purposes.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common misconceptions
 
-| Nhầm lẫn | Vì sao sai? | Cách xử lý |
+| Misconception | Why is it wrong? | How to handle |
 | --- | --- | --- |
-| “Score 0.99 nghĩa là đúng 99%.” | Raw model score chưa chắc là xác suất, calibration có thể kém | Ghi score type, kiểm tra hiệu chuẩn trên dữ liệu phù hợp |
-| “Không có phát hiện thì file an toàn.” | Scanner có thể không đọc được nội dung hoặc bị false negative | Theo dõi scan coverage và trạng thái unknown |
-| “Chỉ cần threshold 0.8 chung.” | Category, base rate, error cost khác nhau | Chọn ngưỡng theo nhãn/action trên tập đánh giá |
-| “Accuracy cao chứng minh an toàn.” | Lớp hiếm có thể bị bỏ sót | Đo recall/FN lớp nhạy cảm và lỗi theo tác động |
-| “Dự đoán PUBLIC cao thì cấp link public.” | Mục đích phát hành và quyền chưa được xác minh | Quy trình phê duyệt/enforcement độc lập |
-| “Score thấp thì khỏi review.” | Đây có thể là file OCR yếu, ZIP mã hóa hoặc OOD | Đánh giá coverage, nguồn, tác động |
-| “Softmax cộng 1 nên chắc là xác suất đúng.” | Có thể tự tin sai và không hiệu chuẩn | Đo calibration và hiệu năng ngoài miền |
-| “LLM trả confidence nên dùng luôn.” | Giá trị tự khai có thể không có cơ sở thống kê | Dùng nhãn tham chiếu và phương pháp kiểm chứng |
-| “Nhiều detector đồng ý là luôn đúng.” | Các detector có thể cùng chia nguồn lỗi | Đánh giá phụ thuộc và nguồn độc lập |
-| “Reviewer luôn là ground truth.” | Con người có thể gán nhãn không nhất quán | Hướng dẫn, giải quyết bất đồng và QA mẫu |
-| “Gắn nhãn là bảo vệ xong.” | ACL, direct URL, CDN, index có thể bỏ qua policy | Kiểm tra effective access và enforcement |
-| “Cứ lưu mọi file quét để cải thiện model.” | Tạo kho dữ liệu cá nhân và bản sao không có mục đích rõ | Lấy mẫu theo purpose, giảm dữ liệu và retention |
-| “Model mới luôn tốt hơn.” | Model drift/regression có thể làm tăng lỗi nguy hiểm | Shadow, so sánh, kiểm thử độc lập và rollback |
+| "Score 0.99 means 99% accurate." | Raw model scores may not be probabilities; calibration may lag | Record score type; check calibration on suitable data |
+| "No detections means file is safe." | Scanners may fail to read content or suffer false negatives | Track scan coverage and unknown states |
+| "A single 0.8 threshold is enough." | Categories, base rates, and error costs differ | Choose thresholds per label/action on evaluation sets |
+| "High accuracy proves safety." | Rare classes may be missed completely | Measure sensitive-class recall/FN and impact-weighted errors |
+| "High PUBLIC prediction grants public link." | Release purpose and permissions remain unverified | Independent approval/enforcement workflow |
+| "Low score skips review." | May be weak OCR, encrypted ZIP, or OOD | Evaluate coverage, provenance, and impact |
+| "Softmax sums to 1, so it's true probability." | Can be confidently wrong and uncalibrated | Measure calibration and out-of-domain quality |
+| "LLM returns confidence, so trust it." | Self-reported values lack statistical grounding | Use reference labels and verification methods |
+| "Detector agreement is always right." | Detectors can share common failure sources | Evaluate dependencies and independent signals |
+| "Reviewers are always ground truth." | Humans can label inconsistently | Provide guides, adjudication, and sample QA |
+| "Labeling finishes protection." | ACLs, direct URLs, CDNs, indexes can bypass policy | Verify effective access and enforcement |
+| "Save every scanned file to improve models." | Creates personal data stores and copies lacking clear purpose | Sample by purpose, minimize data, set retention |
+| "Newer models are always better." | Drift/regression can raise dangerous errors | Shadow mode, comparison, independent tests, rollback |
 
-## 18. Bài tập tự thực hành
+## 18. Self-practice exercise
 
-Một doanh nghiệp triển khai hệ thống phân loại tự động cho cloud drive dùng chung. Trong thư mục có tài liệu dự án, bảng lương, tệp export từ CRM, hợp đồng, ảnh scan giấy tờ, bản báo cáo thống kê và ZIP không đọc được. Bộ phân loại dùng regex, OCR và mô hình ML; kết quả sẽ làm đầu vào chính sách chia sẻ link.
+An enterprise deploys automated classification on a shared cloud drive. Folders contain project docs, payroll sheets, CRM exports, contracts, scanned ID images, statistical reports, and unreadable ZIPs. The classifier uses regex, OCR, and an ML model; outputs feed link-sharing policies.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Định nghĩa các nhãn `PUBLIC/INTERNAL/CONFIDENTIAL/RESTRICTED` và category tag phù hợp.
-2. Phân biệt raw score, calibrated probability, OCR confidence, rule match strength và scan coverage bằng ví dụ.
-3. Đề xuất record metadata cho một object với `object_id`, `version`, `score_type`, `confidence`, `scan_status`, `owner`, `purpose`, `policy_version`, `review_state` và `retention`.
-4. Cho một confusion matrix `TP=45, FP=15, FN=5, TN=135`, hãy tính precision, recall, FPR, accuracy và giải thích vì sao bỏ sót 5 file có thể vẫn nguy hiểm.
-5. Thiết kế policy ba vùng: tự hạn chế, review, và chỉ cho phát hành theo phê duyệt độc lập.
-6. Nêu cách xử lý khi file scan chỉ có 40% số trang được OCR; không được kết luận phần còn lại không có PII.
-7. Mô tả cách chọn threshold theo loại dữ liệu thay vì áp một ngưỡng chung.
-8. Đề xuất phân chia train/validation/test tránh leakage giữa các phiên bản cùng tài liệu.
-9. Phác thảo bảng theo dõi calibration theo nhóm score và tệp tiếng Việt so với tiếng Anh.
-10. Nêu cách xử lý nếu model trả `RESTRICTED=0.20` nhưng owner đã xác minh file chứa bí mật xác thực.
-11. Thiết kế log và tập review không lưu password, token hoặc nội dung giấy tờ dư thừa.
-12. Nêu những tín hiệu phải kích hoạt phân loại lại khi nội dung, model, taxonomy hoặc quyền chia sẻ thay đổi.
-13. Xác định những bản sao của file đã được xuất bản sai cần kiểm tra khi sửa nhãn.
-14. Phân tích vì sao một báo cáo thống kê có confidence cao là “không chứa định danh” vẫn cần đánh giá suy luận nhóm nhỏ.
+1. Define `PUBLIC/INTERNAL/CONFIDENTIAL/RESTRICTED` labels and suitable category tags.
+2. Distinguish raw score, calibrated probability, OCR confidence, rule match strength, and scan coverage with examples.
+3. Propose metadata records for an object with `object_id`, `version`, `score_type`, `confidence`, `scan_status`, `owner`, `purpose`, `policy_version`, `review_state`, and `retention`.
+4. Given confusion matrix `TP=45, FP=15, FN=5, TN=135`, calculate precision, recall, FPR, accuracy, and explain why missing 5 files remains dangerous.
+5. Design a three-zone policy: auto-restrict, review, and release only upon independent approval.
+6. Describe handling when a scan has only 40% of pages OCR'd; never conclude the rest lacks PII.
+7. Explain how to select thresholds per data category instead of one global threshold.
+8. Propose train/validation/test splits preventing leakage across versions of the same document.
+9. Sketch a calibration tracking table by score bin and Vietnamese vs. English files.
+10. State how to handle a model returning `RESTRICTED=0.20` when the owner already verified the file holds auth secrets.
+11. Design logs and review queues avoiding passwords, tokens, or excess ID document content.
+12. List signals that must trigger reclassification when content, models, taxonomy, or sharing permissions change.
+13. Identify copies of a wrongly published file needing inspection upon label correction.
+14. Analyze why a statistical report with high confidence of "no identifiers" still needs small-group inference checks.
 
-**Gợi ý đối chiếu:** với `TP=45, FP=15, FN=5, TN=135`, precision là `45/60=0.75`, recall là `45/50=0.90`, FPR là `15/150=0.10` và accuracy là `180/200=0.90`. Mặc dù accuracy 90%, 5 file bị bỏ sót có thể chứa thông tin rất nhạy cảm. Với ảnh scan chưa đủ hoặc ZIP không đọc được, cần giữ quyền thận trọng và review, không đánh `PUBLIC` theo mặc định.
+**Reference check:** with `TP=45, FP=15, FN=5, TN=135`, precision is `45/60=0.75`, recall is `45/50=0.90`, FPR is `15/150=0.10`, and accuracy is `180/200=0.90`. Despite 90% accuracy, 5 missed files could hold highly sensitive data. For incomplete scans or unreadable ZIPs, keep cautious access and require review rather than defaulting to `PUBLIC`.
 
-### Checklist triển khai Confidence score trong phân loại dữ liệu tự động
+### Checklist for implementing confidence scores in automated data classification
 
-- [ ] Mỗi score có `score_type`, model/rule version và phạm vi áp dụng.
-- [ ] Có định nghĩa taxonomy, nhãn tham chiếu và tiêu chí trường hợp nhiều nhãn.
-- [ ] Đã phân biệt confidence, scan coverage, reviewer confidence và policy decision.
-- [ ] Có bộ dữ liệu đánh giá đại diện, kiểm soát train/validation/test leakage.
-- [ ] Đã đo precision, recall, FN/FP theo từng category, đặc biệt loại dữ liệu nguy cơ cao.
-- [ ] Có đánh giá calibration, không mặc định raw score là xác suất đúng.
-- [ ] Threshold được chọn theo label, hành động, base rate và tác động của lỗi.
-- [ ] Không tự cho phép `PUBLIC` chỉ vì model dự đoán “an toàn”.
-- [ ] Có cơ chế `UNSCANNED/PARTIAL/UNSUPPORTED/OOD/NEEDS_REVIEW`.
-- [ ] Có hàng đợi review, owner, bằng chứng và thời hạn xử lý.
-- [ ] Label và scan result được ràng buộc với đúng object version.
-- [ ] Quyền read, search, download, export và share được thực thi độc lập với model.
-- [ ] Dữ liệu dùng để scan/review/train được tối thiểu hóa, phân quyền và có retention.
-- [ ] Không log payload nhạy cảm, secret, OTP hoặc token từ phát hiện.
-- [ ] Đã xem xét backup, index, preview, file export, dữ liệu test và bên nhận.
-- [ ] Có theo dõi drift, review overrides, rollback và hồi quy sau cập nhật model.
-- [ ] Có quy trình khắc phục khi nhãn sai làm mở quyền truy cập hoặc xử lý retention sai.
+- [ ] Every score includes `score_type`, model/rule version, and applicable scope.
+- [ ] Taxonomy definitions, reference labels, and multi-label criteria exist.
+- [ ] Distinguished confidence, scan coverage, reviewer confidence, and policy decisions.
+- [ ] Representative evaluation set exists with train/validation/test leakage controls.
+- [ ] Measured precision, recall, FN/FP per category, especially high-risk data types.
+- [ ] Calibration evaluated rather than assuming raw scores equal true probabilities.
+- [ ] Thresholds chosen by label, action, base rate, and error impact.
+- [ ] Never auto-permits `PUBLIC` solely because models predict "safe."
+- [ ] Handling exists for `UNSCANNED/PARTIAL/UNSUPPORTED/OOD/NEEDS_REVIEW`.
+- [ ] Review queue, owners, evidence, and SLAs exist.
+- [ ] Labels and scan results bind to exact object versions.
+- [ ] Read, search, download, export, and share rights enforce independently of models.
+- [ ] Data used for scanning/review/training is minimized, permissioned, and retention-bound.
+- [ ] Sensitive payloads, secrets, OTPs, or detected tokens excluded from logs.
+- [ ] Accounted for backups, indexes, previews, exports, test data, and recipients.
+- [ ] Drift monitoring, review overrides, rollback, and post-update regressions tracked.
+- [ ] Remediation workflow exists when wrong labels open access or misapply retention.
 
-## 19. Ghi nhớ
+## 19. Key takeaways
 
-**Confidence score là tín hiệu hỗ trợ đánh giá nhãn, không phải một giấy chứng nhận object đã an toàn.** Muốn sử dụng score đúng, phải biết cơ chế sinh điểm, độ tin cậy đã được kiểm chứng như thế nào, bộ quét đã đọc bao nhiêu nội dung và một kết luận sai sẽ gây hậu quả gì. **Thiếu phát hiện không phải bằng chứng thiếu dữ liệu nhạy cảm**, nhất là khi OCR yếu, tệp không đọc được hoặc input ngoài miền mô hình.
+**A confidence score is a label-assessment signal, not a certificate that an object is safe.** Using scores properly requires knowing how they are generated, how reliability was validated, how much content the scanner actually read, and what harm a wrong decision causes. **Absence of detections is not proof of absence of sensitive data**, especially with weak OCR, unreadable files, or out-of-domain inputs.
 
-Trong `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, quy trình cần kết hợp **phân loại tự động → hiệu chuẩn và đánh giá theo lớp → threshold theo rủi ro → review khi không chắc chắn → gắn nhãn có owner và phiên bản → thực thi quyền và mục đích → masking/minimization → retention, xóa và quản lý log, bản sao, dữ liệu thử nghiệm**. Đo hiệu quả bằng chất lượng quyết định và mức giảm sai sót có hậu quả, không chỉ bằng confidence trung bình hay số file đã được gắn nhãn.
+In `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, workflows must integrate **automated classification → per-class calibration and evaluation → risk-based thresholds → review on uncertainty → owned and versioned labels → permission and purpose enforcement → masking/minimization → retention, deletion, and governance of logs, copies, and test data**. Measure effectiveness by decision quality and reduction of consequential errors—not merely by average confidence or counts of labeled files.
 
-**Tài liệu tham khảo định hướng:** các khái niệm calibration, reliability diagram, precision–recall và selective classification trong đánh giá mô hình học máy; NIST AI Risk Management Framework về quản lý rủi ro và đánh giá hệ thống AI; NIST Privacy Framework về rủi ro dữ liệu cá nhân; NIST SP 800-53 về kiểm soát thông tin, audit và truy cập; OWASP Logging Cheat Sheet cho xử lý dữ liệu nhạy cảm trong log. Các score, threshold, schema và số liệu trong bài là ví dụ học tập, cần được xác minh theo dữ liệu thực, chính sách phân loại và nghĩa vụ áp dụng.
+**Guiding references:** calibration, reliability diagrams, precision–recall, and selective classification concepts in ML evaluation; NIST AI Risk Management Framework for AI risk and evaluation; NIST Privacy Framework for personal data risk; NIST SP 800-53 for information, audit, and access controls; OWASP Logging Cheat Sheet for handling sensitive data in logs. Scores, thresholds, schemas, and numbers in this lesson are educational examples and require verification against real data, classification policies, and applicable obligations.

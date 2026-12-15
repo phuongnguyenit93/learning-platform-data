@@ -1,64 +1,64 @@
-# Vendor monitoring: giám sát nhà cung cấp liên tục và xây dựng bằng chứng bảo đảm an toàn
+# Vendor monitoring: Continuous supplier oversight and building security assurance evidence
 
-## 1. Tình huống mở đầu: nhà cung cấp được duyệt năm ngoái có còn an toàn hôm nay?
+## 1. Opening scenario: is a vendor approved last year still secure today?
 
-Một nền tảng học tập Java/Spring Boot thuê các dịch vụ bên ngoài: identity provider (IdP) để đăng nhập, hệ thống gửi email, kho object storage trên cloud, dịch vụ xử lý tài liệu và công cụ phân tích mức độ tương tác. Khi ký hợp đồng, đội procurement đã thu được chứng chỉ ISO/IEC 27001, báo cáo SOC 2 của một số nhà cung cấp và bảng khảo sát bảo mật. Tất cả được đánh dấu `APPROVED`.
+A Java/Spring Boot learning platform engages external services: an identity provider (IdP) for login, an email delivery system, cloud object storage, a document processing service, and an engagement analytics tool. At contract signing, procurement gathered ISO/IEC 27001 certificates, SOC 2 reports for several vendors, and security questionnaires. Everything was marked `APPROVED`.
 
-Sáu tháng sau, dịch vụ xử lý tài liệu thay đổi nơi lưu trữ tạm sang một khu vực mới, dùng thêm một subcontractor; token API của integration chưa được rotate; một incident khiến webhook gửi lại các event cũ; báo cáo SOC 2 đã hết thời kỳ bao phủ. Dashboard nội bộ vẫn báo “Vendor security: green” vì lần đánh giá ban đầu thành công.
+Six months later, the document processing service moves temporary storage to a new region and adds a subcontractor; an integration API token has never been rotated; an incident causes webhooks to replay stale events; and a SOC 2 report's coverage window expires. The internal dashboard still shows "Vendor security: green" because initial onboarding passed.
 
-Điều này cho thấy **đánh giá nhà cung cấp trước khi ký hợp đồng không đủ để đảm bảo rủi ro trong suốt thời gian sử dụng**. Scope, dữ liệu, người vận hành, phụ thuộc, cấu hình, mức bảo vệ và mối đe dọa đều có thể thay đổi.
+This demonstrates that **pre-contract vendor vetting is insufficient to guarantee risk across the full usage lifecycle**. Scope, data, operators, dependencies, configurations, protections, and threats all change.
 
-**Vendor monitoring (giám sát nhà cung cấp)** là hoạt động có hệ thống, liên tục hoặc theo các sự kiện quan trọng để **theo dõi điều kiện rủi ro, tình trạng controls, chất lượng dịch vụ, nghĩa vụ hợp đồng, thay đổi phạm vi, incidents và khả năng phục hồi của các nhà cung cấp/bên thứ ba** mà tổ chức đang phụ thuộc, nhằm phát hiện sai lệch, yêu cầu hành động và duy trì mức assurance phù hợp.
+**Vendor monitoring** is the systematic, continuous or event-driven activity of **tracking risk conditions, control posture, service quality, contractual obligations, scope changes, incidents, and resilience of third-party vendors** an organization relies upon—to detect deviations, trigger action, and sustain appropriate assurance.
 
-Trong chương **Third-party assurance** thuộc module **SECURITY_SECURITY_ASSURANCE**, vendor monitoring không chỉ là một dashboard điểm số. Nó là chuỗi **risk → objective → requirement → vendor/customer control → evidence → evaluation → decision → remediation → revalidation**, giúp tổ chức đánh giá có căn cứ rằng các dịch vụ bên ngoài vẫn hỗ trợ mục tiêu bảo mật, quyền riêng tư và liên tục hoạt động của hệ thống.
+Within the **Third-party assurance** chapter of **SECURITY_SECURITY_ASSURANCE**, vendor monitoring is not merely a scorecard dashboard. It is the chain **risk → objective → requirement → vendor/customer control → evidence → evaluation → decision → remediation → revalidation**, giving the organization an evidence-based basis to verify that external services continue supporting security, privacy, and continuity objectives.
 
-### Mục tiêu học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **vendor due diligence, onboarding, continuous monitoring, reassessment, audit, incident response và offboarding**.
-2. Xây dựng inventory có owner, tier rủi ro, data flows, subcontractor/fourth-party dependency và hợp đồng liên quan.
-3. Lựa chọn yêu cầu giám sát theo **criticality, data sensitivity, access level, substitutability và concentration risk**.
-4. Thiết kế một **vendor monitoring plan** với claims, indicators, data sources, cadence, triggers và response thresholds.
-5. Đánh giá đúng giá trị và giới hạn của SOC 2, ISO/IEC 27001, questionnaire, penetration-test summary, SLA, status page và vendor attestations.
-6. Phân biệt evidence của vendor với **customer-specific configuration và effective security controls**.
-7. Theo dõi thay đổi liên quan IAM, APIs/webhooks, privacy, vulnerabilities, incident notifications, subprocessors, availability và supply chain.
-8. Xây scorecard/KRI có coverage, freshness, uncertainty, evidence provenance và risk decisions.
-9. Kiểm chứng kỹ thuật một integration Java/Spring Boot nhiều tenant trong môi trường được phép, gồm positive/negative tests và monitoring failures.
-10. Tạo findings, xử lý exceptions, escalation, exit/continuity plan và retest mà không nhầm “vendor gửi email xác nhận” với một security property đã được chứng minh.
+1. Distinguish **vendor due diligence, onboarding, continuous monitoring, reassessment, auditing, incident response, and offboarding**.
+2. Build an inventory with owners, risk tiers, data flows, subcontractor/fourth-party dependencies, and linked contracts.
+3. Tailor monitoring requirements to **criticality, data sensitivity, access levels, substitutability, and concentration risk**.
+4. Design a **vendor monitoring plan** specifying claims, indicators, data sources, cadences, triggers, and response thresholds.
+5. Evaluate the value and limits of SOC 2, ISO/IEC 27001, questionnaires, penetration-test summaries, SLAs, status pages, and vendor attestations.
+6. Separate vendor evidence from **customer-specific configurations and effective security controls**.
+7. Track changes across IAM, APIs/webhooks, privacy, vulnerabilities, incident notices, subprocessors, availability, and supply chain.
+8. Build scorecards/KRIs reflecting coverage, freshness, uncertainty, evidence provenance, and risk decisions.
+9. Technically validate a multi-tenant Java/Spring Boot integration in authorized environments, including positive/negative tests and monitoring failures.
+10. Manage findings, exceptions, escalations, exit/continuity plans, and retests without mistaking a vendor confirmation email for a proven security property.
 
-## 2. Những khái niệm và phạm vi cần phân biệt
+## 2. Concepts and boundaries to distinguish
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core question | Example |
 |---|---|---|
-| **Third party / vendor** | Ai cung cấp dịch vụ, sản phẩm hoặc xử lý dữ liệu cho tổ chức? | IdP SaaS, cloud provider, email API |
-| **Fourth party / subprocessor** | Ai là bên mà vendor phụ thuộc để cung cấp dịch vụ? | Dịch vụ lưu trữ của vendor gửi email |
-| **Vendor risk** | Rủi ro nào xuất phát từ quan hệ hoặc phụ thuộc vào vendor? | Rò dữ liệu học viên, mất khả năng đăng nhập |
-| **Vendor due diligence** | Trước khi sử dụng, vendor có đáp ứng tiêu chí ban đầu? | Review DPA, assurance reports và security architecture |
-| **Vendor monitoring** | Trong khi sử dụng, những điều kiện nào thay đổi hoặc không đạt? | SLA degradation, incident, subprocessor change |
-| **Vendor reassessment** | Có cần đánh giá lại khả năng đáp ứng và risk? | Tái xét hằng kỳ hoặc sau major change |
-| **Security assurance** | Có evidence đủ cho claim về mục tiêu bảo mật cụ thể? | API token restricted; webhook signature verified |
-| **Continuous monitoring** | Có theo dõi/đánh giá lại theo cadence và trigger phù hợp? | Feed health, advisory, contract expiry |
-| **Vendor audit** | Có hoạt động đánh giá chính thức theo quyền/thỏa thuận? | Xem báo cáo assurance, audit được cấp phép |
-| **Contractual compliance** | Vendor có thực hiện nghĩa vụ đã cam kết? | Incident notice, data deletion, SLA |
-| **Residual risk decision** | Rủi ro còn lại được xử lý/chấp nhận thế nào? | Waiver có owner và expiry |
-| **Exit/offboarding** | Có thể chấm dứt phụ thuộc và xử lý dữ liệu/quyền đúng không? | Thu hồi credentials, export và deletion evidence |
+| **Third party / vendor** | Who supplies a service, product, or processes data for the organization? | SaaS IdP, cloud provider, email API |
+| **Fourth party / subprocessor** | Whom does the vendor rely on to deliver the service? | Storage provider used by the email vendor |
+| **Vendor risk** | What risk stems from the vendor relationship or dependency? | Learner data leak, loss of login capability |
+| **Vendor due diligence** | Prior to use, does the vendor meet baseline criteria? | Reviewing DPA, assurance reports, and security architecture |
+| **Vendor monitoring** | During usage, what conditions changed or failed? | SLA degradation, incident, subprocessor change |
+| **Vendor reassessment** | Should compliance and risk be re-evaluated? | Periodic re-review or post-major-change review |
+| **Security assurance** | Is there sufficient evidence for a specific security claim? | API token scoped; webhook signature verified |
+| **Continuous monitoring** | Are cadence and triggers actively tracking posture? | Feed health, advisories, contract expiry |
+| **Vendor audit** | Is there a formal assessment under agreed rights? | Reviewing assurance reports, authorized audits |
+| **Contractual compliance** | Is the vendor fulfilling committed obligations? | Incident notices, data deletion, SLAs |
+| **Residual risk decision** | How is remaining risk handled/accepted? | Time-bound waiver with owner and expiry |
+| **Exit/offboarding** | Can dependencies end cleanly with data/access handled? | Revoked credentials, export and deletion evidence |
 
-### 2.1. Monitoring khác việc kiểm tra hợp đồng một lần
+### 2.1. Monitoring differs from one-time contract checks
 
-Một nhà cung cấp có thể hoàn toàn phù hợp ở thời điểm mua dịch vụ, rồi thay đổi kiến trúc, chuyển dữ liệu sang location khác, thay nhân sự vận hành hoặc phát sinh sự cố. Vì vậy cần **cả baseline ban đầu và sự kiện tái đánh giá**.
+A vendor may fit all criteria at procurement and later alter architecture, shift data locations, change operations staff, or suffer incidents. Both **initial baselines and reassessment triggers** are essential.
 
-### 2.2. Monitoring không tự động đồng nghĩa quét hệ thống vendor
+### 2.2. Monitoring does not automatically mean scanning vendor systems
 
-Theo dõi vendor nên dùng các nguồn được phép: báo cáo, API/status feed, thông báo sự cố, hợp đồng, kiểm chứng integration của chính mình và audit theo thỏa thuận. **Không chủ động scan, pentest, khai thác hoặc truy cập hạ tầng vendor ngoài quyền** chỉ vì tổ chức là khách hàng.
+Monitor vendors through authorized sources: reports, API/status feeds, incident notices, contracts, verification of your own integrations, and agreed audits. **Never proactively scan, pentest, exploit, or access vendor infrastructure without authorization** simply because you are a customer.
 
-### 2.3. “An toàn của vendor” không phải một Boolean
+### 2.3. "Vendor security" is not a boolean
 
-Một vendor có thể có chương trình bảo mật trưởng thành nhưng một integration của khách hàng vẫn sai cấu hình. Ngược lại điểm posture bên ngoài thấp chưa đủ chứng minh một vulnerability ảnh hưởng tới service đang dùng. Cần claim và evidence đúng **dịch vụ, phiên bản, dữ liệu, tenant/customer configuration và time window**.
+A vendor may run a mature security program while a customer integration remains misconfigured. Conversely, a low external posture score does not prove a flaw affects your specific service. Tailor claims and evidence to **service, version, data, tenant/customer configuration, and time window**.
 
-## 3. Vòng đời quản lý rủi ro nhà cung cấp
+## 3. Vendor risk management lifecycle
 
-Vendor monitoring nằm trong một vòng đời chứ không phải công việc tách biệt do procurement thực hiện.
+Vendor monitoring sits inside an end-to-end lifecycle rather than being an isolated procurement task.
 
 ```mermaid
 flowchart LR
@@ -67,7 +67,7 @@ flowchart LR
     CON --> ON["Secure onboarding + integration tests"]
     ON --> MON["Continuous monitoring + evidence"]
     MON --> DEC{"Risk/control status?"}
-    DEC -->|Đạt trong scope| MON
+    DEC -->|Met in scope| MON
     DEC -->|Change, gap, failure| RE["Reassess + remediate + retest"]
     RE --> MON
     MON --> REN["Renew / change / exit decision"]
@@ -75,48 +75,48 @@ flowchart LR
     REN -->|Exit| OFF["Revoke access + migrate + verify deletion"]
 ```
 
-### 3.1. Trước khi sử dụng
+### 3.1. Before use
 
-Xác định nhu cầu, dịch vụ thay thế, dữ liệu nào sẽ được gửi, quyền truy cập vendor cần, vendor có subcontractors nào và khả năng ứng phó khi vendor không khả dụng. Bắt đầu đánh giá risk/assurance trước khi integration đi vào production.
+Identify business need, alternative providers, data to transmit, privileges the vendor requires, vendor subprocessors, and contingency plans if the vendor becomes unavailable. Start risk/assurance reviews before production integration.
 
-### 3.2. Trong onboarding
+### 3.2. During onboarding
 
-Ký các thỏa thuận phù hợp, thiết lập technical controls (SSO, scoped API credentials, webhook verification, data protection), kiểm tra đường dữ liệu thật trong môi trường được phép, lập owner và nghĩa vụ thông báo.
+Execute appropriate agreements, configure technical controls (SSO, scoped API credentials, webhook verification, data protection), validate real data paths in authorized environments, and assign owners and notification duties.
 
-### 3.3. Trong vận hành
+### 3.3. During operations
 
-Theo dõi các chỉ số quan trọng, hạn của security evidence, SLA, incidents, changes, subprocessor notifications, vulnerabilities và độ hiệu lực integration. Mở findings khi evidence cho thấy vấn đề hoặc không đủ coverage.
+Track key metrics, evidence expiration, SLAs, incidents, changes, subprocessor notices, vulnerabilities, and integration effectiveness. Open findings whenever evidence reveals gaps or insufficient coverage.
 
-### 3.4. Khi có sự kiện quan trọng
+### 3.4. Upon significant events
 
-Reassessment cần xảy ra sau major contract/data-flow changes, vendor acquisition, severe incident, breach notification, material SLA degradation, change of subprocessor/location hoặc phát hiện quyền không cần thiết.
+Trigger reassessment after major contract/data-flow changes, vendor acquisitions, severe incidents, breach notices, material SLA degradation, subprocessor/location changes, or discovery of excessive privileges.
 
-### 3.5. Khi gia hạn hoặc chấm dứt
+### 3.5. At renewal or termination
 
-Quyết định renewal phải dựa trên **risk hiện tại và history thực hiện corrective actions**, không chỉ hồ sơ đã từng duyệt. Exit gồm chuyển dữ liệu, thu hồi quyền, xử lý bí mật, kiểm tra deletion/retention và duy trì continuity.
+Renewal decisions must rely on **current risk and remediation track record**, not just the original approval file. Exit covers data migration, access revocation, secret handling, deletion/retention checks, and continuity preservation.
 
-## 4. Vendor inventory: không thể giám sát thứ mình không biết đang dùng
+## 4. Vendor inventory: you cannot monitor what you do not know you use
 
-Một chương trình tốt cần **inventory có owner, nguồn và mức độ đầy đủ**. Nhà cung cấp có thể được đưa vào hệ thống qua procurement chính thức, đăng ký self-service, marketplace, extension, SDK, SaaS trial hoặc một developer tạo token API mà không báo procurement.
+An effective program needs an **inventory with owners, sources, and completeness tracking**. Vendors enter via formal procurement, self-service signups, marketplaces, extensions, SDKs, SaaS trials, or developers minting API tokens unannounced.
 
-### 4.1. Những trường quan trọng
+### 4.1. Key fields
 
-| Nhóm | Thuộc tính cần có |
+| Group | Required attributes |
 |---|---|
-| **Identity** | Vendor ID, pháp nhân/brand/dịch vụ, contact và contract ID |
+| **Identity** | Vendor ID, legal entity/brand/service, contacts, and contract ID |
 | **Business** | Business process, service owner, criticality, BIA dependency |
 | **Technical** | SaaS/API/SDK/managed service, integration endpoints, environment, region |
-| **Data** | Data categories, classification, direction, location, retention, tenant boundary |
+| **Data** | Data categories, classification, direction, location, retention, tenant boundaries |
 | **Access** | OAuth scopes, API keys, SSO trust, network/cloud access, service accounts |
-| **Subcontractors** | Fourth-party dependencies/subprocessors và service/dữ liệu liên quan |
-| **Controls** | Required security, privacy, continuity, monitoring và shared responsibilities |
-| **Evidence** | Report types, coverage periods, evidence references, findings, expiry |
-| **Contract** | SLA, security/DPA, notification duties, audit rights, change/exit terms |
-| **Operations** | Status feeds, escalation contacts, runbooks, alternatives, owner |
-| **Risk** | Tier, open findings, accepted risk, concentration và remediation |
+| **Subcontractors** | Fourth-party dependencies/subprocessors and linked services/data |
+| **Controls** | Required security, privacy, continuity, monitoring, and shared responsibilities |
+| **Evidence** | Report types, coverage periods, evidence references, findings, expirations |
+| **Contract** | SLA, security/DPA, notice duties, audit rights, change/exit terms |
+| **Operations** | Status feeds, escalation contacts, runbooks, alternatives, owners |
+| **Risk** | Tier, open findings, accepted risks, concentration, remediation |
 | **Lifecycle** | Onboarded, active, restricted, suspended, exiting, retired |
 
-### 4.2. Ví dụ record inventory (giả định)
+### 4.2. Example inventory record (fictional)
 
 ```yaml
 vendor_id: "VND-DOC-017"
@@ -152,67 +152,67 @@ risk:
   accepted_exceptions: []
 ```
 
-Mẫu dùng vendor giả định và placeholders. `example.invalid` là tên miền dành cho ví dụ, không phải endpoint hoạt động.
+This sample uses fictional vendors and placeholders. `example.invalid` is a reserved example domain, not a live endpoint.
 
-### 4.3. Xác định shadow IT và unknown vendors
+### 4.3. Identifying shadow IT and unknown vendors
 
-Có thể đối chiếu inventory với danh sách SaaS SSO applications, cloud marketplace purchases, egress domains, expense records, CI dependencies và developer-managed integrations **nếu được phép xử lý dữ liệu đó**. Không chỉ đếm số vendor được procurement cấp mã rồi suy ra danh mục đầy đủ.
+Reconcile the inventory against SaaS SSO app lists, cloud marketplace purchases, egress domains, expense records, CI dependencies, and developer-managed integrations **where authorized to process such data**. Never count procurement-registered vendors alone and assume full coverage.
 
-### 4.4. Owner không chỉ là người ký hợp đồng
+### 4.4. Owners are more than contract signatories
 
-Procurement theo dõi terms/renewal; security team đánh giá controls; application owner hiểu data path và integration; privacy team đánh giá nghĩa vụ dữ liệu; business owner quyết định mức chấp nhận gián đoạn. Mỗi vendor cần **business owner và technical/security contact rõ ràng**.
+Procurement tracks terms/renewals; security assesses controls; application owners understand data paths and integrations; privacy teams evaluate data duties; business owners decide outage tolerance. Each vendor needs **clear business and technical/security contacts**.
 
-## 5. Risk tiering: giám sát theo mức rủi ro, không giám sát mọi vendor giống nhau
+## 5. Risk tiering: monitor by risk, not identically across all vendors
 
-Một vendor chỉ cung cấp tài liệu marketing khác với IdP có thể ảnh hưởng tất cả lượt đăng nhập, hoặc một dịch vụ xử lý kết quả thi có quyền nhận dữ liệu cá nhân.
+A vendor supplying marketing assets differs sharply from an IdP governing all logins or an exam-grading service receiving personal data.
 
-### 5.1. Các chiều rủi ro
+### 5.1. Risk dimensions
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 |---|---|
-| **Data sensitivity** | Vendor xem/nhận/lưu dữ liệu cá nhân, đề thi, bảng điểm hoặc secrets không? |
-| **Access privilege** | Có quyền đọc/ghi/xóa, quản trị, giả mạo identity hoặc deploy không? |
-| **Business criticality** | Outage có ngừng kỳ thi hoặc nộp bài không? |
-| **Integration coupling** | Có dễ vô hiệu/thay thế vendor mà không làm hỏng workflow? |
-| **Exposure surface** | Vendor có inbound webhook, public API, SDK chạy trong service? |
-| **Data volume/retention** | Khối lượng và thời gian vendor giữ dữ liệu? |
-| **Jurisdiction/location** | Dữ liệu đi qua nơi nào, nghĩa vụ/hợp đồng áp dụng? |
-| **Subprocessor dependence** | Có bên thứ tư hoặc chuỗi cung ứng phức tạp? |
-| **Concentration risk** | Nhiều dịch vụ trọng yếu cùng phụ thuộc một provider? |
-| **Security maturity** | Evidence về chương trình controls và findings như thế nào? |
-| **Change velocity** | Thay đổi liên tục về tính năng, API, model, region hay ownership? |
-| **Exit difficulty** | Migration/portability và chứng nhận deletion có khả thi? |
+| **Data sensitivity** | Does the vendor view/receive/store personal data, exams, grades, or secrets? |
+| **Access privilege** | Does it hold read/write/delete, admin, identity-impersonation, or deploy privileges? |
+| **Business criticality** | Would an outage halt exams or submissions? |
+| **Integration coupling** | Can the vendor be disabled/replaced cleanly without breaking workflows? |
+| **Exposure surface** | Does it use inbound webhooks, public APIs, or embedded SDKs? |
+| **Data volume/retention** | How much data and how long does the vendor retain it? |
+| **Jurisdiction/location** | Where does data traverse, and what laws/contracts apply? |
+| **Subprocessor dependence** | Are there fourth parties or complex supply chains? |
+| **Concentration risk** | Do multiple critical services share one provider? |
+| **Security maturity** | What does evidence show about controls and findings? |
+| **Change velocity** | How rapidly do features, APIs, models, regions, or ownership change? |
+| **Exit difficulty** | Are migration/portability and deletion attestations practical? |
 
-### 5.2. Ví dụ phân tầng (mang tính phương pháp)
+### 5.2. Tiering example (methodological)
 
-| Tier | Đặc trưng thường gặp | Monitoring trọng tâm |
+| Tier | Typical traits | Monitoring focus |
 |---|---|---|
-| **Critical** | Không thể vận hành quy trình trọng yếu, hoặc có quyền/dữ liệu rủi ro rất cao | Continuous signals cho critical paths, frequent evidence review, incident/BCP drills |
-| **High** | Xử lý dữ liệu nhạy cảm hoặc tích hợp sâu | Regular assessments, security/privacy changes, integration tests |
-| **Moderate** | Tác động/độ nhạy đáng kể nhưng có controls/alternatives | Periodic monitoring và change-driven review |
-| **Low** | Dữ liệu tối thiểu, ít đặc quyền, business impact thấp | Inventory, key contract/renewal checks, trigger-based reassessment |
+| **Critical** | Essential to core workflows, or holds extreme privileges/sensitive data | Continuous signals on critical paths, frequent evidence review, incident/BCP drills |
+| **High** | Processes sensitive data or deep integration | Regular assessments, security/privacy change checks, integration tests |
+| **Moderate** | Notable impact/sensitivity with controls/alternatives | Periodic monitoring and change-driven reviews |
+| **Low** | Minimal data, low privileges, low business impact | Inventory, key contract/renewal checks, trigger-based reassessment |
 
-Tầng/chu kỳ cụ thể do **risk methodology và hợp đồng của tổ chức** quy định. Không coi nhãn `Critical` là kết luận chung cho mọi SaaS IdP hay đặt ngưỡng định kỳ cố định như tiêu chuẩn bắt buộc.
+Exact tiers and cycles are set by **organizational risk methodology and contracts**. Do not treat `Critical` as a blanket label for every SaaS IdP or impose fixed cycles as universal mandates.
 
-### 5.3. Inherent risk và residual risk
+### 5.3. Inherent risk vs. residual risk
 
-**Inherent risk** là rủi ro xét từ use case/khả năng tác động trước khi tính controls cụ thể. **Residual risk** phản ánh đánh giá sau controls và điều kiện hiện tại. Một vendor có quyền xử lý dữ liệu lớn vẫn có inherent risk cao dù chứng chỉ tốt; controls có thể giảm residual risk nhưng không tự làm biến mất nghĩa vụ giám sát.
+**Inherent risk** reflects use-case impact before specific controls. **Residual risk** reflects evaluation after current controls and conditions. A vendor handling massive sensitive data retains high inherent risk despite good certificates; controls lower residual risk without eliminating monitoring obligations.
 
-### 5.4. Ví dụ ba nhà cung cấp
+### 5.4. Three-vendor example
 
-| Vendor giả định | Tác động | Tier sơ bộ cần xác minh | Lưu ý |
+| Fictional vendor | Impact | Preliminary tier to verify | Notes |
 |---|---|---|---|
-| IdP cho mọi tenant | Không thể đăng nhập, identity compromise | Critical | Auth flow, sessions, SLA, failover, audit |
-| PDF conversion | Nhận báo cáo có dữ liệu người học | High | Retention, webhook, deletion, data location, tenant scope |
-| Analytics SDK cho trang marketing không nhận PII | Ít ảnh hưởng core exams | Moderate/Low tùy triển khai | SDK có chạy trên app authenticated? Dữ liệu thực gửi gì? |
+| Multi-tenant IdP | Login loss, identity compromise | Critical | Auth flows, sessions, SLAs, failover, audits |
+| PDF conversion | Ingests reports containing learner data | High | Retention, webhooks, deletion, data location, tenant scope |
+| Marketing analytics SDK (no PII) | Minimal core exam impact | Moderate/Low depending on setup | Does SDK run on authenticated pages? What data actually leaves? |
 
-Không suy tầng chỉ từ tên dịch vụ; cần đánh giá deployment và dữ liệu thực tế.
+Never assign tiers from service names alone; assess live deployment and real data flows.
 
-## 6. Fourth-party monitoring và concentration risk
+## 6. Fourth-party monitoring and concentration risk
 
-Nhà cung cấp trực tiếp có thể dựa vào các nhà cung cấp khác để lưu dữ liệu, xác thực, gửi thông báo hoặc chạy mô hình xử lý. Đây là **fourth-party risk** theo quan hệ tương đối với khách hàng.
+Direct vendors often rely on external entities for storage, authentication, notifications, or model inference. Relative to the customer, this is **fourth-party risk**.
 
-### 6.1. Một data flow điển hình
+### 6.1. A typical data flow
 
 ```mermaid
 flowchart LR
@@ -225,199 +225,199 @@ flowchart LR
     V -. "Contract + assurance evidence" .-> App
 ```
 
-### 6.2. Câu hỏi cần giám sát
+### 6.2. Questions to monitor
 
-- Vendor dùng những subprocessors nào cho **dịch vụ và data flow cụ thể**?
-- Bên thứ tư nào tiếp xúc với dữ liệu nhạy cảm? Họ xử lý ở location nào?
-- Hợp đồng có yêu cầu thông báo thay đổi subprocessor không? Thông báo trước hay sau?
-- Nhà cung cấp trực tiếp chịu trách nhiệm và có quyền kiểm soát subprocessor ra sao?
-- Có quy trình phản đối, đánh giá lại hoặc rời dịch vụ khi subprocessor thay đổi không?
-- Có dependencies dùng chung với các vendor khác làm tăng single point of failure?
-- Bên thứ tư có lưu, sao chép, log hoặc huấn luyện trên dữ liệu ngoài mục đích được phê duyệt không?
+- Which subprocessors does the vendor use for the **specific service and data flow**?
+- Which fourth parties touch sensitive data, and in which locations?
+- Does the contract mandate subprocessor change notices—advance or post-hoc?
+- How is the prime vendor accountable for and controlling subprocessors?
+- Is there an objection, reassessment, or exit path upon subprocessor changes?
+- Do shared dependencies across vendors create single points of failure?
+- Could fourth parties retain, copy, log, or train on data beyond approved purposes?
 
-### 6.3. Không thể luôn audit trực tiếp tất cả fourth parties
+### 6.3. You cannot always audit every fourth party directly
 
-Tổ chức thường không có quyền truy cập kiểm toán độc lập từng subprocessor. Cần tận dụng **contractual flow-down obligations**, vendor disclosure, assurance reports có phạm vi phù hợp, điều kiện thông báo và khả năng đổi vendor. Nếu evidence thiếu, ghi **coverage gap/residual risk**, không giả định subprocessor được đảm bảo chỉ vì vendor chính có chứng nhận.
+Organizations rarely hold direct audit rights over each subprocessor. Leverage **contractual flow-down obligations**, vendor disclosures, scoped assurance reports, change-notice clauses, and vendor switching options. When evidence is missing, document **coverage gaps/residual risk** rather than assuming subprocessors are secure simply because the prime vendor holds a certificate.
 
 ### 6.4. Concentration risk
 
-Giả sử IdP, vendor email và PDF conversion cùng chạy trên một cloud region. Khi region đó lỗi, ba dịch vụ có thể cùng gián đoạn dù hợp đồng với ba pháp nhân khác nhau. BCP nên đánh giá **common dependencies** chứ không chỉ đếm số vendors.
+Suppose the IdP, email vendor, and PDF conversion vendor all run in the same cloud region. A single region outage can disrupt all three despite contracts with three distinct legal entities. BCP must evaluate **common dependencies**, not just count vendors.
 
-### 6.5. Hệ quả của thay đổi subprocessor
+### 6.5. Consequences of subprocessor changes
 
-Một chuyển đổi nơi lưu, service operator hoặc data-processing purpose có thể cần review privacy, data residency, authorization và contractual obligations. Monitoring nên phát hiện notification và kích hoạt reassessment trước khi luồng dữ liệu nhạy cảm thay đổi, khi hợp đồng yêu cầu.
+Changing storage locations, service operators, or data-processing purposes may require privacy, data residency, authorization, and contract reviews. Monitoring should catch notices and trigger reassessment before sensitive data flows shift, where required by contract.
 
-## 7. Chuyển risk thành monitoring claim và evidence
+## 7. Translating risks into monitoring claims and evidence
 
-Một vendor monitoring program đáng tin không dừng ở câu “đã kiểm vendor”. Phải nói rõ **điều gì cần tiếp tục đúng** và bằng chứng nào hỗ trợ.
+A credible monitoring program does not stop at "vendor checked". It specifies **what must remain true** and which evidence supports it.
 
-### 7.1. Ví dụ chuỗi assurance
+### 7.1. Example assurance chain
 
-**Risk:** Vendor chuyển đổi dữ liệu báo cáo học viên sang subprocessor ngoài phạm vi chấp thuận.
+**Risk:** Document conversion vendor routes learner report data to an unapproved subprocessor.
 
-**Objective:** Data handling tuân thủ mục đích, location, retention và quyền truy cập đã được duyệt.
+**Objective:** Data handling adheres to approved purposes, locations, retention, and access limits.
 
-**Requirement:** Mọi material change về subprocessor/location phải được thông báo, đánh giá và quyết định theo điều kiện hợp đồng/chính sách trước khi sử dụng theo yêu cầu.
+**Requirement:** Material subprocessor/location changes must be notified, assessed, and decided per contract/policy prior to taking effect as required.
 
-**Controls:** Contract notice, vendor change feed, inventory, data-flow verification, security/privacy review và integration guardrail.
+**Controls:** Contract notice terms, vendor change feeds, inventory, data-flow verification, security/privacy review, and integration guardrails.
 
-**Evidence:** Notice có thời điểm, danh sách subprocessors cập nhật, impact assessment, approval/objection decision, customer configuration và actual data routing checks trong phạm vi.
+**Evidence:** Dated notices, updated subprocessor lists, impact assessments, approval/objection decisions, customer configurations, and in-scope live routing checks.
 
-**Decision:** Continue, restrict, pause, accept residual risk có điều kiện hoặc execute exit.
+**Decision:** Continue, restrict, pause, conditionally accept residual risk, or execute exit.
 
-### 7.2. Ma trận claim, controls và evidence
+### 7.2. Claim, control, and evidence matrix
 
-| Assurance claim | Controls liên quan | Evidence cần |
+| Assurance claim | Related controls | Required evidence |
 |---|---|---|
-| Vendor chỉ nhận dữ liệu được phép | Data minimization, API client mapping, DPA | Actual request/schema review, negative tests, vendor documentation |
-| Credential integration quyền tối thiểu | Scoped OAuth/API tokens, rotation, secret storage | Client scopes, effective permission tests, key lifecycle |
-| Webhook đến từ vendor hợp lệ | Signature verification, timestamp, replay protection | Signed fixture tests, dedup/authorization logs |
-| Vendor có quy trình bảo mật phù hợp | Governance controls, independent review | Relevant audit/assurance report và scope/period/exceptions |
-| Security events được thông báo đúng điều kiện | Incident notification clause, vendor escalation | Vendor notice, delivery time, internal incident record |
-| Dịch vụ đáp ứng business recovery needs | SLA/DR controls, customer fallback | SLO metrics, historical incidents, recovery exercises |
-| Dữ liệu được xóa/hoàn trả khi chấm dứt | Exit/retention controls | Export validation, deletion confirmation, revoked keys |
-| Thay đổi subprocessor được quản trị | Contract + notices + reassessment | Change log, updated data flow, risk owner decision |
-| Residual risks được theo dõi | Findings, exception workflow | Open actions, approvals, expiry và retest |
+| Vendor receives only authorized data | Data minimization, API client mapping, DPA | Outbound request/schema reviews, negative tests, vendor docs |
+| Integration credentials enforce least privilege | Scoped OAuth/API tokens, rotation, secret storage | Client scopes, effective permission tests, key lifecycles |
+| Inbound webhooks originate validly | Signature verification, timestamps, replay defense | Signed fixture tests, dedup/authz logs |
+| Vendor maintains appropriate security processes | Governance controls, independent reviews | Relevant audit/assurance reports with scope/period/exceptions |
+| Security events are notified per terms | Incident notice clauses, vendor escalations | Vendor notices, delivery times, internal incident records |
+| Service meets business recovery needs | SLA/DR controls, customer fallbacks | SLO metrics, historical incidents, recovery drills |
+| Data is deleted/returned at termination | Exit/retention controls | Export validations, deletion confirmations, revoked keys |
+| Subprocessor changes are governed | Contracts + notices + reassessments | Change logs, updated data flows, risk owner decisions |
+| Residual risks are tracked | Findings, exception workflows | Open actions, approvals, expiries, retests |
 
-### 7.3. Claim cần đúng phạm vi
+### 7.3. Claims must be properly scoped
 
-**Quá rộng:** “Vendor X bảo vệ dữ liệu của chúng tôi.”
+**Too broad:** "Vendor X protects our data."
 
-**Có thể kiểm chứng hơn:** “Trong integration `report-service` release R, các requests gửi tới vendor xử lý PDF chỉ chứa synthetic report fields được phê duyệt, dùng credential có scope đã ghi, callback bị từ chối khi signature sai hoặc replay, và evidence về retention/subprocessor áp dụng cho dịch vụ/khoảng thời gian được xem xét.”
+**More verifiable:** "In `report-service` release R, requests sent to the PDF vendor contain only approved synthetic report fields, use documented scoped credentials, callbacks with invalid signatures or replays are rejected, and retention/subprocessor evidence covers the reviewed service and timeframe."
 
-Claim này vẫn **không chứng minh mọi internal control của vendor**; những phần không quan sát được cần dựa trên đánh giá bằng chứng phía vendor và ghi giả định.
+Even this claim **does not prove every internal vendor control**; unobservable parts rely on vendor-side evidence review and documented assumptions.
 
-## 8. Shared responsibility và hợp đồng: nghĩa vụ của vendor không loại bỏ nghĩa vụ của khách hàng
+## 8. Shared responsibility and contracts: vendor duties do not erase customer duties
 
-Hợp đồng, Data Processing Agreement (DPA), SLA và báo cáo assurance có thể xác định trách nhiệm, nhưng **không thay thế kiểm chứng technical integration của khách hàng**.
+Contracts, Data Processing Agreements (DPAs), SLAs, and assurance reports allocate duties, yet **never replace verifying customer-side technical integrations**.
 
-### 8.1. Ba nhóm controls
+### 8.1. Three control categories
 
-| Nhóm | Ví dụ | Bằng chứng nên thu |
+| Category | Example | Evidence to collect |
 |---|---|---|
-| **Vendor-operated** | Security controls trong datacenter, nhân sự vận hành, logging nội bộ | Reports, attestations, vendor audit/incident evidence theo hợp đồng |
-| **Shared** | SSO setup, customer-specific encryption options, data retention settings | Vendor documentation **và** customer config/observed behavior |
-| **Customer-operated** | App authorization, outbound data minimization, secret storage, webhook validation | Application tests, IAM policies, logs và runtime observations |
+| **Vendor-operated** | Datacenter security, operations staff, internal logging | Reports, attestations, contractual audit/incident evidence |
+| **Shared** | SSO setup, customer-specific encryption options, data retention settings | Vendor docs **and** customer config/observed behavior |
+| **Customer-operated** | App authz, outbound data minimization, secret storage, webhook validation | App tests, IAM policies, logs, runtime observations |
 
-### 8.2. Những điều khoản đáng theo dõi
+### 8.2. Clauses worth tracking
 
-- Scope dịch vụ, dữ liệu, purpose và data processing instructions.
-- Security measures, customer configuration obligations, subcontractors.
-- SLA: availability, support severity, credits (nếu có), measurement exclusions.
-- Incident/breach notification thresholds, timing, format và contacts.
-- Change notices cho service, API, subprocessor, data location.
-- Audit rights hoặc cơ chế cung cấp independent reports.
-- Data retention, return, deletion, backup residuals và verification.
-- Access control, staff termination, remote support và customer support impersonation.
-- Business continuity, DR, recovery requirements và cooperation.
-- Termination, portability, transition assistance và dependency closure.
+- Service scope, data, purposes, and processing instructions.
+- Security measures, customer configuration duties, subcontractors.
+- SLAs: availability, support severities, credits (if any), measurement exclusions.
+- Incident/breach notification thresholds, timing, formats, and contacts.
+- Change notices for services, APIs, subprocessors, and data locations.
+- Audit rights or mechanisms for delivering independent reports.
+- Data retention, return, deletion, backup residuals, and verification.
+- Access controls, staff offboarding, remote support, and support impersonation.
+- Business continuity, DR, recovery requirements, and cooperation.
+- Termination, portability, transition assistance, and dependency closure.
 
-Hợp đồng được soạn theo jurisdiction/ngành và cần pháp chế rà soát; bài học không đặt ra thời hạn thông báo bắt buộc cho mọi vendor hoặc mọi quốc gia.
+Contracts vary by jurisdiction/industry and require legal review; this lesson does not impose mandatory notice deadlines across all vendors or countries.
 
-### 8.3. Không nhầm contractual commitment với thực tế vận hành
+### 8.3. Do not confuse contractual commitments with operational reality
 
-Một vendor có SLA 99,9% không đồng nghĩa đã đáp ứng SLA trong tháng hoặc tất cả business workflows của khách hàng còn hoạt động. Một hợp đồng yêu cầu xóa dữ liệu sau termination không tự chứng minh deletion đã xảy ra.
+A 99.9% SLA does not mean the SLA was met last month or that all customer business workflows stayed healthy. A contract demanding post-termination deletion does not prove deletion happened.
 
-**Contractual evidence** hỗ trợ claim về nghĩa vụ; **operational/test evidence** hỗ trợ claim về việc nghĩa vụ hoặc control có được thực hiện trong scope.
+**Contractual evidence** substantiates obligations; **operational/test evidence** substantiates execution within scope.
 
-### 8.4. Thực tế khi điều khoản chưa đủ
+### 8.4. Reality when contract clauses fall short
 
-Nếu hợp đồng không có quyền audit và vendor từ chối cung cấp security evidence, cần đánh giá residual risk, phương án hạn chế data/access và khả năng chuyển sang vendor khác. Không tự mở rộng quyền kiểm tra hoặc truy cập hệ thống của họ.
+If a contract lacks audit rights and the vendor refuses security evidence, evaluate residual risk, options to restrict data/access, and switching vendors. Never expand inspection rights unilaterally or probe their systems without authorization.
 
-## 9. Đọc và đánh giá báo cáo assurance của vendor
+## 9. Reading and evaluating vendor assurance reports
 
-### 9.1. Những loại evidence hay gặp
+### 9.1. Common evidence types
 
-| Loại | Giá trị | Giới hạn cần nhớ |
+| Type | Value | Limitations to remember |
 |---|---|---|
-| **SOC 2 report** | Đánh giá theo một số Trust Services Criteria và system scope/period | Không tự chứng minh customer integration hoặc mọi subprocessors |
-| **ISO/IEC 27001 certificate** | Chứng nhận ISMS trong phạm vi được cấp | Không tự chứng minh từng technical control của service |
-| **ISO/IEC 27017/27018 references** | Hướng dẫn/controls cloud và bảo vệ PII trong cloud khi áp dụng | Cần xem assurance cụ thể, scope/version |
-| **Penetration-test executive summary** | Một phần kết quả và remediation status của scope/test period | Không có nghĩa mọi vulnerability đã được tìm thấy |
-| **Security questionnaire** | Vendor tự mô tả controls, quy trình và ownership | Self-attestation có thể chưa được xác minh |
-| **External posture score** | Tín hiệu ngoài về một số assets/configurations | Có false positives, attribution/coverage limitations |
-| **Privacy/DPA documentation** | Purpose, roles, locations, subprocessor và duties | Cần đối chiếu actual data flow |
-| **Status page/SLA report** | Availability event history trong phương pháp của vendor | Có thể không phản ánh tenant-specific errors |
-| **Vulnerability advisory** | Thông tin affected versions/services và remediation | Không tự chứng minh customer bị ảnh hưởng |
-| **Incident postmortem** | Timeline, contributing factors, corrective actions | Cần kiểm applicability và completion |
+| **SOC 2 report** | Assessment against selected Trust Services Criteria and system scope/period | Does not automatically prove customer integrations or all subprocessors |
+| **ISO/IEC 27001 certificate** | Certifies ISMS within granted scope | Does not automatically prove individual technical service controls |
+| **ISO/IEC 27017/27018 references** | Cloud security and cloud PII protection guidance/controls where applicable | Inspect specific assurance, scope, and version |
+| **Penetration-test executive summary** | Partial results and remediation status for tested scope/period | Does not mean zero vulnerabilities exist |
+| **Security questionnaire** | Vendor self-description of controls, workflows, and ownership | Unverified self-attestation |
+| **External posture score** | Outside-in signals on select assets/configs | Prone to false positives, attribution/coverage limits |
+| **Privacy/DPA documentation** | Purposes, roles, locations, subprocessors, and duties | Must reconcile against actual data flows |
+| **Status page/SLA report** | Availability event history under vendor's rules | May miss tenant-specific errors |
+| **Vulnerability advisory** | Affected versions/services and remediation details | Does not automatically prove customer exposure |
+| **Incident postmortem** | Timeline, contributing factors, corrective actions | Verify applicability and completion |
 
-### 9.2. Phương pháp đọc SOC 2/assurance report
+### 9.2. How to read a SOC 2 / assurance report
 
-1. **Entity và system description:** đúng pháp nhân, product và service mình mua?
-2. **Report type và kỳ báo cáo:** xác định bản báo cáo và phạm vi thời gian; không gắn nhãn vô thời hạn.
-3. **Controls/criteria covered:** tiêu chí nào liên quan requirement của mình?
-4. **Exceptions/deviations:** có exceptions hoặc findings ảnh hưởng service/dữ liệu không?
-5. **Subservice organizations:** có bên khác được dùng, phương pháp carve-out/inclusive áp dụng ra sao?
-6. **Complementary user entity controls (CUECs):** khách hàng phải làm gì để giả định đánh giá còn đúng?
-7. **Bridge letter/period gaps:** nếu có tài liệu bổ sung, nó giúp giải thích khoảng trống nào và giới hạn gì?
-8. **Change since report:** có major architecture/subprocessor/ownership changes sau kỳ đánh giá?
-9. **Applicability:** report có bao phủ tenant, hosting region, feature và service tier sử dụng?
-10. **Confidentiality:** phân quyền, lưu trữ và chia sẻ báo cáo theo ràng buộc sử dụng.
+1. **Entity and system description:** correct legal entity, product, and purchased service?
+2. **Report type and period:** identify report type and window; never treat as timeless.
+3. **Controls/criteria covered:** which criteria address your requirements?
+4. **Exceptions/deviations:** do exceptions or findings affect your service/data?
+5. **Subservice organizations:** are external parties included or carved out?
+6. **Complementary user entity controls (CUECs):** what must the customer execute for audit assumptions to hold?
+7. **Bridge letters / period gaps:** if supplied, what gaps do they explain and what limits remain?
+8. **Changes since report:** major architecture/subprocessor/ownership shifts post-period?
+9. **Applicability:** does the report cover your tenant, hosting region, features, and service tier?
+10. **Confidentiality:** enforce access controls, storage, and sharing limits per terms.
 
-### 9.3. Báo cáo được lưu đúng không đủ
+### 9.3. Properly filed reports are not enough
 
-Một report từ kỳ trước có thể vẫn có giá trị hỗ trợ assurance về controls nền, nhưng cần đánh giá **freshness, known changes và customer responsibilities**. Không đánh dấu green chỉ vì trường `soc2_report_url` có giá trị.
+A prior-period report can still support foundational assurance, yet requires evaluating **freshness, known changes, and customer responsibilities**. Never turn dashboards green merely because `soc2_report_url` is non-empty.
 
-### 9.4. Không đánh đồng scope rộng và control hiệu quả
+### 9.4. Never conflate broad scope with effective controls
 
-ISO certificate nói về ISMS scope không chứng minh file báo cáo của khách hàng không bị public qua signed link; SOC 2 không chứng minh webhook của chính khách hàng đã verify chữ ký. Các claims đó cần **customer-specific configuration và behavior evidence**.
+An ISO certificate covering an ISMS scope does not prove customer report files are not exposed via public signed links; a SOC 2 report does not prove the customer's webhook verifies signatures. Those claims require **customer-specific configuration and behavioral evidence**.
 
-## 10. Nguồn tín hiệu cho continuous vendor monitoring
+## 10. Signal sources for continuous vendor monitoring
 
-Monitoring nên kết hợp **vendor-provided evidence, customer-side observations, independent evidence và internal operational records**, theo mục tiêu và quyền truy cập phù hợp.
+Monitoring should combine **vendor-provided evidence, customer-side observations, independent evidence, and internal operational records** suited to objectives and access rights.
 
-### 10.1. Bảng nguồn tín hiệu
+### 10.1. Signal source table
 
-| Nguồn | Có thể cho biết | Giới hạn và cảnh báo |
+| Source | What it can reveal | Limits and caveats |
 |---|---|---|
-| **Vendor status page / incident RSS/API** | Thông báo gián đoạn, thời điểm cập nhật | Không nhất thiết phản ánh service tier/tenant của mình |
-| **Vendor security advisories** | Lỗ hổng, thay đổi bảo mật, khuyến nghị | Phải xác định affected service/version/config |
-| **Vendor reports/attestations** | Controls được đánh giá trong scope/period | Có thể hết hiệu lực hoặc loại trừ tính năng |
-| **Contract/SLA reports** | Chỉ tiêu chất lượng nhà cung cấp đã cam kết | Phương pháp đo/exclusions có thể khác end-to-end SLO |
-| **Customer integration metrics** | Latency, errors, callback failures, retry rate | Không giải thích toàn bộ nguyên nhân bên vendor |
-| **Customer security logs** | Token use, webhook validation, abnormal vendor permissions | Không quan sát nội bộ nhà cung cấp |
-| **Identity/IAM inventory** | Active connections, scopes và service principals | Quyền thực tế có thể phụ thuộc resource policies/contexts |
-| **DPA/subprocessor change notices** | Data processing chain, location và purpose changes | Phải kiểm đúng bản cập nhật và điều khoản áp dụng |
-| **External threat intelligence / CVE / KEV** | Mối đe dọa, lỗ hổng đã công bố/khai thác biết đến | Không chứng minh vendor bị ảnh hưởng; cần triage |
-| **Provider support tickets** | Lịch sử vấn đề, SLA escalation và hỗ trợ | Dữ liệu thiếu hoặc diễn giải chủ quan |
-| **Risk/exception register** | Findings, expiry và owner | Không thay effective controls evidence |
-| **Independent assessments** | Mức độ trưởng thành/biện pháp có xác minh | Scope và thời điểm giới hạn |
-| **Business continuity tests** | Vendor dependency và fallback thực tế | Test mô phỏng không bao phủ outage production |
-| **Media/public disclosures** | Mergers, incidents hoặc thay đổi có thể ảnh hưởng | Cần xác thực từ nguồn đáng tin, không xử lý tin đồn như fact |
+| **Vendor status page / incident RSS/API** | Outage notices, update timestamps | May not reflect your specific service tier/tenant |
+| **Vendor security advisories** | Flaws, security changes, recommendations | Must verify affected service/version/config |
+| **Vendor reports/attestations** | Controls assessed within scope/period | May expire or exclude features |
+| **Contract/SLA reports** | Vendor-committed quality metrics | Measurement/exclusions may differ from end-to-end SLO |
+| **Customer integration metrics** | Latency, errors, callback failures, retry rates | Does not explain all internal vendor causes |
+| **Customer security logs** | Token usage, webhook checks, abnormal vendor privileges | Cannot see inside vendor backend |
+| **Identity/IAM inventory** | Active connections, scopes, service principals | Effective rights may depend on resource policies/context |
+| **DPA/subprocessor change notices** | Processing chain, location, purpose changes | Must match current versions and clauses |
+| **External threat intel / CVE / KEV** | Disclosed/exploited threats and flaws | Does not prove vendor exposure; requires triage |
+| **Provider support tickets** | Issue history, SLA escalations, support quality | Incomplete data or subjective notes |
+| **Risk/exception register** | Findings, expiries, owners | Never replaces effective control evidence |
+| **Independent assessments** | Verified maturity/controls | Scoped and point-in-time/bounded |
+| **Business continuity tests** | Real dependency and fallback handling | Simulations do not cover all production outages |
+| **Media/public disclosures** | Mergers, incidents, or impactful changes | Verify against credible sources; avoid treating rumors as facts |
 
-### 10.2. Tín hiệu bên ngoài không giống quan sát từ integration
+### 10.2. External signals differ from integration observations
 
-Status page có thể báo “operational” nhưng API của một tenant khách hàng đang trả `429` do quota hoặc lỗi policy. Ngược lại latency cao ở ứng dụng có thể do code của khách hàng. Bởi vậy cần **correlation** giữa vendor notices, customer-side request outcomes, tracing, rate limits, retry behavior và dependency metrics.
+A status page may read "operational" while one customer tenant receives `429` due to quotas or policy bugs. Conversely, high app latency may stem from customer code. Perform **correlation** across vendor notices, customer request outcomes, traces, rate limits, retries, and dependency metrics.
 
-### 10.3. Mất tín hiệu cũng phải là tín hiệu
+### 10.3. Loss of signal is itself a signal
 
-Nếu monitoring job không truy cập được vendor API, report retrieval thất bại, contact email bounce hoặc collectors không nhận được status feed, phải ghi **MONITORING_GAP**; không tự biến thành “no issues found”.
+If a monitoring job fails to reach a vendor API, report fetches return 401, contact emails bounce, or collectors drop status feeds, log **MONITORING_GAP** rather than silently displaying "no issues found".
 
-### 10.4. Không thu dữ liệu quá mức
+### 10.4. Avoid excessive data collection
 
-Chỉ lấy logs, API metadata, event attributes và vendor documents cần cho claim; tránh thu thông tin nhân viên vendor, thông tin cá nhân của khách hàng hoặc credentials trong alert/ticket. Đặt controls bảo vệ evidence và căn cứ xử lý dữ liệu theo tổ chức.
+Collect only logs, API metadata, event attributes, and vendor docs needed for the claim; avoid pulling vendor staff PII, customer PII, or credentials into alerts/tickets. Protect evidence per organizational data-handling rules.
 
-## 11. Vendor monitoring plan: mỗi claim phải có owner, nguồn và trigger
+## 11. Vendor monitoring plan: every claim needs an owner, source, and trigger
 
-Monitoring plan cần gắn với **vendor use case** chứ không phải một checklist y hệt cho tất cả các dịch vụ. Một kế hoạch đủ cụ thể phải giải thích ai giám sát, theo dõi gì, dùng nguồn nào, bao lâu, xử lý sai lệch ra sao và thế nào là đủ bằng chứng.
+Tailor the monitoring plan to the **vendor use case** rather than using an identical checklist everywhere. A concrete plan explains who monitors, what is tracked, which sources are used, cadence, deviation handling, and sufficient evidence.
 
-### 11.1. Mẫu ma trận
+### 11.1. Matrix template
 
-| Monitoring objective | Signal/evidence | Tần suất/trigger theo risk | Owner / hành động |
+| Monitoring objective | Signal/evidence | Risk-based cadence/triggers | Owner / action |
 |---|---|---|---|
-| Service availability | Synthetic transaction, API metrics, vendor incident feed | Theo SLO/độ trọng yếu; khi alert | SRE, BCP escalation |
-| Vendor security assurance | SOC/ISO report, findings, CUECs | Theo reporting period, expiry/change | TPRM/Security review |
-| Data handling consistency | DPA, subprocessor list, actual outbound payload/schema | Khi subprocessor/data flow đổi, periodic review | Privacy + app owner |
-| Credential least privilege | OAuth scopes, IAM/client configuration, denied tests | Sau permission/integration change; scheduled | IAM/AppSec |
-| Webhook authenticity | Signature/replay negative tests, parser health | Mỗi release/schema change và regression | App engineering |
-| Vulnerability affectedness | Advisory/service/version inventory | Khi advisory/relevant threat change | Security/technical owner |
-| Incident response | Vendor notice, timestamps, customer triage | Khi incident/notices hoặc drill | IR + vendor owner |
+| Service availability | Synthetic transactions, API metrics, vendor incident feeds | Per SLO/criticality; on alert | SRE, BCP escalation |
+| Vendor security assurance | SOC/ISO reports, findings, CUECs | Per reporting window, expiry/change | TPRM/Security review |
+| Data handling consistency | DPA, subprocessor list, outbound payloads/schemas | On subprocessor/data-flow change, periodic review | Privacy + app owner |
+| Credential least privilege | OAuth scopes, IAM/client configs, deny tests | Post-permission/integration change; scheduled | IAM/AppSec |
+| Webhook authenticity | Signature/replay negative tests, parser health | Per release/schema change and regression | App engineering |
+| Vulnerability affectedness | Advisory/service/version inventory | On advisory/relevant threat change | Security/technical owner |
+| Incident response | Vendor notices, timestamps, customer triage | On incident/notices or drills | IR + vendor owner |
 | Continuity readiness | SLA history, alternatives, backup/failover drills | BIA-driven schedule / outage | BCP/SRE/business owner |
-| Third/fourth-party change | Subprocessor disclosure, contract updates | Material vendor change | TPRM/privacy/legal |
-| Findings and exceptions | Open actions, evidence, approval expiry | Theo remediation milestone | Finding owner + risk owner |
-| Exit readiness | Data portability, offboarding runbook, deletion path | Renewal, major risk or strategy change | Business/data owner |
+| Third/fourth-party changes | Subprocessor disclosures, contract updates | Material vendor change | TPRM/privacy/legal |
+| Findings and exceptions | Open actions, evidence, approval expiries | Per remediation milestones | Finding owner + risk owner |
+| Exit readiness | Data portability, offboarding runbooks, deletion paths | Renewal, major risk, or strategy shift | Business/data owner |
 
-### 11.2. Vendor monitoring plan YAML (mô tả, không thuộc một sản phẩm)
+### 11.2. Vendor monitoring plan YAML (illustrative, non-product-specific)
 
 ```yaml
 plan_id: "VM-PLAN-DOC-017"
@@ -466,82 +466,82 @@ decision_outputs:
   - "suspend-or-exit"
 ```
 
-Các values như `HIGH`, cadence và actions là ví dụ; **không thay thế risk methodology hoặc hợp đồng thực**.
+Values such as `HIGH`, cadences, and actions are examples; they **do not replace organizational risk methodologies or real contracts**.
 
-### 11.3. Đừng chỉ ghi tần suất
+### 11.3. Do not state cadence alone
 
-Kế hoạch “review mỗi quý” vẫn yếu nếu không biết review những claims nào và acceptance criteria ra sao. Một control quan trọng có thể cần **event-driven re-evaluation ngay khi điều kiện thay đổi**, trong khi evidence ít thay đổi hơn có thể review theo reporting period thích hợp.
+A plan stating "review quarterly" is weak without specifying which claims are checked and acceptance criteria. Critical controls may require **event-driven re-evaluation as soon as conditions shift**, while slower-changing evidence follows reporting periods.
 
-## 12. Cadence, event-driven triggers và evidence freshness
+## 12. Cadence, event-driven triggers, and evidence freshness
 
-### 12.1. Ba cách lên lịch bổ sung nhau
+### 12.1. Three complementary scheduling modes
 
-1. **Periodic monitoring:** đánh giá các control/contract/operational indicators theo chu kỳ do risk định nghĩa.
-2. **Event-driven reassessment:** kích hoạt khi có incident, advisory, subprocessor/data-location change, audit exception hoặc major vendor change.
-3. **Change-driven customer verification:** chạy lại tests khi integration code, API version, scopes, data flow hoặc deployment config thay đổi.
+1. **Periodic monitoring:** evaluate control/contract/operational indicators on risk-defined cycles.
+2. **Event-driven reassessment:** triggers upon incidents, advisories, subprocessor/data-location changes, audit exceptions, or major vendor changes.
+3. **Change-driven customer verification:** re-run tests when integration code, API versions, scopes, data flows, or deployment configs change.
 
-### 12.2. Một số trigger điển hình
+### 12.2. Typical triggers
 
-| Trigger | Rủi ro phát sinh | Hoạt động tiếp theo |
+| Trigger | Resulting risk | Next action |
 |---|---|---|
-| Vendor báo security incident | Data/access/availability có thể bị ảnh hưởng | Incident triage + impact assessment |
-| Vendor thay API auth model | Token scopes/signature assumptions có thể sai | Integration security regression tests |
-| Chuyển data center/region | Data residency và service dependency thay đổi | Privacy/BCP/contract review |
-| Thêm subprocessor | Fourth-party exposure tăng | Data flow và flow-down obligations review |
-| Vendor được mua lại | Governance, ownership hoặc access changes | Risk reassessment |
-| SOC report hết period | Assurance evidence stale | Yêu cầu bản mới/bridge/compensating evidence |
-| API error/latency tăng | SLA/business impact | SRE triage, continuity plan |
-| Public security advisory liên quan | Vulnerability hoặc exploitation potential | Check affectedness, mitigations, timeline |
-| Privilege/scope change | Vendor/customer access có thể rộng hơn | IAM/effective access tests |
-| Mất status feed/collector | Blind spot | Monitoring health finding |
-| Backup/failover test không đạt | DR/continuity residual risk | Corrective action + retest |
-| Contract renewal | Có tiếp tục chấp nhận risk hiện tại? | Evidence/exception/exit readiness review |
+| Vendor reports security incident | Data/access/availability potentially affected | Incident triage + impact assessment |
+| Vendor alters API auth model | Token scope/signature assumptions may break | Integration security regression tests |
+| Data center/region migration | Data residency and service dependencies shift | Privacy/BCP/contract review |
+| Subprocessor added | Fourth-party exposure increases | Data-flow and flow-down obligation review |
+| Vendor acquired | Governance, ownership, or access shifts | Risk reassessment |
+| SOC report period expires | Assurance evidence stale | Request updated report/bridge/compensating evidence |
+| API error/latency spike | SLA/business impact | SRE triage, continuity plan |
+| Relevant public security advisory | Vulnerability or exploitation potential | Check affectedness, mitigations, timelines |
+| Privilege/scope change | Vendor/customer access may widen | IAM/effective access tests |
+| Status feed/collector lost | Blind spot | Monitoring health finding |
+| Backup/failover test failed | DR/continuity residual risk | Corrective action + retest |
+| Contract renewal | Continue accepting current risk? | Evidence/exception/exit readiness review |
 
-### 12.3. Freshness không có TTL chung
+### 12.3. Freshness has no universal TTL
 
-Bằng chứng test webhook trước khi thay shared secret có thể trở nên vô hiệu ngay sau rotation. SOC report có reporting period xác định và exclusions riêng. SLA monthly report phản ánh kỳ khác với API metrics gần thời gian thực. **Độ mới của evidence phải phù hợp control, change history, scope và quyết định**, không chỉ số ngày kể từ lần lưu PDF.
+Webhook test evidence from before rotating a shared secret becomes invalid immediately upon rotation. SOC reports carry defined reporting windows and exclusions. Monthly SLA reports cover a different horizon than near-real-time API metrics. **Evidence freshness must match control, change history, scope, and decision**, not simply days elapsed since saving a PDF.
 
-### 12.4. Monitoring trong khoảng transition
+### 12.4. Monitoring during transition periods
 
-Với thay đổi subprocessor hoặc chuyển region, nên ghi **effective date**, thời điểm customer chấp thuận, thời điểm integration thực sự chuyển, song song các đường cũ/mới, dữ liệu cũ còn lưu ở đâu và ai xác minh. Một thông báo sẽ thay đổi vào tháng sau không chứng minh thay đổi đã diễn ra hoặc có thể hủy đúng hạn.
+For subprocessor changes or region migrations, log **effective date**, customer acceptance date, actual integration cutover date, parallel old/new paths, where legacy data remains, and who verifies completion. A notice stating a change will occur next month does not prove the change happened or can be canceled in time.
 
-## 13. Giám sát vulnerability và security posture của vendor
+## 13. Monitoring vendor vulnerabilities and security posture
 
-### 13.1. Các loại tín hiệu
+### 13.1. Signal types
 
-- Vendor advisory, CVE hoặc security bulletin liên quan product/service đang dùng.
-- Vendor release notes về authentication, cryptography, APIs và deprecations.
-- Public exploit/known exploited vulnerability catalog có căn cứ.
-- Independent assurance findings/pen-test summary với scope liên quan.
-- Customer-side SDK/client dependency scanning và SBOM khi có.
-- Customer service observations về TLS/certificates, public exposure hoặc permission changes.
-- Vendor-confirmed remediation/mitigation evidence và customer verification.
+- Vendor advisories, CVEs, or security bulletins for products/services in use.
+- Vendor release notes covering authentication, cryptography, APIs, and deprecations.
+- Credible public exploit / known exploited vulnerability catalogs.
+- Independent assurance findings / pentest summaries with relevant scope.
+- Customer-side SDK/client dependency scanning and SBOMs where available.
+- Customer observations on TLS/certificates, public exposure, or permission changes.
+- Vendor-confirmed remediation/mitigation evidence and customer verification.
 
-### 13.2. Từ advisory đến affectedness assessment
+### 13.2. From advisory to affectedness assessment
 
-Không kết luận nhà cung cấp “bị khai thác” chỉ vì CVE được công bố trên một sản phẩm có tên gần giống. Một quy trình tốt:
+Never assume a vendor is "exploited" simply because a CVE targets a similarly named product. Sound workflow:
 
-1. Xác định vendor/service/product/version hoặc affected configuration.
-2. Xác định affected component có được dùng trên đường dữ liệu hiện tại không.
-3. Xem exposure, prerequisites, privileges, user interaction và impact.
-4. Xem bằng chứng về known exploitation, vendor mitigation và availability của patch.
-5. Kiểm tra controls do khách hàng chịu trách nhiệm (client version, feature toggle, network policy).
-6. Yêu cầu vendor xác nhận affectedness và remediation trong phạm vi có thỏa thuận.
-7. Ghi risk/decision, deadline, retest và evidence mới.
+1. Identify vendor/service/product/version or affected configuration.
+2. Verify whether the affected component sits on active data paths.
+3. Evaluate exposure, prerequisites, privileges, user interaction, and impact.
+4. Check evidence of active exploitation, vendor mitigations, and patch availability.
+5. Check customer-managed controls (client versions, feature toggles, network policies).
+6. Request vendor confirmation of affectedness and remediation within agreed scope.
+7. Log risk/decision, deadlines, retesting, and updated evidence.
 
-### 13.3. Posture score không phải phép đo tuyệt đối
+### 13.3. Posture scores are not absolute measurements
 
-Các security rating services bên ngoài có thể gán assets không đúng, không nhìn thấy internal controls hoặc tính điểm từ bề mặt không thuộc service customer sử dụng. Nên **xem chúng là signals để điều tra**, không dùng score thấp làm cáo buộc chắc chắn hoặc score cao làm bằng chứng không có vulnerability.
+External security rating services can misattribute assets, miss internal controls, or score infrastructure unrelated to the customer's service. **Treat them as investigative signals**, neither using low scores as definitive accusations nor high scores as proof of zero vulnerabilities.
 
-### 13.4. Giám sát dịch vụ SaaS khác giám sát SDK
+### 13.4. Monitoring SaaS vs. monitoring SDKs
 
-Với một SaaS do vendor vận hành, khách hàng có thể không được biết patch-level implementation và phải dựa vào vendor disclosures/assessments trong phạm vi. Với một SDK/package nhúng vào Spring Boot, khách hàng trực tiếp quản lý version/dependency graph và có thể làm SCA, SBOM, regression tests. **Ownership và evidence khác nhau** dù tên vendor giống nhau.
+For a vendor-hosted SaaS, customers lack visibility into patch-level internals and rely on scoped vendor disclosures/assessments. For an SDK/package embedded in Spring Boot, the customer directly manages version/dependency graphs and can run SCA, SBOM checks, and regression tests. **Ownership and evidence differ** even under the same vendor name.
 
-### 13.5. Không tự ý thực hiện pentest bên ngoài
+### 13.5. Never run unauthorized external pentests
 
-Nếu muốn scan API/domain của vendor, phải có authorization và tuân thủ rules of engagement, luật/hợp đồng và giới hạn tác động. Ưu tiên vendor-provided test reports, permitted testing endpoints và customer-side verification.
+Scanning vendor APIs/domains requires explicit authorization, rules of engagement, legal/contractual compliance, and impact limits. Prefer vendor-supplied test reports, authorized testing endpoints, and customer-side checks.
 
-### 13.6. Mẫu finding cho advisory (không kết luận trước)
+### 13.6. Sample advisory finding (no premature conclusion)
 
 ```yaml
 finding_id: "VEND-VULN-DEMO-022"
@@ -562,204 +562,204 @@ next_action: "request-evidence-and-test-customer-controls"
 decision: "NOT_YET_DETERMINED"
 ```
 
-Không đặt `RESOLVED` chỉ vì vendor gửi “đã xử lý” nếu claim yêu cầu customer control verification hoặc version còn deployed chưa được kiểm.
+Never mark `RESOLVED` solely on a vendor email claiming "handled" if the claim requires customer control verification or deployed versions remain unverified.
 
-## 14. Giám sát danh tính, quyền truy cập và tài khoản tích hợp
+## 14. Monitoring identities, access rights, and integration accounts
 
-Một vendor có thể tương tác với tổ chức qua OAuth client, API key, SAML/OIDC federation, service account, cloud role, webhook hoặc remote support channel.
+A vendor may interact via OAuth clients, API keys, SAML/OIDC federation, service accounts, cloud roles, webhooks, or remote support channels.
 
-### 14.1. Những điều cần monitor
+### 14.1. What to monitor
 
-| Bề mặt | Điều cần kiểm tra | Evidence |
+| Surface | What to check | Evidence |
 |---|---|---|
-| **SSO/SAML/OIDC** | Issuer, audience, signing key, ACS/redirect, session policy | Federation config + invalid/valid token tests |
-| **OAuth scopes** | Ứng dụng vendor có yêu cầu nhiều quyền hơn? | Client registration, consent, effective API tests |
-| **API key** | Key được lưu, rotate, revoke và giám sát đúng? | Vault record, access log, revoked-key negative test |
-| **Cloud cross-account role** | Trust relationship và resource access đúng scope? | IAM/source/resource policies + effective tests |
-| **Remote support access** | Có approval, time-bound, least privilege? | Access request, session audit, termination |
-| **Service account** | Workload identity chính xác và không share rộng? | Runtime identity inventory, permission tests |
-| **Webhook trust** | Payload có authenticated origin, integrity và anti-replay? | Signature/timestamp/nonce negative tests |
-| **Privileged activity** | Các thay đổi quản trị có audit và approval? | Admin activity reports, change records |
-| **Access recertification** | Vendor access còn cần thiết? | Owner review, removal of stale privileges |
+| **SSO/SAML/OIDC** | Issuer, audience, signing keys, ACS/redirects, session policies | Federation configs + valid/invalid token tests |
+| **OAuth scopes** | Is the vendor app requesting broader scopes? | Client registrations, consents, effective API tests |
+| **API keys** | Properly stored, rotated, revoked, and monitored? | Vault records, access logs, revoked-key negative tests |
+| **Cloud cross-account roles** | Trust relationships and resource scopes accurate? | IAM/source/resource policies + effective tests |
+| **Remote support access** | Approved, time-bound, least privilege? | Access requests, session audits, termination logs |
+| **Service accounts** | Workload identities accurate and not broadly shared? | Runtime identity inventory, permission tests |
+| **Webhook trust** | Payloads carry authenticated origin, integrity, anti-replay? | Signature/timestamp/nonce negative tests |
+| **Privileged activity** | Admin changes audited and approved? | Admin activity reports, change records |
+| **Access recertification** | Vendor access still necessary? | Owner reviews, removal of stale privileges |
 
-### 14.2. User lifecycle và SCIM
+### 14.2. User lifecycle and SCIM
 
-Với identity vendor, provisioning/deprovisioning có thể dùng SCIM hoặc API riêng. Một người dùng rời tổ chức nhưng vẫn còn session/permission ở SaaS là rủi ro. Cần kiểm việc deprovision, group mappings và time to revoke, kể cả trường hợp IdP event bị delay hoặc connector lỗi.
+For identity vendors, provisioning/deprovisioning may rely on SCIM or custom APIs. Departed users retaining active SaaS sessions/permissions create risk. Test deprovisioning, group mappings, and time-to-revoke, including delayed IdP events or connector errors.
 
-### 14.3. Thay đổi signing key
+### 14.3. Signing key rotation
 
-Với OIDC/JWKS hoặc SAML metadata, key rotation là bình thường nhưng có thể khiến validation lỗi nếu cache/trust configuration không đúng. Monitoring nên biết vendor notice, lifecycle, expiry và behavior khi gặp key mới/cũ theo policy. **Không tắt xác minh chữ ký để duy trì đăng nhập** trong lúc vendor thay khóa.
+For OIDC/JWKS or SAML metadata, key rotation is routine yet breaks validation if caching/trust configs lag. Monitoring should track vendor notices, key lifecycles, expiries, and policy behavior across old/new keys. **Never disable signature verification to preserve logins** during key rotation.
 
-### 14.4. Token revocation không có hiệu lực giống nhau ở mọi hệ thống
+### 14.4. Token revocation behaves differently across systems
 
-Đổi mật khẩu hoặc rotate API key không tự đảm bảo access JWT đã cấp mất hiệu lực ngay nếu local verification chấp nhận tới expiry. Cần kiểm session lifetime, introspection/denylist hoặc cơ chế phù hợp với kiến trúc, không gắn nhãn `ACCESS_REVOKED_VERIFIED` chỉ từ một thao tác quản trị.
+Changing passwords or rotating API keys does not immediately invalidate issued access JWTs if local verification trusts them until expiration. Check session lifetimes, introspection/denylists, or architectural equivalents before marking `ACCESS_REVOKED_VERIFIED` from a single admin click.
 
-### 14.5. Hạn chế actor spoofing trong logs
+### 14.5. Preventing actor spoofing in logs
 
-Vendor IP range không phải bằng chứng người gọi được xác thực, vì IP có thể chia sẻ/đổi hoặc qua proxy. Với webhooks và các API nhạy cảm, ưu tiên cơ chế cryptographic authentication + verification phù hợp và giảm niềm tin vào các headers do client tự khai.
+Vendor IP ranges are weak proof of caller authenticity because IPs can be shared, changed, or proxied. For webhooks and sensitive APIs, prioritize cryptographic authentication/verification and distrust self-asserted client headers.
 
-## 15. Giám sát quyền riêng tư và vòng đời dữ liệu
+## 15. Monitoring privacy and data lifecycles
 
-Vendor monitoring phải đánh giá **dữ liệu nào được chuyển**, mục đích sử dụng, địa điểm, thời hạn lưu, bên thứ tư và cách xử lý khi user yêu cầu/contract kết thúc.
+Vendor monitoring must verify **which data transfers**, usage purpose, locations, retention windows, fourth parties, and handling of user requests/contract termination.
 
 ### 15.1. Data-flow monitoring
 
-| Câu hỏi | Evidence |
+| Question | Evidence |
 |---|---|
-| Dữ liệu gửi đi có đúng tối thiểu? | Outbound request schema, approved field list, redacted tests |
-| Dữ liệu có đi đúng endpoint/location? | Endpoint config, vendor disclosure, network/processing evidence |
-| Vendor có dùng subprocessors mới? | Change notice, updated subprocessor list và review |
-| Vendor lưu trong bao lâu? | Contract/DPA, retention settings, deletion confirmation |
-| Có processing purpose mới? | Terms/change report, privacy review, business approval |
-| Truy cập hỗ trợ có kiểm soát? | Access controls, support session log và owner |
-| DSAR/erasure/return requests xử lý thế nào? | Procedure, ticket, response, deletion/export evidence |
-| Dữ liệu sao lưu hoặc bản sao thứ cấp còn tồn tại? | Retention exceptions, backup lifecycle and constraints |
-| Webhook có đưa PII vào URL/log không? | Payload and logger review, negative tests |
+| Is outbound data minimal? | Outbound request schemas, approved field lists, redacted tests |
+| Does data hit approved endpoints/locations? | Endpoint configs, vendor disclosures, network/processing evidence |
+| Is the vendor using new subprocessors? | Change notices, updated subprocessor lists, and reviews |
+| How long does the vendor retain data? | Contracts/DPAs, retention settings, deletion confirmations |
+| Are there new processing purposes? | Terms/change reports, privacy reviews, business approvals |
+| Is support access controlled? | Access controls, support session logs, owners |
+| How are DSAR/erasure/return requests handled? | Procedures, tickets, responses, deletion/export evidence |
+| Do backups or secondary copies persist? | Retention exceptions, backup lifecycles and constraints |
+| Do webhooks leak PII into URLs/logs? | Payload and logger reviews, negative tests |
 
-### 15.2. Data minimization là control của khách hàng
+### 15.2. Data minimization is a customer control
 
-Nếu Spring Boot gửi toàn bộ bản ghi học viên cho vendor chỉ để chuyển một tài liệu PDF, vendor SOC 2 không giải quyết sự mở rộng dữ liệu không cần thiết này. Customer phải thiết kế payload đúng business purpose và test không rò các fields nhạy cảm.
+If Spring Boot ships an entire learner record simply to render a PDF, the vendor's SOC 2 report does not excuse unnecessary data expansion. Customers must shape payloads strictly to business purposes and test against leaking sensitive fields.
 
-### 15.3. Data residency và processing location
+### 15.3. Data residency and processing locations
 
-Một vendor có công ty đặt ở quốc gia A nhưng xử lý dữ liệu tại nhiều locations qua subprocessors. Cần xác định **actual processing/storage/transit** theo hợp đồng, sự lựa chọn region và evidence. Không suy location chỉ từ trụ sở doanh nghiệp hoặc tên miền.
+A vendor incorporated in Country A may process data across multiple locations via subprocessors. Verify **actual processing/storage/transit** via contracts, region selection, and evidence rather than inferring location from headquarters or domain names.
 
-### 15.4. Thời hạn và nghĩa vụ thông báo phụ thuộc bối cảnh
+### 15.4. Context-dependent notice deadlines and obligations
 
-Yêu cầu pháp lý/hợp đồng về thông báo vi phạm, retention hoặc quyền xóa khác nhau theo jurisdiction, vai trò controller/processor, loại dữ liệu và thỏa thuận. Monitoring plan nên đưa chính các điều kiện đã được pháp chế/privacy xác nhận vào acceptance criteria; không tự áp một deadline cố định cho mọi vendor.
+Legal/contractual duties around breach notices, retention, and deletion vary by jurisdiction, controller/processor role, data categories, and agreements. Embed legal/privacy-confirmed terms into monitoring acceptance criteria rather than inventing universal fixed deadlines.
 
-### 15.5. Dữ liệu nhạy cảm trong evidence
+### 15.5. Sensitive data inside evidence
 
-Security reports, audit logs và ticket có thể chứa contact details hoặc topology nhạy cảm. Chỉ cung cấp scope/result cần thiết cho reviewer, sử dụng restricted evidence store, redaction, retention và audit access phù hợp.
+Security reports, audit logs, and tickets may hold contact details or sensitive topologies. Supply only scope/results needed by reviewers, enforcing restricted evidence stores, redaction, retention, and audit access.
 
-## 16. SLA, SLO và business continuity của nhà cung cấp
+## 16. Vendor SLAs, SLOs, and business continuity
 
-Một vendor có thể đáp ứng contractual SLA nhưng vẫn làm hỏng một business workflow vì coupling và dependency của khách hàng. Vì vậy cần đo **vendor-side commitment và customer-side business outcome**.
+A vendor may satisfy its contractual SLA yet break customer business workflows due to coupling and dependencies. Measure both **vendor commitments and customer business outcomes**.
 
-### 16.1. Các chỉ số vận hành
+### 16.1. Operational metrics
 
-| Chỉ số | Ý nghĩa | Hạn chế |
+| Metric | Meaning | Limitations |
 |---|---|---|
-| **SLA uptime** | Vendor cam kết/công bố availability theo hợp đồng | Có exclusions, measurement method và credits riêng |
-| **Customer synthetic success** | Khả năng chạy giao dịch test từ môi trường mình | Có thể bị ảnh hưởng bởi network/app của khách hàng |
-| **Latency percentile** | Độ trễ API thực nhận ở khách hàng | Đo cùng request type/traffic window |
-| **HTTP/API error rate** | Failures, throttling hoặc auth errors | Cần phân biệt vendor lỗi với invalid customer requests |
-| **Rate-limit/quota headroom** | Khả năng chịu peak requests/thi cử | Vendor tier và burst semantics khác nhau |
-| **Webhook delivery/retry lag** | Độ trễ xử lý callbacks | Không kết luận từ queue depth riêng |
-| **Support acknowledgement** | Vendor phản hồi ticket severity nhanh? | ACK khác time-to-resolution |
-| **Incident duration/recurrence** | Patterns trong outages | Status page có thể không bao phủ customer-specific issue |
-| **Recovery test outcome** | Khả năng xử lý vendor unavailable | Kịch bản test scope có giới hạn |
-| **Concentration exposure** | Bao nhiêu critical services phụ thuộc vendor/failure domain | Cần cross-vendor inventory |
+| **SLA uptime** | Vendor-committed/published contractual availability | Subject to exclusions, vendor measurement rules, credits |
+| **Customer synthetic success** | Ability to complete test transactions from customer environment | Affected by customer networks/apps |
+| **Latency percentile** | Actual API latency experienced by customer | Compare across matching request types/traffic windows |
+| **HTTP/API error rate** | Failures, throttling, or auth errors | Distinguish vendor faults from invalid customer requests |
+| **Rate-limit/quota headroom** | Capacity for traffic peaks/exams | Vendor tiers and burst rules vary |
+| **Webhook delivery/retry lag** | Callback processing delay | Do not judge from queue depth alone |
+| **Support acknowledgement** | Speed of vendor ticket severity response | ACK differs from time-to-resolution |
+| **Incident duration/recurrence** | Outage patterns | Status pages may omit customer-specific faults |
+| **Recovery test outcome** | Ability to handle vendor unavailability | Test scenarios carry bounded scope |
+| **Concentration exposure** | Count of critical services sharing one vendor/failure domain | Requires cross-vendor inventory |
 
-### 16.2. Ví dụ ngắt IdP trong kỳ thi
+### 16.2. Example: IdP outage during exams
 
-IdP vendor gặp outage. Spring Boot có thể tiếp tục xác minh access JWT hợp lệ trong một số điều kiện, nhưng token refresh/login mới có thể không hoạt động. Một BCP cần nêu rõ:
+Suppose the IdP goes down. Spring Boot may keep validating unexpired access JWTs under certain rules, yet token refreshes and new logins fail. A BCP must specify:
 
-- Quy trình học/thi nào còn dùng được, trong bao lâu, với security checks nào?
-- Những token nào chấp nhận, TTL/key rotation/revocation được xử lý ra sao?
-- Có kênh giao tiếp/hỗ trợ thay thế không?
-- Có phục hồi bằng IdP dự phòng đã thiết kế, hay phải tạm dừng đăng nhập?
-- Ai quyết định thay đổi lịch thi và thông báo cho trường?
+- Which learning/exam flows stay usable, for how long, and under what security checks?
+- Which tokens remain accepted, and how are TTLs/key rotations/revocations handled?
+- Are backup communication/support channels available?
+- Is there a pre-designed backup IdP, or must new logins pause?
+- Who decides exam rescheduling and notifies schools?
 
-**Không tắt xác minh JWT, bỏ tenant authorization hoặc cấp token tự chế ngoài thiết kế chỉ để đạt availability.**
+**Never disable JWT verification, bypass tenant authorization, or mint ad-hoc tokens outside design merely to preserve availability.**
 
-### 16.3. Continuity và exit readiness
+### 16.3. Continuity and exit readiness
 
-Với vendor critical, nên đánh giá fallback, retry/circuit breaker, dữ liệu dự phòng, migration cost và thời gian thoát phụ thuộc. Nếu không có phương án thay thế tức thì, residual risk cần có decision và mitigation đúng phạm vi, thay vì tuyên bố “có vendor khác trên thị trường nên không có SPOF”.
+For critical vendors, evaluate fallbacks, retries/circuit breakers, data backups, migration costs, and exit lead times. If no immediate alternative exists, document risk decisions and scoped mitigations rather than claiming "competitors exist so there's no SPOF".
 
-### 16.4. Bài tập game day an toàn
+### 16.4. Safe game-day exercises
 
-Trong staging, mô phỏng vendor API không phản hồi bằng một mock service do tổ chức kiểm soát. Test client timeout, retry budget, circuit breaker, idempotency và degraded business flow. **Không gây gián đoạn trực tiếp hạ tầng vendor hoặc gửi traffic flood ngoài authorization**.
+In staging, simulate an unresponsive vendor API using an organization-controlled mock service. Test client timeouts, retry budgets, circuit breakers, idempotency, and degraded business flows. **Never disrupt live vendor infrastructure or flood traffic without authorization.**
 
-## 17. Incident notification và phối hợp ứng phó với vendor
+## 17. Incident notification and vendor coordination
 
-### 17.1. Hai hướng thông báo
+### 17.1. Bidirectional notification
 
-1. **Vendor → customer:** vendor phát hiện incident hoặc security event có ảnh hưởng; phải cung cấp các thông tin và update theo nghĩa vụ áp dụng.
-2. **Customer → vendor:** customer phát hiện bất thường ở integration, token, dữ liệu hoặc service; cần liên hệ đúng kênh để xác minh/containment.
+1. **Vendor → customer:** vendor detects an impacting incident or security event and provides facts and updates per obligations.
+2. **Customer → vendor:** customer detects anomalies in integrations, tokens, data, or service and contacts designated channels for verification/containment.
 
-### 17.2. Điều kiện kích hoạt
+### 17.2. Triggering conditions
 
-| Sự kiện | Việc cần làm |
+| Event | Required action |
 |---|---|
-| Vendor công bố breach affecting service | Xác định customer/data affectedness, mở incident triage |
-| Vendor API credential nghi lộ | Contain/revoke/rotate theo policy, xem sessions và logs |
-| Thông báo incident không rõ affected scope | Yêu cầu data/service/region/time-window detail |
-| Vendor status page báo outage | So customer integration metrics, BCP business impact |
-| Vendor không đáp ứng contractual notice | Escalate supplier/security/legal và ghi finding |
-| Customer nhận callback sai signature hoặc replay | Chặn, điều tra nguồn, kiểm secrets và logging |
-| Subprocessor incident | Xác định vendor/customer responsibilities và data scope |
-| Vendor đưa mitigation tạm | Kiểm integration, risk acceptance và retest |
+| Vendor discloses service-impacting breach | Determine customer/data affectedness, open incident triage |
+| Vendor API credential suspected leaked | Contain/revoke/rotate per policy, inspect sessions and logs |
+| Incident notice lacks affected scope | Request data/service/region/time-window details |
+| Vendor status page reports outage | Compare customer metrics, assess BCP business impact |
+| Vendor misses contractual notice | Escalate via supplier/security/legal and open finding |
+| Customer receives invalid-signature or replayed callback | Block, trace origin, inspect secrets and logs |
+| Subprocessor incident | Clarify vendor/customer duties and data scope |
+| Vendor applies temporary mitigation | Test integration, record risk acceptance, and retest |
 
 ### 17.3. Incident communication record
 
-Một vendor incident ticket nên chứa:
+A vendor incident ticket should capture:
 
-- Vendor ID, service/tier, customer environments và affected locations.
-- Event/notice timestamps, nguồn tin, độ xác thực và revision.
-- Dữ liệu/tài sản nào có thể ảnh hưởng, exposure window.
-- Vendor mitigation, remaining uncertainty, expected updates.
+- Vendor ID, service/tier, customer environments, and affected locations.
+- Event/notice timestamps, source, authenticity, and revisions.
+- Potentially affected data/assets and exposure window.
+- Vendor mitigations, remaining uncertainties, expected updates.
 - Customer-side log/transaction/test observations.
-- Owner, business/privacy/legal/security escalation.
-- Contractual notification terms và deadlines đã được xác nhận.
-- Quyết định contain/restrict/continue/exit và approval.
-- Evidence links, remediation/retest/closure conditions.
+- Owners and business/privacy/legal/security escalations.
+- Confirmed contractual notification terms and deadlines.
+- Decisions (contain/restrict/continue/exit) and approvals.
+- Evidence links and remediation/retest/closure criteria.
 
-### 17.4. Không coi vendor statement là kết luận cuối
+### 17.4. Never treat vendor statements as final conclusions
 
-Thông báo “incident resolved” có thể chỉ có nghĩa vendor đã khôi phục availability. Customer vẫn có thể cần revoke token, đối soát missing events, kiểm webhooks đã retry, dữ liệu đã xuất hoặc service vẫn dùng affected version. Phải dựa trên **customer-specific risk và verification**.
+"Incident resolved" may only mean vendor availability returned. Customers may still need to revoke tokens, reconcile missing events, check retried webhooks, verify exported data, or confirm affected versions are upgraded. Base actions on **customer-specific risk and verification**.
 
-### 17.5. Diễn tập liên lạc
+### 17.5. Communication drills
 
-Trong tabletop, thử escalation contacts, giờ ngoài hành chính, vendor support tier, incident classification và communication approval. Ghi nhận thời điểm contacted/acknowledged; không cần tạo incident giả thật trên hệ thống vendor.
+During tabletops, test escalation contacts, after-hours reachability, vendor support tiers, incident classification, and communication approvals. Log contacted/acknowledged timestamps without creating fake live incidents on vendor systems.
 
-## 18. Monitoring supply chain, SDK và thay đổi kỹ thuật của vendor
+## 18. Monitoring supply chain, SDKs, and vendor technical changes
 
-Third-party risk không chỉ là dịch vụ SaaS: SDK, agent, package, CI action, container image, plugin hoặc IaC module từ vendor có thể chạy trực tiếp trong hệ thống của khách hàng.
+Third-party risk extends beyond SaaS: SDKs, agents, packages, CI actions, container images, plugins, or IaC modules from vendors can execute directly inside customer environments.
 
-### 18.1. Khác biệt giữa SaaS và package dependency
+### 18.1. Differences between SaaS and package dependencies
 
-| Kiểu | Vendor chịu trách nhiệm | Customer cần kiểm chứng |
+| Type | Vendor responsibility | Customer verification required |
 |---|---|---|
-| **SaaS/API** | Hosted service/internal operations trong hợp đồng | Client auth, payload, rate limits, security configuration |
-| **SDK/library** | Publish bản và advisory trong phạm vi | SBOM/SCA, version pinning, test, artifact integrity, runtime usage |
-| **CI/CD action/tool** | Phần sản phẩm/phát hành | Pipeline permissions, secrets exposure, trusted versions/digests |
-| **Managed agent** | Vendor software update process | Deployment approvals, agent privileges, data egress và auto-update policy |
-| **Marketplace app** | App capability và support | Granted scopes, consent, tenant/data access, offboarding |
-| **Infrastructure image/appliance** | Firmware/software security updates | Inventory, signed artifact verification, patch and configuration controls |
+| **SaaS/API** | Hosted service/internal operations per contract | Client auth, payloads, rate limits, security config |
+| **SDK/library** | Publishes releases and scoped advisories | SBOM/SCA, version pinning, tests, artifact integrity, runtime usage |
+| **CI/CD action/tool** | Product/release components | Pipeline permissions, secret exposure, trusted versions/digests |
+| **Managed agent** | Vendor software update process | Deployment approvals, agent privileges, data egress, auto-update policy |
+| **Marketplace app** | App capabilities and support | Granted scopes, consent, tenant/data access, offboarding |
+| **Infrastructure image/appliance** | Firmware/software security updates | Inventory, signed artifact checks, patch and config controls |
 
-### 18.2. Theo dõi phiên bản và ảnh hưởng thật
+### 18.2. Tracking versions and real impact
 
-Một SBOM hoặc SCA finding chỉ hữu ích khi có release/version/service mapping. Nếu scanner cho biết một package có CVE nhưng ứng dụng không dùng vulnerable code path, cần đánh giá affectedness; ngược lại một vendor SaaS có vulnerability chưa có CVE vẫn có thể ảnh hưởng nghiêm trọng. Không dùng CVSS Base score như toàn bộ vendor risk.
+An SBOM or SCA finding helps only when mapped to releases/versions/services. If a scanner flags a CVE in a package whose vulnerable code path is unused, evaluate affectedness; conversely, a SaaS vendor flaw lacking a CVE can still be severe. Never equate CVSS Base scores with complete vendor risk.
 
-### 18.3. Release integrity và provenance
+### 18.3. Release integrity and provenance
 
-Vendor cung cấp signed artifacts/SBOM/provenance có thể hỗ trợ claim về origin/build inputs; nhưng không tự chứng minh sản phẩm không chứa lỗi logic hoặc có effective authorization đúng. Customer nên đối chiếu version/digest đã được chấp thuận với artifact **thực sự đang chạy**.
+Vendor-signed artifacts/SBOMs/provenance support claims about origin/build inputs, yet do not prove zero logic flaws or sound effective authorization. Reconcile approved versions/digests against **actual running artifacts**.
 
-### 18.4. Auto-update là một change trigger
+### 18.4. Auto-updates are change triggers
 
-Một agent tự cập nhật có thể thay quyền, API schema, network destinations hoặc behavior. Monitoring plan nên biết version/deployment window, change notice, rollback/hold capability và tests sau update theo risk.
+An auto-updating agent can alter privileges, API schemas, network destinations, or behavior. Monitoring plans should track versions/deployment windows, change notices, rollback/hold controls, and post-update tests proportional to risk.
 
-### 18.5. Khi dừng dùng vendor component
+### 18.5. Retiring vendor components
 
-Xóa package khỏi repository chưa đủ nếu runtime, CI caches, images, container registry, old deployment hoặc secret vẫn còn. Exit verification cần inventory source và deployed artifacts, revoked credentials và dữ liệu còn lưu theo hợp đồng.
+Removing a package from source repositories is insufficient if runtimes, CI caches, images, container registries, old deployments, or secrets linger. Exit verification covers source and deployed artifact inventories, revoked credentials, and contractually retained data.
 
-## 19. Case study: PDF vendor xử lý báo cáo điểm cho nhiều tenant
+## 19. Case study: PDF vendor processing grade reports across tenants
 
-### 19.1. Kiến trúc giả định
+### 19.1. Hypothetical architecture
 
-Hệ thống `learning-platform` phục vụ tenant trường A và B. Giáo viên được phép tạo báo cáo điểm của lớp thuộc tenant mình. Một vendor bên ngoài chuyển đổi nội dung được phép thành PDF rồi gọi webhook khi hoàn tất.
+The `learning-platform` serves School Tenants A and B. Teachers can generate grade reports for classes in their own tenant. An external vendor converts authorized content to PDF and fires a webhook on completion.
 
-Các thành phần:
+Components:
 
-- `report-api`: Java/Spring Boot API xác thực, kiểm tra tenant/object ownership.
-- `report-db`: lưu export job và trạng thái, tenant, owner và idempotency key.
-- `report-worker`: gửi yêu cầu tới vendor bằng scoped credential.
-- `pdf-vendor`: nhận payload theo contract và thực hiện conversion.
-- `vendor-callback`: webhook ingress xác minh chữ ký, timestamp và job mapping.
-- `object-storage`: lưu PDF theo access controls.
-- `audit/SIEM`: lưu security events và vendor monitoring evidence.
-- `vendor-risk-register`: owner, controls, contract, monitoring và findings.
+- `report-api`: Java/Spring Boot API handling auth and tenant/object ownership checks.
+- `report-db`: stores export jobs, status, tenant, owner, and idempotency keys.
+- `report-worker`: dispatches requests to vendor using scoped credentials.
+- `pdf-vendor`: ingests contracted payloads and executes conversion.
+- `vendor-callback`: webhook ingress verifying signature, timestamp, and job binding.
+- `object-storage`: stores PDFs under access controls.
+- `audit/SIEM`: stores security events and vendor monitoring evidence.
+- `vendor-risk-register`: owners, controls, contracts, monitoring, and findings.
 
 ```mermaid
 flowchart TD
@@ -784,56 +784,56 @@ flowchart TD
 
 | Objective | Risk scenario |
 |---|---|
-| **Data minimization** | Worker gửi kèm email, số định danh hoặc điểm các lớp khác không cần thiết |
-| **Tenant isolation** | Webhook với job ID của tenant B gắn vào user A |
-| **Authentication/integrity** | Callback giả mạo hoặc sửa payload |
-| **Replay resistance** | Vendor retry/event replay làm tạo file hoặc notification trùng |
-| **Least privilege** | Token vendor bị lộ cho phép export/xóa tài nguyên không thuộc scope |
-| **Confidentiality** | Vendor/subprocessor lưu dữ liệu quá hạn hoặc location không duyệt |
-| **Continuity** | Vendor outage làm treo queue và chặn luồng nghiệp vụ khác |
-| **Auditability** | Không biết file nào được xử lý, actor nào và phiên bản nào |
-| **Change control** | Vendor đổi callback schema hoặc signing key làm app bỏ qua check |
-| **Exit readiness** | Không thể export dữ liệu hoặc xóa hồ sơ sau khi chấm dứt |
+| **Data minimization** | Worker leaks unnecessary emails, IDs, or other classes' grades |
+| **Tenant isolation** | Webhook carrying Tenant B job ID attaches to User A |
+| **Authentication/integrity** | Spoofed callback or tampered payload |
+| **Replay resistance** | Vendor retries/replayed events trigger duplicate files or notices |
+| **Least privilege** | Leaked vendor token enables out-of-scope export/deletion |
+| **Confidentiality** | Vendor/subprocessor retains data past schedule or in unapproved region |
+| **Continuity** | Vendor outage stalls queues and blocks other business flows |
+| **Auditability** | Unknown which files processed, which actor, and which version |
+| **Change control** | Vendor changes callback schema or signing key causing app to skip checks |
+| **Exit readiness** | Unable to export data or delete records at termination |
 
-### 19.3. Những thứ vendor có thể chứng minh và khách hàng phải tự chứng minh
+### 19.3. What the vendor can prove vs. what the customer must prove
 
-**Vendor-side evidence** có thể bao gồm phạm vi data processing, retention/subprocessors, independent security assessments, service reliability/incident history, commitments về deletion.
+**Vendor-side evidence** can cover data processing scope, retention/subprocessors, independent security assessments, service reliability/incident history, and deletion commitments.
 
-**Customer-side evidence** cần cho request payload field allowlist, effective outbound identity/scope, local webhook verification, tenant/job authorization, storage permissions, alerting và xử lý retry.
+**Customer-side evidence** is required for request payload field allowlists, effective outbound identities/scopes, local webhook verification, tenant/job authorization, storage permissions, alerting, and retry handling.
 
-**Điểm khác biệt:** một báo cáo SOC 2 của vendor không thể xác nhận liệu `report-api` có kiểm tra giáo viên A chỉ xuất lớp thuộc tenant A hay không.
+**Key distinction:** a vendor SOC 2 report cannot confirm whether `report-api` verifies Teacher A exports only classes belonging to Tenant A.
 
-### 19.4. Tình huống thay đổi giữa kỳ
+### 19.4. Mid-term change scenario
 
-Giả sử vendor thông báo sẽ thêm subprocessor mới và đổi webhook schema từ `eventId` thành `id`. Đồng thời khách hàng thấy tỷ lệ callback rejected tăng và một số file bị tạo trùng. Đây là **ít nhất ba vấn đề cần đánh giá riêng**:
+Suppose the vendor announces a new subprocessor and changes the webhook schema from `eventId` to `id`. Simultaneously, the customer sees rising rejected callbacks and duplicate files generated. This involves **at least three distinct issues to assess separately**:
 
-1. Data/privacy/contract reassessment về subprocessor.
-2. Integration change/schema compatibility và security verification.
-3. Retry/idempotency defect ảnh hưởng business correctness và khả năng audit.
+1. Data/privacy/contract reassessment for the subprocessor.
+2. Integration change/schema compatibility and security verification.
+3. Retry/idempotency defect affecting business correctness and auditability.
 
-Không gom cả ba thành một thông báo “vendor uptime degraded” rồi đánh dấu resolved khi status page xanh lại.
+Do not lump all three under "vendor uptime degraded" and mark resolved when the status page turns green.
 
-## 20. Giám sát API integration trong Java/Spring Boot
+## 20. Monitoring API integrations in Java/Spring Boot
 
-### 20.1. Những controls ở outbound API client
+### 20.1. Outbound API client controls
 
-- **Authentication:** scoped credentials và secret management; không nhúng token trong log.
-- **Transport security:** TLS và hostname validation; không đặt trust-all manager.
-- **Timeouts:** connect/read/request deadlines phù hợp business SLO.
-- **Retry:** phân biệt transient errors với validation/auth errors, có backoff/jitter, retry budget.
-- **Circuit breaker:** tránh vendor outage kéo sập thread pool/queue của nền tảng.
-- **Idempotency:** request keys và reconciliation cho side effects.
-- **Data minimization:** payload chỉ chứa approved fields/tenants.
-- **Response validation:** content type, size, response schema, destination URL và job identity.
-- **Observability:** vendor ID/service, operation, outcome, latency, request correlation và error category.
-- **Fallback/degraded mode:** business owner định nghĩa chức năng nào tạm ngừng hoặc được queue.
-- **Rate limiting:** không vượt quota hoặc tạo retry storm.
+- **Authentication:** scoped credentials and secret management; never log tokens.
+- **Transport security:** TLS and hostname validation; never install trust-all managers.
+- **Timeouts:** connect/read/request deadlines matched to business SLOs.
+- **Retries:** separate transient errors from validation/auth errors, with backoff/jitter and retry budgets.
+- **Circuit breakers:** prevent vendor outages from exhausting platform thread pools/queues.
+- **Idempotency:** request keys and reconciliation for side effects.
+- **Data minimization:** payloads contain only approved fields/tenants.
+- **Response validation:** content types, sizes, response schemas, destination URLs, and job identities.
+- **Observability:** vendor ID/service, operation, outcome, latency, request correlation, and error categories.
+- **Fallback/degraded modes:** business owners define which functions pause or queue.
+- **Rate limiting:** avoid exceeding quotas or triggering retry storms.
 
-### 20.2. Ví dụ client có timeout và giới hạn payload
+### 20.2. Example client with timeouts and payload restriction
 
 ```java
-// Fragment minh họa Spring Boot 3 / Java 17+; chưa phải ứng dụng hoàn chỉnh.
-// Endpoint/credential được cung cấp từ configuration và secret manager được duyệt.
+// Illustrative Spring Boot 3 / Java 17+ fragment; not a complete application.
+// Endpoints/credentials come from approved configuration and secret managers.
 record VendorDocumentRequest(
         String exportJobId,
         String templateId,
@@ -841,8 +841,8 @@ record VendorDocumentRequest(
 
 public VendorDocumentRequest toVendorRequest(
         AuthorizedExportJob job) {
-    // AuthorizedExportJob là abstraction do dự án định nghĩa.
-    // Chỉ map các trường đã được duyệt; không serialize toàn bộ entity/user.
+    // AuthorizedExportJob is a project-defined abstraction.
+    // Map only approved fields; never serialize full entity/user objects.
     return new VendorDocumentRequest(
         job.externalJobReference(),
         job.approvedTemplateId(),
@@ -854,54 +854,54 @@ public RestClient buildVendorClient(
         ClientHttpRequestFactory requestFactory) {
     return RestClient.builder()
         .baseUrl(baseUrl)
-        .requestFactory(requestFactory) // Factory cấu hình connect/read timeout riêng.
+        .requestFactory(requestFactory) // Factory configures connect/read timeouts separately.
         .defaultHeader("Accept", "application/json")
         .build();
 }
 ```
 
-Đây là **mẫu từng phần**: `AuthorizedExportJob` là kiểu giả định; request factory, auth interceptor, response handling và retries phải được cấu hình thực. Không nên copy vào production rồi coi TLS, client authentication hoặc circuit breaker đã được bảo đảm.
+This is a **partial sample**: `AuthorizedExportJob` is hypothetical; request factories, auth interceptors, response handling, and retries must be properly configured. Never copy into production assuming TLS, client auth, or circuit breaking is handled.
 
-### 20.3. Timeout là giới hạn tài nguyên, không phải bằng chứng request chưa xử lý
+### 20.3. Timeout is a resource bound, not proof the request failed
 
-Nếu HTTP request tới vendor timeout sau khi vendor đã tạo file, retry đơn giản có thể tạo file thứ hai. Cần **idempotency key và API contract** hoặc tra trạng thái job để reconcile. Monitoring phải phân biệt:
+If an HTTP request times out after the vendor already created the file, naive retries generate a duplicate file. Use **idempotency keys and API contracts** or job status queries to reconcile. Monitoring must distinguish:
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| HTTP 2xx + validated vendor job ID | Đã nhận outcome theo contract, chưa chắc PDF hoàn tất |
-| HTTP 4xx do invalid input | Customer payload/auth/config có thể sai |
-| HTTP 429 | Rate limit/quota; retry theo policy/vendor guidance |
-| HTTP 5xx | Vendor/edge error có thể tạm thời |
-| Timeout/no response | Outcome có thể chưa biết; không mặc định vendor chưa xử lý |
-| Webhook completed | Chỉ đáng tin sau verify identity, binding, state và artifact |
-| Callback duplicate | Có thể là delivery retry hợp lệ; cần idempotency |
+| HTTP 2xx + validated vendor job ID | Contract receipt confirmed, not necessarily finished PDF |
+| HTTP 4xx from invalid input | Customer payload/auth/config may be wrong |
+| HTTP 429 | Rate limit/quota; retry per policy/vendor guidance |
+| HTTP 5xx | Potentially transient vendor/edge error |
+| Timeout/no response | Outcome unknown; do not assume vendor didn't process |
+| Webhook completed | Trustworthy only after identity, binding, state, and artifact checks |
+| Duplicate callback | Potentially valid delivery retry; requires idempotency |
 
-### 20.4. Metric labels không chứa dữ liệu nhạy cảm
+### 20.4. Metric labels must exclude sensitive data
 
-Nên đo `vendor`, `operation`, `environment`, `status_class`, `error_category` với cardinality giới hạn. Không đưa email, report ID, full URL có tokens, user ID hoặc raw JWT vào metric labels. Những ID cần triage nên ở event store được phân quyền.
+Track `vendor`, `operation`, `environment`, `status_class`, `error_category` with bounded cardinality. Never place emails, report IDs, tokenized URLs, user IDs, or raw JWTs in metric labels. Triage IDs belong in access-controlled event stores.
 
-### 20.5. Business outcome quan trọng hơn HTTP status
+### 20.5. Business outcome matters more than HTTP status
 
-Vendor API trả HTTP 200 không chứng minh báo cáo PDF đã chính xác, file đúng tenant, không nhân bản, hoặc dữ liệu đã được xóa theo retention. Cần đối chiếu **job ID → approved input → callback → artifact → access controls**, cùng các negative tests.
+An HTTP 200 from the vendor API does not prove the PDF is accurate, belongs to the right tenant, wasn't duplicated, or was purged per retention. Reconcile **job ID → approved input → callback → artifact → access controls**, backed by negative tests.
 
-## 21. Webhook security và replay monitoring
+## 21. Webhook security and replay monitoring
 
-Webhook là đường inbound do vendor gọi vào ứng dụng, thường chứa trạng thái xử lý và identifiers. Một callback có thể bị giả mạo, lặp lại, đến trễ, đến sai thứ tự hoặc chứa dữ liệu không hợp lệ.
+Webhooks are inbound endpoints called by the vendor, often carrying processing statuses and identifiers. Callbacks can be forged, replayed, delayed, reordered, or malformed.
 
-### 21.1. Các control cần có
+### 21.1. Required controls
 
-1. Xác minh authenticity/integrity theo scheme vendor ký và key management được phê duyệt.
-2. Tính signature từ **raw request bytes** theo đúng specification; không verify trên JSON đã bị format/parse lại nếu scheme ký raw body.
-3. Kiểm timestamp/replay window khi scheme hỗ trợ, với clock skew policy.
-4. Chống replay bằng stable event ID và atomic dedup state.
-5. Map event tới known job/customer account/tenant context từ server-side DB, không tin tenant ID trong payload là authority.
-6. Kiểm state transitions, allowed event types và idempotency trước side effects.
-7. Không fetch arbitrary URL/asset không được phê duyệt do callback chỉ định (SSRF/data exfil risk).
-8. Giới hạn payload size, content type, parser depth và rate nếu relevant.
-9. Audit outcome (accepted/rejected/replayed/unknown) với data minimization.
-10. Giám sát sudden spikes trong validation failures, unknown jobs hoặc callback latency.
+1. Verify authenticity/integrity per the vendor's signing scheme and approved key management.
+2. Compute signatures over **raw request bytes** per specification; never verify over re-formatted/re-parsed JSON if the scheme signs raw bodies.
+3. Validate timestamps/replay windows when supported, with explicit clock-skew policy.
+4. Prevent replay using stable event IDs and atomic deduplication state.
+5. Map events to known jobs/customer accounts/tenants from server-side DBs; never trust payload tenant IDs as authoritative.
+6. Validate state transitions, allowed event types, and idempotency before side effects.
+7. Never fetch arbitrary unapproved URLs/assets specified in callbacks (SSRF/data-exfiltration risk).
+8. Enforce payload size limits, content types, parser depth, and rate limits where relevant.
+9. Audit outcomes (accepted/rejected/replayed/unknown) with data minimization.
+10. Alert on sudden spikes in validation failures, unknown jobs, or callback latency.
 
-### 21.2. Ví dụ Java HMAC verification đúng bản chất nhưng chưa hoàn chỉnh
+### 21.2. Java HMAC verification example (sound core, incomplete endpoint)
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -912,8 +912,8 @@ import javax.crypto.spec.SecretKeySpec;
 public final class VendorWebhookCrypto {
     private VendorWebhookCrypto() {}
 
-    // Chỉ dùng nếu vendor thực sự định nghĩa HMAC-SHA256
-    // trên chính xác rawBody này; không giả định mọi webhook có cùng scheme.
+    // Use only if the vendor genuinely specifies HMAC-SHA256
+    // over this exact rawBody; never assume all webhooks share this scheme.
     public static boolean matchesHmacSha256(
             byte[] rawBody,
             byte[] signatureBytes,
@@ -935,40 +935,40 @@ public final class VendorWebhookCrypto {
 }
 ```
 
-Đây là **helper minh họa**, không phải một complete webhook endpoint:
+This is an **illustrative helper**, not a complete webhook endpoint:
 
-- Signature header có thể encoded Base64/hex hoặc chứa key ID/timestamp; phải parse/validate theo spec.
-- Nếu vendor ký `timestamp + separator + rawBody`, chỉ ký `rawBody` như ví dụ là **không đủ**.
-- HMAC shared secret phải được lấy từ secret manager, có rotation/key-version support khi vendor hỗ trợ.
-- Replay verification cần durable atomic dedup key và timestamp checks ngoài helper.
-- Không log `signatureBytes`/`secretBytes` và không trả thông tin quá chi tiết khi verify fail.
-- `MessageDigest.isEqual` là so sánh chống timing leak tốt hơn `Arrays.equals` cho giá trị bí mật, nhưng không thay validation độ dài/header encoding.
-- Không dùng “IP đến từ danh sách vendor” thay cho signature verification nếu security contract yêu cầu signature.
+- Signature headers may use Base64/hex or carry key IDs/timestamps; parse/validate per spec.
+- If the vendor signs `timestamp + separator + rawBody`, signing `rawBody` alone is **insufficient**.
+- Retrieve HMAC shared secrets from a secret manager supporting rotation/key versioning when supported.
+- Replay prevention requires durable atomic deduplication keys and timestamp checks outside this helper.
+- Never log `signatureBytes`/`secretBytes` or return verbose error details on verification failures.
+- `MessageDigest.isEqual` resists timing leaks better than `Arrays.equals` for secrets, yet does not replace length/header-encoding validation.
+- Never substitute "IP matches vendor allowlist" for signature verification when security contracts require signatures.
 
 ### 21.3. Negative test matrix
 
-| Case | Đầu vào fixture | Expected |
+| Case | Fixture input | Expected |
 |---|---|---|
-| WH-01 | Hợp lệ chữ ký, đúng known job | Accept theo state machine |
-| WH-02 | Payload thay một byte, chữ ký cũ | Reject |
-| WH-03 | Chữ ký thiếu/sai encoding | Reject, không side effect |
-| WH-04 | Timestamp ngoài replay window | Reject theo policy |
-| WH-05 | Event ID lặp | No duplicate business side effect |
-| WH-06 | Job ID không tồn tại | Reject/quarantine, có audit |
-| WH-07 | Job tenant B trong context integration A | Reject, không cross-tenant state change |
-| WH-08 | Callback completed sau canceled state | State transition theo business policy |
-| WH-09 | Payload quá lớn hoặc URL không nằm trong allowlist | Reject |
-| WH-10 | Key rotation dùng key cũ/mới trong policy window | Verify đúng và hết hạn key cũ đúng |
-| WH-11 | Callback đến trễ hoặc out of order | Không overwrite trạng thái terminal sai |
-| WH-12 | Vendor resend do timeout | Idempotent acknowledgment/reconciliation |
+| WH-01 | Valid signature, known job | Accept per state machine |
+| WH-02 | Payload altered by 1 byte, old signature | Reject |
+| WH-03 | Missing/malformed signature encoding | Reject, zero side effects |
+| WH-04 | Timestamp outside replay window | Reject per policy |
+| WH-05 | Duplicate event ID | No duplicate business side effects |
+| WH-06 | Non-existent job ID | Reject/quarantine, audited |
+| WH-07 | Tenant B job in Integration A context | Reject, zero cross-tenant state changes |
+| WH-08 | Completed callback after canceled state | Transition per business policy |
+| WH-09 | Oversized payload or non-allowlisted URL | Reject |
+| WH-10 | Key rotation using old/new keys within window | Verifies cleanly and expires old key on schedule |
+| WH-11 | Delayed or out-of-order callback | Never overwrites terminal state improperly |
+| WH-12 | Vendor resend after timeout | Idempotent acknowledgment/reconciliation |
 
-### 21.4. Monitoring rule phải phân biệt lỗi vendor với lỗi integration
+### 21.4. Monitoring rules must distinguish vendor faults from integration bugs
 
-Signature failure spike có thể do forged requests, misconfigured secret, vendor key rotation hoặc khách hàng parse raw body sai. Không tự tuyên bố “vendor bị compromise”. Ghi tín hiệu, kiểm source, schema version, release và business impact, rồi mở ticket/incident theo risk.
+A signature-failure spike may reflect forged requests, misconfigured secrets, vendor key rotation, or the customer misparsing raw bodies. Never jump to "vendor compromised". Log the signal, inspect source, schema version, releases, and business impact, then open tickets/incidents by risk.
 
-## 22. Pipeline thu thập bằng chứng vendor và phát hiện blind spots
+## 22. Vendor evidence collection pipeline and blind-spot detection
 
-### 22.1. Kiến trúc
+### 22.1. Architecture
 
 ```mermaid
 flowchart TD
@@ -989,134 +989,134 @@ flowchart TD
     REV --> ACT["Continue / Restrict / Fix / Exit"]
 ```
 
-### 22.2. Một evidence record không chỉ là URL tới một báo cáo
+### 22.2. An evidence record is more than a URL to a report
 
-Cần giữ:
+Retain:
 
 - Vendor/service ID, business/application owner.
-- Security/risk claim và requirement liên quan.
-- Original source, trust level, method thu, collector identity/version.
-- Service/region/period/data flow và customer tenant/config scope.
-- Observation time, collection time, report coverage period và expiry.
-- Observed result/test outcome, classification và known exceptions.
+- Linked security/risk claim and requirement.
+- Original source, trust level, collection method, collector identity/version.
+- Service/region/period/data flow and customer tenant/config scope.
+- Observation time, collection time, report coverage window, and expiry.
+- Observed result/test outcome, classification, and known exceptions.
 - Artifact reference, integrity metadata, access/retention policy.
 - Reviewer, decision, follow-up, next reassessment triggers.
 
-### 22.3. Source health như một control
+### 22.3. Source health as a control
 
-Nếu vendor status feed bị thay URL, report collector bị 401, OAuth permission thay hoặc security-mailbox forwarding lỗi, monitoring program có thể mù dù dashboard vẫn xanh. Cần đo:
+If a vendor status feed changes URL, a report collector hits 401, OAuth permissions change, or security-mailbox forwarding breaks, monitoring goes blind while dashboards remain green. Measure:
 
-| Health indicator | Hành động |
+| Health indicator | Action |
 |---|---|
-| Last successful fetch | Alert nếu quá thời hạn theo risk |
-| HTTP/feed parse errors | Khắc phục collector hoặc vendor feed change |
-| Expected report missing | Đánh dấu stale/INCONCLUSIVE, liên hệ vendor |
-| Unmapped vendor ID | Cập nhật inventory, tránh bỏ lọt |
+| Last successful fetch | Alert if overdue per risk |
+| HTTP/feed parse errors | Fix collector or adapt to vendor feed changes |
+| Expected report missing | Mark stale/INCONCLUSIVE, contact vendor |
+| Unmapped vendor ID | Update inventory to prevent blind spots |
 | Missing business owner | Governance finding |
-| API source clock/period discrepancy | Review timestamp and event windows |
-| Collector token expired | Sửa access đúng quyền, không dùng admin permanent key |
-| Untrusted/duplicate notices | Verify authenticity và dedup |
+| API source clock/period discrepancy | Review timestamps and event windows |
+| Collector token expired | Fix scoped access; avoid permanent admin keys |
+| Untrusted/duplicate notices | Verify authenticity and deduplicate |
 
-### 22.4. Evidence không có nghĩa quyền xâm nhập
+### 22.4. Evidence does not grant intrusion rights
 
-Một chương trình vendor monitoring thường đủ với các thông tin được phép từ service owner, vendor và customer integration. Không truy cập hệ thống của vendor để lấy logs nội bộ khi không có quyền. Nếu evidence không được cung cấp, ghi gap/contractual risk và quyết định tương ứng.
+Vendor monitoring normally works within authorized feeds from service owners, vendors, and customer integrations. Never access vendor internal systems for logs without authorization. If evidence is withheld, log the gap/contractual risk and decide accordingly.
 
-## 23. Vendor scorecard: trình bày rủi ro mà không che mất uncertainty
+## 23. Vendor scorecard: presenting risk without hiding uncertainty
 
-Scorecard hữu ích cho quản lý nhiều vendors, nhưng **một điểm tổng hợp có thể che vấn đề trọng yếu** nếu cách tính không minh bạch.
+Scorecards aid multi-vendor oversight, yet **a composite score can mask critical flaws** if calculation rules lack transparency.
 
-### 23.1. Scorecard theo chiều
+### 23.1. Dimensional scorecard
 
-| Dimension | Input | Cách diễn giải |
+| Dimension | Inputs | How to interpret |
 |---|---|---|
-| **Security controls** | Reports, validated customer configs, findings | Scope/quality quan trọng hơn điểm cảm tính |
-| **Privacy/data handling** | DPA, subprocessor, retention, location, data-flow tests | Ghi missing evidence rõ |
-| **Availability/performance** | Vendor status, customer SLO, incidents | Đặt cùng business criticality |
-| **Incident responsiveness** | Time to notice, quality of updates, cooperation | Phụ thuộc contractual obligations |
-| **Continuity/exit** | Vendor DR, customer fallback, portability tests | Đừng dùng provider SLA thay DR |
-| **Supply chain** | SDK versions, advisories, attestations | Vendor SaaS vs local packages khác nhau |
-| **Governance** | Owner, approvals, contractual changes, exceptions | Không coi questionnaire đủ cho mọi control |
-| **Monitoring quality** | Coverage, freshness, collector success, test status | UNKNOWN không được tính PASS |
-| **Remediation performance** | Open/overdue findings, verified closure | Merge/change chưa bằng effective retest |
+| **Security controls** | Reports, validated customer configs, findings | Scope/quality outweighs subjective points |
+| **Privacy/data handling** | DPA, subprocessors, retention, locations, data-flow tests | Explicitly display missing evidence |
+| **Availability/performance** | Vendor status, customer SLOs, incidents | Weigh alongside business criticality |
+| **Incident responsiveness** | Time to notice, update quality, cooperation | Grounded in contractual duties |
+| **Continuity/exit** | Vendor DR, customer fallbacks, portability tests | Never substitute provider SLA for DR |
+| **Supply chain** | SDK versions, advisories, attestations | SaaS vendors differ from local packages |
+| **Governance** | Owners, approvals, contractual changes, exceptions | Questionnaires alone cannot cover every control |
+| **Monitoring quality** | Coverage, freshness, collector health, test statuses | UNKNOWN never counts as PASS |
+| **Remediation performance** | Open/overdue findings, verified closures | Code merge/change is not an effective retest |
 
-### 23.2. Đề xuất model trạng thái
+### 23.2. Recommended status model
 
-Thay vì “green/red” duy nhất, tách:
+Instead of a single "green/red", separate:
 
-- **Risk tier:** Critical, High, Moderate, Low theo methodology.
+- **Risk tier:** Critical, High, Moderate, Low per methodology.
 - **Control status:** Verified, Degraded, Failed, Inconclusive, Not assessed.
 - **Evidence status:** Current, Stale, Missing, Scope mismatch.
-- **Incident status:** None known, Investigating, Confirmed impact, Mitigated/Closed theo record.
+- **Incident status:** None known, Investigating, Confirmed impact, Mitigated/Closed per record.
 - **Contract status:** In force, Renewal due, Change under review, Terminating.
 - **Decision:** Continue, Restrict, Exception, Suspend, Exit.
 
-### 23.3. Không dùng một score để phủ quyết một hard stop
+### 23.3. Never let a composite score override a hard stop
 
-Một vendor có 95/100 điểm tổng hợp nhưng webhook callback có thể bị giả mạo và ghi điểm sai tenant thì **critical control failure** không biến mất nhờ tổng điểm. Cần rule để hard stops/approval escalation cho những findings có tác động lớn, thay vì averaging.
+If a vendor scores 95/100 overall yet its webhook callback can be spoofed to corrupt another tenant's grades, that **critical control failure** is not offset by high uptime. Enforce hard-stop rules and approval escalations for severe findings rather than averaging.
 
-### 23.4. Ví dụ bảng scorecard
+### 23.4. Sample scorecard table
 
-| Vendor | Risk tier | Evidence | Customer integration | Findings | Decision minh họa |
+| Vendor | Risk tier | Evidence | Customer integration | Findings | Illustrative decision |
 |---|---|---|---|---|---|
-| Exam IdP | Critical | Current report, CUECs reviewed | Authentication tests pass trong scope | Một DR dependency gap | Continue + corrective action |
-| PDF Processor | High | Report stale, new subprocessor pending | Webhook replay test fail | Hai open findings | Restrict sensitive use pending review |
-| Marketing analytics | Low/Moderate | Questionnaire current | No authenticated data observed trong test | Không có confirmed finding | Continue trong scope đã duyệt |
+| Exam IdP | Critical | Current report, CUECs reviewed | Auth tests pass in scope | One DR dependency gap | Continue + corrective action |
+| PDF Processor | High | Report stale, new subprocessor pending | Webhook replay test fails | Two open findings | Restrict sensitive use pending review |
+| Marketing analytics | Low/Moderate | Current questionnaire | Zero authenticated data observed in tests | No confirmed findings | Continue within approved scope |
 
-Đây là **ví dụ giả định**, không phải kết quả đánh giá nhà cung cấp thực.
+These are **fictional examples**, not live vendor evaluations.
 
-## 24. Metrics và key risk indicators (KRI) của monitoring program
+## 24. Metrics and key risk indicators (KRIs) for monitoring programs
 
-### 24.1. Chỉ số hữu ích
+### 24.1. Useful indicators
 
-| Metric/KRI | Mục đích | Bẫy cần tránh |
+| Metric/KRI | Purpose | Pitfalls to avoid |
 |---|---|---|
-| **Vendor inventory coverage** | Các vendor/ứng dụng đang dùng đã được nhận diện? | Shadow SaaS không có trong mẫu |
-| **Critical vendor ownership coverage** | Mỗi vendor trọng yếu có owner? | Tên owner nhưng người đã chuyển team |
-| **Security evidence freshness** | Reports/controls có phù hợp period/change? | Có file nhưng sai service/scope |
-| **Evidence gap rate** | Bao nhiêu claims chưa đủ evidence? | Không đẩy UNKNOWN thành green |
-| **Critical incident notification timeliness** | Vendor notice có đáp ứng terms? | Time of vendor discovery có thể chưa biết |
-| **Vendor-related service degradation** | SLO/customer transaction impact | Customer app cũng có thể là root cause |
-| **Outstanding material changes** | Subprocessor/data/terms/API changes chưa review | Không đủ nếu chỉ đếm emails |
-| **Overdue remediation** | Findings quá hạn đúng risk-based SLA | Thay due date để làm đẹp số |
-| **Exception expiry compliance** | Residual risk có reassessment? | Silence/waiver indefinite |
-| **Access recertification coverage** | Accounts/scopes có được review? | Approved policy chưa chắc effective |
-| **Security regression test coverage** | Webhook/tenant/data flows được test? | Test pass staging không chứng minh prod |
-| **Third/fourth-party dependency mapping** | Common dependencies/concentration | Vendor không disclose subprocessor |
-| **Exit/BCP test results** | Khả năng thoát và duy trì nghiệp vụ | Chỉ có tài liệu chưa phải test |
-| **Time to evaluate material change** | Khi rủi ro mới xuất hiện, review mất bao lâu? | Nhanh nhưng thiếu căn cứ |
-| **Risk decision traceability** | Mỗi continue/exception/exit có approval/evidence? | Chỉ có một email “OK” |
+| **Vendor inventory coverage** | Are active vendors/apps identified? | Shadow SaaS missing from denominator |
+| **Critical vendor ownership coverage** | Does every critical vendor have an owner? | Named owner who switched teams |
+| **Security evidence freshness** | Are reports/controls aligned to periods/changes? | File exists for wrong service/scope |
+| **Evidence gap rate** | Share of claims lacking sufficient evidence? | Never push UNKNOWN into green |
+| **Critical incident notification timeliness** | Do vendor notices meet terms? | Vendor discovery time may be unknown |
+| **Vendor-related service degradation** | Impact on SLOs/customer transactions | Customer app may be root cause |
+| **Outstanding material changes** | Unreviewed subprocessor/data/terms/API shifts | Counting emails alone is insufficient |
+| **Overdue remediation** | Findings past risk-based fix SLAs | Shifting due dates to pretty up metrics |
+| **Exception expiry compliance** | Are residual risks reassessed? | Indefinite waivers/silence |
+| **Access recertification coverage** | Accounts/scopes reviewed? | Approved policy does not prove enforcement |
+| **Security regression test coverage** | Webhooks/tenants/data flows tested? | Passing staging does not prove prod |
+| **Third/fourth-party dependency mapping** | Common dependencies/concentration | Vendor withholds subprocessors |
+| **Exit/BCP test results** | Actual exit and continuity readiness | Documentation alone is not a test |
+| **Time to evaluate material change** | Review turnaround on new risks? | Speed without substance |
+| **Risk decision traceability** | Every continue/exception/exit has approval/evidence? | Single "OK" email |
 
-### 24.2. “0 incidents reported” có phải vendor an toàn?
+### 24.2. Does "0 incidents reported" mean the vendor is safe?
 
-Không. Có thể không xảy ra incident, hoặc khả năng phát hiện/nhận notice thấp, vendor không cung cấp report, hoặc customer không thuộc reporting scope. Một chương trình tốt đo **coverage và trust của nguồn** cùng số incidents.
+No. Zero incidents may mean none occurred, or detection/notification capability is poor, reports weren't sent, or the customer sat outside reporting scope. Mature programs measure **source coverage and trust** alongside incident counts.
 
-### 24.3. Tránh metric dẫn tới hành vi sai
+### 24.3. Avoid metrics driving bad behavior
 
-Nếu team được thưởng chỉ vì 100% vendors có questionnaire, họ có thể thu bảng khảo sát tự khai rồi không xem data flow, active scopes hay critical failed tests. Nếu chỉ dùng “rủi ro đỏ phải về 0”, team có thể xóa finding hoặc cấp exception không hạn.
+Rewarding teams purely for 100% questionnaire completion leads to collecting self-attestations while ignoring data flows, active scopes, or failed critical tests. Demanding "red risks hit zero" incentivizes deleting findings or granting permanent exceptions.
 
-Đo đồng thời **criticality, evidence quality/freshness, customer control effectiveness, open residual risk và tiến độ verified remediation**.
+Measure **criticality, evidence quality/freshness, customer control effectiveness, open residual risk, and verified remediation progress** together.
 
-## 25. Vendor evidence record và assurance case
+## 25. Vendor evidence records and assurance cases
 
-### 25.1. Từ danh sách tài liệu tới luận điểm có thể phản biện
+### 25.1. From document folders to defensible arguments
 
-Security assurance không chỉ lưu một thư mục chứa questionnaires, certificates và screenshots. Reviewer cần truy vết:
+Security assurance is more than archiving questionnaires, certificates, and screenshots. Reviewers must trace:
 
 **Risk scenario → requirement → vendor/customer responsibility → control → evidence → evaluation → residual risk decision.**
 
-Ví dụ claim “vendor xóa dữ liệu đúng hạn” không thể chỉ được hỗ trợ bằng điều khoản hợp đồng; nó cần thêm evidence thực thi (vendor confirmation, retention/exception, customer-side offboarding verification), với giới hạn những bản sao hoặc backup không thể kiểm tra độc lập.
+For instance, "vendor deletes data on schedule" cannot rest on contract wording alone; it requires execution evidence (vendor confirmation, retention/exception rules, customer offboarding checks), noting limits where backups or copies cannot be independently verified.
 
-### 25.2. Một assurance case
+### 25.2. An assurance case
 
-**Claim CLM-VEND-DATA-01:** Dữ liệu được gửi từ `report-service` tới vendor xử lý PDF được giới hạn trong approved schema, trong scope release đã kiểm thử.
+**Claim CLM-VEND-DATA-01:** Data sent from `report-service` to the PDF vendor is constrained to the approved schema within the tested release scope.
 
-**Argument:** Controller chỉ cho phép export job đã được cấp quyền, worker chuyển từ approved domain DTO sang outbound payload, API client gửi đúng endpoint, negative tests ngăn PII không cần thiết và data-flow review xác nhận đường xử lý.
+**Argument:** Controller permits only authorized export jobs, worker maps approved domain DTOs to outbound payloads, API client targets the right endpoint, negative tests block unneeded PII, and data-flow reviews verify processing paths.
 
-**Evidence:** Code review, effective integration config, synthetic outbound request capture đã redacted, test results, service artifact digest và vendor DPA/data-flow disclosure.
+**Evidence:** Code reviews, effective integration configs, redacted synthetic outbound request captures, test results, service artifact digests, and vendor DPA/data-flow disclosures.
 
-**Limitation:** Customer-side tests không trực tiếp xác nhận mọi nơi vendor lưu bản sao; phần này phụ thuộc contract/vendor evidence và scope of assurance.
+**Limitation:** Customer-side tests do not directly inspect all vendor internal copy locations; those rely on contracts/vendor evidence and assurance bounds.
 
-### 25.3. Mẫu evidence YAML
+### 25.3. Sample evidence YAML
 
 ```yaml
 evidence_id: "EV-VENDOR-DEMO-001"
@@ -1158,58 +1158,58 @@ owners:
 status: "PENDING_REVIEW"
 ```
 
-Đây là **mẫu thông tin**, không phải kết quả PASS. Những trường có placeholder phải lấy từ nguồn thực; không dùng giá trị giả trong audit report.
+This is an **information template**, not a PASS result. Placeholder fields must come from real sources; never place fake values in audit reports.
 
-### 25.4. Phân biệt evidence của vendor và evidence của khách hàng
+### 25.4. Distinguishing vendor evidence from customer evidence
 
 | Claim | Vendor evidence | Customer evidence |
 |---|---|---|
-| Vendor kiểm soát truy cập nội bộ | Independent reports/access policy description theo scope | Contracted requirement, review/exceptions |
-| API key của customer không có quyền quá rộng | Docs về scope model | Actual key scopes, negative access tests |
-| Vendor retention đáp ứng contract | Retention policy, deletion/attestation | Payload/data category map, deletion request record |
-| Webhook không bị giả mạo ở customer ingress | Vendor signature specification, key rotation notice | HMAC/scheme verification tests, invalid/replay denies |
-| Hệ thống phục hồi khi vendor down | Vendor continuity/SLA evidence | Customer fallback, queue behavior và business workflow drill |
-| Subprocessor change được kiểm soát | Vendor notice/list và flow-down obligations | Privacy risk reassessment và approval |
-| Customer tenant isolation | Vendor service scoping nếu relevant | App authorization, callback-job mapping, storage access tests |
+| Vendor controls internal access | Scoped independent reports/access policy descriptions | Contracted requirements, reviews/exceptions |
+| Customer API key lacks excessive scope | Scope model docs | Effective key scopes, negative access tests |
+| Vendor retention meets contract | Retention policies, deletion/attestations | Payload/data category maps, deletion request records |
+| Webhooks cannot be spoofed at customer ingress | Vendor signature spec, key rotation notices | HMAC/scheme verification tests, invalid/replay denies |
+| System recovers when vendor fails | Vendor continuity/SLA evidence | Customer fallbacks, queue behavior, business workflow drills |
+| Subprocessor changes are governed | Vendor notices/lists and flow-down duties | Privacy risk reassessments and approvals |
+| Customer tenant isolation | Vendor service scoping where relevant | App authorization, callback-job binding, storage access tests |
 
-### 25.5. Evidence quality và limitations
+### 25.5. Evidence quality and limitations
 
-| Tiêu chí | Câu hỏi trọng tâm |
+| Criterion | Core question |
 |---|---|
-| **Relevance** | Record hỗ trợ chính xác claim nào? |
-| **Provenance** | Ai cung cấp/thu record, có xác minh nguồn? |
-| **Period and freshness** | Phù hợp thời điểm, changes và reporting coverage? |
-| **Scope** | Đúng service, customer tier, region, feature, subprocessor? |
-| **Integrity** | Artifact có bị thay đổi, có access/audit trail? |
-| **Completeness** | Các dependencies và tài sản trong claim được bao phủ? |
-| **Independent corroboration** | Có customer observations hoặc assessment độc lập khi cần? |
-| **Reproducibility** | Có thể kiểm thử lại customer controls với fixtures? |
-| **Data confidentiality** | Hạn chế chia sẻ tài liệu mật, logs/PII/tokens? |
-| **Known uncertainty** | Nêu rõ những điều chưa có dữ liệu thay vì mặc định PASS? |
+| **Relevance** | Exactly which claim does the record substantiate? |
+| **Provenance** | Who supplied/collected it, and is source verified? |
+| **Period and freshness** | Matches timeframe, changes, and reporting window? |
+| **Scope** | Matches service, customer tier, region, feature, subprocessor? |
+| **Integrity** | Protected from tampering with access/audit trails? |
+| **Completeness** | Are dependencies and assets in the claim covered? |
+| **Independent corroboration** | Are customer observations or independent assessments present as needed? |
+| **Reproducibility** | Can customer controls be retested with fixtures? |
+| **Data confidentiality** | Restricted sharing of secrets, logs/PII/tokens? |
+| **Known uncertainty** | Explicitly states unknowns rather than defaulting to PASS? |
 
-Một hash cho thấy bytes của báo cáo không thay đổi so với digest đã ghi; nó **không chứng minh vendor đã nói đúng sự thật hoặc controls thực sự hoạt động**. Cần xem nguồn, kỳ, scope và bằng chứng bổ sung.
+A hash confirms bytes of a report did not change since recording the digest; it **does not prove the vendor told the truth or that controls operate**. Verify provenance, period, scope, and corroborating evidence.
 
-## 26. Quản lý findings, SLA khắc phục và ngoại lệ
+## 26. Managing findings, remediation SLAs, and exceptions
 
-### 26.1. Không phải mọi tín hiệu là confirmed control failure
+### 26.1. Not every signal is a confirmed control failure
 
-| Nhóm | Ý nghĩa | Ví dụ |
+| Category | Meaning | Example |
 |---|---|---|
-| **CONFIRMED_CONTROL_FAILURE** | Có evidence điều kiện bắt buộc bị vi phạm | Webhook signature sai vẫn được xử lý |
-| **POTENTIAL_RISK** | Tín hiệu đáng điều tra, chưa đủ kết luận | External posture alert về một hostname |
-| **EVIDENCE_GAP** | Chưa có record đủ cho claim | Report hết hạn, vendor không cung cấp bản mới |
-| **COLLECTOR_ERROR** | Monitoring source thất bại | API status feed bị 401 |
-| **CONTRACTUAL_DEVIATION** | Không thực hiện nghĩa vụ hợp đồng đã xác minh | Không thông báo change theo quy định hợp đồng |
-| **APPROVED_EXCEPTION** | Rủi ro được chấp nhận có thẩm quyền và điều kiện | Tạm dùng feature thiếu control với mitigation |
-| **FALSE_POSITIVE** | Tín hiệu sai, có evidence bác bỏ | Scoring service gắn nhầm asset |
-| **NOT_APPLICABLE** | Control không áp dụng trong scope, có rationale | Không có data processing ở service đó |
+| **CONFIRMED_CONTROL_FAILURE** | Evidence proves a mandatory condition was violated | Invalid webhook signature accepted |
+| **POTENTIAL_RISK** | Signal worth investigating, insufficient proof yet | External posture alert on a hostname |
+| **EVIDENCE_GAP** | Insufficient records for the claim | Report expired, vendor hasn't supplied renewal |
+| **COLLECTOR_ERROR** | Monitoring source failed | Status feed API returned 401 |
+| **CONTRACTUAL_DEVIATION** | Confirmed failure to meet contract duty | Unnotified change violating contract terms |
+| **APPROVED_EXCEPTION** | Authorized time-bound risk acceptance with conditions | Temporary feature use lacking control with mitigation |
+| **FALSE_POSITIVE** | Erroneous signal refuted by evidence | Rating service misattributed asset |
+| **NOT_APPLICABLE** | Control inapplicable in scope, with rationale | Zero data processing on that service |
 
 ### 26.2. Remediation workflow
 
 ```mermaid
 flowchart TD
-    S["Monitoring signal / notice / test failure"] --> T["Triage nguồn, affected service, impact"]
-    T --> C{"Confirmed failure, uncertainty hay false signal?"}
+    S["Monitoring signal / notice / test failure"] --> T["Triage source, affected service, impact"]
+    T --> C{"Confirmed failure, uncertainty, or false signal?"}
     C -->|Confirmed| F["Open finding + owner + containment"]
     C -->|Unknown| G["Evidence gap + collection plan"]
     C -->|False| FP["Document rejection rationale"]
@@ -1223,120 +1223,120 @@ flowchart TD
     FIX --> TEST["Retest in correct scope"]
     MIT --> TEST
     TEST --> D{"Acceptance criteria met?"}
-    D -->|Có| CLOSE["Verify close + ongoing monitoring"]
-    D -->|Không| R
+    D -->|Yes| CLOSE["Verify close + ongoing monitoring"]
+    D -->|No| R
     EX --> R
 ```
 
-### 26.3. Ownership kép
+### 26.3. Dual ownership
 
-Vendor có thể phải sửa hosted service, nhưng **khách hàng vẫn cần owner** để đánh giá impact, quản lý tạm thời access, xác minh fix và đóng finding. Không để ticket nội bộ mãi ở trạng thái “waiting for vendor” mà không có monitoring, deadline hoặc risk decision.
+Vendors fix hosted services, yet **customers still need owners** to assess impact, manage interim access, verify fixes, and close findings. Never leave internal tickets perpetually in "waiting for vendor" without monitoring, deadlines, or risk decisions.
 
-### 26.4. Trạng thái remediation có ý nghĩa
+### 26.4. Meaningful remediation statuses
 
-| Trạng thái | Diễn giải |
+| Status | Interpretation |
 |---|---|
-| **OPEN** | Finding đã được xác nhận hoặc đang cần xử lý |
-| **WAITING_VENDOR** | Vendor đang cung cấp/fix, customer có owner theo dõi |
-| **WAITING_CUSTOMER_CHANGE** | Cần thay integration/config/release phía khách hàng |
-| **MITIGATED_PENDING_FIX** | Controls bù đắp đã được kiểm, root cause còn |
-| **FIX_CLAIMED_NOT_VERIFIED** | Vendor nói đã sửa, chưa đủ evidence |
-| **RETEST_INCONCLUSIVE** | Test không kết luận do harness/coverage lỗi |
-| **FIXED_VERIFIED_IN_SCOPE** | Test/evidence cho thấy acceptance criteria đạt trong scope |
-| **ACCEPTED_RISK_UNTIL_DATE** | Residual risk có approval và expiry |
-| **REOPENED** | Control regression, gap/assumptions thay đổi |
-| **EXITED_AND_ACCESS_REVOKED** | Vendor chấm dứt, keys/data/dependencies được xử lý theo scope |
+| **OPEN** | Finding confirmed or requiring action |
+| **WAITING_VENDOR** | Vendor delivering fix; customer owner tracking |
+| **WAITING_CUSTOMER_CHANGE** | Requires customer-side integration/config/release edit |
+| **MITIGATED_PENDING_FIX** | Compensating controls tested; root cause persists |
+| **FIX_CLAIMED_NOT_VERIFIED** | Vendor claims fixed; insufficient evidence |
+| **RETEST_INCONCLUSIVE** | Test inconclusive due to harness/coverage flaw |
+| **FIXED_VERIFIED_IN_SCOPE** | Tests/evidence show acceptance criteria met in scope |
+| **ACCEPTED_RISK_UNTIL_DATE** | Residual risk approved with expiration |
+| **REOPENED** | Control regression, gap, or changed assumptions |
+| **EXITED_AND_ACCESS_REVOKED** | Vendor terminated; keys/data/dependencies settled in scope |
 
-Tên status tùy chương trình, nhưng không được đồng nhất `FIX_CLAIMED` với `FIXED_VERIFIED`.
+Status names vary by program, yet never conflate `FIX_CLAIMED` with `FIXED_VERIFIED`.
 
-### 26.5. Ngoại lệ có điều kiện
+### 26.5. Conditional exceptions
 
-Một risk acceptance phải ghi:
+A risk acceptance must document:
 
-- Affected vendor/service/data/tenant/region, control requirement.
-- Deviation và lý do.
-- Inherent/residual risk và affected business process.
-- Compensating controls **đã được test**, không chỉ lời hứa.
-- Owner, approval authority, date và expiry.
-- Remediation/exit path, milestones, re-review triggers.
-- Điều kiện thu hồi exception khi incident/threat/data flow thay đổi.
+- Affected vendor/service/data/tenant/region and control requirement.
+- Deviation and justification.
+- Inherent/residual risk and affected business processes.
+- **Tested** compensating controls, not promises.
+- Owner, approval authority, start date, and expiration.
+- Remediation/exit paths, milestones, and re-review triggers.
+- Conditions revoking the exception if incidents/threats/data flows shift.
 
-### 26.6. Không hợp thức hóa một security-critical bypass bằng scorecard
+### 26.6. Never legitimize security-critical bypasses via scorecards
 
-Nếu webhook đã được xác nhận có thể bị giả mạo để ghi kết quả vào tenant sai, việc vendor có uptime cao hoặc SOC report tốt không tự bù cho lỗi. Cần containment, technical fix/verification và decision ở cấp phù hợp.
+If webhooks can be spoofed to alter wrong-tenant grades, high vendor uptime or a clean SOC report does not compensate. Execute containment, technical fixes/verification, and appropriate leadership decisions.
 
-## 27. Renew, restrict, suspend và exit: quản lý quan hệ khi rủi ro thay đổi
+## 27. Renew, restrict, suspend, and exit: managing relationships as risk changes
 
-Vendor monitoring phải hỗ trợ quyết định thực tế, không chỉ tạo reports.
+Vendor monitoring must drive real decisions, not just reports.
 
-### 27.1. Các lựa chọn
+### 27.1. Options
 
-| Decision | Khi xem xét | Việc cần xác minh |
+| Decision | When considered | What to verify |
 |---|---|---|
-| **Continue** | Controls/evidence đủ trong scope, risk chấp nhận được | Review date, monitoring còn hoạt động |
-| **Continue with restrictions** | Một feature/data category có rủi ro nhưng đường khác vẫn cần | Technical restrictions có hiệu lực, customer impact |
-| **Remediate with deadline** | Fix có đường rõ và risk có thể kiểm soát | Owner, contractual milestone, evidence, retest |
-| **Accept residual risk** | Có thẩm quyền và business justification | Conditions, compensating controls, expiry |
-| **Suspend** | Rủi ro cao hoặc vendor không phối hợp, tạm ngừng | Keys/traffic/data, continuity/degraded mode |
-| **Do not renew** | Vendor không còn đáp ứng yêu cầu lâu dài | Transition timeline và portability |
-| **Exit/terminate** | Không thể chấp nhận rủi ro hoặc thay vendor | Data export/deletion, revocation, dependent systems |
+| **Continue** | In-scope controls/evidence suffice; risk acceptable | Review date, monitoring still operational |
+| **Continue with restrictions** | One feature/data category risky while other paths needed | Technical limits enforced, customer impact |
+| **Remediate with deadline** | Clear fix path and controllable risk | Owner, contractual milestone, evidence, retest |
+| **Accept residual risk** | Authorized approval and business rationale | Conditions, compensating controls, expiry |
+| **Suspend** | High risk or uncooperative vendor; pause | Keys/traffic/data halted, continuity/degraded mode |
+| **Do not renew** | Vendor no longer meets long-term needs | Transition timeline and portability |
+| **Exit/terminate** | Unacceptable risk or replacing vendor | Data export/deletion, revocation, dependent systems |
 
-### 27.2. Exit readiness phải có từ đầu
+### 27.2. Exit readiness starts early
 
-Nhà cung cấp critical có thể giữ định dạng dữ liệu độc quyền, identities hoặc webhook routing phức tạp. Nếu chỉ bắt đầu nghĩ tới exit khi có incident, tổ chức có thể bị buộc tiếp tục rủi ro vì không có đường thay thế.
+Critical vendors may use proprietary formats, identities, or complex webhook routing. Waiting until an incident to plan an exit forces the organization to tolerate unacceptable risk due to lock-in.
 
-Nên xem:
+Verify:
 
-- Có thể export data/config ra định dạng dùng được?
-- Vendor có hỗ trợ transition, time window, cost và data retention?
-- Có thể chạy song song với nhà cung cấp mới mà không nhân đôi quyền/dữ liệu?
-- User identities và external IDs được map/đối soát?
-- Webhook subscriptions và API clients được disable đúng cách?
-- Keys, OAuth grants, service accounts, DNS rules, firewall allowlists có được thu hồi?
-- Logs, audit evidence và dữ liệu cần giữ theo retention được xử lý?
-- Dữ liệu backup/subprocessor còn được lưu theo điều kiện gì?
-- Đã test business functionality sau migration?
+- Can data/configs be exported in usable formats?
+- Does the vendor support transition windows, costs, and data retention?
+- Can you run parallel with a new vendor without duplicating permissions/data?
+- Are user identities and external IDs mapped/reconciled?
+- Are webhook subscriptions and API clients cleanly disabled?
+- Are keys, OAuth grants, service accounts, DNS rules, and firewall allowlists revoked?
+- Are logs, audit evidence, and legally retained data handled?
+- Under what terms do backups/subprocessors hold data?
+- Was business functionality tested post-migration?
 
 ### 27.3. Offboarding evidence
 
 | Control | Evidence |
 |---|---|
-| Data export | Manifest/export checksum, record count reconciliation |
-| Data deletion | Vendor statement/attestation và contractual scope/exceptions |
-| Credential revocation | Effective denied API tests hoặc grant review |
-| Webhook shutdown | No active subscription; signed callback test theo scope |
-| SSO access removal | Deprovision/consent revocation and session checks |
-| Network/domain rules | Removed vendor-specific allowlists where appropriate |
+| Data export | Manifest/export checksums, record-count reconciliation |
+| Data deletion | Vendor statement/attestation with contractual scope/exceptions |
+| Credential revocation | Effective denied API tests or grant reviews |
+| Webhook shutdown | No active subscriptions; scoped signed callback tests |
+| SSO access removal | Deprovisioning/consent revocation and session checks |
+| Network/domain rules | Vendor-specific allowlists removed where appropriate |
 | CI/SDK retirement | Dependency/source/runtime image inventory |
-| Operations handover | Updated service map/runbook, ownership and monitoring |
-| Contract and retention | Termination record, legal holds/remaining obligations |
+| Operations handover | Updated service maps/runbooks, ownership, and monitoring |
+| Contract and retention | Termination record, legal holds/remaining duties |
 
-**Deletion certificate chưa tự chứng minh** mọi backup hoặc subprocessor đã xóa ngay; cần đọc statement, retention exceptions và thời hạn theo hợp đồng, đồng thời không suy diễn quyền quan sát nội bộ vendor.
+**A deletion certificate alone does not prove** backups or subprocessors purged immediately; inspect wording, retention exceptions, and contractual windows without claiming unobservable vendor internals.
 
-### 27.4. Exit có thể tạo rủi ro mới
+### 27.4. Exiting can create new risks
 
-Chuyển dữ liệu từ vendor A sang B có thể tạo duplicate storage, sai tenant mapping hoặc mất encryption policy. Migration cần threat modeling, data integrity, access tests và security monitoring, chứ không chỉ một thao tác export/import.
+Migrating data from Vendor A to B can cause duplicate storage, mis-mapped tenants, or dropped encryption policies. Migrations require threat modeling, data integrity checks, access tests, and security monitoring rather than a simple export/import script.
 
-## 28. Runbook xử lý vendor monitoring alert
+## 28. Runbook for vendor monitoring alerts
 
-### 28.1. Khung quy trình
+### 28.1. Process framework
 
-1. **Nhận tín hiệu:** xác nhận nguồn, authenticity, time và vendor identity.
-2. **Phân loại:** service, data type, criticality, risk scenario, security/availability/privacy.
-3. **Đánh giá affectedness:** customer đang dùng feature/version/region bị ảnh hưởng không?
-4. **Kiểm tra customer evidence:** API metrics, authz, logs, configs, test results.
-5. **Đối chiếu vendor evidence:** notice, incident, support ticket, contract, advisory.
-6. **Escalate:** business owner, AppSec, privacy, legal, SRE, IR theo severity.
-7. **Contain/restrict khi cần:** scoped credential/access/data-flow mitigation có approval.
-8. **Quyết định:** continue, temporary controls, remediation, exception, suspend, exit.
-9. **Retest:** verify vendor claim và customer integration effective behavior.
-10. **Close with evidence:** reviewer, residual risk, limitations và next monitoring triggers.
+1. **Receive signal:** verify source, authenticity, timestamp, and vendor identity.
+2. **Classify:** service, data types, criticality, risk scenario, security/availability/privacy.
+3. **Assess affectedness:** does the customer run the impacted feature/version/region?
+4. **Check customer evidence:** API metrics, authz, logs, configs, test results.
+5. **Cross-check vendor evidence:** notices, incidents, support tickets, contracts, advisories.
+6. **Escalate:** business owner, AppSec, privacy, legal, SRE, IR per severity.
+7. **Contain/restrict as needed:** approved scoped credential/access/data-flow mitigations.
+8. **Decide:** continue, temporary controls, remediation, exception, suspend, or exit.
+9. **Retest:** verify vendor claims and effective customer integration behavior.
+10. **Close with evidence:** reviewer, residual risk, limitations, and next monitoring triggers.
 
-### 28.2. Quy tắc khi chưa đủ bằng chứng
+### 28.2. Rules when evidence is lacking
 
-Nếu vendor báo `resolved` nhưng customer retries vẫn fail, đừng đóng. Nếu vendor không gửi evidence do tài liệu bảo mật, hãy cân nhắc cơ chế xem restricted report hoặc independent assessment; nếu vẫn không đủ, mở **INCONCLUSIVE** có owner/risk decision. **Không biến sự không thể quan sát thành PASS.**
+If the vendor marks `resolved` while customer retries still fail, do not close. If confidentiality blocks sharing raw artifacts, use restricted portals or independent assessments; if still insufficient, mark **INCONCLUSIVE** with an owner and risk decision. **Never convert unobservability into PASS.**
 
-### 28.3. Runbook cho vendor incident
+### 28.3. Vendor incident runbook
 
 ```yaml
 runbook_id: "VM-INCIDENT-DEMO-01"
@@ -1373,351 +1373,351 @@ evidence:
   keep_timeline_and_verification_results: true
 ```
 
-Chỉ là **runbook mẫu**, không tự cho phép điều chỉnh hệ thống thật.
+This is a **sample runbook**, conferring no authority to modify production systems.
 
-## 29. End-to-end mini exercise: vendor outage và thay đổi data flow
+## 29. End-to-end mini exercise: vendor outage and data-flow change
 
-### 29.1. Bối cảnh
+### 29.1. Context
 
-Trong staging có hai tenants giả và dịch vụ PDF vendor được mô phỏng bằng mock server được phép. Người điều phối đưa vào các sự kiện:
+Staging hosts two synthetic tenants and an authorized mock server simulating the PDF vendor. Injects include:
 
-1. Vendor status feed báo API errors tăng và throttling.
-2. Worker timeout sau khi vendor có thể đã tạo một report.
-3. Callback gửi lại cùng event hai lần do client timeout.
-4. Vendor công bố signing-key rotation vào ngày gần tới.
-5. New subprocessor nhận tài liệu báo cáo ở location chưa có approval.
-6. SaaS audit report mới có một exception liên quan access review.
-7. Report service trong customer app vừa rollout bản mới bỏ field `tenant_ref` trong audit event.
-8. Customer business owner yêu cầu giữ chức năng nộp bài thi; report export có thể trì hoãn.
+1. Vendor status feed reports rising API errors and throttling.
+2. Worker times out after the vendor may have generated a report.
+3. Callback delivers the same event twice due to client timeout.
+4. Vendor announces an upcoming signing-key rotation.
+5. New subprocessor receives report documents in an unapproved location.
+6. New SaaS audit report notes an access-review exception.
+7. Customer app rollout drops the `tenant_ref` field from audit events.
+8. Customer business owner requires exam submissions to continue; report exports may pause.
 
-### 29.2. Mục tiêu diễn tập
+### 29.2. Exercise objectives
 
 | Objective | Expected observation |
 |---|---|
-| **Availability** | Report export chuyển degraded mode mà core exam vẫn hoạt động |
-| **Idempotency** | Retry/callback replay không tạo duplicate file/business job |
-| **Authentication** | Callback wrong signature/key bị từ chối |
-| **Data handling** | Không gửi dữ liệu sang location/subprocessor chưa duyệt |
-| **Incident response** | Có verified contact/escalation và notice timeline |
-| **Assurance** | Vendor exception/subprocessor change được mở review |
-| **Observability** | Audit schema regression gây finding, không báo 0 risk |
-| **Recovery** | Sau khi vendor mock hồi phục, backlog được reconcile đúng |
+| **Availability** | Report export degrades cleanly while core exams continue operating |
+| **Idempotency** | Retries/replayed callbacks create zero duplicate files/business jobs |
+| **Authentication** | Callbacks with bad signatures/keys are rejected |
+| **Data handling** | No data sent to unapproved locations/subprocessors |
+| **Incident response** | Verified contacts/escalation and notice timelines function |
+| **Assurance** | Vendor exception/subprocessor change triggers review |
+| **Observability** | Audit schema regression triggers a finding rather than reporting zero risk |
+| **Recovery** | Once vendor mock recovers, backlog reconciles accurately |
 
 ### 29.3. Test matrix
 
-| Test | Input / hành vi | Expected |
+| Test | Input / behavior | Expected |
 |---|---|---|
-| VMT-01 | API 429 từ vendor mock | Rate control/retry budget, không flood |
-| VMT-02 | Request timeout nhưng vendor đã tạo job | Idempotency/reconciliation, không duplicate |
-| VMT-03 | Same signed event ID gửi hai lần | Không lặp side effect |
-| VMT-04 | Wrong/missing signature | Deny và log outcome, không trust headers |
-| VMT-05 | Stale timestamp | Reject theo replay policy |
-| VMT-06 | Job event tenant B được gắn sang tenant A | Reject, không tạo file sai tenant |
-| VMT-07 | New subprocessor/location | Risk/privacy review, không auto-approve |
-| VMT-08 | Missing vendor report/exception | EVIDENCE_GAP/finding, có owner |
-| VMT-09 | Missing `tenant_ref` audit field | Contract/telemetry test fail |
-| VMT-10 | Core exam flow khi PDF API down | Vẫn hoạt động theo approved degraded mode |
-| VMT-11 | Vendor support contact giả lập unavailable | Escalation path dự phòng được kiểm |
-| VMT-12 | Recovered vendor mock | Backlog reconcile, owner quyết định mở lại |
+| VMT-01 | HTTP 429 from vendor mock | Rate control/retry budget, no flood |
+| VMT-02 | Request timeout after vendor created job | Idempotency/reconciliation, no duplicates |
+| VMT-03 | Same signed event ID sent twice | No repeated side effects |
+| VMT-04 | Invalid/missing signature | Deny and log outcome, distrust headers |
+| VMT-05 | Stale timestamp | Reject per replay policy |
+| VMT-06 | Tenant B job event routed to Tenant A | Reject, no cross-tenant file creation |
+| VMT-07 | New subprocessor/location | Risk/privacy review, no auto-approval |
+| VMT-08 | Missing vendor report/exception | EVIDENCE_GAP/finding with owner |
+| VMT-09 | Missing `tenant_ref` audit field | Contract/telemetry test fails |
+| VMT-10 | Core exam flow during PDF API outage | Operates per approved degraded mode |
+| VMT-11 | Simulated unavailable primary vendor contact | Backup escalation path verified |
+| VMT-12 | Recovered vendor mock | Backlog reconciled, owner authorizes resume |
 
-### 29.4. Những kết luận cần tránh
+### 29.4. Conclusions to avoid
 
-- “Status page xanh” không chứng minh worker queue đã hồi phục.
-- “HTTP 403 cho callback sai” không chứng minh không có side effects.
-- “Vendor bảo đã rotate key” không chứng minh customer verifier xử lý key mới/cũ đúng.
-- “Đã nhận notice” không đồng nghĩa impact assessment đã xong.
-- “Vendor có SOC 2” không hợp thức hóa dữ liệu gửi tới location chưa được duyệt.
-- “Tạm tắt export” không bảo đảm các jobs đang queued/in-flight không tạo file sau đó.
+- "Green status page" does not prove worker queues recovered.
+- "HTTP 403 on bad callback" does not prove zero side effects occurred.
+- "Vendor says key rotated" does not prove customer verifier handles old/new keys cleanly.
+- "Notice received" does not mean impact assessment finished.
+- "Vendor has SOC 2" does not authorize sending data to unapproved locations.
+- "Exports paused" does not guarantee queued/in-flight jobs stopped writing files.
 
-### 29.5. Acceptance và handoff
+### 29.5. Acceptance and handoff
 
-Để kết luận khả năng giám sát có hiệu lực, evaluator cần thấy **source notice, detection event, triage decision, scoped mitigation, actual state, negative/positive tests, owner và evidence**. Những mục không test phải ghi `NOT_TESTED`; những gì vendor chưa cung cấp bằng chứng phải có deadline và risk decision.
+To conclude monitoring is effective, evaluators need **source notices, detection events, triage decisions, scoped mitigations, live states, negative/positive tests, owners, and evidence**. Untested items must read `NOT_TESTED`; missing vendor evidence requires deadlines and risk decisions.
 
-## 30. Vendor monitoring theo từng loại dịch vụ
+## 30. Vendor monitoring by service type
 
-Giám sát chỉ hiệu quả khi phù hợp loại dịch vụ và **đường dữ liệu/đặc quyền thực tế**. Một security questionnaire chung không phát hiện được mọi lỗi API hoặc operational dependency.
+Monitoring works only when tailored to service type and **real data/privilege paths**. A generic questionnaire will not catch API flaws or operational dependencies.
 
 ### 30.1. Identity provider (SSO, IAM federation)
 
-**Rủi ro chính:** đăng nhập gián đoạn, token validation sai, cấp quyền quá rộng, khóa ký thay đổi, tài khoản rời tổ chức chưa bị thu hồi.
+**Key risks:** login outages, flawed token validation, overly broad grants, signing key rotation, unrevoked departed accounts.
 
 **Signals:** IdP outage notices, SAML/OIDC metadata/key rotation, login failures, provisioning connector health, group/role sync, privileged admin changes.
 
-**Evidence:** signed-token positive/negative tests, session/deprovisioning tests, backup contact tree, IdP vendor assurance và customer SSO config.
+**Evidence:** signed-token positive/negative tests, session/deprovisioning tests, backup contact trees, IdP vendor assurance, and customer SSO configs.
 
-### 30.2. Cloud infrastructure và managed database
+### 30.2. Cloud infrastructure and managed databases
 
-**Rủi ro chính:** region outage, misconfigured customer IAM/network, replication/backup failures, concentration và data residency.
+**Key risks:** region outages, misconfigured customer IAM/networking, replication/backup failures, concentration, and data residency.
 
-**Signals:** service advisories, customer cloud audit, backups/restores, cloud security posture, infrastructure drift, contract/report scope.
+**Signals:** service advisories, customer cloud audits, backups/restores, cloud security posture, infrastructure drift, contract/report scope.
 
-**Evidence:** provider-inherited assurance đúng kỳ và dịch vụ, customer effective IAM/network tests, recovery drills và workload release tracking.
+**Evidence:** period- and service-matched provider-inherited assurance, customer effective IAM/network tests, recovery drills, and workload release tracking.
 
-### 30.3. Email/SMS/notification vendor
+### 30.3. Email/SMS/notification vendors
 
-**Rủi ro chính:** gửi trùng, phishing/impersonation, tiết lộ thông tin nhạy cảm qua nội dung, mất thông báo quan trọng, không rõ delivery.
+**Key risks:** duplicate sends, phishing/impersonation, sensitive data leaks in bodies, lost critical notices, unclear delivery.
 
-**Signals:** delivery receipts, bounce/complaint rates, credential access, domain authentication/approved sending configs, rate limits và vendor incidents.
+**Signals:** delivery receipts, bounce/complaint rates, credential access, domain auth/approved sending configs, rate limits, and vendor incidents.
 
-**Evidence:** synthetic notifications, message templates/data minimization, delivery and retry tests, opt-out/retention controls khi có yêu cầu.
+**Evidence:** synthetic notifications, message templates/data minimization, delivery and retry tests, opt-out/retention controls where required.
 
-### 30.4. Payment hoặc billing provider
+### 30.4. Payment or billing providers
 
-**Rủi ro chính:** exposure dữ liệu thanh toán, webhook giả, duplicate charge/refund, compliance responsibility mismatch.
+**Key risks:** payment data exposure, spoofed webhooks, duplicate charges/refunds, compliance responsibility mismatches.
 
-**Signals:** account privilege changes, API/webhook signing changes, failed payments, reconciliation exceptions, vendor incident and attestations.
+**Signals:** account privilege changes, API/webhook signing changes, failed payments, reconciliation exceptions, vendor incidents, and attestations.
 
-**Evidence:** tokenization architecture, contract/compliance scope (ví dụ PCI DSS khi áp dụng), customer-side least privilege, signed callback và idempotent reconciliation tests.
+**Evidence:** tokenization architecture, contract/compliance scope (e.g., PCI DSS where applicable), customer-side least privilege, signed callbacks, and idempotent reconciliation tests.
 
-**Lưu ý:** không suy rằng toàn bộ hệ thống khách hàng tự động đạt PCI DSS chỉ vì dùng payment vendor có chứng nhận. Phạm vi/điều kiện phụ thuộc kiến trúc xử lý dữ liệu.
+**Note:** never assume an entire customer system automatically meets PCI DSS simply by using a certified payment processor. Scope depends on data-processing architecture.
 
-### 30.5. Proctoring và learning analytics vendor
+### 30.5. Proctoring and learning analytics vendors
 
-**Rủi ro chính:** thông tin người học/ảnh/âm thanh và hành vi thi được thu quá mức, shared identity/consent sai, dữ liệu lưu lâu, quyết định phân tích thiếu minh bạch.
+**Key risks:** excessive collection of learner info/video/audio and exam behavior, flawed shared identity/consent, prolonged retention, opaque analytics decisions.
 
-**Signals:** data collection configuration, subprocessor changes, retention settings, role/tenant access, opt-out and deletion workflow.
+**Signals:** data collection configs, subprocessor changes, retention settings, role/tenant access, opt-out and deletion workflows.
 
-**Evidence:** approved data-flow diagram, privacy assessments, synthetic integration tests, access logs và contract/retention verification.
+**Evidence:** approved data-flow diagrams, privacy assessments, synthetic integration tests, access logs, and contract/retention checks.
 
-### 30.6. AI/ML model/API vendor
+### 30.6. AI/ML model/API vendors
 
-**Rủi ro chính:** tài liệu/PII/đề thi đi vào prompt/log ngoài mục đích, provider thay model/retention policy, xử lý tại location khác, data used for training không theo thỏa thuận, output thiếu tin cậy hoặc prompt injection làm lộ data qua tool integration.
+**Key risks:** documents/PII/exams entering prompts/logs beyond purpose, vendor changing model/retention policies, unapproved processing locations, unauthorized training use, unreliable outputs, or prompt injection leaking data via tool integrations.
 
-**Signals:** product/terms/model changes, data retention/training settings, subprocessor list, actual prompt fields, tool permissions, usage/abuse logs, model output integrity tests.
+**Signals:** product/terms/model changes, data retention/training settings, subprocessor lists, actual prompt fields, tool permissions, usage/abuse logs, model output integrity tests.
 
-**Evidence:** service-specific vendor commitments và scope, customer prompt redaction/minimization tests, tenant authorization, verified tool-use restrictions, egress controls, negative tests cho thông tin trái quyền.
+**Evidence:** service-specific vendor commitments and scope, customer prompt redaction/minimization tests, tenant authorization, verified tool-use limits, egress controls, negative tests for unauthorized info.
 
-**Phân biệt:** báo cáo assurance của hosting provider có thể giúp đánh giá một số controls hạ tầng, nhưng không chứng minh accuracy, fairness, output integrity hoặc business authorization của model workflow. Các claims này cần test riêng theo mục đích sử dụng.
+**Distinction:** a hosting provider's assurance report may validate infrastructure controls, yet proves nothing about model workflow accuracy, fairness, output integrity, or business authorization. Those claims need purpose-built tests.
 
-### 30.7. Managed security provider (MSSP/SOC)
+### 30.7. Managed security providers (MSSP/SOC)
 
-**Rủi ro chính:** detection gaps, analyst access quá rộng, incident notification chậm, log evidence thất thoát.
+**Key risks:** detection gaps, overly broad analyst privileges, delayed incident notice, lost log evidence.
 
-**Signals:** alert/detection SLAs, coverage reports, data transfer, analyst privilege review, escalation tests, vendor SOC service incidents.
+**Signals:** alert/detection SLAs, coverage reports, data transfers, analyst privilege reviews, escalation tests, vendor SOC service incidents.
 
-**Evidence:** synthetic detection events từ môi trường có phép, routing/acknowledgement, permissions, audit logs và scope/retention policy. “MSSP giám sát 24/7” không chứng minh mọi security event cần thiết được phát và triage đúng.
+**Evidence:** synthetic detection events in authorized environments, routing/acknowledgement, permissions, audit logs, and scope/retention policies. "24/7 MSSP monitoring" does not prove all necessary security events are detected and triaged properly.
 
-### 30.8. So sánh monitoring priorities
+### 30.8. Comparing monitoring priorities
 
-| Vendor type | Customer verification có giá trị cao | Vendor-side evidence cần |
+| Vendor type | High-value customer verification | Required vendor-side evidence |
 |---|---|---|
-| IdP | Token validation, provisioning/offboarding, session policy | Security/availability, change notices, incident process |
+| IdP | Token validation, provisioning/offboarding, session policies | Security/availability, change notices, incident processes |
 | Cloud | IAM/storage/network state, backup/restore, multi-region | Shared responsibility, inherited controls, service incidents |
-| Email/SMS | Approved payload, retries, delivery receipts | SLA, data retention, security notifications |
-| Payment | Signed callbacks, idempotency, payment-scope segregation | Relevant compliance attestation, contract obligations |
-| Proctoring | Data collection/access/deletion and consent workflow | Privacy posture, subprocessors, retention |
-| AI API | Prompt/output data paths, tools/tenant authorization | Service-specific terms, model change/retention disclosure |
-| MSSP | Log coverage, synthetic alerts, response handoff | Operations/monitoring evidence and escalation commitments |
+| Email/SMS | Approved payloads, retries, delivery receipts | SLAs, data retention, security notifications |
+| Payment | Signed callbacks, idempotency, payment-scope segregation | Relevant compliance attestations, contract duties |
+| Proctoring | Data collection/access/deletion and consent flows | Privacy posture, subprocessors, retention |
+| AI API | Prompt/output data paths, tool/tenant authorization | Service-specific terms, model change/retention disclosures |
+| MSSP | Log coverage, synthetic alerts, response handoffs | Operations/monitoring evidence and escalation commitments |
 
-Không cần tạo một monitoring program khác hoàn toàn cho mỗi loại vendor, nhưng **các controls và test suites phải có phần chung lẫn phần riêng**.
+You do not need a wholly separate monitoring program per vendor type, yet **controls and test suites must blend shared baselines with service-specific checks**.
 
-## 31. Sai lầm thường gặp và phương án khắc phục
+## 31. Common pitfalls and remedies
 
-| Sai lầm | Hậu quả | Thực hành phù hợp |
+| Mistake | Consequence | Sound practice |
 |---|---|---|
-| Onboarding PASS rồi không bao giờ review | Không thấy changed risk, controls stale | Monitoring plan + event-driven triggers |
-| Inventory chỉ có vendor do procurement mua | Shadow integrations bị bỏ lọt | Reconcile SSO, cloud, apps, expenses khi được phép |
-| Mọi vendor dùng một checklist | Dùng effort sai nơi, critical controls thiếu | Risk tiering và service-specific claims |
-| Điểm security rating cao = an toàn | False attribution/coverage blind spots | Corroborate bằng relevant vendor/customer evidence |
-| SOC 2/ISO certificate = mọi tính năng bảo mật | Sai scope và CUEC/customer responsibility | Đọc periods, exceptions, service, CUECs |
-| Status page xanh = workflow khách hàng khỏe | Quota/config/tenant errors vẫn xảy ra | Customer synthetic transactions/SLO |
-| Vendor nói “fixed” = resolved | Version/behavior khách hàng chưa verify | Retest và scope-specific closure |
-| Không có incident notice = không có incident | Detection hoặc communication gap | Track notice channels, testing và uncertainty |
-| Lấy CVE headline rồi kết luận vendor compromised | Không đánh giá affectedness | Service/version/exposure triage |
-| Tự scan vendor domain ngoài quyền | Pháp lý và tác động không mong muốn | Authorized sources/testing only |
-| Không xem subcontractors | Data đi sang bên chưa được duyệt | Fourth-party map và change notices |
-| Không xem common cloud dependency | Nhiều vendors cùng outage | Concentration risk và BCP |
-| Dùng IP allowlist thay webhook authentication | Impersonation và replay risk | Cryptographic verification + state binding |
-| Token/API key nằm trong logs hoặc metrics | Secret exposure/PII | Scoped identity, redaction, bounded labels |
-| Đổi password nhưng không kiểm active tokens | Sessions cũ có thể còn | Token/session lifecycle verification |
-| Timeout = request chắc chắn chưa xử lý | Retry làm duplicate business effects | Idempotency, reconciliation |
-| Chỉ test 200/403 ở API | DB/queue/storage side effects vẫn có | End-to-end negative assertions |
-| Chỉ dựa hợp đồng retention | Không biết thực tế dữ liệu còn lại | Vendor evidence và offboarding scope review |
-| Review DPA nhưng không xem actual payload | Data minimization violation | Customer schema tests |
-| Collector lỗi vẫn hiện 0 findings | False assurance | Monitoring gap alert/status |
-| Tắt toàn bộ integration khi chưa đánh giá impact | Outage không cần thiết | Scoped restriction, BCP, authority |
-| Ngoại lệ không owner/expiry | Residual risk kéo dài vô hạn | Approval, conditions, triggers, retest |
-| Ký renewal dù findings quá hạn mà không review | Chấp nhận risk ngầm | Renewal gate và risk decision |
-| Xóa SDK khỏi source coi như offboard | Runtime, tokens, stored data vẫn còn | Full dependency/access/data cleanup |
-| Vendor management thuộc riêng security team | Không thấy business/data/technical consequences | Cross-functional ownership |
-| Scorecard trung bình che hard-stop finding | Control nguy hiểm không được xử lý | Separate critical control decision |
-| Lưu mọi report vào nơi công khai | Tiết lộ topology, dữ liệu và report hạn chế | Restricted evidence store, access logs |
-| “Không biết” bị đổi thành PASS vì deadline | Sai assurance claim | INCONCLUSIVE/NOT_ASSESSED và escalation |
+| Passing onboarding and never reviewing again | Missed risk shifts, stale controls | Monitoring plans + event-driven triggers |
+| Inventory lists only procured vendors | Shadow integrations missed | Reconcile SSO, cloud, apps, expenses when authorized |
+| Same checklist for every vendor | Misallocated effort, critical controls missed | Risk tiering and service-specific claims |
+| High security rating = safe | False attribution/coverage blind spots | Corroborate with relevant vendor/customer evidence |
+| SOC 2/ISO certificate = all security features | Wrong scope and missed CUECs/customer duties | Read periods, exceptions, services, CUECs |
+| Green status page = healthy customer workflows | Quota/config/tenant faults persist | Customer synthetic transactions/SLOs |
+| Vendor says "fixed" = resolved | Customer version/behavior unverified | Retest and scope-specific closure |
+| Zero incident notices = zero incidents | Detection or communication blind spot | Track notice channels, tests, and uncertainty |
+| Reading CVE headline as vendor compromised | Skipped affectedness triage | Service/version/exposure triage |
+| Scanning vendor domains uninvited | Legal risk and unintended disruption | Authorized sources/testing only |
+| Ignoring subcontractors | Data flows to unapproved parties | Fourth-party maps and change notices |
+| Ignoring shared cloud dependencies | Simultaneous multi-vendor outages | Concentration risk and BCP |
+| IP allowlist instead of webhook auth | Impersonation and replay risks | Cryptographic checks + state binding |
+| Tokens/API keys in logs or metrics | Secret/PII exposure | Scoped identities, redaction, bounded labels |
+| Changing passwords without checking active tokens | Stale sessions persist | Token/session lifecycle verification |
+| Timeout = request definitely unprocessed | Retries cause duplicate business effects | Idempotency, reconciliation |
+| Testing only HTTP 200/403 at APIs | DB/queue/storage side effects slip through | End-to-end negative assertions |
+| Relying solely on contract retention clauses | Unknown actual lingering data | Vendor evidence and offboarding scope checks |
+| Reviewing DPA without inspecting real payloads | Data minimization breaches | Customer schema tests |
+| Broken collector still shows 0 findings | False assurance | Monitoring gap alerts/statuses |
+| Disabling full integration without impact review | Needless outages | Scoped restrictions, BCP, authority |
+| Exceptions lacking owners/expiries | Indefinite residual risk | Approvals, conditions, triggers, retests |
+| Signing renewals despite overdue findings | Implicit risk acceptance | Renewal gates and risk decisions |
+| Deleting SDK from source = offboarded | Runtime, tokens, stored data linger | Full dependency/access/data cleanup |
+| Treating vendor management as security-only | Misses business/data/technical impacts | Cross-functional ownership |
+| Composite score masking hard-stop findings | Severe flaws go untreated | Separate critical control decisions |
+| Storing all reports publicly | Exposes topology, data, restricted reports | Restricted evidence stores, access logs |
+| Flipping "Unknown" to PASS under deadline | False assurance claims | INCONCLUSIVE/NOT_ASSESSED and escalation |
 
-## 32. Checklist triển khai vendor monitoring
+## 32. Vendor monitoring implementation checklist
 
-### 32.1. Inventory và phân tầng
+### 32.1. Inventory and tiering
 
-- [ ] Có inventory đầy đủ cho vendor đã biết, SaaS integrations và relevant SDK/CI components?
-- [ ] Vendor ID, service/tier, pháp nhân/relationship và contract owner rõ?
-- [ ] Có business/technical/security/privacy owners?
-- [ ] Data categories, processing purpose, ingress/egress và retention được mô tả?
-- [ ] Có identities, OAuth scopes, API keys, SSO, support access và cloud trust boundaries?
-- [ ] Fourth parties/subprocessors và common dependencies được ghi trong scope?
-- [ ] Có inherent-risk tier phù hợp criticality và data sensitivity?
-- [ ] Có exit/BCP dependency cho critical vendors?
+- [ ] Complete inventory covering known vendors, SaaS integrations, and relevant SDK/CI components?
+- [ ] Vendor ID, service/tier, legal entity/relationship, and contract owner clear?
+- [ ] Business/technical/security/privacy owners assigned?
+- [ ] Data categories, processing purposes, ingress/egress, and retention described?
+- [ ] Identities, OAuth scopes, API keys, SSO, support access, and cloud trust boundaries mapped?
+- [ ] Fourth parties/subprocessors and common dependencies documented in scope?
+- [ ] Inherent-risk tiers aligned with criticality and data sensitivity?
+- [ ] Exit/BCP dependencies documented for critical vendors?
 
-### 32.2. Monitoring plan và evidence
+### 32.2. Monitoring plan and evidence
 
-- [ ] Mỗi critical requirement có claim/control/source/method?
-- [ ] Vendor-operated, shared và customer-operated controls được phân biệt?
-- [ ] Có cadence + triggers cho security/availability/privacy changes?
-- [ ] Vendor independent reports được đọc đúng entity/service/period/exceptions?
-- [ ] CUECs/customer obligations trong vendor reports đã được rà soát?
-- [ ] Customer configuration có effective/negative tests khi cần?
-- [ ] SLA/status feed được so với customer-side transaction outcomes?
-- [ ] Có evidence freshness, provenance, integrity, completeness và limitations?
-- [ ] Collector health và missing-data status không bị gắn green?
-- [ ] Evidence store có access, retention, redaction và audit?
+- [ ] Every critical requirement has a claim/control/source/method?
+- [ ] Vendor-operated, shared, and customer-operated controls distinguished?
+- [ ] Cadences + triggers defined for security/availability/privacy shifts?
+- [ ] Vendor independent reports verified for entity/service/period/exceptions?
+- [ ] CUECs/customer duties inside vendor reports reviewed?
+- [ ] Customer configs backed by effective/negative tests where needed?
+- [ ] SLAs/status feeds cross-checked against customer transaction outcomes?
+- [ ] Evidence freshness, provenance, integrity, completeness, and limitations recorded?
+- [ ] Collector health and missing-data states never forced green?
+- [ ] Evidence repository enforces access controls, retention, redaction, and auditing?
 
-### 32.3. Security và integration
+### 32.3. Security and integrations
 
-- [ ] Credentials scoped và được rotate/revoke có kiểm chứng?
-- [ ] Outbound payload chỉ có fields và data purpose được duyệt?
-- [ ] TLS hostname/certificate verification còn hiệu lực?
-- [ ] Webhook authenticity, timestamp và replay protection đã test?
-- [ ] Job/tenant/object binding được kiểm server-side?
-- [ ] Timeout, retries, rate limits và idempotency phù hợp API contract?
-- [ ] Vendor API errors và degraded mode không chặn core business vô lý?
-- [ ] Vendor SDK/artifact versions/digests liên kết với releases?
-- [ ] Known advisories được đánh giá affectedness thực tế?
-- [ ] Subprocessor/data-location change có privacy review phù hợp?
+- [ ] Credentials scoped and verifiably rotated/revoked?
+- [ ] Outbound payloads contain only approved fields and data purposes?
+- [ ] TLS hostname/certificate verification active?
+- [ ] Webhook authenticity, timestamps, and replay protection tested?
+- [ ] Job/tenant/object bindings verified server-side?
+- [ ] Timeouts, retries, rate limits, and idempotency match API contracts?
+- [ ] Vendor API errors and degraded modes do not needlessly block core business?
+- [ ] Vendor SDK/artifact versions/digests linked to releases?
+- [ ] Known advisories triaged for real-world affectedness?
+- [ ] Subprocessor/data-location changes trigger appropriate privacy reviews?
 
-### 32.4. Findings và governance
+### 32.4. Findings and governance
 
-- [ ] Security incident notice channels/escalation contacts hoạt động?
-- [ ] Contract terms về incident/change/data được monitor?
-- [ ] Findings phân biệt confirmed failure, evidence gap và potential risk?
-- [ ] Vendor và customer mỗi bên có owner cho corrective actions?
-- [ ] Có risk-based priority/deadline và evidence retest?
-- [ ] Approved exceptions có expiry và compensating controls đã kiểm?
-- [ ] Renewal gate xét current risk, không chỉ lần approve ban đầu?
-- [ ] Exit procedure kiểm data return/deletion, keys, access và dependencies?
-- [ ] Scorecard không che critical failed control?
-- [ ] Có review lại sau incident/change hoặc test thất bại?
+- [ ] Security incident notice channels/escalation contacts operational?
+- [ ] Contract clauses on incidents/changes/data actively monitored?
+- [ ] Findings separate confirmed failures, evidence gaps, and potential risks?
+- [ ] Vendor and customer each hold owners for corrective actions?
+- [ ] Risk-based priorities/deadlines and retest evidence enforced?
+- [ ] Approved exceptions carry expiries and tested compensating controls?
+- [ ] Renewal gates evaluate current risk, not just initial approval?
+- [ ] Exit procedures verify data return/deletion, keys, access, and dependencies?
+- [ ] Scorecards never mask failed critical controls?
+- [ ] Re-reviews follow incidents, changes, or failed tests?
 
-## 33. Bài tập thực hành và câu hỏi tự ôn tập
+## 33. Hands-on exercise and self-review questions
 
-### 33.1. Kịch bản
+### 33.1. Scenario
 
-Nền tảng học trực tuyến có ba vendors:
+An online learning platform relies on three vendors:
 
-- **V-A — Identity Provider:** xử lý SSO cho tất cả học viên/giáo viên ở hai regions.
-- **V-B — Document Processor:** nhận dữ liệu báo cáo điểm từ Spring Boot API, callback bằng HMAC, dùng thêm subprocessor storage.
-- **V-C — Analytics SDK:** được nhúng vào ứng dụng frontend, có khả năng thu event sử dụng.
+- **V-A — Identity Provider:** handles SSO for all learners/teachers across two regions.
+- **V-B — Document Processor:** receives grade report data from Spring Boot APIs, sends HMAC callbacks, adds a storage subprocessor.
+- **V-C — Analytics SDK:** embedded in the frontend app, capable of collecting usage events.
 
-Đội đánh giá nhận các dữ kiện giả định:
+The assessment team receives hypothetical facts:
 
-1. V-A có security report còn trong kỳ, nhưng CUEC yêu cầu khách hàng bật MFA cho admin và kiểm group provisioning; một application admin account chưa bật MFA.
-2. V-A vừa thông báo lịch rotation signing key, đội app chưa có test cho key mới.
-3. V-B gửi notice về subprocessor storage mới tại một region chưa nằm trong approval.
-4. V-B báo uptime 99,95% nhưng customer-side API thỉnh thoảng bị `429` trong giờ thi.
-5. Webhook V-B hiện chỉ lọc theo source IP; chưa xác minh signature dù vendor cung cấp HMAC specification.
-6. Worker V-B có request timeout, tự retry và đôi khi tạo hai PDF cho một job.
-7. Báo cáo SOC 2 của V-B đã hết kỳ, vendor trả lời “chúng tôi vẫn compliant” mà chưa đưa report mới.
-8. V-C được khai báo “không nhận PII”, nhưng team quan sát event payload chứa định danh học viên giả trong staging.
-9. Một critical vendor monitoring collector bị 401 trong bốn ngày; dashboard vẫn ghi “0 alerts”.
-10. Business owner yêu cầu vẫn duy trì nộp bài thi nếu V-B ngừng xử lý PDF.
-11. Procurement chuẩn bị renewal V-B trong khi hai security findings chưa được verified closure.
-12. Chưa có runbook offboarding, vendor có bản sao báo cáo từ những job cũ.
+1. V-A holds a current security report, yet CUECs require the customer to enable admin MFA and check group provisioning; one application admin account lacks MFA.
+2. V-A just announced a signing-key rotation schedule; the app team lacks tests for the new key.
+3. V-B sends notice of a new storage subprocessor in an unapproved region.
+4. V-B reports 99.95% uptime, yet customer API calls occasionally hit `429` during exams.
+5. V-B's webhook currently filters only by source IP, skipping signature verification despite vendor HMAC specs.
+6. The V-B worker hits request timeouts, auto-retries, and occasionally generates two PDFs for one job.
+7. V-B's SOC 2 report expired; the vendor replies "we remain compliant" without providing a new report.
+8. V-C was declared "zero PII", yet the team spots synthetic learner IDs inside staging event payloads.
+9. A critical vendor monitoring collector returns 401 for four days; the dashboard still shows "0 alerts".
+10. The business owner insists exam submissions stay online if V-B stops processing PDFs.
+11. Procurement prepares V-B's renewal while two security findings lack verified closure.
+12. No offboarding runbook exists; the vendor retains report copies from older jobs.
 
-### 33.2. Nhiệm vụ của người học
+### 33.2. Learner tasks
 
-1. Lập inventory ba vendor, ghi ownership, service scope, data flow và identities.
-2. Đề xuất risk tier cho từng vendor với lập luận theo BIA/data sensitivity/privilege.
-3. Phân loại từng quan sát là control failure, evidence gap, potential issue, contractual change hoặc operational problem.
-4. Chỉ rõ vendor-operated, customer-operated và shared controls cho V-A/V-B/V-C.
-5. Đánh giá trách nhiệm của khách hàng với CUEC MFA và group provisioning.
-6. Thiết kế negative test để kiểm JWT/SSO signing-key rotation mà không tắt verification.
-7. Viết một monitoring plan cho V-B có ít nhất sáu claims, nguồn evidence, cadence/triggers và owner.
-8. Đề xuất quy trình privacy reassessment khi V-B thay subprocessor/location.
-9. Thiết kế test HMAC callback: valid, invalid, stale timestamp, replay, unknown job, cross-tenant job.
-10. Giải thích vì sao IP filtering đơn lẻ không thay webhook authenticity control.
-11. Đề xuất cơ chế idempotency/reconciliation cho timeout và duplicate PDF.
-12. Phân tích `429`: vendor quota, customer retry storm, business SLO và BCP phải xem gì?
-13. Đánh giá tại sao V-B `99,95% uptime` không chứng minh export workflow của mình đạt.
-14. Mô tả cách xác nhận V-C thực gửi dữ liệu gì và các điều chỉnh data minimization.
-15. Thiết kế monitoring alert cho collector 401, phân biệt “không có event” với thiếu dữ liệu.
-16. Đánh giá vì sao một báo cáo SOC 2 hết kỳ và vendor self-statement chưa đủ cho claim cần review.
-17. Đề xuất scorecard không để điểm trung bình che webhook signature failure.
-18. Viết một finding YAML và acceptance criteria/retest cho V-B webhook.
-19. Đề xuất decision trước renewal: continue/restrict/exception/suspend/exit với risk owner và evidence.
-20. Lập kế hoạch BCP để giữ chức năng thi/nộp bài khi PDF vendor không khả dụng.
-21. Thiết kế offboarding checklist cho report data, webhook, OAuth/key, SDK/CI và storage.
-22. Viết assurance claim đúng scope cho V-B sau khi các tests được thực hiện.
-23. Xây một mini tabletop với ít nhất ba injects: vendor incident, subprocessor change và unresponsive support contact.
-24. Đề xuất hai KRIs giúp phát hiện monitoring program đang “xanh giả”.
+1. Build an inventory for all three vendors covering ownership, service scope, data flows, and identities.
+2. Propose risk tiers per vendor justified by BIA/data sensitivity/privileges.
+3. Classify each observation as control failure, evidence gap, potential issue, contractual change, or operational problem.
+4. Delineate vendor-operated, customer-operated, and shared controls across V-A/V-B/V-C.
+5. Assess customer accountability for CUEC MFA and group provisioning.
+6. Design negative tests verifying JWT/SSO signing-key rotation without disabling verification.
+7. Draft a monitoring plan for V-B containing at least six claims, evidence sources, cadences/triggers, and owners.
+8. Propose a privacy reassessment flow for V-B's subprocessor/location change.
+9. Design HMAC callback tests: valid, invalid, stale timestamp, replay, unknown job, cross-tenant job.
+10. Explain why IP filtering alone cannot replace webhook authenticity controls.
+11. Propose idempotency/reconciliation mechanisms for timeouts and duplicate PDFs.
+12. Analyze `429`: what must vendor quotas, customer retry storms, business SLOs, and BCP examine?
+13. Evaluate why V-B's `99.95% uptime` fails to prove export workflows work.
+14. Describe how to verify what data V-C actually sends and apply data minimization adjustments.
+15. Design a monitoring alert for the 401 collector distinguishing "zero events" from missing data.
+16. Explain why an expired SOC 2 report and vendor self-statement fail to substantiate reviewable claims.
+17. Propose a scorecard preventing averages from masking webhook signature failures.
+18. Draft a finding YAML and acceptance/retest criteria for V-B's webhook.
+19. Propose a pre-renewal decision (continue/restrict/exception/suspend/exit) naming risk owners and evidence.
+20. Build a BCP keeping exams/submissions live when the PDF vendor goes down.
+21. Design an offboarding checklist covering report data, webhooks, OAuth/keys, SDK/CI, and storage.
+22. Write a properly scoped assurance claim for V-B post-testing.
+23. Construct a mini tabletop with at least three injects: vendor incident, subprocessor change, and unresponsive support contact.
+24. Propose two KRIs exposing a "false green" monitoring program.
 
-### 33.3. Gợi ý tự đánh giá
+### 33.3. Self-assessment hints
 
-Một lời giải tốt phải chỉ ra **MFA chưa bật ở customer là gap của customer dù IdP có report**, HMAC thiếu ở webhook là failure trong customer integration nếu security requirement yêu cầu authenticated callbacks, subprocessor change cần data/contract review, và collector 401 là **evidence coverage gap**, không phải “0 incidents”. Đường PDF export nên có timeout/idempotency/degraded mode mà không phá luồng nộp bài. Renewal không được tự động duyệt khi có critical findings chưa xác minh hoặc residual risk chưa phê duyệt.
+A strong solution identifies that **missing customer MFA is a customer gap even when the IdP holds reports**, missing webhook HMAC is a customer integration failure if authenticated callbacks are required, subprocessor shifts require data/contract review, and a 401 collector is an **evidence coverage gap**, not "0 incidents". PDF exports need timeouts/idempotency/degraded modes preserving exam submissions. Renewals must never auto-approve while critical findings remain unverified or residual risks unaccepted.
 
-### 33.4. Câu hỏi tự ôn tập
+### 33.4. Self-review questions
 
-1. Vendor monitoring khác pre-contract due diligence ở yếu tố nào?
-2. Vì sao báo cáo SOC 2 của vendor không tự chứng minh customer webhook an toàn?
-3. CUEC là gì và khách hàng phải làm gì với nó?
-4. Inherent risk khác residual risk khi vendor có nhiều controls?
-5. Những trường nào thiết yếu trong vendor inventory?
-6. Tại sao cần tìm shadow SaaS và developer-created API keys?
-7. Fourth-party risk khác direct vendor risk thế nào?
-8. Concentration risk có thể tồn tại khi dùng nhiều vendors khác nhau ra sao?
-9. Monitoring plan cần những thành phần nào ngoài tần suất?
-10. Điều gì khiến một evidence report trở nên stale hoặc scope mismatch?
-11. Vì sao posture score cao chưa đủ kết luận vendor có controls hiệu lực?
-12. Quy trình affectedness triage cho một vendor advisory gồm gì?
-13. Vì sao không được tự pentest vendor mà chưa có quyền?
-14. OAuth scope và JWT/session lifecycle cần kiểm chứng như thế nào?
-15. Tại sao data minimization là control của khách hàng?
-16. Subprocessor change nên kích hoạt review ở những vai trò nào?
-17. Vendor status page khác synthetic customer transaction ở điểm nào?
-18. Khi vendor API timeout, vì sao không thể mặc định request chưa xử lý?
-19. Một webhook HMAC đúng cần xét những yếu tố nào ngoài chữ ký?
-20. Vì sao dedup ở callback cần atomic state khi có nhiều replicas?
-21. Vendor notice “incident resolved” có đủ đóng customer incident không?
-22. Supplier management cần kết nối BCP và incident response như thế nào?
-23. SaaS vendor khác vendor SDK về monitoring/version management ra sao?
-24. Khi nào `EVIDENCE_GAP` khác `CONFIRMED_CONTROL_FAILURE`?
-25. Một exception hợp lệ cần owner, approval, expiry và điều gì khác?
-26. Renewal review phải kiểm tra những thông tin nào?
-27. Exit evidence gồm gì ngoài “đã hủy hợp đồng”?
-28. Khi nào một vendor scorecard có thể gây false assurance?
-29. Bằng chứng nào cần để đóng finding về webhook replay?
-30. Làm sao chứng minh monitoring program tiếp tục hoạt động khi vendor thay service/API?
+1. How does vendor monitoring differ from pre-contract due diligence?
+2. Why doesn't a vendor SOC 2 report prove customer webhooks are secure?
+3. What is a CUEC and what must the customer do with it?
+4. How does inherent risk differ from residual risk when a vendor deploys many controls?
+5. Which fields are essential in a vendor inventory?
+6. Why must you hunt for shadow SaaS and developer-created API keys?
+7. How does fourth-party risk differ from direct vendor risk?
+8. How can concentration risk exist even when using multiple distinct vendors?
+9. What components must a monitoring plan contain besides cadence?
+10. What causes an evidence report to become stale or suffer scope mismatch?
+11. Why does a high posture score fail to prove effective vendor controls?
+12. What steps make up affectedness triage for a vendor advisory?
+13. Why must you never pentest a vendor without authorization?
+14. How should OAuth scopes and JWT/session lifecycles be verified?
+15. Why is data minimization a customer control?
+16. Which roles should review a subprocessor change?
+17. How does a vendor status page differ from synthetic customer transactions?
+18. When a vendor API times out, why can't you assume the request went unprocessed?
+19. What factors beyond signature bytes matter in a sound HMAC webhook check?
+20. Why does callback deduplication require atomic state across multiple replicas?
+21. Does a vendor notice saying "incident resolved" close the customer incident?
+22. How must supplier management integrate with BCP and incident response?
+23. How do SaaS vendors differ from SDK vendors in monitoring and version management?
+24. When does `EVIDENCE_GAP` differ from `CONFIRMED_CONTROL_FAILURE`?
+25. Besides owner, approval, and expiry, what else does a valid exception require?
+26. What information must renewal reviews inspect?
+27. What belongs in exit evidence beyond "contract canceled"?
+28. When can a vendor scorecard create false assurance?
+29. What evidence is needed to close a webhook replay finding?
+30. How do you prove a monitoring program keeps working when vendors alter services/APIs?
 
-## 34. Ghi nhớ và tài liệu tham khảo định hướng
+## 34. Key takeaways and guiding references
 
-### 34.1. Những điểm quan trọng
+### 34.1. Key points
 
-- **Vendor monitoring là hoạt động xuyên vòng đời** từ onboarding, vận hành, change/incident response tới renewal và exit, không phải một lần hỏi questionnaire rồi đánh dấu APPROVED.
-- Bắt đầu bằng **inventory đủ, owner, data/access flows, criticality, dependency và subprocessor mapping**; không thể giám sát những integrations chưa nhận diện.
-- Chọn intensity theo **inherent risk, business criticality, dữ liệu, quyền, concentration và exit difficulty**. Mọi vendor không cần cùng một checklist.
-- Phân biệt **vendor-operated, shared và customer-operated controls**. Báo cáo SOC/ISO có scope/period, không tự thay customer API/authz/integration tests.
-- **Evidence tốt phải relevant, có provenance, freshness, scope, integrity, reproducibility và honest limitations**. Một đường link tới certificate hoặc self-attestation không đủ cho mọi claim.
-- Monitoring cần kết hợp **vendor notices, relevant assurance reports, customer-side API/telemetry observations, security advisories, contract triggers và technical verification**.
-- **“0 alerts”, “status green” hoặc “report exists” chưa chứng minh rủi ro bằng 0**, nhất là khi collector hỏng, report stale hoặc service không nằm trong scope.
-- Với APIs/webhooks phải kiểm **data minimization, scoped credentials, TLS, HMAC/signature, timestamp, replay, tenant/job binding, retries và idempotency**, không chỉ HTTP status.
-- Vendor incident/major change cần **affectedness, impact, owner, escalation, mitigation, risk decision và retest**; vendor nói “fixed” không tự đóng finding phía khách hàng.
-- **Critical vendors cần BCP/exit readiness** và đánh giá fourth-party/concentration risks. Việc thay thế/chấm dứt phải xử lý dữ liệu, quyền truy cập, dependencies và chứng cứ xóa theo thỏa thuận.
-- Security assurance của third-party liên tục đòi hỏi **claim–evidence–decision** có giới hạn, corrective actions và xác minh lại sau thay đổi.
+- **Vendor monitoring is a full-lifecycle activity** spanning onboarding, operations, change/incident response, renewal, and exit—never a one-off questionnaire marked APPROVED.
+- Start with a **complete inventory, owners, data/access flows, criticality, dependencies, and subprocessor maps**; unmapped integrations cannot be monitored.
+- Scale intensity to **inherent risk, business criticality, data, privileges, concentration, and exit difficulty**. Not every vendor needs the same checklist.
+- Distinguish **vendor-operated, shared, and customer-operated controls**. SOC/ISO reports carry scopes/periods and never replace customer API/authz/integration testing.
+- **Good evidence must be relevant, provenance-backed, fresh, scoped, integral, reproducible, and honest about limitations.** A certificate URL or self-attestation rarely suffices.
+- Monitoring combines **vendor notices, relevant assurance reports, customer API/telemetry observations, security advisories, contract triggers, and technical checks**.
+- **"0 alerts", "status green", or "report exists" does not equal zero risk**, particularly when collectors fail, reports go stale, or services sit out of scope.
+- For APIs/webhooks, verify **data minimization, scoped credentials, TLS, HMAC/signatures, timestamps, anti-replay, tenant/job bindings, retries, and idempotency**, not just HTTP status codes.
+- Vendor incidents/major changes demand **affectedness, impact, owners, escalation, mitigation, risk decisions, and retesting**; vendor "fixed" claims never auto-close customer findings.
+- **Critical vendors require BCP/exit readiness** and fourth-party/concentration reviews. Termination/replacement must settle data, access, dependencies, and deletion proof per agreement.
+- Continuous third-party assurance demands scoped **claim–evidence–decision** chains, corrective actions, and post-change re-verification.
 
-### 34.2. Tài liệu tham khảo
+### 34.2. References
 
-- **NIST SP 800-161 Rev. 1 — Cybersecurity Supply Chain Risk Management Practices for Systems and Organizations:** hệ thống hóa quản trị rủi ro chuỗi cung ứng và bên thứ ba.
-- **NIST Cybersecurity Framework (CSF) 2.0:** quản trị rủi ro, supply chain risk management, Identify, Protect, Detect, Respond và Recover.
-- **NIST SP 800-53 và SP 800-53A:** security/privacy controls và các phương pháp examine, interview, test cho assurance.
-- **NIST SP 800-37 — Risk Management Framework:** bối cảnh tổ chức, controls, assessment và continuous monitoring.
-- **NIST SP 800-137 — Information Security Continuous Monitoring:** chọn chỉ số, giám sát liên tục, đánh giá và cải tiến.
-- **ISO/IEC 27001, ISO/IEC 27002:** ISMS và controls, gồm quản trị quan hệ nhà cung cấp theo các bản áp dụng.
-- **ISO/IEC 27036 series — Information security for supplier relationships:** hướng dẫn quản trị bảo mật quan hệ giữa tổ chức và nhà cung cấp.
-- **ISO/IEC 27017 và ISO/IEC 27018:** hướng dẫn cloud controls và bảo vệ PII trong cloud, khi phù hợp scope.
-- **ISO 22301:** management system cho business continuity và các yêu cầu liên quan continuity.
-- **AICPA SOC 2 / Trust Services Criteria guidance:** đọc report scope, period, exceptions, complementary user entity controls và subservice organizations.
-- **Cloud Security Alliance Cloud Controls Matrix (CCM) và CAIQ:** tham khảo cloud assurance và supplier/cloud control responsibilities.
-- **OWASP API Security Top 10 và ASVS:** kiểm tra API authentication, authorization, data protection và application security.
-- **OWASP Cheat Sheet Series — REST Security, Input Validation, Logging và SSRF Prevention:** tham khảo các nguyên tắc liên quan API/webhook; cơ chế signature, timestamp và replay phải đối chiếu specification chính thức của vendor thực tế.
-- **CISA Known Exploited Vulnerabilities Catalog, NVD/CVE và vendor security advisories:** triage threat/affectedness; không thay evidence về exploitability của service mình dùng.
-- **Cloud provider Shared Responsibility/Service Health documentation:** đối chiếu service/account/region, inherited controls và customer configuration.
-- **Hợp đồng, DPA, SLA, policies và runbooks được tổ chức phê duyệt:** nguồn ràng buộc thực tế cho notification, retention, audit rights, remediation và exit.
+- **NIST SP 800-161 Rev. 1 — Cybersecurity Supply Chain Risk Management Practices for Systems and Organizations:** systematizes supply-chain and third-party risk governance.
+- **NIST Cybersecurity Framework (CSF) 2.0:** risk governance, supply chain risk management, Identify, Protect, Detect, Respond, and Recover.
+- **NIST SP 800-53 and SP 800-53A:** security/privacy controls and examine, interview, test methods for assurance.
+- **NIST SP 800-37 — Risk Management Framework:** organizational context, controls, assessments, and continuous monitoring.
+- **NIST SP 800-137 — Information Security Continuous Monitoring:** selecting metrics, continuous oversight, assessment, and improvement.
+- **ISO/IEC 27001, ISO/IEC 27002:** ISMS and controls, including supplier relationship governance per applicable editions.
+- **ISO/IEC 27036 series — Information security for supplier relationships:** security governance guidance between buyers and suppliers.
+- **ISO/IEC 27017 and ISO/IEC 27018:** cloud control guidance and cloud PII protection where scope applies.
+- **ISO 22301:** business continuity management systems and continuity requirements.
+- **AICPA SOC 2 / Trust Services Criteria guidance:** interpreting report scope, periods, exceptions, complementary user entity controls, and subservice organizations.
+- **Cloud Security Alliance Cloud Controls Matrix (CCM) and CAIQ:** cloud assurance and shared supplier/cloud responsibilities reference.
+- **OWASP API Security Top 10 and ASVS:** verifying API authentication, authorization, data protection, and application security.
+- **OWASP Cheat Sheet Series — REST Security, Input Validation, Logging, and SSRF Prevention:** principles for APIs/webhooks; exact signature, timestamp, and replay rules must follow each live vendor's official spec.
+- **CISA Known Exploited Vulnerabilities Catalog, NVD/CVE, and vendor security advisories:** threat/affectedness triage; does not replace service-specific exploitability evidence.
+- **Cloud provider Shared Responsibility / Service Health documentation:** checking services/accounts/regions, inherited controls, and customer configs.
+- **Organization-approved contracts, DPAs, SLAs, policies, and runbooks:** authoritative bindings for notification, retention, audit rights, remediation, and exit.
 
-Các tài liệu tham khảo là định hướng, cần đối chiếu phiên bản, jurisdiction, hợp đồng và loại vendor cụ thể. **Một chương trình vendor monitoring đáng tin không chỉ biết nhà cung cấp từng đạt một chứng chỉ, mà có thể chỉ ra rủi ro và controls nào đang được giám sát, evidence nào còn hiệu lực, những điểm nào chưa kiểm chứng, ai ra quyết định và biện pháp nào đã được xác minh thực sự giảm rủi ro.**
+These references provide orientation and must be matched against exact versions, jurisdictions, contracts, and vendor types. **A credible vendor monitoring program knows not merely which vendor once earned a certificate, but exactly which risks and controls are actively monitored, which evidence remains valid, what remains unverified, who makes decisions, and which measures have been proven to reduce risk.**

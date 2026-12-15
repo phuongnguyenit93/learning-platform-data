@@ -1,135 +1,135 @@
-# Use case: mô tả mục đích xử lý dữ liệu thành yêu cầu có thể thực thi
+# Use case: Translating data processing purposes into enforceable requirements
 
-## 1. Vì sao cần use case khi xác định mục đích xử lý?
+## 1. Why are use cases needed when defining processing purposes?
 
-Một ứng dụng có thể thu thập cùng một số điện thoại cho nhiều thao tác: liên hệ giao hàng, hỗ trợ đơn hàng hoặc gửi thông điệp quảng bá. Nhưng **dữ liệu đã có trong hệ thống không đồng nghĩa mọi hoạt động dùng lại dữ liệu đều được phép**. Mỗi hoạt động phải có mục đích cụ thể, phạm vi cần thiết và các điều kiện xử lý phù hợp.
+An application may collect the same phone number for several operations: delivery contact, order support, or promotional messages. Yet **having data in the system does not mean every reuse activity is permitted**. Each activity must have a concrete purpose, necessary scope, and appropriate processing conditions.
 
-Trong chương **Mục đích xử lý**, **use case (tình huống sử dụng)** là cách mô tả một nhu cầu nghiệp vụ rõ ràng: ai muốn đạt kết quả gì, khi nào, cần dữ liệu nào, dữ liệu được xử lý ra sao, kết quả đi đâu và điều kiện nào khiến quy trình hoàn tất. Use case giúp chuyển tuyên bố chung như “xử lý dữ liệu khách hàng để vận hành” thành quyết định có thể xem xét, triển khai và kiểm tra.
+In the **Processing Purposes** chapter, a **use case** is a way to describe a clear business need: who wants to achieve what outcome, when, with which data, how the data is processed, where results go, and which conditions bring the process to completion. Use cases turn broad claims like "process customer data for operations" into decisions that can be reviewed, implemented, and tested.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, việc đặc tả use case hỗ trợ toàn bộ chuỗi **kiểm kê dữ liệu → phân loại nhạy cảm → xác định mục đích và phạm vi chia sẻ → lựa chọn dữ liệu tối thiểu → áp dụng masking, kiểm soát truy cập, retention, xóa và bảo vệ log, bản sao, dữ liệu kiểm thử**.
+Within the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, use-case specification supports the entire chain: **data inventory → sensitivity classification → defining purposes and sharing scope → selecting minimum data → applying masking, access controls, retention, deletion, and protecting logs, copies, and test data**.
 
-Ví dụ, use case “giao đơn hàng đã được phân công” cho phép đội phát triển thiết kế API chỉ lấy những trường giao nhận cần thiết cho đúng đơn. Một use case khác là “thống kê tỷ lệ giao đúng hạn theo tỉnh” có thể sử dụng trạng thái, thời gian và tỉnh đã tổng hợp, không cần đưa tên hoặc số điện thoại sang kho phân tích.
+For instance, the use case "deliver an assigned order" enables engineering to design an API returning only the shipping fields needed for that order. Another use case—"calculate on-time delivery rate by province"—can use aggregated statuses, timestamps, and provinces without copying names or phone numbers into the analytics warehouse.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **mục đích xử lý**, **use case**, **luồng xử lý** và **căn cứ/điều kiện cho phép xử lý**.
-- Viết một đặc tả use case có người chịu trách nhiệm, dữ liệu đầu vào, thao tác, đầu ra, bên nhận và điều kiện kết thúc.
-- Dùng use case để xác định trường, bản ghi, độ chi tiết, phạm vi chia sẻ và thời gian lưu thực sự cần thiết.
-- Ánh xạ use case tới data inventory, nhãn phân loại, data map và control tại từng điểm xử lý.
-- Nhận diện yêu cầu sử dụng dữ liệu cho mục đích mới, xây tiêu chí kiểm chứng và quản lý thay đổi.
+- Distinguish **processing purpose**, **use case**, **processing flow**, and **valid processing basis/conditions**.
+- Write a use-case specification with an accountable owner, input data, operations, outputs, recipients, and termination conditions.
+- Use use cases to determine truly necessary fields, records, granularity, sharing scope, and retention periods.
+- Map use cases to the data inventory, classification labels, data map, and controls at every processing point.
+- Identify requests to use data for new purposes, establish verification criteria, and manage change.
 
-## 2. Phân biệt bốn khái niệm thường bị gộp chung
+## 2. Distinguishing four commonly conflated concepts
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ trong ứng dụng bán hàng |
+| Concept | Question answered | Example in an e-commerce app |
 | --- | --- | --- |
-| **Mục đích xử lý (processing purpose)** | *Vì sao* tổ chức cần xử lý dữ liệu? | Giao hàng cho người nhận của đơn đã xác nhận. |
-| **Use case** | *Ai thực hiện việc gì, lúc nào, với dữ liệu nào, để đạt kết quả gì?* | Dịch vụ giao vận tạo yêu cầu giao một đơn và gửi địa chỉ đến nhà vận chuyển được chọn. |
-| **Hoạt động/luồng xử lý (processing activity/data flow)** | Dữ liệu *đi qua bước nào* và được thao tác ra sao? | Order DB → lấy các trường cần thiết → delivery adapter → hãng vận chuyển. |
-| **Căn cứ hoặc điều kiện xử lý hợp lệ** | Hoạt động đó được phép trên cơ sở và với điều kiện nào theo chính sách, hợp đồng, quy định áp dụng? | Kết quả thẩm định của bộ phận có thẩm quyền cho hoạt động giao hàng; không suy ra chỉ từ nhãn dữ liệu. |
+| **Processing purpose** | *Why* does the organization need to process data? | Deliver goods to the recipient of a confirmed order. |
+| **Use case** | *Who does what, when, with which data, to achieve what outcome?* | Shipping service creates a delivery request for an order and sends the address to the selected carrier. |
+| **Processing activity / data flow** | *Through which steps* does data travel and how is it handled? | Order DB → extract needed fields → delivery adapter → carrier. |
+| **Valid processing basis or conditions** | On what basis and under what conditions is the activity permitted under applicable policies, contracts, and regulations? | Assessment outcome from an authorized party for delivery operations; not inferred solely from data labels. |
 
-Một **mục đích** có thể gồm nhiều use case. Chẳng hạn “hoàn tất đơn hàng” có thể gồm xác nhận đơn, tính phí, giao hàng và xử lý yêu cầu liên quan. Một **use case** lại có thể chứa nhiều điểm xử lý: API nhận yêu cầu, truy vấn, job tạo message, hệ thống ghi log và xử lý dữ liệu hết hạn.
+One **purpose** may encompass multiple use cases. For example, "order fulfillment" can include order confirmation, fee calculation, delivery, and handling related inquiries. Conversely, one **use case** may span multiple processing points: an ingress API, queries, message-publishing jobs, logging systems, and data expiration handling.
 
-Không nên dùng câu “dữ liệu phục vụ kinh doanh” làm mục đích vì quá rộng để xác định trường nào cần thu thập hoặc ai được xem. Cũng không nên nhầm **mục đích đã mô tả** với **quyền được xử lý đã được xác nhận**. Khi hoạt động liên quan dữ liệu cá nhân hoặc các loại dữ liệu có nghĩa vụ đặc biệt, cần đánh giá căn cứ, thông báo, quyền của cá nhân, hợp đồng và các yêu cầu khác theo pháp luật/chính sách thực tế. Use case hỗ trợ việc thẩm định này chứ không tự làm phát sinh quyền xử lý.
+Do not use "data serves business operations" as a purpose because it is too broad to determine which fields to collect or who may view them. Nor should a **documented purpose** be confused with **confirmed permission to process**. When activities involve personal data or data carrying special obligations, evaluate bases, notices, individual rights, contracts, and other requirements under actual law and policy. Use cases support that assessment rather than generating processing authority on their own.
 
-## 3. Use case nên mô tả những gì?
+## 3. What should a use case describe?
 
-Một use case phục vụ bảo vệ dữ liệu cần rõ hơn bản user story “Là nhân viên, tôi muốn xem đơn hàng để hỗ trợ khách”. Tối thiểu nên trả lời được:
+A use case supporting data protection must be clearer than a user story like "As an agent, I want to view orders to support customers." At minimum, it should answer:
 
-| Thành phần | Câu hỏi thiết kế | Ví dụ |
+| Component | Design question | Example |
 | --- | --- | --- |
-| **ID và tên** | Use case được nhận diện và quản lý phiên bản ra sao? | UC-DELIVERY-01 / Tạo yêu cầu giao đơn. |
-| **Kết quả nghiệp vụ** | Thành công nghĩa là gì? | Hãng vận chuyển nhận yêu cầu giao đúng đơn. |
-| **Actor, trigger** | Ai/hệ thống nào kích hoạt và khi nào? | Order service phát sự kiện đơn sẵn sàng giao. |
-| **Owner và bên tham gia** | Ai chịu trách nhiệm về mục đích, ai thực thi? | Owner nghiệp vụ đơn hàng; đội tích hợp vận hành adapter. |
-| **Mục đích** | Dữ liệu được dùng cho điều gì, có giới hạn rõ không? | Thực hiện giao hàng cho đơn được phân công. |
-| **Input / data assets** | Nguồn dữ liệu, nhãn phân loại và trường nào được đọc? | Mã đơn, người nhận, điện thoại, địa chỉ. |
-| **Scope** | Bao nhiêu bản ghi, thời gian nào, mức chi tiết nào? | Chỉ đơn đang chờ giao cho nhà vận chuyển đã chọn. |
-| **Operations** | Thu thập, xác minh, đọc, biến đổi, truyền, ghi log, lưu hay xóa? | Chọn trường, tạo payload, gửi, nhận kết quả. |
-| **Recipients / outputs** | Ai nhận thông tin nào và vì sao? | Adapter nội bộ và nhà vận chuyển được phê duyệt. |
-| **Precondition / exception** | Điều kiện bắt đầu và nhánh lỗi là gì? | Đơn hợp lệ; lỗi kết nối phải retry có kiểm soát. |
-| **Controls** | Quyền truy cập, masking, mã hóa, giới hạn log, export và test? | Auth theo đơn, payload tối thiểu, log không chứa địa chỉ. |
-| **Retention / ending** | Khi nào ngừng cần dữ liệu và xử lý bản sao ra sao? | Theo lịch giao hàng/đơn đã phê duyệt; xử lý queue, log và bản xuất. |
-| **Evidence / review** | Kiểm chứng và xem lại bằng cách nào? | Kiểm thử phân quyền, kiểm tra payload, log, thay đổi đối tác. |
+| **ID and name** | How is the use case identified and versioned? | UC-DELIVERY-01 / Create order delivery request. |
+| **Business outcome** | What does success mean? | The carrier receives the delivery request for the right order. |
+| **Actor, trigger** | Who/which system triggers it and when? | Order service emits an order-ready-for-delivery event. |
+| **Owner and participants** | Who is accountable for purpose, who executes? | Order business owner; integration team operates adapter. |
+| **Purpose** | What is data used for, with clear boundaries? | Execute delivery for the assigned order. |
+| **Inputs / data assets** | Which sources, classification labels, and fields are read? | Order ID, recipient, phone, address. |
+| **Scope** | How many records, what time range, what granularity? | Only orders awaiting delivery for the selected carrier. |
+| **Operations** | Collect, verify, read, transform, transmit, log, store, or delete? | Select fields, build payload, send, receive result. |
+| **Recipients / outputs** | Who receives which info and why? | Internal adapter and approved shipping carrier. |
+| **Preconditions / exceptions** | What are start conditions and error branches? | Valid order; connection failures must retry under control. |
+| **Controls** | Access, masking, encryption, log limits, exports, and tests? | Order-scoped auth, minimal payload, logs exclude addresses. |
+| **Retention / ending** | When does data cease to be needed and how are copies handled? | Per approved delivery/order schedule; handle queues, logs, and exports. |
+| **Evidence / review** | How is it verified and reviewed? | Authorization tests, payload checks, log checks, partner changes. |
 
-**Điểm cốt lõi:** các trường metadata có thể được tổ chức khác nhau trong công cụ quản trị, nhưng phải truy vết được **quyết định nghiệp vụ → dữ liệu cần thiết → biện pháp thực thi → bằng chứng**.
+**Core point:** metadata fields may be organized differently across governance tools, yet **business decision → required data → enforcement measures → evidence** must remain traceable.
 
-### Một mẫu ngắn để thảo luận với nghiệp vụ
+### A short template for discussing with business stakeholders
 
-> Khi **[điều kiện kích hoạt]**, **[actor]** cần **[hành động]** để đạt **[kết quả]**. Chỉ sử dụng **[trường và bản ghi tối thiểu]** thuộc **[nguồn]**, chia sẻ cho **[bên nhận đã xác định]** với **[mục đích và điều kiện]**. Dữ liệu được bảo vệ bởi **[controls]** và xử lý khi kết thúc theo **[retention rule]**.
+> When **[trigger condition]**, **[actor]** needs **[action]** to achieve **[outcome]**. Use only **[minimum fields and records]** from **[source]**, shared with **[identified recipients]** under **[purpose and conditions]**. Data is protected by **[controls]** and handled upon completion per **[retention rule]**.
 
-Mẫu này giúp phát hiện ngay các chỗ trống: “mọi khách hàng”, “toàn bộ thông tin”, “để dùng sau này” hoặc “lưu không giới hạn” là những cụm từ cần làm rõ trước khi thiết kế schema và API.
+This template immediately exposes gaps: phrases like "all customers," "full details," "for future use," or "keep indefinitely" must be clarified before designing schemas and APIs.
 
-## 4. Từ use case đến bản đồ xử lý dữ liệu
+## 4. From use case to data processing map
 
-Một use case không tồn tại độc lập với hệ thống. Cần đặt nó lên **data map** để xác định điểm đầu vào, xử lý, lưu, truyền, bản sao và kết thúc vòng đời.
+A use case does not exist independently of the system. Place it onto a **data map** to identify entry points, processing, storage, transmission, copies, and lifecycle termination.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu nghiệp vụ / use case"] --> B["Xác định mục đích và owner"]
-    B --> C["Kiểm kê nguồn dữ liệu, nhãn, người nhận"]
-    C --> D{"Mọi trường và bản ghi đều cần?"}
-    D -- "Chưa" --> E["Giảm trường, bản ghi, độ chi tiết, thời gian"]
+    A["Business requirement / use case"] --> B["Identify purpose and owner"]
+    B --> C["Inventory data sources, labels, recipients"]
+    C --> D{"Are all fields and records needed?"}
+    D -- "Not yet" --> E["Reduce fields, records, granularity, duration"]
     E --> D
-    D -- "Đủ lý do" --> F["Vẽ các điểm xử lý và ranh giới chia sẻ"]
-    F --> G["Gắn control tại điểm xử lý và bản sao"]
-    G --> H["Kiểm tra hành vi thực tế và ghi bằng chứng"]
-    H --> I{"Mục đích hoặc luồng thay đổi?"}
-    I -- "Có" --> B
-    I -- "Không" --> J["Rà soát theo chính sách"]
+    D -- "Justified" --> F["Map processing points and sharing boundaries"]
+    F --> G["Attach controls at processing points and copies"]
+    G --> H["Verify actual behavior and record evidence"]
+    H --> I{"Purpose or flow changed?"}
+    I -- "Yes" --> B
+    I -- "No" --> J["Review per policy"]
     J --> I
 ~~~
 
-Ví dụ, use case “giao đơn” có thể đi qua: API đánh dấu đơn sẵn sàng giao → truy vấn dữ liệu giao nhận → message queue → adapter → đối tác. Ngoài luồng chính còn có log, tracing, dead-letter queue, backup và môi trường kiểm thử. Những điểm này phải được xem xét vì có thể giữ bản sao dữ liệu dù không phải đầu ra nghiệp vụ.
+For instance, the "deliver order" use case might pass through: API marking order ready → query delivery details → message queue → adapter → partner. Beyond the main flow lie logs, tracing, dead-letter queues, backups, and test environments. These must be examined because they can retain copies of data even though they are not business outputs.
 
-Với mỗi điểm xử lý, data map cần ghi **đầu vào, thao tác, đầu ra, dữ liệu còn lưu, owner, bên nhận, nhãn và control**. Một sự kiện chỉ cần mã đơn và trạng thái thì producer không nên đưa cả hồ sơ khách hàng vào message. Một job phân tích chỉ cần dữ liệu tổng hợp thì pipeline không nên nhân nguyên bản ghi nhạy cảm sang kho đích.
+For each processing point, the data map should record **inputs, operations, outputs, retained data, owner, recipients, labels, and controls**. If an event only needs order ID and status, the producer should not pack the entire customer profile into the message. If an analytics job only needs aggregated numbers, the pipeline should not copy raw sensitive records to the destination warehouse.
 
-## 5. Ví dụ ba use case dùng chung dữ liệu đơn hàng
+## 5. Example: three use cases sharing order data
 
-Giả sử hệ thống chứa các tài sản: bảng đơn hàng, thông tin liên hệ người nhận, địa chỉ, mốc thời gian, trạng thái vận chuyển, lịch sử mua hàng và dữ liệu thanh toán. Ba use case dưới đây có yêu cầu khác nhau.
+Suppose the system contains these assets: orders table, recipient contact details, addresses, timestamps, shipping status, purchase history, and payment data. The three use cases below have distinct requirements.
 
-| Tiêu chí | UC-01: Tạo yêu cầu giao hàng | UC-02: Hỗ trợ kiểm tra trạng thái đơn | UC-03: Thống kê giao đúng hạn |
+| Criterion | UC-01: Create delivery request | UC-02: Support order status check | UC-03: On-time delivery stats |
 | --- | --- | --- | --- |
-| **Mục đích** | Thực hiện việc giao một đơn đã được xác nhận. | Giải đáp trạng thái cho yêu cầu hỗ trợ xác định. | Tính tỷ lệ đúng hạn theo tỉnh/kỳ. |
-| **Actor / người nhận** | Order service, adapter, đối tác giao vận được duyệt. | Nhân viên hỗ trợ được phân công. | Nhóm phân tích, người xem báo cáo có quyền. |
-| **Trường cần thiết** | Mã đơn, tên/liên hệ/địa chỉ giao hàng, hướng dẫn giao nhận phù hợp. | Mã đơn, trạng thái, thời điểm cập nhật; chỉ mở thêm thông tin khi có nhu cầu hợp lệ. | Tỉnh, thời gian, trạng thái và dữ liệu cần cho định nghĩa “đúng hạn”. |
-| **Phạm vi bản ghi** | Đơn được giao cho nhà vận chuyển tương ứng. | Đơn có quan hệ với yêu cầu hỗ trợ hợp lệ. | Các đơn thuộc kỳ báo cáo đã chọn. |
-| **Độ chi tiết** | Chi tiết đủ để thực hiện giao nhận. | Mặc định mức thông tin đủ trả lời câu hỏi; masking nếu phù hợp. | Ưu tiên số liệu tổng hợp, không cần tên/địa chỉ chi tiết. |
-| **Kiểm soát chính** | Chỉ gửi trường cần, phân quyền, xác thực đối tác, giới hạn log. | Kiểm tra theo đối tượng, giới hạn xem đầy đủ, ghi dấu phù hợp. | Tổng hợp sớm, kiểm tra khả năng suy ra cá nhân, giới hạn export. |
-| **Retention** | Theo lịch được phê duyệt cho nghiệp vụ giao hàng. | Theo lịch hồ sơ hỗ trợ và dữ liệu liên quan. | Theo lịch báo cáo và bản trung gian riêng. |
+| **Purpose** | Execute delivery of a confirmed order. | Answer status inquiries for a valid support ticket. | Calculate on-time rate by province/period. |
+| **Actors / recipients** | Order service, adapter, approved shipping partner. | Assigned support agent. | Analytics team, authorized report viewers. |
+| **Required fields** | Order ID, recipient name/contact/address, relevant delivery instructions. | Order ID, status, update timestamp; unlock extra info only on valid need. | Province, time, status, and fields needed for "on-time" definition. |
+| **Record scope** | Orders assigned to the corresponding carrier. | Orders linked to a valid support request. | Orders falling within the selected reporting period. |
+| **Granularity** | Detail sufficient to execute delivery. | Default to info sufficient to answer inquiry; mask where appropriate. | Prefer aggregated figures; no detailed names/addresses needed. |
+| **Primary controls** | Send only needed fields, authorization, partner auth, log limits. | Object-scoped checks, restrict full view, audit appropriately. | Early aggregation, check inference risks, limit exports. |
+| **Retention** | Per approved schedule for delivery operations. | Per support record and related data schedule. | Separate schedule for reports and intermediate tables. |
 
-Cùng một nhãn **Confidential** trên dữ liệu người nhận không dẫn tới việc mọi use case đều có quyền dùng tất cả trường. Mục đích cụ thể và nhu cầu thực tế quyết định **giới hạn trường, bản ghi, thời gian và người nhận**; nhãn phân loại là cơ sở để chọn mức bảo vệ phù hợp.
+Sharing the same **Confidential** label on recipient data does not mean all use cases may use every field. Concrete purpose and real necessity dictate **limits on fields, records, duration, and recipients**; classification labels serve to choose appropriate protection levels.
 
-### Không tự suy ra quyền dùng lại
+### Do not infer reuse permission automatically
 
-Nếu nhóm marketing muốn dùng địa chỉ hoặc lịch sử mua hàng để phát động một chiến dịch, đó là một nhu cầu khác với giao hàng hay thống kê vận hành. Yêu cầu phải được mô tả thành use case riêng, đánh giá tính cần thiết, thẩm quyền và các nghĩa vụ áp dụng trước khi tiếp cận dữ liệu. Quyền đọc kỹ thuật sẵn có không phải bằng chứng rằng mục đích mới đã được cho phép.
+If marketing wants to use addresses or purchase history to launch a campaign, that is a different need from delivery or operational statistics. The request must be written as a separate use case and assessed for necessity, authority, and applicable obligations before accessing data. Existing technical read privileges are not proof that the new purpose is permitted.
 
-## 6. Đặc tả đầy đủ một use case: giao đơn hàng
+## 6. Full specification of a use case: order delivery
 
-Hãy mô tả **UC-DELIVERY-01 – Gửi yêu cầu giao đơn đã được phân công**. Đây là ví dụ giả định nhằm minh họa thiết kế chính sách, không phải một cấu hình được phép áp dụng nguyên trạng cho mọi doanh nghiệp.
+Let us specify **UC-DELIVERY-01 – Submit assigned order for delivery**. This is a hypothetical example illustrating policy design, not a configuration fit to apply verbatim to every enterprise.
 
-### 6.1. Luồng chính
+### 6.1. Main flow
 
-1. Hệ thống xác định đơn đã đáp ứng điều kiện giao và nhà vận chuyển được chọn.
-2. Dịch vụ nghiệp vụ xác thực danh tính xử lý và kiểm tra đơn thuộc phạm vi được phép.
-3. Dịch vụ lấy **đúng trường cần cho giao hàng**, không lấy lịch sử mua hoặc dữ liệu thanh toán ngoài nhu cầu.
-4. Adapter chuẩn hóa dữ liệu theo hợp đồng với bên giao vận và truyền qua kênh được cho phép.
-5. Hệ thống nhận kết quả, cập nhật trạng thái và ghi log **metadata cần cho chẩn đoán**, tránh lưu toàn bộ payload người nhận.
-6. Dữ liệu tạm, thông điệp trong queue, bản xuất và kết quả được xử lý theo lịch/điều kiện lưu giữ của từng nơi.
+1. The system identifies an order meeting delivery conditions and its selected carrier.
+2. The business service authenticates the processing identity and verifies the order falls within permitted scope.
+3. The service fetches **only fields needed for delivery**, omitting purchase history or unneeded payment details.
+4. The adapter formats data per the carrier contract and transmits over an authorized channel.
+5. The system receives the response, updates status, and logs **metadata needed for diagnosis**, avoiding storing full recipient payloads.
+6. Temporary data, queue messages, exports, and outputs are handled according to each location's retention schedule/conditions.
 
-### 6.2. Ngoại lệ cần đặc tả
+### 6.2. Exceptions to specify
 
-- **Đơn chưa đủ điều kiện giao:** từ chối gửi; log mã lý do, không ghi nguyên nội dung hồ sơ.
-- **Nhà vận chuyển không được phê duyệt:** không truyền dữ liệu và ghi lại sự kiện từ chối theo chính sách.
-- **Lỗi truyền hoặc timeout:** cơ chế retry có giới hạn; kiểm tra queue, dead-letter queue và log không trở thành kho lưu địa chỉ ngoài mục đích.
-- **Đổi nhà vận chuyển:** đánh giá lại bên nhận, hợp đồng dữ liệu, quyền truy cập và việc xử lý các bản sao ở đích cũ.
-- **Yêu cầu hủy hoặc cập nhật thông tin giao nhận:** xác định dữ liệu nào cần đồng bộ, cập nhật hoặc xử lý theo chính sách, bao gồm các đối tác liên quan.
+- **Order not eligible for delivery:** reject dispatch; log reason code, do not log raw profile contents.
+- **Unapproved carrier:** do not transmit data and record the denial event per policy.
+- **Transmission error or timeout:** bounded retry mechanism; verify queues, dead-letter queues, and logs do not become an off-purpose address store.
+- **Carrier change:** re-evaluate recipient, data contract, access permissions, and handling of copies at the previous destination.
+- **Cancellation or delivery info update:** determine which data must be synced, updated, or handled per policy, including involved partners.
 
-### 6.3. Mẫu metadata use case
+### 6.3. Use-case metadata template
 
 ~~~yaml
-# Ví dụ tài liệu chính sách, KHÔNG phải cấu hình thực thi tự động.
+# Policy document example, NOT an automated runtime configuration.
 use_case_id: UC-DELIVERY-01
 name: submit_assigned_order_for_delivery
 version: 1
@@ -183,15 +183,15 @@ evidence:
   - retention_job_results
 ~~~
 
-**Đọc mẫu đúng cách:** metadata ghi rõ điều kiện dự kiến, còn việc thực thi phải xảy ra trong API, lớp nghiệp vụ, adapter, hàng đợi, cấu hình log và quy trình retention. Một dòng như “no_recipient_details_or_secrets_in_logs” không thể tự ngăn logger ghi dữ liệu; cần cơ chế kỹ thuật và kiểm tra thực tế.
+**Reading the template properly:** metadata documents intended conditions, while enforcement must occur in APIs, business logic, adapters, queues, logging configs, and retention workflows. A line such as "no_recipient_details_or_secrets_in_logs" cannot stop a logger from writing data on its own; technical mechanisms and real tests are required.
 
-### 6.4. Phép chiếu dữ liệu và giới hạn bản ghi
+### 6.4. Data projection and record limits
 
-Thay vì đọc toàn bộ hồ sơ rồi bỏ trường ở giao diện, có thể thiết kế truy vấn chỉ lấy dữ liệu cần cho một đơn trong phạm vi phân công:
+Rather than reading an entire profile and dropping fields in the UI, design queries to fetch only data needed for an order within assigned scope:
 
 ~~~sql
--- Ví dụ minh họa; danh tính và quan hệ phân công phải được xác minh
--- ở tầng tin cậy trước hoặc đồng thời với truy vấn.
+-- Illustrative example; identity and assignment relationship must be verified
+-- at a trusted layer before or alongside the query.
 SELECT
     o.order_reference,
     o.recipient_name,
@@ -203,156 +203,156 @@ WHERE o.order_id = :authorized_order_id
   AND o.status = 'READY_FOR_DELIVERY';
 ~~~
 
-Giá trị đầu vào phải được kiểm chứng bằng quyền thực tế, không chỉ lấy trực tiếp từ tham số do client tự khai. Dùng câu truy vấn có giới hạn chưa thay thế chính sách ủy quyền, bảo vệ dữ liệu khi truyền hoặc điều kiện chia sẻ với đối tác.
+Input values must be verified against real permissions, not taken directly from client-supplied parameters. Using a bounded query does not replace authorization policies, data-in-transit protections, or partner sharing conditions.
 
-## 7. Kết nối use case với minimization và classification
+## 7. Connecting use cases to minimization and classification
 
-Một use case tốt đưa nguyên tắc tối thiểu hóa thành quyết định có thể giải thích:
+A good use case turns the minimization principle into explainable decisions:
 
-| Chiều giới hạn | Câu hỏi khi duyệt use case | Áp dụng cho UC-DELIVERY-01 |
+| Restriction dimension | Question when reviewing use case | Applied to UC-DELIVERY-01 |
 | --- | --- | --- |
-| **Trường dữ liệu** | Trường này có cần để đạt kết quả đã nêu? | Không đưa số định danh, lịch sử mua hàng hoặc dữ liệu thanh toán nếu không phục vụ giao hàng. |
-| **Bản ghi** | Ai là người/đơn thuộc phạm vi xử lý? | Chỉ đơn được phân công cho nhà vận chuyển đã phê duyệt. |
-| **Độ chi tiết** | Có thể dùng giá trị ít chi tiết hơn? | Địa chỉ chi tiết cần cho giao tận nơi; báo cáo tổng hợp không cần địa chỉ đó. |
-| **Mục đích** | Người nhận được làm gì với dữ liệu? | Chỉ dùng để giao và hỗ trợ việc giao đơn liên quan. |
-| **Bản sao** | Kênh nào thực sự cần giữ thông tin? | Giới hạn message, retry, file xuất và log; bảo vệ backup. |
-| **Thời gian** | Bao giờ nhu cầu kết thúc và điều kiện giữ tiếp là gì? | Theo lịch giữ/xóa đã được phê duyệt cho từng dữ liệu và bản sao. |
+| **Data fields** | Is this field needed to achieve the stated outcome? | Omit ID numbers, purchase history, or payment details if not serving delivery. |
+| **Records** | Which people/orders fall in processing scope? | Only orders assigned to the approved carrier. |
+| **Granularity** | Can less detailed values be used? | Detailed address needed for home delivery; summary reports do not need it. |
+| **Purpose** | What may the recipient do with the data? | Use only to deliver and support delivery of the relevant order. |
+| **Copies** | Which channels truly need to retain info? | Limit messages, retries, export files, and logs; protect backups. |
+| **Duration** | When does necessity end and what are ongoing retention conditions? | Per approved retention/deletion schedule for each data item and copy. |
 
-Không phải mọi trường được lấy đều có cùng độ nhạy cảm. Việc nhận diện nhãn theo trường và theo tổ hợp dữ liệu hỗ trợ quyết định mã hóa, phân quyền, masking và kiểm soát export. Nhưng **classification trả lời dữ liệu cần bảo vệ ra sao**, trong khi **minimization hỏi có cần xử lý dữ liệu đó ở use case này không**.
+Not all retrieved fields share the same sensitivity. Identifying field-level and combined-data labels informs encryption, authorization, masking, and export controls. Yet **classification answers how data must be protected**, whereas **minimization asks whether that data needs to be processed in this use case at all**.
 
-Nếu một trường không cần, việc mã hóa hoặc masking thường không phải lý do để vẫn thu thập. Ngược lại, dữ liệu cần thiết vẫn cần kiểm soát truy cập và vòng đời phù hợp.
+If a field is unnecessary, encryption or masking is rarely a valid reason to collect it anyway. Conversely, necessary data still requires access control and an appropriate lifecycle.
 
-## 8. Các control phải bám theo use case đến cả kênh phụ
+## 8. Controls must follow the use case into secondary channels
 
-| Điểm xử lý | Control xuất phát từ use case | Cách kiểm chứng |
+| Processing point | Control derived from use case | Verification method |
 | --- | --- | --- |
-| **Input/form/API** | Chỉ chấp nhận trường hợp lệ, hạn chế thu thập thừa và xác thực yêu cầu. | Gửi trường không có trong hợp đồng, kiểm tra cách từ chối/loại bỏ. |
-| **Query/service** | Truy cập đúng đối tượng, đúng hành động, trả đúng trường. | Tài khoản không có quyền không đọc được đơn; trường ngoài mục đích vắng mặt. |
-| **Outbound API/partner** | Hợp đồng payload tối thiểu, người nhận được phê duyệt, kênh truyền thích hợp. | Soát payload và cấu hình danh tính đối tác. |
-| **UI/report** | Mặc định che trường không cần, giới hạn mức tổng hợp và export. | Kiểm thử các vai trò và màn hình/tệp xuất. |
-| **Log/tracing** | Chỉ ghi metadata cần chẩn đoán; không ghi secret hay địa chỉ đầy đủ. | Dùng giá trị thử đặc trưng và xác minh log/trace không chứa chúng. |
-| **Queue/retry/dead-letter** | Tránh nhân bản payload không cần; giới hạn quyền và thời gian giữ. | Kiểm tra message thực tế, cấu hình retention và consumer. |
-| **Test/staging** | Dùng dữ liệu nhân tạo hoặc khử định danh đã đánh giá, không dùng secret thật. | Soát nguồn seed, bản dump và quyền môi trường. |
-| **Backup/restore** | Bảo vệ bản sao, giới hạn lưu, xử lý dữ liệu hết hạn khi phục hồi. | Kiểm tra cấu hình, quy trình phục hồi và bằng chứng xử lý sau restore. |
-| **Deletion/retention** | Áp lịch đúng mục đích và nghĩa vụ; theo dõi lỗi và ngoại lệ. | Đối soát job, dữ liệu quá hạn và các bản sao liên quan. |
+| **Input / form / API** | Accept only valid fields, curb over-collection, authenticate requests. | Send out-of-contract fields; check rejection/stripping behavior. |
+| **Query / service** | Access exact object, exact action, return exact fields. | Unauthorized accounts cannot read order; off-purpose fields absent. |
+| **Outbound API / partner** | Minimal payload contract, approved recipients, appropriate transport channel. | Audit payloads and partner identity configs. |
+| **UI / report** | Mask unneeded fields by default, limit aggregation level and exports. | Test across roles, screens, and export files. |
+| **Logs / tracing** | Record only diagnostic metadata; omit secrets or full addresses. | Use distinctive test values and verify logs/traces omit them. |
+| **Queues / retry / dead-letter** | Avoid unnecessary payload duplication; limit permissions and retention. | Inspect live messages, retention configs, and consumers. |
+| **Test / staging** | Use synthetic or assessed de-identified data, never real secrets. | Audit seed sources, dumps, and environment permissions. |
+| **Backup / restore** | Protect copies, limit retention, handle expired data on restore. | Check configs, restore procedures, and post-restore evidence. |
+| **Deletion / retention** | Apply schedules per purpose and obligation; track errors and exceptions. | Reconcile jobs, expired data, and related copies. |
 
-**Retention không suy ra trực tiếp từ nhãn phân loại hoặc một giá trị cố định áp cho mọi use case.** Lịch giữ phải xuất phát từ mục đích, yêu cầu vận hành, nghĩa vụ áp dụng và quyết định đã được phê duyệt. Cùng một dữ liệu có thể xuất hiện trong nhiều luồng với yêu cầu giữ riêng; lúc đó phải quản lý ranh giới và điều kiện của từng bản sao.
+**Retention cannot be inferred directly from classification labels or a single constant applied to all use cases.** Retention schedules must stem from purpose, operational need, applicable obligations, and approved decisions. The same data may appear in multiple flows with distinct retention rules; boundaries and conditions of each copy must be managed.
 
-## 9. Mục đích ban đầu, mục đích mới và thay đổi use case
+## 9. Original purpose, new purpose, and use-case changes
 
-Một hệ thống có thể phát triển theo thời gian: lúc đầu chỉ giao hàng, sau bổ sung phân tích sản phẩm, mô hình dự báo và chiến dịch truyền thông. Tính năng mới **không tự động được phép sử dụng tất cả dữ liệu cũ**.
+A system can evolve over time: starting with delivery only, later adding product analytics, predictive models, and marketing campaigns. New features **are not automatically permitted to use all historical data**.
 
-Khi có đề xuất mới, cần làm theo trình tự:
+When a new proposal arises, follow this sequence:
 
-1. **Mô tả mục đích mới đủ hẹp:** kết quả cụ thể là gì, ai nhận dữ liệu và dùng để làm gì?
-2. **So với use case hiện tại:** trường/bản ghi/người nhận/thời gian giữ có thay đổi hay không?
-3. **Đánh giá tính cần thiết:** có thể dùng dữ liệu ít định danh hơn, thống kê tổng hợp hoặc dữ liệu mới được thu thập đúng mục đích không?
-4. **Đánh giá điều kiện cho phép xử lý:** nhờ bộ phận có thẩm quyền xem xét yêu cầu theo quy định, hợp đồng, chính sách và quyền liên quan; không mặc định mục đích mới tương thích với mục đích gốc.
-5. **Thẩm định tác động:** xem lại phân loại, khả năng tái nhận diện, bên nhận, rủi ro và các control cần bổ sung.
-6. **Phê duyệt, triển khai, kiểm tra:** ghi quyết định, cập nhật inventory/data map/use case, điều chỉnh quyền, payload, thông báo và retention khi áp dụng.
-7. **Tái đánh giá:** rà soát khi thêm đối tác, thêm dữ liệu nhạy cảm, thay đổi cách dùng hoặc khi quyền xử lý không còn hiệu lực.
+1. **Describe the new purpose narrowly:** what is the specific outcome, who receives data, and to what end?
+2. **Compare with existing use cases:** do fields, records, recipients, or retention durations change?
+3. **Evaluate necessity:** can less identifiable data, aggregated stats, or freshly collected purpose-specific data be used?
+4. **Evaluate processing conditions:** have authorized parties review the request under regulations, contracts, policies, and relevant rights; do not assume the new purpose is compatible with the original one.
+5. **Assess impact:** review classification, re-identification potential, recipients, risks, and added controls.
+6. **Approve, implement, verify:** record decisions, update inventory/data map/use cases, adjust permissions, payloads, notices, and retention as applicable.
+7. **Re-assess:** review when adding partners, adding sensitive data, changing usage, or when processing authority expires.
 
-### Bảng quyết định ví dụ
+### Illustrative decision table
 
-| Yêu cầu mới | Cần kiểm tra | Phương án giới hạn dữ liệu có thể đề xuất |
+| New request | What to check | Proposed data-limiting option |
 | --- | --- | --- |
-| Thống kê tỷ lệ giao đúng hạn | Có cần thông tin định danh từng khách hàng không? | Chỉ xử lý trạng thái, thời điểm, tỉnh rồi tổng hợp trước khi chia sẻ. |
-| Liên hệ người nhận để xử lý giao không thành công | Ai được liên hệ và trong trường hợp nào? | Chỉ mở kênh liên lạc của đơn đang cần xử lý, ghi dấu khi thích hợp. |
-| Cá nhân hóa quảng cáo dựa trên lịch sử mua | Mục đích mới có được phép và cần trường nào? | Đánh giá thẩm quyền và điều kiện xử lý trước; cân nhắc phân khúc ít định danh hoặc dữ liệu tổng hợp. |
-| Dùng dữ liệu đơn hàng để thử mô hình mới | Có thể tạo dữ liệu thử mà không sao chép hồ sơ thật không? | Ưu tiên dữ liệu nhân tạo hoặc khử định danh phù hợp, giới hạn quyền và thời hạn. |
+| On-time delivery rate stats | Is per-customer identifying info needed? | Process only status, timestamps, province, then aggregate before sharing. |
+| Contact recipient to resolve failed delivery | Who may contact and under what conditions? | Unlock contact channel only for orders needing resolution; audit appropriately. |
+| Personalize ads based on purchase history | Is the new purpose permitted and which fields are needed? | Assess authority and processing conditions first; consider less identifiable segments or aggregated data. |
+| Use order data to test a new model | Can test data be generated without copying real records? | Prefer synthetic or appropriately de-identified data; limit permissions and duration. |
 
-Không nên xem “xin sự đồng ý” là câu trả lời tự động cho mọi tình huống, cũng không được mặc định một loại căn cứ phù hợp ở mọi nơi. Cách xác định căn cứ, thông báo, quyền rút lại, nghĩa vụ lưu giữ và xử lý tiếp theo phải theo bối cảnh pháp lý thực tế; use case phải ghi nhận đầu mối đánh giá và kết quả phê duyệt tương ứng.
+Do not treat "ask for consent" as an automatic answer for every scenario, nor assume one legal basis fits everywhere. Determining bases, notices, withdrawal rights, retention obligations, and subsequent processing must follow real legal context; use cases must record reviewers and approval outcomes.
 
-## 10. Dùng use case làm tiêu chí nghiệm thu
+## 10. Using use cases as acceptance criteria
 
-Một use case có giá trị khi **được chuyển thành hành vi hệ thống quan sát được**. Thay vì viết “dữ liệu được bảo mật”, hãy nêu điều kiện và kết quả dự kiến.
+A use case adds value when **translated into observable system behavior**. Rather than writing "data is secure," specify conditions and expected results.
 
-### Tiêu chí chấp nhận minh họa
+### Illustrative acceptance criteria
 
 ~~~gherkin
-Feature: Gửi dữ liệu giao hàng theo đúng mục đích
+Feature: Transmit delivery data strictly for its purpose
 
-Scenario: Đơn hợp lệ của nhà vận chuyển đã được phê duyệt
-  Given đơn đã sẵn sàng giao và nhà vận chuyển được phân công
-  When dịch vụ tạo yêu cầu giao hàng
-  Then payload chỉ gồm các trường giao nhận cần thiết
-  And không chứa lịch sử mua hàng hoặc dữ liệu thanh toán không cần
+Scenario: Valid order for an approved carrier
+  Given the order is ready for delivery and assigned to the carrier
+  When the service creates a delivery request
+  Then the payload contains only necessary delivery fields
+  And omits purchase history or unneeded payment details
 
-Scenario: Nhà vận chuyển không có quyền với đơn
-  Given nhà vận chuyển không được phân công cho đơn
-  When dịch vụ cố truyền thông tin giao nhận của đơn
-  Then yêu cầu bị từ chối trước khi tiết lộ dữ liệu
+Scenario: Carrier unauthorized for the order
+  Given the carrier is not assigned to the order
+  When the service attempts to transmit the order's delivery info
+  Then the request is denied before disclosing data
 
-Scenario: Lỗi gửi yêu cầu giao hàng
-  Given nhà vận chuyển trả về lỗi
-  When hệ thống ghi log để chẩn đoán và xử lý retry
-  Then log không chứa địa chỉ đầy đủ, số liên lạc hoặc secret
-  And thông điệp retry tuân theo quyền và retention đã định
+Scenario: Failure sending delivery request
+  Given the carrier returns an error
+  When the system logs for diagnosis and handles retries
+  Then logs contain no full address, contact number, or secret
+  And retry messages obey defined permissions and retention
 ~~~
 
-Đây là **đặc tả hành vi minh họa**, không phải bài kiểm thử tự chạy nếu chưa có framework và fixture phù hợp. Các ca thật cần kiểm tra cả phản hồi thành công, lỗi, timeout, export và quyền không được cấp.
+This is an **illustrative behavior specification**, not an automated test suite without an appropriate framework and fixtures. Real cases must test success responses, errors, timeouts, exports, and denied permissions.
 
-### Bằng chứng nên lưu
+### Evidence to retain
 
-| Quyết định use case | Bằng chứng kiểm tra |
+| Use-case decision | Verification evidence |
 | --- | --- |
-| Chỉ trường cần thiết được xử lý. | Hợp đồng API/message, kiểm tra payload và schema đầu ra. |
-| Chỉ đúng bản ghi được truy cập. | Kiểm tra quyền theo vai trò và đối tượng; log từ chối truy cập nếu phù hợp. |
-| Chỉ bên nhận được duyệt nhận dữ liệu. | Cấu hình định danh, quyền tích hợp, hồ sơ phê duyệt và thử nghiệm luồng. |
-| Log và test không chứa dữ liệu vượt mục đích. | Kiểm tra log bằng dữ liệu giả, nguồn tạo test fixture và rà soát bản dump. |
-| Dữ liệu hết hạn được xử lý đúng. | Kết quả job retention, danh sách ngoại lệ, kiểm tra cache/bản xuất/backup. |
-| Use case có người chịu trách nhiệm và thời điểm rà soát. | Metadata inventory, lịch sử thay đổi và quyết định phê duyệt. |
+| Only necessary fields are processed. | API/message contracts, payload checks, and output schemas. |
+| Only the right records are accessed. | Role- and object-level permission tests; access-denial logs where appropriate. |
+| Only approved recipients receive data. | Identity configs, integration permissions, approval records, and flow tests. |
+| Logs and tests exclude off-purpose data. | Log checks using canary values, fixture sources, and dump audits. |
+| Expired data is handled properly. | Retention job results, exception lists, checks of caches/exports/backups. |
+| Use case has an accountable owner and review schedule. | Inventory metadata, change history, and approval decisions. |
 
-Đo lường có thể gồm tỷ lệ use case có mục đích và owner được xác nhận, số trường chưa giải thích được nhu cầu, số tích hợp chưa kiểm tra payload, số bản sao không rõ retention và số vi phạm giới hạn xuất dữ liệu. Những chỉ số này hỗ trợ phát hiện thiếu sót; **đếm số use case đã viết không chứng minh hệ thống đã tuân thủ**.
+Metrics may include the percentage of use cases with confirmed purpose and owner, count of fields lacking justified necessity, count of integrations without payload verification, count of copies lacking clear retention, and count of export-limit violations. These indicators help spot gaps; **counting written use cases does not prove system compliance**.
 
-## 11. Những sai lầm thường gặp
+## 11. Common mistakes
 
-| Sai lầm | Vì sao gây vấn đề | Cách cải thiện |
+| Mistake | Why it causes problems | How to improve |
 | --- | --- | --- |
-| Ghi mục đích quá rộng như “cải thiện dịch vụ”. | Không thể quyết định trường/bản ghi nào là cần thiết. | Viết kết quả nghiệp vụ và điều kiện kích hoạt rõ ràng. |
-| Coi một use case là tên API hoặc database. | Chỉ mô tả nơi xử lý, không có mục đích và phạm vi hợp lệ. | Liên kết actor, trigger, kết quả, dữ liệu và đường đi. |
-| Có dữ liệu từ use case cũ nên dùng lại tùy ý. | Mục đích, người nhận hoặc điều kiện xử lý có thể thay đổi. | Thẩm định use case mới và nghĩa vụ áp dụng trước khi cấp quyền. |
-| Coi nhãn Confidential là đủ để quyết định quyền. | Nhãn không cho biết ai cần dùng dữ liệu trong tình huống cụ thể. | Kết hợp nhãn với mục đích, quyền theo đối tượng và hạn mức dữ liệu. |
-| Mã hóa rồi vẫn thu thập mọi trường. | Dữ liệu thừa vẫn tồn tại trong vòng đời. | Xác định dữ liệu tối thiểu trước, bảo vệ phần thật sự cần. |
-| Chỉ giới hạn dữ liệu trên màn hình. | API, queue hoặc log vẫn có thể chứa giá trị gốc. | Giới hạn ở điểm thu thập, truy vấn, biến đổi và xuất. |
-| Không xét lỗi, retry, backup và test. | Bản sao ngoài luồng chính có thể giữ dữ liệu nhạy cảm. | Đưa các kênh phụ vào use case và data map. |
-| Suy thời hạn giữ từ nhãn hoặc lưu vô thời hạn. | Có thể giữ quá nhu cầu hoặc xóa trước nghĩa vụ. | Phê duyệt retention theo mục đích và nghĩa vụ thực tế. |
-| Không cập nhật use case sau khi thêm đối tác. | Quyền và điều kiện chia sẻ không còn phản ánh thực tế. | Đặt trigger đánh giá lại khi thay trường, mục đích, bên nhận và chính sách. |
+| Writing overly broad purposes like "improve service." | Impossible to decide which fields/records are necessary. | Write clear business outcomes and trigger conditions. |
+| Treating a use case as an API or database name. | Describes only where processing occurs, lacking valid purpose and scope. | Link actor, trigger, outcome, data, and data paths. |
+| Data exists from an old use case, so reusing it freely. | Purpose, recipients, or processing conditions may have changed. | Assess the new use case and applicable duties before granting access. |
+| Treating a Confidential label as enough to decide permissions. | Labels do not indicate who needs data in a given situation. | Combine labels with purpose, object-level permissions, and data limits. |
+| Encrypting yet still collecting every field. | Surplus data persists throughout the lifecycle. | Define minimum data first; protect what is genuinely needed. |
+| Limiting data only on the UI screen. | APIs, queues, or logs may still hold raw values. | Enforce limits at collection, query, transformation, and export. |
+| Ignoring errors, retries, backups, and tests. | Off-path copies can retain sensitive data. | Include secondary channels in use cases and data maps. |
+| Inferring retention from labels or storing indefinitely. | May over-retain beyond need or delete before obligations expire. | Approve retention based on purpose and real obligations. |
+| Failing to update use case after adding a partner. | Permissions and sharing conditions no longer match reality. | Set re-evaluation triggers when fields, purposes, recipients, or policies change. |
 
-## 12. Bài tập thực hành: thiết kế use case cho nhắc lịch hẹn
+## 12. Practical exercise: designing a use case for appointment reminders
 
-**Bối cảnh.** Ứng dụng đặt lịch lưu tên, số điện thoại, email, ngày giờ hẹn, địa điểm, nội dung ghi chú tự do và lịch sử các cuộc hẹn. Nhóm sản phẩm muốn gửi SMS nhắc lịch trước thời điểm hẹn. Có đề xuất gửi toàn bộ bản ghi khách hàng sang bên cung cấp SMS, ghi payload vào log để tiện sửa lỗi và giữ log vô thời hạn.
+**Context.** An appointment app stores names, phone numbers, emails, appointment dates/times, locations, free-text notes, and appointment histories. Product wants to send SMS reminders ahead of appointments. Someone proposes sending full customer records to the SMS provider, logging payloads for easy debugging, and retaining logs indefinitely.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết tên use case, actor, trigger, kết quả thành công và mục đích xử lý cụ thể.
-2. Lập bảng trường dữ liệu **cần / không cần / chỉ cần trong điều kiện đặc biệt** cho luồng SMS.
-3. Vẽ đường đi từ lịch hẹn đến nhà cung cấp SMS, chỉ ra các điểm xử lý và ranh giới chia sẻ.
-4. Xác định điều kiện quyền, masking, nội dung log, xử lý retry và thời hạn giữ đối với dữ liệu liên quan.
-5. Nêu điều kiện phải đánh giá lại use case khi đổi nhà cung cấp hoặc đề xuất dùng lịch hẹn để tiếp thị.
-6. Viết ít nhất ba tiêu chí kiểm tra hành vi có thể tự động hóa hoặc đối chiếu bằng dữ liệu giả.
+1. Write the use-case name, actor, trigger, success outcome, and concrete processing purpose.
+2. Build a table of **needed / unneeded / needed only under special conditions** fields for the SMS flow.
+3. Diagram the path from appointment to SMS provider, identifying processing points and sharing boundaries.
+4. Define access rules, masking, log contents, retry handling, and retention conditions for involved data.
+5. State conditions requiring re-evaluation of the use case if changing providers or proposing to use appointment data for marketing.
+6. Write at least three behavioral test criteria that can be automated or verified using synthetic data.
 
-### Hướng phân tích tham khảo
+### Reference analysis guide
 
-Một đặc tả có thể đặt tên **UC-REMINDER-01 – Gửi SMS nhắc lịch hợp lệ**. Trigger là lịch hẹn thuộc phạm vi được phép gửi nhắc và đến mốc gửi theo cấu hình. Đầu vào thường chỉ cần số điện thoại/kênh liên hệ được dùng cho việc nhắc lịch, thời điểm và thông tin hẹn cần thể hiện; không mặc định gửi toàn bộ lịch sử, nội dung ghi chú tự do hoặc email sang nhà cung cấp SMS.
+A specification may be named **UC-REMINDER-01 – Send valid appointment reminder SMS**. The trigger is an appointment eligible for reminders reaching the configured send window. Inputs typically need only the phone number/contact channel used for reminders, the time, and the appointment details to display; do not send full history, free-text notes, or email to the SMS provider by default.
 
-Điểm xử lý gồm job chọn lịch, dịch vụ kiểm tra điều kiện gửi, transformer tạo nội dung tối thiểu, adapter SMS, log/tracing, queue retry và nơi lưu kết quả. Tại ranh giới bên thứ ba cần kiểm tra danh tính bên nhận, trường và mục đích được phép. Nếu không có nhu cầu ghi nội dung SMS nguyên vẹn, log có thể chỉ lưu mã lịch tham chiếu đã đánh giá, mã trạng thái và mã lỗi; việc dùng mã tham chiếu vẫn cần kiểm soát truy cập và retention.
+Processing points include the scheduling job, eligibility check service, transformer building minimal content, SMS adapter, logs/tracing, retry queue, and result store. At the third-party boundary, verify recipient identity, allowed fields, and permitted purpose. If there is no need to record verbatim SMS content, logs may store only an evaluated appointment reference ID, status code, and error code; even reference IDs require access control and retention.
 
-Một kiểm tra hợp lệ là dùng dữ liệu giả với ghi chú chứa chuỗi đánh dấu rồi xác minh payload gửi SMS **không chứa ghi chú**. Kiểm tra thứ hai là lịch không thuộc phạm vi được phép **không kích hoạt gửi**. Kiểm tra thứ ba là khi provider trả lỗi, log/queue **không phát tán trường không cần thiết**, đồng thời hệ thống vẫn xử lý retry theo giới hạn được phê duyệt.
+A valid check uses synthetic data with notes containing a canary string and verifies the outbound SMS payload **does not contain the note**. A second check verifies ineligible appointments **do not trigger sending**. A third check verifies that when the provider returns errors, logs/queues **do not leak unnecessary fields**, while the system retries within approved limits.
 
-Khi dùng cùng dữ liệu để tiếp thị, phải lập use case mới và xem xét các điều kiện xử lý tương ứng thay vì tự mở rộng từ mục đích nhắc lịch. Chính sách retention cuối cùng phụ thuộc mục đích, nghĩa vụ áp dụng và thẩm quyền phê duyệt trong tổ chức.
+When using the same data for marketing, a new use case must be created and corresponding processing conditions evaluated rather than extending the reminder purpose. Final retention policies depend on purpose, applicable obligations, and organizational approval authority.
 
-## 13. Checklist hoàn thiện use case trước khi triển khai
+## 13. Pre-deployment use-case completion checklist
 
-1. **Mục đích có cụ thể không?** Có thể giải thích kết quả nghiệp vụ và điều kiện kích hoạt không?
-2. **Có owner rõ không?** Ai xác nhận nhu cầu và ai triển khai control?
-3. **Dữ liệu có vừa đủ không?** Đã kiểm tra từng trường, bản ghi, mức chi tiết và thời gian chưa?
-4. **Các nguồn và điểm xử lý đã được kiểm kê chưa?** Có cả log, queue, cache, backup, bản xuất và test?
-5. **Nhãn và rủi ro của đầu ra đã được xem xét chưa?** Có nguy cơ do join, tổng hợp nhóm nhỏ hoặc tái nhận diện không?
-6. **Bên nhận và quyền đã giới hạn chưa?** Đã ghi rõ điều kiện chia sẻ và phạm vi sử dụng tiếp?
-7. **Các điều kiện hợp lệ đã được thẩm định chưa?** Có bước tham vấn đúng thẩm quyền khi mục đích mới hoặc dữ liệu nhạy cảm xuất hiện?
-8. **Retention và xóa rõ chưa?** Có điều kiện kết thúc, xử lý bản sao và bằng chứng giám sát?
-9. **Có kiểm tra được không?** Đã mô tả hành vi với trường hợp hợp lệ, trái quyền và lỗi?
-10. **Có cơ chế cập nhật chưa?** Khi thêm trường, đối tác, use case hay thay đổi mục đích, ai xem lại?
+1. **Is the purpose specific?** Can the business outcome and triggering conditions be explained?
+2. **Is there a clear owner?** Who confirms necessity and who implements controls?
+3. **Is the data just enough?** Have each field, record, granularity, and duration been checked?
+4. **Are all sources and processing points inventoried?** Including logs, queues, caches, backups, exports, and tests?
+5. **Are output labels and risks reviewed?** Any risks from joins, small-group aggregation, or re-identification?
+6. **Are recipients and permissions bounded?** Are sharing conditions and onward-use scope documented?
+7. **Have validity conditions been assessed?** Is there consultation with proper authority when new purposes or sensitive data appear?
+8. **Are retention and deletion clear?** Are end conditions, copy handling, and monitoring evidence defined?
+9. **Is it testable?** Is behavior described for valid, unauthorized, and error scenarios?
+10. **Is there an update mechanism?** When adding fields, partners, use cases, or changing purposes, who reviews?
 
-Một **use case tốt** biến câu hỏi “dữ liệu được dùng để làm gì?” thành ranh giới có thể áp dụng tại hệ thống: **đúng mục đích, đúng trường, đúng đối tượng, đúng người nhận, đúng thời gian và đúng control**. Nhờ đó, phân loại dữ liệu và tối thiểu hóa không dừng ở nhãn hoặc tài liệu mà dẫn tới cách thu thập, xử lý, chia sẻ, masking, bảo vệ log và bản sao, retention và xóa có thể kiểm tra trong toàn bộ vòng đời.
+A **well-crafted use case** turns "what is data used for?" into enforceable system boundaries: **right purpose, right fields, right subjects, right recipients, right duration, and right controls**. Thereby, data classification and minimization do not stop at labels or documents, but drive verifiable collection, processing, sharing, masking, log and copy protection, retention, and deletion across the entire lifecycle.

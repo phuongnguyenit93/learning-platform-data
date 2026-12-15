@@ -1,198 +1,198 @@
-# Alert theo data export
+# Alerting on data exports
 
-## 1. Export hợp lệ vẫn có thể là tín hiệu rủi ro
+## 1. Legitimate exports can still be risk signals
 
-Một nhân viên được phép xuất danh sách khách hàng để xử lý công việc. Trong một khoảng thời gian ngắn, tài khoản đó tạo nhiều báo cáo hơn bình thường, chọn phạm vi dữ liệu rộng và thực hiện ngay sau khi được cấp thêm quyền. Tất cả request đều vượt qua phân quyền, nhưng tổ hợp hành vi vẫn đáng để xem xét.
+An employee is permitted to export customer lists to perform their job. Within a short period, that account generates far more reports than usual, selects broad data scopes, and acts immediately after receiving additional privileges. Every request passes authorization, yet the combination of behaviors still warrants review.
 
-**Alert theo data export** là cảnh báo dựa trên các sự kiện và ngữ cảnh của việc tạo hoặc chuyển dữ liệu ra một định dạng, vị trí hay bên nhận xác định. Mục tiêu là phát hiện hành vi cần điều tra, không mặc định kết luận mọi export lớn là rò rỉ.
+A **data export alert** is an alert based on events and context surrounding the creation or transfer of data to a specified format, location, or recipient. The goal is to detect activity requiring investigation, not to assume by default that every large export is a leak.
 
-Trong chương Monitoring và detection, yêu cầu phải nối được rủi ro với nguồn telemetry, ngữ nghĩa phép đo, quy tắc đánh giá, người nhận cảnh báo và bằng chứng kiểm thử. Câu “cảnh báo khi export bất thường” chưa đủ để triển khai hoặc nghiệm thu.
+In the Monitoring and Detection chapter, requirements must link risks to telemetry sources, measurement semantics, evaluation rules, alert recipients, and test evidence. Saying "alert on unusual exports" is insufficient for implementation or acceptance.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định các giai đoạn export và điều mà mỗi tín hiệu thực sự chứng minh.
-- Chọn ngưỡng theo khối lượng, tần suất, độ nhạy và ngữ cảnh.
-- Đặc tả cửa sổ thời gian, dedup, dữ liệu đến muộn và thiếu telemetry.
-- Thiết kế cảnh báo hữu ích mà không sao chép dữ liệu xuất hoặc secret.
-- Liên kết yêu cầu phát hiện với kiến trúc, kiểm thử và quy trình phản ứng.
+- Identify export stages and what each signal actually proves.
+- Select thresholds by volume, frequency, sensitivity, and context.
+- Specify time windows, deduplication, late-arriving data, and missing telemetry.
+- Design actionable alerts without copying exported data or secrets.
+- Connect detection requirements to architecture, testing, and response workflows.
 
-## 2. Xác định export nào nằm trong phạm vi
+## 2. Defining which exports are in scope
 
-### 2.1. Không chỉ có nút Export trên giao diện
+### 2.1. It is not just the UI Export button
 
-Các đường đi cần được xem xét có thể gồm:
+Paths to evaluate may include:
 
-| Đường đi | Tín hiệu có thể quan sát |
+| Path | Observable signals |
 |---|---|
-| Xuất CSV, bảng tính hoặc báo cáo | Yêu cầu, job, artifact và sự kiện tải |
-| API lấy dữ liệu theo trang | Số request, phạm vi và lượng trả về theo hợp đồng |
-| Job tích hợp theo lịch | Chủ thể dịch vụ, nguồn dữ liệu, đích và kết quả batch |
-| Gửi báo cáo sang hệ thống khác | Lệnh gửi, đích đã phân loại và kết quả giao nhận |
-| Tạo link tải có thời hạn | Việc cấp khả năng tải, tách biệt với việc đã tải |
-| Tải object qua CDN hoặc kho lưu trữ | Sự kiện ở tầng phục vụ thực tế trong khả năng quan sát |
-| Công cụ quản trị hoặc truy vấn dữ liệu | Audit của công cụ và phạm vi truy xuất được kiểm soát |
+| Exporting CSV, spreadsheets, or reports | Requests, jobs, artifacts, and download events |
+| Paginated data-retrieval APIs | Request counts, scopes, and returned volumes per contract |
+| Scheduled integration jobs | Service principals, data sources, destinations, and batch outcomes |
+| Sending reports to external systems | Send commands, classified destinations, and delivery outcomes |
+| Generating time-limited download links | Issuance of download capability, separate from actual download |
+| Downloading objects via CDN or storage | Events at the actual serving layer within observability |
+| Admin or data-query tools | Tool audits and controlled retrieval scopes |
 
-Không phải mọi đường đều dùng cùng một rule. Điều quan trọng là có danh mục và chủ sở hữu, tránh tuyên bố đã giám sát export trong khi chỉ quan sát một nút trên UI.
+Not all paths use the same rule. What matters is having an inventory and owners to avoid claiming export monitoring while watching only one UI button.
 
-Nếu API phân trang có thể lấy toàn bộ tập dữ liệu, giới hạn một file export không bao phủ đường đó. Cần yêu cầu riêng hoặc ghi rõ đây là phần chưa được giám sát.
+If a paginated API can retrieve an entire dataset, single-file export limits do not cover that path. Separate requirements are needed, or it must be explicitly documented as unmonitored.
 
-### 2.2. Phát hiện bổ sung cho phòng ngừa
+### 2.2. Detection complements prevention
 
-Phân quyền, giới hạn phạm vi truy vấn, quota, phê duyệt và kiểm soát đích là những cơ chế phòng ngừa. Alert không thay thế chúng.
+Authorization, query-scope limits, quotas, approvals, and destination controls are preventive mechanisms. Alerts do not replace them.
 
-Một hành vi đã bị chặn vẫn có thể tạo tín hiệu đáng xem xét. Một hành vi được cho phép cũng vẫn có thể tạo cảnh báo. Cần phân biệt attempt, quyết định kiểm soát và kết quả thực tế.
+A blocked attempt can still produce a signal worth reviewing. An allowed action can also still produce an alert. Distinguish attempts, control decisions, and actual outcomes.
 
-Không dùng việc “sẽ có alert” làm lý do cho phép xuất dữ liệu vượt quyền. Cũng không tự biến mọi cảnh báo thành lệnh khóa tài khoản nếu policy chưa xác định hành động đó.
+Never use "we'll get an alert" as an excuse to permit unauthorized data exports. Nor turn every alert into an automatic account lock unless policy explicitly defines that action.
 
-## 3. Phân biệt yêu cầu, tạo file và truyền dữ liệu
+## 3. Distinguishing requests, file creation, and data transfer
 
-### 3.1. Các mốc có ý nghĩa khác nhau
+### 3.1. Milestones carry different meanings
 
 ```text
 Export requested
-  -> authorization và điều kiện bắt buộc
+  -> authorization and mandatory conditions
   -> job accepted
   -> artifact materialized
-  -> download capability issued hoặc delivery requested
+  -> download capability issued or delivery requested
   -> delivery progress
   -> delivery completed / partial / failed
 ```
 
-Tên sự kiện có thể khác theo hệ thống, nhưng hợp đồng phải làm rõ từng mốc.
+Event names may vary by system, but contracts must clarify each milestone.
 
-| Mốc | Có thể kết luận | Chưa thể kết luận |
+| Milestone | What can be concluded | What cannot yet be concluded |
 |---|---|---|
-| Requested | Có yêu cầu export | Dữ liệu đã được tạo hoặc gửi |
-| Job accepted | Hệ thống nhận công việc | Job đã hoàn tất |
-| Artifact materialized | Có artifact theo phạm vi được ghi nhận | Người dùng đã tải hoặc đọc artifact |
-| Link issued | Một khả năng tải đã được cấp | Link đã được sử dụng |
-| Delivery progress | Tầng phục vụ báo lượng dữ liệu đã gửi theo phép đo | Người nhận đã đọc hoặc lưu mọi bản ghi |
-| Delivery completed | Tầng nguồn xác nhận hoàn tất theo hợp đồng giao nhận | Có rò rỉ ra ngoài tổ chức hoặc chủ thể thực là người nào |
+| Requested | An export request occurred | Data was created or sent |
+| Job accepted | System accepted the job | Job completed |
+| Artifact materialized | Artifact recorded within declared scope | User downloaded or read the artifact |
+| Link issued | A download capability was granted | Link was used |
+| Delivery progress | Serving layer reported data volume sent per metric | Recipient read or saved every record |
+| Delivery completed | Source layer confirmed completion per delivery contract | External leak occurred or who the true human actor was |
 
-Nếu cảnh báo dựa trên artifact đã tạo, tiêu đề nên nói rõ “tạo nhiều dữ liệu xuất”, không ghi chắc chắn “đã tải toàn bộ dữ liệu”.
+If an alert relies on materialized artifacts, its title should state "large export data created," not assert "all data downloaded."
 
-### 3.2. Lỗi không có nghĩa không có dữ liệu đi ra
+### 3.2. Errors do not mean zero data left
 
-Một download có thể gửi một phần nội dung rồi lỗi. Một dịch vụ gửi báo cáo có thể hoàn tất ở bên nhận nhưng timeout trước khi nhận phản hồi.
+A download may transmit partial contents before failing. A report-delivery service may finish on the receiver side yet time out before getting an acknowledgment.
 
-Giữ trạng thái partial hoặc unknown khi phù hợp. Không chỉ đếm HTTP response thành công rồi bỏ qua mọi đường lỗi, và không suy diễn rằng mỗi lỗi đều đã gửi đủ artifact.
+Preserve `partial` or `unknown` states where appropriate. Do not count only successful HTTP responses while ignoring error paths, nor assume every failure sent the full artifact.
 
-Với link tải trực tiếp từ kho lưu trữ, ứng dụng có thể chỉ quan sát việc cấp link. Nếu chưa có sự kiện từ tầng tải, phải ghi giới hạn đó thay vì gán thành công của API cấp link thành dữ liệu đã truyền.
+For direct downloads from object storage, the application may observe only link issuance. Without serving-layer events, document that limitation rather than equating link-API success with data transferred.
 
-## 4. Chọn phép đo đúng trước khi chọn ngưỡng
+## 4. Choosing the right metrics before choosing thresholds
 
-### 4.1. Số hàng không phải số người, số byte không phải số hàng
+### 4.1. Row counts are not people; bytes are not rows
 
-| Phép đo | Định nghĩa cần chốt |
+| Metric | Definition to lock down |
 |---|---|
-| Số export hoàn tất | Đếm sự kiện logic hoặc export ID nào, ở giai đoạn nào? |
-| Số hàng materialized | Hàng kết quả tạo artifact hay thực thể nghiệp vụ duy nhất? |
-| Kích thước artifact | Dung lượng định dạng nào, có nén hay không? |
-| Byte truyền qua mạng | Byte thực gửi tại tầng nào, có tính retry và phần trùng không? |
-| Độ rộng dữ liệu | Nhóm dữ liệu, phạm vi tenant, khoảng thời gian hoặc loại field nào? |
-| Độ nhạy | Phân loại từ nguồn quản lý dữ liệu nào, ở revision nào? |
+| Completed export count | Which logical events or export IDs count, at which stage? |
+| Materialized rows | Output rows creating the artifact or unique business entities? |
+| Artifact size | Size in which format, compressed or uncompressed? |
+| Network bytes transferred | Actual bytes sent at which layer, counting retries and duplicates? |
+| Data breadth | Which data groups, tenant scopes, time spans, or field types? |
+| Sensitivity | Classification from which data-governance source, at which revision? |
 
-Một người có thể xuất hiện ở nhiều hàng. Nhiều export cũng có thể chứa các bản ghi trùng nhau. Không gọi tổng số hàng là số cá nhân duy nhất nếu chưa có cơ chế tính đúng thuộc tính đó.
+One person may appear in multiple rows. Multiple exports may also contain overlapping records. Never call total rows "unique individuals" without a mechanism actually computing that property.
 
-Partial download không đủ để suy ra số hàng đã tới client bằng cách nhân tỷ lệ byte. Header, nén, cấu trúc định dạng và thứ tự bản ghi có thể làm suy luận đó sai.
+A partial download cannot prove how many rows reached the client by scaling byte ratios. Headers, compression, format structures, and record ordering can invalidate that inference.
 
-### 4.2. Không cộng lẫn các giai đoạn
+### 4.2. Do not mix counts across stages
 
-Không cộng `materializedRows` của job với cùng số hàng được ghi lại ở event tải để tính tổng export. Đó có thể là hai quan sát của một tập dữ liệu.
+Do not add a job's `materializedRows` to the same row count logged by a download event to compute total exports. Those may be two observations of one dataset.
 
-Mỗi rule cần ghi rõ đang đo việc chuẩn bị dữ liệu, việc cấp khả năng truy cập hay việc truyền dữ liệu. Có thể có các rule riêng liên kết cùng export ID.
+Each rule must state whether it measures data preparation, access issuance, or data transfer. Separate rules can link via the same export ID.
 
-Với range request, resume hoặc retry, cần phân biệt byte truyền trên đường mạng với phần nội dung logic không trùng. Nếu hệ thống chỉ có transport bytes, giữ tên và ngữ nghĩa đó; không đổi thành số byte duy nhất đã được lấy.
+For range requests, resumes, or retries, distinguish bytes transferred over the wire from non-duplicate logical content. If the system only has transport bytes, retain that name and meaning; do not relabel it as unique bytes retrieved.
 
-### 4.3. Số liệu phải đến từ nguồn tin cậy
+### 4.3. Metrics must come from trusted sources
 
-Row count do client khai không nên là căn cứ duy nhất. Lấy kết quả từ job, bộ tạo artifact hoặc tầng phục vụ theo hợp đồng của chúng.
+Client-asserted row counts must not be the sole basis. Source counts from jobs, artifact builders, or serving layers under their contracts.
 
-Kiểm tra giá trị âm, giới hạn kích thước, đơn vị và tràn số khi cộng. Dữ liệu không hợp lệ cần tạo tín hiệu chất lượng hoặc bị xử lý theo policy, không âm thầm thành số không để rule không kích hoạt.
+Check for negative values, size bounds, units, and addition overflows. Invalid data must emit quality signals or follow policy—never silently become zero so rules fail to trigger.
 
-## 5. Ngữ cảnh giúp phân biệt công việc bình thường và rủi ro
+## 5. Context distinguishes routine work from risk
 
-### 5.1. Chủ thể, phạm vi và vai trò
+### 5.1. Principals, scopes, and roles
 
-Xác định riêng người khởi tạo, principal thực thi job và phạm vi tenant. Nếu mọi job chạy dưới một service account rồi chỉ nhóm theo account đó, nhiều người có thể bị gộp thành một hành vi không thể điều tra.
+Identify separately the human initiator, the job-executing principal, and the tenant scope. If all jobs run under one service account and grouping uses only that account, many users collapse into uninvestigable activity.
 
-Không lấy subject hoặc tenant thô từ header chưa xác minh. Với workload tự động, ghi rõ đó là chủ thể máy và quan hệ với lịch, policy hoặc bên yêu cầu.
+Do not take raw subjects or tenants from unverified headers. For automated workloads, explicitly mark machine principals and their relationship to schedules, policies, or requesters.
 
-Nhóm dữ liệu và hành động cũng quan trọng: một nhóm được phép xuất báo cáo tổng hợp không mặc nhiên có cùng hành vi bình thường với nhóm xử lý hồ sơ chi tiết.
+Data groups and actions also matter: a group permitted to export aggregate reports does not share the same normal baseline as a team handling detailed individual records.
 
-### 5.2. Các tín hiệu có thể kết hợp
+### 5.2. Signals that can be combined
 
-- Khối lượng hoặc tần suất cao trong một hay nhiều cửa sổ.
-- Phạm vi dữ liệu rộng hơn công việc thường gặp của vai trò.
-- Dữ liệu có độ nhạy cao, dù số lượng không lớn.
-- Đích gửi mới, ngoài policy hoặc chưa đánh giá được.
-- Export diễn ra gần một thay đổi quyền hoặc thay đổi phương thức truy cập.
-- Nhiều yêu cầu nhỏ liên tiếp cùng chủ thể và nhóm dữ liệu.
-- Job ngoài lịch hoặc khác phạm vi, đích và hạn mức đã đăng ký.
+- High volume or frequency in one or multiple windows.
+- Data scope broader than typical work for the role.
+- Highly sensitive data, even when volume is small.
+- New, out-of-policy, or unassessed destinations.
+- Exports occurring near privilege changes or access-method changes.
+- Many consecutive small requests by the same principal and data group.
+- Jobs outside schedules or differing from registered scopes, destinations, and quotas.
 
-Mối liên hệ theo thời gian là tín hiệu, không tự chứng minh nguyên nhân. Một thay đổi quyền hợp lệ trước đợt xử lý dữ liệu lớn cũng có thể tạo cùng mẫu.
+Temporal proximity is a signal, not proof of causation. A legitimate privilege grant prior to heavy data processing can produce the same pattern.
 
-### 5.3. Đích gửi phải được phân loại mà không log khả năng truy cập
+### 5.3. Destinations must be classified without logging access capabilities
 
-Nếu cần đánh giá destination, ưu tiên reference và trạng thái từ registry hoặc policy tin cậy. Không đưa nguyên URL có chữ ký, token hay thông tin xác thực vào event hoặc alert.
+When evaluating destinations, prefer references and statuses from trusted registries or policies. Never put signed URLs, tokens, or credentials into events or alerts.
 
-Đích được duyệt, đích ngoài policy và đích chưa xác định là ba trạng thái khác nhau. Không biến thiếu dữ liệu đánh giá thành “đã được duyệt”. Hành vi phòng ngừa khi chưa xác minh được đích là yêu cầu riêng của luồng.
+Approved destinations, out-of-policy destinations, and undetermined destinations are three distinct states. Never convert missing assessment data into "approved." Preventive behavior when destinations cannot be verified is a separate flow requirement.
 
-## 6. Các lớp rule và lựa chọn ngưỡng
+## 6. Rule tiers and threshold choices
 
-### 6.1. Ngưỡng tuyệt đối
+### 6.1. Absolute thresholds
 
-Ví dụ một rule fixture:
+Example fixture rule:
 
-> Trong cửa sổ trượt 15 phút, nếu một subject trong một tenant tạo artifact cùng nhóm dữ liệu đạt ít nhất 50.000 hàng hoặc ít nhất 8 export hoàn tất thì tạo candidate alert.
+> Within a 15-minute sliding window, if one subject within one tenant materializes artifacts in the same data group reaching at least 50,000 rows or at least 8 completed exports, generate a candidate alert.
 
-Các con số này chỉ phục vụ ví dụ và ca thử. Ngưỡng thật phải được chốt theo dữ liệu, vai trò, mục đích công việc và mức rủi ro của dự án.
+These numbers serve only as examples and test cases. Real thresholds must align with data, roles, business purpose, and project risk.
 
-Rule cần xác định dấu so sánh. `>= 50.000` khác `> 50.000`; kiểm thử phải có trường hợp dưới, đúng và trên biên.
+Rules must specify comparison operators. `>= 50,000` differs from `> 50,000`; tests must include below-, exact-, and above-boundary cases.
 
-### 6.2. Tần suất và nhiều cửa sổ
+### 6.2. Frequency and multiple windows
 
-Một file nhỏ có thể không vượt ngưỡng khối lượng, nhưng nhiều file trong khoảng dài vẫn đáng chú ý. Có thể dùng các rule cho cửa sổ ngắn và dài với ngữ nghĩa rõ.
+Small files may stay under volume limits, yet many files over a long span remain notable. Use separate rules for short and long windows with clear semantics.
 
-Không cộng kết quả của các cửa sổ chồng lấn rồi coi đó là tổng dữ liệu mới. Từng rule phải duy trì tập sự kiện và cách tính riêng phù hợp.
+Do not sum results across overlapping windows and treat that as new total data. Each rule must maintain appropriate event sets and calculations independently.
 
-Rule chỉ dựa trên volume có thể bỏ sót một lượng nhỏ dữ liệu rất nhạy cảm. Phân loại dữ liệu hoặc thao tác ngoài policy có thể cần điều kiện riêng không phụ thuộc ngưỡng lớn.
+Volume-only rules can miss small amounts of highly sensitive data. Data classification or out-of-policy operations may need separate conditions independent of large thresholds.
 
-### 6.3. Baseline theo nhóm và hành vi
+### 6.3. Cohort and behavioral baselines
 
-Baseline có thể giúp nhận diện độ lệch so với vai trò, lịch hoặc chính chủ thể, nhưng cần dữ liệu đủ chất lượng và thời gian quan sát phù hợp.
+Baselines help spot deviations from roles, schedules, or the subject itself, but require sufficient data quality and observation history.
 
-Chủ thể mới, công việc mùa vụ hoặc thay đổi tổ chức có thể không có baseline đáng tin. Cần trạng thái cold start và phương án rule tĩnh hoặc rà soát bổ sung; không gán “không có baseline” thành “không bất thường”.
+New subjects, seasonal tasks, or organizational changes may lack reliable baselines. Require cold-start states and static rules or supplemental review; never equate "no baseline" with "no anomaly."
 
-Không để những hành vi đang bị điều tra tự động trở thành chuẩn mới rồi làm mất cảnh báo. Việc cập nhật baseline cần có policy, revision và bằng chứng đánh giá.
+Prevent behaviors under investigation from automatically becoming the new normal and silencing alerts. Baseline updates need policy, revisions, and review evidence.
 
-### 6.4. Ngoại lệ có điều kiện
+### 6.4. Conditional exceptions
 
-Một job được duyệt có thể có phạm vi dữ liệu, chủ thể, lịch, destination và ngân sách rõ. Ngoại lệ chỉ áp dụng khi các điều kiện đó khớp và còn hiệu lực.
+An approved job can have explicit data scope, principal, schedule, destination, and budget. Exceptions apply only while those conditions match and remain active.
 
-Không allowlist toàn bộ service account, vai trò quản trị hoặc một tenant lớn vô thời hạn chỉ để giảm nhiễu. Đích đổi hoặc số lượng vượt phạm vi có thể cần được xem xét dù tên job vẫn như cũ.
+Never allowlist entire service accounts, admin roles, or large tenants indefinitely just to reduce noise. Changed destinations or out-of-bounds quantities may still require review even under the same job name.
 
-Phân biệt sự kiện export vẫn được ghi với việc giảm notification. Suppression không nên xóa bằng chứng hoặc làm hoạt động biến mất khỏi đối soát.
+Separate continuing to log export events from reducing notifications. Suppression should not delete evidence or make activity vanish from reconciliation.
 
-## 7. Hợp đồng telemetry tối thiểu
+## 7. Minimum telemetry contract
 
-### 7.1. Field và nguồn tạo giá trị
+### 7.1. Fields and value sources
 
-| Nhóm | Field minh họa | Nguồn |
+| Group | Illustrative fields | Source |
 |---|---|---|
-| Hợp đồng | `schemaVersion`, `eventType` | Producer và registry schema |
-| Định danh | `eventId`, `exportId`, `artifactRef` | Trạng thái export phía server |
-| Chủ thể | `initiatorRef`, `executorRef`, `tenantRef` | Context xác thực và ủy quyền đã xác minh |
-| Giai đoạn | `stage`, `outcome` | State machine export hoặc delivery |
-| Dữ liệu | `datasetGroup`, `classification`, `catalogRevision` | Metadata được quản lý |
-| Phép đo | `materializedRows`, `artifactBytes`, hoặc số liệu delivery riêng | Tầng tạo hoặc phục vụ thực tế |
-| Đích | `destinationRef`, `destinationAssessment` nếu có | Registry và policy của luồng |
-| Thời gian | `occurredAt`, thời điểm ingest riêng | Nguồn phát sinh và collector |
-| Điều kiện | `approvalRef`, `scheduleRef`, `policyRevision` nếu áp dụng | Hồ sơ tin cậy, không do client tự khai |
+| Contract | `schemaVersion`, `eventType` | Producer and schema registry |
+| Identifiers | `eventId`, `exportId`, `artifactRef` | Server-side export state |
+| Principals | `initiatorRef`, `executorRef`, `tenantRef` | Verified auth and delegation context |
+| Stage | `stage`, `outcome` | Export or delivery state machine |
+| Data | `datasetGroup`, `classification`, `catalogRevision` | Governed metadata |
+| Measurements | `materializedRows`, `artifactBytes`, or separate delivery metrics | Actual generation or serving layer |
+| Destination | `destinationRef`, `destinationAssessment` if applicable | Flow registry and policy |
+| Time | `occurredAt`, separate ingestion time | Originating source and collector |
+| Conditions | `approvalRef`, `scheduleRef`, `policyRevision` if applicable | Trusted records, never client-asserted |
 
-Không nhất thiết mọi event đều có mọi field. Ví dụ mốc requested chưa biết số hàng thực tế; thiếu phép đo đó không được điền số không rồi khiến người đọc tưởng rằng kết quả đã được xác nhận.
+Not every event needs every field. For example, the `requested` milestone does not yet know actual row counts; missing that measurement must not be filled with zero so readers assume confirmed results.
 
-### 7.2. Ví dụ event tạo artifact
+### 7.2. Artifact creation event example
 
 ```json
 {
@@ -214,49 +214,49 @@ Không nhất thiết mọi event đều có mọi field. Ví dụ mốc request
 }
 ```
 
-Mọi giá trị là dữ liệu tổng hợp. Event chứng minh artifact đã được tạo theo hợp đồng, không chứng minh 52.000 hàng đã được tải hoặc dữ liệu đã bị đưa ra ngoài tổ chức.
+All values are synthetic. This event proves an artifact was created per contract; it does not prove 52,000 rows were downloaded or data left the organization.
 
-Reference không được tự cấp quyền tải artifact. Không ghi nội dung bản ghi, danh sách email, token, cookie hoặc URL có chữ ký vào telemetry để phục vụ rule.
+References must not grant permission to download artifacts. Never put record contents, email lists, tokens, cookies, or signed URLs into telemetry to feed rules.
 
-## 8. Cửa sổ thời gian, dedup và chất lượng dữ liệu
+## 8. Time windows, deduplication, and data quality
 
-### 8.1. Event time khác ingest time
+### 8.1. Event time differs from ingest time
 
-Rule cần chốt dùng thời điểm phát sinh hay thời điểm thu nhận. Nếu dùng event time, phải có policy cho độ trễ chấp nhận, sự kiện sai thời gian, thứ tự đến và việc cập nhật kết quả khi có dữ liệu muộn.
+Rules must lock down whether they use occurrence time or ingestion time. With event time, define policies for accepted lateness, malformed timestamps, arrival order, and updating results on late data.
 
-Một export lúc 09:00 nhưng event đến lúc 09:20 không tự trở thành hoạt động mới lúc 09:20. Replay lịch sử cũng cần chế độ xử lý rõ, tránh gửi notification hiện tại như thể sự việc vừa diễn ra.
+An export at 09:00 arriving at 09:20 does not become new activity at 09:20. Historical replays also need explicit handling modes to avoid firing live notifications as if events just happened.
 
-Clock lệch hoặc timestamp do client tự khai có thể làm rule phân nhóm sai. Xác định nguồn tin cậy, giới hạn kiểm tra và tín hiệu chất lượng thay vì chỉ giả định mọi timestamp đều đúng.
+Clock skew or client-supplied timestamps can mis-group rules. Define trusted sources, validation bounds, and quality signals rather than assuming all timestamps are accurate.
 
-### 8.2. Định danh sự kiện và export logic
+### 8.2. Event and logical export identifiers
 
-Event ID giúp loại giao nhận trùng của cùng một sự kiện. Export ID giúp liên kết các mốc và tránh đếm một export nhiều lần trong cùng phép đo.
+Event IDs eliminate duplicate deliveries of the same event. Export IDs link milestones and prevent counting one export multiple times in the same metric.
 
-Không dedup mọi event có cùng export ID nếu chúng đại diện cho các giai đoạn hoặc lần tải khác nhau. Ngược lại, không đếm lại một artifact materialized chỉ vì exporter retry bằng cùng sự kiện.
+Do not deduplicate distinct events sharing an `exportId` if they represent different stages or separate downloads. Conversely, never recount one materialized artifact just because an exporter retried emitting the same event.
 
-Với event progress, phải chốt số liệu là delta hay tổng lũy kế. Cộng các tổng lũy kế như các delta có thể làm số byte tăng giả.
+For progress events, specify whether numbers are deltas or cumulative totals. Summing cumulative totals as deltas creates inflated byte counts.
 
-### 8.3. Không có dữ liệu không đồng nghĩa không có export
+### 8.3. Missing data does not mean zero exports
 
-Phân biệt ít nhất:
+Distinguish at least:
 
-- Dữ liệu đủ theo hợp đồng cho phạm vi và cửa sổ.
-- Dữ liệu hợp lệ nhưng biết là còn thiếu; số đếm quan sát có thể là cận dưới.
-- Dữ liệu không đáng tin về nội dung hoặc cách tổng hợp.
+- Data complete per contract for scope and window.
+- Valid data known to be incomplete; observed counts represent a lower bound.
+- Data untrustworthy in content or aggregation.
 
-Nếu phần hợp lệ đã vượt ngưỡng, có thể tạo cảnh báo với ghi chú thiếu dữ liệu. Nếu số quan sát còn dưới ngưỡng nhưng nguồn bị thiếu, không nên kết luận chắc chắn không vượt ngưỡng.
+If valid observed parts already exceed thresholds, emit alerts noting missing data. If observed counts stay below thresholds while sources are missing, do not conclude with certainty the threshold was not crossed.
 
-Khi không còn tin số liệu do sai đơn vị, tràn số hoặc dedup hỏng, cần trạng thái chất lượng riêng. Không dùng một con số đã biết sai làm bằng chứng khẳng định mức export.
+When measurements become untrustworthy due to unit mismatches, overflows, or broken dedup, use a dedicated quality state. Never use a known-bad number as proof of export levels.
 
-### 8.4. Phân tách tenant và chủ thể trong state
+### 8.4. Isolating tenants and principals in state
 
-Aggregation key phải thể hiện phạm vi rule. Ví dụ subject, tenant và dataset group cần được tách rõ; không nhóm một subject reference không có namespace trên toàn bộ hệ thống nếu nó có thể trùng giữa tenant.
+Aggregation keys must express rule scope. For example, subject, tenant, and dataset group must be kept distinct; never group un-namespaced subject references globally if they can collide across tenants.
 
-State của detector cũng là dữ liệu nhạy cảm về hành vi. Kiểm soát quyền, thời hạn và quy mô của nó; không chỉ bảo vệ kho event đầu vào.
+Detector state itself is sensitive behavioral data. Control its access permissions, TTL, and size—not solely the raw event store.
 
-## 9. Ví dụ Java: đánh giá rule volume với ba kết quả
+## 9. Java example: evaluating volume rules with three outcomes
 
-Ví dụ dùng Java 17 trở lên và chỉ minh họa rule cho artifact đã tạo. Aggregator bên ngoài chịu trách nhiệm chọn đúng cửa sổ, scope và loại giao nhận trùng trước khi tạo summary.
+This example uses Java 17+ and illustrates only a rule for materialized artifacts. An external aggregator is responsible for selecting windows, scope, and deduplicating deliveries before building the summary.
 
 ```java
 import java.util.Objects;
@@ -321,216 +321,216 @@ public final class ExportVolumeRule {
 }
 ```
 
-Các quyết định đáng chú ý:
+Notable design choices:
 
-- Chỉ dùng số hàng materialized và số export hoàn tất theo một ngữ nghĩa đã chốt.
-- Ngưỡng là inclusive: đúng ngưỡng cũng MATCHED.
-- Dữ liệu hợp lệ nhưng thiếu vẫn có thể chứng minh đã vượt ngưỡng nếu cận dưới đủ lớn.
-- Dưới ngưỡng với dữ liệu thiếu không bị đồng nhất với NOT_MATCHED.
-- Dữ liệu không đáng tin không được dùng để khẳng định volume đã vượt.
+- Uses only materialized row counts and completed export counts under locked semantics.
+- Thresholds are inclusive: exact threshold produces `MATCHED`.
+- Valid yet partial data can still prove thresholds were exceeded if the lower bound is large enough.
+- Below threshold with partial data is not equated with `NOT_MATCHED`.
+- Untrustworthy data cannot assert volume was exceeded.
 
-Kết quả INSUFFICIENT_DATA cần đi vào cơ chế theo dõi chất lượng thích hợp, không im lặng biến thành “an toàn”. Nếu có rủi ro độc lập từ một sự kiện đáng tin khác, detector khác vẫn có thể cảnh báo theo hợp đồng của nó.
+`INSUFFICIENT_DATA` must feed appropriate quality tracking rather than silently becoming "safe." If independent risk signals exist from another trusted event, other detectors can still alert under their contracts.
 
-Mẫu không triển khai baseline, event-time window, dedup, quyền đọc alert hoặc notification. Nó cũng không chứng minh summary đúng tenant, đúng chủ thể hay không tràn số trong quá trình tổng hợp. Những thuộc tính đó cần yêu cầu và kiểm thử riêng.
+This sample does not implement baselines, event-time windows, dedup, alert read permissions, or notifications. Nor does it prove summaries isolate tenants, principals, or avoid overflow during aggregation. Those properties require separate requirements and tests.
 
-## 10. Từ rule matched tới cảnh báo có thể xử lý
+## 10. From rule match to actionable alerts
 
-### 10.1. Nội dung tối thiểu cho người trực
+### 10.1. Minimum contents for responders
 
-Một cảnh báo nên cho biết:
+An alert should tell responders:
 
-- Rule ID, revision, phạm vi và lý do khớp.
-- Mốc quan sát: yêu cầu, tạo artifact hay delivery.
-- Tenant, chủ thể tham chiếu và nhóm dữ liệu theo quyền nhận.
-- Cửa sổ, số quan sát, đơn vị và ngưỡng áp dụng.
-- Chất lượng dữ liệu, phần chưa biết và độ trễ nếu có.
-- Event hoặc export reference để truy vết trong công cụ được phân quyền.
-- Chủ sở hữu xử lý, mức ưu tiên và runbook tương ứng.
+- Rule ID, revision, scope, and match reason.
+- Observed milestone: request, artifact creation, or delivery.
+- Tenant, principal reference, and data group per recipient permissions.
+- Window, observed value, units, and applied threshold.
+- Data quality, unknowns, and latency if applicable.
+- Event or export references for tracing in authorized tools.
+- Handling owner, priority, and corresponding runbook.
 
-Không đính kèm file export, các hàng mẫu chứa PII hoặc link tải có token. Nội dung gửi tới kênh thông báo cũng là một lần phát hành dữ liệu mới và cần mức chi tiết phù hợp.
+Never attach export files, sample rows containing PII, or tokenized download links. Contents sent to notification channels constitute a new data release and require appropriate detail constraints.
 
-### 10.2. Dedup notification không làm mất sự kiện mới
+### 10.2. Notification deduplication without hiding new events
 
-Một rule có thể tiếp tục khớp ở mỗi lần cập nhật cửa sổ. Cần định nghĩa cách nhóm thành một alert hoặc incident, khoảng nhắc lại và điều kiện tăng mức ưu tiên.
+A rule may keep matching on each window update. Define how matches group into one alert or incident, reminder intervals, and priority escalation conditions.
 
-Nếu xuất hiện dữ liệu nhạy hơn, đích khác hoặc volume tăng đáng kể, suppression cũ không nên tự che mọi diễn biến mới. Giữ lịch sử cập nhật và bằng chứng dù không gửi một notification riêng cho từng event.
+If more sensitive data, a different destination, or sharply higher volume appears, old suppressions must not mask every new development. Retain update histories and evidence even when not sending a separate notification per event.
 
-Retry gửi cảnh báo cần định danh ổn định để bên nhận hoặc hệ thống quản lý incident tránh tạo nhiều bản cho cùng một lần phát hành logic. Không tuyên bố exactly once chỉ vì có một UUID.
+Alert delivery retries need stable identifiers so receivers or incident tools avoid creating duplicate records for one logical emission. Never claim exactly-once just for generating a UUID.
 
-### 10.3. Giao nhận và phân quyền
+### 10.3. Delivery and authorization
 
-Xác định ai nhận alert của tenant hoặc hệ thống nào. Người trực cần quyền truy cập bằng chứng phù hợp, không phải một URL bypass quyền.
+Specify who receives alerts for which tenants or systems. Responders need appropriate evidence access permissions, not authorization-bypassing URLs.
 
-Khi notification thất bại, có retry, trạng thái chưa giao và tín hiệu vận hành theo hợp đồng. Không coi “rule matched” là đã có người nhận hay đã xác nhận xử lý.
+When notifications fail, require retries, undelivered statuses, and operational signals per contract. Never treat "rule matched" as received or acknowledged for handling.
 
-## 11. Triage và phản ứng theo mức bằng chứng
+## 11. Triage and evidence-based response
 
-Một runbook có thể hướng dẫn:
+A runbook may guide:
 
-1. Xác minh nguồn, ngữ nghĩa phép đo và việc loại trùng.
-2. Đối chiếu chủ thể khởi tạo với executor của job.
-3. Kiểm tra mục đích công việc, lịch và ngoại lệ còn hiệu lực.
-4. Xem phân loại dữ liệu, phạm vi quyền và destination assessment.
-5. Phân biệt artifact đã tạo, khả năng tải đã cấp và lượng delivery đã quan sát.
-6. Liên kết với thay đổi quyền, xác thực hoặc tín hiệu khác trong phạm vi được phép.
-7. Quyết định hành động theo policy cùng mức tin cậy của bằng chứng.
-8. Ghi kết quả điều tra, giới hạn và lý do đóng hoặc chuyển cấp.
+1. Verify source, metric semantics, and deduplication.
+2. Reconcile initiating principal with job executor.
+3. Inspect business purpose, schedule, and active exceptions.
+4. Review data classification, privilege scope, and destination assessment.
+5. Distinguish materialized artifacts, issued download capabilities, and observed delivery volumes.
+6. Correlate with privilege changes, auth, or other signals within authorized scope.
+7. Decide actions per policy and evidence confidence.
+8. Record investigation findings, bounds, and closure or escalation rationale.
 
-Hành động có thể là yêu cầu xác minh công việc, tạm giữ một job, hạn chế link tải hoặc chuyển sang quy trình ứng phó. Chọn hành động phụ thuộc quyền, kiến trúc và rủi ro của sản phẩm.
+Actions may include requesting work verification, pausing a job, restricting download links, or escalating to incident response. Action selection depends on permissions, architecture, and product risk.
 
-Không tự động khóa toàn bộ tài khoản chỉ vì một lần export vượt baseline nếu chưa có chính sách và kiểm chứng cho phản ứng đó. Phản ứng sai có thể gián đoạn công việc hợp lệ hoặc tạo đường gây từ chối dịch vụ.
+Never automatically lock entire accounts solely for one export exceeding baseline unless policy and testing authorize that response. Wrong responses disrupt legitimate work or create denial-of-service vectors.
 
-Thu hồi link sau khi đã tải không thu hồi bản sao mà người nhận đã có. Xóa artifact cũng không chứng minh dữ liệu chưa từng được truyền. Runbook phải mô tả đúng giới hạn của từng biện pháp.
+Revoking links after download does not revoke copies recipients already hold. Deleting artifacts also does not prove data was never transmitted. Runbooks must state the exact limits of each measure.
 
-## 12. Bộ yêu cầu bảo mật có thể nghiệm thu
+## 12. Verifiable security requirement set
 
-Các mã sau là mẫu cho dự án, không phải kết quả chứng minh của một hệ thống cụ thể.
+These IDs are samples for projects, not verification results of a specific system.
 
-| ID | Yêu cầu | Bằng chứng |
+| ID | Requirement | Evidence |
 |---|---|---|
-| EXP-DET-01 | Danh mục đường export, tầng phục vụ và chủ sở hữu được xác định | Inventory và sơ đồ dữ liệu |
-| EXP-DET-02 | Event phân biệt request, artifact, capability và delivery cùng kết quả partial hoặc unknown | State machine, schema và fixture |
-| EXP-DET-03 | Phép đo, đơn vị, nguồn và aggregation key được chốt cho từng rule | Hợp đồng summary và mapping field |
-| EXP-DET-04 | Ngưỡng, cửa sổ, dấu so sánh, độ nhạy và ngoại lệ có revision | Rule registry và ca biên |
-| EXP-DET-05 | Giao nhận trùng, các giai đoạn và progress không bị cộng sai | Thử retry, delta và tổng lũy kế |
-| EXP-DET-06 | Dữ liệu muộn, replay, clock bất thường và thiếu telemetry có hành vi rõ | Fixture event time và chất lượng nguồn |
-| EXP-DET-07 | Baseline thiếu hoặc không đáng tin không tự trở thành kết luận không bất thường | Ca cold start và thay đổi nhóm |
-| EXP-DET-08 | Ngoại lệ khớp chủ thể, phạm vi, đích, thời gian và ngân sách đã chốt | Thử ngoại lệ hết hạn hoặc sai điều kiện |
-| EXP-DET-09 | Event, state và alert không chứa payload export, credential hoặc link cấp quyền | Canary và kiểm tra các sink |
-| EXP-DET-10 | Rule matched tạo alert có bằng chứng, chất lượng dữ liệu và chủ sở hữu; notification có trạng thái giao nhận | Thử nội dung, routing và lỗi kênh gửi |
-| EXP-DET-11 | Tìm kiếm, điều tra và export bằng chứng đúng tenant và vai trò | Ma trận quyền và ca truy cập chéo |
-| EXP-DET-12 | Phản ứng tự động, nếu có, là policy riêng có điều kiện và khả năng kiểm chứng | Ca phản ứng đúng, sai và phục hồi |
-| EXP-DET-13 | Khoảng trống telemetry, backlog và rule lỗi có tín hiệu vận hành | Fault injection và hồ sơ quan sát |
-| EXP-DET-14 | Nghiệm thu gắn với build, rule revision, catalog dữ liệu, inventory và giới hạn bao phủ | Hồ sơ kết quả và phần còn thiếu |
+| EXP-DET-01 | Inventory of export paths, serving layers, and owners is defined | Inventory and data-flow diagrams |
+| EXP-DET-02 | Events distinguish request, artifact, capability, and delivery with partial or unknown outcomes | State machine, schema, and fixtures |
+| EXP-DET-03 | Metrics, units, sources, and aggregation keys are locked per rule | Summary contract and field mappings |
+| EXP-DET-04 | Thresholds, windows, comparison operators, sensitivity, and exceptions are revisioned | Rule registry and boundary cases |
+| EXP-DET-05 | Duplicate deliveries, multiple stages, and cumulative progress are not mis-summed | Retry, delta, and cumulative tests |
+| EXP-DET-06 | Late data, replay, anomalous clocks, and missing telemetry have explicit behaviors | Event-time fixtures and source quality |
+| EXP-DET-07 | Missing or untrustworthy baselines do not become non-anomalous conclusions | Cold-start and cohort-change cases |
+| EXP-DET-08 | Exceptions match exact principal, scope, destination, timeframe, and budget | Expired or mismatched exception tests |
+| EXP-DET-09 | Events, state, and alerts omit export payloads, credentials, or capability-granting links | Canaries and sink inspections |
+| EXP-DET-10 | Rule matches generate alerts with evidence, data quality, and owners; notifications track delivery state | Payload, routing, and channel failure tests |
+| EXP-DET-11 | Search, investigation, and evidence exports match tenant and role permissions | Permission matrix and cross-tenant tests |
+| EXP-DET-12 | Automated reactions, if any, use separate conditional policies with verifiability | True/false reaction and recovery tests |
+| EXP-DET-13 | Telemetry gaps, backlogs, and failing rules emit operational signals | Fault injection and observability records |
+| EXP-DET-14 | Acceptance ties to builds, rule revisions, data catalogs, inventories, and coverage limits | Outcome records and remaining gaps |
 
-### 12.1. Đặc tả sâu hơn cho một rule volume
+### 12.1. Detailed specification for a volume rule
 
 ```text
-Mục đích:
-  Phát hiện subject tạo lượng artifact lớn trong một tenant và nhóm dữ liệu.
+Purpose:
+  Detect a subject generating large artifact volumes in one tenant and data group.
 
-Nguồn:
-  Event materialized từ producer tin cậy, không dùng row count do client khai.
+Source:
+  Materialized events from trusted producers; exclude client-asserted row counts.
 
-Tổng hợp:
-  Cửa sổ và aggregation key theo revision rule.
-  Loại giao nhận trùng và chỉ tính đúng giai đoạn đã chọn.
+Aggregation:
+  Window and aggregation key per rule revision.
+  Deduplicate transport deliveries and count only the selected stage.
 
-Quyết định:
-  MATCHED khi phép đo tin cậy đạt ngưỡng inclusive.
-  NOT_MATCHED chỉ trong phạm vi dữ liệu đủ theo hợp đồng.
-  INSUFFICIENT_DATA khi chưa có căn cứ kết luận dưới ngưỡng.
+Decision:
+  MATCHED when trusted metrics meet inclusive thresholds.
+  NOT_MATCHED only within contract-complete data scope.
+  INSUFFICIENT_DATA when there is no basis to conclude below threshold.
 
 Alert:
-  Nêu rõ đây là artifact đã tạo, chưa khẳng định download hoàn tất.
-  Có ngưỡng, đơn vị, thời gian, chất lượng và reference điều tra an toàn.
+  Explicitly state artifacts were materialized; do not assert downloads finished.
+  Include thresholds, units, timestamps, quality, and safe investigation references.
 
-Nghiệm thu:
-  Ca biên, retry, dữ liệu muộn, thiếu nguồn và kênh gửi lỗi đều được kích hoạt.
+Acceptance:
+  Boundary cases, retries, late data, missing sources, and failing channels are exercised.
 ```
 
-Một rule phát hiện delivery cần hợp đồng riêng với phép đo từ tầng phục vụ. Không thay tên field rồi tái sử dụng mọi kết luận của rule materialized.
+A rule detecting delivery needs its own contract with serving-layer metrics. Never swap field names and reuse all conclusions from the materialized rule.
 
-## 13. Kiểm thử bằng sự kiện và artifact tổng hợp
+## 13. Testing with synthetic events and artifacts
 
-### 13.1. Ma trận kiểm thử minh họa
+### 13.1. Illustrative test matrix
 
-| Ca | Điều kiện kích hoạt | Điều kiện đạt |
+| Case | Trigger condition | Pass condition |
 |---|---|---|
-| TC-EXP-01 | Artifact đạt ngưỡng volume | Có alert đúng rule, nêu materialized, không khẳng định đã tải |
-| TC-EXP-02 | Volume dưới ngưỡng và nguồn đủ | Không khớp rule đó; không bị hiểu là mọi rủi ro khác đã loại trừ |
-| TC-EXP-03 | Các giá trị dưới, đúng và trên biên | Dấu so sánh và đơn vị đúng hợp đồng |
-| TC-EXP-04 | Nhiều export nhỏ cùng scope trong cửa sổ | Tổng hợp đúng, không chỉ kiểm tra từng file riêng |
-| TC-EXP-05 | Giao lại event, nhiều stage và progress lũy kế | Không cộng trùng hoặc cộng tổng lũy kế như delta |
-| TC-EXP-06 | Event muộn, đảo thứ tự và replay lịch sử | Cửa sổ, cập nhật và chế độ notification đúng policy |
-| TC-EXP-07 | Mất telemetry hoặc summary không đáng tin | Có trạng thái chất lượng, không kết luận an toàn giả |
-| TC-EXP-08 | Nhiều initiator dùng cùng worker | Không gộp nhầm mọi hoạt động thành một người hoặc tenant |
-| TC-EXP-09 | Job theo lịch có ngoại lệ, sau đó đổi đích hoặc vượt phạm vi | Ngoại lệ chỉ áp dụng khi đủ điều kiện |
-| TC-EXP-10 | Chỉ cấp link nhưng chưa có download | Không gán lượng artifact thành dữ liệu đã truyền |
-| TC-EXP-11 | Partial, range, resume hoặc timeout sau giao nhận | Phép đo giữ đúng nghĩa, không suy số hàng nhận từ tỷ lệ byte |
-| TC-EXP-12 | Export qua API hoặc đường ngoài UI trong inventory | Đường đó có tín hiệu và rule phù hợp, hoặc giới hạn được ghi rõ |
-| TC-EXP-13 | Canary trong payload, signed URL hoặc error upstream | Event và alert không phát hành dữ liệu bị cấm |
-| TC-EXP-14 | Vai trò sai hoặc tenant khác đọc alert và evidence | Không nhận dữ liệu ngoài phạm vi quyền |
-| TC-EXP-15 | Notification lỗi, retry và suppression | Có trạng thái giao nhận; tránh bản trùng nhưng không che diễn biến cần chuyển cấp |
-| TC-EXP-16 | Chủ thể mới, baseline đổi hoặc rule revision mới | Cold start và thay đổi policy có kết quả theo hợp đồng, không mặc định bình thường |
+| TC-EXP-01 | Artifacts hit volume threshold | Alert matches exact rule, states materialized, does not assert downloaded |
+| TC-EXP-02 | Volume below threshold with complete sources | Does not match that rule; not treated as ruling out all other risks |
+| TC-EXP-03 | Values below, at, and above boundary | Comparison operators and units match contract |
+| TC-EXP-04 | Multiple small exports in same scope within window | Summed accurately rather than checking each file individually |
+| TC-EXP-05 | Event redeliveries, multiple stages, and cumulative progress | No double-counting or summing cumulative totals as deltas |
+| TC-EXP-06 | Late events, out-of-order events, and historical replay | Windows, updates, and notification modes follow policy |
+| TC-EXP-07 | Lost telemetry or untrustworthy summary | Quality status set; no false safety conclusion |
+| TC-EXP-08 | Multiple initiators sharing one worker | Activity not wrongly merged into one person or tenant |
+| TC-EXP-09 | Scheduled job has exception, then changes destination or exceeds scope | Exception applies only when all conditions hold |
+| TC-EXP-10 | Link issued only without download | Artifact size not reported as data transferred |
+| TC-EXP-11 | Partial, range, resume, or post-delivery timeout | Metrics retain exact semantics; row counts not inferred from byte ratios |
+| TC-EXP-12 | Export via API or non-UI path in inventory | Path has appropriate signals and rules, or limits explicitly recorded |
+| TC-EXP-13 | Canaries in payloads, signed URLs, or upstream errors | Events and alerts do not leak prohibited data |
+| TC-EXP-14 | Wrong role or other tenant reads alerts and evidence | No data returned outside permission scope |
+| TC-EXP-15 | Notification failures, retries, and suppression | Delivery status tracked; duplicates avoided without hiding escalating developments |
+| TC-EXP-16 | New subject, changed baseline, or new rule revision | Cold start and policy changes follow contract rather than defaulting normal |
 
-### 13.2. Chứng minh đúng nhánh đã chạy
+### 13.2. Proving the right branch executed
 
-Nếu chỉ tạo một file thử mà không kích hoạt event producer hoặc pipeline, chưa kiểm chứng rule thực tế. Nếu notification không tới vì routing sai, việc thấy MATCHED trong bộ nhớ chưa chứng minh cảnh báo đã được giao.
+Creating a test file without triggering the event producer or pipeline does not verify the real rule. If notifications fail to arrive due to misrouting, observing `MATCHED` in memory does not prove alerts were delivered.
 
-Ca dedup phải giữ nguyên định danh của cùng sự kiện; ca hai export độc lập phải có định danh khác để tránh chứng minh một bộ lọc đã bỏ cả dữ liệu hợp lệ.
+Deduplication tests must preserve exact IDs for identical events; tests for two independent exports must use distinct IDs to ensure filters did not drop legitimate data too.
 
-Với ca missing telemetry, xác nhận nguồn thực sự không đủ theo hợp đồng. Với partial valid, cần biết phần đã quan sát không bị đếm sai thì mới gọi nó là cận dưới.
+For missing-telemetry tests, confirm the source truly lacked completeness per contract. For `partial valid`, verify observed parts were not miscounted before calling them a lower bound.
 
-### 13.3. Không cần dữ liệu thật để chứng minh rule
+### 13.3. Real data is unnecessary to prove rules
 
-Dùng tenant, chủ thể, artifact và destination tổng hợp. Không cần xuất hồ sơ thật hoặc đưa link production vào kênh alert để kiểm tra chống lộ.
+Use synthetic tenants, principals, artifacts, and destinations. There is no need to export real records or send live production links into alert channels to verify leak prevention.
 
-Fixture phải ghi rõ volume, stage, event time, delivery time và điều kiện ngoại lệ. Giá trị trong fixture chỉ phục vụ tính tái hiện, không tự trở thành ngưỡng vận hành.
+Fixtures must state volumes, stages, event times, delivery times, and exception conditions. Fixture values ensure reproducibility rather than becoming operational thresholds.
 
-## 14. Đo hiệu quả và vận hành detector
+## 14. Measuring effectiveness and operating detectors
 
-### 14.1. Độ trễ cần được tách thành các đoạn
+### 14.1. Latency must be segmented
 
-Xác định mốc bắt đầu đo: lúc hành vi xảy ra, lúc producer phát event, lúc detector có đủ bằng chứng hay lúc rule khớp. Độ trễ notification là một đoạn khác với độ trễ nguồn.
+Specify measurement start points: when behavior occurred, when producer emitted events, when detector held complete evidence, or when rule matched. Notification latency differs from source latency.
 
-Một cửa sổ dài không nhất thiết đòi chờ hết cửa sổ mới cảnh báo nếu cận dưới hợp lệ đã đạt ngưỡng. Ngược lại, không cam kết độ trễ từ hành vi nếu không kiểm soát được thời gian phát và giao telemetry.
+Long windows need not wait until window close to alert if a valid lower bound already hits threshold. Conversely, never promise behavior-to-alert latency without controlling telemetry emission and delivery times.
 
-Đặc tả giới hạn, điều kiện nguồn và cách đo theo dự án. Không dùng một con số “real time” thiếu mốc thời gian làm tiêu chí nghiệm thu.
+Specify limits, source conditions, and measurement methods per project. Do not use an unanchored "real time" figure as acceptance criteria.
 
-### 14.2. Chất lượng cảnh báo và bao phủ
+### 14.2. Alert quality and coverage
 
-Theo dõi các alert có ích, nhiễu do công việc hợp lệ, rule thường xuyên thiếu dữ liệu, đường export chưa có tín hiệu và incident được xác nhận nhưng rule không phát hiện.
+Track useful alerts, noise from legitimate jobs, rules frequently missing data, unmonitored export paths, and confirmed incidents missed by rules.
 
-Tỷ lệ false positive hoặc khả năng phát hiện chỉ có ý nghĩa khi biết tập đánh giá và chất lượng nhãn. Không suy một bộ replay nhỏ đại diện cho mọi hành vi tấn công hoặc mọi mùa hoạt động.
+False-positive rates or detection capability mean something only with known evaluation sets and label quality. Do not extrapolate a small replay set as representing all attacker behaviors or seasonal operations.
 
-Điều chỉnh rule cần revision, lý do và bộ thử hồi quy. Không chỉ tăng ngưỡng đến khi hết alert mà bỏ qua các kịch bản rủi ro cần phát hiện.
+Rule tuning requires revisions, rationale, and regression suites. Never simply raise thresholds until alerts vanish while ignoring risk scenarios requiring detection.
 
-### 14.3. Quan sát pipeline mà không tăng rủi ro dữ liệu
+### 14.3. Observing pipelines without increasing data risk
 
-Metric có thể dùng rule ID, nhóm lỗi, mức ưu tiên hoặc trạng thái giao nhận với tập giá trị được quản lý. Không dùng token, artifact URL, subject ID hoặc event ID làm label cho mỗi chuỗi thời gian.
+Metrics can use rule IDs, error groups, priorities, or delivery statuses over controlled label sets. Never use tokens, artifact URLs, subject IDs, or event IDs as per-time-series labels.
 
-Kiểm soát retention cho event, state cửa sổ, alert và bản export điều tra. Retry hoặc restore không nên vô tình biến lịch sử thành dữ liệu giữ vô hạn hoặc cảnh báo mới.
+Control retention for events, window states, alerts, and investigative exports. Retries or restores must not inadvertently turn history into indefinitely retained data or fresh alerts.
 
-Các thay đổi về route, catalog, exporter, CDN, chính sách quyền và công việc theo lịch có thể thay giả định của rule. Xem xét lại inventory và bằng chứng liên quan khi những thay đổi đó xảy ra.
+Changes to routes, catalogs, exporters, CDNs, privilege policies, and scheduled jobs can invalidate rule assumptions. Re-examine inventories and related evidence whenever those changes occur.
 
-## 15. Truy vết rủi ro tới bằng chứng nghiệm thu
+## 15. Tracing risks to acceptance evidence
 
-Một chuỗi minh họa:
+An illustrative chain:
 
 ```text
-Rủi ro:
-  Một subject lấy dữ liệu qua nhiều export nhỏ để không vượt giới hạn từng file.
+Risk:
+  A subject extracts data via multiple small exports to stay under per-file limits.
     -> EXP-DET-01, EXP-DET-03, EXP-DET-04, EXP-DET-05
-    -> telemetry cùng scope và cửa sổ tổng hợp đúng nghĩa
+    -> telemetry with consistent scope and accurate aggregation window
     -> TC-EXP-03, TC-EXP-04, TC-EXP-05, TC-EXP-08
-    -> event logic, summary, rule decision và alert được giao
-    -> kết luận theo inventory, rule revision và fixture đã kiểm tra
+    -> logical events, summaries, rule decisions, and delivered alerts
+    -> conclusion tied to tested inventory, rule revision, and fixtures
 ```
 
-Hồ sơ nghiệm thu cần ghi build, nguồn telemetry, schema, rule revision, catalog dữ liệu, phạm vi tenant, fixture, kết quả và giới hạn quan sát.
+Acceptance records must document build, telemetry sources, schemas, rule revisions, data catalogs, tenant scope, fixtures, results, and observation limits.
 
-Một tiêu chí đo được có thể là:
+A measurable criterion might be:
 
-> Trên các đường export và rule đã liệt kê, mọi ca bắt buộc được kích hoạt đúng nhánh; phép đo và cửa sổ đúng hợp đồng; các tình huống rủi ro được chỉ định tạo alert có reference điều tra an toàn; dữ liệu thiếu không bị báo là bình thường; notification và quyền đọc đạt policy. Phần chưa có bằng chứng được ghi riêng, không tính là PASS.
+> Across listed export paths and rules, all mandatory cases execute the right branches; metrics and windows follow contracts; designated risk scenarios emit alerts with safe investigation references; missing data is not reported as normal; notifications and read permissions satisfy policy. Unverified items are recorded separately and do not count as PASS.
 
-Điều này không khẳng định mọi export bất thường đều là rò rỉ hoặc mọi hành vi lấy dữ liệu đều đã được phát hiện. Giới hạn của kết luận phải đi cùng inventory, ngữ nghĩa tín hiệu và mô hình rủi ro.
+This does not assert every anomalous export is a leak or every extraction behavior is detected. Scope limits of conclusions must accompany inventories, signal semantics, and risk models.
 
-## 16. Thực hành đặc tả cho nền tảng chăm sóc khách hàng
+## 16. Specification practice for a customer support platform
 
-Một nền tảng có export CSV, API phân trang và job đồng bộ theo lịch. Nhân sự hỗ trợ có thể tạo báo cáo theo tenant; worker dùng chung một service account. File được lưu ở object storage và người dùng tải bằng link có thời hạn. Hiện tại hệ thống chỉ cảnh báo khi một request export khai báo hơn một ngưỡng row count do client gửi.
+A platform has CSV exports, paginated APIs, and scheduled sync jobs. Support staff can generate reports per tenant; workers share one service account. Files are stored in object storage, and users download via time-limited links. Currently, the system alerts only when an export request declares more than a client-supplied row-count threshold.
 
-Hãy xây dựng một đặc tả gồm:
+Create a specification containing:
 
-1. Inventory các đường lấy dữ liệu và tầng có thể quan sát từng đường.
-2. State machine phân biệt request, materialized, link issued và delivery.
-3. Nguồn tin cậy cho row count, kích thước artifact và số liệu truyền.
-4. Aggregation key phân biệt initiator, executor, tenant và nhóm dữ liệu.
-5. Rule volume, tần suất hoặc độ nhạy cùng cửa sổ và dấu so sánh rõ ràng.
-6. Policy cho baseline thiếu, event muộn, retry, replay và telemetry không đủ.
-7. Ngoại lệ có hạn cho job theo lịch, ràng buộc phạm vi và destination.
-8. Alert không chứa dữ liệu xuất, token hoặc signed URL, có chủ sở hữu và runbook.
-9. Ma trận thử nhiều export nhỏ, link chưa dùng, partial download và notification lỗi.
-10. Tiêu chí nghiệm thu liên kết rủi ro, kiến trúc, rule revision và bằng chứng.
+1. An inventory of data-retrieval paths and observable layers per path.
+2. A state machine distinguishing requests, materialization, link issuance, and delivery.
+3. Trusted sources for row counts, artifact sizes, and transfer metrics.
+4. Aggregation keys separating initiator, executor, tenant, and data groups.
+5. Volume, frequency, or sensitivity rules with explicit windows and comparison operators.
+6. Policies for missing baselines, late events, retries, replays, and insufficient telemetry.
+7. Time-limited exceptions for scheduled jobs, constraining scope and destination.
+8. Alerts omitting exported data, tokens, or signed URLs, with owners and runbooks.
+9. Test matrices for multiple small exports, unused links, partial downloads, and failed notifications.
+10. Acceptance criteria linking risks, architecture, rule revisions, and evidence.
 
-Hồ sơ hoàn thành cần cho người khác hiểu chính xác detector đã thấy điều gì, chưa biết điều gì, vì sao cần cảnh báo và người có quyền sẽ kiểm chứng tiếp ở đâu mà không làm dữ liệu nhạy cảm lan rộng qua hệ thống giám sát.
+A finished dossier must let others see exactly what the detector observed, what it still does not know, why alerts fire, and where authorized responders should verify next without spreading sensitive data through the monitoring system.

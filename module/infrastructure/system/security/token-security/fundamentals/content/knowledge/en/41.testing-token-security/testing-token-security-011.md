@@ -1,96 +1,96 @@
-# Test malformed claim
+# Testing Malformed Claims
 
-Một access token có thể được ký đúng nhưng vẫn chứa claim sai kiểu, thiếu trường bắt buộc, giá trị không hợp lệ hoặc mâu thuẫn với chính sách của API. Ví dụ `exp` là chuỗi thay vì NumericDate, `aud` trỏ tới service khác, `scope` là mảng không đúng profile, hoặc claim tenant không khớp với tài nguyên. Nếu resource server chỉ kiểm tra chữ ký rồi tin mọi claim, token có thể được chấp nhận sai mục đích.
+An access token can be validly signed yet still contain claims of the wrong type, missing required fields, invalid values, or values contradicting the API's policy. For example, `exp` is a string instead of a NumericDate, `aud` points to another service, `scope` is an array violating the profile, or a tenant claim does not match the resource. If a resource server checks only the signature and then trusts every claim, a token can be accepted for the wrong purpose.
 
-Bài **Test malformed claim** thuộc chương **Testing token security** của mô-đun **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung gắn với mô hình tin cậy và vòng đời token: phân biệt JWT, opaque token, access token, refresh token; hiểu cách phát hành và xác minh claims, scope, audience, lưu trữ, thu hồi và phòng chống token bị đánh cắp hoặc phát lại trong OAuth 2.0/OIDC.
+The **Testing malformed claims** lesson belongs to the **Testing token security** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Its content ties into the token trust model and lifecycle: distinguishing JWTs, opaque tokens, access tokens, and refresh tokens; understanding how claims, scopes, and audiences are issued and verified; storage, revocation, and preventing token theft or replay in OAuth 2.0/OIDC.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt token sai cấu trúc, token sai chữ ký và token có claim sai ngữ nghĩa.
-- Tạo bộ test âm tính cho registered claims và custom claims.
-- Kiểm tra kiểu dữ liệu, trường bắt buộc, giới hạn thời gian, audience, scope và tenant binding.
-- Kiểm thử JWT bằng chữ ký hợp lệ để cô lập lỗi claim khỏi lỗi chữ ký.
-- Kiểm tra phản hồi introspection của opaque token và cách resource server xử lý dữ liệu thiếu/sai kiểu.
-- Phân biệt lỗi xác thực token (thường là 401) với token hợp lệ nhưng thiếu quyền (thường là 403).
-- Bảo đảm parser, cache và middleware không biến claim lỗi thành quyền mặc định.
+- Distinguish structurally malformed tokens, invalid-signature tokens, and semantically invalid claims.
+- Build negative test suites for registered claims and custom claims.
+- Test data types, required fields, timestamp bounds, audience, scope, and tenant bindings.
+- Test JWTs using valid signatures to isolate claim failures from signature failures.
+- Test opaque token introspection responses and how the resource server handles missing or wrongly typed data.
+- Distinguish token authentication failures (typically 401) from valid tokens lacking permissions (typically 403).
+- Ensure parsers, caches, and middleware never turn malformed claims into default privileges.
 
-## 1. “Malformed claim” là gì?
+## 1. What Is a "Malformed Claim"?
 
-**Claim** là một thành phần dữ liệu trong payload JWT, hoặc thuộc tính do Authorization Server (AS) cung cấp khi introspection một opaque token. Claim có thể là registered claim như `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, hoặc custom claim như `tenant_id`, `roles`, `client_id`, `cnf`.
+A **claim** is a data element inside a JWT payload, or an attribute supplied by the Authorization Server (AS) when introspecting an opaque token. Claims can be registered claims like `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, or custom claims like `tenant_id`, `roles`, `client_id`, `cnf`.
 
-Một claim bị xem là malformed khi không đáp ứng cú pháp, kiểu dữ liệu, điều kiện giá trị hoặc hợp đồng bảo mật mà token profile/resource server yêu cầu.
+A claim is considered malformed when it fails to satisfy the syntax, data type, value constraints, or security contract required by the token profile/resource server.
 
-| Nhóm lỗi | Ví dụ | Vì sao phải từ chối? |
+| Error Category | Example | Why Must It Be Rejected? |
 |---|---|---|
-| **Thiếu claim bắt buộc** | Không có `iss` hoặc `exp` trong profile yêu cầu | Không đủ dữ liệu để xác định nguồn hoặc thời hạn |
-| **Sai kiểu dữ liệu** | `exp: "1795509000"` thay vì JSON number | Validator có thể hiểu sai hoặc bỏ qua kiểm tra thời gian |
-| **Sai hình dạng** | `aud: {"api":"orders"}` thay vì string/array string | Không thể xác định recipient theo profile |
-| **Giá trị không hợp lệ** | `iss: ""`, `aud: []`, `scope: "   "` | Không biểu đạt được trust context hoặc quyền hợp lệ |
-| **Ngoài giới hạn** | `exp` quá xa trong tương lai, `scope` quá dài | Có thể phá policy hoặc gây DoS |
-| **Sai ngữ nghĩa** | `aud` không chứa API hiện tại | Token không dành cho resource server |
-| **Mâu thuẫn giữa claims** | `tenant_id=tenant-a` nhưng resource thuộc tenant-b | Có nguy cơ cross-tenant access |
-| **Dữ liệu mơ hồ** | JSON có key `aud` lặp lại | Parser khác nhau có thể chọn giá trị khác nhau |
-| **Claim bị giả mạo** | Client gửi `X-Role: admin` rồi middleware dùng làm claim | Dữ liệu không đến từ issuer tin cậy |
+| **Missing required claim** | No `iss` or `exp` in a profile requiring them | Insufficient data to determine origin or lifetime |
+| **Wrong data type** | `exp: "1795509000"` instead of a JSON number | Validator might misinterpret or skip time validation |
+| **Wrong shape** | `aud: {"api":"orders"}` instead of string/array of strings | Cannot identify recipient per profile |
+| **Invalid value** | `iss: ""`, `aud: []`, `scope: "   "` | Cannot express a valid trust context or permission |
+| **Out of bounds** | `exp` too far in the future, `scope` excessively long | May break policy or cause DoS |
+| **Semantically wrong** | `aud` does not contain the current API | Token was not intended for this resource server |
+| **Conflicting claims** | `tenant_id=tenant-a` yet resource belongs to tenant-b | Risk of cross-tenant access |
+| **Ambiguous data** | JSON has duplicate `aud` keys | Different parsers may pick different values |
+| **Spoofed claim** | Client sends `X-Role: admin` and middleware treats it as a claim | Data did not originate from a trusted issuer |
 
-Không phải mọi claim không được API sử dụng đều là malformed. Một JWT có thể chứa custom claim lạ mà profile cho phép. Cần phân biệt **claim không biết/không dùng** với **claim bắt buộc nhưng sai hoặc vi phạm policy**. Với dữ liệu ảnh hưởng xác thực và phân quyền, không được tự đặt giá trị mặc định có lợi khi claim thiếu hoặc sai kiểu.
+Not every claim unused by the API is malformed. A JWT may carry unknown custom claims allowed by the profile. Distinguish **unknown/unused claims** from **required claims that are invalid or violate policy**. For data affecting authentication and authorization, never assign favorable default values when a claim is missing or wrongly typed.
 
-## 2. Tách ba lớp kiểm tra token
+## 2. Separating Three Token Verification Layers
 
-Một bộ test tốt phải phân biệt lỗi cấu trúc, lỗi mật mã và lỗi claim:
+A strong test suite distinguishes structural errors, cryptographic errors, and claim errors:
 
-1. **Token/serialization:** header hoặc payload không phải Base64URL hợp lệ, số phần không đúng, JSON hỏng, payload không phải object JSON hoặc chữ ký thiếu.
-2. **Cryptographic validation:** chữ ký sai, khóa không tin cậy, thuật toán ngoài allowlist, `kid` không thuộc JWKS của issuer hoặc token bị sửa sau khi ký.
-3. **Claims and authorization:** token có chữ ký hợp lệ nhưng `iss`, `aud`, `exp`, `nbf`, `scope`, `sub`, `client_id`, tenant hoặc claim nghiệp vụ không đáp ứng profile/policy.
+1. **Token/serialization:** header or payload is not valid Base64URL, wrong segment count, broken JSON, payload is not a JSON object, or signature is missing.
+2. **Cryptographic validation:** wrong signature, untrusted key, disallowed algorithm, `kid` absent from issuer's JWKS, or token modified after signing.
+3. **Claims and authorization:** token has a valid signature, yet `iss`, `aud`, `exp`, `nbf`, `scope`, `sub`, `client_id`, tenant, or business claims fail profile/policy checks.
 
-Ví dụ cần phân biệt:
+Cases to distinguish:
 
-| Fixture | Chữ ký | Claim | Mục tiêu kiểm thử |
+| Fixture | Signature | Claim | Test Objective |
 |---|---|---|---|
-| JWT bị sửa một byte sau khi ký | Sai | Có thể vẫn đúng cú pháp | Kiểm tra chữ ký |
-| JWT ký bằng test key tin cậy, `aud=other-api` | Đúng | Sai audience | Kiểm tra audience validator |
-| JWT ký đúng, `exp` là string | Đúng | Sai kiểu NumericDate | Kiểm tra strict claim parser |
-| Payload không phải JSON nhưng JWS signature đúng với payload bytes | Đúng | Không parse được | Kiểm tra parser/serialization |
-| JWT đúng claims và chữ ký nhưng thiếu `orders:write` | Đúng | Token hợp lệ, quyền thiếu | Kiểm tra authorization (403) |
+| JWT altered by one byte after signing | Invalid | May still be syntactically valid | Test signature verification |
+| JWT signed with trusted test key, `aud=other-api` | Valid | Wrong audience | Test audience validator |
+| Validly signed JWT, `exp` is a string | Valid | Wrong NumericDate type | Test strict claim parser |
+| Payload is not JSON, yet JWS signature matches payload bytes | Valid | Cannot parse | Test parser/serialization |
+| JWT with valid claims and signature, missing `orders:write` | Valid | Token valid, permission missing | Test authorization (403) |
 
-**Để test malformed claim, hãy tạo token bằng test key được validator tin cậy và ký payload có claim sai.** Nếu chỉ sửa payload sau khi ký, chữ ký sẽ hỏng; test đó chỉ chứng minh signature validation, chưa chứng minh claim validator từ chối dữ liệu sai.
+**To test malformed claims, create the token with a test key trusted by the validator and sign a payload containing the bad claim.** Modifying the payload after signing breaks the signature; such a test only proves signature validation, not that the claim validator rejects invalid data.
 
-Với test claim parser độc lập, có thể đưa trực tiếp object claims vào validator unit test. Nhưng cần thêm integration test đi qua decoder thật để chứng minh token có chữ ký hợp lệ nhưng claim sai vẫn bị chặn.
+For isolated claim parser tests, you can pass claim maps/objects directly to validator unit tests. However, add integration tests running through the real decoder to prove validly signed tokens with bad claims are still blocked.
 
-## 3. Các claim cần kiểm thử
+## 3. Claims to Test
 
-Kiểu và tính bắt buộc phụ thuộc token profile, chẳng hạn JWT access token theo RFC 9068, hợp đồng AS và policy API. Bảng dưới mô tả các kiểm tra thường cần cho resource server.
+Types and mandatory presence depend on the token profile, such as RFC 9068 JWT access tokens, AS contracts, and API policies. The table below outlines checks commonly needed by resource servers.
 
-| Claim | Kiểu/điều kiện thường dùng | Test malformed tiêu biểu |
+| Claim | Typical Type/Condition | Typical Malformed Tests |
 |---|---|---|
-| `iss` | String, khớp chính xác issuer tin cậy | Thiếu, null, number, empty, issuer gần giống |
-| `sub` | String theo profile, định danh chủ thể | Thiếu nếu profile bắt buộc, null, object, empty |
-| `aud` | String hoặc array các string theo JWT; phải chứa audience API | Number, object, array rỗng, phần tử không phải string, sai API |
-| `exp` | NumericDate dạng JSON number; thời điểm hết hạn | String, boolean, null, object, NaN/Infinity không hợp lệ, quá hạn |
-| `nbf` | NumericDate nếu có; không dùng trước mốc này | String, object, tương lai quá xa |
-| `iat` | NumericDate theo profile; thời điểm phát hành | String, boolean, tương lai bất hợp lý |
-| `jti` | String định danh token khi profile/policy yêu cầu | Object, array, empty hoặc trùng trong cơ chế chống replay |
-| `client_id` | String theo access-token profile/hợp đồng AS | Thiếu, number, empty, client không được phép |
-| `scope` | Thường là string gồm các scope phân tách bằng khoảng trắng theo profile | Array/object, chuỗi quá dài, phần tử sai cú pháp, whitespace bất thường |
-| `tenant_id` | Custom claim; thường là string canonical theo hợp đồng | Thiếu, null, array, tenant không được phép hoặc mismatch |
-| `cnf` | Object theo sender-constrained token profile | Sai cấu trúc key/certificate thumbprint, thiếu thành phần bắt buộc |
+| `iss` | String, matches trusted issuer exactly | Missing, null, number, empty, lookalike issuer |
+| `sub` | String per profile identifying the subject | Missing if profile requires it, null, object, empty |
+| `aud` | String or array of strings per JWT; must contain API audience | Number, object, empty array, non-string element, wrong API |
+| `exp` | NumericDate as JSON number; expiration time | String, boolean, null, object, invalid NaN/Infinity, expired |
+| `nbf` | NumericDate if present; do not use before this time | String, object, too far in the future |
+| `iat` | NumericDate per profile; issuance timestamp | String, boolean, unreasonably in the future |
+| `jti` | Token identifier string when required by profile/policy | Object, array, empty, or duplicate in anti-replay checks |
+| `client_id` | String per access-token profile/AS contract | Missing, number, empty, disallowed client |
+| `scope` | Typically space-delimited scope string per profile | Array/object, overly long string, malformed elements, abnormal whitespace |
+| `tenant_id` | Custom claim; typically canonical string per contract | Missing, null, array, disallowed tenant or mismatch |
+| `cnf` | Object per sender-constrained token profile | Malformed key/certificate thumbprint structure, missing required fields |
 
-Không nên áp dụng máy móc mọi cột “thường dùng” cho mọi loại token. Ví dụ ID token OIDC và access token có profile, audience và mục đích khác nhau. Resource server phải xác định rõ **chỉ nhận access token phù hợp**, không nhận ID token chỉ vì nó là JWT có chữ ký hợp lệ.
+Do not mechanically apply every "typical" column to all token types. For instance, OIDC ID tokens and access tokens have different profiles, audiences, and purposes. A resource server must explicitly **accept only matching access tokens**, rejecting ID tokens even when they are validly signed JWTs.
 
 ### 3.1. Issuer
 
-Issuer phải thuộc danh sách trust configuration của resource server. Các test nên bao gồm:
+The issuer must belong to the resource server's trust configuration. Tests should include:
 
-- Claim bị thiếu, null, number, array hoặc chuỗi rỗng.
-- Issuer đúng và issuer khác.
-- Chuỗi gần giống nhưng khác host, scheme, port, path hoặc dấu slash cuối.
-- Issuer có Unicode/confusable hoặc encoding bất thường nếu hệ thống có nguy cơ canonicalization khác nhau.
-- Token từ issuer A nhưng validator vô tình dùng JWKS của issuer B.
+- Missing, null, number, array, or empty-string claim.
+- Matching issuer and different issuer.
+- Lookalike strings differing in host, scheme, port, path, or trailing slash.
+- Issuers with Unicode/confusables or abnormal encoding if canonicalization discrepancies are a risk.
+- Token from issuer A where the validator mistakenly uses issuer B's JWKS.
 
-So sánh issuer theo quy tắc của token profile/hệ thống; không tự lower-case, bỏ path hoặc chuẩn hóa URL tùy tiện để “làm cho khớp”. Không tải khóa từ URL tùy ý do token cung cấp.
+Compare issuers according to the token profile/system rules; never arbitrarily lower-case, strip paths, or normalize URLs to "make them match". Never fetch keys from arbitrary token-supplied URLs.
 
 ### 3.2. Audience
 
-Audience có thể là một string hoặc danh sách string theo JWT. API phải xác minh audience của chính nó bằng phép so khớp phần tử chính xác:
+Audience can be a string or a list of strings under JWT. The API must verify its own audience via exact element matching:
 
 ```json
 {
@@ -98,7 +98,7 @@ Audience có thể là một string hoặc danh sách string theo JWT. API phả
 }
 ```
 
-Nếu request đến `orders-api`, token trên có thể đạt audience check nếu các kiểm tra khác đều hợp lệ. Các test âm tính:
+If a request targets `orders-api`, this token can pass the audience check if all other checks succeed. Negative tests:
 
 ```text
 {"aud": "other-api"}
@@ -109,19 +109,19 @@ Nếu request đến `orders-api`, token trên có thể đạt audience check n
 {"aud": null}
 ```
 
-Không kiểm tra bằng `contains("orders-api")` trên một chuỗi JSON chưa parse; `orders-api-evil` không phải `orders-api`. Không coi `aud` bị thiếu là audience mặc định của gateway.
+Never check using `contains("orders-api")` on an unparsed JSON string; `orders-api-evil` is not `orders-api`. Never treat a missing `aud` as a gateway default audience.
 
-### 3.3. Thời gian: exp, nbf, iat
+### 3.3. Time: exp, nbf, iat
 
-JWT NumericDate là số giây từ Unix epoch theo quy định JWT. Với profile yêu cầu các claim thời gian:
+JWT NumericDate is the number of seconds since the Unix epoch per the JWT specification. For profiles requiring time claims:
 
-- `exp` phải là kiểu số được parser/profile chấp nhận; từ chối string, boolean, null hoặc object.
-- `nbf` không được ở tương lai vượt giới hạn policy.
-- `iat` không nên vượt quá thời gian hiện tại ngoài clock skew cho phép; có thể kiểm tra tuổi tối đa của token.
-- Kiểm tra biên `now == exp`, `now == nbf`, token vừa hết hạn và sai lệch đồng hồ.
-- Giới hạn thời gian sống tối đa để tránh token có hiệu lực quá lâu do lỗi AS hoặc cấu hình.
+- `exp` must be a numeric type accepted by the parser/profile; reject strings, booleans, null, or objects.
+- `nbf` must not be in the future beyond policy bounds.
+- `iat` should not exceed current time past allowed clock skew; optionally enforce maximum token age.
+- Test boundaries `now == exp`, `now == nbf`, just-expired tokens, and clock skew.
+- Cap maximum lifetime to prevent overly long-lived tokens caused by AS or configuration bugs.
 
-Ví dụ test:
+Example tests:
 
 ```text
 {"exp": "1795509000"}
@@ -132,51 +132,51 @@ Ví dụ test:
 {"iat": 999999999999999999999999}
 ```
 
-Không tự ép chuỗi thành số để chấp nhận token nếu profile yêu cầu JSON number. Không cho `exp` thiếu biến token thành vô hạn. Leeway/clock skew phải nhỏ, được cấu hình rõ và áp dụng nhất quán; không dùng cache để kéo dài token quá hạn.
+Do not coerce strings into numbers to accept tokens if the profile mandates a JSON number. Do not let a missing `exp` make a token valid forever. Leeway/clock skew must be small, explicitly configured, and applied consistently; never use caches to extend expired tokens.
 
 ### 3.4. Scope
 
-Với JWT access token theo profile RFC 9068, `scope` thường được biểu diễn dưới dạng string. Test cần xác minh:
+With RFC 9068 JWT access tokens, `scope` is typically represented as a string. Tests must verify:
 
-- Kiểu dữ liệu đúng theo profile; nếu là string, parse thành tập scope theo delimiter quy định.
-- Không có scope rỗng hoặc scope chỉ gồm whitespace nếu policy yêu cầu scope.
-- So khớp phần tử chính xác, không dùng substring.
-- Không tự nâng quyền khi scope thiếu, null, array hoặc sai định dạng.
-- Scope được kiểm tra theo HTTP method + route/action; `orders:read` không cho phép `POST /orders`.
-- Scope không thay thế tenant, owner hoặc business authorization.
+- Data type matches profile; if a string, split into a scope set using the specified delimiter.
+- Reject empty scopes or whitespace-only scopes when policy requires scopes.
+- Exact element matching, never substring matching.
+- Never elevate privileges when scope is missing, null, an array, or malformed.
+- Scope is checked against HTTP method + route/action; `orders:read` must not allow `POST /orders`.
+- Scope does not replace tenant, owner, or business authorization.
 
-Ví dụ `orders:read-extra` không được tính là `orders:read`; `orders:read orders:write` có hai phần tử quyền riêng.
+For example, `orders:read-extra` must not count as `orders:read`; `orders:read orders:write` carries two distinct permission elements.
 
-### 3.5. Custom claims
+### 3.5. Custom Claims
 
-Custom claims cần schema và trust contract rõ ràng:
+Custom claims require an explicit schema and trust contract:
 
-| Claim | Kiểm tra gợi ý |
+| Claim | Suggested Checks |
 |---|---|
-| `tenant_id` | String canonical, tenant đang hoạt động, khớp tenant của resource |
-| `tenant_ids` | Array string theo schema, giới hạn số lượng, mọi tenant đều thuộc tập được cấp |
-| `roles` | Kiểu đúng theo profile, role được issuer tin cậy cấp, không lấy từ header |
-| `client_id` | String và đúng client được policy cho phép |
-| `act` | Cấu trúc actor đúng profile delegation, xác minh nguồn và quan hệ subject/actor |
-| `cnf` | Cấu trúc proof-of-possession đúng mTLS/DPoP profile |
+| `tenant_id` | Canonical string, active tenant, matches resource tenant |
+| `tenant_ids` | String array per schema, bounded length, every tenant belongs to granted set |
+| `roles` | Valid type per profile, roles granted by trusted issuer, never read from headers |
+| `client_id` | String matching policy-allowed client |
+| `act` | Actor structure per delegation profile, verified origin and subject/actor relationship |
+| `cnf` | Proof-of-possession structure per mTLS/DPoP profile |
 
-Không biến claim không tồn tại thành role mặc định `admin`, tenant mặc định từ header, hoặc scope mặc định có quyền ghi. Nếu custom claim không bắt buộc thì có thể bỏ qua; nếu bắt buộc để ra quyết định an ninh, thiếu/sai kiểu phải bị từ chối.
+Never turn a missing claim into a default `admin` role, a default tenant from headers, or default write scopes. If a custom claim is optional, it may be ignored; if required for a security decision, missing or wrongly typed values must be rejected.
 
-## 4. Kiểm thử JSON parser và claim ambiguity
+## 4. Testing JSON Parsers and Claim Ambiguity
 
-JWT payload thường là JSON. Ngoài kiểm tra schema, cần kiểm thử parser:
+JWT payloads are typically JSON. Beyond schema checks, test the parser:
 
-- JSON không hợp lệ: thiếu dấu ngoặc, dấu phẩy thừa, string không đóng, escape sai.
-- Payload là array, number, string hoặc `null` thay vì JSON object khi profile yêu cầu object.
-- Duplicate member name, ví dụ hai trường `aud` với giá trị khác nhau.
-- Nested object/array sai cấu trúc.
-- Number cực lớn, số âm hoặc giá trị gây overflow khi chuyển kiểu.
-- Unicode, ký tự null, ký tự điều khiển và tên claim tương tự nhưng khác ký tự.
-- Header/payload có encoding bất thường hoặc token vượt giới hạn kích thước.
+- Invalid JSON: missing braces, trailing commas, unclosed strings, bad escapes.
+- Payload is an array, number, string, or `null` instead of a JSON object when the profile requires an object.
+- Duplicate member names, e.g., two `aud` keys with different values.
+- Malformed nested objects/arrays.
+- Extremely large numbers, negative numbers, or values causing type-conversion overflow.
+- Unicode, null bytes, control characters, and visually similar claim names differing by character.
+- Abnormal header/payload encodings or tokens exceeding size limits.
 
-Với JSON member trùng tên, parser có thể có hành vi khác nhau nếu không được cấu hình chặt. Hãy đặt policy rõ (ưu tiên từ chối duplicate member) và kiểm thử decoder, gateway và backend không diễn giải token theo hai cách khác nhau. Không để một lớp lấy giá trị đầu tiên còn lớp khác lấy giá trị cuối cùng.
+With duplicate JSON member names, different parsers can behave differently unless strictly configured. Set a clear policy (prefer rejecting duplicate members) and test that decoders, gateways, and backends never interpret the same token in two different ways. Never let one layer pick the first value while another picks the last.
 
-Ví dụ payload malformed:
+Example malformed payloads:
 
 ```text
 {"iss":"https://id.example.com","aud":"orders-api",}
@@ -186,13 +186,13 @@ Ví dụ payload malformed:
 null
 ```
 
-Các payload này phải bị parser/validator từ chối trước khi claims được dùng để cấp quyền. Nếu test tạo JWS ký trên raw payload bytes, chữ ký vẫn có thể hợp lệ về mặt mật mã; điều đó không làm JSON malformed trở thành dữ liệu claim hợp lệ.
+These payloads must be rejected by the parser/validator before claims are used for authorization. If a test creates a JWS signed over raw payload bytes, the signature may still be cryptographically valid; that does not make malformed JSON valid claim data.
 
-## 5. Thiết kế test fixture đúng mục tiêu
+## 5. Designing Targeted Test Fixtures
 
-### 5.1. Một token hợp lệ làm baseline
+### 5.1. A Valid Baseline Token
 
-Tạo fixture chuẩn từ test AS/key pair:
+Create a standard fixture from a test AS/key pair:
 
 ```json
 {
@@ -207,11 +207,11 @@ Tạo fixture chuẩn từ test AS/key pair:
 }
 ```
 
-Đây là payload minh họa; fixture thực tế phải được ký bằng khóa test mà decoder tin cậy. Lưu private key test trong test resources, không dùng khóa production. Baseline phải đi qua toàn bộ decoder/validator và được chấp nhận trong test môi trường.
+This is an illustrative payload; actual fixtures must be signed with a test key trusted by the decoder. Keep test private keys in test resources and never use production keys. The baseline must pass the full decoder/validator chain and be accepted in the test environment.
 
-### 5.2. Biến đổi từng claim một
+### 5.2. Mutating One Claim at a Time
 
-Để xác định lỗi nào được bắt, thay đổi **một yếu tố mỗi test**:
+To pinpoint which bug is caught, change **one factor per test**:
 
 ```text
 validClaims -> sign(testKey) -> decoder -> validator -> endpoint
@@ -227,24 +227,24 @@ test_string_exp:
   expect token rejected
 ```
 
-Khi kiểm tra tương tác giữa nhiều claim, tạo thêm test tổ hợp có chủ đích. Nếu thay đồng thời issuer, audience và expiry trong một test, kết quả chỉ cho biết token bị từ chối, không cho biết validator nào bắt lỗi.
+When testing interactions across multiple claims, add deliberate combination tests. If you change issuer, audience, and expiry simultaneously in a single test, the outcome only shows rejection, not which validator caught the bug.
 
-### 5.3. Phân biệt unit test và integration test
+### 5.3. Distinguishing Unit Tests and Integration Tests
 
-| Loại test | Cách tạo input | Chứng minh điều gì? | Không chứng minh điều gì? |
+| Test Type | How Input Is Built | What It Proves | What It Does Not Prove |
 |---|---|---|---|
-| Claim validator unit test | Map/object claims trực tiếp | Logic schema, kiểu và policy claim | Decoder có xác minh chữ ký hay không |
-| Authorization unit test | Principal/authorities giả lập | Scope/action mapping, 403 khi thiếu quyền | JWT raw có malformed hay không |
-| Decoder integration test | JWT ký bằng test key, gọi decoder thật | Signature + parse + claim validator | Toàn bộ luồng HTTP/gateway |
-| API integration test | Gửi Bearer JWT qua endpoint thật | Hành vi 401/403 và không có side effect | Toàn bộ production topology |
-| Opaque introspection test | Mock/contract AS introspection response | Xử lý active, audience, scope, expiry và schema | JWT decoder |
-| End-to-end security test | AS test thật + API + cache | Luồng phát hành, thu hồi, audience, scope và tích hợp | Mọi lỗi có thể xảy ra trong production |
+| Claim validator unit test | Direct claims map/object | Schema, type, and claim policy logic | Whether the decoder verifies signatures |
+| Authorization unit test | Mocked principal/authorities | Scope/action mapping, 403 on missing permission | Whether raw JWTs can be malformed |
+| Decoder integration test | JWT signed with test key, real decoder invoked | Signature + parse + claim validators | Full HTTP/gateway flow |
+| API integration test | Bearer JWT sent to real endpoint | 401/403 behavior and absence of side effects | Full production topology |
+| Opaque introspection test | Mock/contract AS introspection response | Handling of active, audience, scope, expiry, and schema | JWT decoder |
+| End-to-end security test | Real test AS + API + cache | Issuance, revocation, audience, scope, and integration | Every failure possible in production |
 
-Nếu dùng Spring Security test helper như `jwt()` để tạo `JwtAuthenticationToken`, helper thường dựng principal đã xác thực ở tầng test; nó **không đi qua** chữ ký/JWT decoder thật. Dùng nó cho authorization rule và viết integration test riêng để kiểm tra malformed claims qua decoder.
+When using Spring Security test helpers like `jwt()` to build a `JwtAuthenticationToken`, the helper typically builds a pre-authenticated principal at the test layer; it **bypasses** real signature/JWT decoding. Use it for authorization rules and write separate integration tests for malformed claims through the real decoder.
 
-## 6. Test opaque token và introspection response
+## 6. Testing Opaque Tokens and Introspection Responses
 
-Opaque token không mang claims để resource server tự giải mã. API/gateway hỏi endpoint introspection của AS và nhận response. Vì vậy cần kiểm thử **cả token đầu vào lẫn schema response**:
+Opaque tokens do not carry claims for the resource server to decode locally. The API/gateway queries the AS introspection endpoint and receives a response. Therefore, test **both input tokens and response schemas**:
 
 ```json
 {
@@ -257,28 +257,28 @@ Opaque token không mang claims để resource server tự giải mã. API/gatew
 }
 ```
 
-Các test âm tính:
+Negative tests:
 
-| Response introspection | Kỳ vọng |
+| Introspection Response | Expectation |
 |---|---|
-| `active: false` | Từ chối token |
-| Thiếu `active` | Không tự coi là active |
-| `active: "true"` | Từ chối sai kiểu boolean |
-| `active: 1` | Từ chối nếu contract yêu cầu boolean |
-| `aud` sai kiểu/thiếu audience API | Từ chối |
-| `scope` sai kiểu hoặc thiếu scope cần thiết | Không cấp quyền |
-| `exp` string/null/đã quá hạn | Từ chối theo schema/lifetime |
-| `tenant_id` không khớp tài nguyên | Từ chối cross-tenant |
-| Response không phải JSON hoặc bị cắt | Từ chối, không cache kết quả hợp lệ |
-| AS timeout/5xx | Fail closed với request chưa có trạng thái tin cậy |
+| `active: false` | Reject token |
+| Missing `active` | Do not treat as active |
+| `active: "true"` | Reject wrong boolean type |
+| `active: 1` | Reject if contract requires boolean |
+| `aud` wrong type/missing API audience | Reject |
+| `scope` wrong type or missing required scope | Deny access |
+| `exp` string/null/already expired | Reject per schema/lifetime |
+| `tenant_id` mismatches resource | Reject cross-tenant |
+| Non-JSON or truncated response | Reject, do not cache as valid |
+| AS timeout/5xx | Fail closed for requests without trusted status |
 
-Introspection endpoint phải được gọi qua HTTPS và xác thực resource server theo cấu hình AS. Không chấp nhận response từ host do token hoặc client chỉ định. Không cache `active=true` nếu response malformed, thiếu claim thiết yếu hoặc AS có chỉ thị không cache. Cache hit không thay thế kiểm tra `exp`, audience, scope và quyền tài nguyên ở request hiện tại.
+The introspection endpoint must be called over HTTPS and authenticate the resource server per AS configuration. Never accept responses from hosts specified by the token or client. Never cache `active=true` when the response is malformed, missing essential claims, or the AS instructs not to cache. A cache hit does not replace validating `exp`, audience, scope, and resource permissions for the current request.
 
-## 7. Ví dụ test trong Java/Spring Security
+## 7. Test Examples in Java/Spring Security
 
-### 7.1. Authorization test cho scope
+### 7.1. Authorization Test for Scope
 
-Ví dụ Servlet endpoint `GET /orders` yêu cầu authority `SCOPE_orders:read`. Spring Security test có thể dựng JWT principal để kiểm tra policy:
+Suppose a Servlet endpoint `GET /orders` requires authority `SCOPE_orders:read`. Spring Security Test can construct a JWT principal to test policy:
 
 ```java
 @Test
@@ -292,11 +292,11 @@ void rejectsRequestWithoutReadScope() throws Exception {
 }
 ```
 
-Đoạn test này kiểm tra **authorization mapping** trong filter chain. Vì helper `jwt()` tạo authentication cho test, không dùng test này để tuyên bố decoder đã từ chối JWT có chữ ký sai hoặc `exp` sai kiểu.
+This test verifies **authorization mapping** in the filter chain. Because `jwt()` constructs an authentication for the test, never use this test to claim the decoder rejects bad-signature JWTs or string-typed `exp`.
 
-### 7.2. Integration test qua decoder thật
+### 7.2. Integration Test Through the Real Decoder
 
-Để kiểm tra malformed claim, hãy ký fixture bằng private key test tương ứng với public key/JWKS mà decoder test tin cậy:
+To test malformed claims, sign fixtures using a test private key matching the public key/JWKS trusted by the test decoder:
 
 ```java
 @Test
@@ -318,9 +318,9 @@ void rejectsSignedJwtWithStringExpiration() throws Exception {
 }
 ```
 
-`testJwtSigner` là helper giả định của test suite, phải tạo JWS có chữ ký hợp lệ với test key và giữ nguyên kiểu claim trong payload. Nhiều builder JWT có thể tự chuyển đổi hoặc từ chối giá trị sai kiểu; khi đó cần tạo raw payload fixture và ký đúng bytes để test parser/validator thực sự.
+`testJwtSigner` is a hypothetical test suite helper that must produce a valid JWS signature with the test key while preserving exact claim types in the payload. Many JWT builders automatically coerce or reject wrongly typed values; in that case, construct a raw payload fixture and sign those exact bytes to test the real parser/validator.
 
-Ví dụ test audience:
+Audience test example:
 
 ```java
 @Test
@@ -334,11 +334,11 @@ void rejectsSignedJwtForDifferentAudience() throws Exception {
 }
 ```
 
-Ví dụ trên cũng là pseudocode ở phần `validClaims()`/`with()`; API thực tế tùy test fixture builder. Điều quan trọng là JWT phải được ký bằng test key tin cậy, sau đó đi qua **decoder và audience validator thật**.
+The `validClaims()`/`with()` calls above are also pseudocode; actual APIs depend on your test fixture builder. What matters is signing the JWT with a trusted test key and passing it through the **real decoder and audience validator**.
 
-### 7.3. Kiểm tra không có side effect
+### 7.3. Verifying No Side Effects
 
-Với request tạo đơn hoặc charge, không chỉ assert status:
+For order-creation or charging requests, do not assert only status codes:
 
 ```java
 @Test
@@ -355,50 +355,50 @@ void malformedClaimMustNotCreateOrder() throws Exception {
 }
 ```
 
-Đây là test minh họa: repository/service mock phải được cấu hình trong test context. Với hành động tài chính hoặc thay đổi dữ liệu, cần xác minh không có message, transaction, event hoặc external call nào được phát ra khi token/claim không hợp lệ.
+This is an illustrative test: repository/service mocks must be configured in the test context. For financial or data-mutating actions, verify no messages, transactions, events, or external calls are emitted when tokens/claims are invalid.
 
-## 8. Test malformed claim theo ma trận
+## 8. Matrix-Based Malformed Claim Testing
 
-Một bộ test nên có baseline token hợp lệ, sau đó lần lượt thay đổi từng claim:
+A suite should start from a valid baseline token and mutate one claim at a time:
 
-| ID | Biến thể | Kỳ vọng tại API bảo vệ |
+| ID | Variant | Expectation at Protected API |
 |---|---|---|
-| C01 | Token chuẩn, issuer/audience/expiry/scope hợp lệ | 2xx nếu quyền tài nguyên đạt |
-| C02 | Thiếu `iss` | 401 |
-| C03 | `iss` là number hoặc empty | 401 |
-| C04 | `iss` là issuer không tin cậy | 401 |
-| C05 | Thiếu `aud` | 401 nếu profile yêu cầu |
-| C06 | `aud` là object/number/null | 401 |
-| C07 | `aud` không chứa API hiện tại | 401 |
-| C08 | `aud` có phần tử không phải string | 401 |
-| C09 | Thiếu `exp` trong profile bắt buộc | 401 |
-| C10 | `exp` là string/boolean/object | 401 |
-| C11 | `exp` đã qua hoặc sát biên theo leeway | 401 khi hết hạn |
-| C12 | `nbf` là string hoặc nằm quá xa trong tương lai | 401 |
-| C13 | `iat` sai kiểu hoặc vượt giới hạn tuổi token | 401 theo validator |
-| C14 | `sub` sai kiểu/empty khi profile yêu cầu | 401 |
-| C15 | `client_id` sai kiểu hoặc client bị cấm | 401/403 theo contract |
-| C16 | `scope` là array/object thay vì string theo profile | 401 |
-| C17 | Scope hợp lệ nhưng thiếu action cần thiết | 403 |
-| C18 | Scope có chuỗi gần giống, không có exact member | 403 |
-| C19 | `tenant_id` là array/null hoặc mismatch | 401/403 theo token contract, không trả dữ liệu |
-| C20 | JSON payload có duplicate claim name | Từ chối theo parser policy nghiêm ngặt |
-| C21 | Payload JSON malformed nhưng JWS bytes ký hợp lệ | 401 |
-| C22 | Chữ ký bị sửa sau khi ký | 401 |
-| C23 | `kid` không có trong JWKS tin cậy | 401; refresh JWKS có giới hạn nếu policy cho phép |
-| C24 | `typ` không phải access-token type theo profile | 401 |
-| C25 | Token đúng claim nhưng là ID token/refresh token | 401 |
-| C26 | Introspection `active` sai kiểu hoặc thiếu | 401 |
-| C27 | Introspection `active=true` nhưng thiếu audience/scope thiết yếu | Từ chối theo contract; không cấp quyền |
-| C28 | AS timeout hoặc response bị cắt | 401/503 theo API contract, không fail open |
+| C01 | Standard token, valid issuer/audience/expiry/scope | 2xx if resource permissions pass |
+| C02 | Missing `iss` | 401 |
+| C03 | `iss` is a number or empty | 401 |
+| C04 | `iss` is an untrusted issuer | 401 |
+| C05 | Missing `aud` | 401 if required by profile |
+| C06 | `aud` is object/number/null | 401 |
+| C07 | `aud` does not contain current API | 401 |
+| C08 | `aud` contains non-string element | 401 |
+| C09 | Missing `exp` in mandatory profile | 401 |
+| C10 | `exp` is string/boolean/object | 401 |
+| C11 | `exp` past or at boundary per leeway | 401 when expired |
+| C12 | `nbf` is string or too far in the future | 401 |
+| C13 | `iat` wrong type or exceeds max token age | 401 per validator |
+| C14 | `sub` wrong type/empty when profile requires it | 401 |
+| C15 | `client_id` wrong type or disallowed client | 401/403 per contract |
+| C16 | `scope` is array/object instead of string per profile | 401 |
+| C17 | Valid scope lacking required action | 403 |
+| C18 | Scope has lookalike string without exact member | 403 |
+| C19 | `tenant_id` is array/null or mismatches | 401/403 per token contract, return no data |
+| C20 | JSON payload has duplicate claim names | Reject per strict parser policy |
+| C21 | Malformed JSON payload with validly signed JWS bytes | 401 |
+| C22 | Signature modified after signing | 401 |
+| C23 | `kid` absent from trusted JWKS | 401; rate-limited JWKS refresh if policy permits |
+| C24 | `typ` not access-token type per profile | 401 |
+| C25 | Valid claims, yet token is ID token/refresh token | 401 |
+| C26 | Introspection `active` wrong type or missing | 401 |
+| C27 | Introspection `active=true` missing essential audience/scope | Reject per contract; grant no access |
+| C28 | AS timeout or truncated response | 401/503 per API contract, never fail open |
 
-Mã trạng thái cụ thể có thể khác theo API contract, nhưng phải giữ ranh giới: **token không được xác thực/không đáp ứng profile** không được xem là principal hợp lệ; **token hợp lệ nhưng thiếu quyền action** mới là trường hợp authorization từ chối. Không tiết lộ chi tiết nội bộ của claim nào sai cho client nếu điều đó làm lộ cấu trúc token hoặc policy.
+Exact status codes may vary by API contract, yet the boundary must hold: **tokens that fail authentication or violate profile** never establish a valid principal; **valid tokens lacking action permissions** are rejected at authorization. Do not reveal internal details of which claim failed to the client if doing so exposes token structure or policy.
 
-## 9. Kiểm thử parser, decoder và middleware trong điều kiện biên
+## 9. Testing Parsers, Decoders, and Middleware Under Boundary Conditions
 
-### 9.1. Duplicate claims và parser differential
+### 9.1. Duplicate Claims and Parser Differentials
 
-Một payload có:
+A payload containing:
 
 ```json
 {
@@ -407,57 +407,57 @@ Một payload có:
 }
 ```
 
-có thể được xử lý khác nhau bởi thư viện JSON khác nhau. Test cần xác định decoder từ chối duplicate member hoặc có chính sách nhất quán theo tiêu chuẩn/profile. Quan trọng là gateway và backend không được dùng hai cách parse khác nhau khiến gateway cho qua nhưng backend tin audience khác (hoặc ngược lại).
+can be handled differently by different JSON libraries. Tests must verify the decoder rejects duplicate members or enforces a consistent standard/profile policy. Crucially, the gateway and backend must never parse tokens differently such that the gateway lets a token through while the backend trusts a different audience (or vice versa).
 
-### 9.2. Kích thước và tài nguyên
+### 9.2. Size and Resource Limits
 
-Test các trường hợp:
+Test the following cases:
 
-- JWT header/payload vượt giới hạn kích thước được cấu hình.
-- Scope string hoặc mảng tenant quá dài.
-- JSON nesting quá sâu, array có quá nhiều phần tử.
-- NumericDate cực lớn, âm hoặc gây overflow.
-- Nhiều claim lạ/claim gần giống được thêm để gây tải parser.
-- Nhiều request cùng `kid` không tồn tại gây refresh JWKS liên tục.
+- JWT header/payload exceeding configured size limits.
+- Overly long scope strings or tenant arrays.
+- Deeply nested JSON or arrays with excessive elements.
+- Extremely large, negative, or overflowing NumericDate values.
+- Numerous unknown/lookalike claims added to strain the parser.
+- Repeated requests with nonexistent `kid` triggering continuous JWKS refreshes.
 
-Từ chối dữ liệu vượt giới hạn trước khi tiêu tốn tài nguyên không cần thiết. Không ghi toàn bộ payload vào log khi parser lỗi.
+Reject oversized inputs before wasting unnecessary resources. Never log full payloads on parser failures.
 
-### 9.3. Claim normalization
+### 9.3. Claim Normalization
 
-Không tự ý chuẩn hóa claim an ninh theo kiểu:
+Never arbitrarily normalize security claims such as:
 
-- Lowercase issuer hoặc tenant ID nếu hệ thống coi chúng phân biệt.
-- Trim scope rồi chấp nhận chuỗi rỗng hoặc delimiter lạ mà không theo profile.
-- Convert string `"true"` thành boolean `true`.
-- Convert string timestamp thành number.
-- Thay claim thiếu bằng giá trị từ header/query.
+- Lowercasing issuer or tenant IDs when the system treats them as case-sensitive.
+- Trimming scopes and accepting empty strings or non-standard delimiters outside the profile.
+- Converting string `"true"` to boolean `true`.
+- Converting string timestamps to numbers.
+- Filling missing claims from headers/query parameters.
 
-Nếu hợp đồng yêu cầu canonicalization, phải định nghĩa một lần và dùng thống nhất ở AS, gateway, resource server và cache. Test cả input đã canonical và input khác biệt về encoding/case/Unicode.
+If the contract requires canonicalization, define it once and apply it uniformly across AS, gateway, resource server, and caches. Test both canonicalized inputs and inputs differing in encoding, casing, or Unicode.
 
-### 9.4. Cache và thời điểm thu hồi
+### 9.4. Caching and Revocation Timing
 
-Khi validator đã từ chối claim malformed, không cache kết quả thành `ALLOW`. Với introspection, không cache response lỗi hoặc response thiếu trường thiết yếu. Với JWT, cache JWKS không thay thế kiểm tra claim theo từng request; cache validation result phải có key gắn với issuer, token fingerprint, audience/profile và expiry tuyệt đối.
+When a validator rejects a malformed claim, never cache the outcome as `ALLOW`. For introspection, never cache error responses or responses missing essential fields. For JWTs, JWKS caching does not replace per-request claim validation; cached validation results must key on issuer, token fingerprint, audience/profile, and absolute expiry.
 
-Test:
+Tests:
 
-- Token `exp` vừa qua nhưng JWKS cache còn hạn.
-- Token opaque bị thu hồi sau khi cache `active=true`.
-- Claim tenant/policy thay đổi nhưng cache key thiếu tenant/version.
-- Decoder validator config thay đổi nhưng cache cũ chưa invalidated.
-- Một token malformed được gửi lặp lại nhiều lần để đo parser/AS load và rate limit.
+- Token `exp` just passed while JWKS cache is still valid.
+- Opaque token revoked after `active=true` was cached.
+- Tenant/policy claims change while cache key lacks tenant/version.
+- Decoder validator configuration changes while stale cache entries remain un-invalidated.
+- Same malformed token sent repeatedly to measure parser/AS load and rate limiting.
 
-## 10. Quy trình xử lý lỗi và quan sát
+## 10. Error Handling and Observability Flow
 
-Khi claim malformed:
+When a claim is malformed:
 
-1. Dừng xác thực trước khi tạo principal đáng tin.
-2. Không gọi service nghiệp vụ, không phát event, không thực hiện side effect.
-3. Trả lỗi phù hợp, thường 401 cho token không hợp lệ; 403 cho token hợp lệ nhưng thiếu quyền.
-4. Ghi log có kiểm soát: route ID, issuer đã cấu hình, loại validator, mã lỗi nội bộ, correlation ID và kết quả; **không log bearer token hoặc toàn bộ claims nhạy cảm**.
-5. Theo dõi số lượng lỗi theo nhóm (wrong issuer, wrong audience, invalid time, malformed JSON, missing scope) mà không đưa token/subject nhạy cảm vào metric label.
-6. Cảnh báo khi tăng đột biến malformed token, unknown `kid`, invalid signature hoặc introspection failure; có thể là lỗi client, cấu hình sai hoặc hoạt động dò quét.
+1. Halt authentication before establishing a trusted principal.
+2. Do not invoke business services, publish events, or perform side effects.
+3. Return an appropriate error, typically 401 for invalid tokens; 403 for valid tokens lacking permissions.
+4. Log safely: route ID, configured issuer, validator type, internal reason code, correlation ID, and outcome; **never log bearer tokens or full sensitive claims**.
+5. Track error counts by category (wrong issuer, wrong audience, invalid time, malformed JSON, missing scope) without putting sensitive tokens/subjects into metric labels.
+6. Alert on spikes in malformed tokens, unknown `kid`, invalid signatures, or introspection failures; these may indicate client bugs, misconfigurations, or probing.
 
-Ví dụ log an toàn:
+Example safe log:
 
 ```json
 {
@@ -470,28 +470,28 @@ Ví dụ log an toàn:
 }
 ```
 
-Không ghi `Authorization`, token raw, refresh token, private key hoặc payload có PII. Nếu cần tương quan token, dùng fingerprint/HMAC nội bộ được quản lý như dữ liệu nhạy cảm và chỉ lưu khi thật sự cần.
+Never log `Authorization`, raw tokens, refresh tokens, private keys, or payloads containing PII. If token correlation is needed, use an internal fingerprint/HMAC managed like sensitive data and store it only when strictly necessary.
 
-## 11. Checklist cho test suite
+## 11. Test Suite Checklist
 
-- Có baseline token hợp lệ được ký bằng test key và được decoder tin cậy.
-- Có test tách biệt token serialization, chữ ký, claims và authorization.
-- Có negative test cho `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, `client_id`, `scope` và custom claims bắt buộc.
-- Có test sai kiểu dữ liệu, null, empty, thiếu trường, giá trị quá lớn, duplicate claim và JSON malformed.
-- Có test audience exact match, scope exact membership, tenant binding và resource ownership.
-- Có test phân biệt access token với ID token/refresh token.
-- Có integration test dùng chữ ký hợp lệ nhưng claim malformed; không chỉ dùng mock principal.
-- Có opaque token introspection contract test với `active`, expiry, audience, scope và response sai schema.
-- Có test 401/403 và xác minh không có side effect khi token không hợp lệ.
-- Có test cache, JWKS rotation, revocation, timeout, parser limits và multi-instance consistency.
-- Có redaction token trong log/trace/error và metric không chứa bí mật.
-- Có regression test cho mọi malformed claim từng được phát hiện trong production.
+- Maintain a valid baseline token signed with test keys and trusted by the decoder.
+- Separate tests for token serialization, signature, claims, and authorization.
+- Include negative tests for `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, `client_id`, `scope`, and required custom claims.
+- Test wrong data types, null, empty, missing fields, oversized values, duplicate claims, and malformed JSON.
+- Test exact audience matching, exact scope membership, tenant binding, and resource ownership.
+- Test distinguishing access tokens from ID tokens/refresh tokens.
+- Include integration tests with valid signatures and malformed claims rather than relying solely on mock principals.
+- Include opaque token introspection contract tests covering `active`, expiry, audience, scope, and malformed schemas.
+- Test 401/403 responses and confirm no side effects occur on invalid tokens.
+- Test caching, JWKS rotation, revocation, timeouts, parser limits, and multi-instance consistency.
+- Verify token redaction in logs/traces/errors and confirm metrics contain no secrets.
+- Add regression tests for every malformed claim ever observed in production.
 
-### Bài tập suy luận
+### Reasoning Exercise
 
-`orders-api` chỉ chấp nhận access token có issuer `https://id.example.test`, audience `orders-api`, `exp` là NumericDate còn hạn và scope `orders:read` khi gọi `GET /orders`.
+`orders-api` accepts only access tokens with issuer `https://id.example.test`, audience `orders-api`, an unexpired NumericDate `exp`, and scope `orders:read` when calling `GET /orders`.
 
-Token A được ký đúng bởi test key tin cậy nhưng có:
+Token A is validly signed with a trusted test key but contains:
 
 ```json
 {
@@ -503,17 +503,17 @@ Token A được ký đúng bởi test key tin cậy nhưng có:
 }
 ```
 
-**Kết quả:** token phải bị từ chối vì `exp` là string, không phải NumericDate theo profile. Chữ ký hợp lệ không sửa được lỗi kiểu claim.
+**Outcome:** the token must be rejected because `exp` is a string rather than a NumericDate per profile. A valid signature cannot fix a malformed claim type.
 
-Token B có `exp` đúng kiểu và còn hạn, nhưng `aud=["billing-api"]`. **Kết quả:** từ chối vì token không dành cho `orders-api`.
+Token B has a properly typed, unexpired `exp`, yet `aud=["billing-api"]`. **Outcome:** rejected because the token is not intended for `orders-api`.
 
-Token C có issuer, audience và thời hạn hợp lệ nhưng chỉ có `scope=orders:write`. **Kết quả:** token được xác thực nhưng request đọc thiếu quyền, thường trả 403; không được cấp `orders:read` theo mặc định.
+Token C has valid issuer, audience, and lifetime, yet carries only `scope=orders:write`. **Outcome:** the token authenticates, yet the read request lacks permission, typically returning 403; `orders:read` must never be granted implicitly.
 
-Token D có claim `tenant_id=tenant-north` nhưng order cần đọc thuộc `tenant-acme`. **Kết quả:** từ chối theo tenant/resource authorization, không trả dữ liệu chỉ vì scope đọc đúng.
+Token D has claim `tenant_id=tenant-north`, yet the order requested belongs to `tenant-acme`. **Outcome:** rejected by tenant/resource authorization; never return data merely because the read scope matches.
 
-**Nguyên tắc cốt lõi:** *chữ ký xác minh nguồn và tính toàn vẹn của token; claim validator xác minh dữ liệu đúng profile; authorization kiểm tra quyền action; backend kiểm tra quyền trên tài nguyên.* Bộ test malformed claim phải chứng minh từng lớp từ chối đúng, không chỉ chứng minh endpoint trả một mã lỗi.
+**Core principle:** *the signature verifies origin and token integrity; the claim validator verifies profile compliance; authorization checks action permissions; the backend enforces per-resource permissions.* A malformed-claim test suite must prove each layer rejects properly, not merely that the endpoint returns some error code.
 
-### Tiêu chuẩn tham khảo
+### Reference Standards
 
 - [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519)
 - [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749)

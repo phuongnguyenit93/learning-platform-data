@@ -1,234 +1,234 @@
 # Token rotation
 
-## 1. Token rotation thay đổi điều gì?
+## 1. What does token rotation change?
 
-Token rotation là quá trình thay một token bằng token mới theo chính sách có kiểm soát, đồng thời xác định rõ trạng thái và thời hạn được chấp nhận của token cũ. Mục tiêu thường là giới hạn thời gian sử dụng một bí mật, hỗ trợ phát hiện phát lại, chuyển đổi thông tin xác thực hoặc xử lý nguy cơ lộ token.
+Token rotation is the process of replacing a token with a new token under a controlled policy, while explicitly defining the state and acceptance deadline of the old token. The goal is typically to limit how long a secret remains in use, support replay detection, transition credentials, or mitigate token-compromise risks.
 
-Việc tạo một chuỗi khác không đủ để kết luận rotation đã hoàn tất. Nếu token cũ vẫn được mọi API chấp nhận vô thời hạn, hệ thống chỉ bổ sung thêm một thông tin xác thực chứ chưa thực hiện đầy đủ chính sách thay thế.
+Generating a different string is insufficient to conclude rotation is complete. If the old token remains accepted indefinitely by every API, the system has merely added another credential rather than fully enforcing a replacement policy.
 
-Ví dụ, một dịch vụ tích hợp đang dùng token `T1`. Hệ thống cấp `T2`, dịch vụ chuyển sang sử dụng `T2`, sau đó các điểm thực thi phải từ chối `T1` theo thời hạn đã chốt. Nếu một node vẫn chấp nhận `T1` do cache cũ, rotation chưa đạt yêu cầu tại node đó dù màn hình quản trị đã hiển thị thành công.
+For example, an integration service uses token `T1`. The system issues `T2`, the service switches to using `T2`, and enforcement points must then reject `T1` per the agreed deadline. If one node still accepts `T1` due to a stale cache, rotation has failed the requirement on that node even if an admin screen displays success.
 
-Trong đặc tả yêu cầu bảo mật, cần trả lời: token loại nào được thay, ai được yêu cầu thay, điều gì kích hoạt, có cho chồng lấn hay không, token mới mang quyền gì và bằng chứng nào xác nhận token cũ đã hết hiệu lực.
+In security requirements specifications, you must answer: which token types are rotated, who may request rotation, what triggers it, whether overlap is allowed, what permissions the new token carries, and what evidence confirms the old token is no longer valid.
 
-## 2. Phân biệt rotation, gia hạn, thu hồi và thay khóa
+## 2. Distinguishing rotation, renewal, revocation, and key rotation
 
-| Hoạt động | Nội dung chính | Điều không được suy ra |
+| Activity | Core content | What must not be inferred |
 |---|---|---|
-| Cấp thêm token | Tạo một thông tin truy cập khác | Token cũ đã mất hiệu lực |
-| Gia hạn | Cho phép tiếp tục một vòng đời theo chính sách | Bí mật đã thay đổi hoặc hạn tuyệt đối được đặt lại |
-| Rotation | Chuyển từ token cũ sang token mới với quy tắc thay thế | Mọi loại token phải áp dụng cùng cách chuyển đổi |
-| Thu hồi | Ngừng chấp nhận một token hoặc tập token | Client đã có thông tin thay thế hợp lệ |
-| Hết hạn | Token không còn hợp lệ khi đạt mốc thời gian | Đã phát hiện hoặc xử lý việc token bị đánh cắp trước đó |
-| Rotation khóa ký | Thay khóa dùng để phát hành hoặc xác minh token có chữ ký | Mỗi token cũ tự mất hiệu lực ngay |
+| Issuing an additional token | Creating another access credential | That the old token is invalidated |
+| Renewal | Allowing a lifecycle to continue per policy | That the secret changed or the absolute limit reset |
+| Rotation | Transitioning from an old token to a new one with replacement rules | That every token type must use the exact same transition method |
+| Revocation | Stopping acceptance of a token or set of tokens | That the client already holds a valid replacement credential |
+| Expiration | A token ceases to be valid upon reaching a time boundary | That prior token theft was detected or remediated |
+| Signing-key rotation | Changing the key used to issue or verify signed tokens | That every old token automatically loses validity immediately |
 
-Token có chữ ký và khóa ký token là hai đối tượng khác nhau. Khi khóa mới được dùng để phát hành nhưng khóa cũ vẫn được bên nhận tin cậy, token ký bằng khóa cũ có thể tiếp tục hợp lệ đến hạn theo chính sách. Ngược lại, loại bỏ khóa cũ khỏi tập tin cậy có thể ảnh hưởng đồng thời nhiều token, không chỉ một token cần thay.
+A signed token and a token-signing key are two separate objects. When a new key is used for issuance while the old key remains trusted by recipients, tokens signed by the old key may continue to be valid until expiration per policy. Conversely, removing the old key from the trust set can affect many tokens simultaneously, not just the one token needing replacement.
 
-Vì vậy, không dùng rotation khóa ký như cách thay thế tùy tiện cho thu hồi một phiên hoặc một token cụ thể. Hai quá trình cần phạm vi, kế hoạch chuyển đổi và bằng chứng riêng.
+Therefore, never use signing-key rotation as an arbitrary substitute for revoking a specific session or token. Both processes need their own scope, transition plan, and evidence.
 
-Rotation cũng không sửa được mọi hậu quả của một sự cố. Nếu kẻ tấn công còn quyền đọc kho bí mật hoặc điều khiển client, token mới có thể tiếp tục bị lấy. Quy trình sự cố cần xử lý nguồn lộ và căn cứ cấp token mới, không chỉ lặp lại thao tác tạo bí mật.
+Rotation also cannot fix every consequence of an incident. If an attacker still has read access to the secrets store or controls the client, new tokens can continue to be stolen. Incident procedures must address the leak source and the basis for minting new tokens, not merely repeat secret generation.
 
-## 3. Chọn chính sách theo loại token
+## 3. Choosing policy by token type
 
-### 3.1. Access token
+### 3.1. Access tokens
 
-Hệ thống có thể cấp access token mới trong khi token trước vẫn chưa hết hạn. Đây có thể là hành vi hợp lệ nếu chính sách cho phép nhiều token truy cập tồn tại đồng thời. Cần nêu rõ liệu việc phát hành mới có thu hồi token trước hay chỉ tạo thêm một token trong giới hạn vòng đời.
+A system may issue a new access token while the previous one has not yet expired. This can be valid behavior if policy permits multiple access tokens to coexist. State clearly whether new issuance revokes the prior token or merely creates an additional token within lifecycle limits.
 
-Với token được kiểm tra độc lập tại API tài nguyên, việc cấp token mới ở dịch vụ phát hành không tự thông báo trạng thái mới đến mọi API. Nếu yêu cầu token cũ phải ngừng được chấp nhận sớm, cần cơ chế thực thi tương ứng như kiểm tra trạng thái, phiên bản quyền hoặc cơ chế thu hồi được bên nhận áp dụng.
+For tokens validated independently at resource APIs, issuing a new token at the token service does not automatically inform every API of the new state. If the old token must stop being accepted early, a corresponding enforcement mechanism is needed such as status checks, permission versions, or revocation enforcement by recipients.
 
-### 3.2. Refresh token
+### 3.2. Refresh tokens
 
-Trong mô hình refresh token rotation một lần sử dụng, mỗi lần làm mới hợp lệ tiêu thụ token hiện hành và tạo token kế tiếp. Token cũ có thể được giữ lại dưới dạng bản ghi trạng thái phục vụ phát hiện dùng lại, chứ không tiếp tục có quyền tạo chuỗi mới.
+In a single-use refresh token rotation model, each valid refresh consumes the current token and creates the next token. The old token may be kept as a state record to detect reuse, rather than retaining authority to start a new chain.
 
-Các token liên quan thường cần một liên kết chuỗi để xác định phạm vi xử lý khi phát hiện dùng lại. Tuy nhiên, một cửa sổ chồng lấn dùng cho token tích hợp máy không được tự áp dụng cho refresh token một lần sử dụng. Chính sách cần xử lý cụ thể thử lại, mất phản hồi và cạnh tranh.
+Related tokens typically require a chain link to determine handling scope when reuse is detected. However, an overlap window meant for machine integration tokens must not be applied automatically to single-use refresh tokens. Policy must explicitly cover retries, lost responses, and concurrency.
 
-### 3.3. Token tích hợp và thông tin xác thực máy
+### 3.3. Integration tokens and machine credentials
 
-Với dịch vụ máy, đổi token có thể liên quan nhiều instance, lịch tác vụ, kho bí mật và quy trình triển khai. Một khoảng chuyển tiếp cho phép cả token cũ và mới có thể hỗ trợ thay đổi có kiểm soát, nhưng phải có hạn và chỉ áp dụng khi rủi ro cho phép.
+For machine services, rotating a token may involve multiple instances, job schedules, secrets stores, and deployment pipelines. A transition window allowing both old and new tokens can support controlled rollovers, yet must be bounded and applied only where risk permits.
 
-Không phải mọi API key hay thông tin xác thực máy đều có cùng ngữ nghĩa. Đặc tả phải nêu loại bí mật thực tế, cách bên nhận kiểm tra và đơn vị được rotation. Cùng một tên “token” không đủ để quyết định có thể sử dụng một lần, dùng đồng thời hay thu hồi theo thế hệ.
+Not every API key or machine credential shares the same semantics. Specifications must state the actual secret type, how recipients verify it, and the unit being rotated. The shared word "token" is not enough to decide single-use, concurrent-use, or generational revocation behavior.
 
-## 4. Từ rủi ro đến chính sách thay thế
+## 4. From risk to replacement policy
 
-| Tình huống | Mục tiêu | Quy tắc cần làm rõ |
+| Scenario | Objective | Rules to clarify |
 |---|---|---|
-| Rotation theo lịch | Giới hạn tuổi của bí mật đang sử dụng | Chu kỳ, hạn tuyệt đối và thời gian chuyển tiếp |
-| Sử dụng một lần | Hạn chế khả năng phát lại thông tin làm mới | Tiêu thụ nguyên tử và xử lý token cũ xuất hiện lại |
-| Thay đổi thiết bị hoặc triển khai | Chuyển quyền truy cập sang ngữ cảnh hợp lệ mới | Ràng buộc client, phạm vi và xác nhận cài đặt |
-| Đổi quyền hoặc phạm vi tài nguyên | Không để token cũ giữ quyền ngoài chính sách | Token nào phải thu hồi và nơi thực thi kiểm tra thay đổi |
-| Nghi ngờ hoặc xác nhận lộ token | Chấm dứt khả năng sử dụng thông tin đã lộ | Hạn vô hiệu hóa, có cấm chồng lấn không và căn cứ cấp mới |
-| Chủ sở hữu nghỉ việc hoặc tích hợp kết thúc | Dừng quyền truy cập không còn hợp lệ | Thu hồi thay vì tự động cấp token thay thế |
+| Scheduled rotation | Limit the age of secrets in use | Cadence, absolute limits, and transition windows |
+| Single-use enforcement | Limit replayability of refresh credentials | Atomic consumption and handling reappearance of old tokens |
+| Device or deployment change | Move access to a newly authorized context | Client binding, scope, and installation confirmation |
+| Permission or resource-scope change | Prevent old tokens from retaining out-of-policy permissions | Which tokens must be revoked and where enforcement checks changes |
+| Suspected or confirmed token leak | End usability of compromised credentials | Invalidation deadline, whether overlap is forbidden, and grounds for re-issuance |
+| Owner departure or integration end | Terminate access no longer valid | Revoke rather than automatically issuing a replacement token |
 
-Sự kiện lộ token không nhất thiết được xử lý giống rotation định kỳ. Nếu token cũ đã được xác nhận không còn tin cậy, giữ nó hoạt động thêm một khoảng dài để giảm gián đoạn có thể trái với mục tiêu ứng phó sự cố.
+A token-leak event must not automatically be handled like routine scheduled rotation. If an old token is confirmed untrustworthy, keeping it active for an extended period to avoid disruption may contradict incident response goals.
 
-Tương tự, việc chủ sở hữu nghỉ việc không phải lý do tự cấp token mới cùng quyền cho một chủ sở hữu khác. Thay đổi trách nhiệm và điều kiện cấp quyền cần được xác minh theo quy trình của identity và tài nguyên liên quan.
+Similarly, an owner leaving is not a reason to automatically issue a new token with the same permissions to another owner. Responsibility changes and issuance conditions must be verified via the relevant identity and resource workflows.
 
-## 5. Bất biến bảo mật qua các thế hệ token
+## 5. Security invariants across token generations
 
-Rotation phải bảo toàn những ràng buộc cần thiết hoặc thu hẹp chúng theo chính sách, không tự mở rộng quyền. Các bất biến thường gồm:
+Rotation must preserve required constraints or narrow them per policy, never silently expand privileges. Typical invariants include:
 
-- Identity và client được đại diện phải đúng với căn cứ cấp quyền đã phê duyệt.
-- Tenant, audience, tài nguyên và scope không được mở rộng chỉ vì token được thay.
-- Hạn tuyệt đối của phiên hoặc grant phải được giữ nếu chính sách quy định vòng đời chung.
-- Dữ liệu về thời điểm và mức bảo đảm xác thực phải phản ánh lần xác thực thật, không được làm mới giả tạo chỉ vì phát hành token mới.
-- Token cũ đã thu hồi, tiêu thụ hoặc hết hạn không được trở lại hoạt động do retry, đồng bộ chậm hoặc khôi phục cấu hình cũ.
-- Hoạt động rotation phải truy vết được bằng định danh không phải bí mật của token, grant và chuỗi liên quan.
+- Represented identity and client must match the approved authorization basis.
+- Tenant, audience, resources, and scopes must not widen merely because a token is rotated.
+- Session or grant absolute deadlines must be preserved if policy specifies a shared lifecycle.
+- Authentication timestamp and assurance-level data must reflect real authentication events, never artificially refreshed simply by issuing a new token.
+- Old tokens that were revoked, consumed, or expired must never return to active due to retries, slow sync, or old configuration restores.
+- Rotation activity must be traceable via non-secret identifiers for tokens, grants, and related chains.
 
-Một giá trị mới cần được tạo bằng cơ chế phù hợp với loại token. Đổi cách biểu diễn, thêm một tiền tố hoặc mã hóa Base64 giá trị cũ không tự tạo bí mật độc lập. Với token có cấu trúc và chữ ký, cần định nghĩa đủ dữ liệu và quy tắc phát hành để các thế hệ được phân biệt đúng; chuỗi khác nhau vẫn không thay thế kiểm tra trạng thái.
+New values must be generated via mechanisms suited to the token type. Changing representation, adding a prefix, or Base64-encoding the old value does not produce an independent secret. For structured signed tokens, sufficient data and issuance rules must be defined so generations are properly distinguished; distinct strings still do not replace state checks.
 
-Yêu cầu cấp token mới phải được xác thực và phân quyền. Trong rotation thông thường, token cũ có thể tham gia chứng minh quyền theo contract. Khi xử lý một token đã xác nhận bị lộ, chỉ trình lại chính token đó không nên tự trở thành bằng chứng đủ để nhận bí mật thay thế tiếp tục cùng quyền; cần căn cứ tin cậy theo quy trình khôi phục đã chọn.
+Requests for a new token must be authenticated and authorized. During normal rotation, the old token may participate in proving authority per contract. When handling a token confirmed compromised, merely presenting that compromised token should not by itself suffice to receive a replacement secret carrying the same privileges; trusted grounds per the chosen recovery workflow are required.
 
-## 6. Mô hình trạng thái và khoảng chồng lấn
+## 6. State models and overlap windows
 
-### 6.1. Ví dụ mô hình cho token tích hợp máy
+### 6.1. Example model for machine integration tokens
 
-Một mô hình có thể sử dụng các trạng thái sau. Đây là lựa chọn minh họa, không phải schema bắt buộc cho mọi hệ thống:
+A model might use the following states. This is an illustrative choice, not a mandatory schema for every system:
 
-| Trạng thái | Ý nghĩa | Điều kiện được chấp nhận |
+| State | Meaning | Acceptance condition |
 |---|---|---|
-| `PREPARED` | Đã tạo bản ghi token mới, chờ điều kiện kích hoạt | Chưa được dùng ở API tài nguyên nếu chính sách chưa cho phép |
-| `ACTIVE` | Token hiện hành | Được dùng trong phạm vi, thời hạn và điều kiện được cấp |
-| `GRACE` | Token cũ chỉ còn được dùng trong giai đoạn chuyển tiếp | Chưa quá hạn gốc và chưa quá hạn chồng lấn |
-| `REVOKED` | Đã thu hồi | Không được chấp nhận |
-| `EXPIRED` | Đã hết hạn | Không được chấp nhận dù bản ghi chưa bị xóa |
+| `PREPARED` | New token record created, awaiting activation condition | Not yet usable at resource APIs unless policy permits |
+| `ACTIVE` | Current token | Usable within granted scope, lifetime, and conditions |
+| `GRACE` | Old token usable only during transition phase | Not past original expiry and not past overlap deadline |
+| `REVOKED` | Revoked | Never accepted |
+| `EXPIRED` | Expired | Never accepted even if record has not been purged |
 
-Trong mô hình refresh token một lần sử dụng, trạng thái `CONSUMED` thể hiện token đã được sử dụng để chuyển sang thế hệ kế tiếp. Không được coi `CONSUMED` là `GRACE` nếu contract không cho phép dùng lại.
+In a single-use refresh token model, `CONSUMED` indicates the token was already used to advance to the next generation. Never treat `CONSUMED` as `GRACE` if the contract forbids reuse.
 
-Khi token cũ được chuyển sang `GRACE`, thời điểm kết thúc phải được xác định từ sự kiện chuyển đổi đã chốt. Mỗi lần token cũ được dùng không được đẩy hạn chồng lấn thêm một lần nữa. Thời hạn hiệu lực của nó cũng không được vượt hạn gốc chỉ vì tham gia rotation.
+When an old token transitions to `GRACE`, the end time must be determined from the finalized transition event. Using the old token must never push the overlap deadline forward again. Its effective lifetime must also never exceed its original expiration merely by participating in rotation.
 
-Ví dụ:
+Example:
 
 ```text
 oldTokenAcceptUntil = min(oldTokenOriginalExpiry, rotationGraceDeadline)
 
-Token cũ chỉ được chấp nhận khi:
-    trạng thái cho phép sử dụng
-    và thời điểm đánh giá < oldTokenAcceptUntil
-    và mọi điều kiện cấp quyền khác vẫn hợp lệ
+Old token is accepted only when:
+    state permits usage
+    and evaluation time < oldTokenAcceptUntil
+    and all other authorization conditions remain valid
 ```
 
-Nếu sự cố yêu cầu thu hồi ngay theo giới hạn đã cam kết, đường chuyển trạng thái có thể đi thẳng từ `ACTIVE` hoặc `GRACE` sang `REVOKED`. Không được tiếp tục giữ chồng lấn chỉ vì lịch rotation thông thường chưa kết thúc.
+If an incident requires immediate revocation within committed limits, state transitions can go straight from `ACTIVE` or `GRACE` to `REVOKED`. Overlap must not continue merely because a routine rotation schedule has not finished.
 
-### 6.2. Chuyển đổi không được để lại bí mật vô chủ
+### 6.2. Transitions must not leave orphaned secrets
 
-Các token `PREPARED` chưa bao giờ được kích hoạt cần có hạn và quy tắc dọn bỏ phù hợp. Một yêu cầu rotation bỏ dở không được tích lũy nhiều token có thể hoạt động mà chủ sở hữu không biết.
+`PREPARED` tokens that are never activated need expiration bounds and cleanup rules. An abandoned rotation request must not accumulate multiple usable tokens unknown to the owner.
 
-Nếu cho phép nhiều token đang chuyển tiếp, cần giới hạn số lượng và mối liên hệ giữa các thế hệ. Một vòng lặp yêu cầu rotation không được trở thành cách tạo số lượng thông tin xác thực hợp lệ không giới hạn.
+If multiple transitioning tokens are allowed, count limits and generational links must be defined. A loop of rotation requests must not become a way to mint unlimited valid credentials.
 
-## 7. Luồng rotation có thể vận hành được
+## 7. Operable rotation flow
 
-Với token tích hợp máy có giai đoạn chuyển tiếp, quy trình có thể gồm:
+For machine integration tokens with a transition phase, a workflow might include:
 
-1. Xác minh người hoặc dịch vụ yêu cầu rotation có thẩm quyền đối với đúng identity và tài nguyên.
-2. Tạo token mới với phạm vi, hạn và liên kết thế hệ đúng chính sách; bảo vệ đường phân phối bí mật.
-3. Cài đặt token mới vào nơi lưu trữ của client và xác nhận bằng một kiểm tra phù hợp, tránh tạo tác động nghiệp vụ ngoài ý định.
-4. Kích hoạt chuyển đổi theo contract; đánh dấu rõ thời điểm bắt đầu và kết thúc chồng lấn nếu có.
-5. Theo dõi từng consumer hoặc instance còn sử dụng token cũ trong phạm vi quan sát được.
-6. Vô hiệu hóa token cũ không muộn hơn deadline, đối soát tại các điểm thực thi và ghi nhận kết quả.
+1. Verify the person or service requesting rotation has authority for the exact identity and resource.
+2. Create the new token with policy-compliant scope, lifetime, and generational linkage; protect the secret distribution path.
+3. Install the new token into the client's storage and confirm via an appropriate check, avoiding unintended business side effects.
+4. Activate the switchover per contract; mark explicit overlap start and end times if applicable.
+5. Monitor each consumer or instance still using the old token within observability scope.
+6. Invalidate the old token no later than the deadline, reconcile across enforcement points, and record outcomes.
 
-Thứ tự kích hoạt và cài đặt phụ thuộc khả năng của nền tảng. Nếu hệ thống chỉ cho kiểm tra token khi đã hoạt động, cần mô tả rõ cửa sổ token mới có hiệu lực, thay vì giả định mọi giai đoạn đều tách biệt nguyên tử.
+Activation and installation ordering depends on platform capabilities. If the system only allows testing a token once active, clearly document the window where the new token becomes effective rather than assuming all phases are atomically isolated.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu rotation được xác minh] --> B[Chuẩn bị token và phạm vi mới]
-    B --> C[Phân phối và chuyển client theo contract]
-    C --> D[Áp dụng chính sách token cũ]
-    D --> E[Đối soát tại các điểm thực thi]
-    E --> F{Token cũ đã bị từ chối đúng hạn?}
-    F -->|Có| G[Đóng rotation với bằng chứng]
-    F -->|Chưa| H[Cảnh báo và xử lý phần chưa hội tụ]
+    A[Rotation request verified] --> B[Prepare new token and scope]
+    B --> C[Distribute and switch client per contract]
+    C --> D[Apply old-token policy]
+    D --> E[Reconcile across enforcement points]
+    E --> F{Old token rejected on schedule?}
+    F -->|Yes| G[Close rotation with evidence]
+    F -->|No| H[Alert and remediate non-converged consumers]
     H --> E
 ```
 
-Đối với refresh token một lần sử dụng, quá trình thay thế diễn ra ngay trong một yêu cầu làm mới thay vì một chiến dịch triển khai nhiều bước. Dù vậy, vẫn phải kiểm soát cập nhật trạng thái và chỉ trả kết quả phù hợp với dữ liệu đã được lưu bền vững.
+For single-use refresh tokens, replacement happens inside a single refresh request rather than a multi-step deployment campaign. Even so, state updates must be controlled and results returned only in alignment with durably persisted data.
 
-## 8. Cạnh tranh, mất phản hồi và khả năng khôi phục
+## 8. Concurrency, lost responses, and recoverability
 
-### 8.1. Hai yêu cầu cùng thay một token
+### 8.1. Two requests rotating the same token
 
-Nếu hai request cùng đọc token hiện hành rồi tự ghi token mới, có thể xuất hiện hai thế hệ cùng được coi là kế tiếp. Hệ thống cần một thứ tự có hiệu lực, bằng cơ chế như giao dịch, cập nhật có điều kiện hoặc điều phối tương đương.
+If two requests read the current token concurrently and each writes a new token, two generations might both appear as the successor. The system needs an authoritative ordering via mechanisms like transactions, conditional updates, or equivalent coordination.
 
-Điều kiện cập nhật phải bao gồm trạng thái và phiên bản cần thiết. Một request chậm không được ghi đè thế hệ mới hoặc làm mất quyết định thu hồi vừa xảy ra. Trong hệ thống nhiều vùng, không được giả định bản sao chưa đồng bộ có thể tự đưa ra cùng kết luận về token hiện hành.
+Update conditions must include required state and version. A slow request must not overwrite a newer generation or erase a recent revocation decision. In multi-region systems, unsynchronized replicas must not independently reach the same conclusion about the current token.
 
-Khóa chống xử lý lặp có thể giúp nhận diện một yêu cầu rotation được gửi lại, nhưng nó phải gắn với chủ thể, phạm vi và nội dung yêu cầu đã được xác minh. Biết một mã request không được tự cho phép nhận token bí mật của người khác.
+Idempotency keys can help recognize a re-sent rotation request, yet must bind to the verified subject, scope, and request payload. Knowing a request ID alone must not grant someone else's secret token.
 
-### 8.2. Mất phản hồi sau khi commit
+### 8.2. Lost response after commit
 
-Server có thể đã thay token nhưng client không nhận được phản hồi. Nếu client thử lại token cũ, hệ thống cần hành vi xác định: xử lý lặp có kiểm soát, yêu cầu lấy lại qua một kênh được phép hoặc yêu cầu xác thực mới.
+The server may have replaced the token while the client never received the response. If the client retries with the old token, the system needs deterministic behavior: controlled duplicate handling, retrieval via an authorized channel, or requiring fresh authentication.
 
-Không thể tự phục hồi giá trị token nguyên vẹn từ một bản băm không đảo ngược. Nếu contract yêu cầu trả lại đúng token đã cấp, kiến trúc cần một cơ chế bổ sung được bảo vệ, chẳng hạn giữ kết quả có thể phục hồi trong thời gian giới hạn. Việc này phải được mô tả cùng quyền truy cập và hạn dọn dữ liệu.
+The raw token value cannot be recovered from a one-way hash. If the contract requires returning the exact issued token, the architecture needs a protected additional mechanism, such as retaining recoverable results for a bounded time. This must be specified alongside access controls and data-purge deadlines.
 
-Không mở cửa sổ retry vô hạn chỉ để tránh yêu cầu đăng nhập lại. Với token một lần sử dụng, một lần thử lại của client và một lần phát lại của đối thủ có thể rất giống nhau. Cần chốt đánh đổi và cơ chế chứng minh phù hợp thay vì mặc định phân biệt được bằng địa chỉ IP hoặc tên thiết bị.
+Never leave an unlimited retry window just to avoid requiring re-login. With single-use tokens, a legitimate client retry and an adversary replay can look very similar. Appropriate trade-offs and proof mechanisms must be finalized rather than assuming IP address or device name suffices to tell them apart.
 
-### 8.3. Khôi phục triển khai không được hồi sinh token cũ
+### 8.3. Deployment rollbacks must not resurrect old tokens
 
-Rollback phiên bản ứng dụng hoặc khôi phục một cấu hình cũ không được làm token đã thu hồi trở lại hợp lệ. Trạng thái vòng đời cần được bảo toàn độc lập với bản phát hành hoặc được khôi phục theo quy trình không phá vỡ quyết định bảo mật.
+Application version rollbacks or restoring an older configuration must not make revoked tokens valid again. Lifecycle state must be preserved independently of releases or restored via workflows that do not break security decisions.
 
-Nếu token mới chưa được phân phối thành công, có thể phải tạm dừng chuyển đổi hoặc cấp lại theo quy trình được phép. Tuy nhiên, một token đã xác nhận bị lộ không nên được kích hoạt lại làm phương án phục hồi thông thường.
+If a new token has not yet been successfully distributed, pausing rollout or re-issuing under an authorized workflow may be necessary. However, a token confirmed compromised should not be reactivated as a routine recovery fallback.
 
-Với rotation theo sự cố, điều kiện hoàn tất không chỉ là client đã dùng token mới. Cần xác nhận nguồn lộ đã được xử lý trong phạm vi quy trình và thông tin đã lộ không còn được các điểm thực thi chấp nhận theo giới hạn đã chốt.
+For incident-driven rotation, completion requires more than the client using the new token. Confirmation is needed that the leak source was addressed within workflow scope and the exposed credential is no longer accepted by enforcement points within finalized limits.
 
-## 9. Tính hiệu lực trong hệ thống phân tán
+## 9. Effectiveness across distributed systems
 
-### 9.1. Cấp token mới không tự thay trạng thái tại mọi nơi
+### 9.1. Issuing a new token does not automatically update state everywhere
 
-Token opaque có thể được kiểm tra bằng kho trạng thái hoặc dịch vụ kiểm tra tập trung. Token có chữ ký có thể được xác minh tại từng dịch vụ mà không đọc trạng thái mỗi lần. Cả hai mô hình đều có những cửa sổ độ trễ và điểm lỗi cần đặc tả.
+Opaque tokens can be checked via a state store or centralized validation service. Signed tokens can be verified locally at each service without reading state every time. Both models have latency windows and failure modes that must be specified.
 
-Nếu một API chỉ kiểm tra chữ ký và thời hạn của access token, việc tạo token thay thế không tự làm nó từ chối token cũ. Để cam kết thời hạn vô hiệu hóa sớm, thiết kế phải cung cấp đủ thông tin và cơ chế thực thi tại API đó.
+If an API checks only access token signatures and lifetimes, minting a replacement token does not automatically make it reject the old token. To commit to early invalidation deadlines, the design must provide sufficient state and enforcement mechanisms at that API.
 
-Ví dụ, access token có thời hạn còn lại 5 phút không thể được tuyên bố đã thu hồi ở mọi API trong 30 giây nếu các API chỉ chờ token hết hạn và không kiểm tra trạng thái bổ sung. Cần đổi cơ chế hoặc chốt một giới hạn khác phù hợp rủi ro.
+For example, an access token with 5 minutes remaining cannot be claimed revoked across all APIs within 30 seconds if APIs merely wait for expiration without extra status checks. Either change the mechanism or commit to a different risk-appropriate bound.
 
-### 9.2. Cache và sự kiện thay đổi
+### 9.2. Caches and change events
 
-Cache dương có thể làm token cũ tiếp tục được chấp nhận; cache âm có thể làm token mới bị từ chối trong thời gian chuyển đổi. Cần xác định thời hạn, phiên bản và cách làm mới tương ứng.
+Positive caches can keep old tokens accepted; negative caches can reject new tokens during transition. Lifetimes, versions, and refresh mechanisms must be defined accordingly.
 
-Nếu dùng sự kiện rotation hoặc thu hồi, kênh sự kiện cần được bảo vệ và có cách xử lý lặp, đến muộn hoặc sai thứ tự. Sự kiện cũ không được chuyển token từ thu hồi về hoạt động. Chỉ phát thông điệp thành công chưa chứng minh các consumer đã áp dụng.
+If using rotation or revocation events, the event channel must be protected and handle duplicates, late arrivals, and out-of-order delivery. Stale events must not flip a token from revoked back to active. Merely publishing a message successfully does not prove consumers applied it.
 
-Đối soát cần bao phủ những điểm chấp nhận token thuộc phạm vi: gateway, API trực tiếp, dịch vụ nội bộ có thể truy cập, các vùng triển khai và kết nối dài nếu có. Một token bị chặn ở gateway nhưng còn được chấp nhận qua đường trực tiếp chưa đáp ứng yêu cầu toàn phạm vi đó.
+Reconciliation must cover in-scope token acceptance points: gateways, direct APIs, reachable internal services, deployment regions, and long-lived connections if any. A token blocked at the gateway yet still accepted via a direct path fails that whole-scope requirement.
 
-### 9.3. Lỗi trạng thái không có nghĩa token hợp lệ
+### 9.3. State errors do not mean the token is valid
 
-Khi không đọc được trạng thái rotation hoặc thu hồi cần thiết, hành vi phải được chốt theo rủi ro. Với thao tác nhạy cảm yêu cầu trạng thái hiện tại, không được tự coi token còn hợp lệ chỉ để tiếp tục phục vụ.
+When required rotation or revocation state cannot be read, behavior must be finalized based on risk. For sensitive operations requiring current state, never assume the token remains valid simply to keep serving traffic.
 
-Cần tách lỗi tạm thời khỏi kết luận token sai hoặc hết hạn ở mức phù hợp cho client, đồng thời không tiết lộ bí mật nội bộ. Các chiến lược thử lại hoặc chuyển tuyến không được bỏ qua cơ chế kiểm soát vòng đời.
+Transient errors should be separated from invalid or expired token conclusions at an appropriate level for the client, without disclosing internal secrets. Retry or failover strategies must not bypass lifecycle controls.
 
-## 10. Chuyển thành yêu cầu có thể kiểm chứng
+## 10. Translating into verifiable requirements
 
-Các mốc thời gian dưới đây chỉ là ví dụ của một hệ thống giả định. Khi áp dụng phải lựa chọn lại theo loại token, mô hình triển khai và rủi ro cụ thể.
+The timelines below are examples from a hypothetical system. When applying them, select values suited to the specific token type, deployment model, and risk.
 
-| ID | Yêu cầu mẫu | Bằng chứng hoặc tình huống kiểm chứng dự kiến |
+| ID | Sample requirement | Expected evidence or verification scenario |
 |---|---|---|
-| TR-01 | Hệ thống phải kiểm kê các loại token được quản lý, chủ sở hữu, phạm vi tài nguyên, điều kiện rotation và đơn vị thu hồi. | Đối chiếu một token phiên, một refresh token và một token tích hợp với chính sách tương ứng. |
-| TR-02 | Token mới không được mở rộng identity, client, tenant, audience hoặc scope vượt căn cứ cấp quyền; hạn tuyệt đối chung phải được giữ nếu chính sách yêu cầu. | Thử yêu cầu rotation có thay đổi phạm vi và thực hiện nhiều thế hệ liên tiếp. |
-| TR-03 | Trong mô hình một token kế tiếp, hai request cạnh tranh không được tạo hai nhánh hợp lệ ngoài chính sách; việc trả thành công phải gắn với trạng thái đã lưu bền vững. | Gửi request đồng thời tới nhiều node và gây lỗi tại các điểm commit. |
-| TR-04 | Token tích hợp đang chuyển tiếp chỉ được chồng lấn tối đa 15 phút và không vượt hạn gốc; sử dụng token cũ không được gia hạn cửa sổ. | Dùng token cũ nhiều lần trước và sau deadline chuyển tiếp. |
-| TR-05 | Khi token được xác nhận bị lộ, hệ thống phải áp dụng chính sách sự cố và từ chối token cũ tại các điểm thực thi thuộc phạm vi trong tối đa 30 giây kể từ khi quyết định thu hồi được ghi nhận. | Phát lại token thử nghiệm qua gateway, API trực tiếp và các vùng trong phạm vi. |
-| TR-06 | Trong refresh token rotation một lần sử dụng, token đã tiêu thụ không được tạo thêm thế hệ ngoài contract thử lại; dùng lại đã xác minh phải được xử lý theo chính sách chuỗi. | Phát lại token cũ trong và ngoài cơ chế thử lại đã định. |
-| TR-07 | Mọi rotation phải có hành vi xác định khi phản hồi bị mất; cơ chế nhận diện yêu cầu lặp không được cho phép một client nhận bí mật của client khác. | Mất phản hồi sau commit, gửi lại đúng và sai ràng buộc chủ thể. |
-| TR-08 | Token đã thu hồi không được trở lại hoạt động do sự kiện cũ, rollback ứng dụng hoặc phục hồi cache. | Đảo thứ tự sự kiện và triển khai lại phiên bản trước sau một lần thu hồi. |
-| TR-09 | Trạng thái hoàn tất phải dựa trên bằng chứng token mới sử dụng được trong phạm vi cần thiết và token cũ bị từ chối đúng chính sách. | Đối soát kết quả tại từng điểm thực thi thay vì chỉ kiểm tra bản ghi phát hành. |
-| TR-10 | Log, trace, báo cáo và thông điệp vận hành không được chứa token nguyên vẹn; đường phân phối token mới phải được giới hạn quyền. | Quan sát các kênh bằng token thử nghiệm nhận diện được và kiểm tra quyền truy cập. |
-| TR-11 | Khi không đọc được trạng thái bắt buộc để xác định tính hợp lệ cho thao tác quản trị, hệ thống không được mặc định chấp nhận token cũ. | Ngắt kho trạng thái hoặc dịch vụ kiểm tra và thử thao tác qua các đường truy cập. |
+| TR-01 | The system must inventory managed token types, owners, resource scopes, rotation conditions, and revocation units. | Cross-check a session token, refresh token, and integration token against their policies. |
+| TR-02 | New tokens must not widen identity, client, tenant, audience, or scope beyond authorization grounds; shared absolute deadlines must be preserved if required by policy. | Attempt rotation requests altering scope and perform multiple consecutive generations. |
+| TR-03 | In a single-successor model, two concurrent requests must not create out-of-policy dual valid branches; returning success must bind to durably persisted state. | Send concurrent requests to multiple nodes and inject faults at commit points. |
+| TR-04 | Transitioning integration tokens may overlap for at most 15 minutes without exceeding original expiry; using the old token must not extend the window. | Use the old token repeatedly before and after the transition deadline. |
+| TR-05 | When a token is confirmed compromised, the system must execute incident policy and reject the old token at in-scope enforcement points within at most 30 seconds of revocation commit. | Replay test tokens via gateway, direct APIs, and in-scope regions. |
+| TR-06 | In single-use refresh token rotation, consumed tokens must not spawn extra generations outside the retry contract; verified reuse must follow family policy. | Replay old tokens inside and outside defined retry mechanisms. |
+| TR-07 | Every rotation must have deterministic behavior on lost responses; duplicate-request identification must not let one client receive another's secret. | Drop response after commit; resend with matching and mismatched subject bindings. |
+| TR-08 | Revoked tokens must not return to active via stale events, application rollbacks, or cache restores. | Reorder events and redeploy a prior version after a revocation. |
+| TR-09 | Completion status must rely on evidence that the new token works where required and the old token is rejected per policy. | Reconcile results at each enforcement point rather than checking only issuance records. |
+| TR-10 | Logs, traces, reports, and operational messages must not contain raw tokens; new token distribution paths must be access-controlled. | Inspect channels using identifiable test tokens and verify access permissions. |
+| TR-11 | When mandatory state for verifying validity on administrative actions cannot be read, the system must not assume old tokens are valid. | Disconnect the state store or validation service and attempt actions across access paths. |
 
-TR-04 là chính sách chuyển tiếp thông thường, còn TR-05 áp dụng cho tình huống sự cố đã xác nhận. Hai đường xử lý phải được phân biệt rõ để cửa sổ thông thường không vô tình kéo dài quyền của token bị lộ.
+TR-04 is the routine transition policy, whereas TR-05 applies to confirmed incidents. The two paths must be clearly separated so routine windows do not inadvertently prolong compromised token access.
 
-Các yêu cầu thời gian cần mốc bắt đầu, điểm kết thúc, giới hạn sai lệch đồng hồ và phạm vi quan sát cụ thể. Nếu có cache hoặc thành phần xác minh độc lập không thể đáp ứng 30 giây, không được đánh dấu đạt chỉ vì dịch vụ phát hành đã đổi trạng thái.
+Time requirements need start milestones, end milestones, clock-skew bounds, and concrete observation scopes. If caches or independent verifiers cannot meet 30 seconds, do not mark compliance simply because the issuing service changed state.
 
-## 11. Ví dụ: rotation token cho dịch vụ đồng bộ đơn hàng
+## 11. Example: token rotation for an order-sync service
 
-Một dịch vụ máy dùng token `T1` để đọc đơn hàng của tenant A. Nhiều instance lấy bí mật từ kho cấu hình được bảo vệ. Chính sách cho phép rotation định kỳ có tối đa 15 phút chồng lấn; khi xác nhận lộ token thì dùng đường thu hồi khẩn cấp với giới hạn riêng.
+A machine service uses token `T1` to read orders for tenant A. Multiple instances fetch secrets from a protected configuration store. Policy allows scheduled rotation with at most 15 minutes of overlap; when a token leak is confirmed, an emergency revocation path with separate bounds applies.
 
-| Thời điểm minh họa | Sự kiện | Kết quả cần quan sát |
+| Illustrative time | Event | Outcome to observe |
 |---|---|---|
-| 02:00 | Yêu cầu rotation định kỳ được phê duyệt | Có hồ sơ gắn với đúng dịch vụ, tenant và phạm vi đọc |
-| 02:01 | `T2` được phân phối và chuyển sang hoạt động theo contract | Client nhận đúng bí mật, không thay đổi sang quyền ghi |
-| 02:01 | `T1` vào giai đoạn chuyển tiếp | Deadline chồng lấn là 02:16 hoặc hạn gốc nếu sớm hơn |
-| 02:05 | Phần lớn instance dùng `T2` | Còn theo dõi rõ instance hoặc tác vụ dùng `T1` |
-| 02:16 | Kết thúc chồng lấn | Mọi điểm thuộc phạm vi từ chối `T1` theo yêu cầu |
-| 02:17 | Một instance cũ thử `T1` | Bị từ chối và được xử lý vận hành, không tự gia hạn token cũ |
+| 02:00 | Scheduled rotation request approved | Record tied to the exact service, tenant, and read scope |
+| 02:01 | `T2` distributed and activated per contract | Client receives exact secret without changing to write permissions |
+| 02:01 | `T1` enters transition phase | Overlap deadline is 02:16 or original expiry if earlier |
+| 02:05 | Most instances use `T2` | Clear tracking remains of instances or jobs still using `T1` |
+| 02:16 | Overlap ends | All in-scope points reject `T1` per requirement |
+| 02:17 | A stale instance tries `T1` | Rejected and operationally remediated; old token is not auto-extended |
 
-Nếu lúc 02:07 có bằng chứng `T1` bị lộ, hệ thống phải đi theo chính sách sự cố từ thời điểm quyết định thu hồi, không tiếp tục chờ đến 02:16 chỉ vì đã có lịch chuyển tiếp.
+If evidence shows `T1` leaked at 02:07, the system must follow incident policy from revocation decision time rather than waiting until 02:16 merely because a scheduled transition was active.
 
-Một hồ sơ rotation có thể mô tả như sau. Đây là dữ liệu minh họa, không phải schema bắt buộc của sản phẩm:
+A rotation record might look like this. This is illustrative data, not a mandatory product schema:
 
 ```yaml
 rotationId: rotation-042
@@ -248,32 +248,32 @@ newTokenState: ACTIVE
 verificationState: PENDING
 ```
 
-Các ID bản ghi không phải giá trị token. `newTokenState: ACTIVE` đi cùng `verificationState: PENDING` thể hiện đã kích hoạt nhưng chưa đủ bằng chứng đóng rotation. Không nên đưa token mới nguyên vẹn vào hồ sơ chỉ để thuận tiện kiểm tra.
+Record IDs are not token values. `newTokenState: ACTIVE` paired with `verificationState: PENDING` shows activation occurred without yet having sufficient evidence to close the rotation. Never place raw new tokens in records merely for verification convenience.
 
-Với một tác vụ đã được chấp nhận trước khi token cũ mất hiệu lực, cần chốt riêng việc tác vụ có được tiếp tục và điều kiện lấy kết quả. Từ chối request mới không tự quyết định vòng đời của công việc đang chạy.
+For jobs already accepted before the old token expired, decide separately whether the job may proceed and under what conditions results are retrieved. Rejecting new requests does not automatically dictate the lifecycle of already running work.
 
-## 12. Tình huống nghiệm thu và bằng chứng vận hành
+## 12. Acceptance scenarios and operational evidence
 
-Những tình huống sau là đầu vào để triển khai và kiểm chứng sau này, không phải kết quả kiểm thử đã thực hiện.
+The following scenarios are inputs for future implementation and verification, not already executed test results.
 
-**Token mới cùng phạm vi:** Yêu cầu thay token đọc đơn hàng. Token mới không được truy cập tenant khác hoặc tự có quyền ghi, kể cả khi chủ thể có quyền khác trong một grant riêng.
+**New token with identical scope:** Request rotating an order-read token. The new token must not access other tenants or gain write permissions, even if the subject holds other permissions under a separate grant.
 
-**Request cạnh tranh:** Hai node nhận yêu cầu thay cùng thế hệ. Trạng thái cuối phải theo contract, không tạo nhánh ngầm hoặc để request chậm ghi đè thế hệ hiện hành.
+**Concurrent requests:** Two nodes receive rotation requests for the same generation. Final state must follow the contract without spawning hidden branches or letting slow requests overwrite the current generation.
 
-**Mất phản hồi:** Token mới đã được lưu nhưng client không nhận được. Cách thử lại hoặc khôi phục phải giữ đúng ràng buộc và không làm token cũ sống lại ngoài chính sách.
+**Lost response:** The new token was saved, but the client never received it. Retries or recovery must preserve constraints and never revive the old token outside policy.
 
-**Client chưa chuyển hết:** Một instance vẫn dùng bí mật cũ khi hết chồng lấn. Hệ thống phải từ chối đúng hạn, phát tín hiệu vận hành và hỗ trợ xử lý instance đó, thay vì tự mở rộng cửa sổ cho toàn bộ hệ thống.
+**Clients not yet switched:** One instance keeps using the old secret after overlap ends. The system must reject on schedule, emit operational alerts, and help remediate that instance rather than extending the window globally.
 
-**Sự kiện sai thứ tự:** Thông điệp kích hoạt cũ đến sau thông điệp thu hồi mới. Token không được trở lại `ACTIVE`; phiên bản và thứ tự có thẩm quyền phải được áp dụng.
+**Out-of-order events:** An older activation message arrives after a newer revocation message. The token must not revert to `ACTIVE`; authoritative versions and ordering must apply.
 
-**Cache hoặc đường đi bỏ sót:** Token cũ bị chặn tại một gateway nhưng còn hợp lệ qua API trực tiếp. Kết quả phải được ghi nhận là chưa đạt phạm vi thu hồi, không coi gateway là bằng chứng đại diện cho mọi đường truy cập.
+**Missed cache or path:** The old token is blocked at one gateway yet still accepted via direct API. Outcomes must be recorded as failing revocation scope, never treating the gateway as representative of all access paths.
 
-**Rollback sau thu hồi:** Triển khai lại ứng dụng hoặc phục hồi cấu hình trước rotation. Token đã thu hồi vẫn phải bị từ chối; cấu hình cũ không được khôi phục quyền trái phép.
+**Rollback after revocation:** Redeploying the application or restoring pre-rotation configuration. Revoked tokens must remain rejected; old configurations must not restore unauthorized access.
 
-**Phát hiện dùng lại:** Token một lần sử dụng xuất hiện lại ngoài cơ chế thử lại. Quyết định xử lý chuỗi phải được lưu bền vững dù endpoint trả lỗi; một exception không được rollback mất quyết định bảo mật bắt buộc.
+**Reuse detection:** A single-use token reappears outside permitted retry mechanisms. Family enforcement must persist durably even when the endpoint returns an error; an exception must not roll back mandatory security decisions.
 
-Bằng chứng nên liên kết sự kiện yêu cầu, người hoặc dịch vụ phê duyệt, ID bản ghi token cũ và mới, phiên bản chính sách, deadline, kết quả từng điểm thực thi và lỗi còn chờ. Không ghi giá trị token nguyên vẹn, header xác thực hoặc bí mật liên quan vào log.
+Evidence should correlate the request event, approving person or service, old and new token record IDs, policy version, deadlines, per-enforcement-point results, and pending errors. Never log raw token values, authorization headers, or related secrets.
 
-Chỉ số hữu ích gồm số rotation quá hạn, tuổi token đang hoạt động, số consumer còn dùng token cũ, độ trễ vô hiệu hóa, tỷ lệ lỗi phân phối và số lần phát lại đã xác minh. Trạng thái không quan sát được một điểm thực thi phải được hiển thị rõ, không tính như đã xác nhận từ chối.
+Useful metrics include overdue rotations, age of active tokens, number of consumers still using old tokens, invalidation latency, distribution error rates, and verified replay counts. Unobservable enforcement points must be surfaced explicitly rather than counted as confirmed rejections.
 
-Một đặc tả token rotation đầy đủ phải kiểm soát cả việc cấp bí mật mới và việc chấm dứt quyền của bí mật cũ. Ranh giới giữa hai việc đó, cùng hành vi khi cạnh tranh hoặc lỗi, quyết định rotation có giới hạn được rủi ro hay chỉ làm tăng số token đang tồn tại.
+A complete token rotation specification must govern both issuing new secrets and terminating the authority of old secrets. The boundary between those two—along with behavior under concurrency or faults—determines whether rotation limits risk or merely multiplies existing tokens.

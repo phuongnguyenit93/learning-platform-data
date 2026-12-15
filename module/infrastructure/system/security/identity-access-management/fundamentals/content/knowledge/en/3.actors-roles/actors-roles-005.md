@@ -1,138 +1,138 @@
 # Service
 
-Một hệ thống không chỉ có con người đăng nhập rồi thao tác. Dịch vụ hóa đơn gọi dịch vụ lưu trữ, tác vụ đêm xuất báo cáo, worker đọc hàng đợi và ứng dụng báo cáo gọi API thay người dùng. Trong các tương tác đó, **service — dịch vụ phần mềm** là một actor cần được nhận diện, cấp quyền và kiểm toán.
+A system does not only have humans logging in and interacting. An invoice service calls a storage service, a nightly job exports reports, a worker reads from a queue, and a reporting application calls an API on behalf of a user. In those interactions, a **service** is an actor that must be identified, authorized, and audited.
 
-Trong IAM, câu hỏi quan trọng không chỉ là “service này có gọi được API không?” mà còn là:
+In IAM, the key question is not merely “can this service call the API?” but also:
 
-- Service đang chứng minh danh tính nào?
-- Nó thực hiện bằng quyền riêng hay thay một người dùng?
-- Nó được phép thao tác trên tài nguyên và tenant nào?
-- Ai chịu trách nhiệm quản lý danh tính, credential và quyền của nó?
-- Khi service ngừng hoạt động hoặc bị xâm phạm, quyền truy cập được thu hồi thế nào?
+- Which identity is the service proving?
+- Is it acting with its own permissions or on behalf of a user?
+- Which resources and tenants is it allowed to operate on?
+- Who is responsible for managing its identity, credentials, and permissions?
+- When the service stops operating or is compromised, how is access revoked?
 
-Bài học này xem service như một actor trong hệ thống quản lý danh tính và quyền truy cập. Trọng tâm là quan hệ giữa chức năng dịch vụ, danh tính kỹ thuật, chủ thể hiệu lực và phạm vi quyền.
+This lesson treats a service as an actor in an identity and access management system. The focus is the relationship between service functionality, technical identity, effective subject, and permission scope.
 
-## 1. Service trong mô hình actor của IAM
+## 1. Service in the IAM actor model
 
-### 1.1. Dịch vụ phần mềm có khả năng hành động
+### 1.1. A software service capable of acting
 
-Service là thành phần phần mềm cung cấp hoặc thực hiện một chức năng. Nó có thể nhận request, xử lý sự kiện, chạy tác vụ nền hoặc gọi hệ thống khác.
+A service is a software component providing or performing a function. It can receive requests, process events, run background jobs, or call other systems.
 
-Ví dụ:
+Examples:
 
-- Dịch vụ hóa đơn tiếp nhận và xử lý nghiệp vụ hóa đơn.
-- Dịch vụ báo cáo tổng hợp dữ liệu.
-- Worker chuyển đổi tài liệu từ hàng đợi.
-- Tác vụ định kỳ đồng bộ trạng thái nhân viên.
-- Bộ điều khiển triển khai tạo hoặc thay đổi tài nguyên hạ tầng.
+- An invoice service receiving and processing invoice business logic.
+- A reporting service aggregating data.
+- A worker converting documents from a queue.
+- A scheduled job synchronizing employee status.
+- A deployment controller creating or modifying infrastructure resources.
 
-Một service không nhất thiết tương ứng với một tiến trình duy nhất. Một chức năng logic có thể có nhiều instance chạy đồng thời hoặc nhiều tác vụ ngắn hạn.
+One service does not necessarily correspond to a single process. One logical function can have many concurrent instances or many short-lived jobs.
 
-Ngược lại, việc hai chức năng cùng chạy trong một ứng dụng không bắt buộc chúng phải dùng chung một danh tính có mọi quyền. Mức tách danh tính cần phù hợp ranh giới chức năng, độ tin cậy và khả năng vận hành.
+Conversely, two functions running inside the same application do not obligate them to share one identity with all permissions. The degree of identity separation should match functional boundaries, trust levels, and operational needs.
 
-### 1.2. Service có thể vừa gọi vừa cung cấp tài nguyên
+### 1.2. A service can both call and provide resources
 
-Một service có thể đảm nhiệm hai vị trí:
+A service can occupy two positions:
 
-| Vị trí | Câu hỏi IAM chính | Ví dụ |
+| Position | Main IAM question | Example |
 |---|---|---|
-| Bên gọi | Bên nhận nhận diện và giới hạn quyền của service thế nào? | Dịch vụ báo cáo gọi API hóa đơn |
-| Bên cung cấp tài nguyên | Service xác thực và cấp quyền cho người gọi thế nào? | API hóa đơn kiểm tra yêu cầu đọc hóa đơn |
-| Cả hai trong cùng luồng | Ngữ cảnh nào được giữ và quyền nào được dùng khi gọi tiếp? | API hóa đơn gọi dịch vụ lưu trữ để trả tệp |
+| Caller | How does the recipient identify and limit the service’s permissions? | Reporting service calls the invoice API |
+| Resource provider | How does the service authenticate and authorize callers? | Invoice API checks a request to read an invoice |
+| Both in the same flow | Which context is preserved and which permissions are used for downstream calls? | Invoice API calls the storage service to return a file |
 
-Trong OAuth, một service có thể đóng vai trò client khi yêu cầu hoặc sử dụng token, và resource server khi cung cấp API được bảo vệ. Đây là vai trò trong giao thức, không phải kết luận rằng service luôn có một kiểu quyền duy nhất.
+In OAuth, a service can play the role of client when requesting or using tokens, and resource server when providing protected APIs. These are protocol roles, not a conclusion that the service always has a single permission model.
 
-Việc service đã xác thực được người gọi ở đầu vào không tự làm mọi lời gọi đầu ra hợp lệ. Mỗi ranh giới cần kiểm tra đúng danh tính, mục đích và quyền.
+The fact that a service authenticated the caller at ingress does not make every outbound call valid. Each boundary must check the proper identity, purpose, and permissions.
 
-### 1.3. Service cũng có thể là tài nguyên được quản trị
+### 1.3. A service can also be an administered resource
 
-Khi dịch vụ báo cáo đọc hóa đơn, dịch vụ báo cáo là actor gọi.
+When the reporting service reads invoices, the reporting service is the calling actor.
 
-Khi quản trị viên thay đổi cấu hình hoặc danh tính của dịch vụ báo cáo, cấu hình dịch vụ lại là tài nguyên trong một quyết định khác.
+When an administrator modifies the configuration or identity of the reporting service, the service configuration becomes the resource in a different decision.
 
-Vì vậy, cần phân biệt:
+Therefore, it is necessary to distinguish:
 
-- Quyền mà service sử dụng để làm việc.
-- Quyền mà con người hoặc công cụ quản trị sử dụng để điều khiển service.
-- Quyền tạo credential hoặc nhận danh tính của service.
-- Quyền sửa chính sách cấp quyền cho service.
+- Permissions the service uses to do its work.
+- Permissions humans or admin tools use to control the service.
+- Permissions to create credentials or assume the service’s identity.
+- Permissions to modify authorization policies for the service.
 
-Một người không trực tiếp có quyền đọc dữ liệu vẫn có thể tiếp cận dữ liệu nếu được tự do thay mã chạy dưới danh tính có quyền đọc. Quyền triển khai và thay cấu hình có thể mang tác động bảo mật tương đương với quyền sử dụng danh tính workload.
+Someone without direct permission to read data can still access data if free to change the code running under an identity with read permission. Deployment and configuration-change permissions can carry security impact equivalent to using the workload identity itself.
 
-## 2. Service, workload và service account không phải một khái niệm
+## 2. Service, workload, and service account are not the same concept
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Service | Chức năng hoặc thành phần phần mềm | Dịch vụ xuất báo cáo |
-| Workload | Đơn vị thực thi phần mềm trong môi trường vận hành | Một worker hoặc nhóm instance đang chạy |
-| Service identity | Danh tính logic dùng để nhận diện service hoặc workload | `service:report-exporter` |
-| Service account | Bản ghi tài khoản kỹ thuật mà nền tảng quản lý | Account chuyên dùng cho tác vụ xuất báo cáo |
-| Principal | Danh tính mà cơ chế bảo mật nhận diện trong request hoặc policy | Principal của dịch vụ gọi API |
-| Credential | Bằng chứng hoặc phương tiện để xác thực/truy cập | Khóa riêng, client secret, token truy cập |
-| Owner | Người hoặc nhóm chịu trách nhiệm quản trị | Nhóm vận hành báo cáo |
-| Instance reference | Tham chiếu một lần chạy hoặc instance | `worker-instance-27` |
+| Service | Software function or component | Report export service |
+| Workload | Unit of software execution in an operating environment | A worker or running group of instances |
+| Service identity | Logical identity used to identify a service or workload | `service:report-exporter` |
+| Service account | Technical account record managed by a platform | Account dedicated to the report export job |
+| Principal | Identity recognized by security mechanisms in a request or policy | Principal of the service calling the API |
+| Credential | Evidence or artifact to authenticate/access | Private key, client secret, access token |
+| Owner | Person or team responsible for governance | Reporting platform team |
+| Instance reference | Reference to a single run or instance | `worker-instance-27` |
 
-Tên và quan hệ giữa các đối tượng phụ thuộc nền tảng.
+Exact names and relationships among objects depend on the platform.
 
-Một service account không phải chính tiến trình đang chạy. Nó là đối tượng quản lý có thể được tiến trình sử dụng để thiết lập danh tính. Một nền tảng khác có thể cấp danh tính workload qua quan hệ tin cậy mà không yêu cầu tạo account người dùng trong cơ sở dữ liệu ứng dụng.
+A service account is not the running process itself. It is a managed object that a process can use to establish identity. Another platform may issue a workload identity via trust relationships without requiring a user account in the application database.
 
-Một service cũng có thể cần nhiều danh tính cho các chức năng hoặc môi trường khác nhau. Ví dụ, tác vụ xuất báo cáo và tác vụ quản trị danh tính không nên tự động dùng chung toàn bộ quyền chỉ vì cùng thuộc một nhóm phát triển.
+A service may also need multiple identities for different functions or environments. For example, a report export job and an identity administration job should not automatically share all permissions merely because they belong to the same development team.
 
-Không nhận diện loại chủ thể chỉ bằng tên. Account kết thúc bằng `-svc` không tự trở thành danh tính service được quản lý tốt; cần loại chủ thể, chủ sở hữu, mục đích và vòng đời rõ ràng.
+Do not identify subject type solely by naming. An account ending in `-svc` does not automatically become a well-managed service identity; explicit subject type, owner, purpose, and lifecycle are required.
 
-## 3. Ba cách service tham gia một yêu cầu
+## 3. Three ways a service participates in a request
 
-### 3.1. Thực hiện bằng danh tính riêng
+### 3.1. Acting under its own identity
 
-Một tác vụ định kỳ tự đọc dữ liệu đã được tổ chức cho phép để tạo báo cáo.
+A scheduled job reads data already permitted by the organization to generate a report.
 
 ```text
-Subject hiệu lực: service báo cáo
-Actor thực hiện: workload chạy tác vụ
-Người dùng đang tương tác: không có
-Phạm vi: dữ liệu và thao tác được cấp cho service
+Effective subject: reporting service
+Acting actor: workload running the job
+Interactive user: none
+Scope: data and operations granted to the service
 ```
 
-Đây là truy cập bằng quyền của service. Không cần gắn một người dùng giả định vào request.
+This is access using the service’s own permissions. There is no need to attach a fabricated user to the request.
 
-Người viết hoặc triển khai service có thể được ghi nhận ở lịch sử quản trị. Người đó không tự động là subject của mọi tác vụ chạy sau này.
+The person who wrote or deployed the service may be recorded in administrative history. That person is not automatically the subject of every job running later.
 
-### 3.2. Gọi thay người dùng
+### 3.2. Calling on behalf of a user
 
-Lan sử dụng ứng dụng báo cáo để xem hóa đơn. Ứng dụng gọi API thay Lan thông qua một cơ chế ủy quyền được hỗ trợ.
+Lan uses the reporting application to view invoices. The application calls the API on Lan’s behalf through a supported delegation mechanism.
 
 ```text
-Người dùng được đại diện: Lan
-Actor/client: ứng dụng báo cáo
-Phạm vi ủy quyền: invoice.read
-Tài nguyên đích: hóa đơn trong tenant A
+Represented user: Lan
+Actor/client: reporting application
+Delegation scope: invoice.read
+Target resource: invoices in tenant A
 ```
 
-Quyết định cần xét quyền của Lan đối với tài nguyên cùng các giới hạn áp dụng cho ứng dụng và quan hệ ủy quyền.
+The decision must evaluate both Lan’s permissions on the resource and the limits applying to the application and the delegation relationship.
 
-Việc service có credential riêng không đủ để nói rằng nó được gọi thay mọi người dùng. Cơ chế thiết lập và bảo vệ ngữ cảnh đại diện phải được thiết kế riêng.
+Having its own credential is not sufficient to say a service may call on behalf of any user. Mechanisms to establish and protect delegation context must be designed explicitly.
 
-### 3.3. Dùng quyền riêng để phục vụ một yêu cầu người dùng
+### 3.3. Using its own permissions to serve a user request
 
-Một ứng dụng có thể kiểm tra quyền của Lan ở lớp API, sau đó dùng danh tính riêng để truy cập kho dữ liệu nội bộ.
+An application may check Lan’s permissions at the API layer, then use its own identity to access internal data stores.
 
-Đây là một lựa chọn kiến trúc khác với việc truyền token người dùng tới mọi tầng. Nó có thể phù hợp nếu ranh giới cấp quyền được xác định và thực thi rõ ràng.
+This is a different architectural choice from passing user tokens through every tier. It can be suitable if authorization boundaries are clearly defined and enforced.
 
-Tuy nhiên, hệ thống phải trả lời:
+However, the system must answer:
 
-- Lớp nào chịu trách nhiệm kiểm tra quyền theo người dùng và tenant?
-- Service được phép truy cập những tài nguyên nào bằng quyền riêng?
-- Làm sao ngăn client chọn tùy ý account hoặc tài nguyên ngoài phạm vi?
-- Log có giữ được người yêu cầu và service thực thi không?
-- Các đường gọi khác có bỏ qua lớp kiểm tra đó không?
+- Which layer is responsible for checking permissions by user and tenant?
+- Which resources is the service allowed to access under its own permissions?
+- How is the client prevented from arbitrarily choosing accounts or out-of-scope resources?
+- Do logs preserve both the requester and the executing service?
+- Can other call paths bypass that check layer?
 
-Không được lấy lý do “đây là request nội bộ” để bỏ qua toàn bộ ràng buộc dữ liệu.
+You must not use “this is an internal request” as an excuse to skip all data constraints.
 
-## 4. Thiết kế danh tính cho service
+## 4. Designing identities for services
 
-### 4.1. Bắt đầu từ mục đích và ranh giới quyền
+### 4.1. Start from purpose and permission boundaries
 
-Một mô tả danh tính minh họa:
+An illustrative identity description:
 
 ```json
 {
@@ -145,165 +145,165 @@ Một mô tả danh tính minh họa:
 }
 ```
 
-Đây là schema nội bộ minh họa, không phải claim chuẩn của một giao thức.
+This is an illustrative internal schema, not a standard protocol claim.
 
-Thông tin cần quản lý thường gồm:
+Information that typically needs to be managed includes:
 
-- Mục đích tồn tại.
-- Chủ sở hữu và người liên hệ vận hành.
-- Môi trường được phép chạy.
-- Ứng dụng hoặc API được gọi.
-- Quyền và phạm vi tài nguyên.
-- Cơ chế nhận danh tính.
-- Quy trình rà soát và ngừng sử dụng.
+- Purpose of existence.
+- Owner and operational contact.
+- Allowed execution environments.
+- Target applications or APIs to call.
+- Permissions and resource scope.
+- Identity acquisition mechanism.
+- Review and decommissioning process.
 
-Owner là quan hệ trách nhiệm. Nó không có nghĩa service thừa hưởng mọi quyền của nhóm hoặc cá nhân được ghi làm owner.
+Owner is an accountability relationship. It does not mean the service inherits all permissions of the team or individual listed as owner.
 
-### 4.2. Tách môi trường và chức năng khi có ranh giới cần bảo vệ
+### 4.2. Separate environments and functions when boundaries need protection
 
-Danh tính thử nghiệm không nên tự có quyền trên dữ liệu sản xuất.
+Test identities should not automatically have permissions on production data.
 
-Nếu một token hoặc credential của môi trường phát triển bị lộ, việc tách danh tính và quyền giúp hạn chế phạm vi tác động.
+If a development token or credential is leaked, separating identities and permissions limits the blast radius.
 
-Tương tự, service chỉ đọc dữ liệu để tạo báo cáo không nên dùng chung danh tính quản trị account. Nếu hai chức năng có rủi ro và trách nhiệm khác nhau, tách danh tính giúp quyền, thu hồi và kiểm toán rõ hơn.
+Similarly, a service that only reads data to generate reports should not share an account-administration identity. When two functions have different risks and responsibilities, separating identities clarifies permissions, revocation, and auditing.
 
-Không nhất thiết mỗi instance phải có một account tồn tại vĩnh viễn. Có thể dùng danh tính logic theo workload và bổ sung tham chiếu instance trong log, tùy mô hình nền tảng.
+Each instance does not necessarily need a permanently existing account. A logical identity per workload with instance references added in logs may be used, depending on the platform model.
 
-### 4.3. Quyền nhận danh tính cũng phải được kiểm soát
+### 4.3. Permission to assume an identity must also be controlled
 
-Quyền truy cập dữ liệu không chỉ nằm ở role gán cho service. Cần kiểm soát cả bên có thể:
+Data access permissions do not reside solely in the roles assigned to a service. It is also necessary to control who can:
 
-- Nhận hoặc sử dụng credential của service.
-- Thay cấu hình liên kết danh tính.
-- Triển khai mã chạy dưới danh tính đó.
-- Thay image, mã tác vụ hoặc cấu hình khởi động.
-- Cấp thêm quyền hoặc nhận một role mạnh hơn.
+- Obtain or use the service’s credentials.
+- Change identity binding configurations.
+- Deploy code running under that identity.
+- Change images, job code, or startup configurations.
+- Grant more permissions or assume a stronger role.
 
-Nếu mọi người đều có thể tạo workload mang danh tính đặc quyền, việc hạn chế quyền trực tiếp của account cá nhân sẽ không còn đủ.
+If anyone can create a workload carrying a privileged identity, limiting direct permissions on personal accounts will no longer be enough.
 
-## 5. Service chứng minh danh tính bằng cách nào?
+## 5. How does a service prove its identity?
 
-### 5.1. Không dựa vào tên, địa chỉ mạng hoặc lời tự khai báo
+### 5.1. Do not rely on names, network addresses, or self-assertions
 
-Các giá trị như `X-Service-Name: reporting`, tên máy hoặc đường dẫn gọi không tự chứng minh service nào đang gửi request.
+Values such as `X-Service-Name: reporting`, hostnames, or call paths do not prove on their own which service is sending a request.
 
-Một API cần cơ chế phù hợp để thiết lập danh tính người gọi, chẳng hạn:
+An API needs an appropriate mechanism to establish the caller’s identity, such as:
 
-| Cơ chế | Căn cứ sử dụng | Điểm cần quản lý |
+| Mechanism | Basis of use | Points to manage |
 |---|---|---|
-| Chứng thư và mTLS | Bằng chứng sử dụng khóa cùng quan hệ tin cậy chứng thư | Cấp phát, kiểm tra, ánh xạ danh tính, thời hạn và thu hồi |
-| OAuth với luồng phù hợp cho client | Token do hệ thống ủy quyền phát hành theo danh tính và quyền của client | Xác thực client, phạm vi, bên nhận dự kiến, thời hạn |
-| Danh tính workload do nền tảng cấp | Bằng chứng gắn với workload theo quan hệ tin cậy của nền tảng | Điều kiện nhận danh tính, môi trường và quyền của workload |
-| Credential tĩnh được quản lý | Bí mật hoặc khóa được cấp cho service | Lưu trữ, phân phối, xoay vòng, thu hồi và giới hạn sử dụng |
+| Certificates and mTLS | Proof of key possession along with certificate trust | Provisioning, validation, identity mapping, lifetime, and revocation |
+| OAuth with appropriate client flow | Token issued by authorization system per client identity and permissions | Client authentication, scope, intended audience, lifetime |
+| Platform-issued workload identity | Evidence bound to the workload under platform trust | Conditions to receive identity, environment, and workload permissions |
+| Managed static credentials | Secrets or keys issued to the service | Storage, distribution, rotation, revocation, and usage limits |
 
-Danh sách này mô tả các hướng tiếp cận, không nói rằng mọi hệ thống phải dùng tất cả chúng.
+This list describes approaches; it does not state that every system must use all of them.
 
-API key có ý nghĩa khác nhau giữa các nền tảng. Có nơi nó nhận diện ứng dụng để tính hạn mức; có nơi nó là credential có khả năng truy cập. Cần hiểu chính xác ý nghĩa trước khi dùng nó làm căn cứ xác thực hoặc cấp quyền.
+API keys have different meanings across platforms. In some places they identify an application for quotas; in others they are credentials with access capabilities. You must understand the exact meaning before using one as an authentication or authorization basis.
 
-### 5.2. OAuth client credentials không đại diện cho một người đang đăng nhập
+### 5.2. OAuth client credentials do not represent a logged-in person
 
-Với luồng client credentials, client nhận token để truy cập theo phạm vi được cấp cho chính client trong mô hình đang dùng.
+With the client credentials flow, the client receives a token to access within the scope granted to the client itself under the model in use.
 
-Không nên diễn giải token đó thành “người quản lý service đã đăng nhập” hoặc “service được thay mặt mọi nhân viên”.
+That token should not be interpreted as “the service manager has logged in” or “the service is acting on behalf of every employee”.
 
-Người dùng được đại diện, nếu có, cần được thiết lập bằng cơ chế ủy quyền tương ứng. Thêm `user_id` vào request không biến token của service thành token gọi thay người đó.
+A represented user, if any, must be established by the corresponding delegation mechanism. Adding `user_id` to a request does not turn a service token into a token calling on behalf of that person.
 
-Access token có thể là JWT hoặc chuỗi opaque. API sử dụng cơ chế kiểm tra được hỗ trợ thay vì mặc định mọi token đều có thể giải mã và tin ngay phần payload.
+Access tokens can be JWTs or opaque strings. The API uses a supported verification mechanism rather than assuming every token can be decoded and its payload immediately trusted.
 
-### 5.3. mTLS không thay thế kiểm tra quyền nghiệp vụ
+### 5.3. mTLS does not replace business permission checks
 
-mTLS có thể giúp các bên xác thực theo chứng thư và bảo vệ kết nối. Sau bước đó, API vẫn cần ánh xạ danh tính được chấp nhận và quyết định service có được thực hiện hành động cụ thể không.
+mTLS can help parties authenticate via certificates and protect connections. After that step, the API still must map the accepted identity and decide whether the service is permitted to perform the specific action.
 
-Ví dụ, service báo cáo được nhận diện hợp lệ không có nghĩa nó có quyền duyệt hóa đơn.
+For example, the reporting service being validly identified does not mean it has permission to approve invoices.
 
-Nếu có proxy hoặc service mesh, cần biết danh tính nào đã được xác thực ở từng chặng và ứng dụng nhận ngữ cảnh đó bằng cách nào. Xác thực một proxy không tự chứng minh danh tính người dùng ban đầu hoặc mọi actor trong chuỗi.
+If a proxy or service mesh is present, it is necessary to know which identity was authenticated at each hop and how the application receives that context. Authenticating a proxy does not by itself prove the initial user identity or every actor in the chain.
 
-### 5.4. MFA của con người và xác thực workload có mục đích khác nhau
+### 5.4. Human MFA and workload authentication have different purposes
 
-Một workload không tương tác thường cần cơ chế nhận danh tính và credential phù hợp cho phần mềm, thay vì phụ thuộc vào một nhân viên nhập mã MFA cho mọi lần chạy.
+A non-interactive workload typically needs identity-acquisition and credential mechanisms suited for software, rather than depending on an employee entering MFA codes on every run.
 
-Điều đó không có nghĩa giảm kiểm soát. Quyền quản trị service, thay cấu hình tin cậy, nhận đặc quyền hoặc truy cập credential có thể cần MFA, phê duyệt và giới hạn thời gian đối với con người.
+That does not mean reducing controls. Permissions to administer the service, alter trust configurations, assume privileges, or access credentials may require MFA, approval, and time limits for humans.
 
-Không giải quyết tác vụ nền bằng cách dùng chung account người dùng rồi tắt MFA để service chạy được. Cách đó làm lẫn danh tính con người với danh tính phần mềm và gây khó cho thu hồi, kiểm toán.
+Do not solve background tasks by sharing a user account and turning off MFA so the service can run. That mixes human identity with software identity and makes revocation and auditing difficult.
 
-## 6. Cấp quyền tối thiểu cho service
+## 6. Least privilege for services
 
-### 6.1. Tách quyền theo hành động, tài nguyên và điều kiện
+### 6.1. Separate permissions by action, resource, and conditions
 
-Xét service xuất báo cáo cho tenant A:
+Consider a report export service for tenant A:
 
-| Hành động | Phạm vi | Quyền dự kiến |
+| Action | Scope | Intended permission |
 |---|---|---|
-| Đọc dữ liệu hóa đơn đã được phép xuất | Tenant A, đúng loại dữ liệu | Cho phép theo chính sách |
-| Ghi tệp báo cáo | Vùng lưu trữ và prefix báo cáo của tenant A | Cho phép theo chính sách |
-| Duyệt hoặc xóa hóa đơn | Dữ liệu nghiệp vụ | Không cấp cho tác vụ xuất |
-| Đọc báo cáo của tenant B | Tenant khác | Không cấp nếu không có nhu cầu được phê duyệt |
-| Thay đổi role người dùng | Cấu hình IAM | Không cấp |
-| Cấp credential hoặc thay quan hệ tin cậy | Quản trị danh tính | Không cấp cho chức năng xuất |
+| Read invoice data permitted for export | Tenant A, right data types | Permitted per policy |
+| Write report files | Tenant A’s storage area and report prefix | Permitted per policy |
+| Approve or delete invoices | Business data | Not granted to export job |
+| Read tenant B reports | Another tenant | Not granted unless approved need exists |
+| Modify user roles | IAM configuration | Not granted |
+| Issue credentials or alter trust relationships | Identity administration | Not granted to export function |
 
-Không cấp quyền quản trị chỉ để tránh tìm hiểu quyền tối thiểu mà tác vụ cần.
+Do not grant administrative permissions just to avoid figuring out the minimal permissions a task needs.
 
-Quyền có thể được biểu diễn qua role, scope, policy tài nguyên hoặc tổ hợp cơ chế. Điều cần bảo toàn là ý nghĩa và phạm vi, không phải tên gọi của mô hình.
+Permissions may be represented via roles, scopes, resource policies, or a combination of mechanisms. What must be preserved is meaning and scope, not the model’s naming.
 
-### 6.2. Scope không tự giải quyết toàn bộ quyền tài nguyên
+### 6.2. Scope alone does not solve all resource permissions
 
-Token có scope `invoice.read` có thể cho biết một loại thao tác được cho phép. API vẫn cần xác định ý nghĩa scope và ràng buộc tài nguyên theo hợp đồng của hệ thống.
+A token with scope `invoice.read` may indicate one type of operation is permitted. The API still must determine the meaning of the scope and resource constraints under the system’s contract.
 
-Một scope đọc chung không tự chứng minh service có quyền đọc mọi tenant. Cần kiểm tra các điều kiện như tenant được cấp, tập tài nguyên, trạng thái dữ liệu và quan hệ ủy quyền nếu có.
+A general read scope does not prove the service has permission to read every tenant. Conditions such as granted tenant, resource set, data state, and delegation relationships (if any) must be checked.
 
-Tương tự, role tên `report_exporter` cần có định nghĩa rõ. Tên role không đủ để giải thích quyền nếu policy phía sau chứa quyền rộng ngoài mục đích.
+Similarly, a role named `report_exporter` needs a clear definition. A role name is insufficient to explain permissions if the underlying policy contains broad permissions beyond its purpose.
 
-### 6.3. Token dành cho API nào phải được kiểm tra ở API đó
+### 6.3. A token intended for one API must be checked at that API
 
-Một token được cấp để gọi API hóa đơn không tự có hiệu lực ở dịch vụ quản trị danh tính hoặc kho lưu trữ.
+A token issued to call the invoice API does not automatically have validity at the identity administration service or storage repository.
 
-Bên nhận phải kiểm tra token theo cơ chế đang dùng, bao gồm nguồn tin cậy, mục đích, thời hạn và bên nhận dự kiến. Không chấp nhận mọi token có chữ ký hợp lệ từ một issuer rồi bỏ qua phạm vi sử dụng.
+Recipients must verify the token according to the mechanism in use, including trust source, purpose, lifetime, and intended audience. Do not accept any token with a valid signature from an issuer while ignoring usage scope.
 
-Không chuyển token người dùng qua mọi service chỉ vì thuận tiện. Nếu cần gọi tiếp, phải xác định token hiện tại có dành cho bên nhận tiếp theo không và mô hình có cho phép việc đó không.
+Do not forward user tokens across every service merely for convenience. If downstream calls are needed, it must be determined whether the current token is intended for the next recipient and whether the model permits it.
 
-### 6.4. Ngăn service trở thành nơi thực hiện thay ngoài ý muốn
+### 6.4. Prevent a service from becoming an unintended proxy
 
-Một lỗi thường gặp là service có quyền rộng nhưng tin dữ liệu đầu vào do bên ít quyền kiểm soát.
+A common mistake is a service with broad permissions trusting input data controlled by a less-privileged party.
 
-Ví dụ:
+Example:
 
 ```text
-Client chọn account bất kỳ
+Client picks an arbitrary account
     ↓
-Service đọc dữ liệu bằng quyền riêng
+Service reads data using its own permissions
     ↓
-Service gửi dữ liệu tới địa chỉ đích do client cung cấp
+Service sends data to a destination address supplied by the client
 ```
 
-Dù service xác thực đúng bằng credential của nó, luồng này vẫn có thể làm lộ dữ liệu nếu không kiểm tra quyền người yêu cầu, phạm vi nguồn và đích nhận.
+Even if the service authenticates properly with its own credential, this flow can still leak data if requester permissions, source scope, and target destination are not checked.
 
-Đây là dạng rủi ro confused deputy: một bên có quyền bị lợi dụng để thực hiện việc mà bên yêu cầu không được phép tự làm.
+This is a form of confused deputy risk: a privileged party is exploited to perform an action the requester is not allowed to perform directly.
 
-Biện pháp thiết kế gồm giới hạn thao tác, kiểm tra tài nguyên thực tế, bảo toàn ngữ cảnh ủy quyền và kiểm soát cả đầu ra. Xác thực service là một lớp căn cứ; nó không giải quyết toàn bộ bài toán này.
+Design measures include restricting operations, checking actual resources, preserving delegation context, and controlling outputs as well. Service authentication is a foundational layer; it does not solve this entire problem on its own.
 
-## 7. Ví dụ: service xuất báo cáo gọi API và kho lưu trữ
+## 7. Example: report export service calling an API and storage
 
-### 7.1. Các chủ thể và ranh giới
+### 7.1. Subjects and boundaries
 
-Trong ví dụ này, service báo cáo chạy bằng quyền riêng đã được cấp cho công việc xuất dữ liệu của tenant A. Nó không hoạt động thay một người dùng cụ thể.
+In this example, the reporting service runs under its own permissions granted for tenant A’s data export work. It does not act on behalf of a specific user.
 
 ```mermaid
 flowchart LR
-    A[Workload xuất báo cáo] --> B[Nguồn cấp danh tính được tin cậy]
-    B --> C[Ngữ cảnh truy cập phù hợp từng API]
-    C --> D[API hóa đơn]
-    C --> E[Dịch vụ lưu trữ]
-    D --> F[Kiểm tra danh tính service và quyền đọc]
-    E --> G[Kiểm tra danh tính service và quyền ghi]
+    A[Report export workload] --> B[Trusted identity provider]
+    B --> C[Access context appropriate for each API]
+    C --> D[Invoice API]
+    C --> E[Storage service]
+    D --> F[Check service identity and read permission]
+    E --> G[Check service identity and write permission]
 ```
 
-“Ngữ cảnh truy cập phù hợp từng API” có thể sử dụng các token hoặc cơ chế riêng theo kiến trúc. Sơ đồ không yêu cầu một token dùng chung cho mọi bên.
+“Access context appropriate for each API” may use separate tokens or mechanisms depending on architecture. The diagram does not require a single shared token for all parties.
 
-API hóa đơn kiểm tra quyền đọc nguồn dữ liệu. Kho lưu trữ kiểm tra quyền ghi đích. Cả hai cần nhận diện đúng service theo quan hệ tin cậy của mình.
+The invoice API checks source data read permissions. Storage checks destination write permissions. Both must identify the service accurately according to their own trust relationships.
 
-### 7.2. Quyết định phía API hóa đơn
+### 7.2. Decision on the invoice API side
 
-Giả mã minh họa:
+Illustrative pseudocode:
 
 ```text
 function exportInvoice(request, invoiceId):
@@ -342,166 +342,166 @@ function exportInvoice(request, invoiceId):
     return result
 ```
 
-Các tên hàm mô tả trách nhiệm, không phải API triển khai sẵn.
+Function names describe responsibilities, not ready-made implementation APIs.
 
-Những ranh giới quan trọng:
+Important boundaries:
 
-- Danh tính service không được lấy từ một trường tự khai báo.
-- Tenant của dữ liệu được xác định từ tài nguyên thực tế.
-- Chỉ xuất các trường được phép.
-- Đích ghi được xác định hoặc kiểm tra theo chính sách.
-- Credential gọi kho lưu trữ phải phù hợp với kho lưu trữ.
-- Kết quả thao tác được kiểm toán riêng với quyết định cho phép.
+- Service identity must not be taken from a self-declared field.
+- Data tenant is determined from the actual resource.
+- Export only permitted fields.
+- Write destination is determined or checked per policy.
+- Credentials calling storage must be appropriate for storage.
+- Operation outcome is audited separately from the allow decision.
 
-### 7.3. Khi yêu cầu bắt đầu từ một người dùng
+### 7.3. When the request originates from a user
 
-Nếu Lan bấm xuất báo cáo, ứng dụng cần thêm quyết định xem Lan có được yêu cầu xuất dữ liệu đó không.
+If Lan clicks export report, the application needs an additional decision checking whether Lan is permitted to request exporting that data.
 
-Sau khi chấp nhận, tác vụ có thể chạy bằng quyền riêng của service hoặc tiếp tục theo mô hình đại diện người dùng. Hai lựa chọn có cách kiểm tra và thu hồi khác nhau.
+Once accepted, the task may run using the service’s own permissions or continue under a user delegation model. The two choices have different verification and revocation mechanisms.
 
-Cần ghi rõ:
-
-```text
-requested_by: account của Lan
-executed_by: danh tính workload
-represented_subject: chỉ có nếu mô hình cần và có căn cứ
-target_scope: tenant và dữ liệu được xuất
-```
-
-Không gán `requested_by` thành subject hiệu lực một cách máy móc. Cũng không bỏ nó nếu cần giải thích ai đã khởi tạo tác vụ.
-
-Nếu chính sách yêu cầu Lan vẫn có quyền tại lúc worker chạy, phải đánh giá lại điều kiện đó. Nếu service được phép hoàn tất tác vụ đã tiếp nhận bằng quyền riêng, cần chính sách riêng cho quyền thực thi và phạm vi công việc.
-
-## 8. Quản lý credential và quan hệ tin cậy
-
-### 8.1. Ưu tiên giảm bí mật dài hạn phải phân phối
-
-Khi nền tảng hỗ trợ cơ chế danh tính workload phù hợp, có thể giảm nhu cầu lưu một bí mật tĩnh trong mỗi bản triển khai.
-
-Cơ chế này vẫn cần quản lý:
-
-- Workload nào được nhận danh tính.
-- Điều kiện về môi trường hoặc cấu hình triển khai.
-- Phạm vi quyền được cấp.
-- Thời hạn bằng chứng hoặc token.
-- Bên có quyền thay cấu hình tin cậy.
-- Cách chấm dứt khả năng nhận danh tính khi workload không còn hợp lệ.
-
-Token ngắn hạn giúp giới hạn thời gian sử dụng của một token đã lộ, nhưng không tự khắc phục việc kẻ tấn công vẫn có khả năng nhận token mới. Cần xử lý cả nguồn cấp danh tính và workload bị kiểm soát.
-
-### 8.2. Nếu dùng bí mật tĩnh, quản lý như một tài sản bảo mật
-
-Client secret, khóa API hoặc khóa riêng không nên được:
-
-- Ghi vào mã nguồn hoặc tệp cấu hình được chia sẻ rộng.
-- Đưa vào image để mọi môi trường dùng chung.
-- In ra log khi khởi động hoặc khi request lỗi.
-- Gửi qua kênh không phù hợp chỉ để tiện vận hành.
-- Dùng chung cho nhiều service mà không có căn cứ rõ ràng.
-
-Có thể dùng hệ thống quản lý secret hoặc cơ chế phân phối được nền tảng hỗ trợ. Bản thân quyền đọc secret cũng phải được giới hạn và kiểm toán.
-
-Việc lưu bí mật trong một biến môi trường không tự làm nó an toàn. Cần xem ai đọc được môi trường tiến trình, cấu hình triển khai, bản dump hoặc thông tin gỡ lỗi.
-
-Đối với khóa riêng, giảm khả năng xuất hoặc sao chép khóa khi nền tảng có khả năng phù hợp cũng có thể giúp kiểm soát rủi ro.
-
-### 8.3. Xoay vòng cần có kế hoạch chuyển tiếp
-
-Một quy trình xoay vòng có thể gồm:
-
-1. Tạo hoặc cấp credential mới theo cơ chế được hỗ trợ.
-2. Phân phối tới đúng workload hoặc thay quan hệ tin cậy tương ứng.
-3. Xác minh service sử dụng được credential mới.
-4. Kết thúc khả năng sử dụng credential cũ.
-5. Kiểm tra nơi còn giữ bản sao hoặc vẫn gọi bằng credential cũ.
-
-Khoảng chồng lấn, nếu cần, phải được kiểm soát. Không giữ credential cũ vô thời hạn chỉ vì chưa biết service nào còn dùng.
-
-Credential thay đổi không bắt buộc đổi danh tính logic của service. Định danh ổn định giúp tiếp tục theo dõi quyền và lịch sử trong khi bằng chứng xác thực được thay thế.
-
-### 8.4. Thu hồi credential không luôn thu hồi token đã phát hành
-
-Vô hiệu hóa một client secret có thể ngăn việc lấy token mới bằng secret đó, nhưng không mặc nhiên làm mọi access token đã cấp mất hiệu lực ngay.
-
-Tương tự, thu hồi một chứng thư hoặc thay cấu hình nhận danh tính cần được thực thi tại các nơi kiểm tra liên quan. Phiên kết nối, token, cache và cơ chế kiểm tra của từng thành phần có thể ảnh hưởng thời gian tác động.
-
-Thiết kế phải xác định rõ:
-
-- Ngăn lần xác thực hoặc cấp token tiếp theo bằng cách nào.
-- Xử lý bằng chứng truy cập đã cấp bằng cách nào.
-- API nào cần cập nhật chính sách hoặc kiểm tra trạng thái.
-- Mức trễ tối đa chấp nhận được.
-
-Không nên dùng một thao tác duy nhất rồi giả định toàn bộ chuỗi truy cập đã dừng.
-
-### 8.5. Khi nghi ngờ credential bị lộ
-
-Ứng phó cần xét cả credential và phạm vi service có thể truy cập.
-
-Các hành động có thể gồm cô lập workload bị ảnh hưởng, thu hồi hoặc thay credential, ngăn cấp token mới, xử lý token còn hiệu lực, giới hạn quyền và kiểm tra hoạt động bất thường.
-
-Đổi secret mà giữ nguyên một workload đã bị kiểm soát có thể khiến secret mới tiếp tục bị lấy. Cần xác định và xử lý nguồn lộ, không chỉ thay giá trị bí mật.
-
-## 9. Vòng đời một danh tính service
-
-### 9.1. Khởi tạo
-
-Trước khi cấp quyền, cần xác định service phục vụ chức năng nào, ai chịu trách nhiệm và nó sẽ chạy ở đâu.
-
-Một yêu cầu tạo danh tính nên mô tả được:
+It is necessary to record clearly:
 
 ```text
-Mục đích: xuất báo cáo đã được cho phép
-Chủ sở hữu: nhóm reporting-platform
-Môi trường: production
-API đích: hóa đơn và lưu trữ báo cáo
-Phạm vi: tenant A và vùng báo cáo được cấp
-Cơ chế xác thực: theo nền tảng vận hành
-Rà soát: theo chính sách của tổ chức
+requested_by: Lan's account
+executed_by: workload identity
+represented_subject: present only if model needs it and has basis
+target_scope: tenant and data being exported
 ```
 
-Đây là thông tin quản trị, không phải credential.
+Do not mechanically set `requested_by` as the effective subject. Nor drop it if explaining who initiated the task is needed.
 
-Không tạo account kỹ thuật không có owner hoặc không biết chức năng sử dụng. Khi cần thu hồi hoặc xử lý sự cố, danh tính không rõ chủ sở hữu rất khó đánh giá.
+If policy requires Lan to still hold permission when the worker runs, that condition must be re-evaluated. If the service is permitted to complete an accepted task under its own permissions, a dedicated policy is needed for execution authority and work scope.
 
-### 9.2. Vận hành và thay đổi
+## 8. Managing credentials and trust relationships
 
-Khi service thay chức năng, môi trường hoặc nhóm phụ trách, cần xem lại quyền và quan hệ tin cậy.
+### 8.1. Prefer reducing long-lived secrets that must be distributed
 
-Không chỉ cộng thêm quyền mới rồi giữ toàn bộ quyền cũ. Một service chuyển từ chức năng quản trị sang chỉ đọc vẫn cần được thu hẹp quyền theo chức năng hiện tại.
+When a platform supports appropriate workload identity mechanisms, the need to store a static secret in each deployment can be reduced.
 
-Các thay đổi đáng chú ý gồm:
+This mechanism still needs governance:
 
-- Thêm API đích.
-- Mở rộng tenant hoặc loại dữ liệu.
-- Bổ sung thao tác ghi, xóa hoặc quản trị.
-- Cho phép một workload khác nhận cùng danh tính.
-- Thay owner hoặc nhà cung cấp vận hành.
-- Thay nguồn mã, image hoặc cơ chế triển khai.
+- Which workloads may receive the identity.
+- Conditions on environment or deployment configuration.
+- Granted permission scope.
+- Lifetime of evidence or tokens.
+- Who has authority to modify trust configurations.
+- How to terminate identity acquisition when the workload is no longer valid.
 
-Quyền quản trị việc cấp phát account hoặc role là đặc quyền có ảnh hưởng lớn. Một service đồng bộ danh tính cần quyền đúng nghiệp vụ đồng bộ, thay vì mặc định quản trị toàn bộ hệ thống IAM.
+Short-lived tokens help limit the usable window of a leaked token, yet do not fix an attacker’s ability to keep obtaining new tokens. Both the identity source and the compromised workload must be addressed.
 
-### 9.3. Rà soát và ngừng sử dụng
+### 8.2. If using static secrets, manage them as security assets
 
-Rà soát cần xem cả quyền được cấu hình và cách sử dụng thực tế.
+Client secrets, API keys, or private keys should not be:
 
-Một credential chưa có hoạt động gần đây có thể là thành phần dự phòng hoặc tác vụ chạy thưa. Ngược lại, credential vẫn có hoạt động không chứng minh nó còn có mục đích được chấp thuận. Dữ liệu sử dụng là căn cứ hỗ trợ, không thay thế trách nhiệm xác nhận.
+- Hardcoded in source code or widely shared configuration files.
+- Baked into images shared across all environments.
+- Printed to logs on startup or when requests fail.
+- Sent over inappropriate channels just for operational convenience.
+- Shared across multiple services without clear justification.
 
-Khi ngừng service, cần xem xét:
+A secret management system or platform-supported distribution mechanism may be used. Permission to read the secret itself must also be restricted and audited.
 
-- Dừng workload, lịch chạy và các trigger liên quan.
-- Ngăn nhận danh tính hoặc phát hành token mới.
-- Thu hồi credential và quyền không còn cần.
-- Xử lý token, kết nối hoặc tác vụ còn tồn tại.
-- Xóa các bản sao secret và cấu hình không còn dùng.
-- Lưu dấu vết quản trị cần thiết theo chính sách.
-- Cập nhật owner và phụ thuộc để tránh khôi phục ngoài ý muốn.
+Storing a secret in an environment variable does not make it safe on its own. You must examine who can read process environments, deployment configs, dumps, or debug output.
 
-Không tái sử dụng tùy tiện identifier của service cũ cho một chức năng mới. Việc đó có thể làm chức năng mới nhận quyền cũ hoặc khiến lịch sử hoạt động khó phân biệt.
+For private keys, reducing the ability to export or copy keys when the platform provides suitable capabilities can also help control risk.
 
-## 10. Kiểm toán hành động của service
+### 8.3. Rotation needs a transition plan
 
-Một sự kiện hữu ích có thể ghi:
+A rotation process may include:
+
+1. Creating or issuing a new credential via a supported mechanism.
+2. Distributing to the right workload or updating the corresponding trust relationship.
+3. Verifying the service can use the new credential.
+4. Ending usability of the old credential.
+5. Checking where copies remain or callers still using the old credential.
+
+Overlap windows, if needed, must be bounded. Do not keep old credentials indefinitely simply because it is unknown which services still use them.
+
+Changing credentials does not require changing the service’s logical identity. A stable identifier allows tracking permissions and history continuously while authentication evidence is replaced.
+
+### 8.4. Revoking credentials does not always revoke issued tokens
+
+Disabling a client secret can prevent obtaining new tokens with that secret, yet does not implicitly invalidate all already-issued access tokens immediately.
+
+Similarly, revoking a certificate or altering identity-acquisition configuration must be enforced at relevant verification points. Connection sessions, tokens, caches, and each component’s validation mechanism can affect time to take effect.
+
+The design must specify clearly:
+
+- How subsequent authentication or token issuance is prevented.
+- How already-issued access evidence is handled.
+- Which APIs need policy updates or live status checks.
+- Maximum acceptable latency.
+
+Do not take a single action and assume the entire access chain has stopped.
+
+### 8.5. When credential compromise is suspected
+
+Response must examine both the credential and the scope the service can access.
+
+Actions may include isolating affected workloads, revoking or rotating credentials, preventing new token issuance, handling valid tokens, restricting permissions, and inspecting anomalous activity.
+
+Rotating a secret while leaving a compromised workload intact can allow the new secret to be stolen again. The exposure source must be identified and remediated, not just the secret value replaced.
+
+## 9. Lifecycle of a service identity
+
+### 9.1. Creation
+
+Before granting permissions, determine what function the service serves, who is responsible, and where it will run.
+
+An identity creation request should describe:
+
+```text
+Purpose: export approved reports
+Owner: reporting-platform team
+Environment: production
+Target APIs: invoices and report storage
+Scope: tenant A and granted report area
+Authentication mechanism: per operating platform
+Review: per organizational policy
+```
+
+This is governance information, not credentials.
+
+Do not create technical accounts without an owner or unknown usage purpose. When revocation or incident response is needed, ownerless identities are very difficult to evaluate.
+
+### 9.2. Operation and changes
+
+When a service changes function, environment, or responsible team, permissions and trust relationships must be reviewed.
+
+Do not merely add new permissions while keeping all old ones. A service transitioning from administrative functions to read-only still needs permissions narrowed to its current function.
+
+Notable changes include:
+
+- Adding target APIs.
+- Expanding tenants or data types.
+- Adding write, delete, or administrative operations.
+- Allowing another workload to assume the same identity.
+- Changing owner or operational provider.
+- Changing code source, image, or deployment mechanism.
+
+Permission to administer account or role provisioning is a high-impact privilege. An identity-sync service needs permissions matching the sync business task, rather than full default IAM system administration.
+
+### 9.3. Review and decommissioning
+
+Reviews need to examine both configured permissions and actual usage.
+
+A credential with no recent activity may be a standby component or a rarely running job. Conversely, an active credential does not prove it still has an approved purpose. Usage data is supporting evidence, not a substitute for owner confirmation.
+
+When retiring a service, consider:
+
+- Stopping workloads, schedules, and related triggers.
+- Preventing new identity acquisition or token issuance.
+- Revoking credentials and permissions no longer needed.
+- Handling remaining tokens, connections, or tasks.
+- Removing unused secret copies and configurations.
+- Retaining necessary administrative trails per policy.
+- Updating owners and dependencies to avoid unintended restoration.
+
+Do not arbitrarily reuse an old service identifier for a new function. Doing so can cause the new function to inherit old permissions or make activity history hard to distinguish.
+
+## 10. Auditing service actions
+
+A useful event might record:
 
 ```json
 {
@@ -522,90 +522,90 @@ Một sự kiện hữu ích có thể ghi:
 }
 ```
 
-Đây là schema minh họa. Tác vụ chạy theo lịch có thể không có `requested_by_account_id`; luồng đại diện người dùng có thể cần thêm subject được đại diện và căn cứ ủy quyền.
+This is an illustrative schema. A scheduled job may not have `requested_by_account_id`; a user-delegation flow may need to add the represented subject and delegation basis.
 
-Những điểm cần bảo toàn:
+Points to preserve:
 
-- Danh tính logic của service để theo dõi xuyên các lần triển khai.
-- Tham chiếu instance hoặc tác vụ nếu cần truy vết chi tiết.
-- Môi trường và tenant liên quan.
-- Người yêu cầu, nếu có và nếu thông tin được thiết lập tin cậy.
-- Quyền riêng hay chế độ đại diện người dùng.
-- Hành động, tài nguyên, kết quả cấp quyền và kết quả thực thi.
+- Logical identity of the service to track across deployments.
+- Instance or task reference if granular tracing is needed.
+- Relevant environment and tenant.
+- Requester, if present and established reliably.
+- Own authority vs. user delegation mode.
+- Action, resource, authorization outcome, and execution outcome.
 
-Cho phép không đồng nghĩa thao tác đã thành công. Một API có thể cho phép ghi nhưng kho lưu trữ lỗi; log cần phân biệt hai kết quả.
+Permitting does not mean the operation succeeded. An API might permit writing while storage fails; logs need to distinguish the two outcomes.
 
-Không ghi token, client secret, khóa riêng hoặc toàn bộ dữ liệu xuất vào log chỉ để chứng minh service đã chạy. Credential dùng để truy cập và identifier dùng cho kiểm toán phải được phân biệt.
+Do not log tokens, client secrets, private keys, or entire exported datasets just to prove the service ran. Credentials used for access and identifiers used for auditing must be kept separate.
 
-Owner của service có thể được tra cứu qua hệ thống quản lý danh tính hoặc cấu hình. Không nên ghi một người thành actor thực thi chỉ vì họ là owner.
+The service owner can be looked up through the identity management system or configuration. A person should not be recorded as the executing actor merely because they are the owner.
 
-## 11. Các tình huống thường gặp
+## 11. Common scenarios
 
-### 11.1. Nhân viên tạo service nghỉ việc
+### 11.1. The employee who created a service leaves
 
-Một worker dùng credential cá nhân của người viết. Khi người đó nghỉ việc, nhóm vận hành muốn giữ account để worker tiếp tục chạy.
+A worker uses its author’s personal credentials. When that person leaves, the operations team wants to keep the account so the worker keeps running.
 
-**Phân tích:** đây là dấu hiệu danh tính phần mềm bị gắn sai với vòng đời con người. Cần chuyển sang danh tính service được quản lý, xác nhận quyền cần thiết và xử lý credential cũ.
+**Analysis:** this is a sign software identity was wrongly tied to a human lifecycle. It must be migrated to a managed service identity, required permissions confirmed, and old credentials handled.
 
-Không nên giữ khả năng đăng nhập của người đã nghỉ chỉ để bảo toàn một tác vụ nền.
+A departed person’s login capability should not be kept alive just to preserve a background task.
 
-### 11.2. Service thử nghiệm có quyền trên sản xuất
+### 11.2. A test service has permissions in production
 
-Một service phát triển sử dụng chung credential với production.
+A development service shares credentials with production.
 
-**Phân tích:** sự cố ở môi trường thử nghiệm có thể mở đường tới dữ liệu sản xuất. Cần tách danh tính, credential hoặc quan hệ tin cậy và chính sách theo ranh giới môi trường.
+**Analysis:** an incident in the test environment can open a path to production data. Identities, credentials or trust relationships, and policies must be separated along environment boundaries.
 
-Chỉ đổi tên cấu hình thành `dev` không đủ nếu danh tính thực tế vẫn có cùng quyền production.
+Changing a configuration label to `dev` is insufficient if the actual identity still carries the same production permissions.
 
-### 11.3. Service có scope đọc nhưng API cho phép ghi
+### 11.3. Service has read scope but API allows writing
 
-API chỉ kiểm tra token hợp lệ rồi cho thực hiện mọi endpoint.
+The API only checks whether the token is valid and then allows calling every endpoint.
 
-**Phân tích:** xác thực đã có nhưng cấp quyền chưa được thực thi đầy đủ. API phải kiểm tra quyền cho hành động và tài nguyên, bao gồm giới hạn scope và các điều kiện nội bộ.
+**Analysis:** authentication exists, but authorization is not adequately enforced. The API must check permissions for the action and resource, including scope limits and internal conditions.
 
-Việc hai endpoint cùng thuộc một service không có nghĩa quyền đọc ở endpoint này cho phép ghi ở endpoint kia.
+Two endpoints belonging to the same service does not mean read permission on one endpoint allows writing on the other.
 
-### 11.4. Job giữ quyền người dùng cũ
+### 11.4. Job keeps stale user permissions
 
-Lan yêu cầu xuất dữ liệu, nhưng membership của Lan hết hạn trước khi worker chạy. Worker giữ nguyên một bản sao role từ lúc tạo job.
+Lan requests a data export, but Lan’s membership expires before the worker runs. The worker keeps a copy of roles from job creation time.
 
-**Phân tích:** cách xử lý phải theo chính sách thời điểm thực thi. Nếu cần quyền người dùng hiện hành, phải kiểm tra lại. Nếu job chạy bằng quyền riêng đã được chấp nhận cho service, cần xác định rõ căn cứ và giới hạn của chế độ đó.
+**Analysis:** handling must follow the execution-time policy. If current user permissions are required, they must be re-checked. If the job runs under its own accepted service authority, the basis and limits of that mode must be clearly defined.
 
-Không âm thầm dùng quyền cũ vô thời hạn rồi ghi mọi hành động như Lan vẫn đang trực tiếp thực hiện.
+Do not silently use stale permissions indefinitely and log every action as if Lan were still directly performing it.
 
-## 12. Những lỗi thiết kế cần tránh
+## 12. Design mistakes to avoid
 
-| Lỗi | Hậu quả | Cách thiết kế phù hợp |
+| Mistake | Consequence | Appropriate design |
 |---|---|---|
-| Dùng account cá nhân cho service | Lẫn trách nhiệm và vòng đời | Dùng danh tính service/workload được quản lý |
-| Dùng chung danh tính cho nhiều chức năng khác quyền | Phạm vi tác động lớn, khó thu hồi | Tách theo ranh giới chức năng và tin cậy cần thiết |
-| Dùng chung quyền giữa thử nghiệm và sản xuất | Sự cố môi trường yếu ảnh hưởng production | Tách danh tính và phạm vi theo môi trường |
-| Tin tên service trong header | Giả mạo actor | Xác thực bằng cơ chế tin cậy và ánh xạ rõ |
-| Token hợp lệ thì cho mọi hành động | Thiếu authorization | Kiểm tra action, resource, scope và điều kiện |
-| Có credential service thì được thay mọi người dùng | Mất ranh giới đại diện | Giữ cơ chế ủy quyền và subject được đại diện |
-| Cấp quyền quản trị để tác vụ dễ chạy | Vượt xa nhu cầu công việc | Cấp đúng quyền tối thiểu và rà soát |
-| Cho phép tự do triển khai dưới danh tính mạnh | Vượt quyền qua mã được chạy | Kiểm soát bên có thể nhận và sử dụng danh tính |
-| Đổi secret nhưng bỏ qua token và workload bị xâm phạm | Truy cập trái phép tiếp tục | Xử lý nguồn lộ, cấp phát và bằng chứng còn hiệu lực |
-| Không có owner hoặc mục đích | Không ai chịu trách nhiệm thu hồi | Quản lý danh tính như một đối tượng có vòng đời |
-| Chỉ log tên service | Thiếu ngữ cảnh đại diện và tài nguyên | Ghi chủ thể thực thi, người yêu cầu, phạm vi và kết quả |
+| Using a personal account for a service | Mixed accountability and lifecycles | Use managed service/workload identities |
+| Sharing an identity across functions with different permissions | Large blast radius, hard to revoke | Separate by functional boundary and required trust |
+| Sharing permissions between test and production | Weak-environment incident affects production | Separate identities and scope by environment |
+| Trusting service name in a header | Actor spoofing | Authenticate via trusted mechanism and map clearly |
+| Allowing any action once token is valid | Missing authorization | Check action, resource, scope, and conditions |
+| Allowing service with credentials to act for any user | Loss of delegation boundaries | Maintain delegation mechanisms and represented subjects |
+| Granting admin permissions so jobs run easily | Far exceeds task needs | Grant exact least privilege and review |
+| Allowing free deployment under strong identities | Privilege escalation via executed code | Control who can assume and use the identity |
+| Rotating secret while ignoring tokens and compromised workloads | Unauthorized access continues | Remediate leak source, provisioning, and valid evidence |
+| Lacking an owner or purpose | No one responsible for revocation | Manage identity as an object with a lifecycle |
+| Logging only service name | Missing delegation and resource context | Log executing subject, requester, scope, and outcome |
 
-## 13. Câu hỏi thiết kế cần trả lời được
+## 13. Design questions you must be able to answer
 
-1. Service làm gì và cần truy cập những API, hành động, tài nguyên nào?
-2. Danh tính logic, workload đang chạy và instance cụ thể được phân biệt ra sao?
-3. Mỗi luồng dùng quyền riêng hay quyền đại diện người dùng?
-4. Ai được nhận danh tính, đọc credential hoặc triển khai mã chạy dưới danh tính đó?
-5. Phạm vi tenant, môi trường và dữ liệu được thực thi tại đâu?
-6. Credential được cấp, lưu, xoay vòng và thu hồi bằng cách nào?
-7. Sau khi thu hồi, token hoặc ngữ cảnh cũ có thể còn được chấp nhận trong bao lâu?
-8. Ai là owner và khi nào phải rà soát lại quyền?
-9. Log có giải thích được service đã làm gì, cho ai, trên phạm vi nào và với kết quả nào không?
-10. Khi service ngừng hoạt động, những account, policy, secret, lịch chạy và quan hệ tin cậy nào cần được dọn?
+1. What does the service do, and which APIs, actions, and resources does it need to access?
+2. How are logical identity, running workload, and specific instances distinguished?
+3. Does each flow use the service’s own authority or delegated user permissions?
+4. Who is allowed to assume the identity, read credentials, or deploy code running under that identity?
+5. Where are tenant, environment, and data scopes enforced?
+6. How are credentials issued, stored, rotated, and revoked?
+7. After revocation, for how long can old tokens or contexts still be accepted?
+8. Who is the owner and when must permissions be reviewed?
+9. Do logs explain what the service did, for whom, in which scope, and with what outcome?
+10. When the service is retired, which accounts, policies, secrets, schedules, and trust relationships must be cleaned up?
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key takeaways
 
-Service là một actor phần mềm có thể vừa gọi vừa cung cấp tài nguyên. Service, workload, service account, principal và credential là các thành phần liên quan nhưng không đồng nhất.
+A service is a software actor that can both call and provide resources. Service, workload, service account, principal, and credential are related but non-identical components.
 
-Cần xác định rõ service đang dùng quyền riêng hay đại diện người dùng. Xác thực service không tự cấp mọi quyền, không chứng minh danh tính người dùng và không thay việc kiểm tra hành động, tài nguyên, tenant cùng phạm vi ủy quyền.
+It must be clearly determined whether a service is using its own permissions or acting on behalf of a user. Service authentication does not automatically grant all permissions, does not prove a user’s identity, and does not replace checking action, resource, tenant, and delegation scope.
 
-Một danh tính service cần mục đích, owner, quyền tối thiểu và vòng đời rõ ràng. Kiểm soát cả bên được sử dụng danh tính, quản lý credential và giữ dấu vết kiểm toán là nền tảng để vận hành an toàn các tác vụ không có con người đăng nhập trực tiếp.
+A service identity needs a clear purpose, owner, least privilege, and lifecycle. Controlling who can use the identity, managing credentials, and maintaining audit trails are the foundation for safely operating tasks without a directly logged-in human.

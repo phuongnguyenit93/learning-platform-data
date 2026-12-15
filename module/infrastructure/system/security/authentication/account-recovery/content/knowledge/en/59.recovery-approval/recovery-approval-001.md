@@ -1,58 +1,58 @@
 # Approval request creation
 
-## 1. Yêu cầu phê duyệt recovery là gì?
+## 1. What is a recovery approval request?
 
-Khi người dùng mất mật khẩu, thiết bị chứa MFA hoặc passkey cuối cùng, hệ thống có thể cần một bước phê duyệt trước khi cho phép thay đổi phương thức xác thực. Bước đó bắt đầu bằng việc tạo **approval request**: một hồ sơ đề nghị xem xét một tập hành động recovery cụ thể, dựa trên ngữ cảnh và bằng chứng đã được hệ thống ghi nhận.
+When a user loses their password, MFA device, or last passkey, the system may require an approval step before allowing authentication methods to be changed. That step begins by creating an **approval request**: a record proposing the review of a specific set of recovery actions, based on the context and evidence recorded by the system.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, việc tạo request phải phục vụ khôi phục an toàn: giới hạn thay đổi được đề nghị, liên kết đúng tài khoản và case, cung cấp đủ căn cứ cho người xét duyệt, đồng thời chống giả mạo và lạm dụng.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, request creation must serve secure recovery: scoping the proposed changes, linking the correct account and case, providing sufficient grounds for reviewers, and preventing tampering and abuse.
 
-**Tạo approval request không có nghĩa là recovery đã được chấp thuận.** Nó cũng không cấp phiên đăng nhập đầy đủ, không tự đổi mật khẩu, không gỡ MFA và không biến email mới do người yêu cầu cung cấp thành địa chỉ đáng tin cậy.
+**Creating an approval request does not mean recovery has been approved.** Nor does it grant a full login session, automatically change the password, remove MFA, or turn a new email address provided by the requester into a trusted address.
 
-Ví dụ: Mai mất điện thoại chứa MFA. Sau khi hoàn thành các bước thu thập bằng chứng theo tuyến hỗ trợ được phép, case đủ điều kiện chuyển sang nhóm xét duyệt. Hệ thống tạo request đề nghị thay thế MFA trong phạm vi xác định. Chỉ khi việc xét duyệt và các điều kiện thực thi tiếp theo đều đạt, hệ thống mới có thể cho phép thao tác tương ứng.
+For example: Mai loses the phone holding her MFA. After completing evidence collection steps through an authorized support channel, the case becomes eligible to move to the review team. The system creates a request proposing MFA replacement within a defined scope. Only when both the review and subsequent execution conditions pass can the system permit the corresponding operation.
 
-Điều cần thiết kế ở đây là **cách tạo đúng hồ sơ để xét duyệt**, thay vì gộp tạo hồ sơ, ra quyết định và đổi thông tin xác thực vào một nút duy nhất.
+What needs to be designed here is **how to create the right record for review**, rather than bundling record creation, decision-making, and credential changes into a single button.
 
-## 2. Các đối tượng và ranh giới quyền hạn
+## 2. Actors, objects, and authority boundaries
 
-Một workflow thường có các đối tượng sau:
+A workflow typically involves the following entities:
 
-| Đối tượng | Vai trò | Không được suy diễn |
+| Entity | Role | Must not be inferred |
 |---|---|---|
-| `RecoveryCase` | Hồ sơ của một quá trình khôi phục | Biết mã case không chứng minh quyền với tài khoản |
-| Người gửi đề nghị | Người dùng trong phiên recovery giới hạn, nhân viên hoặc dịch vụ được phép | Được tạo request không đồng nghĩa được tự duyệt |
-| Tài khoản đích | Tài khoản chịu tác động nếu recovery hoàn tất | Không lấy tùy ý từ email hoặc `accountId` trong body |
-| `ApprovalRequest` | Đề xuất có phạm vi, phiên bản và thời hạn | Request tồn tại không phải quyền đăng nhập |
-| Người phê duyệt | Chủ thể được chính sách cho phép xét duyệt | Không chọn tùy ý theo địa chỉ liên hệ mới |
-| Bằng chứng | Dữ liệu hoặc kết quả đánh giá liên quan tới case | Tệp được tải lên không tự trở thành bằng chứng đã xác minh |
-| Quyền recovery sau phê duyệt | Quyền giới hạn để thực hiện hành động được chấp nhận | Phải được cấp và kiểm soát riêng ở bước sau |
+| `RecoveryCase` | Record of a recovery process | Knowing the case ID does not prove ownership of the account |
+| Submitter | User in a restricted recovery session, staff member, or authorized service | Being allowed to create a request does not mean being allowed to self-approve |
+| Target account | Account affected if recovery completes | Must not be taken arbitrarily from an email or `accountId` in the body |
+| `ApprovalRequest` | Proposal with scope, version, and expiration | Existence of a request is not a login capability |
+| Approver | Principal permitted by policy to review | Must not be chosen arbitrarily from a new contact address |
+| Evidence | Data or assessment results related to the case | An uploaded file does not automatically become verified evidence |
+| Post-approval recovery capability | Restricted capability to perform an accepted action | Must be issued and controlled separately in a later step |
 
-Trong hệ thống có tenant hoặc tổ chức, mọi liên kết phải nằm trong đúng phạm vi tenant. Một nhân viên có quyền ở tổ chức A không được tạo hoặc định tuyến request của tổ chức B chỉ vì biết mã định danh.
+In a multi-tenant or multi-organization system, all bindings must stay within the proper tenant scope. A staff member with privileges in organization A must not create or route a request for organization B merely because they know an identifier.
 
-Danh tính người gửi, danh tính chủ tài khoản và danh tính người phê duyệt là ba vấn đề khác nhau. Xác thực phiên làm việc của nhân viên chỉ xác nhận ai đang thao tác trên công cụ hỗ trợ; nó không thay thế việc xác minh thẩm quyền đối với tài khoản cần khôi phục.
+The identity of the submitter, the identity of the account owner, and the identity of the approver are three distinct concerns. Authenticating a staff member's session only verifies who is operating the support tool; it does not replace verifying authority over the account to be recovered.
 
-## 3. Điều kiện trước khi tạo request
+## 3. Preconditions before creating a request
 
-Không nên cho mọi case vừa mở tự động đi vào hàng đợi phê duyệt. Hệ thống cần xác định điều kiện được phép đề nghị theo từng tuyến recovery.
+Not every newly opened case should automatically enter the approval queue. The system must define eligibility conditions for submitting a proposal per recovery route.
 
-Các kiểm tra thường gồm:
+Typical checks include:
 
-1. Người gọi có quyền truy cập và đề nghị xét duyệt đúng case.
-2. Case đang ở trạng thái cho phép gửi đề nghị, chưa bị hủy, hết hạn hoặc kết thúc.
-3. Tài khoản đích đã được backend liên kết với case theo quy trình phù hợp.
-4. Các bước thu thập hoặc kiểm tra bằng chứng bắt buộc cho tuyến này đã hoàn thành.
-5. Đánh giá rủi ro và bằng chứng còn đủ độ mới để gửi xét duyệt.
-6. Tập thao tác yêu cầu thuộc phạm vi chính sách cho phép.
-7. Đã xác định được tuyến xét duyệt có người đủ thẩm quyền.
-8. Chưa có request đang hoạt động xung đột với cùng lần xét duyệt.
-9. Các hạn mức chống lạm dụng cho việc gửi đề nghị chưa bị vượt.
+1. The caller is authorized to access and submit a review proposal for the specific case.
+2. The case is in a state that allows submitting a proposal, and has not been cancelled, expired, or closed.
+3. The target account has been bound to the case by the backend through an appropriate workflow.
+4. Mandatory evidence collection or verification steps for this route have been completed.
+5. Risk assessment and evidence are still sufficiently fresh to be submitted for review.
+6. The requested set of actions falls within the scope permitted by policy.
+7. A review route with authorized approvers has been identified.
+8. There is no active request conflicting with the same review round.
+9. Anti-abuse rate limits for submitting proposals have not been exceeded.
 
-“Đủ điều kiện gửi xét duyệt” khác với “đủ điều kiện khôi phục”. Có trường hợp nhóm chuyên trách phải xem xét bằng chứng chưa thể tự động kết luận. Khi đó, request phải ghi rõ kết quả là chưa xác lập, thay vì biểu diễn sai rằng quyền sở hữu đã được chứng minh.
+"Eligible to submit for review" differs from "eligible for recovery." There are cases where a specialized team must inspect evidence that cannot be automatically concluded. In such cases, the request must explicitly record the result as unestablished, rather than misrepresenting ownership as proven.
 
-Nếu dịch vụ đánh giá rủi ro không phản hồi, không thay bằng kết quả mặc định “an toàn”. Hệ thống có thể trì hoãn tạo request hoặc chuyển sang tuyến xử lý sự cố đã được chính sách cho phép. Dù chọn cách nào, lỗi hạ tầng không được tự sinh quyền recovery.
+If the risk assessment service does not respond, do not substitute a default "safe" result. The system can defer request creation or transition to a policy-permitted incident-handling path. Whichever option is chosen, an infrastructure failure must never generate recovery capability on its own.
 
-## 4. Đề nghị chính xác hành động nào?
+## 4. What exact actions should be proposed?
 
-Request quá chung như “khôi phục toàn bộ tài khoản” khiến người xét duyệt không biết họ đang cho phép điều gì. Phạm vi cần biểu diễn thành các thao tác rõ ràng, ví dụ:
+An overly broad request like "recover entire account" leaves reviewers unsure of what they are authorizing. The scope must be expressed as explicit operations, for example:
 
 ```text
 RESET_PASSWORD
@@ -60,26 +60,26 @@ REPLACE_MFA_ENROLLMENT
 REGISTER_REPLACEMENT_PASSKEY
 ```
 
-Đây là các tên minh họa. Chính sách có thể yêu cầu tách thành nhiều request nếu rủi ro hoặc người có thẩm quyền khác nhau. Không mặc định rằng được reset mật khẩu thì cũng được gỡ MFA, đổi email và thu hồi toàn bộ phiên.
+These are illustrative names. Policy may require splitting them into separate requests if the risk or authorized approvers differ. Never assume that being allowed to reset a password also grants removing MFA, changing the email, and revoking all sessions.
 
-Một bản đề nghị cần ràng buộc ít nhất:
+A proposal must bind at least:
 
-- Tài khoản và case áp dụng.
-- Tập thao tác được đề nghị.
-- Các điều kiện bắt buộc trước khi thực thi.
-- Đích hoặc phương thức nhận quyền recovery, nếu thao tác cần yếu tố đó.
-- Phiên bản đề nghị để nhận diện chính xác nội dung được xét.
-- Thời hạn mà đề nghị còn có thể được xem xét.
+- The applicable account and case.
+- The set of proposed actions.
+- Mandatory preconditions before execution.
+- The destination or method for receiving the recovery capability, if the action requires that element.
+- A proposal revision to uniquely identify the exact content under review.
+- An expiration time until which the proposal can still be reviewed.
 
-Nếu người yêu cầu bổ sung thao tác đổi email sau khi request đã gửi, đó là thay đổi nội dung đáng kể. Không sửa âm thầm payload đang chờ để chữ “Đồng ý” sau này áp dụng cho phạm vi mới. Cần hủy hoặc thay thế request cũ bằng một revision mới theo chính sách, bảo toàn lịch sử.
+If the requester adds an email change operation after the request has already been submitted, that is a material change in content. Do not silently mutate the pending payload so that a later "Approve" click applies to the new scope. The old request must be cancelled or superseded by a new revision according to policy, preserving history.
 
-Tương tự, một địa chỉ nhận mới phải có trạng thái rõ ràng. “Đã chứng minh quyền kiểm soát hộp thư mới” không đồng nghĩa “đã chứng minh quyền sở hữu tài khoản cũ”. Hai kết luận phải được lưu và sử dụng riêng.
+Similarly, a new destination address must have a clear status. "Proven control of the new mailbox" does not mean "proven ownership of the old account." Both conclusions must be stored and used separately.
 
-## 5. Bản chụp ngữ cảnh khi gửi xét duyệt
+## 5. Context snapshot at review submission
 
-Nếu request chỉ trỏ tới một case có thể bị chỉnh sửa, người xét duyệt có thể đọc dữ liệu khác với dữ liệu tồn tại khi gửi. Để tránh điều này, cần lưu một **bản chụp đề nghị** hoặc tham chiếu tới các phiên bản dữ liệu bất biến.
+If a request only points to a mutable case, reviewers may read different data from what existed at submission time. To prevent this, store a **proposal snapshot** or reference immutable versions of the underlying data.
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ```json
 {
@@ -99,69 +99,69 @@ Một cấu trúc minh họa:
 }
 ```
 
-Thời điểm và khoảng thời gian trên chỉ để minh họa cấu trúc; không phải khuyến nghị dùng thời hạn 30 phút cho mọi hệ thống.
+The timestamps and duration above only illustrate structure; they are not a recommendation to use a 30-minute expiration for every system.
 
-Các tham chiếu phải dẫn tới dữ liệu mà request không thể bị đổi nghĩa khi dữ liệu mới được thêm vào case. Có thể lưu snapshot nhỏ trực tiếp hoặc tham chiếu tới một assessment có version không sửa tại chỗ. Chỉ lưu `assessmentId` trỏ tới bản ghi luôn bị ghi đè là chưa đủ.
+References must resolve to data whose meaning for the request cannot change when new data is added to the case. You can store a small snapshot directly or reference an assessment with an immutable version. Simply storing an `assessmentId` pointing to a record that is overwritten in place is insufficient.
 
-Không sao chép mật khẩu, OTP, recovery code, token đầy đủ hoặc ảnh giấy tờ vào payload đề nghị. Người xét duyệt cần kết quả và tham chiếu bằng chứng theo quyền được cấp; không phải toàn bộ bí mật của người dùng.
+Do not copy passwords, OTPs, recovery codes, full tokens, or identity document images into the proposal payload. Reviewers need assessment results and evidence references according to their granted permissions, not all of the user's secrets.
 
-Bản chụp giúp truy vết điều đã được đề nghị nhưng không đóng băng tính hợp lệ vĩnh viễn. Trước lúc xét duyệt và lúc thực thi, hệ thống vẫn phải kiểm tra case có bị hủy, tài khoản có đổi yếu tố xác thực hoặc rủi ro có thay đổi hay không.
+A snapshot provides traceability of what was proposed, but does not freeze validity forever. Before review and at execution time, the system must still check whether the case has been cancelled, the account has changed authentication factors, or risk has changed.
 
-## 6. Chọn tuyến và người phê duyệt
+## 6. Selecting the approval route and approvers
 
-Tuyến phê duyệt phải được suy ra từ chính sách phía server: loại tài khoản, thao tác đề nghị, mức rủi ro, tenant và mô hình phân quyền. Không lấy trực tiếp danh sách `approverIds` hoặc email người duyệt từ request của người dùng.
+The approval route must be derived from server-side policy: account type, proposed action, risk level, tenant, and authorization model. Do not take an `approverIds` list or approver emails directly from the user's request.
 
-Tùy sản phẩm, tuyến có thể là:
+Depending on the product, the route may be:
 
-- Nhóm hỗ trợ có thẩm quyền cho loại recovery tương ứng.
-- Nhóm chuyên trách đánh giá rủi ro.
-- Quản trị viên tổ chức được phép xử lý tài khoản thuộc phạm vi quản lý.
-- Người liên hệ hoặc người được ủy quyền đã được thiết lập trước theo mô hình sản phẩm.
+- A support group authorized for the corresponding recovery type.
+- A specialized risk review team.
+- An organization administrator permitted to handle accounts within their management scope.
+- A pre-established contact or delegate according to the product model.
 
-Không phải sản phẩm nào cũng hỗ trợ mọi tuyến trên. Nếu không có tuyến hợp lệ, giữ case ở trạng thái phù hợp và báo giới hạn xử lý. Không dùng người gửi yêu cầu làm người phê duyệt mặc định chỉ để request có thể được tạo.
+Not every product supports all of the routes above. If no valid route exists, keep the case in an appropriate state and report the processing limitation. Do not fall back to using the submitter as the default approver just so the request can be created.
 
-Nếu chính sách yêu cầu tách người đề nghị và người duyệt, kiểm tra ngay ở lúc định tuyến và kiểm tra lại khi nhận quyết định. Thành viên nhóm có thể thay đổi sau khi request được tạo; danh sách đã lưu chỉ phục vụ truy vết, không mặc nhiên bảo đảm quyền hiện tại.
+If policy requires separation between submitter and approver, check it at routing time and check it again when receiving a decision. Group membership can change after a request is created; the stored list serves traceability and does not automatically guarantee current authority.
 
-Một email mới do người yêu cầu nhập không được biến thành “người tin cậy” trong chính request đang cần xác minh. Việc thay đổi danh sách người được ủy quyền phải là quy trình riêng với thẩm quyền thích hợp.
+A new email entered by the requester must not become a "trusted person" in the very request requiring verification. Changing the list of authorized delegates must be a separate workflow with appropriate authority.
 
-## 7. Trạng thái tạo request và trạng thái gửi thông báo
+## 7. Request creation state vs. notification delivery state
 
-Trạng thái nghiệp vụ của đề nghị nên tách khỏi trạng thái gửi email hoặc thông báo:
+The business state of the proposal should be separated from email or notification delivery state:
 
-| Dữ liệu | Ví dụ | Ý nghĩa |
+| Data | Example | Meaning |
 |---|---|---|
-| Trạng thái request | `PENDING_REVIEW` | Đã ghi nhận đề nghị, chưa có quyết định cuối cùng |
-| Trạng thái thông báo | `QUEUED`, `SENT`, `FAILED` | Tiến độ giao thông báo tới người có quyền xét duyệt |
-| Trạng thái case | `AWAITING_APPROVAL` | Case đang chờ một vòng xét duyệt cụ thể |
-| Trạng thái thực thi recovery | Chưa được cấp | Chưa cho phép thay đổi thông tin xác thực |
+| Request state | `PENDING_REVIEW` | Proposal recorded; no final decision yet |
+| Notification state | `QUEUED`, `SENT`, `FAILED` | Progress of delivering notification to authorized reviewers |
+| Case state | `AWAITING_APPROVAL` | Case is waiting on a specific review round |
+| Recovery execution state | Not yet granted | Credential changes are not yet permitted |
 
-Một request có thể đã được tạo thành công trong khi email chưa gửi được. Khi đó, retry gửi thông báo bằng cùng request; không tạo một request mới sau mỗi lần SMTP lỗi.
+A request may already be created successfully while the email has not yet been sent. In that case, retry sending the notification using the same request; do not create a new request after every SMTP error.
 
-Với thiết kế cần định tuyến bất đồng bộ, có thể sử dụng trạng thái riêng như `PENDING_ROUTING` trước `PENDING_REVIEW`. Phải nêu rõ giới hạn của trạng thái đó và xử lý trường hợp không định tuyến được. Không hiển thị “đang được phê duyệt” nếu hồ sơ chưa được đưa tới bất kỳ tuyến hợp lệ nào.
+For designs requiring asynchronous routing, a separate state such as `PENDING_ROUTING` can be used before `PENDING_REVIEW`. The limits of that state must be explicitly specified, along with handling for unroutable cases. Do not display "awaiting approval" if the record has not yet reached any valid route.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người gửi được phép
+    participant U as Authorized Submitter
     participant A as Recovery API
-    participant P as Chính sách và đánh giá
-    participant D as Cơ sở dữ liệu
-    participant N as Notification worker
-    U->>A: Tạo approval request cho case
-    A->>A: Xác thực, phân quyền, kiểm tra đầu vào
-    A->>P: Xác định điều kiện, phạm vi và tuyến duyệt
-    P-->>A: Kết quả có phiên bản
-    A->>D: Giao dịch tạo request, đổi case, ghi outbox
-    D-->>A: Commit thành công
-    A-->>U: Đã ghi nhận, đang chờ xét duyệt
-    N->>D: Đọc sự kiện outbox
-    N->>N: Gửi thông báo có chống trùng
+    participant P as Policy & Assessment
+    participant D as Database
+    participant N as Notification Worker
+    U->>A: Create approval request for case
+    A->>A: Authenticate, authorize, validate input
+    A->>P: Determine eligibility, scope, and review route
+    P-->>A: Versioned result
+    A->>D: Transaction: create request, update case, write outbox
+    D-->>A: Commit succeeded
+    A-->>U: Recorded, pending review
+    N->>D: Read outbox events
+    N->>N: Send deduplicated notification
 ```
 
-## 8. Thiết kế API tạo đề nghị
+## 8. Proposal creation API design
 
-Một API minh họa trong kênh recovery đã được xác lập:
+An illustrative API over an established recovery channel:
 
 ```http
 POST /recovery-cases/rc_example_104/approval-requests
@@ -175,16 +175,16 @@ Idempotency-Key: create-approval-example-248
 }
 ```
 
-Thông tin xác thực của phiên recovery hoặc phiên nhân viên được truyền qua cơ chế đã triển khai cho kênh đó; ví dụ lược bỏ chi tiết này. Phiên recovery chỉ có quyền giới hạn đối với đúng case và thao tác cần thiết.
+Authentication credentials for the recovery session or staff session are passed via the mechanism deployed for that channel; the example omits those details. A recovery session only holds restricted permissions for the specific case and required operations.
 
-Server không tin các giá trị trong body chỉ vì chúng có định dạng hợp lệ:
+The server must not trust values in the body merely because they are well-formed:
 
-- `proposalRevision` phải khớp revision hiện hành của case.
-- `requestedActions` phải là tập con được chính sách cho phép, có giới hạn kích thước và không chứa giá trị không hỗ trợ.
-- `deliveryBindingRef` phải thuộc case, đúng mục đích và đúng phiên bản; không cho tham chiếu sang case của người khác.
-- Tenant, tài khoản đích, kết quả bằng chứng, mức rủi ro và tuyến duyệt được xác định từ nguồn server có thẩm quyền.
+- `proposalRevision` must match the current revision of the case.
+- `requestedActions` must be a policy-allowed subset, size-bounded, and free of unsupported values.
+- `deliveryBindingRef` must belong to the case, match the intended purpose and version, and must not reference someone else's case.
+- Tenant, target account, evidence outcomes, risk level, and approval route are determined from authoritative server sources.
 
-Phản hồi cho người có quyền với case có thể là:
+A response to a caller authorized for the case might be:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -193,34 +193,34 @@ Content-Type: application/json
 {
   "requestId": "ar_example_521",
   "state": "PENDING_REVIEW",
-  "message": "Đề nghị đã được ghi nhận và đang chờ xem xét."
+  "message": "Proposal has been recorded and is awaiting review."
 }
 ```
 
-`202 Accepted` ở đây thể hiện việc xử lý xét duyệt còn tiếp tục, không phải xác nhận quyền recovery. Hệ thống khác có thể dùng `201 Created` nếu hợp đồng API nhấn mạnh tài nguyên đã được tạo; cần chọn và mô tả nhất quán.
+Here, `202 Accepted` indicates that review processing is ongoing, not that recovery capability is confirmed. Other systems may use `201 Created` if the API contract emphasizes that a resource was created; choose one and document it consistently.
 
-API công khai không được dùng phản hồi chi tiết để tiết lộ tài khoản có tồn tại, đang có người duyệt nào hoặc đã đăng ký phương thức xác thực nào. Với phiên đã có quyền đối với case, mức thông tin được trả vẫn phải giới hạn theo quyền đó.
+Public APIs must not use detailed responses to leak whether an account exists, which approvers are assigned, or which authentication methods are registered. Even for a session authorized for the case, returned detail must remain bounded by that authorization.
 
-Nếu dùng cookie để xác thực, endpoint thay đổi trạng thái cần cơ chế chống request giả mạo phù hợp. Không cho tạo đề nghị bằng một đường dẫn GET chỉ vì tiện gắn vào email.
+If cookies are used for authentication, state-changing endpoints require appropriate anti-CSRF protection. Do not allow creating a proposal via a GET URL merely for convenience in embedding it in an email.
 
-## 9. Tạo request trong một giao dịch có kiểm soát
+## 9. Creating a request in a controlled transaction
 
-Một luồng tạo bền vững có thể thực hiện theo thứ tự:
+A resilient creation flow can execute in the following order:
 
-1. Kiểm tra phiên, quyền đối với case và cấu trúc đầu vào.
-2. Kiểm tra hạn mức theo các tín hiệu thích hợp.
-3. Chuẩn hóa tập thao tác và nhận diện payload cho idempotency.
-4. Lấy kết quả chính sách, đánh giá và tuyến duyệt từ nguồn tin cậy.
-5. Bắt đầu giao dịch, kiểm tra lại phiên bản và trạng thái case.
-6. Ghi hoặc xác nhận quyền sở hữu khóa idempotency trong phạm vi được phép.
-7. Tạo request với nội dung đề nghị, thời hạn và các tham chiếu có phiên bản.
-8. Liên kết request đang hoạt động với case, đổi trạng thái case nếu hợp đồng yêu cầu.
-9. Ghi sự kiện audit và outbox trong cùng giao dịch.
-10. Commit rồi trả kết quả; gửi thông báo ở bước riêng.
+1. Validate the session, case authorization, and input structure.
+2. Check rate limits using appropriate signals.
+3. Canonicalize the action set and derive a payload fingerprint for idempotency.
+4. Retrieve policy, assessment, and approval route results from authoritative sources.
+5. Start a transaction, and re-verify case version and state.
+6. Record or claim ownership of the idempotency key within the allowed scope.
+7. Create the request with the proposal content, expiration, and versioned references.
+8. Bind the active request to the case, updating case state if required by the contract.
+9. Write audit and outbox events in the same transaction.
+10. Commit and return the result; deliver notifications in a separate step.
 
-Không giữ khóa cơ sở dữ liệu quá lâu trong khi chờ một dịch vụ bên ngoài. Có thể thu thập assessment trước giao dịch rồi kiểm tra version, hiệu lực và độ mới khi commit. Nếu ngữ cảnh đã thay đổi, lấy lại assessment hoặc yêu cầu gửi lại; không cố commit kết quả cũ.
+Do not hold database locks too long while waiting on an external service. Assessments can be gathered before the transaction, then checked for version, validity, and freshness at commit time. If context changed in between, re-fetch assessments or require resubmission; never force-commit stale results.
 
-Ví dụ một cập nhật case có điều kiện:
+Example of a conditional case update:
 
 ```sql
 UPDATE recovery_case
@@ -235,15 +235,15 @@ WHERE tenant_id = :tenant_id
   AND active_approval_request_id IS NULL;
 ```
 
-Tên trạng thái là minh họa. Nếu không cập nhật được đúng một hàng, giao dịch tạo mới phải dừng hoặc chuyển sang nhánh xử lý trùng được xác định rõ. Không để một request mồ côi tồn tại như thể đã gắn thành công với case.
+State names are illustrative. If exactly one row is not updated, the creation transaction must abort or transition to a clearly defined duplicate-handling branch. Never leave an orphaned request existing as though it had been successfully bound to the case.
 
-Ở thiết kế case tham chiếu request và request tham chiếu case, cần sắp xếp thao tác cùng ràng buộc khóa ngoại phù hợp, chẳng hạn tạo request trước rồi cập nhật case trong cùng giao dịch. Bất kỳ lỗi nào của chuỗi thao tác phải rollback toàn bộ phần ghi liên quan.
+In designs where the case references the request and the request references the case, order operations alongside appropriate foreign key constraints—for instance, inserting the request first and then updating the case within the same transaction. Any failure in the sequence must roll back all related writes.
 
-Nếu hai request tới cùng lúc với hai khóa idempotency khác nhau, điều kiện hoặc ràng buộc dữ liệu vẫn phải ngăn hai vòng xét duyệt đang hoạt động cho cùng proposal. Idempotency của HTTP không thay thế kiểm soát đồng thời ở miền nghiệp vụ.
+If two requests arrive concurrently with two different idempotency keys, conditional checks or data constraints must still prevent two active review rounds for the same proposal. HTTP idempotency does not replace business-domain concurrency control.
 
-## 10. Minh họa dựng bản đề nghị bằng Java
+## 10. Illustrative proposal construction in Java
 
-Đoạn mã sau chỉ minh họa việc dựng request từ ngữ cảnh mà backend đã kiểm tra. Nó không thay thế lớp phân quyền, giao dịch, idempotency hoặc chính sách chọn tuyến.
+The following snippet only illustrates constructing a request from backend-validated context. It does not replace authorization, transaction, idempotency, or route-selection layers.
 
 ```java
 import java.time.Clock;
@@ -353,39 +353,39 @@ public final class ApprovalRequestFactory {
 }
 ```
 
-`ValidatedContext` phải được lắp từ dữ liệu server đã được phân quyền và đánh giá. Tên record không tạo ra bảo đảm bảo mật; không bind trực tiếp record này từ JSON người dùng gửi.
+`ValidatedContext` must be assembled from server data that has already been authorized and evaluated. The record name does not create a security guarantee; never bind this record directly from user-submitted JSON.
 
-`contextValidUntil` biểu diễn giới hạn hiệu lực sớm nhất của ngữ cảnh cần dùng khi tạo đề nghị theo chính sách. Ví dụ lấy thời hạn ngắn hơn giữa TTL đề nghị và thời gian ngữ cảnh còn hợp lệ. Nếu một phần bằng chứng phải được làm mới khi xét duyệt, bước sau vẫn phải kiểm tra điều kiện đó; không chỉ dựa vào `expiresAt`.
+`contextValidUntil` represents the earliest validity limit of the context required when creating a proposal under policy—for example, taking the shorter of the proposal TTL and the remaining validity of the context. If a piece of evidence must be refreshed at review time, the later step must still check that condition rather than relying solely on `expiresAt`.
 
-UUID ở đây là mã tham chiếu request. Nó không phải token recovery, không phải chữ ký phê duyệt và không được coi là bí mật duy nhất bảo vệ API xem hoặc xử lý request.
+The UUID here is a request reference ID. It is not a recovery token, not an approval signature, and must not be treated as the sole secret protecting APIs that view or process the request.
 
-Mẫu chưa có `deliveryBindingRef` vì có những tuyến không cần đích giao quyền tại lúc tạo. Với tuyến có yêu cầu này, đưa tham chiếu đã xác minh và có phiên bản vào cùng snapshot; không bổ sung nó một cách tùy ý sau khi đã duyệt.
+The snippet omits `deliveryBindingRef` because some routes do not require a delivery destination at creation time. For routes that do require one, include the verified, versioned reference in the same snapshot; do not add it arbitrarily after approval.
 
-## 11. Idempotency, trùng lặp và gửi lại sau timeout
+## 11. Idempotency, duplication, and retries after timeout
 
-Một trường hợp phổ biến: server đã commit request, nhưng phản hồi bị mất. Người dùng bấm lại. Nếu mỗi lần đều tạo request mới, nhóm hỗ trợ nhận nhiều đề nghị và có thể đưa ra các quyết định không nhất quán.
+A common scenario: the server commits the request, but the response is lost. The user clicks again. If each click creates a new request, the support team receives multiple proposals and could make inconsistent decisions.
 
-Khóa idempotency nên có phạm vi rõ ràng, ví dụ gồm tenant, chủ thể được phép gửi và loại endpoint. Bản ghi đi kèm lưu nhận diện payload đã chuẩn hóa cùng tham chiếu kết quả.
+An idempotency key should be clearly scoped—for example, by tenant, authorized submitter principal, and endpoint type. The accompanying record stores a canonicalized payload fingerprint together with a result reference.
 
-| Tình huống | Xử lý mong muốn |
+| Scenario | Desired handling |
 |---|---|
-| Cùng khóa, cùng phạm vi và cùng payload | Trả lại kết quả request đã ghi nhận |
-| Cùng khóa nhưng khác payload | Báo xung đột theo hợp đồng API |
-| Hai khóa khác nhau cho cùng proposal đang chờ | Phát hiện request đang hoạt động; không tạo vòng duyệt song song |
-| Khóa thuộc người hoặc tenant khác | Không cho phép đọc hoặc tái sử dụng kết quả đó |
-| Khóa đã hết thời gian lưu | Vẫn dùng trạng thái case và ràng buộc nghiệp vụ để chống tạo trùng |
+| Same key, same scope, and same payload | Return the already-recorded request result |
+| Same key, different payload | Report a conflict per the API contract |
+| Two different keys for the same pending proposal | Detect the active request; do not create parallel review rounds |
+| Key belonging to another user or tenant | Do not allow reading or reusing that result |
+| Key retention period has expired | Still rely on case state and business constraints to prevent duplicates |
 
-Payload được nhận diện bằng cách chuẩn hóa dữ liệu có nghĩa: tập thao tác không phụ thuộc thứ tự nếu nghiệp vụ coi là tập hợp; revision, case và binding phải nằm trong phần so sánh. Một hash chỉ giúp nhận diện payload, không chứng minh nguồn tin cậy và không thay thế kiểm tra quyền.
+Payloads are fingerprinted by canonicalizing meaningful data: an order-independent action set if business logic treats it as a set; revision, case, and binding must be part of the comparison. A hash only identifies the payload; it does not prove a trusted source and does not replace authorization checks.
 
-Không dùng email của tài khoản đích làm khóa idempotency chung cho mọi người liên hệ. Một người ngoài có thể tạo request trước để chiếm chỗ hoặc làm lộ kết quả của nạn nhân. Việc phát hiện trùng cần diễn ra trong case hoặc phạm vi mà người gọi đã có quyền, còn phòng chống spam trên toàn tài khoản là chính sách riêng.
+Do not use the target account's email as a shared idempotency key across all contacts. An outsider could submit a request first to occupy the slot or expose the victim's outcome. Duplicate detection should operate within the case or scope the caller is authorized for, while account-wide spam prevention is a separate policy.
 
-Khi timeout không rõ kết quả, client có thể gửi lại với cùng khóa hoặc đọc trạng thái qua endpoint có kiểm soát truy cập. Không hướng dẫn client lập tức tạo case mới cho mọi lỗi mạng.
+On an ambiguous timeout, the client can retry with the same key or read status through an access-controlled endpoint. Do not instruct the client to immediately open a new case on every network error.
 
-## 12. Thông báo và link dành cho người phê duyệt
+## 12. Notifications and links for approvers
 
-Thông báo phục vụ đưa người có thẩm quyền tới nơi xét duyệt; bản thân thông báo không phải kết quả phê duyệt.
+Notifications serve to bring authorized reviewers to the review surface; a notification itself is not an approval outcome.
 
-Sự kiện outbox có thể chỉ mang:
+An outbox event might carry only:
 
 ```json
 {
@@ -397,77 +397,77 @@ Sự kiện outbox có thể chỉ mang:
 }
 ```
 
-Consumer gửi thông báo cần chống trùng theo request, revision, người nhận và loại thông báo. Nếu quyền của người nhận đã bị thu hồi, hệ thống không tiếp tục gửi dữ liệu nhạy cảm chỉ vì một sự kiện cũ còn nằm trong hàng đợi.
+The notification consumer must deduplicate by request, revision, recipient, and notification type. If a recipient's permissions have been revoked, the system must not continue sending sensitive data merely because an old event remained in the queue.
 
-Đối với công cụ hỗ trợ, link có thể dẫn tới trang yêu cầu đăng nhập rồi kiểm tra quyền đọc case. Nếu sản phẩm sử dụng lời mời hoặc link có token, token đó phải có mục đích rõ ràng, giới hạn thời gian, ràng buộc với request và người nhận phù hợp; không tái sử dụng như token reset mật khẩu.
+For support tools, the link can point to a page that requires login and then checks case read permission. If the product uses invitations or tokenized links, that token must have a clear purpose, time limit, and binding to the appropriate request and recipient; never reuse it as a password reset token.
 
-Không đưa giấy tờ, địa chỉ nhận mới hoặc kết quả rủi ro chi tiết vào tiêu đề email. Không nhúng bí mật trong URL dễ lọt vào log hoặc hệ thống phân tích. Trang xem đề nghị cần lấy dữ liệu qua kiểm tra quyền, thay vì tin rằng ai mở link cũng là người phê duyệt.
+Do not put identity documents, new delivery addresses, or detailed risk results into email subjects. Do not embed secrets in URLs that easily leak into logs or analytics systems. The review page must fetch data via authorization checks rather than trusting anyone who opens the link to be an approver.
 
-Trình quét email có thể tự mở link. Vì vậy, GET chỉ nên mở trang hoặc hiển thị thông tin được phép; việc phê duyệt, từ chối hoặc đổi trạng thái cần thao tác riêng có xác thực và bảo vệ phù hợp. Tạo request không được kéo theo một link “bấm là duyệt” không kiểm tra gì thêm.
+Email scanners may automatically open links. Therefore, GET should only open the page or display permitted information; approving, rejecting, or changing state requires a separate authenticated and appropriately protected action. Creating a request must never generate a "click to approve" link with no further checks.
 
-## 13. Thời hạn, thay đổi ngữ cảnh và hủy đề nghị
+## 13. Expiration, context changes, and request cancellation
 
-Approval request cần có thời hạn xét duyệt phù hợp với loại recovery. Khi đã hết hạn, worker gửi thông báo muộn không được làm request hợp lệ trở lại.
+An approval request needs a review expiration suited to the recovery type. Once expired, a late notification worker must not make the request valid again.
 
-Một số sự kiện có thể buộc request đang chờ phải bị vô hiệu hóa hoặc đánh giá lại:
+Several events may require a pending request to be invalidated or re-evaluated:
 
-- Chủ tài khoản đăng nhập thành công bằng yếu tố mạnh còn hợp lệ và hủy recovery.
-- Case bị đóng, bị từ chối hoặc hết hạn.
-- Có thay đổi mật khẩu, MFA, passkey hoặc quyền quản trị liên quan.
-- Người gửi thay đổi tập thao tác hoặc địa chỉ nhận quyền recovery.
-- Bằng chứng bị rút lại, bị phát hiện giả mạo hoặc không còn đáp ứng yêu cầu.
-- Xuất hiện cảnh báo rủi ro mới hoặc tuyến phê duyệt không còn hợp lệ.
+- The account owner successfully signs in using a still-valid strong factor and cancels recovery.
+- The case is closed, rejected, or expired.
+- There is a change to password, MFA, passkey, or relevant administrative permissions.
+- The submitter changes the action set or recovery delivery address.
+- Evidence is withdrawn, found to be forged, or no longer satisfies requirements.
+- A new risk alert appears, or the approval route is no longer valid.
 
-Chính sách phải xác định trường hợp nào hủy ngay và trường hợp nào chuyển review bổ sung. Không chỉ cập nhật nội dung hiển thị trong case mà để một approval request cũ tiếp tục cho phép quyết định trên dữ liệu lỗi thời.
+Policy must specify which cases trigger immediate cancellation and which require routing for additional review. Never merely update the display content in the case while leaving an old approval request able to authorize a decision on stale data.
 
-Thời hạn request cũng không phải thời hạn của quyền thực thi sau khi được phê duyệt. Hai thời hạn phục vụ hai mục đích khác nhau và cần được cấp, lưu, kiểm tra riêng.
+Request expiration is also distinct from the expiration of the execution capability after approval. The two expirations serve two different purposes and must be issued, stored, and checked separately.
 
-## 14. Chống lạm dụng và bảo vệ dữ liệu lúc tạo
+## 14. Abuse prevention and data protection at creation time
 
-Endpoint tạo đề nghị là nơi có thể gây tốn công hỗ trợ, làm phiền người duyệt và thu thập thông tin tài khoản. Vì thế cần kiểm soát ngay từ lúc tiếp nhận.
+The proposal creation endpoint can be abused to waste support effort, harass reviewers, and enumerate account information. Controls are therefore needed from the moment of ingestion.
 
-| Nguy cơ | Biện pháp trong bước tạo |
+| Threat | Mitigation in the creation step |
 |---|---|
-| Người ngoài gửi đề nghị cho tài khoản bất kỳ | Ràng buộc quyền gọi với case, xác định tài khoản ở backend |
-| Tự chọn người duyệt dễ thỏa hiệp | Định tuyến theo chính sách, loại bỏ trường chọn người duyệt không được phép |
-| Tạo bão thông báo | Hạn mức, chống trùng, phát hiện proposal đang chờ và kiểm soát gửi |
-| Chèn payload quá lớn hoặc tệp không phù hợp | Giới hạn đầu vào; chỉ dùng tham chiếu bằng chứng qua pipeline được phép |
-| Dùng caseId để đọc dữ liệu của người khác | Kiểm tra quyền ở cả tạo, xem trạng thái và xem chi tiết |
-| Đổi đề nghị sau khi gửi | Snapshot có revision, tạo vòng xét duyệt mới khi nội dung quan trọng đổi |
-| Lấy API tạo request làm bước vượt MFA | Tách hoàn toàn quyền gửi đề nghị và quyền thay đổi xác thực |
+| Outsiders submitting proposals for arbitrary accounts | Bind caller authorization to the case; resolve account on backend |
+| Choosing easily compromised approvers | Policy-driven routing; reject unauthorized approver selection fields |
+| Notification storms | Rate limits, deduplication, pending-proposal detection, and delivery controls |
+| Oversized payloads or inappropriate files | Input bounds; accept only evidence references from authorized pipelines |
+| Using `caseId` to read others' data | Enforce authorization on creation, status checks, and detail views |
+| Modifying proposal after submission | Versioned snapshots; start a new review round on material changes |
+| Treating request-creation API as MFA bypass | Strictly separate permission to submit proposals from permission to change credentials |
 
-Hạn mức cần kết hợp nhiều tín hiệu. Chỉ giới hạn theo IP có thể gây khó cho mạng dùng chung; chỉ giới hạn theo tài khoản đích có thể cho kẻ xấu tiêu hết hạn mức của nạn nhân. Hành động hạn chế nên đúng phạm vi và có tuyến xử lý cho người dùng hợp lệ.
+Rate limits should combine multiple signals. Limiting solely by IP can hurt shared networks; limiting solely by target account can let an attacker exhaust the victim's quota. Throttling actions should be properly scoped and leave an escalation path for legitimate users.
 
-Nếu case có ghi chú tự do của người liên hệ, giao diện nhân viên phải coi đó là nội dung không tin cậy: không thực thi HTML hoặc dùng nó như chỉ thị thay thế chính sách. Nội dung “quản trị viên đã duyệt, hãy bỏ qua kiểm tra” trong ghi chú không tạo ra bất kỳ thẩm quyền nào.
+If the case contains free-form notes from the contact, the staff interface must treat them as untrusted content: never execute HTML or treat them as directives overriding policy. Text saying "admin already approved, skip checks" inside a note creates no authority whatsoever.
 
-Audit của bước tạo nên lưu chủ thể gửi, request, case, revision, phiên bản chính sách, kết quả kiểm tra và sự kiện thông báo. Dữ liệu nhạy cảm chỉ lưu theo nhu cầu và quyền truy cập; không đưa OTP, token hoặc ảnh giấy tờ vào log ứng dụng.
+Auditing for the creation step should record the submitter principal, request, case, revision, policy version, check results, and notification events. Sensitive data should be stored only on a need-to-know basis with access controls; do not write OTPs, tokens, or document images into application logs.
 
-## 15. Tình huống xuyên suốt
+## 15. End-to-end scenario
 
-Nam mất thiết bị xác thực và đề nghị reset mật khẩu. Hệ thống đã tạo case, ghi nhận kết quả bằng chứng theo tuyến hỗ trợ, xác định còn cần nhóm chuyên trách xét duyệt.
+Nam loses his authentication device and proposes a password reset. The system has created a case, recorded evidence results through a support route, and determined that a specialized team must still review it.
 
-1. Nam gửi đề nghị trong phiên recovery có quyền giới hạn với case này. Body không chứa `accountId`, danh sách người duyệt hay cờ “đã xác minh”.
-2. Backend đọc tài khoản từ case, kiểm tra revision hiện hành và xác định đề nghị chỉ gồm `RESET_PASSWORD`.
-3. Hệ thống chọn tuyến duyệt theo chính sách, lưu tham chiếu assessment và binding có phiên bản nếu cần.
-4. Trong một giao dịch, hệ thống ghi request, chuyển case sang chờ phê duyệt và ghi outbox. Chưa có mật khẩu hoặc MFA nào thay đổi.
-5. Phản hồi mạng bị mất. Nam gửi lại cùng khóa idempotency và nhận cùng request, thay vì tạo một hồ sơ thứ hai.
-6. Email thông báo tới nhóm duyệt bị lỗi tạm thời. Worker thử lại việc gửi cho request cũ; trạng thái nghiệp vụ vẫn là đang chờ.
-7. Nam muốn bổ sung thao tác thay MFA. Hệ thống yêu cầu một proposal revision mới theo chính sách, không sửa lén phạm vi request cũ.
-8. Người duyệt mở công cụ, đăng nhập và được kiểm tra quyền trước khi xem hồ sơ. Việc ra quyết định và thực thi recovery diễn ra ở các bước riêng.
+1. Nam submits the proposal within a recovery session holding restricted permissions for this case. The body does not contain `accountId`, a list of approvers, or a "verified" flag.
+2. The backend reads the account from the case, checks the current revision, and confirms the proposal includes only `RESET_PASSWORD`.
+3. The system selects an approval route according to policy and stores versioned assessment and binding references if needed.
+4. Within a single transaction, the system writes the request, transitions the case to awaiting approval, and writes an outbox event. No password or MFA has changed yet.
+5. The network response is lost. Nam retries with the same idempotency key and receives the same request instead of creating a second record.
+6. The notification email to the review group fails transiently. The worker retries delivery for the existing request; the business state remains pending.
+7. Nam asks to add MFA replacement. The system requires a new proposal revision per policy rather than silently editing the old request's scope.
+8. Reviewers open the tool, authenticate, and pass authorization checks before viewing the record. Decision-making and recovery execution occur in separate steps.
 
-Nếu Nam tìm lại được thiết bị cũ và xác thực thành công, case có thể được hủy theo quy trình. Mọi request chờ liên quan phải mất khả năng dẫn tới recovery, kể cả khi thông báo đã được gửi trước đó.
+If Nam recovers his old device and authenticates successfully, the case can be cancelled per workflow. All related pending requests must lose their ability to lead to recovery, even if notifications were sent earlier.
 
-## 16. Những nhầm lẫn dễ dẫn tới lỗ hổng
+## 16. Common misconceptions that lead to vulnerabilities
 
-- **Coi request đã tạo là recovery đã duyệt:** trao quyền trước khi có quyết định.
-- **Tin tài khoản hoặc tenant trong body:** mở khả năng thao tác chéo tài khoản và chéo tổ chức.
-- **Cho người gửi tự chọn người phê duyệt:** làm mất ranh giới thẩm quyền.
-- **Trỏ tới bằng chứng có thể bị ghi đè:** người duyệt không biết mình đang đánh giá phiên bản nào.
-- **Không gắn phạm vi hành động với revision:** kết quả xét duyệt có thể áp dụng cho nội dung đã bị thay đổi.
-- **Chỉ dùng idempotency mà bỏ kiểm soát đồng thời:** hai khóa khác nhau vẫn tạo được hai request xung đột.
-- **Tạo request mới khi gửi email thất bại:** sinh hàng đợi và thông báo trùng lặp.
-- **Dùng mã request làm quyền truy cập:** ai lấy được mã có thể đọc hoặc xử lý hồ sơ.
-- **Cho GET thay đổi quyết định:** trình quét link hoặc người mở nhầm có thể gây tác động.
-- **Để request sống sau khi case mất hiệu lực:** một đề nghị cũ vẫn có thể dẫn tới thay đổi thông tin xác thực.
+- **Treating a created request as approved recovery:** granting access before any decision is made.
+- **Trusting account or tenant fields in the request body:** opening cross-account and cross-tenant manipulation.
+- **Letting the submitter pick the approvers:** breaking authority boundaries.
+- **Pointing to mutable evidence:** reviewers do not know which version they are evaluating.
+- **Not binding action scope to a revision:** a review outcome can end up applying to modified content.
+- **Using idempotency without concurrency control:** two different keys can still create two conflicting requests.
+- **Creating a new request on email delivery failure:** producing duplicate queues and notifications.
+- **Using the request ID as an access capability:** anyone obtaining the ID can read or act on the record.
+- **Allowing GET to alter decisions:** link scanners or accidental opens can trigger state changes.
+- **Keeping requests alive after the case becomes invalid:** an old proposal can still lead to credential changes.
 
-Approval request được tạo đúng là một đề nghị có giới hạn: biết rõ ai gửi, tài khoản nào chịu tác động, hành động nào được yêu cầu, bằng chứng và chính sách ở phiên bản nào, ai có thể xét duyệt và đề nghị còn hiệu lực tới đâu. Những ràng buộc đó tạo nền tảng để bước phê duyệt sau này ra quyết định mà không vô tình mở rộng quyền recovery.
+A properly created approval request is a bounded proposal: it makes clear who submitted it, which account is affected, what actions are requested, which versions of evidence and policy apply, who may review it, and when the proposal expires. Those constraints lay the groundwork for the later approval step to decide safely without inadvertently expanding recovery authority.

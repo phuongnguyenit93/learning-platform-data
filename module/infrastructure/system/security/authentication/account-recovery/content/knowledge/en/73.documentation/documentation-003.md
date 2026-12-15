@@ -1,135 +1,135 @@
 # Recovery API documentation
 
-## 1. Tài liệu API phải mô tả quyền, không chỉ request và response
+## 1. API documentation must describe authority, not just requests and responses
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, API khôi phục có thể thay mật khẩu, hỗ trợ thay MFA, đăng ký lại passkey hoặc xử lý việc mất thiết bị xác thực. Một tài liệu chỉ ghi URL, JSON mẫu và HTTP 200 chưa đủ để client sử dụng những quyền đó đúng cách.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, recovery APIs can change passwords, assist MFA replacement, re-enroll passkeys, or handle lost authentication devices. Documentation listing only URLs, sample JSON, and HTTP 200 is insufficient for clients to exercise that authority properly.
 
-Client cần biết caller đang ở trạng thái nào, bằng chứng nào được chấp nhận, request có tác động gì, khi nào quyền bị tiêu thụ và phải làm gì khi response bị mất. Nhân viên hỗ trợ cần biết phần nào được công khai, phần nào là thông tin vận hành nội bộ và thao tác nào cần thẩm quyền riêng.
+Clients need to know which state the caller is in, which evidence is accepted, what effects a request causes, when authority is consumed, and what to do if a response is lost. Support staff need to know what is public, what is internal operational data, and which operations require separate authority.
 
-Một lỗi tài liệu có thể trở thành lỗi bảo mật. Ví dụ mô tả recovery grant như access token bình thường có thể khiến client dùng nó để gọi API nhạy cảm; hướng dẫn retry mọi POST có thể làm gửi nhiều SMS hoặc tạo nhiều operation đổi factor.
+A documentation flaw can become a security flaw. For example, describing a recovery grant like a normal access token can lead clients to use it on sensitive APIs; advising retries on every POST can trigger duplicate SMS messages or multiple factor-change operations.
 
-Bài học xây dựng cách viết và kiểm chứng hợp đồng API recovery. Mọi endpoint, schema, class và policy trong ví dụ đều giả định phục vụ học tập, không khẳng định dự án đã triển khai chúng.
+This lesson establishes how to write and verify recovery API contracts. All endpoints, schemas, classes, and policies in the examples are hypothetical for educational purposes, not claims that the project has implemented them.
 
-### 1.1. Ba lớp tài liệu cần liên kết
+### 1.1. Three documentation layers that must connect
 
-| Lớp | Mục đích | Nội dung chính |
+| Layer | Purpose | Core content |
 | --- | --- | --- |
-| API reference | Cho máy và developer tích hợp | Method, path, schema, security, status và header |
-| Workflow guide | Giải thích thứ tự và quyền | State, proof, grant, retry, hết hạn và tác động session |
-| Operations guide | Hỗ trợ vận hành và ứng phó | Dependency failure, reconcile, escalation và giới hạn thẩm quyền |
+| API reference | For machines and integrating developers | Methods, paths, schemas, security, statuses, and headers |
+| Workflow guide | Explains ordering and authority | States, proofs, grants, retries, expiration, and session effects |
+| Operations guide | Supports operations and incident response | Dependency failures, reconciliation, escalation, and authority limits |
 
-Một OpenAPI hợp lệ có thể vẫn thiếu workflow an toàn. Một runbook tốt cũng không thay thế schema mà SDK cần để tạo đúng request.
+A valid OpenAPI spec can still lack a secure workflow. A good runbook also cannot replace the schemas an SDK needs to build valid requests.
 
-## 2. Xác định đối tượng đọc và phạm vi công khai
+## 2. Identify audiences and public exposure boundaries
 
-Một hệ thống có thể có API khởi tạo public, API dùng proof hoặc recovery grant, API quản lý factor trong session bình thường và API support/admin. Những mặt này không có cùng mô hình quyền.
+A system may have public initiation APIs, proof-exchange or recovery-grant APIs, factor-management APIs inside normal sessions, and support/admin APIs. These surfaces do not share the same authorization model.
 
-| Caller | Điều có thể đang sở hữu | Điều cần tài liệu nói rõ |
+| Caller | What they may currently hold | What documentation must clarify |
 | --- | --- | --- |
-| Người chưa đăng nhập | Định danh do họ nhập | Khởi tạo không xác nhận account tồn tại và chưa cấp quyền đổi credential |
-| Người có proof recovery | Token hoặc bằng chứng đúng loại | Binding, expiry, số lần dùng và phạm vi có thể đổi |
-| Người có recovery grant | Quyền hạn chế sau xác minh | Purpose, subject, tenant, operation được phép |
-| Người có session đăng nhập | Session đang hoạt động | Có cần step-up và factor còn đáng tin không |
-| Support operator | Role/scoped permission | Không suy từ quyền xem ticket thành quyền reset factor |
-| Provider webhook | Chữ ký/transport identity tương ứng | Callback không tự chứng minh caller là chủ account |
+| Unauthenticated user | Identifier they entered | Initiation neither confirms account existence nor grants credential mutation rights |
+| Holder of recovery proof | Token or evidence of a specific type | Binding, expiry, usage count, and replaceable scope |
+| Holder of recovery grant | Limited authority post-verification | Purpose, subject, tenant, and permitted operation |
+| User with signed-in session | Active session | Whether step-up is required and whether factors remain trusted |
+| Support operator | Role/scoped permission | Do not infer factor-reset authority from ticket-view permissions |
+| Provider webhook | Corresponding signature/transport identity | Callback does not by itself prove the caller is the account owner |
 
-Một tài liệu nội bộ có thể mô tả quyết định rủi ro hoặc nguyên nhân chi tiết. Những thông tin đó không được tự xuất hiện trong response public vì chúng có trong API reference nội bộ.
+Internal documentation may describe risk decisions or detailed reasons. Such details must not leak into public responses simply because they appear in an internal API reference.
 
-### 2.1. Public không đồng nghĩa không có kiểm soát
+### 2.1. Public does not mean uncontrolled
 
-Endpoint khởi tạo có thể không yêu cầu Authorization header, nhưng vẫn cần validation, chống lạm dụng, giới hạn dữ liệu và quy tắc tenant.
+Initiation endpoints may not require an `Authorization` header, yet still need validation, anti-abuse, data limits, and tenant rules.
 
-Endpoint trao đổi proof có thể public ở lớp HTTP authentication nhưng chỉ thực hiện khi proof hợp lệ. Tài liệu phải mô tả điều kiện này, không ghi một câu “no authentication required” rồi để người đọc hiểu không cần bằng chứng.
+A proof-exchange endpoint may be public at the HTTP authentication layer yet only execute when the proof is valid. Documentation must describe this requirement rather than writing `"no authentication required"` and letting readers assume no evidence is needed.
 
-Tenant cần đến từ ngữ cảnh định tuyến hoặc xác thực đáng tin đã định nghĩa. Nếu có field tenant trong request, tài liệu phải giải thích cách server kiểm tra nó, không cho client tùy chọn tenant để vượt scope.
+The tenant must come from a defined trusted routing or authentication context. If a `tenant` field exists in the request, documentation must explain how the server validates it rather than letting clients pick arbitrary tenants to cross boundaries.
 
-## 3. Viết workflow và state trước khi viết từng operation
+## 3. Write workflows and states before individual operations
 
-Một workflow mất mật khẩu minh họa:
+An illustrative lost-password workflow:
 
 ```text
-Khởi tạo yêu cầu
-  -> Nếu điều kiện nội bộ phù hợp, tạo và chuyển proof qua kênh đã đăng ký
-  -> Caller trình proof
-  -> Server xác minh và cấp grant hạn chế theo policy
-  -> Caller thực hiện operation đúng purpose
-  -> Server commit thay đổi và xử lý quyền/session theo contract
-  -> Grant/proof bị tiêu thụ hoặc vô hiệu hóa tương ứng
+Initiate request
+  -> If internal conditions align, generate and deliver proof via registered channel
+  -> Caller presents proof
+  -> Server verifies and issues scoped grant per policy
+  -> Caller executes operation matching purpose
+  -> Server commits mutation and handles privileges/sessions per contract
+  -> Grant/proof is consumed or invalidated accordingly
 ```
 
-Đối với mất MFA/passkey, bước proof và operation cuối có thể khác. Đừng lấy password reset làm mẫu rồi chỉ đổi tên field `newPassword` thành `newFactor` cho mọi cơ chế.
+For lost MFA/passkeys, proof steps and final operations may differ. Do not take a password-reset template and merely rename `newPassword` to `newFactor` across all mechanisms.
 
-### 3.1. Phân biệt resource và capability
+### 3.1. Distinguish resources from capabilities
 
-| Đối tượng | Vai trò | Có mặc định cấp quyền không? |
+| Object | Role | Grants authority by default? |
 | --- | --- | --- |
-| Recovery request reference | Định danh một resource hoặc hồ sơ | Không; cần kiểm tra quyền khi đọc/sửa |
-| Correlation reference | Giúp tra cứu trong vận hành | Không; không được trở thành link xem dữ liệu bí mật |
-| Proof token/code | Bằng chứng theo contract cụ thể | Có thể là dữ liệu nhạy cảm cấp quyền trong đúng phạm vi |
-| Recovery grant | Authorization hạn chế sau xác minh | Chỉ những action, subject và purpose đã ràng buộc |
-| Enrollment ticket | Quyền bắt đầu/hoàn tất đăng ký factor | Không mặc định là session đầy đủ |
-| Operation receipt | Theo dõi outcome của một operation | Quyền đọc receipt phải được định nghĩa riêng |
-| Session/access token | Quyền truy cập theo hệ thống xác thực | Không đồng nghĩa được bỏ qua step-up cho mọi thay đổi |
+| Recovery request reference | Identifies a resource or record | No; authorization check required on read/write |
+| Correlation reference | Aids operational lookup | No; must not become a link to view confidential data |
+| Proof token/code | Evidence under a specific contract | May be sensitive data granting authority within strict scope |
+| Recovery grant | Scoped authorization post-verification | Only bound actions, subject, and purpose |
+| Enrollment ticket | Authority to start/finish factor enrollment | Not a full session by default |
+| Operation receipt | Tracks an operation's outcome | Read permission for the receipt must be defined separately |
+| Session/access token | Access rights under the authentication system | Does not imply skipping step-up for all changes |
 
-Một ID ngẫu nhiên khó đoán không tự thay thế authorization. Nếu một receipt cũng mang quyền đọc trạng thái, phải mô tả nó như capability và bảo vệ tương ứng, không gọi nó là correlation ID vô hại.
+An unguessable random ID does not replace authorization. If a receipt also grants status-reading authority, describe it as a capability and protect it accordingly rather than calling it a harmless correlation ID.
 
-### 3.2. Trạng thái quan sát được phải có giới hạn
+### 3.2. Observable states must be bounded
 
-Không công khai một status endpoint nhận email rồi trả “account tồn tại, đang chờ MFA” cho caller chưa được phép. Một response khởi tạo chung sẽ mất tác dụng chống enumeration nếu polling tiết lộ ngay thông tin thật.
+Do not expose a public status endpoint accepting an email and returning `"account exists, awaiting MFA"` to unauthorized callers. A generic initiation response loses its anti-enumeration protection if polling immediately reveals true state.
 
-Nếu cần polling, tài liệu phải nêu quyền đọc, phạm vi dữ liệu, cách bind receipt và hành vi quan sát cho các trường hợp public cần bảo vệ. Không tự thêm endpoint poll chỉ để hoàn thiện sơ đồ bất đồng bộ.
+If polling is needed, documentation must define read permissions, data scope, receipt binding, and observable behavior for protected public cases. Never add a polling endpoint merely to round out an asynchronous diagram.
 
-## 4. Mẫu contract cho một operation
+## 4. Contract template for an operation
 
-Mỗi operation nên có tối thiểu các phần dưới đây.
+Each operation should cover at least the sections below.
 
-| Phần | Câu hỏi cần trả lời |
+| Section | Question to answer |
 | --- | --- |
-| Intent | Caller muốn làm gì, không phải chỉ tên method |
-| Preconditions | Resource, proof, grant và policy nào phải hợp lệ |
-| Caller identity | Anonymous, bearer grant, cookie session hay service identity |
-| Authorization | Scope/purpose, tenant, subject, generation và action |
-| Input | Kiểu, giới hạn, trường bắt buộc, dữ liệu nhạy cảm |
-| State transition | Trạng thái trước/sau và những trạng thái bị từ chối |
-| Side effects | Credential, session, outbox, audit và thông báo |
-| Success | Milestone nào đã thực sự hoàn thành |
-| Failure | Error contract và thông tin caller được biết |
-| Retry | Có an toàn không, dùng identity nào, khi nào phải reconcile |
-| Concurrency | Nhiều request, resend, cancel hoặc recovery song song |
-| Data handling | Cache, log, retention và redaction cần thiết |
-| Examples | Dữ liệu giả, đúng schema và đúng mức quyền |
-| Evidence | Test hoặc nguồn thực thi dùng để đối chiếu |
+| Intent | What the caller wants to achieve, beyond the HTTP method name |
+| Preconditions | Which resources, proofs, grants, and policies must be valid |
+| Caller identity | Anonymous, bearer grant, cookie session, or service identity |
+| Authorization | Scope/purpose, tenant, subject, generation, and action |
+| Input | Types, constraints, required fields, sensitive data |
+| State transition | Before/after states and rejected states |
+| Side effects | Credentials, sessions, outbox, audit, and notifications |
+| Success | Which milestone actually completed |
+| Failure | Error contract and information caller may know |
+| Retry | Whether safe, which identity to use, when to reconcile |
+| Concurrency | Multiple requests, resends, cancellations, or parallel recoveries |
+| Data handling | Required caching, logging, retention, and redaction |
+| Examples | Synthetic data, schema-valid, and matching privilege level |
+| Evidence | Tests or enforcement sources used for cross-checking |
 
-Không cần lặp toàn bộ văn bản ở mọi operation. Có thể dẫn tới contract chung, nhưng các ngoại lệ và điều kiện đặc thù cần nằm gần chỗ developer sẽ đọc.
+Full prose need not be repeated on every operation. Link to shared contracts, keeping exceptions and specific conditions close to where developers will read them.
 
-### 4.1. Mẫu prose cho operation hoàn tất
+### 4.1. Prose template for a completion operation
 
 ```text
 Intent:
-  Thay mật khẩu bằng một recovery grant có purpose password_reset.
+  Replace password using a recovery grant with purpose password_reset.
 
 Preconditions:
-  Grant hợp lệ, đúng tenant/subject, chưa mất quyền thực thi;
-  recovery và policy cho phép finalization tại điểm commit.
+  Grant valid, matching tenant/subject, execution rights not revoked;
+  recovery and policy permit finalization at commit point.
 
 Success:
-  Thay đổi đã commit và các điều kiện bắt buộc của completion đã đạt.
-  Response không cấp session đăng nhập đầy đủ trong contract này.
+  Mutation committed and mandatory completion conditions met.
+  Response does not grant a full sign-in session in this contract.
 
 Side effects:
-  Tiêu thụ quyền theo policy, xử lý session trong scope,
-  ghi audit và tạo ý định thông báo theo thiết kế.
+  Consume authority per policy, handle scoped sessions,
+  record audit, and enqueue notification intent per design.
 
 Ambiguous response:
-  Không tự đổi operation identity rồi thực hiện lại.
-  Dùng quy trình idempotency/reconcile được mô tả cho operation.
+  Do not rotate operation identity and re-execute blindly.
+  Use the idempotency/reconciliation workflow documented for the operation.
 ```
 
-Đoạn trên là ví dụ hợp đồng, không phải bằng chứng server thật đã có các kiểm soát đó.
+The snippet above is a contract example, not proof that a real server implements those controls.
 
-## 5. Khởi tạo public và chống enumeration
+## 5. Public initiation and anti-enumeration
 
-Một request minh họa:
+An illustrative request:
 
 ```http
 POST /v1/account-recovery/requests HTTP/1.1
@@ -143,7 +143,7 @@ Accept: application/json
 }
 ```
 
-Một response chung có thể là:
+A generic response might be:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -151,75 +151,75 @@ Content-Type: application/json
 Cache-Control: no-store
 
 {
-  "message": "Nếu thông tin phù hợp, hướng dẫn khôi phục sẽ được gửi qua kênh đã đăng ký."
+  "message": "If the information matches, recovery instructions will be sent via the registered channel."
 }
 ```
 
-OWASP khuyến nghị giữ thông điệp quên mật khẩu nhất quán giữa account tồn tại và không tồn tại, đồng thời áp dụng bảo vệ trước yêu cầu tự động quá mức. Tài liệu API cần mô tả mục tiêu quan sát này, không chỉ ví dụ cho account thật. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends keeping forgot-password responses consistent between existing and non-existing accounts while protecting against excessive automated requests. API documentation must describe this observability goal, not just examples for real accounts. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-### 5.1. Accepted không phải delivered hoặc recovered
+### 5.1. Accepted is not delivered or recovered
 
-HTTP 202 thể hiện request được chấp nhận để xử lý, chưa khẳng định xử lý đã hoàn tất. Không diễn giải response trên thành “SMS đã đến” hoặc “tài khoản đã được xác minh”. [RFC 9110 §15.3.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3).
+HTTP 202 indicates the request was accepted for processing, without asserting processing has completed. Never interpret the response above as `"SMS arrived"` or `"account verified."` [RFC 9110 §15.3.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3).
 
-Trong contract ví dụ, endpoint không trả account ID, số factor hay recipient đầy đủ. Nó cũng không cung cấp một status handle public có thể dùng để khám phá trạng thái thật của account.
+In this example contract, the endpoint does not return an account ID, factor count, or full recipient. Nor does it provide a public status handle usable to probe the true state of the account.
 
-Phải nói rõ 202 chung không bảo đảm một account tồn tại hoặc có một thông báo được gửi. Tuy vậy, nếu hệ thống hoàn toàn không thể tiếp nhận công việc, lỗi hệ thống cần có hợp đồng riêng; không dùng response chung để che mọi outage khỏi vận hành.
+Clearly state that a generic `202` neither guarantees an account exists nor that a message was sent. However, if the system is completely unable to accept work, system failures need their own contract; do not use a generic response to hide outages from operations.
 
-### 5.2. Rate limit public và giới hạn subject
+### 5.2. Public rate limits and subject throttling
 
-Nếu public API trả 429 theo nguồn, tài liệu cần nêu ý nghĩa mà caller có thể hiểu mà không tiết lộ lịch sử riêng của subject. Giới hạn subject nội bộ có thể cần được che trong response chung theo policy.
+If the public API returns `429` by source, documentation must explain a meaning callers can act on without exposing private subject history. Internal subject limits may need to remain masked behind generic responses per policy.
 
-RFC 6585 định nghĩa 429 cho quá nhiều request và cho phép header Retry-After. Việc đếm theo account, IP hay scope khác là phần contract của hệ thống. [RFC 6585 §4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
+RFC 6585 defines `429` for too many requests and allows a `Retry-After` header. Counting by account, IP, or other scopes is part of the system contract. [RFC 6585 §4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
 
-Không công bố mọi ngưỡng anti-abuse nhạy cảm vào một error detail nếu policy không cho phép. Nhưng client vẫn cần biết có nên chờ, dừng tự động retry hay cung cấp phương án tiếp theo.
+Do not expose sensitive anti-abuse thresholds in error details if policy forbids it. Clients still need to know whether to wait, stop automatic retries, or offer an alternative path.
 
-## 6. Proof, grant và tác động lên session
+## 6. Proof, grants, and session impact
 
-Tài liệu trao đổi proof cần trả lời token được lấy từ đâu, purpose nào, cách gửi, khi nào hết hạn và khi nào bị tiêu thụ. Không yêu cầu đưa proof vào URL API nếu có thể gửi theo kênh request phù hợp và tránh lộ vào log.
+Proof-exchange documentation must answer where tokens come from, their purpose, how they are submitted, when they expire, and when they are consumed. Never require passing proofs in API URLs when they can be sent safely in request bodies and kept out of logs.
 
-Trong mô hình bearer minh họa, proof được gửi trong body tới operation riêng, sau đó server có thể cấp một recovery grant opaque với action hạn chế. Grant đó chưa là access token cho toàn hệ thống.
+In the illustrative bearer model, proof is sent in the body to a dedicated operation, after which the server may issue an opaque recovery grant with restricted actions. That grant is not yet a system-wide access token.
 
-### 6.1. Hợp đồng expiry và một lần sử dụng
+### 6.1. Expiry and single-use contract
 
-Ghi rõ điểm server đánh giá thời gian: khi nhận request, khi bắt đầu xử lý hay tại điểm quyết định cấp quyền theo thiết kế. Dùng thời gian server, không cho client tùy chọn `now` để kéo dài proof.
+Specify the point at which the server evaluates time: upon request receipt, at processing start, or at the authorization decision point per design. Use server time; never allow clients to pass `now` to extend a proof.
 
-Nếu một proof được đổi thành grant một lần, việc retry trao đổi sau khi mất response không được mặc định cấp grant mới. Tài liệu cần một quy trình cụ thể: idempotency/reconcile có kiểm soát hoặc khởi động lại đường proof phù hợp theo policy.
+If a proof is exchanged for a one-time grant, retrying the exchange after losing the response must not by default mint a new grant. Documentation needs an explicit workflow: controlled idempotency/reconciliation or restarting an eligible proof path per policy.
 
-Một ví dụ cho TTL phải được đánh dấu là giá trị minh họa nếu không phản ánh policy thật. Không tự chọn một con số rồi để nó trở thành cam kết của SDK.
+An illustrative TTL value must be flagged as an example if it does not reflect live policy. Never pick an arbitrary number and let it become an SDK commitment.
 
-### 6.2. Purpose và generation
+### 6.2. Purpose and generation
 
-Token password reset không được tài liệu mô tả như quyền reset MFA hoặc thêm passkey. Mọi operation nhận grant cần kiểm tra action/purpose cùng tenant/subject và trạng thái hiện hành thích hợp.
+A password-reset token must not be documented as authority to reset MFA or add a passkey. Every operation accepting a grant must check action/purpose alongside tenant/subject and appropriate current state.
 
-Khi resend thay generation, cancel hoặc forced factor reset vô hiệu hóa quyền cũ, tài liệu phải nêu tác động tới proof/grant đang giữ. Chỉ ghi “token có hạn” không mô tả đủ vòng đời.
+When resends increment generation, cancellations, or forced factor resets invalidate old privileges, documentation must state the impact on held proofs/grants. Writing only `"token expires"` inadequately describes the lifecycle.
 
-### 6.3. Session sau recovery
+### 6.3. Post-recovery sessions
 
-Nêu rõ API có tự đăng nhập hay không, session/refresh token nào bị thu hồi, khi nào quyền mới được cấp và trạng thái pending nếu tác động ngoài hệ thống chưa hoàn tất.
+State explicitly whether the API automatically signs the user in, which sessions/refresh tokens are revoked, when new access is granted, and pending states if external effects have not yet finished.
 
-Trong contract minh họa của bài, operation password reset không trả session đăng nhập đầy đủ. Client phải đi qua bước authentication được hệ thống yêu cầu.
+In this lesson's illustrative contract, the password-reset operation does not return a full login session. The client must go through the authentication step required by the system.
 
-Nếu một triển khai khác có auto-login, tài liệu cần mô tả mức quyền và bảo đảm thực tế; không sao chép hợp đồng minh họa này rồi để hành vi khác đi mà không kiểm tra.
+If another implementation uses auto-login, documentation must describe its actual privilege level and assurance; never copy this illustrative contract while letting actual behavior diverge unchecked.
 
-## 7. Status code, problem details và dữ liệu được phép lộ
+## 7. Status codes, problem details, and allowed disclosure
 
-Một bảng policy minh họa, không phải bảng ánh xạ bắt buộc cho mọi recovery API:
+An illustrative policy table, not a mandatory mapping for every recovery API:
 
-| Tình huống | Response có thể chọn trong contract ví dụ | Điều client cần biết |
+| Situation | Candidate response in example contract | What the client needs to know |
 | --- | --- | --- |
-| Khởi tạo hợp lệ về schema | 202 với thông điệp chung | Chưa xác nhận account/delivery/completion |
-| Body không hợp lệ | 400 với validation được phép lộ | Sửa kiểu/field, không retry nguyên xi |
-| Proof không hợp lệ để trao đổi | 400 với code proof chung | Không suy ra trạng thái riêng của account |
-| Thiếu hoặc sai bearer grant | 401 ở operation yêu cầu HTTP auth | Không có authorization hợp lệ cho operation |
-| Grant hợp lệ nhưng sai action | 403 theo contract | Không đổi mục đích hoặc thử API khác để lách |
-| Scope/payload của operation lặp bị xung đột | 409 | Không đổi key mù để tiếp tục |
-| Giới hạn public có thể công khai | 429 | Chờ theo contract, không retry dồn dập |
-| Dependency không thể quyết định | 503 hoặc error contract tương ứng | Kết quả có thể cần reconcile, không mặc định rollback |
-| Password reset đã hoàn tất theo contract | 204 | Không có body và không tự có session đầy đủ |
+| Schema-valid initiation | 202 with generic message | Does not confirm account/delivery/completion |
+| Invalid body | 400 with disclosable validation | Fix types/fields; do not retry verbatim |
+| Proof invalid for exchange | 400 with generic proof code | Do not infer account-specific state |
+| Missing or invalid bearer grant | 401 on operations requiring HTTP auth | Lacks valid authorization for the operation |
+| Valid grant, wrong action | 403 per contract | Do not repurpose or probe other APIs to bypass |
+| Conflicting scope/payload on replay | 409 | Do not rotate key blindly to proceed |
+| Publicly disclosable rate limit | 429 | Wait per contract; do not hammer retries |
+| Dependency unable to decide | 503 or matching error contract | Outcome may require reconciliation; do not assume rollback |
+| Password reset completed per contract | 204 | No body and no automatic full session |
 
-Nếu dùng 401, response phải có challenge WWW-Authenticate thích hợp theo HTTP. Đừng mô tả một JSON error thay cho header bắt buộc đó. HTTP 204 không mang response content. [RFC 9110 §15.5.2 và §15.3.5](https://www.rfc-editor.org/rfc/rfc9110.html).
+If using `401`, the response must include an appropriate `WWW-Authenticate` challenge per HTTP. Never document a JSON error as a replacement for that required header. HTTP `204` carries no response content. [RFC 9110 §15.5.2 and §15.3.5](https://www.rfc-editor.org/rfc/rfc9110.html).
 
-### 7.1. Một problem response minh họa
+### 7.1. An illustrative problem response
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -228,77 +228,77 @@ Cache-Control: no-store
 
 {
   "type": "https://docs.example.invalid/problems/recovery-proof-invalid",
-  "title": "Không thể sử dụng bằng chứng khôi phục",
+  "title": "Unable to use recovery proof",
   "status": 400,
   "code": "RECOVERY_PROOF_INVALID",
-  "detail": "Hãy thực hiện lại hướng dẫn khôi phục phù hợp."
+  "detail": "Please follow the appropriate recovery instructions again."
 }
 ```
 
-RFC 9457 cung cấp mô hình problem details cho lỗi HTTP và lưu ý tránh lộ thông tin có thể gây rủi ro. `code` ở ví dụ là extension do API định nghĩa, không phải field bắt buộc chung của RFC. [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html).
+RFC 9457 provides the problem-details model for HTTP errors and warns against leaking risk-inducing information. `code` in the example is an API-defined extension, not a standard mandatory RFC field. [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html).
 
-Trong contract riêng, có thể yêu cầu một số field để SDK ổn định. Phân biệt điều đó với yêu cầu của chuẩn chung. Message có thể được dịch, còn machine code cần có quy tắc tương thích.
+In a specific contract, certain fields may be required for SDK stability. Distinguish those from general standard requirements. Messages may be localized, while machine codes need compatibility rules.
 
-Không đưa stack trace, raw token, OTP, account existence, số điện thoại đầy đủ hoặc chi tiết policy nội bộ vào `detail`. Correlation reference nếu có cũng không nên là URL công khai xem toàn bộ case.
+Never include stack traces, raw tokens, OTPs, account existence, full phone numbers, or internal policy details in `detail`. Any correlation reference should not be a public URL exposing the entire case.
 
-### 7.2. Lỗi validation có thể cũng tiết lộ thông tin
+### 7.2. Validation errors can also leak information
 
-Thông báo “email có đúng định dạng không” khác với “email chưa đăng ký”. Chỉ trường hợp thứ nhất thường là kiểm tra schema; trường hợp thứ hai chạm tới dữ liệu account.
+An `"email format invalid"` message differs from `"email not registered."` Only the first is typically a schema check; the second touches account data.
 
-Các trường như `proofExpired`, `mfaEnabled` hoặc `remainingAttempts` có thể tạo một oracle. Việc công khai cần được xét theo caller và capability đã được xác minh, không tự thêm vì frontend muốn hiển thị chi tiết.
+Fields like `proofExpired`, `mfaEnabled`, or `remainingAttempts` can create an oracle. Disclosure must be evaluated based on the caller and verified capabilities, not added merely because frontend wants to display details.
 
-## 8. Timeout, retry và idempotency phải được viết theo operation
+## 8. Timeouts, retries, and idempotency must be written per operation
 
-HTTP method không tự quyết định một request có an toàn để retry trong nghiệp vụ recovery hay không. Một POST có thể đã commit dù client không nhận response.
+HTTP methods alone do not determine whether a request is safe to retry in recovery workflows. A `POST` may have committed even if the client never received the response.
 
-Tài liệu cần phân biệt:
+Documentation must distinguish:
 
-| Operation | Khi response bị mất | Điều không được tự suy ra |
+| Operation | When response is lost | What must not be assumed |
 | --- | --- | --- |
-| Khởi tạo/gửi lại | Có thể đã tạo ý định gửi hoặc đã gọi provider | Timeout không đồng nghĩa chưa gửi |
-| Trao đổi proof một lần | Proof có thể đã bị tiêu thụ và grant đã được tạo | Không mặc định đổi lại proof để lấy grant mới |
-| Đổi mật khẩu/factor | Thay đổi có thể đã commit | Không đổi operation key rồi chạy lại vô điều kiện |
-| Hủy request | Hủy có thể đã có hiệu lực trong lúc client chờ | Không hồi sinh request bằng retry khởi tạo cũ |
-| Đăng ký factor | Credential có thể đang pending hoặc đã active | Không đánh đồng bắt đầu enrollment với hoàn tất |
+| Initiate/resend | May have recorded send intent or called provider | Timeout does not mean unsent |
+| One-time proof exchange | Proof may be consumed and grant created | Do not assume re-exchanging yields a new grant |
+| Replace password/factor | Mutation may have committed | Do not rotate operation key and re-run unconditionally |
+| Cancel request | Cancellation may have taken effect while waiting | Do not resurrect request via old initiation retry |
+| Enroll factor | Credential may be pending or active | Do not equate starting enrollment with completion |
 
-### 8.1. Hợp đồng idempotency tối thiểu
+### 8.1. Minimum idempotency contract
 
-Nếu API hỗ trợ Idempotency-Key, cần nêu:
+If the API supports `Idempotency-Key`, state:
 
-- Operation nào yêu cầu hoặc cho phép key.
-- Namespace gắn với tenant, subject/grant và loại tác động nào.
-- Cùng key cùng payload được xử lý thế nào.
-- Cùng key nhưng payload có ý nghĩa khác trả outcome gì.
-- Hai request đồng thời đang xử lý có hành vi gì.
-- Key/outcome được giữ bao lâu theo policy và sau thời hạn còn bảo đảm gì.
-- Caller phải được xác thực thế nào để xem lại outcome.
-- Việc key hoặc grant hết hiệu lực có ý nghĩa gì với kết quả operation cũ.
+- Which operations require or permit the key.
+- Which namespace binds tenant, subject/grant, and mutation type.
+- How same key + same payload is handled.
+- What outcome same key + semantically different payload returns.
+- How two concurrent in-flight requests behave.
+- How long keys/outcomes are retained per policy and what guarantees hold afterward.
+- How callers must authenticate to re-read an outcome.
+- What key or grant expiration means for past operation outcomes.
 
-Key không phải authorization. Một caller biết key không được xem hoặc thực hiện operation của subject khác.
+A key is not authorization. A caller knowing a key must not view or execute another subject's operation.
 
-Nếu grant đã được tiêu thụ, việc trả lại receipt/outcome cũ cần một quy tắc xác minh gắn đúng operation và caller; không biến grant đã dùng thành quyền thực hiện thao tác mới. Nếu không còn đủ điều kiện đọc lại outcome, lỗi xác thực không chứng minh operation trước đã rollback.
+If a grant is already consumed, returning the prior receipt/outcome requires a verification rule bound to the exact operation and caller; do not turn a used grant into authority to run a new action. If the caller is no longer eligible to read back the outcome, an authorization failure does not prove the prior operation rolled back.
 
-### 8.2. Retry không được tạo thêm bí mật hoặc quyền
+### 8.2. Retries must not mint extra secrets or privileges
 
-Đối chiếu payload cần bảo vệ dữ liệu như password mới, không dump payload vào ledger để dễ so sánh. Mô tả cơ chế fingerprint/binding và scope ở mức người tích hợp cần biết, giữ chi tiết bí mật trong thiết kế nội bộ.
+Payload comparison must protect data like new passwords rather than dumping payloads into a ledger for easy diffing. Describe the fingerprint/binding mechanism and scope at the level integrators need, keeping secret details in internal design.
 
-Một lần replay outcome thành công có thể chỉ trả lại trạng thái hoàn tất. Không phát thêm session, refresh token, recovery code hoặc grant chỉ vì client gửi lại một operation đã xong.
+Replaying a successful outcome may return only the completion status. Never issue extra sessions, refresh tokens, recovery codes, or grants simply because a client re-sent an already-finished operation.
 
-Nếu implementation không có idempotency cho một operation, tài liệu nên nói rõ và chỉ ra đường reconcile hoặc bắt đầu lại được phép. Một lời khuyên “retry tối đa ba lần” không giải quyết được side effect chưa rõ.
+If an implementation lacks idempotency for an operation, documentation should state this plainly and indicate allowed reconciliation or restart paths. Advising `"retry up to three times"` does not resolve unknown side effects.
 
-### 8.3. Concurrency và những hành vi client cần dự kiến
+### 8.3. Concurrency and client-expected behaviors
 
-Mô tả trường hợp cùng token bị dùng hai lần, resend làm generation cũ mất hiệu lực, cancel cạnh tranh với finalize và hai recovery cùng account.
+Describe scenarios where the same token is submitted twice, resends invalidate old generations, cancellations race with finalization, and two recoveries target the same account.
 
-Không hứa một request tới trước theo đồng hồ client sẽ thắng. Nêu điều kiện commit và kết quả có thể quan sát theo contract server.
+Never promise that the request arriving first by client clock will win. State the commit condition and observable outcomes under the server contract.
 
-Nếu có asynchronous operation, receipt/polling cần authorization và trạng thái rõ. Trong ví dụ OpenAPI dưới đây, password reset trả 204 chỉ khi completion theo contract đã đạt; một triển khai trả 202 chờ xử lý cần một contract khác cho trạng thái chờ, không được chỉ đổi status trong tài liệu.
+For asynchronous operations, receipts/polling need authorization and clear states. In the OpenAPI example below, password reset returns `204` only when contract completion is achieved; an implementation returning `202` pending needs a different contract for pending states rather than merely changing the status code in docs.
 
-## 9. OpenAPI minh họa cho luồng mất mật khẩu
+## 9. Illustrative OpenAPI for the lost-password flow
 
-Đoạn sau chọn OpenAPI 3.1.1 làm phiên bản minh họa cố định; nó không khẳng định đây là bản mới nhất hoặc mọi tool đều hỗ trợ như nhau.
+The following chooses OpenAPI 3.1.1 as a fixed illustrative version; it does not claim this is the newest version or that all tools support it identically.
 
-Có ba operation: khởi tạo public, trao đổi proof và đổi mật khẩu bằng grant hạn chế. Các luồng MFA, passkey, support và callback chưa nằm trong tài liệu nhỏ này.
+Three operations are included: public initiation, proof exchange, and password reset using a scoped grant. MFA, passkeys, support, and callbacks are outside this small document.
 
 ```yaml
 openapi: 3.1.1
@@ -306,8 +306,8 @@ info:
   title: Account Recovery API - Educational Example
   version: 1.0.0-example
   description: >
-    Vi du hoc tap cho password recovery.
-    Khong phai API da duoc trien khai cua du an.
+    Educational example for password recovery.
+    Not a deployed API of the project.
 servers:
   - url: https://recovery.example.invalid
 security:
@@ -316,11 +316,11 @@ paths:
   /v1/account-recovery/requests:
     post:
       operationId: startPasswordRecovery
-      summary: Khoi tao recovery voi phan hoi chung
+      summary: Initiate recovery with generic response
       security: []
       description: >
-        Khong xac nhan account ton tai, delivery thanh cong hay proof hop le.
-        Tenant duoc xac dinh theo trusted routing context.
+        Does not confirm account existence, successful delivery, or valid proof.
+        Tenant is resolved from trusted routing context.
       requestBody:
         required: true
         content:
@@ -329,7 +329,7 @@ paths:
               $ref: '#/components/schemas/StartRecoveryInput'
       responses:
         '202':
-          description: Da tiep nhan theo contract khoi tao public
+          description: Accepted under public initiation contract
           headers:
             Cache-Control:
               schema: { type: string, const: no-store }
@@ -346,12 +346,12 @@ paths:
   /v1/account-recovery/token-exchanges:
     post:
       operationId: exchangeRecoveryProof
-      summary: Doi proof hop le lay grant han che
+      summary: Exchange valid proof for a scoped grant
       security: []
       description: >
-        Yeu cau proof trong body du khong dung HTTP Authorization.
-        Proof va grant rang buoc dung purpose, subject va tenant.
-        Khong auto retry sau timeout; proof co the da bi tieu thu.
+        Requires proof in body even without HTTP Authorization.
+        Proof and grant bind exact purpose, subject, and tenant.
+        Do not auto-retry on timeout; proof may already be consumed.
       requestBody:
         required: true
         content:
@@ -360,7 +360,7 @@ paths:
               $ref: '#/components/schemas/ExchangeProofInput'
       responses:
         '200':
-          description: Da cap grant chi cho password reset theo policy
+          description: Issued grant strictly for password reset per policy
           headers:
             Cache-Control:
               schema: { type: string, const: no-store }
@@ -377,12 +377,12 @@ paths:
   /v1/account-recovery/password-resets:
     post:
       operationId: completePasswordReset
-      summary: Doi mat khau bang recovery grant dung purpose
+      summary: Change password with matching-purpose recovery grant
       description: >
-        Yeu cau bearer recovery grant va Idempotency-Key.
-        Chi tra 204 khi cac dieu kien completion da dat.
-        Khong cap session dang nhap day du.
-        Retry va doc outcome phai tuan binding cua operation.
+        Requires bearer recovery grant and Idempotency-Key.
+        Returns 204 only when completion conditions are satisfied.
+        Does not grant a full sign-in session.
+        Retries and outcome reads must obey operation bindings.
       parameters:
         - $ref: '#/components/parameters/OperationKey'
       requestBody:
@@ -393,7 +393,7 @@ paths:
               $ref: '#/components/schemas/PasswordResetInput'
       responses:
         '204':
-          description: Operation da hoan tat, khong co response body
+          description: Operation completed, no response body
           headers:
             Cache-Control:
               schema: { type: string, const: no-store }
@@ -416,16 +416,16 @@ components:
       scheme: bearer
       bearerFormat: OpaqueRecoveryGrant
       description: >
-        Quyen han che cho operation password_reset.
-        Khong phai access token thong thuong.
+        Scoped authority for password_reset operation.
+        Not a general access token.
   parameters:
     OperationKey:
       name: Idempotency-Key
       in: header
       required: true
       description: >
-        Key cho cung mot operation va payload.
-        Khong thay the authorization; khong doi key mu khi timeout.
+        Key for the same operation and payload.
+        Does not replace authorization; do not rotate key blindly on timeout.
       schema:
         type: string
         minLength: 16
@@ -433,7 +433,7 @@ components:
   responses:
     ProblemResponse:
       description: >
-        Loi theo contract cua operation; code va detail duoc loc theo caller.
+        Error per operation contract; code and detail filtered by caller.
       headers:
         Cache-Control:
           schema: { type: string, const: no-store }
@@ -442,19 +442,19 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     Throttled:
-      description: Gioi han co the cong khai theo policy
+      description: Publicly disclosable limit per policy
       headers:
         Cache-Control:
           schema: { type: string, const: no-store }
         Retry-After:
-          description: Gia tri neu duoc cung cap theo contract HTTP
+          description: Value if provided per HTTP contract
           schema: { type: string }
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
     Unauthorized:
-      description: Khong co HTTP authorization hop le
+      description: Lacks valid HTTP authorization
       headers:
         Cache-Control:
           schema: { type: string, const: no-store }
@@ -502,7 +502,7 @@ components:
         recoveryGrant:
           type: string
           minLength: 1
-          description: Secret chi duoc dung trong pham vi grant
+          description: Secret usable strictly within grant scope
         expiresAt:
           type: string
           format: date-time
@@ -518,7 +518,7 @@ components:
           type: string
           minLength: 1
           writeOnly: true
-          description: Phai dat password policy do server thuc thi
+          description: Must meet server-enforced password policy
     Problem:
       type: object
       required: [type, title, status, code]
@@ -538,165 +538,165 @@ components:
           type: string
 ```
 
-### 9.1. Ý nghĩa của security trong ví dụ
+### 9.1. Meaning of security in the example
 
-Security ở mức root áp dụng mặc định cho operation đổi mật khẩu. Hai operation public dùng `security: []` để gỡ yêu cầu đó.
+Root-level security applies by default to the password-change operation. The two public operations use `security: []` to override that requirement.
 
-OpenAPI cho phép operation ghi đè security root. Các Security Requirement Object khác nhau trong mảng là các lựa chọn thay thế; không được vô tình thêm một lựa chọn rỗng nếu không muốn làm security tùy chọn. [OpenAPI 3.1.1 — Operation Object và Security Requirement Object](https://spec.openapis.org/oas/v3.1.1.html).
+OpenAPI allows operations to override root security. Separate Security Requirement Objects in an array act as alternatives; never accidentally add an empty option unless intending to make security optional. [OpenAPI 3.1.1 — Operation Object and Security Requirement Object](https://spec.openapis.org/oas/v3.1.1.html).
 
-Việc bỏ HTTP bearer requirement cho exchange không bỏ điều kiện proof trong body. Schema cũng không tự thực thi purpose, tenant hoặc single-use; đó là các kiểm soát server cần được tài liệu prose và test đối chiếu.
+Removing the HTTP bearer requirement for exchange does not remove the proof requirement in the body. Schemas also do not automatically enforce purpose, tenant, or single-use; those are server controls that must be covered in prose docs and verified by tests.
 
-`bearerFormat` mô tả định dạng để người đọc/tool hiểu; nó không biến một token bất kỳ thành grant đúng quyền. `writeOnly` cũng không tự cấu hình redaction trong log hay ngăn một proxy thu thập body.
+`bearerFormat` documents format for readers/tools; it does not turn an arbitrary token into an appropriately scoped grant. `writeOnly` likewise does not configure log redaction or prevent a proxy from capturing bodies.
 
-### 9.2. Những giới hạn có chủ đích của ví dụ
+### 9.2. Intentional limits of the example
 
-Schema không mô tả đầy đủ mọi password rule, giá trị TTL, ngưỡng rate limit hay storage của idempotency. Chúng cần được đưa vào contract thật với nguồn policy rõ, không suy từ `minLength: 1` rằng password một ký tự được hệ thống thật chấp nhận.
+The schema does not fully describe password rules, TTL values, rate-limit thresholds, or idempotency storage. These belong in real contracts with clear policy sources; never infer from `minLength: 1` that a one-character password is accepted by a real system.
 
-Một OpenAPI nhỏ không đủ để người tích hợp tự suy ra quy trình reconcile, hỗ trợ hoặc security assurance. Cần liên kết tới các phần đó và xác định phần chưa được hỗ trợ.
+A small OpenAPI file does not allow integrators to deduce reconciliation, support, or security assurance workflows. Link to those sections and identify unsupported parts.
 
-Không đổi `security: []` ở operation đổi mật khẩu chỉ để Swagger UI gọi thử dễ hơn. Môi trường thử phải có cách cấp dữ liệu/grant tổng hợp đúng quyền.
+Never change the password-reset operation to `security: []` simply to make Swagger UI testing easier. Test environments must provide ways to mint synthetic data/grants with proper privileges.
 
-## 10. Viết ví dụ tích hợp và sandbox an toàn
+## 10. Write safe integration examples and sandboxes
 
-Ví dụ nên dùng địa chỉ, token và account tổng hợp. Đừng chụp traffic thật rồi thay mỗi email trong khi Authorization header, cookie, token URL hoặc ảnh proof vẫn còn.
+Examples should use synthetic addresses, tokens, and accounts. Never capture live traffic and swap only the email while leaving real `Authorization` headers, cookies, token URLs, or proof artifacts intact.
 
-Một happy path minh họa có thể được trình bày bằng các bước:
+An illustrative happy path may be presented in steps:
 
-1. Gửi khởi tạo, nhận thông điệp chung.
-2. Trong sandbox được kiểm soát, nhận proof qua test sink tương ứng.
-3. Trao đổi proof theo đúng purpose, nhận grant hạn chế.
-4. Gửi password reset với grant và operation key.
-5. Xác nhận response hoàn tất theo contract, không giả định có session đầy đủ.
-6. Thực hiện authentication tiếp theo nếu sản phẩm yêu cầu.
+1. Submit initiation, receive generic message.
+2. Within a controlled sandbox, retrieve proof via the corresponding test sink.
+3. Exchange proof under matching purpose, receive scoped grant.
+4. Submit password reset with grant and operation key.
+5. Confirm completion response per contract without assuming a full session.
+6. Perform subsequent authentication if required by the product.
 
-Test sink không được trở thành endpoint public đọc OTP của mọi account. Tài liệu sandbox cần nêu scope dữ liệu và khác biệt so với production.
+Test sinks must never become public endpoints reading OTPs for any account. Sandbox documentation must specify data scope and differences from production.
 
-### 10.1. Try it out và auto-generated clients
+### 10.1. Try it out and auto-generated clients
 
-Một portal tài liệu có thể lưu Authorization, request history hoặc dữ liệu đã nhập. Cần đánh giá nơi lưu, scope người dùng và cách tránh dùng secret thật vào môi trường không thích hợp.
+A documentation portal may store `Authorization` headers, request history, or entered values. Assess where it is stored, user scope, and how to prevent real secrets from entering inappropriate environments.
 
-Không mặc định generated SDK hiểu đúng recovery grant vì nó có cùng hình thức bearer với access token. Đặt tên credential và method rõ để giảm nhầm lẫn, đồng thời server vẫn phải kiểm tra quyền.
+Do not assume generated SDKs understand recovery grants properly just because they share the bearer format with access tokens. Name credentials and methods clearly to reduce confusion, while still enforcing authorization server-side.
 
-Nếu generator tự retry POST hoặc log body trong chế độ debug, hướng dẫn cần cho biết cấu hình tương ứng với từng operation. Không đưa một cấu hình retry toàn client rồi xem nó an toàn cho mọi bước recovery.
+If a generator automatically retries `POST` requests or logs bodies in debug mode, documentation must provide per-operation configuration guidance. Never ship one client-wide retry config and treat it as safe across all recovery steps.
 
-### 10.2. Browser và cookie-based variant
+### 10.2. Browser and cookie-based variants
 
-Ví dụ dùng bearer grant để mô tả một kiểu contract. Một triển khai dùng cookie cần tài liệu riêng về cookie attributes, CSRF, origin/CORS và cách kết thúc phiên recovery.
+The example uses bearer grants to illustrate one contract style. Cookie-based implementations need dedicated documentation on cookie attributes, CSRF, origin/CORS, and terminating recovery sessions.
 
-Bearer không tự làm browser integration an toàn; vẫn cần bảo vệ trước XSS, tránh lưu secret ở nơi không phù hợp và ngăn rò rỉ qua analytics.
+Bearer tokens do not by themselves make browser integrations safe; XSS protections, avoiding unsafe secret storage, and preventing leaks via analytics remain necessary.
 
-CORS không phải authorization. Việc browser không cho một origin đọc response không ngăn mọi client khác gửi request, và không thay thế kiểm tra subject/tenant/purpose.
+CORS is not authorization. A browser preventing an origin from reading a response does not stop other clients from sending requests, nor replace subject/tenant/purpose checks.
 
-## 11. Mở rộng tài liệu cho MFA, passkey và hỗ trợ
+## 11. Extend documentation for MFA, passkeys, and support
 
 ### 11.1. MFA recovery
 
-Mô tả rõ người dùng còn factor độc lập nào, proof thay thế nào được chấp nhận và quyền nào được cấp sau proof. Không viết “nếu mất MFA thì bỏ qua MFA” như một điều kiện API.
+Clearly state which independent factors the user still holds, which alternative proofs are accepted, and what privileges are granted after proof. Never document `"if MFA is lost, skip MFA"` as an API condition.
 
-Nếu cấp enrollment grant, nêu action hạn chế, expiry, một lần dùng và điều kiện factor mới chuyển từ pending sang active. Không để developer hiểu rằng begin enrollment đã hoàn tất recovery.
+If issuing an enrollment grant, state its restricted action, expiry, single-use rule, and conditions moving the new factor from pending to active. Never let developers assume beginning enrollment completes recovery.
 
-Tài liệu cần nêu session cũ, recovery codes và remembered devices bị tác động ra sao theo policy. Một reset binding không tự là revoke mọi quyền đã cấp trước đó.
+Documentation must state how old sessions, recovery codes, and remembered devices are impacted per policy. Resetting a binding does not automatically revoke all previously granted privileges.
 
 ### 11.2. Passkey recovery
 
-WebAuthn registration có những bước và dữ liệu riêng; không mô tả một passkey mới như chuỗi password thay thế. Hướng dẫn cần liên kết tới contract registration/verification phù hợp của hệ thống.
+WebAuthn registration has distinct steps and payloads; never describe a new passkey like a replacement password string. Guidance must link to the system's appropriate registration/verification contract.
 
-Nêu sự khác nhau giữa thu hồi credential binding ở relying party và xóa private key/bản sao khỏi thiết bị. API không nên hứa remote wipe nếu chỉ cập nhật record server.
+Explain the difference between revoking a credential binding at the relying party and deleting private keys/copies from devices. APIs should not promise remote wiping when only updating server records.
 
-Không để proof cho việc lấy lại account tự cấp quyền thêm một authenticator bất kỳ ở mọi tenant. Enrollment cần đúng account, RP context và policy.
+Never let proof for regaining account access automatically authorize adding any authenticator across arbitrary tenants. Enrollment requires matching account, RP context, and policy.
 
-### 11.3. Support/admin và callback
+### 11.3. Support/admin and callbacks
 
-API support cần principal, scope, approval và audit riêng. Đừng public hóa nó bằng cùng security scheme hạn chế dành cho user recovery.
+Support APIs require separate principals, scopes, approvals, and audits. Do not expose them under the same limited security scheme designed for user recovery.
 
-Webhook cần mô tả cơ chế xác thực nguồn, binding event, duplicate, thứ tự và khả năng replay theo hợp đồng provider. Một callback báo delivered không được tài liệu hóa như proof đã xác minh.
+Webhooks must describe source verification, event binding, duplicates, ordering, and replay handling per provider contract. A callback reporting delivery must not be documented as verified proof.
 
-Thông tin response nội bộ cho operator có thể chi tiết hơn public API, nhưng vẫn cần giới hạn quyền và redaction. Không chia sẻ một schema nội bộ chứa secret sang portal public chỉ vì code dùng chung DTO.
+Internal operator responses may be more detailed than public APIs, yet still require privilege boundaries and redaction. Never share an internal schema containing secrets with a public portal simply because code reuses a DTO.
 
-## 12. Phiên bản và thay đổi có ảnh hưởng bảo mật
+## 12. Versioning and security-relevant changes
 
-Những thay đổi sau có thể ảnh hưởng client hoặc quyền dù path không đổi:
+The following changes can affect clients or privileges even when paths do not change:
 
-| Thay đổi | Tác động cần xem xét |
+| Change | Impact to evaluate |
 | --- | --- |
-| Chuyển anonymous sang yêu cầu grant | Client và workflow xác minh thay đổi |
-| Đổi purpose/action grant | Quyền đã cấp và API có thể dùng khác đi |
-| Đổi thời hạn hoặc điểm expiry | Client retry/handoff có thể không còn đúng |
-| Đổi rule resend/generation | Proof cũ có thể mất hiệu lực theo cách mới |
-| Đổi synchronous thành asynchronous | Client cần receipt, polling và outcome pending |
-| Thêm field bắt buộc hoặc đóng schema | Request cũ có thể bị từ chối |
-| Đổi error code hoặc chi tiết công khai | SDK và thông tin bị lộ thay đổi |
-| Đổi idempotency scope/retention | Retry có thể tạo tác động khác |
-| Thay session policy | Người dùng có thể còn hoặc mất quyền khác trước |
+| Switching from anonymous to requiring grant | Client and verification workflows change |
+| Changing grant purpose/action | Granted authority and eligible APIs change |
+| Changing lifetimes or expiry evaluation points | Client retries/handoffs may break |
+| Changing resend/generation rules | Old proofs may invalidate under new rules |
+| Switching synchronous to asynchronous | Clients need receipts, polling, and pending outcomes |
+| Adding required fields or closing schema | Old requests may be rejected |
+| Changing error codes or public details | SDKs and disclosed information change |
+| Changing idempotency scope/retention | Retries may behave differently |
+| Changing session policy | Users may retain or lose privileges differently |
 
-Không gọi mọi thay đổi description là “chỉ tài liệu”. Có thể description cũ đang là thứ duy nhất hướng dẫn client về việc dùng grant đúng scope.
+Never dismiss every description edit as `"docs only."` The old description may be the only guidance instructing clients to use grants within proper scope.
 
-### 12.1. Đồng bộ policy, code và tài liệu
+### 12.1. Synchronize policy, code, and documentation
 
-Lưu version, owner, trạng thái và môi trường mà contract áp dụng. Nếu policy phụ thuộc tenant hoặc loại account, ghi cách client biết phần được công bố, không hardcode một ví dụ thành cam kết cho mọi tenant.
+Record versions, owners, statuses, and environments to which contracts apply. If policies vary by tenant or account class, document how clients discover published parameters rather than hardcoding one example as a promise for all tenants.
 
-Thay đổi khẩn cấp trong sự cố cần được phản ánh vào contract và changelog theo quy trình. Một endpoint đã bị chặn ngoài gateway nhưng tài liệu vẫn hướng dẫn gọi liên tục sẽ làm tăng lỗi và tải hỗ trợ.
+Emergency incident changes must be reflected in contracts and changelogs per process. An endpoint blocked at the gateway while docs still instruct calling it increases errors and support load.
 
-Deprecation cần nói rõ phần nào ngừng được hỗ trợ và cách chuyển an toàn. Không để endpoint cũ tiếp tục cấp quyền yếu hơn chỉ vì client legacy chưa nâng cấp.
+Deprecations must state what is ending support and safe migration paths. Never allow old endpoints to keep granting weaker privileges merely because legacy clients have not upgraded.
 
-## 13. Kiểm chứng tài liệu bằng hành vi có thể quan sát
+## 13. Verify documentation against observable behavior
 
-Có ít nhất ba lớp cần phân biệt:
+At least three layers must be distinguished:
 
-| Lớp kiểm tra | Chứng minh được | Chưa tự chứng minh được |
+| Verification layer | Proves | Does not automatically prove |
 | --- | --- | --- |
-| Parse/lint OpenAPI | Cấu trúc, reference, một số quy tắc schema | Server thực thi quyền và policy |
-| Contract test | Request/response khớp các ca đã kiểm tra | Toàn bộ race, abuse và state transition |
-| Security/workflow test | Các bất biến được chọn trong luồng thực | Mọi cấu hình, tenant và dependency đều an toàn |
+| Parse/lint OpenAPI | Structure, references, certain schema rules | Server enforces privileges and policy |
+| Contract tests | Request/response match tested cases | All races, abuse paths, and state transitions |
+| Security/workflow tests | Selected invariants in real flows | All configurations, tenants, and dependencies are safe |
 
-Không đánh dấu API “đã được bảo mật” chỉ vì OpenAPI render được và happy path gọi thành công.
+Never mark an API `"secured"` simply because OpenAPI renders cleanly and the happy path returns 200.
 
-### 13.1. Các oracle cần đọc
+### 13.1. Oracles to inspect
 
-Đối chiếu response với state đã commit, proof/grant bị tiêu thụ, outbox notification, credential version và quyền session.
+Cross-check responses against committed state, consumed proofs/grants, notification outboxes, credential versions, and session privileges.
 
-Một endpoint có thể trả 403 nhưng đã thay factor trước khi phát hiện sai purpose. Chỉ so status sẽ bỏ sót lỗi đó.
+An endpoint might return `403` yet have already mutated the factor before catching the wrong purpose. Checking status codes alone misses that bug.
 
-Test chống enumeration cần xét body, header và hành vi quan sát phù hợp; đo thời gian cần môi trường và phương pháp kiểm soát. Một cặp request có latency gần nhau chưa chứng minh đã loại mọi kênh rò rỉ.
+Anti-enumeration tests must inspect bodies, headers, and observable behavior; timing measurements require controlled environments and methodology. One pair of requests with similar latency does not prove all leakage channels are closed.
 
-### 13.2. Test negative và ambiguous outcomes
+### 13.2. Negative tests and ambiguous outcomes
 
-Chuẩn bị proof sai purpose, sai tenant, hết hạn, đã dùng, generation cũ và grant chỉ dùng enrollment gọi API nhạy cảm.
+Prepare proofs with wrong purpose, wrong tenant, expired, already used, old generation, and enrollment-only grants hitting sensitive APIs.
 
-Tạo request đồng thời và lỗi sau commit trước response. Kiểm tra tài liệu retry/idempotency có phản ánh đúng outcome và trạng thái thực.
+Induce concurrent requests and post-commit failures before response delivery. Verify retry/idempotency documentation reflects true outcomes and actual state.
 
-Một ca test gọi bằng proof vốn sai mật mã không chứng minh binding tenant được thực thi. Dữ liệu cần hợp lệ ở các điều kiện còn lại để xác định cơ chế đang được đánh giá.
+A test passing a cryptographically malformed proof does not prove tenant binding is enforced. Inputs must remain valid on all other conditions to isolate the control being evaluated.
 
-## 14. Ma trận nghiệm thu recovery API documentation
+## 14. Recovery API documentation acceptance matrix
 
-| ID | Nội dung cần đối chiếu | Kết quả mong đợi |
+| ID | Item to verify | Expected outcome |
 | --- | --- | --- |
-| DOC-01 | Root/operation security | Public và protected operations khai báo đúng |
-| DOC-02 | Scheme recovery grant | Không bị hiểu là session/access token đầy đủ |
-| DOC-03 | Start public | Không tiết lộ account/delivery ngoài contract |
-| DOC-04 | Proof exchange | Purpose, binding, expiry và một lần dùng rõ |
-| DOC-05 | Grant authorization | Đúng tenant, subject, action và generation |
-| DOC-06 | Password/factor completion | Milestone và tác động session được nêu đúng |
-| DOC-07 | 202 và 204 | Không nhầm accepted với completed, không body ở 204 |
-| DOC-08 | 401 | Có WWW-Authenticate thích hợp |
-| DOC-09 | Problem details | Schema/code ổn định, detail được lọc theo caller |
-| DOC-10 | Rate limit | Retry và thông tin công khai không tạo oracle ngoài policy |
-| DOC-11 | Timeout sau commit | Không hướng dẫn thực hiện lại mù |
-| DOC-12 | Idempotency conflict | Cùng key/payload khác và concurrency có contract |
-| DOC-13 | Consumed/expired grant | Không mở lại quyền, không suy lỗi auth thành rollback |
-| DOC-14 | Resend/cancel/race | Proof cũ và trạng thái cạnh tranh được mô tả |
-| DOC-15 | Async receipt nếu có | Quyền đọc và trạng thái pending/unknown rõ |
-| DOC-16 | Browser/cookie variant | CSRF, CORS và secret handling được xét đúng |
-| DOC-17 | Examples/sandbox | Dữ liệu giả, không lộ secret thật, không endpoint đọc OTP public |
-| DOC-18 | Support/webhook | Thẩm quyền riêng và callback không cấp proof trái thiết kế |
-| DOC-19 | Version/change policy | Thay đổi bảo mật và tương thích được theo dõi |
-| DOC-20 | Evidence | Tài liệu được đối chiếu với code, config và các test trong scope |
+| DOC-01 | Root/operation security | Public and protected operations declared accurately |
+| DOC-02 | Recovery grant scheme | Not confused with full session/access token |
+| DOC-03 | Public start | Does not leak accounts/delivery outside contract |
+| DOC-04 | Proof exchange | Purpose, binding, expiry, and single-use clear |
+| DOC-05 | Grant authorization | Matching tenant, subject, action, and generation |
+| DOC-06 | Password/factor completion | Milestones and session impacts stated accurately |
+| DOC-07 | 202 and 204 | Accepted not confused with completed; no body on 204 |
+| DOC-08 | 401 | Includes appropriate `WWW-Authenticate` |
+| DOC-09 | Problem details | Stable schema/codes; detail filtered by caller |
+| DOC-10 | Rate limits | Retries and public info create no out-of-policy oracle |
+| DOC-11 | Post-commit timeout | Does not advise blind re-execution |
+| DOC-12 | Idempotency conflict | Same key/different payload and concurrency contracted |
+| DOC-13 | Consumed/expired grant | Does not reopen authority; auth error not mistaken for rollback |
+| DOC-14 | Resend/cancel/race | Stale proofs and race states documented |
+| DOC-15 | Async receipt if present | Read permissions and pending/unknown states clear |
+| DOC-16 | Browser/cookie variant | CSRF, CORS, and secret handling properly addressed |
+| DOC-17 | Examples/sandbox | Synthetic data, no real secrets, no public OTP-read endpoints |
+| DOC-18 | Support/webhook | Separate authority; callbacks never mint unauthorized proof |
+| DOC-19 | Version/change policy | Security and compatibility changes tracked |
+| DOC-20 | Evidence | Docs cross-checked against code, config, and in-scope tests |
 
-Ma trận là công cụ đánh giá, không phải một chứng nhận. Ghi rõ mục nào đã kiểm tra, mục nào pending và những cấu hình nào chưa có bằng chứng.
+This matrix is an evaluation tool, not a certification. Mark which items are verified, which are pending, and which configurations lack evidence.
 
-## 15. Hồ sơ bàn giao và bảo trì
+## 15. Handover and maintenance records
 
-Một bộ bàn giao có thể gồm OpenAPI theo version, workflow guide, error catalogue, retry/idempotency contract, sandbox guide và evidence của các ca kiểm tra.
+A handover package may include versioned OpenAPI specs, workflow guides, error catalogues, retry/idempotency contracts, sandbox guides, and evidence from test cases.
 
 ```text
 CONTRACT_ID: recovery-api-example-v1
@@ -710,24 +710,24 @@ VERIFICATION: actual checks and known gaps
 CHANGE_HISTORY: versions and security-relevant changes
 ```
 
-Không ghi mọi mục PASS khi mới viết tài liệu. Code mẫu trong bài chưa là bằng chứng implementation thật đã được kiểm thử.
+Do not mark every item `PASS` just upon drafting docs. Sample code in this lesson is not evidence of a tested real implementation.
 
-Khi phát hiện drift, xác định code sai, tài liệu sai hay policy chưa được quyết định. Không tự sửa description để hợp thức hóa một đường cấp quyền yếu hơn mà không đánh giá hành vi.
+When drift is detected, determine whether code is wrong, documentation is wrong, or policy remains undecided. Never edit descriptions to legitimize a weaker authorization path without reviewing behavior.
 
-Một issue có ích nêu operation, caller, trạng thái đầu, request, outcome thật và phần contract bị lệch. Báo cáo nên dùng reference an toàn, không dán Authorization header hoặc proof còn hiệu lực.
+A useful issue states the operation, caller, initial state, request, actual outcome, and diverging contract section. Reports should use safe references rather than pasting `Authorization` headers or still-valid proofs.
 
-## 16. Bài tập thiết kế
+## 16. Design exercises
 
-**Bài tập A — 202 bị hiểu thành đã gửi.** Client hiển thị “SMS đã đến” sau response khởi tạo chung. Viết lại contract và hướng dẫn UI để giữ đúng nghĩa accepted mà không tiết lộ account tồn tại.
+**Exercise A — 202 mistaken for sent.** A client displays `"SMS arrived"` after the generic initiation response. Rewrite the contract and UI guidance to preserve `accepted` semantics without disclosing account existence.
 
-**Bài tập B — Grant bị nhầm access token.** Một SDK dùng recovery grant cho API quản lý dữ liệu nhạy cảm. Xác định thay đổi naming, security scheme, tài liệu scope và test server cần có để chặn nhầm lẫn.
+**Exercise B — Grant confused with access token.** An SDK uses a recovery grant on sensitive data-management APIs. Identify naming, security scheme, scope documentation, and server test changes needed to block confusion.
 
-**Bài tập C — Timeout sau đổi mật khẩu.** Server đã commit nhưng response bị mất. Mô tả operation identity, điều kiện đọc outcome và hành vi khi grant hết hiệu lực; giải thích vì sao không đổi key rồi thử lại mù.
+**Exercise C — Timeout after password change.** The server committed, yet the response was lost. Describe the operation identity, outcome-read conditions, and behavior when the grant expires; explain why rotating the key and retrying blindly fails.
 
-**Bài tập D — Status endpoint phá anti-enumeration.** Endpoint start trả chung nhưng endpoint poll theo email trả trạng thái thật. Thiết kế lại quyền đọc/payload hoặc bỏ polling public khỏi contract chưa đủ an toàn.
+**Exercise D — Status endpoint breaks anti-enumeration.** The start endpoint responds generically, yet an email-based poll endpoint returns real status. Redesign read permissions/payloads or drop unsafe public polling from the contract.
 
-**Bài tập E — OpenAPI làm security tùy chọn.** Root yêu cầu bearer nhưng một operation thêm một lựa chọn security rỗng. Phân tích ý nghĩa theo OAS và đề xuất ca kiểm tra để phát hiện protected operation bị công bố sai.
+**Exercise E — OpenAPI makes security optional.** Root requires bearer, yet one operation adds an empty security alternative. Analyze OAS semantics and propose a test catching mis-published protected operations.
 
-**Bài tập F — Tài liệu đúng schema nhưng sai workflow.** OpenAPI render được, nhưng mô tả cho phép retry proof exchange một lần sau mọi timeout. Nêu dữ liệu và fault injection cần có để chứng minh token có thể đã bị tiêu thụ, rồi viết hướng dẫn client phản ánh đúng contract.
+**Exercise F — Schema-valid docs with broken workflow.** OpenAPI renders cleanly, yet prose allows retrying single-use proof exchange after any timeout. Specify data and fault injection needed to prove the token may be consumed, then write client guidance reflecting the true contract.
 
-Một recovery API documentation tốt giúp người tích hợp biết họ đang có quyền gì, operation đã đạt mốc nào và cần hành động thế nào khi thất bại hoặc chưa rõ kết quả. Những điều đó phải được liên kết với policy và hành vi server có thể kiểm chứng.
+Good recovery API documentation lets integrators know what authority they hold, which milestone an operation reached, and how to act when outcomes fail or remain unknown. Those facts must connect to verifiable policies and server behavior.

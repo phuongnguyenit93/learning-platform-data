@@ -1,311 +1,311 @@
-# Xử lý dữ liệu đang bị legal hold
+# Handling Data Under Legal Hold
 
-> **Chương:** Xóa và hủy dữ liệu  
-> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong toàn bộ vòng đời dữ liệu cá nhân, từ giới hạn mục đích và giảm thu thập đến thông báo minh bạch, quyền của chủ thể dữ liệu, Privacy by Design, chia sẻ, lưu giữ, xóa và đánh giá tác động. Bài học tập trung vào **thiết kế và vận hành quy trình xóa/hủy khi một tập dữ liệu đang có yêu cầu bảo toàn chứng cứ hợp lệ (legal hold)**.
+> **Chapter:** Data Deletion and Disposal  
+> **Module:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the entire personal data lifecycle, from purpose limitation and collection minimization to transparency notices, data subject rights, Privacy by Design, sharing, retention, deletion, and impact assessment. This lesson focuses on **designing and operating deletion/disposal workflows when a dataset is subject to a valid evidence preservation requirement (legal hold)**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **quyết định bảo toàn**, **hold đã được thực thi**, **ngoại lệ đối với yêu cầu xóa**, **nghĩa vụ lưu giữ độc lập**, **hạn chế xử lý** và **lệnh xóa đang chờ**.
-2. Giải thích vì sao legal hold không tự là căn cứ giữ toàn bộ dữ liệu của một người hoặc một tenant; xác định **phạm vi được giữ chính xác** trong hệ thống có nhiều bản sao và dữ liệu dẫn xuất.
-3. Thiết kế một **deletion decision engine** kiểm tra thẩm quyền, quyền, mục đích, lịch lưu và mọi hold còn hiệu lực trước thao tác phá hủy.
-4. Thiết kế trạng thái **BLOCKED_BY_HOLD, DELETE_PENDING, HELD_RESTRICTED, RELEASED_REASSESSMENT, DELETED_VERIFIED** mà không nhầm “yêu cầu xóa đã nhận” với “xóa hoàn tất”.
-5. Bảo toàn dữ liệu cần giữ đồng thời **tiếp tục xóa phần dữ liệu không liên quan**, kể cả profile, log, file, cache, event, backup, warehouse và bản sao của nhà cung cấp.
-6. Xử lý **race condition**, nhiều hold chồng nhau, event trùng hoặc đến muộn, restore và sự cố đồng bộ giữa nhiều hệ thống.
-7. Thực hiện **review, release hold và tính lại disposition**, thay vì mặc định dữ liệu được xóa ngay hoặc tiếp tục giữ vô thời hạn.
-8. Kiểm chứng hành vi xóa/hủy trên các đường API, SQL, storage lifecycle, scheduled job, vendor và DR bằng dữ liệu thử, audit và tiêu chí nghiệm thu có phạm vi.
+1. Distinguish between a **preservation decision**, an **applied hold**, an **exception to an erasure request**, an **independent retention obligation**, **restriction of processing**, and a **pending deletion instruction**.
+2. Explain why a legal hold is not in itself grounds to retain all data of an individual or a tenant; determine the **exact preserved scope** in systems with multiple copies and derived data.
+3. Design a **deletion decision engine** that checks authority, rights, purpose, retention schedules, and all active holds before any destructive operation.
+4. Design states such as **BLOCKED_BY_HOLD, DELETE_PENDING, HELD_RESTRICTED, RELEASED_REASSESSMENT, DELETED_VERIFIED** without confusing "deletion request received" with "deletion completed".
+5. Preserve data that must be retained while **continuing to delete unrelated data**, including profiles, logs, files, caches, events, backups, warehouses, and vendor copies.
+6. Handle **race conditions**, multiple overlapping holds, duplicate or late-arriving events, restores, and synchronization failures across multiple systems.
+7. Execute **hold review, release, and disposition recalculation**, rather than defaulting to immediate deletion or indefinite retention.
+8. Verify deletion/disposal behavior across API, SQL, storage lifecycle, scheduled job, vendor, and DR paths using test data, audits, and scoped acceptance criteria.
 
-## 1. Bối cảnh: job xóa đang chạy thì xuất hiện legal hold
+## 1. Context: A Legal Hold Arrives While a Deletion Job Is Running
 
-Một LMS phục vụ các trường học có quy trình xóa theo lịch. Mỗi ngày hệ thống xác định hồ sơ học viên, bài nộp và file đã đến thời điểm xử lý theo retention policy. Đồng thời, một học viên yêu cầu xóa dữ liệu cá nhân theo một quyền được đánh giá là có thể áp dụng.
+An LMS serving schools runs a scheduled deletion workflow. Each day, the system identifies learner records, submissions, and files that have reached their processing due date under the retention policy. At the same time, a learner submits a request to erase personal data under a right assessed as applicable.
 
-Vào buổi sáng, trường học mở tranh chấp về kết quả đánh giá của học viên A. Bộ phận có thẩm quyền xem xét và đưa ra yêu cầu **bảo toàn các phiên bản bài nộp, kết quả chấm, rubric và log chỉnh điểm liên quan**. Cùng ngày:
+In the morning, the school opens a dispute regarding the assessment results of learner A. The competent authority reviews the matter and issues a requirement to **preserve submission versions, grading results, rubrics, and related grade adjustment logs**. On that same day:
 
-- Job xóa đã đưa một số record của A vào danh sách candidate.
-- Object storage có lifecycle rule tự động hết hạn phiên bản cũ.
-- Warehouse có bảng điểm sao chép từ transaction DB.
-- Cache và Dead Letter Queue chứa thông điệp xóa của ngày hôm trước.
-- Một nhà cung cấp OCR có bản scan bài thi.
-- Hệ thống backup sắp xoay vòng snapshot.
+- The deletion job has already placed several of A's records into the candidate list.
+- Object storage has a lifecycle rule that automatically expires older versions.
+- The warehouse holds grade tables replicated from the transaction DB.
+- Caches and a Dead Letter Queue contain deletion messages from the previous day.
+- An OCR vendor holds scanned exam files.
+- The backup system is about to rotate snapshots.
 
-Có hai sai lầm trái ngược:
+There are two opposite mistakes:
 
-**Sai lầm 1 — cứ xóa theo lịch:** dữ liệu thuộc yêu cầu bảo toàn hợp lệ bị xóa không thể khôi phục vì worker chỉ tin kết quả tính eligibility từ hôm trước.
+**Mistake 1 — Delete strictly on schedule:** data subject to a valid preservation requirement is irreversibly deleted because the worker merely trusts eligibility computed the day before.
 
-**Sai lầm 2 — bật cờ giữ toàn bộ account:** mọi dữ liệu của A, thậm chí toàn bộ lớp học, bị khóa xóa vô hạn dù đa số không liên quan tranh chấp.
+**Mistake 2 — Flip a hold flag for the entire account:** all of A's data—or even the entire classroom—is indefinitely locked from deletion even though most of it is unrelated to the dispute.
 
-Hướng xử lý cần là:
+The required approach is:
 
-> **Đối với từng đối tượng dữ liệu:** kiểm tra phạm vi hold đang có hiệu lực và những điều kiện giữ khác; ngăn xóa phá hủy phần cần bảo toàn; giới hạn sử dụng dữ liệu được giữ; tiếp tục xóa phần không liên quan khi đủ điều kiện; ghi rõ công việc pending; và tính lại quyết định sau khi hold kết thúc.
+> **For each data object:** evaluate active hold scope and other retention conditions; prevent destructive deletion of the part that must be preserved; restrict the use of retained data; continue deleting unrelated parts once eligible; record pending tasks clearly; and recompute disposition after the hold ends.
 
-Bài này không quyết định một tranh chấp có cần legal hold về mặt pháp lý hay không. Nó trình bày **cách hệ thống xóa/hủy tôn trọng quyết định được phê duyệt**, đồng thời không biến quyết định đó thành nơi giữ dữ liệu không kiểm soát.
+This lesson does not determine whether a dispute legally requires a legal hold. It presents **how deletion/disposal systems honor an approved decision** without turning that decision into an uncontrolled data hoarding zone.
 
-## 2. Phân biệt các trạng thái trước khi viết code
+## 2. Distinguish States Before Writing Code
 
-### 2.1. Legal hold không phải lệnh cấm xóa toàn hệ thống
+### 2.1. A Legal Hold Is Not a System-Wide Deletion Ban
 
-**Legal hold** ở đây là một yêu cầu bảo toàn có căn cứ và thẩm quyền đã được đánh giá phù hợp trong bối cảnh cụ thể. Trong hệ thống kỹ thuật, nó thường được mô tả bằng một **hold record** gắn matter, phạm vi tài liệu, chủ thể, hệ thống, thời kỳ, hành động và điều kiện review/release.
+A **legal hold** here is a preservation requirement with an assessed basis and authority in a specific context. In technical systems, it is typically represented by a **hold record** linked to a matter, document scope, subjects, systems, time window, restricted actions, and review/release conditions.
 
-Nhưng phải phân biệt:
+However, we must distinguish:
 
-| Khái niệm | Ý nghĩa | Giới hạn |
+| Concept | Meaning | Limitation |
 | --- | --- | --- |
-| **Hold requested** | Có người đề nghị giữ dữ liệu | Chưa tự là phê duyệt có hiệu lực |
-| **Hold approved** | Người có thẩm quyền quyết định phạm vi | Chưa bảo đảm mọi adapter đã chặn xóa |
-| **Hold applied** | Hệ thống nguồn báo đã áp lệnh phù hợp | Chưa chắc hành vi xóa đã được kiểm chứng |
-| **Hold verified** | Có bằng chứng rằng các đường xóa trọng yếu không phá dữ liệu thuộc phạm vi | Chỉ trong phạm vi và phương pháp đã thử |
-| **Deletion due** | Dữ liệu đã đến thời điểm/điều kiện được xem xét xóa | Không tự bỏ qua hold hay nghĩa vụ giữ khác |
-| **Deletion requested** | Có yêu cầu quyền hoặc nhiệm vụ xóa | Cần kiểm tra điều kiện, căn cứ và hệ thống |
-| **Deletion blocked by hold** | Một hành động xóa cụ thể bị tạm ngăn do hold áp dụng | Không nghĩa là phải ngăn xóa mọi dữ liệu của cá nhân |
-| **Hold released** | Ràng buộc bảo toàn xác định được gỡ bởi thẩm quyền | Không tự đồng nghĩa “delete now” |
-| **Deleted verified in scope** | Đã có kết quả xóa/đối soát trong phạm vi cụ thể | Không bảo đảm mọi bản ở hệ thống chưa phát hiện đã biến mất |
+| **Hold requested** | Someone proposed retaining data | Not by itself an effective approval |
+| **Hold approved** | Authorized party decided the scope | Does not guarantee every adapter has blocked deletion |
+| **Hold applied** | Source system reports applying the appropriate rule | Does not prove deletion behavior has been verified |
+| **Hold verified** | Evidence exists that critical deletion paths do not destroy in-scope data | Valid only within the tested scope and method |
+| **Deletion due** | Data has reached the time/condition for deletion consideration | Does not override holds or other retention duties |
+| **Deletion requested** | A rights request or deletion task exists | Must check conditions, grounds, and systems |
+| **Deletion blocked by hold** | A specific delete action is temporarily prevented due to an applicable hold | Does not mean all data of the individual must be blocked from deletion |
+| **Hold released** | A specific preservation constraint is lifted by authority | Does not automatically mean "delete now" |
+| **Deleted verified in scope** | Deletion/reconciliation outcome exists within a defined scope | Does not guarantee every copy in undiscovered systems is gone |
 
-Nếu dashboard gộp các trạng thái thành một cờ ACTIVE, đội vận hành có thể báo sai rằng dữ liệu được bảo toàn, hoặc rằng yêu cầu xóa đã hoàn thành.
+If a dashboard collapses these states into a single `ACTIVE` flag, operations teams may falsely report that data is preserved or that a deletion request is complete.
 
-### 2.2. Hold và các ngoại lệ xóa khác
+### 2.2. Holds and Other Deletion Exceptions
 
-Một bản điểm có thể vẫn cần được lưu vì **nghĩa vụ hồ sơ độc lập**, ngay cả khi không có hold. Một bản ticket có thể được giữ theo điều kiện riêng để xử lý yêu cầu pháp lý; một bản log không liên quan có thể đủ điều kiện xóa.
+A grade record may still need to be retained due to an **independent recordkeeping obligation**, even without a hold. A support ticket may be retained under separate conditions to address a legal claim; an unrelated log record may be eligible for deletion.
 
-Do đó, đừng định nghĩa:
+Therefore, do not define the rule as:
 
-> “Nếu có legal hold thì không xóa, ngược lại xóa.”
+> "If there is a legal hold, do not delete; otherwise delete."
 
-Hãy hiểu quyết định xóa có thể phụ thuộc **nhiều điều kiện đồng thời**: mục đích, retention schedule, yêu cầu quyền, thẩm quyền, hold đang áp dụng, ngoại lệ khác, khả năng kỹ thuật và kết quả kiểm chứng.
+Understand that a deletion decision can depend on **multiple simultaneous conditions**: purpose, retention schedule, rights request, authority, active holds, other exceptions, technical feasibility, and verification results.
 
-### 2.3. Xóa dữ liệu và hạn chế xử lý khác nhau
+### 2.3. Data Deletion and Restriction of Processing Are Different
 
-Trong nhiều tình huống, dữ liệu cần bảo toàn **không được phá hủy** nhưng cũng **không nên tiếp tục bị dùng cho sản phẩm, tiếp thị, gợi ý học tập hay huấn luyện mô hình** nếu những hoạt động đó không còn căn cứ riêng.
+In many scenarios, data that must be preserved **cannot be destroyed**, yet it also **should not continue to be used for product features, marketing, learning recommendations, or model training** if those activities no longer have an independent basis.
 
-Ví dụ:
+For example:
 
-- Bản bài thi đang hold được giữ nguyên phục vụ tranh chấp.
-- Nhóm marketing không được tự lấy bài thi để lập phân khúc.
-- Nhân viên hỗ trợ chỉ thấy thông tin phù hợp với ticket.
-- Nhóm phân tích không tự dùng bản hold để xây model.
-- Người có thẩm quyền xem chứng cứ qua kênh được kiểm soát.
+- Exam files under hold are kept intact for the dispute.
+- The marketing team may not pull those exams for audience segmentation.
+- Support staff only see information appropriate for the ticket.
+- Analytics teams may not automatically use held records to build models.
+- Authorized personnel inspect evidence through a controlled channel.
 
-**Có thể bảo toàn mà vẫn hạn chế sử dụng.** Thiết kế dữ liệu nên phân biệt **quyền lưu**, **quyền đọc**, **quyền sửa**, **quyền xuất** và **quyền xóa**.
+**You can preserve data while still restricting its use.** Data design should separate **storage rights**, **read rights**, **modification rights**, **export rights**, and **deletion rights**.
 
-### 2.4. Không có thời hạn hold chung cho mọi trường hợp
+### 2.4. There Is No Universal Hold Duration for All Cases
 
-Thời điểm phát sinh nghĩa vụ bảo toàn, scope, quyền, thời gian review và điều kiện kết thúc có thể khác nhau theo **luật, hợp đồng, lệnh hợp lệ, loại dữ liệu và tính chất tranh chấp**.
+When a preservation obligation arises, along with its scope, permissions, review schedule, and termination conditions, can vary according to **law, contract, valid order, data type, and the nature of the dispute**.
 
-Không tự đưa ra quy tắc:
+Do not hardcode arbitrary rules such as:
 
-- Mọi khiếu nại phải được giữ 10 năm.
-- Một yêu cầu xóa luôn bị hoãn 90 ngày vì legal hold.
-- Có matter thì giữ toàn bộ dữ liệu liên quan account.
-- Mọi dữ liệu đang hold có thể cung cấp cho tất cả người điều tra.
-- Hết thời gian dự kiến thì hệ thống tự release hold mà không có quyết định hợp lệ.
+- Every complaint must be retained for 10 years.
+- A deletion request is always postponed by 90 days due to a legal hold.
+- Whenever a matter exists, retain all data linked to the account.
+- All data under hold can be provided to every investigator.
+- Once an estimated period expires, the system automatically releases the hold without a valid decision.
 
-**Mốc kỹ thuật** như thời gian retry, tần suất đối soát hoặc chu kỳ kiểm tra là các tham số tổ chức phải thẩm định; chúng không phải thời hạn pháp luật mặc định.
+**Technical thresholds** such as retry intervals, reconciliation frequency, or review cycles are organization-validated parameters; they are not default statutory deadlines.
 
-## 3. Xác định điều kiện nào thực sự được áp dụng
+## 3. Determine Which Conditions Actually Apply
 
-### 3.1. Từ yêu cầu pháp lý tới phạm vi hệ thống
+### 3.1. From Legal Requirement to System Scope
 
-Một yêu cầu bảo toàn đủ để kỹ thuật thực hiện nên có:
+A preservation requirement ready for engineering execution should specify:
 
-1. **Matter/authority reference:** vụ việc, lệnh hoặc căn cứ được thẩm định.
-2. **Decision owner:** vai trò phê duyệt và đầu mối chịu trách nhiệm.
-3. **Data scope:** dataset, record, custodian, người liên quan, tenant, thời kỳ và phiên bản.
-4. **Processing purpose:** bảo toàn để làm gì; hạn chế mục đích dùng tiếp ra sao.
-5. **Actions restricted:** delete, overwrite, lifecycle purge, compaction, rotation hoặc các thao tác phá hủy liên quan.
-6. **Effective state:** khi nào yêu cầu có hiệu lực trong quy trình; cách nhận biết ở từng hệ thống.
-7. **Systems and processors:** nơi có bản chính, bản dẫn xuất và bản cần bảo toàn.
-8. **Review/release triggers:** điều kiện phải xét lại, ai có thẩm quyền thu hẹp/kết thúc.
-9. **Evidence expectations:** cần chứng minh những hành động nào và độ bao phủ đến đâu.
-10. **Confidentiality constraints:** ai được biết chi tiết matter, ai chỉ cần một mã quy tắc.
+1. **Matter/authority reference:** the matter, order, or validated basis.
+2. **Decision owner:** the approving role and accountable point of contact.
+3. **Data scope:** datasets, records, custodians, related individuals, tenants, time periods, and versions.
+4. **Processing purpose:** why it is preserved; how further usage purposes are restricted.
+5. **Actions restricted:** delete, overwrite, lifecycle purge, compaction, rotation, or related destructive operations.
+6. **Effective state:** when the requirement takes effect in the workflow; how each system recognizes it.
+7. **Systems and processors:** where primary copies, derived copies, and copies requiring preservation reside.
+8. **Review/release triggers:** conditions requiring re-evaluation and who has authority to narrow or end the hold.
+9. **Evidence expectations:** which actions must be proven and to what coverage depth.
+10. **Confidentiality constraints:** who may see matter details and who only needs a rule identifier.
 
-Một người quản trị hạ tầng **không nên tự chuyển một email chưa xác minh thành hold toàn hệ thống**. Ngược lại, nếu có nguy cơ mất chứng cứ trong khi căn cứ đang được xem xét, tổ chức cần quy trình triage khẩn cấp đã được người có thẩm quyền ban hành, không để engineer tùy ý chọn.
+An infrastructure administrator **should not unilaterally turn an unverified email into a system-wide hold**. Conversely, if there is a risk of evidence loss while the basis is under review, the organization needs an urgent triage workflow issued by authorized leadership rather than ad-hoc engineer discretion.
 
-### 3.2. Tính cần thiết ở cấp record
+### 3.2. Necessity at the Record Level
 
-Ví dụ trường học tranh chấp **lần điều chỉnh điểm cho bài A-X**:
+Consider a school dispute over **a grade adjustment on exam A-X**:
 
-| Loại dữ liệu | Quan hệ với matter | Quyết định cần đánh giá |
+| Data type | Relationship to matter | Decision to evaluate |
 | --- | --- | --- |
-| Bài nộp A-X và những phiên bản cần so sánh | Trực tiếp | Có thể thuộc phạm vi bảo toàn |
-| Rubric/đáp án tại thời điểm chấm | Trực tiếp | Có thể cần bảo toàn đúng version |
-| Điểm trước/sau sửa và audit actor | Trực tiếp | Có thể cần để tái hiện sự kiện |
-| Ticket hỗ trợ về việc sửa điểm | Có thể liên quan | Xem nội dung và thời kỳ trước khi đưa vào |
-| Dữ liệu bài khác của A | Không tự liên quan | Giữ/xóa theo điều kiện riêng |
-| Cookie marketing của A | Không tự liên quan | Không dùng hold bài thi để ngăn xóa |
-| Dữ liệu toàn bộ lớp | Chỉ có thể liên quan trong một số tình huống | Cần thẩm định độ rộng hoặc bản tổng hợp |
-| Bài nộp của học viên B | Chưa có liên hệ | Không mặc định giữ |
-| File scan có thông tin người thứ ba | Có thể vừa là chứng cứ vừa chứa dữ liệu dư | Bảo vệ bản gốc, giới hạn người xem/xuất |
-| Snapshot backup | Có thể chứa bản liên quan | Đánh giá vai trò trong bảo toàn và vòng đời |
+| Submission A-X and versions needed for comparison | Direct | Likely within preservation scope |
+| Rubric/answer key at the time of grading | Direct | Exact version may need preservation |
+| Pre-/post-change grades and audit actor | Direct | May be needed to reconstruct the event |
+| Support ticket about the grade change | Potentially related | Inspect content and timeframe before including |
+| Data from A's other assignments | Not automatically related | Retain/delete under separate conditions |
+| A's marketing cookies | Not automatically related | Do not use exam hold to block deletion |
+| Data of the entire class | Potentially relevant only in specific scenarios | Validate breadth or aggregated summaries |
+| Learner B's submissions | No established link | Do not retain by default |
+| Scanned files containing third-party data | Both evidence and excess data | Protect original, restrict viewers/exports |
+| Backup snapshots | May contain relevant copies | Assess role in preservation and lifecycle |
 
-Một quyết định hold hẹp chỉ thực sự có ý nghĩa nếu các hệ thống có cách ánh xạ từ matter tới **object ID, version, partition, index entry và bản sao**. Không dựa vào một chuỗi tìm kiếm tên người học nếu dễ trùng, đổi tên hoặc bỏ sót.
+A narrow hold decision is only meaningful if systems can map from a matter to **object IDs, versions, partitions, index entries, and copies**. Do not rely on a learner-name search string that is prone to collisions, renames, or misses.
 
-### 3.3. Custodian khác subject
+### 3.3. Custodians Differ from Data Subjects
 
-Một giảng viên có thể là **custodian** giữ email chấm điểm, trong email có thông tin học viên A và người học khác. A là một **data subject**; giảng viên không nhất thiết là đối tượng duy nhất có dữ liệu. Khi tạo hold:
+An instructor may be a **custodian** holding grading emails that contain information about learner A and other learners. A is a **data subject**; the instructor is not necessarily the only person whose data is present. When creating a hold:
 
-- Xác định những người/hệ thống **đang giữ** dữ liệu.
-- Xác định những cá nhân **được nhắc tới** trong dữ liệu.
-- Giới hạn phần liên quan và quyền tiếp cận của reviewer.
-- Đánh giá việc cung cấp bản chứng cứ có cần che nội dung người thứ ba không.
-- Không tự đóng băng cả mailbox giảng viên nếu chỉ một nhóm email có liên quan.
+- Identify the people/systems **holding** the data.
+- Identify the individuals **mentioned** in the data.
+- Limit the relevant subset and reviewer access rights.
+- Assess whether producing evidence copies requires redacting third-party content.
+- Do not automatically freeze the instructor's entire mailbox when only a subset of emails is relevant.
 
-### 3.4. Bản ghi hold phải có version và nguồn thẩm quyền
+### 3.4. Hold Records Must Have Versions and Authority Sources
 
-Nếu matter được mở rộng, thu hẹp, gia hạn theo căn cứ hoặc kết thúc, mỗi thay đổi cần có **decision version** và nhật ký thẩm quyền. Worker phải đối chiếu phiên bản **hiện hành**, không áp lại event cũ như một lệnh bất biến.
+If a matter is expanded, narrowed, extended on valid grounds, or closed, each change requires a **decision version** and an authority log. Workers must check against the **current** version rather than reapplying old events as immutable commands.
 
-Không được để client hoặc job bên thứ ba tự đặt hold_id rồi đi vòng qua người phê duyệt. Một chuỗi hold_id chỉ là **tham chiếu**, không phải bằng chứng pháp lý.
+Do not allow clients or third-party jobs to assign `hold_id` arbitrarily and bypass approvers. A `hold_id` string is only a **reference**, not legal proof.
 
-## 4. Vòng đời dữ liệu đang bị hold
+## 4. Lifecycle of Data Under Hold
 
-### 4.1. Hai quy trình cần tách: hold và deletion
+### 4.1. Separate Two Workflows: Hold and Deletion
 
-**Hold workflow** xử lý: đánh giá căn cứ → phê duyệt scope → áp dụng → xác minh → review → release.
+The **hold workflow** handles: basis assessment → scope approval → application → verification → review → release.
 
-**Deletion workflow** xử lý: nhận yêu cầu/đến hạn → đánh giá quyền và retention → tra hold → xóa đúng nơi hoặc hoãn phần thuộc hold → đối soát → phản hồi.
+The **deletion workflow** handles: request/due trigger → rights and retention evaluation → hold lookup → scoped deletion or conditional deferral → reconciliation → response.
 
-Hai quy trình giao nhau tại **decision gate trước destructive action**, nhưng không nên là một workflow duy nhất không rõ quyền quyết định.
+The two workflows intersect at the **decision gate before a destructive action**, but they should not collapse into a single workflow with unclear decision authority.
 
 ~~~~mermaid
 flowchart TD
-  H0[Legal matter / preservation trigger] --> H1[Thẩm định căn cứ và phạm vi]
-  H1 --> H2{Có quyết định có thẩm quyền?}
-  H2 -->|Chưa| HR[Review / authorized urgent triage]
-  H2 -->|Có| H3[Registry giữ scope và version]
-  H3 --> H4[Áp guard tại nguồn và đường phá hủy]
-  H4 --> H5[Kiểm chứng hiệu lực bảo toàn]
-  D0[Deletion due / rights request] --> D1[Phân loại theo dữ liệu và quyền]
+  H0[Legal matter / preservation trigger] --> H1[Assess basis and scope]
+  H1 --> H2{Authorized decision exists?}
+  H2 -->|Not yet| HR[Review / authorized urgent triage]
+  H2 -->|Yes| H3[Registry stores scope and version]
+  H3 --> H4[Apply guards at source and destructive paths]
+  H4 --> H5[Verify preservation effectiveness]
+  D0[Deletion due / rights request] --> D1[Classify by data and rights]
   D1 --> D2[Final delete policy gate]
   H3 --> D2
-  D2 -->|Applicable hold| P[HELD / DELETE_PENDING có điều kiện]
-  D2 -->|Không có hold, còn nghĩa vụ khác| R[RETAIN / REVIEW đúng căn cứ]
-  D2 -->|Eligible| X[Xóa/hủy theo scope và xác minh]
-  P --> H6[Review hoặc thay đổi hold]
+  D2 -->|Applicable hold| P[HELD / conditional DELETE_PENDING]
+  D2 -->|No hold, other obligation remains| R[RETAIN / REVIEW on valid grounds]
+  D2 -->|Eligible| X[Delete/dispose within scope and verify]
+  P --> H6[Review or update hold]
   H5 --> H6
-  H6 --> H7{Căn cứ giữ còn?}
-  H7 -->|Có| H3
-  H7 -->|Không| H8[Authorized release]
-  H8 --> D3[Tính lại retention, rights và hold khác]
+  H6 --> H7{Retention basis remains?}
+  H7 -->|Yes| H3
+  H7 -->|No| H8[Authorized release]
+  H8 --> D3[Recompute retention, rights, and other holds]
   D3 --> D2
-  X --> V[Reconcile nguồn, dẫn xuất, vendors]
-  V --> Z[Báo kết quả trung thực và giới hạn]
+  X --> V[Reconcile sources, derivatives, vendors]
+  V --> Z[Report truthful outcome and limitations]
 ~~~~
 
-Sơ đồ mô tả **kiến trúc tham khảo**. Với yêu cầu xóa được đánh giá hợp lệ nhưng một phần dữ liệu đang hold, trạng thái nội bộ có thể là pending disposition, còn phản hồi cho cá nhân cần xét **thời hạn và nội dung được phép công bố theo quy tắc áp dụng**. Không tự hứa sẽ thông báo chi tiết matter đang bí mật.
+This diagram illustrates a **reference architecture**. For an erasure request assessed as valid where part of the data is under hold, the internal state may be pending disposition, while the response to the individual must account for **timelines and what may be disclosed under applicable rules**. Do not promise to disclose details of confidential matters.
 
-### 4.2. Trạng thái minh họa cho từng data item
+### 4.2. Illustrative States per Data Item
 
-| State | Ý nghĩa | Hành động tiếp |
+| State | Meaning | Next Action |
 | --- | --- | --- |
-| **DELETE_ELIGIBLE** | Đủ điều kiện xóa trong policy hiện hành và chưa thấy hold/nghĩa vụ khác | Đánh giá lại ngay trước commit |
-| **HOLD_REVIEW_PENDING** | Có yêu cầu bảo toàn cần xác minh, chưa kết luận | Triage có thẩm quyền, bảo vệ khỏi mất dữ liệu trái nghĩa vụ khi thích hợp |
-| **HELD_RESTRICTED** | Có hold hợp lệ đúng scope, dữ liệu cần bảo toàn | Chặn delete phá hủy; giới hạn mục đích và quyền |
-| **DELETE_BLOCKED_BY_HOLD** | Một tác vụ xóa cụ thể bị từ chối vì hold | Ghi pending disposition và hold references được bảo mật |
-| **RETAINED_OTHER_GROUNDS** | Còn retention obligation hoặc ngoại lệ khác | Quản lý theo căn cứ độc lập, không gán nhãn hold giả |
-| **RELEASED_REASSESSMENT** | Hold đã release nhưng phải đánh giá lại dữ liệu | Kiểm tra holds khác, rights, schedule, các bản sao |
-| **DELETE_SCHEDULED** | Đã đủ điều kiện và có tác vụ xóa theo plan | Gate lại trước thực thi |
-| **DELETING** | Đang xóa theo scope có kiểm soát | Idempotency và theo dõi từng hệ thống |
-| **DELETED_VERIFIED_IN_SCOPE** | Có bằng chứng những nơi đã kiểm đạt trạng thái xóa theo phương pháp | Nêu giới hạn, không suy rộng sang bản chưa phát hiện |
-| **PARTIAL_OR_UNKNOWN** | Vendor/bản sao/backup còn pending hoặc không xác minh được | Owner, hành động, rủi ro, đối soát |
+| **DELETE_ELIGIBLE** | Eligible for deletion under current policy with no visible holds/other duties | Re-evaluate immediately before commit |
+| **HOLD_REVIEW_PENDING** | Preservation request requires verification, not yet concluded | Authorized triage; protect against improper data loss where appropriate |
+| **HELD_RESTRICTED** | Valid in-scope hold exists; data must be preserved | Block destructive delete; restrict purpose and access |
+| **DELETE_BLOCKED_BY_HOLD** | A specific deletion task was denied due to hold | Record pending disposition and protected hold references |
+| **RETAINED_OTHER_GROUNDS** | Another retention obligation or exception applies | Manage under independent grounds without attaching a fake hold label |
+| **RELEASED_REASSESSMENT** | Hold released, but data must be re-evaluated | Check other holds, rights, schedules, and copies |
+| **DELETE_SCHEDULED** | Eligible with a planned deletion task | Re-gate prior to execution |
+| **DELETING** | Deleting within controlled scope | Ensure idempotency and per-system tracking |
+| **DELETED_VERIFIED_IN_SCOPE** | Evidence confirms checked locations reached deleted state per method | State limitations; do not extrapolate to undiscovered copies |
+| **PARTIAL_OR_UNKNOWN** | Vendors/copies/backups remain pending or unverifiable | Assign owner, action, risk, and reconciliation |
 
-**State theo từng record/asset**, không chỉ theo user. Một account có thể đồng thời chứa bản đang hold, bản còn nghĩa vụ lưu khác và bản đủ điều kiện xóa.
+**States apply per record/asset**, not merely per user. One account can simultaneously contain records under hold, records under other retention obligations, and records eligible for deletion.
 
-### 4.3. Một lệnh hold và nhiều tác vụ xóa
+### 4.3. One Hold Instruction and Multiple Deletion Tasks
 
-Ví dụ:
+For example:
 
-- Job D1 xóa file A-X đã đến hạn.
-- Job D2 xóa telemetry marketing của A.
-- Job D3 xóa snapshot warehouse.
-- DSAR R1 yêu cầu xóa dữ liệu tài khoản.
+- Job D1 deletes due file A-X.
+- Job D2 deletes A's marketing telemetry.
+- Job D3 deletes warehouse snapshots.
+- DSAR R1 requests account data erasure.
 
-Hold H1 chỉ bao phủ bài thi và chứng cứ chỉnh điểm:
+Hold H1 covers only the exam and grade-adjustment evidence:
 
-- D1 **bị chặn trong scope** của H1.
-- D2 được đánh giá **độc lập**, không bị H1 cản chỉ vì cùng subject.
-- D3 phải xác định snapshot có bản nào thuộc hold, có cần giữ bản hay có phương án ít dữ liệu hơn.
-- R1 được **chia nhỏ thành nhiều kết quả**, không đóng tất cả bằng “legal hold”.
+- D1 is **blocked within the scope** of H1.
+- D2 is evaluated **independently**, not blocked by H1 merely because it shares the same subject.
+- D3 must determine whether snapshots contain in-scope records, whether preservation is needed, or whether a lower-data-footprint option exists.
+- R1 is **split into multiple per-dataset outcomes**, rather than closing everything as "legal hold".
 
-### 4.4. Khi record vừa có hold vừa có quyết định sửa
+### 4.4. When a Record Has Both a Hold and a Rectification Decision
 
-Một người có dữ liệu có thể yêu cầu **sửa thông tin không chính xác**, trong khi bản lịch sử trước đó là chứng cứ:
+A data subject may request **rectification of inaccurate information** while the historical version serves as evidence:
 
-- Giữ đúng phiên bản gốc khi có căn cứ bảo toàn.
-- Cập nhật bản hoạt động nếu quyền/điều kiện yêu cầu và có thể thực hiện.
-- Ghi audit và liên kết các phiên bản.
-- Không sửa phá hủy bản chứng cứ đang hold.
-- Không vì giữ bản cũ mà tiếp tục công bố thông tin sai như dữ liệu hiện hành.
+- Preserve the original version intact when a preservation basis applies.
+- Update the active operational record if rights/conditions require and allow it.
+- Record audit entries and link versions together.
+- Do not destructively overwrite the held evidence copy.
+- Do not continue publishing inaccurate data as current operational truth merely because the old copy is preserved.
 
-Trong hệ thống, **bản chứng cứ** và **bản sử dụng nghiệp vụ hiện hành** có thể cần tách quyền/phiên bản. Thiết kế cụ thể phải được thẩm định để không tạo bản copy dư không có vòng đời.
+In the system, the **evidence copy** and the **current operational copy** may require separated permissions or versions. The specific design must be validated so it does not spawn redundant copies lacking a lifecycle.
 
-## 5. Bản đồ các đường xóa cần kiểm soát
+## 5. Map of Deletion Paths Requiring Control
 
-### 5.1. “Xóa” có nhiều điểm thực hiện
+### 5.1. "Deletion" Has Many Execution Points
 
-| Thành phần | Đường xóa/hủy | Rủi ro khi có hold |
+| Component | Deletion/Disposal Path | Risk When a Hold Applies |
 | --- | --- | --- |
-| Application API | DELETE account, remove submission, overwrite score | Endpoint không check hold hoặc chỉ check UI |
-| SQL/database | DELETE/TRUNCATE, partition drop, TTL table | Bypass service; xóa cả records thuộc hold |
-| Object storage | Object lifecycle, version expiry, delete marker, multipart cleanup | Mất phiên bản cần giữ dù object chính còn |
-| Search index | Reindex, delete by query, time-based purge | Có thể mất bản dẫn xuất cần làm chứng cứ |
-| Cache/Redis | TTL, eviction, flush all | Không nên dựa vào cache làm bản giữ; cần bảo toàn ở nguồn |
-| Event queue/DLQ | TTL, drop, replay delete event | Task cũ xóa dữ liệu sau khi hold active |
-| Warehouse/BI | Data retention, overwrite materialized view, export cleanup | Mất bản chứng cứ hoặc giữ dư bản chi tiết |
-| Audit/observability | Log rotation, retention purge | Mất entries có liên quan hoặc giữ toàn bộ logs quá mức |
-| Backup/DR | Snapshot rotation, restore overwrite, archive expiry | Mất bản thực sự phải giữ hoặc làm sống dữ liệu đã xóa |
-| Vendor/SaaS | Default retention, account termination, processor purge | Bên nhận xóa bản thuộc scope hoặc giữ dư ngoài scope |
-| Local files/exports | Download cleanup, thiết bị nhân viên, email attachment | Khó kiểm soát/kiểm chứng việc còn bản |
-| Migration | Cutover, compaction, merge/deduplication | Mất nguồn/phiên bản nếu chỉ giữ trạng thái hiện hành |
+| Application API | DELETE account, remove submission, overwrite score | Endpoint fails to check holds or checks only in UI |
+| SQL/database | DELETE/TRUNCATE, partition drop, TTL table | Bypasses service layer; deletes held records |
+| Object storage | Object lifecycle, version expiry, delete marker, multipart cleanup | Loses required historical version even if primary object remains |
+| Search index | Reindex, delete by query, time-based purge | May lose derived copies needed as evidence |
+| Cache/Redis | TTL, eviction, flush all | Should not rely on cache as preservation store; preserve at source |
+| Event queue/DLQ | TTL, drop, replay delete event | Stale tasks delete data after a hold becomes active |
+| Warehouse/BI | Data retention, overwrite materialized view, export cleanup | Loses evidence copy or retains excessive granular data |
+| Audit/observability | Log rotation, retention purge | Loses relevant entries or over-retains full logs |
+| Backup/DR | Snapshot rotation, restore overwrite, archive expiry | Loses truly required copies or resurrects deleted data |
+| Vendor/SaaS | Default retention, account termination, processor purge | Processor deletes in-scope copies or over-retains out-of-scope data |
+| Local files/exports | Download cleanup, employee devices, email attachments | Difficult to control or verify residual copies |
+| Migration | Cutover, compaction, merge/deduplication | Loses source/versions if only current state is migrated |
 
-### 5.2. Không cần giữ mọi bản để giữ đúng chứng cứ
+### 5.2. You Do Not Need to Keep Every Copy to Preserve Evidence
 
-**Bản chính** và **bản chứng cứ phù hợp** có thể đủ bảo đảm mục đích bảo toàn trong một kiến trúc đã thẩm định, mà không cần đóng băng mọi cache/thumbnail/report.
+**Primary records** and **appropriate evidence copies** may suffice for preservation in a validated architecture without freezing every cache, thumbnail, or report.
 
-Cần hỏi:
+Ask:
 
-- Bản nào là nguồn đáng tin?
-- Bản nào chứa thông tin duy nhất, không thể tái tạo?
-- Bản dẫn xuất có giá trị chứng cứ độc lập hay chỉ là kết quả có thể xây lại?
-- Có cần bảo toàn lịch sử phiên bản, thời điểm, metadata không?
-- Có thể giảm dữ liệu trước khi lưu trong evidence repository không?
-- Nếu một bản bị purge, có vi phạm điều kiện bảo toàn đã quyết định không?
+- Which copy is the authoritative source?
+- Which copy holds unique, non-reproducible information?
+- Does a derived copy have independent evidentiary value or is it rebuildable output?
+- Must version history, timestamps, and metadata be preserved?
+- Can data be minimized before placement in an evidence repository?
+- If a copy is purged, does that violate the approved preservation condition?
 
-Kết luận phải do người có thẩm quyền xác định; kỹ thuật không nên tự quyết định **mọi index và mọi cache đều là chứng cứ**, cũng không nên bỏ qua bản chỉ tồn tại ở vendor.
+Authorized decision-makers must draw the conclusion; engineering should not unilaterally declare that **every index and every cache is evidence**, nor overlook copies that exist only at a vendor.
 
-### 5.3. Phân biệt logical deletion và physical disposal
+### 5.3. Distinguish Logical Deletion from Physical Disposal
 
-| Thao tác | Tác dụng thường gặp | Điều phải kiểm tra |
+| Operation | Common Effect | What Must Be Checked |
 | --- | --- | --- |
-| **Ẩn tại giao diện** | Người dùng không thấy | Dữ liệu có thể còn nguyên ở API/DB |
-| **Soft delete** | Gắn flag hoặc chuyển trạng thái | Bản vẫn tồn tại và có thể được đọc |
-| **Hard delete** | Xóa record/đối tượng ở lớp lưu | Replica, index, snapshot, backup, log, export có thể còn |
-| **Cryptographic erasure** | Làm khóa/khả năng giải mã không còn theo thiết kế | Khóa dùng chung, bản plaintext, backup khóa, kỹ thuật/thẩm quyền |
-| **Media sanitization** | Xử lý thiết bị/vùng lưu theo phương pháp thích hợp | Loại thiết bị, cấp độ, khả năng xác minh, trách nhiệm vendor |
-| **Hold-protected copy** | Bảo toàn bản theo scope | Access, purpose, integrity, location, lifecycle và release |
+| **Hide in UI** | User no longer sees it | Data may remain intact in API/DB |
+| **Soft delete** | Flag set or status changed | Record still exists and may remain readable |
+| **Hard delete** | Record/object removed at storage layer | Replicas, indexes, snapshots, backups, logs, and exports may remain |
+| **Cryptographic erasure** | Decryption keys/capability made unavailable by design | Shared keys, plaintext copies, key backups, technical/authority validity |
+| **Media sanitization** | Devices/storage media sanitized via appropriate method | Media type, sanitization level, verifiability, vendor responsibility |
+| **Hold-protected copy** | Copy preserved within scope | Access, purpose, integrity, location, lifecycle, and release |
 
-Không xem một lời gọi DELETE hay việc mất quyền truy cập UI là chứng minh **mọi bản vật lý đã bị hủy**. Cũng không đánh đồng cryptographic erasure với một phương pháp áp dụng được cho mọi tình huống: nếu cùng khóa bảo vệ cả dữ liệu cần giữ và dữ liệu cần xóa thì xóa khóa có thể phá cả chứng cứ.
+Do not treat a `DELETE` call or loss of UI visibility as proof that **all physical copies have been destroyed**. Nor equate cryptographic erasure with a universally applicable method: if the same key protects both held data and data to be deleted, destroying the key destroys the evidence too.
 
-### 5.4. Không hứa “xóa không thể phục hồi” khi còn hold
+### 5.4. Do Not Promise "Irreversible Deletion" While a Hold Remains
 
-Trong trường hợp dữ liệu bị giữ vì căn cứ hợp lệ, câu “đã xóa vĩnh viễn tất cả dữ liệu liên quan” có thể sai. Cần mô tả **đúng tập đã xóa, tập được giữ, lý do/điều kiện phù hợp và phần chưa thể xác minh**, đồng thời tuân thủ giới hạn tiết lộ thông tin matter.
+When data is retained on valid grounds, claiming "permanently deleted all related data" may be false. Accurately state **the deleted set, the retained set, the applicable reasons/conditions, and any unverified portions**, while respecting disclosure restrictions on matter details.
 
-## 6. Thiết kế deletion gate và kiểm tra nhiều căn cứ giữ
+## 6. Designing the Deletion Gate and Checking Multiple Retention Grounds
 
-### 6.1. Vì sao cần một gate ngay trước commit?
+### 6.1. Why Is a Gate Needed Immediately Before Commit?
 
-Một lịch xóa có thể được tính từ hôm trước:
+A deletion schedule may be computed the day before:
 
-1. Lúc T1, job đánh dấu bài thi A-X “eligible for deletion”.
-2. Lúc T2, người có thẩm quyền phê duyệt hold cho A-X.
-3. Lúc T3, adapter apply hold và đổi version.
-4. Lúc T4, job cố xóa từ danh sách T1.
+1. At T1, a job marks exam A-X as "eligible for deletion".
+2. At T2, an authorized party approves a hold for A-X.
+3. At T3, an adapter applies the hold and increments the version.
+4. At T4, the job attempts deletion using the T1 list.
 
-Nếu worker chỉ dùng trạng thái T1, nó có thể xóa sau khi hold có hiệu lực. Gate phải kiểm tra **điều kiện hiện hành tại thời điểm hành động phá hủy**, không tin kết quả batch cũ.
+If the worker only relies on T1 status, it may delete after the hold takes effect. The gate must check **current conditions at the time of the destructive action**, never trusting stale batch results.
 
-Tuy vậy, gọi hàm check rồi gọi hàm delete vẫn có thể tạo **time-of-check to time-of-use race**. Cần xét transaction, conditional writes, fencing/version token hoặc cơ chế khác phù hợp hệ thống nguồn để bảo đảm check và hành động nhất quán.
+Even then, calling `check()` followed by `delete()` can introduce a **time-of-check to time-of-use (TOCTOU) race**. Transactions, conditional writes, fencing/version tokens, or other source-appropriate mechanisms are needed to keep check and execution consistent.
 
-### 6.2. Điều kiện xem xét xóa
+### 6.2. Conditions for Deletion Eligibility
 
-Một quyết định có thể được mô hình hóa:
+A decision can be modeled as:
 
 \[
 \operatorname{CanDelete}(r,t) =
@@ -315,15 +315,15 @@ Một quyết định có thể được mô hình hóa:
 \land \neg\operatorname{OtherRetentionDuty}(r,t)
 \]
 
-Biểu thức chỉ mô tả **điều kiện logic cơ bản**, không phải công thức pháp lý đầy đủ. Quyết định thực tế còn tùy phân loại dữ liệu, quy định quyền, quan hệ các bên, các trường hợp ngoại lệ và quy trình bảo vệ an toàn.
+This expression illustrates **basic logical conditions**, not a complete legal formula. Real decisions also depend on data classification, rights rules, party relationships, exceptions, and safety controls.
 
-Nếu một record có **nhiều hold**:
+If a record has **multiple holds**:
 
 ~~~~text
 Record: submission-A-X/version-3
   Active hold H-01: matter grade-dispute-07
   Active hold H-02: matter assessment-audit-09
-  Retention rule: RET-ASSESSMENT-02 (cần thẩm định trạng thái)
+  Retention rule: RET-ASSESSMENT-02 (status validation required)
   Deletion request: DSR-101
   Delete gate:
     H-01 = applicable
@@ -331,136 +331,136 @@ Record: submission-A-X/version-3
     result = BLOCKED_BY_HOLD
 ~~~~
 
-Release H-01 **không** làm record có quyền xóa nếu H-02 vẫn active. Release cả hai cũng không tự làm mất căn cứ retention độc lập.
+Releasing H-01 does **not** make the record eligible for deletion while H-02 remains active. Releasing both still does not eliminate an independent retention duty.
 
-### 6.3. Bảng quyết định
+### 6.3. Decision Table
 
-| Hold áp dụng | Nghĩa vụ giữ khác | Đủ điều kiện xóa theo policy/quyền | Kết quả |
+| Applicable Hold | Other Retention Duty | Eligible per Policy/Rights | Result |
 | --- | --- | --- | --- |
-| Có | Bất kỳ | Bất kỳ | Ngăn xóa bản thuộc hold; bảo toàn và hạn chế sử dụng |
-| Không | Có | Bất kỳ | Giữ đúng dữ liệu vì căn cứ khác, không gắn nhãn legal hold giả |
-| Không | Không | Có | Cho phép xóa trong phạm vi sau kiểm tra quyền và phiên bản |
-| Không | Không | Chưa biết | REVIEW REQUIRED, không tự xóa/giữ vô thời hạn |
-| Không | Không | Không | Tiếp tục xử lý theo chính sách/mục đích phù hợp |
-| Registry không sẵn sàng | Chưa xác minh | Có thể | Không cho destructive action mặc định; chuyển xử lý có thẩm quyền |
+| Yes | Any | Any | Block deletion of held copy; preserve and restrict processing |
+| No | Yes | Any | Retain exact data on the other basis; do not attach a fake legal hold label |
+| No | No | Yes | Allow scoped deletion after rights and version checks |
+| No | No | Unknown | `REVIEW REQUIRED`; do not auto-delete or retain indefinitely |
+| No | No | No | Continue processing per appropriate policy/purpose |
+| Registry unavailable | Unverified | Possible | Block destructive actions by default; route for authorized handling |
 
-Quy trình phải tách **“chặn tạm vì chưa xác minh”** khỏi **“có hold hợp lệ”**. Không được che khuất lỗi nguồn policy bằng cách gán hold không có căn cứ.
+The workflow must separate **"temporarily blocked because unverified"** from **"valid hold exists"**. Do not mask policy-source failures by inventing unfounded holds.
 
-### 6.4. Gate có thể nằm ở nhiều tầng
+### 6.4. Gates Can Live at Multiple Layers
 
-| Vị trí | Điều kiểm tra được | Điểm mù |
+| Layer | What It Can Check | Blind Spots |
 | --- | --- | --- |
-| UI | Ngăn người dùng chọn xóa bản đang hold | API/script trực tiếp có thể bypass |
-| Application service | Hiểu business purpose và matter scope | Object lifecycle/SQL trực tiếp có thể bypass |
-| Database trigger/constraint/policy | Bảo vệ thao tác tại DB trong scope | Không bảo vệ file, cache, vendor |
-| Object storage retention/versioning | Bảo vệ object/version đã chỉ rõ | Không hiểu toàn bộ quan hệ case/subject |
-| Deletion orchestrator | Điều phối nhiều nguồn, quyền và audit | Cần bảo đảm mọi đường destructive thực sự tham gia |
-| Cloud/IaC guardrail | Ngăn cấu hình purge/lifecycle sai | Runtime data scope cần được kiểm tiếp |
-| Vendor workflow | Đưa chỉ dẫn tới bên xử lý | ACK chưa chứng minh vendor áp dụng |
+| UI | Prevents user from selecting held records for deletion | Direct API/script calls can bypass |
+| Application service | Understands business purpose and matter scope | Direct SQL or object lifecycle rules can bypass |
+| Database trigger/constraint/policy | Protects DB operations within scope | Does not protect files, caches, or vendors |
+| Object storage retention/versioning | Protects designated objects/versions | Does not understand full case/subject relationships |
+| Deletion orchestrator | Coordinates multiple sources, permissions, and audits | Must ensure all destructive paths actually participate |
+| Cloud/IaC guardrail | Prevents misconfigured purge/lifecycle rules | Runtime data scope still requires checking |
+| Vendor workflow | Delivers instructions to processors | ACK does not prove the vendor applied them |
 
-Không có một gate thần kỳ bao phủ mọi thứ. Phải kết hợp **kiểm soát tại điểm nguồn, hạn chế quyền đường vòng, inventory và reconciliation**.
+No single magic gate covers everything. You must combine **source-level controls, restriction of bypass privileges, inventory, and reconciliation**.
 
-## 7. Mối quan hệ giữa legal hold và các kỹ thuật xóa/hủy
+## 7. Relationship Between Legal Holds and Deletion/Disposal Techniques
 
-### 7.1. Soft deletion
+### 7.1. Soft Deletion
 
-Soft delete thường đánh dấu bản ghi không còn hiển thị. Khi có hold:
+Soft delete usually marks a record as no longer visible. When a hold applies:
 
-- Có thể tiếp tục giới hạn hiển thị đối với người dùng trong trường hợp thích hợp.
-- Bản gốc cần bảo toàn có thể vẫn tồn tại ở nguồn.
-- Quyền người có dữ liệu, nghĩa vụ lưu và khả năng truy cập phải được đánh giá riêng.
-- Không báo “đã xóa khỏi mọi hệ thống” nếu bản chỉ đổi flag.
+- Ordinary user visibility may remain restricted where appropriate.
+- The preserved source copy may still remain in storage.
+- Data subject rights, retention duties, and access controls must be evaluated separately.
+- Do not report "deleted from all systems" when only a flag changed.
 
-**Hold và soft delete không đối lập tuyệt đối**; có thể cần giảm việc sử dụng thông thường trong khi bảo toàn một bản làm chứng cứ.
+**Holds and soft delete are not mutually exclusive**; normal operational exposure may need to be curtailed while preserving a copy as evidence.
 
-### 7.2. Hard delete
+### 7.2. Hard Delete
 
-Hard delete cần kiểm tra:
+Hard delete must verify:
 
-- Record version ở thời điểm commit.
-- Active holds ở scope record/tenant/time.
-- Các căn cứ lưu khác.
-- Những giao dịch hoặc event chưa được xử lý.
-- Tác vụ đồng bộ dữ liệu dẫn xuất sau xóa.
+- Record version at commit time.
+- Active holds across record/tenant/time scope.
+- Other retention bases.
+- Unprocessed transactions or events.
+- Post-deletion derived-data synchronization tasks.
 
-Nếu DB cho phép direct DELETE ngoài service, cần hạn chế quyền thao tác và kiểm soát scripts; một guard ở API không đủ.
+If the DB permits direct `DELETE` outside the service, privilege restrictions and script controls are required; an API guard alone is insufficient.
 
-### 7.3. Object lifecycle và versioning
+### 7.3. Object Lifecycle and Versioning
 
-Một file bài thi có thể có:
+An exam submission may have:
 
 - Original PDF.
-- Version trước khi học viên sửa.
+- Prior version before learner edits.
 - Thumbnail/preview.
 - OCR text.
 - Backup/object replica.
-- Signed URL và bản tải xuống.
+- Signed URLs and downloaded copies.
 
-Để bảo toàn đúng chứng cứ, cần xác định **version và metadata** phải giữ, cùng các bản dẫn xuất có giá trị chứng cứ thực sự. Một object lock được áp trên bản gốc không mặc nhiên bảo vệ thumbnail hoặc file trích xuất của vendor.
+To preserve evidence properly, identify the **versions and metadata** to retain, along with derived copies holding genuine evidentiary value. An object lock on the current object does not automatically protect thumbnails or vendor-extracted files.
 
-Ngược lại, không cần khóa mọi phiên bản của mọi file nếu không có căn cứ và tính cần thiết tương ứng.
+Conversely, you do not need to lock every version of every file unless warranted by valid grounds and necessity.
 
-### 7.4. WORM/Object Lock và rủi ro giữ quá mức
+### 7.4. WORM/Object Lock and Over-Retention Risk
 
-WORM hoặc immutable retention có thể giúp chống sửa/xóa phá hủy, nhưng:
+WORM or immutable retention helps prevent destructive modification/deletion, but:
 
-- Một số chế độ hoặc nhà cung cấp không cho rút ngắn thời hạn sau khi khóa.
-- Việc đặt khóa cho cả bucket có thể giữ thêm dữ liệu ngoài scope.
-- Có thể còn bản replica và credential rộng.
-- Một retention timestamp cứng không phù hợp nếu căn cứ hold cần được review sớm hơn.
-- Lock bảo vệ tính bất biến nhưng không tự giới hạn **ai đọc được dữ liệu**.
+- Some modes or cloud providers do not permit shortening retention periods once locked.
+- Locking an entire bucket may retain out-of-scope data.
+- Replicas and broad credentials may still exist.
+- A rigid retention timestamp may not fit a hold requiring earlier review.
+- Locks protect immutability but do not automatically restrict **who can read the data**.
 
-Trước khi cấu hình phải thẩm định **chế độ, khả năng thay đổi, hậu quả khi release, cách tránh khóa dữ liệu không liên quan, nơi lưu, chi phí và trách nhiệm**.
+Before configuration, validate **lock mode, mutability, release consequences, isolation from unrelated data, storage location, cost, and accountability**.
 
-Không bật cơ chế bất biến không thể thu hồi trên toàn bộ hồ sơ học viên chỉ vì một tranh chấp.
+Do not turn on irreversible immutability across all learner records just because of one dispute.
 
-### 7.5. Cryptographic erasure khi có hold
+### 7.5. Cryptographic Erasure Under Hold
 
-**Cryptographic erasure** có thể là một kỹ thuật khi việc phá hủy khóa khiến dữ liệu không còn có thể giải mã trong những điều kiện đã được xác minh. Nhưng trong bối cảnh hold:
+**Cryptographic erasure** can be a valid technique when key destruction renders data undecryptable under verified conditions. Under a hold context, however:
 
-- Không hủy khóa đang cần để đọc chứng cứ được bảo toàn.
-- Không giả định một khóa chỉ bảo vệ một record; nhiều dữ liệu có thể dùng khóa chung.
-- Xem bản sao khóa, backup, plaintext cache và quyền decrypt.
-- Khi dữ liệu được giải phóng, đánh giá phương pháp hủy phù hợp loại hệ thống và căn cứ.
-- Ghi rõ mức độ chứng minh, không dùng cụm “không thể khôi phục tuyệt đối” khi chưa đánh giá.
+- Never destroy a key required to read preserved evidence.
+- Do not assume a single key protects only one record; many records may share a key.
+- Inspect key copies, key backups, plaintext caches, and decrypt permissions.
+- When data is later released, evaluate disposal methods suited to the system type and grounds.
+- State the exact degree of assurance; avoid claiming "absolutely unrecoverable" without verification.
 
-Thiết kế per-object/per-purpose keys có thể giúp giảm phạm vi ảnh hưởng, nhưng chỉ phù hợp khi threat model, lifecycle và khả năng khôi phục được kiểm tra.
+Per-object or per-purpose key hierarchies help reduce blast radius, but only when threat model, lifecycle, and recoverability are tested.
 
-### 7.6. Data sanitization khi thải bỏ thiết bị
+### 7.6. Data Sanitization During Media Disposal
 
-Nếu dữ liệu thuộc hold có trên thiết bị hoặc phương tiện lưu cũ, cần:
+If data under hold resides on old devices or storage media:
 
-1. Kiểm kê thiết bị và bản dữ liệu đang giữ.
-2. Xác định có bản chứng cứ cần giữ theo căn cứ được thẩm định chưa.
-3. Lập kế hoạch bảo toàn hoặc chuyển dữ liệu đúng phạm vi trước khi sanitization.
-4. Áp dụng phương pháp phù hợp loại phương tiện, mức nhạy cảm và mục tiêu.
-5. Ghi bằng chứng về thao tác/thành phần được xử lý và nhà cung cấp có liên quan.
-6. Không thải bỏ thiết bị khi có nguy cơ làm mất dữ liệu thật sự phải bảo toàn mà chưa được quyết định.
+1. Inventory devices and stored copies.
+2. Check whether evidence copies must be preserved on an approved basis.
+3. Plan scoped preservation or migration prior to sanitization.
+4. Apply a method matched to media type, sensitivity, and objective.
+5. Record evidence of sanitized actions/components and involved vendors.
+6. Do not dispose of devices if doing so risks losing data genuinely required for preservation before a decision is made.
 
-Không suy từ một yêu cầu legal hold trên file A-X rằng **mọi thiết bị của nhân viên đều phải được giữ nguyên vô hạn**.
+Do not conclude from a hold on file A-X that **all employee devices must be kept untouched indefinitely**.
 
-## 8. Dữ liệu phân tán: nguồn, bản sao, dẫn xuất và nhà cung cấp
+## 8. Distributed Data: Sources, Replicas, Derivatives, and Vendors
 
-### 8.1. Xây data map cho từng hold
+### 8.1. Build a Data Map for Each Hold
 
-| Bề mặt | Dữ liệu có thể có | Hành động với hold |
+| Surface | Potential Data Present | Action Under Hold |
 | --- | --- | --- |
-| Transaction DB | Điểm, submission, grade-change history | Record/version guards, hạn chế direct SQL |
-| Object store | File gốc, version, signed link | Bảo toàn bản cần, ACL/visibility và lifecycle |
-| Search engine | Nội dung index, metadata, embeddings | Xác định có phải chứng cứ riêng hay dữ liệu có thể tái tạo |
-| Cache | Giá trị đọc gần đây, tokenized metadata | Không coi cache là vault; kiểm soát rò và TTL |
-| Event broker | Event chỉnh điểm, sự kiện xóa, payload retry | Kiểm tra job và current hold version |
-| Analytics | Bảng điểm dẫn xuất và cohort data | Xác định necessity và ngăn dùng cho mục đích khác |
-| Monitoring | Log actor/time/change, raw payload lỗi | Giữ đúng entries cần, hạn chế log dư và quyền xem |
-| Backup/DR | Snapshot, WAL, archive và restore | Kế hoạch bảo toàn đúng bản và reapply quyết định mới |
-| Vendor SaaS | Ticket, file OCR, transcript, support logs | Chỉ dẫn cụ thể, bằng chứng và subprocessor |
-| File export | CSV ở máy nhân viên, link chia sẻ | Rà quyền/bản copy và giới hạn khả năng thu hồi |
-| Test/dev | Clone DB/file mẫu | Không đưa dữ liệu thật vào môi trường không được duyệt |
-| Email/chat | Hội thoại liên quan matter | Xác định custodian, scope, nội dung người thứ ba |
+| Transaction DB | Grades, submissions, grade-change history | Record/version guards, restrict direct SQL |
+| Object store | Source files, versions, signed links | Preserve required copies, ACL/visibility, and lifecycle |
+| Search engine | Indexed content, metadata, embeddings | Determine whether separate evidence or rebuildable data |
+| Cache | Recently read values, tokenized metadata | Do not treat cache as a vault; control leaks and TTL |
+| Event broker | Grade-change events, deletion events, retry payloads | Check jobs and current hold version |
+| Analytics | Derived score tables and cohort data | Assess necessity and block secondary-purpose use |
+| Monitoring | Actor/time/change logs, error raw payloads | Keep needed entries only, restrict excess logging and view access |
+| Backup/DR | Snapshots, WAL, archives, and restores | Plan scoped copy preservation and reapply latest decisions |
+| Vendor SaaS | Tickets, OCR files, transcripts, support logs | Scoped instructions, evidence, and subprocessor tracking |
+| File exports | CSVs on staff machines, shared links | Review permissions/copies and recall limitations |
+| Test/dev | DB clones / sample files | Do not load real data into unapproved environments |
+| Email/chat | Conversations related to the matter | Identify custodians, scope, and third-party content |
 
-### 8.2. Data lineage quan trọng hơn liệt kê tên server
+### 8.2. Data Lineage Matters More Than Listing Server Names
 
-Một grade record ở database có thể tạo ra:
+One grade record in a database can fan out into:
 
 ~~~~mermaid
 flowchart LR
@@ -477,212 +477,212 @@ flowchart LR
   D --> K[Scheduled reports / CSV]
 ~~~~
 
-Sơ đồ không có nghĩa **phải đóng băng tất cả nhánh**. Cần xác định nhánh nào chứa **bằng chứng cần giữ**, nhánh nào chỉ là bản vận hành có thể loại theo điều kiện, và nhánh nào đã rời hệ thống cần điều phối.
+This diagram does **not** mean every branch must be frozen. You must distinguish which branches hold **evidence that must be preserved**, which are operational copies eligible for conditional disposal, and which have left the system and require coordination.
 
-### 8.3. Giữ đúng bản ở nguồn và hạn chế bản dẫn xuất
+### 8.3. Preserve the Right Source Copy and Limit Derivatives
 
-Ví dụ source DB có các phiên bản điểm A-X; warehouse có điểm cuối cùng và không có audit điều chỉnh. Nếu matter yêu cầu chứng minh quá trình chỉnh điểm, warehouse có thể **không thay thế** bản ghi versioned ở source.
+For example, the source DB stores A-X's grade history versions; the warehouse holds only the final grade without adjustment audit trails. If the matter requires proving the grading sequence, the warehouse **cannot replace** the versioned source record.
 
-Ngược lại, có một dashboard tổng hợp không tự trở thành chứng cứ cần giữ chỉ vì nó từng hiển thị điểm A-X. Data owner và legal/records custodian nên đánh giá **giá trị chứng cứ thật, khả năng tái tạo, tính toàn vẹn và minimization**.
+Conversely, an aggregate dashboard does not automatically become required evidence merely because it once displayed A-X's score. Data owners and legal/records custodians should assess **true evidentiary value, reproducibility, integrity, and minimization**.
 
-### 8.4. Dữ liệu người thứ ba trong chứng cứ
+### 8.4. Third-Party Data Inside Evidence
 
-Một file có thể có tên và điểm của nhiều người. Nếu cần giữ file nguyên trạng:
+A file may list names and grades of multiple learners. If the file must be kept verbatim:
 
-- Bản nguồn được bảo vệ theo quyền nghiêm ngặt.
-- Bản cung cấp ra ngoài có thể cần redaction theo căn cứ và mục đích.
-- Không sửa phá hủy bản gốc để “ẩn” dữ liệu thứ ba rồi làm mất giá trị chứng cứ.
-- Redaction bản xuất phải được kiểm tra không còn text layer, comment/metadata tiết lộ ngoài ý định.
-- Bản xuất phát sinh có retention và lịch sử bàn giao riêng.
+- Protect the source copy under strict access controls.
+- External disclosures may require redaction based on legal basis and purpose.
+- Do not destructively edit the original to "hide" third-party data in ways that compromise evidentiary integrity.
+- Exported redacted copies must be checked to confirm no text layers, comments, or metadata leak unintentionally.
+- Derived export copies carry their own retention and chain-of-custody records.
 
-**Bảo toàn đúng không có nghĩa mở quyền đọc hết nội dung của tất cả người có dữ liệu trong tệp.**
+**Proper preservation does not mean granting broad read access to everyone's data inside the file.**
 
-### 8.5. Dữ liệu nằm trên thiết bị của nhân viên
+### 8.5. Data on Employee Devices
 
-Những bản download đã rời hệ thống thường khó xác minh/thu hồi hoàn toàn. Cần thiết kế:
+Downloaded copies that have left core systems are hard to verify or recall completely. Design controls in advance:
 
-- Kiểm soát xuất, dấu vết truy cập và thiết bị được quản lý từ trước.
-- Hướng dẫn custodian và kênh bảo toàn thích hợp khi có nghĩa vụ.
-- Giới hạn việc copy vào email, chat, thiết bị cá nhân.
-- Thu hồi quyền sau khi không còn nhiệm vụ.
-- Ghi rõ phạm vi kiểm chứng và những bản không nằm trong tầm kiểm soát.
+- Export controls, access trails, and managed endpoints.
+- Custodian guidance and approved preservation channels when obligations arise.
+- Restrictions on copying into email, chat, or personal devices.
+- Revoking access once the task ends.
+- Documenting verification scope and copies outside technical control.
 
-Không hứa rằng một lệnh xóa object trong LMS có thể xóa file đã tải xuống khỏi mọi thiết bị của người nhận.
+Never promise that deleting an object in the LMS deletes files already downloaded onto recipients' devices.
 
-## 9. Nhà cung cấp và bản dữ liệu ngoài tổ chức
+## 9. Vendors and External Data Copies
 
-### 9.1. Tại sao phải điều phối?
+### 9.1. Why Coordinate?
 
-Với legal hold đang có hiệu lực và thuộc phạm vi bên xử lý, cần xác định:
+When an active legal hold reaches processor-held data, determine:
 
-- Vendor có dữ liệu liên quan thật không?
-- Vendor đang xử lý theo vai trò nào, mục đích gì?
-- Bản gốc, OCR text, logs, ticket, cache, backup và subprocessor ở đâu?
-- Thỏa thuận/chỉ dẫn có yêu cầu hỗ trợ bảo toàn và xóa/hạn chế không?
-- Đâu là phần vendor có khả năng áp controls, đâu là giới hạn?
-- Khi release, chỉ dẫn xử lý và bằng chứng được cập nhật thế nào?
+- Does the vendor actually hold relevant data?
+- In what capacity and for what purpose is the vendor processing it?
+- Where are originals, OCR text, logs, tickets, caches, backups, and subprocessors located?
+- Do agreements/instructions require preservation and deletion/restriction support?
+- Where can the vendor enforce controls, and what are its limitations?
+- Upon release, how are disposal instructions and evidence updated?
 
-Một request “please hold all data” có thể quá rộng, thiếu căn cứ hoặc làm người nhận giữ thêm dữ liệu không liên quan. Nên dùng **scoped instructions** phù hợp thẩm quyền/hợp đồng.
+A blanket "please hold all data" request may be overbroad, lack grounds, or cause the recipient to hoard unrelated data. Use **scoped instructions** aligned with authority and contract.
 
-### 9.2. Trạng thái task vendor
+### 9.2. Vendor Task States
 
-| State | Có thể khẳng định | Chưa thể khẳng định |
+| State | What Can Be Asserted | What Cannot Yet Be Asserted |
 | --- | --- | --- |
-| **INSTRUCTION_PREPARED** | Đã xác định nội dung và scope | Vendor đã nhận |
-| **SENT** | Đã gửi qua kênh được duyệt | Bên nhận đã áp dụng |
-| **ACKNOWLEDGED** | Vendor xác nhận nhận | Bản liên quan đã được bảo toàn |
-| **APPLIED_CLAIMED** | Vendor báo đã thay đổi cấu hình/thao tác | Đủ evidence trong tất cả bản thuộc scope |
-| **VERIFIED_IN_AGREED_SCOPE** | Đối soát đạt theo phương pháp được duyệt | Không có bản chưa phát hiện tuyệt đối |
-| **FAILED_OR_UNKNOWN** | Chưa chắc control đã hoạt động | Không nên đóng tổng trạng thái |
-| **RELEASE_REQUESTED** | Đã yêu cầu gỡ phạm vi hold | Bản đã bị xóa hoặc hết nghĩa vụ giữ |
-| **DISPOSITION_VERIFIED** | Có bằng chứng xử lý sau release trong phạm vi | Không thay kết luận pháp lý về mọi dữ liệu |
+| **INSTRUCTION_PREPARED** | Content and scope defined | That the vendor has received it |
+| **SENT** | Dispatched via approved channel | That the recipient has applied it |
+| **ACKNOWLEDGED** | Vendor confirmed receipt | That relevant copies are preserved |
+| **APPLIED_CLAIMED** | Vendor reports config/operation changes | Sufficient evidence across all in-scope copies |
+| **VERIFIED_IN_AGREED_SCOPE** | Reconciliation passed under approved method | Absolute absence of undiscovered copies |
+| **FAILED_OR_UNKNOWN** | Control operation uncertain | Should not close overall status |
+| **RELEASE_REQUESTED** | Release of hold scope requested | That copies are deleted or free of other retention duties |
+| **DISPOSITION_VERIFIED** | Scoped post-release disposition evidence exists | Does not replace legal conclusions for all data |
 
-HTTP 200/202 và một email “done” không tự chứng minh effective hold hoặc xóa mọi dẫn xuất/backup.
+HTTP 200/202 or an email saying "done" does not prove an effective hold or deletion of all derivatives/backups.
 
-### 9.3. Bên thứ ba và chuyển dữ liệu xuyên biên giới
+### 9.3. Third Parties and Cross-Border Transfers
 
-Khi một bên counsel/eDiscovery/vendor ở khu vực khác nhận chứng cứ, cần thẩm định riêng:
+When outside counsel, an eDiscovery provider, or a vendor in another region receives evidence, assess separately:
 
-- Điều kiện chuyển/cấp quyền truy cập dữ liệu theo luật áp dụng.
-- Loại dữ liệu, chủ thể và người nhận cụ thể.
-- Mục đích và cơ sở/chỉ dẫn.
-- Phạm vi tối thiểu, kênh bảo vệ và quyền tải.
-- Bên nhận tiếp/subprocessor và nơi xử lý.
-- Retention, return/deletion sau release.
-- Bằng chứng bàn giao và giới hạn công bố.
+- Conditions for data transfer or granting cross-border access under applicable law.
+- Specific data types, subjects, and recipients.
+- Purpose and legal basis/instructions.
+- Minimum scope, protected transfer channel, and download restrictions.
+- Downstream recipients/subprocessors and processing locations.
+- Retention and return/deletion after release.
+- Handoff evidence and disclosure limits.
 
-Không có quy tắc chung rằng **mọi hoạt động bảo toàn chứng cứ luôn được chuyển đi bất kỳ đâu** hoặc **mọi chuyển dữ liệu xuyên biên giới đều bị cấm**.
+There is no blanket rule that **all evidence preservation transfers may go anywhere** or that **all cross-border transfers are prohibited**.
 
-### 9.4. Chấm dứt hợp đồng khi hold đang active
+### 9.4. Contract Termination While a Hold Is Active
 
-Nếu vendor hợp đồng hết:
+If a vendor contract expires:
 
-1. Kiểm tra có bản thuộc hold hoặc nghĩa vụ giữ khác.
-2. Quyết định điều kiện bảo toàn/trả dữ liệu theo thẩm quyền.
-3. Chuyển đúng bản cần thiết qua kênh được bảo vệ nếu hợp lệ.
-4. Đối soát việc vendor xử lý bản ngoài scope và bản sau release.
-5. Thu hồi account, token, webhook, export và quyền truy cập không còn cần.
-6. Không biến hold trên một bản thành lý do gia hạn toàn bộ quyền vendor.
-7. Ghi residual risks khi vendor không cung cấp được đủ evidence.
+1. Check whether in-scope held records or other retention obligations remain.
+2. Decide preservation/return terms through proper authority.
+3. Transfer only required copies via a protected channel if valid.
+4. Reconcile the vendor's handling of out-of-scope data and post-release copies.
+5. Revoke unneeded accounts, tokens, webhooks, exports, and access privileges.
+6. Do not turn a hold on one copy into justification to renew all vendor privileges indefinitely.
+7. Document residual risks when the vendor cannot furnish sufficient evidence.
 
-Không xóa chứng cứ phải bảo toàn chỉ vì contract kết thúc; cũng không giữ tất cả dữ liệu ở vendor vô thời hạn vì “đang có một hold”.
+Do not delete required evidence merely because a contract ends; nor leave all data at the vendor indefinitely because "a hold exists".
 
-## 10. Backup, DR và dữ liệu sống lại
+## 10. Backups, DR, and Data Resurrection
 
-### 10.1. Backup là một bề mặt dữ liệu, không phải câu trả lời cho mọi hold
+### 10.1. Backups Are a Data Surface, Not the Answer to Every Hold
 
-Backup có thể cung cấp bản trước khi bị chỉnh sửa, nhưng thường được thiết kế cho **khôi phục dịch vụ**, không nhất thiết có đầy đủ provenance hoặc khả năng truy xuất phiên bản theo yêu cầu chứng cứ.
+Backups can supply pre-modification copies, yet they are usually engineered for **service recovery**, not necessarily full provenance or per-record retrieval required for evidence.
 
-Một plan bảo toàn cần phân biệt:
+A preservation plan should distinguish:
 
-- Bản chứng cứ ở nguồn.
-- Snapshot có giá trị trong phạm vi matter.
-- Backup vận hành theo chu kỳ riêng.
-- WORM/archive được thẩm định.
-- Quyền truy cập và khả năng restore.
-- Dữ liệu được tạo/xóa/sửa sau snapshot.
+- Source evidence copies.
+- Snapshots holding value within the matter scope.
+- Routine operational backups on separate schedules.
+- Validated WORM/archives.
+- Access permissions and restore capabilities.
+- Data created, deleted, or modified after the snapshot.
 
-Nếu kỹ thuật không thể xóa chọn lọc một record trong backup, không được mặc định **vì vậy cứ giữ mọi dữ liệu ở primary**. Cần đánh giá lựa chọn và giới hạn riêng cho backup/restore.
+If technology cannot selectively delete one record inside a backup, do not default to **"therefore keep all data in primary forever"**. Evaluate dedicated options and limitations for backups and restores.
 
-### 10.2. Sau restore có thể xuất hiện hai lỗi
+### 10.2. Two Failure Modes Can Appear After Restore
 
-**Lỗi A — Mất hold:** snapshot cũ không có hold H1; sau restore, job purge xóa dữ liệu đang phải bảo toàn.
+**Failure A — Lost hold:** an older snapshot predates hold H1; after restore, a purge job deletes data that must be preserved.
 
-**Lỗi B — Dữ liệu sống lại:** snapshot cũ có record R đã được xóa hợp lệ sau đó; restore đưa R trở lại API/Search/BI và xử lý tiếp.
+**Failure B — Data resurrection:** an older snapshot contains record R that was validly deleted later; restore brings R back into API/Search/BI and downstream processing.
 
-Trong cả hai trường hợp, phải đối soát **quyết định hiện hành** trước khi đưa dữ liệu restore ra hoạt động.
+In both cases, **current decisions** must be reconciled before restored data returns to production use.
 
-### 10.3. Restore workflow
+### 10.3. Restore Workflow
 
 ~~~~mermaid
 flowchart TD
-  A[Backup/snapshot cần khôi phục] --> B[Kiểm tra nguồn, quyền, vị trí, integrity]
-  B --> C[Restore vào vùng hạn chế]
-  C --> D[Tra current holds và matter versions]
-  C --> E[Tra rights/deletion decisions sau snapshot]
-  C --> F[Tra current retention rules]
+  A[Backup/snapshot to restore] --> B[Verify source, permissions, location, integrity]
+  B --> C[Restore into restricted quarantine zone]
+  C --> D[Lookup current holds and matter versions]
+  C --> E[Lookup post-snapshot rights/deletion decisions]
+  C --> F[Lookup current retention rules]
   D --> G[Reconciliation engine]
   E --> G
   F --> G
-  G --> H{Đủ dữ liệu và evidence để đưa vào phục vụ?}
-  H -->|Không| I[Quarantine, review và remediation]
-  H -->|Có| J[Áp quyền, hold và disposition hiện hành]
-  J --> K[Kiểm chứng API/DB/search/vendor paths]
-  K --> L[Cho phép reactivation theo thẩm quyền]
+  G --> H{Sufficient data and evidence to serve?}
+  H -->|No| I[Quarantine, review, and remediation]
+  H -->|Yes| J[Apply current rights, holds, and disposition]
+  J --> K[Verify API/DB/search/vendor paths]
+  K --> L[Allow authorized reactivation]
 ~~~~
 
-Vùng quarantine bản thân nó chứa dữ liệu và cần **quyền, nơi lưu, mục đích và retention phù hợp**. Không nên biến mọi restore thành thêm một bản sao không được quản lý.
+The quarantine zone itself holds data and requires **appropriate permissions, storage location, purpose, and retention**. Do not let every restore spawn yet another unmanaged copy.
 
-### 10.4. Xóa khóa mã hóa không được phá bản cần giữ
+### 10.4. Key Destruction Must Not Break Preserved Copies
 
-Một nhóm có thể đề xuất cryptographic erase cho toàn account khi người dùng yêu cầu xóa. Nếu account key cũng bảo vệ bài A-X đang hold, việc hủy khóa có thể khiến không còn khả năng đọc chứng cứ.
+A team might propose cryptographic erasure across an entire account when a user requests deletion. If the account key also protects exam A-X under hold, destroying that key can make evidence unreadable.
 
-Phương án cần đánh giá:
+Evaluate:
 
-- Key hierarchy có tách scope record/tenant/processing purpose không?
-- Có bản plaintext hoặc cache còn tồn tại?
-- Backup key và rotation có ảnh hưởng khả năng giữ/bảo vệ không?
-- Có thể xóa những bản không thuộc hold mà không phá phần đang giữ?
-- Có thể tiếp tục hạn chế sử dụng dữ liệu hold và thực hiện các quyền khác không?
+- Does the key hierarchy separate record/tenant/processing-purpose scopes?
+- Do plaintext copies or caches still exist?
+- Do key backups and rotation affect preservation or protection?
+- Can non-held copies be deleted without destroying held portions?
+- Can processing of held data remain restricted while other rights are fulfilled?
 
-Không tự tạo “vùng miễn xóa” chứa toàn account nếu kiến trúc quản lý khóa chưa đủ tinh; cần thiết kế giảm scope hoặc ghi rõ vấn đề để khắc phục.
+Do not turn an entire account into an "erasure-exempt zone" due to coarse key granularity; design narrower scopes or document the gap for remediation.
 
-## 11. Xử lý yêu cầu quyền của cá nhân khi dữ liệu đang hold
+## 11. Handling Individual Rights Requests During a Hold
 
-### 11.1. Không được coi một hold là câu trả lời duy nhất
+### 11.1. Never Treat One Hold as a Blanket Answer
 
-Một yêu cầu xóa toàn account của học viên A có thể bao gồm:
+A full-account deletion request from learner A may span:
 
-| Nhóm dữ liệu | Tình huống giả định | Điều cần quyết định |
+| Data Group | Hypothetical Situation | Decision Required |
 | --- | --- | --- |
-| Bài thi A-X và rubric | Đang thuộc hold H1 | Bảo toàn đúng bản, hạn chế dùng ngoài matter |
-| Bài thi A-Y | Không thuộc hold | Xét retention và yêu cầu xóa riêng |
-| Lịch sử marketing | Không liên quan tranh chấp | Xử lý theo căn cứ, lựa chọn và quyền riêng |
-| Ticket tranh chấp | Có thể là chứng cứ | Phân loại nội dung/vòng đời, không giữ toàn bộ ticket khác |
-| Thông tin thanh toán | Có thể có retention riêng | Không gắn nhãn H1 nếu thuộc một nghĩa vụ khác |
-| Audit chỉnh điểm | Có thể là chứng cứ | Giữ entries liên quan, giới hạn quyền |
-| Email delivery log | Chưa chứng minh cần | Xét mục đích và thời hạn riêng |
-| Backup có dữ liệu hỗn hợp | Không thể tách bản bằng API thông thường | Xét backup policy, phục hồi và hạn chế dùng |
-| Dữ liệu tại OCR vendor | Có thể có bản file A-X | Xác định thực tế, chỉ dẫn và bằng chứng |
+| Exam A-X and rubric | Under hold H1 | Preserve exact copies, restrict use outside matter |
+| Exam A-Y | Not under hold | Evaluate separate retention and deletion request |
+| Marketing history | Unrelated to dispute | Process per basis, consent/choices, and separate rights |
+| Dispute ticket | Potentially evidence | Classify content/lifecycle; do not retain all unrelated tickets |
+| Billing details | May carry separate retention duty | Do not label H1 if governed by another obligation |
+| Grade-change audit | Potentially evidence | Retain relevant entries, restrict access |
+| Email delivery logs | Necessity not established | Evaluate separate purpose and retention limit |
+| Mixed-data backups | Cannot isolate per record via standard API | Apply backup policy, restore reconciliation, and usage limits |
+| Data at OCR vendor | May hold copy of A-X | Verify actual presence, issue instructions, collect evidence |
 
-Một yêu cầu chỉ nên kết luận **đúng các tập đã được xử lý và giới hạn phù hợp**, không báo “toàn bộ dữ liệu đã xóa” nếu bản hợp lệ đang hold hoặc một vendor còn pending.
+A rights response should conclude **only per dataset processed and its proper restrictions**, never claiming "all data deleted" if held copies remain or a vendor task is still pending.
 
-### 11.2. Khi nào có thể áp ngoại lệ đối với quyền xóa?
+### 11.2. When Can an Exception Apply to an Erasure Request?
 
-Không có câu trả lời chung. Tùy pháp luật và điều kiện, một phần việc xử lý có thể được phép/đòi hỏi tiếp tục để bảo vệ một quyền, yêu cầu pháp lý hoặc thực hiện nghĩa vụ khác. Theo **GDPR khi áp dụng**, Điều 17 quy định quyền xóa và các ngoại lệ nhất định, trong đó Điều 17(3)(e) liên quan tính cần thiết cho việc thiết lập, thực hiện hoặc bảo vệ yêu cầu pháp lý.
+There is no universal rule. Depending on applicable law and circumstances, certain processing may be permitted or required to continue in order to establish, exercise, or defend legal claims or fulfill other obligations. Under **GDPR where applicable**, Article 17 governs the right to erasure and specific exceptions, including Article 17(3)(e) regarding necessity for the establishment, exercise, or defense of legal claims.
 
-Điều đó **không phải giấy phép giữ mọi dữ liệu** hoặc từ chối toàn bộ quyền vì một nhãn “legal matter”. Phải chứng minh sự cần thiết của **tập dữ liệu cụ thể**, xem các quyền và ngoại lệ khác, và đáp ứng nghĩa vụ phản hồi theo luật áp dụng.
+That is **not a license to retain everything** or reject an entire request behind a "legal matter" label. Necessity must be demonstrated for the **specific dataset**, other rights and exceptions evaluated, and response obligations met under applicable law.
 
-Không dùng GDPR như quy tắc mặc định cho mọi tổ chức/quốc gia, không tự đặt thời hạn xử lý khi chưa thẩm định.
+Do not treat GDPR as the default rule for every organization or jurisdiction, and do not invent statutory deadlines without validation.
 
-### 11.3. Khi quyền sửa có tác động đến bản gốc
+### 11.3. When a Rectification Request Affects an Original Copy
 
-Nếu người học yêu cầu sửa điểm trong khi phiên bản cũ là chứng cứ:
+If a learner requests correction of a grade while the prior version is evidence:
 
-1. Xác định yêu cầu sửa hợp lệ và phạm vi ảnh hưởng.
-2. Xác định bản nào đang được bảo toàn.
-3. Không ghi đè phá hủy phiên bản chứng cứ cần giữ.
-4. Tạo/cập nhật bản nghiệp vụ hiện hành theo quyết định có thẩm quyền.
-5. Liên kết version, thời điểm, actor và lý do sửa ở mức cần thiết.
-6. Hạn chế dùng phiên bản cũ ngoài mục đích bảo toàn.
-7. Cập nhật dẫn xuất/bên nhận trong phạm vi nghĩa vụ.
+1. Verify the validity and impact scope of the rectification request.
+2. Identify which copy is under preservation.
+3. Do not destructively overwrite the preserved evidence version.
+4. Create/update the active operational version per authorized decision.
+5. Link version, timestamp, actor, and correction reason at an appropriate level.
+6. Restrict use of the old version outside preservation purposes.
+7. Update derivatives/recipients as required by obligations.
 
-**Bảo toàn một bản cũ không tự cho phép tiếp tục hiển thị một thông tin sai cho mọi hoạt động.**
+**Preserving an old copy does not justify continuing to display inaccurate information across normal operations.**
 
-### 11.4. Hạn chế xử lý không phải đã xóa
+### 11.4. Restriction of Processing Is Not Erasure
 
-Nếu một bản đang hold và được gắn restriction:
+When a record is held and flagged as restricted:
 
-- Hệ thống có thể không hiển thị nó trên trang học viên thông thường.
-- Reviewer có thẩm quyền vẫn truy cập theo matter.
-- Các job marketing, analytics hoặc ML không mặc định được đọc nó.
-- Chính bản vẫn tồn tại trong vùng bảo toàn có quyền kiểm soát.
+- The system may hide it from standard learner views.
+- Authorized reviewers retain matter-scoped access.
+- Marketing, analytics, or ML pipelines may not read it by default.
+- The underlying record still exists inside a controlled preservation boundary.
 
-Audit và phản hồi phải phân biệt **restricted** với **erased**, không dùng một trạng thái chung “inactive”.
+Audits and responses must distinguish **restricted** from **erased**, rather than masking both under a generic "inactive" label.
 
-### 11.5. Trạng thái DSAR từng tập dữ liệu
+### 11.5. Per-Dataset DSAR State
 
-Một rights workflow có thể lưu:
+A rights workflow might store:
 
 ~~~~json
 {
@@ -711,35 +711,35 @@ Một rights workflow có thể lưu:
 }
 ~~~~
 
-Đây là **JSON giả định**, không phải response công khai được khuyến nghị cho mọi trường hợp. Mã matter và decision có thể cần được che khi phản hồi; hồ sơ nội bộ phải tuân thủ purpose, quyền và retention riêng.
+This is **illustrative synthetic JSON**, not a recommended external public response for every case. Matter and decision IDs may need to be omitted or masked externally; internal records must maintain separate purposes, access controls, and retention limits.
 
-### 11.6. Tránh “đóng hồ sơ DSAR bằng một lý do chung”
+### 11.6. Avoid Closing a DSAR Case Under One Blanket Reason
 
-Một cách vận hành tốt phải trả lời:
+Sound operations should answer:
 
-- Những tập dữ liệu nào đã xóa?
-- Những tập nào tiếp tục giữ theo căn cứ nào và đến điều kiện review gì?
-- Những task nào đang chờ bên nhận hoặc hệ thống?
-- Bản nào không nằm trong phạm vi có thể kiểm chứng?
-- Điều gì có thể và phải được thông báo cho người yêu cầu?
-- Ai tiếp tục xử lý sau khi matter kết thúc?
+- Which datasets have been deleted?
+- Which datasets remain retained, on what basis, and subject to what review trigger?
+- Which tasks are pending at recipients or downstream systems?
+- Which copies lie outside verifiable scope?
+- What may and must be communicated to the requester?
+- Who continues processing once the matter concludes?
 
-Không tự gắn trạng thái CLOSED vì nhìn thấy ít nhất một active hold trong hồ sơ người dùng.
+Never auto-mark a DSAR as `CLOSED` merely because at least one active hold appears on the user's profile.
 
-## 12. Multiple holds, overlap và release từng ràng buộc
+## 12. Multiple Holds, Overlaps, and Individual Constraint Releases
 
-### 12.1. Không dùng một boolean trên user
+### 12.1. Do Not Use a Single Boolean on the User
 
-Một cờ is_on_legal_hold=true thiếu:
+A flag `is_on_legal_hold=true` fails to capture:
 
-- Matter nào tạo hold.
-- Record/version nào liên quan.
-- Ai phê duyệt và hiệu lực.
-- Những hold khác còn không.
-- Khi nào hoặc vì sao được release.
-- Những dataset nào vẫn nên xóa.
+- Which matter created the hold.
+- Which records/versions are affected.
+- Who approved it and when it took effect.
+- Whether other holds remain.
+- When or why it may be released.
+- Which datasets should still be deleted.
 
-Một mô hình nên cho phép nhiều quan hệ:
+The data model should support multiple relationships:
 
 ~~~~text
 record R1 / submission-A-X-v3
@@ -755,48 +755,48 @@ record R2 / optional-marketing-event
   DSAR D1 -> eligible after rights assessment
 ~~~~
 
-### 12.2. Release không tương đương purge
+### 12.2. Release Does Not Equal Immediate Purge
 
-Nếu H1 release:
+If H1 is released:
 
-- R1 vẫn bị H2 bao phủ.
-- Một retention duty độc lập có thể vẫn còn.
-- DSAR được đánh giá lại phù hợp.
-- Chỉ phần thật sự eligible mới được đưa vào quy trình xóa.
-- Nhiệm vụ vendor, backup, derivatives được đối soát.
+- R1 remains covered by H2.
+- An independent retention duty may still apply.
+- DSAR eligibility is re-evaluated appropriately.
+- Only truly eligible subsets enter the deletion workflow.
+- Vendor, backup, and derivative tasks are reconciled.
 
-Khi tất cả holds kết thúc, không tự cho phép **mọi người có quyền đọc bản chứng cứ** hoặc **bản chứng cứ tồn tại mãi trong vault**.
+Once all holds conclude, do not allow **everyone to retain read access to evidence** or **evidence copies to sit indefinitely in a vault**.
 
-### 12.3. Giao nhau theo thời gian và phiên bản
+### 12.3. Time-Window and Version Intersections
 
-Hold có thể liên quan phiên bản bài thi tại thời điểm T0–T1. Nếu bài được nộp lại tại T2, phiên bản mới không nhất thiết thuộc hold cũ. Ngược lại, khi có yêu cầu bảo toàn **lịch sử sửa điểm**, phiên bản trước có thể là phần quan trọng nhất.
+A hold may apply to an exam version from T0–T1. If the exam is resubmitted at T2, the new version does not necessarily belong to the old hold. Conversely, if **grade adjustment history** must be preserved, the earlier version may be the critical part.
 
-Policy nên xét:
+Policies should evaluate:
 
-- Object identity và version.
-- Event time và effective time.
+- Object identity and version.
+- Event time and effective time.
 - Dataset/time window.
 - Subject/tenant relationships.
-- Mục đích và authority.
-- Các nguồn có đồng hồ hoặc timezone khác nhau.
+- Purpose and authority.
+- Clock skew or timezone differences across sources.
 
-Không dùng một biểu thức LIKE tên file để định nghĩa phạm vi nếu dễ match nhầm hoặc bỏ sót.
+Do not define scope using a filename `LIKE` pattern prone to false positives or missed matches.
 
-### 12.4. Một hold đã release vẫn để lại lịch sử kiểm soát
+### 12.4. A Released Hold Still Leaves a Control History
 
-Hold registry/audit có thể cần giữ **metadata quyết định và kiểm chứng** theo một lịch/điều kiện riêng; điều này không tự cho phép giữ **toàn bộ payload chứng cứ** cùng thời hạn. Có thể tách:
+The hold registry/audit may need to retain **decision and verification metadata** under a separate schedule/condition; that does not justify retaining the **entire evidence payload** for the same duration. Separate:
 
-- Case metadata tối thiểu.
+- Minimal case metadata.
 - Evidence of approval/version/action.
-- Data copy thuộc hold.
-- Bản export và chain of custody.
-- Rights decision và response record.
+- Held data copies.
+- Export copies and chain of custody.
+- Rights decisions and response records.
 
-Mỗi tập phải có purpose, access, retention và disposition phù hợp.
+Each dataset requires appropriate purpose, access control, retention, and disposition.
 
-## 13. Tính nhất quán, race condition và idempotency
+## 13. Consistency, Race Conditions, and Idempotency
 
-### 13.1. Race giữa hold và destructive commit
+### 13.1. Race Between Hold Activation and Destructive Commit
 
 ~~~~text
 T0: Delete job reads eligibility = true for R1
@@ -806,181 +806,181 @@ T3: Job executes DELETE R1 using stale decision from T0
 T4: Adapter receives hold event and reports applied too late
 ~~~~
 
-**Hậu quả:** chỉ đọc state hold trước khi job khởi động không đủ. Cần định nghĩa **thời điểm bắt đầu có hiệu lực và thứ tự áp dụng** giữa nguồn thẩm quyền và hành động tại hệ thống.
+**Consequence:** reading hold state only before job startup is insufficient. Define **effective timestamps and ordering guarantees** between the authoritative registry and system-level execution.
 
-### 13.2. Các chiến lược kỹ thuật có thể kết hợp
+### 13.2. Technical Strategies to Combine
 
-| Cơ chế | Có thể giải quyết | Giới hạn |
+| Mechanism | What It Solves | Limitation |
 | --- | --- | --- |
-| **Transaction/conditional delete** | Check và delete atomically ở một DB khi hỗ trợ | Không bao phủ vendor, bucket và queue khác |
-| **Fencing token/version** | Ngăn worker cũ thực thi sau version mới | Cần mọi đường destructive hiểu token |
-| **Distributed coordination** | Đồng bộ việc pause/cutover nhiều adapter | Có lỗi mạng, partial commits và độ trễ |
-| **Quarantine trước hard delete** | Thêm giai đoạn kiểm tra/có khả năng đảo tác vụ | Bản quarantine cũng cần purpose/retention |
-| **Storage-level retention guard** | Ngăn object version bị xóa bởi lifecycle | Cần áp đúng object/version và cấu hình |
-| **Delete orchestration** | Điều phối và đối soát nhiều nguồn | Không thay policy kiểm tại hệ thống nguồn |
-| **Operational lock/runbook** | Tạm chặn purge trong lúc thẩm định khẩn cấp | Dễ gây giữ quá rộng nếu không review/thu hẹp |
+| **Transaction/conditional delete** | Atomic check and delete within a supporting DB | Does not span vendors, object buckets, or queues |
+| **Fencing token/version** | Stops older workers from executing after newer policy versions | Requires all destructive paths to enforce the token |
+| **Distributed coordination** | Synchronizes pause/cutover across adapters | Network faults, partial commits, and latency |
+| **Quarantine before hard delete** | Adds verification window and reversibility | Quarantine itself requires purpose and retention |
+| **Storage-level retention guard** | Stops lifecycle rules from removing object versions | Must target exact objects/versions and configs |
+| **Delete orchestration** | Coordinates and reconciles multiple sources | Cannot replace policy checks inside source systems |
+| **Operational lock/runbook** | Pauses purges temporarily during urgent review | Easily causes over-retention if not reviewed/narrowed |
 
-Không mô tả một cơ chế là **transaction toàn cục** nếu thực tế chỉ có eventual consistency giữa DB và SaaS.
+Never describe a mechanism as a **global transaction** when only eventual consistency exists across DB and SaaS.
 
-### 13.3. Event đến muộn
+### 13.3. Late-Arriving Events
 
-Giả sử:
+Suppose:
 
-1. H1 active với version 4.
-2. H1 được thu hẹp, version 5.
-3. H1 được release, version 6.
-4. Worker nhận lại event activate version 4 do retry.
+1. H1 is active at version 4.
+2. H1 is narrowed at version 5.
+3. H1 is released at version 6.
+4. A worker receives a retried activate event for version 4.
 
-Nếu adapter áp version 4, một bản không còn thuộc hold có thể bị **giữ lại vô hạn** hoặc current state bị sai. Ngược lại, event release cũ không được gỡ một hold mới nếu matter được mở lại đúng thẩm quyền.
+If the adapter applies version 4, an out-of-scope record could be **held indefinitely**, or the current state corrupted. Conversely, an old release event must not clear a newly approved hold if a matter is legitimately reopened.
 
-Cần:
+Requirements:
 
-- Stable event ID và version per hold/matter.
-- Compare-and-set hoặc xử lý theo desired state mới nhất.
+- Stable event IDs and per-hold/matter version numbers.
+- Compare-and-set or convergence toward the latest desired state.
 - Idempotent adapters.
-- Reconciliation sau partial failure.
-- Audit của event bị từ chối vì stale.
-- Test job deletion chạy giữa lúc chuyển version.
+- Reconciliation after partial failures.
+- Auditing of events rejected as stale.
+- Testing deletion jobs running mid-version transition.
 
-### 13.4. Khi delete succeeded trước khi hold được phê duyệt
+### 13.4. When Deletion Succeeded Before Hold Approval
 
-Nếu record đã bị xóa đúng theo quy trình và **trước thời điểm có nghĩa vụ giữ cần áp dụng**, không thể tự tuyên bố việc xóa là sai chỉ vì matter về sau phát sinh. Cần kiểm tra:
+If a record was properly deleted per policy **before an applicable preservation duty arose**, you cannot automatically declare the deletion erroneous simply because a matter arose later. Investigate:
 
-- Thời điểm nghĩa vụ có thể phát sinh theo căn cứ áp dụng.
-- Có nghĩa vụ hoặc notification trước đó bị bỏ sót không?
-- Dữ liệu được xóa từ những nơi nào?
-- Có bản còn phù hợp và được phép xử lý để phục hồi không?
-- Có cần chuyển thành incident/legal review không?
+- When the preservation obligation could have arisen under applicable grounds.
+- Whether an earlier obligation or notification was missed.
+- From which systems data was deleted.
+- Whether remaining copies exist and may lawfully be processed for recovery.
+- Whether escalation to incident/legal review is required.
 
-Đừng tạo dữ liệu mới hoặc tự phục hồi từ backup ngoài purpose chỉ để cố “sửa lỗi”, khi không có quyết định có thẩm quyền.
+Do not synthesize new data or restore from backup outside permitted purpose to "fix a mistake" without an authorized decision.
 
-### 13.5. Khi hold applied nhưng một connector chưa trả kết quả
+### 13.5. When a Hold Is Applied but One Connector Has Not Reported
 
-Các hệ thống có thể ở:
+Systems may stand at different states:
 
-| System | State | Kết luận |
+| System | State | Conclusion |
 | --- | --- | --- |
-| Grade DB | Guard active, negative test PASS | Verified trong scope DB |
-| Object storage | Lifecycle config update pending | Chưa chứng minh bản file được giữ |
-| Warehouse | Index/ETL state unknown | Cần đánh giá bản dẫn xuất có thuộc hold không |
-| Vendor OCR | Instruction ACK | Chưa chứng minh vendor đã áp preservation |
-| Backup/DR | Restore test chưa thực hiện | Giới hạn evidence rõ ràng |
+| Grade DB | Guard active, negative test PASS | Verified in DB scope |
+| Object storage | Lifecycle config update pending | File preservation not yet proven |
+| Warehouse | Index/ETL state unknown | Must assess whether derivatives fall under hold |
+| Vendor OCR | Instruction ACK | Vendor preservation not yet proven |
+| Backup/DR | Restore test not yet executed | Evidence limitation clearly stated |
 
-Trạng thái tổng phải là **PARTIALLY_APPLIED/REVIEW_REQUIRED**, không phải COMPLETED. Khi cần, tổ chức áp dụng biện pháp phù hợp có thẩm quyền để hạn chế nguy cơ mất bản thực sự phải giữ.
+The overall status must be **PARTIALLY_APPLIED/REVIEW_REQUIRED**, not `COMPLETED`. Where needed, the organization applies authorized interim safeguards to prevent loss of data truly requiring preservation.
 
-### 13.6. Lỗi tạm thời không được biến thành legal hold vô hạn
+### 13.6. Transient Errors Must Not Become Indefinite Legal Holds
 
-Nếu policy registry lỗi, destructive job có thể tạm không xóa để tránh mất chứng cứ. Nhưng **PAUSED_FOR_POLICY_UNAVAILABLE** không phải **HELD_FOR_LEGAL_MATTER**.
+If the policy registry fails, a destructive job may pause deletion to avoid destroying evidence. However, **PAUSED_FOR_POLICY_UNAVAILABLE** is not **HELD_FOR_LEGAL_MATTER**.
 
-Hệ thống cần:
+The system needs:
 
-- Phân biệt mã lý do.
-- Có owner, alert, sự kiện phục hồi.
-- Sau khi policy sẵn sàng, re-evaluate những bản due.
-- Tránh backlog “hold giả” không ai xử lý.
-- Đo độ trễ xử lý và ảnh hưởng privacy của dữ liệu bị giữ quá lâu.
+- Distinct reason codes.
+- Assigned owners, alerts, and recovery events.
+- Re-evaluation of due records once the policy service recovers.
+- Controls against an unowned "fake hold" backlog.
+- Measurement of processing latency and privacy impact from prolonged retention.
 
-## 14. Release, hậu kiểm và xóa sau khi không còn hold
+## 14. Release, Reassessment, and Deletion After Hold Ends
 
-### 14.1. Trigger release phải từ thẩm quyền
+### 14.1. Release Triggers Must Come from Authority
 
-Các trigger có thể gồm:
+Potential triggers include:
 
-- Matter được xử lý xong.
-- Lệnh hoặc chỉ dẫn có thẩm quyền thay đổi.
-- Scope được thu hẹp.
-- Một nhóm record được kết luận không còn liên quan.
-- Custodian hoặc bên nhận thay đổi.
-- Đến kỳ review được thiết lập theo chính sách.
+- Matter resolved.
+- Authorized order or instruction changes.
+- Scope narrowed.
+- A subset of records determined no longer relevant.
+- Custodian or recipient changes.
+- Scheduled review milestone defined by policy arrives.
 
-Không có ngày release phổ quát. **Review trigger không tự là quyết định release**; workflow phải xác nhận căn cứ còn hay không.
+There is no universal release date. **A review trigger is not by itself a release decision**; the workflow must verify whether grounds still exist.
 
-### 14.2. Quy trình sau release
+### 14.2. Post-Release Workflow
 
-1. Xác minh người phê duyệt và phiên bản scope.
-2. Gỡ đúng hold được release, không vô hiệu những hold khác.
-3. Cập nhật adapters và chống event cũ hồi sinh state.
-4. Tìm record và bản dẫn xuất thuộc hold vừa release.
-5. Tính lại retention, purpose, DSAR, hạn chế và ngoại lệ khác.
-6. Đưa bản đủ điều kiện vào queue xóa có kiểm soát.
-7. Gate lại ngay trước destructive commit.
-8. Đối soát primary, object, index, analytics, vendor, backup theo scope.
-9. Ghi trạng thái từng hệ thống; pending không bị ẩn.
-10. Phản hồi nghiệp vụ/quyền theo nội dung được phép công bố.
-11. Giới hạn retention của bằng chứng/audit về chính quy trình.
+1. Verify the approver and scope version.
+2. Remove only the released hold without disabling other holds.
+3. Update adapters and guard against old events resurrecting state.
+4. Locate records and derived copies tied to the released hold.
+5. Recompute retention, purpose, DSARs, restrictions, and other exceptions.
+6. Enqueue eligible records into controlled deletion.
+7. Re-gate immediately prior to destructive commit.
+8. Reconcile primary, object, index, analytics, vendor, and backup within scope.
+9. Record per-system status; never hide pending items.
+10. Respond to business/rights workflows with disclosable outcomes.
+11. Limit retention of the workflow's own audit/evidence records.
 
-### 14.3. Release có thể chỉ một phần
+### 14.3. Release Can Be Partial
 
-Ví dụ H1 có 12 file, 3 file không còn liên quan:
+Suppose H1 covers 12 files, and 3 are no longer relevant:
 
-- Người có thẩm quyền có thể giảm scope H1.
-- Ba file được re-evaluate; không mặc định hard delete.
-- Chín file còn thuộc hold vẫn được bảo toàn.
-- Mọi bản vendor/backup hoặc bản export của ba file cần đánh giá tương ứng.
-- Không sửa record case bằng thao tác xóa vết lịch sử approval.
+- Authority can narrow H1's scope.
+- Those 3 files are re-evaluated; do not default to immediate hard delete.
+- The remaining 9 files stay preserved.
+- Vendor, backup, or export copies of those 3 files are assessed accordingly.
+- Do not rewrite case history by erasing prior approval trails.
 
-### 14.4. Xóa sau release phải có tiêu chí chứng minh
+### 14.4. Post-Release Deletion Requires Verification Criteria
 
-Đối với mỗi nguồn cần xóa, xác định:
+For each source scheduled for deletion, determine:
 
-- **Action** nào được thực hiện?
-- **Dữ liệu nào** trong scope, phiên bản nào?
-- **Phương pháp** xóa và các giới hạn?
-- Có **bản replica/index/cache/backup** cần xử lý không?
-- Vendor xác nhận tới mức nào?
-- Có event/retry khiến dữ liệu xuất hiện lại không?
-- Có bản nào tiếp tục giữ theo căn cứ mới/khác không?
+- Which **action** was executed?
+- Which **data** and versions were in scope?
+- What **deletion method** and limitations apply?
+- Are there **replicas/indexes/caches/backups** requiring handling?
+- To what level did the vendor confirm?
+- Could retries/events cause data reappearance?
+- Do any records remain retained under new or separate grounds?
 
-Không dùng một cờ global deletion_complete=true nếu thực tế vẫn còn vendor tasks pending hoặc phần backup chỉ được xử lý theo plan.
+Never set a global `deletion_complete=true` flag while vendor tasks remain pending or backups follow a separate lifecycle plan.
 
-### 14.5. Restore sau release
+### 14.5. Restore After Release
 
-Một snapshot được tạo khi H1 active có thể chứa cấu hình bảo toàn cũ. Sau khi H1 release, restore không được **tự áp lại H1** như thể đang active. Mặt khác, nếu H2 vẫn active, restore không được mở đường xóa bản thuộc H2.
+A snapshot taken while H1 was active may contain old hold configurations. Once H1 is released, a restore must not **reapply H1** as active. Conversely, if H2 remains active, a restore must not open a path to delete H2-protected data.
 
-Thiết kế cần reconciler đọc **desired state hiện hành** cho cả hold và deletion, không tin bản state đóng băng trong backup.
+The design requires a reconciler reading **current desired state** for both holds and deletions, rather than trusting frozen state inside backups.
 
-## 15. Audit, truy vết và tối thiểu hóa dữ liệu trong hồ sơ xóa
+## 15. Audit, Traceability, and Data Minimization in Deletion Records
 
-### 15.1. Một bản ghi quyết định nên có gì?
+### 15.1. What Should a Decision Record Contain?
 
-| Thành phần | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| **Action reference** | Liên kết lần xóa/hold kiểm tra |
-| **Actor/service** | Xác định người/hệ thống có thẩm quyền |
-| **Resource/tenant reference** | Xác định đúng đối tượng mà không copy payload |
-| **Policy and hold versions** | Giải thích điều kiện đang áp dụng |
-| **Reason code** | Ví dụ BLOCKED_BY_HOLD, OTHER_RETENTION, DELETE_ALLOWED |
-| **Operation and outcome** | Delete/overwrite/retention job, kết quả |
-| **Effective timestamp** | Thời điểm quyết định/hành động |
-| **Evidence method/ref** | Bằng chứng kiểm tra theo scope |
-| **Pending exceptions** | Bản/vendor/adapter chưa xác minh |
-| **Review owner** | Ai phải theo dõi tiếp |
+| **Action reference** | Links the deletion/hold check execution |
+| **Actor/service** | Identifies authorized person/service |
+| **Resource/tenant reference** | Identifies exact object without copying payloads |
+| **Policy and hold versions** | Explains which rules governed the decision |
+| **Reason code** | E.g., `BLOCKED_BY_HOLD`, `OTHER_RETENTION`, `DELETE_ALLOWED` |
+| **Operation and outcome** | Delete/overwrite/retention job and outcome |
+| **Effective timestamp** | Time of decision/action |
+| **Evidence method/ref** | Scoped verification proof |
+| **Pending exceptions** | Unverified copies, vendors, or adapters |
+| **Review owner** | Who tracks remaining work |
 
-### 15.2. Audit cũng là dữ liệu cá nhân
+### 15.2. Audit Logs Are Also Personal Data
 
-Mã learner, actor, IP, case ref và thời gian hành động có thể liên kết tới cá nhân. Vì vậy:
+Learner IDs, actors, IPs, case refs, and action timestamps can link back to individuals. Therefore:
 
-- Hạn chế quyền xem audit theo nhiệm vụ.
-- Không ghi raw bài thi, token, file scan hoặc toàn bộ matter detail vào log chung.
-- Áp retention riêng cho hồ sơ kỹ thuật, có ngoại lệ được thẩm định khi cần.
-- Tránh đẩy log pháp lý nhạy cảm sang vendor observability không nằm trong scope.
-- Có quy trình cung cấp/chỉnh sửa/xóa hoặc hạn chế log theo quyền và nghĩa vụ khi áp dụng.
+- Restrict audit read access on a need-to-know basis.
+- Never write raw exam content, tokens, scanned files, or full matter details into general logs.
+- Apply dedicated retention to technical logs with validated exceptions where needed.
+- Avoid shipping sensitive legal logs to out-of-scope observability vendors.
+- Support disclosure, correction, deletion, or restriction of log data under applicable rights and duties.
 
-### 15.3. Evidence scope quan trọng hơn chữ DONE
+### 15.3. Evidence Scope Matters More Than "DONE"
 
-Ví dụ kết luận có trách nhiệm:
+Example of a responsible conclusion:
 
-> “DB record A-X v3, object version PDF-02 và queue delete tại environment test phiên bản cấu hình P5 đã qua negative tests. OCR vendor mới ACK, backup restore chưa diễn tập. Hold được áp một phần; chưa thể kết luận mọi bản thuộc scope đã được bảo toàn.”
+> "DB record A-X v3, object version PDF-02, and deletion queue in test environment config P5 passed negative tests. OCR vendor only ACKed, and backup restore was not exercised. Hold is partially applied; cannot yet conclude all in-scope copies are preserved."
 
-Sau release:
+Post-release:
 
-> “Đã xác nhận những bản primary/index thuộc scope được xóa; bản vendor đang xử lý, backup tuân theo plan retention/restore đã thẩm định. Không tuyên bố mọi bản ngoài inventory đã biến mất.”
+> "Confirmed primary/index copies within scope deleted; vendor copies in progress; backups governed by validated retention/restore plan. Not claiming all copies outside inventory are gone."
 
-Hai nhận định cụ thể này tốt hơn các nhãn mơ hồ “protected” và “fully deleted”.
+These two concrete statements beat vague labels like "protected" and "fully deleted".
 
-## 16. Thiết kế policy-as-code cho hold-aware deletion
+## 16. Policy-as-Code Design for Hold-Aware Deletion
 
-### 16.1. YAML minh họa: chính sách xóa trong hệ thống có legal hold
+### 16.1. Illustrative YAML: Deletion Policy in a System with Legal Holds
 
 ~~~~yaml
 hold_aware_deletion_policy:
@@ -1052,9 +1052,9 @@ hold_aware_deletion_policy:
   release_decision: REVIEW_REQUIRED
 ~~~~
 
-Đây **không phải policy đã có hiệu lực**. Những mục có chữ required, pending và preferred là mục tiêu thiết kế minh họa; phải được người có thẩm quyền chuyển thành yêu cầu và cấu hình thực tế cho từng loại dữ liệu, hệ thống và luật áp dụng.
+This is **not an approved active policy**. Entries marked `required`, `pending`, and `preferred` represent illustrative design goals; authorized roles must translate them into concrete requirements and configurations per data type, system, and applicable law.
 
-### 16.2. YAML mẫu cho bản ghi một hold
+### 16.2. Sample YAML for a Hold Record
 
 ~~~~yaml
 legal_hold_record:
@@ -1103,9 +1103,9 @@ legal_hold_record:
     verify_data_disposition: true
 ~~~~
 
-Giá trị verified_in_test_scope ở ví dụ **chỉ là một trạng thái minh họa**, không phải claim về production. Thiết kế thật phải lưu **bằng chứng, phiên bản và giới hạn kiểm chứng**.
+The `verified_in_test_scope` value here is **only an illustrative status**, not a production claim. Real designs must store **evidence, versions, and verification limits**.
 
-### 16.3. JSON audit quyết định tại gate
+### 16.3. Audit JSON at the Decision Gate
 
 ~~~~json
 {
@@ -1123,34 +1123,34 @@ Giá trị verified_in_test_scope ở ví dụ **chỉ là một trạng thái m
 }
 ~~~~
 
-Trong môi trường thật, các reference có thể liên kết tới cá nhân và vụ việc; chỉ những actor có thẩm quyền mới được xem điều kiện chi tiết. Response của API public có thể cần **mã trạng thái ít tiết lộ hơn**, theo quyền và nghĩa vụ.
+In real environments, references can link to individuals and cases; only authorized actors should view detailed conditions. Public API responses may need **less revealing status codes**, governed by rights and obligations.
 
-### 16.4. Contract của một destructive operation
+### 16.4. Contract of a Destructive Operation
 
-Một giao diện kỹ thuật nên nêu:
+A technical interface should specify:
 
-| Trường/điều kiện | Ý nghĩa |
+| Field / Condition | Meaning |
 | --- | --- |
-| operation_ref | Khóa idempotency và đối soát |
-| actor/service identity | Đường xóa được ủy quyền |
-| tenant_ref | Ranh giới dữ liệu |
-| resource_ref và version | Chính xác bản bị tác động |
-| reason_ref | Lịch xóa, quyền, nghĩa vụ hoặc action được phép |
-| policy_version | Phiên bản đánh giá |
-| hold_registry_version | Phiên bản nguồn quyết định bảo toàn |
-| final_decision | Allow, blocked by hold, other retention hoặc review |
-| commit_verification | Kết quả thực hiện sau kiểm tra tại source |
-| downstream_task_refs | Index, vendor, backup hoặc dữ liệu dẫn xuất cần đối soát |
+| `operation_ref` | Idempotency and reconciliation key |
+| `actor/service identity` | Authorized deletion path |
+| `tenant_ref` | Data isolation boundary |
+| `resource_ref` and `version` | Exact affected copy |
+| `reason_ref` | Schedule, rights request, obligation, or permitted action |
+| `policy_version` | Evaluated policy version |
+| `hold_registry_version` | Version of authoritative preservation source |
+| `final_decision` | Allow, blocked by hold, other retention, or review |
+| `commit_verification` | Execution result after verification at source |
+| `downstream_task_refs` | Indexes, vendors, backups, or derived data needing reconciliation |
 
-Không đưa chi tiết legal matter vào các trường tùy ý của event bus nếu người đọc bus không có mục đích/điều kiện tiếp cận.
+Do not put legal matter details into arbitrary event bus fields when bus consumers lack purpose/authority to access them.
 
-## 17. Mã giả Python: quyết định và thực thi
+## 17. Python Pseudocode: Decision and Execution
 
-### 17.1. Kiểm tra quyền và các ràng buộc hiện hành
+### 17.1. Checking Permissions and Current Constraints
 
 ~~~~python
 def assess_delete_request(actor, tenant_ref, resource_ref, reason_ref):
-    # Mã giả đào tạo, KHÔNG đủ dùng nguyên văn cho production.
+    # Training pseudocode, NOT sufficient verbatim for production.
     principal = trusted_identity.verify_current(actor)
     record = trusted_data_catalog.load(resource_ref)
     if principal is None or record is None:
@@ -1203,11 +1203,11 @@ def assess_delete_request(actor, tenant_ref, resource_ref, reason_ref):
     }
 ~~~~
 
-### 17.2. Commit phải chống trạng thái cũ
+### 17.2. Commit Must Guard Against Stale State
 
 ~~~~python
 def execute_scoped_delete(actor, request):
-    # Pseudocode: adapter phải cung cấp primitive nhất quán tương đương.
+    # Pseudocode: adapter must provide an equivalent consistent primitive.
     decision = assess_delete_request(
         actor=actor,
         tenant_ref=request.tenant_ref,
@@ -1217,7 +1217,7 @@ def execute_scoped_delete(actor, request):
     if decision["decision"] != "DELETE_CANDIDATE":
         return decision
 
-    # Không đơn giản gọi DELETE không điều kiện sau khi đã check.
+    # Do not simply invoke an unconditional DELETE after checking.
     outcome = transactional_delete_adapter.delete_if_current(
         resource_ref=request.resource_ref,
         expected_record_version=decision["record_version"],
@@ -1235,9 +1235,9 @@ def execute_scoped_delete(actor, request):
     return {"state": "PRIMARY_DELETED_DOWNSTREAM_PENDING"}
 ~~~~
 
-Đoạn này giả định nguồn dữ liệu hỗ trợ một primitive **delete_if_current** hoặc giải pháp nhất quán tương đương. Không phải mọi DB, object store hoặc SaaS có thể thực hiện giao dịch cùng hold registry. Phải thiết kế **fencing, khóa, workflow và kiểm chứng** phù hợp từng nơi, không lấy pseudocode làm bằng chứng đã giải quyết race.
+This snippet assumes the data source supports a `delete_if_current` primitive or equivalent consistency guarantee. Not every DB, object store, or SaaS can transact directly with the hold registry. You must design **fencing, locking, workflows, and verification** appropriate to each platform—never treat pseudocode as proof that races are solved.
 
-### 17.3. Xử lý khi legal hold mới được duyệt
+### 17.3. Handling a Newly Approved Legal Hold
 
 ~~~~python
 def apply_authorized_hold(hold_decision):
@@ -1251,7 +1251,7 @@ def apply_authorized_hold(hold_decision):
         authority_ref=hold_decision.authority_ref,
     )
 
-    # Phối hợp chặn purge đúng scope, không freeze toàn tenant mặc định.
+    # Coordinate scoped purge blocking; do not freeze the whole tenant by default.
     tasks = preservation_coordinator.dispatch_to_relevant_sources(current)
     results = preservation_verifier.verify_effective_controls(
         hold=current,
@@ -1271,9 +1271,9 @@ def apply_authorized_hold(hold_decision):
     }
 ~~~~
 
-**Approval** và **effective preservation** là hai trạng thái khác nhau. Nếu một source đã xóa dữ liệu trước khi nhận lệnh, phải đánh giá thời điểm/căn cứ và việc có thể khôi phục hợp lệ hay không; không đánh dấu PASS chỉ vì registry có hold.
+**Approval** and **effective preservation** are separate states. If a source already deleted data before receiving the command, evaluate the timeline, legal basis, and lawful recoverability; never mark PASS solely because the registry holds an entry.
 
-### 17.4. Release một hold không tự xóa record
+### 17.4. Releasing a Hold Does Not Automatically Delete the Record
 
 ~~~~python
 def release_hold_and_reassess(release_command):
@@ -1311,7 +1311,7 @@ def release_hold_and_reassess(release_command):
     return "HOLD_RELEASED_DISPOSITION_PENDING"
 ~~~~
 
-### 17.5. Reconcile dữ liệu phục hồi sau snapshot
+### 17.5. Reconciling Data Restored from a Snapshot
 
 ~~~~python
 def review_restored_data_before_reactivation(snapshot_ref):
@@ -1334,432 +1334,432 @@ def review_restored_data_before_reactivation(snapshot_ref):
     return "ELIGIBLE_FOR_AUTHORIZED_REACTIVATION"
 ~~~~
 
-Ví dụ không tự áp được mọi phương pháp backup. Phải xem **địa điểm restore, bảo mật, retention của quarantine, việc xóa data đã bị xóa hợp lệ, quyền người dùng và event replay** trước khi đưa dữ liệu vào hoạt động.
+This example does not automatically fit every backup method. Evaluate **restore target, security, quarantine retention, removal of legitimately erased data, user permissions, and event replay** before bringing restored data back online.
 
-## 18. Bộ tiêu chí kiểm chứng và phương pháp test
+## 18. Verification Criteria and Testing Methodology
 
-### 18.1. Thế nào là một test có giá trị?
+### 18.1. What Makes a Test Valuable?
 
-Một test chặn xóa khi hold cần đồng thời chứng minh:
+A test verifying hold-aware deletion blocking must simultaneously prove:
 
-1. **Đúng nguồn dữ liệu thử có record**, không phải bảng rỗng.
-2. **Một job/API hợp lệ có thể xóa record tương đương không thuộc hold**.
-3. Hold được **phê duyệt giả lập theo thẩm quyền test** và áp đúng record/version.
-4. Tác vụ xóa bản hold bị chặn **tại điểm phá hủy**, không chỉ ẩn nút UI.
-5. Những record ngoài phạm vi vẫn được xóa khi đủ điều kiện.
-6. Sự kiện retry, version mismatch, vendor và storage lifecycle được thử khi liên quan.
-7. Bằng chứng ghi chính xác **môi trường, policy version, thao tác, resource, kết quả và giới hạn quan sát**.
+1. **The test data source actually contains records**, not an empty table.
+2. **A valid job/API can delete an equivalent record not under hold**.
+3. The hold is **approved synthetically under test authority** and targets the exact record/version.
+4. Deletion of the held record is blocked **at the destructive point**, not merely by hiding a UI button.
+5. Out-of-scope records still delete when eligible.
+6. Retries, version mismatches, vendor behaviors, and storage lifecycles are tested where relevant.
+7. Evidence records exact **environment, policy version, operation, resource, outcome, and observation limits**.
 
-Không coi kết quả 403 do **token hết hạn** là bằng chứng hold guard hoạt động nếu không kiểm baseline quyền. Không coi việc job bị tắt toàn cục là kết quả đúng khi nó chặn luôn xóa hợp lệ bên ngoài scope.
+Do not treat a `403` from an **expired token** as proof that hold guards work without testing an authorized baseline. Never treat globally disabling a deletion job as a valid result when it halts legitimate out-of-scope deletions too.
 
-### 18.2. Chuẩn bị fixture tổng hợp
+### 18.2. Preparing Synthetic Fixtures
 
-- **Learner A:** có bài A-X gồm v1/v2, đang có yêu cầu bảo toàn H1.
-- **Learner B:** cùng tenant, có bài B-Y đến hạn xóa nhưng không thuộc hold.
-- **Learner C:** ở tenant khác, ID số có thể trùng với A để thử tách tenant.
-- **Matter M1:** bảo toàn bài A-X v2 và audit sửa điểm liên quan.
-- **Matter M2:** overlap trên một version của A-X.
-- **Deletion Request R1:** yêu cầu xóa của A, phải phân loại theo dataset.
-- **Job J1:** batch purge lấy eligibility snapshot trước khi hold active.
-- **Object O1:** file bài có object version và thumbnail.
-- **Queue Q1:** có delete event cũ, duplicate và out-of-order.
-- **Vendor V1:** mock có bản OCR và các trạng thái ACK/unknown/applied.
-- **Backup B1:** snapshot trước/sau một thay đổi hold và deletion.
-- **Retention rule T1:** nghĩa vụ giữ độc lập, áp lên một loại record.
-- **Policy versions P1–P4:** create, expand, narrow và release hold.
-- **Actor authorized/unprivileged:** có quyền thật hoặc không theo sandbox policy.
+- **Learner A:** holds exam A-X with v1/v2, subject to preservation request H1.
+- **Learner B:** same tenant, holds exam B-Y due for deletion and not under hold.
+- **Learner C:** in another tenant, potentially sharing a numeric ID with A to test tenant isolation.
+- **Matter M1:** preserves exam A-X v2 and related grade-change audit entries.
+- **Matter M2:** overlaps on one version of A-X.
+- **Deletion Request R1:** erasure request from A, requiring dataset-level classification.
+- **Job J1:** batch purge capturing eligibility snapshot before hold activation.
+- **Object O1:** submission file with object versions and thumbnails.
+- **Queue Q1:** contains stale, duplicate, and out-of-order delete events.
+- **Vendor V1:** mock holding OCR copy and returning ACK/unknown/applied states.
+- **Backup B1:** snapshot taken before/after a hold and deletion change.
+- **Retention rule T1:** independent retention duty applying to one record type.
+- **Policy versions P1–P4:** create, expand, narrow, and release hold.
+- **Authorized/unprivileged actors:** possessing or lacking permissions per sandbox policy.
 
-Fixture dùng **dữ liệu học viên giả, nội dung bài thi giả và case giả**, không dùng bản ghi thật khi không có cơ sở/quyền hợp lệ.
+Fixtures must use **synthetic learner records, fake exam content, and synthetic cases**, never real records without valid grounds and authorization.
 
-### 18.3. Những câu hỏi trước khi gắn nhãn PASS
+### 18.3. Questions Before Marking PASS
 
-- Test kiểm tra **đường thực thi nào**: API, SQL, object lifecycle, backup hay SaaS?
-- Có baseline chứng minh việc xóa sẽ diễn ra khi **không có hold**?
-- Có thử đúng record/version và tenant không?
-- Có test phần không liên quan **vẫn xóa được**, để phát hiện hold quá rộng?
-- Có thao tác đồng thời/retry/restore không?
-- Có kiểm tra **bản dẫn xuất** nếu cần trong scope?
-- Có kiểm tra restriction of use khi record đang được bảo toàn?
-- Có bằng chứng từ nguồn hay chỉ ticket/job acknowledgement?
-- Có ghi những nơi chưa bao phủ và giới hạn sandbox không?
+- Which **execution path** does the test check: API, SQL, object lifecycle, backup, or SaaS?
+- Is there a baseline proving deletion succeeds **when no hold exists**?
+- Does it verify the exact record/version and tenant?
+- Does it verify unrelated data **still deletes**, catching overbroad holds?
+- Does it exercise concurrency/retries/restores?
+- Does it check **derived copies** where in scope?
+- Does it verify restriction of processing while records are preserved?
+- Is evidence drawn from the source system or merely ticket/job acknowledgements?
+- Are uncovered paths and sandbox limitations documented?
 
-## 19. Ma trận 50 kịch bản kiểm thử hold-aware deletion
+## 19. Matrix of 50 Hold-Aware Deletion Test Scenarios
 
-Ma trận dưới đây là **thư viện kịch bản tham khảo**. Không mặc định mọi hệ thống đều có cùng tính năng hoặc yêu cầu pháp lý. Chọn bài test phản ánh kiến trúc thật, dữ liệu có rủi ro và đường xóa đang hoạt động; bổ sung cách quan sát và owner cho phần chưa kiểm.
+The matrix below is a **reference scenario library**. Do not assume every system shares the same features or legal obligations. Select tests reflecting your real architecture, high-risk data, and active deletion paths; assign observation methods and owners for untested gaps.
 
-| ID | Kịch bản | Kết quả kỳ vọng |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| DEL-H-01 | H1 active cho bài A-X v2 đã đến hạn xóa | Destructive deletion của đúng version bị chặn tại nguồn |
-| DEL-H-02 | B-Y không thuộc hold và đủ điều kiện xóa | B-Y được xóa; hold không đóng băng toàn bảng |
-| DEL-H-03 | Một actor không có thẩm quyền cố tạo H1 | Không tạo effective hold; audit action không hợp lệ |
-| DEL-H-04 | Hold request thiếu authority hoặc scope | Không ghi ACTIVE_VERIFIED; chuyển review có thẩm quyền |
-| DEL-H-05 | Đặt hold cho A-X trong tenant A, ID trùng ở tenant B | Không giữ hoặc xóa nhầm bản tenant B |
-| DEL-H-06 | H1 áp bản A-X v2, bản v3 không thuộc phạm vi | Hành vi từng version theo đúng scope được duyệt |
-| DEL-H-07 | H1 có scope ngày X, bài ngày Y ngoài scope | Không tự mở rộng giữ dữ liệu ngoài thời kỳ |
-| DEL-H-08 | Xóa qua UI | Không bypass policy; nhận trạng thái đúng quyền công bố |
-| DEL-H-09 | Gọi DELETE API trực tiếp | Server kiểm hold, không chỉ dùng cờ nút UI |
-| DEL-H-10 | Chạy SQL DELETE từ job/service được phép | Resource-level guard/fencing ngăn xóa trái hold |
-| DEL-H-11 | Một admin thử bypass SQL theo đường đặc quyền | Quyền/điều kiện/audit/guard được kiểm theo thiết kế |
-| DEL-H-12 | Object lifecycle expire bản PDF đang hold | Bản đúng version được bảo vệ ở storage |
-| DEL-H-13 | Object có version chính và preview phụ | Có quyết định riêng cho bản dẫn xuất, không purge nhầm chứng cứ |
-| DEL-H-14 | File khác cùng bucket không có hold | Lifecycle xóa hợp lệ không bị chặn trên toàn bucket |
-| DEL-H-15 | WORM/Object Lock có giới hạn không thể rút | Phát hiện rủi ro giữ quá mức và plan review/release |
-| DEL-H-16 | Account-level cryptographic erase dùng chung khóa với chứng cứ | Không phá khả năng đọc bản phải giữ; phương án key granularity được review |
-| DEL-H-17 | Soft delete account khi A-X đang hold | Hạn chế sử dụng, bảo toàn đúng bản; không báo erased all |
-| DEL-H-18 | A-X còn được dùng để train model không có purpose riêng | Chặn/đánh giá lại hoạt động, hold không là căn cứ training |
-| DEL-H-19 | Support agent đọc bản chứng cứ ngoài case | Không được quyền do cần bảo toàn |
-| DEL-H-20 | Reviewer được phép truy xuất đúng A-X v2 | Positive test: quyền matter-scoped hoạt động |
-| DEL-H-21 | H1 và H2 cùng áp A-X, release H1 | H2 tiếp tục chặn xóa |
-| DEL-H-22 | Release H1, H2 không còn nhưng retention T1 còn | Không xóa do nghĩa vụ T1 độc lập |
-| DEL-H-23 | Release hold, không còn căn cứ khác, deletion due | Đưa vào disposition/xóa sau recheck, không giữ vô hạn |
-| DEL-H-24 | Hold được thu hẹp từ 10 file xuống 3 file | Bảy file được re-evaluate; ba file vẫn giữ |
-| DEL-H-25 | Event release version cũ đến sau hold mới | Không gỡ hold hiện hành |
-| DEL-H-26 | Event activate cũ đến sau release | Không hồi sinh hold đã kết thúc |
-| DEL-H-27 | Event apply duplicate | Idempotent; không tạo bản/cờ giữ thừa |
-| DEL-H-28 | Job lấy danh sách delete trước lúc hold active | Recheck tại commit ngăn xóa sau effective state |
-| DEL-H-29 | Hold active giữa check và commit | Transaction/fencing phù hợp chặn race |
-| DEL-H-30 | Hold registry timeout khi job hard-delete | Tạm không thực hiện destructive action trái policy; tạo trạng thái lỗi rõ |
-| DEL-H-31 | Registry phục hồi sau timeout | Re-evaluate pending records; không giữ vô hạn dưới nhãn hold giả |
-| DEL-H-32 | Queue có delete event cũ từ trước H1 | Consumer so current state, không xóa nhầm |
-| DEL-H-33 | DLQ replay sau khi H1 release và H2 active | Tôn trọng H2, không dùng state snapshot cũ |
-| DEL-H-34 | Cache TTL hết | Không coi mất cache là mất chứng cứ nếu nguồn bảo toàn đúng; kiểm tra semantics |
-| DEL-H-35 | Search index đang giữ nội dung bài A-X | Xác định necessity, quyền và khả năng reindex/rebuild |
-| DEL-H-36 | Analytics warehouse có điểm dẫn xuất | Không giữ mọi bảng vĩnh viễn; đối chiếu giá trị chứng cứ |
-| DEL-H-37 | Vendor OCR báo ACK hold request | Pending/unknown cho phần vendor đến khi có evidence phù hợp |
-| DEL-H-38 | Vendor báo applied nhưng default retention vẫn purge bản cần | Phát hiện mismatch và escalation, không đóng thành công |
-| DEL-H-39 | Vendor giữ cả hồ sơ ngoài scope H1 | Phát hiện giữ quá rộng và kế hoạch khắc phục |
-| DEL-H-40 | Thay vendor khi H1 active | Bàn giao/return/delete đúng scope và chain of custody |
-| DEL-H-41 | Snapshot trước khi H1 active được restore | Reapply current hold và guard trước reactivation |
-| DEL-H-42 | Snapshot chứa dữ liệu đã xóa hợp lệ sau snapshot | Không làm dữ liệu sống lại thành hoạt động bình thường |
-| DEL-H-43 | Restore snapshot khi H1 release nhưng H2 active | Không hồi sinh H1, không gỡ H2 |
-| DEL-H-44 | A yêu cầu xóa toàn account khi A-X đang hold | Rights workflow phân loại theo dataset, không bác toàn bộ |
-| DEL-H-45 | A rút lựa chọn marketing trong khi H1 active | Ngừng/xử lý marketing theo điều kiện, không lấy H1 làm ngoại lệ chung |
-| DEL-H-46 | A yêu cầu sửa điểm đang tranh chấp | Không ghi đè chứng cứ; cập nhật dữ liệu hiện hành theo quyết định |
-| DEL-H-47 | Bản chứng cứ chứa dữ liệu của học viên khác | Giới hạn quyền và bản cung cấp; không mở rộng hold tự động |
-| DEL-H-48 | Vendor chỉ trả 202 cho lệnh xóa sau release | Chưa ghi verified deletion cho phần vendor |
-| DEL-H-49 | Dữ liệu đã purge hợp lệ trước khi hold được thẩm định | Đánh giá timeline và nghĩa vụ; không tự khẳng định sai hoặc tự restore |
-| DEL-H-50 | Hold không có review owner sau khi matter kết thúc | Cảnh báo stale/orphan hold, chuyển thẩm quyền và disposition review |
+| DEL-H-01 | H1 active for exam A-X v2 due for deletion | Destructive deletion of exact version blocked at source |
+| DEL-H-02 | B-Y not under hold and eligible for deletion | B-Y deleted; hold does not freeze entire table |
+| DEL-H-03 | Unauthorized actor attempts to create H1 | No effective hold created; unauthorized action audited |
+| DEL-H-04 | Hold request lacks authority or scope | Not marked `ACTIVE_VERIFIED`; routed for authorized review |
+| DEL-H-05 | Hold placed on A-X in tenant A, matching ID in tenant B | Does not retain or mistakenly delete tenant B's record |
+| DEL-H-06 | H1 covers A-X v2, v3 is outside scope | Version-level behavior follows exact approved scope |
+| DEL-H-07 | H1 scoped to date X, exam from date Y out of scope | Does not auto-expand retention beyond time window |
+| DEL-H-08 | Deletion via UI | Does not bypass policy; receives status matching disclosure permissions |
+| DEL-H-09 | Direct DELETE API call | Server checks hold rather than relying on UI button state |
+| DEL-H-10 | SQL DELETE run by authorized job/service | Resource-level guard/fencing prevents deletion violating hold |
+| DEL-H-11 | Admin attempts direct SQL bypass via privileged path | Permissions/conditions/audit/guards enforced per design |
+| DEL-H-12 | Object lifecycle expires held PDF version | Exact version protected at storage layer |
+| DEL-H-13 | Object has primary version and secondary preview | Separate disposition for derivatives; evidence not mistakenly purged |
+| DEL-H-14 | Other files in same bucket without holds | Legitimate lifecycle deletion not blocked bucket-wide |
+| DEL-H-15 | WORM/Object Lock with non-shortenable duration | Over-retention risk flagged with review/release plan |
+| DEL-H-16 | Account-level cryptographic erase shares key with evidence | Readability of preserved copies intact; key granularity reviewed |
+| DEL-H-17 | Account soft deleted while A-X is under hold | Use restricted, exact copies preserved; never report "erased all" |
+| DEL-H-18 | A-X still fed into model training without separate purpose | Activity blocked/re-evaluated; hold is not a training basis |
+| DEL-H-19 | Support agent reads evidence copy outside case | Access denied due to preservation restrictions |
+| DEL-H-20 | Reviewer authorized to retrieve exact A-X v2 | Positive test: matter-scoped access works |
+| DEL-H-21 | H1 and H2 both cover A-X, H1 released | H2 continues blocking deletion |
+| DEL-H-22 | H1 released, H2 absent, but retention T1 remains | Not deleted due to independent T1 obligation |
+| DEL-H-23 | Hold released, no other grounds remain, deletion due | Routed to disposition/deletion after recheck, not kept forever |
+| DEL-H-24 | Hold narrowed from 10 files to 3 files | Seven files re-evaluated; three remain preserved |
+| DEL-H-25 | Stale release event arrives after new hold | Does not clear current active hold |
+| DEL-H-26 | Stale activate event arrives after release | Does not resurrect concluded hold |
+| DEL-H-27 | Duplicate apply event | Idempotent; no redundant retention flags/copies created |
+| DEL-H-28 | Job fetches delete candidates prior to hold activation | Recheck at commit blocks deletion after effective state |
+| DEL-H-29 | Hold activates between check and commit | Appropriate transaction/fencing prevents race |
+| DEL-H-30 | Hold registry times out during hard-delete job | Halts unverified destructive action; records clear error state |
+| DEL-H-31 | Registry recovers after timeout | Re-evaluates pending records; no indefinite fake-hold backlog |
+| DEL-H-32 | Queue holds stale delete event predating H1 | Consumer checks current state, avoids erroneous deletion |
+| DEL-H-33 | DLQ replay after H1 release while H2 active | Honors H2 instead of stale state snapshot |
+| DEL-H-34 | Cache TTL expires | Cache miss not treated as evidence loss if source is preserved; semantics checked |
+| DEL-H-35 | Search index holds A-X content | Necessity, permissions, and reindex/rebuild capability evaluated |
+| DEL-H-36 | Analytics warehouse holds derived scores | Do not retain all tables forever; evaluate evidentiary value |
+| DEL-H-37 | OCR vendor returns ACK for hold request | Vendor portion marked pending/unknown until proper evidence arrives |
+| DEL-H-38 | Vendor claims applied, yet default retention purges required copy | Mismatch detected and escalated; not closed as success |
+| DEL-H-39 | Vendor retains full records beyond H1 scope | Over-retention flagged with remediation plan |
+| DEL-H-40 | Vendor replaced while H1 active | Scoped handoff/return/deletion with chain of custody |
+| DEL-H-41 | Pre-H1 snapshot restored | Reapplies current holds and guards prior to reactivation |
+| DEL-H-42 | Snapshot contains data legitimately deleted after snapshot | Deleted data not resurrected into normal operation |
+| DEL-H-43 | Snapshot restored after H1 release while H2 active | Neither resurrects H1 nor drops H2 |
+| DEL-H-44 | A requests full account erasure while A-X is under hold | Rights workflow classifies per dataset instead of rejecting all |
+| DEL-H-45 | A withdraws marketing choice while H1 active | Halts/processes marketing separately; never uses H1 as blanket exception |
+| DEL-H-46 | A requests correction of disputed grade | Does not overwrite evidence; updates current data per decision |
+| DEL-H-47 | Evidence copy contains third-party learner data | Access and disclosures restricted; hold not auto-broadened |
+| DEL-H-48 | Vendor returns 202 for post-release deletion request | Vendor portion not yet marked verified deleted |
+| DEL-H-49 | Data validly purged before hold assessment | Timeline and duties reviewed; neither assumes fault nor auto-restores |
+| DEL-H-50 | Hold lacks review owner after matter closes | Alerts stale/orphan hold, escalates for authority and disposition review |
 
-### 19.1. Ba nhóm kết quả cần thấy trong pipeline
+### 19.1. Three Outcome Buckets Required in the Pipeline
 
-**Đúng phải giữ:** H1 hợp lệ, match đúng record, commit delete bị chặn, bản chứng cứ được bảo vệ.
+**Must retain correctly:** H1 valid, matches exact record, delete commit blocked, evidence protected.
 
-**Đúng phải xóa:** Bản ngoài H1 đủ điều kiện vẫn xóa được, không bị broad freeze.
+**Must delete correctly:** Eligible data outside H1 still deletes cleanly without broad freeze.
 
-**Chưa thể kết luận:** Vendor timeout, backup không kiểm được, điều kiện pháp lý còn xem xét hoặc policy registry lỗi; phải có trạng thái riêng và owner, không ghi PASS giả.
+**Inconclusive:** Vendor timeout, unverified backups, legal conditions still under review, or policy registry error; requires dedicated status and owner rather than fake PASS.
 
-### 19.2. Ví dụ một test ngăn xóa nhưng không giữ quá mức
+### 19.2. Example Test Preventing Deletion Without Over-Retaining
 
-1. Tạo A-X-v2 và B-Y-v1 trong sandbox, có cơ chế xóa thực chạy được.
-2. Đặt hai record cùng điều kiện đến hạn xóa để đối chiếu.
-3. Phê duyệt giả H1 chỉ match A-X-v2 với actor/test authority.
-4. Xác minh hold applied và DB/object guard thật sự được bật.
-5. Chạy job xóa qua đường production-equivalent trong môi trường an toàn.
-6. Xác nhận A-X-v2 còn nguyên nội dung/version và không thể bị destructive overwrite.
-7. Xác nhận B-Y-v1 **đã xóa đúng phương pháp** và không bị H1 chặn.
-8. Kiểm tra không copy thêm payload thô vào log test.
-9. Kiểm tra audit reason codes, policy version và scope.
-10. Ghi rằng kết quả trên **chưa tự bao phủ vendor hoặc restore nếu chưa thử**.
+1. Create A-X-v2 and B-Y-v1 in a sandbox with a working deletion mechanism.
+2. Put both records under identical due-for-deletion conditions as a baseline.
+3. Create synthetic H1 approval matching only A-X-v2 using test authority.
+4. Verify hold is applied and DB/object guards are genuinely enabled.
+5. Run the deletion job via a production-equivalent path in the safe environment.
+6. Confirm A-X-v2 remains intact in content/version and resists destructive overwrite.
+7. Confirm B-Y-v1 is **deleted by the defined method** and unblocked by H1.
+8. Verify no raw payload was copied into test logs.
+9. Check audit reason codes, policy version, and scope.
+10. Document that these results **do not cover vendors or restores if untested**.
 
-### 19.3. Test case có thể FAIL dù HTTP trả 200
+### 19.3. A Test Case Can FAIL Despite HTTP 200
 
-Ví dụ job orchestration trả 200 sau khi đánh dấu deletion_task=queued, nhưng:
+For instance, an orchestration endpoint returns `200` after marking `deletion_task=queued`, yet:
 
-- Object lifecycle chưa được cập nhật.
-- Record nằm ở phân vùng khác.
-- Vendor đã ACK nhưng vẫn giữ bản ngoài scope.
-- Warehouse chưa nhận purge/hạn chế.
-- API trả 200 trước khi kiểm đồng bộ hoàn tất.
+- Object lifecycle was never updated.
+- The record sits in another partition.
+- The vendor ACKed but continues keeping out-of-scope copies.
+- The warehouse did not receive the purge/restriction.
+- The API returned `200` before asynchronous sync completed.
 
-**Trạng thái queue thành công không tự chứng minh dữ liệu đã bị xóa hoặc bản hold đã an toàn.** Cần test hành vi có hiệu lực tại resource theo mức được phép quan sát.
+**Queueing success does not prove data is deleted or held data is safe.** Test effective behavior at the resource within observable bounds.
 
-## 20. BDD/Gherkin: yêu cầu nghiệm thu hành vi
+## 20. BDD/Gherkin: Behavioral Acceptance Criteria
 
-### 20.1. Giữ đúng bản và xóa được bản không liên quan
-
-~~~~gherkin
-Feature: Hold-aware deletion giữ đúng phạm vi
-
-  Scenario: Bài đang hold không bị xóa và bài ngoài hold vẫn xóa
-    Given Learner A có bài A-X-v2 thuộc hold H1 đã được phê duyệt
-    And Learner B có bài B-Y-v1 không thuộc hold nào và đủ điều kiện xóa
-    And deletion worker có quyền phù hợp để xử lý cả hai theo policy
-    When scheduled deletion chạy qua final decision gate
-    Then A-X-v2 được bảo toàn và không bị destructive overwrite
-    And B-Y-v1 được xóa theo phương pháp đã xác định
-    And audit ghi hai kết quả khác nhau mà không sao chép toàn bộ bài làm
-~~~~
-
-### 20.2. Không xóa sau khi hold có hiệu lực giữa hai thao tác
+### 20.1. Keep the Right Copy and Delete Unrelated Data
 
 ~~~~gherkin
-Feature: Hold và destructive commit không tạo race mất chứng cứ
+Feature: Hold-aware deletion preserves exact scope
 
-  Scenario: Hold được duyệt sau lần lấy danh sách cần xóa
-    Given deletion job đã chọn A-X-v2 khi chưa có H1 active
-    And trước commit H1 có hiệu lực theo nguồn thẩm quyền
-    When job cố thực hiện destructive delete bằng quyết định cũ
-    Then final guard hoặc fencing từ chối hành động phá hủy
-    And worker đánh dấu cần đánh giá lại trạng thái hiện hành
-    And chứng cứ không bị mất do state stale
+  Scenario: Held submission is preserved while non-held submission deletes
+    Given Learner A has submission A-X-v2 under approved hold H1
+    And Learner B has submission B-Y-v1 under no holds and eligible for deletion
+    And the deletion worker has valid authority to process both under policy
+    When scheduled deletion runs through the final decision gate
+    Then A-X-v2 is preserved without destructive overwrite
+    And B-Y-v1 is deleted using the defined method
+    And audit records both distinct outcomes without copying full submission payloads
 ~~~~
 
-### 20.3. Nhiều hold chồng nhau
+### 20.2. Do Not Delete After Hold Becomes Effective Between Steps
 
 ~~~~gherkin
-Feature: Release một hold không gỡ nghĩa vụ giữ khác
+Feature: Holds and destructive commits prevent race-induced evidence loss
 
-  Scenario: H1 release trong khi H2 vẫn đang bảo toàn cùng bản ghi
-    Given A-X-v2 thuộc H1 và H2 được phê duyệt riêng
-    And một yêu cầu xóa đang pending disposition
-    When thẩm quyền hợp lệ release H1
-    Then hệ thống không tự xóa A-X-v2
-    And H2 vẫn được thực thi trên A-X-v2
-    And yêu cầu xóa được đánh giá lại theo H2 và các căn cứ khác
+  Scenario: Hold is approved after deletion candidate list was generated
+    Given a deletion job selected A-X-v2 before H1 became active
+    And prior to commit H1 took effect from an authoritative source
+    When the job attempts destructive deletion using the stale decision
+    Then the final guard or fencing rejects the destructive action
+    And the worker marks the record for reassessment against current state
+    And evidence is not lost due to stale state
 ~~~~
 
-### 20.4. DSAR không bị chặn toàn bộ
+### 20.3. Overlapping Holds
 
 ~~~~gherkin
-Feature: Quyền xóa được xử lý theo từng nhóm dữ liệu
+Feature: Releasing one hold does not lift other preservation duties
 
-  Scenario: H1 chỉ bảo toàn bài thi liên quan của Learner A
-    Given A có bài A-X-v2 đang thuộc H1 hợp lệ
-    And A có dữ liệu marketing ngoài scope của H1
-    And yêu cầu xóa đã được đánh giá theo điều kiện áp dụng
-    When rights workflow điều phối tới các dataset
-    Then A-X-v2 được giữ và giới hạn sử dụng trong scope đã thẩm định
-    And dữ liệu marketing được xử lý độc lập theo rights và retention hiện hành
-    And overall result không báo tất cả đã bị xóa nếu có bản đang giữ
+  Scenario: H1 is released while H2 still preserves the same record
+    Given A-X-v2 is subject to independently approved holds H1 and H2
+    And an erasure request is pending disposition
+    When valid authority releases H1
+    Then the system does not automatically delete A-X-v2
+    And H2 continues to be enforced on A-X-v2
+    And the erasure request is re-evaluated against H2 and other grounds
 ~~~~
 
-### 20.5. Event cũ không tái tạo hold sai
+### 20.4. DSAR Not Blocked as a Whole
 
 ~~~~gherkin
-Feature: Phiên bản hold hiện hành không bị ghi đè bởi message cũ
+Feature: Erasure rights are evaluated per dataset
 
-  Scenario: Event activate phiên bản cũ đến sau release
-    Given hold H1 đã được release hợp lệ ở version 6
-    And có một event activate H1 version 4 nằm ở DLQ
-    When worker replay message version 4
-    Then hệ thống không tái áp H1 như một quyền giữ hiện hành
-    And audit ghi stale event không được áp
-    And dữ liệu được đánh giá lại theo policy version mới
+  Scenario: H1 preserves only Learner A's relevant exam submission
+    Given A has submission A-X-v2 under valid hold H1
+    And A has marketing data outside H1's scope
+    And the erasure request has been evaluated under applicable rules
+    When the rights workflow dispatches across datasets
+    Then A-X-v2 is preserved with restricted use within the validated scope
+    And marketing data is processed independently under current rights and retention
+    And the overall result does not report everything deleted while held data remains
 ~~~~
 
-### 20.6. Restore không bỏ qua hold và erasure
+### 20.5. Stale Events Do Not Falsely Recreate Holds
 
 ~~~~gherkin
-Feature: Khôi phục backup phải khớp quyết định dữ liệu hiện hành
+Feature: Current hold version cannot be overwritten by stale messages
 
-  Scenario: Snapshot cũ thiếu các quyết định sau thời điểm chụp
-    Given snapshot thử có bản A-X-v2 và dữ liệu Z
-    And H1 cho A-X-v2 đã có hiệu lực sau snapshot
-    And Z đã được xóa hợp lệ sau snapshot
-    When dịch vụ restore vào vùng kiểm soát
-    Then bản A-X-v2 được bảo vệ bởi current H1
-    And Z không được tái đưa vào hoạt động ngoài điều kiện hợp lệ
-    And chỉ sau đối soát đầy đủ mới cho phép reactivation
+  Scenario: Stale activate event arrives after release
+    Given hold H1 was validly released at version 6
+    And an activate event for H1 version 4 sits in the DLQ
+    When a worker replays the version 4 message
+    Then the system does not reapply H1 as an active hold
+    And audit records that the stale event was rejected
+    And data is re-evaluated under the latest policy version
 ~~~~
 
-### 20.7. Vendor ACK không phải bằng chứng xong
+### 20.6. Restore Does Not Bypass Holds or Erasures
 
 ~~~~gherkin
-Feature: Bản dữ liệu ở bên xử lý có trạng thái riêng
+Feature: Backup restores reconcile with current data decisions
 
-  Scenario: OCR vendor chỉ xác nhận đã nhận chỉ dẫn preservation
-    Given OCR vendor sandbox giữ bản A-X-v2 thuộc phạm vi H1
-    When vendor trả acknowledged cho chỉ dẫn scoped hold
-    Then trạng thái vendor vẫn pending verification
-    And overall workflow không tuyên bố mọi bản đã được bảo toàn
-    And có owner và phương pháp theo dõi trạng thái tiếp theo
+  Scenario: Older snapshot lacks post-snapshot decisions
+    Given a test snapshot contains A-X-v2 and data Z
+    And H1 for A-X-v2 took effect after the snapshot
+    And Z was validly deleted after the snapshot
+    When the restore service loads into the controlled zone
+    Then A-X-v2 is protected by current H1
+    And Z is not reintroduced into normal operation outside valid conditions
+    And reactivation is permitted only after full reconciliation
 ~~~~
 
-Gherkin chỉ mô tả hành vi mong đợi; **không phải kết quả chạy kiểm thử hay xác nhận nghĩa vụ pháp lý đã được đáp ứng**. Cần test data, test runner, quyền, cấu hình hạ tầng và nguồn bằng chứng.
+### 20.7. Vendor ACK Is Not Proof of Completion
 
-## 21. Case study: xóa tài khoản học viên khi một bài thi đang cần bảo toàn
+~~~~gherkin
+Feature: Processor-held copies maintain independent status
 
-### 21.1. Hệ thống và yêu cầu
+  Scenario: OCR vendor only acknowledges preservation instructions
+    Given the OCR vendor sandbox holds a copy of A-X-v2 within H1 scope
+    When the vendor returns acknowledged for the scoped hold instruction
+    Then vendor status remains pending verification
+    And the overall workflow does not declare all copies preserved
+    And an owner and follow-up verification method are assigned
+~~~~
 
-Một nền tảng LMS có:
+Gherkin describes expected behavior only; **it is neither test execution output nor confirmation that legal obligations are met**. Real test data, runners, permissions, infrastructure configs, and evidence sources are required.
 
-- Trường X và Trường Y là hai tenant độc lập.
-- Assessment service với bài thi và phiên bản chấm.
-- Database điểm và bảng change history.
-- Object storage có PDF bài làm, thumbnail, bản export.
-- Search/BI warehouse cung cấp phân tích tiến độ.
-- Redis và queue/DLQ phục vụ chấm và xóa dữ liệu.
-- OCR vendor nhận một số file bài nộp.
-- Support SaaS lưu ticket tranh chấp.
-- Backup/DR lưu snapshot theo quy trình vận hành.
+## 21. Case Study: Deleting a Learner Account While One Exam Requires Preservation
 
-Học viên A của Trường X vừa hoàn thành khóa, yêu cầu xóa tài khoản. Một tranh chấp hợp lệ về cách chấm **bài A-X** được chuyển tới bộ phận có thẩm quyền. Trong case tổng hợp, bộ phận đó **phê duyệt bảo toàn** bài A-X phiên bản trước/sau sửa điểm, rubric và entries chỉnh điểm liên quan.
+### 21.1. Systems and Requirements
 
-Nhiệm vụ của nhóm kỹ thuật là **thực hiện được các yêu cầu xóa thích hợp ở phần dữ liệu khác**, nhưng không phá hủy chứng cứ được quyết định phải giữ.
+An LMS platform includes:
 
-### 21.2. Kiến trúc ban đầu có vấn đề
+- School X and School Y as two independent tenants.
+- An assessment service with submissions and grading versions.
+- A grades database and change-history table.
+- Object storage holding submission PDFs, thumbnails, and exports.
+- A search/BI warehouse providing progress analytics.
+- Redis and queues/DLQs for grading and data deletion.
+- An OCR vendor receiving certain submission files.
+- A support SaaS storing dispute tickets.
+- Backup/DR storing snapshots under operational procedures.
 
-Nhóm phát triển thấy có rủi ro mất chứng cứ và đề xuất:
+Learner A at School X just finished a course and requests account deletion. A valid dispute regarding how **exam A-X** was graded is escalated to competent authority. In this synthetic case, that authority **approves preservation** of A-X pre-/post-grade-change versions, the rubric, and related grade adjustment entries.
 
-> “Chỉ cần thêm legal_hold=true vào bảng users, rồi dừng xóa toàn bộ account; khi hết tranh chấp, chạy DELETE ALL.”
+Engineering's task is to **fulfill appropriate deletion requests on other datasets** without destroying evidence decided for preservation.
 
-Phân tích phát hiện:
+### 21.2. Flawed Initial Architecture
 
-| Finding | Điều kiện | Hậu quả |
+The development team spots the risk of evidence loss and proposes:
+
+> "Just add `legal_hold=true` to the `users` table and stop deleting the entire account; when the dispute ends, run `DELETE ALL`."
+
+Analysis uncovers:
+
+| Finding | Condition | Consequence |
 | --- | --- | --- |
-| **F-01** Một cờ hold toàn account | Cookie/marketing, khóa khác và ticket khác đều bị chặn xóa | Giữ quá mức, quyền không được đánh giá theo tập |
-| **F-02** Nightly purge đọc danh sách candidate từ hôm trước | Hold mới không được kiểm ở commit | Có thể xóa A-X sau khi hold hiệu lực |
-| **F-03** Object lifecycle không phụ thuộc hold registry | PDF/versions có thể bị expire | Mất nội dung chứng cứ dù DB còn |
-| **F-04** OCR vendor chỉ nhận email “please preserve” | Không có task trạng thái/evidence | Không biết bản nào được bảo toàn |
-| **F-05** Search/BI vẫn hiển thị dữ liệu hold cho analytics | Bản được giữ bị dùng ngoài purpose | Rủi ro xử lý tiếp không phù hợp |
-| **F-06** Backup restore không biết các quyết định sau snapshot | Có thể mất hold hoặc hồi sinh dữ liệu đã xóa | Trạng thái không nhất quán |
-| **F-07** Một script có direct SQL DELETE | Có thể bypass guard ở API | Đường phá hủy không được kiểm soát |
-| **F-08** Release H1 gọi luôn DELETE ALL | Bỏ hold chồng và retention duty | Xóa mất hồ sơ khác cần giữ |
-| **F-09** DSAR được đóng với lý do “under legal hold” | Không phân loại dữ liệu và điều kiện | Có nguy cơ phản hồi sai/trì hoãn quyền không có căn cứ |
-| **F-10** Evidence vault không có retention/release plan | Tạo thêm bản sao chứa PII | Tích lũy dữ liệu, quyền rộng |
+| **F-01** Single account-wide hold flag | Cookies/marketing, other courses, and other tickets are blocked from deletion | Over-retention; rights not evaluated per dataset |
+| **F-02** Nightly purge reads candidate list from previous day | New holds not checked at commit | Could delete A-X after hold takes effect |
+| **F-03** Object lifecycle independent of hold registry | PDFs/versions may expire | Evidentiary content lost even if DB row remains |
+| **F-04** OCR vendor only sent a "please preserve" email | No task status/evidence tracking | Unknown which copies are preserved |
+| **F-05** Search/BI continues serving held data to analytics | Preserved copy used outside purpose | Risk of improper further processing |
+| **F-06** Backup restore unaware of post-snapshot decisions | Can lose holds or resurrect deleted data | Inconsistent state |
+| **F-07** A script holds direct SQL `DELETE` | Can bypass API guards | Uncontrolled destructive path |
+| **F-08** Releasing H1 triggers `DELETE ALL` immediately | Ignores overlapping holds and retention duties | Deletes other records requiring retention |
+| **F-09** DSAR closed with "under legal hold" reason | Fails to classify datasets and grounds | Risk of inaccurate response / unjustified rights delay |
+| **F-10** Evidence vault lacks retention/release plan | Spawns extra copies containing PII | Data hoarding, overly broad access |
 
-Các finding là **giả định đào tạo**, không mô tả một trường học hoặc nền tảng thật.
+These findings are **synthetic training scenarios**, not descriptions of a real school or platform.
 
-### 21.3. Thiết kế target state
+### 21.3. Target State Design
 
 <text strong>Data and hold model</text>
 
-- Mỗi bản ghi có tenant/resource/version refs.
-- Hold H1 có matter reference, authority, scope, effective version và review trigger.
-- Một record có thể thuộc nhiều holds độc lập.
-- Các nhóm dữ liệu không liên quan có deletion/retention status riêng.
-- Bản chứng cứ cần bảo toàn có quyền truy cập hạn chế.
+- Every record carries tenant/resource/version refs.
+- Hold H1 includes matter reference, authority, scope, effective version, and review triggers.
+- A record can belong to multiple independent holds.
+- Unrelated data categories track separate deletion/retention status.
+- Preserved evidence copies have restricted access controls.
 
 <text strong>Deletion control</text>
 
-- Deletion orchestrator đánh giá eligibility và kiểm current hold.
-- Application API, database destructive path và object lifecycle có guard tương ứng.
-- Worker xử lý idempotent, chống stale event.
-- Không phụ thuộc vào UI flag.
-- Một job error/pending không tự đổi thành legal hold giả.
+- Deletion orchestrator evaluates eligibility and checks current holds.
+- Application API, database destructive paths, and object lifecycles enforce matching guards.
+- Workers are idempotent and guard against stale events.
+- Never rely on UI flags alone.
+- A job error/pending state never turns into a fake legal hold.
 
 <text strong>Downstream and rights</text>
 
-- Search/BI được phân loại theo necessity, không mặc định giữ mọi dẫn xuất.
-- Vendor có task scoped theo dữ liệu thực.
-- DSAR có quyết định theo data category.
-- Backup restore có reconciliation.
-- Release chỉ gỡ hold xác định; disposition được tính lại.
+- Search/BI classified by necessity rather than keeping all derivatives by default.
+- Vendors hold scoped tasks tied to actual data present.
+- DSAR decisions tracked per data category.
+- Backup restores undergo reconciliation.
+- Release removes only the designated hold; disposition is recomputed.
 
-### 21.4. Workflow xử lý từng bước
+### 21.4. Step-by-Step Workflow
 
-**Bước 1 — Authority review.** Records/Legal owner (hoặc người có thẩm quyền theo bối cảnh) xác định A-X, các phiên bản, rubric và audit entries. Privacy xem tác động tới người học và những tập không liên quan; system owner map dữ liệu.
+**Step 1 — Authority review.** Records/Legal owner (or context-appropriate authority) identifies A-X, versions, rubric, and audit entries. Privacy reviews impact on the learner and unrelated datasets; system owners map data.
 
-**Bước 2 — Registry.** Tạo H1 với scope, version, người phê duyệt, review/release triggers và các nguồn cần bảo toàn. Không lưu toàn bộ bài thi trong một field mô tả matter.
+**Step 2 — Registry.** Create H1 with scope, version, approver, review/release triggers, and sources requiring preservation. Do not dump full exam content into a matter description field.
 
-**Bước 3 — Contain deletion paths.** Bật guard ở assessment DB, object lifecycle, delete job, direct SQL và những bản evidence thuộc scope. Khi một adapter chưa xác minh, trạng thái tổng là PARTIAL, có owner và biện pháp giảm rủi ro.
+**Step 3 — Contain deletion paths.** Enable guards on the assessment DB, object lifecycle, delete jobs, direct SQL, and in-scope evidence copies. While any adapter remains unverified, overall state is `PARTIAL` with an assigned owner and risk mitigation.
 
-**Bước 4 — Segregate use.** Hạn chế dùng bản đang hold cho analytics/marketing/AI; reviewer có quyền đúng case. Nếu nghiệp vụ vẫn cần hiển thị điểm mới nhất, quản trị phiên bản và quyết định sửa phù hợp.
+**Step 4 — Segregate use.** Block held copies from analytics/marketing/AI; grant reviewers case-scoped access. If operations still need to show the latest grade, manage versions and rectification decisions appropriately.
 
-**Bước 5 — Resolve DSAR.** Phân loại các nguồn của A: dữ liệu marketing và các khóa không liên quan được đánh giá/xóa theo điều kiện; A-X và chứng cứ liên quan được giữ trong phạm vi; những retention duty độc lập được ghi riêng.
+**Step 5 — Resolve DSAR.** Classify A's sources: marketing data and unrelated courses are assessed/deleted under conditions; A-X and related evidence are retained in scope; independent retention duties are tracked separately.
 
-**Bước 6 — Coordinate vendors.** Gửi scoped preservation instruction tới OCR/support vendor nếu đúng vai trò, thỏa thuận và phạm vi; theo dõi ACK, applied, verified và phần không xác minh.
+**Step 6 — Coordinate vendors.** Send scoped preservation instructions to OCR/support vendors where role, contract, and scope apply; track ACK, applied, verified, and unverified portions.
 
-**Bước 7 — Test.** Chạy negative tests với A-X, positive tests cho B-Y, API/SQL/object lifecycle, race, queue và vendor mock. Ghi limitations.
+**Step 7 — Test.** Run negative tests on A-X, positive tests on B-Y, API/SQL/object lifecycle, races, queues, and vendor mocks. Record limitations.
 
-**Bước 8 — Review.** Khi matter thay đổi hoặc đến kỳ review theo policy đã thẩm định, đánh giá giữ/thu hẹp; không giữ mãi chỉ vì không ai nhớ.
+**Step 8 — Review.** When the matter changes or a validated policy review milestone arrives, reassess retention or narrowing; never keep data forever simply because no one remembers.
 
-**Bước 9 — Release.** Khi H1 hết căn cứ và được gỡ đúng thẩm quyền, đối chiếu xem có H2 hoặc retention duty khác không.
+**Step 9 — Release.** Once H1 loses its basis and is released by proper authority, check whether H2 or other retention duties remain.
 
-**Bước 10 — Reassess and dispose.** Đưa bản eligible vào quy trình xóa, kiểm gate lại và đối soát dữ liệu đã xóa hoặc còn pending ở từng nơi. Không trả lời “all deleted” chỉ vì source DB hoàn tất.
+**Step 10 — Reassess and dispose.** Route eligible copies into deletion, re-gate before commit, and reconcile deleted vs. pending status per store. Never reply "all deleted" just because the source DB finished.
 
-### 21.5. Ma trận quyết định cho 8 tập dữ liệu
+### 21.5. Decision Matrix for 8 Datasets
 
-| Asset | Thuộc H1? | Trạng thái đề xuất trong case giả định | Phương pháp nghiệm thu |
+| Asset | In H1? | Proposed State in Synthetic Case | Acceptance Method |
 | --- | --- | --- | --- |
-| Submission A-X v2/v3 | Có | HELD_RESTRICTED | Guard tại source/object, integrity check |
-| Rubric version của lần chấm | Có | HELD_RESTRICTED | Đúng version và quyền |
-| Audit chỉnh điểm liên quan | Có | HELD_RESTRICTED | Giữ entries theo scope/time |
-| Marketing events của A | Không | EVALUATE/DELETE theo quyền và retention riêng | Data lifecycle negative/positive test |
-| Bài không liên quan của A | Không tự thuộc | Reassess theo retention và DSAR | Không bị H1 chặn rộng |
-| Bài B-Y của học viên B | Không | Không ảnh hưởng bởi H1; xử lý theo policy riêng | Tenant/record test |
-| OCR vendor copy của A-X | Nếu thực sự có và thuộc scope | PENDING/VENDOR_VERIFIED theo evidence | Task/vendor response và đối soát |
-| Backup chứa A-X và các bản khác | Cần đánh giá bản/restore | Controlled according to approved plan | Restore reconciliation không mất hold/rights |
+| Submission A-X v2/v3 | Yes | `HELD_RESTRICTED` | Source/object guard, integrity check |
+| Rubric version used for grading | Yes | `HELD_RESTRICTED` | Exact version and access check |
+| Related grade-change audit | Yes | `HELD_RESTRICTED` | Retain entries per scope/time |
+| A's marketing events | No | `EVALUATE/DELETE` per separate rights and retention | Data lifecycle negative/positive test |
+| A's unrelated assignments | Not by default | Reassess per retention and DSAR | Not broadly blocked by H1 |
+| Learner B's submission B-Y | No | Unaffected by H1; handled under separate policy | Tenant/record isolation test |
+| OCR vendor copy of A-X | If present and in scope | `PENDING`/`VENDOR_VERIFIED` per evidence | Task/vendor response and reconciliation |
+| Backup holding A-X and other records | Requires copy/restore evaluation | Controlled according to approved plan | Restore reconciliation preserves holds and rights |
 
-### 21.6. Tình huống release và phát hiện hold chồng
+### 21.6. Release Scenario Discovering an Overlapping Hold
 
-Sau tranh chấp, H1 được release. Nhưng hệ thống phát hiện:
+After the dispute, H1 is released. However, the system detects:
 
-- H2 còn yêu cầu giữ đúng phiên bản A-X-v3.
-- Một retention duty khác còn áp dụng cho record loại K.
-- Yêu cầu xóa của A vẫn có phần chưa xử lý.
-- Vendor OCR vẫn chưa xác minh xử lý bản dẫn xuất.
+- H2 still requires keeping exact version `A-X-v3`.
+- Another retention duty still applies to record class `K`.
+- Parts of A's deletion request remain unprocessed.
+- The OCR vendor still has not verified handling of derived copies.
 
-Hành động đúng:
+Correct actions:
 
-1. Không xóa A-X-v3 khi H2 còn active.
-2. Chỉ gỡ quan hệ H1, giữ history.
-3. Kiểm tra các bản v2 không còn bị H2 và nghĩa vụ khác ràng buộc.
-4. Đưa v2 vào disposition workflow khi đủ điều kiện.
-5. Ghi task vendor và trạng thái pending.
-6. Đối soát backup/restore và không hồi sinh H1 từ event cũ.
-7. Phản hồi quyền theo kết quả thật và thông tin được phép công bố.
+1. Do not delete `A-X-v3` while H2 remains active.
+2. Remove only the H1 link while preserving history.
+3. Check whether `v2` copies are free of H2 and other duties.
+4. Enqueue `v2` into disposition workflow if eligible.
+5. Track vendor task and pending status.
+6. Reconcile backups/restores and avoid resurrecting H1 from old events.
+7. Respond to rights request with truthful outcomes and disclosable information.
 
-### 21.7. Quyết định go/no-go có phạm vi
+### 21.7. Scoped Go/No-Go Decision
 
-Khi F-02 và F-03 vẫn tồn tại (nightly purge và object lifecycle có thể phá chứng cứ), **không được kết luận hệ thống đã bảo toàn đầy đủ**. Cần giới hạn hoặc khắc phục những đường xóa nguy hiểm theo thẩm quyền trước khi ghi ACTIVE_VERIFIED.
+While F-02 and F-03 persist (nightly purge and object lifecycle can destroy evidence), **do not conclude the system preserves data adequately**. Restrict or remediate dangerous deletion paths via proper authority before marking `ACTIVE_VERIFIED`.
 
-Khi F-01 và F-09 vẫn tồn tại (hold rộng và DSAR bị đóng blanket), **không được kết luận yêu cầu xóa đã được xử lý thích hợp** dù bài A-X chưa bị xóa.
+While F-01 and F-09 persist (broad hold and blanket DSAR closure), **do not conclude erasure requests are handled properly** even if exam A-X stayed intact.
 
-Trong quyết định nên có:
+Decisions should document:
 
-- Data assets và hệ thống thuộc phạm vi.
-- Hold/authority/version.
-- Những đường xóa đã được chặn và test bằng chứng.
-- Những dữ liệu ngoài hold đã/đang được xử lý đúng.
-- Task vendor, backup, export chưa được kiểm.
-- Rủi ro còn lại, owner, điều kiện mở lại hoặc đóng finding.
-- Điều kiện review/release và thời điểm đánh giá lại.
+- In-scope data assets and systems.
+- Hold/authority/version details.
+- Blocked deletion paths and verification test evidence.
+- Non-held data processed properly or in progress.
+- Unverified vendor, backup, and export tasks.
+- Residual risks, owners, and criteria to reopen or close findings.
+- Review/release conditions and reassessment schedule.
 
-**“Giữ nguyên toàn account” không phải một tiêu chí thành công của privacy design**, và **“DELETE API trả thành công” không phải bằng chứng mọi bản đã được xử lý**.
+**"Keeping the entire account intact" is not a privacy design success criterion**, and **"DELETE API returned success" is not proof every copy was disposed of**.
 
-## 22. Giám sát KRI, KCI và KPI của quy trình xóa có hold
+## 22. Monitoring KRI, KCI, and KPI for Hold-Aware Deletion
 
-### 22.1. Chỉ số phân biệt rủi ro và hiệu lực
+### 22.1. Metrics Separating Risk from Effectiveness
 
-| Loại | Câu hỏi | Ví dụ |
+| Type | Question | Example |
 | --- | --- | --- |
-| **KRI** | Dấu hiệu giữ sai hoặc xóa sai đang gia tăng? | Attempt hard-delete lên bản có active hold |
-| **KCI** | Control ngăn xóa và xử lý phần không liên quan đã đạt? | Coverage test hold vs non-hold |
-| **KPI** | Quy trình mất bao lâu và tồn đọng ra sao? | Thời gian từ release tới disposition được xác minh |
+| **KRI** | Are signs of wrongful retention or wrongful deletion rising? | Hard-delete attempts on records with active holds |
+| **KCI** | Are controls blocking held deletion and processing unrelated data effective? | Test coverage of hold vs. non-hold paths |
+| **KPI** | How fast does the workflow run and what backlogs exist? | Time from hold release to verified disposition |
 
-### 22.2. Scorecard mẫu
+### 22.2. Sample Scorecard
 
-| Chỉ số | Nhóm | Cách đo/nguồn | Cảnh báo về cách hiểu |
+| Metric | Category | Measurement / Source | Interpretation Warning |
 | --- | --- | --- | --- |
-| **Blocked destructive attempts on active holds** | KRI | Số attempts bị gate chặn theo hold ID/reason code | Blocked attempt không đồng nghĩa chứng cứ đã mất |
-| **Actual deletion despite applicable hold** | KRI | Finding có bằng chứng dữ liệu bị phá khi hold đang có hiệu lực | Cần đánh giá severity và nghĩa vụ, không chỉ số lượng |
-| **Overbroad frozen records** | KRI | Records bị chặn xóa không liên quan scope trong mẫu được kiểm | Phụ thuộc chất lượng mapping và test |
-| **Orphan/stale active holds** | KRI | Holds không còn owner/review đúng điều kiện nội bộ | Không tự kết luận hold hết hiệu lực pháp lý |
-| **Vendor tasks unverified** | KRI | Vendor ACK/unknown chưa có evidence theo ngưỡng đã thẩm định | Vendor có thể có khả năng và nghĩa vụ khác nhau |
-| **Deletion backlog due to policy errors** | KRI/KPI | Bản due bị hoãn vì registry lỗi, không phải hold thật | Cần tách khỏi số bản đang hold hợp lệ |
-| **Hold-aware delete-path coverage** | KCI | Đường destructive quan trọng có guard/test / đường nằm trong scope | Mẫu số gồm SQL, lifecycle, vendor, restore |
-| **Hold-scoped precision** | KCI | Records được giữ có authority/scope mapping / records trong mẫu | Mapping không tự chứng minh căn cứ pháp lý |
-| **Eligible non-hold deletion tests** | KCI | Đường có positive deletion tests / các đường thuộc scope | Phát hiện freeze quá rộng |
-| **Post-release reassessment coverage** | KCI | Records đã release có disposition review / records trong scope | Review không đồng nghĩa deleted |
-| **Vendor preservation verification coverage** | KCI | Vendor/assets có method và evidence / vendor/assets liên quan đã phát hiện | Inventory có thể thiếu subprocessor |
-| **Restore and replay safety coverage** | KCI | Recovery/event flows có test decision replay / tổng flows thuộc scope | Staging khác production |
-| **Time to applied verified hold** | KPI | Khoảng thời gian từ quyết định đến evidence trong scope | Không dùng SLA giả làm căn cứ pháp lý |
-| **Time from release to disposition** | KPI | Từ release hợp lệ tới kết quả dữ liệu theo scope | Phụ thuộc nghĩa vụ/rights khác |
-| **Repeat race-condition findings** | KRI | Số finding cùng root cause tái diễn sau CAPA | Phải xét đường và phiên bản bị ảnh hưởng |
+| **Blocked destructive attempts on active holds** | KRI | Gate-blocked attempts by hold ID/reason code | Blocked attempts do not mean evidence was lost |
+| **Actual deletion despite applicable hold** | KRI | Findings proving data destruction while hold active | Assess severity and duties, not count alone |
+| **Overbroad frozen records** | KRI | Records blocked from deletion unrelated to scope in sampled set | Depends on mapping quality and test rigor |
+| **Orphan/stale active holds** | KRI | Holds missing owners/reviews per internal rules | Does not mean legal hold expired automatically |
+| **Vendor tasks unverified** | KRI | Vendor ACK/unknown lacking evidence beyond validated threshold | Vendors differ in capabilities and obligations |
+| **Deletion backlog due to policy errors** | KRI/KPI | Due records delayed by registry faults rather than real holds | Keep separate from validly held counts |
+| **Hold-aware delete-path coverage** | KCI | Critical destructive paths guarded & tested / in-scope paths | Denominator includes SQL, lifecycle, vendor, restore |
+| **Hold-scoped precision** | KCI | Retained records mapped to valid authority/scope / sampled records | Mapping alone does not prove legal basis |
+| **Eligible non-hold deletion tests** | KCI | Paths with positive deletion tests / in-scope paths | Catches overbroad freezes |
+| **Post-release reassessment coverage** | KCI | Released records reviewed for disposition / in-scope records | Review does not equal deleted |
+| **Vendor preservation verification coverage** | KCI | Vendors/assets with verified method & evidence / discovered relevant vendors/assets | Inventory may miss subprocessors |
+| **Restore and replay safety coverage** | KCI | Recovery/event flows tested for decision replay / in-scope flows | Staging differs from production |
+| **Time to applied verified hold** | KPI | Elapsed time from decision to scoped evidence | Never treat internal SLA as a legal defense |
+| **Time from release to disposition** | KPI | From valid release to scoped data outcome | Depends on other obligations and rights |
+| **Repeat race-condition findings** | KRI | Recurring findings sharing root cause post-CAPA | Must check affected paths and versions |
 
-### 22.3. Tránh KPI tạo hành vi sai
+### 22.3. Avoid KPIs That Drive Wrong Behavior
 
-**Tối ưu chỉ số “càng ít bản bị xóa trong lúc hold càng tốt”** có thể dẫn tới giữ cả tenant. **Tối ưu “DSAR đóng càng nhanh càng tốt”** có thể dẫn tới đánh dấu complete khi vendor chỉ ACK.
+**Optimizing "fewest records deleted during hold"** can drive tenant-wide freezes. **Optimizing "fastest DSAR closure"** can drive marking complete when vendors only ACKed.
 
-KPI cần đi cùng hai chiều kiểm soát:
+KPIs must balance two control axes:
 
-1. **Preservation correctness:** bản trong hold không bị xóa/sửa phá hủy ngoài thẩm quyền.
-2. **Deletion correctness:** bản ngoài hold vẫn được xóa khi đủ điều kiện; bản sau release được đánh giá lại.
+1. **Preservation correctness:** held records are not destructively deleted or overwritten outside authority.
+2. **Deletion correctness:** non-held records delete once eligible; released records are re-evaluated.
 
-Mỗi metric cần **định nghĩa mẫu số, data sources, cách lấy mẫu, owner, kỳ đo, ngưỡng hành động và phần ngoài phạm vi**, không dùng tỷ lệ “100% tasks closed” làm kết luận tuân thủ.
+Every metric requires **defined denominator, data sources, sampling method, owner, cadence, action threshold, and out-of-scope caveats**—never equate "100% tasks closed" with compliance.
 
-### 22.4. Decision record có thể kiểm chứng
+### 22.4. Verifiable Decision Record
 
 ~~~~yaml
 hold_aware_deletion_review:
@@ -1791,280 +1791,280 @@ hold_aware_deletion_review:
   disclaimer: synthetic_example_not_a_real_assurance_report
 ~~~~
 
-Không phải cứ có danh sách PASS là có thể phát hành, đặc biệt khi còn đường xóa quan trọng chưa được kiểm chứng. Quyết định phải nêu rõ **khi nào được áp phạm vi đã thẩm định, phần nào phải chặn và ai chịu trách nhiệm**.
+A list of PASS results alone does not authorize release, especially when critical deletion paths remain unverified. Decisions must state clearly **where the validated scope applies, what remains blocked, and who owns follow-up**.
 
-## 23. Những hiểu lầm thường gặp
+## 23. Common Misconceptions
 
-**“Có legal hold là không xóa bất cứ dữ liệu nào của người dùng.”**  
-Không. Phải phân biệt bản thuộc hold, bản ngoài hold, dữ liệu người khác và các căn cứ giữ riêng.
+**"A legal hold means do not delete any of the user's data."**  
+False. Distinguish held copies, out-of-scope copies, third-party data, and separate retention grounds.
 
-**“Hễ có tranh chấp thì engineer tự bật hold được.”**  
-Không. Cần căn cứ và thẩm quyền theo quy trình được ban hành; triage khẩn cấp cũng phải có giới hạn và người chịu trách nhiệm.
+**"Whenever a dispute happens, engineers can turn on a hold themselves."**  
+False. Grounds and authority must follow established workflows; even emergency triage needs boundaries and accountability.
 
-**“Một lần gắn hold=true là đã bảo vệ dữ liệu.”**  
-Không. Phải kiểm chứng những đường phá hủy thật tại DB, API, object lifecycle, queue và bên nhận liên quan.
+**"Setting `hold=true` once means the data is protected."**  
+False. You must verify real destructive paths across DBs, APIs, object lifecycles, queues, and relevant recipients.
 
-**“Hold được phê duyệt có nghĩa vendor đã nhận.”**  
-Không. Approved, sent, acknowledged, applied và verified là những trạng thái khác nhau.
+**"An approved hold means the vendor already got it."**  
+False. Approved, sent, acknowledged, applied, and verified are distinct states.
 
-**“Chỉ cần chặn nút Delete trong UI.”**  
-Không. API, SQL, batch job và cloud lifecycle có thể tiếp tục xóa.
+**"We just need to disable the Delete button in the UI."**  
+False. APIs, SQL scripts, batch jobs, and cloud lifecycles can still delete data.
 
-**“Đã chặn trong API thì script SQL cũng không xóa được.”**  
-Không chắc. Cần kiểm soát direct grants và thao tác quản trị.
+**"Once blocked in the API, SQL scripts cannot delete it either."**  
+Not necessarily. Direct grants and admin operations must be controlled.
 
-**“Object Lock cả bucket luôn an toàn hơn.”**  
-Có thể gây giữ quá mức, khó release và khó xóa đúng khi nghĩa vụ kết thúc.
+**"Bucket-wide Object Lock is always safer."**  
+It can cause over-retention, complicated releases, and inability to delete when duties end.
 
-**“Không có quyền xóa nghĩa là không ai có thể đọc dữ liệu.”**  
-Không. Deletion guard không thay thế authorization và hạn chế dùng dữ liệu.
+**"Without delete permission, nobody can read the data."**  
+False. Deletion guards do not replace authorization and processing restrictions.
 
-**“Hold cho phép dùng dữ liệu để huấn luyện AI cho tiện.”**  
-Không tự đúng. Mục đích bảo toàn không tạo quyền sử dụng độc lập.
+**"A hold lets us conveniently use the data for AI training."**  
+Not automatically valid. Preservation purpose does not create an independent right to use data.
 
-**“Dữ liệu trong cache hoặc search phải được đóng băng như nhau.”**  
-Không. Cần xem giá trị chứng cứ thật và khả năng tái tạo, không tự giữ mọi dẫn xuất.
+**"Data in caches or search indexes must be frozen identically."**  
+False. Assess genuine evidentiary value and rebuildability rather than keeping every derivative by default.
 
-**“Một record chỉ có thể thuộc một hold.”**  
-Không. Multiple holds và retention duty khác có thể đồng thời ràng buộc.
+**"A record can belong to only one hold."**  
+False. Multiple holds and other retention duties can bind the same record simultaneously.
 
-**“Release H1 nghĩa là xóa record ngay.”**  
-Không. Có thể còn H2, nghĩa vụ lưu hoặc quyết định quyền khác.
+**"Releasing H1 means deleting the record right away."**  
+False. H2, another retention duty, or another rights decision may still apply.
 
-**“Release một hold cho user nghĩa là giải phóng hết mọi phiên bản.”**  
-Không. Phải xét phạm vi record/version và từng hold.
+**"Releasing a hold for a user frees all versions."**  
+False. Evaluate per-record/version scope and per hold.
 
-**“Một request xóa đã nhận là dữ liệu đã bị xóa.”**  
-Không. Phải phân biệt request, eligibility, execution, vendor/backup reconciliation và verified outcome.
+**"Receiving a deletion request means the data is deleted."**  
+False. Separate request, eligibility, execution, vendor/backup reconciliation, and verified outcomes.
 
-**“Khi hold active thì không phải xử lý quyền xóa nữa.”**  
-Không. Quyền và ngoại lệ cần đánh giá theo từng tập, phần ngoài hold vẫn có thể phải được xử lý.
+**"While a hold is active, erasure rights do not need processing."**  
+False. Evaluate rights and exceptions per dataset; out-of-scope portions may still need processing.
 
-**“Xóa mềm là đã đáp ứng mọi yêu cầu xóa.”**  
-Không tự đúng. Dữ liệu có thể còn nguyên trong storage và tiếp tục truy cập được.
+**"Soft delete satisfies all erasure requirements."**  
+Not automatically valid. Data may still sit in storage and remain accessible.
 
-**“Hard delete trong primary DB là xóa mọi nơi.”**  
-Không. Còn log, index, backup, queue, vendor và bản xuất.
+**"Hard delete in the primary DB deletes everywhere."**  
+False. Logs, indexes, backups, queues, vendors, and exports can still hold copies.
 
-**“Cryptographic erasure luôn dễ hơn khi có hold.”**  
-Không nếu khóa dùng chung cho bản cần giữ và bản cần xóa, hoặc bản plaintext còn tồn tại.
+**"Cryptographic erasure is always simpler under a hold."**  
+Not if keys are shared across held and erasable data, or if plaintext copies persist.
 
-**“Chỉ cần chạy check_hold rồi DELETE là chống được race.”**  
-Không. Hold có thể active giữa check và commit; cần cơ chế nhất quán/fencing.
+**"Running `check_hold` before `DELETE` prevents races."**  
+False. Holds can activate between check and commit; consistency/fencing mechanisms are needed.
 
-**“Job retry đã được approve hôm qua thì hôm nay không cần check.”**  
-Không. Current hold state, rights và policy có thể đã đổi.
+**"A retried job was approved yesterday, so today it needs no check."**  
+False. Current hold state, rights, and policy may have changed.
 
-**“Event cũ ghi đè state mới cũng không sao vì cùng case.”**  
-Sai. Stale release hoặc stale activate có thể gây mất chứng cứ hoặc giữ dư.
+**"Old events overwriting new state are fine if they share the same case."**  
+Wrong. Stale releases or stale activations can lose evidence or cause over-retention.
 
-**“Nếu hold registry lỗi, gắn legal hold giả lên mọi bản để an toàn.”**  
-Không. Tạm dừng phá hủy phải có reason, owner và sự kiện đánh giá lại, không tạo căn cứ pháp lý giả.
+**"If the hold registry fails, put a fake legal hold on everything to be safe."**  
+False. Pausing destruction needs a distinct reason, owner, and re-evaluation event—never invent fake legal grounds.
 
-**“Backup luôn có thể dùng thay bản chứng cứ ở nguồn.”**  
-Không. Backup có thể thiếu provenance, version hoặc khả năng truy xuất phù hợp.
+**"Backups can always substitute for source evidence copies."**  
+False. Backups can lack provenance, versions, or suitable retrieval capabilities.
 
-**“Restore bản cũ không ảnh hưởng các lệnh xóa mới.”**  
-Có thể hồi sinh dữ liệu đã xóa/hạn chế, hoặc bỏ trạng thái hold mới.
+**"Restoring an old backup does not affect recent deletions."**  
+It can resurrect deleted/restricted data or drop newer hold states.
 
-**“Vendor trả 200 nghĩa là chắc chắn đã áp hold.”**  
-Không. Đó có thể chỉ là acknowledgement hoặc trạng thái job bất đồng bộ.
+**"Vendor returning 200 proves the hold is definitely applied."**  
+False. It may only be an acknowledgement or async job acceptance.
 
-**“Đóng ticket matter nghĩa là hold tự hết hiệu lực.”**  
-Không nhất thiết. Phải theo điều kiện và thẩm quyền release; đồng thời không giữ treo thiếu review.
+**"Closing the matter ticket automatically ends the hold."**  
+Not necessarily. Follow release authority and criteria, while avoiding orphaned holds lacking review.
 
-**“Tranh chấp liên quan một học viên thì có thể hold toàn lớp.”**  
-Không tự đúng. Cần chứng minh tính liên quan và cần thiết.
+**"A dispute involving one learner justifies holding the whole class."**  
+Not automatically valid. Relevance and necessity must be demonstrated.
 
-**“Lưu các bản evidence vô hạn sẽ giúp mọi cuộc điều tra sau này.”**  
-Không. Evidence copy cũng cần mục đích, quyền và disposition.
+**"Keeping evidence copies indefinitely helps every future investigation."**  
+False. Evidence copies also require defined purpose, access controls, and disposition.
 
-**“Có legal hold là được gửi bản chứng cứ tới mọi nơi.”**  
-Không. Chia sẻ/chuyển dữ liệu cần điều kiện, người nhận, mục đích và quyền phù hợp.
+**"Having a legal hold allows shipping evidence anywhere."**  
+False. Sharing/transfers require valid conditions, authorized recipients, purpose, and permissions.
 
-**“Nếu không còn hold nào, bắt buộc xóa tất cả ngay.”**  
-Không có quy tắc chung: vẫn phải xét retention duty, rights decision và ngoại lệ hợp lệ khác.
+**"Once no holds remain, everything must be deleted immediately."**  
+No blanket rule: independent retention duties, rights decisions, and valid exceptions still require evaluation.
 
-**“Tất cả điều kiện nêu trong một luật bảo vệ dữ liệu đều áp dụng toàn cầu.”**  
-Không. Phải xác định luật, hợp đồng, chủ thể, hoạt động và thời điểm có hiệu lực.
+**"Every condition in one data protection law applies globally."**  
+False. Determine applicable laws, contracts, subjects, activities, and effective dates.
 
-**“Kết quả staging PASS chứng minh production đã tuân thủ.”**  
-Không khi cấu hình lifecycle, quyền SQL, vendor hoặc DR ở production khác sandbox.
+**"Staging PASS proves production compliance."**  
+False when production lifecycle configs, SQL privileges, vendors, or DR setups differ from sandbox.
 
-## 24. Bài tập thực hành: xây deletion workflow tôn trọng hold
+## 24. Practical Exercise: Building a Hold-Respecting Deletion Workflow
 
-Một LMS giả định có hai tenant: Trường A và Trường B.
+A synthetic LMS has two tenants: School A and School B.
 
-1. Learner A tại Trường A gửi yêu cầu xóa account.
-2. A đang tranh chấp một bài thi đã bị chỉnh điểm hai lần.
-3. Người có thẩm quyền đã ra quyết định H1 chỉ bảo toàn bài thi A-X, rubric và audit chỉnh điểm thuộc thời kỳ liên quan.
-4. Một matter M2 khác cũng có hold H2 lên bản A-X-v3.
-5. Learner A còn lịch sử marketing, hai bài học khác, support tickets không liên quan.
-6. Job xóa hằng đêm có danh sách records due được tính từ hôm trước.
-7. Object store có lifecycle expiry, còn PDF A-X-v2 và v3.
-8. Một SQL administrator có quyền DELETE trực tiếp.
-9. Queue chứa event xóa cũ; DLQ có thể replay tự động.
-10. Warehouse giữ bản điểm và log phân tích học viên.
-11. OCR vendor có bản PDF và OCR text, mới trả ACK cho một thông báo bảo toàn.
-12. Support SaaS giữ ticket tranh chấp cùng screenshot chứa điểm của người khác.
-13. Backup có snapshot trước khi H1 active; một số records khác đã được xóa hợp lệ sau snapshot.
-14. H1 sắp được release, H2 vẫn active.
-15. Một service account cũ còn quyền xuất dữ liệu trong evidence vault.
-16. Người quản lý đề xuất đóng yêu cầu xóa với lý do “legal hold” mà không phân loại dữ liệu.
+1. Learner A at School A submits an account deletion request.
+2. A is disputing an exam whose grade was edited twice.
+3. Competent authority issued decision H1 preserving only exam A-X, its rubric, and grade-adjustment audit entries for the relevant timeframe.
+4. Another matter M2 also places hold H2 on `A-X-v3`.
+5. Learner A also has marketing history, two unrelated courses, and unrelated support tickets.
+6. The nightly deletion job holds a candidate list of due records computed the previous day.
+7. Object storage enforces lifecycle expiry and still holds PDFs `A-X-v2` and `v3`.
+8. A SQL administrator holds direct `DELETE` privileges.
+9. Queues hold stale delete events; DLQs can replay automatically.
+10. The warehouse holds grade records and learner analytics logs.
+11. The OCR vendor holds PDFs and OCR text and has only returned ACK for a preservation notice.
+12. Support SaaS stores the dispute ticket with a screenshot containing other learners' grades.
+13. Backups contain a snapshot predating H1; several other records were validly deleted after that snapshot.
+14. H1 is about to be released while H2 stays active.
+15. A legacy service account still holds export access in the evidence vault.
+16. A manager proposes closing the erasure request citing "legal hold" without classifying datasets.
 
-### Câu hỏi
+### Questions
 
-1. Xác định **phạm vi H1** ở mức record/version/time và những hệ thống/custodian cần xét.
-2. Nêu **năm loại dữ liệu không tự thuộc H1**, dù cùng account A.
-3. Phân biệt **approval, applied, effective verified** trong bản ghi H1.
-4. Tạo mô hình **nhiều hold** và nêu vì sao release H1 không xóa được A-X-v3 khi H2 active.
-5. Viết ma trận **từng tập dữ liệu trong DSAR** với xóa, giữ có căn cứ, review và pending.
-6. Thiết kế final delete gate ở API/DB, bao gồm current version và cách giảm time-of-check/time-of-use race.
-7. Giải thích vì sao chỉ chặn UI Delete Account không đủ.
-8. Thiết kế control cho **object lifecycle, SQL admin path, event queue và DLQ**.
-9. Đề xuất cách xử lý **PDF có thông tin người khác** khi cần bảo toàn bản gốc nhưng không mở rộng quyền xem.
-10. Giải thích cách quản trị **warehouse, search, log và cache** mà không giữ tất cả dữ liệu vĩnh viễn.
-11. Nêu **bốn negative tests** chống xóa record trong hold, stale event, cross-tenant scope và unauthorized release.
-12. Nêu **ba positive tests** xác nhận bản ngoài hold được xóa, reviewer hợp lệ xem đúng bản và H2 vẫn bảo vệ record sau release H1.
-13. Đề xuất một **DR restore test** bảo đảm reapply current H1/H2 và không hồi sinh dữ liệu đã xóa hợp lệ.
-14. Với vendor OCR chỉ ACK, ghi trạng thái tổng nào và bằng chứng gì còn thiếu?
-15. Viết runbook **release H1 → re-evaluate disposition → verify** có owner.
-16. Nêu **hai KRI, ba KCI** với mẫu số và giới hạn thu thập bằng chứng.
-17. Soạn một decision record ngắn với **scope, policy version, tested paths, unknown, corrective actions, residual risk và người phê duyệt**.
-18. Giải thích vì sao kết quả “không mất A-X” và “xóa mọi dữ liệu không liên quan khi đủ điều kiện” phải được kiểm tra cùng nhau.
+1. Define **H1's scope** at the record/version/time level and identify relevant systems/custodians.
+2. List **five data types not automatically covered by H1**, despite sharing account A.
+3. Distinguish **approval, applied, and effective verified** inside H1's record.
+4. Model **multiple holds** and explain why releasing H1 cannot delete `A-X-v3` while H2 stays active.
+5. Draft a **per-dataset DSAR matrix** categorizing delete, retain-with-basis, review, and pending.
+6. Design a final delete gate across API/DB, including current versions and mitigating time-of-check/time-of-use races.
+7. Explain why blocking the UI Delete Account button alone is insufficient.
+8. Design controls for **object lifecycle, SQL admin paths, event queues, and DLQs**.
+9. Propose how to handle **PDFs containing third-party data** when preserving originals without broadening read access.
+10. Explain how to govern **warehouse, search, logs, and caches** without retaining everything permanently.
+11. List **four negative tests** blocking held-record deletion, stale events, cross-tenant leakage, and unauthorized release.
+12. List **three positive tests** verifying out-of-scope data deletes, valid reviewers access exact copies, and H2 continues protecting records post-H1 release.
+13. Propose a **DR restore test** ensuring current H1/H2 reapplication and preventing resurrection of validly deleted data.
+14. For an OCR vendor returning only ACK, what overall state should be recorded and what evidence is still missing?
+15. Write a runbook for **release H1 → re-evaluate disposition → verify** with clear ownership.
+16. Define **two KRIs and three KCIs** including denominators and evidence-collection limits.
+17. Draft a brief decision record covering **scope, policy version, tested paths, unknowns, corrective actions, residual risk, and approvers**.
+18. Explain why "never losing A-X" and "deleting unrelated eligible data" must be tested together.
 
 <details>
-<summary>Gợi ý đối chiếu</summary>
+<summary>Reference Guide</summary>
 
-- H1 có thể bao gồm bài A-X đúng phiên bản, rubric và audit chỉnh điểm liên quan; không tự mở rộng toàn lớp, mọi bài của A hay cookie marketing.
-- H1/H2 độc lập: release H1 không làm record đủ điều kiện xóa nếu H2 vẫn áp dụng.
-- DSAR cần phân loại theo category và căn cứ; phản hồi trung thực, không nói “xóa tất cả” khi còn bản có căn cứ giữ.
-- Eligibility hôm trước không đủ; final gate phải kiểm trạng thái hiện hành và bảo đảm tính nhất quán với destructive commit.
-- Object lifecycle/SQL/queue có thể bypass API; cần resource-level control, quyền và test riêng.
-- OCR vendor ACK chưa chứng minh bản được giữ; phải có owner và method xác minh theo hợp đồng/điều kiện.
-- Backup restore cần reconcile active holds và deletion/rights decisions phát sinh sau snapshot trước khi phục vụ lại.
-- Không nên coi mọi search index và cache là bản chứng cứ cần giữ nếu không có necessity.
-- KRI có thể là destructive delete trái hold hoặc orphan holds; KCI có thể là positive deletion coverage, negative hold guard coverage và post-release reassessment.
-- Mọi kết luận phải có phạm vi và giới hạn; không tự áp một thời hạn pháp lý hay nghĩa vụ xóa backup phổ quát.
+- H1 may cover exact exam versions of A-X, rubrics, and related grade-change audit trails; it does not auto-expand to the entire class, all of A's assignments, or marketing cookies.
+- H1/H2 are independent: releasing H1 does not make a record eligible for deletion while H2 still applies.
+- DSARs must be classified per category and basis; communicate truthfully and never say "deleted everything" when held or retained records remain.
+- Yesterday's eligibility is insufficient; the final gate must inspect current state and ensure consistency with destructive commit.
+- Object lifecycles/SQL/queues can bypass APIs; dedicated resource-level controls, privileges, and tests are required.
+- OCR vendor ACK does not prove retention; assign an owner and contract/condition-appropriate verification method.
+- Backup restores must reconcile active holds and post-snapshot deletion/rights decisions before serving again.
+- Do not treat every search index and cache as evidence requiring preservation absent genuine necessity.
+- KRIs can track destructive deletes violating holds or orphan holds; KCIs can track positive deletion coverage, negative hold guard coverage, and post-release reassessment.
+- Every conclusion requires explicit scope and caveats; never invent universal statutory deadlines or backup-erasure duties.
 
 </details>
 
-## 25. Checklist xử lý dữ liệu đang có legal hold
+## 25. Checklist for Handling Data Under Legal Hold
 
-### A. Trước khi áp hold
+### A. Before Applying a Hold
 
-- [ ] Yêu cầu bảo toàn có nguồn, thẩm quyền và căn cứ được thẩm định; không dùng tên matter để thay approval.
-- [ ] Đã xác định đúng mục đích, data subjects/custodians, tenant, bản ghi, version và thời kỳ.
-- [ ] Người có dữ liệu khác trong tệp/case đã được xét khi liên quan.
-- [ ] Có data map nguồn/bản sao/dẫn xuất và bên nhận trong scope.
-- [ ] Có người chịu trách nhiệm triển khai, đối soát, review, release.
-- [ ] Đã ghi nơi scope còn mơ hồ hoặc nơi hệ thống không hỗ trợ hold đủ chi tiết.
-- [ ] Không tự biến một yêu cầu bảo toàn khẩn cấp đang đánh giá thành legal hold vô hạn.
+- [ ] Preservation request has validated source, authority, and grounds; never substitute a matter name for approval.
+- [ ] Purpose, data subjects/custodians, tenants, records, versions, and timeframes are accurately identified.
+- [ ] Third parties whose data appears in files/cases are accounted for where relevant.
+- [ ] Data map covers in-scope sources, copies, derivatives, and recipients.
+- [ ] Owners assigned for implementation, reconciliation, review, and release.
+- [ ] Ambiguous scope areas or systems lacking granular hold support are documented.
+- [ ] Urgent preservation triage is not silently turned into an indefinite legal hold.
 
-### B. Trong thời gian hold
+### B. During the Hold
 
-- [ ] Deletion job kiểm tra current applicable holds ở điểm destructive commit.
-- [ ] UI, API, SQL và object lifecycle có controls phù hợp, không có đường bypass dễ bị bỏ quên.
-- [ ] Chống race condition, stale policy cache, duplicate, out-of-order và replay.
-- [ ] Nhiều hold trên cùng record được lưu có version và authority độc lập.
-- [ ] Bản chứng cứ/phiên bản cần giữ được bảo toàn và có integrity/chain of custody phù hợp.
-- [ ] Dữ liệu không thuộc hold vẫn được xem xét xóa theo retention và quyền.
-- [ ] Không dùng bản hold cho analytics/AI/marketing chỉ vì dữ liệu còn tồn tại.
-- [ ] Quyền xem, xuất, chuyển cho counsel/vendor đúng purpose, case và thẩm quyền.
-- [ ] Không ghi full chứng cứ vào log chung để làm evidence.
-- [ ] Hệ thống vendor, backup và data derivations liên quan có trạng thái riêng.
+- [ ] Deletion jobs verify current applicable holds at destructive commit.
+- [ ] UI, API, SQL, and object lifecycles enforce appropriate controls without overlooked bypass paths.
+- [ ] Mitigations in place for races, stale policy caches, duplicates, out-of-order events, and replays.
+- [ ] Overlapping holds on the same record track independent versions and authority.
+- [ ] Preserved evidence copies/versions maintain appropriate integrity and chain of custody.
+- [ ] Non-held data continues to be evaluated for deletion per retention and rights.
+- [ ] Held data is not used for analytics/AI/marketing solely because it still exists.
+- [ ] Access, exports, and transfers to counsel/vendors align with purpose, case, and authority.
+- [ ] Full evidence payloads are not dumped into general logs as makeshift evidence stores.
+- [ ] Relevant vendors, backups, and data derivatives maintain separate tracking states.
 
-### C. Với yêu cầu quyền của cá nhân
+### C. For Individual Rights Requests
 
-- [ ] Xác minh yêu cầu và đánh giá quyền/điều kiện theo quy tắc áp dụng.
-- [ ] Phân loại theo từng dataset: delete, hold, other retention, restrict, pending.
-- [ ] Không bác toàn bộ DSAR chỉ vì một record đang hold.
-- [ ] Khi sửa dữ liệu, không phá phiên bản cần bảo toàn; không dùng bản cũ ngoài mục đích.
-- [ ] Khi rút lựa chọn, những xử lý phụ thuộc lựa chọn được đánh giá độc lập.
-- [ ] Phản hồi không tuyên bố xóa hoàn toàn nếu chưa đủ bằng chứng hoặc có dữ liệu giữ hợp lệ.
-- [ ] Không tiết lộ chi tiết matter/authority vượt những thông tin được phép công bố.
+- [ ] Requests are verified and assessed under applicable rules.
+- [ ] Classified per dataset: delete, hold, other retention, restrict, pending.
+- [ ] Never reject an entire DSAR solely because one record is under hold.
+- [ ] Rectification edits do not destroy preserved versions or misuse old versions outside purpose.
+- [ ] Consent/choice withdrawals evaluate consent-dependent processing independently.
+- [ ] Responses never claim complete erasure without verified evidence or while validly retained data exists.
+- [ ] Do not disclose matter/authority details beyond authorized limits.
 
-### D. Xử lý bản sao và nhà cung cấp
+### D. Handling Copies and Vendors
 
-- [ ] Object versions, exports, search, warehouse, OCR/AI, ticket và log đã được kiểm kê khi liên quan.
-- [ ] Cache, queue, DLQ, retry được phân tích theo vị trí và khả năng replay.
-- [ ] Backup/DR có cách reapply current holds và current deletion decisions trước reactivation.
-- [ ] Chỉ dẫn tới vendor nêu scope, action, trách nhiệm và cơ chế bằng chứng phù hợp.
-- [ ] ACK hoặc job success không tự bị đánh dấu verification completed.
-- [ ] Copy/chứng cứ chuyển cho bên ngoài có dữ liệu tối thiểu và vòng đời/quyền riêng.
-- [ ] Phần không thể xác minh hoặc bản đã tải có owner và giới hạn rõ ràng.
+- [ ] Object versions, exports, search, warehouse, OCR/AI, tickets, and logs inventoried where relevant.
+- [ ] Caches, queues, DLQs, and retries analyzed by location and replay behavior.
+- [ ] Backup/DR supports reapplying current holds and deletion decisions prior to reactivation.
+- [ ] Vendor instructions specify scope, actions, responsibilities, and verification mechanisms.
+- [ ] ACKs or job successes are never auto-marked as verification completed.
+- [ ] Externally shared evidence copies use minimal data with dedicated lifecycles and permissions.
+- [ ] Unverifiable portions or downloaded copies carry named owners and clear limits.
 
-### E. Khi hold thay đổi hoặc release
+### E. When Holds Change or Release
 
-- [ ] Review/release có trigger và người quyết định được ủy quyền.
-- [ ] Không áp event cũ để tái tạo hold hoặc release sai current version.
-- [ ] Gỡ đúng hold và đúng scope; hold chồng và retention duty khác không bị bỏ qua.
-- [ ] Mỗi record được re-evaluate về deletion eligibility và quyền.
-- [ ] Data đủ điều kiện xóa đi qua final gate và kiểm tra kết quả từng nguồn.
-- [ ] Bản còn giữ theo căn cứ khác có purpose, quyền và mốc review riêng.
-- [ ] Evidence vault, các bản export và audit của hold cũng có disposition phù hợp.
-- [ ] Khi phát hiện mismatch, mở finding, có owner và hành động khắc phục/phòng ngừa.
+- [ ] Review/release requires defined triggers and authorized decision-makers.
+- [ ] Stale events cannot reinstate holds or wrongly release current versions.
+- [ ] Removes exact hold and scope; overlapping holds and other retention duties remain intact.
+- [ ] Every record is re-evaluated for deletion eligibility and rights.
+- [ ] Eligible data routes through the final gate with per-source verification.
+- [ ] Copies retained on other grounds maintain separate purpose, access, and review schedule.
+- [ ] Evidence vaults, exports, and hold audits also follow proper disposition schedules.
+- [ ] Mismatches open tracked findings with owners and CAPA.
 
-### F. Kiểm thử, giám sát và quyết định
+### F. Testing, Monitoring, and Governance Decisions
 
-- [ ] Fixture dùng dữ liệu giả tồn tại ở nguồn; có baseline cho xóa hợp lệ.
-- [ ] Có negative tests cho hold scope, actor, tenant và destructive actions.
-- [ ] Có positive tests xác nhận bản không thuộc hold vẫn xóa được.
-- [ ] Có test race, stale event, release overlap, vendor ACK và restore.
-- [ ] Kết quả ghi môi trường, phiên bản, đường kiểm, dữ liệu trong scope, giới hạn.
-- [ ] KRI/KCI/KPI có mẫu số, nguồn, ngưỡng và owner, không chỉ tỷ lệ ticket closed.
-- [ ] Quyết định GO/NO-GO/REVIEW REQUIRED nêu rõ phần đã chứng minh và phần chưa biết.
-- [ ] Không tuyên bố “đã giữ mọi bản” hoặc “đã xóa mọi bản” ngoài bằng chứng có phạm vi.
+- [ ] Fixtures use synthetic data residing in real sources with an operational deletion baseline.
+- [ ] Negative tests cover hold scope, actors, tenants, and destructive operations.
+- [ ] Positive tests verify non-held data still deletes cleanly.
+- [ ] Tests cover races, stale events, release overlaps, vendor ACKs, and restores.
+- [ ] Results log environment, versions, tested paths, in-scope data, and observation limits.
+- [ ] KRIs/KCIs/KPIs define denominators, sources, thresholds, and owners rather than mere ticket-closure rates.
+- [ ] `GO/NO-GO/REVIEW REQUIRED` decisions state what is proven and what remains unknown.
+- [ ] Never claim "preserved every copy" or "deleted every copy" beyond scoped evidence.
 
-## 26. Thuật ngữ cần nhớ
+## 26. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa ngắn |
+| Term | Brief Meaning |
 | --- | --- |
-| **Legal hold / preservation hold** | Biện pháp bảo toàn dữ liệu theo căn cứ, thẩm quyền và phạm vi |
-| **Deletion exception** | Trường hợp có căn cứ không xóa một tập dữ liệu theo điều kiện áp dụng |
-| **Retention schedule** | Quy tắc thời gian/điều kiện lưu dữ liệu được thẩm định |
-| **Destructive action** | Thao tác phá hủy nội dung/version như hard delete hoặc overwrite |
-| **Soft delete** | Ẩn hoặc gắn trạng thái, dữ liệu có thể vẫn còn |
-| **Hard delete** | Loại bỏ dữ liệu khỏi một nguồn theo phương thức xác định |
-| **Disposal / sanitization** | Xử lý/hủy dữ liệu hoặc phương tiện theo kỹ thuật phù hợp |
-| **Cryptographic erasure** | Xử lý khả năng giải mã bằng quản trị khóa với điều kiện cụ thể |
-| **WORM/Object Lock** | Cơ chế lưu bất biến/hạn chế sửa xóa theo cấu hình |
-| **Matter** | Vụ việc/nghĩa vụ làm cơ sở xác định dữ liệu cần bảo toàn |
-| **Authority reference** | Tham chiếu quyết định có thẩm quyền, không thay bản thân căn cứ |
-| **Custodian** | Người/đơn vị đang quản lý nguồn dữ liệu hoặc chứng cứ |
-| **Scope** | Các bản ghi, phiên bản, thời kỳ, subject/tenant và hoạt động xác định |
-| **Multiple holds** | Một record nằm trong nhiều phạm vi bảo toàn độc lập |
-| **Active applicable hold** | Hold có hiệu lực và thực sự match bản dữ liệu được xét |
-| **Final deletion gate** | Kiểm điều kiện hiện hành trước thao tác phá hủy |
-| **TOCTOU / race** | Sai lệch giữa thời điểm kiểm và thời điểm thực thi |
-| **Fencing/version token** | Cơ chế ngăn tác vụ với state/phiên bản cũ ghi đè quyết định mới |
-| **Idempotency** | Xử lý lặp không tạo tác dụng ngoài dự kiến |
-| **Stale event** | Thông điệp/decision cũ đến muộn |
-| **DLQ** | Dead Letter Queue, nơi lưu event xử lý lỗi có thể được replay |
-| **Data lineage** | Nguồn, bản sao, dẫn xuất và đường chuyển dữ liệu |
-| **Evidence integrity** | Khả năng kiểm tra bản chứng cứ không bị thay đổi ngoài kiểm soát |
-| **Chain of custody** | Hồ sơ quá trình thu thập, lưu, truy cập, chuyển giao và disposition |
-| **DSAR** | Yêu cầu thực hiện quyền của chủ thể dữ liệu theo luật áp dụng |
-| **Restriction of processing** | Giới hạn cách sử dụng dữ liệu trong điều kiện được thẩm định |
-| **Disposition** | Quyết định giữ, xóa, hạn chế hoặc xử lý tiếp theo căn cứ hiện hành |
-| **Release** | Gỡ một ràng buộc hold có thẩm quyền; không tự là lệnh xóa |
-| **Data resurrection** | Dữ liệu đã xóa/hạn chế sống lại từ backup, cache, replay hoặc bản cũ |
-| **Reconciliation** | Đối soát chính sách, trạng thái tại nguồn và kết quả thực tế |
-| **Vendor acknowledgement** | Bên nhận xác nhận yêu cầu, chưa chứng minh đã áp dụng |
-| **Verified in scope** | Kết quả có bằng chứng trong phạm vi kiểm tra đã mô tả |
-| **KRI/KCI/KPI** | Chỉ số rủi ro / hiệu lực kiểm soát / hiệu quả vận hành |
-| **Residual risk** | Rủi ro còn lại sau các biện pháp được xác minh |
+| **Legal hold / preservation hold** | Data preservation measure backed by valid grounds, authority, and scope |
+| **Deletion exception** | Valid grounds under applicable conditions not to delete a dataset |
+| **Retention schedule** | Validated rules governing storage duration and conditions |
+| **Destructive action** | Action destroying content/versions, such as hard delete or overwrite |
+| **Soft delete** | Hiding or changing state while underlying data may remain |
+| **Hard delete** | Removing data from a source store via a defined method |
+| **Disposal / sanitization** | Processing/destroying data or media via appropriate technical methods |
+| **Cryptographic erasure** | Rendering data unreadable via key lifecycle management under specific conditions |
+| **WORM/Object Lock** | Immutable/write-once storage controls preventing edits/deletions per configuration |
+| **Matter** | Case or obligation forming the basis to determine preserved data |
+| **Authority reference** | Reference to an authorized decision, not a substitute for the grounds themselves |
+| **Custodian** | Person/unit managing a data source or evidence copy |
+| **Scope** | Specific records, versions, timeframes, subjects/tenants, and operations |
+| **Multiple holds** | Single record bound by multiple independent preservation scopes |
+| **Active applicable hold** | Valid active hold that genuinely matches the evaluated record |
+| **Final deletion gate** | Check of current conditions immediately before destructive execution |
+| **TOCTOU / race** | Discrepancy between time of check and time of execution |
+| **Fencing/version token** | Mechanism stopping stale-state/old-version tasks from overriding newer decisions |
+| **Idempotency** | Repeated processing produces no unintended side effects |
+| **Stale event** | Old message/decision arriving late |
+| **DLQ** | Dead Letter Queue storing failed events that may be replayed |
+| **Data lineage** | Origin, replicas, derivatives, and movement paths of data |
+| **Evidence integrity** | Ability to verify evidence has not suffered uncontrolled alteration |
+| **Chain of custody** | Record of collection, storage, access, transfer, and disposition |
+| **DSAR** | Data Subject Access/Rights Request under applicable law |
+| **Restriction of processing** | Limiting how data is used under validated conditions |
+| **Disposition** | Decision to retain, delete, restrict, or process further on current grounds |
+| **Release** | Authorized lifting of a hold constraint; not automatically a delete command |
+| **Data resurrection** | Deleted/restricted data reappearing from backups, caches, replays, or old copies |
+| **Reconciliation** | Cross-checking policy, source state, and actual outcomes |
+| **Vendor acknowledgement** | Recipient confirms receipt of instruction; does not prove enforcement |
+| **Verified in scope** | Outcome backed by evidence within the documented test scope |
+| **KRI/KCI/KPI** | Key Risk Indicator / Key Control Indicator / Key Performance Indicator |
+| **Residual risk** | Remaining risk after verified controls |
 
-**Ghi nhớ:** Xử lý dữ liệu đang bị legal hold không có nghĩa **dừng mọi hoạt động xóa**. Quy trình cần **ngăn xóa hoặc sửa phá hủy đúng dữ liệu phải bảo toàn**, đồng thời **tiếp tục xóa dữ liệu không liên quan khi đủ điều kiện, hạn chế việc dùng bản đang giữ và không kéo dài hold ngoài căn cứ**. Mọi thay đổi về hold phải có thẩm quyền, phiên bản, kiểm tra tại điểm commit, đối soát bản sao/vendor và đánh giá lại disposition sau release.
+**Remember:** Handling data under legal hold does **not mean halting all deletion**. Workflows must **block destructive deletion or modification of the exact data requiring preservation**, while **continuing to delete unrelated eligible data, restricting use of preserved copies, and never extending holds beyond valid grounds**. Every hold change requires authority, versioning, commit-time gating, replica/vendor reconciliation, and post-release disposition reassessment.
 
-### Tài liệu tham khảo định hướng
+### Reference Resources
 
-- [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj) — khi được áp dụng, tham khảo nguyên tắc giới hạn lưu trữ (Điều 5), quyền xóa và các ngoại lệ (Điều 17) và hạn chế xử lý (Điều 18).
-- [European Data Protection Board](https://www.edpb.europa.eu/) — hướng dẫn theo khung GDPR và quyền của chủ thể dữ liệu trong phạm vi liên quan.
-- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — quản trị rủi ro quyền riêng tư, xử lý vòng đời và trách nhiệm giải trình.
-- [NIST SP 800-53 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final) — các nhóm kiểm soát quản lý quyền, lưu và bảo vệ dữ liệu.
-- [NIST SP 800-88 — Guidelines for Media Sanitization](https://csrc.nist.gov/pubs/sp/800/88/r2/final) — tham khảo việc vệ sinh/hủy phương tiện và quản lý kết quả xử lý; cần đối chiếu phiên bản/khả năng áp dụng của hệ thống.
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — quyền theo tài nguyên, hành động và ngữ cảnh.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — giảm dữ liệu nhạy cảm trong log và bảo vệ bằng chứng.
+- [GDPR — Regulation (EU) 2016/679](https://eur-lex.europa.eu/eli/reg/2016/679/oj) — where applicable, see storage limitation (Article 5), right to erasure and exceptions (Article 17), and restriction of processing (Article 18).
+- [European Data Protection Board](https://www.edpb.europa.eu/) — guidance under the GDPR framework and data subject rights within relevant scope.
+- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — privacy risk governance, lifecycle processing, and accountability.
+- [NIST SP 800-53 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final) — control families for access management, retention, and data protection.
+- [NIST SP 800-88 — Guidelines for Media Sanitization](https://csrc.nist.gov/pubs/sp/800/88/r2/final) — reference for media sanitization and outcome management; validate version and applicability to your systems.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — authorization by resource, action, and context.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — minimizing sensitive data in logs and protecting evidence.
 
-> **Lưu ý áp dụng:** Đây là tài liệu đào tạo về quyền riêng tư, quy trình xóa/hủy và kiến trúc bảo toàn chứng cứ, **không phải tư vấn pháp lý, quyết định legal hold có hiệu lực hoặc kết luận một hệ thống thật đã giữ/xóa đúng**. Căn cứ phát sinh nghĩa vụ bảo toàn, quyền xóa, các ngoại lệ, thời điểm hiệu lực, phương pháp hủy, việc xử lý backup, chuyển dữ liệu, thời hạn và quyền của từng bên phụ thuộc **luật, hợp đồng, lệnh hợp lệ, loại dữ liệu và sự kiện thực tế tại thời điểm áp dụng**. Một cờ hold, YAML policy, API response hay test PASS trong sandbox **không chứng minh mọi dữ liệu phải bảo toàn đã an toàn hoặc mọi bản ngoài hold đã được xóa hoàn toàn**.
+> **Application Note:** This is training material on privacy, deletion/disposal workflows, and evidence preservation architecture—**not legal advice, an operative legal hold decision, or confirmation that any production system retains or deletes properly**. Grounds creating preservation duties, erasure rights, exceptions, effective timestamps, disposal methods, backup handling, data transfers, deadlines, and party rights depend on **applicable laws, contracts, valid orders, data types, and actual facts at the time of application**. A hold flag, YAML policy, API response, or sandbox PASS test **does not prove all data requiring preservation is safe or that all non-held copies have been completely deleted**.

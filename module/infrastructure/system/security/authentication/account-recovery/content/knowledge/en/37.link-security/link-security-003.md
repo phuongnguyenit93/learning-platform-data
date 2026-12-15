@@ -1,50 +1,50 @@
-# Link leakage in history: Rò rỉ liên kết khôi phục qua lịch sử trình duyệt
+# Link leakage in history: Leaking recovery links through browser history
 
-Một liên kết khôi phục tài khoản thường mang token cho phép tiếp tục một thao tác nhạy cảm. Khi token nằm trong URL, dấu vết điều hướng có thể trở thành nơi lưu giữ bí mật. Người khác nhìn thấy lịch sử trên máy dùng chung hoặc lấy được dữ liệu trình duyệt có thể tìm thấy liên kết đó trước khi token hết hiệu lực.
+An account recovery link often carries a token that allows continuing a sensitive operation. When the token is in the URL, navigation traces can become a storage place for the secret. Others viewing history on a shared machine or obtaining browser data can find that link before the token expires.
 
-Bài học này giải thích rủi ro từ lịch sử trình duyệt trong luồng khôi phục mật khẩu, MFA, passkey và thiết bị xác thực. Mục tiêu thiết kế là giảm thời gian token hiện diện trong URL, tránh tạo thêm bản sao và bảo đảm một liên kết đã sử dụng không còn cấp quyền.
+This lesson explains the risks from browser history in password, MFA, passkey, and authenticator device recovery flows. The design goal is to reduce how long a token is present in the URL, avoid creating extra copies, and ensure a used link no longer grants privilege.
 
-## 1. Vì sao một dòng lịch sử có thể trở thành thông tin xác thực?
+## 1. Why can a history entry become a credential?
 
-Xét URL minh họa:
+Consider an illustrative URL:
 
 ~~~text
 https://accounts.example.com/recovery/start?token=TOKEN_MINH_HOA
 ~~~
 
-Nếu máy chủ chỉ cần token này để chấp nhận bước khôi phục, người giữ URL có một dạng quyền theo cơ chế bearer: quyền đến từ việc sở hữu bí mật, không nhất thiết từ việc biết mật khẩu cũ. Chuỗi trong ví dụ là ký hiệu minh họa, không phải token có thể sử dụng.
+If the server only needs this token to accept the recovery step, whoever holds the URL has a form of bearer privilege: privilege comes from possessing the secret, not necessarily from knowing the old password. The string in the example is an illustrative placeholder, not a usable token.
 
-Một tình huống thường gặp:
+A common scenario:
 
-1. Người dùng mở email khôi phục trên máy tính dùng chung.
-2. Trình duyệt điều hướng tới trang có token trong URL.
-3. Người dùng chưa hoàn tất thao tác, đóng tab rồi rời máy.
-4. Người tiếp theo mở lại tab hoặc tìm trang khôi phục trong lịch sử.
-5. Nếu token còn hiệu lực và chính sách chỉ yêu cầu token, người đó có thể tiếp tục khôi phục.
+1. The user opens the recovery email on a shared computer.
+2. The browser navigates to the page with the token in the URL.
+3. Without completing the operation, the user closes the tab and leaves the machine.
+4. The next person reopens the tab or finds the recovery page in history.
+5. If the token is still valid and policy only requires the token, that person can continue recovery.
 
-Tác động phụ thuộc vào quyền mà token cấp. Link đặt mật khẩu mới, link thay yếu tố MFA và link cho phép đăng ký passkey mới không nên được xem là tương đương. Một đường dẫn bị lộ chỉ dẫn đến chiếm tài khoản khi những điều kiện còn lại của luồng cho phép; tuy vậy, lịch sử trình duyệt không phải nơi thích hợp để lưu bất kỳ bí mật nào trong các luồng này.
+Impact depends on the privilege the token grants. A link to set a new password, a link to replace an MFA factor, and a link allowing new passkey registration should not be treated as equivalent. An exposed link only leads to account takeover when the remaining conditions of the flow allow it; however, browser history is not an appropriate place to store any secret in these flows.
 
-HTTPS bảo vệ đường truyền giữa các đầu cuối hợp lệ. Nó không làm URL biến mất khỏi trình duyệt sau khi người dùng đã mở trang.
+HTTPS protects transit between legitimate endpoints. It does not make the URL disappear from the browser after the user has opened the page.
 
-## 2. Phân biệt các loại dấu vết
+## 2. Distinguish between types of traces
 
-Từ “history” có thể chỉ nhiều bề mặt khác nhau. Cần phân biệt chúng để không chọn nhầm biện pháp xử lý.
+The word "history" can refer to several different surfaces. They must be distinguished so the wrong mitigation is not chosen.
 
-| Bề mặt | Dữ liệu có thể xuất hiện | Điều cần nhớ khi thiết kế |
+| Surface | Data that may appear | What to remember in design |
 | --- | --- | --- |
-| Session history của tab | Các entry phục vụ Back và Forward | Việc thay entry hiện tại không sửa tất cả entry khác |
-| Lịch sử duyệt web của hồ sơ | URL đã truy cập, thời điểm, tiêu đề tùy trình duyệt | Không coi API điều hướng của trang là công cụ xóa toàn bộ lịch sử |
-| Khôi phục tab và phiên làm việc | Trạng thái để mở lại trang sau khi đóng hoặc khởi động lại | Hành vi lưu và phục hồi phụ thuộc trình duyệt, cấu hình |
-| Đồng bộ trình duyệt | Một phần dữ liệu duyệt web được đồng bộ khi tính năng đó hoạt động | Không giả định thay URL sẽ thu hồi mọi bản sao đã đồng bộ |
-| Bookmark, clipboard, ảnh chụp | Bản sao do người dùng hoặc phần mềm tạo ra | Ứng dụng không kiểm soát được toàn bộ vòng đời bản sao |
+| Tab session history | Entries for Back and Forward | Replacing the current entry does not edit all other entries |
+| Profile browsing history | Visited URLs, timestamps, titles depending on browser | Do not treat page navigation APIs as tools to erase all history |
+| Tab and session restore | State to reopen pages after closing or restarting | Saving and restoring behavior depends on browser and configuration |
+| Browser sync | Part of browsing data synced when that feature is active | Do not assume changing the URL retracts all synced copies |
+| Bookmarks, clipboard, screenshots | Copies created by users or software | The application cannot control the full lifecycle of copies |
 
-Bảng này là mô hình rủi ro cần xét, không khẳng định mọi trình duyệt luôn lưu đủ các loại dữ liệu trên.
+This table is a risk model to consider, not a claim that every browser always stores all of the data types above.
 
-Ngoài lịch sử còn có HTTP cache, access log và dữ liệu Referer. Chúng là những kênh lưu hoặc truyền dữ liệu riêng. Xóa query ở thanh địa chỉ không sửa access log đã ghi; đặt chính sách Referer không xóa một entry trong tab.
+Besides history, there are HTTP caches, access logs, and Referer data. They are separate data storage or transmission channels. Clearing the query in the address bar does not edit already-written access logs; setting a Referer policy does not delete a tab entry.
 
-### Query, path và fragment
+### Query, path, and fragment
 
-Các dạng dưới đây đều đặt bí mật vào URL mà người dùng có thể nhìn thấy hoặc sao chép:
+All of the forms below place the secret into a URL that the user can see or copy:
 
 ~~~text
 /recovery/start?token=TOKEN_MINH_HOA
@@ -52,96 +52,96 @@ Các dạng dưới đây đều đặt bí mật vào URL mà người dùng c�
 /recovery/start#token=TOKEN_MINH_HOA
 ~~~
 
-Đưa token từ query sang path không loại bỏ rủi ro lịch sử. Fragment thường được xử lý phía trình duyệt và không đi trong HTTP request target gửi tới máy chủ, nhưng vẫn thuộc URL phía client và có thể bị JavaScript đọc. Vì thế, fragment không tự giải quyết bài toán lưu bí mật trong lịch sử. Xem [MDN: URI fragment](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Fragment).
+Moving the token from query to path does not eliminate history risk. Fragments are typically handled client-side and do not travel in the HTTP request target sent to the server, but they remain part of the client-side URL and can be read by JavaScript. Therefore, fragments do not by themselves solve the problem of secrets stored in history. See [MDN: URI fragment](https://developer.mozilla.org/en-US/docs/Web/URI/Reference/Fragment).
 
-Đánh giá này cũng áp dụng cho URL đã mã hóa hoặc được ký. Một chuỗi khó đọc vẫn là bí mật có thể tái sử dụng nếu bên nhận chỉ cần gửi nguyên chuỗi đó.
+This assessment also applies to encrypted or signed URLs. A hard-to-read string is still a reusable secret if the receiver only needs to submit that exact string.
 
-## 3. Các biện pháp dễ tạo cảm giác an toàn sai
+## 3. Measures that easily create a false sense of security
 
-### Chỉ thêm Cache-Control
+### Only adding Cache-Control
 
 ~~~http
 Cache-Control: no-store
 ~~~
 
-Header này yêu cầu cache không lưu phản hồi. Nó hữu ích cho trang khôi phục nhưng không phải lệnh xóa lịch sử điều hướng. `no-cache` có ý nghĩa khác: phản hồi có thể được lưu nhưng phải xác thực lại trước khi tái sử dụng theo quy tắc cache. Không dùng việc cấu hình cache làm bằng chứng rằng URL không còn trong lịch sử. Xem [MDN: Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control).
+This header instructs caches not to store the response. It is useful for recovery pages, but it is not a command to delete navigation history. `no-cache` has a different meaning: the response may be stored, but must be revalidated before reuse per caching rules. Do not use cache configuration as proof that the URL is no longer in history. See [MDN: Cache-Control](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control).
 
-### Tạo một entry sạch bằng pushState
+### Creating a clean entry with pushState
 
 ~~~javascript
 history.pushState(null, "", "/recovery/continue");
 ~~~
 
-Thao tác thêm entry mới có thể để entry chứa token ở phía trước trong chuỗi Back. Người dùng nhìn thấy URL sạch ở hiện tại chưa có nghĩa entry trước đã được thay thế.
+Adding a new entry can leave the entry containing the token behind it in the Back stack. Seeing a clean URL in the present does not mean the previous entry was replaced.
 
-Theo mô hình History của HTML, `pushState` và `replaceState` có mục đích khác nhau: một bên thêm entry, bên còn lại thay entry hiện tại. Đây là khác biệt quyết định khi xử lý URL chứa token. Xem [WHATWG: History interface](https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-history-interface).
+Under the HTML History model, `pushState` and `replaceState` serve different purposes: one adds an entry, the other replaces the current entry. This is a decisive difference when handling URLs containing tokens. See [WHATWG: History interface](https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-history-interface).
 
-### Chuyển trang rồi coi token đã biến mất
+### Redirecting and assuming the token disappeared
 
-Một redirect có thể đưa người dùng tới địa chỉ sạch. Tuy nhiên, không nên từ đó suy ra mọi dấu vết của URL đầu vào đã được xóa trên mọi trình duyệt hoặc mọi nơi lưu dữ liệu. URL ban đầu đã được sử dụng để điều hướng trước khi máy chủ phản hồi.
+A redirect can take the user to a clean address. However, one should not conclude from that that every trace of the input URL has been removed across every browser or data store. The original URL was already used to navigate before the server responded.
 
-Tương tự, `location.replace()` có thể hữu ích khi cần điều hướng thay thế entry hiện tại, nhưng không phải cơ chế thu hồi token hay xóa dữ liệu bên ngoài entry chịu tác động.
+Similarly, `location.replace()` can be useful when needing a navigation that replaces the current entry, but it is not a token revocation mechanism or a way to delete data outside the affected entry.
 
-### Yêu cầu người dùng dùng chế độ riêng tư
+### Asking users to use private mode
 
-Đây có thể là hướng dẫn sử dụng bổ sung cho thiết bị dùng chung, nhưng hệ thống không nên phụ thuộc vào nó để bảo vệ token. Người dùng có thể mở nhầm hồ sơ, sao chép URL hoặc để phiên khôi phục đang hoạt động trên máy. Mức bảo vệ cốt lõi vẫn phải do ứng dụng và máy chủ thực hiện.
+This can be supplementary usage guidance for shared devices, but the system must not depend on it to protect tokens. Users may open the wrong profile, copy the URL, or leave an active recovery session on the machine. Core protection must still be performed by the application and server.
 
-## 4. Thiết kế luồng tách bí mật khỏi URL sớm
+## 4. Designing a flow that removes secrets from the URL early
 
-Một phương án kiến trúc là dùng trang tiếp nhận tối giản để lấy token khỏi URL, rồi chuyển sang một phiên khôi phục có phạm vi hẹp. Đây là đề xuất thiết kế cho bài học, cần được điều chỉnh theo yêu cầu xác minh của từng hệ thống.
+One architectural approach is to use a minimal intake page to extract the token from the URL and then transition to a narrowly scoped recovery session. This is a design proposal for the lesson and must be adapted to each system's verification requirements.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt
-    participant S as Máy chủ khôi phục
+    participant U as User
+    participant B as Browser
+    participant S as Recovery server
 
-    U->>B: Mở liên kết nhận qua kênh khôi phục
-    B->>S: GET trang tiếp nhận
-    S-->>B: HTML tối giản và chính sách bảo vệ
-    B->>B: Giữ token tạm trong bộ nhớ, thay URL hiện tại
-    U->>B: Chọn tiếp tục
-    B->>S: POST token và bằng chứng chống CSRF
-    S->>S: Kiểm tra token, tiêu thụ nguyên tử, tạo phiên giới hạn
-    S-->>B: Cookie phiên khôi phục và kết quả không chứa token
-    B->>S: Tiếp tục tại đường dẫn sạch
+    U->>B: Open link received via recovery channel
+    B->>S: GET intake page
+    S-->>B: Minimal HTML and protection policies
+    B->>B: Hold token temporarily in memory, replace current URL
+    U->>B: Choose continue
+    B->>S: POST token and CSRF proof
+    S->>S: Verify token, consume atomically, create restricted session
+    S-->>B: Recovery session cookie and token-free result
+    B->>S: Continue at clean path
 ~~~
 
-### Bước 1: Tiếp nhận trên trang tối giản
+### Step 1: Receive on a minimal page
 
-Trang này chỉ có thành phần cần thiết cho khôi phục. Tránh tải analytics, session replay, widget hỗ trợ hoặc script không cần thiết trước khi xử lý URL. Nếu script khác đã đọc URL, việc làm sạch sau đó không thu hồi được bản sao nó đã tạo.
+This page only has components necessary for recovery. Avoid loading analytics, session replay, support widgets, or unnecessary scripts before processing the URL. If another script has already read the URL, cleaning it afterward does not retract the copy it created.
 
-Không đưa token vào tiêu đề trang, thông báo lỗi hoặc thuộc tính DOM để tiện gỡ lỗi. Tránh để router thông thường tự động ghi nhận toàn bộ URL đầu vào trước mã tiếp nhận.
+Do not place the token in the page title, error messages, or DOM attributes for debugging convenience. Avoid letting a general router automatically record the entire incoming URL before the intake code runs.
 
-Việc người dùng mở trang bằng GET không nên tự đặt mật khẩu, xóa MFA hay đăng ký passkey. Trong phương án ở đây, GET cũng chưa tiêu thụ token; bước POST có chủ đích mới trao đổi nó. Điều này giúp tránh việc chỉ truy cập link đã làm hỏng hành trình, nhưng không phải bằng chứng chắc chắn phân biệt con người với mọi loại trình quét link.
+Opening the page via GET should not directly set a password, delete MFA, or register a passkey. In this approach, GET does not consume the token either; an explicit POST step exchanges it. This avoids having link visits alone break the journey, though it is not conclusive proof distinguishing humans from all types of link scanners.
 
-### Bước 2: Thay entry hiện tại
+### Step 2: Replace the current entry
 
-Ứng dụng đọc token, giữ tạm trong bộ nhớ rồi thay URL bằng một đường dẫn cùng origin đã xác định sẵn:
+The application reads the token, holds it temporarily in memory, and replaces the URL with a predefined same-origin path:
 
 ~~~javascript
 history.replaceState(null, "", "/recovery/continue");
 ~~~
 
-Không lưu token vào đối số `state`. Đối số đó cũng là dữ liệu gắn với entry lịch sử.
+Do not store the token in the `state` argument. That argument is also data attached to the history entry.
 
-`replaceState` thay URL và state của entry hiện tại, không tải tài liệu mới. URL thay thế phải cùng origin. Vì vậy, sau lệnh trên trình duyệt vẫn đang hiển thị tài liệu tiếp nhận; máy chủ cũng cần xử lý được `/recovery/continue` khi người dùng thực sự tải lại địa chỉ ấy. Xem [MDN: History.replaceState](https://developer.mozilla.org/en-US/docs/Web/API/History/replaceState).
+`replaceState` replaces the URL and state of the current entry without loading a new document. The replacement URL must be same-origin. Therefore, after that call the browser is still displaying the intake document; the server also needs to handle `/recovery/continue` if the user actually reloads that address. See [MDN: History.replaceState](https://developer.mozilla.org/en-US/docs/Web/API/History/replaceState).
 
-### Bước 3: Đổi token lấy phiên khôi phục giới hạn
+### Step 3: Exchange the token for a restricted recovery session
 
-Máy chủ nhận token qua POST body, xác thực và quyết định có tạo phiên hay không. Đừng đưa token trở lại query của endpoint tiếp theo, response JSON hoặc header Location.
+The server receives the token via a POST body, validates it, and decides whether to create a session. Do not put the token back into the query of the next endpoint, JSON responses, or the `Location` header.
 
-Phiên mới chỉ phục vụ mục đích được cho phép, chẳng hạn tiếp tục đặt lại mật khẩu. Nó không phải phiên đăng nhập toàn quyền. Với khôi phục MFA hoặc đăng ký passkey thay thế, chính sách có thể yêu cầu thêm bằng chứng độc lập trước khi cho phép thay đổi yếu tố xác thực.
+The new session only serves the permitted purpose, such as continuing password reset. It is not a full-privilege login session. For MFA recovery or registering a replacement passkey, policy may require additional independent evidence before permitting authentication factor changes.
 
-Chuyển token vào POST body giúp tách nó khỏi URL điều hướng, nhưng body vẫn có thể bị ghi bởi công cụ quan sát nếu cấu hình sai. Đây là thay đổi vị trí truyền dữ liệu, không phải quyền ghi lại bí mật trong log.
+Moving the token into a POST body separates it from navigation URLs, but the body can still be logged by observability tools if misconfigured. This changes the data transmission location, not a license to log the secret.
 
-### Bước 4: Kết thúc quyền khôi phục
+### Step 4: Terminate recovery privilege
 
-Khi thao tác thành công, phiên khôi phục phải hết quyền sử dụng. Link đã trao đổi cũng không được tạo thêm phiên mới. Nếu chỉ xóa URL mà máy chủ vẫn chấp nhận token cũ, người giữ bản sao vẫn có thể cạnh tranh với người dùng.
+When the operation succeeds, the recovery session must lose its usage privilege. The exchanged link must also not create any new sessions. If only the URL is cleared while the server still accepts the old token, anyone holding a copy can still race against the user.
 
-## 5. Ví dụ tiếp nhận token phía trình duyệt
+## 5. Browser-side token intake example
 
-Đoạn dưới minh họa phần xử lý URL và POST trao đổi token. Nó giả định HTML có các phần tử `continue-recovery`, `recovery-message` và meta `csrf-token` do máy chủ phát hành.
+The snippet below illustrates URL handling and token exchange POST. It assumes the HTML has elements `continue-recovery`, `recovery-message`, and a server-issued `csrf-token` meta tag.
 
 ~~~javascript
 (() => {
@@ -160,17 +160,17 @@ Khi thao tác thành công, phiên khôi phục phải hết quyền sử dụng
         ? candidates[0]
         : null;
 
-    // Không chép token vào history.state; bỏ cả query và fragment.
+    // Do not copy token into history.state; remove both query and fragment.
     window.history.replaceState(null, "", "/recovery/continue");
   } catch {
     recoveryToken = null;
-    message.textContent = "Không thể tiếp tục. Hãy yêu cầu liên kết mới.";
+    message.textContent = "Cannot continue. Please request a new link.";
     return;
   }
 
   if (!recoveryToken || !csrf) {
     recoveryToken = null;
-    message.textContent = "Không thể tiếp tục. Hãy mở liên kết hợp lệ.";
+    message.textContent = "Cannot continue. Please open a valid link.";
     return;
   }
 
@@ -196,109 +196,108 @@ Khi thao tác thành công, phiên khôi phục phải hết quyền sử dụng
         throw new Error("RECOVERY_EXCHANGE_FAILED");
       }
 
-      // Máy chủ đã cấp cookie phiên khôi phục giới hạn.
+      // Server has issued the restricted recovery session cookie.
       recoveryToken = null;
       window.location.replace("/recovery/continue");
     } catch {
       recoveryToken = null;
       message.textContent =
-        "Không thể tiếp tục. Hãy yêu cầu liên kết mới nếu cần.";
+        "Cannot continue. Please request a new link if needed.";
     }
   }, { once: true });
 })();
 ~~~
 
-Những quyết định đáng chú ý trong ví dụ:
+Notable decisions in the example:
 
-- Dùng đường dẫn sạch cố định cùng origin, không lấy đích điều hướng tùy ý từ tham số của link.
-- Từ chối trường hợp tham số token bị lặp, tránh cách diễn giải không thống nhất giữa các thành phần.
-- Không dùng localStorage, sessionStorage hoặc `history.state` để bảo đảm token còn sau khi tải lại.
-- Chỉ bắt đầu POST khi người dùng chọn tiếp tục; không coi thao tác click là biện pháp chống bot đầy đủ.
-- Không ghi URL, token, request body hay nội dung lỗi máy chủ vào console.
-- Khi kết quả trao đổi không chắc chắn, không tự đưa token trở lại URL để thử lại.
+- Uses a fixed same-origin clean path, not taking arbitrary navigation targets from link parameters.
+- Rejects duplicate token parameters, avoiding inconsistent interpretation across components.
+- Does not use `localStorage`, `sessionStorage`, or `history.state` to keep the token across reloads.
+- Only starts the POST when the user chooses to continue; does not treat a click action as a complete anti-bot control.
+- Does not log URLs, tokens, request bodies, or server error details to the console.
+- When the exchange result is uncertain, does not put the token back into the URL to retry.
 
-Việc gán `null` chỉ bỏ tham chiếu của biến trong ứng dụng; JavaScript không cung cấp ở đây một cam kết xóa sạch mọi bản sao bí mật khỏi bộ nhớ.
+Assigning `null` only drops the application variable reference; JavaScript here does not provide a guarantee of wiping all copies of a secret from memory.
 
-Ví dụ chưa triển khai máy chủ, hệ thống CSRF, cookie hay chính sách xác minh danh tính. Máy chủ vẫn phải xác thực dữ liệu đầu vào; việc kiểm tra phía client không tạo ra quyền khôi phục.
+The example does not implement the server, CSRF system, cookies, or identity verification policy. The server must still validate input data; client-side checks do not create recovery privilege.
 
-### Tải lại trang giữa chừng
+### Reloading the page mid-flow
 
-Có hai trường hợp cần xử lý rõ:
+There are clear cases to handle:
 
-| Thời điểm tải lại | Dữ liệu máy chủ có | Hành vi nên thiết kế |
+| Reload timing | What the server has | Behavior to design |
 | --- | --- | --- |
-| Trước khi trao đổi token thành công | Có thể chưa có phiên khôi phục | Hiển thị hướng dẫn mở lại email hoặc yêu cầu link mới; không phục hồi token từ web storage |
-| Sau khi phiên giới hạn đã được cấp | Có cookie phiên khôi phục hợp lệ | Tiếp tục bằng phiên sau khi máy chủ kiểm tra quyền và thời hạn |
-| Sau khi phiên đã kết thúc | Phiên không còn quyền | Không cho form cũ tiếp tục thực hiện thao tác nhạy cảm |
+| Before token exchange succeeds | May not have a recovery session yet | Show guidance to reopen the email or request a new link; do not restore token from web storage |
+| After restricted session is granted | Has a valid recovery session cookie | Continue with the session after the server verifies privilege and expiration |
+| After session has ended | Session no longer has privilege | Do not allow old forms to continue performing sensitive operations |
 
-Nếu mất mạng sau khi máy chủ đã trao đổi token nhưng trước khi client nhận phản hồi, kết quả có thể không rõ đối với client. Có thể đưa người dùng về đường dẫn sạch để kiểm tra phiên; nếu không có phiên dùng được, hướng dẫn bắt đầu lại. Không tự cho token đã dùng hoạt động trở lại chỉ để khắc phục trải nghiệm này.
+If network drops after the server has exchanged the token but before the client receives the response, the outcome may be unclear to the client. You can route the user to the clean path to check for a session; if no usable session exists, guide them to start over. Do not re-enable a used token merely to smooth over this experience.
 
-## 6. Phần bảo vệ bắt buộc nằm ở máy chủ
+## 6. Mandatory protection lives on the server
 
-### Tiêu thụ token phải nguyên tử
+### Token consumption must be atomic
 
-Đừng tách “kiểm tra chưa dùng” và “đánh dấu đã dùng” thành hai thao tác độc lập không có kiểm soát đồng thời. Hai trình duyệt có cùng URL có thể cùng vượt qua bước kiểm tra.
+Do not split "check unused" and "mark used" into two independent operations without concurrency control. Two browsers with the same URL could both pass the check.
 
-Một giao dịch minh họa:
+An illustrative transaction:
 
 ~~~text
 BEGIN
-  Tìm bản ghi bằng giá trị băm của token và khóa bản ghi phù hợp.
-  Kiểm tra đúng mục đích, đúng tài khoản, chưa hết hạn, chưa sử dụng.
-  Kiểm tra các điều kiện xác minh bổ sung theo chính sách.
-  Đánh dấu token đã trao đổi.
-  Tạo phiên khôi phục có phạm vi và thời hạn giới hạn.
+  Find record by token hash and lock the appropriate record.
+  Verify right purpose, right account, not expired, not used.
+  Verify additional verification conditions per policy.
+  Mark token as exchanged.
+  Create recovery session with restricted scope and expiration.
 COMMIT
-Chỉ gửi cookie phiên khi giao dịch đã thành công.
+Only send the session cookie when the transaction has succeeded.
 ~~~
 
-Có thể dùng cập nhật có điều kiện thay cho khóa bản ghi nếu cơ sở dữ liệu hỗ trợ và kiểm tra được số bản ghi thực sự thay đổi. Điều cần giữ là chỉ một lần trao đổi thành công cho cùng quyền một lần.
+Conditional updates can be used instead of row locking if the database supports it and the actual count of modified rows is checked. What must be preserved is at most one successful exchange for the same single-use grant.
 
-Token cần được tạo bằng nguồn ngẫu nhiên mật mã, đủ khó đoán, lưu an toàn, giới hạn thời gian và vô hiệu sau sử dụng. OWASP nêu các nguyên tắc này cho luồng quên mật khẩu; chúng giúp giảm tác hại nếu một bản sao link bị lộ. Xem [OWASP: Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+Tokens must be generated using a cryptographic random source, be sufficiently unpredictable, stored securely, time-limited, and invalidated after use. OWASP states these principles for forgot-password flows; they help limit damage if a copy of a link leaks. See [OWASP: Forgot Password](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-### Phiên sạch URL vẫn là một bí mật
+### A URL-clean session is still a secret
 
-Ví dụ cookie cho một kiến trúc HTTPS:
+Example cookie for an HTTPS architecture:
 
 ~~~http
 Set-Cookie: __Host-recovery=OPAQUE_SESSION_ID; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-Tên có tiền tố `__Host-` đòi hỏi các điều kiện tương ứng của trình duyệt, gồm Secure, Path=/ và không có Domain. Xem [MDN: Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes). Path=/ không giới hạn quyền nghiệp vụ: máy chủ phải bảo đảm cookie này chỉ được chấp nhận cho chức năng khôi phục được cấp.
+The `__Host-` prefix name requires corresponding browser conditions, including `Secure`, `Path=/`, and no `Domain`. See [MDN: Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes). `Path=/` does not restrict business privilege: the server must ensure this cookie is only accepted for the granted recovery function.
 
-Chọn thời hạn phiên theo rủi ro, thực hiện chống CSRF và kiểm tra origin phù hợp cho các thao tác thay đổi trạng thái. Thuộc tính SameSite là một lớp hỗ trợ, không thay thế toàn bộ thiết kế chống CSRF.
+Choose session lifetime according to risk, implement CSRF protection, and validate origins appropriately for state-changing operations. The `SameSite` attribute is a supporting layer, not a replacement for the entire CSRF defense design.
 
-Một người dùng khác ngồi vào đúng hồ sơ trình duyệt có phiên khôi phục còn hiệu lực có thể tiếp tục thao tác dù lịch sử đã sạch token. Vì vậy, bài toán có hai phần: không lưu bí mật vào URL và kiểm soát quyền còn tồn tại trong phiên.
+Another user sitting down at the exact browser profile with a still-valid recovery session can continue the operation even if history is clean of tokens. Thus, the problem has two parts: not storing secrets in URLs and controlling remaining privileges in the session.
 
-### Khôi phục có mức bảo đảm khác nhau
+### Recovery with different assurance levels
 
-Ví dụ, hệ thống có thể cho phép link email tiếp tục đặt mật khẩu nhưng yêu cầu thêm mã dự phòng hoặc quy trình xác minh riêng khi người dùng muốn thay MFA. Không tự cho một link đặt lại mật khẩu khả năng xóa mọi yếu tố xác thực.
+For example, the system may allow an email link to proceed with setting a password but require a backup code or a separate verification process when the user wants to change MFA. Do not automatically give a password reset link the ability to delete all authentication factors.
 
-Các ví dụ này là lựa chọn chính sách cần được thiết kế theo tài khoản và hậu quả của việc mất quyền kiểm soát; chúng không phải bảo đảm rằng email luôn đủ mạnh cho khôi phục.
+These examples are policy choices that must be designed according to the account and the consequences of losing control; they are not a guarantee that email is always strong enough for recovery.
 
-## 7. Giới hạn của việc làm sạch lịch sử
+## 7. Limits of history cleanup
 
-`replaceState` có phạm vi tác động là entry hiện tại. Thiết kế phải giả định có thể tồn tại bản sao trước thời điểm ứng dụng xử lý URL.
+`replaceState` has an impact scope limited to the current entry. The design must assume copies may exist before the application processes the URL.
 
-Các giới hạn cần tính đến:
+Limits to account for:
 
-- URL có thể đã được người dùng sao chép hoặc chụp ảnh trước khi mã chạy.
-- Extension có quyền phù hợp hoặc thiết bị đã bị xâm nhập có thể quan sát dữ liệu ngoài phạm vi bảo vệ của trang.
-- Trình duyệt hoặc dịch vụ đồng bộ có thể có hành vi lưu dữ liệu riêng; trang không thể hứa thu hồi tất cả.
-- Một entry khác do ứng dụng tạo trước đó có thể còn chứa token.
-- Trang được phục hồi từ trạng thái cũ có thể hiển thị giao diện đã lỗi thời; máy chủ vẫn phải từ chối quyền hết hạn hoặc đã tiêu thụ.
+- The URL may have been copied or screenshotted by the user before code ran.
+- Extensions with appropriate permissions or a compromised device can observe data outside the page's protection boundary.
+- Browsers or sync services may have their own data storage behavior; the page cannot promise to retract everything.
+- Another entry created earlier by the application might still contain the token.
+- A page restored from old state might display stale UI; the server must still reject expired or consumed privileges.
 
-Do đó, tiêu chí an toàn không phải “không ai có thể tìm thấy bất kỳ dấu vết nào”. Tiêu chí thực dụng là ứng dụng chủ động hạn chế tạo dấu vết, rút ngắn thời gian lộ và không cho dấu vết cũ khôi phục quyền đã chấm dứt.
+Therefore, the security criterion is not "nobody can find any trace at all". The practical criterion is that the application actively limits trace creation, shortens exposure time, and prevents old traces from restoring terminated privileges.
 
-Nếu nghi một link còn hiệu lực đã bị lộ, xóa lịch sử phía người dùng không đủ. Hệ thống cần vô hiệu quyền khôi phục liên quan và xử lý phiên phát sinh theo bằng chứng, đồng thời tránh để báo cáo sự cố chứa lại token.
+If a still-valid link is suspected of leaking, clearing client-side history is not enough. The system must revoke the related recovery privilege and handle resulting sessions based on evidence, while avoiding putting the token back into incident reports.
 
-## 8. Những đánh đổi cần giải thích cho người dùng
+## 8. Trade-offs to explain to users
 
-Làm sạch URL sớm có thể khiến người dùng không tiếp tục được sau khi tải lại trước khi tạo phiên. Thông báo nên nói rõ cách trở lại hành trình, chẳng hạn mở lại email hoặc yêu cầu liên kết mới. Không nhúng lại bí mật vào URL để giữ tiện ích tải lại.
+Early URL cleanup can prevent users from continuing after a reload prior to session creation. Messaging should clearly explain how to return to the journey, such as reopening the email or requesting a new link. Do not re-embed the secret into the URL to preserve reload convenience.
 
-Với thiết bị dùng chung, giao diện nên nhắc người dùng hoàn tất hoặc thoát luồng khôi phục trước khi rời máy. Nút thoát cần chấm dứt phiên ở máy chủ, không chỉ chuyển sang một trang khác.
+For shared devices, the UI should remind users to complete or exit the recovery flow before leaving the machine. An exit button must terminate the session on the server, not merely navigate to another page.
 
-Nếu hệ thống cần tránh đưa bí mật vào URL ngay từ đầu, có thể cân nhắc link chỉ mở trang nhập mã và gửi mã qua kênh phù hợp. Phương án này thay đổi trải nghiệm và mô hình chống đoán mã; mã vẫn là bí mật, vẫn cần thời hạn, giới hạn lần thử và ràng buộc đúng giao dịch.
+If the system needs to avoid putting secrets into URLs from the start, consider a link that only opens a code-entry page and sends the code via an appropriate channel. This approach changes the UX and code-guessing defense model; the code is still a secret and still needs expiration, attempt limits, and binding to the right transaction.
 
-Kết quả mong muốn của thiết kế là: người dùng đi qua các trang khôi phục bằng địa chỉ sạch; token chỉ phục vụ bước trao đổi có kiểm soát; và lịch sử cũ không thể cấp lại quyền sau khi luồng đã kết thúc.
-
+The desired outcome of the design is: users navigate recovery pages with clean addresses; tokens serve only a controlled exchange step; and old history cannot re-grant privilege after the flow has ended.

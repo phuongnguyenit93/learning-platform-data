@@ -1,135 +1,135 @@
-# Missing authorization check — lỗi thiếu kiểm tra phân quyền
+# Missing authorization check
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **missing authorization check** là gì, vì sao một người dùng đã đăng nhập vẫn có thể truy cập hoặc thao tác trái phép.
-- Xác định vị trí phải thực thi phân quyền theo **chủ thể, hành động, tài nguyên, ngữ cảnh** trong API, service, truy vấn dữ liệu và tác vụ chạy nền.
-- Phân biệt thiếu kiểm tra chức năng (function-level), thiếu kiểm tra đối tượng (object-level), thiếu kiểm tra tenant và thiếu kiểm tra quyền ở cấp trường.
-- Sửa các đoạn code có đường đi thiếu kiểm tra quyền, áp dụng **deny by default** và nguyên tắc **least privilege** tại server.
-- Viết kiểm thử hồi quy phát hiện trường hợp API trả lời có vẻ đúng nhưng vẫn đọc, sửa dữ liệu hoặc phát sinh tác dụng phụ trái phép.
+- Explain what a **missing authorization check** is and why an already authenticated user can still perform unauthorized access or actions.
+- Identify where authorization must be enforced by **subject, action, resource, and context** across APIs, services, data queries, and background jobs.
+- Distinguish missing function-level checks, missing object-level checks, missing tenant checks, and missing field-level authorization.
+- Fix code paths with missing permission checks by applying **deny by default** and the principle of **least privilege** on the server.
+- Write regression tests that detect cases where an API appears to respond properly yet still reads, modifies data, or triggers unauthorized side effects.
 
-## 1. Missing authorization check là gì?
+## 1. What is a missing authorization check?
 
-**Missing authorization check** xảy ra khi một điểm thực thi xử lý yêu cầu nhạy cảm mà **không xác minh chủ thể hiện tại có quyền thực hiện đúng hành động trên đúng tài nguyên trong ngữ cảnh hiện tại**. Lỗi cũng xảy ra khi một đường gọi, nhánh điều kiện, job hoặc endpoint mới bỏ qua bước kiểm tra quyền mà các đường khác đã thực hiện.
+A **missing authorization check** occurs when an execution point processes a sensitive request **without verifying that the current subject is authorized to perform the exact action on the exact resource within the current context**. This flaw also occurs when an alternative call path, conditional branch, background job, or newly added endpoint bypasses the authorization check enforced by other paths.
 
-Cần phân biệt hai bước:
+Two distinct steps must be separated:
 
-| Bước | Câu hỏi cần trả lời | Ví dụ |
+| Step | Question to answer | Example |
 | --- | --- | --- |
-| **Authentication — xác thực** | Người gửi yêu cầu là ai? Phiên/token hợp lệ không? | Token hợp lệ thuộc về `alice` |
-| **Authorization — phân quyền** | `alice` có được làm hành động đó trên tài nguyên đó, trong tenant và ngữ cảnh này, không? | `alice` có quyền `report:export` trên `report-42` của `org-a` không? |
+| **Authentication** | Who is sending the request? Is the session/token valid? | A valid token belongs to `alice` |
+| **Authorization** | Is `alice` allowed to perform that action on that resource, in this tenant and context? | Does `alice` have `report:export` permission on `report-42` in `org-a`? |
 
-Một JWT có chữ ký hợp lệ, một cookie phiên chưa hết hạn hoặc một HTTP request đã vượt qua middleware xác thực **không tự chứng minh** người dùng được cấp quyền thực hiện tất cả các chức năng.
+A validly signed JWT, an unexpired session cookie, or an HTTP request that has passed authentication middleware **does not by itself prove** that the user is authorized to perform all functions.
 
-Hệ thống có thể mô tả quyết định phân quyền bằng:
+A system can model an authorization decision as:
 
 ~~~text
 authorize(subject, action, resource, context) -> ALLOW | DENY
 
-subject: alice, roles theo tenant, trạng thái tài khoản
+subject: alice, tenant-scoped roles, account status
 action:  report:export
 resource: report-42, tenant, owner, status, classification
-context: tenant hiệu lực, MFA, thời điểm, điều kiện nghiệp vụ
+context: effective tenant, MFA, time, business conditions
 ~~~
 
-Nếu hệ thống chỉ kiểm tra `subject != null` rồi thực hiện `report:export`, bước quyết định `ALLOW` hay `DENY` đã bị bỏ qua.
+If the system only checks `subject != null` and then executes `report:export`, the `ALLOW` or `DENY` decision step has been skipped.
 
-### Minh họa: đăng nhập thành công nhưng không đủ quyền
+### Illustration: authenticated successfully but insufficiently authorized
 
-Giả sử Bình chỉ là `viewer` trong tenant `org-a`. API cung cấp:
+Suppose Binh is only a `viewer` in tenant `org-a`. The API provides:
 
 ~~~http
 POST /api/tenants/org-a/reports/report-42/export
-Authorization: Bearer <token-cua-binh>
+Authorization: Bearer <binh-token>
 ~~~
 
-Bình đăng nhập hợp lệ, nhưng chính sách yêu cầu quyền `report:export`. Nếu server chỉ xác minh token và lập tức tạo file xuất, **lỗi là thiếu kiểm tra phân quyền**, dù response là `202 Accepted` và không có lỗi xác thực.
+Binh authenticates validly, but the policy requires the `report:export` permission. If the server only verifies the token and immediately generates the export file, **the flaw is a missing authorization check**, even though the response is `202 Accepted` and there is no authentication error.
 
-Để ngăn lỗi, backend cần xác nhận ít nhất: Bình còn hoạt động, có quyền `report:export`, report thuộc tenant đúng, điều kiện theo báo cáo/phiên được thỏa và thao tác được phép ở thời điểm thực hiện.
+To prevent this flaw, the backend must verify at least: Binh is still active, holds `report:export` permission, the report belongs to the right tenant, report/session conditions are satisfied, and the operation is permitted at execution time.
 
-## 2. Vì sao lỗi thường bị bỏ sót?
+## 2. Why are checks often missed?
 
-Không phải ứng dụng nào cũng cố tình bỏ phân quyền. Nhiều lỗi xuất phát từ việc hệ thống có kiểm tra ở **một nơi** nhưng phần thực thi thực tế đi qua **đường khác**:
+Applications rarely omit authorization intentionally. Many flaws stem from checking permissions in **one place** while actual execution flows through **another path**:
 
-| Nguyên nhân | Dấu hiệu | Hậu quả |
+| Cause | Symptom | Consequence |
 | --- | --- | --- |
-| Chỉ ẩn nút ở giao diện | Nút `Delete` không hiện với viewer nhưng URL vẫn gọi được | Gọi API trực tiếp để xóa |
-| Middleware chỉ kiểm tra đăng nhập | Handler chạy nếu `req.user` tồn tại | Mọi user đã đăng nhập có thể gọi chức năng đặc quyền |
-| Kiểm tra role chung mà bỏ tài nguyên | `hasRole("editor")` là điều kiện duy nhất | Editor của tenant A sửa đối tượng tenant B |
-| Endpoint mới không gắn guard | `GET` có guard, `PATCH` hoặc route `/bulk` không có | Một biến thể API vượt qua chính sách |
-| Kiểm tra ở controller nhưng service có đường gọi khác | Job, event consumer hoặc GraphQL gọi service trực tiếp | Đường thực thi nội bộ bỏ qua phân quyền |
-| Bỏ qua lỗi policy store | Timeout bị diễn giải thành `ALLOW` | Sự cố hạ tầng làm mở quyền |
-| Tin thông tin client gửi | Client tự đặt `role=admin`, `tenantId` hoặc `ownerId` | Giả mạo thông tin phân quyền |
-| Chỉ kiểm tra trước khi xếp hàng | Worker dùng quyết định cũ sau khi quyền bị thu hồi | Thực thi bất đồng bộ vượt quyền |
+| Only hiding buttons in the UI | `Delete` button is hidden from viewer, but URL remains callable | Calling the API directly to delete |
+| Middleware only checks login | Handler runs if `req.user` exists | Any authenticated user can call privileged functions |
+| Checking broad role while omitting resource | `hasRole("editor")` is the only condition | An editor in tenant A modifies tenant B's object |
+| New endpoint lacks guard | `GET` has guard, `PATCH` or `/bulk` route does not | An API variant bypasses policy |
+| Check at controller but service has other callers | Job, event consumer, or GraphQL calls service directly | Internal execution path bypasses authorization |
+| Ignoring policy store errors | Timeout is interpreted as `ALLOW` | Infrastructure failure opens access |
+| Trusting client-supplied attributes | Client supplies `role=admin`, `tenantId`, or `ownerId` | Forging authorization attributes |
+| Checking only before enqueueing | Worker uses stale decision after permission is revoked | Asynchronous execution exceeds privileges |
 
-Những lỗi này có chung nguyên nhân: **không xác định và thực thi một chính sách quyền nhất quán tại từng điểm có thể tạo ra hiệu ứng**.
+These flaws share a root cause: **failing to define and enforce a consistent authorization policy at every point capable of producing an effect**.
 
-## 3. Phân biệt lỗi thiếu kiểm tra ở các cấp
+## 3. Distinguishing missing checks across levels
 
-### 3.1. Thiếu kiểm tra quyền chức năng — Broken Function Level Authorization (BFLA)
+### 3.1. Missing function-level authorization — Broken Function Level Authorization (BFLA)
 
-Một người dùng không có quyền truy cập **chức năng** vẫn thực thi được chức năng đó.
+A user lacking permission to access a **function** can still execute that function.
 
-Ví dụ: mọi người đã đăng nhập đều có thể gọi `POST /api/admin/users/{id}/disable` vì route chỉ dùng middleware xác thực, thiếu kiểm tra `user:disable`.
+Example: any authenticated user can call `POST /api/admin/users/{id}/disable` because the route only uses authentication middleware and lacks a `user:disable` check.
 
-Biện pháp: ràng buộc từng action với chính sách phù hợp và xác minh ở server, kể cả khi chức năng đã bị ẩn trong UI.
+Mitigation: bind each action to the appropriate policy and verify on the server, even when the function is hidden in the UI.
 
-### 3.2. Thiếu kiểm tra quyền cấp đối tượng — Broken Object Level Authorization (BOLA/IDOR)
+### 3.2. Missing object-level authorization — Broken Object Level Authorization (BOLA/IDOR)
 
-Người dùng có quyền thực hiện **loại hành động**, nhưng không có quyền trên **đối tượng cụ thể**.
+A user has permission to perform the **type of action**, but lacks permission on the **specific object**.
 
-Ví dụ: Alice được đọc `document-101` của mình nhưng thay ID trong URL thành `document-102` thuộc về Bob và vẫn đọc được dữ liệu.
+Example: Alice is allowed to read her own `document-101`, but changes the ID in the URL to `document-102` belonging to Bob and can still read its data.
 
-Biện pháp: sau khi lấy hoặc truy vấn tài nguyên, kiểm tra ownership, chia sẻ, ACL, quan hệ và các thuộc tính chính sách hiện hành. Một role `viewer` chung không đủ để cấp quyền đọc mọi document.
+Mitigation: after fetching or querying the resource, verify ownership, sharing, ACL, relationships, and current policy attributes. A generic `viewer` role is not sufficient to grant read access to every document.
 
-### 3.3. Thiếu kiểm tra tenant
+### 3.3. Missing tenant check
 
-Chủ thể có role hợp lệ trong tenant `org-a` nhưng thao tác trên tài nguyên của `org-b`. Đây có thể là biến thể của BOLA hoặc lỗi phân quyền theo phạm vi tenant.
+A subject holds a valid role in tenant `org-a` yet operates on a resource in `org-b`. This may be a variant of BOLA or a tenant-scope authorization flaw.
 
-Ví dụ: `tenant-admin` của `org-a` gửi `POST /api/tenants/org-b/members/{id}/roles` và được phép cập nhật role trong `org-b`.
+Example: a `tenant-admin` of `org-a` sends `POST /api/tenants/org-b/members/{id}/roles` and is allowed to update roles in `org-b`.
 
-Biện pháp: lấy tenant của tài nguyên từ nguồn đáng tin cậy, đối chiếu với membership và **scope role theo tenant**. Không tin tenant chỉ vì client đã đưa nó vào URL hay header.
+Mitigation: obtain the resource's tenant from an authoritative source, verify against membership, and **scope roles to the tenant**. Do not trust a tenant merely because the client placed it in the URL or header.
 
-### 3.4. Thiếu kiểm tra quyền cấp trường — field-level authorization
+### 3.4. Missing field-level authorization
 
-API cho phép người dùng chỉnh sửa profile, nhưng vô tình chấp nhận thêm `role`, `isAdmin`, `approvedBy` hoặc trường nhạy cảm không thuộc phạm vi được phép.
+An API allows users to edit their profile, but inadvertently accepts `role`, `isAdmin`, `approvedBy`, or sensitive fields outside the allowed scope.
 
-Ví dụ: gửi `PATCH /users/me` với `{"displayName":"Alice","isAdmin":true}`. Nếu server tự động cập nhật mọi field, Alice có thể tăng quyền.
+Example: sending `PATCH /users/me` with `{"displayName":"Alice","isAdmin":true}`. If the server automatically updates all fields, Alice can escalate privileges.
 
-Biện pháp: giới hạn field theo action và role; tách rõ API quản trị khỏi API chỉnh sửa thông tin cá nhân. Kiểm tra cả dữ liệu được **trả về** để tránh lộ field bí mật qua response.
+Mitigation: restrict fields by action and role; clearly separate administrative APIs from personal profile editing APIs. Also check **returned** data to avoid leaking restricted fields in responses.
 
-Các nhóm lỗi liên quan nhưng không hoàn toàn đồng nhất. BFLA tập trung vào **chức năng**, BOLA vào **đối tượng**, tenant vào **phạm vi tổ chức**, còn cấp trường vào **thuộc tính** của dữ liệu. Một endpoint có thể mắc nhiều nhóm lỗi cùng lúc.
+These flaw categories are related but not identical. BFLA focuses on **functions**, BOLA on **objects**, tenant checks on **organizational scope**, and field-level checks on data **attributes**. A single endpoint can suffer from multiple flaw types simultaneously.
 
-## 4. Lưu đồ phát sinh lỗi
+## 4. Flowchart of how the flaw occurs
 
 ~~~mermaid
 flowchart TD
-    A["Client gửi request"] --> B["Middleware xác thực"]
-    B --> C{"Có session/token hợp lệ?"}
-    C -->|Không| X["401 / từ chối"]
-    C -->|Có| D["Handler lấy tài nguyên"]
-    D --> E{"Có kiểm tra phân quyền hiện hành?"}
-    E -->|Không| F["LỖI: thực thi dù thiếu quyền"]
-    E -->|Có| G["Đánh giá subject, action, resource, context"]
+    A["Client sends request"] --> B["Authentication middleware"]
+    B --> C{"Valid session/token?"}
+    C -->|No| X["401 / reject"]
+    C -->|Yes| D["Handler fetches resource"]
+    D --> E{"Current authorization check present?"}
+    E -->|No| F["FLAW: executes despite lacking permission"]
+    E -->|Yes| G["Evaluate subject, action, resource, context"]
     G --> H{"Decision = ALLOW?"}
-    H -->|Không| I["Từ chối an toàn, không gây side effect"]
-    H -->|Có| J["Thực thi theo phạm vi cho phép"]
+    H -->|No| I["Fail safely, no side effects"]
+    H -->|Yes| J["Execute within allowed scope"]
 ~~~
 
-Điểm kiểm tra phân quyền không được chỉ tồn tại trong giao diện. **Policy Enforcement Point (PEP)** phải ở phía server nơi có thể ngăn truy cập, ghi dữ liệu hoặc tạo tác vụ; **Policy Decision Point (PDP)** thực hiện đánh giá chính sách. PEP và PDP có thể nằm trong cùng service hoặc là hai thành phần khác nhau.
+Authorization enforcement must not exist only in the UI. The **Policy Enforcement Point (PEP)** must reside on the server where it can block access, data writes, or job creation; the **Policy Decision Point (PDP)** evaluates the policy. The PEP and PDP may live in the same service or be separate components.
 
-Một hệ thống có API gateway và middleware chung vẫn cần quyết định theo **tài nguyên cụ thể** khi hành động phụ thuộc owner, trạng thái đối tượng, tenant hoặc ABAC. Các ràng buộc chuyên biệt có thể kiểm tra ở service hoặc tại truy vấn dữ liệu, nhưng cần bảo đảm không tồn tại đường gọi bỏ qua.
+A system with an API gateway and shared middleware still needs decisions based on the **specific resource** when an action depends on owner, object state, tenant, or ABAC. Specialized constraints can be checked at the service or data query layer, provided no bypass path exists.
 
-## 5. Ví dụ code: từ endpoint thiếu quyền đến endpoint được bảo vệ
+## 5. Code example: from an unprotected endpoint to a protected endpoint
 
-### 5.1. Đoạn code có lỗi
+### 5.1. Vulnerable code
 
-Giả sử API Express/TypeScript xử lý xuất báo cáo:
+Suppose an Express/TypeScript API handles report exports:
 
 ~~~ts
-// Ví dụ không an toàn: requireLogin chỉ xác thực danh tính.
+// Insecure example: requireLogin only authenticates identity.
 app.post(
   "/api/tenants/:tenantId/reports/:reportId/export",
   requireLogin,
@@ -147,11 +147,11 @@ app.post(
 );
 ~~~
 
-Đoạn code đã biết user là ai nhưng **không hỏi user có được `report:export` hay không**. Nó cũng không xác minh `report.tenantId` khớp tenant hợp lệ của người gọi, không kiểm tra ngữ cảnh bắt buộc và đã tạo job trước khi có quyết định quyền.
+This code knows who the user is, yet **never asks whether the user is allowed to perform `report:export`**. It also fails to verify that `report.tenantId` matches a valid tenant of the caller, fails to check mandatory context, and enqueues the job without an authorization decision.
 
-### 5.2. Mẫu code an toàn hơn
+### 5.2. Safer code pattern
 
-Ví dụ sau dùng một policy service để đánh giá tập quyền hiện tại. Các tên hàm là giao diện minh họa, cần hiện thực theo framework và dữ liệu cụ thể của ứng dụng.
+The following example uses a policy service to evaluate the current permission set. Function names are illustrative interfaces that must be implemented according to the application's specific framework and data model.
 
 ~~~ts
 type Principal = {
@@ -166,17 +166,17 @@ app.post(
   requireLogin,
   async (req, res, next) => {
     try {
-      const principal: Principal = req.authenticatedPrincipal; // Server xác thực
+      const principal: Principal = req.authenticatedPrincipal; // Server-authenticated
       const requestedTenantId = req.params.tenantId;
 
-      // Scope ở truy vấn tài nguyên; tenantId từ path KHÔNG tự cấp quyền.
+      // Scope in resource query; tenantId from path does NOT grant permission by itself.
       const report = await reportRepository.findByIdAndTenant(
         req.params.reportId,
         requestedTenantId
       );
       if (!report) return res.sendStatus(404);
 
-      // Nạp trạng thái, membership, role, ACL và context từ nguồn tin cậy.
+      // Load status, membership, roles, ACL, and context from authoritative sources.
       const context = await authorizationContext.loadCurrent({
         principalId: principal.id,
         tenantId: report.tenantId,
@@ -193,8 +193,8 @@ app.post(
 
       if (decision !== "ALLOW") return res.sendStatus(403);
 
-      // Hệ thống phải kiểm tra lại quyền tại worker khi thực thi
-      // hoặc dùng cơ chế ủy quyền có phạm vi và hạn sử dụng rõ ràng.
+      // The system must re-check authorization at the worker upon execution
+      // or use a scoped delegation mechanism with an explicit expiration.
       const job = await exportQueue.enqueue({
         reportId: report.id,
         tenantId: report.tenantId,
@@ -203,19 +203,19 @@ app.post(
 
       return res.status(202).json({ jobId: job.id });
     } catch (error) {
-      return next(error); // Handler lỗi không được mặc định ALLOW.
+      return next(error); // Error handler must never default to ALLOW.
     }
   }
 );
 ~~~
 
-**Giả định quan trọng:** `authorizationContext.loadCurrent` và `policyEngine.authorize` phải xác định trạng thái tài khoản, quyền theo tenant, quyền đối tượng và điều kiện nghiệp vụ từ dữ liệu đáng tin cậy. Nếu dữ liệu quyền không thể xác minh do lỗi phụ thuộc, hệ thống phải **fail closed** cho hành động nhạy cảm.
+**Important assumption:** `authorizationContext.loadCurrent` and `policyEngine.authorize` must determine account status, tenant-scoped permissions, object-level permissions, and business conditions from authoritative data. If authorization data cannot be verified due to a dependency failure, the system must **fail closed** for sensitive actions.
 
-Đoạn code vẫn cần xử lý race condition nếu quyền hoặc trạng thái tài nguyên có thể đổi giữa lúc kiểm tra và lúc tạo job. Với thao tác nguy hiểm, dùng giao dịch, phiên bản dữ liệu hoặc cơ chế đồng bộ thích hợp để giữ kiểm tra và hiệu ứng nhất quán; **không coi một lần `ALLOW` là giấy phép vô thời hạn**.
+The code must also address race conditions if permissions or resource states can change between check time and job creation. For high-risk operations, use transactions, data versioning, or appropriate synchronization to keep checks and effects consistent; **do not treat a single `ALLOW` as an indefinite permit**.
 
-### 5.3. Worker phải kiểm tra quyền ở thời điểm thực thi
+### 5.3. Workers must verify authorization at execution time
 
-Nếu tác vụ xuất được xếp hàng lúc 10:00 nhưng chạy lúc 10:10, người dùng có thể đã bị thu hồi quyền lúc 10:05. Một worker có service account được phép đọc mọi báo cáo **không được tự động chuyển quyền hệ thống của mình thành quyền xuất mọi thứ cho người yêu cầu**.
+If an export task is enqueued at 10:00 but executes at 10:10, the user's permission may have been revoked at 10:05. A worker running with a service account permitted to read all reports **must not automatically convert its system privilege into permission to export anything for the requester**.
 
 ~~~ts
 async function processReportExport(job: ExportJob) {
@@ -244,104 +244,104 @@ async function processReportExport(job: ExportJob) {
 }
 ~~~
 
-Nếu nghiệp vụ thực sự cần cấp quyền cho job **độc lập với việc quyền người dùng có thể thay đổi**, phải thiết kế cơ chế ủy quyền (delegation) có phạm vi, thời hạn, chính sách thu hồi và kiểm toán rõ ràng. Không thay thế cơ chế đó bằng một cờ `isAuthorized=true` lưu ở thời điểm xếp hàng.
+If the business genuinely requires granting a job authority **independent of subsequent user permission changes**, a delegation mechanism with explicit scope, expiration, revocation policy, and audit must be designed. Never substitute a boolean flag `isAuthorized=true` saved at enqueue time for that mechanism.
 
-## 6. Đặt kiểm tra quyền ở đâu để không bỏ sót?
+## 6. Where to place authorization checks so none are missed
 
-### 6.1. API gateway và middleware
+### 6.1. API gateway and middleware
 
-Middleware phù hợp cho các yêu cầu nhất quán như “phải có phiên đăng nhập”, “token đúng audience” hoặc “đã xác thực dịch vụ”. Middleware cũng có thể kiểm tra scope của một action rõ ràng.
+Middleware fits uniform requirements such as "must have a logged-in session", "token matches audience", or "authenticated service". Middleware can also check the scope of an explicit action.
 
-Tuy nhiên, một guard như `hasRole("editor")` có thể thiếu thông tin về chủ sở hữu, tenant hoặc trạng thái tài nguyên. Hãy đưa kiểm tra quyền theo đối tượng tới điểm có dữ liệu đáng tin cậy, đồng thời bảo đảm **mọi đường đi tới side effect** đều qua bước kiểm tra cần thiết.
+However, a guard like `hasRole("editor")` may lack information about owner, tenant, or resource state. Push object-level authorization checks to the point that holds authoritative data, while ensuring **every path to a side effect** passes through the required check.
 
-### 6.2. Service layer và điểm cập nhật dữ liệu
+### 6.2. Service layer and data mutation points
 
-Nếu `ReportService.deleteReport()` được gọi từ REST, GraphQL, scheduled job hoặc event consumer, chỉ đặt guard ở REST controller là chưa đủ. Cân nhắc một giao diện service yêu cầu `principal` và `authorization context`; kiểm tra quyền trước khi thực thi.
+If `ReportService.deleteReport()` can be invoked from REST, GraphQL, scheduled jobs, or event consumers, placing a guard only on the REST controller is insufficient. Consider a service interface that requires `principal` and `authorization context`, enforcing permissions before execution.
 
-Các đường thực thi đặc biệt phải được xác định rõ: tác vụ nội bộ thực hiện theo quyền service account hay thay mặt người dùng? Nếu thay mặt người dùng, phải giữ thông tin actor, tenant, action, resource và áp dụng chính sách ủy quyền tương ứng.
+Special execution paths must be explicitly defined: does an internal task run under a service account's authority or on behalf of a user? If on behalf of a user, preserve actor, tenant, action, and resource details and apply the corresponding delegation policy.
 
-### 6.3. Truy vấn dữ liệu và truy cập hàng loạt
+### 6.3. Data queries and bulk access
 
-Một endpoint danh sách như `GET /documents` có thể có middleware quyền đọc nhưng vẫn trả tài liệu của tenant khác nếu câu truy vấn thiếu điều kiện tenant hoặc ACL.
+A list endpoint like `GET /documents` may have read-permission middleware yet still return documents from another tenant if the query lacks tenant or ACL conditions.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~sql
--- Thiếu phạm vi tenant: có thể trả các document không được phép.
+-- Missing tenant scope: can return unauthorized documents.
 SELECT id, title, tenant_id
 FROM documents
 WHERE status = 'published';
 
--- Ví dụ truy vấn theo tenant đã được xác minh ở server.
+-- Example query scoped to a server-verified tenant.
 SELECT id, title, tenant_id
 FROM documents
 WHERE tenant_id = :authorized_tenant_id
   AND status = 'published';
 ~~~
 
-Điều kiện tenant chỉ là **một lớp kiểm soát**. Nếu có chia sẻ ở cấp đối tượng, ownership hoặc ACL phức tạp, truy vấn phải áp dụng bộ lọc quyền tương ứng hoặc kiểm tra từng đối tượng trước khi trả. Tránh tải mọi kết quả rồi phân trang **trước khi** lọc quyền: dữ liệu ngoài phạm vi có thể làm sai tổng số, phân trang, gợi ý tìm kiếm hoặc gây rò rỉ metadata.
+A tenant condition is only **one layer of control**. Where object-level sharing, ownership, or complex ACLs apply, queries must enforce the corresponding authorization filters or check each object before returning. Avoid loading all results and paginating **before** filtering permissions: out-of-scope data can skew totals, pagination, search suggestions, or leak metadata.
 
-Với batch API, không cho phép toàn bộ lô chỉ vì phần tử đầu tiên hợp lệ; xác định chính sách khi có phần tử không được phép (từ chối cả lô hay trả từng phần) và kiểm tra quyền **trên từng tài nguyên**.
+For batch APIs, never authorize an entire batch based solely on the first element being valid; define a policy for unauthorized items (reject the whole batch or return partial results) and check permissions **per resource**.
 
-### 6.4. Các biến thể endpoint và API khác nhau
+### 6.4. Alternative endpoints and API variants
 
-Cùng một chức năng có thể xuất hiện ở:
+The same functionality may be exposed through:
 
-- `GET`/`POST`/`PATCH`/`DELETE` của REST; endpoint `/bulk`, `/export`, `/download`.
-- GraphQL query, mutation, nested resolver và subscription.
-- gRPC service, message consumer và background worker.
-- WebSocket, streaming response hoặc kết nối giữ lâu.
-- API phiên bản cũ `/v1`, alias route, callback/webhook, đường quản trị nội bộ.
+- REST `GET`/`POST`/`PATCH`/`DELETE`; `/bulk`, `/export`, `/download` endpoints.
+- GraphQL queries, mutations, nested resolvers, and subscriptions.
+- gRPC services, message consumers, and background workers.
+- WebSockets, streaming responses, or long-lived connections.
+- Legacy API versions `/v1`, route aliases, callbacks/webhooks, internal admin paths.
 
-**Một điểm thực thi được thêm vào mà quên guard là đủ để tạo lỗ hổng.** Kiểm tra phân quyền nên gắn với **hành động nghiệp vụ** ở nơi tất cả các đường gọi đều sử dụng, và vẫn có các guard theo giao thức ở lớp biên.
+**Adding a single execution point while forgetting its guard is enough to introduce a vulnerability.** Authorization checks should be bound to the **business action** in a layer shared by all callers, while keeping protocol-specific guards at the boundary.
 
-### 6.5. Quyền ở cấp trường và câu trả lời
+### 6.5. Field-level permissions and responses
 
-Kiểm tra quyền ghi không đủ để bảo vệ dữ liệu đọc. Người dùng có thể được phép đọc thông tin chung của tài khoản nhưng không được thấy `secretKey`, `salary` hoặc thuộc tính nhạy cảm.
+Write-permission checks do not protect read data. A user may be permitted to read general account information without being allowed to view `secretKey`, `salary`, or sensitive attributes.
 
-Sau khi xác định người dùng có quyền truy cập đối tượng, áp dụng thêm **field-level authorization** khi chọn dữ liệu trả về. Ưu tiên DTO/allowlist field theo quyền; không trả nguyên ORM object rồi giả định client sẽ tự ẩn các trường không được phép.
+Once object-level read access is confirmed, apply **field-level authorization** when selecting returned data. Prefer DTOs/field allowlists per permission; do not return raw ORM objects assuming the client will hide unauthorized fields.
 
-## 7. Deny by default và cách xử lý lỗi
+## 7. Deny by default and error handling
 
-Một chính sách tốt coi **không có `ALLOW` rõ ràng** là không được phép truy cập. Điều này bao gồm cả khi thiếu role, không tìm thấy tài nguyên, thiếu thông tin tenant, dữ liệu ACL lỗi hoặc policy engine không trả kết quả đáng tin cậy.
+A sound policy treats **the absence of an explicit `ALLOW`** as unauthorized. This includes missing roles, resource not found, missing tenant information, malformed ACL data, or a policy engine failing to return a trustworthy decision.
 
-| Tình huống | Hành vi đề xuất |
+| Situation | Recommended behavior |
 | --- | --- |
-| Không có session/token hợp lệ | `401` theo hợp đồng API |
-| Đã xác thực nhưng không có quyền | `403` hoặc `404` nếu chính sách che sự tồn tại tài nguyên |
-| Tài nguyên không tồn tại hoặc ngoài phạm vi truy cập | `404` hoặc response phù hợp, không rò rỉ dữ liệu |
-| Policy service timeout hoặc thiếu thuộc tính bắt buộc | Từ chối an toàn hoặc lỗi dịch vụ; **không thực thi side effect** |
-| Quyền bị thu hồi sau khi session phát hành | Kiểm tra quyền hiện tại; không dùng `ALLOW` cũ |
-| Client gửi `role`/`isAdmin`/`tenantId` tự khai | Không sử dụng như bằng chứng quyền; đọc nguồn server |
+| No valid session/token | `401` per API contract |
+| Authenticated but lacking permission | `403` or `404` if policy conceals resource existence |
+| Resource does not exist or out of access scope | `404` or appropriate response, no data leakage |
+| Policy service timeout or missing required attribute | Fail safely or service error; **execute no side effects** |
+| Permission revoked after session issuance | Check current permissions; do not rely on stale `ALLOW` |
+| Client sends self-asserted `role`/`isAdmin`/`tenantId` | Do not use as proof of authority; read server source |
 
-Không nên dùng `try/catch` với nhánh fallback kiểu “policy service lỗi thì cho phép để đảm bảo availability”. Lựa chọn trạng thái HTTP có thể khác nhau theo contract, nhưng **bảo vệ tác dụng phụ** phải nhất quán.
+Avoid `try/catch` blocks with a fallback like "if policy service fails, allow to preserve availability". Choice of HTTP status may vary by contract, but **protecting side effects** must be consistent.
 
-Ngoài ra, đừng hiển thị quá nhiều chi tiết về role, policy nội bộ hoặc tên tài nguyên bí mật trong response lỗi. Log kiểm toán có thể ghi thông tin cần thiết cho vận hành, nhưng không nên chứa bearer token, cookie, mật khẩu hoặc dữ liệu nhạy cảm không cần thiết.
+Additionally, avoid exposing excessive detail about internal roles, policies, or confidential resource names in error responses. Audit logs may record details needed for operations, but should not contain bearer tokens, cookies, passwords, or unnecessary sensitive data.
 
-## 8. Kiểm thử để phát hiện đường thiếu phân quyền
+## 8. Testing to uncover missing authorization paths
 
-Chỉ kiểm thử người dùng **chưa đăng nhập** là chưa đủ. Phải dùng người dùng **đã xác thực nhưng thiếu quyền**, đồng thời thử các đối tượng và tenant khác nhau.
+Testing only **unauthenticated** users is insufficient. You must test **authenticated but unauthorized** users across different objects and tenants.
 
-### 8.1. Ma trận kiểm thử nền tảng
+### 8.1. Baseline test matrix
 
-| Kịch bản | Request minh họa | Điều cần xác minh |
+| Scenario | Illustrative request | What to verify |
 | --- | --- | --- |
-| Quyền chức năng | Viewer gọi `POST /admin/users/disable` | Bị từ chối; tài khoản đích không bị khóa |
-| Quyền cấp đối tượng | Alice đọc tài liệu chỉ chia sẻ cho Bob | Bị từ chối hoặc che tồn tại; không lộ nội dung |
-| Cross-tenant | Admin của `org-a` sửa thành viên `org-b` | Bị từ chối; role `org-b` không đổi |
-| Quyền cấp trường | Người dùng gửi `isAdmin=true` khi sửa profile | Không tăng quyền ở DB hay token mới |
-| ABAC | Editor sửa report có trạng thái `locked` | Bị từ chối; nội dung không đổi |
-| MFA / hành động rủi ro | Có role export nhưng MFA hết hạn | Yêu cầu step-up hoặc từ chối |
-| Revocation | Dùng cùng token sau khi thu hồi quyền | Không tiếp tục được dùng quyền cũ |
-| Batch/list | Một lô chứa tài nguyên hợp lệ và không hợp lệ | Không làm lộ hoặc thay đổi phần tử ngoài quyền |
-| Async | Thu hồi quyền sau enqueue, trước execute | Worker áp dụng đúng chính sách thời điểm chạy |
-| Lỗi hạ tầng | Policy store timeout | Endpoint nhạy cảm không cấp quyền mặc định |
-| Bypass route | Gọi REST alias hoặc GraphQL mutation tương ứng | Có cùng ràng buộc quyền với API chính |
-| Race condition | Thu hồi quyền trùng lúc cập nhật tài nguyên | Kết quả tuân thủ yêu cầu nhất quán, không ghi trái phép |
+| Function-level permission | Viewer calls `POST /admin/users/disable` | Denied; target account is not disabled |
+| Object-level permission | Alice reads a document shared only with Bob | Denied or existence concealed; no content leaked |
+| Cross-tenant | Admin of `org-a` modifies member of `org-b` | Denied; `org-b` role unchanged |
+| Field-level permission | User sends `isAdmin=true` in profile update | No privilege escalation in DB or new tokens |
+| ABAC | Editor updates report in `locked` state | Denied; content unchanged |
+| MFA / high-risk action | Has export role but MFA expired | Requires step-up or denied |
+| Revocation | Reusing same token after permission revocation | Can no longer exercise old permission |
+| Batch/list | Batch containing authorized and unauthorized resources | Does not leak or modify out-of-scope items |
+| Async | Revoke permission after enqueue, before execute | Worker enforces policy at execution time |
+| Infrastructure failure | Policy store timeout | Sensitive endpoint does not grant default access |
+| Bypass route | Calling REST alias or corresponding GraphQL mutation | Enforces same constraints as primary API |
+| Race condition | Permission revoked concurrently with resource update | Outcome preserves consistency, no unauthorized write |
 
-### 8.2. Ví dụ kiểm thử tích hợp
+### 8.2. Integration test example
 
-Đoạn TypeScript dưới đây minh họa cách kiểm thử hành vi API thực tế bằng cú pháp `Vitest`. Các helper `createFixture`, `api.as` và `db` là thành phần giả định của bộ test trong dự án.
+The TypeScript snippet below illustrates testing real API behavior using `Vitest` syntax. Helpers `createFixture`, `api.as`, and `db` are assumed components of the project's test suite.
 
 ~~~ts
 import { describe, it, expect } from "vitest";
@@ -356,7 +356,7 @@ describe("missing authorization check regression", () => {
       {}
     );
 
-    expect(res.status).toBe(403); // Theo hợp đồng API ví dụ.
+    expect(res.status).toBe(403); // Per example API contract.
     expect(await f.db.listExportJobsForReport("report-a1"))
       .toEqual(before);
   });
@@ -384,8 +384,8 @@ describe("missing authorization check regression", () => {
       roles: ["platform-admin"]
     });
 
-    // Dù API từ chối hay chỉ nhận trường displayName,
-    // tập quyền không được thay đổi.
+    // Whether the API rejects or accepts only displayName,
+    // the privilege set must remain unchanged.
     expect(await f.db.getPrivilegeSnapshot("alice-viewer"))
       .toEqual(before);
   });
@@ -411,52 +411,52 @@ describe("missing authorization check regression", () => {
 });
 ~~~
 
-Các status chấp nhận trong ví dụ cần được **thu hẹp theo hợp đồng API thật** khi đưa vào dự án; không nên để test chấp nhận hàng loạt response bất kỳ. Điều quan trọng là **không có thay đổi trái phép về dữ liệu hoặc tác dụng phụ** sau khi hệ thống từ chối. Trên production, nên có test tích hợp đi qua đúng gateway, middleware, service, truy vấn DB và worker; chỉ unit test hàm phân quyền không phát hiện route quên gọi hàm đó.
+Accepted statuses in the example should be **narrowed to the actual API contract** when brought into a real project; tests should not accept arbitrary ranges of responses. What matters is that **no unauthorized data changes or side effects occur** after rejection. In production projects, integration tests should exercise the real gateway, middleware, service, DB queries, and workers; unit testing an authorization function alone will not catch a route that forgot to call it.
 
-### 8.3. Kiểm thử bất biến và biến đổi đầu vào
+### 8.3. Invariant and input-mutation testing
 
-Định nghĩa một số **security invariants** có thể kiểm thử tự động:
+Define **security invariants** that can be automatically tested:
 
-1. Giữ nguyên principal, action và dữ liệu quyền; đổi sang resource không được chia sẻ thì kết quả không được tự chuyển thành `ALLOW`.
-2. Giữ nguyên role nhưng đổi tài nguyên sang tenant không có membership thì request không được phép.
-3. Thu hồi quyền duy nhất đang cấp phép hành động thì action phải bị từ chối khi thay đổi có hiệu lực.
-4. Đổi trạng thái `draft` sang `locked` phải chặn thao tác sửa nếu chính sách có điều kiện khóa.
-5. Thêm trường không được phép như `isAdmin` vào body không được làm tăng quyền thực tế.
-6. Request `DENY` không được làm thay đổi DB, tạo job, gửi sự kiện nghiệp vụ hoặc ghi file ngoài phạm vi.
+1. Hold principal, action, and permission data constant; switching to an unshared resource must not flip the outcome to `ALLOW`.
+2. Hold role constant but switch the resource to a tenant without membership; the request must be denied.
+3. Revoking the sole permission granting an action must cause the action to be denied once the change takes effect.
+4. Changing state from `draft` to `locked` must block updates if the policy enforces lock constraints.
+5. Adding unauthorized fields such as `isAdmin` to the body must not increase effective privileges.
+6. A `DENY` request must never mutate the DB, create jobs, emit business events, or write out-of-scope files.
 
-Nếu sản phẩm có chia sẻ liên tenant hợp lệ hoặc cấp quyền bằng nhiều con đường, phải ghi rõ các **ngoại lệ được phê duyệt** trong oracle. Không nên dùng một kiểm thử giản lược để chặn cả những quyền hợp lệ.
+If a product allows legitimate cross-tenant sharing or multiple grant paths, explicitly document **approved exceptions** in the test oracle. Do not write overly simplistic tests that block valid permissions.
 
-## 9. Thực hành phòng tránh trong phát triển và review
+## 9. Prevention practices in development and review
 
-Một quy trình giảm lỗi gồm:
+A workflow to reduce flaws includes:
 
-1. **Liệt kê action nhạy cảm:** đọc, sửa, xóa, xuất dữ liệu, cấp quyền, thay owner, delegation, phê duyệt, quản lý tenant.
-2. **Gắn action với policy rõ ràng:** ai được làm, trên loại resource nào, với điều kiện RBAC/ABAC, ACL, tenant, SoD, MFA nào.
-3. **Xác định mọi điểm thực thi:** REST, GraphQL, gRPC, job, event, batch, webhook, admin tool và service.
-4. **Tạo guard chung khó bỏ qua:** dùng middleware/decorator và service/policy enforcement nhất quán; vẫn kiểm tra theo tài nguyên thực tế.
-5. **Đặt kiểm tra trước side effect:** chỉ ghi DB, enqueue job hoặc phát event sau khi đã có `ALLOW` hợp lệ. Với TOCTOU, dùng giao dịch hoặc phiên bản để đồng bộ.
-6. **Kiểm tra dữ liệu trả về:** lọc danh sách, phân trang, field nhạy cảm và nội dung export theo quyền.
-7. **Viết test cả `ALLOW` và `DENY`:** nhất là cùng role khác owner, khác tenant, thay đổi trạng thái, thu hồi quyền và route alias.
-8. **Giám sát trong vận hành:** ghi audit decision tại server, cảnh báo các endpoint nhạy cảm thiếu dữ liệu decision, kiểm tra các thay đổi policy/role.
+1. **Inventory sensitive actions:** read, update, delete, data export, grant permission, change owner, delegation, approval, tenant management.
+2. **Bind actions to explicit policies:** who may do what, on which resource type, under which RBAC/ABAC, ACL, tenant, SoD, and MFA conditions.
+3. **Identify all execution points:** REST, GraphQL, gRPC, jobs, events, batches, webhooks, admin tools, and services.
+4. **Build hard-to-bypass guards:** use consistent middleware/decorators and service/policy enforcement; still check against the actual resource.
+5. **Place checks before side effects:** only write to DB, enqueue jobs, or emit events after a valid `ALLOW`. For TOCTOU, use transactions or versioning to synchronize.
+6. **Check returned data:** filter lists, pagination, sensitive fields, and export contents by permission.
+7. **Write both `ALLOW` and `DENY` tests:** especially same role different owner, cross-tenant, state changes, revocation, and alias routes.
+8. **Monitor in operations:** record server-side audit decisions, alert on sensitive endpoints missing decision data, and review policy/role changes.
 
-Khi review một pull request, đừng chỉ tìm từ khóa `authorize` ở controller. Hãy theo dõi đường đi từ request đến **hành động thật**: service nào thực hiện, query nào đọc dữ liệu, worker nào chạy, và có đường nào không sử dụng cùng policy hay không.
+During pull request review, do not look only for the `authorize` keyword in controllers. Trace the path from request to **actual action**: which service executes, which query reads data, which worker runs, and whether any path bypasses the same policy.
 
-### Những câu hỏi quan trọng khi code review
+### Key questions during code review
 
-| Câu hỏi | Điều cần thấy trong code/test |
+| Question | What to see in code/tests |
 | --- | --- |
-| Ai là chủ thể của request? | Danh tính do server xác thực; không tin `userId` tự khai |
-| Action cụ thể nào cần quyền? | Mã quyền tương ứng với chức năng, ví dụ `report:export` |
-| Tài nguyên nào bị tác động? | ID, tenant, owner, ACL, trạng thái lấy từ nguồn đáng tin cậy |
-| Kiểm tra quyền xảy ra khi nào? | Trước đọc/trả dữ liệu nhạy cảm hoặc side effect; sát thời điểm thực thi |
-| Có nhánh nào bỏ qua không? | Tests cho error path, bulk, admin, GraphQL, worker và version cũ |
-| Khi policy service lỗi thì sao? | Không cho phép mặc định; có audit và xử lý lỗi phù hợp |
-| Quyền thay đổi giữa hai request thì sao? | Version/revocation và kiểm tra quyền hiện hành |
-| Test có phát hiện cập nhật trái phép không? | Assert DB, queue, output và audit, không chỉ HTTP status |
+| Who is the request's subject? | Server-authenticated identity; never trust self-asserted `userId` |
+| Which specific action requires permission? | Permission code matching the function, e.g., `report:export` |
+| Which resource is affected? | ID, tenant, owner, ACL, status loaded from authoritative sources |
+| When does the permission check occur? | Before reading/returning sensitive data or side effects; close to execution time |
+| Can any branch bypass it? | Tests for error paths, bulk, admin, GraphQL, workers, and legacy versions |
+| What happens when the policy service fails? | Does not allow by default; appropriate audit and error handling |
+| What if permissions change between requests? | Versioning/revocation and checking current permissions |
+| Do tests detect unauthorized updates? | Assert DB, queue, output, and audit—not just HTTP status |
 
-## 10. Bài tập tình huống
+## 10. Scenario exercise
 
-Một ứng dụng SaaS dùng ba nhóm role: `viewer`, `editor`, `tenant-admin`. Mỗi tài liệu thuộc đúng một tenant. Hệ thống có các API:
+A SaaS application uses three role groups: `viewer`, `editor`, `tenant-admin`. Each document belongs to exactly one tenant. The system exposes these APIs:
 
 ~~~text
 GET    /tenants/{tenant}/documents/{id}
@@ -465,21 +465,21 @@ POST   /tenants/{tenant}/documents/{id}/export
 POST   /tenants/{tenant}/members/{id}/roles
 ~~~
 
-Ứng dụng xác thực token ở gateway. Backend không gọi policy service ở endpoint `export`; `PATCH` chỉ kiểm tra `role=editor`; endpoint role assignment chỉ kiểm tra `isAuthenticated`. Một background worker có tài khoản dịch vụ đọc được báo cáo của tất cả tenant.
+The application authenticates tokens at the gateway. The backend does not call the policy service on the `export` endpoint; `PATCH` only checks `role=editor`; the role assignment endpoint only checks `isAuthenticated`. A background worker runs with a service account capable of reading reports across all tenants.
 
-**Yêu cầu thực hành:**
+**Practice tasks:**
 
-1. Chỉ ra tối thiểu ba vị trí đang thiếu kiểm tra phân quyền và hậu quả tương ứng.
-2. Mô tả dữ liệu đầu vào cần xác minh khi Alice có role `editor` ở `org-a` nhưng gửi request sửa tài liệu ở `org-b`.
-3. Thiết kế điểm kiểm tra quyền cho `export` cả ở lúc enqueue và khi worker chạy, bao gồm trường hợp thu hồi quyền sau khi tạo job.
-4. Phân biệt trường hợp `viewer` không được export với trường hợp user không đăng nhập. API nên dùng hành vi từ chối nào theo contract?
-5. Lập ma trận kiểm thử tối thiểu cho `viewer`, `editor` và `tenant-admin` trên hai tenant; có ca `ALLOW` hợp lệ, `DENY` chức năng, object, tenant và mass assignment.
-6. Giải thích tại sao chỉ thêm `hasRole("editor")` vào `PATCH` vẫn chưa giải quyết triệt để lỗi.
+1. Identify at least three locations missing authorization checks and their corresponding consequences.
+2. Describe the inputs that must be verified when Alice holds the `editor` role in `org-a` but sends a request to edit a document in `org-b`.
+3. Design authorization checkpoints for `export` at both enqueue time and worker execution time, including the case where permission is revoked after job creation.
+4. Distinguish between a `viewer` not allowed to export and an unauthenticated user. Which rejection behavior should the API follow per contract?
+5. Construct a minimal test matrix for `viewer`, `editor`, and `tenant-admin` across two tenants; include valid `ALLOW` cases and `DENY` cases for function-level, object-level, tenant-level, and mass assignment.
+6. Explain why adding `hasRole("editor")` to `PATCH` alone does not fully resolve the flaw.
 
-**Gợi ý đối chiếu:** gateway chỉ xác thực danh tính; `export` thiếu quyền theo action và tài nguyên, `PATCH` thiếu tenant/ACL/trạng thái tài nguyên, role assignment cần kiểm tra khả năng **cấp role nào cho ai ở tenant nào**. Worker phải ràng buộc hành động với quyền người yêu cầu hoặc cơ chế ủy quyền giới hạn rõ ràng. Bổ sung test với user đã đăng nhập nhưng thiếu quyền và xác minh **không có dữ liệu hay side effect trái phép**.
+**Reference hints:** the gateway only authenticates identity; `export` lacks action- and resource-level authorization, `PATCH` lacks tenant/ACL/resource-state checks, and role assignment must verify **which roles can be granted to whom in which tenant**. The worker must bind execution to the requester's permissions or a clearly scoped delegation mechanism. Add tests with authenticated-but-unauthorized users and verify **no unauthorized data changes or side effects**.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-**Missing authorization check là lỗi bỏ qua quyết định cấp quyền tại một điểm thực thi.** Người dùng có thể được xác thực đúng và vẫn không có quyền trên chức năng, đối tượng, trường dữ liệu hoặc tenant đang yêu cầu.
+**A missing authorization check is the omission of a permission decision at an execution point.** A user can be properly authenticated and still lack permission on the requested function, object, field, or tenant.
 
-Để phòng tránh, hãy mô hình hóa rõ **subject – action – resource – context**, thực thi quyền ở server trước khi phát sinh tác động, từ chối mặc định khi không có `ALLOW` hợp lệ, bảo vệ mọi đường gọi cùng nghiệp vụ và kiểm thử cả kết quả lẫn dữ liệu thực tế sau request. Một guard đúng ở route này không tự bảo vệ route khác hoặc worker phía sau.
+To prevent it, explicitly model **subject – action – resource – context**, enforce permissions on the server before side effects occur, deny by default without a valid `ALLOW`, protect every path executing the same business logic, and test both responses and actual post-request data state. A correct guard on one route does not automatically protect another route or downstream worker.

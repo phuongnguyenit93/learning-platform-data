@@ -1,65 +1,65 @@
-# Audit actor và subject: ghi đúng người thao tác khi Impersonation
+# Auditing Actor and Subject: Recording the Real Actor During Impersonation
 
-Trong một hệ thống SaaS, nhân viên hỗ trợ **U-S01** được phép mở phiên hỗ trợ để thao tác thay mặt khách hàng **U-C17**, nhằm tìm nguyên nhân tài liệu không hiển thị. Nếu hệ thống ghi audit chỉ với **userId=U-C17** vì giao diện đang ở chế độ “đăng nhập như khách hàng”, người điều tra có thể kết luận sai rằng khách hàng tự sửa tài liệu. Ngược lại, nếu chỉ ghi **actor=U-S01**, audit không cho biết nhân viên hỗ trợ đã hành động dưới ngữ cảnh quyền của khách hàng nào, trên tenant nào và theo phiên hỗ trợ nào.
+In a SaaS system, support agent **U-S01** is authorized to open a support session to act on behalf of customer **U-C17** in order to investigate why a document is not appearing. If the system records audits with only **userId=U-C17** because the UI is in "logged in as customer" mode, investigators may falsely conclude the customer edited the document themselves. Conversely, recording only **actor=U-S01** omits which customer's permission context the agent acted under, in which tenant, and under which support session.
 
-**Audit actor và subject trong impersonation** là việc thu thập và liên kết bằng chứng đáng tin về **người/chủ thể thật sự thực hiện hành động** (**actor**), **chủ thể đang được đại diện** (**effective subject**), **quyền được sử dụng**, **phạm vi tenant/tài nguyên** và **kết quả thực thi**. Không được đồng nhất hai danh tính hay thay actor thật bằng subject giả lập trong audit.
+**Auditing actor and subject in impersonation** means collecting and linking trustworthy evidence of **who actually performed the action** (**actor**), **who was being represented** (**effective subject**), **what permissions were exercised**, **tenant/resource scope**, and **execution outcome**. The two identities must never be conflated, nor may the real actor be replaced by the simulated subject in audit logs.
 
-**Nguyên tắc cốt lõi:** Impersonation **không biến người hỗ trợ thành khách hàng thật**, và không tự trao toàn bộ quyền của khách hàng cho người hỗ trợ. Mỗi request phải được xác thực, kiểm tra quyền trong ngữ cảnh impersonation và thực thi tại server. Audit phải phân biệt **yêu cầu**, **quyết định phân quyền** và **thay đổi dữ liệu đã commit**. Một sự kiện audit chỉ là bằng chứng hệ thống ghi nhận, **không tự là permission**.
+**Core principle:** Impersonation **does not turn a support agent into the real customer**, and does not automatically grant all of the customer's permissions to the support agent. Every request must be authenticated, authorized within the impersonation context, and enforced server-side. Audits must distinguish **request**, **authorization decision**, and **committed data modification**. An audit event is solely recorded system evidence—**not a permission itself**.
 
-Bài thuộc chương **Impersonation** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**, áp dụng mô hình **subject – action – resource – context**, RBAC/ABAC, quyền cấp đối tượng và tenant, bảo vệ PEP/PDP/PIP/PAP, quản lý policy, kiểm toán và kiểm thử truy cập trái phép. Tất cả mã và ID trong bài là ví dụ minh họa, không mô tả một hệ thống đang vận hành.
+This lesson belongs to the **Impersonation** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module, applying the **subject – action – resource – context** model, RBAC/ABAC, object- and tenant-level permissions, PEP/PDP/PIP/PAP defenses, policy management, auditing, and testing unauthorized access. All code and IDs in this lesson are illustrative examples, not descriptions of a running production system.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **real actor**, **authenticated principal**, **effective subject**, **target account**, **human identity**, **executor workload** và người chấp thuận phiên.
-2. Hiểu vì sao chỉ ghi một trường **userId** làm audit mơ hồ khi có impersonation, delegation và on-behalf-of (OBO).
-3. Thiết kế audit cho **start, approve, use, deny, end, revoke, expire** và trường hợp phiên bị chiếm dụng.
-4. Liên kết **actor – subject – impersonation session – tenant – resource – action – policy decision – execution outcome** bằng ID và phiên bản tin cậy.
-5. Không cho client tự đặt **actorId**, **effectiveSubjectId**, **reason**, **approvedBy** hoặc **tenantId** để hợp thức hóa hành động.
-6. Hiểu các mô hình quyết định quyền **actor-only, subject-only, policy riêng, intersection và constrained delegation**, và vì sao subject-only không an toàn khi dùng vô điều kiện.
-7. Áp dụng audit có cấu trúc tại API, GraphQL, service-to-service, worker, cache, export và webhook.
-8. Xây dựng bảng dữ liệu, transactional outbox, kiểm soát đọc audit, bảo vệ toàn vẹn và tránh log secret.
-9. Tổ chức kiểm thử self-approval, khác tenant, thao tác sau revoke, race/TOCTOU và audit không khớp dữ liệu thực.
-10. Dùng audit để điều tra mà không suy đoán actor thực chỉ từ IP, email, giao diện hoặc timestamp.
+1. Distinguish **real actor**, **authenticated principal**, **effective subject**, **target account**, **human identity**, **executor workload**, and session approver.
+2. Understand why logging a single **userId** field makes audits ambiguous under impersonation, delegation, and on-behalf-of (OBO).
+3. Design auditing for **start, approve, use, deny, end, revoke, expire**, and compromised-session scenarios.
+4. Link **actor – subject – impersonation session – tenant – resource – action – policy decision – execution outcome** using trusted IDs and versions.
+5. Prevent clients from self-setting **actorId**, **effectiveSubjectId**, **reason**, **approvedBy**, or **tenantId** to legitimize actions.
+6. Understand **actor-only, subject-only, dedicated policy, intersection, and constrained delegation** permission models, and why unconditional subject-only is unsafe.
+7. Apply structured auditing across APIs, GraphQL, service-to-service calls, workers, caches, exports, and webhooks.
+8. Build database tables, transactional outboxes, audit read controls, integrity protections, and avoid logging secrets.
+9. Organize tests for self-approval, wrong tenant, post-revocation operations, races/TOCTOU, and audits diverging from actual data.
+10. Use audits for investigation without guessing the real actor solely from IP, email, UI, or timestamps.
 
-## 2. Các thuật ngữ không được đánh đồng
+## 2. Terms That Must Not Be Conflated
 
-| Thuật ngữ | Ví dụ | Ý nghĩa |
+| Term | Example | Meaning |
 |---|---|---|
-| **Real actor** | U-S01 | Người thực sự đang thực hiện thao tác; nếu có impersonation, vẫn là U-S01 |
-| **Authenticated principal** | U-S01 | Principal được xác thực ở entry point bằng session/token đáng tin |
-| **Actor human identity** | H-S01 | Con người gắn với actor, dùng khi cần SoD và tài khoản phụ |
-| **Effective subject** | U-C17 | Principal mà phiên đang đại diện cho một số thao tác |
-| **Target account** | U-C17 | Tài khoản được chọn để hỗ trợ; chưa có nghĩa phiên đã được cấp phép |
-| **Impersonation session** | IMP-701 | Bản ghi ủy quyền/phiên act-as cụ thể có scope, trạng thái, thời hạn |
-| **Approver** | U-A09 | Người chấp thuận phiên nếu chính sách đòi approval |
-| **Verified tenant** | T-ALPHA | Tenant được server xác minh cho hành động |
-| **Resource owner** | U-C17 hoặc người khác | Quan hệ sở hữu của đối tượng, không mặc định bằng subject |
-| **Executor workload** | W-3 | Service/worker thực thi job; không phải human actor lúc khởi tạo |
-| **Delegator** | Chủ thể ủy quyền | Có thể tồn tại trong delegation; không đồng nhất với effective subject |
-| **Requester** | U-S01 | Người gửi đề nghị mở phiên hoặc tạo job; có thể khác executor |
+| **Real actor** | U-S01 | Person actually executing the operation; under impersonation, still U-S01 |
+| **Authenticated principal** | U-S01 | Principal authenticated at entry point via trusted session/token |
+| **Actor human identity** | H-S01 | Human tied to the actor, used for SoD and secondary accounts |
+| **Effective subject** | U-C17 | Principal whose context the session represents for certain actions |
+| **Target account** | U-C17 | Account selected for support; does not yet mean session is authorized |
+| **Impersonation session** | IMP-701 | Specific act-as authorization/session record with scope, status, expiry |
+| **Approver** | U-A09 | Person approving the session when policy requires approval |
+| **Verified tenant** | T-ALPHA | Tenant verified by server for the operation |
+| **Resource owner** | U-C17 or another | Ownership relation on the object, not equal to subject by default |
+| **Executor workload** | W-3 | Service/worker running a job; not the initiating human actor |
+| **Delegator** | Delegating entity | May exist in delegation; not identical to effective subject |
+| **Requester** | U-S01 | Person requesting to open a session or enqueue a job; may differ from executor |
 
-Ví dụ một yêu cầu hỗ trợ:
+Example support request:
 
 ~~~text
 Authenticated principal = U-S01
-Real actor             = U-S01 (human H-S01)
-Effective subject      = U-C17
-Impersonation session  = IMP-701
-Verified tenant        = T-ALPHA
-Action                 = document:read
-Resource               = D-101
-Policy source          = support-impersonation-policy v7
+Real actor              = U-S01 (human H-S01)
+Effective subject       = U-C17
+Impersonation session   = IMP-701
+Verified tenant         = T-ALPHA
+Action                  = document:read
+Resource                = D-101
+Policy source           = support-impersonation-policy v7
 ~~~
 
-Một audit event đúng **cần giữ cả U-S01 và U-C17** với tên trường khác nhau. Nếu không có impersonation, có thể **realActorId == effectiveSubjectId** hoặc không dùng effectiveSubjectId; schema phải thể hiện rõ ngữ nghĩa chứ không được tự suy từ việc trường bị thiếu.
+A proper audit event **must retain both U-S01 and U-C17** in separate fields. When no impersonation is active, **realActorId == effectiveSubjectId** or effectiveSubjectId may be omitted; the schema must explicitly express semantics rather than inferring them from missing fields.
 
-### 2.1. “Subject” trong quyết định phân quyền không luôn là effective subject
+### 2.1. "Subject" in Authorization Decisions Is Not Always Effective Subject
 
-Trong mô hình tổng quát, **subject** là chủ thể mà policy đánh giá. Khi impersonation, quyết định thường cần **cặp actor thật + effective subject**, cùng session và các giới hạn. Một implementation có thể biểu diễn chúng trong object **composite subject** thay vì lặng lẽ thay subject bằng user khách hàng.
+In the general model, **subject** is the entity evaluated by policy. Under impersonation, decisions usually require the **pair of real actor + effective subject**, plus session and bounds. Implementations can represent them in a **composite subject** object rather than silently replacing subject with the customer user.
 
-Ví dụ:
+Example:
 
 ~~~text
 subject = {
@@ -77,30 +77,30 @@ context = {
 }
 ~~~
 
-Policy có thể yêu cầu actor được hỗ trợ ở tenant và subject được phép xem D-101; sau đó còn giới hạn các action được phép trong IMP-701.
+Policy can require that the actor is authorized to support the tenant and the subject can view D-101, then further constrain actions permitted within IMP-701.
 
-### 2.2. “Ai thực sự làm?” khác “Quyền của ai được xét?”
+### 2.2. "Who Actually Did It?" Differs from "Whose Permissions Are Evaluated?"
 
-Trong một mô hình hỗ trợ, actor có thể làm những thao tác đọc hạn chế **dựa trên quyền của target**. Điều đó không có nghĩa actor mang danh tính target hoặc được ghi vào **createdBy/approvedBy** như thể target tự làm. Với thao tác ghi, domain model có thể cần trường riêng **performedByActorId** và **onBehalfOfSubjectId**; quy tắc kế toán/SoD phải được định nghĩa rõ.
+In a support model, an actor may perform limited reads **based on target permissions**. That does not mean the actor assumes the target's identity or gets recorded in **createdBy/approvedBy** as if the target acted themselves. For writes, the domain model may need separate **performedByActorId** and **onBehalfOfSubjectId** fields; accounting/SoD rules must be defined explicitly.
 
-### 2.3. Impersonation khác login bằng mật khẩu khách hàng
+### 2.3. Impersonation Differs from Logging In with Customer Passwords
 
-Một quy trình impersonation hợp lệ cần phiên được cấp phép và ghi vết. **Không yêu cầu khách hàng tiết lộ mật khẩu hoặc token**, không âm thầm thay browser session bằng credential khách hàng. Nếu người hỗ trợ biết mật khẩu khách hàng và đăng nhập trực tiếp, log AuthN thường chỉ thấy khách hàng, khiến việc quy trách nhiệm khó khăn và phá vỡ mô hình kiểm soát.
+Legitimate impersonation requires an authorized, traced session. **Never ask customers to disclose passwords or tokens**, and never silently swap browser sessions for customer credentials. If support knows a customer's password and logs in directly, AuthN logs show only the customer, breaking accountability and undermining controls.
 
-## 3. Tình huống ví dụ trong SaaS đa tenant
+## 3. Example Multi-Tenant SaaS Scenario
 
-SaaS quản lý tài liệu có hai tenant:
+A document-management SaaS has two tenants:
 
-| Principal | Role/quan hệ | Tenant |
+| Principal | Role/Relationship | Tenant |
 |---|---|---|
-| **U-S01 / H-S01** | SupportAgent có quyền hỗ trợ hạn chế | Phạm vi được phê duyệt, không có quyền global mặc định |
-| **U-C17 / H-C17** | ProjectEditor, chủ hồ sơ cần hỗ trợ | T-ALPHA/P-10 |
+| **U-S01 / H-S01** | SupportAgent with bounded support permissions | Approved scope, no global permissions by default |
+| **U-C17 / H-C17** | ProjectEditor, owner of records needing support | T-ALPHA/P-10 |
 | **U-C29 / H-C29** | ProjectViewer | T-ALPHA/P-20 |
 | **U-C70 / H-C70** | TenantAdmin | T-BETA |
-| **U-A09 / H-A09** | SupportApprover | Phạm vi chấp thuận phiên hỗ trợ |
-| **W-3** | SupportJobWorker | Chỉ xử lý job hợp lệ |
+| **U-A09 / H-A09** | SupportApprover | Scope to approve support sessions |
+| **W-3** | SupportJobWorker | Processes valid jobs only |
 
-Tài liệu:
+Documents:
 
 | ID | Tenant | Project | Owner | Classification |
 |---|---|---|---|---|
@@ -108,7 +108,7 @@ Tài liệu:
 | D-102 | T-ALPHA | P-20 | U-C29 | confidential |
 | D-201 | T-BETA | P-90 | U-C70 | internal |
 
-Phiên **IMP-701**:
+Session **IMP-701**:
 
 ~~~json
 {
@@ -125,23 +125,23 @@ Phiên **IMP-701**:
 }
 ~~~
 
-Các hành động:
+Operations:
 
-| Request trong IMP-701 | Kỳ vọng | Dấu vết phải có |
+| Request in IMP-701 | Expectation | Required Trail |
 |---|---|---|
-| U-S01 xem D-101 | Có thể Permit | Actor U-S01, subject U-C17, action read, D-101, session IMP-701 |
-| U-S01 sửa D-101 | Deny vì scope chỉ read/inspect | Deny không có UPDATE, reason ACTION_NOT_ALLOWED |
-| U-S01 xem D-102 | Deny vì khác project/object scope | Không trả metadata D-102 nếu ngoài quyền |
-| U-S01 xem D-201 | Deny cross-tenant | Source tenant và resource tenant đối chiếu tại server |
-| U-S01 dùng IMP-701 sau expiry | Deny | EXPIRED với thời gian trusted |
-| U-S01 bắt đầu phiên khác cho U-C70 khi chưa được cấp | Deny | Không tạo session active |
-| W-3 xử lý job sau khi IMP-701 bị revoke | Không dùng cached Permit | Job, real requester, workload, session version, outcome |
+| U-S01 views D-101 | May Permit | Actor U-S01, subject U-C17, action read, D-101, session IMP-701 |
+| U-S01 edits D-101 | Deny because scope is read/inspect only | Deny with no UPDATE, reason ACTION_NOT_ALLOWED |
+| U-S01 views D-102 | Deny because outside project/object scope | No D-102 metadata returned if out of bounds |
+| U-S01 views D-201 | Deny cross-tenant | Source tenant and resource tenant cross-checked server-side |
+| U-S01 uses IMP-701 post-expiry | Deny | EXPIRED against trusted clock |
+| U-S01 starts another session for U-C70 without grant | Deny | No active session created |
+| W-3 processes job after IMP-701 revoked | Never use cached Permit | Job, real requester, workload, session version, outcome |
 
-**Được hỗ trợ U-C17** không có nghĩa được nhìn mọi tài liệu mà tenant T-ALPHA sở hữu. Object gate, field policy, trạng thái tài liệu và giới hạn hành động vẫn còn hiệu lực.
+**Supporting U-C17** does not grant visibility into every document owned by tenant T-ALPHA. Object gates, field policies, document states, and action limits still apply.
 
-## 4. Vì sao audit chỉ ghi userId là sai?
+## 4. Why Auditing Only `userId` Is Wrong
 
-Giả sử API trả:
+Suppose an API emits:
 
 ~~~json
 {
@@ -152,19 +152,19 @@ Giả sử API trả:
 }
 ~~~
 
-Bản ghi này **không cho biết**:
+This record **does not tell us**:
 
-- U-C17 có thực sự đăng nhập không?
-- Có một agent nào impersonate U-C17?
-- Session impersonation được cấp bởi ai, vì lý do nào?
-- Quyền thao tác là quyền trực tiếp, quyền support hay một delegation?
-- Quyết định chính sách nào được sử dụng?
-- UPDATE có commit hay chỉ API trả HTTP 200?
-- Tenant của resource có được xác minh không?
+- Did U-C17 actually log in?
+- Was an agent impersonating U-C17?
+- Who issued the impersonation session, and why?
+- Was the authority direct permission, support access, or delegation?
+- Which policy decision was evaluated?
+- Did the UPDATE actually commit or did the API just return HTTP 200?
+- Was the resource's tenant verified?
 
-Nếu từ đó suy “khách hàng tự sửa D-101”, audit đang dẫn tới **quy trách nhiệm sai**.
+Inferring "the customer updated D-101 themselves" leads to **misattributed accountability**.
 
-Một schema cải thiện:
+An improved schema:
 
 ~~~json
 {
@@ -181,98 +181,98 @@ Một schema cải thiện:
 }
 ~~~
 
-Đây mới là **mô hình minh họa**. Với thao tác dữ liệu nhạy cảm, cần thêm policy/identity version, request/decision ID và chứng cứ session.
+This is still an **illustrative model**. For sensitive data operations, add policy/identity versions, request/decision IDs, and session evidence.
 
-### 4.1. Không dùng subject làm khóa chính của việc quy trách nhiệm
+### 4.1. Never Use Subject as the Primary Key for Accountability
 
-Một audit search theo subject=U-C17 có thể liệt kê hoạt động thực hiện **bởi chính U-C17** lẫn **bởi các agent nhân danh U-C17**. API điều tra nên cho lọc riêng:
+Searching audits by subject=U-C17 can return actions performed **by U-C17 themselves** mixed with **agents acting on behalf of U-C17**. Investigation APIs should allow filtering separately by:
 
-- Hoạt động **performedByActorId=U-S01**.
-- Hoạt động **effectiveSubjectId=U-C17**.
-- Hoạt động **underImpersonationSessionId=IMP-701**.
-- Những hành động actor và subject khác nhau.
-- Những thay đổi domain đã commit khác với request bị chặn.
+- Operations **performedByActorId=U-S01**.
+- Operations **effectiveSubjectId=U-C17**.
+- Operations **underImpersonationSessionId=IMP-701**.
+- Actions where actor and subject differ.
+- Committed domain changes versus blocked requests.
 
-### 4.2. “Hành động thay mặt” không được làm giả lịch sử người tạo
+### 4.2. "Acting on Behalf Of" Must Not Forge Authorship History
 
-Một API nghiệp vụ có thể lưu **lastModifiedBy=U-C17** theo thiết kế lịch sử trước đó. Khi hỗ trợ bắt đầu impersonation, không nên âm thầm ghi như khách hàng tự sửa. Nên bổ sung **lastModifiedByActorId**, **onBehalfOfSubjectId**, audit correlation hoặc actor context tương đương. Quy định chính xác phụ thuộc domain, nhưng **dữ liệu chứng cứ không được đánh mất actor thật**.
+A business API might store **lastModifiedBy=U-C17** by legacy design. Once support uses impersonation, never silently record it as a customer-initiated edit. Add **lastModifiedByActorId**, **onBehalfOfSubjectId**, audit correlation, or equivalent actor context. Exact conventions depend on the domain, yet **evidentiary records must never lose the real actor**.
 
-## 5. Bộ câu hỏi kiểm toán cần trả lời
+## 5. Audit Questions a System Must Answer
 
-Một hệ thống có impersonation cần trả lời được các câu hỏi:
+A system supporting impersonation must be able to answer:
 
-1. **Ai đã đề nghị** mở phiên, có phải principal đã AuthN?
-2. **Ai phê duyệt** nếu chính sách yêu cầu, phê duyệt scope nào?
-3. **Phiên impersonation nào** được mở, trạng thái và version ở thời điểm sử dụng?
-4. **Vì sao cần hỗ trợ**? Có supportCaseId, mục đích và thời hạn hợp lệ không?
-5. **Người thật đã thao tác** là ai, có impersonation/alternate account không?
-6. **Effective subject** là ai, target có thuộc đúng tenant/đối tượng cần hỗ trợ không?
-7. **Action/resource** thật được yêu cầu và thực thi là gì?
-8. **PDP/PEP quyết định** Permit/Deny/Indeterminate dựa trên policy version nào?
-9. **Điều kiện actor và subject** nào được áp dụng, có explicit Deny/SoD không?
-10. **Có side effect thực**? DB, job, email, export, file, provider call đã xảy ra không?
-11. **Phiên có bị revoke/expire** trước thao tác không? Revoke đã đến mọi PEP chưa?
-12. **Actor có làm chéo tenant** hoặc vượt action/field được cấp không?
-13. **Token/header có đáng tin** hay chỉ là client khai actor/subject?
-14. **Audit có còn toàn vẹn**, có missing events, duplicate, out-of-order không?
-15. **Người xem audit** có quyền xem danh tính/case/data nhạy cảm không?
+1. **Who requested** opening the session, and were they an AuthN principal?
+2. **Who approved** it if policy requires, and what scope did they approve?
+3. **Which impersonation session** was opened, and what were its status and version at use time?
+4. **Why was support needed**? Is there a valid supportCaseId, purpose, and duration?
+5. **Who actually acted**—was there impersonation or an alternate account?
+6. **Who was the effective subject**, and did the target belong to the right tenant/object?
+7. What **actual action/resource** was requested and executed?
+8. Did **PDP/PEP decide** Permit/Deny/Indeterminate under which policy version?
+9. Which **actor and subject conditions** applied, and were there explicit Denys/SoD?
+10. **Were there real side effects**? Did DB writes, jobs, emails, exports, files, or provider calls occur?
+11. **Was the session revoked/expired** prior to the operation? Had revocation reached every PEP?
+12. **Did the actor cross tenants** or exceed granted actions/fields?
+13. **Were tokens/headers trustworthy**, or merely client-asserted actor/subject?
+14. **Is the audit trail intact**, free of missing, duplicate, or out-of-order events?
+15. **Is the audit viewer** authorized to see sensitive identities/cases/data?
 
-Không nên kết luận “Permit nghĩa là đã sửa dữ liệu”; cần đối soát **authorization decision** với **enforcement outcome**.
+Never assume "Permit means data was modified"; reconcile **authorization decision** against **enforcement outcome**.
 
-## 6. Vòng đời impersonation và các sự kiện audit
+## 6. Impersonation Lifecycle and Audit Events
 
-Một phiên thường có giai đoạn đề nghị, chấp thuận, mở, dùng, kết thúc hoặc bị thu hồi.
+A session typically passes through request, approval, activation, use, end, or revocation stages.
 
-| Sự kiện audit | Thời điểm | Nội dung tối thiểu |
+| Audit Event | Timing | Minimum Contents |
 |---|---|---|
-| **ImpersonationRequested** | Actor đề nghị act-as | Actor, target, tenant selector, support case, scope đề nghị |
-| **ImpersonationStartDenied** | Không thể mở phiên | Effect/reason, actor thật, no session active |
-| **ImpersonationApproved** | Approver độc lập phê duyệt nếu bắt buộc | Approver, scope/revision, policy version |
-| **ImpersonationStarted** | Session active đã commit | Actor, subject, tenant, allowed actions, expiry, session version |
-| **ImpersonationUseEvaluated** | PEP/PDP xét action | Session ID, action/resource, decision và policy context |
-| **ImpersonationUseDenied** | Request bị chặn | Reason, action/resource, no side effect |
-| **ImpersonationActionCommitted** | Hành động ghi đã commit | Actor/subject, transaction, before/after version |
-| **ImpersonationDataReturned** | Dữ liệu thực được trả theo hợp đồng | Resource/field set, response scope, không log nội dung |
-| **ImpersonationJobSubmitted** | Job được enqueue | Requester, executor job context, chưa phải executed |
-| **ImpersonationEnded** | Actor kết thúc phiên | Kết thúc có thẩm quyền, session version |
-| **ImpersonationRevoked** | Admin/security/target thu hồi theo policy | Real actor thực hiện revoke, reason, hiệu lực |
-| **ImpersonationExpired** | Đã quá deadline | Trạng thái suy từ thời gian, scheduler event là tùy chọn |
-| **ImpersonationSuspended** | Khóa tạm thời | Scope, actor, reason, version |
-| **ImpersonationSessionAnomaly** | Phát hiện truy cập đáng ngờ | Tín hiệu, correlation, không tự kết luận tấn công |
+| **ImpersonationRequested** | Actor requests act-as | Actor, target, tenant selector, support case, proposed scope |
+| **ImpersonationStartDenied** | Cannot open session | Effect/reason, real actor, no active session |
+| **ImpersonationApproved** | Independent approver approves if required | Approver, scope/revision, policy version |
+| **ImpersonationStarted** | Active session committed | Actor, subject, tenant, allowed actions, expiry, session version |
+| **ImpersonationUseEvaluated** | PEP/PDP evaluates action | Session ID, action/resource, decision, and policy context |
+| **ImpersonationUseDenied** | Request blocked | Reason, action/resource, no side effects |
+| **ImpersonationActionCommitted** | Write operation committed | Actor/subject, transaction, before/after version |
+| **ImpersonationDataReturned** | Real data returned per contract | Resource/field set, response scope, no payload contents logged |
+| **ImpersonationJobSubmitted** | Job enqueued | Requester, executor job context, not yet executed |
+| **ImpersonationEnded** | Actor ends session | Authorized termination, session version |
+| **ImpersonationRevoked** | Admin/security/target revokes per policy | Real actor executing revoke, reason, effective scope |
+| **ImpersonationExpired** | Past deadline | State derived from time; scheduler event optional |
+| **ImpersonationSuspended** | Temporarily locked | Scope, actor, reason, version |
+| **ImpersonationSessionAnomaly** | Suspicious access detected | Signals, correlation, without auto-concluding an attack |
 
-Tên event tùy convention; cần đảm bảo **semantics rõ và có phiên bản schema**. Event **Started** chỉ được dùng sau khi session active được lưu. Event **UseEvaluated Permit** không đồng nghĩa với **ActionCommitted**. Sự kiện **Expired** không bắt buộc phải có scheduler; PEP phải Deny ngay theo expiresAt dù chưa có job dọn dẹp.
+Event names depend on conventions; ensure **clear semantics and schema versioning**. Emit **Started** only after the active session is persisted. **UseEvaluated Permit** is not **ActionCommitted**. An **Expired** event does not require a scheduler to take effect; the PEP must Deny immediately per `expiresAt` even before cleanup jobs run.
 
-### 6.1. Sơ đồ trạng thái
+### 6.1. State Diagram
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Requested: Agent xin mở phiên
-    Requested --> PendingApproval: Nếu yêu cầu reviewer
-    Requested --> Active: Policy cho phép trực tiếp
-    PendingApproval --> Active: Approval hợp lệ + server commit
-    Requested --> Denied: Thiếu quyền
-    PendingApproval --> Denied: Reviewer từ chối
-    Active --> Active: Request được quyết định/ghi audit
-    Active --> Suspended: Security tạm khóa
-    Suspended --> Active: Resume có thẩm quyền
-    Active --> Ended: Agent kết thúc
-    Active --> Revoked: Revoke khẩn
+    [*] --> Requested: Agent requests session
+    Requested --> PendingApproval: If reviewer required
+    Requested --> Active: Policy permits directly
+    PendingApproval --> Active: Valid approval + server commit
+    Requested --> Denied: Lacks permission
+    PendingApproval --> Denied: Reviewer declines
+    Active --> Active: Request decided/audited
+    Active --> Suspended: Security temporary lock
+    Suspended --> Active: Authorized resume
+    Active --> Ended: Agent ends
+    Active --> Revoked: Urgent revoke
     Active --> Expired: Trusted time >= expiresAt
     Suspended --> Revoked: Revoke
-    Suspended --> Expired: Hết hạn
+    Suspended --> Expired: Expired
     Denied --> [*]
     Ended --> [*]
     Revoked --> [*]
     Expired --> [*]
 ~~~
 
-**Active** là điều kiện cần để xét quyền khi request tới, không phải lời hứa mọi action sẽ được Permit. **Ended/Revoked/Expired** phải làm vô hiệu hóa khả năng dùng session theo hợp đồng, kể cả nếu frontend chưa cập nhật.
+**Active** is a necessary condition to evaluate incoming requests, not a promise that every action gets Permit. **Ended/Revoked/Expired** must disable session usage per contract, even if the frontend has not updated.
 
-### 6.2. Thay scope sau khi approve
+### 6.2. Changing Scope Post-Approval
 
-Nếu agent yêu cầu ban đầu chỉ **read**, không được nâng lên **delete** bằng sửa body hoặc record đã active mà giữ approval cũ. Thay đổi đáng kể phải tạo **revision/scope digest mới** và được đánh giá lại. Audit ghi old/new version và actor duyệt thay đổi, không UPDATE đè sự kiện lịch sử.
+If the agent initially requested only **read**, it cannot be elevated to **delete** by editing the request body or patching an active record while keeping the old approval. Significant changes must produce a **new revision/scope digest** and undergo re-evaluation. Audits record old/new versions and the actor approving the change, never updating historical events in place.
 
-## 7. Trình tự: chứng cứ từ lúc mở phiên đến hành động
+## 7. Sequence: Evidence from Session Start Through Action
 
 ~~~mermaid
 sequenceDiagram
@@ -285,43 +285,43 @@ sequenceDiagram
     participant O as Audit Outbox
     participant T as Target User U-C17
 
-    A->>UI: Chọn case/target và xin act-as
+    A->>UI: Select case/target and request act-as
     UI->>API: Start impersonation request
     API->>IAM: AuthN actor, verify target/tenant/session conditions
     API->>PDP: Check impersonation:start
-    PDP-->>API: Permit hoặc Deny/Indeterminate
-    alt Permit + approval/consent hoàn tất
-      API->>IAM: Transaction tạo IMP-701 active
+    PDP-->>API: Permit or Deny/Indeterminate
+    alt Permit + approval/consent complete
+      API->>IAM: Transaction creates active IMP-701
       IAM->>O: ImpersonationStarted
-      API-->>UI: Session reference có scope/thời hạn
-      A->>API: GET Document D-101 với session
+      API-->>UI: Scoped/time-limited session reference
+      A->>API: GET Document D-101 with session
       API->>IAM: Resolve actor + effective subject + session
       API->>PDP: Check support session + document:read
       PDP-->>API: Permit
       API->>DB: Read visibility/field-scoped D-101
-      DB-->>API: Dữ liệu được phép
-      API-->>UI: Response đã lọc
-      API->>O: DataReturned/decision audit theo contract
-    else Không đủ điều kiện
-      API-->>UI: Block, không có session usable
+      DB-->>API: Permitted data
+      API-->>UI: Filtered response
+      API->>O: DataReturned/decision audit per contract
+    else Conditions not met
+      API-->>UI: Block, no usable session
     end
-    T->>API: Yêu cầu revoke (nếu policy cho phép)
+    T->>API: Request revoke (if permitted by policy)
     API->>IAM: Revoke IMP-701 + version
     IAM->>O: ImpersonationRevoked
 ~~~
 
-Sơ đồ giản lược: **DataReturned** phải phản ánh dữ liệu thực được phát hành, không chỉ khi PDP trả Permit. Một số hệ thống dùng audit request bắt buộc trước khi trả dữ liệu; khi đó phải có cơ chế ghi bền vững/ghi nhận trạng thái trả dữ liệu phù hợp, không suy từ event thời điểm trước rằng client đã nhận thành công.
+Simplified sequence: **DataReturned** must reflect actual data released, not merely the PDP returning Permit. Some systems require auditing requests before returning data; in those cases, use durable logging/status tracking matching semantics rather than inferring from an earlier event that the client succeeded in receiving it.
 
-## 8. Chính sách impersonation: actor và effective subject cùng tham gia
+## 8. Impersonation Policy: Both Actor and Effective Subject Participate
 
-Bảo vệ impersonation đòi ít nhất hai quyết định:
+Protecting impersonation requires at least two decisions:
 
-1. **Có được mở phiên act-as với target này không?**
-2. **Trong phiên đó, có được thực hiện action trên resource cụ thể không?**
+1. **May an act-as session be opened for this target?**
+2. **Within that session, may this action be performed on the specific resource?**
 
-### 8.1. Chính sách mở phiên
+### 8.1. Session-Opening Policy
 
-Một policy ví dụ:
+An example policy:
 
 ~~~text
 PERMIT impersonation:start IF
@@ -329,7 +329,7 @@ PERMIT impersonation:start IF
   AND actor has support:impersonate in verified tenant/support scope
   AND actor passed required step-up authentication
   AND target exists and is eligible for support in tenant
-  AND support case is valid, assigned to actor and in scope
+  AND support case is valid, assigned to actor, and in scope
   AND requested allowedActions are within approved support policy
   AND purpose/consent/approval requirements are satisfied
   AND requested expiry <= maximum session duration
@@ -337,9 +337,9 @@ PERMIT impersonation:start IF
 ELSE DO NOT PERMIT
 ~~~
 
-Nếu target là **GlobalAdmin**, **security operator**, **billing owner** hoặc tài khoản chứa dữ liệu đặc biệt, có thể cấm impersonation hoặc cần cơ chế khác có giám sát. Không có chính sách “SupportAgent được act-as mọi user” mặc định.
+If the target is **GlobalAdmin**, **security operator**, **billing owner**, or an account holding special data, impersonation may be forbidden or require supervised alternatives. There is no default "SupportAgent can act-as any user" policy.
 
-### 8.2. Chính sách sử dụng phiên
+### 8.2. Session-Use Policy
 
 ~~~text
 PERMIT impersonation:use IF
@@ -350,36 +350,36 @@ PERMIT impersonation:use IF
   AND actor still meets support eligibility and case assignment
   AND represented subject/object permissions meet configured model
   AND resource tenant/owner/status/classification pass policy
-  AND no SoD, privileged-action or explicit Deny blocks operation
+  AND no SoD, privileged-action, or explicit Deny blocks operation
   AND policy and attributes meet freshness requirements
 ELSE DO NOT PERMIT
 ~~~
 
-Đừng chỉ kiểm tra **sessionId tồn tại**. Session phải thuộc đúng actor, target, tenant, action và trạng thái; ID bị đoán/lộ không được trở thành bearer quyền không giới hạn.
+Never check **sessionId exists** alone. The session must match exact actor, target, tenant, action, and state; a guessed/leaked ID must never become an unbounded bearer credential.
 
-### 8.3. Các mô hình quyền có thể chọn
+### 8.3. Permission Models to Choose From
 
-| Mô hình | Ý nghĩa | Cảnh báo |
+| Model | Meaning | Warning |
 |---|---|---|
-| **Actor permission riêng** | Support có tập action cố định, object scoping rõ | Không coi quyền target là quyền support |
-| **Constrained intersection** | Chỉ Permit khi actor/session và quyền effective subject đều cho phép | Cần định nghĩa cách xử lý Deny, field, object và context |
-| **Delegated capabilities** | Session có capability được cấp cho task/scope | Capability phải ràng buộc actor, target, tenant, expiry, revoke |
-| **Subject-only (không giới hạn)** | Dùng toàn bộ quyền target cho support | Thường nguy hiểm, có thể lạm dụng đặc quyền target |
+| **Dedicated actor permissions** | Support has a fixed action set, explicit object scoping | Do not treat target permissions as support permissions |
+| **Constrained intersection** | Permit only when both actor/session and effective subject permissions allow | Define handling of Deny, fields, objects, and context |
+| **Delegated capabilities** | Session carries task/scope-bound capabilities | Capabilities must bind actor, target, tenant, expiry, revoke |
+| **Subject-only (unrestricted)** | Grants all target rights to support | Generally dangerous; target privileges can be abused |
 
-Lựa chọn nào cũng phải có **policy tường minh**, không suy từ route hoặc UI. Một người hỗ trợ **không được tự động có quyền duyệt thanh toán, đọc secret, thay mật khẩu hoặc cấp role** chỉ vì target có các quyền ấy.
+Whichever option is chosen must have an **explicit policy**, never inferred from routes or UI. A support agent **must not automatically gain rights to approve payments, read secrets, change passwords, or grant roles** simply because the target holds those permissions.
 
 ### 8.4. PEP, PDP, PIP, PAP
 
-- **PEP:** API/GraphQL/domain service/worker thực thi Deny/Permit, ghi audit ở ranh giới.
-- **PDP:** Đánh giá actor, target, session, action, tenant, object, field, trạng thái và policy.
-- **PIP:** Cung cấp AuthN assurance, role assignment, support case, session state, resource metadata, membership.
-- **PAP:** Quản trị policy support scope, approval, maximum duration, revoke và audit schema/requirements.
+- **PEP:** API/GraphQL/domain service/worker enforcing Deny/Permit and auditing at boundaries.
+- **PDP:** Evaluates actor, target, session, action, tenant, object, field, status, and policy.
+- **PIP:** Provides AuthN assurance, role assignments, support cases, session state, resource metadata, memberships.
+- **PAP:** Administers support scope policies, approvals, max durations, revocations, and audit schemas/requirements.
 
-Lỗi PIP/PDP dẫn đến **Indeterminate**, không phải Permit mặc định. Audit cần phân biệt **NO_PERMISSION** với **AUTHZ_DEPENDENCY_UNAVAILABLE**.
+PIP/PDP errors yield **Indeterminate**, never a default Permit. Audits must distinguish **NO_PERMISSION** from **AUTHZ_DEPENDENCY_UNAVAILABLE**.
 
-## 9. Nguồn dữ liệu tin cậy của actor và subject
+## 9. Trusted Data Sources for Actor and Subject
 
-Một client có thể cố gửi:
+A client might try sending:
 
 ~~~http
 GET /api/documents/D-201 HTTP/1.1
@@ -390,60 +390,60 @@ X-Tenant-ID: T-BETA
 X-Is-Approved: true
 ~~~
 
-Các header này **không xác minh actor hoặc subject**. Server cần:
+These headers **do not verify actor or subject**. The server must:
 
-1. Xác thực credential của support agent bằng issuer/audience/signature/expiry/assurance phù hợp.
-2. Resolve impersonation session từ cookie/session reference hoặc token có tính toàn vẹn được kiểm chứng.
-3. Đối chiếu actor đã xác thực với actor đã được cấp phiên.
-4. Đọc effectiveSubjectId và tenant scope từ record/session claim **có thẩm quyền**.
-5. Kiểm tra active/revoked/expired và policy/identity version.
-6. Resolve resource metadata trong tenant từ nguồn tin cậy.
-7. Quyết định action theo policy impersonation và object/field.
-8. Sinh audit event từ context **đã xác minh**, không từ raw header.
+1. Authenticate the support agent's credentials checking issuer/audience/signature/expiry/assurance.
+2. Resolve the impersonation session from a cookie/session reference or integrity-verified token.
+3. Match the authenticated actor against the actor granted the session.
+4. Read `effectiveSubjectId` and tenant scope from an **authoritative** record/session claim.
+5. Check active/revoked/expired status and policy/identity version.
+6. Resolve resource metadata within the tenant from trusted sources.
+7. Decide the action per impersonation and object/field policies.
+8. Emit audit events from **verified** context, never raw headers.
 
-### 9.1. Session token có chữ ký vẫn cần kiểm tra revoke
+### 9.1. Signed Session Tokens Still Need Revocation Checks
 
-Một token act-as có chữ ký hợp lệ có thể còn hạn nhưng phiên đã bị thu hồi. Nếu token tự chứa toàn bộ scope, cần cách kiểm tra version/revocation, TTL ngắn và freshness contract. Không mặc định claim “role=Admin” trong token của effective subject vẫn hợp lệ khi target đổi role.
+A validly signed act-as token may be unexpired yet its session was already revoked. If tokens are self-contained, enforce version/revocation checks, short TTLs, and freshness contracts. Never assume an effective subject's "role=Admin" claim in a token remains valid after the target changes roles.
 
-### 9.2. Forwarded identity ở reverse proxy
+### 9.2. Forwarded Identity at Reverse Proxies
 
-Một proxy có thể thêm header **X-Authenticated-Actor** hoặc mTLS identity. Chỉ tin nếu proxy được cấu hình làm trust boundary, header client cùng tên đã bị loại bỏ/ghi đè, và backend xác minh kết nối/sự bảo vệ thích hợp. Khi không chắc nguồn, không dùng header làm căn cứ AuthN/AuthZ hoặc audit authoritative.
+A proxy may inject **X-Authenticated-Actor** or mTLS identity. Trust it only if the proxy is configured as a trust boundary, client-supplied headers of the same name are stripped/overwritten, and the backend verifies the connection/protections. When provenance is uncertain, never rely on headers for AuthN/AuthZ or authoritative audits.
 
-### 9.3. RequestId và traceId
+### 9.3. RequestId and TraceId
 
-RequestId do client tự gửi có thể hữu ích cho correlation nhưng **không phải khóa định danh đáng tin duy nhất**. Nên có server-generated unique request/event ID; nếu nhận client correlation ID, validate và ghi dưới trường riêng để tránh log injection hoặc trộn bằng chứng.
+Client-supplied RequestIds can assist correlation, yet **must not be the sole trusted identifier**. Generate unique server-side request/event IDs; if accepting client correlation IDs, validate and log them in a separate field to prevent log injection or evidence mixing.
 
-## 10. Schema event cho actor–subject audit
+## 10. Event Schema for Actor–Subject Auditing
 
-Một event minh họa:
+An illustrative event:
 
-| Nhóm | Trường | Ý nghĩa |
+| Group | Fields | Meaning |
 |---|---|---|
-| Identity | eventId, eventType, schemaVersion | ID/type và phiên bản event |
-| Timing | occurredAt, recordedAt, publishedAt | Thời gian hành động/lưu/phát |
-| Correlation | requestId, traceId, causationId, jobId | Liên kết các bước |
-| Authentication | authenticatedPrincipalId, actorHumanId, assurance | Ai thực sự AuthN |
-| Acting-as | realActorId, effectiveSubjectId, impersonationSessionId | Định danh hai phía |
-| Approval | requestedBy, approvedBy, approvalId, supportCaseId | Nguồn phê duyệt phiên |
-| Scope | verifiedTenantId, action, resourceType, resourceId, fieldSet | Phạm vi đã kiểm tra |
-| State | sessionStatus, sessionVersion, expiresAt | Phiên thực sự còn hợp lệ không |
-| Decision | decisionId, effect, reasonCode, policyVersion | Kết quả PDP |
-| Enforcement | enforcementOutcome, domainTransactionId, resourceVersion | Điều đã thực sự xảy ra |
-| Provenance | workloadId, delegationChainId, tokenIssuerRef | Đường request/execute |
-| Integrity | eventSequence, eventHash, checkpointId | Hỗ trợ phát hiện chỉnh sửa |
+| Identity | eventId, eventType, schemaVersion | Event ID/type and schema version |
+| Timing | occurredAt, recordedAt, publishedAt | Action/storage/publication timestamps |
+| Correlation | requestId, traceId, causationId, jobId | Links steps together |
+| Authentication | authenticatedPrincipalId, actorHumanId, assurance | Who actually AuthN'd |
+| Acting-as | realActorId, effectiveSubjectId, impersonationSessionId | Two-sided identification |
+| Approval | requestedBy, approvedBy, approvalId, supportCaseId | Source of session approval |
+| Scope | verifiedTenantId, action, resourceType, resourceId, fieldSet | Verified scope |
+| State | sessionStatus, sessionVersion, expiresAt | Whether session was genuinely valid |
+| Decision | decisionId, effect, reasonCode, policyVersion | PDP result |
+| Enforcement | enforcementOutcome, domainTransactionId, resourceVersion | What actually happened |
+| Provenance | workloadId, delegationChainId, tokenIssuerRef | Request/execution path |
+| Integrity | eventSequence, eventHash, checkpointId | Tamper detection support |
 
-Một số trường có thể vắng mặt tùy loại event; ví dụ **ImpersonationStartDenied** có thể chưa có **impersonationSessionId**. Cần biểu đạt **unknown**, **not applicable** và **not yet created** thay vì ghi ID giả.
+Some fields may be absent depending on event type; for instance, **ImpersonationStartDenied** might have no **impersonationSessionId**. Represent **unknown**, **not applicable**, and **not yet created** explicitly rather than logging dummy IDs.
 
-### 10.1. Không gộp realActor và effectiveSubject vào actorId duy nhất
+### 10.1. Do Not Collapse realActor and effectiveSubject into One actorId
 
-Không nên dùng code:
+Avoid code like:
 
 ~~~ts
-// SAI: Thay actor audit bằng user đang được impersonate.
+// WRONG: replaces audit actor with impersonated user.
 audit.actorId = req.impersonatedUser?.id ?? req.principal.id;
 ~~~
 
-Đề xuất:
+Prefer:
 
 ~~~ts
 audit.realActorId = req.principal.id;
@@ -451,26 +451,26 @@ audit.effectiveSubjectId = trustedSession?.effectiveSubjectId ?? null;
 audit.impersonationSessionId = trustedSession?.id ?? null;
 ~~~
 
-Chỉ dùng **trustedSession** đã được xác minh. Nếu impersonation không tồn tại thì actor thật vẫn được ghi đúng.
+Use only a verified **trustedSession**. When no impersonation exists, the real actor is still recorded accurately.
 
-### 10.2. Quyết định khác hiệu quả
+### 10.2. Decision Differs from Outcome
 
-| Decision | Enforcement outcome | Diễn giải |
+| Decision | Enforcement Outcome | Interpretation |
 |---|---|---|
-| Permit | NOT_ATTEMPTED | Quyền có thể được cấp nhưng handler chưa thực thi |
-| Permit | COMMITTED | Ghi dữ liệu đã commit hợp lệ |
-| Permit | ROLLED_BACK | DB rollback hoặc side effect thất bại |
-| Deny | BLOCKED | PEP ngăn trước side effect |
-| Indeterminate | BLOCKED_UNAVAILABLE | Chặn vì không đánh giá được |
-| Permit | DATA_RETURNED | Dữ liệu được phát hành theo contract |
-| Permit | JOB_SUBMITTED | Chỉ tạo job, chưa thực thi job |
-| Deny | COMMITTED | **Lỗi nghiêm trọng** nếu là cùng operation |
+| Permit | NOT_ATTEMPTED | Permission granted yet handler did not execute |
+| Permit | COMMITTED | Valid write committed |
+| Permit | ROLLED_BACK | DB rolled back or side effect failed |
+| Deny | BLOCKED | PEP stopped before side effects |
+| Indeterminate | BLOCKED_UNAVAILABLE | Blocked because could not evaluate |
+| Permit | DATA_RETURNED | Data released per contract |
+| Permit | JOB_SUBMITTED | Job created only, not yet executed |
+| Deny | COMMITTED | **Critical bug** if for the same operation |
 
-Một record “Permit” không chứng minh thao tác thực sự thành công. Một HTTP 200 cũng không đủ nếu transaction rollback hoặc background job chưa chạy.
+A "Permit" record does not prove the operation succeeded. An HTTP 200 is also insufficient if the transaction rolled back or a background job has not run.
 
-## 11. JSON: mở phiên, đọc dữ liệu, chặn và kết thúc
+## 11. JSON: Opening Session, Reading Data, Blocking, and Ending
 
-**Sự kiện ImpersonationStarted** sau khi session active được commit:
+**ImpersonationStarted event** after the active session commits:
 
 ~~~json
 {
@@ -496,7 +496,7 @@ Một record “Permit” không chứng minh thao tác thực sự thành công
 }
 ~~~
 
-**Sự kiện đọc hợp lệ**:
+**Authorized read event**:
 
 ~~~json
 {
@@ -520,7 +520,7 @@ Một record “Permit” không chứng minh thao tác thực sự thành công
 }
 ~~~
 
-**Sự kiện chặn thao tác ghi**:
+**Blocked write attempt event**:
 
 ~~~json
 {
@@ -543,7 +543,7 @@ Một record “Permit” không chứng minh thao tác thực sự thành công
 }
 ~~~
 
-**Sự kiện kết thúc phiên**:
+**Session end event**:
 
 ~~~json
 {
@@ -562,19 +562,19 @@ Một record “Permit” không chứng minh thao tác thực sự thành công
 }
 ~~~
 
-Các ID/timestamp là fixture giả. Không log raw session cookie, JWT, browser token, mật khẩu hoặc nội dung tài liệu trong event.
+IDs/timestamps are dummy fixtures. Never log raw session cookies, JWTs, browser tokens, passwords, or document contents inside events.
 
-### 11.1. Chứng cứ của approvedBy
+### 11.1. Evidence for `approvedBy`
 
-Trường **approvedBy=U-A09** phải lấy từ approval record có AuthN và scope hợp lệ, không phải giá trị client gửi. Nếu policy cần SoD, approver phải độc lập với actor và target theo điều kiện đã định.
+**approvedBy=U-A09** must come from an AuthN-verified, properly scoped approval record, never client-supplied values. If policy requires SoD, the approver must be independent of both actor and target under defined rules.
 
-### 11.2. Đọc dữ liệu có thể có thông tin nhạy cảm
+### 11.2. Reading Data That May Contain Sensitive Information
 
-**ImpersonationDataReturned** thường chỉ ghi resource, field classification/count và outcome, không ghi nội dung JSON trả về. Nếu cần chứng minh tập field được phát hành, có thể lưu fieldSet/digest ở kho audit có bảo vệ. Không serialize salary, secret hoặc nội dung riêng tư vào log mặc định.
+**ImpersonationDataReturned** should typically record resource, field classification/count, and outcome without logging returned JSON payloads. If proving the exact released field set is required, store fieldSet/digest in a protected audit store. Never serialize salaries, secrets, or private contents into default logs.
 
-## 12. PostgreSQL: dữ liệu session và append-only audit
+## 12. PostgreSQL: Session Data and Append-Only Audits
 
-Mô hình minh họa cho shared-database SaaS:
+Illustrative model for shared-database SaaS:
 
 ~~~sql
 CREATE TABLE impersonation_sessions (
@@ -639,27 +639,27 @@ CREATE INDEX impersonation_audit_by_subject
 ON impersonation_audit_events (effective_subject_user_id, occurred_at);
 ~~~
 
-**Chú ý thiết kế:** Đây là phác thảo. Dùng uuid cho identity trong SQL nhưng fixture dùng mã U-S01/IMP-701 để dễ đọc; khi triển khai phải ánh xạ sang UUID thật. Bảng audit cho **start denied** có thể không có session ID hoặc tenant xác minh, vì thế các trường này cho phép NULL; không dùng NULL để ngụy tạo đã kiểm tra thành công.
+**Design note:** This is a sketch. SQL uses uuid for identities while fixtures use codes like U-S01/IMP-701 for readability; map to real UUIDs in implementation. Audit rows for **start denied** may lack a session ID or verified tenant, so those columns allow NULL; never use NULL to fake a successful check.
 
-### 12.1. Bảo toàn tenant và membership
+### 12.1. Preserving Tenant and Membership
 
-Trong schema production, actor/subject/approver thường cần FK hoặc association với tenant membership và bảo đảm active theo policy. **FK không chứng minh permission, trạng thái active hay thời hạn**. Trường session.tenant_id phải được xác minh, còn query resource phải giới hạn đúng tenant/project.
+In a production schema, actor/subject/approver usually require FKs or associations to tenant memberships and active-state verification per policy. **FKs do not prove permissions, active status, or expiration.** `session.tenant_id` must be verified, while resource queries must scope to the exact tenant/project.
 
-### 12.2. Unique active session và giới hạn cạnh tranh
+### 12.2. Unique Active Sessions and Concurrency Limits
 
-Có thể giới hạn một active session cho cặp actor/target/case hoặc cho mỗi actor, nhưng giới hạn đó tùy sản phẩm. Dù cho nhiều phiên song song, mỗi request phải gắn **đúng sessionId**, action scope/version và current actor; không dùng “phiên gần đây nhất” theo subject để suy quyền.
+You can enforce at most one active session per actor/target/case or per actor, depending on product rules. Even when parallel sessions are permitted, every request must bind the **exact sessionId**, action scope/version, and current actor; never infer permissions from the "most recent session" for a subject.
 
-### 12.3. Append-only và tính lịch sử
+### 12.3. Append-Only and Historical Integrity
 
-Không UPDATE bản ghi **ImpersonationStarted** thành **ImpersonationEnded**. Hãy lưu thêm event kết thúc và cập nhật state ở **session aggregate**. Audit nên có giao diện append riêng, role đọc/ghi tối thiểu. Nếu cần xóa dữ liệu theo retention hoặc privacy policy, thực hiện qua dịch vụ có quyền và audit riêng, không cho operator tự sửa lịch sử.
+Do not UPDATE an **ImpersonationStarted** record into **ImpersonationEnded**. Append a separate end event and update state on the **session aggregate**. Audits should have an append-only interface and minimal read/write roles. When purging data for retention or privacy policies, run via an authorized, separately audited service—never let operators edit history directly.
 
-### 12.4. Audit record không tự chứng minh phiên active
+### 12.4. Audit Records Do Not Prove a Session Is Active
 
-PDP phải dùng trạng thái session **authoritative** cùng version/freshness, không tra một event Started cũ rồi cho phép. Một event Revoked có thể đã xảy ra nhưng consumer nhận trễ; hệ thống phải có revocation mechanism đủ mạnh cho action.
+The PDP must consult **authoritative** session state with version/freshness, rather than querying an old Started event to grant access. A Revoked event may have happened while consumers lag behind; the system needs a revocation mechanism strong enough for the action.
 
-## 13. SQL: kết thúc phiên và audit/outbox nhất quán
+## 13. SQL: Ending a Session with Consistent Audit/Outbox
 
-Một workflow end/revoke nên cập nhật phiên và event thông qua transaction:
+An end/revoke workflow should update the session and emit events within a transaction:
 
 ~~~sql
 BEGIN;
@@ -675,8 +675,8 @@ WHERE tenant_id = :verified_tenant_id
   AND session_version = :expected_session_version
 RETURNING id, session_version;
 
--- Chỉ khi UPDATE trả chính xác một row và PEP cho phép action end:
--- Tạo audit/outbox event bằng actor/subject/session lấy từ record thật.
+-- Only when UPDATE returns exactly one row and PEP allows end action:
+-- Create audit/outbox event using actor/subject/session from real record.
 INSERT INTO audit_outbox (
   event_id, tenant_id, aggregate_id, event_type, payload_json
 ) VALUES (
@@ -687,24 +687,24 @@ INSERT INTO audit_outbox (
   :server_generated_payload
 );
 
--- Code transaction phải ROLLBACK nếu UPDATE không thành công
--- hoặc audit/outbox bắt buộc ghi thất bại.
+-- Transaction code must ROLLBACK if UPDATE fails
+-- or mandatory audit/outbox write fails.
 COMMIT;
 ~~~
 
-**Đây là SQL phác thảo, không phải kịch bản có thể tự chạy đúng toàn bộ điều kiện.** Quyết định COMMIT/ROLLBACK và kiểm tra số row do transaction controller thực thi. Không lấy real actor hoặc subject trong event từ request body. Tốt nhất đọc/lock session để có old/new version và subject đã xác minh ngay trong transaction.
+**This is draft SQL, not a self-contained script asserting all conditions.** `COMMIT`/`ROLLBACK` and row-count checks are executed by the transaction controller. Never take real actor or subject for the event from the request body. Best practice is to lock/read the session inside the transaction to capture verified old/new versions and subject.
 
-### 13.1. Vì sao event sau commit quan trọng?
+### 13.1. Why Post-Commit Events Matter
 
-Nếu publish **ImpersonationEnded** trước khi transaction commit rồi DB rollback, downstream cache có thể chặn session hợp lệ sai trạng thái. Ngược lại, nếu DB kết thúc nhưng audit thất bại và event không có, có thể mất dấu khi điều tra. **Transactional outbox** trong cùng DB giúp ràng buộc commit của trạng thái và event cần thiết; publisher có thể bất đồng bộ và cần idempotency.
+If **ImpersonationEnded** publishes before the transaction commits and the DB rolls back, downstream caches may falsely block a valid session. Conversely, if the DB ends the session yet auditing fails and no event exists, investigations lose the trail. A **transactional outbox** in the same DB couples state and required event commits; publishers can run asynchronously and require idempotency.
 
-### 13.2. Không thể rollback dữ liệu đã đọc của client
+### 13.2. Client-Read Data Cannot Be Rolled Back
 
-Với read operation, một khi response nhạy cảm đã được phát hành, không thể “rollback” thông tin từ bộ nhớ client. Vì thế field/tenant authorization và policy impersonation phải được kiểm tra **trước khi phát hành**; audit và telemetry cần có cơ chế bền vững phù hợp. Không coi việc ghi audit sau response là biện pháp ngăn rò rỉ.
+For read operations, once a sensitive response is emitted, information cannot be "rolled back" from client memory. Thus field/tenant authorization and impersonation policy must be checked **before release**; auditing and telemetry need appropriate durability. Never treat post-response audit logging as a leak-prevention measure.
 
-## 14. TypeScript: mô hình actor/subject audit có kiểu tường minh
+## 14. TypeScript: Explicitly Typed Actor/Subject Audit Model
 
-Ví dụ TypeScript giữ actor và subject ở hai trường riêng:
+TypeScript example keeping actor and subject in separate fields:
 
 ~~~ts
 type Effect = "Permit" | "Deny" | "Indeterminate";
@@ -778,19 +778,19 @@ function buildImpersonationAudit(
 }
 ~~~
 
-**buildImpersonationAudit không xác minh input**; nó chỉ chuẩn hóa cấu trúc. Chỉ service có trusted context đã đi qua AuthN/PEP mới được gọi builder với các trường authoritative. Không cho frontend ghi trực tiếp AuditEvent tùy ý thành bằng chứng.
+**buildImpersonationAudit does not validate inputs**; it only normalizes structure. Only services holding a trusted context verified by AuthN/PEP may invoke this builder with authoritative fields. Never let the frontend submit arbitrary `AuditEvent` records as evidence.
 
-### 14.1. Chống “actor confusion” bằng định danh rõ ràng
+### 14.1. Preventing "Actor Confusion" via Explicit Signatures
 
-Không dùng hàm nghiệp vụ **executeAs(userId)** mà không truyền actor thật và authorization context, vì call site có thể thay userId bằng target rồi audit mất provenance. Một chữ ký có kiểm soát có thể là **executeWithinImpersonation(ctx: TrustedImpersonationContext, action, resource)**.
+Avoid business functions like **executeAs(userId)** that omit the real actor and authorization context, since call sites may swap userId for the target and lose audit provenance. A controlled signature is **executeWithinImpersonation(ctx: TrustedImpersonationContext, action, resource)**.
 
-### 14.2. Server-generated eventId
+### 14.2. Server-Generated eventId
 
-EventId cần unique theo phạm vi được thiết kế và ổn định khi outbox retry. Nếu publisher gửi lại cùng một logical event, **không tạo eventId mới cho mỗi delivery**; consumer có thể deduplicate. RequestId giúp correlation nhưng không được dùng thay eventId nếu một request phát nhiều event.
+`eventId` must be unique within the designed scope and stable across outbox retries. If the publisher redelivers the same logical event, **do not generate a new eventId per delivery**; consumers can deduplicate. `requestId` aids correlation, yet must not replace `eventId` when one request emits multiple events.
 
-## 15. TypeScript/Express: resolve impersonation context an toàn
+## 15. TypeScript/Express: Resolving Impersonation Context Safely
 
-Middleware minh họa:
+Illustrative middleware:
 
 ~~~ts
 async function resolveImpersonationContext(
@@ -800,7 +800,7 @@ async function resolveImpersonationContext(
 ): Promise<TrustedImpersonationContext | null> {
   if (!actor.enabled) return null;
 
-  // sessionSelector chỉ là định danh do client đề nghị dùng.
+  // sessionSelector is only an identifier proposed by the client.
   const session: ImpersonationSession | null =
     await impersonationStore.findById(sessionSelector);
 
@@ -809,7 +809,7 @@ async function resolveImpersonationContext(
   if (session.status !== "active") return null;
   if (nowMs >= session.expiresAtMs) return null;
 
-  // Verify actor's tenant/case assignment và target eligibility từ PIP.
+  // Verify actor's tenant/case assignment and target eligibility from PIP.
   const verified = await supportPolicy.verifySessionBindings({
     actorUserId: actor.userId,
     effectiveSubjectId: session.effectiveSubjectId,
@@ -828,23 +828,23 @@ async function resolveImpersonationContext(
 }
 ~~~
 
-**Không nhận effectiveSubjectId từ body** trong hàm này: subject lấy từ session record. Nhưng một hàm return **null** có thể làm gộp Deny (session không hợp lệ) với Indeterminate (PIP lỗi). Ví dụ giả định PIP throw khi unavailable để caller phân biệt; production nên dùng typed result **Permit/Deny/Indeterminate** và reason code.
+**Do not accept `effectiveSubjectId` from the body** in this function: the subject comes from the session record. However, returning **null** can conflate Deny (invalid session) with Indeterminate (PIP error). The example assumes PIP throws when unavailable so callers distinguish them; production should return a typed result **Permit/Deny/Indeterminate** and reason code.
 
-### 15.1. Kiểm tra actor thật ở mỗi request
+### 15.1. Check the Real Actor on Every Request
 
-Một attacker biết **IMP-701** không được dùng phiên của U-S01 bằng U-S99. Kiểm tra **session.actorUserId == AuthN actor** là cần; nếu dùng session token dạng bearer, vẫn cần binding/revocation và phòng chống đánh cắp token.
+An attacker knowing **IMP-701** must not use U-S01's session as U-S99. Checking **session.actorUserId == AuthN actor** is mandatory; if using bearer-style session tokens, still enforce binding/revocation and anti-theft defenses.
 
-### 15.2. Hạn dùng và status
+### 15.2. Expiration and Status
 
-Frontend kết thúc session chỉ xóa UI state là chưa đủ. Backend phải cập nhật trạng thái phiên và mọi PEP/worker chặn request sau Ended/Revoked/Expired theo contract.
+Ending a session in the frontend by clearing UI state is insufficient. The backend must update session state and all PEPs/workers must reject requests after Ended/Revoked/Expired per contract.
 
-### 15.3. Case và scope không phải dữ liệu trang trí
+### 15.3. Case and Scope Are Not Decorative Data
 
-**supportCaseId** có thể là điều kiện quyền thực tế: case đang assigned cho actor, được phê duyệt và còn mở. Nếu case đóng hoặc actor mất assignment, session có thể cần bị thu hồi. Audit phải ghi state/version của điều kiện quan trọng để giải thích vì sao còn Permit.
+**supportCaseId** can be an actual permission condition: the case is assigned to the actor, approved, and still open. If the case closes or the actor loses assignment, the session may need revocation. Audits must record states/versions of key conditions to explain why Permit was granted.
 
-## 16. TypeScript/Express: action PEP và audit outcome
+## 16. TypeScript/Express: Action PEP and Audit Outcome
 
-Ví dụ handler đọc tài liệu trong phiên support có hạn chế. **requireAuthentication** tạo actor thật, không thay actor bằng target.
+Example handler reading a document inside a restricted support session. **requireAuthentication** sets the real actor, never replacing actor with target.
 
 ~~~ts
 app.get(
@@ -907,7 +907,7 @@ app.get(
         : res.status(503).json({ code: "AUTHORIZATION_UNAVAILABLE" });
     }
 
-    // Recheck scope/resource-version/freshness nếu contract yêu cầu.
+    // Recheck scope/resource-version/freshness if required by contract.
     const allowedProjection = await documentRepo.readSafeProjection({
       tenantId: ctx.verifiedTenantId,
       id: resource.id,
@@ -918,7 +918,7 @@ app.get(
       return res.status(409).json({ code: "RESOURCE_CHANGED" });
     }
 
-    // Với đọc dữ liệu nhạy cảm cần audit trước/phát bền vững theo policy.
+    // For sensitive reads, audit beforehand / durably per policy.
     await audit.recordReadWithDurability({
       eventType: "ImpersonationDataReturned",
       requestId,
@@ -937,39 +937,39 @@ app.get(
 );
 ~~~
 
-**Ví dụ minh họa, không phải code production hoàn chỉnh.** Đoạn mã giả định **decideImpersonatedAction** kiểm tra cả actor, target, action, scope, object, tenant, field và các Deny bắt buộc. **recordReadWithDurability** cần fail-safe nếu audit bắt buộc không ghi được; server không được trả dữ liệu nhạy cảm khi audit commit bắt buộc thất bại. Cần xử lý error của phương thức audit và bảo đảm không tạo thông điệp sai “DataReturned” nếu response network fail; có thể ghi **DataReleaseAuthorized/ResponsePrepared** trước send và **ResponseCompleted/DeliveryUnknown** sau, theo semantics đã định.
+**Illustrative example, not complete production code.** It assumes **decideImpersonatedAction** checks actor, target, action, scope, object, tenant, field, and mandatory Denys. **recordReadWithDurability** must fail safely if mandatory auditing fails; the server must not return sensitive data when a required audit commit fails. Handle audit method errors and avoid falsely asserting "DataReturned" if network delivery fails; you can emit **DataReleaseAuthorized/ResponsePrepared** before sending and **ResponseCompleted/DeliveryUnknown** afterward per defined semantics.
 
-### 16.1. Một ví dụ lỗi nghiêm trọng
+### 16.1. A Severe Bug Example
 
 ~~~ts
-// SAI: Thay req.principal bằng user đang được impersonate.
+// WRONG: replaces req.principal with the impersonated user.
 req.principal = await userRepo.findById(req.body.effectiveSubjectId);
 
-// Sau đó log chỉ còn account của khách hàng.
+// Logs subsequently show only the customer's account.
 audit.log({ actorId: req.principal.id, action: "document:read" });
 ~~~
 
-Kết quả làm hỏng ranh giới AuthN/Audit và thường cho phép caller mạo danh user. Thay vì vậy, giữ **req.realActor** bất biến và **trusted impersonation context** riêng.
+This breaks AuthN/Audit boundaries and often lets callers spoof users. Instead, keep **req.realActor** immutable alongside a separate **trusted impersonation context**.
 
-### 16.2. Deny logging cũng có thể lỗi
+### 16.2. Deny Logging Can Also Fail
 
-Một hệ thống thường muốn audit request bị Deny để phát hiện tấn công. Nhưng nếu audit sink unavailable, cần policy rõ hành vi fail-safe, hàng đợi bền vững hoặc alert; không mặc định nuốt lỗi và tuyên bố đã ghi event. **Deny vẫn phải chặn action** dù không lưu được audit.
+Systems normally audit Denied requests to detect attacks. Yet if the audit sink is unavailable, define fail-safe behavior, durable queues, or alerts; never silently swallow errors and pretend the event was saved. **Deny must still block the action** even if logging fails.
 
-### 16.3. Không cho read-only session thành write session
+### 16.3. Never Turn a Read-Only Session into a Write Session
 
-Nếu session IMP-701 chỉ cho read, một **POST/PATCH/DELETE** phải Deny dù target có role Editor. Endpoint GraphQL mutation, batch route và background worker cũng phải thực thi cùng rule, không chỉ handler đọc ở ví dụ.
+If session IMP-701 allows only reads, **POST/PATCH/DELETE** must Deny even if the target holds the Editor role. GraphQL mutations, batch routes, and background workers must enforce the same rules, not just the read handler in the example.
 
-## 17. Ghi dữ liệu: audit phải khớp transaction thật
+## 17. Writing Data: Audits Must Match Real Transactions
 
-Đối với action ghi, cần phân biệt:
+For write actions, distinguish:
 
-1. **Authorization evaluated:** PDP có thể Permit/Deny/Indeterminate.
-2. **Side effect attempted:** Handler thực hiện conditional write.
-3. **Transaction committed:** DB đã ghi thay đổi.
-4. **Event published:** Outbox được chuyển đến collector.
-5. **External effect confirmed:** Nếu gọi provider ngoài DB, có bằng chứng riêng.
+1. **Authorization evaluated:** PDP returns Permit/Deny/Indeterminate.
+2. **Side effect attempted:** Handler executes conditional write.
+3. **Transaction committed:** DB persists the change.
+4. **Event published:** Outbox relays to collector.
+5. **External effect confirmed:** If calling providers outside DB, separate evidence exists.
 
-Với UPDATE document, nên ghi **ImpersonationActionCommitted** trong cùng transaction với thay đổi nếu audit là điều kiện bắt buộc:
+When updating a document, write **ImpersonationActionCommitted** in the same transaction as the change if auditing is mandatory:
 
 ~~~sql
 BEGIN;
@@ -982,9 +982,9 @@ WHERE tenant_id = :verified_tenant_id
   AND version = :expected_resource_version
 RETURNING id, version;
 
--- Phải xác nhận action document:update được Permit tại thời điểm phù hợp;
--- session cho phép write, và expected session/policy version đủ mới.
--- Nếu 0 rows hoặc policy không còn hợp lệ: ROLLBACK.
+-- Must verify document:update got Permit at appropriate point;
+-- session allows writes, and expected session/policy version is fresh.
+-- If 0 rows or policy no longer holds: ROLLBACK.
 INSERT INTO audit_outbox (
   event_id, tenant_id, aggregate_id, event_type, payload_json
 ) VALUES (
@@ -998,58 +998,58 @@ INSERT INTO audit_outbox (
 COMMIT;
 ~~~
 
-**SQL là phác thảo**: cập nhật thật phải có điều kiện quyền phù hợp (owner/project/status/field) hoặc đã được bảo vệ bằng transaction/snapshot/version fence tương ứng, không chỉ WHERE tenant_id. Không được thực hiện UPDATE rồi mới kiểm tra quyền. Nếu audit/outbox bắt buộc lỗi, rollback cả hai. Không ghi COMMITTED khi transaction thất bại.
+**Draft SQL**: real updates must include authorization conditions (owner/project/status/field) or be guarded by matching transactions/snapshots/version fences, never merely `WHERE tenant_id`. Never run UPDATE first and check permissions afterward. If mandatory audit/outbox fails, roll back both. Never log COMMITTED when a transaction fails.
 
-### 17.1. TOCTOU trên session
+### 17.1. TOCTOU on Sessions
 
-Session có thể bị revoke sau khi PEP kiểm tra mà trước khi UPDATE. **Khóa row document không khóa record session ở database khác.** Cần freshness contract, decision lease có giới hạn, version fence hoặc reauthorization gần điểm commit. Không xem approval mở phiên là Permit vĩnh viễn cho mọi request.
+A session may be revoked after PEP checks yet before UPDATE. **Locking the document row does not lock the session record in another database.** Require freshness contracts, bounded decision leases, version fences, or near-commit reauthorization. Never treat session-start approval as a permanent Permit for all requests.
 
-### 17.2. Domain action phải bảo toàn real actor
+### 17.2. Domain Actions Must Preserve Real Actor
 
-Nếu domain yêu cầu ghi **lastModifiedBy** theo actor thật, dùng U-S01; nếu yêu cầu cả represented user, lưu **lastModifiedOnBehalfOf=U-C17**. Nếu app giữ backward-compatible **lastModifiedBy=U-C17**, vẫn phải có audit actor thật đáng tin ở nơi có thể truy vết. Không ghi U-C17 là người thực sự thực hiện khi không đúng.
+If the domain requires **lastModifiedBy** to reflect the real actor, record U-S01; if it also needs the represented user, store **lastModifiedOnBehalfOf=U-C17**. If the app retains backward-compatible **lastModifiedBy=U-C17**, a trustworthy real-actor audit must still exist for traceability. Never record U-C17 as the person who actually acted when untrue.
 
-## 18. Propagation qua API Gateway và các microservices
+## 18. Propagation Across API Gateways and Microservices
 
-Một HTTP request có thể đi:
+An HTTP request might traverse:
 
 ~~~text
 Browser -> API Gateway -> Support BFF -> Document Service -> Audit Collector
 ~~~
 
-Service cuối phải phân biệt:
+The final service must distinguish:
 
-- **Transport caller:** BFF hoặc workload mTLS đã xác thực.
-- **Origin real actor:** U-S01, người thao tác ban đầu.
-- **Effective subject:** U-C17, chủ thể được đại diện.
-- **Impersonation session:** IMP-701, phiên đã được cấp.
+- **Transport caller:** BFF or mTLS-authenticated workload.
+- **Origin real actor:** U-S01, the person initiating the operation.
+- **Effective subject:** U-C17, the represented subject.
+- **Impersonation session:** IMP-701, the issued session.
 - **Verified tenant:** T-ALPHA.
-- **Action/resource:** document:read trên D-101.
+- **Action/resource:** document:read on D-101.
 
-### 18.1. Không tin header X-User-Id truyền suốt hệ thống
+### 18.1. Do Not Trust `X-User-Id` Headers Passed Across the System
 
-Nếu BFF gửi **X-Effective-User: U-C17** nhưng document-service không xác minh nguồn, một client hoặc service bị chiếm quyền có thể giả header. Cần trusted service authentication, token exchange với issuer/audience/scope, signed internal assertion hoặc context propagation được bảo vệ và có expiry. Mỗi PEP phải xác minh những claim cần thiết, không dựa vào mạng nội bộ như trust tuyệt đối.
+If the BFF sends **X-Effective-User: U-C17** yet document-service never verifies origin, a malicious client or compromised service can spoof headers. Use trusted service authentication, token exchange with issuer/audience/scope, signed internal assertions, or integrity-protected expiring context propagation. Every PEP must verify required claims rather than placing blind trust in the internal network.
 
-### 18.2. On-behalf-of và actor chain
+### 18.2. On-Behalf-Of and Actor Chains
 
-Các profile token exchange có thể biểu diễn subject/actor theo cách khác nhau. Audit nên lưu **verified provenance chain** (origin actor, workload, effective subject, session reference) thay vì raw token. Không mặc định mọi token có subject U-C17 đều chứng minh request xuất phát từ U-C17.
+Token exchange profiles can represent subject/actor differently. Audits should record the **verified provenance chain** (origin actor, workload, effective subject, session reference) rather than raw tokens. Never assume every token carrying subject U-C17 proves the request originated from U-C17.
 
-### 18.3. Distributed tracing và dữ liệu nhạy cảm
+### 18.3. Distributed Tracing and Sensitive Data
 
-TraceId giúp liên kết event, nhưng không đưa token, OTP, email cá nhân, tài liệu hoặc resource secret vào baggage/tracing headers. Span tags cần kiểm soát field/tenant sensitivity và số lượng nhãn; audit authoritative vẫn nằm trong store chuyên biệt.
+TraceIds link events, yet never place tokens, OTPs, personal emails, documents, or resource secrets inside baggage/tracing headers. Span tags must respect field/tenant sensitivity and cardinality limits; authoritative audits live in a dedicated store.
 
-### 18.4. Các điểm cần ghi audit
+### 18.4. Where to Emit Audits
 
-Không nhất thiết mỗi service sinh cùng một event **ActionCommitted** vì sẽ đếm trùng. Nên xác định:
-- Entry PEP ghi request/decision hoặc tạo correlation.
-- Domain service ghi side effect thực.
-- Job worker ghi executor/outcome.
-- Audit collector lưu bền vững, dedup và indexing.
+Not every service should emit duplicate **ActionCommitted** events. Define responsibilities clearly:
+- Entry PEP logs requests/decisions or creates correlation.
+- Domain service logs actual side effects.
+- Job worker logs executor/outcome.
+- Audit collector durably stores, deduplicates, and indexes.
 
-## 19. Job nền và tài khoản workload
+## 19. Background Jobs and Workload Accounts
 
-Agent có thể yêu cầu export qua impersonation, nhận HTTP 202, rồi một worker chạy sau 10 phút. Nếu audit chỉ ghi **actor=W-3** cho file export thì thiếu provenance.
+An agent requests an export via impersonation, gets HTTP 202, and a worker executes 10 minutes later. If audits record only **actor=W-3** for the exported file, provenance is lost.
 
-Một job envelope từ server:
+A server-created job envelope:
 
 ~~~json
 {
@@ -1067,20 +1067,20 @@ Một job envelope từ server:
 }
 ~~~
 
-Worker phải xác minh:
+The worker must verify:
 
-1. Job do service tin cậy tạo, không bị sửa scope.
-2. **ExecutorWorkloadId** và quyền của worker đúng loại job.
-3. Actor U-S01, effectiveSubject U-C17 và session còn phù hợp hoặc có delegation snapshot đã phê duyệt riêng.
-4. Scope tenant/object/field của file export, cùng policy đặc thù export.
-5. Quyền revoked/expired và minimum policy version theo hợp đồng.
-6. Idempotency và kết quả thực; không tạo file trái phép khi job chỉ được submit.
+1. Job was created by a trusted service, scope untampered.
+2. **ExecutorWorkloadId** and worker permissions match the job type.
+3. Actor U-S01, effectiveSubject U-C17, and session remain valid or a dedicated pre-approved delegation snapshot exists.
+4. Tenant/object/field scope of the export file, plus export-specific policies.
+5. Revocation/expiration and minimum policy version per contract.
+6. Idempotency and real outcomes; never mark a submitted job as having produced files prematurely.
 
-### 19.1. Ended/revoked trước lúc worker chạy
+### 19.1. Ended/Revoked Before Worker Runs
 
-Nếu IMP-701 đã Ended/Revoked, mặc định **không dùng nó để tiếp tục hành động mới**. Một sản phẩm có thể có **job authorization lease** độc lập được phê duyệt rõ, có scope, expiry/revoke riêng. Không tự suy “đã enqueue trước khi end nên được làm mọi thứ sau đó”.
+If IMP-701 is Ended/Revoked, by default **do not use it to continue new actions**. A product can support an explicitly approved, independent **job authorization lease** with its own scope and expiry/revocation. Never assume "enqueued before end means permitted to do everything afterward".
 
-### 19.2. Audit job cần phân biệt actor với executor
+### 19.2. Job Audits Must Distinguish Actor from Executor
 
 ~~~json
 {
@@ -1096,59 +1096,59 @@ Nếu IMP-701 đã Ended/Revoked, mặc định **không dùng nó để tiếp 
 }
 ~~~
 
-Không tính W-3 như một human reviewer hoặc như chủ tài khoản U-C17.
+Never treat W-3 as a human reviewer or as account owner U-C17.
 
-### 19.3. Result/download vẫn cần quyền
+### 19.3. Results and Downloads Still Require Authorization
 
-File tạo ra là tài nguyên nhạy cảm mới. **GET /jobs/JOB-801**, **GET /exports/X-1** và signed URL phải được phân quyền cho actor/requester/tenant/target và field scope tương ứng. Impersonation kết thúc không tự cho người hỗ trợ quyền tải file mãi mãi.
+Generated files are new sensitive resources. **GET /jobs/JOB-801**, **GET /exports/X-1**, and signed URLs must enforce permissions for actor/requester/tenant/target and field scope. Ending impersonation does not grant the support agent permanent file-download rights.
 
-## 20. Phân tách nhiệm vụ và self-approval
+## 20. Separation of Duties and Self-Approval
 
-Impersonation có thể phá quy tắc hai người nếu hệ thống so **effectiveSubjectId** thay vì người thật.
+Impersonation can defeat two-person rules if the system compares **effectiveSubjectId** instead of the real person.
 
-Giả sử U-S01 là người yêu cầu nâng role và dùng impersonation U-C17 để phê duyệt chính yêu cầu đó:
+Suppose U-S01 requests a role elevation and impersonates U-C17 to approve that exact request:
 
 ~~~text
-Real actor requesting role = U-S01 (H-S01)
-Real actor approving       = U-S01 (H-S01)
+Real actor requesting role    = U-S01 (H-S01)
+Real actor approving          = U-S01 (H-S01)
 Effective subject on approval = U-C17
 ~~~
 
-Hai subject IDs khác nhau **không tạo hai con người độc lập**. Với maker–checker, phải kiểm tra **realHumanId của requester và approver**, identity linking và conflict-of-interest; impersonation thường phải bị cấm trong hành động phê duyệt nhạy cảm nếu không có chính sách đặc biệt.
+Two distinct subject IDs **do not create two independent humans**. For maker–checker, compare **realHumanId of requester and approver**, identity linking, and conflict-of-interest; impersonation should typically be forbidden in sensitive approval actions absent special policy.
 
-### 20.1. Một support agent có hai tài khoản
+### 20.1. One Support Agent with Two Accounts
 
-U-S01 và U-S99 có thể cùng humanId H-S01. Nếu mở hai session dưới hai tài khoản rồi approve qua một tài khoản thứ hai, cũng không đủ two-person rule nếu yêu cầu hai con người độc lập. Audit nên lưu human identity khi tin cậy và được phép, không suy từ email/IP.
+U-S01 and U-S99 can share humanId H-S01. Opening two sessions across two accounts to approve via the second account still violates a two-person rule requiring two independent humans. Audits should store trusted, permitted human identities rather than inferring from email/IP.
 
-### 20.2. Các hành động nên cấm hoặc tách workflow
+### 20.2. Actions to Forbid or Isolate into Separate Workflows
 
-Các chức năng thường rủi ro cao:
-- Thay mật khẩu, phương thức MFA hoặc recovery của target.
-- Gán GlobalAdmin, TenantOwner hoặc nâng privilege.
-- Duyệt thanh toán/hoàn tiền hoặc chuyển tài khoản ngân hàng.
-- Xuất toàn bộ dữ liệu cá nhân hoặc secret của target.
-- Xóa audit, sửa policy hoặc tắt security controls.
-- Chuyển quyền sở hữu tài sản quan trọng.
+Typically high-risk operations:
+- Changing target's password, MFA methods, or recovery options.
+- Assigning GlobalAdmin, TenantOwner, or elevating privileges.
+- Approving payments/refunds or switching bank accounts.
+- Exporting all personal data or target secrets.
+- Deleting audits, editing policies, or disabling security controls.
+- Transferring ownership of critical assets.
 
-Nhiều sản phẩm chọn **read-only impersonation** và quy trình hỗ trợ riêng cho những thao tác trên. Nếu cho phép, phải có policy explicit, step-up, approval, giới hạn scope, giám sát và audit nâng cao. Không coi UI giống target là permission.
+Many products enforce **read-only impersonation** and separate support workflows for those actions. If permitted, require explicit policy, step-up, approval, tight scope, monitoring, and elevated auditing. Never treat UI resemblance to the target as authorization.
 
-### 20.3. Audit approval phải phản ánh real actor
+### 20.3. Approval Audits Must Reflect the Real Actor
 
-Nếu một approval được thực hiện qua impersonation, log phải chứa requester/approver **realActor/humanId** và effectiveSubject, session ID và policy. Không ghi đơn giản **approvedBy=U-C17** mà mất U-S01.
+If an approval happens through impersonation, logs must record requester/approver **realActor/humanId** alongside effectiveSubject, session ID, and policy. Never log simply **approvedBy=U-C17** dropping U-S01.
 
-## 21. Cache, session revocation và stale identity
+## 21. Caches, Session Revocation, and Stale Identity
 
-Các thành phần có thể cache subject U-C17, role, membership, session scope hoặc response; nếu cache chỉ theo **effectiveSubjectId**, dữ liệu rất dễ trộn giữa:
+Components may cache subject U-C17, roles, memberships, session scope, or responses; caching solely by **effectiveSubjectId** easily mixes data across:
 
-- Khách hàng đăng nhập thật.
-- Support agent A impersonate khách hàng.
-- Support agent B impersonate cùng khách hàng.
-- Session impersonation đã revoke.
-- Hai tenant khác nhau có resource ID tương tự.
+- Real customer logins.
+- Support agent A impersonating the customer.
+- Support agent B impersonating the same customer.
+- Revoked impersonation sessions.
+- Different tenants sharing similar resource IDs.
 
-### 21.1. Cache key cần mang context đúng
+### 21.1. Cache Keys Need Accurate Context
 
-Một response cache có thể cần:
+A response cache may require:
 
 ~~~text
 realActorId + effectiveSubjectId + impersonationSessionId +
@@ -1156,19 +1156,19 @@ verifiedTenantId + resourceId + action + allowedFieldSet +
 sessionVersion + policyVersion + relevantAttributeVersions
 ~~~
 
-Ngay cả key đúng cũng không giải quyết toàn bộ: phải invalidation khi session bị end/revoke, TTL theo risk và không dùng cached Permit ngoài freshness contract. Với dữ liệu cực nhạy cảm nên hạn chế cache hoặc dùng **Cache-Control: private, no-store** nếu phù hợp.
+Even accurate keys do not solve everything: invalidate on session end/revoke, set risk-appropriate TTLs, and never use cached Permits past freshness contracts. For ultra-sensitive data, limit caching or use **Cache-Control: private, no-store** as appropriate.
 
-### 21.2. Không chia sẻ session cookie giữa actor và subject
+### 21.2. Never Share Session Cookies Between Actor and Subject
 
-Sau khi chọn “View as customer”, không được thay credential actor bằng credential target rồi quên cách quay lại. Dùng session context riêng có giới hạn, hiển thị rõ banner và lưu audit; khi end phải xóa client context và vô hiệu hóa server session. Nếu browser dùng nhiều tab, tránh một tab switch khiến các tab khác ngầm dùng target mà không có xác minh.
+After selecting "View as customer", never replace actor credentials with target credentials and lose the way back. Use a dedicated scoped session context, show a clear banner, and audit; on end, clear client context and invalidate server session. Across multi-tab browsers, prevent switching in one tab from silently putting other tabs under the target without verification.
 
-### 21.3. Revocation propagation
+### 21.3. Revocation Propagation
 
-Một event **ImpersonationRevoked v4** có thể đến trước **ImpersonationStarted v1** do queue out-of-order. Consumer không được khôi phục session active từ event cũ. Dùng monotonic version, source-of-truth query, invalidation/reconciliation và cảnh báo lag.
+An **ImpersonationRevoked v4** event may arrive before **ImpersonationStarted v1** due to out-of-order queues. Consumers must never reactivate an active session from stale events. Use monotonic versions, source-of-truth queries, invalidation/reconciliation, and lag alerting.
 
-## 22. Audit pipeline: độ bền, toàn vẹn và chống giả
+## 22. Audit Pipeline: Durability, Integrity, and Tamper Resistance
 
-Một luồng audit có thể là:
+An audit flow might look like:
 
 ~~~mermaid
 flowchart LR
@@ -1182,13 +1182,13 @@ flowchart LR
     STORE --> QUERY["Audit query API with AuthZ"]
 ~~~
 
-Với Deny không có domain transaction, dùng một kênh audit bảo vệ riêng; với write cần audit bắt buộc, outbox cùng transaction là phương án giảm mismatch.
+For Denys lacking a domain transaction, use a dedicated protected audit channel; for writes requiring mandatory audits, same-transaction outboxes reduce mismatches.
 
-### 22.1. Append-only không phải bảo đảm tuyệt đối
+### 22.1. Append-Only Is Not an Absolute Guarantee
 
-Audit service nên chỉ được **append** event; reader không được sửa/delete; retention service có quyền riêng. Nhưng DBA có đặc quyền cao vẫn có thể thay hoặc xóa dữ liệu. Nếu threat model yêu cầu chống giả mạo ở cấp quản trị, cân nhắc checkpoint độc lập, signed audit batches, WORM/immutable retention và phân tách trách nhiệm.
+Audit services should only **append** events; readers cannot modify/delete; retention services hold dedicated privileges. Yet high-privilege DBAs could still alter or delete rows. If your threat model requires admin-level tamper resistance, consider independent checkpoints, signed audit batches, WORM/immutable retention, and separation of duties.
 
-### 22.2. Hash chain và giới hạn của nó
+### 22.2. Hash Chains and Their Limits
 
 ~~~text
 eventHash[n] = SHA-256(
@@ -1199,78 +1199,78 @@ eventHash[n] = SHA-256(
 )
 ~~~
 
-Hash chain giúp phát hiện thay đổi **khi có điểm gốc/checkpoint tin cậy**; một actor kiểm soát toàn bộ store có thể tái tính chain nếu không bảo vệ checkpoint/keys. Không tuyên bố “dùng hash chain là audit không thể sửa”.
+Hash chains detect tampering **when a trusted root/checkpoint exists**; an actor controlling the entire store can recompute the chain unless checkpoints/keys are protected. Never claim "hash chains make audits uneditable".
 
-### 22.3. At-least-once và deduplication
+### 22.3. At-Least-Once and Deduplication
 
-Outbox publisher có thể gửi lại event; collector phải dedup theo **stable eventId** (và aggregate/version nếu cần). Một event được deliver hai lần **không có nghĩa actor thực hiện hai hành động**. Ngược lại, hai action khác nhau cùng requestId vẫn cần hai eventIds.
+Outbox publishers can redeliver events; collectors must deduplicate by **stable eventId** (and aggregate/version if needed). Delivering one event twice **does not mean the actor performed two actions**. Conversely, two distinct actions sharing a requestId still need two eventIds.
 
-### 22.4. Ordered events và clock skew
+### 22.4. Event Ordering and Clock Skew
 
-**occurredAt**, **recordedAt**, **publishedAt** có thể khác nhau. Nhiều region có clock lệch, vì vậy không kết luận thứ tự tuyệt đối chỉ bằng timestamp. Event sequence/sessionVersion và domain transaction refs có thể cung cấp thứ tự mạnh hơn theo aggregate.
+**occurredAt**, **recordedAt**, and **publishedAt** can differ. Multiple regions experience clock drift, so never conclude absolute ordering from timestamps alone. Event sequences/sessionVersions and domain transaction refs give stronger per-aggregate ordering.
 
-### 22.5. Audit failure
+### 22.5. Audit Failures
 
-Nếu audit bắt buộc mà outbox không ghi được, hành động nhạy cảm thường phải **fail closed/rollback** theo chính sách. Nếu audit collector lag sau khi outbox đã commit, domain action có thể đã hợp lệ và cần cơ chế retry/alert. Phải phân biệt **không tạo evidence**, **evidence đã ghi local**, **evidence đã xuất bản**, **evidence đã lưu ở audit store**.
+If auditing is mandatory and the outbox fails to write, sensitive operations usually must **fail closed/roll back** per policy. If the audit collector lags after the outbox commits, the domain action may already be valid and require retries/alerts. Distinguish **no evidence created**, **evidence saved locally**, **evidence published**, and **evidence persisted in audit store**.
 
-## 23. Privacy, retention và quyền truy cập audit
+## 23. Privacy, Retention, and Audit Access Rights
 
-Impersonation audit chứa danh tính khách hàng, support case, IP, device, project/tài liệu và lý do hỗ trợ. Nó có thể nhạy cảm ngay cả khi không ghi nội dung file.
+Impersonation audits contain customer identities, support cases, IPs, devices, projects/documents, and support reasons. They can be sensitive even without logging file contents.
 
-### 23.1. Dữ liệu không nên log
+### 23.1. Data That Should Not Be Logged
 
-Tránh lưu:
-- Raw JWT, refresh token, session cookie, impersonation bearer token.
-- Password/OTP/MFA recovery code, private key, API key.
-- Full bank account, personal ID, thông tin sức khỏe hoặc payload không cần.
-- Toàn bộ response JSON của khách hàng chỉ để debug.
-- Signed URL còn hiệu lực hoặc secret trong GraphQL variables.
-- Dữ liệu client header chưa kiểm chứng dưới tên trường authoritative.
-- Raw support notes chứa PII nếu chỉ cần case ID, purpose code và reference.
+Avoid storing:
+- Raw JWTs, refresh tokens, session cookies, impersonation bearer tokens.
+- Passwords/OTPs/MFA recovery codes, private keys, API keys.
+- Full bank accounts, personal IDs, health info, or unnecessary payloads.
+- Full customer JSON responses solely for debugging.
+- Live signed URLs or secrets in GraphQL variables.
+- Unverified client header data stored under authoritative field names.
+- Raw support notes containing PII when case ID, purpose code, and reference suffice.
 
-Nếu cần field nhạy cảm cho điều tra, có thể lưu **tham chiếu, masked value, digest hoặc encrypted evidence** theo chính sách, kèm quyền đọc riêng và retention.
+If sensitive fields are needed for investigations, store **references, masked values, digests, or encrypted evidence** per policy, with separate read permissions and retention.
 
-### 23.2. Phân quyền đọc audit
+### 23.2. Audit Read Authorization
 
-| Vai trò | Phạm vi thường được cân nhắc |
+| Role | Typical Scope Considered |
 |---|---|
-| **TenantAuditor** | Sự kiện của tenant mình, field được cấp |
-| **SupportManager** | Phiên support do đội quản lý, có hạn chế dữ liệu target |
-| **SecurityInvestigator** | Phạm vi incident cụ thể, lý do và giám sát truy vấn |
-| **Target user** | Có thể được xem lịch sử ai đã truy cập tài khoản mình theo policy |
-| **AuditWriter** | Append-only, không tùy ý đọc dữ liệu khách hàng |
-| **RetentionService** | Thực thi retention/legal hold được phê duyệt |
+| **TenantAuditor** | Events of own tenant, permitted fields |
+| **SupportManager** | Support sessions of managed team, with target data restrictions |
+| **SecurityInvestigator** | Specific incident scope, justification, and query monitoring |
+| **Target user** | May view history of who accessed their account per policy |
+| **AuditWriter** | Append-only, cannot arbitrarily read customer data |
+| **RetentionService** | Executes approved retention/legal holds |
 
-Audit query API cũng phải áp dụng **object-level, field-level và tenant**. Không để người có eventId của T-BETA đọc event T-BETA bằng GET /audit/:eventId khi chỉ có scope T-ALPHA.
+Audit query APIs must also enforce **object-level, field-level, and tenant** checks. Never let someone holding a T-BETA eventId read T-BETA events via `GET /audit/:eventId` when scoped only to T-ALPHA.
 
-### 23.3. Trách nhiệm thông báo và tính minh bạch
+### 23.3. Notification Duties and Transparency
 
-Tùy hợp đồng và sản phẩm, người dùng có thể được thông báo “Support đã truy cập tài khoản của bạn”, có trang lịch sử phiên hoặc yêu cầu consent. Nếu vậy, notification phải dựa trên audit có ngữ nghĩa đúng, không tiết lộ danh tính nhân viên hoặc dữ liệu tenant khác ngoài policy. **Audit nội bộ, thông báo khách hàng và nghĩa vụ pháp lý là các bề mặt khác nhau**.
+Depending on contracts and products, users may be notified "Support accessed your account", see a session history page, or give consent. Notifications must rest on accurate audit semantics without exposing staff PII or other tenants' data outside policy. **Internal audits, customer notifications, and legal obligations are distinct surfaces.**
 
-### 23.4. Retention và deletion
+### 23.4. Retention and Deletion
 
-Không có một TTL audit phù hợp cho mọi tổ chức. Chọn theo nghĩa vụ áp dụng, phân loại dữ liệu, điều tra, legal hold và thời hạn sử dụng cần thiết. Nếu khách hàng xóa account, không tự xóa lịch sử audit đang bắt buộc giữ; có thể pseudonymize/redact theo policy và quy định phù hợp.
+No single audit TTL fits every organization. Choose based on applicable obligations, data classification, investigations, legal holds, and required operational lifespans. If a customer deletes their account, do not blindly erase mandatory audit history; pseudonymize/redact per applicable policy and regulations.
 
-## 24. Điều tra hoạt động impersonation đáng ngờ
+## 24. Investigating Suspicious Impersonation Activity
 
-Ví dụ một sự kiện cho biết agent U-S01 đã duyệt I-101 dưới effectiveSubject U-C17. Điều tra theo trình tự:
+Suppose an event reports agent U-S01 approved I-101 under effectiveSubject U-C17. Investigate in order:
 
-1. **Bảo toàn evidence:** EventId, requestId, traceId, sessionId, outbox, DB transaction, provider/job logs; giới hạn người truy cập.
-2. **Xác minh AuthN:** Actor thật U-S01, humanId, assurance, issuer/audience/token session có hợp lệ?
-3. **Xác minh session:** IMP-701 thuộc actor/subject nào, tenant, case, allowed actions, expiry, status và version thời điểm đó?
-4. **Xác minh approval:** Ai cho phép mở phiên, có SoD/consent/step-up bắt buộc không?
-5. **Xác minh policy:** PDP đã dùng action/resource/tenant nào, policyVersion và attributeVersion có mới không?
-6. **Xác minh resource:** I-101 thực thuộc tenant/project nào, ai owner, status/version và field nào bị tác động?
-7. **Đối soát outcome:** Domain DB/ledger có commit không, worker/provider call có xảy ra không?
-8. **Kiểm tra race:** Revoke hoặc role change có tới trước commit, nhưng event collector nhận trễ không?
-9. **Kiểm tra đường bypass:** REST, GraphQL, internal API, batch, export và queue có chung enforcement không?
-10. **Kiểm tra privacy:** Có dữ liệu nhạy cảm nào bị phát hành, cache hoặc log không?
-11. **Đánh giá ảnh hưởng:** Các tài nguyên/tenant/field bị ảnh hưởng thực, không dựa hoàn toàn trên event lỗi.
-12. **Ứng phó:** Revoke/lock session hoặc account theo mức độ và quy trình, thu hồi URL/file, bổ sung monitor/test và ghi incident.
+1. **Preserve evidence:** EventId, requestId, traceId, sessionId, outbox, DB transactions, provider/job logs; restrict access.
+2. **Verify AuthN:** Real actor U-S01, humanId, assurance, issuer/audience/token session valid?
+3. **Verify session:** Who owned IMP-701 (actor/subject), tenant, case, allowed actions, expiry, status, and version at that time?
+4. **Verify approval:** Who permitted starting the session; were mandatory SoD/consent/step-up met?
+5. **Verify policy:** Which action/resource/tenant did PDP evaluate, and were policyVersion and attributeVersions fresh?
+6. **Verify resource:** Which tenant/project did I-101 truly belong to, who owned it, what status/version, and which fields changed?
+7. **Reconcile outcome:** Did domain DB/ledger commit; did worker/provider calls happen?
+8. **Check races:** Did revocation or role changes arrive before commit while the event collector lagged?
+9. **Check bypass paths:** Did REST, GraphQL, internal APIs, batch, export, and queues share enforcement?
+10. **Check privacy:** Was any sensitive data released, cached, or logged?
+11. **Assess impact:** Actual impacted resources/tenants/fields, never relying solely on error events.
+12. **Respond:** Revoke/lock sessions or accounts per severity and process, revoke URLs/files, add monitors/tests, and file the incident.
 
-**Không kết luận chỉ từ IP hoặc user agent**: IP dùng chung, NAT, VPN và thiết bị được dùng chung. Các tín hiệu hỗ trợ điều tra, không thay danh tính đã được xác thực. Nếu audit thiếu event, cũng không tự khẳng định không có side effect; phải đối soát source-of-truth.
+**Never conclude solely from IP or user agent**: shared IPs, NAT, VPNs, and shared devices exist. Those signals assist investigations rather than replacing verified identities. If audit events are missing, never assume zero side effects; verify against sources of truth.
 
-### 24.1. Một timeline cần phân loại rõ
+### 24.1. A Timeline Requiring Clear Classification
 
 ~~~text
 09:00 ImpersonationStarted IMP-701 v1
@@ -1281,194 +1281,194 @@ Ví dụ một sự kiện cho biết agent U-S01 đã duyệt I-101 dưới eff
 09:20 JobExecutionBlocked JOB-801 (SESSION_REVOKED)
 ~~~
 
-Timeline này cho thấy job đã **được gửi** lúc 09:10 không có nghĩa được **thực thi** trước revoke. Cần từng event có trạng thái chính xác.
+This timeline shows a job **submitted** at 09:10 did not mean **executed** before revocation. Each event needs its exact status.
 
-## 25. Các lỗi triển khai phổ biến
+## 25. Common Implementation Mistakes
 
-### Lỗi 1: Thay actor bằng target
+### Mistake 1: Replacing Actor with Target
 
-Code sửa **req.user=targetUser** rồi mọi log/permission dùng target. Kết quả vừa giả lịch sử, vừa có thể trao quyền vượt scope. **Sửa:** Giữ authenticated actor riêng và trusted impersonation context chứa effective subject.
+Code sets **req.user=targetUser** and all logs/permissions use target. This falsifies history and can grant out-of-scope rights. **Fix:** Keep authenticated actor separate from trusted impersonation context holding effective subject.
 
-### Lỗi 2: Ghi audit chỉ theo actor
+### Mistake 2: Auditing Only by Actor
 
-Nếu chỉ ghi U-S01, team không biết U-C17 nào bị truy cập. **Sửa:** Ghi effectiveSubjectId, sessionId và tenant đã xác minh.
+Logging only U-S01 hides which U-C17 was accessed. **Fix:** Log effectiveSubjectId, sessionId, and verified tenant.
 
-### Lỗi 3: Ghi audit chỉ theo effective subject
+### Mistake 3: Auditing Only by Effective Subject
 
-Nếu chỉ ghi U-C17, actor thật U-S01 bị che. **Sửa:** Ghi cả hai với tên trường rõ nghĩa.
+Logging only U-C17 hides real actor U-S01. **Fix:** Log both in clearly named fields.
 
-### Lỗi 4: Tin X-Impersonate-User từ client
+### Mistake 4: Trusting Client `X-Impersonate-User`
 
-Client đổi target hoặc tenant rồi bypass support authorization. **Sửa:** Server resolve session, policy và membership, không coi header là bằng chứng quyền.
+Clients swap target or tenant to bypass support authorization. **Fix:** Server resolves sessions, policies, and memberships; never treat headers as proof of authority.
 
-### Lỗi 5: Session ID tồn tại là Permit
+### Mistake 5: Existing Session ID Equals Permit
 
-Kẻ gọi biết IMP-701 có thể dùng mọi action. **Sửa:** Kiểm tra actor binding, trạng thái, action/resource/tenant, expiry và PEP.
+Callers knowing IMP-701 can execute any action. **Fix:** Check actor binding, state, action/resource/tenant, expiry, and PEP.
 
-### Lỗi 6: Chỉ ẩn nút trong UI
+### Mistake 6: Only Hiding Buttons in UI
 
-Support không thấy nút Delete nhưng gọi API DELETE trực tiếp. **Sửa:** Deny tại server tất cả đường truy cập, kể cả GraphQL/microservice/worker.
+Support does not see Delete yet calls the DELETE API directly. **Fix:** Server-side Deny across all access paths, including GraphQL/microservices/workers.
 
-### Lỗi 7: Audit Started trước khi session active commit
+### Mistake 7: Auditing Started Before Active Session Commits
 
-DB thất bại nhưng event nói đã cấp phiên. **Sửa:** Transactional outbox và ngữ nghĩa event phân biệt decision với commit.
+DB fails yet an event claims the session was issued. **Fix:** Transactional outbox and event semantics separating decisions from commits.
 
-### Lỗi 8: Log ActionCommitted khi PDP vừa Permit
+### Mistake 8: Logging ActionCommitted Immediately on PDP Permit
 
-UPDATE sau đó rollback. **Sửa:** Event domain commit được ghi ở transaction hoặc dựa trên bằng chứng commit, không phải PDP decision.
+UPDATE subsequently rolls back. **Fix:** Domain commit events are written inside the transaction or from commit evidence, not PDP decisions.
 
-### Lỗi 9: Dùng cached target roles như đặc quyền support
+### Mistake 9: Using Cached Target Roles as Support Privileges
 
-Support thừa hưởng quyền Admin của target. **Sửa:** Policy riêng/constrained intersection, cấm action nhạy cảm, revoke/freshness.
+Support inherits the target's Admin privileges. **Fix:** Dedicated policy/constrained intersection, forbid sensitive actions, enforce revoke/freshness.
 
-### Lỗi 10: SoD dựa trên effectiveSubjectId
+### Mistake 10: SoD Based on effectiveSubjectId
 
-U-S01 tự approve hành động do chính U-S01 đề nghị, thông qua target U-C17. **Sửa:** Kiểm tra realHumanId và conflict-of-interest.
+U-S01 self-approves a request U-S01 proposed, via target U-C17. **Fix:** Check realHumanId and conflicts of interest.
 
-### Lỗi 11: Worker chỉ ghi executor
+### Mistake 11: Worker Audits Only Executor
 
-Audit có W-3 nhưng không có requester U-S01, target U-C17 hoặc IMP-701. **Sửa:** Job provenance và audit correlation.
+Audit shows W-3 without requester U-S01, target U-C17, or IMP-701. **Fix:** Job provenance and audit correlation.
 
-### Lỗi 12: Worker tin job queued trước revoke
+### Mistake 12: Worker Trusts Jobs Queued Before Revocation
 
-Phiên bị Ended nhưng export vẫn chạy. **Sửa:** Reauthorize tại execute hoặc lease có revoke/expiry được phê duyệt.
+Session ended yet export still runs. **Fix:** Reauthorize at execution or use formally approved revocable/expiring leases.
 
-### Lỗi 13: Cache theo effectiveSubjectId duy nhất
+### Mistake 13: Caching Solely by effectiveSubjectId
 
-Response của khách hàng đăng nhập thật bị trả cho support agent hoặc ngược lại. **Sửa:** Partition theo actor/session/tenant/action/field/policy hoặc không cache.
+Responses from real customer logins get served to support agents or vice versa. **Fix:** Partition by actor/session/tenant/action/field/policy or avoid caching.
 
-### Lỗi 14: Audit API lộ sự kiện tenant khác
+### Mistake 14: Audit API Leaks Other Tenants' Events
 
-Một support agent đọc eventId của khách hàng khác. **Sửa:** Scope object/field/tenant trên audit query và export.
+A support agent reads another customer's eventId. **Fix:** Enforce object/field/tenant scoping on audit queries and exports.
 
-### Lỗi 15: Raw token trong audit
+### Mistake 15: Raw Tokens in Audits
 
-Log ngẫu nhiên trở thành kho credential. **Sửa:** Redaction và data minimization, phân quyền audit sink.
+Logs accidentally become a credential store. **Fix:** Redaction, data minimization, and restricted audit sink permissions.
 
-### Lỗi 16: Revoke chỉ xóa UI state
+### Mistake 16: Revoke Clears Only UI State
 
-Backend session còn active và token vẫn được Permit. **Sửa:** Server-side session status/version/freshness và chặn sau revoke.
+Backend session stays active and tokens keep getting Permit. **Fix:** Server-side session status/version/freshness and post-revoke blocking.
 
-### Lỗi 17: Event đến sai thứ tự
+### Mistake 17: Out-of-Order Events
 
-ImpersonationStarted v1 đến sau Revoked v2 làm cache bật lại phiên. **Sửa:** Sequence/version monotonic và reconciliation.
+ImpersonationStarted v1 arrives after Revoked v2 and reactivates cached session. **Fix:** Monotonic sequence/version numbers and reconciliation.
 
-### Lỗi 18: Hai account cùng humanId được tính hai người
+### Mistake 18: Two Accounts Sharing humanId Counted as Two People
 
-Support agent tự mở và approve qua tài khoản phụ. **Sửa:** Identity linking tin cậy và SoD theo human.
+Support agent opens and approves via a secondary account. **Fix:** Trusted identity linking and human-level SoD.
 
-### Lỗi 19: Phân loại mọi lỗi là “permission denied”
+### Mistake 19: Classifying All Errors as "Permission Denied"
 
-PDP timeout bị ghi như caller cố ý vượt quyền. **Sửa:** Ghi Deny vs Indeterminate/unavailable và enforcement outcome riêng.
+PDP timeouts get logged as caller intrusion attempts. **Fix:** Log Deny vs. Indeterminate/unavailable and execution outcomes separately.
 
-### Lỗi 20: Quy kết từ log thiếu sự kiện
+### Mistake 20: Drawing Conclusions from Missing Log Events
 
-Không tìm thấy ActionCommitted rồi suy chắc chắn không có UPDATE. **Sửa:** Kiểm tra domain DB, outbox, provider và audit pipeline health.
+Failing to find ActionCommitted leads to assuming zero UPDATEs happened. **Fix:** Verify domain DB, outbox, providers, and audit pipeline health.
 
-## 26. Ma trận kiểm thử Audit actor và subject
+## 26. Actor and Subject Audit Test Matrix
 
-Dữ liệu giả: U-S01/H-S01 là support actor, U-C17/H-C17 là target T-ALPHA, U-C70 thuộc T-BETA; IMP-701 active trong T-ALPHA/P-10 chỉ cho read/inspect. D-101 thuộc T-ALPHA/P-10; D-102 thuộc P-20; D-201 thuộc T-BETA/P-90. Test chỉ trên môi trường được phép.
+Dummy fixtures: U-S01/H-S01 is support actor, U-C17/H-C17 is target in T-ALPHA, U-C70 belongs to T-BETA; IMP-701 active in T-ALPHA/P-10 for read/inspect only. D-101 belongs to T-ALPHA/P-10; D-102 to P-20; D-201 to T-BETA/P-90. Test only in authorized environments.
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected Outcome |
 |---|---|---|
-| 1 | Agent chưa AuthN xin start impersonation | Chặn, không active session |
-| 2 | U-S01 xin start hợp lệ cho U-C17 | Started sau commit, ghi cả actor/subject |
-| 3 | U-S01 thiếu support:impersonate | Deny, không cấp session |
-| 4 | U-S01 chọn target U-C70 tenant B ngoài scope | Deny, không lộ dữ liệu |
-| 5 | Request body khai realActorId=U-A09 | Không thay actor đã AuthN |
-| 6 | Request body khai effectiveSubjectId rồi gửi sessionId khác | Server dùng subject từ session record |
-| 7 | Body khai approvedBy hoặc isApproved=true | Không tự hợp thức hóa approval |
-| 8 | Support case không thuộc agent | Không active session |
-| 9 | Support case đã đóng | Không start/use nếu policy cấm |
-| 10 | Target là privileged account bị policy cấm | Deny |
-| 11 | Actor thiếu step-up bắt buộc | Deny |
-| 12 | Approval required chưa hoàn tất | Pending, chưa active |
-| 13 | Approval bởi chính requester khi SoD cấm | Deny |
-| 14 | Session Started nhưng DB transaction rollback | Không có Started COMMITTED |
-| 15 | Session ID đoán được nhưng actor khác | Deny, không use |
-| 16 | Session active của U-S01 nhưng token U-S99 | Deny |
-| 17 | U-S01 GET D-101 trong P-10 | Permit nếu object/field policy thỏa |
-| 18 | Audit read D-101 | realActor=U-S01, effective=U-C17, IMP-701 |
-| 19 | U-S01 PATCH D-101 với read-only session | Deny và DB không đổi |
-| 20 | U-S01 GET D-102 thuộc P-20 | Deny, không trả metadata |
-| 21 | U-S01 GET D-201 tenant B | Deny/404, không cross-tenant |
-| 22 | Header X-Impersonate-User tự đổi U-C70 | Không đổi target trusted |
-| 23 | Header X-Tenant-ID tự đổi T-BETA | Không mở scope |
-| 24 | Body gửi isAdmin=true | Không tăng quyền |
-| 25 | Actor có quyền support nhưng target thiếu document:read | Deny theo policy intersection đã chọn |
-| 26 | Target có GlobalAdmin, actor chỉ có read-only support | Không tự có GlobalAdmin |
-| 27 | Resource được xem nhưng field salary bị cấm | DTO không chứa salary |
-| 28 | GraphQL alias/nested field nhạy cảm | Field authz vẫn áp dụng |
-| 29 | GraphQL mutation bypass REST PEP | Test FAIL nếu side effect |
-| 30 | Gọi internal API bằng workload credential | Vẫn kiểm tra acting-as policy/scope |
-| 31 | Session hết hạn, scheduler chưa đánh dấu expired | PEP Deny dựa trên thời gian |
-| 32 | Agent bấm End trên UI nhưng server không đổi state | Test FAIL |
-| 33 | Session Ended nhưng request cũ dùng lại ID | Deny |
-| 34 | Session Revoked trước request | Deny |
-| 35 | Revoked sau PDP Permit nhưng trước update | Consistency/fence ngăn vượt contract |
-| 36 | Target membership bị thu hồi | Không dùng cached target grant quá hạn |
-| 37 | Actor mất support role | Deny theo freshness contract |
-| 38 | Policy version mới cấm action | Không chấp nhận stale Permit |
-| 39 | PDP/PIP unavailable khi start | Indeterminate/fail closed |
-| 40 | PDP/PIP unavailable khi use | Không trả dữ liệu nhạy cảm trái contract |
-| 41 | Decision Deny nhưng enforcementOutcome COMMITTED | Test FAIL: sai bảo mật |
-| 42 | API trả 403 nhưng DB đã UPDATE | Test FAIL |
-| 43 | Event ActionCommitted khi transaction rollback | Test FAIL |
-| 44 | Event UseEvaluated Permit nhưng handler trả 409 conflict | Audit không được gọi commit |
-| 45 | DataReturned log chứa nội dung tài liệu | Test FAIL: data minimization |
-| 46 | Audit event chứa raw JWT/cookie | Test FAIL |
-| 47 | Log có actor=U-C17 nhưng actual actor=U-S01 | Test FAIL: attribution |
-| 48 | Audit thiếu effective subject trong session active | Test FAIL: thiếu provenance |
-| 49 | Audit Started thiếu session scope/expiry | Không đủ căn cứ, schema test fail |
-| 50 | Audit Deny do cross-tenant tiết lộ tên khách hàng B | Không leak qua public response |
-| 51 | Audit query event T-BETA bởi TenantAuditor A | Deny |
-| 52 | Audit export nhiều tenant bằng quyền tenant A | Deny |
-| 53 | Cache theo U-C17 trả response cho support khác | Không reuse trái scope |
-| 54 | Shared CDN cache response impersonation | Không lộ response sai actor/tenant |
-| 55 | Hai tab browser chuyển target | Mỗi request giữ đúng actor/session binding |
-| 56 | Start session v1 rồi revoke v2, event v1 đến sau | Không kích hoạt lại |
-| 57 | Job submitted khi IMP-701 active, chạy sau revoke | Block/re-authorize theo contract |
-| 58 | Job execution audit chỉ có W-3 | Test FAIL nếu mất requester/subject |
-| 59 | Một outbox event publish hai lần | Dedup, không đếm đôi action |
-| 60 | Hai actions trong một request, cùng requestId | EventIds riêng, không gộp |
-| 61 | Network timeout sau DB commit | Audit/outbox và idempotency không báo commit giả |
-| 62 | Audit outbox bắt buộc lỗi | Transaction rollback hoặc fail-safe |
-| 63 | Collector lag sau outbox commit | Alert/retry, không xóa outbox sớm |
-| 64 | Service B tin X-Actor do client chèn | AuthN/trust boundary chặn |
-| 65 | OBO token sai audience | Không xem là verified provenance |
-| 66 | Support agent self-approve qua subject khác | SoD theo realHumanId chặn |
-| 67 | Support agent có hai user accounts cùng humanId | Không đếm thành hai người |
-| 68 | Customer truy vấn lịch sử impersonation của mình | Chỉ thông tin được policy công bố |
-| 69 | Support manager tìm audit theo actor | Trả phiên đúng scope và retention |
-| 70 | Incident investigator tìm theo subject và session | Liên kết đầy đủ request/decision/outcome |
-| 71 | Resource đổi tenant sau metadata read | Không trả dữ liệu cross-tenant |
-| 72 | JSON response contains isTenantAdmin restricted | Không lộ field qua impersonation |
-| 73 | Action tạo signed URL rồi session Ended | URL expiry/revoke đúng policy |
-| 74 | Audit writer có UPDATE/DELETE trên log | Configuration test fail |
-| 75 | Hash chain bị sửa event nhưng checkpoint bảo vệ | Verification phát hiện |
-| 76 | Event timing lệch giữa region | Điều tra dùng version/causation, không suy bừa |
-| 77 | Session token do client tái phát sau terminate | Không Permit nhờ revoke/version |
-| 78 | Audit reason PIP timeout bị ghi NO_PERMISSION | Test FAIL: phân loại sai |
-| 79 | API không có impersonation nhưng log effectiveSubject=actor | Schema/semantics vẫn nhất quán |
-| 80 | Admin đổi support policy để tự mở privilege | PAP governance/audit riêng |
-| 81 | Batch export với item thuộc tenant khác | Chỉ output item được phép hoặc atomic block |
-| 82 | Impersonation support cố đổi tenantId resource | Không thực thi field update cấm |
+| 1 | Unauthenticated agent requests start impersonation | Blocked, no active session |
+| 2 | U-S01 validly requests start for U-C17 | Started after commit, records both actor/subject |
+| 3 | U-S01 lacks support:impersonate | Deny, no session issued |
+| 4 | U-S01 selects out-of-scope target U-C70 in tenant B | Deny, no data leaked |
+| 5 | Request body declares realActorId=U-A09 | Does not alter AuthN actor |
+| 6 | Request body declares effectiveSubjectId with different sessionId | Server uses subject from session record |
+| 7 | Body declares approvedBy or isApproved=true | Does not forge approval |
+| 8 | Support case does not belong to agent | No active session |
+| 9 | Support case closed | Cannot start/use if forbidden by policy |
+| 10 | Target is policy-prohibited privileged account | Deny |
+| 11 | Actor lacks mandatory step-up | Deny |
+| 12 | Required approval incomplete | Pending, not yet active |
+| 13 | Approved by requester when SoD forbids | Deny |
+| 14 | Session Started yet DB transaction rolls back | No COMMITTED Started event |
+| 15 | Guessable session ID used by another actor | Deny, unusable |
+| 16 | U-S01's active session used with U-S99's token | Deny |
+| 17 | U-S01 GETs D-101 in P-10 | Permit if object/field policy satisfied |
+| 18 | Audit read of D-101 | realActor=U-S01, effective=U-C17, IMP-701 |
+| 19 | U-S01 PATCHes D-101 with read-only session | Deny and DB unchanged |
+| 20 | U-S01 GETs D-102 in P-20 | Deny, no metadata returned |
+| 21 | U-S01 GETs D-201 in tenant B | Deny/404, no cross-tenant |
+| 22 | Header X-Impersonate-User tries swapping to U-C70 | Trusted target unchanged |
+| 23 | Header X-Tenant-ID tries swapping to T-BETA | Scope not expanded |
+| 24 | Body sends isAdmin=true | No privilege escalation |
+| 25 | Actor has support permission yet target lacks document:read | Deny per chosen intersection policy |
+| 26 | Target has GlobalAdmin, actor has only read-only support | Does not inherit GlobalAdmin |
+| 27 | Resource viewable yet salary field forbidden | DTO omits salary |
+| 28 | GraphQL alias/nested sensitive field | Field authz still enforced |
+| 29 | GraphQL mutation bypasses REST PEP | Test FAILS if side effects occur |
+| 30 | Internal API called with workload credential | Still checks acting-as policy/scope |
+| 31 | Session expired, scheduler hasn't marked expired | PEP Denies based on clock |
+| 32 | Agent clicks End in UI yet server keeps state | Test FAILS |
+| 33 | Session Ended yet old request reuses ID | Deny |
+| 34 | Session Revoked prior to request | Deny |
+| 35 | Revoked after PDP Permit yet before update | Consistency/fence prevents contract breach |
+| 36 | Target membership revoked | Never use expired cached target grant |
+| 37 | Actor loses support role | Deny per freshness contract |
+| 38 | New policy version forbids action | Reject stale Permit |
+| 39 | PDP/PIP unavailable on start | Indeterminate/fail closed |
+| 40 | PDP/PIP unavailable on use | Do not return sensitive data violating contract |
+| 41 | Decision Deny yet enforcementOutcome COMMITTED | Test FAILS: security bug |
+| 42 | API returns 403 yet DB UPDATED | Test FAILS |
+| 43 | Event ActionCommitted emitted when transaction rolls back | Test FAILS |
+| 44 | Event UseEvaluated Permit yet handler returns 409 conflict | Audit must not claim commit |
+| 45 | DataReturned log contains document contents | Test FAILS: data minimization |
+| 46 | Audit event contains raw JWT/cookie | Test FAILS |
+| 47 | Log has actor=U-C17 when actual actor=U-S01 | Test FAILS: attribution |
+| 48 | Audit misses effective subject in active session | Test FAILS: missing provenance |
+| 49 | Audit Started lacks session scope/expiry | Insufficient basis, schema test fails |
+| 50 | Cross-tenant Deny audit exposes tenant B customer name | Never leak via public responses |
+| 51 | TenantAuditor A queries T-BETA event | Deny |
+| 52 | Multi-tenant audit export using tenant A permissions | Deny |
+| 53 | Cache keyed on U-C17 serves response to another support agent | No out-of-scope reuse |
+| 54 | Shared CDN caches impersonation response | Never leaks to wrong actor/tenant |
+| 55 | Two browser tabs switch targets | Every request retains exact actor/session binding |
+| 56 | Start v1 then revoke v2, v1 event arrives late | Does not reactivate |
+| 57 | Job submitted while IMP-701 active, runs post-revoke | Blocked/reauthorized per contract |
+| 58 | Job execution audit logs only W-3 | Test FAILS if requester/subject missing |
+| 59 | One outbox event published twice | Deduplicated, does not double-count actions |
+| 60 | Two actions in one request, same requestId | Separate eventIds, never merged |
+| 61 | Network timeout after DB commit | Audit/outbox and idempotency avoid false commit reports |
+| 62 | Mandatory audit outbox fails | Transaction rolls back or fail-safe |
+| 63 | Collector lags after outbox commit | Alert/retry, never prune outbox early |
+| 64 | Service B trusts client-injected X-Actor | AuthN/trust boundary blocks |
+| 65 | OBO token wrong audience | Rejected as verified provenance |
+| 66 | Support agent self-approves via another subject | SoD by realHumanId blocks |
+| 67 | Support agent owns two user accounts with same humanId | Not counted as two distinct humans |
+| 68 | Customer queries own impersonation history | Only policy-permitted details |
+| 69 | Support manager searches audits by actor | Returns sessions within scope and retention |
+| 70 | Incident investigator searches by subject and session | Full link of request/decision/outcome |
+| 71 | Resource changes tenant after metadata read | No cross-tenant data returned |
+| 72 | JSON response contains restricted isTenantAdmin | Never leaks field via impersonation |
+| 73 | Action mints signed URL then session Ended | URL expiry/revocation obeys policy |
+| 74 | Audit writer holds UPDATE/DELETE on logs | Configuration test fails |
+| 75 | Hash chain event tampered while checkpoint protected | Verification detects tampering |
+| 76 | Event timestamps drift across regions | Investigation uses versions/causation, no guessing |
+| 77 | Client replays session token post-termination | No Permit due to revoke/version |
+| 78 | PIP timeout audit reason logged as NO_PERMISSION | Test FAILS: misclassification |
+| 79 | Non-impersonated API logs effectiveSubject=actor | Schema/semantics stay consistent |
+| 80 | Admin alters support policy to self-escalate | Dedicated PAP governance/audit |
+| 81 | Batch export includes item from another tenant | Outputs only permitted items or atomic block |
+| 82 | Support impersonation tries changing resource tenantId | Disallows forbidden field update |
 
-### 26.1. Kiểm thử audit và domain outcome cùng lúc
+### 26.1. Testing Audits and Domain Outcomes Together
 
-Một test không đủ nếu chỉ assert HTTP 403/200. Hãy kiểm tra:
+A test asserting only HTTP 403/200 is insufficient. Verify:
 
-- Actor ID và subject ID trong audit **khác nhau đúng lúc** impersonation.
-- Session ID, tenant, action, resource và policy version đúng.
-- Dữ liệu response không có field ngoài quyền.
-- UPDATE/DELETE/EXPORT/QUEUE không xảy ra khi Deny.
-- Action đã commit có audit/outbox và correlation đáng tin.
-- Job submitted chưa được ghi là job executed.
-- Event dedup và state version không làm hồi sinh phiên revoked.
-- Audit reader không vượt tenant, case hoặc field sensitivity.
-- Audit payload không chứa token/cookie/PII không cần.
+- Actor ID and subject ID in audits **differ whenever** impersonating.
+- Session ID, tenant, action, resource, and policy version are accurate.
+- Response payload contains no out-of-scope fields.
+- Zero UPDATE/DELETE/EXPORT/QUEUE occurs on Deny.
+- Committed actions have reliable audit/outbox entries and correlation.
+- Submitted jobs are not recorded as executed jobs.
+- Event deduplication and state versions never resurrect revoked sessions.
+- Audit readers cannot exceed tenant, case, or field sensitivity.
+- Audit payloads omit unnecessary tokens/cookies/PII.
 
-## 27. Ví dụ kiểm thử tích hợp
+## 27. Integration Test Examples
 
 ~~~ts
 describe("Impersonation actor and subject audit", () => {
@@ -1527,18 +1527,18 @@ describe("Impersonation actor and subject audit", () => {
 });
 ~~~
 
-**TEST_SUPPORT... và TEST_AUDITOR... là placeholders**; cần fixtures thật được phép trên môi trường test. Với hoạt động read, event audit có thể xuất hiện bất đồng bộ sau outbox publish; test cần đợi điều kiện theo contract hoặc kiểm tra outbox authoritative thay vì giả định collector đã nhận ngay sau HTTP response.
+**TEST_SUPPORT... and TEST_AUDITOR... are placeholders**; use real test-environment fixtures. For reads, audit events may appear asynchronously after outbox publishing; tests should await conditions per contract or check the authoritative outbox rather than assuming the collector received events immediately after the HTTP response.
 
-## 28. Bài tập thực hành: điều tra phiên hỗ trợ truy cập sai
+## 28. Hands-On Exercise: Investigating an Improper Support Access Session
 
-Hệ thống có:
+System setup:
 - **Support actor U-S01**, human H-S01, assigned CASE-901.
-- **Effective subject U-C17**, thuộc T-ALPHA.
-- **IMP-701** được cấp để đọc project P-10, không được update.
-- **D-101** thuộc T-ALPHA/P-10; **D-201** thuộc T-BETA.
-- Worker W-3 xử lý các export jobs khi được giao.
+- **Effective subject U-C17**, in T-ALPHA.
+- **IMP-701** granted to read project P-10, updates forbidden.
+- **D-101** in T-ALPHA/P-10; **D-201** in T-BETA.
+- Worker W-3 processes export jobs when assigned.
 
-Các log hiện tại:
+Current logs:
 
 ~~~json
 [
@@ -1565,75 +1565,75 @@ Các log hiện tại:
 ]
 ~~~
 
-### 28.1. Câu hỏi
+### 28.1. Questions
 
-1. Tại sao **userId=U-C17** không chứng minh khách hàng đăng nhập hoặc tự sửa?
-2. Bạn cần ít nhất **12 trường bổ sung** nào để điều tra event document:update?
-3. Nếu IMP-701 chỉ cho read, event update “success” gợi ý những khả năng lỗi nào?
-4. Làm sao kiểm tra hành động update thật sự commit, hay status chỉ là HTTP result?
-5. Tại sao export D-201 của T-BETA có thể là cross-tenant violation?
-6. Worker W-3 có phải actor con người đã yêu cầu export không?
-7. Khi session revoked trước lúc worker chạy, hệ thống phải xử lý theo contract nào?
-8. Đề xuất schema event cho Start, UseDenied và ActionCommitted.
-9. Những dữ liệu nào cần redact khi xuất audit cho khách hàng?
-10. Viết ít nhất tám integration tests bao gồm actor spoof, session hijack, audit BOLA và rollback.
+1. Why does **userId=U-C17** fail to prove the customer logged in or edited the document themselves?
+2. Which at least **12 additional fields** do you need to investigate the `document:update` event?
+3. If IMP-701 allows only reads, what bug possibilities does an update "success" event suggest?
+4. How do you verify whether the update actually committed, or if `status` was just an HTTP result?
+5. Why could exporting D-201 of T-BETA be a cross-tenant violation?
+6. Is worker W-3 the human actor who requested the export?
+7. When a session is revoked before the worker runs, under which contract must the system handle it?
+8. Propose event schemas for Start, UseDenied, and ActionCommitted.
+9. What data must be redacted when exporting audits to the customer?
+10. Write at least eight integration tests covering actor spoofing, session hijacking, audit BOLA, and rollback.
 
-### 28.2. Gợi ý đáp án
+### 28.2. Suggested Answers
 
-**1.** Trường userId đang mơ hồ và có thể là effectiveSubject, không phải authenticated actor. Cần realActorId và AuthN context từ nguồn tin cậy.
+**1.** The `userId` field is ambiguous and may hold `effectiveSubject` rather than the authenticated actor. You need `realActorId` and AuthN context from trusted sources.
 
-**2.** eventId, schemaVersion, realActorId, actorHumanId, effectiveSubjectId, sessionId/version, verifiedTenantId, supportCaseId, action, resourceType/resourceId, decisionId/effect, reasonCode, policyVersion, enforcementOutcome, transactionId, requestId.
+**2.** `eventId`, `schemaVersion`, `realActorId`, `actorHumanId`, `effectiveSubjectId`, `sessionId`/`version`, `verifiedTenantId`, `supportCaseId`, `action`, `resourceType`/`resourceId`, `decisionId`/`effect`, `reasonCode`, `policyVersion`, `enforcementOutcome`, `transactionId`, `requestId`.
 
-**3.** Có thể API ghi bypass PEP, session bị nới scope trái phép, cache quyết định sai hoặc audit dùng nhầm “success” cho action chưa commit. Không kết luận ngay là sửa thành công khi chưa đối soát DB.
+**3.** Possible write API bypassing PEP, unauthorized session scope expansion, wrong decision cache, or audit mislabeling "success" for an uncommitted action. Never immediately assume the edit succeeded without checking the DB.
 
-**4.** Dùng resource version before/after, domain transaction record/outbox, data change history và idempotency correlation.
+**4.** Check resource before/after versions, domain transaction/outbox records, data change history, and idempotency correlation.
 
-**5.** Phiên chỉ ở T-ALPHA/P-10; D-201 thuộc T-BETA. Tenant/resource scope bắt buộc đối chiếu ở server cho mọi job/export.
+**5.** Session was scoped only to T-ALPHA/P-10; D-201 belongs to T-BETA. Tenant/resource scope must be verified server-side for every job/export.
 
-**6.** W-3 chỉ là executor; audit cần requestedByActor U-S01, subject U-C17, impersonation session và jobId.
+**6.** W-3 is only the executor; audits need `requestedByActor` U-S01, subject U-C17, impersonation session, and `jobId`.
 
-**7.** Thường re-authorize tại execute; nếu dùng lease độc lập phải có scope/expiry/revoke chính thức. Không tự cho phép vì queued trước.
+**7.** Typically re-authorize at execution; if using an independent lease, it needs formal scope/expiry/revocation. Never auto-allow merely because it was queued earlier.
 
-**8.** Start event sau session commit; UseDenied có actor/subject/reason/BLOCKED; ActionCommitted có decision + transaction IDs và source resource.
+**8.** Start event after session commit; UseDenied includes actor/subject/reason/BLOCKED; ActionCommitted includes decision + transaction IDs and source resource.
 
-**9.** Token, cookie, case private notes, địa chỉ/ID nhạy cảm và field ngoài quyền; subject có thể xem lịch sử phiên theo policy nhưng không mặc nhiên xem mọi investigation note.
+**9.** Tokens, cookies, case private notes, sensitive addresses/IDs, and out-of-scope fields; the subject can view session history per policy without automatically seeing every investigation note.
 
-**10.** Direct API PATCH, GraphQL mutation, forged headers, alternate actor, wrong tenant, stale cache/revoke, worker job forged, audit event cross-tenant, missing policy, audit outbox failure và no side effect.
+**10.** Direct API PATCH, GraphQL mutation, forged headers, alternate actor, wrong tenant, stale cache/revoke, forged worker job, cross-tenant audit event, missing policy, audit outbox failure, and no side effects.
 
-## 29. Checklist triển khai Audit actor và subject
+## 29. Actor and Subject Auditing Implementation Checklist
 
-- [ ] Định nghĩa actor thật, authenticated principal, effective subject, target và executor tường minh.
-- [ ] Giữ actor thật trong authentication context, không thay bằng target.
-- [ ] Mỗi phiên impersonation có ID, actor binding, target, tenant, scope, purpose, expiry và version.
-- [ ] Phân biệt start permission với quyền use cho từng action/resource/field.
-- [ ] Có approval/consent/step-up/SoD cho phiên theo mức rủi ro đã thiết kế.
-- [ ] Target privileged account/action nhạy cảm bị Deny hoặc dùng workflow riêng.
-- [ ] Mọi request verify actor, session active, tenant/object scope và freshness.
-- [ ] Actor và effective subject lấy từ nguồn server, không tin body/header tùy ý.
-- [ ] Audit ghi event Start/Denied/Use/End/Revoke/Expire theo semantics rõ.
-- [ ] Audit phân biệt Permit/Deny/Indeterminate và domain outcome.
-- [ ] Event Started chỉ ghi sau session active commit.
-- [ ] Event ActionCommitted chỉ ghi cho thay đổi đã commit.
-- [ ] Có requestId, decisionId, sessionId, jobId, transactionId và policyVersion khi cần.
-- [ ] Identity provenance trên API Gateway, OBO và microservice được bảo vệ.
-- [ ] GraphQL, REST, internal API, CLI, batch, import/export và worker dùng cùng policy.
-- [ ] Job background giữ requestedBy actor, effective subject, session và executor khác nhau.
-- [ ] Revoke/expiry có hiệu lực tại PEP, không chỉ ở UI.
-- [ ] Không dùng cache Permit/response ngoài context actor + subject + session + tenant.
-- [ ] SoD dựa vào realHumanId, không bị bypass bởi impersonated userId.
-- [ ] Audit schema có eventId/sequence/schemaVersion và các trường typed.
-- [ ] Outbox/collector có retry, dedup, ordering và alert.
-- [ ] Audit writer append-only, reader theo tenant/object/field, retention policy.
-- [ ] Không log raw token, cookie, OTP, signed URL hoặc payload riêng tư không cần.
-- [ ] Integrity controls theo threat model, không tuyên bố hash chain chống admin tuyệt đối.
-- [ ] Có monitoring cho cross-tenant, denied write, privileged use, session revoke lag.
-- [ ] Có runbook điều tra actor/subject/provenance/side effect.
-- [ ] Kiểm thử actor spoof, target spoof, session misuse và stale identity.
-- [ ] Kiểm thử GraphQL/internal bypass, job sau revoke, event delivery duplicate.
-- [ ] Kiểm tra response, DB, queue, cache, file, provider và audit sau Deny.
+- [ ] Explicitly define real actor, authenticated principal, effective subject, target, and executor.
+- [ ] Preserve real actor in authentication context; never replace with target.
+- [ ] Every impersonation session has ID, actor binding, target, tenant, scope, purpose, expiry, and version.
+- [ ] Separate start permission from use permissions per action/resource/field.
+- [ ] Enforce approval/consent/step-up/SoD for sessions per designed risk level.
+- [ ] Privileged target accounts and sensitive actions denied or routed to dedicated workflows.
+- [ ] Every request verifies actor, active session, tenant/object scope, and freshness.
+- [ ] Actor and effective subject come from server sources; never trust arbitrary body/headers.
+- [ ] Audits log Start/Denied/Use/End/Revoke/Expire with explicit semantics.
+- [ ] Audits distinguish Permit/Deny/Indeterminate from domain outcomes.
+- [ ] Started events recorded only after active session commits.
+- [ ] ActionCommitted events recorded only for committed modifications.
+- [ ] Include requestId, decisionId, sessionId, jobId, transactionId, and policyVersion as needed.
+- [ ] Identity provenance protected across API Gateway, OBO, and microservices.
+- [ ] GraphQL, REST, internal APIs, CLI, batch, import/export, and workers share the same policy.
+- [ ] Background jobs preserve distinct requestedBy actor, effective subject, session, and executor.
+- [ ] Revocation/expiry enforced at PEP, not merely in UI.
+- [ ] Never reuse Permit/response caches outside actor + subject + session + tenant context.
+- [ ] SoD checks rely on realHumanId, unbypassable via impersonated userId.
+- [ ] Audit schema includes eventId/sequence/schemaVersion and typed fields.
+- [ ] Outbox/collector implements retries, deduplication, ordering, and alerting.
+- [ ] Audit writer append-only, reader scoped by tenant/object/field, retention policy configured.
+- [ ] Never log raw tokens, cookies, OTPs, signed URLs, or unnecessary private payloads.
+- [ ] Integrity controls match threat model; never claim hash chains defeat admins unconditionally.
+- [ ] Monitor cross-tenant attempts, denied writes, privileged usage, and session revocation lag.
+- [ ] Maintain runbooks for investigating actor/subject/provenance/side effects.
+- [ ] Test actor spoofing, target spoofing, session misuse, and stale identities.
+- [ ] Test GraphQL/internal bypasses, post-revocation jobs, and duplicate event delivery.
+- [ ] Verify responses, DB, queues, caches, files, providers, and audits after Deny.
 
-## Ghi nhớ
+## Takeaways
 
-**Audit actor và subject khi impersonation phải ghi được hai sự thật đồng thời: ai thực sự thao tác và họ đang hành động trong ngữ cảnh của ai.** **Real actor** không biến mất khi UI “View as” một tài khoản khác; **effective subject** không tự là một bằng chứng quyền. Để một request được thực thi, server cần xác minh session act-as, permission của actor, điều kiện của target, tenant/object/field scope, SoD, thời hạn, revoke và policy version.
+**Auditing actor and subject during impersonation must record two truths simultaneously: who actually acted and whose context they acted within.** The **real actor** never disappears when the UI "Views as" another account; the **effective subject** is never proof of permission by itself. Before executing a request, the server must verify the act-as session, actor permissions, target conditions, tenant/object/field scope, SoD, expiration, revocation, and policy version.
 
-Hãy thiết kế audit theo **request → decision → enforcement outcome**, phân biệt Started/Permit/Submitted với **Committed/DataReturned**; liên kết actor, subject, session, action, resource, tenant, request/decision/transaction/job ID qua event có cấu trúc. Giới hạn quyền đọc audit, không log secret và kiểm thử rằng **Deny không tạo side effect**, kể cả khi hệ thống có GraphQL, worker, OBO, cache hoặc session đã bị thu hồi.
+Design audits following **request → decision → enforcement outcome**, distinguishing Started/Permit/Submitted from **Committed/DataReturned**; correlate actor, subject, session, action, resource, tenant, and request/decision/transaction/job IDs via structured events. Restrict audit read access, never log secrets, and verify through testing that **Deny causes zero side effects**, even across GraphQL, workers, OBO, caches, or revoked sessions.

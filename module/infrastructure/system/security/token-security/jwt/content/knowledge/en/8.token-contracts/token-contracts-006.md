@@ -1,28 +1,28 @@
-# Quy tắc từ chối claims hoặc tham số không được hỗ trợ
+# Rules for Rejecting Unsupported Claims or Parameters
 
 > **Module:** SECURITY_TOKEN_SECURITY_JWT — Security - JSON Web Token (JWT)  
-> **Chương:** Hợp đồng token  
-> **Phạm vi:** Quy tắc xử lý dữ liệu và tính năng JWT ở mức giao thức/hệ thống, không phụ thuộc Java, Spring hay framework cụ thể.
+> **Chapter:** Token Contracts  
+> **Scope:** Rules for handling JWT data and features at the protocol/system level, independent of Java, Spring, or any specific framework.
 
-Một hệ thống nhận JWT có thể gặp claim hoặc tham số JOSE mà nó chưa từng thấy. Ví dụ, issuer thêm claim **tenant_region**, một JWT có header **crit** yêu cầu extension mới, hoặc token dùng kiểu serialization mà API chưa hỗ trợ. Nếu bên nhận tùy tiện bỏ qua mọi trường lạ, nó có thể vô tình bỏ qua điều kiện bảo mật. Nếu từ chối mọi trường lạ, hệ thống lại dễ hỏng khi issuer bổ sung metadata không ảnh hưởng đến bên nhận.
+A system receiving JWTs may encounter claims or JOSE parameters it has never seen before. For example, the issuer adds a **tenant_region** claim, a JWT carries a **crit** header requiring a new extension, or a token uses a serialization format the API does not support. If the recipient blindly ignores every unknown field, it may silently bypass a security condition. If it rejects every unknown field, the system easily breaks whenever the issuer adds metadata irrelevant to the recipient.
 
-Hợp đồng token phải phân biệt rõ:
+A token contract must clearly distinguish:
 
-- **Claim không được nhận diện:** một thuộc tính trong payload mà bên nhận chưa hiểu.
-- **Claim đã biết nhưng không hợp lệ:** thiếu, sai kiểu, sai miền giá trị hoặc mâu thuẫn với hợp đồng.
-- **JOSE header parameter không được nhận diện:** tham số trong protected/unprotected header mà implementation chưa hỗ trợ.
-- **Tính năng hoặc định dạng không được hỗ trợ:** thuật toán, serialization, compression, nested JWT hay extension mà bên nhận không triển khai.
-- **Tham số critical:** một extension được đánh dấu là bắt buộc phải hiểu và xử lý.
+- **Unrecognized claim:** a payload attribute the recipient does not understand yet.
+- **Known but invalid claim:** missing, wrong type, out of domain, or violating the contract.
+- **Unrecognized JOSE header parameter:** a parameter in the protected/unprotected header that the implementation does not support.
+- **Unsupported feature or format:** an algorithm, serialization, compression, nested JWT, or extension the recipient does not implement.
+- **Critical parameter:** an extension marked as mandatory to understand and process.
 
-Các trường hợp này không có cùng cách xử lý. Quy tắc an toàn là **chỉ bỏ qua dữ liệu thật sự không ảnh hưởng đến quyết định bảo mật và được phép bỏ qua theo chuẩn/hợp đồng; từ chối khi không thể thực hiện đầy đủ semantics mà token yêu cầu**.
+These cases do not share the same handling. The safe rule is **ignore data only when it genuinely has no security impact and ignoring it is allowed by the standard/contract; reject whenever the semantics demanded by the token cannot be fully enforced**.
 
-## 1. Phân biệt claim lạ, claim sai và tính năng không hỗ trợ
+## 1. Distinguishing Unknown Claims, Invalid Claims, and Unsupported Features
 
-### 1.1. Claim không được nhận diện
+### 1.1. Unrecognized Claims
 
-Payload JWT là một Claims Set. Theo RFC 7519, khi recipient gặp claim không hiểu, recipient phải **từ chối JWT hoặc bỏ qua claim đó**. Recipient **không được sử dụng claim không hiểu để đưa ra quyết định**.
+A JWT payload is a Claims Set. Per RFC 7519, when a recipient encounters a claim it does not understand, it must **reject the JWT or ignore that claim**. A recipient **must not use an ununderstood claim to make decisions**.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -34,66 +34,66 @@ Ví dụ:
 }
 ~~~
 
-Nếu API đơn hàng không dùng **tenant_region**, hợp đồng cho phép bỏ qua claim này và mọi claim bắt buộc khác đều hợp lệ, API có thể tiếp tục xử lý. Nhưng API không được tự suy ra quyền truy cập theo khu vực từ một claim mà nó không hiểu.
+If the orders API does not use **tenant_region**, the contract allows ignoring it, and all mandatory claims are valid, the API may proceed. However, the API must not infer regional access privileges from a claim it does not understand.
 
-Ngược lại, nếu claim lạ được issuer thêm với ý nghĩa “chỉ cho phép truy cập khi thiết bị đã được quản lý”, bên nhận cũ không hiểu điều kiện đó. Nếu issuer kỳ vọng điều kiện mới được thực thi, cần thay đổi token profile/hợp đồng và cơ chế tương thích; không thể chỉ thêm claim rồi giả định mọi recipient sẽ áp dụng.
+Conversely, if the issuer adds an unknown claim meaning “allow access only if the device is managed,” older recipients do not understand that condition. If the issuer expects the new constraint to be enforced, the token profile/contract and compatibility mechanism must change; you cannot merely add a claim and assume every recipient will enforce it.
 
-### 1.2. Claim đã biết nhưng không hợp lệ
+### 1.2. Known but Invalid Claims
 
-Claim đã biết nhưng sai hợp đồng phải bị từ chối, không được xem như metadata tùy chọn:
+Claims that are known yet violate the contract must be rejected, never treated as optional metadata:
 
-| Trường hợp | Ví dụ | Cách xử lý |
+| Case | Example | Handling |
 |---|---|---|
-| Claim bắt buộc bị thiếu | Profile yêu cầu **exp**, token không có exp | Từ chối |
-| Sai kiểu JSON | **exp** là chuỗi thay vì NumericDate | Từ chối |
-| Sai miền giá trị | **token_use** chỉ cho phép **access**, token có **admin** | Từ chối |
-| Giá trị rỗng/ngoài giới hạn | **sub** rỗng hoặc **jti** quá dài | Từ chối theo schema |
-| Mâu thuẫn với hợp đồng | **aud** không chứa API nhận token | Từ chối |
-| Giá trị enum mới nhưng không được hỗ trợ | Claim **assurance_level** có giá trị mà policy chưa biết | Từ chối nếu claim tham gia quyết định bảo mật |
+| Missing mandatory claim | Profile requires **exp**, token omits exp | Reject |
+| Wrong JSON type | **exp** is a string instead of NumericDate | Reject |
+| Out-of-domain value | **token_use** only permits **access**, token carries **admin** | Reject |
+| Empty/out-of-bounds value | Empty **sub** or overly long **jti** | Reject per schema |
+| Conflicts with contract | **aud** does not contain receiving API | Reject |
+| New unsupported enum value | Claim **assurance_level** holds a value unknown to policy | Reject if the claim participates in security decisions |
 
-Không biến claim sai kiểu thành claim bị bỏ qua. Ví dụ, nếu **exp** sai kiểu, recipient không thể coi như “token không có exp” rồi tiếp tục; đó là vi phạm hợp đồng thời gian.
+Never turn a wrongly typed claim into an ignored claim. For example, if **exp** has the wrong type, the recipient cannot treat it as “token has no exp” and proceed; that violates the time contract.
 
-### 1.3. Tính năng hoặc định dạng không được hỗ trợ
+### 1.3. Unsupported Features or Formats
 
-Một token có thể yêu cầu cách xử lý mà recipient không triển khai:
+A token may demand processing the recipient does not implement:
 
-- Thuật toán **alg** hoặc cặp JWE **alg + enc** không nằm trong allowlist.
-- JOSE header extension được đánh dấu critical nhưng recipient không hiểu.
-- JWS/JWE JSON Serialization trong khi điểm tiếp nhận chỉ hỗ trợ Compact Serialization.
-- Detached payload hoặc unencoded payload khi recipient không hỗ trợ.
-- Nested JWT khi hợp đồng không cho phép hoặc recipient không biết thứ tự lớp bảo vệ.
-- JWE compression hoặc một content encryption method không được hỗ trợ.
+- An **alg** algorithm or JWE **alg + enc** pair outside the allowlist.
+- A JOSE header extension marked critical that the recipient does not understand.
+- JWS/JWE JSON Serialization when the endpoint only supports Compact Serialization.
+- Detached payloads or unencoded payloads when unsupported by the recipient.
+- Nested JWT when disallowed by the contract or when the recipient does not know the layer order.
+- JWE compression or an unsupported content encryption method.
 
-Nếu không thực hiện được đầy đủ semantics của định dạng, recipient phải từ chối. Không được tự bỏ qua bước mã hóa, xác minh chữ ký hoặc extension bắt buộc.
+If the format's full semantics cannot be executed, the recipient must reject. Never skip encryption, signature verification, or mandatory extensions.
 
-## 2. Chính sách với claim không được nhận diện
+## 2. Policy for Unrecognized Claims
 
-### 2.1. Khi nào có thể bỏ qua?
+### 2.1. When Can a Claim Be Ignored?
 
-Có thể bỏ qua claim không được nhận diện khi đồng thời thỏa mãn:
+An unrecognized claim may be ignored only when all of the following hold:
 
-1. Claim không thuộc tập claim bắt buộc của token profile/hợp đồng.
-2. Claim không tham gia xác thực issuer, audience, thời hạn, loại token, quyền hoặc ràng buộc bảo mật khác tại recipient.
-3. Chuẩn/profile áp dụng cho phép bỏ qua claim đó.
-4. Việc bỏ qua không làm recipient thực hiện một hành động khác với ý định bảo mật của issuer.
+1. The claim is not part of the token profile/contract's mandatory claim set.
+2. The claim does not participate in validating issuer, audience, expiration, token type, permissions, or other security constraints at the recipient.
+3. The applicable standard/profile allows ignoring that claim.
+4. Ignoring it does not cause the recipient to behave differently from the issuer's security intent.
 
-Ví dụ: issuer thêm **preferred_language** để giao diện hiển thị ngôn ngữ; API đơn hàng không dùng claim này trong quyết định truy cập. Nếu hợp đồng cho phép claim mở rộng, API có thể bỏ qua.
+Example: the issuer adds **preferred_language** for UI localization; the orders API does not use this claim in access decisions. If the contract permits extended claims, the API may ignore it.
 
-### 2.2. Khi nào phải từ chối?
+### 2.2. When Must It Be Rejected?
 
-Từ chối JWT nếu:
+Reject the JWT if:
 
-- Claim lạ nằm trong tập bắt buộc mà recipient phải hiểu.
-- Hợp đồng yêu cầu allowlist tên claim và token chứa claim ngoài danh sách.
-- Claim lạ là một phần của profile/extension bắt buộc để xác định semantics token.
-- Claim đã biết nhưng sai kiểu, sai định dạng hoặc ngoài miền giá trị.
-- Không thể xác định việc bỏ qua claim có làm thay đổi quyết định bảo mật hay không.
+- The unknown claim belongs to a mandatory set the recipient must understand.
+- The contract enforces a claim-name allowlist and the token contains an unlisted claim.
+- The unknown claim is part of a mandatory profile/extension defining token semantics.
+- A known claim has the wrong type, wrong format, or out-of-range value.
+- It cannot be determined whether ignoring the claim alters a security decision.
 
-Đối với claim quyết định quyền, tenant, danh tính, mức xác thực hoặc ràng buộc thiết bị, không nên dùng chế độ “bỏ qua nếu không hiểu”. Cần định nghĩa rõ schema và phiên bản.
+For claims governing permissions, tenant, identity, authentication assurance, or device posture, avoid an “ignore if unknown” mode. Define explicit schemas and versioning instead.
 
-### 2.3. Không được sử dụng claim không hiểu để cấp quyền
+### 2.3. Never Use an Ununderstood Claim to Grant Permissions
 
-Giả sử token chứa:
+Suppose a token contains:
 
 ~~~json
 {
@@ -103,27 +103,27 @@ Giả sử token chứa:
 }
 ~~~
 
-Nếu API không biết **emergency_admin** có ý nghĩa gì, nó không được tự diễn giải claim này như quyền quản trị hoặc dùng nó để bỏ qua kiểm tra quyền. Nếu claim không thuộc hợp đồng, hãy bỏ qua theo chính sách hoặc từ chối token; mọi quyết định cấp quyền phải dựa trên claim và policy đã định nghĩa.
+If the API does not know what **emergency_admin** means, it must never interpret this claim as administrative privilege or use it to bypass authorization checks. If a claim is outside the contract, either ignore it per policy or reject the token; all authorization decisions must rest on defined claims and policies.
 
-### 2.4. Claim lạ và phiên bản hợp đồng
+### 2.4. Unknown Claims and Contract Versioning
 
-Khi thêm claim mới, issuer và recipient nên thống nhất:
+When introducing a new claim, issuer and recipients must agree:
 
-- Claim mới là tùy chọn hay bắt buộc?
-- Recipient cũ có thể bỏ qua không?
-- Claim mới có ảnh hưởng đến quyền hoặc điều kiện chấp nhận không?
-- Token profile/version nào yêu cầu claim mới?
-- Cách triển khai chuyển tiếp và thời điểm loại bỏ recipient cũ?
+- Is the new claim optional or mandatory?
+- Can legacy recipients ignore it?
+- Does the new claim affect authorization or acceptance conditions?
+- Which token profile/version requires the new claim?
+- What is the rollout sequence and when will legacy recipients be retired?
 
-Nếu claim mới thay đổi semantics bảo mật, nên tạo phiên bản contract/profile mới hoặc một loại token mới có thể phân biệt rõ. Không âm thầm thay đổi ý nghĩa của claim cũ hoặc dựa vào một claim mới mà các recipient cũ không biết.
+If a new claim changes security semantics, create a new contract/profile version or a distinguishable new token type. Never silently change the meaning of an existing claim or rely on a new claim that legacy recipients are unaware of.
 
-## 3. JOSE header parameters: tham số lạ và critical
+## 3. JOSE Header Parameters: Unknown vs. Critical
 
-### 3.1. Header parameter không critical
+### 3.1. Non-Critical Header Parameters
 
-JOSE header có thể chứa các tham số chuẩn hoặc extension. Theo quy tắc JOSE, tham số header không được implementation nhận diện có thể được bỏ qua **trừ khi nó được liệt kê trong critical header parameter list**. Tuy nhiên, token profile hoặc hợp đồng có thể đặt chính sách chặt hơn và từ chối tham số ngoài danh sách cho phép.
+A JOSE header may contain standard or extension parameters. Under JOSE rules, a header parameter unrecognized by an implementation may be ignored **unless it is listed in the critical header parameter list**. However, a token profile or contract may impose a stricter policy and reject parameters outside an allowlist.
 
-Ví dụ header:
+Example header:
 
 ~~~json
 {
@@ -133,13 +133,13 @@ Ví dụ header:
 }
 ~~~
 
-Nếu **x-display-hint** là metadata không ảnh hưởng đến bảo vệ token và không nằm trong **crit**, implementation có thể bỏ qua theo quy tắc/profile. Recipient không được tự gán ý nghĩa bảo mật cho nó.
+If **x-display-hint** is metadata that does not affect token protection and is not in **crit**, the implementation may ignore it per rules/profile. The recipient must never assign security meaning to it.
 
-### 3.2. Header parameter được đánh dấu critical
+### 3.2. Header Parameters Marked Critical
 
-Tham số **crit** liệt kê các header parameter mà recipient bắt buộc phải hiểu và xử lý. Nếu recipient không hiểu một parameter được liệt kê, nó phải từ chối đối tượng JOSE.
+The **crit** parameter lists header parameters that the recipient is required to understand and process. If the recipient does not understand any listed parameter, it must reject the JOSE object.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -150,135 +150,135 @@ Ví dụ:
 }
 ~~~
 
-Nếu recipient không hỗ trợ **example-policy**, phải từ chối. Không được bỏ qua **crit** rồi tiếp tục xác minh chữ ký như thể extension không tồn tại.
+If the recipient does not support **example-policy**, it must reject. Never ignore **crit** and verify the signature as if the extension did not exist.
 
-Một critical header parameter hợp lệ cần được xử lý đúng:
+A valid critical header parameter must be processed correctly:
 
-- **crit** phải là mảng tên parameter theo cú pháp JOSE.
-- Mỗi tên được liệt kê phải thực sự có mặt trong JOSE Header thích hợp.
-- Recipient phải hiểu và triển khai semantics của từng parameter được liệt kê.
-- Nếu một parameter critical không được hỗ trợ hoặc có cấu trúc sai, từ chối.
-- Không đánh dấu một parameter là critical chỉ để tăng độ nghiêm trọng; nó phải thực sự thay đổi cách diễn giải hoặc xử lý đối tượng.
+- **crit** must be an array of parameter names per JOSE syntax.
+- Every listed name must actually be present in the appropriate JOSE Header.
+- The recipient must understand and implement the semantics of each listed parameter.
+- If a critical parameter is unsupported or malformed, reject.
+- Do not mark a parameter as critical merely to signal importance; it must genuinely alter how the object is interpreted or processed.
 
-### 3.3. Bảng xử lý các header thường gặp
+### 3.3. Handling Table for Common Headers
 
-| Header parameter | Vai trò | Nếu không được hỗ trợ hoặc không hợp lệ |
+| Header parameter | Role | If unsupported or invalid |
 |---|---|---|
-| **alg** | Thuật toán JWS/JWE | Từ chối nếu thiếu, không nhận diện hoặc ngoài allowlist |
-| **enc** | Thuật toán mã hóa nội dung JWE | Từ chối nếu JWE dùng enc không được hỗ trợ |
-| **typ** | Kiểu đối tượng/token profile | Từ chối nếu không khớp loại token mà điểm tiếp nhận chấp nhận |
-| **cty** | Content type, có thể biểu thị nested JWT | Từ chối nếu profile yêu cầu semantics mà recipient không hỗ trợ |
-| **kid** | Gợi ý định danh khóa | Từ chối nếu không tìm được khóa phù hợp trong nguồn tin cậy sau quy trình refresh có giới hạn |
-| **crit** | Danh sách extension critical | Từ chối nếu sai cấu trúc hoặc có extension không hiểu |
-| **b64** | Điều khiển mã hóa Base64url payload trong JWS extension tương ứng | Nếu không hỗ trợ giá trị/semantics yêu cầu, từ chối; extension này phải được xử lý theo quy tắc critical |
-| **zip** | Compression trong JWE | Từ chối nếu không hỗ trợ hoặc profile không cho phép; cần giới hạn giải nén |
-| **jku / x5u** | URI tham chiếu nguồn khóa/chứng thư | Không tự động truy cập URI tùy ý; từ chối nếu profile yêu cầu dùng nhưng không có nguồn tin cậy |
-| **x5c** | Chuỗi chứng thư X.509 | Chỉ xử lý nếu profile hỗ trợ và có quy tắc xác minh chuỗi tin cậy; không tin chỉ vì được đính kèm |
-| **epk** | Ephemeral public key trong một số JWE key agreement | Từ chối nếu thuật toán/profile yêu cầu nhưng recipient không hỗ trợ |
+| **alg** | JWS/JWE algorithm | Reject if missing, unrecognized, or outside allowlist |
+| **enc** | JWE content encryption algorithm | Reject if JWE uses an unsupported enc |
+| **typ** | Object type / token profile | Reject if it does not match the token type accepted by the endpoint |
+| **cty** | Content type, may indicate nested JWT | Reject if profile requires semantics unsupported by recipient |
+| **kid** | Key identifier hint | Reject if no matching key is found in trusted sources after bounded refresh |
+| **crit** | List of critical extensions | Reject if malformed or contains an ununderstood extension |
+| **b64** | Controls Base64url payload encoding in the corresponding JWS extension | If required value/semantics are unsupported, reject; this extension must follow critical rules |
+| **zip** | Compression in JWE | Reject if unsupported or disallowed by profile; enforce decompression limits |
+| **jku / x5u** | URIs referencing key/certificate sources | Never fetch arbitrary URIs; reject if profile requires use without a trusted source |
+| **x5c** | X.509 certificate chain | Process only if profile supports it with chain/trust-anchor validation rules; never trust merely because attached |
+| **epk** | Ephemeral public key in some JWE key agreement modes | Reject if required by algorithm/profile but unsupported by recipient |
 
-Danh sách này không thay thế JOSE/JWA registry. Cách xử lý cụ thể phụ thuộc loại đối tượng, vị trí protected/unprotected header và profile. Điểm quan trọng là **không biến tham số bắt buộc của thuật toán thành metadata có thể bỏ qua**.
+This list does not replace the JOSE/JWA registry. Specific handling depends on object type, protected/unprotected header placement, and profile. The key principle is **never treat mandatory algorithm parameters as ignorable metadata**.
 
-### 3.4. Phân biệt bỏ qua parameter với bỏ qua semantics
+### 3.4. Distinguishing Ignoring a Parameter from Ignoring Semantics
 
-Một parameter không critical có thể được bỏ qua khi chuẩn cho phép và nó không làm thay đổi cách recipient phải bảo vệ hoặc diễn giải token. Nhưng nếu parameter cho biết cách xác minh, cách mã hóa, cách giải nén hoặc cách xử lý claim, recipient không được bỏ qua semantics đó.
+A non-critical parameter may be ignored when permitted by the standard and when it does not alter how the recipient protects or interprets the token. However, if a parameter dictates how to verify, decrypt, decompress, or process claims, the recipient must not ignore those semantics.
 
-Ví dụ:
+Examples:
 
-- Không hiểu một hint hiển thị không bảo mật: có thể bỏ qua nếu profile cho phép.
-- Không hiểu **crit** extension yêu cầu kiểm tra thiết bị: phải từ chối.
-- Không hỗ trợ **alg**: phải từ chối.
-- Không hỗ trợ **enc** của JWE: phải từ chối.
-- Không hỗ trợ **b64=false** hoặc detached payload theo extension: phải từ chối thay vì tự parse theo Compact JWS thông thường.
+- Ununderstood non-security display hint: may ignore if profile allows.
+- Ununderstood **crit** extension requiring device checks: must reject.
+- Unsupported **alg**: must reject.
+- Unsupported JWE **enc**: must reject.
+- Unsupported **b64=false** or detached payload extension: must reject instead of parsing as standard Compact JWS.
 
-## 4. Từ chối thuật toán, khóa và nguồn dữ liệu không được hỗ trợ
+## 4. Rejecting Unsupported Algorithms, Keys, and Data Sources
 
-### 4.1. Thuật toán không được hỗ trợ
+### 4.1. Unsupported Algorithms
 
-Recipient phải dùng allowlist cấu hình sẵn. Không chọn thuật toán chỉ dựa trên giá trị **alg** do token cung cấp.
+Recipients must use a pre-configured allowlist. Never pick an algorithm solely from the **alg** value supplied by the token.
 
-| Tình huống | Xử lý |
+| Scenario | Handling |
 |---|---|
-| **alg** không xuất hiện trong allowlist | Từ chối |
-| **alg** thiếu trong dạng JWS/JWE yêu cầu nó | Từ chối |
-| Token dùng **none** tại điểm tiếp nhận yêu cầu chữ ký/MAC | Từ chối |
-| JWE dùng **alg** hoặc **enc** không hỗ trợ | Từ chối |
-| Thuật toán được hỗ trợ nhưng không tương thích với loại khóa | Từ chối |
-| Xác minh thất bại với thuật toán đã chọn | Từ chối; không thử thuật toán khác |
+| **alg** not in allowlist | Reject |
+| **alg** missing in JWS/JWE form requiring it | Reject |
+| Token uses **none** at an endpoint requiring signature/MAC | Reject |
+| JWE uses unsupported **alg** or **enc** | Reject |
+| Algorithm is supported but incompatible with key type | Reject |
+| Verification fails with selected algorithm | Reject; do not try another algorithm |
 
-Không fallback từ RS256 sang HS256, từ JWE sang JWS hoặc từ xác minh chữ ký sang bỏ qua chữ ký. Fallback như vậy biến lỗi cấu hình hoặc token không hợp lệ thành cơ hội hạ cấp bảo mật.
+Never fall back from RS256 to HS256, from JWE to JWS, or from signature verification to skipping signatures. Such fallbacks turn misconfigurations or invalid tokens into security downgrade opportunities.
 
-### 4.2. Khóa không được hỗ trợ hoặc không tìm thấy
+### 4.2. Unsupported or Missing Keys
 
-Các trường hợp sau phải được xử lý an toàn:
+The following cases must be handled safely:
 
-- **kid** không tìm thấy trong JWKS tin cậy: có thể refresh JWKS theo chính sách giới hạn; nếu vẫn không có, từ chối.
-- Khóa có **kty**, **alg**, **use** hoặc **key_ops** không phù hợp: từ chối.
-- Khóa đã bị thu hồi hoặc bị đánh dấu xâm phạm: từ chối, kể cả token chưa hết hạn.
-- Nguồn JWKS không khả dụng: áp dụng chính sách sẵn có/cache đã được xác định; không tự chuyển sang URL do token chỉ định.
-- Có nhiều khóa trùng định danh hoặc dữ liệu khóa mâu thuẫn: từ chối hoặc xử lý theo quy tắc xung đột đã định nghĩa; không chọn ngẫu nhiên.
+- **kid** not found in trusted JWKS: may refresh JWKS per bounded policy; if still missing, reject.
+- Key has incompatible **kty**, **alg**, **use**, or **key_ops**: reject.
+- Key is revoked or marked compromised: reject, even if the token has not expired.
+- JWKS source unavailable: apply defined availability/cache policy; never switch to a token-specified URL.
+- Duplicate key identifiers or conflicting key metadata: reject or apply defined conflict rules; never pick randomly.
 
-### 4.3. URL và chứng thư do token cung cấp
+### 4.3. Token-Supplied URLs and Certificates
 
-Các header như **jku**, **x5u** hoặc **x5c** có thể liên quan đến phân phối khóa/chứng thư. Chúng không tự tạo ra niềm tin.
+Headers like **jku**, **x5u**, or **x5c** may relate to key/certificate distribution. They do not establish trust by themselves.
 
-- Không tải **jku/x5u** từ URL tùy ý trong token chưa xác minh; có thể tạo SSRF hoặc khiến hệ thống tin khóa do kẻ tấn công kiểm soát.
-- Nếu profile cho phép tham chiếu khóa, chỉ dùng nguồn đã gắn với issuer/contract và áp dụng kiểm soát mạng, redirect, DNS và cache.
-- Không coi **x5c** đính kèm là chứng thư đáng tin chỉ vì chuỗi chứng thư có thể parse; phải xác minh chain, mục đích, thời hạn và trust anchor theo chính sách.
-- Không tự chuyển sang nguồn khóa dự phòng không nằm trong allowlist khi nguồn chính gặp lỗi.
+- Never fetch **jku/x5u** from arbitrary URLs in unverified tokens; doing so can enable SSRF or cause the system to trust attacker-controlled keys.
+- If a profile permits key references, use only sources bound to the issuer/contract and apply network, redirect, DNS, and cache controls.
+- Never treat an attached **x5c** as a trusted certificate merely because the chain parses; verify the chain, key usage, validity period, and trust anchor per policy.
+- Never fall back to a secondary key source outside the allowlist when the primary source fails.
 
-## 5. Định dạng và serialization không được hỗ trợ
+## 5. Unsupported Formats and Serializations
 
-### 5.1. Compact và JSON Serialization
+### 5.1. Compact and JSON Serialization
 
-JWS/JWE có thể dùng Compact Serialization hoặc JSON Serialization theo chuẩn. Một điểm tiếp nhận có thể chỉ triển khai một dạng.
+JWS/JWE may use Compact Serialization or JSON Serialization per standards. A receiving endpoint may implement only one form.
 
-| Định dạng | Đặc điểm | Hành vi khi contract không hỗ trợ |
+| Format | Characteristics | Behavior when unsupported by contract |
 |---|---|---|
-| JWS Compact | Ba phần phân tách bằng dấu chấm | Từ chối nếu điểm nhận chỉ cho dạng khác |
-| JWE Compact | Năm phần phân tách bằng dấu chấm | Từ chối nếu không hỗ trợ JWE Compact |
-| JWS JSON Serialization | Biểu diễn JSON, có thể hỗ trợ nhiều chữ ký | Từ chối nếu contract chỉ cho Compact |
-| JWE JSON Serialization | Biểu diễn JSON, có thể có nhiều recipient | Từ chối nếu contract chỉ cho Compact |
-| Detached/unencoded payload | Payload không nằm theo cách Compact thông thường hoặc không Base64url-encode theo extension | Từ chối nếu không hỗ trợ đầy đủ semantics |
-| Nested JWT | Một JOSE object chứa JWT khác | Từ chối nếu không có profile/logic xác minh lớp lồng |
+| JWS Compact | Three dot-separated parts | Reject if endpoint accepts only another form |
+| JWE Compact | Five dot-separated parts | Reject if JWE Compact is unsupported |
+| JWS JSON Serialization | JSON representation, may support multiple signatures | Reject if contract allows Compact only |
+| JWE JSON Serialization | JSON representation, may have multiple recipients | Reject if contract allows Compact only |
+| Detached/unencoded payload | Payload omitted from standard Compact position or not Base64url-encoded per extension | Reject if full semantics are unsupported |
+| Nested JWT | One JOSE object containing another JWT | Reject if no nested verification profile/logic exists |
 
-Không tự đoán định dạng từ một phần chuỗi rồi thử nhiều parser cho đến khi một parser chấp nhận. Contract cần khai báo serialization được phép và parser phải từ chối các dạng khác.
+Never guess a format from part of a string and try multiple parsers until one accepts. The contract must declare permitted serializations, and the parser must reject all others.
 
-### 5.2. Detached payload và b64 extension
+### 5.2. Detached Payloads and the b64 Extension
 
-JWS có thể sử dụng extension **b64** để thay đổi cách biểu diễn payload; trường hợp payload không Base64url-encode được biểu thị qua giá trị **b64=false** và phải tuân thủ quy tắc critical header tương ứng. Một số cấu hình còn dùng detached payload.
+JWS can use the **b64** extension to change payload representation; unencoded payloads are indicated by **b64=false** and must obey the corresponding critical header rules. Some configurations also use detached payloads.
 
-Nếu recipient không hỗ trợ extension hoặc không có payload ngoài để xác minh, nó phải từ chối. Không diễn giải token như JWS Compact thông thường, vì dữ liệu ký và dữ liệu được xác minh có thể khác nhau.
+If the recipient does not support the extension or lacks the external payload to verify, it must reject. Never interpret the token as standard Compact JWS, since the signed input and verified data would diverge.
 
-### 5.3. Compression và giới hạn giải nén
+### 5.3. Compression and Decompression Limits
 
-JWE có thể mang tham số **zip** theo extension compression. Nếu recipient không hỗ trợ thuật toán nén được khai báo, phải từ chối. Nếu có hỗ trợ:
+JWE may carry a **zip** parameter per the compression extension. If the recipient does not support the declared compression algorithm, reject. If supported:
 
-- Chỉ bật theo profile/hợp đồng cần thiết.
-- Giới hạn kích thước plaintext sau giải nén và tỷ lệ nén.
-- Giới hạn CPU, bộ nhớ và thời gian xử lý.
-- Tránh giải nén trước khi hoàn tất các bước xác thực cần thiết theo quy trình JWE.
-- Không để dữ liệu nén nhỏ tạo ra payload khổng lồ (decompression bomb).
+- Enable only when required by the profile/contract.
+- Bound decompressed plaintext size and compression ratio.
+- Bound CPU, memory, and processing time.
+- Avoid decompressing before completing required authentication steps in the JWE workflow.
+- Prevent small compressed inputs from expanding into huge payloads (decompression bombs).
 
-Nếu hệ thống không cần compression, cách đơn giản là từ chối JWE có **zip** thay vì mở rộng bề mặt xử lý.
+If the system does not need compression, the simplest rule is to reject JWEs containing **zip** rather than expanding the attack surface.
 
-## 6. Nguyên tắc fail-closed và không fallback
+## 6. Fail-Closed and No-Fallback Principles
 
-### 6.1. Fail-closed có nghĩa gì trong hợp đồng token?
+### 6.1. What Does Fail-Closed Mean in a Token Contract?
 
-Fail-closed nghĩa là **khi không thể xác định token đáp ứng đầy đủ hợp đồng, không cấp quyền dựa trên token đó**. Ví dụ:
+Fail-closed means **whenever it cannot be established that a token satisfies the full contract, grant no authorization based on that token**. Examples:
 
-- Không hiểu critical header extension → từ chối.
-- Không xác minh được chữ ký → từ chối.
-- Không tìm được khóa tin cậy → từ chối.
-- Không hiểu claim bắt buộc hoặc claim tham gia quyết định bảo mật → từ chối.
-- Không hỗ trợ serialization/profile → từ chối.
-- Không xác định được trạng thái thu hồi khi policy yêu cầu kiểm tra bắt buộc → xử lý theo fail-closed policy đã định, thường từ chối.
+- Ununderstood critical header extension → reject.
+- Signature verification fails → reject.
+- No trusted key found → reject.
+- Ununderstood mandatory claim or security-relevant claim → reject.
+- Unsupported serialization/profile → reject.
+- Unable to determine revocation state when policy mandates online checks → handle per defined fail-closed policy, typically reject.
 
-Fail-closed không có nghĩa mọi lỗi hệ thống đều phải làm sập toàn bộ dịch vụ. Có thể trả lỗi xác thực có kiểm soát, dùng cache tin cậy trong giới hạn đã thiết kế hoặc áp dụng cơ chế dự phòng riêng. Nhưng không được biến lỗi không hiểu token thành kết quả “hợp lệ”.
+Fail-closed does not mean every system error must crash the entire service. Controlled authentication errors, bounded trusted caches, or dedicated fallback mechanisms may be used. However, never turn an inability to understand a token into a “valid” result.
 
-### 6.2. Không thử cách khác cho đến khi thành công
+### 6.2. Do Not Retry Alternatives Until One Succeeds
 
-Không nên triển khai logic:
+Never implement logic like:
 
 ~~~text
 try parse as JWS
@@ -288,9 +288,9 @@ if failed: skip unknown header
 if failed: accept claims that were understood
 ~~~
 
-Cách làm này tạo nhiều đường xử lý khó kiểm soát và dễ dẫn đến algorithm confusion, parser differential hoặc bỏ qua điều kiện bảo mật.
+This approach creates uncontrolled execution paths and leads to algorithm confusion, parser differentials, or bypassed security checks.
 
-Quy trình nên là:
+The flow should be:
 
 ~~~text
 contract = select from trusted receiver configuration
@@ -304,152 +304,152 @@ validate required claims and authorization
 otherwise reject
 ~~~
 
-Chọn contract từ cấu hình tin cậy của điểm tiếp nhận, không lấy contract tùy ý từ claim/header chưa xác minh.
+Select the contract from the receiving endpoint's trusted configuration, never from unverified claims/headers.
 
-### 6.3. Fail-open chỉ khi được thiết kế riêng
+### 6.3. Fail-Open Only by Explicit Design
 
-Một số hệ thống có thể cân nhắc chế độ dự phòng khi một dịch vụ trạng thái không khả dụng, chẳng hạn cache introspection. Nếu dùng, phải giới hạn:
+Some systems may consider a fallback mode when a state service is unavailable, such as an introspection cache. If used, it must be strictly bounded:
 
-- Dữ liệu cache đã được xác thực và còn trong TTL cho phép.
-- Token vẫn chưa hết hạn theo thời gian hiện tại.
-- Hành động được phép trong thời gian dự phòng được xác định trước.
-- Có giới hạn thời gian, giám sát và kế hoạch phục hồi.
+- Cached data was already authenticated and remains within allowed TTL.
+- The token has not yet expired against current time.
+- Actions permitted during fallback are pre-defined.
+- Time bounds, monitoring, and recovery plans are in place.
 
-Không dùng fail-open để bỏ qua chữ ký, issuer, audience, token type, critical extension hoặc claim bắt buộc. Đây là các điều kiện cốt lõi của hợp đồng token.
+Never use fail-open to bypass signature, issuer, audience, token type, critical extensions, or mandatory claims. Those are core conditions of the token contract.
 
-## 7. Xử lý lỗi và phản hồi bên gọi
+## 7. Error Handling and Caller Responses
 
-### 7.1. Phân biệt lỗi xác thực và lỗi quyền
+### 7.1. Distinguishing Authentication Errors from Authorization Errors
 
-| Kết quả | Ý nghĩa | Phản hồi khái niệm |
+| Outcome | Meaning | Conceptual response |
 |---|---|---|
-| Token sai chữ ký, hết hạn, sai issuer/audience/type, claim bắt buộc sai hoặc extension không hỗ trợ | Không có token hợp lệ cho điểm tiếp nhận | Từ chối xác thực; với OAuth Bearer có thể dùng **401** và lỗi **invalid_token** theo RFC 6750 |
-| Token hợp lệ nhưng thiếu scope/quyền cho thao tác | Đã xác thực token nhưng không được phép thực hiện hành động | Từ chối quyền; với OAuth Bearer có thể dùng **403** và **insufficient_scope** khi phù hợp |
-| Cú pháp yêu cầu gửi token sai hoặc thiếu cách truyền theo giao thức | Request không đáp ứng cách gửi thông tin xác thực | Trả lỗi request theo giao thức áp dụng |
-| Dịch vụ xác minh trạng thái bắt buộc không khả dụng | Không thể hoàn tất kiểm tra theo policy | Áp dụng chính sách availability/fail-closed đã thiết kế |
+| Invalid signature, expired, wrong issuer/audience/type, invalid mandatory claim, or unsupported extension | No valid token for the receiving endpoint | Reject authentication; for OAuth Bearer, **401** with **invalid_token** per RFC 6750 may apply |
+| Valid token but missing scope/permission for operation | Token authenticated but action is not permitted | Reject authorization; for OAuth Bearer, **403** with **insufficient_scope** when appropriate |
+| Malformed token submission syntax or missing protocol transport | Request fails credential delivery rules | Return request error per applicable protocol |
+| Mandatory state-verification service unavailable | Cannot complete policy-required check | Apply designed availability/fail-closed policy |
 
-Mã phản hồi cụ thể phụ thuộc giao thức và ngữ cảnh. Không nên dùng **403** cho mọi token sai hoặc **401** cho mọi trường hợp thiếu quyền.
+Exact status codes depend on protocol and context. Do not return **403** for every invalid token or **401** for every insufficient-permission case.
 
-### 7.2. Không tiết lộ chi tiết nhạy cảm
+### 7.2. Do Not Leak Sensitive Details
 
-Phản hồi cho bên gọi nên đủ để biết cần gửi lại thông tin xác thực hợp lệ, nhưng không cần tiết lộ:
+Responses to callers should convey enough to know valid credentials must be re-sent, without disclosing:
 
-- Khóa nào đang được dùng hoặc **kid** nào được tin cậy.
-- Chi tiết thuật toán nội bộ hoặc nguồn JWKS.
-- Claim nào cho phép vượt qua policy.
-- Nội dung payload hoặc token được gửi.
-- Trạng thái tài khoản/tenant nhạy cảm vượt quá yêu cầu của giao thức.
+- Which keys are active or which **kid** values are trusted.
+- Internal algorithm details or JWKS sources.
+- Which claims would pass policy.
+- Payload contents or submitted token strings.
+- Sensitive account/tenant state beyond protocol requirements.
 
-Trong log nội bộ, có thể ghi mã nguyên nhân có kiểm soát như **unsupported_critical_header**, **algorithm_not_allowed**, **claim_schema_invalid** hoặc **token_profile_mismatch**. Không ghi toàn bộ bearer token, private key, secret hay dữ liệu nhạy cảm.
+In internal logs, record controlled reason codes such as **unsupported_critical_header**, **algorithm_not_allowed**, **claim_schema_invalid**, or **token_profile_mismatch**. Never log full bearer tokens, private keys, secrets, or sensitive data.
 
-### 7.3. Quan sát và cảnh báo
+### 7.3. Observability and Alerting
 
-Theo dõi các nhóm lỗi:
+Monitor these failure categories:
 
-- Tỷ lệ claim lạ theo issuer/profile và thay đổi đột biến sau khi phát hành.
-- Số token có critical extension không hỗ trợ.
-- Thuật toán/serialization/type ngoài allowlist.
-- **kid** không tìm thấy, JWKS refresh thất bại hoặc khóa không hợp lệ.
-- Token có payload/header quá lớn, duplicate claim hoặc schema sai.
-- Các lỗi từ chối theo phiên bản contract.
+- Unknown claim rates by issuer/profile and sudden spikes after releases.
+- Count of tokens carrying unsupported critical extensions.
+- Algorithms/serializations/types outside allowlists.
+- Missing **kid**, JWKS refresh failures, or invalid keys.
+- Tokens with oversized payloads/headers, duplicate claims, or schema errors.
+- Rejections broken down by contract version.
 
-Nếu issuer bắt đầu gửi extension mới và recipient từ chối hàng loạt, cần phát hiện sớm qua telemetry để phối hợp cập nhật hợp đồng. Không giải quyết sự cố bằng cách tắt kiểm tra critical hoặc nới allowlist không đánh giá.
+If an issuer begins sending a new extension and recipients start rejecting en masse, detect it early via telemetry to coordinate contract updates. Never resolve an outage by disabling critical header checks or loosening allowlists without review.
 
-## 8. Quy trình mở rộng hợp đồng an toàn
+## 8. Process for Safely Extending a Contract
 
-Khi issuer muốn thêm claim, header parameter hoặc kiểu token:
+When an issuer wants to add a claim, header parameter, or token type:
 
-1. **Xác định mục đích:** metadata mới hay semantics ảnh hưởng đến bảo mật?
-2. **Chốt chuẩn:** claim/header parameter đã đăng ký hay extension riêng? Có cần đánh dấu critical?
-3. **Định nghĩa schema:** kiểu dữ liệu, miền giá trị, tính bắt buộc, giới hạn và cách xử lý khi không hỗ trợ.
-4. **Đánh giá recipient:** từng API/client có hiểu extension hay được phép bỏ qua?
-5. **Phân phiên bản:** nếu thay đổi semantics bảo mật, dùng token profile/contract version mới hoặc loại token mới.
-6. **Triển khai tương thích:** cập nhật recipient trước khi issuer phát hành extension bắt buộc; xác nhận cả hai phía đã sẵn sàng.
-7. **Kiểm thử âm tính:** token thiếu extension, extension sai kiểu, extension không hỗ trợ và phiên bản cũ.
-8. **Giám sát và loại bỏ:** theo dõi lỗi, có kế hoạch kết thúc hỗ trợ phiên bản cũ.
+1. **Identify purpose:** new metadata or security-impacting semantics?
+2. **Determine standard:** registered claim/header parameter or custom extension? Must it be marked critical?
+3. **Define schema:** data type, value domain, optionality, limits, and unsupported handling.
+4. **Assess recipients:** must each API/client understand the extension or may it ignore it?
+5. **Version:** if security semantics change, use a new token profile/contract version or a new token type.
+6. **Compatible rollout:** update recipients before the issuer emits mandatory extensions; confirm readiness on both sides.
+7. **Negative testing:** missing extension, wrongly typed extension, unsupported extension, and legacy versions.
+8. **Monitor and retire:** track errors and plan sunsetting of old versions.
 
-### 8.1. Ví dụ rollout một claim metadata tùy chọn
+### 8.1. Example: Rolling Out an Optional Metadata Claim
 
-Issuer muốn thêm **preferred_language** chỉ phục vụ hiển thị:
+The issuer wants to add **preferred_language** strictly for UI display:
 
-- Contract hiện tại cho phép bỏ qua claim không liên quan.
-- Issuer có thể bổ sung claim mà không thay đổi quyết định bảo mật.
-- Recipient cũ bỏ qua; recipient mới có thể dùng cho hiển thị.
-- Claim không được dùng để cấp quyền hoặc xác định tenant.
+- Current contract permits ignoring unrelated claims.
+- Issuer can add the claim without altering security decisions.
+- Legacy recipients ignore it; new recipients may use it for display.
+- The claim is never used to grant permissions or select tenants.
 
-Đây là trường hợp mở rộng tương thích nếu profile và hợp đồng cho phép.
+This is a compatible extension if allowed by the profile and contract.
 
-### 8.2. Ví dụ rollout một extension bắt buộc
+### 8.2. Example: Rolling Out a Mandatory Extension
 
-Issuer muốn thêm extension **device_assurance** yêu cầu recipient chỉ chấp nhận token nếu thiết bị đạt một mức bảo đảm:
+The issuer wants to add a **device_assurance** extension requiring recipients to accept tokens only if the device meets an assurance level:
 
-- Recipient cũ không hiểu extension nên không thể thực thi điều kiện.
-- Issuer không được phát hành token yêu cầu extension critical tới recipient cũ.
-- Triển khai hỗ trợ extension ở recipient trước; kiểm thử cách xử lý cả giá trị hợp lệ và không hợp lệ.
-- Khi tất cả bên nhận đã hỗ trợ, issuer mới phát hành token có extension trong **crit**.
-- Nếu recipient không hiểu hoặc extension thiếu/sai, recipient từ chối.
+- Legacy recipients do not understand the extension and therefore cannot enforce the condition.
+- Issuer must not emit tokens requiring the critical extension to legacy recipients.
+- Deploy support for the extension across recipients first; test both valid and invalid values.
+- Only once all recipients support it should the issuer emit tokens listing the extension in **crit**.
+- If a recipient does not understand it or the extension is missing/invalid, the recipient rejects.
 
-Không được gửi token với điều kiện bắt buộc rồi hy vọng recipient cũ sẽ bỏ qua an toàn.
+Never send a token carrying a mandatory condition while hoping legacy recipients will safely ignore it.
 
-## 9. Ma trận kiểm thử từ chối
+## 9. Rejection Test Matrix
 
-| ID | Đầu vào | Điều kiện contract | Kết quả mong đợi |
+| ID | Input | Contract condition | Expected outcome |
 |---|---|---|---|
-| R1 | Token có claim metadata không được nhận diện | Claim không bắt buộc, profile cho phép bỏ qua, không dùng trong quyết định | Có thể tiếp tục sau các kiểm tra khác |
-| R2 | Claim lạ tham gia quyết định quyền | Recipient không hỗ trợ claim | Từ chối |
-| R3 | Claim bắt buộc bị thiếu | Contract yêu cầu | Từ chối |
-| R4 | Claim đã biết sai kiểu | Schema quy định kiểu cụ thể | Từ chối |
-| R5 | Claim enum có giá trị không hỗ trợ | Giá trị ngoài allowlist | Từ chối nếu claim có ý nghĩa bảo mật |
-| R6 | Header parameter lạ không critical | Chuẩn/profile cho phép bỏ qua và không ảnh hưởng semantics | Có thể bỏ qua |
-| R7 | Header parameter lạ nằm trong **crit** | Recipient không hỗ trợ | Từ chối |
-| R8 | **crit** sai cấu trúc hoặc liệt kê parameter không có mặt | JOSE header không hợp lệ | Từ chối |
-| R9 | **alg** ngoài allowlist | Contract chỉ cho thuật toán cụ thể | Từ chối |
-| R10 | JWE **enc** không hỗ trợ | Contract chỉ cho enc đã định | Từ chối |
-| R11 | **kid** không tìm thấy sau refresh JWKS có giới hạn | Không có khóa phù hợp | Từ chối |
-| R12 | **jku** trỏ tới URL không tin cậy | Không có nguồn khóa được ủy quyền | Không truy cập URL; từ chối nếu không thể chọn khóa tin cậy |
-| R13 | JWS JSON Serialization | Contract chỉ chấp nhận Compact | Từ chối |
-| R14 | Detached/unencoded payload | Recipient không hỗ trợ extension | Từ chối |
-| R15 | JWE có **zip** nhưng compression không hỗ trợ | Contract không cho zip | Từ chối |
-| R16 | Nested JWT nhưng contract không cho nested | Chỉ chấp nhận một lớp JWS | Từ chối |
-| R17 | Token có chữ ký hợp lệ nhưng profile không đúng | API chỉ nhận access token, token là ID token | Từ chối |
-| R18 | Dịch vụ introspection bắt buộc không khả dụng | Policy yêu cầu trạng thái trực tuyến | Từ chối hoặc lỗi dịch vụ theo policy; không tự động chấp nhận |
+| R1 | Token with unrecognized metadata claim | Non-mandatory claim, profile allows ignoring, unused in decisions | May proceed after remaining checks |
+| R2 | Unknown claim participating in authorization decision | Recipient does not support claim | Reject |
+| R3 | Missing mandatory claim | Required by contract | Reject |
+| R4 | Known claim with wrong type | Schema specifies concrete type | Reject |
+| R5 | Enum claim with unsupported value | Value outside allowlist | Reject if claim has security significance |
+| R6 | Unknown non-critical header parameter | Standard/profile allows ignoring and does not affect semantics | May ignore |
+| R7 | Unknown header parameter listed in **crit** | Recipient does not support it | Reject |
+| R8 | Malformed **crit** or lists absent parameter | Invalid JOSE header | Reject |
+| R9 | **alg** outside allowlist | Contract permits specific algorithms only | Reject |
+| R10 | Unsupported JWE **enc** | Contract permits defined enc only | Reject |
+| R11 | **kid** missing after bounded JWKS refresh | No matching key | Reject |
+| R12 | **jku** pointing to untrusted URL | No authorized key source | Do not fetch URL; reject if no trusted key can be selected |
+| R13 | JWS JSON Serialization | Contract accepts Compact only | Reject |
+| R14 | Detached/unencoded payload | Recipient does not support extension | Reject |
+| R15 | JWE with **zip** when compression unsupported | Contract disallows zip | Reject |
+| R16 | Nested JWT when contract disallows nesting | Accepts single-layer JWS only | Reject |
+| R17 | Validly signed token with wrong profile | API accepts access tokens only, token is ID token | Reject |
+| R18 | Mandatory introspection service unavailable | Policy requires online state | Reject or service error per policy; never auto-accept |
 
-## 10. Checklist chính sách từ chối
+## 10. Rejection Policy Checklist
 
 **Claims**
 
-- [ ] Phân biệt claim lạ với claim đã biết nhưng sai schema.
-- [ ] Chỉ bỏ qua claim lạ khi chuẩn/profile cho phép và claim không tham gia quyết định bảo mật.
-- [ ] Không dùng claim không hiểu để cấp quyền hoặc thay đổi danh tính.
-- [ ] Claim bắt buộc, claim có ý nghĩa bảo mật và giá trị enum không hỗ trợ được xử lý rõ ràng.
-- [ ] Có phiên bản schema/contract khi semantics thay đổi.
+- [ ] Unknown claims distinguished from known schema-invalid claims.
+- [ ] Unknown claims ignored only when standard/profile permits and they do not affect security decisions.
+- [ ] Ununderstood claims never used to grant privileges or alter identity.
+- [ ] Mandatory claims, security-relevant claims, and unsupported enum values handled explicitly.
+- [ ] Schema/contract versioned whenever semantics change.
 
-**JOSE header và tính năng**
+**JOSE Headers and Features**
 
-- [ ] **crit** được xử lý đầy đủ; extension critical không hỗ trợ bị từ chối.
-- [ ] Header parameter không critical chỉ được bỏ qua khi chuẩn/profile cho phép.
-- [ ] **alg**, **enc**, **typ**, **kid** và key source được kiểm tra theo contract.
-- [ ] Không truy cập URL khóa tùy ý từ token.
-- [ ] Serialization, detached payload, nested JWT, compression và extension chỉ được nhận khi đã hỗ trợ đầy đủ.
+- [ ] **crit** handled completely; unsupported critical extensions rejected.
+- [ ] Non-critical header parameters ignored only when permitted by standard/profile.
+- [ ] **alg**, **enc**, **typ**, **kid**, and key sources validated per contract.
+- [ ] Arbitrary key URLs from tokens are never fetched.
+- [ ] Serialization, detached payloads, nested JWTs, compression, and extensions accepted only when fully supported.
 
-**Fail-closed và vận hành**
+**Fail-Closed and Operations**
 
-- [ ] Không fallback sang thuật toán, key source, serialization hoặc token profile khác.
-- [ ] Lỗi xác thực được phân biệt với thiếu quyền.
-- [ ] Phản hồi không tiết lộ chi tiết nội bộ; log không chứa token/secret.
-- [ ] Có telemetry theo contract/profile và kiểm thử âm tính cho tính năng không hỗ trợ.
-- [ ] Có quy trình rollout trước khi issuer phát hành claim/extension bắt buộc.
+- [ ] No fallback to other algorithms, key sources, serializations, or token profiles.
+- [ ] Authentication failures distinguished from insufficient permissions.
+- [ ] Responses leak no internal details; logs contain no tokens/secrets.
+- [ ] Telemetry exists per contract/profile along with negative tests for unsupported features.
+- [ ] Rollout process precedes issuer emission of mandatory claims/extensions.
 
-**Điều cần nhớ:** Claim lạ có thể được bỏ qua theo quy tắc JWT nếu nó không được dùng để ra quyết định và profile cho phép. Critical header, thuật toán, khóa, serialization hoặc semantics bắt buộc mà recipient không hỗ trợ thì phải bị từ chối. **Không hiểu một điều kiện bảo mật không bao giờ là lý do để tự bỏ qua điều kiện đó.**
+**Key takeaway:** Unknown claims may be ignored under JWT rules if unused in decisions and permitted by the profile. Critical headers, algorithms, keys, serializations, or mandatory semantics unsupported by the recipient must be rejected. **Failing to understand a security condition is never a reason to bypass that condition.**
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Claims Set và cách xử lý claim không được nhận diện.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JOSE Header, **crit**, JWS serialization và unencoded payload extension.
-- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE Header, **crit**, **zip**, serialization và xác thực mã hóa.
-- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS và tham số khóa.
-- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): Thuật toán JOSE và các tham số liên quan.
-- [RFC 7797 — JSON Web Signature (JWS) Unencoded Payload Option](https://www.rfc-editor.org/rfc/rfc7797): Tham số **b64** và quy tắc critical.
-- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): Thực hành xác minh JWT, ràng buộc thuật toán/khóa và ngăn nhầm lẫn.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): Quy tắc profile access token.
-- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Phản hồi lỗi Bearer token.
+- [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): Claims Set and handling unrecognized claims.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): JOSE Header, **crit**, JWS serialization, and unencoded payload extension.
+- [RFC 7516 — JSON Web Encryption (JWE)](https://www.rfc-editor.org/rfc/rfc7516): JWE Header, **crit**, **zip**, serialization, and authenticated encryption.
+- [RFC 7517 — JSON Web Key (JWK)](https://www.rfc-editor.org/rfc/rfc7517): JWK/JWKS and key parameters.
+- [RFC 7518 — JSON Web Algorithms (JWA)](https://www.rfc-editor.org/rfc/rfc7518): JOSE algorithms and related parameters.
+- [RFC 7797 — JSON Web Signature (JWS) Unencoded Payload Option](https://www.rfc-editor.org/rfc/rfc7797): **b64** parameter and critical rules.
+- [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): JWT verification practices, algorithm/key binding, and confusion prevention.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): Access token profile rules.
+- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): Bearer token error responses.

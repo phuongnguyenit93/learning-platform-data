@@ -1,113 +1,113 @@
-# Kiểm thử xoay khóa, mất instance và khôi phục dữ liệu
+# Testing key rotation, instance loss, and data recovery
 
-Một nền tảng IAM sẵn sàng cao cần tiếp tục xác thực, cấp token và áp dụng đúng quyền khi khóa ký thay đổi, một instance ngừng hoạt động hoặc dữ liệu phải được phục hồi. Ba khả năng này liên quan nhưng không thay thế nhau: nhiều instance không bảo vệ khỏi dữ liệu bị xóa, backup không bảo đảm API xử lý khóa mới đúng, còn xoay khóa thành công không chứng minh phiên sống sót khi mất node.
+A highly available IAM platform must keep authenticating, issuing tokens, and enforcing permissions when signing keys rotate, an instance goes down, or data must be restored. These three capabilities relate yet do not substitute for one another: multiple instances do not protect against deleted data, backups do not guarantee APIs handle new keys properly, and successful key rotation does not prove sessions survive node loss.
 
-Trong chương **Chẩn đoán và kiểm thử** của module `SECURITY_IDENTITY_ACCESS_MANAGEMENT_KEYCLOAK`, bài này trình bày cách thiết kế ba nhóm thử nghiệm, thu thập bằng chứng và xác định điều kiện đạt. Nội dung tập trung vào Keycloak và các ứng dụng OIDC/SAML, không phụ thuộc ngôn ngữ hoặc framework triển khai ứng dụng.
+In the **Diagnostics and Testing** chapter of the `SECURITY_IDENTITY_ACCESS_MANAGEMENT_KEYCLOAK` module, this lesson covers designing these three test groups, gathering evidence, and defining passing criteria. The content focuses on Keycloak and OIDC/SAML applications, independent of application implementation language or framework.
 
-## 1. Kết quả cần đạt
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chứng minh token mới dùng khóa mới và token cũ được xử lý theo chính sách chuyển tiếp.
-- Đo ảnh hưởng của việc mất một instance lên đăng nhập, refresh, phiên và API nghiệp vụ.
-- Phục hồi một môi trường từ backup rồi kiểm tra tính đúng đắn của danh tính, khóa và quyền.
-- Phân biệt thời gian khôi phục dịch vụ với thời điểm server chỉ mới báo sẵn sàng.
-- Nhận diện những trạng thái bảo mật có thể bị quay về quá khứ sau restore.
+- Prove new tokens use new keys while old tokens follow transition policy.
+- Measure the impact of losing one instance on login, refresh, sessions, and business APIs.
+- Restore an environment from backup and verify correctness of identities, keys, and permissions.
+- Distinguish full service recovery time from the moment a server merely reports ready.
+- Spot security states that could roll backward after a restore.
 
-Các chi tiết giao diện và hành vi được tham chiếu từ tài liệu Keycloak 26.8.1 cùng các hướng dẫn vận hành chính thức. Phải kiểm kê phiên bản, feature và mô hình lưu trạng thái thực tế trước khi áp dụng kịch bản.
+UI details and behaviors reference Keycloak 26.8.1 documentation and official operational guides. Inventory actual versions, features, and state-storage models before executing scenarios.
 
-## 2. Thiết lập hợp đồng kiểm thử
+## 2. Establishing the test contract
 
-Mỗi thử nghiệm cần có mục tiêu quan sát được, phạm vi tác động và cách quay về trạng thái ổn định. Không lấy câu “không thấy lỗi” làm tiêu chí duy nhất.
+Every test needs an observable goal, blast radius, and path back to stability. Never treat "saw no errors" as the sole criterion.
 
-| Nhóm thử | Câu hỏi chính | Bằng chứng cần có |
+| Test group | Primary question | Required evidence |
 | --- | --- | --- |
-| Xoay khóa ký | Bên phát hành và bên xác minh có chuyển sang khóa mới đúng không? | `kid` token, JWKS/trust của ứng dụng, kết quả token cũ và mới |
-| Mất instance | Dịch vụ còn lại có phục vụ đúng khi một node biến mất không? | Routing, phiên, tỷ lệ lỗi, độ trễ và khả năng chịu tải |
-| Khôi phục dữ liệu | Bản phục hồi có đủ dữ liệu và giữ đúng trạng thái bảo mật cần thiết không? | Mốc phục hồi, danh tính/quyền/khóa, các ca kiểm thử và đối soát |
+| Signing key rotation | Do issuer and verifiers transition to the new key properly? | Token `kid`, app JWKS/trust, old and new token outcomes |
+| Instance loss | Do remaining instances serve properly when a node vanishes? | Routing, sessions, error rate, latency, and load capacity |
+| Data recovery | Does the restored copy hold complete data and preserve security state? | Recovery point, identities/permissions/keys, test cases, and reconciliation |
 
-Trong lab, dùng một realm thử và dữ liệu giả. Nếu thử cluster, topology phải thể hiện được mô hình cần kiểm chứng: nhiều instance, database, cache, load balancer và các tích hợp liên quan. Chạy hai tiến trình ở chế độ local không tự tạo thành một bài thử HA có ý nghĩa.
+In a lab, use a test realm and synthetic data. When testing clusters, topology must reflect the model being verified: multiple instances, database, caches, load balancer, and relevant integrations. Running two processes in local mode does not constitute a meaningful HA test.
 
-Tài liệu Keycloak nêu `start-dev` dùng local cache và không bật distributed cache như môi trường production. Xem [cấu hình distributed caches](https://www.keycloak.org/server/caching).
+Keycloak documentation notes `start-dev` uses local caches and does not enable distributed caches like production environments. See [configuring distributed caches](https://www.keycloak.org/server/caching).
 
-Trước khi bắt đầu, ghi lại:
+Before starting, record:
 
-- Phiên bản/image, feature flags, cấu hình cache và mô hình lưu phiên.
-- Số instance, cách phân bố máy/zone và nguồn dữ liệu dùng chung.
-- Issuer, client thử, API/SP thử và kiểu xác minh token/assertion.
-- TTL/cơ chế refresh khóa ở từng bên tiêu thụ.
-- Mục tiêu sẵn sàng, RTO, RPO và điều kiện dừng thử nghiệm.
-- Người hoặc quy trình chịu trách nhiệm khôi phục nếu kết quả ngoài dự kiến.
+- Version/image, feature flags, cache config, and session storage model.
+- Instance count, host/zone distribution, and shared data sources.
+- Issuer, test clients, test APIs/SPs, and token/assertion validation modes.
+- Key cache TTL/refresh mechanisms at each consumer.
+- Availability targets, RTO, RPO, and test abort conditions.
+- Owner or procedure responsible for rollback if outcomes diverge.
 
-## 3. Chuẩn bị các hành trình và dữ liệu đối chứng
+## 3. Preparing journeys and reference data
 
-Một endpoint health thành công chưa chứng minh người dùng hoàn thành công việc. Chuẩn bị hành trình đại diện:
+A passing health endpoint does not prove users can complete work. Prepare representative journeys:
 
-| Hành trình | Trạng thái cần chuẩn bị |
+| Journey | State to prepare |
 | --- | --- |
-| Đăng nhập mới | Chưa có phiên Keycloak hoặc phiên ứng dụng |
-| SSO hiện hữu | Đã có phiên hợp lệ trước khi gây sự kiện |
-| Refresh | Có refresh token hợp lệ và biết mốc hết hạn |
-| API dùng JWT | Có access token cũ, API có cache khóa đã được làm nóng |
-| API hoặc dịch vụ dùng introspection | Có credential và kết nối backend theo mô hình đang dùng |
-| SAML | SP có trust/certificate theo cách triển khai thực tế |
-| Đăng nhập đang dở | Dừng ở một bước trước khi hoàn tất flow |
-| Quản trị | Thao tác đọc và thay đổi trên tài nguyên giả |
+| Fresh login | No existing Keycloak or application session |
+| Active SSO | Valid existing session prior to injecting fault |
+| Refresh | Valid refresh token with known expiration |
+| JWT-based API | Old access token, API holding warmed key cache |
+| Introspection-based API/service | Backend credentials and connectivity per active model |
+| SAML | SP holding trust/certificate matching real deployment |
+| In-flight login | Paused midway before completing flow |
+| Admin | Read and write operations on synthetic resources |
 
-Với bài thử restore, tạo các marker có chủ đích: user đã tồn tại trước backup, user tạo sau backup, một role bị thu hồi sau backup và một tài khoản bị vô hiệu hóa sau backup. Chúng giúp chứng minh mốc dữ liệu phục hồi và phát hiện trạng thái bảo mật quay ngược.
+For restore tests, create deliberate markers: a pre-backup user, a post-backup user, a role revoked post-backup, and an account disabled post-backup. These prove the restored point-in-time and catch reverted security state.
 
-Không chỉ dùng một tài khoản quản trị tối cao. Cần cả user thường, user thiếu quyền và danh tính ở tenant khác để kiểm tra các giới hạn vẫn được giữ sau sự cố.
+Do not use only a super-admin account. Include standard users, under-privileged users, and cross-tenant identities to verify boundaries hold after incidents.
 
-## 4. Kiểm thử xoay khóa: xác định đúng loại khóa
+## 4. Testing key rotation: identifying the exact key type
 
-Trong bài này, “xoay khóa” chủ yếu là thay khóa ký của realm. Nó khác với đổi chứng thư TLS, client secret hay khóa của IdP bên ngoài.
+In this lesson, "key rotation" mainly refers to rotating a realm's signing keys. It differs from rotating TLS certificates, client secrets, or external IdP keys.
 
-| Thành phần | Nơi dùng | Bên cần thích ứng |
+| Component | Where used | Who must adapt |
 | --- | --- | --- |
-| Khóa ký realm | Ký token hoặc thông điệp theo cấu hình giao thức | API, OIDC client, SAML SP và Keycloak ở những bước liên quan |
-| Chứng thư TLS | Bảo vệ kết nối HTTPS | Browser/client và trust store của kết nối |
-| Client secret hoặc client key | Xác thực một client | Client và endpoint nhận xác thực đó |
-| Khóa ký IdP bên ngoài | Keycloak kiểm tra phản hồi broker | Keycloak và cấu hình trust của provider |
+| Realm signing key | Signs tokens or messages per protocol config | APIs, OIDC clients, SAML SPs, and Keycloak on relevant steps |
+| TLS certificate | Protects HTTPS transport | Browsers/clients and connection trust stores |
+| Client secret or client key | Authenticates a client | Client and authenticating endpoint |
+| External IdP signing key | Keycloak validates broker responses | Keycloak and provider trust settings |
 
-Đổi chứng thư HTTPS nhưng vẫn giữ nguyên khóa ký token không phải bằng chứng đã kiểm thử rotation của realm. Tương tự, JWKS của realm không giải quyết việc SP đang ghim một certificate SAML riêng.
+Rotating HTTPS certificates while keeping the same token signing key is not evidence of testing realm rotation. Likewise, realm JWKS does not cover an SP pinning a separate SAML certificate.
 
-### 4.1. Active, passive và disabled
+### 4.1. Active, passive, and disabled
 
-Khóa được chọn để ký mới có thể được chuyển sang khóa mới theo priority/cấu hình provider. Khóa cũ giữ ở trạng thái passive phục vụ xác minh chữ ký trước đó; tắt Active khác với tắt Enabled. Xem [quản lý và xoay realm keys](https://www.keycloak.org/docs/26.8.1/server_admin/#_realm_keys).
+Keys selected for new signatures can transition to a new key via provider priority/config. Old keys stay passive to verify earlier signatures; disabling Active differs from disabling Enabled. See [managing and rotating realm keys](https://www.keycloak.org/docs/26.8.1/server_admin/#_realm_keys).
 
-Đừng chỉ nhìn một provider có nhãn Active rồi kết luận mọi token mới đang dùng nó. Kiểm tra `kid` trong token thực sự được cấp, thuật toán, mục đích sử dụng khóa và cấu hình client liên quan.
+Do not look solely at an Active label on a provider and assume every new token uses it. Inspect `kid` in actually issued tokens, algorithms, key usage, and relevant client configs.
 
-### 4.2. Đoạn thời gian chồng lấp
+### 4.2. Overlap window
 
 ```mermaid
 sequenceDiagram
-    participant C as Client thử
+    participant C as Test Client
     participant K as Keycloak
-    participant A as API thử
-    C->>K: Nhận token T1 ký bằng K1
-    C->>A: Gọi API bằng T1
-    Note over K: Chuyển ký mới sang K2, giữ K1 cho chuyển tiếp
-    C->>K: Nhận token T2
-    K-->>C: T2 có kid của K2
-    C->>A: Gọi bằng T2
-    A->>K: Cập nhật tập khóa khi cần
-    C->>A: Gọi lại bằng T1 trong thời gian được phép
+    participant A as Test API
+    C->>K: Obtain token T1 signed by K1
+    C->>A: Call API with T1
+    Note over K: Switch new signing to K2, keep K1 for transition
+    C->>K: Obtain token T2
+    K-->>C: T2 carries K2 kid
+    C->>A: Call with T2
+    A->>K: Refresh key set as needed
+    C->>A: Call again with T1 within allowed window
 ```
 
-Thời gian giữ khóa cũ phải được thiết kế theo những artifact vẫn cần nó: access token, refresh/offline token, cookie hoặc thông điệp có thời hạn liên quan. Chỉ lấy access token lifespan làm toàn bộ khoảng chuyển tiếp có thể bỏ sót các đường khác.
+Retention time for the old key must account for all artifacts still depending on it: access tokens, refresh/offline tokens, cookies, or time-bounded messages. Using only access token lifespan for the whole transition window can miss other paths.
 
-Nếu nghiệp vụ chấp nhận kết thúc những phiên cũ bằng việc yêu cầu xác thực lại, hãy ghi đó là kết quả dự kiến. Không để người kiểm thử tự suy ra rằng mọi phiên đều phải sống vô hạn qua việc bỏ khóa cũ.
+If business policy accepts terminating old sessions by requiring re-authentication, document that as the expected outcome. Never let testers assume every session must survive removing an old key indefinitely.
 
-## 5. Kịch bản xoay khóa có thể kiểm chứng
+## 5. Verifiable key rotation scenario
 
-### Giai đoạn A: Lấy baseline
+### Phase A: Capture baseline
 
-1. Ghi `kid` và thuật toán của token thử hiện tại, gọi là `T1` với khóa `K1`.
-2. Xác nhận `T1` được API/SP mục tiêu chấp nhận khi đủ quyền.
-3. Ghi tập khóa/trust mà từng ứng dụng đang dùng và trạng thái cache.
-4. Xác nhận token sai chữ ký hoặc sai issuer vẫn bị từ chối.
+1. Record `kid` and algorithm of a current test token, called `T1` with key `K1`.
+2. Confirm `T1` is accepted by target APIs/SPs when properly authorized.
+3. Record key/trust sets currently held by each app and cache state.
+4. Confirm tokens with invalid signatures or wrong issuers remain rejected.
 
-Với OIDC, có thể quan sát danh sách khóa công khai trong lab bằng discovery. Ví dụ dùng shell POSIX với `curl` và `jq`:
+For OIDC, inspect the public key list in a lab via discovery. Example in POSIX shell using `curl` and `jq`:
 
 ```bash
 ISSUER='https://login-test.example.com/realms/resilience-lab'
@@ -120,234 +120,234 @@ curl --fail --silent --show-error "$JWKS_URI" |
   jq '.keys | map({kid, kty, alg, use})'
 ```
 
-Lệnh chỉ hiển thị metadata công khai của khóa. Không xuất private key hoặc gắn tài liệu backup chứa secret vào kết quả thử nghiệm.
+This command shows only public key metadata. Never output private keys or attach secret-bearing backup files to test reports.
 
-### Giai đoạn B: Chuyển sang khóa mới
+### Phase B: Transition to the new key
 
-Trong realm thử, thêm hoặc cấu hình key provider mới theo thuật toán cần dùng, đặt priority/active phù hợp và giữ khóa cũ trong giai đoạn chuyển tiếp. Sau thay đổi:
+In the test realm, add or configure a new key provider matching the needed algorithm, set appropriate priority/active state, and keep the old key during transition. After the change:
 
-- Cấp token mới `T2` và xác nhận `kid` của `K2`.
-- Gọi API bằng `T2` khi API đã có cache khóa cũ từ trước.
-- Thử ở một instance ứng dụng mới khởi động, chưa có cache.
-- Gọi lại bằng `T1` trong khoảng chính sách vẫn cho phép.
-- Refresh theo luồng hợp lệ và quan sát token mới được ký bằng khóa dự kiến.
+- Issue fresh token `T2` and confirm `K2`'s `kid`.
+- Call the API with `T2` while the API still holds a warmed old-key cache.
+- Test on a freshly started application instance with a cold cache.
+- Call again with `T1` within the still-permitted policy window.
+- Refresh via valid flow and observe new tokens signed by the expected key.
 
-Không giả định mọi thư viện đều tự tải lại JWKS ngay khi gặp `kid` mới. Kiểm tra cấu hình cache, cơ chế refresh và giới hạn tải lại của từng bên tiêu thụ. Một API dùng certificate tĩnh cần phương án cập nhật trust tương ứng.
+Do not assume every library immediately re-fetches JWKS upon seeing a new `kid`. Check cache settings, refresh mechanisms, and reload rate limits on each consumer. APIs using static certificates need corresponding trust updates.
 
-### Giai đoạn C: Kết thúc chuyển tiếp
+### Phase C: End transition
 
-Trước khi bỏ khóa cũ, kiểm kê những token/phiên hoặc tích hợp vẫn phụ thuộc nó. Thử trước trong lab với thời hạn rút ngắn và ghi rõ đường nào còn hoạt động, đường nào phải yêu cầu xác thực lại.
+Before removing the old key, inventory tokens, sessions, or integrations still depending on it. Test in a lab first with shortened lifetimes and document which paths keep working and which require re-authentication.
 
-Khi khóa cũ bị vô hiệu hóa hoặc gỡ khỏi nguồn công bố, API đã cache public key cũ vẫn có thể xác minh một JWT còn hạn nếu kiến trúc của nó không có cơ chế thu hồi khác. Việc khóa biến mất khỏi JWKS không phải một thông điệp thu hồi tức thời tới mọi bên tiêu thụ.
+Once an old key is disabled or removed from publication, an API caching the old public key can still verify an unexpired JWT if its architecture lacks other revocation mechanisms. Dropping a key from JWKS is not an instant revocation broadcast to all consumers.
 
-Với SAML, kiểm chứng SP có nhận và tin certificate ký mới theo cơ chế đang triển khai không. Một lần đăng nhập OIDC thành công không thay thế thử nghiệm SAML, đặc biệt khi SP cập nhật metadata thủ công hoặc ghim certificate.
+For SAML, verify whether SPs ingest and trust the new signing certificate via their deployed mechanism. One successful OIDC login does not substitute for SAML testing, especially when SPs update metadata manually or pin certificates.
 
-### Tiêu chí đạt
+### Passing criteria
 
-| Ca thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Token mới sau rotation | Dùng đúng khóa mới và được bên nhận hợp lệ chấp nhận |
-| Token cũ trong khoảng chuyển tiếp | Có hành vi đúng chính sách đã công bố |
-| API có cache từ trước | Tiếp nhận khóa mới theo mục tiêu thời gian |
-| API chưa có cache | Nạp đúng trust và xác minh được token mới |
-| Token không hợp lệ | Vẫn bị từ chối |
-| Bỏ khóa cũ | Không có tác động ngoài phạm vi đã đánh giá |
+| New token post-rotation | Uses exact new key and accepted by valid recipients |
+| Old token during transition window | Behaves per published policy |
+| API with pre-warmed cache | Picks up new key within target timeframe |
+| API with cold cache | Loads trust properly and verifies new token |
+| Invalid token | Remains rejected |
+| Retiring old key | No impacts outside assessed scope |
 
-Rotation định kỳ và xử lý khóa bị lộ là hai kịch bản khác nhau. Với khóa nghi bị lộ, giữ khoảng chuyển tiếp dài có thể không phù hợp; cần thử quy trình thay khóa khẩn cấp cùng biện pháp kết thúc tin cậy và xử lý token ở các bên nhận. Không dùng kết quả bài thử rotation êm thuận làm bằng chứng đã xử lý được khóa bị xâm phạm.
+Routine rotation and compromised-key response are different scenarios. For a suspected compromised key, long transition windows may be unacceptable; test emergency key replacement alongside trust termination and recipient token handling. Never treat a smooth rotation test as proof of compromised-key readiness.
 
-## 6. Kiểm thử mất một instance
+## 6. Testing single-instance loss
 
-### 6.1. Mất instance khác mất toàn bộ dịch vụ
+### 6.1. Instance loss differs from full service outage
 
-Hai instance cùng phụ thuộc một database chưa chứng minh chịu được lỗi database. Hai pod cùng nằm trên một máy chưa chứng minh chịu được mất máy. Hãy ghi đúng phạm vi lỗi đang mô phỏng.
+Two instances sharing one database do not prove database fault tolerance. Two pods on one host do not prove host-loss tolerance. Document the exact fault boundary being simulated.
 
-Với bài thử một instance, giữ các thành phần khác khỏe để quan sát riêng ảnh hưởng của việc node đó biến mất. Sau khi hiểu được kết quả đơn lẻ, mới thiết kế tổ hợp lỗi phù hợp với kiến trúc.
+For single-instance tests, keep other components healthy to isolate the impact of that node vanishing. Only after understanding isolated effects should you design combined fault scenarios fitting the architecture.
 
-### 6.2. Tách dừng có kế hoạch và dừng đột ngột
+### 6.2. Separating planned stop from abrupt termination
 
-| Kiểu dừng | Điều đang được kiểm chứng |
+| Stop type | What is being verified |
 | --- | --- |
-| Graceful shutdown | Readiness, draining kết nối, hoàn tất request đang chạy và điều phối dừng |
-| Dừng đột ngột | Phát hiện node chết, chuyển routing và xử lý trạng thái chưa hoàn tất |
-| Mất máy/zone | Phạm vi failure domain, vị trí bản sao và khả năng của các phần còn lại |
+| Graceful shutdown | Readiness, connection draining, finishing in-flight requests, and coordinated stop |
+| Abrupt termination | Dead-node detection, traffic rerouting, and handling incomplete state |
+| Host/zone loss | Failure domain scope, replica placement, and remaining capacity |
 
-Một bài thử graceful shutdown tốt không thay thế được bài thử mất tiến trình đột ngột. Ngược lại, một lỗi ngắn ở request đang xử lý khi node bị mất có thể nằm trong ngân sách đã thống nhất; điều cần đo là độ dài ảnh hưởng và khả năng trở lại ổn định.
+A clean graceful-shutdown test does not replace an abrupt process-kill test. Conversely, brief errors on in-flight requests during abrupt node loss may fall within agreed error budgets; measure impact duration and return to steady state.
 
-Tài liệu reverse proxy của Keycloak mô tả thời gian chuẩn bị dừng và thời gian chờ request/cache hoàn tất. Cần đặt các khoảng này phù hợp với tốc độ load balancer phát hiện thay đổi, không sao chép một giá trị mặc định cho mọi topology. Xem [graceful HTTP shutdown](https://www.keycloak.org/server/reverseproxy#_graceful_shutdown).
+Keycloak's reverse proxy docs describe shutdown delay and wait intervals for draining requests/caches. Tune these intervals to match load balancer health-check detection speed rather than copying defaults across topologies. See [graceful HTTP shutdown](https://www.keycloak.org/server/reverseproxy#_graceful_shutdown).
 
-### 6.3. Quy trình thử
+### 6.3. Test procedure
 
-1. Tạo tải đại diện và ghi baseline đăng nhập, refresh, lỗi và độ trễ.
-2. Chuẩn bị phiên đã có, request đang dở và token dùng gọi API.
-3. Chọn đúng một instance thử và thực hiện kiểu dừng đã định trong môi trường kiểm soát.
-4. Đo thời điểm load balancer ngừng gửi request mới vào instance đó.
-5. Kiểm tra đăng nhập mới, dùng lại SSO, refresh và các hành trình đang dở.
-6. Theo dõi tải lên các node còn lại và database trong trạng thái suy giảm.
-7. Đưa instance trở lại, xác minh readiness và việc gia nhập cluster trước khi nhận tải.
-8. Đối chiếu dữ liệu và kiểm tra không có thay đổi quyền hoặc user trùng ngoài ý muốn.
+1. Generate representative load and record baseline logins, refreshes, errors, and latency.
+2. Prepare active sessions, an in-flight login, and tokens calling APIs.
+3. Target one test instance and execute the planned stop mode in a controlled environment.
+4. Measure when the load balancer stops routing new requests to that instance.
+5. Test fresh logins, SSO reuse, refreshes, and in-flight journeys.
+6. Monitor load on surviving nodes and the database under degraded state.
+7. Restore the instance, verifying readiness and cluster re-join before taking traffic.
+8. Reconcile data and ensure no unintended permission changes or duplicate users occurred.
 
-Không cần gắn lệnh dừng tổng quát vào runbook cho mọi môi trường. Cách gây lỗi phải nhắm đúng workload đã chọn và có đường khôi phục rõ ràng; một thao tác xóa tài nguyên rộng có thể làm sai cả phạm vi thử nghiệm.
+Do not put broad kill commands into generic runbooks for every environment. Fault injection must target the chosen workload with clear recovery; broad resource deletion can corrupt the test scope itself.
 
-## 7. Kiểm chứng phiên và trạng thái trong lúc mất node
+## 7. Verifying sessions and state during node loss
 
-Tách ít nhất ba loại trạng thái:
+Separate at least three state categories:
 
-- **Phiên người dùng đã hoàn tất:** liên quan đến SSO và refresh.
-- **Authentication session đang dở:** liên quan những bước trong quá trình đăng nhập hoặc hành động xác thực.
-- **Request và tác vụ đang thực hiện:** có thể mới hoàn tất một phần trước khi node mất.
+- **Completed user sessions:** relevant to SSO and refresh.
+- **In-flight authentication sessions:** relevant to steps mid-login or auth actions.
+- **In-flight requests and tasks:** may be partially completed when the node drops.
 
-Lưu phiên bền vững không tự chứng minh mọi authentication session đang dở cũng được lưu theo cùng cơ chế. Hành vi phụ thuộc phiên bản, feature và cấu hình cache/lưu trữ; xem [các khái niệm HA của single cluster](https://www.keycloak.org/high-availability/single-cluster/concepts).
+Durable session storage does not automatically mean in-flight authentication sessions persist under the same mechanism. Behavior depends on version, features, and cache/storage configs; see [single-cluster HA concepts](https://www.keycloak.org/high-availability/single-cluster/concepts).
 
-Trong kết quả, phân loại rõ:
+In results, classify clearly:
 
-| Quan sát | Ý nghĩa cần đánh giá |
+| Observation | Meaning to assess |
 | --- | --- |
-| API dùng access token cũ vẫn chạy | Có thể API xác minh cục bộ; chưa chứng minh Keycloak còn cấp token |
-| Refresh qua node khác thành công | Có bằng chứng cho đường cấp token và trạng thái phiên đó |
-| Flow đang dở phải bắt đầu lại | Cần đối chiếu mục tiêu và mô hình lưu authentication session |
-| Chỉ session bám node cũ bị lỗi kéo dài | Kiểm tra routing, affinity, discovery và trạng thái cluster |
-| Node còn lại quá tải | Năng lực dự phòng chưa đủ cho trạng thái suy giảm |
+| API calls using old access tokens still work | API may verify locally; does not prove Keycloak still issues tokens |
+| Refresh succeeds via another node | Evidence of token issuance path and session state survival |
+| In-flight flow must restart | Compare against target SLA and authentication-session storage model |
+| Only sessions pinned to old node suffer prolonged errors | Inspect routing, affinity, discovery, and cluster state |
+| Surviving nodes overload | Insufficient spare capacity for degraded operation |
 
-Sticky session có thể giúp hiệu năng hoặc giảm truy cập trạng thái từ xa, nhưng không phải phương án thay thế việc chịu lỗi. Thử cả việc người dùng chuyển sang node còn lại sau khi node đang phục vụ biến mất.
+Sticky sessions can help performance or reduce remote state lookups, yet do not replace fault tolerance. Test users failing over to surviving nodes after the serving node disappears.
 
-Health checks có vai trò riêng cho startup, liveness và readiness. Chỉ đưa instance mới vào nhận tải khi đáp ứng điều kiện thích hợp; readiness đạt chưa thay cho kiểm thử hành trình người dùng. Xem [health checks](https://www.keycloak.org/observability/health).
+Health checks play distinct roles for startup, liveness, and readiness. Route traffic to new instances only after appropriate checks pass; green readiness does not replace user-journey testing. See [health checks](https://www.keycloak.org/observability/health).
 
-## 8. Thiết kế backup và tiêu chí phục hồi
+## 8. Designing backups and recovery criteria
 
-### 8.1. Kiểm kê dữ liệu cần phục hồi
+### 8.1. Inventorying data needed for recovery
 
-Một nền tảng IAM có thể cần nhiều hơn bản dump realm:
+An IAM platform needs more than a realm dump:
 
-| Thành phần | Điều cần xác nhận |
+| Component | What to confirm |
 | --- | --- |
-| Database | User, credential, realm/client, role/group, liên kết và trạng thái được lưu trong kiến trúc |
-| Khóa ký và nguồn khóa | Khóa hoặc tham chiếu tới nguồn khóa ngoài còn dùng được không? |
-| Secret và credential tích hợp | Kết nối database, IdP, email, client và các dịch vụ liên quan |
-| Cấu hình triển khai | Image, feature, hostname, proxy, cache và schema tương thích |
-| Theme/provider nếu có | Có đúng bản và đủ tài nguyên cho hành vi đã triển khai |
-| Nguồn danh tính bên ngoài | Dữ liệu nào thuộc LDAP/IdP và không nằm trong backup Keycloak |
-| Bằng chứng kiểm toán | Lịch sử cần đối soát được lưu ở đâu và có độc lập với bản phục hồi không? |
+| Database | Users, credentials, realms/clients, roles/groups, links, and persisted state per architecture |
+| Signing keys and key sources | Are keys or external key-store references still usable? |
+| Integration secrets and credentials | Connections to database, IdPs, email, clients, and related services |
+| Deployment configuration | Compatible image, features, hostname, proxy, cache, and schema |
+| Themes/providers if any | Exact versions and assets matching deployed behavior |
+| External identity sources | Which data lives in LDAP/IdP and sits outside Keycloak backups |
+| Audit evidence | Where reconciliation history lives and whether it is independent of restore state |
 
-Nếu dùng nguồn khóa ngoài, backup database chứa tham chiếu chưa chắc đủ để ký token sau restore. Cần kiểm chứng quyền truy cập và sự tồn tại của đúng phiên bản khóa trong hệ thống đó.
+If using external key stores, a database backup holding references may be insufficient to sign tokens post-restore. Verify permissions and presence of exact key versions in that system.
 
-Tài liệu Keycloak lưu ý import/export realm có giới hạn về tính nhất quán và không bao gồm đầy đủ phiên, workflow state, dữ liệu thu hồi token hay sự kiện. Không dùng một realm export làm bằng chứng đã có backup toàn bộ hệ thống. Xem [Importing and exporting realms](https://www.keycloak.org/server/importExport).
+Keycloak documentation warns realm import/export has consistency limits and omits complete sessions, workflow state, token revocations, or events. Never use a realm export as proof of full system backups. See [Importing and exporting realms](https://www.keycloak.org/server/importExport).
 
-### 8.2. RPO và RTO phải có mốc đo
+### 8.2. RPO and RTO need measurable milestones
 
-**RPO** mô tả mức mất dữ liệu tối đa chấp nhận được. **RTO** mô tả thời gian tối đa chấp nhận để phục hồi dịch vụ theo tiêu chí đã xác định.
+**RPO** defines maximum acceptable data loss. **RTO** defines maximum acceptable time to restore service per defined criteria.
 
-Ví dụ, với mục tiêu RPO 5 phút và RTO 30 phút, cần chỉ rõ:
+For example, with a 5-minute RPO and 30-minute RTO target, specify:
 
-- Mốc sự cố dùng làm điểm bắt đầu đo.
-- Bản backup và chuỗi log/phương tiện phục hồi thực sự dùng được.
-- Thay đổi mới nhất đã xác nhận tồn tại trong bản phục hồi.
-- Điều kiện kết thúc RTO: đăng nhập, cấp token và kiểm tra quyền đã đạt, không chỉ process đã chạy.
+- Incident timestamp marking the measurement start.
+- Usable backup archive and WAL/recovery log chain.
+- Latest verified mutation present in the restored copy.
+- RTO completion condition: login, token issuance, and authorization checks pass—not just process startup.
 
-Các số trên là ví dụ thiết kế, không phải cam kết của Keycloak. Backup định kỳ mỗi 5 phút cũng chưa tự chứng minh RPO 5 phút nếu backup bị lỗi, chưa chuyển xong hoặc không phục hồi được.
+These numbers are design examples, not Keycloak guarantees. Scheduled backups every 5 minutes do not prove a 5-minute RPO if backups fail, haven't shipped off-site, or fail to restore.
 
-## 9. Kịch bản khôi phục dữ liệu trong môi trường cô lập
+## 9. Data recovery scenario in an isolated environment
 
-### Giai đoạn A: Tạo mốc dữ liệu
+### Phase A: Establish data markers
 
-1. Tạo user/role/client giả có định danh để đối soát.
-2. Thực hiện backup theo cơ chế của database và các thành phần liên quan.
-3. Sau backup, tạo thêm user, thu hồi một role, vô hiệu hóa một tài khoản và ghi những marker này vào bằng chứng thử nghiệm độc lập.
-4. Nếu thử tương tác với rotation, tạo khóa mới sau mốc backup và ghi `kid` của token tương ứng.
+1. Create synthetic users/roles/clients with identifiable markers for reconciliation.
+2. Execute backup via database and related component procedures.
+3. Post-backup, create an extra user, revoke a role, disable an account, and log these markers in independent test evidence.
+4. If testing rotation interactions, create a new key post-backup and record its token `kid`.
 
-### Giai đoạn B: Dựng bản phục hồi
+### Phase B: Stand up the restored copy
 
-Phục hồi vào môi trường riêng với database và kết nối riêng. Chặn các tác động ngoài ý muốn như gửi email thật, gọi hệ thống provisioning thật hoặc ghi vào nguồn danh tính production.
+Restore into an isolated environment with separate database and networking. Block unintended side effects like sending real emails, calling live provisioning systems, or writing to production directories.
 
-Giữ phiên bản/schema và cấu hình tương thích với backup. Nếu issuer test phải giữ nguyên để kiểm chứng token trước/sau, dùng DNS và mạng cô lập phù hợp cho client thử. Nếu đổi issuer, ghi rõ rằng token cũ bị từ chối vì khác issuer có thể là hành vi đúng, không phải dữ liệu bị hỏng.
+Keep version/schema and config compatible with the backup. If test issuer must match to test pre/post tokens, use isolated DNS and networking for test clients. If issuer changes, note explicitly that old tokens failing due to issuer mismatch may be proper behavior rather than corrupted data.
 
-Không đưa một bản restore chứa khóa và danh tính production ra endpoint mà ứng dụng thật có thể tin cậy trước khi hoàn tất quy trình phục hồi. Môi trường thử ở đây cần kiểm soát cả kết nối ra ngoài lẫn bên được phép nhận token.
+Never expose a restored copy holding production keys and identities on endpoints trusted by live applications before completing recovery procedures. The test environment must restrict both outbound traffic and token recipients.
 
-### Giai đoạn C: Kiểm tra chức năng và tính toàn vẹn
+### Phase C: Functional and integrity verification
 
-- Đăng nhập bằng các phương thức nằm trong phạm vi: mật khẩu, MFA, broker, SAML/OIDC.
-- Cấp token, kiểm tra issuer/audience/role và gọi API thử.
-- Kiểm tra client credential, nguồn khóa, LDAP/IdP và email thử.
-- Đối chiếu user, group, role, liên kết broker và membership đại diện.
-- Kiểm tra marker trước/sau backup để xác định mốc dữ liệu thực sự.
-- Đo thời gian đến khi hoàn tất toàn bộ điều kiện chấp nhận.
+- Sign in using all in-scope methods: password, MFA, broker, SAML/OIDC.
+- Issue tokens, check issuer/audience/roles, and call test APIs.
+- Test client credentials, key sources, test LDAP/IdPs, and test email.
+- Reconcile representative users, groups, roles, broker links, and memberships.
+- Check pre/post-backup markers to verify the true restored point-in-time.
+- Measure total elapsed time until every acceptance condition passes.
 
-Một database restore không báo lỗi chỉ là kết quả ở tầng dữ liệu. Nó chưa chứng minh Keycloak có thể ký token, ứng dụng tin đúng khóa hay tài khoản có quyền chính xác.
+An error-free database restore is only a data-layer result. It does not prove Keycloak can sign tokens, apps trust the right keys, or accounts hold exact permissions.
 
-## 10. Đối soát bảo mật sau restore
+## 10. Post-restore security reconciliation
 
-Phục hồi về thời điểm cũ có thể đưa hệ thống về trạng thái từng hợp lệ nhưng hiện không còn được phép. Đây là phần dễ bị bỏ qua khi bài thử chỉ đếm số user.
+Rolling back to an earlier point in time can reintroduce states that were once valid but are no longer permitted. This is easily missed when tests merely count user rows.
 
-| Thay đổi sau backup | Vấn đề có thể xuất hiện sau restore |
+| Post-backup change | Issue that can appear post-restore |
 | --- | --- |
-| Đã vô hiệu hóa tài khoản | Tài khoản có thể trở về trạng thái enabled trong dữ liệu phục hồi |
-| Đã thu hồi role hoặc membership | Quyền cũ có thể quay lại |
-| Đã đổi password hoặc credential client | Bản phục hồi có thể chứa credential trước đó |
-| Đã xử lý phiên/token | Trạng thái liên quan có thể quay ngược hoặc không khớp với client hiện tại |
-| Đã thay/gỡ khóa ký | Khóa cũ có thể xuất hiện lại, khóa mới có thể không còn trong backup |
-| Workflow đã tác động hệ thống ngoài | Dữ liệu phục hồi và tác động thực tế có thể không cùng một mốc |
+| Account was disabled | Account may return to enabled state in restored data |
+| Role or membership was revoked | Old privileges may reappear |
+| Password or client secret rotated | Restored copy may hold earlier credentials |
+| Sessions/tokens were revoked | Related state may revert or mismatch current clients |
+| Signing keys rotated/removed | Old key may reappear; new key may be absent from backup |
+| Workflows mutated external systems | Restored state and external reality may sit at different timestamps |
 
-Không phải mọi kiến trúc có cùng hành vi token sau restore. API xác minh JWT cục bộ và API kiểm tra trạng thái qua backend có thể đưa ra kết quả khác nhau. Cần thử bằng các token/phiên được chuẩn bị có chủ đích và ghi kết quả tại bên ra quyết định.
+Not all architectures handle tokens identically post-restore. APIs doing local JWT verification and APIs checking backend state can return different outcomes. Test using deliberately prepared tokens/sessions and record results at the deciding component.
 
-Trước mở lại dịch vụ, đối soát những thay đổi bảo mật sau mốc phục hồi từ nguồn tin cậy, rồi áp dụng lại theo quy trình đã thiết kế: khóa tài khoản, thu hồi quyền, đổi credential hoặc kết thúc phiên khi cần. Nếu khóa từng bị nghi lộ, không đưa khóa đó trở lại sử dụng chỉ vì nó nằm trong backup.
+Before reopening service, reconcile security changes occurring after the restore point from trusted sources, then reapply per designed procedures: disable accounts, revoke rights, rotate credentials, or terminate sessions as needed. If a key was ever suspected compromised, never return it to service simply because it existed in a backup.
 
-Với credential khôi phục cũ, phải kiểm tra cả phía đối tác đang dùng credential mới. Một kết nối bị hỏng sau restore có thể là sai lệch giữa hai hệ thống, không phải một lý do để cho phép lại mọi secret đã từng tồn tại.
+For restored old credentials, also check partner systems already holding newer credentials. A broken integration post-restore may reflect drift between two systems rather than a reason to allow every historical secret back.
 
-## 11. Thử tổ hợp sau khi từng phần đã được hiểu
+## 11. Combined testing after individual pieces are understood
 
-Một kịch bản tích hợp hữu ích trong lab:
+A useful lab integration scenario:
 
 ```text
-T0: Backup realm thử đang dùng khóa K1.
-T1: Chuyển ký mới sang K2, giữ K1 cho chuyển tiếp.
-T2: Nhận token T2 ký bằng K2 và xác nhận API dùng được.
-T3: Mất một instance; kiểm tra các hành trình qua instance còn lại.
-T4: Phục hồi riêng dữ liệu tại T0.
-T5: Đối chiếu khóa, phiên và những thay đổi quyền sau T0.
+T0: Backup test realm using key K1.
+T1: Switch new signing to K2, retaining K1 for transition.
+T2: Obtain token T2 signed with K2 and verify API accepts it.
+T3: Lose one instance; verify journeys via surviving instance.
+T4: Restore data in isolation to T0.
+T5: Reconcile keys, sessions, and permission changes after T0.
 ```
 
-Kịch bản này đặt ra các câu hỏi mà từng bài thử đơn lẻ có thể chưa trả lời:
+This scenario surfaces questions isolated tests miss:
 
-- Bản phục hồi biết khóa K2 không, và client đang cache K2 phản ứng thế nào?
-- Token cấp sau T0 có còn phù hợp với issuer, khóa và dữ liệu phiên của hệ thống phục hồi không?
-- Khóa K1 đã bị gỡ vì lý do bảo mật sau T0 có bị backup đưa trở lại không?
-- Quyền đã thu hồi sau T0 được nhận diện và áp dụng lại bằng nguồn nào?
-- Có tác vụ nào bên ngoài đã thực hiện nhưng trạng thái phục hồi khiến hệ thống định chạy lại không?
+- Does the restored copy know key K2, and how do clients caching K2 behave?
+- Are tokens issued after T0 still aligned with the restored system's issuer, keys, and session state?
+- Was key K1—removed for security reasons after T0—reintroduced by the backup?
+- From which authoritative source are post-T0 permission revocations identified and reapplied?
+- Did external tasks already execute that restored state might attempt re-running?
 
-Không đòi hỏi mọi token cũ và mới đều phải hoạt động sau restore. Yêu cầu đúng là hành vi có chính sách rõ ràng, không mở lại quyền trái phép và có đường phục hồi hợp lệ cho người dùng.
+Not all old and new tokens must keep working post-restore. The true requirement is policy-defined behavior, no reopened unauthorized permissions, and a valid recovery path for users.
 
-## 12. Dấu hiệu lỗi và hướng điều tra
+## 12. Failure symptoms and investigation directions
 
-| Dấu hiệu | Hướng điều tra ưu tiên |
+| Symptom | Priority investigation direction |
 | --- | --- |
-| Token mới lỗi nhưng token cũ vẫn chạy | Cache/trust khóa mới, `kid`, thuật toán và JWKS |
-| Chỉ một API/SP lỗi sau rotation | Cách ứng dụng đó cập nhật khóa/certificate |
-| Mất node làm lỗi kéo dài ở một nhóm phiên | Routing, affinity, cluster và trạng thái phiên |
-| Readiness xanh nhưng login/refresh lỗi | Hành trình IAM và phụ thuộc cần cho bước đó |
-| Restore xong nhưng không ký token được | Nguồn khóa, secret, quyền truy cập và cấu hình provider |
-| User/role có đủ nhưng quyền sai | Mốc backup và thay đổi bảo mật chưa được đối soát |
-| Chỉ token sau mốc backup gặp lỗi | Khóa/phiên/cấu hình mới không có trong bản phục hồi |
-| Tác động bên ngoài bị lặp | Trạng thái workflow và cơ chế chống lặp giữa các hệ thống |
+| New tokens fail while old tokens still work | New key cache/trust, `kid`, algorithm, and JWKS |
+| Only one API/SP fails post-rotation | How that specific app refreshes keys/certificates |
+| Node loss causes prolonged errors for one session group | Routing, affinity, clustering, and session state |
+| Readiness green, yet login/refresh fails | IAM journeys and dependencies required for that step |
+| Restore finishes, unable to sign tokens | Key sources, secrets, access rights, and provider config |
+| Users/roles look intact, permissions wrong | Backup timestamp and unreconciled security mutations |
+| Only post-backup tokens fail | New keys/sessions/config absent from restored snapshot |
+| External side effects duplicate | Workflow state and cross-system idempotency controls |
 
-Chỉ thay một biến khi đang chẩn đoán một lỗi chưa hiểu rõ. Restart toàn bộ cluster, xóa cache và thay khóa cùng lúc có thể làm triệu chứng biến mất nhưng không tạo bằng chứng về nguyên nhân hoặc khả năng tái diễn.
+Change only one variable when diagnosing an unclear failure. Restarting the entire cluster, clearing caches, and rotating keys simultaneously can make symptoms disappear without yielding evidence of root cause or recurrence risk.
 
-## 13. Hồ sơ kết quả và điều kiện chấp nhận
+## 13. Result record and acceptance criteria
 
-Mỗi bài thử nên có cùng dạng hồ sơ:
+Every test should share a consistent record template:
 
 ```text
-Mục tiêu và phạm vi lỗi:
-Phiên bản/topology/cấu hình:
-Dữ liệu và token đối chứng:
-Mốc bắt đầu sự kiện:
-Quan sát trên Keycloak, proxy, ứng dụng/API/SP:
-Số liệu ảnh hưởng và thời gian khôi phục:
-Sai lệch dữ liệu hoặc quyền:
-Các bước đối soát và khôi phục đã hoàn tất:
-Kết quả: đạt / không đạt / chưa đủ bằng chứng
+Objective and fault scope:
+Version/topology/configuration:
+Reference data and tokens:
+Event start timestamp:
+Observations across Keycloak, proxy, app/API/SP:
+Impact metrics and recovery time:
+Data or permission discrepancies:
+Completed reconciliation and recovery steps:
+Outcome: pass / fail / insufficient evidence
 ```
 
-Không lưu private key, credential hoặc bearer token còn hiệu lực trong hồ sơ. Dùng `kid`, mốc thời gian, request ID và định danh tài khoản thử để đối chiếu khi đủ cho mục tiêu.
+Never store private keys, credentials, or active bearer tokens inside records. Use `kid`, timestamps, request IDs, and test account identifiers for correlation where sufficient.
 
-Một kết luận đạt cần nêu giới hạn: thử mất một instance chưa chứng minh chịu được mất zone; thử restore lab chưa chứng minh mọi nguồn ngoài đã được phục hồi; thử API có cache ấm chưa chứng minh API mới khởi động lấy được khóa.
+A passing conclusion must state its limits: testing single-instance loss does not prove zone-loss tolerance; a lab restore does not prove all external dependencies recovered; a warm-cache API test does not prove cold-start APIs fetch keys.
 
-Kết quả cuối cùng cần chứng minh cả tính liên tục của dịch vụ và tính đúng đắn của kiểm soát truy cập. Hệ thống chỉ được coi là phục hồi tốt khi người hợp lệ có đường sử dụng trở lại, trạng thái danh tính được đối soát và những quyền đã bị cấm không xuất hiện lại ngoài chính sách.
+Final outcomes must prove both service continuity and access-control integrity. A system is well-recovered only when legitimate users have a working path back in, identity state is reconciled, and prohibited permissions do not reappear outside policy.

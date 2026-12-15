@@ -1,44 +1,44 @@
-# Self-contained token
+# Self-Contained Token
 
-## 1. Token tự chứa là gì?
+## 1. What Is a Self-Contained Token?
 
-Self-contained token, hay token tự chứa, mang trực tiếp những thông tin mà bên nhận cần để diễn giải và kiểm tra token. Những thông tin này thường gồm bên phát hành, chủ thể, bên nhận dự kiến, thời hạn và phạm vi truy cập.
+A self-contained token directly carries the information that the recipient needs to interpret and verify the token. This information typically includes the issuer, subject, intended recipient, expiration, and access scope.
 
-Trong IAM, một API có thể tiếp nhận token tự chứa, xác thực bằng khóa đã tin cậy và đọc các claim mà không phải tra cứu một bản ghi token tại máy chủ phát hành cho mỗi request. JWT có chữ ký là một cách triển khai phổ biến.
+In IAM, an API can receive a self-contained token, validate it using trusted keys, and read its claims without looking up a token record at the issuing server on every request. A signed JWT is a common implementation.
 
-“Tự chứa” mô tả cách đóng gói thông tin. Nó không có nghĩa API tự động tin bất kỳ dữ liệu nào client gửi, cũng không có nghĩa toàn bộ hệ thống không cần trạng thái. Khóa tin cậy, cấu hình issuer, chính sách phân quyền và dữ liệu nghiệp vụ vẫn tồn tại bên ngoài token.
+"Self-contained" describes how information is packaged. It does not mean the API automatically trusts any data sent by the client, nor does it mean the entire system requires no state. Trusted keys, issuer configuration, authorization policies, and business data still exist outside the token.
 
-Ví dụ, dịch vụ đơn hàng nhận một token ghi rằng người dùng `user-204` được gọi chức năng `orders.read` tại `orders-api`. Dịch vụ có thể xác thực token tại chỗ, nhưng vẫn phải kiểm tra người dùng có được đọc đơn hàng cụ thể đang yêu cầu hay không.
+For example, an orders service receives a token stating that user `user-204` is allowed to invoke `orders.read` at `orders-api`. The service can validate the token locally, but must still check whether the user is allowed to read the specific order being requested.
 
-## 2. Phân biệt token tự chứa với token tham chiếu
+## 2. Distinguishing Self-Contained Tokens from Reference Tokens
 
-Một token tham chiếu có thể chỉ là một chuỗi ngẫu nhiên. Thông tin về nó nằm trong kho phía server; bên sử dụng phải lấy ngữ cảnh qua cơ chế mà hệ thống cung cấp. Với token tự chứa, ngữ cảnh cần thiết cho việc kiểm tra token nằm ngay trong thông điệp đã được bảo vệ.
+A reference token may be just a random string. Information about it resides in a server-side store; the consumer must obtain context through a mechanism provided by the system. With a self-contained token, the context needed to verify the token lies right inside the protected message.
 
-| Khía cạnh | Token tự chứa | Token tham chiếu |
+| Aspect | Self-contained token | Reference token |
 | --- | --- | --- |
-| Thông tin đi cùng token | Có các claim có thể diễn giải theo profile | Chủ yếu là định danh để tra cứu |
-| Kiểm tra tại API | Có thể thực hiện cục bộ với khóa và policy tin cậy | Cần cơ chế lấy trạng thái hoặc ngữ cảnh liên quan |
-| Cập nhật quyền sau khi cấp | Claim cũ vẫn nằm trong token đã cấp | Có thể phản ánh qua dữ liệu server khi tra cứu |
-| Dữ liệu trên đường truyền | Có thể lớn hơn do mang nhiều claim | Có thể gọn hơn |
-| Thành phần cần vận hành | Khóa, cấu hình xác thực, quản lý vòng đời | Kho trạng thái hoặc dịch vụ kiểm tra token |
+| Information accompanying token | Contains claims interpretable per profile | Primarily an identifier for lookup |
+| Verification at API | Can be performed locally with trusted keys and policy | Requires a mechanism to fetch associated state or context |
+| Permission updates after issuance | Old claims remain inside the issued token | Can be reflected via server data on lookup |
+| Data on the wire | May be larger due to carrying multiple claims | Can be more compact |
+| Components to operate | Keys, validation configuration, lifecycle management | State store or token verification service |
 
-Bảng này mô tả mô hình, không khẳng định một định dạng luôn nhanh hơn hoặc an toàn hơn. Cache, chữ ký, tải hệ thống và yêu cầu thu hồi ảnh hưởng đáng kể đến kết quả thực tế.
+This table describes the models, not a claim that one format is always faster or safer. Caching, signatures, system load, and revocation requirements significantly affect real-world results.
 
-“Opaque” còn phụ thuộc góc nhìn: client có thể được yêu cầu coi access token là một chuỗi không cần hiểu, dù resource server biết cách xác thực cấu trúc bên trong. Không thiết kế giao diện client dựa trên việc tự đọc một access token mà hợp đồng giao thức không dành cho client diễn giải.
+"Opaque" also depends on perspective: a client may be required to treat an access token as a string it does not need to understand, even if the resource server knows how to validate its internal structure. Do not design client interfaces based on parsing an access token that the protocol contract does not intend for the client to interpret.
 
-Introspection cũng không bị giới hạn ở token tham chiếu. [RFC 7662, mục 1](https://www.rfc-editor.org/rfc/rfc7662.html#section-1) cho phép truy vấn trạng thái và thông tin liên quan ngay cả khi token đã mang dữ liệu có cấu trúc. Vì vậy, token tự chứa vẫn có thể được triển khai cùng một lớp kiểm tra trạng thái online.
+Introspection is also not limited to reference tokens. [RFC 7662, Section 1](https://www.rfc-editor.org/rfc/rfc7662.html#section-1) allows querying status and related information even when a token already carries structured data. Thus, a self-contained token can still be deployed alongside an online status-check layer.
 
-## 3. JWT có chữ ký: một ví dụ về token tự chứa
+## 3. Signed JWT: An Example of a Self-Contained Token
 
-JWT biểu diễn một tập claim bằng JSON, với cơ chế bảo vệ dựa trên JWS hoặc JWE. JWT có chữ ký không mặc nhiên được mã hóa; Base64url chỉ là cách biểu diễn dữ liệu. Xem [RFC 7519, mục 3](https://www.rfc-editor.org/rfc/rfc7519.html#section-3).
+A JWT represents a set of claims in JSON, with protection based on JWS or JWE. A signed JWT is not implicitly encrypted; Base64url is only a data encoding format. See [RFC 7519, Section 3](https://www.rfc-editor.org/rfc/rfc7519.html#section-3).
 
-Một JWT dùng JWS Compact Serialization thường có ba phần:
+A JWT using JWS Compact Serialization typically has three parts:
 
 ```text
 base64url(protectedHeader).base64url(payload).base64url(signature)
 ```
 
-Ví dụ header:
+Example header:
 
 ```json
 {
@@ -48,7 +48,7 @@ Ví dụ header:
 }
 ```
 
-Ví dụ payload do bài học xây dựng:
+Example payload constructed for this lesson:
 
 ```json
 {
@@ -64,91 +64,91 @@ Ví dụ payload do bài học xây dựng:
 }
 ```
 
-Đây là dữ liệu minh họa, chưa có chữ ký thực và không phải token có thể dùng để đăng nhập. `jti` sản xuất cần được tạo theo cơ chế bảo đảm tính duy nhất phù hợp; giá trị dễ đọc phía trên chỉ phục vụ giải thích.
+This is illustrative data without a real signature and is not a token usable for sign-in. Production `jti` values must be generated by a mechanism ensuring appropriate uniqueness; the human-readable value above is only for explanation.
 
-| Thành phần trong ví dụ | Ý nghĩa |
+| Component in example | Meaning |
 | --- | --- |
-| `iss` | Bên phát hành |
-| `sub` | Chủ thể |
-| `aud` | API nhận token |
-| `client_id` | Client được cấp token |
-| `iat` | Thời điểm phát hành |
-| `exp` | Thời điểm hết hạn |
-| `jti` | Định danh token |
-| `scope` | Phạm vi truy cập |
-| `tenant_id` | Claim riêng của ứng dụng |
+| `iss` | Issuer |
+| `sub` | Subject |
+| `aud` | Receiving API |
+| `client_id` | Client issued the token |
+| `iat` | Issued-at timestamp |
+| `exp` | Expiration timestamp |
+| `jti` | Token identifier |
+| `scope` | Access scope |
+| `tenant_id` | Application-specific claim |
 
-JWT tổng quát không bắt buộc mọi claim đã đăng ký đều xuất hiện. Profile ứng dụng quyết định trường nào bắt buộc. Ví dụ dùng định hướng access token của [RFC 9068, mục 2](https://www.rfc-editor.org/rfc/rfc9068.html#section-2), với kiểu `at+jwt`, chữ ký và các claim bắt buộc theo profile. `tenant_id` là phần hợp đồng riêng, không phải field bắt buộc của profile này.
+General JWTs do not require every registered claim to appear. The application profile determines which fields are mandatory. This example follows the access token approach of [RFC 9068, Section 2](https://www.rfc-editor.org/rfc/rfc9068.html#section-2), with type `at+jwt`, a signature, and profile-required claims. `tenant_id` is part of a custom contract, not a mandatory field of this profile.
 
-### Đọc được payload không có nghĩa sửa được token
+### Reading the Payload Does Not Mean Modifying the Token
 
-Bất kỳ bên nào cầm JWT không mã hóa đều có thể đọc nội dung header và payload. Nếu client đổi `scope` thành `orders.admin`, dữ liệu đầu vào của chữ ký thay đổi. Token sửa như vậy phải bị từ chối khi xác thực đúng.
+Anyone holding an unencrypted JWT can read its header and payload contents. If a client changes `scope` to `orders.admin`, the input data for the signature changes. A modified token like that must be rejected when properly validated.
 
-Ngược lại, nếu ứng dụng chỉ giải mã Base64url rồi lấy quyền từ payload, kẻ gửi có thể tự viết JSON theo ý mình. Sai sót nằm ở việc dùng dữ liệu chưa được xác thực để quyết định quyền.
+Conversely, if an application merely Base64url-decodes the payload and extracts permissions from it, a sender can write whatever JSON they wish. The flaw lies in using unauthenticated data to make authorization decisions.
 
-Không đưa mật khẩu, private key hoặc bí mật hệ thống vào token. Mã hóa token có thể phục vụ yêu cầu bảo mật nội dung, nhưng vẫn cần xác định nguồn phát hành và quy tắc tiếp nhận theo profile tương ứng.
+Do not place passwords, private keys, or system secrets in tokens. Encrypting a token can serve content confidentiality requirements, yet it still requires determining the issuing source and acceptance rules according to the corresponding profile.
 
-## 4. Luồng phát hành và sử dụng
+## 4. Issuance and Usage Flow
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant AS as Authorization Server
     participant API as Orders API
-    C->>AS: Yêu cầu token theo luồng được hỗ trợ
-    AS->>AS: Xác thực và quyết định phạm vi được cấp
-    AS-->>C: Access token tự chứa có chữ ký
-    C->>API: Request kèm access token
-    API->>API: Xác thực token với cấu hình tin cậy
-    API->>API: Kiểm tra quyền trên tài nguyên
-    API-->>C: Kết quả hoặc từ chối
+    C->>AS: Request token via supported flow
+    AS->>AS: Authenticate and decide granted scopes
+    AS-->>C: Signed self-contained access token
+    C->>API: Request with access token
+    API->>API: Validate token against trusted config
+    API->>API: Check permissions on resource
+    API-->>C: Result or rejection
 ```
 
-Dịch vụ phát hành là nơi đưa claim vào token. Client không được tự chọn một claim đặc quyền rồi yêu cầu hệ thống ký mà không qua quyết định cấp quyền.
+The issuing service is responsible for placing claims into the token. A client must not pick a privileged claim itself and ask the system to sign it without going through an authorization decision.
 
-API sở hữu một hợp đồng tiếp nhận rõ ràng. Ví dụ trong bài học:
+The API owns an explicit acceptance contract. Example in this lesson:
 
 ```text
-Issuer được tin cậy:
+Trusted issuer:
   https://identity.example.test
 
-Audience của API:
+API audience:
   orders-api
 
-Loại token:
-  JWT access token theo profile đã thống nhất
+Token type:
+  JWT access token per agreed profile
 
-Thuật toán được cấu hình:
+Configured algorithm:
   RS256
 
-Nguồn khóa:
-  Bộ khóa gắn với issuer đã được quản trị
+Key source:
+  Key set bound to the managed issuer
 
-Chính sách thời gian:
-  exp bắt buộc; tuổi thọ tối đa do hệ thống quy định
+Time policy:
+  exp required; maximum lifetime defined by system
 ```
 
-Đây là cấu hình minh họa cho một deployment. Không suy ra rằng mọi hệ thống buộc phải dùng duy nhất thuật toán trong ví dụ.
+This is an illustrative configuration for a deployment. Do not infer that every system must use only the algorithm in the example.
 
-Khi dùng chữ ký bất đối xứng, máy chủ phát hành giữ private key; API kiểm tra bằng public key. Điều này giúp tách quyền phát hành token khỏi quyền xác thực token. Nếu dùng MAC với shared secret, bên giữ secret để kiểm tra cũng có khả năng tạo MAC; cần cân nhắc ranh giới tin cậy đó khi chia sẻ khóa cho nhiều dịch vụ.
+When using asymmetric signatures, the issuing server holds the private key; the API verifies using the public key. This separates token-issuing authority from token-verification authority. If MAC with a shared secret is used, parties holding the secret to verify can also create MACs; that trust boundary must be accounted for when sharing keys across multiple services.
 
-## 5. Xác thực token trước khi tin claim
+## 5. Validate the Token Before Trusting Claims
 
-Một policy tiếp nhận cần ràng buộc thuật toán được phép, khóa thuộc issuer tin cậy, kiểu token, audience và thời gian. Không cho header do người gửi cung cấp tự quyết định toàn bộ chính sách xác thực. Các nguyên tắc này được nêu trong [RFC 8725, mục 3](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
+An acceptance policy must constrain allowed algorithms, keys belonging to a trusted issuer, token type, audience, and time constraints. Do not let sender-supplied headers dictate the entire validation policy. These principles are stated in [RFC 8725, Section 3](https://www.rfc-editor.org/rfc/rfc8725.html#section-3).
 
-Với access token trong ví dụ, các câu hỏi cần trả lời là:
+For the access token in the example, the questions to answer are:
 
-1. Token có đúng định dạng và profile API chấp nhận không?
-2. Chữ ký có hợp lệ với khóa được tin cậy cho issuer đó không?
-3. Issuer có khớp cấu hình và audience có bao gồm `orders-api` không?
-4. Token còn nằm trong thời gian được phép sử dụng không?
-5. Các claim bắt buộc có kiểu dữ liệu và giá trị hợp lệ không?
+1. Does the token match the format and profile accepted by the API?
+2. Is the signature valid against a trusted key for that issuer?
+3. Does the issuer match configuration, and does the audience include `orders-api`?
+4. Is the token within its permitted validity time window?
+5. Do required claims have valid data types and values?
 
-`exp`, `nbf` và `iat` có vai trò khác nhau: hạn hết hiệu lực, mốc bắt đầu được chấp nhận và thời điểm phát hành. NumericDate dùng đơn vị giây, không phải mili giây. Xem [RFC 7519, mục 2 và 4.1](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1).
+`exp`, `nbf`, and `iat` have different roles: expiration deadline, not-before timestamp, and issuance timestamp. NumericDate uses seconds, not milliseconds. See [RFC 7519, Sections 2 and 4.1](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1).
 
-Trong policy của bài học, nếu xuất hiện `nbf` thì kiểm tra nó; nếu muốn giới hạn tuổi token dựa vào `iat` thì phải quy định thêm giới hạn đó. Không tự hiểu `iat` là một hạn sử dụng khác của `exp`.
+In this lesson's policy, if `nbf` appears, check it; if token age needs to be bounded based on `iat`, that limit must be specified separately. Do not treat `iat` as another expiration deadline like `exp`.
 
-Ví dụ mã giả:
+Pseudocode example:
 
 ```text
 function authenticateAccessToken(rawToken):
@@ -177,20 +177,20 @@ function authenticateAccessToken(rawToken):
     )
 ```
 
-Đây là hợp đồng xử lý minh họa, không phải API của một thư viện Java cụ thể. Hàm `verify` phải thật sự kiểm tra mật mã; việc đặt tên “verified” cho một đối tượng đã decode không làm nó đáng tin.
+This is an illustrative processing contract, not the API of a specific Java library. The `verify` function must actually perform cryptographic verification; naming a decoded object "verified" does not make it trustworthy.
 
-Không dùng ID token để thay access token chỉ vì cả hai đều có thể mang định dạng JWT. Kiểu token và audience phải phù hợp với vai trò của endpoint đang nhận; [RFC 9068, mục 4–5](https://www.rfc-editor.org/rfc/rfc9068.html#section-4) trình bày việc xác thực access token và ngăn nhầm lẫn giữa các loại token.
+Do not use an ID token in place of an access token just because both can be formatted as JWTs. Token type and audience must match the role of the receiving endpoint; [RFC 9068, Sections 4–5](https://www.rfc-editor.org/rfc/rfc9068.html#section-4) covers validating access tokens and preventing confusion across token types.
 
-## 6. Token hợp lệ và quyền trên tài nguyên là hai quyết định khác nhau
+## 6. Valid Token and Resource Permission Are Two Different Decisions
 
-Giả sử token của `user-204` vượt qua toàn bộ bước xác thực và có scope `orders.read`. Người dùng gọi:
+Suppose `user-204`'s token passes all validation steps and has scope `orders.read`. The user calls:
 
 ```http
 GET /orders/order-900
 Authorization: Bearer <access-token>
 ```
 
-Đơn hàng có dữ liệu phía server:
+The order has server-side data:
 
 ```json
 {
@@ -200,131 +200,131 @@ Authorization: Bearer <access-token>
 }
 ```
 
-Scope cho biết token có thể tham gia chức năng đọc đơn hàng theo policy. Nó không tự nói rằng `user-204` được đọc mọi đơn hàng.
+Scope indicates that the token may participate in reading orders under policy. It does not by itself state that `user-204` can read every order.
 
-Một policy minh họa có thể yêu cầu đồng thời:
+An illustrative policy might simultaneously require:
 
 ```text
-Token đã được xác thực
-AND scope chứa orders.read
-AND tenant của token khớp tenant tài nguyên
-AND subject là chủ đơn hàng hoặc có quyền nhân viên hỗ trợ hiện hành
+Token is authenticated
+AND scope contains orders.read
+AND token tenant matches resource tenant
+AND subject is the order owner or has active support-staff permission
 ```
 
-Nếu chỉ có scope mà không thỏa quan hệ sở hữu hoặc quyền hỗ trợ, API từ chối. Việc thêm một claim `tenant_id` cũng không thay thế kiểm tra tenant của tài nguyên thật.
+If scope is present but ownership or support permission is not satisfied, the API denies the request. Adding a `tenant_id` claim also does not replace checking the real resource's tenant.
 
-Trong hệ thống nhiều issuer, danh tính nên được xử lý trong phạm vi issuer phù hợp. Hai token cùng ghi `sub=user-204` nhưng do hai issuer độc lập phát hành không tự động chỉ cùng một người.
+In a multi-issuer system, identities should be handled within the appropriate issuer scope. Two tokens both containing `sub=user-204` issued by two independent issuers do not automatically refer to the same person.
 
-Tương tự, nếu đưa role vào token, cần thống nhất cách ánh xạ role sang quyền. Một tên như `admin` không có ý nghĩa toàn cục nếu các dịch vụ hiểu khác nhau hoặc bỏ qua ranh giới tenant.
+Similarly, if roles are placed in tokens, how roles map to permissions must be agreed upon. A name like `admin` has no global meaning if services interpret it differently or ignore tenant boundaries.
 
-## 7. Claim là ảnh chụp tại thời điểm phát hành
+## 7. Claims Are a Snapshot at Issuance Time
 
-Đặc tính quan trọng nhất khi vận hành token tự chứa là dữ liệu đã ký không tự cập nhật sau khi được cấp.
+The most important operational characteristic of self-contained tokens is that signed data does not update automatically after issuance.
 
-Xét ví dụ có token sống 5 phút:
+Consider an example with a 5-minute token lifetime:
 
-| Thời điểm | Sự kiện | Nội dung token đã cấp |
+| Time | Event | Issued token content |
 | --- | --- | --- |
-| 10:00 | Cấp token với `orders.approve` | Có quyền phê duyệt |
-| 10:01 | Quản trị viên thu hồi quyền | Token vẫn mang claim cũ |
-| 10:02 | Client gọi API bằng token đó | Chữ ký và thời gian có thể vẫn hợp lệ |
-| 10:05 | Token tới hạn hết hiệu lực | Bị từ chối theo kiểm tra thời gian |
+| 10:00 | Token issued with `orders.approve` | Has approval permission |
+| 10:01 | Administrator revokes permission | Token still carries old claims |
+| 10:02 | Client calls API with that token | Signature and time may still be valid |
+| 10:05 | Token reaches expiration deadline | Rejected by time check |
 
-Nếu API chỉ xác thực token cục bộ, nó không tự biết thay đổi lúc 10:01. Trong mô hình đơn giản này, độ trễ phản ánh việc thu hồi có thể gần bằng thời gian còn lại của token, cộng dung sai thời gian được cấu hình.
+If the API only validates tokens locally, it does not automatically know about the change at 10:01. In this simple model, the latency to reflect revocation can approach the token's remaining lifetime plus configured clock skew tolerance.
 
-Điều này tác động trực tiếp đến nghiệp vụ. Với chức năng xem thông tin ít nhạy cảm, một khoảng trễ đã được chấp thuận có thể phù hợp. Với thay đổi quyền quản trị hoặc giao dịch quan trọng, hệ thống có thể cần kiểm tra trạng thái hiện hành bổ sung.
+This directly impacts business operations. For low-sensitivity viewing features, an approved delay window may be acceptable. For administrative permission changes or critical transactions, the system may need additional current-state checks.
 
-Thời hạn ngắn thu hẹp cửa sổ này, nhưng làm tăng nhu cầu cấp token mới. Nó không biến thông tin quyền thành dữ liệu cập nhật tức thời.
+Short lifetimes narrow this window, but increase the need to obtain new tokens. They do not turn permission data into instantly updated state.
 
-## 8. Thu hồi và kiểm tra trạng thái bổ sung
+## 8. Revocation and Additional State Checks
 
-Cơ chế thu hồi cần truyền được thay đổi tới nơi ra quyết định truy cập. Gửi yêu cầu tới revocation endpoint không tự sửa payload của mọi JWT đã được phát hành. [RFC 7009, mục 3](https://www.rfc-editor.org/rfc/rfc7009.html#section-3) thảo luận sự khác biệt triển khai với token tự chứa và cơ chế để resource server biết trạng thái thu hồi.
+A revocation mechanism must propagate changes to where access decisions are made. Sending a request to a revocation endpoint does not automatically edit the payloads of already-issued JWTs. [RFC 7009, Section 3](https://www.rfc-editor.org/rfc/rfc7009.html#section-3) discusses implementation differences for self-contained tokens and mechanisms for resource servers to learn revocation status.
 
-Một số thiết kế có thể cân nhắc:
+Several designs can be considered:
 
-| Thiết kế | Cách giảm tác động của token cũ | Chi phí và giới hạn cần hiểu |
+| Design | How it reduces impact of old tokens | Costs and limitations to understand |
 | --- | --- | --- |
-| Access token ngắn hạn | Giảm thời gian chấp nhận thông tin cũ | Chưa thu hồi tức thời trước khi hết hạn |
-| Denylist theo token ID | API từ chối token có tên trong danh sách | Cần lưu trữ, phân phối và kiểm tra trạng thái |
-| Phiên bản quyền hoặc phiên | So sánh version trong token với version hiện hành | Cần nguồn version đáng tin và chính sách cache |
-| Introspection | Hỏi dịch vụ có thẩm quyền về trạng thái token | Có độ trễ, phụ thuộc dịch vụ và bài toán cache |
-| Kiểm tra quyền nghiệp vụ hiện hành | Áp dụng policy mới ngay trên tài nguyên | Bổ sung truy vấn hoặc đánh giá policy |
+| Short-lived access tokens | Reduces window of accepting stale data | Does not revoke immediately before expiration |
+| Denylist by token ID | API rejects tokens listed in the denylist | Requires storage, distribution, and state lookup |
+| Permission or session version | Compares version in token against current version | Requires reliable version source and cache policy |
+| Introspection | Asks an authoritative service about token state | Introduces latency, service dependency, and caching trade-offs |
+| Current business permission check | Applies new policy directly on the resource | Adds queries or policy evaluations |
 
-Đây là các lựa chọn thiết kế, có thể kết hợp. Không xem chúng là các claim chuẩn bắt buộc của JWT.
+These are design options that can be combined. Do not treat them as mandatory standard JWT claims.
 
-Ví dụ, claim riêng `authz_version=12` chỉ hữu ích nếu API đối chiếu với phiên bản hiện hành. Nếu API chỉ đọc số 12 trong token rồi không so sánh, nó vẫn không biết quyền đã đổi.
+For example, a custom `authz_version=12` claim is only useful if the API compares it with the current version. If the API merely reads `12` from the token without comparing, it still does not know permissions changed.
 
-Với denylist, cần định danh token đủ rõ trong miền issuer và lưu mục từ chối ít nhất tới khi token không còn có thể được chấp nhận. Nếu cache bỏ qua một sự kiện thu hồi, cam kết thu hồi nhanh không còn đúng.
+With a denylist, the token identifier must be sufficiently unambiguous within the issuer domain, and revocation entries must be retained at least until the token can no longer be accepted. If a cache misses a revocation event, fast-revocation guarantees no longer hold.
 
-Với introspection, kết quả `active` và metadata đến từ endpoint được bảo vệ. Cache kết quả giúp giảm tải nhưng tạo khoảng trễ nhận biết thay đổi; thời gian cache phải phù hợp với cam kết thu hồi và hạn token. Cơ chế được định nghĩa trong [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662.html).
+With introspection, the `active` result and metadata come from a protected endpoint. Caching results reduces load but introduces delay in noticing changes; cache duration must align with revocation commitments and token expiration. The mechanism is defined in [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662.html).
 
-Xóa token ở client hoặc đăng xuất giao diện không làm bản sao bị đánh cắp biến mất. Vòng đời access token, refresh token và phiên đăng nhập cần được thiết kế cùng nhau. Chặn cấp token mới cũng không mặc nhiên chặn token cũ đang còn được API chấp nhận.
+Deleting a token on the client or signing out in the UI does not make stolen copies disappear. Access token, refresh token, and login session lifecycles must be designed together. Blocking new token issuance also does not implicitly block old tokens still accepted by APIs.
 
-## 9. Quản lý khóa và dữ liệu trên token
+## 9. Key Management and Token Data
 
-### 9.1. Khóa kiểm tra phải được gắn với nguồn tin cậy
+### 9.1. Verification Keys Must Be Bound to a Trusted Source
 
-`kid` giúp chọn khóa; nó không chứng minh khóa đó đáng tin. API cần lấy khóa trong tập được cấu hình cho issuer đã quản trị. Không tải khóa từ một URL tùy ý xuất hiện trong token. [RFC 8725, mục 3.10](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.10) cảnh báo rủi ro khi dùng dữ liệu header không tin cậy để tra cứu hoặc tải khóa.
+`kid` helps select a key; it does not prove that the key is trustworthy. The API must obtain keys from a set configured for a managed issuer. Do not fetch keys from an arbitrary URL appearing inside the token. [RFC 8725, Section 3.10](https://www.rfc-editor.org/rfc/rfc8725.html#section-3.10) warns of risks when using untrusted header data to look up or fetch keys.
 
-Một kế hoạch rotation minh họa:
+An illustrative rotation plan:
 
-1. Công bố public key mới qua kênh đã tin cậy.
-2. Bắt đầu ký token mới bằng private key tương ứng.
-3. Giữ khả năng xác thực token cũ trong khoảng cần thiết nếu khóa cũ vẫn an toàn.
-4. Dọn khóa cũ sau khi token liên quan không còn được chấp nhận.
+1. Publish the new public key through a trusted channel.
+2. Begin signing new tokens with the corresponding private key.
+3. Retain ability to validate old tokens for the required overlap period if the old key remains safe.
+4. Remove the old key after associated tokens are no longer accepted.
 
-Trường hợp khóa bị lộ cần quy trình ứng phó khác. Loại bỏ khóa có thể ảnh hưởng đồng thời nhiều người dùng và dịch vụ; không dùng nó như cơ chế thu hồi từng token thông thường.
+A suspected key compromise requires a different incident response process. Removing a key can simultaneously affect many users and services; do not use it as a routine per-token revocation mechanism.
 
-API có thể cache public key để tránh gọi mạng ở mọi request. Tuy nhiên, cần quy định cách refresh, xử lý `kid` không biết, giới hạn tần suất tải khóa và hành vi khi nguồn khóa lỗi. Không bỏ qua xác thực chữ ký để duy trì truy cập khi tải khóa thất bại.
+An API can cache public keys to avoid network calls on every request. However, refresh behavior, handling unknown `kid`s, key-fetch rate limits, and behavior when the key source fails must be specified. Do not bypass signature verification to maintain availability when key fetching fails.
 
-### 9.2. Ít claim giúp giảm phạm vi lộ dữ liệu
+### 9.2. Fewer Claims Reduce Data Exposure
 
-Nếu mỗi request gửi kèm toàn bộ hồ sơ người dùng và hàng nghìn group, token sẽ lớn, khó quản lý schema và dễ làm lộ dữ liệu ở nhiều tầng hạ tầng.
+If every request carries the entire user profile and thousands of groups, tokens become large, schema management becomes hard, and data easily leaks across infrastructure layers.
 
-Một hợp đồng gọn cho API đơn hàng có thể chỉ cần định danh chủ thể, audience, phạm vi cần thiết, thời gian và tenant. Thông tin như địa chỉ nhà, số giấy tờ hoặc dữ liệu của ứng dụng khác không nên xuất hiện chỉ vì hệ thống đã có sẵn chúng.
+A lean contract for an orders API might only need subject identifier, audience, required scopes, timestamps, and tenant. Information like home address, national ID numbers, or data for other applications should not appear just because the system already has it.
 
-Khi thay đổi schema claim riêng, cần có kế hoạch tương thích giữa bên phát hành và các API. Đổi từ chuỗi scope sang một mảng mà không cập nhật bên nhận có thể gây lỗi hoặc phân quyền sai.
+When changing custom claim schemas, plan compatibility between the issuer and APIs. Changing `scope` from a string to an array without updating consumers can cause errors or incorrect authorization.
 
-## 10. Self-contained không có nghĩa chống đánh cắp hoặc dùng một lần
+## 10. Self-Contained Does Not Mean Theft-Proof or Single-Use
 
-Bearer token cho phép bên sở hữu token sử dụng nó mà không phải chứng minh có một khóa mật mã riêng. Vì vậy, token có chữ ký vẫn cần được bảo vệ khi lưu trữ và truyền đi. Đây là đặc tính của bearer token trong [RFC 6750, mục 1](https://www.rfc-editor.org/rfc/rfc6750.html#section-1).
+A bearer token allows whoever holds the token to use it without proving possession of a separate cryptographic key. Therefore, signed tokens still need protection in storage and transit. This is the nature of bearer tokens in [RFC 6750, Section 1](https://www.rfc-editor.org/rfc/rfc6750.html#section-1).
 
-Trong thiết kế ứng dụng:
+In application design:
 
-- Truyền token qua kênh bảo mật và cơ chế header phù hợp.
-- Che token trong log, trace, báo lỗi và công cụ quan sát.
-- Hạn chế đưa token vào URL vì URL dễ xuất hiện trong lịch sử và log.
-- Đánh giá cách lưu token ở client theo mô hình đe dọa của ứng dụng.
+- Transmit tokens over secure channels and appropriate header mechanisms.
+- Mask tokens in logs, traces, error reports, and observability tools.
+- Avoid putting tokens in URLs since URLs easily appear in history and logs.
+- Evaluate client-side token storage against the application's threat model.
 
-Có `jti` không đồng nghĩa token được dùng đúng một lần. Access token thường phục vụ nhiều request hợp lệ trong thời gian được cấp. Nếu cần chống replay theo từng thông điệp hoặc ràng buộc người gửi, cần một cơ chế riêng phù hợp với giao thức; không chỉ kiểm tra rằng trường `jti` tồn tại.
+Having `jti` does not mean a token is single-use. Access tokens typically serve many valid requests within their granted lifetime. If per-message replay protection or sender binding is needed, a separate protocol-appropriate mechanism is required; do not merely check that `jti` exists.
 
-Cũng không nên áp dụng tùy tiện quy tắc “đánh dấu access token đã dùng sau request đầu tiên”, vì điều đó phá vỡ cách sử dụng access token nhiều lần mà client và API có thể đã thống nhất.
+One should also not arbitrarily enforce a rule to "mark an access token as used after the first request," because that breaks multi-request access token usage that clients and APIs may have agreed upon.
 
-## 11. Chọn mô hình theo yêu cầu IAM
+## 11. Choosing a Model Based on IAM Requirements
 
-Token tự chứa phù hợp khi nhiều API cần xác thực thông tin đã phát hành với ít phụ thuộc online trong đường request. Giá trị này đi cùng trách nhiệm quản lý khóa, phạm vi claim và độ trễ phản ánh thay đổi quyền.
+Self-contained tokens fit when many APIs need to verify issued information with minimal online dependencies on the request path. This value comes with responsibilities for key management, claim scope, and latency in reflecting permission changes.
 
-Nếu yêu cầu trọng tâm là kiểm soát trạng thái truy cập tại thời điểm hiện tại, token tham chiếu với kiểm tra server, hoặc mô hình tự chứa kết hợp trạng thái, có thể phù hợp hơn.
+If the central requirement is controlling access state at the exact current moment, reference tokens with server-side checks, or a self-contained model combined with state checks, may be more suitable.
 
-Ba câu hỏi giúp xác định lựa chọn:
+Three questions help determine the choice:
 
-1. Khi khóa tài khoản hoặc thu hồi quyền, API phải phản ánh trong bao lâu?
-2. API được phép phụ thuộc vào dịch vụ kiểm tra trạng thái tới mức nào?
-3. Những dữ liệu nào thật sự cần đi cùng mọi request?
+1. When an account is locked or permissions are revoked, how quickly must APIs reflect it?
+2. To what extent are APIs allowed to depend on a state-checking service?
+3. What data genuinely needs to travel with every request?
 
-Ví dụ, API tra cứu danh mục có thể chấp nhận token ngắn hạn và xác thực cục bộ. Endpoint thay đổi quyền đặc quyền có thể dùng cùng bước xác thực token nhưng thêm đánh giá quyền hiện hành. Hai endpoint không bắt buộc phải có cùng mức phụ thuộc vào dữ liệu trong token.
+For example, a catalog lookup API may accept short-lived tokens and local validation. A privileged permission-change endpoint may use the same token validation step plus an active permission evaluation. Two endpoints do not have to have the same level of reliance on token data.
 
-Các tình huống sau nên được kiểm chứng khi triển khai; đây là mục tiêu thiết kế, không phải kết quả chạy kiểm thử của bài học:
+The following scenarios should be verified during implementation; these are design goals, not test run results from this lesson:
 
-| Tình huống | Kết quả cần đạt |
+| Scenario | Expected outcome |
 | --- | --- |
-| Payload bị sửa sau khi ký | Từ chối token |
-| Token đúng chữ ký nhưng dành cho API khác | Từ chối theo audience |
-| Token từ issuer không được tin cậy | Từ chối |
-| Token hết hạn hoặc chưa tới mốc được dùng | Xử lý theo policy thời gian |
-| Token hợp lệ nhưng thiếu quyền trên đối tượng | Từ chối truy cập tài nguyên |
-| Quyền đã bị thu hồi nhưng token còn hạn | Phản ánh đúng cơ chế và cam kết thu hồi đã chọn |
-| Khóa mới được đưa vào sử dụng | Xác thực theo kế hoạch rotation |
-| Token xuất hiện trong log | Phát hiện và xử lý như nguy cơ lộ thông tin xác thực |
+| Payload modified after signing | Reject token |
+| Token with valid signature but intended for another API | Reject by audience |
+| Token from an untrusted issuer | Reject |
+| Token expired or not yet valid | Handle per time policy |
+| Valid token lacking object-level permission | Deny resource access |
+| Permission revoked while token still unexpired | Reflect the chosen revocation mechanism and guarantee |
+| New key put into service | Validate according to rotation plan |
+| Token appears in logs | Detect and treat as credential exposure risk |
 
-Token tự chứa giúp đưa một tập phát biểu có thể kiểm chứng tới bên nhận. Quyết định cho phép truy cập vẫn thuộc về API, dựa trên token đã xác thực, hợp đồng claim và chính sách IAM của hệ thống.
+Self-contained tokens deliver a verifiable set of statements to the recipient. The decision to allow access still belongs to the API, based on the verified token, the claim contract, and the system's IAM policy.

@@ -1,12 +1,12 @@
-# Forwarded header trong gateway/proxy và xác thực HMAC request
+# Forwarded Headers in Gateways/Proxies and HMAC Request Authentication
 
-## 1. Vì sao Forwarded header ảnh hưởng đến xác thực HMAC?
+## 1. Why Do Forwarded Headers Affect HMAC Authentication?
 
-Trong hệ thống có API gateway, load balancer hoặc reverse proxy, HTTP request mà client **gửi ra Internet** thường khác request mà service Spring Boot **nhận ở phía trong**. Proxy có thể kết thúc HTTPS, chuyển host/port, đổi tiền tố đường dẫn, thêm header, sắp xếp lại header hoặc giải nén body.
+In systems with an API gateway, load balancer, or reverse proxy, the HTTP request a client **sends over the Internet** often differs from the request a Spring Boot service **receives internally**. Proxies may terminate HTTPS, rewrite host/port, alter path prefixes, add or reorder headers, or decompress bodies.
 
-Module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` xác thực HTTP request bằng HMAC và shared secret. Client tính chữ ký trên một **canonical request** theo hợp đồng: phương thức, URI và các header hoặc hash body đã chọn. Service phải tính lại **đúng biểu diễn đó** để xác minh chữ ký, kiểm tra timestamp/nonce chống replay, chọn key version khi rotation và sau đó mới phân quyền.
+The `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module authenticates HTTP requests using HMAC and a shared secret. The client computes a signature over a **canonical request** defined by contract: method, URI, and selected headers or body hash. The service must recompute that **exact representation** to verify the signature, validate timestamp/nonce against replays, resolve key versions during rotation, and only then enforce authorization.
 
-Ví dụ client gọi:
+For example, a client calls:
 
 ```http
 POST https://api.example.test/v1/orders?item=7 HTTP/1.1
@@ -15,12 +15,12 @@ Content-Type: application/json
 X-Key-Id: client-42
 X-Timestamp: 2026-11-28T03:00:00Z
 X-Nonce: n-42-01
-X-Signature: <hmac-hop-le-tren-public-request>
+X-Signature: <valid-hmac-over-public-request>
 
 {"quantity":2}
 ```
 
-Gateway chuyển request đến service bằng HTTP nội bộ:
+The gateway forwards the request to the service over internal HTTP:
 
 ```http
 POST /internal/orders?item=7 HTTP/1.1
@@ -31,24 +31,24 @@ Content-Type: application/json
 X-Key-Id: client-42
 X-Timestamp: 2026-11-28T03:00:00Z
 X-Nonce: n-42-01
-X-Signature: <cung-chu-ky-do>
+X-Signature: <same-signature>
 
 {"quantity":2}
 ```
 
-Ở hai phía, `Host` và path đã khác. Nếu service tạo canonical request bằng `orders-service:8080` và `/internal/orders` trong khi client ký `api.example.test` và `/v1/orders`, HMAC sẽ không khớp dù cả hai dùng đúng shared secret.
+On the two sides, `Host` and path now differ. If the service constructs the canonical request using `orders-service:8080` and `/internal/orders` while the client signed `api.example.test` and `/v1/orders`, the HMAC will mismatch even though both sides share the correct secret.
 
-**Forwarded header** là metadata proxy chuyển tiếp nhằm mô tả thông tin ở phía trước như giao thức, host hoặc địa chỉ kết nối. Metadata này có thể hỗ trợ tái dựng thông tin request bên ngoài; tuy nhiên, **nó không tự chứng minh nguồn gốc và không phải chữ ký số**. Chỉ nên sử dụng khi có ranh giới tin cậy và hợp đồng canonicalization được kiểm soát rõ ràng.
+**Forwarded headers** are proxy-relayed metadata describing upstream connection attributes such as protocol, host, or client address. This metadata can help reconstruct external request attributes; however, **it does not by itself prove provenance and is not a digital signature**. It should be used only with clearly controlled trust boundaries and canonicalization contracts.
 
-Sau bài học, người học cần giải thích được:
+After this lesson, learners should be able to explain:
 
-1. Sự khác nhau giữa header chuẩn `Forwarded` và họ header thông dụng `X-Forwarded-*`.
-2. Khi nào có thể dùng chúng để phục hồi thông tin public scheme/host/port.
-3. Vì sao không thể mặc định lấy raw path gốc chỉ từ `Forwarded`.
-4. Cách chống giả mạo forwarding headers và lỗi xác thực HMAC khi gateway rewrite.
-5. Cách cấu hình Spring MVC/WebFlux, kiểm thử proxy nhiều hop, timestamp/nonce, key rotation và phân quyền.
+1. The difference between the standard `Forwarded` header and the common `X-Forwarded-*` header family.
+2. When they can be used to recover public scheme/host/port information.
+3. Why the original raw path cannot be recovered by default solely from `Forwarded`.
+4. How to prevent forwarding header spoofing and HMAC verification failures during gateway rewrites.
+5. How to configure Spring MVC/WebFlux and test multi-hop proxies, timestamps/nonces, key rotation, and authorization.
 
-## 2. Gateway chuyển đổi request như thế nào?
+## 2. How Does a Gateway Transform Requests?
 
 ```mermaid
 flowchart TD
@@ -56,85 +56,85 @@ flowchart TD
     B["Edge gateway\nTLS termination + path rewrite"]
     C["Upstream service\nHTTP orders-service:8080/internal/orders"]
     D["HMAC verifier\nCanonicalization + key + nonce"]
-    E["Spring Security\nAuthentication rồi Authorization"]
+    E["Spring Security\nAuthentication then Authorization"]
     F["Controller"]
-    A -->|"Original URL + chữ ký HMAC"| B
+    A -->|"Original URL + HMAC signature"| B
     B -->|"Internal request + trusted forwarding metadata"| C
     C --> D
-    D -->|"Chữ ký sai: 401"| G["Từ chối trước nghiệp vụ"]
-    D -->|"Chữ ký hợp lệ"| E
-    E -->|"Thiếu quyền: 403"| H["Access denied"]
-    E -->|"Đủ quyền"| F
+    D -->|"Invalid signature: 401"| G["Reject before business logic"]
+    D -->|"Valid signature"| E
+    E -->|"Insufficient permission: 403"| H["Access denied"]
+    E -->|"Authorized"| F
 ```
 
-Một proxy có thể thay đổi các thành phần sau:
+A proxy can modify the following components:
 
-| Thành phần | Client nhìn thấy | Service có thể nhìn thấy | Rủi ro với HMAC |
+| Component | Seen by client | Potentially seen by service | Risk to HMAC |
 | --- | --- | --- | --- |
-| Scheme | `https` | `http` sau TLS termination | Canonical URL khác nếu scheme được ký |
-| Host/port | `api.example.test:443` | `orders-service:8080` | Host ký bị thay |
-| Path | `/v1/orders` | `/internal/orders` | URI khác sau rewrite |
-| Query | `item=7&tag=a` | Có thể normalize/reorder | Canonical query khác |
-| Header | `Host`, `Content-Type`, header chữ ký | Proxy thêm/bớt/ghép header | Dữ liệu signed headers khác |
-| Body | JSON byte gốc | Có thể giải nén hoặc biến đổi | Body hash khác |
-| Client IP | IP client hoặc NAT | IP proxy ở kết nối TCP | Log/rate limit nhầm nguồn |
+| Scheme | `https` | `http` after TLS termination | Canonical URL differs if scheme is signed |
+| Host/port | `api.example.test:443` | `orders-service:8080` | Signed host is altered |
+| Path | `/v1/orders` | `/internal/orders` | URI differs after rewrite |
+| Query | `item=7&tag=a` | May be normalized/reordered | Canonical query differs |
+| Headers | `Host`, `Content-Type`, signature headers | Proxy adds/strips/merges headers | Signed headers data differs |
+| Body | Original JSON bytes | May be decompressed or transformed | Body hash differs |
+| Client IP | Client or NAT IP | Proxy IP on the TCP connection | Logs/rate limits attribute wrong source |
 
-Không phải mọi proxy đều biến đổi tất cả trường. Cần kiểm tra **chuỗi proxy thực tế** từ điểm client ký đến điểm server xác minh, thay vì suy đoán từ HTTP request của unit test.
+Not every proxy transforms every field. Inspect the **actual proxy chain** from where the client signs to where the server verifies, rather than guessing from unit-test HTTP requests.
 
-## 3. Header chuẩn `Forwarded` theo RFC 7239
+## 3. Standard `Forwarded` Header per RFC 7239
 
-`Forwarded` là HTTP header chuẩn hóa ở RFC 7239. Một phần tử header thường gồm các tham số được ngăn bởi dấu chấm phẩy; nhiều phần tử đại diện các hop và được ngăn bởi dấu phẩy. Các tên tham số không phân biệt chữ hoa/chữ thường.
+`Forwarded` is the standardized HTTP header defined in RFC 7239. A header element typically contains semicolon-separated parameters; multiple elements represent hops and are comma-separated. Parameter names are case-insensitive.
 
-Ví dụ:
+Example:
 
 ```http
 Forwarded: for=192.0.2.17;by=198.51.100.10;proto=https;host=api.example.test
 ```
 
-Các trường quan trọng:
+Key parameters:
 
-| Tham số | Ý nghĩa | Giới hạn cần nhớ |
+| Parameter | Meaning | Caveats to remember |
 | --- | --- | --- |
-| `for` | Bên gửi request tới proxy ở hop tương ứng | Có thể là IP, IPv6 dạng quoted, tên ẩn danh; không chứng minh danh tính |
-| `by` | Proxy tiếp nhận request ở hop đó | Có thể là định danh ẩn hoặc không tồn tại |
-| `host` | Giá trị host được proxy quan sát | Chỉ đáng tin khi proxy kiểm soát và validate |
-| `proto` | Giao thức mà proxy quan sát, thường `http` hoặc `https` | Không tự chứng minh TLS đã được dùng ở phía client |
+| `for` | Party sending the request to the proxy at that hop | May be an IP, quoted IPv6, or obfuscated identifier; does not prove identity |
+| `by` | Proxy receiving the request at that hop | May be an obfuscated identifier or absent |
+| `host` | Host value observed by the proxy | Trustworthy only when controlled and validated by the proxy |
+| `proto` | Protocol observed by the proxy, usually `http` or `https` | Does not by itself prove TLS was used on the client side |
 
-Ví dụ nhiều proxy:
+Multi-proxy example:
 
 ```http
 Forwarded: for=192.0.2.17;proto=https;host=api.example.test,
            for=198.51.100.10;proto=http;host=internal-gateway
 ```
 
-Thứ tự và giá trị phải được diễn giải theo kiến trúc từng hop. **Không chọn phần tử đầu tiên hoặc cuối cùng một cách mù quáng** nếu chưa xác định proxy nào là tin cậy và liệu upstream đã loại bỏ dữ liệu do client gửi hay chưa.
+Ordering and values must be interpreted according to the per-hop architecture. **Do not blindly pick the first or last element** without establishing which proxies are trusted and whether upstream stripped client-supplied data.
 
-Trong thực tế có giá trị cần quoted-string:
+In practice, values may require quoted-strings:
 
 ```http
 Forwarded: for="[2001:db8::1234]";proto=https;host="api.example.test:443"
 Forwarded: for=_hidden;proto=https;host=api.example.test
 ```
 
-Do cú pháp có dấu phẩy, dấu chấm phẩy, dấu ngoặc kép và escape, không nên phân tích header bằng `split(",")` hoặc `split(";")` đơn giản. Dùng parser chuẩn/framework và một chính sách chọn hop đã được xác định.
+Because syntax includes commas, semicolons, quotes, and escapes, never parse the header with naive `split(",")` or `split(";")`. Use a standard/framework parser and an explicit hop-selection policy.
 
-**Điều rất quan trọng:** RFC 7239 `Forwarded` **không có tham số chuẩn để lưu original URI path/query**. `host` và `proto` không đủ để tái tạo `/v1/orders?item=7` sau khi proxy đã đổi thành `/internal/orders?item=7`.
+**Crucially:** RFC 7239 `Forwarded` **has no standard parameter for storing the original URI path/query**. `host` and `proto` are insufficient to reconstruct `/v1/orders?item=7` once a proxy has rewritten it to `/internal/orders?item=7`.
 
-## 4. Các header `X-Forwarded-*` thường gặp
+## 4. Common `X-Forwarded-*` Headers
 
-Dù `Forwarded` là dạng chuẩn, nhiều gateway, proxy và nền tảng cloud dùng họ header không chuẩn hóa đồng nhất dưới tên `X-Forwarded-*`.
+Although `Forwarded` is the standard, many gateways, proxies, and cloud platforms emit a non-uniform family of headers named `X-Forwarded-*`.
 
-| Header | Nội dung điển hình | Điều cần kiểm tra |
+| Header | Typical content | What to verify |
 | --- | --- | --- |
-| `X-Forwarded-For` | Chuỗi các IP qua nhiều proxy | Nguồn tin cậy, danh sách hop, cách ghi nối/ghi đè |
-| `X-Forwarded-Proto` | `https` hoặc `http` tại hop trước | Tin cậy ingress, tránh client spoof scheme |
-| `X-Forwarded-Host` | Public hostname mà client gửi | Host allowlist, port và cú pháp hợp lệ |
-| `X-Forwarded-Port` | Port bên ngoài, ví dụ `443` | Nhất quán với scheme/host |
-| `X-Forwarded-Prefix` | Tiền tố path được proxy thêm/bỏ | Không có ngữ nghĩa chuẩn xuyên mọi proxy |
-| `X-Original-URI` | URI gốc theo quy ước gateway | Không chuẩn; chỉ dùng khi ingress có hợp đồng cụ thể |
-| `X-Real-IP` | IP mà một proxy suy ra | Không coi là bằng chứng xác thực |
+| `X-Forwarded-For` | Chain of IPs across proxies | Trusted source, hop list, append vs. overwrite behavior |
+| `X-Forwarded-Proto` | `https` or `http` at prior hop | Trust ingress; prevent client scheme spoofing |
+| `X-Forwarded-Host` | Public hostname sent by client | Host allowlist, port, and valid syntax |
+| `X-Forwarded-Port` | External port, e.g., `443` | Consistency with scheme/host |
+| `X-Forwarded-Prefix` | Path prefix added/stripped by proxy | No uniform standard semantics across proxies |
+| `X-Original-URI` | Original URI by gateway convention | Non-standard; use only under a concrete ingress contract |
+| `X-Real-IP` | IP inferred by a proxy | Never treat as authentication proof |
 
-Ví dụ:
+Example:
 
 ```http
 X-Forwarded-Proto: https
@@ -145,13 +145,13 @@ X-Forwarded-Prefix: /v1
 X-Original-URI: /v1/orders?item=7
 ```
 
-Không phải tất cả header đều được proxy phát ra; có môi trường vừa có `Forwarded` vừa có `X-Forwarded-*`. Nếu hai họ header mâu thuẫn, phải có **một chính sách ưu tiên** hoặc từ chối metadata không nhất quán. Không tùy tiện chọn header nào khiến signature trở thành hợp lệ.
+Not every proxy emits all of these headers; some environments carry both `Forwarded` and `X-Forwarded-*`. If the two header families conflict, enforce **a single precedence policy** or reject inconsistent metadata. Never try values opportunistically to make a signature pass.
 
-Đặc biệt, `X-Forwarded-Prefix` không nhất thiết chứa chính xác original URI. Cách nối prefix với URI có thể sai nếu gateway đồng thời rewrite path, decode dấu `%2F` hoặc loại bỏ nhiều segment. Nếu hợp đồng HMAC yêu cầu raw path trước rewrite, cần một nguồn metadata có thể bảo toàn biểu diễn đó hoặc chọn điểm xác minh khác.
+In particular, `X-Forwarded-Prefix` does not necessarily capture the exact original URI. Concatenating prefix and URI can break if the gateway also rewrites paths, decodes `%2F`, or strips multiple segments. If the HMAC contract requires the pre-rewrite raw path, use a metadata source that preserves that representation or move the verification point.
 
-## 5. Trust boundary: header do client gửi cũng có thể tên là Forwarded
+## 5. Trust Boundary: Client-Supplied Headers Can Also Be Named Forwarded
 
-Một attacker có thể tự gửi:
+An attacker can send:
 
 ```http
 GET /api/orders/42 HTTP/1.1
@@ -161,92 +161,92 @@ X-Forwarded-Host: tenant-admin.example.test
 X-Original-URI: /tenant-admin/api/orders/42
 ```
 
-Nếu ứng dụng tin các giá trị này mà không kiểm tra request có đến từ trusted proxy hay không, attacker có thể ảnh hưởng đến URL được tái dựng, host-based routing, redirect, audit, rate limiting hoặc dữ liệu mà verifier sử dụng để dựng canonical request.
+If the application trusts these values without verifying that the request arrived via a trusted proxy, an attacker can manipulate reconstructed URLs, host-based routing, redirects, audit trails, rate limiting, or the inputs used by the verifier to build the canonical request.
 
-### 5.1. Điều kiện để tin forwarding metadata
+### 5.1. Conditions for Trusting Forwarding Metadata
 
-Một kiến trúc an toàn cần tất cả điểm sau:
+A secure architecture requires all of the following:
 
-1. **Ingress công khai nhận request từ client và loại bỏ các forwarding header do client tự khai** trong phạm vi mà nó sở hữu.
-2. **Ingress ghi lại header đáng tin cậy** từ thông tin kết nối và request mà nó trực tiếp quan sát, theo hợp đồng đã cấu hình.
-3. **Service chỉ nhận lưu lượng từ các proxy được phép** bằng network policy, firewall, service mesh hoặc mTLS thích hợp.
-4. **Mỗi proxy trung gian có quy tắc rõ** về việc giữ nguyên, ghi nối hoặc thay thế forwarding metadata; service biết hop nào đại diện public origin.
-5. **Ứng dụng có allowlist host/scheme/port và route mapping**, không dùng host tùy ý để chọn tenant hoặc URL có quyền đặc biệt.
-6. **HMAC verifier kiểm tra dữ liệu canonical theo hợp đồng**, không coi forwarding header là một credential thứ hai thay cho HMAC.
+1. **The public ingress receives client requests and strips client-declared forwarding headers** within the scope it owns.
+2. **The ingress writes trusted headers** from the connection and request attributes it directly observes, per configured contract.
+3. **The service accepts traffic only from authorized proxies** using appropriate network policies, firewalls, service mesh, or mTLS.
+4. **Each intermediate proxy has clear rules** on preserving, appending, or replacing forwarding metadata; the service knows which hop represents the public origin.
+5. **The application enforces host/scheme/port allowlists and route mappings**, never using an arbitrary host to select a tenant or privileged URL.
+6. **The HMAC verifier checks canonical data per contract**, never treating forwarding headers as a substitute credential for HMAC.
 
-Trust boundary không thể được tạo ra chỉ bằng cách bật một property trong Spring Boot. Nếu service vẫn có thể bị gọi trực tiếp từ Internet, hoặc proxy không loại bỏ forwarding header độc hại, metadata vẫn có thể bị giả mạo.
+A trust boundary cannot be created simply by enabling a Spring Boot property. If the service remains directly reachable from the Internet, or the proxy fails to strip malicious forwarding headers, metadata can still be forged.
 
-### 5.2. Ví dụ chính sách ingress một hop
+### 5.2. Single-Hop Ingress Policy Example
 
-Đây là **minh họa** cho một gateway Nginx dành riêng hostname `api.example.test`. Cần tích hợp vào cấu hình TLS, route, upstream và chính sách mạng thực tế:
+This is an **illustration** for an Nginx gateway dedicated to hostname `api.example.test`. It must be integrated into actual TLS, routing, upstream, and network policies:
 
 ```nginx
-# Chỉ trong server/location được ràng buộc host hợp lệ.
+# Only inside a server/location bound to a valid host.
 location /v1/ {
-    # Bỏ giá trị người dùng tự gửi; đặt lại theo thông tin tin cậy.
+    # Discard user-supplied values; set from trusted observation.
     proxy_set_header Forwarded "";
     proxy_set_header X-Forwarded-Proto "https";
     proxy_set_header X-Forwarded-Host "api.example.test";
     proxy_set_header X-Forwarded-Port "443";
     proxy_set_header X-Forwarded-For $remote_addr;
 
-    # Quy ước riêng để bảo toàn path + query raw trước rewrite.
+    # Custom convention to preserve raw path + query prior to rewrite.
     proxy_set_header X-Original-URI $request_uri;
 
-    # Upstream route/rewrite tùy deployment.
+    # Upstream route/rewrite depends on deployment.
     proxy_pass http://orders_backend;
 }
 ```
 
-Phần ví dụ cố định hostname và scheme vì gateway phục vụ một public origin đã được allowlist. Với nhiều domain, cần cấu hình mapping rõ từng domain. `$request_uri` có thể giúp giữ URI theo dạng Nginx nhận, nhưng **điểm này không tự bảo đảm trùng bytes mà client đã ký** nếu có proxy khác ở phía trước. Cần test.
+The example fixes the hostname and scheme because the gateway serves a single allowlisted public origin. For multiple domains, configure explicit per-domain mappings. `$request_uri` can help retain the URI as received by Nginx, though **this alone does not guarantee byte-for-byte identity with what the client signed** if another proxy sits in front. Test it.
 
-Một chuỗi nhiều proxy cần thiết kế riêng: ở một hop tin cậy, muốn bảo toàn chain IP có thể dùng cơ chế append thay vì ghi đè, nhưng chỉ sau khi đã phân định được giá trị nào do client gửi và hop nào đáng tin. Ví dụ trên thiên về một ingress làm sạch metadata.
+Multi-proxy chains require dedicated design: at a trusted hop, preserving an IP chain may require appending rather than overwriting, but only after separating client-supplied values from trusted hops. The snippet above illustrates an ingress that sanitizes metadata.
 
-**Không đưa secret HMAC vào cấu hình chuyển tiếp, log hoặc HTTP response.** Gateway không nhất thiết phải biết shared secret nếu chỉ làm nhiệm vụ truyền metadata; trong mô hình xác minh tại edge thì việc quản lý secret cần một thiết kế riêng.
+**Never place HMAC secrets in forwarding configurations, logs, or HTTP responses.** A gateway does not necessarily need the shared secret if it only relays metadata; in an edge-verification model, secret management requires its own design.
 
-## 6. Quyết định điểm xác minh HMAC: edge hay application?
+## 6. Deciding the HMAC Verification Point: Edge or Application?
 
-Có hai mô hình chính.
+There are two primary models.
 
-### 6.1. Xác minh tại edge trước khi rewrite
+### 6.1. Verify at the Edge Before Rewriting
 
 ```text
-Client ký public request
-  -> Gateway nhận raw public URI/body
-  -> Gateway kiểm tra HMAC + timestamp/nonce + key state
-  -> Gateway xác minh thành công, rewrite route
-  -> Service nhận identity/claims đã được gateway chứng thực
-  -> Service tiếp tục authorization theo trust contract
+Client signs public request
+  -> Gateway receives raw public URI/body
+  -> Gateway checks HMAC + timestamp/nonce + key state
+  -> Gateway verifies successfully, rewrites route
+  -> Service receives gateway-attested identity/claims
+  -> Service proceeds with authorization per trust contract
 ```
 
-Ưu điểm: gateway còn quan sát được public scheme, host, path và query trước khi biến đổi. Ít cần phục hồi original URI ở service.
+Advantage: the gateway still observes the public scheme, host, path, and query before transformation. Less need to recover the original URI at the service.
 
-Trách nhiệm tăng lên: gateway phải có secret/key access, replay store atomic, xử lý key rotation và mapping identity tin cậy. Nếu truyền identity cho service, service phải kiểm chứng danh tính gateway (mTLS, mạng riêng, token/assertion đã ký hoặc cơ chế tương đương); **không tin `X-Authenticated-Client` do Internet gửi**. Gateway phải xóa header identity do client tự khai trước khi tạo assertion hợp lệ.
+Added responsibility: the gateway needs secret/key access, an atomic replay store, key rotation handling, and trusted identity mapping. When passing identity to the service, the service must verify the gateway's identity (mTLS, private network, signed token/assertion, or equivalent); **never trust `X-Authenticated-Client` sent from the Internet**. The gateway must strip client-supplied identity headers before generating valid assertions.
 
-### 6.2. Xác minh tại service sau khi rewrite
+### 6.2. Verify at the Service After Rewriting
 
 ```text
-Client ký public request
+Client signs public request
   -> Gateway TLS termination + rewrite
-  -> Gateway bảo toàn canonical metadata qua kênh tin cậy
-  -> Service dựng lại request theo hợp đồng ký
-  -> Service tự kiểm HMAC + timestamp/nonce + key version
-  -> Spring Security xác lập principal rồi phân quyền
+  -> Gateway preserves canonical metadata over trusted channel
+  -> Service reconstructs request per signing contract
+  -> Service verifies HMAC + timestamp/nonce + key version
+  -> Spring Security establishes principal then authorizes
 ```
 
-Ưu điểm: khóa và logic xác thực có thể nằm gần dịch vụ sở hữu API. Thách thức: service cần đủ dữ liệu tin cậy để dựng chính xác **canonical request của client**, đặc biệt raw path/query trước rewrite và body sau các phép biến đổi.
+Advantage: keys and authentication logic stay close to the API-owning service. Challenge: the service needs sufficient trusted data to reconstruct the exact **client canonical request**, especially the pre-rewrite raw path/query and post-transform body.
 
-Không thể tái dựng mọi biến thể raw URI từ kết quả `@PathVariable`, `@RequestParam` hay một `Forwarded` chỉ chứa `host/proto`. Nếu gateway không bảo toàn được dữ liệu cần ký, hãy thay đổi hợp đồng ký hoặc chuyển xác minh tới điểm trước khi dữ liệu bị biến đổi.
+You cannot reconstruct every raw URI variant from `@PathVariable`, `@RequestParam`, or a `Forwarded` header carrying only `host/proto`. If the gateway cannot preserve the required signed data, change the signing contract or move verification before the data is modified.
 
-### 6.3. Không chọn mô hình theo hướng “cứ thử cả hai path”
+### 6.3. Do Not Adopt a "Try Both Paths" Model
 
-Một verifier **không nên** thử lần lượt HMAC trên public path, internal path rồi một số path “chuẩn hóa” cho đến khi khớp. Cách làm này mở rộng tập thông điệp được chấp nhận ngoài hợp đồng và gây khó xác định request nào đã được chứng thực.
+A verifier **must not** try HMAC sequentially against the public path, the internal path, and several "normalized" paths until one matches. That expands the accepted message set beyond the contract and obscures which request was actually authenticated.
 
-Hãy xác định duy nhất input canonical ở từng phiên bản hợp đồng, ví dụ `HMAC-v1` ký public URI còn `HMAC-v2` ký một target cụ thể; phân biệt phiên bản rõ ràng và kiểm soát key/version/nonce tương ứng.
+Define a unique canonical input per contract version—for example, `HMAC-v1` signs the public URI while `HMAC-v2` signs a specific target; distinguish versions explicitly and control keys, versions, and nonces accordingly.
 
-## 7. Hợp đồng canonical request có dùng Forwarded header thế nào?
+## 7. How Does a Canonical Request Contract Use Forwarded Headers?
 
-Không có định dạng canonical HMAC phổ quát bắt buộc cho mọi API. Dưới đây là **ví dụ hợp đồng** có ký host và path public:
+There is no single universal HMAC canonical format mandatory for every API. Below is an **example contract** signing the public host and path:
 
 ```text
 HMAC-v1
@@ -259,43 +259,43 @@ base64(SHA256(exact_body_bytes))
 n-42-01
 ```
 
-Dấu xuống dòng, ký tự phân cách, chuẩn hóa tên/giá trị header, quy tắc query, encoding và cách biểu diễn hash phải được công bố trong đặc tả và test vectors.
+Line endings, delimiters, header name/value normalization, query rules, encoding, and hash representation must be published in the specification and test vectors.
 
-`Forwarded` không nhất thiết phải xuất hiện trong danh sách header **được ký**: nó có thể được **thêm sau khi client ký**. Thay vào đó, service có thể sử dụng metadata tin cậy để suy ra `host` hoặc external target đúng hợp đồng. Hai bên vẫn cần thống nhất:
+`Forwarded` does not have to appear in the list of **signed** headers: it may be **added after the client signs**. Instead, the service can use trusted metadata to derive `host` or the external target per contract. Both sides must still agree on:
 
-| Quyết định | Ví dụ | Hậu quả nếu không thống nhất |
+| Decision | Example | Consequence if misaligned |
 | --- | --- | --- |
-| Ký hostname nào? | `api.example.test` thay vì upstream host | HMAC sai sau TLS termination |
-| Ký scheme không? | `https` trong canonical origin | Sai nếu service chỉ thấy `http` |
-| Ký port ra sao? | Bỏ port mặc định `443` hoặc giữ rõ | Hai chuỗi canonical khác |
-| Ký raw path? | `/v1/orders` | Gateway rewrite thành `/internal/orders` |
-| Canonical query? | Giữ raw order hay sort theo luật cố định | Query tương đương có chữ ký khác |
-| Header trùng lặp? | Reject hoặc canonicalize theo luật cụ thể | Bên ký/server hiểu khác nhau |
-| Body nào? | Exact bytes ở điểm xác minh | Chữ ký lệch khi gateway transform |
-| Proxy metadata nào? | Chỉ từ ingress đã xác thực | Header spoofing, route confusion |
+| Which hostname is signed? | `api.example.test` rather than upstream host | HMAC fails after TLS termination |
+| Is scheme signed? | `https` in canonical origin | Fails if service sees only `http` |
+| How is port signed? | Omit default `443` or include explicitly | Two canonical strings differ |
+| Is raw path signed? | `/v1/orders` | Gateway rewrites to `/internal/orders` |
+| Canonical query? | Keep raw order or sort by fixed rule | Equivalent queries produce different signatures |
+| Duplicate headers? | Reject or canonicalize per fixed rule | Signer and server interpret differently |
+| Which body? | Exact bytes at verification point | Signature mismatches when gateway transforms |
+| Which proxy metadata? | Only from authenticated ingress | Header spoofing, route confusion |
 
-Nếu client ký `Host`, cần chú ý HTTP/2 có pseudo-header `:authority` trong khi HTTP/1.1 dùng `Host`. Proxy có thể chuyển đổi hai dạng; hợp đồng ký nên nói rõ canonical authority chứ không phụ thuộc một biểu diễn wire không tồn tại ở hop kia.
+If the client signs `Host`, remember that HTTP/2 uses the `:authority` pseudo-header while HTTP/1.1 uses `Host`. Proxies translate between them; the signing contract should define a canonical authority rather than relying on a wire representation absent on the other hop.
 
-**Điểm kiểm soát:** request đã qua xác minh phải được thực thi ở **cùng logical target và tenant** mà canonical request đã chứng thực. Nếu metadata public path nói `/tenant-a/orders` nhưng gateway thực tế route đến handler tenant-b, cần từ chối hoặc đảm bảo route mapping đã được xác minh. Chữ ký hợp lệ không tự cấp quyền truy cập tenant khác.
+**Checkpoint:** the verified request must execute on the **same logical target and tenant** authenticated by the canonical request. If public path metadata says `/tenant-a/orders` while the gateway actually routes to a tenant-b handler, reject or verify the route mapping. A valid signature does not grant access to another tenant.
 
-## 8. Cấu hình Forwarded header trong Spring Boot MVC
+## 8. Configuring Forwarded Headers in Spring Boot MVC
 
-Ở Spring Boot chạy Servlet/Spring MVC, thuộc tính:
+In Spring Boot running Servlet/Spring MVC, the property:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-có thể cho Spring Framework xử lý forwarding headers, thường qua `ForwardedHeaderFilter`, để các thành phần phía sau nhìn thấy thông tin như scheme/host/port gắn với proxy. Chiến lược còn có lựa chọn `native` (dùng hỗ trợ của server/container nếu thích hợp) và `none` (không kích hoạt xử lý forwarding theo cơ chế này).
+allows Spring Framework to process forwarding headers, typically via `ForwardedHeaderFilter`, so downstream components observe proxy-supplied scheme/host/port information. Other options are `native` (using server/container support where applicable) and `none` (disabling this forwarding handling).
 
-**Chỉ bật khi deployment đã có trusted ingress và header sanitization.** Property không tự xác thực rằng `Forwarded` hoặc `X-Forwarded-Host` thực sự đến từ proxy đáng tin cậy.
+**Enable only when the deployment already has a trusted ingress and header sanitization.** The property does not verify that `Forwarded` or `X-Forwarded-Host` actually came from a trusted proxy.
 
-### 8.1. `ForwardedHeaderFilter` làm gì?
+### 8.1. What Does `ForwardedHeaderFilter` Do?
 
-`ForwardedHeaderFilter` bọc request/response để một số API Servlet nhìn thấy metadata chuyển tiếp khi tạo URL hoặc redirect; trong Spring Framework có tùy chọn `removeOnly` để loại bỏ forwarding headers mà không sử dụng chúng.
+`ForwardedHeaderFilter` wraps the request/response so Servlet APIs observe forwarding metadata when constructing URLs or redirects; in Spring Framework, the `removeOnly` option strips forwarding headers without applying them.
 
-Ví dụ cấu hình minh họa **chỉ loại bỏ header không tin cậy** khi ứng dụng không muốn sử dụng forwarding metadata:
+Illustrative configuration **only stripping untrusted headers** when the application chooses not to use forwarding metadata:
 
 ```java
 @Bean
@@ -310,30 +310,30 @@ FilterRegistrationBean<ForwardedHeaderFilter> forwardedRemovalFilter() {
 }
 ```
 
-Đoạn mã này là **một lựa chọn thay thế** cho cấu hình forward processing tự động. Không bật đồng thời nhiều cách đăng ký filter mà chưa kiểm tra thứ tự và hành vi. `removeOnly` thích hợp khi service không có cơ sở tin metadata chuyển tiếp; nó không thể phục hồi public URI cần cho HMAC đã ký public URL.
+This snippet is **an alternative** to automatic forward-processing configuration. Do not register multiple filter mechanisms simultaneously without verifying order and behavior. `removeOnly` fits when the service has no basis to trust forwarding metadata; it cannot recover the public URI needed for HMACs that sign public URLs.
 
-Khi dùng chiến lược `framework`, hãy kiểm tra trong integration test những giá trị mà `getScheme()`, `getServerName()`, `getServerPort()` và `getRequestURL()` thực sự trả về. **Không giả định `getRequestURI()` được khôi phục thành raw public path** sau rewrite: header `Forwarded` không chứa dữ liệu đó.
+When using `framework` strategy, verify in integration tests what `getScheme()`, `getServerName()`, `getServerPort()`, and `getRequestURL()` actually return. **Never assume `getRequestURI()` is restored to the raw public path** after a rewrite: the `Forwarded` header does not carry that data.
 
-### 8.2. Không dựa vào filter để tự xác minh nguồn gốc header
+### 8.2. Do Not Rely on the Filter to Verify Header Provenance
 
-Nếu một attacker có thể gọi service trực tiếp và gửi:
+If an attacker can call the service directly and send:
 
 ```http
 X-Forwarded-Proto: https
 X-Forwarded-Host: api.example.test
 ```
 
-thì `ForwardedHeaderFilter` không có bằng chứng mật mã để biết giá trị ấy có thật do gateway đặt ra hay không. Network trust boundary, stripping ở edge và allowlist mới là phần bảo vệ chính.
+`ForwardedHeaderFilter` has no cryptographic proof that those values were set by the gateway. Network trust boundaries, edge stripping, and allowlists provide the primary defense.
 
-Thứ tự xử lý có ý nghĩa với HMAC filter tự viết. Nếu Spring Security tính canonical target sau một wrapper forwarding, giá trị nó thấy có thể khác request gốc. Cần quyết định liệu verifier dùng URL đã được framework tái dựng hay dữ liệu canonical riêng do ingress cung cấp, rồi kiểm thử **đúng thứ tự filter trong runtime**.
+Processing order matters for custom HMAC filters. If Spring Security computes the canonical target after a forwarding wrapper, the observed values may differ from the raw request. Decide whether the verifier uses framework-reconstructed URLs or separate ingress-supplied canonical metadata, then test the **exact runtime filter order**.
 
-## 9. Cấu hình tương ứng trong Spring WebFlux
+## 9. Equivalent Configuration in Spring WebFlux
 
-Spring WebFlux sử dụng `ServerWebExchange` và `ServerHttpRequest` thay vì Servlet API. Spring Framework cung cấp `ForwardedHeaderTransformer` để xem xét forwarding headers và cập nhật request trước khi request đi qua các bộ xử lý WebFlux.
+Spring WebFlux uses `ServerWebExchange` and `ServerHttpRequest` instead of the Servlet API. Spring Framework provides `ForwardedHeaderTransformer` to inspect forwarding headers and update the request before it reaches WebFlux handlers.
 
-Spring Boot cũng có thể dùng `server.forward-headers-strategy: framework` cho WebFlux, nhưng cơ chế thực tế khác Servlet. Khi tự cấu hình transformer, không đăng ký trùng với cơ chế do Boot quản lý.
+Spring Boot also supports `server.forward-headers-strategy: framework` for WebFlux, though the underlying mechanism differs from Servlet. When configuring the transformer manually, avoid duplicate registration alongside Boot's auto-configured mechanism.
 
-Ví dụ hướng tiếp cận chỉ loại bỏ header:
+Example remove-only approach:
 
 ```java
 @Bean
@@ -345,9 +345,9 @@ ForwardedHeaderTransformer forwardedHeaderTransformer() {
 }
 ```
 
-Đây là lựa chọn khi không tin metadata, **không phải** cơ chế phục hồi public request. Khi cần sử dụng forwarding metadata, chỉ bật xử lý sau khi đã bảo đảm service chỉ nhận header được trusted proxy ghi lại.
+This is for cases where metadata is untrusted, **not** a way to recover public requests. When forwarding metadata is needed, enable processing only after ensuring the service receives headers written exclusively by trusted proxies.
 
-Trong WebFlux, HMAC verifier có thể lấy URI từ:
+In WebFlux, an HMAC verifier can read the URI via:
 
 ```java
 URI observed = exchange.getRequest().getURI();
@@ -355,83 +355,83 @@ String rawPath = observed.getRawPath();
 String rawQuery = observed.getRawQuery();
 ```
 
-Các giá trị này đại diện cho **request mà exchange nhìn thấy sau các phép biến đổi được cấu hình**, chưa chắc là public path trước gateway rewrite. Việc xác minh HMAC ký public URI đòi hỏi thông tin gốc chính xác hoặc một điểm xác minh ở edge.
+These values represent **the request observed by the exchange after configured transformations**, which is not necessarily the pre-rewrite public path. Verifying HMACs signed over public URIs requires accurate original metadata or edge verification.
 
-Nếu HMAC ký body, cần duy trì cách đọc `Flux<DataBuffer>`, giới hạn kích thước và phát lại body cho downstream theo cơ chế WebFlux; Forwarded header processing **không giải quyết** vấn đề body stream. Không gọi `block()` trong security WebFilter.
+If HMAC signs the body, maintain bounded reading of `Flux<DataBuffer>` and body replay for downstream per WebFlux mechanics; forwarded header processing **does not solve** body stream handling. Never call `block()` inside a security WebFilter.
 
-## 10. Tổ hợp nguy hiểm: routing, host và tenant
+## 10. Dangerous Combination: Routing, Host, and Tenant
 
-Xét một hệ thống dùng hostname để xác định tenant:
+Consider a system that derives the tenant from the hostname:
 
 ```text
 tenant-a.api.example.test -> tenant A
 tenant-b.api.example.test -> tenant B
 ```
 
-Nếu ứng dụng lấy tenant chỉ bằng `X-Forwarded-Host` do client tự gửi, attacker có thể yêu cầu host của tenant B dù request thực tế kết nối tới host khác. Tương tự, HMAC ký path A nhưng route nội bộ lại chạy handler hoặc tài nguyên B là một dạng **target confusion**.
+If the application resolves the tenant solely from a client-supplied `X-Forwarded-Host`, an attacker can claim tenant B's host even when connecting to a different host. Similarly, signing path A while internal routing executes handler or resource B is a form of **target confusion**.
 
-Để tránh nhầm lẫn:
+To prevent confusion:
 
-- Mapping external host/path sang tenant phải nằm trong cấu hình ingress/service đáng tin và được xác minh, không chỉ dựa vào một giá trị header bất kỳ.
-- Verifier phải gắn credential đã xác thực với client/tenant/quyền phù hợp trong policy server. Header được ký chứng minh chủ sở hữu khóa đã ký giá trị ấy; nó **không tự cấp authority**.
-- Authorization tiếp tục kiểm tra action và resource ownership; ví dụ HMAC hợp lệ của client A vẫn trả `403` nếu truy cập đơn hàng thuộc tenant B.
-- Validation hostname và scheme cũng bảo vệ các tính năng tạo absolute link, redirect hoặc callback URL; tránh tạo link đến host do attacker tự chọn.
+- Mapping external host/path to tenant must live in trusted, verified ingress/service configuration, not rely on an arbitrary header value.
+- The verifier must associate the authenticated credential with the appropriate client/tenant/authorities in server policy. A signed header proves the key holder signed that value; it **does not grant authority by itself**.
+- Authorization continues checking action and resource ownership; e.g., a valid HMAC from client A still returns `403` when accessing an order belonging to tenant B.
+- Hostname and scheme validation also protects features generating absolute links, redirects, or callback URLs; prevent generating links pointing to attacker-chosen hosts.
 
-Đặc biệt cảnh giác nếu gateway có nhiều domain/route cùng trỏ về một service: việc đặt allowlist một domain trong dev có thể che lỗi khác biệt trong production.
+Be especially alert if a gateway routes multiple domains/routes to one service: allowlisting a single domain in dev can hide differences in production.
 
-## 11. Forwarded client IP chỉ là metadata mạng
+## 11. Forwarded Client IP Is Only Network Metadata
 
-`Forwarded: for=...` và `X-Forwarded-For` thường được dùng để đo nguồn gọi, audit hoặc rate limiting. Chúng không phải credential HMAC. Địa chỉ IP có thể là NAT, load balancer, proxy công cộng hoặc định danh ẩn; với nhiều hop, danh sách có thể chứa giá trị do client tự thêm.
+`Forwarded: for=...` and `X-Forwarded-For` are commonly used for call attribution, auditing, or rate limiting. They are not HMAC credentials. An IP address may belong to a NAT, load balancer, public proxy, or obfuscated identifier; across multiple hops, the list can include client-injected entries.
 
-Không sử dụng client IP từ header chưa tin cậy để bỏ qua HMAC, tự động cấp authority hoặc quyết định một request đã được xác thực. Nếu rate limiting cần client IP, hãy dùng kết quả từ **trust-aware proxy chain parser** và cấu hình rõ hop/địa chỉ trusted proxy, đồng thời có thêm giới hạn theo credential ID sau khi xác minh.
+Never use a client IP from untrusted headers to bypass HMAC, grant authorities, or treat a request as authenticated. If rate limiting requires the client IP, use output from a **trust-aware proxy chain parser** with explicitly configured trusted proxy hops/addresses, alongside post-authentication quotas per credential ID.
 
-Một quy trình tốt là ghi request ID/trace ID, trusted ingress ID và authenticated client ID riêng biệt trong log. Không đánh đồng `remoteAddr` ở service (thường là proxy) với IP client cuối cùng.
+A good practice is logging request/trace ID, trusted ingress ID, and authenticated client ID separately. Do not equate the service's `remoteAddr` (usually the proxy) with the end-client IP.
 
-## 12. Xử lý lỗi khi metadata chuyển tiếp không nhất quán
+## 12. Handling Errors When Forwarding Metadata Is Inconsistent
 
-| Tình huống | Hành vi nên có | Ghi chú |
+| Scenario | Recommended behavior | Notes |
 | --- | --- | --- |
-| HMAC sai do canonical host/path khác | `401` theo hợp đồng xác thực | Kiểm tra cấu hình proxy bằng log nội bộ, không lộ canonical secret |
-| Header forwarding trực tiếp từ nguồn không tin cậy | Bỏ qua hoặc từ chối tại ingress | Không dùng để tính signed target |
-| `Forwarded` và `X-Forwarded-*` mâu thuẫn | Từ chối hoặc dùng một nguồn ưu tiên cố định đã công bố | Không thử mọi giá trị để tìm chữ ký khớp |
-| Public host ngoài allowlist | Từ chối ở edge/application, thường `400` hoặc `421` theo policy | Không dùng host đó chọn tenant |
-| Thiếu original URI bắt buộc do lỗi triển khai gateway | Fail closed; phân loại lỗi cấu hình/hạ tầng | Không ký nhầm bằng internal URI rồi cho qua |
-| Signature hợp lệ nhưng client không đủ quyền | `403` | Authorization độc lập với HMAC |
-| Nonce đã dùng / timestamp ngoài cửa sổ | Từ chối xác thực theo hợp đồng, thường `401` | Không cho request chạy đến controller |
-| Nonce store/key store mất khả dụng | `5xx` phù hợp, ví dụ `503` | Fail closed, có alert và request ID |
+| HMAC fails due to canonical host/path mismatch | `401` per authentication contract | Diagnose proxy config via internal logs; never expose canonical secrets |
+| Forwarding headers arrive directly from untrusted source | Ignore or reject at ingress | Do not use to compute signed target |
+| `Forwarded` and `X-Forwarded-*` conflict | Reject or apply a single documented precedence rule | Never probe multiple combinations to find a matching signature |
+| Public host not in allowlist | Reject at edge/application, typically `400` or `421` per policy | Never use that host to select a tenant |
+| Required original URI missing due to gateway deployment bug | Fail closed; classify as configuration/infrastructure error | Never fall back to signing internal URI to let it pass |
+| Valid signature but client lacks permission | `403` | Authorization is independent of HMAC |
+| Reused nonce / out-of-window timestamp | Reject authentication per contract, typically `401` | Must not reach controller |
+| Nonce store/key store unavailable | Appropriate `5xx`, e.g., `503` | Fail closed, alert with request ID |
 
-Không trả về expected signature, raw shared secret, canonical string đầy đủ chứa dữ liệu nhạy cảm hay danh sách key ID hợp lệ. Log nên dùng mã nguyên nhân như `canonical_target_mismatch`, `untrusted_forwarded_header`, `signature_mismatch` và request ID, có giới hạn truy cập và thời gian lưu.
+Never return the expected signature, raw shared secret, full canonical string containing sensitive data, or valid key ID lists. Logs should use reason codes such as `canonical_target_mismatch`, `untrusted_forwarded_header`, and `signature_mismatch` with a request ID, access-controlled and retention-bounded.
 
-## 13. Kiểm thử proxy/gateway và forwarding headers
+## 13. Testing Proxies/Gateways and Forwarding Headers
 
-Một unit test có thể xác minh logic parser/canonicalizer, nhưng không chứng minh trusted proxy thực sự loại bỏ header từ Internet. Cần thêm kiểm thử end-to-end qua gateway đã cấu hình giống production.
+A unit test can verify parser/canonicalizer logic, yet it cannot prove a trusted proxy actually strips headers from the Internet. Add end-to-end tests running through a production-like gateway configuration.
 
-### 13.1. Ma trận kiểm thử cốt lõi
+### 13.1. Core Test Matrix
 
-| Ca thử | Kết quả cần chứng minh |
+| Test case | Result to prove |
 | --- | --- |
-| Không có proxy, request hợp đồng trực tiếp | HMAC hợp lệ khi canonical target đúng |
-| TLS terminate ở edge rồi HTTP nội bộ | Canonical scheme/host vẫn nhất quán |
-| Gateway rewrite `/v1` thành `/internal` | Server xác minh đúng public path nếu hợp đồng ký public path |
-| Client giả `Forwarded: host=attacker.test` | Edge loại bỏ/ghi đè; ứng dụng không tin header giả |
-| Client giả `X-Original-URI` | Không thể đổi signed target hoặc chọn tenant không được phép |
-| Có hai trusted proxy | Chọn đúng hop theo hợp đồng, không lấy nhầm IP/host |
-| `Forwarded` và `X-Forwarded-Host` mâu thuẫn | Xử lý quyết định được, không phụ thuộc order tùy tiện |
-| IPv6, quoted values, duplicate headers | Parser đúng cú pháp, từ chối input không hợp lệ |
-| Query thứ tự khác, `+` vs `%20`, `%2F` | Canonicalization trùng test vectors |
-| Host kèm port `443` / port mặc định | Ký và xác minh có cùng quy tắc |
-| Body Unicode, body rỗng, proxy thay đổi Content-Encoding | Body digest phản ánh đúng bytes theo hợp đồng |
-| Chữ ký sai, key bị revoke | `401`; controller không chạy |
-| HMAC đúng nhưng sai authority/tenant | `403` hoặc chính sách tài nguyên tương ứng |
-| Timestamp quá hạn, nonce gửi lặp | Chặn trước controller |
-| Hai request cùng nonce song song qua các instance | Tối đa một request được chấp nhận |
-| Store nonce lỗi, forwarding metadata bắt buộc bị mất | Fail closed, không xử lý nghiệp vụ |
-| Key rotation có overlap | Chỉ key version còn được cho phép mới xác thực |
-| Public health check | Không bị HMAC filter chặn nếu policy public rõ ràng |
+| No proxy, direct contract request | HMAC valid when canonical target matches |
+| TLS terminated at edge then internal HTTP | Canonical scheme/host remain consistent |
+| Gateway rewrites `/v1` to `/internal` | Server verifies public path if contract signs public path |
+| Client spoofs `Forwarded: host=attacker.test` | Edge strips/overwrites; app ignores forged header |
+| Client spoofs `X-Original-URI` | Cannot alter signed target or pick unauthorized tenant |
+| Two trusted proxies | Picks right hop per contract, no wrong IP/host |
+| `Forwarded` and `X-Forwarded-Host` conflict | Deterministic handling, independent of arbitrary order |
+| IPv6, quoted values, duplicate headers | Parser handles syntax cleanly, rejects invalid input |
+| Reordered query, `+` vs `%20`, `%2F` | Canonicalization matches test vectors |
+| Host with port `443` / default port | Signer and verifier share the same rule |
+| Unicode body, empty body, proxy alters Content-Encoding | Body digest reflects exact contract bytes |
+| Wrong signature, revoked key | `401`; controller never runs |
+| Valid HMAC but wrong authority/tenant | `403` or corresponding resource policy |
+| Expired timestamp, replayed nonce | Blocked before controller |
+| Two concurrent requests with same nonce across instances | At most one request accepted |
+| Nonce store error, required forwarding metadata missing | Fail closed, no business execution |
+| Key rotation with overlap | Only permitted key versions authenticate |
+| Public health check | Not blocked by HMAC filter if explicitly public per policy |
 
-### 13.2. Test canonicalization bằng vector xác định
+### 13.2. Testing Canonicalization With Deterministic Vectors
 
-Ví dụ cùng một logical request:
+Example for the same logical request:
 
 ```text
 Client view:
@@ -453,19 +453,19 @@ Expected canonical target (HMAC-v1):
   https://api.example.test/v1/orders?item=7
 ```
 
-Test cần khẳng định request ký trên canonical target mong đợi sẽ được xác thực, trong khi thay một byte ở path, query hoặc body đã ký sẽ bị từ chối. Sau đó gửi cùng request qua gateway thật để bảo đảm metadata server nhận khớp vector. Nếu hợp đồng không ký scheme, không nên tự thêm scheme vào canonical string trong bước triển khai.
+Tests must assert that a request signed over the expected canonical target authenticates, while modifying a single byte in the signed path, query, or body causes rejection. Next, send the same request through a real gateway to verify the metadata received by the server matches the vector. If the contract does not sign the scheme, do not add the scheme into the canonical string during implementation.
 
-Một test trực tiếp tới service với header `X-Original-URI` không chứng minh header đó đáng tin; đó chỉ là test logic xử lý. Phải kiểm tra thêm rằng chỉ gateway được phép gửi request đến service và mọi header tự khai từ client đã được làm sạch.
+A direct test against the service supplying `X-Original-URI` does not prove that header is trustworthy; it tests only parsing logic. You must also verify that only the gateway can reach the service and that all client-supplied headers are sanitized.
 
-### 13.3. Kiểm tra phân quyền và replay
+### 13.3. Checking Authorization and Replay
 
-Khi signature hợp lệ và `keyId` được xác minh, Spring Security cần nhận principal cùng authority từ server policy. Test `403` bằng **HMAC thật sự hợp lệ** của client thiếu quyền, không bằng signature giả. Với anti-replay, sử dụng nonce mới cho lần request hợp lệ, và gửi lại cùng timestamp/nonce để chứng minh chỉ một request vượt qua.
+Once the signature is valid and `keyId` is verified, Spring Security must populate the principal and server-policy authorities. Test `403` using a **genuinely valid HMAC** from an under-privileged client, not with a bogus signature. For anti-replay, use a fresh nonce for the valid call and replay the exact timestamp/nonce to prove only one request passes.
 
-Không trộn lẫn HTTP 401 do canonical mismatch với 403 do authorization; chúng có nguyên nhân và cách khắc phục khác nhau.
+Do not conflate HTTP 401 from canonical mismatch with 403 from authorization; they have distinct causes and fixes.
 
-## 14. Thực hành: thiết kế một đường đi HMAC qua hai proxy
+## 14. Practice: Designing an HMAC Path Through Two Proxies
 
-Cho kiến trúc:
+Given the architecture:
 
 ```text
 Mobile/Backend client
@@ -474,17 +474,17 @@ Mobile/Backend client
     -> Spring Boot service /api/orders
 ```
 
-Yêu cầu client ký method, public path/query, `Host`, `Content-Type`, body digest, timestamp và nonce; `keyId` chọn khóa HMAC theo client/version. API `POST /api/orders` cần authority `orders:create`. Tất cả proxy đều nằm trong một chính sách trust xác định và service chỉ nhận traffic qua internal proxy.
+Require the client to sign method, public path/query, `Host`, `Content-Type`, body digest, timestamp, and nonce; `keyId` selects the HMAC key by client/version. `POST /api/orders` requires authority `orders:create`. All proxies operate under a defined trust policy and the service accepts traffic only via the internal proxy.
 
-Thực hiện:
+Steps:
 
-1. Chọn điểm xác minh HMAC: tại edge trước rewrite, hoặc tại service với metadata canonical đã được trusted ingress bảo toàn.
-2. Viết tài liệu hợp đồng `HMAC-v1`: thứ tự trường, newline, URI/encoding, header case/value, body hash, key ID, timestamp/nonce và canonical host/port.
-3. Cấu hình ingress loại bỏ `Forwarded`/`X-Forwarded-*` do client khai và ghi lại các trường cần thiết theo nguồn mạng/route được phép.
-4. Cấu hình mỗi proxy để bảo toàn hoặc append metadata có kiểm soát, xác định rõ hop được tin và đường đi raw public URI nếu phải xác minh tại service.
-5. Trong Spring Boot chọn `none`, `native` hoặc `framework` một cách có chủ đích; kiểm tra request values mà HMAC verifier thực sự nhìn thấy.
-6. Tạo HMAC verifier với secret/key version, canonicalization, timestamp, atomic nonce store và response từ chối an toàn; sau xác thực, ủy quyền theo authority/tenant.
-7. Kiểm thử header spoofing, path rewrite, query encoding, body transform, IP chain, replay đồng thời, key revoke và lỗi proxy metadata.
-8. Ghi nhận request ID và nguyên nhân nội bộ khi signature lệch để vận hành; không đưa secret/expected signature vào response hoặc log.
+1. Choose the HMAC verification point: at the edge before rewrite, or at the service using canonical metadata preserved by trusted ingresses.
+2. Document the `HMAC-v1` contract: field order, newlines, URI/encoding, header case/values, body hash, key ID, timestamp/nonce, and canonical host/port.
+3. Configure ingress to strip client-declared `Forwarded`/`X-Forwarded-*` and write required fields based on authorized network/route sources.
+4. Configure each proxy to preserve or append metadata under strict control, explicitly defining trusted hops and the raw public URI path if verifying at the service.
+5. In Spring Boot, intentionally choose `none`, `native`, or `framework`; inspect the exact request values observed by the HMAC verifier.
+6. Implement the HMAC verifier with secret/key versions, canonicalization, timestamp checks, atomic nonce store, and safe rejection responses; after authentication, authorize by authority/tenant.
+7. Test header spoofing, path rewrites, query encoding, body transformations, IP chains, concurrent replays, key revocation, and missing proxy metadata.
+8. Log request IDs and internal reason codes on signature mismatches for operations; never place secrets or expected signatures in responses or logs.
 
-**Tiêu chí hoàn thành:** Service chỉ sử dụng metadata `Forwarded`/`X-Forwarded-*` từ các hop đã thiết lập tin cậy; canonical request được xác minh theo một hợp đồng duy nhất và tương ứng với tài nguyên thực sự được xử lý; HMAC lỗi hoặc replay không chạy business logic; HMAC đúng vẫn phải qua authorization; proxy/gateway không thể bị dùng để giả mạo host, path hay tenant. Khi đó forwarding metadata giúp service hiểu đúng public request mà không phá vỡ ranh giới bảo mật của xác thực HMAC.
+**Completion criteria:** The service consumes `Forwarded`/`X-Forwarded-*` metadata only from established trusted hops; canonical requests are verified under a single contract matching the actual processed resource; failed HMAC or replays never execute business logic; valid HMAC still passes through authorization; and proxies/gateways cannot be abused to spoof host, path, or tenant. Properly bounded, forwarding metadata lets the service understand the public request without breaking HMAC security boundaries.

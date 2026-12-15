@@ -1,132 +1,132 @@
-# Tác động của thiết kế hệ thống đến cá nhân
+# How System Design Impacts Individuals
 
-> **Chương:** Bảo mật và quyền riêng tư  
-> **Phạm vi:** SECURITY_DATA_PROTECTION_PRIVACY — xem xét cách quyết định thiết kế phần mềm ảnh hưởng đến con người trong toàn bộ vòng đời dữ liệu cá nhân: xác định mục đích, giảm thu thập, minh bạch, chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.
+> **Chapter:** Security and Privacy  
+> **Scope:** SECURITY_DATA_PROTECTION_PRIVACY — examining how software design decisions affect people across the entire personal data lifecycle: purpose definition, collection minimization, transparency, sharing, retention, deletion, and privacy impact assessments.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao một lựa chọn kiến trúc, mô hình dữ liệu, thuật toán hoặc giao diện có thể ảnh hưởng đến quyền riêng tư, sự tự chủ và cơ hội của cá nhân.
-2. Phân biệt **hệ thống an toàn về kỹ thuật** với **hệ thống xử lý dữ liệu có trách nhiệm**, và nhận diện các rủi ro quyền riêng tư ngay cả khi không có tấn công hay rò rỉ.
-3. Đọc một luồng dữ liệu để phát hiện các điểm thu thập, liên kết danh tính, suy luận, truy cập, chia sẻ, lưu giữ và xóa có thể gây tác động bất lợi.
-4. Đề xuất thay đổi cụ thể theo hướng **Privacy by Design** và **Privacy by Default**, đồng thời hiểu giới hạn của từng biện pháp.
-5. Thực hiện một phân tích tác động quyền riêng tư sơ bộ dựa trên bối cảnh người dùng, mức độ tác động, khả năng xảy ra và rủi ro còn lại.
+1. Explain why a choice of architecture, data model, algorithm, or interface can affect an individual's privacy, autonomy, and opportunities.
+2. Distinguish **a technically secure system** from **a system that processes data responsibly**, and identify privacy risks even when there is no attack or leak.
+3. Read a data flow to spot collection, identity-linkage, inference, access, sharing, retention, and deletion points that can cause adverse impact.
+4. Propose concrete changes aligned with **Privacy by Design** and **Privacy by Default**, while understanding the limits of each measure.
+5. Conduct a preliminary privacy impact analysis based on user context, severity of impact, likelihood, and residual risk.
 
-## 1. Một thiết kế tưởng chừng hợp lý có thể gây tác động gì?
+## 1. What Impact Can a Seemingly Reasonable Design Have?
 
-Một nền tảng học trực tuyến muốn giúp cố vấn học tập phát hiện sớm người có nguy cơ bỏ học. Nhóm phát triển ghi lại thời điểm đăng nhập, từng bài đã đọc, thời lượng mở màn hình, những lần trả lời sai và vị trí đăng nhập. Sau đó hệ thống tạo nhãn **“nguy cơ cao”** trên trang quản trị của giảng viên.
+An online learning platform wants to help academic advisors identify learners at risk of dropping out early. The development team logs login timestamps, every lesson read, screen open durations, incorrect answers, and login locations. The system then generates a **"high risk"** label on the instructor's admin page.
 
-Hệ thống có thể được bảo vệ bằng HTTPS, mã hóa cơ sở dữ liệu, xác thực đa yếu tố và phân quyền hợp lệ. Tuy vậy, người học vẫn có thể chịu tác động:
+The system may be protected with HTTPS, database encryption, multi-factor authentication, and valid access controls. Still, learners can experience impacts:
 
-- Một người mở bài học để đọc ngoại tuyến bị đánh giá là ít tương tác vì không để lại sự kiện trực tuyến.
-- Giảng viên nhìn thấy nhãn “nguy cơ cao” nhưng không biết mô hình đã suy luận ra sao, từ đó hạ thấp kỳ vọng về năng lực người học.
-- Người học không biết hệ thống theo dõi các tín hiệu nào, không có cách sửa dữ liệu sai hoặc yêu cầu xem xét kết luận.
-- Dữ liệu vị trí và lịch sinh hoạt được lưu lâu hơn nhu cầu hỗ trợ học tập và có thể được dùng về sau cho mục đích khác.
+- Someone who opens a lesson to read offline is rated as low-engagement because they leave no online events.
+- An instructor sees the "high risk" label without knowing how the model inferred it, lowering expectations of the learner's ability.
+- Learners do not know which signals the system tracks, and have no way to correct inaccurate data or request a review of the conclusion.
+- Location data and activity schedules are stored longer than the academic support need and may later be used for other purposes.
 
-Không nhất thiết có kẻ tấn công mới xảy ra những hệ quả này. Chúng xuất hiện từ **quyết định thiết kế**: thu thập tín hiệu nào, lấy độ chi tiết ra sao, biến dữ liệu thành nhãn như thế nào, hiển thị nhãn cho ai và quyết định nào dựa vào nhãn.
+No attacker is required for these consequences to occur. They emerge from **design decisions**: which signals to collect, at what granularity, how data is turned into labels, to whom labels are shown, and which decisions rely on those labels.
 
-**Câu hỏi trung tâm của bài:** một thay đổi tưởng như nhỏ trong hệ thống sẽ thay đổi cuộc sống, lựa chọn hoặc cách người khác đối xử với cá nhân như thế nào?
+**Central question of this lesson:** how will a seemingly small change in the system alter a person's life, choices, or how others treat them?
 
-## 2. Thiết kế kỹ thuật luôn có hệ quả đối với con người
+## 2. Technical Design Always Has Human Consequences
 
-Kỹ sư thường mô tả hệ thống bằng bảng, sự kiện, API, vai trò và hạ tầng. Người dùng lại trải nghiệm hệ thống qua những điều rất cụ thể: họ phải cung cấp gì, ai biết gì về họ, một kết quả có công bằng không và họ có sửa được sai sót không.
+Engineers typically describe a system using tables, events, APIs, roles, and infrastructure. Users experience the system through concrete realities: what they must provide, who knows what about them, whether an outcome is fair, and whether they can fix errors.
 
-Một trường dữ liệu mới không chỉ là một cột trong database. Nó có thể làm tăng khả năng nhận diện hoặc suy luận về một người. Một dashboard mới không chỉ là giao diện; nó quyết định ai có thể quan sát và đánh giá người khác. Một thời hạn lưu mặc định không chỉ là cấu hình; nó quyết định dữ liệu về quá khứ còn tồn tại bao lâu.
+A new data field is not merely a column in a database. It can increase identifiability or inference capability about a person. A new dashboard is not merely a UI; it decides who can observe and evaluate others. A default retention period is not merely a config value; it decides how long past data continues to exist.
 
-### 2.1. Bảo mật và quyền riêng tư giải quyết các câu hỏi liên quan nhưng khác nhau
+### 2.1. Security and Privacy Address Related Yet Different Questions
 
-| Góc nhìn | Câu hỏi thiết kế | Ví dụ |
+| Perspective | Design Question | Example |
 | --- | --- | --- |
-| **Bảo mật thông tin (security)** | Có ai truy cập, sửa, đánh cắp hoặc phá hủy dữ liệu trái phép không? | Nhân viên ngoài nhóm hỗ trợ không thể mở hồ sơ người học. |
-| **Quyền riêng tư (privacy)** | Việc thu thập và sử dụng dữ liệu có cần thiết, phù hợp, minh bạch và tôn trọng cá nhân không? | Nhân viên hỗ trợ có cần nhìn thấy toàn bộ lịch sử tương tác của người học để giải quyết lỗi thanh toán? |
-| **Bảo vệ dữ liệu cá nhân** | Tổ chức quản trị mục đích, cơ sở xử lý, quyền, bên nhận, thời gian lưu và kết thúc xử lý thế nào? | Có chính sách và luồng thực thi yêu cầu chỉnh sửa/xóa trên các hệ thống liên quan. |
+| **Information security (security)** | Can anyone access, alter, steal, or destroy data without authorization? | Staff outside the support team cannot open learner profiles. |
+| **Privacy** | Is the collection and use of data necessary, appropriate, transparent, and respectful of individuals? | Does a support agent need to see the learner's entire interaction history to resolve a billing error? |
+| **Personal data protection** | How does the organization govern purposes, processing bases, rights, recipients, retention periods, and end of processing? | Policies and workflows exist to execute rectification/deletion requests across related systems. |
 
-**Bảo mật là điều kiện quan trọng để bảo vệ quyền riêng tư, nhưng không đủ.** Một hệ thống có thể bảo vệ rất tốt một kho dữ liệu mà tổ chức không nên thu thập ngay từ đầu. Ngược lại, quy trình thu thập có mục đích rõ ràng vẫn có thể gây hại khi kiểm soát truy cập yếu.
+**Security is an important prerequisite for protecting privacy, but it is not enough.** A system can tightly protect a data store that the organization should never have collected in the first place. Conversely, a collection process with a clear purpose can still cause harm when access controls are weak.
 
-### 2.2. Sáu cơ chế khiến thiết kế ảnh hưởng đến cá nhân
+### 2.2. Six Mechanisms Through Which Design Affects Individuals
 
-| Cơ chế | Thay đổi kỹ thuật | Tác động có thể xảy ra |
+| Mechanism | Technical Change | Potential Impact |
 | --- | --- | --- |
-| **Quan sát** | Ghi nhiều sự kiện, thời điểm và hành vi hơn | Người dùng bị theo dõi ngoài kỳ vọng, có cảm giác không thể học hỏi hay thử nghiệm riêng tư. |
-| **Liên kết** | Kết nối dữ liệu từ tài khoản, thiết bị, đối tác hoặc phiên truy cập | Thông tin rời rạc trở thành hồ sơ đầy đủ về một người. |
-| **Suy luận** | Tạo nhãn, điểm số hoặc dự đoán từ dữ liệu | Người dùng có thể bị hiểu sai, phân nhóm hoặc đối xử khác biệt. |
-| **Phơi lộ** | Mở rộng API, dashboard, quyền xem hoặc phạm vi chia sẻ | Thông tin về họ đến với người không cần biết, kể cả người dùng nội bộ có tài khoản hợp lệ. |
-| **Kéo dài** | Giữ dữ liệu và bản sao lâu hơn cần thiết | Rủi ro tích lũy; thông tin cũ có thể bị dùng trong bối cảnh mới. |
-| **Giới hạn lựa chọn** | Đặt mặc định, thiết kế thông báo hoặc nút điều khiển khó hiểu | Cá nhân khó biết, từ chối, điều chỉnh hoặc yêu cầu xử lý dữ liệu của mình. |
+| **Observation** | Logging more events, timestamps, and behaviors | Users are tracked beyond expectations, feeling unable to learn or explore privately. |
+| **Linkage** | Connecting data across accounts, devices, partners, or sessions | Fragmented details merge into a comprehensive profile of a person. |
+| **Inference** | Generating labels, scores, or predictions from data | Users may be misunderstood, categorized, or treated differently. |
+| **Exposure** | Expanding APIs, dashboards, viewing rights, or sharing scope | Information about them reaches people who have no need to know, including internal users with valid accounts. |
+| **Persistence / Prolongation** | Keeping data and copies longer than needed | Cumulative risk; old information may be used in new contexts. |
+| **Limiting choice** | Setting confusing defaults, notices, or controls | Individuals struggle to understand, opt out of, adjust, or request handling of their data. |
 
-Những cơ chế này có thể tương tác: một bản ghi hành vi rất chi tiết, được liên kết với danh tính và lưu lâu năm, có tác động khác hẳn số liệu tổng hợp trong vài ngày.
+These mechanisms can interact: a highly detailed behavioral log linked to identity and stored for years has an entirely different impact from aggregated metrics kept for a few days.
 
-## 3. Tác động thực tế: ai chịu ảnh hưởng và theo cách nào?
+## 3. Real-World Impact: Who Is Affected and How?
 
-Không nên đánh giá quyền riêng tư chỉ bằng câu hỏi “có lộ thông tin hay không?”. Cần xét cả các hệ quả trực tiếp, gián tiếp, tích lũy và khả năng con người tự khắc phục.
+Privacy should not be evaluated solely by asking "did information leak?". Direct, indirect, and cumulative consequences as well as people's ability to seek redress must also be considered.
 
-| Nhóm tác động | Biểu hiện thực tế | Ví dụ trong nền tảng học |
+| Impact Category | Practical Manifestation | Example on a Learning Platform |
 | --- | --- | --- |
-| **Mất tự chủ** | Không biết hoặc khó tác động đến việc dữ liệu về mình được dùng | Lịch sử học được tự động dùng cho quảng cáo mà không được giải thích phù hợp. |
-| **Tổn hại danh tiếng hoặc quan hệ** | Thông tin ngoài bối cảnh bị hiểu sai hoặc lan truyền | Người quản lý xem nhãn “ít nỗ lực” dựa trên thời gian mở bài học. |
-| **Đối xử bất lợi** | Chấm điểm hay suy luận thiếu chính xác dẫn đến cơ hội khác nhau | Thuật toán gợi ý loại học viên khỏi chương trình hỗ trợ vì dữ liệu thiếu. |
-| **Rủi ro tài chính và an toàn** | Lộ vị trí, định danh, liên hệ hoặc thông tin nhạy cảm | Bản ghi vị trí và thói quen bị truy cập và sử dụng sai. |
-| **Gánh nặng khắc phục** | Khó truy cập, sửa, chuyển hoặc xóa thông tin | Người học phải liên hệ nhiều bộ phận để sửa một kết quả ghi sai. |
-| **Tác động dài hạn** | Hồ sơ tồn tại và theo cá nhân qua nhiều bối cảnh | Dữ liệu đánh giá từ khóa học cũ được đưa vào quyết định tuyển dụng sau này. |
+| **Loss of autonomy** | Not knowing or being unable to influence how data about oneself is used | Learning history is automatically used for advertising without appropriate explanation. |
+| **Reputational or relational harm** | Out-of-context information is misinterpreted or spread | A manager sees a "low effort" label based on lesson open duration. |
+| **Adverse treatment** | Inaccurate scoring or inference leads to unequal opportunities | An algorithm suggests excluding a learner from a support program due to missing data. |
+| **Financial and safety risks** | Exposure of location, identifiers, contacts, or sensitive info | Location records and habits are accessed and misused. |
+| **Remediation burden** | Difficulty accessing, correcting, porting, or deleting information | A learner must contact multiple departments to fix an erroneously recorded result. |
+| **Long-term impact** | Profiles persist and follow individuals across contexts | Evaluation data from an old course feeds into later hiring decisions. |
 
-**Tác động phụ thuộc bối cảnh.** Thời điểm trực tuyến có thể là dữ liệu vận hành ít nhạy cảm trong một bài học thử, nhưng lại tiết lộ thói quen sinh hoạt khi được gom qua nhiều tháng. Một nhãn rủi ro hiển thị riêng cho người học khác với nhãn công khai cho giáo viên, quản trị viên hoặc đối tác tuyển dụng.
+**Impact depends on context.** Online timestamps may be low-sensitivity operational data in a trial lesson, yet reveal daily routines when aggregated over months. A risk label shown privately to a learner differs from one exposed to teachers, administrators, or recruiting partners.
 
-Đánh giá phải xem xét cả người không trực tiếp sử dụng tính năng. Chẳng hạn, danh bạ được một học viên tải lên có thể chứa dữ liệu của những người chưa từng đăng ký hệ thống. Nhóm dễ bị tổn thương hoặc phụ thuộc vào dịch vụ có thể chịu hậu quả nghiêm trọng hơn vì họ ít khả năng từ chối hoặc khiếu nại.
+Assessments must also consider people who do not directly use the feature. For example, a contact list uploaded by a learner may contain data about people who never registered on the system. Vulnerable groups or people dependent on a service may suffer harsher consequences because they have less ability to refuse or appeal.
 
-## 4. Đọc luồng dữ liệu như một hành trình tác động
+## 4. Reading a Data Flow as an Impact Journey
 
-Khi một tính năng được thiết kế, hãy theo dõi dữ liệu từ lúc nảy sinh nhu cầu đến lúc xử lý kết thúc.
+When a feature is designed, follow the data from when the need arises until processing ends.
 
 ~~~~mermaid
 flowchart LR
-    A[Người học] --> B[Ứng dụng và SDK]
-    B --> C[(Tài khoản và tiến độ)]
-    B --> D[(Nhật ký và sự kiện)]
-    C --> E[Chức năng hỗ trợ]
-    D --> F[Phân tích / Mô hình]
-    F --> G[Bảng điểm và đề xuất]
-    G --> H[Giáo viên / Cố vấn]
-    D --> I[Nhà cung cấp phân tích]
-    C --> J[Xóa / giới hạn / lưu theo căn cứ]
+    A[Learner] --> B[App and SDK]
+    B --> C[(Account and Progress)]
+    B --> D[(Logs and Events)]
+    C --> E[Support Features]
+    D --> F[Analytics / Models]
+    F --> G[Scorecards and Recommendations]
+    G --> H[Instructor / Advisor]
+    D --> I[Analytics Vendor]
+    C --> J[Delete / Restrict / Retain by Basis]
     D --> J
-    I -. Nghĩa vụ hợp đồng và xử lý kết thúc .-> J
+    I -. Contractual obligations and end of processing .-> J
 ~~~~
 
-Sơ đồ thể hiện các điểm phải đặt câu hỏi, không mô tả một kiến trúc bắt buộc. Khi triển khai thực tế còn có thể có CDN, cache, hệ thống quan sát lỗi, công cụ hỗ trợ, bản sao lưu, dữ liệu xuất thủ công và nhà thầu phụ.
+The diagram shows points where questions must be asked, not a mandatory architecture. In real deployments, there may also be CDNs, caches, error observability tools, support tools, backups, manual exports, and subprocessors.
 
-Ở mỗi mũi tên, cần làm rõ:
+At every arrow, clarify:
 
-1. **Nguồn và loại dữ liệu:** ai tạo ra, là dữ liệu gốc hay suy luận, có nhận diện được người không?
-2. **Mục đích và tính cần thiết:** hoạt động xử lý nào thực sự cần dữ liệu này; có thể giảm số lượng hoặc độ chi tiết không?
-3. **Người nhận và quyền truy cập:** cá nhân, đội nhóm, dịch vụ hoặc đối tác nào xem, thay đổi hoặc kết hợp dữ liệu?
-4. **Ngữ cảnh và kỳ vọng:** người bị ảnh hưởng có thể biết và dự đoán hoạt động này không? Có lựa chọn hoặc cơ chế thực hiện quyền tương ứng không?
-5. **Thời gian và cách kết thúc:** dữ liệu, bản sao, nhật ký, dữ liệu phát sinh và kết quả suy luận sẽ được xử lý ra sao khi hết nhu cầu?
-6. **Hậu quả khi sai:** dữ liệu sai, mô hình sai, cấu hình sai hay thay đổi mục đích sẽ ảnh hưởng đến con người như thế nào?
+1. **Source and data type:** who generates it, is it raw or inferred, and can it identify a person?
+2. **Purpose and necessity:** which processing activity genuinely needs this data; can volume or granularity be reduced?
+3. **Recipients and access permissions:** which individuals, teams, services, or partners view, modify, or combine the data?
+4. **Context and expectations:** can affected individuals know and reasonably expect this activity? Are there corresponding choices or rights mechanisms?
+5. **Duration and end state:** how will data, copies, logs, derived data, and inferred results be handled once the need ends?
+6. **Consequences of errors:** how will wrong data, wrong models, misconfigurations, or purpose drift affect people?
 
-Một sơ đồ kỹ thuật có ích khi biến “hệ thống xử lý dữ liệu” thành các quyết định có chủ sở hữu và có thể kiểm tra.
+A technical diagram is useful when it turns "a data processing system" into decisions with clear owners and verifiable checks.
 
-## 5. Những quyết định thiết kế có ảnh hưởng lớn
+## 5. High-Impact Design Decisions
 
-### 5.1. Thu thập và mô hình dữ liệu: trường nào thật sự cần?
+### 5.1. Collection and Data Modeling: Which Fields Are Truly Needed?
 
-**Tình huống:** tính năng cá nhân hóa lịch học hỏi ngày sinh đầy đủ, địa chỉ nhà và tọa độ GPS. Nhưng thuật toán thực tế chỉ cần múi giờ và khung giờ người học muốn nhận nhắc nhở.
+**Scenario:** a study-schedule personalization feature asks for full date of birth, home address, and GPS coordinates. Yet the algorithm actually only needs the time zone and time slots when the learner wants reminders.
 
-Những thay đổi hợp lý:
+Reasonable changes:
 
-- Cho người học tự chọn múi giờ hoặc khung giờ học nếu đủ đáp ứng mục đích.
-- Không bắt buộc cung cấp thông tin không cần để tạo lịch.
-- Tách dữ liệu dùng cho vận hành thiết yếu khỏi dữ liệu bổ sung cho chức năng tùy chọn.
-- Không dùng một ID cố định chung cho mọi hệ thống nếu việc liên kết không cần thiết.
-- Xác định rõ trường nào được suy ra, trường nào được người dùng cung cấp và trường nào chỉ dùng tạm thời.
+- Let learners choose their time zone or study windows if that satisfies the purpose.
+- Do not make fields mandatory when they are unnecessary to generate the schedule.
+- Separate data needed for essential operations from supplemental data for optional features.
+- Do not reuse a single persistent ID across all systems if cross-linking is unnecessary.
+- Clearly distinguish which fields are inferred, user-provided, or used only ephemerally.
 
-Giảm thu thập còn giảm chi phí phân quyền, mã hóa, kiểm soát bên thứ ba và xử lý yêu cầu xóa sau này. Tuy nhiên, **ít trường dữ liệu không tự động có nghĩa là vô danh**: mã thiết bị, sự kiện và thời gian có thể được ghép để nhận diện gián tiếp.
+Minimizing collection also reduces downstream costs for access control, encryption, third-party oversight, and fulfilling deletion requests. However, **fewer fields do not automatically mean anonymity**: device IDs, events, and timestamps can still be combined for indirect identification.
 
-### 5.2. Sự kiện, nhật ký và telemetry: quan sát hệ thống hay quan sát con người?
+### 5.2. Events, Logs, and Telemetry: Observing the System or Observing People?
 
-Log giúp phát hiện lỗi, gian lận và sự cố. Nhưng đưa toàn bộ query string, nội dung biểu mẫu, token xác thực hoặc thông tin người dùng vào log có thể biến công cụ vận hành thành kho dữ liệu cá nhân khó kiểm soát.
+Logs help detect bugs, fraud, and incidents. Yet putting full query strings, form contents, authentication tokens, or user details into logs can turn operational tooling into a hard-to-govern personal data store.
 
-**Ví dụ sự kiện ban đầu:**
+**Initial event example:**
 
 ~~~~json
 {
@@ -138,7 +138,7 @@ Log giúp phát hiện lỗi, gian lận và sự cố. Nhưng đưa toàn bộ 
 }
 ~~~~
 
-**Biến thể hướng tới mục đích đo mức sử dụng nội dung:**
+**Variant tailored to measuring content usage:**
 
 ~~~~json
 {
@@ -149,309 +149,309 @@ Log giúp phát hiện lỗi, gian lận và sự cố. Nhưng đưa toàn bộ 
 }
 ~~~~
 
-Biến thể thứ hai chỉ minh họa **giảm chi tiết payload**. Nó chưa chứng minh dữ liệu không còn nhận diện được vì SDK, IP, cookie, đường truyền, bộ thu hoặc khóa liên kết ở hệ thống khác có thể chứa định danh. Cần đánh giá toàn bộ ngữ cảnh, không chỉ JSON gửi từ trình duyệt.
+The second variant illustrates only **reducing payload detail**. It does not prove the data is no longer identifiable, since SDKs, IP addresses, cookies, transport channels, collectors, or linkage keys in other systems may still carry identifiers. The entire context must be assessed, not just JSON emitted from the browser.
 
-Các thực hành hữu ích:
+Helpful practices:
 
-- Xác định chỉ số thực sự cần, rồi thiết kế sự kiện ở mức đủ đo.
-- Lọc dữ liệu nhạy cảm tại nguồn; tránh sao chép nội dung biểu mẫu hoặc bí mật vào log.
-- Phân tách log an ninh cần thiết khỏi dữ liệu đo hiệu quả sản phẩm, kèm quyền truy cập và thời hạn lưu riêng.
-- Có quy trình truy cập log cho mục đích xử lý sự cố, tránh dùng log vận hành để âm thầm phân tích nhân sự hoặc hành vi không liên quan.
-- Kiểm tra xem công cụ lỗi, SDK, analytics hoặc thông báo có tự động đính kèm trường nào không.
+- Identify the metrics genuinely needed, then design events at a level just sufficient to measure them.
+- Filter sensitive data at the source; avoid copying form contents or secrets into logs.
+- Separate essential security logs from product-performance telemetry, with distinct access permissions and retention limits.
+- Establish a workflow for accessing logs during incident handling, avoiding quietly using operational logs to analyze staff or unrelated behaviors.
+- Verify whether error-tracking tools, SDKs, analytics, or notifications automatically attach additional fields.
 
-### 5.3. Quyền truy cập và giao diện quản trị: “được phép xem” chưa đủ
+### 5.3. Access Permissions and Admin UIs: "Permitted to View" Is Not Enough
 
-Role-based access control (RBAC) giới hạn vai trò, nhưng một vai trò rộng cũng có thể tạo khả năng quan sát quá mức. Ví dụ, nhân viên hỗ trợ chỉ cần biết trạng thái thanh toán để xử lý hóa đơn, nhưng một trang hồ sơ tổng hợp lại hiển thị kết quả kiểm tra, lịch đăng nhập và ghi chú tư vấn.
+Role-based access control (RBAC) restricts roles, yet a broad role can still enable excessive observation. For instance, a support agent only needs payment status to resolve an invoice, yet a unified profile page displays quiz scores, login schedules, and counseling notes.
 
-Thiết kế có thể cải thiện bằng:
+Design can be improved via:
 
-- **Giới hạn theo nhiệm vụ:** giao diện và API chỉ trả trường liên quan đến thao tác đang thực hiện.
-- **Giới hạn theo bản ghi:** tài khoản quản trị chỉ truy cập nhóm người dùng thuộc phạm vi phụ trách.
-- **Truy cập đặc quyền có lý do:** tác vụ đặc biệt được cấp quyền phù hợp, có thời hạn và ghi nhật ký kiểm tra.
-- **Tách vai trò:** người vận hành hệ thống không mặc nhiên có quyền đọc thông tin nội dung của người học.
-- **Kiểm tra dữ liệu xuất:** tính năng download CSV, tìm kiếm hàng loạt và API nội bộ phải có kiểm soát tương xứng.
+- **Task-scoped limits:** UIs and APIs return only fields relevant to the action being performed.
+- **Record-scoped limits:** admin accounts access only the cohort of users they are responsible for.
+- **Justified privileged access:** special tasks receive scoped, time-bound access with audit logging.
+- **Separation of duties:** system operators do not by default have permission to read learners' content details.
+- **Export controls:** CSV downloads, bulk search, and internal APIs must have commensurate controls.
 
-Ghi nhật ký kiểm toán là cần thiết ở nhiều trường hợp, nhưng bản thân nhật ký cũng có thể chứa dữ liệu cá nhân. Phải tối thiểu hóa và bảo vệ nhật ký theo mục đích vận hành, tránh biến việc kiểm tra truy cập thành giám sát không giới hạn.
+Audit logging is necessary in many cases, yet audit logs themselves can contain personal data. Logs must be minimized and protected according to operational purpose, avoiding turning access auditing into unbounded surveillance.
 
-### 5.4. Mặc định và giao diện lựa chọn: kiến trúc hành vi của sản phẩm
+### 5.4. Defaults and Choice Interfaces: The Behavioral Architecture of a Product
 
-Người dùng thường chấp nhận lựa chọn mặc định. Bởi vậy, một checkbox được chọn sẵn, thông báo quá mơ hồ hoặc quy trình tắt theo dõi khó tìm có thể thay đổi đáng kể mức độ chia sẻ dữ liệu trên thực tế.
+Users commonly accept default options. Consequently, a pre-checked box, vague notice, or hard-to-find tracking opt-out can drastically alter actual data sharing in practice.
 
-| Quyết định giao diện | Khả năng tác động | Cách thiết kế có trách nhiệm |
+| UI Decision | Potential Impact | Responsible Design |
 | --- | --- | --- |
-| Mặc định công khai hồ sơ học tập | Người khác nhìn thấy tiến độ ngoài kỳ vọng | Mặc định giới hạn chia sẻ, giải thích rõ trước khi công khai. |
-| Gộp “đăng ký học” với đồng ý tiếp thị | Người học khó phân biệt mục đích thiết yếu và tùy chọn | Tách mục đích, trình bày điều kiện và lựa chọn phù hợp với cơ sở xử lý. |
-| Chỉ thông báo qua văn bản dài, khó hiểu | Người dùng không hình dung được mức theo dõi | Giải thích ngắn tại thời điểm thu thập, có phần chi tiết dễ truy cập. |
-| Cho bật tính năng trong một bước nhưng tắt phải qua nhiều màn hình | Người dùng khó thay đổi lựa chọn | Đặt điều khiển ở vị trí dễ tìm, nhãn rõ ràng, phản hồi kết quả. |
-| Không cho sửa dữ liệu suy luận sai | Nhãn đánh giá tồn tại dù dữ liệu đầu vào sai | Có kênh báo lỗi, sửa hoặc yêu cầu xem xét theo điều kiện áp dụng. |
+| Public learning profile by default | Others see progress beyond expectations | Restrict sharing by default; explain clearly before making public. |
+| Bundling "course enrollment" with marketing consent | Learners struggle to distinguish essential and optional purposes | Separate purposes; present conditions and choices suited to the processing basis. |
+| Notice buried only in long, dense text | Users cannot grasp the extent of tracking | Provide concise explanation at collection time, with easily accessible details. |
+| Enabling a feature in one step, disabling across many screens | Users struggle to change their choice | Place controls in an easy-to-find spot with clear labels and outcome feedback. |
+| No way to correct inaccurate inferred data | Evaluation labels persist despite wrong input data | Provide channels to report errors, rectify, or request review under applicable conditions. |
 
-**Privacy by Default** hướng tới lựa chọn ban đầu có phạm vi xử lý cần thiết cho tính năng. Nó không có nghĩa mọi tùy chọn đều phải tắt trong mọi dịch vụ; cần xác định hoạt động thiết yếu, cơ sở xử lý và kỳ vọng hợp lý theo bối cảnh.
+**Privacy by Default** aims for initial settings whose processing scope is strictly what is necessary for the feature. It does not mean every setting must be turned off in every service; essential operations, processing bases, and reasonable contextual expectations must be established.
 
-### 5.5. Chia sẻ dữ liệu, SDK và bên thứ ba: mở rộng phạm vi tác động
+### 5.5. Data Sharing, SDKs, and Third Parties: Expanding the Impact Surface
 
-Tích hợp một thư viện phân tích có thể thêm nhiều luồng dữ liệu không thấy rõ trên màn hình: mã thiết bị, địa chỉ IP, lịch sử sự kiện, dữ liệu trình duyệt và mã liên kết giữa nhiều ứng dụng. Việc một nhà cung cấp có chứng nhận bảo mật không tự quyết định hoạt động chia sẻ đó có cần thiết và phù hợp với mục đích hay không.
+Integrating an analytics library can introduce hidden data flows not visible on screen: device IDs, IP addresses, event histories, browser data, and cross-app linkage IDs. A vendor holding a security certification does not by itself decide whether that sharing is necessary and compatible with the purpose.
 
-Trước khi kết nối, hãy làm rõ:
+Before connecting, clarify:
 
-1. **Mục đích:** bên nhận xử lý để thực hiện dịch vụ nào?
-2. **Phạm vi:** những trường, sự kiện và định danh nào thực sự được gửi đi, kể cả trường tự động?
-3. **Quyền sử dụng tiếp:** bên nhận có được dùng để quảng cáo, tạo hồ sơ hay huấn luyện mô hình cho mục đích riêng không?
-4. **Chuyển tiếp:** có nhà thầu phụ hoặc dịch vụ khác cùng tiếp cận không?
-5. **An toàn và lưu giữ:** dữ liệu được bảo vệ thế nào, giữ bao lâu, xóa và trả lại ra sao?
-6. **Trách nhiệm:** ai xử lý yêu cầu của chủ thể dữ liệu, sự cố và thay đổi nhà cung cấp?
+1. **Purpose:** what service does the recipient process the data to deliver?
+2. **Scope:** which fields, events, and identifiers are actually transmitted, including auto-captured fields?
+3. **Downstream use rights:** can the recipient use data for ads, profiling, or model training for its own purposes?
+4. **Onward transfers:** do subprocessors or other services also gain access?
+5. **Security and retention:** how is data protected, how long is it kept, and how is it deleted or returned?
+6. **Accountability:** who handles data subject requests, incidents, and vendor changes?
 
-Có thể dùng dữ liệu tổng hợp, token theo phạm vi, bộ lọc phía máy chủ hoặc tự vận hành một số chức năng khi phù hợp. Dù chọn giải pháp nào, phải kiểm tra luồng thực tế, bao gồm các định danh do trình duyệt và SDK tự tạo.
+Where appropriate, use aggregated data, scoped tokens, server-side filtering, or self-host certain functions. Whichever approach is chosen, verify actual flows, including identifiers automatically generated by browsers and SDKs.
 
-### 5.6. Phân tích, suy luận và tự động hóa: dữ liệu trở thành quyết định
+### 5.6. Analytics, Inference, and Automation: Data Becomes Decisions
 
-Dữ liệu gốc thường có sai lệch. Thời gian mở bài học không đồng nghĩa thời gian tập trung; tốc độ hoàn thành không phản ánh đầy đủ năng lực; lịch sử truy cập trên thiết bị chung có thể không thuộc một người.
+Raw data often carries bias. Lesson open time does not equal focused study time; completion speed does not fully reflect competence; access history on a shared device may not belong to one person.
 
-Một hệ thống chấm điểm hoặc phân loại có thể khuếch đại sai lệch khi:
+A scoring or classification system can amplify bias when it:
 
-- Dùng dữ liệu đại diện kém cho một nhóm người dùng.
-- Không phân biệt tương quan với nguyên nhân.
-- Hiển thị kết quả dự đoán như kết luận chắc chắn.
-- Cho phép người quản trị sử dụng một nhãn để từ chối cơ hội mà không có đánh giá bổ sung.
-- Giữ nhãn sau khi dữ liệu đầu vào đã được chỉnh sửa.
+- Uses data poorly representative of a user group.
+- Fails to distinguish correlation from causation.
+- Displays predictive output as an established fact.
+- Lets administrators use a label to deny opportunities without further evaluation.
+- Retains the label after underlying input data has been corrected.
 
-Các biện pháp có thể gồm giới hạn mục đích suy luận, đánh giá độ chính xác và tác động theo nhóm, hiển thị mức không chắc chắn phù hợp, lưu nguồn dữ liệu và phiên bản mô hình có kiểm soát, cho phép sửa dữ liệu và có con đường xem xét bởi con người khi quyết định có ảnh hưởng đáng kể.
+Mitigations can include limiting inference purposes, evaluating accuracy and group-level impact, displaying appropriate uncertainty, keeping controlled lineage of data sources and model versions, allowing data correction, and providing human review when decisions have significant effects.
 
-**Một mô hình không cần phải lộ dữ liệu mới gây tổn hại.** Kết luận sai nhưng chỉ được xem bởi người có quyền vẫn có thể gây bất công.
+**A model does not need to leak data to cause harm.** An inaccurate conclusion viewed only by authorized personnel can still produce unfairness.
 
-### 5.7. Lưu giữ, xóa và sao lưu: hành vi của hệ thống sau khi người dùng rời đi
+### 5.7. Retention, Deletion, and Backups: System Behavior After Users Leave
 
-Dữ liệu thường tồn tại ở nhiều nơi: cơ sở dữ liệu chính, cache, hàng đợi, object storage, báo cáo xuất, search index, nhật ký, snapshot, sao lưu, môi trường thử nghiệm và hệ thống của đối tác.
+Data often exists in many places: primary databases, caches, queues, object storage, exported reports, search indexes, logs, snapshots, backups, test environments, and partner systems.
 
-Một nút “xóa tài khoản” chỉ xóa bản ghi chính có thể khiến:
+An "account deletion" button that deletes only the primary record can cause:
 
-- Dữ liệu tiếp tục xuất hiện trong báo cáo hoặc công cụ tìm kiếm nội bộ.
-- Tài khoản được phục hồi nhầm từ bản sao đồng bộ hoặc bản sao lưu.
-- Nhà cung cấp tiếp tục giữ bản sao ngoài mục đích đã kết thúc.
-- Dữ liệu suy luận gắn với ID cũ vẫn ảnh hưởng đến cùng người khi họ đăng ký lại.
+- Data to keep appearing in internal reports or search tools.
+- Accounts to be accidentally restored from sync replicas or backups.
+- Vendors to keep copies beyond the ended purpose.
+- Inferred data tied to an old ID to still affect the same person if they re-register.
 
-Thiết kế chu trình lưu giữ và kết thúc xử lý nên xác định:
+Designing the retention and end-of-processing lifecycle should specify:
 
-| Thành phần | Câu hỏi thiết kế |
+| Component | Design Question |
 | --- | --- |
-| Dữ liệu gốc | Lưu theo thời hạn hay tiêu chí nào, dựa trên mục đích và nghĩa vụ nào? |
-| Kết quả suy luận | Có cần xóa/điều chỉnh khi dữ liệu gốc sai hoặc hết mục đích không? |
-| Cache và index | Việc xóa có lan truyền được không, mức trễ chấp nhận là bao nhiêu? |
-| Bản sao lưu | Có chính sách vòng đời, giới hạn truy cập và cách tránh khôi phục dữ liệu đã xóa không? |
-| Nhà cung cấp | Có nghĩa vụ và cơ chế xác nhận xóa hoặc hoàn trả không? |
-| Hồ sơ yêu cầu | Cần giữ chứng cứ xử lý nào và trong thời gian nào cho mục đích trách nhiệm giải trình? |
+| Raw data | Stored for what duration or criteria, under which purpose and obligation? |
+| Inferred results | Must they be deleted/adjusted when source data is wrong or purpose ends? |
+| Caches and indexes | Can deletion propagate, and what latency is acceptable? |
+| Backups | Are there lifecycle policies, access limits, and ways to avoid restoring deleted data? |
+| Vendors | Are there obligations and verification mechanisms for deletion or return? |
+| Request records | What proof of handling must be kept, and for how long, for accountability? |
 
-Không nên hứa “xóa tuyệt đối tức thì trên mọi bản sao” nếu hạ tầng không bảo đảm được. Cần thiết kế, tài liệu hóa và giải thích giới hạn đúng thực tế, đồng thời xử lý các nghĩa vụ lưu giữ và ngoại lệ hợp pháp có thể áp dụng.
+Do not promise "absolute instant deletion across every copy" if infrastructure cannot guarantee it. Design, document, and explain realistic limits while addressing applicable retention obligations and lawful exceptions.
 
-## 6. Privacy by Design biến yêu cầu quyền riêng tư thành quyết định kỹ thuật
+## 6. Privacy by Design Turns Privacy Requirements into Technical Decisions
 
-**Privacy by Design** yêu cầu xem xét quyền riêng tư từ khi xác định bài toán, chọn kiến trúc, thiết kế API, phát triển giao diện, vận hành đến khi ngừng hệ thống.
+**Privacy by Design** requires considering privacy from problem definition, architecture selection, API design, UI development, and operations through system retirement.
 
-Các biện pháp dưới đây giải quyết những rủi ro khác nhau:
+The measures below address different risks:
 
-| Biện pháp | Điều nó giúp giảm | Giới hạn cần hiểu |
+| Measure | What It Helps Reduce | Limits to Understand |
 | --- | --- | --- |
-| Thu thập tối thiểu | Hồ sơ dữ liệu vượt nhu cầu và phạm vi phải bảo vệ | Cần đánh giá cả dữ liệu nhận diện gián tiếp. |
-| Tổng hợp hoặc giảm độ phân giải | Khả năng quan sát hành vi chi tiết | Nhóm quá nhỏ vẫn có thể bộc lộ thông tin. |
-| Giả danh dữ liệu | Liên kết trực tiếp với danh tính ở một số khâu | Nếu có khóa đối chiếu hay có thể tái nhận diện thì vẫn có rủi ro dữ liệu cá nhân. |
-| Mã hóa | Nguy cơ đọc trộm dữ liệu khi lưu hoặc truyền | Không trả lời liệu thu thập/sử dụng có phù hợp mục đích. |
-| Phân quyền tối thiểu | Số người và dịch vụ có thể xem dữ liệu | Quyền rộng bên trong một vai trò vẫn có thể vượt nhu cầu. |
-| Thời hạn lưu và xóa | Sự tích lũy rủi ro theo thời gian | Phải tính đến backup, hệ thống phụ và ngoại lệ lưu giữ. |
-| Thông báo rõ, lựa chọn khả dụng | Sự bất ngờ và mất khả năng tác động của người dùng | Không thay thế đánh giá cơ sở xử lý hoặc tính cần thiết. |
-| Đánh giá tác động và kiểm tra sau thay đổi | Rủi ro bị bỏ sót trong thiết kế, triển khai và vận hành | Không có biểu mẫu nào thay thế việc kiểm tra dòng dữ liệu thực tế. |
+| Minimal collection | Data profiles beyond need and surface area to protect | Indirectly identifying data must also be assessed. |
+| Aggregation or reduced resolution | Detailed behavioral observability | Overly small groups can still reveal information. |
+| Pseudonymization | Direct identity linkage in certain stages | If lookup keys exist or re-identification is possible, personal data risks remain. |
+| Encryption | Eavesdropping risk at rest or in transit | Does not answer whether collection/use fits the purpose. |
+| Least-privilege access control | Number of people and services able to view data | Broad permissions within a role can still exceed need. |
+| Retention limits and deletion | Accumulation of risk over time | Must account for backups, secondary systems, and retention exceptions. |
+| Clear notice, usable choices | User surprise and loss of agency | Does not replace assessing processing basis or necessity. |
+| Impact assessment and post-change checks | Risks missed in design, deployment, and operations | No template replaces inspecting actual live data flows. |
 
-### 6.1. Một quy trình thiết kế có thể áp dụng ngay
+### 6.1. An Immediately Actionable Design Workflow
 
-1. **Mô tả nhu cầu bằng ngôn ngữ người dùng:** người dùng thực sự cần chức năng nào, trong tình huống nào?
-2. **Chỉ ra dữ liệu cần thiết:** lý giải từng trường dữ liệu, mức chi tiết, bên nhận và thời hạn cần thiết.
-3. **Xác định người bị ảnh hưởng:** không chỉ tài khoản đăng nhập mà cả người được nhắc đến hoặc bị suy luận.
-4. **Phác họa luồng dữ liệu:** hệ thống, API, log, SDK, đối tác, bản sao, dữ liệu suy luận và điểm xóa.
-5. **Đánh giá rủi ro đối với con người:** mục đích sử dụng sai, quan sát quá mức, suy luận sai, phơi lộ, kỳ thị và khó khắc phục.
-6. **Chọn biện pháp kỹ thuật và tổ chức:** giảm dữ liệu, phân quyền, thông báo, quyền, lưu giữ, kiểm thử và trách nhiệm.
-7. **Kiểm tra trước phát hành:** đối chiếu luồng dữ liệu chạy thật với tài liệu thiết kế, thử yêu cầu chỉnh sửa/xóa và kiểm tra quyền truy cập.
-8. **Rà soát lại khi thay đổi:** mục đích mới, SDK mới, mô hình mới, đối tác mới hoặc phạm vi người dùng mới có thể làm thay đổi rủi ro.
+1. **Describe the need in user terms:** what functionality do users genuinely need, and in what situation?
+2. **Specify necessary data:** justify each field, level of detail, recipient, and required retention.
+3. **Identify affected people:** not only logged-in accounts, but also people mentioned or inferred.
+4. **Sketch the data flow:** systems, APIs, logs, SDKs, partners, copies, inferred data, and deletion points.
+5. **Assess human risks:** purpose misuse, excessive observation, wrong inference, exposure, discrimination, and remediation difficulty.
+6. **Select technical and organizational controls:** data reduction, access control, notices, rights, retention, testing, and accountability.
+7. **Verify before launch:** compare live data flows against design docs, test rectification/deletion requests, and check access permissions.
+8. **Re-review on change:** new purposes, new SDKs, new models, new partners, or new user scopes can alter risk.
 
-## 7. Phân tích tác động quyền riêng tư dựa trên con người
+## 7. People-Centered Privacy Impact Analysis
 
-Đánh giá tác động quyền riêng tư (PIA) hoặc, khi phù hợp với yêu cầu pháp lý, đánh giá tác động bảo vệ dữ liệu (DPIA) giúp nhóm phát hiện hệ quả trước khi triển khai và chọn biện pháp giảm thiểu. Nghĩa vụ lập hồ sơ, tiêu chí bắt buộc và thủ tục cụ thể phụ thuộc quy định áp dụng.
+A Privacy Impact Assessment (PIA) or, where legally required, a Data Protection Impact Assessment (DPIA) helps teams spot consequences before launch and choose mitigations. Documentation obligations, mandatory criteria, and specific procedures depend on applicable rules.
 
-Một mẫu phân tích sơ bộ nên bao gồm:
+A preliminary analysis template should include:
 
-| Trường cần làm rõ | Câu trả lời ví dụ: bảng điểm “nguy cơ bỏ học” |
+| Field to Clarify | Example Answer: "Dropout Risk" Scorecard |
 | --- | --- |
-| Mục đích | Hỗ trợ cố vấn chủ động liên hệ với người học cần giúp đỡ. |
-| Dữ liệu đầu vào | Tiến độ bài học, lựa chọn nhận hỗ trợ, tín hiệu tương tác ở mức đã được xem xét. |
-| Cá nhân bị ảnh hưởng | Người học, đặc biệt người dùng mạng không ổn định hoặc có cách học không tạo nhiều sự kiện. |
-| Sự kiện gây hại | Gắn nhãn sai, chia sẻ quá rộng, người nhận đối xử bất lợi, không thể sửa thông tin. |
-| Mức độ tác động | Có thể cao nếu nhãn dẫn đến quyết định về học bổng, khóa học hoặc cơ hội học tập. |
-| Khả năng xảy ra | Phụ thuộc chất lượng dữ liệu, sai lệch mô hình, cách phân quyền và mục đích sử dụng thực tế. |
-| Biện pháp giảm thiểu | Dữ liệu tối thiểu, giới hạn người xem, hiển thị mục đích và độ không chắc chắn, kênh sửa sai, kiểm thử theo nhóm. |
-| Rủi ro còn lại | Vẫn có thể có dự đoán sai và thiên lệch; cần giám sát, giới hạn trường hợp sử dụng và xác định ngưỡng chấp nhận. |
-| Chủ sở hữu và thời điểm rà soát | Chủ sản phẩm cùng nhóm kỹ thuật, bảo mật/quyền riêng tư và nhóm chịu trách nhiệm về quyết định học tập. |
+| Purpose | Help advisors proactively reach out to learners needing support. |
+| Input data | Lesson progress, support opt-in choice, interaction signals at a reviewed level. |
+| Affected individuals | Learners, especially users with unstable networks or study habits generating fewer events. |
+| Harm scenario | Mislabeling, overly broad sharing, adverse treatment by recipients, inability to correct info. |
+| Impact severity | Potentially high if labels influence decisions on scholarships, courses, or learning opportunities. |
+| Likelihood | Depends on data quality, model bias, access permissions, and actual usage. |
+| Mitigations | Minimal data, restricted viewers, displaying purpose and uncertainty, correction channel, subgroup testing. |
+| Residual risk | Wrong predictions and bias may still occur; requires monitoring, use-case limits, and acceptance thresholds. |
+| Owner and review schedule | Product owner with engineering, security/privacy, and academic decision-making owners. |
 
-Không nên chỉ cho điểm “xác suất × thiệt hại” rồi coi bảng số là đủ. Tác động có thể khó đo trực tiếp và khác nhau giữa các nhóm người; cần mô tả **ai có thể chịu hại, bằng cơ chế nào, khả năng sửa chữa ra sao và biện pháp nào thực sự hoạt động**.
+Do not merely multiply "probability × impact" and treat a scorecard table as sufficient. Impact can be hard to quantify directly and varies across groups; describe **who may be harmed, by what mechanism, how remediation works, and which controls actually operate**.
 
-### 7.1. Phân biệt lỗi bảo mật, lỗi quyền riêng tư và vấn đề giao thoa
+### 7.1. Distinguishing Security Flaws, Privacy Flaws, and Overlapping Issues
 
-| Tình huống | Nhận định |
+| Scenario | Assessment |
 | --- | --- |
-| Kẻ ngoài đánh cắp hồ sơ học viên do API thiếu kiểm soát truy cập | Sự cố bảo mật có thể trực tiếp gây tổn hại quyền riêng tư. |
-| Bộ phận phân tích có quyền hợp lệ nhưng dùng lịch sử học để đánh giá sức khỏe tinh thần ngoài mục đích đã nêu | Vấn đề quyền riêng tư dù không có truy cập trái phép. |
-| Ứng dụng bắt buộc người dùng khai báo vị trí chính xác để đọc bài học văn bản | Vấn đề về tính cần thiết và giảm thu thập. |
-| Mã hóa dữ liệu yếu, nhưng chưa quan sát được việc khai thác | Rủi ro an ninh cần xử lý; cũng có thể làm tăng rủi ro quyền riêng tư. |
-| Người học không thể yêu cầu sửa nhãn sai do API chỉ hỗ trợ đọc | Thiếu khả năng thực hiện quyền và khắc phục tác động của thiết kế. |
+| Outsider steals learner profiles due to missing API access controls | Security incident that can directly cause privacy harm. |
+| Analytics team has valid access but uses learning history to evaluate mental health outside stated purpose | Privacy issue despite no unauthorized access. |
+| App forces users to declare precise location to read text-based lessons | Necessity and collection-minimization issue. |
+| Weak data encryption, with no exploitation observed yet | Security risk requiring remediation; may also elevate privacy risk. |
+| Learners cannot request correction of wrong labels because the API is read-only | Lack of rights fulfillment and inability to remediate design impact. |
 
-## 8. Case study: thiết kế lại tính năng “cảnh báo học tập”
+## 8. Case Study: Redesigning a "Learning Alert" Feature
 
-### 8.1. Yêu cầu ban đầu
+### 8.1. Initial Requirement
 
-Nhóm phát triển nhận yêu cầu: “Hiển thị danh sách học viên ít tương tác để giảng viên liên hệ hỗ trợ”. Phương án đầu tiên là thu thập toàn bộ lượt truy cập, IP, vị trí, thời gian mở trang, nội dung tìm kiếm và trạng thái nhập liệu; dự đoán “rủi ro bỏ học”; công khai điểm trên dashboard cho mọi giảng viên trong đơn vị; lưu vô thời hạn để “tối ưu mô hình”.
+The development team receives a request: "Display a list of low-engagement learners so instructors can reach out with support." The initial proposal collects all page views, IPs, locations, page-open durations, search queries, and typing states; predicts "dropout risk"; displays scores on a dashboard to every instructor in the institution; and keeps data indefinitely to "optimize the model."
 
-Những vấn đề cần phân tích:
+Issues to analyze:
 
-- **Mục đích chưa giới hạn:** mục tiêu hỗ trợ chưa giải thích được sự cần thiết của vị trí, nội dung tìm kiếm hoặc thời gian lưu vô hạn.
-- **Chất lượng tín hiệu:** không hoạt động trên trình duyệt chưa chắc là không học; điểm số có thể thiếu chính xác.
-- **Chênh lệch quyền lực:** người học chịu đánh giá mà không biết căn cứ hoặc không có cách phản hồi.
-- **Mở rộng phạm vi người xem:** giảng viên không phụ trách cũng nhìn thấy thông tin đánh giá.
-- **Khả năng sử dụng tiếp:** dữ liệu và nhãn có thể bị dùng cho kỷ luật hoặc tuyển chọn ngoài mục đích hỗ trợ.
+- **Unbounded purpose:** the support goal does not justify needing location, search queries, or indefinite retention.
+- **Signal quality:** browser inactivity does not necessarily mean not studying; scores can be inaccurate.
+- **Power asymmetry:** learners are evaluated without knowing the basis or having a way to respond.
+- **Expanded viewer scope:** instructors not assigned to the learner can also view evaluative information.
+- **Secondary use risk:** data and labels could be used for discipline or selection outside the support purpose.
 
-### 8.2. Chuyển yêu cầu thành thiết kế có trách nhiệm
+### 8.2. Turning the Requirement into Responsible Design
 
-| Quyết định | Phương án ban đầu | Phương án điều chỉnh |
+| Decision | Initial Option | Revised Option |
 | --- | --- | --- |
-| Chỉ số | Thu toàn bộ sự kiện và vị trí | Ưu tiên tiến độ và tín hiệu cần thiết cho mục đích hỗ trợ, kiểm chứng giá trị của từng tín hiệu. |
-| Kết quả | Nhãn “nguy cơ cao” hiển thị như sự thật | Hiển thị dấu hiệu “có thể cần hỗ trợ” kèm giải thích và giới hạn sử dụng. |
-| Người xem | Mọi giảng viên thuộc đơn vị | Cố vấn/giảng viên được giao phụ trách, chỉ thấy trường cần thực hiện hỗ trợ. |
-| Tác động đến quyết định | Cho phép dùng điểm để loại khỏi hoạt động | Quy định chỉ sử dụng cho tiếp cận hỗ trợ; quyết định bất lợi cần quy trình đánh giá phù hợp. |
-| Minh bạch | Chỉ có chính sách chung | Giải thích rõ dữ liệu phục vụ hỗ trợ và kênh yêu cầu xem xét thông tin không chính xác. |
-| Thời gian lưu | Vô thời hạn | Thời hạn hoặc tiêu chí lưu theo mục đích và nghĩa vụ áp dụng, có quy trình xóa. |
-| Kiểm thử | Chỉ kiểm tra độ chính xác tổng thể | Kiểm thử các trường hợp học ngoại tuyến, mạng yếu, truy cập dùng chung, các nhóm có hành vi khác biệt. |
+| Metrics | Collect all events and location | Prioritize progress and signals necessary for support; validate each signal's value. |
+| Output | "High risk" label shown as fact | Show "may need support" indicator with explanation and usage limits. |
+| Viewers | All instructors in the institution | Assigned advisor/instructor, viewing only fields needed to deliver support. |
+| Decision impact | Allow using scores to exclude from activities | Restrict usage strictly to supportive outreach; adverse decisions require an appropriate evaluation process. |
+| Transparency | Only a generic policy | Clearly explain data serves support and provide a channel to request review of inaccurate info. |
+| Retention | Indefinite | Retention duration or criteria tied to purpose and applicable obligations, with a deletion workflow. |
+| Testing | Check overall accuracy only | Test offline study, poor networks, shared access, and groups with differing behaviors. |
 
 ~~~~mermaid
 flowchart TD
-    N[Nhu cầu hỗ trợ học viên] --> M[Chọn dữ liệu tối thiểu]
-    M --> P[Đánh giá chất lượng tín hiệu]
-    P --> S[Đề xuất hỗ trợ có giới hạn]
-    S --> C[Cố vấn phụ trách]
-    C --> R[Liên hệ người học và tiếp nhận phản hồi]
-    R --> U[Cập nhật / xem xét thông tin]
-    U --> V[Rà soát hiệu quả và tác động]
+    N[Learner support need] --> M[Select minimal data]
+    M --> P[Assess signal quality]
+    P --> S[Suggest limited support]
+    S --> C[Assigned advisor]
+    C --> R[Contact learner and gather feedback]
+    R --> U[Update / review information]
+    U --> V[Review effectiveness and impact]
     V --> P
 ~~~~
 
-Thiết kế điều chỉnh vẫn phải được kiểm tra trong vận hành. Một thông điệp “chỉ dùng để hỗ trợ” không đủ nếu nhân sự thực tế vẫn xuất điểm số sang báo cáo xếp hạng. Cần kiểm soát quyền, quy trình, giám sát sử dụng và xử lý sai lệch.
+The revised design must still be verified in operations. A "support use only" message is insufficient if staff still export scores into ranking reports. Permission controls, processes, usage monitoring, and error handling are required.
 
-### 8.3. Cách đánh giá trước và sau khi phát hành
+### 8.3. Pre-Release and Post-Release Evaluation
 
-**Trước phát hành:** xác nhận từng dữ liệu đầu vào có liên hệ với mục đích; lập sơ đồ các luồng phụ; rà soát cơ sở xử lý, thông báo, phân quyền, thời gian lưu; thử các trường hợp sai lệch; thực hành thao tác sửa/xóa dữ liệu.
+**Pre-release:** confirm each input links to the purpose; map secondary flows; review processing basis, notice, access control, and retention; test edge/bias cases; rehearse data correction/deletion operations.
 
-**Sau phát hành:** kiểm tra nhật ký truy cập dashboard, đánh giá số phản hồi “bị gắn nhãn sai”, xem nhãn có được sử dụng đúng mục đích hỗ trợ không, rà soát tỷ lệ sai lệch ở các tình huống người học khác nhau và xác minh lịch xóa thực tế.
+**Post-release:** check dashboard access logs, evaluate counts of "mislabeled" feedback, check whether labels are used strictly for support, review error rates across varied learner situations, and verify actual deletion schedules.
 
-Khi có thay đổi đáng kể ở mục đích, dữ liệu, mô hình hay bên nhận, cần đánh giá lại. “Đã phê duyệt ở phiên bản đầu” không có nghĩa mọi phiên bản sau vẫn giữ nguyên mức rủi ro.
+When purpose, data, models, or recipients change significantly, re-evaluate. "Approved in v1" does not mean all subsequent versions keep the same risk level.
 
-## 9. Hợp tác giữa các vai trò để bảo vệ cá nhân
+## 9. Cross-Role Collaboration to Protect Individuals
 
-Thiết kế có trách nhiệm không thể chỉ giao cho chuyên viên quyền riêng tư ở cuối dự án:
+Responsible design cannot simply be handed to a privacy specialist at the end of a project:
 
-| Vai trò | Quyết định cần tham gia |
+| Role | Decisions Requiring Participation |
 | --- | --- |
-| **Product / Business** | Xác định mục đích, lợi ích người dùng, tính năng thiết yếu và các quyết định có thể gây ảnh hưởng. |
-| **UX / Content** | Trình bày thông báo đúng thời điểm, lựa chọn dễ hiểu, quy trình thực hiện quyền và cách giải thích kết quả. |
-| **Engineering / Architecture** | Mô hình dữ liệu, API, SDK, log, phân quyền, vòng đời lưu giữ/xóa và khả năng truy vết. |
-| **Data / AI** | Tính cần thiết của tín hiệu, khả năng nhận diện, chất lượng dữ liệu, suy luận, độ không chắc chắn và sai lệch theo nhóm. |
-| **Security** | Xác thực, phân quyền, an toàn hệ thống, phát hiện và xử lý sự cố; phối hợp đánh giá hậu quả đối với cá nhân. |
-| **Privacy / Legal / Compliance** | Đánh giá cơ sở và nghĩa vụ áp dụng, hồ sơ tác động, quyền của chủ thể dữ liệu, ràng buộc bên xử lý. |
-| **Operations / Support** | Thực thi quyền, tiếp nhận khiếu nại, vận hành lưu giữ và phát hiện sai khác giữa thiết kế với sử dụng thực tế. |
+| **Product / Business** | Define purpose, user benefits, essential features, and potentially impactful decisions. |
+| **UX / Content** | Present timely notices, clear choices, rights-fulfillment flows, and result explanations. |
+| **Engineering / Architecture** | Data models, APIs, SDKs, logs, access control, retention/deletion lifecycle, and traceability. |
+| **Data / AI** | Signal necessity, identifiability, data quality, inference, uncertainty, and subgroup bias. |
+| **Security** | Authentication, access control, system security, incident detection/response; collaborate on assessing human consequences. |
+| **Privacy / Legal / Compliance** | Assess applicable bases and obligations, impact documentation, data subject rights, and processor constraints. |
+| **Operations / Support** | Execute rights, handle complaints, operate retention, and detect gaps between design and actual usage. |
 
-Chủ sở hữu sản phẩm cần thống nhất ai chấp nhận rủi ro còn lại và bằng chứng nào chứng minh các biện pháp đang hoạt động. Nếu không có trách nhiệm rõ, ngay cả thiết kế tốt cũng dễ bị thay đổi trong quá trình vận hành.
+The product owner must establish who accepts residual risk and what evidence proves controls work. Without clear accountability, even good designs easily drift during operations.
 
-## 10. Câu hỏi kiểm tra thiết kế trong một buổi review
+## 10. Design Review Questions
 
-Đối với một tính năng mới hoặc một thay đổi hệ thống có liên quan đến dữ liệu cá nhân, hãy thử trả lời:
+For a new feature or system change involving personal data, try answering:
 
-- [ ] **Mục đích:** có mô tả cụ thể hoạt động này giúp ai và vì sao cần dữ liệu không?
-- [ ] **Giảm thu thập:** nếu bỏ từng trường hoặc giảm độ chi tiết, tính năng có còn hoạt động không?
-- [ ] **Nhận diện và liên kết:** có dữ liệu nào dễ liên kết với người cụ thể dù đã bỏ họ tên không?
-- [ ] **Theo dõi và suy luận:** những gì hệ thống biết hoặc đoán về người dùng có vượt kỳ vọng của họ không?
-- [ ] **Minh bạch:** người dùng có thể hiểu điều gì xảy ra tại thời điểm cần quyết định không?
-- [ ] **Lựa chọn và quyền:** có cơ chế thực tế để truy cập, sửa, hạn chế hoặc xóa theo điều kiện áp dụng không?
-- [ ] **Quyền truy cập:** nhân viên, dịch vụ và đối tác chỉ nhận đúng dữ liệu cần dùng không?
-- [ ] **Bên thứ ba:** các trường tự động truyền đi, mục đích sử dụng tiếp và nhà thầu phụ đã được kiểm tra chưa?
-- [ ] **Lưu giữ:** có thời hạn/tiêu chí lưu cho bản chính, log, suy luận, export, cache, backup và bên nhận không?
-- [ ] **Tổn hại:** ai chịu tác động nếu dữ liệu hoặc mô hình sai, và có cách khắc phục khả thi không?
-- [ ] **Kiểm chứng:** đã đối chiếu tài liệu với luồng dữ liệu chạy thật, thử các quyền và giám sát sau phát hành chưa?
+- [ ] **Purpose:** is there a specific description of whom this helps and why the data is needed?
+- [ ] **Collection minimization:** if individual fields are removed or detail reduced, does the feature still work?
+- [ ] **Identification and linkage:** can any data easily link to a specific person even after removing full names?
+- [ ] **Tracking and inference:** does what the system knows or guesses about users exceed their expectations?
+- [ ] **Transparency:** can users understand what happens at the moment a decision is needed?
+- [ ] **Choice and rights:** are there practical mechanisms to access, correct, restrict, or delete under applicable conditions?
+- [ ] **Access permissions:** do staff, services, and partners receive only the data needed for their tasks?
+- [ ] **Third parties:** have auto-transmitted fields, downstream uses, and subprocessors been checked?
+- [ ] **Retention:** are there retention limits/criteria for primary records, logs, inferences, exports, caches, backups, and recipients?
+- [ ] **Harm:** who is affected if data or models are wrong, and is there a feasible remediation path?
+- [ ] **Verification:** have documentation been matched against live data flows, rights tested, and post-launch monitoring set up?
 
-Danh sách này là khởi điểm trao đổi kỹ thuật. Mức kiểm tra cụ thể phải tương xứng với dữ liệu, mục đích, bối cảnh và yêu cầu áp dụng.
+This checklist is a starting point for technical discussion. Specific rigor must be proportionate to the data, purpose, context, and applicable requirements.
 
-## 11. Bài tập tình huống
+## 11. Case Exercise
 
-Một ứng dụng quản lý công việc đưa ra tính năng “tối ưu năng suất”. Hệ thống dự kiến chụp ảnh màn hình định kỳ, ghi thời gian mở từng cửa sổ, tính điểm tập trung và hiển thị thứ hạng cho quản lý. Dữ liệu được giữ ba năm; một SDK phân tích bên ngoài nhận toàn bộ sự kiện để tạo báo cáo. Nhóm phát triển cho rằng tính năng an toàn vì dữ liệu được mã hóa và chỉ quản lý đăng nhập mới xem được.
+A task management app introduces a "productivity optimization" feature. The system plans to take periodic screenshots, record open duration for every window, compute a focus score, and display rankings to managers. Data is kept for three years; an external analytics SDK receives all events to generate reports. The development team believes the feature is safe because data is encrypted and only logged-in managers can view it.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định ít nhất năm quyết định thiết kế có thể ảnh hưởng đến cá nhân; phân loại theo quan sát, suy luận, phơi lộ, kéo dài hoặc giới hạn lựa chọn.
-2. Giải thích vì sao mã hóa và xác thực không tự giải quyết được mọi vấn đề.
-3. Đề xuất một thiết kế thay thế nếu mục đích hợp lý là giúp **chính người dùng** tự quản lý thời gian.
-4. Nêu những thông tin cần xác minh để đánh giá tác động đối với nhân viên và người có mặt trong ảnh chụp màn hình.
-5. Đề xuất cách kiểm tra thiết kế thay thế sau khi phát hành.
+1. Identify at least five design decisions that could affect individuals; categorize them by observation, inference, exposure, persistence, or limiting choice.
+2. Explain why encryption and authentication do not by themselves resolve every issue.
+3. Propose an alternative design if the valid purpose is to help **the user themselves** manage their own time.
+4. State what information must be verified to assess impact on employees and people appearing in screenshots.
+5. Propose how to verify the alternative design after release.
 
 <details>
-<summary>Gợi ý đối chiếu</summary>
+<summary>Reference Hints</summary>
 
-- **Quan sát:** chụp màn hình và đo từng cửa sổ có thể thu cả nội dung riêng tư hoặc thông tin của người khác. **Suy luận:** “điểm tập trung” có thể không phản ánh năng suất thực. **Phơi lộ:** thứ hạng hiển thị cho quản lý gây nguy cơ đối xử bất lợi. **Kéo dài:** lưu dữ liệu chi tiết nhiều năm khi chưa chứng minh nhu cầu. **Chia sẻ:** SDK nhận dữ liệu thô, có thể dùng ngoài mục đích. **Tự chủ:** người bị theo dõi có thể ít khả năng lựa chọn hoặc phản hồi, nhất là trong quan hệ lao động.
-- Mã hóa và xác thực giúp ngăn truy cập trái phép; chúng không chứng minh việc giám sát, chấm điểm hoặc chia sẻ là cần thiết, minh bạch, tương xứng hay có cơ sở xử lý phù hợp.
-- Một hướng thay thế là công cụ tự đặt mục tiêu, đo thời lượng do cá nhân chủ động bật, lưu cục bộ hoặc tổng hợp ở mức cần thiết; không chụp màn hình và không tạo xếp hạng cá nhân cho quản lý nếu không có mục đích/cơ sở phù hợp.
-- Cần xem bối cảnh lao động, sự phụ thuộc và khả năng lựa chọn thực chất; loại thông tin có thể xuất hiện trên màn hình; nhóm bị ảnh hưởng gián tiếp; bên nhận; thời gian lưu; kết quả nào sẽ được dùng cho quyết định về nhân sự; cơ chế khiếu nại và quy định áp dụng.
-- Kiểm tra payload mạng, quyền và trường dữ liệu trong dashboard, lịch xóa, SDK bên ngoài và phản hồi thực tế của người dùng. Đánh giá lại nếu tính năng được mở rộng sang mục đích đánh giá nhân sự.
+- **Observation:** taking screenshots and measuring every window can capture private content or third-party information. **Inference:** a "focus score" may not reflect actual productivity. **Exposure:** rankings shown to managers create risks of adverse treatment. **Persistence:** keeping detailed data for years without proven need. **Sharing:** the SDK receives raw data and might use it beyond purpose. **Autonomy:** monitored individuals may have little ability to choose or contest, especially in an employment relationship.
+- Encryption and authentication help block unauthorized access; they do not prove monitoring, scoring, or sharing is necessary, transparent, proportionate, or backed by a valid processing basis.
+- An alternative is a self-directed goal-setting tool with user-initiated timers, stored locally or aggregated at a necessary level—without screenshots or manager-facing individual rankings unless backed by an appropriate purpose/basis.
+- Assess employment context, dependency, and genuine ability to choose; types of info likely on screen; indirectly affected groups; recipients; retention period; which outputs inform HR decisions; grievance mechanisms; and applicable rules.
+- Inspect network payloads, dashboard permissions and fields, deletion schedules, external SDKs, and real user feedback. Re-evaluate if the feature expands to employee performance evaluation.
 
 </details>
 
-## 12. Những hiểu lầm cần tránh
+## 12. Misconceptions to Avoid
 
-**“Không có sự cố bảo mật tức là không có ảnh hưởng đến quyền riêng tư.”**  
-Hoạt động xử lý hợp lệ về quyền truy cập vẫn có thể quá mức, thiếu minh bạch hoặc gây bất lợi qua suy luận.
+**"No security incident means no privacy impact."**  
+Processing with valid access permissions can still be excessive, opaque, or cause harm via inference.
 
-**“Xóa tên là đủ để không thể nhận diện.”**  
-Thông tin còn lại có thể liên kết với mã tài khoản, thiết bị, thời gian hoặc dữ liệu khác. Giả danh không tự đồng nghĩa với ẩn danh.
+**"Deleting names is enough to prevent identification."**  
+Remaining details can link via account IDs, devices, timestamps, or other datasets. Pseudonymization does not automatically equal anonymization.
 
-**“Càng thu nhiều dữ liệu càng tạo được sản phẩm tốt.”**  
-Dữ liệu không liên quan có thể tăng nhiễu, chi phí và tác động bất lợi. Hãy chứng minh giá trị của từng nhóm thông tin so với mục đích.
+**"Collecting more data always makes a better product."**  
+Irrelevant data increases noise, cost, and adverse impact. Justify the value of each data category against its purpose.
 
-**“Chỉ cần đặt một hộp thoại đồng ý.”**  
-Khi cần sự đồng ý, cách xin và quản lý lựa chọn phải phù hợp điều kiện áp dụng; trong mọi trường hợp vẫn phải xem xét tính cần thiết, minh bạch, quyền và sự tương xứng.
+**"Just put up a consent dialog."**  
+Where consent is required, how choices are requested and managed must satisfy applicable conditions; in all cases, necessity, transparency, rights, and proportionality still apply.
 
-**“Mô hình chỉ gợi ý nên không có rủi ro.”**  
-Một gợi ý có thể ảnh hưởng đến cách giáo viên, nhà quản lý hoặc hệ thống khác đối xử với cá nhân. Cần đánh giá việc sử dụng thực tế và hậu quả.
+**"The model only recommends, so there is no risk."**  
+A recommendation can influence how teachers, managers, or other systems treat an individual. Real-world use and consequences must be assessed.
 
-**“Đã xóa ở cơ sở dữ liệu chính là xong.”**  
-Cache, báo cáo xuất, backup, kết quả suy luận và dữ liệu tại bên nhận có thể tiếp tục tồn tại; cần quản trị vòng đời trên toàn bộ luồng.
+**"Deleted from the primary database means done."**  
+Caches, exported reports, backups, inferred outputs, and recipient copies may still persist; lifecycle governance is needed across the entire flow.
 
-## 13. Ý chính cần nhớ
+## 13. Key Takeaways
 
-**Một quyết định kỹ thuật là một quyết định có tác động đến con người** khi nó thay đổi dữ liệu nào được biết, ai có thể biết, điều gì được suy ra và một cá nhân có thể làm gì nếu thông tin về họ bị dùng sai.
+**A technical decision is a human-impact decision** whenever it changes what data is known, who can know it, what is inferred, and what an individual can do if information about them is misused.
 
-Hãy nhớ ba thói quen khi thiết kế:
+Remember three design habits:
 
-1. **Bắt đầu từ mục đích và người bị ảnh hưởng:** không lấy khả năng thu thập hay lưu trữ làm lý do đủ để xử lý dữ liệu.
-2. **Nhìn xuyên suốt hệ thống:** xem cả UI, API, log, SDK, dữ liệu suy luận, bên thứ ba, bản sao lưu và quá trình xóa.
-3. **Đánh giá hệ quả, không chỉ cấu hình kỹ thuật:** hỏi dữ liệu sai, kết quả sai, chia sẻ sai hoặc mặc định không phù hợp có thể ảnh hưởng đến quyền lựa chọn, danh tiếng, an toàn và cơ hội của cá nhân ra sao.
+1. **Start with purpose and affected people:** never treat the technical ability to collect or store data as sufficient justification to process it.
+2. **Look end-to-end across the system:** inspect UIs, APIs, logs, SDKs, inferred data, third parties, backups, and deletion processes.
+3. **Evaluate consequences, not just technical configs:** ask how inaccurate data, wrong outputs, improper sharing, or poor defaults could affect an individual's choices, reputation, safety, and opportunities.
 
-### Thuật ngữ cần nắm
+### Key Terms
 
-| Thuật ngữ | Ý nghĩa trong bài |
+| Term | Meaning in This Lesson |
 | --- | --- |
-| **Privacy by Design** | Tích hợp yêu cầu quyền riêng tư ngay từ khi xác định bài toán và kiến trúc đến vận hành. |
-| **Privacy by Default** | Cài đặt ban đầu giới hạn hoạt động xử lý ở phạm vi cần thiết/phù hợp. |
-| **Data minimization** | Chỉ xử lý dữ liệu cần và tương xứng với mục đích. |
-| **Purpose limitation** | Giới hạn sử dụng theo mục đích xác định và được phép. |
-| **Profiling / inference** | Phân tích dữ liệu để tạo hồ sơ hoặc suy luận về một cá nhân. |
-| **Pseudonymization** | Thay định danh trực tiếp bằng mã, nhưng vẫn có thể liên kết/tái nhận diện trong một số điều kiện. |
-| **Retention / deletion** | Xác định thời hạn lưu và quy trình kết thúc xử lý theo hệ thống và nghĩa vụ áp dụng. |
-| **Privacy impact assessment** | Đánh giá có hệ thống những hệ quả và rủi ro quyền riêng tư đối với con người. |
+| **Privacy by Design** | Integrating privacy requirements from problem framing and architecture through operations. |
+| **Privacy by Default** | Initial settings that restrict processing to what is necessary/appropriate. |
+| **Data minimization** | Processing only data necessary and proportionate to the purpose. |
+| **Purpose limitation** | Restricting use to specified and permitted purposes. |
+| **Profiling / inference** | Analyzing data to build a profile or draw inferences about an individual. |
+| **Pseudonymization** | Replacing direct identifiers with codes while still allowing linkage/re-identification under certain conditions. |
+| **Retention / deletion** | Defining storage periods and end-of-processing workflows across systems and applicable obligations. |
+| **Privacy impact assessment** | Systematic evaluation of privacy consequences and risks to individuals. |
 
-### Tài liệu tham khảo định hướng
+### Reference Resources
 
-- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — quản trị rủi ro quyền riêng tư gắn với hoạt động tổ chức và hệ thống.
-- [OECD Privacy Guidelines](https://www.oecd.org/en/topics/sub-issues/privacy-and-data-protection.html) — những nguyên tắc chung về bảo vệ quyền riêng tư và dòng dữ liệu cá nhân.
-- [OWASP Top 10](https://owasp.org/www-project-top-ten/) — tham khảo các rủi ro bảo mật ứng dụng có thể tác động đến dữ liệu cá nhân; không thay thế việc đánh giá tác động quyền riêng tư.
+- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — managing privacy risk aligned with organizational operations and systems.
+- [OECD Privacy Guidelines](https://www.oecd.org/en/topics/sub-issues/privacy-and-data-protection.html) — general principles on privacy protection and personal data flows.
+- [OWASP Top 10](https://owasp.org/www-project-top-ten/) — reference for application security risks that can impact personal data; does not replace a privacy impact assessment.
 
-> **Lưu ý áp dụng:** bài này trình bày phương pháp phân tích và thiết kế ở mức nền tảng; việc lựa chọn cơ sở xử lý, quyền, điều kiện thông báo, lưu giữ và đánh giá tác động phải tuân theo các quy định pháp luật, hợp đồng và chính sách áp dụng cho hệ thống cụ thể.
+> **Application note:** this lesson presents foundational analysis and design methods; selecting processing bases, rights, notice conditions, retention, and impact assessments must follow the laws, contracts, and policies applicable to the specific system.

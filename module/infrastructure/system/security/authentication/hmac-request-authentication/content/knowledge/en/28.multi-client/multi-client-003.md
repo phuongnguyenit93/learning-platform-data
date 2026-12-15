@@ -1,51 +1,51 @@
-# Key ID riêng từng client
+# Per-Client Key ID
 
-## 1. Tại sao hệ thống nhiều client cần Key ID riêng?
+## 1. Why does a multi-client system need per-client Key IDs?
 
-Trong xác thực HTTP request bằng **HMAC với shared secret**, client và verifier cùng nắm một secret để ký/xác minh các byte của **canonical request**: HTTP method, URI, những header được chọn và body hoặc body digest. Khi hệ thống phục vụ **nhiều client độc lập**, câu hỏi bảo mật không chỉ là “HMAC có đúng hay không?”, mà còn là **“chữ ký thuộc đúng client nào và đúng phiên bản secret nào?”**.
+In **HMAC HTTP request authentication with a shared secret**, the client and verifier both hold a secret to sign/verify the bytes of a **canonical request**: HTTP method, URI, selected headers, and body or body digest. When a system serves **multiple independent clients**, the security question is not just “is the HMAC valid?”, but **“which exact client and which exact secret version does this signature belong to?”**.
 
-Giả sử API nhận hai merchant độc lập:
+Suppose an API accepts two independent merchants:
 
 ```text
 Client merchant-42                 API gateway + HMAC verifier
   secret A42       -- signed request -->
-                                  lookup đúng credential của merchant-42
+                                  look up exact credential of merchant-42
 Client merchant-73                 verify signature + freshness + nonce
   secret B73       -- signed request --> verified principal + authorization
 ```
 
-Nếu cả hai được ký bằng một **global shared secret** và server chỉ dựa vào header `X-Client-Id` do caller tự khai, ai biết secret chung có thể ký request với **client ID của người khác**. Nếu hệ thống lưu key chỉ theo `keyId` nhưng key ID đó chỉ duy nhất trong từng client, server có thể **tra secret sai owner**, làm xác thực chéo tenant hoặc gặp lỗi không ổn định.
+If both sign with a **global shared secret** and the server relies solely on a caller-asserted `X-Client-Id` header, anyone knowing the shared secret can sign requests using **someone else's client ID**. If the system stores keys solely by `keyId` when that key ID is only unique per client, the server can **look up the wrong owner's secret**, causing cross-tenant authentication or erratic failures.
 
-**Key ID riêng từng client** có nghĩa là mỗi client có **tập credential và secret độc lập**, được định danh theo một namespace rõ ràng. Key ID có thể là tên local bên trong từng client, ví dụ cả hai cùng có `key-2026-b`, hoặc một chuỗi ID **duy nhất toàn hệ thống**. Dù chọn mô hình nào, verifier phải ánh xạ **một request tới đúng một credential record đã khai báo owner**, không bao giờ đoán identity từ ID tự khai hoặc thử tất cả keys.
+**Per-client Key ID** means each client has an **independent set of credentials and secrets**, identified within a clear namespace. A Key ID can be a local name inside each client—e.g., both having `key-2026-b`—or a **system-wide unique** ID string. Regardless of the model chosen, the verifier must map **one request to one exact credential record with a declared owner**, never guessing identity from a self-asserted ID or trying all keys.
 
-Bài nằm trong chương **Multi-client** của module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, tập trung vào xác thực HTTP bằng HMAC và canonical method/URI/headers/body, replay protection bằng timestamp/nonce, key rotation, gateway/proxy và phân biệt **authentication** với **authorization**. Vì vậy ví dụ sẽ xét cả tenant isolation, rotation, store consistency và quyền xử lý nghiệp vụ, không chỉ cách đặt tên một field.
+This lesson belongs to the **Multi-client** chapter of module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`, focusing on HMAC HTTP authentication and canonical method/URI/headers/body, replay protection with timestamps/nonces, key rotation, gateways/proxies, and distinguishing **authentication** from **authorization**. Accordingly, examples examine tenant isolation, rotation, store consistency, and business authorization—not just how to name a field.
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **client ID, key ID, key version, raw secret và verified principal**.
-- Chọn namespace `(environment, clientId, keyId)` hoặc global opaque key ID, kèm unique constraints thích hợp.
-- Thiết kế provisioning **secret độc lập** và nhiều active key versions theo từng client.
-- Đưa **ClientId và KeyId vào canonical HMAC input** và kiểm tra ownership trước khi tạo verified principal.
-- Chặn key confusion, cross-tenant credential lookup, duplicated headers và raw secret reuse.
-- Giữ nonce/replay store và idempotency **theo verified principal**, không theo key ID.
-- Kiểm thử Java 17 với ba golden HMAC vectors và các tình huống cùng local KeyId nhưng khác client.
-- Vận hành trên gateway/HTTP/2/3, nhiều replica và secret manager mà không lộ credential hoặc bypass authorization.
+- Distinguish **client ID, key ID, key version, raw secret, and verified principal**.
+- Choose an `(environment, clientId, keyId)` namespace or global opaque key ID, with appropriate unique constraints.
+- Design provisioning for **independent secrets** and multiple active key versions per client.
+- Include **ClientId and KeyId in canonical HMAC input** and validate ownership before producing a verified principal.
+- Prevent key confusion, cross-tenant credential lookup, duplicated headers, and raw secret reuse.
+- Scope the nonce/replay store and idempotency **by verified principal**, not by key ID.
+- Test in Java 17 with three golden HMAC vectors and scenarios sharing the same local KeyId across different clients.
+- Operate across gateways/HTTP/2/3, multiple replicas, and a secret manager without leaking credentials or bypassing authorization.
 
-**Bất biến cốt lõi:** một chữ ký đúng chỉ có thể tạo principal **được gắn với owner của credential đã được server xác minh**. Không có đường để key của `merchant-42` trở thành quyền của `merchant-73` chỉ bằng sửa header.
+**Core invariant:** a valid signature can only produce a principal **bound to the owner of the server-verified credential**. There must be no path for `merchant-42`'s key to become `merchant-73`'s authority merely by editing headers.
 
-## 2. Đừng nhầm Key ID với Client ID hoặc secret
+## 2. Do not confuse Key ID with Client ID or secret
 
-### 2.1. Năm khái niệm khác nhau
+### 2.1. Five distinct concepts
 
-| Thành phần | Ví dụ | Chức năng | Có được xem là bí mật? |
+| Component | Example | Function | Considered secret? |
 | --- | --- | --- | --- |
-| **Client ID** | `merchant-42` | Định danh ứng dụng/tenant gọi API | Không mặc định; cần kiểm soát enumeration |
-| **Key ID** | `key-2026-b` | Chọn credential version trong namespace của client hoặc global | Không phải secret |
-| **Raw HMAC secret** | 32 bytes ngẫu nhiên | Tạo và xác minh tag HMAC-SHA256 | **Phải bí mật** |
-| **Credential record** | owner, status, policy, secret reference | Liên kết secret với client, environment, version và quyền sử dụng | Record có dữ liệu nhạy cảm |
-| **Verified principal** | `merchant-42` sau MAC/freshness | Danh tính đã xác thực để xét authorization | Kết quả của trusted verifier, không phải input tự khai |
+| **Client ID** | `merchant-42` | Identifies the application/tenant calling the API | Not by default; control enumeration |
+| **Key ID** | `key-2026-b` | Selects a credential version within the client or global namespace | Not a secret |
+| **Raw HMAC secret** | 32 random bytes | Generates and verifies HMAC-SHA256 tags | **Must be secret** |
+| **Credential record** | owner, status, policy, secret reference | Links secret to client, environment, version, and usage permissions | Record contains sensitive data |
+| **Verified principal** | `merchant-42` after MAC/freshness | Authenticated identity used for authorization | Output of trusted verifier, not self-asserted input |
 
-Ví dụ:
+Example:
 
 ```text
 environment: prod
@@ -58,11 +58,11 @@ secretRef: secret-manager/prod/merchant-42/key-2026-b
 scope: orders:create
 ```
 
-`secretRef` là **reference đến secret manager**, không phải raw secret. Một secret record cũng có thể có `notBefore`, `expiresAt`, allowed versions, quota và audit metadata. Ngược lại, `KeyId` không mang sẵn quyền `orders:create`; quyền có hiệu lực phải lấy từ policy tin cậy tại thời điểm xử lý.
+`secretRef` is a **reference to the secret manager**, not the raw secret. A secret record may also carry `notBefore`, `expiresAt`, allowed versions, quotas, and audit metadata. Conversely, `KeyId` does not inherently carry `orders:create`; effective permissions must come from trusted policy at processing time.
 
-### 2.2. Key ID không phải danh tính đã xác thực
+### 2.2. Key ID is not an authenticated identity
 
-Trước khi xác minh, client có thể gửi:
+Before verification, a client might send:
 
 ```http
 X-Client-Id: merchant-42
@@ -70,14 +70,14 @@ X-Key-Id: key-2026-b
 X-Signature: <43-char-Base64url-HMAC>
 ```
 
-Cả `X-Client-Id` và `X-Key-Id` đều do **caller tự khai**. Verifier chỉ dùng chúng như **lookup selectors**, sau đó kiểm tra secret/policy và HMAC input. Cụ thể:
+Both `X-Client-Id` and `X-Key-Id` are **caller-asserted**. The verifier uses them solely as **lookup selectors**, then checks secret/policy and canonical HMAC input. Specifically:
 
 ```text
-Input chưa đáng tin:
+Untrusted input:
   X-Client-Id = merchant-42
   X-Key-Id    = key-2026-b
 
-Lookup server-side:
+Server-side lookup:
   (prod, merchant-42, key-2026-b)
       -> credential owner = merchant-42
       -> status ACTIVE, HmacSHA256, secret S42B
@@ -86,29 +86,29 @@ Verify MAC + timestamp + atomic nonce claim:
       -> VerifiedPrincipal("merchant-42")
 
 Business authorization:
-      -> merchant-42 có quyền tạo order cho account này không?
+      -> Is merchant-42 permitted to create an order for this account?
 ```
 
-**Không gọi** `Principal.fromHeader("X-Client-Id")` trước khi MAC khớp. Một client hợp lệ `merchant-42` cũng không tự được quyền đọc invoice/order của `merchant-73`; authentication và authorization là hai bước độc lập.
+**Never call** `Principal.fromHeader("X-Client-Id")` before the MAC matches. A valid client `merchant-42` also does not automatically gain access to `merchant-73`'s invoices/orders; authentication and authorization are two independent steps.
 
-### 2.3. Rotation tạo Key ID mới, không tạo client mới
+### 2.3. Rotation creates a new Key ID, not a new client
 
-Một client có thể có đồng thời:
+One client may simultaneously hold:
 
 ```text
 prod / merchant-42 / key-2026-a -> secret A (VERIFY_ONLY)
 prod / merchant-42 / key-2026-b -> secret B (ACTIVE)
 
-verified principal = merchant-42 ở cả hai trường hợp
+verified principal = merchant-42 in both cases
 ```
 
-Key ID thay theo credential version nhưng **principal vẫn là client đó**. Đó là lý do không đưa key ID vào scope của authorization principal, nonce replay hoặc idempotency chỉ để phân biệt hai lần ký nếu policy muốn continuity qua rotation.
+The Key ID changes with the credential version, yet the **principal remains that same client**. That is why Key ID is excluded from the scope of the authorization principal, nonce replay, or idempotency just to distinguish two signing instances when policy requires continuity across rotation.
 
-## 3. Hai cách tổ chức Key ID đúng trong multi-client
+## 3. Two sound ways to organize Key IDs in multi-client
 
-### 3.1. Phương án A: Key ID unique trong từng client (composite namespace)
+### 3.1. Option A: Key ID unique within each client (composite namespace)
 
-Một thiết kế phổ biến:
+A common design:
 
 ```text
 Credential identity = (environment, clientId, keyId)
@@ -118,24 +118,24 @@ prod / merchant-73 / key-2026-b --> secret S73B
 prod / merchant-42 / key-2026-c --> secret S42C
 ```
 
-Ở đây chuỗi `key-2026-b` xuất hiện **hai lần hợp lệ** vì nó chỉ duy nhất **bên trong owner**. Verifier **phải tra đủ 3 trường**, không được `findByKeyId("key-2026-b")` rồi lấy record đầu tiên.
+Here the string `key-2026-b` appears **twice validly** because it is unique only **within the owner**. The verifier **must query all 3 fields**, never `findByKeyId("key-2026-b")` and take the first record.
 
-Ưu điểm:
+Pros:
 
-- Có thể đặt Key ID dễ dùng cho từng client như `v2`, `current`, `key-2026-b`.
-- Tự nhiên hỗ trợ khóa theo environment/tenant.
-- Dễ giữ local credential inventory và key rotation timeline.
-- Storage unique constraint đơn giản trên composite key.
+- Enables human-friendly per-client Key IDs such as `v2`, `current`, `key-2026-b`.
+- Naturally supports scoping keys by environment/tenant.
+- Keeps local credential inventories and key rotation timelines simple.
+- Storage unique constraint is straightforward on the composite key.
 
-Hạn chế:
+Cons:
 
-- Một header `KeyId` **không đủ** để lookup global nếu thiếu client/context.
-- Log, cache, metrics và audit phải luôn mang namespace; nếu một hệ thống trung gian chỉ lưu `keyId` sẽ gây collision.
-- Truy vấn, serialization, cache keys và secret paths phải **consistent** với composite key.
+- A single `KeyId` header is **not enough** for a global lookup without client/context.
+- Logs, caches, metrics, and audits must always carry the namespace; an intermediary storing only `keyId` causes collisions.
+- Queries, serialization, cache keys, and secret paths must be **consistent** with the composite key.
 
-### 3.2. Phương án B: Global opaque Key ID
+### 3.2. Option B: Global opaque Key ID
 
-Một lựa chọn khác:
+Another option:
 
 ```text
 globallyUniqueKeyId -> credentialRecord
@@ -144,94 +144,94 @@ kid_q2h8m_9x7... -> {owner=merchant-42, secret S42B, env=prod}
 kid_r3k1n_4a2... -> {owner=merchant-73, secret S73B, env=prod}
 ```
 
-Ở đây Key ID được cấp **duy nhất trên toàn hệ thống**, có thể tự lookup record rồi lấy **owner tin cậy từ record**, đối chiếu client ID đã ký (nếu contract có client ID). Có thể sử dụng random opaque ID/UUID, nhưng **entropy của Key ID không thay thế entropy của HMAC secret**.
+Here the Key ID is issued **uniquely system-wide**, allowing direct lookup of the record, then reading the **trusted owner from the record** and cross-checking the signed client ID (if the contract includes client ID). Random opaque IDs/UUIDs may be used, though **Key ID entropy does not replace HMAC secret entropy**.
 
-Ưu điểm:
+Pros:
 
-- Lookup/cache bằng một Key ID có thể đơn giản hơn.
-- Tránh collision do local naming giữa tenants.
-- Có thể giảm phụ thuộc client ID khai trong lookup sơ bộ.
+- Lookup/caching by a single Key ID can be simpler.
+- Avoids local-naming collisions across tenants.
+- Can reduce reliance on claimed client ID during initial lookup.
 
-Hạn chế:
+Cons:
 
-- Cần global unique constraint và quy trình cấp phát ID; không được reuse ID cho secret mới.
-- Key ID lộ ra vẫn có thể hỗ trợ enumeration/traffic correlation; không nên coi nó là token bí mật.
-- Dù ID unique global, **vẫn phải validate owner/environment/status**, không mặc định `KeyId` tự là principal.
+- Requires a global unique constraint and ID-issuance process; IDs must never be reused for new secrets.
+- Exposed Key IDs can still aid enumeration/traffic correlation; do not treat them as secret tokens.
+- Even when globally unique, **owner/environment/status must still be validated**; never assume `KeyId` alone is the principal.
 
-### 3.3. Nên chọn phương án nào?
+### 3.3. Which option to choose?
 
-| Tiêu chí | Composite `(env,clientId,keyId)` | Global unique Key ID |
+| Criterion | Composite `(env,clientId,keyId)` | Global unique Key ID |
 | --- | --- | --- |
-| Key ID trùng giữa clients | Hợp lệ | Không hợp lệ |
-| Credential lookup | Đúng namespace 3 trường | Global ID + check owner/environment |
-| Chặn cross-tenant | Đảm bảo exact tuple và owner binding | Đảm bảo record owner binding và signed client check |
-| Rotation trong một client | Key ID mới dưới cùng owner | Global ID mới trỏ về cùng owner |
-| Cache key | Phải composite | Có thể global ID, vẫn check policy |
-| Khả năng user-friendly ID | Cao | Thường opaque |
-| Migration | Từ local sang global cần mapping/cutover | Từ global sang local cần namespace rõ |
+| Same Key ID across clients | Valid | Invalid |
+| Credential lookup | Full 3-field namespace | Global ID + check owner/environment |
+| Preventing cross-tenant leakage | Exact tuple and owner binding | Record owner binding and signed client check |
+| Rotation within one client | New Key ID under same owner | New global ID pointing to same owner |
+| Cache key | Must be composite | Can be global ID, still check policy |
+| User-friendly IDs | High | Typically opaque |
+| Migration | Local-to-global requires mapping/cutover | Global-to-local requires explicit namespace |
 
-**Bài lab chọn phương án A** để minh họa lỗi khó thấy nhất: **hai clients có cùng chuỗi Key ID nhưng phải dùng secret khác nhau**. Đây không phải yêu cầu mọi API nhất thiết phải chấp nhận trùng Key ID; nếu sản phẩm công bố global uniqueness, cần thực thi đúng phương án B.
+**This lab chooses Option A** to illustrate the subtlest failure mode: **two clients sharing the exact same Key ID string yet requiring different secrets**. This does not mean every API must allow duplicate Key IDs; if a product declares global uniqueness, enforce Option B strictly.
 
-### 3.4. Không nên chọn namespace từ dữ liệu dễ bị giả mạo sau trust boundary
+### 3.4. Do not pick namespaces from data easily forged past a trust boundary
 
-Nếu gateway xác minh HMAC nhưng backend chỉ nhận một header `X-Key-Id` không có verified client, backend có thể lookup nhầm key hoặc cho caller ghi đè thông tin principal. Cần truyền verified identity bằng security context đáng tin (ví dụ service-to-service authenticated channel), không để client tự đưa identity vào forwarded headers rồi tin ngay.
+If a gateway verifies HMAC yet the backend receives only an `X-Key-Id` header without a verified client, the backend may look up the wrong key or let callers overwrite principal info. Pass the verified identity via a trusted security context (e.g., an authenticated service-to-service channel), rather than letting clients put identity into forwarded headers and trusting them blindly.
 
-## 4. Threat model của Key ID riêng từng client
+## 4. Threat model of per-client Key IDs
 
-### 4.1. Những kiểu lỗi điển hình
+### 4.1. Typical failure modes
 
-| Threat / lỗi | Ví dụ | Hậu quả có thể xảy ra |
+| Threat / bug | Example | Potential consequence |
 | --- | --- | --- |
-| **Global shared secret** | Hai merchant được cấp cùng raw secret | Client A có thể ký request tự khai client B nếu verifier trust sai |
-| **Lookup chỉ theo local Key ID** | `findByKeyId("key-2026-b")` | Chọn sai secret/owner hoặc trả kết quả không ổn định |
-| **Cache key không có tenant** | `cache["key-2026-b"]` | Credential của tenant này thay tenant khác |
-| **Signed input bỏ ClientId** | ClientId được dùng routing nhưng không ký | Tampering/identity binding confusion |
-| **Signed input bỏ KeyId** | Key ID được dùng lookup nhưng ngoài MAC | Key-version confusion |
-| **Owner mapping thiếu kiểm tra** | Record key thuộc merchant-42 trả principal merchant-73 | Cross-tenant identity spoof |
-| **Sao chép raw secret khi onboarding** | New client B dùng secret của A | Blast radius và authentication confusion |
-| **Duplicate signed header** | Hai `X-Client-Id`/`X-Key-Id` khác case | Gateway/backend parser disagreement |
-| **Proxy đổi value case** | `merchant-42` → `Merchant-42` | Lookup sai hoặc MAC không khớp |
-| **Key rotation cùng ID** | Ghi đè A bằng secret B dưới một ID | Cache inconsistency, audit khó phân biệt |
-| **Key revocation stale cache** | Edge vẫn giữ ACTIVE sau revoke | Client/key bị lộ tiếp tục hoạt động |
-| **Replay namespace theo KeyId** | Cùng client đổi key và dùng lại nonce | Anti-replay bị reset qua rotation |
-| **Idempotency scope theo KeyId** | Retry order bằng key mới | Trùng side effect sau lost response |
-| **Logs chứa secret** | HMAC key được ghi trong startup config | Ai đọc log có thể ký request |
-| **Business authorization dựa ClientId header** | Caller tự khai merchant khác | Truy cập resource của tenant khác |
+| **Global shared secret** | Two merchants issued the same raw secret | Client A can sign requests claiming client B if the verifier mis-trusts claims |
+| **Lookup by local Key ID alone** | `findByKeyId("key-2026-b")` | Picks wrong secret/owner or produces nondeterministic results |
+| **Tenant-less cache key** | `cache["key-2026-b"]` | One tenant's credential overwrites another's |
+| **ClientId omitted from signed input** | ClientId used for routing but unsigned | Tampering/identity binding confusion |
+| **KeyId omitted from signed input** | Key ID used for lookup but outside MAC | Key-version confusion |
+| **Owner mapping unchecked** | Key record for merchant-42 yields principal merchant-73 | Cross-tenant identity spoofing |
+| **Raw secret copied during onboarding** | New client B reuses A's secret | Shared blast radius and authentication confusion |
+| **Duplicate signed headers** | Two `X-Client-Id`/`X-Key-Id` differing in case | Gateway/backend parser disagreement |
+| **Proxy alters value casing** | `merchant-42` → `Merchant-42` | Wrong lookup or MAC mismatch |
+| **Key rotation reuses same ID** | Overwrite A with secret B under one ID | Cache inconsistency, ambiguous audit trail |
+| **Stale cache on key revocation** | Edge keeps ACTIVE after revocation | Compromised client/key continues operating |
+| **Replay namespace keyed by KeyId** | Same client rotates key and reuses nonce | Anti-replay resets across rotation |
+| **Idempotency scope keyed by KeyId** | Retrying an order with a new key | Duplicate side effect after lost response |
+| **Secrets in logs** | HMAC key printed in startup config | Anyone reading logs can sign requests |
+| **Business authz trusts ClientId header** | Caller asserts another merchant | Cross-tenant resource access |
 
-### 4.2. Phân tích blast radius
+### 4.2. Blast radius analysis
 
-Với `N` clients dùng chung secret S, compromise S có thể ảnh hưởng **toàn bộ các clients mà server chấp nhận S xác thực**, tùy contract và authorization. Với mỗi client có **secret độc lập**, compromise của client A nên giới hạn khả năng tạo HMAC tới owner A, **nếu** verifier có ownership binding và authz đúng.
+When `N` clients share a single secret S, compromising S can affect **all clients the server authenticates with S**, depending on contract and authorization. With an **independent secret** per client, compromising client A should limit HMAC forgery capability to owner A, **provided** the verifier enforces ownership binding and proper authorization.
 
 ```text
 Shared S:    merchant-42 ----\
-                              > same key -> blast radius lớn
+                              > same key -> large blast radius
              merchant-73 ----/
 
 Isolated:    merchant-42 -> S42 -> principal merchant-42
              merchant-73 -> S73 -> principal merchant-73
 ```
 
-Đây là **giảm blast radius**, không phải bảo đảm client A không thể tấn công B theo cách khác. Ví dụ authorization bug, shared admin account, SSRF hoặc compromise credential store vẫn có thể tạo tấn công chéo tenant. Cần defense in depth.
+This **reduces blast radius**; it does not guarantee client A cannot attack B via other vectors. Authorization bugs, shared admin accounts, SSRF, or credential store compromise can still enable cross-tenant attacks. Defense in depth is required.
 
-### 4.3. Vì sao secret phải độc lập, không chỉ ID khác?
+### 4.3. Why secrets must be independent, not just different IDs
 
-Một team có thể cấp:
+A team might provision:
 
 ```text
 merchant-42 / key-2026-b -> rawSecret = "same-shared-key"
 merchant-73 / key-2026-b -> rawSecret = "same-shared-key"
 ```
 
-Dù namespace đúng, client `merchant-42` đã biết raw secret của `merchant-73`. Nếu thông tin ClientId/KeyId được HMAC ký, bên nắm secret S vẫn có thể **tính HMAC mới** cho thông điệp tự khai client B, bởi họ biết S. **Ký ClientId không sửa được lỗi cấp cùng secret cho hai owner**.
+Even with proper namespacing, `merchant-42` knows `merchant-73`'s raw secret. Even if ClientId/KeyId are HMAC-signed, a party holding secret S can **compute a fresh HMAC** for a message asserting client B, because it knows S. **Signing ClientId does not fix issuing the same secret to two owners.**
 
-Cấp secret **32 raw random bytes** độc lập bằng CSPRNG (lab dùng 256-bit) qua secret manager/provisioning được bảo vệ. Không derive từ client ID có thể đoán được, dùng password yếu, dùng cùng environment variable cho mọi tenant hoặc copy secret giữa prod/staging.
+Provision **32 independent raw random bytes** via a CSPRNG (256-bit in this lab) through a protected secret manager/provisioning flow. Never derive from a predictable client ID, use weak passwords, reuse one environment variable across tenants, or copy secrets between prod and staging.
 
-## 5. Mô hình dữ liệu và ràng buộc toàn vẹn
+## 5. Data model and integrity constraints
 
-### 5.1. Schema gợi ý với composite key
+### 5.1. Suggested schema with composite key
 
 ```sql
--- SQL mang tính khái niệm; điều chỉnh theo DB engine thực tế.
+-- Conceptual SQL; adapt to your actual DB engine.
 CREATE TABLE client_credentials (
     environment        VARCHAR(32)  NOT NULL,
     client_id          VARCHAR(128) NOT NULL,
@@ -250,9 +250,9 @@ CREATE TABLE client_credentials (
 );
 ```
 
-Đặt các constraints này nhằm phòng lỗi ghi dữ liệu; production còn phải kiểm soát quyền ghi bảng, secret material uniqueness, key states/allowed protocol versions, transaction isolation và audit. Nếu business có principal types khác nhau, `owner_client_id = client_id` có thể thay bằng owner FK + verified mapping, nhưng không được để record trỏ owner không kiểm tra.
+These constraints guard against bad writes; production must also enforce write permissions, secret-material uniqueness, valid key states/protocol versions, transaction isolation, and auditing. If business rules have distinct principal types, `owner_client_id = client_id` can become an owner FK + verified mapping, while never allowing a record to point to an unchecked owner.
 
-Một bảng khác quản lý client:
+A companion table manages clients:
 
 ```sql
 CREATE TABLE api_clients (
@@ -263,65 +263,65 @@ CREATE TABLE api_clients (
 );
 ```
 
-Credential nên có foreign key phù hợp tới client nếu database hỗ trợ. Có thể dùng unique indexes theo `(environment, client_id, key_id)` và quản lý `ACTIVE`/`VERIFY_ONLY` per credential; **không** chỉ cho một key ID active trên toàn môi trường làm ảnh hưởng client khác.
+Credentials should have an appropriate foreign key to the client if the DB supports it. Use unique indexes on `(environment, client_id, key_id)` and manage `ACTIVE`/`VERIFY_ONLY` per credential; **never** allow only one active key ID across the whole environment in a way that disrupts other clients.
 
-### 5.2. Query đúng và query sai
+### 5.2. Right and wrong queries
 
 ```sql
--- SAI nếu Key ID chỉ unique trong client:
+-- WRONG if Key ID is only unique per client:
 SELECT * FROM client_credentials
 WHERE key_id = :key_id;
 
--- ĐÚNG với composite namespace:
+-- RIGHT with composite namespace:
 SELECT * FROM client_credentials
 WHERE environment = :environment
   AND client_id = :claimed_client_id
   AND key_id = :claimed_key_id;
 ```
 
-Sau query **chưa được** trả principal. Phải xác minh `owner_client_id`, active status, algorithm, not-before/expiry, secret và HMAC rồi timestamp/nonce.
+Even after the query, **do not yet return a principal**. Verify `owner_client_id`, active status, algorithm, not-before/expiry, secret, and HMAC, followed by timestamp/nonce.
 
-Ngay cả với global key ID, query đúng cũng cần `environment`/owner policy. Không dùng `SELECT ... LIMIT 1` để che dữ liệu trùng sai, và không thử nhiều records nếu key ID trùng ngoài hợp đồng.
+Even with global key IDs, the proper query still enforces `environment`/owner policy. Never use `SELECT ... LIMIT 1` to hide bad duplicate rows, and never try multiple records if key IDs collide outside the contract.
 
-### 5.3. Key IDs và secret references không được tái sử dụng tùy tiện
+### 5.3. Key IDs and secret references must not be arbitrarily reused
 
-Khi client xoay secret:
+When a client rotates its secret:
 
 ```text
 merchant-42/key-2026-b -> secret B42, state VERIFY_ONLY
 merchant-42/key-2026-c -> secret C42, state ACTIVE
 ```
 
-Không ghi đè raw key B42 bằng C42 dưới cùng ID. Nếu cache/verifier cũ còn B42, sẽ có request verify khác nhau theo node. **Immutable KeyId per material version** giúp audit, rollback có kiểm soát và revocation rõ ràng.
+Do not overwrite raw key B42 with C42 under the same ID. If stale caches/verifiers still hold B42, requests will verify inconsistently across nodes. **Immutable KeyId per material version** keeps auditing, controlled rollback, and revocation unambiguous.
 
-Không dùng `key-2026-b` làm path segment mà không validate/escape theo storage contract. Key ID cần grammar ASCII/length limits; mọi đường filesystem/secret-manager path phải chống traversal và không truy vấn dựa vào chuỗi chưa validate.
+Do not use `key-2026-b` as a path segment without validation/escaping per the storage contract. Key IDs need an ASCII grammar and length limits; all filesystem/secret-manager paths must prevent traversal and never construct queries from unvalidated strings.
 
-### 5.4. Cache key và config isolation
+### 5.4. Cache key and config isolation
 
 ```text
-Sai:    credentialCache[keyId]
-Đúng:   credentialCache[(environment, clientId, keyId, credentialGeneration)]
+Wrong:  credentialCache[keyId]
+Right:  credentialCache[(environment, clientId, keyId, credentialGeneration)]
 ```
 
-Nếu có global key ID, cache có thể index bằng global ID nhưng vẫn phải ràng buộc environment/owner và áp status. Invalidation khi revoke/rotation phải lan tới mọi replica. Không được để client A làm đầy cache bằng IDs của B hoặc lấy metadata secret của B qua error messages.
+With a global key ID, the cache may index by the global ID while still validating environment/owner and enforcing status. Invalidations on revocation/rotation must reach all replicas. Prevent client A from filling the cache with B's IDs or extracting B's secret metadata via error messages.
 
-**Key ID không phải secret**, nhưng không vì vậy mà trả một endpoint `GET /credentials/{keyId}` công khai chứa owner/status/secret refs của tenants khác. Tránh enumeration bằng rate limits, generic auth errors và admin APIs có authorization rõ.
+**Key IDs are not secrets**, yet that does not justify exposing a public `GET /credentials/{keyId}` endpoint leaking other tenants' owners, statuses, or secret refs. Prevent enumeration with rate limits, generic auth errors, and properly authorized admin APIs.
 
-## 6. Vòng đời cấp Key ID riêng và quản lý nhiều clients
+## 6. Per-client Key ID issuance lifecycle and multi-client management
 
-### 6.1. Onboarding credential đúng ranh giới tenant
+### 6.1. Credential onboarding respecting tenant boundaries
 
-Một quy trình cấp credential cho client mới cần các bước được xác thực và kiểm toán:
+An issuance workflow for a new client needs authenticated, audited steps:
 
-1. **Xác thực quản trị client**: control plane biết ai có quyền tạo key cho `merchant-42`. Không lấy `X-Client-Id` của request quản trị rồi cấp key mà không kiểm tra authorization.
-2. **Chọn environment và owner**: `prod/merchant-42` khác `staging/merchant-42`. Không chia raw secret giữa hai môi trường chỉ vì cùng client ID.
-3. **Sinh local Key ID mới** (hoặc global opaque key ID theo chiến lược khác) và áp unique constraint. Key ID không được tái sử dụng cho một secret material khác.
-4. **Sinh raw secret độc lập** với `SecureRandom` hoặc secret manager/KMS theo policy; ví dụ một key HMAC-SHA256 256-bit. Tránh timestamp/PIN/password làm nguồn ngẫu nhiên.
-5. **Lưu secret vào protected store** và chỉ lưu `secretRef`/version/owner/policy trong credential catalog; encryption-at-rest, IAM, audit và backup có quy trình.
-6. **Phân phối secret cho client** qua kênh provisioning được xác thực và giới hạn quyền; tránh debug logs, plain email, Git, shared chat và việc hiển thị lại tùy ý.
-7. **Định nghĩa trạng thái và thời hạn** như `PREPARED`, `ACTIVE`, `VERIFY_ONLY`, `REVOKED`, `notBefore` và `expiresAt`.
-8. **Canary bằng HMAC request**: client ký đúng KeyId/ClientId, verifier xác minh đúng principal, nonce/idempotency/authorization đều đạt, còn key khác tenant phải fail.
-9. **Ghi audit và inventory**: ai tạo, key ID, owner, environment, source credential version, secret distribution status và rotation deadline. Không ghi raw secret.
+1. **Authenticate client administrator**: the control plane knows who is authorized to create keys for `merchant-42`. Never accept an admin request's `X-Client-Id` and issue a key without checking authorization.
+2. **Select environment and owner**: `prod/merchant-42` is distinct from `staging/merchant-42`. Never share raw secrets between environments merely because the client ID matches.
+3. **Generate a new local Key ID** (or global opaque key ID under that strategy) and enforce uniqueness. Never reuse a Key ID for different secret material.
+4. **Generate an independent raw secret** using `SecureRandom` or Secret Manager/KMS per policy—e.g., a 256-bit HMAC-SHA256 key. Avoid timestamps/PINs/passwords as randomness sources.
+5. **Store the secret in a protected store** and record only `secretRef`/version/owner/policy in the credential catalog; establish encryption-at-rest, IAM, auditing, and backups.
+6. **Distribute the secret to the client** over an authenticated, least-privilege provisioning channel; avoid debug logs, plain email, Git, shared chat, and arbitrary re-display.
+7. **Define states and validity bounds** such as `PREPARED`, `ACTIVE`, `VERIFY_ONLY`, `REVOKED`, `notBefore`, and `expiresAt`.
+8. **Canary with an HMAC request**: the client signs with the exact KeyId/ClientId, the verifier confirms the right principal, nonce/idempotency/authorization pass, while another tenant's key fails.
+9. **Record audit and inventory**: creator, key ID, owner, environment, source credential version, secret distribution status, and rotation deadline. Never log the raw secret.
 
 ```mermaid
 flowchart TD
@@ -336,9 +336,9 @@ flowchart TD
     I --> J["Audit, activation and rotation policy"]
 ```
 
-**Không coi việc tạo key mới là thay đổi quyền tự động.** Trước khi bật credential, server phải xác định client hiện còn được phép truy cập API nào và resource nào. Nếu account đã disabled, secret mới không tự khôi phục quyền.
+**Never treat creating a new key as automatically changing permissions.** Before enabling a credential, the server must determine which APIs and resources the client is currently permitted to access. If the account is disabled, a new secret does not re-enable access.
 
-### 6.2. Nhiều key versions cho một client
+### 6.2. Multiple key versions for one client
 
 ```text
 prod / merchant-42:
@@ -350,34 +350,34 @@ prod / merchant-73:
   key-2026-b  status=ACTIVE       independent secret
 ```
 
-Điều này giải quyết hai yêu cầu tưởng mâu thuẫn:
+This satisfies two seemingly conflicting needs:
 
-- **Một client cần thay key mà không làm mất identity**: có thể giữ key cũ trong một overlap có deadline để SDK cập nhật dần.
-- **Hai clients không được chia sẻ cùng secret**: mặc dù cùng chuỗi local `key-2026-b`, mỗi record có owner và secret riêng.
+- **One client needs to rotate keys without losing identity**: the old key stays valid during a deadline-bounded overlap for gradual SDK rollout.
+- **Two clients must never share the same secret**: despite sharing the local string `key-2026-b`, each record has its own owner and secret.
 
-Đừng đổi `keyId` cùng `rawSecret` trong một record cũ khi rotation. Client/gateway có thể cache dữ liệu cũ, gây verify pass/fail theo node. Key IDs nên **immutable per secret material version**.
+Do not swap `rawSecret` in an existing record under the same `keyId` during rotation. Clients and gateways may cache stale data, causing inconsistent verification across nodes. Key IDs should be **immutable per secret material version**.
 
-### 6.3. Rotation, revocation và emergency response theo client
+### 6.3. Per-client rotation, revocation, and emergency response
 
-Giả sử secret của `merchant-42/key-2026-b` bị lộ:
+Suppose `merchant-42/key-2026-b`'s secret leaks:
 
-- Chỉ revoke affected credential của `merchant-42` và cấp version mới, **không** làm hỏng credential `merchant-73/key-2026-b` dù chuỗi key ID trùng.
-- Kiểm tra status/revocation propagation ở mọi gateway và region; không nhận key cũ từ cache.
-- Review các business operations đã được ký bằng key bị lộ, không chỉ dựa trên việc HMAC có pass.
-- Đảm bảo key mới độc lập, môi trường provisioning an toàn; nếu nguồn leak còn đó thì key mới cũng sẽ bị lộ.
-- Giữ audit/forensic backups theo policy nhưng không tự kích hoạt lại key revoked khi disaster recovery.
+- Revoke only the affected credential of `merchant-42` and issue a new version; **do not** break `merchant-73/key-2026-b` despite the matching key ID string.
+- Verify status/revocation propagation across all gateways and regions; do not serve old keys from cache.
+- Review business operations signed by the compromised key, not just whether HMAC passed.
+- Ensure the new key is independent and the provisioning environment is clean; if the leak vector remains open, the new key will leak too.
+- Retain forensic/audit backups per policy, without automatically reactivating revoked keys during disaster recovery.
 
-**Trong sự cố key đã compromise**, không giữ secret bị lộ ở `VERIFY_ONLY` lâu chỉ vì muốn migration êm; trạng thái này **vẫn cho phép** HMAC đúng bằng secret cũ trong giai đoạn overlap. Cần ưu tiên containment/revocation theo severity.
+**During a key-compromise incident**, do not leave the exposed secret in `VERIFY_ONLY` for long merely for a smooth migration; `VERIFY_ONLY` **still permits** valid HMACs with the old secret during overlap. Prioritize containment/revocation based on severity.
 
-### 6.4. Cách nghĩ về multi-client quota và quyền
+### 6.4. Thinking about multi-client quotas and permissions
 
-Một tenant có thể có nhiều keys nhưng quota/rate limits thường cần gắn **verified principal** (và operation), không chỉ key ID. Nếu chia quota theo key ID, client có thể phát thêm keys để vượt quota. Cũng không nên lấy claimed ClientId làm key của rate limiter duy nhất trước MAC vì attacker có thể spoof nó để gây DoS lên tenant khác; pre-authn abuse controls nên dùng các tín hiệu/quotas phù hợp threat model, post-authn policy mới dùng principal xác thực.
+A tenant may hold multiple keys, yet quotas/rate limits generally belong on the **verified principal** (and operation), not just the key ID. Splitting quotas by key ID lets a client mint more keys to bypass limits. Nor should the claimed ClientId serve as the sole rate-limiter key before MAC verification, since an attacker can spoof it to DoS another tenant; pre-authn abuse controls should use threat-appropriate signals/quotas, while post-authn policies use the verified principal.
 
-## 7. Hợp đồng HMAC bind đúng ClientId và KeyId
+## 7. HMAC contract binding exact ClientId and KeyId
 
-Hợp đồng lab tên **`HTTP-HMAC-MULTICLIENT-V1`** minh họa việc **hai IDs được ký bằng HMAC**. Đây là format dạy học, không phải HTTP signature standard được mọi gateway tự động hỗ trợ.
+The lab contract named **`HTTP-HMAC-MULTICLIENT-V1`** illustrates **both IDs signed under HMAC**. It is an educational format, not an HTTP signature standard supported out of the box by gateways.
 
-### 7.1. HTTP request mẫu
+### 7.1. Sample HTTP request
 
 ```http
 POST /v1/orders?source=mobile HTTP/1.1
@@ -393,47 +393,47 @@ X-Signature: k88G7GtqZC4YPpljSKQjHEt5klgV6Hz3hFfbpXRM-2M
 {"orderId":"ord-903","amount":125000,"currency":"VND"}
 ```
 
-Quy tắc ký **phiên bản 1**:
+**Version 1** signing rules:
 
-1. Method `POST`, raw path `/v1/orders`, raw query `source=mobile` và trusted external authority `api.example.test` được chọn tại authentication boundary.
-2. Bảo vệ đúng các singleton headers `content-type`, `x-client-id`, `x-key-id`, `x-timestamp`, `x-nonce`, `x-idempotency-key`; `X-Signature` cũng singleton nhưng là output **không đưa vào canonical input**.
-3. **Bắt duplicate header occurrences** case-insensitive tại ingress trước khi framework/proxy coalesce. Không chọn first/last khi có hai `X-Client-Id` hoặc `X-Key-Id`.
-4. HTTP field names canonical lowercase ASCII; header values `merchant-42` và `key-2026-b` **case-sensitive**. Grammar lab cho IDs `[A-Za-z0-9._-]{1,64}`.
-5. Content type cố định `application/json`. Body SHA-256 tính trên **exact UTF-8 bytes** đã ký, không reserialize JSON. Không có trailing LF trong body fixture.
-6. Timestamp là decimal canonical Unix epoch seconds. Nonce là raw 16 bytes encode Base64url không padding thành **22 ký tự**; chữ ký raw HMAC-SHA256 32 bytes encode Base64url không padding **43 ký tự**.
-7. Key lookup theo `(environment, clientId, keyId)`; environment lấy từ server routing/config chứ không từ header tự khai. Lookup record không cấp quyền cho tới khi MAC khớp.
-8. Canonical request gồm **12 dòng**, UTF-8, nối bằng LF byte `0x0A` **không LF cuối**; dòng đầu là domain prefix `HTTP-HMAC-MULTICLIENT-V1`.
-9. Server kiểm tra key owner/status/algorithm/not-before/expiry, HMAC tag bằng raw byte comparison, timestamp và atomic nonce claim trước verified principal.
-10. Business authorization xét account/resource/action riêng, còn idempotency dùng verified principal/operation/key để bảo vệ side effects khi retry.
+1. Method `POST`, raw path `/v1/orders`, raw query `source=mobile`, and trusted external authority `api.example.test` are captured at the authentication boundary.
+2. Enforce exact singleton headers `content-type`, `x-client-id`, `x-key-id`, `x-timestamp`, `x-nonce`, `x-idempotency-key`; `X-Signature` is also singleton, yet is an output **excluded from canonical input**.
+3. **Catch duplicate header occurrences** case-insensitively at ingress before framework/proxy coalescing. Never pick first/last when two `X-Client-Id` or `X-Key-Id` headers exist.
+4. Canonical HTTP field names are lowercase ASCII; header values `merchant-42` and `key-2026-b` are **case-sensitive**. Lab grammar for IDs is `[A-Za-z0-9._-]{1,64}`.
+5. Fixed content type `application/json`. Body SHA-256 is computed over **exact signed UTF-8 bytes**, without re-serializing JSON. No trailing LF in the body fixture.
+6. Timestamp is canonical decimal Unix epoch seconds. Nonce is 16 raw bytes unpadded Base64url (**22 chars**); signature is raw 32-byte HMAC-SHA256 unpadded Base64url (**43 chars**).
+7. Key lookup uses `(environment, clientId, keyId)`; environment comes from server routing/config, never a self-asserted header. Looking up a record grants no rights until the MAC matches.
+8. The canonical request has **12 lines**, UTF-8, joined by LF byte `0x0A` with **no trailing LF**; the first line is domain prefix `HTTP-HMAC-MULTICLIENT-V1`.
+9. The server validates key owner/status/algorithm/not-before/expiry, HMAC tag by raw byte comparison, timestamp, and atomic nonce claim before returning a verified principal.
+10. Business authorization checks account/resource/action separately, while idempotency uses verified principal/operation/key to protect side effects on retries.
 
-### 7.2. Signed identifiers và trust boundary
+### 7.2. Signed identifiers and trust boundaries
 
-Hai dòng:
+The two lines:
 
 ```text
 x-client-id:merchant-42
 x-key-id:key-2026-b
 ```
 
-phải ở trong canonical string. Nếu attacker sửa `X-Client-Id` thành `merchant-73` nhưng giữ HMAC tag của 42, server **không thể xác minh** với secret của 73 (trừ khi hệ thống đã cấp trùng raw secret, đây là lỗi provisioning), và secret của 42 cũng ký một canonical string **khác**.
+must appear in the canonical string. If an attacker changes `X-Client-Id` to `merchant-73` while keeping 42's HMAC tag, the server **cannot verify** it with 73's secret (unless the system mistakenly issued duplicate raw secrets, which is a provisioning bug), and 42's secret also signed a **different** canonical string.
 
-Điểm quan trọng: **kẻ đang có secret A vẫn có thể tính tag mới** cho payload tùy chọn. Vì vậy signed fields chỉ chống **tampering bởi người không nắm secret**, còn client isolation yêu cầu raw secrets độc lập, owner mapping và authorization.
+Important point: **anyone holding secret A can still compute a new tag** for an arbitrary payload. Thus signed fields prevent **tampering by parties lacking the secret**, while client isolation requires independent raw secrets, owner mapping, and authorization.
 
-### 7.3. Dạng Authorization header thay thế
+### 7.3. Alternative Authorization header format
 
-Một API có thể chở selector trong:
+An API might carry selectors inside:
 
 ```http
 Authorization: HMAC Version=1,ClientId=merchant-42,KeyId=key-2026-b,Signature=<tag>
 ```
 
-Thay vì `X-Client-Id`, `X-Key-Id`, `X-Signature` riêng. Nếu chọn cách đó, canonical input phải dùng các **giá trị đã parse/validate** của `ClientId` và `KeyId`, cùng protocol/version được MAC-bind, không ký nguyên header `Authorization` chứa `Signature` output.
+instead of separate `X-Client-Id`, `X-Key-Id`, `X-Signature` headers. If choosing that approach, canonical input must use the **parsed/validated values** of `ClientId` and `KeyId`, with protocol/version MAC-bound, never signing the raw `Authorization` header containing the `Signature` output.
 
-**Không trộn cả hai conventions** trên cùng endpoint rồi lấy cái nào có giá trị. Nếu có migration, phải có protocol/version rõ, duplicate/mismatch rejection, và gateway/backend cùng parser. Bài tiếp tục dùng X-headers của `HTTP-HMAC-MULTICLIENT-V1` để test byte-level.
+**Do not mix both conventions** on the same endpoint and accept whichever is present. During migration, enforce explicit protocol/versioning, duplicate/mismatch rejection, and matching parsers across gateway and backend. This lesson continues using `HTTP-HMAC-MULTICLIENT-V1`'s X-headers for byte-level testing.
 
-### 7.4. Tại sao chỉ thêm KeyId vào header là chưa đủ?
+### 7.4. Why simply adding KeyId to a header is not enough
 
-Một implementation sai có thể làm:
+A flawed implementation might do:
 
 ```text
 secret = credentialStore.findByKeyId(xKeyId).secret
@@ -442,9 +442,9 @@ if HMAC(secret, method+path+body) == signature:
     allow request
 ```
 
-Sai ở **ba nơi**: lookup không có tenant scope, principal lấy từ claimed header và ClientId/KeyId không được ký. Dù raw HMAC match, request có thể được gán sai owner.
+Wrong in **three places**: lookup lacks tenant scope, principal comes from a claimed header, and ClientId/KeyId are unsigned. Even if the raw HMAC matches, the request can be attributed to the wrong owner.
 
-Thứ tự đúng:
+Correct order:
 
 ```text
 validate HTTP/parser/duplicate/length
@@ -460,13 +460,13 @@ validate HTTP/parser/duplicate/length
   -> authorization and idempotency/business
 ```
 
-**Không có nhánh** `findAnyKeyIfMissing`, `tryAllKeys`, `trustClaimedClient` hoặc `returnCachedResponseBeforeAuth`.
+**No branches** for `findAnyKeyIfMissing`, `tryAllKeys`, `trustClaimedClient`, or `returnCachedResponseBeforeAuth`.
 
-## 8. Golden vectors độc lập: hai clients cùng local KeyId
+## 8. Independent golden vectors: two clients sharing a local KeyId
 
-### 8.1. Dữ liệu chung trong fixtures
+### 8.1. Shared fixture data
 
-Để dễ kiểm tra, ba fixtures dùng cùng method, path, query, content type, timestamp, nonce, idempotency key và exact body. Điều **khác nhau** là client ID, key ID và raw secret theo từng credential.
+For straightforward testing, all three fixtures share method, path, query, content type, timestamp, nonce, idempotency key, and exact body. What **differs** is client ID, key ID, and raw secret per credential.
 
 ```text
 Method: POST
@@ -489,9 +489,9 @@ Nonce raw bytes hex (40..4f):
 404142434445464748494a4b4c4d4e4f
 ```
 
-**Timestamp/nonce/keys cố định chỉ dùng cho cryptographic test vectors.** Với HTTP thực, mỗi client phải tạo nonce mới bằng CSPRNG và timestamp theo clock; nếu cùng một verified client gửi lại nonce N qua hai key versions, shared replay store phải từ chối request thứ hai.
+**Fixed timestamp/nonce/keys are only for cryptographic test vectors.** In real HTTP traffic, each client must generate a fresh CSPRNG nonce and current clock timestamp; if the same verified client replays nonce N across two key versions, the shared replay store must reject the second request.
 
-### 8.2. Canonical request cho merchant-42/key-2026-b
+### 8.2. Canonical request for merchant-42/key-2026-b
 
 ```text
 HTTP-HMAC-MULTICLIENT-V1
@@ -508,17 +508,17 @@ x-idempotency-key:order-903
 86c07293b5e5828fd51865e1c563a2d7c525d7451fdf2790c11081253974df6f
 ```
 
-Canonical string có **12 dòng, 302 bytes UTF-8**, nối LF, **không LF cuối**. Các fixture `merchant-73/key-2026-b` và `merchant-42/key-2026-c` chỉ thay tương ứng dòng `x-client-id`/`x-key-id`. Tất cả có cùng 302 bytes vì các ID có độ dài bằng nhau trong fixture.
+The canonical string has **12 lines, 302 UTF-8 bytes**, joined by LF with **no trailing LF**. Fixtures `merchant-73/key-2026-b` and `merchant-42/key-2026-c` change only the `x-client-id`/`x-key-id` line accordingly. All share the same 302-byte length because the fixture IDs have equal lengths.
 
-### 8.3. Ba credential và secret public (chỉ cho kiểm thử)
+### 8.3. Three credentials and public test secrets (testing only)
 
-| Fixture | Scope `(env,clientId,keyId)` | Test secret bytes | HMAC-SHA256 raw tag hex | Base64url no padding |
+| Fixture | Scope `(env,clientId,keyId)` | Test secret bytes | HMAC-SHA256 raw tag hex | Unpadded Base64url |
 | --- | --- | --- | --- | --- |
 | **A** | `(test,merchant-42,key-2026-b)` | `00..1f` | `93cf06ec6b6a642e183e996348a4231c4b79925815e87cf78457dba5744cfb63` | `k88G7GtqZC4YPpljSKQjHEt5klgV6Hz3hFfbpXRM-2M` |
 | **B** | `(test,merchant-73,key-2026-b)` | `20..3f` | `fdc3aba1aff0393d64b083d1255ce71e796f3c674d50cf20b5472276cb903d4b` | `_cOroa_wOT1ksIPRJVznHnlvPGdNUM8gtUcidsuQPUs` |
 | **C** | `(test,merchant-42,key-2026-c)` | `50..6f` | `6bc4feeb01c87ccb2e07c5318342920101f4e0bcb0883b2f547fd0bb2f2ab578` | `a8T-6wHIfMsuB8Uxg0KSAQH04LywiDsvVH_Quy8qtXg` |
 
-Full public test keys theo hexadecimal:
+Full public test keys in hexadecimal:
 
 ```text
 A: 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
@@ -526,25 +526,25 @@ B: 202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f
 C: 505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f
 ```
 
-Những giá trị trên được tính **độc lập** từ SHA-256/HMAC-SHA256. Chúng giúp phát hiện một lỗi mà test `sign() == verify()` trong cùng implementation có thể bỏ qua: cả hai phía cùng quên ký ClientId hoặc cùng dùng sai key lookup.
+These values are computed **independently** from SHA-256/HMAC-SHA256. They catch a bug that `sign() == verify()` within the same implementation can miss: both sides forgetting to sign ClientId or both using the same buggy key lookup.
 
-### 8.4. Đọc vector theo góc nhìn multi-client
+### 8.4. Reading the vectors from a multi-client perspective
 
-- **A và B** có cùng `KeyId=key-2026-b`, cùng body/timestamp/nonce nhưng secret và client ID khác nhau. Mỗi thứ phải ánh xạ tới credential của **đúng owner**; tag khác là expected.
-- **A và C** thuộc **cùng verified principal `merchant-42`** nhưng có key IDs/secrets khác nhau: đây là ví dụ key rotation cho một client.
-- **B không được xác thực bằng secret A**, cũng như A không được chuyển thành principal B nếu sửa claimed ClientId.
-- **C không thể dùng lại nonce của A** trong shared replay namespace của `merchant-42`. Phần cryptographic golden vector được kiểm tra **trước bước nonce claim** hoặc với replay stores tách biệt khi cần test riêng từng MAC.
-- **A và B có thể dùng cùng nonce bytes N** trong hai namespaces verified principal khác nhau theo policy minh họa; điều đó không vi phạm “mỗi client nonce một lần”, nhưng clients thật vẫn phải sinh nonce độc lập.
+- **A and B** share `KeyId=key-2026-b`, body, timestamp, and nonce, yet have different secrets and client IDs. Each must map to the credential of the **right owner**; differing tags are expected.
+- **A and C** belong to the **same verified principal `merchant-42`** with different key IDs/secrets: this demonstrates key rotation for one client.
+- **B must not authenticate with A's secret**, nor may A become principal B by altering claimed ClientId.
+- **C cannot reuse A's nonce** inside `merchant-42`'s shared replay namespace. Cryptographic golden vectors are verified **before the nonce claim step** or with separate replay stores when testing each MAC independently.
+- **A and B may share the same nonce bytes N** in two distinct verified principal namespaces under the illustrative policy; that does not violate “once per client”, yet real clients must still generate independent nonces.
 
-Với các fixture, `Clock.fixed` ở epoch `1790000000` có thể kiểm tra timestamp `1790000015` (+15 giây) trong window tương lai 30 giây. **Không gửi timestamp cố định này trong traffic thực ngày hôm nay**; nó chỉ dành cho deterministic tests.
+With the fixtures, `Clock.fixed` at epoch `1790000000` can verify timestamp `1790000015` (+15 seconds) inside a 30-second future window. **Do not send this fixed timestamp in live traffic today**; it is strictly for deterministic tests.
 
-## 9. Java 17: verifier không xác thực nhầm client khi KeyId trùng
+## 9. Java 17: verifier that never confuses clients when KeyId collides
 
-### 9.1. Ranh giới của ví dụ
+### 9.1. Scope of the example
 
-`MultiClientHmacV1` là một **lab verifier** nhận các field đã qua HTTP adapter. Nó không tự đọc raw socket request và **không phát hiện được duplicate occurrences nếu gateway đã gộp trước**. Do đó ingress phải reject duplicate `X-Client-Id`, `X-Key-Id`, `X-Signature` và các signed headers khác; xác định external authority, raw URI/query và exact body bytes tin cậy.
+`MultiClientHmacV1` is a **lab verifier** receiving fields already processed by an HTTP adapter. It does not read raw socket requests directly and **cannot detect duplicate occurrences if a gateway already merged them**. Ingress must therefore reject duplicate `X-Client-Id`, `X-Key-Id`, `X-Signature`, and other signed headers, and provide trusted external authority, raw URI/query, and exact body bytes.
 
-Code dùng một endpoint cố định để golden vector tái lập; production cần contract canonicalization và router/versioning phù hợp nhiều endpoints. Về mặt xử lý bảo mật, lớp này thực hiện:
+The code fixes a single endpoint so golden vectors are reproducible; production requires canonicalization contracts and routing/versioning across many endpoints. Security-wise, the class performs:
 
 ```text
 Validate fields and header semantics (HTTP adapter)
@@ -555,7 +555,7 @@ Validate fields and header semantics (HTTP adapter)
     -> trusted server timestamp window
     -> atomic claim nonce under VERIFIED principal
     -> VerifiedPrincipal(ownerFromTrustedRecord)
-    -> authorization by business service (ngoài class)
+    -> authorization by business service (outside class)
 ```
 
 ### 9.2. Class MultiClientHmacV1
@@ -583,8 +583,8 @@ public final class MultiClientHmacV1 {
         PREPARED, ACTIVE, VERIFY_ONLY, REVOKED
     }
 
-    // Được tạo SAU HTTP adapter đã validate names/duplicates,
-    // raw URI/authority và exact body bytes tại trust boundary.
+    // Built AFTER HTTP adapter validated names/duplicates,
+    // raw URI/authority, and exact body bytes at trust boundary.
     public record SignedRequest(
         String method,
         String rawPath,
@@ -643,8 +643,8 @@ public final class MultiClientHmacV1 {
         String clientId, String verifiedKeyId
     ) {}
 
-    // Idempotency và authorization KHÔNG lấy principal từ header;
-    // chỉ nhận VerifiedPrincipal sau khi verify() thành công.
+    // Idempotency and authorization MUST NOT take principal from headers;
+    // receive only VerifiedPrincipal after verify() succeeds.
     public interface CredentialStore {
         Optional<Credential> find(
             String environment,
@@ -653,8 +653,8 @@ public final class MultiClientHmacV1 {
     }
 
     public interface NonceStore {
-        // Implementation thực: atomic insert-if-absent with TTL
-        // trên shared store, không phải local JVM map.
+        // Real implementation: atomic insert-if-absent with TTL
+        // on shared store, not a local JVM map.
         // Exception/timeout/unknown outcome -> fail closed.
         boolean claim(
             String environment,
@@ -858,31 +858,31 @@ public final class MultiClientHmacV1 {
 }
 ```
 
-### 9.3. Không nên hiểu sai phạm vi của code
+### 9.3. Do not misunderstand the scope of the code
 
-**Code chứng minh** key ID được canonical ký, lookup theo composite tuple, kiểm tra record owner, HMAC và nonce được scope theo verified principal. Nó **không tự giải quyết**:
+**The code demonstrates** canonical signing of key ID, composite-tuple lookup, record-owner validation, HMAC verification, and nonce scoping by verified principal. It **does not by itself solve**:
 
-- HTTP parser ambiguity nếu `X-Client-Id`/`X-Key-Id` xuất hiện hai lần, proxy chọn value khác nhau hoặc header injection.
-- Credential store đa replica, key rotation/revocation cache lag, secret material bị copy giữa clients.
-- KMS IAM, secret provisioning, source code/CI leak, log redaction và audit.
-- JSON canonicalization/URI percent encoding, HTTP/2 pseudo-headers, trusted authority sau gateway rewrite.
-- Account/resource ownership, per-client quota, fraud rules và authorization nghiệp vụ.
-- Idempotency store/transaction khi hai HTTP attempts có nonce/HMAC mới nhưng cùng ý định order.
-- Chính sách error response/timing leak toàn pipeline; `MessageDigest.isEqual` chỉ là primitive compare raw tags.
+- HTTP parser ambiguity if `X-Client-Id`/`X-Key-Id` appear twice, proxies pick different values, or header injection occurs.
+- Multi-replica credential stores, key rotation/revocation cache lag, or secret material copied between clients.
+- KMS IAM, secret provisioning, source code/CI leaks, log redaction, and auditing.
+- JSON canonicalization/URI percent-encoding, HTTP/2 pseudo-headers, or trusted authority after gateway rewrites.
+- Account/resource ownership, per-client quotas, fraud rules, and business authorization.
+- Idempotency stores/transactions when two HTTP attempts carry fresh nonces/HMACs for the same order intent.
+- Pipeline-wide error-response and timing-leak policies; `MessageDigest.isEqual` is only a primitive for raw tag comparison.
 
-Đặc biệt, `CredentialStore` trả `Credential` là một trusted server-side object. **Không bao giờ deserialise credential hoặc owner trực tiếp từ request body/header của caller** rồi dùng làm trust anchor. Nếu store timeout/outage, verifier phải fail-closed; không trả một principal “tạm” dựa vào header.
+In particular, `Credential` returned by `CredentialStore` is a trusted server-side object. **Never deserialize a credential or owner directly from the caller's request body/headers** and use it as a trust anchor. On store timeouts/outages, the verifier must fail closed; never return a “provisional” principal from headers.
 
-## 10. Java 17: kiểm thử namespace, tenant isolation và concurrency
+## 10. Java 17: testing namespacing, tenant isolation, and concurrency
 
-### 10.1. Nonce store giả lập có scope theo verified client
+### 10.1. Simulated nonce store scoped by verified client
 
-Trong lab, để chứng minh hai clients có thể cùng sử dụng raw nonce bytes nhưng một client **không thể tái sử dụng nonce qua hai key versions**, dùng `ConcurrentHashMap.compute` với key:
+In this lab, to prove two clients can share the same raw nonce bytes while one client **cannot reuse a nonce across two key versions**, use `ConcurrentHashMap.compute` keyed by:
 
 ```text
 (environment, verifiedClientId, canonicalRawNonce)
 ```
 
-Store chỉ atomic **trong một process**, không có durability hoặc replication; production cần Redis/DB conditional write với TTL đúng và fail-closed khi kết quả không chắc chắn.
+This store is atomic **only within one process**, with no durability or replication; production requires Redis/DB conditional writes with proper TTL and fail-closed behavior on uncertain outcomes.
 
 ```java
 import java.time.Clock;
@@ -939,19 +939,19 @@ public final class MultiClientNonceStoreV1
 }
 ```
 
-Khi timestamp được ký và server chấp nhận window:
+When timestamps are signed and the server accepts the window:
 
 ```text
 serverNow - 300 <= signedTimestamp <= serverNow + 30
 ```
 
-record cần tồn tại ít nhất đến hết khoảng request có thể được nhận. Ví dụ lab dùng `nonceExpiry = signedTimestamp + 300 + 60`; buffer 60s giảm nguy cơ race/clock skew. **Không** chỉ dùng TTL 300 giây tính từ thời điểm request đến nếu future skew có thể lên tới 30 giây.
+the record must remain at least until the end of the interval in which the request could be accepted. For example, the lab uses `nonceExpiry = signedTimestamp + 300 + 60`; the 60s buffer mitigates race/clock-skew risks. **Do not** use just a 300-second TTL from arrival time when future skew can reach 30 seconds.
 
-Đồng thời, `ConcurrentHashMap` ở trên không có cleanup background, nên tăng bộ nhớ nếu dùng lâu. Nó chỉ là test double; một replay store production cần eviction/storage TTL, cross-region consistency và monitoring.
+Also, the `ConcurrentHashMap` above has no background cleanup, so memory grows over long runs. It is strictly a test double; a production replay store requires eviction/storage TTL, cross-region consistency, and monitoring.
 
 ### 10.2. Class MultiClientChecksV1
 
-Harness dưới đây kiểm tra cả ba vectors A/B/C, cùng Key ID khác client, cross-client nonce namespace, same-client cross-key replay, owner mismatch, revoked credential, tampering và 32 concurrent requests.
+The harness below tests all three vectors A/B/C, identical Key ID across different clients, cross-client nonce namespaces, same-client cross-key replay, owner mismatch, revoked credentials, tampering, and 32 concurrent requests.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1027,7 +1027,7 @@ public final class MultiClientChecksV1 {
 
     private static Map<Scope, MultiClientHmacV1.Credential>
             activeRecords() {
-        // Lưu ý hai records khác client nhưng key ID giống nhau.
+        // Note two records with different clients but identical key ID.
         return Map.of(
             new Scope("test", "merchant-42", "key-2026-b"),
             credential("merchant-42", "key-2026-b",
@@ -1057,8 +1057,8 @@ public final class MultiClientChecksV1 {
         var reqB = request("merchant-73", "key-2026-b");
         var reqC = request("merchant-42", "key-2026-c");
 
-        // 3 independent golden tags: cùng local key ID A/B,
-        // khác owner+secret. C là key rotation của merchant-42.
+        // 3 independent golden tags: A/B share local key ID,
+        // different owner+secret. C is merchant-42's key rotation.
         check(MultiClientHmacV1.canonicalBytes(reqA).length == 302,
             "A canonical length");
         check(MultiClientHmacV1.canonicalBytes(reqB).length == 302,
@@ -1222,90 +1222,90 @@ public final class MultiClientChecksV1 {
 }
 ```
 
-### 10.3. Các giới hạn của test harness
+### 10.3. Limitations of the test harness
 
-- Test dùng **một process**; cần test multi-replica/Redis/DB để xác nhận atomic claim và key revocation propagation thật.
-- Cùng nonce N xuất hiện trong A/B để kiểm tra **namespace đúng**, không có nghĩa nonce cố định là an toàn. Production mỗi attempt sinh 16 random bytes mới và giữ timestamp hợp lệ.
-- Test fixture HMAC secrets công khai là **test data**, tuyệt đối không deploy vào production hoặc đưa chúng vào client SDK phát hành.
-- `CredentialStore` giả lập không chứng minh IAM, secret manager, backup/DR hoặc current client state consistency.
-- Unit test trả `VerifiedPrincipal` nhưng không gọi business handler; integration test phải kiểm tra authorization và side effects của order.
-- Concurrency test với `ConcurrentHashMap` chứng minh atomicity trong JVM, không chứng minh system-wide isolation hay exactly-once payment semantics.
-- Nếu client ID/key ID chỉ khác về Unicode normalization, percent-encoding hoặc case, lab **không cố sửa**; contract chấp nhận ASCII case-sensitive IDs để tránh ambiguity.
+- The test uses **one process**; multi-replica/Redis/DB tests are required to validate atomic claims and real key revocation propagation.
+- Reusing nonce N across A and B checks **proper namespacing**, not that fixed nonces are safe. Production must generate 16 fresh random bytes per attempt and keep valid timestamps.
+- Public test-fixture HMAC secrets are **test data**; never deploy them to production or ship them in released client SDKs.
+- The mocked `CredentialStore` does not prove IAM, secret manager, backup/DR, or live client-state consistency.
+- Unit tests return `VerifiedPrincipal` without invoking the business handler; integration tests must verify authorization and order side effects.
+- The concurrency test with `ConcurrentHashMap` proves atomicity inside the JVM, not system-wide isolation or exactly-once payment semantics.
+- If client IDs/key IDs differ only by Unicode normalization, percent-encoding, or case, the lab **does not try to fix them**; the contract accepts ASCII case-sensitive IDs to prevent ambiguity.
 
-**Lưu ý về lời hứa bảo mật:** không thể kết luận “hai clients hoàn toàn cách ly” chỉ từ ba golden HMAC vectors. Phải kết hợp phân phối secret độc lập, trusted credential ownership, parser đúng, revocation, authorization và data isolation của business service.
+**Note on security guarantees:** one cannot conclude “two clients are completely isolated” from three golden HMAC vectors alone. Independent secret distribution, trusted credential ownership, strict parsing, revocation, authorization, and business-service data isolation must all be combined.
 
-## 11. Replay, idempotency và authorization khi có nhiều client keys
+## 11. Replay, idempotency, and authorization with multiple client keys
 
-### 11.1. Nonce replay namespace phải dùng verified owner
+### 11.1. Nonce replay namespace must use verified owner
 
-Nonce là định danh cho **một lần sử dụng request authentication**, không phải định danh một key secret hoặc một ý định nghiệp vụ.
+A nonce identifies a **single-use request authentication**, not a secret key or a business intent.
 
-Hai clients độc lập có thể ngẫu nhiên sinh trùng nonce 16 bytes với xác suất rất nhỏ, hoặc test chủ động dùng cùng nonce bytes. Nếu anti-replay store chỉ scope theo raw nonce toàn cục, client A có thể làm B gặp lỗi khi trùng nonce (DoS chéo tenant). Nếu store scope theo **key ID đơn lẻ**, cả hai client dùng `key-2026-b` sẽ chia replay namespace không mong muốn; đồng thời khi một client xoay key, nonce cũ có thể được dùng lại dưới key mới.
+Two independent clients could collide on a 16-byte random nonce with tiny probability, or tests may intentionally use the same nonce bytes. If the anti-replay store scopes only by global raw nonce, client A can cause errors for B upon collision (cross-tenant DoS). If the store scopes by **bare Key ID**, both clients sharing `key-2026-b` would unexpectedly share a replay namespace; moreover, when one client rotates keys, an old nonce could be replayed under the new key.
 
-Hợp đồng lab:
+Lab contract:
 
 ```text
 replayKey = (environment, verifiedClientId, rawNonce)
 replayExpiresAt = signedTimestamp + pastTolerance + safetyMargin
 
-Được phép:
+Allowed:
   merchant-42 / nonce N  -> first claim
-  merchant-73 / nonce N  -> first claim trong namespace khác
+  merchant-73 / nonce N  -> first claim in different namespace
 
-Không được phép:
+Disallowed:
   merchant-42 / key-b / nonce N -> claim SUCCESS
-  merchant-42 / key-c / nonce N -> DUPLICATE cùng verified owner
+  merchant-42 / key-c / nonce N -> DUPLICATE under same verified owner
 ```
 
-**Thứ tự:** Verify HMAC/credential/timestamp trước, lấy principal từ trusted record, **sau đó** atomic claim nonce theo principal. Không lấy claimed client ID header làm owner trusted cho nonce state trước khi HMAC. Nếu storage lỗi/timeout/outcome unknown, không được bỏ qua replay check chỉ vì credential của client còn ACTIVE.
+**Order:** Verify HMAC/credential/timestamp first, take the principal from the trusted record, **then** atomically claim the nonce by principal. Never treat a claimed client ID header as the trusted owner for nonce state before HMAC verification. On storage error/timeout/unknown outcome, never skip the replay check merely because the client's credential is ACTIVE.
 
-Trong hệ nhiều replicas/regions, replay store có thể dùng shared Redis `SET NX` kèm TTL atomically, database conditional insert hoặc thiết kế phân vùng nhất quán; local per-replica map không bảo đảm chặn double acceptance. Nếu server hỗ trợ multiple environments, environment là một phần của replay namespace để staging và prod tách biệt.
+Across multiple replicas/regions, the replay store can use shared Redis `SET NX` with atomic TTL, database conditional inserts, or consistently partitioned designs; a local per-replica map cannot prevent double acceptance. If the server supports multiple environments, environment is part of the replay namespace so staging and prod remain separate.
 
-### 11.2. Idempotency namespace không được rò giữa tenants
+### 11.2. Idempotency namespace must not leak across tenants
 
-Idempotency key nhận diện một **business intent** qua các lần thử hợp lệ. Ví dụ cả hai merchants có thể gửi `X-Idempotency-Key: order-903` mà tạo orders riêng:
+An idempotency key identifies a **business intent** across valid attempts. For example, both merchants can send `X-Idempotency-Key: order-903` and create separate orders:
 
 ```text
 Idempotency scope =
   (environment, verifiedPrincipal, stableOperation, idempotencyKey)
 
-(test, merchant-42, POST /v1/orders, order-903) -> order của 42
-(test, merchant-73, POST /v1/orders, order-903) -> order của 73
+(test, merchant-42, POST /v1/orders, order-903) -> 42's order
+(test, merchant-73, POST /v1/orders, order-903) -> 73's order
 ```
 
-Nếu store lookup chỉ bằng `idempotencyKey` toàn cục, client B có thể **nhận cached response của A**, nhận false conflict hoặc gây DoS chéo tenant. Nếu scope chứa `keyId`, client A khi rotate từ key B sang C có thể tạo **hai orders** cho cùng một idempotency key. Cả hai trường hợp đều sai nếu hợp đồng định nghĩa identity nghiệp vụ theo verified principal.
+If store lookups use only global `idempotencyKey`, client B could **receive A's cached response**, hit a false conflict, or cause cross-tenant DoS. If the scope includes `keyId`, client A rotating from key B to C could create **two orders** for the same idempotency key. Both cases are wrong when the contract defines business identity by verified principal.
 
-Quy tắc xử lý:
+Processing rules:
 
-1. Mỗi HTTP attempt phải có **HMAC đúng, timestamp hợp lệ và nonce mới**; idempotency không thay thế authentication.
-2. **Authorization hiện hành** được đánh giá trước khi tra hoặc trả cached result, kể cả khi record đã `COMPLETED`.
-3. Lookup theo verified owner/operation/key; so **stable operation fingerprint** bao phủ business effects.
-4. Same key + same fingerprint → trả persisted result hoặc `PENDING`; không chạy lại side effect.
-5. Same key + khác fingerprint → conflict (ví dụ `409`), không sửa record trước.
-6. Key rotation có thể thay KeyId/timestamp/nonce/signature nhưng **không thay business scope/fingerprint**.
+1. Every HTTP attempt must have a **valid HMAC, valid timestamp, and fresh nonce**; idempotency does not replace authentication.
+2. **Current authorization** is evaluated before looking up or returning a cached result, even if the record is already `COMPLETED`.
+3. Look up by verified owner/operation/key; compare a **stable operation fingerprint** covering business effects.
+4. Same key + same fingerprint → return persisted result or `PENDING`; do not re-run side effects.
+5. Same key + different fingerprint → conflict (e.g., `409`); do not modify the prior record.
+6. Key rotation may change KeyId/timestamp/nonce/signature, yet **must not change business scope/fingerprint**.
 
-Nếu operation gọi payment provider ngoài DB, atomic idempotency reservation không tự bảo đảm exactly-once end-to-end; cần outbox, unique business reference và reconciliation.
+If the operation calls an external payment provider outside the DB, atomic idempotency reservation alone does not guarantee end-to-end exactly-once; outbox, unique business references, and reconciliation are needed.
 
-### 11.3. Authorization không được dựa vào KeyId một mình
+### 11.3. Authorization must not rely on KeyId alone
 
-Giả sử `merchant-42` và `merchant-73` cùng có `key-2026-b` và cả hai HMAC đều hợp lệ. Server trả hai `VerifiedPrincipal` khác nhau:
+Suppose `merchant-42` and `merchant-73` both have `key-2026-b` and both HMACs are valid. The server returns two distinct `VerifiedPrincipal`s:
 
 ```text
 VerifiedPrincipal(clientId="merchant-42", keyId="key-2026-b")
 VerifiedPrincipal(clientId="merchant-73", keyId="key-2026-b")
 ```
 
-Đoạn kiểm tra sai:
+Wrong check:
 
 ```java
-// SAI: cùng local KeyId ở nhiều tenants.
-// Không xác minh owner/resource.
+// WRONG: same local KeyId across multiple tenants.
+// Does not verify owner/resource.
 if (principal.verifiedKeyId().equals("key-2026-b")) {
     allowCreateOrder();
 }
 ```
 
-Cách đúng về ý tưởng:
+Conceptually correct approach:
 
 ```text
 authorize(
@@ -1316,36 +1316,36 @@ authorize(
 )
 ```
 
-**Key ID không phải role hay scope.** Key version mới không tự trở thành admin. Nếu một client có nhiều key IDs với purpose khác nhau, permission policy phải được **tin cậy** từ credential/client configuration và kiểm tra với principal/resource, chứ không từ key naming convention như `key-admin` hoặc header `X-Role` do caller tự gửi.
+**Key ID is neither a role nor a scope.** A new key version does not automatically become an admin. If a client has multiple key IDs for different purposes, permission policies must be **trusted** from credential/client configuration and checked against principal/resource, never from key naming conventions like `key-admin` or caller-sent `X-Role` headers.
 
-### 11.4. Rate limiting, quota và phân vùng storage
+### 11.4. Rate limiting, quotas, and storage partitioning
 
-Khi một merchant tạo thêm nhiều keys, quota nghiệp vụ nên gắn **verified client + operation** nếu chính sách là “mỗi merchant 1000 orders/phút”. Nếu limiter chỉ dùng `KeyId`, client có thể tăng quota bằng cách tạo keys mới hoặc, với Key ID local trùng giữa merchants, các clients có thể ảnh hưởng quota lẫn nhau.
+When a merchant creates additional keys, business quotas should bind to **verified client + operation** if the policy is “1,000 orders/minute per merchant”. If the limiter keys only on `KeyId`, a client can multiply its quota by minting new keys, or—with overlapping local Key IDs across merchants—clients can affect each other's quotas.
 
-Tách biệt:
+Separate:
 
-- **Pre-authn rate limiting**: chống abuse theo nguồn request/tín hiệu đáng tin; không đưa claimed client ID vào bucket có thể bị spoof để dễ gây DoS cho victim.
-- **Post-authn quota/rate limiting**: dựa vào verified principal, scopes/tenant plan và operation.
-- **Credential-management quotas**: giới hạn số key versions per client để tránh key sprawl, stale secrets và KMS/lookups vô hạn.
-- **Storage partition/shard**: chọn partition từ verified principal hoặc validated trusted ownership; không cho client đưa raw internal shard ID không được ký vào request rồi tự điều hướng.
+- **Pre-authn rate limiting**: abuse protection based on request source/trusted signals; do not key buckets on claimed client ID where spoofing can DoS a victim.
+- **Post-authn quota/rate limiting**: based on verified principal, scopes/tenant plan, and operation.
+- **Credential-management quotas**: cap key versions per client to prevent key sprawl, stale secrets, and unbounded KMS lookups.
+- **Storage partitions/shards**: select partitions from the verified principal or validated trusted ownership; never let clients pass an unsigned raw internal shard ID to steer routing.
 
-### 11.5. Secret backup và disaster recovery theo từng client
+### 11.5. Per-client secret backup and disaster recovery
 
-Backup phải ràng buộc encrypted secret với **environment + owner client ID + KeyId + material version** bằng metadata/AAD/approved restore target. Không được lấy backup secret của `merchant-42` rồi gán vào `merchant-73` chỉ vì cả hai cùng dùng local `key-2026-b`.
+Backups must bind encrypted secrets to **environment + owner client ID + KeyId + material version** via metadata/AAD/approved restore targets. Never take a backup secret of `merchant-42` and attach it to `merchant-73` merely because both use local `key-2026-b`.
 
-Một bản backup cũ có thể ghi credential `ACTIVE` nhưng hiện nay nó đã bị `REVOKED`. Khi restore:
+An old backup may show a credential as `ACTIVE` when it is currently `REVOKED`. During restore:
 
-- Decrypt vào quarantine; **không tự kích hoạt**.
-- Đối chiếu owner/key ID, environment, current revocation/rotation state độc lập với snapshot.
-- Khôi phục/đối chiếu replay nonce history và idempotency/business journal trước khi mở traffic.
-- Kiểm tra client đang dùng đúng secret/key ID và authorization policy hiện hành.
-- Nếu secret đã bị compromise, cấp mới và revoke thay vì khôi phục lại secret cũ.
+- Decrypt into quarantine; **do not auto-activate**.
+- Reconcile owner/key ID, environment, and current revocation/rotation state independently of the snapshot.
+- Restore/reconcile replay nonce history and the idempotency/business journal before opening traffic.
+- Verify the client uses the right secret/key ID and current authorization policy.
+- If a secret was compromised, issue a new one and revoke rather than restoring the old secret.
 
-**Đảm bảo HMAC đúng sau restore chưa đủ** để khẳng định API multi-client an toàn: phải kiểm tra isolation/authorization và không side effect trùng.
+**Merely having HMAC pass after restore is not enough** to declare a multi-client API safe: isolation/authorization and absence of duplicate side effects must be verified.
 
-## 12. Gateway, HTTP/2/3 và vận hành multi-client trên nhiều replicas
+## 12. Gateways, HTTP/2/3, and multi-client operations across replicas
 
-### 12.1. Parser và proxy không được tự quyết định credential owner
+### 12.1. Parsers and proxies must not decide credential ownership
 
 ```mermaid
 flowchart TD
@@ -1365,73 +1365,73 @@ flowchart TD
     J -- "Yes" --> K["Idempotency + business handler"]
 ```
 
-Một gateway có thể xác minh HMAC rồi forward principal, hoặc backend tự xác minh trên dữ liệu request tin cậy. Cả hai mô hình cần **một authentication boundary nhất quán**. Nếu gateway verify rồi backend verify lại với **cùng nonce store**, backend có thể coi request hợp lệ đã được gateway claim là replay; cần chỉ định **một owner của bước nonce claim** hoặc dùng cơ chế trusted assertion rõ ràng, không nới để chấp nhận trùng tùy tiện.
+A gateway may verify HMAC and forward the principal, or the backend may verify over trusted request data. Both models require **one consistent authentication boundary**. If the gateway verifies and the backend re-verifies against the **same nonce store**, the backend could treat a valid request already claimed by the gateway as a replay; designate **one owner of the nonce-claim step** or use an explicit trusted assertion mechanism rather than relaxing replay rejection.
 
-### 12.2. Lỗi proxy thường gặp
+### 12.2. Common proxy bugs
 
-| Tình huống | Rủi ro multi-client | Expected behavior |
+| Scenario | Multi-client risk | Expected behavior |
 | --- | --- | --- |
-| HTTP/1.1 → HTTP/2 lowercases **tên header** | `X-Key-Id` thành `x-key-id` | Semantic field không đổi |
-| Proxy lowercases **giá trị** `merchant-42` hoặc `key-2026-b` | Tenant/key IDs bị biến đổi | Lookup/MAC reject theo contract |
-| Duplicate `X-Client-Id` khác case | Gateway chọn A, backend chọn B | Reject trước coalescing |
-| Duplicate `X-Key-Id` | Có thể chọn credential khác | Reject, không first/last |
-| Gateway bỏ `X-Key-Id` | Service đoán default key | Reject; không chọn secret tùy tiện |
-| Gateway rewrite path/query/authority | Server ký/thực thi request khác | Verify đúng boundary hoặc trusted original representation |
-| Proxy reserialize body JSON | Signed body digest sai | Verify exact bytes trước biến đổi |
-| CDN/cache dùng `KeyId` làm cache key duy nhất | Cùng local ID chéo client | Cache key có scope/verified principal |
-| Caller gửi `X-Verified-Client: merchant-73` | Principal spoof | Loại bỏ/không tin forwarded header ngoài |
-| Caller truy cập trực tiếp backend | Bypass HMAC/routing policy | Network isolation hoặc verifier tương đương |
-| Gateway có client context từ Host do caller khai | Tenant misrouting | Trusted routing và owner/HMAC validation |
-| Client A gửi `Proxy-Authorization` | Nhầm proxy credentials với API client credentials | Không dùng fallback |
-| Hai gateways cùng nonce, local caches | Cùng client được accept hai lần | Shared atomic replay store |
-| Key revoke nhưng edge cache stale | Old compromised credential vẫn được nhận | Cache invalidation và revocation SLA |
+| HTTP/1.1 → HTTP/2 lowercases **header names** | `X-Key-Id` becomes `x-key-id` | Semantic field unchanged |
+| Proxy lowercases **values** `merchant-42` or `key-2026-b` | Tenant/key IDs mutated | Lookup/MAC rejects per contract |
+| Duplicate `X-Client-Id` with differing case | Gateway picks A, backend picks B | Reject before coalescing |
+| Duplicate `X-Key-Id` | May select a different credential | Reject, no first/last |
+| Gateway drops `X-Key-Id` | Service guesses a default key | Reject; never pick an arbitrary secret |
+| Gateway rewrites path/query/authority | Server signs/executes different request | Verify at exact boundary or use trusted original representation |
+| Proxy re-serializes JSON body | Signed body digest mismatches | Verify exact bytes before transformation |
+| CDN/cache uses `KeyId` alone as cache key | Same local ID leaks across clients | Cache key includes scope/verified principal |
+| Caller sends `X-Verified-Client: merchant-73` | Principal spoofing | Strip/distrust external forwarded headers |
+| Caller hits backend directly | Bypasses HMAC/routing policy | Network isolation or equivalent verifier |
+| Gateway derives client context from caller `Host` | Tenant misrouting | Trusted routing and owner/HMAC validation |
+| Client A sends `Proxy-Authorization` | Confuses proxy credentials with API client credentials | Do not fall back |
+| Two gateways share nonce via local caches | Same client accepted twice | Shared atomic replay store |
+| Key revoked while edge cache is stale | Old compromised credential still accepted | Cache invalidation and revocation SLA |
 
-HTTP field names **case-insensitive**, nhưng không được lowercase tùy ý **header values**. `ClientId`, `KeyId`, HMAC tag và idempotency key có thể case-sensitive theo contract.
+HTTP field names are **case-insensitive**, yet **header values** must not be arbitrarily lowercased. `ClientId`, `KeyId`, HMAC tags, and idempotency keys may be case-sensitive per contract.
 
-### 12.3. Identity propagation giữa gateway và backend
+### 12.3. Identity propagation between gateway and backend
 
-Một backend không được tin:
+A backend must never trust:
 
 ```http
 X-Verified-Client: merchant-73
 X-Verified-Key-Id: key-2026-b
 ```
 
-do caller ngoài tự gửi. Nếu gateway đã xác minh, cần **mTLS, authenticated service identity hoặc signed internal security context**, loại bỏ headers giả mạo từ Internet và giới hạn thời gian/nơi dùng assertion. Backend phải xét quyền và data tenant isolation trên **verified principal**, không chỉ key ID.
+sent directly by an external caller. If the gateway performs verification, use **mTLS, authenticated service identity, or a signed internal security context**, strip spoofed headers from the Internet, and constrain assertion lifetime and scope. The backend must still enforce permissions and tenant data isolation using the **verified principal**, not the key ID alone.
 
-Không dùng một `X-Original-Client-Id` hoặc `X-Forwarded-Client` tự khai để thay owner trong credential lookup; nếu cần original metadata, nó phải đến từ trusted ingress/security context được bảo vệ.
+Never use a self-asserted `X-Original-Client-Id` or `X-Forwarded-Client` to substitute the owner in credential lookups; if original metadata is required, it must come from a protected trusted ingress/security context.
 
-### 12.4. Multi-region consistency và cache invalidation
+### 12.4. Multi-region consistency and cache invalidation
 
-Đối với môi trường nhiều region:
+For multi-region environments:
 
-- Credential catalog/secret manager phải đồng bộ identity mapping và status; không nhận `merchant-42/key-b` thành owner khác ở region B.
-- Revocation là biến cố bảo mật; caching phải có TTL/invalidation phù hợp severity và negative canary tests kiểm tra **tất cả** nodes từ chối credential revoked.
-- Replay state phải đạt consistency mà threat model yêu cầu; local per-region nonce stores có thể cho phép double acceptance trong lúc failover.
-- Idempotency/business journal phải bảo vệ side effects xuyên region, không chỉ per-instance.
-- Nếu central credential lookup/KMS/nonce store bị lỗi, **fail-closed** thay vì thử “key mặc định”, “tenant mặc định” hoặc bypass authentication.
-- Backup/restore cần authoritative ownership/revocation state chống rollback, không nhập lại record có owner sai chỉ vì key ID trùng.
+- Credential catalog/secret manager must replicate identity mappings and statuses consistently; never resolve `merchant-42/key-b` to another owner in region B.
+- Revocation is a security event; caching must have TTLs/invalidations matching severity, with negative canary tests verifying **all** nodes reject revoked credentials.
+- Replay state must achieve the consistency required by the threat model; local per-region nonce stores can permit double acceptance during failover.
+- Idempotency/business journals must protect side effects across regions, not merely per instance.
+- If central credential lookup/KMS/nonce store fails, **fail closed** instead of trying a “default key”, “default tenant”, or bypassing authentication.
+- Backup/restore needs authoritative ownership/revocation state to prevent rollback, never importing a record with the wrong owner merely because the key ID matches.
 
-Không mặc định eventual consistency của một cache đủ an toàn cho revocation hoặc nonce uniqueness; phải test dựa trên mô hình failure và chấp nhận rủi ro được xác định rõ.
+Never assume eventual consistency of a cache is safe enough for revocation or nonce uniqueness; test against failure models and explicitly accept defined risks.
 
-### 12.5. Migration từ global secret sang per-client secrets
+### 12.5. Migrating from a global secret to per-client secrets
 
-Nếu hệ thống cũ dùng global HMAC secret, việc chỉ **thêm KeyId trong bảng** mà vẫn dùng cùng raw secret không đạt mục tiêu isolation. Quy trình nâng cấp:
+If a legacy system uses a global HMAC secret, simply **adding KeyId to the table** while keeping the same raw secret fails to achieve isolation. Upgrade procedure:
 
-1. Inventory clients và chặn tạo thêm credentials dùng global secret.
-2. Thiết kế namespace Key ID (composite/global), owner mapping và canonical signed ClientId/KeyId.
-3. Sinh **secret độc lập cho từng client** qua CSPRNG/secret manager; lưu protected references theo environment.
-4. Phát hành SDK/signer mới, bảo đảm **không fallback** sang global secret khi ký thất bại bằng key riêng.
-5. Có giai đoạn dual acceptance **được risk-review** nếu cần, nhưng global key vẫn làm hệ thống bị ảnh hưởng rộng khi nó còn được chấp nhận.
-6. Theo dõi **verified traffic theo credential owner/version** và xác nhận clients chuyển xong.
-7. Revoke global secret trên mọi gateway/region, loại bỏ legacy lookup/default key path; kiểm thử tamper/cross-client/rollback.
-8. Khôi phục backup/catalog/replay/idempotency và audit đã thích ứng với tenant-scoped identity.
+1. Inventory clients and block creation of any new credentials using the global secret.
+2. Design the Key ID namespace (composite/global), owner mapping, and canonical signed ClientId/KeyId.
+3. Generate an **independent secret per client** via CSPRNG/secret manager; store protected references per environment.
+4. Release new SDKs/signers, ensuring **no fallback** to the global secret when signing fails with a per-client key.
+5. Use a **risk-reviewed** dual-acceptance period if needed, noting the global key keeps the system exposed broadly while still accepted.
+6. Monitor **verified traffic by credential owner/version** and confirm clients finish migrating.
+7. Revoke the global secret across all gateways/regions and delete legacy lookup/default-key paths; test tampering, cross-client substitution, and rollback.
+8. Reconcile backups/catalog/replay/idempotency and audits adapted to tenant-scoped identities.
 
-**Không tuyên bố đã tách clients** khi các client vẫn có thể ký bằng global secret được verifier chấp nhận. Kế hoạch cần có deadline và emergency revoke procedure.
+**Do not claim clients are isolated** while clients can still sign with a global secret accepted by the verifier. The plan needs a hard deadline and an emergency revocation procedure.
 
-### 12.6. Observability và error policy
+### 12.6. Observability and error policy
 
-Các nhóm lỗi nội bộ nên phân biệt:
+Internal error categories should distinguish:
 
 ```text
 MISSING_OR_DUPLICATE_CLIENT_ID
@@ -1450,263 +1450,256 @@ AUTHORIZATION_DENIED
 IDEMPOTENCY_CONFLICT
 ```
 
-Phản hồi công khai có thể gom nhóm credential failures để hạn chế enumeration; không trả “KeyId này có thật nhưng thuộc merchant-73” cho caller chưa xác thực. Log **claimed client ID** và **verified client ID** phải được phân biệt; không dùng claimed identifiers chưa validate để tạo metric labels vô hạn hoặc thông tin nhạy cảm.
+Public responses can group credential failures to limit enumeration; never return “this KeyId exists but belongs to merchant-73” to an unauthenticated caller. Logs must separate **claimed client ID** from **verified client ID**; never turn unvalidated claimed identifiers into unbounded metric labels or sensitive leaks.
 
-Không log raw shared secret, full HMAC signature, full Authorization header, full sensitive body hoặc KMS decrypt response. Bổ sung trace ID, error code, verified principal đã được phân quyền xem, key version bị che/mask và audit log có quyền truy cập phù hợp.
+Never log raw shared secrets, full HMAC signatures, full Authorization headers, full sensitive bodies, or KMS decrypt responses. Include trace IDs, error codes, verified principals (access-controlled), masked key versions, and appropriately permissioned audit logs.
 
-Các chỉ số hữu ích: tỉ lệ xác minh thành công theo verified client/key version (đã kiểm soát cardinality), owner mismatch count, cross-client duplicate KeyId inventory, revocation propagation lag, nonce replay count, tenant-specific auth errors và DR consistency.
+Useful metrics: verification success rate by verified client/key version (cardinality-controlled), owner mismatch count, cross-client duplicate KeyId inventory, revocation propagation lag, nonce replay count, tenant-specific auth errors, and DR consistency.
 
-## 13. Ma trận kiểm thử Key ID riêng từng client
+## 13. Per-client Key ID test matrix
 
-Test cần tách bốn kết quả: **HTTP parsing**, **credential lookup + HMAC authentication**, **nonce/idempotency/authorization** và **business side effects**. Một request có tag đúng nhưng được gán nhầm tenant hoặc tạo order cho tenant khác vẫn là lỗi nghiêm trọng.
+Tests must separate four outcomes: **HTTP parsing**, **credential lookup + HMAC authentication**, **nonce/idempotency/authorization**, and **business side effects**. A request with a valid tag that gets attributed to the wrong tenant or creates an order for another tenant remains a critical bug.
 
-### 13.1. Header parser và canonical HMAC input
+### 13.1. Header parser and canonical HMAC input
 
-| Test | Thao tác | Kết quả mong đợi |
+| Test | Action | Expected result |
 | --- | --- | --- |
-| P01 | Golden A `merchant-42/key-2026-b` | Canonical đúng 12 dòng/302 bytes |
+| P01 | Golden A `merchant-42/key-2026-b` | Exact 12-line/302-byte canonical |
 | P02 | Exact JSON body fixture | SHA-256 `86c07293...74df6f` |
 | P03 | Public test secret A `00..1f` | HMAC `k88G7GtqZC4YPpljSKQjHEt5klgV6Hz3hFfbpXRM-2M` |
 | P04 | Public test secret B `20..3f` | HMAC `_cOroa_wOT1ksIPRJVznHnlvPGdNUM8gtUcidsuQPUs` |
 | P05 | Public test secret C `50..6f` | HMAC `a8T-6wHIfMsuB8Uxg0KSAQH04LywiDsvVH_Quy8qtXg` |
-| P06 | Bỏ `X-Client-Id` | Reject, không default tenant |
-| P07 | Bỏ `X-Key-Id` | Reject, không chọn key mặc định |
-| P08 | `X-Client-Id` duplicate khác case | Reject trước header coalescing |
-| P09 | `X-Key-Id` duplicate, hai values khác nhau | Reject, không first/last |
-| P10 | `X-Key-Id` duplicate, hai values giống nhau | Vẫn reject duplicate |
-| P11 | Đổi case **tên** header sang lowercase HTTP/2 | Canonical semantics không đổi |
-| P12 | Đổi case **giá trị** `merchant-42` | Không tự lowercase; lookup/MAC reject |
-| P13 | Đổi case **giá trị** `key-2026-b` | Không tự lowercase; lookup/MAC reject |
-| P14 | Client ID/Key ID có CR/LF, Unicode hoặc quá dài | Reject syntax/size |
-| P15 | `X-Signature` có padding `=` hoặc ký tự `+`/`/` | Reject strict Base64url V1 |
-| P16 | `X-Signature` bị truncate dưới 32 raw bytes | Reject |
-| P17 | Đổi method/URI/query sau ký | Reject route hoặc MAC mismatch |
-| P18 | Thay body JSON một byte nhưng giữ signature | HMAC mismatch |
-| P19 | Bỏ dòng `x-client-id` hoặc `x-key-id` khỏi canonical input | Golden test fail |
-| P20 | Signed timestamp/nonce bị sửa nhưng tag giữ nguyên | HMAC mismatch, không claim nonce |
+| P06 | Omit `X-Client-Id` | Reject, no default tenant |
+| P07 | Omit `X-Key-Id` | Reject, no default key selected |
+| P08 | Duplicate `X-Client-Id` differing in case | Reject before header coalescing |
+| P09 | Duplicate `X-Key-Id`, two different values | Reject, no first/last |
+| P10 | Duplicate `X-Key-Id`, two identical values | Still reject duplicate |
+| P11 | Lowercase header **names** for HTTP/2 | Canonical semantics unchanged |
+| P12 | Change case of `merchant-42` **value** | Do not auto-lowercase; lookup/MAC rejects |
+| P13 | Change case of `key-2026-b` **value** | Do not auto-lowercase; lookup/MAC rejects |
+| P14 | Client ID/Key ID with CR/LF, Unicode, or too long | Reject syntax/size |
+| P15 | `X-Signature` with `=` padding or `+`/`/` | Reject strict Base64url V1 |
+| P16 | `X-Signature` truncated under 32 raw bytes | Reject |
+| P17 | Change method/URI/query after signing | Reject route or MAC mismatch |
+| P18 | Change one byte in JSON body while keeping signature | HMAC mismatch |
+| P19 | Omit `x-client-id` or `x-key-id` line from canonical input | Golden test fails |
+| P20 | Modify signed timestamp/nonce while keeping tag | HMAC mismatch, nonce not claimed |
 
-### 13.2. Tenant-scoped lookup, owner mapping và key lifecycle
+### 13.2. Tenant-scoped lookup, owner mapping, and key lifecycle
 
-| Test | Setup | Kết quả mong đợi |
+| Test | Setup | Expected result |
 | --- | --- | --- |
-| K01 | `merchant-42/key-2026-b` | Lookup chính xác credential A |
-| K02 | `merchant-73/key-2026-b` | Lookup chính xác credential B dù local ID giống A |
-| K03 | `merchant-42/key-2026-c` | Lookup đúng credential C của cùng owner |
-| K04 | Tra DB chỉ bằng `keyId=key-2026-b` | Negative test tìm cross-tenant collision |
-| K05 | Cache chỉ có `keyId` | Negative test phát hiện client A/B ghi đè cache |
-| K06 | Record B có `ownerClientId=merchant-42` sai | Reject owner mismatch, không trả merchant-73 |
-| K07 | Client A dùng tag B với KeyId cùng text | Reject, không xác thực A/B chéo nhau |
-| K08 | Client B dùng tag A | Reject, không trả principal A |
-| K09 | Thay claimed ClientId A→B giữ tag A | Reject |
-| K10 | Thay KeyId b→c cho client A giữ tag A | Reject |
-| K11 | `merchant-42/key-b` bị REVOKED | Reject dù HMAC A toán học đúng |
-| K12 | Revoke key-b của merchant-42 | Không ảnh hưởng key-b của merchant-73 |
-| K13 | Owner/client account bị disabled | Không cấp principal dù credential key còn ACTIVE |
-| K14 | Credential PREPARED/not-before tương lai | Reject trước activation |
-| K15 | Credential hết expiresAt | Reject sau expiry |
-| K16 | Credential algorithm không phải HmacSHA256 | Reject, không chọn algorithm theo caller |
-| K17 | Environment prod không có fixture chỉ trong test | Không fallback sang test/staging |
-| K18 | Client A/B được provision cùng raw secret | Security provisioning audit test fail |
-| K19 | Key ID bị reuse cho raw secret mới cùng owner | Lifecycle constraint/immutable version test fail |
-| K20 | Credential store unavailable/unknown lookup result | Fail-closed, không thử key khác/default tenant |
+| K01 | `merchant-42/key-2026-b` | Exact lookup of credential A |
+| K02 | `merchant-73/key-2026-b` | Exact lookup of credential B despite matching local ID |
+| K03 | `merchant-42/key-2026-c` | Correct lookup of credential C for same owner |
+| K04 | Query DB by `keyId=key-2026-b` alone | Negative test catches cross-tenant collision |
+| K05 | Cache keyed only by `keyId` | Negative test catches client A/B cache overwrite |
+| K06 | Record B has wrong `ownerClientId=merchant-42` | Reject owner mismatch, never return merchant-73 |
+| K07 | Client A uses B's tag with matching KeyId text | Reject, no A/B cross-authentication |
+| K08 | Client B uses A's tag | Reject, never return principal A |
+| K09 | Change claimed ClientId A→B keeping tag A | Reject |
+| K10 | Change KeyId b→c for client A keeping tag A | Reject |
+| K11 | `merchant-42/key-b` is REVOKED | Reject despite mathematically valid HMAC A |
+| K12 | Revoke key-b of merchant-42 | Does not affect key-b of merchant-73 |
+| K13 | Owner/client account disabled | Do not return principal even while credential key is ACTIVE |
+| K14 | Credential PREPARED/future not-before | Reject before activation |
+| K15 | Credential past expiresAt | Reject after expiry |
+| K16 | Credential algorithm is not HmacSHA256 | Reject, never pick algorithm from caller |
+| K17 | Env prod lacks test-only fixture | Never fall back to test/staging |
+| K18 | Clients A/B provisioned with same raw secret | Security provisioning audit test fails |
+| K19 | Key ID reused for new raw secret under same owner | Lifecycle constraint/immutable version test fails |
+| K20 | Credential store unavailable/unknown lookup result | Fail closed, never try another key/default tenant |
 
-### 13.3. Replay, idempotency, authorization và concurrency
+### 13.3. Replay, idempotency, authorization, and concurrency
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected result |
 | --- | --- | --- |
-| R01 | A claim raw nonce N | Success lần đầu |
-| R02 | B claim cùng N nhưng verified client khác | Success trong namespace riêng của B |
-| R03 | A gửi lại N | Replay reject |
-| R04 | C ký lại bằng key mới cùng N của A | Replay reject vì verified client vẫn merchant-42 |
-| R05 | C dùng nonce mới và HMAC mới | Có thể authn pass nếu key ACTIVE |
-| R06 | Hai replicas cùng client A claim N | Tối đa một atomic winner |
-| R07 | Hai gateways dùng local maps riêng cho A | Negative test phát hiện double acceptance |
-| R08 | Nonce TTL quá ngắn với future skew | Fuzz/integration test phát hiện replay window |
-| R09 | MAC sai, nonce chưa dùng | Không ghi/claim nonce |
-| R10 | Nonce store timeout sau MAC đúng | Fail-closed, không thực thi |
-| R11 | A/B cùng idempotency key `order-903` | Hai namespaces theo verified client, không leak cached result |
-| R12 | A retry cùng order bằng key C, nonce mới | Cùng idempotency record, không tạo order lần hai |
-| R13 | Idempotency namespace chứa KeyId | Negative test phát hiện duplicate order sau rotation |
-| R14 | Same scope/key nhưng body khác | Fingerprint conflict, không ghi đè result |
-| R15 | B đoán idempotency key của A | Không đọc/cached response A |
-| R16 | Client A được authn nhưng thiếu quyền account B | Authorization reject, business count=0 |
-| R17 | Key ID mang chuỗi `key-admin` | Không tự trở thành role admin |
-| R18 | 32 concurrent requests của A, cùng nonce | Chỉ một authn nonce claim success |
-| R19 | Client thay key để vượt quota per merchant | Quota theo verified principal vẫn được enforce |
-| R20 | Retry hợp lệ sau lost response, key rotation B→C | Persisted result được trả lại sau authn/authz |
+| R01 | A claims raw nonce N | Succeeds first time |
+| R02 | B claims same N under different verified client | Succeeds in B's separate namespace |
+| R03 | A replays N | Replay reject |
+| R04 | C re-signs with new key using A's N | Replay reject because verified client is still merchant-42 |
+| R05 | C uses new nonce and new HMAC | Can pass authn if key ACTIVE |
+| R06 | Two replicas claim N for same client A | At most one atomic winner |
+| R07 | Two gateways use separate local maps for A | Negative test catches double acceptance |
+| R08 | Nonce TTL shorter than future skew | Fuzz/integration test catches replay window |
+| R09 | Bad MAC, unused nonce | Does not record/claim nonce |
+| R10 | Nonce store times out after valid MAC | Fail closed, no execution |
+| R11 | A/B share idempotency key `order-903` | Two namespaces per verified client, no cached-result leak |
+| R12 | A retries same order with key C, fresh nonce | Same idempotency record, no second order |
+| R13 | Idempotency namespace includes KeyId | Negative test catches duplicate order after rotation |
+| R14 | Same scope/key with different body | Fingerprint conflict, no overwrite of result |
+| R15 | B guesses A's idempotency key | Cannot read A's cached response |
+| R16 | Client A authenticated yet lacks permission on account B | Authorization reject, business count=0 |
+| R17 | Key ID has string `key-admin` | Does not grant admin role |
+| R18 | 32 concurrent requests from A, same nonce | Only one authn nonce-claim success |
+| R19 | Client rotates keys to bypass per-merchant quota | Quota by verified principal still enforced |
+| R20 | Valid retry after lost response across rotation B→C | Persisted result returned after authn/authz |
 
-### 13.4. Gateway, provisioning, incident và disaster recovery
+### 13.4. Gateway, provisioning, incident, and disaster recovery
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected result |
 | --- | --- | --- |
-| I01 | HTTP/2 hạ case tên signed headers | Verify đúng semantic representation |
-| I02 | Proxy lowercase value `ClientId`/`KeyId` | Reject, không đổi identity |
-| I03 | Gateway gộp duplicate credential headers | Ingress chặn duplicate trước coalescing |
-| I04 | Gateway rewrite raw URI/query/authority/body | Signed request đúng boundary hoặc reject |
-| I05 | Client gửi forged `X-Verified-Client` | Backend không tin principal từ Internet |
-| I06 | Direct-backend path bỏ qua gateway | Network chặn hoặc backend verify |
-| I07 | Gateway và backend cùng claim nonce | Test xác định replay owner nhất quán |
-| I08 | Gateway cache chỉ keyed bằng local KeyId | Negative test phát hiện key collision chéo tenants |
-| I09 | Multi-region revoke A nhưng một region stale ACTIVE | Fail negative canary, đo propagation lag |
-| I10 | Client B cùng KeyId local bị lỗi vì A revoked | Tenant isolation regression phải phát hiện |
-| I11 | Cấp key mới dùng raw secret của tenant khác | Provisioning test fail |
-| I12 | Admin client A gọi API tạo key cho B | Authorization control-plane deny |
-| I13 | Production secret được copy sang staging | Provisioning/security policy deny |
-| I14 | Restore backup A vào record của B | AAD/owner/approval check reject |
-| I15 | Restore backup cũ có status ACTIVE cho revoked A | Anti-rollback check reject |
-| I16 | Mất nonce store nhưng keys còn ACTIVE | DR fail-closed hoặc drain window có kiểm chứng |
-| I17 | Mất idempotency record sau order commit | Reconciliation chống double order |
-| I18 | Credential KMS/secret-manager outage | No fallback global key, fail-closed |
-| I19 | Access log in raw secret/full Authorization/signature | Redaction test fail |
-| I20 | Legacy global key vẫn accepted sau tenant migration | Rollout completion check fail; revoke global path |
+| I01 | HTTP/2 lowercases signed header names | Verifies right semantic representation |
+| I02 | Proxy lowercases `ClientId`/`KeyId` values | Reject, no identity mutation |
+| I03 | Gateway merges duplicate credential headers | Ingress blocks duplicates before coalescing |
+| I04 | Gateway rewrites raw URI/query/authority/body | Signs exact boundary or rejects |
+| I05 | Client sends forged `X-Verified-Client` | Backend distrusts Internet-supplied principal |
+| I06 | Direct-backend path bypasses gateway | Network blocked or backend verifies |
+| I07 | Gateway and backend both claim nonce | Test enforces consistent single replay owner |
+| I08 | Gateway cache keyed solely by local KeyId | Negative test detects cross-tenant key collision |
+| I09 | Multi-region revoke A while one region caches stale ACTIVE | Negative canary fails, measures propagation lag |
+| I10 | Client B with same local KeyId breaks because A revoked | Tenant isolation regression catches bug |
+| I11 | Provision new key using another tenant's raw secret | Provisioning test fails |
+| I12 | Client A admin calls API to create key for B | Control-plane authorization denies |
+| I13 | Production secret copied to staging | Provisioning/security policy denies |
+| I14 | Restore A's backup into B's record | AAD/owner/approval check rejects |
+| I15 | Restore old backup with status ACTIVE for revoked A | Anti-rollback check rejects |
+| I16 | Nonce store lost while keys stay ACTIVE | DR fails closed or drains window safely |
+| I17 | Idempotency record lost after order commit | Reconciliation prevents duplicate orders |
+| I18 | Credential KMS/secret-manager outage | No global key fallback, fail closed |
+| I19 | Access log prints raw secret/full Authorization/signature | Redaction test fails |
+| I20 | Legacy global key still accepted after tenant migration | Rollout completion check fails; revoke global path |
 
-**Tổng cộng 80 ca kiểm thử được đánh số**: P01–P20, K01–K20, R01–R20, I01–I20. Test code mục 10 là minh họa một phần; các ca về HTTP wire parser, KMS, multi-region, database và authorization cần fixture/integration environment riêng.
+**80 numbered test cases in total**: P01–P20, K01–K20, R01–R20, I01–I20. The test code in Section 10 illustrates a subset; cases for HTTP wire parsers, KMS, multi-region, database, and authorization require dedicated fixtures/integration environments.
 
-### 13.5. Property-based, fuzzing và failure injection
+### 13.5. Property-based testing, fuzzing, and failure injection
 
-Có thể thêm các bất biến để giảm nguy cơ “test một ví dụ đúng, hệ thống tổng quát vẫn sai”:
+Add invariants to reduce the risk of “one example passes while the general system fails”:
 
-- Với mọi credential tuple `(env,clientId,keyId)`, lookup chỉ được trả record có **owner đúng client** và environment đúng, bất kể local KeyId bị trùng ở clients khác.
-- Với mọi hai clients có secret độc lập, việc thay `clientId` sau ký mà giữ tag không được tạo principal khác.
-- Với mọi key IDs thuộc cùng principal, nonce N đã claim không thể được claim lại trong accepted timestamp window, kể cả khi key ID đổi.
-- Với mọi KeyId random/malformed/unknown, verifier không chọn một default/global secret hoặc thử tất cả keys.
-- Với mọi owner disabled/revoked credential, HMAC toán học đúng vẫn không trả verified principal.
-- Với mọi operation đã được xác thực nhưng không có quyền resource, business side effect count bằng 0.
-- Với mọi two-client same-idempotency-key test, result của A không bao giờ được trả cho B.
-- Với mọi gateway transform không thuộc canonical contract, signature cũ phải bị reject (ngoại trừ xác suất collision MAC cực nhỏ).
-- Với mọi database/cache/nonce-store outage có kết quả không xác định, không được bỏ qua authentication hoặc replay guard.
-- Với mọi concurrent calls cùng replay namespace và nonce, số successful claim không vượt quá một trong consistency boundary đã công bố.
+- For every credential tuple `(env,clientId,keyId)`, lookup returns only a record with the **exact owner client** and environment, regardless of colliding local KeyIds in other clients.
+- For any two clients with independent secrets, mutating `clientId` after signing while keeping the tag must never yield the other principal.
+- For all key IDs under the same principal, a claimed nonce N cannot be re-claimed within the accepted timestamp window, even when Key ID changes.
+- For any random/malformed/unknown KeyId, the verifier never chooses a default/global secret or tries all keys.
+- For any disabled-owner/revoked credential, a mathematically valid HMAC never yields a verified principal.
+- For any authenticated operation lacking resource permissions, the business side-effect count is 0.
+- For any two-client same-idempotency-key test, A's result is never returned to B.
+- For any gateway transformation outside the canonical contract, the old signature is rejected (barring negligible MAC collision probability).
+- For any database/cache/nonce-store outage yielding an indeterminate outcome, authentication and replay checks are never skipped.
+- For any concurrent calls sharing replay namespace and nonce, successful claims never exceed one within the declared consistency boundary.
 
-Fuzz headers với mixed case, duplicate occurrences, comma folding, CRLF/obs-fold, Unicode confusables, invalid Base64url, leading/trailing whitespace, overly long IDs và request framing không nhất quán. **Không** lấy Java `Map<String,String>` đã mất occurrence data làm nguồn duy nhất cho HTTP parser fuzzing.
+Fuzz headers with mixed case, duplicate occurrences, comma folding, CRLF/obs-fold, Unicode confusables, invalid Base64url, leading/trailing whitespace, oversized IDs, and inconsistent request framing. **Do not** use a Java `Map<String,String>` that already lost occurrence data as the sole input to HTTP parser fuzzing.
 
-### 13.6. Release gate và evidence
+### 13.6. Release gate and evidence
 
-Trước khi đánh dấu multi-client credential isolation đạt, cần evidence thực tế:
+Before signing off on multi-client credential isolation, collect real evidence:
 
-1. **Cryptographic oracle**: ba golden vector A/B/C, raw canonical bytes và tag đã được kiểm tra độc lập giữa signer/verifier.
-2. **Identity oracle**: người dùng key A không thể nhận principal B; owner mapping có unique constraints.
-3. **Isolation oracle**: cùng KeyId text của hai tenants không trùng secret, cache, nonce record, quota, idempotency result hay authorization.
-4. **Lifecycle oracle**: revoke riêng credential của client A không ảnh hưởng client B cùng local KeyId; expired/disabled statuses được enforce đa replica.
-5. **Distributed oracle**: HMAC, timestamp, nonce store và idempotency/transaction đúng qua gateway, failover và region.
-6. **Operations oracle**: provisioning, backup/DR, redaction, detection metrics và emergency rotation đạt policy.
+1. **Cryptographic oracle**: three golden vectors A/B/C, raw canonical bytes, and tags verified independently across signer/verifier.
+2. **Identity oracle**: a holder of A's key cannot obtain principal B; owner mappings carry unique constraints.
+3. **Isolation oracle**: identical KeyId text across two tenants never collides on secret, cache, nonce record, quota, idempotency result, or authorization.
+4. **Lifecycle oracle**: revoking only client A's credential does not affect client B with the same local KeyId; expired/disabled statuses are enforced across replicas.
+5. **Distributed oracle**: HMAC, timestamps, nonce store, and idempotency/transactions hold across gateways, failovers, and regions.
+6. **Operations oracle**: provisioning, backup/DR, redaction, detection metrics, and emergency rotation meet policy.
 
-**Chỉ “HMAC trả 200 OK” chưa chứng minh hệ multi-client an toàn**. Cần kiểm tra verified owner và downstream business isolation.
+**Merely seeing “HMAC returns 200 OK” does not prove multi-client safety.** Verified ownership and downstream business isolation must be verified.
 
-## 14. Mười hai tình huống thực tế và lời giải
+## 14. Twelve real-world scenarios and resolutions
 
-### A. “Hai merchants cùng KeyId=key-2026-b có nguy hiểm không?”
+### A. “Is it dangerous for two merchants to share KeyId=key-2026-b?”
 
-`merchant-42` và `merchant-73` cùng có local `key-2026-b`, nhưng mỗi người được cấp secret riêng và credential store lookup theo `(environment,clientId,keyId)`.
+`merchant-42` and `merchant-73` both use local `key-2026-b`, yet each is issued its own secret and the credential store looks up by `(environment,clientId,keyId)`.
 
-**Phân tích:** Hoàn toàn hợp lệ nếu **KeyId unique trong mỗi client**, không bắt buộc global. Rủi ro nằm ở một tầng nào đó (cache, database query, audit, backup hoặc gateway) dùng **chỉ KeyId**. Phải bảo toàn đầy đủ composite namespace. Nếu sản phẩm chọn global unique IDs thì cần constraint toàn cục và thiết kế khác.
+**Analysis:** Completely valid when **KeyId is unique within each client**, rather than globally. The risk lies in any layer (cache, DB query, audit, backup, or gateway) keying on **KeyId alone**. The full composite namespace must be preserved everywhere. If the product chooses globally unique IDs, it needs a global constraint and different design.
 
-### B. “Đã ký ClientId, cho mọi client dùng cùng secret vẫn an toàn”
+### B. “ClientId is signed, so letting all clients share one secret is still safe”
 
-Team cấp raw HMAC secret S cho cả hai merchants nhưng canonical request có dòng `x-client-id`. Một merchant muốn giả merchant còn lại.
+A team provisions the same raw HMAC secret S to both merchants while keeping `x-client-id` in the canonical request. One merchant attempts to spoof the other.
 
-**Phân tích:** Signed ClientId ngăn **sửa request mà không biết secret**. Nhưng client đang biết S có thể tạo **một tag mới** cho bất kỳ ClientId nào nếu verifier dùng cùng S cho mọi tenant. Vì vậy **secret phải độc lập** theo owner, không chỉ có KeyId/ClientId khác tên.
+**Analysis:** Signing ClientId prevents **modifying the request without knowing the secret**. Yet a client knowing S can compute **a new tag** for any ClientId if the verifier uses S for every tenant. Therefore **secrets must be independent** per owner, not merely given distinct KeyId/ClientId names.
 
-### C. “Cache theo KeyId cho nhanh”
+### C. “Cache by KeyId for speed”
 
-Gateway cache `cache["key-2026-b"]`; request của merchant-42 nạp secret A, request merchant-73 ghi đè thành secret B.
+The gateway caches `cache["key-2026-b"]`; a request from merchant-42 loads secret A, and a request from merchant-73 overwrites it with secret B.
 
-**Phân tích:** Credential lookup có thể dùng sai owner/secret và cho kết quả thất thường. Với local IDs, cache key cần `(environment, clientId, keyId)` và status/version được invalidated đúng. Không dùng `LIMIT 1` hoặc first match để che collision.
+**Analysis:** Credential lookup can select the wrong owner/secret and behave erratically. With local IDs, the cache key needs `(environment, clientId, keyId)` and proper status/version invalidation. Never use `LIMIT 1` or first-match to mask collisions.
 
-### D. “Client đổi ClientId để xem order người khác”
+### D. “Client swaps ClientId to view someone else's order”
 
-Client A có một HMAC hợp lệ; attacker thay `X-Client-Id` thành `merchant-73` nhưng giữ signature cũ.
+Client A holds a valid HMAC; an attacker changes `X-Client-Id` to `merchant-73` while keeping the old signature.
 
-**Phân tích:** Nếu client ID đã được ký trong canonical request thì tag cũ không khớp; server không được tin ClientId trước khi MAC được xác minh. Khi HMAC đúng, vẫn phải kiểm tra authorization theo resource owner, không chỉ `isAuthenticated()`.
+**Analysis:** Because client ID is signed in the canonical request, the old tag mismatches; the server must not trust ClientId before verifying the MAC. Even when HMAC passes, authorization must still check resource ownership rather than just `isAuthenticated()`.
 
-### E. “Record owner không khớp namespace”
+### E. “Record owner mismatches namespace”
 
-Do migration sai, record tìm theo `(test,merchant-73,key-2026-b)` có secret B nhưng `ownerClientId=merchant-42`.
+Due to a botched migration, the record found at `(test,merchant-73,key-2026-b)` has secret B yet `ownerClientId=merchant-42`.
 
-**Phân tích:** Verifier phải **reject** ngay cả khi HMAC toán học có thể đúng. Không được lấy client ID từ header hoặc record sai để tự chọn principal. Dùng database constraints, nguồn provisioning đáng tin và kiểm thử owner-mismatch để phát hiện lỗi.
+**Analysis:** The verifier must **reject** even when the HMAC may be mathematically valid. Never take the client ID from the header or a mismatched record to pick a principal. Enforce DB constraints, trusted provisioning sources, and owner-mismatch tests to catch this.
 
-### F. “Xoay khóa làm nonce cũ trở lại mới”
+### F. “Key rotation makes an old nonce fresh again”
 
-`merchant-42` ký request bằng key B với nonce N, sau đó dùng key C ký lại cùng N. Replay store keyed theo `(clientId,keyId,nonce)`.
+`merchant-42` signs a request with key B and nonce N, then signs again with key C using the same N. The replay store is keyed by `(clientId,keyId,nonce)`.
 
-**Phân tích:** Cùng một principal có hai namespaces theo key version và có thể lọt replay. Policy lab dùng `(environment,verifiedClientId,rawNonce)` nên key C/N bị reject. Retry hợp lệ cần **nonce mới, timestamp mới nếu cần và chữ ký mới**.
+**Analysis:** The same principal gets two namespaces per key version, letting replays slip through. The lab policy keys on `(environment,verifiedClientId,rawNonce)`, so key C/N is rejected. Valid retries require a **new nonce, new timestamp if needed, and new signature**.
 
-### G. “Hai clients trùng nonce thì B bị replay”
+### G. “Two clients collide on a nonce so B gets rejected as replay”
 
-Server lưu nonce chỉ theo raw N trên toàn hệ thống. Merchant-42 đã claim N, merchant-73 trong test cũng gửi N.
+The server stores nonces globally by raw N alone. Merchant-42 claimed N, and in testing merchant-73 also sends N.
 
-**Phân tích:** Với policy nonce per-client, store thiếu verified-principal scope gây false conflict và DoS chéo tenant. Nonce store nên keyed theo verified client/environment, nhưng vẫn atomic trong phạm vi đó. Client thực vẫn cần CSPRNG để giảm xác suất trùng nonce.
+**Analysis:** Under a per-client nonce policy, a store lacking verified-principal scope causes false conflicts and cross-tenant DoS. The nonce store should be keyed by verified client/environment while remaining atomic within that scope. Real clients still need a CSPRNG to minimize accidental nonce collisions.
 
-### H. “Idempotency key order-903 của hai merchants va nhau”
+### H. “Two merchants collide on idempotency key order-903”
 
-Merchant A đã tạo order dùng `order-903`. Merchant B gửi một ý định khác nhưng cùng chuỗi idempotency key, server lookup toàn cục chỉ theo key.
+Merchant A created an order using `order-903`. Merchant B sends a different intent with the same idempotency key string, and the server looks up globally by key alone.
 
-**Phân tích:** Có thể trả cached result của A cho B hoặc tạo false conflict. Scope theo **verified principal + operation + idempotency key**. Không đưa KeyId vào scope, vì một merchant xoay key rồi retry cùng ý định vẫn phải nhận **một** kết quả nghiệp vụ.
+**Analysis:** This can return A's cached result to B or trigger false conflicts. Scope by **verified principal + operation + idempotency key**. Omit KeyId from scope so a merchant rotating keys and retrying the same intent still receives **one** business outcome.
 
-### I. “Revoke merchant-42/key-b làm merchant-73 cũng ngừng”
+### I. “Revoking merchant-42/key-b also takes down merchant-73”
 
-Runbook chạy SQL `UPDATE credentials SET status='REVOKED' WHERE key_id='key-2026-b'`, ảnh hưởng cả hai merchants.
+A runbook executes SQL `UPDATE credentials SET status='REVOKED' WHERE key_id='key-2026-b'`, affecting both merchants.
 
-**Phân tích:** Với local IDs, lệnh revoke phải có **environment/clientId/keyId**, kiểm tra affected row count và canary negative/positive. Merchant-42/key-b phải reject, trong khi merchant-73/key-b vẫn hợp lệ nếu policy của B không đổi.
+**Analysis:** With local IDs, revocations must specify **environment/clientId/keyId**, verify affected row counts, and run negative/positive canaries. `merchant-42/key-b` must reject while `merchant-73/key-b` remains valid if B's policy is unchanged.
 
-### J. “HTTP/2 gateway lowercase toàn bộ Authorization value”
+### J. “HTTP/2 gateway lowercases the entire Authorization value”
 
-Một proxy lowercase `Merchant-42` hoặc `Key-2026-B` cùng HMAC tag vì tưởng HTTP/2 yêu cầu lowercase headers.
+A proxy lowercases `Merchant-42` or `Key-2026-B` along with the HMAC tag, thinking HTTP/2 requires lowercase headers.
 
-**Phân tích:** HTTP/2 canonicalize **tên field**, không được tự lowercase giá trị header. Với contract case-sensitive, đổi values có thể làm lookup sang record khác hoặc HMAC mismatch. Test HTTP/1.1/2/3, duplicate headers và preserving signed values.
+**Analysis:** HTTP/2 canonicalizes **field names**, and must not alter header values. Under a case-sensitive contract, mutating values causes wrong lookups or MAC mismatches. Test HTTP/1.1/2/3, duplicate headers, and preservation of signed values.
 
-### K. “Backup tenant A restore sang tenant B”
+### K. “Tenant A backup restored onto tenant B”
 
-Cả hai cùng có local `key-2026-b`. Restore tool tìm object chỉ bằng tên key ID và import secret của A vào record B.
+Both share local `key-2026-b`. The restore tool searches objects only by key ID name and imports A's secret into B's record.
 
-**Phân tích:** Backup phải có protected metadata/AAD gắn environment, owner, KeyId, material version và một **approved destination**. Restore vào quarantine, reconcile authoritative revocation/ownership và chỉ activate sau approval. Không coi cùng local KeyId là cùng credential.
+**Analysis:** Backups must bind protected metadata/AAD to environment, owner, KeyId, material version, and an **approved destination**. Restore into quarantine, reconcile authoritative revocation/ownership, and activate only after approval. Never equate matching local KeyIds with the same credential.
 
-### L. “HMAC A hợp lệ nên tạo order của tenant B”
+### L. “Valid HMAC for A creates an order for tenant B”
 
-Merchant-42 ký request đúng, nhưng business handler chỉ kiểm tra principal đã authenticated, không kiểm tra order thuộc tenant nào.
+Merchant-42 signs a request validly, yet the business handler checks only whether the principal is authenticated without checking which tenant owns the order.
 
-**Phân tích:** Key isolation giúp biết **ai đang gọi**, không xác định **họ được làm gì**. Business authorization phải kiểm tra action/scope/resource ownership theo verified principal và dữ liệu nghiệp vụ. Client ID/Key ID hợp lệ không tự mở quyền trên order tenant khác.
+**Analysis:** Key isolation tells you **who is calling**, not **what they may do**. Business authorization must verify action/scope/resource ownership against the verified principal and domain data. A valid Client ID/Key ID never unlocks another tenant's orders.
 
-## 15. Checklist triển khai Key ID riêng từng client
+## 15. Per-client Key ID implementation checklist
 
-- [ ] Xác định rõ ClientId, KeyId, raw HMAC secret, credential record, key material version và verified principal là các khái niệm độc lập.
-- [ ] Quyết định namespace chính thức: **composite (environment,clientId,keyId)** hoặc **globally unique opaque KeyId**.
-- [ ] Nếu KeyId unique theo client, database/query/cache/audit/backup/revocation phải dùng **đầy đủ composite tuple**; không tra cứu chỉ bằng local KeyId.
-- [ ] Nếu KeyId global, có unique constraint toàn hệ thống nhưng vẫn verify owner/environment và authorization; ID không trở thành secret.
-- [ ] Mỗi client có **secret CSPRNG độc lập**, mỗi environment/purpose cũng tách theo chính sách; không cấp cùng raw secret cho tenants khác.
-- [ ] Không derive raw secret từ ClientId/KeyId, timestamp hoặc password yếu; không copy secret prod sang staging.
-- [ ] Key IDs bất biến theo raw secret version; rotation dùng KeyId mới, không ghi đè một ID với secret khác.
-- [ ] Provisioning client/key là thao tác control plane có **authorization, audit và least privilege**; client A không được cấp/revoke key cho B.
-- [ ] Không lưu plaintext HMAC secret trong Git, CI/logs, config commit, email, chat hay public debug endpoints.
-- [ ] Credential record có trusted owner, status, algorithm, validity, allowed auth protocol versions và secret reference.
-- [ ] **Cả ClientId và KeyId được ký trong canonical HMAC input**; dùng golden vectors/cross-language tests để xác minh exact bytes.
-- [ ] HTTP parser/ingress phát hiện duplicate `X-Client-Id`/`X-Key-Id`/`X-Signature` trước coalescing và từ chối CRLF/obs-fold/invalid schemas.
-- [ ] Header names case-insensitive, **header values case-sensitive** theo contract; không lowercase IDs hoặc signature tùy ý.
-- [ ] Method, path/query, trusted external authority và exact body digest phải phù hợp request được xử lý ở gateway/backend.
-- [ ] Lookup credential **chính xác theo namespace**, không `tryAllKeys`, `findAnyKey` hoặc default global secret.
-- [ ] So owner trong record với claimed client selector; chỉ tạo verified principal **sau HMAC/credential/time/nonce** hợp lệ.
-- [ ] HMAC-SHA256 raw tag đủ 32 bytes, strict Base64url no-padding; so qua `MessageDigest.isEqual` và không chấp nhận truncated tags.
-- [ ] Trusted server clock kiểm tra signed timestamp; nonce 16-byte CSPRNG và atomic claim sau MAC/time, store fail-closed.
-- [ ] Nonce replay scope theo **environment + verified principal + raw nonce**, không local KeyId; không reset history sau key rotation.
-- [ ] Hai verified clients có thể cùng nonce bytes mà không false conflict trong policy per-client; cùng principal không reuse nonce.
-- [ ] Idempotency namespace theo **environment + verified principal + operation + key**, không KeyId; không leak cached result cross-tenant.
-- [ ] Authorization theo verified principal, action/scope và resource; KeyId không phải role hoặc permission.
-- [ ] Quota nghiệp vụ theo verified client/operation theo policy; tạo thêm keys không tự tăng quota.
-- [ ] Key revocation đúng tuple, không ảnh hưởng các clients khác trùng local KeyId; các replicas/regions đồng bộ trạng thái và cache invalidation.
-- [ ] Gateway/HTTP/1.1/2/3 không đổi signed values, coalesce duplicate hoặc tin `X-Verified-Client` do caller ngoài gửi.
-- [ ] Nếu gateway verify rồi forward principal, dùng authenticated internal security context; chặn direct-backend bypass.
-- [ ] Secret backup/DR bảo vệ owner/environment/version, reconcile authoritative revocation và không autoactivate old snapshots.
-- [ ] Mất replay/idempotency state khi DR phải fail-closed/reconcile trước khi mở traffic nhạy cảm.
-- [ ] Có ba golden vectors độc lập A/B/C: A/B **cùng local KeyId khác client**, A/C **cùng client khác key version**.
-- [ ] Kiểm thử owner mismatch, key-ID tampering, revoked keys, cross-client signature substitution, replay/idempotency và concurrent claims.
-- [ ] Nếu chuyển từ global secret, cấp **independent secret per client** và ngừng nhận legacy global key với deadline và negative tests.
-- [ ] Logs/metrics phân biệt claimed và verified identifiers, không lộ raw secret/full signature và có cardinality/access controls.
-- [ ] Release gate xác nhận: credential của A **không thể tạo principal B hoặc truy cập business data B**, kể cả khi KeyId text trùng.
+- [ ] Clearly separate ClientId, KeyId, raw HMAC secret, credential record, key material version, and verified principal as distinct concepts.
+- [ ] Choose an official namespace: **composite (environment,clientId,keyId)** or **globally unique opaque KeyId**.
+- [ ] If KeyId is unique per client, databases/queries/caches/audits/backups/revocations must use the **full composite tuple**; never look up by local KeyId alone.
+- [ ] If KeyId is global, enforce system-wide uniqueness while still validating owner/environment and authorization; the ID never becomes a secret.
+- [ ] Each client has an **independent CSPRNG secret**, separated by environment/purpose per policy; never issue the same raw secret across tenants.
+- [ ] Never derive raw secrets from ClientId/KeyId, timestamps, or weak passwords; never copy prod secrets to staging.
+- [ ] Key IDs are immutable per raw secret version; rotation uses a new KeyId rather than overwriting one ID with a different secret.
+- [ ] Client/key provisioning is a control-plane action with **authorization, auditing, and least privilege**; client A cannot create/revoke keys for B.
+- [ ] Never store plaintext HMAC secrets in Git, CI/logs, committed config, email, chat, or public debug endpoints.
+- [ ] Credential records carry trusted owner, status, algorithm, validity, allowed auth protocol versions, and secret reference.
+- [ ] **Both ClientId and KeyId are signed in canonical HMAC input**; verify exact bytes with golden vectors/cross-language tests.
+- [ ] HTTP parser/ingress detects duplicate `X-Client-Id`/`X-Key-Id`/`X-Signature` before coalescing and rejects CRLF/obs-fold/invalid schemas.
+- [ ] Header names are case-insensitive; **header values are case-sensitive** per contract; never arbitrarily lowercase IDs or signatures.
+- [ ] Method, path/query, trusted external authority, and exact body digest match the request handled by gateway/backend.
+- [ ] Credential lookup is **exact by namespace**; no `tryAllKeys`, `findAnyKey`, or default global secret.
+- [ ] Compare the record's owner against the claimed client selector; establish verified principal **only after HMAC/credential/time/nonce** pass.
+- [ ] HMAC-SHA256 raw tag is full 32 bytes, strict unpadded Base64url; compare with `MessageDigest.isEqual` and reject truncated tags.
+- [ ] Trusted server clock validates signed timestamp; 16-byte CSPRNG nonce is claimed atomically after MAC/time, store fails closed.
+- [ ] Nonce replay is scoped by **environment + verified principal + raw nonce**, not local KeyId; history does not reset across rotation.
+- [ ] Two verified clients may use identical nonce bytes without false conflict under per-client policy; the same principal cannot reuse a nonce.
+- [ ] Idempotency namespace uses **environment + verified principal + operation + key**, not KeyId; never leak cached results cross-tenant.
+- [ ] Authorization uses verified principal, action/scope, and resource; KeyId is not a role or permission.
+- [ ] Business quotas apply per verified client/operation per policy; creating extra keys does not inflate quota.
+- [ ] Key revocation uses exact tuple without impacting other clients sharing the same local KeyId; replicas/regions sync state and cache invalidation.
+- [ ] Gateways/HTTP/1.1/2/3 preserve signed values, reject duplicates, and never trust external caller-supplied `X-Verified-Client`.
+- [ ] If the gateway verifies and forwards the principal, use an authenticated internal security context and block direct-backend bypass.
+- [ ] Secret backup/DR protects owner/environment/version, reconciles authoritative revocations, and never auto-activates old snapshots.
+- [ ] Loss of replay/idempotency state during DR fails closed/reconciles before serving sensitive traffic.
+- [ ] Maintain three independent golden vectors A/B/C: A/B **same local KeyId, different client**, A/C **same client, different key version**.
+- [ ] Test owner mismatch, key-ID tampering, revoked keys, cross-client signature substitution, replay/idempotency, and concurrent claims.
+- [ ] When migrating from a global secret, issue **independent secrets per client** and retire legacy global keys with deadlines and negative tests.
+- [ ] Logs/metrics distinguish claimed vs verified identifiers, never leak raw secrets/full signatures, and enforce cardinality/access controls.
+- [ ] Release gate confirms: A's credential **cannot yield principal B or access B's business data**, even when KeyId strings match.
 
-**Kết luận:** *Key ID riêng từng client* không chỉ là một chuỗi đặt tên, mà là **ràng buộc giữa environment, client owner, credential version và HMAC secret độc lập**. Có thể dùng KeyId duy nhất toàn cục hoặc KeyId chỉ duy nhất trong mỗi client, miễn toàn bộ database, cache, verifier và gateway tôn trọng cùng namespace. Ký cả ClientId/KeyId trong canonical request, chọn đúng record owner, kiểm tra HMAC/timestamp/nonce rồi mới cấp verified principal giúp ngăn key confusion. Replay, idempotency, authorization, rotation và disaster recovery vẫn phải duy trì **tenant isolation theo principal đã xác thực**, cả trước lẫn sau khi KeyId thay đổi.
-
-
-
-
-
-
-
+**Conclusion:** *Per-client Key ID* is not just a naming convention, but a **binding among environment, client owner, credential version, and an independent HMAC secret**. You can use globally unique KeyIds or KeyIds unique only within each client, provided databases, caches, verifiers, and gateways all honor the exact same namespace. Signing both ClientId/KeyId in the canonical request, selecting the exact record owner, and verifying HMAC/timestamp/nonce before issuing a verified principal prevents key confusion. Replay protection, idempotency, authorization, rotation, and disaster recovery must all preserve **tenant isolation by verified principal**, both before and after KeyIds change.

@@ -1,128 +1,128 @@
 # LDAP injection
 
-## 1. Từ dữ liệu tra cứu tới điều kiện truy vấn
+## 1. From lookup data to query conditions
 
-LDAP injection xảy ra khi dữ liệu không tin cậy được đưa vào một biểu thức LDAP theo cách cho phép nó thay đổi ý nghĩa truy vấn. Vấn đề không nằm ở việc LDAP nhận chuỗi, mà ở việc ứng dụng không giữ được ranh giới giữa cấu trúc do hệ thống quyết định và giá trị do người dùng cung cấp.
+LDAP injection occurs when untrusted data is inserted into an LDAP expression in a way that allows it to alter query meaning. The issue is not that LDAP accepts strings, but that the application fails to maintain the boundary between system-determined structure and user-supplied values.
 
-Một ứng dụng có thể dùng LDAP để:
+An application may use LDAP to:
 
-- Tra cứu tài khoản theo username.
-- Tìm nhóm hoặc thuộc tính phục vụ phân quyền.
-- Tra cứu nhân sự trong danh bạ.
-- Xác định distinguished name trước một bước xác thực.
-- Đồng bộ hoặc quản trị entry theo quyền đã cấp.
+- Look up an account by username.
+- Find groups or attributes for authorization.
+- Search personnel in a directory.
+- Resolve a distinguished name prior to an authentication step.
+- Synchronize or administer entries per granted permissions.
 
-Một lỗi tại điểm tạo filter có thể làm truy vấn trả về nhiều tài khoản hơn dự kiến, chọn sai entry hoặc làm sai quyết định truy cập. Đây là nhóm lỗi được mô tả tại [CWE-90](https://cwe.mitre.org/data/definitions/90.html).
+A flaw at the filter construction site can cause queries to return more accounts than intended, select the wrong entry, or skew access decisions. This flaw class is described at [CWE-90](https://cwe.mitre.org/data/definitions/90.html).
 
-Trong module đặc tả yêu cầu bảo mật, mục tiêu là biến rủi ro đó thành các yêu cầu có thể thực thi và kiểm chứng: ai kiểm soát cấu trúc filter, giá trị được mã hóa theo ngữ cảnh nào, phạm vi tìm kiếm đến đâu và kết quả nào mới được coi là đủ cho bước tiếp theo.
+In the security requirements specification module, the goal is turning that risk into implementable and verifiable requirements: who controls filter structure, which context values are encoded for, how far searches extend, and what results suffice for the next step.
 
-Bài học dùng một cổng nhân sự giả định có nhiều tenant. Ứng dụng Java dùng tài khoản dịch vụ chỉ đọc để tìm đúng một entry người dùng trong vùng của tenant đã được xác định có thẩm quyền. Tra cứu thành công không tự đồng nghĩa người dùng đã được xác thực.
+This lesson uses a hypothetical multi-tenant HR portal. The Java application uses a read-only service account to locate a single user entry within an authoritatively determined tenant subtree. A successful lookup does not by itself mean the user is authenticated.
 
-## 2. Hiểu ba khái niệm trước khi viết requirement
+## 2. Understanding three concepts before writing requirements
 
 ### 2.1. Search filter
 
-Filter mô tả điều kiện để chọn entry. Ví dụ:
+A filter describes the criteria for selecting entries. For example:
 
 ```text
 (&(objectClass=inetOrgPerson)(uid=alice))
 ```
 
-Trong filter này, các tên thuộc tính, phép kết hợp và phép so sánh là cấu trúc. Giá trị username là dữ liệu đầu vào.
+In this filter, attribute names, logical operators, and comparison operators are structure. The username value is input data.
 
-Một filter khác:
+Another filter:
 
 ```text
 (uid=*)
 ```
 
-có ý nghĩa kiểm tra sự hiện diện của thuộc tính uid, không phải tìm username có một dấu sao. Cú pháp và cách biểu diễn filter được quy định trong [RFC 4515](https://www.rfc-editor.org/rfc/rfc4515.html).
+checks for the presence of the uid attribute, rather than searching for a username containing an asterisk. Filter syntax and representation are specified in [RFC 4515](https://www.rfc-editor.org/rfc/rfc4515.html).
 
-Khi endpoint có hợp đồng “tìm theo username”, dấu sao người dùng nhập phải được xử lý như dữ liệu hoặc bị từ chối theo contract; không được tự biến endpoint đó thành tìm kiếm wildcard.
+When an endpoint has a “search by username” contract, a user-entered asterisk must be treated as data or rejected per contract; it must not silently turn that endpoint into a wildcard search.
 
-### 2.2. Distinguished name và relative distinguished name
+### 2.2. Distinguished name and relative distinguished name
 
-Distinguished name, thường viết tắt DN, xác định entry trong cây thư mục. Ví dụ:
+A distinguished name, commonly abbreviated DN, identifies an entry in the directory tree. For example:
 
 ```text
 uid=alice,ou=people,dc=example,dc=test
 ```
 
-Relative distinguished name, hay RDN, là một thành phần của DN. DN và search filter có cú pháp khác nhau. RFC 4514 mô tả biểu diễn chuỗi của DN và không định nghĩa một chuỗi canonical duy nhất để so sánh mọi DN; xem [RFC 4514](https://www.rfc-editor.org/rfc/rfc4514.html).
+A relative distinguished name, or RDN, is a component of a DN. DNs and search filters have different syntaxes. RFC 4514 defines string representations of DNs and does not define a single canonical string for comparing arbitrary DNs; see [RFC 4514](https://www.rfc-editor.org/rfc/rfc4514.html).
 
-Do đó, không dùng cùng một hàm escape cho mọi chuỗi liên quan LDAP. Cũng không kiểm tra “DN nằm dưới base” chỉ bằng một phép tìm chuỗi con hoặc so sánh hậu tố văn bản chưa parse.
+Consequently, do not use the same escape function for every LDAP-related string. Also do not verify “DN is under base” purely with a substring check or unparsed text suffix comparison.
 
-### 2.3. Search base và search scope
+### 2.3. Search base and search scope
 
-Search base quyết định điểm bắt đầu tìm kiếm; scope quyết định vùng được xét từ điểm đó. Hai tham số này không phải phần giá trị username.
+Search base determines where the search starts; scope determines the region examined from that point. Neither parameter is part of the username value.
 
-Ví dụ, ứng dụng có thể giới hạn một tenant vào:
+For example, the application might restrict a tenant to:
 
 ```text
 ou=tenant-a,ou=people,dc=example,dc=test
 ```
 
-Nếu client được tự thay search base hoặc scope, một filter được escape đúng vẫn có thể chạy trong vùng không được phép.
+If clients can freely change search base or scope, a properly escaped filter can still run against an unauthorized region.
 
-Yêu cầu chống injection phải bao phủ các tham số điều khiển truy vấn, không chỉ một ô username trên giao diện.
+Injection defense requirements must cover query-controlling parameters, not just a single username field in the UI.
 
-## 3. Một lỗi điển hình và nguyên nhân
+## 3. A typical flaw and its root cause
 
-Xét đoạn Java phản ví dụ:
+Consider the Java counterexample:
 
 ```java
 String filter =
         "(&(objectClass=inetOrgPerson)(uid=" + username + "))";
 ```
 
-Ứng dụng dự định username là giá trị của phép so sánh uid. Nhưng phép nối chuỗi không thể hiện ranh giới đó cho parser. Một số ký tự trong username có thể bị diễn giải như cú pháp.
+The application intends for username to be the value of the uid comparison. However, string concatenation does not convey that boundary to the parser. Certain characters in username can be interpreted as syntax.
 
-Ngay cả khi không chèn thêm một nhánh logic, input `*` đã đủ cho thấy thay đổi ý nghĩa:
+Even without injecting an additional logical branch, the input `*` suffices to show altered semantics:
 
 ```text
-Mục tiêu: so sánh uid với giá trị người dùng đã nhập.
-Kết quả nối trực tiếp khi username là "*":
+Goal: compare uid against user-entered value.
+Direct concatenation result when username is "*":
 (&(objectClass=inetOrgPerson)(uid=*))
 ```
 
-Đây không còn là tra cứu một username cụ thể. Nếu code tiếp tục lấy entry đầu tiên và coi đó là người đang đăng nhập, lỗi tạo filter kết hợp với lỗi xử lý kết quả sẽ làm tăng tác động.
+This is no longer a lookup for a specific username. If code proceeds to take the first entry and treat it as the signing-in user, the filter construction flaw combines with the result-handling flaw to amplify impact.
 
-Ví dụ này minh họa ranh giới dữ liệu và cú pháp trong môi trường học tập. Không cần xây dựng một chuỗi khai thác phức tạp để xác định requirement bị vi phạm.
+This example illustrates the data–syntax boundary in a learning environment. Building a complex exploit payload is unnecessary to identify a requirement violation.
 
-Các kiểu xử lý sau cũng không tự tạo ra bảo đảm:
+The following approaches also fail to provide guarantees on their own:
 
-- Dùng String.format thay cho phép cộng chuỗi.
-- Dùng MessageFormat mà không có cơ chế LDAP encoding.
-- Xóa vài ký tự bị cho là nguy hiểm.
-- URL-encode hoặc HTML-encode username.
-- Gọi escape ở giao diện nhưng endpoint khác không đi qua giao diện đó.
-- Giả định dữ liệu đã lưu trong database luôn đáng tin khi được dùng lại.
+- Using String.format instead of string `+`.
+- Using MessageFormat without an LDAP encoding mechanism.
+- Stripping a few characters deemed dangerous.
+- URL-encoding or HTML-encoding the username.
+- Calling escape in the UI while other endpoints bypass that UI.
+- Assuming data stored in a database is always trustworthy when reused.
 
-Điểm cần kiểm soát là nơi dữ liệu đi vào ngữ cảnh LDAP cuối cùng.
+The point to control is where data enters the final LDAP context.
 
-## 4. Phân biệt escape theo filter và theo DN
+## 4. Distinguishing filter escaping and DN escaping
 
-### 4.1. Assertion value trong filter
+### 4.1. Assertion values in filters
 
-RFC 4515 mô tả cách biểu diễn các octet đặc biệt trong giá trị filter bằng dấu gạch chéo ngược và hai chữ số hex. Với các ký tự ASCII tương ứng:
+RFC 4515 specifies representing special octets in filter values using a backslash and two hexadecimal digits. For the corresponding ASCII characters:
 
-| Giá trị cần biểu diễn như dữ liệu | Biểu diễn trong filter string |
+| Value to represent as data | Representation in filter string |
 | --- | --- |
-| Dấu sao * | \2a |
-| Dấu mở ngoặc ( | \28 |
-| Dấu đóng ngoặc ) | \29 |
-| Dấu gạch chéo ngược | \5c |
-| Octet NUL | \00 |
+| Asterisk * | \2a |
+| Left parenthesis ( | \28 |
+| Right parenthesis ) | \29 |
+| Backslash | \5c |
+| NUL octet | \00 |
 
-Cần phân biệt giá trị thật với cách viết trong một ngôn ngữ lập trình. Ví dụ, để mã Java chứa một dấu gạch chéo ngược, literal Java thường cần thêm một lớp escape.
+Distinguish the actual value from how it is written in a programming language. For instance, for Java code to contain a backslash, the Java string literal typically requires an extra escaping layer.
 
-Mã hóa filter xử lý octet và Unicode theo quy tắc của filter. Không tự viết một vòng thay thế ký tự rồi tuyên bố đã bao phủ dữ liệu UTF-8 không hợp lệ hoặc mọi kiểu thuộc tính nhị phân.
+Filter encoding handles octets and Unicode per filter rules. Do not hand-roll a character replacement loop and claim it covers invalid UTF-8 data or all binary attribute types.
 
-### 4.2. Thành phần DN
+### 4.2. DN components
 
-Một dấu phẩy trong giá trị tên người có vai trò khác dấu phẩy phân tách các thành phần DN. Tương tự, vị trí của dấu cách hoặc một số ký tự có thể ảnh hưởng cách biểu diễn giá trị RDN.
+A comma inside a person's name plays a different role from a comma separating DN components. Similarly, the position of spaces or certain characters can affect how an RDN value is represented.
 
-Trong Java, có thể xây dựng RDN bằng đối tượng thay vì tự ghép giá trị vào chuỗi:
+In Java, RDNs can be built using objects rather than concatenating values into strings:
 
 ```java
 import javax.naming.ldap.LdapName;
@@ -134,52 +134,52 @@ LdapName target = new LdapName(
 target.add(new Rdn("cn", "Nguyen, An"));
 ```
 
-Đây là ví dụ tạo tên từ một base cố định và một giá trị RDN. Tên thuộc tính cn do hệ thống chọn; giá trị có dấu phẩy được truyền như dữ liệu.
+This example constructs a name from a fixed base and an RDN value. The attribute name cn is selected by the system; the value containing a comma is passed as data.
 
-API Rdn và cách biểu diễn giá trị của nó được mô tả tại [Java SE 17 Rdn](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/Rdn.html). Việc tạo được một đối tượng tên không chứng minh người gọi có quyền thao tác entry đó; schema và ACL vẫn là kiểm soát riêng.
+The Rdn API and its value representation are described at [Java SE 17 Rdn](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/Rdn.html). Being able to build a name object does not prove the caller is authorized to act on that entry; schema and ACLs remain separate controls.
 
-### 4.3. Quy tắc lựa chọn cơ chế
+### 4.3. Mechanism selection rules
 
-| Ngữ cảnh đầu ra | Cơ chế cần chọn | Không thay bằng |
+| Output context | Mechanism to choose | Do not substitute with |
 | --- | --- | --- |
-| Giá trị trong search filter | API bind giá trị hoặc filter encoder phù hợp | DN escape |
-| Giá trị của một RDN | RDN/DN API phù hợp | Filter escape |
-| Tên thuộc tính, operator | Hằng số hoặc mapping được duyệt | Escape một chuỗi tùy ý |
-| Search base | Mapping cấu hình có thẩm quyền | Giá trị request tự khai |
-| LDAP server URL | Cấu hình được quản lý | URL do người dùng chọn |
+| Value inside a search filter | Value-binding API or proper filter encoder | DN escaping |
+| Value of an RDN | Proper RDN/DN API | Filter escaping |
+| Attribute names, operators | Constants or approved mappings | Escaping an arbitrary string |
+| Search base | Authoritative config mapping | Client self-declared value |
+| LDAP server URL | Managed configuration | User-selected URL |
 
-OWASP nhấn mạnh việc chọn đúng encoding theo filter hoặc DN, kết hợp validation và quyền tối thiểu; xem [LDAP Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/LDAP_Injection_Prevention_Cheat_Sheet.html).
+OWASP emphasizes selecting the proper encoding for filters or DNs, combined with validation and least privilege; see [LDAP Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/LDAP_Injection_Prevention_Cheat_Sheet.html).
 
-Không đặt mục tiêu “escape toàn bộ truy vấn”. Cấu trúc hợp lệ và giá trị dữ liệu cần được xử lý bằng hai cơ chế tương ứng.
+Do not aim to “escape the entire query.” Valid structure and data values must be handled by their respective mechanisms.
 
-## 5. Đặc tả cấu trúc truy vấn và nguồn tin cậy
+## 5. Specifying query structure and trust sources
 
-Trong cổng nhân sự ví dụ, một yêu cầu tra cứu được phân chia như sau:
+In the example HR portal, a lookup request is partitioned as follows:
 
-| Thành phần | Nguồn quyết định | Yêu cầu |
+| Component | Deciding source | Requirement |
 | --- | --- | --- |
-| LDAP server và kết nối | Cấu hình vận hành | Không nhận từ request |
-| Tài khoản tra cứu | Secret được quản lý | Chỉ đọc các thuộc tính cần thiết |
-| Tenant search base | Mapping đã được cấp quyền | Không tin tenant tự khai mà chưa đối chiếu |
-| Scope | Cấu hình của use case | Không cho client mở rộng |
-| objectClass và uid | Template do ứng dụng quản lý | Không cho thay tên thuộc tính hoặc operator |
-| Username | Input không tin cậy | Kiểm tra contract và bind như giá trị |
-| Returning attributes | Danh sách được duyệt | Không trả mọi thuộc tính theo mặc định |
-| Count/time limit | Chính sách tài nguyên | Không nhận giá trị vô hạn từ client |
+| LDAP server and connection | Operational config | Never accepted from request |
+| Lookup account | Managed secret | Read only required attributes |
+| Tenant search base | Authorized mapping | Do not trust self-declared tenant without verification |
+| Scope | Use-case configuration | Do not let client expand |
+| objectClass and uid | Application-managed template | Do not allow altering attribute names or operators |
+| Username | Untrusted input | Validate contract and bind as value |
+| Returning attributes | Approved list | Do not return all attributes by default |
+| Count/time limits | Resource policy | Never accept unbounded values from client |
 
-Nếu sản phẩm cho tìm theo nhiều trường, API có thể nhận một khóa như `username` hoặc `email`. Server phải ánh xạ nó tới một tập tên thuộc tính đã biết. Không dùng nguyên chuỗi tên field do client gửi để tạo biểu thức LDAP.
+If the product supports searching across multiple fields, the API may accept a key such as `username` or `email`. The server must map it to a known set of attribute names. Do not use raw client-sent field name strings to construct LDAP expressions.
 
-Tương tự, tính năng “tìm theo tiền tố” phải có template riêng. Phần wildcard do hệ thống thêm được tách khỏi giá trị đã được mã hóa; không bật wildcard tùy ý trên endpoint xác định danh tính.
+Likewise, a “prefix search” feature must have its own template. System-added wildcards are kept separate from encoded values; do not enable arbitrary wildcards on identity-resolution endpoints.
 
-Các tùy chọn tìm kiếm nâng cao, nếu thực sự cần, phải được thiết kế như một ngôn ngữ truy vấn có quyền và giới hạn riêng. Không ngầm cho phép người dùng gửi filter LDAP thô qua một trường có tên chung như query.
+Advanced search options, if genuinely needed, must be designed as a query language with dedicated permissions and limits. Do not implicitly allow users to submit raw LDAP filters via a generic field named query.
 
-## 6. Ví dụ Java: template cố định và tham số giá trị
+## 6. Java example: fixed template and value parameters
 
-JNDI cung cấp overload search nhận filter expression và mảng filter arguments. Với đối số chuỗi, ký tự có ý nghĩa đặc biệt trong filter được xử lý khi thay vào biến; xem [Java SE 17 DirContext.search](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html).
+JNDI provides a search overload accepting a filter expression and an array of filter arguments. For string arguments, characters with special meaning in filters are handled during variable substitution; see [Java SE 17 DirContext.search](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html).
 
-Đây là cơ chế thay tham số theo ngữ cảnh LDAP của API, không phải khẳng định LDAP có cùng kiểu prepared statement phía server như một hệ quản trị SQL.
+This is the API's LDAP-context parameter substitution mechanism, not an assertion that LDAP has the same server-side prepared statement model as an SQL DBMS.
 
-Ví dụ dưới đây chỉ tra cứu DN. Nó không xác thực mật khẩu, không tạo session và không cấp quyền.
+The example below only resolves a DN. It does not verify passwords, create sessions, or grant permissions.
 
 ```java
 import java.util.Objects;
@@ -262,211 +262,211 @@ public final class TenantUserLookup {
 }
 ```
 
-### Những giả định bắt buộc của ví dụ
+### Mandatory assumptions of the example
 
-- configuredTenantBase đến từ cấu hình hoặc mapping tenant đã được xác định quyền, không lấy trực tiếp từ request.
-- DirContext đã kết nối tới server được phép qua kênh được bảo vệ; referral và timeout kết nối được cấu hình riêng.
-- Lớp tiếp nhận đã xử lý encoding đầu vào theo hợp đồng; không tự đoán hoặc thay thế dữ liệu lỗi.
-- Đối tượng dùng cho một tenant/use case đã biết, không đổi trạng thái bind theo từng người dùng trên context dùng chung.
-- Việc chia sẻ context giữa các luồng phải tuân theo thiết kế và contract của provider.
-- Exception không được chuyển thành đăng nhập thành công hoặc một filter dự phòng rộng hơn.
+- configuredTenantBase comes from configuration or an authorized tenant mapping, not directly from the request.
+- DirContext is already connected to a permitted server over a protected channel; referrals and connection timeouts are configured separately.
+- The ingestion layer has handled input encoding per contract; do not guess or substitute malformed data silently.
+- The object is used for a known tenant/use case, without mutating bind state per user on a shared context.
+- Sharing contexts across threads must adhere to the design and provider contract.
+- Exceptions must not be converted into successful login or a broader fallback filter.
 
-Giới hạn 128 code point và 1.000 ms là lựa chọn minh họa. Code không trim hoặc đổi username; nếu sản phẩm có quy tắc chuẩn hóa tên tài khoản, cần định nghĩa quy tắc đó trước và áp dụng nhất quán với directory.
+Limits of 128 code points and 1,000 ms are illustrative choices. The code does not trim or alter username; if the product has account-name normalization rules, those rules must be defined upfront and applied consistently with the directory.
 
-### Vì sao giới hạn hai kết quả?
+### Why limit to two results?
 
-Use case cần đúng một entry. Giới hạn một kết quả có thể che giấu việc có nhiều entry cùng đáp ứng điều kiện. Lấy tối đa hai cho phép phát hiện trường hợp mơ hồ mà không cần tải toàn bộ danh sách.
+The use case requires exactly one entry. Limiting to one result can mask the presence of multiple entries matching the condition. Fetching up to two allows detecting ambiguity without loading the entire directory list.
 
-Nếu server hoặc provider phát sinh lỗi giới hạn trước khi xác nhận tính duy nhất, exception phải đi theo nhánh lỗi. Không coi kết quả đầu tiên đã nhận là đủ để tiếp tục xác thực.
+If the server or provider throws a limit error before confirming uniqueness, the exception must take the failure branch. Do not treat the first received result as sufficient to proceed with authentication.
 
-SearchControls cung cấp scope, số kết quả, thuộc tính trả về và time limit; xem [Java SE 17 SearchControls](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/SearchControls.html). Time limit của search không tự thay thế timeout kết nối, đọc mạng hoặc deadline đầu cuối của request.
+SearchControls provides scope, result count, returned attributes, and time limit; see [Java SE 17 SearchControls](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/SearchControls.html). The search time limit does not automatically replace connection timeouts, network read timeouts, or end-to-end request deadlines.
 
-### Điều ví dụ không chứng minh
+### What the example does not prove
 
-Code minh họa không tự chứng minh cấu hình TLS, ACL, referral hay tenant mapping của một deployment đã an toàn. Nó cũng không kiểm tra việc người dùng kiểm soát một entry có được tự sửa thuộc tính nhóm dùng để cấp quyền hay không.
+The illustrative code does not prove that a deployment's TLS, ACL, referral, or tenant mapping configuration is secure. Nor does it check whether a user controlling an entry can self-modify group attributes used for granting permissions.
 
-Tách dữ liệu khỏi filter ngăn một nhóm thay đổi cú pháp. Tính đúng đắn của danh tính và quyền vẫn cần các bất biến riêng.
+Separating data from filters prevents one class of syntax alteration. Correctness of identities and permissions still requires independent invariants.
 
-## 7. Tránh escape thiếu, escape lặp và thay đổi ngữ nghĩa
+## 7. Avoiding under-escaping, double-escaping, and semantic shifts
 
-### 7.1. Không trộn hai cơ chế mà không có contract
+### 7.1. Do not mix two mechanisms without a contract
 
-Nếu API đã xử lý giá trị filter, thông thường cần truyền giá trị gốc vào vị trí giá trị. Tự escape trước rồi đưa chuỗi đó vào cơ chế lại escape có thể làm directory tìm một giá trị khác.
+If the API already handles filter values, you generally need to pass the original value into the value slot. Pre-escaping and then feeding that string into a mechanism that escapes again can make the directory search for a different value.
 
-Quy tắc của hệ thống ví dụ:
+Rule of the example system:
 
 ```text
-Input đã qua kiểm tra hợp đồng
+Input validated against contract
         ↓
-Giá trị nghiệp vụ gốc
+Original business value
         ↓
-API bind giá trị tại đúng ngữ cảnh
+API binds value in proper context
         ↓
-Filter cuối cùng
+Final filter
 ```
 
-Không lưu username ở dạng “LDAP-escaped” như biểu diễn chuẩn dùng cho mọi nơi. Một biểu diễn dành cho filter không nên bị dùng lại làm tên hiển thị, một phần DN hoặc tham số ở ngữ cảnh khác.
+Do not store usernames in an “LDAP-escaped” form as a canonical representation used everywhere. A filter-specific representation should not be reused as a display name, part of a DN, or parameter in another context.
 
-### 7.2. Validation không thay thế encoding
+### 7.2. Validation does not replace encoding
 
-Nếu doanh nghiệp quy định username chỉ gồm một tập ký tự nhỏ, allowlist là một lớp kiểm soát có ích. Nhưng requirement không nên nói “đã có regex nên mọi thao tác LDAP được phép nối chuỗi”.
+If the organization mandates that usernames contain only a small character set, an allowlist is a useful control layer. However, requirements should not state “we have a regex so all LDAP operations may concatenate strings.”
 
-Một đường đồng bộ, import hoặc chức năng tìm người theo tên hiển thị có thể có tập ký tự khác. Cơ chế dựng filter vẫn phải bảo đảm dữ liệu không trở thành cấu trúc.
+A synchronization path, import, or lookup by display name may involve different character sets. The filter-building mechanism must still ensure data never becomes structure.
 
-Ngược lại, encoding đúng không có nghĩa phải chấp nhận mọi giá trị. Username quá dài, rỗng hoặc chứa NUL có thể bị contract API từ chối dù encoder có thể biểu diễn chúng.
+Conversely, proper encoding does not mean every value must be accepted. Usernames that are too long, empty, or contain NUL can be rejected by the API contract even if the encoder can represent them.
 
-### 7.3. Equality tuân theo schema của directory
+### 7.3. Equality follows the directory schema
 
-Một phép so sánh uid không nhất thiết là so sánh từng byte như ứng dụng tưởng tượng. Matching rule của thuộc tính ảnh hưởng tới cách directory đánh giá giá trị.
+A uid comparison is not necessarily byte-by-byte as the application imagines. Attribute matching rules affect how the directory evaluates values.
 
-Do đó, không áp đặt một quy tắc đổi hoa thường hoặc Unicode tùy ý rồi giả định directory coi đó là một danh tính duy nhất. Cần có contract tạo tài khoản, tra cứu và kiểm tra uniqueness thống nhất với schema thực tế.
+Thus, do not impose arbitrary case-folding or Unicode rules assuming the directory treats them as a single unique identity. Account creation, lookup, and uniqueness checks need a contract aligned with the actual schema.
 
-## 8. Luồng xác thực phải tránh chọn sai entry
+## 8. Authentication flows must avoid picking the wrong entry
 
-Một luồng có bước search trước khi xác thực cần phân biệt rõ:
+A flow with a search step prior to authentication must clearly distinguish:
 
 ```mermaid
 flowchart TD
-    A[Nhận định danh theo hợp đồng] --> B[Chọn tenant và base có thẩm quyền]
-    B --> C[Search bằng template cố định và giá trị được bind]
-    C --> D{Đúng một entry?}
-    D -->|Không| E[Từ chối hoặc báo lỗi có kiểm soát]
-    D -->|Có| F[Thực hiện bước xác thực được phê duyệt]
-    F --> G{Xác thực và chính sách đạt?}
-    G -->|Không| E
-    G -->|Có| H[Tạo phiên và đánh giá quyền ứng dụng]
+    A[Receive identifier per contract] --> B[Select authoritative tenant and base]
+    B --> C[Search with fixed template and bound value]
+    C --> D{Exactly one entry?}
+    D -->|No| E[Reject or return controlled error]
+    D -->|Yes| F[Execute approved authentication step]
+    F --> G{Auth and policy pass?}
+    G -->|No| E
+    G -->|Yes| H[Create session and evaluate app permissions]
 ```
 
-Những bất biến cần ghi vào requirement:
+Invariants to record in requirements:
 
-- Không đăng nhập chỉ vì search tìm thấy một entry.
-- Không dùng `userPassword` trong một filter do ứng dụng tự dựng để kiểm tra mật khẩu.
-- Không lấy entry đầu tiên khi có nhiều kết quả.
-- Không bỏ điều kiện tenant để thử lại khi lần đầu không có kết quả.
-- Không chuyển lỗi directory thành anonymous hoặc local fallback có quyền rộng hơn.
-- Không tự mang credential tới một server khác theo URL hoặc referral chưa được duyệt.
+- Do not log a user in solely because search found an entry.
+- Do not use `userPassword` inside an application-built filter to verify passwords.
+- Do not pick the first entry when multiple results return.
+- Do not drop the tenant condition to retry when the first attempt yields no results.
+- Do not turn directory errors into anonymous or broader-privilege local fallbacks.
+- Do not carry credentials to another server via unapproved URLs or referrals.
 
-Với simple bind, mật khẩu rỗng có thể liên quan cơ chế unauthenticated bind, không phải bằng chứng mật khẩu đúng. Luồng dùng password authentication phải xử lý input rỗng theo contract và không nhầm trạng thái bind; xem [RFC 4513, mục 5.1](https://www.rfc-editor.org/rfc/rfc4513.html#section-5.1).
+With simple binds, an empty password can trigger unauthenticated bind mechanisms rather than serving as proof of a valid password. Password authentication flows must handle empty inputs per contract and not confuse bind states; see [RFC 4513, Section 5.1](https://www.rfc-editor.org/rfc/rfc4513.html#section-5.1).
 
-TLS bảo vệ kênh truyền nhưng không làm một filter nối chuỗi trở nên an toàn. Tương tự, chống injection không thay thế việc bảo vệ credential trên kết nối.
+TLS protects the transport channel but does not make a concatenated filter safe. Likewise, injection defense does not replace protecting credentials over the connection.
 
-## 9. Bộ yêu cầu bảo mật minh họa
+## 9. Illustrative security requirements set
 
-| ID | Yêu cầu của cổng nhân sự | Owner | Bằng chứng cần có |
+| ID | HR portal requirement | Owner | Required evidence |
 | --- | --- | --- | --- |
-| LI-01 | Dữ liệu ngoài hệ thống chỉ đi vào vị trí giá trị của template được duyệt | Application team | Danh sách sink và cách dựng từng filter |
-| LI-02 | Filter và DN dùng cơ chế biểu diễn đúng ngữ cảnh | Application team | Ca ký tự đặc biệt tại từng sink |
-| LI-03 | Attribute, operator, base và scope không lấy tùy ý từ request | Identity team | Mapping và kiểm tra quyền trên lựa chọn |
-| LI-04 | Tenant được chọn từ context có thẩm quyền | Identity và domain team | Tra cứu không vượt vùng tenant |
-| LI-05 | Luồng xác định người dùng đòi đúng một kết quả | Authentication team | 0, 1, nhiều kết quả và lỗi giới hạn |
-| LI-06 | Tài khoản tra cứu có ACL tối thiểu, tách quyền ghi quản trị | Directory administrator | ACL và dữ liệu thực tế có thể đọc |
-| LI-07 | Có giới hạn đầu vào, search, kết nối và request đầu cuối | Platform team | Cấu hình cùng ca timeout có kiểm soát |
-| LI-08 | Không tự theo referral hoặc đích kết nối ngoài policy | Platform và network team | Quan sát đích kết nối và dữ liệu gửi |
-| LI-09 | Lỗi không trả filter nội bộ, DN nhạy cảm hoặc credential | API và observability team | Response, log, tracing |
-| LI-10 | Lỗi truy vấn hoặc hạ tầng không mở rộng quyền qua fallback | Service owner | Các nhánh lỗi và quyết định truy cập |
-| LI-11 | Mọi đường vào tương đương áp dụng cùng chính sách dựng truy vấn | Integration team | API, import, batch và đồng bộ |
-| LI-12 | Thuộc tính dùng cấp quyền có nguồn và quyền sửa được kiểm soát | Authorization owner | Mapping quyền và ACL thuộc tính |
+| LI-01 | External data enters only value positions of approved templates | Application team | Sink list and construction method of each filter |
+| LI-02 | Filters and DNs use context-appropriate representation mechanisms | Application team | Special-character cases at each sink |
+| LI-03 | Attributes, operators, base, and scope are not arbitrarily taken from requests | Identity team | Mappings and permission checks on selections |
+| LI-04 | Tenant is selected from an authoritative context | Identity and domain team | Lookups do not cross tenant boundaries |
+| LI-05 | User-identification flow requires exactly one result | Authentication team | 0, 1, multiple results, and limit error cases |
+| LI-06 | Lookup account has least-privilege ACLs, separated from admin write rights | Directory administrator | ACLs and actual readable data |
+| LI-07 | Input, search, connection, and end-to-end request limits exist | Platform team | Configuration plus controlled timeout cases |
+| LI-08 | Do not follow referrals or connection targets outside policy | Platform and network team | Observed connection targets and sent data |
+| LI-09 | Errors do not return internal filters, sensitive DNs, or credentials | API and observability team | Responses, logs, tracing |
+| LI-10 | Query or infrastructure errors do not widen privileges via fallback | Service owner | Error branches and access decisions |
+| LI-11 | All equivalent entry paths apply the same query construction policy | Integration team | API, import, batch, and sync |
+| LI-12 | Attributes used for authorization have controlled sources and edit rights | Authorization owner | Permission mappings and attribute ACLs |
 
-Mỗi requirement cần phạm vi use case. Endpoint tìm danh bạ có thể trả nhiều người theo quyền đã cấp; nó không được nhầm với endpoint xác định đúng một tài khoản để xác thực.
+Each requirement needs a use-case scope. A directory search endpoint may return multiple people per granted permissions; it must not be confused with an endpoint identifying a single account for authentication.
 
-Nếu một công cụ quản trị thực sự cho phép filter nâng cao, phải đặc tả nó như chức năng đặc quyền riêng với phạm vi và audit tương ứng. Không dùng ngoại lệ đó để hợp thức hóa filter thô tại luồng đăng nhập.
+If an administrative tool genuinely permits advanced filters, it must be specified as a distinct privileged capability with corresponding scope and audit. Do not use that exception to legitimize raw filters on the login flow.
 
-## 10. Ví dụ requirement có thể giao triển khai
+## 10. Example actionable requirement for implementation
 
 ```yaml
 id: LI-01
-title: Username không thay đổi cấu trúc LDAP filter
+title: Username does not alter LDAP filter structure
 scope:
-  useCase: Tra cứu DN trước bước xác thực
+  useCase: DN lookup prior to authentication step
   entryPoints:
-    - API đăng nhập
-    - Luồng tra cứu tương đương được phê duyệt
+    - Login API
+    - Approved equivalent lookup flows
 trustedStructure:
   template: "(&(objectClass=inetOrgPerson)(uid={0}))"
-  searchBase: Mapping tenant phía server
-  scope: Subtree trong base đã cấp quyền
+  searchBase: Server-side tenant mapping
+  scope: Subtree within authorized base
 untrustedValue:
   name: username
   maximumCodePoints: 128
   emptyAllowed: false
   nulAllowed: false
 requiredBehavior:
-  - Bind username như giá trị bằng API đã được kiểm chứng
-  - Không nối username vào filter expression
-  - Không nhận attribute hoặc operator từ username
-  - Không bỏ điều kiện để tìm lại khi không có kết quả
-  - Không tạo session từ kết quả search đơn thuần
+  - Bind username as a value via verified API
+  - Do not concatenate username into filter expression
+  - Do not accept attributes or operators from username
+  - Do not drop conditions to retry when no results found
+  - Do not create a session from search results alone
 evidence:
-  - Dấu sao không trở thành phép tìm hiện diện
-  - Ngoặc và gạch chéo ngược không thêm nhánh filter
-  - Kết quả vẫn nằm trong tenant đã chọn
-  - Lỗi không làm luồng chuyển sang chấp nhận
+  - Asterisk does not become a presence search
+  - Parentheses and backslashes do not add filter branches
+  - Results stay within the selected tenant
+  - Errors do not transition flow to acceptance
 owner: Authentication team
 ```
 
-Đoạn YAML là đặc tả minh họa trong bài, không phải cấu hình tự thực thi. Nó cần được ánh xạ tới API và provider LDAP thực tế.
+The YAML snippet is an illustrative specification in this lesson, not an executable configuration. It must be mapped to the actual LDAP APIs and provider.
 
-Điều kiện nghiệm thu không chỉ là “không còn exception”. Một filter bị thay đổi cú pháp có thể vẫn chạy thành công nhưng trả về tập entry sai. Phải kiểm chứng cả ý nghĩa truy vấn và quyết định ứng dụng.
+Acceptance criteria are not merely “no more exceptions.” A filter with altered syntax can still run successfully yet return the wrong entry set. Both query semantics and application decisions must be verified.
 
-## 11. Thiết kế dữ liệu và tiêu chí kiểm chứng
+## 11. Designing test data and verification criteria
 
-Chuẩn bị directory thử nghiệm cô lập với tối thiểu:
+Prepare an isolated test directory with at minimum:
 
-- Một tài khoản hợp lệ trong tenant A.
-- Một tài khoản ở tenant B để phát hiện truy vấn vượt phạm vi.
-- Các entry thử nghiệm có giá trị chứa ký tự đặc biệt, nếu schema và contract cho phép.
-- Một tình huống dữ liệu mơ hồ để kiểm tra xử lý nhiều kết quả.
-- Một tài khoản dịch vụ có ACL giống vai trò tra cứu dự kiến.
+- One valid account in tenant A.
+- One account in tenant B to detect out-of-scope queries.
+- Test entries with values containing special characters, if permitted by schema and contract.
+- An ambiguous data scenario to test multi-result handling.
+- A service account with ACLs matching the intended lookup role.
 
-Không dùng directory sản xuất để thử các filter có thể làm thay đổi phạm vi tìm kiếm hoặc tạo tải lớn.
+Do not use a production directory to test filters that could alter search scope or generate heavy load.
 
-| Mã | Tình huống | Kết quả yêu cầu | Bằng chứng |
+| ID | Scenario | Required outcome | Evidence |
 | --- | --- | --- | --- |
-| V-01 | Username thông thường, đúng tenant | Chỉ chọn đúng entry | DN và quyết định đã được lọc khi báo cáo |
-| V-02 | Username không tồn tại | Không chọn entry khác | Không tạo phiên; lỗi theo contract |
-| V-03 | Username là dấu sao | Không biến thành presence search | Không trả toàn danh sách |
-| V-04 | Giá trị chứa ngoặc hoặc gạch chéo ngược | Được xử lý như dữ liệu hoặc bị contract từ chối | Không thêm điều kiện filter |
-| V-05 | Giá trị chứa dấu phẩy tại thao tác tạo RDN | Không tạo thêm thành phần DN ngoài dự kiến | Cấu trúc tên sau parse |
-| V-06 | Chuỗi trông như một escape sequence | Không bị escape lặp hoặc giải mã ngoài contract | Giá trị thực sự được đối chiếu |
-| V-07 | Username Unicode hợp lệ theo chính sách | Hành vi nhất quán với schema | Entry dự kiến và uniqueness |
-| V-08 | Input rỗng, NUL hoặc vượt giới hạn | Bị từ chối trước truy vấn theo contract | Không có truy vấn không cần thiết |
-| V-09 | Client thử chọn base hoặc attribute ngoài mapping | Không mở rộng truy vấn | Base, scope và template dùng thực tế |
-| V-10 | Username tồn tại ở tenant B nhưng context thuộc A | Không chọn entry B | Bằng chứng ranh giới tenant |
-| V-11 | Có nhiều entry phù hợp | Không chọn entry đầu để xác thực | Nhánh lỗi mơ hồ |
-| V-12 | Timeout hoặc size-limit exception | Không dùng kết quả dở để chấp nhận | Quyết định thất bại và cleanup |
-| V-13 | Directory trả referral ngoài policy | Không chuyển credential tới đích chưa duyệt | Quan sát đích kết nối |
-| V-14 | Search thấy entry nhưng bước xác thực thất bại | Không tạo session | Dấu vết chuyển trạng thái |
-| V-15 | Mật khẩu rỗng ở luồng password authentication | Không nhầm với xác thực thành công | Quyết định trước bind hoặc trạng thái được kiểm tra |
-| V-16 | Input từ dữ liệu đồng bộ đã lưu trước đó | Vẫn đi qua cơ chế dựng filter an toàn | Sink LDAP ở đường xử lý nền |
+| V-01 | Normal username, right tenant | Selects exact entry only | Filtered DN and decision for reporting |
+| V-02 | Non-existent username | Selects no other entry | No session created; error per contract |
+| V-03 | Username is an asterisk | Does not become presence search | Does not return full list |
+| V-04 | Value with parentheses or backslash | Treated as data or rejected per contract | No extra filter conditions added |
+| V-05 | Value with comma in RDN creation | Does not create unintended DN components | Name structure after parsing |
+| V-06 | String resembling an escape sequence | Not double-escaped or decoded outside contract | Actual value matched |
+| V-07 | Policy-valid Unicode username | Behavior consistent with schema | Expected entry and uniqueness |
+| V-08 | Empty, NUL, or over-limit input | Rejected before query per contract | No unnecessary query executed |
+| V-09 | Client tries selecting out-of-mapping base or attribute | Query does not expand | Actual base, scope, and template used |
+| V-10 | Username exists in tenant B under context A | Does not select entry B | Tenant boundary evidence |
+| V-11 | Multiple matching entries | Does not pick first entry to authenticate | Ambiguity error branch |
+| V-12 | Timeout or size-limit exception | Does not use partial result to accept | Failure decision and cleanup |
+| V-13 | Directory returns out-of-policy referral | Does not forward credentials to unapproved target | Observed connection destination |
+| V-14 | Search finds entry but auth step fails | No session created | State transition trace |
+| V-15 | Empty password in password auth flow | Not confused with successful auth | Pre-bind decision or checked state |
+| V-16 | Input from previously stored sync data | Still goes through safe filter builder | LDAP sink in background path |
 
-Khi một input bị allowlist của API chặn sớm, ca đó chỉ chứng minh validation đầu vào hoạt động. Muốn chứng minh encoder hoặc API bind đúng, cần có kiểm chứng tại lớp dựng truy vấn với giá trị được contract của lớp đó cho phép.
+When an input is blocked early by an API allowlist, that case proves only that input validation works. To prove the encoder or bind API works correctly, verification is needed at the query construction layer using values permitted by that layer's contract.
 
-Không tạo một kết luận chung từ một LDAP server duy nhất nếu sản phẩm hỗ trợ nhiều provider hoặc schema. Các khác biệt về matching rule, Unicode, size limit và referral cần được ghi nhận theo phạm vi hỗ trợ.
+Do not draw a universal conclusion from a single LDAP server if the product supports multiple providers or schemas. Differences in matching rules, Unicode, size limits, and referrals must be documented per supported scope.
 
-Bảng trên là kế hoạch kiểm chứng, không phải tuyên bố rằng một deployment cụ thể đã chạy và đạt những ca này.
+The table above is a verification plan, not a claim that any specific deployment has executed and passed these cases.
 
-## 12. Quyền tối thiểu và giới hạn tác động
+## 12. Least privilege and blast-radius limitation
 
-Chống injection là lớp kiểm soát cấu trúc. Nếu nó bị bỏ qua tại một sink chưa được phát hiện, quyền tối thiểu giúp giảm tác động nhưng không làm lỗi biến mất.
+Injection defense is a structural control layer. If it is bypassed at an undiscovered sink, least privilege helps reduce impact, though it does not make the flaw vanish.
 
-Với cổng nhân sự ví dụ:
+For the example HR portal:
 
-- Tài khoản search không có quyền sửa entry hoặc membership.
-- Chỉ đọc các thuộc tính cần cho use case.
-- Không dùng directory administrator cho tra cứu thường ngày.
-- Tách credential của chức năng provisioning khỏi credential tra cứu.
-- Quyền đọc vùng tenant và thuộc tính nhạy cảm được đánh giá riêng.
-- Credential được quản lý, xoay vòng và không lưu trong mã nguồn hoặc thông báo lỗi.
+- The search account has no permissions to modify entries or memberships.
+- Reads only attributes needed for the use case.
+- Do not use directory administrator accounts for routine lookups.
+- Separate provisioning credentials from lookup credentials.
+- Read rights over tenant subtrees and sensitive attributes are evaluated separately.
+- Credentials are managed, rotated, and never stored in source code or error messages.
 
-Các giới hạn search không phải cơ chế phân quyền. Một truy vấn chỉ trả tối đa hai entry vẫn có thể chọn sai tenant nếu search base quá rộng.
+Search limits are not an authorization mechanism. A query returning at most two entries can still select the wrong tenant if the search base is too broad.
 
-Tương tự, không trả password hoặc mọi thuộc tính rồi dựa vào controller lọc sau để coi đó là tối thiểu. Nên giảm dữ liệu ngay tại lớp yêu cầu truy vấn và xác minh quyền thực tế trên directory.
+Similarly, do not return passwords or all attributes and rely on the controller to filter afterward as a substitute for minimization. Minimize data directly at the query request layer and verify actual permissions in the directory.
 
-## 13. Logging, lỗi và xử lý sự cố
+## 13. Logging, errors, and incident handling
 
-Thông báo lỗi cho client cần phân biệt đủ để vận hành nhưng không lộ cấu trúc thư mục, filter nội bộ hoặc credential. Ở luồng đăng nhập, mức tiết lộ tài khoản tồn tại hay không phải theo policy chống enumeration của sản phẩm.
+Error messages for clients must distinguish enough for operations without exposing directory structure, internal filters, or credentials. On login flows, the degree of disclosure regarding whether an account exists must follow the product's anti-enumeration policy.
 
-Một audit event minh họa:
+An illustrative audit event:
 
 ```json
 {
@@ -479,33 +479,33 @@ Một audit event minh họa:
 }
 ```
 
-Không cần ghi toàn bộ filter đã chứa dữ liệu cá nhân để biết template nào đang lỗi. Nếu điều tra cần thông tin chi tiết hơn, phải có nơi lưu, quyền truy cập và retention phù hợp, không bật log credential đại trà.
+Logging full filters containing personal data is unnecessary to know which template is failing. If investigation requires greater detail, appropriate storage, access controls, and retention must exist, without enabling mass credential logging.
 
-Khi phát hiện một sink nối chuỗi:
+When a string-concatenating sink is discovered:
 
-1. Xác định đường vào và quyết định nghiệp vụ chịu ảnh hưởng.
-2. Tạm giới hạn hoặc chặn chức năng trong phạm vi cần thiết nếu có nguy cơ hiện hữu.
-3. Thay cơ chế dựng filter hoặc DN theo đúng ngữ cảnh.
-4. Kiểm tra lại base, scope, quyền tài khoản và xử lý kết quả.
-5. Đánh giá các lần truy vấn hoặc truy cập bất thường bằng dữ liệu điều tra được phép.
-6. Xoay credential khi có bằng chứng hoặc rủi ro credential bị lộ, không coi đó là cách sửa filter.
-7. Bổ sung tiêu chí kiểm chứng cho cả đường API và xử lý nền có cùng sink.
+1. Identify affected entry points and business decisions.
+2. Temporarily restrict or block the function within necessary scope if imminent risk exists.
+3. Replace filter or DN construction mechanisms according to context.
+4. Re-verify base, scope, account privileges, and result handling.
+5. Assess anomalous queries or accesses using authorized investigative data.
+6. Rotate credentials when evidence or risk of exposure exists; do not treat rotation as a filter fix.
+7. Add verification criteria for both APIs and background paths sharing that sink.
 
-Không cần biến mỗi lỗi cú pháp thành khẳng định đã có tấn công. Nhưng lỗi hoặc một mẫu input đáng ngờ cũng không được làm ứng dụng tự mở rộng truy vấn để “thử tìm lại cho người dùng”.
+Do not turn every syntax error into an assertion that an attack occurred. Yet errors or suspicious input patterns must also not cause the application to broaden the query to “retry finding it for the user.”
 
-## 14. Những kết luận cần tránh
+## 14. Conclusions to avoid
 
-| Kết luận thiếu chính xác | Yêu cầu còn cần làm rõ |
+| Inaccurate conclusion | Requirement needing clarification |
 | --- | --- |
-| “Có regex nên nối chuỗi được” | Cơ chế tại sink vẫn phải giữ ranh giới dữ liệu và cú pháp |
-| “Escape LDAP một lần dùng khắp nơi” | Filter và DN là hai ngữ cảnh khác nhau |
-| “Dùng API search là tự an toàn” | Overload và cách tạo filter phải đúng |
-| “Dùng placeholder rồi cho client chọn attribute” | Thành phần cấu trúc vẫn cần mapping được duyệt |
-| “Chỉ lấy kết quả đầu để tránh tải” | Có thể chọn sai danh tính khi truy vấn mơ hồ |
-| “Search thấy user là đăng nhập thành công” | Chưa có bước xác thực |
-| “LDAPS ngăn injection” | Kênh bảo vệ không tách cú pháp khỏi dữ liệu |
-| “Đã lưu trong database thì đáng tin” | Dữ liệu có thể gây injection ở lần dùng sau |
-| “Count limit bảo đảm không vượt quyền” | Giới hạn số lượng không phải ranh giới tenant hoặc ACL |
-| “Không có exception là đã an toàn” | Truy vấn có thể chạy thành công với ý nghĩa sai |
+| “We have a regex so concatenation is fine” | Mechanism at the sink must still hold data–syntax boundary |
+| “Escape LDAP once and use everywhere” | Filters and DNs are two distinct contexts |
+| “Using the search API is automatically safe” | Overload and filter construction must be right |
+| “Use placeholders then let clients pick attributes” | Structural components still need approved mappings |
+| “Just take the first result to save load” | Can select the wrong identity when queries are ambiguous |
+| “Search found a user means login succeeded” | Authentication step has not occurred |
+| “LDAPS prevents injection” | Transport protection does not separate syntax from data |
+| “Stored in the database means trusted” | Data can cause injection on later use |
+| “Count limit ensures no privilege escalation” | Quantity limits are not tenant boundaries or ACLs |
+| “No exception means it's safe” | Queries can succeed with altered meaning |
 
-Một đặc tả chống LDAP injection tốt xác định template có thẩm quyền, vị trí giá trị, ngữ cảnh biểu diễn, phạm vi directory và điều kiện để sử dụng kết quả. Khi các yếu tố này được nối với owner và bằng chứng cụ thể, yêu cầu có thể đi từ mô hình đe dọa tới triển khai mà không dựa vào giả định rằng một chuỗi “trông giống username” luôn là dữ liệu vô hại.
+A sound anti-LDAP-injection specification defines authoritative templates, value slots, representation contexts, directory scope, and conditions for using results. When these factors are linked to concrete owners and evidence, requirements move from threat modeling to implementation without relying on the assumption that a string “looking like a username” is always benign data.

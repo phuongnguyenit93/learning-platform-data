@@ -1,648 +1,648 @@
-# Phương án cho người không có điện thoại thông minh hoặc kết nối mạng
+# Options for Users Without Smartphones or Network Connectivity
 
-## 1. Bài toán: MFA không nên đồng nghĩa với “phải có smartphone”
+## 1. The Problem: MFA Should Not Mean "Must Own a Smartphone"
 
-Một cơ quan yêu cầu nhân viên bật xác thực đa yếu tố (Multi-Factor Authentication — **MFA**) trước khi vào hệ thống. Luồng đăng nhập mặc định gửi thông báo phê duyệt đến ứng dụng trên điện thoại thông minh. Nhưng một số người chỉ có điện thoại cơ bản, một số không sở hữu điện thoại, người khác làm việc ở khu vực không có sóng di động; nhóm vận hành tại nhà máy còn phải sử dụng thiết bị trong mạng tách biệt với Internet.
+An organization requires employees to enable multi-factor authentication (**MFA**) before accessing systems. The default sign-in flow sends approval prompts to a smartphone app. Yet some employees have only a basic feature phone, some own no phone at all, and others work in areas with no cellular coverage; factory operators may even use devices inside networks isolated from the Internet.
 
-Nếu chỉ có một lựa chọn “mở ứng dụng trên smartphone”, người dùng hợp lệ có thể bị loại khỏi dịch vụ. Nếu đội hỗ trợ giải quyết bằng cách **tắt MFA cho nhóm đó**, tổ chức lại tạo ra đường truy cập yếu hơn đúng với những người thường gặp khó khăn nhất.
+If the only option is "open the app on your smartphone," legitimate users can be locked out. If support solves this by **disabling MFA for that group**, the organization creates a weaker access path precisely for the users who face the most operational constraints.
 
-Giải pháp là **thiết kế nhiều phương thức xác thực đủ bảo đảm**, tương thích với điều kiện thiết bị và kết nối, thay vì coi smartphone là một yếu tố bắt buộc. Có thể dùng **khóa bảo mật FIDO2 cắm USB**, **thẻ thông minh với PIN**, **token OTP phần cứng hiển thị mã** hoặc **authenticator tích hợp trên máy tính**; với hệ thống thực sự cách ly, cần mô hình xác thực cục bộ được thiết kế riêng.
+The solution is to **design multiple sufficiently assured authentication methods** compatible with device and connectivity realities, instead of treating a smartphone as mandatory. Options include **USB FIDO2 security keys**, **smartcards with PINs**, **hardware OTP tokens with displays**, or **platform authenticators built into computers**; for truly air-gapped systems, a dedicated local authentication model must be designed.
 
-Bài thuộc chương **Trải nghiệm và khả năng tiếp cận**, module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, với mục tiêu **hiểu bản chất xác thực đa yếu tố và các yếu tố liên quan**. Nội dung là **bảo mật xác thực chung**, không phụ thuộc ngôn ngữ lập trình, framework hay nhà cung cấp cụ thể.
+This lesson belongs to the **User Experience and Accessibility** chapter, module `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`, aiming to **understand the fundamentals of multi-factor authentication and related factors**. The content covers **general authentication security**, independent of programming language, framework, or specific vendor.
 
-**Kết thúc bài học, bạn có thể:**
+**By the end of this lesson, you will be able to:**
 
-1. Phân biệt “không có smartphone”, “không có Internet trên điện thoại”, “không có sóng di động” và “dịch vụ xác thực hoàn toàn ngoại tuyến”.
-2. Đánh giá FIDO2 security key, authenticator nền tảng, smartcard và token TOTP/HOTP phần cứng trong từng hoàn cảnh.
-3. Chỉ ra thành phần nào cần **kết nối với verifier** ngay cả khi authenticator tự hoạt động ngoại tuyến.
-4. Chọn phương thức đáp ứng MFA, mức bảo đảm và yêu cầu chống phishing thay vì chỉ chọn phương thức dễ thao tác.
-5. Thiết kế đăng ký, phân phát, sử dụng, dự phòng và khôi phục không phụ thuộc vào smartphone.
-6. Đưa khả năng tiếp cận cho người dùng bàn phím, công nghệ hỗ trợ, giới hạn thị lực/vận động vào luồng đăng nhập.
-7. Xây dựng chính sách hoạt động khi mất kết nối nhưng không mặc định **bỏ qua MFA**.
-8. Kiểm thử các luồng thật, gồm thiết bị hỏng, mạng yếu, mất toàn bộ phương thức và đường đăng nhập dự phòng.
+1. Distinguish "no smartphone," "no mobile Internet," "no cellular signal," and "fully offline authentication service."
+2. Evaluate FIDO2 security keys, platform authenticators, smartcards, and hardware TOTP/HOTP tokens in each context.
+3. Identify which components still require **connectivity to a verifier** even when the authenticator works offline.
+4. Select methods satisfying MFA, assurance level, and phishing-resistance requirements rather than mere convenience.
+5. Design enrollment, distribution, usage, backup, and recovery independent of smartphones.
+6. Build accessibility for keyboard users, assistive tech, and visual/motor limitations into sign-in flows.
+7. Establish policies for connectivity loss without defaulting to **bypassing MFA**.
+8. Test real flows including broken devices, weak networks, loss of all methods, and backup sign-in paths.
 
-> **Nguyên tắc:** “Không cần mạng trên authenticator” **khác** “không cần kết nối tới dịch vụ xác minh”. Một token TOTP tạo mã khi không có Internet, nhưng máy chủ vẫn phải kiểm tra mã. Một khóa FIDO2 không cần SIM hay Internet riêng, nhưng lần đăng nhập web thông thường vẫn cần client trao đổi challenge và assertion với Relying Party (RP).
+> **Principle:** "Offline on the authenticator" **differs from** "no connection to the verification service." A TOTP token generates codes without Internet, but the server still must check the code. A FIDO2 key needs no SIM or separate Internet, but standard web sign-in still requires the client to exchange a challenge and assertion with the Relying Party (RP).
 
-## 2. Chẩn đoán đúng kiểu thiếu thiết bị và kết nối
+## 2. Diagnose the Exact Device and Connectivity Gap
 
-Đừng hỏi chung chung “người dùng có online không?”; hãy xác định **điểm nào trong chuỗi đang thiếu khả năng kết nối**.
+Do not ask vaguely "is the user online?"; identify **where in the chain connectivity is missing**.
 
-| Hoàn cảnh | Vẫn có thể hoạt động | Hướng giải pháp phù hợp |
-| --- | --- | --- |
-| **Không sở hữu smartphone** nhưng có máy tính kết nối dịch vụ | Trình duyệt, USB, bàn phím, mạng tới RP/IdP | Khóa FIDO2 USB, thẻ thông minh, token OTP phần cứng, authenticator nền tảng nếu có |
-| **Có máy tính và Internet**, nhưng điện thoại không có dữ liệu di động | Trình duyệt đến RP; có thể có Wi-Fi hoặc không dùng điện thoại | Khóa FIDO2 hoặc token OTP hiển thị mã, không phụ thuộc push |
-| **Chỉ có điện thoại cơ bản**, có sóng thoại/SMS | Cuộc gọi/SMS qua mạng di động; dịch vụ vẫn online | Có thể xem SMS/voice theo chính sách hạn chế, nhưng ưu tiên phương thức mạnh hơn nếu khả thi |
-| **Không có sóng di động** nhưng máy tính có mạng nội bộ/Internet | Máy tính đến hệ thống xác thực, không có SMS/voice | Khóa FIDO2, smartcard, token OTP phần cứng |
-| **Máy người dùng tạm mất Internet**, dịch vụ ở xa vẫn online | Authenticator có thể tạo mã/ký cục bộ, nhưng máy không gửi được bằng chứng | Không thể hoàn tất **đăng nhập trực tuyến mới** cho tới khi có đường liên lạc; cân nhắc phiên đã xác thực còn hợp lệ hoặc mô hình offline được phê duyệt |
-| **Mạng nội bộ có dịch vụ xác thực cục bộ**, không ra Internet | Client đến RP/IdP nội bộ | Có thể xác thực FIDO2/smartcard/token qua verifier nội bộ nếu được triển khai đúng |
-| **Hệ thống cách ly hoàn toàn, không liên hệ được IdP trung tâm** | Chỉ còn verifier, khóa, trạng thái và policy cục bộ nếu đã chuẩn bị | Cần **kiến trúc offline authentication riêng**, khóa cục bộ/PKI, giới hạn quyền/thời hạn, cơ chế thu hồi và kiểm toán phù hợp |
-| **Không thể dùng một thiết bị/phương thức vì khuyết tật hoặc hoàn cảnh cá nhân** | Có thể dùng bàn phím, reader, thiết bị hỗ trợ hoặc quy trình khác | Cung cấp phương án tương đương về bảo mật và tiếp cận được; không buộc quét mặt/chạm nút duy nhất |
+| Circumstance | What still works | Appropriate solution direction |
+|---|---|---|
+| **No smartphone**, but has a computer connected to the service | Browser, USB, keyboard, network to RP/IdP | USB FIDO2 key, smartcard, hardware OTP token, platform authenticator if present |
+| **Has computer and Internet**, but phone has no mobile data | Browser to RP; possibly Wi-Fi or no phone used | FIDO2 key or code-displaying OTP token, independent of push |
+| **Feature phone only**, with voice/SMS signal | Calls/SMS over cellular; service remains online | SMS/voice may be considered under restricted policy, though stronger methods are preferred if feasible |
+| **No cellular signal**, but computer has internal network/Internet | Computer reaches auth system, no SMS/voice | FIDO2 key, smartcard, hardware OTP token |
+| **User's computer temporarily lost Internet**, remote service still online | Authenticator can generate codes/sign locally, but machine cannot send proof | Cannot complete a **new online sign-in** until communication returns; consider valid existing sessions or an approved offline model |
+| **Internal network with local auth service**, no Internet egress | Client reaches internal RP/IdP | FIDO2/smartcard/token can authenticate via internal verifier if implemented properly |
+| **Completely isolated system, unable to reach central IdP** | Only local verifier, keys, state, and pre-staged policy if prepared | Requires a **dedicated offline authentication architecture**, local keys/PKI, scoped/time-bound privileges, revocation, and audit |
+| **Cannot use a device/method due to disability or personal circumstance** | Keyboard, reader, assistive device, or alternative flow usable | Provide an equivalent-security, accessible option; do not force a single face scan or button press |
 
-### 2.1. Bốn câu hỏi kiểm tra đầu tiên
+### 2.1. Four Diagnostic Questions to Ask First
 
-1. **Người dùng có thiết bị đầu cuối nào?** Máy tính cá nhân, máy dùng chung, máy kiosk, điện thoại cơ bản hay thiết bị chuyên dụng?
-2. **Thiết bị đầu cuối nối được đến đâu?** Internet, IdP qua VPN, RP trong mạng nội bộ, hay không có bất kỳ đường truyền nào?
-3. **Thiết bị xác thực cần những gì?** Cổng USB-A/USB-C, NFC reader, smartcard reader, màn hình để nhập mã, PIN hoặc công nghệ hỗ trợ?
-4. **Tài nguyên yêu cầu bảo đảm gì?** Xem thông tin cơ bản, dữ liệu nhạy cảm, truy cập tài khoản quản trị hay hệ thống thiết yếu?
+1. **What endpoint device does the user have?** Personal PC, shared workstation, kiosk, basic phone, or specialized terminal?
+2. **Where can that endpoint connect?** Public Internet, IdP over VPN, internal RP on LAN, or no network path at all?
+3. **What does the authenticator require?** USB-A/USB-C port, NFC reader, smartcard reader, screen for typing codes, PIN, or assistive tech?
+4. **What assurance does the resource require?** Basic viewing, sensitive data, administrative accounts, or critical systems?
 
-Nếu không trả lời được cả bốn, một phương thức có thể được ghi là “hỗ trợ offline” trong tài liệu sản phẩm nhưng **không hoạt động trên thiết bị thực** hoặc không đáp ứng chính sách bảo mật.
+Without answering all four, a method labeled "supports offline" in vendor documentation may **fail on actual hardware** or violate security policy.
 
-## 3. Thiết bị chỉ là phương tiện: MFA vẫn dựa trên yếu tố và bằng chứng
+## 3. Devices Are Just Carriers: MFA Still Relies on Factors and Proof
 
-MFA yêu cầu xác minh **ít nhất hai loại yếu tố** theo phương thức và mức bảo đảm phù hợp. Những loại yếu tố thường gặp là:
+MFA requires verifying **at least two factor categories** using compliant methods and assurance levels. Common categories are:
 
-| Loại yếu tố | Ví dụ | Điều kiện quan trọng |
-| --- | --- | --- |
-| **Kiến thức — something you know** | Mật khẩu, PIN được verifier/authenticator kiểm tra | Hai mật khẩu/PIN độc lập vẫn thường cùng loại kiến thức |
-| **Sở hữu/kiểm soát — something you have** | Khóa bảo mật chứa private key, smartcard, token OTP đã đăng ký | Phải chứng minh quyền kiểm soát authenticator, không chỉ biết số sê-ri |
-| **Sinh trắc — something you are** | Vân tay/khuôn mặt được kiểm tra bằng quy trình phù hợp | Trong mô hình NIST, sinh trắc được dùng cùng authenticator vật lý, không tự là một authenticator độc lập |
+| Factor category | Examples | Critical condition |
+|---|---|---|
+| **Knowledge — something you know** | Password, PIN verified by verifier/authenticator | Two independent passwords/PINs usually remain the same knowledge category |
+| **Possession/control — something you have** | Security key holding private key, smartcard, registered OTP token | Must prove control of the authenticator, not merely know a serial number |
+| **Biometric — something you are** | Fingerprint/face verified via appropriate procedure | In NIST's model, biometrics are used with a physical authenticator, not as a standalone authenticator |
 
-**Smartphone không phải một loại yếu tố.** Nó chỉ là một phương tiện có thể chứa authenticator, nhận SMS hoặc chạy ứng dụng push. Thiếu smartphone **không đồng nghĩa không thể dùng yếu tố sở hữu**: một khóa USB hay thẻ thông minh vẫn có thể là authenticator vật lý.
+**A smartphone is not a factor category.** It is merely a carrier that can host an authenticator, receive SMS, or run a push app. Lacking a smartphone **does not mean losing possession factors**: a USB key or smartcard still serves as a physical authenticator.
 
-### 3.1. Các cấu hình thường gây nhầm
+### 3.1. Configurations That Often Cause Confusion
 
-- **Mật khẩu + khóa FIDO2 chỉ yêu cầu chạm:** có thể là kiến thức + sở hữu nếu cả hai bằng chứng được xác minh đúng.
-- **Khóa FIDO2 yêu cầu PIN cục bộ, có User Verification (UV) được verifier kiểm tra:** có thể là *multi-factor cryptographic authenticator*; không cần smartphone để đạt được trải nghiệm này.
-- **Mật khẩu + mã từ token TOTP vật lý:** có thể là MFA kiến thức + sở hữu, nhưng mã nhập tay **không tự chống phishing**.
-- **Hai mã được gửi tới cùng hộp thư:** không tự tạo hai loại yếu tố độc lập và còn phụ thuộc an toàn của hộp thư.
-- **Chứng chỉ thiết bị đã cài trên máy dùng chung:** chứng minh quyền sử dụng khóa thiết bị theo cơ chế thực tế, không tự chứng minh **người đang ngồi trước máy** đã được xác thực đa yếu tố.
+- **Password + touch-only FIDO2 key:** can represent knowledge + possession if both proofs are properly verified.
+- **FIDO2 key requiring local PIN, with User Verification (UV) checked by the verifier:** can serve as a *multi-factor cryptographic authenticator*; no smartphone is needed for this flow.
+- **Password + code from a physical TOTP token:** can provide knowledge + possession MFA, though manually typed codes are **not inherently phishing-resistant**.
+- **Two codes sent to the same mailbox:** do not establish two independent factor categories and depend on mailbox security.
+- **Device certificate installed on a shared computer:** proves use of a device key per its actual mechanism, not that the **person sitting at the keyboard** completed MFA.
 
-**Authentication Assurance Level (AAL)** còn phụ thuộc loại authenticator, khả năng bảo vệ khóa/bí mật, giao thức, user verification, quản lý vòng đời và chính sách phiên. Không kết luận “đạt AAL2/AAL3” chỉ vì người dùng mang một vật dụng hoặc chỉ vì có hai bước giao diện.
+**Authentication Assurance Level (AAL)** also depends on authenticator type, key/secret protection, protocol, user verification, lifecycle management, and session policy. Never conclude "AAL2/AAL3 achieved" simply because a user carries a physical object or passes two UI screens.
 
-## 4. Bản đồ lựa chọn nhanh theo hoàn cảnh
+## 4. Quick Selection Map by Circumstance
 
 ```mermaid
 flowchart TD
-    A["Người dùng cần MFA, không có smartphone hoặc kết nối"] --> B{"Client có thể liên hệ verifier/RP?"}
-    B -- "Có: Internet hoặc mạng nội bộ" --> C{"Có cổng/reader và authenticator phù hợp?"}
-    C -- "USB/NFC tương thích" --> D["Ưu tiên khóa FIDO2 + PIN/UV hoặc yếu tố bổ sung"]
-    C -- "Smartcard reader" --> E["Smartcard / PKI + PIN và chính sách chứng chỉ"]
-    C -- "Không có reader" --> F{"Có thể nhập mã trên client?"}
-    F -- "Có" --> G["Hardware TOTP/HOTP; cân nhắc phishing và đồng bộ"]
-    F -- "Không" --> H["Thiết kế phương thức trợ năng/đổi client hoặc đường hỗ trợ"]
-    B -- "Không liên hệ được verifier" --> I{"Có hệ thống xác thực cục bộ đã được thiết kế?"}
-    I -- "Có" --> J["Áp offline policy, verifier/khóa cục bộ, thời hạn và thu hồi"]
-    I -- "Không" --> K["Không cấp quyền mới bằng cách bỏ MFA; khôi phục kết nối hoặc quy trình giới hạn"]
+    A["User needs MFA without smartphone or connectivity"] --> B{"Can client reach verifier/RP?"}
+    B -- "Yes: Internet or internal LAN" --> C{"Compatible port/reader and authenticator?"}
+    C -- "Compatible USB/NFC" --> D["Prefer FIDO2 key + PIN/UV or additional factor"]
+    C -- "Smartcard reader" --> E["Smartcard / PKI + PIN and certificate policy"]
+    C -- "No reader" --> F{"Can codes be entered on client?"}
+    F -- "Yes" --> G["Hardware TOTP/HOTP; weigh phishing and sync"]
+    F -- "No" --> H["Design accessible method/change client or support path"]
+    B -- "Cannot reach verifier" --> I{"Designed local auth system available?"}
+    I -- "Yes" --> J["Apply offline policy, local verifier/keys, expiry, and revocation"]
+    I -- "No" --> K["Do not grant new access by skipping MFA; restore link or limited flow"]
 ```
 
-Sơ đồ **không xếp thứ hạng assurance tuyệt đối**. Một FIDO2 key không có UV và một thẻ thông minh không yêu cầu PIN có tính chất khác với phiên bản có UV/PIN. Trong mọi trường hợp, chính sách của tài nguyên và thiết bị thực tế mới quyết định lựa chọn có hợp lệ hay không.
+This diagram **does not rank absolute assurance**. A FIDO2 key without UV and a smartcard without a PIN behave differently from versions enforcing UV/PIN. In every case, resource policy and real hardware determine validity.
 
-## 5. Khóa bảo mật FIDO2: phương án mạnh không cần điện thoại
+## 5. FIDO2 Security Keys: Strong Phone-Free Authentication
 
-Một **roaming authenticator** hỗ trợ FIDO2/WebAuthn thường là khóa cắm USB hoặc hỗ trợ NFC. Khóa quản lý private key; dịch vụ lưu public key đã đăng ký. Khi đăng nhập, máy tính và RP trao đổi **challenge**, authenticator ký dữ liệu theo giao thức và RP xác minh chữ ký, origin, RP ID và chính sách liên quan.
+A FIDO2/WebAuthn **roaming authenticator** is typically a USB or NFC key. The key manages private keys; the service stores registered public keys. At sign-in, the computer and RP exchange a **challenge**, the authenticator signs protocol data, and the RP verifies signature, origin, RP ID, and policy.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant C as Máy tính / Trình duyệt
-    participant K as Khóa FIDO2
+    participant U as User
+    participant C as Computer / Browser
+    participant K as FIDO2 Key
     participant R as RP / Verifier
-    U->>C: Mở trang đăng nhập của dịch vụ
-    C->>R: Yêu cầu đăng nhập
-    R-->>C: Challenge mới và RP context
-    C->>K: Yêu cầu sử dụng credential của RP
-    U->>K: Chạm, nhập PIN nếu được yêu cầu
-    K-->>C: WebAuthn assertion có chữ ký
-    C->>R: Gửi assertion
-    R->>R: Kiểm tra challenge, origin, RP ID, chữ ký, UP/UV, tài khoản
-    R-->>C: Chỉ cấp phiên khi đạt policy
+    U->>C: Open service login page
+    C->>R: Initiate sign-in
+    R-->>C: Fresh challenge and RP context
+    C->>K: Request credential use for RP
+    U->>K: Touch, enter PIN if prompted
+    K-->>C: Signed WebAuthn assertion
+    C->>R: Submit assertion
+    R->>R: Check challenge, origin, RP ID, signature, UP/UV, account
+    R-->>C: Issue session only if policy passes
 ```
 
-### 5.1. Điều gì thực sự hoạt động ngoại tuyến?
+### 5.1. What Actually Works Offline?
 
-**Khóa FIDO2 không cần SIM, ứng dụng smartphone hoặc kết nối Internet riêng.** Nó nhận yêu cầu từ client qua USB/NFC và sử dụng private key cục bộ. Nhưng trong **đăng nhập web thông thường**, máy tính vẫn cần trao đổi với **RP/verifier** để nhận challenge và gửi kết quả.
+**A FIDO2 key needs no SIM, smartphone app, or separate Internet connection.** It receives requests from the client over USB/NFC and uses local private keys. However, in **standard web login**, the computer still needs to talk to the **RP/verifier** to fetch challenges and submit responses.
 
-Vì vậy:
+Therefore:
 
-- **Không có smartphone, PC có mạng:** phù hợp.
-- **Không có sóng di động, PC vào được RP nội bộ:** vẫn có thể phù hợp.
-- **PC không liên hệ được RP/IdP nào:** không thể tự hoàn thành đăng nhập web trực tuyến mới chỉ nhờ cắm khóa.
+- **No smartphone, PC has network:** works cleanly.
+- **No cellular signal, PC reaches internal RP:** still works cleanly.
+- **PC cannot reach any RP/IdP:** cannot complete a new online web sign-in solely by plugging in the key.
 
-### 5.2. Chạm khóa, PIN và số yếu tố
+### 5.2. Touch, PIN, and Factor Count
 
-Một cú chạm thường thể hiện **User Presence (UP)**; nó **không mặc định** đồng nghĩa đã xác minh đúng người dùng. **User Verification (UV)** có thể được thực hiện qua PIN hoặc sinh trắc cục bộ bởi authenticator phù hợp. Verifier phải kiểm tra cờ/thuộc tính UV theo chính sách, không suy từ việc client hiện một màn hình “xác minh”.
+A touch normally indicates **User Presence (UP)**; it does **not by default** mean the right user was verified. **User Verification (UV)** can be performed via a local PIN or biometric on a compliant authenticator. The verifier must inspect UV flags/attributes per policy rather than inferring verification from a client prompt.
 
-Ví dụ, một khóa FIDO2 có **PIN và UV đúng** có thể cung cấp multi-factor cryptographic authentication; nếu khóa chỉ cần chạm, hệ thống có thể yêu cầu thêm **mật khẩu độc lập** để có hai loại yếu tố khi chính sách đòi MFA.
+For example, a FIDO2 key with **proper PIN and UV** can deliver multi-factor cryptographic authentication; if the key only requires touch, the system can require an **independent password** to achieve two factor categories where policy demands MFA.
 
-### 5.3. Yêu cầu về triển khai và trợ năng
+### 5.3. Deployment and Accessibility Requirements
 
-- Kiểm tra khóa phù hợp **USB-A/USB-C**, trình duyệt, hệ điều hành và giao thức của RP; nếu chỉ có NFC thì **client phải có đầu đọc NFC**.
-- Xác định nơi người dùng nhập PIN, vị trí cổng cắm và khả năng sử dụng với thiết bị hỗ trợ.
-- Tránh quy trình phụ thuộc duy nhất vào **điện thoại quét QR**; một số luồng passkey qua thiết bị khác (*cross-device*) cần điện thoại, không phù hợp mọi người.
-- Đăng ký ít nhất một **phương thức dự phòng** theo rủi ro và điều kiện người dùng.
-- Nếu dùng khóa cho tài khoản đặc quyền, thẩm định mức bảo vệ private key, tính xuất được, UV và yêu cầu assurance; không coi mọi mẫu khóa là AAL3.
+- Check key compatibility with **USB-A/USB-C**, browsers, OS, and RP protocols; if NFC-only, the **client must have an NFC reader**.
+- Verify where the user enters the PIN, port accessibility, and operability with assistive devices.
+- Avoid workflows relying solely on **scanning QR codes with a phone**; *cross-device* passkey flows require a phone and exclude some users.
+- Register at least one **backup method** aligned with risk and user conditions.
+- When keys protect privileged accounts, assess private-key protection, exportability, UV, and assurance requirements; never assume all key models qualify for AAL3.
 
-**Ưu điểm nổi bật:** khi WebAuthn được kiểm tra đúng, assertion có ràng buộc với dịch vụ, giúp chống phishing tốt hơn mã OTP nhập tay. **Giới hạn:** cần tương thích client/RP, phân phát khóa vật lý, xử lý mất khóa/PIN và tránh dùng chung authenticator trái chính sách.
+**Key strength:** when WebAuthn is validated properly, assertions bind to the service, resisting phishing far better than manually typed OTPs. **Limitations:** requires client/RP compatibility, physical key logistics, lost-key/PIN handling, and preventing unauthorized key sharing.
 
-## 6. Token TOTP/HOTP phần cứng: tạo mã không cần Internet
+## 6. Hardware TOTP/HOTP Tokens: Generating Codes Without Internet
 
-Một **hardware OTP token** có màn hình hoặc nút tạo mã là phương án khi người dùng không có smartphone nhưng có thể **nhập mã trên máy tính hoặc thiết bị đầu cuối**.
+A **hardware OTP token** with a display or button generates codes when a user lacks a smartphone but can **enter codes on a computer or terminal**.
 
-| Phương thức | Cách tạo mã | Điểm cần xử lý |
-| --- | --- | --- |
-| **TOTP** | Mã dựa trên secret đã đăng ký và bước thời gian | Đồng hồ token và verifier phải đủ đồng bộ; mã chỉ được chấp nhận trong cửa sổ hạn chế |
-| **HOTP** | Mã dựa trên secret và bộ đếm | Counter có thể lệch nếu bấm tạo mã nhiều lần; quy trình đồng bộ lại phải an toàn |
+| Method | Code generation | Aspects to handle |
+|---|---|---|
+| **TOTP** | Code derived from registered secret and time step | Token and verifier clocks must stay reasonably synchronized; codes accepted only within a bounded window |
+| **HOTP** | Code derived from secret and counter | Counter can drift if pressed repeatedly; resynchronization must be secure |
 
-### 6.1. Phân biệt token và verifier
+### 6.1. Separating Token From Verifier
 
 ```text
-Token TOTP/HOTP phần cứng:
-    Có secret đã được cấp phát
-    -> Tự tính mã cục bộ
-    -> Không cần Internet hoặc sóng di động
+Hardware TOTP/HOTP Token:
+    Holds provisioned secret
+    -> Computes code locally
+    -> Needs no Internet or cellular signal
 
-Máy tính / cổng đăng nhập:
-    Người dùng nhập mã
-    -> Phải đưa mã đến verifier đang hoạt động
+Computer / Login Portal:
+    User enters code
+    -> Must deliver code to an active verifier
 
 Verifier:
-    Kiểm tra mã theo secret và policy
-    -> Áp hạn dùng, chống phát lại, rate limit
-    -> Chỉ đánh dấu yếu tố sở hữu thành công khi mã hợp lệ
+    Validates code against secret and policy
+    -> Enforces expiry, replay prevention, rate limits
+    -> Marks possession factor satisfied only if valid
 ```
 
-Token có thể sinh mã **ngoại tuyến** nhưng dịch vụ **không thể kiểm tra mã từ xa nếu hoàn toàn không liên hệ được verifier**. Trong mạng cách ly, vẫn có thể sử dụng TOTP/HOTP nếu tổ chức **đặt verifier phù hợp trong mạng nội bộ** và bảo vệ secret/trạng thái.
+A token generates codes **offline**, yet a service **cannot verify codes remotely if the verifier is unreachable**. In isolated networks, TOTP/HOTP can still work if the organization **deploys a suitable verifier inside the internal network** and protects secrets/state.
 
-### 6.2. Các yêu cầu bảo mật không được bỏ qua
+### 6.2. Non-Negotiable Security Requirements
 
-1. **Provisioning:** liên kết đúng token/seed với tài khoản; không phân phát seed qua email hoặc ticket không được bảo vệ.
-2. **Bảo vệ secret ở verifier:** seed là bí mật dùng để kiểm tra, cần hạn chế quyền, bảo vệ khi lưu và không xuất vào log.
-3. **Rate limiting:** mã ngắn có thể bị đoán khi thử trực tuyến; giới hạn theo authenticator/tài khoản, không chỉ IP.
-4. **Single-use:** một mã đã được chấp nhận không được dùng lại trong khoảng hiệu lực theo chính sách; cần trạng thái nguyên tử trên các verifier.
-5. **Đồng bộ:** TOTP cần kiểm soát clock drift; HOTP cần xử lý counter và giới hạn look-ahead, không cho thử vô hạn.
-6. **Thu hồi:** khi mất token hoặc nghi lộ secret, verifier phải vô hiệu phương thức và đánh giá các phiên liên quan.
+1. **Provisioning:** bind the right token/seed to the account; never distribute seeds via unprotected email or tickets.
+2. **Verifier-side secret protection:** seeds verify codes, so restrict access, encrypt at rest, and never log them.
+3. **Rate limiting:** short codes can be guessed online; throttle per authenticator/account, not just IP.
+4. **Single-use:** an accepted code must not be reused within its validity window per policy; require atomic state across verifiers.
+5. **Synchronization:** TOTP needs clock-drift control; HOTP needs bounded counter look-ahead without allowing unlimited guesses.
+6. **Revocation:** upon token loss or suspected seed exposure, disable the method at the verifier and review active sessions.
 
-**TOTP/HOTP nhập tay không tự chống phishing.** Kẻ gian có thể dụ người dùng nhập mã vào giao diện giả rồi chuyển tiếp khi mã còn hiệu lực. Vì vậy, với quản trị hệ thống nhạy cảm, nên ưu tiên phương thức mật mã ràng buộc với dịch vụ nếu khả thi.
+**Manually entered TOTP/HOTP does not inherently resist phishing.** Attackers can trick users into entering codes on a fake site and relay them while valid. For sensitive administration, prefer cryptographically service-bound methods when feasible.
 
-### 6.3. Trợ năng của token hiển thị mã
+### 6.3. Display Token Accessibility
 
-Token màn hình nhỏ có thể gây khó khăn với người có thị lực yếu, giảm độ khéo tay hoặc khó đọc mã trong thời gian ngắn. Cần kiểm tra kích thước chữ, tương phản, thao tác bấm, thời gian còn hạn và **phương thức thay thế có bảo đảm tương đương**. Không buộc mọi người phải đọc sáu chữ số từ một màn hình không thể tiếp cận được.
+Small token screens create barriers for users with low vision, reduced dexterity, or difficulty reading codes quickly. Check digit size, contrast, button actuation, validity windows, and **equivalent-assurance alternatives**. Never force everyone to read six digits off an inaccessible display.
 
-## 7. Smartcard/PIV và chứng chỉ: không phụ thuộc smartphone
+## 7. Smartcards/PIV and Certificates: Zero Smartphone Dependency
 
-Trong doanh nghiệp, trường học hoặc cơ quan có quản lý thiết bị, **thẻ thông minh** với private key bảo vệ trên thẻ có thể tham gia xác thực dựa trên **PKI/chứng chỉ số**. Người dùng cắm thẻ vào reader và nhập **PIN được kiểm tra trong kiến trúc thẻ/authenticator phù hợp** trước khi sử dụng khóa.
+In enterprises, universities, or agencies managing endpoints, **smartcards** holding on-card private keys can participate in **PKI/certificate-based** authentication. Users insert the card into a reader and enter a **PIN verified within the appropriate card/authenticator architecture** before key use.
 
-### 7.1. Mô hình chứng minh
+### 7.1. Proof Model
 
 ```text
-Người dùng + Smartcard + PIN
-   -> Thiết bị đầu cuối yêu cầu sử dụng private key
-   -> Thẻ thực hiện phép mật mã/chữ ký theo giao thức
-   -> Verifier kiểm tra chứng chỉ, chain trust, identity binding
-   -> Kiểm tra trạng thái thu hồi, mục đích sử dụng, policy
-   -> Cấp quyền nếu bảo đảm và quyền tài nguyên đều đạt
+User + Smartcard + PIN
+   -> Endpoint requests private-key operation
+   -> Card performs cryptographic/signing step per protocol
+   -> Verifier checks certificate, trust chain, identity binding
+   -> Checks revocation status, key usage, policy
+   -> Grants access only if both assurance and authorization pass
 ```
 
-Việc biết PIN mà **không có thẻ** không đủ dùng private key. Việc có thẻ mà **không thể vượt qua cơ chế PIN/activation** có thể không đủ sử dụng khóa. Khi thỏa mãn các điều kiện của authenticator và chính sách, đây có thể là cơ sở cho multi-factor cryptographic authentication.
+Knowing a PIN **without the card** cannot use the private key. Holding the card **without passing PIN/activation** may be insufficient to unlock the key. When authenticator and policy criteria are met, this forms a basis for multi-factor cryptographic authentication.
 
-### 7.2. Điều kiện vận hành
+### 7.2. Operational Conditions
 
-- Máy cần có **reader**, driver/middleware phù hợp và cổng giao tiếp tương thích.
-- Chứng chỉ phải do **CA tin cậy** cấp đúng tài khoản/chủ thể, còn hạn và phù hợp mục đích.
-- Kiểm tra **chuỗi chứng chỉ, hostname/danh tính bên xác minh khi áp dụng, revocation** và authorization; không chỉ kiểm tra chữ ký đúng.
-- Với thiết bị dùng chung, thiết lập chính sách **rút thẻ/khóa màn hình**, vòng đời PIN và không để session tiếp tục vô hạn.
-- Có quy trình **thay thẻ, khóa PIN, cấp lại và thu hồi** được bảo vệ.
+- Endpoints need a **reader**, compatible drivers/middleware, and supported interfaces.
+- Certificates must be issued by a **trusted CA** to the right account/subject, remain unexpired, and have appropriate key usage.
+- Validate **certificate chain, relying-party/identity binding where applicable, revocation**, and authorization—never just signature math.
+- On shared endpoints, enforce **card-removal screen lock**, PIN lifecycle rules, and bounded session lifetimes.
+- Maintain protected workflows for **replacement, PIN unlock, re-issuance, and revocation**.
 
-### 7.3. Khi không có mạng để kiểm tra thu hồi
+### 7.3. When Network Is Unavailable for Revocation Checks
 
-Một smartcard vẫn có thể ký cục bộ, nhưng hệ thống cần quyết định **chứng chỉ còn được tin cậy không**. Kiểm tra trạng thái thu hồi trực tuyến như OCSP có thể không khả dụng; danh sách thu hồi (CRL) đã tải trước có thể **bị cũ**.
+A smartcard can still sign locally, but the system must decide **whether the certificate is still trusted**. Online revocation checks like OCSP may be unreachable; cached CRLs may be **stale**.
 
-Thiết kế offline phải quy định: dữ liệu thu hồi được cập nhật như thế nào, thời hạn tối đa chấp nhận bản cache, phản ứng khi vượt hạn và quyền nào vẫn được phép. **Không mặc định bỏ qua kiểm tra thu hồi khi mất mạng**, đặc biệt với quyền quản trị. Các quyết định offline có thể phải giới hạn phạm vi và thời gian.
+Offline design must specify: how revocation data is refreshed, maximum cache age, behavior upon expiry, and which privileges remain allowed. **Never silently skip revocation checks when offline**, especially for administrative privileges. Offline decisions may need strict scope and duration limits.
 
-**Không đồng nhất chứng chỉ máy với MFA người dùng.** Một chứng chỉ tự động trên laptop có thể xác thực thiết bị; cần đánh giá liệu nó có được ràng buộc với **đúng người dùng**, có yêu cầu PIN/UV hoặc yếu tố bổ sung hay không.
+**Do not equate a machine certificate with user MFA.** An automatic laptop certificate may authenticate the device; assess whether it binds to the **right user** and enforces PIN/UV or an additional factor.
 
-## 8. Authenticator tích hợp trên máy tính: không cần điện thoại riêng
+## 8. Built-In Platform Authenticators: No Separate Phone Needed
 
-Một máy tính có thể có **platform authenticator** gắn với phần cứng, hỗ trợ tạo và dùng credential mật mã qua hệ điều hành/trình duyệt. Người dùng có thể kích hoạt bằng **PIN cục bộ hoặc sinh trắc** và đăng nhập bằng passkey/credential tương ứng.
+A computer may include a hardware-backed **platform authenticator** supporting cryptographic credentials via the OS/browser. Users unlock it with a **local PIN or biometric** and sign in with passkeys/credentials.
 
-**Lợi ích:** không phải mua điện thoại hay mang thêm token trong mọi hoàn cảnh; có thể hỗ trợ bàn phím, sinh trắc và công cụ tiếp cận của hệ điều hành. **Giới hạn:** phụ thuộc cấu hình máy, khả năng bảo vệ private key, tài khoản hệ điều hành và cơ chế khôi phục.
+**Benefits:** no extra phone purchase or separate token to carry in many settings; can leverage OS keyboard, biometric, and accessibility features. **Limits:** depends on machine hardware, private-key protection, OS account security, and recovery design.
 
-Các câu hỏi cần thẩm định:
+Questions to evaluate:
 
-- Credential **gắn thiết bị** hay có thể **đồng bộ** giữa thiết bị? Đồng bộ có phụ thuộc tài khoản đám mây và khả năng kết nối không?
-- Verifier có thực sự kiểm tra **UV** nếu policy yêu cầu hay không?
-- Máy là tài sản cá nhân hay **kiosk/máy dùng chung**? Có tách user profiles, credential stores và khóa phiên đúng không?
-- Khi mất máy, credential được thu hồi tại RP như thế nào và người dùng dùng authenticator dự phòng nào?
-- Máy có chạy được khi offline cục bộ không, và trong lúc đó **dịch vụ cần liên hệ verifier nào**?
+- Is the credential **device-bound** or **synced** across devices? Does syncing rely on cloud accounts and connectivity?
+- Does the verifier actually enforce **UV** when policy demands it?
+- Is the machine personal or a **kiosk/shared computer**? Are user profiles, credential stores, and session locks properly isolated?
+- If the machine is lost, how is the credential revoked at the RP and which backup authenticator does the user have?
+- Can the machine run locally offline, and meanwhile **which verifier does the service need to reach**?
 
-**Passkey đồng bộ** và **passkey gắn thiết bị** đều sử dụng bằng chứng khóa công khai khi xác thực; nhưng tính xuất được, tính sẵn sàng khi đổi máy và mức assurance cần đánh giá riêng. Không coi việc “có passkey” là bằng chứng thỏa mọi yêu cầu AAL.
+Both **synced passkeys** and **device-bound passkeys** use public-key proof at authentication, yet exportability, availability across device replacements, and assurance levels require separate evaluation. Never assume "has a passkey" satisfies every AAL requirement.
 
-## 9. Điện thoại cơ bản, SMS, cuộc gọi thoại và email: phương án có điều kiện
+## 9. Basic Phones, SMS, Voice Calls, and Email: Conditional Options
 
-Người không có smartphone **vẫn có thể có điện thoại cơ bản** nhận SMS hoặc cuộc gọi. Nhưng việc không có điện thoại thông minh **không biện minh để xem SMS/voice có cùng bảo đảm** với khóa mật mã.
+Users without smartphones **may still carry basic feature phones** receiving SMS or voice calls. However, lacking a smartphone **does not justify treating SMS/voice as equivalent in assurance** to cryptographic keys.
 
-| Phương án | Cần gì? | Điểm mạnh thực dụng | Rủi ro/giới hạn |
-| --- | --- | --- | --- |
-| **SMS OTP tới điện thoại cơ bản** | Có sóng di động, SIM còn hoạt động | Không cần Internet dữ liệu hoặc ứng dụng | SIM swap, chuyển số, chuyển tiếp mã, phishing; PSTN OOB có các hạn chế theo NIST |
-| **Voice OTP tới điện thoại cơ bản/đường cố định** | Có kết nối thoại hoạt động | Có thể dùng khi không đọc được SMS trên thiết bị nào đó | Chuyển hướng cuộc gọi, voicemail, lừa đảo; không phù hợp mọi người dùng |
-| **Email OTP** | Có kết nối đến mailbox/thiết bị đọc thư | Có thể không cần smartphone nếu dùng PC | Hộp thư có thể bị chiếm, email cần mạng, không mặc nhiên là yếu tố độc lập |
-| **Push trên app** | Smartphone/tablet có app, mạng tới dịch vụ push | Tiện lợi ở môi trường hỗ trợ | Không khả dụng khi không có thiết bị/app/kết nối; MFA fatigue |
+| Option | Requirements | Practical strengths | Risks/limits |
+|---|---|---|---|
+| **SMS OTP to feature phone** | Cellular signal, active SIM | Needs no mobile data or apps | SIM swap, porting, forwarding, phishing; PSTN OOB carries NIST restrictions |
+| **Voice OTP to feature phone/landline** | Active voice connection | Works if SMS is unreadable on a device | Call forwarding, voicemail theft, social engineering; unsuitable for everyone |
+| **Email OTP** | Access to mailbox/reading device | Can avoid smartphone if on PC | Mailbox compromise, requires Internet, not inherently an independent factor |
+| **App push** | Smartphone/tablet with app, push connectivity | Convenient in supported setups | Unavailable without device/app/connectivity; MFA fatigue |
 
-### 9.1. Phân biệt không có Internet với không có sóng
+### 9.1. Distinguish No Internet From No Cellular Signal
 
-- **Không có Internet di động**, nhưng điện thoại vẫn có sóng SMS/voice: mã SMS hoặc cuộc gọi **có thể hoạt động** nếu kênh được chính sách cho phép.
-- **Không có sóng di động**, kể cả SMS/voice: gửi mã qua mạng di động sẽ **không tới nơi**; không nên yêu cầu người dùng thử mãi.
-- **Có mạng trên PC nhưng không có điện thoại:** SMS/push hoàn toàn không giải quyết được nhu cầu; dùng phương án phần cứng hoặc platform authenticator.
+- **No mobile Internet**, but phone has SMS/voice signal: SMS codes or calls **can work** if allowed by policy.
+- **No cellular signal**, including SMS/voice: cellular codes **will not arrive**; do not keep telling users to retry.
+- **Network on PC, no phone at all:** SMS/push cannot help; use hardware tokens or platform authenticators.
 
-### 9.2. Khi buộc phải dùng kênh PSTN
+### 9.2. When PSTN Channels Must Be Used
 
-NIST SP 800-63B coi xác thực ngoài băng dùng **PSTN** là một phương thức có **hạn chế sử dụng**. Nếu chính sách áp dụng cho phép, cần đánh giá các yếu tố như thay số, chuyển SIM, rủi ro chiếm kênh, xác minh số đã đăng ký, rate limit và chống gửi mã hàng loạt. Không dùng **số mới vừa nhập** để tự xác nhận quyền thay MFA của tài khoản cũ.
+NIST SP 800-63B classifies out-of-band authentication via **PSTN** as a **restricted** method. Where policy permits it, evaluate number changes, SIM swaps, channel hijacking, verified registered numbers, rate limits, and anti-flooding. Never use a **newly entered phone number** to self-authorize MFA changes on an existing account.
 
-Đặc biệt với **quyền đặc biệt hoặc yêu cầu chống phishing**, nên cung cấp khóa FIDO2/smartcard hoặc phương thức được phê duyệt khác; không cho kênh yếu trở thành **fallback tự động** để bỏ qua yêu cầu mạnh hơn.
+Especially for **privileged roles or phishing-resistant mandates**, issue FIDO2 keys, smartcards, or other approved methods; never let a weak channel become an **automatic fallback** bypassing stronger rules.
 
-### 9.3. Không biến hỗ trợ qua điện thoại thành yếu tố xác thực giả
+### 9.3. Never Turn Phone Support Into Fake Authentication
 
-Việc nhân viên nói qua điện thoại “tôi đã nhận ra giọng của anh/chị” không tự tương đương một yếu tố sinh trắc được kiểm tra theo tiêu chuẩn. Số gọi đến, mã nhân viên, ngày sinh và địa chỉ dễ bị giả mạo hoặc thu thập. Nếu người dùng không có phương thức khả dụng, phải có **quy trình khôi phục được bảo vệ**, không đơn giản tắt MFA bằng lời hứa.
+An agent saying "I recognize your voice on the phone" does not equal a standard-verified biometric factor. Caller ID, employee IDs, birth dates, and addresses are easily spoofed or harvested. If a user lacks usable methods, follow a **protected recovery workflow**, never disabling MFA on verbal assurance.
 
-## 10. Ba mức “ngoại tuyến”: tuyệt đối không nhầm lẫn
+## 10. Three Levels of "Offline": Never Confuse Them
 
-### Mức 1 — Authenticator ngoại tuyến, RP/verifier trực tuyến
+### Level 1 — Offline Authenticator, Online RP/Verifier
 
-**Ví dụ:** Người dùng cắm khóa FIDO2 hoặc đọc mã từ token TOTP; máy tính kết nối dịch vụ. Đây là trường hợp phổ biến nhất khi mô tả “MFA không cần Internet trên điện thoại”.
+**Example:** User plugs in a FIDO2 key or reads a TOTP token; computer reaches the service online. This is the most common meaning of "MFA without phone Internet."
 
-- FIDO2: khóa ký cục bộ, client gửi assertion để RP xác minh.
-- TOTP: token tạo mã cục bộ, verifier kiểm tra mã theo secret.
-- Smartcard: private key ký cục bộ, hệ thống nhận/chứng thực bằng chứng theo giao thức.
+- FIDO2: key signs locally; client submits assertion to RP.
+- TOTP: token computes code locally; verifier validates against secret.
+- Smartcard: private key signs locally; system verifies proof per protocol.
 
-**Kết luận:** có thể dùng MFA mạnh **không cần smartphone**.
+**Conclusion:** strong MFA works **without a smartphone**.
 
-### Mức 2 — RP/IdP nội bộ có mạng, không có Internet công cộng
+### Level 2 — Internal RP/IdP Reachable on LAN, No Public Internet
 
-**Ví dụ:** Máy trạm trong một nhà máy kết nối được IdP nội bộ và ứng dụng nội bộ, nhưng toàn bộ mạng bị chặn Internet.
+**Example:** Factory workstations reach an internal IdP and internal apps, while the entire network blocks public Internet.
 
-- Có thể triển khai **WebAuthn/FIDO2** nếu client có thể liên lạc với RP được phục vụ trong ngữ cảnh bảo mật/giao thức phù hợp; việc triển khai web cần nguồn gốc tin cậy và HTTPS theo yêu cầu.
-- Có thể dùng verifier TOTP/HOTP **nội bộ**, giữ bí mật và trạng thái một lần ở nơi có thẩm quyền.
-- Có thể dùng smartcard và PKI nội bộ, kèm quy trình kiểm tra chứng chỉ/thu hồi.
+- **WebAuthn/FIDO2** can run if clients reach the RP served in an appropriate secure/protocol context (web deployments require trusted origins and HTTPS as specified).
+- **Internal** TOTP/HOTP verifiers can hold secrets and single-use state authoritatively.
+- Internal smartcard and PKI infrastructure can run alongside certificate/revocation checks.
 
-**Kết luận:** không cần Internet công cộng **không đồng nghĩa hệ thống xác thực đã offline hoàn toàn**; verifier nội bộ vẫn hoạt động và trả quyết định.
+**Conclusion:** lacking public Internet **does not mean the auth system is completely offline**; an internal verifier still operates and decides.
 
-### Mức 3 — Không có bất kỳ đường liên lạc nào tới verifier có thẩm quyền
+### Level 3 — Zero Communication Path to Any Authoritative Verifier
 
-**Ví dụ:** Máy công nghiệp hoặc trạm từ xa mất kết nối với toàn bộ IdP/RP trung tâm. Không có server nội bộ đã triển khai phương thức xác minh và lưu trạng thái.
+**Example:** Industrial terminals or remote stations lose contact with all central IdPs/RPs, with no internal server holding verification logic and state.
 
-Trong trường hợp này, **không thể dùng cùng quy trình đăng nhập trực tuyến bình thường mà chỉ “bỏ qua bước kiểm tra mạng”**. Nếu cần quyền mới khi cách ly, tổ chức phải thiết kế **offline authentication/authorization riêng** từ trước:
+In this situation, you **cannot run the normal online login flow while simply "skipping the network check."** If new access is needed while isolated, the organization must pre-design **dedicated offline authentication/authorization**:
 
-1. Xác định **verifier cục bộ hoặc phần cứng tin cậy** nào có thể kiểm tra bằng chứng.
-2. Provision trước danh tính, public keys/certificates hoặc các secret cần thiết một cách an toàn.
-3. Quy định **quyền truy cập ngoại tuyến tối thiểu**, phạm vi thiết bị, điều kiện và thời hạn.
-4. Kiểm soát đồng hồ, trạng thái phiên, khóa cục bộ và giới hạn dùng lại bằng chứng.
-5. Có chiến lược cho **thu hồi bị trễ**, đồng bộ chính sách và nhật ký khi nối lại.
-6. Chỉ chấp nhận rủi ro ngoại tuyến theo quyết định có thẩm quyền; quyền đặc biệt có thể cần **fail-closed**.
+1. Identify which **local verifier or trusted hardware** can validate proof.
+2. Securely pre-provision identities, public keys/certificates, or required secrets.
+3. Define **least-privilege offline access**, device scope, conditions, and expiration.
+4. Control clock integrity, session state, local lockouts, and proof replay limits.
+5. Plan for **delayed revocation**, policy sync, and log upload upon reconnection.
+6. Accept offline risk only under authorized sign-off; privileged actions may require **fail-closed** behavior.
 
-Không nên lưu **một mã mở khóa tĩnh chung**, một tài khoản quản trị offline chung hoặc một bản sao secret không được bảo vệ rồi gọi đó là MFA.
+Never store a **shared static unlock code**, shared offline admin account, or unprotected secret copy and call it MFA.
 
-## 11. Thiết kế xác thực cục bộ cho môi trường thật sự cách ly
+## 11. Designing Local Authentication for Truly Isolated Environments
 
-### 11.1. Mô hình kiến trúc tham khảo
+### 11.1. Reference Architecture Model
 
 ```mermaid
 flowchart LR
-    U["Người dùng + smartcard / khóa được phê duyệt"] --> L["Client hoặc bộ xác minh cục bộ"]
-    P["Policy/CA cấp trước khi cách ly"] -->|Gói cấu hình có chữ ký, thời hạn| L
-    L --> V{"Kiểm tra bằng chứng, danh tính và policy cục bộ"}
-    V -- "Không đạt / hết hạn" --> D["Từ chối"]
-    V -- "Đạt, trong phạm vi" --> S["Phiên cục bộ với quyền tối thiểu"]
-    S --> A["Audit log được bảo vệ"]
-    A -. "Đồng bộ có kiểm soát khi có kết nối" .-> C["IAM / SOC trung tâm"]
-    C -. "Cập nhật khóa, quyền, thu hồi" .-> P
+    U["User + approved smartcard / key"] --> L["Client or local verifier"]
+    P["Policy/CA pre-issued before isolation"] -->|Signed, time-bound config bundle| L
+    L --> V{"Check proof, identity, and local policy"}
+    V -- "Fail / expired" --> D["Deny"]
+    V -- "Pass, within scope" --> S["Local session with least privilege"]
+    S --> A["Protected audit log"]
+    A -. "Controlled sync when connected" .-> C["Central IAM / SOC"]
+    C -. "Update keys, roles, revocations" .-> P
 ```
 
-Đây là sơ đồ **mô hình**, không phải khẳng định một USB security key tự xác minh được danh tính người dùng trên mọi thiết bị. Phải có **phần mềm/giao thức xác minh** phù hợp với loại authenticator, được bảo vệ và đánh giá theo policy.
+This is a **conceptual model**, not a claim that a USB security key can independently authenticate users on arbitrary hosts. There must be **verification software/protocols** suited to the authenticator type, protected and evaluated per policy.
 
-### 11.2. Đánh đổi của offline mode
+### 11.2. Tradeoffs of Offline Mode
 
-| Kiểm soát | Khi trực tuyến | Khi tách khỏi trung tâm |
-| --- | --- | --- |
-| **Kiểm tra chữ ký / OTP** | Verifier có thể tra trạng thái mới | Cần verifier hoặc khóa/secret cục bộ đã cấp trước |
-| **Thu hồi credential** | Có thể kiểm tra trạng thái hiện hành | Bản sao thu hồi có thể cũ; cần giới hạn thời hạn tin cậy |
-| **Tài khoản vừa bị khóa** | Hệ thống trung tâm có thể từ chối | Máy offline có thể chưa biết; cần hạn mức quyền và tuổi chính sách |
-| **Giới hạn thử sai** | Có thể chia sẻ counters giữa instances | Bộ đếm cục bộ phải chống reset do restart và thao tác gian lận |
-| **Audit** | Chuyển log về hệ thống tập trung | Lưu log cục bộ được bảo vệ và đồng bộ khi có thể |
-| **Step-up sang IdP** | Có thể yêu cầu thêm bằng chứng trực tuyến | Không khả dụng nếu không có verifier tương ứng ở nội bộ |
+| Control | Online | Disconnected from central authority |
+|---|---|---|
+| **Signature / OTP check** | Verifier queries current state | Requires pre-provisioned local verifier or keys/secrets |
+| **Credential revocation** | Checks live status | Cached revocation may be stale; bound trust duration |
+| **Recently locked account** | Central system denies immediately | Offline machine may not know yet; limit privileges and policy age |
+| **Attempt limits** | Counters shared across instances | Local counters must resist reset via reboot or tampering |
+| **Audit** | Logs shipped centrally | Store protected local logs and sync when possible |
+| **Step-up to IdP** | Can request fresh online proof | Unavailable without a corresponding local verifier |
 
-### 11.3. Những bất biến phải giữ
+### 11.3. Invariants That Must Hold
 
-- Một phiên được tạo khi offline phải mang **phạm vi quyền, tài nguyên, hạn dùng và nguồn xác thực** rõ ràng.
-- Dữ liệu cấp trước (public keys, policy, trạng thái thu hồi) phải được **xác minh tính toàn vẹn và hạn hiệu lực**; bản cache không được vô hạn.
-- Khi thời gian, trạng thái hoặc khóa cần thiết không đáng tin, phản ứng phải theo **fail-safe policy**, không cho tất cả truy cập.
-- Phải tách **truy cập vận hành tối thiểu** với **quyền quản trị/di chuyển dữ liệu nhạy cảm**; những thao tác rủi ro cao có thể bị cấm khi offline.
-- Sau khi nối lại, đánh giá phiên được tạo offline, đối chiếu sự kiện thu hồi và chuyển log an toàn; không mặc định các phiên đó hợp lệ mãi sau khi mạng phục hồi.
+- Offline-created sessions must carry explicit **privilege scope, resources, expiration, and auth source**.
+- Pre-staged data (public keys, policy, revocation lists) must undergo **integrity and freshness checks**; caches must never be valid forever.
+- When clocks, state, or required keys are untrusted, enforce **fail-safe policy**, never granting blanket access.
+- Separate **minimal operational access** from **admin/sensitive data export**; high-risk operations may be forbidden offline.
+- Upon reconnection, re-evaluate offline sessions, reconcile revocation events, and transfer logs securely; never assume offline sessions remain valid indefinitely once connectivity returns.
 
-Không có công thức chung để đạt AAL trong offline mode. Cần kiểm tra từng yếu tố, bảo vệ private key/secret, quy trình verifier, cơ chế chống phát lại, phiên và điều kiện tiêu chuẩn áp dụng.
+There is no one-size-fits-all formula for achieving AAL in offline mode. Evaluate every factor, private-key/secret protection, verifier logic, replay prevention, sessions, and applicable standard requirements.
 
-## 12. Khả năng tiếp cận: cung cấp lựa chọn thực sự sử dụng được
+## 12. Accessibility: Providing Truly Usable Options
 
-Việc “có thêm một cách MFA” chưa chắc tạo ra **quyền truy cập công bằng** nếu cách đó không thể thao tác bằng bàn phím, khó nhìn mã, cần thao tác tinh vi hoặc buộc sử dụng điện thoại cá nhân.
+Simply "adding one more MFA method" does not create **equitable access** if that method cannot be operated via keyboard, has unreadable digits, requires fine motor dexterity, or forces personal phone ownership.
 
-### 12.1. Nguyên tắc thiết kế luồng
+### 12.1. Flow Design Principles
 
-| Nhu cầu thực tế | Thiết kế phù hợp |
-| --- | --- |
-| **Không có smartphone cá nhân** | Cho đăng ký khóa FIDO2/thẻ thông minh/token OTP phần cứng do tổ chức hỗ trợ |
-| **Không thể đọc màn hình token nhỏ** | Chọn phương thức phù hợp với screen reader hoặc khóa FIDO2 dùng PIN/bàn phím |
-| **Không thể chạm nút cứng hoặc cắm USB liên tục** | Cân nhắc authenticator nền tảng, đầu đọc/dụng cụ hỗ trợ hoặc phương án thay thế được đánh giá |
-| **Dùng keyboard-only** | Toàn bộ đăng nhập, chọn phương thức, nhập PIN/mã và khôi phục dùng được bằng bàn phím |
-| **Dùng screen reader** | Nhãn trường và thông báo lỗi có ngữ nghĩa; mã và thời hạn được thông báo dễ hiểu |
-| **Khó ghi nhớ hoặc sao chép mã** | Ưu tiên phương thức không yêu cầu chuyển chép mã; cho phép paste/password manager khi phù hợp |
-| **Kết nối chập chờn** | Retry có trạng thái, thông báo rõ challenge còn hạn, không bắt nhập lại mọi thứ vô lý |
-| **Không thể dùng sinh trắc** | Có PIN/khóa khác tương đương; sinh trắc không phải điều kiện duy nhất |
+| Real-world need | Appropriate design |
+|---|---|
+| **No personal smartphone** | Allow enrolling organization-supported FIDO2 keys/smartcards/hardware OTP tokens |
+| **Cannot read tiny token screens** | Offer screen-reader-compatible methods or FIDO2 keys with PIN/keyboard |
+| **Cannot press tiny hardware buttons or repeatedly plug USB** | Evaluate platform authenticators, readers/assistive tools, or reviewed alternatives |
+| **Keyboard-only users** | Entire login, method picker, PIN/code entry, and recovery work via keyboard |
+| **Screen reader users** | Semantic field labels and error announcements; clear code and timeout feedback |
+| **Difficulty memorizing or copying codes** | Prefer copy-free methods; allow paste/password managers where appropriate |
+| **Intermittent connectivity** | Stateful retries, clear challenge validity notices, avoid forcing pointless re-entry |
+| **Cannot use biometrics** | Provide equivalent PIN/key options; biometrics are never the sole gate |
 
-### 12.2. WCAG 2.2 và Accessible Authentication
+### 12.2. WCAG 2.2 and Accessible Authentication
 
-**WCAG 2.2** có tiêu chí về *Accessible Authentication*, trong đó các tác vụ xác thực không nên buộc người dùng thực hiện bài kiểm tra chức năng nhận thức (như ghi nhớ hoặc chép lại chuỗi ký tự) nếu không có cơ chế hỗ trợ hoặc ngoại lệ được quy định.
+**WCAG 2.2** includes *Accessible Authentication* criteria stating that authentication tasks should not force users to pass cognitive function tests (like memorizing or transcribing character strings) without assisting mechanisms or defined exceptions.
 
-Trong thiết kế MFA, điều đó gợi ý:
+In MFA design, this suggests:
 
-- Cho phép **trình quản lý mật khẩu, tính năng hỗ trợ của trình duyệt hoặc sao chép/dán** khi phù hợp và an toàn.
-- Không vô hiệu paste trong ô mã chỉ để “ngăn bot”; bảo mật phải nằm ở **rate limit, single-use và verifier**.
-- Ưu tiên phương thức **không phải đọc rồi nhập lại mã** khi người dùng khó thực hiện.
-- Kiểm tra thực tế với **bàn phím, screen reader, phóng to, tương phản cao và công nghệ hỗ trợ**.
-- Không mặc định một captcha phức tạp hoặc thao tác nhận diện hình ảnh là đường duy nhất để tiếp tục đăng nhập.
+- Allowing **password managers, browser assistance, or copy/paste** where appropriate and secure.
+- Not disabling paste in code fields to "stop bots"; security belongs in **rate limiting, single-use, and verifier logic**.
+- Favoring methods **that do not require reading and retyping codes** when users struggle with transcription.
+- Testing directly with **keyboards, screen readers, zoom, high contrast, and assistive tools**.
+- Never making complex visual CAPTCHAs or image recognition the sole path to continue signing in.
 
-Các tiêu chí WCAG có phạm vi và ngoại lệ chính xác; cần đánh giá theo **WCAG 2.2 mục 3.3.8 và 3.3.9** thay vì diễn giải rằng mọi loại OTP đều bị cấm hoặc mọi màn hình phải hoạt động giống nhau.
+WCAG criteria have exact scopes and exceptions; evaluate against **WCAG 2.2 sections 3.3.8 and 3.3.9** rather than assuming all OTPs are banned or every screen must behave identically.
 
-### 12.3. Thời hạn và thông báo lỗi
+### 12.3. Expiration and Error Messages
 
-Đối với mã có thời hạn:
+For time-limited codes:
 
-1. Cho biết mã **sắp hết hạn** và cách yêu cầu mã mới nếu chính sách cho phép.
-2. Không phạt người dùng vì thao tác chậm bằng việc khóa tài khoản không có cơ chế khôi phục.
-3. Cung cấp thông báo khi hết hạn/nhập sai mà không tiết lộ thông tin giúp đoán secret.
-4. Nếu người dùng đang sử dụng công nghệ hỗ trợ, hạn chế thay đổi tiêu điểm đột ngột hoặc tự động xóa nội dung họ vừa nhập.
-5. Đặt timeout dựa trên **độ an toàn của giao thức**, đồng thời cung cấp phương thức khác cho trường hợp không thể hoàn tất trong thời gian cho phép.
+1. Indicate when a code is **expiring soon** and how to request a fresh one if policy allows.
+2. Do not penalize slower interaction with unrecoverable account lockouts.
+3. Announce expiration/wrong-code errors without leaking clues to guess secrets.
+4. For assistive-technology users, avoid sudden focus jumps or auto-clearing what they just typed.
+5. Base timeouts on **protocol security**, while providing alternative methods for users unable to finish within the window.
 
-Không giải quyết vấn đề bằng cách kéo dài cửa sổ TOTP tùy ý hoặc cho mã được dùng lại; đó là **giảm bảo mật**, không phải trợ năng bền vững.
+Never solve timing barriers by arbitrarily stretching TOTP windows or making codes reusable; that is **security degradation**, not sustainable accessibility.
 
-## 13. Chính sách lựa chọn phương thức theo hoàn cảnh
+## 13. Policy Matrix by Circumstance
 
-Đây là **ma trận tham khảo**, không phải một bảng công nhận AAL cho mọi sản phẩm. Tổ chức cần xác minh chi tiết kỹ thuật và mức bảo đảm khi triển khai.
+This is a **reference matrix**, not a universal AAL certification table for all products. Organizations must verify technical details and assurance in deployment.
 
-| Người dùng / Tài nguyên | Lựa chọn ưu tiên | Phương án khi không phù hợp | Điều không chấp nhận |
-| --- | --- | --- | --- |
-| Nhân viên dùng PC có mạng, không có smartphone | **Khóa FIDO2** với UV/PIN hoặc mật khẩu + khóa tùy policy | Smartcard + PIN, hardware OTP khi chính sách cho phép | Bỏ MFA chỉ vì không có điện thoại |
-| Nhân viên ở khu vực không có sóng di động, PC có intranet | FIDO2/smartcard với RP/IdP nội bộ hoặc Internet qua PC | Hardware TOTP/HOTP qua verifier nội bộ | Phụ thuộc SMS/push không thể nhận |
-| Người chỉ có điện thoại cơ bản, dịch vụ có bảo vệ vừa phải | Phát thiết bị bảo mật phù hợp nếu có điều kiện | SMS/voice **nếu** được policy cho phép và kênh an toàn | Coi PSTN là chống phishing |
-| Quản trị viên cần chống phishing | FIDO2/PKI có các thuộc tính assurance được kiểm tra | Authenticator mật mã khác được phê duyệt | Fallback OTP/SMS yếu làm mất yêu cầu chống phishing |
-| Máy kiosk hoặc thiết bị dùng chung | Khóa riêng từng người, smartcard, tách phiên | Hardware token với tài khoản và phiên được ràng buộc đúng | Dùng chung một khóa hoặc PIN cho mọi người |
-| Người dùng keyboard-only/screen reader | Khóa/PIN và giao diện đã kiểm thử tiếp cận | Authenticator nền tảng hoặc phương án hỗ trợ tương đương | Bắt buộc đọc mã trên màn hình quá nhỏ hoặc nhận diện hình ảnh |
-| Hệ thống vận hành hoàn toàn cách ly | Verifier cục bộ/PKI với quyền offline được giới hạn theo thiết kế | Quy trình break-glass được kiểm soát cho nhu cầu thiết yếu | Mật khẩu offline chung, quyền không giới hạn |
+| User / Resource | Preferred option | Alternative when unsuitable | Unacceptable practice |
+|---|---|---|---|
+| Employee on networked PC, no smartphone | **FIDO2 key** with UV/PIN or password + key per policy | Smartcard + PIN, hardware OTP if policy permits | Disabling MFA because they lack a phone |
+| Employee without cellular signal, PC on intranet | FIDO2/smartcard with internal RP/IdP or PC Internet | Hardware TOTP/HOTP via internal verifier | Relying on unreachable SMS/push |
+| User with feature phone only, moderate-protection service | Issue suitable security hardware if feasible | SMS/voice **if** policy permits and channel is secured | Treating PSTN as phishing-resistant |
+| Administrator requiring phishing resistance | FIDO2/PKI with verified assurance properties | Other approved cryptographic authenticator | Weak OTP/SMS fallback breaking phishing resistance |
+| Kiosk or shared machine | Individual keys, smartcards, isolated sessions | Hardware token properly bound per account/session | Sharing one key or PIN across everyone |
+| Keyboard-only / screen reader user | Key/PIN and accessibility-tested UI | Platform authenticator or equivalent assisted method | Requiring tiny-screen code reading or image puzzles |
+| Completely isolated system | Local verifier/PKI with designed offline privilege limits | Controlled break-glass workflow for critical needs | Shared offline password, unlimited privileges |
 
-### 13.1. Quy tắc quyết định không hạ assurance
+### 13.1. Decision Rule Preventing Assurance Downgrades
 
 ```text
-Xác định resource và mức assurance tối thiểu
-    -> Kiểm tra thiết bị/kết nối/nhu cầu trợ năng của người dùng
-    -> Chọn authenticator khả dụng và được phê duyệt
-    -> Đảm bảo các loại yếu tố và bảo vệ giao thức đủ theo policy
-    -> Đăng ký/bind authenticator với đúng account
-    -> Xác minh bằng chứng, cấp session với phạm vi phù hợp
+Determine resource and minimum assurance level
+    -> Assess user's device, connectivity, and accessibility needs
+    -> Select an available, approved authenticator
+    -> Ensure factor categories and protocol protections meet policy
+    -> Enroll/bind authenticator to the right account
+    -> Verify proof and issue appropriately scoped session
 
-Nếu không có phương án đạt assurance:
-    Không cấp quyền cao bằng cách tắt MFA
-    Chuyển hỗ trợ/trang bị thiết bị hoặc recovery được phê duyệt
+If no compliant option exists:
+    Never grant high privilege by turning off MFA
+    Escalate to support/hardware provisioning or approved recovery
 ```
 
-Một “thiết bị đáng tin”, vị trí quen hoặc thói quen đăng nhập có thể làm **tín hiệu rủi ro**, nhưng **không thay thế yếu tố sở hữu/sinh trắc**. Khi tài nguyên yêu cầu chống phishing, phải xác minh giao thức ràng buộc với dịch vụ và không tự hạ xuống OTP nhập tay.
+A "trusted device," familiar location, or login habit can serve as a **risk signal**, but **never replaces possession/biometric factors**. When a resource demands phishing resistance, enforce service-bound protocols and never auto-downgrade to manually entered OTPs.
 
-## 14. Đăng ký và phân phát thiết bị khi không có smartphone
+## 14. Provisioning and Distributing Hardware Without Smartphones
 
-Khả năng dùng lâu dài phụ thuộc không chỉ tính năng thiết bị mà còn **chuỗi giao nhận, cấp phát và thay thế**.
+Long-term usability depends not only on hardware specs, but on **delivery, provisioning, and replacement chains**.
 
-### 14.1. Quy trình trước khi người dùng cần đăng nhập
+### 14.1. Pre-Login Rollout Workflow
 
-1. **Khảo sát nhu cầu:** người dùng có thiết bị nào, cổng giao tiếp, reader, công nghệ hỗ trợ và đường kết nối nào?
-2. **Chọn thiết bị theo chính sách:** khóa USB/NFC, smartcard, OTP hardware token hoặc platform authenticator; kiểm thử tương thích.
-3. **Xác minh quyền nhận authenticator:** gắn việc phân phát với **đúng tài khoản/chủ thể**, không chỉ tên hiển thị hoặc email mới.
-4. **Giao thiết bị an toàn:** có hồ sơ giao nhận và hướng dẫn PIN/khôi phục; không chia sẻ PIN, private key hoặc seed.
-5. **Đăng ký với verifier:** chứng minh quyền kiểm soát authenticator mới, kiểm tra bằng chứng trên đúng RP/account, chỉ kích hoạt sau xác minh.
-6. **Thử đăng nhập trên thiết bị thực tế:** xác nhận người dùng tự hoàn thành được với các công cụ hỗ trợ cần thiết.
-7. **Thiết lập dự phòng:** khóa thứ hai được đăng ký riêng, recovery code/quy trình phù hợp, không giữ cả hai khóa tại cùng nơi dễ mất.
-8. **Hướng dẫn xử lý mất/hỏng:** kênh báo cáo, cách thu hồi và cách yêu cầu phương thức thay thế không cần smartphone.
+1. **Assess needs:** what endpoints, ports, readers, assistive tools, and network paths do users have?
+2. **Select policy-compliant hardware:** USB/NFC keys, smartcards, OTP tokens, or platform authenticators; test compatibility.
+3. **Verify recipient eligibility:** tie distribution to the **right account/subject**, not just a display name or new email.
+4. **Deliver hardware securely:** record chain of custody and PIN/recovery guidance; never share PINs, private keys, or seeds.
+5. **Enroll with verifier:** prove control of the new authenticator, check proof on the right RP/account, and activate only after verification.
+6. **Test login on actual hardware:** confirm the user can complete sign-in independently with needed assistive tools.
+7. **Establish backups:** separately registered second key, appropriate recovery codes/process; do not store both keys in the same easily lost place.
+8. **Provide loss/damage instructions:** reporting channel, revocation steps, and smartphone-free replacement workflow.
 
-### 14.2. Rủi ro từ phân phát trước và phát hành số lượng lớn
+### 14.2. Risks in Pre-Provisioning and Bulk Issuance
 
-| Rủi ro | Hệ quả | Kiểm soát |
-| --- | --- | --- |
-| Giao nhầm khóa cho người khác | Credential bị gắn sai chủ tài khoản | Xác minh người nhận, binding tại thời điểm cấp |
-| Secret OTP bị sao chép trong quá trình cấp phát | Có nhiều bản có thể tạo mã hợp lệ | Provisioning an toàn, bảo vệ seed, kiểm soát nhà cung cấp |
-| Chia sẻ một authenticator cho cả nhóm | Mất khả năng quy trách nhiệm từng người | Cấp credential cá nhân, quản lý theo account |
-| Không kiểm thử USB/reader | Người dùng không thể đăng nhập khi cần | Thử trên thiết bị/OS thực, có dự phòng tương thích |
-| Không có phương án dự phòng | Mất một khóa làm gián đoạn truy cập | Phát khóa dự phòng/recovery phù hợp trước sự cố |
-| Hàng tồn kho còn credential đã ràng buộc | Người khác có thể dùng credential chưa thu hồi | Quản lý trạng thái, hủy/thu hồi khi hoàn trả hoặc hỏng |
+| Risk | Consequence | Control |
+|---|---|---|
+| Delivering a key to the wrong person | Credential bound to wrong account holder | Verify recipient identity and bind at issuance |
+| OTP secret copied during provisioning | Multiple parties can generate valid codes | Secure provisioning, seed protection, vendor controls |
+| Sharing one authenticator across a team | Loss of individual accountability | Issue individual credentials managed per account |
+| Failing to test USB/readers | Users locked out when needed | Test on actual OS/hardware with compatible backups |
+| No backup option | Losing one key halts access | Pre-issue backup key or suitable recovery |
+| Returned inventory still holding active bindings | Someone else could use unrevoked credentials | Track lifecycle state; revoke/wipe upon return or damage |
 
-**Không tự động kích hoạt** authenticator chỉ vì đã nhập số sê-ri vào hệ thống tài sản. Cần có **bằng chứng ràng buộc** theo giao thức và quyền của người nhận.
+**Never auto-activate** an authenticator merely because its serial number was entered into asset inventory. Require **protocol-level binding proof** and recipient authorization.
 
-## 15. Mất thiết bị, hỏng khóa và không thể kết nối: hỗ trợ không được tắt MFA
+## 15. Lost Devices, Broken Keys, and Outages: Support Must Not Disable MFA
 
-### 15.1. Còn phương thức dự phòng
+### 15.1. Backup Method Still Available
 
-Nếu người dùng mất một khóa FIDO2 nhưng còn khóa thứ hai đã đăng ký:
+If a user loses one FIDO2 key while holding a second registered key:
 
-1. Dùng khóa dự phòng để **xác thực lại** theo chính sách.
-2. Báo mất và thu hồi credential của khóa cũ **tại RP/verifier**.
-3. Đăng ký khóa mới, kiểm tra trước khi kích hoạt.
-4. Đánh giá session/tokens cũ nếu có nguy cơ người khác đã sử dụng khóa bị mất.
-5. Cập nhật hồ sơ cấp phát và thông báo thay đổi.
-
-Việc rút khóa USB hoặc xóa passkey khỏi thiết bị **không tự thu hồi quyền sử dụng credential tại RP**. Nếu private key có bản đồng bộ hoặc có thể sao chép, càng cần phân biệt xóa cục bộ với **revocation ở nguồn có thẩm quyền**.
+1. Use the backup key to **reauthenticate** per policy.
+2. Report loss and revoke the old key's credential **at the RP/verifier**.
+3. Enroll a replacement key and test before relying on it.
+4. Review old sessions/tokens if someone else could have used the lost key.
+5. Update asset records and send change notifications.
+
+Unplugging a USB key or deleting a passkey from a device **does not automatically revoke the credential at the RP**. If private keys could be synced or copied, distinguishing local deletion from **authoritative revocation** is even more critical.
 
-### 15.2. Mất toàn bộ phương thức
+### 15.2. All Methods Lost
 
-Khi không còn authenticator hoặc recovery code, tổ chức cần **account recovery có kiểm soát**. Help desk phải xác minh đúng chủ thể và quyền đối với tài khoản theo chính sách, thay vì:
+When no authenticators or recovery codes remain, organizations need **controlled account recovery**. Helpdesk must verify the subject and account ownership per policy, rather than:
 
-- Gửi link reset đến email/số mới tự khai;
-- Hỏi vài thông tin cá nhân dễ biết rồi tắt MFA;
-- Cấp phiên đầy đủ chỉ bằng mật khẩu;
-- Cấp cùng một “khóa khẩn cấp” dùng chung nhiều người.
+- Sending reset links to a newly self-declared email/number;
+- Asking a few public personal facts and disabling MFA;
+- Granting full sessions on password alone;
+- Handing out a single shared "emergency key."
 
-Có thể cấp một **restricted recovery session** chỉ dùng để **đăng ký và kiểm tra authenticator mới**, hết hạn sớm và có kiểm toán. Sau đó thu hồi credential cũ, đánh giá phiên và khôi phục quyền theo policy.
+Issue a **restricted recovery session** usable solely to **enroll and verify a new authenticator**, expiring quickly and audited. Afterward, revoke old credentials, evaluate sessions, and restore access per policy.
 
-### 15.3. Nếu mạng tạm mất
+### 15.3. Temporary Network Loss
 
-**Phân biệt thiếu phương thức xác thực và thiếu kết nối.** Khi thiết bị đã có khóa nhưng server không thể liên lạc:
+**Distinguish missing authenticators from missing connectivity.** When the device has a key but the server is unreachable:
 
-- Kiểm tra liệu có **verifier nội bộ** hoặc kết nối thay thế hợp lệ không.
-- Không phát hành một session trực tuyến mới trên cơ sở “chắc người dùng có khóa” khi không thể kiểm chứng.
-- Với phiên đã xác thực và còn hạn, áp **quy tắc duy trì phiên** riêng; không tự kéo dài tuổi assurance vô hạn.
-- Nếu môi trường đòi vận hành cách ly, dùng **offline mode được thiết kế và kiểm thử trước**, với quyền hạn và TTL rõ ràng.
-- Khi kết nối trở lại, đồng bộ log/quyết định, kiểm tra cập nhật thu hồi và kết thúc các đặc quyền ngoại tuyến tạm thời.
+- Check for an **internal verifier** or valid alternative network path.
+- Never issue a new online session assuming "the user probably has the key" without verification.
+- For valid ongoing sessions, apply explicit **session-continuation rules**; never extend assurance age infinitely.
+- If isolation is an expected operating mode, use a **pre-designed, tested offline mode** with clear privileges and TTLs.
+- Once connected again, sync logs/decisions, check revocation updates, and terminate temporary offline privileges.
 
-### 15.4. Không dùng một recovery code để bỏ toàn bộ bảo vệ
+### 15.4. Do Not Use One Recovery Code to Bypass All Controls
 
-Recovery code là phương án khôi phục có giới hạn, nên có entropy phù hợp, **chỉ dùng một lần**, giới hạn thử và lưu an toàn. Nó không tự là một yếu tố sở hữu độc lập chỉ vì được in ra giấy. Chức năng recovery cần **phạm vi hẹp** và không nên tự cấp quyền quản trị hoặc truy cập dữ liệu nhạy cảm trước khi khôi phục đủ assurance.
+Recovery codes are bounded recovery mechanisms that need adequate entropy, **single-use enforcement**, attempt limits, and safe storage. Printed paper does not automatically make them an independent possession factor. Recovery capabilities should have **narrow scope** and never grant admin access or sensitive data before full assurance is restored.
 
-## 16. Kiểm soát vận hành: từ chi phí tới độ tin cậy
+## 16. Operational Controls: From Cost to Reliability
 
-### 16.1. Tổng chi phí không chỉ là giá một chiếc khóa
+### 16.1. Total Cost Goes Beyond Hardware Unit Price
 
-Khi so sánh phương án, tính cả:
+When comparing options, account for:
 
-- Chi phí mua, giao, thay thế khóa, smartcard reader hoặc token OTP.
-- Khả năng tương thích **client, VPN, trình duyệt, hệ điều hành và phần mềm hỗ trợ**.
-- Chi phí enrollment, đào tạo, help desk, mất/hỏng và thu hồi.
-- Nhu cầu đồng bộ đồng hồ TOTP, counter HOTP, PKI và cập nhật trạng thái chứng chỉ.
-- Tần suất gián đoạn mạng và độ sẵn sàng verifier nội bộ.
-- Khả năng đạt **phishing resistance/AAL** theo yêu cầu thực sự.
-- Tác động tới người dùng không có smartphone, người dùng khuyết tật và nhân viên làm việc ngoại tuyến.
+- Hardware procurement, shipping, and replacement costs for keys, readers, or OTP tokens.
+- Compatibility with **clients, VPNs, browsers, OS, and assistive software**.
+- Enrollment, training, helpdesk, loss/damage, and revocation overhead.
+- TOTP clock sync, HOTP counter management, PKI, and certificate status updates.
+- Network outage frequency and internal verifier availability.
+- Actual ability to satisfy **phishing resistance/AAL** mandates.
+- Impact on users without smartphones, users with disabilities, and offline workers.
 
-Giải pháp rẻ lúc mua nhưng khiến nhiều người bị khóa tài khoản hoặc tạo fallback yếu có thể **đắt hơn và kém an toàn** trong vòng đời sử dụng.
+A solution cheap upfront that causes frequent lockouts or forces weak fallbacks can end up **costlier and less secure** over its lifecycle.
 
-### 16.2. Dữ liệu và quyền riêng tư
+### 16.2. Data and Privacy
 
-Không cần thu thập vị trí GPS, mẫu sinh trắc hoặc hình ảnh giấy tờ của mọi người chỉ để xác minh một chữ ký từ khóa FIDO2. Chỉ lưu các trường cần thiết: account/credential reference, loại phương thức, trạng thái, thời điểm, mức assurance và sự kiện thu hồi/khôi phục. Bảo vệ log, không ghi **mật khẩu, seed TOTP, PIN, private key, recovery code, cookie phiên hay token truy cập**.
+There is no need to collect everyone's GPS location, biometric templates, or ID photos merely to verify a FIDO2 signature. Store only needed fields: account/credential reference, method type, status, timestamps, assurance level, and revocation/recovery events. Protect logs and never record **passwords, TOTP seeds, PINs, private keys, recovery codes, session cookies, or access tokens**.
 
-### 16.3. Khi cơ sở hạ tầng không sẵn sàng
+### 16.3. When Infrastructure Is Unavailable
 
-Một máy chủ IdP/OTP/verifier bị lỗi không nên dẫn đến chính sách “cho tất cả đăng nhập bằng mật khẩu cho đến khi sửa xong”. Phải có **HA**, verifier dự phòng hoặc fail-safe đã được phê duyệt. Trong hệ thống thiết yếu, **break-glass** nếu cần phải có tài khoản/phạm vi/thời hạn riêng, cơ chế bảo vệ phù hợp, người chịu trách nhiệm và audit; không trở thành đường đăng nhập mặc định.
+An IdP/OTP/verifier outage should never trigger a policy of "let everyone sign in with passwords alone until fixed." Maintain **HA**, standby verifiers, or approved fail-safe behaviors. In critical systems, any **break-glass** path must have dedicated accounts, narrow scope, strict expiration, strong protections, named owners, and auditing—never becoming a routine login path.
 
-## 17. Mô hình đe dọa: các sai lầm cần tránh
+## 17. Threat Modeling: Mistakes to Avoid
 
-| Sai lầm | Vì sao không an toàn hoặc không tiếp cận được | Cách khắc phục |
-| --- | --- | --- |
-| “Ai không có smartphone thì tắt MFA” | Tạo nhóm người dùng được bảo vệ thấp hơn | Phát hành authenticator vật lý hoặc platform authenticator phù hợp |
-| “Token OTP ngoại tuyến nên server cũng không cần mạng” | Trộn lẫn **tạo mã** với **xác minh mã** | Cần verifier truy cập được hoặc offline verifier đã triển khai |
-| “FIDO2 USB luôn dùng được khi mạng hoàn toàn mất” | WebAuthn thông thường vẫn cần RP/challenge | Phân biệt client offline với RP nội bộ và mode cách ly |
-| “Mật khẩu + SMS là chống phishing” | Mã nhập tay dễ bị relay | Ưu tiên FIDO2/PKI cho tài nguyên yêu cầu chống phishing |
-| “Cứ có chứng chỉ máy là người dùng đã MFA” | Chứng chỉ có thể xác thực **thiết bị**, không phải con người | Kiểm tra đúng user binding, PIN/UV và chính sách |
-| “Khóa chỉ cần chạm đã tự là hai yếu tố” | Chạm thường chỉ là UP, không tự là UV | Dùng PIN/UV được kiểm tra hoặc yếu tố độc lập |
-| “Không có OCSP thì cứ tin chứng chỉ mãi” | Không biết chứng chỉ vừa bị thu hồi | Giới hạn tuổi cache, offline rights, đồng bộ trạng thái |
-| “Một seed TOTP cài trên hai thiết bị là hai yếu tố” | Cùng secret có cùng điểm thất bại | Dùng credentials dự phòng độc lập |
-| “Cho phép OTP được dùng lại để hỗ trợ người thao tác chậm” | Mở đường replay | Cung cấp phương thức khác, giữ single-use |
-| “Cho nút dán mã sẽ làm yếu OTP” | Chặn paste gây khó cho trợ năng, không ngăn đoán thử ở server | Rate limiting, verifier an toàn, hỗ trợ paste khi phù hợp |
-| “Mất mạng thì nâng quyền offline vô thời hạn” | Thu hồi chậm, chính sách cũ và không kiểm toán | Chỉ offline mode có thời hạn, quyền hạn rõ, fail-safe |
-| “Mất khóa thì help desk chỉ cần xác minh ngày sinh” | Thông tin cá nhân dễ thu thập, recovery bypass | Quy trình xác minh quyền tài khoản và binding mới có bảo vệ |
+| Mistake | Why it is insecure or inaccessible | Remediation |
+|---|---|---|
+| "Turn off MFA for anyone without a smartphone" | Leaves a subset of users with weaker protection | Issue physical authenticators or appropriate platform authenticators |
+| "OTP token works offline, so server needs no network" | Confuses **code generation** with **code verification** | Require reachable verifier or deployed offline verifier |
+| "USB FIDO2 always works with zero network" | Standard WebAuthn still needs RP/challenges | Distinguish offline clients from internal RPs and isolated modes |
+| "Password + SMS is phishing-resistant" | Manually entered codes are easily relayed | Prefer FIDO2/PKI for resources requiring phishing resistance |
+| "Machine certificate equals user MFA" | Certificates may verify the **device**, not the human | Verify user binding, PIN/UV, and policy |
+| "Touch-only key is two factors by itself" | Touch is typically UP, not UV | Use verified PIN/UV or an independent factor |
+| "Without OCSP, trust certificates forever" | Cannot detect newly revoked certificates | Bound cache age, offline rights, and sync status |
+| "Same TOTP seed on two devices equals two factors" | Shared secret means shared failure point | Register independent backup credentials |
+| "Allow OTP reuse to help slow typists" | Opens replay attacks | Provide better-fitting methods and enforce single-use |
+| "Allowing paste weakens OTP" | Blocking paste hurts accessibility without stopping server guessing | Enforce rate limits and secure verifiers; allow paste where appropriate |
+| "Extend offline privileges indefinitely during outages" | Delayed revocation, stale policy, no audit | Use time-bounded, scoped, fail-safe offline mode only |
+| "Verify lost keys at helpdesk via birth date" | Public personal data invites recovery bypass | Protected account-ownership verification and new binding |
 
-## 18. Ma trận kiểm thử khả dụng và an toàn
+## 18. Usability and Security Test Matrix
 
-Các kiểm thử chỉ áp dụng với **tài khoản thử, thiết bị được phép và môi trường lab/staging**, không làm gián đoạn hệ thống đang phục vụ người dùng. Kiểm tra cả trải nghiệm lẫn bảo đảm xác thực.
+Apply tests only to **test accounts, authorized devices, and lab/staging environments**, without disrupting production users. Verify both usability and authentication assurance.
 
-| Mã | Tình huống | Kết quả mong đợi |
-| --- | --- | --- |
-| **D1** | Người dùng không có smartphone, PC có USB và Internet | Đăng nhập bằng FIDO2 key phù hợp; không bắt mở app di động |
-| **D2** | Không có sóng di động, PC có mạng nội bộ | Không phụ thuộc SMS/push; phương án có verifier nội bộ hoạt động |
-| **D3** | Máy không có cổng USB phù hợp | Có phương thức/reader tương thích khác theo policy |
-| **D4** | Khóa FIDO2 chỉ có UP, policy cần UV | Verifier yêu cầu UV hoặc yếu tố bổ sung; không gắn nhãn MFA sai |
-| **D5** | Khóa FIDO2 đúng nhưng RP ID/origin hoặc challenge sai | Từ chối dù signature khác có thể hợp lệ |
-| **D6** | Token TOTP phần cứng không có Internet | Vẫn sinh mã cục bộ; server phải xác minh theo secret được đăng ký |
-| **D7** | Mã TOTP đã dùng được gửi lại | Không được chấp nhận lần thứ hai |
-| **D8** | HOTP token lệch counter trong lab | Quy trình resync có giới hạn, không bỏ kiểm soát thử sai |
-| **D9** | Người dùng chỉ có điện thoại cơ bản với sóng SMS | Nếu policy cho PSTN thì hoạt động với giới hạn; không gắn nhãn chống phishing |
-| **D10** | Không có sóng di động, đăng nhập buộc nhận SMS | Đường đó không khả dụng; có lựa chọn đủ bảo đảm khác |
-| **D11** | Client hoàn toàn không liên hệ được RP/IdP | Không tự cấp session trực tuyến mới; chỉ offline mode đã phê duyệt |
-| **O1** | Verifier nội bộ còn hoạt động nhưng mất Internet công cộng | MFA với verifier nội bộ hoạt động đúng policy |
-| **O2** | Offline policy/certificate cache quá hạn | Quyền nhạy cảm bị từ chối hoặc giảm theo chính sách an toàn |
-| **O3** | Credential bị thu hồi ở trung tâm khi thiết bị đang cách ly | Phân tích rủi ro cửa sổ offline, giới hạn quyền, đồng bộ khi nối lại |
-| **O4** | Đồng hồ TOTP hoặc máy verifier bị lệch | Xác minh theo sai số được phép, không mở cửa sổ vô hạn |
-| **O5** | Offline audit storage đầy hoặc có dấu hiệu sửa đổi | Fail-safe theo policy và không im lặng bỏ ghi nhận hoạt động nhạy cảm |
-| **A1** | Người dùng keyboard-only thực hiện đăng nhập | Có thể thao tác mọi bước mà không cần chuột |
-| **A2** | Người dùng dùng screen reader chọn phương thức/nhập PIN | Nhãn, lỗi, trạng thái và các bước có thể được đọc/điều hướng |
-| **A3** | Không thể đọc màn hình token OTP | Có lựa chọn đủ bảo đảm không đòi đọc/chép mã |
-| **A4** | Người dùng không thể dùng sinh trắc | Có PIN hoặc phương thức khác theo policy, không bị khóa ngoài |
-| **A5** | Người dùng thử paste OTP | Giao diện không chặn vô lý; verifier vẫn giới hạn thử và single-use |
-| **L1** | Khóa bảo mật bị mất nhưng còn khóa dự phòng | Có thể reauthenticate, thu hồi khóa mất, thêm khóa mới |
-| **L2** | Mất toàn bộ authenticator, không còn smartphone | Recovery hạn chế và có xác minh; không tắt MFA tùy tiện |
-| **L3** | Tài khoản admin đổi sang SMS yếu hơn | Từ chối nếu vi phạm assurance/phishing-resistance floor |
-| **L4** | Khóa/seed bị thu hồi nhưng session trước đó còn hoạt động | Áp chính sách thu hồi/reauth session, không giả định tự hết hiệu lực |
+| ID | Scenario | Expected result |
+|---|---|---|
+| **D1** | User has no smartphone, PC has USB and Internet | Signs in via compliant FIDO2 key; mobile app not required |
+| **D2** | No cellular signal, PC on internal network | Independent of SMS/push; internal verifier flow succeeds |
+| **D3** | Machine lacks matching USB port | Policy-compliant alternative method/reader available |
+| **D4** | FIDO2 key supports UP only, policy requires UV | Verifier requires UV or additional factor; never mislabeled as compliant MFA |
+| **D5** | Valid FIDO2 key, mismatched RP ID/origin or challenge | Rejected even if signature math on another input would pass |
+| **D6** | Hardware TOTP token without Internet | Generates code locally; server verifies against registered seed |
+| **D7** | Re-submitting an already-used TOTP code | Rejected on second attempt |
+| **D8** | HOTP token counter drifted in lab | Bounded resync workflow works without bypassing attempt limits |
+| **D9** | User has feature phone only with SMS signal | Works within limits if PSTN permitted by policy; not labeled phishing-resistant |
+| **D10** | No cellular signal, login demands SMS | Path unavailable; compliant alternative available |
+| **D11** | Client completely disconnected from RP/IdP | No new online session issued; only pre-approved offline mode allowed |
+| **O1** | Internal verifier running without public Internet | MFA via internal verifier obeys policy |
+| **O2** | Offline policy/certificate cache expired | Sensitive privileges denied or reduced per safe policy |
+| **O3** | Credential revoked centrally while endpoint is isolated | Offline window risk assessed, rights bounded, synced on reconnect |
+| **O4** | TOTP token or verifier clock drifted | Verified within allowed tolerance; window not widened indefinitely |
+| **O5** | Offline audit storage full or tampered | Fail-safe per policy; never silently drop sensitive action logs |
+| **A1** | Keyboard-only user signs in | Every step operable without a mouse |
+| **A2** | Screen reader user picks method / enters PIN | Labels, errors, states, and steps read/navigated cleanly |
+| **A3** | Cannot read OTP token display | Compliant copy-free/read-free option available |
+| **A4** | User cannot use biometrics | PIN or alternative per policy available; not locked out |
+| **A5** | User pastes OTP | UI does not block arbitrarily; verifier still enforces attempt limits and single-use |
+| **L1** | Security key lost while backup key remains | Can reauthenticate, revoke lost key, enroll replacement |
+| **L2** | All authenticators lost, no smartphone | Scoped, verified recovery; MFA not disabled arbitrarily |
+| **L3** | Admin account tries switching to weaker SMS | Denied if below assurance/phishing-resistance floor |
+| **L4** | Key/seed revoked while prior session active | Session revocation/reauth policy enforced rather than assuming auto-expiry |
 
-### 18.1. Đánh giá PASS cần quan sát gì?
+### 18.1. What Must Pass Evaluation Observe?
 
-- **Khả dụng:** người dùng thực tế có hoàn tất được trên phần cứng đang dùng không, có cần smartphone hoặc app riêng bị cấm không?
-- **Bằng chứng:** yếu tố gì được verifier kiểm tra; PIN/UV có được yêu cầu đúng không; binding đúng tài khoản không?
-- **Mức bảo đảm:** đạt AAL/phishing resistance bắt buộc theo chính sách hay chỉ thành công về mặt giao diện?
-- **Trạng thái:** mã OTP có bị chấp nhận lại, credential đã thu hồi còn dùng được không?
-- **Kết nối:** mất mạng ở đoạn nào; hệ thống có cấp quyền ngoài chính sách khi offline không?
-- **Trợ năng:** keyboard, screen reader, hiển thị thông báo và phương thức dự phòng có khả dụng không?
-- **Kiểm toán:** có thể giải thích quyết định mà không lưu secret hoặc dữ liệu cá nhân thừa không?
+- **Availability:** can real users finish on actual hardware without needing a smartphone or restricted app?
+- **Proof:** what factors did the verifier check; were PIN/UV properly enforced; was binding tied to the right account?
+- **Assurance:** did it genuinely achieve mandated AAL/phishing resistance rather than just UI completion?
+- **State:** are reused OTPs rejected and revoked credentials blocked?
+- **Connectivity:** where did the network drop; did offline mode grant out-of-policy access?
+- **Accessibility:** do keyboard, screen readers, status messages, and backups work?
+- **Auditability:** can decisions be explained without logging secrets or unnecessary personal data?
 
-## 19. Bài tập tình huống và tự đánh giá
+## 19. Scenario Exercises and Self-Assessment
 
-### Bài tập 1 — Không có điện thoại, vẫn có máy tính
+### Exercise 1 — No Phone, Computer Available
 
-Một người dùng laptop kết nối được Internet nhưng không sở hữu điện thoại thông minh, chỉ có cổng USB-C. Hãy thiết kế hai phương án MFA, chỉ rõ điều kiện cần về client/RP và sự khác biệt chống phishing.
+A user has a laptop with Internet access and only USB-C ports, but owns no smartphone. Design two MFA options, detailing client/RP requirements and phishing-resistance differences.
 
-### Bài tập 2 — Không có sóng di động trong nhà máy
+### Exercise 2 — No Cellular Signal Inside a Factory
 
-Nhà máy có mạng nội bộ và IdP nội bộ, nhưng không có sóng điện thoại. Hiện tại quy trình đăng nhập chỉ gửi push hoặc SMS. Hãy chọn phương thức thay thế, xây dựng luồng xác minh và chỉ ra verifier cần đặt ở đâu.
+A factory has an internal network and internal IdP, yet zero mobile signal. Current login relies on push or SMS. Choose alternatives, sketch the verification flow, and show where the verifier must live.
 
-### Bài tập 3 — Thiết bị OTP hoạt động mà server không vào được
+### Exercise 3 — Working OTP Token, Unreachable Server
 
-Một nhân viên dùng hardware TOTP token vẫn thấy mã mới, nhưng máy trạm mất liên lạc với verifier. Họ yêu cầu cấp quyền vì “mã đúng mà”. Giải thích giới hạn và đề xuất phương án vận hành được phê duyệt.
+An employee sees fresh codes on their hardware TOTP token, but their workstation lost contact with the verifier. They demand access saying "the code is valid." Explain the limitation and propose an approved operational workflow.
 
-### Bài tập 4 — Smartcard trong hệ thống cách ly
+### Exercise 4 — Smartcard in an Isolated System
 
-Một hệ thống công nghiệp dùng smartcard + PIN và không có kết nối trung tâm suốt nhiều ngày. Hãy lập danh sách kiểm soát về public key/certificate, dữ liệu thu hồi, tuổi policy, quyền offline, audit và đồng bộ sau kết nối.
+An industrial environment uses smartcards + PINs with zero central connectivity for days. List controls covering public keys/certificates, revocation data, policy freshness, offline privileges, auditing, and post-reconnect sync.
 
-### Bài tập 5 — Người dùng thị lực yếu
+### Exercise 5 — User With Low Vision
 
-Tổ chức chỉ cấp token TOTP với màn hình nhỏ, mã hết hạn nhanh; người dùng không đọc được mã. Thiết kế phương thức thay thế cùng mức bảo vệ và các kiểm thử trợ năng. Vì sao không nên giải quyết bằng cách cho OTP dùng lại nhiều lần?
+An organization issues only tiny-screen TOTP tokens with fast-expiring codes; a user cannot read them. Design an equal-protection alternative and accessibility tests. Why should this not be solved by allowing OTP reuse?
 
-### Bài tập 6 — Điện thoại cơ bản có SMS
+### Exercise 6 — Feature Phone With SMS
 
-Một người dùng chỉ có điện thoại cơ bản, vẫn nhận SMS nhưng không có dữ liệu Internet. Phân biệt **khả dụng** với **mức bảo đảm** của SMS; nêu biện pháp nếu buộc phải hỗ trợ và khi nào nên cấp khóa FIDO2.
+A user has only a basic phone receiving SMS with no mobile data. Distinguish **availability** from **assurance** for SMS; list safeguards if forced to support it and when a FIDO2 key should be issued instead.
 
-### Bài tập 7 — Máy dùng chung
+### Exercise 7 — Shared Kiosks
 
-Một thư viện có kiosk dùng chung, người dùng thay nhau đăng nhập dịch vụ nhạy cảm. Tại sao không nên dùng chung một passkey hoặc PIN của kiosk? Đề xuất phương thức cá nhân, session timeout và thu hồi dữ liệu sau đăng xuất.
+A library runs shared kiosks where patrons take turns signing into sensitive services. Why shouldn't a single kiosk passkey or PIN be shared? Propose individual methods, session timeouts, and post-logout cleanup.
 
-### Bài tập 8 — Phân phối và khôi phục
+### Exercise 8 — Rollout and Recovery
 
-Đơn vị phát khóa bảo mật cho 500 nhân viên không có smartphone. Sau một năm nhiều khóa bị mất; help desk bắt đầu tắt MFA để xử lý nhanh. Thiết kế quy trình inventory, dự phòng, recovery và chỉ số vận hành để tránh đường vòng đó.
+An agency issues security keys to 500 staff without smartphones. Over a year, many keys are lost; helpdesk starts turning off MFA for speed. Design inventory, backup, recovery, and operational metrics to eliminate that bypass.
 
-### Câu hỏi tự đánh giá
+### Self-Check Questions
 
-1. Smartphone có phải một loại yếu tố xác thực không?
-2. Vì sao FIDO2 security key không cần Internet riêng nhưng WebAuthn thông thường vẫn cần RP?
-3. TOTP/HOTP phần cứng hoạt động thế nào khi không có sóng?
-4. Điều gì làm mã OTP nhập tay kém chống phishing hơn WebAuthn?
-5. Touch (UP) khác User Verification (UV) thế nào?
-6. Chứng chỉ máy khác xác thực MFA người dùng ở đâu?
-7. Khi nào SMS vẫn có thể nhận được dù người dùng không có Internet di động?
-8. Ba mức offline được phân biệt như thế nào?
-9. Tại sao không thể bỏ qua revocation hoàn toàn khi offline?
-10. Những kiểm tra trợ năng nào cần cho người dùng keyboard-only và screen reader?
-11. Khi mất toàn bộ yếu tố, help desk có được cấp quyền bằng cách hỏi ngày sinh không?
-12. Vì sao một hardware OTP token có thể không đủ cho tài khoản bắt buộc chống phishing?
+1. Is a smartphone an authentication factor category?
+2. Why does a FIDO2 security key need no separate Internet, yet standard WebAuthn still needs an RP?
+3. How do hardware TOTP/HOTP tokens work without cellular coverage?
+4. What makes manually entered OTPs less phishing-resistant than WebAuthn?
+5. How does touch (UP) differ from User Verification (UV)?
+6. How does a machine certificate differ from user MFA?
+7. When can SMS still arrive even without mobile Internet?
+8. How are the three levels of "offline" distinguished?
+9. Why can't revocation be ignored completely while offline?
+10. What accessibility checks apply to keyboard-only and screen reader users?
+11. If all factors are lost, can helpdesk grant access simply by asking a birth date?
+12. Why might a hardware OTP token fall short for an account requiring phishing resistance?
 
-## 20. Gợi ý đáp án và tiêu chí đánh giá
+## 20. Suggested Answers and Grading Criteria
 
-**Bài 1:** Có thể dùng khóa FIDO2 USB-C có PIN/UV theo policy hoặc mật khẩu kết hợp hardware OTP; smartcard là một phương án khác nếu có reader. FIDO2 được kiểm tra đúng ràng buộc với RP/origin, trong khi OTP nhập tay có nguy cơ relay/phishing.
+**Exercise 1:** Use a USB-C FIDO2 key with PIN/UV per policy, or a password plus hardware OTP; a smartcard works if a reader is present. FIDO2 verifies binding to the RP/origin, whereas manually entered OTPs remain vulnerable to relay/phishing.
 
-**Bài 2:** Nếu có IdP/RP nội bộ, sử dụng FIDO2 với máy tính tương thích, smartcard hoặc token OTP qua verifier nội bộ; không phụ thuộc push/SMS không thể nhận. Cần kiểm tra bảo vệ kênh nội bộ, chứng thực người dùng, trạng thái và phiên.
+**Exercise 2:** With an internal IdP/RP, deploy FIDO2 on compatible computers, smartcards, or OTP tokens against the internal verifier—avoiding unreachable push/SMS. Verify internal channel protection, user authentication, state, and sessions.
 
-**Bài 3:** Token chỉ **tạo mã**, chưa có verifier xác nhận. Không cấp session mới chỉ vì người dùng đọc một con số. Khôi phục kết nối hoặc dùng cơ chế offline local authentication đã thiết kế, giới hạn quyền/thời gian.
+**Exercise 3:** The token only **generates codes**; no verifier has validated them. Never open a new online session just because someone holds a number. Restore connectivity or use a pre-designed local offline auth mode with tight privilege/time limits.
 
-**Bài 4:** Kiểm tra chain trust, certificate còn hạn, cơ chế kiểm tra hoặc cache thu hồi có TTL, khóa cục bộ, đồng hồ, chính sách offline, hạn quyền và log không sửa được tùy ý. Khi nối lại, đối chiếu revocation và audit; không duy trì quyền mạnh vô hạn khi trạng thái đã cũ.
+**Exercise 4:** Verify trust chains, certificate validity, revocation checks or TTL-bound caches, local lockouts, clocks, offline policies, privilege caps, and tamper-resistant logs. On reconnect, reconcile revocations and audits; never maintain stale high privileges indefinitely.
 
-**Bài 5:** Cung cấp phương thức không phải đọc mã như khóa FIDO2 có PIN/UV với client hỗ trợ, có thể dùng smartcard/reader phù hợp; kiểm thử với screen reader/keyboard, thông báo và thời gian. Không nới cửa sổ hoặc cho mã dùng nhiều lần vì làm giảm chống replay.
+**Exercise 5:** Provide copy-free/read-free methods such as FIDO2 keys with PIN/UV on supported clients, or suitable smartcard/reader setups; test with screen readers, keyboards, prompts, and timing. Never stretch windows or allow code reuse, as that weakens replay protection.
 
-**Bài 6:** SMS có thể tới điện thoại cơ bản qua sóng di động mà không cần Internet dữ liệu; nhưng dễ bị SIM swap và phishing, không tự chống phishing. Chỉ hỗ trợ khi policy cho phép và có kiểm soát; quyền cao nên ưu tiên authenticator mật mã.
+**Exercise 6:** SMS can reach feature phones via cellular without mobile data, yet remains vulnerable to SIM swap and phishing rather than resisting phishing. Support only when policy permits with safeguards; issue cryptographic authenticators for higher privileges.
 
-**Bài 7:** Credential trên kiosk dùng chung không thể quy trách nhiệm rõ theo người nếu chỉ có một tài khoản/khóa chung. Dùng khóa/smartcard của từng người, tách tài khoản và phiên, khóa màn hình khi rút thẻ, xóa dữ liệu phiên khi logout, giới hạn thời gian.
+**Exercise 7:** Shared kiosk credentials destroy individual accountability. Use personal keys/smartcards, separate accounts and sessions, lock screens on card removal, wipe session data at logout, and enforce timeouts.
 
-**Bài 8:** Phát khóa có xác minh người nhận, đăng ký credential riêng, cấp phương thức dự phòng, theo dõi trạng thái, thu hồi khi mất, có recovery giới hạn và help desk với quyền tối thiểu. Đo số lần bị khóa, thất lạc, thời gian khôi phục và các trường hợp được miễn MFA để phát hiện chính sách yếu.
+**Exercise 8:** Issue keys with recipient verification, individual bindings, backup authenticators, status tracking, prompt revocation on loss, scoped recovery, and least-privilege helpdesk roles. Track lockouts, loss rates, recovery times, and MFA exemptions to catch weak policies.
 
-**Tiêu chí bài làm đạt yêu cầu:** (1) nêu đúng đoạn kết nối đang thiếu; (2) chọn authenticator hoạt động được trên phần cứng thực; (3) chứng minh verifier vẫn kiểm tra **bằng chứng thật**; (4) giữ yêu cầu MFA/AAL và chống phishing nếu có; (5) có luồng dự phòng/recovery không hạ bảo mật; (6) kiểm tra trợ năng, thu hồi và quyền truy cập khi mất mạng.
+**Passing criteria:** (1) pinpoints the missing network link; (2) picks authenticators operable on real hardware; (3) ensures a verifier still checks **real proof**; (4) preserves MFA/AAL and phishing resistance; (5) designs non-downgrading backups/recovery; (6) tests accessibility, revocation, and offline access boundaries.
 
-## 21. Tổng kết
+## 21. Summary
 
-**Không có điện thoại thông minh không đồng nghĩa không thể xác thực đa yếu tố.** Khóa bảo mật FIDO2, smartcard + PIN, token TOTP/HOTP phần cứng và authenticator tích hợp trên máy tính là những phương án có thể triển khai tùy điều kiện người dùng và hệ thống. SMS/voice trên điện thoại cơ bản đôi khi hữu ích, nhưng có hạn chế bảo mật và không thay thế phương thức chống phishing cho tài nguyên yêu cầu mức bảo đảm cao.
+**Lacking a smartphone does not mean multi-factor authentication is impossible.** FIDO2 security keys, smartcards + PIN, hardware TOTP/HOTP tokens, and built-in platform authenticators are viable options depending on user and system realities. SMS/voice on feature phones can help conditionally, but carry security limits and cannot replace phishing-resistant methods for high-assurance resources.
 
-Điểm quyết định là **phân biệt thiết bị tạo bằng chứng ngoại tuyến với hệ thống xác minh**. Một khóa USB không cần SIM, một token TOTP không cần Internet; nhưng **cấp phiên đăng nhập mới vẫn cần verifier đáng tin**. Khi mạng cách ly hoàn toàn, phải có thiết kế offline riêng với khóa/policy được cấp trước, phạm vi và thời hạn quyền chặt chẽ, kiểm toán và xử lý thu hồi chậm — không phải chế độ “bỏ qua MFA”.
+The decisive distinction is **separating offline proof generation from verification**. A USB key needs no SIM and a TOTP token needs no Internet; however, **issuing a new sign-in session still requires a trusted verifier**. In completely isolated networks, pre-designed offline authentication with pre-staged keys/policies, tight privilege/duration bounds, auditing, and delayed-revocation handling is required—not an "MFA bypass" mode.
 
-Thiết kế tốt kết hợp **khả dụng, bảo đảm và khả năng tiếp cận**: cho người dùng nhiều phương thức phù hợp thực tế, kiểm thử với công nghệ hỗ trợ, chuẩn bị thiết bị dự phòng và khôi phục an toàn. Một cơ chế MFA chỉ an toàn trên lý thuyết nhưng không ai trong môi trường cần bảo vệ sử dụng được thì vẫn là thiết kế chưa hoàn chỉnh.
+Good design combines **availability, assurance, and accessibility**: offering multiple realistic methods, testing with assistive technologies, provisioning backups, and securing recovery. An MFA mechanism that is secure on paper yet unusable by the people it is meant to protect remains an incomplete design.
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): loại authenticator, MFA, rate limiting, phishing resistance, recovery và session.
-- [NIST SP 800-63B-4 — Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): cryptographic authenticator, activation secrets, OTP.
-- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): AAL1–3 và các điều kiện bảo đảm.
-- [W3C — Web Authentication Level 2](https://www.w3.org/TR/webauthn-2/): WebAuthn challenge, RP ID/origin, public-key credential, UP/UV.
-- [FIDO Alliance — FIDO2](https://fidoalliance.org/fido2/): FIDO2, WebAuthn, CTAP và roaming/platform authenticators.
-- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): passkey gắn thiết bị/đồng bộ và trải nghiệm đa thiết bị.
-- [RFC 6238 — TOTP](https://www.rfc-editor.org/rfc/rfc6238): OTP theo thời gian, đồng bộ và chống sử dụng lại.
-- [RFC 4226 — HOTP](https://www.rfc-editor.org/rfc/rfc4226): OTP theo counter và resynchronization.
-- [W3C — WCAG 2.2, Accessible Authentication (Minimum)](https://www.w3.org/TR/WCAG22/#accessible-authentication-minimum): khả năng tiếp cận các tác vụ xác thực.
-- [W3C — WCAG 2.2, Accessible Authentication (Enhanced)](https://www.w3.org/TR/WCAG22/#accessible-authentication-enhanced): các yêu cầu bổ sung cho xác thực tiếp cận được.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): lựa chọn phương thức, yếu tố dự phòng, khôi phục và quản trị vòng đời.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): bảo vệ luồng đăng nhập và xác thực lại.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): giới hạn phiên, thu hồi và trạng thái đăng nhập.
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): authenticator types, MFA, rate limiting, phishing resistance, recovery, and sessions.
+- [NIST SP 800-63B-4 — Authenticators](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/): cryptographic authenticators, activation secrets, OTP.
+- [NIST SP 800-63B-4 — Authentication Assurance Levels](https://pages.nist.gov/800-63-4/sp800-63b/aal/): AAL1–3 and assurance conditions.
+- [W3C — Web Authentication Level 2](https://www.w3.org/TR/webauthn-2/): WebAuthn challenge, RP ID/origin, public-key credentials, UP/UV.
+- [FIDO Alliance — FIDO2](https://fidoalliance.org/fido2/): FIDO2, WebAuthn, CTAP, and roaming/platform authenticators.
+- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/): device-bound/synced passkeys and multi-device experiences.
+- [RFC 6238 — TOTP](https://www.rfc-editor.org/rfc/rfc6238): time-based OTP, synchronization, and replay protection.
+- [RFC 4226 — HOTP](https://www.rfc-editor.org/rfc/rfc4226): counter-based OTP and resynchronization.
+- [W3C — WCAG 2.2, Accessible Authentication (Minimum)](https://www.w3.org/TR/WCAG22/#accessible-authentication-minimum): accessibility for authentication tasks.
+- [W3C — WCAG 2.2, Accessible Authentication (Enhanced)](https://www.w3.org/TR/WCAG22/#accessible-authentication-enhanced): enhanced requirements for accessible authentication.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html): method choice, backup factors, recovery, and lifecycle governance.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): protecting login and reauthentication flows.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session limits, revocation, and login state.

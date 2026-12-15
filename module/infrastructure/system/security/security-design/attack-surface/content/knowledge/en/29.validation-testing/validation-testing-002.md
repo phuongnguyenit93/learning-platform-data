@@ -1,326 +1,326 @@
-# Asset discovery verification (xác minh kết quả khám phá tài sản)
+# Asset Discovery Verification
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao kết quả asset discovery cần được xác minh trước khi dùng cho đánh giá bề mặt tấn công.
-- Kết hợp nhiều nguồn dữ liệu để kiểm tra độ đầy đủ, chính xác, tính mới và quyền sở hữu của inventory.
-- Phân biệt tài sản đang hoạt động, tài sản đã ngừng, tài sản tạm thời, tài sản trùng và tài sản chưa rõ owner.
-- Thiết kế quy trình đối soát giữa cloud API, DNS, network scan, endpoint telemetry, CMDB và service catalog.
-- Đo coverage, precision, recall, freshness và mức độ không chắc chắn của dữ liệu khám phá.
-- Kiểm thử có phạm vi, xử lý phát hiện sai và duy trì inventory theo chu kỳ.
+- Explain why asset discovery results must be verified before being used for attack surface assessment.
+- Combine multiple data sources to verify inventory completeness, accuracy, freshness, and ownership.
+- Distinguish active assets, decommissioned assets, ephemeral assets, duplicate assets, and assets with unknown owners.
+- Design a reconciliation workflow across cloud APIs, DNS, network scans, endpoint telemetry, CMDB, and service catalogs.
+- Measure coverage, precision, recall, freshness, and uncertainty of discovery data.
+- Conduct scoped testing, handle false findings, and maintain the inventory periodically.
 
-## 1. Asset discovery verification là gì?
+## 1. What is asset discovery verification?
 
-Asset discovery là quá trình tìm ra các tài sản công nghệ thuộc phạm vi tổ chức, chẳng hạn domain, IP, máy chủ, VM, container, workload, API, database, cloud resource, thiết bị mạng, tài khoản dịch vụ và ứng dụng SaaS. Công cụ discovery có thể thu thập từ cloud API, DNS, IPAM, network scan, EDR, agent, CMDB, service catalog hoặc dữ liệu vận hành.
+Asset discovery is the process of finding technology assets within an organization's scope, such as domains, IPs, servers, VMs, containers, workloads, APIs, databases, cloud resources, network devices, service accounts, and SaaS applications. Discovery tools may collect data from cloud APIs, DNS, IPAM, network scans, EDR, agents, CMDB, service catalogs, or operational data.
 
-**Asset discovery verification** là quá trình xác minh rằng kết quả khám phá phản ánh đúng tài sản thực tế, có đủ phạm vi, có nguồn bằng chứng rõ ràng và đủ mới để hỗ trợ quyết định bảo mật. Nó kiểm tra các câu hỏi:
+**Asset discovery verification** is the process of verifying that discovery results accurately reflect real assets, cover sufficient scope, have clear evidence sources, and are fresh enough to support security decisions. It examines these questions:
 
-- Tài sản có thật và đang tồn tại không?
-- Tài sản có thuộc phạm vi quản lý hoặc đánh giá không?
-- Inventory có bỏ sót tài sản nào không?
-- Một tài sản có bị ghi thành nhiều bản ghi hay nhiều tài sản bị gộp nhầm không?
-- Chủ sở hữu, môi trường, mức quan trọng và trạng thái có chính xác không?
-- Dữ liệu được thu thập lúc nào, từ nguồn nào và có còn hiệu lực không?
-- Có thể truy vết kết luận về một tài sản tới bằng chứng gốc không?
+- Is the asset real and currently existing?
+- Is the asset within management or assessment scope?
+- Does the inventory miss any assets?
+- Is a single asset recorded as multiple entries, or are multiple assets mistakenly merged?
+- Are the owner, environment, criticality, and status accurate?
+- When and from which source was the data collected, and is it still valid?
+- Can conclusions about an asset be traced back to original evidence?
 
-Trong module SECURITY_SECURITY_DESIGN_ATTACK_SURFACE, inventory là nền tảng để xác định điểm vào, luồng dữ liệu, ranh giới tin cậy và attack path. Nếu asset discovery sai, tổ chức có thể bỏ sót endpoint công khai, đánh giá nhầm môi trường production, không biết ai chịu trách nhiệm hoặc ưu tiên khắc phục sai tài sản.
+In the SECURITY_SECURITY_DESIGN_ATTACK_SURFACE module, inventory is the foundation for identifying entry points, data flows, trust boundaries, and attack paths. If asset discovery is inaccurate, an organization may miss public endpoints, misclassify production environments, not know who is accountable, or prioritize remediation on the wrong assets.
 
-Discovery không đồng nghĩa verification. Một scanner phát hiện IP đang phản hồi chỉ cho biết có một endpoint phản hồi tại thời điểm kiểm tra; nó chưa chứng minh hostname, owner, vai trò nghiệp vụ, môi trường hay phạm vi dữ liệu của tài sản đó.
+Discovery does not equal verification. A scanner finding a responsive IP only shows that an endpoint responded at the time of inspection; it does not prove the hostname, owner, business role, environment, or data scope of that asset.
 
-## 2. Vì sao phải xác minh kết quả discovery?
+## 2. Why must discovery results be verified?
 
-Các nguồn discovery thường có điểm mù và sai lệch riêng:
+Discovery sources each have their own blind spots and biases:
 
-- Cloud API chỉ nhìn thấy account, subscription, project hoặc region mà identity thu thập được phép đọc.
-- Network scan chỉ thấy tài sản có thể tiếp cận từ vị trí scan, trong cửa sổ thời gian và với giao thức được kiểm tra.
-- DNS cho thấy tên và record đã được công bố hoặc lưu trong zone; record cũ có thể trỏ tới IP đã thay đổi.
-- EDR hoặc agent chỉ báo cáo endpoint đã cài agent và còn gửi telemetry.
-- CMDB có thể chậm cập nhật, chứa tài sản đã ngừng hoặc thiếu tài sản tạo tự động.
-- Service catalog có thể ghi dịch vụ logic nhưng không mô tả đầy đủ instance, replica hoặc endpoint phụ.
-- Cloud workload, container và IP tạm thời có thể được tạo rồi xóa giữa hai lần thu thập.
-- SaaS và tài khoản shadow IT có thể không xuất hiện trong inventory hạ tầng truyền thống.
+- Cloud APIs only see accounts, subscriptions, projects, or regions that the collector identity is permitted to read.
+- Network scans only see assets reachable from the scan vantage point, within the scan window, and over the tested protocols.
+- DNS shows published names and records stored in zones; stale records may point to IPs that have changed.
+- EDR or agents only report endpoints where the agent is installed and still sending telemetry.
+- CMDBs may lag behind updates, retain decommissioned assets, or miss automatically provisioned assets.
+- Service catalogs may record logical services without fully describing instances, replicas, or auxiliary endpoints.
+- Ephemeral cloud workloads, containers, and IPs may be created and deleted between collection runs.
+- SaaS and shadow IT accounts may not appear in traditional infrastructure inventories.
 
-Không có một nguồn duy nhất luôn đầy đủ. Verification kết hợp nhiều nguồn độc lập, hiểu giới hạn từng nguồn và ghi rõ những phần chưa thể xác minh.
+No single source is always complete. Verification combines multiple independent sources, accounts for each source's limitations, and explicitly records what cannot yet be verified.
 
-### Hậu quả khi inventory không chính xác
+### Consequences of an inaccurate inventory
 
-| Sai lệch | Hậu quả bảo mật hoặc vận hành |
+| Discrepancy | Security or Operational Consequence |
 |---|---|
-| Bỏ sót tài sản | Endpoint hoặc dịch vụ không được vá, giám sát hoặc kiểm thử. |
-| Gán sai owner | Cảnh báo và finding không có người xử lý; thay đổi không được phê duyệt. |
-| Sai môi trường | Tài sản production bị xếp như test hoặc ngược lại. |
-| Gộp nhầm tài sản | Bằng chứng, lỗ hổng và quyền của hai tài sản bị trộn lẫn. |
-| Giữ tài sản đã ngừng | Báo cáo phình to, làm sai ưu tiên và che khuất tài sản đang hoạt động. |
-| Dữ liệu quá cũ | Quyết định dựa trên hostname, IP, exposure hoặc phiên bản không còn đúng. |
-| Thiếu quan hệ phụ thuộc | Không thấy service, workload, storage hoặc identity liên quan tới attack path. |
+| Missing assets | Endpoints or services are not patched, monitored, or tested. |
+| Wrong owner assigned | Alerts and findings go unaddressed; changes lack proper approval. |
+| Wrong environment | Production assets are treated as test assets or vice versa. |
+| Assets mistakenly merged | Evidence, vulnerabilities, and permissions of two assets are mixed together. |
+| Retaining decommissioned assets | Reports bloat, skewing prioritization and obscuring active assets. |
+| Stale data | Decisions rely on outdated hostnames, IPs, exposures, or versions. |
+| Missing dependencies | Related services, workloads, storage, or identities in attack paths are missed. |
 
-## 3. Xác định phạm vi và đơn vị tài sản
+## 3. Defining scope and asset units
 
-Trước khi đối soát, thống nhất thế nào là một asset và cách định danh ổn định. Một dịch vụ logic có thể chạy trên nhiều VM, pod, container hoặc region. Một IP có thể được tái sử dụng cho nhiều workload theo thời gian. Một hostname có thể có nhiều địa chỉ do load balancing hoặc DNS rotation.
+Before reconciliation, agree on what constitutes an asset and how to assign stable identifiers. A logical service may run across multiple VMs, pods, containers, or regions. An IP may be reused for different workloads over time. A hostname may resolve to multiple addresses due to load balancing or DNS rotation.
 
-Nên phân biệt:
+Distinguish among:
 
-- **Business/service asset:** ứng dụng hoặc dịch vụ mà người dùng và hệ thống phụ thuộc.
-- **Infrastructure asset:** VM, host, cluster, network device, storage, database và cloud resource.
-- **Workload asset:** container, pod, function, job hoặc process chạy theo vòng đời ngắn.
-- **Exposure asset:** domain, subdomain, IP public, API endpoint, listener hoặc giao diện quản trị.
-- **Identity asset:** user, service account, workload identity, key, certificate và role.
-- **Data asset:** database, bucket, file share, queue, dataset và bản sao dữ liệu.
-- **External/vendor asset:** SaaS, domain đối tác, API bên ngoài hoặc hạ tầng được bên thứ ba vận hành nhưng có kết nối tới tổ chức.
+- **Business/service asset:** applications or services that users and systems depend on.
+- **Infrastructure asset:** VMs, hosts, clusters, network devices, storage, databases, and cloud resources.
+- **Workload asset:** short-lived containers, pods, functions, jobs, or processes.
+- **Exposure asset:** domains, subdomains, public IPs, API endpoints, listeners, or administrative interfaces.
+- **Identity asset:** users, service accounts, workload identities, keys, certificates, and roles.
+- **Data asset:** databases, buckets, file shares, queues, datasets, and data copies.
+- **External/vendor asset:** SaaS, partner domains, external APIs, or third-party-operated infrastructure connected to the organization.
 
-### Khóa định danh và quan hệ
+### Identifier keys and relationships
 
-Ưu tiên ID do nền tảng cấp, chẳng hạn cloud resource ID, VM instance ID, cluster UID, account ID hoặc service identifier. Khi không có ID ổn định, dùng tổ hợp thuộc tính có thời gian hiệu lực như hostname, cloud account, region, resource type và thời điểm quan sát. Không dùng IP đơn lẻ làm định danh lâu dài nếu IP có thể thay đổi hoặc tái sử dụng.
+Prefer platform-issued IDs, such as cloud resource IDs, VM instance IDs, cluster UIDs, account IDs, or service identifiers. When no stable ID exists, use a combination of attributes with validity windows, such as hostname, cloud account, region, resource type, and observation timestamp. Do not use a standalone IP as a long-term identifier if IPs can change or be reused.
 
-Lưu quan hệ giữa tài sản: service chạy trên workload nào, workload thuộc cluster nào, domain trỏ tới load balancer nào, API gọi database nào và identity nào có quyền truy cập. Các quan hệ này giúp phân biệt một tài sản duy nhất với nhiều thành phần của cùng một dịch vụ.
+Store relationships between assets: which workload runs a service, which cluster owns a workload, which load balancer a domain points to, which database an API calls, and which identities have access. These relationships distinguish a single asset from multiple components of the same service.
 
-## 4. Nguồn dữ liệu để xác minh
+## 4. Data sources for verification
 
 ### 4.1 Cloud control plane
 
-Thu thập danh sách resource từ API của cloud provider trên tất cả account, subscription, project và region trong phạm vi. Xác minh quyền đọc của collector, thời điểm đồng bộ, trạng thái resource, tag, owner và quan hệ mạng. Kiểm tra cả resource tạm thời, serverless, managed service, snapshot và resource không có tag.
+Collect resource lists from cloud provider APIs across all accounts, subscriptions, projects, and regions in scope. Verify collector read permissions, sync timestamps, resource states, tags, owners, and network relationships. Check ephemeral resources, serverless resources, managed services, snapshots, and untagged resources.
 
-### 4.2 DNS, certificate và domain data
+### 4.2 DNS, certificate, and domain data
 
-Đối soát zone nội bộ, DNS provider, registrar, certificate inventory và nguồn quan sát domain được phê duyệt. Một record có thể đã hết hiệu lực hoặc trỏ tới hạ tầng nhà cung cấp. Xác minh quyền sở hữu domain, owner nghiệp vụ, mục đích và trạng thái endpoint trước khi gán nó cho một hệ thống.
+Reconcile internal zones, DNS providers, registrars, certificate inventories, and approved domain observation sources. A record may be expired or point to provider infrastructure. Verify domain ownership, business owner, purpose, and endpoint status before attributing it to a system.
 
 ### 4.3 Network discovery
 
-Scan chủ động trong phạm vi được phê duyệt có thể xác nhận host phản hồi, port mở và một số dịch vụ. Kết quả cần ghi vị trí scan, thời gian, phương pháp, protocol, timeout và giới hạn. Scan từ một subnet không chứng minh endpoint không thể truy cập từ vùng khác. Kết hợp flow log, firewall rule, routing và scan từ các vùng đại diện.
+Active scanning within approved scope can confirm responsive hosts, open ports, and some services. Results must record scan location, timestamp, method, protocol, timeout, and limitations. Scanning from one subnet does not prove an endpoint is unreachable from other zones. Combine flow logs, firewall rules, routing, and scans from representative vantage points.
 
-### 4.4 EDR, MDM và endpoint agent
+### 4.4 EDR, MDM, and endpoint agents
 
-Telemetry từ agent có thể cung cấp hostname, OS, process, user, phần mềm và thời điểm liên lạc cuối. Xác minh agent coverage, trạng thái health, duplicate agent ID, máy đã reinstall và endpoint offline dài ngày. Không xem “không có telemetry” là bằng chứng tài sản không tồn tại.
+Agent telemetry can provide hostname, OS, processes, users, software, and last contact time. Verify agent coverage, health status, duplicate agent IDs, reinstalled machines, and endpoints offline for extended periods. Do not treat "no telemetry" as proof that an asset does not exist.
 
-### 4.5 CMDB, service catalog và owner records
+### 4.5 CMDB, service catalogs, and owner records
 
-CMDB và service catalog cung cấp ngữ cảnh nghiệp vụ, owner, criticality, môi trường và phụ thuộc. Đối chiếu với nguồn kỹ thuật để phát hiện bản ghi cũ, owner đã rời tổ chức, service chưa có owner hoặc resource thực tế chưa được đăng ký.
+CMDBs and service catalogs provide business context, owners, criticality, environments, and dependencies. Cross-check against technical sources to uncover stale records, departed owners, ownerless services, or unregistered live resources.
 
-### 4.6 SaaS, identity và nguồn bên thứ ba
+### 4.6 SaaS, identity, and third-party sources
 
-Đối soát danh sách ứng dụng SaaS, enterprise app, OAuth integration, API token, SSO application, vendor connection và domain do tổ chức sở hữu. Xác minh phạm vi quyền của connector và tài khoản thu thập; ghi rõ nguồn dữ liệu có giới hạn hoặc không có quyền truy cập.
+Reconcile lists of SaaS apps, enterprise apps, OAuth integrations, API tokens, SSO applications, vendor connections, and organization-owned domains. Verify connector permission scopes and collector accounts; clearly document sources with limited or no access.
 
-## 5. Quy trình xác minh discovery
+## 5. Discovery verification workflow
 
-1. **Định nghĩa scope:** ghi account, domain, subnet, region, môi trường, loại tài sản và ngoại lệ.
-2. **Kiểm tra quyền thu thập:** xác minh collector có quyền đọc đủ phạm vi; lưu thời điểm và danh tính collector.
-3. **Thu thập từ nhiều nguồn:** lấy cloud inventory, DNS, network, EDR, CMDB, service catalog và dữ liệu được phép khác.
-4. **Chuẩn hóa:** chuyển tên, trạng thái, timestamp, loại tài sản, ID và môi trường về schema thống nhất.
-5. **Ghép bản ghi:** đối chiếu theo ID ổn định và quan hệ; đánh dấu khả năng trùng thay vì tự động gộp khi bằng chứng chưa đủ.
-6. **Xác nhận tồn tại:** kiểm tra trạng thái resource, telemetry gần nhất, listener, DNS, API hoặc bằng chứng từ owner.
-7. **Xác nhận owner và ngữ cảnh:** đối chiếu tag, service catalog, deployment manifest và nhóm vận hành.
-8. **Xử lý bất đồng:** ghi nguồn nào mâu thuẫn, mức tin cậy, người cần xác nhận và hạn xử lý.
-9. **Đo coverage và freshness:** tính tỷ lệ tài sản có bằng chứng, owner, trạng thái và thời điểm cập nhật đạt yêu cầu.
-10. **Xuất kết quả có thể truy vết:** lưu nguồn, thời điểm, phương pháp, quyết định và lý do thay đổi inventory.
+1. **Define scope:** document accounts, domains, subnets, regions, environments, asset types, and exclusions.
+2. **Check collection permissions:** verify collectors have sufficient read scope; record collection time and collector identity.
+3. **Collect from multiple sources:** pull cloud inventory, DNS, network, EDR, CMDB, service catalog, and other authorized data.
+4. **Normalize:** map names, states, timestamps, asset types, IDs, and environments into a unified schema.
+5. **Match records:** correlate by stable IDs and relationships; flag potential duplicates rather than auto-merging when evidence is insufficient.
+6. **Confirm existence:** check resource status, recent telemetry, listeners, DNS, APIs, or owner evidence.
+7. **Confirm owner and context:** cross-check tags, service catalogs, deployment manifests, and operations teams.
+8. **Handle conflicts:** record conflicting sources, confidence level, verifier needed, and resolution deadline.
+9. **Measure coverage and freshness:** calculate the proportion of assets meeting evidence, owner, status, and update recency requirements.
+10. **Output traceable results:** store sources, timestamps, methods, decisions, and reasons for inventory changes.
 
 ```mermaid
 flowchart TD
-    A[Định nghĩa scope và tiêu chí] --> B[Thu thập nhiều nguồn]
-    B --> C[Chuẩn hóa và ghép bản ghi]
-    C --> D{Có bằng chứng xác nhận?}
-    D -- Có --> E[Xác nhận tồn tại, owner và trạng thái]
-    D -- Chưa --> F[Đưa vào hàng đợi xác minh]
-    E --> G[Đo coverage, freshness và sai lệch]
+    A[Define scope and criteria] --> B[Collect from multiple sources]
+    B --> C[Normalize and match records]
+    C --> D{Corroborating evidence?}
+    D -- Yes --> E[Confirm existence, owner, and status]
+    D -- Not yet --> F[Queue for verification]
+    E --> G[Measure coverage, freshness, and discrepancies]
     F --> G
-    G --> H[Cập nhật inventory có provenance]
-    H --> I[Theo dõi thay đổi và discovery định kỳ]
+    G --> H[Update inventory with provenance]
+    H --> I[Monitor changes and run periodic discovery]
 ```
 
-## 6. Đối soát và hợp nhất dữ liệu
+## 6. Data reconciliation and merging
 
-Hai nguồn có thể mô tả cùng một tài sản bằng tên hoặc ID khác nhau. Cần xác định quy tắc ghép và thứ tự ưu tiên theo từng trường, không chọn một nguồn làm chuẩn cho mọi thuộc tính.
+Two sources may describe the same asset using different names or IDs. Define matching rules and field-level precedence rather than treating a single source as authoritative for every attribute.
 
-Ví dụ:
+For example:
 
-- Cloud API có thể là nguồn tốt cho resource ID, account, region và trạng thái cloud.
-- EDR có thể là nguồn tốt cho OS, agent health và last seen của endpoint.
-- DNS provider có thể là nguồn tốt cho record hiện hành trong zone.
-- Service catalog hoặc owner record có thể là nguồn tốt cho business owner và criticality.
-- Network scan có thể là bằng chứng cho khả năng tiếp cận và listener tại thời điểm scan.
+- Cloud APIs may be authoritative for resource ID, account, region, and cloud state.
+- EDR may be authoritative for OS, agent health, and endpoint last seen.
+- DNS providers may be authoritative for current records in a zone.
+- Service catalogs or owner records may be authoritative for business owner and criticality.
+- Network scans provide evidence of reachability and listeners at scan time.
 
-### Quy tắc ghép bản ghi
+### Record matching rules
 
-- Ưu tiên ID bất biến hoặc ID nền tảng khi cùng phạm vi.
-- Kết hợp hostname, cloud ID, MAC, certificate identity, cluster UID và thời gian khi cần.
-- Ghi khoảng thời gian hiệu lực cho IP, hostname, owner và trạng thái.
-- Không gộp chỉ vì hai bản ghi có cùng IP hoặc tên gần giống.
-- Giữ lịch sử và nguồn của mỗi thuộc tính; tránh ghi đè bằng dữ liệu cũ.
-- Khi không đủ bằng chứng, giữ bản ghi riêng và gắn trạng thái “cần xác minh”.
+- Prefer immutable or platform-assigned IDs within the same scope.
+- Combine hostname, cloud ID, MAC, certificate identity, cluster UID, and timestamps when needed.
+- Record validity intervals for IPs, hostnames, owners, and statuses.
+- Do not merge solely because two records share an IP or similar name.
+- Preserve history and source for each attribute; avoid overwriting with older data.
+- When evidence is insufficient, keep records separate and mark them "needs verification".
 
-### Phát hiện trùng và tài sản bị gộp nhầm
+### Detecting duplicates and mis-merged assets
 
-Trùng lặp có thể xảy ra khi agent được cài lại, VM clone giữ hostname, container được tái tạo hoặc collector gửi cùng resource từ nhiều account. Ngược lại, một load balancer có thể đại diện cho nhiều backend và không nên bị gộp với từng backend. Xác minh loại quan hệ: cùng một tài sản, bản sao, thành phần con, alias, frontend/backend hay resource được thay thế.
+Duplicates can occur when an agent is reinstalled, a VM clone retains a hostname, a container is recreated, or collectors report the same resource across multiple accounts. Conversely, a load balancer may front many backends and must not be merged with individual backends. Verify the relationship type: same asset, replica, subcomponent, alias, frontend/backend, or replaced resource.
 
-## 7. Xác minh tài sản chưa biết và shadow IT
+## 7. Verifying unknown assets and shadow IT
 
-Một tài sản không có trong CMDB không nhất thiết là tài sản trái phép. Nó có thể vừa được tạo, do vendor quản lý, do team tự phục vụ hoặc do nguồn inventory chưa đồng bộ. Xử lý theo trạng thái và bằng chứng:
+An asset missing from the CMDB is not necessarily unauthorized. It may be newly created, vendor-managed, self-service provisioned, or out of sync across inventory sources. Process by status and evidence:
 
-1. Ghi nhận nguồn phát hiện và thời điểm quan sát.
-2. Xác định domain, IP, cloud account, certificate, network path hoặc identity liên quan.
-3. Kiểm tra xem tài sản có thuộc phạm vi tổ chức, vendor hay tenant được ủy quyền không.
-4. Tìm owner qua tag, repo, deployment metadata, DNS, service catalog hoặc nhóm vận hành.
-5. Xác định có public exposure, dữ liệu nhạy cảm hoặc quyền cao không.
-6. Gán trạng thái: xác nhận hợp lệ, chưa rõ owner, ngoài phạm vi, tài sản tạm thời, nghi ngờ trái phép hoặc đã ngừng.
-7. Chuyển cho owner xử lý theo quy trình; không tự động xóa tài sản chỉ vì thiếu bản ghi CMDB.
+1. Record the detection source and observation timestamp.
+2. Identify the related domain, IP, cloud account, certificate, network path, or identity.
+3. Check whether the asset falls under an authorized organization, vendor, or tenant scope.
+4. Locate the owner via tags, repositories, deployment metadata, DNS, service catalog, or operations teams.
+5. Determine whether it has public exposure, sensitive data, or high privileges.
+6. Assign a status: confirmed valid, unknown owner, out of scope, ephemeral asset, suspected unauthorized, or decommissioned.
+7. Route to the owner via standard processes; do not automatically delete an asset solely for lacking a CMDB record.
 
-Tài sản không rõ owner nhưng có exposure công khai hoặc quyền cao cần được ưu tiên xác minh. Nếu cần containment, thực hiện theo quy trình và phạm vi được phê duyệt, giữ bằng chứng và thông báo owner hoặc người có thẩm quyền.
+Assets with unknown owners that have public exposure or high privileges must be prioritized for verification. If containment is needed, follow approved procedures and scope, preserve evidence, and notify the owner or authorized personnel.
 
-## 8. Xác minh trạng thái và freshness
+## 8. Verifying status and freshness
 
-Trạng thái tài sản nên phân biệt rõ:
+Asset status should clearly distinguish:
 
-- **Active:** có bằng chứng tài sản đang hoạt động hoặc được quản lý.
-- **Inactive:** chưa thấy hoạt động trong cửa sổ quan sát nhưng chưa xác nhận đã ngừng.
-- **Decommissioned:** có bằng chứng chính thức về việc ngừng hoặc xóa.
-- **Ephemeral:** tồn tại ngắn hạn theo vòng đời workload, job hoặc autoscaling.
-- **Unknown:** chưa đủ bằng chứng để xác định.
-- **Out of scope:** được xác nhận không thuộc phạm vi quản lý hoặc đánh giá.
+- **Active:** evidence shows the asset is running or managed.
+- **Inactive:** no activity observed within the window, but decommissioning is not confirmed.
+- **Decommissioned:** formal evidence confirms retirement or deletion.
+- **Ephemeral:** short-lived according to workload, job, or autoscaling lifecycle.
+- **Unknown:** insufficient evidence to determine status.
+- **Out of scope:** confirmed outside management or assessment scope.
 
-Không tự động chuyển một tài sản sang decommissioned chỉ vì không có heartbeat. Agent có thể offline, máy có thể ngủ hoặc tài sản chỉ hoạt động theo lịch. Dùng nguồn bổ sung như cloud state, deployment controller, owner confirmation và lịch tác vụ.
+Do not automatically mark an asset as decommissioned simply because a heartbeat is missing. Agents can go offline, machines can sleep, or assets may run on a schedule. Use corroborating sources such as cloud state, deployment controllers, owner confirmation, and job schedules.
 
-### Freshness và thời hạn dữ liệu
+### Freshness and data staleness
 
-Mỗi nguồn cần có mục tiêu freshness phù hợp. Resource cloud có thể cần đồng bộ thường xuyên hơn tài sản vật lý; chứng thư, DNS và domain có thể cần theo dõi theo sự kiện; CMDB cần cập nhật khi owner hoặc service thay đổi. Ghi rõ `observed_at`, `source_updated_at`, `last_seen` và thời hạn dữ liệu được xem là mới.
+Each source needs appropriate freshness targets. Cloud resources may require more frequent syncing than physical assets; certificates, DNS, and domains may require event-driven tracking; CMDB needs updates when owners or services change. Record `observed_at`, `source_updated_at`, `last_seen`, and the threshold for considering data fresh.
 
-Một inventory nên đánh dấu bản ghi stale khi quá thời hạn, nhưng không xóa lịch sử. Bản ghi stale vẫn hữu ích để phát hiện tài sản biến mất bất thường, thay đổi owner hoặc khoảng trống telemetry.
+An inventory should flag stale records once past their threshold, without deleting history. Stale records remain valuable for spotting assets that disappear unexpectedly, owner changes, or telemetry gaps.
 
-## 9. Đo chất lượng discovery
+## 9. Measuring discovery quality
 
-Không có một con số duy nhất mô tả chất lượng. Dùng nhiều chỉ số với mẫu số và phạm vi rõ ràng:
+No single number captures quality. Use multiple metrics with clear denominators and scopes:
 
-| Chỉ số | Ý nghĩa | Cách diễn giải |
+| Metric | Meaning | Interpretation |
 |---|---|---|
-| Coverage | Tỷ lệ tài sản trong scope có mặt trong inventory. | Coverage thấp có thể cho thấy nguồn thiếu, quyền collector hạn chế hoặc tài sản chưa biết. |
-| Precision | Tỷ lệ bản ghi được xác nhận là tài sản hợp lệ trong các bản ghi đã phát hiện. | Precision thấp thường do false positive, dữ liệu cũ hoặc ghép sai. |
-| Recall | Tỷ lệ tài sản thực tế trong tập kiểm chứng được discovery phát hiện. | Recall thấp cho thấy còn tài sản bị bỏ sót. |
-| Freshness | Tỷ lệ bản ghi được cập nhật trong thời hạn mục tiêu. | Dữ liệu cũ làm giảm giá trị của exposure và owner. |
-| Owner coverage | Tỷ lệ tài sản có owner được xác nhận. | Tỷ lệ thấp làm chậm xử lý finding. |
-| Attribute completeness | Tỷ lệ tài sản có đủ trường bắt buộc như môi trường, loại, exposure và criticality. | Thiếu thuộc tính làm sai ưu tiên. |
-| Duplicate rate | Tỷ lệ bản ghi trùng chưa được hợp nhất hoặc phân loại. | Tỷ lệ cao làm sai số lượng và báo cáo. |
-| Unknown asset rate | Tỷ lệ tài sản chưa rõ owner hoặc mục đích. | Cần phân tích theo exposure và mức quan trọng. |
+| Coverage | Percentage of in-scope assets present in the inventory. | Low coverage may indicate missing sources, restricted collector permissions, or unknown assets. |
+| Precision | Percentage of discovered records confirmed as valid assets. | Low precision typically stems from false positives, stale data, or incorrect matching. |
+| Recall | Percentage of actual assets in a reference set found by discovery. | Low recall indicates assets are still being missed. |
+| Freshness | Percentage of records updated within the target window. | Stale data degrades the value of exposure and ownership data. |
+| Owner coverage | Percentage of assets with a confirmed owner. | Low coverage slows down finding remediation. |
+| Attribute completeness | Percentage of assets with required fields such as environment, type, exposure, and criticality. | Missing attributes distort prioritization. |
+| Duplicate rate | Percentage of duplicate records not yet merged or classified. | High rates skew counts and reporting. |
+| Unknown asset rate | Percentage of assets without a known owner or purpose. | Must be analyzed by exposure and criticality. |
 
-### Ví dụ tính coverage
+### Coverage calculation example
 
-Giả sử một phạm vi có 500 cloud resource theo API control plane. Inventory tổng hợp có 470 resource khớp ID và trạng thái. Coverage theo nguồn cloud này là:
+Suppose a scope contains 500 cloud resources according to the control plane API. The consolidated inventory matches 470 resources by ID and status. Coverage for this cloud source is:
 
 \[
 \text{Coverage} = \frac{470}{500} \times 100\% = 94\%
 \]
 
-Phần 6% còn lại cần được phân loại: thiếu quyền đọc, lỗi đồng bộ, resource tạm thời, sai scope hay lỗi pipeline. Con số 94% chỉ phản ánh phạm vi cloud API đã chọn; nó không chứng minh coverage của domain, SaaS, network hoặc tài sản không được quản lý qua cloud đó.
+The remaining 6% must be categorized: missing read permissions, sync failures, ephemeral resources, wrong scope, or pipeline bugs. The 94% figure reflects only that selected cloud API scope; it does not prove coverage for domains, SaaS, networks, or assets unmanaged by that cloud.
 
-### Dùng tập tham chiếu để đo recall
+### Using a reference set to measure recall
 
-Muốn đo recall, cần một tập tham chiếu độc lập có độ tin cậy đủ cao, ví dụ danh sách resource từ control plane đầy đủ quyền hoặc kiểm kê vật lý được xác nhận. Nếu chính tập tham chiếu cũng thiếu tài sản, recall tính ra sẽ bị đánh giá cao hơn thực tế. Ghi rõ nguồn, thời điểm, scope và giới hạn của tập tham chiếu.
+Measuring recall requires an independent, high-confidence reference set, such as a full-privilege control plane resource list or a verified physical audit. If the reference set itself misses assets, calculated recall will be overstated. Document the source, timestamp, scope, and limitations of the reference set.
 
-## 10. Bằng chứng và provenance
+## 10. Evidence and provenance
 
-Mỗi kết luận trong inventory cần truy vết được tới bằng chứng:
+Every conclusion in the inventory must trace back to evidence:
 
-- Source system và collector identity.
-- Timestamp thu thập, timestamp nguồn cập nhật và khoảng hiệu lực.
-- Query, API scope, region, subnet hoặc vị trí scan.
-- ID tài sản gốc và thuộc tính được dùng để ghép.
-- Trạng thái, kết quả kiểm tra và lý do thay đổi.
-- Người hoặc quy trình xác nhận owner, môi trường và criticality.
-- Confidence level hoặc trạng thái cần xác minh.
+- Source system and collector identity.
+- Collection timestamp, source update timestamp, and validity interval.
+- Query, API scope, region, subnet, or scan vantage point.
+- Original asset ID and attributes used for matching.
+- Status, verification result, and reason for change.
+- Person or process confirming owner, environment, and criticality.
+- Confidence level or verification-needed status.
 
-Không lưu credential, token hoặc dữ liệu payload nhạy cảm trong bằng chứng. Khi cần giữ scan result hoặc API response, loại bỏ bí mật và giới hạn quyền truy cập. Lưu dấu vết thay đổi để có thể giải thích vì sao tài sản được thêm, gộp, đổi owner, đánh dấu inactive hoặc loại khỏi scope.
+Do not store credentials, tokens, or sensitive payload data in evidence. When preserving scan results or API responses, strip secrets and restrict access. Keep a change trail to explain why an asset was added, merged, reassigned, marked inactive, or excluded from scope.
 
-## 11. Kiểm thử quy trình discovery
+## 11. Testing the discovery process
 
-Kiểm thử discovery cần xác minh cả khả năng thu thập lẫn cách hệ thống xử lý dữ liệu:
+Testing discovery should verify both collection capability and data processing behavior:
 
-| Ca kiểm thử | Mục tiêu | Kết quả mong đợi |
+| Test Case | Objective | Expected Result |
 |---|---|---|
-| Cloud scope | Bỏ một region hoặc account khỏi quyền collector. | Hệ thống phát hiện coverage gap và báo rõ scope chưa được đọc. |
-| Permission failure | Thu hồi quyền đọc một loại resource. | Lỗi được ghi nhận; không coi dữ liệu thiếu là tài sản đã xóa. |
-| Ephemeral workload | Tạo và xóa workload giữa hai chu kỳ scan. | Có thể phát hiện qua event/API/telemetry phù hợp hoặc ghi rõ giới hạn polling. |
-| Duplicate identity | Cài lại agent hoặc clone hostname. | Không gộp nhầm hai tài sản; lịch sử identity được giữ. |
-| IP reuse | Gán cùng IP cho resource khác ở thời điểm khác. | Inventory giữ thời gian hiệu lực và không nhầm owner. |
-| DNS stale record | Giữ record trỏ tới endpoint đã thay đổi. | Record được đánh dấu stale hoặc cần xác minh; không kết luận endpoint vẫn thuộc tổ chức. |
-| Unknown asset | Thêm endpoint ngoài CMDB nhưng trong scope scan. | Tạo finding cần xác minh, có source và thời điểm. |
-| Decommission | Xóa resource theo quy trình. | Trạng thái decommissioned có bằng chứng, không chỉ do thiếu heartbeat. |
-| Stale data | Ngừng collector hoặc làm chậm đồng bộ. | Freshness cảnh báo và dữ liệu không được xem là current. |
-| Owner mismatch | Thay owner hoặc team trong service catalog. | Thay đổi được phản ánh có provenance và không ghi đè lịch sử. |
+| Cloud scope | Remove a region or account from collector permissions. | System detects the coverage gap and reports the unread scope. |
+| Permission failure | Revoke read permission for a resource type. | Error is logged; missing data is not treated as deleted assets. |
+| Ephemeral workload | Create and delete a workload between two scan cycles. | Detected via appropriate events/APIs/telemetry, or polling limitation is documented. |
+| Duplicate identity | Reinstall an agent or clone a hostname. | Two assets are not wrongly merged; identity history is preserved. |
+| IP reuse | Assign the same IP to a different resource at another time. | Inventory preserves validity intervals and avoids owner confusion. |
+| DNS stale record | Retain a record pointing to an endpoint that has changed. | Record is flagged stale or needs verification; endpoint is not assumed organization-owned. |
+| Unknown asset | Add an endpoint outside CMDB within scan scope. | Generates a verification-needed finding with source and timestamp. |
+| Decommission | Delete a resource per procedure. | Decommissioned status has evidence, not just a missing heartbeat. |
+| Stale data | Stop a collector or delay synchronization. | Freshness alert triggers and data is not treated as current. |
+| Owner mismatch | Change owner or team in the service catalog. | Change is reflected with provenance without overwriting history. |
 
-Chỉ thực hiện scan chủ động hoặc truy vấn có tác động trong phạm vi được phê duyệt. Kiểm thử cần giới hạn tốc độ, thời gian và hệ thống đích; tránh tạo tải hoặc thay đổi trạng thái tài sản production ngoài kế hoạch.
+Run active scans or intrusive queries only within approved scope. Tests must constrain rate, timeframe, and target systems to avoid unplanned load or production state changes.
 
-## 12. Xử lý sai lệch và finding
+## 12. Handling discrepancies and findings
 
-Khi phát hiện bất đồng giữa các nguồn, phân loại trước khi sửa inventory:
+When sources disagree, classify before modifying the inventory:
 
-- **Missing asset:** tài sản có bằng chứng tồn tại nhưng không có trong inventory.
-- **False positive:** bản ghi không thuộc scope hoặc không phải tài sản thực.
-- **Duplicate:** nhiều bản ghi đại diện cùng một tài sản.
-- **Identity conflict:** cùng ID hoặc hostname được dùng bởi tài sản khác nhau.
-- **Stale record:** thuộc tính hoặc trạng thái đã quá hạn.
-- **Owner gap:** tài sản hợp lệ nhưng chưa có owner xác nhận.
-- **Scope gap:** collector không có quyền hoặc không được cấu hình để thu thập vùng cần thiết.
-- **Relationship gap:** tài sản có thật nhưng quan hệ tới service, data hoặc identity chưa rõ.
+- **Missing asset:** evidence confirms existence, but the asset is absent from inventory.
+- **False positive:** record is out of scope or not a real asset.
+- **Duplicate:** multiple records represent the same asset.
+- **Identity conflict:** the same ID or hostname is used by different assets.
+- **Stale record:** attributes or status have expired.
+- **Owner gap:** valid asset lacks a confirmed owner.
+- **Scope gap:** collector lacks permissions or configuration to collect a required area.
+- **Relationship gap:** asset is real, but relationships to services, data, or identities are unclear.
 
-Mỗi finding nên có tài sản, nguồn phát hiện, bằng chứng, mức tin cậy, tác động, owner xử lý, hạn xác minh và trạng thái. Nếu chưa chắc tài sản có thuộc tổ chức, không gán nhãn trái phép chỉ dựa vào tên hoặc IP; tiếp tục đối chiếu quyền sở hữu và hợp đồng.
+Each finding should record the asset, detection source, evidence, confidence, impact, remediation owner, verification deadline, and status. If ownership is uncertain, do not label an asset unauthorized based solely on name or IP; continue verifying ownership and contracts.
 
-## 13. Tích hợp verification vào quy trình vận hành
+## 13. Integrating verification into operations
 
-Đưa kiểm tra discovery vào các sự kiện vòng đời:
+Embed discovery checks into lifecycle events:
 
-- Khi tạo account, subscription, project, cluster hoặc subnet mới.
-- Khi thêm domain, certificate, public IP, load balancer hoặc API endpoint.
-- Khi deploy service, container, serverless function hoặc database.
-- Khi cấp quyền vendor, SaaS integration hoặc service identity.
-- Khi thay đổi network, DNS, owner, tag hoặc môi trường.
-- Khi decommission tài sản hoặc kết thúc hợp đồng nhà cung cấp.
-- Theo chu kỳ để phát hiện tài sản không rõ owner, dữ liệu stale và collector mất quyền.
+- When creating new accounts, subscriptions, projects, clusters, or subnets.
+- When adding domains, certificates, public IPs, load balancers, or API endpoints.
+- When deploying services, containers, serverless functions, or databases.
+- When granting vendor access, SaaS integrations, or service identities.
+- When changing networks, DNS, owners, tags, or environments.
+- When decommissioning assets or ending vendor contracts.
+- Periodically to detect ownerless assets, stale data, and collectors losing permissions.
 
-Tự động hóa nên phát sự kiện thay đổi sớm và dùng reconciliation định kỳ để phát hiện trường hợp event bị bỏ lỡ. Không phụ thuộc hoàn toàn vào polling hoặc event stream riêng lẻ.
+Automation should emit change events early and use periodic reconciliation to catch missed events. Do not rely solely on polling or an isolated event stream.
 
-## 14. Sai lầm thường gặp
+## 14. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why It Is Dangerous | Improvement |
 |---|---|---|
-| Tin một nguồn discovery là đầy đủ | Mỗi nguồn có giới hạn quyền và phạm vi. | Đối soát nhiều nguồn và ghi rõ coverage theo nguồn. |
-| Dùng IP làm ID duy nhất | IP có thể đổi hoặc được tái sử dụng. | Dùng ID ổn định và thời gian hiệu lực. |
-| Xem không có heartbeat là đã xóa | Agent offline hoặc workload chỉ hoạt động theo lịch. | Xác minh bằng control plane, owner và trạng thái triển khai. |
-| Tự động gộp bản ghi trùng | Hai tài sản có thể dùng chung hostname/IP hoặc alias. | Dùng quy tắc ghép có bằng chứng và giữ lịch sử. |
-| Đánh dấu mọi tài sản không rõ owner là rogue | Có thể là tài sản mới hoặc vendor hợp lệ. | Phân loại unknown, xác minh scope và owner trước quyết định. |
-| Không ghi thời điểm thu thập | Không biết dữ liệu còn mới hay không. | Lưu observed_at, source_updated_at và freshness SLA. |
-| Dùng coverage tổng hợp không có mẫu số | Không biết phạm vi hoặc phần bị bỏ sót. | Báo cáo scope, nguồn, mẫu số và giới hạn đo. |
-| Xóa bản ghi stale | Mất lịch sử và không thấy tài sản biến mất bất thường. | Giữ lifecycle history và trạng thái inactive/stale. |
+| Trusting one discovery source as complete | Every source has permission and scope limits. | Reconcile multiple sources and report per-source coverage. |
+| Using IP as the unique ID | IPs can change or be reused. | Use stable IDs and validity intervals. |
+| Treating missing heartbeat as deleted | Agents go offline or workloads run on schedules. | Verify via control plane, owner, and deployment status. |
+| Auto-merging duplicate records | Two assets may share hostnames/IPs or aliases. | Use evidence-backed matching rules and preserve history. |
+| Marking all ownerless assets as rogue | May be newly created or valid vendor assets. | Classify as unknown, verify scope and owner before deciding. |
+| Omitting collection timestamps | Cannot tell if data is still current. | Store `observed_at`, `source_updated_at`, and freshness SLAs. |
+| Using aggregate coverage without denominators | Hides scope boundaries and missed areas. | Report scope, sources, denominators, and measurement limits. |
+| Deleting stale records | Loses history and masks unexpected asset disappearance. | Retain lifecycle history and inactive/stale states. |
 
-## 15. Checklist asset discovery verification
+## 15. Asset discovery verification checklist
 
-- [ ] Scope gồm account, region, domain, subnet, môi trường và loại tài sản đã được xác định.
-- [ ] Quyền và health của từng collector được kiểm tra.
-- [ ] Nhiều nguồn độc lập được đối soát theo vai trò và giới hạn của từng nguồn.
-- [ ] Schema, asset ID, timestamp, owner và trạng thái được chuẩn hóa.
-- [ ] Quy tắc ghép, duplicate, alias, IP reuse và quan hệ tài sản được kiểm soát.
-- [ ] Tài sản unknown, shadow IT và tài sản vendor có quy trình xác minh.
-- [ ] Coverage, precision, recall, freshness, owner coverage và duplicate rate có định nghĩa rõ.
-- [ ] Bản ghi có provenance, bằng chứng và confidence/status phù hợp.
-- [ ] Decommissioned, inactive, ephemeral và unknown được phân biệt.
-- [ ] Scan chủ động chỉ chạy trong phạm vi và cửa sổ được phê duyệt.
-- [ ] Có kiểm thử permission gap, stale data, IP reuse, duplicate và tài sản mới.
-- [ ] Quy trình cập nhật inventory được tích hợp với provisioning, change và decommission.
+- [ ] Scope covering accounts, regions, domains, subnets, environments, and asset types is defined.
+- [ ] Permissions and health of each collector are verified.
+- [ ] Multiple independent sources are reconciled according to each source's role and limits.
+- [ ] Schema, asset ID, timestamp, owner, and status are normalized.
+- [ ] Matching rules, duplicates, aliases, IP reuse, and asset relationships are controlled.
+- [ ] Unknown assets, shadow IT, and vendor assets have a verification workflow.
+- [ ] Coverage, precision, recall, freshness, owner coverage, and duplicate rate are clearly defined.
+- [ ] Records have provenance, evidence, and appropriate confidence/status.
+- [ ] Decommissioned, inactive, ephemeral, and unknown states are distinguished.
+- [ ] Active scanning runs only within approved scope and windows.
+- [ ] Tests cover permission gaps, stale data, IP reuse, duplicates, and new assets.
+- [ ] Inventory updates are integrated with provisioning, change, and decommissioning.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-**Tình huống 1:** Một IP không phản hồi trong lần scan gần nhất. Có thể xóa tài sản khỏi inventory không?
+**Scenario 1:** An IP did not respond in the latest scan. Can the asset be removed from the inventory?
 
-**Gợi ý trả lời:** Không chỉ dựa vào một lần scan. Cần kiểm tra cloud state, DNS, agent telemetry, lịch hoạt động, owner và trạng thái decommission. Có thể đánh dấu inactive hoặc cần xác minh trong khi giữ lịch sử.
+**Suggested answer:** Do not rely on a single scan. Check cloud state, DNS, agent telemetry, operating schedules, owner, and decommission status. Mark as inactive or needing verification while preserving history.
 
-**Tình huống 2:** Cloud API báo có 1.000 resource nhưng inventory chỉ có 920. Có thể kết luận coverage là 92% không?
+**Scenario 2:** The cloud API reports 1,000 resources, while the inventory contains 920. Can we conclude coverage is 92%?
 
-**Gợi ý trả lời:** Có thể tính 92% cho đúng scope, thời điểm và loại resource của nguồn cloud đó nếu 920 bản ghi đã được ghép chính xác. Cần phân loại 80 resource thiếu, xác minh quyền collector và không suy rộng tỷ lệ này cho toàn bộ tài sản của tổ chức.
+**Suggested answer:** You can calculate 92% for that exact scope, timestamp, and resource types of the cloud source if the 920 records are accurately matched. Classify the 80 missing resources, verify collector permissions, and do not extrapolate this rate to the entire organization's assets.
 
-**Tình huống 3:** Hai bản ghi có cùng hostname và IP nhưng cloud resource ID khác nhau. Có nên gộp chúng không?
+**Scenario 3:** Two records share the same hostname and IP but have different cloud resource IDs. Should they be merged?
 
-**Gợi ý trả lời:** Chưa. Có thể là tài sản thay thế theo thời gian, clone, autoscaling instance hoặc dữ liệu sai. Cần xem thời điểm, account, region, instance ID, certificate/agent identity và quan hệ triển khai trước khi hợp nhất.
+**Suggested answer:** Not yet. They could be a replacement asset over time, a clone, an autoscaling instance, or bad data. Inspect timestamps, account, region, instance ID, certificate/agent identity, and deployment relationships before merging.
 
-**Bài tập áp dụng:** Chọn một phạm vi cloud, subnet hoặc nhóm endpoint. Thu thập inventory từ ít nhất ba nguồn có vai trò khác nhau. Chuẩn hóa ID và timestamp, xác định bản ghi trùng, tài sản thiếu, owner gap và dữ liệu stale. Tính coverage theo scope rõ ràng, chọn mẫu để xác minh recall, lập danh sách sai lệch có provenance và đề xuất chu kỳ discovery phù hợp với vòng đời tài sản.
+**Applied exercise:** Select a cloud scope, subnet, or endpoint group. Collect inventory from at least three sources with distinct roles. Normalize IDs and timestamps, identify duplicate records, missing assets, owner gaps, and stale data. Calculate coverage for a clear scope, sample to verify recall, list discrepancies with provenance, and propose a discovery cadence suited to the asset lifecycle.
 
-## Kết luận
+## Conclusion
 
-Asset discovery verification bảo đảm inventory đủ tin cậy để dùng trong quản lý bề mặt tấn công. Cần đối soát nhiều nguồn, định danh tài sản ổn định, xác minh owner và trạng thái, đo coverage cùng freshness, giữ provenance và xử lý bất đồng có kiểm soát. Inventory chỉ có giá trị khi phản ánh được cả tài sản tồn tại, tài sản tạm thời, điểm vào và quan hệ giữa các thành phần; vì vậy verification phải diễn ra liên tục theo vòng đời thay đổi của hệ thống.
+Asset discovery verification ensures the inventory is trustworthy enough for attack surface management. It requires reconciling multiple sources, assigning stable asset identifiers, verifying owners and statuses, measuring coverage and freshness, maintaining provenance, and handling discrepancies under control. An inventory is only valuable when it reflects existing assets, ephemeral assets, entry points, and component relationships; therefore, verification must run continuously alongside system changes.

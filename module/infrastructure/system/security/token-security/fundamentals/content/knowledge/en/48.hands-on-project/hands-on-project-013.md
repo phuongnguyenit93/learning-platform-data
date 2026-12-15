@@ -1,43 +1,43 @@
-# Mô phỏng incident rồi thực hiện revoke
+# Simulate an Incident and Perform Revocation
 
-Trong dự án thực hành này, bạn sẽ điều tra một access token có dấu hiệu bị đánh cắp, xác định refresh token đã bị replay, thu hồi token family và xác minh các Resource Server ngừng chấp nhận credential bị ảnh hưởng. Bài tập đi qua toàn bộ vòng phản ứng: phát hiện, bảo toàn evidence, khoanh vùng, revoke, kiểm tra propagation và lập báo cáo sau sự cố.
+In this hands-on project, you will investigate an access token showing signs of theft, identify a replayed refresh token, revoke the token family, and verify that Resource Servers stop accepting affected credentials. The exercise walks through the full response loop: detection, evidence preservation, containment, revocation, propagation verification, and post-incident reporting.
 
-Dự án thuộc chương **Dự án thực hành** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Nội dung thực hành với JWT, opaque access token, refresh token rotation, OAuth 2.0 revocation và token introspection. Toàn bộ bài tập sử dụng dữ liệu giả trong môi trường local/lab cô lập; không dùng token, tài khoản hoặc endpoint production.
+This project belongs to the **Hands-on Project** chapter of the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module. Content exercises JWTs, opaque access tokens, refresh token rotation, OAuth 2.0 revocation, and token introspection. All exercises use dummy data in an isolated local/lab environment; never use production tokens, accounts, or endpoints.
 
-## 1. Mục tiêu và kết quả cần đạt
+## 1. Objectives and Expected Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you can:
 
-- Nhận diện các sự kiện cho thấy token có thể bị đánh cắp hoặc phát lại.
-- Liên kết access token với subject, client, session và refresh-token family bằng fingerprint an toàn.
-- Phân biệt token hết hạn, token bị revoke và token bị từ chối vì sai audience/scope.
-- Thực hiện revoke refresh token hoặc token family tại Authorization Server.
-- Giải thích vì sao revoke refresh token không tự động làm mọi JWT access token đang phát hành mất hiệu lực tức thì.
-- Kiểm tra trạng thái revoke qua introspection hoặc cơ chế denylist/version check.
-- Xác minh mọi Resource Server instance và cache đã nhận trạng thái thu hồi.
-- Viết incident report có timeline, phạm vi ảnh hưởng, hành động và bằng chứng xác minh.
+- Recognize events indicating a token may have been stolen or replayed.
+- Correlate access tokens with subject, client, session, and refresh-token family using safe fingerprints.
+- Distinguish expired tokens, revoked tokens, and tokens rejected for wrong audience/scope.
+- Execute refresh token or token family revocation at the Authorization Server.
+- Explain why revoking a refresh token does not automatically invalidate all already-issued JWT access tokens immediately.
+- Verify revocation status via introspection or denylist/version-check mechanisms.
+- Verify all Resource Server instances and caches have received the revocation state.
+- Write an incident report containing timeline, impact scope, actions, and verification evidence.
 
-**Điều kiện hoàn thành:** token bị compromise không thể tiếp tục được dùng theo chính sách revoke của lab; refresh token cũ không thể phát hành access token mới; các service đích từ chối credential bị ảnh hưởng; evidence không chứa bearer token dạng rõ.
+**Completion condition:** compromised tokens can no longer be used per the lab's revocation policy; old refresh tokens cannot issue new access tokens; target services reject affected credentials; evidence contains no plaintext bearer tokens.
 
-## 2. Kịch bản incident
+## 2. Incident Scenario
 
-Một người dùng giả lập `user-1042` đăng nhập vào ứng dụng `web-client`. Authorization Server cấp access token và refresh token thuộc session `session-77`, token family `family-77`.
+A simulated user `user-1042` logs into the `web-client` application. The Authorization Server issues an access token and a refresh token belonging to session `session-77`, token family `family-77`.
 
-1. Người dùng dùng refresh token `RT-01` để xin access token mới. Authorization Server rotation thành công, đánh dấu `RT-01` đã sử dụng và cấp `RT-02`.
-2. Một request khác dùng lại `RT-01` sau rotation từ nguồn mạng lạ. Đây là refresh-token reuse.
-3. `orders-api` ghi nhận access token của session này được dùng từ hai nguồn có hành vi không tương thích; một số request truy cập dữ liệu nhạy cảm.
-4. Đội vận hành phải xác định phạm vi, revoke token family, xử lý access token đã phát hành và xác minh các API không còn chấp nhận credential bị ảnh hưởng.
+1. The user uses refresh token `RT-01` to obtain a new access token. The Authorization Server rotates successfully, marking `RT-01` used and issuing `RT-02`.
+2. Another request reuses `RT-01` after rotation from an unfamiliar network source. This is refresh-token reuse.
+3. `orders-api` observes the session's access token being used from two sources with incompatible behavior; some requests access sensitive data.
+4. The operations team must determine the scope, revoke the token family, handle already-issued access tokens, and verify APIs no longer accept the affected credentials.
 
-Các giá trị ID, IP, thời gian và token trong lab đều là dữ liệu giả. Dùng fingerprint để liên kết sự kiện; không lưu hoặc đưa token thật vào log, ticket hay báo cáo.
+IDs, IPs, timestamps, and tokens in the lab are dummy data. Use fingerprints to correlate events; never store or include real tokens in logs, tickets, or reports.
 
-## 3. Mô hình lab
+## 3. Lab Model
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Authorization Server (AS) | Phát hành access/refresh token, quản lý token family, rotation và revocation |
-| orders-api | Resource Server nhận access token và kiểm tra quyền đọc đơn hàng |
-| billing-api | Resource Server thứ hai để kiểm tra revoke propagation trên nhiều service |
-| Event store / audit log | Lưu security event đã redact, timeline và kết quả điều tra |
+| Authorization Server (AS) | Issues access/refresh tokens, manages token families, rotation, and revocation |
+| `orders-api` | Resource Server receiving access tokens and checking order-read permissions |
+| `billing-api` | Second Resource Server to verify revocation propagation across multiple services |
+| Event store / audit log | Stores redacted security events, timelines, and investigation results |
 
 ~~~mermaid
 flowchart LR
@@ -53,60 +53,60 @@ flowchart LR
     E --> IR["Incident response"]
 ~~~
 
-### Trạng thái token trong lab
+### Token States in the Lab
 
-| Đối tượng | Trạng thái ban đầu | Sau rotation | Sau incident revoke |
+| Object | Initial State | After Rotation | After Incident Revoke |
 | --- | --- | --- | --- |
-| `RT-01` | ACTIVE | ROTATED/USED | REVOKED hoặc REUSE_DETECTED |
-| `RT-02` | Chưa tồn tại | ACTIVE | REVOKED cùng family |
-| Access token AT-01 | ACTIVE | Có thể còn hiệu lực đến exp | REVOKED theo policy của lab |
-| Access token AT-02 | Chưa tồn tại | ACTIVE | REVOKED theo policy của lab |
+| `RT-01` | ACTIVE | ROTATED/USED | REVOKED or REUSE_DETECTED |
+| `RT-02` | Does not exist yet | ACTIVE | REVOKED with family |
+| Access token `AT-01` | ACTIVE | May remain valid until `exp` | REVOKED per lab policy |
+| Access token `AT-02` | Does not exist yet | ACTIVE | REVOKED per lab policy |
 | `family-77` | ACTIVE | ACTIVE | REVOKED |
 | `session-77` | ACTIVE | ACTIVE | REVOKED |
 
-Trạng thái cụ thể phụ thuộc cách Authorization Server quản lý token. Khi phát hiện reuse của refresh token đã rotation, lab áp dụng policy cho cả family vì server không thể mặc nhiên biết request nào là chủ hợp pháp và request nào là kẻ đánh cắp.
+Exact states depend on how the Authorization Server manages tokens. When reuse of a rotated refresh token is detected, the lab applies the policy to the entire family because the server cannot assume which request is the legitimate owner and which is the thief.
 
-## 4. Chuẩn bị môi trường và quy tắc an toàn
+## 4. Environment Setup and Safety Rules
 
-Trước khi bắt đầu:
+Before starting:
 
-- Dùng Authorization Server, Resource Server và event store chạy local hoặc môi trường sandbox riêng.
-- Tạo user, OAuth client, signing key và refresh token chỉ dành cho lab.
-- Dùng HTTPS local/test nếu lab hỗ trợ TLS; không gửi credential qua mạng công cộng.
-- Tắt tích hợp với issuer, database hoặc API production.
-- Không dùng access token/refresh token từ tài khoản thật.
-- Không ghi raw token, Authorization header, client secret hoặc private key vào log.
-- Chuẩn bị thao tác reset dữ liệu lab để có thể chạy lại từ trạng thái ban đầu.
+- Use an Authorization Server, Resource Servers, and event store running locally or in an isolated sandbox.
+- Create users, OAuth clients, signing keys, and refresh tokens strictly for the lab.
+- Use local/test HTTPS if supported by the lab; never transmit credentials over public networks.
+- Disable integrations with production issuers, databases, or APIs.
+- Never use access tokens/refresh tokens from real accounts.
+- Never log raw tokens, Authorization headers, client secrets, or private keys.
+- Prepare a lab data reset operation so you can re-run from the initial state.
 
-Nếu lab dùng JWT, tạo token bằng signing key test và giữ private key ngoài source control. Nếu lab dùng opaque token, lưu token ngẫu nhiên và chỉ lưu fingerprint/HMAC trong audit event.
+If the lab uses JWTs, generate tokens with a test signing key and keep the private key out of source control. If the lab uses opaque tokens, store random tokens and record only fingerprints/HMACs in audit events.
 
-### Dữ liệu giả lập
+### Dummy Dataset
 
-| Thuộc tính | Giá trị lab |
+| Attribute | Lab Value |
 | --- | --- |
 | Subject | `user-1042` |
 | OAuth client | `web-client` |
 | Session | `session-77` |
 | Refresh-token family | `family-77` |
-| Refresh token đầu | `RT-01` |
-| Refresh token sau rotation | `RT-02` |
+| First refresh token | `RT-01` |
+| Post-rotation refresh token | `RT-02` |
 | Resource servers | `orders-api`, `billing-api` |
 | Access scopes | `orders:read`, `billing:read` |
 | Incident ID | `INC-2026-0077` |
 
-`RT-01` và `RT-02` chỉ là nhãn tham chiếu. Khi thực hành, chương trình phải sinh token ngẫu nhiên thực tế; không dùng các chuỗi nhãn này làm bearer credential.
+`RT-01` and `RT-02` are reference labels only. When practicing, the program must generate real random tokens; never use these label strings as bearer credentials.
 
-## 5. Bước 1 — Tạo phiên và token ban đầu
+## 5. Step 1 — Create the Initial Session and Tokens
 
-Đăng nhập user giả lập qua Authorization Code Flow với PKCE hoặc dùng helper cấp token dành riêng cho test. Ghi nhận:
+Log in the simulated user via Authorization Code Flow with PKCE or use a test-only token issuance helper. Record:
 
-- Subject và client đã xác thực.
-- Session ID và refresh-token family ID.
-- Access token audience và scope.
-- Thời điểm phát hành, thời hạn access token và refresh token.
-- Token fingerprint/HMAC để đối chiếu event.
+- Authenticated subject and client.
+- Session ID and refresh-token family ID.
+- Access token audience and scopes.
+- Issuance time, access token expiry, and refresh token expiry.
+- Token fingerprint/HMAC for event correlation.
 
-Ví dụ metadata access token JWT sau khi được xác minh:
+Example verified JWT access token metadata:
 
 ~~~json
 {
@@ -122,9 +122,9 @@ Ví dụ metadata access token JWT sau khi được xác minh:
 }
 ~~~
 
-Payload chỉ là ví dụ đã giải mã, không phải bằng chứng xác thực. Resource Server phải xác minh chữ ký, issuer, audience, thời gian, loại token và quyền theo cấu hình. Không tin payload chỉ vì có thể decode.
+The payload is only a decoded example, not proof of verification. Resource Servers must verify signature, issuer, audience, timestamps, token type, and permissions per configuration. Never trust a payload merely because it can be decoded.
 
-Gọi thử hai API:
+Test calling both APIs:
 
 ~~~http
 GET /api/orders HTTP/1.1
@@ -138,19 +138,19 @@ Host: billing.lab.example
 Authorization: Bearer <LAB_ACCESS_TOKEN>
 ~~~
 
-Kết quả ban đầu phải thành công nếu token và scope được cấu hình đúng. Ghi lại request ID, kết quả, service và token fingerprint; redact header Authorization trước khi log.
+Initial calls should succeed if tokens and scopes are properly configured. Record request IDs, outcomes, services, and token fingerprints; redact the Authorization header before logging.
 
-## 6. Bước 2 — Rotation refresh token
+## 6. Step 2 — Rotate the Refresh Token
 
-Dùng refresh token đầu tiên để xin access token mới. Authorization Server thực hiện rotation:
+Use the first refresh token to obtain a new access token. The Authorization Server performs rotation:
 
-1. Xác minh refresh token, client binding, session và trạng thái token family.
-2. Đánh dấu refresh token cũ đã được sử dụng.
-3. Phát hành refresh token mới thuộc cùng family.
-4. Phát hành access token mới theo audience/scope được phép.
-5. Ghi security event cho lần rotation.
+1. Verifies the refresh token, client binding, session, and token family state.
+2. Marks the old refresh token as used.
+3. Issues a new refresh token belonging to the same family.
+4. Issues a new access token with permitted audiences/scopes.
+5. Emits a security event for the rotation.
 
-Request minh họa:
+Illustrative request:
 
 ~~~http
 POST /oauth/token HTTP/1.1
@@ -161,7 +161,7 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=<LAB_REFRESH_TOKEN_RT_01>
 ~~~
 
-Response mẫu:
+Sample response:
 
 ~~~json
 {
@@ -172,20 +172,20 @@ Response mẫu:
 }
 ~~~
 
-Sau response, client phải lưu refresh token mới một cách nguyên tử và loại bỏ bản cũ khỏi state đang sử dụng. Không cho nhiều thread hoặc tab đồng thời refresh cùng một token nếu ứng dụng chưa có cơ chế đồng bộ.
+After receiving the response, the client must atomically store the new refresh token and remove the old copy from active state. Never allow multiple threads or tabs to refresh the same token simultaneously without synchronization.
 
-Kiểm tra audit event cho thấy:
+Verify audit events show:
 
-- Family vẫn là `family-77`.
-- `RT-01` được đánh dấu USED/ROTATED.
-- `RT-02` trở thành refresh token hiện hành.
-- Không có raw token trong log.
+- Family remains `family-77`.
+- `RT-01` is marked USED/ROTATED.
+- `RT-02` becomes the active refresh token.
+- No raw tokens appear in logs.
 
-## 7. Bước 3 — Mô phỏng dấu hiệu compromise
+## 7. Step 3 — Simulate Compromise Indicators
 
-Tạo hai sự kiện trong lab.
+Create two events in the lab.
 
-**Sự kiện A: replay refresh token cũ.** Gửi lại `RT-01` sau khi đã rotation thành công. Authorization Server phải nhận diện token đã dùng và phát hiện reuse.
+**Event A: replay the old refresh token.** Re-send `RT-01` after rotation succeeded. The Authorization Server must recognize the already-used token and detect reuse.
 
 ~~~http
 POST /oauth/token HTTP/1.1
@@ -196,58 +196,58 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=<LAB_REFRESH_TOKEN_RT_01>
 ~~~
 
-Kết quả mong đợi: request bị từ chối theo policy, thường là lỗi grant không hợp lệ; server phát event `refresh.reuse_detected` và liên kết với `family-77`. Không tiết lộ token còn hợp lệ hay không cho bên gọi.
+Expected result: the request is rejected per policy, typically with an invalid grant error; the server emits a `refresh.reuse_detected` event linked to `family-77`. Do not disclose to the caller whether the token is still valid.
 
-**Sự kiện B: access token có hành vi bất thường.** Gửi request đến Resource Server với AT-01 hoặc AT-02 từ một client test giả lập nguồn khác. Tạo event với:
+**Event B: anomalous access token activity.** Send requests to the Resource Server using `AT-01` or `AT-02` from a test client simulating a different origin. Generate events with:
 
-- Cùng token fingerprint nhưng nguồn mạng/thiết bị khác baseline.
-- Request ID và thời điểm khác nhau.
-- API và hành động được gọi.
-- Kết quả xác thực và authorization.
+- Same token fingerprint but different network/device source compared to baseline.
+- Distinct request IDs and timestamps.
+- API and action invoked.
+- Authentication and authorization outcomes.
 
-Không cần tạo lưu lượng lớn. Chỉ tạo vài request có kiểm soát để chứng minh correlation và cảnh báo.
+No high-volume traffic is needed. Generate just a few controlled requests to prove correlation and alerting.
 
-## 8. Bước 4 — Điều tra và bảo toàn evidence
+## 8. Step 4 — Investigate and Preserve Evidence
 
-Trước khi revoke, lập timeline từ các event có liên quan. Không sao chép bearer token vào báo cáo.
+Before revoking, build a timeline from related events. Never copy bearer tokens into reports.
 
-| Thời điểm | Event | Evidence cần kiểm tra |
+| Timestamp | Event | Evidence to Inspect |
 | --- | --- | --- |
 | T0 | User login | Subject, client, session, family, issuer, audience |
-| T1 | Refresh rotation thành công | Fingerprint cũ/mới, trạng thái USED/ACTIVE, request ID |
-| T2 | Refresh token cũ được gửi lại | Reuse detection, client auth, nguồn request, family ID |
-| T3 | Access token được dùng từ nguồn bất thường | Fingerprint, service, source context, scope, hành động |
-| T4 | Incident được mở | Incident ID, owner, mức độ rủi ro, phạm vi ban đầu |
+| T1 | Refresh rotation succeeded | Old/new fingerprints, USED/ACTIVE status, request ID |
+| T2 | Old refresh token re-submitted | Reuse detection, client auth, request source, family ID |
+| T3 | Access token used from anomalous source | Fingerprint, service, source context, scope, action |
+| T4 | Incident opened | Incident ID, owner, severity, initial scope |
 
-### Câu hỏi điều tra
+### Investigation Questions
 
-1. Refresh token cũ có thực sự đã rotation trước lần sử dụng lại không?
-2. Hai request có cùng token family và client không?
-3. Có thể là retry đồng thời hoặc race condition từ client hợp lệ không?
-4. Access token nào được phát hành từ family/session bị ảnh hưởng?
-5. Service nào đã chấp nhận các token đó và trong khoảng thời gian nào?
-6. Token có được dùng để truy cập tenant hoặc dữ liệu ngoài phạm vi thông thường không?
-7. Có dấu hiệu client secret, private key hoặc session cookie cũng bị lộ không?
+1. Did the old refresh token actually rotate before its subsequent reuse?
+2. Do both requests share the same token family and client?
+3. Could this be a concurrent retry or race condition from a legitimate client?
+4. Which access tokens were issued from the affected family/session?
+5. Which services accepted those tokens and during what timeframe?
+6. Were tokens used to access tenants or data outside normal scope?
+7. Are there signs that client secrets, private keys, or session cookies were also exposed?
 
-Refresh token reuse sau rotation là tín hiệu mạnh, nhưng cần xem xét concurrency và retry behavior. Khi policy yêu cầu containment ngay, hãy revoke family và điều tra tiếp sau; không trì hoãn biện pháp bảo vệ chỉ để hoàn tất mọi câu hỏi.
+Refresh token reuse after rotation is a strong signal, though concurrency and retry behavior must be considered. When policy requires immediate containment, revoke the family and continue investigating afterward; never delay protective actions just to finish answering every question.
 
-## 9. Bước 5 — Thực hiện revoke
+## 9. Step 5 — Execute Revocation
 
-Chọn phạm vi revoke dựa trên evidence và khả năng liên kết token:
+Choose the revocation scope based on evidence and token linkability:
 
-| Phạm vi | Khi dùng | Hành động |
+| Scope | When to Use | Action |
 | --- | --- | --- |
-| Một access token | Chỉ một token cụ thể bị lộ và có thể định danh | Revoke token hoặc chặn theo jti/fingerprint |
-| Một refresh token | Một refresh token bị lộ nhưng policy không cần thu hồi cả family | Revoke token; kiểm tra token mới liên quan |
-| Refresh-token family | Phát hiện reuse sau rotation hoặc nghi compromise cả phiên | Revoke family và mọi refresh token còn hoạt động trong family |
-| Session/grant | Cần chấm dứt phiên ủy quyền của user/client | Revoke session/grant theo chính sách AS |
-| Client credential | Client secret/private key của workload bị lộ | Disable/rotate credential, kiểm tra grant và token liên quan |
+| Single access token | Only one specific token is exposed and identifiable | Revoke token or block by `jti`/fingerprint |
+| Single refresh token | One refresh token is exposed and policy does not require revoking the whole family | Revoke token; check related newer tokens |
+| Refresh-token family | Reuse detected after rotation or suspected session-wide compromise | Revoke family and all active refresh tokens in the family |
+| Session/grant | Need to terminate the user/client authorization session | Revoke session/grant per AS policy |
+| Client credential | Workload client secret/private key compromised | Disable/rotate credential, inspect related grants and tokens |
 
-Trong kịch bản này, chọn **revoke toàn bộ `family-77` và `session-77`** vì refresh token cũ đã bị replay sau rotation. Authorization Server cần đánh dấu RT-01 và RT-02 không còn sử dụng được, chặn cấp token mới từ family đó và ghi audit event.
+In this scenario, choose **revoking the entire `family-77` and `session-77`** because an old refresh token was replayed after rotation. The Authorization Server must mark `RT-01` and `RT-02` unusable, block new token issuance from that family, and record an audit event.
 
-### Gọi OAuth 2.0 Token Revocation Endpoint
+### Calling the OAuth 2.0 Token Revocation Endpoint
 
-RFC 7009 định nghĩa revocation endpoint. Client được xác thực theo yêu cầu của Authorization Server và gửi token cần revoke qua HTTPS:
+RFC 7009 defines the revocation endpoint. The client authenticates as required by the Authorization Server and sends the token to revoke over HTTPS:
 
 ~~~http
 POST /oauth/revoke HTTP/1.1
@@ -258,33 +258,33 @@ Content-Type: application/x-www-form-urlencoded
 token=<LAB_REFRESH_TOKEN_RT_02>&token_type_hint=refresh_token
 ~~~
 
-Response thành công thường là:
+A typical success response is:
 
 ~~~http
 HTTP/1.1 200 OK
 Cache-Control: no-store
 ~~~
 
-Theo RFC 7009, response 200 không cho client biết token trước đó có hợp lệ hay đã được revoke hay chưa; endpoint tránh tiết lộ trạng thái token. Cách revoke toàn bộ family/session khi một refresh token bị revoke phụ thuộc policy Authorization Server. Nếu AS hỗ trợ revoke family/session riêng, dùng API quản trị nội bộ đã được bảo vệ và audit; không giả định một lần gọi RFC 7009 luôn tự động revoke mọi token liên quan.
+Per RFC 7009, a 200 response does not tell the client whether the token was previously valid or already revoked; the endpoint avoids leaking token state. Whether revoking one refresh token revokes the entire family/session depends on Authorization Server policy. If the AS provides dedicated family/session revocation, use the protected and audited internal management API; do not assume a single RFC 7009 call automatically revokes all related tokens.
 
-Trong lab, thực hiện cả hai phần theo policy:
+In the lab, execute both parts per policy:
 
-1. Revoke refresh token hiện hành và family `family-77`.
-2. Thu hồi session `session-77` và ngăn cấp refresh token mới từ session đó.
-3. Đánh dấu các access token đã phát hành từ family/session bị ảnh hưởng để Resource Server có thể từ chối theo cơ chế đã chọn.
-4. Ghi actor vận hành, incident ID, lý do, thời điểm và phạm vi revoke.
+1. Revoke the active refresh token and `family-77`.
+2. Revoke `session-77` and prevent issuing new refresh tokens from that session.
+3. Mark access tokens issued from the affected family/session so Resource Servers reject them per the chosen mechanism.
+4. Record the operator actor, incident ID, reason, timestamp, and revocation scope.
 
-Không đưa token thật vào command history hoặc shell transcript nếu môi trường có thể lưu lịch sử. Dùng fixture/secret injection của lab.
+Never place real tokens into command history or shell transcripts if the environment retains history. Use lab fixtures/secret injection.
 
-## 10. Bước 6 — Xử lý access token đã phát hành
+## 10. Step 6 — Handle Already-Issued Access Tokens
 
-Đây là bước dễ bị bỏ sót. Revoke refresh token ngăn việc xin access token mới bằng refresh token đó. Nó **không tự động làm mọi JWT access token tự chứa đang được Resource Server xác minh offline mất hiệu lực ngay lập tức**.
+This step is easily overlooked. Revoking a refresh token prevents obtaining new access tokens with that refresh token. It **does not automatically invalidate self-contained JWT access tokens being verified offline by Resource Servers immediately**.
 
-Chọn cơ chế theo loại access token:
+Choose the mechanism based on access token type:
 
-### Opaque access token
+### Opaque Access Tokens
 
-Resource Server gọi introspection endpoint hoặc kiểm tra trạng thái qua cơ chế được Authorization Server cung cấp. Sau revoke, response phải thể hiện token không còn active:
+Resource Servers call the introspection endpoint or check status via a mechanism provided by the Authorization Server. After revocation, the response must show the token is no longer active:
 
 ~~~json
 {
@@ -292,25 +292,25 @@ Resource Server gọi introspection endpoint hoặc kiểm tra trạng thái qua
 }
 ~~~
 
-Nếu Resource Server cache kết quả introspection, phải xác định TTL và cách invalidate cache; nếu không, token có thể còn được chấp nhận trong khoảng cache stale.
+If Resource Servers cache introspection results, you must account for TTL and cache invalidation; otherwise, tokens may remain accepted during the stale cache window.
 
-### JWT access token tự chứa
+### Self-Contained JWT Access Tokens
 
-JWT có thể được xác minh offline bằng chữ ký, issuer, audience và thời gian. Nếu Resource Server không kiểm tra trạng thái bên ngoài, token đã ký vẫn có thể được chấp nhận cho đến exp.
+JWTs can be verified offline via signature, issuer, audience, and timestamps. If Resource Servers do not check external state, signed tokens can still be accepted until `exp`.
 
-Để revoke sớm, kiến trúc có thể dùng một hoặc kết hợp các cơ chế:
+To revoke early, the architecture can use one or a combination of:
 
-- Denylist theo jti hoặc token fingerprint tại Resource Server.
-- Session/authorization version check theo sid hoặc subject/session state.
-- Event revoke được phát tới gateway và mọi Resource Server, kèm cache invalidation.
-- Introspection hoặc authorization-state check cho endpoint nhạy cảm.
-- Access token lifetime ngắn để giới hạn cửa sổ còn hiệu lực khi không thể revoke tức thì.
+- Denylist by `jti` or token fingerprint at Resource Servers.
+- Session/authorization version checks by `sid` or subject/session state.
+- Revocation events broadcast to gateways and all Resource Servers, paired with cache invalidation.
+- Introspection or authorization-state checks for sensitive endpoints.
+- Short access token lifetimes to bound the validity window when immediate revocation is unavailable.
 
-Không coi việc xóa signing key hoặc xoay toàn bộ issuer key là cách revoke một token thông thường; hành động đó có thể làm vô hiệu hàng loạt token và gây outage. Chỉ thực hiện key rotation khẩn cấp khi private signing key thực sự bị compromise, theo quy trình riêng.
+Never treat deleting a signing key or rotating all issuer keys as a routine way to revoke a single token; that action invalidates tokens en masse and causes outages. Perform emergency key rotation only when a private signing key is actually compromised, under its dedicated procedure.
 
-### Ví dụ kiểm tra denylist
+### Example Denylist Check
 
-Logic minh họa ở Resource Server sau khi JWT đã được xác minh:
+Illustrative logic at a Resource Server after JWT verification:
 
 ~~~java
 public void rejectIfRevoked(Jwt verifiedJwt) {
@@ -327,32 +327,32 @@ public void rejectIfRevoked(Jwt verifiedJwt) {
 }
 ~~~
 
-Đây là ví dụ minh họa. Trong ứng dụng thật, `revocationStore` cần có tính sẵn sàng, cache TTL rõ ràng, key namespace an toàn và kiểm soát lỗi. Nếu không truy cập được store, quyết định fail-open/fail-closed phải được xác định theo mức độ nhạy cảm của API; không để từng service tự chọn khác nhau.
+This is an illustrative example. In real applications, `revocationStore` requires high availability, clear cache TTLs, safe key namespacing, and failure handling. If the store is unreachable, fail-open vs. fail-closed behavior must be defined per API sensitivity; never leave individual services to choose arbitrarily.
 
-## 11. Bước 7 — Xác minh revoke propagation
+## 11. Step 7 — Verify Revocation Propagation
 
-Sau khi AS báo revoke thành công, không kết thúc incident ngay. Kiểm tra từng đường truy cập và từng instance:
+Do not close the incident immediately after the AS reports revocation succeeded. Verify every access path and every instance:
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected Result |
 | --- | --- |
-| Dùng RT-01 để refresh | Bị từ chối; reuse event được ghi |
-| Dùng RT-02 để refresh | Bị từ chối vì family/session đã revoke |
-| Dùng AT-01 gọi orders-api | Bị từ chối theo revoke policy |
-| Dùng AT-02 gọi orders-api | Bị từ chối theo revoke policy |
-| Dùng AT-01 gọi billing-api | Bị từ chối theo revoke policy |
-| Dùng AT-02 gọi billing-api | Bị từ chối theo revoke policy |
-| Introspection opaque token liên quan | active=false |
-| Kiểm tra denylist/session state | Token/session được đánh dấu revoked |
-| Kiểm tra cache trên các instance | Không còn kết quả active cũ vượt quá SLA propagation |
-| Login/session mới | Người dùng phải xác thực lại trước khi có token mới |
+| Refresh using `RT-01` | Rejected; reuse event logged |
+| Refresh using `RT-02` | Rejected because family/session is revoked |
+| Call `orders-api` with `AT-01` | Rejected per revocation policy |
+| Call `orders-api` with `AT-02` | Rejected per revocation policy |
+| Call `billing-api` with `AT-01` | Rejected per revocation policy |
+| Call `billing-api` with `AT-02` | Rejected per revocation policy |
+| Introspect related opaque tokens | `active=false` |
+| Inspect denylist/session state | Token/session marked revoked |
+| Inspect caches across instances | No stale active entries remain beyond propagation SLA |
+| New login/session | User must re-authenticate before receiving new tokens |
 
-Nếu một instance vẫn chấp nhận token, ghi nhận instance, cache key, thời điểm event revoke đến và nguyên nhân. Không chỉ kiểm tra gateway; cần xác minh cả service có thể được gọi trực tiếp trong mạng nội bộ.
+If any instance still accepts a token, record the instance, cache key, time the revocation event arrived, and root cause. Do not test only the gateway; also verify services reachable directly on internal networks.
 
-Đặt một SLA revoke propagation cụ thể cho hệ thống, ví dụ vài giây cho API nhạy cảm, và đo từ thời điểm AS xác nhận revoke đến khi mọi Resource Server từ chối token. Con số thực tế phải dựa trên kiến trúc, cache TTL và yêu cầu nghiệp vụ; không dùng giá trị ví dụ như cam kết mặc định.
+Define a concrete revocation propagation SLA for the system, such as a few seconds for sensitive APIs, and measure from the moment the AS commits revocation until all Resource Servers reject the token. Actual figures must reflect architecture, cache TTLs, and business requirements; never treat example numbers as default commitments.
 
-## 12. Bước 8 — Hoàn tất incident và báo cáo
+## 12. Step 8 — Close the Incident and Report
 
-Sau khi containment và propagation được xác minh, ghi incident report tối thiểu:
+Once containment and propagation are verified, write a minimal incident report:
 
 ~~~text
 Incident ID: INC-2026-0077
@@ -378,66 +378,66 @@ Follow-up:
   - Review access-token lifetime and revoke cache policy
 ~~~
 
-Không đưa raw token, client secret, private key hoặc session cookie vào report. Chỉ dùng ID tham chiếu, fingerprint đã bảo vệ và event ID.
+Never put raw tokens, client secrets, private keys, or session cookies into the report. Use only reference IDs, protected fingerprints, and event IDs.
 
-Việc khôi phục có thể yêu cầu user đăng nhập lại, kiểm tra thiết bị, đổi credential nếu có bằng chứng lộ secret và xác nhận không còn request đáng ngờ. Không tự động mở lại session cũ sau khi đã revoke.
+Recovery may require forcing the user to log in again, inspecting devices, rotating credentials if there is evidence of secret exposure, and confirming suspicious requests have ceased. Never automatically reopen an old session after revocation.
 
-## 13. Các lỗi thường gặp khi thực hiện revoke
+## 13. Common Mistakes During Revocation
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ revoke refresh token hiện hành | Token family hoặc session liên quan vẫn có thể còn credential hoạt động | Áp dụng family/session policy khi phát hiện reuse |
-| Nghĩ revoke JWT ở AS sẽ lập tức chặn mọi API | Resource Server offline có thể vẫn chấp nhận JWT đến exp | Denylist, introspection, version check hoặc lifetime ngắn |
-| Chỉ kiểm tra một Resource Server | Service khác vẫn chấp nhận token | Kiểm tra tất cả API và instance trong phạm vi |
-| Cache introspection quá lâu | Token revoked vẫn được chấp nhận | TTL ngắn và cache invalidation theo event |
-| Ghi raw token để tìm trong log | Log trở thành nơi chứa bearer credential | Dùng HMAC fingerprint và request ID |
-| Revoke toàn bộ user khi chỉ một client bị ảnh hưởng | Tác động lan rộng, khóa nhầm phiên khác | Khoanh vùng theo client/session/family và mở rộng khi evidence yêu cầu |
-| Không xử lý refresh concurrency | Client hợp lệ có thể tự kích hoạt reuse detection | Single-flight refresh và atomic token replacement |
-| Không kiểm tra token sau revoke | Không biết containment đã có hiệu lực ở API hay chưa | Chạy propagation verification trên từng Resource Server |
+| Revoking only the active refresh token | Related token family or session may still hold live credentials | Apply family/session policies upon reuse detection |
+| Assuming revoking a JWT at the AS blocks all APIs immediately | Offline Resource Servers may keep accepting JWTs until `exp` | Denylist, introspection, version checks, or short lifetimes |
+| Checking only one Resource Server | Other services keep accepting the token | Check all in-scope APIs and instances |
+| Caching introspection too long | Revoked tokens stay accepted | Short TTLs and event-driven cache invalidation |
+| Logging raw tokens to search logs | Logs become a repository of bearer credentials | Use HMAC fingerprints and request IDs |
+| Revoking the entire user when only one client is affected | Broad impact, wrongly locking out other sessions | Scope to client/session/family and expand when evidence requires |
+| Ignoring refresh concurrency | Legitimate clients self-trigger reuse detection | Single-flight refresh and atomic token replacement |
+| Not testing tokens after revocation | Unknown whether containment took effect at APIs | Run propagation verification across every Resource Server |
 
-## 14. Bộ kiểm thử nghiệm thu
+## 14. Acceptance Test Suite
 
-Chạy các ca kiểm thử sau trong lab sau khi reset dữ liệu:
+Run the following test cases in the lab after resetting data:
 
-| ID | Thao tác | Kết quả mong đợi |
+| ID | Action | Expected Result |
 | --- | --- | --- |
-| LAB-01 | Login và gọi API bằng access token hợp lệ | 200 theo scope |
-| LAB-02 | Rotate refresh token một lần | Token cũ chuyển USED/ROTATED, token mới ACTIVE |
-| LAB-03 | Reuse refresh token cũ | Bị từ chối và phát hiện reuse |
-| LAB-04 | Revoke token family/session | Mọi refresh token còn hoạt động trong family bị vô hiệu hóa |
-| LAB-05 | Dùng refresh token mới sau revoke | Không cấp access token mới |
-| LAB-06 | Dùng opaque access token đã revoke | Introspection trả active=false |
-| LAB-07 | Dùng JWT access token đã revoke | Resource Server từ chối theo denylist/version/introspection policy |
-| LAB-08 | Gọi hai Resource Server sau revoke | Cả hai đều từ chối token bị ảnh hưởng |
-| LAB-09 | Gọi một instance có cache stale | Cache được invalidate trong SLA; không tiếp tục chấp nhận token |
-| LAB-10 | Kiểm tra audit/log | Có timeline và actor, không có raw token/secret |
-| LAB-11 | Đăng nhập phiên mới sau containment | Chỉ token mới từ phiên được xác thực lại mới được chấp nhận |
-| LAB-12 | Mô phỏng revoke endpoint nhận token không hợp lệ | Response không tiết lộ token có tồn tại hay không theo RFC 7009 |
+| LAB-01 | Log in and call API with valid access token | 200 per scope |
+| LAB-02 | Rotate refresh token once | Old token becomes USED/ROTATED, new token ACTIVE |
+| LAB-03 | Reuse old refresh token | Rejected and reuse detected |
+| LAB-04 | Revoke token family/session | All active refresh tokens in the family are invalidated |
+| LAB-05 | Use new refresh token after revocation | No new access token issued |
+| LAB-06 | Use revoked opaque access token | Introspection returns `active=false` |
+| LAB-07 | Use revoked JWT access token | Resource Server rejects per denylist/version/introspection policy |
+| LAB-08 | Call both Resource Servers after revocation | Both reject affected tokens |
+| LAB-09 | Call an instance with stale cache | Cache invalidated within SLA; token no longer accepted |
+| LAB-10 | Inspect audit/logs | Contains timeline and actor, no raw tokens/secrets |
+| LAB-11 | Start a new session after containment | Only tokens from the re-authenticated session are accepted |
+| LAB-12 | Simulate revoke endpoint receiving invalid token | Response does not disclose whether token existed per RFC 7009 |
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-- Không có refresh token cũ hoặc mới trong family bị revoke nào có thể phát hành token mới.
-- Resource Server áp dụng đúng chính sách với access token liên quan; cửa sổ propagation được đo và nằm trong SLA.
-- Không có log, trace, report hoặc metric nào chứa bearer token dạng rõ.
-- Incident report có đủ event ID, request ID, fingerprint, hành động và kết quả.
-- Có thể reset lab và chạy lại toàn bộ kịch bản.
+- Neither old nor new refresh tokens in the revoked family can issue new tokens.
+- Resource Servers enforce policy on related access tokens; propagation window is measured and within SLA.
+- No logs, traces, reports, or metrics contain plaintext bearer tokens.
+- Incident report includes event IDs, request IDs, fingerprints, actions, and results.
+- The lab can be reset and the entire scenario re-run cleanly.
 
-## 15. Dọn dẹp lab
+## 15. Lab Cleanup
 
-Sau khi hoàn thành:
+After completion:
 
-1. Revoke toàn bộ token, session và grant giả lập.
-2. Xóa user/client fixture và dữ liệu test theo cơ chế reset của lab.
-3. Xóa private key/certificate test khỏi thư mục tạm theo quy trình.
-4. Xác minh không còn token trong log, shell history, screenshot hoặc artifact được lưu ngoài ý muốn.
-5. Giữ lại incident report đã redact và kết quả test để phục vụ review.
+1. Revoke all simulated tokens, sessions, and grants.
+2. Delete fixture users/clients and test data using the lab reset mechanism.
+3. Delete test private keys/certificates from temporary directories per procedure.
+4. Confirm no tokens remain in logs, shell history, screenshots, or unintended artifacts.
+5. Retain the redacted incident report and test results for review.
 
-Không dùng token test sau khi reset. Nếu lab dùng key ký test dùng chung cho nhiều bài, chỉ xóa khi không còn bài nào phụ thuộc; không thay đổi key ngoài phạm vi lab này.
+Never reuse test tokens after resetting. If the lab uses shared test signing keys across multiple exercises, delete them only when no remaining exercise depends on them; do not alter keys outside this lab's scope.
 
-## 16. Tài liệu chuẩn tham khảo
+## 16. Reference Standards
 
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html): revocation endpoint, request và response.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): kiểm tra trạng thái token tại Resource Server.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html): refresh token rotation, reuse detection và biện pháp bảo vệ OAuth.
-- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): sử dụng và bảo vệ Bearer access token.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.html): xác minh JWT access token tại Resource Server.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html): revocation endpoint, requests, and responses.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): checking token status at Resource Servers.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700.html): refresh token rotation, reuse detection, and OAuth protections.
+- [RFC 6750 — The OAuth 2.0 Authorization Framework: Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): using and protecting Bearer access tokens.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068.html): validating JWT access tokens at Resource Servers.

@@ -1,60 +1,60 @@
-# Tenant principal: danh tính có phạm vi tenant
+# Tenant Principal: Tenant-Scoped Identities
 
-Trong ứng dụng nhiều tổ chức (**multi-tenant**), cùng một người có thể là quản trị viên của tổ chức A, thành viên chỉ đọc của tổ chức B và hoàn toàn không thuộc tổ chức C. Một dịch vụ nền cũng có thể được cấp quyền xử lý dữ liệu của một tenant mà không được mặc nhiên truy cập tenant khác. Nếu hệ thống chỉ lưu `userId` và một `role` toàn cục, các trường hợp này rất dễ bị xử lý sai.
+In a multi-organization (**multi-tenant**) application, the same person may be an administrator of organization A, a read-only member of organization B, and not belong to organization C at all. A background service may also be granted permission to process data for one tenant without automatically accessing other tenants. If a system stores only `userId` and a global `role`, such cases are very easy to mishandle.
 
-**Tenant principal** là cách biểu diễn một chủ thể được hệ thống phân quyền nhận diện **trong phạm vi của một tenant cụ thể**. Nó giúp hệ thống trả lời: *“Danh tính đã xác thực này đang hành động với tư cách nào trong tenant nào, và tư cách đó có những quyền gì?”*
+A **tenant principal** is a way of representing a subject recognized by the authorization system **within the scope of a specific tenant**. It helps the system answer: *“In what capacity is this authenticated identity acting in which tenant, and what permissions does that capacity carry?”*
 
-Bài thuộc chương **Subject và principal** của module `SECURITY_AUTHORIZATION_FUNDAMENTALS`. Nội dung tập trung vào quan hệ giữa subject, principal, tenant, vai trò và quyền truy cập ở cấp đối tượng; từ đó kết nối authentication với quyết định authorization trong API, chính sách RBAC/ABAC, dữ liệu và kiểm toán.
+This lesson belongs to the **Subjects and Principals** chapter of the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module. It focuses on the relationships among subject, principal, tenant, roles, and object-level access control—connecting authentication with authorization decisions in APIs, RBAC/ABAC policies, data layers, and auditing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **identity**, **subject**, **principal**, **tenant** và **tenant principal** mà không nhầm tenant ID với bằng chứng cấp quyền.
-- Giải thích vì sao một danh tính có thể có nhiều tenant principal với vai trò, trạng thái và quyền khác nhau.
-- Tạo ngữ cảnh ủy quyền đáng tin cậy từ danh tính đã xác thực và tư cách thành viên được kiểm chứng ở server.
-- Áp dụng **tenant isolation**, RBAC, ABAC và kiểm tra quyền trên đúng object trong vòng đời request.
-- Thiết kế lược đồ dữ liệu, API và nhật ký kiểm toán có gắn phạm vi tenant và principal.
-- Nhận diện, kiểm thử các lỗi như IDOR/BOLA, vượt tenant, nhầm lẫn danh tính service, quyền cũ và **confused deputy**.
+- Distinguish **identity**, **subject**, **principal**, **tenant**, and **tenant principal** without confusing a tenant ID with authorization proof.
+- Explain why a single identity can have multiple tenant principals with different roles, statuses, and permissions.
+- Construct a trusted authorization context from an authenticated identity and server-verified membership.
+- Enforce **tenant isolation**, RBAC, ABAC, and object-level permission checks throughout the request lifecycle.
+- Design data schemas, APIs, and audit logs scoped to both tenant and principal.
+- Identify and test for bugs such as IDOR/BOLA, cross-tenant bypass, service identity confusion, stale privileges, and **confused deputy**.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Identity** (danh tính) | Hồ sơ danh tính được nhận diện bởi hệ thống xác thực; trong hệ thống liên kết cần cả **issuer** và định danh của issuer | `(issuer=login.example, sub=user-17)` |
-| **Subject** (chủ thể) | Thực thể gửi yêu cầu hoặc được xem xét trong một quyết định cấp quyền | Người dùng đã đăng nhập, workload, API client |
-| **Principal** | Biểu diễn của một actor mà hệ thống bảo mật đã nhận diện để gán quyền và thực thi chính sách | Principal của `user-17` hoặc `service-exporter` |
-| **Tenant** | Ranh giới tổ chức/khách hàng cho dữ liệu, thành viên và chính sách | `tenant-A`, `tenant-B` |
-| **Tenant principal** | Biểu diễn của principal **trong một tenant cụ thể**, thường gắn với membership, role và trạng thái | `(tenant-A, principal-A-17)` |
-| **Resource** | Đối tượng được truy cập | `document-50` thuộc `tenant-A` |
-| **Context** | Thuộc tính được kiểm chứng dùng trong quyết định | Tenant hiện hành, trạng thái membership, nhãn tài liệu, thời hạn quyền |
+| **Identity** | Identity profile recognized by the authentication system; in federated systems, requires both **issuer** and the issuer's identifier | `(issuer=login.example, sub=user-17)` |
+| **Subject** | Entity submitting a request or being evaluated in an authorization decision | Logged-in user, workload, API client |
+| **Principal** | Representation of an actor recognized by the security system for assigning permissions and enforcing policies | Principal for `user-17` or `service-exporter` |
+| **Tenant** | Organization/customer boundary for data, members, and policies | `tenant-A`, `tenant-B` |
+| **Tenant principal** | Representation of a principal **within a specific tenant**, typically bound to membership, role, and status | `(tenant-A, principal-A-17)` |
+| **Resource** | Target object being accessed | `document-50` in `tenant-A` |
+| **Context** | Verified attributes used in the decision | Active tenant, membership status, document classification, permission expiration |
 
-**Lưu ý thuật ngữ:** `tenant principal` không phải tên một cấu trúc dữ liệu chuẩn áp dụng giống hệt trong mọi nền tảng. Tùy kiến trúc, nó có thể là bản ghi membership, principal được provision trong tenant, hoặc một identity gắn với security context của tenant. Chẳng hạn, một số nền tảng IAM đám mây có đối tượng `service principal` được tạo trong tenant để đại diện cho ứng dụng. Bài này dùng nghĩa **khái quát về mô hình phân quyền đa tenant** và luôn chỉ rõ cách dữ liệu được xác minh.
+**Terminology note:** `tenant principal` is not the name of a single uniform data structure across all platforms. Depending on architecture, it may be a membership record, a principal provisioned inside a tenant, or an identity bound to a tenant's security context. For example, some cloud IAM platforms create a `service principal` object inside a tenant to represent an application. This lesson uses the **general multi-tenant authorization model meaning** and always specifies how data is verified.
 
-### Tenant ID không phải tenant principal
+### A Tenant ID Is Not a Tenant Principal
 
-Giả sử client gọi:
+Suppose a client calls:
 
 ```http
 GET /api/tenants/tenant-B/documents/document-50
 Authorization: Bearer <token>
 ```
 
-Giá trị `tenant-B` trong URL chỉ là **tenant mà client yêu cầu truy cập**. Nó chưa chứng minh người gọi được quyền hành động trong tenant B. Server phải xác thực token, tìm mối liên hệ hợp lệ giữa chủ thể và tenant B, rồi kiểm tra quyền đối với `document-50`. Nếu không tồn tại tenant principal hợp lệ, request phải bị từ chối.
+The value `tenant-B` in the URL is only the **tenant the client is requesting to access**. It does not yet prove the caller has permission to act in tenant B. The server must authenticate the token, find a valid link between the subject and tenant B, and then check permissions for `document-50`. If no valid tenant principal exists, the request must be denied.
 
-Tương tự, một JWT có claim `tenant_id` hoặc một header `X-Tenant-Id` chỉ có ý nghĩa theo **hợp đồng tin cậy** của hệ thống. Định danh tenant từ client là đầu vào cần đối chiếu; claim từ issuer đáng tin cậy vẫn cần được đánh giá đúng audience, phạm vi, thời hạn và quy tắc thu hồi quyền.
+Similarly, a JWT carrying a `tenant_id` claim or an `X-Tenant-Id` header has meaning only under the system's **trust contract**. A tenant identifier from the client is an input to verify; claims from a trusted issuer still need evaluation against audience, scope, expiration, and permission revocation rules.
 
-## 3. Một identity có nhiều tenant principal
+## 3. One Identity, Multiple Tenant Principals
 
-Ví dụ người dùng Lan đăng nhập qua nhà cung cấp danh tính và có quyền tại hai tenant:
+For example, user Lan logs in via an identity provider and holds permissions in two tenants:
 
-| Danh tính xác thực | Tenant | Tenant principal | Role trong tenant | Trạng thái |
+| Authenticated Identity | Tenant | Tenant Principal | Role in Tenant | Status |
 | --- | --- | --- | --- | --- |
 | `(idp-1, lan-17)` | `tenant-A` | `tp-A-17` | `admin` | Active |
 | `(idp-1, lan-17)` | `tenant-B` | `tp-B-31` | `viewer` | Active |
-| `(idp-1, lan-17)` | `tenant-C` | Không tồn tại | Không có | Không được truy cập |
+| `(idp-1, lan-17)` | `tenant-C` | None | None | Access denied |
 
-Lan vẫn có **một danh tính đăng nhập** trong ví dụ này, nhưng có **hai tư cách phân quyền** riêng biệt. `admin` tại A không biến Lan thành `admin` tại B. Việc đổi tenant trong UI phải dẫn tới một ngữ cảnh authorization khác được server xác minh.
+Lan still has **one login identity** in this example, yet holds **two separate authorization capacities**. Being `admin` in A does not make Lan `admin` in B. Switching tenants in the UI must result in a distinct authorization context verified by the server.
 
 ```mermaid
 flowchart TD
@@ -63,64 +63,64 @@ flowchart TD
     I --> B["Tenant principal tp-B-31"]
     A --> TA["Tenant A: admin, active"]
     B --> TB["Tenant B: viewer, active"]
-    TA --> RA["Tài nguyên tenant A"]
-    TB --> RB["Tài nguyên tenant B"]
-    TC["Tenant C"] -. "Không có membership/ủy quyền" .-> I
+    TA --> RA["Tenant A resources"]
+    TB --> RB["Tenant B resources"]
+    TC["Tenant C"] -. "No membership/delegation" .-> I
 ```
 
-Mô hình này có ba lợi ích:
+This model provides three benefits:
 
-1. **Cô lập quyền:** quyền được gắn với tenant cụ thể, không vô tình lan sang tổ chức khác.
-2. **Vòng đời riêng:** một tổ chức có thể đình chỉ, thu hồi hoặc thay đổi role của thành viên mà không cần xóa tài khoản đăng nhập toàn cục.
-3. **Truy vết:** hoạt động được ghi lại theo cả danh tính actor và tư cách tenant được dùng tại thời điểm thực thi.
+1. **Permission isolation:** permissions are bound to a specific tenant and cannot inadvertently bleed into another organization.
+2. **Independent lifecycle:** an organization can suspend, revoke, or change a member's role without deleting their global login account.
+3. **Traceability:** activity is logged with both the actor identity and the tenant capacity used at execution time.
 
-### Định danh nên ổn định, có phạm vi và tránh va chạm
+### Identifiers Should Be Stable, Scoped, and Collision-Free
 
-Nếu hai nhà cung cấp danh tính đều phát hành `sub=user-17`, đây **không nhất thiết là cùng một người**. Khi liên kết danh tính từ IdP bên ngoài, dùng khóa duy nhất như `(issuer, subject)` trong phạm vi hệ thống và có quy trình account linking được xác nhận. Email, tên hiển thị và số điện thoại có thể thay đổi hoặc trùng; không phù hợp làm định danh cấp quyền duy nhất.
+If two identity providers both issue `sub=user-17`, they are **not necessarily the same person**. When linking identities from external IdPs, use a composite unique key such as `(issuer, subject)` within system scope alongside a verified account-linking workflow. Emails, display names, and phone numbers can change or collide; they are unsuitable as unique authorization identifiers.
 
-`principalId` chỉ có ý nghĩa toàn cục nếu hệ thống **quy định và bảo đảm** tính duy nhất toàn cục. Nếu principal ID được đánh số trong từng tenant, khóa đúng là **`(tenantId, principalId)`**. Bảng quyền, cache, log và API nội bộ phải tuân thủ cùng quy tắc.
+A `principalId` is globally meaningful only if the system **specifies and guarantees** global uniqueness. If principal IDs are scoped per tenant, the true key is **`(tenantId, principalId)`**. Permission tables, caches, logs, and internal APIs must follow the same rule.
 
-## 4. Tenant principal trong vòng đời request
+## 4. Tenant Principal in the Request Lifecycle
 
-Một luồng đọc tài liệu điển hình gồm:
+A typical document read flow includes:
 
 ```mermaid
 flowchart TD
-    R["Request: tenantId + documentId"] --> AUTH{"Xác thực session/token?"}
-    AUTH -- "Sai hoặc thiếu" --> U["401 Unauthorized"]
-    AUTH -- "Hợp lệ" --> ID["Actor identity đáng tin: issuer, subject, loại principal"]
-    ID --> T["Chọn tenant đích từ request / ngữ cảnh đã thiết lập"]
-    T --> M{"Có tenant principal active trong tenant đích?"}
-    M -- "Không" --> F["403 Forbidden"]
-    M -- "Có" --> P["Tải vai trò, quyền, thuộc tính từ nguồn tin cậy"]
-    P --> Q{"Có quyền thực hiện action?"}
-    Q -- "Không" --> F
-    Q -- "Có" --> D["Truy vấn resource với điều kiện tenantId"]
-    D --> E{"Resource trong tenant tồn tại?"}
-    E -- "Không" --> N["404 Not Found"]
-    E -- "Có" --> O{"Policy cấp object/ABAC cho phép?"}
-    O -- "Không" --> N
-    O -- "Có" --> X["Thực hiện, giới hạn trường trả về, audit"]
-    X --> OK["200 / response phù hợp"]
+    R["Request: tenantId + documentId"] --> AUTH{"Valid session/token?"}
+    AUTH -- "Invalid or missing" --> U["401 Unauthorized"]
+    AUTH -- "Valid" --> ID["Trusted actor identity: issuer, subject, principal kind"]
+    ID --> T["Select target tenant from request / established context"]
+    T --> M{"Active tenant principal in target tenant?"}
+    M -- "No" --> F["403 Forbidden"]
+    M -- "Yes" --> P["Load roles, permissions, attributes from trusted source"]
+    P --> Q{"Permitted to perform action?"}
+    Q -- "No" --> F
+    Q -- "Yes" --> D["Query resource with tenantId filter"]
+    D --> E{"Resource exists in tenant?"}
+    E -- "No" --> N["404 Not Found"]
+    E -- "Yes" --> O{"Object-level/ABAC policy allows?"}
+    O -- "No" --> N
+    O -- "Yes" --> X["Execute, filter returned fields, audit"]
+    X --> OK["200 / appropriate response"]
 ```
 
-**Bước 1 — Authentication.** Server xác minh chữ ký, issuer, audience và thời hạn token hoặc hiệu lực session; gắn actor đã xác thực vào ngữ cảnh server. Nếu chưa có danh tính hợp lệ khi API yêu cầu đăng nhập, trả `401`.
+**Step 1 — Authentication.** The server verifies token signature, issuer, audience, and expiration or session validity, attaching the authenticated actor to server context. If a valid identity is absent on an API requiring login, return `401`.
 
-**Bước 2 — Xác định tenant đích.** Tenant có thể đến từ URL, subdomain, workspace đang chọn hoặc claim đã xác minh. Dù nguồn là gì, server phải phân biệt **tenant do request chỉ định** với **tenant mà actor có quyền dùng**.
+**Step 2 — Determine target tenant.** The tenant may come from the URL, subdomain, selected workspace, or verified claim. Whatever the source, the server must distinguish the **tenant requested** from the **tenants the actor is permitted to use**.
 
-**Bước 3 — Resolve tenant principal.** Tra cứu membership/principal trong tenant đã chọn. Kiểm tra trạng thái `active`, loại principal, thời hạn hiệu lực và những ràng buộc liên quan. Đây là bước tạo ra tư cách làm việc được phép trong tenant. Khi không có quyền trong tenant, không được mặc định dùng role toàn cục hoặc tenant đã truy cập trước đó.
+**Step 3 — Resolve tenant principal.** Look up the membership/principal in the selected tenant. Check `active` status, principal kind, expiration, and relevant constraints. This step establishes the permitted working capacity within the tenant. When lacking access in a tenant, never fall back to a global role or a previously accessed tenant.
 
-**Bước 4 — Authorization chức năng.** Kiểm tra action như `document:read`, `document:update` hoặc `member:invite` dựa trên RBAC và chính sách. Vai trò `viewer` của tenant B không được tự động mang quyền quản trị tenant A.
+**Step 4 — Functional authorization.** Check actions such as `document:read`, `document:update`, or `member:invite` based on RBAC and policies. A `viewer` role in tenant B must never carry administrative permissions in tenant A.
 
-**Bước 5 — Authorization đối tượng.** Tải tài nguyên **trong phạm vi tenant**; sau đó xét owner, ACL, phân loại, trạng thái, quan hệ cha/con và điều kiện ABAC. Có vai trò `editor` chưa chắc được sửa mọi bản ghi.
+**Step 5 — Object authorization.** Load the resource **within tenant scope**; then evaluate owner, ACL, classification, status, parent/child relationships, and ABAC conditions. Holding `editor` does not guarantee permission to edit every record.
 
-**Bước 6 — Thực thi và kiểm toán.** Server chỉ đọc/ghi dữ liệu được phép; ràng buộc tenant ở câu truy vấn và thao tác ghi. Log có thể ghi cả identity, tenant principal, tenant, action, resource, quyết định và correlation ID.
+**Step 6 — Execution and auditing.** The server reads/writes only permitted data, enforcing tenant constraints in queries and writes. Logs can record identity, tenant principal, tenant, action, resource, decision, and correlation ID.
 
-Các bước có thể được tối ưu hoặc kết hợp khi triển khai, nhưng **mọi đường dẫn tới dữ liệu/tác dụng phụ phải giữ được các bất biến cấp quyền**.
+Steps may be optimized or combined in implementation, but **every path to data or side effects must preserve these authorization invariants**.
 
-## 5. Cấu trúc dữ liệu tham khảo
+## 5. Reference Data Structure
 
-Một cách biểu diễn quan hệ:
+One way to represent the relationships:
 
 ```text
 identities
@@ -154,9 +154,9 @@ document_grants
   permission
 ```
 
-Sơ đồ này là mô hình tham khảo. Một hệ thống thực tế có thể tách **membership**, **role assignment**, **group**, **service principal** và **ACL** thành các bảng riêng; principal cũng có thể là một thực thể được provision trực tiếp trong tenant thay vì liên kết `identity_id`. Điều cần giữ nhất quán là **khóa định danh, giới hạn tenant và quan hệ giữa quyền với tài nguyên**.
+This schema is a reference model. A production system may separate **memberships**, **role assignments**, **groups**, **service principals**, and **ACLs** into distinct tables; a principal may also be provisioned directly inside a tenant instead of linking `identity_id`. What must stay consistent are **identity keys, tenant boundaries, and relationships between permissions and resources**.
 
-### Ví dụ ràng buộc bằng SQL
+### SQL Constraint Example
 
 ```sql
 CREATE TABLE tenant_principals (
@@ -185,22 +185,22 @@ CREATE TABLE documents (
 );
 ```
 
-Ràng buộc **foreign key ghép** ngăn một tài liệu `tenant-A` trỏ đến owner principal thuộc `tenant-B`, ngay cả khi code ứng dụng vô tình gửi sai ID. Bảng minh họa chưa bao gồm `FOREIGN KEY` của tenant, cách quản lý role tập trung, lịch sử thay đổi quyền hay index truy vấn; các yếu tố này cần bổ sung theo hệ thống thực tế.
+The **composite foreign key** prevents a `tenant-A` document from referencing an owner principal belonging to `tenant-B`, even if application code accidentally passes the wrong ID. The illustrative tables omit tenant `FOREIGN KEY` constraints, centralized role management, permission change history, and query indexes; add these according to actual system requirements.
 
-Nếu hệ thống cho phép actor thuộc nhiều loại identity hoặc một principal có nhiều role, nên chuẩn hóa thành các bảng liên kết và quy tắc hợp nhất quyền. Không nên dùng một cột `role` để biểu diễn mọi chính sách khi nghiệp vụ đã có nhiều vai trò độc lập hoặc thuộc tính ABAC.
+If a system allows actors of multiple identity types or gives one principal multiple roles, normalize into join tables and clear permission-combining rules. Avoid using a single `role` column to represent every policy once business logic involves independent roles or ABAC attributes.
 
-### Khi xóa hoặc thu hồi thành viên
+### When Removing or Revoking a Member
 
-Xóa cứng tenant principal có thể làm mất liên kết owner, audit và lịch sử trách nhiệm. Một lựa chọn thường dùng là **vô hiệu hóa** principal, thu hồi role/grant và giữ khóa định danh phục vụ kiểm toán theo chính sách lưu trữ. Quyền sở hữu tài nguyên có thể được chuyển giao bằng tác vụ được phân quyền riêng. Không nên xóa dấu vết cũ rồi gán một người mới vào cùng ID.
+Hard-deleting a tenant principal can break owner references, audit trails, and accountability history. A common option is to **disable** the principal, revoke roles/grants, and preserve the identity key for auditing per retention policy. Resource ownership can be transferred via a separately authorized task. Never delete old trails and reassign the same ID to a new member.
 
-## 6. Cách hiện thực authorization ở server
+## 6. Implementing Server-Side Authorization
 
-Ví dụ API `GET /api/tenants/:tenantId/documents/:documentId`. Giả định authentication middleware đã xác minh danh tính và gắn actor tin cậy vào request. Repository có khả năng lọc chính xác theo tenant.
+Example API `GET /api/tenants/:tenantId/documents/:documentId`. Assume authentication middleware has verified identity and attached a trusted actor to the request, and the repository filters accurately by tenant.
 
 ```ts
 type Actor = {
-  issuer: string;        // Được xác minh từ session/token
-  subject: string;       // Định danh do issuer phát hành
+  issuer: string;        // Verified from session/token
+  subject: string;       // Identifier issued by issuer
   kind: "human" | "service";
 };
 
@@ -227,8 +227,8 @@ function mayReadDocument(principal: TenantPrincipal, document: Document) {
   if (principal.status !== "active") return false;
   if (principal.tenantId !== document.tenantId) return false;
 
-  // Policy ví dụ: mọi vai trò được liệt kê đều đọc được tài liệu
-  // dùng chung trong tenant, nhưng service_reader không xem private.
+  // Example policy: all listed roles can read tenant-shared
+  // documents, but service_reader cannot read private ones.
   const canReadTenantDocument: Role[] = [
     "viewer", "editor", "admin", "service_reader"
   ];
@@ -241,12 +241,12 @@ function mayReadDocument(principal: TenantPrincipal, document: Document) {
 }
 
 async function getDocument(req: Request, res: Response) {
-  // Chỉ dùng actor do middleware xác thực cung cấp.
-  const actor: Actor = requireAuthenticatedActor(req); // nếu thiếu: 401
+  // Use only the actor provided by authentication middleware.
+  const actor: Actor = requireAuthenticatedActor(req); // 401 if missing
   const tenantId = parseTenantId(req.params.tenantId);
   const documentId = parseDocumentId(req.params.documentId);
 
-  // Không lấy role/principalId từ body hoặc header do client tự đặt.
+  // Never take role/principalId from client-set body or headers.
   const principal: TenantPrincipal | null =
     await principalRepository.findActiveByIdentityAndTenant({
       tenantId,
@@ -255,12 +255,12 @@ async function getDocument(req: Request, res: Response) {
       kind: actor.kind
     });
 
-  // Tư cách trong tenant là điều kiện bắt buộc.
+  // Capacity within the tenant is a mandatory prerequisite.
   if (!principal || principal.status !== "active") {
     throw new ForbiddenError();
   }
 
-  // Chỉ tìm tài liệu thuộc tenant đã được kiểm chứng.
+  // Look up only documents belonging to the verified tenant.
   const document: Document | null = await documentRepository.findOne({
     id: documentId,
     tenantId
@@ -268,7 +268,7 @@ async function getDocument(req: Request, res: Response) {
   if (!document) throw new NotFoundError();
 
   if (!mayReadDocument(principal, document)) {
-    // Chính sách ví dụ ẩn sự tồn tại của tài liệu riêng tư.
+    // Example policy hides existence of private documents.
     throw new NotFoundError();
   }
 
@@ -282,7 +282,7 @@ async function getDocument(req: Request, res: Response) {
     decision: "PERMIT"
   });
 
-  // Tạo response theo allowlist trường, không serialize toàn bộ entity.
+  // Build response from a field allowlist, never serializing the raw entity.
   return res.json({
     id: document.id,
     title: document.title,
@@ -291,9 +291,9 @@ async function getDocument(req: Request, res: Response) {
 }
 ```
 
-Đây là **mã minh họa**; `Request`, `Response`, repository và exception phụ thuộc framework. Hàm `findActiveByIdentityAndTenant` phải thực sự dùng **đồng thời** issuer, subject, kind, tenant và trạng thái từ kho tin cậy. Nếu một hệ thống cho nhiều role, principal có thể cần được nạp tập quyền và áp dụng chính sách chi tiết hơn. Không lấy role trực tiếp từ token không được kiểm chứng, và không mặc định rằng token chứa role luôn phản ánh quyền mới nhất.
+This is **illustrative code**; `Request`, `Response`, repositories, and exceptions depend on the framework. `findActiveByIdentityAndTenant` must genuinely query using **all of** issuer, subject, kind, tenant, and status from trusted storage. If a system supports multiple roles, the principal may need to load a permission set and apply finer-grained policies. Never take roles directly from an unverified token, and never assume roles embedded in a token always reflect current permissions.
 
-### Đưa giới hạn tenant vào câu truy vấn
+### Putting Tenant Bounds into Queries
 
 ```sql
 SELECT document_id, tenant_id, owner_principal_id, visibility, title, body
@@ -302,91 +302,91 @@ WHERE document_id = :document_id
   AND tenant_id = :tenant_id;
 ```
 
-Truy vấn `WHERE document_id = :document_id` mà bỏ tenant là nguồn lỗi phổ biến. Với list/search/export/count, phải áp dụng cùng phạm vi tenant và quyền object trên **tập dữ liệu trả về**. Với cập nhật, nên thêm điều kiện quyền và trạng thái vào `UPDATE ... WHERE` hoặc dùng transaction phù hợp để tránh thay đổi quyền giữa lúc kiểm tra và lúc ghi.
+Querying `WHERE document_id = :document_id` while omitting tenant is a frequent source of vulnerabilities. For list/search/export/count, apply the same tenant scope and object permissions across the **entire returned dataset**. For updates, include permission and status conditions in `UPDATE ... WHERE` or use appropriate transactions to prevent permissions from changing between check and write.
 
-### Tenant principal có làm thay thế object authorization không?
+### Does a Tenant Principal Replace Object Authorization?
 
-Không. Biết Lan là `editor` tại tenant A mới giải đáp **cấp tổ chức**; vẫn phải biết Lan có được sửa đúng tài liệu `doc-50` không. Chính sách có thể yêu cầu Lan là owner, được cấp grant `document:update`, tài liệu chưa khóa và thuộc dự án Lan quản lý.
+No. Knowing Lan is an `editor` in tenant A answers only the **organization-level** question; you still must verify whether Lan is permitted to edit `doc-50` specifically. Policy may require Lan to be the owner, hold a `document:update` grant, the document to be unlocked, and it to belong to a project Lan manages.
 
-Một kiểm tra đầy đủ có thể biểu diễn:
+A complete check can be expressed as:
 
 ```text
-Permit(subject, "document:update", document, context) nếu:
-  1. authentication xác định actor hợp lệ;
-  2. actor có tenant principal active trong document.tenantId;
-  3. role hoặc grant trong tenant cho phép document:update;
-  4. document nằm trong đúng tenant và phạm vi dự án;
-  5. policy object/ABAC thỏa owner, trạng thái và điều kiện khác.
-Ngược lại: Deny.
+Permit(subject, "document:update", document, context) if:
+  1. authentication identifies a valid actor;
+  2. actor holds an active tenant principal in document.tenantId;
+  3. role or grant in the tenant allows document:update;
+  4. document belongs to the right tenant and project scope;
+  5. object/ABAC policy satisfies owner, status, and other conditions.
+Otherwise: Deny.
 ```
 
-## 7. Tenant principal cho dịch vụ và workload
+## 7. Tenant Principals for Services and Workloads
 
-Một principal không nhất thiết đại diện cho con người. Hệ thống đa tenant có thể có:
+A principal does not have to represent a human. A multi-tenant system may include:
 
-- **Human principal:** nhân viên, quản trị viên, đối tác đăng nhập bằng phiên người dùng.
-- **Service principal / workload identity:** ứng dụng hoặc tác vụ nền gọi API bằng danh tính máy; xác thực qua client credential, chứng chỉ, workload identity federation hoặc cơ chế tin cậy tương ứng.
-- **Delegated actor:** dịch vụ hành động **thay mặt người dùng** theo một ủy quyền có giới hạn; cần biết danh tính service và người dùng ủy quyền, phạm vi, đối tượng cùng thời hạn.
+- **Human principal:** employee, administrator, or partner logged in via a user session.
+- **Service principal / workload identity:** application or background job calling APIs with a machine identity; authenticated via client credentials, certificates, workload identity federation, or an equivalent trusted mechanism.
+- **Delegated actor:** service acting **on behalf of a user** under a bounded delegation; must track both service and delegating user identities, scope, target objects, and expiration.
 
-Ví dụ `service-exporter` được cấp tenant principal `tp-A-export` với quyền `document:export` trong tenant A. Nó không được tự động export tenant B hoặc nhận quyền `member:invite` chỉ vì chạy trên hạ tầng nội bộ.
+For example, `service-exporter` holds tenant principal `tp-A-export` with `document:export` in tenant A. It must not automatically export tenant B or receive `member:invite` simply because it runs on internal infrastructure.
 
-| Thuộc tính | Human tenant principal | Service tenant principal |
+| Attribute | Human Tenant Principal | Service Tenant Principal |
 | --- | --- | --- |
-| Nguồn authentication | Session, OIDC, SSO, cơ chế người dùng | Client credential, workload identity, mTLS... |
-| Ranh giới quyền | Tenant membership, role, grant | Tenant binding, scope, action, resource |
-| Vòng đời | Mời tham gia, đổi role, suspend, rời tổ chức | Provision, rotate/thu hồi credential, disable workload |
-| Audit | Ai thao tác ở tenant nào | Workload nào, tenant nào, request/job nào |
-| Rủi ro đặc trưng | Nhầm role, chuyển tenant, IDOR | Credential quá rộng, confused deputy, dùng quyền hệ thống vượt tenant |
+| Authentication source | Session, OIDC, SSO, user mechanisms | Client credentials, workload identity, mTLS, etc. |
+| Permission boundary | Tenant membership, roles, grants | Tenant binding, scopes, actions, resources |
+| Lifecycle | Invite, role change, suspend, offboard | Provision, credential rotation/revocation, disable workload |
+| Audit | Who operated in which tenant | Which workload, which tenant, which request/job |
+| Typical risks | Role confusion, tenant switching, IDOR | Over-broad credentials, confused deputy, bypassing tenants with system privileges |
 
-**Không đồng nhất service principal với “super admin”.** Hệ thống nên thực hiện **least privilege**: mỗi service chỉ được cấp quyền tối thiểu cần thiết theo tenant và action. Nếu một job cần xử lý nhiều tenant, hãy yêu cầu khả năng quản trị đa tenant riêng, ghi lại tenant mục tiêu tại mỗi lần thực thi, áp dụng kiểm tra độc lập thay vì dùng kết nối database bỏ qua mọi ràng buộc.
+**Never equate a service principal with a “super admin.”** Enforce **least privilege**: each service receives only the minimum permissions needed per tenant and action. If a job must process multiple tenants, require an explicit multi-tenant capability, log the target tenant on each run, and apply independent checks instead of using a database connection that bypasses all constraints.
 
-### Delegation và impersonation
+### Delegation and Impersonation
 
-Giả sử người dùng yêu cầu dịch vụ báo cáo tạo file. Dịch vụ có thể hoạt động theo một trong hai cách:
+Suppose a user asks a reporting service to generate a file. The service may operate in one of two ways:
 
-1. **Quyền riêng của service:** service principal có quyền `report:generate` cho tenant A theo chính sách hệ thống.
-2. **On behalf of user:** service hành động trong phạm vi người dùng đã ủy quyền, giới hạn action/resource và thời hạn, đồng thời duy trì actor chain.
+1. **Service's own permission:** the service principal holds `report:generate` for tenant A per system policy.
+2. **On behalf of user:** the service acts within the user's delegated bounds, constrained by action/resource and expiration, while preserving the actor chain.
 
-Không nên tự đặt `userId=admin` hoặc `tenantId=B` trong request nội bộ để giả danh. Nếu hệ thống hỗ trợ impersonation phục vụ vận hành, phải có quyền chuyên biệt, lý do, giới hạn thời gian, audit actor thật và actor được đại diện, cùng cơ chế thoát khỏi phiên giả danh.
+Never set `userId=admin` or `tenantId=B` in internal requests to spoof identity. If the system supports impersonation for operations, require a dedicated permission, reason, time limit, auditing of both real and represented actors, and an exit mechanism.
 
-## 8. Quản lý vòng đời tenant principal
+## 8. Managing the Tenant Principal Lifecycle
 
-Principal trong tenant thay đổi theo các sự kiện quản trị. Mỗi thay đổi cần bảo đảm **quyền mới áp dụng đúng lúc**:
+Principals inside a tenant change with administrative events. Each change must ensure **new permissions take effect at the right time**:
 
-| Sự kiện | Tác động tới authorization |
+| Event | Impact on Authorization |
 | --- | --- |
-| **Invite / provision** | Chỉ tạo quyền khi lời mời/chính sách tổ chức và xác minh định danh đáp ứng điều kiện; email mời chưa chứng minh quyền |
-| **Activate** | Membership hoạt động sau khi hoàn tất điều kiện kích hoạt |
-| **Assign role/grant** | Áp dụng trong đúng tenant, lưu ai cấp và cơ sở cấp |
-| **Switch tenant** | Tạo lại ngữ cảnh tenant và tra cứu quyền tương ứng; không tái dùng role của tenant trước |
-| **Suspend / revoke** | Ngăn request mới theo yêu cầu hiệu lực; vô hiệu cache/session/grant thích hợp |
-| **Remove / offboard** | Thu hồi quyền, xử lý ownership, giữ audit theo chính sách lưu trữ |
-| **Migrate / merge identity** | Liên kết danh tính có xác minh; không tự gán quyền chỉ vì email trùng |
+| **Invite / provision** | Create access only when invitation/org policy and identity verification succeed; an invite email alone does not prove permission |
+| **Activate** | Membership becomes active after activation conditions are met |
+| **Assign role/grant** | Apply in the right tenant; record who granted it and on what basis |
+| **Switch tenant** | Rebuild tenant context and look up corresponding permissions; never reuse roles from the previous tenant |
+| **Suspend / revoke** | Block new requests per latency requirements; invalidate appropriate caches/sessions/grants |
+| **Remove / offboard** | Revoke permissions, handle ownership, retain audit records per retention policy |
+| **Migrate / merge identity** | Link identities with verification; never auto-grant access merely due to matching email |
 
-### Độ mới của quyền
+### Permission Freshness
 
-Role trong access token hoặc cache có thể không được cập nhật ngay khi quản trị viên thu hồi quyền. Cần có chiến lược phù hợp rủi ro: token ngắn hạn, invalidation theo version, truy vấn membership hiện hành cho tác vụ nhạy cảm, cache key gồm identity + tenant + scope, và thu hồi session khi cần. “Đăng nhập vẫn còn hiệu lực” **không đồng nghĩa** “membership trong tenant vẫn còn hiệu lực”.
+Roles in an access token or cache may not update immediately when an administrator revokes access. Adopt a risk-appropriate strategy: short-lived tokens, version-based invalidation, live membership lookups for sensitive actions, cache keys containing identity + tenant + scope, and session revocation when needed. “Login is still valid” **does not mean** “tenant membership is still valid.”
 
-### Đổi owner hoặc xóa principal
+### Changing Owners or Deleting Principals
 
-Tài liệu có thể vẫn tồn tại sau khi người tạo rời tenant. Ownership và quyền quản trị tài nguyên cần quy trình chuyển giao rõ ràng. Không đổi owner bằng cách sửa `ownerPrincipalId` từ input client nếu user không có quyền chuyên biệt; không tái sử dụng principal ID cũ cho thành viên mới.
+Documents can outlive a creator leaving a tenant. Resource ownership and administration need clear transfer workflows. Never change ownership by accepting `ownerPrincipalId` from client input without dedicated permissions; never reuse old principal IDs for new members.
 
-## 9. Chính sách RBAC, ABAC và quyền cấp đối tượng
+## 9. RBAC, ABAC, and Object-Level Policies
 
-**RBAC theo tenant** là cách bắt đầu dễ hiểu:
+**Tenant-scoped RBAC** is a clear starting point:
 
-| Role trong tenant | Quyền minh họa |
+| Role in Tenant | Illustrative Permissions |
 | --- | --- |
-| `viewer` | `document:read` với tài liệu được chia sẻ trong tenant |
-| `editor` | `document:read`, `document:create`, và `document:update` khi thỏa điều kiện đối tượng |
-| `admin` | Quản lý member/grant trong tenant, theo policy quản trị; không ngầm là admin toàn hệ thống |
-| `service_reader` | Quyền đọc giới hạn cho workload đã được cấp trong tenant |
+| `viewer` | `document:read` for documents shared within the tenant |
+| `editor` | `document:read`, `document:create`, and `document:update` when object conditions hold |
+| `admin` | Manage members/grants within the tenant per governance policy; not implicitly a system-wide admin |
+| `service_reader` | Limited read access for approved workloads in the tenant |
 
-**ABAC** bổ sung các thuộc tính như `resource.classification`, `resource.status`, `subject.department`, `context.time`, `context.authStrength`. Các thuộc tính dùng để cấp quyền phải lấy từ nguồn đã kiểm chứng hoặc được ràng buộc bởi chính sách, không nhận tùy ý từ body.
+**ABAC** adds attributes such as `resource.classification`, `resource.status`, `subject.department`, `context.time`, and `context.authStrength`. Attributes used for authorization must come from verified sources or be constrained by policy, never taken freely from request bodies.
 
-**Object-level authorization** bổ sung owner, ACL, quan hệ project/document, quyền chia sẻ và trạng thái bản ghi. ACL của tài liệu nên chứa **tenant scope**, không chỉ `principalId`, nếu định danh có thể lặp giữa tenant hoặc do kiến trúc yêu cầu ràng buộc quan hệ.
+**Object-level authorization** adds owner, ACLs, project/document relationships, sharing rights, and record state. Document ACLs should include **tenant scope**, not just `principalId`, if identifiers can collide across tenants or if architecture requires relational binding.
 
-Ví dụ:
+Example:
 
 ```text
 subject = identity(issuer=idp-1, sub=lan-17)
@@ -395,31 +395,31 @@ action = document:update
 resource = (tenant=tenant-B, id=doc-B-7, owner=tp-B-22)
 context = (membership=active, documentStatus=draft)
 
-Kết quả: DENY vì role viewer không được phép document:update.
-Đổi role thành editor chưa bảo đảm ALLOW:
-còn phải xét owner/grant và các điều kiện của chính tài liệu.
+Result: DENY because role viewer is not permitted document:update.
+Changing role to editor still does not guarantee ALLOW:
+owner/grant and document-level conditions must still be evaluated.
 ```
 
-## 10. Các rủi ro bảo mật đặc trưng
+## 10. Characteristic Security Risks
 
-| Lỗi thiết kế | Tình huống | Biện pháp |
+| Design Flaw | Scenario | Mitigation |
 | --- | --- | --- |
-| **Dùng role toàn cục** | Admin tenant A sửa cấu hình tenant B | Role assignment gắn tenant; kiểm tra membership đúng tenant |
-| **Tin tenant do client khai báo** | Đổi `X-Tenant-Id` để đọc tenant khác | Server đối chiếu tenant mục tiêu với tenant principal tin cậy |
-| **BOLA / IDOR** | Đổi `documentId` để lấy bản ghi người khác | Giới hạn truy vấn theo tenant và kiểm tra object |
-| **Nhầm định danh** | Hai IdP dùng cùng `sub` hoặc email trùng | Khóa identity theo issuer/subject; account linking có xác minh |
-| **Confused deputy** | Service có quyền rộng làm thay request vượt quyền user | Phân biệt service actor và delegated actor; kiểm tra scope/tenant |
-| **Stale privilege** | Bị thu hồi role nhưng token/cache vẫn cho phép | TTL, version, invalidation, xác minh hiện hành cho thao tác nhạy cảm |
-| **Privilege escalation qua body** | Client tự gửi `role=admin` hoặc `ownerPrincipalId` | Không trust quyền do client khai báo; field allowlist và policy riêng |
-| **Rò dữ liệu qua truy vấn phụ** | API list lọc tenant nhưng export/count bỏ lọc | Dùng cùng chính sách quyền cho search, export, aggregate |
-| **Cache key thiếu tenant** | Cache tài liệu của A bị phục vụ cho B | Tenant-aware cache key, kiểm tra quyền trước trả dữ liệu cache |
-| **Ủy quyền xuyên tenant thiếu kiểm soát** | Một service nội bộ gọi database bằng đặc quyền hệ thống | Quyền xuyên tenant riêng, audit, giới hạn phạm vi mỗi operation |
+| **Global roles** | Admin of tenant A edits settings of tenant B | Bind role assignments to tenant; verify matching tenant membership |
+| **Trusting client-declared tenant** | Change `X-Tenant-Id` to read another tenant | Server validates target tenant against trusted tenant principal |
+| **BOLA / IDOR** | Change `documentId` to fetch someone else's record | Scope queries by tenant and enforce object checks |
+| **Identity confusion** | Two IdPs share `sub` or duplicate emails | Key identities by issuer/subject; verify account linking |
+| **Confused deputy** | Over-privileged service executes request exceeding user permissions | Separate service actor and delegated actor; verify scope/tenant |
+| **Stale privilege** | Role revoked but token/cache still permits | TTL, versioning, invalidation, live checks for sensitive operations |
+| **Privilege escalation via body** | Client sends `role=admin` or `ownerPrincipalId` | Never trust client-declared privileges; field allowlists and dedicated policies |
+| **Leakage via secondary queries** | List API filters tenant but export/count skips filter | Enforce identical permission policies for search, export, aggregates |
+| **Tenantless cache keys** | Cached document from A served to B | Tenant-aware cache keys; verify permissions before serving cached data |
+| **Uncontrolled cross-tenant authority** | Internal service queries DB with system-wide privileges | Dedicated cross-tenant permissions, audits, per-operation scoping |
 
-Trong các kiến trúc có **Row Level Security (RLS)**, database có thể bổ sung một lớp ràng buộc tenant. Nhưng RLS chỉ an toàn khi tenant context được thiết lập từ nguồn tin cậy, session database không rò context giữa connection pool, các role đặc quyền không vô tình bypass và mọi đường truy cập đều được kiểm thử.
+In architectures using **Row Level Security (RLS)**, the database can add a layer of tenant enforcement. However, RLS is only safe when the tenant context is set from a trusted source, database sessions do not leak context across connection pools, privileged roles cannot inadvertently bypass policies, and all access paths are tested.
 
-## 11. Kiểm toán tenant principal
+## 11. Auditing Tenant Principals
 
-Sự kiện truy cập hữu ích cần trả lời được: **ai** (identity thực), **dưới tư cách nào** (tenant principal), **ở tenant nào**, **làm gì**, **với đối tượng nào**, **kết quả gì**.
+A useful access event must answer: **who** (real identity), **in what capacity** (tenant principal), **in which tenant**, **doing what**, **on which object**, and **with what result**.
 
 ```json
 {
@@ -440,51 +440,51 @@ Sự kiện truy cập hữu ích cần trả lời được: **ai** (identity t
 }
 ```
 
-Với delegated access, nên ghi thêm service actor và user được đại diện theo định dạng phù hợp. Không đưa token, cookie, mật khẩu, secret hoặc toàn bộ payload nhạy cảm vào audit. Log phải có giới hạn truy cập và chính sách lưu trữ. **Audit hỗ trợ điều tra và kiểm chứng, nhưng không thay thế kiểm tra quyền tại server**.
+For delegated access, also record the service actor and represented user in an appropriate format. Never place tokens, cookies, passwords, secrets, or full sensitive payloads in audit logs. Logs must have access restrictions and retention policies. **Audits support investigation and verification, but never replace server-side authorization checks.**
 
-## 12. Kiểm thử tenant principal
+## 12. Testing Tenant Principals
 
-Chuẩn bị dữ liệu:
+Test setup:
 
-- Lan có `admin` tại tenant A, `viewer` tại tenant B và không là thành viên tenant C.
-- Minh có `editor` tại tenant B, sở hữu `doc-B-1`.
-- Tài liệu `doc-A-1` thuộc tenant A; `doc-B-1` và `doc-B-2` thuộc tenant B; `doc-B-2` ở trạng thái private.
-- Workload `exporter-A` chỉ có tenant principal trong tenant A.
+- Lan is `admin` in tenant A, `viewer` in tenant B, and not a member of tenant C.
+- Minh is `editor` in tenant B, owning `doc-B-1`.
+- Document `doc-A-1` belongs to tenant A; `doc-B-1` and `doc-B-2` belong to tenant B; `doc-B-2` is private.
+- Workload `exporter-A` holds a tenant principal only in tenant A.
 
-| Trường hợp | Hành động | Kỳ vọng |
+| Case | Action | Expected |
 | --- | --- | --- |
-| Xác thực thiếu | Gọi endpoint cần đăng nhập | `401` |
-| Membership đúng tenant | Lan đọc tài liệu chung tenant B | Cho phép nếu policy role viewer đáp ứng |
-| Quyền khác nhau giữa tenant | Lan cập nhật tài liệu tại B bằng quyền admin của A | `DENY`; không có thay đổi |
-| Không có tenant principal | Lan gọi API tenant C | `DENY`; không có dữ liệu C |
-| Đổi ID khác tenant | GET `/tenants/B/documents/doc-A-1` | Không tìm thấy trong phạm vi B; không trả dữ liệu A |
-| Đổi object cùng tenant | Lan đọc `doc-B-2` private của người khác | `DENY` theo policy object |
-| Quyền bị thu hồi | Suspend membership Lan tại B rồi gửi request | Không tiếp tục cho phép theo yêu cầu thu hồi |
-| Service khác tenant | `exporter-A` gọi export tenant B | `DENY` dù service chạy nội bộ |
-| User cùng `sub` nhưng khác issuer | Đăng nhập từ IdP khác chưa liên kết | Không nhận quyền Lan |
-| Client tự khai role | Gửi body/header `role=admin` | Không làm thay đổi quyền |
-| Endpoint tổng hợp | List, search, count, export tại B | Chỉ trả số liệu/bản ghi được phép |
-| Thao tác ghi cạnh tranh | Principal bị thu hồi trước commit | Không ghi vượt điều kiện; transaction/policy xử lý phù hợp |
-| Đổi tenant trong UI | A → B → A | Mỗi lần dùng đúng tenant principal; không rò cache quyền |
-| Audit | Cả `ALLOW` và `DENY` quan trọng | Ghi đúng identity, tenant principal, tenant, action và outcome |
+| Missing authentication | Call login-required endpoint | `401` |
+| Valid tenant membership | Lan reads shared document in tenant B | Allowed if viewer role policy is satisfied |
+| Different permissions per tenant | Lan updates document in B using A's admin role | `DENY`; no mutations |
+| No tenant principal | Lan calls tenant C API | `DENY`; no C data returned |
+| Cross-tenant ID swap | GET `/tenants/B/documents/doc-A-1` | Not found within B's scope; no A data returned |
+| Same-tenant object swap | Lan reads someone else's private `doc-B-2` | `DENY` per object policy |
+| Revoked permission | Suspend Lan's membership in B then send request | No longer permitted per revocation requirements |
+| Service in another tenant | `exporter-A` calls export for tenant B | `DENY` even though service runs internally |
+| Same `sub`, different issuer | Login from unlinked second IdP | Does not receive Lan's permissions |
+| Client-declared role | Send `role=admin` in body/header | Does not alter permissions |
+| Aggregate endpoints | List, search, count, export in B | Return only permitted metrics/records |
+| Concurrent write | Principal revoked before commit | Does not write past conditions; handled via transaction/policy |
+| Switching tenants in UI | A → B → A | Each request uses the right tenant principal; no permission cache leakage |
+| Audit | Important `ALLOW` and `DENY` events | Accurately log identity, tenant principal, tenant, action, and outcome |
 
-Kiểm thử phải gửi request trực tiếp tới API, không chỉ xác nhận nút thao tác bị ẩn trên UI. Với mỗi ca bị từ chối, kiểm tra **response, trạng thái database, message/job được phát đi và log**: không có thay đổi hoặc rò rỉ ngoài phạm vi quyền. Cần kiểm thêm đường xử lý background, batch, nested route và API quản trị.
+Tests must send requests directly to the API, not merely verify UI button hiding. For each denied case, inspect **response, database state, emitted messages/jobs, and logs**: no out-of-scope changes or leaks may occur. Also test background paths, batch jobs, nested routes, and admin APIs.
 
-Một cách kiểm thử có hệ thống là lấy tích Descartes giữa **identity × tenant × role × action × resource × trạng thái membership**, chọn các ca biên quan trọng. Cùng một identity phải được kiểm ở **ít nhất hai tenant với role khác nhau** để bắt lỗi dùng quyền toàn cục.
+A systematic testing approach takes the Cartesian product of **identity × tenant × role × action × resource × membership status**, selecting key boundary cases. The same identity must be tested across **at least two tenants with different roles** to catch global-permission bugs.
 
-## 13. Checklist khi thêm chức năng đa tenant
+## 13. Checklist When Adding Multi-Tenant Features
 
-- Danh tính được xác thực từ nguồn nào? Khóa identity có gồm **issuer + subject** khi cần không?
-- `tenantId` ở request là tenant đích; server đã kiểm chứng actor có tenant principal active trong tenant đó chưa?
-- Role/grant được tra cứu theo **đúng tenant** hay vô tình dùng role toàn cục?
-- Mọi kiểm tra resource có giới hạn tenant và quyền object/ABAC không?
-- Cache, khóa unique, ACL, quan hệ owner và truy vấn SQL có gắn tenant đúng mức không?
-- Có phân biệt human principal, service principal và ủy quyền thay mặt người dùng không?
-- Thu hồi membership/grant có tác dụng đúng thời điểm cần thiết, kể cả token và cache cũ không?
-- Có kiểm tra đường đọc, ghi, list, search, export, batch và công việc nền không?
-- Audit có lưu **actor thực + tenant principal + tenant + action + kết quả**, đồng thời bảo vệ dữ liệu nhạy cảm không?
-- Có kiểm thử chéo tenant, thay ID, role lệch tenant, quyền bị thu hồi và va chạm identity không?
+- From what source is identity authenticated? Does the identity key include **issuer + subject** where needed?
+- `tenantId` in a request is only the target tenant; has the server verified the actor holds an active tenant principal in that tenant?
+- Are roles/grants looked up in the **exact tenant**, or is a global role accidentally used?
+- Do all resource checks enforce tenant boundaries and object/ABAC permissions?
+- Are caches, unique keys, ACLs, owner relationships, and SQL queries properly tenant-scoped?
+- Are human principals, service principals, and on-behalf-of delegations clearly separated?
+- Do membership/grant revocations take effect within required bounds, including stale tokens and caches?
+- Have read, write, list, search, export, batch, and background paths all been verified?
+- Do audits capture **real actor + tenant principal + tenant + action + outcome** while protecting sensitive data?
+- Have cross-tenant access, ID tampering, mismatched tenant roles, revoked permissions, and identity collisions been tested?
 
-## Tổng kết
+## Summary
 
-**Tenant principal** biểu diễn một actor trong **phạm vi tenant cụ thể**, giúp một danh tính có nhiều tư cách phân quyền độc lập mà không lẫn role hoặc grant giữa các tổ chức. Authentication xác định **actor là ai**; server cần tiếp tục xác minh **actor có tenant principal hợp lệ trong tenant đích không**, rồi áp dụng **RBAC, ABAC và kiểm tra object** trước khi thực thi hành động. Khi thiết kế khóa dữ liệu, cache, ủy quyền service, vòng đời membership và audit theo cùng ranh giới tenant, hệ thống sẽ giảm đáng kể rủi ro truy cập trái phép và bảo đảm quyết định cấp quyền phản ánh đúng **subject – action – resource – context**.
+A **tenant principal** represents an actor within a **specific tenant scope**, enabling one identity to hold multiple independent authorization capacities without mixing roles or grants across organizations. Authentication determines **who the actor is**; the server must then verify **whether the actor holds a valid tenant principal in the target tenant**, and apply **RBAC, ABAC, and object checks** before executing any action. Designing data keys, caches, service delegations, membership lifecycles, and audits around the same tenant boundary significantly reduces unauthorized access risks and ensures decisions accurately reflect **subject – action – resource – context**.

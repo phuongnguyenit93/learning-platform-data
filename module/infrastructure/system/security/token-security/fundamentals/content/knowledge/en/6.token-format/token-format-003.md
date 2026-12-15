@@ -1,17 +1,17 @@
-# Claim name và claim value
+# Claim name and claim value
 
-Hai JWT có thể cùng chứa trường `sub`, `aud` và `exp` nhưng mang ý nghĩa hoặc mức độ an toàn rất khác nhau nếu **tên claim** hoặc **kiểu và giá trị claim** được hiểu sai. Ví dụ, `"tenant_id": "42"` khác `"tenant_id": 42` về kiểu JSON; `"scope": "invoice:read"` khác `"scope": "invoice:read:any"` về quyền; `"aud": "invoice-api"` khác `"aud": "profile-api"` về bên được phép nhận token. Một API bỏ qua các khác biệt này có thể nhận nhầm token hoặc cấp quyền sai.
+Two JWTs can both contain `sub`, `aud`, and `exp` fields yet carry vastly different meanings or security levels if the **claim name** or the **claim type and value** are misunderstood. For example, `"tenant_id": "42"` differs from `"tenant_id": 42` in JSON type; `"scope": "invoice:read"` differs from `"scope": "invoice:read:any"` in permissions; `"aud": "invoice-api"` differs from `"aud": "profile-api"` in intended recipient. An API that ignores these distinctions may accept the wrong token or grant improper permissions.
 
-Trong chương **Token format** của module **Security Token Security Fundamentals**, mục tiêu là hiểu hai thành phần nhỏ nhất của dữ liệu token:
+In the **Token format** chapter of the **Security Token Security Fundamentals** module, the goal is to understand the two smallest units of token data:
 
-- **Claim name**: tên thuộc tính dùng làm khóa trong tập claims, chẳng hạn `iss`, `sub`, `aud`, `scope`.
-- **Claim value**: giá trị gắn với tên đó, có **kiểu dữ liệu và ngữ nghĩa** mà bên phát hành và bên nhận token phải thống nhất.
+- **Claim name**: property name used as a key in the claims set, such as `iss`, `sub`, `aud`, `scope`.
+- **Claim value**: value bound to that name, carrying a **data type and semantics** that the token issuer and recipient must agree upon.
 
-Đây là nền tảng để phân biệt JWT với opaque token, đọc access token hoặc ID token đúng mục đích, kiểm issuer/audience/scope, xác định chủ thể được đại diện và xây dựng chính sách thu hồi, chống lạm dụng token. **Claim chỉ có thể là đầu vào đáng tin cậy cho quyết định bảo mật sau khi đã xác minh được nguồn gốc và tính hợp lệ của token.**
+This is the foundation for distinguishing JWTs from opaque tokens, interpreting access tokens or ID tokens for their proper purpose, verifying issuer/audience/scope, identifying the represented principal, and building token revocation and abuse-prevention policies. **Claims can only serve as trusted inputs for security decisions after the token's origin and validity have been verified.**
 
-## 1. Claim là gì trong cấu trúc JWT?
+## 1. What is a claim in a JWT structure?
 
-Theo mô hình JSON Web Token (JWT), **JWT Claims Set** là một đối tượng JSON chứa các cặp **tên → giá trị**. Ví dụ payload của một *access token JWT minh họa*:
+Under the JSON Web Token (JWT) model, a **JWT Claims Set** is a JSON object containing **name → value** pairs. Example payload of an *illustrative JWT access token*:
 
 ~~~json
 {
@@ -27,64 +27,64 @@ Theo mô hình JSON Web Token (JWT), **JWT Claims Set** là một đối tượn
 }
 ~~~
 
-Trong ví dụ này, `iss` là *claim name*, còn `"https://auth.example.test"` là *claim value* của nó. `exp` có giá trị JSON **number**; `scope` có giá trị JSON **string** gồm nhiều scope tách bằng dấu cách. Tên claim tùy biến dạng URI chỉ minh họa cách đặt tên giảm xung đột; URL đó không nhất thiết phải mở được bằng trình duyệt.
+In this example, `iss` is the *claim name*, and `"https://auth.example.test"` is its *claim value*. `exp` has a JSON **number** value; `scope` has a JSON **string** value containing multiple space-delimited scopes. The URI-form custom claim name merely illustrates collision-resistant naming; that URL does not need to be browser-accessible.
 
-JWT thường có ba phần được mã hóa Base64URL, ngăn bằng dấu chấm:
+A JWT often has three Base64URL-encoded segments separated by dots:
 
 ~~~text
 BASE64URL(header).BASE64URL(payload).BASE64URL(signature)
 ~~~
 
-Trong **JWS Compact Serialization**, ba phần này gồm **header**, **payload claims**, và **chữ ký**. Không phải JWT nào cũng ở dạng ba phần: **JWE** dùng mã hóa có cấu trúc khác. Các trường `alg`, `kid` và `typ` nằm trong **JOSE header** khi được sử dụng, **không phải claim name của payload**. Đọc payload JWT qua Base64URL không xác minh chữ ký và cũng không giải mã bí mật; payload JWS ký thông thường vẫn đọc được.
+In **JWS Compact Serialization**, these three parts are **header**, **claims payload**, and **signature**. Not every JWT has three parts: **JWE** uses encryption with a different structure. Fields like `alg`, `kid`, and `typ` reside in the **JOSE header** when used—**they are not payload claim names**. Reading a JWT payload via Base64URL neither verifies the signature nor decrypts secrets; a standard signed JWS payload remains readable.
 
-Với **opaque token**, client hoặc resource server thường không thể tự đọc các claims từ chuỗi token. API có thể lấy thông tin có cấu trúc tương tự qua **token introspection** hoặc dịch vụ tra cứu đáng tin cậy. Không được giả định opaque token nhất thiết chứa JSON hay JWT bên trong.
+With an **opaque token**, the client or resource server usually cannot read claims directly from the token string. The API can obtain similar structured information through **token introspection** or a trusted lookup service. Never assume an opaque token necessarily contains JSON or a JWT internally.
 
-## 2. Claim name: tên phải có nghĩa và đúng chính tả
+## 2. Claim name: names must be meaningful and spelled accurately
 
-Claim name là **chuỗi tên thành viên JSON**. Trong JWT, tên phải **duy nhất trong cùng một Claims Set**. Các tên được so khớp theo chuỗi chính xác; `sub`, `Sub` và `SUB` là ba khóa khác nhau. Tương tự, `tenant_id` và `tenantId` không tự động đồng nghĩa.
+A claim name is a **JSON member name string**. In a JWT, names must be **unique within the same Claims Set**. Names are matched by exact string comparison; `sub`, `Sub`, and `SUB` are three distinct keys. Similarly, `tenant_id` and `tenantId` are not automatically synonymous.
 
-### Ba nhóm tên claim trong JWT
+### Three groups of claim names in JWT
 
-| Nhóm | Đặc điểm | Ví dụ |
+| Group | Characteristics | Examples |
 |---|---|---|
-| **Registered Claim Names** | Tên đã đăng ký theo đặc tả JWT; phổ biến và có ý nghĩa được định nghĩa, nhưng không phải mọi JWT đều bắt buộc có tất cả | `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti` |
-| **Public Claim Names** | Tên dùng rộng hơn giữa các bên, cần đăng ký hoặc dùng tên có khả năng chống xung đột (*collision-resistant name*) | Tên URI như `https://claims.example.test/tenant_id` |
-| **Private Claim Names** | Tên do những bên đã thỏa thuận cùng sử dụng; dễ va chạm khi tích hợp với hệ khác | `tenant_id`, `roles`, `department` khi được định nghĩa riêng |
+| **Registered Claim Names** | Names registered in the JWT specification; widely used with defined meanings, though not every JWT must include all of them | `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti` |
+| **Public Claim Names** | Names used broadly across parties; require registration or a *collision-resistant name* | URI names like `https://claims.example.test/tenant_id` |
+| **Private Claim Names** | Names agreed upon by specific collaborating parties; prone to collisions when integrating with other systems | `tenant_id`, `roles`, `department` when custom-defined |
 
-Theo RFC 7519, hai bên có thể thỏa thuận tên private, nhưng khi token đi qua nhiều issuer/client/API, một tên ngắn như `roles` có thể được hiểu khác nhau. Cách phòng tránh là định nghĩa **hợp đồng claims** rõ ràng hoặc dùng tên công khai chống xung đột. Không phải cứ có tiền tố URL là claim đã được một tổ chức chuẩn hóa hoặc được API tin cậy.
+Per RFC 7519, two parties can agree on private names, but when tokens cross multiple issuers, clients, and APIs, short names like `roles` can be interpreted differently. To avoid this, define a clear **claims contract** or use collision-resistant public names. Simply having a URL prefix does not mean a claim was standardized by a standards body or trusted by an API.
 
-### Những registered claim quan trọng
+### Key registered claims
 
-| Claim name | Ý nghĩa theo JWT | Kiểu JSON mong đợi | Lưu ý khi dùng |
+| Claim name | Meaning per JWT | Expected JSON type | Usage notes |
 |---|---|---|---|
-| `iss` (*issuer*) | Chủ thể phát hành JWT | **string** (StringOrURI) | So sánh với issuer được cấu hình tin cậy |
-| `sub` (*subject*) | Chủ thể mà JWT nói tới | **string** (StringOrURI) | Có thể là user hoặc service/client tùy token profile |
-| `aud` (*audience*) | Những bên nhận JWT theo dự kiến | **string** hoặc **array of strings** | Resource server cần thấy chính mình trong audience |
-| `exp` (*expiration time*) | Mốc hết hạn | **number** (NumericDate) | Không được chấp nhận tại/sau mốc hết hạn, với leeway hợp lý nếu có |
-| `nbf` (*not before*) | Mốc sớm nhất JWT có hiệu lực | **number** (NumericDate) | Từ chối khi chưa tới mốc có hiệu lực, trừ sai lệch đồng hồ đã quy định |
-| `iat` (*issued at*) | Thời điểm JWT được phát hành | **number** (NumericDate) | Không phải bằng chứng người dùng vừa đăng nhập lại |
-| `jti` (*JWT ID*) | Định danh duy nhất theo phạm vi issuer/phát hành | **string** | Có thể hỗ trợ phát hiện phát lại hoặc danh sách thu hồi nếu backend có trạng thái |
+| `iss` (*issuer*) | Entity that issued the JWT | **string** (StringOrURI) | Compare against configured trusted issuers |
+| `sub` (*subject*) | Principal the JWT refers to | **string** (StringOrURI) | Can be a user or a service/client depending on the token profile |
+| `aud` (*audience*) | Intended recipients of the JWT | **string** or **array of strings** | Resource server must find itself in the audience |
+| `exp` (*expiration time*) | Expiration deadline | **number** (NumericDate) | Must not be accepted at or after expiration, allowing reasonable leeway if configured |
+| `nbf` (*not before*) | Earliest time the JWT becomes valid | **number** (NumericDate) | Reject before this timestamp, aside from defined clock skew |
+| `iat` (*issued at*) | Time the JWT was issued | **number** (NumericDate) | Not proof that the user just re-authenticated |
+| `jti` (*JWT ID*) | Unique identifier scoped to the issuer/issuance | **string** | Can aid replay detection or revocation lists if the backend maintains state |
 
-Tên **registered** không có nghĩa là “bắt buộc luôn tồn tại”. Những claim nào là bắt buộc phải dựa trên **token profile**, giao thức và hợp đồng của resource server. Chẳng hạn RFC 9068 có quy tắc riêng cho **JWT access token của OAuth 2.0**; OIDC lại có quy tắc riêng cho **ID token**. API không được tự suy toàn bộ yêu cầu của hai loại này chỉ từ bảng registered claim cơ bản.
+Being **registered** does not mean "mandatory in all tokens". Which claims are required depends on the **token profile**, protocol, and resource server contract. For instance, RFC 9068 sets specific rules for **OAuth 2.0 JWT access tokens**; OIDC defines separate rules for **ID tokens**. An API must not infer all requirements of those token types solely from the basic registered claims table.
 
-### Tên chung không bảo đảm ngữ nghĩa chung
+### Common names do not guarantee common semantics
 
-`scope`, `client_id`, `roles`, `permissions` hoặc `tenant_id` có thể xuất hiện trong access token nhưng **không đồng nghĩa** với bảy registered claim cơ bản của JWT. `scope` và `client_id` được các profile/giao thức OAuth định nghĩa trong những ngữ cảnh cụ thể; `roles` hay `tenant_id` có thể chỉ là claim tùy biến. Một số nhà cung cấp phát hành `scp` là danh sách scope thay vì `scope` dạng string; API chỉ dùng cách biểu diễn mà **hợp đồng với issuer** cho phép.
+`scope`, `client_id`, `roles`, `permissions`, or `tenant_id` may appear in an access token, yet are **not equivalent** to the seven core JWT registered claims. `scope` and `client_id` are defined by OAuth profiles/protocols in specific contexts; `roles` or `tenant_id` may simply be custom claims. Some providers emit `scp` as a list of scopes rather than a string `scope`; an API should only consume representations permitted by its **issuer contract**.
 
-## 3. Claim value: JSON có nhiều kiểu, mỗi claim có hợp đồng riêng
+## 3. Claim value: JSON has many types, each claim has its own contract
 
-Trong JWT, giá trị có thể dùng các kiểu JSON như string, number, boolean, array, object hoặc null. **Việc JSON cho phép một kiểu không có nghĩa kiểu đó hợp lệ cho mọi claim.** Ý nghĩa chuẩn của từng claim quyết định kiểu được phép.
+In JWT, values can use JSON types such as string, number, boolean, array, object, or null. **The fact that JSON allows a type does not make that type valid for every claim.** Each claim's standard or contract semantics dictate its allowed types.
 
-| Kiểu JSON | Ví dụ | Cách hiểu |
+| JSON Type | Example | Interpretation |
 |---|---|---|
-| **String** | `"sub": "user-123"` | Một chuỗi; `"123"` vẫn là string, không phải number |
-| **Number** | `"exp": 1800003600` | Số; với `exp`, `nbf`, `iat` là NumericDate |
-| **Boolean** | `"email_verified": true` | Giá trị logic; `"true"` là string khác kiểu |
-| **Array** | `"aud": ["invoice-api", "report-api"]` | Danh sách; phần tử cần đúng kiểu mà claim định nghĩa |
-| **Object** | `"act": {"sub": "service-a"}` | Đối tượng lồng nhau; chỉ có ý nghĩa theo profile triển khai, ví dụ token exchange |
-| **Null** | `"tenant_id": null` | Có khóa nhưng không có giá trị cụ thể; không được coi là tenant hợp lệ |
+| **String** | `"sub": "user-123"` | A string; `"123"` is still a string, not a number |
+| **Number** | `"exp": 1800003600` | Numeric value; for `exp`, `nbf`, `iat` this is a NumericDate |
+| **Boolean** | `"email_verified": true` | Logical value; `"true"` is a string of a different type |
+| **Array** | `"aud": ["invoice-api", "report-api"]` | List; elements must match the type defined by the claim |
+| **Object** | `"act": {"sub": "service-a"}` | Nested object; meaningful only per deployment profile, e.g., token exchange |
+| **Null** | `"tenant_id": null` | Key exists without a concrete value; must not be treated as a valid tenant |
 
-Một validator nên **từ chối kiểu sai**, thay vì tự ép kiểu. Ví dụ:
+A validator should **reject wrong types** rather than silently coercing them. Example:
 
 ~~~json
 {
@@ -95,26 +95,26 @@ Một validator nên **từ chối kiểu sai**, thay vì tự ép kiểu. Ví d
 }
 ~~~
 
-JSON trên có cú pháp hợp lệ nhưng **không đúng kiểu giá trị** cho những claim vừa nêu khi áp dụng các đặc tả tương ứng. Việc thư viện vô tình chuyển `123` thành `"123"` hoặc chuỗi thời gian thành số có thể khiến lỗi cấu hình bị che giấu và tạo lỗ hổng khi các service diễn giải khác nhau.
+The JSON above is syntactically valid yet has **wrong value types** for those claims under the applicable specs. A library silently converting `123` to `"123"` or a timestamp string to a number can mask configuration errors and introduce vulnerabilities when services interpret them differently.
 
-### NumericDate: giây từ Unix epoch, không phải mili giây
+### NumericDate: seconds since Unix epoch, not milliseconds
 
-Theo JWT, `exp`, `nbf` và `iat` dùng **NumericDate**: số giây tính từ 1970-01-01 00:00:00 UTC, theo quy ước epoch của đặc tả; giá trị có thể có phần thập phân. Trong Java, `Instant.now().toEpochMilli()` trả về **mili giây**, còn `Instant.now().getEpochSecond()` trả về **giây**.
+Per JWT, `exp`, `nbf`, and `iat` use **NumericDate**: seconds since 1970-01-01 00:00:00 UTC per the specification's epoch convention; fractional seconds are permitted. In Java, `Instant.now().toEpochMilli()` returns **milliseconds**, while `Instant.now().getEpochSecond()` returns **seconds**.
 
 ~~~text
-1800000000       -> khoảng 1,8 tỷ giây kể từ epoch
-1800000000000    -> cùng quy mô mốc thời gian nhưng ở đơn vị mili giây
+1800000000       -> roughly 1.8 billion seconds since epoch
+1800000000000    -> same timeframe scale but in milliseconds
 ~~~
 
-Nếu ghi một giá trị mili giây vào claim `exp` mà API hiểu là NumericDate, token có thể bị xem là còn hiệu lực trong thời gian phi lý. Ngược lại, parse số giây như mili giây có thể khiến token hết hạn ngay. Cần kiểm loại dữ liệu, đơn vị, miền giá trị hợp lý và độ lệch đồng hồ nhỏ, có chủ đích.
+Writing a millisecond value into `exp` when an API expects NumericDate can make a token appear valid for an absurd duration. Conversely, parsing seconds as milliseconds can make the token appear immediately expired. Always validate data type, units, reasonable bounds, and small, intentional clock skew.
 
-**`iat` không phải `auth_time`.** Refresh token có thể được dùng để lấy access token mới có `iat` rất gần hiện tại dù người dùng đã xác thực từ nhiều giờ trước. Trong OIDC, `auth_time` có ngữ nghĩa riêng về sự kiện xác thực; dùng thông tin này tại API phải thông qua profile/bằng chứng đáng tin, không tự chép ID token làm access token.
+**`iat` is not `auth_time`.** A refresh token can obtain a new access token whose `iat` is very recent even if the user authenticated many hours earlier. In OIDC, `auth_time` carries specific semantics about the authentication event; consuming such info at an API must go through a trusted profile/evidence flow, never by copying an ID token as an access token.
 
-## 4. Các claim có giá trị nhiều cách biểu diễn
+## 4. Claims with multiple representations
 
-### `aud`: một chuỗi hoặc danh sách chuỗi
+### `aud`: a single string or a list of strings
 
-JWT cho phép audience có **một chuỗi** hoặc **mảng các chuỗi**:
+JWT allows audience to be **a single string** or **an array of strings**:
 
 ~~~json
 {
@@ -128,22 +128,22 @@ JWT cho phép audience có **một chuỗi** hoặc **mảng các chuỗi**:
 }
 ~~~
 
-Cả hai đều có thể hợp lệ theo dạng claim `aud` của JWT. Resource server Invoice API chỉ nên chấp nhận khi token có audience **chính xác** phù hợp và các điều kiện khác đều đạt. Không kiểm kiểu chứa chuỗi con:
+Both can be valid forms of the JWT `aud` claim. The Invoice API resource server must accept a token only when its **exact** audience matches and all other checks pass. Never perform substring matching:
 
 ~~~text
 expectedAudience = "invoice-api"
 
-"invoice-api" in ["invoice-api", "report-api"]  -> đúng
-"invoice-api" == "invoice-api"                 -> đúng
-"invoice-api" in ["invoice-api-v2"]            -> sai
-substring("invoice-api-v2", "invoice-api")      -> không được dùng
+"invoice-api" in ["invoice-api", "report-api"]  -> valid
+"invoice-api" == "invoice-api"                 -> valid
+"invoice-api" in ["invoice-api-v2"]            -> invalid
+substring("invoice-api-v2", "invoice-api")      -> must not be used
 ~~~
 
-Việc phát hành token cho nhiều audience làm tăng bề mặt sử dụng token; chỉ cấp cho những resource server thực sự cần thiết. Cùng một claim `scope` không làm token có audience của API khác trở nên hợp lệ.
+Issuing tokens for multiple audiences expands the token's blast radius; only grant audiences for resource servers that genuinely need them. Having the same `scope` claim does not make a token intended for another API valid.
 
-### `scope`: chuỗi các quyền, không phải tùy ý là mảng
+### `scope`: a string of permissions, not arbitrarily an array
 
-Trong cách biểu diễn `scope` phổ biến của OAuth 2.0 JWT access token theo RFC 9068, giá trị là **một JSON string** chứa các scope tách bằng dấu cách:
+In the standard OAuth 2.0 JWT access token representation of `scope` under RFC 9068, the value is **a JSON string** of space-delimited scopes:
 
 ~~~json
 {
@@ -151,7 +151,7 @@ Trong cách biểu diễn `scope` phổ biến của OAuth 2.0 JWT access token 
 }
 ~~~
 
-Nếu một nhà cung cấp dùng:
+If a provider uses:
 
 ~~~json
 {
@@ -159,23 +159,23 @@ Nếu một nhà cung cấp dùng:
 }
 ~~~
 
-thì `scp` là một **hợp đồng khác**, chỉ được hiểu như vậy khi issuer và API đã thống nhất. Không tự động coi mọi array trong `scope` hay mọi chuỗi trong `scp` là hợp lệ. Quan trọng hơn, scope phải được so khớp theo **từng giá trị hoàn chỉnh**, tránh `invoice:read` bị kiểm thành công chỉ vì xuất hiện trong `invoice:read:any`.
+then `scp` is a **different contract**, valid only when agreed upon by both issuer and API. Do not automatically accept arbitrary arrays in `scope` or arbitrary strings in `scp`. More importantly, scopes must be matched as **complete individual tokens**, preventing `invoice:read` from passing merely because it appears inside `invoice:read:any`.
 
-Ngay cả khi đã có `invoice:read`, API vẫn phải kiểm **quyền trên từng hóa đơn**, role/permission theo nghiệp vụ và ranh giới tenant. Scope giới hạn quyền được cấp cho token, không phải giấy phép đọc mọi bản ghi.
+Even when `invoice:read` is present, the API must still check **per-invoice permissions**, business roles/permissions, and tenant boundaries. Scope limits what the token is authorized for, not a blanket license to read every record.
 
-### `sub`: chủ thể không luôn là người dùng cuối
+### `sub`: the subject is not always an end user
 
-`sub` mang ý nghĩa “subject” của token. Trong kịch bản có người dùng, nó có thể là `user-123`; trong luồng service-to-service hoặc `client_credentials`, nó có thể đại diện cho client/service theo profile AS triển khai. **Không nhận dạng kiểu chủ thể bằng cách đoán tiền tố chuỗi**, cũng không mặc định token có `sub` là bằng chứng một người dùng đã đăng nhập.
+`sub` means the "subject" of the token. In user-facing flows, it might be `user-123`; in service-to-service or `client_credentials` flows, it can represent a client/service per the AS deployment profile. **Do not identify subject types by guessing string prefixes**, nor assume a token carrying `sub` proves a human user logged in.
 
-Nếu hệ thống dùng token exchange, claim `act` có thể biểu diễn actor đang hành động thay subject theo RFC 8693. Chỉ diễn giải `act` khi token profile và issuer hỗ trợ; sự xuất hiện của claim không tự cấp quyền delegation.
+When using token exchange, the `act` claim may represent an actor acting on behalf of the subject per RFC 8693. Interpret `act` only when supported by the token profile and issuer; the mere presence of the claim does not grant delegation authority.
 
-### `email_verified` và claims danh tính OIDC
+### `email_verified` and OIDC identity claims
 
-OIDC có các claim danh tính như `name`, `email` và `email_verified`. Giá trị `email_verified: true` mô tả điều mà OpenID Provider đã xác minh theo chính sách của họ; nó **không tự chứng minh** chủ thể có role admin hoặc sở hữu tài nguyên của ứng dụng. Những thuộc tính có thể thay đổi như email cũng không nên được dùng làm định danh chủ thể ổn định nếu hệ thống có `sub` phù hợp.
+OIDC includes identity claims such as `name`, `email`, and `email_verified`. `email_verified: true` describes what the OpenID Provider verified under its policy; it **does not prove** the subject holds an admin role or owns application resources. Mutable attributes like email should also not serve as stable subject identifiers when the system provides a proper `sub`.
 
-## 5. Nhìn tên giống nhau vẫn có thể là hai hợp đồng khác nhau
+## 5. Identical-looking names can still represent two different contracts
 
-Giả sử API chỉ cho người dùng thuộc tenant A xem báo cáo. Hai issuer khác nhau phát hành:
+Suppose an API only allows users in tenant A to view reports. Two different issuers emit:
 
 ~~~json
 {
@@ -193,48 +193,48 @@ Giả sử API chỉ cho người dùng thuộc tenant A xem báo cáo. Hai issu
 }
 ~~~
 
-Hai JSON giống nhau ở `sub` và `tenant_id`, nhưng **không thể tự coi là cùng chủ thể, cùng quyền**. Tên `sub` cần được hiểu trong phạm vi issuer và profile; một API chỉ được chấp nhận issuer đã cấu hình, và phải xác định nguồn xác thực cho `tenant_id`. Không ghép người dùng bằng mỗi `sub` nếu hệ thống hỗ trợ nhiều issuer; tổ hợp **issuer + subject**, cộng với cơ chế ánh xạ danh tính được kiểm soát, thường thích hợp hơn.
+Both JSON objects share `sub` and `tenant_id`, yet **cannot automatically be treated as the same subject with the same rights**. `sub` must be scoped to its issuer and profile; an API must accept only configured issuers and verify the authoritative source for `tenant_id`. Never merge users by `sub` alone across multiple issuers; combining **issuer + subject**, alongside controlled identity mapping, is generally appropriate.
 
-Một tên riêng như `role` cũng có thể mang nghĩa “vai trò của ứng dụng client” ở issuer này và “vai trò của người dùng trong tenant” ở issuer khác. Trước khi đặt tên claim tùy biến, cần định nghĩa ai cấp, nguồn dữ liệu ở đâu, thời hạn hiệu lực và bên nào sử dụng.
+A custom name like `role` might also mean "application client role" at one issuer and "user role within a tenant" at another. Before introducing custom claim names, specify who issues them, their source of truth, validity duration, and intended consumers.
 
-### Hợp đồng claim mẫu cho hệ thống nhiều tenant
+### Sample claim contract for a multi-tenant system
 
-| Tên claim | Nguồn và ý nghĩa mong muốn | Kiểu dữ liệu | Trách nhiệm resource server |
+| Claim name | Source and intended meaning | Data type | Resource server responsibility |
 |---|---|---|---|
-| `iss` | Authorization Server được tin cậy | string | Đối chiếu chính xác issuer được cấu hình |
-| `sub` | Chủ thể đã được issuer xác định | string | Phân giải đúng user/service theo profile |
-| `aud` | Resource Server được cấp token | string hoặc array of strings | Kiểm khớp tên API đích |
-| `exp` | Thời hạn token | NumericDate | Kiểm còn hiệu lực, không tự kéo dài |
-| `client_id` | OAuth client nhận token theo profile | string | Phân biệt client với subject; kiểm quyền client khi cần |
-| `scope` | Các quyền cấp cho token | string, theo profile RFC 9068 | Tách scope đúng và kiểm quyền chức năng |
-| `https://claims.example.test/tenant_id` | Tenant mà issuer được phép khẳng định | string | Đối chiếu tenant thực và membership hiện hành khi cần |
-| `https://claims.example.test/roles` | Vai trò trong ngữ cảnh nghiệp vụ đã định | array of strings | Kiểm vai trò đúng tenant, không cho client tự khai |
+| `iss` | Trusted Authorization Server | string | Match exact configured issuer |
+| `sub` | Subject identified by the issuer | string | Resolve user/service correctly per profile |
+| `aud` | Intended Resource Server | string or array of strings | Verify target API name matches |
+| `exp` | Token expiration | NumericDate | Verify still valid; never extend locally |
+| `client_id` | OAuth client receiving the token per profile | string | Distinguish client from subject; check client rules when needed |
+| `scope` | Permissions granted to the token | string, per RFC 9068 profile | Parse scopes cleanly and verify functional permissions |
+| `https://claims.example.test/tenant_id` | Tenant the issuer is authorized to assert | string | Verify actual tenant and current membership when needed |
+| `https://claims.example.test/roles` | Roles within a defined business context | array of strings | Check roles within the right tenant; never allow client self-assertion |
 
-Đây là **ví dụ hợp đồng**, không phải yêu cầu mọi JWT phải có các claim tùy biến đó. Để tránh lộ dữ liệu, token chỉ nên mang những claim cần thiết; thông tin quá nhạy cảm hoặc quá hay thay đổi có thể được lấy tại API từ nguồn nội bộ đáng tin cậy.
+This is a **sample contract**, not a requirement that every JWT carry those custom claims. To prevent data exposure, tokens should contain only necessary claims; overly sensitive or rapidly changing data can be retrieved at the API from a trusted internal source.
 
-## 6. Cơ chế kiểm claims theo từng lớp
+## 6. Layered claim validation mechanism
 
-Trước khi ra quyết định phân quyền, API phải có một **verified token context**. Không nên đưa thẳng đối tượng JSON chưa xác minh vào lớp nghiệp vụ.
+Before making authorization decisions, the API must establish a **verified token context**. Never pass an unverified JSON object straight into business logic.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận bearer token"] --> B{"Token được API chấp nhận?"}
-    B -- "Không" --> X["Từ chối 401"]
-    B -- "Có" --> C["Xác minh issuer, chữ ký hoặc introspection"]
-    C --> D{"Nguồn gốc và trạng thái hợp lệ?"}
-    D -- "Không" --> X
-    D -- "Có" --> E["Kiểm loại token, audience và thời gian"]
-    E --> F{"Claims bắt buộc đúng kiểu và đúng giá trị?"}
-    F -- "Không" --> X
-    F -- "Có" --> G["Xây dựng principal và ngữ cảnh đã xác minh"]
-    G --> H{"Scope, quyền đối tượng, tenant và chính sách đạt?"}
-    H -- "Không" --> Y["Từ chối 403 hoặc 404 theo chính sách"]
-    H -- "Có" --> Z["Cho phép hành động cụ thể"]
+    A["Receive bearer token"] --> B{"Token accepted by API?"}
+    B -- "No" --> X["Reject 401"]
+    B -- "Yes" --> C["Verify issuer, signature, or introspection"]
+    C --> D{"Origin and status valid?"}
+    D -- "No" --> X
+    D -- "Yes" --> E["Check token type, audience, and timestamps"]
+    E --> F{"Required claims have valid types and values?"}
+    F -- "No" --> X
+    F -- "Yes" --> G["Build principal and verified context"]
+    G --> H{"Scope, object permissions, tenant, and policy pass?"}
+    H -- "No" --> Y["Reject 403 or 404 per policy"]
+    H -- "Yes" --> Z["Allow specific action"]
 ~~~
 
-Lưu ý thứ tự trên chỉ mô tả **các bước phải hoàn thành**. Với JWT, không được tin và sử dụng claims để cấp quyền trước khi xác minh chữ ký, dù một số thư viện phải đọc header/payload để chọn bộ kiểm định ban đầu. Mọi thuật toán/khóa tin cậy phải đến từ cấu hình đã giới hạn, không phải từ yêu cầu tùy ý trong token.
+Note that the order above describes **steps that must be completed**. With JWT, claims must never be trusted or used to grant access before signature verification, even though libraries may inspect headers/payloads beforehand to select the initial verifier. All trusted algorithms/keys must come from restricted configuration, never arbitrary requests inside the token.
 
-### Mã giả kiểm giá trị claim
+### Claim value validation pseudocode
 
 ~~~text
 function authorizeReadInvoice(bearer, invoiceId):
@@ -276,37 +276,37 @@ function authorizeReadInvoice(bearer, invoiceId):
     return HTTP_200_with_allowed_fields
 ~~~
 
-`verifyAccessToken`, `validNumericDate` và `getTenantFromTrustedContract` là **mã giả**, không phải API tiêu chuẩn. Kiểm issuer, audience, exp/nbf, chữ ký hoặc trạng thái introspection phải diễn ra đầy đủ trong phần xác minh token. Đừng chỉ dựa vào việc tên `exp` có tồn tại; giá trị còn phải hợp lệ và token chưa hết hạn. Nếu tenant không nằm trong hợp đồng token, API có thể lấy tenant/membership từ nguồn quyền nội bộ thay vì ép phải có claim.
+`verifyAccessToken`, `validNumericDate`, and `getTenantFromTrustedContract` are **pseudocode**, not standard library APIs. Checking issuer, audience, exp/nbf, signature, or introspection status must occur thoroughly during token verification. Do not rely merely on the `exp` key existing; its value must also be valid and unexpired. If tenant is outside the token contract, the API can resolve tenant/membership from an internal authorization source instead of requiring a claim.
 
-Với **Java**, các lỗi kiểu có thể xuất hiện khi ánh xạ JSON vào `Map<String, Object>` và ép kiểu tùy tiện. Ví dụ có thể dùng một bước kiểm rõ ràng:
+In **Java**, type bugs can arise when mapping JSON into `Map<String, Object>` and casting recklessly. For example, use an explicit validation step:
 
 ~~~java
 Object tenantValue = verifiedClaims.get("tenant_id");
 if (!(tenantValue instanceof String tenantId) || tenantId.isBlank()) {
     throw new InvalidTokenContextException("Invalid tenant claim");
 }
-// tenantId đã có kiểu String, nhưng vẫn phải kiểm tenant này thuộc
-// phạm vi được cấp quyền trên tài nguyên cụ thể trước khi cho phép.
+// tenantId is now typed as String, yet we must still verify this tenant
+// belongs to the authorized scope for the specific resource before allowing access.
 ~~~
 
-Đây là ví dụ sử dụng Java 17 và class exception minh họa. Ở hệ thống thật, hãy tận dụng token validator của framework và hợp đồng issuer; không phải tự viết lại thư viện xác minh JWT.
+This example uses Java 17 and an illustrative exception class. In real systems, leverage your framework's token validator and issuer contract; do not write your own JWT verification library.
 
-## 7. Những lỗi định dạng có thể dẫn đến lỗi bảo mật
+## 7. Formatting bugs that can cause security vulnerabilities
 
-| Lỗi | Ví dụ | Vì sao nguy hiểm | Cách xử lý |
+| Bug | Example | Why is it dangerous | Mitigation |
 |---|---|---|---|
-| **Trùng tên claim** | Hai khóa `scope` trong cùng JSON | Các parser có thể chọn giá trị khác nhau, tạo ra cách hiểu mâu thuẫn | Bên phát hành không tạo duplicate; phía nhận nên từ chối để tránh nhập nhằng |
-| **Sai kiểu dữ liệu** | `"exp": "1800003600"` hoặc `"sub": 123` | Ép kiểu tùy tiện có thể làm bỏ qua ràng buộc | Validate schema và từ chối kiểu sai |
-| **Sai đơn vị thời gian** | Ghi mili giây vào `exp` | Token tưởng như còn hạn cực lâu hoặc hết hạn sai | Dùng NumericDate theo giây |
-| **Sai tên/case** | `Audience` thay vì `aud` | Bên nhận không thấy claim bắt buộc hoặc đọc nhầm | Dùng đúng tên theo hợp đồng, không tự sửa chính tả |
-| **So khớp gần đúng** | `aud` hoặc `scope` chứa chuỗi con | Chấp nhận nhầm audience/scope | So khớp phần tử và chuỗi đầy đủ |
-| **Tin claims chưa xác minh** | Đọc Base64URL rồi dùng `roles=ADMIN` | Kẻ tấn công sửa payload và tự nhận quyền | Kiểm toàn bộ nguồn gốc và tính toàn vẹn trước khi dùng |
-| **Đồng nhất nhiều issuer** | Hai issuer đều có `sub=user-7` | Gộp nhầm tài khoản từ những hệ thống khác | Gắn danh tính với issuer và quy tắc ánh xạ tin cậy |
-| **Nhầm ID/access token** | Dùng OIDC ID token có `email_verified` gọi API | Token không dành cho resource server và sai mục đích | Kiểm token profile, audience và loại token |
-| **Tin dữ liệu client** | Client tự gửi `tenant_id` trong header | Có thể vượt tenant dù token hợp lệ | Kiểm tenant đã được issuer bảo đảm hoặc nguồn nội bộ |
-| **Claims quá nhiều** | Đưa mật khẩu, bí mật, hồ sơ đầy đủ vào JWT | Payload JWS đọc được, dễ lộ qua log/thiết bị | Tối thiểu hóa claims, tránh bí mật trong token |
+| **Duplicate claim names** | Two `scope` keys in the same JSON | Different parsers may pick different values, causing conflicting interpretations | Issuers must never produce duplicates; recipients should reject to avoid ambiguity |
+| **Wrong data type** | `"exp": "1800003600"` or `"sub": 123` | Arbitrary type coercion can bypass constraints | Validate schema and reject wrong types |
+| **Wrong time unit** | Writing milliseconds into `exp` | Token appears valid absurdly long or expires wrongly | Use NumericDate in seconds |
+| **Wrong name/case** | `Audience` instead of `aud` | Recipient misses required claim or misreads it | Use exact contracted names; do not auto-correct spelling |
+| **Approximate matching** | Substring match on `aud` or `scope` | Accepts unintended audience/scope | Match complete elements and full strings |
+| **Trusting unverified claims** | Decoding Base64URL and honoring `roles=ADMIN` | Attacker alters payload and grants self privileges | Verify full origin and integrity before consumption |
+| **Conflating multiple issuers** | Two issuers both have `sub=user-7` | Merges accounts across distinct systems | Bind identity to issuer and trusted mapping rules |
+| **Confusing ID/access tokens** | Using an OIDC ID token with `email_verified` to call an API | Token is not meant for the resource server and has wrong purpose | Check token profile, audience, and token type |
+| **Trusting client-supplied data** | Client sends `tenant_id` in a header | Allows tenant bypass even with a valid token | Verify issuer-guaranteed tenant or internal source |
+| **Overstuffed claims** | Putting passwords, secrets, or full profiles in JWT | JWS payload is readable and leaks easily via logs/devices | Minimize claims; keep secrets out of tokens |
 
-Ví dụ JSON có khóa lặp:
+Example JSON with duplicate keys:
 
 ~~~json
 {
@@ -315,19 +315,19 @@ Ví dụ JSON có khóa lặp:
 }
 ~~~
 
-RFC 7519 yêu cầu claim names trong JWT Claims Set **duy nhất** và đặt quy tắc cho parser khi gặp trùng. Về bảo mật ứng dụng, **chủ động từ chối dạng nhập nhằng** là chính sách dễ kiểm soát hơn là phụ thuộc vào việc parser chọn khóa đầu hay cuối, đặc biệt khi gateway và resource server có thể dùng thư viện khác nhau.
+RFC 7519 requires claim names in a JWT Claims Set to be **unique** and specifies parser rules on duplicates. For application security, **actively rejecting ambiguous inputs** is far easier to control than depending on whether a parser selects the first or last key—especially when gateways and resource servers may use different libraries.
 
-### Chuỗi Unicode và chuẩn hóa
+### Unicode strings and normalization
 
-Claim names là chuỗi JSON nên khác biệt ký tự, hoa/thường, dấu gạch nối, ký tự Unicode nhìn giống nhau hoặc dạng chuẩn hóa có thể tạo ra hai tên khác nhau. Với claim điều khiển quyền, nên dùng tên **ổn định, tài liệu hóa và so khớp chính xác**. Không tự động chuyển `tenantId` thành `tenant_id`, chuyển chữ hoa thành thường hoặc chuẩn hóa Unicode theo những quy tắc không có trong hợp đồng phát hành.
+Because claim names are JSON strings, differences in characters, casing, hyphens, visually similar Unicode characters, or normalization forms produce distinct names. For permission-controlling claims, use **stable, documented names with exact matching**. Never automatically convert `tenantId` to `tenant_id`, fold case, or normalize Unicode using rules absent from the issuance contract.
 
-### Claim `jti` có tự chống replay không?
+### Does the `jti` claim prevent replay on its own?
 
-Không. `jti` chỉ là **định danh token**. Muốn phát hiện phát lại, hệ thống phải có cơ chế theo dõi những ID hoặc nonce đã sử dụng và phạm vi thời gian, hoặc dùng token **ràng buộc người gửi** (như DPoP/mTLS) và các quy tắc kiểm chứng phù hợp. Đặc biệt với bearer access token dùng nhiều lần trong thời hạn, việc tự cấm mọi lần xuất hiện lại của cùng `jti` sẽ làm hỏng cách sử dụng bình thường; chống replay phải được thiết kế theo **loại token và thao tác**.
+No. `jti` is only a **token identifier**. To detect replay, a system must track used IDs or nonces over a time window, or use **sender-constrained tokens** (like DPoP/mTLS) with matching verification rules. In particular, for bearer access tokens used multiple times within their lifetime, blindly banning every repeat of the same `jti` breaks normal operation; replay defense must be designed per **token type and operation**.
 
-## 8. Tình huống thực hành: một claim bị hiểu nhầm
+## 8. Hands-on scenario: a misunderstood claim
 
-Invoice API chỉ cho nhân viên xem hóa đơn thuộc tenant của mình. Một access token đã được xác minh hợp lệ có thông tin:
+The Invoice API allows employees to view invoices belonging only to their own tenant. A validly verified access token contains:
 
 ~~~json
 {
@@ -348,68 +348,68 @@ Host: api.example.test
 Authorization: Bearer eyJ...redacted...
 ~~~
 
-**Phân tích từng bước:**
+**Step-by-step analysis:**
 
-1. `iss` đúng nguồn cấu hình và token đã được xác minh: có thể tin các claim trong **phạm vi hợp đồng phát hành**.
-2. `aud` là mảng hợp lệ và có `invoice-api`: token đúng đối tượng nhận.
-3. `exp` là NumericDate và token còn hiệu lực tại thời điểm xử lý: đạt điều kiện thời hạn.
-4. `scope` chứa `invoice:read`: đủ điều kiện **quyền chức năng**, nhưng chưa đủ quyền đối tượng.
-5. Claim tenant đáng tin là **tenant-a**; URL lại yêu cầu **tenant-b**: API phải **từ chối** hoặc trả 404 theo chính sách. Không lấy tenant trong URL ghi đè lên tenant từ ngữ cảnh quyền.
-6. Kể cả URL được sửa thành tenant-a, API vẫn phải kiểm quyền trên **hóa đơn 42** theo owner, role hoặc quan hệ được phép.
+1. `iss` matches the configured source and the token is verified: claims may be trusted within the **issuance contract**.
+2. `aud` is a valid array containing `invoice-api`: the token targets the right recipient.
+3. `exp` is a NumericDate and the token is unexpired at processing time: lifetime check passes.
+4. `scope` contains `invoice:read`: satisfies **functional permission**, but not yet object-level permission.
+5. The trusted tenant claim is **tenant-a**; the URL requests **tenant-b**: the API must **reject** or return 404 per policy. Never let the URL tenant override the authorization context's tenant.
+6. Even if the URL is changed to `tenant-a`, the API must still check permissions on **invoice 42** by owner, role, or allowed relationship.
 
-Nếu kẻ tấn công tự thêm `"tenant_id": "tenant-b"` vào **request body**, điều này không thay đổi claims trong token do AS phát hành. Nếu kẻ tấn công sửa payload JWT để đổi tenant mà không có khóa ký hợp lệ, bước xác minh token phải thất bại.
+If an attacker adds `"tenant_id": "tenant-b"` to the **request body**, that does not alter the AS-issued claims in the token. If the attacker edits the JWT payload to change the tenant without a valid signing key, token verification must fail.
 
-### Tự kiểm tra
+### Self-check
 
-| Dữ kiện | Có thể chấp nhận như một claim hợp lệ không? | Giải thích |
+| Evidence | Acceptable as a valid claim? | Explanation |
 |---|---|---|
-| `"aud": "invoice-api"` | **Có**, về kiểu JWT | Vẫn cần kiểm issuer, chữ ký, thời gian, mục đích và policy |
-| `"aud": ["invoice-api", "profile-api"]` | **Có**, về kiểu JWT | Kiểm phần tử audience chính xác |
-| `"aud": "invoice-api-v2"` | **Không** nếu API đòi `invoice-api` | Không cho so khớp chuỗi con |
-| `"exp": "1800003600"` | **Không**, về kiểu JWT | NumericDate phải là JSON number |
-| `"exp": 1800003600` | **Có**, về kiểu | Vẫn phải kiểm mốc đã hết hạn hay chưa |
-| `"scope": "invoice:read:any"` | **Không đủ** cho policy đòi chính xác `invoice:read` | Scope là các giá trị riêng |
-| `"scope": ["invoice:read"]` | **Không hợp lệ** nếu contract dùng `scope` dạng string theo RFC 9068 | Không tùy ý thay kiểu |
-| `"tenant_id": null` | **Không đủ** làm bằng chứng tenant | Null không phải tenant được phép |
-| `"sub": "user-123"` từ issuer lạ | **Không đáng tin** | Tên và giá trị đúng kiểu không thay thế xác minh issuer |
+| `"aud": "invoice-api"` | **Yes**, for JWT type | Still requires issuer, signature, timestamp, purpose, and policy checks |
+| `"aud": ["invoice-api", "profile-api"]` | **Yes**, for JWT type | Match audience elements exactly |
+| `"aud": "invoice-api-v2"` | **No** if API requires `invoice-api` | Substring matching is prohibited |
+| `"exp": "1800003600"` | **No**, for JWT type | NumericDate must be a JSON number |
+| `"exp": 1800003600` | **Yes**, for type | Still must verify whether expiration has passed |
+| `"scope": "invoice:read:any"` | **Insufficient** for a policy requiring exact `invoice:read` | Scopes are distinct values |
+| `"scope": ["invoice:read"]` | **Invalid** if contract uses string `scope` per RFC 9068 | Do not change types arbitrarily |
+| `"tenant_id": null` | **Insufficient** as tenant proof | Null is not an authorized tenant |
+| `"sub": "user-123"` from an unknown issuer | **Untrusted** | Proper name and type do not substitute for issuer verification |
 
-## 9. Thiết kế và kiểm thử hợp đồng claims
+## 9. Designing and testing a claims contract
 
-Khi tích hợp Authorization Server với nhiều API, nên viết một **schema contract** cho từng loại token, gồm:
+When integrating an Authorization Server with multiple APIs, document a **schema contract** for each token type, covering:
 
-1. **Issuer và loại token** được chấp nhận, ví dụ OAuth JWT access token theo profile đã thống nhất; không nhập nhằng với ID token hoặc refresh token.
-2. **Tên claim chính xác** (kể cả namespace), claim nào bắt buộc, claim nào tùy chọn.
-3. **Kiểu JSON và cấu trúc bên trong**, ví dụ `aud` string hoặc array of strings, `exp` NumericDate, `scope` string.
-4. **Ngữ nghĩa và nguồn dữ liệu**, ví dụ `tenant_id` lấy từ quyền thành viên được AS quản lý, không lấy từ giá trị client tự khai.
-5. **Quy tắc so khớp**, gồm issuer/audience, scope, role và tenant; mức độ phân biệt hoa/thường, đơn vị thời gian.
-6. **Vòng đời và độ mới**, nhất là quyền đã thay đổi, người dùng bị khóa, token bị thu hồi hoặc refresh token bị đánh cắp.
-7. **Giới hạn thông tin**, tránh các claim nhạy cảm có thể bị lộ; xác định nguồn tra cứu thay thế khi cần.
-8. **Đường xử lý lỗi**, gồm loại token sai, claim thiếu, null, sai kiểu, claim không biết, tên lặp và dữ liệu không hợp lệ.
+1. **Accepted issuer and token type**, e.g., OAuth JWT access token per agreed profile; no ambiguity with ID tokens or refresh tokens.
+2. **Exact claim names** (including namespaces), which claims are required, and which are optional.
+3. **JSON types and internal structure**, e.g., `aud` as string or array of strings, `exp` as NumericDate, `scope` as string.
+4. **Semantics and data source**, e.g., `tenant_id` sourced from AS-managed membership, never client-supplied values.
+5. **Matching rules**, covering issuer/audience, scope, role, and tenant; case sensitivity and time units.
+6. **Lifecycle and freshness**, especially changed permissions, locked users, revoked tokens, or stolen refresh tokens.
+7. **Information minimization**, avoiding sensitive claims prone to leakage; identifying alternative lookup sources when needed.
+8. **Error handling paths**, including wrong token type, missing claim, null, wrong type, unknown claim, duplicate names, and invalid data.
 
-Đối với API quan trọng, kiểm thử **cả trường hợp thành công lẫn thất bại**:
+For critical APIs, test **both positive and negative cases**:
 
 ~~~text
-[ ] Token đúng issuer, chữ ký, audience, thời hạn và scope
-[ ] Token sai issuer hoặc giả chữ ký
-[ ] Token đúng issuer nhưng aud dành cho API khác
-[ ] aud dạng string và dạng array (theo contract)
-[ ] aud là number/object hoặc array có phần tử sai kiểu
-[ ] exp/nbf/iat sai kiểu hoặc sai đơn vị
-[ ] scope có giá trị gần giống, thiếu quyền hoặc sai kiểu
-[ ] claim name khác chữ hoa/chữ thường
-[ ] claim name trùng lặp trong JSON
-[ ] tenant, roles, client_id thiếu/sai kiểu/khác hợp đồng
-[ ] Token hết hạn, quyền bị thu hồi, subject bị khóa
-[ ] ID token hoặc refresh token bị dùng như access token
-[ ] Token hợp lệ nhưng tài nguyên thuộc user/tenant khác
+[ ] Token with valid issuer, signature, audience, expiration, and scope
+[ ] Token with wrong issuer or forged signature
+[ ] Token with valid issuer but aud meant for another API
+[ ] aud as string and as array (per contract)
+[ ] aud as number/object or array with wrong element types
+[ ] exp/nbf/iat with wrong type or wrong unit
+[ ] scope with similar-looking value, missing permission, or wrong type
+[ ] claim name with altered letter casing
+[ ] duplicate claim names in JSON
+[ ] tenant, roles, client_id missing/wrong type/off-contract
+[ ] Expired token, revoked permissions, locked subject
+[ ] ID token or refresh token presented as an access token
+[ ] Valid token accessing a resource owned by another user/tenant
 ~~~
 
-**Ghi nhớ:** *Claim name* cho biết đang nói về thuộc tính nào; *claim value* cho biết giá trị và kiểu của thuộc tính đó. Nhưng **ý nghĩa bảo mật** chỉ xuất hiện khi cả hai được đặt trong **đúng token profile, issuer, audience, chính sách và trạng thái hiệu lực**. Xác minh token trước, kiểm schema và giá trị claims theo hợp đồng, rồi mới dùng ngữ cảnh đã xác minh để ra quyết định phân quyền cụ thể.
+**Takeaway:** A *claim name* identifies which attribute is being discussed; a *claim value* conveys that attribute's value and type. Yet **security meaning** arises only when both are placed inside the **proper token profile, issuer, audience, policy, and validity state**. Verify the token first, validate claim schema and values against the contract, and only then use the verified context for concrete authorization decisions.
 
-### Chuẩn tham khảo
+### Reference standards
 
-- **RFC 7519 — JSON Web Token (JWT):** JWT Claims Set; registered, public, private names; kiểu của `aud` và NumericDate.
-- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** hợp đồng cho JWT access token, gồm những claim OAuth như `client_id` và `scope`.
-- **RFC 6749 — OAuth 2.0:** scope và khung cấp quyền truy cập.
-- **RFC 7662 — OAuth 2.0 Token Introspection:** cung cấp ngữ cảnh/trạng thái token từ Authorization Server qua kênh được bảo vệ.
-- **OpenID Connect Core 1.0:** ID token và các claims xác thực/danh tính như `auth_time`, `acr`, `email_verified`.
+- **RFC 7519 — JSON Web Token (JWT):** JWT Claims Set; registered, public, private names; `aud` types and NumericDate.
+- **RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens:** contract for JWT access tokens, including OAuth claims like `client_id` and `scope`.
+- **RFC 6749 — OAuth 2.0:** scopes and access authorization framework.
+- **RFC 7662 — OAuth 2.0 Token Introspection:** providing token context/state from the Authorization Server over a protected channel.
+- **OpenID Connect Core 1.0:** ID token and authentication/identity claims such as `auth_time`, `acr`, `email_verified`.

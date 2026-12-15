@@ -1,60 +1,60 @@
-# Nonce và state trong replay protection
+# Nonce and State in Replay Protection
 
-## 1. Bài toán cần giải quyết
+## 1. The Problem to Solve
 
-Trong hệ thống xác thực dùng OAuth 2.0 và OpenID Connect (OIDC), người dùng thường bắt đầu đăng nhập ở ứng dụng (client/relying party – RP), được chuyển sang Authorization Server (AS)/OpenID Provider (OP), rồi quay lại ứng dụng qua một địa chỉ callback. Trong khoảng thời gian chuyển hướng đó, ứng dụng phải biết **phản hồi nào thuộc về yêu cầu đăng nhập nào**.
+In authentication systems using OAuth 2.0 and OpenID Connect (OIDC), a user typically starts signing in at the application (client / relying party – RP), is redirected to the Authorization Server (AS) / OpenID Provider (OP), and then returns to the application via a callback URL. During that redirect cycle, the application must know **which response belongs to which login request**.
 
-Hai giá trị thường xuất hiện trong quy trình này là **`state`** và **`nonce`**. Chúng đều phải khó đoán và được tạo mới cho từng giao dịch, nhưng được dùng ở những vị trí khác nhau:
+Two values that frequently appear in this workflow are **`state`** and **`nonce`**. Both must be unpredictable and freshly generated per transaction, yet they are used in different places:
 
-- **`state`**: ràng buộc *phản hồi chuyển hướng* từ AS với giao dịch OAuth mà client đã khởi tạo; giúp phòng chống login CSRF và phát hiện phản hồi không thuộc phiên hiện tại.
-- **`nonce`** trong OIDC: ràng buộc *ID Token* do OP phát hành với yêu cầu xác thực đã gửi; giúp phát hiện ID Token bị chèn hoặc phát lại từ yêu cầu khác.
+- **`state`**: binds the *redirect response* from the AS to the OAuth transaction that the client initiated; helps prevent login CSRF and detect responses that do not belong to the current session.
+- **`nonce`** in OIDC: binds the *ID Token* issued by the OP to the authentication request that was sent; helps detect an ID Token injected or replayed from another request.
 
-Ví dụ: kẻ tấn công đăng nhập vào tài khoản của **chính họ**, lấy đường dẫn callback chứa authorization code rồi dụ nạn nhân mở đường dẫn đó. Nếu ứng dụng không kiểm tra `state`, trình duyệt nạn nhân có thể bị đăng nhập nhầm vào tài khoản của kẻ tấn công (login CSRF). Một ví dụ khác: ứng dụng chấp nhận ID Token hợp lệ về chữ ký nhưng được phát hành cho **lần đăng nhập khác**; việc đối chiếu `nonce` sẽ giúp từ chối token đó.
+For example: an attacker signs into **their own** account, captures the callback URL containing the authorization code, and tricks the victim into opening that URL. If the application does not verify `state`, the victim's browser may be logged into the attacker's account by mistake (login CSRF). Another example: an application accepts an ID Token that has a valid signature but was issued for a **different login attempt**; comparing `nonce` enables rejecting that token.
 
-**Giới hạn quan trọng:** `state` và OIDC `nonce` bảo vệ *giao dịch đăng nhập*. Nếu access token dạng bearer đã bị đánh cắp, bên giữ token vẫn có thể gọi API trong thời hạn token còn hiệu lực; cần các cơ chế bảo vệ token khác, được trình bày ở phần 7.
+**Important limitation:** `state` and OIDC `nonce` protect the *login transaction*. If a bearer access token is stolen, whoever holds the token can still call APIs while it remains valid; other token protection mechanisms are needed, as discussed in Section 7.
 
-## 2. Phân biệt state, nonce và các giá trị gần giống
+## 2. Distinguishing `state`, `nonce`, and Similar Values
 
-| Giá trị | Ai tạo và gửi? | Kiểm tra ở đâu? | Mục đích chính |
+| Value | Who creates and sends it? | Where is it checked? | Primary purpose |
 | --- | --- | --- | --- |
-| `state` | Client tạo, gửi trong authorization request; AS trả lại trong authorization response | Client đối chiếu ngay khi nhận callback, trước khi đổi code | Ràng buộc phản hồi OAuth với yêu cầu và phiên trình duyệt tương ứng; giảm login CSRF |
-| OIDC `nonce` | RP tạo, gửi cho OP trong authorization request; OP đưa vào claim `nonce` của ID Token | RP kiểm tra trên **ID Token đã được xác thực** | Ràng buộc ID Token với lần xác thực hiện tại; hạn chế chèn/phát lại ID Token từ lần khác |
-| PKCE `code_verifier` / `code_challenge` | Client giữ bí mật `code_verifier`, gửi `code_challenge` tới AS | AS kiểm tra lúc client đổi authorization code thành token | Hạn chế kẻ đánh cắp/chèn authorization code đổi được code thành token |
-| `jti` (JWT ID) | Bên phát hành JWT đặt vào claim (nếu dùng) | Bên nhận có thể kết hợp cache chống dùng lại trong cửa sổ thời gian | Định danh token; **chỉ có `jti` không tự ngăn replay** |
-| DPoP nonce | Authorization Server hoặc Resource Server cấp khi cần | Server kiểm tra trong DPoP proof theo quy tắc DPoP | Giới hạn việc tái sử dụng DPoP proof; khác OIDC `nonce` |
+| `state` | Client creates it and sends it in the authorization request; AS returns it in the authorization response | Client compares it immediately on receiving the callback, before exchanging the code | Binds the OAuth response to the corresponding request and browser session; mitigates login CSRF |
+| OIDC `nonce` | RP creates it and sends it to the OP in the authorization request; OP places it in the ID Token's `nonce` claim | RP checks it on the **validated ID Token** | Binds the ID Token to the current authentication attempt; limits injection/replay of an ID Token from another attempt |
+| PKCE `code_verifier` / `code_challenge` | Client keeps `code_verifier` secret and sends `code_challenge` to the AS | AS checks it when the client exchanges the authorization code for tokens | Limits an attacker who intercepts/injects an authorization code from exchanging it for tokens |
+| `jti` (JWT ID) | JWT issuer sets it in the claim (if used) | Receiver can combine it with a cache to prevent reuse within a time window | Identifies the token; **`jti` alone does not prevent replay** |
+| DPoP nonce | Authorization Server or Resource Server issues it when needed | Server checks it inside the DPoP proof per DPoP rules | Limits reuse of DPoP proofs; distinct from OIDC `nonce` |
 
-Không nên coi `state`, `nonce` và PKCE là ba tên gọi cho cùng một cơ chế: chúng bảo vệ các bước khác nhau của giao thức.
+Do not treat `state`, `nonce`, and PKCE as three names for the same mechanism: they protect different steps of the protocol.
 
-### Mối liên hệ với JWT, opaque token, access token và refresh token
+### Relationship to JWT, Opaque Token, Access Token, and Refresh Token
 
-- **ID Token** là JWT dùng để mô tả sự kiện xác thực cho client OIDC; claim `nonce` của nó phục vụ kiểm tra giao dịch đăng nhập, khi request có truyền nonce.
-- **Access token** dùng để truy cập tài nguyên/API. Nó có thể là JWT hoặc opaque token; Resource Server phải kiểm tra chữ ký hoặc introspection, `iss`, `aud`, thời hạn và quyền (`scope`/permission) theo loại token. Không dùng `nonce` từ ID Token làm cơ chế chống replay cho access token.
-- **Refresh token** dùng để xin access token mới. Bảo vệ bằng lưu trữ an toàn, rotation và phát hiện tái sử dụng khi phù hợp; `state` không áp dụng cho mỗi lần refresh.
+- **ID Token** is a JWT describing an authentication event to an OIDC client; its `nonce` claim serves to verify the login transaction when `nonce` was passed in the request.
+- **Access token** is used to access resources/APIs. It can be a JWT or an opaque token; the Resource Server must check the signature or introspection, `iss`, `aud`, lifetime, and permissions (`scope`/permission) according to the token type. Do not use the `nonce` from an ID Token as a replay-protection mechanism for access tokens.
+- **Refresh token** is used to request new access tokens. Protect it with secure storage, rotation, and reuse detection where appropriate; `state` does not apply to every refresh call.
 
-## 3. Luồng Authorization Code + PKCE + OIDC
+## 3. Authorization Code + PKCE + OIDC Flow
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant B as Trình duyệt
-    participant C as Ứng dụng / OIDC Client
+    participant B as Browser
+    participant C as Application / OIDC Client
     participant A as Authorization Server / OP
     B->>C: GET /login
-    C->>C: Sinh state, nonce, code_verifier
-    C->>C: Lưu giao dịch theo phiên; TTL ngắn
-    C-->>B: Redirect tới /authorize (state, nonce, code_challenge)
-    B->>A: Yêu cầu xác thực /authorize
-    A->>B: Xác thực và đồng ý cấp quyền
-    A-->>B: Redirect về callback?code=...&state=...
-    B->>C: Gửi callback
-    C->>C: Kiểm tra state và consume giao dịch đúng một lần
+    C->>C: Generate state, nonce, code_verifier
+    C->>C: Store transaction per session; short TTL
+    C-->>B: Redirect to /authorize (state, nonce, code_challenge)
+    B->>A: Authentication request /authorize
+    A->>B: Authenticate and grant consent
+    A-->>B: Redirect back to callback?code=...&state=...
+    B->>C: Send callback
+    C->>C: Verify state and consume transaction exactly once
     C->>A: POST /token (code, code_verifier, redirect_uri)
     A-->>C: ID Token, access token, ...
-    C->>C: Xác minh ID Token và đối chiếu nonce
-    C-->>B: Tạo phiên đăng nhập ứng dụng
+    C->>C: Verify ID Token and compare nonce
+    C-->>B: Create application login session
 ```
 
-Ví dụ authorization request (các giá trị rút gọn để minh họa):
+Example authorization request (values shortened for illustration):
 
 ```http
 GET /authorize?response_type=code
@@ -67,37 +67,37 @@ GET /authorize?response_type=code
   &code_challenge_method=S256
 ```
 
-Khi callback thành công, AS trả `code` và lặp lại `state` client đã gửi. Client phải kiểm tra `state` **trước khi** đưa `code` đi đổi token. Sau đó client gửi `code_verifier` qua token endpoint; OP trả ID Token chứa claim `nonce` (nếu nonce đã được yêu cầu). Client xác thực ID Token, rồi so sánh claim `nonce` với giá trị đã lưu cho giao dịch đó.
+When the callback succeeds, the AS returns `code` and echoes the `state` sent by the client. The client must check `state` **before** sending `code` to be exchanged for tokens. Next, the client sends `code_verifier` to the token endpoint; the OP returns an ID Token containing the `nonce` claim (if a nonce was requested). The client validates the ID Token, then compares the `nonce` claim with the value stored for that transaction.
 
-Trong OIDC Authorization Code Flow, `nonce` là tham số tùy chọn theo OIDC Core, nhưng sử dụng và kiểm tra nó là lựa chọn phòng vệ hữu ích. Một số flow OIDC cũ có yêu cầu nonce nghiêm ngặt hơn; với ứng dụng mới nên ưu tiên Authorization Code Flow cùng PKCE thay cho Implicit Flow.
+In the OIDC Authorization Code Flow, `nonce` is an optional parameter per OIDC Core, but sending and verifying it is a useful defensive measure. Some older OIDC flows have stricter nonce requirements; for new applications, prefer the Authorization Code Flow with PKCE over the Implicit Flow.
 
-## 4. Quy tắc xử lý `state`
+## 4. Rules for Handling `state`
 
-1. **Sinh mới cho mỗi lần bắt đầu đăng nhập:** dùng trình sinh số ngẫu nhiên an toàn mật mã (CSPRNG), ví dụ 32 byte ngẫu nhiên rồi mã hóa Base64URL. Không sử dụng ID tăng dần, timestamp, username, hash không có bí mật hoặc giá trị cố định.
-2. **Ràng buộc với phiên của trình duyệt:** lưu `state` phía server cùng session đăng nhập tạm thời, mã định danh AS/issuer, `nonce`, `code_verifier`, thời điểm hết hạn và dữ liệu điều hướng dự định. Với SPA thuần frontend, cần dùng cách lưu giao dịch phù hợp với thư viện OIDC và mô hình đe dọa; mô hình backend-for-frontend (BFF) giúp giữ bí mật và token ở backend.
-3. **Xác minh trên mọi callback:** `state` phải tồn tại, khớp chính xác với giao dịch đang chờ của đúng phiên trình duyệt và chưa hết hạn. Áp dụng cả khi AS trả tham số `error`, vì phản hồi lỗi cũng cần gắn với đúng giao dịch.
-4. **Dùng một lần:** khi xử lý callback, đánh dấu/tiêu thụ giao dịch bằng thao tác nguyên tử (ví dụ atomic get-and-delete trong store). Không cho cùng `state` hoàn tất hai lần. Nếu xảy ra lỗi đổi token sau khi đã consume, người dùng bắt đầu lại giao dịch đăng nhập.
-5. **Ràng buộc đúng AS:** nếu client làm việc với nhiều issuer, lưu issuer dự kiến theo giao dịch, dùng endpoint đã cấu hình và kiểm tra `iss` trong authorization response khi giao thức/AS hỗ trợ (RFC 9207). Việc chỉ kiểm tra `state` không đủ để giải quyết mọi trường hợp authorization-server mix-up.
+1. **Generate fresh for every login initiation:** use a cryptographically secure random number generator (CSPRNG), e.g., 32 random bytes encoded in Base64URL. Do not use sequential IDs, timestamps, usernames, unsalted hashes, or fixed values.
+2. **Bind to the browser session:** store `state` server-side alongside a temporary login session, the AS/issuer identifier, `nonce`, `code_verifier`, expiration time, and intended navigation target. For pure frontend SPAs, store transactions in a manner appropriate to the OIDC library and threat model; a backend-for-frontend (BFF) architecture keeps secrets and tokens on the backend.
+3. **Verify on every callback:** `state` must exist, match the exact pending transaction for the right browser session, and not be expired. Apply this even when the AS returns an `error` parameter, because error responses also belong to a specific transaction.
+4. **Single use:** when processing the callback, mark/consume the transaction via an atomic operation (such as atomic get-and-delete in the store). Do not allow the same `state` to complete twice. If token exchange fails after consuming `state`, the user restarts the login transaction.
+5. **Bind to the right AS:** if the client works with multiple issuers, store the expected issuer per transaction, use the configured endpoint, and check `iss` in the authorization response when the protocol/AS supports it (RFC 9207). Checking `state` alone does not address all authorization-server mix-up scenarios.
 
-Không gói access token, refresh token, mật khẩu, thông tin cá nhân hoặc URL chuyển hướng tùy ý vào `state`. Nếu cần quay lại một màn hình sau đăng nhập, lưu `returnUrl` ở server và chỉ chấp nhận đường dẫn nội bộ hợp lệ để tránh open redirect.
+Do not pack access tokens, refresh tokens, passwords, personal data, or arbitrary redirect URLs into `state`. If you need to return to a specific screen after login, store `returnUrl` on the server and accept only valid internal paths to avoid open redirects.
 
-Nếu callback nhận một `state` lạ, thiếu, sai phiên, hết hạn hoặc đã dùng, ứng dụng **từ chối đăng nhập**, không đổi code, không tự ghép với giao dịch gần nhất và không tạo session xác thực.
+If a callback receives an unknown, missing, wrong-session, expired, or already-used `state`, the application **rejects the login**, does not exchange the code, does not match against the most recent transaction, and does not create an authenticated session.
 
-## 5. Quy tắc xử lý OIDC `nonce`
+## 5. Rules for Handling OIDC `nonce`
 
-1. **Sinh riêng biệt với `state`** cho mỗi yêu cầu xác thực bằng CSPRNG; ví dụ 32 byte ngẫu nhiên. Không dùng lại nonce giữa các lần login.
-2. **Gửi nonce trong authorization request** tới OP và lưu giá trị dự kiến cùng giao dịch `state` trong kho có thời hạn.
-3. **Xác thực ID Token trước khi tin claim:** kiểm tra chữ ký bằng khóa hợp lệ của OP, thuật toán được cho phép, `iss` đúng issuer, `aud` chứa client ID, `azp` khi quy tắc OIDC yêu cầu, `exp` và các điều kiện thời gian liên quan. Không lấy claim từ JWT chưa xác minh để ra quyết định tin cậy.
-4. **Đối chiếu giá trị:** nếu đã gửi nonce, claim `nonce` trong ID Token phải có mặt và bằng đúng nonce lưu cho giao dịch đã kiểm tra `state`. Mismatch, thiếu claim hoặc không còn giao dịch hợp lệ đều là lỗi đăng nhập.
-5. **Hủy giao dịch sau khi dùng:** khi đã xử lý callback, nonce không được tái sử dụng làm nonce dự kiến cho một lần xác thực khác.
+1. **Generate independently from `state`** for each authentication request using a CSPRNG, e.g., 32 random bytes. Do not reuse a nonce across logins.
+2. **Send `nonce` in the authorization request** to the OP and store the expected value with the `state` transaction in a time-bounded store.
+3. **Validate the ID Token before trusting any claims:** verify the signature using valid OP keys, an allowed algorithm, `iss` matching the expected issuer, `aud` containing the client ID, `azp` when required by OIDC rules, `exp`, and related time conditions. Never make trust decisions from claims in an unverified JWT.
+4. **Compare values:** if a nonce was sent, the `nonce` claim in the ID Token must be present and equal to the nonce stored for the `state`-verified transaction. A mismatch, missing claim, or missing/expired transaction must fail the login.
+5. **Invalidate the transaction after use:** once the callback is processed, the nonce must not be reused as the expected nonce for another authentication.
 
-**Ví dụ:** Client gửi `nonce=N1` khi người dùng bắt đầu đăng nhập. Kẻ tấn công cố đưa vào một ID Token cũ có `nonce=N0` và chữ ký OP vẫn hợp lệ. Việc kiểm tra chữ ký, issuer, audience, hạn sử dụng có thể chưa phân biệt được token thuộc lần xác thực nào; so sánh `N0 != N1` giúp phát hiện token sai giao dịch.
+**Example:** The client sends `nonce=N1` when the user starts logging in. An attacker tries to inject an old ID Token with `nonce=N0` and a still-valid OP signature. Signature, issuer, audience, and expiration checks alone might not distinguish which authentication attempt the token belonged to; comparing `N0 != N1` catches the wrong-transaction token.
 
-Nonce **không mã hóa** token, không thay thế việc kiểm tra chữ ký/claims, không bảo vệ mọi API sử dụng access token và không ngăn kẻ tấn công điều khiển toàn bộ phiên trình duyệt đang bị chiếm quyền. Nó hiệu quả khi được lưu, so sánh và tiêu thụ cùng một giao dịch xác thực đáng tin cậy.
+A nonce **does not encrypt** tokens, does not replace signature/claims verification, does not protect every API using access tokens, and does not stop an attacker who controls an entire hijacked browser session. It works when stored, compared, and consumed together with a trusted authentication transaction.
 
-## 6. Ví dụ triển khai với Java
+## 6. Java Implementation Example
 
-Đoạn mã sau minh họa việc sinh giá trị an toàn và tính PKCE S256. Giá trị thực tế phải được lưu trong kho giao dịch của ứng dụng, không ghi trực tiếp vào log.
+The code below illustrates secure value generation and PKCE S256 calculation. Actual values must be stored in the application's transaction store and never logged directly.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -112,7 +112,7 @@ public final class OAuthRequestValues {
     private OAuthRequestValues() {}
 
     public static String newRandomValue() {
-        byte[] bytes = new byte[32]; // 256 bit ngẫu nhiên
+        byte[] bytes = new byte[32]; // 256 random bits
         RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
@@ -130,7 +130,7 @@ public final class OAuthRequestValues {
 }
 ```
 
-Khi mở giao dịch:
+When starting a transaction:
 
 ```java
 String state = OAuthRequestValues.newRandomValue();
@@ -138,16 +138,16 @@ String nonce = OAuthRequestValues.newRandomValue();
 String codeVerifier = OAuthRequestValues.newRandomValue();
 String codeChallenge = OAuthRequestValues.pkceS256Challenge(codeVerifier);
 
-// Lưu (sessionId, state, nonce, codeVerifier, issuer, redirectUri, expiresAt)
-// trong một store có TTL ngắn; mỗi giao dịch phải độc lập.
-// Tạo URL /authorize với state, nonce, codeChallenge và S256.
-// Giữ codeVerifier tại client, KHÔNG gửi nó trong /authorize.
+// Store (sessionId, state, nonce, codeVerifier, issuer, redirectUri, expiresAt)
+// in a short-TTL store; each transaction must be independent.
+// Build /authorize URL with state, nonce, codeChallenge, and S256.
+// Keep codeVerifier on the client; DO NOT send it in /authorize.
 ```
 
-Mẫu xử lý callback dưới đây là **giả mã Java** nhằm diễn tả thứ tự kiểm tra. Các tên `attemptStore`, `tokenClient`, `idTokenValidator` là giao diện do ứng dụng cung cấp, không phải API có sẵn trong JDK:
+The callback-handling sample below is **Java pseudocode** to show the order of checks. Names such as `attemptStore`, `tokenClient`, and `idTokenValidator` are application-provided interfaces, not built-in JDK APIs:
 
 ```java
-// 1. Xác minh và tiêu thụ giao dịch theo đúng session + callback state.
+// 1. Verify and consume the transaction for the exact session + callback state.
 LoginAttempt attempt = attemptStore.consumeAtomically(sessionId, callbackState)
     .orElseThrow(() -> new SecurityException("Invalid or replayed state"));
 
@@ -156,70 +156,70 @@ if (attempt.expiresAt().isBefore(clock.instant())) {
 }
 verifyExpectedAuthorizationServer(attempt.issuer(), callbackIssuer);
 
-// 2. Nếu callback có error: kết thúc với lỗi, không đổi code.
+// 2. If the callback carries an error: fail without exchanging the code.
 rejectIfAuthorizationError(callbackError);
 
-// 3. Đổi code bằng đúng code_verifier + redirect_uri của giao dịch.
+// 3. Exchange the code using the transaction's exact code_verifier + redirect_uri.
 TokenResponse tokens = tokenClient.exchangeCode(
     authorizationCode, attempt.codeVerifier(), attempt.redirectUri()
 );
 
-// 4. Kiểm tra chữ ký, issuer, audience, thời hạn và các claims OIDC.
+// 4. Verify signature, issuer, audience, lifetime, and OIDC claims.
 VerifiedIdToken idToken = idTokenValidator.verify(
     tokens.idToken(), attempt.issuer(), expectedClientId
 );
 
-// 5. Chỉ tin nonce sau khi ID Token đã được xác minh.
+// 5. Trust nonce only after the ID Token has been verified.
 if (idToken.nonce() == null || !idToken.nonce().equals(attempt.nonce())) {
     throw new SecurityException("OIDC nonce mismatch");
 }
 
-// 6. Tạo session ứng dụng và đưa người dùng tới returnUrl đã kiểm duyệt.
+// 6. Create the application session and redirect to a validated returnUrl.
 createAuthenticatedSession(idToken.subject());
 ```
 
-Lưu ý thực thi:
+Implementation notes:
 
-- `consumeAtomically` cần **nguyên tử** trong hệ nhiều instance; đọc rồi xóa bằng hai thao tác tách biệt tạo ra cửa sổ race condition. Có thể lưu khóa theo `sessionId + state` và thao tác get-and-delete phù hợp.
-- Với callback có `error`, vẫn kiểm tra `state` trước rồi mới xử lý lỗi; trong triển khai thực tế, thứ tự các lệnh cần thể hiện rõ điều đó. Dữ liệu callback phải được kiểm tra hình thức và tính hợp lệ trước khi truy cập kho giao dịch.
-- Sử dụng thư viện OIDC/OAuth được duy trì để kiểm tra ID Token và các tham số chuẩn; ví dụ trên cố ý không tự viết bộ xác minh JWT hoặc xử lý JWK rotation.
-- Nếu dùng cookie phiên, cấu hình `HttpOnly`, `Secure` và `SameSite` phù hợp với kiểu callback (chẳng hạn `Lax` với callback GET điều hướng top-level). Dùng HTTPS cho toàn bộ luồng, không ghi code, token, verifier, state hoặc nonce nguyên văn vào log.
+- `consumeAtomically` must be **atomic** across multi-instance deployments; reading and deleting in two separate operations creates a race-condition window. You can key by `sessionId + state` with an appropriate get-and-delete operation.
+- For callbacks containing `error`, still validate `state` first before handling the error; in real code, statement ordering should clearly reflect that. Callback inputs must be validated for format and correctness before accessing the transaction store.
+- Use a maintained OIDC/OAuth library to verify ID Tokens and standard parameters; the example above intentionally omits writing a custom JWT verifier or handling JWK rotation.
+- If using session cookies, configure `HttpOnly`, `Secure`, and `SameSite` appropriately for the callback type (e.g., `Lax` for top-level GET navigation callbacks). Use HTTPS throughout the entire flow, and never log raw codes, tokens, verifiers, `state`, or `nonce` values.
 
-## 7. Khi nào state và nonce vẫn chưa đủ?
+## 7. When Are `state` and `nonce` Still Not Enough?
 
-| Tình huống tấn công | Kiểm soát cần thiết |
+| Attack Scenario | Required Control |
 | --- | --- |
-| Kẻ tấn công gắn callback OAuth thuộc giao dịch khác vào trình duyệt nạn nhân | `state` ngẫu nhiên, gắn phiên, đối chiếu, TTL và consume một lần |
-| ID Token từ lần đăng nhập khác bị chèn/phát lại | Xác thực ID Token và đối chiếu OIDC `nonce` của giao dịch hiện tại |
-| Authorization code bị đánh cắp trên đường đi hoặc bị chèn | Authorization Code Flow với **PKCE S256**, redirect URI chính xác, TLS, kiểm tra `state` |
-| Nhầm lẫn giữa nhiều Authorization Server/issuer | Ràng buộc issuer theo giao dịch, kiểm tra issuer của phản hồi khi có và luôn xác thực `iss` của ID Token |
-| Bearer access token bị đánh cắp và gọi API nhiều lần | Thời hạn token ngắn, kiểm tra `aud`/`scope`, bảo vệ kênh và lưu trữ; cân nhắc token ràng buộc bên gửi như DPoP hoặc mTLS |
-| Refresh token bị lấy cắp và dùng lại | Refresh token rotation với reuse detection, hoặc sender-constrained refresh token theo mô hình hệ thống |
-| DPoP proof hoặc yêu cầu có chữ ký bị phát lại | Kiểm tra `jti`, `iat`/cửa sổ thời gian và DPoP nonce theo yêu cầu của server; cần cơ chế lưu/chống dùng lại ở bên xác minh |
+| Attacker plants an OAuth callback from another transaction into the victim's browser | Random, session-bound `state`, exact comparison, TTL, and one-time consumption |
+| ID Token from another login attempt is injected/replayed | Validate the ID Token and compare the current transaction's OIDC `nonce` |
+| Authorization code is stolen in transit or injected | Authorization Code Flow with **PKCE S256**, exact redirect URI, TLS, `state` verification |
+| Confusion across multiple Authorization Servers/issuers | Bind expected issuer per transaction, check response `iss` when available, and always validate ID Token `iss` |
+| Stolen bearer access token used repeatedly to call APIs | Short token lifetime, `aud`/`scope` checks, transport and storage protection; consider sender-constrained tokens such as DPoP or mTLS |
+| Stolen refresh token reused | Refresh token rotation with reuse detection, or sender-constrained refresh tokens per system model |
+| DPoP proof or signed request is replayed | Check `jti`, `iat`/time window, and DPoP nonce as required by the server; verifier needs state/anti-reuse storage |
 
-Với API có thao tác nhạy cảm như chuyển tiền, chống phát lại **nghiệp vụ** còn cần idempotency key, mã giao dịch duy nhất và kiểm soát giao dịch phía server. OIDC nonce không thay thế các biện pháp này.
+For APIs with sensitive operations like money transfers, **business-level** replay protection also requires idempotency keys, unique transaction IDs, and server-side transaction controls. OIDC `nonce` does not replace those measures.
 
-## 8. Các lỗi thường gặp và kiểm thử
+## 8. Common Mistakes and Testing
 
-| Lỗi triển khai | Hậu quả | Kiểm thử mong đợi |
+| Implementation Mistake | Consequence | Expected Test |
 | --- | --- | --- |
-| Một `state` cố định cho mọi lần đăng nhập | Dễ đoán hoặc ghép sai callback | Hai lần login liên tiếp sinh state khác nhau |
-| Chỉ kiểm tra state có tồn tại, không so với đúng phiên | Login CSRF hoặc nhầm lẫn giao dịch | State hợp lệ của browser A bị từ chối ở browser B |
-| Giữ lại state sau callback đầu tiên | Có thể xử lý lặp hoặc race condition | Callback thứ hai với cùng state bị từ chối |
-| Chấp nhận state hết hạn | Giao dịch cũ vẫn có thể được hoàn tất | State quá TTL bị từ chối |
-| Chỉ giải mã ID Token mà không xác minh chữ ký và claims | Có thể chấp nhận token giả/misissued | Token sai chữ ký, `iss`, `aud`, `exp` bị từ chối |
-| Có gửi nonce nhưng không so sánh với claim trong ID Token | Token hợp lệ nhưng khác giao dịch vẫn được chấp nhận | Token có nonce cũ, khác hoặc thiếu bị từ chối |
-| Gửi `code_verifier` trong URL authorization hoặc log | Làm lộ bằng chứng PKCE | `code_verifier` chỉ xuất hiện ở kho client và token request |
-| Tưởng rằng `state`/`nonce` chống được access token replay | Bỏ sót cơ chế bảo vệ Resource Server | API vẫn áp dụng hạn dùng, audience, scope và kiểm soát phù hợp |
+| One static `state` for all logins | Predictable or mismatched callbacks | Two consecutive logins produce different `state` values |
+| Only checking that `state` exists without matching the exact session | Login CSRF or transaction confusion | Valid `state` from browser A is rejected in browser B |
+| Retaining `state` after the first callback | Duplicate processing or race conditions | Second callback with the same `state` is rejected |
+| Accepting an expired `state` | Stale transactions can still complete | `state` past TTL is rejected |
+| Decoding the ID Token without verifying signature and claims | Forged/misissued tokens may be accepted | Token with bad signature, `iss`, `aud`, or `exp` is rejected |
+| Sending `nonce` but not comparing it with the ID Token claim | Valid token from another transaction is accepted | Token with an old, different, or missing `nonce` is rejected |
+| Sending `code_verifier` in the authorization URL or logs | Leaks PKCE proof | `code_verifier` appears only in client storage and the token request |
+| Assuming `state`/`nonce` prevents access token replay | Resource Server protections omitted | API still enforces expiration, audience, scope, and appropriate controls |
 
-Một bộ kiểm thử tối thiểu nên có: luồng hợp lệ thành công; thiếu/sai state; sai phiên; giao dịch hết hạn; callback lặp; ID Token thiếu/sai nonce; ID Token sai chữ ký/issuer/audience; code sai PKCE; AS khác issuer dự kiến; và hai giao dịch đăng nhập song song không ghi đè nhau.
+A minimal test suite should cover: valid flow succeeds; missing/wrong `state`; wrong session; expired transaction; duplicate callback; ID Token missing/wrong `nonce`; ID Token invalid signature/issuer/audience; code with wrong PKCE; AS with unexpected issuer; and two parallel login transactions not overwriting each other.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- `state` trả lời câu hỏi: **"Phản hồi OAuth này có thuộc đúng giao dịch và phiên trình duyệt mà tôi đã khởi tạo không?"**
-- OIDC `nonce` trả lời câu hỏi: **"ID Token đã xác minh này có được phát hành cho đúng yêu cầu xác thực hiện tại không?"**
-- **PKCE** ràng buộc bước đổi authorization code với client đã khởi tạo luồng; cả ba nên phối hợp trong Authorization Code Flow.
-- Mọi giá trị chống replay phải được **sinh ngẫu nhiên an toàn, giới hạn thời gian, gắn với đúng ngữ cảnh và kiểm tra trước khi tin kết quả**. Với giao dịch một lần, cần tiêu thụ nguyên tử.
-- Việc kiểm tra token ở Resource Server, bảo vệ refresh token và phòng chống phát lại thao tác nghiệp vụ là các lớp bảo vệ riêng.
+- `state` answers: **"Does this OAuth response belong to the exact transaction and browser session I initiated?"**
+- OIDC `nonce` answers: **"Was this verified ID Token issued for the exact current authentication request?"**
+- **PKCE** binds the authorization code exchange to the client that initiated the flow; all three should work together in the Authorization Code Flow.
+- Every anti-replay value must be **cryptographically random, time-bounded, bound to the right context, and verified before trusting the outcome**. For single-use transactions, atomic consumption is required.
+- Token verification at the Resource Server, refresh token protection, and business-operation replay protection are separate defense layers.
 
-**Chuẩn tham khảo:** OAuth 2.0 (RFC 6749); OpenID Connect Core 1.0; PKCE (RFC 7636); OAuth 2.0 Authorization Server Issuer Identification (RFC 9207); DPoP (RFC 9449); OAuth 2.0 Security Best Current Practice (RFC 9700).
+**Reference standards:** OAuth 2.0 (RFC 6749); OpenID Connect Core 1.0; PKCE (RFC 7636); OAuth 2.0 Authorization Server Issuer Identification (RFC 9207); DPoP (RFC 9449); OAuth 2.0 Security Best Current Practice (RFC 9700).

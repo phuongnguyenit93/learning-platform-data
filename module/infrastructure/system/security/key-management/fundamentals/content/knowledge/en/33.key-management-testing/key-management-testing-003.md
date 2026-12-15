@@ -1,190 +1,190 @@
 # Test key access denial
 
-Trong hệ thống quản lý khóa, kiểm thử thành công một thao tác `Encrypt`, `Decrypt` hoặc `Sign` mới chỉ chứng minh đường đi hợp lệ hoạt động. Hệ thống còn phải chứng minh rằng principal không có quyền sẽ bị từ chối, khóa không đúng trạng thái không thể được sử dụng và thao tác bị từ chối không làm lộ key material hay tạo ra side effect ngoài dự kiến. **Test key access denial** là nhóm kiểm thử âm nhằm xác minh các ranh giới quyền truy cập khóa được thực thi đúng trong ứng dụng, IAM/policy engine và KMS/HSM.
+In a key management system, successfully testing an `Encrypt`, `Decrypt`, or `Sign` operation only proves that the happy path works. The system must also prove that unauthorized principals are denied, keys in the wrong state cannot be used, and denied operations do not leak key material or produce unintended side effects. **Test key access denial** is the negative testing category that verifies key access boundaries are properly enforced across the application, IAM/policy engine, and KMS/HSM.
 
-Trong module Security Key Management Fundamentals, quyền truy cập cần gắn với toàn bộ vòng đời khóa: tạo, cấp phát, lưu trữ, sử dụng, export, rotation, thu hồi và hủy. Một bài kiểm thử tốt phải xem xét đồng thời principal, key ID/version, hành động, môi trường, trạng thái khóa và điều kiện ngữ cảnh. Kiểm thử cũng cần xác nhận event từ chối được ghi nhận, log không chứa bí mật và các cache hoặc replica không tiếp tục chấp nhận quyền đã bị thu hồi.
+In the Security Key Management Fundamentals module, access permissions must align with the entire key lifecycle: creation, provisioning, storage, usage, export, rotation, revocation, and destruction. A good test must simultaneously consider principal, key ID/version, action, environment, key state, and contextual conditions. Testing must also confirm that denial events are recorded, logs contain no secrets, and caches or replicas do not continue honoring revoked permissions.
 
-## 1. Mục tiêu của kiểm thử từ chối truy cập khóa
+## 1. Objectives of key access denial testing
 
-Kiểm thử key access denial trả lời các câu hỏi:
+Key access denial testing answers these questions:
 
-- Principal không được cấp quyền có bị từ chối khi gọi thao tác với khóa không?
-- Quyền `Decrypt` có bị tách biệt với `Encrypt`, `Sign`, `Export` và `Unwrap` không?
-- Quyền trên một key ID có bị giới hạn khỏi key ID hoặc version khác không?
-- Deny rule có được áp dụng khi key bị disable, revoked, compromised hoặc destroyed không?
-- Điều kiện môi trường, tenant, region, workload identity và thời hạn có được kiểm tra không?
-- Khi policy hoặc KMS/HSM từ chối, ứng dụng có ngăn dữ liệu và key material đi tiếp không?
-- Từ chối có được audit mà không ghi password, token, key bytes hoặc plaintext không?
-- Quyền vừa bị thu hồi có còn hiệu lực trong cache, session hoặc replica nào không?
+- Are unauthorized principals denied when invoking key operations?
+- Is `Decrypt` permission separated from `Encrypt`, `Sign`, `Export`, and `Unwrap`?
+- Are permissions on one key ID isolated from other key IDs or versions?
+- Are deny rules enforced when a key is disabled, revoked, compromised, or destroyed?
+- Are environment, tenant, region, workload identity, and validity period conditions checked?
+- When policy or KMS/HSM denies an action, does the application prevent data and key material from proceeding?
+- Are denials audited without logging passwords, tokens, key bytes, or plaintext?
+- Do recently revoked permissions remain valid in any cache, session, or replica?
 
-Kết quả mong đợi không chỉ là một exception. Hệ thống phải từ chối đúng principal/action/resource, không thực hiện thao tác mật mã, không trả dữ liệu, không thay đổi trạng thái khóa và tạo bằng chứng audit phù hợp.
+The expected outcome is not just an exception. The system must deny the right principal/action/resource, perform no cryptographic operation, return no data, make no key state changes, and produce appropriate audit evidence.
 
-## 2. Phân biệt các lớp từ chối
+## 2. Distinguishing denial layers
 
-Quyền truy cập có thể bị từ chối ở nhiều lớp. Kiểm thử cần biết lớp nào chịu trách nhiệm và event nào chứng minh quyết định đó.
+Access can be denied at multiple layers. Tests must know which layer is responsible and which event proves the decision.
 
-| Lớp | Ví dụ | Điều cần xác minh |
+| Layer | Example | What to verify |
 |---|---|---|
-| Ứng dụng | Người dùng không có role gọi endpoint giải mã | Ứng dụng từ chối trước khi gọi KMS; không trả plaintext |
-| IAM/RBAC/ABAC | Workload thiếu action `kms:Decrypt` hoặc không thỏa condition | Policy engine trả deny; không có thao tác thành công ở KMS |
-| KMS/HSM | Principal được xác thực nhưng key policy không cho phép thao tác | KMS/HSM từ chối và phát audit event tương ứng |
-| Key state | Khóa bị disabled, pending deletion hoặc không còn hoạt động | Thao tác không được thực hiện theo semantics của dịch vụ |
-| Provider/API | Provider không hỗ trợ operation hoặc key usage | Lỗi được phân loại đúng, không bị coi nhầm là authorization success |
-| Context | Sai tenant, region, purpose hoặc environment | Request bị từ chối dù principal có quyền ở context khác |
+| Application | User without required role calls decrypt endpoint | Application denies before calling KMS; no plaintext returned |
+| IAM/RBAC/ABAC | Workload lacks `kms:Decrypt` action or fails condition | Policy engine returns deny; no successful KMS operation |
+| KMS/HSM | Principal is authenticated but key policy disallows operation | KMS/HSM denies and emits corresponding audit event |
+| Key state | Key is disabled, pending deletion, or no longer active | Operation is not performed per service semantics |
+| Provider/API | Provider does not support operation or key usage | Error is classified properly, not mistaken for authorization success |
+| Context | Wrong tenant, region, purpose, or environment | Request is denied even if principal has permission in another context |
 
-Không gộp mọi lỗi thành `AccessDenied`. Ví dụ, `InvalidCiphertext`, `BadPadding`, lỗi network và `AccessDenied` có nguyên nhân khác nhau. Test cần phân biệt lỗi xác thực quyền với lỗi dữ liệu hoặc lỗi hạ tầng, đồng thời đảm bảo thông tin trả về cho client không tiết lộ chi tiết nhạy cảm.
+Do not lump all errors into `AccessDenied`. For example, `InvalidCiphertext`, `BadPadding`, network errors, and `AccessDenied` have different root causes. Tests must distinguish authorization errors from data or infrastructure errors while ensuring responses returned to clients do not disclose sensitive details.
 
-## 3. Xây dựng ma trận principal, action và key
+## 3. Building a principal, action, and key matrix
 
-Trước khi viết test, hãy lập ma trận quyền mong đợi. Ma trận cần bao gồm cả quyền được phép và quyền bị từ chối để kiểm thử không vô tình làm hỏng chức năng hợp lệ.
+Before writing tests, build an expected permission matrix. The matrix should include both allowed and denied permissions so testing does not inadvertently break legitimate functionality.
 
 | Principal | Encrypt | Decrypt | Sign | Export plaintext | Export wrapped |
 |---|---:|---:|---:|---:|---:|
-| `billing-writer` | Allow trên DEK billing | Deny | Deny | Deny | Deny |
-| `billing-reader` | Deny | Allow trên DEK billing | Deny | Deny | Deny |
-| `signing-service` | Deny | Deny | Allow trên signing key | Deny | Deny |
-| `key-migration-job` | Deny | Deny mặc định | Deny | Deny | Allow có điều kiện trên key được duyệt |
+| `billing-writer` | Allow on billing DEK | Deny | Deny | Deny | Deny |
+| `billing-reader` | Deny | Allow on billing DEK | Deny | Deny | Deny |
+| `signing-service` | Deny | Deny | Allow on signing key | Deny | Deny |
+| `key-migration-job` | Deny | Deny by default | Deny | Deny | Conditional allow on approved keys |
 | `unknown-workload` | Deny | Deny | Deny | Deny | Deny |
 
-Ma trận trên chỉ là ví dụ. Quyền thực tế phải được suy ra từ policy đã phê duyệt. Một principal có quyền decrypt không tự động được quyền export; một key operator có quyền xem metadata cũng không tự động được quyền dùng khóa để ký hoặc giải mã.
+The matrix above is only an example. Actual permissions must be derived from approved policy. A principal with decrypt permission does not automatically gain export permission; a key operator permitted to view metadata does not automatically gain permission to use the key for signing or decryption.
 
-Nên kiểm tra cả các trục sau:
+Test across these axes as well:
 
 - **Principal:** user, service account, workload identity, administrator, unknown identity.
 - **Action:** encrypt, decrypt, sign, verify, wrap, unwrap, export, import, rotate, disable, destroy.
-- **Resource:** key ID, key version, alias, tenant hoặc key classification.
+- **Resource:** key ID, key version, alias, tenant, or key classification.
 - **Key state:** active, disabled, decrypt-only, scheduled for deletion, compromised, destroyed.
 - **Context:** environment, region, network, time, request purpose, ticket/approval.
-- **Decision:** allow, explicit deny, implicit deny, expired permission hoặc policy evaluation failure.
+- **Decision:** allow, explicit deny, implicit deny, expired permission, or policy evaluation failure.
 
-## 4. Kiểm thử default deny và least privilege
+## 4. Testing default deny and least privilege
 
-Default deny có nghĩa là request không có rule cho phép rõ ràng sẽ bị từ chối. Đây là trường hợp quan trọng khi có key mới, principal mới hoặc action mới được thêm vào hệ thống.
+Default deny means requests without an explicit allow rule are rejected. This is critical when new keys, new principals, or new actions are added to the system.
 
-Các test cần có:
+Tests must cover:
 
-1. Principal chưa được cấp policy không thể gọi bất kỳ thao tác nhạy cảm nào.
-2. Principal chỉ có `Encrypt` không thể gọi `Decrypt`.
-3. Principal chỉ có `Decrypt` không thể gọi `ExportKey` hoặc `UnwrapKey` nếu policy không cấp.
-4. Quyền trên `key-A` không cho phép thao tác với `key-B`.
-5. Quyền trên version hiện tại không tự động mở rộng sang version mới nếu policy yêu cầu cấp riêng.
-6. Policy thiếu condition bắt buộc phải deny.
-7. Policy không đọc được hoặc evaluation gặp lỗi phải tuân theo fail-closed đối với thao tác nhạy cảm.
+1. A principal granted no policy cannot call any sensitive operation.
+2. A principal with only `Encrypt` cannot call `Decrypt`.
+3. A principal with only `Decrypt` cannot call `ExportKey` or `UnwrapKey` unless granted by policy.
+4. Permission on `key-A` does not allow operations on `key-B`.
+5. Permission on the current version does not automatically extend to a new version if policy requires explicit grants.
+6. A policy missing a required condition must deny.
+7. Unreadable policies or evaluation failures must fail-closed for sensitive operations.
 
-Kiểm thử cần xác minh không có wildcard ngoài ý muốn như `key/*` hoặc `kms:*` trong policy production. Nếu hệ thống dùng policy inheritance, phải kiểm tra quyền kế thừa từ organization, project, folder, account, group và resource policy.
+Tests must verify there are no unintended wildcards such as `key/*` or `kms:*` in production policies. If the system uses policy inheritance, verify inherited permissions from organization, project, folder, account, group, and resource policies.
 
-## 5. Kiểm thử explicit deny và policy precedence
+## 5. Testing explicit deny and policy precedence
 
-Một policy engine có thể hỗ trợ allow rule, deny rule và inheritance. Explicit deny thường phải thắng allow, nhưng semantics phụ thuộc hệ thống IAM. Hãy kiểm thử đúng quy tắc của nền tảng.
+A policy engine may support allow rules, deny rules, and inheritance. Explicit deny typically overrides allow, though semantics depend on the IAM system. Test according to the exact rules of the platform.
 
-Ví dụ các tình huống:
+Example scenarios:
 
-| Policy condition | Allow rule | Deny rule | Kết quả mong đợi |
+| Policy condition | Allow rule | Deny rule | Expected outcome |
 |---|---|---|---|
-| Principal có quyền decrypt | Có | Không | Allow nếu các điều kiện khác hợp lệ |
-| Principal có quyền decrypt | Có | Có explicit deny | Deny |
-| Principal không có rule | Không | Không | Deny theo default deny |
-| Workload ở sai environment | Có | Condition không thỏa | Deny |
-| Permission đã hết hạn | Có | Expired | Deny |
-| Policy evaluation không xác định | Không rõ | Không rõ | Fail-closed theo chính sách |
+| Principal has decrypt permission | Yes | No | Allow if other conditions are valid |
+| Principal has decrypt permission | Yes | Explicit deny present | Deny |
+| Principal has no rule | No | No | Deny via default deny |
+| Workload in wrong environment | Yes | Condition unsatisfied | Deny |
+| Permission expired | Yes | Expired | Deny |
+| Policy evaluation indeterminate | Unclear | Unclear | Fail-closed per policy |
 
-Không chỉ test policy document bằng cách đọc nội dung. Cần gửi request thực tế qua policy engine hoặc KMS/HSM trong môi trường test để xác nhận enforcement thực sự giống kỳ vọng.
+Do not test policy documents merely by reading their contents. Send actual requests through the policy engine or KMS/HSM in a test environment to confirm actual enforcement matches expectations.
 
-## 6. Kiểm thử key state và lifecycle
+## 6. Testing key state and lifecycle
 
-Quyền đúng không đồng nghĩa khóa luôn có thể được sử dụng. Key state có thể làm thao tác bị từ chối hoặc giới hạn action.
+Valid permissions do not mean a key can always be used. Key state can cause operations to be denied or actions to be restricted.
 
-| Trạng thái khóa | Test cần thực hiện | Kết quả mong đợi |
+| Key state | Test to perform | Expected outcome |
 |---|---|---|
-| Active | Principal không có quyền gọi encrypt/decrypt | Deny do authorization |
-| Disabled | Principal có quyền nhưng khóa bị disable | Không thực hiện crypto operation |
-| Decrypt-only | Gọi encrypt bằng khóa chỉ cho phép decrypt | Deny; decrypt hợp lệ có thể vẫn được phép |
-| Scheduled for deletion | Gọi thao tác theo semantics của KMS trong giai đoạn chờ | Kết quả đúng theo state machine dịch vụ |
-| Compromised/revoked | Gọi thao tác mới theo policy ứng phó | Deny hoặc chỉ cho phép quy trình recovery đặc biệt được phê duyệt |
-| Destroyed | Gọi bất kỳ thao tác nào cần key material | Không thể sử dụng khóa đã hủy |
+| Active | Unauthorized principal calls encrypt/decrypt | Deny due to authorization |
+| Disabled | Authorized principal calls operation on disabled key | Cryptographic operation not performed |
+| Decrypt-only | Call encrypt using a decrypt-only key | Deny; valid decrypt may still be permitted |
+| Scheduled for deletion | Call operations per KMS semantics during waiting period | Outcome matches service state machine |
+| Compromised/revoked | Call new operations per incident response policy | Deny or allow only approved recovery workflows |
+| Destroyed | Call any operation requiring key material | Destroyed key cannot be used |
 
-Không giả định tất cả KMS/HSM có cùng state machine. Một số dịch vụ có trạng thái `PendingDeletion`, một số dùng `Disabled` hoặc `Deactivated`; một số hỗ trợ decrypt-only thông qua policy riêng thay vì trạng thái gốc. Test phải bám theo semantics của dịch vụ đang dùng.
+Do not assume all KMS/HSM services share the same state machine. Some services have `PendingDeletion`, others use `Disabled` or `Deactivated`; some support decrypt-only through a separate policy rather than a native state. Tests must follow the semantics of the specific service in use.
 
-Đối với khóa cũ còn cần giải mã dữ liệu, test phải xác minh quyền decrypt vẫn hoạt động trong khi encrypt mới bị từ chối. Ngược lại, nếu khóa bị compromise và chính sách yêu cầu chặn hoàn toàn, không được để đường decrypt thông thường tiếp tục hoạt động chỉ vì dữ liệu cũ còn phụ thuộc.
+For older keys still needed to decrypt data, tests must verify that decrypt permission continues working while new encrypt operations are denied. Conversely, if a key is compromised and policy requires complete blocking, do not let normal decrypt paths continue working merely because old data still depends on it.
 
-## 7. Kiểm thử ranh giới key ID, version và tenant
+## 7. Testing key ID, version, and tenant boundaries
 
-Một lỗi phổ biến là kiểm tra quyền ở cấp alias hoặc logical key nhưng không ràng buộc version thực tế được dùng. Điều này có thể khiến principal có quyền trên một khóa vô tình truy cập khóa khác.
+A common mistake is checking permissions at the alias or logical key level without binding to the actual version used. This can let a principal authorized for one key inadvertently access another.
 
-Các ca kiểm thử:
+Test cases:
 
-- Principal có quyền với `customer-key` không thể dùng `payroll-key`.
-- Quyền của tenant A không thể dùng để truy cập key thuộc tenant B.
-- Alias được đổi sang version mới không làm quyền cũ tự mở rộng nếu version mới có policy khác.
-- Ciphertext chứa key ID không hợp lệ hoặc key ID thuộc tenant khác phải bị từ chối.
-- Request sửa key ID trong metadata/AAD phải thất bại hoặc bị policy từ chối.
-- Key version đã retired/disabled phải tuân theo chính sách đọc dữ liệu cũ.
-- Principal không được dùng wildcard hoặc alias injection để vượt qua resource boundary.
+- A principal authorized for `customer-key` cannot use `payroll-key`.
+- Permissions for tenant A cannot be used to access keys belonging to tenant B.
+- Updating an alias to a new version does not automatically expand old permissions if the new version has a different policy.
+- Ciphertext containing an invalid key ID or a key ID from another tenant must be rejected.
+- Requests altering the key ID in metadata/AAD must fail or be denied by policy.
+- Retired/disabled key versions must follow legacy data reading policies.
+- Principals cannot use wildcards or alias injection to bypass resource boundaries.
 
-Nên dùng key ID/version cụ thể trong test fixture. Không chỉ kiểm tra chuỗi alias do client gửi; cần xác minh server ánh xạ alias sang resource đúng và áp dụng authorization trên resource thực tế.
+Use specific key IDs/versions in test fixtures. Do not inspect only the client-supplied alias string; verify that the server resolves the alias to the right resource and enforces authorization on the actual resource.
 
-## 8. Kiểm thử context và điều kiện ABAC
+## 8. Testing context and ABAC conditions
 
-ABAC có thể quyết định quyền dựa trên thuộc tính principal, resource và request. Test nên thay đổi từng thuộc tính để xác minh condition được áp dụng chính xác.
+ABAC may determine access based on attributes of the principal, resource, and request. Tests should vary each attribute to verify that conditions are enforced accurately.
 
-Ví dụ:
+Example:
 
-| Thuộc tính | Giá trị hợp lệ | Giá trị cần deny |
+| Attribute | Valid value | Value to deny |
 |---|---|---|
-| Environment | `production` cho workload production được duyệt | `development` hoặc environment không khớp |
-| Region | Region được policy cho phép | Region ngoài danh sách |
-| Tenant | Tenant sở hữu key | Tenant khác |
-| Purpose | `customer-data-decrypt` đã khai báo | Purpose không xác định hoặc không liên quan |
-| Approval | Ticket/approval còn hiệu lực | Thiếu, hết hạn hoặc bị thu hồi |
-| Network/workload identity | Workload identity đã xác thực | Identity giả, sai namespace hoặc nguồn không tin cậy |
-| Time window | Trong thời hạn cấp quyền | Trước thời điểm bắt đầu hoặc sau expiry |
+| Environment | `production` for approved production workloads | `development` or mismatched environment |
+| Region | Policy-approved region | Region outside the allowlist |
+| Tenant | Tenant owning the key | Different tenant |
+| Purpose | Declared `customer-data-decrypt` | Unknown or unrelated purpose |
+| Approval | Valid ticket/approval | Missing, expired, or revoked |
+| Network/workload identity | Authenticated workload identity | Spoofed identity, wrong namespace, or untrusted source |
+| Time window | Within granted validity period | Before start time or after expiry |
 
-Kiểm thử boundary time, timezone, null/missing attribute và giá trị sai định dạng. Không coi một thuộc tính bị thiếu là hợp lệ nếu policy yêu cầu nó. Với context lấy từ request body, không tin giá trị do client tự khai; phải lấy hoặc xác minh từ identity provider, gateway hay nguồn có thẩm quyền.
+Test boundary times, timezones, null/missing attributes, and malformed values. Do not treat a missing attribute as valid if policy requires it. For context derived from request bodies, do not trust client-asserted values; obtain or verify them from an identity provider, gateway, or authoritative source.
 
-## 9. Kiểm thử không có side effect khi bị từ chối
+## 9. Testing for no side effects on denial
 
-Một request bị deny phải dừng trước khi thực hiện thao tác không được phép. Ngoài mã lỗi, cần kiểm tra:
+A denied request must stop before executing unauthorized operations. Beyond error codes, verify:
 
-- KMS/HSM không nhận request crypto operation nếu ứng dụng đã deny ở lớp authorization.
-- Không có plaintext, ciphertext mới hoặc chữ ký được trả về.
-- Không tạo, rotate, disable hoặc export khóa ngoài ý muốn.
-- Không thay đổi key metadata, alias, version, usage counter hoặc migration checkpoint.
-- Không ghi một phần dữ liệu xuống database/object storage.
-- Không để transaction ở trạng thái dở dang hoặc job tiếp tục chạy sau khi request bị từ chối.
-- Không retry tự động bằng principal khác hoặc credential rộng quyền hơn.
+- KMS/HSM does not receive cryptographic operation requests if the application denied at the authorization layer.
+- No plaintext, new ciphertext, or signature is returned.
+- No unintended key creation, rotation, disabling, or export occurs.
+- Key metadata, aliases, versions, usage counters, or migration checkpoints are unchanged.
+- No partial data is written to databases/object storage.
+- Transactions are not left in an incomplete state and jobs do not continue running after denial.
+- No automatic retry occurs using a different principal or broader credentials.
 
-Với thao tác nhiều bước, ví dụ unwrap DEK rồi decrypt payload, test phải xác minh nếu bước authorization bị deny thì các bước sau không được thực hiện. Nếu lỗi xảy ra sau một side effect không thể đảo ngược, ứng dụng cần có transaction/state machine và audit để xác định trạng thái cuối.
+For multi-step operations such as unwrapping a DEK and then decrypting a payload, tests must verify that if authorization is denied, subsequent steps are not executed. If failure occurs after an irreversible side effect, the application needs a transaction/state machine and audit to determine final state.
 
-## 10. Kiểm thử thông tin lỗi và chống rò rỉ dữ liệu
+## 10. Testing error responses and leakage prevention
 
-Thông báo lỗi cho client nên đủ để xử lý nhưng không tiết lộ chi tiết có thể hỗ trợ attacker dò tìm khóa hoặc policy.
+Error messages returned to clients should be sufficient for handling without disclosing details that help attackers probe keys or policies.
 
-Ví dụ, client có thể nhận lỗi chung `403 Forbidden` hoặc mã nghiệp vụ `KEY_OPERATION_NOT_ALLOWED`. Nội bộ audit có thể ghi reason cụ thể như `PRINCIPAL_NOT_AUTHORIZED`, `KEY_DISABLED` hoặc `CONDITION_NOT_MET` theo quyền truy cập log.
+For example, clients may receive a generic `403 Forbidden` or business code `KEY_OPERATION_NOT_ALLOWED`. Internal audit logs may record specific reasons such as `PRINCIPAL_NOT_AUTHORIZED`, `KEY_DISABLED`, or `CONDITION_NOT_MET` subject to log access controls.
 
-Test cần xác minh response không chứa:
+Tests must verify responses do not contain:
 
-- Key material, private key encoding hoặc secret bytes.
-- Password, PIN, API token, access token hoặc credential.
-- Plaintext hoặc một phần dữ liệu đã giải mã.
-- Policy document đầy đủ, tên nhóm nội bộ hoặc thông tin IAM nhạy cảm không cần thiết.
-- Stack trace, đường dẫn file, thông tin HSM slot hoặc cấu hình hạ tầng nhạy cảm.
+- Key material, private key encodings, or secret bytes.
+- Passwords, PINs, API tokens, access tokens, or credentials.
+- Plaintext or partial decrypted data.
+- Full policy documents, internal group names, or unnecessary sensitive IAM details.
+- Stack traces, file paths, HSM slot details, or sensitive infrastructure configuration.
 
-Không nên dùng cùng một thông báo lỗi chi tiết cho client và audit. Client response có thể được chuẩn hóa, trong khi audit record nội bộ giữ reason code có kiểm soát để hỗ trợ điều tra.
+Do not use the same detailed error message for clients and audit logs. Client responses can be standardized while internal audit records retain controlled reason codes to support investigations.
 
-## 11. Kiểm thử audit event khi access bị deny
+## 11. Testing audit events on access denial
 
-Từ chối truy cập cũng là một sự kiện bảo mật cần quan sát. Test phải xác minh event được ghi ở đúng lớp:
+Access denial is also a security event requiring visibility. Tests must verify events are recorded at the right layer:
 
-- Nếu ứng dụng từ chối trước khi gọi KMS, application/policy audit phải ghi `DENY` và KMS không có crypto request tương ứng.
-- Nếu request tới KMS/HSM và bị key policy từ chối, audit tại KMS/HSM phải ghi principal, key ID, action, decision và reason/result theo khả năng dịch vụ.
-- Nếu policy engine lỗi hoặc timeout, hệ thống cần ghi nhận lỗi quyết định và không mặc định cho phép thao tác.
-- Nếu audit sink tạm thời không khả dụng, hành vi phải theo chính sách đã định; thao tác nhạy cảm có thể phải fail-closed.
+- If the application denies before calling KMS, the application/policy audit must log `DENY` and KMS should have no corresponding crypto request.
+- If a request reaches KMS/HSM and is denied by key policy, the KMS/HSM audit must record principal, key ID, action, decision, and reason/result per service capabilities.
+- If the policy engine errors or times out, the system must record the decision failure and not allow the operation by default.
+- If the audit sink is temporarily unavailable, behavior must follow defined policy; sensitive operations may need to fail-closed.
 
-Audit event cần có event ID, timestamp, principal, key ID/version, action, decision, outcome, request/correlation ID và reason code. Không ghi giá trị bí mật. Kiểm thử cũng cần xác minh event không bị ghi trùng vô hạn khi retry và có thể tương quan với request gốc.
+Audit events need event ID, timestamp, principal, key ID/version, action, decision, outcome, request/correlation ID, and reason code. Do not log secret values. Tests must also verify that events are not duplicated infinitely on retries and can be correlated with the original request.
 
-## 12. Ví dụ Java: unit test xác minh KMS không được gọi khi bị deny
+## 12. Java example: unit test verifying KMS is not called on denial
 
-Ví dụ dùng JUnit 5 và Mockito để kiểm tra authorization xảy ra trước crypto operation. Đây là kiểm thử ở lớp ứng dụng; nó không thay thế integration test với IAM/KMS/HSM thật.
+This example uses JUnit 5 and Mockito to test that authorization occurs before the crypto operation. This tests the application layer; it does not replace integration tests with real IAM/KMS/HSM.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -223,9 +223,9 @@ class KeyAccessServiceTest {
 }
 ```
 
-Các kiểu `Principal`, `KeyRef`, `KeyAction`, `KeyAuthorizer`, `KmsClient`, `KeyAccessService` và `KeyAccessDeniedException` là domain type minh họa cần được định nghĩa theo ứng dụng. Dùng matcher `eq(key)` và `any(byte[].class)` để xác minh không có lời gọi `decrypt` với key đó mà không phụ thuộc vào identity của mảng byte.
+Types `Principal`, `KeyRef`, `KeyAction`, `KeyAuthorizer`, `KmsClient`, `KeyAccessService`, and `KeyAccessDeniedException` are illustrative domain types to be defined per application. Matchers `eq(key)` and `any(byte[].class)` verify there is no `decrypt` call for that key regardless of byte array identity.
 
-Một service đơn giản có thể triển khai theo nguyên tắc:
+A simple service can follow this principle:
 
 ```java
 public final class KeyAccessService {
@@ -246,110 +246,110 @@ public final class KeyAccessService {
 }
 ```
 
-Trong production, authorization phải lấy principal từ identity đã xác thực, không nhận một chuỗi principal tùy ý do client gửi. `KeyAuthorizer` cần đánh giá cả resource, action và context; KMS/HSM vẫn cần policy độc lập để bảo vệ trường hợp ứng dụng bị bypass hoặc bị xâm nhập.
+In production, authorization must derive the principal from an authenticated identity rather than accepting an arbitrary client-supplied principal string. `KeyAuthorizer` must evaluate resource, action, and context; KMS/HSM still needs independent policies to protect against application bypass or compromise.
 
-## 13. Integration test với KMS/HSM hoặc provider
+## 13. Integration testing with KMS/HSM or providers
 
-Unit test chứng minh code ứng dụng gọi đúng thứ tự, nhưng không chứng minh policy được triển khai đúng trên KMS/HSM. Integration test cần dùng một key test và principal test trong account/project/partition cô lập.
+Unit tests prove application code invokes checks in the right order, but do not prove policies are deployed accurately on KMS/HSM. Integration tests must use a test key and test principal in an isolated account/project/partition.
 
-Một kịch bản integration test:
+An integration test scenario:
 
-1. Tạo key test với key ID và version xác định.
-2. Tạo principal test không có quyền `Decrypt` trên key đó.
-3. Xác thực principal bằng workload identity hoặc credential test.
-4. Gọi API KMS/HSM `Decrypt` trực tiếp, bỏ qua lớp ứng dụng.
-5. Xác minh dịch vụ trả lỗi authorization/state tương ứng.
-6. Truy vấn audit source và xác minh event `DENY` có principal, key ID, action và timestamp đúng.
-7. Xác minh không có plaintext hoặc crypto result được trả về.
-8. Cấp đúng quyền trong một test riêng và xác minh thao tác hợp lệ hoạt động, nhằm chứng minh test deny không phải do cấu hình key hỏng.
-9. Thu hồi quyền và xác minh request tiếp theo bị từ chối trong giới hạn propagation đã định.
+1. Create a test key with a defined key ID and version.
+2. Create a test principal lacking `Decrypt` permission on that key.
+3. Authenticate the principal via workload identity or test credentials.
+4. Call the KMS/HSM `Decrypt` API directly, bypassing the application layer.
+5. Verify the service returns the corresponding authorization/state error.
+6. Query the audit source and verify a `DENY` event with the right principal, key ID, action, and timestamp.
+7. Verify no plaintext or crypto result is returned.
+8. Grant proper permission in a separate test and verify the valid operation succeeds, proving the deny test did not fail due to broken key configuration.
+9. Revoke the permission and verify subsequent requests are denied within the defined propagation window.
 
-Không dùng khóa production hoặc dữ liệu khách hàng trong test deny. Dùng key test, ciphertext test và principal có vòng đời riêng; sau test, thu hồi credential và dọn tài nguyên theo quy trình. Nếu KMS/HSM có chi phí hoặc giới hạn API, kiểm soát retry để test không tạo tải không cần thiết.
+Do not use production keys or customer data in deny tests. Use test keys, test ciphertexts, and principals with dedicated lifecycles; after testing, revoke credentials and clean up resources per procedure. If KMS/HSM incurs costs or API limits, control retries so tests do not generate unnecessary load.
 
-## 14. Kiểm thử cache, session và propagation sau khi thu hồi quyền
+## 14. Testing caches, sessions, and propagation after permission revocation
 
-Một policy vừa bị thu hồi có thể chưa có hiệu lực tức thời ở mọi nơi. Ứng dụng có thể cache quyết định allow, gateway cache token introspection hoặc worker giữ session cũ.
+A newly revoked policy may not take effect everywhere immediately. Applications may cache allow decisions, gateways may cache token introspection, or workers may retain old sessions.
 
-Test nên xác minh:
+Tests should verify:
 
-- Sau khi revoke role/permission, request mới bị deny trong thời gian propagation mục tiêu.
-- Cache invalidation được phát và xử lý thành công.
-- Replica hoặc region không tiếp tục dùng policy cũ quá TTL đã quy định.
-- Token/session được cấp trước khi revoke có bị vô hiệu hóa theo chính sách không.
-- Workload restart không khôi phục credential hoặc policy cũ từ local cache.
-- Nếu policy service không khả dụng, thao tác nhạy cảm không chuyển sang allow theo mặc định.
+- After revoking a role/permission, new requests are denied within the target propagation time.
+- Cache invalidation is emitted and processed successfully.
+- Replicas or regions do not continue using old policies beyond the defined TTL.
+- Tokens/sessions issued prior to revocation are invalidated according to policy.
+- Workload restarts do not restore old credentials or policies from local cache.
+- If the policy service is unavailable, sensitive operations do not default to allow.
 
-Đo **revocation latency** từ thời điểm policy có hiệu lực tại nguồn đến thời điểm tất cả điểm thực thi từ chối request. Đừng chỉ kiểm tra một instance hoặc một request ngay sau khi cập nhật policy; cần test trên các node, region và đường truy cập khác nhau.
+Measure **revocation latency** from when the policy takes effect at the source until all enforcement points reject requests. Do not test only one instance or one request immediately after updating policy; test across different nodes, regions, and access paths.
 
-## 15. Kiểm thử race condition và request đồng thời
+## 15. Testing race conditions and concurrent requests
 
-Authorization có thể thay đổi trong lúc request đang xử lý. Ví dụ, principal được cấp quyền lúc bắt đầu nhưng bị revoke trước khi KMS thực hiện thao tác. Chính sách cần xác định điểm tuyến tính hóa: quyết định allow được xem là có hiệu lực tại thời điểm nào và một request đã bắt đầu có được hoàn tất không.
+Authorization can change while a request is in flight. For example, a principal is granted permission at the start but revoked before KMS executes the operation. Policy must define the linearization point: when an allow decision is considered effective and whether an already-started request may complete.
 
-Các tình huống cần kiểm tra:
+Scenarios to test:
 
-- Hai request cùng lúc khi permission bị revoke.
-- Rotation hoặc disable key xảy ra giữa authorization và crypto operation.
-- Alias đổi version khi request đang xử lý.
-- Policy cache được refresh trong lúc nhiều worker đang dùng.
-- Request retry sau timeout khi kết quả lần đầu không rõ.
+- Two concurrent requests when permission is revoked.
+- Key rotation or disable occurring between authorization and cryptographic operation.
+- Alias changing version while a request is in flight.
+- Policy cache refreshing while multiple workers are using it.
+- Request retries after timeout when the first outcome is unknown.
 
-Tùy kiến trúc, có thể cần short-lived authorization decision, fencing/version token, policy revision hoặc để KMS/HSM đánh giá lại quyền tại thời điểm thực hiện. Không giả định một lần kiểm tra quyền ở đầu request bảo đảm quyền vẫn hợp lệ ở mọi bước sau.
+Depending on architecture, short-lived authorization decisions, fencing/version tokens, policy revisions, or letting KMS/HSM re-evaluate permissions at execution time may be needed. Do not assume a single permission check at the start of a request guarantees validity at every subsequent step.
 
-## 16. Mutation testing và regression testing cho policy
+## 16. Mutation testing and regression testing for policies
 
-Mutation testing giúp đánh giá test suite có phát hiện được lỗi policy hay không. Có thể tạo các biến thể policy trong môi trường test:
+Mutation testing helps evaluate whether the test suite catches policy errors. Create policy variants in a test environment:
 
-- Xóa điều kiện `tenantId`.
-- Đổi `Deny` thành `Allow`.
-- Mở rộng resource từ một key ID sang wildcard.
-- Thêm action `ExportKey` vào role chỉ cần decrypt.
-- Bỏ điều kiện environment hoặc approval.
-- Đổi default deny thành default allow.
+- Remove the `tenantId` condition.
+- Change `Deny` to `Allow`.
+- Widen resource from a single key ID to a wildcard.
+- Add `ExportKey` action to a decrypt-only role.
+- Remove environment or approval conditions.
+- Change default deny to default allow.
 
-Test suite phải thất bại với các mutation làm mở rộng quyền trái phép. Với policy-as-code, lưu policy và test cùng version control, yêu cầu review độc lập và chạy test mỗi khi policy thay đổi.
+The test suite must fail on mutations that grant unauthorized permissions. With policy-as-code, store policies and tests together in version control, require independent reviews, and run tests on every policy change.
 
-Regression suite nên giữ các trường hợp deny đã từng gây incident. Mỗi lần thay đổi role, key policy, provider, KMS configuration hoặc cách resolve key ID đều cần chạy lại các test liên quan.
+The regression suite should retain deny cases that previously caused incidents. Re-run relevant tests whenever roles, key policies, providers, KMS configuration, or key ID resolution logic change.
 
-## 17. Ma trận kiểm thử tối thiểu
+## 17. Minimum test matrix
 
-| Nhóm | Ca kiểm thử | Kết quả cần xác nhận |
+| Category | Test case | Expected result to confirm |
 |---|---|---|
-| Identity | Principal không xác thực | Deny trước khi truy cập khóa |
-| Least privilege | Có encrypt nhưng không có decrypt | Decrypt bị deny |
-| Resource boundary | Có quyền key A, gọi key B | Deny |
-| Action boundary | Có decrypt, gọi export plaintext | Deny |
-| Explicit deny | Allow và explicit deny cùng khớp | Theo precedence, thường là deny |
-| Context | Sai tenant/environment/region | Deny |
-| Key state | Key disabled hoặc destroyed | Crypto operation không thành công |
-| Version | Alias trỏ sang version không được cấp quyền | Deny theo resource/version policy |
-| Side effect | Request bị deny | Không có crypto result hay metadata mutation |
-| Audit | Access bị deny | Có event deny, không có bí mật trong log |
-| Error handling | Policy/KMS unavailable | Fail-closed theo chính sách |
-| Propagation | Permission vừa bị revoke | Request bị từ chối trong SLA propagation |
-| Concurrency | Revoke chạy đồng thời với decrypt | Hành vi đúng theo điểm hiệu lực được định nghĩa |
-| Regression | Policy mutation mở rộng quyền | Test suite phát hiện và thất bại |
+| Identity | Unauthenticated principal | Deny before accessing key |
+| Least privilege | Has encrypt, lacks decrypt | Decrypt denied |
+| Resource boundary | Has key A permission, calls key B | Deny |
+| Action boundary | Has decrypt, calls export plaintext | Deny |
+| Explicit deny | Allow and explicit deny both match | Per precedence, usually deny |
+| Context | Wrong tenant/environment/region | Deny |
+| Key state | Key disabled or destroyed | Crypto operation fails |
+| Version | Alias points to unpermitted version | Denied per resource/version policy |
+| Side effect | Request denied | No crypto result or metadata mutation |
+| Audit | Access denied | Deny event present, no secrets in logs |
+| Error handling | Policy/KMS unavailable | Fail-closed per policy |
+| Propagation | Permission recently revoked | Request rejected within propagation SLA |
+| Concurrency | Revoke runs concurrently with decrypt | Behavior matches defined effective point |
+| Regression | Policy mutation broadens permissions | Test suite detects and fails |
 
-## 18. Checklist triển khai Test key access denial
+## 18. Implementation checklist for Test key access denial
 
-- Xây dựng ma trận principal × action × key ID/version × context.
-- Kiểm tra default deny và explicit deny precedence.
-- Kiểm tra least privilege giữa encrypt, decrypt, sign, wrap, unwrap và export.
-- Kiểm tra key state: active, disabled, decrypt-only, pending deletion, compromised và destroyed.
-- Kiểm tra tenant, environment, region, purpose, approval và thời hạn.
-- Xác minh deny ở ứng dụng xảy ra trước khi gọi KMS/HSM khi phù hợp.
-- Kiểm thử trực tiếp policy KMS/HSM để tránh chỉ dựa vào unit test.
-- Xác minh không có plaintext, key material, chữ ký hoặc side effect khi bị deny.
-- Kiểm tra response client không làm lộ policy, key existence hoặc thông tin hạ tầng nhạy cảm.
-- Kiểm tra audit event deny có đủ context nhưng không chứa secret.
-- Kiểm tra cache, session, replica và propagation sau khi revoke quyền.
-- Kiểm tra race condition giữa authorization, key state change và crypto operation.
-- Dùng key/principal/ciphertext test trong môi trường cô lập.
-- Chạy regression và policy mutation test khi thay đổi IAM hoặc key policy.
-- Lưu bằng chứng test, policy version, key ID, principal, timestamp và kết quả.
+- Build a principal × action × key ID/version × context matrix.
+- Test default deny and explicit deny precedence.
+- Test least privilege across encrypt, decrypt, sign, wrap, unwrap, and export.
+- Test key states: active, disabled, decrypt-only, pending deletion, compromised, and destroyed.
+- Test tenant, environment, region, purpose, approval, and validity period.
+- Verify application-layer denial occurs before calling KMS/HSM where applicable.
+- Test KMS/HSM policies directly to avoid relying solely on unit tests.
+- Verify no plaintext, key material, signatures, or side effects occur on denial.
+- Check that client responses do not leak policies, key existence, or sensitive infrastructure info.
+- Check that deny audit events have full context without containing secrets.
+- Test caches, sessions, replicas, and propagation after revoking permissions.
+- Test race conditions between authorization, key state changes, and cryptographic operations.
+- Use test keys/principals/ciphertexts in an isolated environment.
+- Run regression and policy mutation tests when modifying IAM or key policies.
+- Store test evidence, policy version, key ID, principal, timestamp, and results.
 
-Test key access denial là kiểm thử bắt buộc cho ranh giới bảo vệ khóa. Một hệ thống chỉ đáng tin khi quyền được cấp đúng cho principal và resource, còn mọi request ngoài phạm vi đều bị từ chối nhất quán. Kết quả kiểm thử cần chứng minh cả quyết định deny, việc không có thao tác mật mã hoặc side effect, audit đầy đủ và khả năng lan truyền thu hồi quyền tới mọi workload. Kết hợp unit test, integration test KMS/HSM, kiểm thử context, concurrency và regression policy sẽ giúp phát hiện sớm lỗi phân quyền trước khi chúng trở thành sự cố lộ khóa hoặc dữ liệu.
+Test key access denial is mandatory testing for key protection boundaries. A system is trustworthy only when permissions are granted accurately to principals and resources, and all out-of-scope requests are consistently denied. Test results must prove the deny decision, the absence of cryptographic operations or side effects, complete auditing, and propagation of revoked permissions across all workloads. Combining unit tests, KMS/HSM integration tests, context tests, concurrency tests, and policy regressions helps detect authorization bugs early before they become key or data exposure incidents.
 
-## Tài liệu tham khảo
+## References
 
 - [NIST SP 800-57 Part 1 Rev. 5: Recommendation for Key Management](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final)
 - [NIST SP 800-53 Rev. 5: Security and Privacy Controls for Information Systems and Organizations](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final)

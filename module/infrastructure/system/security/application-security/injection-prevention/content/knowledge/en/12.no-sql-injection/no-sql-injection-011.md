@@ -1,21 +1,21 @@
-# Document filter authorization: bảo vệ phạm vi truy cập trong truy vấn NoSQL
+# Document Filter Authorization: Protecting Access Scope in NoSQL Queries
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **document filter authorization** và phân biệt điều kiện truy cập do backend quy định với tiêu chí tìm kiếm do client yêu cầu.
-2. Nhận diện NoSQL operator injection, object spread/merge làm ghi đè `tenantId`, sai nhóm `$or` và `$and`, và lỗi truy cập tài liệu chỉ theo ID (BOLA/IDOR).
-3. Thiết kế filter MongoDB theo **hành động** (đọc, sửa, xóa), dựa trên danh tính và membership đã được xác thực thay vì những trường do client tự khai.
-4. Sử dụng schema allowlist và query builder để giữ `$eq`, `$and`, `$or` cùng mọi toán tử ở phía mã nguồn đáng tin; không đưa object chưa kiểm tra vào query engine.
-5. Duy trì kiểm soát quyền cho các thao tác `find`, `findOne`, `updateOne`, `deleteOne`, `countDocuments`, aggregation và công việc nền.
-6. Viết unit test và integration test chứng minh dữ liệu của tenant khác, tài liệu private, các trường nhạy cảm và thao tác vượt quyền không thể lọt qua filter.
+1. Explain **document filter authorization** and distinguish backend-enforced access conditions from client-requested search criteria.
+2. Recognize NoSQL operator injection, object spread/merge overwriting `tenantId`, misgrouped `$or` and `$and` clauses, and ID-only document access bugs (BOLA/IDOR).
+3. Design MongoDB filters per **action** (read, edit, delete) grounded in verified identity and membership rather than client-declared fields.
+4. Use schema allowlists and query builders to keep `$eq`, `$and`, `$or`, and all operators inside trusted source code; never pass unvalidated objects to the query engine.
+5. Maintain authorization across `find`, `findOne`, `updateOne`, `deleteOne`, `countDocuments`, aggregations, and background jobs.
+6. Write unit and integration tests proving other tenants' data, private documents, sensitive fields, and unauthorized actions cannot leak past filters.
 
-Bài thuộc chương **NoSQL injection** của module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. Phạm vi module là phòng ngừa dữ liệu không tin cậy bị diễn giải như truy vấn, lệnh hoặc cú pháp thực thi: SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, kết hợp tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Đề bài trực tiếp của tài liệu là **Document filter authorization**.
+This lesson belongs to the **NoSQL injection** chapter of module **SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION**. The module's scope is preventing untrusted data from being interpreted as queries, commands, or executable syntax—covering SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection—by combining parameterization, output encoding, testing, and context-aware defenses. The direct topic of this document is **Document filter authorization**.
 
-## 1. Document filter authorization là gì?
+## 1. What Is Document Filter Authorization?
 
-Trong cơ sở dữ liệu document như MongoDB, một thao tác tìm kiếm nhận filter để chọn tài liệu phù hợp:
+In a document database like MongoDB, a lookup operation takes a filter to select matching documents:
 
 ~~~javascript
 const doc = await documents.findOne({
@@ -24,61 +24,61 @@ const doc = await documents.findOne({
 });
 ~~~
 
-Ở đây:
+Here:
 
-- `_id` là tài liệu người gọi **yêu cầu** truy cập. Client có thể biết hoặc gửi ID, nhưng biết ID không đồng nghĩa được cấp quyền.
-- `tenantId` là điều kiện **giới hạn phạm vi** do backend áp dụng từ ngữ cảnh tenant đã xác minh.
+- `_id` identifies the document the caller **requests** to access. A client may know or supply an ID, yet knowing an ID does not imply permission.
+- `tenantId` is a **scope-limiting** predicate applied by the backend from the verified tenant context.
 
-Một sản phẩm quản lý tài liệu có thể định nghĩa quyền như sau:
+A document-management product might define permissions as:
 
-| Hành động | Điều kiện minh họa |
+| Action | Illustrative Condition |
 |---|---|
-| Đọc tài liệu private | Cùng tenant, chưa xóa, là owner |
-| Đọc tài liệu chia sẻ nội bộ | Cùng tenant, chưa xóa, có `visibility = "tenant"` |
-| Sửa | Cùng tenant, chưa xóa; là owner hoặc editor được cấp quyền |
-| Xóa | Cùng tenant, chưa xóa; owner hoặc administrator có quyền xóa |
-| Xem thống kê | Chỉ tính tài liệu mà người gọi được phép đọc |
-| Xem dữ liệu nhạy cảm | Ngoài quyền đọc document, còn kiểm tra quyền theo field |
+| Read private document | Same tenant, not deleted, caller is owner |
+| Read internally shared document | Same tenant, not deleted, `visibility = "tenant"` |
+| Edit | Same tenant, not deleted; owner or granted editor |
+| Delete | Same tenant, not deleted; owner or admin with delete rights |
+| View statistics | Count only documents the caller is permitted to read |
+| View sensitive fields | Beyond document read rights, enforce field-level permissions |
 
-Document filter authorization là cách chuyển một phần chính sách đó thành **predicate bắt buộc của truy vấn**, sao cho database chỉ lựa chọn tài liệu thỏa quyền cần thiết.
+Document filter authorization translates part of that policy into **mandatory query predicates**, ensuring the database selects only documents meeting the required permissions.
 
-**Authentication** trả lời người gọi là ai; **authorization** trả lời họ được làm gì với tài nguyên nào. Filter là một cách **thực thi** authorization, không thay thế quá trình xác minh danh tính, membership, quyền chức năng hoặc các quy tắc nghiệp vụ phức tạp khác.
+**Authentication** answers who the caller is; **authorization** answers what they may do to which resources. Filters are a way to **enforce** authorization—they do not replace verifying identity, membership, feature permissions, or more complex business rules.
 
-## 2. Hai nguồn điều kiện cần tách biệt
+## 2. Two Predicate Sources That Must Stay Separate
 
-Giả sử API nhận:
+Suppose an API receives:
 
 ~~~http
 GET /api/documents?status=published&sortBy=recent
 ~~~
 
-`status` và `sortBy` là **tiêu chí tìm kiếm**. Chúng chỉ được lựa chọn cách lọc hoặc sắp xếp **bên trong tập dữ liệu được cấp quyền**.
+`status` and `sortBy` are **search criteria**. They may only filter or order records **inside the authorized dataset**.
 
 ~~~text
-Kết quả = ACCESS_SCOPE(auth, action)
-          AND SEARCH_CRITERIA(validatedClientInput)
+Result = ACCESS_SCOPE(auth, action)
+         AND SEARCH_CRITERIA(validatedClientInput)
 ~~~
 
-`ACCESS_SCOPE` do backend quyết định từ user, tenant, quyền, owner, ACL và hành động đang làm. `SEARCH_CRITERIA` do backend dựng lại từ các trường client được phép cung cấp.
+`ACCESS_SCOPE` is decided by the backend from user, tenant, permissions, owner, ACLs, and the current action. `SEARCH_CRITERIA` is reconstructed by the backend from permitted client fields.
 
 ~~~mermaid
 flowchart LR
   A["Request: status, title, sort"] --> B["Parse + schema validation"]
-  B --> C["Search predicate từ allowlist"]
-  D["Session + membership đã xác minh"] --> E["Access scope theo action"]
-  E --> F["Ghép AND đúng ngữ nghĩa"]
+  B --> C["Allowlisted search predicate"]
+  D["Verified session + membership"] --> E["Action-specific access scope"]
+  E --> F["Combine with semantically valid AND"]
   C --> F
   F --> G["MongoDB query / aggregation"]
-  G --> H["Kết quả trong phạm vi được phép"]
+  G --> H["Results within authorized scope"]
 ~~~
 
-Mục tiêu: **client được thu hẹp kết quả, không được tự mở rộng access scope**. Một tên field có trong JSON không tự trở thành quyền truy cập dữ liệu tương ứng.
+Goal: **clients may narrow results, never broaden access scope**. A field name appearing in JSON never automatically grants access to the corresponding data.
 
-## 3. Operator injection: giá trị bị thay thành cấu trúc truy vấn
+## 3. Operator Injection: Values Replaced by Query Structure
 
-MongoDB filter là một object có các **query operators**. Nếu một trường dự định là string nhưng backend chấp nhận object, giá trị từ client có thể được diễn giải thành điều kiện truy vấn.
+MongoDB filters are objects supporting **query operators**. If a field intended to be a string accepts an object on the backend, client-supplied values can be interpreted as query conditions.
 
-Request dự kiến:
+Expected request:
 
 ~~~json
 {
@@ -86,7 +86,7 @@ Request dự kiến:
 }
 ~~~
 
-Request có object thay cho string:
+Request substituting an object for the string:
 
 ~~~json
 {
@@ -96,18 +96,18 @@ Request có object thay cho string:
 }
 ~~~
 
-Đoạn code có rủi ro:
+Risky code:
 
 ~~~javascript
-// SAI: không xác thực username là scalar string.
+// WRONG: does not verify username is a scalar string.
 const user = await users.findOne({
   username: req.body.username
 });
 ~~~
 
-Với object chứa `$ne`, phần `username` có thể được hiểu như một **điều kiện query** thay vì một username nguyên văn. Đây là một dạng *query selector/operator injection*. Nguồn gốc không nhất thiết là chuỗi SQL có dấu nháy; nguy cơ nằm ở việc **dữ liệu được truyền vào vị trí cú pháp của query object**.
+With an object containing `$ne`, `username` can be interpreted as a **query condition** instead of a literal username. This is *query selector/operator injection*. Its root cause need not involve quoted SQL strings; the risk comes from **data entering syntax positions of a query object**.
 
-Giải pháp:
+Solution:
 
 ~~~javascript
 const username = req.body.username;
@@ -125,16 +125,16 @@ const user = await users.findOne({
 });
 ~~~
 
-Ở đây `$eq` và tên field do **code** chọn; `username` đã được giới hạn là string. Object như `{"$ne": null}` không thể đi qua validation dành cho username.
+Here `$eq` and the field names are chosen by **code**; `username` is constrained to a string. Objects like `{"$ne": null}` cannot pass username validation.
 
-Không nên xem `$eq` là “phép khử độc” cho mọi kiểu dữ liệu: điểm quan trọng là **schema đúng kiểu, toán tử cố định và access scope đúng quyền**.
+Never treat `$eq` as a "universal sanitizer" for arbitrary data types: what matters is **typed schemas, fixed operators, and properly scoped access control**.
 
-## 4. Object spread có thể ghi đè tenant filter
+## 4. Object Spread Can Overwrite the Tenant Filter
 
-Một pattern thường thấy:
+A common pattern:
 
 ~~~javascript
-// SAI: client có thể cung cấp key tenantId.
+// WRONG: client can supply a tenantId key.
 const filter = {
   tenantId: req.auth.tenantId,
   ...req.body.filter
@@ -142,9 +142,9 @@ const filter = {
 const docs = await documents.find(filter).toArray();
 ~~~
 
-Trong JavaScript, object spread sau ghi đè các key trùng có trước. Nếu `req.body.filter` có `tenantId` khác, filter cuối có thể không còn bảo vệ tenant hiện tại. Nếu object có cấu trúc truy vấn lạ, client còn có thể thay đổi ngữ nghĩa hoặc chi phí truy vấn.
+In JavaScript, later properties in an object spread overwrite earlier keys of the same name. If `req.body.filter` carries a different `tenantId`, the final filter may no longer protect the active tenant. If the object holds unexpected query structures, the client can also alter query semantics or cost.
 
-Đảo thứ tự:
+Reversing the order:
 
 ~~~javascript
 const filter = {
@@ -153,9 +153,9 @@ const filter = {
 };
 ~~~
 
-có thể tránh ghi đè **key top-level** `tenantId`, nhưng không đủ an toàn: ứng dụng vẫn chấp nhận operator/field không có trong hợp đồng, thậm chí regex hoặc `$expr` tùy ý. Không nên biến cơ chế phân quyền thành câu đố về thứ tự spread.
+may avoid overwriting the **top-level** `tenantId` key, yet remains unsafe: the application still accepts out-of-contract operators/fields, or even arbitrary regexes or `$expr`. Never turn access control into a puzzle about spread ordering.
 
-Thiết kế tốt hơn là dựng từng trường được phép:
+A better design constructs each permitted field explicitly:
 
 ~~~javascript
 const requestedStatus = req.body.status;
@@ -177,24 +177,24 @@ if (requestedStatus !== undefined) {
 const docs = await documents.find(filter).toArray();
 ~~~
 
-**Lưu ý MongoDB:** `{ deletedAt: null }` thường khớp cả document có giá trị `null` **và document không tồn tại field đó**. Nếu nghiệp vụ cần phân biệt hai trường hợp, hãy quy định schema và predicate tương ứng thay vì dựa vào cú pháp này theo thói quen.
+**MongoDB note:** `{ deletedAt: null }` typically matches both documents whose value is `null` **and documents missing that field entirely**. If business rules distinguish those two cases, define the schema and predicate explicitly rather than relying on this idiom out of habit.
 
-## 5. Điều kiện AND/OR và rủi ro bỏ qua tenant
+## 5. `AND`/`OR` Grouping and the Risk of Bypassing Tenant Scope
 
-Chính sách đọc ví dụ:
+Example read policy:
 
-> Người dùng được đọc document chưa xóa, thuộc tenant hiện tại, **và** (là owner **hoặc** document được chia sẻ cho toàn tenant).
+> A user may read undeleted documents belonging to the current tenant, **and** (they are the owner **or** the document is shared across the tenant).
 
-Biểu thức logic:
+Logical expression:
 
 ~~~text
 tenant = activeTenant
 AND deletedAt = null
 AND (owner = currentUser OR visibility = tenant)
-AND (điều kiện tìm kiếm hợp lệ)
+AND (valid search criteria)
 ~~~
 
-Mẫu filter MongoDB tương ứng:
+Corresponding MongoDB filter pattern:
 
 ~~~javascript
 const accessScope = {
@@ -212,12 +212,12 @@ const filter = { $and: [accessScope, search] };
 const docs = await documents.find(filter).toArray();
 ~~~
 
-`$and` bắt buộc cả access scope và search criteria đều đúng. Nó còn hữu ích khi hai nhóm điều kiện dùng các key có thể trùng như `$or`, tránh lỗi ghi đè khi gộp object.
+`$and` forces both the access scope and search criteria to hold. It is also useful when both groups contain overlapping keys such as `$or`, preventing object-merge overwrites.
 
-### Cách nhóm sai
+### Misgrouped Predicates
 
 ~~~javascript
-// SAI: nhánh visibility không còn tenant constraint.
+// WRONG: visibility branch lacks the tenant constraint.
 const filter = {
   $or: [
     { tenantId: auth.tenantId, ownerId: auth.userId },
@@ -226,7 +226,7 @@ const filter = {
 };
 ~~~
 
-Ở đây, document có `visibility = "tenant"` **thuộc tenant khác** vẫn có thể khớp nhánh thứ hai. Đúng hơn:
+Here, a document with `visibility = "tenant"` **from another tenant** still matches the second branch. Better:
 
 ~~~javascript
 const filter = {
@@ -238,13 +238,13 @@ const filter = {
 };
 ~~~
 
-Trong MongoDB, các field trong cùng một object filter được kết hợp theo AND ngầm định (khi cấu trúc hợp lệ). Điều kiện tenant ở ngoài `$or` được áp dụng cho mọi nhánh.
+In MongoDB, sibling fields in a filter object combine with an implicit AND (when structurally valid). Placing the tenant condition outside `$or` applies it to every branch.
 
-**Rất quan trọng:** `$and: [accessScope, userFilter]` không tự xử lý NoSQL injection nếu `userFilter` là object do client kiểm soát. Client có thể yêu cầu những toán tử/query patterns không thuộc tính năng. Phải **validate và dựng search filter an toàn trước khi đưa vào `$and`**.
+**Critical point:** `$and: [accessScope, userFilter]` does not automatically prevent NoSQL injection if `userFilter` is client-controlled. Clients can still invoke unintended operators or query patterns. Always **validate and construct the search filter safely before placing it inside `$and`**.
 
-## 6. Tenant và role phải đến từ ngữ cảnh đã xác thực
+## 6. Tenant and Role Must Come from Verified Context
 
-Không dùng dữ liệu từ client để tự xác định quyền:
+Never let client data self-declare permissions:
 
 ~~~json
 {
@@ -256,10 +256,10 @@ Không dùng dữ liệu từ client để tự xác định quyền:
 }
 ~~~
 
-Một client có thể thay body tùy ý. Việc `tenantId` là UUID hợp lệ hoặc `role` thuộc enum không chứng minh họ là thành viên của tenant hay thật sự có role đó.
+A client can alter the request body freely. Having a valid UUID `tenantId` or enum `role` does not prove membership in that tenant or possession of that role.
 
 ~~~javascript
-// SAI: client tự khai tenant và role.
+// WRONG: client self-declares tenant and role.
 const filter = {
   tenantId: req.body.tenantId
 };
@@ -268,10 +268,10 @@ if (req.body.role === "admin") {
 }
 ~~~
 
-Backend nên tạo context như:
+The backend should construct context like:
 
 ~~~javascript
-// Các giá trị từ middleware auth và membership đã được xác minh.
+// Values derived from verified auth and membership middleware.
 const auth = {
   userId: req.auth.userId,
   tenantId: req.auth.activeTenantId,
@@ -280,18 +280,18 @@ const auth = {
 const accessScope = buildReadScope(auth);
 ~~~
 
-Nếu người dùng được phép chuyển tenant, giá trị `tenantId` họ chọn chỉ là **yêu cầu chuyển ngữ cảnh**. Server phải kiểm tra membership và quyền thực tế rồi mới cấp active tenant context.
+If a user is permitted to switch tenants, their chosen `tenantId` is merely a **context-switch request**. The server must verify membership and effective permissions before issuing the active tenant context.
 
-Với tính năng chia sẻ **xuyên tenant**, có thể cần scope phức tạp hơn tenant equality. Khi đó quyền mở rộng phải dựa trên grant/ACL có hiệu lực do backend kiểm tra, không dựa vào thao tác xóa tenant constraint theo yêu cầu client.
+For **cross-tenant** sharing features, scope may require more than tenant equality. Broader access must rest on backend-verified grants/ACLs, never on deleting tenant constraints upon client request.
 
-## 7. Xây read filter bằng schema allowlist
+## 7. Building Read Filters with a Schema Allowlist
 
-Ví dụ Node.js với MongoDB driver. Giả định:
+Node.js example with the MongoDB driver. Assumptions:
 
-- `auth.tenantId`, `auth.userId` là string do backend xác minh.
-- Read policy là cùng tenant, chưa xóa; owner hoặc `visibility = "tenant"`.
-- Search chỉ hỗ trợ `status` và `title`, đều là scalar string.
-- Truy vấn `title` là so khớp chính xác, không dùng regex do client tự chọn.
+- `auth.tenantId` and `auth.userId` are backend-verified strings.
+- Read policy is same tenant, undeleted; owner or `visibility = "tenant"`.
+- Search supports only `status` and `title`, both scalar strings.
+- `title` lookup uses exact match rather than client-chosen regexes.
 
 ~~~javascript
 const ALLOWED_STATUS = new Set(["draft", "published", "archived"]);
@@ -381,28 +381,28 @@ const docs = await documents
   .toArray();
 ~~~
 
-Tất cả field/operator của query (`$and`, `$or`, `$eq`, `tenantId`, `status`...) được **server viết trước**. Client chỉ chọn giá trị scalar cho những trường đã được phép.
+All query fields and operators (`$and`, `$or`, `$eq`, `tenantId`, `status`, etc.) are **predefined by the server**. Clients choose only scalar values for permitted fields.
 
-Những giới hạn cần lưu ý:
+Caveats to note:
 
-1. `assertPlainObject` phù hợp với object JSON thông thường; nếu framework có object prototype null hoặc thư viện schema riêng, hãy điều chỉnh kiểm tra đầu vào cho đúng hợp đồng. Không dùng kiểm tra này như một cơ chế bảo vệ nguyên mẫu duy nhất.
-2. `deletedAt: null` khớp null và field chưa tồn tại theo ngữ nghĩa MongoDB; dùng schema trạng thái phù hợp.
-3. `projection` chỉ giới hạn những field được trả về ở ví dụ. Dữ liệu có phân quyền theo field riêng phải có chính sách thích hợp, không dựa vào việc frontend không hiển thị.
-4. Limit 50 cần được thay bằng pagination/limit theo sản phẩm và kết hợp index/timeout khi khối lượng lớn.
-5. Mã ví dụ giả định quyền membership và active tenant đã được xác minh từ backend.
+1. `assertPlainObject` suits ordinary JSON objects; if your framework produces null-prototype objects or uses a schema library, adapt input checks to match that contract. Never rely on this check as the sole prototype protection.
+2. `deletedAt: null` matches both `null` and missing fields per MongoDB semantics; use an explicit status schema.
+3. `projection` limits returned fields in this example. Data with dedicated field-level permissions requires appropriate policies rather than relying on the frontend not displaying fields.
+4. The limit of 50 should be paired with product-appropriate pagination/limits plus indexes and timeouts on large datasets.
+5. The example assumes membership and active tenant have been verified on the backend.
 
-## 8. Truy cập theo ID: tránh BOLA/IDOR
+## 8. ID-Based Access: Preventing BOLA/IDOR
 
-Một endpoint `GET /api/documents/:id` thường mắc lỗi:
+A `GET /api/documents/:id` endpoint often suffers the flaw:
 
 ~~~javascript
-// SAI: chỉ biết _id không có nghĩa được xem tài liệu.
+// WRONG: knowing _id does not grant read access to the document.
 const doc = await documents.findOne({ _id: parsedId });
 ~~~
 
-ObjectId khó đoán không phải biện pháp authorization. ID có thể xuất hiện trong URL, log, link chia sẻ, cache, response của API khác hoặc bị lộ theo nhiều cách.
+Hard-to-guess ObjectIds are not an authorization mechanism. IDs can appear in URLs, logs, share links, caches, other API responses, or leak in numerous ways.
 
-Nếu collection lưu `_id` dưới dạng MongoDB ObjectId, hãy parse chặt chẽ:
+If the collection stores `_id` as a MongoDB ObjectId, parse it strictly:
 
 ~~~javascript
 import { ObjectId } from "mongodb";
@@ -430,16 +430,16 @@ const doc = await documents.findOne(filter, {
 });
 ~~~
 
-Nếu schema sử dụng ID string hoặc UUID, phải parse và bind đúng kiểu tương ứng. Một string giống ObjectId không tự bằng ObjectId trong database.
+If the schema uses string IDs or UUIDs, parse and bind the matching type. A string resembling an ObjectId does not automatically equal an ObjectId in the database.
 
-Đối với “không có document” và “không có quyền”, nhiều API trả cùng mã `404` để hạn chế tiết lộ sự tồn tại; đó là quyết định thiết kế phản hồi, **không thay thế filter phân quyền**.
+For "document not found" vs. "unauthorized," many APIs return the same `404` status to limit existence disclosure; that is a response-design choice, **not a substitute for authorization filters**.
 
-## 9. Read scope khác write scope
+## 9. Read Scope Differs from Write Scope
 
-Document có `visibility = "tenant"` thường được cả tenant đọc. Điều đó không có nghĩa mọi thành viên được phép sửa hoặc xóa.
+A document with `visibility = "tenant"` is typically readable by the whole tenant. That does not mean every member may edit or delete it.
 
 ~~~javascript
-// SAI: sử dụng read policy cho thao tác sửa.
+// WRONG: reusing the read policy for a write operation.
 await documents.updateOne(
   {
     _id: id,
@@ -453,7 +453,7 @@ await documents.updateOne(
 );
 ~~~
 
-Nên xây write scope tách biệt:
+Construct a separate write scope:
 
 ~~~javascript
 function validateTitle(title) {
@@ -483,25 +483,25 @@ const result = await documents.updateOne(
 );
 
 if (result.matchedCount === 0) {
-  // Không tồn tại hoặc không có quyền sửa.
+  // Not found or not authorized to modify.
 }
 ~~~
 
-Filter phân quyền nằm **ngay trong câu lệnh update**, tránh chỉ kiểm quyền ở một thao tác đọc trước đó. Nếu làm “đọc tài liệu → kiểm quyền → update chỉ theo ID”, owner hoặc trạng thái có thể đổi giữa hai bước (rủi ro *time-of-check/time-of-use*).
+Include authorization predicates **directly inside the update command** instead of checking permissions in an earlier read. Doing "read document → check permissions → update by ID only" allows ownership or status to change between steps (*time-of-check/time-of-use* race).
 
-### Mass assignment không phải operator injection, nhưng vẫn phá quyền
+### Mass Assignment Is Not Operator Injection, Yet Still Breaks Authorization
 
 ~~~javascript
-// SAI: body tùy ý có thể sửa tenantId, ownerId, visibility hoặc ACL.
+// WRONG: arbitrary body can modify tenantId, ownerId, visibility, or ACL.
 await documents.updateOne(
   buildOwnerWriteFilter(req.auth, id),
   { $set: req.body }
 );
 ~~~
 
-Hãy tạo `$set` từ những field được phép cập nhật. Các thao tác chuyển owner, đổi tenant hoặc cấp editor cần endpoint/quy trình riêng có kiểm tra quyền tương ứng.
+Construct `$set` strictly from editable fields. Operations like transferring ownership, changing tenants, or granting editor rights require dedicated endpoints/workflows with matching permission checks.
 
-## 10. Delete, replace, upsert và optimistic concurrency
+## 10. Delete, Replace, Upsert, and Optimistic Concurrency
 
 ### Delete
 
@@ -513,34 +513,34 @@ const deleted = await documents.deleteOne({
 });
 ~~~
 
-Với soft delete, dùng `updateOne` với `$set: { deletedAt: new Date() }` và điều kiện trạng thái phù hợp. Không delete chỉ theo ID.
+For soft deletes, use `updateOne` with `$set: { deletedAt: new Date() }` and appropriate status conditions. Never delete by ID alone.
 
 ### Replace
 
-`replaceOne` có thể thay thế nhiều field hơn một thao tác patch. Phải tạo replacement từ schema đã validate và giữ immutable fields như tenant/owner trong phạm vi được phép. Với chỉnh sửa vài field, `updateOne` có `$set` giới hạn thường dễ review hơn.
+`replaceOne` overwrites far more fields than a patch. Build replacement documents from a validated schema and preserve immutable fields like tenant/owner within authorized bounds. For editing a few fields, `updateOne` with a bounded `$set` is typically easier to audit.
 
 ### Upsert
 
-Khi bật `upsert: true`, `updateOne` có thể **tạo document mới nếu không có match**. Một API chỉ có ý định “sửa tài liệu mình sở hữu” thường không được bật upsert tùy tiện, vì trường hợp tài liệu hiện có nhưng không thuộc quyền có thể dẫn tới nhánh insert ngoài ý định.
+When `upsert: true` is enabled, `updateOne` can **insert a new document if nothing matches**. An API intended only to "edit a document you own" must generally never enable `upsert` casually, because an existing document outside the caller's permissions can trigger an unintended insert branch.
 
-Chỉ dùng upsert nếu nghiệp vụ hỗ trợ cả quyền **tạo và cập nhật**. Kiểm tra ID, tenant, owner, field được insert, `$setOnInsert`, unique index và hành vi cạnh tranh.
+Use `upsert` only when business rules permit both **create and update**. Check IDs, tenant, owner, inserted fields, `$setOnInsert`, unique indexes, and concurrency races.
 
 ### Concurrency
 
-Nếu cần kiểm soát việc cập nhật đồng thời, có thể thêm `version` hoặc `updatedAt` vào filter rồi tăng version nguyên tử. Predicate phân quyền và predicate chống ghi đè thay đổi là hai điều kiện độc lập nhưng có thể kết hợp trong cùng một thao tác.
+To guard against concurrent overwrites, include `version` or `updatedAt` in the filter and increment the version atomically. Authorization predicates and optimistic-concurrency predicates are independent checks that combine cleanly in one operation.
 
-## 11. Count, distinct và export vẫn phải tuân theo scope
+## 11. Count, Distinct, and Export Must Also Respect Scope
 
-Một API bảo vệ danh sách nhưng quên bộ đếm:
+An API protecting lists yet forgetting counters:
 
 ~~~javascript
 const docs = await documents.find(readFilter).toArray();
 
-// SAI: đếm toàn bộ collection bất kể quyền.
+// WRONG: counts the entire collection regardless of permissions.
 const total = await documents.countDocuments({});
 ~~~
 
-Thống kê cũng có thể rò rỉ dữ liệu, dù không trả nội dung document. Nên dùng cùng read scope:
+Aggregated counts can still leak data even without returning document contents. Reuse the exact same read scope:
 
 ~~~javascript
 const filter = buildReadFilter(req.auth, parsedSearch);
@@ -556,11 +556,11 @@ const [docs, total] = await Promise.all([
 ]);
 ~~~
 
-Tương tự cho `distinct`, CSV export, dashboard, notification count, báo cáo định kỳ và API gợi ý. Hai truy vấn trên có thể phản ánh hai thời điểm khác nhau nếu dữ liệu đang thay đổi; nếu cần snapshot nhất quán, dùng transaction/read concern phù hợp. **Tính nhất quán về thời gian** khác với yêu cầu cả hai truy vấn có **phạm vi quyền giống nhau**.
+Apply the same rule to `distinct`, CSV exports, dashboards, notification badges, scheduled reports, and autocomplete APIs. Note that two separate queries can observe two slightly different snapshots if data is changing concurrently; if consistent snapshots are needed, use appropriate transactions or read concerns. **Temporal consistency** is separate from ensuring both queries share the **same authorization scope**.
 
-## 12. Aggregation và rủi ro mở lại phạm vi dữ liệu
+## 12. Aggregations and the Risk of Re-Expanding Data Scope
 
-Ví dụ một pipeline báo cáo:
+Reporting pipeline example:
 
 ~~~javascript
 const pipeline = [
@@ -572,38 +572,38 @@ const pipeline = [
 const report = await documents.aggregate(pipeline).toArray();
 ~~~
 
-`$match` đặt access scope ở đầu, và các stage trong ví dụ chỉ tổng hợp trên tài liệu đã được match. Nhưng điều này **không đủ cho mọi pipeline**:
+`$match` places the access scope first, and the stages above aggregate only matched documents. However, that alone **is not enough for every pipeline**:
 
-- `$lookup` có thể đưa tài liệu từ **collection khác** vào kết quả; joined documents cũng cần chính sách truy cập tương ứng.
-- `$unionWith` hoặc stage thay đổi nguồn đầu vào cần được review vì kết quả có thể không còn là tập con của collection đã scope trước đó.
-- `$facet` có nhiều nhánh, cần biết từng nhánh xử lý những nguồn dữ liệu nào.
-- Các stage có khả năng ghi dữ liệu hoặc diễn giải biểu thức phức tạp không nên được nhận từ pipeline tùy ý của client.
+- `$lookup` can pull documents from **another collection** into results; joined documents also need corresponding access policies.
+- `$unionWith` or stages switching input sources must be audited because results may no longer be a subset of the scoped collection.
+- `$facet` runs multiple branches; inspect which data sources each branch reads.
+- Write-capable stages or complex expression evaluation must never be accepted from client-authored pipelines.
 
-Không làm:
+Do not do this:
 
 ~~~javascript
-// SAI: client được quyền chỉ định cả aggregation pipeline.
+// WRONG: client gets to specify the entire aggregation pipeline.
 const result = await documents
   .aggregate(req.body.pipeline)
   .toArray();
 ~~~
 
-Nếu sản phẩm thật sự cho phép người dùng định nghĩa một ngôn ngữ truy vấn nâng cao, đó là **một tính năng có mô hình quyền riêng**: cần DSL hạn chế, parser, allowlist stage/operator, hạn mức tài nguyên và chính sách quyền đối với từng collection.
+If the product genuinely allows users to author advanced queries, treat that as a **feature with its own security model**: narrow DSL, parser, stage/operator allowlist, resource quotas, and per-collection permissions.
 
-## 13. Regex, expression và những toán tử khác
+## 13. Regex, Expressions, and Other Operators
 
-MongoDB hỗ trợ toán tử có ý nghĩa mạnh như `$or`, `$ne`, `$expr`, `$regex`, và những cơ chế đặc thù khác tùy phiên bản. Một ứng dụng chỉ có chức năng tìm theo title/status thường không có lý do để cho client gửi toàn bộ query object.
+MongoDB supports expressive operators such as `$or`, `$ne`, `$expr`, `$regex`, and version-specific mechanisms. An application offering only title/status filtering usually has no reason to accept raw query objects from clients.
 
 ### Regex
 
-Không nên lấy input làm mẫu regular expression tùy ý:
+Never use raw user input as an arbitrary regular expression pattern:
 
 ~~~javascript
-// RỦI RO: q được diễn giải thành cú pháp regex.
+// RISK: q is interpreted as regex syntax.
 const filter = { title: { $regex: req.query.q } };
 ~~~
 
-Nếu tính năng yêu cầu tìm substring literal, hãy escape regex metacharacters, kiểm tra độ dài và dùng options cố định:
+If the feature requires literal substring search, escape regex metacharacters, bound length, and fix options:
 
 ~~~javascript
 function escapeRegexLiteral(value) {
@@ -623,15 +623,15 @@ function makeTitleSubstringTerm(raw) {
 }
 ~~~
 
-Regex đã escape giúp input không quyết định cú pháp pattern, nhưng truy vấn substring có thể tốn tài nguyên và khó dùng index. Với tìm kiếm quy mô lớn, cân nhắc text/search index phù hợp. Đặt giới hạn kết quả, thời gian và chi phí truy vấn; không coi không có injection là đồng nghĩa với không có nguy cơ DoS.
+Escaped regexes stop input from dictating pattern syntax, yet substring searches can remain expensive and index-unfriendly. For large-scale search, consider dedicated text/search indexes. Cap result counts, execution time, and query cost; absence of injection does not imply absence of DoS risk.
 
-### Chỉ lọc key bắt đầu bằng $ có đủ không?
+### Is Stripping Keys Starting with `$` Enough?
 
-Không. Một blacklist key có thể bỏ sót cấu trúc lồng nhau hoặc dữ liệu bị parse/giải mã khác nhau ở các tầng. Một object không chứa ký tự `$` vẫn có thể gây authorization bug nếu làm ghi đè `tenantId`, `ownerId` hoặc bị nhóm `$or` sai. **Schema allowlist và server-side query construction** vẫn là cơ chế ưu tiên.
+No. Key blacklists can miss nested structures or data parsed/decoded differently across layers. An object containing no `$` at all can still cause authorization bugs by overwriting `tenantId`, `ownerId`, or misgrouping `$or`. **Schema allowlists and server-side query construction** remain the preferred defense.
 
-## 14. JSON escape, parser khác nhau và prototype pollution
+## 14. JSON Escapes, Parser Differences, and Prototype Pollution
 
-Một JSON key có thể dùng Unicode escape:
+A JSON key can use Unicode escapes:
 
 ~~~json
 {
@@ -641,30 +641,30 @@ Một JSON key có thể dùng Unicode escape:
 }
 ~~~
 
-Sau `JSON.parse`, key `"\u0024ne"` trở thành `"$ne"`. Do đó, việc quét raw JSON để tìm literal `"$ne"` không phản ánh chắc chắn object mà query engine nhận. Validate **cấu trúc sau parse**, bao gồm kiểu của `username`.
+After `JSON.parse`, the key `"\u0024ne"` becomes `"$ne"`. Therefore, scanning raw JSON text for literal `"$ne"` does not reliably reflect what the query engine receives. Validate **the post-parse structure**, including the type of `username`.
 
-Các tình huống kiểm thử:
+Testing considerations:
 
-1. **Query string/form parser:** có parser hỗ trợ cách biểu diễn nested keys, có parser không; không mặc định mọi field đều là string.
-2. **Duplicate keys:** các tầng có thể chọn giá trị đầu/cuối hoặc đưa thành array. API cần chính sách rõ ràng, nhất quán giữa gateway và handler.
-3. **Độ sâu object:** giới hạn nested objects/arrays để tránh xử lý tốn tài nguyên.
-4. **Canonicalization:** chỉ decode đúng giao thức; tránh decode lần hai sau validation khiến giá trị đổi nghĩa.
-5. **Prototype pollution:** key như `__proto__` nguy hiểm trong một số thao tác merge/gán. `JSON.parse` đơn thuần không tự làm ô nhiễm prototype; điểm rủi ro là cách ứng dụng sử dụng object đã parse.
-6. **Kiểu ID:** string, ObjectId và UUID không tự tương đương. Validation phải phù hợp schema lưu trữ.
+1. **Query string/form parsers:** some support nested key syntax and some do not; never assume every field is a string.
+2. **Duplicate keys:** layers may take the first value, take the last, or build an array. APIs need an explicit, consistent policy between gateways and handlers.
+3. **Object depth:** cap nested objects/arrays to avoid expensive processing.
+4. **Canonicalization:** decode only per protocol; avoid double-decoding after validation in ways that alter meaning.
+5. **Prototype pollution:** keys like `__proto__` can be dangerous in certain merge/assignment operations. `JSON.parse` alone does not pollute prototypes; risk lies in how the application processes the parsed object.
+6. **ID types:** strings, ObjectIds, and UUIDs are not interchangeable. Validation must match the stored schema.
 
-Một giá trị đã được canonicalize không trở thành dữ liệu có thẩm quyền. Nó vẫn phải được kiểm tra theo schema và authorization.
+A canonicalized value is not thereby authoritative. It still requires schema validation and authorization.
 
-## 15. ODM như Mongoose không thay thế policy engine
+## 15. ODMs Like Mongoose Do Not Replace a Policy Engine
 
-Mongoose và các ODM hỗ trợ schema, casting, query builders, middleware và một số tùy chọn bảo vệ filter. Tuy nhiên:
+Mongoose and other ODMs offer schemas, casting, query builders, middleware, and filter-protection options. However:
 
-- Schema casting không xác nhận người dùng có quyền với tenant hoặc document.
-- Filter middleware tự thêm tenant có thể không áp dụng cho mọi đường đi: native driver, aggregation, bulk operations hoặc code chạy ngoài model.
-- Những tùy chọn hạn chế operator/unknown fields có phạm vi và hành vi phụ thuộc phiên bản; không thể coi chúng là authorization.
-- Một `ObjectId` hợp lệ vẫn có thể chỉ tới tài liệu ngoài quyền.
-- `populate`, `aggregate` hoặc các phép join phải xem xét quyền trên dữ liệu được nối thêm.
+- Schema casting does not confirm the caller is authorized for a tenant or document.
+- Filter middleware injecting tenant predicates may not apply across every path: native drivers, aggregations, bulk operations, or code bypassing models.
+- Options restricting operators/unknown fields have version-dependent scope and behavior; they are not authorization.
+- A valid `ObjectId` can still point to an unauthorized document.
+- `populate`, `aggregate`, or join operations must enforce permissions on joined data.
 
-Ví dụ Mongoose:
+Mongoose example:
 
 ~~~javascript
 const doc = await DocumentModel.findOne({
@@ -676,16 +676,16 @@ const doc = await DocumentModel.findOne({
   .lean();
 ~~~
 
-Đây là truy vấn **owner-only**. Nếu ứng dụng có chính sách chia sẻ read, cần thay bằng read scope được thiết kế rõ; không dùng `ownerId` cho mọi use case hoặc bỏ hoàn toàn predicate vì “ODM đã validate”.
+This is an **owner-only** query. If the app has shared read policies, substitute the proper read scope rather than applying `ownerId` everywhere or dropping predicates because "the ODM validated it."
 
-## 16. Đưa authorization vào thao tác ghi để giảm TOCTOU
+## 16. Put Authorization in Write Operations to Reduce TOCTOU
 
-Chính sách: chỉ owner được sửa title khi tài liệu còn `status = "draft"`. Một chuỗi thao tác dễ sai:
+Policy: only the owner may edit `title` while the document has `status = "draft"`. An error-prone sequence:
 
 ~~~javascript
 const doc = await documents.findOne({ _id: id });
 if (doc.ownerId === auth.userId && doc.status === "draft") {
-  // SAI: thao tác thứ hai không còn giữ tenant/owner/status.
+  // WRONG: the second operation drops tenant/owner/status predicates.
   await documents.updateOne(
     { _id: id },
     { $set: { title: validatedTitle } }
@@ -693,7 +693,7 @@ if (doc.ownerId === auth.userId && doc.status === "draft") {
 }
 ~~~
 
-Document có thể đổi owner/status giữa lần đọc và lần update; hơn nữa lần đọc ban đầu còn thiếu tenant constraint. Dùng filter bao gồm toàn bộ điều kiện tại lúc ghi:
+Ownership or status can change between the read and the update; moreover, the initial read lacked a tenant constraint. Put all required predicates into the write filter:
 
 ~~~javascript
 const result = await documents.updateOne(
@@ -709,40 +709,40 @@ const result = await documents.updateOne(
 );
 ~~~
 
-Nếu policy phụ thuộc nhiều document/collection, ví dụ membership nằm ở nơi khác, cần transaction, thiết kế ACL hoặc kiểm tra trạng thái đủ chặt theo mô hình nhất quán của hệ thống. Đưa predicate vào một thao tác update giảm một lớp race nhưng không tự biến mọi policy đa nguồn thành atomic.
+If policy spans multiple documents or collections—such as membership stored elsewhere—use transactions, ACL designs, or strong state checks matching your system's consistency model. Putting predicates into one update reduces a race class, though it does not automatically make cross-collection policies atomic.
 
-### Chỉ mục không thay authorization
+### Indexes Do Not Replace Authorization
 
-Compound index như `{ tenantId: 1, ownerId: 1, updatedAt: -1 }` có thể giúp một dạng truy vấn phổ biến. Nhưng phải đo theo `explain` với dữ liệu đại diện; `$or` owner/visibility có thể cần chiến lược index khác. Index tối ưu hiệu năng, **không xác minh quyền**.
+A compound index such as `{ tenantId: 1, ownerId: 1, updatedAt: -1 }` can speed up common queries. Measure via `explain` on representative data; `$or` across owner/visibility may need different index strategies. Indexes optimize performance—**they never verify permissions**.
 
-## 17. Ma trận kiểm thử document filter authorization
+## 17. Document Filter Authorization Test Matrix
 
-| Trường hợp | Thiết lập/đầu vào | Kết quả mong đợi |
+| Case | Setup / Input | Expected Outcome |
 |---|---|---|
-| Owner đọc private | Đúng tenant, đúng owner | Đọc được |
-| Người khác đọc private | Cùng tenant, khác owner | Không đọc được |
-| Đọc tài liệu tenant-visible | Cùng tenant, khác owner | Đọc được theo policy |
-| Tenant-visible chéo tenant | Visibility giống nhau, tenant khác | Không trả về |
-| ID tài liệu ngoài quyền | ID thực thuộc tenant khác | Không lộ dữ liệu |
-| Client tự gửi tenantId | Body đổi thành tenant khác | Bị từ chối hoặc không được dùng làm scope |
-| Client tự gửi role | `role: "admin"` | Không được nâng quyền |
-| Operator injection | `title: {"$ne": null}` | Schema từ chối |
-| Filter override | `tenantId`, `ownerId`, `$or` do client gửi | Không được dùng làm cấu trúc query |
-| Unicode operator key | JSON key `"\u0024ne"` | Không lọt qua schema |
-| Duplicate field | Hai giá trị cho `status` | Parser/schema xử lý nhất quán |
-| Sort field ngoài allowlist | Tên field nội bộ | Từ chối |
-| Regex quá dài/phức tạp | Query không giới hạn | Từ chối/áp giới hạn |
-| Read rồi update | Tài liệu shared của người khác | Đọc được nhưng không sửa được |
-| Update cross-tenant | ID hợp lệ của tenant khác | `matchedCount = 0` |
-| Mass assignment | Body có `ownerId`, `tenantId` | Không đổi field đặc quyền |
-| Delete sai quyền | Người chỉ có read | Không xóa |
-| Upsert ngoài ý định | Không khớp write scope | Không tạo mới nếu endpoint chỉ có quyền sửa |
-| Count/export | Hai tenant có dữ liệu khác nhau | Chỉ thống kê/xuất phạm vi read |
-| Lookup/union | Joined documents thuộc tenant khác | Không lộ qua aggregation |
-| Job dùng filter đã lưu | Cấu hình cũ hoặc có operator lạ | Revalidate, scope vẫn áp dụng |
-| Quyền bị thu hồi | ACL thay đổi trước request mới | Không còn quyền |
+| Owner reads private doc | Same tenant, same owner | Read succeeds |
+| Other user reads private doc | Same tenant, different owner | Read denied |
+| Read tenant-visible doc | Same tenant, different owner | Read succeeds per policy |
+| Cross-tenant visible doc | Same visibility, different tenant | Not returned |
+| Unauthorized document ID | Real ID in another tenant | Data never leaked |
+| Client sends `tenantId` | Body specifies another tenant | Rejected or never used as scope |
+| Client sends `role` | `role: "admin"` | No privilege escalation |
+| Operator injection | `title: {"$ne": null}` | Rejected by schema |
+| Filter override | Client sends `tenantId`, `ownerId`, `$or` | Never used as query structure |
+| Unicode operator key | JSON key `"\u0024ne"` | Blocked by schema |
+| Duplicate field | Two values for `status` | Handled consistently by parser/schema |
+| Sort field outside allowlist | Internal field name | Rejected |
+| Overly long/complex regex | Unbounded query | Rejected / bounded |
+| Read then update | Another user's shared document | Readable, yet edit rejected |
+| Cross-tenant update | Valid ID from another tenant | `matchedCount = 0` |
+| Mass assignment | Body includes `ownerId`, `tenantId` | Privileged fields stay unchanged |
+| Unauthorized delete | Read-only user | Delete fails |
+| Unintended upsert | Fails write scope | Does not insert if endpoint is edit-only |
+| Count/export | Two tenants with distinct data | Counts/exports only read-scoped data |
+| Lookup/union | Joined documents from another tenant | Never leaked through aggregation |
+| Job using stored filter | Legacy or operator-laden config | Revalidated; scope enforced |
+| Revoked permission | ACL changed before next request | Access no longer granted |
 
-### Fixture đặc biệt hiệu quả để phát hiện lỗi OR
+### An Especially Effective Fixture for Catching OR Bugs
 
 ~~~text
 A: tenant-42, owner=user-7, visibility=private
@@ -751,11 +751,11 @@ C: tenant-42, owner=user-8, visibility=private
 D: tenant-99, owner=user-8, visibility=tenant
 ~~~
 
-Với `auth = {tenantId: "tenant-42", userId: "user-7"}`, scope đọc minh họa phải trả **A và B**, không trả **C hoặc D**. Nếu developer vô tình đặt tenant constraint chỉ trong nhánh owner của `$or`, tài liệu D có thể bị trả nhầm. Test này kiểm **logic phân quyền**, không cần khai thác một payload phức tạp.
+With `auth = {tenantId: "tenant-42", userId: "user-7"}`, the illustrative read scope must return **A and B**, never **C or D**. If a developer accidentally placed the tenant constraint only inside the owner branch of `$or`, document D leaks through. This test verifies **authorization logic** without needing any complex exploit payload.
 
-## 18. Unit test cho query builder
+## 18. Unit Tests for the Query Builder
 
-Ví dụ Node.js `node:test`; giả định các hàm ở mục 7 đã được định nghĩa trong cùng test file hoặc import từ module dự án:
+Node.js `node:test` example; assumes the functions from Section 7 are defined in the same test file or imported from the project module:
 
 ~~~javascript
 import test from "node:test";
@@ -818,76 +818,76 @@ test("scope requires verified identity fields", () => {
 });
 ~~~
 
-Các unit test chứng minh **cấu trúc filter được hàm tạo đúng theo contract**. Chúng không chứng minh toàn ứng dụng luôn sử dụng filter này. Cần integration test trên MongoDB test instance, dùng fixture đa tenant và kiểm tra ID kết quả, các field trả về, `matchedCount`, `deletedCount`, số liệu báo cáo và dữ liệu sau update/delete.
+These unit tests verify **that the filter structure built by the function matches the contract**. They do not prove the entire application always uses this filter. Integration tests against a MongoDB test instance with multi-tenant fixtures are required to assert returned IDs, returned fields, `matchedCount`, `deletedCount`, aggregate counts, and post-update/delete database state.
 
-### Quy trình integration test
+### Integration Test Workflow
 
-1. Seed fixture A/B/C/D trong collection test.
-2. Dựng auth context qua cơ chế test được cho phép (không chỉ đưa `role` vào body).
-3. Gửi request với data thông thường, object operator và unknown fields.
-4. Kiểm tra **ID/field thực sự được trả về**, không chỉ HTTP status.
-5. Thử update/delete với user read-only và ghi nhận bản ghi trước/sau.
-6. Kiểm tra count, export và aggregation cùng scope.
-7. Thu hồi quyền editor hoặc chuyển owner, kiểm tra request kế tiếp và background job.
+1. Seed fixtures A/B/C/D in the test collection.
+2. Establish auth contexts through authorized test mechanisms (never just stuffing `role` into the body).
+3. Send requests with normal data, operator objects, and unknown fields.
+4. Assert **actual returned IDs and fields**, not just HTTP status codes.
+5. Attempt updates/deletes as a read-only user and inspect before/after records.
+6. Verify counts, exports, and aggregations enforce the same scope.
+7. Revoke editor rights or transfer ownership, then verify subsequent requests and background jobs.
 
-Không chạy thử nghiệm trên database sản xuất hoặc dùng tài khoản có quyền quản trị không cần thiết.
+Never run tests against production databases or with unnecessary administrative database accounts.
 
-## 19. Quan sát vận hành và kiểm soát tài nguyên
+## 19. Operational Observability and Resource Controls
 
-Khi điều tra NoSQL injection hay BOLA/IDOR, cần theo dõi:
+When investigating NoSQL injection or BOLA/IDOR, inspect:
 
-- Raw request được parser nào xử lý? Kiểu dữ liệu sau parse có còn như schema dự kiến không?
-- `tenantId`, `userId`, role, owner và shared grants được lấy từ nguồn nào?
-- Có object spread, Object.assign hoặc deep merge nào đưa cấu trúc client vào filter không?
-- Các nhánh `$or` được nhóm ra sao? Tenant có được áp dụng cho **mọi nhánh** không?
-- Mỗi thao tác read/update/delete có dùng scope theo hành động riêng không?
-- Count, aggregation, populate/lookup, export hoặc bulkWrite có đường code bỏ qua policy không?
-- Trong kết quả có document thuộc tenant khác hoặc field ngoài quyền không?
+- Which parser handles the raw request? Do post-parse data types match the schema?
+- Where do `tenantId`, `userId`, roles, owners, and shared grants originate?
+- Does any object spread, `Object.assign`, or deep merge copy client structures into filters?
+- How are `$or` branches grouped? Does the tenant predicate apply to **every branch**?
+- Does each read/update/delete operation use an action-specific scope?
+- Do counts, aggregations, `populate`/`lookup`, exports, or `bulkWrite` have code paths bypassing policy?
+- Do results ever include documents from another tenant or unauthorized fields?
 
-Logging nên dùng correlation ID, endpoint, policy name, loại query, số kết quả, số bản ghi ảnh hưởng, độ trễ và mã lỗi. Tránh ghi nguyên dữ liệu cá nhân, token hoặc toàn bộ query chứa thông tin nhạy cảm. Nên giới hạn thời gian, số trang, độ dài string, kích thước array và chi phí regex; một filter không có injection vẫn có thể gây quá tải.
+Log correlation ID, endpoint, policy name, query type, result count, affected row count, latency, and error codes. Avoid logging raw personal data, tokens, or full sensitive queries. Bound execution time, page counts, string lengths, array sizes, and regex costs; an injection-free filter can still overload the database.
 
-## 20. Các sai lầm phổ biến
+## 20. Common Mistakes
 
-| Cách làm sai | Nguy cơ | Biện pháp thay thế |
+| Flawed Practice | Risk | Alternative |
 |---|---|---|
-| `find(req.body.filter)` | Client chọn toán tử/query object | Schema + server-side query builder |
-| `{tenantId, ...userFilter}` | Ghi đè tenant | Không spread untrusted filter |
-| Đảo spread rồi coi an toàn | Vẫn chấp nhận expression/operator lạ | Tạo field được phép rõ ràng |
-| Tenant chỉ nằm trong một nhánh OR | Nhánh khác có thể vượt tenant | Tenant là điều kiện AND cho mọi nhánh |
-| `findOne({_id})` | IDOR/BOLA | Đưa read scope vào query |
-| Dùng read scope để update | Người đọc có thể sửa | Scope theo từng action |
-| `$set: req.body` | Mass assignment | Allowlist các field được cập nhật |
-| `upsert:true` cho endpoint edit | Tạo document khi không khớp quyền | Policy create/update riêng |
-| Count không có filter | Rò rỉ thống kê | Dùng cùng read scope |
-| `$lookup` không kiểm quyền | Rò rỉ qua dữ liệu join | Kiểm policy từng nguồn liên quan |
-| Dùng regex tùy ý của client | Lạm dụng pattern/chi phí | Escape literal, giới hạn, search index |
-| Tin schema ODM tự cấp quyền | Casting không phải authorization | Policy server + integration test |
-| Tin cấu hình từ database | Second-order injection/bypass | Revalidate, apply scope lại |
-| Kiểm HTTP 200 mà không xem dữ liệu | Không thấy record bị lộ/sửa sai | Assert ID/fields/counts/mutations |
+| `find(req.body.filter)` | Client picks operators/query objects | Schema + server-side query builder |
+| `{tenantId, ...userFilter}` | Overwrites tenant | Never spread untrusted filters |
+| Reorder spread and call it safe | Still accepts unexpected expressions/operators | Explicitly construct permitted fields |
+| Tenant only inside one OR branch | Other branches can cross tenants | Tenant is an AND predicate for all branches |
+| `findOne({_id})` | IDOR/BOLA | Include read scope in query |
+| Reuse read scope for updates | Readers can modify documents | Action-specific scopes |
+| `$set: req.body` | Mass assignment | Allowlist editable fields |
+| `upsert:true` on edit endpoint | Inserts document when write scope mismatches | Separate create/update policies |
+| Unfiltered `count` | Leaks aggregate counts | Reuse the same read scope |
+| Unscoped `$lookup` | Leaks data through joins | Enforce policy on every joined source |
+| Arbitrary client regex | Pattern/cost abuse | Escape literals, cap bounds, use search indexes |
+| Trust ODM schema to authorize | Casting is not authorization | Server policy + integration tests |
+| Trust config fetched from DB | Second-order injection/bypass | Revalidate and reapply scope |
+| Check HTTP 200 without inspecting data | Misses leaked/altered records | Assert IDs, fields, counts, mutations |
 
-## 21. Checklist code review
+## 21. Code Review Checklist
 
-1. Chính sách quyền đọc, sửa, xóa và quyền theo field có được mô tả rõ không?
-2. Active tenant và roles có được xác minh từ auth/membership thay vì request body không?
-3. Có đường query nào dùng nguyên `req.body.filter`, `req.query` hoặc raw pipeline không?
-4. Mọi field và operator tìm kiếm có được dựng từ allowlist sau parsing không?
-5. Access scope có bắt buộc trong mọi nhánh `$or` và kết hợp đúng với search criteria không?
-6. Các endpoint theo `_id` có thêm tenant/owner/ACL đúng hành động không?
-7. Update/delete có kiểm quyền ngay trong filter thay vì chỉ ở lần đọc trước không?
-8. Các field nhạy cảm `tenantId`, `ownerId`, `editors`, `visibility` có chống mass assignment không?
-9. Có dùng upsert, replace, bulkWrite hoặc aggregation và đã review các đường này không?
-10. Count, export, report và background jobs có cùng chính sách quyền tương ứng không?
-11. Các collection được join có được kiểm tra quyền không?
-12. Có test đa tenant, khác owner, ACL thu hồi, operator injection, ID sai kiểu và write vượt quyền không?
-13. Có giới hạn query cost, limit, index, projection và logging phù hợp không?
+1. Are read, edit, delete, and field-level access policies clearly defined?
+2. Are active tenant and roles verified from auth/membership rather than the request body?
+3. Do any query paths pass raw `req.body.filter`, `req.query`, or raw pipelines directly?
+4. Are all search fields and operators constructed from allowlists after parsing?
+5. Is access scope enforced across every `$or` branch and combined properly with search criteria?
+6. Do `_id`-based endpoints include tenant/owner/ACL predicates for the exact action?
+7. Do updates/deletes enforce permissions directly in their filter rather than only in a prior read?
+8. Are sensitive fields (`tenantId`, `ownerId`, `editors`, `visibility`) protected from mass assignment?
+9. Have `upsert`, `replace`, `bulkWrite`, and aggregations been identified and audited?
+10. Do counts, exports, reports, and background jobs enforce equivalent permission policies?
+11. Are joined collections checked for access permissions?
+12. Do tests cover multi-tenant isolation, different owners, revoked ACLs, operator injection, malformed IDs, and unauthorized writes?
+13. Are query costs, limits, indexes, projections, and safe logging enforced?
 
-## 22. Bài tập tình huống: hồ sơ chia sẻ trong tổ chức
+## 22. Case Study Exercise: Shared Organization Documents
 
-Ứng dụng có document:
+An application stores documents:
 
 ~~~json
 {
-  "_id": "ObjectId thực của document trong database",
+  "_id": "Real database ObjectId of document",
   "tenantId": "tenant-42",
   "ownerId": "user-7",
   "visibility": "private",
@@ -898,7 +898,7 @@ Logging nên dùng correlation ID, endpoint, policy name, loại query, số k�
 }
 ~~~
 
-API tìm kiếm nhận:
+Search API receives:
 
 ~~~json
 {
@@ -911,45 +911,45 @@ API tìm kiếm nhận:
 }
 ~~~
 
-Chính sách:
+Policy:
 
-- Thành viên chỉ được hoạt động trong tenant đã xác minh.
-- Owner đọc và sửa tài liệu chưa xóa.
-- Thành viên cùng tenant có thể đọc tài liệu có `visibility = "tenant"`, nhưng không mặc nhiên sửa.
-- Editor trong ACL có thể sửa một tập field được phép, không được đổi tenant/owner.
-- Field `internalComments` chỉ dành cho quyền cao hơn.
+- Members act only within their verified tenant.
+- Owners can read and edit undeleted documents.
+- Same-tenant members can read documents with `visibility = "tenant"`, but cannot edit by default.
+- Editors listed in the ACL can edit a permitted subset of fields, never changing tenant/owner.
+- Field `internalComments` is restricted to higher-privileged roles.
 
-Hãy thực hiện:
+Tasks:
 
-1. Thiết kế schema cho `search`: chỉ `status`, `title` dạng string; từ chối object operators và unknown fields.
-2. Viết `buildReadScope` và `buildEditScope` có quyền khác nhau; nêu cách xác minh editor và cách xử lý quyền bị thu hồi.
-3. Tạo read filter bằng `$and`; sort key và pageSize đi qua allowlist/giới hạn.
-4. Tạo endpoint tra cứu theo `_id` có tenant + read scope. Chọn projection không chứa `internalComments`.
-5. Tạo thao tác update nguyên tử, có edit scope và `$set` chỉ field được sửa.
-6. Tạo fixture cho hai tenant, nhiều owner/editor/viewer, tài liệu private/tenant-visible và kiểm tra kết quả theo từng role.
-7. Kiểm thử count và báo cáo tổng hợp, nhất là pipeline có `$lookup`.
-8. Kiểm tra xử lý khi quyền editor bị thu hồi trước lúc background job thực thi.
+1. Design the schema for `search`: allow only string `status` and `title`; reject operator objects and unknown fields.
+2. Implement distinct `buildReadScope` and `buildEditScope`; explain how editors are verified and how revoked rights are handled.
+3. Construct the read filter using `$and`; validate sort keys and `pageSize` via allowlists/bounds.
+4. Build an `_id` lookup endpoint with tenant + read scope, using a projection omitting `internalComments`.
+5. Implement an atomic update operation with edit scope and `$set` covering only editable fields.
+6. Create fixtures for two tenants, multiple owners/editors/viewers, and private/tenant-visible documents; verify results per role.
+7. Test counts and summary reports, especially pipelines using `$lookup`.
+8. Verify behavior when editor rights are revoked before a background job executes.
 
-Đáp án cần thể hiện **nguồn của từng predicate**, phân biệt quyền đọc/ghi, query thực tế và kết quả kiểm thử; chỉ từ chối ký tự `$` là chưa đủ.
+Your solution should trace **the source of each predicate**, separate read vs. write permissions, show the resulting queries, and present test evidence; merely rejecting `$` characters is insufficient.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Document filter authorization khác schema validation và authentication ở điểm nào?
-2. Tại sao biết một ObjectId hợp lệ không chứng minh quyền đọc tài liệu?
-3. Vì sao `{"username":{"$ne":null}}` có thể thay đổi ý nghĩa query?
-4. Đảo vị trí object spread có phải giải pháp đủ để chống NoSQL injection không?
-5. So sánh `tenant AND (owner OR shared)` với `(tenant AND owner) OR shared`.
-6. `$and` có làm một raw user filter trở nên đáng tin không? Vì sao?
-7. Đọc được tài liệu có `visibility = "tenant"` có đồng nghĩa được sửa không?
-8. Vì sao filter `updateOne` nên chứa quyền và trạng thái thay vì chỉ `_id`?
-9. Nguy cơ của `$set: req.body` là gì?
-10. Vì sao `upsert: true` cần được review theo quyền tạo?
-11. Count và aggregation có thể tiết lộ dữ liệu như thế nào dù không trả raw document?
-12. `$match` ở đầu pipeline có bảo vệ mọi `$lookup` không?
-13. JSON key `"\u0024ne"` có giá trị gì sau parse?
-14. Vì sao filter lấy từ cấu hình đã lưu vẫn phải kiểm tra lại?
-15. Kiểm thử nào chứng minh không có kết quả của tenant khác hoặc thao tác sửa sai quyền?
+1. How does document filter authorization differ from schema validation and authentication?
+2. Why does knowing a valid ObjectId not prove read permission on a document?
+3. Why can `{"username":{"$ne":null}}` alter query semantics?
+4. Is reversing object-spread order sufficient to prevent NoSQL injection?
+5. Compare `tenant AND (owner OR shared)` with `(tenant AND owner) OR shared`.
+6. Does `$and` make a raw user filter trustworthy? Why or why not?
+7. Does being able to read a document with `visibility = "tenant"` imply permission to edit it?
+8. Why should `updateOne` filters include permission and status predicates rather than `_id` alone?
+9. What are the risks of `$set: req.body`?
+10. Why must `upsert: true` be reviewed against creation permissions?
+11. How can counts and aggregations leak data even without returning raw documents?
+12. Does a leading `$match` in a pipeline automatically protect every `$lookup`?
+13. What does JSON key `"\u0024ne"` become after parsing?
+14. Why must filters loaded from saved configurations still be revalidated?
+15. What tests prove zero cross-tenant results and zero unauthorized writes occur?
 
-## Kết luận
+## Conclusion
 
-**Document filter authorization** giữ ranh giới quan trọng của NoSQL: client chỉ được đưa ra tiêu chí tìm kiếm, còn **phạm vi dữ liệu được phép** do backend xây từ danh tính, membership, quyền và hành động đã xác minh. Schema validation giúp chặn object/operator injection; query builder và allowlist ngăn client quyết định cấu trúc; `$and`/`$or` đúng nhóm giữ điều kiện tenant/owner ở mọi nhánh. Các thao tác theo ID, update/delete, count, aggregation, export và job đều phải thực thi phạm vi quyền tương ứng. Kết quả an toàn được chứng minh bằng dữ liệu và tác động thực tế của kiểm thử, không chỉ bởi việc câu truy vấn thực thi thành công.
+**Document filter authorization** maintains a vital NoSQL boundary: clients supply only search criteria, while **authorized data scope** is built by the backend from verified identity, membership, permissions, and the requested action. Schema validation blocks object/operator injection; query builders and allowlists keep clients from dictating structure; properly grouped `$and`/`$or` clauses preserve tenant/owner predicates across every branch. ID lookups, updates/deletes, counts, aggregations, exports, and jobs must each enforce matching permission scopes. Safety is proven by actual test data and verified side effects, not merely by queries executing without error.

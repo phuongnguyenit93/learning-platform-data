@@ -1,130 +1,130 @@
-# Passkeys và yêu cầu với trình duyệt, thiết bị
+# Passkeys and requirements for browsers and devices
 
-Passkey cho phép người dùng đăng nhập bằng một credential khóa công khai, thường được mở khóa bằng PIN, mã khóa thiết bị hoặc sinh trắc học. Người dùng không phải nhập một mật khẩu của website vào mỗi lần đăng nhập, còn Keycloak kiểm tra bằng chứng mật mã thay vì nhận lại mật khẩu đó.
+A passkey lets users log in with a public-key credential, typically unlocked via PIN, device unlock passcode, or biometrics. Users do not enter a website password on each login, while Keycloak verifies cryptographic proof rather than receiving a password again.
 
-Để triển khai thành công, cần phối hợp Keycloak, origin/RP ID, trình duyệt, hệ điều hành và authenticator hoặc nhà cung cấp passkey. Việc một thiết bị có cảm biến vân tay hoặc một trình duyệt “hỗ trợ WebAuthn” chưa đủ để kết luận mọi trải nghiệm passkey đều hoạt động.
+Successful deployment requires aligning Keycloak, origin/RP ID, browsers, operating systems, and authenticators or passkey providers. A device having a fingerprint sensor or a browser claiming "WebAuthn support" does not mean every passkey experience will work.
 
-Bài học tập trung vào các yêu cầu kỹ thuật và cách kiểm thử khả năng tương thích, không phụ thuộc ngôn ngữ hay framework của ứng dụng tích hợp Keycloak.
+This lesson focuses on technical requirements and compatibility testing, independent of the language or framework of applications integrating with Keycloak.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích passkey dựa trên cặp khóa và WebAuthn như thế nào.
-- Phân biệt passkey đồng bộ, passkey gắn thiết bị và cách sử dụng trên thiết bị khác.
-- Xác định HTTPS, origin và RP ID đúng trong mô hình Keycloak tập trung.
-- Kiểm tra các khả năng user verification, discoverable credential và giao diện trình duyệt.
-- Chuẩn bị cấu hình đăng ký/đăng nhập passkey tại Keycloak.
-- Thiết kế đăng ký bổ sung, thu hồi và khôi phục khi mất thiết bị.
+- Explain how passkeys rely on key pairs and WebAuthn.
+- Distinguish synced passkeys, device-bound passkeys, and cross-device usage.
+- Identify proper HTTPS, origin, and RP ID settings in a centralized Keycloak model.
+- Check user verification, discoverable credentials, and browser UI capabilities.
+- Prepare passkey registration/login configuration in Keycloak.
+- Design backup registration, revocation, and recovery when a device is lost.
 
-## 2. Passkey hoạt động như thế nào?
+## 2. How do passkeys work?
 
-### 2.1. Đăng ký credential
+### 2.1. Credential registration
 
-Trong một quy trình đăng ký đã xác minh user phù hợp:
+In a registration process with an appropriately verified user:
 
-1. Keycloak tạo yêu cầu đăng ký với challenge và các tham số chính sách.
-2. Trình duyệt phối hợp với authenticator hoặc passkey provider.
-3. Credential được tạo cho RP tương ứng.
-4. Keycloak kiểm tra kết quả đăng ký và lưu public key cùng thông tin credential cần thiết.
+1. Keycloak creates a registration request containing a challenge and policy parameters.
+2. The browser coordinates with the authenticator or passkey provider.
+3. A credential is created for the corresponding RP.
+4. Keycloak verifies the registration result and stores the public key and required credential metadata.
 
-### 2.2. Đăng nhập
+### 2.2. Login
 
-Khi user dùng passkey:
+When a user logs in with a passkey:
 
-1. Keycloak phát challenge mới.
-2. Trình duyệt tìm hoặc cho người dùng chọn credential phù hợp.
-3. Authenticator thực hiện các yêu cầu tương tác/xác minh người dùng.
-4. Credential tạo assertion có chữ ký.
-5. Keycloak kiểm tra challenge, origin, RP ID, chữ ký và các điều kiện cần thiết trước khi chấp nhận.
+1. Keycloak issues a fresh challenge.
+2. The browser locates or lets the user select an eligible credential.
+3. The authenticator performs interaction/user verification requirements.
+4. The credential produces a signed assertion.
+5. Keycloak verifies challenge, origin, RP ID, signature, and required conditions before accepting.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
-    participant A as Authenticator hoặc passkey provider
+    actor U as User
+    participant B as Browser
+    participant A as Authenticator or passkey provider
     participant KC as Keycloak
-    B->>KC: Bắt đầu xác thực
-    KC-->>B: Challenge và yêu cầu WebAuthn
-    B->>A: Tìm/chọn credential phù hợp RP
-    A-->>U: Yêu cầu xác minh hoặc tương tác
-    U->>A: PIN, sinh trắc học hoặc cơ chế được hỗ trợ
-    A-->>B: Assertion có chữ ký
-    B->>KC: Kết quả WebAuthn
-    KC->>KC: Kiểm tra và quyết định xác thực
-    KC-->>B: Tiếp tục flow và trả kết quả giao thức
+    B->>KC: Start authentication
+    KC-->>B: Challenge and WebAuthn requirements
+    B->>A: Find/select credential matching RP
+    A-->>U: Request verification or interaction
+    U->>A: PIN, biometrics, or supported mechanism
+    A-->>B: Signed assertion
+    B->>KC: WebAuthn result
+    KC->>KC: Verify and decide authentication
+    KC-->>B: Continue flow and return protocol result
 ```
 
-Trình duyệt không gửi dữ liệu vân tay hoặc khuôn mặt cho Keycloak theo luồng xác thực này. Việc xác minh cục bộ do nền tảng/authenticator xử lý. Private key không được gửi cho Keycloak để đăng nhập; cách lưu trữ hoặc đồng bộ vật liệu khóa thuộc mô hình của passkey provider. [Tổng quan passkeys của FIDO Alliance](https://fidoalliance.org/passkeys/).
+The browser does not send fingerprint or facial data to Keycloak in this authentication flow. Local verification is handled by the platform/authenticator. Private keys are not sent to Keycloak for login; how key material is stored or synced belongs to the passkey provider's model. [FIDO Alliance passkeys overview](https://fidoalliance.org/passkeys/).
 
-## 3. Hai nghĩa RP cần phân biệt trong kiến trúc Keycloak
+## 3. Two meanings of RP to distinguish in Keycloak architecture
 
-Trong OIDC, ứng dụng học tập là Relying Party đối với Keycloak. Nhưng trong **WebAuthn**, Keycloak là RP trực tiếp thực hiện đăng ký và xác thực passkey.
+In OIDC, the learning application is the Relying Party to Keycloak. However, in **WebAuthn**, Keycloak is the RP directly performing passkey registration and authentication.
 
-Ví dụ:
+Example:
 
 ```text
-Ứng dụng: https://learn.example.test
-Keycloak: https://sso.example.test
+Application: https://learn.example.test
+Keycloak:    https://sso.example.test
 Realm: training
 ```
 
-Khi người dùng được chuyển sang trang Keycloak để dùng passkey, WebAuthn diễn ra trong ngữ cảnh của `sso.example.test`, không phải mặc nhiên trong origin của ứng dụng học tập.
+When redirected to the Keycloak page to use a passkey, WebAuthn happens in the context of `sso.example.test`, not automatically within the learning application's origin.
 
-| Tầng | RP tương ứng |
+| Layer | Corresponding RP |
 | --- | --- |
-| OIDC | Ứng dụng dùng Keycloak để đăng nhập |
-| WebAuthn tại màn hình Keycloak | Keycloak kiểm tra credential của user |
+| OIDC | Application using Keycloak to log in |
+| WebAuthn on Keycloak screen | Keycloak verifying user's credential |
 
-Ứng dụng không cần tự viết một quy trình `navigator.credentials.get()` trên domain của mình để sử dụng passkey tại Keycloak. Nó tiếp tục dùng OIDC/SAML và để Keycloak xử lý phương thức xác thực.
+Applications do not need to write their own `navigator.credentials.get()` flow on their own domain to use passkeys at Keycloak. They continue using OIDC/SAML and let Keycloak handle the authentication method.
 
-## 4. Passkey đồng bộ và passkey gắn thiết bị
+## 4. Synced passkeys and device-bound passkeys
 
-### 4.1. Synced passkey
+### 4.1. Synced passkeys
 
-Nhà cung cấp có thể sao lưu và làm credential khả dụng trên các thiết bị được liên kết theo mô hình của họ. Người dùng có thể dùng cùng passkey trên thiết bị mới khi môi trường và tài khoản provider đáp ứng điều kiện.
+A provider can back up and make credentials available across linked devices under its model. Users can use the same passkey on a new device when the environment and provider account meet requirements.
 
-Không suy ra credential chỉ tồn tại trên chiếc điện thoại đã tạo nó. Cũng không suy ra mọi thiết bị hoặc mọi password manager tự đồng bộ chéo cho nhau.
+Do not assume a credential exists solely on the phone that created it. Nor should you assume every device or password manager automatically syncs across ecosystems.
 
-### 4.2. Device-bound passkey
+### 4.2. Device-bound passkeys
 
-Credential được gắn với authenticator hoặc thiết bị theo mô hình không đồng bộ vật liệu khóa sang các thiết bị khác. Một khóa bảo mật có hỗ trợ phù hợp là một ví dụ có thể gặp.
+The credential is tied to an authenticator or device under a model that does not sync key material to other devices. A security key with appropriate support is a typical example.
 
-Điều này tạo yêu cầu rõ hơn về dự phòng: mất authenticator có thể đồng nghĩa không còn dùng được credential đó, trừ khi đã có credential hoặc đường khôi phục khác.
+This raises clear redundancy needs: losing the authenticator can mean losing that credential unless another credential or recovery path already exists.
 
-### 4.3. So sánh theo yêu cầu vận hành
+### 4.3. Comparing by operational requirements
 
-| Khía cạnh | Đồng bộ | Gắn thiết bị |
+| Aspect | Synced | Device-bound |
 | --- | --- | --- |
-| Nơi dùng credential | Có thể có trên nhiều thiết bị thuộc hệ sinh thái/provider phù hợp | Phụ thuộc authenticator giữ credential |
-| Khôi phục | Có thể dựa thêm vào cơ chế khôi phục provider | Thường cần authenticator/credential dự phòng hoặc quy trình RP |
-| Quản lý thiết bị | Cần xét tài khoản provider và những bản sao được đồng bộ | Cần quản lý thiết bị/khóa cụ thể |
-| Phù hợp chính sách nào | Tùy yêu cầu khả năng sử dụng và đảm bảo | Tùy yêu cầu ràng buộc thiết bị và quản trị |
+| Where credential can be used | Potentially on multiple devices within compatible ecosystem/provider | Tied to the authenticator holding the credential |
+| Recovery | Can additionally rely on provider recovery mechanisms | Usually requires backup authenticators/credentials or RP workflow |
+| Device management | Must consider provider account and synced copies | Must manage specific devices/keys |
+| Policy fit | Depends on usability and assurance goals | Depends on device-binding and governance requirements |
 
-Mô hình đồng bộ và gắn thiết bị là thuộc tính của credential/provider, không đồng nghĩa với cách nó kết nối ở lần đăng nhập. Cả hai có thể được dùng trong những trải nghiệm same-device hoặc cross-device được hỗ trợ. [FIDO Alliance về các mô hình passkey](https://fidoalliance.org/passkeys/).
+Synced vs. device-bound describes the credential/provider model, not how it connects during a specific login. Both can be used in supported same-device or cross-device experiences. [FIDO Alliance on passkey models](https://fidoalliance.org/passkeys/).
 
-## 5. Yêu cầu HTTPS, origin và RP ID
+## 5. HTTPS, origin, and RP ID requirements
 
 ### 5.1. Secure context
 
-WebAuthn trên web cần môi trường bảo mật phù hợp. Production nên sử dụng HTTPS với chứng chỉ được trình duyệt tin cậy và hostname ổn định.
+WebAuthn on the web requires a suitable secure context. Production should use HTTPS with browser-trusted certificates and a stable hostname.
 
-Một số ngữ cảnh phát triển như localhost có ngoại lệ được nền tảng xem là đáng tin cậy, nhưng không nên suy ra một địa chỉ IP hoặc một hostname HTTP nội bộ bất kỳ sẽ hoạt động tương tự.
+Some development contexts like localhost receive platform trust exceptions, but do not assume an arbitrary IP address or internal HTTP hostname will work the same way.
 
-Trong triển khai qua reverse proxy, cần bảo đảm URL công khai, scheme và hostname mà Keycloak sử dụng nhất quán với những gì trình duyệt nhìn thấy.
+Behind a reverse proxy, ensure the public URL, scheme, and hostname used by Keycloak match what the browser sees.
 
-### 5.2. Origin và RP ID không phải cùng một chuỗi
+### 5.2. Origin and RP ID are not the same string
 
-Ví dụ:
+Example:
 
 ```text
 Origin: https://sso.example.test:8443
 RP ID:  sso.example.test
 ```
 
-Origin bao gồm scheme, host và port. RP ID là một định danh miền dùng để ràng buộc phạm vi credential, không chứa scheme, port hoặc đường dẫn realm.
+An origin includes scheme, host, and port. An RP ID is a domain identifier binding credential scope, containing no scheme, port, or realm path.
 
-Các chuỗi sau không phải RP ID đúng dạng chỉ vì chúng trông giống URL Keycloak:
+These strings are not valid RP IDs merely because they resemble Keycloak URLs:
 
 ```text
 https://sso.example.test
@@ -132,183 +132,183 @@ sso.example.test:8443
 sso.example.test/realms/training
 ```
 
-WebAuthn có quy tắc về mối quan hệ miền giữa origin và RP ID; không được đặt tùy ý một miền không liên quan. Những cơ chế mở rộng cho origin liên quan cần hỗ trợ và thiết kế riêng, không phải lý do để bỏ qua kiểm tra origin. [WebAuthn của W3C](https://www.w3.org/TR/webauthn-3/).
+WebAuthn enforces domain relationship rules between origin and RP ID; you cannot set an arbitrary unrelated domain. Extensions for related origins require explicit support and design, never skipping origin validation. [W3C WebAuthn](https://www.w3.org/TR/webauthn-3/).
 
-### 5.3. RP ID trong Keycloak
+### 5.3. RP ID in Keycloak
 
-Keycloak có trường **Relying Party ID** trong chính sách WebAuthn. Khi để trống, hành vi mặc định liên quan hostname của URL Keycloak; cần đọc cấu hình và phiên bản thực tế thay vì suy ra từ URL nội bộ container.
+Keycloak provides a **Relying Party ID** field in the WebAuthn policy. When left blank, default behavior relates to the Keycloak URL hostname; inspect actual configuration and version rather than assuming from internal container URLs.
 
-Một cấu hình minh họa:
+Illustrative configuration:
 
 ```text
 Public Keycloak URL: https://sso.example.test
 WebAuthn RP ID: sso.example.test
 ```
 
-Nếu có nhiều ứng dụng cùng dùng Keycloak tập trung, credential gắn với RP WebAuthn tại Keycloak. Nó không cần được đăng ký lại cho mỗi application domain chỉ vì các ứng dụng là những OIDC client khác nhau.
+When multiple applications share centralized Keycloak, credentials bind to Keycloak's WebAuthn RP. They do not need re-registration per application domain merely because applications are separate OIDC clients.
 
-### 5.4. Thay domain là thay đổi quan trọng
+### 5.4. Changing domains is a major change
 
-Credential đã đăng ký bị ràng buộc với RP ID. Chuyển từ `sso-old.example.test` sang một RP ID khác không nên được xem là thay CNAME hoặc đổi giao diện đơn giản.
+Registered credentials are bound to an RP ID. Moving from `sso-old.example.test` to a different RP ID should not be treated like a simple CNAME swap or UI edit.
 
-Cần thiết kế việc chuyển hostname/RP ID, duy trì khả năng đăng nhập và đăng ký lại khi cần. Không giả định đổi trường RP ID làm toàn bộ credential cũ tự sử dụng được ở miền mới.
+Plan hostname/RP ID transitions, login continuity, and re-enrollment where needed. Do not assume changing the RP ID field makes all old credentials work automatically on the new domain.
 
-Đường dẫn `/realms/tenant-a` và `/realms/tenant-b` không tạo ra hai RP ID chỉ bằng path. Đồng thời, credential và user mapping vẫn thuộc cấu hình realm của Keycloak; không suy ra passkey đăng ký ở một realm tự đăng nhập được ở realm khác.
+Paths `/realms/tenant-a` and `/realms/tenant-b` do not create two RP IDs solely by path. Meanwhile, credential and user mappings still belong to Keycloak realm configuration; do not assume a passkey registered in one realm automatically logs into another realm.
 
-## 6. Trình duyệt, hệ điều hành và authenticator đều phải phù hợp
+## 6. Browser, OS, and authenticator must all align
 
-Chuỗi thực tế có thể gồm:
+The actual chain can include:
 
 ```text
-Phiên bản Keycloak và theme
-→ trình duyệt
-→ hệ điều hành
+Keycloak version and theme
+→ browser
+→ operating system
 → authenticator/passkey provider
-→ phương thức kết nối hoặc đồng bộ
+→ connection or sync mechanism
 ```
 
-### 6.1. Hỗ trợ WebAuthn cơ bản chưa bảo đảm mọi tính năng
+### 6.1. Basic WebAuthn support does not guarantee every feature
 
-Một môi trường có thể hỗ trợ xác thực bằng security key nhưng chưa có cùng khả năng autofill, passkey đồng bộ hoặc cross-device như môi trường khác.
+An environment might support security key authentication without having identical autofill, synced passkey, or cross-device support as another environment.
 
-Cần phân biệt:
+Distinguish:
 
-| Khả năng | Câu hỏi kiểm tra |
+| Capability | Check question |
 | --- | --- |
-| WebAuthn API | Có thể bắt đầu đăng ký/xác thực credential không? |
-| User-verifying platform authenticator | Có phương thức xác minh user trên nền tảng phù hợp không? |
-| Discoverable credential | Có thể chọn credential mà không cần server liệt kê ID trước không? |
-| Conditional UI | Có thể gợi ý passkey trong autofill không? |
-| Modal UI | Có thể mở hộp thoại chọn phương thức/credential không? |
-| Hybrid/cross-device | Có thể dùng passkey ở một thiết bị khác không? |
-| Provider đồng bộ | Credential có khả dụng trên thiết bị hiện tại không? |
+| WebAuthn API | Can credential registration/authentication start? |
+| User-verifying platform authenticator | Is a compatible platform user-verification method available? |
+| Discoverable credential | Can credentials be chosen without the server listing IDs first? |
+| Conditional UI | Can passkeys be suggested in autofill? |
+| Modal UI | Can an explicit method/credential picker dialog open? |
+| Hybrid/cross-device | Can a passkey on another device be used? |
+| Sync provider | Is the credential available on the current device? |
 
-Khả năng thay đổi theo phiên bản browser/OS, provider bổ sung và chính sách doanh nghiệp. Dùng ma trận hỗ trợ hiện hành làm điểm xuất phát, rồi kiểm thử chính môi trường mục tiêu. [Ma trận thiết bị dành cho bên triển khai trên passkeys.dev](https://passkeys.dev/device-support/).
+Capabilities vary by browser/OS version, third-party providers, and enterprise policies. Use an up-to-date support matrix as a starting point, then test your exact target environments. [Implementer device support matrix at passkeys.dev](https://passkeys.dev/device-support/).
 
-### 6.2. PIN hoặc mã khóa thiết bị có thể đủ cho user verification
+### 6.2. PIN or device passcode can suffice for user verification
 
-Không bắt buộc mọi passkey đều cần cảm biến vân tay hoặc camera. Xác minh user có thể sử dụng PIN, mã khóa thiết bị hoặc cơ chế mà nền tảng hỗ trợ và chính sách RP chấp nhận.
+Not every passkey requires a fingerprint sensor or camera. User verification can use a PIN, device passcode, or another platform-supported mechanism accepted by RP policy.
 
-Một máy không có cảm biến sinh trắc học vẫn có thể sử dụng passkey qua phương thức khác. Ngược lại, có cảm biến không bảo đảm nó đã được thiết lập hoặc được browser cho phép sử dụng cho WebAuthn.
+A machine without biometric hardware can still use passkeys via another mechanism. Conversely, having a sensor does not guarantee it is configured or permitted by the browser for WebAuthn.
 
-### 6.3. Private browsing và môi trường nhúng
+### 6.3. Private browsing and embedded environments
 
-Cửa sổ riêng tư, webview, trình duyệt nhúng và remote desktop có thể có các giới hạn khác với trình duyệt thông thường. Không dùng việc đăng nhập thành công trên một máy để suy ra mọi webview đều hỗ trợ.
+Private windows, webviews, embedded browsers, and remote desktops can impose restrictions compared to standard browsers. Do not extrapolate login success on one machine to assume all webviews support passkeys.
 
-Với ứng dụng native, cần chọn luồng tích hợp danh tính và cơ chế trình duyệt hệ thống phù hợp. Không biến việc dùng webview không tương thích thành lý do bỏ kiểm tra xác thực.
+For native apps, choose appropriate identity integration flows and system browser mechanisms. Never turn an incompatible webview into an excuse to bypass authentication checks.
 
-## 7. User presence, user verification và discoverable credential
+## 7. User presence, user verification, and discoverable credentials
 
-### 7.1. User presence không đồng nghĩa user verification
+### 7.1. User presence is not user verification
 
-Một thao tác chạm vào khóa có thể chứng minh có người đang tương tác với authenticator, nhưng không nhất thiết chứng minh người đó đã được xác minh bằng PIN hoặc sinh trắc học.
+Touching a key proves someone is interacting with the authenticator, not necessarily that the person was verified via PIN or biometrics.
 
-**User Verification**, viết tắt UV, là thuộc tính cần được yêu cầu và kiểm tra khi chính sách đòi hỏi. Đừng suy ra “người dùng có bấm vào khóa” tương đương mọi yêu cầu xác thực mạnh.
+**User Verification**, abbreviated UV, is a property that must be required and checked when policy demands it. Do not equate "the user tapped the key" with meeting all strong-authentication requirements.
 
-### 7.2. Discoverable credential phục vụ trải nghiệm không cần nhập username trước
+### 7.2. Discoverable credentials enable username-less experiences
 
-Credential có khả năng discoverable cho phép authenticator/provider tìm ra tài khoản phù hợp với RP để người dùng lựa chọn.
+A discoverable credential lets the authenticator/provider locate accounts matching the RP for user selection.
 
-Điều này hữu ích cho trải nghiệm loginless: user không cần gõ username trước để server xác định danh sách credential.
+This enables loginless flows: the user does not need to type a username first for the server to look up a credential list.
 
-Một khóa chỉ hỗ trợ FIDO/U2F kiểu cũ hoặc không có khả năng UV/discoverable phù hợp có thể không đáp ứng mục tiêu passwordless/loginless. Cần kiểm tra tính năng thực tế, không chỉ nhãn “security key”.
+Older FIDO/U2F-only keys or keys lacking suitable UV/discoverable capabilities may not meet passwordless/loginless goals. Check actual capabilities, not just the label "security key."
 
-### 7.3. Cấu hình Keycloak cho passwordless
+### 7.3. Keycloak configuration for passwordless
 
-Trong **WebAuthn Passwordless Policy**, Keycloak có các chính sách liên quan như:
+In **WebAuthn Passwordless Policy**, Keycloak includes relevant settings such as:
 
 - User Verification Requirement.
 - Discoverable Credential.
 - Signature Algorithms.
 - Authenticator Attachment.
-- RP ID và những ràng buộc khác.
+- RP ID and other constraints.
 
-Tài liệu Keycloak mô tả UV và discoverable credential là những yêu cầu quan trọng cho loginless/passwordless. [Hướng dẫn WebAuthn passwordless và loginless của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html#_webauthn_loginless).
+Keycloak documentation describes UV and discoverable credentials as essential requirements for loginless/passwordless authentication. [Keycloak WebAuthn passwordless and loginless guide](https://www.keycloak.org/docs/latest/server_admin/index.html#_webauthn_loginless).
 
-Không thay các ràng buộc xuống mức dễ hơn chỉ để một thiết bị cũ đăng ký được khi điều đó làm mất yêu cầu bảo mật đã đặt ra.
+Do not relax constraints just so a legacy device can register if doing so breaks established security requirements.
 
-## 8. Platform, cross-platform và cross-device không phải một trục
+## 8. Platform, cross-platform, and cross-device are not the same axis
 
 ### 8.1. Platform authenticator
 
-Authenticator gắn với nền tảng thiết bị đang sử dụng là một kiểu triển khai thường gặp. Browser có thể phối hợp với cơ chế xác minh của hệ điều hành hoặc provider được nền tảng hỗ trợ.
+An authenticator built into the device platform being used is a common deployment model. The browser coordinates with OS verification mechanisms or platform-supported providers.
 
 ### 8.2. Cross-platform authenticator
 
-Authenticator có thể được kết nối từ bên ngoài, chẳng hạn qua USB hoặc NFC khi thiết bị và browser hỗ trợ.
+An external authenticator connected over USB or NFC when supported by device and browser.
 
-Chọn attachment `platform` không tự chứng minh credential là device-bound. Một credential của nền tảng có thể được provider đồng bộ. Ngược lại, một security key gắn thiết bị vẫn có thể dùng trên nhiều máy bằng cách mang khóa theo.
+Choosing attachment `platform` does not prove a credential is device-bound; a platform credential can be synced by a provider. Conversely, a device-bound security key can still be used across machines by carrying the key.
 
 ### 8.3. Cross-device authentication
 
-Người dùng có thể mở trang Keycloak trên máy tính nhưng dùng passkey trên điện thoại để xác thực. Trải nghiệm thường gồm chọn thiết bị khác, quét mã QR và xác minh trên điện thoại.
+A user can open Keycloak on a desktop and authenticate with a passkey on a phone. The flow typically involves choosing another device, scanning a QR code, and verifying on the phone.
 
-Với luồng hybrid phổ biến, Bluetooth được dùng để xác minh tính gần nhau của hai thiết bị; còn khả năng kết nối và truyền thông cần theo yêu cầu triển khai của nền tảng. Không coi việc nhìn thấy hoặc gửi một ảnh QR là đủ để dùng passkey từ một vị trí tùy ý. [FIDO Alliance về cross-device authentication](https://fidoalliance.org/passkeys/).
+In common hybrid flows, Bluetooth is used to verify proximity between the two devices, while connectivity and transport must satisfy platform implementation requirements. Seeing or sending a QR image is not enough to use a passkey from an arbitrary remote location. [FIDO Alliance on cross-device authentication](https://fidoalliance.org/passkeys/).
 
-Ví dụ môi trường Windows được Microsoft tài liệu hóa có yêu cầu Bluetooth và Internet trên cả máy Windows lẫn thiết bị di động cho các tình huống cross-device tương ứng. Mạng doanh nghiệp hoặc chính sách tắt Bluetooth có thể ảnh hưởng trải nghiệm này. [Yêu cầu passkey trên Windows](https://learn.microsoft.com/en-us/windows/security/identity-protection/passkeys/).
+For example, Microsoft's Windows documentation specifies Bluetooth and Internet requirements on both the Windows PC and mobile device for corresponding cross-device scenarios. Corporate networks or policies disabling Bluetooth can affect this flow. [Passkey requirements on Windows](https://learn.microsoft.com/en-us/windows/security/identity-protection/passkeys/).
 
-Không áp dụng yêu cầu Bluetooth cho mọi passkey: dùng passkey trên cùng thiết bị hoặc security key qua USB là những đường khác.
+Do not assume Bluetooth applies to every passkey: same-device passkeys or USB security keys take different paths.
 
-## 9. Chuẩn bị cấu hình passkey trong Keycloak
+## 9. Preparing passkey configuration in Keycloak
 
-### 9.1. Kiểm tra phiên bản và vị trí cấu hình
+### 9.1. Check version and UI location
 
-Tính năng passkey và nơi đặt switch trong giao diện đã thay đổi giữa các bản Keycloak. Tài liệu hiện hành mô tả **Enable Passkeys** trong khu vực tùy chỉnh màn hình Login của realm, kèm đường tới WebAuthn Passwordless Policy; tài liệu bản cũ có thể đặt switch trong trang policy.
+Passkey features and UI toggle placement have changed across Keycloak releases. Current documentation describes **Enable Passkeys** under the realm's Login screen settings alongside a link to WebAuthn Passwordless Policy, whereas older releases may place switches inside the policy page.
 
-Cần làm theo tài liệu đúng bản đang chạy, đặc biệt khi có theme hoặc flow tùy chỉnh.
+Follow documentation for your exact running version, especially when using custom themes or flows.
 
-### 9.2. Bật đăng ký passwordless WebAuthn
+### 9.2. Enable passwordless WebAuthn registration
 
-Kiểm tra required action **WebAuthn Register Passwordless** được bật. Đây là biến thể passwordless, không mặc nhiên giống **WebAuthn Register** dùng cho ngữ cảnh yếu tố thứ hai.
+Verify the **WebAuthn Register Passwordless** required action is enabled. This is the passwordless variant, distinct from **WebAuthn Register** used for second-factor contexts.
 
-User cần có một đường được xác minh phù hợp để đăng ký credential cho đúng tài khoản, chẳng hạn từ Account Console hoặc required action được tổ chức quản lý.
+Users need an appropriately verified path to register a credential to the right account, such as via Account Console or a managed required action.
 
-### 9.3. Kiểm tra policy và flow hiệu lực
+### 9.3. Verify effective policy and flow
 
-Xác nhận:
+Confirm:
 
 ```text
-Realm và user mục tiêu
+Target realm and user
 WebAuthn Passwordless Policy
-RP ID và public origin
-UV và discoverable credential
-Thuật toán chữ ký tương thích
-Authenticator attachment/attestation nếu có yêu cầu
-Browser binding và client override
-Theme có hỗ trợ giao diện cần dùng
+RP ID and public origin
+UV and discoverable credential
+Compatible signature algorithms
+Authenticator attachment/attestation if required
+Browser binding and client overrides
+Theme supporting the required UI
 ```
 
-Không giới hạn thuật toán hoặc loại authenticator theo phỏng đoán. Chính sách quá chặt có thể loại bỏ thiết bị hợp lệ; chính sách quá rộng có thể không đáp ứng yêu cầu đảm bảo của tổ chức.
+Do not restrict algorithms or authenticator types by guesswork. Overly strict settings lock out valid devices; overly broad settings may miss organizational assurance goals.
 
-Nếu bắt buộc device-bound hoặc một nhóm authenticator nhất định, cần sử dụng bằng chứng và khả năng kiểm soát được hỗ trợ ở phiên bản triển khai. Attachment hoặc việc thấy “vân tay” trên màn hình không đủ để chứng minh kiểu lưu trữ khóa.
+If device-bound keys or specific authenticator classes are mandatory, use supported verification evidence and controls in your deployed version. Attachment settings or seeing "fingerprint" on screen do not prove key storage properties.
 
-### 9.4. Bật trải nghiệm passkey trên form
+### 9.4. Enable passkey experience on the login form
 
-Sau khi cấu hình chính sách và required action, bật tích hợp passkey theo phiên bản. Thử cả user đã có credential và user chưa đăng ký.
+After configuring policies and required actions, enable passkey integration per your version. Test both users who have credentials and users who have not yet registered.
 
-Keycloak hỗ trợ tích hợp passkey trên các form đăng nhập mặc định qua autofill/conditional UI và modal UI. Những bản flow/theme cũ cần được kiểm tra để xác nhận chúng sử dụng các execution và giao diện tương thích. [Hướng dẫn passkeys của Keycloak](https://www.keycloak.org/docs/latest/server_admin/index.html#_passkeys).
+Keycloak supports passkey integration on default login forms via autofill/conditional UI and modal UI. Older custom flows or themes must be checked to confirm they use compatible executions and templates. [Keycloak passkeys guide](https://www.keycloak.org/docs/latest/server_admin/index.html#_passkeys).
 
-## 10. Conditional UI và modal UI
+## 10. Conditional UI and modal UI
 
-### 10.1. Conditional UI/autofill
+### 10.1. Conditional UI / autofill
 
-Trình duyệt có thể gợi ý tài khoản/passkey khi user tương tác với ô username phù hợp. Không có hộp thoại hiện ngay khi tải trang chưa chắc là lỗi: đó có thể là hành vi đúng của chế độ conditional.
+The browser can suggest accounts/passkeys when the user interacts with an eligible username field. Not seeing a popup immediately on page load is not necessarily a bug—it may be normal conditional UI behavior.
 
 ### 10.2. Modal UI
 
-Nút **Sign in with Passkey** có thể mở hộp thoại rõ ràng để user chọn credential, security key hoặc thiết bị khác theo những phương thức môi trường hỗ trợ.
+A **Sign in with Passkey** button can open an explicit dialog for choosing a credential, security key, or another device per environment support.
 
-Nếu autofill không hiển thị một credential, modal UI vẫn có thể cung cấp lựa chọn khác. Không kết luận “passkey bị mất” chỉ từ danh sách autofill trống.
+If autofill does not list a credential, modal UI can still offer other options. Never conclude "passkeys are gone" solely from an empty autofill list.
 
-### 10.3. Mediation là điều khiển tương tác, không phải chính sách phân quyền
+### 10.3. Mediation controls interaction, not authorization policy
 
-Keycloak có cấu hình Passkey Mediation theo khả năng phiên bản. Nó ảnh hưởng cách trình duyệt mời user dùng passkey, không thay thế việc flow thực sự yêu cầu một mức xác thực hay API kiểm tra quyền.
+Keycloak exposes Passkey Mediation settings depending on version capabilities. This shapes how the browser prompts the user for a passkey; it does not replace flow-level authentication enforcement or API authorization checks.
 
-Một hộp thoại có chữ “required” hoặc nút passkey nổi bật không chứng minh mọi nhánh đăng nhập khác đã bị vô hiệu hóa. Cần xem flow và chính sách tổng thể.
+A prompt labeled "required" or a prominent passkey button does not prove every other login branch is disabled. Inspect the overall flow and policy.
 
-## 11. Đo khả năng trình duyệt mà không suy diễn quá mức
+## 11. Probing browser capabilities without over-interpreting
 
-Đoạn JavaScript sau chỉ phục vụ chẩn đoán khả năng API tại origin đang kiểm tra:
+The following JavaScript serves only to diagnose API capabilities at the inspected origin:
 
 ```javascript
 async function inspectPasskeyCapabilities() {
@@ -343,127 +343,127 @@ async function inspectPasskeyCapabilities() {
 }
 ```
 
-Ý nghĩa và giới hạn:
+Meaning and limits:
 
-| Kết quả | Có thể suy ra | Không thể suy ra |
+| Result | Can be inferred | Cannot be inferred |
 | --- | --- | --- |
-| WebAuthn API có mặt | Browser cung cấp API tương ứng | User đã có passkey cho realm này |
-| Platform UV khả dụng | Có khả năng nền tảng phù hợp theo phép kiểm tra | Mọi policy Keycloak sẽ chấp nhận nó |
-| Platform UV không khả dụng | Đường platform đó không sẵn sàng theo phép kiểm tra | Không thể dùng security key hoặc thiết bị khác |
-| Conditional UI khả dụng | Browser công bố khả năng này | Autofill luôn có credential và luôn hiển thị |
+| WebAuthn API present | Browser exposes the corresponding API | User already has a passkey for this realm |
+| Platform UV available | Compatible platform capability exists per check | Every Keycloak policy will accept it |
+| Platform UV unavailable | That platform path is unavailable per check | Security keys or external devices cannot be used |
+| Conditional UI available | Browser advertises this capability | Autofill will always find and display a credential |
 
-Thực hiện chẩn đoán trong ngữ cảnh có liên quan đến trang Keycloak thực tế. Kết quả ở application origin khác không chứng minh toàn bộ cấu hình RP ID/origin của Keycloak đúng.
+Run diagnostics in the context of the actual Keycloak origin. Results on a different application origin do not validate Keycloak's RP ID/origin configuration.
 
-Không dùng phép kiểm tra khả năng client làm bằng chứng xác thực. Quyết định xác thực vẫn thuộc việc Keycloak kiểm tra registration/assertion.
+Never use client capability checks as authentication proof. Authentication decisions remain with Keycloak validating registration/assertions.
 
-## 12. Quy trình đăng ký và kiểm thử trải nghiệm
+## 12. Registration workflow and experience testing
 
-### 12.1. Đăng ký
+### 12.1. Registration
 
-1. Xác thực user qua một đường đáng tin cậy đã có.
-2. Bắt đầu WebAuthn Register Passwordless cho đúng user.
-3. Chọn nơi lưu passkey mà nền tảng cung cấp.
-4. Hoàn tất UV/tương tác theo yêu cầu.
-5. Đặt tên dễ nhận biết cho credential nếu giao diện cho phép.
-6. Xác minh credential xuất hiện trong quản lý tài khoản.
+1. Authenticate the user through an existing trusted path.
+2. Start WebAuthn Register Passwordless for the right user.
+3. Select the passkey storage destination offered by the platform.
+4. Complete UV/interaction as required.
+5. Give the credential a recognizable label if the UI allows.
+6. Verify the credential appears in account management.
 
-Cần bảo vệ việc thêm passkey bằng chính sách tái xác thực và quản lý tài khoản phù hợp. Một kẻ đã chiếm được phiên không nên dễ dàng gắn credential mới rồi giữ quyền truy cập lâu dài.
+Protect adding a passkey with appropriate re-authentication and account management policies. An attacker who hijacked a session must not easily attach a new credential for persistent access.
 
-### 12.2. Đăng nhập lại
+### 12.2. Re-authentication test
 
-Dùng ngữ cảnh trình duyệt thử phù hợp để không bị cookie SSO che khuất bước xác thực passkey. Thử cả đường autofill và nút modal.
+Use a clean test browser context so SSO cookies do not mask the passkey step. Test both autofill and the modal button.
 
-Kiểm tra rằng user vào đúng tài khoản, đúng realm và đúng client. Một danh sách chọn tài khoản trên thiết bị không phải bằng chứng cuối cùng; cần kiểm tra kết quả xác thực tại Keycloak và ứng dụng.
+Verify the user enters the right account, realm, and client. A device account picker is not final proof; inspect Keycloak and application authentication outcomes.
 
-### 12.3. Kiểm tra tác động với MFA và mức xác thực
+### 12.3. Checking impact on MFA and authentication levels
 
-Một passkey với UV phù hợp có thể được chính sách chấp nhận là đường xác thực mạnh. Tuy nhiên, việc có passkey không tự gán mọi mức ACR hoặc quyền nghiệp vụ.
+A passkey with proper UV can satisfy strong authentication under policy. However, having a passkey does not automatically grant every ACR level or business permission.
 
-Cây flow mặc định hoặc bản tùy chỉnh có thể bỏ qua một nhánh 2FA khi đã xác thực bằng passkey theo thiết kế. Cần xác định đó là hành vi mong muốn và kiểm tra các claim/mức mà ứng dụng dựa vào, thay vì đếm số màn hình OTP xuất hiện.
+Default or custom flow trees may skip a 2FA branch after passkey login by design. Confirm that is intended and inspect the claims/levels applications rely on, rather than counting how many OTP screens appeared.
 
-## 13. Mất thiết bị, đồng bộ và thu hồi
+## 13. Lost devices, syncing, and revocation
 
-### 13.1. Chuẩn bị credential dự phòng
+### 13.1. Prepare backup credentials
 
-Trước khi yêu cầu người dùng bỏ hoàn toàn các đường cũ, tổ chức cần có cách xử lý mất thiết bị/provider. Có thể cho phép nhiều credential và quy trình khôi phục được kiểm soát theo chính sách.
+Before asking users to drop legacy methods entirely, organizations need a plan for lost devices or providers. Allow multiple credentials and policy-controlled recovery procedures.
 
-Không biến đường khôi phục thành cách bỏ qua mọi yêu cầu bảo vệ. Việc xác minh đúng chủ tài khoản trước khi thêm lại passkey quan trọng ngang với luồng đăng nhập thường.
+Never turn recovery into a bypass around all protections. Verifying the true account owner before re-adding a passkey is as critical as regular login.
 
-### 13.2. Xóa ở Keycloak và xóa ở provider là hai việc khác nhau
+### 13.2. Deleting in Keycloak vs. deleting at the provider
 
-Xóa credential ở Keycloak làm mất bản ghi public credential được RP chấp nhận cho các lần xác thực mới tương ứng. Việc này không tự bảo đảm bản passkey đã biến mất khỏi mọi thiết bị hoặc provider.
+Deleting a credential in Keycloak removes the public credential record accepted by the RP for future authentications. It does not guarantee the passkey vanished from all devices or providers.
 
-Ngược lại, xóa bản passkey ở một thiết bị không nhất thiết xóa mọi bản đồng bộ hoặc bản ghi credential phía Keycloak. Cần kiểm tra chức năng thực tế của provider và Account Console.
+Conversely, deleting a passkey on one device does not necessarily remove synced copies or the credential record in Keycloak. Verify actual behavior of providers and Account Console.
 
-### 13.3. Một credential đồng bộ có thể đại diện nhiều thiết bị
+### 13.3. One synced credential can represent multiple devices
 
-Nếu cùng credential được đồng bộ, thu hồi bản ghi đó ở RP có thể ảnh hưởng tất cả những bản sao dùng cùng credential, không chỉ chiếc điện thoại vừa bị mất.
+If the same credential is synced, revoking that record at the RP affects all copies sharing that credential—not solely the lost phone.
 
-Do đó, không đặt tên thao tác “đăng xuất riêng điện thoại” nếu thực tế đang xóa một passkey chung. Quản lý thiết bị ở provider, kết thúc phiên ở ứng dụng/Keycloak và thu hồi credential là những phạm vi khác nhau.
+Therefore, do not label an action "log out phone only" when it deletes a shared passkey. Provider device management, app/Keycloak session termination, and credential revocation are distinct scopes.
 
-### 13.4. Thu hồi credential không tự thu hồi mọi phiên
+### 13.4. Revoking a credential does not revoke all sessions
 
-Một user đã có phiên SSO hoặc access token trước đó có thể cần được xử lý riêng theo mục tiêu sự cố. Không coi việc xóa một passkey là bằng chứng mọi thiết bị đã mất quyền truy cập ngay.
+A user with an existing SSO session or access token may require separate handling per incident goals. Do not treat deleting a passkey as proof all devices lost access immediately.
 
-## 14. Bảng chẩn đoán yêu cầu môi trường
+## 14. Environment troubleshooting table
 
-| Hiện tượng | Các điểm nên kiểm tra |
+| Symptom | Points to inspect |
 | --- | --- |
-| Không có nút passkey | Phiên bản, Enable Passkeys, flow hiệu lực và theme |
-| Có nút nhưng API không chạy | Secure context, browser/webview và chính sách nền tảng |
-| Browser báo lỗi bảo mật RP/origin | Public hostname, RP ID, scheme, proxy và domain thực tế |
-| Đăng ký không thành công | UV, discoverable credential, thuật toán, attachment, attestation và khả năng authenticator |
-| Autofill trống | Có credential cho đúng RP chưa, conditional UI và provider đang hoạt động |
-| Cùng thiết bị dùng được, máy khác không | Đồng bộ/provider, trình duyệt/OS và cách dùng cross-device |
-| QR không hoàn tất | Bluetooth/proximity, Internet và hỗ trợ hybrid của hai thiết bị |
-| Security key cũ không dùng passwordless được | FIDO2, UV, discoverable credential và dung lượng/khả năng của khóa |
-| Cửa sổ thường dùng được, private window lỗi | Giới hạn của browser/nền tảng và nguồn passkey trong chế độ riêng tư |
-| Đổi domain xong credential cũ không dùng được | RP ID ràng buộc credential và kế hoạch chuyển đổi |
+| No passkey button | Version, Enable Passkeys, effective flow, and theme |
+| Button exists but API fails | Secure context, browser/webview, and platform policies |
+| Browser reports RP/origin security error | Public hostname, RP ID, scheme, proxy, and actual domain |
+| Registration fails | UV, discoverable credential, algorithms, attachment, attestation, and authenticator capability |
+| Empty autofill | Whether credential exists for right RP, conditional UI, and active provider |
+| Works on same device, fails elsewhere | Sync/provider, browser/OS, and cross-device support |
+| QR code fails to complete | Bluetooth/proximity, Internet, and hybrid support on both devices |
+| Old security key fails passwordless | FIDO2, UV, discoverable credential, and key capacity/features |
+| Normal window works, private window fails | Browser/platform limits and passkey source availability in private mode |
+| Old credentials fail after domain change | Credential RP ID binding and migration plan |
 
-Các lỗi WebAuthn như `NotAllowedError` có thể bao gồm hủy, timeout hoặc những tình huống không hoàn tất khác. Không tự coi chúng là bằng chứng mật mã “người dùng từ chối” hay “không có passkey”.
+WebAuthn errors like `NotAllowedError` can cover cancellation, timeout, or other incomplete states. Never treat them as cryptographic proof that "the user declined" or "no passkey exists."
 
-`SecurityError`, `NotSupportedError` hoặc `InvalidStateError` có thể hỗ trợ khoanh vùng, nhưng cần đối chiếu thao tác đăng ký/xác thực, cấu hình và hành vi browser. Không giảm ràng buộc policy chỉ từ một tên lỗi chung.
+`SecurityError`, `NotSupportedError`, or `InvalidStateError` help narrow issues down, but must be correlated with registration/authentication action, configuration, and browser behavior. Do not relax policy constraints based on a generic error name alone.
 
-## 15. Ma trận tương thích cần ghi theo khả năng
+## 15. Compatibility matrix recorded by capability
 
-Đừng chỉ ghi “Chrome: có” hoặc “điện thoại: hỗ trợ”. Một báo cáo hữu ích có dạng:
+Do not simply write "Chrome: yes" or "mobile: supported." A useful report looks like:
 
-| Trường | Nội dung cần ghi |
+| Field | What to record |
 | --- | --- |
-| Keycloak | Phiên bản, flow và theme |
-| Trình duyệt | Tên, phiên bản, chế độ thường/riêng tư |
-| Nền tảng | OS, phiên bản và chính sách quản trị liên quan |
-| Provider/authenticator | Nơi lưu passkey hoặc loại security key |
-| Credential | Passwordless, discoverable, UV và mô hình đồng bộ nếu đã xác minh |
-| Cách sử dụng | Same-device, USB/NFC hoặc hybrid cross-device |
-| Thao tác | Đăng ký, autofill login, modal login, tái xác thực |
-| Kết quả | Thành công, lỗi và bước chưa đáp ứng |
+| Keycloak | Version, flow, and theme |
+| Browser | Name, version, normal/private mode |
+| Platform | OS, version, and relevant managed policies |
+| Provider/authenticator | Passkey storage location or security key model |
+| Credential | Passwordless, discoverable, UV, and sync model if verified |
+| Usage mode | Same-device, USB/NFC, or hybrid cross-device |
+| Operation | Registration, autofill login, modal login, re-authentication |
+| Result | Success, error, and unmet steps |
 
-Các ca quan trọng:
+Important cases:
 
-1. Đăng ký và đăng nhập trên cùng thiết bị.
-2. Đăng nhập trên thiết bị khác có provider đồng bộ phù hợp.
-3. Dùng điện thoại qua cross-device khi môi trường hỗ trợ.
-4. Dùng security key đáp ứng policy.
-5. Tắt phương tiện kết nối cần thiết trong ca cross-device và quan sát lỗi.
-6. Hủy, timeout và không có credential phù hợp.
-7. Thử user chưa có passkey.
-8. Thử xóa credential và dùng lại.
-9. Thử thêm credential dự phòng và quy trình khôi phục.
-10. Thử sau thay đổi theme, flow hoặc nâng cấp browser/Keycloak.
+1. Registration and login on the same device.
+2. Login on another device with a compatible sync provider.
+3. Phone via cross-device when supported by environment.
+4. Security key meeting policy.
+5. Disabling required connectivity in cross-device cases and observing errors.
+6. Cancellation, timeout, and no matching credential.
+7. User without a passkey.
+8. Deleting a credential and retrying.
+9. Adding backup credentials and testing recovery.
+10. Retesting after theme, flow, or browser/Keycloak upgrades.
 
-## 16. Bài thực hành hoàn chỉnh
+## 16. End-to-end lab exercise
 
-Trong realm thử nghiệm:
+In a test realm:
 
-1. Ghi public Keycloak URL, origin thực tế và RP ID dự kiến.
-2. Kiểm tra HTTPS và cấu hình proxy liên quan.
-3. Bật WebAuthn Register Passwordless và cấu hình Passwordless Policy.
-4. Bật tích hợp passkey theo bản Keycloak đang chạy.
-5. Đăng ký passkey cho một user đã được xác minh.
-6. Thử đăng nhập bằng modal và conditional UI nếu hỗ trợ.
-7. Thử một môi trường khác hoặc một cách kết nối khác thuộc phạm vi triển khai.
-8. Ghi rõ khả năng nào được xác minh, khả năng nào chưa hỗ trợ.
-9. Thử credential dự phòng, thu hồi và hành vi phiên đang tồn tại.
+1. Record public Keycloak URL, actual origin, and intended RP ID.
+2. Verify HTTPS and related proxy settings.
+3. Enable WebAuthn Register Passwordless and configure Passwordless Policy.
+4. Enable passkey integration for your running Keycloak version.
+5. Register a passkey for a verified user.
+6. Test login via both modal and conditional UI if supported.
+7. Test a different environment or connection mode within deployment scope.
+8. Document which capabilities are verified and which are unsupported.
+9. Test backup credentials, revocation, and existing session behavior.
 
-Passkey giảm việc chia sẻ bí mật với website và ràng buộc xác thực với RP, nhưng triển khai vẫn cần quản lý phiên, thiết bị/provider và khôi phục tài khoản đúng chính sách. Một trải nghiệm đáng tin cậy bắt đầu từ ma trận khả năng đã kiểm chứng, hostname/RP ID ổn định và quy trình credential rõ ràng cho cả đăng ký, sử dụng và mất thiết bị.
+Passkeys eliminate shared website secrets and bind authentication to the RP, yet deployments still require session, device/provider, and policy-compliant account recovery management. A reliable experience starts with a verified capability matrix, stable hostname/RP ID, and clear credential workflows covering registration, daily use, and device loss.

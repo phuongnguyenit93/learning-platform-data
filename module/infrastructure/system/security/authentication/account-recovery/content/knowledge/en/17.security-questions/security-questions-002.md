@@ -1,306 +1,306 @@
-# Phân tích khả năng đoán câu trả lời của câu hỏi bảo mật
+# Guessability Analysis of Security Question Answers
 
-## 1. Vì sao câu trả lời đúng chưa chắc chứng minh đúng chủ tài khoản?
+## 1. Why a Correct Answer Does Not Necessarily Prove the True Account Owner
 
-Trong chương **Security Questions**, khả năng đoán câu trả lời là một trong những rủi ro quyết định việc câu hỏi bảo mật có thể được sử dụng đến đâu. Những câu như “Bạn sinh ở đâu?” hoặc “Tên trường đầu tiên của bạn là gì?” thường dựa vào thông tin cá nhân. Người dùng có thể nhớ được, nhưng người khác cũng có thể biết, tìm thấy hoặc suy đoán thông tin đó.
+In the **Security Questions** chapter, answer guessability is one of the risks that determines how far security questions can be used. Questions like "Where were you born?" or "What was the name of your first school?" typically rely on personal information. Users may remember them, but others can also know, find, or guess that information.
 
-**Một câu trả lời khó nghĩ ra đối với người lạ chưa chắc khó đoán đối với người đang nhắm vào một tài khoản cụ thể.** Mức độ an toàn phải được đánh giá theo những gì kẻ tấn công biết, cách hệ thống chấp nhận câu trả lời và số cơ hội thử thực tế.
+**An answer that is hard for a stranger to think of is not necessarily hard to guess for someone targeting a specific account.** Security level must be evaluated based on what the attacker knows, how the system accepts answers, and the actual number of attempt opportunities.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, hậu quả cần quan tâm không chỉ là một đáp án bị đoán trúng. Cần xem việc trả lời đúng có cho phép đặt lại mật khẩu, bỏ MFA, đăng ký passkey mới, thay kênh khôi phục hoặc tạo phiên đăng nhập hay không. Nếu một câu trả lời dễ đoán có thể mở đường cho những thao tác đó, nó trở thành điểm yếu trong toàn bộ luồng khôi phục.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, the consequence of concern is not merely one answer being guessed. One must examine whether answering correctly allows resetting a password, bypassing MFA, registering a new passkey, changing a recovery channel, or creating a login session. If an easily guessed answer can open the path to those operations, it becomes a weakness across the entire recovery flow.
 
-Bài học này hướng dẫn cách:
+This lesson explains how to:
 
-- Phân biệt số câu trả lời có thể có với xác suất kẻ tấn công đoán đúng.
-- Đánh giá phân bố câu trả lời, thông tin công khai và sự tương quan giữa nhiều câu hỏi.
-- Tính đến quy tắc chuẩn hóa, giới hạn thử và các kênh khôi phục khác nhau.
-- Thiết kế một phép đánh giá có thể giải thích được mà không thu thập thêm dữ liệu cá nhân không cần thiết.
-- Chuyển kết quả phân tích thành quyết định bảo mật cho luồng khôi phục tài khoản.
+- Distinguish the number of possible answers from the probability that an attacker guesses correctly.
+- Evaluate answer distributions, public information, and correlations across multiple questions.
+- Account for normalization rules, attempt limits, and different recovery channels.
+- Design an explainable evaluation without collecting unnecessary personal data.
+- Translate analysis results into security decisions for the account recovery flow.
 
-Các số liệu trong bài đều là **dữ liệu giả lập để giải thích phương pháp**, không phải thống kê thực tế về người dùng hoặc ngưỡng chấp nhận cho sản phẩm.
+All numbers in this lesson are **synthetic data to illustrate the methodology**, not actual user statistics or acceptance thresholds for a product.
 
-## 2. Xác định người đoán và mục tiêu của họ
+## 2. Identifying Guessers and Their Objectives
 
-### 2.1. Các đối thủ có lượng thông tin khác nhau
+### 2.1. Adversaries Have Different Amounts of Information
 
-| Đối thủ | Thông tin có thể có | Ảnh hưởng tới việc đoán |
+| Adversary | Information they may have | Impact on guessing |
 |---|---|---|
-| Người tấn công đại trà | Loại câu hỏi và các đáp án phổ biến trong một quần thể | Ưu tiên đáp án xuất hiện nhiều thay vì thử đều mọi đáp án |
-| Người nhắm một tài khoản | Hồ sơ công khai, địa phương, tổ chức, dấu vết nghề nghiệp | Thu hẹp và sắp xếp lại tập đáp án phù hợp với nạn nhân |
-| Người quen của chủ tài khoản | Quan hệ gia đình, trường học, tên gọi hoặc sự kiện đời sống | Có thể biết sẵn đáp án mà không cần dò kỹ thuật |
-| Người có dữ liệu bị lộ | Dữ liệu cá nhân hoặc câu trả lời từ một hệ thống khác | Có thể tái sử dụng thông tin hoặc suy ra câu trả lời tương đương |
-| Người đã lấy được một phần quyền truy cập | Phiên đăng nhập, email hoặc một bước khôi phục | Có thể nhìn thấy gợi ý, câu hỏi hoặc dùng nhiều đường thử hơn dự kiến |
+| Mass attacker | Question type and common answers in a population | Prioritizes frequent answers rather than trying all answers uniformly |
+| Targeted attacker on one account | Public profiles, locality, organizations, career traces | Narrows and re-ranks the candidate set suited to the victim |
+| Acquaintance of account owner | Family relationships, schools, nicknames, or life events | May already know the answer without technical probing |
+| Adversary with leaked data | Personal data or answers from another system | May reuse information or infer an equivalent answer |
+| Adversary with partial access | Login session, email, or a recovery step | May see hints, questions, or use more attempt paths than expected |
 
-Không lấy mức khó đối với người tấn công đại trà làm bảo đảm cho tài khoản đang bị nhắm mục tiêu. Câu trả lời về tiểu sử cũng không thể dễ dàng “thu hồi” theo cách thay một mã khôi phục ngẫu nhiên: người dùng không thể thay nơi sinh thật chỉ vì dữ liệu đã lộ.
+Do not treat difficulty for a mass attacker as a guarantee for an account under targeted attack. Biographical answers also cannot easily be "revoked" the way a random recovery code is replaced: a user cannot change their actual birthplace just because data leaked.
 
-### 2.2. Phân biệt đoán trực tuyến và dò ngoại tuyến
+### 2.2. Distinguishing Online Guessing and Offline Cracking
 
-**Đoán trực tuyến** xảy ra khi đối thủ gửi câu trả lời tới dịch vụ. Rủi ro phụ thuộc vào giới hạn thử thực sự, phản hồi của máy chủ, khả năng mở nhiều phiên và việc các kênh dùng chung ngân sách thử hay không.
+**Online guessing** occurs when an adversary submits answers to the service. Risk depends on actual attempt limits, server responses, ability to open multiple sessions, and whether channels share an attempt budget.
 
-**Dò ngoại tuyến** xảy ra khi đối thủ có dữ liệu kiểm chứng bị lộ và có thể thử trên tài nguyên của họ. Giới hạn tần suất của API không ngăn được kiểu dò này. Cách lưu trữ bí mật và độ khó đoán vốn có của đáp án đều có vai trò.
+**Offline cracking** occurs when an adversary holds leaked verification data and can test candidates on their own resources. API rate limits do not stop this type of search. How the secret is stored and the inherent unpredictability of the answer both play a role.
 
-Không suy ra một cơ chế an toàn ngoại tuyến chỉ vì hệ thống cho phép ít lần thử trực tuyến. Ngược lại, băm câu trả lời cẩn thận không ngăn được người quen nhập đúng đáp án ngay lần đầu.
+Do not infer that a mechanism is safe offline just because the system allows few online attempts. Conversely, carefully hashing answers does not stop an acquaintance from entering the right answer on the first try.
 
-### 2.3. Xác định điều kiện thắng
+### 2.3. Defining the Winning Condition
 
-Trước khi đo, cần viết rõ điều gì xảy ra sau một câu trả lời đúng:
+Before measuring, write down clearly what happens after a correct answer:
 
 ```text
-Trả lời đúng
-    -> chỉ hoàn tất một bước chưa đủ để khôi phục?
-    -> nhận token đặt lại mật khẩu?
-    -> được bỏ qua MFA?
-    -> được thay passkey hoặc kênh khôi phục?
-    -> được cấp phiên có quyền thay thông tin xác thực?
+Correct answer
+    -> only completes one step insufficient for recovery?
+    -> receives a password reset token?
+    -> allowed to bypass MFA?
+    -> allowed to replace a passkey or recovery channel?
+    -> granted a session with authority to change credentials?
 ```
 
-Xác suất trả lời đúng là một thành phần của rủi ro, không đồng nghĩa trực tiếp với xác suất chiếm đoạt tài khoản. Tuy nhiên, nếu đáp án đúng là điều kiện duy nhất để thực hiện một thao tác nhạy cảm, hai kết quả có thể nằm rất gần nhau về mặt luồng nghiệp vụ.
+The probability of answering correctly is one component of risk, not directly synonymous with the probability of account takeover. However, if a correct answer is the sole condition for performing a sensitive operation, the two outcomes can sit very close together in business flow terms.
 
-## 3. Không gian câu trả lời không phải phân bố xác suất
+## 3. The Answer Space Is Not a Probability Distribution
 
-Một câu hỏi có thể có hàng nghìn câu trả lời hợp lệ về mặt ngôn ngữ, nhưng phần lớn người dùng có thể tập trung vào một nhóm nhỏ. Kẻ tấn công không cần chọn ngẫu nhiên đều trên toàn bộ không gian đó.
+A question may have thousands of linguistically valid answers, yet most users may concentrate on a small group. An attacker does not need to pick uniformly at random across that entire space.
 
-Các dấu hiệu sau không đủ để kết luận câu trả lời mạnh:
+The following signs are not enough to conclude an answer is strong:
 
-- Có nhiều ký tự hoặc nhiều từ.
-- Có thể nhập dấu, chữ hoa và dấu câu.
-- Có rất nhiều địa điểm, tên người hoặc sự kiện trên thế giới.
-- Một câu trả lời chỉ xuất hiện một lần trong một mẫu dữ liệu nhỏ.
-- Chủ tài khoản cho rằng “chắc không ai biết”.
+- Having many characters or many words.
+- Accepting diacritics, uppercase letters, and punctuation.
+- There being many places, personal names, or events in the world.
+- An answer appearing only once in a small data sample.
+- The account owner assuming "surely nobody knows."
 
-Ví dụ, một tên địa điểm dài có thể xuất hiện nguyên văn trên hồ sơ công khai. Một câu trả lời ngắn được sinh ngẫu nhiên có thể khó đoán hơn nhiều. Độ dài chỉ có ý nghĩa khi gắn với cách giá trị được tạo và phân bố thực tế của nó.
+For example, a long place name might appear verbatim on a public profile. A short randomly generated answer can be far harder to guess. Length is only meaningful when tied to how the value is generated and its actual distribution.
 
-Nếu có `N` đáp án và chúng thực sự có xác suất bằng nhau, xác suất đoán đúng trong một lần là `1/N`. Nhưng đó là **giả định phân bố đều**, không phải hệ quả của việc đếm được `N` chuỗi khác nhau.
+If there are `N` answers and they truly have equal probability, the probability of guessing correctly in one try is `1/N`. But that is a **uniform distribution assumption**, not a consequence of counting `N` distinct strings.
 
-Vì vậy, báo cáo “câu hỏi có 100 đáp án nên có khoảng 6,64 bit” chỉ đúng trong mô hình đều đó. Không được gán con số này cho dữ liệu câu trả lời cá nhân khi chưa kiểm tra phân bố và thông tin mà đối thủ có.
+Therefore, reporting "the question has 100 answers so it has about 6.64 bits" is only true in that uniform model. This figure must not be assigned to personal answer data without checking the distribution and the information an adversary holds.
 
-## 4. Mô hình xác suất đoán đúng
+## 4. Guessing Probability Model
 
-### 4.1. Xác suất cần có điều kiện theo thông tin của đối thủ
+### 4.1. Probability Must Be Conditioned on Adversary Information
 
-Ký hiệu:
+Notation:
 
-- `Q`: câu hỏi được đưa ra.
-- `A`: câu trả lời của chủ tài khoản.
-- `X`: thông tin mà đối thủ đã biết, kể cả gợi ý do hệ thống cung cấp.
-- `N(A)`: câu trả lời sau quy tắc chuẩn hóa chính thức của hệ thống.
-- `c`: một giá trị chuẩn hóa được chấp nhận.
+- `Q`: the question presented.
+- `A`: the account owner's answer.
+- `X`: information the adversary already knows, including hints provided by the system.
+- `N(A)`: the answer after the system's official normalization rule.
+- `c`: an accepted normalized value.
 
-Phân bố cần đánh giá là:
+The distribution to evaluate is:
 
 ```text
 p(c | Q, X) = P(N(A) = c | Q, X)
 ```
 
-Đây không chỉ là phân bố trên tất cả người dùng. Khi `X` thay đổi, đáp án có khả năng cao nhất và thứ tự thử cũng có thể thay đổi.
+This is not just the distribution across all users. When `X` changes, the most likely answer and the guessing order can also change.
 
-Giả sử các giá trị chuẩn hóa được xếp theo xác suất giảm dần:
+Suppose normalized values are ordered by decreasing probability:
 
 ```text
 p1 >= p2 >= ... >= pm
 ```
 
-Với một câu trả lời cố định, không có thêm gợi ý trong quá trình thử và mỗi lần thử một giá trị chuẩn hóa khác nhau, xác suất tốt nhất sau tối đa `k` lần thử là:
+For a fixed answer, with no additional hints during attempts and each attempt testing a distinct normalized value, the best probability after at most `k` attempts is:
 
 ```text
 P_guess(k | Q, X) = p1 + p2 + ... + p_min(k,m)
 ```
 
-Đây là xác suất tích lũy của các đáp án dễ đoán nhất. Không dùng công thức `1 - (1 - p1)^k` cho mô hình này: các lần thử không phải những phép thử độc lập với cùng xác suất `p1` trên các câu trả lời mới được lấy ngẫu nhiên. Đối thủ đang lần lượt đoán một đáp án cố định.
+This is the cumulative probability of the most guessable answers. Do not use the formula `1 - (1 - p1)^k` for this model: attempts are not independent trials with the same probability `p1` on freshly drawn random answers. The adversary is sequentially guessing a single fixed answer.
 
-### 4.2. Min-entropy cho biết điều gì?
+### 4.2. What Does Min-Entropy Tell Us?
 
-Một đại lượng hữu ích để diễn tả lần đoán tốt nhất là:
+A useful quantity to express the best single guess is:
 
 ```text
 H_inf(Q, X) = -log2(max_c p(c | Q, X))
 ```
 
-Nếu đáp án dễ đoán nhất có xác suất `0,25`, min-entropy trong ngữ cảnh đó là `2 bit`. Đại lượng này nói về rủi ro của lần đoán tối ưu đầu tiên, không có nghĩa rằng cứ thử bốn lần là chắc chắn thành công.
+If the most guessable answer has probability `0.25`, min-entropy in that context is `2 bits`. This metric speaks to the risk of the optimal first guess, not that four tries guarantee success.
 
-Min-entropy cũng không thay thế đường cong `P_guess(k)`. Hai phân bố có cùng đáp án phổ biến nhất vẫn có thể khác nhau đáng kể ở lần thử thứ hai, thứ ba hoặc thứ mười.
+Min-entropy also does not replace the `P_guess(k)` curve. Two distributions with the same most common answer can still differ substantially at the second, third, or tenth attempt.
 
-Entropy Shannon mô tả một đặc tính khác của phân bố. Không lấy entropy trung bình hoặc số ký tự làm chứng minh rằng kẻ tấn công bị chặn trong vài lần đoán đầu. Với khôi phục tài khoản, xác suất thành công trong ngân sách thử thực tế thường dễ chuyển thành quyết định hơn.
+Shannon entropy describes a different property of a distribution. Do not take average entropy or character count as proof that attackers are stopped within the first few guesses. For account recovery, success probability within the actual attempt budget usually translates into decisions more readily.
 
-## 5. Ví dụ tính toán trên dữ liệu giả lập
+## 5. Calculation Example on Synthetic Data
 
-Giả sử có một tập giả lập gồm 1.000 câu trả lời đã chuẩn hóa cho cùng một câu hỏi. Có 100 giá trị khác nhau, với nhóm phổ biến nhất như sau:
+Suppose we have a synthetic set of 1,000 normalized answers for the same question. There are 100 distinct values, with the most common group as follows:
 
-| Giá trị giả lập | Số lần xuất hiện | Xác suất | Xác suất tích lũy |
+| Synthetic value | Occurrences | Probability | Cumulative probability |
 |---|---:|---:|---:|
-| Đáp án A | 260 | 26% | 26% |
-| Đáp án B | 190 | 19% | 45% |
-| Đáp án C | 120 | 12% | 57% |
-| Đáp án D | 80 | 8% | 65% |
-| Đáp án E | 50 | 5% | 70% |
-| 95 giá trị còn lại | 300 | 30% tổng cộng | 100% khi thử hết |
+| Answer A | 260 | 26% | 26% |
+| Answer B | 190 | 19% | 45% |
+| Answer C | 120 | 12% | 57% |
+| Answer D | 80 | 8% | 65% |
+| Answer E | 50 | 5% | 70% |
+| Remaining 95 values | 300 | 30% total | 100% when exhausted |
 
-Từ bảng này:
+From this table:
 
 ```text
 P_guess(1) = 260 / 1000 = 26%
 P_guess(3) = (260 + 190 + 120) / 1000 = 57%
 P_guess(5) = (260 + 190 + 120 + 80 + 50) / 1000 = 70%
 
-H_inf = -log2(0,26) ≈ 1,94 bit
+H_inf = -log2(0.26) ≈ 1.94 bits
 ```
 
-Nếu giả định sai rằng 100 giá trị có xác suất bằng nhau, người đánh giá sẽ dự đoán ba lần thử chỉ có xác suất thành công `3/100 = 3%`. Trong dữ liệu giả lập, kết quả là `57%`. Giới hạn ba lần thử vẫn có ích, nhưng không biến một câu trả lời quá dễ đoán thành bí mật mạnh.
+If an evaluator wrongly assumes the 100 values are equally likely, they will predict three attempts have only `3/100 = 3%` success probability. In the synthetic data, the result is `57%`. Limiting to three attempts still helps, but does not turn an overly guessable answer into a strong secret.
 
-Nếu cơ chế này là cửa khôi phục trực tiếp, con số 57% trong mô hình giả lập là một cảnh báo về chính thiết kế, không chỉ là lý do để giảm từ ba lần xuống hai lần thử.
+If this mechanism is a direct recovery gate, the 57% figure in the synthetic model is a warning about the design itself, not merely a reason to reduce from three attempts to two.
 
-Cũng cần tránh diễn giải ngược rằng mọi câu hỏi bảo mật đều có những tỷ lệ trên. Chúng chỉ minh họa việc đếm giá trị khác nhau có thể làm đánh giá sai lệch đến mức nào.
+Also avoid the reverse misinterpretation that every security question has these exact rates. They merely illustrate how counting distinct values can severely skew an evaluation.
 
-## 6. Thông tin công khai và nhiều câu hỏi có thể làm rủi ro tăng
+## 6. Public Information and Multiple Questions Can Increase Risk
 
-### 6.1. Phân bố toàn hệ thống có thể che khuất một mục tiêu dễ đoán
+### 6.1. System-Wide Distributions Can Mask an Easily Guessed Target
 
-Giả sử trong một mô hình giả lập, đáp án đứng đầu trên toàn hệ thống có xác suất 26%. Với một tài khoản mà thông tin liên quan đã được công khai, mô hình đối thủ có thể gán tới 85% cho một đáp án cụ thể.
+Suppose in a synthetic model, the top answer system-wide has a 26% probability. For an account whose relevant information has been made public, an adversary model might assign up to 85% to a specific answer.
 
-Hai giá trị đó không mâu thuẫn. Chúng ứng với hai tập thông tin `X` khác nhau. Không thể dùng mức trung bình của hệ thống để khẳng định tài khoản thứ hai chỉ có rủi ro 26%.
+Those two values do not contradict each other. They correspond to two different information sets `X`. One cannot use the system average to assert that the second account carries only a 26% risk.
 
-Các nguồn làm thay đổi phân bố có thể gồm thông tin đã công khai, dữ liệu bị lộ, kiến thức của người quen và gợi ý của chính giao diện. Không cần tiến hành thu thập dữ liệu của người thật để chứng minh rằng những loại thông tin này có thể phá vỡ giả định “chỉ chủ tài khoản mới biết”.
+Sources that shift the distribution can include published information, leaked data, acquaintance knowledge, and hints from the interface itself. Collecting real people's data is unnecessary to demonstrate that these types of information can break the assumption that "only the account owner knows."
 
-Quá trình đánh giá nên xây dựng các kịch bản đối thủ với mức thông tin khác nhau trên dữ liệu giả lập hoặc dữ liệu đã được phép sử dụng. Việc một thông tin không xuất hiện trong lần tìm kiếm của người đánh giá không chứng minh rằng mọi đối thủ đều không biết nó.
+The evaluation process should build adversary scenarios with varying information levels on synthetic data or data authorized for use. That a piece of information does not appear in an evaluator's search does not prove no adversary knows it.
 
-### 6.2. Nhiều câu hỏi không mặc nhiên độc lập
+### 6.2. Multiple Questions Are Not Automatically Independent
 
-Giả sử hệ thống yêu cầu hai đáp án cùng đúng. Chỉ được nhân hai xác suất biên khi có cơ sở cho giả định độc lập phù hợp. Công thức tổng quát là:
+Suppose the system requires two answers to both be correct. Marginal probabilities may only be multiplied when there is justification for an appropriate independence assumption. The general formula is:
 
 ```text
 P(A1 = a1, A2 = a2 | X)
     = P(A1 = a1 | X) * P(A2 = a2 | A1 = a1, X)
 ```
 
-Ví dụ, nơi sống và trường từng học có thể liên quan. Biết đáp án thứ nhất có thể thu hẹp đáng kể đáp án thứ hai. Người quen hoặc một hồ sơ công khai cũng có thể cung cấp đồng thời cả hai.
+For example, place of residence and school attended may be related. Knowing the first answer can substantially narrow the second answer. An acquaintance or a public profile can also provide both simultaneously.
 
-Điều kiện “đúng cả hai” phải được phân tích trên các cặp đáp án và giao thức thử thực tế. Nếu giao diện báo riêng câu nào đúng, đối thủ có thể học từng phần rồi tiếp tục; kết quả không còn giống một phép thử kín chỉ trả về đúng hoặc sai cho toàn bộ cặp.
+The "both correct" condition must be analyzed over answer pairs and the actual attempt protocol. If the interface reports individually which question is correct, the adversary can learn piece by piece and proceed; the outcome no longer resembles an opaque test returning only true or false for the whole pair.
 
-### 6.3. Phép OR có thể mở thêm đường yếu
+### 6.3. OR Logic Can Open Weaker Paths
 
-Nếu trả lời đúng **một trong nhiều câu** là đủ, đối thủ có thể chọn câu dễ nhất hoặc thử nhiều đường. Tương tự, một hệ thống cho chọn “MFA hoặc câu hỏi bảo mật” không buộc đối thủ vượt qua MFA khi đường câu hỏi dễ hơn.
+If answering **one of several questions** correctly is enough, the adversary can choose the easiest question or try multiple paths. Similarly, a system offering "MFA or security questions" does not force the adversary through MFA when the question path is easier.
 
-Không lấy xác suất của đường mạnh nhất để đại diện cho toàn bộ luồng. Cần vẽ các đường thay thế và xác định điều kiện tối thiểu mà một người không có quyền vẫn có thể vượt qua.
+Do not take the probability of the strongest path to represent the entire flow. Map out alternative paths and determine the minimum conditions under which an unauthorized person can still get through.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu khôi phục tài khoản] --> B{Có đường thay thế nào?}
-    B --> C[Xác minh bằng phương thức đã đăng ký]
-    B --> D[Trả lời câu hỏi bảo mật]
-    B --> E[Hỗ trợ hoặc quy trình xác minh khác]
-    C --> F{Đủ bằng chứng theo chính sách?}
-    D --> G{Đáp án đúng được cấp quyền gì?}
+    A[Account recovery request] --> B{What alternative paths exist?}
+    B --> C[Verify with registered method]
+    B --> D[Answer security questions]
+    B --> E[Support or other verification process]
+    C --> F{Sufficient evidence per policy?}
+    D --> G{What permission does a correct answer grant?}
     E --> F
-    G --> H[Đánh giá nguy cơ bỏ qua phương thức mạnh]
-    F --> I[Chỉ cấp quyền khôi phục có phạm vi phù hợp]
+    G --> H[Assess risk of bypassing strong methods]
+    F --> I[Grant only appropriately scoped recovery authority]
     H --> I
 ```
 
-## 7. Chuẩn hóa và so khớp ảnh hưởng trực tiếp tới độ dễ đoán
+## 7. Normalization and Matching Directly Affect Guessability
 
-### 7.1. Một lần đoán có thể đại diện cho nhiều chuỗi nhập
+### 7.1. One Guess Can Represent Many Input Strings
 
-Giả sử hệ thống bỏ dấu câu, gộp khoảng trắng và không phân biệt hoa thường. Nhiều chuỗi người dùng nhập có thể trở thành cùng một giá trị kiểm chứng. Xác suất của lớp giá trị đó là tổng xác suất của các dạng được gộp:
+Suppose the system strips punctuation, collapses whitespace, and is case-insensitive. Many user input strings can become the same verification value. The probability of that equivalence class is the sum of probabilities of the merged forms:
 
 ```text
 P(N(A) = c | Q, X)
-    = tổng P(A = a | Q, X) với mọi a có N(a) = c
+    = sum of P(A = a | Q, X) over all a with N(a) = c
 ```
 
-Đếm các biến thể trước chuẩn hóa làm không gian đáp án trông lớn hơn mức hệ thống thực sự phân biệt. Một quy tắc chuẩn hóa nhiều-đến-một không tạo thêm bí mật; nó có thể giúp một lần đoán bao phủ nhiều cách viết.
+Counting variants before normalization makes the answer space look larger than what the system actually distinguishes. A many-to-one normalization rule creates no extra secret; it can allow one guess to cover multiple spellings.
 
-Với tiếng Việt, cần phân biệt các việc:
+For Vietnamese, distinguish among the following operations:
 
-- Chuẩn hóa biểu diễn Unicode, chẳng hạn về một dạng thống nhất.
-- Có hoặc không phân biệt hoa thường.
-- Xử lý khoảng trắng ở đầu và cuối.
-- Bỏ dấu thanh hoặc thay ký tự có dấu bằng ký tự không dấu.
-- Quy đổi tên viết tắt, biệt danh và các biến thể ngữ nghĩa.
+- Normalizing Unicode representations, such as to a consistent form.
+- Being case-sensitive or case-insensitive.
+- Handling leading and trailing whitespace.
+- Stripping tone marks or replacing accented characters with unaccented ones.
+- Mapping abbreviations, nicknames, and semantic variants.
 
-Chúng có ảnh hưởng khác nhau. Chuẩn hóa Unicode không đồng nghĩa với bỏ dấu tiếng Việt. Không mặc định gộp những chuỗi chỉ vì chúng trông tương tự hoặc vì muốn tăng tỷ lệ người dùng trả lời được.
+They have different impacts. Unicode normalization is not synonymous with stripping Vietnamese diacritics. Do not merge strings by default merely because they look similar or to increase user success rates.
 
-Quy tắc cần được thiết kế rõ và áp dụng nhất quán khi đăng ký, kiểm tra và phân tích. Không xem việc giữ bí mật quy tắc chuẩn hóa là một lớp bảo vệ.
+Rules must be explicitly designed and applied consistently during registration, verification, and analysis. Do not treat keeping normalization rules secret as a layer of defense.
 
-### 7.2. So khớp gần đúng cần mô hình khác
+### 7.2. Approximate Matching Requires a Different Model
 
-Nếu hệ thống chấp nhận câu trả lời gần đúng, một lần đoán `g` có thể được chấp nhận cho một tập đáp án `B(g)`. Các tập này có thể chồng lấn và không còn là những lớp tương đương rời nhau.
+If the system accepts approximate answers, one guess `g` may be accepted for a set of answers `B(g)`. These sets may overlap and are no longer disjoint equivalence classes.
 
-Khi đó, xác suất thành công của một chuỗi đoán là:
+Then the success probability of a sequence of guesses is:
 
 ```text
 P_success(g1, ..., gk | Q, X)
-    = P(A thuộc hợp của B(g1), ..., B(gk) | Q, X)
+    = P(A in union of B(g1), ..., B(gk) | Q, X)
 ```
 
-Không cộng trực tiếp xác suất của từng tập nếu có phần giao nhau. Cũng không giả định việc chọn các chuỗi phổ biến nhất là chiến lược tốt nhất: một chuỗi được chấp nhận cho nhiều biến thể có thể bao phủ một vùng xác suất lớn hơn.
+Do not directly add the probabilities of individual sets if they overlap. Also do not assume picking the most common strings is the best strategy: a string accepted for many variants might cover a larger probability region.
 
-Đối với luồng khôi phục nhạy cảm, cơ chế chấp nhận “gần đúng” rất dễ mở rộng phạm vi đoán thành công ngoài dự kiến. Cần đánh giá riêng thay vì âm thầm bật như một cải tiến giao diện.
+For sensitive recovery flows, "approximate" matching mechanisms easily expand the range of successful guesses beyond expectations. Evaluate them separately rather than silently enabling them as a UI improvement.
 
-## 8. Ngân sách thử phải tính trên toàn bộ luồng
+## 8. Attempt Budgets Must Be Calculated Across the Entire Flow
 
-### 8.1. Ba lần trên một màn hình có thể không phải ba lần thật
+### 8.1. Three Attempts on One Screen May Not Be Three Real Attempts
 
-Một giới hạn chỉ đặt ở giao diện không có hiệu lực với máy khách gửi yêu cầu trực tiếp. Ngay cả giới hạn phía máy chủ cũng có thể bị hiểu sai nếu phạm vi đếm quá hẹp.
+A limit placed only in the UI has no effect on clients sending requests directly. Even server-side limits can be misunderstood if the counting scope is too narrow.
 
-Các câu hỏi cần làm rõ:
+Questions to clarify:
 
-- Mở một phiên khôi phục mới có làm số lần thử trở về ban đầu không?
-- Đổi trình duyệt, địa chỉ IP hoặc thiết bị có tạo ngân sách mới không?
-- Web, ứng dụng di động và bộ phận hỗ trợ có dùng cùng chính sách không?
-- Người dùng có thể đổi câu hỏi để nhận thêm cơ hội hay không?
-- Một yêu cầu chứa nhiều đáp án được tính như thế nào?
-- Bắt đầu lại sau khi token hết hạn có tạo được chuỗi thử không giới hạn không?
+- Does opening a new recovery session reset the attempt count?
+- Does changing browser, IP address, or device create a new budget?
+- Do web, mobile apps, and support teams share the same policy?
+- Can the user change questions to get more chances?
+- How is a request containing multiple answers counted?
+- Does restarting after token expiration create unlimited attempt chains?
 
-Số `k` trong phép tính phải phản ánh số lần thử mà một đối thủ có thể thực hiện trong khoảng thời gian và điều kiện đã nêu. Nếu giới hạn chỉ áp dụng theo phiên còn phiên được tạo tùy ý, không được báo cáo `k = 3` cho toàn bộ tài khoản.
+The number `k` in calculations must reflect the number of attempts an adversary can perform within the stated time window and conditions. If limits apply only per session while sessions can be created arbitrarily, do not report `k = 3` for the entire account.
 
-### 8.2. Giới hạn tần suất không sửa được đáp án đã biết
+### 8.2. Rate Limiting Does Not Fix a Known Answer
 
-Nếu đối thủ biết sẵn đáp án, một lần thử cũng có thể đủ. Giới hạn thử làm giảm khả năng dò nhưng không biến thông tin tiểu sử thành bằng chứng chỉ chủ tài khoản có.
+If an adversary already knows the answer, one attempt may be enough. Attempt limits reduce brute-force guessing but do not turn biographical information into evidence possessed only by the account owner.
 
-Ngân sách thử phải được thực thi phía máy chủ và phối hợp theo tài khoản, quy trình khôi phục cùng các tín hiệu lạm dụng thích hợp. Giới hạn theo IP có thể hỗ trợ nhưng không đủ trước nhiều nguồn truy cập, đồng thời phải tính đến người dùng chung mạng.
+Attempt budgets must be enforced on the server side and coordinated per account, recovery workflow, and appropriate abuse signals. IP limiting can assist but is insufficient against multiple access sources, and shared networks must also be considered.
 
-Không thiết kế khóa vĩnh viễn chỉ vì có một số yêu cầu sai do người ngoài có thể chủ động gây ra. Cần cân bằng chống dò với khả năng chủ tài khoản tiếp tục khôi phục qua một đường được kiểm soát.
+Do not design permanent lockouts solely because of failed requests that outsiders can deliberately trigger. Balance brute-force resistance with the account owner's ability to continue recovery through a controlled path.
 
-### 8.3. Phản hồi cũng là thông tin
+### 8.3. Feedback Is Also Information
 
-Không trả các gợi ý như “đúng tên nhưng sai cách viết”, “câu thứ nhất đã đúng” hoặc một phần đáp án đã lưu nếu những gợi ý đó làm đối thủ thu hẹp không gian đoán. Nội dung phản hồi, mã lỗi và sự khác biệt thời gian xử lý cần được xem xét trong thiết kế giao thức.
+Do not return hints such as "right name but wrong spelling," "the first question was right," or part of a stored answer if those hints allow the adversary to narrow the search space. Response content, error codes, and processing time differences must be examined in protocol design.
 
-Nếu phát hành token sau khi hoàn tất bước kiểm tra, token cần có thời hạn, phạm vi hành động và cơ chế dùng một lần phù hợp. Không để máy khách tự gửi cờ `securityQuestionPassed = true` như bằng chứng. Tuy vậy, bảo vệ token tốt vẫn không sửa được việc một đáp án dễ đoán đã đủ để nhận token đó.
+If a token is issued after completing the check step, the token needs an appropriate expiration, action scope, and single-use mechanism. Do not let the client submit a `securityQuestionPassed = true` flag as evidence. Still, good token protection does not fix the fact that an easily guessed answer was enough to obtain that token.
 
-## 9. Quy trình đánh giá mà không biến phân tích thành thu thập bí mật
+## 9. Evaluation Process Without Turning Analysis Into Secret Harvesting
 
-### 9.1. Bắt đầu từ quyền được cấp, không từ danh sách đáp án
+### 9.1. Start from Granted Authority, Not from Answer Lists
 
-Trước hết, lập bản đồ luồng: câu hỏi xuất hiện ở bước nào, ai chọn câu hỏi, đáp án đúng mở ra quyền gì và có đường thay thế nào. Nếu câu trả lời đúng một mình cho phép bỏ qua một phương thức mạnh, đã có lý do để đánh giá lại thiết kế mà chưa cần thu thập toàn bộ câu trả lời thật.
+First, map the flow: at which step do questions appear, who selects the questions, what authority does a correct answer unlock, and what alternative paths exist. If a correct answer alone allows bypassing a strong factor, there is already reason to re-evaluate the design without collecting all real answers.
 
-Tiếp theo, xác định các giả định đối thủ và ngân sách thử. Một kết luận tốt có dạng “trong mô hình này, với loại thông tin này và tối đa số lần thử này”, thay vì “câu hỏi này an toàn”.
+Next, define adversary assumptions and attempt budgets. A good conclusion takes the form "under this model, with this type of information, and at most this many attempts," rather than "this question is safe."
 
-### 9.2. Dùng dữ liệu phù hợp và tối thiểu
+### 9.2. Use Appropriate and Minimal Data
 
-Ưu tiên dữ liệu giả lập để kiểm tra phương pháp, giao thức và tác động của chuẩn hóa. Nếu cần đánh giá thực nghiệm, chỉ sử dụng dữ liệu được phép xử lý cho mục đích đó, có phạm vi, quyền truy cập và thời hạn lưu rõ ràng.
+Prefer synthetic data to test methodology, protocol, and normalization effects. If empirical evaluation is needed, use only data authorized for processing for that purpose, with clear scope, access controls, and retention limits.
 
-Không yêu cầu người dùng hoặc nhân viên gửi câu trả lời đang dùng vào bảng tính, ticket hỗ trợ hay log để phục vụ phân tích. Không tạo thêm kho câu trả lời rõ chỉ vì muốn đo tần suất. Hash của đáp án entropy thấp cũng không tự trở thành dữ liệu vô hại: nó vẫn có thể bị dò bằng tập ứng viên.
+Do not ask users or staff to submit active answers into spreadsheets, support tickets, or logs for analysis. Do not create an additional store of plaintext answers just to measure frequencies. Hashes of low-entropy answers do not automatically become harmless data either: they can still be searched with candidate sets.
 
-Nếu hệ thống chỉ có dữ liệu kiểm chứng một chiều, không tìm cách “giải mã để thống kê”. Có thể đánh giá cấu trúc câu hỏi, mô hình đe dọa và phép thử trên dữ liệu giả lập hoặc nguồn dữ liệu được cho phép khác. Thiếu số liệu không phải lý do để giả định an toàn, cũng không phải lý do tự thu thập thêm thông tin nhạy cảm.
+If the system only has one-way verification data, do not try to "decrypt it for statistics." Question structure, threat models, and tests can be evaluated on synthetic data or other permitted datasets. Lack of metrics is neither a reason to assume safety nor a reason to collect additional sensitive information on your own.
 
-### 9.3. Tách dữ liệu xây chiến lược và dữ liệu đánh giá
+### 9.3. Separate Strategy-Building Data from Evaluation Data
 
-Nếu xếp đáp án phổ biến và đo kết quả trên cùng một mẫu, kết quả chỉ mô tả mức bao phủ tối ưu của chính mẫu đó. Nó không chứng minh rằng một đối thủ có thể đạt cùng tỷ lệ trên người dùng chưa thấy.
+If you rank common answers and measure results on the same sample, the result only describes optimal coverage of that exact sample. It does not prove an adversary can achieve the same rate on unseen users.
 
-Để mô phỏng khả năng khái quát hóa, cần xây thứ tự đoán từ một tập và đánh giá trên tập tách biệt phù hợp. Tránh để dữ liệu của cùng một người hoặc thông tin trực tiếp tiết lộ đáp án của tập đánh giá lọt sang tập xây mô hình ngoài những gì kịch bản đối thủ cho phép.
+To simulate generalization, build the guessing order from one set and evaluate on an appropriately separated set. Avoid letting data from the same person or information directly revealing evaluation answers leak into the model-building set beyond what the adversary scenario allows.
 
-Với mô hình nhắm mục tiêu, thông tin `X` phải có tại thời điểm trước khi đoán. Không được dùng chính câu trả lời cần dự đoán làm đặc trưng rồi báo cáo rằng khả năng đoán cao.
+For targeted models, information `X` must be available prior to guessing. Do not use the target answer itself as a feature and then report high guessability.
 
-### 9.4. Xem độ bất định và nhóm rủi ro cao
+### 9.4. Account for Uncertainty and High-Risk Groups
 
-Báo cáo cần cho biết kích thước mẫu, thời điểm, cách chọn mẫu, tỷ lệ thiếu dữ liệu, số lượng người trong từng nhóm và giới hạn suy rộng. Với số liệu thực nghiệm, cần trình bày độ bất định phù hợp thay vì chỉ một tỷ lệ có nhiều chữ số thập phân.
+Reports should state sample size, timing, sampling method, missing-data rate, group sizes, and generalization limits. With empirical numbers, present appropriate uncertainty rather than just a percentage with many decimal places.
 
-Một mẫu nhỏ không quan sát thấy đáp án lặp lại chưa đủ chứng minh entropy cao. Mẫu chỉ gồm người còn nhớ đáp án cũng có thể bỏ sót nhóm dễ bị khóa ngoài, làm kết quả về khả năng sử dụng sai lệch.
+A small sample showing no repeated answers is not enough to prove high entropy. A sample consisting only of people who still remember their answers can also miss groups prone to lockout, skewing usability results.
 
-Không chỉ xem trung bình toàn hệ thống. Cần cân nhắc các nhóm có thông tin liên quan được công khai, những người bị nhắm mục tiêu và các câu hỏi dễ đoán theo bối cảnh. Đồng thời, tránh đưa chi tiết nhóm quá nhỏ vào báo cáo khiến thông tin cá nhân bị suy ra.
+Do not look only at the system-wide average. Consider groups with relevant information publicly available, targeted individuals, and contextually guessable questions. At the same time, avoid putting overly small group details into reports where personal information could be inferred.
 
-## 10. Mã giả tính chỉ số trên dữ liệu giả lập
+## 10. Pseudocode for Computing Metrics on Synthetic Data
 
-Đoạn dưới minh họa phép tính trong mẫu cho một câu hỏi có so khớp chính xác sau chuẩn hóa. Nó không gửi yêu cầu đăng nhập, không dò tài khoản thật và không đọc dữ liệu sản xuất.
+The snippet below illustrates in-sample computation for one question with exact matching after normalization. It sends no login requests, probes no real accounts, and reads no production data.
 
 ```text
 analyzeSyntheticAnswers(syntheticAnswers, attemptBudgets):
@@ -328,9 +328,9 @@ analyzeSyntheticAnswers(syntheticAnswers, attemptBudgets):
     return report without plaintextAnswers or answerLabels
 ```
 
-Kết quả của đoạn này là **đặc tính của tập giả lập**, chưa phải ước lượng hiệu quả trên một tập độc lập. Hàm chuẩn hóa phải phản ánh đúng quy tắc đang đánh giá, không tự gộp thêm đáp án để có kết quả thuận tiện.
+The output of this snippet is a **property of the synthetic dataset**, not an estimate of effectiveness on an independent set. The normalization function must reflect the exact rule under evaluation, without merging extra answers to obtain convenient results.
 
-Một phép đánh giá tách tập có hình thức khác:
+A split-dataset evaluation has a different form:
 
 ```text
 guessOrder = learnRanking(authorizedTrainingData, allowedAttackerContext)
@@ -345,125 +345,125 @@ for k in attemptBudgets:
     report successRate = successes / numberOfEvaluationCases
 ```
 
-Nếu bộ so khớp cho phép gần đúng, `acceptedByDesignedMatcher` phải mô phỏng đúng tập chấp nhận và phần chồng lấn. Không áp dụng trực tiếp bảng đếm giá trị chuẩn hóa cho một cơ chế khác.
+If the matcher allows approximate matching, `acceptedByDesignedMatcher` must simulate the exact acceptance set and overlap. Do not apply normalized-value frequency tables directly to a different mechanism.
 
-Các đầu ra nên là số liệu tổng hợp đủ cho quyết định. Không đưa các đáp án thật, định danh tài khoản hoặc thông tin giúp tái nhận diện người dùng vào báo cáo chỉ số.
+Outputs should be aggregate figures sufficient for decision-making. Do not include real answers, account identifiers, or information enabling user re-identification in metric reports.
 
-## 11. Lưu trữ an toàn có giới hạn gì?
+## 11. What Are the Limits of Secure Storage?
 
-Nếu một hệ thống cũ vẫn cần kiểm chứng câu trả lời, cần bảo vệ dữ liệu như một bí mật nhạy cảm. Không lưu đáp án rõ để nhân viên hỗ trợ đọc lại. Dùng cơ chế kiểm chứng phù hợp với bí mật entropy thấp, salt riêng và chi phí tính toán được lựa chọn có đánh giá; nếu dùng khóa bổ sung phía máy chủ thì quản lý khóa tách biệt và có kế hoạch vòng đời.
+If a legacy system still needs to verify answers, protect the data like a sensitive secret. Do not store plaintext answers for support staff to read back. Use a verification mechanism suited to low-entropy secrets, unique salts, and carefully chosen computational cost; if using an additional server-side key, manage the key separately with a lifecycle plan.
 
-Không tự xây một thuật toán băm mới. Chi phí kiểm chứng còn phải đi cùng giới hạn tài nguyên để yêu cầu sai không trở thành cách gây quá tải dịch vụ.
+Do not invent a new hashing algorithm. Verification cost must also be paired with resource limits so that wrong requests do not become a way to overload the service.
 
-Tuy nhiên, các lớp bảo vệ có phạm vi khác nhau:
+However, defense layers have different scopes:
 
-| Biện pháp | Giúp giảm rủi ro nào? | Không giải quyết được điều gì? |
+| Measure | Which risk does it reduce? | What does it not solve? |
 |---|---|---|
-| Salt riêng cho từng bản ghi | Giảm lợi thế tiền tính toán và việc so sánh trực tiếp giữa các bản ghi | Một đáp án riêng lẻ vẫn có thể nằm trong tập dễ đoán |
-| Cơ chế dẫn xuất có chi phí phù hợp | Tăng chi phí thử ngoại tuyến nếu dữ liệu kiểm chứng bị lộ | Người biết sẵn đáp án vẫn trả lời đúng ngay |
-| Khóa bí mật bổ sung quản lý riêng | Có thể bổ sung bảo vệ khi chỉ một phần hệ thống lưu trữ bị lộ | Không cứu được trường hợp cả khóa và dữ liệu cùng bị chiếm hoặc đường đoán trực tuyến quá yếu |
-| Giới hạn thử phía máy chủ | Hạn chế dò trực tuyến trong phạm vi thực thi | Không làm đáp án công khai trở thành bí mật |
-| Che đáp án trong giao diện | Giảm lộ trực tiếp qua màn hình | Không thay đổi thông tin đã được người khác biết |
+| Unique salt per record | Reduces precomputation advantage and direct cross-record comparison | An individual answer can still fall within a guessable set |
+| Derivation mechanism with appropriate cost | Increases offline testing cost if verification data leaks | Someone who already knows the answer still answers right away |
+| Separately managed additional secret key | Can add protection if only part of storage is exposed | Does not save cases where both key and data are compromised or online guessing paths are too weak |
+| Server-side attempt limiting | Restricts online guessing within enforcement scope | Does not turn a public answer into a secret |
+| Masking answers in the UI | Reduces direct on-screen exposure | Does not change information already known by others |
 
-Không diễn giải “đã băm” thành “không thể đoán”. Đối với câu trả lời vốn có ít khả năng, lưu trữ tốt làm tăng chi phí tấn công nhưng không tạo thêm entropy cho câu trả lời.
+Do not interpret "hashed" as "unguessable." For inherently low-probability-space answers, good storage raises attack cost without creating additional entropy for the answer.
 
-## 12. Chuyển kết quả thành chính sách khôi phục
+## 12. Turning Results Into Recovery Policy
 
-### 12.1. Không dùng thông tin tiểu sử làm cửa độc lập để thay yếu tố mạnh
+### 12.1. Do Not Use Biographical Information as a Standalone Gate to Replace Strong Factors
 
-Nếu phân tích cho thấy đáp án có thể biết hoặc đoán dễ dàng, không để việc trả lời đúng một mình cho phép đặt lại mật khẩu, bỏ MFA, đăng ký phương thức mới hoặc cấp phiên đủ quyền thực hiện những việc đó.
+If analysis shows answers can be easily known or guessed, do not allow answering correctly alone to permit resetting passwords, removing MFA, registering new methods, or issuing a session with authority to do those things.
 
-Trong một hệ thống hiện đại, nên ưu tiên các cơ chế được thiết kế cho việc chứng minh quyền sở hữu, như phương thức đã đăng ký còn dùng được, mã khôi phục ngẫu nhiên có kiểm soát dùng một lần hoặc quy trình xác minh khôi phục phù hợp khi mất mọi yếu tố. Mỗi lựa chọn vẫn cần được bảo vệ theo mô hình đe dọa riêng; ví dụ, một mã khôi phục bị lộ cũng có thể bị lợi dụng.
+In a modern system, prioritize mechanisms designed to prove possession, such as an available registered method, controlled single-use random recovery codes, or an appropriate recovery verification process when all factors are lost. Each option still needs protection under its own threat model; for example, a leaked recovery code can also be abused.
 
-Nếu chỉ còn thông tin dễ biết, không có một câu hỏi tiểu sử mới nào tự động lấp được khoảng trống xác minh danh tính đó. Cần chấp nhận chuyển sang quy trình khôi phục có kiểm soát hoặc từ chối một hành động chưa đủ bằng chứng.
+If only easily known information remains, no new biographical question can automatically fill that identity verification gap. Accept transitioning to a controlled recovery process or denying an action with insufficient evidence.
 
-### 12.2. Biện pháp tăng độ khó có thể chỉ đổi cách thất bại
+### 12.2. Measures to Increase Difficulty May Only Change How Failure Occurs
 
-| Điều chỉnh | Vấn đề còn lại cần đánh giá |
+| Adjustment | Remaining issue to evaluate |
 |---|---|
-| Yêu cầu đáp án dài hơn | Đáp án dài vẫn có thể công khai hoặc phổ biến |
-| Thêm câu hỏi thứ hai | Câu trả lời có thể tương quan hoặc cùng bị lộ |
-| Để người dùng tự đặt câu hỏi | Câu hỏi có thể chứa gợi ý, có đáp án hiển nhiên hoặc làm lộ dữ liệu cá nhân |
-| Chặn một số đáp án phổ biến khi đăng ký | Không ngăn người quen biết đáp án hoặc rò rỉ về sau; có thể làm người dùng khó nhớ cách trả lời đã chọn |
-| Giảm số lần thử | Giảm dò nhưng không chặn một lần đoán có xác suất cao |
-| Cho nhập đáp án gần đúng | Có thể tăng tỷ lệ người dùng thật thành công nhưng đồng thời tăng phạm vi đoán thành công |
-| Yêu cầu dùng câu trả lời giả | Mất lợi ích nhớ theo tiểu sử, trở thành một bí mật bổ sung cần lưu và quản lý |
+| Require longer answers | Long answers can still be public or common |
+| Add a second question | Answers may be correlated or leaked together |
+| Let users write their own questions | Questions may contain hints, obvious answers, or expose personal data |
+| Block common answers at registration | Does not prevent acquaintances from knowing the answer or later leaks; may make chosen answers hard to remember |
+| Reduce attempt count | Reduces brute force but does not stop a single high-probability guess |
+| Allow approximate answers | May increase legitimate user success rate while simultaneously expanding successful guess coverage |
+| Require fake answers | Loses biographical memorability, becoming an extra secret to store and manage |
 
-Nếu người dùng tạo một đáp án giả ngẫu nhiên rồi lưu trong kho bí mật, độ khó đoán đến từ bí mật ngẫu nhiên đó, không đến từ ý nghĩa của câu hỏi. Cần đánh giá khả năng truy cập kho khi khôi phục và nguy cơ phụ thuộc vòng; không xem lựa chọn này như lý do giữ một cửa khôi phục yếu cho mọi người dùng.
+If a user generates a random fake answer and saves it in a secrets vault, the unpredictability comes from that random secret, not from the question's meaning. Vault accessibility during recovery and circular dependency risks must be evaluated; do not treat this option as a reason to keep a weak recovery door open for all users.
 
-### 12.3. Không tự gán trọng số rủi ro cho câu trả lời đúng
+### 12.3. Do Not Automatically Assign Risk Weight to a Correct Answer
 
-Một hệ thống có thể muốn giữ câu hỏi như tín hiệu bổ sung. Không nên mặc định rằng đáp án đúng luôn là tín hiệu tích cực: người chiếm đoạt có thể biết đáp án, trong khi chủ tài khoản có thể quên cách viết.
+A system might want to keep questions as an auxiliary signal. Do not assume a correct answer is always a positive signal: an attacker may know the answer, while the account owner may forget how it was typed.
 
-Chỉ sử dụng một tín hiệu khi có bằng chứng về giá trị phân biệt trong ngữ cảnh cụ thể và đã đánh giá nguy cơ riêng tư. Nếu không có giá trị đã được kiểm chứng, loại bỏ việc thu thập câu trả lời có thể là quyết định phù hợp hơn.
+Use a signal only when there is evidence of discriminative value in the specific context and privacy risks have been assessed. If there is no verified value, eliminating answer collection may be the more appropriate decision.
 
-Dù có dùng như tín hiệu, không để nó âm thầm vượt ngưỡng và thay thế bằng chứng bắt buộc của một thao tác nhạy cảm.
+Even if used as a signal, do not let it silently cross thresholds and replace mandatory evidence for a sensitive operation.
 
-## 13. Tình huống thực tế giả định: đường khôi phục làm yếu MFA
+## 13. Hypothetical Practical Scenario: Recovery Path Weakens MFA
 
-Một nền tảng học tập yêu cầu mật khẩu và MFA khi đăng nhập. Người mất điện thoại có thể chọn “Trả lời câu hỏi bảo mật”, với tối đa ba lần trên mỗi phiên khôi phục. Trả lời đúng sẽ nhận token để tắt MFA và đặt lại mật khẩu.
+A learning platform requires a password and MFA at sign-in. Users who lose their phone can choose "Answer security questions," with up to three attempts per recovery session. Answering correctly yields a token to disable MFA and reset the password.
 
-Nhóm thiết kế ban đầu cho rằng có 100 đáp án khác nhau nên ba lần thử tương ứng khoảng 3% thành công. Đánh giá lại phát hiện ba vấn đề độc lập:
+The original design team assumed there were 100 distinct answers, so three attempts corresponded to roughly 3% success. Re-evaluation uncovered three independent issues:
 
-1. Dữ liệu giả lập dùng để kiểm thử phân bố có ba đáp án đầu bao phủ 57%, cho thấy giả định đều không thể được áp dụng chỉ từ số giá trị khác nhau.
-2. Tạo một phiên khôi phục mới làm bộ đếm về ban đầu. Ba lần thử là giới hạn trên phiên, không phải ngân sách của một đối thủ đối với tài khoản.
-3. Với người công khai thông tin liên quan, đối thủ có thể không cần thử nhiều. Đường khôi phục trực tiếp bỏ qua mục đích bảo vệ của MFA.
+1. Synthetic data used to test the distribution had the top three answers covering 57%, showing the uniform assumption could not be applied merely from the count of distinct values.
+2. Creating a new recovery session reset the counter. Three attempts was a per-session limit, not an adversary's budget against the account.
+3. For people whose relevant information is public, an adversary might not need many tries. The recovery path directly bypassed MFA's protective intent.
 
-Không cần cộng ba vấn đề thành một tỷ lệ duy nhất để kết luận thiết kế cần thay đổi. Mỗi vấn đề phá vỡ một giả định đã được dùng để cấp quyền khôi phục.
+There is no need to combine the three issues into a single percentage to conclude the design must change. Each issue breaks an assumption that had been used to grant recovery authority.
 
-Cách xử lý phù hợp gồm:
+Appropriate remediation includes:
 
-- Bỏ khả năng dùng riêng đáp án để nhận quyền tắt MFA hoặc đặt lại toàn bộ thông tin xác thực.
-- Chuyển người còn phương thức đã đăng ký hoặc mã khôi phục hợp lệ sang luồng tương ứng.
-- Dùng quy trình xác minh có kiểm soát cho người mất mọi yếu tố, thay vì mở thêm câu hỏi về tiểu sử.
-- Sửa bộ đếm và bảo vệ giao thức ở phạm vi thực tế trong thời gian chuyển đổi.
-- Rà soát token khôi phục, phiên và các thay đổi yếu tố phát sinh từ luồng cũ theo mức rủi ro; chỉ sửa câu hỏi không tự thu hồi những quyền đã cấp.
+- Removing the ability to use answers alone to receive permission to disable MFA or reset all credentials.
+- Directing users who still have a registered method or valid recovery code to the corresponding flow.
+- Using a controlled verification process for users who lost all factors, rather than opening additional biographical questions.
+- Fixing counters and protocol protections at the actual scope during the transition period.
+- Reviewing recovery tokens, sessions, and factor changes originating from the legacy flow based on risk; fixing questions alone does not automatically revoke already-issued grants.
 
-Khi chuyển đổi, cần chuẩn bị đường truy cập thay thế trước khi vô hiệu hóa cơ chế mà người dùng đang phụ thuộc. Việc cần tránh khóa ngoài không có nghĩa phải tiếp tục coi đáp án yếu là bằng chứng đủ; nó đòi hỏi một kế hoạch chuyển đổi rõ ràng.
+During migration, prepare alternative access paths before disabling a mechanism users currently depend on. The need to avoid lockouts does not mean continuing to treat weak answers as sufficient evidence; it requires a clear migration plan.
 
-## 14. Các tình huống kiểm chứng phân tích và thiết kế
+## 14. Analysis and Design Verification Scenarios
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | Condition to confirm |
 |---|---|
-| Có 100 giá trị khác nhau nhưng phân bố lệch | Không dùng `1/100` làm xác suất lần đoán đầu nếu chưa có giả định đều |
-| Ba đáp án phổ biến bao phủ 57% trong mẫu giả lập | Phép tính top-3 phản ánh 57% của mẫu, không bị thay bằng 3% |
-| Một đáp án chỉ xuất hiện một lần trong mẫu nhỏ | Không kết luận ngay rằng đáp án có entropy cao ngoài mẫu |
-| Thông tin liên quan đã công khai cho một tài khoản | Có kịch bản đánh giá có điều kiện, không chỉ trung bình toàn hệ thống |
-| Hai câu hỏi liên quan cùng một giai đoạn đời sống | Không mặc định độc lập hoặc nhân xác suất biên |
-| Hệ thống báo riêng câu nào đã đúng | Mô hình phản ánh khả năng học từng phần của đối thủ |
-| Chuẩn hóa gộp nhiều cách viết | Phân bố được tính trên các lớp chấp nhận thực tế |
-| So khớp gần đúng tạo các tập chấp nhận chồng lấn | Tính xác suất của hợp các tập, không cộng trùng |
-| Mở phiên mới, đổi IP hoặc dùng kênh khác | Không có cách vô tình nhận ngân sách thử không giới hạn |
-| Đối thủ đã biết chính xác đáp án | Không coi giới hạn một lần thử là giải pháp xác minh danh tính |
-| Câu trả lời được băm và có salt | Vẫn đánh giá rủi ro entropy thấp và dò ngoại tuyến |
-| Đánh giá xếp hạng trên cùng dữ liệu dùng để học | Báo rõ đây là kết quả trong mẫu, chưa chứng minh khái quát hóa |
-| Thiếu dữ liệu thực tế được phép sử dụng | Không thu thập thêm bí mật tùy tiện hoặc suy ra mặc định an toàn |
-| Người dùng mất mật khẩu, MFA và mọi mã khôi phục | Không dùng một đáp án tiểu sử yếu để lấp toàn bộ khoảng trống bằng chứng |
-| Token đã được cấp từ luồng cũ | Có chính sách xem xét thu hồi và giới hạn quyền riêng, không chỉ thay giao diện câu hỏi |
+| 100 distinct values exist but distribution is skewed | Do not use `1/100` as first-guess probability without a uniform justification |
+| Three common answers cover 57% in synthetic sample | Top-3 calculation reflects the sample's 57%, not replaced by 3% |
+| An answer appears only once in a small sample | Do not immediately conclude the answer has high out-of-sample entropy |
+| Relevant info is already public for an account | Conditional evaluation scenario exists, not only system-wide average |
+| Two questions relate to the same life stage | Do not assume independence or multiply marginal probabilities |
+| System reports individually which question was right | Model reflects adversary's ability to learn incrementally |
+| Normalization merges multiple spellings | Distribution is computed over actual accepted classes |
+| Approximate matching creates overlapping acceptance sets | Probability of the union of sets is computed without double counting |
+| Opening new session, changing IP, or using another channel | No way to inadvertently obtain an unlimited attempt budget |
+| Adversary already knows the exact answer | Do not treat a one-attempt limit as an identity verification solution |
+| Answers are hashed and salted | Low-entropy and offline guessing risks are still assessed |
+| Ranking evaluated on the same data used for training | Clearly reported as an in-sample result, not proving generalization |
+| Lack of authorized real-world data | Do not arbitrarily collect more secrets or assume safety by default |
+| User lost password, MFA, and all recovery codes | Do not use a weak biographical answer to fill the entire evidence gap |
+| Tokens already issued from legacy flow | Separate revocation and authority-limiting policy exists, not just changing the question UI |
 
-Các tình huống này là tiêu chí hành vi để người triển khai kiểm chứng; không phải kết quả thử nghiệm của một hệ thống cụ thể.
+These scenarios are behavioral criteria for implementers to verify; they are not test results of a specific system.
 
-## 15. Ghi kết luận cho một câu hỏi đang tồn tại
+## 15. Recording Conclusions for an Existing Question
 
-Một kết luận hữu ích cần gắn khả năng đoán với quyền mà hệ thống định cấp. Có thể dùng mẫu sau khi đánh giá một câu hỏi cụ thể:
+A useful conclusion needs to tie guessability to the authority the system intends to grant. The following template can be used when evaluating a specific question:
 
 ```text
-Câu hỏi hoặc nhóm câu hỏi:
-Quyền được cấp sau khi trả lời đúng:
-Các đường thay thế cùng dẫn tới quyền đó:
+Question or question group:
+Authority granted after answering correctly:
+Alternative paths leading to that same authority:
 
-Mô hình đối thủ và thông tin được giả định đã biết:
-Quy tắc chuẩn hóa hoặc so khớp:
-Ngân sách thử và phạm vi thực thi:
-Nguồn dữ liệu được phép dùng:
+Adversary model and assumed known information:
+Normalization or matching rules:
+Attempt budget and enforcement scope:
+Authorized data sources:
 
-P_guess(1), P_guess(k) trong mô hình đã nêu:
-Đánh giá có điều kiện đối với mục tiêu dễ lộ thông tin:
-Độ bất định và những điều chưa có bằng chứng:
+P_guess(1), P_guess(k) in the stated model:
+Conditional assessment for easily exposed targets:
+Uncertainty and areas lacking evidence:
 
-Quyết định sử dụng, hạn chế hoặc loại bỏ:
-Bằng chứng khác bắt buộc cho thao tác nhạy cảm:
-Kế hoạch chuyển đổi và xử lý quyền đã cấp:
+Decision to use, restrict, or remove:
+Other mandatory evidence for sensitive operations:
+Migration plan and handling of granted authority:
 ```
 
-Nếu đáp án có thể được người khác biết hoặc đoán với xác suất cao, kết luận phải phản ánh giới hạn đó trong quyết định cấp quyền. Người dùng nhớ được một thông tin về bản thân không có nghĩa chỉ họ mới có thông tin ấy; luồng khôi phục cần bằng chứng phù hợp với hậu quả của việc trao lại quyền kiểm soát tài khoản.
+If an answer can be known by others or guessed with high probability, the conclusion must reflect that limitation in authorization decisions. The fact that a user remembers a piece of information about themselves does not mean only they have that information; recovery flows need evidence commensurate with the consequence of handing back control of an account.

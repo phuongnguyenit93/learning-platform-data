@@ -1,124 +1,124 @@
 # Session timeout
 
-## 1. Session timeout là yêu cầu kiểm soát quyền truy cập
+## 1. Session timeout is an access control requirement
 
-**Session timeout** là quy tắc chấm dứt hiệu lực của phiên sau một khoảng thời gian hoặc tại một thời điểm xác định. Khi phiên không còn hiệu lực, credential đại diện cho phiên đó không được tiếp tục cho phép truy cập tài nguyên cần xác thực theo chính sách đã công bố.
+**Session timeout** is the rule terminating a session’s validity after a specified duration or at a specified point in time. Once a session is no longer valid, the credential representing it must not continue permitting access to resources requiring authentication per published policy.
 
-Ví dụ, một người vận hành nền tảng học tập mở trang quản trị trên máy dùng chung rồi rời đi. Nếu phiên vẫn dùng được nhiều giờ sau đó, người khác có thể tiếp tục thao tác dưới danh tính của người vận hành. Idle timeout giới hạn khoảng thời gian không hoạt động mà phiên còn được chấp nhận. Thời hạn tuyệt đối giới hạn toàn bộ vòng đời phiên, kể cả khi có hoạt động liên tục.
+For example, a learning platform operator opens the admin page on a shared machine and walks away. If the session remains usable for hours afterward, another person can continue operating under the operator’s identity. Idle timeout limits the duration of inactivity during which a session remains accepted. Absolute lifetime limits the entire session lifecycle, even with continuous activity.
 
-Một câu như “tự logout sau 15 phút” chưa đủ để triển khai và kiểm chứng. Cần xác định 15 phút được tính từ đâu, hoạt động nào làm mới bộ đếm, server thực thi ở đâu và các token hoặc kết nối hiện có được xử lý thế nào.
+A phrase like “auto-logout after 15 minutes” is insufficient for implementation and verification. One must specify where the 15 minutes counts from, which activities reset the counter, where the server enforces it, and how existing tokens or connections are handled.
 
-Trong đặc tả yêu cầu bảo mật, timeout phải là một quyết định có hiệu lực tại nơi bảo vệ tài nguyên. Đồng hồ đếm ngược trên giao diện chỉ giúp người dùng hiểu trạng thái; nó không phải nguồn quyết định phiên còn quyền truy cập hay không.
+In a security requirements specification, timeout must be an effective decision at the point protecting resources. A countdown timer in the UI only helps the user understand status; it is not the authority deciding whether the session still holds access rights.
 
-## 2. Các loại thời hạn cần phân biệt
+## 2. Timeout types to distinguish
 
-| Khái niệm | Mốc tính | Mục tiêu |
+| Concept | Calculation baseline | Objective |
 |---|---|---|
-| Idle timeout | Lần hoạt động hợp lệ gần nhất theo chính sách | Giới hạn phiên bị bỏ quên hoặc không còn được sử dụng |
-| Absolute timeout | Thời điểm bắt đầu vòng đời phiên | Giới hạn thời gian sống tối đa, kể cả hoạt động liên tục |
-| Thời hạn token | Thời điểm hết hiệu lực của credential cụ thể | Giới hạn thời gian một token được chấp nhận |
-| Yêu cầu xác thực lại | Lần xác thực đáp ứng mức bảo đảm được yêu cầu | Bảo đảm thao tác nhạy cảm có xác thực đủ mới |
-| Thời hạn cookie | Thời điểm trình duyệt ngừng lưu hoặc gửi cookie theo cấu hình | Quản lý credential phía trình duyệt |
+| Idle timeout | Most recent policy-valid activity | Limit abandoned or unused sessions |
+| Absolute timeout | Start of session lifecycle | Limit maximum lifetime, even with continuous activity |
+| Token lifetime | Expiration time of a specific credential | Limit how long a single token is accepted |
+| Re-authentication requirement | Authentication event meeting required assurance | Ensure sensitive operations have sufficiently fresh authentication |
+| Cookie expiry | Time browser stops storing or sending cookie per config | Client-side credential management |
 
-Các mốc này có liên quan nhưng không thay thế nhau. Cookie còn tồn tại không làm một phiên đã hết hạn trở nên hợp lệ. Cookie bị xóa cũng chưa chứng minh server đã vô hiệu hóa phiên hoặc credential bị sao chép trước đó.
+These milestones are related but do not substitute for one another. An existing cookie does not make an expired session valid. A deleted cookie also does not prove the server invalidated the session or previously copied credentials.
 
-Tương tự, một access token còn hạn không nhất thiết đồng nghĩa phiên người dùng còn đáp ứng idle timeout. Nếu hệ thống vẫn chấp nhận token sau khi phiên đáng lẽ đã hết hiệu lực, phải xem đây là giới hạn thiết kế cần được giải quyết hoặc được mô tả thành chính sách khác một cách rõ ràng.
+Similarly, an unexpired access token does not necessarily mean the user’s session still meets idle timeout. If the system still accepts the token after the session should have expired, treat this as a design limitation to resolve or explicitly document as a different policy.
 
 ### 2.1. Idle timeout
 
-Idle timeout thường được biểu diễn bằng khoảng thời gian `I`. Nếu `lastActivityAt` là thời điểm hoạt động hợp lệ cuối cùng, hạn không hoạt động là:
+Idle timeout is commonly expressed by duration `I`. If `lastActivityAt` is the timestamp of the last valid activity, the idle deadline is:
 
 ```text
 idleDeadline = lastActivityAt + I
 ```
 
-Không phải mọi gói tin đều là hoạt động phù hợp để làm mới mốc này. Polling nền, heartbeat của WebSocket hoặc script chạy trong một tab bị bỏ quên có thể tiếp tục gửi dữ liệu dù không còn người dùng ở đó.
+Not every packet is a qualifying activity to refresh this timestamp. Background polling, WebSocket heartbeats, or scripts running in an abandoned tab can keep sending data even when no user is present.
 
 ### 2.2. Absolute timeout
 
-Nếu phiên được tạo tại `createdAt` và thời gian sống tối đa là `A`, hạn tuyệt đối là:
+If a session is created at `createdAt` and the maximum lifetime is `A`, the absolute deadline is:
 
 ```text
 absoluteDeadline = createdAt + A
 ```
 
-Hoạt động hợp lệ có thể đẩy `idleDeadline` về sau nhưng không được làm thay đổi `absoluteDeadline`, trừ khi chính sách cho phép tạo một vòng đời phiên mới sau một sự kiện xác thực mới có kiểm soát. Việc tự cấp token mới không phải bằng chứng của sự kiện xác thực mới đó.
+Valid activity can push `idleDeadline` forward, but must not alter `absoluteDeadline`, unless policy permits starting a new session lifecycle after a controlled new authentication event. Issuing a new token automatically is not evidence of that new authentication event.
 
-### 2.3. Xác thực đủ mới cho thao tác nhạy cảm
+### 2.3. Sufficiently fresh authentication for sensitive operations
 
-Phiên có thể còn hiệu lực để đọc tiến độ học tập nhưng không đủ điều kiện đổi phương thức MFA hoặc cấp quyền quản trị. Một yêu cầu xác thực lại có thể dựa trên `lastStrongAuthenticationAt`, riêng biệt với `lastActivityAt`.
+A session may remain valid for reading learning progress while being unqualified to change MFA methods or grant administrative privileges. A re-authentication requirement can rely on `lastStrongAuthenticationAt`, separate from `lastActivityAt`.
 
-Việc người dùng vừa mở một trang không làm lần xác thực mạnh trở nên mới hơn. Vì vậy, không dùng chung một trường thời gian cho cả hoạt động phiên và độ mới của xác thực.
+A user simply opening a page does not make a strong authentication event fresher. Therefore, do not share one timestamp field for both session activity and authentication freshness.
 
-## 3. Mô hình thời gian và điều kiện hết hạn
+## 3. Timing model and expiration conditions
 
-Với hai giới hạn idle và absolute, thời điểm hết hạn có hiệu lực của phiên là:
+With both idle and absolute limits, the effective expiration timestamp of the session is:
 
 ```text
 effectiveDeadline = min(idleDeadline, absoluteDeadline)
 ```
 
-Một quy tắc biên rõ ràng có thể là:
+A clear boundary rule can be:
 
 ```text
 sessionExpired = now >= effectiveDeadline
 ```
 
-Theo quy tắc này, request được đánh giá đúng tại hạn hết hiệu lực không còn được chấp nhận bằng phiên đó. Không nên để mỗi service tự chọn toán tử so sánh khác nhau.
+Under this rule, a request evaluated right at the expiration boundary is no longer accepted under that session. Do not let each service pick different comparison operators independently.
 
-Ví dụ với idle timeout 15 phút và absolute timeout 8 giờ:
+Example with a 15-minute idle timeout and an 8-hour absolute timeout:
 
 ```text
-08:00  Tạo phiên                 absoluteDeadline = 16:00
-08:10  Hoạt động hợp lệ          idleDeadline     = 08:25
-08:24  Polling nền               idleDeadline     = 08:25, không đổi
-08:25  Request cần xác thực      Phiên đã hết hạn
+08:00  Session created                    absoluteDeadline = 16:00
+08:10  Valid activity                     idleDeadline     = 08:25
+08:24  Background polling                 idleDeadline     = 08:25, unchanged
+08:25  Request requiring authentication   Session has expired
 
-15:50  Hoạt động hợp lệ trong một phiên liên tục từ 08:00
-       idleDeadline             = 16:05
-       effectiveDeadline        = 16:00
-16:00  Phiên hết hạn tuyệt đối dù vẫn đang được sử dụng
+15:50  Valid activity in a continuous session from 08:00
+       idleDeadline                       = 16:05
+       effectiveDeadline                  = 16:00
+16:00  Session expires absolutely even while actively in use
 ```
 
-Hai nhánh thời gian minh họa hai tình huống khác nhau; phiên đã hết hạn lúc 08:25 không tự sống lại để tiếp tục đến 15:50. Để có nhánh hoạt động liên tục đến cuối ngày, phải có đủ hoạt động hợp lệ trước mỗi lần chạm idle deadline.
+The two timelines illustrate two distinct scenarios; the session that expired at 08:25 does not automatically revive to continue until 15:50. To reach the end-of-day continuous-activity branch, sufficient valid activity must occur before each idle deadline is reached.
 
-Các giá trị 15 phút và 8 giờ là ví dụ thiết kế trong bài, không phải thời hạn áp dụng cho mọi ứng dụng. Chọn thời hạn cần xét dữ liệu, quyền của người dùng, loại thiết bị, tác động khi bị chiếm phiên và nhu cầu thực hiện công việc.
+The 15-minute and 8-hour values are illustrative design examples in this article, not limits applicable to every application. Choosing deadlines requires considering data, user privileges, device types, hijack impact, and workflow needs.
 
-## 4. Định nghĩa hoạt động nào được tính
+## 4. Defining which activities count
 
-Yêu cầu “mỗi request làm mới phiên” rất dễ biến idle timeout thành một giới hạn gần như không bao giờ đạt tới. Một tab đang mở có thể gửi request tự động liên tục, kể cả khi người dùng đã rời máy.
+A requirement that “every request refreshes the session” easily turns idle timeout into a limit that is almost never reached. An open tab can send automated requests continuously even after the user has walked away.
 
-Cần phân loại hoạt động một cách có chủ đích:
+Activities must be classified deliberately:
 
-| Hoạt động | Chính sách minh họa | Lý do |
+| Activity | Illustrative policy | Rationale |
 |---|---|---|
-| Người dùng chuyển sang trang nghiệp vụ cần xác thực | Có thể làm mới idle timer | Là thao tác thuộc luồng sử dụng được chấp nhận |
-| Người dùng gửi một biểu mẫu hợp lệ | Có thể làm mới idle timer | Có hoạt động nghiệp vụ trong phạm vi phiên |
-| Polling thông báo ở nền | Không làm mới | Không chứng minh phiên đang được người dùng sử dụng |
-| WebSocket ping/pong | Không làm mới | Chỉ chứng minh kết nối còn hoạt động |
-| Tự gia hạn access token | Không làm mới | Là hoạt động kỹ thuật, không phải tương tác được tính |
-| Request dùng phiên đã hết hạn | Không làm mới | Không cho phép credential hết hạn khôi phục hiệu lực |
-| Tải tài nguyên công khai hoặc tệp giao diện | Không làm mới | Không thể hiện hoạt động nghiệp vụ cần phiên |
+| User navigates to an authenticated business page | May refresh idle timer | Operation within accepted usage flow |
+| User submits a valid form | May refresh idle timer | Business activity within session scope |
+| Background notification polling | Does not refresh | Does not prove the session is being used by a user |
+| WebSocket ping/pong | Does not refresh | Only proves connection liveness |
+| Automatic access token renewal | Does not refresh | Technical activity, not a counted interaction |
+| Request using an expired session | Does not refresh | Must not allow expired credentials to restore validity |
+| Loading public assets or UI files | Does not refresh | Does not reflect business activity requiring a session |
 
-Server phải quyết định dựa trên loại thao tác và chính sách được quản lý. Không tin một trường như `userActive=true` hoặc thời gian hoạt động do client gửi để kéo dài phiên vô điều kiện.
+The server must decide based on operation type and managed policy. Do not trust a field like `userActive=true` or an activity timestamp sent by the client to extend a session unconditionally.
 
-Ngay cả request được tính cũng không thể chứng minh tuyệt đối một con người đang ngồi trước màn hình. Kẻ đã chiếm credential có thể tiếp tục tạo hoạt động hợp lệ. Đây là lý do idle timeout cần phối hợp với absolute timeout, bảo vệ credential và phát hiện hành vi bất thường.
+Even counted requests cannot conclusively prove a human sits before the screen. Someone who hijacked the credential can keep generating valid activity. This is why idle timeout must work alongside absolute timeout, credential protection, and anomalous behavior detection.
 
-Các chức năng như tự lưu bài làm cần quyết định riêng. Nếu tự lưu được tính là hoạt động, một trang bị bỏ quên có thể duy trì phiên. Nếu không được tính, ứng dụng phải có cách cảnh báo và bảo vệ công sức của người dùng khi phiên sắp hết hạn. Không nên để hành vi này là hệ quả tình cờ của một middleware cập nhật thời gian trên mọi request.
+Features such as auto-saving coursework require separate decisions. If auto-save counts as activity, an abandoned page can sustain the session. If it does not count, the application must provide warnings and protect the user’s work when the session nears expiry. This behavior must not be an accidental side effect of middleware updating timestamps on every request.
 
-## 5. Thực thi tại server và quản lý trạng thái
+## 5. Server-side enforcement and state management
 
-### 5.1. Client không phải nguồn thời gian đáng tin
+### 5.1. The client is not a trusted time source
 
-Người dùng có thể sửa JavaScript, đồng hồ thiết bị, local storage hoặc request gửi lên server. Các thay đổi đó không được làm tăng thời hạn của phiên.
+Users can alter JavaScript, device clocks, local storage, or requests sent to the server. Such changes must not extend session validity.
 
-Giao diện có thể nhận `expiresAt` từ server để hiển thị cảnh báo. Khi máy ngủ hoặc tab bị trình duyệt giảm tần suất chạy, bộ đếm có thể chậm hoặc dừng. Sau khi hoạt động trở lại, ứng dụng cần xác nhận trạng thái phiên qua server trước khi thực hiện thao tác cần bảo vệ.
+The UI may receive `expiresAt` from the server to display warnings. When a machine sleeps or a tab is throttled by the browser, timers may slow down or pause. Upon resuming activity, the application must confirm session status with the server before performing protected actions.
 
-### 5.2. Kiểm tra trước khi làm mới thời gian
+### 5.2. Check before refreshing the timestamp
 
-Thứ tự xử lý có ý nghĩa bảo mật. Nếu server cập nhật `lastActivityAt` ngay khi nhận request rồi mới kiểm tra hết hạn, phiên đã hết hạn có thể bị làm mới trước khi bị phát hiện.
+Processing order carries security significance. If the server updates `lastActivityAt` as soon as it receives a request and only checks expiration afterward, an expired session may get refreshed before detection.
 
-Mã giả sau mô tả ý tưởng cho kho phiên tập trung, không phải mã triển khai sẵn:
+The following pseudocode illustrates the idea for a centralized session store, not production-ready implementation code:
 
 ```text
 authorizeSession(sessionId, request):
@@ -146,179 +146,179 @@ authorizeSession(sessionId, request):
         return ALLOW_FOR_THIS_AUTHORIZATION_CHECK
 ```
 
-Quyết định cho phép ở đây dành cho lần kiểm tra hiện tại, không phải quyền thực hiện mọi thao tác trong tương lai. Phân quyền đối với hành động và tài nguyên vẫn phải được thực hiện theo chính sách nghiệp vụ.
+The permission decision here applies to the current check, not authorization to perform all future actions. Authorization for specific actions and resources must still be enforced per business policy.
 
-### 5.3. Request đồng thời và trạng thái kết thúc
+### 5.3. Concurrent requests and terminal states
 
-Hai request gần nhau có thể đọc cùng một bản ghi phiên. Một request cũng có thể đang làm mới thời gian trong lúc request khác thực hiện logout hoặc thu hồi phiên. Thiết kế phải bảo đảm cập nhật muộn không đưa phiên từ `REVOKED` hoặc `EXPIRED` trở lại `ACTIVE`.
+Two closely timed requests may read the same session record. One request may also be refreshing the timestamp while another executes logout or session revocation. The design must ensure a late update cannot move a session from `REVOKED` or `EXPIRED` back to `ACTIVE`.
 
-Có thể cần thao tác nguyên tử, kiểm tra phiên bản, điều kiện cập nhật hoặc cơ chế tương đương của kho lưu trữ. Điều quan trọng trong yêu cầu là bất biến: **hoạt động từ credential cũ không được khôi phục một phiên đã kết thúc**.
+Atomic operations, version checks, conditional updates, or equivalent store mechanisms may be required. The essential requirement is the invariant: **activity from an old credential must not restore a terminated session**.
 
-Không cập nhật thời gian theo giá trị cũ hơn chỉ vì request đó hoàn tất sau. Việc dùng thời điểm kết thúc một tác vụ dài để gia hạn cũng cần tránh nếu chính sách xác định hoạt động tại thời điểm request được đánh giá chấp nhận.
+Do not overwrite the timestamp with an older value merely because that request finished later. Using the completion time of a long-running task for renewal should also be avoided if policy defines activity at the time the request is evaluated for admission.
 
-## 6. Hệ thống phân tán, cache và độ chính xác
+## 6. Distributed systems, caching, and accuracy
 
-Trong kiến trúc nhiều node, cùng một phiên có thể được xử lý tại nhiều instance hoặc service. Nếu mỗi nơi giữ một `lastActivityAt` riêng mà không có quy tắc đồng bộ, phiên có thể hết hạn ở một node nhưng vẫn hoạt động ở node khác.
+In a multi-node architecture, the same session may be handled across multiple instances or services. If each keeps a separate `lastActivityAt` without synchronization rules, a session may expire on one node while remaining active on another.
 
-Yêu cầu cần xác định nguồn thời gian, nguồn trạng thái phiên và các điểm thực thi. Đồng hồ server cần được quản lý; không dùng đồng hồ phía người dùng để quyết định hiệu lực. Đồng hồ đơn điệu có thể hỗ trợ đo khoảng thời gian trong một tiến trình, nhưng không tự giải quyết việc so sánh thời gian giữa nhiều máy hoặc sau khởi động lại.
+Requirements must specify the time source, session state source, and enforcement points. Server clocks must be managed; do not use user-side clocks to determine validity. Monotonic clocks can assist in measuring intervals within a single process, yet do not solve comparing times across multiple machines or across restarts.
 
-Cache cũng tạo ra độ trễ. Một node có thể giữ bản ghi “phiên còn hiệu lực” sau khi nguồn chuẩn đã đánh dấu hết hạn hoặc thu hồi. Nếu chính sách cho phép một khoảng trễ thực thi, phải nêu giới hạn cùng rủi ro được chấp nhận. Nếu yêu cầu hết hạn chính xác tại mốc đã công bố, kiến trúc không được âm thầm thêm thời gian do cache hoặc kiểm tra theo chu kỳ.
+Caching also introduces latency. A node may retain a “session valid” record after the authoritative source marks it expired or revoked. If policy tolerates an enforcement delay, state the limit alongside the accepted risk. If exact expiration at the published milestone is required, the architecture must not silently add extra time due to caching or periodic checks.
 
-Ví dụ yêu cầu:
+Example requirement:
 
-> **ST-DIST-01:** Mọi điểm chấp nhận credential của phiên quản trị phải thực thi cùng quy tắc idle và absolute timeout. Không điểm nào được chấp nhận request tại hoặc sau `effectiveDeadline` chỉ vì bản ghi phiên còn nằm trong cache hoặc chưa được tiến trình dọn dẹp xử lý.
+> **ST-DIST-01:** Every point accepting credentials of an administrative session must enforce the same idle and absolute timeout rules. No point may accept requests at or after `effectiveDeadline` merely because the session record remains in cache or has not yet been processed by a cleanup job.
 
-Tiến trình xóa bản ghi quá hạn chủ yếu phục vụ quản lý dữ liệu và tài nguyên. Tính bảo mật không nên phụ thuộc vào việc tiến trình đó đã chạy hay chưa: bản ghi vẫn còn trong database nhưng đã quá hạn phải bị từ chối.
+Expired-record cleanup jobs primarily serve data and resource management. Security must not depend on whether that job has run: a record still sitting in the database past its deadline must be rejected.
 
-Khi kho phiên không khả dụng, hệ thống phải có hành vi lỗi đã đặc tả. Đối với tài nguyên cần phiên hợp lệ, không tự cho qua chỉ vì không kiểm tra được. Có thể cho phép chức năng công khai hoặc một đường khôi phục riêng nếu chúng nằm trong chính sách được thiết kế rõ.
+When the session store is unavailable, the system must follow a specified failure behavior. For resources requiring a valid session, do not permit bypass simply because verification failed. Public functionality or a dedicated recovery path may be allowed if clearly designed into policy.
 
-## 7. Access token, refresh token và SSO
+## 7. Access tokens, refresh tokens, and SSO
 
-### 7.1. Token hết hạn không đồng nghĩa phiên hết hạn
+### 7.1. Token expiry does not equal session expiry
 
-Một phiên có thể dùng nhiều access token kế tiếp nhau. Refresh token có thể phát hành token mới mà không có lần tương tác xác thực mới của người dùng. Vì vậy, cần quy định refresh có bị chặn khi phiên đã hết idle hoặc absolute timeout hay không.
+A session may span multiple consecutive access tokens. A refresh token can issue a new token without a new user authentication interaction. Therefore, specify whether refresh is blocked when the session has exceeded its idle or absolute timeout.
 
-> **ST-TOKEN-01:** Việc phát hành hoặc làm mới credential không được tự thay đổi mốc bắt đầu vòng đời phiên và không được làm mới idle timer nếu không có hoạt động thuộc loại được chính sách chấp nhận. Khi phiên hết hạn, hệ thống phải ngăn phát hành credential mới gắn với phiên đó.
+> **ST-TOKEN-01:** Issuing or renewing credentials must not alter the session lifecycle origin timestamp and must not refresh the idle timer without policy-accepted activity. Once a session expires, the system must prevent issuing new credentials tied to that session.
 
-Chặn refresh chưa đủ nếu access token cũ còn được các API chấp nhận. Thiết kế phải xác định cách các điểm thực thi nhận biết phiên đã hết hiệu lực, chẳng hạn kiểm tra trạng thái phiên hoặc dùng một cơ chế kiểm tra tập trung phù hợp.
+Blocking refresh is insufficient if old access tokens are still accepted by APIs. The design must specify how enforcement points learn that a session has lost validity, such as checking session state or using an appropriate centralized verification mechanism.
 
-Với token tự chứa được kiểm tra hoàn toàn độc lập, thông tin trong token không tự thay đổi khi `lastActivityAt` ở nơi khác thay đổi. Thời hạn token ngắn giúp giới hạn khoảng phơi lộ nhưng không tự tạo ra idle timeout chính xác cho toàn bộ phiên. Yêu cầu phải khớp với điều mà kiến trúc thực sự thực thi được.
+With fully independently verified self-contained tokens, token claims do not automatically change when `lastActivityAt` changes elsewhere. Short token lifetimes limit the exposure window, yet do not independently produce exact idle timeouts for the overall session. Requirements must match what the architecture can actually enforce.
 
-### 7.2. Phiên ứng dụng và phiên nhà cung cấp identity
+### 7.2. Application sessions and identity provider sessions
 
-Trong SSO, phiên tại ứng dụng và phiên tại identity provider có thể có thời hạn riêng. Khi ứng dụng hết hạn, chuyển hướng đến identity provider có thể khiến người dùng quay lại mà không phải nhập thông tin xác thực vì phiên SSO còn hiệu lực.
+In SSO, the application session and the identity provider session can have separate lifetimes. When the application session expires, redirecting to the identity provider may return the user without credential entry because the SSO session remains active.
 
-Nếu mục tiêu chỉ là kết thúc vòng đời phiên cục bộ, hành vi đó có thể phù hợp với chính sách. Nếu mục tiêu là yêu cầu người dùng hiện diện và xác thực lại, cần đặc tả điều kiện về độ mới và phương thức xác thực, đồng thời kiểm tra bằng chứng tương ứng từ nhà cung cấp. Không mặc định một lần chuyển hướng đồng nghĩa một lần xác thực mới.
+If the goal is solely ending the local session lifecycle, that behavior may align with policy. If the goal is requiring user presence and re-authentication, specify freshness and authentication-method conditions, and verify corresponding evidence from the provider. Do not assume a redirect automatically equals a fresh authentication.
 
-### 7.3. Remember me và thiết bị tin cậy
+### 7.3. Remember me and trusted devices
 
-Chức năng nhớ đăng nhập có thể dùng credential bền hơn để tạo phiên mới. Nó không được âm thầm vô hiệu hóa giới hạn phiên quản trị hoặc yêu cầu xác thực lại cho thao tác nhạy cảm.
+Remember-me features can use longer-lived credentials to create new sessions. They must not silently disable administrative session limits or re-authentication requirements for sensitive operations.
 
-Cần tách việc ghi nhớ định danh, ghi nhớ thiết bị và tự đăng nhập. Mỗi chức năng có tác động khác nhau. Ví dụ, trình duyệt nhớ tên tài khoản không có nghĩa phải giữ phiên được xác thực vô thời hạn.
+Separate remembering an identifier, remembering a device, and auto-login. Each feature has different impacts. For example, a browser remembering an account name does not mean an authenticated session should stay open indefinitely.
 
-## 8. Nhiều tab và kết nối dài hạn
+## 8. Multiple tabs and long-lived connections
 
-### 8.1. Nhiều tab dùng chung phiên
+### 8.1. Multiple tabs sharing a session
 
-Các tab trong cùng trình duyệt thường có thể dùng chung cookie phiên. Nếu chính sách áp dụng theo phiên, hoạt động hợp lệ ở tab A có thể làm mới idle timer cho phiên mà tab B đang sử dụng.
+Tabs in the same browser typically share session cookies. If policy applies per session, valid activity in tab A can refresh the idle timer for the session tab B is using.
 
-Không mô tả “mỗi tab tự hết hạn sau 15 phút” nếu credential và trạng thái thực tế vẫn dùng chung. Nếu cần sự cô lập theo tác vụ hoặc theo cửa sổ, phải thiết kế cơ chế riêng thay vì chỉ đặt bộ đếm JavaScript trong từng tab.
+Do not describe “each tab expires independently after 15 minutes” if credentials and actual state are shared. If per-task or per-window isolation is needed, design a separate mechanism rather than placing JavaScript timers in each tab.
 
-Giao diện nên đồng bộ tín hiệu hết hạn hoặc đăng nhập lại giữa các tab khi có thể, nhưng quyết định cuối cùng vẫn ở server. Một tab không nhận được thông báo vẫn phải bị từ chối khi dùng credential đã hết hạn.
+The UI should synchronize expiration or re-login signals across tabs when possible, yet the final decision remains on the server. A tab that missed a notification must still be rejected when using an expired credential.
 
-### 8.2. WebSocket và streaming
+### 8.2. WebSockets and streaming
 
-Kiểm tra session lúc bắt tay kết nối không bảo đảm kết nối vẫn hợp lệ nhiều giờ sau đó. Cần xác định cách phát hiện hạn hết hiệu lực khi không có HTTP request mới.
+Checking a session at connection handshake does not guarantee the connection remains valid hours later. Specify how expiration is detected when no new HTTP requests arrive.
 
-Đối với kết nối dài hạn, yêu cầu có thể bao gồm kiểm tra trước từng thao tác đặc quyền, chặn dữ liệu được bảo vệ sau thời hạn và đóng kết nối theo giới hạn đã công bố. Ping/pong không được tự làm mới idle timer nếu nó chỉ phục vụ giữ kết nối.
+For long-lived connections, requirements may include checking before each privileged operation, stopping protected data after the deadline, and closing the connection per published limits. Ping/pong must not automatically refresh the idle timer if it only maintains connection liveness.
 
-Nếu server tiếp tục đẩy dữ liệu nhạy cảm sau khi phiên hết hạn vì chưa có message mới từ client, chính sách timeout chưa được thực thi đầy đủ. Cơ chế hẹn giờ, nhận thông báo trạng thái hoặc kiểm tra định kỳ phải phù hợp với mức trễ mà yêu cầu cho phép.
+If the server keeps pushing sensitive data after session expiry because no new message arrived from the client, the timeout policy is not fully enforced. Timers, state-change notifications, or periodic checks must align with the latency permitted by requirements.
 
-### 8.3. Tác vụ đang chạy
+### 8.3. In-flight tasks
 
-Một thao tác được chấp nhận trước khi hết hạn có thể vẫn đang chạy sau thời điểm hết hạn. Cần phân biệt quyền gửi thao tác mới với cách xử lý tác vụ đã được chấp nhận.
+An operation accepted before expiration may still be running past the expiration timestamp. Distinguish permission to submit new operations from handling already-accepted tasks.
 
-Ví dụ, tác vụ xuất dữ liệu kéo dài có thể cần kiểm tra lại quyền trước khi phát hành đường tải kết quả. Việc hủy giao dịch đang thực thi hoặc dừng một upload giữa chừng phải được đặc tả theo nghiệp vụ; không giả định đóng phiên tự động đảo ngược mọi tác động đã xảy ra.
+For example, a long-running data export might require rechecking permissions before issuing the download link. Aborting in-flight transactions or stopping mid-upload must be specified per business rules; do not assume session closure automatically rolls back all side effects that occurred.
 
-## 9. Cảnh báo, xác thực lại và dữ liệu chưa lưu
+## 9. Warnings, re-authentication, and unsaved data
 
-Một trải nghiệm tốt giúp người dùng biết phiên sắp hết hạn mà không làm suy yếu quy tắc phía server. Ví dụ, ứng dụng có thể hiển thị cảnh báo trước idle deadline 2 phút theo thông tin do server cung cấp.
+A good experience informs users that a session is about to expire without weakening server-side rules. For example, the application may show a warning 2 minutes before the idle deadline based on server-provided info.
 
-Nút “Tiếp tục phiên” phải tạo một tương tác được server kiểm tra trong lúc phiên còn hợp lệ. Nếu phiên đã hết hạn, cần đăng nhập hoặc xác thực lại theo chính sách. Không cho phép nút này khôi phục credential cũ chỉ vì cảnh báo vẫn còn trên giao diện.
+A “Continue session” button must trigger an interaction verified by the server while the session is still valid. If the session has already expired, require login or re-authentication per policy. Do not let this button revive an old credential merely because the warning is still on screen.
 
-Nếu người dùng đang làm bài hoặc soạn nội dung dài, cần xác định cách lưu nháp trước khi hết hạn và cách phục hồi sau xác thực lại. Dữ liệu nhạy cảm không nên được lưu vào bộ nhớ bền phía client chỉ để tránh mất công việc mà không có chính sách bảo vệ phù hợp.
+If a user is taking a test or composing long content, specify how drafts are saved before expiry and recovered after re-authentication. Sensitive data should not be stored in persistent client-side storage solely to avoid losing work without appropriate protection policies.
 
-Sau khi hết hạn, ứng dụng không được tự gửi lại một request gây tác động chỉ vì người dùng vừa đăng nhập lại. Cần bảo đảm chủ thể hiện tại, ý định và điều kiện nghiệp vụ vẫn phù hợp; các thao tác có thể lặp cần cơ chế kiểm soát trùng tương ứng.
+After expiration, the application must not automatically re-submit a state-changing request merely because the user just logged back in. Ensure the current principal, intent, and business conditions still match; repeatable operations need appropriate deduplication controls.
 
-Các trang đã hiển thị có thể vẫn còn trong bộ nhớ hoặc lịch sử của trình duyệt. Timeout kiểm soát việc cấp quyền tiếp tục, không bảo đảm xóa mọi dữ liệu đã được giao cho client. Chính sách cache và cách che giao diện sau hết hạn có thể hạn chế lộ dữ liệu, nhưng không nên được mô tả thành khả năng thu hồi tuyệt đối mọi bản sao.
+Already-rendered pages may remain in browser memory or history. Timeout controls granting continued access, not erasing all data already delivered to the client. Cache policies and UI masking after expiry can limit data exposure, yet should not be described as absolute revocation of every copy.
 
-## 10. Mẫu yêu cầu bảo mật đo được
+## 10. Measurable security requirement examples
 
-Giả sử cổng quản trị nền tảng học tập áp dụng idle timeout 15 phút, absolute timeout 8 giờ và yêu cầu xác thực mạnh trong 5 phút gần nhất trước khi đổi phương thức MFA. Các giá trị này là ví dụ cho một hồ sơ rủi ro cụ thể.
+Suppose a learning platform admin portal applies a 15-minute idle timeout, an 8-hour absolute timeout, and requires strong authentication within the last 5 minutes before changing MFA methods. These values are examples for a specific risk profile.
 
-| ID | Yêu cầu | Cách kiểm chứng dự kiến |
+| ID | Requirement | Intended verification method |
 |---|---|---|
-| ST-IDLE-01 | Server từ chối request cần phiên khi thời gian từ hoạt động được tính gần nhất đạt hoặc vượt 15 phút | Gửi request ngay trước, đúng tại và sau deadline bằng nguồn thời gian kiểm soát được |
-| ST-ABS-01 | Server từ chối credential của vòng đời phiên khi đạt hoặc vượt 8 giờ từ lúc tạo, kể cả có hoạt động liên tục | Duy trì hoạt động hợp lệ và thử request tại hạn tuyệt đối |
-| ST-ACT-01 | Danh mục hoạt động làm mới idle timer được cấu hình và quản lý tập trung; polling, heartbeat và refresh token không thuộc danh mục của ví dụ | Đối chiếu `lastActivityAt` trước và sau từng loại tương tác |
-| ST-ORDER-01 | Request đã hết hạn không được cập nhật hoạt động rồi trở thành hợp lệ | Gửi request đầu tiên sau idle deadline và kiểm tra trạng thái |
-| ST-END-01 | Logout, thu hồi hoặc hết hạn là trạng thái kết thúc của credential phiên cũ; cập nhật đồng thời không được làm sống lại phiên | Tạo cạnh tranh giữa request làm mới và request kết thúc phiên |
-| ST-CLOCK-01 | Thời điểm và thời hạn do client gửi không được dùng để tăng hiệu lực của phiên | Sửa đồng hồ, bộ đếm và dữ liệu client rồi thử truy cập |
-| ST-API-01 | Mọi API chấp nhận credential của phiên áp dụng quy tắc hết hạn tương ứng, kể cả API không đi qua giao diện web | Gọi trực tiếp từng điểm thực thi bằng credential cũ |
-| ST-REFRESH-01 | Refresh token không được tạo credential mới cho phiên đã hết hạn và không tự khởi tạo lại vòng đời phiên | Thử refresh sau idle và absolute deadline |
-| ST-STEPUP-01 | Thao tác đổi phương thức MFA yêu cầu xác thực mạnh trong 5 phút gần nhất; tương tác thông thường không làm mới mốc này | Dùng phiên còn hợp lệ nhưng xác thực mạnh đã quá cũ |
-| ST-LONG-01 | Kết nối streaming quản trị của ví dụ ngừng gửi dữ liệu được bảo vệ chậm nhất 5 giây sau khi phiên hết hiệu lực; message đặc quyền mới luôn bị kiểm tra trước khi xử lý | Giữ kết nối không có message mới qua deadline và thử gửi message sau hạn |
-| ST-FAIL-01 | Không xác minh được trạng thái phiên thì không chấp nhận thao tác quản trị; lỗi phụ thuộc không tạo thêm thời gian sống | Giả lập kho phiên lỗi và kiểm tra hành vi |
-| ST-UX-01 | Giao diện hiển thị cảnh báo theo deadline server và chỉ gia hạn qua tương tác hợp lệ; xác thực lại sau hết hạn không tự gửi lại thao tác nhạy cảm | Kiểm tra tab nền, máy ngủ và biểu mẫu có thay đổi chưa lưu |
+| ST-IDLE-01 | Server rejects session-requiring requests when elapsed time since last counted activity reaches or exceeds 15 minutes | Send requests right before, at, and after deadline using a controllable time source |
+| ST-ABS-01 | Server rejects credentials of a session lifecycle at or after 8 hours from creation, even with continuous activity | Maintain valid activity and test requests at the absolute deadline |
+| ST-ACT-01 | The list of activities refreshing the idle timer is centrally configured and managed; polling, heartbeats, and refresh tokens are excluded in this example | Compare `lastActivityAt` before and after each interaction type |
+| ST-ORDER-01 | An expired request must not update activity and thereby become valid | Send first request after idle deadline and verify status |
+| ST-END-01 | Logout, revocation, or expiration is a terminal state for old session credentials; concurrent updates must not revive the session | Create a race between a refresh request and a session-termination request |
+| ST-CLOCK-01 | Client-sent timestamps and durations must not extend session validity | Alter client clocks, timers, and client data then attempt access |
+| ST-API-01 | All APIs accepting session credentials enforce corresponding expiration rules, including APIs outside the web UI | Call each enforcement point directly with old credentials |
+| ST-REFRESH-01 | Refresh tokens must not mint new credentials for expired sessions and must not restart the session lifecycle | Attempt refresh after idle and absolute deadlines |
+| ST-STEPUP-01 | Changing MFA methods requires strong authentication within the last 5 minutes; normal interactions do not refresh this timestamp | Use a valid session whose strong auth is overly old |
+| ST-LONG-01 | Example admin streaming connections stop delivering protected data within at most 5 seconds after session invalidation; new privileged messages are always checked before processing | Hold a quiet connection past deadline and try sending messages afterward |
+| ST-FAIL-01 | When session state cannot be verified, administrative operations are not accepted; dependency errors grant no extra lifetime | Simulate session store failure and verify behavior |
+| ST-UX-01 | UI shows warnings per server deadline and extends only via valid interactions; post-expiry re-auth does not auto-submit sensitive actions | Test background tabs, device sleep, and forms with unsaved changes |
 
-Giới hạn 5 giây ở yêu cầu streaming là độ trễ riêng được công bố cho luồng đẩy dữ liệu trong ví dụ. Nó không phải khoảng gia hạn cho HTTP request hoặc message đặc quyền mới. Nếu nghiệp vụ đòi dừng dữ liệu ngay tại deadline, yêu cầu và kiến trúc phải được điều chỉnh tương ứng.
+The 5-second limit in the streaming requirement is a separate latency published for the data-push stream in the example. It is not a grace period for HTTP requests or new privileged messages. If business requirements demand stopping data immediately at the deadline, requirements and architecture must be adjusted accordingly.
 
-Yêu cầu về thời hạn nên có nguồn thời gian kiểm chứng, điểm quan sát và điều kiện biên. Một phép thử thủ công chờ “khoảng 15 phút” không đủ để kết luận mọi node và mọi đường truy cập đều thực thi chính xác.
+Timing requirements need a verifiable time source, observation points, and boundary conditions. A manual test waiting “about 15 minutes” is insufficient to conclude every node and access path enforces accurately.
 
-## 11. Ví dụ quyết định đối với một thao tác nhạy cảm
+## 11. Decision example for a sensitive operation
 
-Giả sử người quản trị đăng nhập lúc 08:00, có hoạt động hợp lệ lúc 08:10 và chưa xác thực mạnh lại từ lúc đăng nhập. Lúc 08:12, người đó yêu cầu đổi phương thức MFA.
+Suppose an administrator logs in at 08:00, performs valid activity at 08:10, and has not strongly re-authenticated since login. At 08:12, they request to change their MFA method.
 
-Server phải đánh giá các điều kiện riêng:
+The server must evaluate separate conditions:
 
-1. Phiên có tồn tại và còn trạng thái hoạt động không?
-2. Idle deadline và absolute deadline đã đến chưa?
-3. Người dùng có quyền thực hiện thao tác đổi phương thức MFA không?
-4. Lần xác thực mạnh có còn nằm trong cửa sổ 5 phút không?
-5. Các điều kiện nghiệp vụ bổ sung có được đáp ứng không?
+1. Does the session exist and remain in an active state?
+2. Have the idle deadline and absolute deadline been reached?
+3. Does the user have permission to change MFA methods?
+4. Is the last strong authentication still within the 5-minute window?
+5. Are additional business conditions satisfied?
 
-Trong tình huống này, phiên chưa hết idle timeout vì hoạt động cuối cùng mới cách 2 phút. Tuy nhiên, lần xác thực mạnh đã cách 12 phút, nên cần xác thực lại trước thao tác nhạy cảm. Mở thêm trang hoặc gọi endpoint làm mới token không được thay thế việc xác thực lại đó.
+In this scenario, the session has not hit idle timeout because the last activity was only 2 minutes ago. However, the last strong authentication was 12 minutes ago, so re-authentication is required before the sensitive operation. Opening more pages or calling a token-refresh endpoint must not substitute for that re-authentication.
 
-Nếu người dùng hoàn tất xác thực mới lúc 08:13, hệ thống phải ghi nhận đúng sự kiện xác thực và áp dụng chính sách về phiên sau xác thực. Không tùy tiện đặt lại `createdAt` mỗi lần có một request thành công. Việc tạo vòng đời phiên mới phải là quyết định được thiết kế, có liên kết truy vết và xử lý credential cũ phù hợp.
+If the user completes fresh authentication at 08:13, the system must properly record the authentication event and apply post-authentication session policy. Do not arbitrarily reset `createdAt` on every successful request. Starting a new session lifecycle must be a designed decision with audit linkage and proper handling of old credentials.
 
-## 12. Tiêu chí chấp nhận và tình huống biên
+## 12. Acceptance criteria and boundary scenarios
 
-Các tình huống sau mô tả kiểm chứng dự kiến cho yêu cầu, chưa phải kết quả kiểm thử của hệ thống thực tế.
+The scenarios below describe expected verification for requirements, not test results of a real system.
 
-| Tình huống | Thao tác kiểm chứng | Kết quả mong đợi |
+| Scenario | Verification action | Expected result |
 |---|---|---|
-| Trước idle deadline | Gửi request hợp lệ tại thời điểm còn trước hạn | Có thể chấp nhận và làm mới nếu thuộc loại được tính |
-| Đúng idle deadline | Gửi request tại thời điểm bằng hạn theo đồng hồ đánh giá | Từ chối theo quy tắc `now >= deadline` |
-| Hoạt động liên tục | Duy trì hoạt động được tính đến absolute deadline | Vẫn hết hạn tuyệt đối đúng chính sách |
-| Tab chỉ polling | Để tab mở và chỉ có request nền | Không làm tăng idle deadline |
-| Làm mới token liên tục | Thực hiện refresh mà không có hoạt động được tính | Không kéo dài idle hoặc absolute deadline |
-| Client sửa thời gian | Đổi đồng hồ và dữ liệu local storage | Không thay đổi hiệu lực phía server |
-| Credential cũ sau hết hạn | Gọi trực tiếp API bằng cookie hoặc token đã sao chép | Bị từ chối theo phạm vi timeout đã đặc tả |
-| Hai request đồng thời | Tạo request làm mới cạnh tranh với logout hoặc thu hồi | Không khôi phục trạng thái của phiên đã kết thúc |
-| Chuyển node | Gửi request cùng phiên qua nhiều instance | Các điểm áp dụng cùng chính sách và không cho qua bằng cache cũ |
-| Cookie còn tồn tại | Giữ cookie sau khi phiên phía server hết hạn | Cookie không khôi phục được phiên |
-| Nhiều tab | Hoạt động hợp lệ ở một tab và kiểm tra tab khác | Hành vi đúng phạm vi phiên dùng chung đã công bố |
-| Kết nối dài hạn | Giữ WebSocket hoặc streaming qua deadline | Chặn thao tác mới và ngừng dữ liệu theo giới hạn đã đặc tả |
-| Máy ngủ rồi mở lại | Tạm dừng client qua thời hạn của phiên | Server từ chối credential cũ; giao diện không tin bộ đếm bị dừng |
-| SSO còn hoạt động | Hết hạn phiên ứng dụng rồi quay lại qua SSO | Đáp ứng chính sách về phiên mới và độ mới xác thực, không suy diễn |
-| Tác vụ dài đang chạy | Hết hạn trong lúc tác vụ đã được chấp nhận đang xử lý | Áp dụng quy tắc riêng về tiếp tục, hủy và truy cập kết quả |
-| Kho phiên lỗi | Mất kết nối với nguồn trạng thái | Không tự cho phép thao tác cần xác thực |
+| Before idle deadline | Send valid request prior to deadline | Accepted and refreshes if qualifying |
+| At idle deadline | Send request at timestamp equal to deadline per evaluation clock | Rejected per `now >= deadline` rule |
+| Continuous activity | Maintain counted activity until absolute deadline | Still expires absolutely per policy |
+| Polling-only tab | Leave tab open with background requests only | Does not advance idle deadline |
+| Continuous token refresh | Perform refreshes without counted activity | Does not extend idle or absolute deadline |
+| Client clock tampering | Modify clock and local storage data | Does not alter server-side validity |
+| Old credential after expiry | Call API directly with copied cookie or token | Rejected per specified timeout scope |
+| Two concurrent requests | Race a refresh request against logout or revocation | Does not restore terminated session state |
+| Node switching | Send requests for the same session across multiple instances | All points apply the same policy and do not pass via stale cache |
+| Cookie still present | Keep cookie after server-side session expires | Cookie cannot revive the session |
+| Multiple tabs | Perform valid activity in one tab and check another | Behavior matches published shared-session scope |
+| Long-lived connection | Hold WebSocket or stream past deadline | Blocks new operations and stops data within specified limit |
+| Machine sleeps then wakes | Pause client past session lifetime | Server rejects old credential; UI does not trust paused timer |
+| SSO still active | Application session expires then user returns via SSO | Satisfies new-session and auth-freshness policies without assumption |
+| Long-running task in flight | Expires while an accepted task is processing | Applies dedicated rules for continuation, cancellation, and result access |
+| Session store failure | Lose connectivity to state source | Does not permit operations requiring authentication |
 
-Ngoài phản hồi từ API, bằng chứng kiểm chứng nên xác nhận tác động nghiệp vụ không được thực hiện khi request bị từ chối. Việc giao diện chuyển về trang đăng nhập chưa chứng minh một tác vụ phía server đã bị ngăn.
+Beyond API responses, verification evidence should confirm business side effects were not executed when requests were rejected. The UI redirecting to a login page does not prove a server-side task was prevented.
 
-## 13. Nhật ký, cấu hình và vận hành
+## 13. Logging, configuration, and operations
 
-Nhật ký cần hỗ trợ phân biệt hết hạn do idle, hết hạn tuyệt đối, thu hồi chủ động và yêu cầu xác thực lại. Không ghi session cookie, access token hoặc refresh token vào log. Có thể dùng định danh nội bộ hoặc tham chiếu được bảo vệ để liên kết các sự kiện phục vụ điều tra.
+Logs need to distinguish idle timeout, absolute timeout, proactive revocation, and re-authentication requirements. Do not log session cookies, access tokens, or refresh tokens. Internal identifiers or protected references may be used to link events for investigation.
 
-Thông tin hữu ích gồm thời điểm quyết định, loại sự kiện, chính sách áp dụng, điểm thực thi và kết quả. Mức chi tiết trả về cho client cần phù hợp, tránh biến phản hồi thành công cụ dò sự tồn tại của phiên khác.
+Useful fields include decision timestamp, event type, applied policy, enforcement point, and outcome. Detail returned to clients should be measured, avoiding turning responses into an oracle for probing other sessions.
 
-Chính sách timeout nên được quản lý như cấu hình có phiên bản. Khi thay đổi giá trị, cần xác định phiên đang tồn tại áp dụng chính sách cũ hay mới và từ thời điểm nào. Không âm thầm kéo dài phiên quản trị đang hoạt động chỉ vì một giá trị cấu hình toàn cục tăng lên.
+Timeout policies should be managed as versioned configuration. When values change, specify whether existing sessions use the old or new policy and from what time. Do not silently extend active administrative sessions merely because a global configuration value increased.
 
-Các chỉ số như số phiên hết hạn do idle, số request sau hết hạn, tỷ lệ yêu cầu xác thực lại và lỗi kiểm tra trạng thái giúp theo dõi hành vi thực tế. Chúng cần được đọc trong bối cảnh: nhiều lần hết hạn có thể phản ánh thời hạn không phù hợp hoặc giao diện gây khó hiểu, nhưng cũng có thể là hành vi bình thường của người dùng rời thiết bị.
+Metrics such as idle-expired session counts, post-expiry rejected requests, re-authentication prompt rates, and state-verification errors help monitor real behavior. They must be read in context: frequent expirations may indicate unsuitable timeouts or confusing UX, or normal behavior of users stepping away from devices.
 
-Khi triển khai phiên bản mới, cần lưu ý sự tương thích của timestamp, đơn vị thời gian và cách tính deadline. Nhầm giây với mili giây, đặt lại thời gian tạo phiên sau restart hoặc dùng các chính sách khác nhau giữa node có thể làm giới hạn thời gian mất ý nghĩa.
+When deploying new versions, pay attention to timestamp compatibility, time units, and deadline calculation. Confusing seconds with milliseconds, resetting session creation times after restarts, or running mismatched policies across nodes can render time limits meaningless.
 
-## 14. Những cách viết yêu cầu dễ gây hiểu sai
+## 14. Misleading ways to write requirements
 
-| Cách viết chưa đủ | Vấn đề | Cách làm rõ |
+| Insufficient phrasing | Problem | How to clarify |
 |---|---|---|
-| “Logout sau 15 phút” | Không có mốc tính hoặc phạm vi thực thi | Xác định idle, absolute, hoạt động được tính và điểm kiểm tra |
-| “Cookie hết hạn là an toàn” | Bỏ qua credential sao chép và trạng thái server | Yêu cầu server từ chối phiên theo deadline độc lập với cookie |
-| “Có request thì còn hoạt động” | Polling và heartbeat có thể giữ phiên vô hạn | Liệt kê các loại tương tác được làm mới idle timer |
-| “Refresh token nghĩa là gia hạn phiên” | Có thể vượt giới hạn vòng đời và không hoạt động | Tách thời hạn credential khỏi thời hạn phiên |
-| “Kiểm tra khi mở WebSocket là đủ” | Kết nối có thể sống lâu hơn phiên | Kiểm soát cả message mới và dữ liệu đẩy qua deadline |
-| “Frontend đã khóa màn hình” | Có thể gọi thẳng API | Thực thi ở mọi điểm chấp nhận credential |
-| “Hết hạn rồi dọn database sẽ chặn được” | Phụ thuộc vào lịch chạy dọn dẹp | Kiểm tra thời hạn trên đường truy cập trước khi thực hiện tác động |
-| “Đăng nhập SSO lại là đã nhập MFA mới” | Phiên identity provider có thể được tái sử dụng | Kiểm tra bằng chứng về độ mới và phương thức xác thực |
+| “Logout after 15 minutes” | No calculation baseline or enforcement scope | Specify idle, absolute, counted activities, and check points |
+| “Expired cookie means secure” | Ignores copied credentials and server state | Require server rejection by deadline independent of cookie |
+| “Any request means active” | Background polling and heartbeats keep session alive forever | List interaction types allowed to reset idle timer |
+| “Refresh token means extending session” | Can bypass lifecycle and inactivity limits | Separate credential lifetime from session lifetime |
+| “Checking on WebSocket open is enough” | Connection can outlive the session | Control both new messages and pushed data past deadline |
+| “Frontend locked the screen” | APIs can be called directly | Enforce at every point accepting credentials |
+| “Cleanup job after expiry will block it” | Depends on cleanup schedule | Check deadline on the access path before taking action |
+| “SSO re-login means fresh MFA entered” | Identity provider session may be reused | Verify evidence of authentication freshness and method |
 
-Một đặc tả session timeout đầy đủ phải xác định được thời điểm credential ngừng có quyền, hoạt động nào được phép thay đổi mốc thời gian và nơi quyết định đó được thực thi. Giao diện, token, cache và kết nối dài hạn phải cùng tuân theo chính sách đã công bố; trường hợp cần độ trễ hoặc ngoại lệ phải có phạm vi và tiêu chí kiểm chứng rõ ràng.
+A complete session timeout specification must define when credentials lose privileges, which activities are permitted to alter timestamps, and where those decisions are enforced. UI, tokens, caches, and long-lived connections must all obey the published policy; where latency or exceptions are necessary, their scope and verification criteria must be explicit.

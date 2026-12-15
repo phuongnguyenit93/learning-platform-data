@@ -1,188 +1,188 @@
-# Reset token
+# Reset Token
 
-**Reset token** là một giá trị bí mật, có thời hạn và phạm vi sử dụng hẹp, được cấp cho quy trình **đặt lại mật khẩu** khi người dùng không thể hoặc không muốn dùng mật khẩu hiện tại. Ai sở hữu một reset token **còn hiệu lực** thường có thể thực hiện một thao tác nhạy cảm: đặt **mật khẩu mới** cho tài khoản mà token đại diện. Vì vậy, reset token phải được bảo vệ như **credential tạm thời**, chứ không phải chỉ là một mã định danh hoặc tham số URL vô hại.
+A **reset token** is a secret value with a bounded lifetime and narrow scope, issued for a **password reset** flow when a user cannot or does not wish to use their current password. Anyone possessing a **valid** reset token can typically perform a sensitive action: setting a **new password** for the account the token represents. Consequently, a reset token must be protected as a **temporary credential**, not merely a harmless identifier or URL parameter.
 
-Bài học thuộc chương **Đặt lại mật khẩu** của module `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING`. Trọng tâm là sinh, phát hành, lưu, phân phối, xác minh, tiêu thụ và thu hồi reset token một cách an toàn. Khi token được xác minh hợp lệ, mật khẩu mới phải được lưu bằng **password KDF** như Argon2id, bcrypt, scrypt hoặc PBKDF2 với salt riêng và chi phí phù hợp; không lưu plaintext, không dùng mã hóa có thể giải mã thay password hashing. Cả bước cấp token lẫn bước đặt lại mật khẩu phải chống lạm dụng và không trở thành công cụ dò tài khoản.
+This lesson belongs to the **Password Reset** chapter of the `SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING` module. Its focus is securely generating, issuing, storing, distributing, verifying, consuming, and revoking reset tokens. Once a token is verified as valid, the new password must be stored using a **password KDF** such as Argon2id, bcrypt, scrypt, or PBKDF2 with a per-password salt and appropriate cost; never store plaintext and never use reversible encryption instead of password hashing. Both token issuance and password reset steps must resist abuse and avoid becoming an account-enumeration oracle.
 
-> **Nguyên tắc cốt lõi:** reset token cần **khó đoán, gắn với một tài khoản và một mục đích, hết hạn, dùng một lần, chỉ được gửi qua kênh tin cậy và không bị lộ qua log/URL bên thứ ba**. Việc đổi mật khẩu và đánh dấu token đã dùng cần được điều phối nguyên tử để ngăn replay và race condition.
+> **Core principle:** a reset token must be **unguessable, bound to a single account and single purpose, expiring, single-use, delivered only over a trusted channel, and kept out of logs/third-party URLs**. Changing the password and marking the token used must be coordinated atomically to prevent replay and race conditions.
 
-## 1. Reset token đại diện cho quyền gì?
+## 1. What Authority Does a Reset Token Represent?
 
-Trong đăng nhập thông thường, người dùng chứng minh biết mật khẩu; server xác minh bằng password hash đã lưu. Trong đặt lại mật khẩu, người dùng **chưa cần chứng minh biết mật khẩu cũ**: họ được cấp một phương thức chứng minh khác, thường là khả năng truy cập một kênh khôi phục đã đăng ký và được xác minh trước đó.
+In normal login, the user proves they know the password; the server verifies it against the stored password hash. In a password reset, the user **does not need to prove knowledge of the old password**: they are given another way to prove identity, usually access to a previously registered and verified recovery channel.
 
 ```text
-Đăng nhập thông thường:
-  Mật khẩu ứng viên -> verify password KDF -> kiểm tra MFA/risk -> phiên
+Normal login:
+  Candidate password -> verify password KDF -> MFA/risk check -> session
 
-Quên mật khẩu:
-  Yêu cầu reset -> chứng minh quyền qua kênh khôi phục
-                 -> nhận reset token -> gửi token + mật khẩu mới
-                 -> xác minh/tiêu thụ token -> lưu hash mật khẩu mới
+Forgot password:
+  Reset request -> prove access via recovery channel
+                -> receive reset token -> submit token + new password
+                -> verify/consume token -> store new password hash
 ```
 
-Reset token là một dạng **bearer credential**: trong nhiều thiết kế, **ai trình được token hợp lệ** có thể bắt đầu hoặc hoàn tất thao tác đặt lại mật khẩu, trừ khi quy trình còn yêu cầu những bước xác minh bổ sung. Không nên gọi nó là “liên kết thông báo” không mang quyền; nó có thể trở thành chìa khóa chiếm quyền tài khoản.
+A reset token is a form of **bearer credential**: in many designs, **whoever presents a valid token** can initiate or complete a password reset unless the flow requires additional verification steps. Do not call it a "notification link" without authority; it can become the key to taking over an account.
 
-### Phân biệt với những mã khác
+### Distinguishing from Other Values
 
-| Giá trị | Mục đích | Có dùng để đặt lại mật khẩu không? |
+| Value | Purpose | Can it be used to reset a password? |
 | --- | --- | --- |
-| **Reset token** | Ủy quyền thao tác đặt mật khẩu mới trong một quy trình khôi phục | **Có**, trong phạm vi quy trình và thời hạn |
-| **Password hash** | Xác minh mật khẩu ứng viên mà không khôi phục plaintext | Không; hash không phải reset token |
-| **Session cookie/refresh token** | Duy trì trạng thái đăng nhập sau khi xác thực | Không nên tự cho quyền reset nếu chưa có chính sách xác thực phù hợp |
-| **Email verification token** | Xác minh quyền kiểm soát email | Không được dùng lẫn với token reset |
-| **Mã MFA/OTP** | Chứng minh một yếu tố bổ sung, thường chỉ có thời hạn ngắn | Không mặc định thay thế được quy trình recovery |
-| **API key** | Gọi API trong phạm vi quyền đã cấp | Không; một secret phục vụ mục đích khác |
+| **Reset token** | Authorizes setting a new password within a recovery flow | **Yes**, within the flow's scope and lifetime |
+| **Password hash** | Verifies candidate passwords without recovering plaintext | No; a hash is not a reset token |
+| **Session cookie/refresh token** | Maintains logged-in state after authentication | Should not automatically grant reset authority without appropriate authentication policy |
+| **Email verification token** | Verifies control over an email address | Must not be interchangeable with a reset token |
+| **MFA/OTP code** | Proves an additional factor, typically very short-lived | Does not replace a full recovery flow by default |
+| **API key** | Calls APIs within granted permissions | No; a secret serving a different purpose |
 
-**Tách mục đích** là yêu cầu quan trọng. Một token xác minh email không được chấp nhận bởi endpoint đặt lại mật khẩu chỉ vì cả hai đều là chuỗi ngẫu nhiên hoặc cùng tồn tại trong một bảng.
+**Purpose separation** is a critical requirement. An email verification token must not be accepted by the password reset endpoint simply because both are random strings or live in the same table.
 
-## 2. Mô hình đe dọa: token có thể bị đánh cắp ở đâu?
+## 2. Threat Model: Where Can Tokens Be Stolen?
 
-Hãy xét những tình huống sau:
+Consider the following scenarios:
 
-1. **Đoán token:** kẻ tấn công thử nhiều giá trị cho một tài khoản, hoặc khai thác bộ sinh có entropy thấp.
-2. **Đọc token từ database:** bảng reset lưu plaintext, bản backup hoặc log bị lộ.
-3. **Đánh cắp email/SMS:** người ngoài có quyền truy cập hộp thư, thiết bị nhận SMS, đường chuyển tiếp hoặc tài khoản email bị chiếm.
-4. **Rò qua trình duyệt và URL:** token xuất hiện trong lịch sử duyệt web, log proxy, analytics, `Referer`, ảnh chụp màn hình hoặc liên kết sang domain bên ngoài.
-5. **Lạm dụng liên kết hoặc tạo nhiều yêu cầu:** bot yêu cầu reset liên tục nhằm quấy rối người dùng hoặc kiểm tra email nào có tài khoản.
-6. **Replay:** token đã sử dụng hoặc đã hết hạn vẫn được server chấp nhận.
-7. **Race condition:** hai request cùng token được xử lý đồng thời và cả hai đều thành công.
-8. **Tấn công vào liên kết reset:** thay `Host` hoặc header proxy để email chứa URL dẫn tới domain của đối tượng tấn công (*reset link poisoning*).
-9. **Lỗi xác thực mục đích:** token cho tài khoản A hoặc cho chức năng B bị dùng để sửa tài khoản khác.
+1. **Token guessing:** an attacker tries many values for an account, or exploits a low-entropy generator.
+2. **Reading tokens from the database:** the reset table stores plaintext, or backups/logs are exposed.
+3. **Email/SMS interception:** an outsider has access to the mailbox, SMS device, forwarding rules, or a compromised email account.
+4. **Leakage via browser and URLs:** tokens appear in browsing history, proxy logs, analytics, `Referer`, screenshots, or links to external domains.
+5. **Link abuse or request flooding:** bots repeatedly request resets to harass users or check which emails have accounts.
+6. **Replay:** an already-used or expired token is still accepted by the server.
+7. **Race condition:** two requests carrying the same token are processed concurrently and both succeed.
+8. **Attacking the reset link:** altering `Host` or proxy headers so the email contains a URL pointing to an attacker-controlled domain (*reset link poisoning*).
+9. **Purpose validation failure:** a token for account A or feature B is used to modify a different account.
 
-Không biện pháp đơn lẻ nào xử lý hết các tình huống. **Entropy cao** chống đoán, **lưu digest** hạn chế hậu quả khi bảng token bị lộ, **TTL và one-time use** giới hạn thời gian/quyền, **HTTPS và chính sách không rò URL** giảm rủi ro phân phối, còn **kiểm soát lạm dụng và ghi nguyên tử** bảo vệ toàn bộ quy trình.
+No single control handles every scenario. **High entropy** resists guessing, **storing digests** limits the blast radius if the token table leaks, **TTL and one-time use** bound duration and authority, **HTTPS and URL-leak prevention policies** reduce distribution risk, and **abuse controls plus atomic writes** protect the entire workflow.
 
-## 3. Vòng đời chuẩn của reset token
+## 3. Standard Lifecycle of a Reset Token
 
-Một chu trình nên có các giai đoạn minh bạch:
+A lifecycle should have clear stages:
 
 ```mermaid
 flowchart TD
-    A["Người dùng yêu cầu đặt lại mật khẩu"] --> B["Trả thông báo trung tính"]
-    A --> C{"Tài khoản đủ điều kiện?"}
-    C -->|Không| D["Không gửi token; không lộ sự tồn tại"]
-    C -->|Có| E["Sinh token CSPRNG, tạo bản ghi digest, TTL, purpose"]
-    E --> F["Gửi đường dẫn qua kênh khôi phục đã xác minh"]
-    F --> G["Người dùng mở form reset qua HTTPS"]
-    G --> H["POST token + mật khẩu mới"]
-    H --> I{"Token hợp lệ, đúng purpose, chưa hết hạn/chưa dùng?"}
-    I -->|Không| J["Từ chối an toàn; hướng dẫn yêu cầu token mới"]
-    I -->|Có| K["Transaction: tiêu thụ token + thay password hash"]
-    K --> L["Vô hiệu token khác / xử lý phiên theo chính sách"]
-    L --> M["Gửi thông báo đổi mật khẩu không chứa bí mật"]
+    A["User requests password reset"] --> B["Return neutral message"]
+    A --> C{"Account eligible?"}
+    C -->|No| D["Do not send token; do not disclose existence"]
+    C -->|Yes| E["Generate CSPRNG token, create record with digest, TTL, purpose"]
+    E --> F["Send link via verified recovery channel"]
+    F --> G["User opens reset form over HTTPS"]
+    G --> H["POST token + new password"]
+    H --> I{"Token valid, right purpose, unexpired/unused?"}
+    I -->|No| J["Reject safely; instruct to request a new token"]
+    I -->|Yes| K["Transaction: consume token + replace password hash"]
+    K --> L["Invalidate other tokens / handle sessions per policy"]
+    L --> M["Send password change notice without secrets"]
 ```
 
-**Quan trọng:** không đánh dấu token đã dùng **chỉ vì trang reset được mở bằng GET**. Các dịch vụ quét liên kết trong email, hệ thống chống phishing hoặc trình duyệt có thể **prefetch** URL. Hành vi mở trang phải không tự đổi mật khẩu và không tiêu thụ token; bước thay đổi thực sự cần một hành động có chủ đích của người dùng, thường là **POST** sau khi nhập mật khẩu mới.
+**Important:** do not mark a token as used **simply because the reset page was opened with GET**. Email link scanners, anti-phishing systems, or browsers may **prefetch** the URL. Opening the page must neither change the password nor consume the token; the actual change requires an intentional user action, typically a **POST** after entering the new password.
 
-| Giai đoạn | Dữ liệu cần bảo vệ | Điều kiện thành công |
+| Stage | Data to protect | Success condition |
 | --- | --- | --- |
-| Yêu cầu reset | Identifier, tín hiệu chống lạm dụng | Không rò tài khoản tồn tại |
-| Sinh token | Byte ngẫu nhiên từ CSPRNG | Token có entropy cao, không dự đoán được |
-| Lưu token | Digest/token ID, account ID, purpose, thời hạn | Không phải lưu token plaintext trong database |
-| Gửi token | Token gốc và URL tin cậy | Chỉ tới kênh khôi phục được phép |
-| Đổi mật khẩu | Token gốc, mật khẩu mới | Token đủ điều kiện, thao tác nguyên tử |
-| Hoàn tất | Password hash mới, phiên và các token còn lại | Không replay, có xử lý phiên và thông báo |
+| Reset request | Identifier, anti-abuse signals | No account existence leakage |
+| Token generation | Random bytes from CSPRNG | High-entropy, unpredictable token |
+| Token storage | Digest/token ID, account ID, purpose, expiration | No plaintext token stored in the database |
+| Token delivery | Raw token and trusted URL | Delivered only to an authorized recovery channel |
+| Password change | Raw token, new password | Eligible token, atomic operation |
+| Completion | New password hash, sessions, remaining tokens | No replay, sessions and notification handled |
 
-## 4. Sinh token: entropy và CSPRNG
+## 4. Generating Tokens: Entropy and CSPRNG
 
-Token an toàn không nên được tạo từ timestamp, số thứ tự, username, email, hash của email, `random.random()` hoặc một chuỗi UUID/giá trị PRNG mà ứng dụng **không đánh giá được entropy thực tế**. Nên dùng API của bộ sinh số ngẫu nhiên an toàn cho mật mã (**CSPRNG**) để lấy **nhiều byte ngẫu nhiên độc lập**.
+A secure token must not be built from timestamps, sequential numbers, usernames, emails, hashes of emails, `random.random()`, or a UUID/PRNG output whose **actual entropy the application cannot evaluate**. Use a cryptographically secure pseudorandom number generator (**CSPRNG**) API to draw **many independent random bytes**.
 
-Ví dụ Python:
+Python example:
 
 ```python
 import secrets
 
 raw_token = secrets.token_urlsafe(32)
-# secrets lấy 32 byte ngẫu nhiên; kết quả là chuỗi Base64url
-# thuận tiện để đưa vào URL (khoảng 43 ký tự).
+# secrets draws 32 random bytes; the result is a Base64url string
+# convenient for URLs (about 43 characters).
 ```
 
-**32 byte ngẫu nhiên** tương ứng **256 bit entropy** nếu nguồn sinh hoạt động đúng và dữ liệu thực sự đồng đều. Base64url chỉ là **cách biểu diễn**, không làm token bí mật hơn hoặc kém hơn so với số byte ngẫu nhiên ban đầu.
+**32 random bytes** correspond to **256 bits of entropy** if the generator works properly and the output is genuinely uniform. Base64url is only an **encoding representation**; it makes the token neither more nor less secret than the underlying random bytes.
 
-Giả sử có `q` lần đoán độc lập một token ngẫu nhiên đều trong không gian `2^b` giá trị, xác suất đoán trúng xấp xỉ:
+Suppose an attacker makes `q` independent guesses at a uniformly random token in a space of `2^b` values; the probability of guessing correctly is approximately:
 
 \[
-P(\text{đoán trúng}) \lesssim \frac{q}{2^b}
+P(\text{guess}) \lesssim \frac{q}{2^b}
 \]
 
-với `q` nhỏ hơn rất nhiều `2^b`. Đây là ước lượng lý thuyết, không phải lý do bỏ qua rate limiting hoặc bảo vệ kênh nhận. Đối thủ thường tìm cách **đánh cắp token** thay vì thử không gian 256 bit.
+for `q` much smaller than `2^b`. This is a theoretical estimate, not a reason to skip rate limiting or delivery-channel protection. Adversaries usually try to **steal tokens** rather than brute-forcing a 256-bit space.
 
-### Token đủ ngẫu nhiên khác mật khẩu của người dùng
+### Sufficiently Random Tokens Differ from User Passwords
 
-Mật khẩu do con người chọn thường có entropy thấp và cần KDF tính toán đắt như Argon2id, scrypt, bcrypt hoặc PBKDF2. Reset token **được sinh tự động từ CSPRNG** nên có thể có entropy rất cao. Sự khác biệt này quyết định cách **lưu giá trị kiểm tra token** ở phần tiếp theo.
+Human-chosen passwords usually have low entropy and require computationally expensive KDFs like Argon2id, scrypt, bcrypt, or PBKDF2. Reset tokens **are automatically generated by a CSPRNG** and can have very high entropy. This difference determines how **token verification values are stored** in the next section.
 
-## 5. Lưu token: vì sao có thể lưu SHA-256 của token ngẫu nhiên?
+## 5. Storing Tokens: Why Can SHA-256 of a Random Token Be Stored?
 
-Không nên lưu token plaintext trong database cùng các bảng xác thực nếu có thể tránh. Một thiết kế phổ biến là lưu **digest một chiều**:
+Do not store plaintext tokens in the database alongside authentication tables if avoidable. A common design stores a **one-way digest**:
 
 \[
 d=\mathrm{SHA256}(\text{raw\_token})
 \]
 
-Khi người dùng gửi token, server tính lại digest và tìm bản ghi tương ứng. Kẻ tấn công chỉ đánh cắp bảng digest không được cung cấp trực tiếp **reset token gốc** để gửi tới endpoint.
+When the user submits a token, the server recomputes the digest and looks up the matching record. An attacker who steals only the digest table does not directly obtain the **raw reset token** needed to call the endpoint.
 
-Điều này **khác hoàn toàn** với việc lưu mật khẩu bằng `SHA256(password)`:
+This is **completely different** from storing passwords with `SHA256(password)`:
 
-| Đầu vào | Mức độ khó đoán | Cách lưu phù hợp |
+| Input | Predictability | Appropriate storage |
 | --- | --- | --- |
-| Mật khẩu do người dùng chọn | Có thể yếu, phổ biến, tái sử dụng | **Password KDF có salt và cost** (ưu tiên Argon2id khi phù hợp) |
-| Reset token ngẫu nhiên từ 32 byte CSPRNG | Không gian khoảng `2^256` nếu sinh đúng | **Digest mã hóa một chiều** như SHA-256 có thể phù hợp |
+| User-chosen password | Can be weak, common, reused | **Salted and cost-tuned password KDF** (prefer Argon2id when suitable) |
+| Random reset token from 32-byte CSPRNG | Space of about `2^256` if generated properly | A **one-way cryptographic digest** such as SHA-256 can be appropriate |
 
-Với token entropy cao, việc thử hết không gian giá trị không khả thi chỉ vì SHA-256 là hàm băm nhanh. Với mật khẩu yếu, tính nhanh là **vấn đề nghiêm trọng**, vì kẻ tấn công có thể ưu tiên thử các chuỗi phổ biến.
+For a high-entropy token, exhaustive search is infeasible even though SHA-256 is fast. For weak passwords, fast hashing is a **serious vulnerability**, because attackers can prioritize common strings.
 
-### Trường dữ liệu tối thiểu gợi ý
+### Suggested Minimum Fields
 
 ```text
 password_reset_tokens
 ---------------------
-id                 # Định danh nội bộ không phải quyền reset
-user_id            # Tài khoản đích do server chọn khi phát hành
-token_digest       # SHA-256 hoặc HMAC của token ngẫu nhiên
+id                 # Internal identifier, not reset authority
+user_id            # Target account selected by server at issuance
+token_digest       # SHA-256 or HMAC of the random token
 purpose            # password_reset
 created_at_utc
 expires_at_utc
-consumed_at_utc    # NULL nếu chưa dùng
-revoked_at_utc     # NULL nếu chưa thu hồi
-credential_version # Tùy thiết kế; ràng buộc trạng thái mật khẩu
+consumed_at_utc    # NULL if unused
+revoked_at_utc     # NULL if not revoked
+credential_version # Design-dependent; binds password state
 ```
 
-**Lưu ý:** bảng này chỉ minh họa mô hình dữ liệu. Có thể dùng digest SHA-256 lưu dưới dạng `bytes` 32 byte hoặc chuỗi hex dài 64 ký tự. Không được nhầm **ID bản ghi** hoặc `user_id` với token bí mật. Token cần được lưu theo cách có thể truy vấn hiệu quả và được xử lý an toàn khi có nhiều request đồng thời.
+**Note:** this table only illustrates the data model. The SHA-256 digest can be stored as 32 `bytes` or a 64-character hex string. Never confuse the **record ID** or `user_id` with the secret token. Tokens must be stored for efficient lookup and handled safely under concurrent requests.
 
-### Có cần salt hoặc pepper cho reset token?
+### Do Reset Tokens Need a Salt or Pepper?
 
-- Một token ngẫu nhiên đủ mạnh **không cần salt riêng để chống từ điển mật khẩu**, vì nó không đến từ không gian lựa chọn dễ đoán của con người. Dùng salt/HMAC tùy thiết kế cũng được, nhưng phải lưu đủ metadata và không làm hỏng khả năng lookup.
-- Có thể dùng **HMAC-SHA-256 với một secret phía máy chủ** để tính giá trị lưu, bổ sung yêu cầu biết secret khi đối chiếu; lúc đó cần quản lý khóa, phiên bản khóa và kế hoạch xoay. Không phải mọi hệ thống bắt buộc làm vậy nếu reset token đã đủ ngẫu nhiên.
-- Digest không thay thế giới hạn thời hạn, một lần sử dụng hay bảo vệ email/URL. Nếu **token gốc đã lộ**, kẻ tấn công có thể dùng nó dù database chỉ lưu digest.
+- A sufficiently strong random token **does not need a per-token salt against password dictionaries**, because it does not come from a human-guessable choice space. Using a salt/HMAC is acceptable by design, provided metadata is preserved and lookup still works.
+- **HMAC-SHA-256 with a server-side secret** can be used to compute the stored value, requiring knowledge of that secret during lookup; this requires key management, key versioning, and a rotation plan. Not every system needs this if the reset token is already sufficiently random.
+- A digest does not replace expiration, one-time use, or email/URL protection. If the **raw token leaks**, an attacker can use it even though the database only stores the digest.
 
-## 6. Ràng buộc token với tài khoản, mục đích và thời hạn
+## 6. Binding Tokens to Account, Purpose, and Lifetime
 
-Một reset token không nên là “quyền chung” cho mọi chức năng. Record cần gắn với:
+A reset token must not be a "blank check" across features. The record should bind:
 
-- **Tài khoản đích** (`user_id`) được xác định ở thời điểm **phát hành**; không tin `user_id` hay email do client gửi trong bước đổi mật khẩu để chọn một tài khoản khác.
-- **Mục đích** `password_reset`; token xác minh email, mời người dùng hoặc duy trì phiên không được chấp nhận tại endpoint reset.
-- **Thời điểm phát hành và hết hạn**, kiểm tra theo **đồng hồ phía máy chủ**.
-- **Trạng thái chưa dùng/chưa thu hồi**; token đã dùng phải bị từ chối kể cả nếu TTL chưa hết.
-- **Phiên bản thông tin xác thực** hoặc ngữ cảnh liên quan nếu muốn tự hủy token cũ sau khi đổi mật khẩu, email khôi phục hoặc trạng thái tài khoản.
+- **Target account** (`user_id`) determined at **issuance**; never trust a `user_id` or email submitted by the client during the password change step to target a different account.
+- **Purpose** `password_reset`; email verification, user invitation, or session tokens must not be accepted at the reset endpoint.
+- **Issuance and expiration timestamps**, checked against the **server clock**.
+- **Unused/unrevoked status**; an already-used token must be rejected even if its TTL has not elapsed.
+- **Credential version** or related context if you want old tokens automatically invalidated after a password, recovery email, or account status change.
 
-### TTL là bao nhiêu?
+### What Should the TTL Be?
 
-Reset token cần **thời hạn ngắn có thể sử dụng được**, ví dụ một khoảng tính bằng **vài chục phút** đối với nhiều ứng dụng web. Con số cụ thể phải dựa trên rủi ro, độ trễ kênh gửi email/SMS và chính sách hỗ trợ người dùng; không có một TTL đúng cho mọi hệ thống.
+A reset token needs a **short usable lifetime**, such as a window on the order of **tens of minutes** for many web applications. The exact number must reflect risk, email/SMS delivery latency, and user support policies; there is no single right TTL for every system.
 
-**Không chọn TTL vài tháng hoặc không bao giờ hết hạn.** Càng để lâu, người nhặt được email, bản sao URL hay log chứa token càng có nhiều thời gian sử dụng. Đối với hệ thống rủi ro cao, thời hạn và yêu cầu xác thực bổ sung có thể cần chặt hơn.
+**Do not choose a TTL of several months or never expire.** The longer a token lives, the more time someone who finds an email, URL copy, or log containing the token has to use it. For high-risk systems, lifetimes and additional verification requirements may need to be stricter.
 
-So sánh `expires_at_utc` với thời điểm hiện tại do server tin cậy cung cấp tại **thời điểm tiêu thụ**. Không chấp nhận thời gian từ client và không dùng múi giờ hiển thị của người dùng làm nguồn quyết định hiệu lực.
+Compare `expires_at_utc` against the trusted server current time at **consumption time**. Never accept time from the client or use the user's display timezone as the source of validity.
 
-### Cấp lại token có hủy token cũ không?
+### Does Re-Issuing a Token Cancel Old Tokens?
 
-Một chính sách thường dùng là **thu hồi các token reset chưa dùng trước đó** khi phát hành token mới cho cùng tài khoản/mục đích, giảm số liên kết cùng mang quyền reset. Tuy nhiên, cần cân nhắc việc bot spam reset để làm người dùng liên tục nhận liên kết đã mất hiệu lực. Chính sách cấp lại nên kết hợp **cooldown, rate limit, giới hạn số token hoạt động và thông báo chung**.
+A common policy **revokes previous unused reset tokens** when issuing a new token for the same account/purpose, reducing the number of links carrying reset authority. However, consider the scenario where bots spam resets so the legitimate user keeps receiving already-invalidated links. Re-issuance policy should combine **cooldowns, rate limits, caps on active tokens, and generic responses**.
 
-Sau khi một mật khẩu được đổi thành công, nên **vô hiệu hóa các reset token còn lại** của tài khoản và xem xét ràng buộc `credential_version` để ngăn token cũ tiếp tục thay mật khẩu mới.
+After a password is successfully changed, **invalidate any remaining reset tokens** for the account and consider binding `credential_version` to prevent old tokens from modifying the new password.
 
-## 7. One-time use phải được bảo đảm bằng thao tác nguyên tử
+## 7. One-Time Use Must Be Enforced Atomically
 
-**“Dùng một lần” là yêu cầu ở phía server**, không phải việc xóa token khỏi giao diện sau khi redirect. Nếu hai request dùng cùng token tới gần như đồng thời, code kiểu sau có thể bị race:
+**"One-time use" is a server-side guarantee**, not clearing the token from the UI after a redirect. If two requests using the same token arrive nearly simultaneously, code like the following can race:
 
 ```python
-# PSEUDOCODE SAI VỀ TÍNH NGUYÊN TỬ
+# INCORRECT PSEUDOCODE REGARDING ATOMICITY
 record = db.find_reset_token(digest)
 if record is not None and record.consumed_at is None:
     update_password(record.user_id, new_password)
@@ -190,14 +190,14 @@ if record is not None and record.consumed_at is None:
     db.save(record)
 ```
 
-Hai request có thể cùng đọc `consumed_at = NULL` trước khi request nào lưu thay đổi, rồi cả hai đặt mật khẩu. Thậm chí yêu cầu đến sau có thể **ghi đè mật khẩu mới** của yêu cầu đến trước.
+Both requests can read `consumed_at = NULL` before either saves its change, and both set the password. The second request may even **overwrite the new password** set by the first.
 
-### Thiết kế transaction có điều kiện
+### Conditional Transaction Design
 
-Một phương án là sử dụng **transaction và thao tác cập nhật có điều kiện** trên bản ghi token:
+One approach uses a **transaction and a conditional update** on the token record:
 
 ```sql
--- MINH HỌA, không phải SQL có thể chạy trên mọi hệ CSDL.
+-- ILLUSTRATIVE, not SQL runnable across all DBMSs.
 BEGIN;
 
 UPDATE password_reset_tokens
@@ -209,15 +209,15 @@ WHERE token_digest = :digest
   AND expires_at_utc > CURRENT_TIMESTAMP
 RETURNING user_id;
 
--- Chỉ tiếp tục khi đúng MỘT record được cập nhật.
--- Password hash mới phải được tạo từ mật khẩu người dùng vừa đặt,
--- với salt mới và tham số chính sách hiện hành.
+-- Proceed only if exactly ONE record was updated.
+-- The new password hash must be derived from the newly submitted password,
+-- with a fresh salt and current policy parameters.
 UPDATE users
 SET password_hash = :new_encoded_password_hash,
     credential_version = credential_version + 1
 WHERE id = :returned_user_id;
 
--- Vô hiệu các reset token chưa dùng còn lại của tài khoản này.
+-- Invalidate remaining unused reset tokens for this account.
 UPDATE password_reset_tokens
 SET revoked_at_utc = CURRENT_TIMESTAMP
 WHERE user_id = :returned_user_id
@@ -228,63 +228,63 @@ WHERE user_id = :returned_user_id
 COMMIT;
 ```
 
-**Các điều kiện bắt buộc ngoài đoạn SQL minh họa:**
+**Mandatory conditions beyond the illustrative SQL:**
 
-1. Nếu không cập nhật được đúng **một token đủ điều kiện**, **ROLLBACK** và từ chối. Không sửa mật khẩu.
-2. Nếu cập nhật user thất bại, **ROLLBACK toàn bộ** để tránh token bị tiêu thụ nhưng mật khẩu chưa đổi, hoặc ngược lại.
-3. Cần khóa/điều kiện/thiết kế cô lập transaction phù hợp hệ cơ sở dữ liệu để **hai request không cùng thắng**. Cần kiểm thử request đồng thời thực tế.
-4. Mật khẩu mới phải được **kiểm tra chính sách và hash bằng KDF** trước khi ghi; xử lý lỗi tài nguyên sao cho không tạo cập nhật dở dang. Thông thường có thể tính KDF trước transaction để tránh giữ lock dài, rồi dùng transaction ngắn có điều kiện để quyết định ai được ghi.
-5. Nếu password state có thể được thay đổi đồng thời bằng **đổi mật khẩu từ phiên hiện tại**, nên kiểm tra `credential_version` hoặc cơ chế khóa thích hợp, tránh một token phát hành trước ghi đè cập nhật mới hơn.
-6. Gửi email thông báo và thao tác hậu kỳ nên dùng **outbox/event sau commit** hoặc cơ chế nhất quán; không phụ thuộc sự thành công của SMTP để quyết định commit giao dịch mật khẩu.
+1. If exactly **one eligible token** was not updated, **ROLLBACK** and reject. Do not modify the password.
+2. If updating the user fails, **ROLLBACK everything** so a token is never consumed without changing the password, or vice versa.
+3. Use locking/conditions/transaction isolation appropriate for your database so **two requests cannot both win**. Test actual concurrent requests.
+4. The new password must be **policy-checked and hashed with a KDF** before writing; handle resource errors so partial updates never occur. Usually the KDF can run before the transaction to avoid holding locks long, followed by a short conditional transaction to decide who wins the write.
+5. If password state can change concurrently via **in-session password change**, check `credential_version` or an appropriate lock so an older token cannot overwrite a newer update.
+6. Notification emails and post-actions should use a **post-commit outbox/event** or consistent coordination; do not make SMTP success decide whether the password transaction commits.
 
-**Không dùng GET để tiêu thụ token**. Thao tác đổi mật khẩu nên là một yêu cầu có chủ đích, ví dụ POST chứa token và mật khẩu mới, với chính sách CSRF/Origin phù hợp phương thức quản lý cookie của ứng dụng.
+**Do not use GET to consume tokens.** The password change must be an intentional request, such as a POST carrying the token and new password, with CSRF/Origin protections appropriate to the application's cookie handling.
 
-## 8. Gửi token qua kênh khôi phục mà không làm lộ thêm
+## 8. Delivering Tokens Over a Recovery Channel Without Further Exposure
 
-Email chứa liên kết reset là phương án phổ biến:
+An email containing a reset link is a common approach:
 
 ```text
 https://accounts.example.test/reset-password?token=<opaque-secret>
 ```
 
-`<opaque-secret>` là placeholder, không phải token thật. **Domain và đường dẫn phải lấy từ cấu hình phía server đã được kiểm soát**, không suy từ một `Host` hoặc `X-Forwarded-Host` tùy ý của request.
+`<opaque-secret>` is a placeholder, not a real token. **The domain and path must come from controlled server-side configuration**, not inferred from an arbitrary `Host` or `X-Forwarded-Host` header on the request.
 
-### Các biện pháp quan trọng khi gửi liên kết
+### Key Protections When Sending Links
 
-- **Chỉ gửi tới kênh khôi phục đã đăng ký và được xác minh**, không dùng email mới do người yêu cầu nhập tại bước reset để nhận token cho tài khoản của người khác.
-- **HTTPS/TLS** xuyên suốt; dùng domain chuẩn, không tạo liên kết bằng địa chỉ client gửi. Cân nhắc HSTS và cấu hình proxy/reverse proxy đúng.
-- **Không cho tham số `next`/`redirect` chuyển token sang domain tùy ý**; các redirect cần allowlist hoặc loại bỏ.
-- **Không gửi token trong subject email**, analytics hoặc URL theo dõi bên thứ ba. Nếu bên gửi email hoặc dịch vụ queue phải nhận token để phân phối, quyền truy cập, lưu giữ và log phải được kiểm soát như đang xử lý secret.
-- Liên kết nên dẫn tới một trang/reset flow chính thức; giao diện phải làm rõ yêu cầu xuất phát từ người dùng và không gửi lại mật khẩu cũ.
-- Khi dùng SMS, phải đánh giá rủi ro **SIM swap, chuyển hướng SMS, thiết bị dùng chung và đánh cắp mã**. SMS không tự mặc định mạnh hơn email.
+- **Send only to a registered and verified recovery channel**; never use a new email entered at the reset step by the requester to deliver a token for someone else's account.
+- **HTTPS/TLS** end-to-end; use a canonical domain, never construct links from a client-supplied address. Consider HSTS and proper proxy/reverse-proxy configuration.
+- **Do not let `next`/`redirect` parameters forward the token to arbitrary domains**; redirects must be allowlisted or removed.
+- **Do not include the token in email subjects**, analytics, or third-party tracking URLs. If an email sender or queue service must handle the token for delivery, its access permissions, retention, and logs must be controlled like secrets.
+- Links should lead to an official reset page/flow; the UI should clarify the action originated from the user and must not send back the old password.
+- When using SMS, assess the risks of **SIM swap, SMS forwarding, shared devices, and code interception**. SMS is not inherently stronger than email.
 
-### Rủi ro “reset link poisoning”
+### The Risk of "Reset Link Poisoning"
 
-Nếu server tạo URL từ header `Host` của request, một kẻ tấn công có thể cố khiến email của nạn nhân chứa:
+If the server builds URLs from the request's `Host` header, an attacker can try to cause the victim's email to contain:
 
 ```text
 https://attacker-controlled.example/reset-password?token=<secret>
 ```
 
-Khi người dùng bấm liên kết, token bị chuyển tới domain không tin cậy. Do đó, **origin công khai phải cấu hình cứng theo môi trường** hoặc được chọn từ allowlist tin cậy, có kiểm soát đúng các header proxy. Không “sửa lỗi” bằng cách thêm một redirect cuối cùng về domain thật nếu token đã đi qua domain bên ngoài.
+When the user clicks the link, the token is sent to an untrusted domain. Therefore, **the public origin must be hardcoded per environment** or selected from a trusted allowlist with properly controlled proxy headers. Do not "fix" this by adding a final redirect back to the real domain after the token has already traversed an external domain.
 
-## 9. Trình duyệt, URL và các đường rò token
+## 9. Browsers, URLs, and Token Leak Paths
 
-Đặt token trong query string có tính thực dụng nhưng mang theo nhiều rủi ro:
+Putting tokens in a query string is practical but brings several risks:
 
-| Nơi có thể thấy URL | Rủi ro | Kiểm soát |
+| Where the URL may appear | Risk | Control |
 | --- | --- | --- |
-| **Access log của web server/reverse proxy** | Ghi đầy đủ `?token=...` | Redact query nhạy cảm, không ghi URL nguyên bản |
-| **Referrer khi tải tài nguyên hoặc mở link ngoài** | Token có thể theo header `Referer` | `Referrer-Policy: no-referrer`, không tải bên thứ ba trên trang reset |
-| **Analytics/tracking/pixel/chat widget** | URL có token đi vào dịch vụ ngoài | Tắt script/tài nguyên không cần thiết tại trang reset |
-| **Lịch sử trình duyệt, clipboard, ảnh chụp màn hình** | Token nằm trong nơi người dùng hoặc phần mềm khác đọc được | TTL ngắn, one-time, hạn chế hiển thị lại, xử lý URL sau khi nhận token |
-| **Công cụ báo lỗi và APM** | Request URL, body hoặc token bị log | Lọc secret ở server, proxy, client telemetry và crash report |
-| **Email security scanner/prefetch** | Link có thể bị mở tự động | GET không tiêu thụ token, POST sau hành động có chủ đích |
-| **Redirect sang domain khác** | Token có thể bị chuyển tới bên thứ ba | Không tạo open redirect, hạn chế đích chuyển trang |
+| **Web server/reverse proxy access logs** | Records full `?token=...` | Redact sensitive query params, avoid logging raw URLs |
+| **Referrer when loading assets or opening external links** | Token can travel in the `Referer` header | `Referrer-Policy: no-referrer`, load no third parties on the reset page |
+| **Analytics/tracking/pixels/chat widgets** | URL with token sent to external services | Disable unnecessary scripts/resources on the reset page |
+| **Browser history, clipboard, screenshots** | Token persists where other users or software can read it | Short TTL, one-time use, avoid re-displaying, clean URL after capture |
+| **Error reporting and APM tools** | Request URL, body, or token gets logged | Scrub secrets across server, proxy, client telemetry, and crash reports |
+| **Email security scanners/prefetchers** | Links may be opened automatically | GET does not consume the token; POST on intentional action |
+| **Redirects to other domains** | Token may be forwarded to third parties | Prevent open redirects, restrict navigation targets |
 
-### Chính sách trang reset
+### Reset Page Policies
 
-Trang đặt lại mật khẩu nên dùng:
+The password reset page should set:
 
 ```http
 Referrer-Policy: no-referrer
@@ -292,63 +292,63 @@ Cache-Control: no-store
 Content-Security-Policy: default-src 'self'; ...
 ```
 
-Đây là **khung minh họa**, không phải CSP hoàn chỉnh. Chính sách CSP cần được điều chỉnh cho ứng dụng và tránh tải script ngoài không cần thiết tại trang xử lý token. `Cache-Control: no-store` giảm rủi ro lưu nội dung nhạy cảm trong cache được kiểm soát bởi trình duyệt/proxy, nhưng không thay thế việc bảo vệ log hay lịch sử URL.
+This is an **illustrative skeleton**, not a complete CSP. The CSP must be tailored to the application and avoid loading unnecessary external scripts on the token-handling page. `Cache-Control: no-store` reduces browser/proxy caching of sensitive content, though it does not replace protecting logs or URL history.
 
-Một thiết kế có thể **nhận token từ URL rồi chuyển sang trạng thái tạm trong ứng dụng**, xóa token khỏi thanh địa chỉ bằng cơ chế phù hợp và gửi token tới server trong POST chỉ tới origin tin cậy. Việc giữ token trong bộ nhớ trình duyệt hoặc cookie cũng có đánh đổi và cần chống XSS/CSRF; không có cách nào vừa lưu token ở nơi client đọc được lại bảo đảm không thể bị mã độc cùng origin lấy.
+A design may **extract the token from the URL into temporary application state**, strip the token from the address bar via an appropriate mechanism, and send the token to the server in a POST strictly to the trusted origin. Holding tokens in browser memory or cookies also involves trade-offs requiring XSS/CSRF defenses; nothing stored where client code can read it is immune to same-origin malicious code.
 
-**Không có giả định “token trong URL fragment là tuyệt đối an toàn”.** Fragment không được gửi tự động trong HTTP request, nhưng JavaScript trên trang vẫn có thể đọc nó; nếu trang chứa XSS hoặc script bên thứ ba, token vẫn có thể lộ. Chọn cơ chế phù hợp kiến trúc và kiểm thử.
+**Never assume "a token in a URL fragment is completely safe."** Fragments are not sent automatically in HTTP requests, yet JavaScript on the page can still read them; if the page has XSS or third-party scripts, the token can still leak. Choose an approach suited to your architecture and test it.
 
-## 10. Yêu cầu reset không được tiết lộ tài khoản tồn tại
+## 10. Reset Requests Must Not Disclose Account Existence
 
-Endpoint `POST /forgot-password` là nơi dễ bị **account enumeration**. Không nên trả:
+`POST /forgot-password` is a prime target for **account enumeration**. Do not return:
 
 ```text
-email chưa tồn tại -> "Không tìm thấy tài khoản"
-email có tài khoản -> "Đã gửi email đặt lại mật khẩu"
+unregistered email -> "Account not found"
+registered email   -> "Password reset email sent"
 ```
 
-Thay vào đó, với yêu cầu định dạng hợp lệ, trả **thông báo trung tính**:
+Instead, for syntactically valid requests, return a **neutral message**:
 
-> “Nếu thông tin khớp với một tài khoản đủ điều kiện, chúng tôi sẽ gửi hướng dẫn đặt lại mật khẩu qua kênh đã đăng ký.”
+> "If this information matches an eligible account, we will send password reset instructions through your registered channel."
 
-Thông báo và mã phản hồi của các trường hợp **có/không có tài khoản** nên được thiết kế tương đương, không thêm các trường như `user_exists` hoặc `email_sent` vào JSON công khai. Hệ thống chỉ gửi thông báo thật khi có tài khoản đủ điều kiện.
+The message and response codes for **existing/nonexistent account** cases should be designed equivalently, without adding fields like `user_exists` or `email_sent` to public JSON. The system only sends an actual notification when an eligible account exists.
 
-### Kiểm soát các kênh rò khác
+### Controlling Other Leakage Channels
 
-- **HTTP status/header/redirect:** không dùng `404` cho email không tồn tại và `200` cho email có thật nếu mục tiêu là giấu sự tồn tại.
-- **Timing:** xử lý đồng bộ gửi email cho tài khoản có thật nhưng trả ngay với tài khoản không có có thể tạo chênh lệch. Có thể sử dụng cơ chế queue và đo tải; không tuyên bố mọi request hoàn toàn constant-time.
-- **Rate limit:** áp dụng theo nhiều tín hiệu (identifier được chuẩn hóa, địa chỉ mạng, tốc độ yêu cầu, hành vi) mà không tạo oracle dựa riêng vào tài khoản có thật.
-- **Quấy rối:** giới hạn số email/SMS reset được gửi, có cooldown và cơ chế báo lạm dụng; không để kẻ khác spam nạn nhân.
-- **Đăng ký/SSO/khôi phục khác:** những endpoint khác cũng có thể tiết lộ tồn tại tài khoản. Phải xem xét toàn bộ vòng đời, không chỉ một câu ở trang quên mật khẩu.
+- **HTTP status/headers/redirects:** do not return `404` for nonexistent emails and `200` for real ones when the goal is hiding existence.
+- **Timing:** synchronously sending email for real accounts while returning immediately for nonexistent ones creates a measurable delta. Use queueing and measure load; do not claim every request is strictly constant-time.
+- **Rate limits:** apply across multiple signals (canonicalized identifier, network address, request rate, behavior) without creating an oracle tied exclusively to real accounts.
+- **Harassment:** cap the number of reset emails/SMS sent, enforce cooldowns, and provide abuse reporting; prevent attackers from spamming victims.
+- **Registration/SSO/other recovery paths:** other endpoints can also disclose account existence. Audit the full lifecycle, not just a single sentence on the forgot-password page.
 
-Một phản hồi **`429 Too Many Requests`** có thể hợp lý khi bị giới hạn tốc độ, nhưng điều kiện kích hoạt 429 cần không tự tạo dấu hiệu rằng một identifier có tài khoản. Lỗi backend như `503 Service Unavailable` có thể được phân biệt với lỗi xác thực, miễn không tiết lộ dữ liệu nội bộ hoặc trạng thái của một tài khoản cụ thể.
+A **`429 Too Many Requests`** response can be appropriate when rate-limited, provided the trigger condition does not itself reveal whether an identifier has an account. Backend errors such as `503 Service Unavailable` can be distinguished from authentication errors as long as they do not leak internal data or the status of a specific account.
 
-## 11. Xác minh và tiêu thụ token: không dùng dữ liệu client làm nguồn tin cậy
+## 11. Verifying and Consuming Tokens: Never Trust Client Data as Authority
 
-Khi nhận yêu cầu đặt lại mật khẩu, server cần kiểm tra ít nhất:
+Upon receiving a password reset submission, the server must check at least:
 
-1. **Phương thức/định dạng:** POST tới endpoint chính thức, token có ký tự/độ dài phù hợp, mật khẩu mới tuân thủ giới hạn đầu vào.
-2. **Digest của token:** tính bằng sơ đồ đã chọn, không để client tự gửi digest hoặc thay phiên bản thuật toán.
-3. **Tra cứu record:** token tồn tại, đúng mục đích, gắn account ID phía server.
-4. **Hạn và trạng thái:** chưa hết hạn theo đồng hồ server, chưa tiêu thụ, chưa thu hồi, credential version còn hợp lệ nếu dùng.
-5. **Chính sách tài khoản:** tài khoản vẫn được phép khôi phục bằng quy trình này; có thể yêu cầu đánh giá rủi ro hoặc bằng chứng bổ sung.
-6. **Mật khẩu mới:** đạt chính sách về độ dài, kiểm tra mật khẩu phổ biến/bị lộ khi phù hợp, xử lý Unicode/byte nhất quán, không log.
-7. **Ghi nguyên tử:** cập nhật password hash bằng KDF/salt mới và tiêu thụ token, vô hiệu các token reset liên quan.
-8. **Hậu xử lý:** thu hồi hoặc đánh giá lại phiên, gửi thông báo bảo mật, lưu audit event an toàn.
+1. **Method/format:** POST to the official endpoint, valid token characters/length, new password within input bounds.
+2. **Token digest:** computed using the chosen scheme; never let the client submit the digest or override the algorithm version.
+3. **Record lookup:** token exists, matches purpose, and binds to the server-side account ID.
+4. **Expiration and status:** unexpired per server clock, unconsumed, unrevoked, and matching credential version if used.
+5. **Account policy:** the account is still permitted to recover via this flow; risk checks or additional evidence may be required.
+6. **New password:** meets length policy, checked against common/breached passwords as appropriate, consistent Unicode/byte handling, never logged.
+7. **Atomic write:** update password hash with a KDF/fresh salt and consume the token, invalidating related reset tokens.
+8. **Post-processing:** revoke or re-evaluate sessions, send security notice, record safe audit events.
 
-Không tin email, `user_id`, `account_id` hay `purpose` trong body request như bằng chứng được phép đổi mật khẩu. Nếu client gửi thêm thông tin để hỗ trợ giao diện, server vẫn phải **lấy tài khoản đích từ bản ghi token đã được xác minh**.
+Never trust email, `user_id`, `account_id`, or `purpose` in the request body as authority to change a password. Even if the client sends extra fields for UI convenience, the server must **resolve the target account from the verified token record**.
 
-### Lỗi token nên phản hồi thế nào?
+### How Should Token Errors Be Reported?
 
-Đối với token không tồn tại, sai, hết hạn hoặc đã dùng, có thể trả:
+For nonexistent, invalid, expired, or already-used tokens, you may return:
 
-> “Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn. Vui lòng yêu cầu liên kết mới.”
+> "The password reset link is invalid or has expired. Please request a new link."
 
-Thông báo này không phân biệt token **đã từng hợp lệ**, **thuộc tài khoản nào** hay **đã được sử dụng vào thời điểm nào**. Mã lỗi nội bộ có thể phân loại sự cố để giám sát, nhưng không gửi secret hoặc chi tiết trạng thái sang frontend.
+This message does not reveal whether a token **was ever valid**, **which account it belonged to**, or **when it was used**. Internal error codes can classify events for monitoring, without sending secrets or detailed state to the frontend.
 
-## 12. Thực hành Python: sinh token và lưu digest
+## 12. Python Practice: Generating Tokens and Storing Digests
 
-Ví dụ sau chỉ minh họa **các primitive** của một reset token ngẫu nhiên. Nó không thay thế database, email delivery hay quy trình transaction.
+The following example only illustrates the **primitives** of a random reset token. It does not replace a database, email delivery, or transaction handling.
 
 ```python
 import hashlib
@@ -357,20 +357,20 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 TOKEN_RANDOM_BYTES = 32
-TOKEN_TTL = timedelta(minutes=20)  # Giá trị minh họa.
+TOKEN_TTL = timedelta(minutes=20)  # Illustrative value.
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 
 
 def create_reset_token():
     raw_token = secrets.token_urlsafe(TOKEN_RANDOM_BYTES)
-    # 32 byte thành 43 ký tự Base64url không padding.
+    # 32 bytes become 43 unpadded Base64url characters.
     assert TOKEN_PATTERN.fullmatch(raw_token) is not None
     digest = hashlib.sha256(raw_token.encode("ascii")).digest()
     now = datetime.now(timezone.utc)
 
     return {
-        "raw_token_for_delivery": raw_token,  # Chỉ dùng để gửi.
-        "token_digest_for_database": digest,  # Lưu ở DB.
+        "raw_token_for_delivery": raw_token,  # For delivery only.
+        "token_digest_for_database": digest,  # Stored in DB.
         "purpose": "password_reset",
         "created_at": now,
         "expires_at": now + TOKEN_TTL,
@@ -378,7 +378,7 @@ def create_reset_token():
 
 
 def digest_presented_token(presented_token: str):
-    # Từ chối dữ liệu có định dạng sai trước khi truy vấn DB.
+    # Reject malformed input before querying the DB.
     if not isinstance(presented_token, str):
         return None
     if TOKEN_PATTERN.fullmatch(presented_token) is None:
@@ -392,22 +392,22 @@ assert digest_presented_token(
 ) == issued["token_digest_for_database"]
 ```
 
-### Giải thích và giới hạn
+### Explanation and Limitations
 
-- `secrets.token_urlsafe(32)` sinh token từ **32 byte CSPRNG**, không phải 32 ký tự ngẫu nhiên yếu.
-- `SHA-256` ở đây dùng để lưu **digest của token ngẫu nhiên entropy cao**. **Không dùng `SHA256(password)` để lưu mật khẩu người dùng.**
-- `TOKEN_TTL` là thời hạn **minh họa**. Cần chọn theo chính sách, kiểm tra bằng thời gian phía server và bảo vệ trước email đến muộn.
-- Chuỗi Base64url 43 ký tự là đặc điểm của cách phát hành này, **không bắt buộc mọi giao thức reset token**. Nếu đổi định dạng, phải cập nhật cả generator lẫn validator.
-- Không trả `raw_token_for_delivery` trong API công khai, không ghi ra database, log, telemetry hoặc bản dump để debug. Nó chỉ được truyền trong quy trình phân phối tin cậy.
-- Dùng `assert` để minh họa quan hệ trong bài, không coi nó là kiểm soát lỗi production; Python có thể bỏ assert khi chạy chế độ tối ưu.
+- `secrets.token_urlsafe(32)` generates a token from **32 CSPRNG bytes**, not 32 weak random characters.
+- `SHA-256` here stores the **digest of a high-entropy random token**. **Never use `SHA256(password)` to store user passwords.**
+- `TOKEN_TTL` is an **illustrative** lifetime. Select it by policy, enforce it using server time, and handle delayed emails.
+- The 43-character Base64url string is specific to this issuance scheme, **not mandatory for every reset token protocol**. If you change the format, update both generator and validator.
+- Never return `raw_token_for_delivery` in public APIs, or write it to databases, logs, telemetry, or debug dumps. It must only travel inside the trusted delivery pipeline.
+- `assert` illustrates relationships in the lesson and must not serve as production error handling; Python can strip assertions in optimized mode.
 
-## 13. Thực hành kiến trúc: đổi mật khẩu an toàn với token một lần
+## 13. Architecture Practice: Safe Password Change with a One-Time Token
 
-Phần xử lý dưới đây là **pseudocode**, tập trung vào thứ tự kiểm tra và tính nguyên tử:
+The handler below is **pseudocode**, focusing on check ordering and atomicity:
 
 ```python
 def reset_password(presented_token, new_password, request):
-    # 1. Kiểm tra định dạng và giới hạn request công khai.
+    # 1. Validate format and public request limits.
     token_digest = digest_presented_token(presented_token)
     if token_digest is None:
         return generic_invalid_or_expired_token()
@@ -418,11 +418,11 @@ def reset_password(presented_token, new_password, request):
     if not abuse_controls.allow_reset_attempt(request):
         return public_retry_later()
 
-    # 2. Tính hash của MẬT KHẨU MỚI bằng Argon2id/salt mới.
-    # Việc tính KDF trước transaction giúp tránh giữ lock dài.
+    # 2. Hash the NEW PASSWORD with Argon2id and a fresh salt.
+    # Running the KDF before the transaction avoids holding long locks.
     new_encoded_hash = current_password_hasher.hash(new_password)
 
-    # 3. Transaction DB: chỉ một lần dùng token có thể thắng.
+    # 3. DB transaction: only one token consumption can win.
     with database.transaction() as tx:
         matched = tx.consume_reset_token_if_eligible(
             digest=token_digest,
@@ -435,79 +435,79 @@ def reset_password(presented_token, new_password, request):
             tx.rollback()
             return generic_invalid_or_expired_token()
 
-        # User ID lấy từ record token, KHÔNG từ client.
+        # User ID comes from the token record, NOT from the client.
         updated = tx.replace_password_if_version_matches(
             user_id=matched.user_id,
             expected_version=matched.credential_version,
             new_encoded_hash=new_encoded_hash,
         )
         if not updated:
-            # Có thể đã có một lần đổi mật khẩu đồng thời.
-            tx.rollback()  # Hoàn tác cả việc đánh dấu token đã dùng.
+            # A concurrent password change may have occurred.
+            tx.rollback()  # Also undo marking the token consumed.
             return generic_invalid_or_expired_token()
 
         tx.revoke_other_reset_tokens(user_id=matched.user_id)
         tx.record_password_reset_event(user_id=matched.user_id)
         tx.commit()
 
-    # 4. Sau commit: quản lý phiên và gửi cảnh báo bằng cơ chế đáng tin.
+    # 4. Post-commit: manage sessions and send alert reliably.
     security_events.handle_password_reset(matched.user_id)
     return public_password_reset_success()
 ```
 
-Các hàm `consume_reset_token_if_eligible`, `replace_password_if_version_matches` và `security_events` là **giao diện giả định**, không phải API có sẵn từ Python hay một thư viện mật mã. Triển khai thật cần **kiểm tra số row được cập nhật**, rollback khi version mismatch, xử lý deadlock/retry có kiểm soát, transaction isolation và tính nhất quán của thông báo/thu hồi phiên. Nếu database và kho session là **hai hệ thống riêng**, không thể chỉ dùng một transaction SQL để bảo đảm chúng cùng commit; cần outbox, idempotent consumer hoặc cơ chế phối hợp phù hợp.
+`consume_reset_token_if_eligible`, `replace_password_if_version_matches`, and `security_events` are **hypothetical interfaces**, not built-in APIs from Python or a cryptography library. Real implementations must **check affected row counts**, roll back on version mismatch, handle controlled deadlock/retries, set proper transaction isolation, and ensure notification/session-revocation consistency. If the database and session store are **separate systems**, a single SQL transaction cannot commit both atomically; use an outbox, idempotent consumer, or suitable coordination mechanism.
 
-### Token dùng một lần không nhất thiết phải có trong memory server
+### One-Time Tokens Do Not Need to Live in Server Memory
 
-Token thường có thể được xác minh theo **digest lưu trong database**; không cần giữ một map toàn bộ raw token trong RAM. Khi tiêu thụ, server dùng trạng thái của bản ghi để quyết định, không tin trạng thái “đã dùng” từ browser. Nếu phát hành token bằng JWT thay vì opaque token, vẫn phải giải quyết **thu hồi và một lần sử dụng** bằng trạng thái server (xem phần sau).
+Tokens can generally be verified against **digests stored in the database**; there is no need to keep a map of all raw tokens in RAM. At consumption time, the server relies on the record's state rather than trusting a "used" state from the browser. If issuing tokens as JWTs instead of opaque tokens, you still must solve **revocation and one-time use** via server-side state (see below).
 
-## 14. Đặt mật khẩu mới: password KDF và salt riêng
+## 14. Setting the New Password: Password KDF and Per-Password Salt
 
-Sau khi token hợp lệ, **mật khẩu mới** phải được dẫn xuất bằng password KDF được cấu hình phù hợp, không lưu plaintext và không mã hóa theo cách có thể giải mã để so khớp sau này.
+Once the token is valid, the **new password** must be derived using a properly configured password KDF—never stored in plaintext and never encrypted reversibly for later matching.
 
-| Thuật toán | Vai trò khi lưu mật khẩu mới | Ghi chú |
+| Algorithm | Role when storing the new password | Notes |
 | --- | --- | --- |
-| **Argon2id** | KDF memory-hard, có `memory_cost`, `time_cost`, `parallelism` | Thường ưu tiên cho hệ thống mới khi hạ tầng/thư viện cho phép; benchmark RAM/CPU đồng thời |
-| **scrypt** | KDF có chi phí bộ nhớ theo `N, r, p` | Cần chọn tham số phù hợp và hạn chế tài nguyên |
-| **bcrypt** | KDF với salt riêng và hệ số `cost` | Nhiều triển khai có giới hạn **72 byte** mật khẩu; thận trọng với legacy truncation |
-| **PBKDF2** | Lặp HMAC/PRF theo `iterations` | Phù hợp khi có yêu cầu tương thích/tuân thủ; không memory-hard như Argon2id |
+| **Argon2id** | Memory-hard KDF with `memory_cost`, `time_cost`, `parallelism` | Often preferred for new systems when infrastructure/libraries permit; benchmark concurrent RAM/CPU |
+| **scrypt** | Memory-cost KDF configured via `N, r, p` | Choose appropriate parameters and cap resource usage |
+| **bcrypt** | KDF with per-password salt and `cost` factor | Many implementations enforce a **72-byte** password limit; be careful with legacy truncation |
+| **PBKDF2** | Iterated HMAC/PRF by `iterations` | Suitable for compatibility/compliance requirements; not memory-hard like Argon2id |
 
-**Salt cho password hash** khác hoàn toàn với **reset token**:
+**A salt for a password hash** is completely different from a **reset token**:
 
-- Salt là một đầu vào ngẫu nhiên, **không bí mật**, riêng cho **mỗi password hash**.
-- Reset token là một **bí mật tạm thời**, dùng để ủy quyền một thao tác khôi phục.
-- Khi người dùng đặt lại mật khẩu, tạo **salt mới** và **hash mới**. Không dùng reset token làm salt, không lưu reset token cùng password hash và không lấy mật khẩu mới làm token.
-- Nếu có **pepper**, quản lý nó như secret phía máy chủ và chỉ sử dụng theo sơ đồ đã được đánh giá. Reset token không phải pepper.
+- A salt is a random, **non-secret** input unique to **each password hash**.
+- A reset token is a **temporary secret** used to authorize a recovery operation.
+- When a user resets their password, generate a **fresh salt** and **new hash**. Never use the reset token as the salt, never store the reset token alongside the password hash, and never use the new password as the token.
+- If using a **pepper**, manage it as a server-side secret only under an evaluated scheme. A reset token is not a pepper.
 
-Lỗi thường gặp là “nâng cấp” mật khẩu bằng `SHA256(new_password)` vì token đã xác thực quyền đổi mật khẩu. Token chỉ chứng minh **quyền thay đổi** trong quy trình; password hash vẫn phải bảo vệ mật khẩu **sau khi database bị lộ**. Mật khẩu mới yếu hoặc tái sử dụng vẫn có rủi ro, nên nên hỗ trợ password manager/passphrase dài, kiểm tra mật khẩu phổ biến/bị lộ và cung cấp MFA/passkey phù hợp.
+A common mistake is "upgrading" the password to `SHA256(new_password)` because the token already verified reset authority. The token only proves **authorization to change** during the flow; the password hash still must protect the password **after a database breach**. Weak or reused new passwords remain risky, so support password managers/long passphrases, screen common/breached passwords, and offer MFA/passkeys appropriately.
 
-### Nếu đặt lại mật khẩu đồng thời với đăng nhập hoặc đổi mật khẩu?
+### What If Password Reset Runs Concurrently with Login or Password Change?
 
-Ứng dụng nên có **credential version**, cập nhật có điều kiện hoặc khóa phù hợp để xử lý:
+The application should use a **credential version**, conditional update, or appropriate lock to handle:
 
-- Token cũ cấp **trước** lần đổi mật khẩu gần nhất.
-- Hai tab reset cố dùng **cùng token**.
-- Người dùng đổi mật khẩu từ một phiên đang đăng nhập, trong lúc một token reset cũ còn tồn tại.
-- Yêu cầu rehash vì chính sách Argon2id thay đổi chạy đồng thời với reset.
+- Old tokens issued **before** the most recent password change.
+- Two reset tabs attempting to use **the same token**.
+- A user changing their password from a logged-in session while an old reset token still exists.
+- A rehash request triggered by an Argon2id policy update running concurrently with a reset.
 
-Không để một thao tác rehash từ phiên cũ ghi đè **password hash vừa được reset**, và không để token cũ dùng lại để sửa mật khẩu sau khi phiên bản credential thay đổi.
+Do not let a rehash operation from an old session overwrite a **newly reset password hash**, and do not let an old token modify a password after the credential version has changed.
 
-## 15. Sau khi reset: phiên, MFA và thông báo bảo mật
+## 15. After Reset: Sessions, MFA, and Security Notifications
 
-Đổi password hash là bước quan trọng nhưng chưa chắc kết thúc xử lý bảo mật. Cần xác định chính sách cho:
+Replacing the password hash is an important step, though it may not end security remediation. Define policy for:
 
-1. **Phiên đang hoạt động:** nên cân nhắc **thu hồi các session/refresh token cũ** hoặc bắt buộc xác thực lại, đặc biệt khi reset bắt nguồn từ nghi ngờ tài khoản bị chiếm. Nếu hệ thống có session phân tán, phải đồng bộ trạng thái thu hồi.
-2. **Reset token còn lại:** vô hiệu hóa các liên kết reset chưa dùng khác của cùng tài khoản.
-3. **MFA/passkey:** reset mật khẩu **không nên tự xóa MFA/passkey**. Quy trình khôi phục mất MFA cần cơ chế riêng có xác minh phù hợp, tránh cho reset token trở thành đường bỏ qua yếu tố thứ hai.
-4. **Thông báo sau thay đổi:** gửi email hoặc thông báo an toàn “Mật khẩu đã được đặt lại” đến kênh tin cậy; **không chứa mật khẩu mới, reset token hoặc toàn bộ session token**.
-5. **Không tự đăng nhập vô điều kiện:** một số sản phẩm yêu cầu người dùng đăng nhập lại sau reset để đánh giá MFA, vị trí, thiết bị và phiên. Nếu có chính sách tự đăng nhập sau reset, phải xác định rõ đó là một **sự kiện xác thực** và kiểm tra rủi ro tương ứng.
-6. **Giám sát và ứng phó:** ghi audit về thành công/thất bại, các token bị từ chối, tốc độ yêu cầu bất thường, nhưng không ghi raw token hoặc password.
+1. **Active sessions:** consider **revoking old sessions/refresh tokens** or forcing re-authentication, especially when the reset stems from suspected compromise. In distributed session setups, synchronize revocation state.
+2. **Remaining reset tokens:** invalidate other unused reset links for the same account.
+3. **MFA/passkeys:** password reset **should not automatically remove MFA/passkeys**. Lost-MFA recovery needs its own properly verified workflow so reset tokens do not become a way to bypass the second factor.
+4. **Post-change notice:** send an email or secure notification saying "Password has been reset" to a trusted channel; **never include the new password, reset token, or full session tokens**.
+5. **No unconditional auto-login:** some products require re-login after reset to evaluate MFA, location, device, and session. If your policy allows auto-login after reset, explicitly treat it as an **authentication event** with matching risk checks.
+6. **Monitoring and response:** audit successes/failures, rejected tokens, and anomalous request rates without logging raw tokens or passwords.
 
-Khi email khôi phục đã bị chiếm, token gửi qua email có thể không còn là bằng chứng đáng tin cậy. Trường hợp này có thể cần bước bảo vệ khác, xác minh hỗ trợ hoặc khôi phục tài khoản qua quy trình được thiết kế riêng. Không nên hứa rằng reset token đủ entropy sẽ ngăn được **chiếm hộp thư**.
+When the recovery email is already compromised, a token sent by email may no longer be reliable proof. Such cases may require additional safeguards, support verification, or a dedicated account recovery workflow. Never promise that high token entropy prevents **mailbox takeover**.
 
-## 16. Dùng JWT làm reset token: có thực sự “stateless” không?
+## 16. Using JWTs as Reset Tokens: Is It Truly "Stateless"?
 
-Một số hệ thống muốn dùng JWT có chữ ký thay cho token ngẫu nhiên opaque. JWT có thể mang các claim như:
+Some systems consider signed JWTs instead of opaque random tokens. A JWT might carry claims such as:
 
 ```json
 {
@@ -520,98 +520,98 @@ Một số hệ thống muốn dùng JWT có chữ ký thay cho token ngẫu nhi
 }
 ```
 
-Đây là **payload minh họa**, không phải token JWT có chữ ký hợp lệ. Cần xác minh **chữ ký, thuật toán được allowlist, issuer/audience, purpose, thời hạn, định dạng, khóa/`kid` và quyền ràng buộc** bằng thư viện đáng tin cậy. Không cho client tự chỉ định `alg=none` hoặc chọn khóa xác minh không tin cậy.
+This is an **illustrative payload**, not a validly signed JWT. You must verify the **signature, allowlisted algorithm, issuer/audience, purpose, expiration, format, key/`kid`, and authorization bindings** using a trusted library. Never let the client specify `alg=none` or select untrusted verification keys.
 
-**Điểm cốt lõi:** JWT có chữ ký và `exp` **không tự bảo đảm “dùng một lần”**. Nếu server chỉ kiểm tra chữ ký và hạn, cùng một JWT có thể được sử dụng lại trước khi hết hạn. Muốn one-time use, vô hiệu token khi đổi mật khẩu hoặc thu hồi token khác, hệ thống thường vẫn cần **trạng thái server** như `jti` đã dùng, credential version hoặc danh sách token được cấp/thu hồi.
+**Key takeaway:** a signed JWT with `exp` **does not inherently guarantee "one-time use."** If the server only checks signature and expiration, the same JWT can be replayed before expiry. To enforce one-time use, invalidate tokens upon password change, or revoke other tokens, the system still generally needs **server-side state** such as used `jti` tracking, credential version, or issued/revoked token lists.
 
-Do vậy, JWT không mặc định đơn giản hoặc bảo mật hơn reset token opaque với digest lưu trong database. Nếu không có nhu cầu kiến trúc rõ ràng, token CSPRNG opaque, TTL ngắn và lưu digest là một thiết kế **dễ kiểm tra và dễ quản lý one-time use**.
+Therefore, JWTs are not inherently simpler or more secure than opaque reset tokens whose digests are stored in a database. Without a clear architectural reason, a short-lived CSPRNG opaque token stored as a digest is **easier to audit and easier to enforce one-time use on**.
 
-## 17. Những lỗi triển khai reset token thường gặp
+## 17. Common Reset Token Implementation Mistakes
 
-| Lỗi | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Token sinh từ timestamp, email hoặc PRNG thường | Có thể dự đoán/đoán trúng | Sinh bằng CSPRNG đủ entropy |
-| Token quá ngắn | Tăng khả năng đoán trong giới hạn request | Dùng không gian ngẫu nhiên lớn, ví dụ 32 byte |
-| Lưu plaintext token trong database và log | Lộ database/log cho quyền reset ngay | Lưu digest, redact raw token |
-| Dùng `SHA256(password)` vì token dùng SHA-256 | Mật khẩu yếu dễ bị đoán ngoại tuyến | Dùng password KDF có salt/cost riêng |
-| Token không hết hạn hoặc sống quá lâu | Mở rộng cửa sổ khai thác nếu bị lộ | TTL ngắn, kiểm tra thời gian server |
-| Token được dùng lại nhiều lần | Replay, tiếp tục chiếm quyền sau lần reset đầu | Trạng thái consumed và update nguyên tử |
-| Hai request cùng token đều thành công | Race, ghi đè mật khẩu | Transaction có điều kiện và credential version |
-| Tiêu thụ token ngay khi GET mở trang | Email scanner/prefetch làm vô hiệu link | Chỉ tiêu thụ khi POST đặt mật khẩu |
-| Dùng `user_id` từ body request làm tài khoản đích | Có thể đổi mật khẩu của tài khoản khác | Lấy user ID từ record token đã xác minh |
-| Một token dùng chung reset và email verification | Lỗi phân quyền giữa chức năng | Ràng buộc purpose/audience rõ ràng |
-| Tạo URL reset từ `Host` không tin cậy | Reset link poisoning, đánh cắp token | Dùng origin tin cậy từ cấu hình/allowlist |
-| Trang reset tải analytics/script bên thứ ba | Token có thể lộ qua Referer/JS | `no-referrer`, hạn chế script, chống XSS |
-| Trả “Email này chưa đăng ký” khi xin reset | Account enumeration | Phản hồi trung tính, rate limit |
-| Cho yêu cầu reset spam email/SMS | Quấy rối hoặc DoS | Cooldown, giới hạn theo nhiều tín hiệu |
-| Reset xóa luôn MFA hoặc tạo full session | Bypass bảo vệ tài khoản | Quy trình MFA/recovery riêng, quản lý phiên |
-| Không thu hồi token cũ sau đổi mật khẩu | Liên kết cũ vẫn có thể đặt lại lần nữa | Thu hồi các token còn lại, version hóa credential |
-| Cập nhật token và password trong giao dịch tách rời | Trạng thái dở dang sau lỗi | Giao dịch nguyên tử và cơ chế hậu kỳ đáng tin |
+| Token generated from timestamp, email, or regular PRNG | Predictable or guessable | Generate with a CSPRNG with sufficient entropy |
+| Token too short | Higher probability of guessing within request limits | Use a large random space, e.g., 32 bytes |
+| Storing plaintext tokens in database and logs | DB/log exposure grants immediate reset access | Store digests, redact raw tokens |
+| Using `SHA256(password)` because tokens use SHA-256 | Weak passwords easily cracked offline | Use a dedicated salted/cost-tuned password KDF |
+| Non-expiring or overly long-lived tokens | Widens the window of exploitation if leaked | Short TTL checked against server time |
+| Reusable tokens | Replay, continued takeover after first reset | Consumed state and atomic updates |
+| Two requests with the same token both succeed | Race condition, password overwritten | Conditional transaction and credential version |
+| Consuming token on GET page load | Email scanners/prefetch invalidate the link | Consume only on password-change POST |
+| Using `user_id` from request body as target account | Can change another account's password | Resolve user ID from the verified token record |
+| Sharing one token between reset and email verification | Cross-feature authorization flaw | Bind explicit `purpose` and `audience` |
+| Building reset URL from untrusted `Host` | Reset link poisoning, token theft | Use trusted origin from config/allowlist |
+| Reset page loads third-party analytics/scripts | Token can leak via Referer/JS | `no-referrer`, restrict scripts, prevent XSS |
+| Returning "Email not registered" on reset request | Account enumeration | Neutral response, rate limiting |
+| Allowing reset requests to spam email/SMS | Harassment or DoS | Cooldowns, multi-signal rate limits |
+| Reset deletes MFA or creates a full session | Bypasses account protections | Separate MFA/recovery flow, session management |
+| Not revoking old tokens after password change | Old links can reset the password again | Revoke remaining tokens, version credentials |
+| Updating token and password in separate transactions | Inconsistent state after errors | Atomic transaction and reliable post-commit handling |
 
-## 18. Tình huống thực hành: liên kết cũ và hai yêu cầu cùng lúc
+## 18. Practice Scenario: Old Links and Two Concurrent Requests
 
-**Bối cảnh:** một ứng dụng có endpoint `POST /reset-password` nhận `token`, `email` và `new_password`. Lúc phát hành, hệ thống tạo token bằng `str(time.time()) + email`, lưu nguyên văn token trong DB, gửi URL qua email. Khi reset, server lấy user bằng email từ body, kiểm tra token trong bảng và đổi mật khẩu. Trường `used` chỉ được cập nhật **sau** khi ghi password hash. Trang reset đồng thời tải analytics có khả năng đọc URL.
+**Context:** an application exposes `POST /reset-password` accepting `token`, `email`, and `new_password`. At issuance, the system builds the token as `str(time.time()) + email`, stores the raw token in the DB, and emails the URL. On reset, the server looks up the user by `email` from the body, checks the token in the table, and updates the password. The `used` field is only updated **after** writing the password hash. Meanwhile, the reset page loads analytics capable of reading the URL.
 
-### Phân tích sai sót
+### Flaw Analysis
 
-1. **Entropy thấp:** token dựa trên thời gian và email có thể dự đoán; không phải giá trị ngẫu nhiên đủ mạnh từ CSPRNG.
-2. **Lưu plaintext:** nếu bảng reset hoặc log lộ, token có thể bị dùng trực tiếp.
-3. **Sai nguồn chọn tài khoản:** email từ client không phải nguồn tin cậy quyết định tài khoản được đổi mật khẩu; user ID phải lấy từ record token.
-4. **Race khi tiêu thụ:** hai request có thể đều thấy `used=false` rồi cập nhật password trước khi trạng thái token đổi.
-5. **Rò qua analytics:** URL mang token có thể bị script hoặc header `Referer` chuyển tới bên thứ ba.
-6. **Thiếu ràng buộc:** nếu không có TTL, purpose và chính sách thu hồi, token còn giá trị quá lâu hoặc sai mục đích.
+1. **Low entropy:** tokens based on time and email are predictable; they are not strong random values from a CSPRNG.
+2. **Plaintext storage:** if the reset table or logs leak, the token can be used directly.
+3. **Wrong account selection source:** client-supplied email is not a trusted source for selecting which account gets updated; the user ID must come from the token record.
+4. **Consumption race:** two requests can both see `used=false` and update the password before the token status changes.
+5. **Leakage via analytics:** URLs containing tokens can be sent to third parties by scripts or the `Referer` header.
+6. **Missing bindings:** without TTL, purpose, and revocation policy, tokens remain valid too long or across unintended features.
 
-### Thiết kế sửa
+### Remediation Design
 
-**Bước 1 — Phát hành:** sinh `secrets.token_urlsafe(32)`, lưu digest, `user_id`, `purpose=password_reset`, thời hạn, trạng thái chưa dùng. Tạo URL từ origin chính thức và gửi qua kênh khôi phục đã xác minh. Phản hồi yêu cầu reset trung tính dù tài khoản có tồn tại hay không.
+**Step 1 — Issuance:** generate `secrets.token_urlsafe(32)`, store its digest, `user_id`, `purpose=password_reset`, expiration, and unused status. Construct the URL from the official origin and send it over a verified recovery channel. Return a neutral response to the reset request whether the account exists or not.
 
-**Bước 2 — Nhận:** trang reset qua HTTPS không tải script bên thứ ba, đặt `Referrer-Policy: no-referrer`, không tiêu thụ token khi GET. Người dùng nhập mật khẩu mới rồi gửi POST.
+**Step 2 — Receipt:** the HTTPS reset page loads no third-party scripts, sets `Referrer-Policy: no-referrer`, and does not consume the token on GET. The user enters a new password and submits POST.
 
-**Bước 3 — Kiểm tra và ghi:** validate token/policy, tính digest, tra record đúng purpose và hạn. Sinh password hash mới bằng Argon2id/salt mới, dùng transaction có điều kiện **tiêu thụ token + cập nhật đúng user từ record**, hủy token khác. Nếu hai request chạy đồng thời thì chỉ một request được phép commit thành công.
+**Step 3 — Verify and write:** validate token/policy, compute digest, and look up the record with matching purpose and expiration. Compute a new password hash using Argon2id and a fresh salt, run a conditional transaction to **consume the token + update the exact user from the record**, and cancel other tokens. If two requests run concurrently, only one may commit successfully.
 
-**Bước 4 — Hoàn tất:** xử lý session theo chính sách, giữ nguyên MFA trừ khi có quy trình recovery phù hợp, gửi thông báo bảo mật không kèm secret và ghi sự kiện audit có kiểm soát.
+**Step 4 — Completion:** handle sessions per policy, preserve MFA unless a proper recovery workflow applies, send a security notice without secrets, and record controlled audit events.
 
-### Những câu hỏi nên đặt cho đội phát triển
+### Questions to Ask the Development Team
 
-- Nếu email đến chậm hơn TTL, người dùng có cách yêu cầu lại token mới mà không bị account enumeration hay spam không?
-- Nếu browser hoặc email security scanner mở liên kết trước người dùng, token có còn dùng được không?
-- Nếu token bị đánh cắp, có bao nhiêu thời gian và bao nhiêu lần kẻ tấn công có thể thử?
-- Nếu một người đổi mật khẩu trong phiên hiện tại, reset token cũ có còn quyền ghi đè không?
-- Nếu database commit thành công nhưng gửi email thông báo thất bại, hệ thống có retry idempotent hay cần hoàn tác mật khẩu? (Thường không nên rollback một thay đổi mật khẩu đã commit chỉ vì email chậm.)
+- If email arrives slower than the TTL, can the user request a new token without enabling account enumeration or spam?
+- If a browser or email security scanner opens the link before the user, will the token still be usable?
+- If a token is stolen, how much time and how many attempts does an attacker have?
+- If a user changes their password in an active session, can an old reset token still overwrite it?
+- If the database commit succeeds but sending the notification email fails, does the system retry idempotently or try to revert the password? (Normally you should not roll back a committed password change merely because email delivery is slow.)
 
-## 19. Checklist và câu hỏi tự kiểm tra
+## 19. Checklist and Self-Check Questions
 
-### Checklist triển khai
+### Implementation Checklist
 
-- [ ] Token được sinh bằng **CSPRNG**, có entropy cao và không dựa vào identifier/timestamp?
-- [ ] Token gắn với **một user ID phía server**, **mục đích password_reset**, thời hạn và trạng thái chưa dùng?
-- [ ] Database chỉ lưu **digest/HMAC của token**, không lưu plaintext; mọi log/analytics/queue chứa secret được bảo vệ và giới hạn?
-- [ ] Token **hết hạn** theo đồng hồ server và chỉ được **tiêu thụ một lần** bằng transaction có điều kiện?
-- [ ] Hai request cùng token không thể **cùng đổi mật khẩu**; có kiểm thử race và credential version?
-- [ ] GET mở trang không tiêu thụ token; hành động đổi mật khẩu dùng POST, có CSRF/Origin bảo vệ phù hợp?
-- [ ] Link reset dùng **HTTPS + origin cấu hình tin cậy**, tránh Host header poisoning và open redirect?
-- [ ] Có `Referrer-Policy: no-referrer`, hạn chế script/analytics bên thứ ba, chống XSS và lọc token khỏi URL/log?
-- [ ] Yêu cầu reset trả **thông báo trung tính**, không lộ account tồn tại qua body/status/header/timing?
-- [ ] Có cooldown, rate limiting, chống quấy rối email/SMS và giới hạn tài nguyên KDF?
-- [ ] Password hash mới dùng **Argon2id/scrypt/bcrypt/PBKDF2** với **salt mới và tham số được hiệu chỉnh**, không lưu plaintext?
-- [ ] Sau khi reset, các token reset khác bị vô hiệu, session/refresh token được xử lý theo rủi ro và MFA không bị âm thầm xóa?
-- [ ] Email xác nhận chỉ báo sự kiện, **không chứa password hay reset token**, và audit không ghi bí mật?
-- [ ] Token sai, hết hạn, bị thu hồi hoặc đã dùng được từ chối với phản hồi phù hợp, không rò account?
-- [ ] Nếu dùng JWT, có cơ chế **one-time/revoke**, không chỉ dựa vào chữ ký và `exp`?
+- [ ] Are tokens generated with a **CSPRNG**, high-entropy, and independent of identifiers/timestamps?
+- [ ] Are tokens bound to a **server-side user ID**, **`password_reset` purpose**, expiration, and unused state?
+- [ ] Does the database store only the **token digest/HMAC** with no plaintext, and are all logs/analytics/queues carrying secrets protected and restricted?
+- [ ] Do tokens **expire** per the server clock and get **consumed once** via a conditional transaction?
+- [ ] Are two concurrent requests with the same token prevented from **both changing the password**, with race and credential-version tests?
+- [ ] Does GET page open leave the token unconsumed, while password change uses POST with appropriate CSRF/Origin protection?
+- [ ] Do reset links use **HTTPS + trusted configured origin**, avoiding Host header poisoning and open redirects?
+- [ ] Are `Referrer-Policy: no-referrer`, restricted third-party scripts/analytics, XSS defenses, and URL/log token redaction in place?
+- [ ] Do reset requests return a **neutral response** without leaking account existence via body/status/headers/timing?
+- [ ] Are cooldowns, rate limiting, email/SMS anti-harassment, and KDF resource limits in place?
+- [ ] Do new password hashes use **Argon2id/scrypt/bcrypt/PBKDF2** with a **fresh salt and tuned parameters**, never plaintext?
+- [ ] After reset, are other reset tokens invalidated, sessions/refresh tokens handled by risk, and MFA preserved without silent deletion?
+- [ ] Do confirmation emails report only the event **without password or reset token**, and do audit logs exclude secrets?
+- [ ] Are invalid, expired, revoked, or used tokens rejected with an appropriate non-enumerating response?
+- [ ] If using JWTs, is there a **one-time/revocation** mechanism rather than relying solely on signature and `exp`?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao reset token là một **bearer credential** chứ không chỉ là tham số URL?
-2. `secrets.token_urlsafe(32)` dựa trên bao nhiêu byte ngẫu nhiên? Vì sao có thể lưu SHA-256 của token này nhưng **không** nên dùng SHA-256 trực tiếp để lưu mật khẩu người dùng?
-3. Vì sao token cần `purpose=password_reset` và `user_id` ở bản ghi phía server, thay vì tin email nhận trong body khi đổi mật khẩu?
-4. TTL và trường `consumed_at` xử lý hai nguy cơ khác nhau như thế nào?
-5. Hai request cùng token có thể cùng thành công nếu code “đọc token còn dùng được -> đổi mật khẩu -> đánh dấu used” không? Cần kỹ thuật gì?
-6. Vì sao GET mở trang reset không nên tự tiêu thụ token, đặc biệt khi có email security scanner?
-7. Những kênh nào có thể làm lộ token đặt trong query string và cách giảm thiểu?
-8. Reset link poisoning xảy ra thế nào nếu ứng dụng dựng URL bằng `Host` của request?
-9. Tại sao câu “Email này chưa đăng ký” trên `/forgot-password` có thể giúp kẻ tấn công?
-10. Nếu JWT reset có `exp` và chữ ký hợp lệ, nó đã bảo đảm **một lần sử dụng** chưa?
-11. Sau reset, tại sao cần xem xét phiên đang hoạt động, các token reset khác và MFA/passkey?
-12. Vì sao reset thành công không làm một mật khẩu yếu hoặc bị tái sử dụng trở nên an toàn, dù reset token rất khó đoán?
+1. Why is a reset token a **bearer credential** rather than just a URL parameter?
+2. How many random bytes does `secrets.token_urlsafe(32)` draw? Why can SHA-256 store this token while SHA-256 directly should **not** store user passwords?
+3. Why does a token record need `purpose=password_reset` and `user_id` on the server instead of trusting the email submitted in the password-change body?
+4. How do TTL and `consumed_at` address two different threats?
+5. Can two requests with the same token both succeed if code does "read unused token -> change password -> mark used"? What technique is required?
+6. Why should GET on the reset page not consume the token, especially with email security scanners?
+7. Which channels can leak a token placed in a query string, and how do you mitigate them?
+8. How does reset link poisoning happen if an application builds URLs from the request's `Host` header?
+9. Why does returning "This email is not registered" on `/forgot-password` help an attacker?
+10. If a reset JWT has a valid signature and `exp`, does that guarantee **one-time use**?
+11. After a reset, why must you review active sessions, other reset tokens, and MFA/passkeys?
+12. Why does a successful reset not make a weak or reused password safe, even if the reset token was very hard to guess?
 
-**Ghi nhớ:** reset token cần được sinh **ngẫu nhiên mạnh**, lưu ở dạng **digest một chiều**, giới hạn **tài khoản/mục đích/thời hạn**, tiêu thụ **một lần bằng thao tác nguyên tử** và bảo vệ suốt quá trình gửi, mở liên kết và gửi POST. Quyền đổi mật khẩu từ token không cho phép bỏ qua việc lưu mật khẩu mới bằng **password KDF có salt riêng và chi phí phù hợp**. Một quy trình reset an toàn còn phải chống account enumeration, spam, rò URL, race condition, chiếm phiên và lỗ hổng khôi phục MFA.
+**Key takeaway:** reset tokens must be generated **strongly and randomly**, stored as a **one-way digest**, scoped by **account/purpose/expiration**, consumed **once via an atomic operation**, and protected throughout delivery, link opening, and POST submission. Authority to change a password via a token does not bypass storing the new password with a **salted and appropriately costed password KDF**. A secure reset workflow must also defend against account enumeration, spam, URL leakage, race conditions, session hijacking, and MFA recovery flaws.

@@ -1,69 +1,69 @@
-# Yêu cầu lưu trữ credential: kiểm soát và bằng chứng tuân thủ cho password storage
+# Credential Storage Requirements: Controls and Compliance Evidence for Password Storage
 
-## 1. Vì sao lưu trữ credential cần bằng chứng?
+## 1. Why Does Credential Storage Require Evidence?
 
-Password storage là một kiểm soát bảo mật cốt lõi. Nếu cơ sở dữ liệu bị sao chép, backup bị lộ hoặc tài khoản quản trị bị chiếm, attacker có thể mang password verifier ra ngoài và dò đoán ngoại tuyến. Nếu hệ thống lưu password dạng rõ hoặc dùng hash nhanh như SHA-256 đơn lẻ, việc lấy credential có thể dẫn đến chiếm tài khoản trên nhiều dịch vụ.
+Password storage is a core security control. If a database is copied, a backup is exposed, or an administrative account is compromised, an attacker can take password verifiers offline and run brute-force guessing attacks. If the system stores plaintext passwords or uses a fast standalone hash like SHA-256, obtaining credentials can lead to account takeovers across multiple services.
 
-Một tổ chức cần chứng minh được ba điều:
+An organization must prove three things:
 
-1. **Thiết kế đúng:** chính sách và kiến trúc xác định cách bảo vệ credential, thuật toán, salt, pepper, quyền truy cập và vòng đời.
-2. **Triển khai đúng:** ứng dụng, database, secret manager, backup và pipeline thực hiện đúng thiết kế đã duyệt.
-3. **Vận hành liên tục:** kiểm thử, giám sát, quản lý thay đổi, xử lý ngoại lệ và ứng phó sự cố được thực hiện có bằng chứng.
+1. **Sound design:** policies and architecture define how credentials, algorithms, salts, peppers, access permissions, and lifecycles are protected.
+2. **Proper implementation:** applications, databases, secret managers, backups, and pipelines execute the approved design accurately.
+3. **Continuous operation:** testing, monitoring, change management, exception handling, and incident response are performed with verifiable evidence.
 
-Bài **“Yêu cầu lưu trữ credential”** thuộc chương **Tuân thủ và bằng chứng** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Module tập trung vào cách lưu và xác minh mật khẩu an toàn trước nguy cơ **dò đoán ngoại tuyến**, đồng thời phân biệt password hashing với mã hóa thông thường. Vì vậy, nội dung dưới đây ưu tiên password verifier và mở rộng sang pepper, reset token, API key, session secret khi chúng cùng nằm trong phạm vi kiểm soát credential.
+The lesson **"Credential Storage Requirements"** belongs to the **Compliance and Evidence** chapter of module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. The module focuses on storing and verifying passwords securely against **offline guessing** risks, while distinguishing password hashing from general encryption. Accordingly, the guidance below prioritizes password verifiers and extends to peppers, reset tokens, API keys, and session secrets when they fall within credential control scope.
 
-> **Nguyên tắc:** Bằng chứng phải chứng minh được kiểm soát đang hoạt động tại đúng hệ thống, đúng thời điểm và đúng phạm vi. Một policy được ký duyệt không chứng minh production đã triển khai; một ảnh chụp cấu hình không chứng minh kiểm soát vẫn hoạt động liên tục.
+> **Principle:** Evidence must prove that a control is operating in the right system, at the right time, and within the right scope. A signed policy does not prove production has deployed it; a configuration screenshot does not prove the control continues operating over time.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định credential nào được lưu, xử lý hoặc truyền trong hệ thống.
-2. Chuyển yêu cầu bảo vệ password storage thành mục tiêu kiểm soát có thể kiểm tra.
-3. Chứng minh password được xử lý bằng password KDF phù hợp, salt độc lập và tham số được quản lý.
-4. Thu thập bằng chứng cho pepper, secret management, quyền truy cập, logging, backup và retention.
-5. Xác minh thuật toán, cost, format và luồng rehash mà không xuất password verifier thật.
-6. Lập evidence register có owner, thời điểm, nguồn, phạm vi, hash integrity và reviewer.
-7. Phân biệt bằng chứng thiết kế, bằng chứng cấu hình, bằng chứng vận hành và bằng chứng kiểm thử.
-8. Xử lý ngoại lệ, finding, remediation và bằng chứng đóng finding.
-9. Ánh xạ kiểm soát với framework phù hợp mà không tuyên bố tuân thủ quá phạm vi.
-10. Chuẩn bị một gói bằng chứng có thể tái kiểm tra cho auditor hoặc security assessor.
+1. Identify which credentials are stored, processed, or transmitted in a system.
+2. Translate password storage protection requirements into verifiable control objectives.
+3. Prove passwords are processed using an appropriate password KDF, independent salts, and managed parameters.
+4. Collect evidence for peppers, secret management, access controls, logging, backups, and retention.
+5. Verify algorithms, costs, formats, and rehash flows without exporting real password verifiers.
+6. Maintain an evidence register with owners, timestamps, sources, scopes, integrity hashes, and reviewers.
+7. Distinguish design evidence, configuration evidence, operational evidence, and testing evidence.
+8. Handle exceptions, findings, remediation, and finding closure evidence.
+9. Map controls to relevant frameworks without overstating compliance scope.
+10. Prepare a reproducible evidence package for auditors or security assessors.
 
-## 2. Credential và phạm vi dữ liệu cần kiểm soát
+## 2. Credentials and Data Scope Under Control
 
-Credential là thông tin được dùng để xác thực một người dùng, workload hoặc dịch vụ. Không phải credential nào cũng được lưu theo cùng một cách.
+A credential is information used to authenticate a user, workload, or service. Not all credentials are stored the same way.
 
-| Loại | Ví dụ | Cách bảo vệ khi lưu |
-| --- | --- | --- |
-| Password | Mật khẩu người dùng | Không lưu plaintext; lưu verifier từ password KDF |
-| Password verifier | PHC string, modular crypt string hoặc format tương đương | Giới hạn quyền đọc; coi là dữ liệu nhạy cảm có thể bị dò ngoại tuyến |
-| Salt | Salt gắn với verifier | Lưu cùng verifier; không cần giữ bí mật; phải độc lập giữa credential |
-| Pepper | Secret bổ sung cho password verification | Lưu tách khỏi database verifier, thường trong KMS/HSM/secret manager |
-| Password reset token | Token một lần để đặt lại mật khẩu | Lưu dạng hash/token verifier có thời hạn; chỉ chấp nhận một lần |
-| MFA seed/recovery code | TOTP seed, recovery code | Seed cần mã hóa bằng key quản lý riêng; recovery code nên lưu verifier/hash phù hợp |
-| API/service key | Secret cho machine identity | Không lưu plaintext nếu không cần; dùng secret manager, hash hoặc envelope encryption theo khả năng xác minh |
-| Session/refresh token | Bearer credential | Hạn chế thời hạn, lưu verifier/hash nếu cần tra cứu và revoke |
-| Private key | Khóa ký hoặc khóa client | KMS/HSM hoặc cơ chế bảo vệ key chuyên dụng |
+| Type | Examples | Storage Protection |
+|---|---|---|
+| Password | User password | Never store plaintext; store a verifier from a password KDF |
+| Password verifier | PHC string, modular crypt string, or equivalent format | Restrict read access; treat as sensitive data vulnerable to offline guessing |
+| Salt | Salt bound to verifier | Store alongside verifier; does not need secrecy; must be independent per credential |
+| Pepper | Additional secret for password verification | Store separately from verifier database, typically in KMS/HSM/secret manager |
+| Password reset token | One-time token for password reset | Store as time-limited hash/token verifier; accept only once |
+| MFA seed / recovery code | TOTP seed, recovery codes | Seeds must be encrypted with separately managed keys; recovery codes should store an appropriate verifier/hash |
+| API / service key | Secret for machine identity | Avoid plaintext if unnecessary; use secret manager, hashing, or envelope encryption depending on verification capability |
+| Session / refresh token | Bearer credential | Enforce expiration; store verifier/hash if lookup and revocation are required |
+| Private key | Signing or client key | KMS/HSM or dedicated key protection mechanism |
 
-Trong bài này, **password verifier** là trọng tâm. Khi mở rộng phạm vi sang API key, token hoặc MFA seed, cần ghi rõ cơ chế bảo vệ riêng; không áp dụng password KDF cho mọi loại secret.
+In this lesson, **password verifiers** are the primary focus. When extending scope to API keys, tokens, or MFA seeds, document their specific protection mechanisms; do not apply password KDFs indiscriminately to every type of secret.
 
-### 2.1. Lập data inventory
+### 2.1. Building a Data Inventory
 
-Inventory cần trả lời:
+The inventory must answer:
 
-- Credential được tạo ở đâu?
-- Component nào nhận password plaintext?
-- Component nào thực hiện KDF và xác minh?
-- Verifier được lưu ở database/table/collection nào?
-- Replica, cache, search index, data warehouse hoặc analytics có bản sao không?
-- Backup, snapshot, export và support bundle có chứa verifier không?
-- Pepper/key material nằm ở đâu?
-- Ai và workload nào có quyền đọc/ghi?
-- Khi account bị xóa hoặc reset password, dữ liệu cũ được xử lý thế nào?
+- Where are credentials created?
+- Which components receive plaintext passwords?
+- Which components execute KDF and verification?
+- Which database/table/collection stores verifiers?
+- Do replicas, caches, search indexes, data warehouses, or analytics hold copies?
+- Do backups, snapshots, exports, and support bundles contain verifiers?
+- Where do peppers/key material reside?
+- Who and which workloads hold read/write permissions?
+- When an account is deleted or a password is reset, how is old data handled?
 
-Không ghi giá trị password, verifier hoặc pepper vào inventory. Chỉ ghi loại dữ liệu, vị trí, owner, classification, retention và control reference.
+Never record password values, verifiers, or peppers in the inventory. Record only data types, locations, owners, classifications, retention rules, and control references.
 
-### 2.2. Data flow và trust boundary
+### 2.2. Data Flow and Trust Boundaries
 
 ```mermaid
 flowchart LR
@@ -78,129 +78,129 @@ flowchart LR
     B -. "No password/verifier" .-> H
 ```
 
-Sơ đồ là ví dụ kiến trúc. Hệ thống thực tế có thể khác, nhưng cần thể hiện rõ password plaintext chỉ đi qua những component cần thiết, verifier được lưu ở đâu và pepper được tách khỏi database.
+This diagram is an architectural example. Actual systems may vary, yet they must clearly show that plaintext passwords pass only through essential components, where verifiers are stored, and how peppers are separated from the database.
 
-## 3. Mục tiêu kiểm soát cho password storage
+## 3. Control Objectives for Password Storage
 
-Yêu cầu tuân thủ nên được viết thành mục tiêu có thể xác minh thay vì câu chung như “mật khẩu được mã hóa an toàn”.
+Compliance requirements should be written as verifiable objectives rather than vague statements like "passwords are encrypted securely."
 
-| ID | Mục tiêu kiểm soát | Câu hỏi kiểm tra |
-| --- | --- | --- |
-| PS-01 | Password plaintext không được lưu lâu dài | Có plaintext trong DB, log, cache, backup hoặc export không? |
-| PS-02 | Password verifier được tạo bằng password KDF phù hợp | Có dùng Argon2id, bcrypt, scrypt hoặc PBKDF2 theo policy không? |
-| PS-03 | Mỗi verifier có salt độc lập | Salt có được sinh từ CSPRNG và lưu cùng verifier không? |
-| PS-04 | Work factor được quản lý | Cost có được duyệt, benchmark và kiểm tra giới hạn không? |
-| PS-05 | Pepper được bảo vệ tách biệt nếu áp dụng | Pepper có nằm ngoài database và có access policy không? |
-| PS-06 | Verifier format có algorithm agility | Có nhận diện algorithm/version/parameters để nâng cấp không? |
-| PS-07 | Luồng verify fail closed | Dependency/parser error có thể bị hiểu nhầm thành password match không? |
-| PS-08 | Credential access theo least privilege | Chỉ workload/role cần thiết mới đọc được verifier hoặc key? |
-| PS-09 | Credential không bị lộ qua telemetry | Log, trace, metrics và crash dump có chứa secret không? |
-| PS-10 | Backup và recovery bảo vệ credential | Backup có mã hóa, access control, retention và restore test không? |
-| PS-11 | Credential lifecycle có kiểm soát | Reset, revoke, rotation, deletion và rehash có audit trail không? |
-| PS-12 | Kiểm thử và giám sát được thực hiện | Có test result, alert, review và remediation evidence không? |
+| ID | Control Objective | Verification Question |
+|---|---|---|
+| PS-01 | Plaintext passwords are not persisted | Does any plaintext appear in DBs, logs, caches, backups, or exports? |
+| PS-02 | Password verifiers are generated using a suitable password KDF | Are Argon2id, bcrypt, scrypt, or PBKDF2 used per policy? |
+| PS-03 | Each verifier has an independent salt | Are salts generated from a CSPRNG and stored alongside verifiers? |
+| PS-04 | Work factors are managed | Are costs approved, benchmarked, and bounds-checked? |
+| PS-05 | Peppers are separately protected if applied | Is the pepper stored outside the database under an access policy? |
+| PS-06 | Verifier formats support algorithm agility | Can algorithm/version/parameters be identified for upgrades? |
+| PS-07 | Verification flows fail closed | Can dependency/parser errors be misinterpreted as password matches? |
+| PS-08 | Credential access follows least privilege | Can only necessary workloads/roles read verifiers or keys? |
+| PS-09 | Credentials are not leaked via telemetry | Do logs, traces, metrics, and crash dumps contain secrets? |
+| PS-10 | Backups and recovery protect credentials | Are backups encrypted with access controls, retention, and restore tests? |
+| PS-11 | Credential lifecycles are controlled | Do resets, revocations, rotations, deletions, and rehashes have audit trails? |
+| PS-12 | Testing and monitoring are performed | Do test results, alerts, reviews, and remediation evidence exist? |
 
-Các mục tiêu này có thể được điều chỉnh theo risk assessment và phạm vi hệ thống. Không phải mọi loại credential đều dùng cùng một cơ chế.
+These objectives may be tailored to the risk assessment and system scope. Not every credential type uses the exact same mechanism.
 
-## 4. Password hashing và mã hóa là hai kiểm soát khác nhau
+## 4. Password Hashing and Encryption Are Distinct Controls
 
-Password hashing là phép biến đổi một chiều được thiết kế để xác minh password mà không cần khôi phục plaintext. Encryption là phép biến đổi có thể đảo ngược bằng key phù hợp.
+Password hashing is a one-way transformation designed to verify a password without recovering plaintext. Encryption is a reversible transformation using an appropriate key.
 
-| Cơ chế | Có thể khôi phục password? | Dùng cho |
-| --- | --- | --- |
-| Password KDF | Không | Lưu password verifier |
-| General-purpose hash nhanh | Không, nhưng quá nhanh cho password storage | Checksum/integrity, không dùng đơn lẻ làm password verifier |
-| Symmetric encryption | Có key thì giải mã được | Secret cần sử dụng lại, ví dụ MFA seed hoặc service credential |
-| Public-key encryption | Có private key thì giải mã được | Trao đổi dữ liệu/secret theo kiến trúc phù hợp |
+| Mechanism | Can Recover Password? | Used For |
+|---|---|---|
+| Password KDF | No | Storing password verifiers |
+| Fast general-purpose hash | No, but too fast for password storage | Checksums/integrity; never standalone password verifiers |
+| Symmetric encryption | Decryptable with key | Secrets needing reuse, e.g., MFA seeds or service credentials |
+| Public-key encryption | Decryptable with private key | Exchanging data/secrets per appropriate architecture |
 
-Mã hóa database hoặc disk là defense in depth. Nếu attacker lấy được database trong lúc ứng dụng có thể giải mã, encryption at rest không thay thế password KDF.
+Database or disk encryption provides defense in depth. If an attacker obtains the database while the application can decrypt it, encryption at rest does not replace a password KDF.
 
-### 4.1. Bằng chứng cần có
+### 4.1. Required Evidence
 
-- Thiết kế xác định password verifier được tạo bằng KDF;
-- Code/config chỉ rõ thư viện và algorithm profile;
-- Test xác nhận password đúng verify thành công, password sai bị từ chối;
-- Database schema không có cột plaintext password;
-- Log/trace test không ghi password hoặc verifier;
-- Backup/export được đưa vào data inventory và access review.
+- Design specifying password verifiers are generated using a KDF;
+- Code/config explicitly naming the library and algorithm profile;
+- Tests confirming valid passwords verify successfully and invalid passwords are rejected;
+- Database schemas lacking plaintext password columns;
+- Log/trace tests showing neither passwords nor verifiers are recorded;
+- Backups/exports included in data inventories and access reviews.
 
-Không chứng minh password storage bằng một dòng policy “AES-256 enabled”. Cần chứng minh password được xử lý bằng password KDF trước khi lưu.
+Do not prove password storage with a policy line stating "AES-256 enabled." You must prove passwords are processed via a password KDF before storage.
 
-## 5. Yêu cầu về thuật toán password KDF
+## 5. Password KDF Algorithm Requirements
 
-Chọn thuật toán theo policy bảo mật, nền tảng triển khai, khả năng vận hành và threat model.
+Select algorithms based on security policy, deployment platform, operational capability, and threat model.
 
-| KDF | Thuộc tính | Evidence cần kiểm tra |
-| --- | --- | --- |
-| Argon2id | Memory-hard, kết hợp khả năng chống tấn công side-channel phù hợp | Variant, version, memory/time/parallelism, library version |
-| bcrypt | KDF lâu đời, cost điều chỉnh được, có giới hạn input truyền thống | Cost, prefix/version, input length semantics, implementation |
-| scrypt | Memory-hard, có tham số CPU/RAM | N/r/p, memory bound, implementation |
-| PBKDF2 | KDF dựa trên PRF/HMAC, được hỗ trợ rộng | PRF, iterations, output length, crypto provider |
+| KDF | Properties | Evidence to Inspect |
+|---|---|---|
+| Argon2id | Memory-hard, combines suitable side-channel resistance | Variant, version, memory/time/parallelism, library version |
+| bcrypt | Established KDF, adjustable cost, traditional input length limit | Cost, prefix/version, input length semantics, implementation |
+| scrypt | Memory-hard, CPU/RAM parameters | N/r/p, memory bound, implementation |
+| PBKDF2 | PRF/HMAC-based KDF, widely supported | PRF, iterations, output length, crypto provider |
 
-Ưu tiên Argon2id khi nền tảng và policy cho phép. bcrypt, scrypt hoặc PBKDF2 có thể phù hợp trong bối cảnh tương thích hoặc yêu cầu cụ thể. Việc chọn thuật toán cần được ghi trong security standard và risk acceptance.
+Prefer Argon2id when platform and policy allow. bcrypt, scrypt, or PBKDF2 may suit compatibility contexts or specific mandates. Algorithm selection must be documented in security standards and risk acceptances.
 
-### 5.1. Không dùng hash nhanh làm password verifier
+### 5.1. Do Not Use Fast Hashes as Password Verifiers
 
-SHA-256, SHA-1 hoặc MD5 đơn lẻ không phải password KDF phù hợp. Những thuật toán này được tối ưu cho tốc độ, khiến attacker thử số lượng lớn password candidate khi có verifier dump.
+Standalone SHA-256, SHA-1, or MD5 are not suitable password KDFs. These algorithms are optimized for speed, allowing attackers to test massive numbers of password candidates given a verifier dump.
 
-Evidence có thể gồm:
+Evidence may include:
 
 - Approved cryptographic standard;
-- Danh sách package/library được phép;
-- Code search hoặc static analysis có phạm vi;
-- Test cấu hình thuật toán;
-- Dependency inventory/SBOM;
-- Change review khi thuật toán hoặc library version thay đổi.
+- List of permitted packages/libraries;
+- Scoped code searches or static analysis;
+- Algorithm configuration tests;
+- Dependency inventory / SBOM;
+- Change reviews whenever algorithms or library versions change.
 
-### 5.2. Work factor không có một con số chung cho mọi hệ thống
+### 5.2. Work Factors Have No Universal Number
 
-Cost phải được hiệu chỉnh theo môi trường production và policy hiện hành. Evidence cần ghi:
+Costs must be tuned to the production environment and active policy. Evidence should record:
 
-- Giá trị tham số đang triển khai;
-- Nguồn policy/standard đã duyệt;
-- Benchmark trên phần cứng/runtime tương ứng;
-- Latency p50/p95/p99 và capacity impact;
-- Thời điểm review gần nhất;
-- Kế hoạch nâng cost khi phần cứng thay đổi.
+- Deployed parameter values;
+- Approved policy/standard source;
+- Benchmarks on corresponding hardware/runtime;
+- Latency p50/p95/p99 and capacity impact;
+- Last review date;
+- Plan to raise costs as hardware evolves.
 
-Không dùng giá trị benchmark demo làm chuẩn bảo mật. Không hạ cost tự động để xử lý tải bất thường.
+Do not use demo benchmark numbers as security baselines. Do not automatically lower costs to handle traffic spikes.
 
-### 5.3. Giới hạn tham số từ verifier
+### 5.3. Bounding Parameters Read from Verifiers
 
-Verifier lưu algorithm và parameters để có thể verify lại. Tuy nhiên, nếu parser chấp nhận cost tùy ý từ database, record bị sửa có thể khiến login gây cấp phát RAM/CPU quá lớn.
+Verifiers store algorithms and parameters so they can be verified later. However, if the parser accepts arbitrary costs from the database, a tampered record could cause login to allocate excessive RAM/CPU.
 
-Evidence cần cho thấy:
+Evidence must show:
 
-- Algorithm/version nằm trong allowlist;
-- Parameters nằm trong min/max policy;
-- Verifier quá dài hoặc malformed bị reject;
-- Unsupported format không fallback sang thuật toán yếu;
-- Parser errors được phân loại riêng và có monitoring;
-- KDF concurrency/queue có giới hạn.
+- Algorithms/versions are allowlisted;
+- Parameters fall within min/max policy bounds;
+- Overly long or malformed verifiers are rejected;
+- Unsupported formats do not fall back to weak algorithms;
+- Parser errors are distinctly classified and monitored;
+- KDF concurrency/queues are bounded.
 
-## 6. Salt: bằng chứng về tính độc lập
+## 6. Salt: Evidence of Independence
 
-Salt là giá trị ngẫu nhiên riêng cho mỗi password verifier. Salt được lưu cùng verifier và không cần bí mật.
+A salt is a unique random value per password verifier. Salts are stored alongside verifiers and do not require secrecy.
 
-Kiểm soát cần chứng minh:
+Controls must prove:
 
-- Salt được tạo bằng cryptographically secure random generator;
-- Mỗi lần tạo verifier có salt độc lập;
-- Salt không dùng lại cố định cho toàn bộ account;
-- Salt được lưu cùng verifier hoặc trong format chuẩn;
-- Salt không được dùng làm pepper;
-- Migration không vô tình gán cùng một salt cho nhiều credential.
+- Salts are generated using a cryptographically secure random generator;
+- Each verifier generation uses an independent salt;
+- Salts are not reused statically across accounts;
+- Salts are stored alongside verifiers or inside a standard format;
+- Salts are not treated as peppers;
+- Migrations do not inadvertently assign the same salt to multiple credentials.
 
-### 6.1. Bằng chứng phù hợp
+### 6.1. Appropriate Evidence
 
-- Code/config cho thấy dùng CSPRNG hoặc thư viện KDF tự sinh salt;
-- Unit test kiểm tra salt khác nhau giữa các lần hash cùng password;
-- Test vector kiểm tra verify đọc salt từ encoded verifier;
-- Design document giải thích salt không phải secret;
-- Code review và release commit cho phần enrollment/reset.
+- Code/config showing use of a CSPRNG or KDF library automatic salt generation;
+- Unit tests verifying distinct salts across repeated hashes of the same password;
+- Test vectors verifying verification reads the salt from encoded verifiers;
+- Design documents explaining salts are not secrets;
+- Code reviews and release commits for enrollment/reset flows.
 
-Không cần cung cấp danh sách salt production cho auditor. Có thể chứng minh bằng code, test fixture tổng hợp và truy vấn kiểm kê đã loại bỏ giá trị.
+There is no need to supply production salt lists to auditors. This can be proven via code, synthetic test fixtures, and inventory queries stripped of values.
 
-### 6.2. Salt và uniqueness test
+### 6.2. Salt and Uniqueness Test
 
 ```python
 def test_same_password_gets_independent_salts(hasher):
@@ -213,405 +213,405 @@ def test_same_password_gets_independent_salts(hasher):
     assert hasher.verify(second, password)
 ```
 
-`parse_verifier` là adapter giả định theo format của thư viện; test thực tế cần dùng parser/metadata API được hỗ trợ. Không dùng password thật hoặc verifier production trong test output.
+`parse_verifier` is a hypothetical adapter matching the library's format; real tests must use supported parser/metadata APIs. Never use real passwords or production verifiers in test output.
 
-## 7. Pepper và quản lý key
+## 7. Pepper and Key Management
 
-Pepper là secret bổ sung được dùng trong password verification. Khác salt, pepper phải được giữ bí mật và lưu tách khỏi database verifier.
+A pepper is an additional secret used during password verification. Unlike a salt, a pepper must be kept secret and stored separately from the verifier database.
 
-Nếu tổ chức sử dụng pepper, cần chứng minh:
+If the organization uses a pepper, evidence must prove:
 
-- Pepper được lưu trong KMS/HSM/secret manager được phê duyệt;
-- Database backup không chứa pepper;
-- Chỉ workload cần thiết có quyền gọi key/secret;
-- Key access được audit;
-- Có versioning và rotation/recovery plan;
-- Ứng dụng không fallback sang verify không pepper khi KMS lỗi;
-- Pepper không xuất hiện trong source, config plaintext, log hoặc crash dump.
+- The pepper is stored in an approved KMS/HSM/secret manager;
+- Database backups do not contain the pepper;
+- Only required workloads have permission to invoke keys/secrets;
+- Key access is audited;
+- Versioning and rotation/recovery plans exist;
+- The application does not fall back to pepperless verification when KMS fails;
+- The pepper never appears in source code, plaintext configs, logs, or crash dumps.
 
-### 7.1. Key inventory
+### 7.1. Key Inventory
 
-| Trường | Nội dung ví dụ |
-| --- | --- |
-| Key/secret reference | `password-pepper-prod-v3` |
+| Field | Example Content |
+|---|---|
+| Key / secret reference | `password-pepper-prod-v3` |
 | Purpose | Password verifier pepper |
 | Owner | Identity platform |
 | Storage | Managed KMS/HSM |
 | Consumers | Auth service production identity |
 | Access model | Least privilege, workload identity |
-| Rotation policy | Theo key-management standard |
-| Recovery | Quy trình được phê duyệt và kiểm thử |
-| Audit | KMS access logs và periodic review |
+| Rotation policy | Per key-management standard |
+| Recovery | Approved and tested procedure |
+| Audit | KMS access logs and periodic reviews |
 
-Reference trên là tên giả. Evidence không được chứa key material hoặc secret value.
+The reference above is a placeholder name. Evidence must never contain key material or secret values.
 
-### 7.2. Pepper rotation
+### 7.2. Pepper Rotation
 
-Rotation có thể cần version marker hoặc chiến lược migration. Cần xác định:
+Rotation may require version markers or a migration strategy. Determine:
 
-- Verifier record liên kết pepper version bằng cách nào;
-- Cách đọc key version cũ trong thời gian chuyển đổi;
-- Điều kiện rehash sau khi password MATCH;
-- Cách xử lý account dormant không đăng nhập;
-- Thời điểm thu hồi key cũ;
-- Khả năng khôi phục nếu migration lỗi.
+- How verifier records associate with a pepper version;
+- How older key versions are read during transition windows;
+- Conditions for rehashing after a password MATCH;
+- Handling of dormant accounts that do not log in;
+- Timing for retiring old keys;
+- Recoverability if migration fails.
 
-Không xóa pepper cũ trước khi xác định mọi verifier phụ thuộc key đó đã được migrate hoặc có kế hoạch reset credential được phê duyệt.
+Never delete an old pepper before confirming every verifier dependent on that key has migrated or has an approved credential reset plan.
 
-### 7.3. KMS outage
+### 7.3. KMS Outage
 
-Nếu pepper provider không khả dụng, verification phải fail closed. Bằng chứng gồm:
+If the pepper provider is unavailable, verification must fail closed. Evidence includes:
 
-- Integration test giả lập KMS timeout;
-- Log/event chỉ ghi outcome dependency error, không ghi secret;
-- Alert và runbook;
-- Không có code path fallback bỏ pepper;
-- Recovery test sau khi KMS hoạt động trở lại.
+- Integration tests simulating KMS timeouts;
+- Logs/events recording only dependency error outcomes, never secrets;
+- Alerts and runbooks;
+- Absence of fallback code paths omitting the pepper;
+- Recovery tests once KMS returns to service.
 
-## 8. Verifier format và algorithm agility
+## 8. Verifier Format and Algorithm Agility
 
-Một verifier format tốt cần giữ đủ metadata để xác minh và nâng cấp:
+A well-designed verifier format retains enough metadata to verify and upgrade:
 
 - Algorithm identifier;
 - Variant/version;
 - Cost parameters;
 - Salt;
 - Derived verifier output;
-- Pepper/key version nếu kiến trúc cần.
+- Pepper/key version if required by architecture.
 
-Ví dụ format PHC có cấu trúc thể hiện algorithm và parameters. Evidence có thể dùng synthetic verifier để minh họa parser; không cần export record thật.
+For example, the PHC format cleanly encodes algorithm and parameters. Evidence can use synthetic verifiers to demonstrate parser behavior; exporting real records is unnecessary.
 
-### 8.1. Algorithm agility
+### 8.1. Algorithm Agility
 
-Ứng dụng cần biết verifier nào được tạo bằng Argon2id, bcrypt, scrypt hoặc PBKDF2 và parameters tương ứng. Khi policy thay đổi, hệ thống có thể:
+The application must distinguish which verifiers were created with Argon2id, bcrypt, scrypt, or PBKDF2 and their corresponding parameters. When policy changes, the system can:
 
-- Verify verifier cũ theo compatibility policy;
-- Sau khi password MATCH, tạo verifier mới theo profile hiện hành;
-- Ghi lại kết quả rehash/migration;
-- Không thay verifier nếu password MISMATCH;
-- Không fallback sang KDF yếu khi parser hoặc dependency lỗi.
+- Verify legacy verifiers per compatibility policy;
+- After a password MATCH, generate a new verifier under the current profile;
+- Record rehash/migration outcomes;
+- Never replace a verifier on a password MISMATCH;
+- Never fall back to a weak KDF upon parser or dependency errors.
 
-### 8.2. Bằng chứng migration
+### 8.2. Migration Evidence
 
-- Policy xác định current profile và legacy profile;
-- Test fixture cho từng format được hỗ trợ;
-- Test positive/negative cho password đúng/sai;
-- Test rehash chỉ sau MATCH;
-- Test concurrency/CAS khi reset password xảy ra đồng thời;
-- Metric cho số verifier theo algorithm/cost bucket;
-- Báo cáo migration có cohort, denominator và thời điểm snapshot.
+- Policy defining current and legacy profiles;
+- Test fixtures for every supported format;
+- Positive/negative tests for valid/invalid passwords;
+- Tests ensuring rehash runs only after MATCH;
+- Concurrency/CAS tests when concurrent password resets occur;
+- Metrics for verifier counts by algorithm/cost bucket;
+- Migration reports with cohorts, denominators, and snapshot timestamps.
 
-Không bắt buộc bulk rehash bằng cách khôi phục plaintext. Rehash-on-login thường là cách chuyển verifier khi người dùng cung cấp password đúng.
+Bulk rehashing by recovering plaintext is not required. Rehash-on-login is typically how verifiers transition when users supply valid passwords.
 
-## 9. Password lifecycle và luồng reset
+## 9. Password Lifecycle and Reset Flows
 
-Credential storage không chỉ là bước đăng ký. Cần kiểm soát toàn bộ vòng đời:
+Credential storage extends beyond initial signup. Control the entire lifecycle:
 
-1. Enrollment/password creation;
-2. Login/verification;
-3. Rehash hoặc algorithm migration;
+1. Enrollment / password creation;
+2. Login / verification;
+3. Rehash or algorithm migration;
 4. Password change;
-5. Password reset/recovery;
-6. Account disable/suspend;
+5. Password reset / recovery;
+6. Account disable / suspend;
 7. Credential revocation;
-8. Account deletion và retention.
+8. Account deletion and retention.
 
 ### 9.1. Enrollment
 
 Evidence:
 
 - Flow diagram;
-- Input validation/encoding policy;
-- KDF profile được chọn;
+- Input validation / encoding policy;
+- Selected KDF profile;
 - Salt generation;
 - Database write path;
-- Test xác nhận không lưu plaintext;
-- Review code/config và release reference.
+- Tests confirming no plaintext is persisted;
+- Code/config reviews and release references.
 
 ### 9.2. Login
 
 Evidence:
 
 - Positive/negative verification tests;
-- Constant-time comparison do library/API cung cấp khi phù hợp;
-- Generic public error response;
-- Rate-limit and abuse control;
+- Constant-time comparison provided by library/API where appropriate;
+- Generic public error responses;
+- Rate-limiting and abuse controls;
 - No session issued on mismatch;
 - No rehash/write on mismatch;
 - Failure outcome monitoring.
 
-### 9.3. Password reset
+### 9.3. Password Reset
 
 Evidence:
 
-- Reset token có entropy phù hợp và thời hạn;
-- Token không được log;
-- Token chỉ sử dụng một lần;
-- Reset flow xác minh quyền sở hữu kênh recovery;
-- Password mới đi qua cùng policy/KDF;
-- Session cũ bị revoke theo policy;
-- Audit event ghi reset result mà không chứa secret.
+- Reset tokens with adequate entropy and expiration;
+- Tokens never logged;
+- Single-use tokens only;
+- Reset flow verifying ownership of the recovery channel;
+- New passwords routed through the same policy/KDF;
+- Old sessions revoked per policy;
+- Audit events recording reset outcome without secrets.
 
-### 9.4. Password change
+### 9.4. Password Change
 
-Kiểm tra session re-authentication hoặc step-up theo risk, CSRF protection, password policy và thông báo thay đổi. Không log password cũ/mới trong audit event.
+Verify risk-based session re-authentication or step-up, CSRF protection, password policy enforcement, and change notifications. Never log old or new passwords in audit events.
 
-## 10. Access control cho credential store
+## 10. Access Control for the Credential Store
 
-Password verifier vẫn là dữ liệu nhạy cảm. Nếu attacker lấy được verifier, họ có thể dò đoán ngoại tuyến. Vì vậy, access control là lớp bảo vệ quan trọng.
+Password verifiers remain sensitive data. If attackers obtain verifiers, they can run offline guessing. Thus, access control is a crucial protective layer.
 
-### 10.1. Phân tách quyền
+### 10.1. Segregation of Privileges
 
-| Principal | Quyền tối thiểu có thể cần |
-| --- | --- |
-| Auth service | Đọc verifier theo account; cập nhật verifier khi enrollment/reset/rehash |
-| User-facing application | Gọi auth API; không truy vấn trực tiếp credential table |
-| DBA | Quản trị DB theo nhiệm vụ; truy cập nội dung credential có kiểm soát |
-| Support | Không có quyền đọc verifier hoặc pepper |
-| Analytics | Không nhận verifier; dùng aggregate hoặc pseudonymized data |
-| Backup service | Tạo/restore backup theo role riêng; không có quyền dùng pepper |
-| Security auditor | Evidence đã redaction; truy cập dữ liệu chi tiết chỉ khi được phê duyệt |
+| Principal | Minimum Permissions Potentially Needed |
+|---|---|
+| Auth service | Read verifier by account; update verifier on enrollment/reset/rehash |
+| User-facing application | Call auth API; never query credential tables directly |
+| DBA | Administer DB per duty; controlled access to credential contents |
+| Support | No read access to verifiers or peppers |
+| Analytics | Receive no verifiers; use aggregate or pseudonymized data |
+| Backup service | Create/restore backups via dedicated role; no pepper access |
+| Security auditor | Redacted evidence; detailed data access only with formal approval |
 
-### 10.2. Database controls
+### 10.2. Database Controls
 
-- RBAC/ABAC và service identity;
-- Network segmentation/private endpoint;
-- Encryption in transit và at rest;
-- Audit query/export/privileged access;
-- Separation of duties cho admin;
-- Periodic access review;
-- Break-glass access có approval và post-review;
-- Query/export limit hoặc alert cho bulk read bất thường.
+- RBAC/ABAC and service identities;
+- Network segmentation / private endpoints;
+- Encryption in transit and at rest;
+- Auditing of queries, exports, and privileged access;
+- Separation of duties for administrators;
+- Periodic access reviews;
+- Break-glass access with approval and post-review;
+- Query/export limits or alerts on anomalous bulk reads.
 
-### 10.3. Bằng chứng quyền truy cập
+### 10.3. Access Control Evidence
 
 - Database role matrix;
-- IAM policy đã redaction;
-- Access review có reviewer/date;
-- KMS policy và access log;
-- Privileged session/audit log;
-- Ticket phê duyệt break-glass;
-- Evidence thu hồi quyền khi nhân sự đổi vai trò/nghỉ việc.
+- Redacted IAM policies;
+- Access reviews with reviewer/date;
+- KMS policies and access logs;
+- Privileged session/audit logs;
+- Break-glass approval tickets;
+- Evidence of access revocation when personnel change roles or depart.
 
-Không đưa credential table dump vào evidence pack để chứng minh access control.
+Never put credential table dumps into an evidence pack to prove access control.
 
-## 11. Encryption at rest và bảo vệ đường truyền
+## 11. Encryption at Rest and in Transit
 
-Password KDF bảo vệ password verifier khi database bị lấy. Encryption at rest bảo vệ storage media, snapshot hoặc backup trong những threat scenario khác. Hai lớp này bổ sung cho nhau.
+Password KDFs protect password verifiers if the database is exfiltrated. Encryption at rest protects storage media, snapshots, or backups under different threat scenarios. These two layers complement each other.
 
-Kiểm soát cần có:
+Required controls:
 
-- TLS cho client-to-service và service-to-service;
-- Database/storage encryption theo architecture;
+- TLS for client-to-service and service-to-service traffic;
+- Database/storage encryption per architecture;
 - Backup encryption;
-- Key management tách biệt khỏi dữ liệu được mã hóa;
-- Key access audit;
-- Rotation và recovery procedure;
-- Không đưa key vào image, source hoặc deployment manifest plaintext.
+- Key management separated from encrypted data;
+- Key access auditing;
+- Rotation and recovery procedures;
+- No keys embedded in images, source code, or plaintext deployment manifests.
 
 ### 11.1. Evidence
 
-- TLS policy/configuration;
-- Certificate inventory/expiry monitoring;
-- Database encryption configuration;
-- KMS key policy;
+- TLS policies/configurations;
+- Certificate inventory / expiry monitoring;
+- Database encryption configurations;
+- KMS key policies;
 - Backup encryption settings;
 - Key rotation records;
 - Restore test evidence.
 
-Ảnh chụp “encryption enabled” không chứng minh key access được giới hạn, backup đã mã hóa hoặc ứng dụng không lưu plaintext password.
+A screenshot showing "encryption enabled" does not prove key access is restricted, backups are encrypted, or the application avoids storing plaintext passwords.
 
-## 12. Logging, monitoring và audit trail
+## 12. Logging, Monitoring, and Audit Trails
 
-Logs cần chứng minh sự kiện đã xảy ra mà không tạo thêm nơi lưu credential.
+Logs must prove events occurred without creating another credential store.
 
-### 12.1. Những gì có thể ghi
+### 12.1. What Can Be Logged
 
-- Login success/failure outcome;
-- Rate-limit/challenge decision;
-- Password reset/change event;
-- Rehash/migration outcome;
+- Login success/failure outcomes;
+- Rate-limit / challenge decisions;
+- Password reset/change events;
+- Rehash/migration outcomes;
 - Privileged credential store access;
 - KMS/secret access metadata;
-- Policy/configuration change;
-- Security test result;
-- Incident and remediation reference.
+- Policy/configuration changes;
+- Security test results;
+- Incident and remediation references.
 
-### 12.2. Những gì không được ghi
+### 12.2. What Must Never Be Logged
 
-- Password plaintext;
-- Password verifier/PHC string;
-- Pepper hoặc key material;
-- Reset token, session cookie, refresh token;
-- Authorization header/API secret;
-- MFA seed hoặc recovery code;
-- Raw request body chứa credential.
+- Plaintext passwords;
+- Password verifiers / PHC strings;
+- Peppers or key material;
+- Reset tokens, session cookies, refresh tokens;
+- Authorization headers / API secrets;
+- MFA seeds or recovery codes;
+- Raw request bodies containing credentials.
 
-### 12.3. Log control evidence
+### 12.3. Log Control Evidence
 
 - Logging standard;
-- Field allowlist/redaction rule;
-- Test gửi credential giả và xác minh log không chứa secret;
-- SIEM alert;
-- Access control và retention config;
-- Audit trail cho log export/deletion;
-- Incident evidence nếu phát hiện secret leakage.
+- Field allowlist / redaction rules;
+- Tests injecting synthetic credentials and verifying logs contain no secrets;
+- SIEM alerts;
+- Access control and retention configs;
+- Audit trail for log exports/deletions;
+- Incident evidence if secret leakage is detected.
 
-### 12.4. Metrics và cardinality
+### 12.4. Metrics and Cardinality
 
-Metrics không nên có username, email, account ID, raw IP, request ID hoặc token làm label. Dùng outcome/algorithm/service/region có tập giá trị hữu hạn. Correlation theo principal pseudonym thuộc event store có kiểm soát.
+Metrics must not use usernames, emails, account IDs, raw IPs, request IDs, or tokens as labels. Use bounded-value labels such as outcome, algorithm, service, and region. Principal pseudonym correlation belongs in an access-controlled event store.
 
-## 13. Backup, replication và recovery
+## 13. Backups, Replication, and Recovery
 
-Credential verifier thường được sao lưu cùng dữ liệu account. Nếu backup bị lộ, attacker có thể thực hiện offline guessing. Vì vậy, backup cần cùng mức phân loại hoặc cao hơn tùy threat model.
+Credential verifiers are normally backed up alongside account data. If a backup is exposed, attackers can run offline guessing. Thus, backups require equal or higher classification depending on the threat model.
 
-### 13.1. Backup controls
+### 13.1. Backup Controls
 
 - Backup encryption;
-- Key tách khỏi backup data;
-- Access control và approval cho restore/export;
-- Immutable/offline copy khi phù hợp;
-- Retention và deletion schedule;
-- Audit backup access;
-- Restore test định kỳ;
-- Backup scope bao gồm replica/snapshot/export;
-- Pepper/key backup/recovery theo quy trình riêng.
+- Keys separated from backup data;
+- Access control and approval for restores/exports;
+- Immutable/offline copies where appropriate;
+- Retention and deletion schedules;
+- Backup access auditing;
+- Periodic restore tests;
+- Backup scope covering replicas/snapshots/exports;
+- Separate pepper/key backup and recovery procedures.
 
-### 13.2. Pepper không được vô tình đi cùng database backup
+### 13.2. Peppers Must Not Accidentally Travel with Database Backups
 
-Nếu pepper được lưu chung backup với verifier database, việc tách pepper khỏi database mất ý nghĩa. Cần kiểm tra backup job, environment dump, support bundle và secret export.
+If a pepper is stored in the same backup as the verifier database, separating the pepper from the database loses its value. Inspect backup jobs, environment dumps, support bundles, and secret exports.
 
-### 13.3. Restore test
+### 13.3. Restore Tests
 
-Restore test nên xác minh:
+Restore tests should verify:
 
-- Database có verifier record hợp lệ;
-- Auth service đọc được format hiện hành và legacy;
-- KMS/pepper version cần thiết có thể truy cập theo recovery procedure;
-- Password đúng verify được trong môi trường test an toàn;
-- Password sai bị từ chối;
-- Không có secret trong test output;
-- Access và audit log hoạt động;
-- Restore không vô tình đưa account/session/revocation state cũ trở lại trái policy.
+- Database holds valid verifier records;
+- Auth service reads current and legacy formats;
+- Required KMS/pepper versions are accessible per recovery procedure;
+- Valid passwords verify successfully in a secure test environment;
+- Invalid passwords are rejected;
+- No secrets appear in test output;
+- Access controls and audit logging function;
+- Restores do not unintentionally reinstate stale account/session/revocation states violating policy.
 
-Không dùng password thật của người dùng để chứng minh restore.
+Never use real user passwords to verify a restore.
 
-## 14. Retention, deletion và data minimization
+## 14. Retention, Deletion, and Data Minimization
 
-Credential data phải có retention rule rõ:
+Credential data must have explicit retention rules:
 
-- Verifier tồn tại trong thời gian account hoạt động theo policy;
-- Verifier cũ được xử lý sau reset/rehash theo retention requirement;
-- Reset token hết hạn hoặc đã dùng bị xóa/không còn hiệu lực;
-- Backup tuân theo retention và deletion policy;
-- Log/audit có retention phù hợp với nghĩa vụ pháp lý và điều tra;
-- Test data không chứa credential production;
-- Data export và support package được kiểm soát.
+- Verifiers persist while accounts remain active per policy;
+- Old verifiers are disposed of after reset/rehash per retention requirements;
+- Expired or used reset tokens are deleted/invalidated;
+- Backups follow retention and deletion policies;
+- Logs/audits have retention aligned with legal and investigative duties;
+- Test data contains no production credentials;
+- Data exports and support packages are controlled.
 
-Không đặt một thời hạn chung cho mọi loại dữ liệu. Retention phải dựa trên legal basis, contract, regulatory scope, incident need và data protection policy.
+Do not assign one arbitrary duration across all data types. Retention must be grounded in legal basis, contracts, regulatory scope, incident needs, and data protection policy.
 
-### 14.1. Bằng chứng deletion
+### 14.1. Deletion Evidence
 
 - Data retention schedule;
-- Job/config xóa dữ liệu;
-- Job execution result;
-- Backup expiry/deletion report;
-- Test chứng minh token hết hạn không còn được chấp nhận;
+- Data deletion jobs/configs;
+- Job execution results;
+- Backup expiry/deletion reports;
+- Tests proving expired tokens are no longer accepted;
 - Account deletion workflow evidence;
-- Exception có approval và expiry.
+- Approved exceptions with expiration dates.
 
-Đối với backup immutable, deletion có thể hoàn tất theo chu kỳ retention thay vì xóa ngay từng record. Cần ghi rõ cách xử lý và giới hạn.
+For immutable backups, deletion may complete at retention cycle expiry rather than immediate per-record removal. Document the handling and limitations clearly.
 
-## 15. Kiểm thử chứng minh password storage
+## 15. Testing to Substantiate Password Storage
 
-Một bộ test nên bao phủ thiết kế, implementation và behavior.
+A test suite should cover design, implementation, and runtime behavior.
 
-| Test ID | Kiểm tra | Expected result | Evidence |
-| --- | --- | --- | --- |
-| CRED-01 | Password plaintext không xuất hiện trong DB | Không có plaintext field/value | Schema review, synthetic test |
-| CRED-02 | KDF allowlist | Chỉ algorithm/profile được duyệt | Config test |
-| CRED-03 | Salt uniqueness | Hash cùng password tạo verifier khác nhau | Unit test |
-| CRED-04 | Password đúng | Verify MATCH | Integration test |
-| CRED-05 | Password sai | Verify MISMATCH | Negative test |
-| CRED-06 | Malformed verifier | Reject/fail closed | Parser test |
-| CRED-07 | Cost vượt giới hạn | Reject trước cấp phát tài nguyên lớn | Bounds test |
-| CRED-08 | KMS unavailable | Dependency error, không fallback bỏ pepper | Fault-injection test |
-| CRED-09 | Rehash | Chỉ sau MATCH | State transition test |
-| CRED-10 | Concurrent password reset | Không ghi đè verifier mới | CAS/race test |
-| CRED-11 | Logs/traces | Không chứa password/verifier/token | Redaction test |
-| CRED-12 | DB access | Role không được phép bị từ chối | Access-control test |
-| CRED-13 | Backup restore | Verifier và key dependency phục hồi đúng | Restore test |
-| CRED-14 | Algorithm migration | Legacy verify đúng; new verifier dùng profile hiện hành | Compatibility test |
-| CRED-15 | Timing/error behavior | Không lộ account existence qua response | API/timing test |
-| CRED-16 | Rate limiting | Abuse bị giới hạn mà không gây lockout DoS dễ dàng | Load/security test |
+| Test ID | Check | Expected Result | Evidence |
+|---|---|---|---|
+| CRED-01 | Plaintext passwords never appear in DB | No plaintext fields/values | Schema review, synthetic test |
+| CRED-02 | KDF allowlist | Only approved algorithms/profiles | Config test |
+| CRED-03 | Salt uniqueness | Hashing same password yields different verifiers | Unit test |
+| CRED-04 | Valid password | Verifies MATCH | Integration test |
+| CRED-05 | Invalid password | Verifies MISMATCH | Negative test |
+| CRED-06 | Malformed verifier | Reject / fail closed | Parser test |
+| CRED-07 | Out-of-bounds cost | Reject before allocating large resources | Bounds test |
+| CRED-08 | KMS unavailable | Dependency error, no pepperless fallback | Fault-injection test |
+| CRED-09 | Rehash | Only after MATCH | State transition test |
+| CRED-10 | Concurrent password reset | Does not overwrite newer verifier | CAS/race test |
+| CRED-11 | Logs/traces | No passwords/verifiers/tokens | Redaction test |
+| CRED-12 | DB access | Unauthorized roles denied | Access-control test |
+| CRED-13 | Backup restore | Verifiers and key dependencies recover cleanly | Restore test |
+| CRED-14 | Algorithm migration | Legacy verifies cleanly; new verifiers use current profile | Compatibility test |
+| CRED-15 | Timing/error behavior | No account existence disclosure via responses | API/timing test |
+| CRED-16 | Rate limiting | Abuse throttled without trivial lockout DoS | Load/security test |
 
-### 15.1. Test không dùng dữ liệu thật
+### 15.1. Testing Without Real Data
 
-Tạo account, password và verifier tổng hợp. Nếu cần kiểm tra production, dùng canary account được phê duyệt với credential riêng, không có quyền nhạy cảm. Không xuất production verifier chỉ để làm test fixture.
+Generate synthetic accounts, passwords, and verifiers. If production validation is necessary, use approved canary accounts with dedicated credentials carrying no sensitive privileges. Never export production verifiers solely to build test fixtures.
 
-### 15.2. Evidence từ test
+### 15.2. Evidence from Tests
 
-Mỗi report nên có:
+Each report should include:
 
-- Test ID và mục tiêu;
+- Test ID and objective;
 - Commit/build ID;
 - Environment;
 - Tool/framework version;
 - Test data classification (synthetic);
-- Expected/actual result;
+- Expected/actual results;
 - Timestamp;
 - Pass/fail;
 - Reviewer/owner;
-- Finding và remediation link nếu fail.
+- Finding and remediation links on failure.
 
-Không chỉ lưu ảnh chụp màn hình màu xanh. Giữ report machine-readable và liên kết đến build/test execution.
+Do not save only green screenshots. Retain machine-readable reports linked to build/test executions.
 
-## 16. Evidence types: thiết kế, triển khai và vận hành
+## 16. Evidence Types: Design, Implementation, and Operations
 
-| Evidence type | Ví dụ | Chứng minh điều gì | Giới hạn |
-| --- | --- | --- | --- |
-| Policy/standard | Password storage standard | Yêu cầu đã được định nghĩa và phê duyệt | Không chứng minh production tuân thủ |
-| Architecture | Data flow, trust boundary | Component và luồng dữ liệu đã được thiết kế | Có thể không phản ánh deployment mới nhất |
-| Source/config | KDF wrapper, approved profile | Implementation có cơ chế theo policy | Source không chứng minh đúng artifact đang chạy |
-| Build artifact | Image digest, SBOM, signature | Artifact cụ thể và dependency inventory | Không tự chứng minh behavior an toàn |
-| Runtime config | Deployed config snapshot | Setting tại thời điểm thu thập | Có thể thay đổi sau đó |
-| Test report | Unit/integration/security tests | Hành vi đã được kiểm tra trong scope | Test coverage có giới hạn |
-| Access evidence | IAM/DB/KMS audit | Ai có quyền hoặc đã truy cập | Cần xác định retention và completeness |
-| Operational record | Alert, review, rotation log | Kiểm soát được vận hành | Cần chứng minh không bị bỏ sót |
-| Incident record | Finding, containment, remediation | Sự cố được xử lý | Không thay thế kiểm soát phòng ngừa |
-| Independent assessment | Audit/penetration test | Đánh giá độc lập trong scope | Chỉ có giá trị với scope và thời điểm được nêu |
+| Evidence Type | Examples | What It Proves | Limitations |
+|---|---|---|---|
+| Policy / standard | Password storage standard | Requirements are defined and approved | Does not prove production compliance |
+| Architecture | Data flow, trust boundaries | Components and data flows are designed | May not reflect latest deployment |
+| Source / config | KDF wrapper, approved profile | Implementation implements policy mechanisms | Source does not prove running artifact |
+| Build artifact | Image digest, SBOM, signature | Specific artifact and dependency inventory | Does not alone prove safe runtime behavior |
+| Runtime config | Deployed config snapshot | Settings at collection time | Can change afterward |
+| Test report | Unit/integration/security tests | Behavior verified within scope | Test coverage has limits |
+| Access evidence | IAM/DB/KMS audits | Who has permissions or accessed assets | Must verify retention and completeness |
+| Operational record | Alerts, reviews, rotation logs | Controls are actively operated | Must prove no gaps/omissions |
+| Incident record | Findings, containment, remediation | Incidents were handled | Does not replace preventive controls |
+| Independent assessment | Audit / penetration test | Independent evaluation within scope | Valid only for stated scope and point in time |
 
-Một control thường cần nhiều loại evidence. Ví dụ, “pepper được bảo vệ” cần architecture, KMS policy, workload identity, access logs, rotation test và outage test.
+A single control typically requires multiple evidence types. For example, "pepper is protected" requires architecture, KMS policy, workload identity, access logs, rotation tests, and outage tests.
 
-## 17. Evidence register
+## 17. Evidence Register
 
-Evidence register là danh mục để truy xuất bằng chứng và biết bằng chứng có còn hiệu lực không.
+An evidence register is a catalog to retrieve evidence and track whether artifacts remain valid.
 
-### 17.1. Các trường nên có
+### 17.1. Recommended Fields
 
-| Field | Ý nghĩa |
-| --- | --- |
-| Evidence ID | Mã định danh duy nhất |
-| Control ID | Mục tiêu kiểm soát được hỗ trợ |
-| Title | Tên bằng chứng |
-| Scope | Service/environment/region |
-| Source | Hệ thống hoặc repository gốc |
-| Owner | Người/team chịu trách nhiệm |
-| Collected at | Thời điểm thu thập UTC |
-| Period covered | Khoảng thời gian bằng chứng đại diện |
-| Artifact reference | Link tới evidence store |
-| Integrity digest | SHA-256 hoặc integrity metadata của artifact |
-| Classification | Internal/confidential/restricted |
-| Redaction | Các trường đã loại bỏ |
-| Reviewer | Người kiểm tra tính đầy đủ |
-| Valid until/review date | Ngày cần thu thập hoặc review lại |
-| Result | Pass/fail/partial/not applicable |
-| Finding reference | Ticket/exception nếu có |
+| Field | Meaning |
+|---|---|
+| Evidence ID | Unique identifier |
+| Control ID | Supported control objective |
+| Title | Evidence title |
+| Scope | Service / environment / region |
+| Source | Originating system or repository |
+| Owner | Responsible person/team |
+| Collected at | UTC collection timestamp |
+| Period covered | Time period represented by evidence |
+| Artifact reference | Link to evidence store |
+| Integrity digest | SHA-256 or integrity metadata of artifact |
+| Classification | Internal / confidential / restricted |
+| Redaction | Fields stripped |
+| Reviewer | Completeness reviewer |
+| Valid until / review date | Next collection or review due date |
+| Result | Pass / fail / partial / not applicable |
+| Finding reference | Ticket/exception if applicable |
 
-### 17.2. Ví dụ register
+### 17.2. Example Register
 
-| Evidence ID | Control | Bằng chứng | Scope | Kết quả |
-| --- | --- | --- | --- | --- |
+| Evidence ID | Control | Evidence | Scope | Result |
+|---|---|---|---|---|
 | EV-PS-001 | PS-01 | Schema review + synthetic enrollment test | auth-prod | Pass |
 | EV-PS-002 | PS-02 | Approved KDF profile + deployed library inventory | auth-prod | Pass |
 | EV-PS-003 | PS-03 | Salt uniqueness test report | auth-service | Pass |
@@ -620,64 +620,64 @@ Evidence register là danh mục để truy xuất bằng chứng và biết b�
 | EV-PS-006 | PS-09 | Log redaction integration test | auth-platform | Pass |
 | EV-PS-007 | PS-10 | Encrypted backup config + restore report | credential-db | Pass |
 
-Các ID và kết quả trên chỉ là ví dụ. Không dùng chúng làm bằng chứng thực tế cho hệ thống.
+The IDs and results above are illustrative examples only. Do not use them as real evidence for a system.
 
-### 17.3. Evidence freshness
+### 17.3. Evidence Freshness
 
-Evidence cần gắn với thời điểm và version:
+Evidence must be tied to timestamps and versions:
 
-- Policy có version/effective date;
-- Code/config có commit;
-- Artifact có digest;
-- Runtime snapshot có timestamp;
-- Access review có period;
-- Test report có build ID;
-- Key rotation có event ID;
-- Backup restore có ngày thực hiện.
+- Policies have versions/effective dates;
+- Code/configs have commits;
+- Artifacts have digests;
+- Runtime snapshots have timestamps;
+- Access reviews have review periods;
+- Test reports have build IDs;
+- Key rotations have event IDs;
+- Backup restores have execution dates.
 
-Evidence cũ có thể hữu ích cho lịch sử nhưng không chứng minh trạng thái hiện tại. Đặt review frequency theo risk và tốc độ thay đổi.
+Old evidence may provide historical context but does not prove current state. Set review frequency based on risk and rate of change.
 
-## 18. Thu thập evidence an toàn
+## 18. Collecting Evidence Safely
 
-Evidence collection có thể tạo ra một bản sao mới của dữ liệu nhạy cảm. Vì vậy, quá trình thu thập cũng phải được kiểm soát.
+Evidence collection can create a new copy of sensitive data. Therefore, the collection process itself must be controlled.
 
-### 18.1. Trước khi thu thập
+### 18.1. Before Collection
 
-1. Xác định control ID và câu hỏi audit;
-2. Xác định environment/scope/time period;
-3. Chọn nguồn authoritative;
-4. Kiểm tra evidence có chứa secret/PII không;
-5. Chọn phương pháp redaction;
-6. Xác định người được quyền thu thập/review;
-7. Tạo evidence ID và ticket/change reference.
+1. Identify the control ID and audit question;
+2. Define environment/scope/time period;
+3. Select authoritative sources;
+4. Check whether evidence contains secrets/PII;
+5. Choose redaction methods;
+6. Identify personnel authorized to collect/review;
+7. Create an evidence ID and ticket/change reference.
 
-### 18.2. Trong khi thu thập
+### 18.2. During Collection
 
-- Ưu tiên export cấu hình đã redaction hoặc report từ hệ thống gốc;
-- Dùng synthetic record thay cho credential thật;
-- Không copy database dump;
-- Không paste secret vào ticket/chat/email;
-- Không chụp màn hình có token, password, verifier hoặc key;
-- Ghi timestamp, tool version và query/filter;
-- Giữ nguyên bản gốc trong hệ thống có kiểm soát nếu cần chain of custody.
+- Prefer redacted config exports or native system reports;
+- Use synthetic records instead of real credentials;
+- Never copy database dumps;
+- Never paste secrets into tickets/chats/emails;
+- Never capture screenshots containing tokens, passwords, verifiers, or keys;
+- Record timestamps, tool versions, and queries/filters;
+- Preserve originals in controlled systems if chain of custody is required.
 
-### 18.3. Sau khi thu thập
+### 18.3. After Collection
 
-- Tính integrity digest cho artifact;
-- Lưu trong evidence repository có access control;
-- Gắn classification và retention;
-- Review nội dung redaction;
-- Ghi reviewer và collection metadata;
-- Theo dõi link/ticket và ngày hết hiệu lực;
-- Xóa working copy theo procedure.
+- Compute integrity digests for artifacts;
+- Store in an access-controlled evidence repository;
+- Apply classification and retention;
+- Review redactions;
+- Record reviewer and collection metadata;
+- Track links/tickets and expiration dates;
+- Delete working copies per procedure.
 
-### 18.4. Evidence integrity
+### 18.4. Evidence Integrity
 
-Checksum giúp phát hiện file thay đổi so với digest đã ghi. Nếu cần chain of custody mạnh hơn, dùng signed manifest hoặc evidence platform có audit log bất biến. Checksum không chứng minh nội dung ban đầu là đúng hoặc nguồn tạo file là đáng tin cậy.
+Checksums detect file changes compared to recorded digests. For stronger chain of custody, use signed manifests or evidence platforms with immutable audit logs. A checksum does not prove initial contents were accurate or that the generating source was trustworthy.
 
-## 19. Ví dụ gói evidence cho password storage
+## 19. Example Evidence Package for Password Storage
 
-Một gói evidence hợp lý có thể được tổ chức như sau:
+A well-organized evidence package may look like this:
 
 ```text
 credential-storage-evidence/
@@ -717,55 +717,55 @@ credential-storage-evidence/
     evidence-manifest.json
 ```
 
-Tên file chỉ mang tính gợi ý. Không đưa database dump, password list, PHC string thật, pepper, private key hoặc token vào gói này.
+Filenames are illustrative suggestions. Never include database dumps, password lists, real PHC strings, peppers, private keys, or tokens in this package.
 
-## 20. Control matrix và ví dụ mapping
+## 20. Control Matrix and Mapping Examples
 
-Một control matrix nối requirement, implementation và evidence.
+A control matrix connects requirements, implementations, and evidence.
 
-| Control | Yêu cầu | Implementation evidence | Operating evidence | Test |
-| --- | --- | --- | --- | --- |
-| PS-01 | Không lưu password plaintext | Schema/code review | Data scan có kiểm soát | Synthetic enrollment |
-| PS-02 | Dùng password KDF phù hợp | Approved profile/library | Runtime artifact/SBOM | Verify tests |
-| PS-03 | Salt độc lập | KDF API/config | Không cần export salt production | Salt uniqueness |
-| PS-04 | Cost theo policy | Parameter standard | Config snapshot/benchmark | Bounds/performance |
-| PS-05 | Pepper tách biệt | Architecture/KMS policy | KMS access/rotation log | KMS outage test |
+| Control | Requirement | Implementation Evidence | Operating Evidence | Test |
+|---|---|---|---|---|
+| PS-01 | No plaintext password storage | Schema/code review | Controlled data scan | Synthetic enrollment |
+| PS-02 | Suitable password KDF | Approved profile/library | Runtime artifact/SBOM | Verify tests |
+| PS-03 | Independent salt | KDF API/config | No production salt export needed | Salt uniqueness |
+| PS-04 | Cost per policy | Parameter standard | Config snapshot/benchmark | Bounds/performance |
+| PS-05 | Separate pepper | Architecture/KMS policy | KMS access/rotation logs | KMS outage test |
 | PS-06 | Algorithm agility | Verifier format design | Legacy/current inventory | Compatibility/rehash |
 | PS-07 | Fail closed | Error handling design | Error metrics/alerts | Malformed/KMS tests |
-| PS-08 | Least privilege | IAM/DB role design | Access review/audit | Unauthorized access test |
-| PS-09 | Không lộ secret | Logging standard | SIEM/config review | Redaction test |
+| PS-08 | Least privilege | IAM/DB role design | Access reviews/audits | Unauthorized access test |
+| PS-09 | No secret leakage | Logging standard | SIEM/config reviews | Redaction test |
 | PS-10 | Backup/recovery | Backup design | Backup and restore records | Restore test |
 | PS-11 | Lifecycle | Reset/revoke design | Audit events | Reset/revoke tests |
 | PS-12 | Continuous assurance | Test/monitor plan | Review/alert/exception records | Control effectiveness review |
 
-### 20.1. Mapping sang framework
+### 20.1. Mapping to Frameworks
 
-Framework có phạm vi, phiên bản, applicability và cách diễn giải riêng. Bảng sau chỉ là crosswalk định hướng để bắt đầu lập control matrix; không phải tuyên bố rằng một control kỹ thuật tự động đáp ứng toàn bộ framework.
+Frameworks have distinct scopes, versions, applicability, and interpretations. The table below is only an orienting crosswalk to begin building a control matrix; it is not a claim that a technical control automatically satisfies an entire framework.
 
-| Framework/reference | Chủ đề liên quan | Cách dùng trong assessment |
-| --- | --- | --- |
-| NIST SP 800-63B-4 | Password verifier, authenticator management và xác thực số | Đối chiếu yêu cầu password verifier với phiên bản áp dụng |
-| NIST SP 800-53 Rev. 5 | IA-5 Authenticator Management, SC-13 Cryptographic Protection, AC-6 Least Privilege, AU controls | Map control objective, tailor theo system security plan |
-| ISO/IEC 27001:2022 Annex A | 5.17 Authentication information; 8.24 Use of cryptography; 8.15 Logging; 8.16 Monitoring | Đối chiếu SoA, risk treatment và procedure nội bộ |
-| SOC 2 Trust Services Criteria | Logical access, confidentiality, monitoring và change management | Map theo criteria thực sự được đưa vào audit scope |
-| PCI DSS 4.0.1 | Requirement 8 và các yêu cầu bảo vệ authentication factors trong phạm vi áp dụng | Xác định CDE/scope và đối chiếu wording chính thức của phiên bản |
-| OWASP Password Storage Cheat Sheet | KDF, salt, pepper, work factor và migration | Dùng làm technical guidance, không thay thế policy/regulation |
+| Framework / Reference | Related Topics | Usage in Assessment |
+|---|---|---|
+| NIST SP 800-63B-4 | Password verifiers, authenticator management, and digital authentication | Cross-check password verifier requirements against applicable version |
+| NIST SP 800-53 Rev. 5 | IA-5 Authenticator Management, SC-13 Cryptographic Protection, AC-6 Least Privilege, AU controls | Map control objectives and tailor to system security plan |
+| ISO/IEC 27001:2022 Annex A | 5.17 Authentication information; 8.24 Use of cryptography; 8.15 Logging; 8.16 Monitoring | Align with SoA, risk treatment, and internal procedures |
+| SOC 2 Trust Services Criteria | Logical access, confidentiality, monitoring, and change management | Map to criteria actually included in audit scope |
+| PCI DSS 4.0.1 | Requirement 8 and authentication factor protection rules within scope | Define CDE/scope and check official wording for version |
+| OWASP Password Storage Cheat Sheet | KDFs, salts, peppers, work factors, and migration | Use as technical guidance; does not replace policies/regulations |
 
-### 20.2. Không tuyên bố tuân thủ quá mức
+### 20.2. Avoiding Overstating Compliance
 
-Không viết “đã compliant với ISO/PCI/NIST” chỉ vì đã dùng Argon2id hoặc bật encryption at rest. Kết luận tuân thủ cần:
+Never write "compliant with ISO/PCI/NIST" merely because Argon2id is enabled or encryption at rest is turned on. A compliance conclusion requires:
 
-- Xác định đúng phiên bản framework;
-- Xác định legal/regulatory/contractual applicability;
-- Chốt scope và system boundary;
-- Đánh giá toàn bộ control objective liên quan;
-- Có evidence đủ mới và đủ tin cậy;
-- Xử lý exception/finding;
-- Có assessor/auditor review theo quy trình.
+- Identifying the exact framework version;
+- Determining legal/regulatory/contractual applicability;
+- Finalizing scope and system boundaries;
+- Assessing all relevant control objectives;
+- Having sufficiently fresh and reliable evidence;
+- Handling exceptions/findings;
+- Having assessor/auditor review per procedure.
 
-## 21. Ví dụ bằng chứng cấu hình đã redaction
+## 21. Example Redacted Configuration Evidence
 
-Ví dụ dưới đây mô tả cấu hình policy, không phải thông số bắt buộc hay giá trị khuyến nghị áp dụng cho mọi hệ thống.
+The example below illustrates a policy configuration, not mandatory parameters or recommended values applicable to every system.
 
 ```yaml
 password_storage:
@@ -797,355 +797,355 @@ password_storage:
     no_weak_fallback: true
 ```
 
-Evidence cần liên kết file cấu hình với deployment commit/image digest, approval record và test result. Không đưa giá trị secret vào evidence; giá trị parameters có thể được chia sẻ theo classification và policy.
+Evidence must link the configuration file to the deployment commit/image digest, approval record, and test results. Never put secret values into evidence; parameter values can be shared per classification and policy.
 
-## 22. Bằng chứng về dependency và software supply chain
+## 22. Dependency and Software Supply Chain Evidence
 
-Password KDF phụ thuộc vào package, runtime, native binding và crypto provider. Một policy đúng nhưng library bị lỗi hoặc artifact deploy khác artifact đã test vẫn tạo risk.
+Password KDFs depend on packages, runtimes, native bindings, and crypto providers. A sound policy paired with a buggy library or a deployed artifact differing from the tested artifact still introduces risk.
 
-Evidence nên gồm:
+Evidence should include:
 
-- Dependency manifest và lockfile;
-- SBOM của artifact deploy;
-- Package source/provenance theo policy;
-- SCA/vulnerability scan result;
-- Fixed-version/remediation record;
-- Build provenance/signature nếu có;
-- Runtime image digest;
-- Regression test sau nâng library;
-- Exception cho finding chưa thể khắc phục.
+- Dependency manifests and lockfiles;
+- SBOM of deployed artifacts;
+- Package source/provenance per policy;
+- SCA / vulnerability scan results;
+- Fixed-version / remediation records;
+- Build provenance / signatures if available;
+- Runtime image digests;
+- Regression tests after library upgrades;
+- Exceptions for findings that cannot yet be remediated.
 
-Không chỉ scan source repository. Cần biết binary/native library và OS packages có trong image production.
+Do not scan only the source repository. Know which binaries/native libraries and OS packages exist inside the production image.
 
-### 22.1. Dependency change review
+### 22.1. Dependency Change Review
 
-Khi nâng KDF library, lưu:
+When upgrading a KDF library, record:
 
-- Advisory/reason for update;
-- Old/new package version;
-- Lockfile/transitive diff;
+- Advisory / reason for update;
+- Old/new package versions;
+- Lockfile / transitive diffs;
 - API/ABI compatibility assessment;
-- Verifier compatibility test;
-- Performance/capacity result;
-- Approval/change ticket;
-- Artifact digest sau build;
-- Scan result và deployment record.
+- Verifier compatibility tests;
+- Performance/capacity results;
+- Approval / change ticket;
+- Artifact digest after build;
+- Scan results and deployment records.
 
-## 23. Change management và approval
+## 23. Change Management and Approvals
 
-Thay đổi password KDF, cost, pepper, verifier format hoặc database schema có thể ảnh hưởng cả bảo mật lẫn khả năng đăng nhập.
+Changes to password KDFs, costs, peppers, verifier formats, or database schemas can affect both security and login availability.
 
-### 23.1. Change request cần nêu
+### 23.1. What a Change Request Must State
 
-- Mục tiêu thay đổi;
-- Risk và threat scenario;
-- Current/new algorithm profile;
-- Compatibility với verifier cũ;
+- Objective of change;
+- Risks and threat scenarios;
+- Current/new algorithm profiles;
+- Compatibility with legacy verifiers;
 - Capacity/latency impact;
 - Rollout plan;
 - Rollback plan;
 - Test plan;
 - Owner/approver;
-- Monitoring/alert sau deploy.
+- Post-deploy monitoring/alerts.
 
-### 23.2. Separation of duties
+### 23.2. Separation of Duties
 
-Tùy risk, tách người đề xuất, người review security, người phê duyệt và người triển khai. Emergency change vẫn cần post-implementation review và evidence.
+Based on risk, separate proposer, security reviewer, approver, and deployer. Emergency changes still require post-implementation review and evidence.
 
-### 23.3. Bằng chứng
+### 23.3. Evidence
 
-- Ticket/change request;
-- Pull request và code review;
+- Ticket / change request;
+- Pull request and code review;
 - Security approval;
 - Test report;
 - CI artifact;
-- Deployment log;
+- Deployment logs;
 - Post-deploy verification;
-- Rollback/incident record nếu có.
+- Rollback/incident records if applicable.
 
-## 24. Exceptions, risk acceptance và remediation
+## 24. Exceptions, Risk Acceptance, and Remediation
 
-Không phải finding nào cũng có thể khắc phục ngay. Nhưng ngoại lệ phải được kiểm soát và có hạn.
+Not every finding can be fixed immediately. However, exceptions must be controlled and time-bound.
 
-### 24.1. Exception register
+### 24.1. Exception Register
 
-| Field | Nội dung |
-| --- | --- |
-| Exception ID | Mã duy nhất |
+| Field | Content |
+|---|---|
+| Exception ID | Unique identifier |
 | Control ID | PS-xx |
-| Finding | Mô tả vấn đề và evidence |
-| Scope | Service/environment/data |
-| Risk | Likelihood, impact và exposure |
-| Compensating controls | Biện pháp giảm rủi ro |
-| Owner | Người chịu trách nhiệm |
+| Finding | Description of issue and evidence |
+| Scope | Service / environment / data |
+| Risk | Likelihood, impact, and exposure |
+| Compensating controls | Risk reduction measures |
+| Owner | Accountable person |
 | Approver | Risk/security owner |
-| Created/expiry | Ngày tạo và ngày hết hạn |
-| Remediation plan | Hành động, milestone và ticket |
-| Review trigger | CVE mới, deploy, config change hoặc hết hạn |
-| Closure evidence | Test/scan/review xác nhận đã xử lý |
+| Created / expiry | Creation date and expiration date |
+| Remediation plan | Actions, milestones, and tickets |
+| Review trigger | New CVE, deploy, config change, or expiration |
+| Closure evidence | Tests/scans/reviews confirming resolution |
 
-### 24.2. Ví dụ exception
+### 24.2. Exception Example
 
-Một verifier legacy dùng thuật toán không còn được phép tạo mới nhưng cần duy trì verify tạm thời để tránh khóa người dùng. Exception cần:
+A legacy verifier uses an algorithm no longer permitted for new creations, yet temporary verification must remain to avoid locking out users. The exception must:
 
-- Chỉ rõ cohort và số lượng record;
-- Không cho tạo verifier mới bằng thuật toán legacy;
-- Rehash sau password MATCH theo current profile;
-- Theo dõi progress bằng denominator cố định;
-- Xác định xử lý account dormant;
-- Có deadline và owner;
-- Có kế hoạch reset/retire nếu không thể migrate.
+- Specify the cohort and record count;
+- Prohibit creating new verifiers with the legacy algorithm;
+- Rehash after password MATCH under the current profile;
+- Track progress using a fixed denominator;
+- Define handling for dormant accounts;
+- Have a deadline and owner;
+- Include a reset/retire plan if migration cannot complete.
 
-### 24.3. Đóng finding
+### 24.3. Closing Findings
 
-Không đóng finding chỉ vì ticket đã chuyển Done. Cần evidence cho thấy:
+Never close a finding solely because a ticket moved to Done. Require evidence showing:
 
-- Fixed version/config đã deploy;
-- Runtime artifact đúng digest;
-- Test liên quan PASS;
-- Scan/review không còn finding trong scope;
-- Exception được đóng hoặc cập nhật;
-- Monitoring xác nhận behavior sau deploy.
+- Fixed version/config is deployed;
+- Runtime artifact matches expected digest;
+- Relevant tests PASS;
+- Scans/reviews show no remaining findings in scope;
+- Exceptions are closed or updated;
+- Monitoring confirms post-deploy behavior.
 
-## 25. Incident evidence và credential exposure
+## 25. Incident Evidence and Credential Exposure
 
-Nếu nghi database, backup hoặc process memory bị lộ, evidence phải giúp xác định loại credential và phạm vi mà không tạo thêm bản sao secret.
+If a database, backup, or process memory exposure is suspected, evidence must help identify credential types and scope without creating additional secret copies.
 
-### 25.1. Phân biệt các tình huống
+### 25.1. Distinguishing Scenarios
 
-| Sự cố | Rủi ro chính | Bằng chứng cần giữ |
-| --- | --- | --- |
-| Verifier database dump | Offline password guessing | Access/audit log, DB scope, time window, backup/export evidence |
-| Pepper/KMS compromise | Tăng khả năng kiểm tra password candidate | KMS access log, key version, IAM/change record |
-| Plaintext password log | Credential trực tiếp bị lộ | Log location, retention, access/export history |
-| Backup exposure | Verifier/secret snapshot bị truy cập | Backup catalog, encryption/key access, download audit |
-| Reset token leakage | Password reset trái phép | Token issuance/consumption metadata, access logs |
-| Application memory exposure | Password/pepper/session có thể còn trong memory | Process scope, dump policy, forensic record |
+| Incident | Primary Risk | Evidence to Preserve |
+|---|---|---|
+| Verifier database dump | Offline password guessing | Access/audit logs, DB scope, time window, backup/export evidence |
+| Pepper / KMS compromise | Facilitates testing password candidates | KMS access logs, key versions, IAM/change records |
+| Plaintext password log | Direct credential exposure | Log location, retention, access/export history |
+| Backup exposure | Verifier/secret snapshots accessed | Backup catalog, encryption/key access, download audits |
+| Reset token leakage | Unauthorized password resets | Token issuance/consumption metadata, access logs |
+| Application memory exposure | Passwords/peppers/sessions potentially in memory | Process scope, dump policy, forensic records |
 
-### 25.2. Evidence preservation
+### 25.2. Evidence Preservation
 
-- Giữ timeline và incident ID;
-- Xác định source system và scope;
-- Ghi người thu thập, thời điểm và method;
-- Hash artifact/manifest khi phù hợp;
-- Lưu trong restricted evidence store;
-- Không đưa secret vào incident ticket;
-- Redact bản sao dùng cho review;
-- Giữ chain of custody theo incident procedure.
+- Maintain timeline and incident ID;
+- Identify source systems and scope;
+- Record collector, timestamp, and method;
+- Hash artifacts/manifests where appropriate;
+- Store in a restricted evidence store;
+- Never place secrets in incident tickets;
+- Redact copies used for reviews;
+- Maintain chain of custody per incident procedures.
 
-### 25.3. Credential response
+### 25.3. Credential Response
 
-Tùy loại exposure, có thể cần:
+Depending on exposure type, actions may include:
 
-- Revoke session/refresh token;
-- Rotate pepper/key;
-- Buộc reset password theo risk và scope;
-- Revoke API/service key;
-- Vô hiệu hóa reset token;
-- Điều tra login success bất thường;
-- Tăng monitoring;
-- Thông báo theo legal/contractual requirement.
+- Revoking sessions/refresh tokens;
+- Rotating peppers/keys;
+- Forcing password resets based on risk and scope;
+- Revoking API/service keys;
+- Invalidating reset tokens;
+- Investigating anomalous login successes;
+- Increasing monitoring;
+- Notifying per legal/contractual requirements.
 
-Không tự động reset mọi password chỉ vì có một database alert. Quyết định dựa trên evidence, threat model, khả năng dò đoán và quy trình incident response.
+Do not automatically reset every password solely due to a single database alert. Base decisions on evidence, threat model, guessing feasibility, and incident response procedures.
 
-## 26. Audit sampling và kiểm tra tính đầy đủ
+## 26. Audit Sampling and Completeness Checks
 
-Auditor có thể lấy mẫu từ nhiều nguồn:
+Auditors may sample across multiple sources:
 
 - Account enrollment;
-- Password reset/change;
+- Password resets/changes;
 - Login verification;
 - Rehash migration;
 - Privileged DB access;
 - KMS key access;
 - Backup/restore;
-- Change/deployment;
-- Security alert/incident.
+- Changes/deployments;
+- Security alerts/incidents.
 
-### 26.1. Sampling cần đại diện
+### 26.1. Representative Sampling
 
-Mẫu cần bao gồm:
+Samples must cover:
 
-- Các environment/region trong scope;
-- Các application version;
-- Các KDF/legacy cohorts;
-- Tài khoản mới và tài khoản cũ;
+- In-scope environments/regions;
+- Application versions;
+- KDF/legacy cohorts;
+- New and old accounts;
 - Reset/rehash paths;
 - Privileged operations;
-- Backup và recovery processes.
+- Backup and recovery processes.
 
-Không chỉ chọn các record đã PASS hoặc account dễ truy cập. Ghi population, sampling method, sample size, exclusions và lý do.
+Do not select only passing records or easily accessible accounts. Document population, sampling method, sample size, exclusions, and rationale.
 
-### 26.2. Sampling không thay thế continuous control
+### 26.2. Sampling Does Not Replace Continuous Controls
 
-Một mẫu nhỏ không chứng minh toàn bộ population. Kết hợp sampling với automated tests, configuration monitoring, access logs và exception review.
+A small sample does not prove the entire population. Combine sampling with automated tests, configuration monitoring, access logs, and exception reviews.
 
 ### 26.3. Reconciliation
 
-Đối chiếu:
+Reconcile:
 
-- Inventory account với credential records;
-- KDF migration metrics với DB cohort snapshot;
-- KMS key inventory với workload config;
-- Backup catalog với retention policy;
-- Deployed image digest với SBOM/test artifact;
-- Access review với active role assignment.
+- Account inventory against credential records;
+- KDF migration metrics against DB cohort snapshots;
+- KMS key inventory against workload configs;
+- Backup catalog against retention policy;
+- Deployed image digests against SBOMs/test artifacts;
+- Access reviews against active role assignments.
 
-Ghi rõ thời điểm snapshot và xử lý replica lag/incomplete shard. Nếu dữ liệu không đầy đủ, không báo coverage 100%.
+Record snapshot timestamps and handle replica lag or incomplete shards. If data is incomplete, do not report 100% coverage.
 
-## 27. Auditor walkthrough
+## 27. Auditor Walkthrough
 
-Một buổi walkthrough có thể đi theo trình tự:
+A walkthrough can follow this sequence:
 
-1. Xác nhận system boundary, owner và data classification;
-2. Xem data flow password enrollment/login/reset;
-3. Xem password storage standard và approved KDF profile;
-4. Xem implementation/library/deployed artifact;
-5. Xem test chứng minh salt, verify, negative path và parser bounds;
-6. Xem pepper/KMS policy và access review nếu áp dụng;
-7. Xem database privilege và audit;
-8. Xem log redaction/monitoring;
-9. Xem backup/restore và retention;
-10. Xem change, exception và remediation;
-11. Chọn một evidence ID và truy ngược về source/build/test;
-12. Ghi gap, owner và deadline nếu evidence chưa đủ.
+1. Confirm system boundary, owners, and data classification;
+2. Review password enrollment/login/reset data flows;
+3. Review password storage standard and approved KDF profile;
+4. Review implementation/library/deployed artifacts;
+5. Review tests proving salt, verification, negative paths, and parser bounds;
+6. Review pepper/KMS policy and access reviews if applicable;
+7. Review database privileges and audits;
+8. Review log redaction/monitoring;
+9. Review backup/restore and retention;
+10. Review changes, exceptions, and remediation;
+11. Pick one evidence ID and trace it back to source/build/test;
+12. Record gaps, owners, and deadlines if evidence is insufficient.
 
-Không cần cho auditor xem password hoặc verifier production để chứng minh password storage. Dùng architecture, redacted configuration, synthetic tests và restricted evidence theo quy trình.
+You do not need to show auditors real passwords or production verifiers to substantiate password storage. Use architecture, redacted configurations, synthetic tests, and restricted evidence per procedure.
 
-## 28. Checklist evidence readiness
+## 28. Evidence Readiness Checklist
 
-- [ ] Có system boundary, data inventory và data-flow diagram.
-- [ ] Đã liệt kê password, verifier, salt, pepper và credential liên quan.
-- [ ] Có password storage standard được phê duyệt.
-- [ ] Có approved KDF/library/profile và rationale.
-- [ ] Chứng minh password plaintext không được lưu trong DB/log/backup/export.
-- [ ] Có salt uniqueness/CSPRNG evidence.
-- [ ] Có work-factor benchmark và review record.
-- [ ] Có parser bounds và fail-closed tests.
-- [ ] Có pepper/KMS architecture, IAM policy, access review và outage test nếu áp dụng.
-- [ ] Có verifier format/algorithm agility và migration evidence.
-- [ ] Có positive/negative login, reset, rehash và concurrency tests.
-- [ ] Có database role matrix, privileged access audit và periodic review.
-- [ ] Có TLS, encryption at rest và key management evidence.
-- [ ] Có logging/redaction test và metrics cardinality review.
-- [ ] Có backup encryption, restore test và pepper recovery procedure.
-- [ ] Có retention/deletion schedule và execution evidence.
-- [ ] Có dependency inventory, SBOM, vulnerability scan và change records.
-- [ ] Có monitoring, alert, incident runbook và operational review.
-- [ ] Evidence register có ID, scope, source, owner, timestamp, digest, classification và reviewer.
-- [ ] Evidence được redaction; không chứa password, verifier, pepper, token hoặc key material.
-- [ ] Exceptions có risk owner, approval, compensating controls và expiry.
-- [ ] Audit sampling có population, method, exclusions và reconciliation.
-- [ ] Mapping framework đã xác nhận phiên bản, applicability và scope.
-- [ ] Finding chỉ được đóng khi có remediation evidence.
+- [ ] System boundary, data inventory, and data-flow diagram exist.
+- [ ] Passwords, verifiers, salts, peppers, and related credentials are cataloged.
+- [ ] Approved password storage standard exists.
+- [ ] Approved KDF/library/profile and rationale exist.
+- [ ] Evidence proves plaintext passwords are not stored in DBs/logs/backups/exports.
+- [ ] Salt uniqueness / CSPRNG evidence exists.
+- [ ] Work-factor benchmarks and review records exist.
+- [ ] Parser bounds and fail-closed tests exist.
+- [ ] Pepper/KMS architecture, IAM policies, access reviews, and outage tests exist if applicable.
+- [ ] Verifier format / algorithm agility and migration evidence exist.
+- [ ] Positive/negative login, reset, rehash, and concurrency tests exist.
+- [ ] Database role matrix, privileged access audits, and periodic reviews exist.
+- [ ] TLS, encryption at rest, and key management evidence exist.
+- [ ] Logging/redaction tests and metrics cardinality reviews exist.
+- [ ] Backup encryption, restore tests, and pepper recovery procedures exist.
+- [ ] Retention/deletion schedules and execution evidence exist.
+- [ ] Dependency inventory, SBOM, vulnerability scans, and change records exist.
+- [ ] Monitoring, alerts, incident runbooks, and operational reviews exist.
+- [ ] Evidence register includes ID, scope, source, owner, timestamp, digest, classification, and reviewer.
+- [ ] Evidence is redacted; contains no passwords, verifiers, peppers, tokens, or key material.
+- [ ] Exceptions have risk owners, approvals, compensating controls, and expirations.
+- [ ] Audit sampling includes population, method, exclusions, and reconciliation.
+- [ ] Framework mapping confirms versions, applicability, and scope.
+- [ ] Findings are closed only with remediation evidence.
 
-## 29. Bài tập tình huống kèm lời giải
+## 29. Scenario Exercises with Solutions
 
-### Bài 1 — Policy nói dùng Argon2id
+### Exercise 1 — Policy States Argon2id
 
-**Đề:** Tổ chức có policy yêu cầu Argon2id, nhưng production image vẫn chứa code path tạo SHA-256(password). Có thể đánh dấu compliant vì policy đã ký?
+**Prompt:** An organization has a policy requiring Argon2id, yet the production image still contains a code path generating `SHA-256(password)`. Can it be marked compliant because the policy is signed?
 
-**Lời giải:** Không. Policy là evidence thiết kế; implementation/runtime evidence cho thấy control chưa được triển khai đầy đủ. Chặn code path, kiểm thử và xác minh artifact deploy.
+**Solution:** No. Policy is design evidence; implementation/runtime evidence shows the control is not fully deployed. Block the code path, test, and verify the deployed artifact.
 
-### Bài 2 — Auditor yêu cầu verifier mẫu
+### Exercise 2 — Auditor Requests Sample Verifiers
 
-**Đề:** Auditor muốn nhận một số password verifier production để xác minh format. Cách đáp ứng?
+**Prompt:** An auditor wants several production password verifiers to verify formatting. How should you respond?
 
-**Lời giải:** Dùng synthetic verifier tạo bằng cùng library/profile, kèm redacted config, source/build reference và test report. Chỉ truy cập record production theo quy trình đặc biệt nếu thật sự cần và được phê duyệt; không đưa verifier vào evidence pack thông thường.
+**Solution:** Use synthetic verifiers generated with the same library/profile, paired with redacted configs, source/build references, and test reports. Access production records only under special approved procedures if truly necessary; never include verifiers in routine evidence packs.
 
-### Bài 3 — Salt giống nhau
+### Exercise 3 — Identical Salts
 
-**Đề:** Test cho thấy hai account dùng cùng salt. Điều tra gì?
+**Prompt:** Tests reveal two accounts share the same salt. What should be investigated?
 
-**Lời giải:** Kiểm tra API salt, random source, caching, migration và serialization. Tạo regression test uniqueness, đánh giá scope record bị ảnh hưởng và remediation plan.
+**Solution:** Inspect salt APIs, random sources, caching, migrations, and serialization. Add a uniqueness regression test, assess the scope of affected records, and build a remediation plan.
 
-### Bài 4 — Pepper nằm trong backup
+### Exercise 4 — Pepper Inside Backups
 
-**Đề:** Pepper được lưu trong cùng backup archive với credential database. Rủi ro?
+**Prompt:** The pepper is stored inside the same backup archive as the credential database. What is the risk?
 
-**Lời giải:** Tách secret/key management khỏi database backup, review backup jobs và support exports, đánh giá access history, rotate theo incident/key policy nếu có exposure.
+**Solution:** Separate secret/key management from database backups, review backup jobs and support exports, assess access history, and rotate per incident/key policy if exposure occurred.
 
-### Bài 5 — Bật encryption at rest
+### Exercise 5 — Encryption at Rest Enabled
 
-**Đề:** DB có TDE, team kết luận password storage an toàn. Còn thiếu gì?
+**Prompt:** The DB has TDE enabled, so the team concludes password storage is secure. What is missing?
 
-**Lời giải:** TDE không thay password KDF. Cần evidence verifier được tạo bằng KDF, salt, cost policy, access control, logs, backup và tests.
+**Solution:** TDE does not replace a password KDF. Evidence is required that verifiers use a KDF, salts, cost policy, access controls, logs, backups, and tests.
 
-### Bài 6 — Không có log password
+### Exercise 6 — No Password Logs
 
-**Đề:** Team chứng minh log không có password nhưng không có test. Evidence bổ sung?
+**Prompt:** A team claims logs contain no passwords but lacks tests. What supplemental evidence is needed?
 
-**Lời giải:** Logging standard, field allowlist, synthetic credential injection test, log/trace scan, SIEM rule và review.
+**Solution:** Logging standard, field allowlists, synthetic credential injection tests, log/trace scans, SIEM rules, and reviews.
 
-### Bài 7 — Legacy bcrypt
+### Exercise 7 — Legacy bcrypt
 
-**Đề:** Một số verifier bcrypt còn tồn tại sau khi policy chọn Argon2id. Có phải tất cả đều vi phạm?
+**Prompt:** Some bcrypt verifiers still exist after policy selected Argon2id. Are all of them violations?
 
-**Lời giải:** Phụ thuộc policy migration và exception. Không tạo verifier mới bằng thuật toán legacy; duy trì verify legacy trong phạm vi duyệt, rehash sau MATCH, theo dõi cohort và deadline.
+**Solution:** Depends on migration policy and exceptions. Do not create new verifiers with the legacy algorithm; maintain legacy verification within approved scope, rehash after MATCH, and track cohorts and deadlines.
 
-### Bài 8 — KMS outage fallback
+### Exercise 8 — KMS Outage Fallback
 
-**Đề:** Code fallback bỏ pepper để login tiếp tục khi KMS timeout. Đánh giá?
+**Prompt:** Code falls back to omitting the pepper so logins continue during KMS timeouts. Assessment?
 
-**Lời giải:** Không chấp nhận fallback yếu. Fail closed, phát dependency alert và có recovery procedure.
+**Solution:** Weak fallbacks are unacceptable. Fail closed, emit dependency alerts, and maintain recovery procedures.
 
-### Bài 9 — Backup restore chỉ test DB
+### Exercise 9 — Backup Restore Tested Only DB
 
-**Đề:** Database restore thành công nhưng không kiểm tra KMS/pepper. Evidence đã đủ?
+**Prompt:** Database restore succeeded, yet KMS/pepper was not tested. Is evidence sufficient?
 
-**Lời giải:** Chưa. Test end-to-end cần xác minh key dependency, legacy verifier, login positive/negative và audit.
+**Solution:** Not yet. End-to-end testing must verify key dependencies, legacy verifiers, positive/negative logins, and auditing.
 
-### Bài 10 — Screenshot cấu hình
+### Exercise 10 — Configuration Screenshot
 
-**Đề:** Screenshot dashboard hiển thị Argon2id. Có đủ chứng minh production dùng đúng cấu hình?
+**Prompt:** A dashboard screenshot displays Argon2id. Is it sufficient to prove production uses the right config?
 
-**Lời giải:** Không. Liên kết config với source commit, image digest, runtime deployment và test report; ghi thời điểm snapshot.
+**Solution:** No. Link configuration to source commits, image digests, runtime deployments, and test reports; record snapshot timestamps.
 
-### Bài 11 — Hash verifier trong log
+### Exercise 11 — Hash Verifier in Logs
 
-**Đề:** Log không có plaintext password nhưng có PHC string. Có thể chấp nhận?
+**Prompt:** Logs contain no plaintext passwords, yet contain PHC strings. Is this acceptable?
 
-**Lời giải:** Không mặc định. PHC string là verifier có thể bị dùng cho offline guessing. Xử lý như secret exposure, xóa/giới hạn bản sao theo incident procedure và thêm redaction test.
+**Solution:** Not by default. A PHC string is a verifier usable for offline guessing. Treat as secret exposure, delete/restrict copies per incident procedure, and add redaction tests.
 
-### Bài 12 — Evidence cũ
+### Exercise 12 — Stale Evidence
 
-**Đề:** KMS access review cách đây 18 tháng được dùng cho audit kỳ hiện tại. Vấn đề?
+**Prompt:** An 18-month-old KMS access review is submitted for the current audit period. What is the issue?
 
-**Lời giải:** Evidence không chứng minh trạng thái hiện tại. Thu thập review trong kỳ, đối chiếu active principals, policy và key usage; ghi period covered.
+**Solution:** Evidence does not prove current state. Collect a review within the period, reconcile active principals, policies, and key usage; document the period covered.
 
-### Bài 13 — Exception không có expiry
+### Exercise 13 — Exception Lacking Expiry
 
-**Đề:** Legacy verifier exception được phê duyệt nhưng không có ngày hết hạn. Cần làm gì?
+**Prompt:** A legacy verifier exception was approved without an expiration date. What needs to be done?
 
-**Lời giải:** Bổ sung owner, risk acceptance, compensating controls, migration milestones và expiry/review trigger. Không để exception vô thời hạn.
+**Solution:** Add an owner, risk acceptance, compensating controls, migration milestones, and expiry/review triggers. Never leave exceptions open-ended.
 
-### Bài 14 — SBOM không khớp artifact
+### Exercise 14 — SBOM Does Not Match Artifact
 
-**Đề:** SBOM được tạo trước build cuối, còn production chạy image khác. Có thể dùng SBOM đó?
+**Prompt:** The SBOM was generated before the final build, while production runs a different image. Can that SBOM be used?
 
-**Lời giải:** Không. Tạo SBOM cho artifact cuối, gắn digest/provenance và scan đúng image đang deploy.
+**Solution:** No. Generate the SBOM for the final artifact, bind its digest/provenance, and scan the exact deployed image.
 
-### Bài 15 — Auditor hỏi “đã compliant chưa?”
+### Exercise 15 — Auditor Asks "Are We Compliant?"
 
-**Đề:** Team có đủ policy và test nội bộ nhưng chưa xác định regulatory scope. Trả lời thế nào?
+**Prompt:** The team has internal policies and tests but has not defined regulatory scope. How should they respond?
 
-**Lời giải:** Báo cáo trạng thái control và evidence theo scope hiện có; xác nhận framework version/applicability với compliance owner. Không tự tuyên bố compliant toàn framework.
+**Solution:** Report control status and evidence strictly within existing scope; confirm framework versions/applicability with the compliance owner. Never self-declare blanket compliance across an entire framework.
 
-## 30. Tiêu chí hoàn thành
+## 30. Completion Criteria
 
-Bạn có thể lập một gói bằng chứng cho password storage, trong đó mỗi mục tiêu kiểm soát liên kết được với policy, architecture, source/config, artifact, test và hoạt động vận hành tương ứng. Bằng chứng có scope, timestamp, owner, integrity metadata, classification và reviewer; không làm lộ password, password verifier, pepper hoặc token. Bạn cũng phân biệt được bằng chứng thiết kế với bằng chứng production, biết cách xử lý legacy/exception và chỉ đưa ra kết luận tuân thủ trong đúng framework version và phạm vi đã xác định.
+You can assemble a password storage evidence package in which every control objective links to its corresponding policy, architecture, source/config, artifact, test, and operational activity. Evidence includes scope, timestamps, owners, integrity metadata, classification, and reviewers, while never exposing passwords, password verifiers, peppers, or tokens. You can also distinguish design evidence from production evidence, handle legacy items/exceptions properly, and draw compliance conclusions strictly within verified framework versions and defined scopes.
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): yêu cầu về password và verifier trong digital identity.
-- [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): catalog security/privacy controls, gồm authenticator management, access control, cryptographic protection và audit.
-- [ISO/IEC 27001:2022](https://www.iso.org/standard/27001): ISMS requirements và Annex A controls.
-- [ISO/IEC 27002:2022](https://www.iso.org/standard/75652.html): guidance cho information security controls.
-- [AICPA Trust Services Criteria](https://www.aicpa-cima.com/resources/download/2017-trust-services-criteria-with-revised-points-of-focus-2022): tham chiếu cho SOC 2 control objectives.
-- [PCI Security Standards Council](https://www.pcisecuritystandards.org/): tiêu chuẩn PCI DSS và tài liệu áp dụng cho môi trường thuộc phạm vi.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password KDF, salt, pepper, work factor và migration.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): lưu trữ, truy cập, rotation và audit secrets.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): log hygiene và dữ liệu nhạy cảm.
-- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): lựa chọn và quản lý cryptographic storage.
-- [CycloneDX](https://cyclonedx.org/): chuẩn SBOM và metadata chuỗi cung ứng phần mềm.
-- [SLSA](https://slsa.dev/): provenance và bảo vệ build supply chain.
+- [NIST SP 800-63B-4 — Authentication and Authenticator Management](https://pages.nist.gov/800-63-4/sp800-63b.html): requirements for passwords and verifiers in digital identity.
+- [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): security/privacy controls catalog covering authenticator management, access control, cryptographic protection, and auditing.
+- [ISO/IEC 27001:2022](https://www.iso.org/standard/27001): ISMS requirements and Annex A controls.
+- [ISO/IEC 27002:2022](https://www.iso.org/standard/75652.html): guidance for information security controls.
+- [AICPA Trust Services Criteria](https://www.aicpa-cima.com/resources/download/2017-trust-services-criteria-with-revised-points-of-focus-2022): reference for SOC 2 control objectives.
+- [PCI Security Standards Council](https://www.pcisecuritystandards.org/): PCI DSS standards and guidance applicable to in-scope environments.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password KDFs, salts, peppers, work factors, and migration.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): storage, access, rotation, and auditing of secrets.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): log hygiene and sensitive data handling.
+- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): selection and management of cryptographic storage.
+- [CycloneDX](https://cyclonedx.org/): SBOM standard and software supply chain metadata.
+- [SLSA](https://slsa.dev/): provenance and build supply chain security.

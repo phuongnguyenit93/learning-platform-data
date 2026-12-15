@@ -1,33 +1,33 @@
 # Preserving audit history
 
-## 1. Vì sao recovery phải giữ được lịch sử?
+## 1. Why must recovery preserve history?
 
-Khôi phục tài khoản có thể làm thay đổi mật khẩu, MFA, passkey, kênh liên hệ và các phiên đang hoạt động. Sau những thay đổi đó, hệ thống vẫn cần trả lời được: ai đề nghị, ai xác minh, quyết định nào được đưa ra, thay đổi nào thực sự hoàn tất và dữ liệu nào đã được giữ hoặc chuyển.
+Account recovery can change passwords, MFA, passkeys, contact channels, and active sessions. After those changes, the system still needs to answer: who requested it, who verified it, what decision was made, what change actually completed, and what data was kept or transferred.
 
-**Preserving audit history** là bảo toàn lịch sử sự kiện có ý nghĩa kiểm toán qua toàn bộ vòng đời recovery, kể cả khi tài khoản được hợp nhất, đổi định danh, đóng hoặc phục hồi từ bản sao lưu. Bảo toàn không chỉ là “log vẫn còn”: sự kiện phải giữ đúng chủ thể, ngữ cảnh, thứ tự có thể giải thích và mức tin cậy của nguồn ghi nhận.
+**Preserving audit history** means maintaining audit-meaningful event history across the entire recovery lifecycle, even when accounts are merged, re-identified, closed, or restored from backup. Preservation is not just "the logs are still there": events must retain the right subjects, context, explainable ordering, and trustworthiness of the recording source.
 
-Trong phạm vi `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, lịch sử giúp điều tra yêu cầu giả mạo, giải quyết tranh chấp, phát hiện sai sót xử lý và chứng minh chuỗi hành động đã xảy ra. Nó không thay thế xác minh danh tính hoặc tự cấp quyền khôi phục.
+Within the scope of `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, history supports investigating forged requests, resolving disputes, detecting handling errors, and proving the chain of actions that occurred. It does not replace identity verification or automatically grant recovery authority.
 
-Ví dụ: một tài khoản bị đổi MFA qua hỗ trợ rồi được hợp nhất vào tài khoản khác. Nếu hệ thống sửa mọi sự kiện cũ thành tên tài khoản đích, người điều tra có thể không còn phân biệt được người gửi yêu cầu ban đầu, tài khoản chịu tác động và nhân viên đã phê duyệt. Dữ liệu vẫn tồn tại nhưng ý nghĩa lịch sử đã mất.
+For example: an account has its MFA changed through support and is later merged into another account. If the system rewrites all old events to the target account's name, investigators may no longer distinguish the original requester, the affected account, and the staff member who approved it. The data still exists, but its historical meaning is lost.
 
-## 2. Audit history khác log vận hành
+## 2. Audit history differs from operational logs
 
-Các loại dữ liệu có mục đích khác nhau:
+Different types of data serve different purposes:
 
-| Loại | Mục đích chính | Ví dụ |
+| Type | Primary purpose | Example |
 |---|---|---|
-| Audit event | Ghi nhận hành động và kết quả có ý nghĩa trách nhiệm | Request recovery bị từ chối bởi chủ thể có thẩm quyền |
-| Log vận hành | Chẩn đoán hoạt động phần mềm | Gọi dịch vụ thông báo bị timeout |
-| Security telemetry | Phát hiện hành vi hoặc rủi ro | Nhiều lần thử token sai trong một khoảng thời gian |
-| Bằng chứng xác minh | Hỗ trợ đánh giá quyền recovery | Kết quả đánh giá hoặc tài liệu trong kho chuyên dụng |
+| Audit event | Record accountable actions and outcomes | Recovery request rejected by an authorized principal |
+| Operational log | Diagnose software behavior | Notification service call timed out |
+| Security telemetry | Detect behaviors or risk | Multiple invalid token attempts within a time window |
+| Verification evidence | Support recovery eligibility evaluation | Evaluation result or document in a dedicated store |
 
-Không phải mọi dòng debug đều cần lưu như audit, và không nên đưa toàn bộ bằng chứng vào log để gọi đó là “đầy đủ”. Audit thường giữ kết luận cùng tham chiếu phiên bản bằng chứng; dữ liệu nhạy cảm gốc được bảo vệ ở nơi phù hợp.
+Not every debug line needs to be stored as audit, and you should not dump all evidence into logs and call it "complete." Audit usually stores conclusions alongside versioned evidence references; original sensitive data is protected in an appropriate location.
 
-Audit cũng không nhất thiết là nguồn dùng để phát lại toàn bộ trạng thái nghiệp vụ. Nếu hệ thống dùng event sourcing, cần hợp đồng riêng cho các sự kiện có thể tái dựng trạng thái. Không lấy mọi audit event rồi chạy lại thao tác đổi mật khẩu hoặc cấp token.
+Audit is also not necessarily the source for replaying all business state. If the system uses event sourcing, a separate contract is needed for events that reconstruct state. Do not take every audit event and replay password changes or token issuance.
 
-## 3. Những sự kiện cần bảo toàn trong recovery
+## 3. Events that must be preserved in recovery
 
-Danh mục sự kiện cần theo mô hình sản phẩm. Một chuỗi điển hình có thể gồm:
+The event catalog must follow the product model. A typical sequence might include:
 
 ```text
 RECOVERY_CASE_CREATED
@@ -43,43 +43,43 @@ SESSION_REVOCATION_COMPLETED
 RECOVERY_CASE_CLOSED
 ```
 
-Tên chỉ minh họa; mỗi sự kiện phải có ngữ nghĩa rõ ràng.
+Names are illustrative; each event must have clear semantics.
 
-Đặc biệt cần tách:
+In particular, separate:
 
-- Đề nghị một thay đổi và thay đổi đã hoàn tất.
-- Phê duyệt recovery và cấp quyền thực thi recovery.
-- Phát hành token và token đã được sử dụng thành công.
-- Yêu cầu thu hồi phiên và dịch vụ phiên đã xác nhận thu hồi.
-- Đưa thông báo vào hàng đợi và gửi thông báo thành công.
+- Proposing a change and a completed change.
+- Approving recovery and issuing a recovery execution grant.
+- Issuing a token and the token being successfully redeemed.
+- Requesting session revocation and the session service confirming revocation.
+- Enqueuing a notification and successfully delivering the notification.
 
-Không ghi `AUTHENTICATION_FACTOR_CHANGED` trước khi giao dịch thay yếu tố xác thực có hiệu lực. Nếu thao tác thất bại, lịch sử phải phản ánh thất bại hoặc chỉ có sự kiện đề nghị, không tạo ấn tượng rằng tài khoản đã đổi thành công.
+Do not record `AUTHENTICATION_FACTOR_CHANGED` before the transaction changing the authentication factor takes effect. If the operation fails, history must reflect the failure or contain only the proposal event, rather than giving the impression that the account changed successfully.
 
-Các yêu cầu bị từ chối, bị hủy hoặc hết hạn cũng cần dấu vết phù hợp. Chỉ giữ các ca thành công sẽ làm mất dữ liệu quan trọng về lạm dụng và quá trình ra quyết định.
+Rejected, canceled, or expired requests also need appropriate trails. Keeping only successful cases loses critical data about abuse and decision-making processes.
 
-## 4. Giữ đúng danh tính của các bên
+## 4. Preserving accurate identities of involved parties
 
-Một sự kiện recovery thường có nhiều chủ thể:
+A recovery event often involves multiple principals:
 
-| Trường khái niệm | Ý nghĩa |
+| Conceptual field | Meaning |
 |---|---|
-| `actor` | Người hoặc dịch vụ thực hiện thao tác |
-| `subject` | Tài khoản hoặc đối tượng chịu tác động |
-| `initiator` | Chủ thể khởi đầu chuỗi yêu cầu, nếu khác actor |
-| `reviewer` | Chủ thể đưa ra quyết định xét duyệt, nếu có |
-| `executor` | Dịch vụ thực thi thay đổi, nếu tách khỏi reviewer |
+| `actor` | Person or service performing the operation |
+| `subject` | Account or object affected |
+| `initiator` | Principal that initiated the request chain, if different from actor |
+| `reviewer` | Principal that made the review decision, if any |
+| `executor` | Service executing the change, if separate from reviewer |
 
-Ví dụ: một nhân viên duyệt đề nghị, còn dịch vụ recovery thực hiện đổi phương thức xác thực. Sự kiện quyết định có actor là nhân viên; sự kiện thực thi có actor là dịch vụ và liên kết tới quyết định đã cho phép. Không gộp cả hai thành một trường “user”.
+For example: a staff member approves a proposal, while the recovery service executes the authentication method change. The decision event has the staff member as actor; the execution event has the service as actor and links to the authorizing decision. Do not collapse both into a single "user" field.
 
-Nên dùng định danh nội bộ ổn định, không tái cấp cho một tài khoản khác sau khi xóa. Email, tên hiển thị và số điện thoại có thể thay đổi hoặc được tái sử dụng; chúng không phù hợp làm khóa lịch sử duy nhất.
+Use stable internal identifiers that are not reassigned to another account after deletion. Email, display name, and phone number can change or be reused; they are unsuitable as sole historical keys.
 
-Thông tin vai trò và phạm vi tại thời điểm quyết định cần được lưu hoặc tham chiếu tới phiên bản có thể kiểm tra. Việc nhân viên hôm nay có quyền quản trị không tự chứng minh họ đã có quyền đó khi xử lý case trước đây.
+Role and scope information at the time of decision should be stored or referenced via an inspectable version. The fact that a staff member has administrative privileges today does not prove they held those privileges when handling a past case.
 
-Ngược lại, quyền xem lịch sử hôm nay phải kiểm tra theo chính sách hiện hành. Có tên trong một sự kiện cũ không đồng nghĩa mãi mãi được đọc toàn bộ lịch sử của tài khoản.
+Conversely, permission to view history today must be checked under current policy. Being named in an old event does not mean permanent permission to read the account's entire history.
 
-## 5. Một cấu trúc sự kiện tối thiểu
+## 5. A minimal event structure
 
-Ví dụ một sự kiện ghi nhận quyết định:
+Example of an event recording a decision:
 
 ```json
 {
@@ -105,24 +105,24 @@ Ví dụ một sự kiện ghi nhận quyết định:
 }
 ```
 
-Giá trị là minh họa. Các mã tham chiếu không phải token và không tự cấp quyền truy cập dữ liệu.
+Values are illustrative. Reference IDs are not tokens and do not themselves grant access to data.
 
-Các trường quan trọng cần được giải thích nhất quán:
+Key fields should be interpreted consistently:
 
-- `eventId` nhận diện một sự kiện logic để chống trùng.
-- `operationRef` nối các sự kiện thuộc cùng thao tác hoặc một lần xử lý.
-- `schemaVersion` cho biết cách diễn giải dữ liệu, không phải phiên bản tài khoản.
-- `proposalRevision` gắn quyết định với đúng nội dung được xét.
-- `occurredAt` và `recordedAt` tách thời điểm sự kiện được xác lập với thời điểm nơi lưu nhận nó.
-- `streamSequence` cung cấp thứ tự trong một stream được định nghĩa, không mặc nhiên là thứ tự toàn hệ thống.
+- `eventId` identifies a logical event for deduplication.
+- `operationRef` links events belonging to the same operation or processing attempt.
+- `schemaVersion` indicates how to interpret the data, not the account version.
+- `proposalRevision` binds the decision to the exact content reviewed.
+- `occurredAt` and `recordedAt` separate when the event was established from when the store received it.
+- `streamSequence` provides ordering within a defined stream, not automatically global system order.
 
-Một số thông tin có thể được chuyển thành tham chiếu tới snapshot được bảo vệ để giảm dữ liệu trong event. Nhưng tham chiếu phải còn đủ ý nghĩa và được quản lý vòng đời; một đường dẫn trỏ tới bản ghi đã bị ghi đè không bảo toàn ngữ cảnh cũ.
+Some information can be turned into references to protected snapshots to reduce data inside the event. However, references must remain meaningful and lifecycle-managed; a pointer to an overwritten record does not preserve historical context.
 
-## 6. Bảo toàn lịch sử khi tài khoản thay đổi hoặc hợp nhất
+## 6. Preserving history when accounts change or merge
 
-Khi tài khoản A được merge vào B, không sửa `subjectRef=A` của mọi sự kiện cũ thành B. Các sự kiện đó đã xảy ra đối với A và cần giữ nguyên sự thật này.
+When account A is merged into B, do not rewrite `subjectRef=A` on all old events to B. Those events occurred for A and this fact must be preserved.
 
-Thay vào đó, ghi một sự kiện liên kết riêng:
+Instead, record a separate linking event:
 
 ```text
 ACCOUNT_MERGE_COMPLETED
@@ -133,29 +133,29 @@ policy_version = P
 completed_at = T
 ```
 
-Lớp tra cứu có thể hiển thị lịch sử liên quan qua quan hệ merge, nhưng phải phân biệt “sự kiện gốc của A” và “sự kiện gốc của B”. Không chỉ nối danh sách rồi xóa mất nguồn.
+The query layer can display related history across the merge relationship, but must distinguish "original events of A" from "original events of B." Do not simply concatenate lists and erase the source.
 
-Quan hệ liên kết cũng phải có phạm vi quyền đọc. Chủ tài khoản B sau merge không tự động được xem mọi ghi chú nội bộ, thông tin tổ chức hoặc dữ liệu của bên thứ ba từng xuất hiện trong lịch sử A. Hợp nhất dữ liệu nghiệp vụ và cho phép xem lịch sử là các quyết định khác nhau.
+Link relationships must also have read-access scoping. After a merge, the owner of account B is not automatically allowed to view all internal notes, organizational information, or third-party data that appeared in A's history. Merging business data and authorizing history viewing are separate decisions.
 
-Khi tài khoản bị đóng hoặc xóa theo chính sách, cần tránh việc khóa ngoại `ON DELETE CASCADE` vô tình xóa toàn bộ audit cần giữ. Có thể dùng subject registry hoặc bản ghi tham chiếu tối thiểu để bảo toàn định danh lịch sử trong phạm vi được phép.
+When an account is closed or deleted per policy, avoid `ON DELETE CASCADE` foreign keys that accidentally wipe all required audit history. A subject registry or minimal reference record can be used to preserve historical identity within permitted scope.
 
-Bản ghi tham chiếu không nên trở thành bản sao hồ sơ đầy đủ được lưu vô thời hạn. Nó chỉ cần đủ để diễn giải sự kiện theo chính sách dữ liệu áp dụng. Không dùng việc “giữ audit” làm lý do mặc định giữ mọi email, giấy tờ và dữ liệu cá nhân gốc.
+Reference records should not become full profile copies stored indefinitely. They only need to be sufficient to interpret events under applicable data policy. Do not use "keeping audit" as a default excuse to retain every original email, document, and personal record.
 
-Đổi email hoặc tên hiển thị cũng không nên làm giao diện lịch sử khẳng định rằng giá trị hiện tại đã tồn tại vào thời điểm cũ. Nếu hiển thị thông tin hiện tại để tiện tra cứu, phải gắn nhãn rõ và không nhầm với snapshot lịch sử.
+Changing an email or display name also should not cause the history UI to claim that the current value existed at the old timestamp. If current information is displayed for lookup convenience, it must be clearly labeled and not confused with a historical snapshot.
 
-## 7. Ghi audit cùng ranh giới giao dịch
+## 7. Writing audit within the transaction boundary
 
-Một rủi ro phổ biến là dữ liệu nghiệp vụ đã thay đổi nhưng sự kiện kiểm toán bị mất vì tiến trình dừng giữa hai bước.
+A common risk is that business data changes while the audit event is lost because the process stops between two steps.
 
-Ví dụ thiết kế dễ mất dấu:
+Example of a loss-prone design:
 
 ```text
-1. Commit thay đổi MFA.
-2. Gửi audit qua mạng.
-3. Tiến trình dừng trước khi bước 2 hoàn tất.
+1. Commit MFA change.
+2. Send audit over network.
+3. Process crashes before step 2 completes.
 ```
 
-Có thể dùng một bản ghi audit bền vững hoặc outbox trong cùng giao dịch với thay đổi có thẩm quyền:
+A durable audit record or outbox can be used in the same transaction as the authoritative change:
 
 ```mermaid
 sequenceDiagram
@@ -163,50 +163,50 @@ sequenceDiagram
     participant D as Database
     participant W as Outbox worker
     participant A as Audit archive
-    R->>D: Bắt đầu giao dịch
-    R->>D: Thay đổi trạng thái nghiệp vụ
-    R->>D: Ghi audit event và outbox
+    R->>D: Begin transaction
+    R->>D: Mutate business state
+    R->>D: Write audit event and outbox
     R->>D: Commit
-    D-->>R: Thành công
-    W->>D: Đọc sự kiện chưa chuyển
-    W->>A: Gửi cùng eventId ổn định
-    A-->>W: Xác nhận lưu bền vững
-    W->>D: Ghi trạng thái chuyển thành công
+    D-->>R: Success
+    W->>D: Read undelivered events
+    W->>A: Send with stable eventId
+    A-->>W: Confirm durable storage
+    W->>D: Mark delivery succeeded
 ```
 
-Đối với thao tác bảo mật được yêu cầu phải có audit, nếu không ghi được phần audit bền vững bắt buộc trong giao dịch thì không nên báo thao tác đã hoàn tất. Không âm thầm bỏ audit chỉ vì kho lưu trữ ở xa đang lỗi.
+For security operations requiring audit, if the mandatory durable audit portion cannot be written in the transaction, the operation should not report completion. Do not silently drop audit simply because the remote archive is failing.
 
-Kho lưu trữ ở xa có thể tạm không truy cập được trong khi outbox tại nguồn vẫn bền vững. Hệ thống cần giới hạn backlog, cảnh báo và chính sách xử lý khi không còn khả năng bảo đảm lưu. Quyết định vận hành đó phải rõ ràng thay vì mặc định bỏ sự kiện cũ khi hàng đợi đầy.
+The remote archive may be temporarily unreachable while the source outbox remains durable. The system needs backlog limits, alerting, and a handling policy when durable storage guarantees can no longer be met. That operational decision must be explicit rather than defaulting to dropping old events when a queue fills up.
 
-Nếu thay đổi trải qua nhiều dịch vụ, mỗi nơi ghi sự thật mà nó có thẩm quyền xác nhận và liên kết bằng operation reference. Một sự kiện “đã yêu cầu” ở dịch vụ recovery không được thay cho xác nhận “đã hoàn tất” ở dịch vụ quản lý phiên.
+If a change spans multiple services, each service records the facts it has authority to confirm and links them via an operation reference. A "requested" event in the recovery service must not substitute for a "completed" confirmation in the session management service.
 
-## 8. Chống mất, trùng và sai thứ tự
+## 8. Preventing loss, duplication, and out-of-order events
 
-Vận chuyển sự kiện thường có thể giao lại sau timeout. Kho audit cần chống trùng bằng `eventId` hoặc định danh tương đương, thay vì loại trùng theo timestamp và nội dung gần giống nhau.
+Event transport can often redeliver after a timeout. The audit store must deduplicate by `eventId` or an equivalent identifier, rather than deduplicating by timestamp and similar content.
 
-| Tình huống | Xử lý cần có |
+| Situation | Required handling |
 |---|---|
-| Cùng eventId, cùng nội dung đã xác thực | Xác nhận đã lưu, không thêm sự kiện logic mới |
-| Cùng eventId, nội dung khác | Báo xung đột tính toàn vẹn; không ghi đè |
-| Thiếu một sequence trong stream | Đánh dấu khoảng trống và kiểm tra nguồn hoặc backlog |
-| Sự kiện đến trễ | Giữ thời điểm nhận và thứ tự stream; không giả vờ đã đến đúng lúc |
-| Hai stream khác nhau | Dùng quan hệ nhân quả nếu có; không suy ra thứ tự tuyệt đối chỉ từ giờ máy |
+| Same eventId, same verified content | Acknowledge stored, do not add a new logical event |
+| Same eventId, different content | Report integrity conflict; do not overwrite |
+| Missing sequence number in stream | Flag a gap and inspect source or backlog |
+| Late-arriving event | Preserve receipt time and stream order; do not pretend it arrived on time |
+| Two different streams | Use causal relationships if present; do not infer absolute order solely from machine clocks |
 
-Timestamp giúp tìm kiếm nhưng không phải bằng chứng duy nhất về thứ tự. Đồng hồ có thể lệch; một sự kiện được chuyển chậm có thể tới kho sau sự kiện xảy ra muộn hơn.
+Timestamps help searching but are not sole proof of order. Clocks can skew; a delayed event may reach the store after an event that occurred later.
 
-Sequence chỉ có ý nghĩa khi được cấp theo một quy trình nhất quán. Nếu nhiều writer cùng ghi một stream, phải phối hợp việc cấp số và ghi dữ liệu bằng cơ chế phù hợp. Không để hai writer cùng lấy “số hiện tại cộng một” mà không có kiểm soát đồng thời.
+Sequence numbers are only meaningful when assigned by a consistent process. If multiple writers write to the same stream, number assignment and writes must be coordinated with an appropriate mechanism. Do not let two writers both read "current number plus one" without concurrency control.
 
-Có thể chia stream theo tenant hoặc đối tượng để giảm tranh chấp, nhưng cần định nghĩa cách truy vết thao tác liên quan nhiều stream. Một số sequence liền nhau không chứng minh rằng mọi hành động nghiệp vụ đều đã được ghi: nguồn có thể đã bỏ qua sự kiện trước khi nó được cấp sequence.
+Streams can be partitioned by tenant or object to reduce contention, but a way to trace operations spanning multiple streams must be defined. Contiguous sequence numbers do not prove that every business action was recorded: the source may have skipped an event before assigning a sequence.
 
-## 9. Append-only và khả năng phát hiện sửa đổi
+## 9. Append-only and tamper detection
 
-Lịch sử kiểm toán thường được lưu theo mô hình append-only: không sửa trực tiếp kết luận cũ khi có thông tin mới. Khi cần đính chính, ghi sự kiện bổ sung liên kết tới sự kiện trước, nêu điều được sửa và căn cứ.
+Audit history is typically stored under an append-only model: do not directly edit old conclusions when new information arrives. When a correction is needed, write an additional event linking to the prior event, stating what is corrected and on what basis.
 
-Ví dụ: một quyết định từ chối sau đó được xét lại. Giữ sự kiện từ chối ban đầu và thêm sự kiện mở lại hoặc quyết định mới. Không đổi bản ghi cũ từ `REJECTED` thành `APPROVED` rồi làm mất dấu vết về quá trình.
+For example: a rejection decision is later reconsidered. Keep the original rejection event and add a reopen or new decision event. Do not change the old record from `REJECTED` to `APPROVED` and erase the trail of the process.
 
-Append-only ở tầng ứng dụng chưa đủ nếu tài khoản ứng dụng vẫn có quyền `UPDATE` và `DELETE` toàn bảng audit. Cần phân quyền lưu trữ, tách quyền vận hành, kiểm soát tác vụ quản trị và cơ chế lưu giữ phù hợp với yêu cầu thực tế.
+Application-layer append-only is insufficient if the application account still has `UPDATE` and `DELETE` privileges on the entire audit table. Storage permissions, separation of operational duties, administrative task controls, and retention mechanisms suited to actual requirements are needed.
 
-Có thể sử dụng chuỗi hash hoặc MAC để hỗ trợ phát hiện chỉnh sửa. Một dạng khái quát:
+A hash or MAC chain can be used to assist tamper detection. A general form:
 
 ```text
 tag[n] = HMAC(
@@ -215,13 +215,13 @@ tag[n] = HMAC(
 )
 ```
 
-Trong đó `event[n]` là các byte của envelope đã được chuẩn hóa theo schema; envelope phải gắn với stream, định danh sự kiện và thông tin phiên bản cần bảo vệ. Việc đóng khung độ dài và quy định encoding tránh hai cách biểu diễn khác nhau bị hiểu như cùng một chuỗi ghép.
+Where `event[n]` is the bytes of the envelope canonicalized according to schema; the envelope must bind to the stream, event identifier, and version information to be protected. Length framing and defined encoding prevent two different representations from being interpreted as the same concatenated byte string.
 
-Chuỗi này chỉ hữu ích khi nơi kiểm tra có mốc tin cậy và khóa được bảo vệ. Nếu người tấn công kiểm soát cả dữ liệu, khóa và mọi mốc cuối, họ có thể tạo lại chuỗi. Một chuỗi hợp lệ cũng không chứng minh sự kiện là thật nếu nguồn ghi đã bị chiếm quyền.
+This chain is only useful when the verifier has a trusted anchor and protected keys. If an attacker controls the data, the key, and all final anchors, they can recompute the chain. A valid chain also does not prove an event is truthful if the writing source was compromised.
 
-## 10. Minh họa tạo MAC liên kết bằng Java
+## 10. Illustrating chained MAC generation in Java
 
-Đoạn mã sau minh họa phần tính MAC cho một sự kiện. Nó không tự lưu audit, cấp sequence hay quản lý khóa.
+The following snippet illustrates the MAC calculation part for an event. It does not itself store audit, assign sequences, or manage keys.
 
 ```java
 import java.nio.ByteBuffer;
@@ -262,110 +262,110 @@ public final class AuditChainMac {
 }
 ```
 
-Các điều kiện ngoài đoạn mã cần được quy định:
+External conditions beyond the snippet must be specified:
 
-- `canonicalEnvelope` có encoding, thứ tự và kiểu trường nhất quán; không dựa vào thứ tự key ngẫu nhiên của một serializer.
-- Envelope chứa `streamRef`, `eventId`, sequence, schema version và tham chiếu khóa tương ứng; sequence trong envelope phải khớp tham số tính MAC.
-- Envelope không bao gồm chính tag đang tính. Tag và metadata vận chuyển được lưu tách theo định dạng đã định nghĩa.
-- Giá trị mở đầu stream, định danh stream và quy tắc nối segment được xác lập qua metadata tin cậy. Một mảng zero không tự chứng minh đâu là đầu lịch sử hợp lệ.
-- Sequence được cấp và chuỗi được nối theo thứ tự nhất quán, có bảo vệ khỏi ghi đồng thời.
-- Khóa không được hardcode, ghi vào log hoặc lưu cùng quyền truy cập với dữ liệu cần bảo vệ.
+- `canonicalEnvelope` has consistent encoding, ordering, and field types; do not rely on random key ordering of a serializer.
+- The envelope contains `streamRef`, `eventId`, sequence, schema version, and corresponding key reference; the sequence inside the envelope must match the MAC calculation parameter.
+- The envelope does not include the tag being computed. Tags and transport metadata are stored separately according to the defined format.
+- The stream initial value, stream identifier, and segment-linking rules are established via trusted metadata. An all-zero array does not by itself prove where valid history begins.
+- Sequences are assigned and chains are linked in consistent order, protected against concurrent writes.
+- Keys must not be hardcoded, logged, or stored under the same access permissions as the data they protect.
 
-HMAC dùng khóa đối xứng: bên có khóa kiểm tra cũng có thể tạo MAC. Vì vậy nó không cung cấp khả năng chứng minh một tác giả duy nhất trước các bên cùng giữ khóa. Nếu cần kiểm chứng độc lập, có thể dùng cơ chế chữ ký và mốc lưu độc lập phù hợp với mô hình tin cậy.
+HMAC uses a symmetric key: a party holding the verification key can also compute a MAC. Therefore it does not provide non-repudiation of a single author among parties sharing the key. If independent verification is needed, a signature mechanism and independent anchor storage suited to the trust model can be used.
 
-Khi luân chuyển khóa, cần lưu tham chiếu khóa và quy tắc xác minh qua từng giai đoạn. Không xóa khóa kiểm tra còn cần thiết trước khi kết thúc thời hạn của dữ liệu tương ứng, trừ khi có thiết kế lưu trữ và kiểm chứng thay thế rõ ràng.
+During key rotation, key references and verification rules across each era must be stored. Do not delete verification keys that are still needed before the corresponding data's retention period expires, unless an explicit alternative storage and verification design is in place.
 
-## 11. Mốc tin cậy và giới hạn của kiểm chứng
+## 11. Trust anchors and verification limits
 
-Một người có thể xóa phần cuối của chuỗi, để lại phần đầu vẫn kiểm chứng được. Nếu không biết đã từng có bao nhiêu sự kiện, người kiểm tra có thể không phát hiện việc cắt đuôi.
+Someone could delete the tail of the chain, leaving a prefix that still verifies. Without knowing how many events once existed, a verifier might not detect truncation.
 
-Do đó có thể định kỳ lưu checkpoint gồm stream, sequence cuối và tag cuối ở nơi độc lập hoặc trong manifest được bảo vệ. Khi kiểm tra, so sánh dữ liệu với mốc đã biết thay vì chỉ kiểm tra những dòng còn hiện hữu.
+Therefore, checkpoints containing the stream, last sequence, and last tag can be periodically stored in an independent location or in a protected manifest. When verifying, compare data against the known anchor rather than checking only the rows still present.
 
-Mốc cũng cần được bảo vệ khỏi rollback. Khôi phục kho audit và checkpoint về cùng một bản cũ có thể che giấu sự kiện mới nếu không có nguồn đối chiếu độc lập.
+Anchors must also be protected from rollback. Restoring both the audit store and the checkpoint to the same old copy can hide recent events if there is no independent reference source.
 
-Tính toàn vẹn của chuỗi không chứng minh tính đầy đủ của toàn bộ nghiệp vụ. Cần đối chiếu các quyết định và thao tác nhạy cảm với bản ghi tại nguồn, outbox, trạng thái chuyển giao và các kiểm soát vận hành. Một hành động bị thực hiện ngoài đường code có audit có thể không xuất hiện trong chuỗi dù mọi tag hiện có đều đúng.
+Chain integrity does not prove completeness of all business activity. Decisions and sensitive operations must be reconciled against source records, outbox, delivery status, and operational controls. An action performed outside audited code paths might not appear in the chain even if every existing tag is valid.
 
-Kiểm chứng còn cần bộ đọc tương thích schema cũ. Không sửa dữ liệu lịch sử cho phù hợp schema mới rồi tính lại tag như thể chưa từng thay đổi. Có thể tạo biểu diễn dẫn xuất để tìm kiếm, nhưng giữ bản gốc được bảo vệ cùng quy tắc diễn giải của nó.
+Verification also requires readers compatible with old schemas. Do not modify historical data to fit a new schema and recompute tags as if nothing ever changed. Derived representations can be created for search, while keeping the protected original alongside its interpretation rules.
 
-## 12. Bảo vệ dữ liệu nhạy cảm trong lịch sử
+## 12. Protecting sensitive data in history
 
-Giữ audit đầy đủ không có nghĩa giữ mọi bí mật. Không đưa các dữ liệu sau vào audit payload hoặc log thông thường:
+Keeping complete audit does not mean keeping every secret. Do not place the following data into audit payloads or general logs:
 
-- Mật khẩu, password hash, mã OTP hoặc recovery code.
-- Token recovery đầy đủ, session cookie hoặc bearer token.
-- Bí mật MFA, private key hoặc dữ liệu có thể tái tạo quyền đăng nhập.
-- Ảnh giấy tờ và nội dung xác minh gốc khi chỉ cần tham chiếu.
-- Ghi chú tự do chứa thông tin cá nhân không cần thiết cho mục đích kiểm toán.
+- Passwords, password hashes, OTP codes, or recovery codes.
+- Full recovery tokens, session cookies, or bearer tokens.
+- MFA secrets, private keys, or data that can reconstruct sign-in authority.
+- Document images and raw verification content when only a reference is needed.
+- Free-form notes containing personal data unnecessary for audit purposes.
 
-Muốn liên kết một token với hành động, dùng token reference không mang quyền, thay vì lưu token. Muốn liên kết bằng chứng, dùng evidence reference được kiểm soát truy cập và phiên bản đánh giá.
+To link a token to an action, use a non-authorizing token reference instead of storing the token. To link evidence, use an access-controlled evidence reference and evaluation version.
 
-Một hash của dữ liệu nhạy cảm không tự trở thành dữ liệu vô danh. Giá trị có không gian đoán nhỏ có thể bị thử lại để đối chiếu; định danh vẫn có thể liên kết với người dùng qua nguồn khác. Cần xác định nhu cầu, phạm vi người đọc và cơ chế bảo vệ thích hợp.
+A hash of sensitive data does not automatically become anonymous data. Values with a small guess space can be brute-forced for matching; identifiers can still link back to users via other sources. Purpose, reader scope, and appropriate protection mechanisms must be determined.
 
-Mã hóa lưu trữ, quyền truy cập theo vai trò và tách khóa giúp giảm rủi ro. Nhưng mã hóa không thay thế việc hạn chế nội dung thu thập: người có quyền giải mã vẫn đọc được dữ liệu không cần thiết đã bị ghi vào đó.
+Storage encryption, role-based access, and key separation help reduce risk. However, encryption does not replace minimizing collected content: someone authorized to decrypt can still read unnecessary data written there.
 
-Truy cập và xuất audit cũng cần dấu vết riêng. Người hỗ trợ được xem trạng thái case có thể không được tải toàn bộ lịch sử hoặc bằng chứng; nhân viên điều tra cần phạm vi cụ thể thay vì quyền đọc mọi tenant.
+Access to and exports of audit also need their own trail. Support staff permitted to view case status might not be allowed to download full history or evidence; investigators need scoped access rather than read rights across all tenants.
 
-## 13. Retention, xóa có kiểm soát và lưu trữ dài hạn
+## 13. Retention, controlled deletion, and long-term archival
 
-Append-only là nguyên tắc bảo toàn diễn biến trong thời gian lưu hợp lệ, không phải cam kết giữ mọi dữ liệu mãi mãi. Thời hạn của audit, bằng chứng, log vận hành và bản sao lưu có thể khác nhau theo chính sách áp dụng.
+Append-only is a principle for preserving event progression during the valid retention period, not a commitment to keep all data forever. Retention periods for audit, evidence, operational logs, and backups can differ under applicable policy.
 
-Cần xác định cho từng nhóm:
+For each group, define:
 
-- Mục đích giữ và chủ thể chịu trách nhiệm.
-- Thời hạn lưu, điều kiện gia hạn hoặc giữ đặc biệt được cho phép.
-- Người được đọc và điều kiện xuất dữ liệu.
-- Cách xóa, ẩn danh hoặc giảm thông tin khi kết thúc vòng đời.
-- Cách xử lý bản sao, chỉ mục tìm kiếm, cache và backup.
+- Retention purpose and accountable owner.
+- Retention period, renewal conditions, or permitted special holds.
+- Authorized readers and export conditions.
+- How to delete, anonymize, or minimize data at end of lifecycle.
+- How replicas, search indexes, caches, and backups are handled.
 
-Nếu dùng chuỗi toàn vẹn, việc xóa một payload giữa chuỗi có thể làm các kiểm chứng không còn thực hiện được như trước. Thiết kế cần tính trước, chẳng hạn chia thành segment theo vòng đời, giữ manifest được bảo vệ hoặc ghi nhận việc hủy dữ liệu theo chính sách mà không giả vờ payload còn nguyên.
+If an integrity chain is used, deleting a payload in the middle of the chain can prevent verification from running as before. The design must plan ahead—for example, splitting into lifecycle segments, maintaining a protected manifest, or recording policy-compliant data destruction without pretending the payload remains intact.
 
-Metadata còn giữ lại sau khi xóa cũng cần được đánh giá về dữ liệu cá nhân và mục đích. Không mặc nhiên giữ một fingerprint hoặc định danh ổn định vô thời hạn chỉ vì nó nhỏ hơn payload.
+Metadata retained after deletion must also be evaluated for personal data and purpose. Do not keep a fingerprint or stable identifier indefinitely simply because it is smaller than the payload.
 
-Nếu dùng mã hóa theo nhóm dữ liệu và hủy khóa để kết thúc khả năng đọc, cần xử lý cả các bản sao khóa và ảnh hưởng tới kiểm chứng. Đây là một lựa chọn thiết kế có điều kiện, không phải bằng chứng rằng mọi bản sao dữ liệu đã tự biến mất.
+If encrypting by data group and destroying keys to end readability, key copies and impacts on verification must also be addressed. This is a conditional design choice, not proof that every copy of the data has automatically disappeared.
 
-Mọi thao tác xóa đặc biệt cần có quyền, phạm vi và dấu vết thích hợp. Không cho nhân viên sửa hoặc xóa một quyết định bất lợi chỉ bằng chức năng đóng ticket.
+Any special deletion operation requires proper authorization, scope, and trail. Do not allow staff to alter or delete an unfavorable decision merely through a ticket-closing function.
 
-## 14. Sao lưu, khôi phục và di chuyển kho audit
+## 14. Backup, restore, and migration of the audit store
 
-Backup có ích khi có thể khôi phục được dữ liệu cùng ngữ cảnh cần để đọc và kiểm tra nó: schema, khóa hoặc vật liệu kiểm chứng cần thiết, metadata stream và mốc đối chiếu.
+Backups are useful when data can be restored together with the context needed to read and verify it: schemas, required keys or verification material, stream metadata, and reference anchors.
 
-Khi di chuyển kho, cần giữ nguyên eventId, chủ thể gốc, thời điểm, sequence và dữ liệu gốc được bảo vệ. Thời điểm nhập kho mới là metadata di chuyển, không ghi đè thời điểm sự kiện cũ.
+When migrating stores, preserve `eventId`, original subjects, timestamps, sequences, and protected original data. The time of import into the new store is migration metadata, not an overwrite of old event timestamps.
 
-Một kế hoạch đối chiếu có thể sử dụng manifest theo segment, số lượng sự kiện, khoảng sequence, tag hoặc checksum phù hợp. Chỉ so tổng số dòng là chưa đủ: hai kho có thể cùng số dòng nhưng khác sự kiện hoặc chủ thể.
+A reconciliation plan can use per-segment manifests, event counts, sequence ranges, tags, or appropriate checksums. Comparing total row counts alone is insufficient: two stores can have the same row count while differing in events or subjects.
 
-Khôi phục audit không được phát lại các sự kiện như lệnh nghiệp vụ. Một sự kiện `RECOVERY_GRANT_ISSUED` cũ không được làm token hết hạn trở nên hợp lệ, và một sự kiện đổi MFA không được chạy lại thao tác thay đổi tài khoản.
+Restoring audit must not replay events as business commands. An old `RECOVERY_GRANT_ISSUED` event must not make an expired token valid again, and an MFA change event must not re-run an account modification.
 
-Nếu đồng thời phục hồi cơ sở dữ liệu nghiệp vụ từ snapshot cũ, cần đối chiếu các trạng thái bảo mật có nguy cơ rollback: grant đã tiêu thụ, token đã thu hồi, phiên đã vô hiệu hóa, tài khoản đã đóng và các liên kết merge. Lịch sử giúp nhận diện điều cần phục hồi, nhưng việc tái lập trạng thái phải qua quy trình có thẩm quyền riêng.
+If simultaneously restoring the business database from an old snapshot, security states at risk of rollback must be reconciled: consumed grants, revoked tokens, invalidated sessions, closed accounts, and merge links. History helps identify what needs restoration, while re-establishing state must go through a separate authoritative workflow.
 
-Không để tài khoản nguồn đã merge được hoạt động lại chỉ vì bản sao lưu được tạo trước merge. Định danh, trạng thái đóng và quan hệ liên kết phải được xem xét cùng nhau khi phục hồi.
+Do not allow a merged source account to become active again simply because a backup was taken before the merge. Identifiers, closure state, and link relationships must be considered together during restoration.
 
-## 15. Tình huống xuyên suốt
+## 15. End-to-end scenario
 
-An mất thiết bị MFA, gửi yêu cầu hỗ trợ, được xét duyệt rồi hoàn tất thay MFA. Sau đó tài khoản cũ A được merge vào tài khoản B đã được xác minh đủ điều kiện.
+An loses her MFA device, submits a support request, is reviewed, and completes MFA replacement. Later, old account A is merged into account B, which has been verified as eligible.
 
-1. Case recovery lưu actor khởi đầu, tài khoản A và các assessment có phiên bản.
-2. Nhân viên đưa ra quyết định; audit ghi chủ thể quyết định, thẩm quyền và chính sách được áp dụng.
-3. Dịch vụ cấp grant giới hạn. Sự kiện phát hành chỉ chứa grant reference, không chứa token.
-4. Khi thay MFA thực sự commit, nguồn có thẩm quyền ghi sự kiện hoàn tất cùng operation reference liên quan.
-5. Outbox chuyển sự kiện tới kho audit. Một lần gửi lại được nhận diện bằng cùng eventId, không thành hai lần thay MFA.
-6. Khi merge, lịch sử của A vẫn giữ `subjectRef=A`; một sự kiện riêng liên kết A với B.
-7. An xem lịch sử bảo mật được sản phẩm cho phép, còn ghi chú nội bộ nhạy cảm vẫn có giới hạn truy cập riêng.
-8. Khi cần điều tra, người có quyền lần theo case, quyết định, grant và sự kiện thực thi; không chỉ dựa vào tên hiển thị hiện tại của B.
-9. Khi phục hồi kho audit từ backup, các sự kiện được đưa về để tra cứu, không làm sống lại grant đã tiêu thụ hoặc phương thức MFA cũ.
+1. The recovery case records the initiating actor, account A, and versioned assessments.
+2. A staff member makes a decision; audit records the deciding principal, authority, and applied policy.
+3. The service issues a scoped grant. The issuance event contains only a grant reference, not the token.
+4. When the MFA change actually commits, the authoritative source writes the completion event along with the related operation reference.
+5. The outbox delivers the event to the audit store. A retry is recognized by the same `eventId`, rather than becoming two MFA changes.
+6. Upon merge, A's history keeps `subjectRef=A`; a separate event links A to B.
+7. An views the security history permitted by the product, while sensitive internal notes retain separate access restrictions.
+8. When an investigation is needed, authorized personnel trace the case, decision, grant, and execution events rather than relying only on B's current display name.
+9. When restoring the audit store from backup, events are restored for lookup without resurrecting consumed grants or the old MFA method.
 
-Nếu quyết định sau này bị phát hiện sai, hệ thống ghi kết luận điều tra và hành động xử lý mới. Sự kiện cũ vẫn phản ánh quyết định đã thực sự xảy ra, thay vì bị sửa để lịch sử trông như luôn đúng.
+If a decision is later found to be wrong, the system records the investigation conclusion and new remediation action. The old event continues to reflect the decision that actually happened, rather than being edited to make history look like it was always right.
 
-## 16. Những lỗi làm lịch sử mất giá trị
+## 16. Mistakes that make history lose value
 
-- **Ghi đè tài khoản nguồn bằng tài khoản đích:** mất đối tượng gốc của các hành động trước merge.
-- **Xóa cascade theo hồ sơ:** làm audit biến mất khi tài khoản bị đóng hoặc xóa.
-- **Ghi sự kiện thành công trước commit:** lịch sử nói thay đổi đã xảy ra dù giao dịch thất bại.
-- **Gửi audit không có lưu bền tại nguồn:** có thể mất sự kiện sau khi thao tác bảo mật đã hoàn tất.
-- **Đếm retry như sự kiện mới:** phóng đại số lần quyết định hoặc thực thi.
-- **Chỉ sắp theo timestamp:** suy ra sai thứ tự giữa các dịch vụ và sự kiện đến trễ.
-- **Tin chuỗi hash mà không có mốc tin cậy:** không phát hiện được một số kiểu viết lại hoặc cắt đuôi.
-- **Lưu token để tiện điều tra:** biến kho audit thành nơi có thể lấy quyền recovery.
-- **Chỉnh sự kiện cũ khi có quyết định mới:** mất diễn biến và trách nhiệm của từng thời điểm.
-- **Phát lại audit như lệnh sau restore:** có thể tái tạo quyền đã hết hạn hoặc hành động đã hoàn tất.
+- **Overwriting source account with target account:** loses the original subject of actions prior to a merge.
+- **Cascading deletes with profile:** causes audit to vanish when an account is closed or deleted.
+- **Writing success events before commit:** history says a change happened even though the transaction failed.
+- **Sending audit without durable source persistence:** risks losing events after a security operation completed.
+- **Counting retries as new events:** inflates the count of decisions or executions.
+- **Sorting solely by timestamp:** infers wrong order across services and delayed events.
+- **Trusting a hash chain without trust anchors:** fails to detect certain rewrites or tail truncation.
+- **Storing tokens for investigation convenience:** turns the audit store into a place where recovery authority can be extracted.
+- **Editing old events when new decisions occur:** loses timeline and point-in-time accountability.
+- **Replaying audit as commands after restore:** can recreate expired privileges or already-completed actions.
 
-Lịch sử recovery được bảo toàn khi sự kiện giữ đúng nguồn gốc, ngữ nghĩa và liên kết xuyên suốt các thay đổi tài khoản. Ghi bền vững, bảo vệ tính toàn vẹn, kiểm soát truy cập và quản lý vòng đời dữ liệu giúp audit phục vụ truy vết mà không trở thành một kênh rò rỉ bí mật hoặc khôi phục quyền ngoài ý muốn.
+Recovery history is preserved when events keep accurate origin, semantics, and links across account changes. Durable writing, integrity protection, access control, and data lifecycle management enable audit to serve traceability without becoming a secret-leak channel or unintentionally restoring permissions.

@@ -1,194 +1,194 @@
-# Recovery link — Thiết kế liên kết khôi phục tài khoản an toàn
+# Recovery Links — Designing Secure Account Recovery Links
 
-Người dùng quên mật khẩu và yêu cầu gửi liên kết khôi phục tới email đã đăng ký. Email đến hộp thư, người dùng mở liên kết, xác nhận yêu cầu và đặt mật khẩu mới. Luồng này có vẻ đơn giản, nhưng liên kết trong email thực chất là một bearer credential: bất kỳ ai lấy được URL đều có thể thử sử dụng quyền khôi phục mà nó mang theo. Nếu token có entropy thấp, tồn tại quá lâu, dùng được nhiều lần, bị ghi vào log hoặc bị tiêu thụ bởi email scanner trước người dùng, attacker có thể chiếm tài khoản hoặc người dùng hợp lệ bị khóa khỏi quy trình.
+A user forgets their password and requests a recovery link sent to their registered email address. The email arrives in their inbox, the user opens the link, confirms the request, and sets a new password. This flow looks simple, yet the link in the email is effectively a bearer credential: anyone who obtains the URL can attempt to exercise the recovery privilege it carries. If the token has low entropy, remains valid too long, is reusable, gets written to logs, or is consumed by an email scanner before the user opens it, an attacker can take over the account or the legitimate user can be locked out of the flow.
 
-**Recovery link** là một liên kết mang token hoặc tham chiếu bí mật để tiếp tục một quy trình khôi phục account. Nó thường được gửi qua email, đôi khi qua một kênh đã xác minh khác. Việc mở link chỉ chứng minh người đang thao tác nắm được liên kết tại thời điểm đó; nó không tự chứng minh danh tính pháp lý, quyền sở hữu account ở mức cao hoặc khả năng chống phishing của kênh email.
+A **recovery link** is a URL carrying a token or secret reference to continue an account recovery workflow. It is typically sent via email, and occasionally via another verified channel. Opening the link only proves that the actor holds the link at that moment; it does not inherently prove legal identity, high-assurance account ownership, or phishing resistance of the email channel.
 
-Trong module **SECURITY_AUTHENTICATION_FUNDAMENTALS**, bài học này giúp người học thiết kế recovery link theo ranh giới tin cậy, quản lý token một lần, chống enumeration và replay, xử lý link scanner, bảo vệ URL khỏi rò rỉ, ràng buộc giao dịch với đúng account và áp dụng assurance phù hợp. Mục tiêu là khôi phục quyền truy cập có kiểm soát, sau đó bảo vệ session, authenticator và các credential cũ.
+In the **SECURITY_AUTHENTICATION_FUNDAMENTALS** module, this lesson teaches how to design recovery links around trust boundaries, manage single-use tokens, prevent enumeration and replay, handle link scanners, protect URLs from leakage, bind transactions to the rightful account, and enforce appropriate assurance. The goal is controlled access restoration followed by safeguarding existing sessions, authenticators, and credentials.
 
-## 1. Recovery link dùng để làm gì?
+## 1. What Are Recovery Links Used For?
 
-Recovery link thường được dùng cho:
+Recovery links are commonly used to:
 
-- Đặt lại mật khẩu khi người dùng quên mật khẩu.
-- Xác minh email trong một quy trình đăng ký hoặc thay đổi email.
-- Khôi phục quyền truy cập khi người dùng mất một authenticator, nếu policy cho phép.
-- Tiếp tục một quy trình account recovery đã được phê duyệt.
-- Xác nhận một thao tác nhạy cảm được khởi tạo từ một session khác.
+- Reset a password when a user forgets it.
+- Verify an email address during registration or an email-change workflow.
+- Restore access when a user loses an authenticator, if policy allows.
+- Continue an approved account recovery workflow.
+- Confirm a sensitive operation initiated from another session.
 
-Không nên dùng cùng một loại token cho mọi mục đích. Token đặt lại mật khẩu, xác minh email và xác nhận thay đổi email cần có purpose riêng để token của luồng này không thể bị dùng ở luồng khác.
+The same token type should not be used across all purposes. Tokens for password reset, email verification, and email-change confirmation need distinct purposes so a token from one flow cannot be used in another.
 
-| Loại link | Mục đích | Quyền nên cấp |
+| Link type | Purpose | Privileges to grant |
 | --- | --- | --- |
-| Password reset | Cho phép đặt mật khẩu mới | Chỉ đổi mật khẩu của đúng account, sau khi xác minh transaction |
-| Email verification | Xác minh quyền kiểm soát địa chỉ email | Chỉ xác minh địa chỉ đang chờ; không tự đăng nhập hoặc nâng quyền |
-| Email change confirmation | Xác nhận thay đổi email | Chỉ xác nhận thay đổi đã được khởi tạo và ràng buộc với account |
-| Account recovery continuation | Tiếp tục recovery đã qua bước kiểm tra trước | Chỉ hoàn tất các bước được policy cho phép |
-| Sensitive action confirmation | Xác nhận một hành động cụ thể | Chỉ xác nhận đúng action, object và transaction |
+| Password reset | Allow setting a new password | Only change the password of the exact account after transaction verification |
+| Email verification | Verify control over an email address | Only verify the pending address; do not automatically sign in or elevate privileges |
+| Email change confirmation | Confirm an email change | Only confirm the initiated change bound to the account |
+| Account recovery continuation | Continue a previously checked recovery flow | Only complete steps permitted by policy |
+| Sensitive action confirmation | Confirm a specific operation | Only confirm the exact action, object, and transaction |
 
-Recovery link không phải session cookie tổng quát. Khi token được chấp nhận, server nên tạo một recovery transaction giới hạn quyền và thời gian. Người dùng chỉ được thực hiện thao tác recovery đã định nghĩa, không được dùng token để truy cập API thông thường.
+A recovery link is not a general-purpose session cookie. When the token is accepted, the server should establish a scope-limited, time-bounded recovery transaction. The user may only execute the defined recovery operation and must not use the token to access ordinary APIs.
 
-## 2. Threat model và tài sản cần bảo vệ
+## 2. Threat Model and Assets to Protect
 
-Recovery là đường vòng quanh quy trình đăng nhập bình thường. Nếu password, passkey hoặc MFA được bảo vệ tốt nhưng recovery link yếu, attacker sẽ nhắm vào recovery thay vì phá credential chính.
+Recovery bypasses normal sign-in. If passwords, passkeys, or MFA are well-protected while recovery links are weak, attackers will target recovery rather than breaking primary credentials.
 
-### Tài sản
+### Assets
 
-- Account identity và dữ liệu cá nhân.
-- Password verifier, passkey public keys, MFA factors và recovery codes.
-- Email/phone đã xác minh và các kênh khôi phục.
-- Recovery token, pending transaction và trạng thái một lần.
-- Session, refresh token và quyền đang hoạt động.
-- Audit trail, thông báo bảo mật và bằng chứng phục vụ điều tra.
+- Account identity and personal data.
+- Password verifiers, passkey public keys, MFA factors, and recovery codes.
+- Verified email/phone and recovery channels.
+- Recovery tokens, pending transactions, and one-time state.
+- Active sessions, refresh tokens, and permissions.
+- Audit trails, security notifications, and forensic evidence.
 
-### Attacker có thể
+### What Attackers Can Do
 
-1. Đoán hoặc thu thập email/username để tìm account tồn tại.
-2. Gửi nhiều yêu cầu recovery nhằm spam hộp thư hoặc gây gián đoạn.
-3. Chiếm hộp thư, session email hoặc thiết bị đã đăng nhập email.
-4. Lấy link từ browser history, proxy log, analytics, screenshot, clipboard hoặc Referer.
-5. Dùng malware, extension hoặc phishing page để đánh cắp URL.
-6. Replay link đã sử dụng hoặc dùng link hết hạn nếu server kiểm tra không đầy đủ.
-7. Lợi dụng email security scanner hoặc link preview tự động mở URL.
-8. Lừa help desk đổi email/số điện thoại hoặc bỏ qua bước kiểm tra.
-9. Khai thác open redirect, host header poisoning hoặc subdomain bị chiếm để nhận token.
-10. Dùng link được forward hoặc gửi nhầm tới account email không còn thuộc người dùng.
+1. Guess or collect emails/usernames to probe for existing accounts.
+2. Send high volumes of recovery requests to spam inboxes or cause disruption.
+3. Compromise the mailbox, email session, or a device signed in to email.
+4. Extract links from browser history, proxy logs, analytics, screenshots, clipboards, or `Referer` headers.
+5. Use malware, browser extensions, or phishing pages to steal the URL.
+6. Replay an already used link or use an expired link if server checks are incomplete.
+7. Exploit email security scanners or link previews that automatically fetch URLs.
+8. Trick the helpdesk into changing email/phone numbers or bypassing checks.
+9. Exploit open redirects, Host header poisoning, or hijacked subdomains to receive tokens.
+10. Use forwarded links or links mistakenly sent to an email account no longer belonging to the user.
 
-### Mục tiêu bảo mật
+### Security Objectives
 
-- Token không thể đoán thực tế và không tiết lộ thông tin account.
-- Token gắn với một account, một purpose và một transaction cụ thể.
-- Token có thời hạn ngắn, chỉ dùng một lần và được consume nguyên tử.
-- GET hoặc link preview không tự hoàn tất recovery.
-- Token không bị gửi tới host ngoài trust boundary hoặc xuất hiện trong log.
-- Recovery chỉ cấp quyền tối thiểu và không tự bỏ qua MFA/assurance policy.
-- Sau khi khôi phục, credential/session cũ được xử lý theo chính sách và người dùng được thông báo.
+- Tokens are practically unguessable and disclose no account information.
+- Tokens are bound to a specific account, purpose, and transaction.
+- Tokens are short-lived, single-use, and consumed atomically.
+- GET requests or link previews do not automatically complete recovery.
+- Tokens are never sent to hosts outside the trust boundary or recorded in logs.
+- Recovery grants minimal privileges and never bypasses MFA/assurance policies.
+- Post-recovery, old credentials/sessions are handled per policy and the user is notified.
 
-## 3. Luồng recovery link an toàn
+## 3. Secure Recovery Link Flow
 
-Một luồng password reset phổ biến:
+A typical password reset flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant B as Browser
     participant R as Recovery service
     participant M as Mail service
     participant D as Account / token store
-    U->>B: Nhập email tại trang quên mật khẩu
+    U->>B: Enter email on forgot-password page
     B->>R: POST recovery request
-    R->>R: Validate, rate limit và chống enumeration
-    R->>D: Tạo token hash gắn account/purpose/expiry
-    R->>M: Gửi email chứa recovery link
-    R-->>B: Response chung, không tiết lộ account tồn tại
-    U->>B: Mở link trong email
-    B->>R: GET landing URL có token
-    R->>D: Kiểm tra token, chưa consume
-    R-->>B: Landing page + recovery transaction tạm
-    U->>B: Xác nhận tiếp tục / gửi mật khẩu mới
+    R->>R: Validate, rate limit, and anti-enumeration
+    R->>D: Create token hash bound to account/purpose/expiry
+    R->>M: Send email containing recovery link
+    R-->>B: Generic response without leaking account existence
+    U->>B: Open link in email
+    B->>R: GET landing URL with token
+    R->>D: Validate token without consuming
+    R-->>B: Landing page + temporary recovery transaction
+    U->>B: Confirm continuation / submit new password
     B->>R: POST confirmation + CSRF + transaction
-    R->>D: Consume token nguyên tử và cập nhật credential
-    R->>D: Thu hồi session/factor theo policy
-    R-->>B: Hoàn tất, yêu cầu đăng nhập lại
-    R->>M: Gửi thông báo bảo mật
+    R->>D: Atomically consume token and update credential
+    R->>D: Revoke sessions/factors per policy
+    R-->>B: Complete, prompt re-sign-in
+    R->>M: Send security notification
 ~~~
 
-Điểm quan trọng là **GET link chỉ kiểm tra và chuẩn bị trang**, không tự tiêu thụ token hoặc đổi mật khẩu. Người dùng cần thực hiện một hành động xác nhận rõ ràng bằng POST. Cách này giảm nguy cơ scanner, preview bot hoặc crawler vô tình làm hỏng link trước khi người dùng mở.
+The key principle is that **GET on the link only validates and prepares the page**, without consuming the token or changing the password. The user must perform an explicit confirmation action via POST. This mitigates the risk of scanners, preview bots, or crawlers inadvertently invalidating the link before the user opens it.
 
-### Các bước ở mức khái niệm
+### Conceptual Steps
 
-1. Người dùng yêu cầu recovery từ trang chính thức.
-2. Server kiểm tra request, áp dụng rate limit và trả response chung.
-3. Nếu account và policy cho phép, server tạo token ngẫu nhiên, lưu bản hash và gửi link.
-4. Browser mở link; server kiểm tra token nhưng chưa hoàn tất thao tác.
-5. Server tạo recovery transaction ngắn hạn và chuyển browser tới URL sạch.
-6. Người dùng xác nhận hành động recovery qua POST, có CSRF protection.
-7. Server kiểm tra lại transaction, token, purpose, expiry và trạng thái account.
-8. Server consume token một lần theo thao tác nguyên tử và cập nhật credential.
-9. Server thu hồi hoặc đánh giá lại session/authenticator theo policy.
-10. Server thông báo hoàn tất qua kênh đã xác minh.
+1. The user requests recovery from the official page.
+2. The server validates the request, enforces rate limits, and returns a generic response.
+3. If account and policy permit, the server generates a random token, stores its hash, and sends the link.
+4. The browser opens the link; the server checks the token without completing the action.
+5. The server creates a short-lived recovery transaction and redirects the browser to a clean URL.
+6. The user confirms the recovery action via POST with CSRF protection.
+7. The server re-validates transaction, token, purpose, expiry, and account status.
+8. The server atomically consumes the single-use token and updates credentials.
+9. The server revokes or re-evaluates sessions/authenticators per policy.
+10. The server sends completion notification via a verified channel.
 
-## 4. Tạo recovery token an toàn
+## 4. Generating Secure Recovery Tokens
 
-Recovery token cần được tạo bằng cryptographically secure pseudorandom number generator (CSPRNG). Không dùng timestamp, UUID phiên bản không phù hợp, username, email, số tăng dần, hash của PII hoặc giá trị ngẫu nhiên từ thư viện không dành cho mật mã.
+Recovery tokens must be generated using a cryptographically secure pseudorandom number generator (CSPRNG). Never use timestamps, unsuitable UUID versions, usernames, email addresses, incrementing numbers, hashes of PII, or random values from non-cryptographic libraries.
 
-### 4.1. Entropy và định dạng
+### 4.1. Entropy and Format
 
-Token nên có entropy đủ lớn để brute force là không khả thi trong thời gian hiệu lực. Một lựa chọn thực tế là tạo 32 byte ngẫu nhiên (256 bit), rồi encode Base64url không padding hoặc hex. Token phải được giới hạn độ dài khi nhận để tránh request quá lớn.
+Tokens must have sufficient entropy so brute-force attacks are infeasible within their validity window. A practical choice is generating 32 random bytes (256 bits) and encoding them as unpadded Base64url or hex. Input token length must be bounded upon receipt to reject oversized requests.
 
-Ví dụ định dạng minh họa:
+Illustrative format example:
 
 ~~~text
 https://accounts.example.com/recovery/continue?token=<random-secret>
 ~~~
 
-Token là bí mật bearer. Không đưa account ID, email, role hoặc thông tin nội bộ vào token dạng rõ. Nếu cần tra cứu record, có thể dùng token ngẫu nhiên làm lookup secret; account/purpose/expiry được lưu server-side.
+The token is a bearer secret. Never embed account IDs, emails, roles, or internal metadata in plaintext inside the token. If record lookup is needed, the random token itself can serve as the lookup secret; account, purpose, and expiry live server-side.
 
-### 4.2. Hash token trước khi lưu
+### 4.2. Hashing Tokens Before Storage
 
-Khác password, recovery token có entropy cao và được sinh ngẫu nhiên. Server có thể lưu hash mật mã nhanh như SHA-256 của token thay vì lưu token gốc. Khi nhận token, tính hash và so sánh với record.
+Unlike passwords, recovery tokens are randomly generated with high entropy. The server can store a fast cryptographic hash such as SHA-256 of the token instead of the raw token. When receiving a token, compute its hash and match against the stored record.
 
-Điều này giảm hậu quả nếu database token bị đọc: attacker không thể dùng trực tiếp giá trị hash như recovery link. Nếu thiết kế lookup cần bảo vệ thêm trước database correlation, có thể dùng HMAC với server-side pepper/key được giữ trong secret manager.
+This limits impact if the token database is read: an attacker cannot directly use the stored hash as a recovery link. If lookups need extra protection against database correlation, HMAC with a server-side pepper/key stored in a secret manager can be used.
 
-Không cần dùng password hashing chậm như Argon2 để hash một token ngẫu nhiên entropy cao; điều đó thường làm tăng chi phí kiểm tra mà không đem lại lợi ích tương ứng. Tuy nhiên, token vẫn phải có entropy cao, TTL ngắn và rate limit.
+Slow password hashing such as Argon2 is unnecessary for hashing high-entropy random tokens; it adds verification overhead without commensurate benefit. However, tokens must still have high entropy, short TTLs, and rate limits.
 
-### 4.3. Token record
+### 4.3. Token Record
 
-Một record server-side có thể có:
+A server-side record may contain:
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `token_hash` | Hash/HMAC của token bí mật |
-| `account_id` | Account được phép recovery |
-| `purpose` | Ví dụ `PASSWORD_RESET`, không tái sử dụng giữa luồng |
-| `created_at` | Thời điểm phát hành |
-| `expires_at` | Thời điểm hết hạn |
-| `consumed_at` | Thời điểm sử dụng thành công |
-| `revoked_at` | Thời điểm bị thu hồi trước hạn |
-| `request_id` | Correlation reference cho audit |
-| `tenant_id` | Ràng buộc tenant/realm nếu hệ thống đa tenant |
-| `delivery_channel` | Kênh gửi và tham chiếu đã mask |
-| `policy_version` | Policy recovery đã áp dụng |
+| `token_hash` | Hash/HMAC of the secret token |
+| `account_id` | Account authorized for recovery |
+| `purpose` | E.g., `PASSWORD_RESET`, not reusable across flows |
+| `created_at` | Issuance timestamp |
+| `expires_at` | Expiration timestamp |
+| `consumed_at` | Timestamp of successful use |
+| `revoked_at` | Timestamp of premature revocation |
+| `request_id` | Correlation reference for auditing |
+| `tenant_id` | Tenant/realm binding in multi-tenant systems |
+| `delivery_channel` | Delivery channel and masked reference |
+| `policy_version` | Recovery policy applied |
 
-Không lưu token gốc trong database, log hoặc telemetry. Không trả token hash cho client hoặc đưa vào email thay cho token gốc.
+Never store the raw token in databases, logs, or telemetry. Never return the token hash to the client or place it in emails instead of the raw token.
 
-## 5. Ràng buộc token với account và purpose
+## 5. Binding Tokens to Account and Purpose
 
-Một token hợp lệ về mặt ngẫu nhiên vẫn có thể nguy hiểm nếu server dùng sai account hoặc mục đích. Token phải ràng buộc với:
+A randomly generated token can still be dangerous if the server applies it to the wrong account or purpose. Tokens must be bound to:
 
-- Account ID nội bộ đã xác định ở thời điểm yêu cầu.
-- Tenant/realm hoặc namespace account.
-- Purpose duy nhất.
-- Thao tác cụ thể, ví dụ đặt lại password hoặc xác minh email đang chờ.
-- Thời gian hết hạn.
-- Trạng thái chưa dùng và chưa thu hồi.
-- Policy hoặc assurance cần thiết để hoàn tất.
+- Internal account ID resolved at request time.
+- Tenant/realm or account namespace.
+- Single unique purpose.
+- Specific operation, such as resetting a password or verifying a pending email.
+- Expiration window.
+- Unused and unrevoked status.
+- Policy or assurance required for completion.
 
-Không lấy account ID từ request POST cuối cùng rồi áp token lên account đó. Account đích phải được xác định từ token record phía server. Nếu người dùng nhập email ở bước cuối, giá trị đó không được phép ghi đè subject đã ràng buộc.
+Never read an account ID from the final POST request and apply the token to that account. The target account must be read from the server-side token record. If the user enters an email on the final step, that input must not overwrite the bound subject.
 
-### Không dùng một token cho nhiều purpose
+### Never Reuse One Token Across Purposes
 
-Ví dụ, token `EMAIL_VERIFY` không được chấp nhận ở endpoint `PASSWORD_RESET`. Nếu một hệ thống dùng cùng bảng token, field purpose phải được kiểm tra chính xác tại mọi endpoint. Không dựa vào tên URL hoặc client-side flow để xác định purpose.
+For example, an `EMAIL_VERIFY` token must not be accepted at a `PASSWORD_RESET` endpoint. If a system shares one token table, the `purpose` field must be strictly checked at every endpoint. Never rely on URL paths or client-side flow state to determine purpose.
 
-### Token không phải quyền recovery vô hạn
+### Tokens Do Not Grant Unlimited Recovery Rights
 
-Nếu policy yêu cầu MFA, proofing bổ sung hoặc manual review cho account đặc quyền, token email không được tự động nâng account lên trạng thái đã đáp ứng các điều kiện đó. Recovery link chỉ là một bằng chứng trong quy trình, thường là bằng chứng kiểm soát hộp thư tại thời điểm nhận link.
+If policy requires MFA, supplemental proofing, or manual review for privileged accounts, an email token must not automatically mark the account as having satisfied those requirements. A recovery link is merely one piece of evidence in the workflow—typically proving mailbox control at receipt time.
 
-## 6. Thời hạn, một lần sử dụng và thu hồi
+## 6. Expiration, Single Use, and Revocation
 
-Recovery link nên có TTL ngắn và phù hợp với rủi ro, trải nghiệm người dùng và khả năng vận hành. Không có một con số phù hợp cho mọi dịch vụ. Link đặt lại password thường chỉ có hiệu lực trong một khoảng ngắn đủ để người dùng mở email và hoàn tất thao tác.
+Recovery links should have a short TTL balanced across risk, user experience, and operational reliability. No single duration suits every service. Password reset links typically remain valid only long enough for a user to open their email and finish the action.
 
-### 6.1. Hết hạn
+### 6.1. Expiration
 
-- Lưu `expires_at` ở server và kiểm tra ở thời điểm consume, không tin client clock.
-- Dùng UTC và đồng hồ hệ thống được đồng bộ.
-- Không gia hạn token cũ chỉ vì người dùng mở landing page.
-- Nếu cần link mới, phát hành token mới và áp dụng policy thu hồi token cũ.
-- Không để token sống vô hạn hoặc dựa vào việc email còn trong hộp thư.
+- Store `expires_at` server-side and check it at consumption time; never trust client clocks.
+- Use UTC and synchronized system clocks.
+- Do not extend an old token simply because the user opened the landing page.
+- If a fresh link is needed, issue a new token and apply old-token revocation policy.
+- Never allow tokens to live indefinitely or depend on whether the email remains in the inbox.
 
-### 6.2. One-time use
+### 6.2. One-Time Use
 
-Token chỉ được sử dụng thành công một lần. Kiểm tra và consume cần nguyên tử, tránh hai request đồng thời cùng vượt qua trạng thái chưa dùng.
+A token may be used successfully only once. Verification and consumption must be atomic so two concurrent requests cannot both pass the unused check.
 
 ~~~sql
 UPDATE recovery_token
@@ -200,49 +200,49 @@ WHERE token_hash = :tokenHash
   AND expires_at > CURRENT_TIMESTAMP;
 ~~~
 
-Chỉ khi số dòng cập nhật là đúng một, request mới được phép tiếp tục. Trong cùng transaction database, server cập nhật password verifier và các trạng thái liên quan. Nếu cập nhật password thất bại, transaction phải rollback hoặc dùng cơ chế nhất quán tương đương để tránh token bị consume nhưng password chưa đổi mà không có đường retry hợp lệ.
+Only when exactly one row is updated may the request proceed. Within the same database transaction, the server updates the password verifier and related state. If the password update fails, the transaction must roll back or use an equivalent consistency mechanism so a token is not consumed without changing the password and without a valid retry path.
 
-### 6.3. Nhiều link đang hoạt động
+### 6.3. Multiple Active Links
 
-Khi người dùng yêu cầu nhiều link:
+When a user requests multiple links:
 
-- Có thể thu hồi token cũ khi phát token mới cho cùng purpose/account.
-- Hoặc chỉ cho phép một số lượng nhỏ token song song theo policy.
-- Response và email phải làm rõ link mới nhất có thể vô hiệu link trước.
-- Không để attacker spam recovery request khiến nạn nhân liên tục nhận link mới và vô tình dùng link hết hiệu lực.
-- Áp dụng cooldown/rate limit và cảnh báo khi có hành vi bất thường.
+- Old tokens may be revoked when issuing a new token for the same purpose/account.
+- Alternatively, allow only a small number of concurrent tokens per policy.
+- Responses and emails should clarify that the newest link may invalidate prior links.
+- Prevent attackers from spamming recovery requests to flood the victim with new links and cause them to click invalidated ones.
+- Enforce cooldowns/rate limits and alert on anomalous behavior.
 
-### 6.4. Revoke trước hạn
+### 6.4. Premature Revocation
 
-Token có thể bị thu hồi khi:
+Tokens may be revoked when:
 
-- Người dùng hủy recovery.
-- Password hoặc email đã được thay đổi qua một kênh khác.
-- Account bị khóa, disable hoặc có incident.
-- Một token mới thay thế token cũ.
-- Risk policy phát hiện request đáng ngờ.
-- Admin/reviewer hủy quy trình theo phê duyệt.
+- The user cancels recovery.
+- The password or email is changed via another channel.
+- The account is locked, disabled, or under an incident.
+- A newer token supersedes the old token.
+- Risk policy flags a suspicious request.
+- An administrator/reviewer cancels the workflow per approval.
 
-Revocation phải được kiểm tra ở bước consume, không chỉ ở bước GET landing page.
+Revocation must be checked at consumption time, not only on the GET landing page.
 
-## 7. Email scanners, link previews và GET an toàn
+## 7. Email Scanners, Link Previews, and Safe GET Handling
 
-Email gateway, antivirus, anti-phishing service, chat app và link preview có thể tự động mở URL để kiểm tra trước khi người dùng nhấn. Nếu endpoint GET lập tức tiêu thụ token hoặc đổi password, scanner có thể làm link mất hiệu lực.
+Email gateways, antivirus tools, anti-phishing services, chat apps, and link previews may automatically fetch URLs for inspection before the user clicks. If the GET endpoint immediately consumes the token or resets the password, scanners can break the link.
 
-### Thiết kế GET/POST
+### GET/POST Separation
 
-- `GET /recovery/continue?token=...` chỉ kiểm tra sơ bộ và hiển thị trang xác nhận; không thay đổi password, email hoặc authenticator.
-- Không consume token chỉ vì có HTTP GET, HEAD hoặc request prefetch.
-- Landing page tạo một recovery transaction ngắn hạn, ràng buộc với browser context và CSRF token.
-- Người dùng bấm nút xác nhận; browser gửi POST.
-- POST kiểm tra transaction, CSRF, token purpose, expiry và trạng thái one-time rồi consume nguyên tử.
-- Không tự động submit form ngay khi trang tải; scanner có thể thực thi JavaScript.
+- `GET /recovery/continue?token=...` performs only preliminary checks and renders a confirmation page; it does not alter passwords, emails, or authenticators.
+- Never consume tokens on HTTP GET, HEAD, or prefetch requests.
+- The landing page creates a short-lived recovery transaction bound to the browser context and a CSRF token.
+- The user clicks confirm; the browser sends a POST request.
+- POST validates the transaction, CSRF, token purpose, expiry, and single-use status, then consumes atomically.
+- Do not auto-submit the form on page load; scanners can execute JavaScript.
 
-Một scanner nâng cao có thể tương tác với trang hoặc thực hiện request nhiều loại. Vì vậy, GET/POST separation giảm rủi ro phổ biến nhưng không phải bảo đảm tuyệt đối. Với account có hậu quả cao, cần thêm bước xác nhận độc lập hoặc assurance mạnh hơn.
+Advanced scanners may interact with pages or issue various requests. Thus, GET/POST separation mitigates common issues without being an absolute guarantee. For high-impact accounts, require independent confirmation steps or stronger assurance.
 
-### Recovery transaction trong browser
+### Browser Recovery Transaction
 
-Sau khi GET kiểm tra token, server có thể tạo một transaction tạm thời và đặt cookie ngắn hạn:
+After GET validates the token, the server can create a temporary transaction and set a short-lived cookie:
 
 ~~~http
 Set-Cookie: __Host-recovery-tx=<opaque-reference>; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600
@@ -250,34 +250,34 @@ Cache-Control: no-store
 Referrer-Policy: no-referrer
 ~~~
 
-Cookie này chỉ tham chiếu recovery transaction, không phải session đăng nhập. Nó nên có TTL rất ngắn, scope host-only, không được gửi tới subdomain khác và chỉ được dùng tại endpoint recovery. POST cuối cần CSRF token hoặc cơ chế anti-CSRF phù hợp.
+This cookie references only the recovery transaction, not a login session. It should have a very short TTL, host-only scope, never be sent to other subdomains, and be accepted only at recovery endpoints. The final POST requires a CSRF token or suitable anti-CSRF protection.
 
-Không gắn transaction tạm với mọi session đăng nhập đang có theo cách có thể ghi đè login state. Nếu người dùng mở link trên thiết bị khác, transaction được tạo riêng trong browser đó.
+Do not bind temporary transactions to existing signed-in sessions in ways that could overwrite login state. If a user opens the link on a different device, the transaction is created independently in that browser.
 
-## 8. URL leakage và bảo vệ landing page
+## 8. URL Leakage and Protecting the Landing Page
 
-Token trong query string hoặc path có thể bị lưu ở:
+Tokens in query strings or paths can be recorded in:
 
-- Browser history và đồng bộ lịch sử.
-- Reverse proxy, CDN, WAF, application access log.
-- Analytics, monitoring, error reporting và session replay.
-- HTTP Referer khi landing page tải tài nguyên bên thứ ba.
-- Screenshot, clipboard, crash report hoặc extension độc hại.
-- Email gateway, link scanner và hệ thống hỗ trợ.
+- Browser history and history synchronization.
+- Reverse proxies, CDNs, WAFs, and application access logs.
+- Analytics, monitoring, error reporting, and session replay tools.
+- HTTP `Referer` headers when the landing page loads third-party assets.
+- Screenshots, clipboards, crash reports, or malicious browser extensions.
+- Email gateways, link scanners, and support systems.
 
-### Biện pháp giảm rò rỉ
+### Leakage Mitigations
 
-1. Chỉ dùng HTTPS và host recovery cố định, có chứng chỉ hợp lệ.
-2. Dùng `Referrer-Policy: no-referrer`.
-3. Đặt `Cache-Control: no-store` và tránh cache URL chứa token ở CDN/proxy/browser.
-4. Không tải analytics, quảng cáo, font, image hoặc script bên thứ ba trên trang có token.
-5. Redact query/path token ở access log, tracing, APM và error reporting.
-6. Sau khi server xác nhận token và tạo recovery transaction tạm, redirect tới URL sạch không còn token.
-7. Không hiển thị token trong HTML, DOM, JavaScript console hoặc thông báo lỗi.
-8. Hạn chế extension/script trên trang recovery; dùng CSP nghiêm ngặt.
-9. Không đưa token vào Referer hoặc liên kết điều hướng tới host khác.
+1. Use HTTPS exclusively with a fixed recovery host and valid certificates.
+2. Set `Referrer-Policy: no-referrer`.
+3. Set `Cache-Control: no-store` and prevent CDN/proxy/browser caching of URLs containing tokens.
+4. Load no third-party analytics, ads, fonts, images, or scripts on pages handling tokens.
+5. Redact query/path tokens in access logs, tracing, APM, and error reporting.
+6. After the server validates the token and creates a temporary recovery transaction, redirect to a clean URL without the token.
+7. Never render the token in HTML, DOM, JavaScript console, or error messages.
+8. Restrict scripts/extensions on the recovery page; enforce a strict CSP.
+9. Never expose the token in `Referer` headers or navigation links to external hosts.
 
-Ví dụ header cho landing page:
+Example headers for the landing page:
 
 ~~~http
 Cache-Control: no-store
@@ -287,109 +287,109 @@ X-Content-Type-Options: nosniff
 Content-Security-Policy: default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'
 ~~~
 
-Không ghi raw token vào audit. Có thể ghi token reference không bí mật, request ID và reason code. Khi cần đối chiếu token, dùng hash/HMAC hoặc ID record nội bộ đã được kiểm soát.
+Never write raw tokens to audit logs. Record non-secret token references, request IDs, and reason codes. When correlation is needed, use hashes/HMACs or controlled internal record IDs.
 
-## 9. Host, domain và redirect trust
+## 9. Host, Domain, and Redirect Trust
 
-Không xây recovery URL bằng Host header tùy ý của request. Attacker có thể gửi Host giả hoặc khai thác cấu hình proxy để email recovery chứa link tới domain của attacker.
+Never build recovery URLs from an arbitrary request `Host` header. Attackers can spoof `Host` headers or exploit proxy misconfigurations so recovery emails contain links pointing to attacker-controlled domains.
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~java
 String link = "https://" + request.getHeader("Host")
     + "/recovery?token=" + token;
 ~~~
 
-Thiết kế an toàn hơn:
+Safer design:
 
-- Lấy origin từ cấu hình server đã triển khai, ví dụ `https://accounts.example.com`.
-- Nếu multi-tenant, map tenant tới domain đã được xác minh và allowlist; không dùng domain tự khai trong request.
-- Dùng URL builder để encode token đúng cách.
-- Không cho phép return URL ngoài danh sách route/domain đã phê duyệt.
-- Không redirect theo query parameter tùy ý sau recovery.
-- Kiểm tra cookie scope và host-only; tránh đặt recovery cookie ở Domain cha nếu không cần.
-- Bảo vệ subdomain recovery, DNS và certificate lifecycle; không để host cũ hoặc CNAME bị chiếm.
+- Read the origin from deployed server configuration, e.g., `https://accounts.example.com`.
+- In multi-tenant systems, map tenants to verified, allowlisted domains; never use request-supplied domains.
+- Use a URL builder to properly encode tokens.
+- Never allow return URLs outside approved routes or domains.
+- Never redirect to arbitrary query parameters after recovery.
+- Verify cookie scope and host-only flags; avoid scoping recovery cookies to a parent `Domain` unless necessary.
+- Protect recovery subdomains, DNS, and certificate lifecycles; do not leave stale hosts or dangling CNAMEs open to takeover.
 
-Email nên cho người dùng biết domain chính thức để kiểm tra. Nếu domain gửi mail hoặc link thay đổi, cần thông báo qua kênh đáng tin và kiểm soát chống phishing.
+Emails should inform users of the official domain to check. If the sending domain or link domain changes, communicate via trusted channels and apply anti-phishing controls.
 
-## 10. Account enumeration, spam và abuse controls
+## 10. Account Enumeration, Spam, and Abuse Controls
 
-Endpoint yêu cầu recovery không nên tiết lộ account có tồn tại hay không. Với cùng một input công khai, response nên tương tự:
+Recovery initiation endpoints must not leak whether an account exists. For any public input, responses should look uniform:
 
-> Nếu thông tin phù hợp với một tài khoản, hướng dẫn khôi phục sẽ được gửi tới kênh đã đăng ký.
+> If the information matches an account, recovery instructions will be sent to the registered channel.
 
-Không trả “email chưa đăng ký”, “account đã bị khóa” hoặc “không có số điện thoại này” nếu attacker có thể dùng endpoint để dò account.
+Never return "email not registered," "account locked," or "phone number not found" if attackers can use the endpoint to enumerate accounts.
 
-### Kiểm soát abuse
+### Abuse Controls
 
-- Rate limit theo identifier đã chuẩn hóa, IP/network, device/session, tenant và global.
-- Giới hạn số email được gửi trong một khoảng thời gian.
-- Cooldown giữa các lần gửi và chống spam vào hộp thư nạn nhân.
-- Phát hiện nhiều identifier từ một nguồn hoặc nhiều nguồn cùng nhắm vào một account.
-- Dùng CAPTCHA/bot challenge khi risk signal yêu cầu, có phương thức accessible thay thế.
-- Không khóa account chỉ vì có nhiều recovery request; attacker có thể tạo denial of service.
-- Ghi nhận request đáng ngờ và thông báo phù hợp mà không lộ trạng thái account.
-- Giới hạn chi phí gọi email provider và bảo vệ queue khỏi flood.
+- Rate-limit by normalized identifier, IP/network, device/session, tenant, and globally.
+- Cap the number of emails sent within a time window.
+- Enforce send cooldowns and protect victim inboxes from spam.
+- Detect many identifiers from a single source or many sources targeting a single account.
+- Use CAPTCHA/bot challenges when risk signals dictate, with accessible alternatives.
+- Do not lock accounts solely due to high recovery request volumes; attackers can weaponize that for denial of service.
+- Log suspicious requests and alert appropriately without leaking account status.
+- Cap email provider spend and protect queues against flooding.
 
-Không chỉ rate limit endpoint công khai. Endpoint resend, verify, cancel, recovery status và help desk cũng có thể bị lạm dụng hoặc dùng để enumerate.
+Rate-limit not only the public initiation endpoint—resend, verify, cancel, recovery status, and helpdesk endpoints can also be abused or used for enumeration.
 
-## 11. Recovery link và mức assurance
+## 11. Recovery Links and Assurance Levels
 
-Email link chỉ chứng minh người dùng có thể truy cập hộp thư hoặc URL tại thời điểm đó. Hộp thư có thể bị compromise, forward, đồng bộ trên thiết bị chung hoặc bị chiếm qua recovery yếu hơn. Vì vậy, recovery link không mặc định đủ cho mọi account.
+An email link only proves the actor can access the mailbox or URL at that moment. Mailboxes can be compromised, forwarded, synced on shared devices, or hijacked through weaker recovery. Therefore, recovery links are not universally sufficient for every account.
 
-| Account / hành động | Cách dùng recovery link |
+| Account / action | How to use recovery links |
 | --- | --- |
-| Account cá nhân rủi ro thấp | Có thể cho phép reset password nếu email đã xác minh và các abuse controls đạt |
-| Account chứa dữ liệu nhạy cảm | Cân nhắc thêm factor, thông báo, revoke session và risk review |
-| Account tài chính hoặc có giao dịch giá trị cao | Email link có thể chỉ là một bước; yêu cầu assurance bổ sung theo policy |
-| Admin/privileged account | Không nên chỉ dựa vào email link; cần credential dự phòng, phê duyệt độc lập hoặc quy trình mạnh hơn |
-| Account mất toàn bộ authenticator | Dùng quy trình recovery riêng, có proofing/step-up và audit; link email không tự khôi phục MFA |
+| Low-risk personal account | May permit password reset if email is verified and abuse controls pass |
+| Sensitive-data account | Consider extra factors, notifications, session revocation, and risk review |
+| Financial or high-value transaction account | Email link may serve as one step; require supplemental assurance per policy |
+| Admin/privileged account | Should not rely solely on email links; require backup credentials, independent approval, or stronger workflows |
+| Account missing all authenticators | Use a dedicated recovery flow with proofing/step-up and auditing; email links do not directly restore MFA |
 
-Policy nên phân biệt:
+Policy should distinguish:
 
-- **Mailbox control:** có quyền mở email/link.
-- **Account continuity:** có bằng chứng liên tục kiểm soát account từ trước.
-- **Identity proofing:** đã xác minh người với danh tính được tuyên bố.
-- **Authentication assurance:** mức độ mạnh của lần xác thực hiện tại.
-- **Authorization:** quyền được phép sau khi recovery.
+- **Mailbox control:** ability to open emails/links.
+- **Account continuity:** evidence of continuous prior account control.
+- **Identity proofing:** verification of the person against claimed identity.
+- **Authentication assurance:** strength of the current authentication event.
+- **Authorization:** permissions granted post-recovery.
 
-Không gộp các khái niệm này thành một cờ `verified=true`.
+Do not collapse these distinct concepts into a single `verified=true` flag.
 
-## 12. Sau khi recovery: credential, session và thông báo
+## 12. Post-Recovery: Credentials, Sessions, and Notifications
 
-Đặt lại password thành công không tự động làm mọi credential bị đánh cắp mất hiệu lực. Server cần có policy rõ ràng:
+Successfully resetting a password does not automatically invalidate all stolen credentials. The server needs clear policies:
 
-### Password
+### Passwords
 
-- Lưu password mới bằng password hashing scheme phù hợp và salt riêng.
-- Không gửi password mới qua email.
-- Không log password hoặc giữ trong telemetry.
-- Có thể yêu cầu đăng nhập lại thay vì tự động tạo session, đặc biệt khi recovery có assurance thấp.
+- Store the new password using a proper password hashing scheme and unique salt.
+- Never send new passwords via email.
+- Never log passwords or retain them in telemetry.
+- Consider requiring a fresh sign-in instead of auto-creating a session, especially when recovery assurance is low.
 
-### Sessions và tokens
+### Sessions and Tokens
 
-- Thu hồi session hiện tại hoặc toàn bộ session theo mức rủi ro.
-- Revoke refresh tokens và token family có liên quan.
-- Với JWT access token tự chứa, dùng cơ chế revocation/version hoặc TTL ngắn; đổi password không tự làm chữ ký JWT mất hiệu lực.
-- Không để recovery transaction trở thành session tổng quát.
-- Yêu cầu reauthentication trên thiết bị mới trước thao tác nhạy cảm.
+- Revoke the current session or all sessions based on risk level.
+- Revoke related refresh tokens and token families.
+- For self-contained JWT access tokens, enforce revocation/versioning or short TTLs; changing a password does not automatically invalidate existing JWT signatures.
+- Never allow a recovery transaction to become a general session.
+- Require reauthentication on new devices before sensitive actions.
 
-### Passkeys và MFA
+### Passkeys and MFA
 
-- Không tự động xóa toàn bộ passkey/MFA nếu policy không yêu cầu; người dùng có thể cần credential còn kiểm soát.
-- Nếu nghi ngờ attacker đã thêm authenticator, revoke credential đó và yêu cầu đăng ký lại bằng quy trình tin cậy.
-- Khi mất MFA, không dùng email link đơn lẻ để âm thầm tắt MFA cho account đặc quyền.
-- Thông báo khi thêm/xóa authenticator, đổi password hoặc thay đổi recovery channel.
+- Do not automatically delete all passkeys/MFA unless policy requires it; users may still need credentials they control.
+- If an attacker is suspected of adding an authenticator, revoke that credential and require re-enrollment via a trusted workflow.
+- When MFA is lost, never use a standalone email link to silently disable MFA on privileged accounts.
+- Send notifications when authenticators are added/removed, passwords change, or recovery channels change.
 
-### Email và audit
+### Email and Auditing
 
-Gửi thông báo hoàn tất tới kênh đã xác minh, nêu account đã được cập nhật và cách báo cáo nếu không phải người dùng thực hiện. Thông báo không chứa token hoặc password. Lưu audit gồm request reference, token record ID, purpose, decision, timestamp, credential version và các session/token đã revoke.
+Send completion notifications to verified channels stating the account was updated and how to report unauthorized changes. Notifications must contain no tokens or passwords. Audit records should capture request reference, token record ID, purpose, decision, timestamp, credential version, and revoked sessions/tokens.
 
-## 13. Java/Spring: tạo và consume recovery token
+## 13. Java/Spring: Generating and Consuming Recovery Tokens
 
-Ví dụ dưới đây minh họa nguyên tắc. Cần dùng CSPRNG, transaction database, secret manager và framework bảo mật được hỗ trợ trong ứng dụng thực tế.
+The example below illustrates core principles. Production applications must use CSPRNGs, database transactions, secret managers, and supported security frameworks.
 
-### 13.1. Tạo token
+### 13.1. Generating Tokens
 
 ~~~java
 String createRecoveryToken() {
@@ -408,9 +408,9 @@ String tokenDigest(String rawToken) {
 }
 ~~~
 
-Tạo token xong, lưu digest cùng account, purpose, expiry và trạng thái. Gửi raw token một lần qua mail provider; không ghi token vào log hoặc database. Nếu dùng HMAC, key phải được quản lý riêng và có kế hoạch rotation.
+Once generated, store the digest alongside account, purpose, expiry, and state. Send the raw token once through the mail provider; never write it to logs or databases. If HMAC is used, keys must be managed separately with a rotation plan.
 
-### 13.2. Kiểm tra GET không consume
+### 13.2. Non-Consuming GET Validation
 
 ~~~java
 RecoveryLandingResult openRecoveryLink(String rawToken) {
@@ -428,7 +428,7 @@ RecoveryLandingResult openRecoveryLink(String rawToken) {
         return RecoveryLandingResult.invalidOrExpired();
     }
 
-    // Tạo transaction tạm có TTL ngắn; chưa consume token gốc.
+    // Create short-lived temporary transaction; do not consume original token yet.
     RecoveryBrowserTransaction browserTx =
         recoveryTransactions.create(record.id(), record.accountId());
 
@@ -436,9 +436,9 @@ RecoveryLandingResult openRecoveryLink(String rawToken) {
 }
 ~~~
 
-Landing response đặt cookie transaction `Secure`, `HttpOnly`, `SameSite` phù hợp, `Path=/`, host-only và `Cache-Control: no-store`. Sau đó redirect tới URL sạch. Không đưa raw token vào response HTML.
+The landing response sets a transaction cookie with `Secure`, `HttpOnly`, appropriate `SameSite`, `Path=/`, host-only scope, and `Cache-Control: no-store`. It then redirects to a clean URL without exposing the raw token in HTML.
 
-### 13.3. Consume nguyên tử khi người dùng xác nhận
+### 13.3. Atomic Consumption on User Confirmation
 
 ~~~java
 RecoveryResult confirmPasswordReset(
@@ -479,93 +479,93 @@ RecoveryResult confirmPasswordReset(
 }
 ~~~
 
-Đây là pseudocode, không phải implementation hoàn chỉnh. Cần bảo đảm:
+This is pseudocode, not a complete implementation. Ensure:
 
-- Token record và browser transaction được ràng buộc với cùng account/purpose.
-- Consume token, đổi password, revoke trạng thái và consume browser transaction có tính nhất quán.
-- Xử lý rollback, retry và lỗi gửi thông báo sau commit.
-- Không trả thông tin account tồn tại cho client.
-- Password verifier dùng Argon2id, scrypt hoặc thuật toán chuyên dụng phù hợp với policy và benchmark.
-- Xóa/ghi đè buffer password khi có thể; tránh giữ dữ liệu bí mật lâu hơn cần thiết.
-- Kiểm tra account state và risk policy tại thời điểm consume, không chỉ lúc gửi email.
+- Token records and browser transactions are bound to the same account and purpose.
+- Token consumption, password update, state revocation, and browser transaction consumption remain consistent.
+- Rollbacks, retries, and post-commit notification failures are properly handled.
+- Account existence is never disclosed to clients.
+- Password verifiers use Argon2id, scrypt, or a dedicated algorithm tuned per policy and benchmarks.
+- Password buffers are cleared/overwritten where feasible; avoid retaining secrets longer than necessary.
+- Account state and risk policy are re-evaluated at consumption time, not only when sending the email.
 
-## 14. Các lỗi recovery link thường gặp
+## 14. Common Recovery Link Mistakes
 
-| Lỗi | Hậu quả | Kiểm soát |
+| Mistake | Consequence | Control |
 | --- | --- | --- |
-| Token dựa trên timestamp hoặc ID tăng dần | Attacker đoán link | CSPRNG, entropy cao |
-| Lưu raw token trong database | Database leak dẫn tới account takeover | Lưu hash/HMAC |
-| Token không gắn purpose | Token xác minh email có thể reset password | Purpose-specific validation |
-| Token không gắn account phía server | Có thể áp token lên account do client chọn | Account ID lấy từ token record |
-| Token không hết hạn | Link cũ tồn tại lâu | TTL server-side |
-| Token dùng nhiều lần | Replay và nhiều lần đổi credential | Atomic one-time consume |
-| GET lập tức consume token | Scanner/link preview làm hỏng link | GET không consume; POST xác nhận |
-| Token xuất hiện trong access log | Lộ bearer credential | Redaction ở proxy, app, APM và analytics |
-| Trang recovery tải script bên thứ ba | Token có thể rò qua Referer/JS | No-referrer, CSP, không third-party resources |
-| Dùng Host header để tạo link | Email có thể trỏ tới domain attacker | Origin từ cấu hình allowlist |
-| Return URL tùy ý | Open redirect/phishing | Internal route hoặc exact allowlist |
-| Response phân biệt account tồn tại | Account enumeration | Response chung, rate limit |
-| Rate limit chỉ theo IP | NAT bypass hoặc khóa nhầm nhiều người | Nhiều chiều giới hạn và risk policy |
-| Email link tự động đăng nhập đầy đủ | Kênh email trở thành bypass MFA | Recovery scope tối thiểu, policy assurance |
-| Đổi password nhưng giữ mọi session | Session attacker tiếp tục hoạt động | Revoke session/refresh theo policy |
-| Link mới không thu hồi link cũ | Nhiều token cùng có hiệu lực ngoài ý muốn | Token replacement/revocation policy |
-| Recovery cho admin chỉ dựa vào email | Bypass kiểm soát đặc quyền | Step-up, independent approval hoặc proofing |
-| Không thông báo sau recovery | Người dùng không phát hiện takeover | Security notification và incident path |
+| Tokens based on timestamps or sequential IDs | Attackers guess links | CSPRNG, high entropy |
+| Storing raw tokens in database | Database leak leads to account takeover | Store hash/HMAC |
+| Tokens not bound to purpose | Email verification token resets passwords | Purpose-specific validation |
+| Tokens not bound to account server-side | Token can be applied to client-chosen account | Read account ID from token record |
+| Non-expiring tokens | Old links persist indefinitely | Server-side TTL |
+| Reusable tokens | Replay and repeated credential changes | Atomic single-use consumption |
+| GET immediately consumes token | Scanners/previews break the link | Non-consuming GET; POST confirmation |
+| Token appears in access logs | Bearer credential exposure | Redaction at proxy, app, APM, and analytics |
+| Recovery page loads third-party scripts | Token leaks via `Referer`/JS | `no-referrer`, CSP, no third-party resources |
+| Building links from `Host` header | Emails can point to attacker domain | Origin from allowlisted configuration |
+| Arbitrary return URLs | Open redirect/phishing | Internal route or exact allowlist |
+| Responses distinguish existing accounts | Account enumeration | Generic responses, rate limits |
+| IP-only rate limiting | NAT bypass or collateral lockouts | Multi-dimensional limits and risk policy |
+| Email link auto-logs in with full privileges | Email channel becomes an MFA bypass | Minimal recovery scope, assurance policy |
+| Password changed while keeping all sessions | Attacker sessions remain active | Revoke sessions/refresh tokens per policy |
+| New link does not revoke old link | Multiple tokens remain active unexpectedly | Token replacement/revocation policy |
+| Admin recovery relying solely on email | Privileged control bypass | Step-up, independent approval, or proofing |
+| No post-recovery notification | Users fail to notice takeovers | Security notifications and incident path |
 
-## 15. Ma trận kiểm thử recovery link
+## 15. Recovery Link Testing Matrix
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Token được tạo bằng CSPRNG | Đủ entropy, không suy ra từ account/time |
-| Database token bị đọc | Chỉ có digest/HMAC, không dùng trực tiếp làm link |
-| Token sai hoặc không tồn tại | Response chung, không tiết lộ account |
-| Token đúng nhưng purpose sai | Từ chối |
-| Token thuộc account A nhưng client gửi account B | Bỏ qua account client; chỉ xử lý subject đã ràng buộc hoặc từ chối |
-| Token hết hạn | Từ chối theo server clock |
-| Token đã revoke | Từ chối |
-| Token đã consume | Từ chối replay |
-| Hai POST consume đồng thời | Chỉ một request thành công |
-| GET link từ email scanner | Không consume token, không đổi credential |
-| HEAD hoặc preview request | Không làm thay đổi trạng thái recovery |
-| User bấm xác nhận và POST hợp lệ | Consume một lần, cập nhật credential |
-| POST thiếu/sai CSRF hoặc browser transaction | Từ chối |
-| Token bị copy sang host ngoài | Host allowlist và browser transaction không cấp quyền ở host lạ |
-| Host header giả khi tạo email | Link vẫn dùng origin từ cấu hình tin cậy |
-| URL chứa token xuất hiện trong log | Redaction test phát hiện và loại bỏ |
-| Landing page tải tài nguyên bên thứ ba | CSP/no-referrer policy ngăn rò rỉ |
-| Return URL là domain ngoài | Từ chối hoặc dùng route nội bộ mặc định |
-| Nhiều recovery request trong thời gian ngắn | Throttle/cooldown; không khóa account tùy tiện |
-| Account đặc quyền chỉ có email link | Không tự động bỏ qua assurance bổ sung |
-| Recovery thành công | Session/token được revoke theo policy và thông báo được gửi |
-| Mail provider lỗi sau khi tạo token | Queue/retry có kiểm soát; không log raw token |
-| Account bị disable giữa GET và POST | POST kiểm tra lại account state và từ chối |
-| Người dùng yêu cầu link mới | Token cũ được thay thế hoặc xử lý theo concurrency policy |
+| Token generated via CSPRNG | High entropy; cannot be derived from account/time |
+| Token database read | Contains only digests/HMACs; unusable directly as links |
+| Invalid or nonexistent token | Generic response; does not disclose account |
+| Valid token with wrong purpose | Rejected |
+| Token belongs to account A, client submits account B | Ignore client account; process only bound subject or reject |
+| Expired token | Rejected per server clock |
+| Revoked token | Rejected |
+| Already consumed token | Replay rejected |
+| Two concurrent POST consumes | Only one succeeds |
+| GET request from email scanner | Does not consume token or change credentials |
+| HEAD or preview request | Causes no recovery state change |
+| User clicks confirm and sends valid POST | Consumed once, credential updated |
+| POST missing/invalid CSRF or browser transaction | Rejected |
+| Token copied to external host | Host allowlist and browser transaction grant no access on foreign hosts |
+| Spoofed `Host` header when triggering email | Link still uses trusted configured origin |
+| URL with token appears in logs | Redaction tests detect and strip it |
+| Landing page loads third-party assets | CSP/`no-referrer` prevents leakage |
+| Return URL points to external domain | Rejected or defaults to internal route |
+| Burst of recovery requests | Throttled/cooled down; no arbitrary account lockout |
+| Privileged account with only an email link | Does not automatically bypass supplemental assurance |
+| Successful recovery | Sessions/tokens revoked per policy and notification sent |
+| Mail provider fails after token creation | Controlled queue/retry; raw token not logged |
+| Account disabled between GET and POST | POST rechecks account state and rejects |
+| User requests a new link | Old token replaced or handled per concurrency policy |
 
-### Tình huống thực hành
+### Practical Case Exercise
 
-Một ứng dụng gửi email reset password với link có token ngẫu nhiên. Endpoint GET lập tức đánh dấu token đã dùng rồi chuyển tới form đặt mật khẩu. Người dùng báo link hết hạn ngay khi mở email. Access log lưu đầy đủ query string, và URL được tạo từ Host header của request. Sau khi reset, các session đang đăng nhập trên thiết bị khác vẫn hoạt động.
+An application sends password reset emails containing a link with a random token. The GET endpoint immediately marks the token as used and redirects to a password entry form. Users report that links expire the moment they open their email. Access logs record full query strings, and URLs are built from the request's `Host` header. After reset, sessions signed in on other devices stay active.
 
-**Yêu cầu:** xác định các lỗi và thiết kế lại luồng.
+**Task:** Identify the flaws and redesign the flow.
 
-**Hướng giải:**
+**Solution Outline:**
 
-1. Kiểm tra email gateway/link scanner; chuyển GET thành bước kiểm tra không consume và không đổi credential.
-2. Tạo recovery browser transaction ngắn hạn, cookie host-only `Secure`, `HttpOnly`, `SameSite` phù hợp; người dùng xác nhận bằng POST có CSRF.
-3. Lưu hash token, gắn account/purpose/expiry và consume nguyên tử khi POST hợp lệ.
-4. Redact token khỏi access log, proxy, APM và analytics; đặt `no-store`, `no-referrer`, CSP và redirect tới URL sạch.
-5. Tạo link từ origin cố định/allowlist, không lấy Host header; kiểm soát redirect đích.
-6. Sau reset, thu hồi session và refresh token theo policy; với JWT access token, áp dụng TTL/version/denylist/introspection phù hợp.
-7. Gửi thông báo bảo mật, ghi audit và theo dõi hoạt động sau recovery; yêu cầu assurance cao hơn với account đặc quyền.
+1. Account for email gateways/link scanners; change GET to a non-consuming check that alters no credentials.
+2. Create a short-lived browser recovery transaction with a host-only `Secure`, `HttpOnly`, appropriate `SameSite` cookie; require explicit user confirmation via POST with CSRF protection.
+3. Store hashed tokens, bind account/purpose/expiry, and atomically consume on valid POST.
+4. Redact tokens from access logs, proxies, APM, and analytics; set `no-store`, `no-referrer`, CSP, and redirect to a clean URL.
+5. Build links from a fixed/allowlisted origin instead of `Host` headers; strictly control redirect targets.
+6. After reset, revoke sessions and refresh tokens per policy; for JWT access tokens, apply suitable TTLs, versioning, denylists, or introspection.
+7. Send security notifications, write audit logs, and monitor post-recovery activity; enforce higher assurance for privileged accounts.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. **Recovery link chứng minh điều gì?** Chủ thể đang thao tác nắm được link hoặc hộp thư tại thời điểm đó; không tự chứng minh danh tính pháp lý hay assurance cao.
-2. **Vì sao token cần được hash khi lưu?** Giảm hậu quả nếu database bị đọc; attacker không thể dùng digest như raw bearer token.
-3. **Vì sao GET không nên consume token?** Email scanner, crawler và link preview có thể tự mở URL trước người dùng.
-4. **Làm sao ngăn replay?** TTL, trạng thái một lần, atomic consume, purpose binding và kiểm tra server-side ở thời điểm xác nhận.
-5. **Vì sao cần response chung cho recovery request?** Để attacker không dò được account tồn tại qua endpoint công khai.
-6. **Vì sao không lấy host từ request để tạo recovery URL?** Host header có thể bị giả mạo hoặc proxy cấu hình sai, khiến link trỏ tới domain attacker.
-7. **Recovery link có thay thế MFA không?** Không mặc định. Assurance của link phụ thuộc bảo mật hộp thư và policy của account; account nhạy cảm cần bước bổ sung.
-8. **Sau reset password cần làm gì với session?** Revoke session/refresh token theo policy, đánh giá JWT còn hiệu lực, thông báo và audit.
+1. **What does a recovery link prove?** That the actor holds the link or mailbox at that moment; it does not prove legal identity or high assurance on its own.
+2. **Why must tokens be hashed before storage?** To limit damage if the database is leaked; attackers cannot use digests as raw bearer tokens.
+3. **Why shouldn't GET consume a token?** Email scanners, crawlers, and link previews can prefetch URLs ahead of the user.
+4. **How is replay prevented?** Short TTL, single-use state, atomic consumption, purpose binding, and server-side verification at confirmation time.
+5. **Why return generic responses for recovery requests?** So attackers cannot enumerate existing accounts through public endpoints.
+6. **Why shouldn't recovery URLs take the host from request headers?** Spoofed `Host` headers or misconfigured proxies can make links point to attacker domains.
+7. **Does a recovery link replace MFA?** Not by default. Its assurance depends on mailbox security and account policy; sensitive accounts require additional steps.
+8. **What must happen to sessions after a password reset?** Revoke sessions/refresh tokens per policy, handle still-valid JWTs, notify, and audit.
 
-**Ghi nhớ:** Recovery link là bearer credential có quyền rất nhạy cảm. Hãy tạo token entropy cao bằng CSPRNG, chỉ lưu hash, ràng buộc account/purpose/expiry, để GET không tiêu thụ link, yêu cầu POST xác nhận có CSRF và consume nguyên tử. Bảo vệ URL khỏi log/Referer, dùng host cố định, không tiết lộ account existence, và sau recovery xử lý session, authenticator cùng thông báo theo mức assurance của account.
+**Key takeaway:** A recovery link is a highly sensitive bearer credential. Generate high-entropy tokens via CSPRNG, store only hashes, bind account/purpose/expiry, ensure GET never consumes the link, require CSRF-protected POST confirmation, and consume atomically. Shield URLs from logs and `Referer` headers, use fixed origins, avoid disclosing account existence, and handle post-recovery sessions, authenticators, and notifications commensurate with account assurance.

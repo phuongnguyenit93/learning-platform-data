@@ -1,82 +1,82 @@
-# Role hierarchy: phân cấp và kế thừa vai trò trong RBAC
+# Role hierarchy: role partitioning and inheritance in RBAC
 
-## 1. Role hierarchy giải quyết vấn đề gì?
+## 1. What problem does role hierarchy solve?
 
-Một nền tảng học tập có các vai trò đọc khóa học, biên tập khóa học và quản lý nội dung. Người biên tập cần quyền đọc trước khi sửa; người quản lý nội dung có thể cần toàn bộ quyền biên tập cùng một số quyền bổ sung.
+A learning platform has roles for reading courses, editing courses, and managing content. Editors need read access before editing; content managers may need all editing permissions plus several additional permissions.
 
-Nếu mỗi vai trò tự liệt kê lại tất cả permission, hệ thống dễ xuất hiện cấu hình không đồng nhất. Khi bổ sung một quyền đọc cần thiết, quản trị viên phải nhớ cập nhật nhiều vai trò. **Role hierarchy** biểu diễn quan hệ kế thừa để một vai trò sử dụng các quyền của vai trò khác theo một cấu trúc đã xác định.
+If every role lists all permissions again independently, the system easily develops inconsistent configurations. When a necessary read permission is added, administrators have to remember to update multiple roles. **Role hierarchy** expresses inheritance relationships so that one role uses the permissions of another role according to a defined structure.
 
-Trong cách hiểu dùng xuyên suốt bài:
+Throughout this lesson's convention:
 
-> Vai trò senior kế thừa permission của vai trò junior, cộng với permission được gán trực tiếp cho chính nó.
+> A senior role inherits the permissions of a junior role, plus the permissions directly assigned to itself.
 
-“Senior” và “junior” ở đây mô tả quan hệ quyền, không khẳng định cấp bậc nhân sự. Trưởng phòng không mặc nhiên phải được kế thừa quyền vận hành cơ sở dữ liệu của kỹ sư trong phòng.
+"Senior" and "junior" here describe permission relationships, not HR rank. A department manager does not automatically inherit the database operations permissions of engineers in their department.
 
-NIST phân biệt Hierarchical RBAC với RBAC chỉ có gán người dùng và permission vào role. Thành phần phân cấp bổ sung quan hệ giữa các role và khái niệm quyền, người dùng được cho phép thông qua quan hệ đó. [NIST RBAC FAQ](https://csrc.nist.gov/projects/role-based-access-control/faqs)
+NIST distinguishes Hierarchical RBAC from RBAC that only assigns users and permissions to roles. The hierarchical component adds relationships among roles and the notion of permissions and roles authorized through those relationships. [NIST RBAC FAQ](https://csrc.nist.gov/projects/role-based-access-control/faqs)
 
-Trong nền tảng IAM, hierarchy giúp tổ chức quyền có hệ thống, nhưng vẫn phải đi cùng phạm vi tài nguyên, vòng đời cấp quyền, thực thi ở backend và kiểm toán. Xác thực thành công qua mật khẩu, MFA hoặc SSO không tự làm người dùng đứng ở đỉnh hierarchy.
+In an IAM platform, hierarchy helps organize permissions systematically, but it must still be paired with resource scope, grant lifecycles, backend enforcement, and auditing. Successful authentication via password, MFA, or SSO does not place a user at the top of the hierarchy.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Đọc đúng chiều kế thừa và tính permission hiệu lực.
-- Phân biệt role được gán, role được phép kích hoạt và role đang hoạt động.
-- Thiết kế hierarchy có nhiều nhánh mà không mở rộng quyền ngoài ý muốn.
-- Giữ phạm vi tenant, tài nguyên và điều kiện khi khai triển quyền.
-- Đánh giá ảnh hưởng của việc thêm permission, thêm cạnh hoặc thu hồi quyền.
+- Read inheritance direction accurately and calculate effective permissions.
+- Distinguish assigned roles, authorized roles, and active roles.
+- Design multi-branch hierarchies without unintended privilege expansion.
+- Preserve tenant scope, resource scope, and conditions when expanding permissions.
+- Assess the impact of adding permissions, adding edges, or revoking access.
 
-## 2. Quy ước chiều kế thừa phải rõ ràng
+## 2. Inheritance direction conventions must be clear
 
-### 2.1. Quy ước dùng trong bài
+### 2.1. Convention used in this lesson
 
-Bài này viết:
+This lesson writes:
 
 ```text
 COURSE_EDITOR >= COURSE_READER
 ```
 
-với nghĩa:
+meaning:
 
 ```text
-COURSE_EDITOR là senior của COURSE_READER
-COURSE_EDITOR kế thừa permission của COURSE_READER
+COURSE_EDITOR is senior to COURSE_READER
+COURSE_EDITOR inherits the permissions of COURSE_READER
 ```
 
-Khi vẽ đồ thị, mũi tên chỉ từ role kế thừa sang role được kế thừa:
+When drawing a graph, the arrow points from the inheriting role to the inherited role:
 
 ```text
 COURSE_EDITOR --inherits--> COURSE_READER
 ```
 
-Theo quy ước này, bộ đánh giá bắt đầu ở `COURSE_EDITOR` rồi đi theo mũi tên để thu thập permission. Nói “permission được kế thừa lên senior” và vẽ mũi tên “senior đến junior” vẫn nhất quán, vì mũi tên ở đây biểu diễn quan hệ phụ thuộc, không biểu diễn luồng permission.
+Under this convention, the evaluator starts at `COURSE_EDITOR` and follows arrows to collect permissions. Saying "permissions are inherited up to senior" and drawing arrows "senior to junior" remain consistent because the arrows here represent a dependency relation, not permission flow.
 
-Một sản phẩm khác có thể vẽ hoặc đặt tên parent/child ngược lại. Trước khi cấu hình cần đọc chính xác ngữ nghĩa của sản phẩm; không suy ra quyền chỉ từ vị trí trên màn hình.
+Another product may draw or name parent/child in the reverse direction. Before configuring, read the exact semantics of the product; never infer permissions solely from screen layout.
 
-### 2.2. Những điều không suy ra từ quan hệ này
+### 2.2. What cannot be inferred from this relationship
 
-Nếu `COURSE_EDITOR >= COURSE_READER` thì:
+If `COURSE_EDITOR >= COURSE_READER`, then:
 
-- Editor nhận các permission của reader theo mô hình kế thừa đã chọn.
-- Reader không tự nhận permission riêng của editor.
-- Người được gán reader không tự được kích hoạt editor.
-- Editor không tự có quyền cấp role cho người khác.
-- Editor của tenant A không tự trở thành editor của tenant B.
+- Editor receives reader's permissions under the chosen inheritance model.
+- Reader does not automatically receive editor's own permissions.
+- Someone assigned reader cannot automatically activate editor.
+- Editor does not automatically get the permission to assign roles to others.
+- An editor in tenant A does not automatically become an editor in tenant B.
 
-Quyền quản lý role là các permission quản trị riêng. Nếu chúng thật sự được gán vào một role nằm trong hierarchy, chúng cũng có thể bị kế thừa; vì vậy phải kiểm soát chính nơi gán các permission này.
+Role management rights are separate administrative permissions. If they are genuinely assigned to a role within the hierarchy, they too can be inherited; therefore, where those permissions are assigned must be strictly controlled.
 
-## 3. Ví dụ một hierarchy có nhiều nhánh
+## 3. Example of a multi-branch hierarchy
 
-### 3.1. Permission được gán trực tiếp
+### 3.1. Directly assigned permissions
 
-Giả sử nền tảng định nghĩa bốn role:
+Suppose the platform defines four roles:
 
-| Role | Permission trực tiếp | Role được kế thừa trực tiếp |
+| Role | Direct permissions | Directly inherited roles |
 |---|---|---|
-| `COURSE_READER` | `course.read` | Không có |
+| `COURSE_READER` | `course.read` | None |
 | `COURSE_EDITOR` | `course.edit` | `COURSE_READER` |
 | `COURSE_EXPORTER` | `course.export` | `COURSE_READER` |
 | `CONTENT_STEWARD` | `course.archive` | `COURSE_EDITOR`, `COURSE_EXPORTER` |
 
-Đây là chính sách minh họa của bài. Một tổ chức có thể cần tách xuất dữ liệu hoặc lưu trữ khóa học khỏi quản lý nội dung; không nên sao chép hierarchy này nếu trách nhiệm thực tế khác.
+This is an illustrative policy for the lesson. An organization may need to separate data export or course archiving from content management; do not copy this hierarchy if actual responsibilities differ.
 
 ```mermaid
 flowchart TD
@@ -86,198 +86,198 @@ flowchart TD
     X -->|inherits| R
 ```
 
-`CONTENT_STEWARD` có hai nhánh kế thừa và cả hai đều đi đến `COURSE_READER`. Đây là cấu trúc hình thoi.
+`CONTENT_STEWARD` has two inheritance branches, both leading to `COURSE_READER`. This is a diamond structure.
 
-### 3.2. Permission hiệu lực
+### 3.2. Effective permissions
 
-| Role | Permission trực tiếp | Permission hiệu lực sau kế thừa |
+| Role | Direct permissions | Effective permissions after inheritance |
 |---|---|---|
 | `COURSE_READER` | `course.read` | `course.read` |
 | `COURSE_EDITOR` | `course.edit` | `course.read`, `course.edit` |
 | `COURSE_EXPORTER` | `course.export` | `course.read`, `course.export` |
 | `CONTENT_STEWARD` | `course.archive` | `course.read`, `course.edit`, `course.export`, `course.archive` |
 
-Permission được tính theo tập hợp. `course.read` xuất hiện qua hai đường không làm phát sinh hai quyền đọc khác nhau và không được tính hai lần.
+Permissions are computed as a set. `course.read` appearing along two paths does not produce two distinct read permissions and is not counted twice.
 
-Trong đồ thị này, editor và exporter không có quan hệ senior/junior với nhau. Cả hai đều kế thừa reader, nhưng editor không tự được xuất dữ liệu và exporter không tự được sửa nội dung.
+In this graph, editor and exporter have no senior/junior relationship to one another. Both inherit reader, yet editor does not automatically export data and exporter does not automatically edit content.
 
-### 3.3. Không bắt buộc có một role cao nhất
+### 3.3. A single top role is not required
 
-Có thể tồn tại nhiều nhánh không nối với nhau, chẳng hạn quản lý nội dung, hỗ trợ học viên và vận hành hạ tầng.
+Multiple disconnected branches can exist, such as content management, student support, and infrastructure operations.
 
-Không cần tạo một role “toàn quyền” chỉ để tất cả nhánh có chung một đỉnh. Việc gom các nhánh tạo ra một tập quyền mới có thể rất lớn và cần có lý do nghiệp vụ riêng.
+There is no need to create an "all-powerful" role merely so all branches share a single apex. Merging branches creates a new permission set that can be very large and requires its own business justification.
 
-## 4. Mô hình toán học tối thiểu
+## 4. Minimal mathematical model
 
-### 4.1. Quan hệ thứ tự bộ phận
+### 4.1. Partial order relation
 
-Ký hiệu `r >= q` có nghĩa r là senior của q, bao gồm cả trường hợp r và q là cùng một role.
+The notation `r >= q` means r is senior to q, including the case where r and q are the same role.
 
-Một hierarchy theo mô hình thứ tự bộ phận có ba tính chất:
+A hierarchy modeled as a partial order has three properties:
 
-| Tính chất | Nội dung | Ý nghĩa thiết kế |
+| Property | Statement | Design meaning |
 |---|---|---|
-| Phản xạ | `r >= r` | Một role sử dụng permission trực tiếp của chính nó |
-| Bắc cầu | Nếu `r >= q` và `q >= t`, thì `r >= t` | Kế thừa đi qua nhiều cấp |
-| Phản đối xứng | Nếu `r >= q` và `q >= r`, thì `r = q` | Hai role khác nhau không kế thừa vòng lẫn nhau |
+| Reflexive | `r >= r` | A role uses its own direct permissions |
+| Transitive | If `r >= q` and `q >= t`, then `r >= t` | Inheritance traverses across multiple levels |
+| Antisymmetric | If `r >= q` and `q >= r`, then `r = q` | Two distinct roles do not inherit each other in a cycle |
 
-Quan hệ phản xạ thuộc mô hình toán học. Bảng lưu cạnh trực tiếp thường không cần lưu `r -> r`; trong thiết kế minh họa, cạnh tự trỏ bị từ chối vì không mang thêm thông tin.
+Reflexivity belongs to the mathematical model. A table storing direct edges usually does not need to store `r -> r`; in the illustrative design, self-referencing edges are rejected because they add no information.
 
-Tài liệu đề xuất chuẩn RBAC của Ferraiolo và cộng sự mô tả hierarchy bằng quan hệ thứ tự bộ phận, trong đó senior nhận permission từ junior. Đây là tài liệu nền tảng năm 2000, không phải tuyên bố rằng mọi sản phẩm IAM hiện nay triển khai cùng một cơ chế. [A Proposed Standard for Role-Based Access Control, mục Hierarchical RBAC](https://csrc.nist.gov/csrc/media/projects/role-based-access-control/documents/rbac-std-draft.pdf)
+The proposed RBAC standard by Ferraiolo et al. describes hierarchy via a partial order relation in which senior roles acquire permissions from junior roles. This is a foundational document from 2000, not a claim that every current IAM product implements the exact same mechanism. [A Proposed Standard for Role-Based Access Control, Hierarchical RBAC section](https://csrc.nist.gov/csrc/media/projects/role-based-access-control/documents/rbac-std-draft.pdf)
 
-### 4.2. Công thức permission hiệu lực
+### 4.2. Formula for effective permissions
 
-Gọi:
-
-```text
-D(r) = tập permission được gán trực tiếp cho role r
-
-C(r) = tập gồm r và mọi role junior có thể đi tới từ r
-       bằng không hoặc nhiều cạnh inherits
-
-E(r) = tập permission hiệu lực của role r
-```
-
-Trong mô hình kế thừa permission thuần cộng của bài:
+Let:
 
 ```text
-E(r) = hợp của D(q), với mọi q thuộc C(r)
+D(r) = set of permissions directly assigned to role r
+
+C(r) = set consisting of r and all junior roles reachable from r
+       via zero or more inherits edges
+
+E(r) = effective permission set of role r
 ```
 
-Ví dụ:
+In this lesson's purely additive permission inheritance model:
+
+```text
+E(r) = union of D(q), for all q in C(r)
+```
+
+For example:
 
 ```text
 C(COURSE_EDITOR)
     = {COURSE_EDITOR, COURSE_READER}
 
 E(COURSE_EDITOR)
-    = {course.edit} hợp {course.read}
+    = {course.edit} union {course.read}
     = {course.edit, course.read}
 ```
 
-Nếu `r >= q`, ta có `E(q)` là tập con của `E(r)` trong mô hình này.
+If `r >= q`, then `E(q)` is a subset of `E(r)` in this model.
 
-Chiều ngược lại không được suy ra tự động: hai role có tập permission trùng nhau không bắt buộc phải có quan hệ kế thừa. Quan hệ hierarchy là cấu hình chính sách, không phải kết quả đoán từ các permission đang tình cờ giống nhau.
+The reverse cannot be inferred automatically: two roles having identical permission sets do not have to share an inheritance relation. Hierarchy relations are explicit policy configuration, not inferred from permissions that happen to match.
 
-### 4.3. Hierarchy tổng quát và cấu trúc cây
+### 4.3. General hierarchy vs. tree structure
 
-Một cấu trúc cây đơn giản hơn để vận hành, nhưng không biểu diễn được mọi trường hợp tái sử dụng quyền qua nhiều nhánh.
+A tree structure is simpler to operate, but cannot represent every case of reusing permissions across multiple branches.
 
-Các mô hình phân cấp tổng quát có thể hỗ trợ nhiều kế thừa như hình thoi ở ví dụ. Khả năng hỗ trợ hierarchy tổng quát hay giới hạn là một điểm cần phân biệt khi đánh giá công cụ. [The NIST Model for Role-Based Access Control: Towards a Unified Standard, mục Hierarchical RBAC](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=916402)
+General hierarchy models can support multiple inheritance like the diamond in the example. Whether general or limited hierarchies are supported is a point to distinguish when evaluating tools. [The NIST Model for Role-Based Access Control: Towards a Unified Standard, Hierarchical RBAC section](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=916402)
 
-Về lưu trữ, một đồ thị có hướng không chu trình của các cạnh giữa role khác nhau có thể biểu diễn hierarchy này; quan hệ đầy đủ được suy ra qua bao đóng bắc cầu và phản xạ.
+For storage, a directed acyclic graph of edges between distinct roles can represent this hierarchy; the full relation is derived via transitive and reflexive closure.
 
-Không cần tạo cạnh trực tiếp giữa mọi cặp đã có đường đi. Tuy nhiên, xóa một cạnh trực tiếp cũng chưa chắc xóa được quan hệ kế thừa nếu vẫn còn đường khác.
+You do not need to create direct edges between every pair that already has a path. However, deleting one direct edge does not necessarily remove the inheritance relation if another path remains.
 
-## 5. Role được gán, được phép và đang hoạt động
+## 5. Assigned, authorized, and active roles
 
-### 5.1. Phân biệt ba lớp
+### 5.1. Distinguishing three layers
 
-| Khái niệm | Ví dụ với Lan | Điều cần nhớ |
+| Concept | Example with Lan | Key takeaway |
 |---|---|---|
-| Role được gán trực tiếp | Lan được gán `CONTENT_STEWARD` | Đây là dữ liệu cấp quyền ban đầu |
-| Role được phép thông qua hierarchy | Steward và các junior tương ứng | Không cần ghi thêm nhiều assignment vật lý chỉ để tính kế thừa |
-| Role đang hoạt động trong phiên | Lan chọn dùng `COURSE_READER` | Phải nằm trong tập được phép và thỏa ràng buộc kích hoạt |
+| Directly assigned role | Lan is assigned `CONTENT_STEWARD` | This is the initial grant record |
+| Roles authorized via hierarchy | Steward and corresponding juniors | No need to write extra physical assignments just to compute inheritance |
+| Active roles in a session | Lan chooses to use `COURSE_READER` | Must belong to the authorized set and satisfy activation constraints |
 
-Trong ví dụ có cơ chế kích hoạt role, Lan có thể dùng một role junior để chỉ đọc nội dung, thay vì kích hoạt steward trong mọi tác vụ.
+In examples with role activation, Lan can use a junior role just to read content rather than activating steward for every task.
 
-Bộ đánh giá có thể mô hình hóa:
+The evaluator can be modeled as:
 
 ```text
 AuthorizedRoles(user)
-    = hợp C(r) cho các role r được gán còn hiệu lực
+    = union of C(r) for effective assigned roles r
 
 ActiveRoles(session)
-    là tập con được phép của AuthorizedRoles(user)
+    is an allowed subset of AuthorizedRoles(user)
 
 SessionPermissions(session)
-    = hợp E(r) cho các role r đang hoạt động
+    = union of E(r) for active roles r
 ```
 
-Các công thức ở đây đang xét một phạm vi quyền xác định. Khi có nhiều tenant hoặc nhiều binding với phạm vi khác nhau, phải giữ nguyên phạm vi trên từng quyền như phần tiếp theo.
+These formulas consider a single defined permission scope. When multiple tenants or multiple bindings with different scopes exist, the scope on each permission must be preserved as shown in the next section.
 
-### 5.2. Kích hoạt senior mang theo permission kế thừa
+### 5.2. Activating a senior role brings inherited permissions
 
-Nếu phiên kích hoạt `CONTENT_STEWARD` theo mô hình kế thừa permission của bài, phiên sử dụng permission của toàn bộ nhánh junior liên quan.
+If a session activates `CONTENT_STEWARD` under this lesson's permission inheritance model, the session uses permissions from the entire associated junior branch.
 
-Không được cho rằng chỉ vì danh sách active role có một phần tử nên phiên chỉ có permission trực tiếp của role đó.
+Do not assume that because the active role list has only one element, the session only gets that role's direct permissions.
 
-Một số hệ thống có quy ước khác về kế thừa và kích hoạt. Cần phân biệt khả năng được kích hoạt một role với việc tự động có toàn bộ permission của role đó; không trộn hai cách diễn giải trong cùng phép tính.
+Some systems have different conventions for inheritance and activation. Distinguish being allowed to activate a role from automatically receiving all permissions of that role; do not mix two interpretations within the same calculation.
 
-### 5.3. Phiên và xác thực vẫn là vấn đề riêng
+### 5.3. Sessions and authentication remain separate concerns
 
-Role đang hoạt động không chứng minh phiên còn hợp lệ, tài khoản chưa bị khóa hoặc yêu cầu MFA đã được đáp ứng.
+An active role does not prove a session is still valid, the account is not locked, or MFA requirements were met.
 
-Khi tài khoản rời tổ chức hoặc bị thu hồi quyền, hệ thống cần xác định cách xử lý assignment, phiên, token và cache đang tồn tại. Đăng nhập lại không phải cơ chế duy nhất để cập nhật quyền, và cũng không nên mặc định người dùng phải tự đăng nhập lại thì việc thu hồi mới có tác dụng.
+When an account leaves the organization or has permissions revoked, the system needs to determine how existing assignments, sessions, tokens, and caches are handled. Re-login is not the only mechanism to update permissions, and one should not assume users must log in again for revocation to take effect.
 
-## 6. Giữ phạm vi tenant và tài nguyên khi kế thừa
+## 6. Preserving tenant and resource scope during inheritance
 
-### 6.1. Role binding có phạm vi
+### 6.1. Scoped role bindings
 
-Trong mô hình ứng dụng của bài, một binding có thể gồm:
+In this lesson's application model, a binding may consist of:
 
 ```text
 principal = user-lan
 role = CONTENT_STEWARD
 scope = tenant-a / course-collection-1
-validUntil = thời hạn được cấp
+validUntil = granted expiration
 ```
 
-Kế thừa mở rộng những hành động mà binding cho phép, nhưng không tự mở rộng `scope` sang tenant B hay sang mọi khóa học của tenant A.
+Inheritance expands the actions permitted by the binding, but does not automatically expand `scope` to tenant B or to all courses of tenant A.
 
-Việc thêm scope và thời hạn là phần thiết kế ứng dụng quanh mô hình role; không phải yêu cầu mọi triển khai RBAC đều có cùng schema binding.
+Adding scope and expiration is application design around the role model; not every RBAC implementation is required to have the exact same binding schema.
 
-### 6.2. Tránh tích chéo role và scope
+### 6.2. Avoiding Cartesian products of roles and scopes
 
-Lan có hai binding:
+Lan has two bindings:
 
 ```text
-COURSE_EDITOR tại tenant-a
-COURSE_READER tại tenant-b
+COURSE_EDITOR in tenant-a
+COURSE_READER in tenant-b
 ```
 
-Một cách tính sai là:
+An incorrect calculation is:
 
 ```text
 roles = {COURSE_EDITOR, COURSE_READER}
 tenants = {tenant-a, tenant-b}
 
-cho phép mọi tổ hợp role và tenant
+allow every combination of role and tenant
 ```
 
-Cách này vô tình tạo quyền editor tại tenant B.
+This accidentally creates editor permissions in tenant B.
 
-Cách đúng cho thiết kế của bài là giữ mỗi binding như một đơn vị:
+The right approach for this lesson's design is keeping each binding as a unit:
 
 ```text
 binding 1:
-    course.edit và course.read trong tenant-a
+    course.edit and course.read within tenant-a
 
 binding 2:
-    course.read trong tenant-b
+    course.read within tenant-b
 ```
 
-Phép khai triển hierarchy không được làm mất quan hệ giữa role, chủ thể và phạm vi gốc.
+Hierarchy expansion must not sever the relationship between role, subject, and original scope.
 
-### 6.3. Permission có điều kiện không được làm phẳng tùy ý
+### 6.3. Conditional permissions must not be flattened arbitrarily
 
-Một permission thực tế có thể là một phát biểu gồm action, phạm vi tài nguyên và điều kiện, thay vì chỉ là chuỗi `course.read`.
+A real permission may be a statement consisting of action, resource scope, and conditions, rather than just the string `course.read`.
 
-Nếu junior chỉ được đọc khóa học đã công bố, kế thừa permission đó không tự xóa điều kiện “đã công bố”. Nếu senior có thêm grant đọc bản nháp, đó là một căn cứ cấp quyền riêng.
+If junior is only allowed to read published courses, inheriting that permission does not automatically erase the "published" condition. If senior has an additional grant to read drafts, that is a separate basis for authorization.
 
-Trong một binding, phạm vi sử dụng permission có thể được thiết kế là giao của phạm vi binding và phạm vi phát biểu permission. Các điều kiện toàn cục, chẳng hạn trạng thái tài khoản hoặc cấm tự phê duyệt, tiếp tục được đánh giá theo chính sách.
+Within one binding, usable permission scope may be designed as the intersection of the binding scope and the permission statement scope. Global conditions, such as account status or forbidding self-approval, continue to be evaluated per policy.
 
-Nếu chủ thể có nhiều binding hợp lệ, một binding khác có thể cấp quyền rộng hơn. Vì vậy cần phân biệt giới hạn của một grant với lệnh cấm có hiệu lực trên mọi grant. Ngữ nghĩa kết hợp allow/deny phải được định nghĩa rõ trong hệ thống sử dụng.
+If a subject has multiple valid bindings, another binding may grant broader permissions. Thus, one must distinguish a limitation on a single grant from a deny rule effective across all grants. Allow/deny combination semantics must be clearly defined in the system used.
 
-### 6.4. Hierarchy không thay thế kiểm tra đối tượng
+### 6.4. Hierarchy does not replace object checks
 
-Có `course.edit` qua role không đủ để sửa bất kỳ khóa học nào. Backend vẫn cần đối chiếu tenant, phạm vi binding, quan hệ với khóa học và các điều kiện hiện hành.
+Holding `course.edit` via a role is not enough to edit just any course. The backend still needs to verify tenant, binding scope, course relationship, and current conditions.
 
-Role hierarchy giải quyết quan hệ giữa các vai trò. Nó không tự trả lời toàn bộ bài toán phân quyền trên tài nguyên.
+Role hierarchy addresses relationships between roles. It does not by itself solve the entire resource authorization problem.
 
-## 7. Biểu diễn dữ liệu và tính bao đóng
+## 7. Data representation and closure computation
 
-### 7.1. Mô hình lưu trữ minh họa
+### 7.1. Illustrative storage model
 
 ```text
 Role(
@@ -304,111 +304,111 @@ RoleBinding(
 )
 ```
 
-`policyNamespace` giúp phân biệt các bộ role do các miền chính sách khác nhau quản lý. Thiết kế phải quy định rõ role nào được phép liên kết với role nào.
+`policyNamespace` helps distinguish role sets managed by different policy domains. The design must explicitly specify which roles are allowed to be linked to which roles.
 
-Nếu dùng bộ role mẫu chung cho nhiều tenant, binding giữ phạm vi từng tenant. Nếu mỗi tenant có bộ role tùy biến riêng, việc phân giải role và cạnh phải xác minh đúng namespace để tránh nối nhầm hai tổ chức.
+If using a shared role template set for multiple tenants, bindings preserve per-tenant scope. If each tenant has custom roles, resolving roles and edges must verify the right namespace to prevent accidentally linking two organizations.
 
-Tên hiển thị như “Biên tập viên” không nên là định danh duy nhất nếu nó có thể thay đổi hoặc trùng giữa các miền.
+Display names like "Editor" should not be unique identifiers if they can change or collide across domains.
 
-### 7.2. Thuật toán thu thập permission
+### 7.2. Permission collection algorithm
 
-Pseudocode dưới đây giả định đang đọc một snapshot policy hoàn chỉnh, đã được xác minh không có chu trình:
+The pseudocode below assumes reading a complete policy snapshot verified to be cycle-free:
 
 ```text
 effectivePermissions(startRole, snapshot):
-    yêu cầu startRole tồn tại trong snapshot
+    require startRole exists in snapshot
 
-    pending = stack chứa startRole
-    visited = tập rỗng
-    result = tập rỗng
+    pending = stack containing startRole
+    visited = empty set
+    result = empty set
 
-    trong khi pending không rỗng:
-        role = lấy một phần tử khỏi pending
+    while pending is not empty:
+        role = pop an item from pending
 
-        nếu role thuộc visited:
-            tiếp tục
+        if role in visited:
+            continue
 
-        yêu cầu role tồn tại
-        thêm role vào visited
-        thêm toàn bộ directPermissions(role) vào result
+        require role exists
+        add role to visited
+        add all directPermissions(role) to result
 
-        với mỗi junior thuộc directJuniors(role):
-            thêm junior vào pending
+        for each junior in directJuniors(role):
+            add junior to pending
 
-    trả result
+    return result
 ```
 
-`visited` tránh xử lý lặp khi gặp cấu trúc hình thoi. Nó cũng giúp vòng duyệt kết thúc nếu dữ liệu lỗi có vòng, nhưng **không thay thế việc xác minh tính hợp lệ của hierarchy**.
+`visited` avoids duplicate processing in diamond structures. It also guarantees termination if corrupted data has a cycle, though **it does not replace validating hierarchy integrity**.
 
-Không nên âm thầm chấp nhận một cạnh tham chiếu role không tồn tại. Trong thiết kế này, snapshot đó bị coi là không hợp lệ và không được dùng để cấp thêm quyền.
+Do not silently accept an edge referencing a non-existent role. In this design, such a snapshot is considered invalid and must not be used to grant additional permissions.
 
-Nếu chỉ tính permission cho một role, chi phí duyệt phụ thuộc số role và cạnh có thể đi tới từ role đó, cộng chi phí hợp các tập permission. Hệ thống lớn có thể tính trước bao đóng, nhưng phải quản lý phiên bản và cập nhật nhất quán.
+If computing permissions for a single role, traversal cost depends on the number of roles and edges reachable from that role, plus the cost of unioning permission sets. Large systems may precompute closures, but must manage versioning and consistent updates.
 
-### 7.3. Không nhất thiết vật lý hóa mọi assignment suy ra
+### 7.3. Derived assignments do not always need materialization
 
-Khi gán steward cho Lan, hệ thống có thể tính được reader, editor và exporter mà không tạo thêm ba bản ghi binding.
+When assigning steward to Lan, the system can compute reader, editor, and exporter without creating three additional binding records.
 
-Nếu chọn vật lý hóa dữ liệu suy ra để tăng tốc, cần đánh dấu nguồn gốc để biết bản ghi nào đến từ assignment trực tiếp, bản ghi nào đến từ kế thừa và phải cập nhật khi hierarchy thay đổi.
+If choosing to materialize derived data for speed, provenance must be marked so it is clear which records come from direct assignment versus inheritance, and records must be updated when hierarchy changes.
 
-Nếu không giữ nguồn gốc, việc thu hồi một role có thể xóa nhầm quyền được cấp từ nguồn khác hoặc để sót quyền suy ra cũ.
+Without keeping provenance, revoking one role may mistakenly delete permissions granted from another source or leave stale derived permissions behind.
 
-## 8. Chặn chu trình và thay đổi đồng thời
+## 8. Blocking cycles and concurrent updates
 
-### 8.1. Kiểm tra cạnh mới
+### 8.1. Checking a new edge
 
-Theo quy ước `senior -> junior`, khi thêm cạnh `A -> B`:
+Under the `senior -> junior` convention, when adding edge `A -> B`:
 
 ```text
-1. Xác minh A và B tồn tại, thuộc miền được phép liên kết.
-2. Từ chối nếu A = B trong mô hình lưu cạnh trực tiếp này.
-3. Kiểm tra có đường đi B -> ... -> A hay không.
-4. Nếu có, cạnh mới tạo chu trình và phải bị từ chối.
-5. Đánh giá thay đổi permission và các ràng buộc liên quan.
-6. Công bố snapshot mới theo cơ chế cập nhật nhất quán.
+1. Verify A and B exist and belong to linkable domains.
+2. Reject if A = B in this direct-edge storage model.
+3. Check whether a path B -> ... -> A exists.
+4. If so, the new edge creates a cycle and must be rejected.
+5. Evaluate permission changes and related constraints.
+6. Publish the new snapshot using a consistent update mechanism.
 ```
 
-Trong ví dụ, thêm:
+In the example, adding:
 
 ```text
 COURSE_READER -> CONTENT_STEWARD
 ```
 
-là không hợp lệ vì đã có đường:
+is invalid because the path already exists:
 
 ```text
 CONTENT_STEWARD -> COURSE_EDITOR -> COURSE_READER
 ```
 
-Chu trình làm reader nhận quyền theo đường quay về senior và phá vỡ quan hệ thứ tự giữa các role khác nhau.
+A cycle causes reader to receive permissions back from senior and breaks the ordering relationship between distinct roles.
 
-### 8.2. Hai cập nhật riêng lẻ có thể tạo vòng
+### 8.2. Two separate updates can create a cycle
 
-Giả sử ban đầu A và B chưa có quan hệ:
+Suppose initially A and B have no relationship:
 
 ```text
-Giao dịch 1 kiểm tra A -> B: hợp lệ trên snapshot v10.
-Giao dịch 2 kiểm tra B -> A: hợp lệ trên snapshot v10.
-Nếu cả hai ghi mà không phối hợp: kết quả có chu trình.
+Transaction 1 checks A -> B: valid on snapshot v10.
+Transaction 2 checks B -> A: valid on snapshot v10.
+If both write without coordination: the result has a cycle.
 ```
 
-Vì vậy, kiểm tra đồ thị phải gắn với phiên bản được công bố. Có thể sử dụng khóa phù hợp, giao dịch với bảo đảm cần thiết, hoặc so sánh phiên bản rồi cập nhật nguyên tử.
+Therefore, graph checks must be tied to the published version. Appropriate locks, transactions with required guarantees, or version comparison with atomic updates can be used.
 
-Nếu phiên bản đã thay đổi, thao tác phải đánh giá lại trên đồ thị mới, bao gồm cả ảnh hưởng quyền và ràng buộc. Không chỉ thử lại câu lệnh ghi cạnh cũ.
+If the version has changed, the operation must re-evaluate against the new graph, including permission impact and constraints. Do not just retry the old edge-write statement.
 
-### 8.3. Snapshot hợp lệ khác với quyết định còn mới
+### 8.3. A valid snapshot differs from a fresh decision
 
-Một snapshot không có chu trình vẫn có thể đã cũ so với việc thu hồi quyền vừa được công bố. Do đó có hai yêu cầu riêng:
+A cycle-free snapshot can still be stale relative to a recently published revocation. Thus there are two separate requirements:
 
-- Tính nhất quán cấu trúc: không đọc nửa đồ thị cũ, nửa đồ thị mới.
-- Độ mới: snapshot đang dùng có đáp ứng thời gian hiệu lực quyền mà hệ thống cam kết hay không.
+- Structural consistency: never read half an old graph and half a new graph.
+- Freshness: whether the snapshot in use satisfies the permission validity latency committed by the system.
 
-Cơ chế version, cache và phiên phải phục vụ cả hai yêu cầu theo mức bảo đảm đã chọn.
+Versioning, caches, and sessions must serve both requirements at the chosen assurance level.
 
-## 9. Giải thích nguồn gốc của permission
+## 9. Explaining the origin of permissions
 
-Một giao diện quản trị chỉ hiển thị Lan có `course.read` chưa đủ để xử lý thu hồi quyền.
+An admin UI showing only that Lan has `course.read` is insufficient to handle permission revocation.
 
-Trong ví dụ, có thể có hai đường:
+In the example, there may be two paths:
 
 ```text
 binding Lan -> CONTENT_STEWARD
@@ -422,59 +422,59 @@ binding Lan -> CONTENT_STEWARD
     -> course.read
 ```
 
-Khi giải thích quyền, hệ thống nên chỉ ra được binding nguồn, scope, role đang hoạt động nếu có, đường kế thừa và phát biểu permission liên quan.
+When explaining permissions, the system should show the source binding, scope, active role if applicable, inheritance path, and related permission statement.
 
-Không nhất thiết liệt kê mọi đường đi trong một đồ thị rất lớn. Có thể trả một đường làm chứng và thông tin rằng còn các căn cứ khác, hoặc cung cấp khả năng truy vấn thêm. Điều quan trọng là không khẳng định đã thu hồi toàn bộ chỉ vì đã xóa một đường.
+It is not mandatory to enumerate every path in a huge graph. One witness path can be returned along with notice that other bases exist, or query drill-down can be provided. What matters is never claiming full revocation merely because one path was removed.
 
-Ví dụ, xóa cạnh:
+For instance, deleting the edge:
 
 ```text
 CONTENT_STEWARD -> COURSE_EDITOR
 ```
 
-làm steward mất `course.edit` nếu không còn nguồn cấp khác, nhưng vẫn giữ `course.read` qua exporter.
+causes steward to lose `course.edit` if no other grant source exists, while still keeping `course.read` through exporter.
 
-Tương tự, xóa permission trực tiếp không có nghĩa mất permission hiệu lực nếu role còn kế thừa permission đó từ junior.
+Similarly, removing a direct permission does not mean losing effective permission if the role still inherits that permission from a junior.
 
-## 10. Nguyên tắc ít quyền nhất và hierarchy
+## 10. Least privilege and hierarchy
 
-### 10.1. Lợi ích và rủi ro của tái sử dụng
+### 10.1. Benefits and risks of reuse
 
-Hierarchy giảm việc lặp cấu hình. Đổi lại, permission mới ở một junior có thể lan đến nhiều senior và nhiều người dùng.
+Hierarchy reduces configuration duplication. In return, a new permission on a junior role can propagate to many seniors and many users.
 
-Giả sử thêm `grade.export` vào `COURSE_READER` để một nhóm báo cáo thuận tiện làm việc. Thay đổi đó cũng làm editor, exporter và steward có ứng viên quyền này trong những phạm vi áp dụng tương ứng.
+Suppose `grade.export` is added to `COURSE_READER` so a reporting team can work conveniently. That change also makes editor, exporter, and steward candidates for this permission in their corresponding scopes.
 
-Vấn đề nằm ở lựa chọn role cơ sở: việc đọc nội dung khóa học và xuất điểm không phải cùng một trách nhiệm. Một role được nhiều nhánh kế thừa nên có tập permission nhỏ, ổn định và phù hợp với mọi bên sử dụng nó.
+The issue lies in choosing the base role: reading course content and exporting grades are not the same responsibility. A role inherited by multiple branches should have a small, stable permission set appropriate for every consumer of it.
 
-### 10.2. Không dùng thứ hạng số làm hierarchy tổng quát
+### 10.2. Do not use numeric rank as a general hierarchy
 
-Cách kiểm tra sau không biểu diễn được cấu trúc nhiều nhánh:
+The following check cannot express a multi-branch structure:
 
 ```text
 READER = 10
 EDITOR = 20
 EXPORTER = 30
 
-nếu userRoleLevel >= requiredRoleLevel thì cho phép
+if userRoleLevel >= requiredRoleLevel then allow
 ```
 
-Nó làm exporter có vẻ được phép mọi việc của editor, trong khi ví dụ ban đầu không có quan hệ đó.
+It makes exporter appear allowed to do everything editor can, whereas the original example had no such relationship.
 
-Thứ tự toàn phần bằng số chỉ phù hợp nếu chính sách thật sự là một chuỗi và mọi quan hệ quyền đều đúng với chuỗi đó. Không dùng cách viết ngắn này để thay cho đồ thị đã được thiết kế.
+Total numeric ordering only fits if the policy is genuinely a single chain and all permission relationships follow that chain. Do not use this shorthand as a substitute for a designed graph.
 
-### 10.3. Không bắt mọi quyền hội tụ vào quản trị viên chung
+### 10.3. Do not force all permissions to converge into a general admin
 
-Quản lý nội dung không tự bao gồm xem mọi điểm, đặt lại MFA, phát hành credential workload hoặc sửa audit log.
+Content management does not automatically include viewing all grades, resetting MFA, issuing workload credentials, or editing audit logs.
 
-Nếu một role cấp cao thật sự cần các quyền đó, việc gom quyền phải được phê duyệt như một quyết định chính sách. Tên `ADMIN` không phải lý do đủ để thêm mọi cạnh.
+If a high-level role truly needs those permissions, bundling them must be approved as a policy decision. The name `ADMIN` is not a sufficient reason to add every edge.
 
-Có thể tách role vận hành thường ngày, role quản trị quyền và role đặc quyền tạm thời. Việc kích hoạt đặc quyền có thời hạn hoặc cần MFA là điều kiện bổ sung; nó không tự sửa một hierarchy vốn cấp quá nhiều quyền.
+You can separate routine operational roles, access administration roles, and temporary privileged roles. Time-bound activation or MFA requirements for privileges are supplemental conditions; they do not fix a hierarchy that grants too many permissions to begin with.
 
-## 11. Hierarchy và phân tách nhiệm vụ
+## 11. Hierarchy and separation of duties
 
-### 11.1. Xung đột có thể đến từ quyền kế thừa
+### 11.1. Conflicts can originate from inherited permissions
 
-Giả sử hai nhiệm vụ phải tách:
+Suppose two duties must be separated:
 
 ```text
 COURSE_AUTHOR:
@@ -484,177 +484,176 @@ COURSE_APPROVER:
     course.approve
 ```
 
-Nếu thêm một role kế thừa cả author và approver rồi gán cho một người, người đó có thể nhận cả hai khả năng mà không được gán trực tiếp hai role ban đầu.
+If a role inheriting both author and approver is added and assigned to one person, that person can receive both capabilities without being directly assigned the two original roles.
 
-Chỉ kiểm tra bảng assignment trực tiếp sẽ bỏ sót xung đột. Chính sách phải nêu rõ kiểm tra trên role được gán, role được cho phép qua hierarchy, permission hiệu lực hay quan hệ nghiệp vụ nào.
+Checking only the direct assignments table misses the conflict. Policy must state clearly whether checks evaluate assigned roles, roles authorized through hierarchy, effective permissions, or specific business relationships.
 
-NIST phân biệt ràng buộc phân tách nhiệm vụ tĩnh với ràng buộc liên quan role được kích hoạt trong phiên; tài liệu cũng lưu ý phải xét tương tác giữa hierarchy và ràng buộc tĩnh. [NIST RBAC FAQ, các thành phần SSD và DSD](https://csrc.nist.gov/projects/role-based-access-control/faqs)
+NIST distinguishes static separation of duty constraints from constraints related to roles activated in a session; the documentation also notes that interactions between hierarchy and static constraints must be considered. [NIST RBAC FAQ, SSD and DSD components](https://csrc.nist.gov/projects/role-based-access-control/faqs)
 
-### 11.2. Kiểm tra active role trực tiếp có thể thiếu
+### 11.2. Checking direct active roles can be insufficient
 
-Trong mô hình kế thừa permission, một active role senior có thể mang cả `course.submit` lẫn `course.approve`.
+In a permission inheritance model, a single senior active role can carry both `course.submit` and `course.approve`.
 
-Vì vậy, một kiểm tra chỉ cấm danh sách active role chứa đồng thời hai tên `COURSE_AUTHOR` và `COURSE_APPROVER` chưa đủ nếu senior đã gom cả hai quyền.
+Therefore, a check that merely forbids the active role list from containing both `COURSE_AUTHOR` and `COURSE_APPROVER` names is insufficient if a senior role combines both permissions.
 
-Cần thiết kế hierarchy và ràng buộc kích hoạt sao cho không có cách đi qua role tổng hợp để né yêu cầu phân tách.
+The hierarchy and activation constraints must be designed so there is no path through a composite role to bypass separation requirements.
 
-### 11.3. Tách phiên không bảo đảm tách người
+### 11.3. Separating sessions does not guarantee separating people
 
-Nếu yêu cầu nghiệp vụ là “người gửi bản nháp không được tự phê duyệt chính bản nháp đó”, người dùng có thể gửi ở phiên author rồi mở phiên approver.
+If the business requirement is "the person who submits a draft cannot approve that same draft," a user could submit in an author session and then open an approver session.
 
-Ràng buộc này cần kiểm tra danh tính người thực hiện và lịch sử của đối tượng, chẳng hạn `submittedBy != approvingPrincipal`, theo chính sách cụ thể. Chỉ hạn chế role hoạt động trong một phiên không đáp ứng toàn bộ yêu cầu.
+This constraint must check the actor's identity and the object's history, such as `submittedBy != approvingPrincipal`, according to the specific policy. Restricting active roles within a single session does not satisfy the full requirement.
 
-Role hierarchy hỗ trợ tổ chức quyền; các ràng buộc theo giao dịch hoặc đối tượng vẫn cần được thực thi tại nơi xử lý nghiệp vụ.
+Role hierarchy helps organize permissions; transaction-level or object-level constraints still need enforcement at the business execution point.
 
-## 12. Thay đổi hierarchy là thay đổi quyền
+## 12. Changing the hierarchy is changing permissions
 
-### 12.1. Tính vùng ảnh hưởng
+### 12.1. Computing the blast radius
 
-Nếu sửa permission của role q, cần tìm:
+If editing permissions of role q, identify:
 
 ```text
 q
-+ mọi role senior có thể đi đến q
-+ các binding và phiên có thể sử dụng những role đó
-+ phạm vi tài nguyên tương ứng
++ all senior roles reachable from q (that can reach q)
++ bindings and sessions that can use those roles
++ corresponding resource scopes
 ```
 
-Nếu thêm hoặc xóa cạnh, cần so sánh quyền hiệu lực trước và sau. Một cạnh mới có thể mở rộng quyền cho những người không hề được sửa assignment.
+If adding or deleting edges, compare before-and-after effective permissions. A new edge can expand permissions for people whose assignments were never edited.
 
-Thông tin xem trước hữu ích gồm:
+Useful preview information includes:
 
-| Nội dung | Câu hỏi cần trả lời |
+| Item | Question to answer |
 |---|---|
-| Permission thêm | Ai nhận khả năng mới, trong phạm vi nào? |
-| Permission mất | Tác vụ hợp lệ nào có thể ngừng hoạt động? |
-| Xung đột nhiệm vụ | Có kết hợp quyền bị cấm mới xuất hiện không? |
-| Quyền quản trị | Có ai gián tiếp nhận khả năng cấp quyền hoặc sửa policy không? |
-| Phiên và token | Quyền cũ còn được sử dụng đến thời điểm nào? |
-| Nguồn cấp khác | Việc xóa có thật sự loại bỏ permission hiệu lực không? |
+| Added permissions | Who receives new capabilities, and in what scope? |
+| Lost permissions | Which legitimate tasks might stop working? |
+| Duty conflicts | Do any newly forbidden permission combinations appear? |
+| Admin permissions | Does anyone indirectly gain ability to grant roles or edit policy? |
+| Sessions and tokens | Until when can old permissions still be used? |
+| Other grant sources | Does removal actually eliminate the effective permission? |
 
-### 12.2. Công bố theo phiên bản
+### 12.2. Publishing by version
 
-Một quy trình quản trị minh họa là:
-
-```text
-tạo cấu hình ứng viên
-    -> kiểm tra cấu trúc và quyền người thay đổi
-    -> tính chênh lệch quyền hiệu lực
-    -> kiểm tra ràng buộc
-    -> duyệt theo mức tác động
-    -> công bố phiên bản policy nguyên tử
-    -> cập nhật cache và theo dõi
-```
-
-Đây là quy trình thiết kế cho ứng dụng IAM trong bài, không phải yêu cầu chạy một công cụ hay chuyển bước tạo module.
-
-Quyết định được ghi nhận nên gắn với phiên bản policy đã dùng. Khi điều tra, cần phân biệt cấu hình hiện tại với cấu hình thật sự có hiệu lực lúc yêu cầu xảy ra.
-
-### 12.3. Thu hồi cần xét mọi nguồn
-
-Xóa một cạnh không có tác dụng thu hồi toàn bộ nếu permission còn đến từ:
-
-- Một nhánh kế thừa khác.
-- Permission được gán trực tiếp vào senior.
-- Một binding khác của cùng người dùng.
-- Một cơ chế cấp quyền bổ sung ngoài role đang xét.
-- Token, phiên hoặc cache vẫn dùng dữ kiện cũ trong khoảng hiệu lực đã cho phép.
-
-Phải xác định mục tiêu thu hồi là xóa một nguồn cấp hay bảo đảm một chủ thể không còn thực hiện được action. Hai mục tiêu này cần cách xác minh khác nhau.
-
-### 12.4. Rollback không đảo ngược mọi tác động
-
-Khôi phục hierarchy cũ có thể khôi phục cấu hình quyền, nhưng không thu hồi được dữ liệu đã xuất hoặc tự đảo ngược mọi hành động đã thực hiện trong thời gian cấp quyền rộng.
-
-Vì vậy, thay đổi có ảnh hưởng lớn cần xem trước, giới hạn phạm vi và kiểm toán. Không coi khả năng rollback cấu hình là lý do để bỏ qua phân tích quyền.
-
-## 13. Ai được sửa hierarchy và cấp role?
-
-Cần phân biệt ít nhất các khả năng:
+An illustrative governance workflow is:
 
 ```text
-sử dụng permission nghiệp vụ của role
-gán role cho một chủ thể
-sửa permission trực tiếp của role
-sửa cạnh kế thừa
-sửa ràng buộc phân quyền
+create candidate configuration
+    -> check structure and modifier permissions
+    -> compute effective permission diff
+    -> validate constraints
+    -> approve according to impact level
+    -> atomically publish policy version
+    -> update caches and monitor
 ```
 
-Một người được phép sửa hierarchy có thể tự tạo đường đến role đặc quyền mà không cần chức năng “gán super admin”. Do đó, sửa cạnh là hành vi quản trị nhạy cảm.
+This is a design workflow for the IAM application in this lesson, not a requirement to run a tool or step through module creation.
 
-Trong một cơ chế quản trị được ủy quyền, có thể giới hạn:
+Recorded decisions should tie to the policy version used. When investigating, distinguish current configuration from the configuration actually in force when the request occurred.
 
-- Những role nào quản trị viên được phép cấp hoặc sửa.
-- Tenant và tập tài nguyên mà thao tác quản trị có hiệu lực.
-- Tập permission tối đa được phép đưa vào role tùy biến.
-- Những cạnh hoặc role được bảo vệ.
-- Yêu cầu phê duyệt và thời hạn của thay đổi đặc quyền.
+### 12.3. Revocation must check all sources
 
-Việc một quản trị viên đang có một permission không tự chứng minh người đó được phép cấp permission ấy cho người khác. Quyền sử dụng và quyền ủy quyền cần chính sách riêng.
+Deleting an edge does not achieve full revocation if the permission still comes from:
 
-Các kiểm tra quản trị cũng phải xét quyền suy ra sau thay đổi. Chặn thêm permission trực tiếp nhưng cho phép nối đến role chứa permission đó vẫn để lại đường nâng quyền.
+- Another inheritance branch.
+- Permissions directly assigned to the senior role.
+- Another binding held by the same user.
+- An additional granting mechanism outside the role under review.
+- Tokens, sessions, or caches still using old facts within the allowed validity window.
 
-## 14. Những khái niệm dễ bị nhầm
+Determine whether the revocation goal is removing one grant source or ensuring a subject can no longer perform the action. These two goals require different verification steps.
 
-| Khái niệm | Quan hệ chính | Có tự mang nghĩa role hierarchy của bài không? |
+### 12.4. Rollback does not reverse all impacts
+
+Restoring an old hierarchy can restore permission configuration, but it does not recall exported data or automatically reverse actions performed while broad permissions were active.
+
+Therefore, high-impact changes need previews, scoped rollout, and auditing. Do not treat the ability to roll back configuration as an excuse to skip permission analysis.
+
+## 13. Who is allowed to edit hierarchy and assign roles?
+
+At minimum, distinguish these capabilities:
+
+```text
+using a role's business permissions
+assigning a role to a subject
+editing a role's direct permissions
+editing inheritance edges
+editing authorization constraints
+```
+
+Someone allowed to edit the hierarchy can create a path to a privileged role without needing a "grant super admin" function. Thus, editing edges is a sensitive administrative action.
+
+In a delegated administration mechanism, you can restrict:
+
+- Which roles an administrator may assign or edit.
+- Tenants and resource sets where administrative operations take effect.
+- Maximum permission set permitted inside custom roles.
+- Protected edges or roles.
+- Approval and expiration requirements for privileged changes.
+
+An administrator holding a permission does not prove they are allowed to grant that permission to others. Usage rights and delegation rights need separate policies.
+
+Administrative checks must also evaluate derived permissions after the change. Blocking direct permission addition while allowing linking to a role containing that permission still leaves an escalation path.
+
+## 14. Commonly confused concepts
+
+| Concept | Primary relationship | Automatically means this lesson's role hierarchy? |
 |---|---|---|
-| Sơ đồ tổ chức | Ai báo cáo cho ai | Không; trách nhiệm nhân sự chưa chắc tương ứng bao hàm permission |
-| Cây tài nguyên | Tệp thuộc thư mục, khóa học thuộc tenant | Không; kế thừa phạm vi tài nguyên là cơ chế khác |
-| Nhóm người dùng lồng nhau | Thành viên nhóm này thuộc nhóm khác | Phụ thuộc hệ thống ánh xạ nhóm thành quyền như thế nào |
-| Composite role | Gom nhiều role hoặc khả năng | Phải đọc ngữ nghĩa mở rộng và kích hoạt của sản phẩm |
-| Role hierarchy | Quan hệ kế thừa giữa các role | Có, khi được định nghĩa theo mô hình đang sử dụng |
-| Quy tắc ABAC | Điều kiện trên chủ thể, tài nguyên, môi trường | Có thể bổ sung giới hạn, không tự là một cạnh hierarchy |
+| Org chart | Who reports to whom | No; HR reporting lines do not imply permission containment |
+| Resource tree | Files in folders, courses in tenants | No; resource scope inheritance is a different mechanism |
+| Nested user groups | Members of one group belong to another | Depends on how the system maps groups to permissions |
+| Composite role | Bundling multiple roles or capabilities | Must read the product's expansion and activation semantics |
+| Role hierarchy | Inheritance relationship between roles | Yes, when defined per the model in use |
+| ABAC rules | Conditions on subject, resource, environment | Can add restrictions; not a hierarchy edge on its own |
 
-Một hierarchy thuần cộng không có phép “senior kế thừa mọi quyền trừ quyền X” chỉ nhờ việc không gán trực tiếp X cho senior. X vẫn đến từ junior nếu đường kế thừa còn tồn tại.
+A purely additive hierarchy has no "senior inherits everything except permission X" simply by omitting direct assignment of X to senior. X still arrives from junior if an inheritance path exists.
 
-Nếu cần ngoại lệ, có thể thiết kế lại các role cơ sở hoặc dùng cơ chế điều kiện và deny được định nghĩa rõ. Khi thêm deny, không được tiếp tục áp dụng công thức hợp permission thuần cộng rồi coi đó là quyết định cuối cùng.
+If exceptions are needed, base roles can be redesigned or explicitly defined conditions and deny mechanisms can be used. When deny is introduced, do not keep applying a purely additive union formula as the final decision.
 
-## 15. Các tình huống kiểm chứng khi triển khai
+## 15. Verification scenarios during implementation
 
-Bảng sau dùng hierarchy bốn role ở đầu bài. Các kết quả giả định không có grant bổ sung, không có deny và đang xét cùng phạm vi hợp lệ.
+The table below uses the four-role hierarchy from the beginning of the lesson. Results assume no supplemental grants, no deny rules, and the same valid scope.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Tính quyền của reader | Chỉ có `course.read` |
-| Tính quyền của editor | Có read và edit, không có export |
-| Tính quyền của exporter | Có read và export, không có edit |
-| Tính quyền của steward | Có read, edit, export và archive |
-| Đi qua hai nhánh đến reader | Read được hợp theo tập, không nhân đôi |
-| Người dùng chỉ được gán reader yêu cầu kích hoạt steward | Bị từ chối |
-| Steward được kích hoạt theo mô hình của bài | Có các permission kế thừa, không chỉ archive |
-| Editor tenant A yêu cầu edit tại tenant B | Không được cấp qua binding tenant A |
-| Editor tenant A và reader tenant B | Không xuất hiện editor tenant B |
-| Thêm cạnh reader kế thừa steward | Bị từ chối vì tạo chu trình |
-| Cạnh trỏ tới role không tồn tại | Cấu hình ứng viên không hợp lệ |
-| Hai cập nhật đối nghịch cùng dựa trên một phiên bản | Cơ chế công bố ngăn việc ghép thành vòng |
-| Xóa cạnh steward đến editor | Mất edit nhưng vẫn đọc qua exporter |
-| Xóa một nguồn read khi còn nguồn khác | Không tuyên bố đã thu hồi toàn bộ read |
-| Thêm permission vào reader | Xem trước đầy đủ các senior bị ảnh hưởng |
-| Tạo role tổng hợp mang hai nhiệm vụ xung đột | Ràng buộc được kiểm tra trên quyền hoặc role suy ra theo chính sách |
+| Compute permissions of reader | Only `course.read` |
+| Compute permissions of editor | Has read and edit, lacks export |
+| Compute permissions of exporter | Has read and export, lacks edit |
+| Compute permissions of steward | Has read, edit, export, and archive |
+| Traverse two branches to reader | Read is set-unioned, not duplicated |
+| User assigned only reader requests activating steward | Denied |
+| Steward activated per this lesson's model | Has inherited permissions, not only archive |
+| Tenant A editor requests edit in tenant B | Not granted via tenant A binding |
+| Tenant A editor and tenant B reader | No tenant B editor appears |
+| Add edge reader inherits steward | Rejected because it creates a cycle |
+| Edge points to non-existent role | Candidate configuration is invalid |
+| Two opposing updates based on the same version | Publishing mechanism prevents combining into a cycle |
+| Remove edge from steward to editor | Loses edit while still reading via exporter |
+| Remove one read source while another remains | Do not claim full revocation of read |
+| Add permission to reader | Full preview of affected seniors |
+| Create composite role carrying two conflicting duties | Constraints checked on derived permissions or roles per policy |
 
-Có thể bổ sung các tính chất kiểm chứng cho bộ tính quyền:
+Verification properties can be added for the permission evaluator:
 
 ```text
-Permission trực tiếp của r luôn nằm trong E(r).
+Direct permissions of r are always in E(r).
 
-Nếu r >= q thì E(q) là tập con của E(r).
+If r >= q then E(q) is a subset of E(r).
 
-Thứ tự duyệt các nhánh không làm thay đổi E(r).
+Branch traversal order does not alter E(r).
 
-Hai đường đến cùng một permission không làm thay đổi tập kết quả.
+Two paths to the same permission do not change the resulting set.
 
-Một snapshot không hợp lệ không được âm thầm tạo thêm quyền.
+An invalid snapshot must not silently create extra permissions.
 ```
 
-Các tính chất về tập con áp dụng cho mô hình kế thừa permission thuần cộng đang xét. Khi có điều kiện tài nguyên, deny hoặc chính sách kích hoạt riêng, phải kiểm chứng thêm quyết định cuối cùng theo ngữ nghĩa của hệ thống.
+Subset properties apply to the purely additive permission inheritance model under discussion. When resource conditions, deny rules, or custom activation policies exist, the final decision must also be verified according to the system's semantics.
 
-Đây là các tình huống để người học thiết kế kiểm thử khi triển khai; bài học không khẳng định đã chạy kiểm thử trên một ứng dụng IAM cụ thể.
+These are scenarios for learners to design tests during implementation; the lesson does not claim to have run tests against a specific IAM application.
 
-## 16. Thiết kế hierarchy có thể vận hành lâu dài
+## 16. Designing hierarchies that remain operable long-term
 
-Một hierarchy dễ quản lý bắt đầu từ trách nhiệm thực tế và các tập permission có ý nghĩa ổn định. Mỗi cạnh cần giải thích được tại sao role senior thật sự phải có mọi permission mà nó nhận từ junior.
+A manageable hierarchy starts from real responsibilities and stable, meaningful permission sets. Each edge must be able to explain why the senior role genuinely needs every permission it receives from the junior role.
 
-Khi một quan hệ chỉ đúng với một số tài nguyên, một khoảng thời gian hoặc một quy trình, hãy biểu diễn điều kiện đó trong binding và chính sách thích hợp. Không tạo một cạnh toàn cục để mô phỏng một ngoại lệ hẹp.
+When a relationship holds only for certain resources, a time window, or a specific workflow, express that condition in bindings and appropriate policies. Do not create a global edge to simulate a narrow exception.
 
-Cần nhìn quyền từ cả hai hướng: một role nhận được gì qua các junior, và một thay đổi ở role đó lan đến những senior, chủ thể và phạm vi nào. Khả năng truy vết hai hướng này giúp cấp quyền đúng, thu hồi đúng và phát hiện việc tích lũy đặc quyền qua thời gian.
-
+Permissions must be viewed in both directions: what a role receives through its juniors, and which seniors, subjects, and scopes a change to that role reaches. This bidirectional traceability enables accurate granting, accurate revocation, and detection of privilege accumulation over time.

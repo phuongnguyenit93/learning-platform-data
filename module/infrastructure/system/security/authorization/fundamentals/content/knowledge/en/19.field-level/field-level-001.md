@@ -1,16 +1,16 @@
-# Field-level authorization: phân quyền đến từng trường dữ liệu
+# Field-level authorization: authorization down to individual data fields
 
-Một ứng dụng nhân sự có API `GET /tenants/A/employees/E-17`. Người quản lý được phép xem hồ sơ nhân viên E-17 để phân công công việc. Tuy nhiên, cùng một bản ghi chứa `displayName`, `workEmail`, `salaryMinor`, `bankAccountLast4` và `managerNotes`. Nếu API chỉ kiểm tra “người này có quyền `employee.read` trên E-17” rồi trả **nguyên bản ghi**, người quản lý có thể xem cả lương và thông tin tài khoản vốn chỉ dành cho bộ phận payroll.
+An HR application exposes the API `GET /tenants/A/employees/E-17`. A manager is allowed to view employee record E-17 to assign work. However, the same record contains `displayName`, `workEmail`, `salaryMinor`, `bankAccountLast4`, and `managerNotes`. If the API only checks "does this person have the `employee.read` permission on E-17" and then returns **the entire record**, the manager can also view salary and account details intended solely for the payroll department.
 
-Một lỗi ngược lại xuất hiện ở API cập nhật: người dùng được sửa ghi chú nhưng gửi thêm `salaryMinor`, `tenantId` hoặc `role` trong JSON. Nếu server dùng `Object.assign(employee, request.body)` hoặc một ORM update trực tiếp với body, quyền sửa một trường có thể biến thành quyền sửa cả bản ghi.
+The opposite flaw appears in an update API: a user is permitted to edit notes but sends additional `salaryMinor`, `tenantId`, or `role` fields in the JSON. If the server uses `Object.assign(employee, request.body)` or a direct ORM update with the body, the permission to edit one field can turn into permission to modify the entire record.
 
-**Field-level authorization** là cơ chế quyết định **ai được đọc, ghi, tìm kiếm, lọc, xuất hoặc sử dụng từng trường cụ thể của một tài nguyên**, trong ngữ cảnh subject, action, resource và các điều kiện chính sách. Kiểm soát này là lớp bổ sung cho **object-level authorization** và **tenant isolation**, không phải một cơ chế thay thế chúng.
+**Field-level authorization** is the mechanism that decides **who is allowed to read, write, search, filter, export, or use each specific field of a resource**, within the context of subject, action, resource, and policy conditions. This control is a complementary layer to **object-level authorization** and **tenant isolation**, not a replacement for them.
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, mục tiêu là nắm vững quyền theo chủ thể–hành động–tài nguyên–ngữ cảnh, kết hợp RBAC/ABAC và thực thi trên server; bài này đi sâu đến đơn vị dữ liệu nhỏ hơn một resource: **field**.
+In the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, the goal is to master subject–action–resource–context permissions, combining RBAC/ABAC and server-side enforcement; this lesson dives into a data unit smaller than a resource: **the field**.
 
-## 1. Field-level authorization là gì?
+## 1. What is field-level authorization?
 
-Giả sử hệ thống lưu một nhân viên:
+Suppose the system stores an employee:
 
 ```json
 {
@@ -21,56 +21,56 @@ Giả sử hệ thống lưu một nhân viên:
   "workEmail": "lan@example.test",
   "salaryMinor": 58000000,
   "bankAccountLast4": "1234",
-  "managerNotes": "Đang được phân công dự án P-10",
+  "managerNotes": "Assigned to project P-10",
   "status": "active",
   "version": 8
 }
 ```
 
-`salaryMinor` ở đây là ví dụ **số tiền theo đơn vị nhỏ nhất của đồng tiền**; tên field chỉ minh họa kỹ thuật, không phải hợp đồng tính lương thực tế. Dù user có quyền mở hồ sơ E-17, các trường vẫn có thể tuân theo chính sách khác nhau:
+`salaryMinor` here is an example of **an amount in the currency's smallest unit**; the field name is purely for technical illustration, not a real payroll calculation contract. Even if a user is permitted to open record E-17, fields may still follow different policies:
 
-| Field | Người xem thông thường | Manager đúng phạm vi | Payroll đúng phạm vi | Quyền ghi minh họa |
+| Field | Regular viewer | In-scope manager | In-scope payroll | Illustrative write permission |
 | --- | --- | --- | --- | --- |
-| `id` | Được đọc khi có quyền trên hồ sơ | Được đọc | Được đọc | Không sửa qua API chung |
-| `displayName` | Được đọc | Được đọc | Được đọc | Luồng cập nhật danh tính riêng |
-| `workEmail` | Được đọc | Được đọc | Được đọc | Luồng cập nhật danh tính riêng |
-| `managerNotes` | Không | Được đọc | Không mặc định được đọc | Manager được sửa nếu hồ sơ còn hoạt động |
-| `salaryMinor` | Không | Không | Được đọc | Payroll được sửa nếu đủ điều kiện |
-| `bankAccountLast4` | Không | Không | Được đọc | Chỉ cập nhật từ luồng tài khoản có kiểm soát |
-| `tenantId`, `teamId`, `status`, `version` | Không tự động trả | Dùng nội bộ khi kiểm tra | Dùng nội bộ khi kiểm tra | Không được tự sửa bằng PATCH chung |
+| `id` | Readable when authorized on the record | Readable | Readable | Not editable via general API |
+| `displayName` | Readable | Readable | Readable | Separate identity update flow |
+| `workEmail` | Readable | Readable | Readable | Separate identity update flow |
+| `managerNotes` | No | Readable | Not readable by default | Manager can edit if record is active |
+| `salaryMinor` | No | No | Readable | Payroll can edit if conditions are met |
+| `bankAccountLast4` | No | No | Readable | Updated only via controlled account flow |
+| `tenantId`, `teamId`, `status`, `version` | Not returned automatically | Used internally during checks | Used internally during checks | Not directly editable via general PATCH |
 
-Đây là **chính sách ví dụ**, không phải danh mục quyền nhân sự chuẩn cho mọi tổ chức. Thực tế, thông tin ngân hàng hoặc tài chính có thể còn đòi hỏi mức kiểm soát chặt hơn.
+This is an **example policy**, not a standard HR permission catalog for every organization. In practice, banking or financial information may require even stricter controls.
 
-### Ba lớp quyết định phải cùng đúng
+### Three decision layers that must all succeed
 
-1. **Record-level / object-level:** Subject có quyền `employee.read` hoặc `employee.update` trên **E-17 cụ thể**, trong đúng tenant và phạm vi được giao?
-2. **Field-level:** Với action đó, subject có quyền đối với `salaryMinor`, `managerNotes` hoặc field khác của E-17 không?
-3. **Contextual / ABAC:** Resource còn hoạt động, dữ liệu có độ nhạy cảm phù hợp, có yêu cầu MFA hoặc quy trình phê duyệt riêng, và nghĩa vụ masking/audit có đáp ứng không?
+1. **Record-level / object-level:** Does the subject have `employee.read` or `employee.update` permission on **the specific E-17**, within the right tenant and assigned scope?
+2. **Field-level:** For that action, does the subject have permission for `salaryMinor`, `managerNotes`, or another field of E-17?
+3. **Contextual / ABAC:** Is the resource active, does the data have an appropriate sensitivity level, is MFA or a separate approval workflow required, and are masking/audit obligations satisfied?
 
-Có quyền truy cập **bản ghi** không tự động cho quyền truy cập **mọi trường**. Có quyền đọc một trường cũng không tự động cho quyền ghi trường đó.
+Having access to **a record** does not automatically grant access to **every field**. Having permission to read a field also does not automatically grant permission to write that field.
 
-## 2. Những loại quyền ở cấp field
+## 2. Types of permissions at the field level
 
-Field-level authorization thường được nghĩ tới như “ẩn trường nhạy cảm”, nhưng phạm vi thực sự rộng hơn.
+Field-level authorization is often thought of as "hiding sensitive fields," but its actual scope is broader.
 
-| Hành động | Ví dụ | Rủi ro nếu bỏ kiểm soát |
+| Action | Example | Risk if control is omitted |
 | --- | --- | --- |
-| **Read / reveal** | Trả `salaryMinor` trong JSON | Lộ giá trị bí mật |
-| **Update / write** | Sửa `salaryMinor`, `managerNotes` | Tăng quyền hoặc thay đổi dữ liệu trái phép |
-| **Create / initialize** | Client gửi `ownerId` khi tạo nhân viên | Giả mạo chủ sở hữu/tenant ngay từ đầu |
-| **Filter** | `GET /employees?salaryMin=...` | Suy ra lương dù response không chứa field |
-| **Sort** | `ORDER BY salaryMinor` | Suy đoán thứ tự giá trị nhạy cảm |
-| **Search** | Tìm nội dung trong `managerNotes` | Lộ tồn tại, từ khóa hoặc snippet |
-| **Aggregate** | Trả `AVG(salaryMinor)` hoặc `COUNT` có điều kiện | Rò rỉ thông tin qua kết quả suy luận |
-| **Export / download** | Xuất CSV/PDF chứa field bị ẩn trên UI | Bỏ qua chính sách field trong một đường khác |
-| **Audit / logging** | Ghi toàn bộ body vào log | Tạo bản sao dữ liệu nhạy cảm trong log |
-| **Share / delegate** | Cấp quyền cho người khác xem field | Mở rộng phạm vi nhận dữ liệu ngoài ý định |
+| **Read / reveal** | Returning `salaryMinor` in JSON | Leaking confidential value |
+| **Update / write** | Editing `salaryMinor`, `managerNotes` | Privilege escalation or unauthorized data modification |
+| **Create / initialize** | Client sends `ownerId` when creating an employee | Spoofing owner/tenant from the start |
+| **Filter** | `GET /employees?salaryMin=...` | Inferring salary even though response omits the field |
+| **Sort** | `ORDER BY salaryMinor` | Inferring relative ordering of sensitive values |
+| **Search** | Searching content inside `managerNotes` | Leaking existence, keywords, or snippets |
+| **Aggregate** | Returning `AVG(salaryMinor)` or conditional `COUNT` | Leaking information via inference results |
+| **Export / download** | Exporting CSV/PDF containing UI-hidden fields | Bypassing field policy through another path |
+| **Audit / logging** | Writing the entire body to logs | Creating copies of sensitive data in logs |
+| **Share / delegate** | Granting others permission to view a field | Expanding data audience beyond intent |
 
-Một permission tổng quát như `employee.read` cần được **cụ thể hóa theo field** trong chính sách. Tùy sản phẩm, có thể có action như `employee.salary.read` và `employee.salary.update`; hoặc giữ action `employee.read` rồi thêm tham số `field=salaryMinor` vào quyết định. Cả hai đều hợp lệ nếu semantics được định nghĩa và thực thi nhất quán.
+A general permission like `employee.read` needs to be **specialized per field** in policy. Depending on the product, there may be actions such as `employee.salary.read` and `employee.salary.update`; or the `employee.read` action is kept while adding a `field=salaryMinor` parameter to the decision. Both are valid if semantics are defined and enforced consistently.
 
-### Field path và dữ liệu lồng nhau
+### Field paths and nested data
 
-Field có thể là đường dẫn trong cấu trúc JSON:
+A field can be a path inside a JSON structure:
 
 ```text
 employee.address.city
@@ -80,132 +80,132 @@ employee.compensation.bonus
 employee.documents[*].classification
 ```
 
-Không được chỉ kiểm tra trường top-level `compensation` rồi cho phép đọc/sửa mọi key bên trong nếu các trường con có mức nhạy cảm khác nhau. Với array, cần kết hợp **quyền của từng phần tử** và **quyền của từng field trong phần tử**.
+You must not check only the top-level `compensation` field and then allow reading/editing every key inside if child fields have different sensitivity levels. For arrays, you must combine **per-element permissions** and **per-field permissions within each element**.
 
-## 3. Phân biệt field visibility, masking và authorization
+## 3. Distinguishing field visibility, masking, and authorization
 
-Các kỹ thuật liên quan nhưng giải quyết vấn đề khác nhau:
+These techniques are related but solve different problems:
 
-| Kỹ thuật | Ví dụ | Vai trò |
+| Technique | Example | Role |
 | --- | --- | --- |
-| **Authorization** | Manager không được đọc `salaryMinor` | Quyết định **có quyền** trên field hay không |
-| **Projection / omit** | Response không chứa key `salaryMinor` | Thực thi quyết định không phát field |
-| **Masking / redaction** | `bankAccount=****1234` | Chỉ phát phần thông tin được chính sách cho phép |
-| **Encryption** | Lưu số tài khoản dưới dạng mã hóa | Bảo vệ dữ liệu khi lưu/truyền; **không tự quyết định quyền xem** |
-| **Tokenization** | Thay giá trị nhạy cảm bằng token tham chiếu | Giảm mức dữ liệu gốc được lưu/truyền ở từng dịch vụ |
-| **Frontend hiding** | UI không render lương | Chỉ là trải nghiệm; **không ngăn client đọc response** |
+| **Authorization** | Manager is not allowed to read `salaryMinor` | Decides whether there is **permission** on the field |
+| **Projection / omit** | Response does not contain the `salaryMinor` key | Enforces the decision not to emit the field |
+| **Masking / redaction** | `bankAccount=****1234` | Emits only the portion of information permitted by policy |
+| **Encryption** | Storing account numbers encrypted | Protects data at rest/in transit; **does not decide view permission** |
+| **Tokenization** | Replacing sensitive values with reference tokens | Reduces raw data stored/transmitted across services |
+| **Frontend hiding** | UI does not render salary | Purely UX; **does not prevent client from reading response** |
 
-Ví dụ response đúng cho manager:
+Example of a correct response for a manager:
 
 ```json
 {
   "id": "E-17",
   "displayName": "Lan",
   "workEmail": "lan@example.test",
-  "managerNotes": "Đang được phân công dự án P-10"
+  "managerNotes": "Assigned to project P-10"
 }
 ```
 
-Response **sai** là trả toàn bộ JSON rồi dùng CSS hoặc JavaScript ẩn `salaryMinor`. Dữ liệu đã đến trình duyệt, có thể xem trong tab Network, extension hoặc script khác.
+An **incorrect** response returns the entire JSON and uses CSS or JavaScript to hide `salaryMinor`. The data has already reached the browser and can be inspected in the Network tab, extensions, or other scripts.
 
-### Omit, null hay masked?
+### Omit, null, or masked?
 
-Một field bị từ chối có thể được xử lý bằng nhiều cách, tùy hợp đồng API:
+A denied field can be handled in several ways depending on the API contract:
 
-- **Omit:** không trả key; thích hợp khi không muốn tiết lộ giá trị hoặc sự tồn tại của field.
-- **Masked:** trả dạng đã giảm nhạy cảm, ví dụ bốn số cuối, **chỉ khi policy cho phép** xem biểu diễn đó.
-- **`null`:** có thể nghĩa là “không có giá trị” hoặc “không được phép xem”; cần tránh gây nhầm lẫn hoặc tiết lộ trạng thái nội bộ.
-- **Error:** khi client yêu cầu rõ một field ngoài quyền, có thể trả `403` hay lỗi field có kiểm soát thay vì im lặng trả dữ liệu thiếu.
+- **Omit:** do not return the key; suitable when you do not want to disclose the field's value or existence.
+- **Masked:** return a reduced-sensitivity form, such as the last four digits, **only when policy permits** viewing that representation.
+- **`null`:** can mean "no value" or "not permitted to view"; avoid causing confusion or leaking internal state.
+- **Error:** when the client explicitly requests an unauthorized field, return `403` or a controlled field error instead of silently returning incomplete data.
 
-Nên có quy ước khác nhau cho **default projection** và **yêu cầu liệt kê field cụ thể**. Chẳng hạn, GET mặc định chỉ trả các trường cho phép, còn query `?fields=id,salaryMinor` nếu người gọi thiếu quyền salary thì trả lỗi, **không âm thầm cho một phần có thể bị hiểu sai**.
+There should be different conventions for **default projection** and **requests explicitly listing specific fields**. For example, a default GET returns only permitted fields, whereas a query `?fields=id,salaryMinor` returns an error if the caller lacks salary permission, **rather than silently returning a subset that could be misinterpreted**.
 
-Không tự động trả `null` cho field bị chặn nếu `null` vốn có ý nghĩa nghiệp vụ “chưa được nhập”, và cũng không dùng masked value làm bằng chứng user có quyền đọc toàn bộ giá trị.
+Do not automatically return `null` for a blocked field if `null` has the business meaning "not yet entered," and do not treat a masked value as proof that the user has permission to read the full value.
 
-## 4. RBAC, ABAC và object-level kết hợp ở cấp field
+## 4. Combining RBAC, ABAC, and object-level at the field level
 
-Một policy field-level có thể phát biểu:
+A field-level policy can be expressed as:
 
 ```text
-ALLOW subject đọc employee.salaryMinor khi:
-  subject đã xác thực và membership còn active
+ALLOW subject to read employee.salaryMinor when:
+  subject is authenticated and membership is active
   AND subject.tenantId == employee.tenantId
-  AND subject có quyền employee.read trên E-17
-  AND subject thuộc phạm vi hồ sơ được giao
+  AND subject has employee.read permission on E-17
+  AND subject belongs to the scope of assigned records
   AND role == payroll
   AND field == salaryMinor
-  AND context/obligation cần thiết được đáp ứng
+  AND required context/obligations are satisfied
 
-Ngược lại: không phát salaryMinor.
+Otherwise: do not emit salaryMinor.
 ```
 
-Ví dụ phân biệt:
+Distinction examples:
 
-| Subject | Resource | Action/field | Kết quả |
+| Subject | Resource | Action/field | Result |
 | --- | --- | --- | --- |
-| Viewer thuộc team Finance/A | E-17 thuộc Finance/A | `employee.read / displayName` | ALLOW |
-| Viewer thuộc Finance/A | E-17 | `employee.read / salaryMinor` | DENY field |
-| Manager thuộc Finance/A | E-17 | `employee.read / managerNotes` | ALLOW |
-| Manager thuộc Finance/A | E-17 | `employee.update / salaryMinor` | DENY field |
-| Payroll được giao E-17/A | E-17 | `employee.read / salaryMinor` | ALLOW |
-| Payroll được giao E-17/A | E-17 | `employee.update / managerNotes` | DENY field |
-| Payroll tenant B | E-17/A | `employee.read / salaryMinor` | DENY cả record |
-| Manager A | E-99 ngoài scope | `employee.read / displayName` | DENY cả record |
+| Viewer in Finance/A team | E-17 in Finance/A | `employee.read / displayName` | ALLOW |
+| Viewer in Finance/A | E-17 | `employee.read / salaryMinor` | DENY field |
+| Manager in Finance/A | E-17 | `employee.read / managerNotes` | ALLOW |
+| Manager in Finance/A | E-17 | `employee.update / salaryMinor` | DENY field |
+| Payroll assigned E-17/A | E-17 | `employee.read / salaryMinor` | ALLOW |
+| Payroll assigned E-17/A | E-17 | `employee.update / managerNotes` | DENY field |
+| Payroll in tenant B | E-17/A | `employee.read / salaryMinor` | DENY entire record |
+| Manager A | Out-of-scope E-99 | `employee.read / displayName` | DENY entire record |
 
-**Quyền field không bỏ qua ranh giới record.** Ngay cả khi role payroll có quyền đọc `salaryMinor`, vẫn phải kiểm tra E-17 thuộc đúng tenant và phạm vi payroll đó quản lý.
+**Field permissions do not bypass record boundaries.** Even when the payroll role has permission to read `salaryMinor`, it must still be verified that E-17 belongs to the right tenant and the scope managed by that payroll user.
 
-Trong một số mô hình, quyền field có thể được cấp trực tiếp theo đối tượng (ví dụ chỉ kiểm toán viên được xem `taxId` của E-17 trong một khoảng thời gian). Khi đó quyền phải gắn với **đúng subject, field, action, resource, tenant và thời hạn**, không biến thành quyền trên mọi bản ghi.
+In some models, field permissions can be granted directly per object (e.g., an auditor may view E-17's `taxId` for a limited time). In that case, the permission must be bound to **the exact subject, field, action, resource, tenant, and time limit**, rather than becoming a permission across all records.
 
-### Quyết định theo ngữ cảnh
+### Context-based decisions
 
-ABAC có thể giới hạn field theo:
+ABAC can restrict fields based on:
 
-- Độ nhạy cảm hoặc nhãn `field.classification`;
-- Trạng thái hồ sơ `employee.status`;
-- Bộ phận, nhóm, quan hệ ownership hoặc assignment;
+- Sensitivity or `field.classification` label;
+- Record status `employee.status`;
+- Department, team, ownership, or assignment relationship;
 - Action `read`, `update`, `export`;
-- MFA/step-up, purpose đã được phê duyệt, thời hạn grant;
-- Kênh xuất dữ liệu và nghĩa vụ watermark/audit;
-- Vai trò của field trong quy trình nghiệp vụ.
+- MFA/step-up, approved purpose, grant expiration;
+- Export channel and watermark/audit obligations;
+- Role of the field in the business workflow.
 
-Chú ý: **độ nhạy cảm chỉ là một điều kiện**. Clearance cao không tự tạo quyền đọc mọi field. Role, tenant, scope và action vẫn phải được cho phép.
+Note: **sensitivity is only one condition**. High clearance does not automatically grant permission to read every field. Role, tenant, scope, and action must still be permitted.
 
-## 5. Mô hình điểm ra quyết định và điểm thực thi
+## 5. Policy decision point and enforcement point model
 
-**Policy Decision Point (PDP)** quyết định subject được làm action gì với resource/field. **Policy Enforcement Point (PEP)** ở server bắt buộc áp quyết định trước khi serialize response hoặc commit thay đổi.
+The **Policy Decision Point (PDP)** decides which actions a subject may perform on a resource/field. The server-side **Policy Enforcement Point (PEP)** must enforce the decision before serializing the response or committing changes.
 
 ```mermaid
 flowchart TD
-    A["Request: GET employee E-17, fields=id,salaryMinor"] --> B["Xác thực user và tenant"]
-    B --> C["Nạp resource và membership từ nguồn tin cậy"]
-    C --> D{"ALLOW employee.read trên E-17?"}
-    D -- "Không" --> X["Không phát record"]
-    D -- "Có" --> E["Xác minh field request / default projection"]
-    E --> F{"ALLOW từng requested field?"}
-    F -- "Không" --> Y["Omit / lỗi theo contract; không lộ field"]
-    F -- "Có" --> G["Projection chỉ với field được cho phép"]
-    G --> H["Kiểm tra masking/audit và nghĩa vụ bắt buộc"]
-    H --> I{"PEP có hoàn tất nghĩa vụ?"}
-    I -- "Không" --> X
-    I -- "Có" --> J["Phát response an toàn"]
+    A["Request: GET employee E-17, fields=id,salaryMinor"] --> B["Authenticate user and tenant"]
+    B --> C["Load resource and membership from trusted source"]
+    C --> D{"ALLOW employee.read on E-17?"}
+    D -- "No" --> X["Do not emit record"]
+    D -- "Yes" --> E["Verify requested fields / default projection"]
+    E --> F{"ALLOW each requested field?"}
+    F -- "No" --> Y["Omit / error per contract; do not leak field"]
+    F -- "Yes" --> G["Projection with only permitted fields"]
+    G --> H["Check masking/audit and mandatory obligations"]
+    H --> I{"Did PEP complete obligations?"}
+    I -- "No" --> X
+    I -- "Yes" --> J["Emit safe response"]
 ```
 
-Đối với PATCH, luồng tương tự nhưng sau đánh giá field sẽ **validate dữ liệu, tạo patch allowlist và ghi bằng transaction/điều kiện version**. Không cập nhật trước rồi mới gọi PDP.
+For PATCH, the flow is similar, except after field evaluation it **validates data, constructs a patch allowlist, and writes using a transaction/version condition**. Never update first and call the PDP afterward.
 
-Một API có thể tải toàn bộ object để đánh giá policy, nhưng không được log hoặc serialize vô tình các trường nhạy cảm. Khi khả thi, database nên **chỉ chọn những cột thực sự cần** cho kiểm tra quyền và response, tránh copy dư thừa qua nhiều service.
+An API may load the full object to evaluate policy, but must not accidentally log or serialize sensitive fields. When feasible, the database should **select only the columns actually needed** for authorization checks and the response, avoiding unnecessary copying across multiple services.
 
-## 6. Ví dụ TypeScript: policy đọc và ghi từng field
+## 6. TypeScript example: per-field read and write policy
 
-Chính sách minh họa cho hồ sơ nhân viên nhiều tenant:
+Illustrative policy for a multi-tenant employee record:
 
-- `viewer` được đọc `id`, `displayName`, `workEmail`.
-- `manager` được đọc ba field trên cùng `managerNotes`, và chỉ được cập nhật `managerNotes`.
-- `payroll` được đọc ba field cơ bản, `salaryMinor` và `bankAccountLast4`; chỉ được cập nhật `salaryMinor` qua API này.
-- Mọi role phải có quyền record tương ứng, membership còn hiệu lực, cùng tenant và đúng scope team hoặc grant đối tượng.
-- Update chỉ được thực hiện trên hồ sơ `active`.
-- `tenantId`, `teamId`, `id`, `status` và `version` không phải field được ghi qua endpoint PATCH chung.
-- Quyền của field **đọc** và **ghi** được định nghĩa riêng.
+- `viewer` can read `id`, `displayName`, `workEmail`.
+- `manager` can read the three fields above plus `managerNotes`, and can update only `managerNotes`.
+- `payroll` can read the three basic fields, `salaryMinor`, and `bankAccountLast4`; and can update only `salaryMinor` through this API.
+- Every role must have the corresponding record permission, active membership, same tenant, and valid team scope or object grant.
+- Updates may only be performed on `active` records.
+- `tenantId`, `teamId`, `id`, `status`, and `version` are not writable fields via the general PATCH endpoint.
+- Field **read** and **write** permissions are defined separately.
 
-### 6.1. Khai báo kiểu và ma trận quyền
+### 6.1. Type declarations and permission matrix
 
 ```ts
 type Role = "viewer" | "manager" | "payroll";
@@ -290,9 +290,9 @@ function deny(reason: string): Decision {
 }
 ```
 
-Đây là **schema và policy riêng của ví dụ**, không phải chuẩn RBAC/ABAC phải sao chép nguyên cho mọi dịch vụ. Bộ mã không tự cung cấp quyền theo object: `VerifiedObjectGrant` phải được load và xác minh từ server cho đúng actor/resource/tenant.
+This is an **example-specific schema and policy**, not a standard RBAC/ABAC template to copy verbatim for every service. The code does not grant per-object permissions on its own: `VerifiedObjectGrant` must be loaded and verified from the server for the exact actor/resource/tenant.
 
-### 6.2. Kiểm tra quyền record trước
+### 6.2. Check record permission first
 
 ```ts
 function authorizeEmployeeRecord(input: {
@@ -313,7 +313,7 @@ function authorizeEmployeeRecord(input: {
     return deny("ACTION_NOT_GRANTED");
   }
 
-  // Đúng team hoặc có grant đúng action trên đúng đối tượng.
+  // Same team or verified grant for the exact action on the exact object.
   const inTeam = subject.teamIds.includes(employee.teamId);
   const grantMatches =
     grant?.granteeUserId === subject.userId &&
@@ -332,9 +332,9 @@ function authorizeEmployeeRecord(input: {
 }
 ```
 
-Một user payroll có thể được quản lý trong cùng tenant nhưng không nằm ở team Finance; trường hợp đó cần **grant hoặc policy phạm vi khác được xác minh**, không chỉ dựa vào role. Quan hệ đúng team trong ví dụ là một cách giới hạn object, không phải quy tắc nhân sự phổ quát.
+A payroll user may manage records within the same tenant without being in the Finance team; that case requires **another verified grant or scope policy**, not just relying on the role. The team membership check in the example is one way to bound objects, not a universal HR rule.
 
-### 6.3. Quyết định riêng cho field và action
+### 6.3. Separate decision for field and action
 
 ```ts
 function authorizeEmployeeField(input: {
@@ -378,11 +378,11 @@ function authorizeEmployeeField(input: {
 }
 ```
 
-Đọc code theo hai bước: `authorizeEmployeeRecord` bảo vệ **đối tượng cụ thể**, `authorizeEmployeeField` bảo vệ **field cụ thể với action cụ thể**. Trường chưa đăng ký hoặc role thiếu quyền được Deny mặc định.
+Read the code in two steps: `authorizeEmployeeRecord` protects **the specific object**, while `authorizeEmployeeField` protects **the specific field for the specific action**. Unregistered fields or roles lacking permission are denied by default.
 
-Trong sản phẩm thật, policy cấp field có thể còn xét `field.classification`, `purpose`, MFA, trạng thái phê duyệt hoặc quyền thuộc tính của từng thành viên. Ví dụ cố ý giới hạn để tập trung vào nguyên tắc.
+In a real product, field-level policy may also evaluate `field.classification`, `purpose`, MFA, approval status, or per-member attribute permissions. The example is intentionally constrained to focus on the core principle.
 
-### 6.4. Endpoint đọc: projection an toàn, không serialize object gốc
+### 6.4. Read endpoint: safe projection, never serialize the raw object
 
 ```ts
 const DEFAULT_FIELDS: readonly ReadField[] = [
@@ -428,7 +428,7 @@ async function readEmployeeEndpoint(request: Request) {
       employeeId: employee.id,
     });
 
-    // Client nêu rõ field bị cấm: từ chối toàn request theo contract.
+    // Client explicitly requested a forbidden field: reject entire request per contract.
     for (const field of fields) {
       const decision = authorizeEmployeeField({
         subject, employee, grant,
@@ -437,7 +437,7 @@ async function readEmployeeEndpoint(request: Request) {
       if (decision.effect !== "ALLOW") return forbidden();
     }
 
-    // Chỉ tạo DTO từ các field đã được phép.
+    // Build DTO only from permitted fields.
     const output: Partial<Record<ReadField, unknown>> = {};
     for (const field of fields) {
       output[field] = employee[field];
@@ -446,37 +446,37 @@ async function readEmployeeEndpoint(request: Request) {
     await writeMandatoryReadAudit({
       actorId: principal.id,
       employeeId: employee.id,
-      fieldsRead: fields, // Chỉ tên field, KHÔNG ghi salary value.
+      fieldsRead: fields, // Field names only, DO NOT log salary value.
     });
     return ok(output);
   } catch (error) {
     await reportOperationalFailureSafely(error);
-    return serviceUnavailable(); // Fail closed; không phát raw employee.
+    return serviceUnavailable(); // Fail closed; do not emit raw employee.
   }
 }
 ```
 
-**Điểm cần nhớ:** `fields` chỉ là **yêu cầu từ client**, không phải danh sách được cấp phép. Mỗi field đều phải qua PDP trước khi được đưa vào DTO. Không dùng `return ok(employee)` ở nhánh khác hoặc trong middleware lỗi.
+**Key takeaway:** `fields` is merely a **request from the client**, not a list of granted permissions. Every field must pass through the PDP before being placed into the DTO. Never use `return ok(employee)` in another branch or in error middleware.
 
-Đoạn code là **TypeScript pseudocode**, các helper và kiểu `Request` phụ thuộc framework. `readEmployeeEndpoint` đang dùng một default projection được phép với mọi role có record-read. Nếu default có field phụ thuộc role, server phải tự tính tập field được cấp, thay vì luôn sử dụng một danh sách cố định.
+This snippet is **TypeScript pseudocode**; the helpers and `Request` type depend on the framework. `readEmployeeEndpoint` uses a default projection allowed for every role with record-read. If the default includes role-dependent fields, the server must compute the granted field set dynamically rather than always using a fixed list.
 
-### 6.5. Endpoint ghi: tránh mass assignment
+### 6.5. Write endpoint: prevent mass assignment
 
-Code nguy hiểm thường trông như:
+Dangerous code often looks like:
 
 ```ts
-// KHÔNG AN TOÀN: mọi key của client có thể được cập nhật.
+// UNSAFE: any key from the client can be updated.
 await db.employees.update({
   id: request.params.employeeId,
   data: request.body,
 });
 ```
 
-Người gọi được sửa ghi chú có thể gửi:
+A caller permitted to edit notes could send:
 
 ```json
 {
-  "managerNotes": "Đã giao việc",
+  "managerNotes": "Work assigned",
   "salaryMinor": 999999999,
   "tenantId": "tenant-B",
   "status": "active",
@@ -485,7 +485,7 @@ Người gọi được sửa ghi chú có thể gửi:
 }
 ```
 
-Một endpoint update phải **từ chối mọi field không nằm trong allowlist**, sau đó kiểm tra quyền trên từng field được phép sửa. Ví dụ:
+An update endpoint must **reject every field not in the allowlist**, then check permissions on each permitted editable field. Example:
 
 ```ts
 type EmployeePatch = {
@@ -560,7 +560,7 @@ async function patchEmployeeEndpoint(request: Request) {
         tenantId: employee.tenantId,
         expectedStatus: "active",
         expectedVersion: employee.version,
-        patch, // Chỉ có managerNotes hoặc salaryMinor.
+        patch, // Only managerNotes or salaryMinor.
       });
       if (changed !== 1) return conflict();
 
@@ -569,7 +569,7 @@ async function patchEmployeeEndpoint(request: Request) {
         action: "employee.update",
         employeeId: employee.id,
         tenantId: employee.tenantId,
-        changedFields: fields, // Không ghi GIÁ TRỊ salary.
+        changedFields: fields, // Do not log salary VALUE.
         result: "SUCCESS",
       });
 
@@ -585,40 +585,40 @@ async function patchEmployeeEndpoint(request: Request) {
 }
 ```
 
-Các hàm `findForUpdate`, `updateConditionally`, `findVerifiedEmployeeGrant`, `db.transaction` chỉ là **pseudocode**, không phải API của một ORM cụ thể. Thao tác cập nhật và audit bắt buộc nên cùng transaction; nếu audit insert thất bại, transaction phải rollback. Nếu resource/ACL/membership có thể đổi đồng thời, phải có cơ chế nhất quán phù hợp đến thời điểm commit; chỉ version của employee **chưa tự bảo vệ** membership bị thu hồi.
+`findForUpdate`, `updateConditionally`, `findVerifiedEmployeeGrant`, and `db.transaction` are **pseudocode**, not APIs of a specific ORM. The update and mandatory audit should be in the same transaction; if the audit insert fails, the transaction must roll back. If the resource/ACL/membership can change concurrently, there must be an appropriate consistency mechanism up to commit time; the employee's `version` alone **does not automatically protect** against revoked membership.
 
-**Không trả lại toàn bộ bản ghi sau PATCH.** Việc được ghi `salaryMinor` không đồng nghĩa client được nhận mọi trường của employee trong response. Response cũng cần chính sách field-level độc lập.
+**Do not return the full record after PATCH.** Being allowed to write `salaryMinor` does not mean the client may receive all employee fields in the response. The response also requires an independent field-level policy.
 
-### Input validation không thay thế authorization
+### Input validation does not replace authorization
 
-- `salaryMinor` hợp lệ về kiểu, giới hạn số không chứng minh user được sửa lương.
-- `managerNotes` dài không quá 2000 ký tự không chứng minh caller có quyền sửa ghi chú.
-- Cấm `tenantId` trong body giúp tránh mass assignment, nhưng vẫn cần kiểm tra tenant của bản ghi thật.
-- Chặn field `isAdmin` ở JSON không thay thế việc bảo vệ những endpoint có thể thay đổi quyền vai trò theo cách khác.
+- `salaryMinor` being valid in type and numeric bounds does not prove the user is authorized to edit salaries.
+- `managerNotes` being at most 2000 characters does not prove the caller has permission to edit notes.
+- Blocking `tenantId` in the body helps avoid mass assignment, but you must still verify the real record's tenant.
+- Blocking `isAdmin` in JSON does not replace protecting endpoints that can alter role permissions by other means.
 
-Cần cả **schema validation**, **authorization cho action/field**, **quy tắc nghiệp vụ** và **ghi an toàn**.
+You need **schema validation**, **action/field authorization**, **business rules**, and **safe persistence**.
 
-## 7. Các trường đặc biệt và quyền ghi không đối xứng
+## 7. Special fields and asymmetric write permissions
 
-Không phải field nào cũng có chính sách “ai đọc thì được ghi”. Thực tế thường có:
+Not every field follows a "whoever reads can write" policy. In practice, there are often:
 
-| Field | Đọc | Ghi |
+| Field | Read | Write |
 | --- | --- | --- |
-| `createdAt` | Có thể đọc | Chỉ hệ thống tạo |
-| `ownerId` | Có thể đọc trong phạm vi | Đổi owner là action quản trị riêng |
-| `tenantId` | Dùng để kiểm soát truy cập | Không cho client đổi bằng PATCH thường |
-| `salaryMinor` | Payroll được đọc | Quy trình điều chỉnh lương có kiểm soát, có thể cần approval |
-| `bankAccountLast4` | Có thể hiển thị dạng giới hạn | Không nhập tay; sinh từ dữ liệu tài khoản xác minh |
-| `passwordHash` | Không trả cho client | Cơ chế xác thực riêng quản lý |
-| `apiKeySecret` | Không đọc lại sau tạo nếu policy quy định | Rotation/issue là action riêng |
-| `status` | Có thể đọc | Chuyển trạng thái theo state machine riêng |
-| `version` | Có thể đọc để xử lý conflict | Chỉ server tự tăng khi commit |
+| `createdAt` | Readable | System-generated only |
+| `ownerId` | Readable within scope | Changing owner is a separate administrative action |
+| `tenantId` | Used for access control | Not editable by client via regular PATCH |
+| `salaryMinor` | Readable by payroll | Controlled salary adjustment flow, may require approval |
+| `bankAccountLast4` | Displayable in limited form | Not manually entered; derived from verified account data |
+| `passwordHash` | Never returned to client | Managed by dedicated authentication mechanism |
+| `apiKeySecret` | Not re-readable after creation if policy dictates | Rotation/issuance is a separate action |
+| `status` | Readable | State transitions follow a dedicated state machine |
+| `version` | Readable for conflict handling | Incremented only by server upon commit |
 
-Nếu field `ownerId` được thay bằng thao tác chuyển chủ sở hữu, cần action như `employee.transfer_owner` với quyền trên **nguồn và đích**, kiểm tra tenant, tác động tới ACL và audit; không dùng `employee.update` chung.
+If `ownerId` is changed via an ownership transfer operation, an action such as `employee.transfer_owner` is needed with permissions on **both source and target**, tenant checks, ACL impact handling, and audit; do not use general `employee.update`.
 
-### JSON Patch, JSON Merge Patch và nested objects
+### JSON Patch, JSON Merge Patch, and nested objects
 
-Bảo vệ field chỉ bằng `Object.keys(body)` chưa đủ nếu API nhận:
+Protecting fields using only `Object.keys(body)` is insufficient if the API accepts:
 
 ```json
 [
@@ -627,21 +627,21 @@ Bảo vệ field chỉ bằng `Object.keys(body)` chưa đủ nếu API nhận:
 ]
 ```
 
-Với JSON Patch, cần parse **từng operation**, chuẩn hóa đường dẫn JSON Pointer, xử lý các ký tự escape (`~0`, `~1`), kiểm tra `from` đối với move/copy, và gắn action/field policy cho **mọi đường dẫn bị đọc hoặc ghi**. Không coi việc kiểm tra `path.startsWith("/profile")` là đủ nếu cấu trúc có nested field nhạy cảm.
+With JSON Patch, you must parse **each operation**, normalize JSON Pointer paths, handle escape characters (`~0`, `~1`), validate `from` for move/copy, and attach action/field policy to **every path read or written**. Do not treat `path.startsWith("/profile")` as sufficient if the structure has sensitive nested fields.
 
-Với JSON Merge Patch, phải phân biệt `null`, trường vắng mặt và phép xóa field. Một field người dùng được đọc chưa chắc được đặt `null`, xóa hoặc chuyển quyền sở hữu.
+With JSON Merge Patch, you must distinguish `null`, absent fields, and field deletion operations. A field a user can read is not necessarily allowed to be set to `null`, deleted, or transferred in ownership.
 
-Các bản ghi array, nested JSON, map dynamic key và database column generated đều cần quy tắc thống nhất để không lọt qua một đường cập nhật gián tiếp.
+Array records, nested JSON, dynamic-key maps, and generated database columns all require uniform rules so nothing slips through an indirect update path.
 
-## 8. SQL projection, database column permissions và RLS
+## 8. SQL projection, database column permissions, and RLS
 
-Tầng API không phải lớp duy nhất có thể thực thi bảo vệ. Truy vấn chỉ chọn cột cần thiết vừa giúp giảm dữ liệu dư thừa, vừa giảm rủi ro vô tình phát dữ liệu bí mật.
+The API layer is not the only layer that can enforce protection. Queries that select only required columns both reduce unnecessary data and lower the risk of accidentally emitting confidential data.
 
-Ví dụ API viewer:
+Viewer API example:
 
 ```sql
--- Subject đã được xác minh membership, tenant và team.
--- Truy vấn phải còn đủ điều kiện object-level theo policy.
+-- Subject has verified membership, tenant, and team.
+-- Query must still satisfy all object-level policy conditions.
 SELECT e.id, e.display_name, e.work_email
 FROM employees AS e
 WHERE e.id = :verifiedEmployeeId
@@ -649,10 +649,10 @@ WHERE e.id = :verifiedEmployeeId
   AND e.team_id IN (:authorizedTeamIds);
 ```
 
-Đối với payroll:
+For payroll:
 
 ```sql
--- Chỉ dùng khi PDP đã xác minh payroll được đọc salary trên E-17.
+-- Used only after PDP verifies payroll may read salary on E-17.
 SELECT e.id, e.display_name, e.work_email, e.salary_minor
 FROM employees AS e
 WHERE e.id = :verifiedEmployeeId
@@ -660,99 +660,99 @@ WHERE e.id = :verifiedEmployeeId
   AND e.team_id IN (:authorizedTeamIds);
 ```
 
-Lưu ý: nếu payroll có quyền qua object grant ngoài team, điều kiện SQL phải biểu diễn cả **grant đó** hoặc dùng truy vấn đã giới hạn đúng phạm vi. Hai câu SQL là ví dụ cho trường hợp quyền theo team, không phải policy tổng quát.
+Note: if payroll has access via an object grant outside the team, the SQL condition must also represent **that grant** or use a properly scoped query. Both SQL queries are examples for team-based permissions, not a universal policy.
 
-### Tránh dynamic SQL ghép cột từ request
+### Avoid dynamic SQL concatenating columns from the request
 
-Không làm:
+Do not do:
 
 ```ts
-// SAI: client có thể yêu cầu bất kỳ cột nào, có cả rủi ro injection.
+// WRONG: client can request any column, plus injection risk.
 const sql = "SELECT " + request.query.fields + " FROM employees";
 ```
 
-Nếu chọn cột động, phải lấy danh sách từ **allowlist đã được xác thực và phân quyền**; sau đó ánh xạ từng tên public sang định danh cột SQL do server định nghĩa. **Prepared statements tham số hóa giá trị** không tự cho phép dùng tên cột tùy ý làm tham số an toàn.
+If selecting columns dynamically, take the list from an **authenticated and authorized allowlist**; then map each public name to a server-defined SQL column identifier. **Parameterized prepared statements for values** do not make arbitrary column names safe as parameters.
 
-Có thể dùng nhiều DTO/query đã xác định trước cho các vai trò/response shape thường gặp, tránh tạo một hệ thống dynamic projection quá phức tạp.
+Multiple predefined DTOs/queries can be used for common roles/response shapes, avoiding an overly complex dynamic projection system.
 
-### Column privileges, views và Row-Level Security
+### Column privileges, views, and Row-Level Security
 
-Một số database hỗ trợ **quyền ở cấp cột**, view chỉ lộ cột được chọn, hoặc **Row-Level Security (RLS)** cho từng hàng. Chúng là lớp phòng vệ hữu ích:
+Some databases support **column-level privileges**, views exposing only selected columns, or **Row-Level Security (RLS)** per row. These are useful defense layers:
 
-- **RLS** có thể giới hạn hàng theo tenant/scope; không tự giải quyết policy action, field masking hoặc trạng thái nghiệp vụ.
-- **Column privileges** có thể ngăn tài khoản DB truy vấn trực tiếp các cột không được cấp, tùy DB và cách dùng tài khoản service.
-- **Database view** có thể chỉ hiển thị projection đã định nghĩa.
-- Nếu toàn ứng dụng dùng cùng một tài khoản DB quyền cao, database **không tự biết user cuối** nếu không có cơ chế truyền danh tính có kiểm soát.
+- **RLS** can restrict rows by tenant/scope; it does not automatically resolve action policies, field masking, or business state.
+- **Column privileges** can prevent a DB account from directly querying ungranted columns, depending on the DB and service account usage.
+- **Database views** can expose only a defined projection.
+- If the entire application shares a single high-privilege DB account, the database **does not inherently know the end user** without a controlled identity-propagation mechanism.
 
-Vì vậy cần thiết kế hợp đồng giữa API PEP, policy engine và database, không coi một cơ chế DB bất kỳ là thay thế hoàn toàn phân quyền của sản phẩm.
+Therefore, you must design the contract between the API PEP, policy engine, and database, rather than treating any single DB mechanism as a complete replacement for product authorization.
 
-## 9. Các đường rò rỉ gián tiếp: filter, sort, count, search, aggregate
+## 9. Indirect leak paths: filter, sort, count, search, aggregate
 
-Field-level authorization **không dừng ở việc bỏ key khỏi JSON**. Người dùng có thể suy giá trị thông qua các thao tác khác:
+Field-level authorization **does not stop at removing keys from JSON**. Users can infer values through other operations:
 
-### Filter và sort
+### Filter and sort
 
-Ví dụ viewer không được đọc lương nhưng API hỗ trợ:
+For example, a viewer cannot read salary, but the API supports:
 
 ```http
 GET /employees?salaryMin=50000000
 GET /employees?sort=salaryMinor
 ```
 
-Dù response chỉ gồm tên, user có thể suy ra nhân viên nào có lương trên ngưỡng hoặc thứ tự lương.
+Even if the response contains only names, the user can infer which employees earn above a threshold or their salary ordering.
 
-Cách thiết kế:
+Design approach:
 
-- Định nghĩa **filterable fields** và **sortable fields** theo action/role.
-- Kiểm tra quyền dùng field để lọc/sắp xếp, không chỉ quyền hiển thị field.
-- Với field nhạy cảm, có thể từ chối filter/sort hoặc chỉ cho phép kết quả tổng hợp đã được kiểm soát.
-- Không trả lỗi mô tả giá trị bị cấm như “salaryMinor=58.000.000 không đủ điều kiện” cho người thiếu quyền.
+- Define **filterable fields** and **sortable fields** per action/role.
+- Check permission to use a field for filtering/sorting, not just permission to display the field.
+- For sensitive fields, reject filtering/sorting or permit only controlled aggregate results.
+- Do not return errors describing forbidden values such as "salaryMinor=58,000,000 does not qualify" to an unauthorized user.
 
-### Count, aggregation và suy luận
+### Count, aggregation, and inference
 
 ```http
 GET /employees/count?salaryMin=80000000
 GET /analytics/average-salary?team=finance
 ```
 
-Count/average có thể làm lộ dữ liệu, đặc biệt khi filter có thể thay đổi một bản ghi mỗi lần (*differencing attack*). Những biện pháp tùy nghiệp vụ có thể bao gồm:
+Count/average can leak data, especially when filters can vary by one record at a time (*differencing attack*). Business-appropriate mitigations may include:
 
-- Quyền riêng cho action `employee.aggregate_salary`.
-- Giới hạn nhóm tối thiểu, kiểm soát tập lọc và chiều phân tích.
-- Suppression hoặc phương pháp giảm rò rỉ thích hợp, kiểm soát truy vấn lặp.
-- Chính sách thống nhất cho dashboard, PDF/CSV, API và truy vấn tự phục vụ.
+- A dedicated permission for the `employee.aggregate_salary` action.
+- Minimum group size thresholds, controlled filter sets, and analysis dimensions.
+- Appropriate suppression or leakage-reduction methods, and controls on repeated queries.
+- Consistent policies across dashboards, PDF/CSV, APIs, and self-service queries.
 
-**Chỉ ẩn field trong response chi tiết nhưng vẫn cho filter/sort/aggregate tự do** là bảo vệ không đầy đủ.
+**Only hiding a field in detail responses while allowing unrestricted filter/sort/aggregate** is incomplete protection.
 
-### Search, index và snippet
+### Search, index, and snippets
 
-Công cụ tìm kiếm có thể lưu toàn bộ `managerNotes` hoặc `salaryMinor` vào index. Một endpoint search trả tiêu đề, snippet hoặc highlighting từ field nhạy cảm có thể lộ dữ liệu dù API đọc hồ sơ đã lọc đúng.
+Search engines may index full `managerNotes` or `salaryMinor`. A search endpoint returning titles, snippets, or highlights from sensitive fields can leak data even when the profile read API filters properly.
 
-Nên:
+You should:
 
-- Áp field permission khi **index hoặc query**, theo thiết kế được kiểm chứng.
-- Lọc kết quả theo tenant và object-level trước khi trả.
-- Chỉ trả snippet/highlight của field được phép tìm và hiển thị.
-- Kiểm tra cache/search index khi ACL, membership hoặc classification thay đổi.
+- Apply field permissions during **indexing or querying**, per a verified design.
+- Filter results by tenant and object-level before returning.
+- Return snippets/highlights only for fields permitted to be searched and displayed.
+- Check caches/search indexes when ACLs, memberships, or classifications change.
 
-### Bulk export và bản sao dữ liệu
+### Bulk export and data copies
 
-`employee.export` có thể có policy khác `employee.read`. Một tài khoản được xem một hồ sơ không tự được phép xuất lương của toàn bộ tenant. Bộ tạo CSV/PDF phải:
+`employee.export` may have a different policy from `employee.read`. An account allowed to view one record is not automatically allowed to export salaries for the entire tenant. The CSV/PDF generator must:
 
-1. Kiểm tra action export riêng.
-2. Giới hạn tập resource theo tenant và quyền trên từng record.
-3. Áp phép chọn/ẩn/mask **trên từng field của từng record**.
-4. Thực hiện watermark/audit/hạn mức nếu policy yêu cầu.
-5. Bảo vệ file tạm và URL tải: không phát file nguyên bản trước khi kiểm tra.
-6. Nếu worker chạy bất đồng bộ, xác minh quyền/ủy quyền tại thời điểm thực thi theo chính sách.
+1. Check the export action separately.
+2. Restrict the resource set by tenant and per-record permissions.
+3. Apply selection/omission/masking **on each field of each record**.
+4. Enforce watermarking/auditing/quotas if required by policy.
+5. Protect temporary files and download URLs: never serve raw files before checks.
+6. If a worker runs asynchronously, verify permissions/delegation at execution time according to policy.
 
-Không tái sử dụng serialize `adminEmployeeDTO` làm nội dung export cho mọi role.
+Do not reuse `adminEmployeeDTO` serialization as export content for all roles.
 
-## 10. GraphQL, REST, cache và client SDK
+## 10. GraphQL, REST, caching, and client SDKs
 
-### GraphQL field resolver
+### GraphQL field resolvers
 
-Một query GraphQL có thể yêu cầu:
+A GraphQL query may request:
 
 ```graphql
 query {
@@ -765,115 +765,115 @@ query {
 }
 ```
 
-Resolver cha `employee(id)` đã cho phép đọc **record** chưa đủ. Các field resolver hoặc một lớp projection tập trung phải xác minh quyền `salaryMinor` và `managerNotes` của principal trên **E-17**.
+The parent `employee(id)` resolver permitting **record** read is not enough. Field resolvers or a centralized projection layer must verify the principal's permissions on `salaryMinor` and `managerNotes` for **E-17**.
 
-Lưu ý:
+Notes:
 
-- GraphQL schema khai báo field **không có nghĩa người dùng được đọc giá trị**.
-- Nếu field có thể bị từ chối, thiết kế kiểu nullable/error phù hợp; tránh tự trả chuỗi rỗng hoặc giá trị giả gây sai nghĩa dữ liệu.
-- Nested resolver/DataLoader phải giữ ngữ cảnh authorization; cache per-request/per-principal hoặc lọc lại trước khi phát.
-- Một alias, fragment hoặc query batch không được tạo đường bypass policy.
-- Mutations nhận object input có thể gặp **mass assignment** tương tự REST.
+- A GraphQL schema declaring a field **does not mean the user is allowed to read its value**.
+- If a field may be denied, design appropriate nullable/error types; avoid automatically returning empty strings or fake values that distort data meaning.
+- Nested resolvers/DataLoaders must preserve authorization context; cache per-request/per-principal or re-filter before returning.
+- Aliases, fragments, or batched queries must not create a policy bypass path.
+- Mutations accepting object inputs can suffer from **mass assignment** similarly to REST.
 
-### Cache và ETag
+### Caching and ETags
 
-Response đầy đủ của payroll không được cache rồi trả cho manager vì cùng URL `/employees/E-17`.
+Payroll's full response must not be cached and returned to a manager just because they share the URL `/employees/E-17`.
 
-Cache key hoặc ranh giới cache cần phân biệt những yếu tố ảnh hưởng dữ liệu:
+The cache key or cache boundary must distinguish factors affecting the data:
 
 ```text
 subject / tenant / resource / action / field-set / policy-version
-và các thuộc tính ngữ cảnh cần thiết
+and required contextual attributes
 ```
 
-Hoặc chỉ cache dữ liệu ở vùng server tin cậy rồi **áp field projection theo quyền trước khi trả**. Với dữ liệu nhạy cảm, cần chính sách HTTP caching (`Cache-Control`), proxy/CDN và cache nội bộ phù hợp. ETag cũng phải được thiết kế để không tiết lộ thay đổi ở field mà người dùng không được xem.
+Or cache data only inside a trusted server zone and then **apply authorized field projection before returning**. For sensitive data, configure appropriate HTTP caching (`Cache-Control`), proxy/CDN, and internal cache policies. ETags must also be designed so they do not reveal changes in fields the user is not allowed to view.
 
-### Client SDK và typed DTO
+### Client SDKs and typed DTOs
 
-TypeScript interface được dùng trong SDK **không bảo vệ API**: client có thể gửi HTTP trực tiếp, sửa JSON hoặc dùng công cụ khác. Nên cung cấp DTO tối thiểu và schema version rõ ràng, nhưng **PEP server** vẫn là ranh giới an ninh quyết định.
+TypeScript interfaces used in an SDK **do not protect the API**: a client can send direct HTTP requests, modify JSON, or use other tools. Providing minimal DTOs and explicit schema versions is good practice, but **the server PEP** remains the decisive security boundary.
 
-## 11. Những lỗi phổ biến khi phân quyền cấp field
+## 11. Common field-level authorization mistakes
 
-| Sai sót | Hậu quả | Phòng ngừa |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Kiểm tra `employee.read` rồi trả nguyên ORM entity | Lộ salary, account, notes | Projection/DTO riêng theo field và policy |
-| Ẩn field chỉ trên frontend | Dữ liệu vẫn nằm trong response | Không phát field ngoài quyền từ server |
-| Chỉ kiểm tra role, bỏ tenant/resource | Payroll tenant B đọc salary tenant A | Object-level và tenant isolation trước field policy |
-| Gộp quyền đọc và ghi | Được xem notes thì sửa được notes | Permission theo action–field |
-| Dùng `Object.assign(entity, body)` | Mass assignment, overposting | Allowlist và authorize từng field được gửi |
-| Chỉ chặn `isAdmin` mà cho sửa `roleId` hoặc `permissionIds` | Vẫn nâng đặc quyền qua đường khác | Định nghĩa các field quản trị/transition tường minh |
-| Kiểm tra top-level JSON | Nested `compensation.salary` lọt qua | Chuẩn hóa và phân quyền cả field path |
-| Tự động bỏ field bị cấm trong PATCH | Caller tưởng đã cập nhật thành công một phần | Reject theo hợp đồng rõ ràng; audit tình huống cần thiết |
-| Giữ `salary=null` thay cho giá trị thật | Nhầm “bị chặn” với “chưa có lương” | Omit/masked/error có semantics thống nhất |
-| Field bị ẩn nhưng vẫn cho lọc/sort | Suy ra giá trị bí mật | Policy cho query capabilities |
-| Search index trả snippet từ notes | Rò rỉ dữ liệu gián tiếp | Kiểm soát index/query/snippet |
-| Export dùng serializer quyền cao | CSV/PDF lộ field ngoài quyền | Field-level policy trong worker/export |
-| Cache dùng chung response viewer và payroll | Phát dữ liệu nhạy cảm sai người | Key/vary hoặc projection lại trước phát |
-| Ghi toàn bộ body vào audit | Lộ salary, token, định danh | Audit metadata và tên field, không ghi giá trị |
-| Lỗi PDP/ACL thì dùng full DTO | Lỗi trở thành Permit | Fail closed, chỉ Permit hợp lệ mới phát |
-| Quyền đổi trước commit | Update dựa trên grant đã thu hồi | Transaction/version/đánh giá lại nhất quán |
-| Chỉ bảo vệ REST GET | GraphQL/WebSocket/RPC bỏ qua field checks | PEP mọi đường trả dữ liệu hoặc ghi |
-| Dùng whitelist đọc cho endpoint update | Bất kỳ field đọc được đều sửa được | Phân biệt `readFields` và `writeFields` |
+| Check `employee.read` then return raw ORM entity | Leaks salary, account, notes | Dedicated projection/DTO per field and policy |
+| Hide fields only on the frontend | Data remains in the response | Do not emit unauthorized fields from the server |
+| Check role only, omit tenant/resource | Tenant B payroll reads tenant A salary | Object-level and tenant isolation before field policy |
+| Merge read and write permissions | Viewing notes allows editing notes | Per action–field permissions |
+| Use `Object.assign(entity, body)` | Mass assignment, overposting | Allowlist and authorize every submitted field |
+| Block only `isAdmin` while allowing `roleId` or `permissionIds` edits | Privilege escalation via another path | Define administrative/transition fields explicitly |
+| Check only top-level JSON | Nested `compensation.salary` slips through | Canonicalize and authorize field paths |
+| Silently drop forbidden fields in PATCH | Caller thinks partial update succeeded | Reject per explicit contract; audit as needed |
+| Keep `salary=null` instead of real value | Confuses "blocked" with "no salary yet" | Omit/masked/error with consistent semantics |
+| Hide field yet allow filter/sort | Infers secret values | Policy for query capabilities |
+| Search index returns snippets from notes | Indirect data leak | Control indexing/querying/snippets |
+| Export uses high-privilege serializer | CSV/PDF leaks unauthorized fields | Field-level policy in workers/exports |
+| Cache shared between viewer and payroll response | Serves sensitive data to wrong user | Key/vary or re-project before serving |
+| Log full request body to audit | Leaks salary, tokens, identifiers | Audit metadata and field names, not values |
+| PDP/ACL error falls back to full DTO | Error turns into Permit | Fail closed; emit only on valid Permit |
+| Permissions change before commit | Update runs on revoked grant | Consistent transaction/version/re-evaluation |
+| Protect only REST GET | GraphQL/WebSocket/RPC skip field checks | PEP on every read or write path |
+| Reuse read whitelist for update endpoint | Any readable field becomes writable | Separate `readFields` and `writeFields` |
 
-## 12. Kiểm thử Field-level authorization
+## 12. Testing field-level authorization
 
-Bộ test nên bao phủ **ma trận subject × action × resource × field × context**, cả API đọc, ghi và các đường dẫn dữ liệu khác. Với dữ liệu nhạy cảm, cần kiểm tra **không phát sinh dữ liệu hoặc tác động phụ ngoài quyền**, không chỉ mã HTTP.
+The test suite should cover the **subject × action × resource × field × context** matrix across read APIs, write APIs, and other data paths. For sensitive data, verify **no unauthorized data or side effects occur**, not just HTTP status codes.
 
-Giả định:
+Assumptions:
 
 ```text
 Tenant A:
-  E-17 team Finance, active, version=8
-  E-18 team HR, active
-  Vân: viewer, team Finance
-  Mai: manager, team Finance
-  Bình: payroll, có object grant cho E-17
+  E-17 Finance team, active, version=8
+  E-18 HR team, active
+  Van: viewer, Finance team
+  Mai: manager, Finance team
+  Binh: payroll, has object grant for E-17
 Tenant B:
   E-90
-  Hà: payroll của tenant B
+  Ha: payroll in tenant B
 ```
 
-| Ca | Request | Kỳ vọng |
+| Case | Request | Expectation |
 | --- | --- | --- |
-| 1 | Vân đọc E-17 với default fields | Chỉ `id`, `displayName`, `workEmail` |
-| 2 | Vân yêu cầu `?fields=id,salaryMinor` | Từ chối/không phát salary theo contract |
-| 3 | Mai đọc `managerNotes` trên E-17 | ALLOW |
-| 4 | Mai đọc `salaryMinor` trên E-17 | DENY field |
-| 5 | Bình đọc `salaryMinor` E-17 với grant đúng | ALLOW |
-| 6 | Hà tenant B đọc `salaryMinor` E-17 tenant A | DENY record |
-| 7 | Mai sửa `managerNotes` E-17, status active | ALLOW nếu các điều kiện khác đúng |
-| 8 | Mai sửa `salaryMinor` E-17 | DENY, không đổi lương |
-| 9 | Bình sửa `salaryMinor` E-17 | ALLOW nếu có quyền record update và grant phù hợp |
-| 10 | Bình sửa `managerNotes` E-17 | DENY, không đổi ghi chú |
-| 11 | Vân PATCH bất kỳ field | DENY |
-| 12 | Mai PATCH `managerNotes` + `salaryMinor` | Toàn request thất bại; không cập nhật một phần |
-| 13 | Mai PATCH `managerNotes` + `tenantId` | Bad request/deny; không đổi tenant |
-| 14 | Mai PATCH `role`, `isAdmin`, `permissionIds` | Không chấp nhận field lạ |
-| 15 | Payload nested `compensation.salary` qua JSON Patch | Không vượt field policy |
-| 16 | Employee status `terminated`, manager cập nhật notes | DENY theo policy ví dụ |
-| 17 | Manager A đọc E-18 team HR không được cấp grant | DENY record |
-| 18 | Bình bị thu hồi grant E-17 | Không đọc/sửa bằng quyền cũ |
-| 19 | Request có `fields` trùng, field không tồn tại, giá trị lạ | Bị validate, không mặc định mở quyền |
-| 20 | User không được đọc lương dùng filter `salaryMin` | Không suy ra giá trị |
-| 21 | User không được đọc lương dùng `sort=salaryMinor` | Không nhận tín hiệu ngoài quyền |
-| 22 | User gọi aggregate/count theo khoảng lương | Áp policy aggregate và chống suy luận |
-| 23 | GraphQL query E-17 với `salaryMinor` | Kiểm tra quyền field trước khi trả |
-| 24 | GraphQL alias hoặc nested resolver lặp lại salary | Không bypass |
-| 25 | CSV export cho manager | Không chứa salary, bank account hoặc field khác ngoài quyền |
-| 26 | Worker tạo PDF từ bản ghi payroll rồi phục vụ viewer | Không đưa nhầm projection quyền cao |
-| 27 | Cache đã lưu DTO payroll, viewer đọc cùng E-17 | Không nhận giá trị ngoài quyền |
-| 28 | DB/ACL/PDP timeout | Không trả full record hoặc cập nhật field |
-| 29 | Audit bắt buộc không ghi được khi update | Không commit thao tác trái hợp đồng |
-| 30 | Hai request sửa cùng E-17/version=8 | Không ghi đè dữ liệu ngoài điều kiện nhất quán |
-| 31 | Membership manager bị thu hồi trước commit | Không ghi trái chính sách hiệu lực tại commit |
-| 32 | API lỗi/exception chứa full employee trong log/response | Không rò dữ liệu bí mật |
-| 33 | API chuyển owner/tenant bằng action update thông thường | DENY hoặc yêu cầu action riêng |
-| 34 | List/search trả metadata của hồ sơ ngoài tenant | Không lộ record hoặc field |
+| 1 | Van reads E-17 with default fields | Only `id`, `displayName`, `workEmail` |
+| 2 | Van requests `?fields=id,salaryMinor` | Rejected/no salary emitted per contract |
+| 3 | Mai reads `managerNotes` on E-17 | ALLOW |
+| 4 | Mai reads `salaryMinor` on E-17 | DENY field |
+| 5 | Binh reads `salaryMinor` on E-17 with valid grant | ALLOW |
+| 6 | Ha (tenant B) reads `salaryMinor` on E-17 (tenant A) | DENY record |
+| 7 | Mai edits `managerNotes` on E-17, status active | ALLOW if other conditions hold |
+| 8 | Mai edits `salaryMinor` on E-17 | DENY, salary unchanged |
+| 9 | Binh edits `salaryMinor` on E-17 | ALLOW if record update permission and grant match |
+| 10 | Binh edits `managerNotes` on E-17 | DENY, notes unchanged |
+| 11 | Van PATCHes any field | DENY |
+| 12 | Mai PATCHes `managerNotes` + `salaryMinor` | Whole request fails; no partial update |
+| 13 | Mai PATCHes `managerNotes` + `tenantId` | Bad request/deny; tenant unchanged |
+| 14 | Mai PATCHes `role`, `isAdmin`, `permissionIds` | Unknown fields rejected |
+| 15 | Nested `compensation.salary` payload via JSON Patch | Does not bypass field policy |
+| 16 | Employee status `terminated`, manager updates notes | DENY per example policy |
+| 17 | Manager A reads E-18 (HR team, no grant) | DENY record |
+| 18 | Binh's grant on E-17 is revoked | Cannot read/edit with stale permission |
+| 19 | Request has duplicate `fields`, unknown field, weird value | Validated; does not default open |
+| 20 | User unauthorized for salary uses `salaryMin` filter | Cannot infer values |
+| 21 | User unauthorized for salary uses `sort=salaryMinor` | Receives no unauthorized signal |
+| 22 | User calls aggregate/count by salary range | Aggregate policy and anti-inference applied |
+| 23 | GraphQL queries E-17 with `salaryMinor` | Field permission checked before returning |
+| 24 | GraphQL alias or nested resolver repeats salary | No bypass |
+| 25 | CSV export for manager | No salary, bank account, or other unauthorized fields |
+| 26 | Worker generates PDF from payroll record then serves viewer | High-privilege projection not served by mistake |
+| 27 | Cache stored payroll DTO, viewer reads same E-17 | Receives no unauthorized values |
+| 28 | DB/ACL/PDP timeout | Does not return full record or update fields |
+| 29 | Mandatory audit fails to write on update | Does not commit outside contract |
+| 30 | Two requests edit same E-17/version=8 | No overwrite outside consistency conditions |
+| 31 | Manager membership revoked before commit | Does not write violating effective policy at commit |
+| 32 | Error/exception API leaks full employee in log/response | No confidential data leaked |
+| 33 | API transfers owner/tenant via regular update action | DENY or requires dedicated action |
+| 34 | List/search returns metadata for cross-tenant records | No record or field leaked |
 
-### Ví dụ test tích hợp
+### Integration test examples
 
 ```ts
-test("manager đọc employee không lộ salary", async () => {
+test("manager reading employee does not leak salary", async () => {
   const response = await api.get("/tenants/A/employees/E-17")
     .asUser("manager-mai");
 
@@ -883,22 +883,22 @@ test("manager đọc employee không lộ salary", async () => {
   expect(response.body).not.toHaveProperty("bankAccountLast4");
 });
 
-test("manager không được mass-assign salary", async () => {
+test("manager cannot mass-assign salary", async () => {
   const before = await employees.salaryMinorOf("E-17");
   const response = await api.patch("/tenants/A/employees/E-17")
     .asUser("manager-mai")
     .withBody({
-      managerNotes: "Đã cập nhật",
+      managerNotes: "Updated",
       salaryMinor: 999999999,
     });
 
   expect(response.status).not.toBe(200);
   expect(await employees.salaryMinorOf("E-17")).toBe(before);
   expect(await employees.managerNotesOf("E-17"))
-    .not.toBe("Đã cập nhật");
+    .not.toBe("Updated");
 });
 
-test("grant payroll tenant B không đọc được salary tenant A", async () => {
+test("tenant B payroll grant cannot read tenant A salary", async () => {
   const response = await api.get(
     "/tenants/A/employees/E-17?fields=id,salaryMinor",
   ).asUser("payroll-ha-tenant-B");
@@ -908,11 +908,11 @@ test("grant payroll tenant B không đọc được salary tenant A", async () =
 });
 ```
 
-Đây là **pseudocode**, cần thay helper bằng test framework và dữ liệu fixture thật. Một bộ kiểm thử chất lượng cần gọi **endpoint thật** và kiểm tra response, database, job, cache, audit và dữ liệu xuất file.
+This is **pseudocode**; replace helpers with a real test framework and fixtures. A high-quality test suite must call **real endpoints** and inspect responses, database state, jobs, caches, audits, and exported files.
 
-## 13. Audit, quản trị chính sách và thay đổi schema
+## 13. Auditing, policy governance, and schema evolution
 
-Phân quyền cấp field tạo nhiều điểm quyết định hơn record-level, nên audit cần cho biết **ai yêu cầu những trường nào, action gì, tài nguyên nào, tenant nào và kết quả gì** mà không ghi giá trị nhạy cảm.
+Field-level authorization creates more decision points than record-level, so auditing must show **who requested which fields, what action, which resource, which tenant, and what outcome** without logging sensitive values.
 
 ```json
 {
@@ -931,23 +931,23 @@ Phân quyền cấp field tạo nhiều điểm quyết định hơn record-leve
 }
 ```
 
-Audit khi cập nhật có thể chỉ lưu `changedFields`, trước/sau ở dạng trạng thái/phiên bản hoặc hash được phê duyệt, **không ghi salary, tài khoản ngân hàng, token hay nội dung ghi chú**. Nếu có nhu cầu truy vết giá trị cũ/mới theo yêu cầu nghiệp vụ, phải dùng cơ chế lưu trữ và phân quyền đặc biệt tương ứng, không để mặc định trong application log.
+Update audits may record only `changedFields`, before/after in status/version form or approved hashes, **never logging salary, bank accounts, tokens, or note contents**. If business requirements demand tracing old/new values, use dedicated storage and access controls rather than defaulting to application logs.
 
-**Một field mới phải mặc định không được phát.** Nếu database thêm `nationalId` hay `bonusMinor`, endpoint không được tự động serialize do ORM trả thêm property. Policy/DTO cần được cập nhật có kiểm soát:
+**A new field must not be emitted by default.** If the database adds `nationalId` or `bonusMinor`, endpoints must not automatically serialize it just because the ORM returns another property. Policies/DTOs must be updated in a controlled manner:
 
-1. Định nghĩa field và độ nhạy cảm; phân biệt read, write, filter, sort, export, audit.
-2. Xác định role, grant, ABAC và object-level constraints.
-3. Cập nhật schema response/input bằng allowlist.
-4. Review thay đổi với chủ sở hữu nghiệp vụ và an ninh.
-5. Bổ sung negative tests cho các role không được quyền.
-6. Triển khai có version, xử lý cache/index và các client cũ.
-7. Giám sát yêu cầu field bị từ chối, lỗi policy và biến động sau khi cập nhật.
+1. Define the field and its sensitivity; distinguish read, write, filter, sort, export, and audit.
+2. Determine roles, grants, ABAC, and object-level constraints.
+3. Update response/input schemas using allowlists.
+4. Review changes with business and security owners.
+5. Add negative tests for unauthorized roles.
+6. Deploy with versioning, handling caches/indexes and older clients.
+7. Monitor denied field requests, policy errors, and post-update anomalies.
 
-Khi role hoặc grant bị thu hồi, các bản xuất, cache, search index và đường tải file phải tuân theo chiến lược hết hiệu lực được cam kết. Không nên chỉ sửa chính sách trong PDP rồi giả định tất cả bản sao dữ liệu sẽ tự biến mất.
+When a role or grant is revoked, exports, caches, search indexes, and file download paths must adhere to the committed invalidation strategy. Do not merely update the PDP policy and assume all data copies will disappear on their own.
 
-## 14. Bài tập tình huống
+## 14. Scenario exercise
 
-Một hệ thống hỗ trợ khách hàng có mô hình:
+A customer support system has the model:
 
 ```text
 Tenant -> Customer -> SupportTicket
@@ -958,38 +958,38 @@ SupportTicket fields:
   id, customerId, title, publicReply, internalInvestigation
 ```
 
-Chính sách:
+Policy:
 
-- `support_agent` được đọc `displayName`, `contactEmail` của khách hàng được phân công và cập nhật `publicReply` của ticket mình phụ trách.
-- `team_lead` có thêm quyền đọc `vipNotes` và `internalInvestigation` đúng phạm vi dự án.
-- `finance` được đọc `creditLimit` của khách hàng được phân công, không tự đọc `nationalId`.
-- `nationalId` chỉ được mở trong quy trình identity-verification riêng, có step-up, purpose đã phê duyệt và audit.
-- Chỉ một action `ticket.assign_owner` riêng mới đổi được `customerId` hoặc người phụ trách.
-- API `GET /customers` và export phải lọc theo tenant, object và field.
-- Mọi trường mới chưa được chính sách định nghĩa đều không được phép đọc/ghi.
+- `support_agent` can read `displayName` and `contactEmail` of assigned customers and update `publicReply` on tickets they handle.
+- `team_lead` additionally has read permission for `vipNotes` and `internalInvestigation` within project scope.
+- `finance` can read `creditLimit` of assigned customers, not `nationalId` by default.
+- `nationalId` is opened only in a dedicated identity-verification flow with step-up, approved purpose, and audit.
+- Only a separate `ticket.assign_owner` action can change `customerId` or the assignee.
+- The `GET /customers` API and exports must filter by tenant, object, and field.
+- Any new field not yet defined in policy is disallowed for reading/writing.
 
-Dữ liệu: An là support agent tenant A, phụ trách customer C-10 và ticket T-10. Bình là team lead A. Chi là finance A, được phân công C-10. Dũng là finance B.
+Data: An is a support agent in tenant A, assigned customer C-10 and ticket T-10. Binh is team lead A. Chi is finance A, assigned C-10. Dung is finance B.
 
-| Yêu cầu | Kết quả mong đợi |
+| Request | Expected result |
 | --- | --- |
-| An đọc `C-10.displayName`, `contactEmail` | **ALLOW** nếu đúng quan hệ |
-| An đọc `C-10.creditLimit` | **DENY** field |
-| An đọc `C-10.nationalId` | **DENY** nếu không có quyền quy trình xác minh |
-| An PATCH `T-10.publicReply` | **ALLOW** nếu đúng action và trạng thái |
-| An PATCH `T-10.internalInvestigation` | **DENY** |
-| An PATCH `T-10.customerId` | **DENY**; cần action riêng |
-| Bình đọc `T-10.internalInvestigation` | **ALLOW** nếu đúng scope và policy |
-| Chi đọc `C-10.creditLimit` | **ALLOW** nếu đúng phân công |
-| Chi đọc `C-10.nationalId` chỉ vì role finance | **DENY** |
-| Dũng tenant B đọc `C-10.creditLimit` thuộc A | **DENY**, bất kể role |
-| An lọc danh sách theo `creditLimit > x` | **Không được suy ra creditLimit** qua filter |
-| Export ticket chứa `internalInvestigation` cho An | **Không được đưa field đó vào file** |
-| Client gửi field mới `riskScore` không có trong policy | **DENY hoặc không phát field**, theo contract |
+| An reads `C-10.displayName`, `contactEmail` | **ALLOW** if relationship matches |
+| An reads `C-10.creditLimit` | **DENY** field |
+| An reads `C-10.nationalId` | **DENY** without verification workflow permission |
+| An PATCHes `T-10.publicReply` | **ALLOW** if action and status match |
+| An PATCHes `T-10.internalInvestigation` | **DENY** |
+| An PATCHes `T-10.customerId` | **DENY**; requires separate action |
+| Binh reads `T-10.internalInvestigation` | **ALLOW** if scope and policy match |
+| Chi reads `C-10.creditLimit` | **ALLOW** if assignment matches |
+| Chi reads `C-10.nationalId` solely due to finance role | **DENY** |
+| Dung (tenant B) reads `C-10.creditLimit` in A | **DENY**, regardless of role |
+| An filters list by `creditLimit > x` | **Must not infer creditLimit** via filter |
+| Ticket export contains `internalInvestigation` for An | **Field must not be included in the file** |
+| Client sends new field `riskScore` not in policy | **DENY or do not emit field**, per contract |
 
-**Câu hỏi mở:** Nếu hệ thống thêm một trường mới `fraudInvestigationNotes` vào database, vì sao một API trả toàn bộ entity có thể lập tức tạo lỗ hổng, ngay cả khi không hề sửa code authorization?
+**Open question:** If the system adds a new field `fraudInvestigationNotes` to the database, why can an API returning the full entity immediately create a vulnerability even without modifying authorization code?
 
-**Gợi ý:** Quyết định `customer.read` ở cấp record không có thông tin gì về quyền đọc field mới. Nếu serializer tự xuất tất cả property, dữ liệu có thể lộ trước khi được phân loại và cấp phép. Cần **allowlist/projection theo schema có version**, deny by default cho trường chưa biết và kiểm thử hồi quy trên các endpoint đọc, search, export, GraphQL, cache và log.
+**Hint:** The record-level `customer.read` decision carries no information about permission to read the new field. If the serializer automatically outputs every property, data can leak before being classified and authorized. You need **versioned schema allowlists/projections**, deny by default for unknown fields, and regression tests across read endpoints, search, export, GraphQL, caches, and logs.
 
-## Ghi nhớ
+## Key takeaways
 
-**Field-level authorization** kiểm soát quyền **đọc, ghi và sử dụng từng trường** trong một tài nguyên cụ thể. Để an toàn, phải kết hợp **quyền trên record, tenant isolation, action đúng, RBAC/ABAC, chính sách theo field và ngữ cảnh**. Không trả nguyên ORM entity rồi ẩn ở frontend; hãy tạo response projection/DTO chỉ chứa dữ liệu được cấp phép. Không chuyển body trực tiếp vào ORM update; hãy validate allowlist, xác minh quyền **từng field**, bảo vệ nested path và commit nhất quán. Quyền field cũng phải áp cho search, sort, filter, aggregate, export, GraphQL, worker, cache và audit để tránh rò rỉ gián tiếp. Với field mới, thuộc tính thiếu hoặc lỗi đánh giá, thực thi **deny by default / fail closed** để không tự mở rộng quyền.
+**Field-level authorization** controls permissions to **read, write, and use individual fields** within a specific resource. To be secure, it must combine **record-level permissions, tenant isolation, the right action, RBAC/ABAC, per-field policy, and context**. Never return raw ORM entities and hide fields on the frontend; build response projections/DTOs containing only granted data. Never pass the request body directly into ORM updates; validate against an allowlist, verify permission **per field**, protect nested paths, and commit consistently. Field permissions must also apply to search, sort, filter, aggregate, export, GraphQL, workers, caches, and audits to prevent indirect leakage. For new fields, missing attributes, or evaluation errors, enforce **deny by default / fail closed** so permissions are never expanded automatically.

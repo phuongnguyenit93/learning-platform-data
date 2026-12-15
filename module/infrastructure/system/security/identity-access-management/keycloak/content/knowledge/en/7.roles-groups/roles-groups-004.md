@@ -1,14 +1,14 @@
-# Nhóm, nhóm con và thuộc tính nhóm
+# Groups, Subgroups, and Group Attributes
 
-Khi một hệ thống có nhiều người dùng và ứng dụng, gán từng role cho từng cá nhân nhanh chóng trở thành công việc khó kiểm soát. Group trong Keycloak giúp quản lý tập người dùng có chung một đặc điểm hoặc trách nhiệm, đồng thời tập trung role mappings và các thuộc tính liên quan.
+When a system has many users and applications, assigning individual roles to every person quickly becomes unmanageable. Groups in Keycloak help manage sets of users sharing a common characteristic or responsibility, while centralizing role mappings and related attributes.
 
-Một nhóm có thể chứa nhóm con, tạo thành cây tổ chức. Cấu trúc đó giúp giảm lặp lại cấu hình, nhưng cũng tạo đường kế thừa quyền: thay đổi ở một nhóm cha có thể ảnh hưởng đến nhiều người dùng thuộc các nhánh bên dưới. Vì vậy, thiết kế cây nhóm là một phần của thiết kế phân quyền, không chỉ là sắp xếp danh bạ.
+A group can contain subgroups, forming an organizational tree. That structure reduces configuration duplication, but also creates permission inheritance paths: changes to a parent group can affect many users in branches underneath. Therefore, designing the group tree is part of authorization design, not merely organizing a directory.
 
-Bài này trình bày cách mô hình hóa nhóm, phân biệt thành viên trực tiếp với quyền kế thừa, sử dụng thuộc tính nhóm và đưa thông tin cần thiết đến ứng dụng. Các nguyên tắc áp dụng cho hệ thống OIDC/SAML, API và nhiều tenant, độc lập với ngôn ngữ lập trình.
+This lesson presents how to model groups, distinguish direct membership from inherited permissions, use group attributes, and deliver needed information to applications. The principles apply to OIDC/SAML systems, APIs, and multi-tenant environments, independent of programming language.
 
-## 1. Group giải quyết vấn đề gì?
+## 1. What Problem Do Groups Solve?
 
-Giả sử ứng dụng Billing có các role:
+Suppose the Billing application has the roles:
 
 ```text
 billing-api:invoice.read
@@ -16,34 +16,34 @@ billing-api:invoice.create
 billing-api:invoice.approve
 ```
 
-Nếu có 200 người đọc hóa đơn, gán `invoice.read` trực tiếp cho từng người tạo ra 200 quyết định cấp quyền cần theo dõi. Một nhóm như `/finance/readers` có thể nhận role này, sau đó người dùng được thêm hoặc rời nhóm theo trách nhiệm công việc.
+If there are 200 invoice readers, assigning `invoice.read` directly to each person creates 200 authorization decisions to track. A group such as `/finance/readers` can receive this role, after which users join or leave the group according to job responsibilities.
 
-Lợi ích gồm:
+Benefits include:
 
-- Tập trung quyền chung tại một nơi.
-- Thể hiện nguồn cấp quyền theo nhóm công việc hoặc tổ chức.
-- Hỗ trợ quy trình vào làm, chuyển bộ phận và nghỉ việc.
-- Giảm sai lệch do cấp quyền thủ công từng người.
-- Tập trung thông tin dùng chung như mã đơn vị hoặc mã trung tâm chi phí.
+- Centralizing shared permissions in one place.
+- Representing permission sources by job function or organization.
+- Supporting onboarding, department transfers, and offboarding workflows.
+- Reducing configuration drift from manual per-person grants.
+- Centralizing shared metadata such as unit code or cost center code.
 
-Group không tự tạo ra một chính sách dữ liệu hoàn chỉnh. Người dùng thuộc nhóm tenant A không có nghĩa mọi API tự lọc dữ liệu tenant A. Ứng dụng vẫn cần xác minh phạm vi tài nguyên và các điều kiện nghiệp vụ.
+Groups do not automatically create a complete data policy. A user belonging to a tenant A group does not mean every API automatically filters tenant A data. Applications still need to verify resource scope and business conditions.
 
-### Group, role và thuộc tính là ba khái niệm khác nhau
+### Groups, Roles, and Attributes Are Three Different Concepts
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Primary question | Example |
 |---|---|---|
-| Group | Người dùng thuộc tập hợp nào? | `/finance/approvers` |
-| Role | Người dùng được thực hiện khả năng nào? | `invoice.approve` |
-| Thuộc tính nhóm | Tập hợp này có metadata gì? | `cost_center = FIN-01` |
-| Chính sách ứng dụng | Khi nào hành động cụ thể được cho phép? | Chỉ duyệt hóa đơn cùng tenant và khác người lập |
+| Group | Which collection does the user belong to? | `/finance/approvers` |
+| Role | Which capabilities is the user allowed to perform? | `invoice.approve` |
+| Group attribute | What metadata does this collection have? | `cost_center = FIN-01` |
+| Application policy | When is a specific action allowed? | Only approve invoices in the same tenant and created by someone else |
 
-Một group có thể có nhiều role và nhiều thuộc tính. Một người dùng có thể thuộc nhiều group. Không cần tạo một role chỉ để thay thế mọi thuộc tính phân loại, cũng không nên buộc ứng dụng suy ra toàn bộ quyền từ tên group.
+A group can have multiple roles and multiple attributes. A user can belong to multiple groups. You do not need to create a role just to replace every classification attribute, nor should you force applications to infer all permissions from group names.
 
-## 2. Cấu trúc cây nhóm trong Keycloak
+## 2. Group Tree Structure in Keycloak
 
-Group có định danh riêng, tên và quan hệ cha–con. Một group có thể có nhiều nhóm con; một group có một parent trong cây tại một thời điểm. Các nhóm ở cấp cao nhất không có group cha.
+A group has its own identifier, name, and parent-child relationships. A group can have multiple subgroups; a group has one parent in the tree at a time. Top-level groups have no parent group.
 
-Ví dụ:
+Example:
 
 ```text
 /tenants
@@ -57,35 +57,35 @@ Ví dụ:
         └── approvers
 ```
 
-Hai nhóm cùng tên `approvers` vẫn có thể là hai đối tượng khác nhau vì nằm dưới các parent khác nhau. Cần phân biệt:
+Two groups with the same name `approvers` can still be two distinct objects because they sit under different parents. Distinguish:
 
-- **Group ID:** định danh đối tượng dùng cho thao tác quản trị và liên kết.
-- **Name:** tên của một node, chẳng hạn `approvers`.
-- **Path:** đường dẫn theo vị trí trong cây, chẳng hạn `/tenants/tenant-a/finance/approvers`.
+- **Group ID:** object identifier used for administrative operations and links.
+- **Name:** name of a single node, such as `approvers`.
+- **Path:** path by tree position, such as `/tenants/tenant-a/finance/approvers`.
 
-Group ID phù hợp để nhận diện đối tượng quản trị. Path hữu ích khi con người đọc và khi cấu hình mapper, nhưng có thể thay đổi nếu đổi tên hoặc chuyển nhóm sang parent khác. Không coi path là định danh bất biến.
+Group ID is suitable for identifying administrative objects. Path is useful for human readability and configuring mappers, but can change if a group is renamed or moved to another parent. Do not treat path as an immutable identifier.
 
-Nên tránh dấu phân cách gây nhầm lẫn trong tên group và thống nhất quy tắc đặt tên. Nếu có ký tự đặc biệt, cần kiểm tra cách phiên bản triển khai biểu diễn, escape và phát hành đường dẫn. Không tự tách chuỗi theo dấu `/` mà bỏ qua quy tắc định dạng thực tế.
+Avoid confusing separator characters in group names and standardize naming conventions. If special characters are present, verify how the deployed version represents, escapes, and emits paths. Do not naively split strings on `/` while ignoring actual formatting rules.
 
-### Thành viên trực tiếp không đồng nghĩa với quyền hiệu lực
+### Direct Membership Is Not the Same as Effective Permissions
 
-Lan được thêm trực tiếp vào:
+Lan is added directly to:
 
 ```text
 /tenants/tenant-a/finance/approvers
 ```
 
-Lan có thể nhận role từ nhóm đó và các nhóm cha trên đường đi. Điều này không nên được mô tả là Lan đã được gán trực tiếp vào từng node cha.
+Lan can receive roles from that group and parent groups along the path. This should not be described as Lan having been added directly to every ancestor node.
 
-Sự khác biệt quan trọng khi đọc báo cáo thành viên, gọi API hoặc điều tra nguồn quyền. Một màn hình hay response liệt kê membership có thể biểu diễn các thành viên trực tiếp, trong khi quá trình tính quyền còn xét các ancestor. Phải biết dữ liệu đang xem phản ánh loại quan hệ nào.
+The distinction matters when reading membership reports, calling APIs, or investigating permission sources. A screen or response listing memberships may represent direct members, whereas permission evaluation also considers ancestors. You must know which relationship type the data you are viewing reflects.
 
-## 3. Quyền được kế thừa theo cây như thế nào?
+## 3. How Are Permissions Inherited Down the Tree?
 
-Giả sử cấu hình:
+Suppose the configuration is:
 
 ```text
 /tenants/tenant-a
-  role mappings: không có role nghiệp vụ
+  role mappings: no business roles
 
 /tenants/tenant-a/finance
   role mappings:
@@ -96,65 +96,65 @@ Giả sử cấu hình:
     billing-api:invoice.approve
 ```
 
-Lan thuộc trực tiếp nhóm `approvers` sẽ nhận khả năng đọc hóa đơn từ nhóm `finance` và khả năng duyệt từ nhóm `approvers`, bên cạnh những quyền Lan có từ nguồn khác.
+Lan, as a direct member of `approvers`, receives the ability to read invoices from `finance` and the ability to approve from `approvers`, in addition to permissions Lan has from other sources.
 
 ```mermaid
 flowchart TD
-    T[tenant-a: metadata tenant] --> F[finance: invoice.read]
+    T[tenant-a: tenant metadata] --> F[finance: invoice.read]
     F --> A[approvers: invoice.approve]
-    A --> U[Lan là thành viên trực tiếp]
-    F -. quyền kế thừa .-> U
-    A -. quyền tại nhóm .-> U
+    A --> U[Lan is a direct member]
+    F -. inherited permission .-> U
+    A -. group permission .-> U
 ```
 
-Mô hình tư duy hữu ích là hợp các quyền:
+A useful mental model is the union of permissions:
 
 ```text
-role hiệu lực của người dùng
-  = role gán trực tiếp
-    + role từ các group đang tham gia
-    + role từ các ancestor của những group đó
-    + các role được mở rộng qua composite
+user's effective roles
+  = directly assigned roles
+    + roles from joined groups
+    + roles from ancestors of those groups
+    + roles expanded via composites
 ```
 
-Dấu `+` ở đây thể hiện phép hợp, không phải số lần cộng quyền. Cùng một role xuất hiện qua hai nguồn không tạo ra hai mức quyền khác nhau.
+The `+` here denotes set union, not additive privilege counts. The same role appearing through two sources does not create two different permission levels.
 
-### Group không cung cấp cơ chế phủ định role mặc định
+### Groups Do Not Provide a Default Role Negation Mechanism
 
-Giả sử nhóm cha có `invoice.approve`, còn nhóm con tên `read-only` không có role này. Người dùng trong nhóm con vẫn có thể thừa hưởng quyền duyệt từ cha. Tên `read-only` và việc không gán lại role không phải là một lệnh deny.
+Suppose a parent group has `invoice.approve`, while a subgroup named `read-only` does not have this role. Users in the subgroup can still inherit approval permission from the parent. The name `read-only` and omitting the role assignment do not constitute a deny rule.
 
-Một nhóm `no-export` cũng không tự hủy role `invoice.export` mà người dùng nhận từ nơi khác. Nếu cần điều kiện từ chối, phải thiết kế chính sách thực thi ở lớp phù hợp và định nghĩa thứ tự ưu tiên rõ ràng.
+A `no-export` group likewise does not automatically cancel `invoice.export` received from elsewhere. If deny conditions are needed, an enforcement policy must be designed at the appropriate layer with clear precedence rules.
 
-Vì vậy, chỉ đặt ở group cha các quyền thật sự phù hợp với mọi thành viên của toàn bộ nhánh. Quyền đặc biệt nên nằm ở nhánh hoặc nhóm có phạm vi hẹp hơn.
+Therefore, place on parent groups only permissions genuinely appropriate for every member of the entire subtree. Special permissions should reside on narrower branches or groups.
 
-### Người dùng thuộc nhiều nhánh
+### Users Belonging to Multiple Branches
 
-Lan có thể đồng thời thuộc `/finance/approvers` và `/support/readers`. Quyền hiệu lực có thể là hợp của cả hai nhánh. Cây group không bắt người dùng chọn đúng một vị trí tổ chức.
+Lan can simultaneously belong to `/finance/approvers` and `/support/readers`. Effective permissions can be the union of both branches. The group tree does not force a user to pick a single organizational position.
 
-Khi thu hồi quyền, phải tìm toàn bộ nguồn cấp. Xóa Lan khỏi một group không bảo đảm Lan mất role nếu vẫn có cùng role từ group khác, composite hoặc gán trực tiếp.
+When revoking permissions, all grant sources must be found. Removing Lan from one group does not guarantee Lan loses a role if the same role comes from another group, a composite, or direct assignment.
 
-## 4. Thiết kế cây nhóm theo một chiều nghĩa rõ ràng
+## 4. Designing the Group Tree Along One Clear Dimension of Meaning
 
-Một cây quá nhiều tầng có thể làm người quản trị khó dự đoán quyền. Một cây trộn tổ chức, tenant, môi trường và ngoại lệ cá nhân cũng dễ tạo đường kế thừa sai.
+A tree with too many levels can make permissions hard for administrators to predict. A tree mixing organization, tenants, environments, and individual exceptions also easily creates erroneous inheritance paths.
 
-Ví dụ khó quản trị:
+Hard-to-govern example:
 
 ```text
 /company/production/vietnam/finance/managers/special-users/temp-approve
 ```
 
-Tên đường dẫn không giải thích được tầng nào mang quyền, tầng nào chỉ là metadata và quyền tạm thời hết hạn ra sao.
+The path name does not explain which level carries permissions, which level is mere metadata, and how temporary permissions expire.
 
-Nên xác định trước:
+Determine up front:
 
-- Cây nhóm thể hiện tổ chức, tenant hay trách nhiệm công việc?
-- Những node nào chỉ để phân loại và không gán quyền?
-- Những node nào được phép có role mappings?
-- Thay đổi node cha phải được ai phê duyệt?
-- Có cho người dùng thuộc nhiều tenant hoặc nhiều nhánh chức năng không?
-- Quyền tạm thời được thu hồi bằng cơ chế nào?
+- Does the group tree represent organization, tenants, or job responsibilities?
+- Which nodes are strictly for classification and hold no role assignments?
+- Which nodes are permitted to have role mappings?
+- Who must approve changes to parent nodes?
+- Can users belong to multiple tenants or multiple functional branches?
+- By what mechanism are temporary permissions revoked?
 
-Có thể dùng các nhánh tách nghĩa như:
+You can use semantically separated branches such as:
 
 ```text
 /org/finance
@@ -164,15 +164,15 @@ Có thể dùng các nhánh tách nghĩa như:
 /access/billing/approvers
 ```
 
-Cách này cho phép phân biệt tổ chức và nhóm cấp quyền, nhưng có thể tạo thêm membership cần quản trị. Không có một cây chuẩn cho mọi hệ thống; lựa chọn phải cân bằng độ dễ hiểu, ranh giới bảo mật và khả năng tự động hóa.
+This lets you distinguish organizational units from authorization groups, though it can create additional memberships to manage. There is no single standard tree for every system; the choice must balance understandability, security boundaries, and automation capability.
 
-Không tạo hàng loạt group theo từng cá nhân chỉ để mô phỏng gán role trực tiếp. Ngoại lệ cá nhân cần quy trình theo dõi riêng, có thời hạn và người chịu trách nhiệm.
+Do not create per-individual groups in bulk just to simulate direct role assignment. Individual exceptions need a dedicated tracking process with expiration and accountability.
 
-## 5. Thuộc tính nhóm là metadata có cấu trúc
+## 5. Group Attributes Are Structured Metadata
 
-Group có thể mang các thuộc tính dạng key và giá trị. Trong biểu diễn quản trị, một thuộc tính thường có danh sách các giá trị chuỗi, kể cả khi nghiệp vụ chỉ dùng một giá trị.
+Groups can carry key-value attributes. In administrative representations, an attribute typically holds a list of string values, even when business logic uses only one value.
 
-Ví dụ biểu diễn thuộc tính:
+Attribute representation example:
 
 ```json
 {
@@ -185,100 +185,100 @@ Ví dụ biểu diễn thuộc tính:
 }
 ```
 
-Ví dụ này thể hiện metadata nhóm; nó không tự tạo claim tương ứng trong token và không phải một schema được Keycloak tự áp dụng cho mọi ứng dụng.
+This example illustrates group metadata; it does not automatically generate corresponding token claims and is not a schema automatically enforced by Keycloak for every application.
 
-### Chọn thuộc tính theo mục đích
+### Choosing Attributes by Purpose
 
-| Thuộc tính | Mục đích có thể phù hợp | Điều cần xác định |
+| Attribute | Potentially suitable purpose | What needs to be defined |
 |---|---|---|
-| `department_code` | Phân loại đơn vị | Nguồn dữ liệu và quy trình đổi đơn vị |
-| `cost_center` | Phân bổ chi phí | Có một hay nhiều giá trị? |
-| `tenant_id` | Tham chiếu tenant | Có được dùng trong phân quyền không và ai được sửa? |
-| `support_region` | Phân vùng hỗ trợ | Cách biểu diễn nhiều vùng |
-| `data_classification` | Metadata phục vụ policy | Bộ giá trị hợp lệ và cơ chế thực thi |
+| `department_code` | Unit classification | Data source and unit-change process |
+| `cost_center` | Cost allocation | Single value or multiple values? |
+| `tenant_id` | Tenant reference | Is it used in authorization and who may edit it? |
+| `support_region` | Support region assignment | How multiple regions are represented |
+| `data_classification` | Policy metadata | Allowed value set and enforcement mechanism |
 
-Không coi metadata tự do là dữ liệu đáng tin chỉ vì nó được lưu trong hệ thống IAM. Độ tin cậy còn phụ thuộc ai có quyền sửa, dữ liệu đến từ đâu và có kiểm tra hợp lệ hay không.
+Do not treat free-form metadata as trusted data merely because it is stored in the IAM system. Trustworthiness also depends on who has edit permission, where the data originates, and whether validation exists.
 
-Ví dụ, nếu `tenant_id` quyết định phạm vi dữ liệu, quyền sửa thuộc tính đó trở thành quyền bảo mật nhạy cảm. Nếu một quản trị viên chỉ được sửa tên mô tả nhưng vô tình cũng sửa được `tenant_id`, họ có thể làm thay đổi phạm vi truy cập.
+For example, if `tenant_id` determines data scope, permission to edit that attribute becomes a sensitive security permission. If an administrator who is only supposed to edit descriptive names can inadvertently edit `tenant_id`, they can alter access scope.
 
-### Xây dựng hợp đồng thuộc tính
+### Building an Attribute Contract
 
-Mỗi thuộc tính dùng bởi ứng dụng nên có tối thiểu:
+Each attribute used by applications should have at minimum:
 
 ```text
 key: tenant_id
-ngữ nghĩa: định danh tenant được hệ thống nghiệp vụ công nhận
-kiểu nghiệp vụ: một giá trị hoặc danh sách, quy định rõ
-nguồn quản lý: hệ thống tenant hoặc quy trình quản trị được duyệt
-người được sửa: nhóm quản trị được chỉ định
-kiểm tra hợp lệ: giá trị tồn tại, không rỗng, đúng định dạng
-hành vi khi thiếu/xung đột: từ chối hoặc xử lý theo chính sách rõ ràng
+semantics: tenant identifier recognized by the business system
+business type: single value or list, explicitly specified
+authoritative source: tenant system or approved governance process
+authorized editors: designated admin group
+validation: value exists, non-empty, valid format
+behavior on missing/conflict: deny or handle per explicit policy
 ```
 
-Không dùng chuỗi `true`/`false`, JSON lồng trong chuỗi hay danh sách phân cách bằng dấu phẩy nếu chưa thống nhất cách đọc. Một thuộc tính nhiều giá trị có thể cần danh sách thực sự thay vì chuỗi `"a,b,c"` mà mỗi ứng dụng diễn giải khác nhau.
+Do not use `"true"`/`"false"` strings, JSON nested inside strings, or comma-separated lists without agreeing on how they are parsed. A multi-valued attribute may need an actual list rather than a string `"a,b,c"` that each application interprets differently.
 
-## 6. Kế thừa thuộc tính cần phân biệt với sao chép hồ sơ
+## 6. Attribute Inheritance Must Be Distinguished from Profile Copying
 
-Keycloak hỗ trợ mô hình group có thuộc tính và phân cấp. Tuy nhiên, cần tách ba lớp:
+Keycloak supports a group model with attributes and hierarchy. However, three layers must be separated:
 
-1. **Nơi lưu:** thuộc tính nằm trực tiếp trên user, group hiện tại hay group cha.
-2. **Cách truy xuất:** thành phần đang đọc có tra cứu hoặc tổng hợp thuộc tính từ group và ancestor hay không.
-3. **Cách phát hành:** mapper đưa giá trị nào vào token/assertion và theo hình thức đơn trị hay đa trị.
+1. **Storage location:** whether the attribute sits directly on the user, current group, or parent group.
+2. **Retrieval mechanism:** whether the reading component looks up or aggregates attributes from groups and ancestors.
+3. **Emission mechanism:** which values the mapper puts into tokens/assertions and in single-valued or multi-valued form.
 
-Việc người dùng thuộc nhóm có `cost_center` không có nghĩa Keycloak đã sao chép giá trị đó thành một user attribute trong hồ sơ. Trình quản trị hồ sơ, REST API đọc user và protocol mapper có thể biểu diễn hoặc giải quyết thuộc tính theo những cách khác nhau.
+A user belonging to a group with `cost_center` does not mean Keycloak has copied that value into a user attribute on the profile. The profile manager, user REST API, and protocol mappers may represent or resolve attributes in different ways.
 
-Khi sử dụng cơ chế mapper/truy xuất hỗ trợ thuộc tính từ group, phải kiểm tra quy tắc kế thừa, ưu tiên và tổng hợp trong cấu hình thực tế. Không suy ra kết quả cuối chỉ từ việc nhìn thấy thuộc tính trên cây nhóm.
+When using mappers or lookup mechanisms that support group attributes, verify inheritance, precedence, and aggregation rules in the actual configuration. Do not deduce final output merely from seeing an attribute on the group tree.
 
-### Xung đột là vấn đề hợp đồng, không phải chọn đại một giá trị
+### Conflicts Are a Contract Issue, Not Picking Any Arbitrary Value
 
-Giả sử:
+Suppose:
 
 ```text
-Group cha /tenants/tenant-a:
+Parent group /tenants/tenant-a:
   tenant_id = tenant-a
 
-Group con /tenants/tenant-a/finance:
+Child group /tenants/tenant-a/finance:
   cost_center = FIN-A
 
-Một group khác mà Lan cũng tham gia:
+Another group Lan also joins:
   tenant_id = tenant-b
 
 User Lan:
-  có thể còn có thuộc tính cùng key ở cấp user
+  may also have an attribute with the same key at user level
 ```
 
-Nếu ứng dụng cần một `tenant_id` duy nhất, việc có nhiều nguồn là tình huống phải xử lý. Không lấy “phần tử đầu tiên” rồi mặc định đó là tenant hiện tại. Thứ tự danh sách hoặc thứ tự tra cứu không nên trở thành chính sách bảo mật vô tình.
+If the application needs a single `tenant_id`, having multiple sources is a situation that must be handled. Do not take the "first element" and assume it is the current tenant. List order or lookup order should not become an accidental security policy.
 
-Có ba cách thiết kế thường gặp:
+There are three common design approaches:
 
-- Quy định thuộc tính phải đơn trị và từ chối dữ liệu xung đột trong quy trình quản trị.
-- Phát hành danh sách tenant được phép, rồi ứng dụng xác minh tenant đang được chọn có nằm trong danh sách.
-- Quản lý phạm vi tenant trong một nguồn phân quyền riêng, dùng group làm đầu vào quản trị thay vì nguồn quyết định cuối cùng.
+- Mandate the attribute be single-valued and reject conflicting data in the governance process.
+- Emit a list of allowed tenants, then have the application verify the selected tenant is in the list.
+- Manage tenant scope in a separate authorization source, using groups as an administrative input rather than the final decision source.
 
-Dù chọn cách nào, cần thử cả trường hợp user có giá trị cùng key, nhiều group có cùng key và group cha/con có giá trị khác nhau. Nếu mapper có tùy chọn tổng hợp giá trị, cấu hình đa trị và ưu tiên phải được xác nhận bằng token thực tế.
+Whichever approach you choose, test cases where the user has a value with the same key, multiple groups have the same key, and parent/child groups have different values. If the mapper has an aggregation option, multi-value and precedence settings must be verified with real tokens.
 
-## 7. Tạo nhóm, nhóm con và thêm thành viên
+## 7. Creating Groups, Subgroups, and Adding Members
 
-### Thao tác trên Admin Console
+### Operations in the Admin Console
 
-Tên nút có thể khác theo phiên bản, nhưng quy trình cần đảm bảo:
+Button names may vary by version, but the workflow should ensure:
 
-1. Chọn đúng realm.
-2. Mở khu vực Groups.
-3. Tạo nhóm cấp cao nhất với tên đã được duyệt.
-4. Chọn đúng nhóm cha rồi tạo nhóm con.
-5. Gán role mappings đúng client hoặc realm theo thiết kế.
-6. Thêm thuộc tính với key, số lượng giá trị và nguồn quản lý rõ ràng.
-7. Thêm người dùng thử nghiệm vào đúng nhóm đích.
-8. Xác minh membership và quyền hiệu lực trước khi mở rộng số lượng thành viên.
+1. Select the right realm.
+2. Open the Groups area.
+3. Create top-level groups with approved names.
+4. Select the right parent group and create subgroups.
+5. Assign role mappings to the right client or realm per design.
+6. Add attributes with clear keys, cardinality, and authoritative sources.
+7. Add test users to the right target groups.
+8. Verify memberships and effective permissions before expanding membership count.
 
-Tách bước tạo cấu trúc khỏi bước cấp quyền diện rộng giúp phát hiện lỗi trước khi tác động nhiều người dùng. Một group vừa tạo có tên đúng chưa có nghĩa role mappings và thuộc tính đã đúng.
+Separating structure creation from broad permission granting helps catch errors before impacting many users. A newly created group with the right name does not mean its role mappings and attributes are already right.
 
-### Ví dụ Admin REST API
+### Admin REST API Examples
 
-Các ví dụ sau minh họa tài nguyên quản trị; không bao gồm token thật hay chính sách cấp quyền cho tài khoản tự động hóa.
+The following examples illustrate administrative resources; they do not include real tokens or authorization policies for automation accounts.
 
-Tạo group cấp cao nhất:
+Create a top-level group:
 
 ```http
 POST /admin/realms/{realm}/groups
@@ -290,7 +290,7 @@ Content-Type: application/json
 }
 ```
 
-Tạo group con dưới parent đã xác định:
+Create a subgroup under a specified parent:
 
 ```http
 POST /admin/realms/{realm}/groups/{parent-group-id}/children
@@ -305,33 +305,33 @@ Content-Type: application/json
 }
 ```
 
-Thêm người dùng vào một group theo ID:
+Add a user to a group by ID:
 
 ```http
 PUT /admin/realms/{realm}/users/{user-id}/groups/{group-id}
 Authorization: Bearer <admin-access-token>
 ```
 
-Rời group:
+Leave a group:
 
 ```http
 DELETE /admin/realms/{realm}/users/{user-id}/groups/{group-id}
 Authorization: Bearer <admin-access-token>
 ```
 
-Không thay group ID bằng tên hoặc path nếu endpoint yêu cầu ID. Khi tìm group bằng API, phải xử lý phân trang và phạm vi tìm kiếm theo hợp đồng endpoint; không coi kết quả trang đầu là toàn bộ cây.
+Do not substitute a group name or path for a group ID if the endpoint requires an ID. When searching groups via API, handle pagination and search scope according to the endpoint contract; do not treat the first page of results as the entire tree.
 
-Khi cập nhật thuộc tính, đọc trạng thái hiện tại và xây dựng payload theo cách cập nhật mà phiên bản hỗ trợ. Không gửi một bản biểu diễn thiếu dữ liệu rồi mặc định mọi thuộc tính hoặc liên kết khác đều được giữ nguyên. Công cụ tự động hóa cần lưu rõ thay đổi dự kiến và kiểm tra kết quả sau ghi.
+When updating attributes, read the current state and construct the payload according to the update method supported by the version. Do not send a partial representation and assume all other attributes or links are preserved. Automation tools should log expected changes clearly and verify results after writing.
 
-## 8. Đưa group và thuộc tính đến ứng dụng
+## 8. Delivering Groups and Attributes to Applications
 
-### Membership không tự trở thành claim
+### Membership Does Not Automatically Become a Claim
 
-Một người dùng là thành viên của group không bảo đảm access token đã chứa danh sách group. Với OIDC cần cấu hình mapper và client scope phù hợp; với SAML cần attribute mapper tương ứng.
+A user being a member of a group does not guarantee the access token contains the group list. With OIDC, appropriate mappers and client scopes must be configured; with SAML, corresponding attribute mappers are needed.
 
-Group Membership mapper có thể phát hành tên nhóm hoặc đường dẫn đầy đủ theo cấu hình. Nếu hai nhánh đều có nhóm tên `approvers`, phát hành tên ngắn có thể làm mất thông tin phân biệt.
+A Group Membership mapper can emit short group names or full paths depending on configuration. If two branches both have a group named `approvers`, emitting short names can lose distinguishing information.
 
-Ví dụ claim minh họa:
+Illustrative claim example:
 
 ```json
 {
@@ -342,128 +342,128 @@ Ví dụ claim minh họa:
 }
 ```
 
-Không suy ra rằng claim luôn liệt kê mọi ancestor chỉ vì role kế thừa qua ancestor. Cách mapper biểu diễn membership phải được kiểm tra. Tương tự, không suy ra những đường dẫn xuất hiện trong claim chính là toàn bộ nguồn role hiệu lực của user.
+Do not infer that the claim always lists every ancestor merely because roles inherit through ancestors. How the mapper represents membership must be verified. Similarly, do not assume the paths appearing in the claim are the full set of sources of the user's effective roles.
 
-### Thuộc tính nhóm cần mapper và quy tắc giải quyết rõ ràng
+### Group Attributes Need Mappers and Clear Resolution Rules
 
-Nếu muốn đưa `cost_center` hoặc danh sách tenant vào token, cần quyết định nguồn thuộc tính, cách lấy giá trị từ group, cách tổng hợp và hình thức claim. Mapper mặc định hoặc mapper được cấu hình cho môi trường có thể có khả năng khác nhau; một số yêu cầu có thể cần tích hợp riêng.
+If you want to include `cost_center` or a tenant list in a token, decide the attribute source, how values are retrieved from groups, how they are aggregated, and the claim format. Default mappers or environment-configured mappers may have differing capabilities; some requirements may need custom integration.
 
-Ứng dụng phải xác minh token trước khi tin claim. Không cho trình duyệt gửi một JSON tự khai báo group hoặc tenant rồi dùng nó như bằng chứng phân quyền.
+Applications must verify the token before trusting claims. Do not let a browser send self-declared group or tenant JSON and use it as authorization evidence.
 
-Với hệ thống nhiều giao thức, cùng một ý nghĩa nghiệp vụ có thể được biểu diễn khác nhau:
+In multi-protocol systems, the same business meaning may be represented differently:
 
-| Nội dung | OIDC | SAML |
+| Item | OIDC | SAML |
 |---|---|---|
-| Membership | Claim theo mapper | Attribute trong assertion |
-| Thuộc tính đơn/đa trị | Chuỗi hoặc mảng theo hợp đồng | Số lượng AttributeValue theo cấu hình |
-| Nguồn tin cậy | Token đã xác minh và đúng issuer/audience | Assertion đã xác minh và đúng điều kiện nhận |
+| Membership | Claim via mapper | Attribute in assertion |
+| Single/multi-valued attribute | String or array per contract | Number of AttributeValues per configuration |
+| Trust source | Verified token with right issuer/audience | Verified assertion with right acceptance conditions |
 
-Không áp dụng đường dẫn JSON của OIDC vào SAML hoặc mặc định mọi client đều nhận cùng dữ liệu.
+Do not apply OIDC JSON paths to SAML or assume every client receives the same data.
 
-### Chỉ phát hành dữ liệu cần thiết
+### Emit Only Necessary Data
 
-Cây nhóm có thể tiết lộ cơ cấu tổ chức, tenant, vai trò nhạy cảm hoặc dự án nội bộ. Token chứa toàn bộ group cũng có thể tăng kích thước đáng kể.
+Group trees can reveal organizational structure, tenants, sensitive roles, or internal projects. Tokens containing all groups can also grow significantly in size.
 
-Chỉ đưa những claim cần cho client nhận. Nếu API chỉ cần `invoice.read`, có thể không cần biết đầy đủ cây tổ chức. Nếu API cần dữ liệu tenant, thiết kế một hợp đồng tenant rõ ràng thường dễ kiểm soát hơn việc buộc API phân tích mọi đường dẫn group.
+Include only the claims needed by the receiving client. If an API only needs `invoice.read`, it may not need to know the full organizational tree. If an API needs tenant data, designing an explicit tenant contract is usually easier to govern than forcing the API to parse arbitrary group paths.
 
-Group claim không tự thay thế role claim. Việc dùng group để quyết định quyền cần được thống nhất như một hợp đồng tích hợp; không để mỗi API tự diễn giải tên nhóm theo cách riêng.
+Group claims do not automatically replace role claims. Using groups for authorization decisions must be agreed upon as an integration contract; do not let each API interpret group names in its own ad-hoc way.
 
-## 9. Ranh giới tenant và các sai lầm thường gặp
+## 9. Tenant Boundaries and Common Mistakes
 
-### Cây tenant không tự tạo cách ly dữ liệu
+### A Tenant Tree Does Not Automatically Create Data Isolation
 
-Đặt tenant A và tenant B dưới hai group khác nhau không làm realm trở thành hai vùng quản trị độc lập. Cần xét đồng thời:
+Placing tenant A and tenant B under two different groups does not turn the realm into two independent administrative zones. Consider simultaneously:
 
-- Ai được xem và sửa group của từng tenant.
-- Ai được thêm thành viên vào nhánh tenant.
-- Ai được sửa các thuộc tính quyết định phạm vi dữ liệu.
-- Role hiệu lực từ những nhánh khác.
-- Chính sách lọc dữ liệu tại API.
-- Những đường quản trị trực tiếp có thể đi vòng qua cổng hỗ trợ.
+- Who may view and edit each tenant's groups.
+- Who may add members to a tenant branch.
+- Who may edit attributes that determine data scope.
+- Effective roles from other branches.
+- Data filtering policies at the API.
+- Direct administrative paths that might bypass a support portal.
 
-Nếu cần mức cách ly quản trị mạnh hơn, phải đánh giá mô hình realm hoặc kiến trúc tenant phù hợp thay vì chỉ dựa vào vị trí trong cây.
+If stronger administrative isolation is required, evaluate a separate-realm model or appropriate tenant architecture rather than relying solely on tree position.
 
-### So khớp đường dẫn phải đúng ranh giới
+### Path Matching Must Respect Boundaries
 
-Kiểm tra chuỗi có tiền tố `/tenants/tenant-a` có thể vô tình khớp cả `/tenants/tenant-ab`. Nếu dùng path để quyết định quyền, cần so khớp theo cấu trúc và quy tắc chính xác, đồng thời kiểm soát việc đổi tên hoặc chuyển parent.
+Prefix string checks for `/tenants/tenant-a` can accidentally match `/tenants/tenant-ab`. If using paths for authorization decisions, match structurally and with exact rules, while controlling renames and parent moves.
 
-Tốt hơn là dùng định danh tenant và nguồn phân quyền được xác định rõ khi thiết kế cho phép. Dù dùng path hay thuộc tính, dữ liệu phải đến từ nguồn tin cậy đã được xác minh.
+Prefer explicitly defined tenant identifiers and authorization sources when design permits. Whether using paths or attributes, data must come from a verified trusted source.
 
-### Default groups phải là quyền nền an toàn
+### Default Groups Must Contain Safe Baseline Permissions
 
-Keycloak có cơ chế default groups trong cấu hình phù hợp để đưa người dùng mới vào nhóm mặc định theo luồng được hỗ trợ. Không đặt quyền quản trị, quyền tài chính hoặc quyền truy cập tenant nhạy cảm ở nhóm mặc định của những người dùng có thể tự đăng ký.
+Keycloak has a default groups mechanism in appropriate configurations to put new users into default groups under supported flows. Do not place administrative permissions, financial permissions, or sensitive tenant access on default groups for users who can self-register.
 
-Kiểm tra cụ thể các đường tạo user đang sử dụng: tự đăng ký, quản trị, import, liên kết danh tính hoặc đồng bộ ngoài. Không giả định thay đổi default groups sẽ cập nhật hồi tố mọi người dùng hiện có theo cùng một cách.
+Check the specific user creation paths in use: self-registration, administration, import, identity brokering, or external sync. Do not assume changing default groups retroactively updates all existing users in the same way.
 
-## 10. Vòng đời nhóm và nguồn dữ liệu bên ngoài
+## 10. Group Lifecycle and External Data Sources
 
-### Khi người dùng chuyển bộ phận
+### When Users Transfer Departments
 
-Một quy trình chuyển từ nhóm cũ sang nhóm mới cần xác định rõ thứ tự và thời hạn chuyển tiếp. Nếu chỉ thêm nhóm mới mà quên rời nhóm cũ, quyền cũ và mới có thể cộng dồn.
+A transfer process from an old group to a new group must define clear ordering and transition windows. Simply adding the new group while forgetting to leave the old group can cause old and new permissions to accumulate.
 
-Ví dụ:
+Example:
 
 ```text
-Trước chuyển: /finance/creators
-Sau chuyển:   /finance/approvers
+Before transfer: /finance/creators
+After transfer:  /finance/approvers
 ```
 
-Nếu người dùng giữ cả hai membership ngoài dự kiến, họ có thể vừa lập vừa có quyền duyệt. Backend vẫn cần kiểm tra nguyên tắc không tự duyệt; quản trị membership phải giảm khả năng cấp quyền sai từ đầu.
+If a user unexpectedly retains both memberships, they could both create and hold approval rights. The backend still must enforce the no-self-approval rule; membership governance must reduce the chance of misprovisioning in the first place.
 
-### Khi đổi role hoặc thuộc tính ở group cha
+### When Changing Roles or Attributes on a Parent Group
 
-Trước khi thay đổi, xác định:
+Before changing, identify:
 
-1. Những nhóm con và thành viên có thể bị ảnh hưởng.
-2. Role gán tại cha và role mở rộng qua composite.
-3. Thuộc tính đang được mapper hoặc ứng dụng tiêu thụ.
-4. Token, phiên và cache hiện có.
-5. Kế hoạch hoàn tác nếu kết quả không đúng.
+1. Subgroups and members that may be affected.
+2. Roles assigned at the parent and roles expanded through composites.
+3. Attributes consumed by mappers or applications.
+4. Existing tokens, sessions, and caches.
+5. A rollback plan if results are incorrect.
 
-Thêm một role vào node cao có thể cấp quyền cho toàn bộ nhánh. Xóa một thuộc tính tenant có thể làm claim biến mất hoặc thay đổi cách giải quyết xung đột. Hai thay đổi này đều cần được coi là thay đổi bảo mật.
+Adding a role to a high-level node can grant permissions to an entire branch. Removing a tenant attribute can make claims disappear or change conflict resolution. Both changes must be treated as security changes.
 
-### Khi đổi tên, chuyển parent hoặc xóa group
+### When Renaming, Moving Parents, or Deleting Groups
 
-Đổi tên hoặc chuyển parent có thể làm path thay đổi. Chuyển parent còn có thể thay đổi các role và thuộc tính được kế thừa. Hệ thống đang kiểm tra path, mapper hoặc công cụ đồng bộ cần được đánh giá trước.
+Renaming or moving parents can change paths. Moving parents can also change inherited roles and attributes. Systems checking paths, mappers, or sync tools must be evaluated beforehand.
 
-Xóa group có thể tác động đến cả cấu trúc bên dưới và membership liên quan theo thao tác thực hiện. Không xóa một node cha chỉ để “dọn tên” mà chưa kiểm kê hậu quả. Xóa group thông thường không đồng nghĩa xóa tài khoản người dùng, nhưng những role do group cung cấp có thể không còn là nguồn quyền cho user.
+Deleting a group can affect the entire subtree underneath and related memberships depending on the operation performed. Do not delete a parent node just to "clean up names" without inventorying consequences. Deleting a group normally does not delete user accounts, though roles provided by the group may cease to be a permission source for users.
 
-### Khi group đến từ LDAP hoặc nguồn liên kết
+### When Groups Come from LDAP or Federated Sources
 
-Nếu group hoặc membership được đồng bộ từ LDAP hay nguồn ngoài, cần xác định nguồn nào là nơi quản lý chính thức. Một chỉnh sửa trong Keycloak có thể bị ghi đè ở lần đồng bộ tiếp theo hoặc không được cho phép, tùy chế độ cấu hình.
+If groups or memberships are synchronized from LDAP or an external source, determine which source is authoritative. An edit in Keycloak may be overwritten on the next sync or disallowed, depending on configuration mode.
 
-Kiểm tra chu kỳ đồng bộ, độ trễ thu hồi, cách xử lý group bị xóa ở nguồn và ánh xạ cây. Không dựa vào một thay đổi thủ công tạm thời để khắc phục một quyền sai nếu lần đồng bộ sau sẽ tạo lại quyền đó.
+Check sync intervals, revocation latency, handling of groups deleted at the source, and tree mappings. Do not rely on a temporary manual edit to fix an erroneous permission if the next sync will recreate that permission.
 
-Nguồn ngoài cũng phải bảo vệ quyền quản trị nhóm. Người sửa membership ở hệ thống nguồn có thể gián tiếp cấp quyền ứng dụng trong Keycloak.
+External sources must also protect group administration permissions. Someone editing memberships in the source system can indirectly grant application permissions in Keycloak.
 
-## 11. Thu hồi quyền và bằng chứng quản trị
+## 11. Permission Revocation and Governance Evidence
 
-Việc xóa membership làm thay đổi nguồn quyền cho các lần đánh giá/phát hành phù hợp sau đó. Nó không tự sửa mọi access token đã được phát hành hoặc mọi phiên riêng mà ứng dụng đang giữ.
+Removing membership changes the permission source for subsequent evaluations/issuances. It does not automatically modify every already-issued access token or every separate session an application holds.
 
-Với JWT được API xác minh cục bộ, role hoặc claim cũ có thể còn được chấp nhận đến khi token hết hạn, nếu không có cơ chế thu hồi bổ sung phù hợp. Ứng dụng cũng có thể cache quyền hoặc lưu thông tin tenant trong phiên riêng.
+With JWTs verified locally by an API, old roles or claims may remain accepted until the token expires unless an appropriate supplementary revocation mechanism exists. Applications may also cache permissions or store tenant information in their own sessions.
 
-Chính sách cần công bố rõ:
+Policies must state clearly:
 
-- Thời gian thu hồi quyền mong muốn.
-- Độ trễ từ nguồn đồng bộ ngoài.
-- Thời hạn token và cách làm mới.
-- Cách xử lý phiên, token và cache khi cần thu hồi khẩn cấp.
-- Cách kiểm tra người dùng còn nhận cùng quyền từ nguồn khác hay không.
+- Desired permission revocation timeframe.
+- Latency from external sync sources.
+- Token lifetime and refresh handling.
+- Handling of sessions, tokens, and caches during emergency revocation.
+- How to check whether a user still receives the same permission from another source.
 
-Audit nên ghi actor quản trị, realm, group ID, user ID khi có, loại thay đổi, thời điểm, kết quả và tham chiếu yêu cầu/phê duyệt. Với thay đổi role/thuộc tính nhạy cảm, cần giữ thông tin trước–sau ở mức cần thiết.
+Audits should record the admin actor, realm, group ID, user ID where applicable, change type, timestamp, outcome, and request/approval reference. For sensitive role/attribute changes, retain before-and-after information at the needed level of detail.
 
-Không ghi access token, cookie hoặc hồ sơ đầy đủ vào log chỉ để điều tra membership. Bảo vệ kho bằng chứng khỏi việc xóa hoặc chỉnh sửa trái phép, đặc biệt khi người quản trị group có thể cấp quyền rộng.
+Do not log access tokens, cookies, or full profiles merely to investigate memberships. Protect evidence stores from unauthorized deletion or tampering, especially when group administrators can grant broad permissions.
 
-## 12. Tình huống hoàn chỉnh: nhóm người duyệt tenant A
+## 12. Complete Scenario: Tenant A Approvers Group
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Người duyệt được đọc và duyệt hóa đơn thuộc tenant A.
-- Không được duyệt hóa đơn do chính mình lập.
-- Không có quyền xuất dữ liệu hàng loạt.
-- Nhóm tài chính có mã trung tâm chi phí `FIN-A`.
+- Approvers may read and approve invoices belonging to tenant A.
+- May not approve invoices they created themselves.
+- Do not have bulk data export permission.
+- The finance group has cost center code `FIN-A`.
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ```text
 /tenants/tenant-a
@@ -481,32 +481,32 @@ Cấu hình minh họa:
     billing-api:invoice.approve
 ```
 
-Lan được thêm vào nhóm `approvers`. Kết quả thiết kế cần đạt:
+Lan is added to the `approvers` group. Expected design outcomes:
 
-1. Lan nhận đúng hai role nghiệp vụ từ nhánh này và không nhận `invoice.export`.
-2. Nguồn dữ liệu tenant được cấu hình rõ; nếu phát hành claim tenant thì token thực tế có giá trị đúng và không xung đột.
-3. API Billing xác minh token, đúng audience, role của đúng client và phạm vi tenant.
-4. API từ chối khi Lan duyệt hóa đơn do mình lập.
-5. Khi Lan rời nhóm, hệ thống có cơ chế thu hồi theo thời hạn đã quy định.
-6. Audit xác định được ai thêm Lan, vào nhóm nào, theo yêu cầu nào.
+1. Lan receives exactly the two business roles from this branch and does not receive `invoice.export`.
+2. Tenant data source is clearly configured; if emitting a tenant claim, actual tokens have the right value without conflicts.
+3. The Billing API verifies the token, right audience, roles of the right client, and tenant scope.
+4. The API denies Lan when approving an invoice she created herself.
+5. When Lan leaves the group, the system has a revocation mechanism matching the defined timeframe.
+6. Audits identify who added Lan, to which group, and under which request.
 
-Không kết luận thiết kế đúng chỉ vì màn hình Groups hiển thị Lan ở vị trí mong muốn. Phải quan sát quyền hiệu lực và hành vi của ứng dụng.
+Do not conclude a design is correct merely because the Groups screen displays Lan in the desired position. Observe effective permissions and application behavior.
 
-## 13. Các trường hợp cần kiểm chứng
+## 13. Verification Test Cases
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to confirm |
 |---|---|
-| User chỉ ở nhóm con | Nhận đúng role từ nhóm con và ancestor |
-| Group cha được thêm quyền mới | Phạm vi người dùng bị ảnh hưởng đúng dự kiến |
-| Nhóm con tên `read-only` dưới cha có quyền ghi | Không nhầm tên nhóm với chính sách deny |
-| User thuộc nhiều nhánh | Tổng quyền và thuộc tính không tạo truy cập ngoài dự kiến |
-| Thuộc tính trùng ở user, cha và con | Quy tắc giải quyết đúng hợp đồng đã định |
-| Hai nhóm cùng tên dưới hai parent | Claim và công cụ quản trị phân biệt chính xác |
-| User thuộc nhiều tenant | Tenant đang chọn được xác minh, không chọn tùy tiện giá trị đầu |
-| Thu hồi một membership | Kiểm tra các nguồn cấp quyền còn lại và token cũ |
-| Đổi tên hoặc chuyển parent | Đánh giá path, quyền kế thừa và hệ thống tích hợp |
-| Đồng bộ group từ nguồn ngoài | Thay đổi không bị ghi đè ngoài dự kiến; độ trễ được biết |
-| Client không cần thông tin tổ chức | Không nhận toàn bộ cây nhóm không cần thiết |
-| Người dùng mới vào default group | Chỉ nhận quyền nền an toàn theo chính sách |
+| User only in subgroup | Receives right roles from subgroup and ancestors |
+| Parent group granted new role | Affected user scope matches expectations |
+| Subgroup named `read-only` under parent with write permission | Group name is not mistaken for a deny policy |
+| User belongs to multiple branches | Combined permissions and attributes do not create unintended access |
+| Duplicate attributes on user, parent, and child | Resolution rules follow the defined contract |
+| Two groups with same name under two parents | Claims and admin tools distinguish them accurately |
+| User belongs to multiple tenants | Selected tenant is verified, not arbitrarily picking the first value |
+| Revoking a membership | Check remaining permission sources and old tokens |
+| Renaming or moving parent | Evaluate paths, inherited permissions, and integrated systems |
+| Syncing groups from external source | Changes are not unexpectedly overwritten; latency is known |
+| Client does not need org info | Does not receive the entire unnecessary group tree |
+| New user enters default group | Receives only safe baseline permissions per policy |
 
-Một mô hình nhóm có thể vận hành tốt khi người quản trị giải thích được cả cấu trúc lẫn hậu quả: mỗi node dùng để làm gì, role đến từ đâu, thuộc tính được giải quyết thế nào và ứng dụng dựa vào dữ liệu nào để cho phép hành động. Cây nhóm càng rõ ý nghĩa, việc cấp quyền, thu hồi và truy vết càng có thể kiểm soát được.
+A group model operates well when administrators can explain both its structure and consequences: what each node is for, where roles come from, how attributes are resolved, and what data applications rely on to authorize actions. The clearer the group tree's meaning, the more controllable granting, revoking, and tracing permissions become.

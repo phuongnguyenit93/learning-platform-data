@@ -1,337 +1,337 @@
-# Quản trị các phiên đang hoạt động
+# Managing Active Sessions
 
-Quản trị phiên giúp trả lời người dùng nào đang có ngữ cảnh đăng nhập, những client nào liên quan và cần kết thúc truy cập ở phạm vi nào. Trong Keycloak, đây là một phần quan trọng của hỗ trợ người dùng, ngừng sử dụng tài khoản và xử lý sự cố.
+Session management helps answer which users hold an active login context, which clients are involved, and at what scope access needs to be terminated. In Keycloak, this is a core part of user support, account offboarding, and incident response.
 
-Tuy nhiên, danh sách phiên không phải danh mục đầy đủ mọi token, thiết bị hoặc credential còn có thể được sử dụng. Một thao tác kết thúc phiên cũng cần được kiểm tra tại ứng dụng và API, thay vì chỉ dựa vào việc một dòng đã biến mất khỏi Admin Console.
+However, a session list is not an exhaustive inventory of every token, device, or credential still usable. Any session-termination action must also be verified at applications and APIs, rather than relying solely on a row disappearing from the Admin Console.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt phiên SSO, phiên client, phiên ứng dụng và token đã phát hành.
-- Kiểm kê phiên theo người dùng hoặc client bằng giao diện và Admin REST API.
-- Đọc metadata phiên mà không suy diễn IP hoặc last access thành bằng chứng danh tính chắc chắn.
-- Chọn đúng phạm vi kết thúc: một phiên, các phiên của một người dùng hoặc một phạm vi vận hành rộng hơn.
-- Xử lý offline session và những đường truy cập ngoài phiên online.
-- Xác minh kết quả, ghi bằng chứng và tự động hóa thao tác quản trị với quyền phù hợp.
+- Distinguish SSO sessions, client sessions, application sessions, and issued tokens.
+- Inventory sessions by user or client via the UI and Admin REST API.
+- Read session metadata without misinterpreting IP addresses or last-access timestamps as definitive proof of identity.
+- Select the right termination scope: a single session, all sessions of one user, or a broader operational scope.
+- Handle offline sessions and access paths outside online sessions.
+- Verify outcomes, record evidence, and automate administrative actions with least privilege.
 
-Nội dung sử dụng Keycloak cho nhiều loại ứng dụng, không phụ thuộc ngôn ngữ hay framework. Giao diện, phân quyền quản trị và khả năng xử lý offline cần được đối chiếu với phiên bản triển khai.
+The content applies Keycloak across diverse application types, independent of programming language or framework. UI screens, admin permissions, and offline-handling capabilities must be checked against your deployed version.
 
-## 2. Những đối tượng cần phân biệt
+## 2. Objects to Distinguish
 
 ```text
-Người dùng trong realm
-  +-- phiên SSO 1
+User in realm
+  +-- SSO session 1
   |     +-- client A
   |     +-- client B
   |
-  +-- phiên SSO 2
+  +-- SSO session 2
         +-- client A
 
-Ngoài ra:
-  phiên tự quản của ứng dụng
-  access token đã phát hành
-  offline session/token nếu có
-  API key hoặc credential ở hệ thống khác
+In addition:
+  application self-managed session
+  issued access tokens
+  offline sessions/tokens if any
+  API keys or credentials in other systems
 ```
 
-Một phiên SSO có thể liên quan nhiều client. Một người dùng có thể có nhiều phiên SSO. Số phiên không nhất thiết bằng số thiết bị vật lý.
+One SSO session can involve multiple clients. One user can have multiple SSO sessions. Session count does not necessarily equal physical device count.
 
-| Đối tượng | Quản trị viên cần biết |
+| Object | What administrators must know |
 |---|---|
-| Phiên SSO | Ngữ cảnh người dùng tại Keycloak còn được quản lý thế nào |
-| Phiên client | Client nào đang liên quan đến ngữ cảnh đó |
-| Phiên ứng dụng | Ứng dụng có giữ trạng thái riêng và nhận logout đúng không |
-| Access token | API còn chấp nhận token đã cấp trong bao lâu và theo cơ chế nào |
-| Offline session | Có đường refresh/truy cập dài hạn riêng không |
-| Credential ngoài Keycloak | Có API key, khóa hoặc token khác phải xử lý ở nguồn tương ứng không |
+| SSO session | How the user's context is currently managed at Keycloak |
+| Client session | Which clients are participating in that context |
+| Application session | Whether apps hold separate state and handle logout properly |
+| Access token | How long APIs still accept issued tokens and by what mechanism |
+| Offline session | Whether a separate long-lived refresh/access path exists |
+| External credentials | Whether API keys, keys, or other tokens must be handled at their sources |
 
-Không kết luận người dùng không còn truy cập chỉ vì không thấy phiên online. API có thể vẫn chấp nhận một access token chưa hết điều kiện hoặc một credential do chính ứng dụng phát.
+Do not conclude a user has no remaining access just because no online session appears. APIs may still accept a valid access token or an application-issued credential.
 
-## 3. Những tình huống quản trị phổ biến
+## 3. Common Administrative Scenarios
 
-- Người dùng quên đăng xuất trên thiết bị dùng chung.
-- Hỗ trợ kết thúc một phiên gặp lỗi để người dùng bắt đầu lại.
-- Phát hiện phiên bất thường sau dấu hiệu lộ credential.
-- Nhân viên nghỉ việc hoặc thành viên rời tenant.
-- Chuẩn bị bảo trì hay thay đổi chính sách ảnh hưởng nhiều client.
-- Rà soát các phiên và offline access còn tồn tại lâu hơn nhu cầu.
+- A user forgot to log out on a shared device.
+- Support needs to terminate a broken session so a user can restart cleanly.
+- Anomalous sessions are spotted following suspected credential exposure.
+- An employee leaves the company or a member exits a tenant.
+- Preparing maintenance or policy changes affecting multiple clients.
+- Auditing sessions and offline access persisting longer than needed.
 
-Mỗi tình huống cần phạm vi khác nhau. Sửa một phiên ứng dụng lỗi không nhất thiết cần kết thúc mọi phiên của cả realm. Ngược lại, một sự cố lộ password không nên được xử lý chỉ bằng xóa một phiên không rõ có đúng của kẻ khác hay không.
+Each scenario requires a different scope. Fixing one broken app session does not warrant terminating every session across the realm. Conversely, a password-compromise incident should not be handled by deleting a single session without knowing whether it belongs to the attacker.
 
-Trước thao tác, xác định mục tiêu: dừng một ngữ cảnh, dừng mọi khả năng refresh của một người, ngăn đăng nhập mới hay thu hồi mọi đường truy cập liên quan.
+Before acting, define the goal: stop one context, stop all refresh capability for one user, block new logins, or revoke all related access paths.
 
-## 4. Quan sát trong Admin Console
+## 4. Observing in the Admin Console
 
-Theo khả năng phiên bản và quyền quản trị, có thể xem phiên từ trang người dùng, từ thông tin client hoặc các màn hình quản trị liên quan.
+Depending on version capabilities and admin permissions, sessions can be viewed from the user page, client details, or related admin screens.
 
-Những dữ liệu thường cần đối chiếu:
+Data typically checked:
 
 ```text
 Realm
 User ID
 Session ID
-Thời điểm bắt đầu
-Thời điểm truy cập/hoạt động được ghi nhận gần nhất
-Địa chỉ IP theo thông tin máy chủ ghi nhận
-Các client liên quan
-Loại hoặc ngữ cảnh phiên nếu giao diện cung cấp
+Start time
+Most recent recorded access/activity time
+IP address as recorded by the server
+Associated clients
+Session type or context if provided by the UI
 ```
 
-Tên và vị trí các mục có thể khác nhau. Mục tiêu là chọn đúng đối tượng và biết dữ liệu đang hiển thị thuộc lớp phiên nào.
+Labels and locations vary. The objective is selecting the exact target and knowing which session layer the displayed data represents.
 
-### Không chỉ dựa vào username hoặc email
+### Do not rely solely on username or email
 
-Username và email có thể đổi hoặc có trường hợp tên gần giống nhau. Dùng user ID trong đúng realm để thực hiện thao tác quản trị sau khi đã đối chiếu bằng thông tin có thẩm quyền.
+Usernames and emails can change or resemble other accounts. Use the user ID in the exact realm for admin operations after verifying through authoritative information.
 
-Một tài khoản bị xóa rồi tạo lại có thể có cùng email nhưng là một định danh khác. Phiên và yêu cầu hỗ trợ phải gắn với đúng tài khoản hiện tại.
+A deleted and recreated account may share the same email while holding a different identifier. Sessions and support tickets must map to the exact current account.
 
-## 5. IP và last access cần được diễn giải thận trọng
+## 5. Interpret IP and Last Access Cautiously
 
-### IP không tự xác định thiết bị hay con người
+### IP does not uniquely identify a device or person
 
-Nhiều người có thể dùng chung một IP qua NAT, VPN hoặc proxy. Một người cũng có thể đổi IP do mạng di động, chuyển mạng hoặc cấu hình hạ tầng.
+Many users can share an IP via NAT, VPNs, or proxies. One person can also change IPs across mobile networks, roaming, or infrastructure changes.
 
-IP do Keycloak ghi nhận còn phụ thuộc cấu hình proxy và nguồn header được tin cậy. Nếu cấu hình sai, dữ liệu có thể chỉ phản ánh một proxy hoặc bị ảnh hưởng bởi đầu vào không đáng tin cậy.
+IPs recorded by Keycloak also depend on proxy settings and trusted header sources. If misconfigured, recorded data may reflect a proxy or untrusted input.
 
-Không kết luận một phiên là độc hại chỉ từ việc IP khác trước mà chưa có bằng chứng bổ sung.
+Never conclude a session is malicious solely from an unfamiliar IP without corroborating evidence.
 
-### Last access không phải bằng chứng người dùng đang ngồi trước màn hình
+### Last access is not proof the user is sitting at the screen
 
-Refresh nền có thể cập nhật hoạt động liên quan tới phiên. Ngược lại, API xác minh JWT cục bộ không tự báo mọi request tới Keycloak.
+Background refreshes can update session-related activity. Conversely, APIs verifying JWTs locally do not report every request back to Keycloak.
 
-Vì vậy, thời điểm last access không tương đương:
+Thus, a last-access timestamp is not equivalent to:
 
 ```text
-Lần cuối người dùng chạm bàn phím
-Lần cuối họ xem một tài liệu
-Lần cuối họ thực hiện một giao dịch nghiệp vụ
+Last time the user touched the keyboard
+Last time they viewed a document
+Last time they executed a business transaction
 ```
 
-Cần phối hợp log ứng dụng và nguồn sự kiện phù hợp nếu muốn điều tra các hoạt động đó.
+Combine application logs and appropriate event sources when investigating those activities.
 
-## 6. Kiểm kê bằng Admin REST API
+## 6. Inventorying via the Admin REST API
 
-Các ví dụ dưới đây là yêu cầu giao thức minh họa. Dùng access token quản trị có quyền phù hợp qua HTTPS; không gửi token thật vào tài liệu hoặc log.
+The examples below illustrate protocol requests. Use an admin access token with appropriate permissions over HTTPS; never place real tokens into documentation or logs.
 
-### Liệt kê phiên của người dùng
+### Listing a user's sessions
 
 ```http
 GET /admin/realms/company/users/<user-id>/sessions
 Authorization: Bearer <admin-access-token>
 ```
 
-Kết quả có thể cung cấp session ID, thời gian, IP và những client liên quan theo representation quản trị của phiên bản.
+Results can return session IDs, timestamps, IPs, and associated clients per the version's admin representation.
 
-Không nhầm đơn vị thời gian của representation quản trị với `exp` hoặc `iat` trong JWT. Đọc schema và chuyển đổi đúng trường trước khi tính tuổi phiên.
+Do not confuse timestamp units in the admin representation with `exp` or `iat` in JWTs. Check the schema and convert fields properly before calculating session age.
 
-### Liệt kê phiên liên quan đến client
+### Listing sessions associated with a client
 
 ```http
 GET /admin/realms/company/clients/<client-uuid>/user-sessions?first=0&max=50
 Authorization: Bearer <admin-access-token>
 ```
 
-`client-uuid` là định danh nội bộ mà endpoint quản trị tương ứng yêu cầu, không nên tùy tiện thay bằng client ID hiển thị như `employee-portal`.
+`client-uuid` is the internal identifier required by the admin endpoint; never arbitrarily substitute the displayed client ID such as `employee-portal`.
 
-### Liệt kê offline session theo người dùng và client
+### Listing offline sessions by user and client
 
-Một endpoint liên quan thường có dạng:
+A related endpoint typically looks like:
 
 ```http
 GET /admin/realms/company/users/<user-id>/offline-sessions/<client-uuid>
 Authorization: Bearer <admin-access-token>
 ```
 
-Đây là một đường kiểm kê khác với phiên online. Những API hoặc tham số quản trị offline bổ sung cần được đối chiếu với phiên bản và phạm vi thao tác mong muốn.
+This is a separate inventory path from online sessions. Additional offline admin APIs or parameters must be checked against your version and intended scope.
 
-Không giả định danh sách online đã bao gồm mọi offline session.
+Never assume the online list includes all offline sessions.
 
-## 7. Phân trang và dữ liệu thay đổi trong khi đọc
+## 7. Pagination and Data Changing During Reads
 
-Một người dùng hoặc client có thể có nhiều phiên. Công cụ kiểm kê cần xử lý phân trang ở những endpoint có hỗ trợ, không lấy trang đầu rồi kết luận đó là toàn bộ hệ thống.
+A user or client can hold many sessions. Inventory tooling must handle pagination on supported endpoints rather than reading page one and treating it as the whole system.
 
-Trong khi đọc nhiều trang:
+While reading across pages:
 
-- Phiên mới có thể được tạo.
-- Phiên cũ có thể kết thúc.
-- Last access có thể thay đổi.
-- Người dùng hoặc client có thể đổi trạng thái.
+- New sessions may be created.
+- Old sessions may expire.
+- Last access may change.
+- User or client status may change.
 
-Một bản xuất là ảnh chụp quan sát trong một khoảng thời gian, không nhất thiết là một giao dịch nhất quán trên toàn realm.
+An export is an observational snapshot over a time window, not necessarily an atomic realm-wide transaction.
 
-### Trước khi thao tác hàng loạt
+### Before bulk operations
 
-Đối chiếu lại những phiên mục tiêu quan trọng và ghi phạm vi cụ thể. Không lấy một danh sách cũ rồi xóa mọi thứ theo tên hoặc vị trí dòng.
+Re-verify key target sessions and record the exact scope. Never take a stale list and delete everything by display name or row index.
 
-Với một tác vụ dài, cần có mã yêu cầu, checkpoint và kết quả từng mục để biết phần nào đã hoàn tất khi có lỗi giữa chừng.
+For long-running jobs, maintain request IDs, checkpoints, and per-item results so you know what completed if an error occurs mid-run.
 
-## 8. Chọn phạm vi kết thúc phiên
+## 8. Choosing Session-Termination Scope
 
-| Phạm vi | Khi có thể phù hợp | Điều cần kiểm tra thêm |
+| Scope | When appropriate | What else to check |
 |---|---|---|
-| Một phiên SSO cụ thể | Người dùng nhận diện một ngữ cảnh không còn cần | Những client nào sẽ bị tác động |
-| Các phiên liên quan một người dùng | Sự cố tài khoản hoặc yêu cầu đăng xuất mọi nơi | Offline access, đăng nhập mới và token cũ |
-| Phiên ứng dụng riêng | Lỗi hoặc yêu cầu chỉ ở một ứng dụng | SSO và phiên Keycloak có cần giữ không |
-| Phạm vi vận hành lớn | Bảo trì hoặc sự cố có phạm vi đã xác định | Gián đoạn, khả năng đăng nhập lại và tải phát sinh |
+| One specific SSO session | User identifies one unneeded context | Which clients will be impacted |
+| Sessions for one user | Account incident or sign-out-everywhere request | Offline access, new logins, and old tokens |
+| Application's own session | Bug or requirement confined to one app | Whether SSO and Keycloak sessions should remain |
+| Broad operational scope | Planned maintenance or defined-scope incident | Disruption, re-login capacity, and resulting load |
 
-Một session ID có thể gắn nhiều client. Xóa phiên SSO đó có thể ảnh hưởng nhiều ứng dụng cùng sử dụng ngữ cảnh, không chỉ ứng dụng người dùng đang nhìn thấy.
+One session ID can bind multiple clients. Deleting that SSO session can impact multiple apps sharing the context, not just the app the user is currently viewing.
 
-Nếu yêu cầu chỉ là logout khỏi một ứng dụng, cần dùng cơ chế của ứng dụng và giao thức phù hợp thay vì tự động kết thúc toàn bộ SSO.
+If the requirement is logging out of only one app, use the application's mechanism and matching protocol rather than automatically killing full SSO.
 
-## 9. Ví dụ kết thúc một phiên hoặc các phiên của người dùng
+## 9. Examples of Ending One Session or a User's Sessions
 
-### Kết thúc một phiên mục tiêu
+### Ending a targeted session
 
-Endpoint quản trị phiên online thường có dạng:
+The online session admin endpoint typically takes the form:
 
 ```http
 DELETE /admin/realms/company/sessions/<session-id>
 Authorization: Bearer <admin-access-token>
 ```
 
-Đối chiếu đúng realm, session ID và người dùng trước thao tác. Với offline session, sử dụng cơ chế hoặc tham số tương ứng được phiên bản hỗ trợ, không suy rằng cùng một lời gọi không có cấu hình bổ sung sẽ xử lý mọi loại phiên.
+Confirm exact realm, session ID, and user before executing. For offline sessions, use the corresponding mechanism or parameters supported by your version; never assume the same bare call handles every session type.
 
-### Yêu cầu logout người dùng
+### Requesting user logout
 
 ```http
 POST /admin/realms/company/users/<user-id>/logout
 Authorization: Bearer <admin-access-token>
 ```
 
-Thao tác này phục vụ kết thúc các phiên người dùng theo cơ chế quản trị của Keycloak. Cần kiểm tra riêng offline access và những đường truy cập khác thay vì suy rằng mọi credential liên quan đều đã bị thu hồi.
+This operation ends user sessions per Keycloak's administrative mechanism. Check offline access and other access paths separately rather than assuming all related credentials have been revoked.
 
-### Đọc lại và kiểm tra tại client
+### Reading back and verifying at clients
 
-Sau phản hồi thành công:
+After a successful response:
 
-1. Đọc lại phạm vi phiên tương ứng.
-2. Kiểm tra refresh từ phiên mục tiêu.
-3. Quan sát logout ở những client được cấu hình nhận thông báo.
-4. Kiểm tra API với token đã phát hành theo kế hoạch thử.
-5. Ghi nhận phần đã hoàn tất và phần còn chưa đạt mục tiêu.
+1. Re-read the corresponding session scope.
+2. Test refreshing from the targeted session.
+3. Observe logout at clients configured to receive notifications.
+4. Test APIs with previously issued tokens per test plan.
+5. Record what completed and any unmet targets.
 
-Một phiên không còn trong danh sách là bằng chứng cho thao tác tại lớp quản trị đó, không phải bằng chứng duy nhất rằng mọi truy cập đã chấm dứt.
+A session vanishing from the list is evidence at that admin layer, not sole proof that all access has ceased.
 
-## 10. Thông báo logout và phiên của ứng dụng
+## 10. Logout Notifications and Application Sessions
 
-Keycloak có thể phối hợp logout theo cơ chế giao thức và cấu hình client. Hiệu quả còn phụ thuộc ứng dụng có nhận, xác minh và xử lý thông báo đúng không.
+Keycloak can coordinate logout via protocol mechanisms and client configuration. Effectiveness still depends on whether applications receive, verify, and process notifications correctly.
 
-Với OIDC, cần kiểm tra các cơ chế logout được sử dụng trong triển khai. Với SAML, cần kiểm tra hỗ trợ Single Logout, endpoint, binding và điều kiện xác minh tương ứng.
+For OIDC, check the logout mechanisms used in your deployment. For SAML, check Single Logout support, endpoints, bindings, and verification conditions.
 
-Những tình huống có thể xảy ra:
-
-```text
-Phiên Keycloak đã bị kết thúc
-  nhưng ứng dụng còn cookie phiên riêng
-
-Thông báo logout đã gửi
-  nhưng endpoint ứng dụng không khả dụng
-
-Ứng dụng đã xóa phiên
-  nhưng một access token cũ vẫn còn ở nơi khác
-```
-
-Không coi cấu hình một logout URL là bằng chứng tích hợp đã hoàn tất. Thử nghiệm cả ứng dụng đang mở, không mở, nhiều tab và trường hợp mất kết nối theo nhu cầu.
-
-### Ứng dụng cần xử lý riêng trạng thái cục bộ
-
-Ứng dụng phải dọn token, cache và trạng thái phiên theo hợp đồng. Một giao diện vẫn hiển thị tên người dùng sau logout có thể là dữ liệu cũ; cần kiểm tra request thật để phân biệt lỗi hiển thị với truy cập còn hoạt động.
-
-Ngược lại, giao diện đã về trang đăng nhập không chứng minh một API khác đã ngừng chấp nhận token.
-
-## 11. Access token cũ có thể còn được chấp nhận
-
-Một API xác minh JWT cục bộ thường dựa vào chữ ký, issuer, audience, thời gian và claim. Nếu không kiểm tra trạng thái thu hồi phù hợp, nó có thể tiếp tục chấp nhận access token chưa hết điều kiện sau khi phiên Keycloak đã bị xóa.
-
-Điều này làm rõ hai mục tiêu khác nhau:
+Possible situations include:
 
 ```text
-Ngăn tiếp tục refresh hoặc dùng phiên
+Keycloak session was ended
+  yet application still holds its own session cookie
 
-và
+Logout notification was sent
+  yet application endpoint was unreachable
 
-Ngăn mọi yêu cầu API từ access token đã được phát hành
+Application cleared its session
+  yet an old access token remains elsewhere
 ```
 
-Kế hoạch thu hồi phải phù hợp với thời hạn access token và cách API xác minh. Nếu cần phản ứng nhanh, kiến trúc phải có cơ chế đáp ứng thời gian đó; không chỉ dựa vào một nút logout.
+Never treat configuring a logout URL as proof integration is complete. Test open apps, closed apps, multiple tabs, and connectivity loss as needed.
 
-### Không vô hiệu hóa kiểm tra token để đồng bộ trải nghiệm
+### Applications must clean up local state separately
 
-Nếu ứng dụng gặp lỗi sau khi quản trị viên kết thúc phiên, sửa xử lý phiên và refresh của ứng dụng. Không bỏ kiểm tra audience, thời gian hoặc chữ ký để người dùng tiếp tục sử dụng.
+Applications must clear tokens, caches, and session state per contract. A UI still showing a username after logout may be stale display data; inspect real requests to distinguish display bugs from still-active access.
 
-Client nên dừng retry không còn hợp lệ và bắt đầu giao dịch xác thực mới khi chính sách cho phép.
+Conversely, a UI returning to the login page does not prove another API has stopped accepting tokens.
 
-## 12. Kết thúc phiên không ngăn đăng nhập mới
+## 11. Old Access Tokens May Still Be Accepted
 
-Một người dùng còn tài khoản và credential hợp lệ có thể đăng nhập lại sau khi phiên bị kết thúc. Với broker, một ngữ cảnh upstream còn hợp lệ cũng có thể ảnh hưởng trải nghiệm đăng nhập mới theo cấu hình.
+An API verifying JWTs locally typically relies on signature, issuer, audience, timestamps, and claims. Without appropriate revocation status checks, it may keep accepting non-expired access tokens after the Keycloak session is deleted.
 
-Vì vậy, nếu mục tiêu là ngừng sử dụng hoặc xử lý tài khoản bị xâm phạm, có thể cần:
+This clarifies two distinct objectives:
 
-- Vô hiệu hóa tài khoản để chặn đăng nhập mới theo cơ chế tương ứng.
-- Xử lý credential bị lộ hoặc liên kết danh tính không còn hợp lệ.
-- Thu hồi quyền và membership đã thay đổi.
-- Kết thúc phiên cùng đường refresh liên quan.
-- Phối hợp với IdP hoặc nguồn federation có thẩm quyền.
-- Xử lý token, API key và phiên ứng dụng ngoài Keycloak.
+```text
+Preventing further refreshes or session reuse
 
-Các bước cần dựa trên phạm vi sự cố, không thực hiện hàng loạt không có mục tiêu. Nhưng cũng không coi logout là thay thế cho toàn bộ quy trình ngừng sử dụng.
+and
 
-## 13. Offline session và danh tính dịch vụ
+Blocking all API requests from already issued access tokens
+```
 
-Offline session có vòng đời và giới hạn riêng. Nó phải được kiểm kê, thu hồi hoặc quản trị bằng cơ chế phù hợp nếu mục tiêu bao gồm truy cập dài hạn.
+Revocation planning must align with access token lifetimes and how APIs verify tokens. If rapid cutoff is required, the architecture must support that timeline—never rely on a logout button alone.
 
-Một thao tác logout online không nên được xem như đã xử lý mọi offline token mà không kiểm tra.
+### Do not disable token verification to sync UX
 
-### Danh tính máy không phải lúc nào cũng xuất hiện giống phiên người dùng
+If an application hits errors after an admin terminates a session, fix the application's session and refresh handling. Never disable audience, time, or signature checks to keep the user running.
 
-Dịch vụ dùng client credentials hoặc các cơ chế phát token khác có thể có cách quản lý trạng thái khác tùy phiên bản và cấu hình. Danh sách phiên người dùng tương tác không phải danh mục đầy đủ mọi credential dịch vụ hay mọi access token đã cấp.
+Clients should stop invalid retries and start a new authentication transaction when policy allows.
 
-Để ngừng một tích hợp máy, cần xem client, credential, service account roles, capability và API đích. Không tìm một phiên trình duyệt rồi kết luận dịch vụ không còn truy cập.
+## 12. Ending Sessions Does Not Block New Logins
 
-### Credential do ứng dụng phát
+A user with a valid account and credentials can log right back in after sessions are ended. With brokering, a valid upstream context may also streamline re-login per policy.
 
-Một API key riêng, khóa SSH hoặc token của hệ thống khác phải được xử lý tại nơi phát hành hoặc nơi thực thi tương ứng. Keycloak không tự biết mọi bí mật mà người dùng đã tạo sau khi đăng nhập.
+Therefore, if the goal is offboarding or responding to a compromised account, you may need to:
 
-## 14. Hỗ trợ người dùng tự quản lý phiên
+- Disable the account to block new logins per corresponding mechanism.
+- Handle compromised credentials or invalid identity links.
+- Revoke altered permissions and memberships.
+- Terminate sessions and associated refresh paths.
+- Coordinate with authoritative IdPs or federation sources.
+- Handle tokens, API keys, and application sessions outside Keycloak.
 
-Nếu phiên bản, cấu hình và quyền cho phép, Account Console hoặc giao diện tự phục vụ có thể giúp người dùng xem và kết thúc những phiên thuộc phạm vi của họ.
+Steps must match incident scope rather than running untargeted bulk actions. At the same time, never treat logout as a substitute for the full offboarding workflow.
 
-Cần làm rõ:
+## 13. Offline Sessions and Service Identities
 
-- Người dùng nhìn thấy dữ liệu nào và cách hiểu nó.
-- Họ kết thúc một phiên hay toàn bộ phạm vi nào.
-- Hành vi sau thao tác trên ứng dụng liên quan.
-- Khi nào cần báo sự cố thay vì chỉ logout.
+Offline sessions have separate lifecycles and bounds. They must be inventoried, revoked, or governed via appropriate mechanisms if the objective covers long-lived access.
 
-Không hiển thị một địa chỉ IP như định danh chắc chắn của một thiết bị. Nếu sản phẩm có nhãn thiết bị, cần biết nhãn đó được xác minh hay chỉ do phần mềm cung cấp.
+An online logout action must not be assumed to handle all offline tokens without verification.
 
-Giao diện tự phục vụ phải giới hạn đúng tài khoản. Không cho người dùng truyền một user ID bất kỳ để xem hoặc xóa phiên của người khác.
+### Machine identities do not always appear like user sessions
 
-Tự phục vụ không thay thế quy trình quản trị khi tài khoản đã mất quyền truy cập hoặc có dấu hiệu xâm phạm.
+Services using client credentials or other token-issuance flows may manage state differently by version and configuration. An interactive user session list is not a complete catalog of service credentials or issued access tokens.
 
-## 15. Quy trình xử lý một phiên đáng ngờ
+To stop a machine integration, inspect the client, credentials, service account roles, capabilities, and target APIs. Never check a browser session list and conclude a service has lost access.
 
-Một trình tự có thể gồm:
+### Application-issued credentials
 
-1. Xác nhận người báo và đúng tài khoản bằng cơ chế hỗ trợ phù hợp.
-2. Ghi mục tiêu cùng phạm vi thời gian, không yêu cầu password hoặc token.
-3. Kiểm kê phiên online, client liên quan và offline access theo nhu cầu.
-4. Phối hợp sự kiện xác thực, credential và log ứng dụng để đánh giá.
-5. Kết thúc phiên hoặc phạm vi cần thiết theo chính sách.
-6. Nếu có dấu hiệu lộ credential, xử lý credential và đường đăng nhập mới.
-7. Xác minh refresh, phiên ứng dụng và API quan trọng.
-8. Ghi kết quả cùng những đường truy cập chưa thể chặn nếu có.
+Custom API keys, SSH keys, or tokens from external systems must be handled at their respective issuers or enforcement points. Keycloak does not automatically know every secret a user generated after signing in.
 
-Không ép người dùng chọn “phiên xấu” chỉ bằng IP nếu dữ liệu không đủ. Quyết định phạm vi cần dựa trên mức rủi ro và bằng chứng, có thể là kết thúc rộng hơn trong tài khoản đó theo quy trình.
+## 14. Supporting User Self-Service Session Management
 
-Nếu sau thao tác một phiên mới xuất hiện, kiểm tra đó có phải đăng nhập lại hợp lệ, broker tự hoàn tất hay tác nhân chưa bị chặn. Không chỉ lặp xóa phiên mà bỏ qua nguồn tạo mới.
+Where version, configuration, and permissions allow, Account Console or self-service UIs can let users view and end sessions within their scope.
 
-## 16. Tự động hóa quản trị phiên
+Clarify:
 
-Một tác vụ tự động nên bắt đầu từ mục tiêu đã được xác định, chẳng hạn ngừng sử dụng một user ID trong một realm, thay vì xóa mọi phiên có last access “trông cũ”.
+- What data users see and how to interpret it.
+- Whether they are ending one session or a broader scope.
+- Expected behavior afterward across connected applications.
+- When to report an incident rather than merely logging out.
 
-Bản ghi điều phối có thể gồm:
+Never present an IP address as definitive identification of a specific device. If the product displays device labels, clarify whether those are verified or self-reported by software.
+
+Self-service UIs must restrict strictly to the authenticated account. Never let users pass an arbitrary user ID to view or delete someone else's sessions.
+
+Self-service does not replace admin workflows when an account has lost access or shows signs of compromise.
+
+## 15. Procedure for Handling a Suspicious Session
+
+A sequence may include:
+
+1. Verify the reporter and exact account via appropriate support procedures.
+2. Record the objective and time range without asking for passwords or tokens.
+3. Inventory online sessions, participating clients, and offline access as needed.
+4. Correlate authentication events, credentials, and application logs to assess.
+5. End targeted sessions or required scope per policy.
+6. If credential compromise is indicated, handle credentials and new login paths.
+7. Verify refresh, application sessions, and critical APIs.
+8. Record results along with any unblocked access paths if applicable.
+
+Do not force users to guess the "bad session" solely from IP addresses when evidence is insufficient. Scope decisions should reflect risk and evidence, potentially terminating more broadly within that account per runbook.
+
+If a new session appears afterward, check whether it is legitimate re-login, silent broker completion, or an unblocked actor. Never loop deleting sessions while ignoring what creates them.
+
+## 16. Automating Session Administration
+
+An automated task should start from a defined target—such as offboarding one user ID in one realm—rather than purging every session whose last access "looks old."
+
+A coordination record might contain:
 
 ```json
 {
@@ -349,112 +349,112 @@ Bản ghi điều phối có thể gồm:
 }
 ```
 
-Đây là dữ liệu điều phối minh họa, không phải representation chuẩn của Keycloak.
+This is illustrative orchestration data, not a standard Keycloak representation.
 
-### Retry có kiểm soát
+### Controlled retries
 
-Sau timeout, thao tác có thể đã hoàn tất. Đọc lại trạng thái hoặc đối soát trước khi quyết định gửi lại, đặc biệt khi tác vụ có nhiều bước.
+After a timeout, the operation may already have succeeded. Re-read state or reconcile before retrying, especially in multi-step workflows.
 
-Nếu phiên đã tự kết thúc và endpoint báo không còn tồn tại, cần phân biệt với lỗi chọn sai realm hoặc ID. Một kết quả “không tìm thấy” không tự chứng minh mọi mục tiêu downstream đều đã đạt.
+If a session already expired on its own and the endpoint returns not found, distinguish that from selecting the wrong realm or ID. A "not found" result does not prove all downstream goals succeeded.
 
-Tác vụ phải lưu kết quả từng phần, không đánh dấu hoàn tất toàn bộ chỉ vì một lời gọi quản trị thành công.
+Tasks must persist partial progress rather than marking the entire workflow complete just because one admin call returned success.
 
-## 17. Quyền quản trị tối thiểu
+## 17. Least-Privilege Administrative Permissions
 
-Tách nhu cầu xem phiên và kết thúc phiên khi cơ chế phân quyền của phiên bản cho phép. Một công cụ hỗ trợ không nhất thiết cần quyền quản trị toàn realm hoặc sửa mọi credential.
+Separate session-viewing from session-termination permissions where your version's authorization model supports it. A support tool does not automatically need full realm-admin rights or permission to modify every credential.
 
-Cần kiểm tra quyền thực tế đối với:
+Inspect effective permissions for:
 
-- Đọc người dùng và phiên trong phạm vi được giao.
-- Xóa phiên hoặc logout người dùng.
-- Quản lý offline session nếu có nhu cầu.
-- Thao tác trên client hoặc realm rộng hơn.
-- Xem dữ liệu cá nhân trong metadata phiên.
+- Reading users and sessions within assigned scope.
+- Deleting sessions or logging out users.
+- Managing offline sessions if needed.
+- Broader client or realm operations.
+- Viewing personal data inside session metadata.
 
-Tên role quản trị không phải mô tả đầy đủ phạm vi hiệu lực. Đánh giá cơ chế quản trị chi tiết và những quyền kéo theo trước khi cấp cho service account.
+Admin role names do not fully describe effective scope. Evaluate fine-grained admin mechanics and implied privileges before granting them to a service account.
 
-Credential của công cụ quản trị cần được bảo vệ, luân chuyển và theo dõi. Không đưa token quản trị tới frontend hỗ trợ chỉ vì người vận hành có quyền xem một danh sách phiên.
+Credentials for admin tooling must be protected, rotated, and monitored. Never pass an admin token to a support frontend simply because an operator has rights to view a session list.
 
-## 18. Bằng chứng và bảo vệ dữ liệu
+## 18. Evidence and Data Protection
 
-Một thao tác quản trị nên có bằng chứng trả lời:
+An admin operation should leave evidence answering:
 
 ```text
-Ai yêu cầu và ai thực hiện?
-Realm, user ID, session hoặc phạm vi nào?
-Lý do và thời điểm mục tiêu?
-Keycloak đã xử lý ra sao?
-Client và API đã được kiểm tra thế nào?
-Còn bước hoặc giới hạn nào chưa hoàn tất?
+Who requested it and who executed it?
+Which realm, user ID, session, or scope?
+What was the reason and target timestamp?
+How did Keycloak process it?
+How were clients and APIs verified?
+What steps or limitations remain incomplete?
 ```
 
-Cấu hình sự kiện quản trị và nguồn log cần được xác minh theo triển khai. Không mặc định mọi hoạt động đã luôn được ghi hoặc dữ liệu còn đủ thời gian lưu giữ.
+Admin event configuration and log sources must be verified per deployment. Never assume all operations are always logged or retained for sufficient duration.
 
-Metadata phiên có thể chứa IP, định danh và thông tin client. Hạn chế bên được đọc, thời gian lưu và phạm vi chia sẻ. Không ghi access token, refresh token, cookie hoặc credential vào bằng chứng.
+Session metadata may include IPs, identifiers, and client details. Restrict read access, retention, and sharing scope. Never store access tokens, refresh tokens, cookies, or credentials in evidence records.
 
-Nếu cần hỗ trợ bằng ảnh chụp, che dữ liệu không cần thiết. Không biến danh sách phiên toàn realm thành tài liệu được chia sẻ rộng chỉ để minh họa một trường hợp.
+When screenshots are needed for support, redact unnecessary data. Never turn a realm-wide session listing into a broadly shared artifact just to illustrate one case.
 
-## 19. Bộ thực hành quản trị phiên
+## 19. Session Administration Hands-On Set
 
-Trong realm thử nghiệm:
+In a test realm:
 
-1. Đăng nhập người dùng A ở hai trình duyệt hoặc hai ngữ cảnh độc lập.
-2. Trong một ngữ cảnh, sử dụng hai client để quan sát một phiên liên quan nhiều ứng dụng.
-3. Liệt kê phiên theo người dùng và theo client, đối chiếu user ID, session ID cùng client.
-4. Kết thúc một phiên mục tiêu.
-5. Kiểm tra refresh và phiên của từng ứng dụng liên quan.
-6. Gọi API bằng token đã cấp trước thao tác theo kế hoạch thử để quan sát hiệu lực thực tế.
-7. Đăng nhập lại để thấy khác biệt giữa kết thúc phiên và chặn đăng nhập mới.
-8. Thử logout phạm vi người dùng và kiểm tra ngữ cảnh còn lại.
-9. Nếu có offline access, kiểm tra riêng bằng cơ chế quản trị phù hợp.
-10. Ghi kết luận theo từng lớp, không chỉ theo giao diện Keycloak.
+1. Log in as user A across two browsers or two independent contexts.
+2. Within one context, use two clients to observe one session spanning multiple apps.
+3. List sessions by user and by client, verifying user ID, session ID, and clients.
+4. Terminate one targeted session.
+5. Test refresh and sessions across each participating application.
+6. Call APIs using tokens issued prior to the action per test plan to observe real validity.
+7. Log back in to observe the difference between ending sessions and blocking new logins.
+8. Test user-scoped logout and check remaining contexts.
+9. If offline access exists, inspect separately via appropriate admin mechanisms.
+10. Document findings per layer, not solely from the Keycloak UI.
 
-Không dùng tài khoản quản trị duy nhất của môi trường làm đối tượng thử. Dùng tài khoản và dữ liệu thử nghiệm để không làm gián đoạn đường quản trị hoặc phát tán token thật.
+Never use the environment's sole admin account as the test subject. Use test accounts and test data to avoid locking out admin paths or leaking real tokens.
 
-## 20. Ma trận kiểm tra
+## 20. Verification Matrix
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 |---|---|
-| Một người có hai phiên SSO | Chọn đúng phiên cần kết thúc |
-| Một phiên có nhiều client | Biết phạm vi ứng dụng bị ảnh hưởng |
-| Liệt kê client có nhiều phiên | Xử lý đủ phân trang và dữ liệu thay đổi |
-| IP đổi nhưng người dùng hợp lệ | Không kết luận sai chỉ từ IP |
-| Refresh nền | Hiểu last access không đồng nghĩa hiện diện |
-| Kết thúc một phiên | Phiên và khả năng refresh mục tiêu được xử lý đúng |
-| Ứng dụng không nhận logout | Phát hiện phần chưa hoàn tất tại client |
-| Access token cũ còn hạn | Biết hành vi API và thời gian thu hồi |
-| Người dùng đăng nhập lại | Phân biệt phiên mới với thao tác logout thất bại |
-| Offline session | Không bỏ sót đường dài hạn riêng |
-| Service account/API key ngoài phiên người dùng | Có quy trình xử lý đúng nguồn |
-| Credential quản trị thiếu quyền | Bị từ chối đúng phạm vi, không cấp rộng tùy tiện |
-| Timeout hoặc phiên đã tự hết hạn | Đối soát an toàn, lưu kết quả từng phần |
+| One user with two SSO sessions | Select the exact session to terminate |
+| One session with multiple clients | Know the scope of impacted apps |
+| Listing a client with many sessions | Handle pagination and changing data properly |
+| IP changed yet legitimate user | Do not misdiagnose from IP alone |
+| Background refresh | Understand last access does not mean presence |
+| End one session | Targeted session and refresh handled correctly |
+| App fails to receive logout | Detect incomplete state at client |
+| Old access token still unexpired | Know API behavior and revocation timeline |
+| User logs back in | Distinguish new session from failed logout |
+| Offline session | Do not miss separate long-lived path |
+| Service account/API key outside user sessions | Have workflow targeting the right source |
+| Admin credential lacks permission | Rejected within scope; never over-privilege casually |
+| Timeout or session already expired | Reconcile safely; store partial results |
 
-## 21. Sai lầm thường gặp
+## 21. Common Mistakes
 
-| Sai lầm | Cách điều chỉnh |
+| Mistake | Correction |
 |---|---|
-| Một phiên bằng một thiết bị | Hiểu nhiều trình duyệt, client và ngữ cảnh |
-| IP lạ chứng minh bị xâm nhập | Phối hợp bằng chứng và cấu hình proxy |
-| Last access là lần cuối người dùng tương tác | Xem nguồn hoạt động được tính |
-| Không thấy online session là không còn truy cập | Kiểm tra access token, offline và credential khác |
-| Xóa một phiên chỉ ảnh hưởng một app | Xem các client cùng gắn với phiên |
-| Logout là chặn tài khoản đăng nhập mới | Xử lý trạng thái tài khoản và credential riêng nếu cần |
-| HTTP thành công là mọi ứng dụng đã logout | Đọc lại và kiểm tra client/API thực tế |
-| Lấy trang đầu là đủ | Xử lý phân trang và đối soát |
-| Dùng client ID ở mọi endpoint quản trị | Phân biệt client ID hiển thị và UUID nội bộ |
-| Công cụ hỗ trợ cần toàn quyền realm | Cấp quyền theo thao tác và phạm vi thực tế |
+| One session equals one device | Account for multiple browsers, clients, and contexts |
+| Unfamiliar IP proves compromise | Correlate evidence and proxy settings |
+| Last access is the user's last interaction | Check counted activity sources |
+| No online session means no access left | Check access tokens, offline access, and other credentials |
+| Deleting one session affects only one app | Check all clients bound to that session |
+| Logout blocks the account from logging back in | Handle account status and credentials separately if required |
+| HTTP success means all apps logged out | Read back and verify actual clients/APIs |
+| Reading page one is enough | Handle pagination and reconcile |
+| Using Client ID in every admin endpoint | Distinguish display Client ID from internal UUID |
+| Support tool needs full realm admin | Grant permissions matching actual operations and scope |
 
-## 22. Câu hỏi tự đánh giá
+## 22. Self-Assessment Questions
 
-1. Phiên SSO, phiên client và phiên ứng dụng khác nhau thế nào?
-2. Vì sao số phiên không tự bằng số thiết bị vật lý?
-3. IP và last access có những giới hạn gì khi điều tra?
-4. Một phiên liên quan nhiều client ảnh hưởng cách chọn phạm vi logout ra sao?
-5. Sau khi kết thúc phiên Keycloak, tại sao phải kiểm tra refresh và API riêng?
-6. Kết thúc phiên có ngăn người dùng còn credential hợp lệ đăng nhập lại không?
-7. Offline session và danh tính dịch vụ cần được kiểm kê khác phiên online thế nào?
-8. Công cụ quản trị cần xử lý phân trang và timeout ra sao?
-9. Những bằng chứng nào chứng minh thao tác đã đạt mục tiêu nghiệp vụ?
-10. Khi nào cần xử lý credential hoặc nguồn IdP ngoài việc xóa phiên?
+1. How do SSO sessions, client sessions, and application sessions differ?
+2. Why does session count not automatically equal physical device count?
+3. What limits do IP addresses and last-access timestamps have during investigations?
+4. How does one session spanning multiple clients affect choosing logout scope?
+5. After terminating a Keycloak session, why must refresh and APIs be checked separately?
+6. Does terminating a session stop a user with valid credentials from logging back in?
+7. How must offline sessions and service identities be inventoried differently from online sessions?
+8. How should admin tooling handle pagination and timeouts?
+9. What evidence proves an operation achieved its business goal?
+10. When must credentials or IdP sources be handled beyond deleting sessions?
 
-Quản trị phiên hiệu quả cần xác định đúng đối tượng, chọn đúng phạm vi và kiểm tra kết quả ở nơi truy cập thực sự được cho phép. Danh sách Keycloak là một nguồn quan trọng, nhưng phải phối hợp với ứng dụng, token, offline access và credential ngoài hệ thống. Khi từng lớp được kiểm kê rõ ràng, thao tác kết thúc phiên mới có ý nghĩa vận hành cụ thể và có thể đối soát.
+Effective session management requires identifying the exact object, choosing the right scope, and verifying outcomes where access is actually authorized. Keycloak's lists are a vital source, yet they must be coordinated with applications, tokens, offline access, and external credentials. Only when each layer is clearly inventoried does terminating a session carry concrete, auditable operational meaning.

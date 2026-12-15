@@ -1,84 +1,84 @@
 # Recovery contract tests
 
-## 1. Contract test bảo vệ điều gì trong luồng khôi phục?
+## 1. What do contract tests protect in the recovery flow?
 
-**Recovery contract tests** kiểm chứng rằng bên cung cấp và bên sử dụng một API hoặc sự kiện cùng hiểu đúng cấu trúc, ý nghĩa và các cam kết quan sát được của giao tiếp đó. Trong luồng khôi phục tài khoản, một thay đổi nhỏ ở hợp đồng có thể khiến client cấp quyền quá sớm, gửi cảnh báo sai đối tượng hoặc làm lộ sự tồn tại của tài khoản.
+**Recovery contract tests** verify that the provider and consumer of an API or event agree on the structure, semantics, and observable guarantees of that interface. In an account recovery flow, a small contract change can cause a client to grant permissions too early, send alerts to the wrong recipient, or leak account existence.
 
-Ví dụ, một consumer hiểu sự kiện `RecoveryInitiated` là “đã ghi nhận yêu cầu”, trong khi một phiên bản khác bắt đầu diễn giải nó là “người dùng đã được xác minh”. Hai phía vẫn trao đổi JSON hợp lệ nhưng đang hiểu khác nhau về quyền được phép thực hiện. Contract test cần giúp phát hiện loại thay đổi ý nghĩa này, không chỉ lỗi thiếu field.
+For example, one consumer understands the `RecoveryInitiated` event as "request recorded", whereas a newer version begins interpreting it as "user has been verified". Both sides still exchange valid JSON yet disagree on what actions are authorized. Contract tests must help catch this kind of semantic drift, not only missing-field errors.
 
-Một hợp đồng khôi phục thường phải trả lời:
+A recovery contract typically needs to answer:
 
-- Bên nào có quyền cung cấp dữ liệu hoặc xác lập một sự kiện?
-- Request hoặc payload có cấu trúc và giới hạn gì?
-- Phản hồi nào xuất hiện trong từng trạng thái đã định?
-- Trạng thái đó cho phép client hoặc consumer làm gì?
-- Dữ liệu nào tuyệt đối không được đưa ra bề mặt này?
-- Thay đổi nào tương thích với những phiên bản đang được hỗ trợ?
+- Which party has authority to supply data or establish an event?
+- What structure and limits apply to the request or payload?
+- Which responses appear in each defined state?
+- What does that state allow the client or consumer to do?
+- What data must never be exposed on this surface?
+- Which changes are compatible with currently supported versions?
 
-Contract test là một phần của chiến lược kiểm thử. Nó không tự chứng minh token được tiêu thụ nguyên tử trong DB, chống được mọi race condition hoặc session đã bị thu hồi trên mọi node.
+Contract tests are one part of a testing strategy. They do not by themselves prove that tokens are consumed atomically in the DB, that all race conditions are prevented, or that sessions are revoked across all nodes.
 
-## 2. Phân biệt contract test với các lớp kiểm thử khác
+## 2. Distinguishing contract tests from other test layers
 
-| Loại kiểm thử | Câu hỏi chính | Ví dụ trong khôi phục tài khoản |
+| Test type | Primary question | Example in account recovery |
 |---|---|---|
-| Unit test | Một thành phần xử lý đúng quy tắc cục bộ không? | Mapper chuyển trạng thái nội bộ sang mã phản hồi |
-| Contract test | Hai phía có tương thích về giao tiếp và ý nghĩa đã cam kết không? | Provider trả đúng phản hồi công khai cho trạng thái được chuẩn bị |
-| Integration test | Những thành phần thật phối hợp đúng ở ranh giới không? | HTTP, DB và kho credential cùng xử lý việc dùng token |
-| End-to-end test | Một hành trình rộng có hoạt động theo cấu hình triển khai không? | Người dùng yêu cầu khôi phục, nhận hướng dẫn, xác minh và truy cập lại |
+| Unit test | Does one component handle local rules properly? | Mapper converting internal state to response codes |
+| Contract test | Are two parties compatible on communication and committed semantics? | Provider returns the exact public response for a prepared state |
+| Integration test | Do real components coordinate properly at boundaries? | HTTP, DB, and credential store together handle token usage |
+| End-to-end test | Does a broad journey work under deployment configuration? | User requests recovery, receives instructions, verifies, and regains access |
 
-Một contract test có thể chạy provider thật với cơ sở dữ liệu kiểm thử, nên về mặt kỹ thuật nó cũng tích hợp nhiều thành phần. Sự phân biệt ở đây nằm ở mục tiêu: test hợp đồng tập trung vào cam kết giữa hai phía, thay vì bao phủ toàn bộ diễn biến bên trong.
+A contract test can run a real provider against a test database, so technically it also integrates multiple components. The distinction here lies in the goal: contract tests focus on commitments between two parties rather than covering all internal execution details.
 
-Nếu provider bị thay hoàn toàn bằng một mock được lập trình để trả đúng giá trị mong đợi, test chỉ chứng minh consumer hiểu mock đó. Cần có bước **provider verification** chạy cùng tương tác đã công bố trên phiên bản provider thực sự sẽ được triển khai.
+If the provider is replaced entirely by a mock programmed to return expected values, the test only proves the consumer understands that mock. A **provider verification** step is needed to replay published interactions against the actual provider version to be deployed.
 
-## 3. Các bề mặt cần hợp đồng riêng
+## 3. Surfaces needing separate contracts
 
-Không nên gom mọi giao tiếp thành một schema lớn của “recovery”. Mỗi bề mặt có người đọc và mức tin cậy khác nhau.
+Do not lump all interfaces into one giant "recovery" schema. Each surface has different consumers and trust levels.
 
-| Bề mặt | Những cam kết cần làm rõ |
+| Surface | Commitments to clarify |
 |---|---|
-| API khởi tạo công khai | Phản hồi chống dò tài khoản, dữ liệu được phép tiết lộ và giới hạn đầu vào |
-| API theo dõi hồ sơ | Quyền đọc, phạm vi dữ liệu và ý nghĩa trạng thái hiện hành |
-| API xác minh hoặc hoàn tất | Capability cần có, mục đích thao tác, phản hồi thành công và lỗi |
-| API Identity/Session nội bộ | Quyền bên gọi, ràng buộc tài khoản, tenant và mức tác dụng |
-| Sự kiện khôi phục | Nguồn phát, thời điểm nghiệp vụ, schema và ý nghĩa phiên bản |
-| Yêu cầu gửi thông báo | Loại thông báo, binding người nhận, hạn gửi và dữ liệu được phép kết xuất |
-| Callback từ nhà cung cấp | Cách xác minh nguồn, định danh tác vụ và ý nghĩa tín hiệu chuyển phát |
+| Public initiation API | Enumeration-resistant responses, permitted data disclosure, and input limits |
+| Case tracking API | Read permissions, data scope, and meaning of current state |
+| Verification or completion API | Required capabilities, operation purpose, success and error responses |
+| Internal Identity/Session API | Caller permissions, account and tenant bindings, and effect scope |
+| Recovery events | Emitter, business timing, schema, and version semantics |
+| Notification send requests | Notification type, recipient binding, send deadline, and allowed rendered data |
+| Provider callbacks | Source verification method, job identifier, and meaning of delivery signals |
 
-Hợp đồng cho API công khai không nên tái sử dụng nguyên DTO nội bộ. Một field cần thiết cho Risk Service có thể hoàn toàn không phù hợp để trả cho người chưa xác thực.
+Public API contracts should not reuse internal DTOs directly. A field needed by Risk Service may be completely inappropriate to return to an unauthenticated caller.
 
-Trong bài học, tên endpoint, trạng thái và mã kết quả là ví dụ thiết kế. Chúng không khẳng định module hiện có những API hoặc fixture tương ứng.
+In this lesson, endpoint names, states, and result codes are design examples. They do not claim the current module contains those corresponding APIs or fixtures.
 
-## 4. Hợp đồng gồm cấu trúc, ngữ nghĩa và quyền
+## 4. Contracts cover structure, semantics, and permissions
 
-### 4.1. Cấu trúc
+### 4.1. Structure
 
-Phần cấu trúc mô tả method, path, header, content type, field bắt buộc, kiểu dữ liệu, kích thước, giá trị cho phép và hình dạng phản hồi. Với sự kiện, cần thêm loại sự kiện, phiên bản schema và định danh liên kết.
+The structural part describes method, path, headers, content type, required fields, data types, sizes, allowed values, and response shapes. For events, include event type, schema version, and correlation identifiers.
 
-Một field dạng chuỗi chưa đủ diễn đạt mọi giới hạn. `requestId`, `locale`, `actionUrl` và `token` đều có thể là chuỗi nhưng có mục đích, cách kiểm tra và yêu cầu bảo vệ rất khác nhau.
+A string field type alone is not enough to express all constraints. `requestId`, `locale`, `actionUrl`, and `token` may all be strings yet have vastly different purposes, validation rules, and protection requirements.
 
-### 4.2. Ngữ nghĩa
+### 4.2. Semantics
 
-Ngữ nghĩa trả lời một trạng thái hoặc mã có nghĩa gì. Ví dụ:
+Semantics answer what a state or code means. For example:
 
-| Giá trị | Ý nghĩa hợp lệ | Cách hiểu sai cần chặn |
+| Value | Valid meaning | Misinterpretation to block |
 |---|---|---|
-| `REQUEST_ACCEPTED` ở phản hồi công khai | Hệ thống trả thông báo tiếp nhận chung theo hợp đồng | Chắc chắn tồn tại tài khoản tương ứng |
-| `WAITING` | Yêu cầu đang trong khoảng chờ theo chính sách | Hết bộ đếm là chắc chắn được khôi phục |
-| `READY_FOR_NEXT_STEP` | Có thể thực hiện bước được chỉ định nếu đáp ứng quyền tương ứng | Có quyền thực hiện mọi thay đổi bảo mật |
-| `RecoveryInitiated` | Hồ sơ đã được khởi tạo theo hợp đồng của producer | Danh tính người gửi đã được xác minh |
-| `NotificationDelivered` | Có tín hiệu chuyển phát theo định nghĩa của kênh | Chủ tài khoản đã đọc và đồng ý khôi phục |
+| `REQUEST_ACCEPTED` in public response | System returns a generic acceptance notice per contract | A corresponding account definitely exists |
+| `WAITING` | Request is inside a policy-mandated waiting period | Timer expiry guarantees recovery will succeed |
+| `READY_FOR_NEXT_STEP` | Can perform the specified step if corresponding permissions are met | Authorized to perform any security modification |
+| `RecoveryInitiated` | Record has been initialized per producer contract | Sender's identity has been verified |
+| `NotificationDelivered` | Delivery signal exists per channel definition | Account owner read and consented to recovery |
 
-Contract test có thể kiểm tra các ánh xạ và phản ứng của consumer trước các giá trị này. Những quyết định có ảnh hưởng đến tài khoản vẫn cần được thực thi bởi dịch vụ có thẩm quyền, không chỉ bằng điều kiện hiển thị trên client.
+Contract tests can verify consumer mappings and reactions to these values. Decisions affecting an account must still be enforced by the authoritative service, not merely by client-side display conditions.
 
-### 4.3. Quyền và phân loại dữ liệu
+### 4.3. Permissions and data classification
 
-Hợp đồng cần ghi rõ loại credential hoặc capability nào được yêu cầu và dữ liệu nào người gọi được phép thấy. ID tài khoản trong body không thay thế kiểm tra quyền; field `producer` trong JSON không thay thế xác thực nguồn.
+Contracts must specify which credentials or capabilities are required and which data callers are allowed to see. An account ID in the request body does not replace authorization checks; a `producer` field in JSON does not replace source authentication.
 
-Một schema có `additionalProperties: true` có thể phù hợp cho consumer chịu được field bổ sung, nhưng không bảo đảm provider không làm lộ dữ liệu. Nên tách **khả năng đọc tương thích của consumer** khỏi **chính sách xuất dữ liệu của provider**. Phản hồi công khai cần cơ chế giới hạn field theo mục đích, kể cả khi consumer thường bỏ qua field lạ.
+A schema with `additionalProperties: true` may suit a consumer that tolerates extra fields, but it does not guarantee the provider avoids leaking data. Separate **consumer forward-compatible reading** from **provider data egress policy**. Public responses need field-limiting mechanisms by purpose, even when consumers normally ignore unknown fields.
 
-## 5. Ví dụ hợp đồng API khởi tạo công khai
+## 5. Example public initiation API contract
 
-Giả sử một API có hợp đồng minh họa sau:
+Suppose an API has the following illustrative contract:
 
 ```http
 POST /recovery-requests
@@ -90,7 +90,7 @@ Content-Type: application/json
 }
 ```
 
-Khi đầu vào hợp lệ ở mức biểu mẫu và chưa bị giới hạn tần suất, phản hồi công khai không phân biệt có tài khoản tương ứng hay không:
+When input is syntactically valid and not rate-limited, the public response does not distinguish whether a corresponding account exists:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -99,27 +99,27 @@ Cache-Control: no-store
 
 {
   "code": "RECOVERY_REQUEST_ACCEPTED",
-  "message": "Nếu thông tin phù hợp, hướng dẫn sẽ được gửi qua kênh đã đăng ký."
+  "message": "If the information matches, instructions will be sent via the registered channel."
 }
 ```
 
-Trong ví dụ, `202` thể hiện phản hồi tiếp nhận theo hợp đồng công khai, không khẳng định một hồ sơ thật đã được tạo cho mọi đầu vào. Provider có thể chỉ tạo hồ sơ khi tài khoản và chính sách nội bộ phù hợp.
+In this example, `202` represents an acceptance response under the public contract, not a claim that a real case record was created for every input. The provider may create a record only when the account and internal policies qualify.
 
-### Những điều cần kiểm tra
+### What to verify
 
-1. Method, path và content type đúng hợp đồng.
-2. Hai provider state “có tài khoản đủ điều kiện” và “không có tài khoản tương ứng” có cùng hình dạng phản hồi công khai và cùng thông điệp ở cùng ngôn ngữ.
-3. Không xuất hiện `accountExists`, `accountId`, `mfaEnabled`, địa chỉ nhận đã che một phần hoặc lý do rủi ro nội bộ.
-4. Client không dùng `RECOVERY_REQUEST_ACCEPTED` để cấp quyền đi tiếp vào một thao tác nhạy cảm.
-5. `Cache-Control` đáp ứng quy tắc không lưu phản hồi đã chọn cho API này.
+1. Method, path, and content type match the contract.
+2. Both provider states—"eligible account exists" and "no matching account"—produce the same public response shape and identical message in the same language.
+3. No `accountExists`, `accountId`, `mfaEnabled`, partially masked recipient address, or internal risk reasons appear.
+4. Clients do not use `RECOVERY_REQUEST_ACCEPTED` to authorize proceeding into a sensitive operation.
+5. `Cache-Control` satisfies the no-store caching rule chosen for this API.
 
-Hợp đồng vẫn có thể có phản hồi khác cho JSON sai cấu trúc, kích thước vượt giới hạn hoặc giới hạn tốc độ. Cần kiểm tra các trường hợp này riêng và tránh để lý do khác nhau làm lộ trạng thái tài khoản ngoài ý muốn. Không yêu cầu mọi request ở mọi hoàn cảnh đều trả `202`.
+The contract can still specify different responses for malformed JSON, oversized payloads, or rate limits. Test these cases separately and avoid letting differing error reasons leak account state unintentionally. Do not require every request under every condition to return `202`.
 
-Kiểm tra phản hồi giống nhau cũng không chứng minh hai nhánh không có khác biệt thời gian. Phân tích timing cần phép đo và kiểm thử phù hợp trong môi trường được kiểm soát.
+Checking identical responses also does not prove the two branches have no timing differences. Timing analysis requires appropriate measurements and tests in a controlled environment.
 
-## 6. Ví dụ Java kiểm chứng provider qua HTTP thật
+## 6. Java example verifying a provider over real HTTP
 
-Ví dụ dùng JUnit và HTTP client của Java. Đây là lớp test cơ sở: dự án cần cung cấp phần chuẩn bị provider state và bộ phân tích JSON. Phần đó không được thay endpoint đang kiểm tra bằng một mock trả đáp án cố định.
+This example uses JUnit and Java's HTTP client. It is a base test class: projects must supply provider state setup and a JSON parser. That setup must not replace the endpoint under test with a mock returning fixed answers.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -160,7 +160,7 @@ abstract class RecoveryInitiationContractTest {
         HttpRequest request = HttpRequest.newBuilder(fx.endpoint())
                 .timeout(Duration.ofSeconds(5))
                 .header("Content-Type", "application/json")
-                .header("Accept-Language", "vi")
+                .header("Accept-Language", "en")
                 .POST(HttpRequest.BodyPublishers.ofString(fx.requestJson()))
                 .build();
 
@@ -197,30 +197,30 @@ abstract class RecoveryInitiationContractTest {
 }
 ```
 
-Các giả định của ví dụ:
+Assumptions of the example:
 
-- `given(...)` chuẩn bị dữ liệu bền vững và đầu vào phù hợp cho từng trạng thái, với endpoint chỉ đến provider kiểm thử.
-- `parseJsonObject(...)` dùng một bộ phân tích JSON thực; không so sánh chuỗi JSON theo thứ tự field.
-- Cùng ngôn ngữ được dùng ở hai tương tác để phép so sánh không bị ảnh hưởng bởi bản địa hóa.
-- Hợp đồng của phản hồi này chỉ cho phép hai field công khai. Nếu bổ sung field, thay đổi cần được xem xét theo phân loại dữ liệu thay vì để consumer bỏ qua và coi là an toàn.
-- Thời gian timeout là lựa chọn minh họa cho test, không phải yêu cầu hiệu năng chung của dịch vụ.
+- `given(...)` prepares persistent data and appropriate inputs for each state, with the endpoint pointing to the provider under test.
+- `parseJsonObject(...)` uses a real JSON parser; do not compare JSON strings by field order.
+- The same language is used across both interactions so localization does not affect the comparison.
+- This response's contract permits only two public fields. If fields are added, the change must be reviewed under data classification rather than letting consumers ignore fields and assuming it is safe.
+- Timeouts are illustrative test choices, not general service performance requirements.
 
-Test không cố định nguyên văn câu thông báo vào một hằng số của client; nó kiểm tra câu đó không rỗng và không phân biệt hai trạng thái nội bộ trong cùng ngữ cảnh. Mã `code` mới là giá trị máy có hợp đồng ổn định ở ví dụ này.
+The test does not hardcode the verbatim message sentence to a client constant; it verifies the text is non-blank and does not distinguish the two internal states in the same context. The `code` field is the machine-readable value with a stable contract in this example.
 
-Dùng dữ liệu tổng hợp giúp assertion không làm lộ thông tin thật. Trong những test chứa token hoặc bằng chứng, cần tránh để message thất bại dump toàn bộ payload nhạy cảm.
+Using synthetic data keeps assertions from exposing real information. In tests containing tokens or evidence, prevent failure messages from dumping entire sensitive payloads.
 
-## 7. Provider state phải là trạng thái thật có thể kiểm chứng
+## 7. Provider state must be real, verifiable state
 
-Provider state mô tả điều kiện ban đầu cần có để provider trả một kết quả. Ví dụ:
+Provider state describes the initial conditions required for the provider to return an outcome. For example:
 
-| Provider state | Điều kiện cần chuẩn bị | Điều cần tránh |
+| Provider state | Conditions to prepare | What to avoid |
 |---|---|---|
-| Hồ sơ đang chờ | Hồ sơ, mốc thời gian và quyền xem nhất quán | Chỉ mock mapper để ép trả `WAITING` |
-| Token còn hiệu lực | Đúng tài khoản, mục đích và trạng thái chưa dùng | Tắt toàn bộ bước kiểm tra token trong profile test |
-| Token đã hết hạn | Nguồn thời gian và dữ liệu hạn dùng tương ứng | Chỉ đổi một nhãn fixture trong khi provider vẫn dùng clock thật |
-| Không đủ quyền xem hồ sơ | Danh tính thực của người gọi không đáp ứng quyền | Gọi thẳng controller rồi bỏ filter bảo mật |
-| Đích thông báo bị thu hồi | Binding và chính sách được chuẩn bị phù hợp | Để mock resolver trả bất kỳ email nào |
+| Record waiting | Consistent record, timestamps, and view permissions | Mocking only the mapper to force returning `WAITING` |
+| Valid token | Matching account, purpose, and unused state | Disabling all token checks in the test profile |
+| Expired token | Time source and matching expiration data | Changing only a fixture label while the provider still uses a real clock |
+| Insufficient permission to view record | Caller's real identity fails permission checks | Calling the controller directly and bypassing security filters |
+| Notification destination revoked | Binding and policy prepared appropriately | Having a mock resolver return any arbitrary email |
 
-Cơ chế thiết lập provider state cần tách khỏi bề mặt production. Nếu dùng API thiết lập nội bộ cho quá trình verification, nó phải chỉ tồn tại hoặc chỉ truy cập được trong môi trường thử với kiểm soát phù hợp; không cung cấp chức năng tạo token hoặc bỏ qua xác minh trên một endpoint công khai.
+The mechanism for setting up provider state must be isolated from production surfaces. If an internal setup API is used for verification, it must exist or be accessible only in the test environment with proper controls; never expose token generation or verification bypass on a public endpoint.
 
-State cũng cần độc lập giữa các test. Một test không nên dựa vào token đã được test trước tạo ra, vì thay đổi thứ tự chạy có thể làm kết quả không ổn định và che sai lệch hợp đồng.
+State must also be independent across tests. One test must not rely on a token created by a previous test, because changing execution order can cause flakiness and mask contract mismatches.

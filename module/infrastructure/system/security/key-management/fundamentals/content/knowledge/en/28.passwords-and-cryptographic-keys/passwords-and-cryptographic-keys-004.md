@@ -1,84 +1,84 @@
-# Salt và pepper
+# Salt and Pepper
 
-Trong chương **Password và cryptographic key** của module SECURITY_KEY_MANAGEMENT_FUNDAMENTALS, bài học này giải thích salt và pepper trong quá trình lưu trữ mật khẩu an toàn. Cả hai đều được dùng cùng password hashing hoặc key derivation function (KDF), nhưng có vai trò khác nhau: salt là giá trị ngẫu nhiên riêng cho từng mật khẩu và được lưu cùng verifier; pepper là bí mật bổ sung do hệ thống giữ tách khỏi cơ sở dữ liệu. Kết hợp đúng giúp giảm hiệu quả của tấn công dùng bảng tính sẵn và tấn công đoán mật khẩu offline khi kẻ tấn công chỉ lấy được database.
+In the **Password and Cryptographic Key** chapter of the SECURITY_KEY_MANAGEMENT_FUNDAMENTALS module, this lesson explains salt and pepper in secure password storage. Both are used together with password hashing or a key derivation function (KDF), but they serve different roles: a salt is a unique random value for each password and is stored with the verifier; a pepper is an additional secret held by the system separately from the database. Combining them properly reduces the effectiveness of precomputed table attacks and offline password guessing when an attacker obtains only the database.
 
-## 1. Salt là gì?
+## 1. What is a salt?
 
-**Salt** là một giá trị ngẫu nhiên được tạo riêng cho mỗi mật khẩu trước khi đưa mật khẩu vào password hashing scheme hoặc KDF. Salt thường được lưu công khai cùng kết quả dẫn xuất. Salt không cần giữ bí mật và không phải khóa mã hóa.
+A **salt** is a random value generated uniquely for each password before passing the password into a password hashing scheme or KDF. Salts are typically stored non-secretly alongside the derived output. A salt does not need to be kept secret and is not an encryption key.
 
-Mục đích chính của salt:
+Primary purposes of a salt:
 
-- Làm cho cùng một mật khẩu tạo ra các kết quả dẫn xuất khác nhau ở các tài khoản hoặc lần tạo khác nhau.
-- Ngăn kẻ tấn công dùng một bảng rainbow table hoặc kết quả tính sẵn để tra cứu hàng loạt.
-- Buộc kẻ tấn công phải tính lại KDF cho từng salt khi thử đoán mật khẩu.
-- Hỗ trợ mỗi bản ghi mật khẩu có tham số và kết quả độc lập.
+- Causes the same password to produce different derived outputs across different accounts or creations.
+- Prevents attackers from using a rainbow table or precomputed results for bulk lookups.
+- Forces attackers to recompute the KDF for each salt when attempting to guess passwords.
+- Supports giving each password record independent parameters and output.
 
-Ví dụ, hai tài khoản cùng chọn mật khẩu giống nhau nhưng có salt khác nhau sẽ có password verifier khác nhau. Khi database bị lộ, kẻ tấn công không thể nhận ra ngay hai tài khoản dùng cùng mật khẩu chỉ bằng cách so sánh giá trị hash.
+For example, two accounts choosing the exact same password with different salts will have different password verifiers. When a database is exposed, an attacker cannot immediately recognize two accounts sharing the same password simply by comparing hash values.
 
-Salt không làm mật khẩu yếu trở nên mạnh. Nếu mật khẩu dễ đoán, kẻ tấn công vẫn có thể thử từng phỏng đoán bằng salt và KDF đã biết. Salt làm mất lợi thế tính sẵn theo lô; độ khó của mỗi lần thử vẫn phụ thuộc mật khẩu và chi phí của KDF.
+A salt does not make a weak password strong. If a password is easy to guess, an attacker can still test each guess using the known salt and KDF. A salt eliminates batch precomputation advantages; the difficulty of each attempt still depends on the password and the KDF cost.
 
-## 2. Pepper là gì?
+## 2. What is a pepper?
 
-**Pepper** là một bí mật bổ sung được kết hợp với mật khẩu hoặc kết quả KDF trước khi lưu password verifier. Khác với salt, pepper phải được bảo vệ và lưu ngoài cơ sở dữ liệu chứa thông tin xác thực.
+A **pepper** is an additional secret combined with the password or the KDF output before storing the password verifier. Unlike a salt, a pepper must be protected and stored outside the database containing authentication data.
 
-Pepper có thể được lưu trong:
+A pepper can be stored in:
 
-- Secret manager hoặc vault có kiểm soát truy cập.
-- HSM hoặc KMS, nếu dịch vụ hỗ trợ thao tác HMAC hoặc phép toán cần thiết.
-- Cấu hình bí mật được cấp cho ứng dụng qua cơ chế bảo mật của nền tảng, với quyền đọc hạn chế.
+- A secret manager or vault with access control.
+- An HSM or KMS, if the service supports the required HMAC or cryptographic operation.
+- Secret configuration provisioned to the application via the platform's security mechanism, with restricted read permissions.
 
-Pepper nên là giá trị ngẫu nhiên có entropy cao do hệ thống tạo, không phải một mật khẩu do quản trị viên tự nghĩ ra. Không lưu pepper trong cùng bảng database với salt và verifier; nếu cả ba nằm cùng một nơi, pepper không còn tạo ra lớp bảo vệ độc lập khi database bị đánh cắp.
+A pepper should be a system-generated high-entropy random value, not a password invented by an administrator. Never store the pepper in the same database table as the salt and verifier; if all three reside in the same place, the pepper no longer provides an independent defense layer when the database is stolen.
 
-Pepper thường được quản lý ở cấp ứng dụng hoặc môi trường, có thể chia theo hệ thống hoặc miền bảo mật. Không nhất thiết tạo một pepper riêng cho từng người dùng. Nếu dùng chung một pepper, phạm vi ảnh hưởng khi bí mật này bị lộ sẽ rộng; có thể tách theo ứng dụng, môi trường hoặc tenant khi kiến trúc và khả năng vận hành cho phép.
+A pepper is typically managed at the application or environment level, and can be segmented by system or security domain. It is not strictly necessary to create a separate pepper for every user. If one pepper is shared broadly, its blast radius upon compromise is wide; it can be separated per application, environment, or tenant when architecture and operations allow.
 
-## 3. Phân biệt salt và pepper
+## 3. Distinguishing salt and pepper
 
-| Thuộc tính | Salt | Pepper |
+| Attribute | Salt | Pepper |
 |---|---|---|
-| Mục đích | Tạo đầu vào riêng cho từng mật khẩu, chống tra cứu tính sẵn | Thêm bí mật ngoài database để tăng khả năng chống tấn công khi chỉ lộ database |
-| Tính bí mật | Không cần bí mật | Phải bí mật |
-| Phạm vi | Thường riêng cho từng password record | Thường dùng theo ứng dụng, môi trường hoặc tenant |
-| Nơi lưu | Cùng record với verifier và KDF parameters | Secret manager, KMS/HSM hoặc kho bí mật tách biệt |
-| Cách tạo | Giá trị ngẫu nhiên mới cho mỗi password record | Bí mật ngẫu nhiên có entropy cao |
-| Khi đổi mật khẩu | Tạo salt mới | Thường tiếp tục dùng pepper version hiện hành |
-| Khi rotate | Không cần giữ bí mật; tạo salt mới khi tạo verifier mới | Cần quy trình chuyển đổi version và giữ khả năng xác minh bản ghi cũ |
+| Purpose | Create a unique input per password, defeating precomputed lookups | Add an off-database secret to increase resistance when only the database is leaked |
+| Secrecy | Does not need to be secret | Must be secret |
+| Scope | Usually unique per password record | Usually scoped per application, environment, or tenant |
+| Storage location | Together with the record, verifier, and KDF parameters | Secret manager, KMS/HSM, or a separate secret store |
+| Generation | New random value for each password record | High-entropy random secret |
+| On password change | Generate a new salt | Typically continues using the active pepper version |
+| On rotation | No need to keep secret; generate a new salt when creating a new verifier | Requires a version transition procedure and ability to verify legacy records |
 
-Salt và pepper không thay thế nhau. Salt chống việc dùng chung kết quả tính sẵn giữa các bản ghi; pepper bổ sung một bí mật mà kẻ tấn công lấy database đơn thuần không có. Một hệ thống lưu salt đúng cách nhưng để pepper trong database không đạt được lợi ích của pepper.
+Salt and pepper do not replace each other. Salt prevents sharing precomputed results across records; pepper adds a secret that an attacker who merely dumps the database does not possess. A system that stores salts properly but keeps the pepper in the database fails to gain the benefit of a pepper.
 
-## 4. Vì sao cần salt?
+## 4. Why is a salt needed?
 
-Giả sử một hệ thống chỉ lưu:
+Suppose a system only stores:
 
 ~~~text
 hash = SHA-256(password)
 ~~~
 
-Nếu hai người dùng chọn cùng mật khẩu, kết quả hash giống nhau. Kẻ tấn công có thể tính trước hash của những mật khẩu phổ biến rồi so sánh với database. Tấn công này đặc biệt hiệu quả khi hàm băm rất nhanh.
+If two users pick the same password, the hash results are identical. An attacker can precompute hashes of common passwords and compare them against the database. This attack is especially effective when the hash function is very fast.
 
-Khi thêm salt:
+When a salt is added:
 
 ~~~text
 verifier = KDF(password, salt, parameters)
 ~~~
 
-mỗi bản ghi có salt khác nhau. Kẻ tấn công không thể dùng một kết quả đã tính cho salt A để kiểm tra bản ghi có salt B. Tuy nhiên, salt được lưu công khai nên kẻ tấn công vẫn có thể chạy KDF cho từng phỏng đoán. Vì vậy cần dùng password hashing scheme hoặc KDF có chi phí phù hợp.
+each record has a different salt. An attacker cannot use a result computed for salt A to check a record with salt B. However, because the salt is stored non-secretly, the attacker can still run the KDF for each guess. Therefore, a password hashing scheme or KDF with appropriate cost is required.
 
-## 5. Vì sao cần pepper?
+## 5. Why is a pepper needed?
 
-Pepper bổ sung một bí mật không nằm trong database. Một cách triển khai phổ biến là:
+A pepper adds a secret that does not reside in the database. A common implementation approach is:
 
-1. Dùng KDF với password, salt và tham số để tạo giá trị dẫn xuất.
-2. Dùng HMAC với pepper key để tạo verifier cuối cùng.
-3. Lưu verifier, salt, tham số KDF và pepper version trong database.
-4. Khi đăng nhập, lấy đúng pepper version từ kho bí mật, tính lại verifier và so sánh.
+1. Run a KDF with the password, salt, and parameters to produce a derived value.
+2. Apply HMAC with a pepper key to produce the final verifier.
+3. Store the verifier, salt, KDF parameters, and pepper version in the database.
+4. At login, fetch the matching pepper version from the secret store, recompute the verifier, and compare.
 
 ~~~mermaid
 flowchart TD
-    A[Password người dùng] --> B[KDF / password hashing]
-    C[Salt công khai] --> B
+    A[User password] --> B[KDF / password hashing]
+    C[Public salt] --> B
     D[KDF parameters] --> B
     B --> E[Derived value]
-    F[Pepper key trong KMS/HSM] --> G[HMAC]
+    F[Pepper key in KMS/HSM] --> G[HMAC]
     E --> G
     G --> H[Password verifier]
     H --> I[Database]
@@ -87,15 +87,15 @@ flowchart TD
     J[Pepper version] --> I
 ~~~
 
-Nếu kẻ tấn công chỉ lấy được database, họ có salt, tham số và verifier nhưng không có pepper key để kiểm tra phỏng đoán bằng quy trình đầy đủ. Điều này làm giảm khả năng tấn công offline. Nếu kẻ tấn công đồng thời lấy được pepper hoặc có thể gọi dịch vụ HMAC không giới hạn, lớp bảo vệ này có thể mất tác dụng.
+If an attacker obtains only the database, they have the salt, parameters, and verifier, but lack the pepper key needed to test guesses through the full workflow. This reduces offline attack feasibility. If the attacker also obtains the pepper or can invoke the HMAC service without limits, this protective layer may lose its effect.
 
-Pepper không ngăn được tấn công đăng nhập trực tuyến, phishing, malware trên thiết bị người dùng hoặc việc chiếm quyền tiến trình ứng dụng có thể đọc password khi người dùng nhập. Vẫn cần rate limiting, MFA, giám sát đăng nhập và bảo vệ ứng dụng.
+A pepper does not prevent online login attacks, phishing, malware on user devices, or compromise of the application process that can read passwords as users enter them. Rate limiting, MFA, login monitoring, and application hardening are still required.
 
-## 6. Salt phải được tạo và lưu như thế nào?
+## 6. How should salts be generated and stored?
 
-Salt cần được tạo bằng nguồn ngẫu nhiên mật mã, có độ dài đủ lớn và mới cho mỗi password record. Một lựa chọn thực tế phổ biến là ít nhất 16 byte ngẫu nhiên (128 bit), trừ khi chuẩn hoặc thư viện được chọn yêu cầu khác.
+Salts must be generated from a cryptographic random source, be sufficiently long, and be fresh for every password record. A common practical choice is at least 16 random bytes (128 bits), unless the chosen standard or library specifies otherwise.
 
-Trong Java, có thể dùng SecureRandom:
+In Java, `SecureRandom` can be used:
 
 ~~~java
 import java.security.SecureRandom;
@@ -111,67 +111,67 @@ public final class SaltGenerator {
 }
 ~~~
 
-Salt không cần mã hóa và có thể lưu dạng byte array hoặc encoding như Base64. Mỗi bản ghi nên giữ salt của chính nó cùng KDF algorithm, tham số chi phí, độ dài đầu ra và phiên bản định dạng.
+Salts do not need to be encrypted and can be stored as a byte array or an encoding such as Base64. Each record should hold its own salt along with the KDF algorithm, cost parameters, output length, and format version.
 
-Không dùng:
+Do not use:
 
-- Một salt cố định cho toàn hệ thống.
-- Username, email hoặc ID tài khoản làm salt duy nhất.
-- Timestamp hoặc số thứ tự có thể đoán được.
-- Một salt giống nhau cho tất cả tài khoản.
-- Một salt lấy từ password hoặc từ dữ liệu do người dùng kiểm soát mà không qua CSPRNG.
+- A fixed salt across the entire system.
+- Username, email, or account ID as the sole salt.
+- Predictable timestamps or sequence numbers.
+- The same salt across all accounts.
+- A salt derived from the password or user-controlled data without a CSPRNG.
 
-Khi người dùng đổi mật khẩu hoặc reset password, tạo salt mới và tạo verifier mới. Không cần giữ salt cũ để bảo mật; chỉ giữ metadata lịch sử nếu có yêu cầu kiểm toán cụ thể.
+When a user changes or resets their password, generate a new salt and create a new verifier. There is no security need to retain old salts; only retain historical metadata if required for specific auditing purposes.
 
-## 7. Chọn password hashing scheme hoặc KDF
+## 7. Choosing a password hashing scheme or KDF
 
-Salt và pepper chỉ là các thành phần của quy trình. Phần cốt lõi là password hashing scheme/KDF được thiết kế để làm mỗi lần thử mật khẩu tốn tài nguyên.
+Salt and pepper are only components of the workflow. The core is a password hashing scheme/KDF designed to make each password attempt resource-intensive.
 
-| Scheme | Đặc điểm | Lưu ý |
+| Scheme | Characteristics | Notes |
 |---|---|---|
-| Argon2id | KDF memory-hard, kết hợp chi phí bộ nhớ và thời gian | Lựa chọn mạnh cho password storage khi có thư viện đã được đánh giá và cấu hình phù hợp |
-| scrypt | KDF memory-hard, tăng chi phí bộ nhớ khi đoán mật khẩu | Phù hợp khi thư viện và policy hỗ trợ |
-| PBKDF2 | KDF dựa trên HMAC với số vòng lặp cấu hình | Có hỗ trợ rộng trong Java JCA; cần benchmark iteration count và nâng cấp theo policy |
-| bcrypt | Password hashing scheme lâu đời, có cost factor | Cần lưu ý giới hạn độ dài password và quy tắc encoding của implementation |
-| SHA-256/SHA-512 trực tiếp | Hàm hash nhanh, không phải password hashing scheme | Không dùng trực tiếp để lưu mật khẩu người dùng |
+| Argon2id | Memory-hard KDF combining memory and time cost | Strong choice for password storage when a vetted library and proper configuration are available |
+| scrypt | Memory-hard KDF increasing memory cost during guessing | Suitable when supported by libraries and policy |
+| PBKDF2 | HMAC-based KDF with configurable iteration count | Broadly supported in Java JCA; benchmark iteration count and upgrade per policy |
+| bcrypt | Long-standing password hashing scheme with a cost factor | Pay attention to password length limits and implementation encoding rules |
+| Direct SHA-256/SHA-512 | Fast hash function, not a password hashing scheme | Never use directly to store user passwords |
 
-Với hệ thống mới, ưu tiên Argon2id nếu có thư viện đáng tin cậy, được duy trì và đáp ứng môi trường triển khai. PBKDF2WithHmacSHA256 là lựa chọn phổ biến trong Java JCA khi cần tích hợp chuẩn sẵn có hoặc đáp ứng yêu cầu tương thích. Tham số phải được chọn theo policy hiện hành và đo trên phần cứng thực tế; không có một iteration count duy nhất phù hợp mọi hệ thống.
+For new systems, prefer Argon2id if a trustworthy, maintained library fits the deployment environment. `PBKDF2WithHmacSHA256` is a common choice in Java JCA when integrating built-in standards or meeting compatibility requirements. Parameters must be chosen per current policy and measured on real hardware; no single iteration count fits every system.
 
-KDF cần đủ tốn kém để làm chậm tấn công offline nhưng không khiến đăng nhập hợp lệ gây cạn kiệt tài nguyên. Cần giới hạn số lần KDF chạy đồng thời, rate limit endpoint đăng nhập và theo dõi tải bất thường.
+The KDF must be expensive enough to slow offline attacks without allowing legitimate logins to exhaust resources. Limit concurrent KDF executions, rate-limit login endpoints, and monitor anomalous load.
 
-Với mật khẩu có ký tự Unicode, cần xác định quy tắc chuẩn hóa và cách chuyển ký tự thành đầu vào KDF, rồi áp dụng giống nhau khi đăng ký, đăng nhập và reset. Không được âm thầm thay đổi quy tắc giữa các phiên bản ứng dụng. Khi đổi JDK hoặc provider PBKDF2, nên kiểm thử bằng test vector có mật khẩu ngoài ASCII để phát hiện khác biệt trong cách xử lý ký tự.
+For passwords containing Unicode characters, define normalization rules and how characters are converted into KDF input, then apply them identically during registration, login, and reset. Never silently change rules across application versions. When upgrading the JDK or PBKDF2 provider, test with test vectors containing non-ASCII passwords to detect differences in character handling.
 
-## 8. Lưu password verifier cùng metadata
+## 8. Storing the password verifier with metadata
 
-Một record password storage cần đủ thông tin để tái tạo đúng kết quả khi xác minh:
+A password storage record needs enough information to accurately reproduce the result during verification:
 
-| Trường | Ví dụ nội dung | Bí mật? |
+| Field | Example content | Secret? |
 |---|---|---|
-| Algorithm | Argon2id hoặc PBKDF2WithHmacSHA256 | Không |
-| Salt | 16 byte ngẫu nhiên hoặc dài hơn theo policy | Không |
-| Parameters | memory cost, time cost, parallelism hoặc iteration count, key length | Không |
-| Verifier | Kết quả password hashing sau khi áp dụng pepper nếu có | Có giá trị nhạy cảm; không phải password plaintext |
-| Pepper version | ID/version để chọn pepper key phù hợp | Không phải pepper key; vẫn cần kiểm soát |
-| Format version | Phiên bản schema/encoding của record | Không |
+| Algorithm | `Argon2id` or `PBKDF2WithHmacSHA256` | No |
+| Salt | 16 random bytes or longer per policy | No |
+| Parameters | memory cost, time cost, parallelism, or iteration count, key length | No |
+| Verifier | Password hashing output after applying pepper if present | Sensitive value; not the plaintext password |
+| Pepper version | ID/version to select the appropriate pepper key | Not the pepper key; still requires access control |
+| Format version | Record schema/encoding version | No |
 
-Salt và tham số có thể lưu cùng verifier trong một chuỗi định dạng chuẩn do thư viện password hashing cung cấp. Nếu tự thiết kế schema, phải có versioning rõ ràng và parser kiểm tra chặt chẽ. Không cho phép dữ liệu trong database tự chọn thuật toán tùy ý hoặc tham số cực lớn gây cạn kiệt CPU/bộ nhớ.
+The salt and parameters can be stored together with the verifier in a standard formatted string provided by the password hashing library. If designing a custom schema, enforce clear versioning and strict parser validation. Do not allow database data to arbitrarily choose algorithms or specify enormous parameters that exhaust CPU/memory.
 
-Pepper key không được lưu trong record này. Database chỉ nên chứa một định danh/version cho phép ứng dụng lấy đúng key từ kho bí mật.
+The pepper key must not be stored in this record. The database should only contain an identifier/version allowing the application to fetch the right key from the secret store.
 
-## 9. Kết hợp pepper với KDF
+## 9. Combining pepper with a KDF
 
-Có nhiều cách kết hợp pepper. Một cách thường dùng là áp dụng HMAC với pepper key lên đầu ra KDF để tạo verifier cuối:
+There are multiple ways to combine a pepper. A common approach is applying HMAC with the pepper key over the KDF output to produce the final verifier:
 
 ~~~text
 derived = KDF(password, salt, parameters)
 verifier = HMAC(pepper_key, domain || derived)
 ~~~
 
-Trong đó domain là chuỗi phân tách mục đích (domain separation) cố định, ví dụ password-verifier-v1. Việc phân tách mục đích tránh dùng cùng pepper key cho các loại dữ liệu khác nhau. Cũng có thiết kế dùng pepper ở bước tiền xử lý password trước KDF; nếu chọn cách này, phải dùng thư viện và quy trình đã được đánh giá, xác định rõ encoding và giới hạn độ dài.
+Here, `domain` is a fixed domain separation string, such as `password-verifier-v1`. Domain separation avoids reusing the same pepper key for different data types. Some designs apply the pepper in a preprocessing step before the KDF; if choosing that approach, use an evaluated library and procedure with clearly defined encoding and length bounds.
 
-Không tự nối pepper vào password bằng chuỗi tùy tiện rồi coi đó là một chuẩn mật mã. Cần dùng HMAC hoặc cơ chế keyed construction đã được thiết kế, có domain separation và quản lý key version.
+Never concatenate a pepper onto a password with an ad-hoc string format and treat it as a cryptographic standard. Use HMAC or a properly designed keyed construction with domain separation and key version management.
 
-Ví dụ minh họa bên dưới dùng PBKDF2WithHmacSHA256 trong JCA, sau đó HMAC kết quả bằng pepper key. Trong production, pepper key nên được lấy qua KMS/HSM hoặc secret manager; nếu provider hỗ trợ HMAC trực tiếp với key handle không exportable, không cần đưa pepper bytes vào heap ứng dụng.
+The illustrative example below uses `PBKDF2WithHmacSHA256` in JCA, then applies HMAC to the output using a pepper key. In production, the pepper key should be accessed via a KMS/HSM or secret manager; if the provider supports direct HMAC using a non-exportable key handle, there is no need to bring pepper bytes into the application heap.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -253,130 +253,130 @@ public final class PasswordVerifier {
 }
 ~~~
 
-Đây là ví dụ minh họa luồng, không phải thư viện password storage hoàn chỉnh. Ứng dụng phải lưu algorithm, salt, iteration count, key length, pepper version và format version; phải lấy đúng pepper key theo version trước khi xác minh. Caller chịu trách nhiệm xóa mảng password của mình sau khi dùng. PBEKeySpec.clearPassword xóa bản sao password do PBEKeySpec giữ; việc xóa mảng byte tạm giảm thời gian giữ thêm bản sao nhưng không bảo đảm xóa mọi bản sao trong heap hoặc bộ nhớ provider.
+This is an illustrative workflow example, not a complete password storage library. Applications must store the algorithm, salt, iteration count, key length, pepper version, and format version, and fetch the right pepper key by version before verifying. The caller is responsible for wiping its password array after use. `PBEKeySpec.clearPassword` clears the password copy held by `PBEKeySpec`; clearing temporary byte arrays shortens how long extra copies persist, yet does not guarantee wiping every copy in the heap or provider memory.
 
-Ví dụ giả định provider có thể dùng SecretKey pepper cho HMAC. Với pepper key không exportable trong HSM/KMS, provider phải hỗ trợ thao tác HMAC trực tiếp bằng key handle. Nếu không, dùng API MAC của dịch vụ hoặc adapter đã được đánh giá; không export pepper trái policy chỉ để làm cho ví dụ chạy.
+The example assumes the provider can use the pepper `SecretKey` for HMAC. For non-exportable pepper keys inside an HSM/KMS, the provider must support direct HMAC operations via a key handle. Otherwise, use the service's MAC API or an evaluated adapter; never export a pepper against policy just to make a sample run.
 
-## 10. Salt và pepper trong quy trình đăng ký, đăng nhập
+## 10. Salt and pepper in registration and login workflows
 
-### Khi đăng ký hoặc đổi mật khẩu
+### During registration or password change
 
-1. Nhận password qua kênh được bảo vệ và áp dụng chính sách password.
-2. Tạo salt ngẫu nhiên mới cho record.
-3. Chọn KDF và tham số theo policy hiện hành.
-4. Lấy pepper key version hiện hành từ kho bí mật.
-5. Dẫn xuất password bằng KDF.
-6. Áp dụng HMAC/keyed step với pepper để tạo verifier cuối.
-7. Lưu verifier, salt, KDF parameters, pepper version và format version.
-8. Xóa các bản sao password và dữ liệu dẫn xuất tạm khi có thể.
+1. Receive the password over a protected channel and enforce the password policy.
+2. Generate a new random salt for the record.
+3. Select the KDF and parameters per current policy.
+4. Retrieve the active pepper key version from the secret store.
+5. Derive the password output using the KDF.
+6. Apply HMAC/keyed step with the pepper to generate the final verifier.
+7. Store the verifier, salt, KDF parameters, pepper version, and format version.
+8. Wipe password copies and temporary derived data where possible.
 
-### Khi đăng nhập
+### During login
 
-1. Đọc record và kiểm tra format version, thuật toán cùng tham số có nằm trong allowlist không.
-2. Lấy salt và pepper version từ record.
-3. Lấy pepper key tương ứng từ secret manager/KMS/HSM.
-4. Dẫn xuất candidate verifier bằng đúng KDF và tham số đã lưu.
-5. So sánh verifier theo cách chống timing phù hợp.
-6. Nếu hợp lệ và tham số cũ không còn đạt policy, nâng cấp verifier bằng KDF parameters, salt và pepper version mới.
-7. Ghi audit về kết quả và quá trình nâng cấp mà không ghi password, pepper hoặc verifier vào log.
+1. Read the record and verify that format version, algorithm, and parameters are allowlisted.
+2. Extract the salt and pepper version from the record.
+3. Retrieve the corresponding pepper key from the secret manager/KMS/HSM.
+4. Derive the candidate verifier using the exact stored KDF and parameters.
+5. Compare verifiers in an appropriate timing-resistant manner.
+6. If valid and legacy parameters no longer meet policy, upgrade the verifier with new KDF parameters, salt, and active pepper version.
+7. Audit the outcome and upgrade event without logging the password, pepper, or verifier.
 
-Nếu pepper service không khả dụng, xác minh phải thất bại an toàn hoặc đi theo quy trình phục hồi được phê duyệt. Không bỏ qua pepper để cho phép đăng nhập bằng cách so sánh KDF output trực tiếp.
+If the pepper service is unavailable, verification must fail safely or follow an approved recovery procedure. Never bypass the pepper to allow login by comparing raw KDF outputs directly.
 
-## 11. Pepper được bảo vệ như thế nào?
+## 11. How is a pepper protected?
 
-Pepper là bí mật có phạm vi ảnh hưởng lớn. Nếu pepper bị lộ cùng database, kẻ tấn công có thể kiểm tra phỏng đoán password offline bằng đầy đủ quy trình. Do đó:
+A pepper is a secret with a large blast radius. If the pepper is exposed along with the database, an attacker can test password guesses offline using the full workflow. Therefore:
 
-- Lưu pepper trong secret manager, KMS hoặc HSM; không lưu trong database password record.
-- Không commit pepper vào Git, Dockerfile, image layer, file cấu hình mẫu hoặc log.
-- Hạn chế quyền lấy hoặc sử dụng pepper theo service identity và nguyên tắc tối thiểu.
-- Nếu dùng HSM/KMS, ưu tiên thao tác HMAC bằng key handle không exportable.
-- Tách pepper giữa development, staging và production.
-- Cân nhắc tách theo ứng dụng hoặc tenant để giới hạn blast radius.
-- Ghi audit cho việc truy cập hoặc sử dụng pepper, không ghi giá trị bí mật.
-- Giới hạn tốc độ gọi KDF/HMAC để tránh lạm dụng dịch vụ.
-- Có quy trình backup, rotation, phục hồi và xử lý compromise.
+- Store the pepper in a secret manager, KMS, or HSM; never store it in the password record database.
+- Never commit peppers into Git, Dockerfiles, image layers, sample configuration files, or logs.
+- Restrict permission to retrieve or use the pepper by service identity and least privilege.
+- When using an HSM/KMS, prefer HMAC operations using a non-exportable key handle.
+- Separate peppers across development, staging, and production.
+- Consider separating per application or tenant to limit blast radius.
+- Audit access to or usage of the pepper without logging the secret value.
+- Rate-limit KDF/HMAC calls to prevent service abuse.
+- Establish backup, rotation, recovery, and compromise-response procedures.
 
-Nếu pepper được cấp qua biến môi trường, cần kiểm soát quyền xem process environment, crash dump, diagnostic endpoint và log triển khai. Biến môi trường tiện cho cấu hình nhưng không tự động là kho bí mật an toàn.
+If a pepper is supplied via environment variables, control access to process environments, crash dumps, diagnostic endpoints, and deployment logs. Environment variables are convenient for configuration, but are not automatically a secure secret store.
 
-## 12. Pepper rotation và versioning
+## 12. Pepper rotation and versioning
 
-Pepper không thể được rotate giống salt. Salt được lưu công khai và có thể tạo mới bất kỳ khi nào tạo verifier mới. Pepper là bí mật bên ngoài database; muốn đổi pepper, ứng dụng phải còn khả năng xác minh các record được tạo bằng pepper cũ.
+A pepper cannot be rotated the same way as a salt. Salts are stored non-secretly and can be freshly generated whenever a new verifier is created. A pepper is an external secret outside the database; to change a pepper, the application must still be able to verify records created under the old pepper.
 
-Mỗi record nên lưu pepper version hoặc key ID. Khi rotate:
+Each record should store a pepper version or key ID. When rotating:
 
-1. Tạo pepper key mới trong secret manager/KMS/HSM.
-2. Đặt version mới làm phiên bản dùng cho tài khoản mới và các lần cập nhật.
-3. Giữ pepper cũ ở trạng thái chỉ dùng để xác minh trong giai đoạn chuyển đổi.
-4. Khi người dùng đăng nhập thành công bằng pepper cũ, tạo salt mới và verifier mới bằng pepper hiện hành.
-5. Cập nhật record một cách nguyên tử để tránh mất trạng thái nếu tiến trình dừng giữa chừng.
-6. Theo dõi số record còn dùng version cũ.
-7. Khi không còn record phụ thuộc, thu hồi hoặc hủy pepper cũ theo policy.
+1. Create a new pepper key in the secret manager/KMS/HSM.
+2. Set the new version as active for new accounts and updates.
+3. Keep the old pepper in verification-only status during the transition window.
+4. When a user logs in successfully with an old pepper, generate a new salt and a new verifier using the active pepper.
+5. Update the record atomically to avoid inconsistent state if the process stops mid-flight.
+6. Track how many records still depend on the old version.
+7. Once no dependent records remain, retire or destroy the old pepper per policy.
 
-Không thể tính lại verifier mới từ verifier cũ chỉ bằng cách thay pepper nếu không có password gốc. Nếu tài khoản không đăng nhập trong thời gian chuyển đổi, tổ chức có thể tiếp tục giữ pepper cũ trong thời hạn được phê duyệt hoặc yêu cầu reset password trước khi ngừng key cũ.
+A new verifier cannot be recomputed from an old verifier merely by swapping peppers without the original password. If an account does not log in during the transition window, the organization may retain the old pepper for an approved duration or require a password reset before retiring the old key.
 
-Nếu pepper bị compromise, đánh giá phạm vi và thời gian phơi nhiễm. Có thể cần rotate khẩn cấp, yêu cầu đổi mật khẩu, tăng giám sát đăng nhập và thông báo theo quy trình ứng phó. Chỉ thay pepper trong hệ thống không làm cho các verifier đã bị lộ trở nên an toàn trở lại nếu kẻ tấn công đã có đủ dữ liệu và bí mật cũ.
+If a pepper is compromised, assess exposure scope and duration. Emergency rotation, forced password resets, heightened login monitoring, and notifications per incident response procedures may be needed. Merely changing the pepper in the system does not render already-exposed verifiers safe again if an attacker already obtained both the data and the old secret.
 
-## 13. KDF parameters và nâng cấp verifier
+## 13. KDF parameters and verifier upgrades
 
-KDF parameters cũng cần versioning. Khi phần cứng mạnh hơn hoặc policy thay đổi, hệ thống có thể tăng chi phí dẫn xuất. Cần lưu các tham số theo từng record thay vì giả định mọi tài khoản luôn dùng cùng cấu hình.
+KDF parameters also require versioning. As hardware grows faster or policies change, the system can raise derivation costs. Parameters must be stored per record rather than assuming all accounts always share one configuration.
 
-Quy trình nâng cấp:
+Upgrade workflow:
 
-- Xác thực bằng thuật toán và tham số đang lưu.
-- Sau khi xác thực thành công, tạo salt mới.
-- Dùng KDF và tham số mới đã được benchmark.
-- Dùng pepper version hiện hành.
-- Ghi verifier mới và metadata trong cùng một transaction.
-- Giữ lại dữ liệu cũ chỉ trong thời gian cần thiết cho tính nhất quán; không log hoặc lưu bản sao không cần thiết.
+- Authenticate using the stored algorithm and parameters.
+- After successful authentication, generate a new salt.
+- Use the new benchmarked KDF and parameters.
+- Use the active pepper version.
+- Persist the new verifier and metadata within the same transaction.
+- Retain old data only as long as needed for consistency; avoid logging or storing unnecessary copies.
 
-Với Argon2id, metadata thường gồm memory cost, time cost, parallelism và output length. Với PBKDF2, metadata gồm PRF, iteration count, salt và key length. Không cho phép attacker chỉnh record để buộc server dùng tham số quá lớn; validate tham số và áp dụng giới hạn tài nguyên.
+For Argon2id, metadata typically includes memory cost, time cost, parallelism, and output length. For PBKDF2, metadata includes PRF, iteration count, salt, and key length. Never allow an attacker to edit a record to force the server to use enormous parameters; validate parameters and enforce resource bounds.
 
-## 14. Salt/pepper không phải encryption key
+## 14. Salt/pepper are not encryption keys
 
-Salt và pepper trong password storage không đồng nghĩa với DEK hoặc KEK trong mã hóa dữ liệu.
+Salts and peppers in password storage are not synonymous with DEKs or KEKs in data encryption.
 
-| Khái niệm | Vai trò | Có dùng để giải mã dữ liệu không? |
+| Concept | Role | Used to decrypt data? |
 |---|---|---|
-| Salt | Làm đầu vào KDF riêng cho từng password record | Không |
-| Pepper | Bí mật bổ sung cho password verifier | Không nên dùng như khóa mã hóa dữ liệu |
-| Password verifier | Giá trị dùng để xác minh password | Không |
-| DEK | Khóa mã hóa dữ liệu | Có, dùng để giải mã ciphertext tương ứng |
-| KEK | Khóa bảo vệ hoặc bọc DEK | Dùng để unwrap DEK theo thiết kế |
+| Salt | Makes KDF input unique per password record | No |
+| Pepper | Additional secret for password verifiers | Should not be used as a data encryption key |
+| Password verifier | Value used to verify a password | No |
+| DEK | Data encryption key | Yes, used to decrypt corresponding ciphertext |
+| KEK | Key protecting or wrapping a DEK | Used to unwrap a DEK per design |
 
-Không dùng pepper làm KEK hoặc AES key chỉ vì nó là một bí mật. Mỗi mục đích cần key riêng, thuật toán phù hợp, metadata và vòng đời riêng. Nếu cần tạo khóa mã hóa từ password, hãy dùng password-based encryption/KDF theo chuẩn và quản lý nonce, authentication tag, salt, tham số cùng khả năng phục hồi dữ liệu.
+Never use a pepper as a KEK or AES key just because it is a secret. Each purpose needs its own key, appropriate algorithm, metadata, and lifecycle. If encryption keys must be generated from a password, use standard password-based encryption/KDF and manage the nonce, authentication tag, salt, parameters, and data recovery capabilities.
 
-## 15. Những tấn công salt và pepper giúp giảm thiểu
+## 15. Attacks that salt and pepper help mitigate
 
-| Tấn công | Salt giúp gì? | Pepper giúp gì? |
+| Attack | How does salt help? | How does pepper help? |
 |---|---|---|
-| Rainbow table/precomputed hash | Làm kết quả phụ thuộc salt riêng, phá lợi thế tra cứu tính sẵn | Không phải vai trò chính |
-| Cùng password có cùng hash | Khi salt riêng, verifier khác nhau | Có thể thêm lớp khác nhưng không thay salt |
-| Database-only offline cracking | Không ngăn được thử từng password với salt đã lộ, nhưng buộc tính riêng từng record | Ngăn hoặc làm khó việc kiểm tra phỏng đoán nếu pepper vẫn bí mật |
-| Database và application secret cùng bị lộ | Không đủ để bảo vệ password yếu | Lợi ích pepper giảm hoặc mất |
-| Online password guessing | Không trực tiếp ngăn | Không trực tiếp ngăn |
-| Phishing/credential stuffing | Không trực tiếp ngăn | Không trực tiếp ngăn |
+| Rainbow tables / precomputed hashes | Makes output depend on unique salt, defeating precomputed lookup advantage | Not its primary role |
+| Identical passwords producing identical hashes | With unique salts, verifiers differ | Adds another layer, but does not replace salt |
+| Database-only offline cracking | Does not stop per-password guessing with exposed salt, but forces per-record work | Prevents or hinders testing guesses if pepper stays secret |
+| Database and application secret both exposed | Insufficient to protect weak passwords | Benefit of pepper is reduced or lost |
+| Online password guessing | Does not directly prevent | Does not directly prevent |
+| Phishing / credential stuffing | Does not directly prevent | Does not directly prevent |
 
-Vì vậy, salt/pepper cần được kết hợp với KDF phù hợp, password policy hợp lý, MFA, rate limiting, phát hiện credential stuffing và quy trình ứng phó khi database hoặc secret manager bị xâm phạm.
+Therefore, salt/pepper must be combined with a proper KDF, reasonable password policies, MFA, rate limiting, credential stuffing detection, and incident response procedures for database or secret manager compromises.
 
-## 16. Sai lầm thường gặp
+## 16. Common mistakes
 
-- **Dùng một salt cố định:** làm các bản ghi mất tính độc lập và tạo điều kiện tra cứu tính sẵn.
-- **Dùng username làm salt:** giá trị dễ đoán và có thể lặp lại khi username trùng hoặc thay đổi.
-- **Giữ salt bí mật thay vì tạo pepper:** salt có thể và nên được lưu cùng verifier; không có lợi khi giấu nó như một bí mật.
-- **Lưu pepper trong cùng database:** database breach lấy được cả salt, verifier và pepper.
-- **Hard-code pepper trong source code:** bí mật có thể rò qua Git, artifact hoặc build log.
-- **Dùng một pepper cho mọi hệ thống:** tăng phạm vi ảnh hưởng khi một ứng dụng bị xâm phạm.
-- **Dùng SHA-256 trực tiếp cho password:** hàm hash nhanh khiến thử đoán offline rẻ.
-- **Dùng PBKDF2 với iteration count thấp hoặc cố định mãi:** chi phí đoán mật khẩu không theo kịp năng lực phần cứng.
-- **Không lưu pepper version:** không thể chọn đúng bí mật khi xác minh record cũ sau rotation.
-- **Rotate pepper rồi xóa key cũ ngay:** tài khoản chưa đăng nhập có thể không còn xác minh được.
-- **Cố chuyển verifier cũ sang pepper mới mà không có password:** không thể tạo verifier tương đương chỉ từ verifier đã lưu.
-- **Cho database quyết định KDF parameters không giới hạn:** record bị sửa có thể buộc server tiêu thụ CPU/bộ nhớ quá mức.
-- **Tin pepper thay thế MFA và rate limit:** các tấn công trực tuyến và phishing vẫn có hiệu quả.
+- **Using a fixed salt:** strips records of independence and enables precomputed lookups.
+- **Using username as salt:** predictable and can repeat when usernames collide or change.
+- **Keeping salt secret instead of creating a pepper:** salts can and should be stored with the verifier; hiding them as secrets brings no benefit.
+- **Storing pepper in the same database:** a database breach captures salt, verifier, and pepper together.
+- **Hardcoding pepper in source code:** secrets can leak via Git, build artifacts, or logs.
+- **Using one pepper for all systems:** increases blast radius if one application is compromised.
+- **Using SHA-256 directly on passwords:** fast hashing makes offline guessing cheap.
+- **Using PBKDF2 with a low or permanently fixed iteration count:** guessing costs fail to keep pace with hardware advances.
+- **Failing to store pepper version:** makes it impossible to select the right secret when verifying legacy records after rotation.
+- **Rotating pepper and immediately deleting the old key:** accounts that have not logged in yet can no longer be verified.
+- **Trying to migrate legacy verifiers to a new pepper without the password:** an equivalent verifier cannot be produced solely from the stored verifier.
+- **Letting the database dictate unbounded KDF parameters:** tampered records can force the server to exhaust CPU/memory.
+- **Believing pepper replaces MFA and rate limiting:** online attacks and phishing remain effective.
 
-## 17. Ví dụ thiết kế record password
+## 17. Example password record design
 
-Một record có thể lưu cấu trúc logic như sau:
+A record can store a logical structure such as:
 
 ~~~json
 {
@@ -391,25 +391,25 @@ Một record có thể lưu cấu trúc logic như sau:
 }
 ~~~
 
-Đây là ví dụ minh họa cấu trúc, không phải tham số khuyến nghị dùng nguyên trạng. Iteration count phải được benchmark và đặt theo policy hiện hành. Pepper thực tế không nằm trong JSON; chỉ có version để backend chọn key tương ứng từ kho bí mật.
+This is an illustrative structural example, not recommended parameters to copy verbatim. Iteration counts must be benchmarked and set per current policy. The actual pepper is not inside the JSON; only the version is stored so the backend selects the corresponding key from the secret store.
 
-Khi đăng nhập, backend kiểm tra formatVersion và scheme theo allowlist, xác thực tham số nằm trong giới hạn, lấy pepperVersion từ secret manager, tính lại verifier và so sánh. Nếu hợp lệ nhưng tham số cũ, backend có thể nâng cấp record theo quy trình đã nêu.
+At login, the backend checks `formatVersion` and `passwordScheme` against an allowlist, validates parameters within bounds, fetches `pepperVersion` from the secret manager, recomputes the verifier, and compares. If valid but parameters are outdated, the backend can upgrade the record following the procedure described above.
 
-## 18. Checklist triển khai salt và pepper
+## 18. Salt and pepper implementation checklist
 
-- [ ] Mỗi password record có salt ngẫu nhiên riêng, tối thiểu theo policy (thường từ 16 byte).
-- [ ] Salt được tạo bằng CSPRNG như SecureRandom và lưu cùng verifier.
-- [ ] Dùng password hashing scheme/KDF phù hợp; không dùng hash nhanh trực tiếp.
-- [ ] KDF parameters được benchmark, lưu cùng record và giới hạn khi đọc.
-- [ ] Pepper là bí mật ngẫu nhiên, không nằm trong database hoặc source code.
-- [ ] Pepper được lưu trong secret manager/KMS/HSM với quyền tối thiểu.
-- [ ] Verifier dùng keyed construction được đánh giá, có domain separation và version.
-- [ ] Record lưu pepper version/key ID nhưng không lưu pepper value.
-- [ ] So sánh verifier theo cách chống timing phù hợp.
-- [ ] Có rate limiting, MFA và giám sát đăng nhập bất thường.
-- [ ] Có kế hoạch pepper rotation và giữ key cũ cho tới khi migration hoàn tất.
-- [ ] Có quy trình reset password nếu pepper bị compromise hoặc không thể migrate record cũ.
-- [ ] Không log password, salt-derived verifier hoặc pepper key material.
-- [ ] Có kiểm thử đăng ký, đăng nhập, reset, migration và lỗi khi secret manager không khả dụng.
+- [ ] Every password record has its own unique random salt, meeting policy minimums (typically at least 16 bytes).
+- [ ] Salts are generated via a CSPRNG like `SecureRandom` and stored alongside the verifier.
+- [ ] Use an appropriate password hashing scheme/KDF; never use fast hashes directly.
+- [ ] KDF parameters are benchmarked, stored with the record, and bounded on read.
+- [ ] Pepper is a random secret not stored in the database or source code.
+- [ ] Pepper is stored in a secret manager/KMS/HSM with least-privilege access.
+- [ ] Verifier uses an evaluated keyed construction with domain separation and versioning.
+- [ ] Records store the pepper version/key ID, never the pepper value.
+- [ ] Verifier comparison uses an appropriate timing-resistant comparison.
+- [ ] Rate limiting, MFA, and anomalous login monitoring are enabled.
+- [ ] A pepper rotation plan exists, retaining old keys until migration finishes.
+- [ ] A password reset procedure exists if the pepper is compromised or legacy records cannot be migrated.
+- [ ] Passwords, salt-derived verifiers, and pepper key material are never logged.
+- [ ] Tests cover registration, login, reset, migration, and secret manager unavailability failures.
 
-Salt và pepper giải quyết hai vấn đề khác nhau trong password storage. Salt công khai tạo đầu vào riêng cho từng bản ghi và ngăn lợi thế tra cứu tính sẵn; pepper là bí mật tách khỏi database để giảm khả năng kiểm tra đoán mật khẩu offline khi chỉ lộ dữ liệu xác thực. Chúng chỉ phát huy tác dụng khi kết hợp với KDF phù hợp, metadata có version, lưu pepper an toàn và quy trình rotation được thiết kế trước. Pepper không thay thế MFA, rate limiting hoặc bảo vệ ứng dụng; salt cũng không làm mật khẩu yếu trở nên mạnh.
+Salt and pepper solve two different problems in password storage. Non-secret salts create unique inputs per record and defeat precomputed lookup advantages; peppers are secrets separated from the database to hinder offline guessing when only authentication data is exposed. They are only effective when paired with a proper KDF, versioned metadata, secure pepper storage, and a pre-designed rotation procedure. Peppers do not replace MFA, rate limiting, or application security; nor do salts make weak passwords strong.

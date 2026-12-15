@@ -1,197 +1,197 @@
-# Configuration drift — Đặc tả yêu cầu kiểm soát sai lệch cấu hình
+# Configuration drift — Specifying configuration drift control requirements
 
-## 1. Mục tiêu và phạm vi
+## 1. Objective and scope
 
-Configuration drift là sự khác biệt giữa trạng thái cấu hình đang được quan sát và trạng thái mong muốn áp dụng cho đúng đối tượng, môi trường và thời điểm. Sai lệch có thể xuất hiện khi quản trị viên sửa trực tiếp, một công cụ tự động ghi đè, tiến trình giữ cache cũ, bản triển khai dùng sai profile hoặc tài nguyên mới không đi qua quy trình cấu hình chuẩn.
+Configuration drift is the divergence between the observed configuration state and the desired state applicable to the exact target, environment, and time. Drift can arise when an admin edits directly, an automated tool overrides, a process holds stale caches, a deployment uses the wrong profile, or new resources bypass the standard configuration workflow.
 
-Không phải mọi sai lệch đều là sự cố bảo mật. Một đợt phát hành có thể cho phép hai phiên bản cấu hình cùng tồn tại trong thời gian giới hạn. Tuy nhiên, sai lệch làm tắt xác thực, mở cổng quản trị hoặc cấp thêm quyền có thể phá vỡ giả định an toàn dù mã nguồn không thay đổi.
+Not every divergence is a security incident. A release rollout may allow two configuration versions to coexist for a limited time. However, drift that disables authentication, opens admin ports, or grants extra permissions can break safety assumptions even when source code has not changed.
 
-Trong chương **Configuration security**, bài học này tập trung vào cách biến rủi ro sai lệch thành yêu cầu bảo mật cụ thể, đo được và có thể kiểm chứng. Kết quả cần liên kết được cấu hình, tài sản, mô hình đe dọa, kiến trúc thực thi, cảnh báo, phục hồi và bằng chứng kiểm thử trong vòng đời phát triển.
+In the **Configuration security** chapter, this lesson focuses on turning drift risk into concrete, measurable, and verifiable security requirements. Results must link configuration, assets, threat models, enforcement architecture, alerting, recovery, and test evidence across the development lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định baseline và trạng thái cấu hình có hiệu lực cho từng phạm vi.
-- Phân biệt drift, thay đổi được phê duyệt, vi phạm chính sách và thiếu khả năng quan sát.
-- Viết yêu cầu phát hiện, phân loại, cảnh báo và khắc phục sai lệch.
-- Chọn cách so sánh cấu hình mà không làm lộ secret.
-- Gắn yêu cầu với các phép thử về nguồn dữ liệu, độ trễ, quyền hạn và phục hồi.
+- Define baselines and effective configuration states for each scope.
+- Distinguish drift, approved changes, policy violations, and lack of observability.
+- Write requirements for detecting, classifying, alerting, and remediating drift.
+- Choose ways to compare configurations without exposing secrets.
+- Tie requirements to tests covering data sources, latency, permissions, and recovery.
 
-Các thời hạn và ngưỡng trong ví dụ là giả định của một hệ thống minh họa. Dự án cần chọn giá trị theo mức rủi ro, năng lực hệ thống và tác động nghiệp vụ.
+Timeframes and thresholds in examples are assumptions of an illustrative system. Projects must select values based on risk levels, system capacity, and business impact.
 
-## 2. Phân biệt trạng thái mong muốn, trạng thái thực tế và chính sách
+## 2. Distinguishing desired state, actual state, and policy
 
-### 2.1. Bốn lớp cần theo dõi
+### 2.1. Four layers to track
 
-| Lớp | Ý nghĩa | Ví dụ |
+| Layer | Meaning | Example |
 | --- | --- | --- |
-| Baseline bảo mật | Ràng buộc tối thiểu phải được thỏa mãn | Webhook thay đổi trạng thái thanh toán phải được xác thực |
-| Cấu hình mong muốn | Bản cấu hình đã được phê duyệt cho phạm vi và thời điểm cụ thể | Phiên bản cấu hình đã chọn cho production của dịch vụ thanh toán |
-| Trạng thái quan sát | Dữ liệu thu được từ nền tảng, tài nguyên và ứng dụng | Biến môi trường, rule mạng, quyền IAM, revision đang chạy |
-| Cấu hình có hiệu lực | Kết quả cuối cùng sau ghi đè, kế thừa, nạp động và cache | Ứng dụng thực sự có yêu cầu xác thực webhook hay không |
+| Security baseline | Minimum constraints that must be satisfied | Webhooks changing payment state must be authenticated |
+| Desired configuration | Approved config version for a specific scope and time | Selected production configuration version for the payment service |
+| Observed state | Data gathered from platforms, resources, and applications | Env vars, network rules, IAM permissions, running revision |
+| Effective configuration | Final outcome after overrides, inheritance, dynamic loads, and caching | Whether the application actually requires webhook authentication |
 
-Bốn lớp có thể khác nhau. File cấu hình trong kho mã đặt xác thực là bắt buộc, nhưng biến môi trường của tiến trình ghi đè giá trị đó. Hoặc tài nguyên đã được cập nhật nhưng một instance vẫn dùng cache cũ.
+The four layers can differ. The config file in the repository sets authentication mandatory, yet a process environment variable overrides that value. Or a resource was updated while one instance still uses an old cache.
 
-Khi đánh giá, cần hai phép kiểm tra riêng:
+When evaluating, two separate checks are needed:
 
-1. Trạng thái thực tế có khớp cấu hình mong muốn hợp lệ không?
-2. Trạng thái thực tế và cả cấu hình mong muốn có thỏa baseline bảo mật không?
+1. Does actual state match the valid desired configuration?
+2. Do actual state and desired configuration both satisfy the security baseline?
 
-Một thay đổi nguy hiểm đã được merge vào kho mã có thể làm mọi máy “khớp cấu hình”, nhưng hệ thống vẫn vi phạm yêu cầu bảo mật. Kiểm soát drift không thay thế đánh giá an toàn của chính baseline và quy trình phê duyệt.
+A dangerous change merged into the repository can leave every machine "matching configuration," yet the system still violates security requirements. Drift control does not replace security reviews of the baseline itself and the approval workflow.
 
-### 2.2. Không mặc định nhánh mới nhất là cấu hình phải chạy
+### 2.2. Do not assume the latest branch is what must run
 
-Nguồn cấu hình mong muốn cần gắn với bản phát hành hoặc quyết định triển khai đã được phê duyệt. Commit mới nhất có thể chưa được triển khai, đang thử nghiệm hoặc chưa qua kiểm tra.
+Desired configuration sources must bind to an approved release or deployment decision. The latest commit may be undeployed, experimental, or unvalidated.
 
-Phạm vi nhận diện thường bao gồm:
+Identification scope commonly includes:
 
-- Dịch vụ hoặc loại tài nguyên.
-- Môi trường, khu vực và cụm.
-- Tenant hoặc nhóm tenant nếu cấu hình khác nhau.
-- Phiên bản ứng dụng và schema cấu hình tương thích.
-- Revision cấu hình cùng khoảng thời gian có hiệu lực.
-- Ngoại lệ được duyệt hoặc giai đoạn chuyển đổi đang áp dụng.
+- Service or resource type.
+- Environment, region, and cluster.
+- Tenant or tenant group if configs vary.
+- Application version and compatible config schema.
+- Configuration revision and validity window.
+- Approved exceptions or active transition windows.
 
-Nếu không xác định được cấu hình mong muốn cho đúng phạm vi, không được kết luận đối tượng “đạt chuẩn” chỉ vì dữ liệu thu được có vẻ hợp lý.
+If desired configuration cannot be determined for the exact scope, never conclude an object is "compliant" merely because collected data looks reasonable.
 
-### 2.3. Drift không đồng nghĩa với thay đổi trái phép
+### 2.3. Drift does not automatically mean unauthorized change
 
-| Tình huống | Cách đánh giá phù hợp |
+| Scenario | Appropriate assessment |
 | --- | --- |
-| Sửa trực tiếp ngoài quy trình làm mở quyền | Drift cần điều tra; có thể là vi phạm bảo mật nghiêm trọng |
-| Hai revision được phép cùng chạy trong đợt phát hành | Sai khác được dự kiến trong phạm vi và thời hạn đã duyệt |
-| Thay đổi khẩn cấp có quyền và ticket hợp lệ | Ghi nhận thay đổi; đánh giá điều kiện chấp nhận và thời hạn hợp thức hóa |
-| Cấu hình khớp bản mong muốn nhưng vi phạm baseline | Vi phạm chính sách hoặc lỗi thiết kế baseline |
-| Không lấy được dữ liệu hoặc dữ liệu đã cũ | Trạng thái chưa xác định, không phải bằng chứng tuân thủ |
-| Khóa bí mật được xoay vòng đúng chính sách | Thay đổi hợp lệ nếu nằm trong quy tắc vòng đời đã phê duyệt |
+| Direct out-of-band edit widens permissions | Drift requiring investigation; may be a severe security violation |
+| Two revisions allowed to run concurrently during rollout | Expected variance within approved scope and deadline |
+| Emergency change with valid authority and ticket | Record change; evaluate acceptance conditions and regularization deadline |
+| Config matches desired state yet violates baseline | Policy violation or baseline design flaw |
+| Unable to collect data or data is stale | Undetermined state, not compliance evidence |
+| Secret keys rotated per policy | Valid change if within approved lifecycle rules |
 
-Một ngoại lệ phải có phạm vi, người chịu trách nhiệm, lý do và hạn kết thúc. “Đã biết sự khác biệt” chưa đủ để xem sai lệch là được chấp nhận.
+An exception must have scope, accountable owner, rationale, and end deadline. "Known difference" is not enough to treat drift as accepted.
 
-## 3. Mô hình đe dọa và ví dụ xuyên suốt
+## 3. Threat model and running example
 
-Giả sử nền tảng thanh toán có nhiều instance, một hệ thống cấp secret, cấu hình mạng và hệ thống thu thập log. Baseline yêu cầu:
+Suppose a payment platform has multiple instances, a secret-provisioning system, network configuration, and log collection. Baseline requires:
 
-- Xác thực và phân quyền nghiệp vụ luôn được thực thi.
-- Webhook phải được xác minh trước khi tạo thay đổi trạng thái.
-- Cổng quản trị không được truy cập từ Internet.
-- Workload chỉ có quyền truy cập cần thiết.
-- Secret không được ghi vào log.
-- Thay đổi cấu hình nhạy cảm phải có danh tính và audit.
+- Business authentication and authorization are always enforced.
+- Webhooks must be verified before making state changes.
+- Management ports must not be reachable from the Internet.
+- Workloads hold only required access rights.
+- Secrets must not be written to logs.
+- Sensitive configuration changes require identity and audit.
 
-Trong một lần điều tra lỗi, người vận hành bật chế độ debug và sửa một biến môi trường. Sau đó một instance mới được tạo từ template cũ, trong khi các instance khác đã nhận cấu hình mới. Kho mã vẫn có cấu hình đúng nhưng trạng thái hiệu lực giữa các instance không giống nhau.
+During an investigation, an operator enables debug mode and edits an environment variable. Later a new instance spawns from an old template while other instances already received new configuration. The repository still holds the right config yet effective states differ across instances.
 
-| Đe dọa | Tác động | Hướng yêu cầu |
+| Threat | Impact | Requirement direction |
 | --- | --- | --- |
-| Sửa trực tiếp ngoài pipeline | Bỏ qua kiểm tra và phê duyệt | Giới hạn đường ghi, phát hiện thay đổi và audit |
-| Nguồn baseline bị sửa trái phép | Detector xem trạng thái nguy hiểm là đúng | Bảo vệ nguồn, phiên bản và phê duyệt baseline |
-| Biến môi trường ghi đè file | Kiểm soát an toàn không có hiệu lực | Quan sát thứ tự ưu tiên và giá trị hiệu lực |
-| Detector mất quyền hoặc ngừng chạy | Vi phạm tồn tại nhưng dashboard vẫn xanh | Giám sát độ mới, độ bao phủ và lỗi thu thập |
-| Instance cũ hoặc tài nguyên ngoài danh mục | Một phần hệ thống không được kiểm tra | Khám phá tài sản và đối soát phạm vi độc lập |
-| Tự khắc phục dùng quyền quá rộng | Tạo thay đổi sai hoặc khuếch đại sự cố | Tách quyền, giới hạn hành động và kiểm chứng sau sửa |
-| Thu thập toàn bộ cấu hình chứa secret | Hệ thống giám sát trở thành nơi rò rỉ | Thu thập tối thiểu và so sánh metadata phù hợp |
+| Direct edits outside pipeline | Bypasses validation and approvals | Restrict write paths, detect changes, and audit |
+| Desired baseline source modified without authority | Detector treats dangerous state as compliant | Protect sources, versions, and baseline approvals |
+| Env var overrides file | Protective controls become inactive | Observe precedence order and effective values |
+| Detector loses permissions or stops running | Violations exist while dashboard stays green | Monitor freshness, coverage, and collection errors |
+| Old instances or uninventoried resources | Part of the system goes unchecked | Asset discovery and independent scope reconciliation |
+| Auto-remediation uses overly broad privileges | Makes wrong changes or amplifies incidents | Separate duties, bound actions, and verify post-fix |
+| Collecting entire configs containing secrets | Monitoring system becomes a leak vector | Minimal collection and appropriate metadata comparison |
 
-Không chỉ theo dõi cấu hình ứng dụng. IAM, mạng, logging, storage, trust store và các chính sách của nền tảng đều có thể làm thay đổi mức bảo vệ thực tế.
+Do not monitor application configuration alone. IAM, networking, logging, storage, trust stores, and platform policies can all change actual protection levels.
 
-## 4. Kiến trúc kiểm soát drift
+## 4. Drift control architecture
 
-Một vòng kiểm soát đầy đủ gồm xác định trạng thái mong muốn, thu thập, so sánh, phân loại, xử lý và xác minh.
+A complete control loop covers determining desired state, collection, comparison, triage, remediation, and verification.
 
 ```mermaid
 flowchart LR
-    B["Baseline và cấu hình được phê duyệt"] --> E["Bộ đánh giá"]
-    I["Danh mục tài sản và khám phá thực tế"] --> C["Thu thập trạng thái"]
+    B["Approved baseline and configuration"] --> E["Evaluator"]
+    I["Asset inventory and live discovery"] --> C["State collection"]
     C --> E
-    E --> F["Phân loại phát hiện"]
-    F --> A["Cảnh báo và điều tra"]
-    F --> R["Khắc phục trong phạm vi được phép"]
-    R --> V["Thu thập và xác minh lại"]
+    E --> F["Classify findings"]
+    F --> A["Alert and investigate"]
+    F --> R["Remediate within permitted scope"]
+    R --> V["Re-collect and re-verify"]
     V --> E
-    C --> O["Theo dõi độ mới và độ bao phủ"]
-    E --> L["Bằng chứng và audit"]
+    C --> O["Monitor freshness and coverage"]
+    E --> L["Evidence and audit"]
     R --> L
 ```
 
-### 4.1. Nguồn mong muốn phải được bảo vệ
+### 4.1. Desired sources must be protected
 
-> **DRIFT-BAS-01:** Mỗi đối tượng trong phạm vi phải được ánh xạ tới baseline và revision cấu hình mong muốn đã được phê duyệt. Thay đổi nguồn, phạm vi hoặc nội dung baseline nhạy cảm phải được xác thực, phân quyền, ghi audit và kiểm tra trước khi áp dụng.
+> **DRIFT-BAS-01:** Every in-scope object must map to an approved baseline and desired configuration revision. Changes to sensitive baseline sources, scopes, or contents must be authenticated, authorized, audited, and validated before taking effect.
 
-Cần kiểm soát cả việc sửa policy, đổi nhánh nguồn, sửa ánh xạ môi trường và loại tài sản khỏi phạm vi. Người không sửa được giá trị cấu hình vẫn có thể che vi phạm nếu được tùy ý sửa bộ so sánh hoặc danh mục tài sản.
+Control policy edits, source-branch switches, environment-mapping changes, and excluding assets from scope. Someone unable to edit config values could still hide violations if free to edit the comparator or asset inventory.
 
-Chữ ký hoặc digest có thể giúp xác định nội dung và nguồn gốc artifact, nhưng không tự chứng minh nội dung đó an toàn hay đã được người phù hợp phê duyệt. Chuỗi bằng chứng cần liên kết artifact với quyết định phát hành.
+Signatures or digests help verify artifact content and origin without proving the content is safe or approved by the right people. Evidence chains must link artifacts to release decisions.
 
-### 4.2. Detector và remediator có quyền khác nhau
+### 4.2. Detectors and remediators hold different privileges
 
-Detector thường chỉ cần quyền đọc và gửi bằng chứng. Thành phần khắc phục chỉ được cấp quyền ghi cho tài nguyên, trường cấu hình và hành động đã được cho phép.
+Detectors normally need only read permissions and permission to emit evidence. Remediation components may hold write permissions only for explicitly permitted resources, config fields, and actions.
 
-> **DRIFT-PRIV-01:** Credential thu thập không được tự có quyền sửa cấu hình. Quyền khắc phục phải tách biệt, giới hạn theo phạm vi và có cơ chế thu hồi.
+> **DRIFT-PRIV-01:** Collection credentials must not automatically have permission to modify configuration. Remediation privileges must be separate, scoped, and revocable.
 
-Nếu detector và remediator dùng chung quyền quản trị toàn hệ thống, một lỗi parsing hoặc credential bị lấy có thể biến công cụ kiểm soát thành đường tấn công.
+If detectors and remediators share system-wide admin privileges, a parsing bug or stolen credential can turn the control tool into an attack path.
 
-Báo cáo có xác thực từ agent giúp chứng minh nguồn gửi, nhưng không bảo đảm dữ liệu đúng nếu agent hoặc host đã bị xâm nhập. Với tài sản quan trọng, cần kết hợp dữ liệu từ control plane, ứng dụng và phép thử độc lập phù hợp.
+Authenticated reports from agents help prove the sender without guaranteeing accuracy if the agent or host was compromised. For critical assets, combine control plane data, application telemetry, and appropriate independent probes.
 
-### 4.3. Theo dõi cả phần không quan sát được
+### 4.3. Track the unobservable portion too
 
-Danh mục tài sản phải được đối soát với nguồn khám phá thực tế. Một instance không có trong danh sách quét sẽ không tự xuất hiện dưới dạng “không tuân thủ”.
+Asset inventories must reconcile against live discovery sources. An instance absent from the scan list will not automatically show up as "non-compliant."
 
-Cần theo dõi:
+Track:
 
-- Tài sản đã được phát hiện nhưng chưa có baseline.
-- Tài sản có baseline nhưng chưa thu thập được trạng thái.
-- Nguồn thu thập hết quyền hoặc báo lỗi.
-- Dữ liệu quá hạn.
-- Phiên bản cấu hình chưa được bộ so sánh hỗ trợ.
-- Tài sản không còn tồn tại nhưng chưa được loại khỏi danh mục.
+- Discovered assets lacking a baseline.
+- Assets with a baseline whose state has not yet been collected.
+- Collection sources whose permissions expired or returned errors.
+- Stale data.
+- Config versions not yet supported by the comparator.
+- Decommissioned assets not yet removed from inventory.
 
-Không gộp các trường hợp này thành “không có drift”. Với tài sản nhạy cảm, cần quy định việc chưa xác minh có làm trì hoãn cấp lưu lượng hoặc yêu cầu cách ly hay không.
+Never lump these cases into "no drift." For sensitive assets, specify whether unverified status delays admitting traffic or requires isolation.
 
-## 5. So sánh đúng ý nghĩa và không thu thập quá mức
+## 5. Meaningful comparison without over-collection
 
-### 5.1. So sánh văn bản chỉ giải quyết một phần
+### 5.1. Textual diff solves only part of the problem
 
-Hai file khác thứ tự thuộc tính hoặc cách trình bày có thể mang cùng ý nghĩa. Ngược lại, hai file giống nhau không bảo đảm tiến trình đang dùng cùng cấu hình vì còn biến môi trường, tham số khởi động và giá trị được nạp từ xa.
+Two files with different property ordering or formatting can carry identical semantics. Conversely, two identical files do not ensure running processes use the same configuration due to environment variables, startup arguments, and remotely loaded values.
 
-Yêu cầu cần xác định:
+Requirements must specify:
 
-1. Trường nào được so sánh.
-2. Kiểu dữ liệu và schema nào áp dụng.
-3. Thứ tự ưu tiên giữa các nguồn.
-4. Quy tắc chuẩn hóa nào là an toàn.
-5. Điều kiện nào được coi là khác biệt chấp nhận được.
-6. Khi không hiểu được dữ liệu thì trả trạng thái gì.
+1. Which fields are compared.
+2. Which data types and schemas apply.
+3. Precedence order across sources.
+4. Which normalization rules are safe.
+5. Which differences count as acceptable variance.
+6. What status is returned when data cannot be understood.
 
-Không sắp xếp mọi mảng một cách máy móc: thứ tự rule firewall hoặc chuỗi xử lý có thể mang ý nghĩa. Không chuyển mọi giá trị thành chuỗi: boolean, số và chuỗi có thể được ứng dụng diễn giải khác nhau.
+Do not mechanically sort every array: firewall rule order or filter chain order can be semantically significant. Do not stringify every value: booleans, numbers, and strings may be interpreted differently by the application.
 
-> **DRIFT-CMP-01:** Bộ so sánh phải đánh giá theo schema và ngữ nghĩa đã được phê duyệt. Trường bảo mật chưa hỗ trợ, lỗi parsing hoặc thiếu dữ liệu phải tạo kết quả chưa xác định hoặc vi phạm theo chính sách, không được mặc nhiên coi là tương đương.
+> **DRIFT-CMP-01:** Comparators must evaluate against approved schemas and semantics. Unsupported security fields, parse errors, or missing data must produce undetermined or violation results per policy rather than being treated as equivalent by default.
 
-### 5.2. Kiểm tra trạng thái có hiệu lực
+### 5.2. Verifying effective state
 
-| Lớp | Điều cần đối chiếu | Hạn chế cần nhận biết |
+| Layer | What to reconcile | Limitations to recognize |
 | --- | --- | --- |
-| Kho mã hoặc artifact | Bản đã duyệt, revision, nội dung | Chưa chứng minh tài nguyên đang chạy đã nhận bản đó |
-| Control plane | Cấu hình tài nguyên và chính sách khai báo | Có thể chưa phản ánh tiến trình đang dùng cache |
-| Runtime | Revision, profile, metadata nguồn và kết quả diễn giải | Endpoint quan sát cũng cần được bảo vệ và có thể báo sai khi host bị xâm nhập |
-| Hành vi | Thao tác không có quyền bị từ chối, đường mạng bị chặn | Một phép thử không bao phủ toàn bộ không gian trạng thái |
+| Code repo or artifact | Approved version, revision, content | Does not prove running resources loaded that version |
+| Control plane | Resource config and declared policies | May not reflect processes holding stale caches |
+| Runtime | Revision, profile, source metadata, and interpreted results | Observation endpoints also need protection and can lie if host compromised |
+| Behavior | Unauthorized actions denied, network paths blocked | One test does not cover the entire state space |
 
-Kết hợp các lớp giúp kiểm tra giả định. Ví dụ, rule mạng có vẻ đúng nhưng một đường proxy khác vẫn mở cổng quản trị; một phép thử từ vị trí không được phép sẽ cung cấp bằng chứng bổ sung.
+Combining layers tests assumptions. For example, network rules look right yet an alternate proxy path still exposes the management port; a probe from an unauthorized location provides extra evidence.
 
-Không expose toàn bộ môi trường tiến trình hoặc endpoint chẩn đoán nhạy cảm chỉ để phục vụ drift detection. Thiết kế giao diện quan sát tối thiểu: revision, trạng thái predicate bảo mật và metadata nguồn phù hợp.
+Never expose entire process environments or sensitive diagnostic endpoints solely to serve drift detection. Design a minimal observation interface: revision, security predicate status, and appropriate source metadata.
 
-### 5.3. Secret cần cách so sánh riêng
+### 5.3. Secrets require dedicated comparison methods
 
-Không đưa giá trị secret vào kho bằng chứng, log, ticket hoặc dashboard.
+Never put secret values into evidence stores, logs, tickets, or dashboards.
 
-Có thể đánh giá các thuộc tính phù hợp như:
+Appropriate attributes to evaluate include:
 
-- Tham chiếu tới đúng secret manager và đúng phạm vi.
-- Phiên bản thuộc tập được cho phép trong quá trình xoay vòng.
-- Quyền workload, thời hạn và trạng thái thu hồi.
-- Thời điểm tiến trình đã nhận phiên bản mới.
-- Bằng chứng credential cũ không còn dùng được theo chính sách.
+- Reference to the exact secret manager and scope.
+- Version within the permitted set during rotation.
+- Workload permissions, expiration, and revocation status.
+- Timestamp when the process received the new version.
+- Evidence that old credentials no longer work per policy.
 
-Không coi mọi lần thay đổi secret là drift trái phép. Quá trình xoay vòng có thể cho phép hai phiên bản trong một cửa sổ rõ ràng.
+Never treat every secret change as unauthorized drift. Rotation may permit two versions during an explicit window.
 
-Băm secret rồi lưu cũng không tự bảo đảm bí mật, đặc biệt nếu giá trị có không gian đoán nhỏ. Nếu cần fingerprint, phải đánh giá thiết kế mật mã, người được xem và khả năng suy đoán; ưu tiên metadata không tiết lộ giá trị khi metadata đủ đáp ứng yêu cầu.
+Hashing secrets for storage also does not guarantee secrecy, especially for low-entropy values. If fingerprints are needed, evaluate cryptographic design, reader access, and guessability; prefer non-disclosing metadata when metadata suffices.
 
-### 5.4. Một đặc tả policy minh họa
+### 5.4. An illustrative policy specification
 
 ```yaml
 policyId: CFG-WEBHOOK-AUTH-01
@@ -218,246 +218,246 @@ remediation:
   mode: contain-then-approved-change
 ```
 
-Đây là schema học tập, không phải cấu hình tương thích sẵn với một công cụ. Trường runtime phải phản ánh cấu hình có hiệu lực theo thiết kế; chỉ tự khai “đạt” mà không có nguồn bằng chứng phù hợp sẽ không đủ tin cậy.
+This is a learning schema, not configuration directly compatible with a specific tool. Runtime fields must reflect effective configuration by design; merely self-reporting "compliant" without trustworthy evidence sources is insufficient.
 
-## 6. Đặc tả phát hiện, phân loại và cảnh báo
+## 6. Specifying detection, classification, and alerting
 
-### 6.1. Phát hiện phải có giới hạn thời gian
+### 6.1. Detection must have time bounds
 
-Yêu cầu “phát hiện sớm” cần được thay bằng thời hạn và điều kiện đo cụ thể. Phải tính cả thời gian chờ thu thập, xử lý, phân loại và gửi cảnh báo.
+Replace "detect promptly" with concrete deadlines and measurement conditions. Account for collection wait times, processing, classification, and alert delivery.
 
-Ví dụ cho nhóm cấu hình bảo mật quan trọng:
+Example for critical security configurations:
 
-| Đại lượng | Mục tiêu minh họa | Điều kiện cần nêu |
+| Metric | Illustrative target | Conditions to state |
 | --- | --- | --- |
-| Khoảng cách giữa hai lần quan sát hợp lệ | Không quá 60 giây | Áp dụng cho từng tài sản đang trong phạm vi |
-| Độ trễ đánh giá sau khi nhận quan sát | Không quá 30 giây | Hàng đợi và bộ so sánh hoạt động trong năng lực đã duyệt |
-| Độ trễ đưa cảnh báo tới nơi nhận | Không quá 30 giây sau phát hiện | Kênh thông báo có xác nhận trạng thái gửi |
-| Thời gian phát hiện và thông báo tổng | Không quá 120 giây | Bao gồm các bước trên, dưới điều kiện hoạt động đã quy định |
+| Interval between valid observations | At most 60 seconds | Applies to each in-scope asset |
+| Evaluation latency after receiving observation | At most 30 seconds | Queues and comparators operating within approved capacity |
+| Alert delivery latency post-detection | At most 30 seconds after detection | Notification channel with delivery confirmation |
+| Total detection and notification time | At most 120 seconds | Encompasses steps above under specified operating conditions |
 
-Giới hạn tổng chỉ có ý nghĩa nếu giới hạn thành phần thực sự được bảo đảm. Một cron job chạy mỗi phút nhưng có thể trễ nhiều phút không tự đáp ứng khoảng cách quan sát 60 giây.
+Total bounds mean something only if component bounds are actually guaranteed. A cron job scheduled per minute that can lag by several minutes does not meet a 60-second observation interval.
 
-Có thể kết hợp sự kiện thay đổi với quét đối soát định kỳ. Sự kiện giúp giảm độ trễ; đối soát giúp phát hiện sự kiện bị mất hoặc thay đổi không đi qua đường phát sự kiện.
+Change events can combine with periodic reconciliation scans. Events reduce latency; reconciliation catches dropped events or changes bypassing event emission.
 
-> **DRIFT-DET-01:** Với các predicate bảo mật quan trọng trong phạm vi, hệ thống phải phát hiện và gửi cảnh báo trong thời hạn đã quy định. Mất sự kiện thay đổi không được làm vi phạm tồn tại vô thời hạn; vòng đối soát phải cung cấp đường phát hiện bổ sung.
+> **DRIFT-DET-01:** For critical security predicates in scope, the system must detect and send alerts within the specified deadline. Lost change events must not leave violations undetected indefinitely; reconciliation cycles must provide an additional detection path.
 
-Tiêu chí chấp nhận phải tạo sai lệch tại các thời điểm khác nhau trong chu kỳ, kể cả ngay sau lần quét, và đo thời gian cảnh báo đến nơi nhận.
+Acceptance criteria must inject drift at various points in the cycle, including immediately after a scan, and measure alert delivery time to recipients.
 
-### 6.2. Tách thời gian thay đổi, quan sát và phát hiện
+### 6.2. Separating change, observation, and detection timestamps
 
-Nên lưu các mốc:
+Record these milestones:
 
-- Lần gần nhất đã quan sát và xác nhận hợp lệ.
-- Thời điểm thay đổi nếu có bằng chứng audit đáng tin cậy.
-- Thời điểm trạng thái vi phạm được quan sát.
-- Thời điểm bộ đánh giá tạo phát hiện.
-- Thời điểm gửi cảnh báo, xác nhận tiếp nhận và hoàn tất xử lý.
+- Last time observed and confirmed valid.
+- Change timestamp if reliable audit evidence exists.
+- Timestamp when the violating state was observed.
+- Timestamp when the evaluator created the finding.
+- Alert sent, acknowledged, and remediation-completed timestamps.
 
-Nếu chỉ có snapshot định kỳ, thường chỉ biết vi phạm xuất hiện trong khoảng giữa lần quan sát tốt và lần quan sát lỗi. Không gọi thời điểm phát hiện là thời điểm chính xác kẻ tấn công sửa cấu hình.
+With periodic snapshots alone, you typically know only that the violation appeared between the last good observation and the failing observation. Never call the detection timestamp the exact moment an attacker modified configuration.
 
-Nguồn thời gian và sai lệch đồng hồ phải phù hợp với độ chính xác cần đo. Dashboard cần thể hiện độ mới của bằng chứng, không chỉ thời điểm giao diện được mở.
+Time sources and clock skew must fit required measurement accuracy. Dashboards must display evidence freshness, not merely when the UI was opened.
 
-### 6.3. Phân loại theo tác động, không chỉ số trường khác nhau
+### 6.3. Classifying by impact, not field count alone
 
-Một thay đổi một ký tự làm tắt xác thực có thể nghiêm trọng hơn hàng trăm khác biệt về nhãn triển khai.
+A single-character change disabling authentication can be far more severe than hundreds of deployment-label differences.
 
-Phân loại nên xét:
+Classification should weigh:
 
-- Tài sản và dữ liệu bị ảnh hưởng.
-- Khả năng truy cập từ nguồn không đáng tin cậy.
-- Quyền mới được cấp hoặc kiểm soát đã bị mất.
-- Số tenant, instance và khu vực liên quan.
-- Có dấu hiệu thay đổi trái phép hoặc credential bị lộ không.
-- Trạng thái có thuộc ngoại lệ hoặc cửa sổ phát hành hợp lệ không.
+- Affected assets and data.
+- Reachability from untrusted sources.
+- Newly granted privileges or lost controls.
+- Number of tenants, instances, and regions involved.
+- Signs of unauthorized changes or exposed credentials.
+- Whether the state falls under a valid exception or release window.
 
-Không tự hạ mức độ chỉ vì thay đổi đến từ một tài khoản quản trị. Tài khoản đó có thể bị chiếm hoặc đã thao tác sai.
+Never automatically downgrade severity merely because the change came from an admin account. That account could be compromised or misoperated.
 
-### 6.4. Phát hiện lặp, ngoại lệ và chống che giấu
+### 6.4. Repeated detections, exceptions, and preventing concealment
 
-Mỗi phát hiện cần định danh ổn định theo tài sản, predicate và phạm vi để liên kết các lần quan sát. Khi vi phạm vẫn tồn tại, không nên tạo vô hạn ticket độc lập; nhưng vẫn phải cập nhật thời gian và bằng chứng mới.
+Each finding needs a stable identifier by asset, predicate, and scope to correlate observations. While a violation persists, avoid spawning unlimited separate tickets; still update timestamps and fresh evidence.
 
-Ngoại lệ chỉ được áp dụng khi khớp đủ điều kiện, chưa hết hạn và có chủ sở hữu. Không dùng wildcard rộng để bỏ qua mọi sai lệch của một môi trường chỉ vì đang phát hành.
+Exceptions apply only when all conditions match, unexpired, and owned. Never use broad wildcards to ignore all drift in an environment merely because a release is underway.
 
-> **DRIFT-EXC-01:** Ngoại lệ phải có phạm vi và thời hạn bắt buộc. Sau khi hết hạn, sai lệch còn tồn tại phải được đánh giá lại và phát tín hiệu theo chính sách, không được tự gia hạn hoặc tự trở thành baseline.
+> **DRIFT-EXC-01:** Exceptions must have mandatory scope and expiration. Past expiration, persisting drift must be re-evaluated and signaled per policy, never auto-renewed or automatically promoted into the baseline.
 
-Đóng ticket thủ công không đồng nghĩa tài nguyên đã được khắc phục. Cần phân biệt trạng thái công việc và trạng thái kỹ thuật đang quan sát.
+Manually closing a ticket does not mean the resource was remediated. Distinguish workflow status from observed technical state.
 
-## 7. Khắc phục và phục hồi có kiểm soát
+## 7. Controlled remediation and recovery
 
-### 7.1. Chọn phản ứng theo mức độ và khả năng đảo ngược
+### 7.1. Choosing responses by severity and reversibility
 
-Có thể sử dụng ba hướng:
+Three approaches can be used:
 
-1. **Cảnh báo và điều tra:** phù hợp khi chưa đủ bằng chứng hoặc thay đổi có nhiều phụ thuộc.
-2. **Cách ly hoặc giảm tác động:** chặn nguồn truy cập, dừng tác vụ mới hoặc loại instance khỏi nhận lưu lượng theo chính sách.
-3. **Khôi phục cấu hình:** áp dụng trạng thái đã được phê duyệt khi điều kiện an toàn được đáp ứng.
+1. **Alert and investigate:** suitable when evidence is incomplete or changes carry complex dependencies.
+2. **Isolate or reduce impact:** block access sources, stop new tasks, or drain instances from traffic per policy.
+3. **Restore configuration:** apply the approved state once safety conditions are met.
 
-Không mặc định mọi drift đều phải tự động sửa. Một thao tác reset có thể làm mất dữ liệu, khởi động lại hàng loạt instance hoặc phục hồi credential đã bị thu hồi.
+Do not assume every drift should be auto-fixed. A reset operation can lose data, mass-restart instances, or restore revoked credentials.
 
-Nếu bí mật cũ đã lộ, “quay về giá trị baseline cũ” có thể đưa hệ thống trở lại trạng thái nguy hiểm. Khi đó cần cập nhật cấu hình mong muốn qua quy trình được kiểm soát và cấp credential mới.
+If an old secret was exposed, "reverting to the old baseline value" can push the system back into danger. Update desired configuration through a controlled workflow and provision new credentials instead.
 
-### 7.2. Điều kiện cho tự khắc phục
+### 7.2. Conditions for automated remediation
 
-> **DRIFT-REM-01:** Tự khắc phục chỉ được thực hiện với loại sai lệch, tài nguyên và trường cấu hình nằm trong danh sách cho phép. Trước khi ghi, phải kiểm tra điều kiện hiện tại, phiên bản mong muốn và xung đột; sau khi ghi phải xác minh lại bằng trạng thái hiệu lực hoặc bằng chứng hành vi phù hợp.
+> **DRIFT-REM-01:** Auto-remediation may execute only for allowlisted drift types, resources, and configuration fields. Prior to writing, verify current state, desired version, and conflicts; after writing, re-verify via effective state or matching behavioral evidence.
 
-Các điều kiện nên bao gồm:
+Conditions should include:
 
-- Có baseline hợp lệ và tương thích với phiên bản đang chạy.
-- Không có ngoại lệ hoặc đợt chuyển đổi hợp lệ bị thao tác đó phá vỡ.
-- Thay đổi có phạm vi giới hạn và kế hoạch xử lý nếu thất bại.
-- Không yêu cầu phục hồi secret đã thu hồi hoặc bỏ qua kiểm soát bắt buộc.
-- Không ghi đè một thay đổi mới hơn mà công cụ chưa đánh giá.
-- Có giới hạn số lần thử và cơ chế dừng khi xuất hiện vòng lặp.
+- Valid baseline compatible with running versions.
+- No active exception or valid rollout disrupted by the action.
+- Bounded change scope and failure-handling plan.
+- Does not require restoring revoked secrets or skipping mandatory controls.
+- Does not overwrite a newer change not yet evaluated by the tool.
+- Retry caps and circuit-breaking stops when loops appear.
 
-Có thể dùng cơ chế ghi có điều kiện dựa trên revision hoặc tương đương. Nếu trạng thái đã đổi từ lúc quan sát, phải đọc và đánh giá lại thay vì tiếp tục ghi theo dữ liệu cũ.
+Conditional writes based on revisions or equivalents can be used. If state changed since observation, re-read and re-evaluate rather than writing based on stale data.
 
-### 7.3. Tránh các bộ điều khiển liên tục ghi đè nhau
+### 7.3. Avoiding controllers continuously overwriting each other
 
-Ví dụ, một công cụ triển khai đặt cấu hình A, remediator đặt B, rồi công cụ triển khai lại đặt A. Vòng lặp này có thể tạo lỗi, tốn tài nguyên và làm audit khó đọc.
+For instance, a deployment tool sets config A, a remediator sets B, and the deployment tool resets A. Such loops cause errors, waste resources, and clutter audits.
 
-Cần chỉ rõ chủ sở hữu của từng trường, thứ tự điều phối và nguồn sự thật. Khi phát hiện xung đột lặp, phải dừng tự sửa theo chính sách, cảnh báo và giữ khả năng quan sát; không tăng vô hạn tần suất reconcile.
+Designate field owners, coordination order, and sources of truth. When repeated conflicts are detected, stop auto-fixing per policy, alert, and preserve observability; never ramp up reconciliation frequency indefinitely.
 
-Việc thay đổi một nhóm cấu hình phụ thuộc nhau cần xét thứ tự hoặc tính nguyên tử. Cập nhật trust store trước hay sau khi đổi credential, chẳng hạn, có thể ảnh hưởng khả năng kết nối trong giai đoạn chuyển tiếp.
+Changing interdependent configurations requires checking ordering or atomicity. Updating trust stores before or after credential swaps, for instance, can affect connectivity during transition.
 
-### 7.4. Xác minh sau sửa và đóng phát hiện
+### 7.4. Post-fix verification and closing findings
 
-Lời gọi API cập nhật thành công chưa chứng minh ứng dụng đã áp dụng thay đổi. Tiến trình có thể cần reload, restart hoặc chưa hết cache.
+A successful API update call does not prove the application applied the change. Processes may need reload, restart, or cache expiration.
 
-> **DRIFT-VER-01:** Phát hiện chỉ được chuyển sang trạng thái đã khắc phục khi có quan sát mới đáp ứng yêu cầu của predicate. Nếu chỉ nhận xác nhận ghi thành công, trạng thái phải thể hiện đang chờ áp dụng hoặc chưa xác minh.
+> **DRIFT-VER-01:** A finding may transition to remediated only when a fresh observation satisfies the predicate. Receiving write confirmation alone must leave status as pending application or unverified.
 
-Với sự cố bảo mật, còn cần đánh giá tác động trong khoảng cấu hình sai có hiệu lực. Sửa rule mạng không xác nhận dữ liệu chưa từng bị đọc; thu hẹp quyền không xác nhận credential chưa từng bị sử dụng trái phép.
+For security incidents, also assess impact during the window the bad configuration was active. Fixing a network rule does not confirm data was never read; narrowing permissions does not confirm credentials were never misused.
 
-### 7.5. Thay đổi khẩn cấp không phải đường bỏ qua vĩnh viễn
+### 7.5. Emergency changes are not permanent bypasses
 
-Quy trình khẩn cấp cần chỉ rõ ai được thay đổi, phạm vi, lý do, audit và thời hạn đánh giá lại. Sau xử lý ban đầu, thay đổi phải được đưa về nguồn mong muốn qua phê duyệt hoặc được hoàn nguyên có kiểm chứng.
+Emergency procedures must state who may edit, scope, rationale, audit, and re-evaluation deadline. After initial stabilization, changes must move into desired state via approval or be verifiably reverted.
 
-Không để detector tự lấy trạng thái hiện tại làm baseline chỉ vì sai lệch tồn tại lâu hoặc ticket đã được gắn nhãn “chấp nhận”. Việc sửa baseline là quyết định riêng có quyền và bằng chứng tương ứng.
+Never let detectors adopt current state as baseline simply because drift lasted a long time or a ticket was labeled "accepted." Editing the baseline is a separate decision requiring matching authority and evidence.
 
-## 8. Bằng chứng, logging và chỉ số vận hành
+## 8. Evidence, logging, and operational metrics
 
-### 8.1. Một phát hiện cần đủ dữ liệu để giải thích
+### 8.1. A finding needs sufficient data to explain
 
-Hồ sơ phát hiện nên có:
+A finding record should include:
 
-- Tài sản, môi trường và phạm vi chính sách.
-- ID predicate, phiên bản bộ so sánh và baseline.
-- Revision mong muốn và revision quan sát nếu có.
-- Kết quả: đạt, vi phạm, chưa xác định hoặc ngoại lệ hợp lệ.
-- Nguồn bằng chứng, thời điểm, độ mới và giới hạn tin cậy.
-- Khác biệt tối thiểu đã lọc dữ liệu nhạy cảm.
-- Người tiếp nhận, hành động xử lý và kết quả xác minh.
+- Asset, environment, and policy scope.
+- Predicate ID, comparator version, and baseline version.
+- Desired revision and observed revision if available.
+- Outcome: compliant, violation, undetermined, or valid exception.
+- Evidence source, timestamp, freshness, and trust limitations.
+- Minimal diff filtered of sensitive data.
+- Assignee, remediation actions, and verification result.
 
-Không lưu nguyên môi trường tiến trình hoặc toàn bộ secret để làm “bằng chứng đầy đủ”. Có thể dùng kết quả predicate, metadata nguồn và tham chiếu tới bằng chứng được kiểm soát.
+Never store full process environments or full secrets to create "complete evidence." Use predicate outcomes, source metadata, and references to controlled evidence.
 
-Kho bằng chứng và audit cần quyền đọc, quyền ghi, thời hạn lưu và bảo vệ khỏi sửa trái phép phù hợp. Người có quyền thay cấu hình không nên mặc nhiên có khả năng xóa mọi bằng chứng về chính thao tác đó.
+Evidence stores and audits need appropriate read rights, write rights, retention, and anti-tampering protections. Users authorized to change configuration should not automatically be able to erase evidence of those actions.
 
-### 8.2. Độ bao phủ phải có mẫu số
+### 8.2. Coverage requires a denominator
 
-Một tỷ lệ “100% không có drift” không có ý nghĩa nếu chỉ một phần tài sản được kiểm tra.
+A "100% drift-free" rate means little if only a fraction of assets are inspected.
 
-Nên báo cáo riêng:
+Report separately:
 
-- Số tài sản được phát hiện và số đã có baseline hợp lệ.
-- Số tài sản có quan sát còn mới trong thời hạn.
-- Số predicate quan trọng đã được đánh giá.
-- Số trường hợp vi phạm, chưa xác định và ngoại lệ.
-- Thời gian phát hiện, tiếp nhận, khắc phục và xác minh.
-- Số lần tự khắc phục thất bại hoặc xung đột.
-- Số ngoại lệ quá hạn.
+- Discovered assets and count with valid baselines.
+- Assets having valid, fresh observations within deadline.
+- Critical predicates evaluated.
+- Counts of violations, undetermined states, and exceptions.
+- Time to detect, acknowledge, remediate, and verify.
+- Auto-remediation failures or conflicts.
+- Overdue exceptions.
 
-Có thể định nghĩa tỷ lệ bao phủ quan sát là số tài sản trong phạm vi có dữ liệu hợp lệ còn mới chia cho tổng số tài sản trong phạm vi đã được đối soát. Phải công khai nguồn của mẫu số và phần chưa thể khám phá; tỷ lệ cao không chứng minh không có tài sản ngoài danh mục.
+Observation coverage can be defined as in-scope assets with valid fresh data divided by total reconciled in-scope assets. Disclose denominator sources and un-discoverable portions; high rates do not prove no uninventoried assets exist.
 
-Không dùng nhãn metric có giá trị không giới hạn như toàn bộ nội dung diff hoặc secret reference đầy đủ. Chi tiết cần điều tra có thể nằm trong kho bằng chứng có kiểm soát.
+Never use unbounded metric labels such as full diff contents or full secret references. Investigative details belong in controlled evidence stores.
 
-### 8.3. Bảo vệ chính hệ thống kiểm soát drift
+### 8.3. Protecting the drift-control system itself
 
-Cần giám sát thay đổi quyền của detector, thời gian không có quan sát, backlog xử lý, lỗi gửi cảnh báo và thay đổi danh mục. Tấn công có thể bắt đầu bằng việc vô hiệu hóa kiểm soát trước khi sửa cấu hình mục tiêu.
+Monitor changes to detector permissions, observation gaps, processing backlogs, alert delivery errors, and inventory changes. Attacks may begin by disabling controls prior to modifying target configs.
 
-> **DRIFT-OBS-01:** Việc mất quan sát hoặc mất khả năng gửi cảnh báo cho tài sản quan trọng phải tạo tín hiệu độc lập trong thời hạn đã quy định. Kết quả cũ không được tiếp tục hiển thị như bằng chứng tuân thủ hiện tại sau khi hết thời hạn.
+> **DRIFT-OBS-01:** Loss of observation or alert delivery capability for critical assets must raise an independent signal within the specified deadline. Stale results must not continue displaying as current compliance evidence past expiration.
 
-“Độc lập” cần được thiết kế cụ thể: nếu detector và bộ phát cảnh báo cùng chết thì một heartbeat được theo dõi từ hệ thống khác có thể hữu ích. Không chỉ để detector tự báo rằng nó vẫn chạy.
+"Independent" must be concretely designed: if both the detector and alert sender die together, an external heartbeat monitored by another system helps. Never rely solely on the detector self-reporting it is still running.
 
-## 9. Ma trận truy vết yêu cầu và kiểm thử
+## 9. Requirement and test traceability matrix
 
-| ID | Rủi ro được xử lý | Điểm thực thi | Tiêu chí chấp nhận tiêu biểu |
+| ID | Addressed risk | Enforcement point | Representative acceptance criteria |
 | --- | --- | --- | --- |
-| DRIFT-BAS-01 | Baseline giả hoặc sai phạm vi | Nguồn policy, phê duyệt và ánh xạ triển khai | Thay nguồn không có quyền bị từ chối; commit chưa phát hành không tự thành trạng thái mong muốn |
-| DRIFT-INV-01 | Tài sản bị bỏ ngoài phạm vi | Khám phá và đối soát inventory | Instance mới hoặc tài nguyên không có baseline xuất hiện với trạng thái cần xử lý |
-| DRIFT-CMP-01 | So sánh sai ngữ nghĩa | Parser và bộ đánh giá | Thứ tự không mang nghĩa không gây nhiễu; thứ tự rule có nghĩa không bị xóa khác biệt |
-| DRIFT-EFF-01 | File đúng nhưng runtime sai | Thu thập nhiều lớp và giao diện runtime tối thiểu | Biến môi trường hoặc cache cũ làm mất kiểm soát được phát hiện |
-| DRIFT-DET-01 | Vi phạm tồn tại quá lâu | Sự kiện, quét đối soát và pipeline cảnh báo | Sai lệch sau lần quét và khi mất sự kiện vẫn được phát hiện trong thời hạn |
-| DRIFT-EXC-01 | Ngoại lệ thành bỏ qua vĩnh viễn | Bộ đánh giá và quy trình ngoại lệ | Ngoại lệ sai phạm vi không khớp; ngoại lệ hết hạn không tiếp tục che vi phạm |
-| DRIFT-PRIV-01 | Công cụ kiểm soát trở thành đường ghi trái phép | IAM và credential workload | Detector không sửa được tài nguyên; remediator chỉ sửa phạm vi được phép |
-| DRIFT-REM-01 | Khắc phục sai hoặc ghi đè thay đổi mới | Bộ điều phối khắc phục | Xung đột revision làm dừng ghi và đánh giá lại; retry bị giới hạn |
-| DRIFT-VER-01 | Đóng phát hiện khi chưa có hiệu lực | Thu thập lại và máy trạng thái xử lý | API báo thành công nhưng runtime chưa đổi vẫn chưa được coi là đã khắc phục |
-| DRIFT-OBS-01 | Mất giám sát nhưng báo tuân thủ | Heartbeat, độ mới và dashboard | Thu hồi quyền đọc hoặc ngắt collector tạo trạng thái chưa xác định và cảnh báo |
+| DRIFT-BAS-01 | Forged or mis-scoped baseline | Policy source, approvals, and deploy mapping | Unauthorized source swaps rejected; unreleased commits do not auto-become desired state |
+| DRIFT-INV-01 | Assets omitted from scope | Discovery and inventory reconciliation | New instances or baseline-less resources surface needing action |
+| DRIFT-CMP-01 | Semantic miscomparison | Parser and evaluator | Semantically insignificant ordering causes no noise; meaningful rule ordering diffs preserved |
+| DRIFT-EFF-01 | File right yet runtime wrong | Multi-layer collection and minimal runtime interface | Env vars or stale caches disabling controls are detected |
+| DRIFT-DET-01 | Violations persist too long | Events, reconciliation scans, and alert pipeline | Post-scan drift and dropped-event drift still detected within deadline |
+| DRIFT-EXC-01 | Exceptions become permanent ignores | Evaluator and exception workflow | Out-of-scope exceptions do not match; expired exceptions stop masking violations |
+| DRIFT-PRIV-01 | Control tools become unauthorized write paths | IAM and workload credentials | Detectors cannot modify resources; remediators edit only permitted scope |
+| DRIFT-REM-01 | Wrong fixes or overwriting new changes | Remediation orchestrator | Revision conflicts halt writes and re-evaluate; retries bounded |
+| DRIFT-VER-01 | Closing findings before taking effect | Re-collection and processing state machine | API success with unchanged runtime is not yet marked remediated |
+| DRIFT-OBS-01 | Monitoring lost yet reports compliant | Heartbeats, freshness, and dashboards | Revoking read rights or stopping collectors yields undetermined state and alerts |
 
-Các ID bổ sung trong bảng cần được mở rộng thành yêu cầu đầy đủ trong đặc tả triển khai, với chủ sở hữu, thời hạn, mức ưu tiên và vị trí lưu bằng chứng.
+Additional IDs in the table should be expanded into full requirements in implementation specs with owners, deadlines, priorities, and evidence locations.
 
-Mỗi tiêu chí nên kiểm tra cả kết quả kỹ thuật lẫn tác động nghiệp vụ cần bảo vệ. Ví dụ, phát hiện cấu hình xác thực đã đổi là một bằng chứng; xác nhận request trái phép không còn tạo tác động sau khắc phục là bằng chứng khác.
+Each criterion should test both technical results and protected business impact. Detecting auth config changed is one piece of evidence; confirming unauthorized requests create no side effects post-remediation is another.
 
-## 10. Đưa kiểm soát drift vào vòng đời phát triển
+## 10. Embedding drift control in the development lifecycle
 
-### 10.1. Khi xác định yêu cầu và thiết kế
+### 10.1. During requirements and design
 
-Bắt đầu từ các bất biến bảo mật: điều gì phải luôn đúng để bảo vệ dữ liệu, quyền và khả dụng. Ánh xạ từng bất biến tới cấu hình, nguồn dữ liệu và điểm thực thi.
+Start from security invariants: what must always hold to protect data, permissions, and availability. Map each invariant to configurations, data sources, and enforcement points.
 
-Với mỗi predicate, cần trả lời:
+For each predicate, answer:
 
-- Có thể quan sát được bằng cách nào mà không lộ dữ liệu?
-- Có thể phát hiện thiếu hoặc sai bằng chứng không?
-- Khi sai thì chỉ cảnh báo hay cần hạn chế tác động?
-- Khắc phục có thể gây gián đoạn hoặc mất dữ liệu không?
-- Ai chịu trách nhiệm khi nguồn mong muốn và trạng thái khẩn cấp xung đột?
+- How can it be observed without leaking data?
+- Can missing or invalid evidence be detected?
+- When wrong, merely alert or restrict impact?
+- Could remediation cause outages or data loss?
+- Who resolves conflicts between desired sources and emergency states?
 
-Nếu không có cách quan sát đáng tin cậy, cần ghi thành khoảng trống thiết kế thay vì đánh dấu “sẽ giám sát”.
+If no reliable observation path exists, record a design gap rather than marking "will monitor."
 
-### 10.2. Trong phát triển và triển khai
+### 10.2. During development and deployment
 
-Kiểm tra cấu hình trước triển khai giúp chặn lỗi sớm, nhưng không thay thế quan sát sau triển khai. Ngược lại, khả năng tự sửa runtime không thay thế yêu cầu kiểm soát thay đổi ở pipeline.
+Pre-deployment config checks catch bugs early without replacing post-deployment observation. Conversely, runtime auto-remediation does not replace pipeline change controls.
 
-Trong một đợt phát hành, tập revision được phép phải gắn với cohort và thời hạn. Sau khi kết thúc chuyển đổi, revision cũ không còn được chấp nhận chỉ vì từng hợp lệ trước đó.
+During a release, allowed revision sets must bind to cohorts and deadlines. Once transition ends, old revisions are no longer accepted merely for having been valid earlier.
 
-Có thể yêu cầu tài sản mới đạt các kiểm tra bảo mật quan trọng trước khi nhận lưu lượng. Với phần không thể kiểm tra ngay, cần quy định trạng thái chờ, thời hạn và người chịu trách nhiệm.
+New assets may be required to pass critical security checks before receiving traffic. For checks impossible immediately, specify pending state, deadline, and accountable owner.
 
-### 10.3. Các phép thử cần ưu tiên
+### 10.3. Priority tests
 
-Các phép thử có ý nghĩa bao gồm:
+Meaningful tests include:
 
-1. File đúng nhưng biến môi trường ghi đè sang giá trị vi phạm.
-2. Cấu hình control plane mới nhưng một instance giữ cache cũ.
-3. Đổi role workload để cấp thêm quyền, sau đó kiểm tra quyền hiệu lực.
-4. Thêm tài sản ngoài pipeline hoặc ngoài tập được quét ban đầu.
-5. Làm mất sự kiện thay đổi và xác nhận quét đối soát vẫn phát hiện.
-6. Thu hồi quyền đọc của detector hoặc ngắt nguồn runtime.
-7. Đưa dữ liệu sai schema, thiếu trường hoặc phiên bản chưa hỗ trợ.
-8. Xoay vòng secret hợp lệ mà không đưa giá trị secret vào log hoặc bằng chứng.
-9. Cho ngoại lệ hết hạn trong khi vi phạm vẫn còn.
-10. Tạo thay đổi đồng thời ngay trước lúc remediator ghi.
-11. Cho API cập nhật thành công nhưng trì hoãn reload để kiểm tra trạng thái xác minh.
-12. Mô phỏng vòng lặp giữa hai bộ điều khiển và kiểm tra cơ chế dừng.
+1. File right yet environment variable overrides to violating value.
+2. New control plane config yet one instance holds stale cache.
+3. Alter workload role to grant extra permissions, then verify effective permissions.
+4. Add an asset outside the pipeline or initial scan set.
+5. Drop change events and confirm reconciliation scans still detect.
+6. Revoke detector read permissions or disconnect runtime sources.
+7. Feed malformed schema, missing fields, or unsupported versions.
+8. Perform valid secret rotation without putting secret values in logs or evidence.
+9. Let an exception expire while the violation remains.
+10. Trigger concurrent changes right before remediator writes.
+11. Have update API succeed yet delay reload to verify verification state.
+12. Simulate a loop between two controllers and verify stopping mechanisms.
 
-Phép thử ảnh hưởng quyền, mạng hoặc kiểm soát xác thực phải dùng môi trường cô lập và dữ liệu thử nghiệm phù hợp. Bằng chứng cần đo được cả đường phát hiện, nơi nhận cảnh báo và hành vi sau phục hồi.
+Tests affecting permissions, networks, or auth controls must use isolated environments and appropriate test data. Evidence must measure detection paths, alert targets, and post-recovery behavior.
 
-### 10.4. Khi vận hành và thay đổi hệ thống
+### 10.4. During operations and system changes
 
-Đánh giá lại predicate khi nâng cấp ứng dụng, đổi thứ tự ưu tiên cấu hình, thêm nền tảng, chuyển secret manager hoặc thay mô hình quyền. Một bộ so sánh đúng với schema cũ có thể bỏ sót khác biệt của schema mới.
+Re-evaluate predicates on app upgrades, config precedence shifts, platform additions, secret manager swaps, or permission model changes. A comparator accurate for an old schema can miss differences in a new schema.
 
-Dọn các ngoại lệ và tài sản đã ngừng hoạt động theo quy trình có audit. Khi bỏ một nguồn thu thập, phải xác nhận các yêu cầu phụ thuộc vẫn có bằng chứng thay thế; không âm thầm giảm phạm vi để làm chỉ số đẹp hơn.
+Retire expired exceptions and decommissioned assets via audited workflows. When dropping a collection source, confirm dependent requirements retain alternate evidence; never silently shrink scope to improve metrics.
 
-## 11. Bài tập áp dụng
+## 11. Practice exercise
 
-Một dịch vụ tài liệu có ba khu vực triển khai. Nhóm vận hành cho biết file cấu hình trong kho mã luôn đúng, nhưng đôi khi một instance mở log chi tiết và một rule storage cho phép truy cập rộng hơn dự kiến.
+A document service has three deployment regions. Operations reports that config files in the repository are always right, yet occasionally an instance turns on verbose logging and a storage rule permits broader access than intended.
 
-Hãy xây dựng đặc tả gồm:
+Build a specification containing:
 
-1. Baseline cho xác thực, quyền storage, logging và đường quản trị.
-2. Ánh xạ cấu hình mong muốn theo môi trường, khu vực và phiên bản phát hành.
-3. Nguồn quan sát control plane, runtime và hành vi cho từng yêu cầu.
-4. Tám yêu cầu có ID, chủ sở hữu, thời hạn và tiêu chí chấp nhận.
-5. Quy tắc phân biệt vi phạm, ngoại lệ, chuyển đổi hợp lệ và thiếu bằng chứng.
-6. Chính sách tự khắc phục, xử lý xung đột và xác minh sau sửa.
-7. Một kịch bản kiểm thử mất sự kiện, một kịch bản collector mất quyền và một kịch bản secret xoay vòng.
-8. Báo cáo độ bao phủ với mẫu số rõ ràng và phần chưa quan sát được.
+1. Baselines for authentication, storage permissions, logging, and management paths.
+2. Desired configuration mapping per environment, region, and release version.
+3. Control plane, runtime, and behavioral observation sources for each requirement.
+4. Eight requirements with IDs, owners, deadlines, and acceptance criteria.
+5. Rules distinguishing violations, exceptions, valid rollouts, and missing evidence.
+6. Policies for auto-remediation, conflict handling, and post-fix verification.
+7. One dropped-event test scenario, one collector-permission-loss scenario, and one secret-rotation scenario.
+8. Coverage reporting with clear denominators and unobservable portions.
 
-Đặc tả cần giải thích được vì sao kho mã đúng chưa đủ, vì sao dữ liệu cũ không chứng minh trạng thái hiện tại và bằng chứng nào cho phép đóng một phát hiện. Khi các câu trả lời gắn với rủi ro, điểm thực thi và hành vi đo được, kiểm soát configuration drift trở thành một phần có thể kiểm chứng của yêu cầu bảo mật trong suốt vòng đời hệ thống.
+The specification must explain why a clean repository is insufficient, why stale data does not prove current compliance, and what evidence permits closing a finding. When answers link to risks, enforcement points, and measurable behavior, configuration drift control becomes a verifiable part of security requirements throughout the system lifecycle.

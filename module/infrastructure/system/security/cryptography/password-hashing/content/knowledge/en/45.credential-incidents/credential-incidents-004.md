@@ -1,93 +1,93 @@
-# Thu hồi session khi xảy ra sự cố credential
+# Session revocation during a credential incident
 
-Khi mật khẩu hoặc thông tin xác thực của người dùng bị lộ, đội ngũ vận hành cần chấm dứt những phiên đăng nhập mà kẻ tấn công có thể đang sử dụng. Việc này được gọi là thu hồi session. Nếu chỉ yêu cầu người dùng đổi mật khẩu mà các session cũ vẫn còn hiệu lực, người đang nắm cookie phiên hoặc refresh token bị đánh cắp có thể tiếp tục truy cập.
+When user passwords or credentials are exposed, operations teams need to terminate active login sessions that an attacker might be using. This is called session revocation. If users are only asked to change their passwords while old sessions remain valid, someone holding a stolen session cookie or refresh token can continue accessing the account.
 
-Thu hồi session là một phần của quy trình ứng phó sự cố credential. Nó cần phối hợp với việc xác minh phạm vi lộ lọt, đặt lại mật khẩu khi cần, bảo vệ phương thức khôi phục tài khoản, kiểm tra MFA và ghi nhận hoạt động đáng ngờ. Password hashing bảo vệ mật khẩu đã lưu trước nguy cơ đoán ngoại tuyến; session revocation xử lý quyền truy cập đã được cấp sau khi xác thực. Hai lớp này giải quyết hai giai đoạn khác nhau của vòng đời thông tin xác thực.
+Session revocation is part of the credential incident response workflow. It must be coordinated with verifying the exposure scope, resetting passwords when needed, protecting account recovery methods, auditing MFA, and recording suspicious activity. Password hashing protects stored passwords against offline guessing; session revocation addresses access already granted after authentication. These two layers address different stages of the credential lifecycle.
 
-## 1. Hiểu đúng những gì cần thu hồi
+## 1. Understanding what needs to be revoked
 
-Một tài khoản có thể có nhiều loại thông tin cho phép tiếp tục truy cập. Thu hồi một cookie trong trình duyệt không nhất thiết thu hồi token khác trên thiết bị khác hoặc token đã được sao chép ra ngoài.
+An account may have multiple types of credentials that allow continued access. Revoking a cookie in one browser does not necessarily revoke tokens on other devices or tokens copied externally.
 
-| Thành phần | Vai trò | Cách thu hồi thường dùng |
+| Component | Role | Common revocation method |
 |---|---|---|
-| Session cookie và session server-side | Đại diện cho phiên đăng nhập của trình duyệt | Xóa hoặc đánh dấu session ID hết hiệu lực trong kho session; gửi cookie hết hạn cho trình duyệt hiện tại |
-| Opaque access token | Token ngẫu nhiên được máy chủ tra cứu | Đánh dấu token bị thu hồi hoặc xóa bản ghi token |
-| JWT access token | Token tự chứa thông tin xác thực, thường được xác minh bằng chữ ký | Dùng danh sách thu hồi, phiên bản token/tài khoản hoặc kiểm tra trạng thái tập trung; nếu không có kiểm tra này, token thường còn hiệu lực đến `exp` |
-| Refresh token | Dùng để cấp access token mới | Thu hồi refresh token và toàn bộ token family liên quan khi có dấu hiệu bị đánh cắp |
-| Remember-me token | Duy trì đăng nhập lâu dài trên thiết bị | Thu hồi token và bản ghi thiết bị tương ứng |
-| API key hoặc personal access token | Cấp quyền truy cập cho ứng dụng hoặc tích hợp | Thu hồi đúng key bị ảnh hưởng; xem xét toàn bộ key nếu phạm vi lộ lọt không rõ |
-| Recovery code hoặc yếu tố khôi phục | Cho phép khôi phục hoặc vượt qua một bước xác minh | Vô hiệu hóa mã đã dùng hoặc nghi bị lộ; tạo lại bộ mã và yêu cầu xác minh chủ tài khoản |
+| Session cookie and server-side session | Represents a browser login session | Delete or mark the session ID invalid in the session store; send an expired cookie to the current browser |
+| Opaque access token | Random token looked up by the server | Mark token revoked or delete the token record |
+| JWT access token | Self-contained credential token, typically verified by signature | Use a revocation list, token/account version, or centralized state check; without such checks, tokens typically remain valid until `exp` |
+| Refresh token | Used to issue new access tokens | Revoke the refresh token and its entire token family when theft is indicated |
+| Remember-me token | Maintains long-lived login on a device | Revoke the token and corresponding device record |
+| API key or personal access token | Grants access to applications or integrations | Revoke the affected key; review all keys if exposure scope is unclear |
+| Recovery code or recovery factor | Permits account recovery or bypassing a verification step | Invalidate used or potentially exposed codes; regenerate code sets and require account owner verification |
 
-Session, access token và refresh token có vòng đời khác nhau. Một hệ thống có thể thu hồi session cookie nhưng vẫn để refresh token hoạt động; khi đó thiết bị cũ có thể nhận access token mới. Vì vậy, trước khi thao tác, cần lập danh sách tất cả cơ chế cấp và duy trì quyền truy cập của ứng dụng.
+Sessions, access tokens, and refresh tokens have different lifecycles. A system might revoke a session cookie while leaving refresh tokens active; in that case, an old device can still obtain new access tokens. Therefore, before taking action, inventory every mechanism the application uses to issue and maintain access.
 
-## 2. Phân biệt sự cố mật khẩu và sự cố session
+## 2. Distinguishing password incidents from session incidents
 
-Không phải mọi sự cố credential đều có cùng nguyên nhân. Cách xử lý cần dựa trên bằng chứng và phạm vi ảnh hưởng:
+Not all credential incidents have the same cause. Handling must be grounded in evidence and impact scope:
 
-- **Mật khẩu bị lộ hoặc hash bị đánh cắp:** kẻ tấn công có thể thử mật khẩu trực tuyến hoặc đoán hash ngoại tuyến. Đánh giá mức độ yếu của mật khẩu và cấu hình KDF, yêu cầu đặt lại mật khẩu khi cần, thu hồi session và refresh token, đồng thời kiểm tra các tài khoản có thể dùng lại mật khẩu.
-- **Cookie session hoặc access token bị đánh cắp:** kẻ tấn công có thể đã có quyền truy cập mà không cần biết mật khẩu. Thu hồi token/session bị ảnh hưởng ngay, điều tra cách token bị lộ và cân nhắc buộc xác thực lại. Đổi mật khẩu đơn thuần không đảm bảo token đã bị đánh cắp mất hiệu lực.
-- **Refresh token bị đánh cắp:** kẻ tấn công có thể tiếp tục lấy access token mới. Thu hồi refresh token và các token con trong cùng family, kiểm tra việc xoay vòng token và phát hiện tái sử dụng token cũ.
-- **Tài khoản bị chiếm quyền:** xác minh cả mật khẩu, email/số điện thoại khôi phục, MFA, thiết bị tin cậy, API key và quyền quản trị. Kẻ tấn công có thể đã thay đổi các phương thức khôi phục để giữ quyền truy cập sau khi mật khẩu được đổi.
-- **Chỉ có nhiều lần đăng nhập sai:** đây là tín hiệu cần điều tra, chưa tự nó chứng minh tài khoản đã bị chiếm quyền. Áp dụng rate limit và xác minh bổ sung theo chính sách, tránh khóa tài khoản hợp lệ hàng loạt mà không có đánh giá.
+- **Exposed password or stolen hash:** attackers may try passwords online or guess hashes offline. Evaluate password weakness and KDF configuration, require password resets when necessary, revoke sessions and refresh tokens, and check accounts that may have reused passwords.
+- **Stolen session cookie or access token:** attackers may already have access without knowing the password. Revoke affected tokens/sessions immediately, investigate how the token leaked, and consider forcing re-authentication. Changing the password alone does not guarantee stolen tokens are invalidated.
+- **Stolen refresh token:** attackers can continue minting new access tokens. Revoke the refresh token and child tokens in the same family, audit token rotation, and check for reuse detection of old tokens.
+- **Account takeover:** verify password, recovery email/phone, MFA, trusted devices, API keys, and administrative permissions. Attackers may have altered recovery methods to retain access after a password change.
+- **Only multiple failed logins:** this is a signal to investigate, not proof by itself that an account was compromised. Apply rate limiting and additional verification per policy, avoiding mass lockout of legitimate accounts without assessment.
 
-Khi cơ sở dữ liệu chứa password hash bị lộ, không được giả định rằng mọi mật khẩu đều đã bị giải mã. Tuy vậy, cần đánh giá thuật toán, tham số, salt, pepper và độ phổ biến của mật khẩu yếu để xác định mức độ khẩn cấp. Việc thu hồi session không thay thế quy trình xử lý lộ dữ liệu hash.
+When a database containing password hashes is exposed, do not assume every password has been cracked. Still, evaluate the algorithm, parameters, salts, pepper, and prevalence of weak passwords to determine urgency. Session revocation does not replace the hash breach response process.
 
-## 3. Chuẩn bị cơ chế thu hồi trước sự cố
+## 3. Preparing revocation mechanisms before an incident
 
-Thu hồi session chỉ đáng tin cậy khi ứng dụng có thể nhận biết một phiên đã hết hiệu lực ở mọi instance. Cần thiết kế cơ chế này trước khi có sự cố.
+Session revocation is only reliable when the application can recognize an invalidated session across all instances. This mechanism must be designed prior to an incident.
 
-### Session lưu phía máy chủ
+### Server-side sessions
 
-Với session server-side, cookie thường mang một session ID ngẫu nhiên, khó đoán. Máy chủ tra cứu session ID trong kho dữ liệu để lấy trạng thái đăng nhập. Khi thu hồi, hệ thống xóa bản ghi hoặc đặt trạng thái `revoked`, đồng thời bảo đảm mọi instance đều nhìn thấy thay đổi.
+With server-side sessions, cookies typically carry a random, unpredictable session ID. The server looks up the session ID in a data store to retrieve authentication state. Upon revocation, the system deletes the record or sets its state to `revoked`, ensuring all instances observe the change.
 
-Một số nguyên tắc thiết kế:
+Key design principles:
 
-- Sinh session ID bằng bộ sinh số ngẫu nhiên mật mã và đủ entropy.
-- Lưu session ID trong cookie có thuộc tính `Secure`, `HttpOnly` và `SameSite` phù hợp; giới hạn `Path` và `Domain` ở mức cần thiết.
-- Có thời gian hết hạn tuyệt đối và thời gian hết hạn do không hoạt động.
-- Xoay session ID sau đăng nhập, nâng quyền hoặc thay đổi trạng thái xác thực để giảm nguy cơ session fixation.
-- Có chỉ mục hoặc cơ chế truy vấn để thu hồi toàn bộ session của một tài khoản mà không cần biết từng cookie đang nằm trên thiết bị nào.
-- Nếu lưu token ở dạng có thể tra cứu, cân nhắc chỉ lưu digest của token trong kho dữ liệu; không ghi giá trị bearer token thô vào log.
+- Generate session IDs with a cryptographic random number generator and sufficient entropy.
+- Store session IDs in cookies with `Secure`, `HttpOnly`, and appropriate `SameSite` attributes; scope `Path` and `Domain` minimally as required.
+- Enforce both absolute expiration and idle timeout.
+- Rotate session IDs after login, privilege elevation, or authentication state changes to reduce session fixation risk.
+- Maintain an index or query mechanism to revoke all sessions for an account without knowing individual cookies on each device.
+- When storing tokens in a lookupable form, consider storing only the token digest in the data store; never log raw bearer token values.
 
-Xóa cookie ở trình duyệt hiện tại chỉ làm trình duyệt đó ngừng gửi cookie. Nếu bản ghi session phía máy chủ vẫn còn hiệu lực, cookie đã sao chép ở thiết bị khác vẫn có thể sử dụng được. Do đó, thao tác thu hồi phải vô hiệu hóa trạng thái phía máy chủ; việc gửi `Set-Cookie` hết hạn chỉ là bước dọn dữ liệu ở client.
+Deleting a cookie in the current browser only stops that browser from sending the cookie. If the server-side session record remains valid, a cookie copied to another device can still be used. Consequently, revocation must invalidate server-side state; sending an expired `Set-Cookie` header is merely client-side cleanup.
 
-### JWT và token tự chứa
+### JWTs and self-contained tokens
 
-JWT access token thường được xác minh bằng chữ ký và trường thời hạn `exp`. Nếu mọi request chỉ kiểm tra chữ ký và thời hạn, máy chủ không có thông tin mới để biết token vừa bị thu hồi. Token đó có thể tiếp tục dùng đến khi hết hạn.
+JWT access tokens are typically verified via signature and the `exp` expiration claim. If every request checks only signature and expiration, servers lack fresh information indicating the token was just revoked. That token can continue to be used until expiration.
 
-Các cách triển khai phổ biến:
+Common implementation patterns:
 
-- **Access token thời hạn ngắn:** giảm khoảng thời gian token bị đánh cắp còn sử dụng được. Cần cân bằng giữa mức độ rủi ro, trải nghiệm người dùng và tải cấp token.
-- **Denylist theo `jti`:** lưu mã định danh token bị thu hồi đến khi token hết hạn. Mỗi request cần tra cứu trạng thái hoặc dùng cache có đồng bộ; không đưa token nguyên vẹn vào denylist.
-- **Token version hoặc session version:** lưu một phiên bản hiện hành cho tài khoản. Token mang phiên bản được cấp; khi thu hồi tất cả phiên, tăng phiên bản. Middleware so sánh phiên bản token với giá trị hiện hành.
-- **Kiểm tra trạng thái tập trung:** API gateway hoặc dịch vụ xác thực tra cứu trạng thái token/session. Cách này cho hiệu lực thu hồi nhanh nhưng bổ sung dependency và độ trễ cho request.
+- **Short-lived access tokens:** shrink the window during which a stolen token remains usable. Must balance risk level, user experience, and token issuance load.
+- **Denylist by `jti`:** store revoked token identifiers until token expiration. Every request must look up state or use a synchronized cache; do not put intact tokens into the denylist.
+- **Token version or session version:** store a current version on the account. Tokens carry the issued version; when revoking all sessions, increment the version. Middleware compares the token version against the current value.
+- **Centralized state check:** an API gateway or auth service looks up token/session status. This yields fast revocation effect but adds a dependency and latency per request.
 
-Chỉ tăng `token_version` có hiệu quả nếu mọi đường xác thực đều kiểm tra phiên bản mới nhất hoặc một cache có giới hạn trễ rõ ràng. Nếu một dịch vụ vẫn chấp nhận JWT chỉ dựa trên chữ ký, token cũ vẫn có thể đi qua dịch vụ đó.
+Incrementing `token_version` is only effective if all verification paths check the latest version or a cache with a bounded propagation delay. If any service still accepts JWTs based solely on signature, old tokens can still pass through that service.
 
 ### Refresh token rotation
 
-Refresh token nên được xoay vòng mỗi khi sử dụng. Máy chủ lưu trạng thái token family, đánh dấu token cũ đã dùng và cấp token mới. Nếu một token cũ bị dùng lại sau khi đã xoay vòng, đây có thể là dấu hiệu token bị sao chép. Khi phát hiện reuse, thu hồi family tương ứng và yêu cầu người dùng xác thực lại.
+Refresh tokens should be rotated upon every use. The server tracks token family state, marks old tokens as used, and issues a new token. If an old token is reused after rotation, this can indicate token duplication. Upon detecting reuse, revoke the corresponding family and require the user to re-authenticate.
 
-Kho refresh token cần hỗ trợ thu hồi theo tài khoản, thiết bị và family. Việc thu hồi phải đồng bộ với các dịch vụ cấp token để kẻ tấn công không thể dùng refresh token cũ tạo access token mới sau khi sự cố được xử lý.
+The refresh token store must support revocation by account, device, and family. Revocation must synchronize with token-issuing services so attackers cannot use an old refresh token to mint new access tokens after an incident is handled.
 
-## 4. Quy trình thu hồi khi phát hiện sự cố
+## 4. Revocation workflow when an incident is detected
 
-Quy trình dưới đây áp dụng cho sự cố đã có cơ sở tin cậy rằng thông tin xác thực hoặc session có thể bị lộ. Các bước cụ thể cần được điều chỉnh theo hệ thống và mức độ ảnh hưởng.
+The following workflow applies to incidents with credible grounds that credentials or sessions may be exposed. Specific steps must be tailored to the system and impact level.
 
-1. **Xác nhận tín hiệu và phạm vi:** xác định tài khoản, loại token, thời điểm bắt đầu, nguồn phát hiện và các hệ thống liên quan. Bảo toàn log cần thiết theo quy trình điều tra, nhưng không sao chép token bí mật vào ticket hoặc kênh trao đổi.
-2. **Ngăn truy cập tiếp diễn:** thu hồi session, access token có thể thu hồi, refresh token family và remember-me token bị ảnh hưởng. Nếu phạm vi không thể xác định, áp dụng thu hồi toàn bộ session của tài khoản.
-3. **Bảo vệ khả năng khôi phục:** xác minh chủ tài khoản qua kênh đáng tin cậy. Nếu mật khẩu bị lộ hoặc có nguy cơ bị đoán, yêu cầu đặt lại mật khẩu; vô hiệu hóa recovery code nghi bị lộ và rà soát MFA, email/số điện thoại khôi phục.
-4. **Kiểm tra quyền truy cập bổ sung:** xem xét API key, personal access token, thiết bị tin cậy, quyền ứng dụng bên thứ ba và thay đổi thông tin tài khoản. Thu hồi các quyền cấp thêm có liên quan.
-5. **Xác nhận hiệu lực thu hồi:** thử truy cập bằng session cũ và refresh token cũ trong môi trường kiểm soát. Kiểm tra trên nhiều instance, gateway và vùng triển khai để bảo đảm không còn đường xác thực chấp nhận token.
-6. **Theo dõi tái sử dụng:** tìm các request tiếp tục dùng token đã thu hồi, lần đăng nhập mới từ nguồn bất thường và nỗ lực khôi phục quyền truy cập. Gắn sự kiện với mã sự cố để điều tra.
-7. **Khôi phục an toàn:** hướng dẫn người dùng đăng nhập lại qua quy trình xác minh phù hợp, tạo session mới và theo dõi tài khoản trong khoảng thời gian tăng cường.
-8. **Đóng sự cố và cải tiến:** ghi lại nguyên nhân, phạm vi, thời gian từ phát hiện đến thu hồi, số session/token đã vô hiệu hóa và các điểm cần cải thiện.
+1. **Confirm signal and scope:** identify accounts, token types, start time, detection source, and related systems. Preserve necessary logs per investigation procedures without copying secret tokens into tickets or communication channels.
+2. **Stop ongoing access:** revoke affected sessions, revocable access tokens, refresh token families, and remember-me tokens. If scope cannot be determined, revoke all sessions for the account.
+3. **Protect recovery capabilities:** verify the account owner via a trusted channel. If passwords are exposed or at risk of guessing, require a password reset; invalidate suspected exposed recovery codes and review MFA and recovery email/phone.
+4. **Audit additional access:** review API keys, personal access tokens, trusted devices, third-party app grants, and account detail changes. Revoke related added permissions.
+5. **Verify revocation effectiveness:** test access with old sessions and old refresh tokens in a controlled manner. Check across multiple instances, gateways, and deployment regions to ensure no verification path still accepts the tokens.
+6. **Monitor for reuse:** watch for requests continuing to submit revoked tokens, new logins from anomalous sources, and recovery attempts. Tag events with the incident ID for investigation.
+7. **Recover safely:** guide users to sign in again through proper verification flows, create new sessions, and monitor the account during a heightened observation period.
+8. **Close incident and improve:** document root cause, scope, time from detection to revocation, count of invalidated sessions/tokens, and areas for improvement.
 
-Thứ tự có thể cần thay đổi khi tài khoản quản trị hoặc hệ thống cấp token bị chiếm quyền. Ví dụ, nếu khóa ký JWT bị lộ, thu hồi từng session theo tài khoản có thể không đủ; cần phối hợp xoay vòng khóa ký, vô hiệu hóa khóa cũ ở mọi verifier và đánh giá tác động tới toàn bộ token đã ký bằng khóa đó. Đây là thao tác phạm vi rộng, cần kế hoạch chuyển khóa và kiểm tra dịch vụ phụ thuộc.
+Order may need adjustment when administrative accounts or token-issuing systems are compromised. For example, if a JWT signing key is exposed, per-account session revocation may not suffice; coordinate rotating the signing key, removing the old key from all verifiers, and assessing impact on all tokens signed with that key. This is a broad operation requiring a key rollover plan and dependent service verification.
 
-## 5. Thực hiện thu hồi theo tài khoản
+## 5. Executing per-account revocation
 
-Với session server-side, một thao tác thu hồi tất cả session của tài khoản có thể được mô tả như sau:
+For server-side sessions, revoking all sessions for an account can be described as follows:
 
 ```text
 function revokeAllSessions(accountId, incidentId):
@@ -102,76 +102,76 @@ function revokeAllSessions(accountId, incidentId):
     invalidate related caches on every application instance
 ```
 
-Đây là pseudocode để minh họa thứ tự và dữ liệu cần cập nhật. Triển khai thật cần bảo đảm các thao tác ghi có tính nguyên tử hoặc có cơ chế khôi phục nhất quán. Nếu cơ sở dữ liệu và message broker không thể tham gia cùng một transaction, có thể dùng transactional outbox để bảo đảm sự kiện thu hồi được phát đi sau khi transaction đã commit.
+This is pseudocode illustrating the sequence and data updates required. Actual implementations must ensure writes are atomic or have consistent recovery mechanisms. If the database and message broker cannot participate in a single transaction, a transactional outbox can ensure the revocation event is published after the transaction commits.
 
-Khi có nhiều instance, không nên chỉ xóa session trong bộ nhớ của một máy. Các instance cần dùng kho session chung hoặc nhận sự kiện vô hiệu hóa có độ tin cậy cao. Cache phải có TTL giới hạn; nếu sự kiện bị mất, cache không được tiếp tục chấp nhận session cũ vô thời hạn. Với thao tác bảo mật quan trọng, cần có cơ chế retry, quan sát lỗi đồng bộ và cách xử lý khi không thể xác nhận trạng thái thu hồi.
+With multiple instances, do not only clear sessions from a single host's memory. Instances must use a shared session store or receive highly reliable invalidation events. Caches must have bounded TTLs; if an invalidation event is lost, caches must not continue accepting old sessions indefinitely. For critical security operations, implement retries, synchronization failure observability, and handling for when revocation status cannot be confirmed.
 
-### Xử lý request đang chạy đồng thời
+### Handling in-flight concurrent requests
 
-Một request có thể đã xác minh session trước khi lệnh thu hồi hoàn tất và tiếp tục xử lý sau đó. Với thao tác nhạy cảm như đổi email, đổi mật khẩu, thêm MFA hoặc chuyển tiền, ứng dụng có thể cần kiểm tra lại phiên bản session ngay trước khi ghi thay đổi. Đối với các request thông thường, xác định rõ thời điểm hiệu lực thu hồi và độ trễ đồng bộ tối đa mà hệ thống chấp nhận.
+A request may have already verified a session before the revocation command completes and continue executing afterward. For sensitive actions such as changing email, changing password, adding MFA, or transferring funds, the application may need to re-check the session version right before committing the change. For normal requests, define clear effective revocation timing and maximum acceptable synchronization lag.
 
-Nếu sử dụng token version, cập nhật phiên bản phải được ghi bền vững trước khi thông báo thu hồi được phát. Nếu middleware đọc phiên bản từ cache, cần làm rõ cách cache được invalidation và hành vi khi không thể truy vấn trạng thái. Một thiết kế ưu tiên an toàn có thể từ chối thao tác nhạy cảm khi không xác minh được trạng thái session; quyết định này cần cân nhắc khả năng sẵn sàng của hệ thống.
+If using token versions, version updates must be durably persisted before broadcasting the revocation notification. If middleware reads versions from a cache, clarify how cache invalidation works and behavior when state cannot be queried. A fail-safe design may reject sensitive operations when session state cannot be verified; this decision must weigh system availability.
 
-## 6. Kiểm thử hiệu lực thu hồi
+## 6. Testing revocation effectiveness
 
-Không coi việc API trả về thành công cho lệnh revoke là bằng chứng rằng tất cả token đã vô hiệu hóa. Cần kiểm thử từ góc nhìn của một client đang giữ token cũ.
+Do not treat an API success response for a revoke call as proof that all tokens are invalidated. Test from the perspective of a client still holding an old token.
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test scenario | Expected result |
 |---|---|
-| Thu hồi một session cụ thể | Cookie/session đó không còn truy cập được; session khác vẫn hoạt động nếu chính sách cho phép |
-| Thu hồi tất cả session của tài khoản | Mọi session server-side của tài khoản bị từ chối trên tất cả instance |
-| Dùng lại access token đã thu hồi | Gateway/API từ chối token theo cơ chế revocation đã chọn |
-| Dùng refresh token cũ sau khi thu hồi | Không thể cấp access token mới |
-| Dùng token cũ của refresh-token family đã bị revoke | Toàn bộ family tiếp tục bị từ chối |
-| Cache một instance chưa nhận sự kiện | Cache hết hiệu lực trong giới hạn đã thiết kế; không được chấp nhận session vô thời hạn |
-| Request nhạy cảm đang chạy đồng thời với revoke | Kiểm tra lại trạng thái theo chính sách trước khi ghi thay đổi quan trọng |
-| Người dùng đăng nhập lại sau khi revoke | Chỉ cấp session mới sau khi xác minh thông tin xác thực và bước bổ sung cần thiết |
-| Cookie cũ vẫn còn trong trình duyệt | Máy chủ vẫn từ chối cookie đó dù client chưa xóa cookie |
-| Token ký bằng khóa cũ sau khi xoay khóa | Bị từ chối tại mọi verifier sau thời điểm chuyển đổi đã công bố |
+| Revoke a specific session | That cookie/session can no longer access; other sessions remain active if policy permits |
+| Revoke all sessions of an account | All server-side sessions of the account are rejected across all instances |
+| Reuse revoked access token | Gateway/API rejects the token per the chosen revocation mechanism |
+| Use old refresh token after revocation | Cannot issue new access tokens |
+| Use old token from a revoked refresh-token family | Entire family continues to be rejected |
+| Instance cache missed event | Cache expires within designed bounds; must not accept session indefinitely |
+| Sensitive request concurrent with revoke | Re-checks state per policy before writing critical changes |
+| User signs in again after revoke | Issues new session only after verifying credentials and required extra steps |
+| Old cookie still present in browser | Server still rejects that cookie even if client did not delete it |
+| Token signed with old key after rotation | Rejected at all verifiers past the announced cutover time |
 
-Nên ghi nhận thời gian từ khi yêu cầu thu hồi được chấp nhận đến khi request dùng token cũ bị từ chối trên instance cuối cùng. Đây là **độ trễ thu hồi**. Đặt mục tiêu rõ cho độ trễ này, theo dõi p95/p99 và phát cảnh báo nếu cơ chế đồng bộ trạng thái bị chậm hoặc lỗi.
+Measure the time from when the revocation request is accepted until a request with an old token is rejected on the last instance. This is **revocation propagation latency**. Set clear targets for this latency, track p95/p99, and alert if state synchronization degrades or fails.
 
-## 7. Giám sát và lưu bằng chứng
+## 7. Monitoring and preserving evidence
 
-Các metric vận hành có thể gồm:
+Operational metrics may include:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `session_revocations_total` | Số thao tác thu hồi theo phạm vi và kết quả |
-| `active_sessions` | Số session đang hoạt động, có thể phân nhóm theo ứng dụng hoặc môi trường |
-| `refresh_token_revocations_total` | Số refresh token hoặc token family bị thu hồi |
-| `revocation_propagation_seconds` | Thời gian để mọi instance nhận trạng thái thu hồi |
-| `revoked_token_reuse_total` | Số lần token đã thu hồi tiếp tục được gửi lên |
-| `session_store_errors_total` | Lỗi đọc, ghi hoặc xóa trạng thái session |
-| `session_cache_invalidation_errors_total` | Lỗi đồng bộ hoặc vô hiệu hóa cache |
+| `session_revocations_total` | Count of revocation operations by scope and outcome |
+| `active_sessions` | Count of active sessions, optionally grouped by application or environment |
+| `refresh_token_revocations_total` | Count of revoked refresh tokens or token families |
+| `revocation_propagation_seconds` | Time for all instances to receive revocation state |
+| `revoked_token_reuse_total` | Count of times revoked tokens continue to be submitted |
+| `session_store_errors_total` | Errors reading, writing, or deleting session state |
+| `session_cache_invalidation_errors_total` | Cache synchronization or invalidation errors |
 
-Metric chỉ nên dùng nhãn có tập giá trị nhỏ như `result`, `scope`, `application` hoặc `environment`. Không gắn session ID, token, email hoặc account ID vào nhãn. Log sự kiện có thể chứa account ID nội bộ nếu cần điều tra và được bảo vệ đúng mức, nhưng tuyệt đối không ghi bearer token, cookie, refresh token hoặc secret. Ghi lại ai hoặc hệ thống nào khởi tạo lệnh revoke, lý do, phạm vi, thời điểm, mã sự cố và kết quả xác nhận.
+Metrics should only use low-cardinality labels such as `result`, `scope`, `application`, or `environment`. Never attach session IDs, tokens, emails, or account IDs as labels. Event logs may contain internal account IDs when needed for investigation and properly protected, but must never record bearer tokens, cookies, refresh tokens, or secrets. Record who or which system initiated the revoke command, reason, scope, timestamp, incident ID, and verification outcome.
 
-Một cảnh báo nên được phát khi lệnh thu hồi thất bại, trạng thái thu hồi không lan truyền trong thời hạn mục tiêu, kho session không khả dụng hoặc token đã thu hồi vẫn được chấp nhận. Nếu phát hiện token cũ tiếp tục được sử dụng, điều tra khả năng client còn giữ token, cache chưa đồng bộ, verifier bỏ qua kiểm tra trạng thái hoặc có đường API khác không dùng cùng middleware.
+An alert should fire when a revocation command fails, revocation state fails to propagate within target SLA, the session store is unavailable, or revoked tokens are still accepted. If continued use of old tokens is detected, investigate whether clients still hold tokens, caches are unsynchronized, verifiers bypass state checks, or another API path uses different middleware.
 
-## 8. Những sai lầm thường gặp
+## 8. Common mistakes
 
-- **Chỉ xóa cookie trên trình duyệt:** token đã sao chép ở thiết bị khác vẫn có thể hợp lệ nếu session phía máy chủ chưa bị thu hồi.
-- **Chỉ đổi mật khẩu:** access token hoặc refresh token đang hoạt động có thể vẫn cấp quyền truy cập.
-- **Chỉ thu hồi access token:** refresh token còn hiệu lực có thể tạo token mới.
-- **Chỉ thu hồi trên một instance:** các máy khác hoặc cache khác vẫn có thể chấp nhận session cũ.
-- **Dùng JWT dài hạn không có cơ chế thu hồi:** token bị đánh cắp có thể dùng đến hết hạn.
-- **Tin rằng tăng token version tự động vô hiệu hóa JWT:** mọi verifier phải thực sự kiểm tra phiên bản hiện hành.
-- **Không kiểm tra phương thức khôi phục:** kẻ tấn công có thể lấy lại quyền truy cập bằng email, recovery code hoặc MFA đã bị thay đổi.
-- **Ghi token vào log để điều tra:** log trở thành một nguồn chứa credential mới có thể bị lộ.
-- **Không kiểm thử độ trễ thu hồi:** trạng thái có thể lan truyền chậm và tạo một khoảng thời gian token cũ vẫn được chấp nhận.
+- **Deleting browser cookies only:** tokens copied to other devices remain valid if the server-side session is not revoked.
+- **Changing password only:** active access tokens or refresh tokens may still grant access.
+- **Revoking access tokens only:** valid refresh tokens can mint new tokens.
+- **Revoking on one instance only:** other servers or caches may still accept old sessions.
+- **Using long-lived JWTs without revocation mechanisms:** stolen tokens can be used until expiration.
+- **Assuming incrementing token version automatically invalidates JWTs:** every verifier must actually check the current version.
+- **Failing to check recovery methods:** attackers may regain access using modified emails, recovery codes, or MFA.
+- **Logging tokens for investigation:** logs become a new source of exposed credentials.
+- **Not testing revocation latency:** state may propagate slowly, creating a window where old tokens remain accepted.
 
-## 9. Tiêu chí hoàn tất xử lý
+## 9. Completion criteria
 
-Một sự cố thu hồi session chỉ nên được đánh dấu đã xử lý khi nhóm phụ trách có bằng chứng rằng:
+A session revocation incident should only be marked resolved when the responsible team has evidence that:
 
-- Đã xác định loại credential và phạm vi session/token bị ảnh hưởng.
-- Session, access token có cơ chế thu hồi, refresh token family và token duy trì đăng nhập liên quan đã bị vô hiệu hóa.
-- Trạng thái thu hồi đã lan truyền tới tất cả instance, gateway và verifier liên quan trong thời hạn mục tiêu.
-- Các request dùng token cũ bị từ chối; người dùng chỉ có thể tạo session mới sau quy trình xác minh phù hợp.
-- Mật khẩu, MFA, phương thức khôi phục, API key và quyền ứng dụng đã được rà soát theo phạm vi sự cố.
-- Log và bằng chứng được bảo toàn mà không lưu bí mật xác thực thô.
-- Người dùng và bộ phận trực nhận được hướng dẫn cần thiết; có theo dõi hoạt động bất thường sau khôi phục.
-- Nguyên nhân gốc, phạm vi ảnh hưởng, thời gian thu hồi và hành động cải tiến đã được ghi lại.
+- Credential types and scope of affected sessions/tokens have been identified.
+- Sessions, revocable access tokens, refresh token families, and persistent login tokens within scope have been invalidated.
+- Revocation state has propagated to all relevant instances, gateways, and verifiers within target SLA.
+- Requests using old tokens are rejected; users can only create new sessions after appropriate verification procedures.
+- Passwords, MFA, recovery methods, API keys, and application permissions have been reviewed per incident scope.
+- Logs and evidence are preserved without storing raw authentication secrets.
+- Users and on-call support received necessary guidance; post-recovery anomalous activity monitoring is active.
+- Root cause, impact scope, revocation timing, and follow-up improvements are documented.
 
-Thu hồi session hiệu quả cần được thiết kế như một khả năng nền tảng của hệ thống xác thực, sau đó được diễn tập định kỳ. Khi sự cố xảy ra, đội ngũ có thể nhanh chóng cắt quyền truy cập đã cấp, xác nhận mọi thành phần đều từ chối token cũ và giúp người dùng khôi phục tài khoản một cách an toàn.
+Effective session revocation must be designed as a foundational capability of the authentication system and exercised regularly. When incidents occur, teams can rapidly cut off granted access, verify all components reject old tokens, and help users recover their accounts safely.

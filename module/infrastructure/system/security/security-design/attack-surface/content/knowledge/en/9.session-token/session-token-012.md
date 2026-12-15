@@ -1,459 +1,459 @@
-# Token leakage
+# Token Leakage
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích token leakage và phân biệt token bị lộ với token hết hạn hoặc bị thu hồi.
-- Nhận diện các loại token và thông tin xác thực có thể bị lộ trong ứng dụng, API, trình duyệt, mobile, cloud và pipeline.
-- Đánh giá tác động dựa trên quyền, phạm vi, thời hạn, audience, tenant và khả năng phát lại token.
-- Tìm dấu hiệu token xuất hiện trong log, URL, mã nguồn, kho lưu trữ, telemetry và hệ thống hỗ trợ.
-- Thiết kế biện pháp bảo vệ token trong quá trình phát hành, lưu trữ, truyền tải, sử dụng và thu hồi.
-- Xây dựng quy trình ứng phó khi token bị lộ, bao gồm xác minh, containment, revocation, rotation và kiểm tra hậu quả.
-- Duy trì inventory và giám sát để giảm thời gian phát hiện và xử lý token leakage.
+- Explain token leakage and distinguish an exposed token from an expired or revoked token.
+- Identify token and credential types vulnerable to exposure across applications, APIs, browsers, mobile, cloud, and pipelines.
+- Assess impact based on permissions, scope, lifetime, audience, tenant, and token replayability.
+- Find signs of tokens appearing in logs, URLs, source code, repositories, telemetry, and support systems.
+- Design protections for tokens during issuance, storage, transmission, usage, and revocation.
+- Build an incident response workflow for exposed tokens, including verification, containment, revocation, rotation, and impact assessment.
+- Maintain inventories and monitoring to reduce detection and remediation times for token leakage.
 
-## 1. Token leakage là gì?
+## 1. What is Token Leakage?
 
-**Token leakage (rò rỉ token)** là tình huống token xác thực hoặc ủy quyền bị tiết lộ tới người, hệ thống hoặc thành phần không được phép sử dụng nó. Token có thể bị sao chép từ log, URL, mã nguồn, trình duyệt, thiết bị, telemetry, ticket hỗ trợ hoặc một dịch vụ trung gian.
+**Token leakage** is a situation in which an authentication or authorization token is exposed to a person, system, or component not authorized to use it. Tokens can be copied from logs, URLs, source code, browsers, devices, telemetry, support tickets, or intermediary services.
 
-Token thường đại diện cho quyền truy cập. Nếu token là bearer token, bất kỳ bên nào nắm giữ token và đáp ứng các điều kiện sử dụng có thể dùng nó cho tới khi token hết hạn, bị thu hồi hoặc bị ràng buộc bởi một cơ chế kiểm soát khác.
+Tokens typically represent access rights. If a token is a bearer token, any party holding it and meeting usage conditions can use it until the token expires, is revoked, or is blocked by another control.
 
-Token leakage không đồng nghĩa mọi tài khoản hoặc hệ thống đã bị xâm nhập. Mức độ ảnh hưởng phụ thuộc vào loại token, audience, scope, quyền, thời hạn, cách ràng buộc token với client và những hành động đã được thực hiện bằng token đó.
+Token leakage does not automatically mean every account or system has been compromised. Impact depends on token type, audience, scope, privileges, lifetime, client binding, and what actions have already been performed with that token.
 
-Ví dụ:
+Examples:
 
-- Access token của người dùng xuất hiện trong application log.
-- Refresh token bị ghi vào crash report trên thiết bị di động.
-- Session cookie được đưa vào ảnh chụp màn hình hoặc ticket hỗ trợ.
-- API key có quyền quản trị bị commit vào repository.
-- Token truy cập cloud bị lưu trong file cấu hình hoặc artifact CI.
-- URL chứa token dùng một lần bị chuyển tiếp qua email hoặc hệ thống analytics.
-- Token của service account xuất hiện trong biến môi trường bị dump.
+- A user's access token appears in application logs.
+- A refresh token is written into a mobile crash report.
+- A session cookie is included in a screenshot or support ticket.
+- An API key with administrative permissions is committed to a repository.
+- A cloud access token is saved in a configuration file or CI artifact.
+- A URL containing a one-time token is forwarded via email or analytics systems.
+- A service account token appears in dumped environment variables.
 
-Token có thể là dữ liệu ngắn hạn nhưng có giá trị cao. Cần quản lý token như thông tin xác thực và bảo vệ xuyên suốt vòng đời của nó.
+Tokens can be short-lived yet carry high value. Manage tokens as credentials and protect them throughout their lifecycle.
 
-## 2. Các loại token cần phân biệt
+## 2. Token Types to Distinguish
 
-| Loại | Mục đích | Rủi ro khi bị lộ |
+| Type | Purpose | Risk When Exposed |
 |---|---|---|
-| Access token | Cho phép gọi API hoặc truy cập tài nguyên | Bên giữ token có thể thực hiện hành động trong scope và thời hạn |
-| Refresh token | Cấp access token mới mà không cần đăng nhập lại | Có thể kéo dài quyền truy cập sau khi access token cũ hết hạn |
-| ID token | Truyền thông tin xác thực người dùng cho client trong OpenID Connect | Có thể làm lộ thông tin danh tính hoặc bị dùng sai nếu ứng dụng nhầm nó với access token |
-| Session cookie | Liên kết trình duyệt với phiên đã xác thực | Có thể cho phép chiếm phiên nếu bị sao chép và không có ràng buộc bổ sung |
-| API key | Định danh ứng dụng hoặc cấp quyền truy cập API | Phạm vi ảnh hưởng phụ thuộc quyền và cách quản lý key |
-| Personal access token | Đại diện người dùng hoặc tài khoản trong công cụ phát triển | Có thể truy cập repository, package, issue hoặc tài nguyên theo scope |
-| Service token | Cho phép service hoặc workload gọi hệ thống khác | Có thể tạo đường truy cập liên hệ thống |
-| Cloud credential/token | Cho phép gọi cloud API hoặc control plane | Có thể ảnh hưởng tài nguyên, dữ liệu và cấu hình cloud |
-| Password reset/recovery token | Cho phép thực hiện một bước khôi phục tài khoản | Có thể dẫn tới chiếm tài khoản nếu còn hiệu lực và chưa được dùng |
-| Signed URL | Cấp quyền truy cập một tài nguyên trong thời gian hoặc điều kiện nhất định | Có thể cho phép tải lên, tải xuống hoặc thao tác trên tài nguyên |
+| Access token | Authorizes calling APIs or accessing resources | Holder can perform actions within scope and lifetime |
+| Refresh token | Mints new access tokens without re-login | Can prolong access after old access tokens expire |
+| ID token | Conveys user authentication details to OpenID Connect clients | Can leak identity info or be misused if mistaken for an access token |
+| Session cookie | Links browser to an authenticated session | Enables session takeover if copied without extra bindings |
+| API key | Identifies an application or grants API access | Impact depends on key privileges and management |
+| Personal access token | Represents a user or account in developer tools | Can access repositories, packages, issues, or resources per scope |
+| Service token | Allows services or workloads to call other systems | Can open cross-system access paths |
+| Cloud credential/token | Authorizes calling cloud APIs or control planes | Can impact cloud resources, data, and configurations |
+| Password reset/recovery token | Authorizes completing an account recovery step | Can lead to account takeover while valid and unused |
+| Signed URL | Grants access to a resource within specific time or conditions | Can allow uploading, downloading, or acting on resources |
 
-Các loại token không thể thay thế cho nhau. ID token chủ yếu truyền kết quả xác thực tới client; access token được trình bày cho resource server để truy cập API. Không nên gửi ID token tới API chỉ vì nó cũng là JWT.
+Token types are not interchangeable. ID tokens primarily convey authentication outcomes to clients; access tokens are presented to resource servers to access APIs. Never send an ID token to an API merely because it is also a JWT.
 
-JWT là một định dạng token có thể được ký hoặc mã hóa theo cấu hình. JWT có chữ ký nhưng không mã hóa nội dung thì payload có thể được đọc bởi người có token. Chữ ký giúp kiểm tra tính toàn vẹn và nguồn phát hành; nó không làm cho token trở thành bí mật.
+JWT is a token format that can be signed or encrypted per configuration. A signed JWT without payload encryption allows anyone holding the token to read its claims. Signatures verify integrity and origin; they do not make a token confidential.
 
-## 3. Bearer token và token có ràng buộc người gửi
+## 3. Bearer Tokens and Sender-Constrained Tokens
 
-### 3.1. Bearer token
+### 3.1. Bearer Tokens
 
-Bearer token được sử dụng bởi bên đang nắm giữ token. Nếu token bị sao chép, bên khác có thể sử dụng nó mà không cần sở hữu thiết bị hoặc khóa ban đầu.
+A bearer token can be used by whichever party holds it. If copied, another party can use it without possessing the original device or key.
 
-Đây là lý do bearer token phải được bảo vệ như mật khẩu có quyền truy cập. Không đưa token vào URL, log hoặc kênh trao đổi không được kiểm soát.
+That is why bearer tokens must be protected like passwords carrying access rights. Never put tokens in URLs, logs, or uncontrolled channels.
 
-### 3.2. Sender-constrained token
+### 3.2. Sender-Constrained Tokens
 
-Một số kiến trúc ràng buộc token với khóa hoặc danh tính của client, khiến việc chỉ sao chép token không đủ để sử dụng.
+Some architectures bind tokens to a client's key or identity, rendering copying the token alone insufficient for use.
 
-Ví dụ:
+Examples:
 
-- **DPoP:** ràng buộc token với khóa công khai của client thông qua proof cho request.
-- **Mutual TLS (mTLS):** ràng buộc việc sử dụng token với chứng thư client trong kết nối TLS.
-- **Device-bound credential:** gắn credential với thiết bị hoặc vùng lưu trữ khóa được bảo vệ, tùy nền tảng.
+- **DPoP:** binds the token to a client's public key via per-request proofs.
+- **Mutual TLS (mTLS):** binds token usage to the client certificate in the TLS connection.
+- **Device-bound credentials:** binds credentials to a device or protected key storage, depending on platform.
 
-Sender constraint có thể giảm tác động khi token bị sao chép, nhưng không loại bỏ nhu cầu bảo vệ khóa riêng, thiết bị và phiên. Nếu cả token lẫn khóa bị lộ, hoặc endpoint hợp lệ bị chiếm, rủi ro vẫn tồn tại.
+Sender constraints reduce impact when a token is copied, yet do not eliminate the need to protect private keys, devices, and sessions. If both token and key are exposed, or a valid endpoint is compromised, risk remains.
 
-## 4. Vì sao token bị lộ?
+## 4. Why Do Tokens Leak?
 
-### 4.1. Ghi token vào log
+### 4.1. Logging Tokens
 
-Ứng dụng có thể ghi toàn bộ request header, query string, cookie hoặc response body để debug. Nếu log chứa Authorization header, session cookie hoặc refresh token, người có quyền đọc log có thể lấy được credential.
+Applications may log full request headers, query strings, cookies, or response bodies for debugging. If logs contain `Authorization` headers, session cookies, or refresh tokens, anyone with log read access can harvest credentials.
 
-Log thường được sao chép sang SIEM, APM, hệ thống lưu trữ, data lake và nhà cung cấp giám sát. Một lần ghi log không an toàn có thể tạo nhiều bản sao.
+Logs are routinely replicated to SIEMs, APMs, storage systems, data lakes, and monitoring providers. One unsafe log line can generate many copies.
 
-### 4.2. Đưa token vào URL
+### 4.2. Placing Tokens in URLs
 
-Token trong query string có thể xuất hiện trong:
+Tokens in query strings can appear in:
 
-- Browser history và bookmark.
-- Access log của reverse proxy hoặc web server.
-- Analytics và công cụ theo dõi.
-- Header Referer khi trình duyệt điều hướng sang trang khác, tùy chính sách.
-- Ảnh chụp màn hình, email, chat hoặc ticket có chứa URL.
+- Browser history and bookmarks.
+- Reverse proxy or web server access logs.
+- Analytics and tracking tools.
+- `Referer` headers when browsers navigate elsewhere, depending on policy.
+- Screenshots, emails, chats, or tickets containing URLs.
 
-Ưu tiên truyền token trong header hoặc cơ chế phù hợp của giao thức. Nếu một luồng đặc biệt cần URL token, phải giới hạn thời hạn, quyền, phạm vi và khả năng sử dụng lại, đồng thời tránh ghi nhận URL đầy đủ.
+Prefer transmitting tokens in headers or appropriate protocol mechanisms. If a specialized flow requires a URL token, restrict lifetime, permissions, scope, and reusability, while avoiding logging full URLs.
 
-### 4.3. Mã nguồn và kho lưu trữ
+### 4.3. Source Code and Repositories
 
-Token có thể được commit trong source code, file cấu hình, notebook, script, test fixture, sample request hoặc tài liệu nội bộ. Việc xóa token khỏi commit mới không xóa nó khỏi lịch sử Git, fork, cache hoặc artifact đã phát hành.
+Tokens can be committed in source code, config files, notebooks, scripts, test fixtures, sample requests, or internal docs. Removing a token from a new commit does not erase it from Git history, forks, caches, or published artifacts.
 
-### 4.4. Trình duyệt và frontend
+### 4.4. Browsers and Frontends
 
-Token có thể bị lộ qua local storage, session storage, IndexedDB, JavaScript state, extension, source map hoặc lỗi XSS. Mã chạy trong origin có quyền truy cập dữ liệu phía client có thể lấy token được lưu trong vùng mà JavaScript đọc được.
+Tokens can leak via local storage, session storage, IndexedDB, JavaScript state, extensions, source maps, or XSS bugs. Same-origin code with access to client-side data can extract tokens stored in JavaScript-readable areas.
 
-Cookie HttpOnly giúp ngăn JavaScript đọc trực tiếp cookie, nhưng không tự loại bỏ nguy cơ XSS thực hiện hành động thay người dùng trong phiên.
+`HttpOnly` cookies prevent JavaScript from reading cookies directly, yet do not eliminate the risk of XSS executing actions on the user's behalf within the session.
 
-### 4.5. Thiết bị di động và desktop
+### 4.5. Mobile and Desktop Devices
 
-Token có thể xuất hiện trong log ứng dụng, crash dump, backup, clipboard, notification, deep link, file cache hoặc storage không được bảo vệ. Việc lưu token trong vùng bảo mật của hệ điều hành có thể giảm rủi ro nhưng cần triển khai đúng cách.
+Tokens can appear in application logs, crash dumps, backups, clipboards, notifications, deep links, cache files, or unprotected storage. Storing tokens in OS-protected areas mitigates risk yet requires proper implementation.
 
-### 4.6. CI/CD và hệ thống build
+### 4.6. CI/CD and Build Systems
 
-Token có thể bị lộ qua:
+Tokens can leak via:
 
-- Console output của job.
-- Debug trace hoặc shell history.
-- Artifact và cache.
-- Biến môi trường bị in ra.
-- Test report hoặc dependency scanner output.
-- Runner dùng chung hoặc runner bị xâm nhập.
-- File cấu hình được đóng gói vào image.
+- Job console output.
+- Debug traces or shell history.
+- Artifacts and caches.
+- Printed environment variables.
+- Test reports or dependency scanner output.
+- Shared runners or compromised runners.
+- Config files baked into images.
 
-Secret masking là một lớp bảo vệ hữu ích nhưng không bảo đảm mọi dạng encoding hoặc cách hiển thị đều được che.
+Secret masking is a useful layer, yet does not guarantee every encoding or display format is masked.
 
-### 4.7. Telemetry và hệ thống bên thứ ba
+### 4.7. Telemetry and Third-Party Systems
 
-APM, analytics, error tracking, session replay và support tooling có thể thu thập URL, header, form field hoặc dữ liệu trình duyệt. Nếu chưa cấu hình masking, token có thể bị chuyển tới nhà cung cấp ngoài dự kiến.
+APMs, analytics, error tracking, session replay, and support tooling can capture URLs, headers, form fields, or browser data. Without masking configured, tokens can be shipped to unintended providers.
 
-### 4.8. Chia sẻ thủ công và thao tác hỗ trợ
+### 4.8. Manual Sharing and Support Operations
 
-Nhân viên có thể gửi token trong email, chat, ảnh chụp màn hình hoặc ticket để nhờ hỗ trợ. Token dùng để tái hiện lỗi có thể còn hiệu lực sau khi vấn đề được xử lý.
+Staff may send tokens via email, chat, screenshots, or tickets while requesting support. Tokens used to reproduce bugs can remain valid long after the issue is resolved.
 
-### 4.9. Proxy, gateway và hệ thống trung gian
+### 4.9. Proxies, Gateways, and Intermediaries
 
-Reverse proxy, API gateway, service mesh hoặc debug middleware có thể ghi hoặc chuyển tiếp header. Cần kiểm soát nơi token được đọc, lưu và chuyển tiếp, cũng như quyền truy cập của từng thành phần.
+Reverse proxies, API gateways, service meshes, or debug middleware may log or forward headers. Control where tokens are read, stored, and forwarded, as well as who can access each component.
 
-## 5. Tác động khi token bị lộ
+## 5. Impact of Exposed Tokens
 
-Tác động cần được đánh giá theo quyền mà token đại diện và hệ thống có thể truy cập.
+Impact must be assessed by the permissions the token represents and the systems it can reach.
 
-### 5.1. Chiếm phiên người dùng
+### 5.1. User Session Takeover
 
-Session cookie hoặc access token của người dùng có thể cho phép truy cập dữ liệu và chức năng trong phạm vi phiên. Nếu người dùng có quyền cao, tác động có thể lớn hơn nhiều so với tài khoản thông thường.
+A user's session cookie or access token can grant access to data and features within the session scope. For high-privilege users, impact can far exceed ordinary accounts.
 
-### 5.2. Truy cập dữ liệu
+### 5.2. Data Access
 
-Token có scope đọc dữ liệu có thể làm lộ hồ sơ, tài liệu, đơn hàng, báo cáo hoặc dữ liệu cá nhân. Cần xác định loại dữ liệu, tenant, số lượng bản ghi và thời gian token có thể đã bị sử dụng.
+Tokens with read scopes can expose profiles, documents, orders, reports, or personal data. Determine data types, tenants, record counts, and how long the token could have been used.
 
-### 5.3. Thay đổi hoặc xóa dữ liệu
+### 5.3. Data Modification or Deletion
 
-Token có scope ghi, xóa hoặc quản trị có thể làm thay đổi trạng thái nghiệp vụ, cấu hình, tài khoản hoặc quyền truy cập. Không chỉ kiểm tra khả năng đọc dữ liệu.
+Tokens with write, delete, or admin scopes can alter business state, configurations, accounts, or access rights. Do not inspect only read capabilities.
 
-### 5.4. Truy cập liên hệ thống
+### 5.4. Cross-System Access
 
-Token của service account hoặc workload có thể được dùng để gọi nhiều API khác. Một token ban đầu có vẻ chỉ dành cho một dịch vụ có thể mở đường tới database, message broker, cloud API hoặc hệ thống triển khai.
+Service account or workload tokens may be accepted across many APIs. A token seemingly intended for one service can open paths to databases, message brokers, cloud APIs, or deployment systems.
 
-### 5.5. Duy trì quyền truy cập
+### 5.5. Persistent Access
 
-Refresh token, API key dài hạn hoặc credential có thể tồn tại lâu hơn access token. Nếu chỉ thu hồi access token mà refresh token vẫn còn hiệu lực, kẻ nắm giữ có thể xin token mới.
+Refresh tokens, long-lived API keys, or credentials can outlive access tokens. Revoking only the access token while the refresh token stays active allows holders to mint new tokens.
 
-### 5.6. Mở rộng phạm vi sự cố
+### 5.6. Incident Blast Radius
 
-Một token bị lộ trong log tập trung có thể được nhiều người hoặc hệ thống truy cập. Một token bị commit trong repository công khai có thể bị sao chép nhanh. Phạm vi sự cố cần tính tới tất cả bản sao, môi trường và client có thể đã nhận token.
+A token leaked into centralized logs may be accessible to many people or systems. A token committed to a public repository can be copied rapidly. Incident scoping must account for every copy, environment, and client that may have received the token.
 
-## 6. Đánh giá mức độ nghiêm trọng của token leakage
+## 6. Assessing Token Leakage Severity
 
-Không nên đánh giá chỉ dựa trên tên token hoặc việc token còn hạn. Hãy xem xét các yếu tố sau:
+Do not assess solely by token name or whether the token is unexpired. Consider these factors:
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 |---|---|
-| Token type | Access, refresh, session, API key hay recovery token? |
-| Identity | Token đại diện cho người dùng, service hay ứng dụng nào? |
-| Privilege | Token có quyền đọc, ghi, quản trị hoặc cấp credential mới không? |
-| Scope | Những API và hành động nào được phép? |
-| Audience | Token được chấp nhận bởi resource server nào? |
-| Tenant | Token chỉ giới hạn một tenant hay có quyền rộng hơn? |
-| Expiration | Token hết hạn khi nào? |
-| Revocation | Có thể thu hồi ngay hay phải chờ hết hạn? |
-| Sender constraint | Token có bị ràng buộc với khóa hoặc thiết bị không? |
-| Exposure channel | Token lộ ở repository công khai, log nội bộ hay ticket giới hạn? |
-| Copies | Có bao nhiêu bản sao và ai có thể truy cập? |
-| Observed use | Có dấu hiệu token đã được sử dụng ngoài dự kiến không? |
+| Token type | Access, refresh, session, API key, or recovery token? |
+| Identity | Which user, service, or application does the token represent? |
+| Privilege | Does the token grant read, write, admin, or credential-minting rights? |
+| Scope | Which APIs and actions are permitted? |
+| Audience | Which resource servers accept the token? |
+| Tenant | Is the token scoped to one tenant or broader? |
+| Expiration | When does the token expire? |
+| Revocation | Can it be revoked immediately or must it wait to expire? |
+| Sender constraint | Is the token bound to a key or device? |
+| Exposure channel | Exposed in a public repo, internal log, or restricted ticket? |
+| Copies | How many copies exist and who can access them? |
+| Observed use | Are there signs the token was used unexpectedly? |
 
-Refresh token có thể nguy hiểm hơn access token ngắn hạn vì nó giúp tạo credential mới. Tuy nhiên, một access token quản trị với thời hạn ngắn vẫn có thể gây tác động lớn nếu bị sử dụng ngay.
+Refresh tokens can be riskier than short-lived access tokens because they can mint new credentials. Nevertheless, a short-lived admin access token can still cause major impact if used immediately.
 
-## 7. Phát hiện token leakage
+## 7. Detecting Token Leakage
 
-### 7.1. Quét secret trong repository
+### 7.1. Secret Scanning in Repositories
 
-Dùng công cụ secret scanning trong pull request, repository và lịch sử commit. Cần xử lý cả token mới và credential đã tồn tại trong lịch sử.
+Run secret scanning across pull requests, repositories, and commit histories. Address both new tokens and historical credentials.
 
-Khi phát hiện, không sao chép token vào ticket hoặc báo cáo. Chỉ lưu loại credential, vị trí, commit, thời điểm, owner và tham chiếu an toàn.
+When detected, never copy tokens into tickets or reports. Record only credential type, location, commit, timestamp, owner, and a safe reference.
 
-### 7.2. Rà soát log và telemetry
+### 7.2. Reviewing Logs and Telemetry
 
-Kiểm tra cấu hình logging, APM, error tracking và session replay để tìm trường có nguy cơ chứa token. Có thể dùng quy tắc phát hiện theo tên header, cookie hoặc mẫu credential đã được tổ chức phê duyệt.
+Audit logging, APM, error tracking, and session replay configs for fields risking token capture. Organization-approved detection rules matching header names, cookies, or credential patterns can be used.
 
-Tránh xuất toàn bộ log chứa token vào một nơi khác để điều tra. Dùng cơ chế truy vấn có masking, quyền tối thiểu và lưu bằng chứng an toàn.
+Avoid exporting raw logs containing tokens to another location for investigation. Use masked queries, least privilege, and secure evidence storage.
 
-### 7.3. Phát hiện hành vi sử dụng bất thường
+### 7.3. Detecting Anomalous Usage
 
-Một số tín hiệu:
+Signals include:
 
-- Cùng token xuất hiện từ các nguồn hoặc thiết bị không phù hợp.
-- Token được dùng ngoài giờ hoặc vùng hoạt động thông thường.
-- API được gọi với scope hoặc endpoint khác với hành vi dự kiến.
-- Tần suất request tăng đột biến.
-- Token được sử dụng sau khi người dùng đã đăng xuất hoặc thay đổi mật khẩu, tùy cơ chế phiên.
-- Refresh token được dùng từ client hoặc vị trí khác.
-- Service token truy cập tài nguyên ngoài quan hệ phụ thuộc đã biết.
+- Same token appearing from incompatible sources or devices.
+- Token used outside normal hours or regions.
+- APIs called with unexpected scopes or endpoints.
+- Sudden spikes in request frequency.
+- Token used after user logout or password change, depending on session design.
+- Refresh token used from a different client or location.
+- Service token accessing resources outside known dependencies.
 
-IP khác nhau không tự động chứng minh token bị đánh cắp. Người dùng có thể chuyển mạng, dùng VPN hoặc đi qua proxy. Cần kết hợp nhiều tín hiệu.
+Different IPs do not automatically prove token theft. Users switch networks, use VPNs, or traverse proxies. Combine multiple signals.
 
-### 7.4. Phát hiện qua cloud và identity audit
+### 7.4. Detection via Cloud and Identity Audits
 
-Rà soát sự kiện cấp token, consent, tạo API key, thay đổi scope, đăng ký ứng dụng, tạo service principal và thay đổi quyền. Sự kiện cấp credential bất thường có thể là dấu hiệu của việc duy trì truy cập.
+Review token issuance events, consents, API key creation, scope changes, app registrations, service principal creations, and permission changes. Unusual credential issuance can signal persistence attempts.
 
-### 7.5. Theo dõi token xuất hiện trong URL
+### 7.5. Monitoring Tokens in URLs
 
-Kiểm tra access log và telemetry để phát hiện query parameter có tên hoặc mẫu giống token. Khi phát hiện, che giá trị trong kết quả và xác định những thành phần đã thu thập URL đó.
+Inspect access logs and telemetry to detect query parameters matching token names or patterns. When found, mask values in outputs and identify which components collected those URLs.
 
-## 8. Bảo vệ token trong quá trình truyền tải
+## 8. Protecting Tokens in Transit
 
-### 8.1. Sử dụng TLS
+### 8.1. Using TLS
 
-Truyền token qua HTTPS với cấu hình TLS phù hợp. Tránh gửi token qua HTTP không mã hóa hoặc qua redirect tới origin không đáng tin cậy.
+Transmit tokens over HTTPS with properly configured TLS. Avoid sending tokens over unencrypted HTTP or via redirects to untrusted origins.
 
-### 8.2. Không đặt bearer token trong URL
+### 8.2. Avoiding Bearer Tokens in URLs
 
-Với API, ưu tiên gửi access token trong Authorization header theo giao thức. Với cookie-based session, sử dụng cookie được cấu hình phù hợp và các biện pháp chống CSRF.
+For APIs, prefer sending access tokens in the `Authorization` header per protocol. For cookie-based sessions, use properly configured cookies alongside CSRF defenses.
 
-Nếu một luồng đặc biệt yêu cầu token trong URL, cần đánh giá riêng vì URL thường bị lưu và chia sẻ qua nhiều thành phần.
+If a special flow requires tokens in URLs, assess it separately since URLs are frequently saved and shared across many components.
 
-### 8.3. Kiểm soát redirect
+### 8.3. Controlling Redirects
 
-Không chuyển token hoặc header Authorization tới host khác một cách tự động. Client và proxy cần xử lý redirect theo chính sách, đặc biệt khi đổi origin hoặc scheme.
+Do not automatically forward tokens or `Authorization` headers to other hosts. Clients and proxies must handle redirects per policy, especially across origin or scheme changes.
 
-### 8.4. Ràng buộc token với client khi phù hợp
+### 8.4. Client Binding When Appropriate
 
-Với hệ thống có yêu cầu bảo đảm cao, cân nhắc sender-constrained token như DPoP hoặc mTLS. Quản lý khóa và chứng thư tương ứng là một phần của kiểm soát này.
+For high-assurance systems, consider sender-constrained tokens such as DPoP or mTLS. Managing corresponding keys and certificates is part of this control.
 
-## 9. Bảo vệ token khi lưu trữ
+## 9. Protecting Tokens at Rest
 
-### 9.1. Phía server
+### 9.1. Server-Side
 
-- Lưu token và secret trong secret manager hoặc kho credential phù hợp.
-- Mã hóa khi lưu và giới hạn quyền đọc.
-- Không hard-code token trong source code hoặc image.
-- Không dùng chung một token dài hạn cho nhiều ứng dụng.
-- Tách credential theo môi trường và workload.
-- Theo dõi truy cập vào kho secret.
-- Có quy trình rotation và revocation.
+- Store tokens and secrets in a secret manager or suitable credential vault.
+- Encrypt at rest and restrict read permissions.
+- Never hardcode tokens in source code or images.
+- Never share a single long-lived token across multiple applications.
+- Separate credentials by environment and workload.
+- Monitor access to secret vaults.
+- Maintain rotation and revocation procedures.
 
-Nếu hệ thống cần lưu token để xác minh, chỉ lưu dạng băm khi thiết kế giao thức cho phép. Không áp dụng băm tùy tiện cho token cần gửi lại tới resource server.
+If systems store tokens only for verification, store hashes when protocol design permits. Never apply hashing arbitrarily to tokens that must be sent back to resource servers.
 
-### 9.2. Trình duyệt
+### 9.2. Browsers
 
-Ưu tiên kiến trúc giảm thiểu việc JavaScript trực tiếp nắm giữ token dài hạn. Với cookie session, cân nhắc các thuộc tính Secure, HttpOnly và SameSite, đồng thời triển khai bảo vệ CSRF.
+Prefer architectures minimizing direct JavaScript custody of long-lived tokens. For session cookies, evaluate `Secure`, `HttpOnly`, and `SameSite`, and implement CSRF protections.
 
-Local storage và session storage có thể đọc được bởi JavaScript trong cùng origin. Nếu ứng dụng lưu token tại đây, XSS hoặc script bên thứ ba có thể làm tăng nguy cơ lấy token.
+`localStorage` and `sessionStorage` are readable by same-origin JavaScript. Storing tokens there exposes them to XSS or third-party scripts.
 
-Không có một lựa chọn storage phù hợp cho mọi kiến trúc. Cần đánh giá luồng OAuth/OIDC, mô hình frontend, backend-for-frontend, CSRF, XSS và khả năng thu hồi.
+No single storage choice fits every architecture. Evaluate OAuth/OIDC flows, frontend models, backend-for-frontend, CSRF, XSS, and revocability.
 
-### 9.3. Mobile và desktop
+### 9.3. Mobile and Desktop
 
-Dùng kho lưu trữ credential được bảo vệ bởi hệ điều hành, chẳng hạn Keychain hoặc Keystore khi phù hợp. Tránh ghi token vào log, file cấu hình, clipboard hoặc notification. Kiểm tra backup, crash report và cơ chế debug.
+Use OS-protected credential storage, such as Keychain or Keystore where appropriate. Avoid writing tokens to logs, config files, clipboards, or notifications. Check backups, crash reports, and debug mechanisms.
 
 ### 9.4. CI/CD
 
-Dùng secret manager hoặc cơ chế cấp credential ngắn hạn cho job. Hạn chế secret theo repository, environment và job. Không in biến môi trường hoặc token ra console. Giới hạn quyền runner và thời gian tồn tại của credential.
+Use secret managers or short-lived credential issuance for jobs. Scope secrets by repository, environment, and job. Never print environment variables or tokens to consoles. Restrict runner permissions and credential lifetimes.
 
-## 10. Bảo vệ access token
+## 10. Protecting Access Tokens
 
-Access token nên có scope và audience tối thiểu cần thiết. Resource server phải kiểm tra token trước khi cho phép hành động.
+Access tokens should carry the minimal required scopes and audiences. Resource servers must validate tokens before authorizing actions.
 
-Với JWT access token, các kiểm tra thường gồm:
+For JWT access tokens, checks typically include:
 
-- Chữ ký theo thuật toán và khóa được tin cậy.
-- Issuer phù hợp.
-- Audience đúng với API.
-- Thời hạn và các claim thời gian.
-- Scope hoặc quyền cần thiết.
-- Tenant và subject phù hợp với tài nguyên.
-- Các claim bổ sung theo profile đã thống nhất.
+- Signature using trusted algorithms and keys.
+- Matching issuer.
+- Audience matching the API.
+- Expiration and time claims.
+- Required scopes or permissions.
+- Tenant and subject matching the resource.
+- Supplemental claims per agreed profile.
 
-Không chấp nhận thuật toán hoặc khóa ký chỉ vì token tự khai báo. Không bỏ qua kiểm tra audience, issuer hoặc thời hạn.
+Never accept algorithms or signing keys merely because the token declares them. Never skip audience, issuer, or expiration checks.
 
-Với opaque token, resource server có thể dùng introspection hoặc cơ chế kiểm tra trạng thái tương đương. Cần bảo vệ kênh introspection và quyền truy cập của resource server.
+For opaque tokens, resource servers can use introspection or equivalent status checks. Protect the introspection channel and resource server access credentials.
 
-## 11. Bảo vệ refresh token
+## 11. Protecting Refresh Tokens
 
-Refresh token thường có giá trị cao vì nó có thể cấp access token mới.
+Refresh tokens usually carry high value because they can mint new access tokens.
 
-Các biện pháp quan trọng:
+Key measures:
 
-- Giới hạn client được phép sử dụng.
-- Lưu trữ an toàn hơn access token.
-- Dùng refresh token rotation khi nền tảng hỗ trợ.
-- Phát hiện reuse của token đã bị thay thế.
-- Thu hồi token family khi phát hiện reuse theo chính sách.
-- Áp dụng thời hạn và idle timeout.
-- Ràng buộc với client hoặc thiết bị khi phù hợp.
-- Thu hồi khi người dùng đăng xuất, đổi mật khẩu hoặc có sự cố theo policy.
+- Restrict which clients may use them.
+- Store more securely than access tokens.
+- Use refresh token rotation when supported by the platform.
+- Detect reuse of superseded tokens.
+- Revoke the token family on detected reuse per policy.
+- Enforce lifetimes and idle timeouts.
+- Bind to client or device where appropriate.
+- Revoke on user logout, password change, or security incidents per policy.
 
-### 11.1. Refresh token rotation
+### 11.1. Refresh Token Rotation
 
-Trong rotation, mỗi lần refresh thành công sẽ phát hành refresh token mới và làm token cũ mất hiệu lực. Nếu token cũ xuất hiện lại, đây có thể là dấu hiệu token đã bị sao chép.
+In rotation, each successful refresh issues a new refresh token and invalidates the old token. If the old token reappears, it may indicate the token was copied.
 
-Cần định nghĩa rõ cách xử lý race condition, retry và nhiều thiết bị để tránh khóa nhầm người dùng hợp lệ. Hệ thống nên ghi nhận token family hoặc grant theo cách không lưu giá trị token thô.
+Clearly define handling for race conditions, retries, and multiple devices to avoid locking out legitimate users accidentally. Systems should record token families or grants without storing raw token values.
 
-## 12. Bảo vệ session cookie
+## 12. Protecting Session Cookies
 
-Session cookie thường là bearer credential gắn với phiên trình duyệt.
+Session cookies are typically bearer credentials tied to browser sessions.
 
-Các thuộc tính cần xem xét:
+Attributes to evaluate:
 
-- **Secure:** chỉ gửi cookie qua HTTPS.
-- **HttpOnly:** ngăn JavaScript đọc trực tiếp cookie.
-- **SameSite:** kiểm soát việc gửi cookie trong ngữ cảnh cross-site.
-- **Path/Domain:** giới hạn phạm vi gửi cookie phù hợp.
-- Thời hạn hợp lý và cơ chế hết hạn phía server.
-- Tạo lại session ID sau khi xác thực hoặc thay đổi quyền.
-- Thu hồi session khi logout, khóa tài khoản hoặc có sự cố.
+- **Secure:** send cookie only over HTTPS.
+- **HttpOnly:** prevent JavaScript from directly reading the cookie.
+- **SameSite:** control cookie sending in cross-site contexts.
+- **Path/Domain:** restrict cookie transmission scope appropriately.
+- Reasonable lifetimes and server-side expiration mechanisms.
+- Regenerate session ID after authentication or permission changes.
+- Revoke session upon logout, account lock, or incidents.
 
-Cookie flags không thay thế authorization, bảo vệ CSRF, kiểm soát XSS hoặc thu hồi session phía server.
+Cookie flags do not replace authorization, CSRF protection, XSS controls, or server-side session revocation.
 
-## 13. Ngăn token xuất hiện trong log, URL và telemetry
+## 13. Preventing Tokens in Logs, URLs, and Telemetry
 
-### 13.1. Redaction ở nhiều lớp
+### 13.1. Multi-Layer Redaction
 
-Cần che token trước khi dữ liệu được ghi vào log. Các lớp có thể gồm ứng dụng, framework, reverse proxy, API gateway, WAF, APM và hệ thống hỗ trợ.
+Mask tokens before data is written to logs. Layers may include applications, frameworks, reverse proxies, API gateways, WAFs, APMs, and support systems.
 
-Đừng chỉ che header Authorization nếu token còn có thể xuất hiện trong cookie, query string, request body hoặc exception message.
+Do not mask only the `Authorization` header if tokens can also appear in cookies, query strings, request bodies, or exception messages.
 
-### 13.2. Allowlist trường log
+### 13.2. Log Field Allowlists
 
-Ưu tiên ghi các trường cần thiết như request ID, endpoint, client ID, kết quả xác thực, scope hoặc loại token. Không ghi toàn bộ header và body mặc định.
+Prefer logging necessary fields such as request ID, endpoint, client ID, authentication result, scope, or token type. Do not log full headers and bodies by default.
 
-### 13.3. Masking trong telemetry
+### 13.3. Telemetry Masking
 
-Cấu hình loại trừ hoặc che URL query, form field, cookie và header nhạy cảm. Với session replay, tránh ghi nội dung trang hoặc thao tác trên vùng chứa thông tin xác thực.
+Configure exclusions or masking for URL queries, form fields, cookies, and sensitive headers. For session replay, avoid capturing page contents or inputs in areas holding credentials.
 
-### 13.4. Kiểm tra bằng dữ liệu giả
+### 13.4. Testing with Dummy Data
 
-Tạo token giả trong môi trường test để xác minh rằng log, APM, error report và ticket integration đã che giá trị. Không dùng token production thật để kiểm tra masking.
+Generate dummy tokens in test environments to verify logs, APM, error reports, and ticket integrations mask values. Never use real production tokens to test masking.
 
-## 14. Phòng ngừa token leakage trong quy trình phát triển
+## 14. Preventing Token Leakage in Development Workflows
 
-### 14.1. Secret scanning
+### 14.1. Secret Scanning
 
-Bật quét secret trong commit, pull request, repository và artifact. Có quy trình xử lý false positive và credential thật được phát hiện.
+Enable secret scanning on commits, pull requests, repositories, and artifacts. Maintain processes for handling false positives and discovered real credentials.
 
-### 14.2. Ngăn secret đi vào build artifact
+### 14.2. Keeping Secrets Out of Build Artifacts
 
-Kiểm tra Docker image, package, frontend bundle, source map, mobile package và file cấu hình. Không đưa secret server-side vào ứng dụng frontend hoặc artifact công khai.
+Inspect Docker images, packages, frontend bundles, source maps, mobile packages, and config files. Never put server-side secrets into frontend apps or public artifacts.
 
-### 14.3. Giới hạn quyền pipeline
+### 14.3. Limiting Pipeline Permissions
 
-Mỗi job chỉ nên nhận credential cần cho nhiệm vụ. Dùng credential ngắn hạn khi có thể, tách runner không tin cậy và bảo vệ log.
+Each job should receive only credentials needed for its task. Use short-lived credentials whenever possible, isolate untrusted runners, and protect logs.
 
-### 14.4. Review thay đổi
+### 14.4. Change Reviews
 
-Review các thay đổi liên quan tới OAuth scope, token lifetime, logging, redirect URI, cookie, storage, secret manager và quyền service account.
+Review changes affecting OAuth scopes, token lifetimes, logging, redirect URIs, cookies, storage, secret managers, and service account permissions.
 
-### 14.5. Hướng dẫn nhân viên
+### 14.5. Staff Guidance
 
-Không gửi token qua email, chat hoặc ticket. Khi cần hỗ trợ, cung cấp request ID, thời điểm, loại credential và thông tin đã che. Nếu token đã được chia sẻ, coi đó là một sự kiện cần đánh giá và thu hồi phù hợp.
+Never send tokens via email, chat, or tickets. When requesting support, provide request IDs, timestamps, credential types, and redacted info. If a token was shared, treat it as an event requiring assessment and appropriate revocation.
 
-## 15. Quy trình ứng phó khi token bị lộ
+## 15. Incident Response Process for Exposed Tokens
 
-Khi phát hiện token leakage, cần phối hợp đội ứng phó sự cố, owner ứng dụng, identity team và owner của hệ thống nhận token.
+When token leakage is discovered, coordinate incident response, application owners, identity teams, and receiving system owners.
 
-### Bước 1: Ghi nhận và bảo toàn bằng chứng
+### Step 1: Record and Preserve Evidence
 
-Ghi loại token, vị trí phát hiện, thời điểm, owner, môi trường và nguồn. Che giá trị token trong ticket và báo cáo. Lưu bằng chứng qua kho được kiểm soát, không nhân bản token ra nhiều nơi.
+Record token type, discovery location, timestamp, owner, environment, and source. Mask token values in tickets and reports. Store evidence in controlled vaults rather than replicating tokens across places.
 
-### Bước 2: Xác định token và quyền
+### Step 2: Identify Token and Permissions
 
-Tìm issuer, subject, client, audience, scope, tenant, expiration, refresh grant và quyền liên quan. Nếu token không thể giải mã hoặc không rõ nguồn, liên hệ owner/IdP để tra cứu theo ID hoặc fingerprint an toàn.
+Find issuer, subject, client, audience, scope, tenant, expiration, refresh grant, and associated permissions. If the token cannot be decoded or its source is unclear, contact the owner/IdP to look up by ID or safe fingerprint.
 
-### Bước 3: Đánh giá mức độ phơi lộ
+### Step 3: Assess Exposure Extent
 
-Xác định nơi token xuất hiện, ai có thể truy cập, thời gian tồn tại, số bản sao, khả năng token đã bị tải xuống và dấu hiệu sử dụng bất thường.
+Determine where the token appeared, who had access, duration of exposure, copy count, likelihood of download, and anomalous usage signs.
 
-### Bước 4: Containment
+### Step 4: Containment
 
-Tùy loại credential và tác động, có thể:
+Depending on credential type and impact, consider:
 
-- Thu hồi session hoặc grant liên quan.
-- Thu hồi refresh token và token family.
-- Vô hiệu hóa API key hoặc service credential.
-- Tạm dừng client hoặc tích hợp bị ảnh hưởng.
-- Giới hạn scope hoặc quyền.
-- Chặn truy cập theo biện pháp được owner và incident commander phê duyệt.
+- Revoking related sessions or grants.
+- Revoking refresh tokens and token families.
+- Disabling affected API keys or service credentials.
+- Suspending affected clients or integrations.
+- Restricting scopes or permissions.
+- Blocking access via measures approved by owners and incident commanders.
 
-Không xóa log hoặc bằng chứng trước khi đội ứng phó xác nhận đã bảo toàn dữ liệu cần thiết.
+Do not delete logs or evidence before responders confirm required data is preserved.
 
-### Bước 5: Rotation
+### Step 5: Rotation
 
-Cấp credential mới qua quy trình an toàn, cập nhật secret manager và workload phụ thuộc, sau đó vô hiệu hóa credential cũ. Kiểm tra mọi bản sao trong repository, pipeline, thiết bị và nhà cung cấp.
+Issue new credentials via secure workflows, update secret managers and dependent workloads, then invalidate old credentials. Check all copies in repositories, pipelines, devices, and vendors.
 
-Không tự động xoay toàn bộ khóa ký hệ thống chỉ vì một access token bị lộ. Rotation khóa ký có phạm vi tác động lớn và chỉ cần thiết khi khóa ký hoặc cơ chế phát hành bị xâm phạm.
+Do not automatically rotate all system signing keys merely because a single access token leaked. Signing key rotation has wide impact and is necessary only when signing keys or issuance mechanisms are compromised.
 
-### Bước 6: Điều tra việc sử dụng
+### Step 6: Investigate Usage
 
-Rà soát log xác thực, API gateway, resource server, cloud audit và ứng dụng để xác định request được thực hiện bằng token. Kiểm tra dữ liệu bị đọc, thay đổi, xóa hoặc xuất; xác định các tài khoản và hệ thống liên quan.
+Review authentication, API gateway, resource server, cloud audit, and application logs to identify requests made using the token. Check read, modified, deleted, or exported data; identify involved accounts and systems.
 
-### Bước 7: Khôi phục và xác minh
+### Step 7: Recovery and Verification
 
-Xác nhận token cũ không còn được chấp nhận theo cơ chế thu hồi hoặc thời hạn. Kiểm tra client hợp lệ đã dùng credential mới, dịch vụ hoạt động bình thường và cảnh báo đã được bật.
+Confirm old tokens are no longer accepted via revocation or expiration. Verify legitimate clients use the new credentials, services operate normally, and alerts are active.
 
-### Bước 8: Rút kinh nghiệm
+### Step 8: Lessons Learned
 
-Xác định nguyên nhân gốc, đường phát tán, điểm kiểm soát thiếu và trách nhiệm owner. Cập nhật quy trình, logging, secret scanning, token lifetime và đào tạo.
+Determine root cause, propagation path, missing controls, and owner accountability. Update procedures, logging, secret scanning, token lifetimes, and training.
 
-## 16. Thu hồi và rotation: các điểm cần hiểu rõ
+## 16. Revocation and Rotation: Key Distinctions
 
-### 16.1. Hết hạn không giống thu hồi
+### 16.1. Expiration Is Not Revocation
 
-Token hết hạn sẽ không còn được chấp nhận sau thời điểm exp nếu resource server kiểm tra đúng. Thu hồi là hành động làm mất hiệu lực trước thời hạn theo cơ chế của hệ thống.
+Expired tokens will no longer be accepted after `exp` if resource servers validate properly. Revocation is actively invalidating tokens before expiration via system mechanisms.
 
-### 16.2. JWT stateless có thể khó thu hồi tức thời
+### 16.2. Stateless JWTs Can Be Hard to Revoke Immediately
 
-Nếu API chỉ xác minh chữ ký và thời hạn của JWT mà không tra trạng thái, token có thể tiếp tục hợp lệ tới khi hết hạn. Có thể giảm cửa sổ rủi ro bằng access token ngắn hạn, introspection, denylist có thời hạn, phiên bản credential hoặc cơ chế policy phù hợp.
+If APIs verify only JWT signature and expiry without querying state, tokens may remain valid until expiration. Shrink risk windows using short-lived access tokens, introspection, TTL-bounded denylists, credential versions, or suitable policy mechanisms.
 
-### 16.3. Thu hồi refresh token
+### 16.3. Revoking Refresh Tokens
 
-Thu hồi refresh token hoặc grant thường ngăn việc cấp access token mới. Tuy nhiên, access token đã được phát hành có thể còn hiệu lực cho tới khi hết hạn hoặc bị resource server từ chối qua cơ chế bổ sung.
+Revoking refresh tokens or grants typically stops minting new access tokens. However, already-issued access tokens may stay valid until expiry or until rejected by resource servers via extra mechanisms.
 
-### 16.4. Rotation credential
+### 16.4. Credential Rotation
 
-Rotation cần đồng bộ giữa nơi phát hành, secret manager và workload sử dụng. Tránh thay credential đồng thời mà không có kế hoạch chuyển đổi, vì có thể làm gián đoạn dịch vụ hoặc khiến token mới bị lộ cùng đường cũ.
+Rotation requires coordination across issuance, secret managers, and consuming workloads. Avoid replacing credentials without a transition plan, which can disrupt services or leak new tokens along the old path.
 
-### 16.5. Rotation signing key
+### 16.5. Signing Key Rotation
 
-Nếu private signing key bị lộ, cần phối hợp IdP và resource server để thay khóa, cập nhật JWKS/trust configuration, xác định token bị ảnh hưởng và xử lý token đã phát hành. Đây là sự cố ở cấp hệ thống phát hành, khác với việc một token đơn lẻ bị sao chép.
+If a private signing key is exposed, coordinate with the IdP and resource servers to replace keys, update JWKS/trust configurations, identify affected tokens, and handle already-issued tokens. This is an issuance-level incident, distinct from a single copied token.
 
-## 17. Inventory và quản lý vòng đời token
+## 17. Inventory and Token Lifecycle Management
 
-Không nhất thiết lưu từng giá trị token. Cần quản lý metadata để biết credential nào tồn tại, ai sở hữu và cách thu hồi.
+Storing individual token values is unnecessary. Manage metadata to know which credentials exist, who owns them, and how to revoke them.
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Credential ID | Định danh nội bộ hoặc fingerprint an toàn |
-| Token type | Access, refresh, session, API key hoặc service token |
-| Issuer | Thành phần phát hành |
-| Subject/owner | Người dùng, service hoặc ứng dụng |
-| Client | Ứng dụng được phép sử dụng |
-| Audience | Resource server hoặc API đích |
-| Scope/privilege | Quyền được cấp |
-| Environment | Production, staging hoặc development |
-| Issued/expiry | Thời điểm phát hành và hết hạn |
-| Storage location | Secret manager hoặc vùng lưu trữ được phê duyệt |
-| Rotation policy | Chu kỳ hoặc điều kiện rotation |
-| Revocation method | Cách thu hồi |
-| Last reviewed | Ngày rà soát |
-| Evidence | Tham chiếu cấp phát, audit hoặc test |
+| Credential ID | Internal identifier or safe fingerprint |
+| Token type | Access, refresh, session, API key, or service token |
+| Issuer | Issuing component |
+| Subject/owner | User, service, or application |
+| Client | Authorized application |
+| Audience | Target resource server or API |
+| Scope/privilege | Granted permissions |
+| Environment | Production, staging, or development |
+| Issued/expiry | Issuance and expiration timestamps |
+| Storage location | Secret manager or approved storage location |
+| Rotation policy | Rotation cadence or conditions |
+| Revocation method | How revocation is executed |
+| Last reviewed | Review date |
+| Evidence | Provisioning, audit, or test reference |
 
-Ví dụ metadata minh họa:
+Illustrative metadata example:
 
 ~~~yaml
 credential_id: CRED-API-042
@@ -477,93 +477,92 @@ owner: data-platform
 review_date: "2027-05-01"
 ~~~
 
-Ví dụ chỉ mô tả metadata. Không lưu token thô, refresh token, cookie, private key hoặc secret trong inventory.
+This example describes metadata only. Never store raw tokens, refresh tokens, cookies, private keys, or secrets in the inventory.
 
-## 18. Ví dụ thực tế: access token bị ghi vào APM
+## 18. Real-World Example: Access Token Logged to APM
 
-Một ứng dụng web gọi API qua backend. Sau một lần bật debug, middleware ghi toàn bộ Authorization header vào APM trace. Trace được chia sẻ cho nhiều nhóm kỹ thuật và nhà cung cấp giám sát.
+A web application calls an API through a backend. After debug mode is enabled, middleware logs the full `Authorization` header into APM traces. Traces are shared across multiple engineering teams and a monitoring vendor.
 
-Quy trình xử lý:
+Response workflow:
 
-1. **Phát hiện:** secret scanning hoặc rà soát trace phát hiện trường Authorization có dữ liệu giống token.
-2. **Xác minh:** owner xác định loại token, issuer, client, audience, scope và thời hạn.
-3. **Khoanh vùng:** xác định trace, dashboard, export, retention và nhóm người có quyền truy cập.
-4. **Containment:** thu hồi grant hoặc session phù hợp; xử lý refresh token và token family nếu có.
-5. **Điều tra:** kiểm tra API gateway và resource server để tìm hoạt động ngoài dự kiến.
-6. **Rotation:** cấp credential mới nếu cần, cập nhật nơi sử dụng và vô hiệu hóa credential cũ.
-7. **Khắc phục nguồn:** cấu hình middleware chỉ ghi metadata được allowlist và che Authorization, Cookie, query token.
-8. **Xác minh:** dùng token giả trong môi trường test để xác nhận APM không lưu giá trị nhạy cảm.
-9. **Ngăn tái diễn:** thêm kiểm tra cấu hình logging vào review và pipeline triển khai.
+1. **Detection:** secret scanning or trace review spots token-like data in the `Authorization` field.
+2. **Verification:** owner identifies token type, issuer, client, audience, scope, and lifetime.
+3. **Scoping:** identify affected traces, dashboards, exports, retention, and groups with access.
+4. **Containment:** revoke appropriate grants or sessions; handle refresh tokens and token families if present.
+5. **Investigation:** inspect API gateway and resource server logs for unexpected activity.
+6. **Rotation:** issue new credentials if needed, update usage sites, and invalidate old credentials.
+7. **Source fix:** configure middleware to log only allowlisted metadata and mask `Authorization`, `Cookie`, and query tokens.
+8. **Verification:** use dummy tokens in a test environment to verify APM stores no sensitive values.
+9. **Recurrence prevention:** add logging configuration checks to code reviews and deployment pipelines.
 
-Ví dụ cho thấy token có thể bị lộ dù ứng dụng dùng HTTPS và API không có lỗ hổng trực tiếp. Một hệ thống quan sát được cấu hình không phù hợp cũng có thể trở thành nguồn rò rỉ credential.
+This example shows tokens can leak even when applications use HTTPS and APIs lack direct vulnerabilities. A misconfigured observability system can itself become a credential leakage source.
 
-## 19. Checklist phòng ngừa và xử lý token leakage
+## 19. Token Leakage Prevention and Response Checklist
 
-- [ ] Đã kiểm kê các loại token và credential được sử dụng.
-- [ ] Mỗi token có owner, issuer, client, audience và scope rõ ràng.
-- [ ] Token có thời hạn và quyền tối thiểu phù hợp.
-- [ ] Refresh token được bảo vệ và có quy trình rotation/revocation.
-- [ ] Token không được đưa vào URL nếu không có thiết kế ngoại lệ được phê duyệt.
-- [ ] Authorization header, cookie và body nhạy cảm được che trong log.
-- [ ] APM, analytics, crash report và session replay đã được rà soát masking.
-- [ ] Repository, lịch sử Git, artifact và image được quét secret.
-- [ ] Frontend không chứa secret server-side hoặc token dài hạn không cần thiết.
-- [ ] Mobile/desktop dùng storage phù hợp và không ghi token vào crash/log.
-- [ ] CI/CD cấp credential theo job và giới hạn thời gian.
-- [ ] Redirect và proxy không chuyển token sang origin không tin cậy.
-- [ ] JWT được kiểm tra chữ ký, issuer, audience, thời hạn và scope.
-- [ ] API key và service token có khả năng thu hồi.
-- [ ] Có phát hiện sử dụng token bất thường.
-- [ ] Có quy trình containment, revocation, rotation và điều tra.
-- [ ] Log và bằng chứng được bảo toàn nhưng không phát tán token.
-- [ ] Sau khắc phục đã kiểm tra token cũ bị từ chối.
-- [ ] Có kiểm thử masking bằng dữ liệu giả.
-- [ ] Owner và ngày rà soát credential được ghi nhận.
+- [ ] Inventoried token and credential types in use.
+- [ ] Every token has a clear owner, issuer, client, audience, and scope.
+- [ ] Tokens have appropriate lifetimes and least-privilege permissions.
+- [ ] Refresh tokens are protected with rotation/revocation workflows.
+- [ ] Tokens are kept out of URLs unless covered by an approved exception design.
+- [ ] `Authorization` headers, cookies, and sensitive bodies are masked in logs.
+- [ ] APM, analytics, crash reports, and session replay are reviewed for masking.
+- [ ] Repositories, Git history, artifacts, and images undergo secret scanning.
+- [ ] Frontends contain no server-side secrets or unnecessary long-lived tokens.
+- [ ] Mobile/desktop apps use proper storage and do not log tokens to crashes/logs.
+- [ ] CI/CD issues credentials per job with bounded lifetimes.
+- [ ] Redirects and proxies do not forward tokens to untrusted origins.
+- [ ] JWTs verify signature, issuer, audience, lifetime, and scope.
+- [ ] API keys and service tokens support revocation.
+- [ ] Anomalous token usage detection is in place.
+- [ ] Containment, revocation, rotation, and investigation workflows exist.
+- [ ] Logs and evidence are preserved without spreading tokens.
+- [ ] Post-remediation testing verified old tokens are rejected.
+- [ ] Masking is tested using dummy data.
+- [ ] Owners and credential review dates are recorded.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-**Coi token như dữ liệu thông thường:** token là thông tin xác thực có thể cấp quyền. Phải áp dụng kiểm soát secret.
+**Treating tokens like ordinary data:** tokens are credentials capable of granting access. Secret controls must apply.
 
-**Chỉ che Authorization header:** token còn có thể nằm trong cookie, URL, body, exception, telemetry hoặc crash report.
+**Masking only the `Authorization` header:** tokens can also appear in cookies, URLs, bodies, exceptions, telemetry, or crash reports.
 
-**Cho rằng HTTPS ngăn mọi rò rỉ:** TLS bảo vệ dữ liệu trên đường truyền nhưng không ngăn log, browser history, extension hoặc hệ thống trung gian lưu token.
+**Assuming HTTPS prevents all leaks:** TLS protects data in transit yet does not stop logs, browser history, extensions, or intermediaries from storing tokens.
 
-**Chỉ xóa token khỏi commit mới:** lịch sử Git, fork, cache và artifact cũ vẫn có thể chứa credential.
+**Removing tokens only from new commits:** Git history, forks, caches, and old artifacts can still retain credentials.
 
-**Chỉ thu hồi access token:** refresh token hoặc API key liên quan có thể tiếp tục cấp quyền.
+**Revoking only access tokens:** related refresh tokens or API keys can keep minting access.
 
-**Cho rằng JWT đã ký là bí mật:** chữ ký không mã hóa payload. Tránh đưa dữ liệu nhạy cảm vào claim nếu không có thiết kế phù hợp.
+**Assuming signed JWTs are secret:** signatures do not encrypt payloads. Avoid placing sensitive data in claims without proper design.
 
-**Dùng token dài hạn và quyền rộng:** tăng thời gian và phạm vi tác động khi token bị lộ.
+**Using long-lived, broad-privilege tokens:** increases duration and blast radius upon exposure.
 
-**Tin secret masking tuyệt đối:** masking có thể bỏ sót encoding, định dạng hoặc cách log khác. Cần kiểm thử bằng dữ liệu giả.
+**Trusting secret masking unconditionally:** masking can miss alternate encodings, formats, or logging paths. Test with dummy data.
 
-**Xóa log ngay khi phát hiện:** có thể phá hủy bằng chứng điều tra. Hãy hạn chế truy cập và bảo toàn bằng quy trình sự cố.
+**Deleting logs immediately upon discovery:** can destroy forensic evidence. Restrict access and preserve per incident workflows.
 
-**Xoay toàn bộ khóa ký cho mọi sự cố token:** rotation signing key có tác động rộng; chọn biện pháp theo loại credential thực sự bị lộ.
+**Rotating all signing keys for every token incident:** signing key rotation has broad impact; choose measures matching the credential actually exposed.
 
-**Không xác minh sau thu hồi:** cần kiểm tra token cũ bị từ chối và client hợp lệ hoạt động với credential mới.
+**Skipping post-revocation verification:** confirm old tokens are rejected and legitimate clients operate with new credentials.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Token leakage có thể biến một lỗi logging, cấu hình hoặc chia sẻ thông tin thành quyền truy cập trái phép vào ứng dụng, API, cloud và hệ thống danh tính. Tác động phụ thuộc loại token, owner, scope, audience, thời hạn, khả năng thu hồi và bằng chứng sử dụng.
+Token leakage can turn a logging, configuration, or information-sharing mistake into unauthorized access across applications, APIs, cloud platforms, and identity systems. Impact depends on token type, owner, scope, audience, lifetime, revocability, and usage evidence.
 
-Quản lý tốt cần bảo vệ token ở mọi nơi: khi phát hành, truyền tải, lưu trữ, ghi log, dùng trong client, đưa vào pipeline và thu hồi. Khi phát hiện rò rỉ, cần bảo toàn bằng chứng, xác định quyền, containment, revocation, rotation đúng phạm vi, điều tra hoạt động và xác minh token cũ không còn được chấp nhận. Inventory, secret scanning, masking, token lifetime ngắn và giám sát liên tục giúp giảm xác suất cũng như thời gian tác động của sự cố.
+Sound management requires protecting tokens everywhere: during issuance, transit, storage, logging, client usage, pipeline execution, and revocation. When a leak is detected, preserve evidence, determine permissions, contain, revoke, execute scoped rotation, investigate activity, and verify old tokens are no longer accepted. Inventories, secret scanning, masking, short token lifetimes, and continuous monitoring help reduce both the likelihood and duration of incident impact.
 
-## Thuật ngữ cần nhớ
+## Key Terms to Remember
 
-- **Token leakage:** rò rỉ token tới người hoặc thành phần không được phép.
-- **Bearer token:** token có thể được sử dụng bởi bên đang nắm giữ nó.
-- **Access token:** credential dùng để truy cập API hoặc tài nguyên.
-- **Refresh token:** credential dùng để xin access token mới.
-- **ID token:** token truyền thông tin xác thực người dùng trong OpenID Connect.
-- **Session cookie:** cookie liên kết trình duyệt với phiên đã xác thực.
-- **JWT:** định dạng token có thể được ký hoặc mã hóa.
-- **Audience:** resource server hoặc đối tượng mà token được phát hành để sử dụng.
-- **Scope:** phạm vi hành động hoặc tài nguyên mà token được phép truy cập.
-- **DPoP:** cơ chế ràng buộc token với khóa của client bằng proof cho request.
-- **Token rotation:** thay token hoặc credential cũ bằng credential mới theo quy trình.
-- **Revocation:** làm mất hiệu lực credential trước khi hết hạn tự nhiên.
-- **Secret scanning:** phát hiện credential hoặc secret bị đưa vào mã nguồn và artifact.
-- **Containment:** hành động giới hạn phạm vi và ngăn sự cố tiếp tục lan rộng.
-
+- **Token leakage:** exposure of a token to unauthorized people or components.
+- **Bearer token:** a token usable by whichever party holds it.
+- **Access token:** a credential used to access APIs or resources.
+- **Refresh token:** a credential used to request new access tokens.
+- **ID token:** a token conveying user authentication claims in OpenID Connect.
+- **Session cookie:** a cookie linking a browser to an authenticated session.
+- **JWT:** a token format that can be signed or encrypted.
+- **Audience:** the resource server or target for which a token is issued.
+- **Scope:** the set of actions or resources a token is permitted to access.
+- **DPoP:** a mechanism binding tokens to client keys via per-request proofs.
+- **Token rotation:** replacing old tokens or credentials with new ones per procedure.
+- **Revocation:** invalidating a credential before its natural expiration.
+- **Secret scanning:** detecting credentials or secrets embedded in source code and artifacts.
+- **Containment:** actions limiting scope and stopping an incident from spreading further.

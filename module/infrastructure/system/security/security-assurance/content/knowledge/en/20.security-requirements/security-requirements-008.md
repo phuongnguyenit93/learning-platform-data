@@ -1,225 +1,225 @@
-# Requirement về availability trong Security Assurance: từ mục tiêu kinh doanh đến bằng chứng vận hành
+# Availability Requirements in Security Assurance: From Business Objectives to Operational Evidence
 
-## 1. Availability requirement là gì?
+## 1. What is an availability requirement?
 
-**Availability (tính sẵn sàng)** là thuộc tính bảo mật phản ánh việc **hệ thống, dữ liệu và chức năng được những chủ thể được phép sử dụng vào thời điểm cần thiết**. Trong bộ ba CIA (*Confidentiality – Integrity – Availability*), availability không chỉ là “server vẫn chạy”. Một hệ thống có HTTP 200 nhưng không trả được điểm, người dùng không đăng nhập được, dữ liệu không truy cập đúng hạn hoặc hàng đợi bị tắc vẫn có thể **không sẵn sàng về mặt nghiệp vụ**.
+**Availability** is the security property reflecting that **systems, data, and functions are usable by authorized subjects when needed**. Within the CIA triad (*Confidentiality – Integrity – Availability*), availability is not merely "the server is still running". A system returning HTTP 200 that fails to return grades, blocks user logins, misses deadlines for data access, or stalls queues is still **business-unavailable**.
 
-**Requirement về availability** là một yêu cầu có thể kiểm tra, quy định *đối tượng dịch vụ, hành vi cần duy trì, điều kiện tải và sự cố, chỉ số, ngưỡng, cửa sổ thời gian, ngoại lệ, trách nhiệm và phép kiểm chứng*.
+An **availability requirement** is a testable specification defining *target services, behaviors to maintain, load and fault conditions, metrics, thresholds, time windows, exceptions, responsibilities, and verification methods*.
 
-Trong chương **Security requirements** của module **SECURITY_SECURITY_ASSURANCE**, mục tiêu không phải chỉ ghi “hệ thống phải luôn sẵn sàng” mà là xây dựng chuỗi:
+In the **Security requirements** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the goal is not merely writing "the system must always be available" but establishing the chain:
 
-**Bối cảnh nghiệp vụ → kịch bản rủi ro → requirement đo được → kiến trúc/control → kiểm thử → evidence → đánh giá đạt/không đạt → khắc phục và đánh giá lại.**
+**Business context → risk scenarios → measurable requirements → architecture/controls → testing → evidence → pass/fail evaluation → remediation and reassessment.**
 
-Ví dụ với nền tảng học tập Java/Spring Boot:
+For example, in a Java/Spring Boot learning platform:
 
-- Học viên phải xem được bài giảng và nộp bài vào thời điểm trước hạn.
-- Giáo viên phải truy cập được danh sách lớp và chấm điểm theo đúng quyền.
-- Việc xác thực/ủy quyền không được biến thành “mở toàn bộ quyền” khi IdP hoặc policy service hỏng.
-- Các bản ghi nộp bài đã xác nhận phải được bảo vệ khỏi mất mát khi database hoặc vùng hạ tầng gặp sự cố.
-- Hệ thống phải có cách đo **người học thực sự hoàn thành tác vụ**, không chỉ đo container có hoạt động.
+- Learners must be able to view lectures and submit assignments before deadlines.
+- Instructors must be able to access class rosters and grade within authorized scopes.
+- Authentication/authorization must not turn into "grant all access" when the IdP or policy service fails.
+- Confirmed submission records must be protected against loss when databases or infrastructure zones fail.
+- The system must measure **whether learners actually complete tasks**, not merely whether containers are alive.
 
-> **Nguyên tắc:** Availability phải được định nghĩa cho **một hành trình người dùng, một thời gian và một mức chất lượng cụ thể**. Không đánh đồng uptime của hạ tầng với khả năng hoàn thành nghiệp vụ.
+> **Principle:** Availability must be defined for a **specific user journey, timeframe, and quality level**. Never equate infrastructure uptime with business completion capability.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt availability, reliability, resiliency, durability, recoverability, performance và security.
-2. Viết requirement **rõ phạm vi, đo được và kiểm thử được**, thay cho các tính từ mơ hồ.
-3. Định nghĩa SLI/SLO, error budget, business criticality, RTO/RPO và các giả định đo lường.
-4. Phân tích threat scenarios: DDoS, resource exhaustion, dependency outage, lỗi triển khai, ransomware, data corruption và failure tại control bảo mật.
-5. Chọn security controls/architecture cho high availability, graceful degradation, rate limit, circuit breaker, backup, disaster recovery và monitoring.
-6. Thiết kế kiểm thử load/stress/soak/failover/restore/chaos **được phê duyệt**, đánh giá outcome và bảo toàn security invariants.
-7. Lập traceability matrix từ business objective đến requirement, control, test, evidence, finding và continuous assurance.
+1. Distinguish availability, reliability, resilience, durability, recoverability, performance, and security.
+2. Write requirements that are **clearly scoped, measurable, and testable**, replacing vague adjectives.
+3. Define SLIs/SLOs, error budgets, business criticality, RTO/RPO, and measurement assumptions.
+4. Analyze threat scenarios: DDoS, resource exhaustion, dependency outages, deployment defects, ransomware, data corruption, and failures in security controls.
+5. Select security controls/architectures for high availability, graceful degradation, rate limiting, circuit breakers, backups, disaster recovery, and monitoring.
+6. Design **approved** load/stress/soak/failover/restore/chaos tests, evaluate outcomes, and preserve security invariants.
+7. Build traceability matrices from business objectives to requirements, controls, tests, evidence, findings, and continuous assurance.
 
-## 2. Availability khác reliability, resilience, performance và durability
+## 2. Availability vs. reliability, resilience, performance, and durability
 
-| Khái niệm | Câu hỏi nó trả lời | Ví dụ LMS | Điều không được suy ra |
+| Concept | Question it answers | LMS example | What must not be inferred |
 | --- | --- | --- | --- |
-| **Availability** | Người dùng được phép có sử dụng được chức năng khi cần không? | Nộp bài thành công trước hạn. | CPU còn hoạt động không bảo đảm tác vụ thành công. |
-| **Reliability** | Chức năng có hoạt động đúng, ổn định trong thời gian và điều kiện xác định không? | Mỗi yêu cầu nộp bài được xử lý nhất quán. | Reliability cao không tự đảm bảo khôi phục nhanh sau thảm họa. |
-| **Resilience** | Khi gặp lỗi/tấn công, hệ thống hấp thụ, thích nghi và khôi phục ra sao? | Một node chết, các node còn lại tiếp nhận traffic. | Có auto-restart không có nghĩa hệ thống chịu được mọi loại lỗi. |
-| **Recoverability** | Có thể phục hồi dịch vụ/dữ liệu sau gián đoạn không, trong bao lâu? | Restore database và đưa API về hoạt động. | Có bản backup không chứng minh restore thành công. |
-| **Durability** | Dữ liệu đã cam kết có tồn tại qua hỏng hóc không? | Bài nộp đã báo thành công không biến mất. | Uptime cao không bảo đảm dữ liệu không bị mất/sai. |
-| **Performance** | Độ trễ/thông lượng dưới tải là bao nhiêu? | p95 nộp bài hoàn tất dưới ngưỡng. | Trang phản hồi nhanh nhưng trả lỗi cũng không sẵn sàng. |
-| **Capacity** | Khả năng phục vụ tải dự kiến và tăng đột biến. | Phục vụ hàng nghìn lượt thi/nộp bài đồng thời. | Scale-out không giải quyết bottleneck DB hoặc nhà cung cấp. |
-| **Security availability** | Có phòng ngừa/phát hiện/phục hồi tác động làm mất dịch vụ do lỗi hay tấn công? | Rate limit chặn bot nhưng không khóa toàn bộ học viên hợp lệ. | Tăng availability không được đánh đổi bằng cách bỏ xác thực/phân quyền. |
+| **Availability** | Can authorized users use the function when needed? | Submitting an assignment before the deadline succeeds. | Active CPU does not guarantee tasks succeed. |
+| **Reliability** | Does the function work accurately and consistently under defined time and conditions? | Every submission request is processed consistently. | High reliability does not guarantee fast disaster recovery. |
+| **Resilience** | Under faults/attacks, how does the system absorb, adapt, and recover? | One node dies; remaining nodes absorb traffic. | Auto-restart does not mean surviving every fault class. |
+| **Recoverability** | Can services/data be restored after disruption, and how fast? | Restoring the database and bringing the API back up. | Having backups does not prove restore succeeds. |
+| **Durability** | Does committed data survive failures? | Submissions confirmed successful do not vanish. | High uptime does not guarantee data is unlost/uncorrupted. |
+| **Performance** | What are latency/throughput under load? | Submission p95 completes below threshold. | Fast error responses still mean unavailable service. |
+| **Capacity** | Ability to serve expected and burst loads. | Serving thousands of concurrent exams/submissions. | Scaling out does not fix DB or vendor bottlenecks. |
+| **Security availability** | Are service disruptions from bugs or attacks prevented/detected/recovered? | Rate limits block bots without locking out valid learners. | Increasing availability must never sacrifice authentication/authorization. |
 
-**Các thuộc tính liên quan nhưng không thay thế nhau.** Một API có availability 99,99% theo network health check vẫn có thể bị người dùng coi là không khả dụng nếu mỗi lượt nộp bài mất 3 phút và hết hạn.
+**These attributes are related yet non-interchangeable.** An API reporting 99.99% availability on network health checks is still unusable if each submission takes 3 minutes and times out.
 
-## 3. Xác định service boundary và user journey
+## 3. Defining service boundaries and user journeys
 
-Trước khi đặt chỉ tiêu phần trăm, phải nêu rõ **dịch vụ nào và hành vi nào** được bảo đảm. Ví dụ của nền tảng học tập:
+Before setting percentage targets, state **which services and behaviors** are assured. Examples for a learning platform:
 
-| User journey / capability | Thành phần chính | Hậu quả nếu gián đoạn |
+| User journey / capability | Core components | Consequence if disrupted |
 | --- | --- | --- |
-| **Đăng nhập học viên** | IdP/SSO, auth gateway, session service. | Không vào hệ thống dù app/backend còn chạy. |
-| **Xem bài giảng** | Web/API, CDN, object storage, authorization. | Gián đoạn học tập; có thể fallback nội dung cache đã được phép. |
-| **Nộp bài** | Submission API, DB, object storage, virus scan/queue. | Không hoàn tất trước deadline; có nguy cơ mất bài hoặc nhận trùng. |
-| **Xem điểm** | Grade API, DB, authorization, audit. | Người dùng không biết kết quả; dữ liệu nhạy cảm cần bảo vệ. |
-| **Thi trực tuyến** | Session/proctoring nếu áp dụng, timer, submission, DB. | Ảnh hưởng đánh giá/công bằng và quy trình thi. |
-| **Gửi thông báo** | Event bus, outbox, email/push vendor. | Thông báo đến muộn; có thể chấp nhận độ trễ có kiểm soát. |
-| **Báo cáo vận hành** | Warehouse/analytics/dashboard. | Có thể giảm ưu tiên trong giờ thi để bảo vệ tác vụ cốt lõi. |
+| **Learner login** | IdP/SSO, auth gateway, session service. | Blocked from system even if backend apps run. |
+| **View lectures** | Web/API, CDN, object storage, authorization. | Learning disrupted; can fall back to permitted cached content. |
+| **Submit assignments** | Submission API, DB, object storage, virus scan/queue. | Misses deadlines; risks lost submissions or duplicates. |
+| **View grades** | Grade API, DB, authorization, audit. | Users cannot see results; sensitive data needs protection. |
+| **Online exams** | Session/proctoring if used, timers, submissions, DB. | Affects assessment fairness and exam integrity. |
+| **Send notifications** | Event bus, outbox, email/push vendors. | Delayed notices; controlled delay often acceptable. |
+| **Operational reporting** | Warehouse/analytics/dashboards. | Can be deprioritized during exams to protect core tasks. |
 
-### Scope statement mẫu
+### Sample scope statement
 
-> **AV-SCOPE-01:** Đánh giá availability cho hành trình “học viên đã xác thực nộp bài trước hạn”, từ web/API gateway qua xác thực, API nhận metadata, object storage, database commit đến biên nhận submission; áp dụng production khu vực triển khai đã định, trong các đợt nộp bài và cửa sổ 30 ngày. Không bao gồm chất lượng kết nối internet của người dùng cuối, nhưng mọi dependency do tổ chức lựa chọn phải được kiểm kê và chỉ rõ cách đo/ngoại lệ.
+> **AV-SCOPE-01:** Evaluate availability for the journey "authenticated learner submits an assignment before deadline", spanning web/API gateway through authentication, metadata API, object storage, database commit, and submission receipt; applies to production in the designated deployment region during submission windows and rolling 30-day windows. Excludes end-user internet connection quality, yet all organization-selected dependencies must be inventoried with explicit measurement/exclusion rules.
 
-Điều quan trọng là **không tự động loại mọi sự cố third party khỏi SLO**. Nếu IdP hay cloud storage là dependency mà doanh nghiệp đã chọn, việc người dùng không sử dụng được dịch vụ vẫn là tác động thực tế. Phạm vi đo và trách nhiệm theo hợp đồng phải được định nghĩa minh bạch.
+Crucially, **do not automatically exclude all third-party incidents from SLOs**. If the organization chose an IdP or cloud storage dependency, users still suffer real impact when it fails. Measurement scope and contractual responsibilities must be defined transparently.
 
-## 4. Từ business impact đến mục tiêu availability
+## 4. From business impact to availability targets
 
-Không nên chọn “five nines” vì nghe chuyên nghiệp. Mức yêu cầu xuất phát từ hậu quả nếu gián đoạn trong từng khung thời gian và đối tượng.
+Do not pick "five nines" just because it sounds professional. Targets stem from disruption consequences across specific time windows and users.
 
-| Tiêu chí | Ví dụ câu hỏi | Hướng xử lý |
+| Criterion | Example question | Approach |
 | --- | --- | --- |
-| **Criticality** | Mất dịch vụ ảnh hưởng học viên, điểm thi, quyền lợi hay doanh thu thế nào? | Ưu tiên nộp bài/thi hơn dashboard thống kê. |
-| **Time sensitivity** | Có deadline hoặc thời điểm cao điểm không? | Đặt profile cao điểm khác thời gian bình thường nếu được phê duyệt. |
-| **User population** | Một lớp hay toàn tổ chức bị ảnh hưởng? | Xem phân tán theo region, tenant, cohort. |
-| **Data loss tolerance** | Có thể mất bao nhiêu dữ liệu đã xác nhận? | Xác định RPO và acknowledgment semantics. |
-| **Recovery urgency** | Cần phục hồi trước mốc nào? | Xác định RTO cho từng tier/dịch vụ. |
-| **Adversarial exposure** | Có bị bot/DDoS, credential attacks, malware, ransomware? | Thiết kế controls theo threat model. |
-| **Dependencies** | IdP, DNS, payments, storage, cloud region, vendor nào là single point of failure? | Vẽ dependency graph và fallback hợp lệ. |
-| **Legal/contract** | Có cam kết availability và quy trình thông báo/khắc phục nào? | Phân biệt SLO nội bộ với SLA hợp đồng. |
+| **Criticality** | How does downtime impact learners, exam scores, rights, or revenue? | Prioritize submissions/exams over analytics dashboards. |
+| **Time sensitivity** | Are there deadlines or peak windows? | Set distinct peak profiles vs. off-peak if approved. |
+| **User population** | Is one class or the entire organization affected? | Segment by region, tenant, and cohort. |
+| **Data loss tolerance** | How much confirmed data can be lost? | Define RPO and acknowledgment semantics. |
+| **Recovery urgency** | By when must recovery finish? | Define RTO per tier/service. |
+| **Adversarial exposure** | Are bots/DDoS, credential attacks, malware, or ransomware risks present? | Design controls per threat model. |
+| **Dependencies** | Which IdP, DNS, payments, storage, cloud region, or vendor is an SPOF? | Map dependency graphs and valid fallbacks. |
+| **Legal/contract** | What availability commitments and notice/remediation duties exist? | Separate internal SLOs from contractual SLAs. |
 
 ### Business Impact Analysis (BIA)
 
-Một **BIA** liên kết chức năng với tác động theo khoảng thời gian gián đoạn. Nó cung cấp cơ sở chọn recovery objectives và ưu tiên khôi phục. BIA không tự là technical architecture: hai dịch vụ cùng RTO có thể cần giải pháp hoàn toàn khác vì dependencies, ngân sách và dữ liệu.
+A **BIA** links functions to impact across outage durations. It underpins recovery objectives and restoration priorities. BIA is not technical architecture: two services sharing an RTO may need totally different solutions due to dependencies, budgets, and data.
 
-Ví dụ định hướng: *Nếu học viên không nộp được bài trong 15 phút cuối trước hạn, hậu quả có thể cao hơn một giờ lỗi dashboard vào đêm khuya.* Vì vậy phải kiểm **error distribution theo thời điểm**, không chỉ trung bình tháng.
+Guiding example: *If learners cannot submit during the final 15 minutes before a deadline, consequences may far exceed a one-hour dashboard outage at midnight.* Thus monitor **error distribution over time**, not just monthly averages.
 
-## 5. Viết availability requirement có thể kiểm chứng
+## 5. Writing verifiable availability requirements
 
-Một requirement tốt thường chứa:
+A good requirement typically includes:
 
-1. **Identifier + version:** mã duy nhất, người duyệt, trạng thái.
-2. **Capability + eligible users:** chức năng và chủ thể được áp dụng.
-3. **Operating conditions:** tải, vùng, thời gian, dependencies, giả định.
-4. **Expected behavior:** một outcome rõ, gồm xử lý lỗi và dữ liệu.
-5. **Metric + threshold + window:** đo bằng gì, ngưỡng nào, trong khoảng nào.
-6. **Measurement method:** điểm quan sát, mẫu số, exclusions, synthetic/user monitoring.
-7. **Verification:** test nào, expected/actual/evidence và quyết định đạt.
-8. **Owner + escalation:** ai triển khai, ai theo dõi, ai phê duyệt ngoại lệ.
+1. **Identifier + version:** unique code, approver, status.
+2. **Capability + eligible users:** feature and applicable subjects.
+3. **Operating conditions:** load, region, time, dependencies, assumptions.
+4. **Expected behavior:** clear outcome including error and data handling.
+5. **Metric + threshold + window:** what is measured, threshold, and window.
+6. **Measurement method:** observation point, denominator, exclusions, synthetic/user monitoring.
+7. **Verification:** tests, expected/actual/evidence, and pass decision.
+8. **Owner + escalation:** who implements, monitors, and approves exceptions.
 
-### Ví dụ yêu cầu mơ hồ và bản viết lại
+### Vague requirements and improved rewrites
 
-| Câu mơ hồ | Vì sao chưa đạt | Requirement tốt hơn |
+| Vague statement | Why inadequate | Better requirement |
 | --- | --- | --- |
-| “Hệ thống phải luôn online.” | Không xác định chức năng, ngưỡng và thời gian. | “API nộp bài có SLI successful eligible submissions ≥99,95% trong cửa sổ 30 ngày, tính theo định nghĩa SLI-AV-01.” |
-| “Khôi phục nhanh khi lỗi.” | Không có mốc tính, thứ tự service, test. | “Sau khi declared regional DB outage, khôi phục khả năng tiếp nhận submission được phép trong RTO đã duyệt, xác minh bằng failover drill.” |
-| “Không được mất dữ liệu.” | Không nói dữ liệu nào, trước/sau commit, loại lỗi. | “Bài nộp đã trả receipt COMMITTED được bảo vệ theo RPO áp dụng; test đối soát receipts với objects/DB sau restore.” |
-| “Chống DDoS.” | Không định nghĩa mức tải, người dùng hợp lệ, cách đo. | “Tại tải thử đã phê duyệt, rate controls giới hạn traffic bot và duy trì SLO/latency của user cohort hợp lệ.” |
-| “Có backup để bảo đảm availability.” | Không chứng minh backup restore hay dependency. | “Bản backup theo retention và RPO, restore drill đạt RTO/data-integrity criteria với evidence.” |
+| "System must always be online." | Lacks feature, threshold, and window. | "Submission API maintains eligible successful submissions SLI ≥99.95% over rolling 30-day windows per SLI-AV-01." |
+| "Recover quickly on failure." | Lacks start point, service order, tests. | "Following a declared regional DB outage, restore authorized submission intake within approved RTO, verified via failover drills." |
+| "Never lose data." | Lacks which data, pre/post commit, fault class. | "Submissions returning COMMITTED receipts are protected per applicable RPO; tests reconcile receipts with objects/DB post-restore." |
+| "Prevent DDoS." | Lacks load level, valid users, measurement. | "Under approved test loads, rate controls throttle bot traffic while preserving SLO/latency for eligible user cohorts." |
+| "Have backups for availability." | Proves neither restore nor dependencies. | "Backups meet retention and RPO; restore drills pass RTO/data-integrity criteria with evidence." |
 
-### Mẫu Given–When–Then
+### Given–When–Then template
 
-> **AV-REQ-01 – Submission availability:** **Given** học viên được xác thực, có quyền nộp, file nằm trong giới hạn và hệ thống đang vận hành trong traffic envelope đã duyệt; **When** gửi request nộp bài hợp lệ trong measurement window; **Then** tỷ lệ hoàn tất thành công theo SLI-AV-01 đạt ít nhất 99,95% trong cửa sổ 30 ngày, các lỗi được đo và báo cáo theo cohort/region, kể cả các dependency trong phạm vi.
+> **AV-REQ-01 – Submission availability:** **Given** an authenticated learner authorized to submit, file within limits, and the system operating within the approved traffic envelope; **When** sending valid submission requests in the measurement window; **Then** successful completion rate per SLI-AV-01 reaches at least 99.95% over 30 days, with failures measured and reported by cohort/region including in-scope dependencies.
 
-Giá trị 99,95% là **ví dụ**, không phải mục tiêu bắt buộc cho mọi tổ chức. Phải xác định cách đo và business review trước khi cam kết.
+The 99.95% value is an **example**, not a mandatory target for all organizations. Finalize measurement definitions and business reviews before committing.
 
-## 6. SLI, SLO và SLA: ba khái niệm không đồng nhất
+## 6. SLI, SLO, and SLA: three non-identical concepts
 
-- **SLI (Service Level Indicator):** số đo thực tế về một thuộc tính dịch vụ, ví dụ tỉ lệ yêu cầu nộp bài đủ điều kiện thành công.
-- **SLO (Service Level Objective):** mục tiêu cho SLI trong cửa sổ và phạm vi xác định, ví dụ ≥99,95% trong 30 ngày.
-- **SLA (Service Level Agreement):** cam kết hợp đồng/dịch vụ có phạm vi, trách nhiệm và hệ quả khi vi phạm; không nhất thiết đồng nhất SLO kỹ thuật.
+- **SLI (Service Level Indicator):** actual measurement of a service property, e.g., ratio of successful eligible submission requests.
+- **SLO (Service Level Objective):** target for an SLI over a defined window and scope, e.g., ≥99.95% over 30 days.
+- **SLA (Service Level Agreement):** contractual/service commitment with scope, obligations, and remedies on breach; not necessarily identical to technical SLOs.
 
-### SLI theo request-based availability
+### Request-based availability SLI
 
 \[
 \mathrm{SLI}_{availability} =
-\frac{\text{số eligible good events}}
-{\text{số eligible total events}}\times100\%
+\frac{\text{eligible good events}}
+{\text{eligible total events}}\times100\%
 \]
 
-**“Good” và “eligible” phải được định nghĩa.** Ví dụ:
+**"Good" and "eligible" must be defined.** For example:
 
-- “Good”: request nộp bài hợp lệ nhận receipt `COMMITTED` với dữ liệu bền vững theo contract, trong giới hạn thời gian đã duyệt.
-- “Eligible”: request từ học viên có quyền, format/kích thước hợp lệ, đến endpoint production thuộc scope.
-- HTTP 4xx do client thiếu quyền hoặc file không hợp lệ có thể không thuộc mẫu số availability, **nhưng 429/503 áp lên học viên hợp lệ do server quá tải** không nên tự động loại để làm đẹp chỉ số.
-- HTTP 200 khi server chỉ queue task không có guarantee và sau đó làm mất bài **không nên tính “Good”** nếu nghiệp vụ yêu cầu biên nhận bền vững.
-- Retries có thể làm tăng tổng request và che trải nghiệm người dùng; cần đo cả *attempt-based* và *user-journey-based* khi phù hợp.
+- "Good": valid submission request receives a `COMMITTED` receipt backed by durable data per contract within approved latency limits.
+- "Eligible": request from an authorized learner with valid format/size targeting an in-scope production endpoint.
+- Client 4xx errors from missing authorization or invalid files may be excluded from the availability denominator, **yet 429/503 responses hitting valid learners due to server overload** must not be arbitrarily excluded to pad metrics.
+- HTTP 200 returned after merely queuing a task without durability guarantees that later drops submissions **must not count as "Good"** when business rules require durable receipts.
+- Retries inflate request counts and can mask user experience; measure both *attempt-based* and *user-journey-based* rates when needed.
 
 ### Time-based availability
 
 \[
 \mathrm{Availability}_{time} =
-\frac{\text{thời gian đáp ứng tiêu chí service}}
-{\text{tổng thời gian thuộc scope}}\times100\%
+\frac{\text{time meeting service criteria}}
+{\text{total in-scope time}}\times100\%
 \]
 
-Time-based có thể phù hợp với service probes, nhưng **“process alive” không đồng nghĩa “journey usable”**. Tỷ lệ theo thời gian và theo request có thể rất khác nhau trong giờ cao điểm; khi cần cả hai, công bố rõ từng chỉ số.
+Time-based metrics may suit service probes, yet **"process alive" does not mean "journey usable"**. Time-based and request-based rates can diverge sharply during peak hours; when tracking both, publish each clearly.
 
-## 7. Error budget và cách tránh che giấu sự cố
+## 7. Error budgets and avoiding hidden outages
 
-**Error budget** biểu diễn phần lỗi/downtime mà SLO cho phép trong cửa sổ được định nghĩa.
+**Error budget** expresses the portion of failures/downtime permitted by an SLO within a defined window.
 
-Với một SLO request-based là 99,95%, error budget là 0,05% eligible events. Nếu có 2.000.000 eligible events trong cửa sổ đó, ngân sách tương ứng **1.000 bad events**. Với time-based SLO 99,95% trong cửa sổ 30 ngày (43.200 phút), ngân sách tương ứng khoảng **21,6 phút** dịch vụ không đạt tiêu chí. Hai phép tính này **không hoán đổi** nếu phân bố traffic thay đổi.
+With a 99.95% request-based SLO, the error budget is 0.05% of eligible events. Across 2,000,000 eligible events in that window, the budget equals **1,000 bad events**. With a 99.95% time-based SLO over 30 days (43,200 minutes), the budget equals roughly **21.6 minutes** below service criteria. The two calculations are **not interchangeable** when traffic volume varies over time.
 
-| SLO minh họa | Error budget time-based trong 30 ngày | Điều kiện |
+| Illustrative SLO | 30-day time-based error budget | Conditions |
 | --- | --- | --- |
-| 99,0% | 432 phút (7 giờ 12 phút) | Giả định đo trên toàn bộ 43.200 phút. |
-| 99,9% | 43,2 phút | Không tự loại planned maintenance nếu chưa được định nghĩa/duyệt. |
-| 99,95% | 21,6 phút | Cần thống nhất cách làm tròn/tính khoảng lỗi. |
-| 99,99% | 4,32 phút | Chi phí và độ khó vận hành có thể tăng đáng kể. |
+| 99.0% | 432 minutes (7 hours 12 minutes) | Assumes measurement over full 43,200 minutes. |
+| 99.9% | 43.2 minutes | Do not automatically exclude planned maintenance unless defined/approved. |
+| 99.95% | 21.6 minutes | Agree on rounding and error-interval calculation rules. |
+| 99.99% | 4.32 minutes | Cost and operational difficulty may rise substantially. |
 
-**Error budget không phải giấy phép để tạo lỗi hay bỏ qua bảo mật.** Nó hỗ trợ cân bằng thay đổi, phát hành và mức rủi ro; security controls vẫn phải đáp ứng nghĩa vụ riêng.
+**Error budgets are not licenses to cause failures or bypass security.** They balance change velocity, releases, and risk; security controls must still satisfy their own obligations.
 
-### Các cách làm sai SLO
+### Ways SLOs get gamed
 
-- Chỉ đo uptime ở node khỏe nhất.
-- Bỏ qua sự cố authentication vì “IdP do vendor vận hành”.
-- Loại tất cả yêu cầu 5xx trong giờ cao điểm với lý do “abnormal traffic”.
-- Thay đổi SLI definition giữa tháng nhưng không version/reconcile.
-- Cộng số phút outage theo các region không có user traffic như downtime toàn bộ service.
-- Chỉ tính synthetic probe từ cùng VPC mà user ngoài internet thực sự không truy cập được.
+- Measuring uptime only on the healthiest node.
+- Ignoring authentication outages because "the vendor runs the IdP".
+- Dropping all peak-hour 5xx responses as "abnormal traffic".
+- Changing SLI definitions mid-month without versioning/reconciling.
+- Averaging outage minutes across zero-traffic regions to dilute user-facing downtime.
+- Measuring synthetic probes from inside the same VPC while external internet users cannot connect.
 
-**Assurance yêu cầu phương pháp đo có thể tái tạo**, gồm pipeline query, metric labels, retention, exclusion decisions và quyền thay đổi dashboard.
+**Assurance requires reproducible measurement methods**, including query pipelines, metric labels, retention, exclusion decisions, and dashboard change controls.
 
-## 8. Phân phối lỗi và chỉ số theo trải nghiệm
+## 8. Error distribution and experience-based metrics
 
-Không đánh giá availability chỉ bằng trung bình toàn bộ. Cần nhìn:
+Never judge availability solely by overall averages. Inspect:
 
-| Góc nhìn | Vì sao cần? | Ví dụ |
+| Perspective | Why needed? | Example |
 | --- | --- | --- |
-| **Region/AZ** | Mất một region có thể được trung bình toàn cầu che lấp. | Học viên ở khu vực A không tải được bài giảng. |
-| **Tenant/cohort** | Một trường hoặc lớp bị lỗi trong khi tổng hệ thống vẫn xanh. | Một tenant có mapping sai storage bucket. |
-| **User journey** | Login tốt nhưng nộp bài thất bại. | Submit receipt không commit được. |
-| **Time of day** | Outage 5 phút trước deadline nghiêm trọng hơn khi ít người dùng. | Hệ thống thi trong giờ tập trung. |
-| **Client type** | Mobile, web, browser cũ chịu lỗi khác nhau. | Mobile timeout do DNS/cert. |
-| **Dependency** | API availability bị chi phối bởi DB/IdP/storage. | DB read-only replica stale hoặc storage down. |
-| **Latency/tail** | p95/p99 tăng có thể khiến journey không dùng được dù không có 5xx. | Request nộp mất 90 giây, user bỏ cuộc. |
+| **Region/AZ** | Global averages mask single-region outages. | Learners in region A cannot load lectures. |
+| **Tenant/cohort** | One school or class fails while overall system stays green. | One tenant has a broken storage bucket mapping. |
+| **User journey** | Login works yet submissions fail. | Submit receipts fail to commit. |
+| **Time of day** | A 5-minute outage right before a deadline outweighs off-peak downtime. | Exam system during peak test hours. |
+| **Client type** | Mobile, web, and older browsers fail differently. | Mobile timeouts due to DNS/certs. |
+| **Dependency** | API availability hinges on DB/IdP/storage. | Stale read-only DB replica or storage outage. |
+| **Latency/tail** | Rising p95/p99 makes journeys unusable without 5xx errors. | Submissions take 90 seconds, users abandon. |
 
-Một availability requirement có thể cần **companion latency/quality requirement**, ví dụ “95% good submissions hoàn tất trong 3 giây ở tải đã định”, nhưng **ngưỡng và phương pháp đo phải được phê duyệt theo business need**; không mặc định mọi use case giống nhau.
+An availability requirement may need a **companion latency/quality requirement**, e.g., "95% of good submissions complete within 3 seconds at defined load", yet **thresholds and measurement methods must be approved per business need** rather than assumed identical across all use cases.
 
-## 9. RTO, RPO và mục tiêu phục hồi
+## 9. RTO, RPO, and recovery objectives
 
-**RTO (Recovery Time Objective)** là thời hạn mục tiêu để khôi phục một hoạt động/dịch vụ sau sự cố theo mốc và định nghĩa đã chọn. **RPO (Recovery Point Objective)** là mức mất dữ liệu theo thời gian mà tổ chức có thể chấp nhận khi phục hồi.
+**RTO (Recovery Time Objective)** is the target duration to restore an operation/service after an incident from a defined start anchor and usability definition. **RPO (Recovery Point Objective)** is the maximum acceptable time-equivalent data loss upon recovery.
 
-| Mục tiêu | Trả lời | Ví dụ và cách kiểm |
+| Objective | Answers | Example and check |
 | --- | --- | --- |
-| **RTO** | Sau gián đoạn được định nghĩa, phải khôi phục khả năng phục vụ trong bao lâu? | Khôi phục API nộp bài ở trạng thái usable trong ≤30 phút sau khi declare incident; test failover/restore. |
-| **RPO** | Dữ liệu đã ghi trước sự cố có thể bị mất tối đa tương đương bao nhiêu thời gian? | Recovery point không cũ hơn 5 phút so với mốc mất dịch vụ; đối soát commits. |
-| **Maximum tolerable downtime / disruption** | Tổ chức chịu đựng gián đoạn tối đa trước khi tác động không chấp nhận được? | BIA xác lập giới hạn; RTO thường nên nằm trong giới hạn đó. |
-| **Backup retention** | Giữ bản phục hồi bao lâu? | 30 ngày hoặc theo chính sách thực tế; không thay thế RPO. |
-| **Recovery verification** | Sau restore có đúng dữ liệu, quyền và kiểm soát không? | Receipt reconciliation, security invariants, corruption tests. |
+| **RTO** | After a defined disruption, how soon must service capability return? | Restore submission API to usable state within ≤30 minutes after declaring incident; test failover/restore. |
+| **RPO** | At most how much recent pre-outage data may be lost? | Recovery point no older than 5 minutes prior to outage; reconcile commits. |
+| **Maximum tolerable downtime / disruption** | Max outage duration before unacceptable impact? | BIA sets limit; RTO should generally fit inside it. |
+| **Backup retention** | How long are recovery copies kept? | 30 days or actual policy; does not replace RPO. |
+| **Recovery verification** | Post-restore, are data, permissions, and controls intact? | Receipt reconciliation, security invariants, corruption tests. |
 
-Các con số trên là **minh họa**, cần lựa chọn theo rủi ro/nghiệp vụ. RTO và RPO là **mục tiêu thiết kế/đo**, không tự là bảo đảm đạt trong mọi tình huống.
+Figures above are **illustrative**, selected per risk/business needs. RTO and RPO are **design/measurement targets**, not automatic guarantees across every incident.
 
-### Phân biệt recovery point và bản backup
+### Distinguishing recovery point from backup schedule
 
-Nếu chỉ backup DB mỗi 24 giờ, không thể tự khẳng định RPO 5 phút. Muốn đạt RPO nhỏ cần thiết kế log shipping/replication, backup khác, transaction durability và xác minh failover. **Replication không thay backup**: xóa nhầm, corruption hoặc ransomware có thể được sao chép sang replica.
+If the DB backs up only once every 24 hours, you cannot claim a 5-minute RPO. Achieving tight RPOs requires log shipping/replication, frequent backups, transaction durability, and failover testing. **Replication does not replace backups**: accidental deletes, corruption, or ransomware replicate to standbys too.
 
-### RTO bắt đầu khi nào?
+### When does the RTO clock start?
 
-Cần xác định mốc: từ khi lỗi thực sự bắt đầu, được phát hiện, được declare, hay khi failover được kích hoạt? Nếu SLO ghi “30 phút từ lúc declare” nhưng detection mất 45 phút, người dùng có thể bị ảnh hưởng 75 phút. Nên đo thêm **time to detect, time to declare, time to mitigate và total user-visible outage**.
+Define the anchor: when the fault begins, when detected, when declared, or when failover triggers? If an SLO states "30 minutes from declaration" yet detection takes 45 minutes, users suffer 75 minutes. Also measure **time to detect, time to declare, time to mitigate, and total user-visible outage**.
 
-## 10. Sơ đồ phụ thuộc và điểm lỗi đơn
+## 10. Dependency diagrams and single points of failure
 
-Một hành trình nộp bài có nhiều thành phần độc lập; muốn availability end-to-end, phải kiểm chúng như một chuỗi.
+A submission journey spans multiple independent components; end-to-end availability requires checking the full chain.
 
 ```mermaid
 flowchart LR
-  U["Học viên"] --> EDGE["DNS / CDN / API Gateway"]
+  U["Learner"] --> EDGE["DNS / CDN / API Gateway"]
   EDGE --> AUTH["IdP / session / authorization"]
   EDGE --> APP["Submission API (Spring Boot)"]
   AUTH --> APP
@@ -235,165 +235,165 @@ flowchart LR
   OBS -.-> OUTBOX
 ```
 
-**Các câu hỏi thiết kế:**
+**Design questions:**
 
-- DNS, ingress, load balancer, nodes và service discovery có đường dự phòng?
-- IdP/token validator/authorization có gây outage khi không truy vấn được?
-- Database/queue/storage có single point of failure hoặc giới hạn quota/rate?
-- Nếu object storage nhận file nhưng DB commit thất bại, trạng thái submission là gì?
-- Nếu DB đã commit nhưng HTTP response bị mất, retry có tạo submission trùng không?
-- Nếu virus scan/worker chậm, có nên chặn nhận bài hay tách pending/accepted semantics?
-- Backup có thể restore khi primary account bị compromise, encryption key bị mất hoặc region down?
+- Do DNS, ingress, load balancers, nodes, and service discovery have redundancy?
+- Do IdP/token validators/authorization cause outages when unreachable?
+- Do databases/queues/storage have single points of failure or quota/rate bottlenecks?
+- If object storage accepts a file yet DB commit fails, what state is the submission in?
+- If DB commits yet the HTTP response drops, do retries create duplicate submissions?
+- If virus scanning/workers slow down, should intake block or separate pending/accepted semantics?
+- Can backups restore if the primary account is compromised, encryption keys are lost, or the region is down?
 
-**Availability là đặc tính của một hành trình**, không phải phép nhân đơn giản các uptime quảng cáo của vendor; các failures có thể tương quan (cùng region, DNS, IAM, control plane, KMS hoặc operator).
+**Availability is a journey property**, not simple multiplication of advertised vendor uptimes; failures correlate (shared region, DNS, IAM, control plane, KMS, or operators).
 
-## 11. Ranh giới bảo mật: availability không được tạo fail-open
+## 11. Security boundary: availability must never cause fail-open
 
-Một hệ thống sẵn sàng nhưng cho phép truy cập sai quyền sẽ thất bại về security assurance. Khi dependency bảo mật lỗi, cần **failure policy có chủ đích**.
+A system that stays up by allowing unauthorized access fails security assurance. When security dependencies fail, apply an **intentional failure policy**.
 
-| Tình huống | Hành vi nguy hiểm | Hành vi cần đánh giá |
+| Scenario | Dangerous behavior | Behavior to evaluate |
 | --- | --- | --- |
-| **IdP down** | Bỏ xác thực để học viên “vẫn vào được”. | Phân biệt phiên/token đã được xác minh và login mới; TTL/caching theo risk. |
-| **Authorization PDP unavailable** | Cho phép tất cả role/tenant vì “không truy vấn được policy”. | Fail closed đối với hành động nhạy cảm, hoặc cơ chế stale decision rất hạn chế nếu được duyệt. |
-| **KMS unavailable** | Đưa plaintext/hard-coded key fallback vào production. | Degraded/queue/retry theo khả năng; không làm lộ dữ liệu/khóa. |
-| **WAF/rate limit outage** | Tắt mọi chống lạm dụng vô thời hạn. | Emergency policy có traffic protection, owner, thời hạn và monitoring. |
-| **Audit pipeline unavailable** | Im lặng bỏ security events quan trọng. | Buffer/retry hoặc hạn chế action không thể audit theo policy; cảnh báo thiếu evidence. |
-| **Storage read-only** | Cho phép nộp bài và trả SUCCESS dù không commit. | Từ chối/queue bền vững với biên nhận có ngữ nghĩa chính xác. |
+| **IdP down** | Disable auth so learners "can still get in". | Separate already-verified sessions/tokens from new logins; TTL/caching per risk. |
+| **Authorization PDP unavailable** | Permit all roles/tenants because "cannot reach policy". | Fail closed for sensitive actions, or tightly bounded stale decisions if approved. |
+| **KMS unavailable** | Fall back to plaintext or hardcoded keys in production. | Degrade/queue/retry where feasible; never expose data/keys. |
+| **WAF/rate limit outage** | Disable all abuse protections indefinitely. | Emergency policy with traffic protection, owner, expiry, and monitoring. |
+| **Audit pipeline unavailable** | Silently drop critical security events. | Buffer/retry or restrict unauditable actions per policy; alert on evidence gaps. |
+| **Storage read-only** | Accept submissions and return SUCCESS without committing. | Reject or durably queue with accurate receipt semantics. |
 
-Không phải mọi chức năng đều phải ngừng khi dependency bảo mật lỗi. Có thể tiếp tục **đọc nội dung công khai**, dùng **cache được xác minh cho người có quyền trong thời hạn ngắn** hoặc hiển thị thông báo bảo trì. Nhưng bất kỳ graceful degradation nào cũng cần **policy, scope, security invariants và test**.
+Not every feature must halt when a security dependency breaks. Systems may keep serving **public content**, honor **verified short-lived caches for authorized users**, or show maintenance notices. Yet any graceful degradation requires **policy, scope, security invariants, and tests**.
 
-## 12. Threat modeling cho availability
+## 12. Threat modeling for availability
 
-| Threat ID | Kịch bản | Hệ quả | Control cần đánh giá |
+| Threat ID | Scenario | Consequence | Controls to evaluate |
 | --- | --- | --- | --- |
-| **THR-AV-01** | DDoS volumetric ở edge. | Học viên hợp lệ không truy cập được. | Upstream mitigation, CDN/WAF, traffic drills và vendor capacity. |
-| **THR-AV-02** | Application-layer request flood hoặc bot login. | Exhaust threads, connections, DB pool. | Rate limits theo identity/IP/context, quotas, backpressure. |
-| **THR-AV-03** | Slowloris/large payload, zip bomb, parser abuse. | Tốn memory/CPU, chết worker. | Body limits, timeouts, bounded parsing/scanning. |
-| **THR-AV-04** | DB primary mất điện hoặc region outage. | Submission không commit được. | HA/failover, multi-AZ, tested recovery. |
-| **THR-AV-05** | Queue consumer ngừng, backlog tăng vô hạn. | Thông báo/scanning nộp bài chậm, exhausted storage. | Queue depth alerts, DLQ, scaling, retries, priority. |
-| **THR-AV-06** | IdP, KMS hoặc DNS vendor gặp outage. | User journey gián đoạn. | Dependency risk, cache policy, alternate paths hợp lệ. |
-| **THR-AV-07** | Deploy lỗi hoặc schema migration không tương thích. | API crash/5xx trên diện rộng. | Canary, feature flags, compatibility, rollback, release gates. |
-| **THR-AV-08** | Ransomware xóa/mã hóa DB, backup online. | Dịch vụ ngừng, data recovery bị chặn. | Immutable/offline backups, credential separation, restore drill. |
-| **THR-AV-09** | Certificate/key hết hạn hoặc rotation sai. | TLS/secret access ngừng. | Inventory, expiry alerts, overlap tests. |
-| **THR-AV-10** | Học viên nộp lặp khi response timeout. | Duplicate writes, inconsistency, tăng tải. | Idempotency key, transaction semantics, retry budget. |
-| **THR-AV-11** | Cache stampede/hot key. | Cascading failure tới DB. | TTL jitter, request coalescing, concurrency bounds. |
-| **THR-AV-12** | Observability pipeline chết. | Không phát hiện outage, báo SLO sai. | Synthetic probes, telemetry health, independent checks. |
-| **THR-AV-13** | Attacker lạm dụng khóa tài khoản/rate limit. | Denial-of-service với người dùng hợp lệ. | Adaptive controls, safe lockout, anti-enumeration. |
-| **THR-AV-14** | Dữ liệu bị corruption và replication lan lỗi. | Khôi phục từ replica thất bại. | Point-in-time recovery, backup isolation, restore verification. |
-| **THR-AV-15** | Split-brain/write dual-master khi failover. | Mất/ghi đè submission. | Fencing, leader election, consistency policy, drills. |
-| **THR-AV-16** | Nhân viên có đặc quyền xóa tài nguyên hoặc sửa policy sai. | Outage lớn hoặc DR bị vô hiệu. | Least privilege, change review, break-glass, audit. |
+| **THR-AV-01** | Volumetric edge DDoS. | Legitimate learners locked out. | Upstream mitigation, CDN/WAF, traffic drills, vendor capacity. |
+| **THR-AV-02** | App-layer request flood or login bots. | Exhausts threads, connections, DB pools. | Identity/IP/context rate limits, quotas, backpressure. |
+| **THR-AV-03** | Slowloris/huge payloads, zip bombs, parser abuse. | Exhausts memory/CPU, crashes workers. | Body limits, timeouts, bounded parsing/scanning. |
+| **THR-AV-04** | Primary DB power loss or region outage. | Submissions fail to commit. | HA/failover, multi-AZ, tested recovery. |
+| **THR-AV-05** | Queue consumers stall, backlog grows unbounded. | Submission notices/scans delayed, disk fills. | Queue depth alerts, DLQ, scaling, retries, priorities. |
+| **THR-AV-06** | IdP, KMS, or DNS vendor outage. | User journeys disrupted. | Dependency risk, cache policy, valid alternate paths. |
+| **THR-AV-07** | Bad deploy or incompatible schema migration. | Widespread API crashes/5xx. | Canaries, feature flags, compatibility, rollbacks, release gates. |
+| **THR-AV-08** | Ransomware deletes/encrypts DB and online backups. | Service halts, data recovery blocked. | Immutable/offline backups, credential separation, restore drills. |
+| **THR-AV-09** | Certificate/key expiry or botched rotation. | TLS/secret access breaks. | Inventories, expiry alerts, overlap tests. |
+| **THR-AV-10** | Learner submits repeatedly on response timeouts. | Duplicate writes, inconsistency, extra load. | Idempotency keys, transaction semantics, retry budgets. |
+| **THR-AV-11** | Cache stampede/hot keys. | Cascading failure to DB. | TTL jitter, request coalescing, concurrency bounds. |
+| **THR-AV-12** | Observability pipeline dies. | Outages undetected, bogus SLOs reported. | Synthetic probes, telemetry health, independent checks. |
+| **THR-AV-13** | Attacker abuses account lockout/rate limits. | Denial-of-service against valid users. | Adaptive controls, safe lockouts, anti-enumeration. |
+| **THR-AV-14** | Data corruption replicates across standbys. | Restoring from replica fails. | Point-in-time recovery, backup isolation, restore verification. |
+| **THR-AV-15** | Split-brain/dual-master writes during failover. | Lost/overwritten submissions. | Fencing, leader election, consistency policies, drills. |
+| **THR-AV-16** | Privileged employee deletes resources or breaks policy. | Major outage or disabled DR. | Least privilege, change reviews, break-glass, auditing. |
 
-**Threat model là mô tả khả năng xảy ra; finding cần bằng chứng** rằng một control không đáp ứng requirement trong scope. Dùng rủi ro để ưu tiên đánh giá, không tự gán mọi threat một trạng thái FAIL.
+**A threat model describes potential events; a finding requires evidence** that a control fails a requirement in scope. Use risk to prioritize assessments rather than marking every threat FAIL automatically.
 
-## 13. Các loại sự cố cần đưa vào reliability envelope
+## 13. Fault classes to include in the reliability envelope
 
-Một requirement muốn kiểm được phải chỉ ra hệ thống có thể chịu **những loại lỗi nào**:
+A testable requirement must state **which fault types** the system can survive:
 
-| Fault model | Ví dụ | Bằng chứng kiểm thử |
+| Fault model | Example | Test evidence |
 | --- | --- | --- |
-| **Single-instance failure** | Một pod Spring Boot crash. | Kubernetes restart, traffic reroute, request outcomes. |
-| **Zone failure** | Một availability zone không truy cập được. | Multi-AZ failover drill, regional metrics. |
-| **Region failure** | Data center/vùng cloud mất. | DR switch procedure, data recovery và DNS timing. |
-| **Dependency degradation** | IdP/KMS/queue tăng latency hoặc timeout. | Timeout/circuit breaker, security failure tests. |
-| **Network partition** | Service không liên lạc DB/leader. | Consistency/fencing, failover correctness. |
-| **Capacity pressure** | Load tăng đột biến, connection pool cạn. | Stress/overload tests, queue/backpressure metrics. |
-| **Malicious traffic** | Bots tăng request rate. | Load + abuse tests có phê duyệt, legitimate-user SLI. |
-| **Data loss/corruption** | Storage error, operator mistake, ransomware. | PITR/immutable backup restore và reconciliation. |
-| **Change-induced failure** | Deploy/schema/cert/secret rotation lỗi. | Canary/rollback/compatibility drills. |
+| **Single-instance failure** | One Spring Boot pod crashes. | Kubernetes restarts, traffic reroutes, request outcomes. |
+| **Zone failure** | One availability zone becomes unreachable. | Multi-AZ failover drill, regional metrics. |
+| **Region failure** | Data center/cloud region lost. | DR switch procedure, data recovery, and DNS timing. |
+| **Dependency degradation** | IdP/KMS/queue latency spikes or times out. | Timeouts/circuit breakers, security failure tests. |
+| **Network partition** | Services lose reachability to DB/leader. | Consistency/fencing, failover correctness. |
+| **Capacity pressure** | Traffic spike, connection pool exhausted. | Stress/overload tests, queue/backpressure metrics. |
+| **Malicious traffic** | Bots drive up request rates. | Approved load + abuse tests, legitimate-user SLIs. |
+| **Data loss/corruption** | Storage error, operator mistake, ransomware. | PITR/immutable backup restores and reconciliation. |
+| **Change-induced failure** | Botched deploy/schema/cert/secret rotation. | Canary/rollback/compatibility drills. |
 
-Không tuyên bố “chịu được thảm họa” nếu chỉ thử kill một pod. Fault model cần gắn **giả định, recovery tier, giới hạn test và source evidence**.
+Never claim "disaster resilient" after only killing one pod. Fault models must document **assumptions, recovery tiers, test bounds, and source evidence**.
 
-## 14. Availability control phải gắn với failure domain
+## 14. Availability controls must align with failure domains
 
-**High Availability (HA)** là tập thiết kế nhằm giảm tác động từ những lỗi thuộc failure model đã chọn. HA không đồng nghĩa “không bao giờ downtime”, và không tự thay thế **Disaster Recovery (DR)**.
+**High Availability (HA)** encompasses designs reducing impact from faults within the chosen failure model. HA does not mean "zero downtime ever" and does not replace **Disaster Recovery (DR)**.
 
-| Mục tiêu | Control thiết kế | Failure mode cần xem | Assurance evidence |
+| Objective | Design control | Failure mode to watch | Assurance evidence |
 | --- | --- | --- | --- |
-| Một instance chết nhưng dịch vụ vẫn phục vụ. | Replicas, readiness probes, health routing. | Shared config/DB/pool vẫn có thể lỗi. | Pod-kill drill, synthetic user flow. |
-| Một AZ mất vẫn phục vụ ở AZ khác. | Multi-AZ, load-balancer spread, DB failover. | Quorum, cross-AZ latency, zonal dependencies. | AZ-failure exercise, placement and traffic evidence. |
-| Release lỗi không gây gián đoạn diện rộng. | Canary/blue-green, feature flags, rollback. | Schema changes, shared migrations và bad config. | Canary gates, rollback tests, change records. |
-| DB failover không làm hỏng submissions. | Replication, fencing, transaction durability. | Split-brain, stale replica, lost acknowledged writes. | Failover tests + data reconciliation. |
-| Region outage không làm gián đoạn quá RTO. | Cross-region DR, backups, runbooks, routing. | Control plane, data sync, DNS TTL, KMS/IdP regionality. | Timed recovery drill + RPO evidence. |
-| Attack traffic không ngăn user hợp lệ. | Upstream DDoS protection, rate limiting, quotas. | Shared rate-limit store, false positives, resource exhaustion. | Adversarial capacity test có phê duyệt. |
+| One instance dies yet service continues. | Replicas, readiness probes, health routing. | Shared configs/DB/pools can still fail. | Pod-kill drills, synthetic user flows. |
+| One AZ lost yet other AZs serve. | Multi-AZ, load-balancer spread, DB failover. | Quorum, cross-AZ latency, zonal dependencies. | AZ-failure exercises, placement and traffic evidence. |
+| Bad release avoids wide outage. | Canary/blue-green, feature flags, rollbacks. | Schema changes, shared migrations, bad configs. | Canary gates, rollback tests, change records. |
+| DB failover avoids corrupting submissions. | Replication, fencing, transaction durability. | Split-brain, stale replicas, lost acked writes. | Failover tests + data reconciliation. |
+| Region outage stays within RTO. | Cross-region DR, backups, runbooks, routing. | Control plane, data sync, DNS TTL, regional KMS/IdP. | Timed recovery drills + RPO evidence. |
+| Attack traffic does not block valid users. | Upstream DDoS protection, rate limiting, quotas. | Shared rate-limit stores, false positives, exhaustion. | Approved adversarial capacity tests. |
 
-### Tránh “redundancy ảo”
+### Avoiding "illusory redundancy"
 
-Hai instance cùng một node hoặc AZ, hai storage copies trong cùng account, hay hai API gateways phụ thuộc cùng một IAM/control plane **không tạo fault independence** tương ứng. Phải đánh giá:
+Two instances on the same node or AZ, two storage copies in the same account, or two API gateways sharing one IAM/control plane **do not provide corresponding fault independence**. Assess:
 
 - **Failure domains:** process, node, rack, AZ, region, account, provider, organization.
-- **Common-mode failures:** cấu hình chung, lỗi release, certificate, DNS, identity provider, KMS, mạng.
-- **Operational dependency:** con người, quyền khôi phục, tài liệu và khả năng truy cập công cụ khi sự cố.
-- **Capacity after failover:** bên còn lại có phục vụ traffic khi một phần hạ tầng mất không?
+- **Common-mode failures:** shared configs, buggy releases, certificates, DNS, identity providers, KMS, networks.
+- **Operational dependencies:** humans, recovery permissions, documentation, and tool access during incidents.
+- **Capacity after failover:** can survivors handle traffic when part of the infrastructure is gone?
 
-Availability target càng nghiêm ngặt, càng cần **evidence về failure independence và khả năng phục hồi** thay vì chỉ số replicas.
+Stricter availability targets demand **evidence of failure independence and recoverability**, not merely replica counts.
 
-## 15. Phân loại tier và đặt mục tiêu có cơ sở
+## 15. Tiering criticality and setting grounded targets
 
-Tổ chức có thể chia dịch vụ theo **criticality tier** và thiết lập profile khác nhau. Bảng sau chỉ minh họa cách thể hiện, **không là tiêu chuẩn bắt buộc**:
+Organizations can classify services into **criticality tiers** with distinct profiles. This table illustrates the concept and **is not a mandatory standard**:
 
-| Tier minh họa | Capability | Mục tiêu chính | Kiểm chứng cần ưu tiên |
+| Illustrative tier | Capability | Primary objective | Priority verification |
 | --- | --- | --- | --- |
-| **T1 – Mission critical** | Nộp bài thi trong phiên có thời hạn. | SLO chặt theo journey/peak window, RTO/RPO phù hợp BIA. | E2E submit, overload, AZ/DB outage, restore, receipts. |
-| **T2 – Business critical** | Đăng nhập/xem dữ liệu cá nhân. | SLO theo user journeys, authn/authz không fail-open. | IdP outage, token TTL, DB failover, p95/p99. |
-| **T3 – Important** | Xem bài giảng, tài liệu được cấp quyền. | Graceful degradation, caching và đo theo vùng. | CDN/object storage failure, client experience. |
-| **T4 – Deferrable** | Báo cáo analytics không theo thời gian thực. | Backlog/reprocessing và deadline hoàn tất. | Queue recovery, idempotency, data freshness, batch completion. |
+| **T1 – Mission critical** | Exam submissions during timed sessions. | Tight journey/peak-window SLO, BIA-aligned RTO/RPO. | E2E submit, overload, AZ/DB outages, restores, receipts. |
+| **T2 – Business critical** | Login/viewing personal data. | Journey SLOs, no authn/authz fail-open. | IdP outages, token TTLs, DB failover, p95/p99. |
+| **T3 – Important** | Viewing lectures, authorized materials. | Graceful degradation, caching, regional metrics. | CDN/object storage failures, client experience. |
+| **T4 – Deferrable** | Non-real-time analytics reports. | Backlogs/reprocessing and completion deadlines. | Queue recovery, idempotency, data freshness, batch completion. |
 
-T1 không luôn phải là “99,999%”; đôi khi **thời điểm thi và khả năng kéo dài deadline có quy trình** quan trọng hơn tối ưu uptime tháng. Business owner phải chấp nhận recovery strategy, không chỉ SRE tự đặt SLO.
+T1 does not always require "99.999%"; sometimes **exam timing and formal deadline-extension processes** matter more than optimizing monthly uptime averages. Business owners must approve recovery strategies, not SREs setting SLOs alone.
 
-## 16. Graceful degradation: giảm chức năng nhưng giữ nguyên security invariants
+## 16. Graceful degradation: reducing features while keeping security invariants
 
-**Graceful degradation** cho phép hệ thống tiếp tục cung cấp **một tập chức năng nhỏ hơn** khi một dependency lỗi, với trạng thái hiển thị trung thực.
+**Graceful degradation** lets a system continue offering a **smaller feature subset** when a dependency fails, displaying status honestly.
 
-| Sự cố | Có thể giữ | Phải tránh |
+| Outage | Can retain | Must avoid |
 | --- | --- | --- |
-| Recommendation engine down | Hiển thị danh sách khóa học không cá nhân hóa. | Dùng dữ liệu gợi ý của người khác do cache nhầm tenant. |
-| Email provider down | Vẫn ghi submission bền vững; gửi thông báo lại từ outbox sau. | Coi email gửi thành công là tiêu chí duy nhất xác nhận nộp bài. |
-| Analytics warehouse down | Tiếp tục học/nộp bài, trì hoãn dashboard. | Đẩy mọi API vào retry tới warehouse làm nghẽn tài nguyên. |
-| Auth service chậm | Dùng phiên đã xác minh với TTL/rules được phê duyệt. | Tự cho login mới không cần kiểm hoặc bỏ authorization. |
-| DB chỉ read-only | Cho xem thông tin đã được phép nếu dữ liệu hợp lệ. | Trả receipt thành công cho submission chưa commit. |
-| Một AZ mất | Route tới AZ khỏe đủ capacity. | Cố ghi cả hai primaries dẫn tới split-brain. |
+| Recommendation engine down | Display non-personalized course catalog. | Serving another user's recommendations from cross-tenant cache mix-ups. |
+| Email provider down | Persist submissions durably; ship notices later via outbox. | Treating email delivery as the sole confirmation of submission. |
+| Analytics warehouse down | Keep learning/submissions running, delay dashboards. | Letting all APIs hammer warehouse retries and exhaust resources. |
+| Auth service slow | Honor verified sessions within approved TTL/rules. | Allowing unverified new logins or dropping authorization. |
+| DB read-only | Allow reading permitted valid data. | Returning success receipts for uncommitted submissions. |
+| One AZ lost | Route to healthy AZs with enough capacity. | Writing to dual primaries causing split-brain. |
 
-### Degraded-mode requirement mẫu
+### Sample degraded-mode requirement
 
-> **AV-REQ-07:** Khi recommendation dependency không sẵn sàng quá timeout đã duyệt, trang danh sách khóa học phải tiếp tục hiển thị các khóa học công khai/được phân quyền mà không gọi API recommendation đồng bộ; không làm lộ dữ liệu cá nhân, và trạng thái degraded được phản ánh trong telemetry.
+> **AV-REQ-07:** When the recommendation dependency is unavailable past the approved timeout, the course catalog page must keep displaying public/authorized courses without synchronous calls to the recommendation API; no personal data may leak, and degraded status must appear in telemetry.
 
-“Fail closed” ở authorization và “gracefully degrade” ở giao diện không mâu thuẫn nếu thiết kế **đường public/đã xác minh rõ ràng**.
+"Fail closed" on authorization and "gracefully degrade" in the UI do not conflict when **public vs. verified paths** are designed cleanly.
 
-## 17. Resource exhaustion, rate limiting và admission control
+## 17. Resource exhaustion, rate limiting, and admission control
 
-Một availability requirement cần quan tâm cả **tải lành tính** và **tải đối kháng**. Khi quá tải, hệ thống phải tránh biến một thành phần chậm thành lỗi dây chuyền.
+Availability requirements must account for both **benign load** and **adversarial load**. Under overload, systems must prevent one slow component from triggering cascading failures.
 
-### Các lớp kiểm soát
+### Control layers
 
-1. **Edge/WAF/CDN/DDoS protection:** lọc/chặn/làm chậm traffic không hợp lệ tại điểm phù hợp.
-2. **Authentication-aware rate limits:** theo account, IP, tenant, token/client, hành động và risk profile.
-3. **Per-resource quotas:** giới hạn upload size, API concurrency, session creation, job budgets.
-4. **Timeouts/deadlines:** giới hạn tổng thời gian chờ; propagating deadlines qua call chains.
-5. **Bulkheads:** tách thread/connection pools giữa chức năng quan trọng và không quan trọng.
-6. **Circuit breakers:** không tiếp tục dồn yêu cầu vào dependency đang lỗi, có half-open/recovery policy.
-7. **Backpressure/admission control:** từ chối sớm hoặc đưa vào hàng đợi có giới hạn, không giữ vô hạn.
-8. **Autoscaling/capacity planning:** scale theo signals phù hợp, có headroom và budget.
-9. **Retry discipline:** chỉ retry lỗi có khả năng hồi phục, jitter/exponential backoff, capped attempts.
-10. **Priority/fairness:** bảo vệ traffic hợp lệ và chức năng critical; tránh starvation.
+1. **Edge/WAF/CDN/DDoS protection:** filter/block/slow invalid traffic at appropriate boundaries.
+2. **Authentication-aware rate limits:** per account, IP, tenant, token/client, action, and risk profile.
+3. **Per-resource quotas:** cap upload sizes, API concurrency, session creation, and job budgets.
+4. **Timeouts/deadlines:** cap total wait times; propagate deadlines across call chains.
+5. **Bulkheads:** isolate thread/connection pools between critical and non-critical flows.
+6. **Circuit breakers:** stop piling requests onto failing dependencies, with half-open/recovery policies.
+7. **Backpressure/admission control:** fail fast or enqueue with bounds rather than buffering infinitely.
+8. **Autoscaling/capacity planning:** scale on meaningful signals with headroom and budgets.
+9. **Retry discipline:** retry only recoverable errors with jitter/exponential backoff and capped attempts.
+10. **Priority/fairness:** protect legitimate traffic and critical functions; avoid starvation.
 
-### Rate limit có thể gây DoS cho user hợp lệ
+### Rate limits can cause DoS for valid users
 
-Nếu toàn trường dùng chung NAT IP, một bot có thể vượt giới hạn IP khiến học viên bị khóa. Cần kiểm **tính công bằng, giới hạn theo user/tenant, phân biệt abuse với giờ cao điểm, retry-after và cách mở khóa**. Không lấy tỉ lệ block requests làm bằng chứng availability cao nếu requests hợp lệ bị chặn.
+If a whole campus shares one NAT IP, a single bot can exhaust IP limits and lock out learners. Check **fairness, user/tenant limits, distinguishing abuse from peak hours, retry-after headers, and unlock paths**. Never cite blocked-request rates as high availability if valid requests were dropped.
 
 ### Retry storms
 
-Giả sử API A gọi B, B gọi C; mỗi lớp retry ba lần. Một request có thể tạo số lượt tới C tăng mạnh trong lỗi cascade. Cần **retry budget tổng**, deadlines, idempotency, circuit breaker, exponential backoff và jitter; không dùng “retry vô hạn cho chắc”.
+Suppose API A calls B, which calls C; each layer retries three times. One failing request multiplies calls to C during cascading outages. Enforce **end-to-end retry budgets**, deadlines, idempotency, circuit breakers, exponential backoff, and jitter; never "retry forever just in case".
 
-## 18. Spring Boot: health probes là tín hiệu, không phải lời bảo đảm
+## 18. Spring Boot: health probes are signals, not guarantees
 
-Spring Boot Actuator thường cung cấp **liveness** và **readiness** probes. Cần hiểu:
+Spring Boot Actuator exposes **liveness** and **readiness** probes. Understand:
 
-- **Liveness:** process/app có kẹt trong trạng thái không thể phục hồi bằng tiếp tục chạy không? Dùng để restart khi thật sự cần.
-- **Readiness:** instance có thể nhận traffic mới an toàn không? Dùng cho traffic routing.
-- **Dependency availability:** DB/IdP/KMS đang đáp ứng? Không nhất thiết đồng nghĩa liveness của process.
-- **User-journey availability:** người học có thể hoàn thành thao tác thật? Cần synthetic/E2E probes và telemetry ngoài health.
+- **Liveness:** is the process stuck in an unrecoverable state requiring a restart? Used solely to trigger restarts when truly needed.
+- **Readiness:** can the instance safely receive new traffic? Used for traffic routing.
+- **Dependency availability:** are DB/IdP/KMS responding? Not necessarily equivalent to process liveness.
+- **User-journey availability:** can learners actually complete tasks? Requires synthetic/E2E probes and telemetry beyond health checks.
 
-### Cấu hình minh họa
+### Illustrative configuration
 
 ```yaml
 # Spring Boot configuration example; check actual Boot/Actuator version.
@@ -420,26 +420,26 @@ spring:
     timeout-per-shutdown-phase: 30s
 ```
 
-**Đây là ví dụ cấu hình**, không bảo đảm tất cả version/port/topology hỗ trợ cùng thuộc tính. Endpoint metrics phải được bảo vệ phù hợp, không public secrets/PII. Với hệ thống dùng Kubernetes/ingress, phải test **readiness transitions, startup, graceful termination và routing** trong cluster thực tế.
+**This is an illustrative configuration**, not guaranteed compatible across all versions/ports/topologies. Metrics endpoints must be protected appropriately without exposing secrets/PII. With Kubernetes/ingress, test **readiness transitions, startup, graceful termination, and routing** inside real clusters.
 
-### Những lỗi probe phổ biến
+### Common probe pitfalls
 
-| Anti-pattern | Hệ quả | Cách đánh giá |
+| Anti-pattern | Consequence | How to evaluate |
 | --- | --- | --- |
-| Liveness gọi DB/KMS/IdP ngoài. | Dependency outage khiến mọi pod restart liên tục. | Dependency-failure drill, restart counts. |
-| Readiness luôn trả UP dù app không dùng được. | Traffic gửi đến instance lỗi. | Synthetic transaction, controlled dependency failure. |
-| Probe quá nặng hoặc qua mạng xa. | Probe tự góp phần tăng tải/outage. | Probe latency/timeout tests. |
-| Startup probe thiếu cho app khởi động lâu. | Pod bị kill trước khi sẵn sàng. | Cold-start/load tests. |
-| Không graceful shutdown. | Request đang xử lý bị cắt gây submission duplicate/lost. | Rolling update/drain tests. |
-| Một readiness failure tắt toàn bộ pods đồng thời. | Cascading outage. | Fault injection và capacity analysis. |
+| Liveness checks external DB/KMS/IdP. | Dependency outage causes constant mass pod restarts. | Dependency-failure drills, restart counts. |
+| Readiness always returns UP even when broken. | Traffic routes to failing instances. | Synthetic transactions, controlled dependency failures. |
+| Probes too heavy or over long networks. | Probes amplify load/outages themselves. | Probe latency/timeout tests. |
+| Missing startup probe for slow-booting apps. | Pods get killed before becoming ready. | Cold-start/load tests. |
+| No graceful shutdown. | In-flight requests sever, causing lost/duplicate submissions. | Rolling update/drain tests. |
+| One readiness failure drops all pods simultaneously. | Cascading outage. | Fault injection and capacity analysis. |
 
-**Kết luận giới hạn:** `/actuator/health` trả UP chỉ hỗ trợ claim một mức **component health**; nó không thay chứng cứ SLO user journey.
+**Bounded conclusion:** `/actuator/health` returning UP supports only a narrow **component health** claim; it does not replace user-journey SLO evidence.
 
-## 19. Java/Spring: idempotency cho thao tác nộp bài
+## 19. Java/Spring: idempotency for submission operations
 
-Tăng availability thường cần retry; retry ở request ghi có thể **tạo dữ liệu trùng hoặc thay đổi trạng thái ngoài ý muốn**. Biên nhận cần có ngữ nghĩa rõ: chỉ phản hồi “COMMITTED” khi transaction/data bền vững đã đáp ứng contract.
+Improving availability often requires retries; retrying write requests risks **creating duplicate data or unintended state changes**. Receipts must carry clear semantics: return `COMMITTED` only when durable data/transactions satisfy the contract.
 
-### Pseudocode minh họa
+### Illustrative pseudocode
 
 ```java
 // Simplified application pseudocode, not copy-paste production code.
@@ -475,19 +475,19 @@ public class SubmissionService {
 }
 ```
 
-**Giới hạn rất quan trọng:** Mã là pseudocode của phần transaction database. Nếu file được upload lên object storage ngoài DB transaction, không có atomicity tự động giữa hai hệ thống. Cần **upload/session state, content checksum, transaction/outbox, compensation/reconciliation, durable receipt semantics, duplicate requests và crash recovery** được thiết kế riêng. Không dùng `@Transactional` làm bằng chứng mọi writes trên storage/queue đều atomic.
+**Critical limitation:** this pseudocode covers only the database transaction. If files upload to object storage outside the DB transaction, there is no automatic atomicity across both systems. Design **upload/session state, content checksums, transactions/outboxes, compensation/reconciliation, durable receipt semantics, duplicate requests, and crash recovery** explicitly. Never cite `@Transactional` as proof that writes across storage/queues are atomic.
 
-### Mẫu acceptance criteria
+### Sample acceptance criteria
 
-> **AV-REQ-09:** Khi một request submission hợp lệ bị timeout sau khi server đã commit, retry cùng idempotency key và payload phải trả lại cùng receipt, không tạo thêm một submission hay ghi đè dữ liệu khác; retry cùng key nhưng khác payload phải bị từ chối hoặc xử lý conflict theo policy, có audit an toàn.
+> **AV-REQ-09:** When a valid submission request times out after server commit, retrying with the same idempotency key and payload must return the same receipt without creating another submission or overwriting data; retrying the same key with a different payload must be rejected or handled as a conflict per policy with safe auditing.
 
-**Tính toàn vẹn là điều kiện của availability có ý nghĩa:** “service trả được response” không có giá trị nếu kết quả bị trùng/sai.
+**Integrity is a precondition for meaningful availability:** "the service responded" is worthless if results are duplicated or corrupted.
 
-## 20. Circuit breaker, timeout và bulkhead cho dependencies
+## 20. Circuit breakers, timeouts, and bulkheads for dependencies
 
-Ví dụ, service `course-page` gọi `recommendation-service` để gợi ý khóa học. Khi recommendation chậm, không nên làm trang học tập chính treo vô hạn.
+For example, `course-page` calls `recommendation-service` for course suggestions. When recommendations slow down, the main learning page must not hang forever.
 
-### Pseudocode cấu hình Resilience4j minh họa
+### Illustrative Resilience4j config pseudocode
 
 ```yaml
 resilience4j:
@@ -509,21 +509,21 @@ resilience4j:
         maxWaitDuration: 0ms
 ```
 
-**Những số này chỉ là ví dụ cần load-test/tune**; property support phụ thuộc Resilience4j/Spring versions, execution model và cách thực sự áp dụng annotation/decorator. Cấu hình được viết ra không chứng minh code đã dùng circuit breaker, hoặc time limiter thực sự cancel HTTP call.
+**These numbers are illustrative only and require load testing/tuning**; property support varies by Resilience4j/Spring versions, execution models, and how annotations/decorators are actually wired. Written configs do not prove code uses the circuit breaker or that time limiters actually cancel underlying HTTP calls.
 
-### Các câu hỏi bắt buộc
+### Mandatory questions
 
-- Timeout budget của call chain có phù hợp với deadline user journey?
-- Khi circuit breaker OPEN, service có fallback **an toàn, được phân quyền và không lộ PII**?
-- Bộ đếm lỗi có tách 4xx do user input khỏi 5xx/timeout thật?
-- Cơ chế half-open có tránh traffic spike làm dependency lỗi tiếp?
-- Thread/connection pool được tách khỏi luồng nộp bài critical?
-- Khi dependency hồi phục, dữ liệu stale/cached có còn được phép dùng và được kiểm freshness?
-- Có test chứng minh fallback hoạt động **trong runtime** thay vì chỉ dựa vào property file?
+- Does the call-chain timeout budget fit user-journey deadlines?
+- When the circuit breaker is OPEN, does the fallback remain **safe, authorized, and PII-free**?
+- Do failure counters separate user-input 4xx errors from genuine 5xx/timeouts?
+- Does half-open behavior avoid spiking traffic onto a recovering dependency?
+- Are thread/connection pools isolated from critical submission flows?
+- Upon dependency recovery, are stale/cached items still allowed and freshness-checked?
+- Do tests prove fallback works **at runtime** rather than trusting property files alone?
 
-## 21. Kubernetes và autoscaling: tăng pods không tự đạt SLO
+## 21. Kubernetes and autoscaling: adding pods does not automatically hit SLOs
 
-### Một manifest minh họa
+### Illustrative manifest
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -546,297 +546,297 @@ spec:
           averageUtilization: 65
 ```
 
-Các giá trị chỉ phục vụ minh họa. Một HPA cần **resource requests và metrics**, scheduling capacity, pod startup, DB/storage/headroom, autoscaler behavior và rollout constraints; minReplicas=3 không chứng minh 3 pod ở các failure domains độc lập.
+Values are illustrative only. An HPA requires **resource requests and metrics**, scheduling capacity, pod startup time, DB/storage/headroom, autoscaler behavior, and rollout constraints; `minReplicas=3` does not prove 3 pods span independent failure domains.
 
-### Các điều kiện cần đánh giá cùng HPA
+### Conditions to evaluate alongside HPA
 
-| Control | Tại sao cần? | Test |
+| Control | Why needed? | Test |
 | --- | --- | --- |
-| **Pod distribution/anti-affinity/topology spread** | Tránh mọi pod ở một node/AZ. | Terminate node/AZ scenario. |
-| **PodDisruptionBudget** | Giới hạn voluntary disruptions; không ngăn mọi involuntary outage. | Rolling upgrade/drain. |
-| **Readiness/startup/liveness** | Route và restart đúng. | Cold start, dependency faults. |
-| **Resource requests/limits** | Scheduler có cơ sở đặt pods; tránh OOM/starvation. | Stress, OOM/load test. |
-| **Connection pools** | Scale API có thể làm cạn DB connections. | Connection exhaustion drill. |
-| **Queue and worker capacity** | API tiếp nhận nhanh nhưng worker backlog có thể bùng nổ. | Queue depth, processing deadline. |
-| **Circuit breaker/backpressure** | Tránh bắn request vào dependency đang quá tải. | Inject timeouts/429/503. |
+| **Pod distribution/anti-affinity/topology spread** | Avoid placing all pods on one node/AZ. | Terminate node/AZ scenarios. |
+| **PodDisruptionBudget** | Limits voluntary disruptions; does not prevent all involuntary outages. | Rolling upgrades/drains. |
+| **Readiness/startup/liveness** | Accurate routing and restarts. | Cold starts, dependency faults. |
+| **Resource requests/limits** | Gives scheduler placement basis; avoids OOM/starvation. | Stress, OOM/load tests. |
+| **Connection pools** | Scaling APIs can exhaust DB connections. | Connection exhaustion drills. |
+| **Queue and worker capacity** | Fast API intake can explode worker backlogs. | Queue depth, processing deadlines. |
+| **Circuit breakers/backpressure** | Stop hammering overloaded dependencies. | Inject timeouts/429/503. |
 
-Availability architecture cần **capacity after failure**: khi mất một AZ, autoscaling/remaining nodes có đủ để xử lý tải critical trong giới hạn mục tiêu không?
+Availability architecture requires **capacity after failure**: when one AZ drops, do autoscaling/remaining nodes handle critical peak loads within target limits?
 
-## 22. Database availability, consistency và durability
+## 22. Database availability, consistency, and durability
 
-Database thường là dependency khó nhất của high-availability architecture:
+Databases are typically the hardest dependency in high-availability architectures:
 
-| Kịch bản | Vấn đề | Cách đánh giá |
+| Scenario | Problem | How to evaluate |
 | --- | --- | --- |
-| Primary failover | Leader đổi nhưng transaction đang xử lý có thể chưa hoàn tất. | Failover duration, transaction outcomes, duplicate retries. |
-| Async replication lag | Replica có thể thiếu writes mới nhất. | RPO measurement, lag alert, user-visible consistency. |
-| Split-brain | Hai leaders nhận writes song song gây xung đột. | Fencing, quorum/leader election, conflict tests. |
-| Storage corruption | Lỗi được replication sang các copies khác. | PITR/backup restore, integrity check. |
-| Connection exhaustion | API pods cùng retry làm cạn DB connections. | Pool quotas, backpressure và stress tests. |
-| Schema migration | New/old code không tương thích trong rollout. | Expand-migrate-contract và rollback rehearsal. |
-| Hot partitions | Một tenant/assignment quá tải gây lỗi cho tất cả. | Per-tenant rate/capacity, workload isolation. |
-| DB credentials/key rotation | Client mất quyền sau khi rotate sai. | Overlap/reconnect, secret distribution, KMS tests. |
+| Primary failover | Leader switches while in-flight transactions may be incomplete. | Failover duration, transaction outcomes, duplicate retries. |
+| Async replication lag | Replicas may lack latest writes. | RPO measurement, lag alerts, user-visible consistency. |
+| Split-brain | Dual leaders accept conflicting writes. | Fencing, quorum/leader election, conflict tests. |
+| Storage corruption | Errors replicate across copies. | PITR/backup restores, integrity checks. |
+| Connection exhaustion | Retrying API pods starve DB connections. | Pool quotas, backpressure, and stress tests. |
+| Schema migration | New/old code incompatible mid-rollout. | Expand-migrate-contract and rollback rehearsals. |
+| Hot partitions | One overloaded tenant/assignment degrades everyone. | Per-tenant rate/capacity, workload isolation. |
+| DB credentials/key rotation | Clients lose access after botched rotation. | Overlap/reconnect, secret distribution, KMS tests. |
 
-### Một điểm phải định nghĩa trong submission API
+### A boundary to define in the submission API
 
-**Tại điểm nào “nộp bài thành công” được coi là bền vững?** Nếu database trả ACK trước khi transaction được replication theo mức được yêu cầu, khả năng mất dữ liệu khi failover phải được ghi trong RPO. Nếu frontend hiển thị success khi file vẫn đang ở memory/queue chưa bền vững, yêu cầu về durability/availability có thể chưa đạt.
+**At what point is "submission succeeded" considered durable?** If the database ACKs before replicating to the required level, potential data loss during failover must be accounted for in RPO. If the frontend displays success while files remain in unpersisted memory/queues, durability/availability requirements fail.
 
-**RPO bằng 0** là cam kết rất mạnh, đòi điều kiện kiến trúc/consistency và test trong fault model cụ thể. Không tuyên bố zero data loss vô điều kiện trên mọi thảm họa.
+**Zero RPO** is a very strong commitment requiring specific architecture/consistency and fault-model testing. Never claim unconditional zero data loss across all disasters.
 
-## 23. Backup và Disaster Recovery: phải restore được
+## 23. Backups and Disaster Recovery: restoration must actually work
 
-**Backup tồn tại** là điều kiện cần trong nhiều phương án phục hồi nhưng không đủ. Một chương trình DR phải kiểm **dữ liệu, hệ thống, khóa mã hóa, quyền truy cập, con người và playbook**.
+**Having backups** is necessary in many recovery plans yet insufficient. DR programs must test **data, systems, encryption keys, access rights, people, and playbooks**.
 
 ### Backup/restore checklist
 
-1. **Coverage:** DB, object storage, config, infrastructure-as-code, KMS/keys, certificates, secrets references, audit, metadata.
-2. **Consistency:** backup dữ liệu liên quan ở cùng một điểm phục hồi hoặc có phương pháp reconciliation rõ.
-3. **Frequency/retention:** phù hợp RPO, data lifecycle, nghĩa vụ và threat model.
-4. **Separation:** tài khoản/region/quyền, immutable/offline controls khi cần để chống ransomware.
-5. **Integrity:** checksums/signatures, alert khi backup job không thành công, kiểm dữ liệu chứ không chỉ file.
-6. **Confidentiality:** encryption và quyền truy cập backup/restore; key recovery được kiểm.
-7. **Restore environment:** đủ compute/network/IAM/DNS/KMS và chi phí năng lực khi phục hồi.
-8. **Runbook:** thao tác, thứ tự service, người chịu trách nhiệm, approvals, fallback và safety checks.
-9. **Drill:** đo elapsed time và actual recovery point, đối soát receipts với records.
-10. **Evidence:** ngày test, restore scope, data sample, RTO/RPO expected vs actual, gaps, retests.
+1. **Coverage:** DB, object storage, configs, IaC, KMS/keys, certificates, secret references, audits, metadata.
+2. **Consistency:** related data backed up to aligned recovery points or clear reconciliation procedures.
+3. **Frequency/retention:** matches RPO, data lifecycles, obligations, and threat models.
+4. **Separation:** isolated accounts/regions/permissions, immutable/offline controls where needed against ransomware.
+5. **Integrity:** checksums/signatures, alerts on backup job failures, verifying actual data rather than just files.
+6. **Confidentiality:** backup/restore encryption and access controls; key recovery verified.
+7. **Restore environment:** sufficient compute/network/IAM/DNS/KMS and capacity budgets during recovery.
+8. **Runbooks:** procedures, service ordering, owners, approvals, fallbacks, and safety checks.
+9. **Drills:** measure elapsed time and actual recovery points; reconcile receipts against records.
+10. **Evidence:** test dates, restore scope, data samples, expected vs. actual RTO/RPO, gaps, retests.
 
-### Ransomware và backup immutability
+### Ransomware and backup immutability
 
-Attacker có quyền quản trị production có thể xóa backup online hoặc phá KMS credentials. Nếu yêu cầu là phục hồi sau ransomware, cần **isolation, write-once/immutability, separation of duties, protected recovery identities và thử nghiệm tình huống compromise**, không chỉ replication tới cùng security boundary.
+Attackers holding production admin rights can wipe online backups or break KMS credentials. If recovery from ransomware is required, implement **isolation, write-once/immutability, separation of duties, protected recovery identities, and compromise drills**, not just replication inside the same security boundary.
 
-### DR runbook không thể chỉ là PDF
+### DR runbooks cannot be just PDFs
 
-Nó phải được kiểm bằng người trực và hạ tầng có thể vận hành trong điều kiện failure thật. Một runbook yêu cầu đăng nhập qua IdP đang outage hoặc decrypt backup bằng key chỉ có ở region đã mất là **phụ thuộc vòng tròn**. Cần đánh giá break-glass access theo security policy và audit.
+They must be exercised by on-call staff on infrastructure running under real failure conditions. A runbook requiring login through a downed IdP or decrypting backups with keys trapped inside the lost region is a **circular dependency**. Evaluate break-glass access under security policy and audits.
 
-## 24. Recovery ordering và hệ thống đa thành phần
+## 24. Recovery ordering and multi-component systems
 
-Một DR không chỉ là “khởi động lại tất cả pods”. Cần quyết định **thứ tự và nguyên tắc khôi phục**:
+DR is not merely "restart all pods". Define **restoration ordering and principles**:
 
 ```mermaid
 flowchart TD
-  INC["Sự cố / incident declared"] --> IMP["Xác định blast radius và data integrity"]
-  IMP --> SEC["Kiểm trusted recovery environment, identity và KMS"]
-  SEC --> DATA["Khôi phục DB / storage tới recovery point đã duyệt"]
-  DATA --> VERIFY["Đối soát receipts, records, schema và quyền"]
-  VERIFY --> AUTH["Khôi phục IdP / authn / authz paths"]
-  AUTH --> CORE["Mở lại core submissions có kiểm soát"]
+  INC["Incident declared"] --> IMP["Assess blast radius and data integrity"]
+  IMP --> SEC["Verify trusted recovery environment, identity and KMS"]
+  SEC --> DATA["Restore DB / storage to approved recovery point"]
+  DATA --> VERIFY["Reconcile receipts, records, schema and permissions"]
+  VERIFY --> AUTH["Restore IdP / authn / authz paths"]
+  AUTH --> CORE["Reopen core submissions under control"]
   CORE --> MON["Synthetic transactions + SLI, logs, saturation"]
-  MON --> Q{"Đạt acceptance và security invariants?"}
-  Q -- "Chưa" --> FIX["Fix / rollback / restrict"]
+  MON --> Q{"Meets acceptance and security invariants?"}
+  Q -- "No" --> FIX["Fix / rollback / restrict"]
   FIX --> VERIFY
-  Q -- "Đạt" --> REST["Mở rộng traffic, async workers và report"]
+  Q -- "Yes" --> REST["Expand traffic, async workers and reports"]
 ```
 
-Sơ đồ là **mẫu ý tưởng**: thứ tự chính xác phụ thuộc kiến trúc, BIA và sự cố. Nếu authn/authz là điều kiện để mở DB hoặc phục hồi ứng dụng, cần sắp xếp theo dependency thực tế, tránh vòng lặp và bảo đảm không dùng shortcut thiếu kiểm soát.
+This diagram is a **conceptual template**: exact ordering depends on architecture, BIA, and incident specifics. If authn/authz is needed to open DBs or restore apps, sequence per real dependencies, avoid deadlocks, and enforce controlled shortcuts only.
 
-## 25. Observability: đo khả dụng khi telemetry cũng có thể lỗi
+## 25. Observability: measuring availability when telemetry can fail too
 
-Các tín hiệu vận hành thông dụng gồm **latency, traffic, errors, saturation** cùng business outcome/quality. Nhưng một dashboard đẹp không tự chứng minh hệ thống đáng tin.
+Common operational signals include **latency, traffic, errors, and saturation** alongside business outcomes/quality. Yet pretty dashboards alone do not prove reliability.
 
-| Dữ liệu | Ví dụ | Rủi ro diễn giải |
+| Data | Example | Interpretation risk |
 | --- | --- | --- |
-| **Business SLI** | Tỷ lệ submission receipts đạt chuẩn. | Chỉ đếm request thành công, bỏ người dùng không vào được login. |
-| **Latency distribution** | p50/p95/p99 per journey/region. | Trung bình che tail latency và peak. |
-| **Errors** | 5xx, timeouts, DB commit failures, auth dependency errors. | 4xx/429 có thể liên quan overload, không được loại vô điều kiện. |
-| **Traffic** | Eligible requests/s, concurrent sessions, peak deadline. | Traffic quá thấp có thể do outage tại DNS/edge, không phải hệ thống khỏe. |
-| **Saturation** | CPU, memory, thread pools, DB connections, queue depth, disk. | CPU thấp không chứng minh end-to-end availability. |
-| **Dependency health** | DNS, IdP, KMS, DB, object storage, vendor. | Health checks nội bộ có thể khác đường user. |
-| **Telemetry health** | Collector lag, dropped metrics/logs, probe coverage. | “0 alerts” khi sensor ngừng là NOT VERIFIED. |
-| **Recovery** | Detection/declare/mitigate/recover timing, RPO data loss. | Tính từ lúc declare có thể bỏ qua thời gian phát hiện. |
+| **Business SLI** | Ratio of compliant submission receipts. | Counting only API successes misses users blocked at login. |
+| **Latency distribution** | p50/p95/p99 per journey/region. | Averages hide tail latency and peaks. |
+| **Errors** | 5xx, timeouts, DB commit failures, auth dependency errors. | 4xx/429 may reflect overload; never drop unconditionally. |
+| **Traffic** | Eligible requests/s, concurrent sessions, deadline peaks. | Low traffic may reflect DNS/edge outages, not healthy systems. |
+| **Saturation** | CPU, memory, thread pools, DB connections, queue depth, disk. | Low CPU does not prove end-to-end availability. |
+| **Dependency health** | DNS, IdP, KMS, DB, object storage, vendors. | Internal health checks may differ from user paths. |
+| **Telemetry health** | Collector lag, dropped metrics/logs, probe coverage. | "0 alerts" when sensors stop means NOT VERIFIED. |
+| **Recovery** | Detect/declare/mitigate/recover timing, RPO loss. | Starting the clock at declaration hides detection lag. |
 
 ### Synthetic checks
 
-Synthetic probes nên chạy từ các vantage points **độc lập, đại diện cho người dùng**, sử dụng identity/test data hợp lệ, đo các bước user journey mà không gửi nội dung thật hoặc tạo side effects không kiểm soát. Đối với submission, có thể dùng **lớp assignment giả** với cleanup/reconciliation và rate limits; không chạy tải nặng vào production vô ý.
+Synthetic probes should run from **independent, user-representative** vantage points using valid test identities/data, exercising journey steps without leaking real content or causing uncontrolled side effects. For submissions, use **synthetic assignment classes** with cleanup/reconciliation and rate limits; never inject heavy load blindly into production.
 
-### Alerting theo mức tiêu thụ error budget
+### Error-budget-burn alerting
 
-Không cảnh báo chỉ vì CPU vượt 80% trong một phút. Kết hợp **SLI burn rate, đa cửa sổ, business impact và saturation** để giảm false positives. Cần có owner/on-call, runbook, severity và cơ chế escalation.
+Do not alert merely because CPU crossed 80% for a minute. Combine **SLI burn rates, multi-window checks, business impact, and saturation** to cut false positives. Maintain owners/on-call, runbooks, severities, and escalation paths.
 
-**Nếu không có dữ liệu**, ghi “SLI unknown” hoặc NOT VERIFIED, không ghi 100% availability.
+**When data is missing**, report "SLI unknown" or NOT VERIFIED rather than 100% availability.
 
-## 26. Threats về availability từ security controls
+## 26. Availability threats introduced by security controls
 
-Một security control có thể **bảo vệ availability hoặc gây outage** nếu thiết kế sai. Đây là phần quan trọng của module security assurance:
+Security controls can **protect availability or trigger outages** if misdesigned. This is central to security assurance:
 
-| Control | Bảo vệ gì? | Rủi ro làm giảm availability | Test nên có |
+| Control | What it protects | Availability degradation risk | Recommended tests |
 | --- | --- | --- | --- |
-| **WAF / bot defense** | Chặn traffic độc hại. | Chặn hàng loạt học viên hợp lệ/false positives. | Peak login/submission với traffic pha trộn. |
-| **Rate limiting / account lockout** | Chống brute force/abuse. | Attacker cố tình khóa accounts. | Fairness, NAT, lockout recovery. |
-| **MFA / IdP** | Ngăn account takeover. | Provider down làm mọi login thất bại. | Outage, token/session validity, no fail-open. |
-| **Authorization PDP** | Ngăn vượt quyền. | PDP timeout làm chặn cả chức năng hợp lệ. | Safe cache/degraded modes, TTL và audit. |
-| **Encryption / KMS** | Bảo vệ dữ liệu và khóa. | KMS outage làm không đọc được dữ liệu. | Graceful handling, DR key recovery, no plaintext fallback. |
-| **Malware scanning** | Chặn file nguy hiểm. | Queue scan nghẽn chặn nộp bài. | Pending/accepted semantics, scanning limits và quarantine. |
-| **Audit requirements** | Truy vết/sự cố. | Logger blocking làm sập API hoặc drop log. | Backpressure, loss accounting, secure buffer. |
-| **Policy-as-code** | Bảo vệ triển khai. | Bản policy sai chặn mọi connections. | Canary policy, rollback, change gates. |
+| **WAF / bot defense** | Blocks malicious traffic. | False positives block valid learners en masse. | Peak login/submission under mixed traffic. |
+| **Rate limiting / account lockout** | Stops brute-force/abuse. | Attackers intentionally lock out accounts. | Fairness, NATs, lockout recovery. |
+| **MFA / IdP** | Prevents account takeover. | Provider outage blocks all logins. | Outages, token/session validity, no fail-open. |
+| **Authorization PDP** | Prevents privilege bypass. | PDP timeouts block legitimate features. | Safe caches/degraded modes, TTLs, and audits. |
+| **Encryption / KMS** | Protects data and keys. | KMS outages render data unreadable. | Graceful handling, DR key recovery, no plaintext fallback. |
+| **Malware scanning** | Blocks dangerous files. | Scan queue bottlenecks block submissions. | Pending/accepted semantics, scan bounds, and quarantine. |
+| **Audit requirements** | Forensics/incident trails. | Blocking loggers crash APIs or drop logs. | Backpressure, loss accounting, secure buffers. |
+| **Policy-as-code** | Protects deployments. | Faulty policies block all connections. | Canary policies, rollbacks, change gates. |
 
-**Yêu cầu đúng không phải “availability thắng bảo mật”**, mà là định nghĩa **security invariants** (không mạo danh, không vượt quyền, không lộ dữ liệu/khóa, không xác nhận dữ liệu chưa commit) và test hệ thống duy trì chúng khi degraded hoặc phục hồi.
+**The right requirement is not "availability beats security"**, but defining **security invariants** (no impersonation, no privilege bypass, no data/key exposure, no unconfirmed commit receipts) and testing that the system preserves them while degraded or recovering.
 
-## 27. Requirement baseline mẫu cho nền tảng học tập
+## 27. Sample requirement baseline for a learning platform
 
-Các mã `AV-REQ-01` đến `AV-REQ-20` là **minh họa để học cách đặc tả**, không phải tiêu chí pháp lý/tiêu chuẩn bắt buộc. Mọi ngưỡng, đo lường và ngoại lệ phải được các owner phê duyệt.
+Codes `AV-REQ-01` through `AV-REQ-20` are **illustrative specification exercises**, not legal/mandatory standard clauses. All thresholds, metrics, and exceptions must be approved by owners.
 
-| Requirement ID | Phát biểu yêu cầu có thể kiểm chứng | Phương pháp xác minh |
+| Requirement ID | Verifiable requirement statement | Verification method |
 | --- | --- | --- |
-| **AV-REQ-01** | Hành trình submission của eligible learners đạt successful completion SLI ≥99,95% trong rolling 30-day window theo SLI-AV-01. | E2E telemetry + independent synthetic checks; kiểm numerator, denominator, exclusions. |
-| **AV-REQ-02** | Tại traffic envelope được phê duyệt, p95 submission completion latency không vượt ngưỡng 3 giây cho luồng test xác định. | Load tests và production latency distribution, cohort/region. |
-| **AV-REQ-03** | Khi một submission API pod mất, remaining instances phục vụ eligible traffic mà không vi phạm SLO/các security invariants theo fault model. | Pod kill/drain test, readiness và real journey outcomes. |
-| **AV-REQ-04** | Mất một AZ không dẫn đến mất quyền nộp bài vượt RTO được duyệt; capacity failover đáp ứng peak envelope. | Zone-failure exercise, auto-scaling/DB failover, recorded outage. |
-| **AV-REQ-05** | Regional disaster phải có recovery plan/test chứng minh RTO ≤30 phút cho capability đã chọn. | Timed DR drill end-to-end; log detect/declare/recover separately. |
-| **AV-REQ-06** | Recovery point cho submissions đã cam kết đáp ứng RPO ≤5 phút trong fault model đã duyệt. | DB/object storage restore + receipt reconciliation; inspect acknowledged writes. |
-| **AV-REQ-07** | Recommendation outage không ngăn truy cập nội dung khóa học đã được phân quyền; không fallback vượt quyền. | Dependency timeout/circuit-breaker test, negative authz tests. |
-| **AV-REQ-08** | Security dependencies down không cho fail-open với protected data/actions. | IdP/PDP/KMS fault injection, deny/access audit tests. |
-| **AV-REQ-09** | Retry một submission cùng idempotency key/payload không tạo duplicate; key khác payload gây conflict được xác định. | Concurrent retry + lost-response tests, DB verification. |
-| **AV-REQ-10** | Upload/file/body sizes, timeouts và concurrency có giới hạn, không gây resource exhaustion vượt envelope. | Abuse-resistant overload tests, memory/pool metrics. |
-| **AV-REQ-11** | Dưới traffic bot giả lập đã phê duyệt, tỷ lệ phục vụ learners hợp lệ vẫn trong profile được phê duyệt. | Combined legitimate+adversarial traffic tests, fairness cohorts. |
-| **AV-REQ-12** | Graceful deployment/rollback không làm mất committed submissions hoặc phát hành receipt giả. | Rolling/canary/rollback tests với requests in flight. |
-| **AV-REQ-13** | Data store có recovery copies tách failure domain và khả năng khôi phục theo retention/RPO đã duyệt. | Backup policy, integrity/restore drills, IAM/key access review. |
-| **AV-REQ-14** | Monitoring phát hiện khi business SLI giảm, telemetry pipeline hỏng hoặc error budget bị tiêu thụ bất thường. | Alert pipeline tests, synthetic monitor failure, incident records. |
-| **AV-REQ-15** | Queue backlog, retries và dead-letter được giới hạn/giám sát; worker có thể phục hồi mà không làm trùng tác vụ. | Queue crash/retry/replay tests, completion SLI. |
-| **AV-REQ-16** | KMS/IdP/cert rotation và outage có runbook/đường xử lý đã kiểm, không dùng unsafe secret/auth fallback. | Rotation/outage drills, configuration and negative tests. |
-| **AV-REQ-17** | Mọi critical dependency có owner, failure mode, recovery dependency và impact mapping. | Dependency inventory, architecture review, third-party evidence. |
-| **AV-REQ-18** | Service interruption có on-call/escalation, incident timeline, communication và post-incident review đúng policy. | Incident drill, evidence sampling và retrospective. |
-| **AV-REQ-19** | Security/availability changes phải qua approved release gates và SLO impact assessment; rollback được thử khi khả thi. | Change records, CI test reports, rollout evidence. |
-| **AV-REQ-20** | Findings, exception, evidence và reassessment triggers có owner/expiry và trạng thái rõ. | Control register, review/retest và risk decisions. |
+| **AV-REQ-01** | Eligible learner submission journeys achieve successful completion SLI ≥99.95% over rolling 30-day windows per SLI-AV-01. | E2E telemetry + independent synthetic checks; verify numerator, denominator, exclusions. |
+| **AV-REQ-02** | Within approved traffic envelopes, p95 submission completion latency stays within 3 seconds for defined test flows. | Load tests and production latency distributions by cohort/region. |
+| **AV-REQ-03** | Losing one submission API pod leaves remaining instances serving eligible traffic without breaching SLOs/security invariants per fault model. | Pod kill/drain tests, readiness, and real journey outcomes. |
+| **AV-REQ-04** | Losing one AZ does not block submissions beyond approved RTO; failover capacity handles peak envelopes. | Zone-failure exercises, autoscaling/DB failover, recorded outages. |
+| **AV-REQ-05** | Regional disasters have recovery plans/tests proving RTO ≤30 minutes for designated capabilities. | Timed end-to-end DR drills; log detect/declare/recover separately. |
+| **AV-REQ-06** | Recovery points for committed submissions meet RPO ≤5 minutes within the approved fault model. | DB/object storage restores + receipt reconciliation; inspect acked writes. |
+| **AV-REQ-07** | Recommendation outages do not block access to authorized course content; no over-privileged fallbacks. | Dependency timeout/circuit-breaker tests, negative authz tests. |
+| **AV-REQ-08** | Security dependency outages never fail open on protected data/actions. | IdP/PDP/KMS fault injection, deny/access audit tests. |
+| **AV-REQ-09** | Retrying submissions with the same idempotency key/payload creates no duplicates; same key with differing payload triggers defined conflict handling. | Concurrent retries + lost-response tests, DB checks. |
+| **AV-REQ-10** | Upload/file/body sizes, timeouts, and concurrency are bounded to prevent resource exhaustion past envelopes. | Abuse-resistant overload tests, memory/pool metrics. |
+| **AV-REQ-11** | Under approved simulated bot traffic, service rates for legitimate learners remain within approved profiles. | Mixed legitimate+adversarial traffic tests, cohort fairness. |
+| **AV-REQ-12** | Graceful deployments/rollbacks never drop committed submissions or issue bogus receipts. | Rolling/canary/rollback tests with in-flight requests. |
+| **AV-REQ-13** | Data stores maintain failure-domain-isolated recovery copies restorable per approved retention/RPO. | Backup policies, integrity/restore drills, IAM/key access reviews. |
+| **AV-REQ-14** | Monitoring detects business SLI drops, broken telemetry pipelines, or abnormal error-budget burn. | Alert pipeline tests, synthetic monitor failures, incident records. |
+| **AV-REQ-15** | Queue backlogs, retries, and dead-letter queues are bounded/monitored; workers recover without duplicating tasks. | Queue crash/retry/replay tests, completion SLIs. |
+| **AV-REQ-16** | KMS/IdP/cert rotations and outages have tested runbooks/paths without unsafe secret/auth fallbacks. | Rotation/outage drills, configuration and negative tests. |
+| **AV-REQ-17** | Every critical dependency has an owner, failure mode, recovery dependencies, and impact mapping. | Dependency inventory, architecture review, third-party evidence. |
+| **AV-REQ-18** | Service interruptions follow policy on-call/escalation, incident timelines, communications, and post-incident reviews. | Incident drills, evidence sampling, and retrospectives. |
+| **AV-REQ-19** | Security/availability changes pass approved release gates and SLO impact assessments; rollbacks tested where feasible. | Change records, CI test reports, rollout evidence. |
+| **AV-REQ-20** | Findings, exceptions, evidence, and reassessment triggers have clear owners/expiries and statuses. | Control registers, reviews/retests, and risk decisions. |
 
-### Phân tích mức độ cụ thể của AV-REQ-05 và AV-REQ-06
+### Analyzing granularity of AV-REQ-05 and AV-REQ-06
 
-Mục tiêu RTO ≤30 phút và RPO ≤5 phút trong bảng **chưa đủ triển khai** nếu không ghi:
+Targets like RTO ≤30 minutes and RPO ≤5 minutes remain **under-specified for implementation** unless they document:
 
-- Sự kiện nào khởi động đo: crash một node, AZ mất, region mất hay ransomware?
-- Mốc RTO bắt đầu ở lúc lỗi, detect, declare hay trigger khôi phục?
-- Dữ liệu nào thuộc RPO: chỉ DB row, file objects, hay **toàn bộ submissions đã trả receipt**?
-- Có áp dụng vào giờ thi cao điểm hay chỉ ngoài giờ?
-- Được phép khôi phục ở read-only/degraded mode không, và thế nào là usable?
-- Cần kiểm security/authorization và data reconciliation sau restore ra sao?
+- Which fault triggers measurement: single-node crash, AZ loss, region loss, or ransomware?
+- Does RTO start at fault occurrence, detection, declaration, or recovery trigger?
+- Which data falls under RPO: DB rows only, file objects, or **all submissions holding receipts**?
+- Does it apply during peak exam hours or only off-peak?
+- Is read-only/degraded recovery permitted, and what defines "usable"?
+- How are security/authorization and data reconciliation verified post-restore?
 
-Baseline table là **điểm khởi đầu**, owner phải bổ sung measurement contract và acceptance tests trước khi cam kết.
+Baseline tables are **starting points**; owners must attach measurement contracts and acceptance tests prior to commitment.
 
-## 28. Requirement record nên được version hóa
+## 28. Requirement records should be versioned
 
-Một bản ghi requirement trong backlog/control register có thể bao gồm:
+A requirement record in a backlog/control register can include:
 
-| Thuộc tính | Ví dụ |
+| Attribute | Example |
 | --- | --- |
 | ID | `AV-REQ-01` |
-| Tên | Successful submission availability |
-| Mục tiêu bảo mật | Availability của các thao tác nộp bài hợp lệ. |
-| Business capability | Submission API và web journey. |
-| Source/rationale | BIA exam-deadline impact và `THR-AV-01/04/07/10`. |
-| Scope | Production tenant/cohort/region/endpoints, excluded assumptions. |
+| Name | Successful submission availability |
+| Security objective | Availability of legitimate submission operations. |
+| Business capability | Submission API and web journey. |
+| Source/rationale | BIA exam-deadline impact and `THR-AV-01/04/07/10`. |
+| Scope | Production tenants/cohorts/regions/endpoints, excluded assumptions. |
 | Trigger/conditions | Traffic envelope, network conditions, fault model. |
-| Measurable statement | SLI ≥99,95% trong rolling 30-day. |
-| SLI definition/version | `SLI-AV-01/v1` với query/data dictionary, eligibility rules. |
+| Measurable statement | SLI ≥99.95% in rolling 30-day windows. |
+| SLI definition/version | `SLI-AV-01/v1` with queries/data dictionary, eligibility rules. |
 | Controls | Edge protection, HA, DB durability, admission, idempotency. |
-| Verification | `TC-AV-01/03/09/14` và operating evidence. |
-| Owner | Submission service owner; business approver; independent assessor. |
-| Evidence | Dashboard snapshots + export/query version + tests + build. |
-| State | PROPOSED/APPROVED/IMPLEMENTED/VERIFIED/FAILED/EXCEPTION (theo workflow). |
-| Review triggers | Peak traffic, schema/IdP/DB changes, incident, standard changes. |
+| Verification | `TC-AV-01/03/09/14` and operating evidence. |
+| Owners | Submission service owner; business approver; independent assessor. |
+| Evidence | Dashboard snapshots + exported query versions + tests + builds. |
+| State | PROPOSED/APPROVED/IMPLEMENTED/VERIFIED/FAILED/EXCEPTION (per workflow). |
+| Review triggers | Peak traffic, schema/IdP/DB changes, incidents, standard updates. |
 
-**Approval của requirement khác assessment result**. Một yêu cầu APPROVED có thể chưa triển khai, một control IMPLEMENTED có thể chưa được chứng minh hoạt động, và exception không đổi kết quả FAIL thành PASS.
+**Approving a requirement differs from assessment results**. An APPROVED requirement may be unimplemented, an IMPLEMENTED control may be unproven operationally, and exceptions never turn FAIL into PASS.
 
-## 29. Traceability từ threat tới evidence
+## 29. Traceability from threats to evidence
 
-Một requirement có giá trị trong security assurance khi có thể truy ngược từ **rủi ro và business objective** đến test và kết quả.
+An availability requirement gains assurance value when traceable back from **risks and business objectives** to tests and outcomes.
 
-| Business/Risk | Requirement | Control | Assessment test | Evidence | Limit |
+| Business/Risk | Requirement | Control | Assessment test | Evidence | Limitation |
 | --- | --- | --- | --- | --- | --- |
-| Học viên mất quyền nộp bài khi pod chết. | AV-REQ-03 | Replicas, readiness, graceful shutdown. | TC-AV-03 | Pod kill + request outcomes + placement. | Chưa chứng minh zone/region failover. |
-| DDoS làm nghẽn luồng học viên hợp lệ. | AV-REQ-11 | WAF/rate limits, quotas, capacity. | TC-AV-11/12 | Mixed-traffic synthetic results, false-block rates. | Chỉ trong tải đã phê duyệt. |
-| DB lỗi làm mất bài đã xác nhận. | AV-REQ-06/09 | Transaction/receipt, replication, restore. | TC-AV-06/09/18 | Receipt reconciliation + recovery point. | Chưa bao phủ mọi ransomware variants. |
-| KMS down làm app lộ plaintext fallback. | AV-REQ-08/16 | Key isolation, timeout, controlled fail behavior. | TC-AV-16 | Audit, negative decrypt path, config review. | Cần review cả backups/legacy apps. |
-| Rollout mới làm outage rộng. | AV-REQ-12/19 | Canary/rollback, compatibility migrations. | TC-AV-17 | Change record, deployment trace, rollback drill. | Một build/cluster/release cụ thể. |
-| Metrics collector chết nhưng báo “100%”. | AV-REQ-14 | Telemetry health, independent synthetic checks. | TC-AV-22 | Missing-data alert and incident test. | Không bảo đảm mọi vantage points. |
+| Learners lose submission access when pod dies. | AV-REQ-03 | Replicas, readiness, graceful shutdown. | TC-AV-03 | Pod kills + request outcomes + placement. | Does not prove zone/region failover. |
+| DDoS chokes valid learner flows. | AV-REQ-11 | WAF/rate limits, quotas, capacity. | TC-AV-11/12 | Mixed-traffic synthetic results, false-block rates. | Valid only within approved test loads. |
+| DB failure loses confirmed submissions. | AV-REQ-06/09 | Transactions/receipts, replication, restores. | TC-AV-06/09/18 | Receipt reconciliation + recovery points. | Does not cover all ransomware variants. |
+| KMS outage triggers plaintext fallback. | AV-REQ-08/16 | Key isolation, timeouts, controlled failure. | TC-AV-16 | Audits, negative decrypt paths, config reviews. | Still needs backup/legacy app reviews. |
+| New rollout causes wide outage. | AV-REQ-12/19 | Canaries/rollbacks, compatible migrations. | TC-AV-17 | Change records, deploy traces, rollback drills. | Specific to one build/cluster/release. |
+| Metrics collector dies yet reports "100%". | AV-REQ-14 | Telemetry health, independent synthetic checks. | TC-AV-22 | Missing-data alerts and incident tests. | Does not guarantee all vantage points. |
 
 ### Assurance case
 
-**Claim C1:** “Người học hợp lệ có thể hoàn tất nộp bài theo availability profile đã phê duyệt.”
+**Claim C1:** "Authorized learners can complete submissions within the approved availability profile."
 
-**Subclaims:** gateway và auth không tạo fail-open; API tiếp nhận đủ tải; DB/object store giữ dữ liệu đã cam kết; lỗi đơn thành phần có thể chịu được; khôi phục đạt giới hạn; telemetry phản ánh hành vi thật.
+**Subclaims:** gateway and auth do not fail open; API sustains load; DB/object store preserve committed data; single-component failures are tolerated; recovery meets bounds; telemetry reflects real behavior.
 
-**Evidence:** SLI definition/query, production observations đúng scope, load+failure tests, DR drills, identity/authorization negative tests, database receipt reconciliation, approvals và exceptions.
+**Evidence:** SLI definitions/queries, scoped production observations, load+failure tests, DR drills, identity/authorization negative tests, database receipt reconciliation, approvals, and exceptions.
 
-**Limitation:** Không tự suy claim C1 đúng trên toàn cầu hoặc mọi disaster scenario nếu chưa đo điều kiện tương ứng.
+**Limitation:** Never extrapolate claim C1 globally or across all disaster scenarios without measuring those exact conditions.
 
-## 30. Bộ test kiểm chứng availability requirements
+## 30. Test suite for verifying availability requirements
 
-Các mã test dưới đây là ví dụ nội bộ. Thực thi phải có **quyền, phạm vi, test data và rollback plan**; tránh thử DDoS/fault injection ngoài môi trường được phép.
+Test IDs below are internal examples. Execution requires **authorization, scope, test data, and rollback plans**; never launch DDoS/fault injection outside authorized environments.
 
-| Test ID | Kịch bản | Tiêu chí chấp nhận/evidence |
+| Test ID | Scenario | Acceptance criteria/evidence |
 | --- | --- | --- |
-| **TC-AV-01** | Gửi request hợp lệ tại tải bình thường. | Tạo receipt bền vững, end-to-end SLI numerator/denominator đúng. |
-| **TC-AV-02** | Gửi request sai quyền/format, sau đó request hợp lệ. | Errors được phân loại đúng; không làm đẹp chỉ số bằng cách loại server failures. |
-| **TC-AV-03** | Kill một API pod trong traffic đang chạy. | Traffic chuyển sang healthy instances, duplicate/loss không vượt contract. |
-| **TC-AV-04** | Drain node/rolling update ở giờ tải giả định. | Graceful shutdown và readiness giúp đạt SLO/RTO profile. |
-| **TC-AV-05** | Mất một AZ, service traffic tăng ở AZ còn lại. | Failover và capacity được đo, giữ security invariants. |
-| **TC-AV-06** | Fail primary DB khi có concurrent submissions. | RPO/transaction consistency, receipts đối soát; đo failover time. |
-| **TC-AV-07** | Network partition giữa application và DB. | Không split-brain, không SUCCESS nếu data chưa durable. |
-| **TC-AV-08** | Object storage nhận upload nhưng DB commit fail. | Có pending/cleanup/reconciliation policy, không phát receipt sai. |
-| **TC-AV-09** | Server commit submission nhưng client timeout rồi retry. | Cùng idempotency key/payload trả cùng receipt, không duplicate. |
-| **TC-AV-10** | Retry cùng idempotency key nhưng nội dung khác. | Conflict/deny theo contract và audit an toàn. |
-| **TC-AV-11** | Stress/lưu lượng tăng đến ngưỡng đã phê duyệt. | SLI/latency/queue/pool được đo, không OOM uncontrolled. |
-| **TC-AV-12** | Mix traffic user hợp lệ và bot giả lập. | WAF/rate policy chặn abuse, không chặn quá mức cohort hợp lệ. |
-| **TC-AV-13** | Recommendation dependency latency/timeouts. | Fallback an toàn, chức năng core vẫn chạy, circuit breaker hoạt động. |
-| **TC-AV-14** | IdP down nhưng service có phiên đang hợp lệ. | Login/authz behavior đúng policy; không mở quyền trái phép. |
-| **TC-AV-15** | Authorization PDP unavailable. | Protected operations không fail-open; degraded behavior được ghi. |
-| **TC-AV-16** | KMS down, invalid/corrupted encrypted data. | Không plaintext fallback, xử lý lỗi/telemetry đúng, không lộ khóa. |
-| **TC-AV-17** | Deploy bad release rồi rollback. | Canary/rollback đáp ứng tiêu chí; schema/transaction không corruption. |
-| **TC-AV-18** | Restore database + object store tới recovery point. | RPO/RTO đo được; khớp receipts, objects và permissions. |
-| **TC-AV-19** | Backup bị cố xóa bằng quyền production hạn chế. | Isolation/immutability theo policy; có audit. |
-| **TC-AV-20** | Queue worker crash sau khi xử lý một phần. | Idempotent retries, DLQ/backlog, processing deadline đúng. |
-| **TC-AV-21** | TLS certificate/key rotation sai hoặc expired test certificate. | Alert, fail behavior an toàn, recovery path đạt mục tiêu. |
-| **TC-AV-22** | Tắt một collector và synthetic probe trong lab. | Dashboard báo missing data/unknown, alert về loss of coverage. |
-| **TC-AV-23** | Một tenant/region lỗi nhưng tenant khác khỏe. | Report slice theo tenant/region, không che outage bởi global SLI. |
-| **TC-AV-24** | Client mobile/web có network latency cao. | User journey measurement phản ánh timeout và retry behavior. |
-| **TC-AV-25** | DR region failover; primary region không thể truy cập. | End-to-end recovery, DNS/cert/IdP/KMS/DB readiness được đo. |
-| **TC-AV-26** | Cloud control plane unavailable trong lúc scale/failover. | Runbook/automation có giới hạn rõ, không cam kết không thể đạt. |
-| **TC-AV-27** | Backup được restore nhưng key cần decrypt bị mất. | Drill phát hiện recovery dependency và tạo finding. |
-| **TC-AV-28** | Bài nộp giờ cao điểm, một course/assignment cực hot. | Kiểm fairness, hot partition, queue/DB saturation và p99. |
-| **TC-AV-29** | Client nhận HTTP 200 trước DB/object commit. | Test phát hiện false-positive success và sửa receipt semantics. |
-| **TC-AV-30** | Session/cache stale sau failover hoặc auth service outage. | Không đọc dữ liệu tenant khác, không hồi quyền đã revoke. |
-| **TC-AV-31** | Incident report ghi recover nhanh nhưng detect chậm. | Sự cố có đầy đủ actual start/detect/declare/mitigate/restore, không che time. |
-| **TC-AV-32** | Evidence không ghi release, traffic profile hoặc test scope. | Đánh giá NOT VERIFIED cho claim vượt ngoài evidence. |
+| **TC-AV-01** | Send valid requests under normal load. | Durable receipts created; accurate E2E SLI numerator/denominator. |
+| **TC-AV-02** | Send unauthorized/malformed requests, then valid requests. | Errors classified accurately; never pad metrics by dropping server failures. |
+| **TC-AV-03** | Kill an API pod under live load. | Traffic shifts to healthy instances; duplicates/losses stay within contract. |
+| **TC-AV-04** | Drain nodes/rolling update at hypothetical peak load. | Graceful shutdown and readiness preserve SLO/RTO profiles. |
+| **TC-AV-05** | Lose one AZ while traffic spikes in surviving AZs. | Failover and capacity measured; security invariants preserved. |
+| **TC-AV-06** | Fail primary DB during concurrent submissions. | RPO/transaction consistency, receipts reconciled; failover duration measured. |
+| **TC-AV-07** | Network partition between app and DB. | No split-brain, no SUCCESS unless data is durable. |
+| **TC-AV-08** | Object storage accepts upload yet DB commit fails. | Pending/cleanup/reconciliation policy active; no false receipts. |
+| **TC-AV-09** | Server commits submission yet client times out and retries. | Same idempotency key/payload returns same receipt without duplicates. |
+| **TC-AV-10** | Retry same idempotency key with different content. | Conflict/denial per contract with safe auditing. |
+| **TC-AV-11** | Stress/load ramp up to approved thresholds. | SLIs/latency/queues/pools measured; no uncontrolled OOMs. |
+| **TC-AV-12** | Mix legitimate traffic with simulated bots. | WAF/rate policies block abuse without excessively blocking valid cohorts. |
+| **TC-AV-13** | Recommendation dependency latency/timeouts. | Safe fallback, core functions continue, circuit breaker trips. |
+| **TC-AV-14** | IdP down while service holds valid sessions. | Login/authz obeys policy; no unauthorized permissions opened. |
+| **TC-AV-15** | Authorization PDP unavailable. | Protected operations do not fail open; degraded behavior recorded. |
+| **TC-AV-16** | KMS down or invalid/corrupted encrypted data. | No plaintext fallback, proper error/telemetry handling, no key leaks. |
+| **TC-AV-17** | Deploy broken release then roll back. | Canaries/rollbacks meet criteria; no schema/transaction corruption. |
+| **TC-AV-18** | Restore database + object store to recovery point. | Measurable RPO/RTO; receipts, objects, and permissions align. |
+| **TC-AV-19** | Attempt backup deletion using restricted production rights. | Policy-compliant isolation/immutability; audited. |
+| **TC-AV-20** | Queue worker crashes mid-processing. | Idempotent retries, DLQ/backlog, processing deadlines met. |
+| **TC-AV-21** | Botched TLS cert/key rotation or expired test cert. | Alerts, safe failure behavior, recovery paths meet targets. |
+| **TC-AV-22** | Shut down a collector and synthetic probe in lab. | Dashboard displays missing data/unknown; coverage-loss alerts fire. |
+| **TC-AV-23** | One tenant/region fails while others stay healthy. | Slice reports by tenant/region rather than masking outages behind global SLIs. |
+| **TC-AV-24** | Mobile/web clients suffer high network latency. | User-journey metrics capture timeouts and retries. |
+| **TC-AV-25** | DR region failover with primary unreachable. | End-to-end recovery, DNS/cert/IdP/KMS/DB readiness measured. |
+| **TC-AV-26** | Cloud control plane unavailable during scale/failover. | Runbooks/automation state clear limits without impossible promises. |
+| **TC-AV-27** | Backup restores yet decryption key is lost. | Drill uncovers recovery dependency and opens finding. |
+| **TC-AV-28** | Peak-hour submissions with one ultra-hot course/assignment. | Verify fairness, hot partitions, queue/DB saturation, and p99. |
+| **TC-AV-29** | Client gets HTTP 200 before DB/object commit. | Test catches false-positive success and fixes receipt semantics. |
+| **TC-AV-30** | Stale sessions/caches after failover or auth outage. | No cross-tenant reads, no resurrected revoked permissions. |
+| **TC-AV-31** | Incident report claims fast recovery yet slow detection. | Incidents log actual start/detect/declare/mitigate/restore without hiding delays. |
+| **TC-AV-32** | Evidence omits release, traffic profile, or test scope. | Evaluate NOT VERIFIED for claims exceeding evidence. |
 
-### Mỗi test case cần ghi gì?
+### What should each test case record?
 
-- **ID và requirement link**, test environment, fault type, date/time và người thực hiện.
+- **ID and requirement link**, test environment, fault type, date/time, and executor.
 - **Traffic envelope** (users, rate, payload size, duration, data shape, regions).
-- **Baseline state** trước test: versions, topology, config, dataset, backup point.
-- **Injection/trigger** và các safety guards để không ảnh hưởng ngoài scope.
-- **Expected outcome**: SLI/latency/RTO/RPO, security invariants, data integrity.
+- **Pre-test baseline state**: versions, topology, configs, datasets, backup points.
+- **Injection/trigger** and safety guards preventing out-of-scope impact.
+- **Expected outcome**: SLIs/latency/RTO/RPO, security invariants, data integrity.
 - **Observed outcome**: timeline, logs, metrics, traces, receipt reconciliation, exceptions.
-- **Cleanup/recovery**, re-run results và limitations.
+- **Cleanup/recovery**, re-run results, and limitations.
 
-Một test pass khi kill một pod **không** tự chứng minh RTO cho region outage. Ngược lại, một failover đáp ứng RTO nhưng làm mất submissions nhiều hơn RPO là **không đạt toàn bộ recovery assurance**.
+Passing a single pod kill **does not** prove regional-outage RTO. Conversely, a failover meeting RTO while dropping submissions past RPO **fails full recovery assurance**.
 
-## 31. Load, stress, spike, soak và chaos: các phép thử khác nhau
+## 31. Load, stress, spike, soak, and chaos: distinct testing methods
 
-| Phương pháp | Mục tiêu | Phép đo trọng yếu |
+| Method | Objective | Key measurements |
 | --- | --- | --- |
-| **Load test** | Xác minh ứng dụng ở tải dự kiến/baseline. | Throughput, successful business outcomes, p95/p99, pool/DB/queue. |
-| **Stress test** | Xác định giới hạn và failure behavior ngoài tải bình thường. | Saturation, controlled rejection, recovery after stress. |
-| **Spike test** | Đánh giá tải tăng/giảm đột ngột. | Autoscale lag, request burst, admission và queue backlog. |
-| **Soak/endurance** | Tìm leaks/creeping resource exhaustion trong thời gian dài. | Memory, threads, connections, queue lag, error trend. |
-| **Failover test** | Xác minh chuyển đổi khi một failure domain mất. | Business SLI, downtime, data consistency, capacity after failure. |
-| **Chaos experiment** | Kiểm giả thuyết resilience bằng fault injection có kiểm soát. | Steady-state hypothesis, blast radius, guardrails, outcomes. |
-| **Restore/DR drill** | Đo khả năng khôi phục dữ liệu/dịch vụ. | Actual RTO/RPO, data integrity, security posture. |
-| **Abuse-resistant test** | Xem hợp pháp và traffic độc hại cạnh tranh thế nào. | False blocking, legitimate SLI, rate-limit impact. |
+| **Load test** | Verify app at expected/baseline load. | Throughput, successful business outcomes, p95/p99, pools/DB/queues. |
+| **Stress test** | Identify limits and failure behavior past normal load. | Saturation, controlled rejection, post-stress recovery. |
+| **Spike test** | Evaluate sudden surges/drops in load. | Autoscale lag, request bursts, admission, and queue backlogs. |
+| **Soak/endurance** | Catch leaks/creeping exhaustion over time. | Memory, threads, connections, queue lag, error trends. |
+| **Failover test** | Verify switchover when one failure domain drops. | Business SLIs, downtime, data consistency, capacity after failure. |
+| **Chaos experiment** | Test resilience hypotheses via controlled fault injection. | Steady-state hypotheses, blast radius, guardrails, outcomes. |
+| **Restore/DR drill** | Measure data/service recoverability. | Actual RTO/RPO, data integrity, security posture. |
+| **Abuse-resistant test** | Observe valid vs. malicious traffic competition. | False blocking, legitimate SLIs, rate-limit impact. |
 
-### Một chaos hypothesis tốt
+### A good chaos hypothesis
 
-> “Khi một pod submission-api bị terminate trong giờ tải giả 500 users đồng thời, request routing tới replicas khỏe hoàn tất trong giới hạn đã duyệt, ≥99,95% eligible submissions được ghi nhận đúng theo cửa sổ test; không có duplicate committed records hoặc bypass authorization.”
+> "When one `submission-api` pod terminates under a simulated load of 500 concurrent users, traffic reroutes to healthy replicas within approved bounds, ≥99.95% of eligible submissions record accurately within the test window, and no duplicate committed records or authorization bypasses occur."
 
-Test phải có **stop conditions**, quyền thực hiện, quan sát cả user impact và security, rollback/fault cleanup. Không tự chạy fault injection/DDoS vào production hoặc hạ tầng bên thứ ba khi chưa được phê duyệt.
+Tests require **stop conditions**, execution authorization, tracking both user impact and security, and rollback/fault cleanup. Never run fault injection/DDoS against production or third-party infrastructure without approval.
 
-### Load test không chứng minh DDoS mitigation tuyệt đối
+### Load tests do not prove absolute DDoS mitigation
 
-Một test đạt 10.000 requests/second từ lab không chứng minh chịu mọi volumetric DDoS: network ingress, upstream ISP, adversary distribution, bot behavior và dịch vụ chống DDoS có thể khác. Ghi rõ **loại traffic, attack model, network vantage, rate và giới hạn claim**.
+Passing 10,000 requests/second in a lab does not prove survival against arbitrary volumetric DDoS: network ingress, upstream ISPs, adversary distribution, bot patterns, and DDoS scrubbing services differ. State **traffic type, attack model, network vantage, rates, and claim limits**.
 
-## 32. Đặc tả SLI bằng metrics và data contract
+## 32. Specifying SLIs with metrics and data contracts
 
-Một SLI tốt phải truy về **business event có ngữ nghĩa** thay vì số lượng HTTP responses chung chung.
+A good SLI traces back to **semantic business events** rather than generic HTTP response counts.
 
-### Ví dụ metrics
+### Example metrics
 
 ```text
 submission_attempts_total{
@@ -855,9 +855,9 @@ submission_attempts_total{
 }
 ```
 
-Giả định application xuất counter có cardinality được kiểm soát. Không đưa studentId, email, assignmentId tùy ý hoặc token vào metric labels vì có nguy cơ **PII leak/cardinality explosion**.
+Assume the application exports counters with bounded cardinality. Never put arbitrary `studentId`, email, `assignmentId`, or tokens into metric labels due to **PII leaks/cardinality explosions**.
 
-### Công thức PromQL minh họa
+### Illustrative PromQL formula
 
 ```promql
 # Illustration only: labels and instrumentation need validation.
@@ -871,284 +871,284 @@ sum(increase(submission_attempts_total{
 }[30d]))
 ```
 
-**Cẩn trọng:** PromQL không chấp nhận dấu `#` trong mọi bối cảnh trình bày như một biểu thức dashboard; dòng chú thích chỉ để người đọc hiểu ví dụ. Trên Prometheus, long-range increase có giới hạn do retention, counter resets, sampling và partial data. Cần recording rules/observability storage đủ dài, time-window alignment, measurement source và kiểm missing-data. Tỷ lệ chỉ có ý nghĩa nếu mỗi eligible intent được đếm thống nhất; nếu mỗi retry được đếm thành attempt mới thì SLI này là **attempt-based**, không thay được user-journey SLI.
+**Caution:** PromQL does not accept `#` comments in all dashboard expression contexts; comment lines are purely for reader comprehension. On Prometheus, long-range `increase` has limits from retention, counter resets, sampling, and partial data. Ensure sufficiently long recording rules/observability storage, aligned time windows, known measurement sources, and missing-data checks. Ratios are meaningful only when every eligible intent counts consistently; if each retry increments a new attempt, this SLI is **attempt-based**, not a user-journey SLI.
 
-### Phân biệt tỷ lệ lỗi với latency
+### Distinguishing error rates from latency
 
-Một request timeout cần được đánh dấu bad event ngay cả khi job hoàn tất sau đó, nếu SLA/journey yêu cầu phản hồi trong deadline. Ngược lại, nếu contract nói “accepted asynchronously” và receipt đảm bảo bền vững, cần định nghĩa thêm **time to final processing** để không che backlog dưới HTTP 202.
+A timed-out request must be marked a bad event even if background work finishes later, if the SLA/journey demands timely responses. Conversely, if contracts specify "accepted asynchronously" with durable receipt guarantees, also define **time to final processing** so HTTP 202 does not hide massive backlogs.
 
-## 33. Acceptance evidence: không chỉ test đã chạy
+## 33. Acceptance evidence: more than just "tests ran"
 
-| Evidence artifact | Điều có thể chứng minh | Giới hạn |
+| Evidence artifact | What it can prove | Limitation |
 | --- | --- | --- |
-| **Approved BIA / business tier** | Mức độ criticality, tác động và recovery priority. | Không chứng minh implementation. |
-| **Requirement/SLI contract** | Phạm vi, mục tiêu, cách đo, quyền và ownership. | Yêu cầu có thể chưa đạt. |
-| **Architecture and dependency graph** | Failure domains, control/dependency design. | Có thể khác runtime topology thực tế. |
-| **Traffic/capacity model** | Giả định về concurrent users, throughput, hot spots. | Có thể lỗi thời so với enrollment/peak. |
-| **Load/stress/chaos test** | Behavior dưới fault/traffic xác định. | Lab không tương đương mọi incident. |
-| **Production SLI data** | Outcome trong cửa sổ được đo. | Có thể thiếu telemetry/region/cohort; query thay đổi. |
-| **Backup and DR drills** | Restore ability và actual RTO/RPO trong fault model. | Một lần drill chưa chứng minh mọi disaster paths. |
-| **Data reconciliation** | Receipts khớp submissions/objects sau failover. | Phạm vi sample và point-in-time limits. |
-| **Change/rollback evidence** | Release gates và phản ứng với bản lỗi. | Chưa chứng minh rủi ro vendor/region failure. |
-| **Security negative tests** | Không bypass identity, policy và data access khi degraded. | Bao phủ paths đã kiểm, không phải mọi bypass. |
-| **Third-party reports** | Provider control trong kỳ/phạm vi của họ. | Không tự chứng minh app/tenant end-to-end SLO. |
-| **Incident/postmortem records** | Timeline, remediation và retest. | Ticket closed không đồng nghĩa control operating effective. |
+| **Approved BIA / business tier** | Criticality levels, impacts, and recovery priorities. | Does not prove implementation. |
+| **Requirement/SLI contract** | Scope, targets, measurement rules, permissions, and ownership. | Requirements may still be unmet. |
+| **Architecture and dependency graph** | Failure domains, control/dependency design. | May diverge from runtime topology. |
+| **Traffic/capacity model** | Assumptions on concurrent users, throughput, hot spots. | May become stale relative to enrollment/peaks. |
+| **Load/stress/chaos tests** | Behavior under specific faults/traffic. | Labs do not match all real incidents. |
+| **Production SLI data** | Outcomes within measured windows. | Telemetry/regions/cohorts may be missing; queries can change. |
+| **Backup and DR drills** | Restorability and actual RTO/RPO in fault model. | One drill does not cover every disaster path. |
+| **Data reconciliation** | Receipts match submissions/objects post-failover. | Sampling scopes and point-in-time limits. |
+| **Change/rollback evidence** | Release gates and reaction to bad builds. | Does not address vendor/region failures. |
+| **Security negative tests** | No identity, policy, or data-access bypasses when degraded. | Covers tested paths, not every possible bypass. |
+| **Third-party reports** | Provider controls within their period/scope. | Does not prove end-to-end app/tenant SLOs. |
+| **Incident/postmortem records** | Timelines, remediation, and retests. | Closed tickets do not equal operating effectiveness. |
 
-### Evidence quality và chain of reasoning
+### Evidence quality and reasoning chains
 
-Assessor cần xác định **ai tạo evidence, ở hệ thống nào, lúc nào, liên quan requirement và build nào, có thể tái lập không, đã che dữ liệu nhạy cảm chưa và những phần chưa kiểm là gì**.
+Assessors must verify **who generated evidence, on which system, when, linked to which requirement and build, whether reproducible, whether sensitive data was masked, and what remains untested**.
 
-Ví dụ, screenshot dashboard “99,98% availability” không đủ nếu không có **SLI query, time window, eligible events, data completeness, monitoring health, deployment/region coverage và exclusion log**.
+For instance, a dashboard screenshot showing "99.98% availability" is insufficient without **SLI queries, time windows, eligible events, data completeness, monitoring health, deployment/region coverage, and exclusion logs**.
 
-Một backup console báo “success” chưa chứng minh **restore** hoàn tất đúng dữ liệu, bảo vệ quyền truy cập và đáp ứng RTO/RPO.
+A backup console reporting "success" does not prove **restores** complete accurately, preserve access controls, and satisfy RTO/RPO.
 
-## 34. Design vs implementation vs operating effectiveness
+## 34. Design vs. implementation vs. operating effectiveness
 
-| Lớp đánh giá | Câu hỏi | Evidence |
+| Assessment layer | Question | Evidence |
 | --- | --- | --- |
-| **Design adequacy** | Kiến trúc và yêu cầu có khả năng giải quyết threat model? | Architecture review, BIA, SLO/RTO/RPO design, runbook. |
-| **Implementation correctness** | Code/config thực sự triển khai control đúng và không bypass? | Tests, config review, pipeline, negative authz, failure simulations. |
-| **Operating effectiveness** | Trong thời gian đo, control có hoạt động đều, drift/failure được xử lý? | Production SLI, incidents, DR exercises, alerts, access reviews. |
+| **Design adequacy** | Are architecture and requirements capable of addressing the threat model? | Architecture reviews, BIA, SLO/RTO/RPO design, runbooks. |
+| **Implementation correctness** | Do code/configs enforce controls cleanly without bypasses? | Tests, config reviews, pipelines, negative authz, failure simulations. |
+| **Operating effectiveness** | Over the measurement period, did controls run consistently and handle drift/failures? | Production SLIs, incidents, DR exercises, alerts, access reviews. |
 
-**Ba lớp không thay thế nhau.** Một architecture review PASS không chứng minh failover chạy đúng. Một test failover PASS không chứng minh SLO 30 ngày. Một dashboard “green” không chứng minh security invariants vẫn được giữ khi IdP/KMS gặp outage.
+**These three layers do not replace one another.** Passing an architecture review does not prove failover works. Passing a failover test does not prove a 30-day SLO. A "green" dashboard does not prove security invariants hold during IdP/KMS outages.
 
-## 35. Kết luận assessment, finding và trạng thái chưa xác minh
+## 35. Assessment conclusions, findings, and unverified states
 
-| Trạng thái | Cách hiểu | Ví dụ |
+| Status | Interpretation | Example |
 | --- | --- | --- |
-| **PASS** | Có bằng chứng requirement đạt trong phạm vi, thời gian, fault model và measurement definition đã duyệt. | Failover một AZ đạt ngưỡng, receipts được đối soát, không bypass authz. |
-| **FAIL** | Test/operating evidence cho thấy yêu cầu không đạt. | Restore 90 phút trong khi RTO được duyệt 30 phút. |
-| **NOT VERIFIED** | Thiếu bằng chứng, dữ liệu đo không đủ, scope khác, test chưa chạy hoặc outcome không chắc chắn. | Chỉ có hình “backup success”, chưa từng restore. |
-| **N/A** | Yêu cầu không áp dụng theo phạm vi/thiết kế đã phê duyệt, có lý do và reviewer. | DR của chức năng không còn tồn tại và đã được loại khỏi inventory. |
-| **EXCEPTION / ACCEPTED GAP** | Yêu cầu áp dụng nhưng chưa đạt, được xử lý/chấp nhận rủi ro theo thẩm quyền nếu cho phép. | Legacy dependency chưa thể cross-region, có giới hạn, compensating controls, deadline. |
+| **PASS** | Evidence proves requirement met within approved scope, timeframe, fault model, and measurement definition. | Single-AZ failover hits threshold, receipts reconcile, no authz bypass. |
+| **FAIL** | Test/operating evidence shows requirement is unmet. | Restore takes 90 minutes against an approved 30-minute RTO. |
+| **NOT VERIFIED** | Lacking evidence, insufficient data, differing scope, unrun tests, or uncertain outcomes. | Only "backup success" screenshot exists; restore never run. |
+| **N/A** | Requirement inapplicable per approved scope/design, with rationale and reviewer. | DR for a retired feature removed from inventory. |
+| **EXCEPTION / ACCEPTED GAP** | Applicable requirement unmet yet governed/accepted within authority if allowed. | Legacy dependency lacks cross-region support; bounded with compensating controls and deadline. |
 
-### Không tự chuyển FAIL thành PASS bằng risk acceptance
+### Never turn FAIL into PASS via risk acceptance
 
-Ví dụ DR test cho thấy RPO thực là 12 phút so với yêu cầu ≤5 phút. Dù business risk owner chấp nhận rủi ro tạm thời, **điều kiện kỹ thuật vẫn chưa đạt**; hồ sơ phải lưu FAIL/exception và theo dõi remediation/retest.
+Suppose a DR test yields an actual RPO of 12 minutes against ≤5 minutes required. Even if the business risk owner temporarily accepts the risk, **the technical criterion remains unmet**; records must keep FAIL/exception and track remediation/retests.
 
-### Finding record minh họa
+### Illustrative finding record
 
-| Trường | Giá trị ví dụ |
+| Field | Example value |
 | --- | --- |
 | Finding ID | `FIND-AV-07` |
-| Requirement | `AV-REQ-06` – RPO của submissions. |
-| Expected | Khôi phục dữ liệu đã xác nhận theo RPO ≤5 phút trong regional outage fault model. |
-| Actual | Test failover phục hồi tới điểm 12 phút trước sự cố; một số receipts thiếu objects. |
-| Evidence | Backup/replication timeline, synthetic submissions, reconciliation script/report, release/config ID. |
-| Risk/impact | Mất bài nộp đã xác nhận; hậu quả nghiêm trọng trong kỳ thi. |
-| Owner | Database/storage recovery owner cùng submission service owner. |
-| Immediate treatment | Hạn chế hoạt động/điều chỉnh quy trình kỳ thi theo thẩm quyền nếu cần. |
-| Remediation | Thiết kế replication/PITR consistency, receipt semantics và DR runbook. |
-| Closure criteria | Retest RPO, receipts integrity, load/fault conditions và independent review đạt. |
-| Residual risk decision | Business/risk owner, security/privacy/legal khi có nghĩa vụ liên quan. |
+| Requirement | `AV-REQ-06` – Submission RPO. |
+| Expected | Recover confirmed data within RPO ≤5 minutes under regional outage fault model. |
+| Actual | Failover test recovered to 12 minutes pre-outage; some receipts lacked objects. |
+| Evidence | Backup/replication timelines, synthetic submissions, reconciliation scripts/reports, release/config IDs. |
+| Risk/impact | Loss of confirmed submissions; severe impact during exams. |
+| Owner | Database/storage recovery owner with submission service owner. |
+| Immediate treatment | Restrict operations/adjust exam procedures under proper authority if needed. |
+| Remediation | Redesign replication/PITR consistency, receipt semantics, and DR runbooks. |
+| Closure criteria | Retests pass for RPO, receipt integrity, load/fault conditions, and independent review. |
+| Residual risk decision | Business/risk owners, plus security/privacy/legal where obligations apply. |
 
-Không kết luận đã có sự cố mất bài thật chỉ dựa trên một test mô phỏng; tuy vậy, test thất bại là **finding về khả năng đáp ứng requirement** và có thể cần remediation trước production release.
+Do not claim real submissions were lost solely from a simulated test; nevertheless, failing tests are **findings against requirement conformance** that may block production releases pending remediation.
 
-## 36. Ngoại lệ, thay đổi và kiểm soát rủi ro còn lại
+## 36. Exceptions, changes, and residual risk controls
 
-Một exception không nên chỉ viết “chấp nhận downtime”. Nó cần:
+An exception must never just say "accept downtime". It requires:
 
-1. **Requirement ID**, bản version, failure mode, service/tenant/region/time scope.
-2. **Business impact** và lý do chưa đạt; các dữ liệu hoặc thao tác bị ảnh hưởng.
-3. **Actual vs target**: SLO, RTO, RPO, load/fault limits bằng chứng.
-4. **Compensating controls** đã kiểm (ví dụ queue admission, manual exam deadline extension, backup bổ sung, support channel).
-5. **Owner và approver** đúng thẩm quyền; rủi ro đã được thông tin đầy đủ.
-6. **Expiration và milestones** với kế hoạch sửa, thời hạn retest.
-7. **Monitoring/trigger** khi tiêu chí xấu hơn hoặc dependency thay đổi.
-8. **Communication** tới người dùng/đơn vị chịu ảnh hưởng theo chính sách và nghĩa vụ.
+1. **Requirement ID**, version, failure mode, service/tenant/region/time scope.
+2. **Business impact** and why unmet; affected data or operations.
+3. **Actual vs. target**: evidenced SLO, RTO, RPO, load/fault bounds.
+4. **Tested compensating controls** (e.g., queue admission, manual exam deadline extensions, extra backups, support channels).
+5. **Owner and approver** with proper authority; risks fully disclosed.
+6. **Expiration and milestones** with remediation plans and retest deadlines.
+7. **Monitoring/triggers** when metrics worsen or dependencies change.
+8. **Communication** to affected users/units per policies and obligations.
 
-Nếu một control chịu ràng buộc pháp lý/hợp đồng không được phép loại trừ, **không thể thay bằng chữ ký chấp nhận rủi ro**. Phải xử lý theo nghĩa vụ thực tế và người có thẩm quyền.
+If a control falls under non-waivable legal/contractual obligations, **a risk-acceptance signature cannot substitute**. Address per real obligations and competent authorities.
 
-### Change management và freeze windows
+### Change management and freeze windows
 
-Có thể hạn chế deploy trong giờ thi cao điểm, nhưng **freeze không thay testing/rollback**. Có những bản vá bảo mật khẩn cần triển khai ngay; quyết định cần cân nhắc **rủi ro khai thác so với rủi ro gián đoạn**, có approval, canary/rollback phù hợp và evidence sau thay đổi.
+Deployments may be restricted during peak exam hours, yet **freezes do not replace testing/rollbacks**. Urgent security patches may require immediate deployment; weigh **exploitation risk against disruption risk**, with approvals, suitable canaries/rollbacks, and post-change evidence.
 
-## 37. Ownership, RACI và shared responsibility
+## 37. Ownership, RACI, and shared responsibility
 
-Availability là kết quả hợp tác giữa business owner, product, SRE, platform, security, data và vendor; không phải chỉ một người trực máy chủ.
+Availability requires collaboration across business owners, product, SRE, platform, security, data, and vendors—never just one on-call engineer.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| **Business capability owner** | BIA, deadline, acceptable downtime/data loss, recovery priority và business approval. |
-| **Service/application owner** | Requirement implementation, idempotency, graceful degradation, testing và remediation. |
-| **SRE/operations owner** | SLI/SLO definitions, observability, incident/on-call, error budget, capacity và DR exercises. |
-| **Platform/Kubernetes/cloud owner** | Fault domains, load balancing, autoscaling, ingress, network, IaC và resilience. |
-| **Database/storage owner** | Transaction durability, replication, backup, recovery point và reconciliation. |
-| **IAM/security owner** | IdP/PDP/KMS dependency, security invariants, rate limits, DDoS posture. |
-| **Third-party/vendor owner** | Contracts, service commitments, escalation, recovery/reporting và shared controls. |
-| **Security assurance assessor** | Kiểm tra requirement, risk-to-test mapping, evidence, scope, findings và retest. |
-| **Risk owner** | Chọn treatment, quyết định residual risk/exception trong đúng thẩm quyền. |
-| **Incident response/communications** | Điều phối containment, stakeholder updates, incident timeline và hậu kiểm. |
+| **Business capability owner** | BIA, deadlines, acceptable downtime/data loss, recovery priorities, business approvals. |
+| **Service/application owner** | Requirement implementation, idempotency, graceful degradation, testing, remediation. |
+| **SRE/operations owner** | SLI/SLO definitions, observability, incidents/on-call, error budgets, capacity, DR exercises. |
+| **Platform/Kubernetes/cloud owner** | Fault domains, load balancing, autoscaling, ingress, networking, IaC, resilience. |
+| **Database/storage owner** | Transaction durability, replication, backups, recovery points, reconciliation. |
+| **IAM/security owner** | IdP/PDP/KMS dependencies, security invariants, rate limits, DDoS posture. |
+| **Third-party/vendor owner** | Contracts, service commitments, escalations, recovery/reporting, shared controls. |
+| **Security assurance assessor** | Reviewing requirements, risk-to-test mappings, evidence, scope, findings, retests. |
+| **Risk owner** | Selecting treatments, deciding residual risks/exceptions within authority. |
+| **Incident response/communications** | Coordinating containment, stakeholder updates, incident timelines, postmortems. |
 
-### RACI minh họa
+### Illustrative RACI
 
-R = Responsible; A = Accountable; C = Consulted; I = Informed. Tổ chức phải tùy chỉnh theo cơ cấu và quyền quyết định.
+R = Responsible; A = Accountable; C = Consulted; I = Informed. Tailor to organizational structure and decision authority.
 
-| Hoạt động | Business owner | App/SRE | Platform/Data | Assessor | Risk owner |
+| Activity | Business owner | App/SRE | Platform/Data | Assessor | Risk owner |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| Chọn business criticality, SLO/RTO/RPO | **A** | **R** | C | C | C |
-| Viết và áp dụng requirement/baseline | C | **A/R** | R | C | I |
-| HA/DR architecture, backup, capacity | C | **A** | **R** | C | I |
-| SLI instrumentation và monitoring | I | **A/R** | R | C | I |
+| Select business criticality, SLO/RTO/RPO | **A** | **R** | C | C | C |
+| Write and apply requirements/baselines | C | **A/R** | R | C | I |
+| HA/DR architecture, backups, capacity | C | **A** | **R** | C | I |
+| SLI instrumentation and monitoring | I | **A/R** | R | C | I |
 | Load/failover/restore tests | C | **A/R** | **R** | C | I |
-| Đánh giá độc lập evidence/controls | C | C | C | **A/R** | I |
-| Khắc phục findings | I | **A/R** | **R** | C | C |
-| Chấp nhận residual risk theo quyền | C | C | C | C | **A/R** |
-| Incident review và reassessment | C | **A/R** | R | C | I |
+| Independent assessment of evidence/controls | C | C | C | **A/R** | I |
+| Remediate findings | I | **A/R** | **R** | C | C |
+| Accept residual risk within authority | C | C | C | C | **A/R** |
+| Incident reviews and reassessment | C | **A/R** | R | C | I |
 
-### Shared responsibility với cloud/vendor
+### Shared responsibility with cloud/vendors
 
-Cloud provider có thể cam kết availability của một dịch vụ cơ sở trong phạm vi SLA của họ, nhưng **ứng dụng phải tự thiết kế multi-AZ, failover, retry, backup, key/IAM, data integrity và monitoring phù hợp**. Không lấy SLA vendor 99,99% thay yêu cầu availability end-to-end của hành trình nộp bài.
+Cloud providers commit to baseline service availability within their SLAs, yet **applications must design multi-AZ, failover, retries, backups, keys/IAM, data integrity, and monitoring**. Never cite a 99.99% vendor SLA as proof of end-to-end submission journey availability.
 
-Nếu third-party outage làm ứng dụng không dùng được, báo cáo người dùng cần phản ánh tác động **thật**, đồng thời hợp đồng/escalation/risk treatment mới xác định trách nhiệm giữa các bên.
+When third-party outages make the app unusable, user-facing reporting must reflect **actual impact**, while contracts/escalations/risk treatments clarify inter-party responsibility.
 
-## 38. Case study: nộp bài giờ cao điểm, retry gây lỗi dây chuyền
+## 38. Case study: peak-hour submissions and retry cascades
 
-### Bối cảnh
+### Context
 
-Một kỳ thi trực tuyến có 12.000 học viên gần như cùng lúc nộp bài ở 10 phút cuối. Hệ thống triển khai ba replicas của `submission-api` với liveness/readiness đều báo UP. Một vùng database bị mất kết nối chập chờn. API calls timeout, client tự retry bốn lần, backend tiếp tục retry storage/DB nhiều lần. Connection pool đầy, queue tăng, một số requests nhận HTTP 200 trước khi object thực sự được commit. Không có traceability giữa receipt và dữ liệu đã lưu.
+An online exam sees 12,000 learners submitting almost simultaneously in the final 10 minutes. Three `submission-api` replicas run with liveness/readiness all reporting UP. One database zone suffers intermittent connectivity drops. API calls time out, clients auto-retry four times, and backends retry storage/DB repeatedly. Connection pools saturate, queues back up, and some requests receive HTTP 200 before objects actually commit. Receipts lack traceability to persisted data.
 
-Dashboard báo “API uptime 99,99%” vì health probes vẫn UP. Nhưng người dùng khiếu nại không thể nộp bài hoặc đã thấy “thành công” mà không có bài trong DB.
+Dashboards report "99.99% API uptime" because health probes stayed UP. Yet users complain they cannot submit or saw "success" while their work is missing from the DB.
 
-### Phân tích theo availability assurance
+### Availability assurance analysis
 
-| Lớp | Observation | Kết luận |
+| Layer | Observation | Conclusion |
 | --- | --- | --- |
-| **Uptime measurement** | Liveness/readiness UP. | Không phản ánh business outcome; SLI sai/thiếu. |
-| **Capacity** | Peak traffic + retries vượt DB connection pool. | Thiếu overload envelope/backpressure/retry budget. |
-| **Durability** | API trả SUCCESS trước khi commit/receipt bền vững. | Không đạt data integrity/receipt requirement. |
-| **Fault tolerance** | DB partial outage lan thành cascade. | Circuit breaker/bulkheads/DB failover chưa đủ. |
-| **Idempotency** | Retry tạo duplicate/pending inconsistent records. | Thiếu constraint/transaction/reconciliation. |
-| **Monitoring** | Không đo eligible submission success và storage commit. | Evidence uptime không đủ cho claim availability. |
-| **Security** | Nếu bỏ authz lúc dependency lỗi, nguy cơ truy cập sai điểm/bài. | Không được dùng fail-open như cách tăng uptime. |
+| **Uptime measurement** | Liveness/readiness UP. | Fails to reflect business outcomes; wrong/incomplete SLI. |
+| **Capacity** | Peak traffic + retries exhaust DB connection pools. | Lacks overload envelopes/backpressure/retry budgets. |
+| **Durability** | API returns SUCCESS before durable commit/receipt. | Fails data integrity/receipt requirements. |
+| **Fault tolerance** | Partial DB outage cascades globally. | Insufficient circuit breakers/bulkheads/DB failover. |
+| **Idempotency** | Retries create duplicate/inconsistent pending records. | Lacks constraints/transactions/reconciliation. |
+| **Monitoring** | Does not measure eligible submission success and storage commits. | Uptime evidence cannot support availability claims. |
+| **Security** | Dropping authz during dependency faults risks grade/submission leaks. | Never use fail-open to boost uptime. |
 
-### Phương án xử lý minh họa
+### Illustrative remediation plan
 
-1. **Containment:** giảm tải campaign/analytics, giới hạn retry, áp admission control theo fairness và hỗ trợ quy trình thi theo business authority.
-2. **Incident timeline:** xác định lúc bắt đầu user-visible failures, peak rate, timeout, retry amplification, receipt/data mismatches.
-3. **Data reconciliation:** dùng idempotency key/receipt và object metadata để tìm submissions đã được xác nhận nhưng thiếu dữ liệu; điều tra scope thực tế.
-4. **Fix transaction semantics:** chỉ trả COMMITTED khi durable contract được đáp ứng; async paths có trạng thái rõ.
-5. **Retry discipline:** client/server retry budget, backoff+jitter, timeouts, per-dependency circuit breaker, bulkheads.
-6. **Capacity/HA:** DB pool limits, multi-AZ failover, hot partitions, zone-independent replicas, peak load tests.
-7. **Monitoring:** business SLI, p95/p99, receipts mismatches, queue age, DB saturation và telemetry health.
-8. **Security regression:** IdP/PDP/KMS outage không fail-open, không bypass tenant/object authorization.
-9. **Retest:** `TC-AV-06/08/09/11/12/17/28/29` trong môi trường/tải đã duyệt, có expected/actual và reviewer.
-10. **Reassess:** chọn SLO/DR targets theo BIA, cập nhật runbook, incident/exception record và release gates.
+1. **Containment:** shed campaign/analytics load, cap retries, apply fairness-based admission controls, and adjust exam workflows under business authority.
+2. **Incident timeline:** establish start of user-visible failures, peak rates, timeouts, retry amplification, and receipt/data mismatches.
+3. **Data reconciliation:** use idempotency keys/receipts and object metadata to find confirmed submissions missing data; assess real scope.
+4. **Fix transaction semantics:** return `COMMITTED` only when durable contracts succeed; clarify async pending states.
+5. **Retry discipline:** client/server retry budgets, backoff+jitter, timeouts, per-dependency circuit breakers, bulkheads.
+6. **Capacity/HA:** DB pool caps, multi-AZ failover, hot-partition mitigation, zone-independent replicas, peak load tests.
+7. **Monitoring:** business SLIs, p95/p99, receipt mismatches, queue age, DB saturation, and telemetry health.
+8. **Security regression:** IdP/PDP/KMS outages do not fail open or bypass tenant/object authorization.
+9. **Retest:** `TC-AV-06/08/09/11/12/17/28/29` under approved environments/loads, recording expected/actual and reviewers.
+10. **Reassess:** align SLO/DR targets with BIA, update runbooks, incident/exception records, and release gates.
 
-### Kết luận có giới hạn
+### Bounded conclusion
 
-Sau khắc phục, assessor có thể tuyên bố **“Trong test peak load và fault model xác định, các eligible submissions đạt ngưỡng thành công, không có receipt sai hoặc duplicate trong dataset đã kiểm”**. Không được tuyên bố “nền tảng không thể outage” hoặc “mọi sự cố đã được loại bỏ”.
+Post-remediation, assessors can state: **"Under the defined peak load tests and fault models, eligible submissions met success thresholds with zero bogus receipts or duplicates in the tested dataset."** Never declare "the platform cannot go down" or "all outages have been eliminated."
 
-## 39. Continuous assurance, sai lầm phổ biến và bài tập
+## 39. Continuous assurance, common mistakes, and exercises
 
-### 39.1. Chu trình continuous assurance
+### 39.1. Continuous assurance cycle
 
-| Giai đoạn | Hoạt động | Evidence |
+| Phase | Activities | Evidence |
 | --- | --- | --- |
-| **Design** | BIA, criticality, threat model, SLO/RTO/RPO/SLI selection, exception policy. | Approved requirements, dependency graph, risk decisions. |
-| **Implementation** | HA, backup, resilience, security failure policy, instrumentation. | Code/config reviews, IaC, tests, architecture decisions. |
-| **Release** | Canary/load/negative tests và rollback readiness. | Test results, build ID, deployment approvals. |
-| **Production** | Monitor business SLI, error budget, saturation, incidents, capacity. | Versioned dashboards, SLI queries, alerts, on-call records. |
+| **Design** | BIA, criticality, threat modeling, SLO/RTO/RPO/SLI selection, exception policies. | Approved requirements, dependency graphs, risk decisions. |
+| **Implementation** | HA, backups, resilience, security failure policies, instrumentation. | Code/config reviews, IaC, tests, architecture decisions. |
+| **Release** | Canary/load/negative tests and rollback readiness. | Test results, build IDs, deployment approvals. |
+| **Production** | Monitor business SLIs, error budgets, saturation, incidents, capacity. | Versioned dashboards, SLI queries, alerts, on-call logs. |
 | **Periodic** | Failover/restore drills, third-party reviews, backup integrity, exception aging. | Drill reports, evidence completeness, findings. |
-| **After change/incident** | Impact assessment, remediation, regression, operating retest. | Postmortem, change records, updated control/evidence maps. |
+| **After change/incident** | Impact assessments, remediation, regressions, operating retests. | Postmortems, change records, updated control/evidence maps. |
 
-### KPI/KRI cần xem cùng nhau
+### KPIs/KRIs to watch together
 
-- **Journey SLO attainment:** tỉ lệ đạt theo user journey, cohort, tenant, region và peak.
-- **Error-budget burn:** mức tiêu thụ theo cửa sổ ngắn/dài và business impact.
-- **Actual RTO/RPO:** thời gian khôi phục và độ mất dữ liệu thật trong drill/incident.
-- **Backup restore success:** khả năng phục hồi dữ liệu đủ nguyên vẹn, không chỉ backup job success.
-- **Dependency/telemetry health:** IdP/KMS/DB/DNS/vendor/monitor availability và data completeness.
-- **Saturation and retry amplification:** queue age, thread/connection pool, retries per user intent.
-- **Change-failure indicators:** canary rollback, failed deployment, time to rollback và incidents.
-- **Security invariant failures:** unauthorized fallback, token/key exposure, data integrity mismatches.
-- **Finding/exception age:** phần còn chưa đạt, thời hạn, retest và owner.
+- **Journey SLO attainment:** pass rates by user journey, cohort, tenant, region, and peak.
+- **Error-budget burn:** consumption across short/long windows and business impact.
+- **Actual RTO/RPO:** measured recovery duration and data loss in drills/incidents.
+- **Backup restore success:** ability to recover intact data, not just backup job success.
+- **Dependency/telemetry health:** IdP/KMS/DB/DNS/vendor/monitor availability and data completeness.
+- **Saturation and retry amplification:** queue age, thread/connection pools, retries per user intent.
+- **Change-failure indicators:** canary rollbacks, failed deployments, time to roll back, and incidents.
+- **Security invariant failures:** unauthorized fallbacks, token/key leaks, data integrity mismatches.
+- **Finding/exception age:** remaining gaps, deadlines, retests, and owners.
 
-### Trigger đánh giá lại
+### Reassessment triggers
 
-1. Enrollment/capacity tăng, đến kỳ thi mới hoặc thay business deadline.
-2. Thay regional/AZ topology, Kubernetes scheduling, load balancer, DNS/CDN.
-3. Thay DB/storage replication, queues, key/cert/IdP/KMS hoặc retry policy.
-4. Thay submission receipt semantics, schema migrations hoặc data retention.
-5. Thêm vendor/region/tenant, mobile client, external dependency.
-6. Thay SLI definition, metrics collector, telemetry retention hoặc monitoring coverage.
-7. Có DDoS, ransomware, security incident, prolonged outage hoặc DR test FAIL.
-8. SLA/contract, BIA, risk appetite hoặc exceptions đến hạn.
+1. Enrollment/capacity growth, new exam terms, or changed business deadlines.
+2. Changes to regional/AZ topology, Kubernetes scheduling, load balancers, DNS/CDN.
+3. Changes to DB/storage replication, queues, keys/certs/IdP/KMS, or retry policies.
+4. Changes to submission receipt semantics, schema migrations, or data retention.
+5. Adding vendors/regions/tenants, mobile clients, or external dependencies.
+6. Changes to SLI definitions, metrics collectors, telemetry retention, or monitoring coverage.
+7. DDoS attacks, ransomware, security incidents, prolonged outages, or FAILED DR tests.
+8. Updates to SLAs/contracts, BIAs, risk appetite, or expiring exceptions.
 
-### 39.2. Những sai lầm cần tránh
+### 39.2. Mistakes to avoid
 
-| Nhầm lẫn | Vì sao sai? | Cách sửa |
+| Misconception | Why wrong? | How to fix |
 | --- | --- | --- |
-| “Có 3 replicas nên hệ thống HA.” | Replicas có thể cùng node/AZ và phụ thuộc DB đơn. | Fault-domain review và kill/zone tests. |
-| “Health 200 nghĩa người dùng nộp được bài.” | Health không phản ánh business commit. | User-journey SLI và synthetic transaction. |
-| “Vendor SLA 99,99% là availability ứng dụng.” | Sự cố end-to-end gồm nhiều dependencies. | Đo app/user outcome, inventory shared responsibility. |
-| “RPO 0 vì có replica.” | Async lag/corruption/split-brain có thể mất writes. | Replication model + receipts/restore tests. |
-| “Có backup nghĩa đạt DR.” | Backup có thể thiếu keys/permission hoặc không restore được. | Timed restore/drill, data reconciliation. |
-| “Auto-restart đủ khôi phục mọi lỗi.” | Common-mode/region/data corruption không được giải quyết. | Resilience + recovery architecture. |
-| “Retry vô hạn giúp availability.” | Retry storm làm lỗi cascade và duplicate. | Retry budgets, idempotency, backpressure. |
-| “Bỏ authentication khi IdP down là ưu tiên availability.” | Truy cập trái quyền gây security failure. | Degraded safe mode, no fail-open. |
-| “Chỉ đo trung bình tháng.” | Giờ thi/tenant/region có thể bị outage riêng. | Cohort/time/region slices, deadline windows. |
-| “Không có metrics nghĩa 100% uptime.” | Thiếu evidence/telemetry. | Unknown/NOT VERIFIED, synthetic monitoring. |
-| “Load test đạt là chịu được mọi DDoS.” | Attack model và upstream khác test. | Scope/rate-specific assurance claims. |
-| “Exception đã ký nên requirement đạt.” | Chấp nhận rủi ro không đổi kết quả. | Giữ FAIL/exception riêng, retest. |
+| "3 replicas make the system HA." | Replicas may share nodes/AZs or a single DB. | Fault-domain reviews and kill/zone tests. |
+| "Health 200 means users can submit." | Health checks ignore business commits. | User-journey SLIs and synthetic transactions. |
+| "Vendor 99.99% SLA equals app availability." | End-to-end journeys span many dependencies. | Measure app/user outcomes, inventory shared responsibility. |
+| "RPO 0 because we have a replica." | Async lag/corruption/split-brain can lose writes. | Replication models + receipt/restore tests. |
+| "Backups exist, so DR passes." | Backups may lack keys/rights or fail restores. | Timed restores/drills, data reconciliation. |
+| "Auto-restart recovers from all faults." | Does not fix common-mode/region/data corruption faults. | Resilience + recovery architecture. |
+| "Infinite retries help availability." | Retry storms trigger cascades and duplicates. | Retry budgets, idempotency, backpressure. |
+| "Skipping auth when IdP fails prioritizes availability." | Unauthorized access causes security failures. | Safe degraded modes, never fail-open. |
+| "Measuring monthly averages is enough." | Exam hours/tenants/regions can suffer isolated outages. | Cohort/time/region slices, deadline windows. |
+| "Missing metrics mean 100% uptime." | Evidence/telemetry is missing. | Mark Unknown/NOT VERIFIED; add synthetic monitoring. |
+| "Passing load tests means surviving any DDoS." | Attack models and upstream networks differ from tests. | Scope/rate-bounded assurance claims. |
+| "Signed exception means requirement passes." | Risk acceptance does not alter technical outcome. | Keep FAIL/exceptions separate; retest. |
 
-### 39.3. Bài tập có gợi ý trả lời
+### 39.3. Exercises with suggested answers
 
-**A. SLA cloud 99,9%, LMS cần 99,95%.** Một cloud dependency quảng cáo 99,9%, business yêu cầu SLO 99,95% cho submission. **Hỏi:** Có mâu thuẫn không? **Gợi ý:** Một dependency SLA không là công thức SLO toàn hệ thống; phải xem kiến trúc redundancy/failover, correlated outages, traffic/user SLI, capacity và measurable claim. Không tự chứng minh đạt bằng hợp đồng.
+**A. Cloud SLA 99.9%, LMS needs 99.95%.** A cloud dependency advertises 99.9%, while business demands a 99.95% submission SLO. **Question:** Is there a conflict? **Hint:** One dependency SLA is not the whole-system SLO formula; consider redundancy/failover architectures, correlated outages, traffic/user SLIs, capacity, and measurable claims. Contracts alone prove nothing.
 
-**B. Backup chạy hằng đêm, RPO 5 phút.** **Hỏi:** Phải điều chỉnh gì? **Gợi ý:** Transaction logging/replication/PITR, backup consistency, restore drills; nightly backup một mình không đủ chứng minh RPO 5 phút.
+**B. Nightly backups, 5-minute RPO.** **Question:** What must change? **Hint:** Transaction logging/replication/PITR, backup consistency, restore drills; nightly backups alone cannot achieve a 5-minute RPO.
 
-**C. IdP down, API cho mọi user tạm truy cập.** **Hỏi:** Availability đạt chưa? **Gợi ý:** Không, vì security invariants bị phá; cần policy cho session đã xác minh, public functionality, protected operations fail closed.
+**C. IdP down, API lets all users enter temporarily.** **Question:** Does availability pass? **Hint:** No, because security invariants broke; define policies for already-verified sessions, public features, and fail-closed protected operations.
 
-**D. Student bấm nộp ba lần vì timeout và hệ thống tạo ba bản ghi.** **Hỏi:** Requirement nào và test gì? **Gợi ý:** `AV-REQ-09` với idempotency/duplicate constraints, cùng payload và khác payload; kiểm DB và receipt semantics.
+**D. Learner clicks submit three times due to timeouts, creating three records.** **Question:** Which requirement and tests? **Hint:** `AV-REQ-09` covering idempotency/duplicate constraints, matching vs. differing payloads; inspect DB and receipt semantics.
 
-**E. Health endpoint xanh nhưng queue chậm hai giờ.** **Hỏi:** Có availability issue không? **Gợi ý:** Có thể có nếu journey contract yêu cầu xử lý trong deadline; cần đo queue age, completion SLI, failed/pending semantics và tình trạng telemetry.
+**E. Health endpoint green yet queue lags two hours.** **Question:** Is there an availability issue? **Hint:** Possibly, if journey contracts demand processing within deadlines; measure queue age, completion SLIs, pending/failed semantics, and telemetry health.
 
-**F. Một availability zone gặp sự cố, remaining AZ thiếu capacity.** **Hỏi:** Phát hiện gap nào? **Gợi ý:** Thiết kế multi-AZ không bảo đảm khả năng đáp ứng peak after failover; kiểm capacity headroom, HPA, DB pool, load test trong fault mode.
+**F. One AZ fails, surviving AZ lacks capacity.** **Question:** What gap surfaced? **Hint:** Multi-AZ design failed to guarantee peak capacity after failover; verify capacity headroom, HPA, DB pools, and load tests in fault mode.
 
-**G. Báo cáo DR đạt RTO 20 phút nhưng phục hồi thiếu bài nộp.** **Hỏi:** Có PASS không? **Gợi ý:** Không thể PASS toàn bộ; cần RPO/durability và reconciliation, mở finding riêng dù RTO đạt.
+**G. DR report meets 20-minute RTO yet restores with missing submissions.** **Question:** Does it PASS? **Hint:** Cannot PASS overall; RPO/durability and reconciliation failed, requiring a separate finding despite meeting RTO.
 
-**H. Dashboard SLO 100% sau khi metric collector ngừng 8 giờ.** **Hỏi:** Trạng thái assessment? **Gợi ý:** NOT VERIFIED cho khoảng thiếu bằng chứng; monitor telemetry health, independent synthetic checks và khôi phục data quality.
+**H. SLO dashboard shows 100% after metrics collector died for 8 hours.** **Question:** Assessment status? **Hint:** NOT VERIFIED for the evidence-gap window; monitor telemetry health, add independent synthetic checks, and fix data quality reporting.
 
-## 40. Checklist cuối bài và tài liệu tham khảo
+## 40. Final checklist and references
 
-Trước khi đánh dấu **availability requirement** đã được kiểm chứng, hãy rà soát:
+Before marking an **availability requirement** verified, check:
 
-1. **Business objective:** Có BIA, critical user journey, impact và deadline?
-2. **Scope:** Service endpoints, users, tenants, regions, dependencies, operating conditions và exclusions rõ?
-3. **Risk/threat model:** DDoS, misuse, resource exhaustion, deploy, provider outage, corruption, ransomware, insider?
-4. **SLI:** Định nghĩa good/eligible events, điểm quan sát, numerator/denominator, data quality?
-5. **SLO/SLA:** Có ngưỡng, window, alert/error budget và sự khác nhau với hợp đồng?
-6. **Latency/capacity:** Có p95/p99, peak load, payload, concurrency và fairness conditions?
-7. **Recovery:** RTO/RPO đo từ mốc nào, data consistency và user-visible recovery thế nào?
-8. **Architecture:** Failure domains, common-mode dependencies, redundancy và capacity after failover?
-9. **Security:** Fail-closed authorization, secret/key safety, no unauthorized degraded path?
-10. **Rate/overload:** DDoS/WAF/quotas, retry budget, circuit breaker, bulkhead, backpressure?
-11. **Stateful data:** Receipt, idempotency, DB commit, object/queue consistency, duplicate protection?
-12. **Backup/DR:** Isolated copies, KMS/identity dependencies, restore drills và reconciliation?
-13. **Operations:** Incident on-call, runbook, escalation, communications và rollback?
-14. **Testing:** Positive/negative/failure, load/stress/soak/failover/restore trong approved scope?
-15. **Runtime evidence:** SLI query/version, build, environment, fault model, result, security/data checks?
-16. **Provider responsibilities:** Shared-control coverage, contracts, reporting và risk dependencies?
-17. **Evaluation state:** PASS/FAIL/NOT VERIFIED/N/A/EXCEPTION được phân biệt?
-18. **Remediation:** Finding có owner, root cause, impact, deadline, retest và risk decision?
-19. **Measurement integrity:** Nếu collector/probe down, kết quả có chuyển unknown thay vì tự ghi đạt?
-20. **Continuous assurance:** Trigger change/incident/peak traffic/provider review và evidence freshness?
+1. **Business objective:** are BIA, critical user journeys, impacts, and deadlines clear?
+2. **Scope:** are service endpoints, users, tenants, regions, dependencies, operating conditions, and exclusions clear?
+3. **Risk/threat model:** DDoS, misuse, resource exhaustion, deploys, provider outages, corruption, ransomware, insiders?
+4. **SLI:** are good/eligible events, observation points, numerators/denominators, and data quality defined?
+5. **SLO/SLA:** are thresholds, windows, alerts/error budgets, and contractual distinctions clear?
+6. **Latency/capacity:** are p95/p99, peak loads, payloads, concurrency, and fairness conditions specified?
+7. **Recovery:** from which anchor are RTO/RPO measured, and what defines data consistency and user-visible recovery?
+8. **Architecture:** failure domains, common-mode dependencies, redundancy, and post-failover capacity?
+9. **Security:** fail-closed authorization, secret/key safety, no unauthorized degraded paths?
+10. **Rate/overload:** DDoS/WAF/quotas, retry budgets, circuit breakers, bulkheads, backpressure?
+11. **Stateful data:** receipts, idempotency, DB commits, object/queue consistency, duplicate protection?
+12. **Backup/DR:** isolated copies, KMS/identity dependencies, restore drills, and reconciliation?
+13. **Operations:** incident on-call, runbooks, escalation, communications, and rollbacks?
+14. **Testing:** positive/negative/failure, load/stress/soak/failover/restore within approved scope?
+15. **Runtime evidence:** SLI queries/versions, builds, environments, fault models, results, security/data checks?
+16. **Provider responsibilities:** shared-control coverage, contracts, reporting, and risk dependencies?
+17. **Evaluation state:** are PASS/FAIL/NOT VERIFIED/N/A/EXCEPTION separated?
+18. **Remediation:** do findings have owners, root causes, impacts, deadlines, retests, and risk decisions?
+19. **Measurement integrity:** when collectors/probes fail, does status turn unknown instead of auto-passing?
+20. **Continuous assurance:** triggers for changes/incidents/peak traffic/provider reviews and evidence freshness?
 
-**Ghi nhớ:** Availability không phải uptime của một tiến trình. Đó là **khả năng thực hiện hành vi được phép với chất lượng và tính toàn vẹn cần thiết trong điều kiện đã xác định**. Một requirement chỉ có giá trị assurance khi nó **đo được, kiểm thử được, có owner, được liên kết với risk/control/evidence và được đánh giá lại khi hệ thống hoặc rủi ro thay đổi**.
+**Remember:** Availability is not one process's uptime. It is the **ability to execute authorized behaviors at required quality and integrity under defined conditions**. A requirement holds assurance value only when it is **measurable, testable, owned, linked to risks/controls/evidence, and reassessed when systems or risks change**.
 
-### Tài liệu tham khảo định hướng
+### Reference guidance
 
-- **ISO/IEC 27001 và ISO/IEC 27002:** quản trị hệ thống thông tin, business continuity, information security, redundancy và nhà cung cấp theo scope.
-- **ISO 22301:** business continuity management; tham khảo BIA và recovery objectives.
-- **NIST SP 800-34:** Contingency Planning Guide for Federal Information Systems; phương pháp contingency/DR/backup và kiểm thử.
-- **NIST SP 800-53, SP 800-53A:** các controls và assessment methods (examine/interview/test), ví dụ contingency planning, availability, system monitoring.
-- **NIST SP 800-61:** incident response guidance; kiểm phiên bản áp dụng trước khi viện dẫn yêu cầu cụ thể.
-- **NIST Cybersecurity Framework:** Detect, Respond, Recover và governance/risk alignment.
-- **Google SRE Workbook / SRE Book:** SLI, SLO, error budgets, monitoring, incident response và reliability engineering.
-- **OWASP Denial of Service Cheat Sheet, API Security Top 10 và Authentication Cheat Sheet:** chống lạm dụng tài nguyên, rate limits và bảo vệ dịch vụ.
-- **Kubernetes Documentation:** readiness/liveness/startup probes, HPA, PodDisruptionBudget và workload topology; đối chiếu phiên bản.
-- **Spring Boot Actuator / Micrometer / Resilience4j Documentation:** health, metrics, resilience primitives; kiểm API/property theo phiên bản thực tế.
-- **Cloud provider documentation:** multi-AZ/region, backups, DR, KMS, SLA và shared responsibility theo dịch vụ/profile được chọn.
+- **ISO/IEC 27001 and ISO/IEC 27002:** information security management systems, business continuity, information security, redundancy, and supplier scopes.
+- **ISO 22301:** business continuity management; guidance on BIA and recovery objectives.
+- **NIST SP 800-34:** Contingency Planning Guide for Federal Information Systems; contingency/DR/backup and testing methodology.
+- **NIST SP 800-53, SP 800-53A:** controls and assessment methods (examine/interview/test), e.g., contingency planning, availability, system monitoring.
+- **NIST SP 800-61:** incident response guidance; verify active version before citing specific obligations.
+- **NIST Cybersecurity Framework:** Detect, Respond, Recover, and governance/risk alignment.
+- **Google SRE Workbook / SRE Book:** SLIs, SLOs, error budgets, monitoring, incident response, and reliability engineering.
+- **OWASP Denial of Service Cheat Sheet, API Security Top 10, and Authentication Cheat Sheet:** mitigating resource abuse, rate limits, and service protection.
+- **Kubernetes Documentation:** readiness/liveness/startup probes, HPA, PodDisruptionBudget, and workload topology; check exact versions.
+- **Spring Boot Actuator / Micrometer / Resilience4j Documentation:** health, metrics, resilience primitives; verify APIs/properties against actual versions.
+- **Cloud provider documentation:** multi-AZ/region, backups, DR, KMS, SLAs, and shared responsibility per selected services/profiles.
 
-Các mã yêu cầu, ví dụ SLO/RTO/RPO, snippets YAML/Java/PromQL, sơ đồ, ngưỡng và bài test trong tài liệu là **mẫu học tập**. Chúng không chứng nhận một hệ thống production có SLA hoặc đạt một tiêu chuẩn nhất định. Khi áp dụng thật, phải xác nhận **business risk, version, dữ liệu đo, fault model, environment, quyền kiểm thử và bằng chứng operating effectiveness**.
+All requirement IDs, example SLOs/RTOs/RPOs, YAML/Java/PromQL snippets, diagrams, thresholds, and test cases in this document are **educational templates**. They do not certify any production system meets an SLA or standard. In real deployments, verify **business risk, versions, measurement data, fault models, environments, testing authorization, and operating effectiveness evidence**.

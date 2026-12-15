@@ -1,12 +1,12 @@
-# Ký query không canonical: anti-pattern trong HMAC Request Authentication
+# Non-Canonical Query Signing: An Anti-Pattern in HMAC Request Authentication
 
-## 1. Vấn đề: cùng một request nhưng hai cách hiểu query
+## 1. Problem: One Request, Two Interpretations of the Query
 
-Trong module **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION**, client dùng shared secret để ký HTTP request bằng HMAC. Hợp đồng ký thường bao gồm HTTP method, URI, một số header, timestamp, nonce và có thể cả body hoặc digest của body. Server tạo lại cùng chuỗi byte từ request nhận được, tính HMAC và so sánh chữ ký. Timestamp/nonce giới hạn replay; sau xác thực, hệ thống vẫn phải **phân quyền** độc lập.
+In the **SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION** module, the client uses a shared secret to sign HTTP requests with HMAC. The signing contract typically includes the HTTP method, URI, selected headers, timestamp, nonce, and potentially the body or body digest. The server reconstructs the exact same byte sequence from the received request, computes the HMAC, and compares signatures. Timestamp/nonce limit replay; after authentication, the system must still perform **authorization** independently.
 
-**Anti-pattern “ký query không canonical”** xuất hiện khi bên gửi và bên nhận đưa query string vào dữ liệu ký theo những cách không được quy định chính xác, hoặc một bên dùng URL thô còn bên kia dùng query đã parse/chuẩn hóa tùy tiện. Ngay cả khi cả hai đều dùng `HmacSHA256` và cùng secret, chúng vẫn có thể ký **hai chuỗi byte khác nhau**. Tệ hơn, hai bộ phận của server có thể hiểu **hai ý nghĩa nghiệp vụ khác nhau** từ request có cùng chữ ký.
+**The "non-canonical query signing" anti-pattern** appears when sender and receiver put the query string into the signing input in imprecisely specified ways, or when one side uses the raw URL while the other uses a query parsed/normalized arbitrarily. Even when both use `HmacSHA256` and the same secret, they can still sign **two different byte sequences**. Worse, two parts of the server may extract **two different business meanings** from a request sharing the same signature.
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/orders?status=paid&page=2 HTTP/1.1
@@ -17,27 +17,27 @@ X-HMAC-Nonce: n-7d4f203a
 X-HMAC-Signature: <base64-hmac>
 ```
 
-Một SDK ký chuỗi `status=paid&page=2`; verifier lại ký chuỗi `page=2&status=paid` vì framework trả về map theo thứ tự khác. Kết quả là chữ ký sai dù người dùng không sửa request. Nếu để “sửa nhanh”, verifier bỏ query khỏi MAC, kẻ tấn công có thể thay `page=2` thành `page=200`, hoặc đổi filter nghiệp vụ mà vẫn giữ chữ ký hợp lệ khi các thành phần khác không đổi.
+An SDK signs `status=paid&page=2`; the verifier signs `page=2&status=paid` because the framework returns a map in a different order. The result is an invalid signature even though the user did not alter the request. If, as a "quick fix," the verifier removes the query from the MAC, an attacker can change `page=2` to `page=200` or change business filters while keeping the signature valid when other components are unchanged.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Giải thích vì sao query phải được canonical hóa theo **hợp đồng byte-level rõ ràng** trước khi tính HMAC.
-- Phân biệt các lỗi do thứ tự tham số, percent-encoding, dấu `+`, tham số lặp, tham số rỗng, Unicode và proxy/gateway.
-- Thiết kế một quy tắc canonical query có thể triển khai thống nhất ở Java và các SDK khác.
-- Phòng lỗi parser differential: verifier và handler nghiệp vụ xử lý query khác nhau.
-- Tạo test vector, kiểm thử end-to-end và di trú an toàn khi cần thay đổi canonical contract.
+- Explain why queries must be canonicalized according to an **explicit byte-level contract** before computing HMAC.
+- Distinguish errors caused by parameter order, percent-encoding, `+` signs, duplicate parameters, empty parameters, Unicode, and proxies/gateways.
+- Design a canonical query rule that can be implemented consistently in Java and other SDKs.
+- Prevent parser differential flaws where the verifier and business handler process queries differently.
+- Create test vectors, perform end-to-end testing, and migrate safely when a canonical contract must change.
 
-## 2. Canonical query có vai trò gì trong chữ ký?
+## 2. What Role Does Canonical Query Play in the Signature?
 
-Query là phần sau dấu `?` trong **request-target**, không bao gồm fragment `#...` (fragment do user agent xử lý và không được gửi lên HTTP server trong request-target thông thường). Với URI:
+The query is the part after `?` in the **request-target**, excluding the `#...` fragment (fragments are handled by the user agent and are not sent to the HTTP server in a normal request-target). For the URI:
 
 ```text
 /v1/orders?status=paid&page=2
 ```
 
-path là `/v1/orders`, raw query là `status=paid&page=2`. Nếu hợp đồng ký gồm query, mọi thay đổi có ý nghĩa với handler phải làm thay đổi dữ liệu được ký và làm chữ ký cũ không hợp lệ.
+the path is `/v1/orders`, and the raw query is `status=paid&page=2`. If the signing contract includes the query, any change meaningful to the handler must alter the signed input and invalidate the old signature.
 
-Một canonical request **minh họa** có thể là:
+An **illustrative** canonical request might be:
 
 ```text
 HMAC-REQ-V1
@@ -49,54 +49,54 @@ x-hmac-nonce:n-7d4f203a
 body-sha256:<hex-sha256-of-request-body>
 ```
 
-Trong ví dụ, `page=2&status=paid` là **canonical query**, không phải thứ tự tham số tình cờ được thấy trên đường truyền. Các dòng được ghép bằng ký tự `LF`, mã hóa UTF-8; hợp đồng phải quy định cả việc có hay không newline cuối. Giá trị digest là placeholder. Cách xây dựng toàn bộ request, canonical path, body digest và header ở đây chỉ mang tính thiết kế tham khảo; các client/server phải dùng **cùng một phiên bản hợp đồng ký đã công bố**.
+In this example, `page=2&status=paid` is the **canonical query**, not the accidental parameter order seen on the wire. Lines are joined by `LF`, UTF-8 encoded; the contract must also specify whether a trailing newline exists. The digest value is a placeholder. The full request construction, canonical path, body digest, and headers here are for design reference only; clients/servers must use **the same published signing contract version**.
 
-Với request đã nhận `?status=paid&page=2` hoặc `?page=2&status=paid`, nếu **ngữ nghĩa query là tập tham số đơn trị, không phụ thuộc thứ tự**, hai chuỗi có thể canonical về cùng `page=2&status=paid`. Nếu API cho phép thứ tự tham số thể hiện thứ tự danh sách hoặc chứa các tham số lặp có thứ tự, không được tùy tiện áp dụng phép sắp xếp đó.
+For incoming requests `?status=paid&page=2` or `?page=2&status=paid`, if **query semantics are single-valued, order-independent parameters**, both strings can canonicalize to the same `page=2&status=paid`. If an API allows parameter order to express list ordering or contains ordered duplicate parameters, that sorting must not be applied arbitrarily.
 
-**Tính chất phải giữ:** Nếu canonicalizer tạo cùng kết quả cho hai query khác nhau, backend phải xem chúng có cùng ý nghĩa liên quan đến quyết định bảo mật và nghiệp vụ. Nếu backend có thể xử lý khác nhau, đây là nguy cơ chấp nhận chữ ký cho một hành động không được chủ thể ký chủ ý.
+**Invariant to maintain:** If the canonicalizer produces the same output for two distinct queries, the backend must treat them as having the exact same meaning for security and business decisions. If the backend can process them differently, there is a risk of accepting a signature for an action not intended by the signer.
 
-## 3. Các biểu hiện điển hình của anti-pattern
+## 3. Typical Manifestations of the Anti-Pattern
 
-| Biểu hiện | Vì sao nguy hiểm hoặc dễ lỗi | Cách xử lý |
+| Manifestation | Why it is dangerous or error-prone | How to handle |
 | --- | --- | --- |
-| Ký nguyên chuỗi query theo thứ tự client gửi, server dựng lại bằng `Map` | Thứ tự tham số có thể đổi khi framework hoặc proxy xử lý | Chọn contract sắp xếp rõ ràng, hoặc ký nguyên thứ tự nếu đó là ngữ nghĩa thực |
-| Dùng `request.getParameterMap().toString()` làm dữ liệu ký | Format `Map`, thứ tự khóa, cách biểu diễn array/giá trị không phải canonical format | Không ký biểu diễn debug của object; serialize theo quy tắc byte-level |
-| Dùng `URLEncoder` để canonicalize URI query mà không quy định format | `URLEncoder` dành cho `application/x-www-form-urlencoded`, có thể mã hóa space thành `+` | Quy định chính xác RFC 3986 percent-encoding hoặc một profile form-encoding rõ ràng |
-| Một bên giải mã `%2F`, bên kia giữ `%2F` | Dữ liệu HMAC khác; còn có rủi ro khác nghĩa giữa verifier/backend | Decode đúng một lần rồi re-encode theo contract, hoặc dùng raw-byte contract được thống nhất |
-| Ký tham số đầu tiên nhưng nghiệp vụ lấy tham số cuối | `role=user&role=admin` được verifier và handler hiểu khác nhau | Từ chối duplicate hoặc thống nhất semantics multi-value từ đầu đến cuối |
-| Bỏ tham số rỗng khi canonicalize | `flag`, `flag=`, không có `flag` có thể khác nghĩa | Quy định chấp nhận/cấm từng dạng, không tự loại bỏ |
-| Tự sắp xếp chỉ key, bỏ qua value trùng | Tham số trùng có thể đổi thứ tự và làm khác nghĩa | Định nghĩa thứ tự cả key/value, hoặc loại bỏ multi-value nếu không cần |
-| Canonicalize theo URL sau khi gateway rewrite | Backend thấy path/query khác client đã ký | Thống nhất vị trí xác minh và representation gốc đáng tin |
-| Unicode normalization vô tình khác nhau | `é` một code point và `e` + dấu kết hợp có thể có byte UTF-8 khác | Công bố chính sách Unicode normalization, kiểm thử bằng test vector |
-| Gặp HMAC lỗi thì bỏ qua query và thử MAC khác | Chấp nhận chữ ký theo hợp đồng yếu hơn, mở đường downgrade | Chọn profile một lần, không fallback tùy ý |
+| Signing raw query in client order, server rebuilding from `Map` | Parameter order can change when frameworks or proxies process it | Pick an explicit sorting contract, or sign raw order if order is meaningful |
+| Using `request.getParameterMap().toString()` as signing input | `Map` formatting, key order, array/value rendering is not a canonical format | Never sign object debug representations; serialize per byte-level rules |
+| Using `URLEncoder` to canonicalize URI query without specifying format | `URLEncoder` targets `application/x-www-form-urlencoded`, turning spaces into `+` | Specify exact RFC 3986 percent-encoding or an explicit form-encoding profile |
+| One side decodes `%2F`, the other keeps `%2F` | Different HMAC inputs; also risks semantic mismatch between verifier/backend | Decode strictly once then re-encode per contract, or use an agreed raw-byte contract |
+| Signing first param while business logic takes last param | `role=user&role=admin` interpreted differently by verifier and handler | Reject duplicates or unify multi-value semantics end-to-end |
+| Dropping empty parameters during canonicalization | `flag`, `flag=`, and missing `flag` may mean different things | Explicitly allow/forbid each form; do not silently drop |
+| Sorting only by key, ignoring duplicate values | Duplicate parameters can reorder and change meaning | Define sorting on both key/value, or reject multi-values if unneeded |
+| Canonicalizing the URL after gateway rewrite | Backend sees different path/query than client signed | Standardize verification point and trusted original representation |
+| Accidental differences in Unicode normalization | Single code point `é` vs `e` + combining mark can yield different UTF-8 bytes | Publish Unicode normalization policy, verify with test vectors |
+| On HMAC failure, drop query and try another MAC | Accepts signatures under a weaker contract, opening downgrade paths | Select profile once, no arbitrary fallback |
 
-### 3.1. Percent-encoding không phải phép biến đổi tùy ý
+### 3.1. Percent-Encoding Is Not an Arbitrary Transformation
 
-Trong URI, ký tự unreserved gồm `A-Z a-z 0-9 - . _ ~`. Một số biểu diễn khác nhau có thể diễn đạt cùng chuỗi ký tự theo quy tắc URI; ví dụ `%7E` và `~`. Nhưng không phải mọi cặp biểu diễn đều tương đương về ngữ nghĩa ứng dụng:
+In URIs, unreserved characters consist of `A-Z a-z 0-9 - . _ ~`. Different representations can denote the same character sequence under URI rules; for example, `%7E` and `~`. However, not every pair of representations is equivalent in application semantics:
 
 ```text
 ?name=a%20b     # percent-encoded space
-?name=a+b       # dấu +: là space trong form-encoding, nhưng có thể là dấu + literal ở profile khác
-?name=a%2Bb     # dấu + được percent-encode
-?name=a%2520b   # sau một lần decode là a%20b, không phải a b
+?name=a+b       # '+' sign: space in form-encoding, but literal '+' in other profiles
+?name=a%2Bb     # percent-encoded '+' sign
+?name=a%2520b   # after one decode is a%20b, not a b
 ```
 
-Nếu client dùng quy tắc RFC 3986, còn backend dùng form decoder coi `+` là space, việc so sánh dựa trên raw string hoặc tự decode nhiều lần dễ tạo mâu thuẫn. Không thể chọn một canonicalizer “chung cho mọi loại URL” nếu chưa xác định **ngữ nghĩa query parser của ứng dụng**.
+If the client uses RFC 3986 rules while the backend uses a form decoder treating `+` as space, comparing raw strings or decoding multiple times creates contradictions. You cannot pick a "universal URL canonicalizer" without first determining **the application's query parser semantics**.
 
-### 3.2. Tham số lặp và tên được mã hóa
+### 3.2. Duplicate Parameters and Encoded Names
 
 ```text
 ?scope=read&scope=write
 ?scope=read&%73cope=write
 ```
 
-Sau percent-decoding, `scope` và `%73cope` cùng tên. Một verifier có thể lấy giá trị đầu tiên `read`, trong khi handler lấy giá trị cuối `write`, hoặc ngược lại. Nếu chỉ ký một giá trị nhưng backend thực hiện hành động từ giá trị khác, lỗi này ảnh hưởng trực tiếp đến tính toàn vẹn request.
+After percent-decoding, `scope` and `%73cope` have the same name. A verifier might take the first value `read`, whereas the handler takes the last value `write`, or vice versa. If only one value is signed while the backend acts on another, this directly compromises request integrity.
 
-Đối với endpoint không cần tham số lặp, cách dễ kiểm chứng là **từ chối duplicate sau khi decode/normalize tên**. Với endpoint thực sự cần multi-value, nên ký một biểu diễn có quy tắc rõ: có giữ thứ tự không, có cho giá trị trùng không, trường hợp thiếu `=` xử lý ra sao, và API nghiệp vụ phải dùng cùng parser đó.
+For endpoints that do not require repeated parameters, the most verifiable approach is to **reject duplicates after decoding/normalizing names**. For endpoints genuinely needing multi-value parameters, sign a clearly defined representation: whether order is preserved, whether duplicate values are allowed, how missing `=` is handled, and ensure the business API uses that exact same parser.
 
-### 3.3. Có query và không có query
+### 3.3. Query Present vs. Absent
 
-Ba request-target sau có thể được framework xử lý tương tự hoặc khác nhau:
+These three request-targets may be treated similarly or differently by frameworks:
 
 ```text
 /v1/orders
@@ -104,49 +104,49 @@ Ba request-target sau có thể được framework xử lý tương tự hoặc 
 /v1/orders?sort=
 ```
 
-Hợp đồng phải xác định `query = null` và `query = ""` có cùng canonical form hay không. Đồng thời, tham số `sort=` có **khóa tồn tại với giá trị rỗng**, không tương đương việc không có `sort`, trừ khi đây là chính sách nghiệp vụ đã công bố. Không được âm thầm lược bỏ `sort=` để tạo MAC.
+The contract must define whether `query = null` and `query = ""` share the same canonical form. Furthermore, `sort=` has **a present key with an empty value**, which is not equivalent to `sort` being absent unless explicitly specified by business policy. Never silently drop `sort=` when building the MAC.
 
-## 4. Thiết kế một canonical query contract cụ thể
+## 4. Designing a Concrete Canonical Query Contract
 
-Không có một thuật toán canonical query chung bắt buộc cho mọi hệ thống HMAC tùy biến. Để minh họa cách thiết kế **có thể kiểm thử**, ta chọn profile sau cho một API có **tham số đơn trị, thứ tự không mang ý nghĩa**. Đây là một lựa chọn thiết kế, không khẳng định là chuẩn bắt buộc:
+There is no single mandatory canonical query algorithm for all custom HMAC systems. To illustrate a **testable** design, consider the following profile for an API with **single-valued parameters whose order carries no meaning**. This is a design choice, not an assertion of a universal standard:
 
-1. Nhận **raw query** từ request-target tại ranh giới tin cậy; không lấy `Map.toString()`, không lấy query đã bị thư viện khác chuẩn hóa trước đó. `null` và chuỗi rỗng cùng canonical thành chuỗi rỗng theo hợp đồng của API ví dụ.
-2. Phân tách trên dấu `&` thô; mỗi phần tử **bắt buộc có đúng một dấu `=` phân cách tên/giá trị**, tên không rỗng, giá trị được phép rỗng. Dấu `=` thuộc giá trị phải encode thành `%3D`. Reject phần tử rỗng, trailing `&`, `&&`, hoặc `?flag` thiếu dấu `=`.
-3. Với từng tên và giá trị, chỉ cho phép ký tự unreserved dạng ASCII trực tiếp; những byte khác **phải** có dạng `%HH` hợp lệ. Dấu `+` thô không được chấp nhận; dấu cộng literal phải là `%2B`. Raw non-ASCII cần được UTF-8 percent-encode. Quy tắc chặt này tránh phụ thuộc vào form decoder.
-4. Percent-decode **đúng một lần** thành byte, giải mã UTF-8 bằng chế độ báo lỗi nếu byte không hợp lệ; từ chối control characters. **Không thực hiện Unicode NFC/NFD normalization** trong profile ví dụ.
-5. Percent-encode lại byte UTF-8: unreserved xuất hiện trực tiếp; các byte khác thành `%HH` với hex **chữ hoa**. Không tự biến dấu `+` thành space.
-6. Từ chối tên tham số lặp sau chuẩn hóa, kể cả tên có biểu diễn mã hóa khác nhau như `a` và `%61`.
-7. Sắp xếp cặp tham số theo tên đã encode, so sánh chuỗi ASCII theo thứ tự từ điển; ghép bằng `&` dưới dạng `name=value`. Vì đã cấm trùng key nên không cần tiêu chí sắp xếp phụ theo value.
-8. Tính HMAC trên **canonical request đầy đủ**, trong đó canonical query chỉ là một dòng/trường đã phân định, kết hợp method, path, timestamp, nonce và body digest theo cùng hợp đồng ký.
+1. Take the **raw query** from the request-target at the trust boundary; do not use `Map.toString()` or queries pre-normalized by another library. `null` and empty strings both canonicalize to empty string under this example API contract.
+2. Split on raw `&`; each item **must have exactly one `=` separating name/value**, with a non-empty name and an optionally empty value. Any `=` inside a value must be encoded as `%3D`. Reject empty elements, trailing `&`, `&&`, or `?flag` missing `=`.
+3. For each name and value, allow only ASCII unreserved characters directly; all other bytes **must** appear as valid `%HH`. Raw `+` is rejected; a literal plus sign must be `%2B`. Raw non-ASCII must be UTF-8 percent-encoded. This strict rule avoids dependency on form decoders.
+4. Percent-decode **strictly once** into bytes, decode UTF-8 in error-reporting mode if bytes are invalid, and reject control characters. **Do not perform Unicode NFC/NFD normalization** in this illustrative profile.
+5. Re-percent-encode UTF-8 bytes: unreserved characters appear directly; other bytes become `%HH` with **uppercase** hex. Never turn `+` into space.
+6. Reject duplicate parameter names after normalization, including names with different encoded representations like `a` and `%61`.
+7. Sort parameter pairs by their encoded name using lexicographical ASCII comparison; join with `&` as `name=value`. Because duplicate keys are forbidden, no secondary sort by value is needed.
+8. Compute HMAC over **the full canonical request**, where canonical query is one delimited line/field alongside method, path, timestamp, nonce, and body digest per the same signing contract.
 
-**Quan trọng:** API sử dụng thuật toán này phải đảm bảo handler/ngăn phân quyền dùng cùng semantics. Nếu Servlet hoặc gateway parse `+ `, duplicate, `%2F` hoặc ký tự Unicode theo quy tắc khác, cần xác thực/chuẩn hóa đầu vào tại ranh giới trước khi cả verifier lẫn handler xử lý. Không thể bảo vệ một ngữ nghĩa backend không tương thích chỉ bằng cách thay canonicalizer.
+**Important:** An API using this algorithm must ensure handlers/authorization layers use the exact same semantics. If Servlet or a gateway parses `+`, duplicates, `%2F`, or Unicode characters differently, input must be validated/normalized at the boundary before both verifier and handler process it. Incompatible backend semantics cannot be protected solely by swapping canonicalizers.
 
-### Test vector cho canonical query của profile minh họa
+### Test Vectors for the Illustrative Profile's Canonical Query
 
-| Raw query nhận được | Canonical query / quyết định | Giải thích |
+| Raw query received | Canonical query / decision | Explanation |
 | --- | --- | --- |
-| `b=2&a=hello%20world` | `a=hello%20world&b=2` | Sắp xếp tên, giữ space dưới dạng `%20` |
-| `a=hello%20world&b=2` | `a=hello%20world&b=2` | Cùng nghĩa theo profile tham số đơn trị |
-| `q=%7e` | `q=~` | Unreserved có thể viết trực tiếp |
-| `x=%2f` | `x=%2F` | Hex percent-encoding được chuẩn hóa về chữ hoa |
-| `q=a%2Bb` | `q=a%2Bb` | Dấu cộng literal phải được encode |
-| `q=a+b` | **Reject** | Dấu cộng thô không thuộc grammar này |
-| `k=` | `k=` | Giữ khóa có giá trị rỗng |
-| `k` | **Reject** | Thiếu `=` |
-| `id=1&id=2` | **Reject** | Duplicate tên đã decode |
-| `a=1&%61=2` | **Reject** | Tên `%61` trùng với `a` |
-| `a=1&&b=2` | **Reject** | Có phần tử rỗng |
-| `x=%GG` | **Reject** | Percent-encoding sai |
-| `x=%C3%A9` | `x=%C3%A9` | UTF-8 hợp lệ, không tự đổi Unicode normalization |
-| `x=e%CC%81` | `x=e%CC%81` | Khác byte với `x=%C3%A9` theo profile này |
-| `x=%252F` | `x=%252F` | Decode đúng một lần rồi encode; không biến thành `x=%2F` |
-| `(không có query)` | Chuỗi rỗng | Quy ước cho API ví dụ |
+| `b=2&a=hello%20world` | `a=hello%20world&b=2` | Sorted by name, space kept as `%20` |
+| `a=hello%20world&b=2` | `a=hello%20world&b=2` | Same meaning under single-valued profile |
+| `q=%7e` | `q=~` | Unreserved characters written directly |
+| `x=%2f` | `x=%2F` | Percent-encoding hex normalized to uppercase |
+| `q=a%2Bb` | `q=a%2Bb` | Literal plus sign must be encoded |
+| `q=a+b` | **Reject** | Raw plus sign is outside this grammar |
+| `k=` | `k=` | Preserves key with empty value |
+| `k` | **Reject** | Missing `=` |
+| `id=1&id=2` | **Reject** | Duplicate decoded name |
+| `a=1&%61=2` | **Reject** | Name `%61` duplicates `a` |
+| `a=1&&b=2` | **Reject** | Contains empty segment |
+| `x=%GG` | **Reject** | Invalid percent-encoding |
+| `x=%C3%A9` | `x=%C3%A9` | Valid UTF-8, no automatic Unicode normalization |
+| `x=e%CC%81` | `x=e%CC%81` | Byte-different from `x=%C3%A9` under this profile |
+| `x=%252F` | `x=%252F` | Decoded once then encoded; not turned into `x=%2F` |
+| `(no query)` | Empty string | Convention for example API |
 
-Các test vector trên mô tả **đầu ra canonical hóa**, chưa phải MAC kỳ vọng. Khi tích hợp, nên phát hành thêm bộ vector với secret thử nghiệm, canonical request đầy đủ và MAC Base64 chuẩn để Java, mobile SDK và các ngôn ngữ khác kiểm chứng có **cùng byte đầu vào** trước khi đưa vào production.
+These test vectors describe **canonicalization outputs**, not expected MACs. During integration, also publish vectors with a test secret, full canonical request, and standard Base64 HMAC so Java, mobile SDKs, and other languages verify **identical input bytes** before going to production.
 
-## 5. Ví dụ Java: canonicalize query nghiêm ngặt
+## 5. Java Example: Strict Query Canonicalization
 
-Ví dụ Java 17 dưới đây hiện thực profile đơn trị vừa nêu. Nó nhận `rawQuery` (không có dấu `?`), từ chối input mơ hồ rồi trả về chuỗi ASCII chuẩn hóa. Ví dụ mang tính **thành phần học tập**: ứng dụng vẫn cần kiểm tra request-target/trusted proxy và đồng nhất parser với tầng nghiệp vụ.
+The Java 17 example below implements the single-valued profile described above. It accepts `rawQuery` (without leading `?`), rejects ambiguous input, and returns the normalized ASCII string. This is a **learning component**: applications still need request-target/trusted-proxy checks and parser alignment with the business layer.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -211,7 +211,7 @@ public final class CanonicalQuery {
                 }
                 int hi = Character.digit(rawComponent.charAt(i + 1), 16);
                 int lo = Character.digit(rawComponent.charAt(i + 2), 16);
-                // Chỉ chấp nhận 0-9, A-F, a-f dạng ASCII.
+                // Accept only ASCII 0-9, A-F, a-f.
                 if (hi < 0 || lo < 0
                         || !isAsciiHex(rawComponent.charAt(i + 1))
                         || !isAsciiHex(rawComponent.charAt(i + 2))) {
@@ -220,7 +220,7 @@ public final class CanonicalQuery {
                 decodedBytes.write((hi << 4) | lo);
                 i += 3;
             } else {
-                // Không dùng URLDecoder: dấu '+' không được đổi thành space.
+                // Do not use URLDecoder: '+' must not become a space.
                 if (!isUnreserved(c)) {
                     throw new IllegalArgumentException("Encode non-unreserved byte");
                 }
@@ -272,64 +272,64 @@ public final class CanonicalQuery {
 }
 ```
 
-**Giải thích các quyết định quan trọng:**
+**Explanation of key decisions:**
 
-- `split("&", -1)` giữ lại phần tử rỗng cuối; nếu dùng `split("&")` mặc định, `a=1&` có thể bị diễn giải nhầm thành `a=1`.
-- `indexOf('=')` chọn dấu `=` phân tách đầu tiên; ký tự `=` thứ hai không hợp lệ dưới grammar này và sẽ bị `normalize` từ chối. Nếu muốn truyền `=` trong value, dùng `%3D`.
-- `%61` được decode thành `a`, vì thế `a=1&%61=2` được phát hiện là duplicate **sau chuẩn hóa**.
-- `Character::isISOControl` từ chối control characters sau giải mã. Chính sách production có thể chặt hơn với các ký tự có tác dụng đặc biệt ở tầng nghiệp vụ, nhưng phải đồng bộ giữa verifier và handler.
-- Không sử dụng `URLDecoder.decode` vì API này áp dụng semantics form-encoding và tự biến `+` thành khoảng trắng; trong profile ví dụ, `+` thô phải bị từ chối.
-- Bộ decoder UTF-8 dùng `CodingErrorAction.REPORT` để không âm thầm thay byte lỗi bằng ký tự replacement.
+- `split("&", -1)` preserves trailing empty elements; using the default `split("&")` would misinterpret `a=1&` as `a=1`.
+- `indexOf('=')` picks the first `=` delimiter; a second `=` is invalid under this grammar and rejected by `normalize`. To pass `=` inside a value, use `%3D`.
+- `%61` decodes to `a`, so `a=1&%61=2` is detected as a duplicate **after normalization**.
+- `Character::isISOControl` rejects control characters after decoding. Production policy may be stricter for characters with special meaning in the business layer, provided verifier and handler stay aligned.
+- `URLDecoder.decode` is not used because it applies form-encoding semantics and turns `+` into spaces; in this illustrative profile, raw `+` must be rejected.
+- The UTF-8 decoder uses `CodingErrorAction.REPORT` so invalid bytes are not silently replaced with replacement characters.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 String canonical = CanonicalQuery.canonicalize(
         "b=2&a=hello%20world");
 // canonical == "a=hello%20world&b=2"
 
-// Hai trường hợp sau phải ném IllegalArgumentException:
+// Both of these must throw IllegalArgumentException:
 CanonicalQuery.canonicalize("id=1&id=2");
 CanonicalQuery.canonicalize("q=a+b");
 ```
 
-Lưu ý rằng ví dụ **chưa phải HMAC verifier hoàn chỉnh**. Trong Spring MVC/Servlet, `HttpServletRequest.getQueryString()` thường cung cấp raw query; cần xác minh proxy có giữ nguyên representation theo hợp đồng và kiểm tra giới hạn độ dài query **trước khi parse** để tránh chi phí CPU/bộ nhớ bất thường. Ở WebFlux, chọn API lấy raw query thích hợp của request URI và bảo đảm adapter không âm thầm giải mã/ghép lại trước canonicalization.
+Note that this example **is not a complete HMAC verifier yet**. In Spring MVC/Servlet, `HttpServletRequest.getQueryString()` typically provides the raw query; verify that proxies preserve the contract representation and enforce query length limits **before parsing** to prevent abnormal CPU/memory overhead. In WebFlux, choose the appropriate API to retrieve the raw query from the request URI and ensure adapters do not silently decode/reassemble before canonicalization.
 
-## 6. Từ canonical query đến xác minh HMAC an toàn
+## 6. From Canonical Query to Safe HMAC Verification
 
-Lưu đồ kiểm tra đề xuất:
+Recommended verification flow:
 
 ```mermaid
 flowchart TD
-    A[HTTP request đến từ client] --> B[Chọn hợp đồng ký<br/>và lấy request-target đáng tin]
-    B --> C[Parse raw query theo grammar]
-    C --> D{Có duplicate, encoding lỗi<br/>hoặc query mơ hồ?}
-    D -- Có --> E[Từ chối request và ghi reason nội bộ]
-    D -- Không --> F[Canonical query nhất quán]
-    F --> G[Ghép method, path, query,<br/>signed headers, timestamp, nonce, body digest]
-    G --> H[Tính HMAC bằng shared secret]
-    H --> I{MAC khớp?}
-    I -- Không --> J[Từ chối xác thực]
-    I -- Có --> K[Kiểm tra cửa sổ thời gian,<br/>claim nonce nguyên tử]
-    K --> L{Timestamp và nonce hợp lệ?}
-    L -- Không --> M[Từ chối replay]
-    L -- Có --> N[Tạo authenticated principal]
-    N --> O[Kiểm tra client/key block và phân quyền]
-    O --> P[Thực thi nghiệp vụ nếu được phép]
+    A[Incoming client HTTP request] --> B[Select signing contract<br/>and obtain trusted request-target]
+    B --> C[Parse raw query per grammar]
+    C --> D{Duplicates, bad encoding<br/>or ambiguous query?}
+    D -- Yes --> E[Reject request and log internal reason]
+    D -- No --> F[Consistent canonical query]
+    F --> G[Join method, path, query,<br/>signed headers, timestamp, nonce, body digest]
+    G --> H[Compute HMAC with shared secret]
+    H --> I{MAC matches?}
+    I -- No --> J[Reject authentication]
+    I -- Yes --> K[Check time window,<br/>atomically claim nonce]
+    K --> L{Timestamp and nonce valid?}
+    L -- No --> M[Reject replay]
+    L -- Yes --> N[Create authenticated principal]
+    N --> O[Check client/key block and authorization]
+    O --> P[Execute business logic if permitted]
 ```
 
-Đảm bảo thêm các điều kiện sau:
+Ensure these additional conditions:
 
-1. **Không bỏ query khỏi MAC.** Nếu endpoint dùng query để chọn tenant, filter, object ID, mức giá, pagination hay quyền nghiệp vụ, query phải được bảo vệ bởi hợp đồng ký phù hợp.
-2. **Phân định trường rõ ràng.** Nếu ghép method, path, query và header chỉ bằng nối chuỗi không có delimiter/quy ước escape, hai tổ hợp có thể tạo cùng chuỗi. Sử dụng format có version, thứ tự trường, dấu phân cách và escaping được quy định chính xác.
-3. **Giữ method và canonical URI nhất quán.** `GET` khác `POST`, path khác query; xác nhận contract có hoặc không đưa host/scheme vào MAC theo mô hình gateway.
-4. **Signed timestamp và nonce** phải nằm trong canonical request; nonce store dùng insert-if-absent nguyên tử trong khoảng thời gian hợp lệ. Không ghi nhận nonce cho request có MAC sai nếu như vậy cho phép người ngoài chiếm nonce của client khác.
-5. **Secret và key ID.** `keyId` từ header ban đầu chưa được xác thực; chỉ dùng để tra cứu credential theo cách chống tiết lộ thông tin, sau đó mới xác thực chữ ký. Key bị thu hồi không được tiếp tục sử dụng do canonicalization thành công.
-6. **So sánh MAC** trên byte có độ dài và encoding được kiểm tra trước, dùng hàm so sánh không lộ vị trí byte khác nhau thay vì `String.equals`; hạn chế chi tiết lỗi trả cho bên ngoài.
-7. **Authorization riêng biệt.** MAC hợp lệ xác định bên gửi có thể sử dụng shared secret; không chứng minh được phép truy cập mọi tenant/endpoint. Phân quyền phải dùng principal và đối tượng nghiệp vụ đã được parse nhất quán.
-8. **Không ký một representation rồi xử lý representation khác.** Nếu verifier dùng raw request còn handler dùng parser khác, hệ thống phải xác nhận hai parser có semantics tương thích, nhất là duplicate, normalization và decode-once.
+1. **Do not omit query from MAC.** If the endpoint uses query parameters to select tenant, filter, object ID, price tier, pagination, or business permissions, the query must be protected by the appropriate signing contract.
+2. **Delimit fields clearly.** Concatenating method, path, query, and headers without delimiters/escaping conventions allows two different combinations to produce the same string. Use a versioned format with fixed field order, separators, and exact escaping.
+3. **Keep method and canonical URI consistent.** `GET` differs from `POST`, path differs from query; confirm whether the contract includes host/scheme in the MAC based on the gateway model.
+4. **Signed timestamp and nonce** must be in the canonical request; the nonce store uses atomic insert-if-absent within the valid timeframe. Never record a nonce for a request with a bad MAC if doing so lets an outsider consume another client's nonce.
+5. **Secret and key ID.** `keyId` from the initial header is untrusted; use it solely for credential lookup in a leak-resistant manner before validating the signature. Revoked keys must not remain usable simply because canonicalization succeeded.
+6. **Compare MAC** over bytes whose length and encoding have been checked first, using a comparison function that does not leak the position of the first differing byte instead of `String.equals`; restrict error details returned externally.
+7. **Separate authorization.** A valid MAC proves the sender can use the shared secret; it does not prove permission to access every tenant/endpoint. Authorization must use the verified principal and consistently parsed business object.
+8. **Never sign one representation and process another.** If the verifier uses raw requests while the handler uses another parser, the system must prove both parsers have compatible semantics, especially regarding duplicates, normalization, and decode-once rules.
 
-Với Java HMAC, phần tính MAC thông thường có dạng:
+In Java HMAC, the MAC computation portion typically looks like:
 
 ```java
 Mac mac = Mac.getInstance("HmacSHA256");
@@ -340,86 +340,86 @@ boolean verified = actual.length == 32
         && MessageDigest.isEqual(expected, actual);
 ```
 
-Đoạn rút gọn sử dụng `javax.crypto.Mac`, `javax.crypto.spec.SecretKeySpec`, `java.security.MessageDigest`, `java.util.Base64` và `java.nio.charset.StandardCharsets`. Trước khi chạy, phải có `canonicalRequest` từ hợp đồng ký, xác định `secretBytes` bằng credential còn hiệu lực và parse `signatureHeader` đúng grammar/giới hạn kích thước; không sử dụng ví dụ này như bộ lọc HTTP hoàn chỉnh.
+This snippet uses `javax.crypto.Mac`, `javax.crypto.spec.SecretKeySpec`, `java.security.MessageDigest`, `java.util.Base64`, and `java.nio.charset.StandardCharsets`. Before running it, `canonicalRequest` must come from the signing contract, `secretBytes` from an active credential, and `signatureHeader` must be parsed per grammar and size bounds; do not use this snippet as a full HTTP filter.
 
-## 7. Trường hợp proxy, gateway và các framework parse query khác nhau
+## 7. Proxies, Gateways, and Frameworks Parsing Queries Differently
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```http
 GET /api/search?q=java%20security&sort=asc HTTP/1.1
 ```
 
-Gateway có thể chuyển tiếp thành `/internal/search?sort=asc&q=java%20security`. Sắp xếp query tự nó không gây lỗi nếu cả hai đầu ký canonical query bất biến theo thứ tự và **backend xử lý tham số đơn trị**. Tuy nhiên, việc đổi path từ `/api/search` sang `/internal/search`, decode `%20` thành space hoặc đổi ký tự dành riêng có thể làm lệch canonical request. Phải chọn và document một ranh giới xác minh:
+A gateway might forward this as `/internal/search?sort=asc&q=java%20security`. Reordering query parameters itself causes no issue if both sides sign an order-invariant canonical query and **the backend processes single-valued parameters**. However, changing the path from `/api/search` to `/internal/search`, decoding `%20` to a space, or altering reserved characters can break the canonical request. You must choose and document one verification boundary:
 
-- **Verifier tại edge/gateway:** kiểm tra MAC đối với request-target gốc, sau đó truyền principal đã xác thực và thông tin cần cho authorization xuống backend bằng cơ chế nội bộ đáng tin (ví dụ mTLS/metadata có bảo vệ); loại bỏ mọi header định danh do client tự khai.
-- **Verifier tại backend:** gateway phải bảo toàn representation cần ký hoặc truyền **request-target gốc có xác thực** qua kênh tin cậy; backend không được tin trực tiếp `X-Original-URI`, `X-Forwarded-*` do Internet cung cấp.
-- **Nhiều verifier:** cùng profile, test vector, cách xử lý query và chính sách key; không thể một node ký raw order còn node khác ký sorted order.
+- **Verifier at edge/gateway:** check MAC on the original request-target, then pass the authenticated principal and authorization context to the backend over a trusted internal mechanism (e.g., mTLS/protected metadata); strip all client-asserted identity headers.
+- **Verifier at backend:** the gateway must preserve the signable representation or pass **an authenticated original request-target** over a trusted channel; the backend must never directly trust Internet-supplied `X-Original-URI` or `X-Forwarded-*`.
+- **Multiple verifiers:** share the exact same profile, test vectors, query handling, and key policy; one node cannot sign raw order while another signs sorted order.
 
-Các tác nhân cần được thử trực tiếp gồm: reverse proxy rewrite prefix, HTTP/1.1 so với HTTP/2, cache/CDN, proxy gộp query trùng, SDK encode `+`, URL builder tự thêm `&`, proxy chuẩn hóa percent-encoding, routing dựa trên raw path và framework dùng `getParameterMap()` (thường có logic form decoding).
+Actors that must be tested directly include: reverse proxy prefix rewrites, HTTP/1.1 vs. HTTP/2, caches/CDNs, proxies merging duplicate queries, SDKs encoding `+`, URL builders appending `&`, proxies normalizing percent-encoding, routing based on raw paths, and frameworks calling `getParameterMap()` (which often applies form decoding).
 
-**Điểm then chốt:** Dù HMAC bảo vệ đúng canonical query, backend vẫn cần chặn **request smuggling về ngữ nghĩa**: hai parser khác nhau nhận một raw request nhưng đưa ra hai tập tham số nghiệp vụ khác nhau. Nếu không thể chứng minh tính tương thích, dùng cùng thư viện/parser hoặc từ chối những biểu diễn ambiguous trước cả bước xác thực và xử lý.
+**Crux of the issue:** Even when HMAC protects the canonical query properly, the backend must still prevent **semantic request smuggling**: two parsers receiving one raw request yet outputting two different sets of business parameters. If compatibility cannot be proven, use the same library/parser or reject ambiguous representations before authentication and business handling.
 
-## 8. Quy trình điều tra lỗi chữ ký do query
+## 8. Procedure for Investigating Query-Related Signature Failures
 
-Khi tỷ lệ `INVALID_SIGNATURE` tăng sau khi nâng cấp SDK hoặc gateway, đừng vội kết luận secret bị lộ hoặc tự động block client. Tách ba nhóm: **thay đổi representation**, **lỗi canonical contract** và **thao tác tấn công thật sự**.
+When `INVALID_SIGNATURE` rates spike after an SDK or gateway upgrade, do not jump to assuming the secret leaked or automatically block clients. Separate three categories: **representation changes**, **canonical contract bugs**, and **actual attacks**.
 
-1. Lấy request ID, thời điểm, key ID (chưa xác thực hoặc đã xác thực phải ghi rõ), phiên bản SDK/profile ký, tên gateway/node, lý do xác thực thất bại. Không log shared secret, chữ ký thô, toàn bộ URI chứa dữ liệu nhạy cảm hoặc body thực.
-2. Tại môi trường kiểm thử có quyền truy cập, tái tạo request bằng secret **thử nghiệm**, so sánh **canonical bytes** và digest của chuỗi canonical client/server. Với production, ưu tiên đối chiếu hash/traces đã được bảo vệ và test vector không chứa thông tin cá nhân.
-3. Kiểm tra raw query tại điểm nhận đầu tiên và tại verifier, kể cả thứ tự `&`, `%HH`, `+`, duplicate, encoding UTF-8 và trường hợp rỗng. Chỉ dùng metadata từ trusted proxy.
-4. Kiểm tra backend parse có cùng ý nghĩa với canonical query: nếu query lặp hoặc encoded aliases có thể cho kết quả khác, từ chối biểu diễn đó và sửa chung parser.
-5. Xác minh timestamp/nonce đã nằm trong signed fields, clock skew và replay store hoạt động bình thường; không nhầm `REPLAY` với `INVALID_SIGNATURE`.
-6. Nếu cần thay đổi algorithm canonical query đã triển khai, phát hành **profile ký phiên bản mới**, hỗ trợ chuyển tiếp có thời hạn theo key/client và test cả v1/v2. Không âm thầm đổi canonicalizer của profile đang phục vụ.
-7. Sau sửa lỗi, thử end-to-end qua proxy/gateway thật, đo tỷ lệ thành công/thất bại theo profile và bảo đảm request bị từ chối không gây side effect.
+1. Collect request ID, timestamp, key ID (explicitly noting whether unauthenticated or authenticated), signing SDK/profile version, gateway/node name, and authentication failure reason. Never log shared secrets, raw signatures, full URIs containing sensitive data, or actual bodies.
+2. In an authorized test environment, reproduce the request using a **test** secret and compare client/server **canonical bytes** and digests of the canonical string. For production, prefer comparing protected hashes/traces and PII-free test vectors.
+3. Inspect the raw query at the initial receiving point and at the verifier, including `&` order, `%HH`, `+`, duplicates, UTF-8 encoding, and empty cases. Rely only on metadata from trusted proxies.
+4. Check that backend parsing shares the same meaning as the canonical query: if repeated queries or encoded aliases can produce different results, reject those representations and align the parser.
+5. Verify timestamp/nonce are inside signed fields, and check clock skew and replay store health; never confuse `REPLAY` with `INVALID_SIGNATURE`.
+6. If a deployed canonical query algorithm must change, publish a **new versioned signing profile**, support a time-bounded transition per key/client, and test both v1/v2. Never silently alter the canonicalizer of a live profile.
+7. After fixing, test end-to-end through real proxies/gateways, measure success/failure rates per profile, and ensure rejected requests cause no side effects.
 
-### Ví dụ cách một lỗi giả mạo gây hậu quả
+### Example of How a Spoofing Bug Causes Impact
 
-Ứng dụng cũ cho phép `?limit=10&limit=10000`. Verifier lấy `limit=10` khi ký, còn controller lấy `limit=10000` làm giới hạn dữ liệu xuất. Nếu kẻ tấn công có một request hợp lệ với `limit=10`, khả năng chèn thêm duplicate mà không ảnh hưởng dữ liệu được verifier ký có thể khiến backend thực hiện truy vấn vượt mức mà chữ ký vẫn qua.
+A legacy application allows `?limit=10&limit=10000`. The verifier takes `limit=10` when signing, while the controller takes `limit=10000` as the export limit. If an attacker obtains a valid request with `limit=10`, the ability to inject a duplicate parameter without affecting the verifier's signed data can cause the backend to execute an oversized query while the signature still passes.
 
-Khắc phục là **từ chối duplicate ngay tại ranh giới**, hoặc thay đổi hợp đồng và controller cùng lúc để ký/xử lý đầy đủ danh sách giá trị theo semantics công bố. Đồng thời cần có **giới hạn nghiệp vụ độc lập** (ví dụ giới hạn số bản ghi tối đa theo quyền client), vì HMAC hợp lệ không tự hạn chế được chi phí truy vấn.
+The fix is to **reject duplicates right at the boundary**, or update both contract and controller together to sign/process the full list of values per published semantics. You also need **independent business limits** (e.g., max records per client permission), since a valid HMAC does not constrain query cost on its own.
 
-## 9. Kiểm thử bắt buộc để tránh tái diễn
+## 9. Mandatory Tests to Prevent Recurrence
 
-| Ca kiểm thử | Đầu vào | Kết quả mong đợi |
+| Test case | Input | Expected result |
 | --- | --- | --- |
-| Hoán đổi thứ tự | `b=2&a=1` và `a=1&b=2` | Cùng canonical query trong profile tham số đơn trị |
-| Chữ hoa/thường của escape | `q=%2f` và `q=%2F` | Cùng canonical `q=%2F` |
-| Unreserved được percent-encode | `x=%7E` và `x=~` | Cùng canonical `x=~` |
-| Dấu cộng literal | `q=a+b` | Reject do grammar cấm raw `+` |
-| Space qua percent encoding | `q=a%20b` | Canonical giữ `%20` |
-| Dấu bằng trong giá trị | `token=a%3Db` | Hợp lệ, canonical giữ `%3D` |
-| Dấu bằng không encode trong giá trị | `token=a=b` | Reject vì grammar không cho `=` thô trong value |
-| Tham số lặp | `id=1&id=2` | Reject trước xử lý nghiệp vụ |
-| Alias encoded của tên | `a=1&%61=2` | Reject duplicate sau decode |
-| Tham số giá trị rỗng | `flag=` | Giữ `flag=`, không loại bỏ |
-| Thiếu dấu `=` | `flag` | Reject |
-| Dấu phân cách thừa | `a=1&&b=2`, `a=1&` | Reject |
-| Escaping sai | `x=%`, `x=%G1` | Reject |
-| UTF-8 lỗi | `x=%C3%28` | Reject, không tự thay bằng `U+FFFD` |
-| Unicode khác normalization | `x=%C3%A9` và `x=e%CC%81` | Hai canonical byte sequences khác nhau theo profile này |
-| Double-decoding | `x=%252F` | Canonical vẫn là `x=%252F`; không biến thành `x=%2F` |
-| Query bị đổi sau khi ký | Ký `page=2`, gửi `page=3` | HMAC không hợp lệ |
-| Body/header bị đổi sau khi ký | Thay body hoặc signed timestamp | HMAC không hợp lệ |
-| Nonce bị replay | Gửi lại request đã dùng nonce trong cửa sổ | Replay store từ chối lần sau |
-| Gateway rewrite | Edge nhận request-target A, backend thấy B | HMAC theo trust boundary đã chọn; không xác thực nhầm representation |
-| Signature hợp lệ, thiếu quyền | Client ký đúng query nhưng truy cập tenant khác | Authorization từ chối, không nhầm với HMAC failure |
-| Multiregion/SDK | Java, Go/Node SDK, gateway khác vùng | Canonical bytes và MAC kỳ vọng trùng test vector |
+| Swapped order | `b=2&a=1` and `a=1&b=2` | Same canonical query in single-valued parameter profile |
+| Hex escape casing | `q=%2f` and `q=%2F` | Same canonical `q=%2F` |
+| Percent-encoded unreserved | `x=%7E` and `x=~` | Same canonical `x=~` |
+| Literal plus sign | `q=a+b` | Reject because grammar forbids raw `+` |
+| Percent-encoded space | `q=a%20b` | Canonical preserves `%20` |
+| Equals sign in value | `token=a%3Db` | Valid, canonical preserves `%3D` |
+| Unencoded equals in value | `token=a=b` | Reject because grammar forbids raw `=` in values |
+| Duplicate parameter | `id=1&id=2` | Reject before business processing |
+| Encoded alias of name | `a=1&%61=2` | Reject duplicate after decoding |
+| Empty-value parameter | `flag=` | Preserve `flag=`, do not drop |
+| Missing `=` | `flag` | Reject |
+| Extra delimiters | `a=1&&b=2`, `a=1&` | Reject |
+| Bad escaping | `x=%`, `x=%G1` | Reject |
+| Invalid UTF-8 | `x=%C3%28` | Reject, do not silently substitute `U+FFFD` |
+| Different Unicode normalization | `x=%C3%A9` and `x=e%CC%81` | Two different canonical byte sequences under this profile |
+| Double-decoding | `x=%252F` | Canonical remains `x=%252F`; does not become `x=%2F` |
+| Query altered after signing | Sign `page=2`, send `page=3` | Invalid HMAC |
+| Body/header altered after signing | Alter body or signed timestamp | Invalid HMAC |
+| Nonce replayed | Resend request with used nonce inside window | Replay store rejects subsequent call |
+| Gateway rewrite | Edge receives target A, backend sees B | HMAC follows chosen trust boundary; no wrong representation verified |
+| Valid signature, missing permission | Client signs valid query but accesses another tenant | Authorization denies, not confused with HMAC failure |
+| Multiregion/SDK | Java, Go/Node SDK, cross-region gateways | Canonical bytes and expected MAC match test vectors |
 
-Các bài test nên có **golden vectors** với input, canonical query, canonical request, secret thử nghiệm và Base64 HMAC kỳ vọng; dùng thêm property-based/fuzz testing cho duplicate, ký tự đặc biệt, UTF-8 sai, percent-encoding ngẫu nhiên và giới hạn độ dài. Đối chiếu cả parser phía nghiệp vụ để chứng minh không tồn tại cặp query có cùng canonical bytes nhưng tạo quyết định bảo mật khác nhau.
+Tests should include **golden vectors** with input, canonical query, canonical request, test secret, and expected Base64 HMAC; supplement with property-based/fuzz testing for duplicates, special characters, invalid UTF-8, random percent-encoding, and length limits. Cross-check the business parser to prove no pair of queries yields identical canonical bytes yet produces different security decisions.
 
-## 10. Checklist dành cho người thiết kế và vận hành
+## 10. Checklist for Designers and Operators
 
-- [ ] Có tài liệu profile ký/version và canonical query theo byte, bao gồm đường dẫn/URI, header và body digest theo hợp đồng.
-- [ ] Đã định nghĩa rõ query null/rỗng, ký tự được phép, percent-encoding, `+`, Unicode, `=`, `&` và duplicate.
-- [ ] Không ký `Map.toString()`, `getParameterMap().toString()` hoặc dữ liệu query đã qua nhiều lần decode tùy tiện.
-- [ ] Verifier và handler dùng semantics query giống nhau; tham số gây ambiguity bị từ chối.
-- [ ] Không bỏ query khỏi MAC để xử lý lỗi tương thích; không tự thử lại với canonical profile yếu hơn.
-- [ ] Signature so khớp trên canonical request có method, path, signed headers, timestamp/nonce và body theo hợp đồng đã công bố.
-- [ ] Replay store nguyên tử, timestamp window và key rotation/revocation được kiểm thử độc lập.
-- [ ] Đã kiểm thử trên proxy, gateway, HTTP/1.1, HTTP/2 và các SDK sử dụng thực tế.
-- [ ] Golden vectors và kiểm thử lỗi malformed đã được lưu cùng version của hợp đồng ký.
-- [ ] Có phân biệt metric/lý do nội bộ giữa `BAD_QUERY`, `INVALID_SIGNATURE`, `REPLAY`, `KEY_REVOKED` và `AUTHORIZATION_DENIED`.
-- [ ] Logs và traces không chứa secret, MAC thô, URI nhạy cảm hoặc body chưa được bảo vệ.
-- [ ] Mọi thay đổi không tương thích của canonicalization được phát hành qua migration profile rõ ràng và có kế hoạch sunset.
+- [ ] Documented signing profile/version and byte-level canonical query, including path/URI, headers, and body digest per contract.
+- [ ] Explicitly defined null/empty query, allowed characters, percent-encoding, `+`, Unicode, `=`, `&`, and duplicates.
+- [ ] Do not sign `Map.toString()`, `getParameterMap().toString()`, or query data decoded arbitrarily multiple times.
+- [ ] Verifier and handler use identical query semantics; ambiguous parameters are rejected.
+- [ ] Do not drop query from MAC to solve compatibility issues; never retry with a weaker canonical profile.
+- [ ] Signature verified over canonical request containing method, path, signed headers, timestamp/nonce, and body per published contract.
+- [ ] Atomic replay store, timestamp window, and key rotation/revocation tested independently.
+- [ ] Tested across proxies, gateways, HTTP/1.1, HTTP/2, and actual SDKs in use.
+- [ ] Golden vectors and malformed-input tests stored alongside the signing contract version.
+- [ ] Metrics/internal reasons distinguish `BAD_QUERY`, `INVALID_SIGNATURE`, `REPLAY`, `KEY_REVOKED`, and `AUTHORIZATION_DENIED`.
+- [ ] Logs and traces contain no secrets, raw MACs, sensitive URIs, or unprotected bodies.
+- [ ] Any incompatible canonicalization changes shipped via an explicit migration profile with a sunset plan.
 
-**Điểm cốt lõi:** HMAC chỉ bảo vệ đúng những **byte đã ký**. Ký query không canonical khiến hai bên tính chữ ký khác nhau hoặc, nguy hiểm hơn, chấp nhận cùng chữ ký cho hai cách hiểu request khác nhau. Hợp đồng canonical query phải chính xác, có test vector và thống nhất với cách backend diễn giải tham số, đồng thời không làm mất các kiểm soát replay, key lifecycle và phân quyền nghiệp vụ.
+**Core takeaway:** HMAC protects only **the exact signed bytes**. Non-canonical query signing causes both sides to compute different signatures or, more dangerously, accept the same signature for two different interpretations of a request. The canonical query contract must be exact, backed by test vectors, and aligned with backend parameter interpretation—without sacrificing replay controls, key lifecycle, and business authorization.

@@ -1,94 +1,94 @@
-# Minimization giảm attack surface
+# Minimization reduces attack surface
 
-## 1. Mối liên hệ giữa tối thiểu hóa dữ liệu và bề mặt tấn công
+## 1. The link between data minimization and attack surface
 
-Trong hệ thống xử lý dữ liệu, **data minimization (tối thiểu hóa dữ liệu)** là nguyên tắc chỉ thu thập, sử dụng, chia sẻ, lưu trữ và giữ dữ liệu **cần thiết cho mục đích đã xác định**, với độ chi tiết, số lượng bản ghi, số bên nhận và thời gian lưu phù hợp. Việc tối thiểu hóa cần được thực hiện ở mỗi giai đoạn, không dừng ở bước thiết kế biểu mẫu thu thập.
+In data-processing systems, **data minimization** is the principle of collecting, using, sharing, storing, and retaining only the data **necessary for a defined purpose**, with appropriate granularity, record count, recipient count, and retention period. Minimization must be applied at every stage, not stop at collection form design.
 
-**Attack surface (bề mặt tấn công)** thường chỉ tổng thể những điểm và con đường mà tác nhân đe dọa có thể khai thác để tương tác hoặc xâm nhập hệ thống: API, tài khoản, đặc quyền, giao diện quản trị, hạ tầng, tích hợp, luồng dữ liệu và cấu hình liên quan. Dữ liệu càng phân tán, càng nhiều nơi chứa dữ liệu nhạy cảm và càng nhiều người/hệ thống có quyền tiếp cận, thì thường càng có nhiều **đường phơi lộ dữ liệu** phải bảo vệ. Tối thiểu hóa dữ liệu giúp thu nhỏ các đường này, đồng thời giới hạn thiệt hại nếu một điểm bị xâm phạm.
+**Attack surface** typically refers to the totality of points and paths that a threat actor can exploit to interact with or compromise a system: APIs, accounts, privileges, admin interfaces, infrastructure, integrations, data flows, and related configurations. The more dispersed data becomes, the more places hold sensitive data, and the more people/systems have access, the more **data exposure paths** usually must be protected. Data minimization shrinks these paths while limiting damage if one point is compromised.
 
-Đây là bài học **“Minimization giảm attack surface”** thuộc chương **Mối liên hệ** của module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**. Trong phạm vi module, người học thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm, xác định mục đích và phạm vi chia sẻ tới masking, retention, xóa dữ liệu, bảo vệ log, bản sao và dữ liệu kiểm thử trong toàn bộ vòng đời.
+This is the lesson **"Minimization reduces attack surface"** in the **Links** chapter of the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module. Within the module's scope, learners design data classification and minimization policies ranging from inventory, sensitivity labeling, and defining purpose and sharing scope to masking, retention, data deletion, and protecting logs, copies, and test data across the entire lifecycle.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cơ chế mà mỗi dữ liệu không cần thiết làm tăng số vị trí lưu, luồng truyền, bên được quyền truy cập hoặc khoảng thời gian phơi lộ.
-- Phân biệt **giảm bề mặt tấn công** với **giảm tác động của sự cố (blast radius)**.
-- Kết nối nhãn phân loại với quyết định **không thu thập**, **giảm độ chi tiết**, **giới hạn người nhận**, **rút ngắn retention** và **xóa khi hết mục đích**.
-- Phân tích một luồng dữ liệu từ API, database, log, analytics, test, backup đến đối tác và đề xuất biện pháp tối thiểu hóa tại từng điểm.
-- Đo lường, kiểm thử và rà soát kết quả giảm phơi lộ thay vì chỉ tuyên bố đã áp dụng nguyên tắc.
+- Explain the mechanism by which each unnecessary piece of data increases storage locations, transfer flows, authorized accessors, or exposure duration.
+- Distinguish **attack surface reduction** from **incident impact (blast radius) reduction**.
+- Connect classification labels to decisions to **not collect**, **reduce granularity**, **limit recipients**, **shorten retention**, and **delete when purpose ends**.
+- Analyze a data flow across APIs, databases, logs, analytics, tests, backups, and partners, and propose minimization measures at each point.
+- Measure, test, and review exposure-reduction outcomes rather than merely declaring the principle applied.
 
-## 2. Vì sao ít dữ liệu hơn thường giúp giảm rủi ro?
+## 2. Why does less data usually reduce risk?
 
-Hãy hình dung một thông tin liên hệ khách hàng xuất hiện tại database giao dịch, file CSV xuất thủ công, log HTTP, kho phân tích, máy của nhà phát triển, môi trường staging và bản sao lưu. Mỗi nơi có thể có tài khoản, công cụ, chính sách, lỗi cấu hình hoặc nhà cung cấp khác nhau. Xóa thông tin liên hệ khỏi những nơi **không phục vụ mục đích hợp lệ** giúp giảm số bề mặt cần bảo vệ.
+Imagine customer contact details appearing in a transactional database, manual CSV exports, HTTP logs, an analytics warehouse, developer laptops, staging environments, and backups. Each place may have different accounts, tools, policies, misconfigurations, or vendors. Removing contact details from locations that **serve no legitimate purpose** reduces the number of surfaces needing protection.
 
-Cần tách hai hiệu ứng:
+Two effects should be separated:
 
-| Hiệu ứng | Cơ chế | Ví dụ |
+| Effect | Mechanism | Example |
 | --- | --- | --- |
-| **Giảm bề mặt tấn công** | Bỏ endpoint, quyền đọc, bản sao, tích hợp hoặc đường truyền không cần thiết có thể bị lợi dụng | Hủy API xuất toàn bộ danh sách khách hàng vốn không còn ai sử dụng |
-| **Giảm khả năng phơi lộ** | Ít dữ liệu nhạy cảm đi qua hoặc cư trú ở một thành phần dễ bị xâm phạm | Log chỉ giữ mã yêu cầu và mã lỗi thay cho toàn bộ request có địa chỉ |
-| **Giảm blast radius** | Một sự cố thành công vẫn xảy ra nhưng dữ liệu có thể bị lấy, suy luận hoặc sửa đổi ít hơn | Tài khoản BI bị chiếm chỉ thấy số đơn theo khu vực, không thấy từng người nhận |
-| **Giảm thời gian có thể bị khai thác** | Dữ liệu và đặc quyền hết hạn theo nhu cầu thực tế | Link tải báo cáo tự hết hạn; dữ liệu tạm được xóa sau khi hoàn tất tác vụ |
-| **Giảm chi phí kiểm soát** | Ít nơi giữ dữ liệu nhạy cảm giúp chính sách truy cập, kiểm toán và xóa dễ quản lý hơn | Thay nhiều file xuất cá nhân bằng một truy vấn tổng hợp có kiểm soát |
+| **Reduce attack surface** | Removing unnecessary endpoints, read permissions, copies, integrations, or transfer paths that could be abused | Decommissioning an API that exports the full customer list when no one uses it anymore |
+| **Reduce exposure likelihood** | Less sensitive data passes through or resides in an easily compromised component | Logs keep only request IDs and error codes instead of full requests with addresses |
+| **Reduce blast radius** | A successful incident still occurs, but less data can be exfiltrated, inferred, or modified | A compromised BI account sees only order counts by region, not individual recipients |
+| **Reduce exploitable window** | Data and privileges expire according to actual need | Report download links auto-expire; temporary data is deleted upon task completion |
+| **Reduce control overhead** | Fewer places holding sensitive data make access policies, audits, and deletion easier to manage | Replacing numerous personal CSV exports with one controlled aggregated query |
 
-**Lưu ý về thuật ngữ:** ít bản ghi hơn không nhất thiết làm giảm số cổng mạng hoặc lỗ hổng phần mềm. Khi chỉ xóa bớt bản ghi trong cùng một database, tác động trực tiếp có thể là **giảm thiệt hại nếu bị lộ**, còn bề mặt tấn công kỹ thuật vẫn tồn tại. Khi bỏ cả hệ thống sao chép, endpoint hoặc đặc quyền không cần thiết, bề mặt tấn công thực sự có thể thu nhỏ. Không đánh đồng hai hiệu ứng khi đánh giá kết quả.
+**Terminology note:** fewer records do not necessarily reduce network ports or software vulnerabilities. Deleting records inside the same database may directly **reduce breach impact**, while the technical attack surface remains. Removing entire unnecessary replication systems, endpoints, or privileges genuinely shrinks the attack surface. Do not conflate the two effects when evaluating outcomes.
 
-### 2.1. Minh họa một chuỗi rủi ro
+### 2.1. Illustrating a risk chain
 
 ~~~mermaid
 flowchart LR
-    A[Thu thập nhiều hơn nhu cầu] --> B[Lưu và chia sẻ ở nhiều nơi hơn]
-    B --> C[Thêm tài khoản, luồng truyền, bản sao]
-    C --> D[Thêm cơ hội truy cập sai hoặc lộ lọt]
-    D --> E[Khả năng và tác động sự cố có thể tăng]
-    F[Tối thiểu hóa ở từng bước] --> G[Bớt dữ liệu, bản sao, quyền và thời gian giữ]
-    G --> H[Ít đường phơi lộ hơn; giới hạn hậu quả]
+    A[Collect more than needed] --> B[Store and share in more places]
+    B --> C[More accounts, transfer flows, copies]
+    C --> D[More opportunities for improper access or leakage]
+    D --> E[Incident likelihood and impact can increase]
+    F[Minimize at each step] --> G[Fewer data items, copies, privileges, and retention]
+    G --> H[Fewer exposure paths; bounded consequences]
 ~~~
 
-Đây là mô hình nhân quả để **nhận diện và ưu tiên kiểm soát**, không phải công thức khẳng định cứ giảm 50% dữ liệu thì xác suất tấn công giảm 50%. Mối đe dọa, chất lượng cấu hình, giá trị của dữ liệu còn lại, khả năng liên kết thông tin và các biện pháp bảo vệ đều ảnh hưởng rủi ro.
+This is a causal model to **identify and prioritize controls**, not a formula claiming that cutting data by 50% reduces attack probability by 50%. Threats, configuration quality, value of remaining data, linkability, and protective controls all affect risk.
 
-## 3. Năm chiều cần tối thiểu hóa
+## 3. Five dimensions to minimize
 
-Phần lớn hệ thống chỉ hỏi “thu thập những cột nào?”. Để giảm phơi lộ thực tế, cần xét ít nhất năm chiều:
+Most systems only ask "which columns should we collect?". To reduce actual exposure, consider at least five dimensions:
 
-| Chiều | Câu hỏi kiểm tra | Cách giảm phù hợp |
+| Dimension | Review question | Appropriate reduction method |
 | --- | --- | --- |
-| **Thuộc tính và độ chi tiết** | Có cần họ tên, địa chỉ đầy đủ, vị trí chính xác, ngày sinh chính xác hay chỉ cần một thuộc tính suy ra? | Không thu trường dư; lưu tuổi theo nhóm, khu vực đủ rộng, trạng thái xác minh thay cho dữ liệu gốc nếu đáp ứng mục đích |
-| **Số bản ghi và phạm vi đối tượng** | Có cần mọi khách hàng, mọi đơn hàng, hay chỉ nhóm phục vụ nghiệp vụ? | Lọc theo tenant, khách hàng, phiên làm việc, khoảng thời gian, tiêu chí nghiệp vụ |
-| **Số bản sao và điểm đích** | Dữ liệu có đang lặp lại ở CSV, cache, BI, log, backup, staging, nhà cung cấp? | Xóa bản sao không sử dụng; truy vấn tại nguồn; dùng dạng tổng hợp hoặc dữ liệu giả |
-| **Số người và hệ thống được nhận** | Ai thực sự cần biết dữ liệu gốc? | Quyền tối thiểu, kiểm soát theo mục đích, chỉ đưa các trường cần thiết qua API |
-| **Thời gian tồn tại** | Dữ liệu cần tồn tại đến lúc nào và có nghĩa vụ giữ nào áp dụng? | Thời hạn retention, TTL cho dữ liệu tạm, vòng đời backup, xóa/khử nhận dạng theo lịch |
+| **Attributes and granularity** | Are full name, full address, exact location, or exact birth date needed, or only a derived attribute? | Do not collect redundant fields; store age brackets, broad regions, or verification status instead of raw data when purpose permits |
+| **Record count and subject scope** | Are all customers or all orders needed, or only a business-relevant subset? | Filter by tenant, customer, session, time window, and business criteria |
+| **Copy count and destinations** | Is data duplicated across CSVs, caches, BI, logs, backups, staging, and vendors? | Delete unused copies; query at source; use aggregations or synthetic data |
+| **Authorized people and systems** | Who truly needs to know the raw data? | Least privilege, purpose-based controls, send only needed fields via APIs |
+| **Lifespan** | Until when must data exist, and which retention obligations apply? | Retention limits, TTL for temporary data, backup lifecycles, scheduled deletion/de-identification |
 
-Ví dụ: để xác định khách hàng đủ tuổi sử dụng một dịch vụ, hệ thống có thể cần **kết quả đủ tuổi/không đủ tuổi** mà không cần chuyển ngày sinh đầy đủ đến mọi dịch vụ. Nhưng nơi thực hiện xác minh ban đầu có thể vẫn cần thông tin gốc theo quy trình hợp lệ. Tối thiểu hóa phải căn cứ **đúng nhiệm vụ của từng thành phần**, không đơn giản là xóa ngẫu nhiên trường dữ liệu.
+For example, to verify a customer meets an age requirement for a service, systems may need an **eligible/ineligible result** without passing the full birth date to every service. Yet the component performing initial verification may still need the original information under a valid workflow. Minimization must align with **each component's exact role**, not simply delete fields at random.
 
-## 4. Kết nối classification và minimization
+## 4. Connecting classification and minimization
 
-**Data classification (phân loại dữ liệu)** trả lời: “Nếu dữ liệu này bị lộ, bị sửa, sử dụng sai hoặc mất khả dụng thì hậu quả nghiêm trọng đến mức nào?”. **Data minimization** trả lời: “Với một mục đích cụ thể, cần giữ lại bao nhiêu dữ liệu, ở đâu, cho ai và trong bao lâu?”. Hai hoạt động bổ sung nhau:
+**Data classification** answers: "If this data is exposed, altered, misused, or unavailable, how severe are the consequences?". **Data minimization** answers: "For a specific purpose, how much data must be kept, where, for whom, and for how long?". The two activities complement each other:
 
-1. **Kiểm kê và xác định mục đích:** biết tập dữ liệu được tạo/nhận từ đâu, vì sao cần và ai chịu trách nhiệm.
-2. **Gắn nhãn theo tác động:** nhận diện tài sản Công khai, Nội bộ, Mật, Hạn chế nghiêm ngặt hoặc thang tương đương của tổ chức.
-3. **Ưu tiên tối thiểu hóa theo mức nhạy cảm:** dữ liệu có hậu quả nghiêm trọng khi lộ cần được xem xét kỹ hơn về lý do tồn tại ở từng nơi.
-4. **Lựa chọn biến đổi và kiểm soát:** loại bỏ trường, tổng hợp, pseudonymization, masking, giới hạn truy cập, chia sẻ có điều kiện, retention hoặc xóa.
-5. **Đánh giá lại dữ liệu dẫn xuất:** dữ liệu ít trường hơn có thể vẫn nhạy cảm; chỉ hạ nhãn khi đã đánh giá tác động, khả năng tái nhận dạng và được phê duyệt phù hợp.
+1. **Inventory and purpose definition:** know where the dataset is created/received, why it is needed, and who is accountable.
+2. **Label by impact:** identify Public, Internal, Confidential, Restricted assets, or the organization's equivalent scale.
+3. **Prioritize minimization by sensitivity:** data with severe exposure consequences requires closer scrutiny of why it exists in each location.
+4. **Select transformations and controls:** drop fields, aggregate, pseudonymize, mask, restrict access, share conditionally, retain, or delete.
+5. **Re-evaluate derived data:** data with fewer fields can still be sensitive; downgrade labels only after assessing impact, re-identification risk, and obtaining appropriate approval.
 
-| Tình huống | Quyết định phân loại | Quyết định tối thiểu hóa |
+| Scenario | Classification decision | Minimization decision |
 | --- | --- | --- |
-| Token truy cập đang hoạt động | Bí mật xác thực cần bảo vệ đặc biệt | Không ghi vào log hoặc analytics; chỉ giữ nơi quản lý secret |
-| Họ tên + số điện thoại + địa chỉ giao | Dữ liệu cá nhân, thường cần kiểm soát như dữ liệu Mật theo chính sách | Dịch vụ giao nhận nhận đúng trường cần giao; báo cáo thống kê không nhận các trường liên hệ |
-| Trạng thái đơn hàng không kèm định danh | Có thể ít nhạy cảm hơn khi tách hoàn toàn khỏi cá nhân | API hỗ trợ khách chỉ trả trạng thái của đơn đã được xác thực và cho phép |
-| Thống kê theo tỉnh/tháng | Cần kiểm tra khả năng suy ra cá nhân từ nhóm nhỏ và dữ liệu ngoài | Tổng hợp, ẩn nhóm nhỏ, giới hạn chiều truy vấn và người nhận |
-| File sao lưu chứa dữ liệu gốc | Kế thừa yêu cầu bảo vệ của dữ liệu nguồn | Chỉ tạo bản cần thiết, kiểm soát truy cập, giữ theo lịch, xóa theo vòng đời |
+| Active access token | Authentication secret requiring special protection | Do not write to logs or analytics; keep only in secrets management |
+| Full name + phone + delivery address | Personal data, typically controlled as Confidential per policy | Delivery service receives exact fields needed for delivery; statistical reports receive no contact fields |
+| Order status without identifiers | May be less sensitive when fully decoupled from individuals | Customer support API returns status only for authenticated and authorized orders |
+| Statistics by province/month | Must check individual inference risk from small groups and external data | Aggregate, suppress small groups, limit query dimensions and recipients |
+| Backup files containing raw data | Inherit protection requirements of source data | Create only necessary copies, control access, retain on schedule, delete by lifecycle |
 
-Nhãn dữ liệu **không tự động thay đổi** khi có mã hóa hoặc giới hạn người đọc: các biện pháp ấy làm giảm khả năng bị xâm phạm hoặc phạm vi tác động trong một kịch bản, nhưng không thay đổi bản chất của dữ liệu gốc. Ngược lại, một tập dữ liệu đã loại bỏ trường định danh vẫn có thể tiết lộ hành vi của cá nhân thông qua tổ hợp thời gian, vị trí hoặc mã giả.
+A data label **does not automatically change** when encrypted or access-restricted: those measures reduce compromise likelihood or blast radius in a scenario, without altering the nature of the underlying data. Conversely, a dataset stripped of direct identifiers can still reveal an individual's behavior through combinations of time, location, or pseudonyms.
 
-## 5. Ví dụ xuyên suốt: hệ thống bán hàng và giao nhận
+## 5. End-to-end example: sales and delivery system
 
-Giả sử nền tảng bán hàng có ba nhu cầu:
+Suppose a sales platform has three needs:
 
-- **Giao hàng:** cần thông tin người nhận và địa chỉ để giao đúng đơn.
-- **Hỗ trợ khách hàng:** cần tìm đơn và xử lý khiếu nại, đôi lúc phải xem thông tin liên hệ theo quyền và mục đích.
-- **Báo cáo hiệu suất:** cần số đơn, tổng doanh thu, thời gian vận chuyển theo tháng và vùng.
+- **Delivery:** needs recipient details and address to deliver the right order.
+- **Customer support:** needs to look up orders and handle complaints, occasionally viewing contact info based on permissions and purpose.
+- **Performance reporting:** needs order counts, gross revenue, and transit times by month and region.
 
-Thiết kế ban đầu trả cùng đối tượng dữ liệu qua nhiều API:
+The initial design returns the same data object across multiple APIs:
 
 ~~~json
 {
@@ -106,11 +106,11 @@ Thiết kế ban đầu trả cùng đối tượng dữ liệu qua nhiều API:
 }
 ~~~
 
-Nếu cả dịch vụ phân tích, màn hình tổng quan và webhook đối tác đều nhận đối tượng đầy đủ, mỗi bên phải tự bảo vệ các trường không dùng. Đường đi và diện tích phơi lộ tăng dù cùng một luồng nghiệp vụ.
+If the analytics service, overview dashboard, and partner webhooks all receive the full object, each party must independently protect fields it does not use. Paths and exposure area expand even for the same business flow.
 
-### 5.1. Thiết kế đầu ra theo từng mục đích
+### 5.1. Designing outputs per purpose
 
-**Dịch vụ giao nhận** chỉ nhận các trường giao hàng cần thiết, đúng đơn được giao:
+**The delivery service** receives only the needed delivery fields for the assigned order:
 
 ~~~json
 {
@@ -122,7 +122,7 @@ Nếu cả dịch vụ phân tích, màn hình tổng quan và webhook đối t�
 }
 ~~~
 
-**Trang theo dõi cho khách đã được xác thực** có thể chỉ cần:
+**The tracking page for an authenticated customer** may only need:
 
 ~~~json
 {
@@ -132,7 +132,7 @@ Nếu cả dịch vụ phân tích, màn hình tổng quan và webhook đối t�
 }
 ~~~
 
-**Báo cáo tháng** nên truy vấn dữ liệu tổng hợp; không truyền cả danh sách đơn về phía trình duyệt rồi mới tính:
+**Monthly reports** should query aggregated data rather than sending the entire order list to the browser to compute:
 
 ~~~sql
 SELECT
@@ -146,65 +146,65 @@ WHERE created_at >= :from_time
 GROUP BY DATE_TRUNC('month', created_at), shipping_region;
 ~~~
 
-Truy vấn SQL minh họa theo một hệ quản trị hỗ trợ DATE_TRUNC; cách viết cụ thể phụ thuộc công nghệ. Đầu ra cần thêm quy tắc xử lý nhóm quá nhỏ hoặc truy vấn chồng lấn nếu có nguy cơ suy ra khách hàng. **Tổng hợp dữ liệu không đồng nghĩa ẩn danh tuyệt đối.**
+The SQL query illustrates a DBMS supporting `DATE_TRUNC`; exact syntax depends on technology. Output requires additional rules for handling overly small groups or overlapping queries if customer inference risk exists. **Data aggregation does not equal absolute anonymity.**
 
-### 5.2. So sánh trước và sau
+### 5.2. Before-and-after comparison
 
-| Điểm xử lý | Trước tối thiểu hóa | Sau tối thiểu hóa | Tác dụng |
+| Processing point | Before minimization | After minimization | Effect |
 | --- | --- | --- | --- |
-| API theo dõi | Trả thông tin nhận hàng, thanh toán và hồ sơ | Chỉ trả trạng thái và thời gian dự kiến | Ít trường có thể lộ khi tài khoản khách bị chiếm |
-| Báo cáo BI | Sao chép toàn bộ orders sang dashboard | Truy vấn tập số liệu tổng hợp | Giảm dữ liệu cá nhân tại công cụ BI |
-| Log | Ghi nguyên request/response | Ghi mã yêu cầu, loại thao tác, trạng thái và mã lỗi | Hạn chế dữ liệu nhạy cảm trong hệ thống log |
-| Môi trường test | Copy database production | Dữ liệu giả lập theo trường hợp kiểm thử | Không tạo thêm bản sao dữ liệu thật |
-| Export vận hành | CSV mọi đơn trong tháng | Export các đơn được giao cho người nhận có quyền | Giảm quy mô và phạm vi chia sẻ |
-| Lưu giữ | Giữ dữ liệu tạm vô thời hạn | TTL hoặc lịch xóa theo mục đích và nghĩa vụ | Thu hẹp cửa sổ phơi lộ theo thời gian |
+| Tracking API | Returns recipient, payment, and profile details | Returns only status and estimated window | Fewer fields exposed if a customer account is compromised |
+| BI reporting | Copies full `orders` table to dashboard | Queries aggregated metrics dataset | Reduces personal data in the BI tool |
+| Logs | Records full request/response | Records request ID, operation type, status, and error code | Limits sensitive data in logging systems |
+| Test environment | Copies production database | Synthetic data tailored to test cases | Avoids creating extra copies of real data |
+| Operational export | CSV of all monthly orders | Exports only assigned orders to authorized recipients | Reduces scale and sharing scope |
+| Retention | Keeps temporary data indefinitely | TTL or deletion schedule per purpose and obligation | Narrows exposure window over time |
 
-Từ góc độ thiết kế API, chỉ cần một endpoint trả thừa các trường nhạy cảm là đủ tạo luồng phơi lộ tới log proxy, trình duyệt, công cụ giám sát, SDK và cache. Vì vậy, **chọn trường tại phía server** theo quyền và mục đích; không dựa vào việc giao diện ẩn trường sau khi nhận response đầy đủ.
+From an API design standpoint, a single endpoint returning excess sensitive fields is enough to create exposure flows to proxy logs, browsers, monitoring tools, SDKs, and caches. Therefore, **select fields on the server side** by permission and purpose; never rely on the UI hiding fields after receiving a full response.
 
-## 6. Phân tích “đường đi dữ liệu” để tìm nơi có thể giảm
+## 6. Analyzing the "data path" to find reduction opportunities
 
-Mỗi dữ liệu nhạy cảm nên có bản đồ **data flow** đơn giản, bao gồm các thành phần sinh, xử lý, sao chép và xóa. Ví dụ:
+Every sensitive data element should have a simple **data flow** map covering components that generate, process, copy, and delete it. For example:
 
 ~~~mermaid
 flowchart TD
-    F[Biểu mẫu giao hàng] --> V[Kiểm tra nhu cầu và dữ liệu đầu vào]
-    V --> DB[(Đơn hàng: dữ liệu cần giao)]
-    DB --> API[API giao nhận: đúng trường]
-    API --> P[Đối tác được phê duyệt]
-    DB --> AGG[Bộ tổng hợp tại nguồn]
-    AGG --> BI[BI: số liệu tổng hợp]
-    DB -. Không ghi dữ liệu liên hệ .-> LOG[Log: sự kiện và mã lỗi]
-    DB --> BACKUP[Backup: chính sách vòng đời]
-    SYN[Dữ liệu giả lập] --> TEST[Môi trường kiểm thử]
-    DB --> DEL[Hết mục đích và nghĩa vụ giữ: xóa/khử nhận dạng]
+    F[Delivery form] --> V[Validate necessity and input data]
+    V --> DB[(Orders: delivery data)]
+    DB --> API[Delivery API: exact fields]
+    API --> P[Approved partner]
+    DB --> AGG[Source-side aggregator]
+    AGG --> BI[BI: aggregated metrics]
+    DB -. Do not log contact data .-> LOG[Logs: events and error codes]
+    DB --> BACKUP[Backups: lifecycle policy]
+    SYN[Synthetic data] --> TEST[Test environment]
+    DB --> DEL[End of purpose and retention obligation: delete/de-identify]
 ~~~
 
-Trong sơ đồ, nhánh tới log là một **ràng buộc thiết kế cần được kiểm chứng bằng kiểm thử**, không có nghĩa database chủ động gửi dữ liệu liên hệ đến log.
+In the diagram, the branch to logs represents a **design constraint that must be verified via testing**, not that the database actively sends contact data to logs.
 
-Đối với mỗi mũi tên, hãy hỏi:
+For every arrow, ask:
 
-1. Luồng này phục vụ **mục đích cụ thể** nào? Có còn cần thiết không?
-2. Bên nhận cần **những trường nào**, của **bao nhiêu bản ghi**, ở **độ chi tiết nào**?
-3. Có thể thực hiện **tính toán tại nguồn** hoặc chia sẻ kết quả đã tổng hợp không?
-4. Khi chia sẻ, bên nhận có được phép dùng tiếp, lưu bao lâu và chuyển cho ai khác?
-5. Có tồn tại bản sao gián tiếp tại log, debug trace, cache, message queue, export hoặc backup không?
-6. Việc xóa ở hệ thống nguồn có kích hoạt hoặc được phản ánh tại các điểm nhận dữ liệu không?
+1. What **specific purpose** does this flow serve? Is it still needed?
+2. Which **fields**, of **how many records**, at **what granularity** does the recipient need?
+3. Can **computation at the source** or sharing aggregated results be performed instead?
+4. When shared, is the recipient allowed onward use, how long may they keep it, and to whom else may they transfer it?
+5. Do indirect copies exist in logs, debug traces, caches, message queues, exports, or backups?
+6. Does deletion in the source system trigger or propagate to downstream data receivers?
 
-Nếu không trả lời được các câu hỏi này, không nên tự tin rằng hệ thống đã tối thiểu hóa, ngay cả khi giao diện thu thập có rất ít trường.
+If these questions cannot be answered, do not assume the system is minimized, even if the collection UI has very few fields.
 
-## 7. Tối thiểu hóa ở từng chặng của vòng đời
+## 7. Minimization at each stage of the lifecycle
 
-### 7.1. Khi thu thập
+### 7.1. At collection
 
-Thu thập có điều kiện theo nghiệp vụ. Không đưa thông tin “có thể sẽ dùng sau này” vào biểu mẫu, payload sự kiện hoặc kho dữ liệu mặc định. Thiết kế trường **tùy chọn** và độ phân giải phù hợp; ví dụ một tính năng tìm điểm giao gần nhất có thể không cần lưu lịch sử vị trí liên tục.
+Collect conditionally based on business need. Do not include "might be useful later" information in forms, event payloads, or default data stores. Design fields as **optional** and with appropriate resolution; for example, a feature finding the nearest drop-off point may not need to store continuous location history.
 
-Không cố giảm đến mức thiếu dữ liệu phục vụ an toàn, đối soát hoặc nghĩa vụ pháp lý. Mỗi trường được giữ phải có lý do cụ thể, chủ sở hữu và thời hạn được xác định.
+Do not over-reduce to the point of lacking data for safety, reconciliation, or legal obligations. Every retained field must have a concrete justification, owner, and defined lifespan.
 
-### 7.2. Trong quá trình xử lý và qua API
+### 7.2. During processing and via APIs
 
-Sử dụng request/response DTO hoặc phép chiếu trường để tránh vô tình trả toàn bộ entity database. Mỗi quyền gọi API cần kiểm tra ở phía server; lọc theo tenant, đối tượng, mục đích và các trường được phép. Với API xuất dữ liệu, cần thêm kiểm soát phạm vi, số dòng, thời gian hiệu lực, cơ chế phê duyệt hoặc giám sát phù hợp.
+Use request/response DTOs or field projections to avoid accidentally returning full database entities. Every API call permission must be checked server-side; filter by tenant, subject, purpose, and allowed fields. Export APIs require additional controls on scope, row count, validity window, approval mechanisms, or appropriate monitoring.
 
-Một cách biểu diễn chính sách đơn giản:
+A simple policy representation:
 
 ~~~yaml
 consumer: shipping-service
@@ -221,165 +221,165 @@ export_policy: deny_bulk_by_default
 audit: enabled
 ~~~
 
-Đây là **metadata minh họa**, không phải định dạng chính thức của công cụ phân quyền. Bộ thực thi phải kiểm tra **quyền thực tế theo từng đơn**, không chỉ dựa vào chuỗi mục đích do client tự khai báo.
+This is **illustrative metadata**, not an official format of an authorization tool. The enforcer must verify **actual permissions per order**, not rely solely on a client-supplied purpose string.
 
-### 7.3. Đối với log và quan sát hệ thống
+### 7.3. For logs and system observability
 
-Log cần hỗ trợ vận hành mà không biến thành kho dữ liệu cá nhân thứ hai. Nên ghi event type, request ID ngẫu nhiên, trạng thái, thời lượng và mã lỗi phù hợp; **không log mật khẩu, token, cookie phiên, khóa API, dữ liệu thanh toán hoặc payload liên hệ đầy đủ**.
+Logs must support operations without turning into a second personal data repository. Record event type, random request ID, status, duration, and appropriate error codes; **do not log passwords, tokens, session cookies, API keys, payment details, or full contact payloads**.
 
-Ví dụ, thay vì:
+For example, instead of:
 
 ~~~text
 INFO delivery.request order=ORD-1024 name=... phone=... address=... token=...
 ~~~
 
-hãy thiết kế:
+design it as:
 
 ~~~text
 INFO delivery.request request_id=evt-4f21 order_ref=ORD-1024 status=accepted
 ~~~
 
-Ngay cả order_ref có thể là định danh có khả năng liên kết với cá nhân nên vẫn phải đánh giá quyền truy cập, thời hạn giữ và khả năng tra cứu. Việc masking ở giao diện xem log **không loại bỏ** giá trị nhạy cảm đã ghi trong storage; cần tránh ghi tại nguồn, cấu hình lọc phù hợp và có quy trình xử lý log đã lộ.
+Even `order_ref` can be an identifier linkable to an individual, so access permissions, retention, and lookup capabilities must still be assessed. Masking in the log viewer UI **does not remove** sensitive values already written to storage; avoid writing at the source, configure appropriate filtering, and maintain a procedure for handling exposed logs.
 
-### 7.4. Trong phân tích và báo cáo
+### 7.4. In analytics and reporting
 
-Ưu tiên kết quả tổng hợp, nhóm dữ liệu có kích thước đủ phù hợp, thống kê theo khung thời gian hoặc địa lý cần thiết. Hạn chế truy vấn tùy ý trên dữ liệu chi tiết với người dùng chỉ cần báo cáo. Kiểm tra kỹ rủi ro suy luận từ nhóm nhỏ, bộ lọc chồng lấn hoặc kết hợp nhiều báo cáo.
+Prefer aggregated results, sufficiently sized data groups, and statistics over required time or geographic windows. Restrict arbitrary queries on granular data for users who only need reports. Carefully check inference risks from small groups, overlapping filters, or combining multiple reports.
 
-Nếu cần mô hình phân tích chi tiết, xem xét pseudonymization, tách kho ánh xạ, kiểm soát liên kết, quyền tải dữ liệu, thời hạn giữ và đánh giá nguy cơ tái nhận dạng. Pseudonymization giảm một số rủi ro nhưng **không tự động loại dữ liệu khỏi phạm vi bảo vệ dữ liệu cá nhân**.
+If granular analytical models are required, consider pseudonymization, separating mapping tables, linkage controls, download permissions, retention limits, and re-identification risk assessments. Pseudonymization reduces certain risks but **does not automatically remove data from personal data protection scope**.
 
-### 7.5. Trong môi trường thử nghiệm và phát triển
+### 7.5. In test and development environments
 
-**Ưu tiên dữ liệu giả lập (synthetic data)** hoặc bộ dữ liệu tự tạo đáp ứng trường hợp kiểm thử. Không đưa secret production vào test. Nếu phải dùng dữ liệu thật theo ngoại lệ được phê duyệt, cần giảm trường và số dòng, khử/giả danh theo phương pháp phù hợp, kiểm soát quyền và lưu vết xử lý.
+**Prioritize synthetic data** or self-generated datasets satisfying test cases. Do not bring production secrets into testing. If real data must be used under an approved exception, reduce fields and row counts, de-identify/pseudonymize appropriately, control access, and audit processing.
 
-Ẩn tên trong dữ liệu thử nghiệm chưa đủ nếu số điện thoại, email, địa chỉ, thời gian và chi tiết giao dịch vẫn tái nhận dạng được người dùng. Test cần cả những trường hợp biên về định dạng và phân bố mà không nhất thiết chứa dữ liệu cá nhân thật.
+Hiding names in test data is insufficient if phone numbers, emails, addresses, timestamps, and transaction details still re-identify users. Tests also need edge cases for formats and distributions without necessarily containing real personal data.
 
-### 7.6. Trong backup, cache, queue và file tạm
+### 7.6. In backups, caches, queues, and temporary files
 
-Những nơi này thường bị bỏ sót vì không phải “database chính”. Đối với từng loại, xác định:
+These locations are often overlooked because they are not the "primary database." For each type, define:
 
-- **Backup:** mục tiêu phục hồi, số bản, quyền khôi phục, thời hạn giữ, mã hóa và quy trình hết hạn. Không mặc định có thể xóa ngay từng bản ghi khỏi bản sao bất biến.
-- **Cache:** dữ liệu tối thiểu phục vụ tác vụ, TTL ngắn phù hợp, giới hạn truy cập và cơ chế vô hiệu hóa khi dữ liệu nguồn thay đổi.
-- **Message queue:** payload chỉ chứa thông tin người tiêu thụ cần, có thể dùng mã tham chiếu thay vì sao chép toàn bộ dữ liệu, có giới hạn retention và xử lý dead-letter queue.
-- **File export/tạm:** nơi lưu rõ ràng, quyền hạn chế, thời hạn tồn tại, liên kết tải hết hạn và dọn dẹp cả trường hợp xử lý lỗi.
+- **Backups:** recovery objectives, copy count, restore permissions, retention period, encryption, and expiration procedures. Do not assume individual records can be immediately deleted from immutable copies.
+- **Caches:** minimal task-specific data, appropriately short TTLs, access restrictions, and invalidation mechanisms when source data changes.
+- **Message queues:** payloads contain only what consumers need, optionally using reference IDs instead of copying full data, with retention limits and dead-letter queue handling.
+- **Exports/temporary files:** explicit storage locations, restricted permissions, lifespan limits, expiring download links, and cleanup even on processing errors.
 
-### 7.7. Khi lưu giữ và xóa
+### 7.7. During retention and deletion
 
-Thiết lập retention theo **mục đích cụ thể** và **nghĩa vụ lưu giữ áp dụng**, phân biệt dữ liệu giao dịch, bản ghi phục vụ đối soát, log an toàn, dữ liệu tạm và dữ liệu phân tích. Thời hạn ngắn hơn có thể giảm thời gian phơi lộ nhưng không được vi phạm yêu cầu giữ hồ sơ bắt buộc.
+Set retention by **specific purpose** and **applicable retention obligations**, distinguishing transaction data, reconciliation records, security logs, temporary data, and analytics data. Shorter periods can reduce exposure time but must not violate mandatory record-keeping requirements.
 
-Khi dữ liệu hết mục đích và nghĩa vụ giữ, cần có hành động xóa, khử nhận dạng hoặc dừng xử lý phù hợp; theo dõi cả bản sao và hệ thống downstream. Với backup bất biến, áp dụng vòng đời hết hạn có thời gian rõ ràng và biện pháp ngăn dữ liệu đã xóa “sống lại” sau khôi phục.
+When data reaches the end of its purpose and retention obligations, execute appropriate deletion, de-identification, or processing stops; track copies and downstream systems. For immutable backups, apply clear time-bounded expiration lifecycles and safeguards preventing deleted data from "resurrecting" after a restore.
 
-## 8. Một mô hình đánh giá tác động trước và sau
+## 8. A before-and-after impact assessment model
 
-Không có phép tính đơn giản nào cho biết số lỗ hổng bị loại bỏ chỉ từ số byte dữ liệu đã xóa. Có thể dùng **ma trận kịch bản** và một bộ chỉ số kiểm chứng để thể hiện thay đổi:
+No simple formula tells how many vulnerabilities are eliminated just from bytes deleted. A **scenario matrix** and verifiable metrics can demonstrate change:
 
-| Chỉ số theo tài sản/kịch bản | Trước | Sau | Ý nghĩa quan sát |
+| Metric by asset/scenario | Before | After | Observed meaning |
 | --- | --- | --- | --- |
-| Số hệ thống giữ dữ liệu liên hệ thật | 6 | 2 | Giảm điểm lưu dữ liệu nhạy cảm |
-| Số nhóm vai trò có quyền export dữ liệu liên hệ | 5 | 1 | Thu hẹp đặc quyền dẫn tới rò rỉ hàng loạt |
-| Số điểm tích hợp nhận toàn bộ đơn hàng | 4 | 1 | Giảm đường truyền payload nhạy cảm |
-| Số dòng dữ liệu thật trong staging | 100.000 | 0 | Loại dữ liệu cá nhân khỏi môi trường ít tin cậy hơn |
-| Thời gian giữ file tạm | Không xác định | TTL 24 giờ theo nhu cầu ví dụ | Giảm cửa sổ phơi lộ của file tạm |
+| Systems holding real contact data | 6 | 2 | Fewer storage points for sensitive data |
+| Role groups permitted to export contact data | 5 | 1 | Narrowed privileges enabling bulk leakage |
+| Integration points receiving full orders | 4 | 1 | Reduced sensitive payload transmission paths |
+| Real data rows in staging | 100,000 | 0 | Removed personal data from less trusted environments |
+| Temporary file retention | Unbounded | 24-hour TTL per example need | Reduced exposure window of temporary files |
 
-**Tất cả số liệu là giả định phục vụ bài học**, không phải benchmark hay chỉ tiêu phổ quát. Trên hệ thống thực, phải lấy số liệu từ kiểm kê, cấu hình, log tạo/xóa và bằng chứng kiểm soát.
+**All figures are hypothetical for instructional purposes**, not benchmarks or universal targets. On real systems, collect metrics from inventories, configurations, creation/deletion logs, and control evidence.
 
-### 8.1. Chấm rủi ro theo tình huống
+### 8.1. Scenario-based risk scoring
 
-Giả sử kịch bản: một tài khoản BI bị chiếm quyền và tải dữ liệu qua chức năng export. Với thang **khả năng xảy ra** và **tác động** từ 1 đến 5:
+Suppose a scenario: a BI account is compromised and downloads data via the export feature. Using **likelihood** and **impact** scales from 1 to 5:
 
-| Trạng thái | Khả năng (L) | Tác động (I) | Điểm L × I |
+| State | Likelihood (L) | Impact (I) | Score L × I |
 | --- | --- | --- | --- |
-| BI có dữ liệu cá nhân đầy đủ và quyền export rộng | 4 | 4 | 16 |
-| BI chỉ giữ tổng hợp theo vùng; quyền export bị giới hạn | 2 | 2 | 4 |
+| BI holds full personal data with broad export permissions | 4 | 4 | 16 |
+| BI holds only regional aggregations; export permissions restricted | 2 | 2 | 4 |
 
-Điểm số này **chỉ là ví dụ giải thích**, cần hiệu chỉnh theo đe dọa, môi trường, khả năng suy luận từ số liệu tổng hợp và hiệu quả kiểm soát thật. Nếu cùng một API nhạy cảm vẫn tồn tại, giảm trường ở BI không xóa được nguy cơ tại API đó. Ngược lại, đôi khi chỉ cần giảm số trường mà tác động đã giảm đáng kể dù khả năng tài khoản bị chiếm không đổi.
+These scores **are illustrative only** and must be calibrated to threats, environment, inference risk from aggregated metrics, and actual control effectiveness. If the same sensitive API still exists, reducing fields in BI does not eliminate risk at that API. Conversely, sometimes simply reducing fields significantly lowers impact even if account compromise likelihood remains unchanged.
 
-Phân loại nhãn của **dữ liệu gốc** tiếp tục dựa trên tác động vốn có. Một bản tổng hợp có thể được đánh giá và gắn nhãn riêng sau khi chứng minh nó không tiết lộ dữ liệu nhạy cảm ở mức cũ.
+Classification labels of **source data** continue to reflect inherent impact. An aggregated dataset can be evaluated and labeled separately after proving it does not expose sensitive data at the previous level.
 
-### 8.2. Bằng chứng cần thu thập
+### 8.2. Evidence to collect
 
-- **Kiểm kê:** số nguồn và bản sao chứa từng loại dữ liệu có phân loại.
-- **Data lineage:** hệ thống nào nhận dữ liệu, qua API hoặc pipeline nào, dưới mục đích nào.
-- **Quyền thực tế:** ai có quyền đọc, tìm kiếm, xuất, khôi phục hoặc chia sẻ.
-- **Chính sách có thực thi:** response DTO, DLP, lọc log, TTL, lịch xóa, yêu cầu phê duyệt và xác minh ở điểm đích.
-- **Kiểm thử:** kiểm tra payload không trả trường thừa, dữ liệu giả trong staging, quyền truy cập bị từ chối, lịch dọn dẹp hoạt động.
-- **Theo dõi thay đổi:** khi thêm trường, đối tác, môi trường, báo cáo hoặc luồng xử lý, có đánh giá lại hay không.
+- **Inventory:** number of sources and copies holding each classified data category.
+- **Data lineage:** which systems receive data, via which APIs or pipelines, under which purpose.
+- **Effective permissions:** who can read, search, export, restore, or share.
+- **Enforced policies:** response DTOs, DLP, log filtering, TTLs, deletion schedules, approval requirements, and destination verification.
+- **Testing:** verifying payloads omit redundant fields, synthetic data in staging, denied access tests, and active cleanup schedules.
+- **Change tracking:** whether re-evaluation occurs when adding fields, partners, environments, reports, or processing flows.
 
-Một chỉ số tốt cho biết **điều gì đã được loại bỏ hoặc giới hạn và chứng cứ ở đâu**. Chỉ báo “100% dữ liệu đã mã hóa” không chứng minh 100% dữ liệu đã được tối thiểu hóa.
+A good metric indicates **what was removed or restricted and where the evidence lies**. An indicator saying "100% of data is encrypted" does not prove 100% of data is minimized.
 
-## 9. Các trade-off cần xử lý đúng
+## 9. Trade-offs to handle properly
 
-### 9.1. Tối thiểu hóa không có nghĩa giữ ít bằng mọi giá
+### 9.1. Minimization does not mean keeping as little as possible at all costs
 
-Quy trình cần đủ dữ liệu để hoàn thành nhiệm vụ, phát hiện gian lận, bảo đảm an toàn, thực hiện yêu cầu pháp lý hoặc xử lý khiếu nại hợp lệ. Cách làm phù hợp là ghi lại **mục đích, căn cứ, thời hạn và chủ thể truy cập** của từng trường. Nếu yêu cầu thay đổi, cập nhật chính sách và đánh giá lại tác động thay vì âm thầm tích lũy thêm dữ liệu.
+Processes need sufficient data to complete tasks, detect fraud, ensure safety, fulfill legal requirements, or handle valid claims. The right approach is documenting **purpose, basis, retention, and accessor** for each field. If requirements change, update the policy and re-assess impact instead of quietly accumulating more data.
 
-### 9.2. Masking không đồng nghĩa dữ liệu biến mất
+### 9.2. Masking does not mean data has disappeared
 
-Che một phần số điện thoại trên màn hình giúp giảm lượng thông tin lộ cho người xem, nhưng database, API hoặc log có thể vẫn giữ giá trị gốc. Muốn giảm bề mặt phơi lộ, cần thiết kế **nơi nào thực sự cần bản gốc**, loại khỏi những nơi không cần, và bảo vệ nơi còn phải giữ.
+Masking part of a phone number on screen reduces information exposed to a viewer, while the database, API, or logs may still hold the raw value. To reduce the exposure surface, design **where raw values are genuinely needed**, strip them where unneeded, and protect where they must remain.
 
-### 9.3. Pseudonymization không tự động thành anonymization
+### 9.3. Pseudonymization does not automatically become anonymization
 
-Thay ID khách bằng mã khác chỉ có tác dụng nhất định nếu vẫn tồn tại bảng ánh xạ hoặc có thể liên kết với dữ liệu ngoài. Băm email, xóa tên hoặc cắt bớt số điện thoại có thể vẫn cho phép đoán và tái nhận dạng. Đánh giá kết quả cần căn cứ bối cảnh, dữ liệu kết hợp, mục tiêu sử dụng và kỹ thuật tấn công thực tế.
+Replacing customer IDs with another code has limited effect if mapping tables remain or linkage with external data is possible. Hashing emails, dropping names, or truncating phone numbers may still allow guessing and re-identification. Outcome evaluation must account for context, combinable data, intended use, and realistic attack techniques.
 
-### 9.4. Sao chép ít hơn đôi khi đổi lấy phụ thuộc vận hành
+### 9.4. Fewer copies sometimes trade off operational dependencies
 
-Loại bản sao khỏi nhiều hệ thống có thể tăng số truy vấn đến nguồn chính hoặc ảnh hưởng tính sẵn sàng. Có thể giải quyết bằng cache ngắn hạn với payload tối thiểu, bộ dữ liệu tổng hợp định kỳ, phân quyền chặt hoặc thiết kế khả năng chịu lỗi thích hợp. Quyết định cuối cùng cần cân bằng **bí mật, toàn vẹn, sẵn sàng, chi phí và thời gian đáp ứng**.
+Removing copies across multiple systems may increase queries against the primary source or affect availability. Address this with short-lived caches carrying minimal payloads, periodic aggregated datasets, strict access controls, or appropriate fault-tolerant design. The final decision must balance **confidentiality, integrity, availability, cost, and latency**.
 
-### 9.5. Xóa sớm cần phối hợp với khả năng điều tra
+### 9.5. Early deletion must align with investigation capabilities
 
-Log điều tra sự cố cần có giá trị vận hành nhưng không nên chứa secret hoặc dữ liệu cá nhân đầy đủ chỉ để “phòng khi cần”. Giữ những sự kiện, thuộc tính và thời hạn thực sự hỗ trợ phát hiện/điều tra; quyền truy cập log phải phù hợp với mức nhạy cảm còn lại.
+Incident investigation logs need operational value without storing secrets or full personal data "just in case." Retain events, attributes, and durations that genuinely support detection/investigation; log access permissions must match the remaining sensitivity level.
 
-## 10. Quy trình triển khai trong một nhóm sản phẩm
+## 10. Implementation workflow in a product team
 
-Đề xuất một vòng thực hiện theo thứ tự:
+A sequential execution cycle is recommended:
 
-1. **Chọn luồng có rủi ro cao:** ví dụ xuất danh sách khách hàng hoặc đồng bộ đơn hàng với BI.
-2. **Vẽ luồng dữ liệu hiện tại:** nguồn, API, database, log, cache, batch, báo cáo, test, backup và bên thứ ba.
-3. **Gắn nhãn từng tài sản:** xác định dữ liệu nhạy cảm, dữ liệu dẫn xuất, khả năng ghép nối và chủ sở hữu.
-4. **Đối chiếu từng trường với mục đích:** có thể bỏ trường, giảm độ chính xác, tính toán tại nguồn hoặc dùng dạng tổng hợp không?
-5. **Giảm phạm vi quyền và bản sao:** phân tách DTO, hạn chế export, giảm bên nhận, ưu tiên dữ liệu giả cho test.
-6. **Thiết lập thời gian tồn tại:** retention cho dữ liệu gốc và từng bản sao; xử lý xóa, backup và tình huống khôi phục.
-7. **Kiểm thử và đo lường:** kiểm tra trường không cần thiết không đi qua các điểm đích; đo lại quyền, luồng, bản sao và các kịch bản rủi ro.
-8. **Đưa vào quy trình thay đổi:** khi thêm trường, mở API, kết nối đối tác hoặc tăng thời gian giữ, phải xét lại mục đích và phê duyệt.
+1. **Select a high-risk flow:** e.g., customer list exports or syncing orders to BI.
+2. **Map the current data flow:** sources, APIs, databases, logs, caches, batches, reports, tests, backups, and third parties.
+3. **Label each asset:** identify sensitive data, derived data, joinability, and owners.
+4. **Match each field against purpose:** can fields be dropped, precision reduced, computed at source, or aggregated?
+5. **Narrow permission scope and copies:** split DTOs, restrict exports, reduce recipients, prioritize synthetic data for testing.
+6. **Establish lifespans:** retention for source data and each copy; handle deletion, backups, and restore scenarios.
+7. **Test and measure:** verify unneeded fields do not reach destinations; re-measure permissions, flows, copies, and risk scenarios.
+8. **Embed in change management:** adding fields, opening APIs, connecting partners, or extending retention must trigger purpose review and approval.
 
-Một **hồ sơ quyết định tối thiểu hóa** có thể dùng bảng sau:
+A **minimization decision record** can use the following table:
 
-| Tài sản/trường | Mục đích | Nhãn | Điểm nhận | Quyết định | Chủ sở hữu và bằng chứng |
+| Asset/field | Purpose | Label | Destination | Decision | Owner and evidence |
 | --- | --- | --- | --- | --- | --- |
-| recipient_phone | Giao hàng | Mật | Đối tác giao nhận | Giữ trong phạm vi đơn được giao | Chủ dữ liệu duyệt, thử nghiệm payload |
-| recipient_phone | Thống kê tháng | Mật | BI | Không chuyển | Kiểm tra schema dashboard |
-| request_body | Chẩn đoán lỗi | Có thể chứa Mật | Log | Loại payload, giữ mã lỗi | Kiểm thử redaction |
-| production_orders | Kiểm thử | Mật | Staging | Thay bằng synthetic dataset | Kiểm tra nguồn dữ liệu test |
-| temp_report_csv | Tải báo cáo | Theo nội dung file | Object storage | TTL theo nghiệp vụ, hạn chế quyền | Cấu hình lifecycle và log xóa |
+| `recipient_phone` | Delivery | Confidential | Shipping partner | Keep within assigned order scope | Data owner approved, payload tested |
+| `recipient_phone` | Monthly stats | Confidential | BI | Do not transfer | Dashboard schema check |
+| `request_body` | Error diagnostics | May contain Confidential | Logs | Drop payload, keep error code | Redaction test |
+| `production_orders` | Testing | Confidential | Staging | Replace with synthetic dataset | Test data source check |
+| `temp_report_csv` | Report download | Per file content | Object storage | Business-based TTL, restricted access | Lifecycle config and deletion logs |
 
-## 11. Bài tập tình huống: một hệ thống đã mã hóa nhưng vẫn phơi lộ nhiều
+## 11. Case exercise: a system encrypted yet still heavily exposed
 
-**Bối cảnh.** Ứng dụng quản lý khách hàng đã mã hóa database. Để tiện tra cứu, hệ thống sao chép toàn bộ hồ sơ sang công cụ hỗ trợ, kho BI, máy chủ staging và các file CSV chia sẻ nội bộ. API xuất danh sách trả tất cả trường; log lưu cả payload mỗi khi lỗi. Các file tạm và dữ liệu staging không có ngày hết hạn. Nhóm cho rằng hệ thống “an toàn vì toàn bộ đường truyền đều dùng HTTPS”.
+**Scenario.** A customer management application encrypts its database. For convenient lookup, the system copies full profiles to a support tool, a BI warehouse, a staging server, and internally shared CSV files. The list export API returns all fields; logs store full payloads on every error. Temporary files and staging data have no expiration dates. The team believes the system is "safe because all traffic uses HTTPS."
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định nơi tăng bề mặt tấn công và nơi tăng blast radius.
-2. Đề xuất ít nhất năm biện pháp tối thiểu hóa có thể kiểm chứng.
-3. Chỉ ra những dữ liệu nào có thể cần tiếp tục tồn tại và vì sao.
-4. Nêu cách đánh giá kết quả sau triển khai mà không chỉ dựa vào dung lượng storage.
+1. Identify where the attack surface increases and where blast radius increases.
+2. Propose at least five verifiable minimization measures.
+3. Indicate which data may still need to exist and why.
+4. State how to evaluate results post-implementation without relying solely on storage volume.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
-- API xuất toàn bộ, quyền tải CSV, nhiều nơi nhận hồ sơ đầy đủ và staging là những đường truy cập/bản sao có thể tăng phơi lộ; log chứa payload và dữ liệu để vô thời hạn làm tăng hậu quả khi sự cố xảy ra.
-- Tách API theo vai trò và mục đích, loại trường thừa khỏi công cụ hỗ trợ; chuyển BI sang dữ liệu tổng hợp phù hợp; dừng log payload, không log secret; thay dữ liệu staging bằng dữ liệu giả; vô hiệu hóa/export có kiểm soát; đặt lifecycle cho CSV, cache, backup và dữ liệu tạm.
-- Hồ sơ giao dịch, thông tin cần đối soát, yêu cầu hỗ trợ và log an toàn vẫn có thể cần được giữ theo căn cứ, mục đích và thời hạn xác định. Mã hóa và HTTPS tiếp tục là kiểm soát cần thiết, nhưng **không thay thế** tối thiểu hóa.
-- Đo số hệ thống chứa dữ liệu gốc, số người/role có quyền export, số endpoint trả dữ liệu cá nhân, số bản sao không có owner/retention, số trường nhạy cảm xuất hiện trong log; chạy kiểm thử payload, quyền truy cập và xóa.
+- Bulk export APIs, CSV download permissions, multiple destinations holding full profiles, and staging are access paths/copies that expand exposure; logs containing payloads and unbounded retention increase incident consequences.
+- Split APIs by role and purpose, strip redundant fields from the support tool; transition BI to appropriate aggregated data; stop logging payloads and never log secrets; replace staging data with synthetic data; disable or strictly control exports; set lifecycles for CSVs, caches, backups, and temporary data.
+- Transaction records, reconciliation info, support requests, and security logs may still need retention under defined bases, purposes, and periods. Encryption and HTTPS remain necessary controls, but **do not replace** minimization.
+- Measure systems holding raw data, users/roles with export rights, endpoints returning personal data, copies lacking owner/retention, and sensitive fields appearing in logs; run payload, access, and deletion tests.
 
-## 12. Checklist đánh giá minimization có thực sự giảm rủi ro
+## 12. Checklist to evaluate whether minimization truly reduces risk
 
-- [ ] Mọi tập dữ liệu có **mục đích cụ thể**, người chịu trách nhiệm và nhãn phân loại.
-- [ ] Mỗi trường thu thập có lý do nghiệp vụ; đã xem xét phương án chỉ lưu kết quả dẫn xuất hoặc độ chi tiết thấp hơn.
-- [ ] API chỉ trả các trường và bản ghi được phép; quyền được kiểm tra tại server.
-- [ ] Các bản sao, export, tích hợp và bên nhận được kiểm kê và giới hạn phạm vi.
-- [ ] Log và tracing không chứa payload hoặc secret không cần thiết.
-- [ ] Môi trường test mặc định dùng dữ liệu giả và secret thử nghiệm.
-- [ ] BI/analytics nhận dữ liệu tổng hợp hoặc đã đánh giá lại khả năng tái nhận dạng.
-- [ ] Retention và quy trình xóa bao phủ database, cache, file, queue, đối tác và backup theo chính sách.
-- [ ] Đã kiểm thử chứng minh biện pháp hoạt động và đo các thay đổi về phơi lộ.
-- [ ] Có sự kiện buộc đánh giá lại khi thêm trường, thay mục đích, đối tác, luồng hoặc nơi lưu.
+- [ ] Every dataset has a **specific purpose**, accountable owner, and classification label.
+- [ ] Every collected field has a business justification; options to store only derived results or lower granularity were evaluated.
+- [ ] APIs return only authorized fields and records; permissions are verified server-side.
+- [ ] Copies, exports, integrations, and recipients are inventoried and scope-limited.
+- [ ] Logs and traces contain no unnecessary payloads or secrets.
+- [ ] Test environments use synthetic data and test secrets by default.
+- [ ] BI/analytics receive aggregated data or have re-evaluated re-identification risk.
+- [ ] Retention and deletion processes cover databases, caches, files, queues, partners, and backups per policy.
+- [ ] Tests prove controls work and measure reductions in exposure.
+- [ ] Change triggers enforce re-evaluation when adding fields, changing purposes, partners, flows, or storage locations.
 
-**Ghi nhớ:** tối thiểu hóa dữ liệu là biện pháp giảm rủi ro ngay từ thiết kế: **dữ liệu không thu sẽ không cần bảo vệ trong hệ thống đó; dữ liệu không sao chép sẽ không bị lộ từ bản sao ấy; dữ liệu đã xóa đúng cách sẽ không tiếp tục tạo phơi lộ tại nơi lưu cũ**. Tuy nhiên, dữ liệu còn cần thiết vẫn phải được phân loại, cấp quyền, bảo vệ khi lưu/truyền, giám sát và quản lý sự cố. Hiệu quả đến từ việc kết hợp **classification, minimization và kiểm soát kỹ thuật** trên toàn bộ vòng đời.
+**Takeaway:** data minimization reduces risk by design: **uncollected data needs no protection in that system; uncopied data cannot leak from that copy; properly deleted data creates no ongoing exposure at the old storage location**. However, necessary remaining data must still be classified, access-controlled, protected in storage/transit, monitored, and incident-managed. Effectiveness comes from combining **classification, minimization, and technical controls** across the entire lifecycle.

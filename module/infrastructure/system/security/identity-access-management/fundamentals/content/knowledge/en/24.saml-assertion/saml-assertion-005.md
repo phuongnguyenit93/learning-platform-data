@@ -1,28 +1,28 @@
 # Authentication statement
 
-## 1. Authentication statement là gì?
+## 1. What is an authentication statement?
 
-Trong SAML 2.0, **authentication statement** là phát biểu của bên phát hành assertion về một sự kiện xác thực đã diễn ra đối với chủ thể. Phần tử XML tương ứng là `AuthnStatement`.
+In SAML 2.0, an **authentication statement** is a claim by the assertion issuer about an authentication event that took place for the subject. The corresponding XML element is `AuthnStatement`.
 
-Trong mô hình đăng nhập liên kết thông dụng, Identity Provider (IdP) xác thực người dùng và phát hành assertion. Service Provider (SP) tiếp nhận assertion, xác minh theo quan hệ tin cậy đã cấu hình, rồi sử dụng authentication statement để biết người dùng đã được xác thực khi nào và trong ngữ cảnh nào.
+In a typical federated sign-in model, the Identity Provider (IdP) authenticates the user and issues an assertion. The Service Provider (SP) receives the assertion, verifies it against the configured trust relationship, and uses the authentication statement to know when and in what context the user was authenticated.
 
-Ví dụ, nhân viên đăng nhập vào cổng nhân sự bằng tài khoản doanh nghiệp. IdP xác nhận rằng chủ thể `employee-1842` đã được xác thực lúc 08:00 UTC bằng một ngữ cảnh xác thực cụ thể. Cổng nhân sự không cần nhận mật khẩu của nhân viên; nó dựa vào assertion hợp lệ của IdP và chính sách cục bộ để quyết định có thiết lập phiên hay không.
+For example, an employee signs in to an HR portal with an enterprise account. The IdP confirms that subject `employee-1842` was authenticated at 08:00 UTC using a specific authentication context. The HR portal does not need to receive the employee's password; it relies on the IdP's valid assertion and local policy to decide whether to establish a session.
 
-Authentication statement không tự cấp quyền duyệt lương hoặc quản lý tài khoản. Nó cung cấp thông tin về xác thực; SP vẫn phải thực hiện kiểm soát quyền truy cập phù hợp với ứng dụng.
+An authentication statement does not automatically grant permission to approve payroll or manage accounts. It provides information about authentication; the SP must still enforce access controls appropriate for the application.
 
-## 2. Vị trí trong SAML assertion
+## 2. Position in a SAML assertion
 
-Một SAML assertion có thể chứa chủ thể, điều kiện sử dụng và các statement. Những loại statement cần phân biệt gồm:
+A SAML assertion can contain a subject, conditions of use, and statements. The statement types to distinguish include:
 
-| Thành phần | Câu hỏi được trả lời |
+| Element | Question answered |
 |---|---|
-| `Subject` | Assertion nói về chủ thể nào? |
-| `Conditions` | Assertion chỉ được sử dụng trong những giới hạn nào? |
-| `AuthnStatement` | Sự kiện xác thực nào đã diễn ra với chủ thể? |
-| `AttributeStatement` | Bên phát hành cung cấp những thuộc tính nào về chủ thể? |
-| `AuthzDecisionStatement` | Bên phát hành đưa ra quyết định ủy quyền nào đối với tài nguyên và hành động? |
+| `Subject` | Which subject is the assertion about? |
+| `Conditions` | Within what constraints may the assertion be used? |
+| `AuthnStatement` | What authentication event occurred for the subject? |
+| `AttributeStatement` | What attributes about the subject does the issuer provide? |
+| `AuthzDecisionStatement` | What authorization decision does the issuer render for a resource and action? |
 
-Trong SSO, authentication statement thường được sử dụng cùng thông tin chủ thể và có thể kèm các thuộc tính như phòng ban hoặc nhóm. Không phải mọi loại statement đều xuất hiện trong mọi assertion hoặc mọi hồ sơ tích hợp.
+In SSO, the authentication statement is typically used alongside subject information and may accompany attributes such as department or groups. Not every statement type appears in every assertion or every integration profile.
 
 ```text
 SAML Response
@@ -32,18 +32,18 @@ SAML Response
     ├── Conditions
     ├── AuthnStatement
     │   ├── AuthnInstant
-    │   ├── SessionIndex, nếu có
-    │   ├── SessionNotOnOrAfter, nếu có
-    │   ├── SubjectLocality, nếu có
+    │   ├── SessionIndex, if present
+    │   ├── SessionNotOnOrAfter, if present
+    │   ├── SubjectLocality, if present
     │   └── AuthnContext
-    └── AttributeStatement, nếu có
+    └── AttributeStatement, if present
 ```
 
-Sơ đồ lược bỏ chữ ký và các chi tiết khác để thể hiện vị trí của `AuthnStatement`. Một authentication statement đứng riêng không phải một phản hồi đăng nhập SAML hoàn chỉnh có thể chấp nhận trong môi trường thật.
+The diagram omits signatures and other details to show the position of `AuthnStatement`. A standalone authentication statement is not a complete SAML sign-in response acceptable in a real environment.
 
-## 3. Cấu trúc của AuthnStatement
+## 3. Structure of AuthnStatement
 
-Ví dụ XML rút gọn:
+Abbreviated XML example:
 
 ```xml
 <saml:AuthnStatement
@@ -60,138 +60,138 @@ Ví dụ XML rút gọn:
 </saml:AuthnStatement>
 ```
 
-Các thời điểm và định danh trong ví dụ là dữ liệu minh họa. Phần tử này chưa có assertion bao ngoài, subject, điều kiện sử dụng hay bằng chứng chữ ký cần thiết của một phản hồi đăng nhập thực tế.
+Timestamps and identifiers in the example are illustrative data. This element lacks the enclosing assertion, subject, usage conditions, or signature proof required for an actual sign-in response.
 
-| Trường hoặc phần tử | Ý nghĩa | Sự hiện diện trong AuthnStatement |
+| Field or element | Meaning | Presence in AuthnStatement |
 |---|---|---|
-| `AuthnInstant` | Thời điểm sự kiện xác thực diễn ra | Bắt buộc |
-| `SessionIndex` | Tham chiếu tới phiên xác thực do bên phát hành quản lý | Tùy chọn |
-| `SessionNotOnOrAfter` | Mốc mà phiên được mô tả không còn được coi là hợp lệ | Tùy chọn |
-| `SubjectLocality` | Thông tin địa chỉ mạng hoặc DNS về nơi xác thực | Tùy chọn |
-| `AuthnContext` | Ngữ cảnh của sự kiện xác thực | Bắt buộc |
+| `AuthnInstant` | Timestamp when the authentication event occurred | Required |
+| `SessionIndex` | Reference to the authentication session managed by the issuer | Optional |
+| `SessionNotOnOrAfter` | Instant after which the described session is no longer considered valid | Optional |
+| `SubjectLocality` | Network address or DNS information about where authentication occurred | Optional |
+| `AuthnContext` | Context of the authentication event | Required |
 
-Tên trường phân biệt chữ hoa và chữ thường. `AuthnInstant` là thuộc tính của `AuthnStatement`, không phải một thuộc tính người dùng nằm trong `AttributeStatement`.
+Field names are case-sensitive. `AuthnInstant` is an attribute of `AuthnStatement`, not a user attribute inside `AttributeStatement`.
 
-## 4. AuthnInstant: thời điểm xác thực
+## 4. AuthnInstant: time of authentication
 
-### 4.1. Khác với thời điểm phát hành assertion
+### 4.1. Different from assertion issuance time
 
-`AuthnInstant` cho biết sự kiện xác thực được mô tả diễn ra lúc nào. `IssueInstant` trên assertion cho biết assertion được phát hành lúc nào. Hai thời điểm có thể khác nhau.
+`AuthnInstant` indicates when the described authentication event occurred. `IssueInstant` on the assertion indicates when the assertion was issued. The two timestamps may differ.
 
-Ví dụ:
+Example:
 
-| Sự kiện | Thời điểm UTC |
+| Event | UTC timestamp |
 |---|---|
-| Người dùng xác thực tại IdP | 08:00 |
-| Người dùng truy cập ứng dụng A và nhận assertion | 08:05 |
-| Người dùng tiếp tục truy cập ứng dụng B bằng phiên SSO sẵn có | 08:25 |
+| User authenticates at IdP | 08:00 |
+| User accesses application A and receives assertion | 08:05 |
+| User continues to access application B using existing SSO session | 08:25 |
 
-Assertion cho ứng dụng B có thể được phát hành lúc 08:25 nhưng vẫn mô tả sự kiện xác thực lúc 08:00. Nhận một assertion mới không tự chứng minh người dùng vừa nhập lại mật khẩu hoặc vừa thực hiện MFA.
+The assertion for application B may be issued at 08:25 while still describing the authentication event at 08:00. Receiving a new assertion does not automatically prove the user just re-entered a password or just performed MFA.
 
-### 4.2. Liên quan tới độ mới của xác thực
+### 4.2. Relation to authentication freshness
 
-Một ứng dụng có thể yêu cầu xác thực đủ mới trước khi cho phép thao tác nhạy cảm. Khi đó, nó cần đánh giá thời điểm xác thực cùng chính sách tương ứng, thay vì chỉ xem assertion còn hạn hay không.
+An application may require sufficiently fresh authentication before allowing sensitive operations. In that case, it must evaluate the authentication timestamp alongside the corresponding policy, rather than only checking whether the assertion is still valid.
 
 ```text
-Tuổi của sự kiện xác thực
-    = thời điểm đánh giá của SP - AuthnInstant
+Age of authentication event
+    = SP evaluation time - AuthnInstant
 ```
 
-Đây là một phép tính hỗ trợ chính sách. SP còn cần xử lý sai lệch đồng hồ có giới hạn, định dạng thời gian và các điều kiện của hồ sơ SAML đang dùng. Không tự chấp nhận một thời điểm xác thực bất hợp lý trong tương lai bằng cách mở rộng khoảng dung sai tùy ý.
+This is a calculation that supports policy. The SP must also handle bounded clock skew, time formatting, and conditions of the SAML profile in use. Do not automatically accept an unreasonable authentication timestamp in the future by widening the tolerance window arbitrarily.
 
-Nếu yêu cầu xác thực lại chưa được đáp ứng, ứng dụng có thể khởi tạo luồng xác thực mới theo cấu hình hỗ trợ. Không sửa `AuthnInstant` trong assertion để làm cho sự kiện trông mới hơn.
+If the re-authentication requirement is not met, the application can initiate a new authentication flow per supported configuration. Do not modify `AuthnInstant` in the assertion to make the event look fresher.
 
-## 5. AuthnContext: xác thực trong ngữ cảnh nào?
+## 5. AuthnContext: in what context was authentication performed?
 
-`AuthnContext` mô tả ngữ cảnh xác thực mà IdP đưa ra. Một cách biểu diễn thường gặp là `AuthnContextClassRef`, tham chiếu tới một lớp ngữ cảnh bằng URI.
+`AuthnContext` describes the authentication context provided by the IdP. A common representation is `AuthnContextClassRef`, referencing a context class by URI.
 
-Ví dụ `PasswordProtectedTransport` biểu thị một lớp ngữ cảnh liên quan tới xác thực bằng mật khẩu qua kênh truyền được bảo vệ theo định nghĩa của lớp đó. Nó không tự chứng minh người dùng đã thực hiện hai yếu tố xác thực, và cũng không mô tả đầy đủ mọi biện pháp bảo vệ của hạ tầng IdP.
+For example, `PasswordProtectedTransport` denotes a context class related to password authentication over a protected transport according to that class's definition. It does not prove on its own that the user performed two-factor authentication, nor does it fully describe all protections of the IdP infrastructure.
 
-SAML còn cho phép những cách biểu diễn ngữ cảnh khác như khai báo hoặc tham chiếu khai báo. Vì vậy, không giả định mọi `AuthnContext` hợp lệ đều chỉ có duy nhất một cách biểu diễn mà ứng dụng tự viết mã để đọc.
+SAML also permits other context representations such as declarations or declaration references. Therefore, do not assume every valid `AuthnContext` uses only a single representation that application code parses manually.
 
-### 5.1. Không suy diễn MFA từ một tên bất kỳ
+### 5.1. Do not infer MFA from an arbitrary name
 
-Một số liên kết sử dụng lớp ngữ cảnh hoặc URI riêng theo thỏa thuận để thể hiện mức xác thực mạnh hơn. SP cần biết rõ:
+Some federations use agreed context classes or custom URIs to express stronger authentication levels. The SP needs to know clearly:
 
-- Giá trị nào được IdP phát hành và cam kết với ý nghĩa gì.
-- Chính sách tại IdP có thực sự bảo đảm điều kiện đó hay không.
-- Những giá trị nào được ứng dụng chấp nhận cho từng hoạt động.
-- Cách xử lý khi ngữ cảnh không có, không hiểu được hoặc không đáp ứng yêu cầu.
+- Which values are issued by the IdP and committed with what meaning.
+- Whether policy at the IdP actually enforces that condition.
+- Which values are accepted by the application for each operation.
+- How to handle cases where the context is absent, unrecognized, or fails requirements.
 
-Không tìm một chuỗi chứa chữ `MFA` rồi mặc định đó là bằng chứng xác thực nhiều yếu tố có thể tin cậy. Giá trị chỉ có ý nghĩa khi được phát hành trong thông điệp đã xác minh và nằm trong quan hệ tin cậy, chính sách đã thống nhất.
+Do not look for a string containing `MFA` and assume it is trustworthy proof of multi-factor authentication. A value only has meaning when issued in a verified message and within an agreed trust relationship and policy.
 
-### 5.2. Quan hệ với RequestedAuthnContext
+### 5.2. Relationship with RequestedAuthnContext
 
-SP có thể gửi `RequestedAuthnContext` trong `AuthnRequest` để biểu đạt yêu cầu về ngữ cảnh xác thực. IdP xử lý yêu cầu theo khả năng và hồ sơ tích hợp, rồi phản hồi kết quả tương ứng.
+The SP can send `RequestedAuthnContext` in `AuthnRequest` to express requirements for the authentication context. The IdP processes the request according to its capabilities and integration profile, then returns the corresponding result.
 
-SP cần kiểm tra ngữ cảnh thực sự được trả về có đáp ứng chính sách hay không. Không coi việc mình đã yêu cầu một ngữ cảnh là bằng chứng IdP chắc chắn đã thực hiện thành công.
+The SP must check whether the context actually returned satisfies policy. Do not treat having requested a context as proof that the IdP certainly satisfied it.
 
-Các cách so sánh ngữ cảnh, chẳng hạn `exact` hoặc `minimum`, phải được hiểu theo quy tắc của hồ sơ và quan hệ tích hợp. Không so sánh URI theo thứ tự chữ cái hoặc tự quy đổi mọi lớp thành một thang điểm mạnh yếu chung.
+Context comparison methods, such as `exact` or `minimum`, must be understood according to the rules of the profile and integration relationship. Do not compare URIs alphabetically or convert all classes into a generic strength scale on your own.
 
-### 5.3. ForceAuthn không đồng nghĩa với MFA
+### 5.3. ForceAuthn is not synonymous with MFA
 
-`ForceAuthn` trong yêu cầu xác thực liên quan tới việc yêu cầu IdP xác thực lại thay vì chỉ dựa vào phiên xác thực trước đó. Nó không tự quy định phải sử dụng hai yếu tố hay một phương thức cụ thể.
+`ForceAuthn` in an authentication request relates to asking the IdP to re-authenticate rather than relying solely on a prior authentication session. It does not specify using two factors or a particular method on its own.
 
-Nếu ứng dụng cần cả độ mới và mức xác thực thích hợp, nó phải thiết kế yêu cầu và kiểm tra kết quả cho cả hai điều kiện. Chỉ nhìn `AuthnInstant` mới hoặc chỉ nhìn tên ngữ cảnh đều chưa đủ cho mọi trường hợp.
+If an application needs both freshness and an appropriate authentication level, it must design the request and check the result for both conditions. Looking only at a fresh `AuthnInstant` or only at a context name is insufficient for all cases.
 
-## 6. SessionIndex và phiên xác thực
+## 6. SessionIndex and authentication sessions
 
-`SessionIndex` là một tham chiếu tới phiên được IdP mô tả. Nó có thể được sử dụng trong phối hợp quản lý phiên, bao gồm các luồng Single Logout khi triển khai hỗ trợ.
+`SessionIndex` is a reference to a session described by the IdP. It can be used in coordinating session management, including Single Logout flows when supported by the deployment.
 
-Không nên xem `SessionIndex` là:
+`SessionIndex` should not be treated as:
 
-- Session cookie của ứng dụng SP.
-- Một access token có thể gửi tới API.
-- Một credential chứng minh bên gửi là người dùng.
-- Một định danh toàn cục có thể đối chiếu giữa mọi IdP mà không có ngữ cảnh.
+- The SP application's session cookie.
+- An access token that can be sent to an API.
+- A credential proving the sender is the user.
+- A global identifier that can be matched across all IdPs without context.
 
-Khi lưu dữ liệu phiên liên kết, ứng dụng cần giữ ngữ cảnh cần thiết như issuer, định danh chủ thể và session index nếu có. Một mình giá trị session index không đủ để xác định an toàn mọi phiên hoặc mọi người dùng.
+When storing federated session data, the application needs to retain necessary context such as issuer, subject identifier, and session index if present. A session index value alone is insufficient to safely identify all sessions or all users.
 
-`SessionIndex` là tùy chọn trong authentication statement. Khả năng đăng xuất liên kết còn phụ thuộc metadata, endpoint, binding, thông điệp logout và chính sách của từng bên. Có trường này không đồng nghĩa Single Logout đã hoạt động đầy đủ.
+`SessionIndex` is optional in an authentication statement. Federated logout capability also depends on metadata, endpoints, bindings, logout messages, and each party's policies. Having this field does not mean Single Logout is fully operational.
 
-## 7. Phân biệt các mốc thời gian
+## 7. Distinguishing timestamps
 
-Trong một luồng SAML SSO, nhiều mốc thời gian có thể cùng xuất hiện nhưng giới hạn những đối tượng khác nhau:
+In a SAML SSO flow, multiple timestamps can appear together while constraining different objects:
 
-| Mốc thời gian | Đối tượng hoặc ý nghĩa chính |
+| Timestamp | Primary object or meaning |
 |---|---|
-| `AuthnStatement.AuthnInstant` | Thời điểm sự kiện xác thực |
-| `Assertion.IssueInstant` | Thời điểm assertion được phát hành |
-| `Conditions.NotBefore` | Giới hạn sớm của việc sử dụng assertion theo điều kiện |
-| `Conditions.NotOnOrAfter` | Giới hạn cuối của việc sử dụng assertion theo điều kiện |
-| `SubjectConfirmationData.NotOnOrAfter` | Giới hạn thời gian của dữ liệu xác nhận chủ thể tương ứng |
-| `AuthnStatement.SessionNotOnOrAfter` | Giới hạn phiên xác thực được statement mô tả |
-| Thời hạn session cục bộ của SP | Do ứng dụng quản lý theo chính sách và hồ sơ liên kết |
+| `AuthnStatement.AuthnInstant` | Time of the authentication event |
+| `Assertion.IssueInstant` | Time the assertion was issued |
+| `Conditions.NotBefore` | Earliest boundary for using the assertion under conditions |
+| `Conditions.NotOnOrAfter` | Final boundary for using the assertion under conditions |
+| `SubjectConfirmationData.NotOnOrAfter` | Time limit of the corresponding subject confirmation data |
+| `AuthnStatement.SessionNotOnOrAfter` | Limit of the authentication session described by the statement |
+| SP local session lifetime | Managed by the application per policy and federation profile |
 
-`NotOnOrAfter` có nghĩa tại thời điểm đó hoặc sau đó, điều kiện tương ứng không còn được đáp ứng. Cần xử lý dung sai đồng hồ theo chính sách rõ ràng, không coi mọi mốc thời gian là một trường hết hạn chung rồi bỏ các kiểm tra còn lại.
+`NotOnOrAfter` means at or after that time, the corresponding condition is no longer met. Clock tolerance must be handled according to clear policy; do not treat all timestamps as a single generic expiration field while skipping the remaining checks.
 
-Một assertion có thể chỉ được chấp nhận trong vài phút để thiết lập phiên, trong khi phiên ứng dụng có vòng đời riêng. Ngược lại, một phiên ứng dụng còn cookie không bảo đảm sự kiện xác thực ban đầu vẫn đủ mới cho một hành động đặc quyền.
+An assertion may only be accepted for a few minutes to establish a session, while the application session has its own lifecycle. Conversely, an application session still having a cookie does not guarantee the initial authentication event remains fresh enough for a privileged action.
 
-SP cần xử lý `SessionNotOnOrAfter` theo hồ sơ và chính sách đã thỏa thuận, đồng thời kiểm soát phiên cục bộ của mình. Không lấy thời hạn assertion làm thời gian được phép tái gửi assertion, và không dùng việc assertion mới phát hành để tự kéo dài vô hạn phiên đã có.
+The SP must handle `SessionNotOnOrAfter` according to the agreed profile and policy, while controlling its local session. Do not treat the assertion expiration as the period allowed for resending the assertion, and do not use newly issued assertions to indefinitely extend an existing session.
 
-## 8. SubjectLocality: thông tin hỗ trợ, không phải bằng chứng thiết bị
+## 8. SubjectLocality: supporting info, not device proof
 
-`SubjectLocality` có thể cung cấp thông tin như địa chỉ IP hoặc tên DNS liên quan tới nơi chủ thể được xác thực.
+`SubjectLocality` can provide information such as an IP address or DNS name related to where the subject was authenticated.
 
-Thông tin này có thể hữu ích cho quan sát hoặc đánh giá rủi ro, nhưng không mặc định là địa chỉ mà SP đang nhìn thấy ở callback. IdP và SP có thể nằm sau proxy, người dùng có thể đổi mạng, và nhiều thiết bị có thể chia sẻ một địa chỉ NAT.
+This information can be useful for observability or risk evaluation, but it is not guaranteed to be the address the SP sees at the callback. The IdP and SP may sit behind proxies, the user may change networks, and multiple devices may share a NAT address.
 
-Không cấp quyền quản trị chỉ vì một địa chỉ được xem là nội bộ xuất hiện trong statement. SP phải đánh giá nguồn dữ liệu, ý nghĩa đã thỏa thuận và chính sách liên quan; sự hiện diện của địa chỉ không chứng minh thiết bị đã được quản lý hoặc người dùng đã đáp ứng MFA.
+Do not grant administrative privileges just because an address considered internal appears in the statement. The SP must evaluate the data source, agreed semantics, and related policy; the presence of an address does not prove a device is managed or that the user satisfied MFA.
 
-## 9. SP sử dụng authentication statement như thế nào?
+## 9. How does the SP use the authentication statement?
 
-Xử lý `AuthnStatement` nằm trong quá trình xác minh toàn bộ phản hồi SAML theo hồ sơ sử dụng. Nó không phải bước tách một đoạn XML bất kỳ rồi tin nội dung.
+Processing `AuthnStatement` sits within verifying the entire SAML response according to the profile in use. It is not a step of extracting an arbitrary XML snippet and trusting its contents.
 
-Một trình tự khái niệm cho SSO do SP khởi tạo:
+A conceptual sequence for SP-initiated SSO:
 
-1. Tìm yêu cầu xác thực đang chờ và cấu hình IdP tương ứng.
-2. Phân tích thông điệp bằng thành phần SAML/XML được cấu hình an toàn.
-3. Kiểm tra nguồn phát hành và chữ ký theo metadata, khóa tin cậy cùng chính sách của liên kết.
-4. Kiểm tra trạng thái phản hồi, audience, địa chỉ đích, recipient, tương quan yêu cầu và subject confirmation theo hồ sơ áp dụng.
-5. Kiểm tra các giới hạn thời gian, ID đã được sử dụng và những điều kiện cần thiết để chống replay.
-6. Đọc authentication statement từ chính assertion đã được xác minh; đánh giá thời điểm và ngữ cảnh xác thực theo yêu cầu của ứng dụng.
-7. Ánh xạ chủ thể tới danh tính cục bộ một cách có kiểm soát, thiết lập phiên và kiểm tra quyền nghiệp vụ.
+1. Locate the pending authentication request and corresponding IdP configuration.
+2. Parse the message using a securely configured SAML/XML component.
+3. Verify issuer and signature against metadata, trusted keys, and federation policy.
+4. Check response status, audience, destination, recipient, request correlation, and subject confirmation per applicable profile.
+5. Check time limits, previously used IDs, and conditions needed to prevent replay.
+6. Read the authentication statement from the exact verified assertion; evaluate authentication timestamp and context against application requirements.
+7. Map the subject to a local identity in a controlled manner, establish a session, and check business permissions.
 
-Thứ tự nội bộ cụ thể phụ thuộc thư viện, nhưng phiên người dùng chỉ được thiết lập sau khi các kiểm tra cần thiết thành công.
+The exact internal order depends on the library, but the user session must only be established after required checks succeed.
 
 ```text
 validatedAssertion = validateSamlResponseUsingTrustedConfiguration(response)
@@ -206,56 +206,56 @@ requireAccountAllowedToSignIn(account)
 session = establishLocalSession(account, authnStatement)
 ```
 
-Đây là mã giả minh họa trách nhiệm, không phải bộ xác minh SAML hoàn chỉnh. Không triển khai bằng cách dùng XPath tùy ý lấy `AuthnStatement` đầu tiên mà bỏ qua việc assertion nào đã được chữ ký bảo vệ.
+This is pseudocode illustrating responsibilities, not a complete SAML verifier. Do not implement this by using arbitrary XPath to pick the first `AuthnStatement` while ignoring which assertion was protected by the signature.
 
-Nếu một assertion có nhiều statement hoặc thông điệp có nhiều assertion, SP phải áp dụng chính sách xử lý đã xác định. Không chọn tùy ý statement có vẻ mới nhất hoặc mạnh nhất mà không xét chủ thể, ngữ cảnh và đối tượng đã xác minh.
+If an assertion has multiple statements or a message has multiple assertions, the SP must apply a defined processing policy. Do not arbitrarily choose the statement that looks newest or strongest without considering the subject, context, and verified object.
 
-## 10. Chữ ký, mã hóa và giới hạn tin cậy
+## 10. Signatures, encryption, and trust boundaries
 
-### 10.1. Chữ ký phải bảo vệ đúng dữ liệu được sử dụng
+### 10.1. Signatures must protect the exact data being used
 
-Thông tin xác thực chỉ đáng tin khi nằm trong thông điệp được xác minh theo chính sách liên kết. Một lỗi nguy hiểm là xác minh chữ ký trên một phần tử nhưng đọc danh tính hoặc authentication statement từ một phần tử khác do kẻ tấn công đưa vào.
+Authentication information is only trustworthy when located inside a message verified according to federation policy. A dangerous flaw is verifying the signature on one element while reading the identity or authentication statement from another element injected by an attacker.
 
-Đây là lý do cần thư viện xử lý SAML đúng cách, kiểm tra cấu trúc và liên kết rõ dữ liệu được sử dụng với đối tượng đã xác minh. Không tự giải quyết bằng cách chỉ kiểm tra trong XML có xuất hiện một phần tử `Signature` hay không.
+This is why a proper SAML processing library is required, checking structure and clearly binding used data to the verified object. Do not solve this merely by checking whether a `Signature` element appears somewhere in the XML.
 
-### 10.2. Mã hóa không thay thế kiểm tra nguồn phát hành
+### 10.2. Encryption does not replace issuer verification
 
-Một assertion được mã hóa giúp bảo vệ tính bí mật cho bên nhận dự kiến theo cơ chế sử dụng. Việc giải mã thành công không tự thay cho xác minh tính toàn vẹn, nhà phát hành, audience và các điều kiện khác.
+An encrypted assertion helps protect confidentiality for the intended recipient under the mechanism used. Successful decryption does not replace verifying integrity, issuer, audience, and other conditions.
 
-Tương tự, một chứng chỉ được nhúng trong thông điệp không tự trở thành khóa tin cậy chỉ vì nó có thể xác minh chữ ký. Nguồn tin cậy phải đến từ metadata hoặc cấu hình đã được quản lý phù hợp.
+Similarly, a certificate embedded in a message does not become a trusted key merely because it can verify a signature. The source of trust must come from appropriately managed metadata or configuration.
 
-### 10.3. Authentication statement không phải quyền truy cập
+### 10.3. Authentication statement is not access permission
 
-Một statement cho biết người dùng đã xác thực theo ngữ cảnh được chấp nhận chưa đủ để cho phép xem lương hoặc cấp quyền quản trị. SP còn phải kiểm tra trạng thái tài khoản, tenant, vai trò, thuộc tính và chính sách trên hành động cụ thể.
+A statement indicating the user authenticated under an accepted context is insufficient to allow viewing salaries or granting administrative rights. The SP must also check account status, tenant, roles, attributes, and policy on the specific action.
 
-Việc tự tạo tài khoản khi đăng nhập liên kết cũng là quyết định vòng đời danh tính riêng. Không tự cấp quyền rộng chỉ vì một assertion có chủ thể chưa từng xuất hiện trong cơ sở dữ liệu cục bộ.
+Automatically creating accounts on federated sign-in is also a separate identity lifecycle decision. Do not automatically grant broad permissions simply because an assertion has a subject that has never appeared in the local database.
 
-## 11. Tình huống: SSO có sẵn nhưng thao tác cần xác thực mới
+## 11. Scenario: SSO exists but operation needs fresh authentication
 
-Lan xác thực tại IdP lúc 08:00. Lúc 08:25, Lan mở cổng quản trị và IdP phát hành một assertion dựa trên phiên SSO đang có. Authentication statement vẫn có thể ghi `AuthnInstant` là 08:00.
+Lan authenticates at the IdP at 08:00. At 08:25, Lan opens the admin portal and the IdP issues an assertion based on the existing SSO session. The authentication statement may still record `AuthnInstant` as 08:00.
 
-Cổng cho phép xem trang tổng quan nhưng quy định việc cấp đặc quyền phải dựa trên xác thực mới trong một khoảng thời gian ngắn do tổ chức lựa chọn, đồng thời cần ngữ cảnh xác thực đáp ứng yêu cầu bổ sung.
+The portal allows viewing the dashboard, but stipulates that granting privileges must be based on fresh authentication within a short period chosen by the organization, and also requires an authentication context meeting additional requirements.
 
-Khi Lan chọn cấp đặc quyền, ứng dụng không được kết luận rằng assertion phát hành lúc 08:25 có nghĩa Lan vừa xác thực lại. Nó cần đánh giá cả `AuthnInstant` và `AuthnContext`, rồi thực hiện luồng yêu cầu phù hợp nếu chưa đáp ứng.
+When Lan chooses to grant privileges, the application must not conclude that an assertion issued at 08:25 means Lan just re-authenticated. It must evaluate both `AuthnInstant` and `AuthnContext`, then initiate the appropriate request flow if unmet.
 
-Sau khi nhận assertion mới, ứng dụng xác minh toàn bộ thông điệp và kết quả thực tế. Nếu IdP không cung cấp được ngữ cảnh cần thiết hoặc thời điểm xác thực không đạt chính sách, hành động cấp đặc quyền phải bị từ chối hoặc chuyển sang quy trình xử lý được phê duyệt.
+After receiving the new assertion, the application verifies the full message and actual result. If the IdP cannot provide the required context or the authentication timestamp fails policy, the privilege-granting action must be denied or routed to an approved handling process.
 
-Tình huống này phân biệt ba câu hỏi độc lập: người dùng là ai, lần xác thực có đáp ứng yêu cầu hay không, và người dùng có quyền thực hiện hành động hay không.
+This scenario distinguishes three independent questions: who the user is, whether the authentication satisfies requirements, and whether the user is authorized to perform the action.
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common mistakes and diagnosis
 
-| Lỗi hoặc hiện tượng | Vấn đề | Hướng xử lý |
+| Mistake or symptom | Issue | Remediation direction |
 |---|---|---|
-| Dùng `IssueInstant` làm thời điểm người dùng xác thực | Nhầm phát hành assertion với sự kiện xác thực | Đọc `AuthnInstant` từ statement đã xác minh |
-| Coi mọi `AuthnContext` là MFA | Đánh giá sai mức xác thực | Ánh xạ giá trị theo thỏa thuận và chính sách thực tế |
-| Bật `ForceAuthn` rồi bỏ kiểm tra kết quả | Yêu cầu gửi đi không phải bằng chứng đã đáp ứng | Đánh giá thời điểm và ngữ cảnh được trả về |
-| Dùng `SessionIndex` như credential | Nhầm tham chiếu phiên với bằng chứng truy cập | Chỉ dùng trong đúng cơ chế quản lý phiên liên kết |
-| Coi session SP và session IdP là một | Đăng xuất hoặc hết hạn không đạt kỳ vọng | Theo dõi riêng từng phiên và thiết kế phối hợp vòng đời |
-| Bỏ qua audience hoặc recipient vì chữ ký đúng | Assertion có thể được dùng sai bên nhận | Xác minh đầy đủ theo hồ sơ SAML |
-| Đọc statement không thuộc phần tử đã xác minh | Có nguy cơ tin dữ liệu XML bị thay thế | Dùng kết quả xác minh có ràng buộc cấu trúc rõ ràng |
-| Nới dung sai thời gian để xử lý lỗi đồng hồ kéo dài | Mở rộng ngoài dự kiến cửa sổ chấp nhận | Sửa đồng bộ thời gian và giữ dung sai có giới hạn |
-| Đăng nhập thành công nhưng cấp quyền sai | Trộn xác thực với ủy quyền nghiệp vụ | Kiểm tra tài khoản, tenant và RBAC/ABAC riêng |
+| Using `IssueInstant` as user authentication time | Confusing assertion issuance with authentication event | Read `AuthnInstant` from the verified statement |
+| Treating every `AuthnContext` as MFA | Misjudging authentication level | Map values per agreement and actual policy |
+| Enabling `ForceAuthn` then skipping result check | Outgoing request is not proof it was satisfied | Evaluate returned timestamp and context |
+| Using `SessionIndex` as a credential | Confusing session reference with access proof | Use only within proper federated session management |
+| Treating SP session and IdP session as one | Logout or expiration fails expectations | Track each session separately and design lifecycle coordination |
+| Skipping audience or recipient because signature is valid | Assertion could be used at wrong recipient | Verify fully per SAML profile |
+| Reading statement outside verified element | Risk of trusting substituted XML data | Use verification output with explicit structural binding |
+| Widening time tolerance to handle chronic clock drift | Unintentionally expanding acceptance window | Fix time synchronization and keep bounded tolerance |
+| Sign-in succeeds but wrong permissions granted | Mixing authentication with business authorization | Check account, tenant, and RBAC/ABAC separately |
 
-Khi điều tra, nên ghi issuer, định danh tương quan, loại lỗi và dữ liệu thời gian cần thiết theo chính sách bảo vệ thông tin. Tránh lưu nguyên SAML response hoặc assertion vào log thông thường vì chúng có thể chứa dữ liệu cá nhân và bằng chứng đăng nhập nhạy cảm.
+When investigating, log issuer, correlation identifier, error category, and necessary timing data per information protection policy. Avoid storing raw SAML responses or assertions in standard logs because they can contain personal data and sensitive sign-in evidence.
 
-Authentication statement có giá trị khi SP hiểu đúng sự kiện xác thực được mô tả, xác minh đúng assertion chứa nó và áp dụng thông tin đó trong chính sách phiên cùng kiểm soát quyền truy cập của ứng dụng.
+An authentication statement is valuable when the SP properly understands the described authentication event, verifies the assertion containing it, and applies that information within session policy and application access control.

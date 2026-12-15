@@ -1,64 +1,64 @@
-# Audit revoke action
+# Audit Revoke Action
 
-Một người dùng phát hiện điện thoại bị mất và nhấn **“Đăng xuất thiết bị này”** trong trang quản lý phiên. Ứng dụng gọi authorization server (AS) để thu hồi refresh token; giao diện hiện **“Đã đăng xuất”**. Mười phút sau, hệ thống phát hiện một request gửi tới Orders API bằng access token được cấp trước khi thu hồi. Nhóm bảo mật muốn trả lời: **Ai yêu cầu thu hồi? Token/grant nào bị tác động? AS đã áp dụng thay đổi vào lúc nào? Access token liên quan có còn được resource server (RS) chấp nhận không? Ai đã kiểm tra và xử lý sự cố?**
+A user notices their phone is lost and clicks **"Log out this device"** on a session management page. The application calls the authorization server (AS) to revoke the refresh token; the UI displays **"Logged out."** Ten minutes later, the system detects a request sent to Orders API using an access token issued prior to revocation. The security team wants to answer: **Who requested the revocation? Which token/grant was affected? When did the AS apply the change? Are related access tokens still accepted by resource servers (RSs)? Who investigated and handled the incident?**
 
-Nếu hệ thống chỉ có một dòng log `POST /revoke 200 OK`, các câu hỏi trên hầu như không thể trả lời chính xác. Theo **RFC 7009**, revocation endpoint trả thành công cho cả token đã bị thu hồi, token không được tìm thấy và token được xử lý hợp lệ, nhằm **không tiết lộ sự tồn tại của token cho client**. Hơn nữa, **thu hồi tại AS không tự đồng nghĩa mọi bản sao access token lập tức bị RS từ chối**: JWT xác minh offline, cache introspection, propagation và phiên ứng dụng đều có vòng đời riêng.
+If the system only has a log line `POST /revoke 200 OK`, those questions are nearly impossible to answer accurately. Under **RFC 7009**, the revocation endpoint returns success for already-revoked tokens, unfound tokens, and validly processed tokens alike, so as **not to disclose token existence to clients**. Furthermore, **revoking at the AS does not automatically cause every access token copy to be rejected by RSs right away**: offline-verified JWTs, introspection caches, propagation, and application sessions all follow distinct lifecycles.
 
-**Audit revoke action** là thiết kế vết kiểm toán đáng tin cậy, có cấu trúc và bảo vệ bí mật cho **yêu cầu**, **quyết định**, **thay đổi trạng thái**, **phạm vi tác động** và **kết quả lan truyền** của hành động thu hồi. Vết kiểm toán này cần giúp điều tra và đáp ứng chính sách, nhưng **không được trở thành nơi rò access token/refresh token** hoặc lộ thông tin người dùng.
+**Auditing revoke actions** is the design of a trustworthy, structured, secret-preserving audit trail for the **request**, **decision**, **state change**, **impact scope**, and **propagation outcome** of a revocation action. This audit trail must support investigations and policy compliance, yet **never become a leak source for access/refresh tokens** or user PII.
 
-Bài thuộc chương **Revocation** của module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. Bối cảnh module là mô hình tin cậy và vòng đời JWT/opaque token, access/refresh token, OAuth 2.0/OIDC, issuer, scope, audience, lưu trữ, thu hồi và chống token theft/replay. Trọng tâm bài là **kiểm toán hành động revoke**, không chỉ là cách gọi revocation endpoint. Không có ghi chú phạm vi bổ sung.
+This lesson belongs to the **Revocation** chapter of module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**. The module context covers trust models and lifecycles of JWT/opaque tokens, access/refresh tokens, OAuth 2.0/OIDC, issuers, scopes, audiences, storage, revocation, and preventing token theft/replay. The focus here is **auditing revocation actions**, not merely calling the revocation endpoint. No additional scope notes apply.
 
-**Mục tiêu học tập**
+**Learning Objectives**
 
-- Phân biệt **revoke request**, **authorization/decision**, **state change**, **revocation propagation** và **resource-server enforcement**.
-- Hiểu HTTP và privacy semantics của **OAuth 2.0 Token Revocation (RFC 7009)**, đặc biệt trường hợp trả 200 mà không xác nhận token từng tồn tại.
-- Thiết kế **audit event schema** đủ actor, target, action, outcome, timestamp, reason, correlation và policy context nhưng **không chứa raw tokens**.
-- Kiểm quyền của người dùng, OAuth client, service hoặc quản trị viên trước khi cho phép thu hồi phiên/token.
-- Dùng **transactional outbox**, idempotency, correlation và kiểm soát race để bảo toàn audit liên quan đến thay đổi trạng thái.
-- Kiểm toán ảnh hưởng đến **refresh-token family**, opaque token introspection, JWT access token offline và cache của RS.
-- Xây dựng pipeline audit có access control, chống sửa/xóa trái phép, retention và dữ liệu tối thiểu.
-- Lập negative tests cho hành động thu hồi giả mạo, thất bại, retry, concurrent requests, token theft/replay và audit-loss.
+- Distinguish **revoke request**, **authorization/decision**, **state change**, **revocation propagation**, and **resource-server enforcement**.
+- Understand HTTP and privacy semantics of **OAuth 2.0 Token Revocation (RFC 7009)**, especially returning 200 without confirming whether a token existed.
+- Design an **audit event schema** capturing actor, target, action, outcome, timestamp, reason, correlation, and policy context **without raw tokens**.
+- Verify permissions of users, OAuth clients, services, or administrators before permitting session/token revocation.
+- Use **transactional outboxes**, idempotency, correlation, and race controls to preserve audit integrity alongside state changes.
+- Audit effects across **refresh-token families**, opaque token introspection, offline JWT access tokens, and RS caches.
+- Build an audit pipeline featuring access control, tamper resistance, retention, and data minimization.
+- Author negative tests for spoofed, failed, retried, and concurrent revocations, token theft/replay, and audit loss.
 
-## 1. Phân biệt “thu hồi token” với “kiểm toán thu hồi”
+## 1. Distinguishing "Revoking a Token" from "Auditing Revocation"
 
-**Revocation** làm một token hoặc grant không còn được AS xem là hợp lệ theo chính sách. **Audit** ghi lại một chuỗi sự kiện có ý nghĩa để kiểm chứng ai đã yêu cầu, điều kiện nào được kiểm, hệ thống đã làm gì và kết quả nào được xác nhận.
+**Revocation** causes a token or grant to no longer be considered valid by the AS per policy. **Auditing** records a meaningful event chain proving who requested it, what conditions were checked, what the system did, and which outcomes were confirmed.
 
-| Góc nhìn | Revocation (hành động) | Audit revoke action (bằng chứng) |
+| Perspective | Revocation (Action) | Audit Revoke Action (Evidence) |
 | --- | --- | --- |
-| Câu hỏi chính | Token/grant còn được chấp nhận/cấp tiếp không? | Ai yêu cầu, vì sao, quyết định nào và có hiệu lực đến đâu? |
-| Thành phần xử lý | AS, token store, revocation service | AS audit producer, outbox/event bus, audit store, monitoring |
-| Dữ liệu nhạy cảm | Token raw, grant state, refresh-token family | **Metadata tối thiểu**, định danh target không dùng để redeem |
-| Tính thời gian | Thay đổi trạng thái tại một thời điểm | Timeline: attempted → accepted/rejected → committed → propagated |
-| Tiêu chí thành công | Chính sách thu hồi được thực thi | Bằng chứng **không sửa trái phép, truy vết được, không lộ secret** |
-| Rủi ro nổi bật | Token cũ vẫn được RS chấp nhận | Log ghi “success” sai nghĩa, event mất, PII/token lộ |
+| Core question | Is the token/grant still accepted or renewable? | Who requested it, why, what decision occurred, and how far did it take effect? |
+| Processing components | AS, token store, revocation service | AS audit producer, outbox/event bus, audit store, monitoring |
+| Sensitive data | Raw tokens, grant state, refresh-token families | **Minimal metadata**, non-redeemable target identifiers |
+| Temporal nature | State mutation at a point in time | Timeline: attempted → accepted/rejected → committed → propagated |
+| Success criterion | Revocation policy is enforced | Evidence is **tamper-resistant, traceable, and leaks no secrets** |
+| Notable risk | Old tokens still accepted by RSs | Misleading "success" logs, dropped events, PII/token leaks |
 
-**Không ghi `revocation_succeeded=true` chỉ vì HTTP 200**. Phải biết “succeeded” đang nói về **HTTP contract**, **AS state transition**, hay **RS rejection**, vì ba điều này không đồng nhất.
+**Never record `revocation_succeeded=true` solely from an HTTP 200.** Clarify whether "succeeded" refers to the **HTTP contract**, **AS state transition**, or **RS rejection**, as those three are not identical.
 
-### 1.1. Câu hỏi mà một vết audit tốt phải trả lời
+### 1.1. Questions a Strong Audit Trail Must Answer
 
-1. **Who:** actor nào đã được xác thực? Là người dùng, quản trị viên, OAuth client hay tác vụ tự động?
-2. **What:** tác động tới loại token/grant nào, client nào, subject/tenant nào, phạm vi thiết bị/phiên/family nào?
-3. **When:** thời điểm request, quyết định, commit trạng thái và các xác nhận downstream?
-4. **Why:** lý do chuẩn hóa: user logout, device lost, suspicious reuse, admin disable hay incident response?
-5. **How:** qua RFC 7009, admin console, automated risk policy hay user self-service?
-6. **Decision:** đủ quyền không, chính sách nào áp dụng, yêu cầu được chấp nhận hay từ chối?
-7. **Effect:** đã đánh dấu inactive/revoked tại nguồn nào, có cascade không, còn token khác bị ảnh hưởng không?
-8. **Evidence:** event có correlation ID, transaction ID, integrity/retention và ai đã đọc nó?
+1. **Who:** which authenticated actor? End user, administrator, OAuth client, or automated job?
+2. **What:** which token/grant type, client, subject/tenant, and device/session/family scope was affected?
+3. **When:** timestamps of request, decision, state commit, and downstream confirmations?
+4. **Why:** standardized reason: user logout, lost device, suspicious reuse, admin disable, or incident response?
+5. **How:** via RFC 7009, admin console, automated risk policy, or user self-service?
+6. **Decision:** was the caller authorized, which policy applied, and was the request allowed or denied?
+7. **Effect:** where was it marked inactive/revoked, did cascades occur, and were other tokens impacted?
+8. **Evidence:** does the event carry correlation IDs, transaction IDs, integrity/retention controls, and who read it?
 
-**Audit không thay cho enforcement**: có thể có event đẹp nhưng RS vẫn cho dùng token đã bị thu hồi. Ngược lại, thu hồi đúng mà không có audit sẽ khó chứng minh khi điều tra.
+**Audit does not replace enforcement**: you can have clean events while an RS still accepts revoked tokens. Conversely, proper revocation without auditing makes incident investigation very difficult.
 
-## 2. Bốn lớp trạng thái cần ghi tách biệt
+## 2. Four Distinct State Layers to Record Separately
 
-Một lỗi điển hình là dùng một boolean `revoked=true` ở tất cả tầng hệ thống. Trên thực tế, cần phân biệt:
+A classic flaw is reusing a single `revoked=true` boolean across all system layers. In practice, distinguish:
 
-| Lớp | Tình trạng minh họa | Diễn giải audit chính xác |
+| Layer | Illustrative Status | Accurate Audit Interpretation |
 | --- | --- | --- |
-| **1. Request** | Revocation endpoint nhận HTTP POST | `REQUEST_RECEIVED`, chưa chứng minh actor có quyền |
-| **2. Decision** | Policy xác minh client/actor và target | `AUTHORIZED` hoặc `REJECTED`; có thể không cho biết target tồn tại |
-| **3. AS state** | Token/grant record được đánh dấu inactive/revoked | `STATE_CHANGED` hoặc `ALREADY_INACTIVE` nếu được biết nội bộ |
-| **4. Propagation/enforcement** | Introspection/RS/cache bắt đầu từ chối | `PROPAGATION_CONFIRMED` theo một hoặc nhiều RS, không tự suy từ state change |
+| **1. Request** | Revocation endpoint receives HTTP POST | `REQUEST_RECEIVED`, does not prove caller is authorized |
+| **2. Decision** | Policy checks client/actor and target | `AUTHORIZED` or `REJECTED`; may withhold target existence |
+| **3. AS state** | Token/grant record marked inactive/revoked | `STATE_CHANGED` or `ALREADY_INACTIVE` if known internally |
+| **4. Propagation/enforcement** | Introspection/RS/caches begin rejecting | `PROPAGATION_CONFIRMED` per specific RS(s), never assumed from state change |
 
-Ví dụ timeline:
+Example timeline:
 
 ```text
 T0   HTTP revoke request received
@@ -70,25 +70,25 @@ T5   RS B still accepts an offline JWT until expiry/policy check
 T6   Measured endpoint probe confirms RS B rejects token
 ```
 
-Các mốc T0–T6 là **ví dụ**, không phải sự bảo đảm rằng mọi hệ thống luôn có sự kiện T4/T6. Với JWT offline, RS B có thể chỉ từ chối tại `exp` nếu không có denylist/lookup state. Audit nên mô tả **điều đã quan sát/đảm bảo**, không tự điền `all_services_revoked=true`.
+Milestones T0–T6 are **illustrative**, not a guarantee every system emits T4/T6. With offline JWTs, RS B may reject only at `exp` without a denylist/state lookup. Audits must state **what was observed/guaranteed**, never auto-populating `all_services_revoked=true`.
 
-### 2.1. “Request accepted” không phải “revocation globally effective”
+### 2.1. "Request Accepted" Is Not "Revocation Globally Effective"
 
-Một HTTP 200 tại AS có thể biểu thị **endpoint đã xử lý yêu cầu theo quy tắc bảo vệ thông tin**, trong khi:
+An HTTP 200 at the AS can signify **the endpoint processed the request under privacy-preserving rules**, while:
 
-- Raw token vốn không tồn tại hoặc đã hết hạn từ trước.
-- Một refresh token bị thu hồi, nhưng access token đang sống vẫn có thể dùng đến `exp`.
-- AS đã đánh dấu opaque access token inactive, nhưng RS đang giữ cache `active=true`.
-- Một JWT access token tự chứa vẫn được API kiểm chữ ký offline.
-- Invalidation event chưa tới tất cả gateway/RS instances.
+- The raw token never existed or had already expired.
+- A refresh token was revoked, yet live access tokens still work until `exp`.
+- AS marked an opaque access token inactive, while an RS keeps cached `active=true`.
+- A self-contained JWT access token continues passing offline signature checks at APIs.
+- Invalidation events have not yet reached every gateway/RS instance.
 
-Audit cần **làm rõ sự khác biệt về nguồn sự thật** giữa các trạng thái.
+Audits must **clarify the exact source of truth** for each reported state.
 
-## 3. RFC 7009: giao thức revoke và bề mặt audit
+## 3. RFC 7009: Revocation Protocol and Audit Surface
 
-**RFC 7009 — OAuth 2.0 Token Revocation** định nghĩa revocation endpoint cho OAuth tokens, thường được client gọi để hủy quyền truy cập tiếp theo. Endpoint phải sử dụng TLS, nhận HTTP `POST` với body `application/x-www-form-urlencoded` chứa `token` và tùy chọn `token_type_hint`.
+**RFC 7009 — OAuth 2.0 Token Revocation** defines the revocation endpoint for OAuth tokens, typically called by clients to cancel further access. The endpoint must run over TLS, accepting HTTP `POST` with an `application/x-www-form-urlencoded` body containing `token` and optional `token_type_hint`.
 
-Ví dụ revocation request **của confidential client**:
+Example revocation request **from a confidential client**:
 
 ```http
 POST /oauth2/revoke HTTP/1.1
@@ -100,100 +100,100 @@ Accept: application/json
 token=<refresh-token-secret>&token_type_hint=refresh_token
 ```
 
-**`token` là bí mật thực** trong HTTP request nhưng **không được sao chép vào audit event, access logs, tracing hoặc error report**. `token_type_hint` chỉ là gợi ý để AS tìm nhanh hơn; AS không được quyết định quyền chỉ từ hint do client tự khai.
+**`token` is a live secret** in the HTTP request and **must never be copied into audit events, access logs, tracing, or error reports**. `token_type_hint` is strictly a lookup hint for the AS; the AS must never grant authority solely from a client-supplied hint.
 
-### 3.1. HTTP 200 không phải oracle xác nhận token
+### 3.1. HTTP 200 Is Not a Token-Confirmation Oracle
 
-Response thành công theo RFC 7009:
+RFC 7009 success response:
 
 ```http
 HTTP/1.1 200 OK
 Cache-Control: no-store
 ```
 
-Theo RFC 7009, AS trả **HTTP 200** khi token đã được thu hồi thành công **và cả khi client đưa token không hợp lệ**. Đây là cách tránh việc revocation endpoint trở thành công cụ kiểm tra sự tồn tại/hợp lệ của token.
+Under RFC 7009, the AS returns **HTTP 200** both when a token was revoked **and when the client submits an invalid token**. This prevents the revocation endpoint from becoming an oracle revealing token existence/validity.
 
-Vì vậy:
+Therefore:
 
-- **HTTP contract:** 200 là response hợp lệ cho caller theo revocation semantics.
-- **AS internal audit:** có thể phân biệt target tìm thấy, đã revoked hay không tồn tại **trong hệ thống audit bị hạn chế truy cập**, tùy thiết kế quyền riêng tư.
-- **Client:** **không được** coi 200 là bằng chứng AS từng biết token, hay mọi access token liên quan đã hết hiệu lực.
+- **HTTP contract:** 200 is a valid response to callers per revocation semantics.
+- **AS internal audit:** can distinguish found, already-revoked, and non-existent targets **inside access-restricted audit storage**, per privacy design.
+- **Client:** **must never** treat 200 as proof the AS knew the token or that all related access tokens died.
 
-### 3.2. Khi nào trả lỗi?
+### 3.2. When Are Errors Returned?
 
-| Trường hợp | Behavior theo chuẩn/chính sách | Audit riêng |
+| Case | Standard/Policy Behavior | Separate Audit |
 | --- | --- | --- |
-| Token hợp lệ, thuộc client được phép revoke | HTTP 200 | Ghi state transition và scope ảnh hưởng |
-| Token không tồn tại/đã không còn hợp lệ | HTTP 200 | Ghi outcome nội bộ phù hợp không lộ tồn tại |
-| Client authentication sai (confidential) | HTTP lỗi OAuth phù hợp, thường 401 | Ghi attempted/rejected, không log credential |
-| Body thiếu `token` hoặc sai định dạng | HTTP lỗi request theo OAuth/AS | Ghi validation failure có giới hạn |
-| `token_type_hint` không được hỗ trợ | Có thể trả `unsupported_token_type` theo RFC 7009 | Ghi policy/compatibility error |
-| Caller tìm cách revoke token của client khác | AS phải bảo vệ binding/ownership; không lộ thông tin target | Ghi unauthorized attempt trong kênh audit hạn chế |
+| Valid token belonging to authorized client | HTTP 200 | Record state transition and affected scope |
+| Non-existent / already invalid token | HTTP 200 | Record appropriate internal outcome without leaking existence |
+| Wrong client authentication (confidential) | Appropriate OAuth HTTP error, usually 401 | Record attempted/rejected without logging credentials |
+| Body missing `token` or malformed | OAuth/AS request error | Record bounded validation failure |
+| Unsupported `token_type_hint` | May return `unsupported_token_type` per RFC 7009 | Record policy/compatibility error |
+| Caller tries revoking another client's token | AS enforces binding/ownership; hides target info | Record unauthorized attempt in restricted audit channel |
 
-**Không tự thiết kế API trả 404/“token belongs to user X” cho người gọi RFC 7009** nếu điều đó tiết lộ thông tin ngoài contract. Endpoint quản trị nội bộ có thể có semantics khác RFC 7009, nhưng phải nêu rõ ở tài liệu và kiểm soát quyền truy cập.
+**Never design an RFC 7009 endpoint returning 404 or "token belongs to user X"** if doing so leaks info outside the contract. Internal admin endpoints may differ from RFC 7009, provided docs and access controls explicitly govern them.
 
-### 3.3. Revocation endpoint là security-sensitive operation
+### 3.3. The Revocation Endpoint Is Security-Sensitive
 
-Một attacker có thể cố thu hồi token của người khác để gây gián đoạn. Vì vậy endpoint cần kiểm:
+An attacker may try revoking others' tokens to cause denial of service. Thus the endpoint must enforce:
 
-- Client authentication và binding token↔client theo RFC 7009 và registration.
-- Authorization đối với self-service/admin/automation actions ở gateway và business layer.
-- CSRF protection nếu UI dùng browser session/cookie để gọi endpoint quản trị; rate limiting/abuse controls.
-- TLS, request size limit và input handling chống flooding.
-- Quyền xem event audit khác quyền thực thi revocation.
+- Client authentication and token↔client binding per RFC 7009 and registration.
+- Authorization for self-service/admin/automation actions at both gateway and business layers.
+- CSRF protection when UIs use browser sessions/cookies to call management endpoints; rate limits/abuse controls.
+- TLS, request size limits, and input validation against flooding.
+- Separation between permissions to view audit events and permissions to trigger revocation.
 
-**Một log nói “đã gọi /revoke” không chứng minh yêu cầu được ủy quyền đúng.**
+**A log saying "called /revoke" does not prove the request was properly authorized.**
 
-## 4. OAuth/OIDC roles và quyền được revoke
+## 4. OAuth/OIDC Roles and Authority to Revoke
 
-Đừng trộn **người dùng cuối**, **OAuth client**, **AS**, **RS** và **admin** thành một actor tên chung `system`.
+Never lump **end users**, **OAuth clients**, **AS**, **RS**, and **admins** into one generic `system` actor.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng/admin/automation
-    participant APP as Client/app hoặc admin backend
+    participant U as User/admin/automation
+    participant APP as Client/app or admin backend
     participant AS as Authorization server
     participant DB as Token/grant state store
     participant AUD as Protected audit/outbox
     participant RS as Resource server
-    U->>APP: Yêu cầu revoke + lý do/context
+    U->>APP: Request revoke + reason/context
     APP->>AS: Authenticated revocation action
-    AS->>AS: Xác thực actor/client và kiểm quyền
-    AS->>DB: Kiểm target & atomic state transition
-    DB-->>AS: Đã commit hoặc không cần thay đổi
-    AS->>AUD: Audit decision/state + correlation, không raw token
-    AS-->>APP: RFC 7009 200 hoặc lỗi phù hợp
-    AUD-->>RS: Optional invalidation event theo contract
-    RS->>RS: Kiểm token state/TTL/cache/denylist
+    AS->>AS: Authenticate actor/client and check permissions
+    AS->>DB: Check target & atomic state transition
+    DB-->>AS: Committed or no change needed
+    AS->>AUD: Audit decision/state + correlation, no raw token
+    AS-->>APP: RFC 7009 200 or matching error
+    AUD-->>RS: Optional invalidation event per contract
+    RS->>RS: Check token state/TTL/cache/denylist
     RS-->>AUD: Optional propagation/validation evidence
 ```
 
-Sơ đồ là **mô hình khái niệm**. Để đảm bảo event không mất giữa DB commit và publish, triển khai thực tế nên **ghi audit/outbox trong cùng giao dịch trạng thái** rồi publish bất đồng bộ. Không hiểu mũi tên audit trong sơ đồ là mạng luôn truyền thành công.
+This diagram is a **conceptual model**. To prevent losing events between DB commit and publish, real implementations should **write audit/outbox records inside the same state transaction** and publish asynchronously. Never assume the diagram's audit arrow represents an infallible network call.
 
-### 4.1. Các actor thường gặp
+### 4.1. Common Actors
 
-| Actor | Hành động được phép thường thấy | Kiểm soát bắt buộc |
+| Actor | Typical Permitted Actions | Mandatory Controls |
 | --- | --- | --- |
-| OIDC/OAuth client đã đăng ký | Revoke token do chính nó được cấp theo contract | Client authentication/binding và tenant policy |
-| Người dùng tự quản lý phiên | Unlink thiết bị/phiên của chính mình | Session auth, CSRF, device ownership |
-| Quản trị viên tổ chức | Thu hồi phiên của user trong tenant được quản lý | RBAC/ABAC, audit admin, reason, optional step-up |
-| Security automation | Revoke grant khi nghi token theft | Workload identity, scoped privilege, change policy |
-| AS internal job | Cleanup expired/grants hoặc react to reuse detection | Service identity, policy version, correlation |
-| Resource server | Thường xác minh token; có thể báo rủi ro theo hợp đồng | Không được tùy ý revoke token của mọi client |
+| Registered OIDC/OAuth client | Revoke tokens issued to itself per contract | Client authentication/binding and tenant policy |
+| Self-service end user | Unlink own devices/sessions | Session auth, CSRF, device ownership |
+| Organization admin | Revoke user sessions within managed tenant | RBAC/ABAC, admin auditing, reason, optional step-up |
+| Security automation | Revoke grants on suspected token theft | Workload identity, scoped privilege, change policy |
+| AS internal job | Clean up expired tokens/grants or react to reuse | Service identity, policy version, correlation |
+| Resource server | Typically verifies tokens; may report risk per contract | Must not arbitrarily revoke any client's tokens |
 
-**Không tin `actor_id` trong request JSON là nguồn danh tính**. Actor phải được suy ra từ **verified session, client authentication, service identity hoặc delegated context**.
+**Never trust `actor_id` in request JSON as an identity source.** Derive the actor from a **verified session, client authentication, service identity, or delegated context**.
 
-## 5. Audit phải ghi cả hành động bị từ chối, không chỉ lần thành công
+## 5. Audits Must Record Denials Too, Not Only Successes
 
-Một hệ thống chỉ ghi sự kiện sau khi `update revoked = true` sẽ bỏ lỡ:
+A system emitting events only after `update revoked = true` misses:
 
-- Attacker gửi hàng nghìn token strings để probing.
-- Client bị thu hồi credential vẫn cố revoke hoặc refresh.
-- Người dùng tenant A thử thu hồi phiên của tenant B.
-- Admin không đủ quyền hoặc hết thời hạn step-up authentication.
-- Request bị rate limit/CSRF và không chạm token store.
+- Attackers probing thousands of token strings.
+- Clients with revoked credentials still attempting to revoke or refresh.
+- Users in tenant A trying to revoke tenant B's sessions.
+- Admins lacking permissions or past step-up authentication windows.
+- Requests blocked by rate limits/CSRF before touching the token store.
 
-Với request bất hợp lệ hoặc unauthorized, audit nên ghi **một sự kiện từ chối có giới hạn thông tin**:
+For invalid or unauthorized requests, audits should record a **bounded denial event**:
 
 ```json
 {
@@ -209,41 +209,41 @@ Với request bất hợp lệ hoặc unauthorized, audit nên ghi **một sự 
 }
 ```
 
-Các giá trị **là ví dụ**, không ghi PII/target token raw. Khi actor không xác định, ghi `actor_kind=unauthenticated` cùng request metadata đã lọc, **không gán nhầm** user/client identity từ input chưa xác thực.
+Values **are examples**, logging no PII or raw target tokens. When the actor is unknown, record `actor_kind=unauthenticated` with filtered request metadata—**never attributing** unverified input user/client identities.
 
-### 5.1. Ghi outcome có giới hạn nội bộ
+### 5.1. Recording Bounded Internal Outcomes
 
-Một request cố tình gửi token ngẫu nhiên nên không thể đọc từ response “token này có thật không”. Audit nội bộ vẫn có thể ghi một mã như `UNKNOWN_OR_INACTIVE` **để phân tích abuse**, nhưng:
+Requests probing random tokens must not learn from responses whether tokens existed. Internal audits may still record a code like `UNKNOWN_OR_INACTIVE` **for abuse analysis**, provided:
 
-- Không mở endpoint tra cứu công khai theo request ID để lộ status.
-- Không đưa raw token, full HTTP body hoặc message chi tiết vào event.
-- Giới hạn quyền đọc và thời gian retention.
-- Rate limit audit volume để attacker không tạo chi phí/log flooding vô hạn.
+- No public API lets callers query status by request ID to infer existence.
+- No raw tokens, full HTTP bodies, or verbose messages enter events.
+- Read access and retention are tightly restricted.
+- Audit volume is rate-limited so attackers cannot trigger unbounded log-flooding costs.
 
-### 5.2. Authentication log khác revocation event
+### 5.2. Authentication Logs Differ from Revocation Events
 
-**Client authentication failure** có thể được ghi trong security/authentication log; **revocation authorization denial** nên được gắn correlation để điều tra. Đừng ghi hai loại như hai “revoke success” và đừng tự coi “failed auth” là thay đổi token state.
+**Client authentication failures** belong in security/authentication logs; **revocation authorization denials** need correlation for investigations. Never log either as "revoke success" and never treat failed authentication as a token state change.
 
-## 6. Mô hình event chuẩn hóa cho revoke action
+## 6. Standardized Event Model for Revoke Actions
 
-Nên xác định một **audit taxonomy** để các team không tự viết chuỗi log mơ hồ:
+Define an **audit taxonomy** so teams do not invent ambiguous log strings:
 
-| Event type (ví dụ) | Khi nào ghi? | Ý nghĩa |
+| Event Type (Example) | When Recorded | Meaning |
 | --- | --- | --- |
-| `REVOCATION_REQUESTED` | Đã nhận request hợp lệ tối thiểu từ kênh đã xác định | Có attempt, chưa khẳng định được phép |
-| `REVOCATION_REJECTED` | Authentication/authorization/policy từ chối | Không chủ động thay đổi target state |
-| `REVOCATION_ACCEPTED` | Actor đủ quyền và action được chấp thuận | Quyết định hợp lệ, **chưa chắc commit xong** |
-| `REVOCATION_COMMITTED` | Token/grant state transition được commit | AS internal source-of-truth đã thay đổi |
-| `REVOCATION_NO_CHANGE` | Được xử lý nhưng target đã inactive/không tìm thấy theo policy | Không tạo trạng thái mới; không lộ cho client |
-| `REVOCATION_FAILED` | Lỗi internal trước/đang state transition | Không được báo đã commit nếu chưa chắc |
-| `REVOCATION_INVALIDATION_QUEUED` | Event invalidation được ghi/outbox | **Chưa chứng minh** RS đã áp dụng |
-| `REVOCATION_INVALIDATION_DELIVERED` | Subscriber/gateway nhận message | Delivery ≠ enforcement |
-| `REVOCATION_ENFORCEMENT_CONFIRMED` | Có bằng chứng từ kiểm tra RS cụ thể | RS/route không còn chấp nhận target theo contract |
-| `REVOCATION_MANUAL_OVERRIDE` | Admin can thiệp theo quy trình được phê duyệt | Có approval, actor, scope và lý do riêng |
+| `REVOCATION_REQUESTED` | Valid minimum request received on identified channel | Attempt occurred; authorization unconfirmed |
+| `REVOCATION_REJECTED` | Authentication/authorization/policy denied | No intentional target state change |
+| `REVOCATION_ACCEPTED` | Actor authorized and action approved | Valid decision; **not necessarily committed yet** |
+| `REVOCATION_COMMITTED` | Token/grant state transition committed | AS internal source of truth changed |
+| `REVOCATION_NO_CHANGE` | Processed, yet target already inactive/unfound per policy | No new state created; undisclosed to client |
+| `REVOCATION_FAILED` | Internal error before/during state transition | Must never report committed if uncertain |
+| `REVOCATION_INVALIDATION_QUEUED` | Invalidation event written/outboxed | **Does not prove** RSs applied it |
+| `REVOCATION_INVALIDATION_DELIVERED` | Subscriber/gateway received message | Delivery ≠ enforcement |
+| `REVOCATION_ENFORCEMENT_CONFIRMED` | Evidence from specific RS checks | RS/route stops accepting target per contract |
+| `REVOCATION_MANUAL_OVERRIDE` | Admin intervenes via approved process | Carries separate approval, actor, scope, and reason |
 
-Tên các event trên là **taxonomy nội bộ minh họa**, không phải event codes được RFC 7009 chuẩn hóa. Không phải workflow nào cũng cần ghi mọi event; hãy bảo đảm **các điểm có ý nghĩa pháp lý/an ninh** được ghi nhất quán.
+These event names are an **illustrative internal taxonomy**, not RFC 7009-standardized codes. Not every workflow needs every event; ensure **legally and security-significant milestones** are logged consistently.
 
-### 6.1. Đừng kết thúc audit ở “HTTP 200”
+### 6.1. Never End Auditing at "HTTP 200"
 
 ```text
 HTTP 200:
@@ -256,23 +256,23 @@ REVOCATION_ENFORCEMENT_CONFIRMED:
     evidence that a specified RS/route denied the credential
 ```
 
-Đây là ba loại bằng chứng khác nhau. `REVOCATION_ENFORCEMENT_CONFIRMED` chỉ được phát khi thực sự có observation/probe/acknowledgment đáp ứng tiêu chí đã định nghĩa.
+These are three distinct forms of evidence. Emit `REVOCATION_ENFORCEMENT_CONFIRMED` only when real observations/probes/acknowledgements meet defined criteria.
 
-### 6.2. Event schema có version
+### 6.2. Versioned Event Schemas
 
-Audit là một hợp đồng dữ liệu dài hạn. Nên có `schema_version`, `event_type` và validation cho:
+Audits form a long-lived data contract. Include `schema_version`, `event_type`, and validation for:
 
-- Required vs optional fields.
-- Kiểu dữ liệu timestamp, IDs, enums.
-- Chính sách xử lý unknown fields/versions.
-- Trạng thái outcome không mâu thuẫn, chẳng hạn `COMMITTED` nhưng `persisted=false`.
-- Serialization ổn định nếu cần hash chain/signature.
+- Required vs. optional fields.
+- Timestamp, ID, and enum types.
+- Rules for handling unknown fields/versions.
+- Non-contradictory outcomes (e.g., never `COMMITTED` with `persisted=false`).
+- Deterministic serialization if hash chains/signatures are applied.
 
-Khi thay đổi schema, đừng khiến hệ thống cũ **âm thầm bỏ qua các sự kiện revoke mới**.
+When evolving schemas, ensure legacy consumers do not **silently drop new revocation events**.
 
-## 7. Những trường nên có trong audit record
+## 7. Fields That Belong in an Audit Record
 
-Một event mô hình cho lần thu hồi refresh-token family:
+Model event for revoking a refresh-token family:
 
 ```json
 {
@@ -306,46 +306,46 @@ Một event mô hình cho lần thu hồi refresh-token family:
 }
 ```
 
-Các IDs là **tham chiếu nội bộ không thể dùng để redeem token**; số lượng affected chỉ là ví dụ. Nếu một `token_id` thực tế có thể được dùng như credential hoặc lộ PII, hãy chuyển thành reference/alias được bảo vệ.
+IDs are **internal non-redeemable references**; affected counts are illustrative. If any real `token_id` could serve as a credential or expose PII, map it to a protected reference/alias.
 
-### 7.1. Bảng trường và lý do
+### 7.1. Field Reference Table
 
-| Nhóm | Trường đề xuất | Lý do |
+| Group | Suggested Fields | Rationale |
 | --- | --- | --- |
-| Event identity | `event_id`, `schema_version`, `event_type` | Deduplication, đọc đúng schema |
-| Timeline | `occurred_at`, `recorded_at`, optional `committed_at` | Phân biệt lúc phát sinh với lúc được ghi |
-| Request trace | `request_id`, `correlation_id` | Liên kết HTTP, policy decision, state mutation, outbox |
-| Actor | `kind`, verified `subject_ref`/`client_id`, auth method | Truy rõ ai hoặc workload nào đã làm |
-| Target | Token/grant/family reference, token class, client, tenant | Biết phạm vi tác động mà không cần raw token |
-| Reason | `reason_code` (enum), optional sanitized case ID | Thống kê user logout vs incident |
-| Authorization | `decision`, policy version, optional approval ref | Chứng minh action đã được cho phép |
-| Effect | `state_change`, affected classes/counts | Không trộn “accepted” với “committed” |
-| Propagation | Version/outbox event ID, downstream status | Theo dõi đến RS nếu có |
-| Security context | Risk level, verified channel, optional trusted network class | Điều tra risk mà không lưu quá nhiều PII |
+| Event identity | `event_id`, `schema_version`, `event_type` | Deduplication and schema parsing |
+| Timeline | `occurred_at`, `recorded_at`, optional `committed_at` | Separates occurrence time from recording time |
+| Request trace | `request_id`, `correlation_id` | Links HTTP, policy decision, state mutation, and outbox |
+| Actor | `kind`, verified `subject_ref`/`client_id`, auth method | Establishes which person or workload acted |
+| Target | Token/grant/family reference, token class, client, tenant | Captures impact scope without raw tokens |
+| Reason | `reason_code` (enum), optional sanitized case ID | Distinguishes user logout vs. incident |
+| Authorization | `decision`, policy version, optional approval ref | Proves action was permitted |
+| Effect | `state_change`, affected classes/counts | Separates "accepted" from "committed" |
+| Propagation | Version/outbox event ID, downstream status | Tracks RS enforcement where supported |
+| Security context | Risk level, verified channel, optional trusted network class | Aids risk investigation while minimizing PII |
 
-### 7.2. Tuyệt đối không có trong audit log
+### 7.2. Strictly Prohibited in Audit Logs
 
-- **Access token**, **refresh token**, authorization code, device code, DPoP private key, client secret.
-- Full `Authorization` header, Basic credentials, form body `token=...`, cookies/session ID.
-- Mật khẩu, OTP, recovery codes, raw ID token hoặc private signing keys.
-- Raw personal data không phục vụ audit, ví dụ toàn bộ email/address/profile.
-- HTTP request/response body thô chỉ để “dễ debug” khi chứa secret.
+- **Access tokens**, **refresh tokens**, authorization codes, device codes, DPoP private keys, client secrets.
+- Full `Authorization` headers, Basic credentials, form-body `token=...`, cookies/session IDs.
+- Passwords, OTPs, recovery codes, raw ID tokens, or private signing keys.
+- Unneeded raw personal data, such as full email/address/profile blobs.
+- Unredacted raw HTTP request/response bodies kept "for debugging" when carrying secrets.
 
-Một vết kiểm toán tốt **giữ bằng chứng**, không giữ credential có thể bị sử dụng lại.
+A sound audit trail **preserves evidence**, not reusable credentials.
 
-## 8. Định danh target an toàn: opaque token, JWT, refresh family
+## 8. Identifying Targets Safely: Opaque Tokens, JWTs, Refresh Families
 
-Không phải token nào cũng có cùng metadata:
+Different token kinds expose different metadata:
 
-- **Opaque access token:** AS có token/grant record nội bộ, RS không tự decode.
-- **JWT access token:** có thể có `jti` và claims, nhưng `jti` không tự là khóa revocation hay bằng chứng token đã inactive.
-- **Refresh token:** có thể được lưu dưới dạng hash, gắn với một grant/session và **rotation family**.
+- **Opaque access tokens:** AS holds internal token/grant records; RSs cannot decode them.
+- **JWT access tokens:** may contain `jti` and claims, yet `jti` is neither automatically a revocation key nor proof of inactivity.
+- **Refresh tokens:** may be stored hashed, tied to a grant/session and **rotation family**.
 
-**Không dùng raw token làm audit primary key**.
+**Never use raw tokens as audit primary keys.**
 
-### 8.1. Ưu tiên internal stable reference
+### 8.1. Prefer Stable Internal References
 
-AS có thể gán:
+The AS can assign:
 
 ```text
 token_record_ref     = "tokref-..."
@@ -354,36 +354,36 @@ refresh_family_ref   = "family-..."
 device_session_ref   = "device-..."
 ```
 
-Đây là IDs ngẫu nhiên hoặc reference không mang khả năng truy cập tài nguyên. Khi cần điều tra, hệ thống chỉ tra lookup qua API/admin console được ủy quyền. Audit store không cần decrypt/reconstruct token raw.
+These are random IDs or references carrying zero resource-access power. Investigators resolve details only via authorized admin consoles/APIs. Audit stores never need to decrypt or reconstruct raw tokens.
 
-### 8.2. Khi chỉ có raw token tại điểm tiếp nhận
+### 8.2. When Only the Raw Token Is Available at Ingestion
 
-Để liên hệ các revocation attempts mà không ghi raw token, có thể tính:
+To correlate revocation attempts without logging raw tokens, compute:
 
 ```text
 token_fingerprint =
     HMAC-SHA256(audit_fingerprint_key, issuer_namespace || token_bytes)
 ```
 
-Đây là **mẫu thiết kế**, không phải thuật toán RFC 7009 bắt buộc. Dùng secret riêng để HMAC và domain separation cho issuer; bảo vệ key trong secret manager/HSM phù hợp. Tránh lưu một plain SHA-256 của token có entropy thấp hoặc thiết kế fingerprint có thể bị đoán.
+This is a **design pattern**, not an RFC 7009-mandated algorithm. Use a dedicated secret for HMAC with issuer domain separation; guard the key in a secret manager/HSM. Avoid storing plain SHA-256 over low-entropy tokens or guessable designs.
 
-**Không đưa fingerprint vào analytics công cộng**: dù không phải bearer token, nó có thể liên kết hoạt động của cùng credential qua nhiều sự kiện.
+**Never feed fingerprints into public analytics**: even though unusable as bearer tokens, they correlate credential activity across events.
 
-### 8.3. `jti` không phải phép màu chống replay
+### 8.3. `jti` Is Not Replay-Prevention Magic
 
-`jti` trong JWT là identifier do issuer phát, không chứng minh token đã bị revoke, và **không tự làm token hết hiệu lực**. Nếu dùng `jti` trong denylist/audit, phải xác minh issuer và chữ ký/profile phù hợp, kiểm collision/namespace và lifetime.
+A JWT's `jti` is an issuer-assigned identifier; it does not prove revocation status and **does not automatically expire a token**. Using `jti` in denylists/audits requires verifying issuer and signature/profile first, guarding against collisions/namespace clashes, and managing lifetimes.
 
-### 8.4. Grouping theo grant/family
+### 8.4. Grouping by Grant/Family
 
-Khi revoke **một refresh-token family**, audit có thể ghi **family reference** và scope tác động thay vì tạo một event chứa hàng nghìn raw tokens. Nếu policy muốn chứng minh từng record đã đổi trạng thái, có thể có **child events** hoặc bảng chi tiết hạn chế truy cập liên kết qua `correlation_id`.
+When revoking a **refresh-token family**, audits can record the **family reference** and affected scope instead of stuffing thousands of raw tokens into one event. If policy demands per-record transition proof, write **child events** or restricted detail tables linked via `correlation_id`.
 
-## 9. Actor authorization: ai có quyền yêu cầu revoke?
+## 9. Actor Authorization: Who May Request Revocation?
 
-Một user session được xác thực **không tự có quyền thu hồi token của người khác**. Việc kiểm quyền phải dựa vào **actor identity đã xác minh** và **target ownership/tenant**.
+An authenticated user session **does not grant permission to revoke someone else's tokens**. Access checks must rely on **verified actor identity** and **target ownership/tenant**.
 
-### 9.1. Self-service revoke của người dùng
+### 9.1. User Self-Service Revocation
 
-Ví dụ user quản lý phiên:
+Example session management request:
 
 ```http
 POST /account/sessions/device-17/revoke HTTP/1.1
@@ -395,25 +395,25 @@ Content-Type: application/json
 {"reason":"LOST_DEVICE"}
 ```
 
-Đây là **endpoint ứng dụng minh họa**, **không phải RFC 7009 endpoint**. Backend:
+This is an **illustrative application endpoint**, **not an RFC 7009 endpoint**. Backend steps:
 
-1. Xác thực session và chống CSRF theo thiết kế.
-2. Lookup device/session 17 và kiểm **belongs to current user/tenant**.
-3. Tạo request nội bộ hoặc gọi AS theo trusted authorization.
-4. Ghi **decision + state-change events** với đúng actor và target.
-5. Trả UX phù hợp mà không lộ token/refresh family identifiers.
+1. Authenticate session and verify CSRF per design.
+2. Look up device/session 17 and verify **it belongs to the current user/tenant**.
+3. Create an internal request or call the AS under trusted authorization.
+4. Emit **decision + state-change events** with exact actor and target.
+5. Return appropriate UX without leaking tokens or refresh family identifiers.
 
-Không cho client tự gửi `user_id=other-user` rồi suy rằng đã được quyền revoke.
+Never let a client pass `user_id=other-user` and treat that as authorization to revoke.
 
-### 9.2. Admin revoke có thể yêu cầu quyền mạnh hơn
+### 9.2. Admin Revocation May Demand Elevated Privileges
 
-Một admin revoke phiên của user khác cần RBAC/ABAC, tenant ownership và lý do chuẩn hóa. Với action tác động lớn (revoke tất cả tokens của một tenant), nên cân nhắc **step-up authentication, dual approval hoặc break-glass workflow** tùy tổ chức.
+An admin revoking another user's session requires RBAC/ABAC, tenant ownership, and standardized reasons. High-impact actions (revoking all tokens of a tenant) should consider **step-up authentication, dual approval, or break-glass workflows** per org policy.
 
-Audit cần lưu **approval reference** và actor thật, không ghi `actor=admin` không có định danh cụ thể. Một admin view cũng phải có **quyền đọc audit** riêng biệt.
+Audits must record the **approval reference** and exact individual actor—never a generic `actor=admin`. Admin consoles must also enforce **separate permissions to read audit logs**.
 
-### 9.3. Security automation
+### 9.3. Security Automation
 
-Một detector thấy refresh-token reuse, phát action revoke. Audit:
+A detector spots refresh-token reuse and triggers revocation. Audit:
 
 ```text
 actor.kind          = security_automation
@@ -424,25 +424,25 @@ incident_ref        = restricted-incident-id
 human_approved      = false / true / not_required
 ```
 
-Không giả mạo `actor=end_user` chỉ vì grant liên quan một người dùng. **Subject chịu ảnh hưởng** và **actor thực thi** là hai thực thể khác nhau.
+Never fake `actor=end_user` simply because the grant belongs to a user. **Affected subject** and **executing actor** are two distinct entities.
 
-## 10. Access token và refresh token: phạm vi thu hồi phải rõ
+## 10. Access Tokens and Refresh Tokens: Revocation Scope Must Be Explicit
 
-| Target revoke | Hệ quả trực tiếp | Có thể tác động dây chuyền? | Điều audit cần thể hiện |
+| Revocation Target | Direct Consequence | Possible Cascading Impact? | What Audit Must Show |
 | --- | --- | --- | --- |
-| **Refresh token** | Không dùng chính RT đó để xin token mới | AS có thể thu hồi access tokens liên quan theo policy | RT reference/family, AS cascade policy, token classes ảnh hưởng |
-| **Access token** | Token đó bị AS xem là revoked/inactive nếu cơ chế hỗ trợ | AS có thể thu hồi refresh token liên quan theo policy | AT reference, access TTL, linked grant action |
-| **Grant/consent** | Không tiếp tục cấp quyền theo grant bị hủy | Có thể revoke nhiều token/session | Grant ref, subject/client/resource/scopes, affected count |
-| **Device session** | Ngắt liên kết phiên thiết bị theo policy | Có thể hủy RT family và các AT liên quan | Device ref, actor/owner, scope thực thi |
-| **Client credential** | Client không còn xác thực để xin token mới bằng credential đó | Không tự làm AT đã phát hết hạn | Credential reference, client ID, riêng action disable/revoke |
+| **Refresh token** | That RT cannot request new tokens | AS may revoke related access tokens per policy | RT reference/family, AS cascade policy, affected token classes |
+| **Access token** | That token is marked revoked/inactive by AS if supported | AS may revoke related refresh tokens per policy | AT reference, access TTL, linked grant action |
+| **Grant/consent** | No new tokens issued under canceled grant | May revoke multiple tokens/sessions | Grant ref, subject/client/resource/scopes, affected counts |
+| **Device session** | Unlinks device session per policy | May kill RT family and related ATs | Device ref, actor/owner, enforced scope |
+| **Client credential** | Client cannot authenticate for new tokens with that credential | Does not expire already-issued ATs | Credential reference, client ID, separate disable/revoke action |
 
-### 10.1. RFC 7009 không mặc định mọi token liên quan chết tức thì
+### 10.1. RFC 7009 Does Not Mean All Related Tokens Die Immediately
 
-RFC 7009 hỗ trợ thu hồi token và cho phép các cách xử lý linked tokens theo loại target và policy AS. **Đừng viết audit “all tokens revoked” nếu chỉ revoke một refresh token và AS không thực thi điều đó**. Bảo đảm ghi tên loại token/target, family/grant và các state transitions đã commit thực tế.
+RFC 7009 supports token revocation and permits handling linked tokens per target type and AS policy. **Never write "all tokens revoked" in audits if only one refresh token was revoked without AS cascade support.** Record exact token/target classes, family/grant, and committed state transitions.
 
-### 10.2. Refresh-token rotation và family
+### 10.2. Refresh-Token Rotation and Families
 
-Khi AS dùng refresh-token rotation:
+When AS uses refresh-token rotation:
 
 ```text
 RT-1 (used) -> RT-2 (used) -> RT-3 (active)
@@ -452,62 +452,62 @@ RT-1 (used) -> RT-2 (used) -> RT-3 (active)
            revoke family per AS policy
 ```
 
-Audit cần thể hiện:
+Audits must capture:
 
-- Family reference, token reuse attempt, loại detector/actor.
-- Thời điểm phát hiện, reason, policy version.
-- Family state trước/sau, current valid RT bị vô hiệu theo policy.
-- Những AT liên quan có bị revoke hay chỉ chờ hết hạn.
-- Thông báo người dùng/incident response nếu có.
+- Family reference, token reuse attempt, detector/actor type.
+- Detection timestamp, reason, policy version.
+- Pre/post family state, current valid RT invalidated per policy.
+- Whether related ATs were revoked or left to expire.
+- User notifications/incident response actions if any.
 
-**Không lưu RT-1/RT-2/RT-3 dưới dạng plaintext** trong event. Các nhãn trên chỉ minh họa chuỗi token rotation.
+**Never store plaintext RT-1/RT-2/RT-3** in events. Those labels merely illustrate rotation lineage.
 
-## 11. Phân biệt AS state, JWT offline và opaque introspection
+## 11. Distinguishing AS State, Offline JWTs, and Opaque Introspection
 
-Hành động revoke diễn ra ở AS, nhưng **RS là nơi access token được sử dụng**. Audit phải mô tả được liệu token cũ còn có thể được chấp nhận tại API.
+Revocation happens at the AS, yet **RSs are where access tokens are redeemed**. Audits must capture whether old tokens can still be accepted by APIs.
 
-| Loại token / cách kiểm | AS sau revoke | RS sẽ biết khi nào? | Điều có thể audit |
+| Token Type / Check | AS Post-Revoke | When Will RS Know? | What Can Be Audited |
 | --- | --- | --- | --- |
-| Opaque AT, introspect mỗi request | `active=false` theo state policy | Lần introspection tiếp theo sau khi AS/replica đồng bộ | AS commit time, introspection state, sample RS denial |
-| Opaque AT, cache introspection | AS đã inactive | Khi cache `active=true` hết TTL hoặc được invalidated | Cache max TTL, event delivery, RS observed deny |
-| JWT AT kiểm chữ ký offline | AS có thể ghi denylist/state thay đổi | Nếu RS có state/denylist lookup, hoặc tại `exp` | JWT expiry, denylist version, route coverage |
-| JWT AT với revocation check mỗi request | AS state đổi | Khi RS check tới nguồn trạng thái mới | State check latency, cache/invalidation |
-| DPoP/mTLS-bound AT | AS state thay đổi | RS vẫn phải kiểm proof/binding mỗi request | Proof failures riêng với revocation decision |
+| Opaque AT, per-request introspection | `active=false` per state policy | Next introspection once AS/replicas sync | AS commit time, introspection state, sampled RS denials |
+| Opaque AT, cached introspection | AS inactive | When `active=true` cache expires or is invalidated | Max cache TTL, event delivery, observed RS denials |
+| Offline-verified JWT AT | AS may update denylist/state | Only if RS uses state/denylist lookup, else at `exp` | JWT expiry, denylist version, route coverage |
+| JWT AT with per-request check | AS state changes | When RS queries fresh state source | State check latency, cache/invalidation |
+| DPoP/mTLS-bound AT | AS state changes | RS still checks proof/binding per request | Proof failures logged distinctly from revocation decisions |
 
-**JWT có chữ ký hợp lệ không thể bị “xóa chữ ký” sau khi phát hành**. Việc rotate signing key để revoke một token có thể vô hiệu hóa **nhiều token khác** và tạo sự cố vận hành; đó không phải phương án thu hồi từng token thông thường. Dùng TTL, denylist/`jti`, introspection/state lookup hoặc AS/RS integration theo yêu cầu.
+**A validly signed JWT cannot have its signature "erased" post-issuance.** Rotating signing keys to revoke one token breaks **many other tokens** and creates outages; it is not an ordinary per-token revocation method. Use TTLs, `jti` denylists, introspection/state lookups, or AS/RS integration as required.
 
-### 11.1. Không ghi claims từ JWT chưa xác minh làm bằng chứng
+### 11.1. Never Log Claims from Unverified JWTs as Proof
 
-Nếu audit cần `client_id`, `sub`, `jti` hoặc `aud` của access token JWT, AS có thể lấy từ **token record nội bộ**. Khi chỉ có JWT ở một entrypoint, phải xác minh signature, issuer, token type, audience và claims theo profile trước khi coi chúng là thông tin đáng tin.
+If audits need `client_id`, `sub`, `jti`, or `aud` of a JWT access token, the AS can read them from its **internal token record**. When only a JWT arrives at an entrypoint, verify signature, issuer, token type, audience, and claims per profile before treating them as reliable.
 
-**Không parse payload Base64URL rồi gắn `actor=user-42` trong audit** chỉ vì chuỗi JSON chứa `sub=user-42`. Payload có thể do attacker tự tạo hoặc được phát cho mục đích khác.
+**Never Base64URL-decode a payload and record `actor=user-42` in audits** merely because JSON says `sub=user-42`. Payloads can be forged by attackers or issued for another purpose.
 
-### 11.2. Tài nguyên có “revocation latency budget”
+### 11.2. Resources Have "Revocation Latency Budgets"
 
-Ví dụ:
+Examples:
 
-| Resource | Mục tiêu nghiệp vụ minh họa | Yêu cầu chứng cứ |
+| Resource | Illustrative Business Target | Evidence Requirement |
 | --- | --- | --- |
-| Public catalog read | Chấp nhận trễ thu hồi ngắn theo policy | Cache TTL, exp và periodic probe |
-| Orders view | Phải ngừng truy cập trong cửa sổ đã cam kết | AS state + RS deny sau cửa sổ |
-| Refund approval | Có thể cần kiểm state/step-up từng giao dịch | Decision audit và transaction-time checks |
-| Account privilege change | Cần thu hồi phiên/quyền cũ nhanh | Entitlement policy version, session/grant invalidation |
+| Public catalog read | Tolerates brief revocation lag per policy | Cache TTL, `exp`, and periodic probes |
+| Orders view | Must stop access within committed window | AS state + RS denials post-window |
+| Refund approval | May require per-transaction state/step-up checks | Decision audits and transaction-time checks |
+| Account privilege edit | Needs fast invalidation of old sessions/rights | Entitlement policy version, session/grant invalidation |
 
-Các mốc cụ thể phải do tổ chức xác định; **không có “revoke ngay tức thì” mặc định chỉ nhờ RFC 7009**.
+Concrete targets must be defined by the organization; **RFC 7009 alone gives no automatic "instant revoke."**
 
-## 12. Introspection caching: một sự kiện revoke chưa đóng hết cửa
+## 12. Introspection Caching: One Revoke Event Does Not Close Every Door
 
-Giả sử một RS đã introspect opaque token vào T0:
+Suppose an RS introspected an opaque token at T0:
 
 ```text
 T0  RS: active=true; cache valid for 60 seconds
 T1  AS: token revoked (commit succeeded)
 T2  RS: receives request, cache active=true still valid
-T3  RS: eventually expires/invalidate cached result
+T3  RS: eventually expires/invalidates cached result
 T4  RS: asks AS again, active=false
 ```
 
-Nếu AS vừa revoke nhưng RS không có invalidation event, RS có thể **tiếp tục tin cached `active=true` từ T1 đến gần T3**. Vì vậy audit từ AS:
+Without invalidation events, the RS can **keep trusting cached `active=true` from T1 nearly to T3**. Hence AS audits log:
 
 ```text
 REVOCATION_COMMITTED:
@@ -516,15 +516,15 @@ REVOCATION_COMMITTED:
     propagation_guarantee = NONE_OR_CONFIGURED
 ```
 
-Không được tự gán:
+Never auto-emit:
 
 ```text
-REVOCATION_ENFORCEMENT_CONFIRMED at T1  # Không có bằng chứng
+REVOCATION_ENFORCEMENT_CONFIRMED at T1  # Lacks evidence
 ```
 
-### 12.1. Mục tiêu độ trễ gồm nhiều thành phần
+### 12.1. Multi-Component Latency Budgets
 
-Một ước lượng thiết kế:
+A design estimate:
 
 ```text
 possible_effective_delay
@@ -534,69 +534,69 @@ possible_effective_delay
   + in_flight_request_window
 ```
 
-Không cộng cơ học nếu một số thành phần song song; đây là **mô hình để phân tích**. Kiểm chứng bằng probe/revocation tests trên môi trường được phép.
+Do not sum terms mechanically if some overlap in parallel; this is an **analytical model**. Validate with probes/revocation tests in authorized environments.
 
-### 12.2. Audit invalidation theo từng tầng
+### 12.2. Auditing Invalidation Across Layers
 
-Khi gateway và backend có **nhiều tầng cache**, một event `CACHE_INVALIDATED_BY_GATEWAY` không chứng minh backend local caches đã được xóa. Nếu SLA yêu cầu, cần:
+When gateways and backends maintain **multi-tier caches**, a `CACHE_INVALIDATED_BY_GATEWAY` event does not prove backend local caches were flushed. When SLAs require it, track:
 
-- Danh sách expected consumers/RS groups.
-- Event version hoặc revocation epoch.
-- ACK/idempotent processing có ràng buộc identity.
-- Thời điểm observed deny tại các điểm trọng yếu.
-- Alert nếu thiếu ACK vượt thời hạn.
+- List of expected consumers/RS groups.
+- Event versions or revocation epochs.
+- Identity-bound idempotent processing ACKs.
+- Observed denial timestamps at critical points.
+- Alerts when ACKs go overdue.
 
-**ACK là bằng chứng component nhận/xử lý event theo contract**, không tự chứng minh tất cả request đang chạy đã ngừng.
+**An ACK proves a component received/processed the event per contract**, not that every in-flight request stopped.
 
-## 13. Logout, unlink, disable client và revoke không phải một từ
+## 13. Logout, Unlink, Disable Client, and Revoke Are Not One Word
 
-Một người dùng có thể nhấn “Đăng xuất” trong SPA, xóa local cache nhưng không gọi AS revoke. Một admin có thể disable client, ngăn phát token mới nhưng access token đã cấp vẫn còn hạn. Một “đăng xuất toàn bộ thiết bị” có thể liên quan nhiều grants/refresh-token families.
+A user might click "Log out" in an SPA, clearing local caches without calling AS revocation. An admin might disable a client, blocking new issuance while already-issued access tokens stay valid until expiry. A "log out all devices" action can span multiple grants/refresh-token families.
 
-| UX/action | Thay đổi thực tế có thể có | Audit nên ghi |
+| UX / Action | Possible Actual Change | What Audit Should Record |
 | --- | --- | --- |
-| Browser local logout | Xóa application session/cookie | `APPLICATION_SESSION_ENDED`; revoke AS riêng nếu thực thi |
-| Revoke một refresh token | Invalidate RT hoặc family theo policy | Token/family target, cascade thực tế |
-| “Đăng xuất thiết bị này” | Remove/unlink device + revoke liên quan | Device/session ref, user ownership, AS state |
-| “Đăng xuất tất cả” | Revoke nhiều grants/session families | Bulk operation ID, counts, failures/partial results |
-| Admin disable OAuth client | Chặn client authentication/cấp mới | `CLIENT_DISABLED`; linked access-token effect phải kiểm |
-| User permission downgrade | Thay đổi entitlement/policy | Policy version + sessions/tokens bị tác động nếu có |
-| Password change | Có thể vô hiệu sessions/RT theo policy | Không mặc định mọi AT đã bị revoke |
-| OIDC end-session | Logout tại OP/RP theo profile | Không trộn với RFC 7009 revoke mọi API token |
+| Browser local logout | Clears application session/cookie | `APPLICATION_SESSION_ENDED`; separate AS revoke if executed |
+| Revoke one refresh token | Invalidates RT or family per policy | Token/family target, actual cascade |
+| "Log out this device" | Unlinks device + revokes related credentials | Device/session ref, user ownership, AS state |
+| "Log out everywhere" | Revokes multiple grants/session families | Bulk operation ID, counts, failures/partial results |
+| Admin disables OAuth client | Blocks client auth/new issuance | `CLIENT_DISABLED`; linked access-token impact checked |
+| User permission downgrade | Updates entitlement/policy | Policy version + affected sessions/tokens if any |
+| Password change | May invalidate sessions/RTs per policy | Do not assume all ATs were revoked |
+| OIDC end-session | Logout at OP/RP per profile | Never conflate with RFC 7009 revoking all API tokens |
 
-### 13.1. Đừng đánh tráo “canceled UI” thành “server revoked”
+### 13.1. Do Not Rebrand "Canceled UI" as "Server Revoked"
 
-Nếu client chỉ xóa refresh token khỏi localStorage/Keychain, attacker có bản sao token cũ **có thể vẫn dùng được** cho đến khi AS đánh dấu revoked/expired. Một audit event `LOCAL_CREDENTIAL_REMOVED` không được dán nhãn `REVOCATION_COMMITTED`.
+If a client merely clears the refresh token from localStorage/Keychain, an attacker holding an old copy **can keep using it** until the AS marks it revoked/expired. A `LOCAL_CREDENTIAL_REMOVED` audit event must never be labeled `REVOCATION_COMMITTED`.
 
-### 13.2. Application session và OAuth grant có liên hệ nhưng khác lifecycle
+### 13.2. Application Sessions and OAuth Grants Are Related Yet Distinct Lifecycles
 
-Một BFF có cookie phiên ứng dụng và access/refresh tokens server-side. Đăng xuất cần:
+A BFF maintains an application session cookie alongside server-side access/refresh tokens. Logout requires:
 
-1. Kết thúc cookie/session.
-2. Gỡ token khỏi server-side session store.
-3. Revoke RT/AT/grant nếu AS hỗ trợ và chính sách yêu cầu.
-4. Audit mỗi hành động theo loại và target.
-5. Giải thích TTL/caching ảnh hưởng tới khả năng dùng token đã phát.
+1. Ending the cookie/session.
+2. Removing tokens from the server-side session store.
+3. Revoking RTs/ATs/grants if AS supports and policy demands.
+4. Auditing each action by type and target.
+5. Explaining how TTLs/caching affect previously issued tokens.
 
-**Một HTTP 200 từ logout endpoint không xác minh tự động rằng tất cả RS đã chặn bearer tokens**.
+**An HTTP 200 from a logout endpoint does not automatically prove every RS blocked bearer tokens.**
 
-## 14. Idempotency: nhiều request revoke, một kết quả trạng thái
+## 14. Idempotency: Multiple Revoke Requests, One State Outcome
 
-Các lý do revocation bị gọi lặp:
+Reasons revocation gets retried:
 
-- Mạng timeout sau khi AS đã commit.
-- Frontend double-click nút “Logout device”.
-- Gateway retry POST do mất response.
-- Security automation gửi lại event.
-- User đồng thời bấm revoke từ hai thiết bị.
+- Network timeout after AS committed.
+- Double-clicking "Log out device" in UI.
+- Gateway retrying POST after dropped response.
+- Security automation re-emitting an event.
+- User clicking revoke concurrently on two devices.
 
-Với RFC 7009, cùng một token có thể được trình để revoke nhiều lần; endpoint vẫn nên **không tiết lộ token từng tồn tại hay đã revoked**. Nhưng audit phải phân biệt:
+Under RFC 7009, the same token can be submitted multiple times; endpoints should still **never reveal whether the token existed or was already revoked**. Audits, however, must separate:
 
-- **Multiple attempts**: có nhiều HTTP requests.
-- **One state transition**: token/grant từ active → revoked đúng một lần theo logic.
-- **Multiple response deliveries**: HTTP 200 có thể trả cho nhiều lần gọi.
-- **At-least-once event delivery**: cùng audit/outbox event có thể được consumer nhận nhiều lần.
+- **Multiple attempts**: several HTTP requests arrived.
+- **One state transition**: token/grant moved from active → revoked logically once.
+- **Multiple response deliveries**: HTTP 200 returned on multiple calls.
+- **At-least-once event delivery**: consumers may receive the same audit/outbox event multiple times.
 
-### 14.1. Request ID, idempotency key và event ID
+### 14.1. Request IDs, Idempotency Keys, and Event IDs
 
 ```text
 request_id       = unique per HTTP attempt
@@ -606,11 +606,11 @@ target_ref       = stable internal token/grant/family reference
 correlation_id   = shared across command, state mutation, outbox, RS notices
 ```
 
-Không dùng `request_id` làm khóa duy nhất để “revoke only once” cho mọi lần retry, vì request ID thường khác ở mỗi lần gửi. Nếu dùng `Idempotency-Key` cho private admin endpoints, phải **scope theo actor/tenant/action/target và hạn dùng**, kiểm input binding, không cho attacker dùng key của người khác.
+Never use `request_id` as the deduplication key to "revoke once," because request IDs change across retries. When using `Idempotency-Key` on private admin endpoints, **scope by actor/tenant/action/target and expiry**, check input binding, and stop attackers from reusing others' keys.
 
-### 14.2. Audit retry mà không làm bùng nổ sự kiện commit giả
+### 14.2. Auditing Retries Without Flooding Fake Commit Events
 
-Ví dụ:
+Example:
 
 ```text
 req-01  REVOCATION_REQUESTED
@@ -620,61 +620,61 @@ req-02  REVOCATION_REQUESTED  (same token, retried)
 req-02  REVOCATION_NO_CHANGE  (already revoked)
 ```
 
-Không ghi hai `REVOCATION_COMMITTED` tương đương cho cùng transition nếu state không thay đổi. Có thể thêm `retry_of_operation_id` khi đáng tin để điều tra.
+Never record two equivalent `REVOCATION_COMMITTED` events for the same transition if state did not change. Optionally include `retry_of_operation_id` when trustworthy for investigations.
 
-## 15. Race conditions và thứ tự audit
+## 15. Race Conditions and Audit Ordering
 
-Races đáng quan tâm:
+Notable races:
 
-1. **Revoke vs refresh:** request làm mới token chạy gần đồng thời với revoke family.
-2. **Revoke vs API request:** access token được RS chấp nhận trước/sau propagation.
-3. **Concurrent revokes:** hai admin/process cùng thu hồi một grant.
-4. **Revoke vs issue:** AS đang phát access token mới dựa trên grant sắp bị hủy.
-5. **Retry vs HTTP response lost:** AS đã commit nhưng caller tưởng thất bại.
+1. **Revoke vs. refresh:** token refresh executes near-simultaneously with family revocation.
+2. **Revoke vs. API request:** RS accepts access token just before/after propagation.
+3. **Concurrent revokes:** two admins/processes revoke the same grant simultaneously.
+4. **Revoke vs. issue:** AS mints a new access token from a grant being canceled.
+5. **Retry vs. lost HTTP response:** AS commits yet caller thinks it failed.
 
-### 15.1. Linearization point
+### 15.1. Linearization Point
 
-AS phải có một điểm **thay đổi trạng thái nhất quán** trong store của token/grant. Nếu yêu cầu đã được xác thực và authorized, hoạt động revoke/refresh cần giải quyết cạnh tranh bằng:
+The AS must enforce a **consistent state-transition point** in the token/grant store. Once authenticated and authorized, revoke/refresh races must serialize via:
 
-- Transaction isolation/row lock phù hợp.
-- Optimistic concurrency control (CAS/version).
-- Generation/epoch number cho refresh-token family.
-- Idempotent state machine.
-- Outbox trong cùng transaction commit.
+- Appropriate transaction isolation/row locks.
+- Optimistic concurrency control (CAS/versioning).
+- Generation/epoch numbers for refresh-token families.
+- Idempotent state machines.
+- Outbox writes inside the committing transaction.
 
-Một audit event `COMMITTED` nên đi kèm **state version/transaction reference**, để chứng minh nó tương ứng với một transition đã commit.
+A `COMMITTED` audit event should include the **state version/transaction reference** proving it corresponds to a real committed transition.
 
-### 15.2. Ghi thời gian nào?
+### 15.2. Which Timestamps to Record?
 
-Với hệ thống phân tán:
+In distributed systems:
 
-- `received_at` khi AS tiếp nhận request.
-- `decision_at` khi policy kiểm xong.
-- `committed_at` khi thay đổi state đã commit.
-- `recorded_at` khi event được lưu durable.
-- `published_at` khi outbox được publish.
-- `consumed_at`/`applied_at` do consumer quan sát.
+- `received_at` when AS receives request.
+- `decision_at` when policy evaluation finishes.
+- `committed_at` when state mutation commits.
+- `recorded_at` when event is durably saved.
+- `published_at` when outbox publishes.
+- `consumed_at`/`applied_at` observed by consumers.
 
-Không tin thứ tự tuyệt đối chỉ từ wall-clock của các machines khác nhau; **event version/sequence, correlation và source identifiers** giúp xử lý trễ/lệch clock. Clock UTC synchronized vẫn cần monitoring.
+Never rely solely on wall clocks across separate machines for strict ordering; **event versions/sequences, correlation, and source identifiers** resolve clock skew/delays. Synchronized UTC clocks remain essential for monitoring.
 
-## 16. Transactional outbox: giữ audit gắn với state transition
+## 16. Transactional Outbox: Keeping Audits Coupled to State Transitions
 
 Anti-pattern:
 
 ```text
 UPDATE refresh_token SET revoked = true;
 COMMIT;
-publishAuditEvent(...);     # Nếu process crash ở đây, mất audit
+publishAuditEvent(...);     # If process crashes here, audit is lost
 ```
 
-Anti-pattern ngược:
+Opposite anti-pattern:
 
 ```text
 publishAuditEvent("REVOKED");
-UPDATE token_state ...;     # Nếu DB fail, audit nói revoked nhưng state không đổi
+UPDATE token_state ...;     # If DB fails, audit claims revoked while state stayed unchanged
 ```
 
-**Transactional outbox pattern** ghi state mutation và một **bản ghi event/outbox** trong cùng transaction local để tránh trạng thái “revoke commit nhưng event không có nguồn durable” hoặc “event commit mà state không đổi”.
+The **transactional outbox pattern** persists the state mutation and an **event/outbox record** inside the same local transaction, preventing "revoked without durable audit" or "audit emitted without state change."
 
 ```mermaid
 sequenceDiagram
@@ -698,25 +698,25 @@ sequenceDiagram
     RS-->>PUB: ACK processed (when contract defines it)
 ```
 
-Ở đây outbox có thể thuộc **cùng database/transactional boundary** với state mutation; nếu state ở nhiều stores, cần thiết kế saga/eventual consistency và ghi **per-target outcomes**. Không thể chỉ đặt các câu lệnh trong cùng method rồi giả định atomic.
+Here the outbox shares the **same database/transactional boundary** as the state mutation; across multiple stores, use saga/eventual consistency designs recording **per-target outcomes**. Never assume multiple calls in one method are automatically atomic.
 
-### 16.1. Khi outbox publisher bị lỗi
+### 16.1. When the Outbox Publisher Fails
 
-- **State đã commit:** token/grant vẫn bị revoke theo source-of-truth.
-- **Outbox event còn pending:** retry không tạo state mutation mới.
-- **Consumer có thể nhận trùng:** dùng `event_id`/version để dedupe.
-- **Audit sink chậm:** có backlog metric, alert, retention và recovery plan.
-- **Không được trả “propagated”** khi chưa có evidence.
+- **State committed:** token/grant stays revoked in the source of truth.
+- **Outbox event pending:** retries cause zero duplicate state mutations.
+- **Consumers may see duplicates:** use `event_id`/versions to dedupe.
+- **Audit sink lagging:** maintain backlog metrics, alerts, retention, and recovery plans.
+- **Never report "propagated"** without proof.
 
-### 16.2. Audit sink mất kết nối có cho phép revoke không?
+### 16.2. Should Revocation Succeed If the Audit Sink Is Unreachable?
 
-Đây là **quyết định security/availability policy**. Nếu transaction local có durable outbox, có thể chấp nhận **state commit và event publish sau**. Nếu hệ thống không thể ghi bất kỳ bằng chứng durable nào mà vẫn commit state, nó có thể vi phạm yêu cầu compliance; phải có rõ **fail-closed for audit** hoặc emergency fallback được phê duyệt.
+This is a **security/availability policy decision**. With a durable local outbox, systems can accept **committing state and publishing events later**. If a system cannot durably persist any evidence while mutating state, compliance rules may break; define explicit **fail-closed for audit** or approved emergency fallbacks.
 
-Không nên cố “giữ an toàn” bằng cách **không revoke một credential đang bị compromise** chỉ vì external log aggregator đang outage, trừ khi đã có chính sách hợp lý cho tình huống đó. Một durable local outbox thường giúp cân bằng hai mục tiêu.
+Avoid "staying safe" by **refusing to revoke a compromised credential** merely because an external log aggregator is down, unless policy explicitly requires it. A durable local outbox usually satisfies both goals.
 
-### 16.3. Event deduplication
+### 16.3. Event Deduplication
 
-Đảm bảo:
+Ensure:
 
 ```text
 event_id: stable across retry of same outbox record
@@ -725,14 +725,14 @@ consumer_dedupe_key: (producer_id, event_id)
 consumer_effect: idempotent
 ```
 
-Đừng dùng raw token làm dedupe key trong bus.
+Never use raw tokens as dedupe keys on buses.
 
-## 17. Java-style pseudocode: revoke + audit trong một transaction
+## 17. Java-Style Pseudocode: Revocation + Audit in One Transaction
 
-Các class và APIs trong ví dụ là **giả định**, nhằm chỉ ra sequence/security invariants, không phải code có thể copy chạy ngay với Java SE hoặc Spring.
+Classes and APIs below are **hypothetical**, illustrating sequencing/security invariants rather than runnable Java SE or Spring code.
 
 ```java
-// PSEUDOCODE: tokenStore, auditOutbox, policyEngine là abstractions giả định.
+// PSEUDOCODE: tokenStore, auditOutbox, policyEngine are hypothetical abstractions.
 final class RevocationService {
     private final TokenStore tokenStore;
     private final AuditOutbox auditOutbox;
@@ -745,16 +745,16 @@ final class RevocationService {
             RevocationCommand command,
             RequestContext context
     ) {
-        // KHÔNG bao giờ tin actorId/tenantId tự khai từ request.
+        // NEVER trust self-declared actorId/tenantId from request.
         policyEngine.requireAuthenticatedActor(actor);
 
-        // Lookup theo protected token reference/digest, không log raw token.
+        // Look up via protected token reference/digest; never log raw token.
         TokenRecord target = tokenStore.findForUpdateByProtectedLookup(
             command.protectedTokenLookup()
         );
 
-        // Đối với token chưa biết, response RFC 7009 vẫn không
-        // tiết lộ existence. Đừng để actor không hợp lệ bypass auth.
+        // For unknown tokens, RFC 7009 response still does not
+        // disclose existence. Never let invalid actors bypass auth.
         if (target == null) {
             auditOutbox.add(RevokeAudit.noChange(
                 eventIds.next(), context.requestId(),
@@ -768,8 +768,8 @@ final class RevocationService {
                 eventIds.next(), context.requestId(),
                 actor.safeReference(), "NOT_AUTHORIZED_FOR_TARGET"
             ));
-            // RFC 7009 adapter trả kết quả không làm lộ target
-            // của OAuth client khác. Admin API có contract riêng.
+            // RFC 7009 adapter returns a response hiding another
+            // OAuth client's target. Admin APIs follow their own contract.
             return InternalRevokeResult.noChangeForPrivacy();
         }
 
@@ -781,12 +781,12 @@ final class RevocationService {
             return InternalRevokeResult.noChange();
         }
 
-        // Tùy AS policy, có thể revoke cả grant/refresh family.
+        // Depending on AS policy, may also revoke grant/refresh family.
         RevocationEffect effect = tokenStore.transitionToRevoked(
             target, command.reasonCode(), policyEngine.cascadePolicy()
         );
 
-        // GHI CÙNG TRANSACTION, không publish remote trực tiếp ở đây.
+        // WRITE IN SAME TRANSACTION; do not publish remotely directly here.
         auditOutbox.add(RevokeAudit.committed(
             eventIds.next(),
             context.correlationId(),
@@ -802,33 +802,33 @@ final class RevocationService {
 }
 ```
 
-**Lưu ý quan trọng:** trong hệ thống thật, **authorization phải được kiểm đúng thứ tự với thông tin có sẵn**. Mẫu trên minh họa lookup/owner check và cách AS xử lý token thuộc client khác mà **không tiết lộ sự tồn tại trong response RFC 7009**; internal audit được bảo vệ có thể ghi rejection. Với **admin/private API** cần trả 403 theo contract, handler phải phân biệt outcome nội bộ trong một ranh giới tin cậy thay vì áp dụng mù response RFC 7009. Đầu vào không tồn tại không được trở thành cách bypass hoặc suy đoán ownership; rate limit và giảm khác biệt timing cũng cần được đánh giá.
+**Important note:** in real systems, **authorization must run in proper sequence with available facts**. The sample illustrates lookup/ownership checks and handling another client's token **without disclosing existence in RFC 7009 responses**, while protected internal audits record the rejection. For **admin/private APIs** returning 403 per contract, handlers separate internal outcomes inside a trust boundary rather than blindly applying RFC 7009 masking. Non-existent inputs must never bypass auth or reveal ownership; rate limiting and timing-difference mitigation should also be evaluated.
 
-### 17.1. Adapter RFC 7009 trả response thế nào?
+### 17.1. How Does the RFC 7009 Adapter Return Its Response?
 
 ```java
-// PSEUDOCODE: ví dụ tách HTTP contract khỏi internal audit.
+// PSEUDOCODE: separating HTTP contract from internal auditing.
 HttpResponse revokeHttp(RevocationHttpRequest request) {
     VerifiedClient client = oauthClientAuthenticator.authenticate(request);
     requireSupportedMethodAndForm(request);
     requireTokenPresentWithValidSyntax(request);
 
-    // Internal result không chứa raw token ở response/log.
+    // Internal result never contains raw tokens in responses/logs.
     InternalRevokeResult result = revocationService.revoke(
         client.asVerifiedActor(),
         toCommandWithoutRawLoggableToken(request),
         RequestContext.current()
     );
 
-    // RFC 7009: thành công hoặc token unknown/inactive cùng HTTP 200.
-    // Các trường hợp policy/auth/request lỗi dùng response OAuth tương ứng.
+    // RFC 7009: success or unknown/inactive token share HTTP 200.
+    // Policy/auth/request errors return corresponding OAuth responses.
     return HttpResponse.okWithoutTokenDetails();
 }
 ```
 
-Trong framework thực tế, **token của client khác** không được vô tình làm response RFC 7009 khác response cho token không tồn tại và trở thành oracle tiết lộ target. AS phải áp **policy + response normalization** nhất quán; admin endpoint có authorization/error contract riêng và không thể tự nâng quyền. Xem các trường hợp test phần sau.
+In real frameworks, **another client's token** must never inadvertently produce an RFC 7009 response distinguishable from a non-existent token and act as a target-existence oracle. ASs must apply consistent **policy + response normalization**; admin endpoints carry their own authorization/error contracts and cannot self-escalate. See the test cases below.
 
-### 17.2. Mã giả event publishing
+### 17.2. Event Publishing Pseudocode
 
 ```java
 final class AuditOutboxPublisher {
@@ -838,7 +838,7 @@ final class AuditOutboxPublisher {
                 auditSink.publish(
                     row.eventId(), row.serializedSafeAuditPayload()
                 );
-                // Consumer phải idempotent; ACK có thể bị mất.
+                // Consumer must be idempotent; ACK can be lost.
                 repository.markPublished(row.eventId());
             } catch (TemporaryPublishFailure error) {
                 repository.scheduleRetryWithBackoff(row.eventId());
@@ -848,29 +848,29 @@ final class AuditOutboxPublisher {
 }
 ```
 
-**Không đưa protected token raw vào `serializedSafeAuditPayload()`**. Một event bus có encryption không miễn nghĩa vụ data minimization.
+**Never pass raw protected tokens into `serializedSafeAuditPayload()`.** Encryption on an event bus does not waive data minimization.
 
-### 17.3. Đường audit denial
+### 17.3. Auditing Denials
 
-Không có state transition khi request unauthorized, nhưng **security audit attempt** vẫn cần tồn tại. Nó có thể được ghi trước/ngoài transaction mutation qua một **durable security event channel**; failure policy và rate limit phải được xác định. Đừng phát `COMMITTED` cho denial hay fail trước DB commit.
+No state transition occurs on unauthorized requests, yet **security audit attempts** must still exist. They can be recorded before/outside mutation transactions via a **durable security event channel** with explicit failure policies and rate limits. Never emit `COMMITTED` for denials or failures prior to DB commit.
 
-## 18. Audit integrity, chống xóa/sửa và quyền truy cập
+## 18. Audit Integrity, Tamper Resistance, and Access Controls
 
-Một audit log để “có dấu vết” nhưng cho admin ứng dụng tự sửa/xóa là nguồn bằng chứng yếu. Thiết kế tốt có các lớp:
+An audit log kept solely "for records" that app admins can freely edit or delete is weak evidence. Strong designs layer controls:
 
-| Lớp | Kiểm soát | Giới hạn cần hiểu |
+| Layer | Control | Limitations to Understand |
 | --- | --- | --- |
-| **Append-only/WORM** | Giảm khả năng sửa/xóa event đã ghi | Không ngăn producer gửi event sai ngay từ đầu |
-| **RBAC/ABAC** | Phân quyền đọc, xuất, quản trị và xóa theo role | Admin đặc quyền vẫn là insider risk |
-| **Encryption at rest/in transit** | Bảo vệ dữ liệu khi truyền/lưu | Không tự chứng minh event không bị sửa bởi key holder |
-| **HMAC/signature/hash chain** | Có thể phát hiện sửa nội dung/chuỗi event | Cần key management, checkpoint/rotation và nguồn tin cậy |
-| **Clock synchronization** | Giảm chênh thời gian giữa systems | Vẫn cần sequence/version để xử lý out-of-order |
-| **Retention/archival** | Phục vụ điều tra/compliance | Quá lâu tăng privacy exposure |
-| **Audit-of-audit** | Ghi ai đọc/export/thay policy audit | Không để người truy cập có thể tự xóa dấu vết của mình |
+| **Append-only/WORM** | Prevents modifying/deleting written events | Does not stop a producer from submitting false events initially |
+| **RBAC/ABAC** | Controls read, export, admin, and deletion by role | Privileged admins remain an insider risk |
+| **Encryption at rest/in transit** | Protects data during storage/transmission | Does not prevent key holders from altering events |
+| **HMAC/signatures/hash chains** | Detects tampering with event contents/sequence | Requires key management, checkpoints/rotation, and trusted anchors |
+| **Clock synchronization** | Shrinks time drift across systems | Sequences/versions still needed for out-of-order handling |
+| **Retention/archival** | Supports investigations/compliance | Over-retention increases privacy exposure |
+| **Audit-of-audit** | Records who read/exported/changed audit policy | Prevent readers from erasing their own access trails |
 
-### 18.1. Tamper-evident không phải tamper-proof tuyệt đối
+### 18.1. Tamper-Evident Is Not Absolutely Tamper-Proof
 
-Hash chain có thể triển khai:
+Hash chaining can work as:
 
 ```text
 event_hash[n] =
@@ -878,70 +878,70 @@ event_hash[n] =
          canonical_event[n] || event_hash[n-1])
 ```
 
-Đây là **ví dụ minh họa**. Tính toàn vẹn còn cần:
+This is an **illustrative example**. Integrity also requires:
 
-- Chuẩn hóa serialization; tránh JSON field-order bất ổn.
-- Bảo vệ integrity key và rotation procedure.
-- Checkpoint/chữ ký được lưu ở nơi độc lập để phát hiện việc viết lại toàn chuỗi.
-- Quy trình kiểm tra, báo động và khôi phục khi phát hiện mismatch.
-- Tách quyền quản trị token store và audit storage khi có thể.
+- Canonical serialization; avoid unstable JSON field ordering.
+- Protecting integrity keys and rotation procedures.
+- Storing checkpoints/signatures externally to detect whole-chain rewrites.
+- Verification, alerting, and recovery procedures upon mismatches.
+- Separating administrative control over token stores and audit storage wherever feasible.
 
-Không nhầm `event_hash` với fingerprint của bearer token: hai mục đích và keys khác nhau.
+Never confuse `event_hash` with bearer-token fingerprints: different purposes and keys.
 
-### 18.2. Ai được tra cứu audit revoke?
+### 18.2. Who Can Query Revocation Audits?
 
-Một API `GET /audit/revocations` nên kiểm:
+An audit endpoint `GET /audit/revocations` should enforce:
 
-- Security/admin role hợp lệ, tenant scoping, purpose of access.
-- Field-level redaction: user IDs, IPs, client IDs theo vai trò.
-- Time-range, pagination, rate limit và export control.
-- Audit chính hành động **đọc/xuất audit log**.
-- Không có tham số tra cứu bằng raw access token hoặc refresh token.
+- Valid security/admin role, tenant scoping, and access purpose.
+- Field-level redaction of user IDs, IPs, and client IDs by role.
+- Time ranges, pagination, rate limits, and export controls.
+- Auditing of **reading/exporting the audit log** itself.
+- No lookup parameters accepting raw access or refresh tokens.
 
-Các endpoint audit phải tránh trở thành **token existence oracle** cho user hoặc client không được ủy quyền.
+Audit endpoints must avoid becoming a **token existence oracle** for unauthorized users or clients.
 
-### 18.3. Không dùng operational logs làm bằng chứng duy nhất
+### 18.3. Do Not Use Operational Logs as Sole Evidence
 
-Access logs dễ xoay/xóa, không có schema ổn định, có thể redacted không nhất quán và thường không ghi state transitions. Operational logs hỗ trợ debug, nhưng **domain audit events** cần được phát từ điểm nghiệp vụ nơi quyết định và commit được thực hiện.
+Access logs rotate/purge easily, lack stable schemas, redact inconsistently, and rarely record state transitions. Operational logs aid debugging, while **domain audit events** must originate at the business point where decisions and commits happen.
 
-## 19. Data minimization, retention và quyền riêng tư
+## 19. Data Minimization, Retention, and Privacy
 
-Audit revocation có thể liên kết người dùng, thiết bị, IP, account và lý do an ninh. Hãy đặt câu hỏi **trường nào thật sự cần** để chứng minh hành động, phục vụ điều tra và chính sách retention.
+Revocation audits link users, devices, IPs, accounts, and security reasons. Ask **which fields are genuinely necessary** to prove actions, aid investigations, and satisfy retention policies.
 
-### 19.1. Dữ liệu thường nên ưu tiên
+### 19.1. Preferred Fields
 
-- Internal subject/tenant references thay vì đầy đủ email/tên/địa chỉ.
-- Client ID theo scope cho phép, không client secret.
-- Device/session reference thay vì raw device fingerprint nếu không cần.
-- Reason code chuẩn hóa, không free-text copy từ ticket chứa PII.
-- Correlation/event ID, policy version và outcome.
+- Internal subject/tenant references instead of full emails/names/addresses.
+- Client IDs within allowed scope, never client secrets.
+- Device/session references rather than raw device fingerprints when unnecessary.
+- Standardized reason codes rather than free-text ticket copies loaded with PII.
+- Correlation/event IDs, policy versions, and outcomes.
 
-### 19.2. IP và user agent chỉ khi có mục đích
+### 19.2. IP Addresses and User-Agent Only When Purposeful
 
-IP hoặc User-Agent đôi khi giúp forensic điều tra abuse. Nhưng:
+IPs or User-Agents sometimes help forensic abuse investigations. Still:
 
-- Chúng có thể là personal data.
-- Header như `X-Forwarded-For` có thể bị spoof nếu không ở trusted proxy.
-- Retention nên phù hợp mục tiêu và nghĩa vụ cụ thể.
-- Có thể cần giữ ở một **security log hạn chế** thay vì mọi audit event phổ thông.
+- They can qualify as personal data.
+- Headers like `X-Forwarded-For` are spoofable without trusted proxies.
+- Retention should align with concrete purpose and obligations.
+- They may belong in a **restricted security log** rather than every general audit event.
 
-Không tự giữ “mọi request header mãi mãi” để dễ điều tra.
+Never blindly keep "all request headers forever" just in case.
 
-### 19.3. Retention và xóa dữ liệu
+### 19.3. Retention and Deletion
 
-Không có một thời hạn retention phổ quát do OAuth/RFC 7009 ấn định. Tổ chức phải xác định theo pháp luật áp dụng, policy và nhu cầu điều tra:
+No universal retention period is mandated by OAuth/RFC 7009. Organizations decide per applicable law, policy, and investigative needs:
 
-- Audit records được giữ trong bao lâu?
-- Event nào thuộc incident/legal hold?
-- Cách giảm PII trong archive/backup?
-- Ai được xóa dữ liệu khi hết retention, thao tác xóa có được ghi không?
-- Cách kiểm integrity sau export/archive?
+- How long are audit records kept?
+- Which events fall under incident/legal holds?
+- How is PII minimized in archives/backups?
+- Who may purge expired data, and are deletions audited?
+- How is integrity verified after export/archival?
 
-**Bảo toàn vết audit không có nghĩa lưu dữ liệu nhạy cảm vô hạn**.
+**Preserving an audit trail never justifies holding sensitive data indefinitely.**
 
-## 20. Multi-region, eventual consistency và bằng chứng lan truyền
+## 20. Multi-Region, Eventual Consistency, and Propagation Evidence
 
-Một AS triển khai nhiều khu vực có thể gặp trễ replication:
+A multi-region AS can exhibit replication lag:
 
 ```text
 Region A: revoke committed at T0
@@ -950,332 +950,332 @@ Gateway C: cached active=true expires at T0 + delta2
 RS D: offline JWT remains accepted until exp/policy
 ```
 
-Đối với audit:
+For auditing:
 
-1. Phân biệt **producer region** và event/transaction version.
-2. Ghi **AS committed at source-of-truth**.
-3. Theo dõi replication/invalidation của các thành phần thực sự tham gia.
-4. Không để event đến trễ ghi đè trạng thái mới bằng trạng thái cũ.
-5. Tính revocation latency end-to-end trên **đường request thực tế**.
+1. Distinguish **producer region** and event/transaction version.
+2. Record **AS commit at source of truth**.
+3. Track replication/invalidation across participating components.
+4. Prevent late events from overwriting newer state with older state.
+5. Measure end-to-end revocation latency along **live request paths**.
 
-### 20.1. Dữ liệu audit đến trễ không có nghĩa revoke xảy ra trễ
+### 20.1. Delayed Audit Ingestion Does Not Mean Delayed Revocation
 
-Nếu commit ở T0 nhưng event chỉ được upload tại T0+30s, nên giữ:
+If commit occurred at T0 while the event uploaded at T0+30s, preserve:
 
 ```text
 occurred_at / committed_at = T0
 recorded_at / published_at = T0 + 30s
 ```
 
-Không overwrite `committed_at` bằng lúc broker nhận. Cũng không được suy rằng timestamp do producer tự khai luôn chính xác; cần trusted clocks, event signatures/IDs và cross-check commit metadata.
+Never overwrite `committed_at` with broker-receipt time. Equally, never blindly trust producer-supplied timestamps without trusted clocks, event signatures/IDs, and commit-metadata cross-checks.
 
-### 20.2. Bulk revocation cần outcomes theo từng target
+### 20.2. Bulk Revocation Needs Per-Target Outcomes
 
-Với “revoke all sessions”:
+For "revoke all sessions":
 
-- Operation có thể được queue và xử lý theo batches.
-- Một số families thành công, một số failed/retry.
-- Response “job accepted” không được ghi thành `ALL_SESSIONS_REVOKED`.
-- Audit parent operation `operation_id` + child target outcomes/counts.
-- Có completion event khi đạt điều kiện, và sự kiện partial failure/retry.
+- Operations may queue and run in batches.
+- Some families succeed while others fail/retry.
+- "Job accepted" must never be logged as `ALL_SESSIONS_REVOKED`.
+- Audit parent `operation_id` plus child target outcomes/counts.
+- Emit completion events once criteria pass, plus partial failure/retry events.
 
-Với dữ liệu lớn, audit không nhất thiết ghi hàng trăm nghìn child rows trong payload duy nhất; có thể lưu bảng chi tiết được bảo vệ và reference.
+At large scale, audits need not pack hundreds of thousands of child rows into one payload; store linked details in protected tables.
 
-## 21. Metrics, alerts và dashboard cho revoke audit
+## 21. Metrics, Alerts, and Dashboards for Revoke Audits
 
-Đo các **trạng thái quan sát được**, không chỉ đếm endpoint HTTP 200.
+Measure **observable states**, not merely HTTP 200 counts.
 
-| Metric/event counter | Ý nghĩa | Tín hiệu nguy cơ |
+| Metric / Event Counter | Meaning | Risk Signal |
 | --- | --- | --- |
-| `revocation_requests_total` | Số requests đến các action revoke | Spike do bot, incident hoặc login/logout loop |
-| `revocation_authorization_denied_total` | Actor/client không đủ quyền | Cross-tenant probing, policy lỗi |
-| `revocation_committed_total` | State transitions thành công tại AS | Tăng sau breach/forced logout |
-| `revocation_no_change_total` | Được xử lý nhưng không tạo state change | Repeated requests, token guessing; không lộ từng token |
-| `revocation_internal_error_total` | Lỗi trước/đang commit | Revoke không được thực thi |
-| `revocation_outbox_pending_age_seconds` | Tuổi event chưa publish | Event audit hoặc invalidation bị trì hoãn |
-| `audit_ingestion_failure_total` | Lỗi audit sink | Mất/đọng audit evidence |
-| `revocation_invalidation_lag_seconds` | Độ trễ phát event→RS xử lý | Cache stale, event bus outage |
-| `revocation_effective_latency_seconds` | Độ trễ AS commit→RS deny trong phép đo | Vi phạm revocation budget |
-| `revoke_without_audit_record_total` | Phát hiện state transition thiếu outbox/evidence | **Sự cố toàn vẹn nghiêm trọng** |
-| `refresh_token_reuse_detected_total` | Rotation reuse/risk event | Token theft hoặc client race |
-| `audit_integrity_check_failures_total` | HMAC/signature/hash chain mismatch | Tampering, corruption hoặc key issues |
-| `audit_export_total` | Số lần trích xuất bằng chứng | Insider/privacy risk |
+| `revocation_requests_total` | Requests arriving at revoke actions | Spikes from bots, incidents, or login/logout loops |
+| `revocation_authorization_denied_total` | Insufficient actor/client permissions | Cross-tenant probing, broken policies |
+| `revocation_committed_total` | Successful AS state transitions | Surges after breaches/forced logouts |
+| `revocation_no_change_total` | Processed without changing state | Repeated retries, token guessing; hide individual tokens |
+| `revocation_internal_error_total` | Errors before/during commit | Revocations failing to take effect |
+| `revocation_outbox_pending_age_seconds` | Age of unpublished events | Audit or invalidation events stalled |
+| `audit_ingestion_failure_total` | Audit sink errors | Missing/backed-up audit evidence |
+| `revocation_invalidation_lag_seconds` | Event emit → RS processing lag | Stale caches, event bus outages |
+| `revocation_effective_latency_seconds` | Measured AS commit → RS deny lag | Revocation budget violations |
+| `revoke_without_audit_record_total` | State transitions missing outbox/evidence | **Critical integrity incident** |
+| `refresh_token_reuse_detected_total` | Rotation reuse/risk events | Token theft or client races |
+| `audit_integrity_check_failures_total` | HMAC/signature/hash-chain mismatch | Tampering, corruption, or key issues |
+| `audit_export_total` | Evidence export counts | Insider/privacy risks |
 
-### 21.1. Không đưa token fingerprint vào metric labels
+### 21.1. Never Put Token Fingerprints in Metric Labels
 
-Labels high-cardinality như raw token, refresh-family ID, email hay request ID có thể làm metrics system quá tải và lộ dữ liệu. Dùng các chiều **issuer đã trust, action kind, resource class, risk class, normalized reason, outcome** được phê duyệt.
+High-cardinality labels like raw tokens, refresh-family IDs, emails, or request IDs overload metric systems and leak data. Stick to approved dimensions: **trusted issuer, action kind, resource class, risk class, normalized reason, outcome**.
 
-Chi tiết theo từng event thuộc **audit storage có ACL**, không thuộc dashboard công khai.
+Per-event details belong in **ACL-protected audit storage**, not public dashboards.
 
-### 21.2. Cảnh báo dựa trên ngữ cảnh
+### 21.2. Context-Aware Alerts
 
-- Nhiều `REJECTED` từ cùng **client/account/verified actor** bất thường.
-- Access token vẫn được RS chấp nhận quá revocation latency budget.
-- Outbox tồn đọng vượt SLA hoặc consumer thiếu ACK ở vùng quan trọng.
-- Bulk revoke trên nhiều tenants bởi một admin hiếm khi thực hiện thao tác này.
-- Multiple audit integrity mismatches hoặc thay đổi retention policy bất ngờ.
-- Sau revoke family vẫn có refresh thành công ngoài policy.
+- Unusual surge of `REJECTED` from the same **verified client/account/actor**.
+- Access tokens still accepted by RSs past the revocation latency budget.
+- Outbox backlog exceeding SLA or missing consumer ACKs in critical regions.
+- Multi-tenant bulk revocations by an admin who rarely runs them.
+- Multiple audit integrity mismatches or unexpected retention edits.
+- Successful refreshes from a revoked family violating policy.
 
-**Alert không tự là bằng chứng lỗi**: có thể do load test/maintenance/clock skew; cần đối chiếu event IDs và state.
+**Alerts alone do not prove an attack**: load tests, maintenance, or clock skew happen; correlate event IDs and state.
 
-## 22. Incident response: dùng audit để điều tra token bị đánh cắp
+## 22. Incident Response: Using Audits to Investigate Stolen Tokens
 
-Một runbook tham khảo:
+Reference runbook:
 
-1. **Xác định sự kiện khởi phát:** người dùng báo mất máy, security detector thấy refresh reuse hay admin yêu cầu khẩn.
-2. **Xác minh actor và phạm vi quyền:** người thực hiện revoke có quyền với target/tenant không?
-3. **Xác định affected grants/families:** dùng protected references, không lấy raw token từ logs.
-4. **Kiểm `REVOCATION_COMMITTED`:** AS đã commit những target nào và vào lúc nào?
-5. **Kiểm outbox/invalidation:** các resource servers/gateways quan trọng đã nhận state update chưa?
-6. **Kiểm RS enforcement:** token có còn được chấp nhận qua probe an toàn/RS decision logs không, trên những endpoints nào?
-7. **Hạn chế đường tái cấp token:** credential của client, refresh family, issuer session và policy theo threat model.
-8. **Thu thập bằng chứng có kiểm soát:** export audit chain/incident metadata theo ACL và retention.
-9. **Khắc phục:** bổ sung denylist/TTL/propagation, sửa cache, key rotation khi cần, không indiscriminately revoke tất cả users.
-10. **Post-incident review:** đo thời gian từ phát hiện → AS commit → RS deny; kiểm thất bại/thiếu event và cải tiến.
+1. **Identify trigger:** user reported lost device, security detector spotted refresh reuse, or urgent admin request.
+2. **Verify actor and permission scope:** was the revoker authorized for that target/tenant?
+3. **Identify affected grants/families:** use protected references, never pulling raw tokens from logs.
+4. **Check `REVOCATION_COMMITTED`:** which targets did the AS commit, and when?
+5. **Check outbox/invalidation:** did critical resource servers/gateways receive state updates?
+6. **Check RS enforcement:** are tokens still accepted via safe probes or RS decision logs, and on which endpoints?
+7. **Cut off re-issuance paths:** client credentials, refresh families, issuer sessions, and policies per threat model.
+8. **Collect controlled evidence:** export audit chains/incident metadata under ACLs and retention rules.
+9. **Remediate:** add denylists/TTLs/propagation, fix caches, rotate keys if needed—without indiscriminately revoking all users.
+10. **Post-incident review:** measure detection → AS commit → RS denial; fix dropped/missing events.
 
-### 22.1. Không chỉ “rotate signing key” sau một bearer-token leak
+### 22.1. Do Not "Rotate Signing Keys" for One Bearer-Token Leak
 
-Một bearer access token bị lộ **khác** một private signing key bị lộ. Với access token leak đơn lẻ, xoay global signing key có thể ảnh hưởng hàng triệu tokens và API instances. Cần xác định đúng loại compromise, target scope và kiểm các cơ chế revoke/denylist/TTL hiện có.
+A single leaked bearer access token **differs** from a leaked private signing key. Rotating global signing keys for one leaked access token disrupts millions of tokens and API instances. Match the response to the compromise class, target scope, and existing revoke/denylist/TTL controls.
 
-### 22.2. Việc cung cấp bằng chứng cho khách hàng
+### 22.2. Providing Evidence to Customers
 
-Một audit report dành cho tenant/customer chỉ nên chứa:
+A tenant/customer-facing audit report should include only:
 
-- Hành động đã được thực hiện theo thời điểm UTC.
-- Mức độ xác nhận: AS commit hay cả RS enforcement đã được kiểm chứng.
-- Target mô tả ở mức **device/session/client**, không có secret.
-- Các giới hạn/chậm trễ đã biết, corrective action và support reference.
+- Actions executed in UTC timestamps.
+- Confirmation level: AS commit vs. verified RS enforcement.
+- Targets described at **device/session/client** level with zero secrets.
+- Known delays/limits, corrective actions, and support references.
 
-**Không cung cấp raw audit payload** chứa identifiers của người khác, token fingerprints hoặc thông tin forensic vượt quyền.
+**Never ship raw audit payloads** containing others' identifiers, token fingerprints, or over-privileged forensic internals.
 
-## 23. Case study 1 — RFC 7009 trả 200 cho token không tồn tại
+## 23. Case Study 1 — RFC 7009 Returns 200 for a Non-Existent Token
 
-**Bối cảnh:** Một web client gửi `POST /revoke` với một chuỗi refresh token ngẫu nhiên, không tồn tại trong AS. AS trả 200 theo RFC 7009. Nhóm vận hành viết event `TOKEN_REVOKED_SUCCESSFULLY` cho mọi response 200.
+**Context:** A web client sends `POST /revoke` with a random refresh token string that doesn't exist in the AS. The AS returns 200 per RFC 7009. Operations logs `TOKEN_REVOKED_SUCCESSFULLY` for every 200 response.
 
-**Lỗi:** Dashboard báo hàng nghìn successful token revocations, dù chẳng có state transition nào. Attacker có thể gây nhiễu audit, đội security báo cáo sai số lượng token bị vô hiệu.
+**Bug:** Dashboards report thousands of successful token revocations when zero state transitions occurred. Attackers distort metrics and security teams miscount invalidated tokens.
 
-**Thiết kế đúng:**
+**Sound design:**
 
-1. Public response vẫn theo semantics RFC 7009, không lộ existence.
-2. Internal audit ghi **request received** và outcome phù hợp như `NO_CHANGE` khi policy cho phép biết nội bộ.
-3. Chỉ ghi `COMMITTED` khi có target state transition thật đã commit.
-4. Rate limit input và quản lý retention cho unknown-token attempts.
-5. Không có API tra cứu công khai `NO_CHANGE` theo request ID để suy token existence.
+1. Public responses follow RFC 7009 semantics without disclosing existence.
+2. Internal audits log **request received** and accurate outcomes like `NO_CHANGE` where policy permits internal visibility.
+3. Emit `COMMITTED` only when a real target state transition committed.
+4. Rate-limit inputs and cap retention on unknown-token attempts.
+5. Expose no public lookup API on `NO_CHANGE` by request ID that could infer existence.
 
-**Bài học:** **Response của protocol và bằng chứng mutation là hai thứ khác nhau**.
+**Lesson:** **Protocol responses and state-mutation evidence are two separate things.**
 
-## 24. Case study 2 — Refresh-token family reuse dẫn tới thu hồi dây chuyền
+## 24. Case Study 2 — Refresh-Token Family Reuse Triggers Cascading Revocation
 
-**Bối cảnh:** Mobile app dùng refresh-token rotation. Một refresh token cũ bị dùng lại từ mạng khác, AS đánh dấu nghi ngờ theft và revoke family theo policy.
+**Context:** A mobile app uses refresh-token rotation. An old refresh token is reused from another network; the AS flags suspected theft and revokes the family per policy.
 
-**Lỗi thường gặp:** Audit chỉ ghi `revoke access_token` mà không có family ID, lý do, detector hay các token liên quan. Đội hỗ trợ không giải thích được vì sao người dùng bị yêu cầu đăng nhập lại.
+**Common mistake:** Audits log only `revoke access_token` without family ID, reason, detector, or linked tokens. Support cannot explain why the user was forced to re-login.
 
-**Thiết kế đúng:**
+**Sound design:**
 
-- `actor.kind=security_automation`, không gán actor thành user.
-- `reason_code=REFRESH_REUSE_DETECTED`, detector/policy version và incident reference hạn chế.
+- `actor.kind=security_automation`, never attributing the action to the user.
+- `reason_code=REFRESH_REUSE_DETECTED`, detector/policy version, and restricted incident reference.
 - Family ID/reference, old/current state, affected token classes/counts.
-- AS commit time, outbox publication, AS/RS propagation nếu có.
-- Ghi các refresh requests bị từ chối sau revoke để điều tra không lộ token.
+- AS commit time, outbox publication, AS/RS propagation where applicable.
+- Log rejected post-revocation refresh attempts safely without exposing tokens.
 
-**Bài học:** **Audit phải thể hiện phạm vi cascade và nguồn quyết định**, không chỉ một token đơn lẻ.
+**Lesson:** **Audits must capture cascade scope and decision origin**, not just an isolated token.
 
-## 25. Case study 3 — AS đã revoke nhưng cached `active=true` vẫn cho API truy cập
+## 25. Case Study 3 — AS Revoked, Yet Cached `active=true` Keeps Serving API Access
 
-**Bối cảnh:** Security admin revoke opaque access token ở T0. Gateway introspection cache có TTL 10 phút, không nhận invalidation event. Đến T0+5 phút, người đã lấy cắp token vẫn đọc được API.
+**Context:** A security admin revokes an opaque access token at T0. The gateway introspection cache uses a 10-minute TTL without invalidation events. At T0+5 minutes, the thief still reads the API.
 
-**Lỗi:** Incident report nói “revoke hoàn tất tại T0, mọi truy cập sau đó đều không hợp lệ” mà không xem RS logs và cache policy.
+**Bug:** Incident report claims "revocation finished at T0; all subsequent access was invalid" without inspecting RS logs and cache policies.
 
-**Thiết kế đúng:**
+**Sound design:**
 
-1. Audit `REVOCATION_COMMITTED` tại T0.
-2. Xác định TTL/invalidation window của gateway; ghi expected propagation.
-3. Kiểm event/ACK nếu hệ thống có cơ chế invalidation.
-4. Chạy probe hợp lệ hoặc phân tích RS decision events để biết T_effective.
-5. Ghi outcome `REVOCATION_ENFORCEMENT_CONFIRMED` **chỉ khi có bằng chứng**.
-6. Thu hẹp TTL hoặc thêm lookup/denylist cho endpoints có SLA nghiêm ngặt.
+1. Audit `REVOCATION_COMMITTED` at T0.
+2. Identify gateway TTL/invalidation windows; record expected propagation.
+3. Verify events/ACKs if invalidation mechanisms exist.
+4. Run valid probes or analyze RS decision events to determine `T_effective`.
+5. Record `REVOCATION_ENFORCEMENT_CONFIRMED` **only with evidence**.
+6. Shrink TTLs or add lookups/denylists for strict-SLA endpoints.
 
-**Bài học:** **AS revoke success không đồng nghĩa hiệu lực ở mọi RS ngay lập tức**.
+**Lesson:** **AS revocation success does not equal immediate enforcement across all RSs.**
 
-## 26. Case study 4 — Admin tenant A cố revoke phiên tenant B
+## 26. Case Study 4 — Tenant A Admin Tries Revoking Tenant B's Session
 
-**Bối cảnh:** Admin tenant A có quyền “quản lý phiên tổ chức”, nhưng gửi ID thiết bị của user thuộc tenant B.
+**Context:** An admin for tenant A has "manage organization sessions" rights, yet submits a device ID belonging to a user in tenant B.
 
-**Nguy cơ:** Nếu backend tin `tenantId=A` trong JSON và lookup theo device ID toàn cục mà không kiểm ownership, admin A có thể gây mất phiên cho user khác.
+**Risk:** If the backend trusts `tenantId=A` in JSON and looks up globally by device ID without ownership checks, admin A can kill other users' sessions.
 
-**Thiết kế đúng:**
+**Sound design:**
 
-- Xác thực admin và tenant membership từ verified context.
-- Lookup target theo **tenant-authorized scope**, không chỉ một global ID.
-- Deny action khi không có quyền; audit `REJECTED` với actor thật và reason.
-- Không tiết lộ subject của tenant B cho admin A trong response.
-- Thêm tests cho IDOR/BOLA trong admin revocation endpoints.
+- Resolve admin and tenant membership from verified auth context.
+- Look up targets strictly within **tenant-authorized scope**, never global IDs alone.
+- Deny when unauthorized; audit `REJECTED` with real actor and reason.
+- Never disclose tenant B's subject to admin A in responses.
+- Add IDOR/BOLA tests for admin revocation endpoints.
 
-**Bài học:** Revoke là **một hành động có quyền**, không phải “đã là admin thì revoke được mọi target”.
+**Lesson:** Revocation is a **privileged action**, not "any admin can revoke any target."
 
-## 27. Case study 5 — Revocation commit nhưng audit event mất
+## 27. Case Study 5 — Revocation Commits, Yet the Audit Event Is Lost
 
-**Bối cảnh:** AS commit `revoked=true` vào database, sau đó gọi audit service qua HTTP. Audit service tạm 503. AS vẫn trả 200 cho client, không có record durable nào chứng minh thời điểm revoke.
+**Context:** AS commits `revoked=true` in the DB and then calls an audit service over HTTP. The audit service temporarily returns 503. The AS still returns 200 to the client, leaving zero durable proof of when revocation happened.
 
-**Nguy cơ:** Khi xảy ra điều tra, không có correlation hoặc thời điểm commit tin cậy; security team không thể phân biệt token chưa bị revoke hay audit đã mất.
+**Risk:** During investigations, trusted timestamps and correlation are missing; security teams cannot tell unrevoked tokens apart from dropped audits.
 
-**Thiết kế đúng:**
+**Sound design:**
 
-1. Ghi state transition và **outbox audit event cùng transaction**.
-2. Publisher retry có backoff, event ID ổn định, consumer idempotent.
-3. Alert backlog/unpublished age, bảo vệ outbox khỏi eviction trước khi publish.
-4. Audit sink ghi nhận event và lưu integration receipts theo contract.
-5. Đối chiếu state transitions với outbox records định kỳ.
+1. Write state transitions and **outbox audit events in the same transaction**.
+2. Publisher retries with backoff, stable event IDs, and idempotent consumers.
+3. Alert on backlog/unpublished age; protect outbox rows from premature eviction.
+4. Audit sinks ingest events and store receipts per contract.
+5. Reconcile state transitions against outbox records periodically.
 
-**Bài học:** Audit phải được bảo đảm **tại điểm mutation**, không chỉ dựa vào network call sau commit.
+**Lesson:** Auditing must be guaranteed **at the mutation point**, never left to post-commit best-effort HTTP calls.
 
-## 28. Case study 6 — Concurrent revoke và refresh làm sai số liệu
+## 28. Case Study 6 — Concurrent Revoke and Refresh Skew Counts
 
-**Bối cảnh:** Cùng một refresh-token family có hai request gần đồng thời: device xin RT mới và admin ra lệnh revoke tất cả phiên.
+**Context:** A refresh-token family sees two nearly simultaneous requests: the device requests a new RT while an admin orders revoking all sessions.
 
-**Lỗi:** Revocation code đọc family `active` rồi delay; refresh cấp token mới; revoke đánh dấu token cũ inactive nhưng không chặn token vừa phát. Audit lại ghi `ALL_SESSIONS_REVOKED`.
+**Bug:** Revocation reads the family as `active` and stalls; refresh mints a new token; revocation marks only the old token inactive without blocking the newly minted one. Yet the audit logs `ALL_SESSIONS_REVOKED`.
 
-**Thiết kế đúng:**
+**Sound design:**
 
-- Family/grant state version và concurrency control.
-- Refresh issuance và revoke đều kiểm generation/current family state theo nhất quán được thiết kế.
-- Audit `COMMITTED` lưu state version và affected counts.
-- Khi bulk revoke có partial failures, emit `PARTIAL` hoặc child outcomes; không giả thành công tuyệt đối.
-- Test concurrency bằng barriers/fault injection.
+- Versioned family/grant state and concurrency control.
+- Both refresh issuance and revocation check generation/current family state under consistent isolation.
+- `COMMITTED` audits record state version and affected counts.
+- On partial failures during bulk revokes, emit `PARTIAL` or child outcomes instead of faking total success.
+- Test concurrency with barriers/fault injection.
 
-**Bài học:** Audit chính xác đòi hỏi **state machine nhất quán**, không chỉ log nhiều thông tin.
+**Lesson:** Accurate auditing demands a **consistent state machine**, not merely logging more text.
 
-## 29. Case study 7 — Người dùng logout local nhưng không revoke grant
+## 29. Case Study 7 — User Logs Out Locally Without Revoking the Grant
 
-**Bối cảnh:** SPA xóa access token khỏi memory khi user nhấn “Logout”, nhưng refresh token ở session khác hoặc bearer token đã bị sao chép vẫn hợp lệ tại AS.
+**Context:** An SPA clears access tokens from memory on "Log out," yet refresh tokens in another session or stolen bearer tokens remain valid at the AS.
 
-**Lỗi:** Frontend gửi analytics event `TOKEN_REVOKED` khi chỉ xóa local storage. Customer support trả lời “token không thể dùng nữa” không có bằng chứng.
+**Bug:** Frontend fires an analytics event `TOKEN_REVOKED` after simply clearing local storage. Support tells customers "tokens can no longer be used" without proof.
 
-**Thiết kế đúng:**
+**Sound design:**
 
-1. Phân biệt `SESSION_CLEARED_LOCALLY` với `REVOCATION_REQUESTED` và `REVOCATION_COMMITTED`.
-2. Nếu policy yêu cầu, server gọi AS revoke RT/grant, ghi outcome chính xác.
-3. Theo dõi RS enforcement/TTL khi cần.
-4. UX mô tả ngắn gọn rằng kết thúc phiên ứng dụng và quyền truy cập token có lifecycle riêng.
+1. Separate `SESSION_CLEARED_LOCALLY` from `REVOCATION_REQUESTED` and `REVOCATION_COMMITTED`.
+2. When policy requires, server calls AS RT/grant revocation and logs exact outcome.
+3. Track RS enforcement/TTLs when needed.
+4. UX accurately states that ending an app session and revoking token access have separate lifecycles.
 
-**Bài học:** **Không đổi tên hành động cleanup thành revocation**.
+**Lesson:** **Never rename local cleanup to revocation.**
 
-## 30. Case study 8 — Audit pipeline bị lộ refresh token
+## 30. Case Study 8 — Audit Pipeline Leaks Refresh Tokens
 
-**Bối cảnh:** Một middleware ghi cả HTTP body của `POST /revoke` vào centralized logs: `token=<refresh-token>`. Dashboard security có nhiều người xem; attacker truy cập được log này.
+**Context:** Middleware logs entire HTTP bodies of `POST /revoke` into centralized logs: `token=<refresh-token>`. Many staff can view security dashboards, and an attacker gains log access.
 
-**Nguy cơ:** Dù token vừa revoke, logs có thể chứa **những token còn hợp lệ từ các request khác** hoặc client credentials, tạo sự cố credential theft. Bản audit dùng để bảo vệ an ninh lại trở thành nguồn rò token.
+**Risk:** Even for just-revoked tokens, logs can capture **valid tokens from other requests** or client credentials, triggering credential-theft incidents. The security audit becomes the leak vector.
 
-**Thiết kế đúng:**
+**Sound design:**
 
-- Redact `token`, `Authorization` và cookies **trước khi đưa vào logging pipeline**.
-- Dùng protected target reference hoặc HMAC fingerprint khi thật sự cần correlation.
-- Giới hạn quyền truy cập/export log, rotation/retention và audit-of-audit.
-- Khi phát hiện lộ secret, đánh giá phạm vi, revoke/rotate credentials bị ảnh hưởng và xử lý lưu trữ backup theo policy.
-- Test tự động để bảo đảm không xuất raw tokens khi HTTP 200/400/500.
+- Redact `token`, `Authorization`, and cookies **before entering the logging pipeline**.
+- Use protected target references or HMAC fingerprints when correlation is genuinely needed.
+- Restrict log read/export permissions, rotation/retention, and audit-of-audit.
+- On secret exposure, scope impact, revoke/rotate affected credentials, and handle backups per policy.
+- Add automated tests asserting zero raw tokens appear on HTTP 200/400/500 paths.
 
-**Bài học:** **Audit evidence không bao giờ cần chứa một bearer credential có thể sử dụng lại**.
+**Lesson:** **Audit evidence never needs to contain a reusable bearer credential.**
 
-## 31. Các anti-pattern cần tránh
+## 31. Anti-Patterns to Avoid
 
-| Anti-pattern | Tác hại | Cách đúng |
+| Anti-Pattern | Harm | Right Approach |
 | --- | --- | --- |
-| Log `revoke success` chỉ vì HTTP 200 | Đếm sai tokens thực bị thu hồi | Tách protocol response và state transition |
-| Trả 404 cho unknown token tại RFC 7009 endpoint | Token existence oracle | Theo RFC 7009, success 200 cho unknown/invalid token |
-| Ghi full `token=...` trong access log | Refresh/access token theft | Redact trước logging, dùng protected target ref |
-| Ghi Basic header/client secret | Compromise confidential client | Không log Authorization/cookie/secrets |
-| Lấy actor ID từ user-submitted JSON | Giả mạo audit actor | Verified session/client/service identity |
-| Admin tenant A revoke target tenant B | Cross-tenant denial of service | Tenant-scoped authorization |
-| Ghi `all_tokens_revoked` khi mới hủy RT | Báo cáo cascade sai | Ghi affected token classes/state thật |
-| JWT access token chỉ bị AS ghi revoked nhưng RS kiểm offline | Token tiếp tục được chấp nhận | RS state/denylist/TTL strategy và audit coverage |
-| Thấy `active=false` ở một RS, suy mọi RS đã deny | False propagation guarantee | Per-RS/path evidence theo contract |
-| Quên introspection cache TTL | Revoke latency cao hơn báo cáo | Bound TTL/invalidate và đo SLA |
-| Ghi audit event sau DB commit bằng best-effort HTTP | Mất vết khi audit sink down | Transactional outbox/durable evidence |
-| Publish `COMMITTED` trước DB commit | Event nói đã revoke khi transaction rollback | Commit-coupled audit/outbox |
-| Event ID mới trên mỗi publisher retry | Consumer đếm mutation trùng | Stable event ID, idempotent consumer |
-| Request retry tạo commit event mới dù state đã revoked | Double counting | Attempt vs no-change vs state transition |
-| Bulk action gộp thành một `success` | Che partial failures | Parent/child outcomes, operation ID |
-| Xóa session local = thu hồi AS | Token bị trộm vẫn còn dùng | Separate logout/AS revoke event types |
-| Refresh rotation reuse không ghi family reference | Không xác định incident scope | Family/grant ref, reason, policy version |
-| Audit không có correlation IDs | Không nối request/DB/RS timeline | Request, operation, event, outbox IDs |
-| Dùng wall-clock của một host làm thứ tự tuyệt đối | Sai timeline khi clock drift | Commit version/sequence + UTC timestamps |
-| Chỉ lưu audit ở application stdout | Không có integrity/retention đáng tin | Protected durable audit store |
-| Cho operator sửa/xóa audit như business data | Tamper risk | Append-only/WORM, RBAC, audit-of-audit |
-| Tin hash chain là chắc chắn không thể sửa | Key holder có thể giả/viết lại chain | Key management, external checkpoints và checks |
-| Giữ IP, email, user agent vĩnh viễn | Privacy/compliance risk | Data minimization + retention theo mục đích |
-| Tạo metrics label bằng token fingerprint | Correlation leak/cardinality DoS | Aggregated labels, details trong protected audit |
-| Lỗi revoke bị che bằng HTTP 200 như thành công thật | Sai operational state | Phân biệt token unknown hợp lệ với internal failure |
-| Admin bulk-revoke không approval/step-up khi policy đòi hỏi | Misuse/insider risk | Scoped authorization, approvals và alerts |
-| Không audit quyền đọc/xuất audit | Insider exfiltration khó phát hiện | Audit-of-audit và field-level filtering |
+| Logging `revoke success` just from HTTP 200 | Miscounts actual revocations | Separate protocol response from state transition |
+| Returning 404 for unknown tokens on RFC 7009 endpoint | Token existence oracle | Per RFC 7009, 200 success for unknown/invalid tokens |
+| Logging full `token=...` in access logs | Refresh/access token theft | Redact pre-logging; use protected target refs |
+| Logging Basic headers / client secrets | Confidential client compromise | Never log `Authorization`/cookies/secrets |
+| Taking actor ID from user-submitted JSON | Spoofed audit actor | Verified session/client/service identity |
+| Tenant A admin revoking tenant B target | Cross-tenant denial of service | Tenant-scoped authorization |
+| Logging `all_tokens_revoked` when only RT canceled | Misleading cascade reporting | Record actual affected token classes/states |
+| Offline JWT RSs ignored after AS revokes | Tokens stay accepted | RS state/denylist/TTL strategy and audit coverage |
+| Assuming `active=false` on one RS means all RSs deny | False propagation guarantee | Per-RS/path evidence per contract |
+| Forgetting introspection cache TTL | Higher revoke latency than reported | Bound TTL/invalidate and measure SLA |
+| Best-effort HTTP audit post-DB commit | Drops trail when audit sink is down | Transactional outbox / durable evidence |
+| Publishing `COMMITTED` before DB commit | Event lies when transaction rolls back | Commit-coupled audit/outbox |
+| Fresh event ID per publisher retry | Consumers double-count mutations | Stable event ID, idempotent consumers |
+| Retried request emits fresh commit event despite revoked state | Double counting | Separate attempts vs. no-change vs. transitions |
+| Collapsing bulk actions into one `success` | Masks partial failures | Parent/child outcomes, operation IDs |
+| Equating local session deletion with AS revocation | Stolen tokens keep working | Distinct logout vs. AS-revoke event types |
+| Reuse events lacking family reference | Cannot scope incident | Family/grant ref, reason, policy version |
+| Audits lacking correlation IDs | Cannot stitch request/DB/RS timelines | Request, operation, event, outbox IDs |
+| Relying on single-host wall clocks for strict order | Skewed timelines on drift | Commit version/sequence + UTC timestamps |
+| Keeping audits only on app stdout | Unreliable integrity/retention | Protected durable audit store |
+| Letting operators edit/delete audits like business rows | Tampering risk | Append-only/WORM, RBAC, audit-of-audit |
+| Trusting hash chains as unforgeable | Key holders can rewrite chains | Key management, external checkpoints, verification |
+| Retaining IPs, emails, User-Agents forever | Privacy/compliance risk | Data minimization + purpose-bound retention |
+| Putting token fingerprints into metric labels | Correlation leaks / cardinality DoS | Aggregated labels; details in protected audits |
+| Masking revoke errors behind HTTP 200 | False operational state | Distinguish valid unknown tokens from internal errors |
+| Skipping approvals/step-up on bulk admin revokes | Misuse/insider risk | Scoped authz, approvals, and alerts |
+| Skipping audits on audit reads/exports | Insider exfiltration unseen | Audit-of-audit and field filtering |
 
-## 32. Ma trận 52 tình huống kiểm thử
+## 32. 52-Case Test Matrix
 
-Ma trận chia thành **protocol**, **authorization**, **state/audit consistency**, **propagation**, **privacy/integrity** và **operations**. Các kết quả là kỳ vọng thiết kế; chi tiết HTTP của admin endpoints có thể khác RFC 7009 và phải được tài liệu hóa.
+Divided across **protocol**, **authorization**, **state/audit consistency**, **propagation**, **privacy/integrity**, and **operations**. Expected outcomes represent design requirements; HTTP details on private admin endpoints may differ from RFC 7009 and must be documented.
 
-| # | Tình huống | Kết quả mong đợi |
+| # | Scenario | Expected Result |
 | --- | --- | --- |
-| 1 | RFC 7009 revoke token hợp lệ đúng client | HTTP 200; AS commit transition nếu token active; audit đúng |
-| 2 | RFC 7009 revoke token ngẫu nhiên không tồn tại | HTTP 200, không lộ existence; internal no-change/attempt nếu policy |
-| 3 | Revoke token đã revoked trước đó | HTTP 200 theo contract; không đếm state commit lần hai |
-| 4 | Request thiếu `token` | OAuth request error phù hợp; audit validation failure |
-| 5 | Request `token_type_hint` sai/không hỗ trợ | AS xử lý theo RFC/provider; không dựa vào hint để cấp quyền |
-| 6 | Confidential client authentication sai | Không revoke; audit authentication rejection an toàn |
-| 7 | Public client giả client ID của client khác | AS client/token binding từ chối, không lộ target |
-| 8 | Caller thử revoke token thuộc OAuth client khác | Không thực thi unauthorized mutation; không tạo token oracle |
-| 9 | User tự revoke device/session của mình | Authorized, scope đúng target; audit verified actor |
-| 10 | User A gửi session ID của user B | Deny; audit rejection; response không lộ session B |
-| 11 | Tenant admin A revoke phiên tenant B | Deny cross-tenant; ghi policy reason |
-| 12 | Admin quyền thấp gọi bulk revoke | Deny hoặc yêu cầu approval/step-up theo policy |
-| 13 | Security automation hợp lệ revoke family | Actor là service đã xác thực, không giả làm user |
-| 14 | Request chỉ khai `actor=admin` trong JSON | Không thay verified actor |
-| 15 | Browser dùng cookie thiếu CSRF trong self-service revoke | CSRF controls chặn theo thiết kế |
-| 16 | Rate-limit/abuse throttle cho token probing | Không tăng mutation; security audit được rate-controlled |
-| 17 | Refresh-token family còn active bị revoke | Grant/family state và affected counts được commit/audit |
-| 18 | Revoking RT không thu hồi AT theo AS policy | Audit **không** nói AT revoked nếu chưa có hiệu lực đó |
-| 19 | Access token bị revoke nhưng linked RT còn hiệu lực theo policy | Audit phân biệt đúng token classes |
-| 20 | Client credential bị vô hiệu, AT cũ chưa hết hạn | Không suy từ credential disable ra AT revoked |
-| 21 | Hai requests revoke cùng token đồng thời | Một state transition/commit, attempts được truy vết |
-| 22 | Revoke đồng thời với refresh grant | Transaction/epoch policy không cấp token ngoài grant state |
-| 23 | Revoke toàn phiên với 100 targets, 3 thất bại | Parent operation = partial, child outcomes/counts đúng |
-| 24 | HTTP response 200 bị mất sau AS commit | Retry không tạo duplicate commit; event ID/source-of-truth đúng |
-| 25 | DB transaction rollback sau khi chuẩn bị audit | Không có `COMMITTED` durable cho transition chưa xảy ra |
-| 26 | AS state committed, external audit sink 503 | Durable outbox giữ event để retry |
-| 27 | Publisher retry cùng event sau lost ACK | Stable event ID; consumer dedupe |
-| 28 | Event bus phát out-of-order messages | Consumer dùng state version/order và không undo revoke |
-| 29 | Outbox backlog vượt SLA | Monitoring/alert; không lẳng lặng mất records |
-| 30 | Audit sink bị outage kéo dài | Policy emergency/recovery rõ; không giả audit delivered |
-| 31 | Audit event thiếu correlation/target ref | Schema validation/QA chặn |
-| 32 | Event timestamp thứ tự lệch do NTP jump | Có commit sequence/recorded_at để đối chiếu |
-| 33 | Opaque AT revoked tại AS, RS introspect fresh | RS nhận inactive và deny theo contract |
-| 34 | Cached introspection active=true chưa hết TTL | Audit nhận diện stale window; test theo budget |
-| 35 | Cache invalidation event bị mất ở một RS | TTL fallback/alert giữ latency trong policy |
-| 36 | Gateway nhận event nhưng backend local cache còn active | Không ghi global enforcement confirmed |
-| 37 | JWT offline vẫn hợp lệ sau AS state revoke | Audit phản ánh giới hạn until exp/denylist policy |
-| 38 | JWT access token dùng `jti` nhưng không có denylist | Audit không tự coi `jti` là chống replay |
-| 39 | RS nhận ID token như OAuth AT sau revoke flow | Resource-server profile validation từ chối |
-| 40 | DPoP-bound token bị trộm nhưng thiếu proof | RS từ chối độc lập với AS revoke |
-| 41 | mTLS-bound AT với certificate khác | RS từ chối; audit proof denial đúng nguyên nhân |
-| 42 | RT reuse detection | Family revoke/audit reason/detector/affected references đúng |
-| 43 | Audit event chứa raw `token` | Redaction/security test fail và ngăn publish |
-| 44 | Audit event chứa `Authorization` hoặc cookie | Redaction fail, không lưu credential |
-| 45 | HMAC target fingerprint có thể bị dùng giữa issuers | Namespace/domain separation được kiểm |
-| 46 | Unauthorized actor đọc audit tenant khác | Deny; audit-of-audit ghi attempt |
-| 47 | Admin xuất bulk audit | Approval/ACL/redaction/export audit phù hợp |
-| 48 | Audit event bị sửa sau khi ghi | Integrity check/hash-chain/checkpoint phát hiện |
-| 49 | Audit storage mất một event giữa chuỗi | Checkpoint/sequence gap alert |
-| 50 | Metrics chứa raw token/fingerprint/PII | Telemetry tests phát hiện và chặn |
-| 51 | Tenant/session policy đổi giữa request và revoke | Decision dựa state/policy version nhất quán |
-| 52 | Security incident yêu cầu báo cáo revoke | Có timeline actor→commit→propagation với giới hạn được khai báo |
+| 1 | RFC 7009 revokes valid token for owning client | HTTP 200; AS commits transition if active; accurate audit |
+| 2 | RFC 7009 revokes random non-existent token | HTTP 200, existence hidden; internal no-change/attempt per policy |
+| 3 | Revoke already-revoked token | HTTP 200 per contract; no duplicate state commit counted |
+| 4 | Request missing `token` | Appropriate OAuth request error; audit validation failure |
+| 5 | Wrong/unsupported `token_type_hint` | AS processes per RFC/provider; never authorizes from hint |
+| 6 | Wrong confidential client authentication | Does not revoke; auth rejection safely audited |
+| 7 | Public client spoofs another client's ID | AS client/token binding denies without disclosing target |
+| 8 | Caller tries revoking another OAuth client's token | Blocks unauthorized mutation; creates no oracle |
+| 9 | User revokes own device/session | Authorized, scoped to target; verified actor audited |
+| 10 | User A submits User B's session ID | Denied; rejection audited; response hides B's session |
+| 11 | Tenant A admin revokes tenant B session | Cross-tenant denied; policy reason recorded |
+| 12 | Low-privilege admin calls bulk revoke | Denied or demands approval/step-up per policy |
+| 13 | Valid security automation revokes family | Actor logged as authenticated service, not spoofed user |
+| 14 | Request declares `actor=admin` in JSON | Cannot override verified actor |
+| 15 | Cookie-based self-service revoke lacks CSRF token | CSRF controls block per design |
+| 16 | Rate-limit/abuse throttle on token probing | No state mutations; security auditing rate-controlled |
+| 17 | Active refresh-token family revoked | Grant/family state and affected counts committed/audited |
+| 18 | Revoking RT does not revoke AT per AS policy | Audit **never** claims AT revoked without that effect |
+| 19 | Access token revoked while linked RT stays active per policy | Audit separates token classes accurately |
+| 20 | Client credential disabled while old AT unexpired | Credential disablement not mislogged as AT revoked |
+| 21 | Two concurrent revokes on same token | Single state transition/commit; attempts traceable |
+| 22 | Revoke races grant refresh | Transaction/epoch policy issues no out-of-state tokens |
+| 23 | Bulk session revoke across 100 targets, 3 fail | Parent operation = partial; child outcomes/counts accurate |
+| 24 | HTTP 200 response lost post-AS commit | Retry causes no duplicate commit; event ID/source of truth intact |
+| 25 | DB transaction rolls back after audit prep | Zero durable `COMMITTED` records for uncommitted changes |
+| 26 | AS state committed, external audit sink 503 | Durable outbox preserves event for retry |
+| 27 | Publisher retries same event after lost ACK | Stable event ID; idempotent consumer |
+| 28 | Event bus delivers messages out of order | Consumers check state version/order and never undo revoke |
+| 29 | Outbox backlog breaches SLA | Monitoring/alerts fire; records never silently dropped |
+| 30 | Extended audit sink outage | Emergency/recovery policy clear; never fakes audit delivery |
+| 31 | Audit event lacks correlation/target ref | Schema validation/QA blocks it |
+| 32 | Event timestamps skew across NTP jump | Commit sequence/`recorded_at` anchor ordering |
+| 33 | Opaque AT revoked at AS; RS introspects fresh | RS sees inactive and denies per contract |
+| 34 | Cached introspection `active=true` within TTL | Audit tracks stale window within budget |
+| 35 | Cache invalidation event lost at one RS | TTL fallback/alerts keep lag bounded |
+| 36 | Gateway receives event while backend local cache stays active | Never logs global enforcement confirmed |
+| 37 | Offline JWT still valid post-AS state revoke | Audit reflects `exp`/denylist limits honestly |
+| 38 | JWT uses `jti` with no denylist | Audit never treats `jti` alone as replay prevention |
+| 39 | RS receives ID token as OAuth AT post-revoke | Resource-server profile validation rejects |
+| 40 | Stolen DPoP-bound token lacks proof | RS rejects independently of AS revocation |
+| 41 | mTLS-bound AT with mismatched certificate | RS rejects; proof denial audited with accurate reason |
+| 42 | RT reuse detected | Family revoke/audit reason/detector/affected refs accurate |
+| 43 | Audit event contains raw `token` | Redaction/security test fails and blocks publish |
+| 44 | Audit event contains `Authorization` or cookie | Redaction fails; zero credentials stored |
+| 45 | HMAC target fingerprint tested across issuers | Namespacing/domain separation verified |
+| 46 | Unauthorized actor reads another tenant's audits | Denied; audit-of-audit records attempt |
+| 47 | Admin exports bulk audits | Approvals/ACLs/redaction/export-audit enforced |
+| 48 | Stored audit event tampered post-write | Integrity checks/hash-chain/checkpoints catch it |
+| 49 | Audit storage drops an event mid-sequence | Checkpoint/sequence gap alerts fire |
+| 50 | Metrics contain raw tokens/fingerprints/PII | Telemetry tests detect and block |
+| 51 | Tenant/session policy changes between request and revoke | Decision uses consistent state/policy version |
+| 52 | Security incident requires revocation report | Timeline actor→commit→propagation produced with stated limits |
 
-### 32.1. Kiểm thử tích hợp theo nhiều tầng
+### 32.1. Multi-Layer Integration Testing
 
-**Unit tests** nên bao gồm target references, verified actor, reason enum, schema validation, idempotency, outcome mappings. **Integration tests** dùng AS thật trong môi trường kiểm thử, client authentication, RFC 7009 response, token-store transaction và audit outbox. **Concurrency/failure injection** kiểm revoke vs refresh, DB rollback, lost HTTP response, audit sink outage và event replay. **E2E security tests** kiểm RS với opaque introspection/JWT offline/cache, refresh family reuse, sai audience và tenant. **Audit security tests** kiểm redaction, RBAC, retention và tamper detection.
+**Unit tests** cover target references, verified actors, reason enums, schema validation, idempotency, and outcome mappings. **Integration tests** exercise a real AS in a test sandbox: client authentication, RFC 7009 responses, token-store transactions, and audit outboxes. **Concurrency/fault injection** tests revoke vs. refresh, DB rollbacks, lost HTTP responses, audit sink outages, and event replays. **E2E security tests** validate RSs with opaque introspection/offline JWTs/caches, refresh family reuse, wrong audiences, and tenants. **Audit security tests** check redaction, RBAC, retention, and tamper detection.
 
-Không chạy token guessing, mass revocation hoặc outage experiments lên AS production bên thứ ba không được phép. Dùng **test identities/tokens** và môi trường cô lập để bảo vệ người dùng thật.
+Never run token guessing, mass revocation, or outage experiments against unauthorized third-party production ASs. Use **test identities/tokens** in isolated environments to protect real users.
 
-### 32.2. Những assertion mạnh cần ghi rõ trong test
+### 32.2. Strong Assertions to Put in Tests
 
-Không chỉ assert HTTP 200:
+Never assert only HTTP 200:
 
 ```text
 assert revocation_http_contract_is_correct
@@ -1288,85 +1288,85 @@ assert target_family_effect_matches_policy
 assert RS_enforcement_matches_documented_revocation_window
 ```
 
-**Mỗi assertion bảo vệ một ranh giới khác nhau**. Một bài test “POST revoke trả 200” chỉ xác nhận một phần rất nhỏ.
+**Each assertion guards a distinct boundary.** A "POST revoke returned 200" test verifies only a tiny slice.
 
-## 33. Checklist production cho audit revoke action
+## 33. Production Checklist for Auditing Revoke Actions
 
-1. **Định nghĩa outcome rõ chưa?** Request received, rejected, accepted, committed, no-change, failed và propagated không bị trộn?
-2. **RFC 7009 được tuân thủ?** POST, form token, TLS, client auth/binding, 200 cho invalid token và lỗi OAuth theo profile?
-3. **Không lộ token existence?** Public responses, timing và audit lookup permissions không làm oracle cho caller?
-4. **Actor được xác minh?** End user, client, admin, automation identities đến từ nguồn tin cậy, không từ JSON tự khai?
-5. **Target ownership/tenant được kiểm?** Không có IDOR/BOLA trên self-service hoặc admin revoke?
-6. **Reason/authorization policy có version?** Action nhạy cảm có approval/step-up/break-glass khi policy yêu cầu?
-7. **Audit không có secrets?** Raw AT/RT, client secret, cookies, authorization headers không nằm trong logs/events?
-8. **Target reference an toàn?** Internal ID/HMAC fingerprint, namespace issuer và không thể dùng để redeem?
-9. **Có phân biệt token classes?** AT, RT, grant, refresh family, device session và client credential không gộp làm một?
-10. **Cascade được ghi đúng?** Không tuyên bố linked AT/RT revoked nếu chỉ đổi một token?
-11. **State change gắn durable audit?** Transactional outbox hoặc cơ chế tương đương; không best-effort post-commit only?
-12. **Idempotency đủ?** Retry/double-click/concurrent requests không tạo trạng thái/commit giả?
-13. **Có event ID, operation ID, correlation ID?** Cross-service timeline có thể dựng được?
-14. **Commit timestamp và event timestamp tách biệt?** Không lấy lúc broker publish làm thời điểm revoke?
-15. **Event consumers idempotent/ordered?** Out-of-order event không phục hồi state cũ?
-16. **Outbox backlog được giám sát?** Publish failure/ingest failure có alert và recovery runbook?
-17. **RS enforcement được đánh giá?** Opaque introspection, JWT offline, caches, denylist và token `exp` có policy rõ?
-18. **Revocation latency được đo?** Có budget, probes, AS replication và cache invalidation theo resource risk?
-19. **Không ghi propagation đã xác nhận khi chưa có evidence?** Delivery ACK khác RS actual denial?
-20. **Audit integrity được bảo vệ?** Append-only/WORM, access control, immutable checkpoints và key lifecycle?
-21. **Audit access được kiểm toán?** Quyền đọc/export/retention change có audit-of-audit?
-22. **Data minimization/retention rõ?** IP/UA/PII chỉ khi cần, backup/archive/xóa theo policy và quy định áp dụng?
-23. **Bulk revoke có partial outcomes?** Parent/child events, retries, affected counts và failures đúng?
-24. **Incident runbook sẵn sàng?** Có thể lần từ request đến AS commit và RS denial mà không cần raw bearer token?
-25. **Negative tests đầy đủ?** Unknown token, token khác client, cross-tenant, CSRF, duplicate, lost ACK, AS outage, audit sink outage, cache stale, secrets redaction?
+1. **Outcomes cleanly separated?** Request received, rejected, accepted, committed, no-change, failed, and propagated never conflated?
+2. **RFC 7009 followed?** POST, form token, TLS, client auth/binding, 200 for invalid tokens, and OAuth errors per profile?
+3. **No token existence leaks?** Public responses, timings, and audit lookup permissions prevent caller oracles?
+4. **Actor verified?** End user, client, admin, and automation identities come from trusted auth, never self-declared JSON?
+5. **Target ownership/tenant checked?** Zero IDOR/BOLA on self-service or admin revocations?
+6. **Reason/authorization policies versioned?** Sensitive actions enforce approvals/step-up/break-glass per policy?
+7. **Zero secrets in audits?** Raw ATs/RTs, client secrets, cookies, and authorization headers kept out of logs/events?
+8. **Safe target references?** Internal IDs/HMAC fingerprints with issuer namespacing, completely non-redeemable?
+9. **Token classes separated?** ATs, RTs, grants, refresh families, device sessions, and client credentials kept distinct?
+10. **Cascades logged accurately?** Never claim linked ATs/RTs revoked when only one token changed?
+11. **State mutations bound to durable audits?** Transactional outbox or equivalent, never best-effort post-commit only?
+12. **Idempotency complete?** Retries/double-clicks/concurrent requests create no duplicate commits or bogus states?
+13. **Event IDs, operation IDs, correlation IDs present?** Full cross-service timelines reconstructible?
+14. **Commit vs. event timestamps separated?** Never mistake broker publish time for revocation commit time?
+15. **Event consumers idempotent/ordered?** Out-of-order events cannot restore stale active state?
+16. **Outbox backlogs monitored?** Publish/ingest failures have alerts and recovery runbooks?
+17. **RS enforcement evaluated?** Opaque introspection, offline JWTs, caches, denylists, and `exp` have clear policies?
+18. **Revocation latency measured?** Budgets, probes, AS replication, and cache invalidations tuned to resource risk?
+19. **Propagation never marked confirmed without evidence?** Delivery ACKs separated from actual RS denials?
+20. **Audit integrity protected?** Append-only/WORM, access controls, immutable checkpoints, and key lifecycles?
+21. **Audit access audited?** Reading, exporting, and retention edits trigger audit-of-audit?
+22. **Data minimization/retention defined?** IPs/UAs/PII kept only when necessary; archived/purged per policy and law?
+23. **Bulk revokes record partial outcomes?** Parent/child events, retries, affected counts, and failures tracked accurately?
+24. **Incident runbooks ready?** Traceable from request to AS commit and RS denial without raw bearer tokens?
+25. **Negative tests complete?** Unknown tokens, foreign clients, cross-tenant, CSRF, duplicates, lost ACKs, AS outages, audit sink outages, stale caches, and secret redaction?
 
-## 34. Câu hỏi thường gặp
+## 34. Frequently Asked Questions
 
-**Q1. RFC 7009 trả 200, có chắc token từng tồn tại và bị revoke không?**  
-**Không.** Đúng theo mục đích privacy của revocation endpoint, response 200 còn được dùng khi token không hợp lệ. Muốn biết AS state đã chuyển trạng thái, cần **bằng chứng nội bộ đáng tin** và quyền tra cứu phù hợp, không suy từ HTTP status.
+**Q1. RFC 7009 returned 200—does that prove the token existed and was revoked?**  
+**No.** By design for endpoint privacy, 200 is also returned for invalid tokens. Confirming AS state transitions requires **trusted internal evidence** and proper lookup rights, not guessing from HTTP status.
 
-**Q2. Nếu token chưa từng tồn tại, có cần audit không?**  
-Có thể cần một **attempt/no-change event hạn chế** để phát hiện probing/abuse, nhưng không tạo `REVOCATION_COMMITTED` giả và không đưa trạng thái target vào phản hồi public.
+**Q2. If a token never existed, should we still audit?**  
+A **restricted attempt/no-change event** helps detect probing/abuse, without emitting fake `REVOCATION_COMMITTED` events or disclosing target status in public responses.
 
-**Q3. Vì sao không log raw refresh token để điều tra dễ hơn?**  
-Vì refresh token là credential có thể được dùng để xin access token mới khi còn hợp lệ. Một audit store bị lộ có thể trở thành nguồn compromise. Dùng **internal reference/HMAC fingerprint** được bảo vệ.
+**Q3. Why not log raw refresh tokens to simplify investigations?**  
+Because valid refresh tokens can mint new access tokens. A breached audit store would turn into a compromise source. Use protected **internal references/HMAC fingerprints**.
 
-**Q4. Revoke refresh token có thu hồi toàn bộ access tokens ngay không?**  
-**Không thể mặc định.** Phụ thuộc AS và token profile/cascade policy, loại AT, RS state check và cache. Audit phải ghi phạm vi đã thực hiện và độ trễ hiệu lực thực tế.
+**Q4. Does revoking a refresh token invalidate all access tokens immediately?**  
+**Cannot be assumed.** Depends on AS/token profile, cascade policy, AT type, RS state checks, and caching. Audits must record actual enforced scope and effective lag.
 
-**Q5. Revocation audit event được publish thì có nghĩa token đã không dùng được ở mọi API?**  
-Không. Publish là **event delivery**, khác RS enforcement. JWT offline hoặc introspection cache có thể còn chấp nhận token cho đến expiry/invalidation/denylist policy.
+**Q5. Once a revocation audit event publishes, are tokens unusable across every API?**  
+No. Publishing is **event delivery**, not RS enforcement. Offline JWTs or introspection caches may still accept tokens per expiry/invalidation/denylist policy.
 
-**Q6. Tại sao cần transactional outbox?**  
-Để **state mutation và bằng chứng cần publish** cùng được ghi durable, tránh crash giữa DB commit và call audit service khiến mất sự kiện. Consumer vẫn phải chịu được retry/duplicate.
+**Q6. Why is a transactional outbox necessary?**  
+So **state mutations and publishable evidence** commit together durably, preventing crashes between DB commit and audit service calls from dropping events. Consumers still must handle retries/duplicates.
 
-**Q7. Có cần ghi audit cho request revoke bị từ chối không?**  
-Có, ở mức phù hợp, vì unauthorized attempts có thể là dấu hiệu CSRF, IDOR, brute force hoặc credential compromise. Tuy nhiên phải **giới hạn thông tin và volume**, không tiết lộ target của người khác.
+**Q7. Should denied revocation requests be audited?**  
+Yes, appropriately bounded, because unauthorized attempts signal CSRF, IDOR, brute force, or credential compromise. Cap **detail disclosure and volume** without exposing others' targets.
 
-**Q8. Một người dùng logout có thể coi là revocation không?**  
-Chỉ nếu hệ thống **thực sự gọi AS revoke hoặc thay đổi grant/token state** tương ứng. Xóa cookie/local cache chỉ chứng minh local session cleanup, cần event khác.
+**Q8. Does user logout count as revocation?**  
+Only when the system **actually invokes AS revocation or mutates grant/token state**. Clearing cookies/local caches proves only local session cleanup and requires a separate event type.
 
-**Q9. Audit event có thể chứa IP address không?**  
-Có thể khi cần cho mục đích security/forensic và đúng chính sách, nhưng IP có thể là dữ liệu cá nhân và proxy headers có thể không đáng tin. Cần minimization, ACL và retention phù hợp.
+**Q9. Can audit events include IP addresses?**  
+Yes when justified for security/forensics per policy, bearing in mind IPs can be personal data and proxy headers can be spoofed. Apply minimization, ACLs, and bounded retention.
 
-**Q10. Hash chain có bảo đảm audit không thể bị giả mạo?**  
-Không tuyệt đối. Nó giúp **phát hiện thay đổi** khi có key/checkpoint đáng tin và quy trình kiểm tra. Nếu attacker kiểm soát producer, keys và toàn bộ checkpoint, họ có thể tạo vết giả; cần separation of duties và anchors độc lập.
+**Q10. Do hash chains guarantee audits can never be forged?**  
+Not absolutely. They **detect tampering** given trusted keys, external checkpoints, and verification checks. An attacker controlling producer, keys, and checkpoints can forge a chain—use separation of duties and independent anchors.
 
-**Q11. Admin cần xem toàn bộ audit token identifiers của mọi tenant?**  
-Không. Audit access là một quyền nhạy cảm, nên **scope theo tenant/purpose, phân quyền theo field và ghi audit-of-audit**. Không mặc định admin business có quyền xem forensic data của tất cả người dùng.
+**Q11. Should admins view token identifiers across every tenant?**  
+No. Audit access is sensitive and must be **scoped by tenant/purpose, field-filtered, and logged via audit-of-audit**. Never let business admins browse all users' forensic data by default.
 
-**Q12. Khi audit service lỗi, có nên từ chối revoke token nguy hiểm?**  
-Cần policy theo rủi ro/compliance. **Durable local outbox** thường cho phép commit revoke và publish event sau, trong khi vẫn không mất bằng chứng. Nếu không thể ghi bất kỳ evidence bền vững nào, phải áp dụng failure policy được quyết định trước, không ngầm khẳng định đã audit thành công.
+**Q12. When the audit service is down, should we refuse to revoke dangerous tokens?**  
+Balance per risk/compliance policy. A **durable local outbox** lets revocations commit while publishing later without losing evidence. If no durable evidence can be saved at all, follow a pre-approved failure policy rather than silently faking audit success.
 
-## 35. Kết luận: vết kiểm toán chính xác hơn một dòng “revoke success”
+## 35. Conclusion: An Accurate Audit Trail Beats One "Revoke Success" Line
 
 ```mermaid
 flowchart TD
-    A[Revoke request từ client/user/admin/automation] --> I[Verified actor/client identity]
+    A[Revoke request from client/user/admin/automation] --> I[Verified actor/client identity]
     I --> P{Authorization/tenant/policy?}
     P -->|Deny| D[Audit REJECTED, no mutation]
     P -->|Allow| ST[Token/grant state machine]
-    ST --> C{Active target, cần transition?}
-    C -->|Không| NC[Audit NO_CHANGE, protocol response privacy]
-    C -->|Có| TX[Commit revoke + durable outbox cùng transaction]
+    ST --> C{Active target, transition needed?}
+    C -->|No| NC[Audit NO_CHANGE, privacy-preserving protocol response]
+    C -->|Yes| TX[Commit revoke + durable outbox in same transaction]
     TX --> AU[Protected audit ingestion]
     TX --> EVT[Optional cache/RS invalidation]
     EVT --> EN[Per-RS enforcement evidence]
@@ -1374,28 +1374,25 @@ flowchart TD
     EN --> Q
 ```
 
-**Audit revoke action** phải trả lời chính xác **ai làm, làm đối với target nào, vì sao, được phép thế nào, state nào thực sự thay đổi, và khả năng sử dụng token đã chấm dứt tới đâu**. Theo RFC 7009, HTTP 200 **không phải** bằng chứng token từng tồn tại hoặc toàn hệ thống đã revoke tức thì. Vết audit cần tách **attempt → authorization → AS commit → propagation → RS enforcement**, có **event IDs/correlation, target references an toàn, reason codes, policy version và state transition evidence**.
+**Auditing revoke actions** must accurately answer **who acted, on which target, why, under what authority, which state actually changed, and how far token usability ceased**. Under RFC 7009, HTTP 200 **is neither** proof the token existed nor proof the whole system revoked instantaneously. Audit trails must separate **attempt → authorization → AS commit → propagation → RS enforcement**, carrying **event IDs/correlation, safe target references, reason codes, policy versions, and state-transition evidence**.
 
-Khi thực thi, hãy dùng **transactional outbox/idempotency**, chống race revoke-vs-refresh, bảo vệ audit store bằng ACL/integrity/retention, không log raw access/refresh token và kiểm quyền tenant của actor. Với opaque introspection caching hoặc JWT offline, **cần ghi rõ và đo revocation latency** thay vì báo thành công tuyệt đối. Một báo cáo thu hồi đáng tin không phải báo cáo có nhiều sự kiện nhất, mà là báo cáo **có thể kiểm chứng, không phóng đại hiệu lực và không tự tạo thêm lỗ hổng bảo mật**.
+In implementation, use **transactional outboxes/idempotency**, guard against revoke-vs-refresh races, protect audit stores with ACLs/integrity/retention, keep raw access/refresh tokens out of logs, and enforce actor tenant permissions. With opaque introspection caching or offline JWTs, **explicitly record and measure revocation latency** rather than claiming absolute instant success. A trustworthy revocation audit report is not the one with the most log lines—it is the one **verifiable, unexaggerated in impact, and introducing zero new leaks**.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revocation endpoint, token/token-type hint, HTTPS, client authentication, response 200 và privacy semantics.
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): OAuth roles, client authentication, access/refresh token lifecycle, grant và scope.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): `active` metadata, protected resource authorization, introspection caching và trạng thái token.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): refresh-token rotation/reuse, bearer token theft, sender-constrained tokens và OAuth security model.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): sử dụng bearer access tokens và bảo vệ token disclosure.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): revocation endpoint, token/token-type hints, HTTPS, client authentication, 200 responses, and privacy semantics.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): OAuth roles, client authentication, access/refresh token lifecycles, grants, and scopes.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): `active` metadata, protected resource authorization, introspection caching, and token status.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): refresh-token rotation/reuse, bearer token theft, sender-constrained tokens, and OAuth security models.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer access token usage and disclosure protection.
 - [RFC 7519 — JSON Web Token (JWT)](https://www.rfc-editor.org/rfc/rfc7519): `iss`, `aud`, `jti`, `exp`, NumericDate.
 - [RFC 8725 — JSON Web Token Best Current Practices](https://www.rfc-editor.org/rfc/rfc8725): issuer/audience/type/algorithm validation, cross-JWT confusion.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): access token JWT profile/`typ`, subject/client identity và resource server validation.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): access token JWT profile/`typ`, subject/client identity, and resource server validation.
 - [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): resource/audience restriction.
-- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained tokens, DPoP proof validation và replay controls.
-- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): mTLS certificate binding và client authentication.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID token, OIDC Relying Party và authentication event; phân biệt logout/identity với OAuth revocation.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): security-event logging, data to exclude, integrity/availability và log access controls.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session termination, logout, session security controls.
-- [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): token management, threat modeling, refresh token protection.
-- [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): kiểm soát target/tenant ownership trong API.
-
-
-
+- [RFC 9449 — OAuth 2.0 Demonstrating Proof of Possession (DPoP)](https://www.rfc-editor.org/rfc/rfc9449): sender-constrained tokens, DPoP proof validation, and replay controls.
+- [RFC 8705 — OAuth 2.0 Mutual-TLS Client Authentication and Certificate-Bound Access Tokens](https://www.rfc-editor.org/rfc/rfc8705): mTLS certificate binding and client authentication.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): ID tokens, OIDC Relying Parties, and authentication events; separating logout/identity from OAuth revocation.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): security-event logging, data to exclude, integrity/availability, and log access controls.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): session termination, logout, and session security controls.
+- [OWASP OAuth 2.0 Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OAuth2_Cheat_Sheet.html): token management, threat modeling, and refresh token protection.
+- [OWASP API Security Top 10 — Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/): enforcing target/tenant ownership in APIs.

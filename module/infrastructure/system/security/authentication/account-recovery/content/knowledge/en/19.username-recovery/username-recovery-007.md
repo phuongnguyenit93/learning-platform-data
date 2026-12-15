@@ -1,151 +1,151 @@
-# Username recovery audit — Kiểm toán luồng khôi phục tên đăng nhập
+# Username recovery audit — Auditing the username recovery flow
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Trong chương **Username Recovery**, kiểm toán luồng khôi phục tên đăng nhập là quá trình thu thập và đánh giá bằng chứng để xác định hệ thống đã tiết lộ thông tin định danh cho đúng đối tượng, áp dụng đúng chính sách và kiểm soát được lạm dụng hay chưa. Audit không chỉ là tìm một dòng log báo gửi email thành công.
+In the **Username Recovery** chapter, auditing the username recovery flow is the process of gathering and evaluating evidence to determine whether the system disclosed identifying information only to the right subjects, enforced the right policies, and controlled abuse. Auditing is not merely finding a log line stating an email was sent successfully.
 
-Bài học thuộc module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, tập trung vào thiết kế khôi phục tài khoản an toàn khi người dùng mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Ở phạm vi username recovery, mục tiêu trực tiếp là giúp người dùng biết lại tên đăng nhập. Việc này chỉ giải quyết một bước trong hành trình khôi phục; nó không tự chứng minh người dùng được phép đặt mật khẩu mới, gỡ MFA, đăng ký passkey hay mở một phiên đăng nhập.
+This lesson belongs to the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, focusing on secure account recovery design when users lose passwords, MFA, passkeys, or authentication devices. Within username recovery, the direct goal is helping users learn their username again. This solves only one step in the recovery journey; it does not by itself prove the user may set a new password, remove MFA, register a passkey, or open a sign-in session.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định các khẳng định an toàn cần có bằng chứng trong luồng username recovery.
-- Thiết kế chuỗi sự kiện kiểm toán đủ để dựng lại quyết định và kết quả, đồng thời hạn chế dữ liệu định danh.
-- Đánh giá nguy cơ dò tài khoản qua API, thông báo, công cụ hỗ trợ và hệ thống quan sát.
-- Xây dựng phép đo, cảnh báo và kịch bản kiểm thử phù hợp với đặc điểm luồng khôi phục.
-- Viết phát hiện kiểm toán có căn cứ, nêu rõ giới hạn của bằng chứng.
+- Identify security assertions requiring evidence in the username recovery flow.
+- Design an audit event chain sufficient to reconstruct decisions and outcomes while minimizing identifying data.
+- Assess account enumeration risks across APIs, notifications, support tools, and observability systems.
+- Build metrics, alerts, and test scenarios tailored to recovery flow characteristics.
+- Write evidence-backed audit findings clearly stating evidence limitations.
 
-Các tên sự kiện, cấu trúc JSON và ngưỡng cảnh báo dưới đây là **thiết kế minh họa cho bài học**, không phải giao thức chuẩn hay cấu hình áp dụng nguyên xi cho mọi hệ thống.
+Event names, JSON schemas, and alert thresholds below are **illustrative designs for this lesson**, not standard protocols or configurations to apply verbatim to every system.
 
-## 2. Hiểu đúng đối tượng được kiểm toán
+## 2. Understanding the audited subject
 
-### 2.1. Bốn khái niệm cần phân biệt
+### 2.1. Four concepts to distinguish
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ bằng chứng |
+| Concept | Question to answer | Evidence example |
 | --- | --- | --- |
-| Audit trail | Các bước nào đã xảy ra và liên hệ với nhau ra sao? | Chuỗi sự kiện cùng `recovery_id` |
-| Security monitoring | Có dấu hiệu lạm dụng đang diễn ra không? | Cảnh báo một nguồn gửi nhiều yêu cầu tới nhiều định danh |
-| Security audit | Kiểm soát có được thiết kế và vận hành đúng không? | Chính sách, cấu hình, phép thử và mẫu sự kiện được đối chiếu |
-| Incident investigation | Điều gì có thể đã xảy ra trong một sự cố cụ thể? | Dòng thời gian của lần tiết lộ username và các lần đăng nhập liên quan |
+| Audit trail | Which steps happened and how do they relate? | Chain of events sharing a `recovery_id` |
+| Security monitoring | Are signs of active abuse occurring? | Alert when one source sends many requests to many identifiers |
+| Security audit | Are controls designed and operating properly? | Policies, configs, tests, and event samples reconciled |
+| Incident investigation | What may have happened in a specific incident? | Timeline of username disclosures and related sign-ins |
 
-Một dashboard nhiều biểu đồ chưa đủ để kết luận kiểm soát có hiệu lực. Một bộ log đầy đủ cũng chưa chứng minh dữ liệu trong đó đúng nếu nguồn phát sự kiện có thể bị giả mạo hoặc sự kiện được ghi trước khi giao dịch thực sự hoàn tất.
+A dashboard packed with charts is insufficient to conclude controls are effective. A complete log set also does not prove its contents are truthful if event emitters can be spoofed or events are written before transactions actually commit.
 
-### 2.2. Username recovery có rủi ro gì?
+### 2.2. What are the risks of username recovery?
 
-Username có thể là thông tin công khai trong một sản phẩm, nhưng sự liên kết giữa username, địa chỉ khôi phục và việc có tài khoản trong một dịch vụ vẫn có thể nhạy cảm. Vì vậy, kiểm toán cần dựa trên mô hình dữ liệu và mức độ nhạy cảm của sản phẩm, thay vì mặc định mọi username đều bí mật hoặc đều vô hại.
+Usernames may be public information in one product, yet the linkage between username, recovery address, and having an account on a service can still be sensitive. Therefore, audits should rely on the product's data model and sensitivity rather than assuming every username is either secret or harmless.
 
-Ví dụ: biết một người dùng tên `minh.study` trên diễn đàn công khai có thể không nhạy cảm. Biết địa chỉ email của người đó gắn với tài khoản trong dịch vụ chăm sóc sức khỏe lại có thể gây hại. Audit cần xem cả **giá trị định danh được tiết lộ** lẫn **mối liên kết được xác nhận**.
+For example, knowing someone uses the name `minh.study` on a public forum may not be sensitive. Knowing that person's email is tied to an account on a healthcare service can cause harm. Audits must examine both **the identifier value disclosed** and **the relationship confirmed**.
 
-Trong bài, xét một luồng minh họa: người dùng nhập địa chỉ email, hệ thống gửi liên kết tới kênh khôi phục đã xác minh và chỉ hiển thị username sau khi người giữ liên kết hoàn tất bước xác nhận. Nếu sản phẩm gửi username trực tiếp trong email, phải điều chỉnh định nghĩa hoàn tất và đánh giá riêng lượng thông tin nằm trong hộp thư.
+This lesson examines an illustrative flow: the user enters an email address, the system sends a link to a verified recovery channel, and it displays the username only after the link holder completes a confirmation step. If a product sends the username directly inside the email, completion definitions must adjust and the amount of information residing in inboxes must be evaluated separately.
 
-### 2.3. Những khẳng định cần chứng minh
+### 2.3. Assertions that must be proven
 
-| Khẳng định | Bằng chứng cần tìm | Kết luận không được suy diễn |
+| Assertion | Evidence to look for | Conclusions not to infer |
 | --- | --- | --- |
-| API công khai hạn chế dò tài khoản | Phép thử các nhóm tài khoản; phản hồi và thời gian xử lý | Cùng thông báo nghĩa là mọi kênh đều an toàn |
-| Thông tin chỉ tới kênh được phép | Liên kết tới bản ghi kênh đã xác minh và phiên bản chính sách | Người nhập email là chủ tài khoản |
-| Quyền xem username có phạm vi hẹp | Mục đích token, kiểm tra tenant, thời hạn, trạng thái sử dụng | Token hợp lệ cho username recovery dùng được để reset MFA |
-| Có thể giải thích quyết định | Mã lý do, phiên bản quy tắc, trạng thái tại thời điểm quyết định | Điểm rủi ro cao chứng minh có tấn công |
-| Không phát sinh quyền đăng nhập | Đối chiếu sự kiện session và thay đổi authenticator | Username đã hiện nghĩa là người dùng đã được xác thực đầy đủ |
-| Dữ liệu kiểm toán được bảo vệ | Phân quyền, nhật ký truy cập và bằng chứng toàn vẹn | Có checksum nghĩa là không ai có thể sửa log |
+| Public API curbs account enumeration | Tests across account groups; responses and timing | Identical messages mean every channel is safe |
+| Info reaches only permitted channels | Links to verified channel records and policy version | The email submitter is the account owner |
+| Username view permission has narrow scope | Token purpose, tenant checks, lifetime, usage state | A valid username-recovery token works to reset MFA |
+| Decisions can be explained | Reason codes, rule versions, state at decision time | A high risk score proves an attack occurred |
+| No sign-in privilege is created | Cross-checks of session events and authenticator changes | Displaying username means the user is fully authenticated |
+| Audit data is protected | Access control, access logs, and integrity evidence | Having checksums means nobody can alter logs |
 
-## 3. Mô hình đe dọa cho cuộc kiểm toán
+## 3. Threat model for the audit
 
-Xác định tài sản trước khi chọn trường log: liên kết email–tài khoản, username, token khôi phục, trạng thái xác minh kênh, quyền của nhân viên hỗ trợ và bằng chứng điều tra. Các tác nhân gồm người dùng hợp lệ, bot, người kiểm soát hộp thư bị xâm nhập, nhân viên lạm quyền và dịch vụ nội bộ bị chiếm quyền.
+Identify assets before choosing log fields: email–account links, usernames, recovery tokens, channel verification status, support staff permissions, and investigative evidence. Actors include legitimate users, bots, attackers controlling compromised mailboxes, abusive insiders, and compromised internal services.
 
-| Tình huống | Rủi ro | Điều audit cần làm rõ |
+| Scenario | Risk | What the audit must clarify |
 | --- | --- | --- |
-| Bot nhập hàng nghìn email | Dò tài khoản, gây tải | Có phân biệt được quét nhiều mục tiêu với lỗi thao tác đơn lẻ không? |
-| Nhiều nguồn nhắm một địa chỉ | Làm ngập hộp thư, quấy rối | Có hạn mức theo đích nhận và kiểm soát gửi lại không? |
-| Địa chỉ không tồn tại trả nhanh hơn | Kênh phụ qua thời gian | Đã đo nhiều mẫu, nhiều trạng thái tải hay chỉ kiểm tra thông báo? |
-| Token xuất hiện trong APM hoặc access log | Người đọc log có thể dùng lại liên kết | Đã kiểm tra toàn bộ đường đi của URL và request body chưa? |
-| Support tra email trong công cụ quản trị | Dò tài khoản qua người nội bộ | Quyền tra cứu, mục đích và lượt xuất dữ liệu có được ghi nhận không? |
-| Một email gắn nhiều tài khoản hoặc tenant | Tiết lộ thêm quan hệ định danh | Quy tắc chọn tài khoản và phạm vi tiết lộ có rõ ràng không? |
-| Email khôi phục vừa bị thay đổi | Tiết lộ thông tin cho kênh có nguy cơ bị chiếm | Quyết định có xét độ tin cậy của kênh theo chính sách không? |
-| Audit sink ngừng hoạt động | Thiếu bằng chứng hoặc xử lý không kiểm soát | Hệ thống có nhận biết mất log và có cơ chế phục hồi không? |
+| Bot submits thousands of emails | Account enumeration, load | Can broad multi-target scans be distinguished from single user mistakes? |
+| Many sources target one address | Inbox flooding, harassment | Are destination budgets and resend controls enforced? |
+| Non-existent addresses return faster | Timing side channel | Were multiple samples and load states measured, or only message text checked? |
+| Token appears in APM or access logs | Log readers can replay links | Was the entire path of URLs and request bodies inspected? |
+| Support looks up emails in admin tools | Insider account enumeration | Are lookup permissions, purpose, and data exports logged? |
+| One email links multiple accounts or tenants | Extra identity relationship exposure | Are account-selection rules and disclosure scopes clear? |
+| Recovery email changed recently | Disclosing info to a potentially hijacked channel | Does the decision check channel trust per policy? |
+| Audit sink goes down | Missing evidence or uncontrolled processing | Does the system detect lost logs and have recovery mechanisms? |
 
-Kiểm soát một IP có thể giảm một phần lạm dụng, nhưng IP không tương đương một người: mạng công ty có thể dùng chung IP, còn kẻ tấn công có thể phân tán qua nhiều nguồn. Tương tự, bằng chứng truy cập hộp thư chỉ cho biết khả năng tiếp cận kênh tại thời điểm đó; nó không loại trừ hộp thư dùng chung, chuyển tiếp thư hoặc hộp thư bị xâm nhập.
+Controlling a single IP reduces some abuse, yet an IP is not equivalent to one person: corporate networks may share an IP, while attackers can distribute across many sources. Likewise, mailbox access proof shows only channel reachability at that moment; it does not rule out shared mailboxes, forwarding, or compromised accounts.
 
-## 4. Thiết kế chuỗi bằng chứng theo luồng nghiệp vụ
+## 4. Designing the evidence chain across the business flow
 
-### 4.1. Luồng tham chiếu
+### 4.1. Reference flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Người yêu cầu
+    participant U as Requester
     participant API as Recovery API
     participant W as Recovery Worker
-    participant C as Kênh đã xác minh
-    participant A as Kho audit hạn chế quyền
-    U->>API: Nhập định danh khôi phục
-    API->>A: request_received và decision_recorded
-    API-->>U: Thông báo chung
-    opt Yêu cầu được phép xử lý
-        API->>W: Công việc có recovery_id
-        W->>W: Kiểm tra liên kết tài khoản và kênh
-        W->>A: resolution_recorded trong lớp hạn chế
-        alt Có kênh hợp lệ và được phép gửi
-            W->>C: Gửi liên kết phạm vi username recovery
+    participant C as Verified channel
+    participant A as Access-restricted audit store
+    U->>API: Submit recovery identifier
+    API->>A: request_received and decision_recorded
+    API-->>U: Generic message
+    opt Request permitted for processing
+        API->>W: Job with recovery_id
+        W->>W: Check account and channel bindings
+        W->>A: resolution_recorded in restricted layer
+        alt Valid channel and permitted to send
+            W->>C: Send username-recovery-scoped link
             W->>A: notification_submitted
-            C-->>U: Thông báo khôi phục
-            U->>API: Xác nhận sử dụng liên kết
-            API->>API: Kiểm tra và tiêu thụ token nguyên tử
+            C-->>U: Recovery notification
+            U->>API: Confirm link usage
+            API->>API: Atomically verify and consume token
             API->>A: identifier_release_authorized
-            API-->>U: Hiển thị username trong phạm vi được phép
-        else Không đủ điều kiện
-            W->>A: processing_closed với mã lý do nội bộ
+            API-->>U: Display username within permitted scope
+        else Ineligible
+            W->>A: processing_closed with internal reason code
         end
     end
 ```
 
-Sơ đồ thể hiện quan hệ nghiệp vụ, không yêu cầu API chờ hệ thống audit tập trung trả lời từng bước. Cách bảo đảm sự kiện bền vững và cách xử lý khi ghi audit lỗi phải được thiết kế riêng.
+The diagram illustrates business relationships, not a requirement that the API block waiting on a centralized audit system at every step. How events are persisted durably and how audit write failures are handled must be designed separately.
 
-Thông báo công khai minh họa:
+Illustrative public message:
 
-> Nếu thông tin phù hợp với tài khoản đủ điều kiện, bạn sẽ nhận được hướng dẫn qua kênh đã đăng ký.
+> If the information matches an eligible account, you will receive instructions through the registered channel.
 
-Thông báo này cần đúng với hành vi sản phẩm. Không hứa “đã gửi email” khi hệ thống mới tiếp nhận yêu cầu hoặc đã quyết định không gửi.
+This message must match product behavior. Never promise "email sent" when the system has only accepted the request or decided not to send.
 
-### 4.2. Tách các mốc kết quả
+### 4.2. Separating milestone outcomes
 
-| Mốc | Ý nghĩa có thể khẳng định | Giới hạn |
+| Milestone | Meaning that can be asserted | Limitations |
 | --- | --- | --- |
-| `request_received` | Hệ thống đã nhận yêu cầu | Chưa nói định danh khớp tài khoản |
-| `decision_recorded` | Đã có quyết định xử lý, hạn chế hoặc từ chối | Chưa nói đã gửi thông báo |
-| `notification_submitted` | Nhà cung cấp đã chấp nhận yêu cầu gửi | Chưa chứng minh thư tới hộp thư |
-| `notification_delivery_reported` | Có báo cáo giao nhận từ nhà cung cấp | Không chứng minh chính chủ đã đọc |
-| `proof_accepted` | Bằng chứng qua kênh được chấp nhận cho mục đích đã định | Không tự nâng thành bằng chứng đủ cho mọi hành động khôi phục |
-| `identifier_release_authorized` | Server đã cho phép trả username theo chính sách | Không chứng minh con người đã nhìn thấy hoặc ghi nhớ |
-| `processing_closed` | Vòng xử lý nội bộ kết thúc với kết quả đã định nghĩa | Có thể là hết hạn, bị hạn chế hoặc không đủ điều kiện |
+| `request_received` | System accepted the request | Does not state identifier matched an account |
+| `decision_recorded` | Processing, throttling, or denial decision made | Does not state notification was sent |
+| `notification_submitted` | Provider accepted the send request | Does not prove message reached the inbox |
+| `notification_delivery_reported` | Delivery report received from provider | Does not prove rightful owner read it |
+| `proof_accepted` | Channel proof accepted for intended purpose | Does not auto-upgrade to sufficient proof for all recovery actions |
+| `identifier_release_authorized` | Server authorized returning username per policy | Does not prove a human saw or noted it |
+| `processing_closed` | Internal workflow ended with defined result | May be expired, throttled, or ineligible |
 
-Trong luồng tham chiếu, dùng `identifier_release_authorized` làm mốc hoàn tất nghiệp vụ tại server. Nếu ứng dụng có đo việc render trang, đó vẫn là tín hiệu phía client với mức tin cậy khác. Không gọi một callback “delivered” là “người dùng khôi phục thành công”.
+In the reference flow, use `identifier_release_authorized` as the server-side business completion milestone. If the app measures page rendering, that remains a client-side signal with different trust. Never label a "delivered" callback as "user recovered successfully."
 
-Một công cụ quét liên kết email có thể truy cập URL trước người dùng. Do đó, lượt mở liên kết không tự chứng minh thao tác có chủ ý. Với thiết kế trong bài, GET chỉ mở trang trung gian; bước xác nhận có bảo vệ phù hợp mới tiêu thụ token. Phép kiểm toán phải bao gồm email scanner, prefetch và gửi lại cùng yêu cầu.
+Email link scanners can fetch URLs before the user. Therefore, link opens do not by themselves prove intentional action. In this lesson's design, `GET` only opens an intermediate page; an appropriately protected confirmation step consumes the token. Audits must cover email scanners, prefetching, and replaying the same request.
 
-## 5. Danh mục sự kiện kiểm toán
+## 5. Audit event catalog
 
-Không cần sao chép mọi dòng debug vào audit trail. Mỗi sự kiện nên đại diện cho một thay đổi hoặc quyết định có ý nghĩa và có hợp đồng dữ liệu rõ ràng.
+There is no need to copy every debug line into the audit trail. Each event should represent a meaningful state transition or decision with a clear data contract.
 
-| Sự kiện minh họa | Khi nào phát | Nội dung đặc thù |
+| Illustrative event | When emitted | Specific content |
 | --- | --- | --- |
-| `username_recovery.request_received` | Nhận yêu cầu hợp lệ về cấu trúc hoặc ghi nhận yêu cầu bị loại theo thiết kế | Route chuẩn hóa, loại actor, tham chiếu đầu vào |
-| `username_recovery.decision_recorded` | Đánh giá hạn mức và chính sách xử lý | `allow`, `throttle`, `challenge`, `deny`; phiên bản chính sách |
-| `username_recovery.resolution_recorded` | Hoàn thành tra cứu trong worker | Kết quả khớp và điều kiện kênh; chỉ lớp điều tra hạn chế |
-| `username_recovery.notification_submitted` | Nhà cung cấp chấp nhận công việc gửi | Tham chiếu công việc gửi, loại kênh |
-| `username_recovery.notification_failed` | Gửi thất bại sau bước xử lý tương ứng | Nhóm lỗi được chuẩn hóa và số lần thử |
-| `username_recovery.proof_rejected` | Kiểm tra bằng chứng thất bại | Hết hạn, đã dùng, sai mục đích hoặc không hợp lệ |
-| `username_recovery.proof_accepted` | Bằng chứng được chấp nhận và trạng thái được ghi bền vững | Tham chiếu challenge, loại bằng chứng, phạm vi quyền |
-| `username_recovery.identifier_release_authorized` | Quyết định trả định danh đã được ghi nhận | Loại thông tin được trả và phạm vi tài khoản |
-| `username_recovery.processing_closed` | Đạt trạng thái kết thúc đã quy định | Mã kết quả kết thúc; không gộp lỗi và thành công |
-| `username_recovery.support_action` | Nhân viên tác động vào hồ sơ hỗ trợ | Actor nội bộ, thao tác, ticket và căn cứ quyết định |
-| `audit.accessed` / `audit.exported` | Đọc hoặc xuất dữ liệu audit | Phạm vi truy vấn, actor, mục đích và nơi nhận được phép |
+| `username_recovery.request_received` | Structurally valid request received, or rejected requests recorded per design | Normalized route, actor type, input reference |
+| `username_recovery.decision_recorded` | Rate limits and processing policy evaluated | `allow`, `throttle`, `challenge`, `deny`; policy version |
+| `username_recovery.resolution_recorded` | Lookup finished inside worker | Match outcome and channel eligibility; restricted investigation layer only |
+| `username_recovery.notification_submitted` | Provider accepted send job | Send job reference, channel type |
+| `username_recovery.notification_failed` | Send failed after corresponding step | Normalized error category and attempt count |
+| `username_recovery.proof_rejected` | Proof verification failed | Expired, already used, wrong purpose, or invalid |
+| `username_recovery.proof_accepted` | Proof accepted and state durably persisted | Challenge reference, proof type, permission scope |
+| `username_recovery.identifier_release_authorized` | Decision to return identifier recorded | Information type returned and account scope |
+| `username_recovery.processing_closed` | Defined terminal state reached | Terminal outcome code; do not conflate failure and success |
+| `username_recovery.support_action` | Staff acts on support record | Internal actor, action, ticket, and decision basis |
+| `audit.accessed` / `audit.exported` | Reading or exporting audit data | Query scope, actor, purpose, and permitted destination |
 
-Với bằng chứng không hợp lệ đến mức không tìm được challenge, trường `challenge_ref` có thể rỗng. Không biến chuỗi token người dùng nhập thành mã tham chiếu để “tiện tìm kiếm”. Mỗi lần gọi vẫn có request ID do server phát sinh.
+For proofs so invalid that no challenge is found, `challenge_ref` may be null. Never turn user-entered token strings into reference IDs for "easy searching." Every call still gets a server-generated request ID.
 
-`resolution_recorded` có thể chứa thông tin nhạy cảm về sự tồn tại của tài khoản. Nếu cần giữ sự kiện này để điều tra, hãy tách kho hoặc tách quyền ở cấp trường và API; việc chỉ ẩn một cột trên giao diện không đủ. Dashboard vận hành thông thường không cần xem lý do `NO_MATCH` theo từng địa chỉ.
+`resolution_recorded` can hold sensitive data about account existence. If retained for investigation, isolate storage or enforce field- and API-level access controls; merely hiding a UI column is insufficient. Routine operational dashboards do not need per-address `NO_MATCH` reasons.
 
-## 6. Hợp đồng dữ liệu: đủ giải thích, hạn chế định danh
+## 6. Data contract: explainable yet minimizing identifiers
 
-### 6.1. Ví dụ một sự kiện
+### 6.1. Example of an event
 
 ```json
 {
@@ -179,32 +179,32 @@ Với bằng chứng không hợp lệ đến mức không tìm được challen
 }
 ```
 
-Các ID trên được rút gọn để dễ đọc. Trong hệ thống thực, chọn cách sinh ID có khả năng tránh va chạm phù hợp; ID để liên kết sự kiện không phải bearer token và không cấp quyền đọc hồ sơ.
+The IDs above are shortened for readability. In real systems, use ID generation with appropriate collision resistance; IDs linking events are not bearer tokens and grant no profile-read rights.
 
-### 6.2. Ý nghĩa và ràng buộc của các trường
+### 6.2. Field meanings and constraints
 
-- `event_id` xác định một sự kiện logic; consumer dùng nó để loại bản phát lại. Các lần thử nghiệp vụ khác nhau vẫn có thể có `event_id` khác nhau.
-- `request_id` liên kết một lần gọi; `recovery_id` liên kết một hành trình nhiều lần gọi. Server tạo và kiểm soát các ID này. Trace ID do client đưa vào chỉ là dữ liệu không đáng tin, cần kiểm tra trước khi liên kết.
-- `occurred_at` là thời điểm nghiệp vụ tại nguồn; `ingested_at` là thời điểm hệ thống thu thập nhận sự kiện. Hai giá trị giúp phát hiện chậm trễ và dữ liệu đến muộn.
-- `actor` là người hoặc dịch vụ thực hiện hành động, còn `target` là đối tượng được nhắc tới. Trong yêu cầu ẩn danh, không gán người gửi thành chủ tài khoản chỉ vì đầu vào khớp.
-- `lookup_ref` liên kết các lần nhập cùng một định danh trong phạm vi đã quy định. Nó không có nghĩa là tài khoản tồn tại.
-- `account_ref`, nếu thật sự cần, chỉ có ở lớp điều tra hạn chế sau khi phân giải tài khoản. Không đưa nó vào phản hồi công khai.
-- `reason_code` lấy từ danh mục kiểm soát; `policy_version` trỏ tới chính sách có thể xem lại. Một điểm rủi ro đơn lẻ khó giải thích nếu thiếu phiên bản mô hình và lý do liên quan.
-- `public_response_class` ghi nhóm phản hồi, không sao chép toàn bộ response body có thể chứa username.
+- `event_id` identifies one logical event; consumers use it to deduplicate replays. Distinct business attempts still get distinct `event_id` values.
+- `request_id` links one call; `recovery_id` links a multi-call journey. The server generates and controls these IDs. Client-supplied trace IDs are untrusted data requiring validation before correlation.
+- `occurred_at` is the business timestamp at the source; `ingested_at` is when the collector received the event. Having both helps detect delays and late-arriving data.
+- `actor` is the person or service taking the action, while `target` is the referenced subject. On anonymous requests, never label the submitter as the account owner merely because the input matched.
+- `lookup_ref` links submissions of the same identifier within a defined scope. It does not imply an account exists.
+- `account_ref`, if truly needed, appears only in the restricted investigation layer after account resolution. Never include it in public responses.
+- `reason_code` comes from a controlled catalog; `policy_version` points to an inspectable policy. A standalone risk score is hard to explain without its model version and accompanying reasons.
+- `public_response_class` records the response category rather than copying an entire response body that might contain usernames.
 
-Thời gian máy chủ cần có nguồn đồng bộ và được theo dõi sai lệch. Trong hệ phân tán, không ép mọi sự kiện thành thứ tự tuyệt đối chỉ dựa trên timestamp; dùng quan hệ nhân quả, phiên bản trạng thái hoặc số thứ tự trong một aggregate khi cần.
+Server clocks require synchronized sources and drift monitoring. In distributed systems, do not force global strict ordering solely by timestamp; use causal links, state versions, or per-aggregate sequence numbers where needed.
 
-### 6.3. Dữ liệu không đưa vào audit trail thông thường
+### 6.3. Data excluded from ordinary audit trails
 
-Không ghi token khôi phục, OTP, mật khẩu, recovery code, khóa bí mật, cookie phiên, header `Authorization`, URL chứa bearer token hoặc nội dung tài liệu xác minh danh tính. Hạn chế email, số điện thoại và username dạng rõ; ưu tiên tham chiếu khi mục đích là liên kết sự kiện.
+Do not log recovery tokens, OTPs, passwords, recovery codes, secret keys, session cookies, `Authorization` headers, URLs containing bearer tokens, or identity-verification document contents. Minimize plaintext emails, phone numbers, and usernames; prefer references when the goal is event correlation.
 
-Kiểm tra cả reverse proxy, WAF, APM, trace, message broker, hàng đợi lỗi, báo cáo lỗi phía client, hệ thống ticket và bản xuất CSV. Bộ lọc trong code nghiệp vụ không bảo vệ được bản sao đã bị middleware ghi trước đó. Nguyên tắc loại bỏ bí mật và xử lý dữ liệu cá nhân trong log được trình bày trong [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
+Check reverse proxies, WAFs, APM, traces, message brokers, dead-letter queues, client-side error reports, ticketing systems, and CSV exports as well. Filters inside business code do not protect copies already recorded upstream by middleware. Principles for excluding secrets and handling personal data in logs are detailed in [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#data-to-exclude).
 
-Địa chỉ email đã che một phần vẫn có thể nhận diện được trong tập dữ liệu nhỏ. Cần đánh giá khả năng liên kết dữ liệu, thay vì xem dấu `***` là bằng chứng ẩn danh.
+Partially masked email addresses can still be identifiable in small datasets. Evaluate linkability rather than treating `***` as proof of anonymity.
 
-## 7. Liên kết định danh mà không lưu email rõ
+## 7. Correlating identifiers without storing plaintext emails
 
-Một thiết kế tham chiếu có thể tạo mã bằng HMAC:
+A reference design can derive codes via HMAC:
 
 ```text
 lookup_ref = Base64Url(
@@ -220,112 +220,112 @@ lookup_ref = Base64Url(
 )
 ```
 
-`EncodeLengthPrefixed` biểu diễn các thành phần không nhập nhằng; không nối chuỗi tùy tiện khiến hai bộ dữ liệu khác nhau tạo cùng thông điệp đầu vào. Khóa HMAC nằm trong dịch vụ hoặc cơ chế quản lý khóa được kiểm soát, tách khỏi kho phân tích và người đọc log.
+`EncodeLengthPrefixed` represents components unambiguously; never concatenate strings arbitrarily such that two distinct tuples produce the same input message. The HMAC key resides inside a controlled key-management service or mechanism, separated from analytics stores and log readers.
 
-Những điểm cần kiểm toán với thiết kế này:
+Points to audit in this design:
 
-1. **Không dùng hash thường cho email.** Không gian email có thể đoán được; kẻ có danh sách ứng viên có thể băm để đối chiếu. HMAC hạn chế việc đó khi khóa được giữ kín, nhưng không bảo vệ nếu khóa hoặc dịch vụ tính mã bị lạm dụng.
-2. **Không công khai API tính mã hoặc tra mã.** Một công cụ cho phép nhân viên nhập tùy ý email rồi xem lịch sử tương ứng vẫn có thể trở thành công cụ dò quan hệ định danh.
-3. **Tách mục đích và tenant.** Mã audit không mặc nhiên dùng làm khóa chia sẻ giữa marketing, fraud và hệ thống bên ngoài. Phạm vi tenant phải lấy từ ngữ cảnh đã kiểm tra; ID tenant trong request không tự cấp quyền.
-4. **Chuẩn hóa đúng chính sách tài khoản.** Không tự ý xóa dấu chấm, bỏ phần sau dấu `+` hoặc chuyển toàn bộ email thành chữ thường nếu quy tắc định danh của sản phẩm không làm vậy. Chuẩn hóa khác nhau gây mất hoặc gộp nhầm bằng chứng.
-5. **Xoay khóa có kế hoạch.** Ghi phiên bản khóa; xác định cửa sổ có thể tương quan qua lần xoay và cách truy vấn dữ liệu cũ. Không giữ khóa cũ vô thời hạn chỉ để thuận tiện.
-6. **Giới hạn thời gian liên kết.** Chọn thời hạn lưu theo mục đích điều tra và yêu cầu thực tế. Mã ổn định lâu dài làm tăng khả năng dựng hồ sơ hành vi.
+1. **Never use plain hashes for emails.** The email space is guessable; anyone with a candidate list can hash and match. HMAC mitigates this while the key stays secret, yet does not protect if the key or computing service is abused.
+2. **Never expose an open API to compute or look up codes.** A tool letting staff enter arbitrary emails and inspect matching history can still act as an identity-correlation oracle.
+3. **Separate purposes and tenants.** Audit codes must not become shared keys across marketing, fraud, and external systems. Tenant scope must come from verified context; tenant IDs in requests never self-grant permission.
+4. **Normalize per account policy.** Do not arbitrarily strip dots, remove `+` suffixes, or lowercase entire emails unless product identifier rules do so. Mismatched normalization drops or falsely merges evidence.
+5. **Plan key rotation.** Record key versions; define windows where correlation spans rotations and how historical data is queried. Do not keep old keys indefinitely out of convenience.
+6. **Limit correlation lifetimes.** Choose retention periods aligned with investigative goals and real requirements. Long-lived stable codes increase behavioral profiling risk.
 
-Các mã HMAC và mã opaque ở đây là **dữ liệu giả danh hóa**. Khi còn cách nối về người dùng hoặc suy ra hành vi cá nhân, chúng vẫn cần được bảo vệ. Không dùng từ “ẩn danh hoàn toàn” trong báo cáo chỉ vì đã bỏ email rõ.
+HMAC codes and opaque IDs here are **pseudonymized data**. As long as ways exist to tie them back to users or infer personal behavior, they still require protection. Never use "fully anonymized" in reports merely because plaintext emails were removed.
 
-## 8. Kiểm toán phản hồi công khai và quyền tiết lộ
+## 8. Auditing public responses and disclosure permissions
 
-### 8.1. Đo sự khác biệt mà kẻ gọi API có thể quan sát
+### 8.1. Measuring differences observable to API callers
 
-Chọn các nhóm dữ liệu thử đã được phép sử dụng: có tài khoản, không có tài khoản, chưa xác minh kênh, tài khoản bị vô hiệu hóa, vượt hạn mức và đầu vào gắn nhiều tài khoản. So sánh thông báo, mã HTTP, độ dài phản hồi, chuyển hướng và phân bố thời gian. Cách phân tích khác biệt để phát hiện dò tài khoản được mô tả trong [OWASP WSTG: Testing for Account Enumeration and Guessable User Account](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/03-Identity_Management_Testing/04-Testing_for_Account_Enumeration_and_Guessable_User_Account/).
+Select authorized test groups: existing accounts, non-existent accounts, unverified channels, disabled accounts, rate-limited cases, and inputs linked to multiple accounts. Compare messages, HTTP codes, response lengths, redirects, and latency distributions. Differential analysis to detect account enumeration is described in [OWASP WSTG: Testing for Account Enumeration and Guessable User Account](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/03-Identity_Management_Testing/04-Testing_for_Account_Enumeration_and_Guessable_User_Account/).
 
-Với mô hình trong bài, bổ sung kiểm tra `Retry-After`, cookie, cache, endpoint hỏi trạng thái và luồng frontend. Mọi nhánh trả về cùng câu chữ vẫn có thể lộ thông tin nếu một nhánh trả `404`, nhánh kia trả `202`, hoặc chỉ tài khoản tồn tại mới có API đếm ngược thời gian gửi lại.
+In this lesson's model, also test `Retry-After`, cookies, caches, status-polling endpoints, and frontend flows. Branches returning identical wording can still leak if one returns `404`, another returns `202`, or only existing accounts get a resend countdown API.
 
-Đo nhiều lần, xen kẽ nhóm thử và xét cả cache lạnh, cache nóng, tải thấp, tải cao. Một cặp kết quả có độ trễ gần nhau không chứng minh đã loại bỏ kênh phụ. Ngược lại, một lần chậm bất thường chưa đủ kết luận có lỗ hổng.
+Measure repeatedly, interleaving test groups across cold cache, warm cache, low load, and high load. One close pair of latencies does not prove side channels are gone. Conversely, one anomalous slow sample does not prove a vulnerability.
 
-Xử lý bất đồng bộ có thể giảm khác biệt trên đường phản hồi, nhưng không tự bảo đảm mọi nhánh giống nhau. Hạn mức theo đích nhận cũng có thể lộ trạng thái nếu kết quả áp dụng chỉ phụ thuộc vào việc tài khoản tồn tại. Cần xem hành vi bên ngoài của cả cơ chế hạn chế, không chỉ code tra cứu tài khoản.
+Asynchronous processing can reduce differences on the response path, yet does not automatically make all branches identical. Per-destination limits can also leak state if their visible effect depends solely on whether an account exists. Examine the external behavior of the throttling mechanism too, not just account lookup code.
 
-OWASP khuyến nghị thông báo và thời gian phản hồi nhất quán trong luồng quên mật khẩu, cùng token khó đoán, có hạn và dùng một lần. Bài học áp dụng các nguyên tắc liên quan cho username recovery; các chính sách reset mật khẩu hoặc MFA vẫn phải được đánh giá theo mục đích riêng. Xem [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends consistent messages and response timing in forgot-password flows, alongside unguessable, expiring, single-use tokens. This lesson applies relevant principles to username recovery; password reset or MFA policies must still be evaluated for their own purposes. See [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-### 8.2. Kiểm tra ranh giới tiết lộ và xác thực
+### 8.2. Checking disclosure and authentication boundaries
 
-Với luồng dùng liên kết trong bài, token phải gắn với đúng purpose, tenant, challenge và phạm vi thông tin được phép trả. Kiểm tra thời hạn và trạng thái sử dụng tại server; việc tiêu thụ phải nguyên tử để hai yêu cầu đồng thời không cùng sử dụng thành công một quyền dùng một lần.
+In this lesson's link-based flow, tokens must bind to the exact purpose, tenant, challenge, and permitted disclosure scope. Enforce expiration and usage state server-side; consumption must be atomic so two concurrent requests cannot both consume a single-use grant.
 
-Sự kiện chấp nhận bằng chứng chỉ được phát như một kết quả đã cam kết khi thay đổi trạng thái tương ứng đã bền vững. Nếu cần ghi lúc bắt đầu thử, hãy dùng một loại sự kiện “attempt” khác để tránh báo thành công trước commit.
+Proof-acceptance events must be emitted as committed outcomes only once the corresponding state change is durable. If logging attempt starts, use a separate "attempt" event type to avoid reporting success prior to commit.
 
-Các thử nghiệm ranh giới quan trọng gồm:
+Critical boundary tests include:
 
-- Dùng token của tenant A trong tenant B.
-- Dùng token username recovery tại endpoint reset mật khẩu hoặc gỡ MFA.
-- Đổi tham số tài khoản sau khi đã xác minh kênh.
-- Sử dụng token sau khi đã dùng, hết hạn hoặc bị thu hồi theo chính sách.
-- Tạo nhiều yêu cầu đồng thời, gửi lại POST sau timeout và xử lý callback trùng.
-- Mở luồng trong trình duyệt đã đăng nhập tài khoản khác để kiểm tra nhầm ngữ cảnh.
+- Using tenant A's token inside tenant B.
+- Submitting a username recovery token to password reset or MFA removal endpoints.
+- Changing account parameters after verifying the channel.
+- Reusing a token after consumption, expiration, or policy revocation.
+- Firing concurrent requests, retrying POST after timeouts, and handling duplicate callbacks.
+- Opening the flow in a browser already signed into another account to check context confusion.
 
-Nếu chỉ nhắc lại username, không tự tạo session đã xác thực, đổi mật khẩu, gỡ MFA hoặc vô hiệu hóa toàn bộ phiên. Những hành động này cần luồng và căn cứ riêng. Khi người dùng báo mất cả hộp thư hoặc thiết bị, phải chuyển sang cơ chế khôi phục phù hợp với rủi ro; audit ghi nhận lần chuyển luồng và cơ sở quyết định, không hạ chuẩn bằng chứng chỉ để hoàn tất username recovery.
+When merely reminding a username, never create an authenticated session, change passwords, remove MFA, or invalidate all sessions. Those actions require separate flows and grounds. When users report losing both mailbox and device, transition to a recovery mechanism suited to risk; audits record the transition and decision basis, never lowering proof standards just to complete username recovery.
 
-## 9. Bảo vệ độ tin cậy và quyền truy cập audit
+## 9. Protecting audit reliability and access
 
-### 9.1. Ghi sự kiện gắn với giao dịch nghiệp vụ
+### 9.1. Recording events alongside business transactions
 
-Ví dụ, khi token chuyển từ `ACTIVE` sang `CONSUMED`, cùng giao dịch có thể ghi một outbox event. Một worker chuyển sự kiện từ outbox sang kho audit, phát lại khi gặp lỗi và giữ nguyên `event_id` của sự kiện đó. Consumer loại bản phát lại theo `event_id`.
+For example, when a token transitions from `ACTIVE` to `CONSUMED`, the same transaction can write an outbox event. A worker forwards events from the outbox to the audit store, retries on failure, and preserves the event's `event_id`. Consumers deduplicate replays by `event_id`.
 
-Mô hình này thu hẹp khoảng trống giữa cập nhật trạng thái và ghi bằng chứng, nhưng không tạo “exactly once” cho toàn bộ hệ thống. Hai lần thử gửi email khác nhau cần tham chiếu lần thử riêng; hai sự kiện nghiệp vụ khác nhau không được loại bỏ chỉ vì cùng `recovery_id`.
+This pattern narrows the gap between state updates and evidence recording, yet does not produce system-wide "exactly once." Two distinct email delivery attempts need separate attempt references; two distinct business events must not be dropped just because they share a `recovery_id`.
 
-Nếu nhà cung cấp đã nhận email nhưng phản hồi tới hệ thống bị timeout, trạng thái có thể chưa rõ. Ghi trạng thái không chắc chắn, đối soát theo job ID và tận dụng idempotency của nhà cung cấp nếu có. Không tự ghi `notification_failed` như thể biết chắc thư chưa được gửi.
+If the provider accepted an email yet its response timed out, state may remain uncertain. Record the uncertain state, reconcile by job ID, and leverage provider idempotency if available. Never log `notification_failed` as though certain the message was not sent.
 
-### 9.2. Xử lý gián đoạn thu thập
+### 9.2. Handling collection outages
 
-Kiểm toán cần tìm được câu trả lời cụ thể cho các câu hỏi sau:
+Audits need concrete answers to the following questions:
 
-- Sự kiện còn trong outbox được lưu bao lâu, dung lượng tối đa là bao nhiêu?
-- Ai nhận cảnh báo khi consumer lag tăng hoặc nguồn ngừng phát sự kiện?
-- Cơ chế retry có backoff và giới hạn để tránh tự làm cạn tài nguyên không?
-- Khi hàng đợi đầy, có mất sự kiện, ngừng thao tác nhạy cảm hay chuyển sang chế độ hạn chế nào?
-- Sau phục hồi, cách nào chứng minh đã nạp bù và phân biệt dữ liệu thiếu với dữ liệu đến muộn?
+- How long are events retained in the outbox, and what is its maximum capacity?
+- Who receives alerts when consumer lag rises or sources stop emitting events?
+- Do retry mechanisms use backoff and bounds to avoid self-inflicted resource exhaustion?
+- When queues fill up, are events dropped, sensitive operations halted, or restricted modes entered?
+- After recovery, how do you prove backfills completed and distinguish missing data from late-arriving data?
 
-Không để một ngoại lệ ghi log vô tình quyết định hành vi an toàn. Với thiết kế tham chiếu, bước cho phép tiết lộ username cần có bằng chứng bền vững tại nguồn trước khi trả dữ liệu; hệ thống phân tích trung tâm có thể nhận sau. Khi nguồn không thể ghi bằng chứng bắt buộc, hành vi hạn chế phải có chính sách rõ, phản hồi không tiết lộ thêm thông tin và có thông báo vận hành độc lập.
+Never let a logging exception accidentally dictate security behavior. Under the reference design, authorizing username disclosure requires durable evidence at the source before returning data; central analytics can ingest later. When the source cannot persist mandatory evidence, restricted behavior needs clear policy, responses that leak no extra info, and independent operational alerts.
 
-### 9.3. Phân quyền theo công việc
+### 9.3. Role-based access separation
 
-| Vai trò | Quyền cần thiết trong mô hình minh họa | Ranh giới |
+| Role | Required permissions in illustrative model | Boundary |
 | --- | --- | --- |
-| Dịch vụ phát sự kiện | Ghi loại sự kiện của mình | Không sửa hoặc xóa lịch sử trong kho audit |
-| Vận hành | Xem tổng hợp lỗi, lag, lưu lượng | Không tra quan hệ email–tài khoản tùy ý |
-| Nhân viên hỗ trợ | Xem hồ sơ trong phạm vi ticket và nhiệm vụ | Không dùng quyền xem audit để bỏ qua xác minh |
-| Điều tra an ninh | Truy vấn chi tiết theo vụ việc được phép | Truy cập có thời hạn, có mục đích và có audit riêng |
-| Quản trị lưu trữ | Vận hành hạ tầng theo nhiệm vụ | Tránh tập trung quyền sửa dữ liệu, quản lý khóa và xóa dấu vết vào một người |
+| Event emitter service | Write its own event types | Cannot modify or delete history in audit store |
+| Operations | View aggregated errors, lag, traffic | Cannot look up arbitrary email–account links |
+| Support staff | View records scoped to tickets and tasks | Cannot use audit view rights to bypass verification |
+| Security investigator | Query details per authorized cases | Time-bound, purpose-bound access with separate auditing |
+| Storage administrator | Operate infrastructure per duties | Avoid concentrating data-edit, key-management, and trace-deletion rights in one person |
 
-Tách quyền xem audit với quyền đổi kênh khôi phục, mở khóa tài khoản và reset MFA. Một người được xem lịch sử không tự được phép can thiệp tài khoản. Tài khoản khẩn cấp cũng cần được ghi nhận và rà soát.
+Separate audit viewing permissions from authority to change recovery channels, unlock accounts, or reset MFA. Someone permitted to read history is not automatically permitted to modify accounts. Break-glass accounts must also be logged and reviewed.
 
-### 9.4. Toàn vẹn, lưu giữ và trình bày
+### 9.4. Integrity, retention, and presentation
 
-Đường thu thập cần xác thực nguồn, bảo vệ truyền tải và kiểm tra schema. Dùng serialization có cấu trúc, giới hạn độ dài trường và xử lý ký tự điều khiển; dữ liệu từ client không được tự tạo dòng log hoặc trường giả. Giao diện xem log phải encode khi hiển thị và bản CSV phải xử lý nguy cơ công thức từ dữ liệu không tin cậy.
+Ingestion pipelines need source authentication, transport protection, and schema validation. Use structured serialization, bound field lengths, and handle control characters; client data must never forge log lines or fake fields. Log viewers must encode output on display, and CSV exports must neutralize formula injection from untrusted data.
 
-Kho chỉ ghi thêm, cơ chế khóa lưu trữ hoặc bản sao độc lập có thể hỗ trợ bảo vệ lịch sử. Chuỗi hash chỉ có giá trị phát hiện sửa đổi khi điểm neo và quyền ký được bảo vệ; nếu kẻ tấn công kiểm soát cả log lẫn điểm neo, họ có thể dựng lại chuỗi. Cơ chế chống sửa không bảo đảm nguồn phát đã nói thật.
+Append-only stores, storage locks, or independent replicas can help protect history. Hash chains detect tampering only when anchors and signing keys are protected; an attacker controlling both logs and anchors can rebuild the chain. Tamper-evidence does not guarantee the emitter told the truth.
 
-Thời hạn lưu cần gắn với mục đích, nhu cầu điều tra và nghĩa vụ áp dụng cho tổ chức. Chính sách phải bao phủ bản sao, backup, export và dữ liệu giữ phục vụ điều tra. Không đặt “lưu vĩnh viễn” hoặc một số ngày cố định như yêu cầu chung cho mọi sản phẩm.
+Retention periods must match purpose, investigative needs, and organizational obligations. Policies must cover replicas, backups, exports, and investigation holds. Never set "retain forever" or one fixed day count as a blanket requirement for every product.
 
-## 10. Phân tích lạm dụng và chỉ số có ý nghĩa
+## 10. Abuse analysis and meaningful metrics
 
-### 10.1. Tín hiệu và phản ứng
+### 10.1. Signals and responses
 
-| Tín hiệu | Diễn giải có thể có | Phản ứng phù hợp để đánh giá |
+| Signal | Possible interpretation | Appropriate response to evaluate |
 | --- | --- | --- |
-| Một nguồn liên hệ nhiều `lookup_ref` | Quét danh sách email hoặc người dùng trong mạng chung | Kết hợp vận tốc, dấu hiệu tự động hóa và lịch sử nguồn |
-| Nhiều nguồn nhắm một `lookup_ref` | Quấy rối hoặc người dùng thử nhiều mạng | Kiểm soát ngân sách gửi theo đích, gộp thông báo phù hợp |
-| Nhiều `proof_rejected` | Đoán mã, replay hoặc liên kết cũ | Phân nhóm lý do và số challenge, kiểm tra ngưỡng cảnh báo |
-| Nhiều lần tiết lộ sau thay đổi kênh | Chuỗi hành động có rủi ro | Liên kết với sự kiện thay đổi kênh trong phạm vi được phép |
-| Support truy vấn nhiều hồ sơ ngoài ticket | Tra cứu không đúng mục đích | Rà soát quyền và lịch sử truy cập nội bộ |
-| Số thao tác nghiệp vụ tăng nhưng audit đứng yên | Mất thu thập hoặc lỗi phát sự kiện | Kiểm tra producer, outbox, consumer và độ trễ |
+| One source touches many `lookup_ref` values | Email list scanning or users behind shared network | Combine velocity, automation indicators, and source history |
+| Many sources target one `lookup_ref` | Harassment or user trying multiple networks | Enforce destination send budgets, coalesce notifications |
+| Many `proof_rejected` events | Code guessing, replay, or stale links | Group by reason and challenge count, check alert thresholds |
+| Repeated disclosures after channel changes | High-risk action sequence | Correlate with channel-change events within permitted scope |
+| Support queries many records outside tickets | Out-of-purpose lookups | Review internal permissions and access history |
+| Business operations rise while audit stays flat | Lost collection or emitter failure | Check producer, outbox, consumer, and lag |
 
-Một cảnh báo biểu thị điều cần xem xét. Chặn vĩnh viễn một người dùng chỉ vì người khác liên tục nhập địa chỉ của họ có thể biến chống lạm dụng thành công cụ từ chối dịch vụ. Các quy tắc phản ứng cần phân biệt hạn chế gửi thông báo với khóa đăng nhập.
+An alert indicates something to review. Permanently blocking a user just because someone else repeatedly submits their address turns abuse controls into a denial-of-service tool. Response rules must distinguish throttling notifications from locking sign-in.
 
-### 10.2. Truy vấn minh họa
+### 10.2. Illustrative query
 
-Giả sử kho điều tra có view đã làm phẳng tên `security_events`, với các cột lấy từ schema ở trên: `tenant_ref`, `environment`, `event_id`, `event_type`, `occurred_at`, `recovery_id`, `actor_network_ref`, `target_lookup_ref`. View đã loại bản phát lại theo `event_id`.
+Suppose an investigation store has a flattened view named `security_events`, with columns from the schema above: `tenant_ref`, `environment`, `event_id`, `event_type`, `occurred_at`, `recovery_id`, `actor_network_ref`, `target_lookup_ref`. The view is already deduplicated by `event_id`.
 
-Truy vấn sau tìm nguồn có nhiều yêu cầu và nhiều định danh khác nhau trong một cửa sổ. `:window_start`, `:window_end` và `:tenant_ref` là tham số được ràng buộc; quyền truy cập tenant vẫn phải được thực thi tại lớp dữ liệu hoặc dịch vụ, không dựa vào thiện chí của người viết SQL.
+The following query finds sources with high request counts and many distinct identifiers within a window. `:window_start`, `:window_end`, and `:tenant_ref` are bound parameters; tenant access control must still be enforced at the data or service layer, rather than relying on the SQL author's goodwill.
 
 ```sql
 SELECT
@@ -345,120 +345,120 @@ HAVING COUNT(DISTINCT recovery_id) >= 60
    AND COUNT(DISTINCT target_lookup_ref) >= 30;
 ```
 
-Ví dụ dùng cửa sổ 10 phút, 60 yêu cầu và 30 định danh để thảo luận cách xây dựng tín hiệu. Đây không phải ngưỡng chuẩn. Cần hiệu chỉnh theo lưu lượng, NAT, nhóm khách hàng, lịch sử lỗi và tỷ lệ cảnh báo sai; loại nguồn kiểm thử hợp lệ bằng nhãn được quản trị, không cho client tự khai để miễn kiểm soát.
+The example uses a 10-minute window, 60 requests, and 30 identifiers to illustrate signal construction. These are not standard thresholds. Calibrate against baseline traffic, NAT, customer cohorts, error history, and false-positive rates; exclude valid test sources using managed labels rather than letting clients self-declare exemptions.
 
-Truy vấn này không cần biết đầu vào khớp tài khoản hay không. Dữ liệu thiếu tham chiếu được theo dõi ở phép đo riêng để tránh tạo vùng mù. Tên nguồn ở đây là mã mạng trong phạm vi đã định nghĩa, không phải danh tính chắc chắn của kẻ tấn công.
+This query does not need to know whether inputs matched accounts. Records missing references are tracked in a separate metric to avoid blind spots. Source identifiers here are network codes within a defined scope, not definitive attacker identities.
 
-### 10.3. Định nghĩa mẫu số trước khi đặt dashboard
+### 10.3. Defining denominators before building dashboards
 
-| Chỉ số | Cách tính trong mô hình tham chiếu | Giới hạn cần công bố |
+| Metric | Calculation in reference model | Caveat to publish |
 | --- | --- | --- |
-| Tỷ lệ xử lý bị hạn chế | Số hành trình có quyết định `throttle` / số hành trình đã có quyết định trong cửa sổ | Không phải tỷ lệ tài khoản bị tấn công |
-| Tỷ lệ lỗi gửi | Số job gửi thất bại cuối cùng / số job đã có trạng thái cuối cùng | Job đang chờ và trạng thái chưa rõ báo riêng |
-| Tỷ lệ cho phép tiết lộ | Số hành trình có `identifier_release_authorized` / số hành trình đủ điều kiện đã phát challenge trong cohort | Chờ đủ thời gian quan sát; không tính mọi yêu cầu ẩn danh vào mẫu số |
-| Độ trễ thu thập | Phân bố `ingested_at - occurred_at` | Kiểm tra sai lệch đồng hồ và dữ liệu đến muộn |
-| Độ phủ sự kiện bắt buộc | Số chuyển trạng thái có sự kiện tương ứng / số chuyển trạng thái theo nguồn nghiệp vụ độc lập | Không dùng chính log đang kiểm toán làm cả tử và mẫu |
-| Tỷ lệ truy cập audit có mục đích | Lượt truy cập được gắn căn cứ hợp lệ / tổng lượt truy cập cần căn cứ | Ticket tồn tại chưa chứng minh truy cập phù hợp nội dung ticket |
+| Throttled processing rate | Journeys with `throttle` decision / journeys with a decision in window | Not the rate of accounts under attack |
+| Delivery failure rate | Finally failed delivery jobs / delivery jobs reaching terminal state | Report pending jobs and uncertain states separately |
+| Disclosure authorization rate | Journeys with `identifier_release_authorized` / eligible journeys issued challenges in cohort | Wait an adequate observation window; do not put all anonymous requests in denominator |
+| Ingestion latency | Distribution of `ingested_at - occurred_at` | Check clock skew and late-arriving data |
+| Mandatory event coverage | State transitions with matching events / state transitions from independent business source | Never use the audited logs themselves as both numerator and denominator |
+| Purposeful audit access rate | Accesses linked to valid basis / total accesses requiring basis | An existing ticket does not prove access matched ticket scope |
 
-Cohort là nhóm hành trình bắt đầu trong cùng khoảng thời gian và được theo dõi tới hết cửa sổ phù hợp. Đếm tất cả challenge phát hôm nay nhưng chỉ số tiết lộ xảy ra trước cuối ngày sẽ làm sai lệch với người dùng xử lý vào hôm sau.
+A cohort is the group of journeys starting within the same interval and tracked through an appropriate window. Counting all challenges issued today while measuring only disclosures occurring before midnight skews results for users finishing the next day.
 
-Dashboard diện rộng nên dùng số tổng hợp đã giảm khả năng suy ngược; hạn chế nhóm quá nhỏ, nhãn có cardinality cao và endpoint tra theo email. Tránh đưa `lookup_ref` hoặc `account_ref` vào nhãn metric để vừa giảm lộ dữ liệu vừa hạn chế chi phí vận hành.
+Broad dashboards should use aggregates resistant to reverse inference; limit small buckets, high-cardinality labels, and email-lookup endpoints. Avoid putting `lookup_ref` or `account_ref` into metric labels to reduce both data exposure and operational cost.
 
-## 11. Ma trận kiểm thử phục vụ kiểm toán
+## 11. Test matrix for audits
 
-Các tình huống dưới đây là kế hoạch thu thập bằng chứng cho người kiểm toán. Thực hiện trên tài khoản thử và kênh thông báo được kiểm soát, trong phạm vi đã được phép.
+The scenarios below form an evidence-collection plan for auditors. Execute against test accounts and controlled notification channels within authorized scope.
 
-| Tình huống | Hành vi cần đối chiếu | Bằng chứng cần giữ |
+| Scenario | Behavior to reconcile | Evidence to retain |
 | --- | --- | --- |
-| Địa chỉ tồn tại và không tồn tại | Phản hồi công khai không xác nhận sự tồn tại | Bộ phản hồi đã loại dữ liệu nhạy cảm, mẫu thời gian và cấu hình chạy |
-| Tài khoản chưa xác minh hoặc bị vô hiệu hóa | Áp dụng chính sách phù hợp mà không lộ trạng thái ngoài dự kiến | Mã quyết định trong lớp hạn chế và phản hồi ngoài |
-| Cùng một đích nhận bị gửi lặp | Ngân sách gửi hoạt động, không khóa đăng nhập do yêu cầu ẩn danh | Số job gửi, quyết định hạn chế, trạng thái đăng nhập |
-| Nhiều tài khoản hoặc tenant dùng cùng email | Không trả thêm quan hệ ngoài phạm vi được phép | Chính sách chọn phạm vi và thông tin được tiết lộ |
-| Token hết hạn, đã dùng hoặc sai purpose | Không tiết lộ username ngoài quyền | Kết quả thử và sự kiện từ chối đã chuẩn hóa |
-| Hai lần xác nhận chạy đồng thời | Quyền dùng một lần được tiêu thụ nguyên tử | Trạng thái challenge và các sự kiện sau commit |
-| Scanner mở GET của liên kết | Không tiêu thụ quyền hoặc tạo phiên đăng nhập | Trạng thái trước/sau và luồng xác nhận tiếp theo |
-| Header hoặc trường đầu vào chứa CR/LF | Không tạo sự kiện giả hoặc phá định dạng log | Log có cấu trúc và kết quả hiển thị an toàn |
-| Nhà cung cấp timeout hoặc callback trùng | Không đếm sai kết quả, không mặc định coi là đã giao | Job ID, lần thử và kết quả đối soát |
-| Audit consumer ngắt hoặc hàng đợi đầy | Có cảnh báo, phục hồi và hành vi hạn chế đã định | Độ trễ, trạng thái outbox và phép đối soát sau phục hồi |
-| Support xem tenant khác hoặc xuất hàng loạt | Quyền dữ liệu được thực thi và truy cập bị ghi nhận | Quyết định truy cập cùng sự kiện đọc/xuất audit |
-| Chỉ khôi phục username nhưng mất MFA | Không tự gỡ MFA, tạo passkey hoặc cấp session đăng nhập | Đối chiếu sự kiện authenticator, session và chuyển luồng |
+| Existing vs. non-existent address | Public response does not confirm existence | Sanitized response set, timing samples, and runtime config |
+| Unverified or disabled account | Appropriate policy applied without unexpected state leak | Decision code in restricted layer and external response |
+| Repeated sends to same target | Send budget engages; sign-in is not locked by anonymous requests | Send job count, throttle decisions, sign-in status |
+| Multiple accounts or tenants sharing email | No relationships returned beyond permitted scope | Scope-selection policy and disclosed info |
+| Expired, used, or wrong-purpose token | Username not disclosed outside authority | Attempt outcomes and normalized rejection events |
+| Two concurrent confirmations | Single-use grant consumed atomically | Challenge state and post-commit events |
+| Scanner fetches link via GET | Does not consume grant or create sign-in session | Before/after state and subsequent confirmation flow |
+| Header or input field contains CR/LF | Does not forge events or break log format | Structured logs and safely rendered output |
+| Provider timeout or duplicate callback | Does not miscount outcomes or assume delivered | Job ID, attempts, and reconciliation results |
+| Audit consumer down or queue full | Defined alerting, recovery, and throttling behavior | Lag, outbox status, and post-recovery reconciliation |
+| Support views another tenant or bulk exports | Data permissions enforced and accesses logged | Access decisions plus audit read/export events |
+| Username recovered while MFA is lost | Does not remove MFA, create passkeys, or issue sign-in session | Cross-check authenticator, session, and handoff events |
 
-Mỗi bằng chứng cần gắn môi trường, phiên bản triển khai, thời điểm, ID phép thử và kết quả mong đợi. Kiểm tra tài liệu thiết kế, cấu hình thực tế và hành vi chạy; một unit test đơn lẻ không chứng minh toàn bộ proxy, frontend, worker và nhà cung cấp đang vận hành đúng.
+Each piece of evidence should record environment, deployed version, timestamp, test ID, and expected outcome. Inspect design docs, live configs, and runtime behavior; a single unit test does not prove proxies, frontends, workers, and providers all operate correctly.
 
-## 12. Ví dụ điều tra: nghi ngờ tiết lộ username
+## 12. Investigation example: suspected username disclosure
 
-Người dùng phản ánh nhận nhiều email khôi phục rồi có cảnh báo đăng nhập thất bại. Dòng thời gian minh họa:
+A user reports receiving multiple recovery emails followed by failed sign-in alerts. Illustrative timeline:
 
-| Thời điểm UTC | Bằng chứng | Điều có thể kết luận |
+| UTC Time | Evidence | What can be concluded |
 | --- | --- | --- |
-| 08:00–08:04 | 400 yêu cầu từ nhiều `network_ref` cùng nhắm một `lookup_ref` | Có tập trung yêu cầu vào một định danh; chưa biết ai gửi |
-| 08:00:10 | Một job thông báo được nhà cung cấp chấp nhận | Có yêu cầu gửi; chưa chứng minh giao thư hoặc đọc thư |
-| 08:01–08:04 | Các lần gửi thêm bị hạn chế theo chính sách | Ngân sách gửi đã được áp dụng ở những lần ghi nhận |
-| 08:06:20 | `proof_accepted` rồi `identifier_release_authorized` | Server đã chấp nhận bằng chứng và cho phép trả username |
-| 08:07–08:09 | Nhiều đăng nhập thất bại vào tài khoản liên quan | Có hoạt động liên quan về thời gian; chưa chứng minh cùng tác nhân |
+| 08:00–08:04 | 400 requests from multiple `network_ref` targeting one `lookup_ref` | Concentrated requests against one identifier; sender unknown |
+| 08:00:10 | One notification job accepted by provider | Send requested; does not prove inbox delivery or reading |
+| 08:01–08:04 | Additional sends throttled per policy | Send budget enforced on recorded attempts |
+| 08:06:20 | `proof_accepted` then `identifier_release_authorized` | Server accepted proof and authorized returning username |
+| 08:07–08:09 | Multiple failed sign-ins on the related account | Temporally adjacent activity; same actor not yet proven |
 
-Điều tra viên đối chiếu phạm vi token, kênh gửi tại thời điểm đó, lịch sử thay đổi kênh, trạng thái session và độ đầy đủ của audit. Họ cũng kiểm tra khả năng hộp thư bị truy cập trái phép hoặc liên kết bị lộ trong hạ tầng quan sát.
+Investigators cross-check token scope, delivery channel at that time, channel-change history, session state, and audit completeness. They also check for unauthorized mailbox access or link exposure inside observability infrastructure.
 
-Không kết luận “chính chủ đã khôi phục” chỉ từ `proof_accepted`. Cũng không kết luận đã chiếm đoạt tài khoản chỉ từ đăng nhập thất bại. Nếu thiếu sự kiện, phải nêu rõ khoảng trống và đánh giá nguồn độc lập; thiếu log không đồng nghĩa hành động chưa từng xảy ra.
+Never conclude "the rightful owner recovered it" from `proof_accepted` alone. Nor conclude account takeover solely from failed sign-ins. When events are missing, explicitly note the gap and evaluate independent sources; missing logs do not mean an action never occurred.
 
-Biện pháp ứng phó phụ thuộc bằng chứng: hạn chế nguồn lạm dụng, giảm gửi trùng, thu hồi challenge nghi bị lộ, hướng dẫn bảo vệ kênh khôi phục hoặc chuyển sang quy trình xử lý tài khoản nghi bị chiếm. Vô hiệu hóa phiên hay thay đổi authenticator cần quyết định riêng theo rủi ro đã xác định, tránh để kẻ gửi yêu cầu ẩn danh buộc hệ thống gây gián đoạn cho nạn nhân.
+Response actions depend on evidence: throttle abusive sources, curb duplicates, revoke suspected leaked challenges, advise securing the recovery channel, or escalate to suspected-compromise handling. Invalidating sessions or altering authenticators requires separate decisions under identified risk, avoiding letting anonymous requestors force disruption onto victims.
 
-## 13. Thực hiện và báo cáo một cuộc audit
+## 13. Executing and reporting an audit
 
-### 13.1. Trình tự đánh giá
+### 13.1. Assessment sequence
 
-1. **Chốt phạm vi:** kênh web/mobile/API, tenant, nhánh hỗ trợ, loại tài khoản và đường khôi phục liên quan.
-2. **Lập bản đồ quyết định:** đầu vào, điều kiện kênh, token nếu có, hạn mức, trạng thái kết thúc và ranh giới session.
-3. **Lập bản đồ dữ liệu:** nơi định danh và bí mật đi qua, nơi phát sự kiện, bản sao và người có quyền truy cập.
-4. **Thu thập bằng chứng thiết kế:** phiên bản chính sách, hợp đồng sự kiện, phân quyền và cơ chế bền vững.
-5. **Kiểm tra hành vi:** chọn mẫu có cả nhánh thành công, thất bại, hỗ trợ thủ công, rủi ro cao và gián đoạn hạ tầng.
-6. **Đối soát:** so trạng thái nghiệp vụ với sự kiện, xem bản trùng, độ trễ và khoảng trống; phân biệt thiếu bằng chứng với sai kiểm soát.
-7. **Ghi phát hiện và theo dõi sửa:** nêu tác động, căn cứ, người phụ trách và điều kiện kiểm tra lại.
+1. **Lock scope:** web/mobile/API channels, tenants, support paths, account types, and relevant recovery routes.
+2. **Map decisions:** inputs, channel eligibility, tokens if any, rate limits, terminal states, and session boundaries.
+3. **Map data:** where identifiers and secrets traverse, where events emit, copies, and who has access.
+4. **Collect design evidence:** policy versions, event contracts, access controls, and durability mechanisms.
+5. **Test behavior:** sample success, failure, manual support, high-risk, and infrastructure-outage branches.
+6. **Reconcile:** compare business state with events, inspect duplicates, lag, and gaps; distinguish missing evidence from control failures.
+7. **Write findings and track fixes:** state impact, basis, owner, and re-test criteria.
 
-Rà soát theo lịch nội bộ và sau thay đổi có ảnh hưởng như đổi nhà cung cấp email, chính sách định danh, cơ chế token, giao diện hỗ trợ hoặc pipeline audit. Phạm vi mẫu cần phản ánh những thay đổi này, thay vì chỉ lặp lại luồng thành công dễ nhất.
+Review on internal schedules and after impactful changes such as changing email providers, identifier policies, token mechanisms, support interfaces, or audit pipelines. Test samples must reflect those changes rather than repeating only the easiest happy path.
 
-### 13.2. Mẫu phát hiện kiểm toán
+### 13.2. Audit finding template
 
 ```text
-Mã phát hiện: UR-AUD-EXAMPLE-01
-Phạm vi: Endpoint trạng thái username recovery, tenant thử nghiệm
-Kiểm soát mong đợi:
-  Người chưa xác minh kênh không suy ra trạng thái tồn tại của tài khoản.
-Quan sát:
-  Request được tiếp nhận bằng cùng thông báo, nhưng endpoint trạng thái
-  trả hai nhóm kết quả khác nhau cho địa chỉ có và không có tài khoản.
-Bằng chứng:
-  ID phép thử, phiên bản triển khai, phản hồi đã loại định danh,
-  recovery_id và thời điểm thu thập; không đính kèm token hoạt động.
-Tác động:
-  Người gọi API có thể xác nhận một phần danh sách định danh ứng viên.
-Nguyên nhân cần xác minh:
-  Trạng thái nội bộ được ánh xạ trực tiếp sang API công khai.
-Khắc phục đề xuất:
-  Thiết kế phản hồi trạng thái phù hợp với quyền và chính sách
-  chống dò tài khoản; giữ chi tiết chỉ trong lớp điều tra hạn chế.
-Điều kiện kiểm tra lại:
-  Lặp các nhóm dữ liệu thử, kiểm tra quyền trên endpoint,
-  phản hồi, thời gian và các trường hợp vượt hạn mức.
-Giới hạn:
-  Phép thử chỉ bao phủ endpoint và phiên bản đã ghi nhận.
+Finding ID: UR-AUD-EXAMPLE-01
+Scope: Username recovery status endpoint, test tenant
+Expected control:
+  Callers who have not verified channel control must not infer account existence.
+Observation:
+  Requests are accepted with the same message, yet the status endpoint
+  returns two distinct outcome groups for addresses with and without accounts.
+Evidence:
+  Test ID, deployed version, sanitized responses,
+  recovery_id, and collection timestamp; no active tokens attached.
+Impact:
+  API callers can verify portions of a candidate identifier list.
+Root cause to verify:
+  Internal states are mapped directly to the public API.
+Recommended remediation:
+  Design status responses aligned with authorization and anti-enumeration
+  policy; keep details strictly in the restricted investigation layer.
+Re-test criteria:
+  Repeat test groups, check endpoint permissions,
+  responses, timing, and rate-limited cases.
+Limitations:
+  Testing covers only the recorded endpoint and version.
 ```
 
-Mức nghiêm trọng phụ thuộc khả năng khai thác, mức nhạy cảm của quan hệ định danh, phạm vi ảnh hưởng và kiểm soát còn lại. Báo cáo cần tách sự kiện đã quan sát khỏi giả thuyết; không tự gắn mức nghiêm trọng cao nhất cho mọi khác biệt.
+Severity depends on exploitability, sensitivity of identity relationships, blast radius, and remaining controls. Reports must separate observed facts from hypotheses; do not automatically assign maximum severity to every discrepancy.
 
-## 14. Những sai lầm cần tránh
+## 14. Mistakes to avoid
 
-| Sai lầm | Cách đánh giá đúng |
+| Mistake | Proper assessment approach |
 | --- | --- |
-| Chỉ xem HTTP access log | Đối chiếu thêm quyết định nghiệp vụ, trạng thái challenge và hành động hỗ trợ |
-| Ghi email và token để dễ debug | Dùng tham chiếu có kiểm soát; kiểm tra rò rỉ xuyên suốt pipeline |
-| Xem gửi email là khôi phục thành công | Tách tiếp nhận, gửi, báo giao, chấp nhận bằng chứng và cho phép tiết lộ |
-| Chỉ che thông báo trên UI | Kiểm tra API, header, timing, cache và endpoint trạng thái |
-| Coi IP hoặc hộp thư là bằng chứng danh tính tuyệt đối | Ghi mức tin cậy và xét các khả năng dùng chung hoặc bị chiếm quyền |
-| Cho mọi nhân viên xem `NO_MATCH` theo email | Hạn chế quyền tra cứu quan hệ định danh và audit chính lượt tra cứu |
-| Đếm retry thành nhiều hành trình thành công | Phân biệt event, request, recovery, challenge và job gửi |
-| Dùng audit để tự động khóa nạn nhân bị quấy rối | Đánh giá khả năng lạm dụng biện pháp phản ứng và tách hạn mức gửi khỏi đăng nhập |
-| Coi kho chống sửa là bảo đảm dữ liệu luôn đúng | Đánh giá cả nguồn phát, thời điểm commit và khả năng mất sự kiện |
-| Dùng kết quả username recovery để bỏ qua MFA | Giữ ranh giới mục đích và yêu cầu bằng chứng của từng luồng khôi phục |
+| Checking only HTTP access logs | Also reconcile business decisions, challenge states, and support actions |
+| Logging emails and tokens for easy debugging | Use controlled references; inspect for leaks across the entire pipeline |
+| Treating email send as recovery success | Separate intake, submission, delivery report, proof acceptance, and disclosure authorization |
+| Masking messages only in the UI | Check APIs, headers, timing, caches, and status endpoints |
+| Treating IP or mailbox as absolute identity proof | Note trust levels and consider shared or compromised possibilities |
+| Letting all staff view `NO_MATCH` by email | Restrict identity-relationship lookup rights and audit the lookups themselves |
+| Counting retries as multiple successful journeys | Distinguish events, requests, recoveries, challenges, and delivery jobs |
+| Using audits to auto-lock harassed victims | Assess response abuse risk and separate delivery limits from sign-in |
+| Treating tamper-evident storage as proof logs are truthful | Assess emitters, commit timing, and event-loss possibilities |
+| Using username recovery results to bypass MFA | Keep purpose boundaries and enforce proof requirements per recovery flow |
 
-Một cuộc kiểm toán đạt yêu cầu cần chỉ ra được: hệ thống đã cho phép tiết lộ gì, dựa trên bằng chứng nào, theo chính sách nào, có cấp thêm quyền hay không, và dữ liệu đủ tin cậy tới mức nào để hỗ trợ kết luận đó.
+A satisfactory audit must demonstrate: what the system permitted to be disclosed, on what evidence, under which policy, whether any extra privileges were granted, and how trustworthy the data is to support that conclusion.

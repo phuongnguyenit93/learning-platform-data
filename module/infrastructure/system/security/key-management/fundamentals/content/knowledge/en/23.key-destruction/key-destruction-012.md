@@ -1,30 +1,30 @@
-# Không destroy key còn cần decrypt — Kiểm soát phụ thuộc trước khi hủy khóa
+# Do Not Destroy Keys Still Needed for Decryption — Controlling Dependencies Before Key Destruction
 
-> **Chương:** Key destruction  
-> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy, cùng những rủi ro khi quản lý sai khóa. Nội dung kết nối mật mã đối xứng, bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, kiểm soát truy cập và kiểm toán để thiết kế hệ thống bảo vệ khóa an toàn.
+> **Chapter:** Key destruction  
+> **Module:** SECURITY_KEY_MANAGEMENT_FUNDAMENTALS — understanding the cryptographic key lifecycle from generation, distribution, storage, usage, and rotation to revocation and destruction, along with the risks of mismanaging keys. Content connects symmetric cryptography, asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, access control, and auditing to design secure key protection systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao **không được destroy một key còn là dependency để decrypt, verify, unwrap hoặc phục hồi dữ liệu**.
-2. Phân biệt **ngừng encrypt mới, decrypt-only, disable, schedule deletion, destroy key material và cryptographic erasure**.
-3. Xác định tất cả phụ thuộc của một key: **ciphertext hiện hành, object versions, wrapped DEKs, backups, archives, replicas, WAL/CDC, legal holds, DR và recipients**.
-4. Thiết kế **key-to-data dependency graph** và inventory có thể chứng minh phạm vi trước khi destroy.
-5. Tính thời điểm hủy theo **data retention, backup retention, legal hold, recovery objectives, cryptoperiod và business owner approval**.
-6. Phân biệt **KEK/DEK dependencies**, kể cả nhiều wrappers, shared DEKs, key material versions và provider aliases.
-7. Chọn phương án phù hợp: giữ historical decrypt-only, rewrap DEK, re-encrypt data, migrate backup hoặc chờ retention expiry.
-8. Đánh giá **KMS/HSM deletion semantics**, pending deletion, cancellation windows, provider-managed recovery và tính không thể đảo ngược.
-9. Xây dựng **destruction gate**, dual control, separation of duties, approval evidence và audit trail.
-10. Viết SQL inventory/query và Java policy abstraction để chặn destroy khi còn dependency.
-11. Thiết kế DR drills, negative tests và case study để chứng minh key retirement an toàn.
-12. Trình bày chính xác giới hạn: **destroy key không xóa ciphertext, plaintext exports hay key copies đã rời trust boundary**.
+1. Explain why **you must never destroy a key that remains a dependency to decrypt, verify, unwrap, or recover data**.
+2. Distinguish **stopping new encryption, decrypt-only, disable, schedule deletion, destroy key material, and cryptographic erasure**.
+3. Identify all dependencies of a key: **active ciphertexts, object versions, wrapped DEKs, backups, archives, replicas, WAL/CDC, legal holds, DR, and recipients**.
+4. Design a **key-to-data dependency graph** and inventory capable of proving scope prior to destruction.
+5. Calculate destruction timing based on **data retention, backup retention, legal holds, recovery objectives, cryptoperiods, and business owner approvals**.
+6. Distinguish **KEK/DEK dependencies**, including multiple wrappers, shared DEKs, key material versions, and provider aliases.
+7. Select the right option: keep historical decrypt-only, rewrap DEKs, re-encrypt data, migrate backups, or wait for retention expiry.
+8. Evaluate **KMS/HSM deletion semantics**, pending deletion, cancellation windows, provider-managed recovery, and irreversibility.
+9. Build **destruction gates**, dual control, separation of duties, approval evidence, and audit trails.
+10. Write SQL inventory/queries and Java policy abstractions to block destruction when dependencies remain.
+11. Design DR drills, negative tests, and case studies proving safe key retirement.
+12. Accurately state limitations: **destroying a key does not delete ciphertexts, plaintext exports, or key copies that already left the trust boundary**.
 
-## 2. Nguyên tắc cốt lõi
+## 2. Core Principle
 
-Một key chỉ được destroy khi tổ chức đã chứng minh rằng **không còn dữ liệu, bản sao, quy trình hoặc nghĩa vụ nào cần key đó để thực hiện cryptographic operation hợp lệ**, và việc hủy đã được owner/custodian có thẩm quyền phê duyệt.
+A key may be destroyed only when the organization has proven that **no data, copies, workflows, or obligations still require that key to perform legitimate cryptographic operations**, and destruction has been approved by authorized owners/custodians.
 
-Một key có thể đã ngừng tạo ciphertext mới nhưng vẫn cần để mở dữ liệu cũ. Ví dụ KEK-v1 không còn được dùng để wrap DEK mới, nhưng backup của quý trước vẫn chứa EDK-v1 được bọc dưới KEK-v1. Nếu destroy KEK-v1 trước khi xử lý backup, dữ liệu có thể không phục hồi được.
+A key may have stopped creating new ciphertexts while still being needed to open old data. For example, `KEK-v1` is no longer used to wrap new DEKs, yet last quarter's backups still contain `EDK-v1` wrapped under `KEK-v1`. Destroying `KEK-v1` before handling backups can make data unrecoverable.
 
 ```mermaid
 flowchart TD
@@ -39,9 +39,9 @@ flowchart TD
     G --> H["Verify provider state and audit evidence"]
 ```
 
-**Không destroy key còn cần decrypt.** Đây là một quy tắc về dependency, retention và availability; không phải chỉ là quy tắc “key đã hết cryptoperiod thì xóa”.
+**Do not destroy keys still needed for decryption.** This is a rule about dependencies, retention, and availability—not simply "delete the key once its cryptoperiod ends."
 
-### 2.1. Ví dụ đơn giản
+### 2.1. Simple Example
 
 ```text
 Invoice ciphertext v1
@@ -51,78 +51,78 @@ Invoice ciphertext v1
 Production new writes now use:
   DEK-22 -> wrapped under KEK-2026
 
-Nếu backup 2025 vẫn chứa EDK của DEK-17:
-  KEK-2024 vẫn là dependency để restore backup đó.
+If the 2025 backup still contains DEK-17's EDK:
+  KEK-2024 remains a dependency to restore that backup.
 ```
 
-Đổi alias sang KEK-2026 không tự rewrap EDK cũ. Việc active database đã chuyển sang key mới cũng không chứng minh archives và backups đã chuyển.
+Pointing an alias to `KEK-2026` does not automatically rewrap old EDKs. Having the active database switched to the new key also does not prove archives and backups have migrated.
 
-### 2.2. Destroy là hành động có hậu quả khác với disable
+### 2.2. Destroy Has Consequences Distinct from Disable
 
-- **Disable:** ngăn một số operations qua resource/provider theo semantics cụ thể; key material có thể vẫn tồn tại.
-- **Retire:** đưa key ra khỏi luồng sử dụng mới theo policy.
-- **Decrypt-only:** giữ khả năng đọc historical data trong phạm vi được phép.
-- **Schedule deletion:** yêu cầu provider xóa sau thời gian chờ/cancel window nếu có.
-- **Destroy:** xóa key material theo semantics của provider hoặc thiết kế.
-- **Cryptographic erasure:** làm dữ liệu không thể giải mã bằng cách loại bỏ mọi key/recovery path trong threat model.
+- **Disable:** blocks certain operations via resource/provider per specific semantics; key material may persist.
+- **Retire:** removes key from new-usage flows per policy.
+- **Decrypt-only:** preserves ability to read historical data within permitted scope.
+- **Schedule deletion:** asks provider to delete after a waiting/cancel window if applicable.
+- **Destroy:** erases key material per provider or design semantics.
+- **Cryptographic erasure:** renders data undecryptable by eliminating all key/recovery paths within the threat model.
 
-Không suy ra các trạng thái trên tương đương nhau. Provider có thể dùng tên trạng thái khác và có quy tắc riêng.
+Never assume these states are equivalent. Providers may use different state names and have their own rules.
 
-## 3. Vì sao key cũ còn cần decrypt?
+## 3. Why Are Old Keys Still Needed for Decryption?
 
-### 3.1. Dữ liệu mã hóa có vòng đời dài hơn luồng ghi mới
+### 3.1. Encrypted Data Outlives New Write Flows
 
-Một ứng dụng có thể chỉ ghi bằng DEK-v5 từ hôm nay, nhưng vẫn phải đọc:
+An application might write exclusively with `DEK-v5` starting today, yet still need to read:
 
-- Hóa đơn đã phát hành nhiều năm trước.
-- Tệp lưu trữ theo retention.
-- Backup trước các lần rotation.
-- Bản sao object có version ID cũ.
-- Bản ghi CDC hoặc transaction logs được giữ để phục hồi.
-- Dữ liệu bị legal hold.
-- Bản export do đối tác lưu theo hợp đồng.
-- Hồ sơ cần điều tra/audit hoặc xác minh chữ ký.
+- Invoices issued years ago.
+- Files archived under retention.
+- Backups taken prior to rotations.
+- Object copies with old version IDs.
+- CDC records or transaction logs kept for recovery.
+- Data under legal hold.
+- Exports retained by partners under contract.
+- Records needed for investigation/audits or signature verification.
 
-Nếu những dữ liệu này phụ thuộc key-v1, việc ngừng encrypt mới không xóa dependency.
+If such data depends on `key-v1`, stopping new encryption does not remove the dependency.
 
-### 3.2. Khả năng decrypt là một yêu cầu của dữ liệu, không phải của alias
+### 3.2. Decryption Capability Is a Requirement of Data, Not of Aliases
 
-Reader phải dùng đúng key material/version, nonce, AAD, algorithm và envelope metadata của object. Alias `current` chỉ là pointer có thể thay đổi; nó không thay thế canonical historical key reference.
+Readers must use the exact key material/version, nonce, AAD, algorithm, and envelope metadata of the object. A `current` alias is just a mutable pointer; it does not replace canonical historical key references.
 
-### 3.3. Không phải mọi key cũ đều cần giữ
+### 3.3. Not Every Old Key Must Be Kept
 
-Một key không còn dependency có thể đủ điều kiện destroy sau khi kiểm kê, đối soát và approval. Mục tiêu không phải giữ mọi key mãi mãi; mục tiêu là **không hủy sớm key vẫn cần thiết** và không giữ key lâu hơn policy cho phép.
+A key with zero remaining dependencies can be eligible for destruction after inventory, reconciliation, and approval. The goal is not keeping every key forever; the goal is **never destroying keys still needed too early** while not keeping keys longer than policy allows.
 
-## 4. Phân biệt key lifecycle và các thao tác
+## 4. Distinguishing Key Lifecycle and Operations
 
-| Trạng thái/thao tác | New encrypt/wrap | Historical decrypt/unwrap | Key material | Có destroy không? |
+| State/operation | New encrypt/wrap | Historical decrypt/unwrap | Key material | Destroyed? |
 | --- | --- | --- | --- | --- |
-| **ACTIVE** | Được phép theo policy | Được phép | Còn | Không |
-| **RETIRED / no new use** | Bị chặn | Có thể còn | Còn | Không mặc định |
-| **DECRYPT_ONLY** | Bị chặn | Được phép trong scope | Còn | Chưa |
-| **DISABLED** | Provider/policy từ chối | Thường cũng bị chặn, tùy semantics | Có thể còn | Chưa chắc |
-| **PENDING_DELETION** | Theo provider state | Có thể bị chặn hoặc vẫn khả dụng trong grace period | Chưa chắc đã bị xóa | Chưa |
-| **DESTROYED** | Không | Không thể dùng key material đã hủy | Đã xóa theo assurance | Đã |
-| **COMPROMISED** | Không được tiếp tục new use | Có thể bị cấm hoặc giữ recovery-only theo incident policy | Có thể còn | Quyết định riêng |
-| **LOST** | Không | Không thể dùng nếu không có recovery path | Không truy cập được | Không nhất thiết đã destroy |
+| **ACTIVE** | Permitted per policy | Permitted | Present | No |
+| **RETIRED / no new use** | Blocked | May remain | Present | Not by default |
+| **DECRYPT_ONLY** | Blocked | Permitted within scope | Present | Not yet |
+| **DISABLED** | Provider/policy denies | Often also blocked, depending on semantics | May persist | Uncertain |
+| **PENDING_DELETION** | Per provider state | May be blocked or usable during grace period | Not yet guaranteed erased | Not yet |
+| **DESTROYED** | No | Cannot use destroyed key material | Erased per assurance | Yes |
+| **COMPROMISED** | Must not continue new use | May be forbidden or kept recovery-only per incident policy | May persist | Separate decision |
+| **LOST** | No | Unusable without recovery path | Inaccessible | Not necessarily destroyed |
 
-### 4.1. Expire cryptoperiod không tự động bằng destroy
+### 4.1. Expiring Cryptoperiod Does Not Automatically Mean Destroy
 
-Cryptoperiod có thể giới hạn thời gian dùng key để **tạo ciphertext mới**. Thời gian cần giữ key cho historical decrypt có thể dài hơn, theo data retention và recovery requirements.
+A cryptoperiod may limit how long a key is used to **create new ciphertexts**. The time a key must be kept for historical decryption can be longer, driven by data retention and recovery requirements.
 
-### 4.2. Compromised key là trường hợp khác
+### 4.2. Compromised Keys Are a Different Case
 
-Nếu key bị compromise, giữ nó decrypt-only có thể vẫn duy trì một đường tấn công. Incident response có thể yêu cầu disable ngay và chấp nhận dữ liệu historical tạm unavailable, hoặc dùng isolated recovery path được phê duyệt. Không áp dụng dependency gate như lý do tự động giữ một key compromised hoạt động trong production.
+If a key is compromised, keeping it decrypt-only may maintain an attack vector. Incident response may require immediate disabling and accepting temporary historical data unavailability, or using an approved isolated recovery path. Never apply a dependency gate as an excuse to automatically keep a compromised key active in production.
 
-### 4.3. Destroy không tự động thu hồi bản key ngoài phạm vi kiểm soát
+### 4.3. Destruction Does Not Automatically Revoke Keys Outside Control Boundaries
 
-Nếu raw DEK/KEK đã bị export, copy vào logs, cache, memory dump hoặc đưa cho recipient, việc destroy bản quản lý trong KMS không xóa các bản đó. Báo cáo destruction phải mô tả **scope of control và assurance**, không tuyên bố đã xóa mọi bản sao trên thế giới.
+If raw DEKs/KEKs were exported, copied into logs, caches, memory dumps, or sent to recipients, destroying the managed copy in KMS does not delete those copies. Destruction reports must describe **scope of control and assurance**, never claiming every copy worldwide was erased.
 
-## 5. Key hierarchy và dependency graph
+## 5. Key Hierarchy and Dependency Graph
 
-### 5.1. Một key có thể phụ thuộc vào nhiều lớp dữ liệu
+### 5.1. One Key Can Have Dependencies Across Multiple Data Layers
 
-Trong envelope encryption:
+In envelope encryption:
 
 ```mermaid
 flowchart TD
@@ -137,88 +137,88 @@ flowchart TD
     K --> R["Recovery / replica wrappers"]
 ```
 
-Destroy KEK-v1 có thể làm mất khả năng unwrap nhiều DEKs, kéo theo nhiều ciphertexts và backups. Phạm vi phải được tính theo **key hierarchy thực**, không chỉ số rows đang active.
+Destroying `KEK-v1` can lose the ability to unwrap many DEKs, taking down many ciphertexts and backups. Scope must be calculated from the **actual key hierarchy**, not just active rows.
 
-### 5.2. DEK dependency và KEK dependency khác nhau
+### 5.2. DEK Dependencies vs KEK Dependencies
 
-- **DEK:** trực tiếp mã hóa dữ liệu; mọi ciphertext dùng DEK đó phụ thuộc vào DEK.
-- **KEK:** bảo vệ DEK; EDKs được wrap dưới KEK phụ thuộc vào khả năng dùng KEK hoặc một rewrap path hợp lệ.
-- **Recovery key:** có thể mở backup blob/KEK và do đó nằm phía trên hierarchy.
-- **Recipient private key:** có thể mở EDK đã mã hóa cho recipient.
-- **KDF master secret:** có thể dẫn xuất nhiều child keys, tạo dependency gián tiếp.
-- **Signing key:** historical verification thường cần public key/evidence, không nhất thiết cần private key; nhưng signing private key có thể vẫn cần cho signing mới nếu identity được duy trì.
+- **DEK:** directly encrypts data; every ciphertext using that DEK depends on it.
+- **KEK:** protects DEKs; EDKs wrapped under the KEK depend on KEK usability or a valid rewrap path.
+- **Recovery key:** can open backup blobs/KEKs and thus sits higher in the hierarchy.
+- **Recipient private key:** can open EDKs encrypted for that recipient.
+- **KDF master secret:** can derive many child keys, creating indirect dependencies.
+- **Signing key:** historical verification usually needs public keys/evidence rather than the private key; yet signing private keys may still be needed for new signing if identity continuity persists.
 
-### 5.3. Multiple wrappers không có nghĩa dependency đã hết
+### 5.3. Multiple Wrappers Do Not Mean Dependencies Are Gone
 
-Một DEK có thể có EDK dưới KEK-v1 và một EDK khác dưới KEK-v2. Nếu ứng dụng/backup/partner vẫn dùng wrapper v1, KEK-v1 vẫn là dependency. Việc tồn tại wrapper v2 chỉ giúp có một recovery path khác nếu nó được xác minh và coverage đầy đủ.
+A DEK may have an EDK under `KEK-v1` and another EDK under `KEK-v2`. If applications/backups/partners still use wrapper `v1`, `KEK-v1` remains a dependency. Having wrapper `v2` only provides an alternative recovery path if verified with full coverage.
 
-### 5.4. Alias không phải key identity
+### 5.4. Aliases Are Not Key Identities
 
-Inventory phải phân biệt:
+Inventories must distinguish:
 
 - Logical key family.
 - Canonical provider resource ID/account/region.
 - Actual key material version.
-- Alias và lịch sử alias target.
+- Aliases and alias target history.
 - Key usage/purpose.
 - Wrapped DEK references.
 - Data object versions.
-- Backup/recovery domain.
+- Backup/recovery domains.
 
-Alias `billing-current` trỏ tới key mới không chứng minh key cũ đã hết phụ thuộc.
+Pointing alias `billing-current` to a new key does not prove the old key has no remaining dependencies.
 
-## 6. Những dependency thường bị bỏ sót
+## 6. Frequently Overlooked Dependencies
 
-| Nguồn dữ liệu/phụ thuộc | Vì sao vẫn cần key? | Cách xác minh |
+| Data source/dependency | Why the key is still needed? | How to verify |
 | --- | --- | --- |
-| **Active database rows** | Reader vẫn decrypt dữ liệu hiện hành | Quét mọi partitions/tenants |
-| **Historical object versions** | Old version vẫn có ciphertext/EDK cũ | Object version inventory |
-| **Database snapshots** | Restore point chứa EDK/ciphertext cũ | Backup catalogue + restore test |
-| **WAL/redo/transaction logs** | Point-in-time recovery cần replay/đọc record | DB retention/CDC policy |
-| **CDC streams/event archive** | Downstream consumer có thể giữ encrypted payload | Topic/consumer inventory |
-| **Object archive/cold storage** | Retention nhiều năm | Storage lifecycle inventory |
-| **Read replicas/DR regions** | Region khác còn old key references | Multi-region reconciliation |
-| **Search/analytics exports** | Data pipeline có thể giữ encrypted fields | Data catalog/lineage |
-| **Partner/recipient copies** | Bên nhận có thể giữ EDK hoặc key đã unwrap | Contract/distribution register |
-| **Legal hold** | Phải bảo toàn dữ liệu/bằng chứng | Legal owner confirmation |
-| **Forensic/eDiscovery copies** | Điều tra cần mở artifact | Case owner sign-off |
-| **Offline media** | Tape/USB/backup appliance giữ ciphertext | Physical media inventory |
-| **Client/offline downloads** | User/device đã có bản copy | Client/contract policy |
-| **KMS/HSM recovery blobs** | Backup key cần mở backup artifact | Recovery domain inventory |
-| **Application caches/dumps** | Có thể còn plaintext DEK | Runtime/observability review |
-| **Test/staging datasets** | Có thể chứa production ciphertext | Environment/data classification scan |
+| **Active database rows** | Readers still decrypt active data | Scan all partitions/tenants |
+| **Historical object versions** | Old versions still carry old ciphertexts/EDKs | Object version inventory |
+| **Database snapshots** | Restore points hold old EDKs/ciphertexts | Backup catalog + restore tests |
+| **WAL/redo/transaction logs** | Point-in-time recovery needs replay/reading records | DB retention/CDC policies |
+| **CDC streams/event archives** | Downstream consumers may retain encrypted payloads | Topic/consumer inventory |
+| **Object archives/cold storage** | Multi-year retention | Storage lifecycle inventory |
+| **Read replicas/DR regions** | Other regions hold old key references | Multi-region reconciliation |
+| **Search/analytics exports** | Data pipelines may keep encrypted fields | Data catalog/lineage |
+| **Partner/recipient copies** | Recipients may hold EDKs or unwrapped keys | Contract/distribution registers |
+| **Legal holds** | Must preserve data/evidence | Legal owner confirmation |
+| **Forensic/eDiscovery copies** | Investigations need to open artifacts | Case owner sign-off |
+| **Offline media** | Tapes/USBs/backup appliances store ciphertexts | Physical media inventory |
+| **Client/offline downloads** | Users/devices hold copies | Client/contract policies |
+| **KMS/HSM recovery blobs** | Backup keys needed to open backup artifacts | Recovery domain inventory |
+| **Application caches/dumps** | May hold plaintext DEKs | Runtime/observability review |
+| **Test/staging datasets** | May contain production ciphertexts | Environment/data classification scans |
 
-### 6.1. Active DB không phải toàn bộ dữ liệu
+### 6.1. Active DB Is Not All Data
 
-Query trả về 0 rows trong bảng chính chỉ chứng minh **bảng đó** không còn references theo query. Nó không chứng minh không còn backups, old object versions, partner copies hoặc data nằm ngoài inventory.
+A query returning 0 rows in the primary table proves only that **that table** has no references per the query. It does not prove no backups, old object versions, partner copies, or uninventoried data remain.
 
-### 6.2. Backup retention và key retention phải khớp
+### 6.2. Backup Retention and Key Retention Must Align
 
-Nếu backup được giữ 7 năm nhưng KEK bị destroy sau 1 năm, tổ chức có thể không restore được backup trong 6 năm còn lại. Nếu giữ KEK 7 năm, cần giới hạn historical decrypt và quản lý exposure trong toàn thời gian đó.
+If backups are kept 7 years while the KEK is destroyed after 1 year, the organization may be unable to restore backups for the remaining 6 years. If keeping the KEK 7 years, restrict historical decryption and manage exposure across that entire timeframe.
 
-### 6.3. Legal hold có thể vượt lịch xóa thông thường
+### 6.3. Legal Holds Override Routine Deletion Schedules
 
-Một legal hold/eDiscovery request có thể yêu cầu giữ ciphertext và khả năng truy xuất dữ liệu. Key owner không tự kết luận key đã hết hạn nên có thể destroy. Cần xác nhận từ legal/data owner theo quy trình tổ chức.
+A legal hold/eDiscovery request may require preserving ciphertext and data retrieval capability. Key owners cannot unilaterally conclude a key expired and destroy it. Confirmation from legal/data owners per organizational workflow is mandatory.
 
-## 7. Inventory: nguồn sự thật cho quyết định destroy
+## 7. Inventory: Source of Truth for Destruction Decisions
 
-### 7.1. Inventory cần nối key với dữ liệu
+### 7.1. Inventory Must Connect Keys to Data
 
-Một record key inventory nên có:
+A key inventory record should contain:
 
-- Canonical key reference và material version.
+- Canonical key reference and material version.
 - Key kind: KEK, DEK reference, private/signing/HMAC/recovery key.
-- Algorithm, key size, usage/purpose và extractability.
-- Owner, custodian, environment, account và region.
-- Lifecycle state, cryptoperiod và last new-use time.
-- Data assets và tenant scopes phụ thuộc.
+- Algorithm, key size, usage/purpose, and extractability.
+- Owner, custodian, environment, account, and region.
+- Lifecycle state, cryptoperiod, and last new-use time.
+- Dependent data assets and tenant scopes.
 - EDK/wrapper versions.
 - Backup/archive/replica references.
-- Retention expiry và legal hold.
-- Recovery method, test date và outcome.
-- Destruction eligibility, approval và evidence.
+- Retention expiry and legal holds.
+- Recovery method, test date, and outcome.
+- Destruction eligibility, approvals, and evidence.
 
-### 7.2. Dependency graph có hướng
+### 7.2. Directed Dependency Graph
 
 ```text
 KEK-v1
@@ -233,45 +233,45 @@ KEK-v1
        -> recovery-domain-key-r
 ```
 
-Một key chỉ đủ điều kiện khi **mọi path phụ thuộc cần thiết** đã được migrate, hết retention, hoặc có một recovery path thay thế được xác minh và được owner chấp thuận.
+A key is eligible only when **every required dependent path** has been migrated, expired retention, or has an alternative recovery path verified and approved by owners.
 
-### 7.3. Inventory phải có coverage và unknowns
+### 7.3. Inventory Must Include Coverage and Unknowns
 
-Báo cáo không chỉ ghi số lượng. Cần ghi:
+Reports should not record counts alone. Record:
 
-- Data stores đã scan.
-- Partitions, regions, tenants và accounts được bao phủ.
-- Backup generations và object versions được kiểm kê.
-- Partner/recipient copies đã xác minh.
-- Legal holds đã xác nhận.
+- Scanned data stores.
+- Covered partitions, regions, tenants, and accounts.
+- Inventoried backup generations and object versions.
+- Verified partner/recipient copies.
+- Confirmed legal holds.
 - Unknown/legacy assets.
-- Query/scan time và inventory version.
-- Exceptions và owner chịu trách nhiệm.
+- Query/scan timestamp and inventory version.
+- Exceptions and accountable owners.
 
-Không dùng một flag `no_dependencies=true` nếu chưa chứng minh coverage.
+Never use a `no_dependencies=true` flag without proving coverage.
 
-### 7.4. Nhiều nguồn inventory cần reconciliation
+### 7.4. Multiple Inventory Sources Require Reconciliation
 
-Kết hợp data catalog, DB/object metadata, KMS audit, backup catalogue, DR inventory, key registry, legal hold register và partner agreements. Nếu các nguồn mâu thuẫn, **không destroy** cho đến khi xác định nguyên nhân hoặc có risk exception được phê duyệt.
+Combine data catalogs, DB/object metadata, KMS audits, backup catalogs, DR inventories, key registries, legal hold registers, and partner agreements. If sources conflict, **do not destroy** until root causes are determined or an approved risk exception exists.
 
-## 8. Retention, backup và thời điểm đủ điều kiện destroy
+## 8. Retention, Backups, and Eligibility Timing
 
-### 8.1. Các đồng hồ retention
+### 8.1. Retention Clocks
 
-| Đồng hồ | Mô tả | Ảnh hưởng tới key destruction |
+| Clock | Description | Impact on key destruction |
 | --- | --- | --- |
-| **Data retention** | Thời gian phải giữ dữ liệu | Có thể cần historical decrypt |
-| **Backup retention** | Thời gian giữ snapshots/archives | Có thể cần key cũ để restore |
-| **Legal hold** | Nghĩa vụ bảo toàn dữ liệu/bằng chứng | Có thể chặn destruction |
-| **Contract retention** | Nghĩa vụ với khách hàng/đối tác | Có thể yêu cầu access/recovery |
-| **Audit/evidence retention** | Thời gian giữ hồ sơ kiểm toán | Có thể cần verify/decrypt |
-| **Key cryptoperiod** | Thời gian được dùng key cho purpose | Chặn new use, không tự xóa dependency |
-| **Recovery window** | Thời gian provider cho phép cancel deletion/restore | Giới hạn khả năng đảo ngược |
-| **Destruction waiting period** | Thời gian chờ trước khi material bị xóa | Cần quản lý pending state |
+| **Data retention** | How long data must be kept | May require historical decryption |
+| **Backup retention** | How long snapshots/archives are kept | May need old key for restore |
+| **Legal hold** | Obligation to preserve data/evidence | Can block destruction |
+| **Contract retention** | Obligations to customers/partners | May require access/recovery |
+| **Audit/evidence retention** | Retention of audit records | May need verify/decrypt |
+| **Key cryptoperiod** | Duration key may be used for purpose | Stops new use; does not remove dependencies |
+| **Recovery window** | Window provider allows canceling deletion/restore | Limits reversibility |
+| **Destruction waiting period** | Wait time before material is erased | Requires managing pending state |
 
-### 8.2. Thời điểm destroy phải theo dependency cuối cùng
+### 8.2. Destruction Timing Follows the Latest Dependency
 
-Ví dụ:
+Example:
 
 ```text
 KEK-v1 no longer wraps new DEKs: 2026-01-01
@@ -285,81 +285,80 @@ Earliest eligible destroy review:
   after 2027-08-15, subject to owner/security approval
 ```
 
-Đây là timeline minh họa, không phải một thời hạn tiêu chuẩn. Key có thể cần giữ lâu hơn nếu còn dependency khác hoặc cần điều tra.
+This is an illustrative timeline, not a standard duration. Keys may need longer retention if other dependencies or investigations remain.
 
-### 8.3. Retention expiry chưa đủ nếu backup chưa được purge/reconcile
+### 8.3. Retention Expiry Alone Is Insufficient If Backups Haven't Been Purged/Reconciled
 
-Một backup catalogue ghi hết hạn nhưng object storage lifecycle chưa thực sự xóa bản sao. Cần evidence về deletion/expiry completion theo provider semantics và verify replicas/archives.
+A backup catalog may show expiration while object storage lifecycle has not actually deleted copies. Obtain deletion/expiry completion evidence per provider semantics and verify replicas/archives.
 
-### 8.4. Không tự suy legal hold đã hết
+### 8.4. Never Assume Legal Holds Ended
 
-Chỉ người/bộ phận được giao thẩm quyền mới xác nhận release legal hold. Nếu status không rõ, xem như dependency chưa đóng và escalate đúng owner.
+Only authorized personnel/departments confirm legal hold releases. If status is unclear, treat the dependency as open and escalate to the right owner.
 
-## 9. Các lựa chọn trước khi destroy key
+## 9. Options Before Destroying a Key
 
-### 9.1. Giữ historical decrypt-only
+### 9.1. Keep Historical Decrypt-Only
 
-Phù hợp khi dữ liệu cũ vẫn phải đọc/restore, nhưng không còn cần encrypt mới.
+Suitable when old data must still be read/restored, while new encryption is no longer needed.
 
 Controls:
-- Chặn Encrypt/Wrap mới.
-- Chỉ cho historical Decrypt/Unwrap trong scope.
-- Least privilege, time-bound access và audit.
-- Không cho service role dùng key cũ ngoài mục đích.
-- Review dependency/retention định kỳ.
-- Đặt ngày đánh giá lại.
+- Block new Encrypt/Wrap.
+- Allow only historical Decrypt/Unwrap within scope.
+- Least privilege, time-bound access, and auditing.
+- Prevent service roles from using the old key outside intended purpose.
+- Periodically review dependencies/retention.
+- Set a re-evaluation date.
 
-### 9.2. Rewrap DEK dưới KEK mới
+### 9.2. Rewrap DEKs Under a New KEK
 
-Nếu vấn đề chỉ là KEK rotation, có thể rewrap cùng DEK dưới KEK mới theo provider-supported mechanism.
+If the issue is solely KEK rotation, rewrap the same DEK under a new KEK using provider-supported mechanisms.
 
-- Data ciphertext giữ nguyên.
-- DEK material không đổi.
-- EDK/key reference mới được lưu.
-- Phải cập nhật mọi backup/recipient dependencies theo plan.
-- Không giải quyết raw DEK compromise.
+- Data ciphertext stays unchanged.
+- DEK material stays unchanged.
+- New EDK/key references are stored.
+- All backup/recipient dependencies must be updated per plan.
+- Does not solve raw DEK compromises.
 
-### 9.3. Re-encrypt data dưới DEK mới
+### 9.3. Re-Encrypt Data Under a New DEK
 
-Nếu DEK cũ cần retire/compromise hoặc crypto profile đổi:
+If the old DEK must retire/was compromised or crypto profiles changed:
 
-1. Decrypt source bằng key cũ trong trusted runtime.
-2. Verify AEAD tag/AAD và source provenance.
-3. Sinh DEK mới và nonce hợp lệ.
-4. Encrypt dữ liệu.
-5. Atomic publish new ciphertext + EDK + metadata.
-6. Verify readback và backup/DR.
-7. Chỉ sau khi mọi dependencies được xử lý mới xem xét destroy old key.
+1. Decrypt source using old key inside a trusted runtime.
+2. Verify AEAD tags/AAD and source provenance.
+3. Generate a fresh DEK and valid nonces.
+4. Encrypt data.
+5. Atomically publish new ciphertext + EDK + metadata.
+6. Verify readback and backups/DR.
+7. Consider destroying old keys only after all dependencies are handled.
 
-Re-encryption không xóa bản ciphertext/plaintext attacker đã giữ.
+Re-encryption does not erase ciphertext/plaintext copies held by attackers.
 
-### 9.4. Chờ retention hết hạn
+### 9.4. Wait for Retention Expiry
 
-Nếu dữ liệu và backups sắp hết retention, việc giữ key historical decrypt-only có thể ít rủi ro và ít phức tạp hơn một migration lớn. Nhưng phải cân nhắc exposure, cryptoperiod, KMS cost, legal obligations và availability.
+If data and backups are near retention expiration, keeping the key historical decrypt-only may carry lower risk and complexity than a massive migration. Weigh exposure, cryptoperiods, KMS costs, legal obligations, and availability.
 
-### 9.5. Không có phương án thay thế hợp lệ
+### 9.5. No Valid Alternative Exists
 
-Nếu không thể migrate và vẫn còn dependency, lựa chọn destroy có thể gây **mất dữ liệu có chủ ý**. Đây là một quyết định business/legal/security cấp cao, phải được owner chấp thuận rõ ràng; không được đánh dấu là “dependency-free”.
+If migration is impossible while dependencies remain, choosing destruction may cause **intentional data loss**. This is a senior business/legal/security decision requiring explicit owner acceptance—never label it "dependency-free."
 
+## 10. Destruction Gate: Mandatory Conditions Before Destruction
 
-## 10. Destruction gate: điều kiện bắt buộc trước khi hủy
+A **destruction gate** is a set of checks evaluated before transitioning a key to pending deletion or destroy. Gates must **fail closed**: missing evidence, inventory errors, unclear owners, or uninspected data sources must never pass automatically.
 
-Một **destruction gate** là tập điều kiện phải được kiểm tra trước khi key chuyển sang pending deletion hoặc destroy. Gate cần **fail closed**: thiếu bằng chứng, lỗi inventory, owner không rõ hoặc nguồn dữ liệu chưa được kiểm tra thì không tự động cho qua.
+### 10.1. Condition Groups
 
-### 10.1. Các nhóm điều kiện
+1. **Identity:** exact canonical key resource and material version, not confused by aliases.
+2. **Usage:** new encrypt/wrap stopped; no workloads invoke the key for valid purposes.
+3. **Data dependencies:** no active/historical ciphertexts, EDKs, or object versions need the key.
+4. **Backup/DR:** snapshots, archives, replicas, and restore points expired retention or migrated/verified.
+5. **Legal/contract:** no legal holds, eDiscovery, or contractual obligations require access.
+6. **Recovery:** alternate recovery paths verified if required by policy.
+7. **Security:** key is not tied to active incident/forensic investigations needing preservation.
+8. **Approval:** key owner, data owner, custodian, security, and legal (when needed) signed off.
+9. **Provider state:** deletion semantics, waiting periods, and cancellation windows understood.
+10. **Audit:** evidence complete, immutable per policy, with correlation IDs.
 
-1. **Identity:** canonical key resource và material version đúng, không nhầm alias.
-2. **Usage:** đã ngừng encrypt/wrap mới; không còn workload gọi key cho mục đích hợp lệ.
-3. **Data dependencies:** không còn active/historical ciphertext, EDK hoặc object versions cần key.
-4. **Backup/DR:** snapshots, archives, replicas và restore points đã hết retention hoặc đã migrate/verified.
-5. **Legal/contract:** không còn legal hold, eDiscovery hoặc nghĩa vụ hợp đồng yêu cầu access.
-6. **Recovery:** alternate recovery path đã được kiểm chứng nếu policy yêu cầu.
-7. **Security:** key không đang thuộc incident/forensic investigation cần bảo toàn.
-8. **Approval:** key owner, data owner, custodian, security và legal (khi cần) đã sign-off.
-9. **Provider state:** deletion semantics, waiting period và cancellation window được hiểu.
-10. **Audit:** evidence đầy đủ, immutable theo policy và có correlation ID.
-
-### 10.2. Gate logic minh họa
+### 10.2. Illustrative Gate Logic
 
 ```text
 eligible_for_destroy =
@@ -379,117 +378,117 @@ eligible_for_destroy =
     AND inventory_coverage == COMPLETE
 ```
 
-Nếu một điều kiện không biết, kết quả phải là **NOT_READY** hoặc **REVIEW_REQUIRED**, không tự coi là true.
+If any condition is unknown, the outcome must be **NOT_READY** or **REVIEW_REQUIRED**, never assumed true.
 
-### 10.3. Zero rows không đủ để pass
+### 10.3. Zero Rows Are Insufficient to Pass
 
-Một query DB trả 0 EDK references chỉ có giá trị trong phạm vi DB/table/partitions đã scan. Gate phải đòi coverage evidence cho backup, archives, object versions, external recipients và DR.
+A DB query returning 0 EDK references holds only for the scanned DB/tables/partitions. Gates must demand coverage evidence for backups, archives, object versions, external recipients, and DR.
 
-### 10.4. Approval phải xác định hậu quả
+### 10.4. Approvals Must Specify Consequences
 
-Người phê duyệt phải biết key/material version nào bị hủy, dữ liệu và backups nào sẽ không thể decrypt, recipients/tenants nào bị ảnh hưởng, recovery path nào còn lại, deletion có reversible window không và nếu quyết định sai có thể phục hồi hay không.
+Approvers must know which key/material version is destroyed, which data and backups become undecryptable, which recipients/tenants are impacted, which recovery paths remain, whether a reversible deletion window exists, and whether an erroneous decision can be recovered.
 
-Không dùng approval chung kiểu “approve key cleanup” mà không có scope.
+Never use generic approvals like "approve key cleanup" lacking scope.
 
-## 11. KMS/HSM deletion semantics
+## 11. KMS/HSM Deletion Semantics
 
-### 11.1. Provider không có cùng một mô hình xóa
+### 11.1. Providers Do Not Share One Deletion Model
 
-Một số KMS dùng trạng thái chờ xóa; một số HSM cần ceremony hoặc xóa key object/partition; một số provider quản lý key durability nội bộ; imported key material có thể có lifecycle khác. Vì vậy:
+Some KMS services use pending-deletion states; some HSMs require ceremonies or object/partition deletion; some providers manage key durability internally; imported key material may follow distinct lifecycles. Hence:
 
-- Đọc đúng tài liệu provider/service/version.
-- Xác định disable và schedule deletion khác nhau thế nào.
-- Kiểm tra có cancel deletion không và ai được phép.
-- Xác định deletion window, replication và region behavior.
-- Biết lúc nào key material thực sự không còn dùng được.
-- Lưu provider request/response metadata và audit event.
+- Read the exact provider/service/version documentation.
+- Determine how disable and schedule deletion differ.
+- Check whether deletion can be canceled and by whom.
+- Determine deletion windows, replication, and regional behavior.
+- Know when key material actually becomes unusable.
+- Retain provider request/response metadata and audit events.
 
-Không lấy behavior của một cloud KMS áp cho HSM hoặc provider khác.
+Never apply one cloud KMS's behavior to an HSM or another provider.
 
-### 11.2. Pending deletion không phải đã destroy
+### 11.2. Pending Deletion Is Not Destroyed
 
-Trong deletion waiting period:
+During the deletion waiting period:
 
-- Key resource có thể vẫn tồn tại.
-- Một số operations có thể đã bị chặn.
-- Có thể có cancellation window.
-- Replicas/aliases/grants có semantics riêng.
-- Một administrator khác có thể vẫn cancel nếu được phép.
+- Key resources may still exist.
+- Some operations may already be blocked.
+- A cancellation window may exist.
+- Replicas/aliases/grants follow distinct semantics.
+- Another administrator might still cancel if authorized.
 
-Báo cáo phải phân biệt **DELETION_SCHEDULED** với **DESTROYED_VERIFIED**.
+Reports must distinguish **DELETION_SCHEDULED** from **DESTROYED_VERIFIED**.
 
-### 11.3. Hủy imported key material và xóa key resource
+### 11.3. Destroying Imported Key Material vs Deleting Key Resources
 
-Một provider có thể hỗ trợ xóa/expire imported material trong khi resource metadata còn. Ngược lại, xóa resource có thể làm key không còn sử dụng được theo service contract. Cần xác minh **actual material state**, không chỉ nhìn key object tồn tại hay biến mất.
+A provider may support deleting/expiring imported material while resource metadata persists. Conversely, deleting the resource may render the key unusable per service contract. Verify **actual material state**, not merely whether the key object appears or disappears.
 
-### 11.4. Replication và deletion propagation
+### 11.4. Replication and Deletion Propagation
 
-Nếu key được replicate nhiều regions, cần biết destroy ở primary có lan sang replicas không, có thể promote/cancel ở region khác không và có replica nào vô tình giữ key material lâu hơn policy không.
+If a key replicates across multiple regions, determine whether primary destruction propagates to replicas, whether promotion/cancellation can happen in another region, and whether any replica inadvertently holds key material past policy.
 
-Replication có thể tăng availability nhưng cũng làm deletion scope phức tạp hơn.
+Replication improves availability yet complicates deletion scope.
 
-### 11.5. HSM ceremony
+### 11.5. HSM Ceremonies
 
-Một số HSM operations cần multi-person control, backup domain, quorum hoặc physical procedure. Không thay bằng script xóa file, không tự export key để “dọn sạch”, và không bỏ qua witness/audit theo policy.
+Some HSM operations require multi-person control, backup domains, quorums, or physical procedures. Never substitute file deletion scripts, never self-export keys to "clean up," and never skip witnesses/audits required by policy.
 
-## 12. Phân biệt destroy, cryptographic erasure và media sanitization
+## 12. Distinguishing Destroy, Cryptographic Erasure, and Media Sanitization
 
-### 12.1. Destroy key
+### 12.1. Destroy Key
 
-Xóa key material theo semantics của provider/cryptographic module. Ciphertext bytes vẫn có thể còn trong database, backup, archive hoặc attacker copy.
+Deletes key material per provider/cryptographic module semantics. Ciphertext bytes may still reside in databases, backups, archives, or attacker copies.
 
-### 12.2. Cryptographic erasure
+### 12.2. Cryptographic Erasure
 
-Làm dữ liệu không thể giải mã bằng cách loại bỏ **mọi key/recovery path cần thiết** theo threat model và assurance được tuyên bố.
+Renders data undecryptable by eliminating **all required key/recovery paths** per the threat model and stated assurance.
 
-Điều kiện cần xem:
-- DEKs và KEKs.
+Conditions to examine:
+- DEKs and KEKs.
 - Multiple wrappers/recipients.
 - Backup/recovery keys.
 - HSM backup blobs.
-- Raw keys đã export/cached.
+- Exported/cached raw keys.
 - Key derivation secrets.
-- Plaintext copies và exports.
+- Plaintext copies and exports.
 - Provider backup/retention semantics.
 - Attacker-held key copies.
 
-Nếu một raw DEK đã rời trust boundary, destroy bản KMS-managed không chứng minh attacker không còn key.
+If a raw DEK ever left the trust boundary, destroying the KMS-managed copy does not prove the attacker lacks the key.
 
-### 12.3. Media sanitization
+### 12.3. Media Sanitization
 
-Xóa hoặc sanitize media chứa ciphertext/backup/logs theo policy. Đây là việc khác với key destruction. Một ổ đĩa đã xóa ciphertext vẫn có thể không đạt media sanitization nếu dữ liệu còn ở snapshots/replicas; ngược lại, ciphertext trên media có thể được giữ nhưng không giải mã được nếu mọi key paths đã bị loại bỏ.
+Erasing or sanitizing media holding ciphertexts/backups/logs per policy. This differs from key destruction. A drive cleared of ciphertext may still fail media sanitization if data persists in snapshots/replicas; conversely, ciphertext on media can be retained yet stay undecryptable if all key paths are eliminated.
 
-### 12.4. Không tuyên bố rộng hơn evidence
+### 12.4. Do Not Claim Beyond Evidence
 
-Có thể báo cáo:
-- Provider key resource đã ở trạng thái destroyed.
-- Những recovery paths do tổ chức quản lý đã được xử lý.
-- Dependency inventory trong phạm vi đã kiểm tra không còn references.
-- Backups cụ thể đã hết retention/purged theo evidence.
+You may report:
+- The provider key resource is in destroyed state.
+- Organization-managed recovery paths were handled.
+- Dependency inventory within checked scope shows zero references.
+- Specific backups expired retention/purged per evidence.
 
-Không tự tuyên bố:
-- Mọi bản raw key trên thế giới đã biến mất.
-- Attacker không còn key đã sao chép.
-- Plaintext exports do recipients giữ đã bị xóa.
-- Không còn dependency ngoài inventory chưa được kiểm tra.
+Never claim:
+- All raw key copies worldwide vanished.
+- Attackers lost copied keys.
+- Plaintext exports held by recipients were deleted.
+- Zero dependencies exist outside uninspected inventories.
 
-## 13. Dual control và destruction ceremony
+## 13. Dual Control and Destruction Ceremony
 
-### 13.1. Tách vai trò
+### 13.1. Role Separation
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Key owner** | Xác nhận purpose, lifecycle và quyết định hủy |
-| **Data owner** | Xác nhận dữ liệu và retention dependencies |
-| **Key custodian** | Kiểm tra key identity, custody và provider procedure |
-| **Security approver** | Xem threat model, compromise/incident holds và controls |
-| **Legal/compliance** | Xác nhận legal hold/contract obligations khi cần |
-| **Operator** | Thực hiện provider-supported deletion |
-| **Witness/auditor** | Kiểm chứng dual control và lưu evidence |
+| **Key owner** | Confirms purpose, lifecycle, and destruction decision |
+| **Data owner** | Confirms data and retention dependencies |
+| **Key custodian** | Verifies key identity, custody, and provider procedure |
+| **Security approver** | Reviews threat model, compromise/incident holds, and controls |
+| **Legal/compliance** | Confirms legal hold/contractual obligations when needed |
+| **Operator** | Executes provider-supported deletion |
+| **Witness/auditor** | Verifies dual control and preserves evidence |
 
-Không để một người vừa tự xác định không còn dependency, tự duyệt, tự xóa và tự xác nhận audit.
+Never allow one person to self-determine zero dependencies, self-approve, self-delete, and self-confirm audit.
 
-### 13.2. Trình tự destruction ceremony
+### 13.2. Destruction Ceremony Sequence
 
 ```mermaid
 sequenceDiagram
@@ -513,47 +512,47 @@ sequenceDiagram
     S-->>O: Confirm final state or pending window
 ```
 
-### 13.3. Trước khi thực hiện
+### 13.3. Before Execution
 
-- Xác thực request ID và exact canonical key identity.
-- Xác nhận material version/region/account.
-- Review inventory snapshot, coverage và unknowns.
+- Verify request ID and exact canonical key identity.
+- Confirm material version/region/account.
+- Review inventory snapshot, coverage, and unknowns.
 - Confirm backup/DR/legal/partner dependencies.
-- Confirm alternate wrappers hoặc key recovery paths.
-- Verify no new-use operations sau cutoff.
-- Kiểm tra incident hold và forensic requirements.
-- Kiểm tra provider deletion window/cancel semantics.
-- Có approval đủ vai trò và quorum.
-- Đặt stop condition nếu provider response khác dự kiến.
+- Confirm alternate wrappers or key recovery paths.
+- Verify no new-use operations post-cutoff.
+- Check incident holds and forensic requirements.
+- Check provider deletion window/cancel semantics.
+- Obtain approvals across required roles and quorum.
+- Define stop conditions if provider responses differ from expectations.
 
-### 13.4. Sau khi thực hiện
+### 13.4. After Execution
 
-- Đọc lại provider state qua kênh độc lập.
-- Phân biệt scheduled/pending với final destroyed.
-- Kiểm tra replicas/aliases/grants theo provider semantics.
-- Lưu request/operation IDs, timestamps, approvers và witness.
-- Cập nhật key inventory/dependency graph.
-- Thu hồi temporary administrative permissions.
-- Kiểm tra ứng dụng không còn gọi key.
-- Theo dõi decrypt failures/restore errors.
-- Thông báo data owners nếu có tác động availability.
-- Lưu evidence theo retention.
+- Read back provider state via an independent channel.
+- Distinguish scheduled/pending from final destroyed.
+- Check replicas/aliases/grants per provider semantics.
+- Store request/operation IDs, timestamps, approvers, and witnesses.
+- Update key inventory/dependency graph.
+- Revoke temporary administrative permissions.
+- Check applications no longer call the key.
+- Monitor decryption failures/restore errors.
+- Notify data owners if availability is impacted.
+- Retain evidence per retention.
 
-### 13.5. Nếu ceremony thất bại
+### 13.5. If the Ceremony Fails
 
-- Dừng, bảo toàn evidence và không thử các biến thể import tùy tiện.
-- Không reset/overwrite backup blobs.
-- Không đổi key attributes để ép import thành công.
-- Xác minh provider/domain/version và share integrity.
-- Escalate theo provider-approved support path.
-- Đánh giá liệu có recovery copy khác đã được phê duyệt.
-- Nếu không còn đường hợp lệ, ghi nhận khả năng permanent data loss và xử lý theo policy.
+- Stop, preserve evidence, and avoid trying arbitrary import variants.
+- Never reset/overwrite backup blobs.
+- Never alter key attributes to force imports to succeed.
+- Verify provider/domain/version and share integrity.
+- Escalate through provider-approved support paths.
+- Assess whether another approved recovery copy exists.
+- If no valid path remains, document potential permanent data loss and handle per policy.
 
-## 14. SQL: inventory và dependency gate
+## 14. SQL: Inventory and Dependency Gate
 
-Các schema dưới đây là ví dụ thiết kế. Chúng lưu **metadata**, không lưu raw key material.
+The schemas below are design examples. They store **metadata**, not raw key material.
 
-### 14.1. Key registry
+### 14.1. Key Registry
 
 ```sql
 CREATE TABLE key_registry (
@@ -584,7 +583,7 @@ CREATE TABLE key_registry (
 );
 ```
 
-### 14.2. Dependency catalogue
+### 14.2. Dependency Catalogue
 
 ```sql
 CREATE TABLE key_dependency (
@@ -613,7 +612,7 @@ CREATE TABLE key_dependency (
 );
 ```
 
-### 14.3. Destruction approval journal
+### 14.3. Destruction Approval Journal
 
 ```sql
 CREATE TABLE key_destruction_request (
@@ -642,7 +641,7 @@ CREATE TABLE key_destruction_request (
 );
 ```
 
-### 14.4. Query tìm dependencies chưa đóng
+### 14.4. Query Finding Open Dependencies
 
 ```sql
 SELECT dependency_type,
@@ -656,9 +655,9 @@ GROUP BY dependency_type, dependency_state
 ORDER BY dependency_type, dependency_state;
 ```
 
-Nếu có bất kỳ dependency ACTIVE hoặc UNKNOWN, request không nên được tự động pass.
+If any ACTIVE or UNKNOWN dependency exists, the request must not pass automatically.
 
-### 14.5. Query phát hiện legal hold hoặc unknown
+### 14.5. Query Detecting Legal Holds or Unknowns
 
 ```sql
 SELECT dependency_id,
@@ -679,17 +678,17 @@ WHERE key_ref = :canonical_key_ref
   );
 ```
 
-Query này chỉ áp dụng cho các records đã được ingest vào catalogue. Nó không thay thế reconciliation với external systems.
+This query applies only to records already ingested into the catalogue. It does not replace reconciliation with external systems.
 
-### 14.6. Không dùng một COUNT(*) duy nhất làm destruction approval
+### 14.6. Do Not Use a Single `COUNT(*)` as Destruction Approval
 
-Một query có thể trả 0 do inventory chưa ingest archive, alias mapping sai, object versions bị bỏ qua, partition không được scan, external recipients không có record, backup retention metadata thiếu hoặc scan lỗi nhưng bị ghi thành empty result.
+A query can return 0 because the inventory failed to ingest archives, alias mappings were wrong, object versions were skipped, partitions went unscanned, external recipients lacked records, backup retention metadata was missing, or scan failures were recorded as empty results.
 
-Cần lưu **coverage status, scan errors, data sources, snapshot ID, owner và exceptions**.
+Always store **coverage status, scan errors, data sources, snapshot IDs, owners, and exceptions**.
 
-## 15. Java 17: policy gate chặn destroy khi còn dependency
+## 15. Java 17: Policy Gate Blocking Destruction When Dependencies Remain
 
-Ví dụ dưới đây là abstraction để minh họa cách tách inventory, approval và provider deletion. Nó không gọi một KMS/HSM cụ thể.
+The example below is an abstraction illustrating separation of inventory, approvals, and provider deletion. It does not call a specific KMS/HSM.
 
 ```java
 import java.security.GeneralSecurityException;
@@ -785,417 +784,414 @@ public final class KeyDestructionGate {
 }
 ```
 
-### 15.1. Ý nghĩa
+### 15.1. Significance
 
-- Key identity dùng canonical reference/material version, không dựa alias.
-- Inventory phải khẳng định coverage complete.
-- Bất kỳ dependency nào còn lại đều chặn request.
-- Approval tách key owner, data owner, security và witness.
-- Provider operation chỉ chạy sau gate.
-- Kết quả trả về là operation reference, không tuyên bố key đã destroyed.
+- Key identity uses canonical reference/material version, not aliases.
+- Inventory must assert complete coverage.
+- Any remaining dependency blocks the request.
+- Approvals separate key owner, data owner, security, and witness.
+- Provider operations execute only after the gate.
+- The returned value is an operation reference, not a declaration that the key is destroyed.
 
-### 15.2. Giới hạn cần triển khai trong production
+### 15.2. Production Implementation Limitations to Address
 
-1. Inventory phải quét/đối soát nhiều nguồn, không chỉ một DB.
-2. Phải kiểm tra trạng thái key hiện tại và new-use cutoff trước khi destroy.
-3. Phải ngăn race: dependency mới xuất hiện sau inventory snapshot nhưng trước schedule deletion. Cần freeze/lease/transactional gate hoặc re-check ngay trước operation.
-4. Approval phải ràng buộc với exact key identity, inventory snapshot, request scope và thời hạn.
-5. Provider deletion có thể chỉ schedule; cần poll/verify theo contract và không gọi complete quá sớm.
-6. Cần xử lý cancellation window, replication, account/region và pending states.
-7. Không dùng code này để tự động hủy keys production; nó là ví dụ thiết kế policy gate.
-8. Incident/compromise hold cần policy path riêng; dependency gate không được vô hiệu hóa incident containment.
-9. Audit phải durable và không được chứa key material.
+1. Inventory must scan/reconcile multiple sources, not just one DB.
+2. Must check current key state and new-use cutoff prior to destruction.
+3. Must prevent races: new dependencies appearing after the inventory snapshot yet before scheduling deletion. Require freeze/lease/transactional gates or re-checks right before execution.
+4. Approvals must bind to exact key identity, inventory snapshot, request scope, and expiry.
+5. Provider deletion may only schedule; poll/verify per contract and never mark complete prematurely.
+6. Must handle cancellation windows, replication, accounts/regions, and pending states.
+7. Never use this code to auto-destroy production keys; it is a policy gate design example.
+8. Incident/compromise holds need a separate policy path; dependency gates must not disable incident containment.
+9. Audits must be durable and must never contain key material.
 
-### 15.3. Race condition: dependency xuất hiện sau scan
+### 15.3. Race Condition: Dependency Appearing After Scan
 
-Một application cũ có thể vẫn ghi object/EDK dưới KEK-v1 sau khi inventory scan hoàn tất. Nếu worker destroy key ngay sau scan, object vừa tạo sẽ không decrypt được.
+A legacy application might still write objects/EDKs under `KEK-v1` after the inventory scan finishes. If a worker destroys the key right after the scan, the newly written objects become undecryptable.
 
-Cần:
-- Enforce new-use cutoff trước inventory finalization.
-- Thu hồi/deny Encrypt/Wrap permissions cũ.
+Requirements:
+- Enforce new-use cutoff before inventory finalization.
+- Revoke/deny old Encrypt/Wrap permissions.
 - Drain in-flight operations.
-- Theo dõi late writes.
-- Scan lại sau cutoff.
-- Gắn inventory snapshot với một consistency boundary.
-- Chỉ sau đó mới schedule deletion.
+- Monitor late writes.
+- Re-scan after cutoff.
+- Tie inventory snapshots to a consistency boundary.
+- Only afterward schedule deletion.
 
-## 16. Backup/DR: không destroy trước khi restore requirements đóng
+## 16. Backup/DR: Never Destroy Before Restore Requirements Close
 
-### 16.1. Active data và recovery data khác nhau
+### 16.1. Active Data vs Recovery Data
 
-Một key có thể không còn cần cho production reads nhưng vẫn cần để restore:
-- Snapshot trước rotation.
-- Incremental backups cần base backup.
+A key may no longer be needed for production reads yet remain essential for restores:
+- Pre-rotation snapshots.
+- Incremental backups needing base backups.
 - Point-in-time recovery/WAL.
-- Cold archive.
-- DR replica lagging.
+- Cold archives.
+- Lagging DR replicas.
 - Offline recovery media.
-- Forensic copy được giữ theo policy.
+- Forensic copies held per policy.
 
-### 16.2. Ba chiến lược backup
+### 16.2. Three Backup Strategies
 
-1. **Giữ key lịch sử decrypt-only:** ít thay đổi backup, nhưng duy trì key exposure/operational dependency.
-2. **Rewrap DEKs trong backup:** giữ data ciphertext, thay EDK nếu provider/backup format hỗ trợ; cần kiểm tra mọi generations.
-3. **Re-encrypt backup contents:** tạo backup mới dưới key mới, verify restore, chờ old backup retention hết rồi destroy key cũ.
+1. **Retain historical key decrypt-only:** minimal backup changes, yet maintains key exposure/operational dependency.
+2. **Rewrap DEKs inside backups:** preserve data ciphertext, swap EDKs if provider/backup format supports it; check all generations.
+3. **Re-encrypt backup contents:** create new backups under the new key, verify restores, wait for old backup retention to expire, then destroy the old key.
 
-Không xóa backup cũ hoặc key cũ trước khi **restore test** chứng minh phương án thay thế.
+Never delete old backups or old keys until **restore tests** prove the alternative works.
 
-### 16.3. Base backup và incremental chain
+### 16.3. Base Backups and Incremental Chains
 
-Nếu backup B2 là incremental phụ thuộc B1, không thể chỉ migrate B2 rồi xóa key cần cho B1 nếu restore chain vẫn cần B1. Cần hiểu dependency của backup system và có full/new base backup độc lập trước khi retire key.
+If backup `B2` is an incremental depending on `B1`, you cannot migrate only `B2` and delete the key needed for `B1` while restore chains still rely on `B1`. Understand backup system dependencies and establish independent full/new base backups before retiring keys.
 
-### 16.4. Restore test phải dùng bản backup thực tế
+### 16.4. Restore Tests Must Use Real Backups
 
-Một synthetic object mới mã hóa bằng key mới không chứng minh old backup restore được. Cần chọn sample đại diện của từng backup generation/format, dùng đúng EDK/key context và xác minh AEAD tag/business data.
+A synthetic object newly encrypted under a new key does not prove old backups restore. Pick representative samples from each backup generation/format, use exact EDKs/key contexts, and verify AEAD tags/business data.
 
-### 16.5. Legal hold và forensic retention
+### 16.5. Legal Holds and Forensic Retention
 
-Không destroy key hoặc purge artifact đang thuộc legal hold/forensic case nếu chưa có release/approval. Nếu cần bảo vệ key khỏi compromise trong thời gian hold, cân nhắc isolated decrypt-only path và custody controls.
+Never destroy keys or purge artifacts under legal hold/forensic cases without releases/approvals. If protecting the key from compromise during holds is needed, consider isolated decrypt-only paths and custody controls.
 
+## 17. Scenarios Where Immediate Destruction Must Not Occur
 
-## 17. Những tình huống không nên destroy ngay
+- Key still unwraps EDKs of historical records.
+- Backup retention has not expired and no tested migration/rewrap exists.
+- Legal hold or litigation notice exists.
+- DR region key material/restores have not been verified.
+- Partners/recipients have not confirmed migration or retention expiry.
+- Inventory missed partitions/archives/old object versions.
+- A workload still invokes Encrypt/Wrap under the old key.
+- Pending migration/re-encryption still has quarantine records.
+- Audit/forensic systems need the key to verify evidence.
+- Recovery keys/backup blobs still depend on this key.
+- An incident with undetermined compromise scope exists.
+- Provider deletion semantics/cancellation windows are unclear.
+- Alias mappings or key material versions conflict.
+- Key was disabled without assessing data restore consequences.
 
-- Key vẫn unwrap EDK của historical records.
-- Backup retention chưa hết và chưa có migration/rewrap được test.
-- Có legal hold hoặc litigation notice.
-- DR region chưa xác minh key material/restore.
-- Partner/recipient chưa xác nhận chuyển đổi hoặc hết retention.
-- Inventory thiếu partitions/archives/old object versions.
-- Một workload vẫn gọi Encrypt/Wrap dưới key cũ.
-- Pending migration/re-encryption còn quarantine records.
-- Hệ thống audit/forensic cần key để xác minh evidence.
-- Recovery key/backup blob vẫn phụ thuộc key này.
-- Có incident chưa xác định scope compromise.
-- Provider deletion semantics/cancellation window chưa rõ.
-- Alias mapping hoặc key material version đang mâu thuẫn.
-- Key bị disable nhưng chưa xác định data restore consequences.
+## 18. Case Study: Old KEK Still Needed for Invoice Backups
 
-## 18. Case study: KEK cũ vẫn cần cho backup hóa đơn
+### 18.1. Hypothetical Context
 
-### 18.1. Bối cảnh giả định
-
-Một nền tảng hóa đơn sử dụng:
-- KEK-v1 để wrap DEKs trong giai đoạn 2024–2025.
-- KEK-v2 cho new writes từ đầu 2026.
-- Per-invoice DEK cho data ciphertext.
+An invoicing platform uses:
+- `KEK-v1` to wrap DEKs during 2024–2025.
+- `KEK-v2` for new writes starting early 2026.
+- Per-invoice DEKs for data ciphertext.
 - PostgreSQL active records.
 - Object storage versioning.
-- Backup full hàng tháng và incremental hàng ngày.
-- DR region có replica key resource.
-- Retention backup 5 năm.
+- Monthly full backups and daily incrementals.
+- A DR region holding a replica key resource.
+- 5-year backup retention.
 
-Nhóm vận hành thấy active database không còn EDK dưới KEK-v1 và đề xuất destroy key cũ.
+Operations observes zero EDKs under `KEK-v1` in the active database and proposes destroying the old key.
 
-### 18.2. Kết quả inventory
+### 18.2. Inventory Findings
 
-| Nguồn | Kết quả giả định | Ý nghĩa |
+| Source | Hypothetical finding | Meaning |
 | --- | --- | --- |
-| Active DB | 0 EDK-v1 | Không còn active dependency trong bảng đã quét |
-| Object versions | 12.400 historical EDK-v1 | Vẫn có historical dependencies |
-| Full backup 2025 | 12 generations chứa EDK-v1 | Cần restore key cũ |
-| Incremental backups | 31 chains phụ thuộc full base 2025 | Không thể purge riêng lẻ tùy tiện |
-| DR region | Replica KEK-v1 còn | Có alternate key path |
-| Legal hold | 3 invoices | Cần giữ data/key access |
-| Partner archive | 1 partner xác nhận đã rewrap | Cần bằng chứng và scope rõ |
+| Active DB | 0 EDK-v1 | No active dependencies in scanned tables |
+| Object versions | 12,400 historical EDK-v1 | Historical dependencies still exist |
+| Full backups 2025 | 12 generations containing EDK-v1 | Need old key to restore |
+| Incremental backups | 31 chains depending on 2025 full bases | Cannot purge arbitrarily individually |
+| DR region | `KEK-v1` replica remains | Alternative key path exists |
+| Legal hold | 3 invoices | Must preserve data/key access |
+| Partner archive | 1 partner confirmed rewrapping | Requires clear evidence and scope |
 
-### 18.3. Quyết định
+### 18.3. Decision
 
-Không destroy KEK-v1 ngay. Nhóm chọn:
+Do not destroy `KEK-v1` immediately. The team chooses:
 
-1. Chặn Encrypt/Wrap mới dưới KEK-v1.
-2. Chuyển KEK-v1 sang historical decrypt-only.
-3. Giữ grants cho recovery workload có scope và audit.
-4. Rewrap/migrate object versions theo từng backup generation nếu format cho phép.
-5. Tạo full backup mới dưới KEK-v2, test restore.
-6. Chờ retention các backup cũ hết hạn.
-7. Giữ legal-hold records theo yêu cầu.
-8. Đối soát DR replica và partner evidence.
-9. Chỉ sau khi dependency count bằng 0 với coverage hoàn chỉnh mới gửi destruction request.
+1. Block new Encrypt/Wrap under `KEK-v1`.
+2. Transition `KEK-v1` to historical decrypt-only.
+3. Keep scoped, audited grants for recovery workloads.
+4. Rewrap/migrate object versions per backup generation if format allows.
+5. Take new full backups under `KEK-v2`; test restores.
+6. Wait for old backup retention periods to expire.
+7. Retain legal-hold records as required.
+8. Reconcile DR replicas and partner evidence.
+9. Submit a destruction request only after dependency counts reach 0 with complete coverage.
 
-### 18.4. Một race condition được phát hiện
+### 18.4. A Race Condition Discovered
 
-Một batch worker cũ vẫn dùng cached KEK-v1 để wrap DEK mới sau khi alias đã chuyển sang v2. Inventory ban đầu không thấy new writes này.
+A legacy batch worker kept using a cached `KEK-v1` to wrap new DEKs after the alias switched to `v2`. The initial inventory missed these new writes.
 
-Khắc phục:
-- Thu hồi Encrypt/Wrap grant cũ.
+Remediation:
+- Revoke old Encrypt/Wrap grants.
 - Drain workers/in-flight operations.
-- Kiểm tra application cache và stale credentials.
-- Scan lại EDKs sau cutoff.
-- Đặt alert nếu phát hiện late writes.
-- Không schedule deletion trước khi new-use gate chứng minh không còn use.
+- Inspect application caches and stale credentials.
+- Re-scan EDKs post-cutoff.
+- Alert if late writes appear.
+- Never schedule deletion until the new-use gate proves zero ongoing usage.
 
-### 18.5. Bằng chứng trước destruction review
+### 18.5. Evidence Prior to Destruction Review
 
 - New-use cutoff verified.
-- Historical objects đã migrate hoặc retention expired.
-- Backup chains cũ đã expire/purge hoặc có recovery strategy mới được test.
-- Legal holds được release/giữ theo plan.
-- DR replicas đã reconcile.
-- Partner dependencies có evidence.
+- Historical objects migrated or retention expired.
+- Old backup chains expired/purged or replaced by a tested new recovery strategy.
+- Legal holds released/retained per plan.
+- DR replicas reconciled.
+- Partner dependencies evidenced.
 - Inventory coverage complete.
 - Owner/data owner/security/custodian approvals.
-- Provider pending deletion/cancel semantics được xác nhận.
+- Provider pending deletion/cancel semantics confirmed.
 
-### 18.6. Bài học
+### 18.6. Lesson
 
-**0 active EDK references không đồng nghĩa 0 dependencies.** Một key chỉ được xem xét destroy khi cả active, historical, backup, DR, legal và recipient paths đã được xử lý.
+**Zero active EDK references does not mean zero dependencies.** A key is eligible for destruction review only when active, historical, backup, DR, legal, and recipient paths have all been addressed.
 
-## 19. Anti-patterns trong key destruction
+## 19. Anti-Patterns in Key Destruction
 
-| Anti-pattern | Hậu quả | Cách làm phù hợp |
+| Anti-pattern | Consequence | Appropriate practice |
 | --- | --- | --- |
-| Destroy ngay khi hết cryptoperiod | Historical decrypt/restore hỏng | Tách new-use period và historical retention |
-| Dựa vào active DB count | Bỏ sót archives/backups | Multi-source dependency graph |
-| Coi alias đổi là migration hoàn tất | Old EDK vẫn dùng key cũ | Canonical key/material version |
-| Disable rồi gọi là destroyed | Provider material có thể còn | Verify actual provider state |
-| Rewrap nhưng tuyên bố DEK đã thay | DEK/ciphertext không đổi | Phân biệt rewrap và re-encryption |
-| Không kiểm tra legal hold | Vi phạm nghĩa vụ bảo toàn | Legal owner confirmation |
-| Xóa KEK khi incremental chain còn | Backup restore chain hỏng | Test full restore chain |
-| Tin replica là backup độc lập | Delete/policy change có thể replicate | Independent recovery domain |
-| Không drain stale writers | EDK mới xuất hiện sau scan | Cutoff + drain + rescan |
-| Một người tự duyệt và xóa | Insider/error risk | Dual control/separation |
-| Schedule deletion nhưng báo destroyed | Báo cáo sai state | Chờ provider verification |
-| Không kiểm tra recipient wrappers | Partner vẫn phụ thuộc | Recipient inventory |
-| Coi 0 unknown là đúng khi scan lỗi | False confidence | Coverage status fail-closed |
-| Destroy key để xử lý compromise mà không incident plan | Mất availability/evidence | Incident response và recovery strategy |
-| Giữ key vô hạn vì sợ mất backup | Attack surface tăng | Retention/dependency review |
-| Purge ciphertext trước khi verify new backup | Mất data recovery | Restore test và owner approval |
-| Tạo key mới cùng alias thay key cũ | Ciphertext cũ không decrypt | Giữ identity/version đúng |
-| Bỏ audit destruction ceremony | Không chứng minh ai làm gì | Immutable evidence |
-| Không rà app caches | Old operations còn chạy | Revoke grants, invalidate cache, drain |
-| Không kiểm tra key material version | Hủy nhầm version | Exact identity binding |
+| Destroy right when cryptoperiod ends | Historical decrypt/restore breaks | Separate new-use period and historical retention |
+| Rely on active DB count | Misses archives/backups | Multi-source dependency graph |
+| Treat alias swap as completed migration | Old EDKs still use old key | Canonical key/material version |
+| Disable and call it destroyed | Provider material may persist | Verify actual provider state |
+| Rewrap yet claim DEK changed | DEK/ciphertext unchanged | Distinguish rewrap from re-encryption |
+| Skip checking legal holds | Violates preservation obligations | Legal owner confirmation |
+| Delete KEK while incremental chains exist | Backup restore chain breaks | Test full restore chains |
+| Trust replicas as independent backups | Deletes/policy changes may replicate | Independent recovery domain |
+| Fail to drain stale writers | New EDKs appear after scan | Cutoff + drain + rescan |
+| One person self-approves and deletes | Insider/error risk | Dual control/separation |
+| Schedule deletion yet report destroyed | Misreports state | Wait for provider verification |
+| Ignore recipient wrappers | Partners still depend on it | Recipient inventory |
+| Treat 0 unknowns as valid when scan failed | False confidence | Fail-closed coverage status |
+| Destroy key for compromise without incident plan | Loses availability/evidence | Incident response and recovery strategy |
+| Keep keys indefinitely out of backup fear | Attack surface grows | Periodic retention/dependency reviews |
+| Purge ciphertext before verifying new backups | Loses data recovery | Restore tests and owner approval |
+| Create new key under same alias to replace old key | Old ciphertexts fail to decrypt | Maintain accurate identity/versioning |
+| Skip auditing destruction ceremonies | Cannot prove who did what | Immutable evidence |
+| Fail to check app caches | Old operations continue running | Revoke grants, invalidate caches, drain |
+| Fail to check key material version | Destroys wrong version | Exact identity binding |
 
-## 20. Checklist quyết định destroy key
+## 20. Key Destruction Decision Checklist
 
-| Gate | Câu hỏi | Bằng chứng |
+| Gate | Question | Evidence |
 | --- | --- | --- |
 | **Identity** | Exact resource/material version? | Provider canonical ID |
-| **New use** | Encrypt/Wrap mới đã dừng? | IAM, app metrics, last-use |
-| **Historical data** | Còn ciphertext/object versions? | Data inventory |
-| **Wrapped DEKs** | EDKs còn dưới KEK? | Dependency scan |
-| **Backups** | Full/incremental snapshots còn retention? | Backup catalogue |
-| **WAL/CDC** | Recovery/log archives còn? | DB/data pipeline inventory |
-| **DR replicas** | Replica/region đã xử lý? | DR reconciliation |
-| **Recipients** | Partner/client còn wrapper hoặc key? | Distribution/contract evidence |
-| **Legal hold** | Có hold/eDiscovery? | Legal owner sign-off |
-| **Incident** | Key có liên quan forensic/compromise? | SOC/incident review |
-| **Recovery** | Alternate path có test? | Restore evidence |
-| **Migration** | Rewrap/re-encrypt hoàn tất và verify? | Migration report |
-| **Coverage** | Mọi source đã scan? | Coverage snapshot |
-| **Unknowns** | Unknown dependencies bằng 0? | Exception register |
+| **New use** | New Encrypt/Wrap stopped? | IAM, app metrics, last-use |
+| **Historical data** | Any remaining ciphertexts/object versions? | Data inventory |
+| **Wrapped DEKs** | Any EDKs remaining under KEK? | Dependency scan |
+| **Backups** | Any full/incremental snapshots in retention? | Backup catalog |
+| **WAL/CDC** | Any recovery/log archives remaining? | DB/data pipeline inventory |
+| **DR replicas** | Replicas/regions handled? | DR reconciliation |
+| **Recipients** | Partners/clients still holding wrappers or keys? | Distribution/contract evidence |
+| **Legal hold** | Any holds/eDiscovery? | Legal owner sign-off |
+| **Incident** | Key tied to forensics/compromise? | SOC/incident review |
+| **Recovery** | Alternate path tested? | Restore evidence |
+| **Migration** | Rewrap/re-encrypt finished and verified? | Migration report |
+| **Coverage** | All sources scanned? | Coverage snapshot |
+| **Unknowns** | Unknown dependencies equal to 0? | Exception register |
 | **Approvals** | Owner/data/security/custodian? | Approval records |
-| **Provider semantics** | Pending deletion/cancel/destroy hiểu đúng? | Provider procedure |
-| **Concurrency** | Stale writers/in-flight operations đã dừng? | Cutoff evidence |
-| **Audit** | Ceremony và provider operation có log? | Immutable audit reference |
-| **Post-check** | Provider state và app behavior đã verify? | Independent readback |
+| **Provider semantics** | Pending deletion/cancel/destroy understood? | Provider procedure |
+| **Concurrency** | Stale writers/in-flight operations stopped? | Cutoff evidence |
+| **Audit** | Ceremony and provider operations logged? | Immutable audit reference |
+| **Post-check** | Provider state and app behavior verified? | Independent readback |
 
-## 21. Negative tests và diễn tập
+## 21. Negative Tests and Drills
 
-Dùng **test keys và synthetic data** trong môi trường cô lập. Không thử destroy production key để chứng minh gate.
+Use **test keys and synthetic data** in isolated environments. Never test-destroy production keys to prove gates.
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected outcome |
 | --- | --- | --- |
-| Active ciphertext dependency | Một row còn dùng DEK-v1 | Gate chặn |
-| Historical object version | Active row mới nhưng old version còn | Gate chặn |
-| Backup dependency | Snapshot còn EDK-v1 | Gate chặn |
-| Incremental chain | Base backup cần key cũ | Gate chặn |
-| Legal hold | Một record đang hold | Gate chặn |
-| Unknown dependency | Một source inventory chưa scan | Coverage incomplete, chặn |
-| Recipient wrapper | Partner còn EDK cũ | Gate chặn hoặc approved exception |
-| Recovery blob | HSM backup blob còn phụ thuộc key | Gate chặn |
-| Replica lag | Region B chưa reconcile | Gate chặn |
-| Stale writer | Worker dùng cached old key sau cutoff | Detect/stop; không schedule deletion |
-| Alias confusion | Alias current trỏ key khác | Exact identity mismatch |
-| Material version mismatch | Version được yêu cầu không khớp | Reject |
-| Pending deletion | Provider mới schedule | Không báo destroyed |
-| Cancel window | Authorized cancellation được gọi | State/audit cập nhật đúng |
-| Provider deletion complete | Provider xác nhận final state | Chỉ lúc này mark verified |
-| Backup restore | Old generation cần decrypt | Restore phải pass trước destroy |
-| Rewrap only | EDK đổi nhưng DEK/ciphertext giữ | Không tính là data re-encryption |
-| Re-encrypt | New DEK/ciphertext được verify | Dependency cũ chỉ đóng sau full reconciliation |
-| Cache invalidation | App còn cached DEK | Cutoff test phát hiện |
-| Dual control | Thiếu approver/witness | Deny |
-| Approval scope mismatch | Approval cho key A nhưng request key B | Deny |
-| Audit unavailable | Không ghi được destruction event | Stop hoặc approved fallback |
-| Race new dependency | EDK tạo sau inventory snapshot | Final re-scan/gate chặn |
-| Partial inventory | Archive region không truy cập được | Coverage partial, chặn |
-| Key compromised | Incident hold đang mở | Route sang incident decision, không auto-destroy |
-| Key lost | Không còn key access nhưng dependency còn | Không gọi dependency-free |
-| Data owner missing | Không có owner xác nhận | Review required |
-| Backup retention expiry | Expiry date qua nhưng purge chưa xác minh | Chưa đóng dependency |
-| Legal hold released | Có release evidence | Chỉ đóng hold cụ thể |
-| Post-destroy application | App tiếp tục gọi key | Alert và incident review |
+| Active ciphertext dependency | One row still uses `DEK-v1` | Gate blocks |
+| Historical object version | Active row is new, yet old version remains | Gate blocks |
+| Backup dependency | Snapshot still holds `EDK-v1` | Gate blocks |
+| Incremental chain | Base backup needs old key | Gate blocks |
+| Legal hold | One record is on hold | Gate blocks |
+| Unknown dependency | One inventory source unscanned | Coverage incomplete; blocks |
+| Recipient wrapper | Partner still holds old EDK | Gate blocks or approved exception |
+| Recovery blob | HSM backup blob still depends on key | Gate blocks |
+| Replica lag | Region B not reconciled | Gate blocks |
+| Stale writer | Worker uses cached old key past cutoff | Detect/stop; do not schedule deletion |
+| Alias confusion | `current` alias points elsewhere | Exact identity mismatch |
+| Material version mismatch | Requested version does not match | Reject |
+| Pending deletion | Provider only scheduled | Do not report destroyed |
+| Cancel window | Authorized cancellation called | State/audit updated properly |
+| Provider deletion complete | Provider confirms final state | Only now mark verified |
+| Backup restore | Old generation needs decryption | Restore must pass prior to destruction |
+| Rewrap only | EDK changes while DEK/ciphertext stay | Do not count as data re-encryption |
+| Re-encrypt | New DEK/ciphertext verified | Old dependency closes only after full reconciliation |
+| Cache invalidation | App still caches DEK | Cutoff test detects |
+| Dual control | Missing approver/witness | Deny |
+| Approval scope mismatch | Approval for Key A, request for Key B | Deny |
+| Audit unavailable | Cannot log destruction event | Halt or approved fallback |
+| Race new dependency | EDK created after inventory snapshot | Final re-scan/gate blocks |
+| Partial inventory | Archive region unreachable | Coverage partial; blocks |
+| Key compromised | Incident hold open | Route to incident decision; no auto-destroy |
+| Key lost | Key access lost while dependencies remain | Do not call dependency-free |
+| Data owner missing | No owner confirmation | Review required |
+| Backup retention expiry | Expiry passed yet purge unverified | Do not close dependency |
+| Legal hold released | Release evidence exists | Close only specific hold |
+| Post-destroy application | App keeps calling key | Alert and incident review |
 
-### 21.1. PASS không chỉ là provider trả success
+### 21.1. PASS Is Not Just Provider Returning Success
 
-Cần xác minh:
-- Provider state cuối cùng.
-- Replicas/aliases/material versions theo semantics.
-- App không còn new-use calls.
-- Historical dependencies đã đóng.
-- Restore requirements được đáp ứng.
-- Audit/approvals có đầy đủ.
-- Destruction scope được mô tả chính xác.
+Must verify:
+- Final provider state.
+- Replicas/aliases/material versions per semantics.
+- Apps make zero new-use calls.
+- Historical dependencies closed.
+- Restore requirements satisfied.
+- Audits/approvals complete.
+- Destruction scope accurately described.
 
-### 21.2. Diễn tập phải bao gồm trường hợp fail
+### 21.2. Drills Must Include Failure Cases
 
-Test các tình huống inventory unavailable, owner không phản hồi, legal hold xuất hiện, provider deletion bị pending, cancel window, stale writer và replica mismatch. Gate phải **chặn an toàn**, không suy diễn thành pass.
+Test scenarios with unavailable inventories, unresponsive owners, emerging legal holds, pending provider deletions, cancel windows, stale writers, and replica mismatches. Gates must **fail safely**, never defaulting to pass.
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-Check Exercises
 
-**Câu 1.** Vì sao không được destroy key ngay khi hết cryptoperiod?
+**Q1.** Why shouldn't a key be destroyed immediately upon cryptoperiod expiry?
 
-**Gợi ý:** Cryptoperiod new-use có thể kết thúc trước historical decrypt/backup retention.
+**Hint:** The new-use cryptoperiod can end before historical decryption/backup retention.
 
-**Câu 2.** Active DB không còn EDK-v1. Đã đủ điều kiện destroy KEK-v1 chưa?
+**Q2.** The active DB has zero `EDK-v1` remaining. Is `KEK-v1` eligible for destruction?
 
-**Gợi ý:** Chưa; phải kiểm tra historical versions, backup, archive, DR, legal và recipients.
+**Hint:** Not yet; historical versions, backups, archives, DR, legal, and recipients must be checked.
 
-**Câu 3.** Disable key có đồng nghĩa key material đã destroy không?
+**Q3.** Does disabling a key mean key material was destroyed?
 
-**Gợi ý:** Không; provider semantics khác nhau.
+**Hint:** No; provider semantics differ.
 
-**Câu 4.** Pending deletion có được báo là destroyed không?
+**Q4.** Can pending deletion be reported as destroyed?
 
-**Gợi ý:** Không; phải chờ final provider state và verify.
+**Hint:** No; wait for final provider state and verify.
 
-**Câu 5.** Vì sao alias current không đủ để nhận diện key cần destroy?
+**Q5.** Why is the `current` alias insufficient to identify a key for destruction?
 
-**Gợi ý:** Alias có thể chuyển target; cần canonical resource/material version.
+**Hint:** Aliases can switch targets; canonical resource/material versions are needed.
 
-**Câu 6.** Một KEK bọc 1 triệu DEKs. Hủy KEK có thể gây hậu quả gì?
+**Q6.** A KEK wraps 1 million DEKs. What consequence can destroying the KEK cause?
 
-**Gợi ý:** Mất khả năng unwrap các EDK phụ thuộc, ảnh hưởng nhiều data objects/backups.
+**Hint:** Losing ability to unwrap dependent EDKs, affecting numerous data objects/backups.
 
-**Câu 7.** DEK có hai wrappers, một dưới KEK-v1 và một dưới KEK-v2. Có thể destroy KEK-v1 ngay không?
+**Q7.** A DEK has two wrappers: one under `KEK-v1` and one under `KEK-v2`. Can `KEK-v1` be destroyed immediately?
 
-**Gợi ý:** Chỉ khi mọi dependencies v1 đã đóng và wrapper v2 được xác minh cho mọi data/backup scope.
+**Hint:** Only once all `v1` dependencies close and wrapper `v2` is verified for all data/backup scopes.
 
-**Câu 8.** Rewrap DEK có làm thay đổi data ciphertext không?
+**Q8.** Does rewrapping a DEK alter data ciphertext?
 
-**Gợi ý:** Không, thường chỉ thay EDK/wrapping layer.
+**Hint:** No; usually only the EDK/wrapping layer changes.
 
-**Câu 9.** Re-encrypt có tự xóa ciphertext cũ trong backups không?
+**Q9.** Does re-encryption automatically delete old ciphertexts in backups?
 
-**Gợi ý:** Không; backup versions phải migrate/purge theo retention.
+**Hint:** No; backup versions must migrate/purge per retention.
 
-**Câu 10.** Legal hold đang mở. Key hết cryptoperiod thì có destroy được không?
+**Q10.** A legal hold is open. Can an expired-cryptoperiod key be destroyed?
 
-**Gợi ý:** Không tự động; cần legal owner xác nhận obligations và recovery requirements.
+**Hint:** Not automatically; legal owner confirmation of obligations and recovery needs is required.
 
-**Câu 11.** Backup full và incremental chain còn. Chỉ migrate backup mới nhất có đủ không?
+**Q11.** Full backups and incremental chains remain. Is migrating only the newest backup enough?
 
-**Gợi ý:** Không; phải hiểu base/chain dependencies và test restore.
+**Hint:** No; base/chain dependencies must be understood and restores tested.
 
-**Câu 12.** Replication có thay immutable backup không?
+**Q12.** Does replication replace immutable backups?
 
-**Gợi ý:** Không nhất thiết; delete/policy corruption có thể replicate.
+**Hint:** Not necessarily; deletes/policy corruption can replicate.
 
-**Câu 13.** Vì sao cần drain stale writers trước final inventory?
+**Q13.** Why drain stale writers before the final inventory?
 
-**Gợi ý:** Worker cache key cũ có thể tạo EDK mới sau scan.
+**Hint:** Workers caching old keys can create new EDKs after the scan.
 
-**Câu 14.** Inventory scan một region thất bại. Có thể ghi dependency count bằng 0 không?
+**Q14.** An inventory scan of one region failed. Can dependency count be recorded as 0?
 
-**Gợi ý:** Không; coverage partial/unknown phải chặn gate.
+**Hint:** No; partial/unknown coverage must block the gate.
 
-**Câu 15.** Một key bị compromise nhưng còn backup dependency. Có nên giữ nó hoạt động production decrypt-only?
+**Q15.** A key is compromised yet backup dependencies remain. Should it stay active in production as decrypt-only?
 
-**Gợi ý:** Không mặc định; cần incident containment và isolated recovery path nếu được duyệt.
+**Hint:** Not by default; incident containment and an approved isolated recovery path are needed.
 
-**Câu 16.** Key destroy có xóa plaintext export đã tải về không?
+**Q16.** Does key destruction delete downloaded plaintext exports?
 
-**Gợi ý:** Không; ngoài phạm vi key resource.
+**Hint:** No; outside key resource scope.
 
-**Câu 17.** Cryptographic erasure khác media sanitization thế nào?
+**Q17.** How does cryptographic erasure differ from media sanitization?
 
-**Gợi ý:** Một bên loại bỏ key paths, bên kia xử lý media chứa dữ liệu.
+**Hint:** One eliminates key paths; the other processes media storing data.
 
-**Câu 18.** Vì sao cần dual control khi destroy KEK?
+**Q18.** Why is dual control needed when destroying a KEK?
 
-**Gợi ý:** Giảm lỗi/insider risk và tạo kiểm soát độc lập.
+**Hint:** Reduces mistakes/insider risk and establishes independent control.
 
-**Câu 19.** Một query SQL trả 0 dependencies có đủ bằng chứng không?
+**Q19.** Is one SQL query returning 0 dependencies sufficient evidence?
 
-**Gợi ý:** Không nếu inventory không bao phủ mọi source.
+**Hint:** No if the inventory does not cover all sources.
 
-**Câu 20.** Destruction request cần gắn với những gì?
+**Q20.** What must a destruction request bind to?
 
-**Gợi ý:** Exact key identity, inventory snapshot, scope, approvals, provider operation và audit.
+**Hint:** Exact key identity, inventory snapshot, scope, approvals, provider operation, and audits.
 
-**Câu 21.** Nếu provider schedule deletion nhưng có cancel window, trạng thái báo cáo nên là gì?
+**Q21.** If the provider schedules deletion with a cancel window, what should the reported state be?
 
-**Gợi ý:** Pending/scheduled, chưa destroyed.
+**Hint:** Pending/scheduled, not yet destroyed.
 
-**Câu 22.** Một HSM recovery blob còn cần key backup domain. Điều đó ảnh hưởng destroy thế nào?
+**Q22.** An HSM recovery blob still needs a backup domain key. How does that impact destruction?
 
-**Gợi ý:** Backup domain/key vẫn là dependency và cần plan riêng.
+**Hint:** The backup domain/key remains a dependency requiring a separate plan.
 
-**Câu 23.** Vì sao không destroy private signing key chỉ vì cần verify signature lịch sử?
+**Q23.** Why shouldn't a private signing key be retained just to verify historical signatures?
 
-**Gợi ý:** Historical verification thường cần public key/certificate/timestamp evidence, không cần private signing key.
+**Hint:** Historical verification generally needs public keys/certificates/timestamp evidence, not the private signing key.
 
-**Câu 24.** Nếu partner đã unwrap DEK, xóa EDK bên mình có thu hồi key họ giữ không?
+**Q24.** If a partner already unwrapped a DEK, does deleting our EDK revoke their held key?
 
-**Gợi ý:** Không; cần recipient/contract lifecycle và có thể re-encrypt new data.
+**Hint:** No; recipient/contract lifecycle and possibly re-encrypting new data are needed.
 
-**Câu 25.** Khi nào một dependency có thể được đánh dấu PURGED_VERIFIED?
+**Q25.** When can a dependency be marked `PURGED_VERIFIED`?
 
-**Gợi ý:** Có evidence deletion/expiry thực tế theo storage/provider semantics, không chỉ tới ngày expiry.
+**Hint:** When actual deletion/expiry evidence exists per storage/provider semantics, not merely passing the expiry date.
 
-**Câu 26.** Vì sao cần kiểm tra key material version trước khi destroy?
+**Q26.** Why check key material version before destroying?
 
-**Gợi ý:** Một resource/family có thể có nhiều material versions; hủy nhầm version gây mất dữ liệu.
+**Hint:** One resource/family may hold multiple material versions; destroying the wrong version causes data loss.
 
-**Câu 27.** Nếu không thể migrate dữ liệu nhưng business muốn destroy key, xử lý thế nào?
+**Q27.** If data cannot be migrated yet business wants the key destroyed, how is it handled?
 
-**Gợi ý:** Đây là quyết định chấp nhận mất khả năng decrypt, cần owner/legal/security approval và ghi rõ hậu quả.
+**Hint:** This is a decision accepting loss of decryptability, requiring owner/legal/security approvals and explicit documentation of consequences.
 
-**Câu 28.** Có nên tự động destroy key khi dependency counter bằng 0?
+**Q28.** Should keys be auto-destroyed whenever a dependency counter hits 0?
 
-**Gợi ý:** Không; cần coverage, independent reconciliation, approvals và provider semantics.
+**Hint:** No; coverage, independent reconciliation, approvals, and provider semantics are needed.
 
-**Câu 29.** Một bản backup cũ còn retention nhưng không có người dùng hiện tại. Có thể bỏ qua không?
+**Q29.** An old backup remains within retention with no current users. Can it be ignored?
 
-**Gợi ý:** Không; backup vẫn là recovery dependency.
+**Hint:** No; backups remain recovery dependencies.
 
-**Câu 30.** Bằng chứng tối thiểu để tuyên bố key destruction hoàn tất?
+**Q30.** Minimum evidence to declare key destruction complete?
 
-**Gợi ý:** Dependency inventory đầy đủ, zero unresolved holds, approvals, provider final state, replica/post-check, audit và scope limitations.
+**Answer:** Complete dependency inventory, zero unresolved holds, approvals, provider final state, replica/post-checks, audits, and scope limitations.
 
-## 23. Ghi nhớ và tài liệu tham khảo
+## 23. Takeaways and References
 
-### 23.1. Mười nguyên tắc cốt lõi
+### 23.1. Ten Core Principles
 
-1. **Không destroy key còn cần decrypt, unwrap, verify hoặc restore dữ liệu** theo retention và business policy.
-2. **Hết cryptoperiod cho encrypt mới không tự động kết thúc historical decrypt requirement.**
-3. **Active DB không phải toàn bộ dependency graph.** Backups, archives, object versions, WAL/CDC, DR, legal holds và recipients đều có thể cần key cũ.
-4. **KEK và DEK có blast radius khác nhau.** Destroy KEK có thể làm nhiều wrapped DEKs không mở được.
-5. **Alias không phải canonical key identity.** Luôn ràng buộc quyết định với exact provider resource/material version.
-6. **Rewrap không thay data ciphertext; re-encrypt tạo ciphertext mới.** Chọn đúng migration và verify mọi backup versions.
-7. **Replication không mặc nhiên là backup độc lập.** Delete/policy corruption có thể lan sang replicas.
-8. **Destruction gate phải fail closed** khi coverage incomplete, unknown dependencies, legal hold hoặc approval thiếu.
-9. **Pending deletion không phải destroyed.** Chỉ báo hoàn tất sau khi provider final state và post-check được xác minh.
-10. **Key destruction không xóa plaintext/raw key copies ngoài trust boundary.** Báo cáo assurance phải nêu rõ phạm vi và giới hạn.
+1. **Never destroy a key still needed to decrypt, unwrap, verify, or restore data** per retention and business policy.
+2. **End of cryptoperiod for new encryption does not automatically end historical decryption requirements.**
+3. **Active DB is not the full dependency graph.** Backups, archives, object versions, WAL/CDC, DR, legal holds, and recipients may all still need old keys.
+4. **KEKs and DEKs have different blast radii.** Destroying a KEK can render many wrapped DEKs unopenable.
+5. **Aliases are not canonical key identities.** Always bind decisions to exact provider resource/material versions.
+6. **Rewrapping does not change data ciphertext; re-encryption creates new ciphertext.** Choose the right migration and verify all backup versions.
+7. **Replication is not inherently an independent backup.** Deletes/policy corruption can propagate to replicas.
+8. **Destruction gates must fail closed** when coverage is incomplete, unknown dependencies exist, or legal holds/approvals are missing.
+9. **Pending deletion is not destroyed.** Report complete only after provider final state and post-checks are verified.
+10. **Key destruction does not erase plaintext/raw key copies outside the trust boundary.** Assurance reports must state exact scope and limits.
 
-### 23.2. Tài liệu tham khảo
+### 23.2. References
 
-- **NIST SP 800-57 Part 1 — Recommendation for Key Management: General:** key states, cryptoperiod, archival, recovery, compromise và destruction.
-- **NIST SP 800-57 Part 2 — Best Practices for Key Management Organizations:** owner/custodian, policy, separation of duties và procedures.
-- **NIST SP 800-130 — A Framework for Designing Cryptographic Key Management Systems:** key hierarchy, lifecycle và CKMS dependency design.
-- **NIST SP 800-88 — Guidelines for Media Sanitization:** media sanitization và destruction assurance.
-- **NIST SP 800-34 — Contingency Planning Guide for Federal Information Systems:** backup/DR, recovery objectives và continuity.
-- **NIST SP 800-53 — Security and Privacy Controls:** backup, contingency, access control, audit, separation of duties.
+- **NIST SP 800-57 Part 1 — Recommendation for Key Management: General:** key states, cryptoperiods, archival, recovery, compromise, and destruction.
+- **NIST SP 800-57 Part 2 — Best Practices for Key Management Organizations:** owners/custodians, policy, separation of duties, and procedures.
+- **NIST SP 800-130 — A Framework for Designing Cryptographic Key Management Systems:** key hierarchies, lifecycles, and CKMS dependency design.
+- **NIST SP 800-88 — Guidelines for Media Sanitization:** media sanitization and destruction assurance.
+- **NIST SP 800-34 — Contingency Planning Guide for Federal Information Systems:** backup/DR, recovery objectives, and continuity.
+- **NIST SP 800-53 — Security and Privacy Controls:** backups, contingency, access control, auditing, separation of duties.
 - **FIPS 140-3 — Security Requirements for Cryptographic Modules:** cryptographic module/key management assurance.
-- **RFC 5116 — An Interface and Algorithms for Authenticated Encryption:** AEAD, nonce và integrity.
-- **RFC 3394 / RFC 5649 — AES Key Wrap:** key wrapping và dependency giữa KEK/DEK.
-- **OWASP Key Management Cheat Sheet:** key lifecycle, backup, archival, revocation, destruction và audit.
-- **OWASP Cryptographic Storage Cheat Sheet:** DEK/KEK, storage encryption và key protection.
-- **Java Platform SE JCA/JCE Documentation:** key APIs và provider semantics.
-- **Tài liệu KMS/HSM provider thực tế:** disable, schedule deletion, cancellation windows, material versions, replication, import và final destruction.
-- **Tài liệu backup/object storage/DB provider:** retention, object versioning, immutable backups, WAL/CDC, lifecycle expiry và restore evidence.
-- **Tài liệu legal hold/eDiscovery/business continuity của tổ chức:** retention obligations, approvals, RTO/RPO và destruction authorization.
+- **RFC 5116 — An Interface and Algorithms for Authenticated Encryption:** AEAD, nonces, and integrity.
+- **RFC 3394 / RFC 5649 — AES Key Wrap:** key wrapping and KEK/DEK dependencies.
+- **OWASP Key Management Cheat Sheet:** key lifecycle, backups, archival, revocation, destruction, and auditing.
+- **OWASP Cryptographic Storage Cheat Sheet:** DEK/KEK, storage encryption, and key protection.
+- **Java Platform SE JCA/JCE Documentation:** key APIs and provider semantics.
+- **Actual KMS/HSM provider documentation:** disable, schedule deletion, cancellation windows, material versions, replication, imports, and final destruction.
+- **Backup/object storage/DB provider documentation:** retention, object versioning, immutable backups, WAL/CDC, lifecycle expiry, and restore evidence.
+- **Organizational legal hold/eDiscovery/business continuity documentation:** retention obligations, approvals, RTO/RPO, and destruction authorization.
 
-**Lưu ý:** Ví dụ Java, SQL, số liệu và sơ đồ trong bài phục vụ học tập. Destruction thực tế phải dựa trên **provider-specific semantics, key custody policy, inventory coverage, data retention, legal hold, threat model và owner approvals**. Không chạy lệnh destroy production chỉ dựa trên một truy vấn hoặc một alias. Đây là nội dung STEP 4; QA chuyên môn và kiểm thử tích hợp thuộc giai đoạn tiếp theo.
-
-
+**Note:** Java, SQL, figures, and diagrams in this lesson serve educational purposes. Production destruction must rely on **provider-specific semantics, key custody policies, inventory coverage, data retention, legal holds, threat models, and owner approvals**. Never execute production destruction commands based solely on a single query or alias. This represents STEP 4 content; technical QA and integration testing belong to the next phase.

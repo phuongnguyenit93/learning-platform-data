@@ -1,37 +1,37 @@
-# Tenant resolution từ issuer và audience
+# Tenant Resolution from Issuer and Audience
 
-## Mục tiêu
+## Objectives
 
-Trong hệ thống **multi-tenant**, một API có thể phục vụ nhiều tổ chức (tenant) nhưng phải giữ ranh giới xác thực, phân quyền và dữ liệu giữa các tổ chức. Sau bài này, bạn có thể:
+In a **multi-tenant** system, a single API can serve multiple organizations (tenants) while maintaining authentication, authorization, and data boundaries between them. After this lesson, you will be able to:
 
-- Giải thích vai trò của hai claim JWT: **issuer** (`iss`) và **audience** (`aud`), và vì sao từng claim riêng lẻ không luôn xác định được tenant.
-- Thiết kế chính sách ánh xạ issuer/audience sang tenant cho access token của OAuth 2.0/OIDC.
-- Phân biệt **chọn cấu hình xác thực** bằng thông tin chưa tin cậy với **xác định tenant đã xác thực** sau khi kiểm tra token.
-- Phát hiện các lỗi dẫn đến chấp nhận token sai tenant, sai API, sai loại token hoặc sai nhà phát hành.
-- Áp dụng tenant context nhất quán từ bước xác thực đến truy vấn dữ liệu và kiểm thử.
+- Explain the roles of two JWT claims: **issuer** (`iss`) and **audience** (`aud`), and why neither claim alone always determines the tenant.
+- Design issuer/audience-to-tenant mapping policies for OAuth 2.0/OIDC access tokens.
+- Distinguish **selecting a validation configuration** using untrusted hints from **establishing a verified tenant** after token validation.
+- Identify flaws that lead to accepting tokens for the wrong tenant, wrong API, wrong token type, or wrong issuer.
+- Apply a consistent tenant context from authentication through data queries and testing.
 
-Bài học thuộc module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`: ngoài JWT, các nguyên tắc về access token, opaque token, claims, scope, audience, thu hồi và chống đánh cắp/phát lại vẫn áp dụng khi triển khai nhiều tenant.
+This lesson belongs to module `SECURITY_TOKEN_SECURITY_FUNDAMENTALS`: beyond JWTs, the principles of access tokens, opaque tokens, claims, scopes, audiences, revocation, and theft/replay protection still apply in multi-tenant deployments.
 
-## 1. Bài toán: API cần biết token thuộc tenant nào
+## 1. The Problem: The API Needs to Know Which Tenant a Token Belongs To
 
-Giả sử dịch vụ `orders-api` phục vụ hai công ty **Acme** và **Beta**:
+Suppose the `orders-api` service serves two companies, **Acme** and **Beta**:
 
-- `acme.example.com` và `beta.example.com` định tuyến yêu cầu đến cùng cụm API.
-- Mỗi công ty có người dùng, quyền hạn, đơn hàng và cấu hình riêng.
-- API nhận `Authorization: Bearer <access_token>` và phải xác định **tenant nào được phép sử dụng token đó**, trước khi truy cập dữ liệu.
+- `acme.example.com` and `beta.example.com` route requests to the same API cluster.
+- Each company has its own users, permissions, orders, and configurations.
+- The API receives `Authorization: Bearer <access_token>` and must determine **which tenant is permitted to use that token** before accessing data.
 
-Các câu hỏi phải được giải quyết độc lập:
+These questions must be resolved independently:
 
-1. **Ai phát hành token?** — Claim `iss`.
-2. **Token được phát hành cho dịch vụ nhận nào?** — Claim `aud`.
-3. **Token gắn với tenant nào?** — Có thể suy ra bằng cấu hình issuer/audience hoặc cần thêm tenant claim đã xác thực.
-4. **Chủ thể có quyền thực hiện hành động trên tenant đó không?** — Kiểm tra scope, role, quan hệ thành viên và chính sách dữ liệu.
+1. **Who issued the token?** — Claim `iss`.
+2. **Which receiving service was the token issued for?** — Claim `aud`.
+3. **Which tenant is the token bound to?** — May be inferred from issuer/audience configuration or require an additional verified tenant claim.
+4. **Does the subject have permission to perform the action in that tenant?** — Check scopes, roles, membership relations, and data policies.
 
-Một token có chữ ký hợp lệ chưa đủ để cho phép truy cập dữ liệu tenant. Token còn phải đúng **nhà phát hành**, **dịch vụ nhận**, **tenant** và **quyền thực hiện thao tác**.
+A token with a valid signature is insufficient to grant access to tenant data. The token must also match the **issuer**, **intended service**, **tenant**, and **operation permissions**.
 
-## 2. Hiểu chính xác `iss` và `aud`
+## 2. Understanding `iss` and `aud` Precisely
 
-Ví dụ payload JWT minh họa (chỉ là phần claims, không phải token hoàn chỉnh):
+Illustrative JWT payload example (claims portion only, not a complete token):
 
 ~~~json
 {
@@ -44,126 +44,126 @@ Ví dụ payload JWT minh họa (chỉ là phần claims, không phải token ho
 }
 ~~~
 
-| Claim | Ý nghĩa | Điều **không** được suy luận |
+| Claim | Meaning | What Must **Not** Be Inferred |
 | --- | --- | --- |
-| `iss` (issuer) | Định danh nhà phát hành có trách nhiệm ký/phát hành token; thường là một URL/URI chính xác | Không mặc định bằng tenant ID; cùng issuer có thể phục vụ nhiều tenant |
-| `aud` (audience) | Một hoặc nhiều định danh của bên nhận token; API phải thấy audience mà nó chấp nhận | Không mặc định là người dùng, tenant hoặc client đang gọi |
-| `sub` (subject) | Định danh chủ thể trong ngữ cảnh issuer | Không bảo đảm duy nhất giữa các issuer; không thay thế tenant |
-| `scope` / `roles` | Quyền hoặc phạm vi đã được cấp theo ngữ nghĩa của hệ thống phát hành | Không thay thế kiểm tra `aud`, tenant hoặc quyền trên bản ghi |
-| `tid` / `tenant_id` | Claim chuyên biệt mà một số nhà cung cấp dùng để biểu thị tenant | Không có ở mọi nhà cung cấp và **chỉ đáng tin sau khi xác thực token** |
-| `azp` / `client_id` | Có thể mô tả ứng dụng được ủy quyền hoặc client trong một số profile | Không phải bản thay thế cho `aud` của resource server |
+| `iss` (issuer) | Identifier of the authority responsible for signing/issuing the token; usually an exact URL/URI | Not equal to tenant ID by default; the same issuer can serve multiple tenants |
+| `aud` (audience) | One or more identifiers of the token's intended recipient; the API must see an audience it accepts | Not the user, tenant, or calling client by default |
+| `sub` (subject) | Subject identifier within the issuer's context | Not guaranteed unique across issuers; does not replace tenant |
+| `scope` / `roles` | Granted permissions or scopes per the issuing system's semantics | Does not replace checking `aud`, tenant, or record-level permissions |
+| `tid` / `tenant_id` | Specialized claim some providers use to denote a tenant | Not present in all providers and **only trustworthy after token validation** |
+| `azp` / `client_id` | May describe the authorized party or client in certain profiles | Not a substitute for the resource server's `aud` |
 
-Lưu ý:
+Notes:
 
-- Theo biểu diễn JWT, `aud` có thể là **chuỗi** hoặc **mảng chuỗi**; thư viện JWT nên chuẩn hóa thành tập hợp để đối chiếu.
-- So khớp `iss` theo **giá trị chính xác đã đăng ký**. Không dùng `startsWith` kiểu `https://login.example.test/` hoặc tự ghép URL từ giá trị không tin cậy.
-- Claim trong payload có thể bị bất kỳ ai đọc và sửa trước khi ký/xác minh. **Đọc được claim chưa có nghĩa claim đáng tin.**
-- Chữ ký hợp lệ chứng minh token được ký bằng một khóa được chấp nhận, nhưng vẫn cần kiểm tra rằng **khóa đó thuộc đúng issuer được tin cậy**.
+- According to the JWT specification, `aud` can be a **string** or an **array of strings**; JWT libraries should normalize it to a set for matching.
+- Match `iss` by its **exact registered value**. Never use `startsWith` like `https://login.example.test/` or construct URLs from untrusted values.
+- Payload claims can be read and altered by anyone before signing/verification. **Being able to read a claim does not make it trustworthy.**
+- A valid signature proves the token was signed by an accepted key, but you must still verify that **the key belongs to the trusted issuer**.
 
-### ID token khác access token
+### ID Tokens Differ from Access Tokens
 
-Trong OIDC, **ID token** chủ yếu hướng đến ứng dụng client (audience thường là client ID) để xác nhận sự kiện đăng nhập. **Access token** dành cho resource server/API. Không dùng ID token làm bearer access token chỉ vì JWT có `sub`, `iss` và chữ ký hợp lệ. Resource server phải kiểm tra loại token/profile được chấp nhận và audience của chính API. Với profile JWT access token có claim hay header nhận diện loại token, áp dụng ràng buộc đó theo hợp đồng với nhà phát hành.
+In OIDC, an **ID token** is primarily targeted at the client application (the audience is typically the client ID) to confirm a login event. An **access token** is meant for resource servers/APIs. Never use an ID token as a bearer access token just because the JWT has `sub`, `iss`, and a valid signature. The resource server must check the accepted token type/profile and the API's own audience. When an access token profile includes a type claim or header, enforce that constraint per the issuer contract.
 
-## 3. Bốn mô hình ánh xạ issuer/audience → tenant
+## 3. Four Models for Mapping Issuer/Audience → Tenant
 
-Không tồn tại một công thức duy nhất áp dụng cho mọi hệ thống OAuth 2.0/OIDC. Thiết kế tenant resolution phụ thuộc vào cách identity provider (IdP) phát hành token.
+There is no single formula applicable to every OAuth 2.0/OIDC system. Tenant resolution design depends on how the identity provider (IdP) issues tokens.
 
-### Mô hình A — Issuer riêng cho từng tenant, audience API dùng chung
+### Model A — Dedicated Issuer per Tenant, Shared API Audience
 
 | Tenant | `iss` | `aud` |
 | --- | --- | --- |
 | Acme | `https://login.example.test/realms/acme` | `orders-api` |
 | Beta | `https://login.example.test/realms/beta` | `orders-api` |
 
-Nếu issuer được ràng buộc duy nhất với tenant, chính sách có thể ánh xạ:
+If the issuer is uniquely bound to a tenant, the policy can map:
 
 ~~~text
-(iss = realms/acme, aud chứa orders-api) → tenant = acme
-(iss = realms/beta, aud chứa orders-api) → tenant = beta
+(iss = realms/acme, aud contains orders-api) → tenant = acme
+(iss = realms/beta, aud contains orders-api) → tenant = beta
 ~~~
 
-**Điều kiện:** Cả hai issuer phải nằm trong allowlist và được kiểm tra chữ ký/issuer/audience độc lập. Không lấy phần cuối đường dẫn URL `/realms/acme` làm tenant ID bằng cách cắt chuỗi tùy ý.
+**Condition:** Both issuers must be in an allowlist and undergo independent signature/issuer/audience verification. Never extract the last path segment of `/realms/acme` as a tenant ID through arbitrary string splitting.
 
-### Mô hình B — Issuer chung, audience riêng theo tenant
+### Model B — Shared Issuer, Tenant-Specific Audience
 
 | Tenant | `iss` | `aud` |
 | --- | --- | --- |
 | Acme | `https://login.example.test` | `orders-api-acme` |
 | Beta | `https://login.example.test` | `orders-api-beta` |
 
-Audience được cấu hình để đại diện duy nhất cho tài nguyên của tenant, nên cặp `(iss, aud)` có thể chỉ ra tenant. Tuy vậy, audience thường đại diện cho **API**, nên phải chủ động thiết kế quy ước này; không tự coi mọi giá trị `aud` là tenant ID.
+Audiences are configured to uniquely represent a tenant's resources, so the `(iss, aud)` pair can identify the tenant. However, audience usually represents the **API**, so this convention must be deliberately designed; never assume every `aud` value is a tenant ID.
 
-### Mô hình C — Issuer và audience đều phân biệt theo tenant
+### Model C — Both Issuer and Audience Distinguished by Tenant
 
-Ví dụ Acme có issuer `realms/acme` và audience `orders-api-acme`; Beta có issuer `realms/beta` và audience `orders-api-beta`.
+For example, Acme has issuer `realms/acme` and audience `orders-api-acme`; Beta has issuer `realms/beta` and audience `orders-api-beta`.
 
-Khi đó ánh xạ dùng **cặp đầy đủ** `(iss, aud)`. Token có issuer Acme nhưng audience Beta phải bị từ chối, dù cả hai giá trị riêng lẻ đều tồn tại trong allowlist.
+Here, the mapping uses the **full tuple** `(iss, aud)`. A token with Acme's issuer and Beta's audience must be rejected, even though both individual values exist in the allowlist.
 
-### Mô hình D — Issuer và audience đều dùng chung
+### Model D — Shared Issuer and Shared Audience
 
 ~~~text
 Acme: iss = https://login.example.test; aud = orders-api
 Beta: iss = https://login.example.test; aud = orders-api
 ~~~
 
-Cặp `(iss, aud)` **không đủ thông tin** để phân biệt Acme và Beta. Hệ thống cần thêm thông tin đã xác thực, chẳng hạn:
+The `(iss, aud)` pair **lacks sufficient information** to distinguish Acme from Beta. The system needs additional verified information, such as:
 
-- Claim `tid` / `tenant_id` do issuer đáng tin phát hành theo một hợp đồng đã định nghĩa;
-- Quan hệ thành viên `(issuer, subject) → tenant` lưu ở phía server;
-- Cơ chế chọn organization của nhà cung cấp, được kiểm tra lại với token và quyền thành viên.
+- A `tid` / `tenant_id` claim issued by a trusted issuer under a defined contract;
+- Server-side membership relations `(issuer, subject) → tenant`;
+- The provider's organization-selection mechanism, re-verified against the token and membership permissions.
 
-Nếu một người dùng là thành viên của nhiều tenant, token có thể không chỉ ra tenant đang hoạt động. Khi ấy, hostname/path hoặc lựa chọn tenant trong request chỉ nêu **tenant được yêu cầu**; server phải kiểm tra chủ thể đã xác thực có quyền làm việc trong tenant đó. Không được chọn một tenant bất kỳ khi có nhiều kết quả khớp.
+If a user is a member of multiple tenants, the token might not specify the active tenant. In that case, the hostname/path or tenant selection in the request only states the **requested tenant**; the server must verify the authenticated subject has permission to work in that tenant. Never pick an arbitrary tenant when multiple matches exist.
 
-## 4. Ranh giới tin cậy: dùng claim chưa xác thực để định tuyến, không để cấp quyền
+## 4. Trust Boundary: Use Unverified Claims for Routing, Not Authorization
 
-Một resource server multi-tenant thường cần đọc sơ bộ `iss` để biết nên dùng bộ khóa và chính sách xác thực nào. Đây là một **gợi ý định tuyến chưa tin cậy**, bởi client có thể tự sửa payload JWT.
+A multi-tenant resource server often needs a preliminary read of `iss` to know which key set and validation policy to apply. This is an **untrusted routing hint**, because a client can modify the JWT payload.
 
 ~~~mermaid
 flowchart TD
-    A["Nhận Bearer access token"] --> B["Đọc gợi ý iss chưa xác thực"]
-    B --> C{"Issuer có trong allowlist?"}
-    C -- "Không" --> X["401: Từ chối token"]
-    C -- "Có" --> D["Chọn cấu hình xác thực cố định của issuer"]
-    D --> E["Kiểm tra chữ ký, thuật toán, iss, thời gian, loại token"]
-    E --> F{"Token hợp lệ?"}
-    F -- "Không" --> X
-    F -- "Có" --> G["Đối chiếu aud với API và chính sách tenant"]
-    G --> H{"Có đúng một tenant hợp lệ?"}
-    H -- "Không" --> X
-    H -- "Có" --> I["Đối chiếu tenant được yêu cầu và quyền truy cập"]
-    I --> J{"Đủ quyền?"}
-    J -- "Không" --> Y["403/404: Từ chối thao tác"]
-    J -- "Có" --> K["Thiết lập tenant context đã xác thực"]
-    K --> L["Truy vấn dữ liệu có ràng buộc tenant"]
+    A["Receive Bearer access token"] --> B["Read unverified iss hint"]
+    B --> C{"Is issuer in allowlist?"}
+    C -- "No" --> X["401: Reject token"]
+    C -- "Yes" --> D["Select fixed validation config for issuer"]
+    D --> E["Verify signature, algorithm, iss, timestamps, token type"]
+    E --> F{"Token valid?"}
+    F -- "No" --> X
+    F -- "Yes" --> G["Match aud against API and tenant policy"]
+    G --> H{"Exactly one valid tenant?"}
+    H -- "No" --> X
+    H -- "Yes" --> I["Compare requested tenant and check access permissions"]
+    I --> J{"Authorized?"}
+    J -- "No" --> Y["403/404: Deny operation"]
+    J -- "Yes" --> K["Establish verified tenant context"]
+    K --> L["Query data with tenant constraint"]
 ~~~
 
-Các kiểm tra cốt lõi:
+Core checks:
 
-1. **Issuer allowlist:** Chỉ chấp nhận issuer được quản trị viên đăng ký; dùng so khớp chính xác và cấu hình tin cậy phía server.
-2. **Khóa và thuật toán:** Xác minh chữ ký bằng khóa từ JWKS/metadata đã cấu hình của issuer đó; giới hạn thuật toán được chấp nhận. Không tin URL `jku`/`x5u` do token tự chỉ định hoặc chấp nhận `alg=none`.
-3. **Các claims bắt buộc:** Đối chiếu `iss` chính xác; `exp` và `nbf` (nếu có) với thời gian server, độ lệch đồng hồ nhỏ theo chính sách; kiểm tra `iat` và các ràng buộc vòng đời khi profile yêu cầu.
-4. **Audience và loại token:** Audience phải chứa định danh **API hiện tại** được cho phép trong chính sách; token phải đúng loại mà API nhận.
-5. **Tenant mapping:** Tìm tenant từ dữ liệu **đã xác thực** và registry tin cậy. Kết quả phải rõ ràng; không khớp hoặc khớp nhiều tenant mà không có cơ chế chọn/ủy quyền hợp lệ đều bị từ chối.
-6. **Authorization:** Kiểm tra scope, role và quyền trên tài nguyên trong đúng tenant. Tenant resolution không tự cấp quyền đọc/ghi.
+1. **Issuer allowlist:** Accept only administrator-registered issuers; use exact matching and server-side trust configurations.
+2. **Keys and algorithms:** Verify signatures using keys from the configured JWKS/metadata for that issuer; restrict accepted algorithms. Never trust `jku`/`x5u` URLs self-specified by the token or accept `alg=none`.
+3. **Required claims:** Match `iss` exactly; check `exp` and `nbf` (if present) against server time with a small policy-defined clock skew; check `iat` and lifecycle constraints when required by the profile.
+4. **Audience and token type:** Audience must contain the **current API** identifier allowed by policy; the token must be of the type accepted by the API.
+5. **Tenant mapping:** Resolve the tenant from **verified** data and a trusted registry. The result must be unambiguous; no match or multiple matches without a valid selection/delegation mechanism must be rejected.
+6. **Authorization:** Check scope, role, and resource permissions within the right tenant. Tenant resolution does not automatically grant read/write permissions.
 
-**Thứ tự quan trọng:** Có thể dùng `iss` chưa xác thực để *tra cứu một cấu hình có sẵn*, nhưng chỉ sau khi xác thực đầy đủ mới được dùng claims để *kết luận tenant và danh tính*. Đặc biệt không tải JWKS tùy ý từ URL lấy trực tiếp trong token hoặc xây endpoint discovery từ issuer chưa được cho phép, vì dễ gây SSRF và trust confusion.
+**Order matters:** An unverified `iss` may be used to *look up a preconfigured trust entry*, but only after full verification may claims be used to *conclude tenant and identity*. Specifically, never fetch JWKS arbitrarily from a URL taken directly from a token or build discovery endpoints from an unapproved issuer, as this risks SSRF and trust confusion.
 
-## 5. Thiết kế registry và thuật toán xác định tenant
+## 5. Designing the Registry and Tenant Resolution Algorithm
 
-Một registry do server quản lý có thể chứa:
+A server-managed registry may store:
 
-| Trường cấu hình | Ví dụ | Vai trò |
+| Configuration Field | Example | Role |
 | --- | --- | --- |
-| `tenantId` | `acme` | Khóa tenant nội bộ dùng cho phân vùng dữ liệu |
-| `issuer` | `https://login.example.test/realms/acme` | Issuer chính xác đã được tin cậy |
-| `acceptedAudiences` | `["orders-api"]` | Audience được phép cho API/tenant |
-| `providerTenantId` | `acme-idp-id` hoặc rỗng | Điều kiện bổ sung nếu issuer/audience dùng chung |
-| `jwks/discovery` | Endpoint cấu hình từ issuer tin cậy | Nguồn khóa xác minh có cache/rotation |
-| `acceptedAlgorithms` | Ví dụ `RS256` | Danh sách thuật toán cụ thể theo nhà phát hành |
+| `tenantId` | `acme` | Internal tenant key used for data partitioning |
+| `issuer` | `https://login.example.test/realms/acme` | Exact trusted issuer |
+| `acceptedAudiences` | `["orders-api"]` | Permitted audiences for the API/tenant |
+| `providerTenantId` | `acme-idp-id` or empty | Additional condition if issuer/audience are shared |
+| `jwks/discovery` | Configured endpoint from trusted issuer | Verification key source with caching/rotation |
+| `acceptedAlgorithms` | E.g., `RS256` | Issuer-specific list of allowed algorithms |
 
-Tùy cách tích hợp, registry có thể lưu cấu hình issuer riêng, cấu hình resource audience riêng và ánh xạ tenant. Điểm quyết định là **mọi lựa chọn phải xuất phát từ cấu hình tin cậy**, không tạo tenant hoặc issuer mới chỉ vì token yêu cầu.
+Depending on integration style, the registry can store issuer configs, resource audience configs, and tenant mappings separately. The decisive rule is that **every choice must originate from a trusted configuration**, never creating a new tenant or issuer simply because a token asks for it.
 
-### Thuật toán mức khái niệm
+### Conceptual Algorithm
 
 ~~~text
 authenticate(request, bearerToken):
@@ -189,7 +189,7 @@ authenticate(request, bearerToken):
         and tenant.additionalClaimsMatch(verified)
     )
     if candidates.size != 1:
-        reject 401  // không được tự chọn tenant đầu tiên
+        reject 401  // must not pick the first tenant automatically
 
     tenant = candidates.only()
     if !resourceServer.acceptsAudience(verified.aud, tenant):
@@ -206,18 +206,18 @@ authenticate(request, bearerToken):
     return AuthenticatedTenantContext(tenant.id, verified.subject)
 ~~~
 
-Ở mô hình D, `additionalClaimsMatch` chỉ được xét **sau** khi `verified` đã qua bước xác thực. Nếu người dùng hợp lệ với nhiều tenant và phải chọn tenant tại request, thuật toán cần mở rộng để kiểm tra membership thay vì bắt buộc token gắn một tenant; sự lựa chọn của client không được thay thế phép kiểm tra quyền.
+In Model D, `additionalClaimsMatch` is evaluated only **after** `verified` passes validation. If a user is valid across multiple tenants and must choose a tenant per request, the algorithm should be extended to verify membership rather than requiring a single-tenant token; client choice must never replace authorization checks.
 
-### Ví dụ Java: kiểm tra ánh xạ sau khi JWT đã được xác minh
+### Java Example: Checking Mapping After JWT Verification
 
-Đoạn dưới minh họa lớp resolver ở **tầng sau JwtDecoder/AuthenticationManager**. Giả định decoder đã xác minh chữ ký, issuer, thời hạn, đúng loại access token và audience theo cấu hình. Các điều kiện bổ sung ở đây bảo vệ tenant routing; đoạn mã không tự thực hiện giải mã/xác minh JWT.
+The snippet below illustrates a resolver layer **downstream of JwtDecoder/AuthenticationManager**. It assumes the decoder has already verified the signature, issuer, expiration, access token type, and configured audiences. The additional checks here guard tenant routing; the snippet does not perform JWT decoding/verification itself.
 
 ~~~java
 record TenantPolicy(
     String tenantId,
     String issuer,
     Set<String> audiences,
-    String providerTenantId  // null nếu issuer/audience đã đủ phân biệt
+    String providerTenantId  // null if issuer/audience alone distinguishes it
 ) {}
 
 String resolveTenant(
@@ -249,13 +249,13 @@ String resolveTenant(
 }
 ~~~
 
-Trong Spring Security, `Jwt` là đối tượng claims sau khi `JwtDecoder` xác thực; cần cấu hình `OAuth2TokenValidator<Jwt>` để kiểm tra issuer và audience tương ứng. Ở hệ thống thật, `providerTenantId` và tên claim phải khớp đúng tài liệu IdP, còn quyền thành viên/role/scopes cần được đánh giá thêm trước khi cho truy cập dữ liệu.
+In Spring Security, `Jwt` represents the claims object after `JwtDecoder` validation; an `OAuth2TokenValidator<Jwt>` must be configured to validate the corresponding issuer and audience. In production systems, `providerTenantId` and claim names must match the IdP documentation accurately, and memberships/roles/scopes must still be evaluated before allowing data access.
 
-**Lưu ý về trường hợp nhiều audience:** Nếu token liệt kê nhiều audience, hãy kiểm tra audience hợp lệ của API. Không suy ra tenant từ phần tử đầu tiên của mảng `aud` hoặc từ thứ tự trong danh sách. Nếu nhiều chính sách tenant cùng khớp, cần quy tắc bổ sung đã được xác thực hoặc từ chối vì mơ hồ.
+**Note on multiple audiences:** If a token lists multiple audiences, validate the API's permitted audience. Do not infer the tenant from the first element of the `aud` array or from list ordering. If multiple tenant policies match, require an additional verified rule or reject for ambiguity.
 
-## 6. Đối chiếu tenant trong request và cô lập dữ liệu
+## 6. Matching Request Tenant and Isolating Data
 
-Ngay cả khi token đã được gắn tenant `acme`, người gọi vẫn có thể gửi:
+Even when a token is bound to tenant `acme`, a caller can still send:
 
 ~~~http
 GET /tenants/beta/orders/123 HTTP/1.1
@@ -263,15 +263,15 @@ Host: api.example.test
 Authorization: Bearer <token-for-acme>
 ~~~
 
-Nếu hệ thống chỉ kiểm tra token hợp lệ và scope `orders:read`, rồi lấy `beta` trực tiếp từ path để truy vấn, nó có thể cho phép **cross-tenant data access**.
+If the system only checks that the token is valid and has scope `orders:read`, and then takes `beta` directly from the path for querying, it can permit **cross-tenant data access**.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Authenticated tenant:** tenant đã được xác định từ token hợp lệ, registry và kiểm tra quyền.
-- **Requested tenant:** tenant mà URL, hostname hoặc header của request yêu cầu.
-- **Data tenant:** tenant ID bắt buộc dùng trong điều kiện tìm kiếm, cache key, message, audit và truy vấn database.
+- **Authenticated tenant:** the tenant resolved from a valid token, registry, and permission checks.
+- **Requested tenant:** the tenant asked for by the request URL, hostname, or header.
+- **Data tenant:** the mandatory tenant ID used in search predicates, cache keys, messages, audits, and database queries.
 
-Thông thường, `requestedTenant` phải khớp `authenticatedTenant` hoặc được chấp nhận thông qua một chính sách chuyển tenant được kiểm soát rõ ràng. Mọi truy vấn dữ liệu cần gắn tenant ID đã được cấp quyền, ví dụ:
+Normally, `requestedTenant` must match `authenticatedTenant` or be approved via an explicitly controlled tenant-switching policy. Every data query must bind the authorized tenant ID, for example:
 
 ~~~sql
 SELECT id, total_amount
@@ -280,85 +280,85 @@ WHERE tenant_id = :authenticated_tenant_id
   AND id = :order_id;
 ~~~
 
-Không nên chỉ lọc `id = :order_id` rồi tin rằng mỗi ID luôn độc nhất toàn hệ thống. Với mô hình quản lý nhiều tổ chức, nếu quyền cho phép người dùng đổi tenant, hãy xác lập **tenant context cho mỗi request** sau phép kiểm tra membership và dùng nó thống nhất đến persistence layer. Không để tenant context của request trước rò rỉ qua thread pool, asynchronous job hoặc cache.
+Do not filter solely by `id = :order_id` and assume every ID is globally unique. In multi-organization setups, if permissions allow a user to switch tenants, establish a **per-request tenant context** after checking membership and use it consistently down to the persistence layer. Prevent the previous request's tenant context from leaking across thread pools, asynchronous jobs, or caches.
 
-## 7. Những lỗi bảo mật thường gặp
+## 7. Common Security Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Chấp nhận mọi issuer miễn chữ ký xác minh được với một khóa nào đó | Token từ IdP không được phép có thể được chấp nhận | Registry issuer allowlist; khóa và chính sách gắn với đúng issuer |
-| Dùng `iss` chưa xác minh để tải JWKS động | SSRF, tin nhầm khóa/issuer, tiêu tốn tài nguyên | Tra issuer chính xác trong allowlist trước khi lấy JWKS đã cấu hình |
-| Chỉ kiểm tra `iss`, bỏ qua `aud` | Token dành cho API khác bị sử dụng tại orders-api | Audience validator dành riêng cho resource server |
-| Chỉ kiểm tra `aud`, bỏ qua `iss` | Chấp nhận token từ issuer ngoài chính sách | Xác minh chữ ký và issuer theo cùng trust configuration |
-| Ghép issuer Acme với audience Beta nhưng kiểm tra từng danh sách độc lập | Token trộn tenant có thể vượt qua xác thực | Kiểm tra **cặp/quan hệ** `(issuer, audience, tenant)` hợp lệ |
-| Tin `tid` hoặc `X-Tenant-ID` trước khi xác thực | Giả mạo tenant hoặc truy cập chéo | Dùng claim đã xác minh; kiểm tra header/path như thông tin yêu cầu |
-| Dùng ID token làm access token | Token dành cho client bị sử dụng tại API | Ràng buộc token type/profile và audience API |
-| Gán tenant đầu tiên khi nhiều policy khớp | Quyền và dữ liệu có thể rơi vào tenant sai | Từ chối ambiguous mapping hoặc yêu cầu lựa chọn + kiểm tra membership |
-| Chỉ dựa vào tenant context ở gateway | Microservice sau gateway có thể bỏ qua hoặc nhận header giả | Mỗi trust boundary xác minh context hoặc dùng cơ chế truyền danh tính đáng tin |
-| Cache khóa theo `sub` đơn lẻ | Đụng định danh giữa issuer/tenant khác nhau | Khóa cache ít nhất theo issuer, tenant và subject khi phù hợp |
+| Accepting any issuer as long as the signature verifies with some key | Tokens from unauthorized IdPs may be accepted | Issuer allowlist registry; bind keys and policies to the specific issuer |
+| Using unverified `iss` to fetch JWKS dynamically | SSRF, trusting wrong keys/issuers, resource exhaustion | Look up exact issuer in allowlist before retrieving configured JWKS |
+| Checking only `iss`, ignoring `aud` | Token meant for another API accepted at orders-api | Audience validator dedicated to the resource server |
+| Checking only `aud`, ignoring `iss` | Accepting tokens from out-of-policy issuers | Verify signature and issuer under the same trust configuration |
+| Mixing Acme issuer with Beta audience when checking each list independently | Cross-tenant token can bypass validation | Validate the valid **tuple/relationship** `(issuer, audience, tenant)` |
+| Trusting `tid` or `X-Tenant-ID` before validation | Tenant spoofing or cross-tenant access | Use verified claims; treat header/path as requested input |
+| Using an ID token as an access token | Client-targeted token used at an API | Enforce token type/profile and API audience |
+| Picking the first tenant when multiple policies match | Permissions and data may fall into the wrong tenant | Reject ambiguous mappings or require selection + membership check |
+| Relying solely on gateway tenant context | Microservices behind gateway may bypass or receive forged headers | Every trust boundary verifies context or uses trusted identity propagation |
+| Keying cache by `sub` alone | Identifier collisions across different issuers/tenants | Key cache at least by issuer, tenant, and subject where appropriate |
 
-### Confused deputy và token substitution
+### Confused Deputy and Token Substitution
 
-Một API có thể trở thành **confused deputy** nếu dùng quyền truy cập dữ liệu của chính nó để phục vụ một token hợp lệ nhưng được phát hành cho API/tenant khác. Kiểm tra chữ ký không ngăn được tình huống này; cần ràng buộc `aud`, `iss`, tenant và scope/role theo cùng policy. Không dùng một token từ tenant A để gọi tài nguyên tenant B khi chưa có quy trình ủy quyền hoặc token exchange rõ ràng.
+An API can become a **confused deputy** if it uses its own data access privileges to serve a valid token issued for a different API/tenant. Signature verification does not prevent this scenario; `aud`, `iss`, tenant, and scope/role must be bound under the same policy. Never use a token from tenant A to access tenant B resources without an explicit delegation or token exchange flow.
 
-### Đánh cắp và phát lại token
+### Token Theft and Replay
 
-Tenant resolution ngăn sử dụng token sai tenant, nhưng **không tự ngăn được token bị đánh cắp**. Với access token dạng bearer, ai giữ token có thể thử phát lại trong thời hạn hiệu lực. Cần kết hợp thời hạn ngắn, TLS, bảo vệ lưu trữ, kiểm soát scope, cơ chế thu hồi phù hợp và khi cần **sender-constrained tokens** (ví dụ DPoP hoặc mTLS). Với refresh token, dùng rotation, ràng buộc client và phát hiện reuse theo chính sách của authorization server. Không ghi access/refresh token nguyên văn vào log.
+Tenant resolution prevents using a token in the wrong tenant, but **does not on its own prevent stolen tokens**. With bearer access tokens, anyone holding the token can try replaying it within its validity window. Combine short lifetimes, TLS, secure storage, scope controls, appropriate revocation mechanisms, and when needed **sender-constrained tokens** (e.g., DPoP or mTLS). For refresh tokens, use rotation, client binding, and reuse detection per authorization server policy. Never write raw access/refresh tokens to logs.
 
-## 8. JWT và opaque token: cùng ràng buộc tin cậy, cách kiểm tra khác nhau
+## 8. JWT and Opaque Tokens: Same Trust Constraints, Different Checks
 
-**JWT access token** cho phép resource server xác minh chữ ký và claims cục bộ bằng khóa công khai từ issuer đáng tin. Cần cập nhật JWKS có kiểm soát khi xoay khóa; không biến một lỗi tải khóa thành cơ chế bỏ qua xác minh. Với `kid` lạ, chỉ tìm trong tập khóa được cấp bởi issuer đúng và từ chối nếu không có khóa hợp lệ.
+**JWT access tokens** allow the resource server to verify signatures and claims locally using public keys from a trusted issuer. Update JWKS in a controlled manner during key rotation; never turn a key-fetch failure into a verification bypass. For an unknown `kid`, search only within the key set belonging to the right issuer and reject if no valid key exists.
 
-**Opaque access token** không mang claims JWT để API tự đọc. Resource server phải gửi token đến **introspection endpoint đã cấu hình và được tin cậy**, kiểm tra kết quả `active` và những trường issuer, audience, scope, tenant theo hợp đồng thực tế. Không gửi opaque token đến endpoint do client chỉ định và không suy tenant bằng cách đoán cấu trúc chuỗi token. Nếu introspection không trả đủ thông tin để phân biệt tenant, phải bổ sung cơ chế ánh xạ đã xác thực hoặc từ chối.
+**Opaque access tokens** do not carry JWT claims for the API to read locally. The resource server must send the token to a **configured and trusted introspection endpoint**, checking the `active` result along with issuer, audience, scope, and tenant fields per the actual contract. Never send an opaque token to a client-specified endpoint and never infer a tenant by guessing token string structure. If introspection does not return enough information to distinguish the tenant, add a verified mapping mechanism or reject the request.
 
-Cả hai hình thức đều cần xác định resource server nào được phép nhận token và tenant nào token được phép hoạt động; khác biệt chủ yếu nằm ở nơi kiểm tra hiệu lực và claims.
+Both formats require determining which resource server is permitted to receive the token and which tenant the token may operate in; the difference lies primarily in where validity and claims are checked.
 
-## 9. Kịch bản kiểm thử quan trọng
+## 9. Important Test Scenarios
 
-Giả sử chính sách:
+Assume policy:
 
 ~~~text
 tenant=acme, iss=issuer-A, aud=orders-api
 tenant=beta, iss=issuer-B, aud=orders-api
 ~~~
 
-| Trường hợp | Kết quả mong đợi | Lý do |
+| Case | Expected Result | Reason |
 | --- | --- | --- |
-| Issuer A, `aud=orders-api`, chữ ký và thời hạn hợp lệ, gọi Acme, đủ scope | Cho phép nếu quyền trên tài nguyên đạt | Đúng issuer, audience, tenant và authorization |
-| Issuer A, audience đúng, gọi đường dẫn Beta | Từ chối 403/404 | Token Acme không cấp quyền Beta |
-| Issuer A, `aud=billing-api` | Từ chối 401 | Token dành cho API khác |
-| Issuer không trong allowlist | Từ chối 401 | Nhà phát hành không được tin cậy |
-| Issuer A nhưng chữ ký bằng khóa của B | Từ chối 401 | Khóa không thuộc đúng issuer |
-| Issuer A, audience Beta trong mô hình audience riêng | Từ chối 401 | Cặp issuer/audience không nằm trong chính sách |
-| Token hết hạn, chưa có hiệu lực hoặc `alg` không cho phép | Từ chối 401 | Kiểm tra token thất bại |
-| Token hợp lệ nhưng thiếu `orders:write` khi sửa đơn hàng | Từ chối 403 | Xác thực đạt, quyền thao tác thiếu |
-| Issuer/audience chung, không có claim/quan hệ phân biệt tenant | Từ chối vì không xác định rõ tenant | Không đoán tenant |
-| `aud` là mảng nhiều giá trị, chứa audience API và không gây mơ hồ tenant | Xét tiếp các ràng buộc còn lại | Đối chiếu theo tập hợp và chính sách |
-| ID token có chữ ký hợp lệ, audience của web client | Từ chối tại resource server | Sai loại token và audience API |
+| Issuer A, `aud=orders-api`, valid signature and timestamps, calling Acme, sufficient scope | Allow if resource permissions pass | Correct issuer, audience, tenant, and authorization |
+| Issuer A, valid audience, calling Beta path | Reject 403/404 | Acme token does not grant Beta access |
+| Issuer A, `aud=billing-api` | Reject 401 | Token intended for another API |
+| Issuer not in allowlist | Reject 401 | Untrusted issuer |
+| Issuer A but signed with B's key | Reject 401 | Key does not belong to the right issuer |
+| Issuer A, Beta audience in dedicated-audience model | Reject 401 | Issuer/audience pair not in policy |
+| Expired token, not yet valid, or disallowed `alg` | Reject 401 | Token validation fails |
+| Valid token lacking `orders:write` when updating order | Reject 403 | Authenticated, insufficient operation permission |
+| Shared issuer/audience, no distinguishing tenant claim/relation | Reject due to ambiguous tenant | Never guess the tenant |
+| `aud` is a multi-value array containing API audience without tenant ambiguity | Proceed to remaining checks | Match as a set and per policy |
+| ID token with valid signature, web client audience | Reject at resource server | Wrong token type and API audience |
 
-Về mã HTTP, `401` thường áp dụng cho bearer token thiếu/không hợp lệ; `403` dùng khi đã xác thực nhưng không đủ quyền. Với tài nguyên tenant cần che giấu sự tồn tại, ứng dụng có thể dùng `404` theo thiết kế bảo mật. Cách phản hồi cụ thể phải nhất quán với API và tránh tiết lộ thông tin tenant khác.
+Regarding HTTP status codes, `401` typically applies to missing/invalid bearer tokens; `403` is used when authenticated but lacking permission. For tenant resources whose existence should be concealed, the application may use `404` per security design. Specific response behavior must be consistent across the API and avoid leaking information about other tenants.
 
-## 10. Checklist áp dụng vào production
+## 10. Production Readiness Checklist
 
-1. **Đăng ký tenant có kiểm soát:** Lưu tenant ID, issuer chính xác, audience được chấp nhận và điều kiện claim bổ sung trong registry tin cậy.
-2. **Cố định trust configuration:** Chỉ dùng discovery/JWKS từ issuer cho phép, giới hạn thuật toán, kiểm soát cache khóa và rotation.
-3. **Xác minh token đầy đủ:** Kiểm tra chữ ký, `iss`, `aud`, thời gian, profile token và các ràng buộc bổ sung; không thay thế phép kiểm tra này bằng cách chỉ decode JWT.
-4. **Giải quyết tenant rõ ràng:** Mapping phải xác định duy nhất hoặc dùng cơ chế chọn tenant có kiểm tra quyền. Từ chối trường hợp không khớp/mơ hồ.
-5. **Kiểm tra authorization theo tenant:** Scope/role là điều kiện cần, còn phải kiểm tra chủ thể có quyền trên tenant và tài nguyên đang thao tác.
-6. **Truyền tenant context an toàn:** Dùng context đã xác thực cho database, cache, job và gọi service khác; không dựa vào header do client tự gán.
-7. **Quan sát và kiểm thử:** Ghi log issuer ID/tenant ID đã chuẩn hóa, lý do từ chối và correlation ID; che token, secret và dữ liệu nhạy cảm. Kiểm thử cả token hợp lệ lẫn các hoán đổi issuer, audience, tenant, key và token type.
+1. **Controlled tenant registration:** Store tenant ID, exact issuer, accepted audiences, and additional claim conditions in a trusted registry.
+2. **Pin trust configuration:** Only use discovery/JWKS from allowed issuers, restrict algorithms, and manage key caching and rotation.
+3. **Full token validation:** Check signature, `iss`, `aud`, timestamps, token profile, and additional constraints; never replace this check with mere JWT decoding.
+4. **Unambiguous tenant resolution:** Mapping must yield a unique result or use a permission-checked tenant selection mechanism. Reject mismatches/ambiguity.
+5. **Tenant-scoped authorization:** Scope/role is necessary, and you must also verify the subject has permissions on the tenant and target resource.
+6. **Safe tenant context propagation:** Use the verified context for databases, caches, jobs, and downstream service calls; never rely on client-assigned headers.
+7. **Observability and testing:** Log normalized issuer ID/tenant ID, rejection reasons, and correlation IDs; mask tokens, secrets, and sensitive data. Test valid tokens as well as swapped issuer, audience, tenant, key, and token type cases.
 
-## Ghi nhớ
+## Key Takeaways
 
-- `iss` trả lời **ai phát hành**; `aud` trả lời **token dành cho ai nhận**. Hai claim này **không mặc nhiên là tenant ID**.
-- Chỉ ánh xạ `(iss, aud) → tenant` khi cấu hình đủ xác định; issuer/audience dùng chung có thể cần claim hoặc quan hệ thành viên đã được xác thực.
-- **Chọn bộ xác thực** từ gợi ý chưa tin cậy là bước kỹ thuật; **cấp tenant context** chỉ diễn ra sau xác minh và đối chiếu chính sách.
-- Ranh giới multi-tenant chỉ được bảo đảm khi tenant resolution, authorization và truy vấn dữ liệu cùng dùng một tenant context được xác thực.
+- `iss` answers **who issued it**; `aud` answers **who the token is intended for**. Neither claim **is a tenant ID by default**.
+- Only map `(iss, aud) → tenant` when the configuration is deterministic; shared issuer/audience models may require verified claims or membership relations.
+- **Selecting a validator** from an untrusted hint is a technical step; **granting a tenant context** occurs only after verification and policy matching.
+- Multi-tenant boundaries are preserved only when tenant resolution, authorization, and data queries all use the same verified tenant context.
 
-### Tài liệu tiêu chuẩn nên đối chiếu
+### Standard References
 
-- **RFC 7519 (JSON Web Token):** ngữ nghĩa các claim chuẩn như `iss`, `aud`, `exp`, `nbf`.
-- **RFC 8725 (JWT Best Current Practices):** thực hành an toàn cho thuật toán, issuer/audience và các kiểu nhầm lẫn JWT.
-- **RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens):** profile khi access token là JWT.
-- **OpenID Connect Core:** ID token, audience và phân biệt vai trò của ứng dụng client với resource server.
-- **RFC 7662 (OAuth 2.0 Token Introspection):** cách resource server kiểm tra hiệu lực và metadata của opaque token.
+- **RFC 7519 (JSON Web Token):** semantics of standard claims such as `iss`, `aud`, `exp`, `nbf`.
+- **RFC 8725 (JWT Best Current Practices):** safe practices for algorithms, issuer/audience, and JWT confusion types.
+- **RFC 9068 (JWT Profile for OAuth 2.0 Access Tokens):** profile when an access token is a JWT.
+- **OpenID Connect Core:** ID tokens, audience, and distinguishing client application roles from resource servers.
+- **RFC 7662 (OAuth 2.0 Token Introspection):** how resource servers check validity and metadata of opaque tokens.

@@ -1,69 +1,69 @@
-# Thu hồi reset token: bảo đảm liên kết đặt lại mật khẩu không thể tái sử dụng
+# Reset Token Revocation: Ensuring Password Reset Links Cannot Be Reused
 
-> **Chương:** Đặt lại mật khẩu
+> **Chapter:** Password Reset
 >
-> **Học phần:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — lưu và xác minh mật khẩu an toàn trước dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh Argon2id, bcrypt, scrypt, PBKDF2; sử dụng salt, điều chỉnh chi phí và nâng cấp hash, đồng thời bảo vệ luồng xác thực.
+> **Module:** SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING — storing and verifying passwords safely against offline guessing; distinguishing password hashing from general encryption; comparing Argon2id, bcrypt, scrypt, and PBKDF2; using salts, tuning cost factors, and upgrading hashes while securing authentication flows.
 >
-> **Mục tiêu bài học:** Thiết kế cơ chế **thu hồi reset token** đúng lúc, ngăn sử dụng lại khi đã tiêu thụ hoặc hết hạn, xử lý nhiều yêu cầu đặt lại đồng thời, cập nhật mật khẩu mới và trạng thái token **trong một transaction**, đồng thời hiểu giới hạn của việc thu hồi phiên đăng nhập.
+> **Lesson objective:** Design timely **reset token revocation**, block reuse once consumed or expired, handle multiple concurrent reset requests, update the new password and token state **in a single transaction**, and understand the limits of login session revocation.
 
-## 1. Reset token là gì và tại sao phải thu hồi?
+## 1. What Is a Reset Token and Why Must It Be Revoked?
 
-Khi người dùng quên mật khẩu, hệ thống có thể gửi tới địa chỉ email hoặc kênh khôi phục đã xác minh một liên kết chứa **reset token**. Token đóng vai trò **bằng chứng có thời hạn để thực hiện một thao tác nhạy cảm**, không phải mật khẩu hiện tại và không phải phiên đăng nhập thông thường.
+When a user forgets their password, the system can send a link containing a **reset token** to a verified email address or recovery channel. The token acts as **time-limited proof authorizing one sensitive action**, not the current password and not an ordinary login session.
 
-Token an toàn phải khó đoán, có thời hạn ngắn và bị giới hạn theo **đúng tài khoản và đúng mục đích**. Nếu một người khác có được reset token còn hiệu lực, họ có thể đặt mật khẩu mới mà không cần biết mật khẩu cũ. Vì vậy token phải được bảo vệ giống một **bearer secret**: ai cầm được nó có thể yêu cầu hành động trong phạm vi đã cấp.
+A secure token must be unpredictable, short-lived, and restricted to the **exact account and exact purpose**. If someone else obtains a valid reset token, they can set a new password without knowing the old password. Therefore, the token must be protected like a **bearer secret**: anyone holding it can invoke the granted action.
 
-**Thu hồi token** (*revocation*) là làm token **mất hiệu lực trước hoặc đúng thời điểm nó không còn được phép sử dụng**. Những thời điểm thường gặp:
+**Token revocation** means **invalidating a token before or right when it is no longer permitted to be used**. Common revocation triggers include:
 
-1. **Sau khi đặt lại mật khẩu thành công:** token vừa dùng không thể dùng lần hai.
-2. **Khi có yêu cầu thay thế hoặc hủy:** token cũ bị vô hiệu hóa theo chính sách đã chọn.
-3. **Khi người dùng đổi/reset mật khẩu bằng cách khác:** các reset token cũ không còn quyền thay mật khẩu.
-4. **Khi tài khoản bị khóa hoặc phát hiện sự cố:** có thể thu hồi những token còn hiệu lực như một biện pháp ứng phó.
-5. **Khi hết hạn:** token tự mất hiệu lực theo quy tắc xác minh, dù chưa dọn khỏi database.
+1. **After a successful password reset:** the token just used cannot be used a second time.
+2. **When superseded or cancelled:** older tokens are invalidated per chosen policy.
+3. **When the user changes/resets their password another way:** older reset tokens lose authority to change the password.
+4. **When an account is locked or an incident is detected:** active tokens can be revoked as a containment measure.
+5. **On expiration:** the token automatically loses validity under verification rules, even before database cleanup.
 
-Hai khái niệm cần phân biệt: **hết hạn** được quyết định bằng thời gian hiện tại so với thời điểm hết hạn đã lưu, còn **thu hồi** có thể xảy ra chủ động trước thời hạn. Chỉ xóa token đã hết hạn bằng tác vụ chạy mỗi giờ **không đủ** bảo đảm hết hạn: mỗi lần xác minh phải tự kiểm tra điều kiện thời gian ngay tại điểm quyết định.
+Two concepts must be distinguished: **expiration** is determined by comparing current time against a stored deadline, whereas **revocation** can occur proactively ahead of expiration. Merely deleting expired tokens in an hourly job is **insufficient** to enforce expiration: every verification check must evaluate the time condition right at the decision point.
 
-## 2. Vòng đời và trạng thái reset token
+## 2. Reset Token Lifecycle and States
 
-Một mô hình đơn giản cho reset token có các trạng thái:
+A simple model for reset tokens has these states:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Active: Cấp token ngẫu nhiên
-    Active --> Consumed: Reset thành công (giao dịch nguyên tử)
-    Active --> Revoked: Hủy / thay thế / sự cố
-    Active --> Expired: Vượt expires_at
+    [*] --> Active: Issue random token
+    Active --> Consumed: Reset succeeds (atomic transaction)
+    Active --> Revoked: Cancelled / superseded / incident
+    Active --> Expired: Past expires_at
     Consumed --> [*]
     Revoked --> [*]
     Expired --> [*]
 ~~~
 
-**Active** không có nghĩa token chắc chắn hợp lệ ở mọi thời điểm. Một token được chấp nhận chỉ khi tất cả điều kiện tại thời điểm xử lý đều đúng:
+**Active** does not mean a token is unconditionally valid at every moment. A token is accepted only when every condition holds at processing time:
 
-- Token có cấu trúc và độ dài được phép, digest khớp bản ghi do server lưu.
-- Token gắn đúng **tài khoản**, đúng hành động **password_reset** và đúng ngữ cảnh được cấp.
-- Thời gian hiện tại **trước** expires_at.
-- Token **chưa consumed**, **chưa revoked**.
-- Tài khoản vẫn ở trạng thái cho phép khôi phục theo chính sách.
-- Token còn tương thích với **password revision/reset epoch** hiện tại nếu hệ thống dùng cơ chế này.
-- Chưa có giao dịch khác hoàn thành thay đổi mật khẩu làm vô hiệu hóa nó.
+- The token has an allowed structure and length, and its digest matches a server-stored record.
+- The token binds to the right **account**, the **`password_reset` action**, and the issued context.
+- Current time is **before** `expires_at`.
+- The token is **neither consumed nor revoked**.
+- The account remains in a state eligible for recovery under policy.
+- The token matches the current **password revision / reset epoch** if the system uses one.
+- No other transaction has completed a password change invalidating it.
 
-| Trạng thái logic | Điều kiện minh họa | Có thể dùng để reset? |
+| Logical state | Illustrative condition | Usable for reset? |
 | --- | --- | --- |
-| Active | Chưa consumed/revoked, chưa hết hạn, revision đúng. | Có, nhưng vẫn phải vượt các kiểm tra toàn luồng. |
-| Consumed | consumed_at có giá trị. | **Không.** |
-| Revoked | revoked_at có giá trị. | **Không.** |
-| Expired | expires_at không lớn hơn thời điểm kiểm tra. | **Không**, bất kể công việc dọn dẹp đã chạy hay chưa. |
-| Stale revision | Tài khoản đã thay mật khẩu sau lúc token được cấp. | **Không**, dù các trường consumed/revoked còn trống. |
+| Active | Not consumed/revoked, unexpired, matching revision. | Yes, though it still must pass full-flow checks. |
+| Consumed | `consumed_at` has a value. | **No.** |
+| Revoked | `revoked_at` has a value. | **No.** |
+| Expired | `expires_at` is not greater than check time. | **No**, regardless of whether cleanup has run. |
+| Stale revision | Account changed password after the token was issued. | **No**, even if consumed/revoked fields are empty. |
 
-Dùng các cột thời gian rõ ràng có lợi hơn một cờ duy nhất như used=true: giúp phân biệt sử dụng thành công, thu hồi chủ động và hết hạn khi cần điều tra. Tuy vậy, **không để các trường mâu thuẫn**: giao dịch thành công nên đánh dấu token đang sử dụng là consumed và các token còn lại là revoked; một hàng đã consumed không cần tự chuyển thành revoked.
+Using explicit timestamp columns beats a single boolean flag like `used=true`: it distinguishes successful consumption, proactive revocation, and expiration during investigations. Still, **avoid contradictory fields**: a successful transaction should mark the active token consumed and remaining tokens revoked; an already-consumed row should not also be turned into revoked.
 
-## 3. Tạo token đủ mạnh và lưu đúng cách
+## 3. Generating Strong Tokens and Storing Them Properly
 
-Token khôi phục không phải mật khẩu do con người chọn. Nó phải được sinh bằng **bộ tạo số ngẫu nhiên mật mã (CSPRNG)** với đủ entropy, ví dụ 32 byte ngẫu nhiên, tương đương **256 bit entropy** trước khi mã hóa URL-safe.
+A recovery token is not a human-chosen password. It must be generated by a **cryptographically secure random number generator (CSPRNG)** with high entropy, such as 32 random bytes—equivalent to **256 bits of entropy** before URL-safe encoding.
 
-**Chỉ gửi token thô cho người dùng qua kênh khôi phục được phê duyệt**. Server nên lưu **digest** hoặc HMAC của token, thay vì lưu token thô trong bảng. Với một token thực sự ngẫu nhiên 256 bit, SHA-256 digest thường có thể dùng để tra cứu/xác minh; kẻ có digest không có cơ sở thực tế để đoán ngược token qua không gian 2^256 ứng viên nếu CSPRNG đúng.
+**Send the raw token only to the user over an approved recovery channel.** The server should store a **digest** or HMAC of the token rather than plaintext in the table. With a genuinely random 256-bit token, a SHA-256 digest is normally suitable for lookup/verification; an attacker with the digest has no practical way to guess the token across `2^256` candidates if the CSPRNG works properly.
 
-Điều đó **không có nghĩa SHA-256 an toàn để lưu mật khẩu con người chọn**. Password hashing cần thuật toán chậm, có salt và chi phí CPU/bộ nhớ như Argon2id hoặc lựa chọn được phê duyệt. Token entropy cao và mật khẩu có thể dự đoán được có **mô hình tấn công khác nhau**.
+That **does not mean SHA-256 is safe for storing human-chosen passwords**. Password hashing requires slow, salted, CPU/memory-costed algorithms such as Argon2id or an approved alternative. High-entropy tokens and guessable passwords have **different attack models**.
 
 ~~~python
 import hashlib
@@ -71,15 +71,15 @@ import secrets
 
 
 def issue_token() -> tuple[str, bytes]:
-    # 32 byte ngẫu nhiên có 256 bit entropy trước khi mã hóa.
+    # 32 random bytes carry 256 bits of entropy before encoding.
     raw_token = secrets.token_urlsafe(32)
     token_digest = hashlib.sha256(raw_token.encode("ascii")).digest()
     return raw_token, token_digest
 
 
 def digest_presented_token(raw_token: str) -> bytes:
-    # Giới hạn kích thước trước khi tính digest; quy tắc ở đây
-    # chỉ dành cho token_urlsafe(32) do dịch vụ phát hành.
+    # Bound input size before computing digest; rules here apply
+    # specifically to token_urlsafe(32) tokens issued by this service.
     if (
         not isinstance(raw_token, str)
         or len(raw_token) > 128
@@ -89,22 +89,22 @@ def digest_presented_token(raw_token: str) -> bytes:
     return hashlib.sha256(raw_token.encode("ascii")).digest()
 ~~~
 
-**Với token_urlsafe(32)**, chuỗi được tạo có chiều dài khoảng 43 ký tự, nhưng không nên giả định mọi hệ thống token dùng đúng định dạng này. Việc tạo và parse token phải dùng cùng một quy ước được tài liệu hóa; không tự lowercase, trim hoặc biến đổi token.
+**With `token_urlsafe(32)`**, the output string is about 43 characters long, though you should not assume every token system uses that exact format. Token generation and parsing must share one documented convention; never automatically lowercase, trim, or mutate tokens.
 
-**Những điều không được làm:**
+**What never to do:**
 
-- Không dùng mã OTP ngắn hoặc số ngẫu nhiên thông thường làm bearer reset token dài hạn.
-- Không lưu token thô trong database hoặc ghi token vào application log, access log, analytics, email tracking và hệ thống hỗ trợ khách hàng.
-- Không đưa token vào URL của tài nguyên bên thứ ba có nguy cơ làm lộ qua Referer. Trang reset phải cấu hình **Referrer-Policy: no-referrer**, tài nguyên bên ngoài và cache hợp lý, và xử lý token trong kết nối HTTPS.
-- Không trả raw token trong phản hồi API “quên mật khẩu” cho client chưa chứng minh quyền sở hữu kênh khôi phục.
-- Không gửi hash mật khẩu hay pepper qua email khi gửi liên kết reset.
-- Không dùng token đặt lại mật khẩu như access token để gọi các API khác; phạm vi quyền của nó phải **chỉ dành cho reset**.
+- Do not use short OTP codes or standard PRNG numbers as long-lived bearer reset tokens.
+- Do not store raw tokens in the database or write tokens into application logs, access logs, analytics, email tracking, or customer support systems.
+- Do not pass tokens in URLs of third-party assets that risk leakage via `Referer`. The reset page must configure **`Referrer-Policy: no-referrer`**, restrict external assets and caching appropriately, and handle tokens over HTTPS.
+- Do not return raw tokens in "forgot password" API responses to callers who have not proven recovery-channel ownership.
+- Do not email password hashes or peppers when sending reset links.
+- Do not treat password reset tokens as access tokens to call other APIs; their scope must be **reset-only**.
 
-Nếu ứng dụng dùng HMAC bí mật để tạo digest token thay SHA-256, phải lưu được thông tin phiên bản khóa cần thiết và giữ khóa ngoài database. Việc mất khóa có thể khiến token hiện hữu phải được cấp lại. Cần chọn kiến trúc nhất quán, không chuyển tùy tiện giữa hai cách lưu.
+If the application uses a secret HMAC to compute token digests instead of SHA-256, store necessary key-version metadata and keep keys outside the database. Losing keys may require re-issuing active tokens. Pick one consistent architecture rather than mixing storage schemes arbitrarily.
 
-## 4. Thiết kế schema hỗ trợ thu hồi
+## 4. Schema Design Supporting Revocation
 
-Một bảng PostgreSQL minh họa:
+An illustrative PostgreSQL table:
 
 ~~~sql
 CREATE TABLE password_reset_tokens (
@@ -127,11 +127,11 @@ CREATE INDEX idx_reset_tokens_user_active
     WHERE consumed_at IS NULL AND revoked_at IS NULL;
 ~~~
 
-Giả định bảng **users** có password_revision tăng sau mỗi lần password bị thay hoặc rehash theo chính sách. Trường **issued_password_revision** ghi nhận revision tại lúc phát hành token. Khi user đổi/reset mật khẩu thành công, revision tăng sẽ khiến các token mang revision trước đó **trở nên lỗi thời**, kể cả nếu một đường code bỏ sót cập nhật revoked_at.
+Assume the **users** table has a `password_revision` incremented on every password change or policy rehash. `issued_password_revision` records the revision when the token was issued. When a user successfully changes or resets their password, incrementing the revision makes earlier tokens **stale**, even if a code path missed updating `revoked_at`.
 
-Bảng này là **mẫu schema**, chưa bao gồm đầy đủ retention, phân vùng dữ liệu, audit, giới hạn số token/user hoặc các chỉ số phục vụ quản trị. Tùy hệ thống có thể thay password_revision bằng **reset_epoch**, **credentials_changed_at** hoặc biến số phiên bảo mật khác; chỉ cần một cơ chế nhất quán và mọi đường thay mật khẩu phải cập nhật nó.
+This table is a **schema example**; it omits full retention, partitioning, auditing, per-user token quotas, and administrative indices. Depending on your system, `password_revision` can be replaced by `reset_epoch`, `credentials_changed_at`, or another security-version variable—just enforce one consistent mechanism updated by every password-changing path.
 
-### Quy tắc đọc bản ghi hợp lệ
+### Rule for Reading Valid Records
 
 ~~~sql
 SELECT id, user_id, issued_password_revision
@@ -143,78 +143,78 @@ WHERE token_digest = :candidate_digest
   AND expires_at > now();
 ~~~
 
-Câu SELECT chỉ hỗ trợ **tra cứu sơ bộ**; nó **không đủ** để đảm bảo token chỉ dùng một lần. Hai request đồng thời có thể cùng nhìn thấy trạng thái active. Ở điểm commit thay đổi mật khẩu, phải kiểm tra lại điều kiện trong một **transaction có khóa/cập nhật nguyên tử**, không chỉ dựa vào kết quả SELECT trước đó.
+A `SELECT` only supports **preliminary lookup**; it is **not enough** to enforce single-use. Two concurrent requests can both observe an active state. At the password-change commit point, re-verify conditions inside a **transaction with locking or an atomic conditional update**, never relying solely on an earlier `SELECT`.
 
-**Cũng không lấy phép so sánh kiểu chuỗi == làm bộ xác thực token bí mật khi đã giải mã ra byte.** Khi so MAC hoặc digest bằng ứng dụng, dùng API timing-safe như hmac.compare_digest(). Với ví dụ bảng ở trên, khóa token_digest được tra cứu qua index, còn tính hợp lệ phải được bảo vệ bằng DB transaction và các ràng buộc trạng thái.
+**Also never use standard string `==` as the secret token validator after decoding bytes.** When comparing MACs or digests in application code, use a timing-safe API such as `hmac.compare_digest()`. In the table example above, `token_digest` is looked up via index, while validity must be protected by DB transactions and state constraints.
 
-## 5. Thu hồi chính xác khi reset thành công
+## 5. Revoking Accurately Upon Successful Reset
 
-**Bất biến quan trọng nhất:** Không có trạng thái bền vững nào mà **mật khẩu đã đổi thành công nhưng token vừa dùng vẫn có thể dùng lại**, hoặc **token đã consumed trong khi mật khẩu chưa đổi**.
+**Most important invariant:** no durable state may ever exist where **the password changed successfully yet the token used remains reusable**, or **the token is consumed while the password did not change**.
 
-Vì vậy, việc cập nhật **password credential + token đã tiêu thụ + các token còn hiệu lực khác + revision/epoch** phải được ghi **trong cùng một transaction** nếu cùng nằm trong một database giao dịch.
+Therefore, updating **the password credential + consumed token + other active tokens + revision/epoch** must be persisted **in the same transaction** when they reside in the same transactional database.
 
-Đây là điểm khác biệt giữa:
+Contrast:
 
 ~~~text
-SAI — nhiều thao tác không atomically:
+WRONG — multiple non-atomic operations:
     1. UPDATE users SET password_hash = new_hash
     2. COMMIT
     3. UPDATE password_reset_tokens SET consumed_at = now()
-    # Tiến trình chết giữa 2 và 3 => token vẫn có thể dùng lại.
+    # Process crashes between 2 and 3 => token remains reusable.
 ~~~
 
-và:
+with:
 
 ~~~text
-ĐÚNG VỀ NGUYÊN TẮC:
+PRINCIPLED DESIGN:
     BEGIN
         lock user
-        kiểm tra token một lần nữa
+        re-verify token
         update credential + password revision
         mark token used
-        revoke các token còn lại
-        ghi outbox sự kiện
+        revoke remaining tokens
+        write outbox event
     COMMIT
 
-    Một bước không đạt => ROLLBACK toàn bộ.
+    Any failing step => ROLLBACK everything.
 ~~~
 
-### Vì sao phải khóa theo tài khoản?
+### Why Lock by Account?
 
-Đối thủ hoặc người dùng có thể có **hai token còn hiệu lực** cho cùng tài khoản. Nếu mỗi request chỉ khóa **hàng token của mình**, hai request có thể cùng thành công rồi thay mật khẩu của tài khoản lần lượt, dù cả hai được cấp trước cùng một thay đổi.
+An adversary or user may hold **two valid tokens** for the same account. If each request locks only **its own token row**, both requests can succeed and overwrite the account's password sequentially even though both were issued prior to the same change.
 
-Khóa **hàng user trước** khi xác minh/cập nhật trạng thái reset giúp mọi luồng reset của cùng user đi qua một điểm tuần tự hóa. Sau khi request thứ nhất commit và tăng password_revision/thu hồi token, request thứ hai mới tiếp tục và phải thấy token của mình đã không còn hiệu lực.
+Locking the **user row first** before verifying/updating reset state routes all reset flows for that user through a single serialization point. Once the first request commits and increments `password_revision` / revokes tokens, the second request proceeds and sees its token is no longer valid.
 
-Nếu dùng mô hình tối đa một token active/user, vẫn cần giải quyết tranh chấp giữa hai phiên reset, cấp token mới và đổi mật khẩu từ luồng khác. **Không có một luật “khóa token riêng” chung đủ cho mọi cuộc đua.**
+Even with a single-active-token-per-user model, you still must resolve races between two reset attempts, new token issuance, and in-session password changes. **No universal "lock only the token" rule covers every race.**
 
-## 6. Transaction mẫu: khóa user, tiêu thụ token và thay mật khẩu
+## 6. Sample Transaction: Lock User, Consume Token, and Change Password
 
-Ví dụ sau giả định một database quan hệ chứa **users**, **password_credentials** và **password_reset_tokens**. Ứng dụng đã tạo password hash mới bằng Argon2id **trước khi mở transaction**; sử dụng phiên bản hash mới và salt ngẫu nhiên riêng.
+The example below assumes a relational database containing **users**, **password_credentials**, and **password_reset_tokens**. The application has already computed the new Argon2id password hash **before opening the transaction**, using the current hash policy and a fresh random salt.
 
-**Bước sơ bộ:** parse token theo định dạng, tính digest; tra cứu tối thiểu để biết user_id cần khóa. Bước sơ bộ chỉ giúp định tuyến; **mọi kiểm tra quyền phải lặp lại trong transaction**.
+**Preliminary step:** parse token format and compute digest; do a minimal lookup to identify which `user_id` to lock. This preliminary lookup only assists routing; **every authorization check repeats inside the transaction**.
 
 ~~~sql
--- 1. Tra cứu sơ bộ; KHÔNG được xem đây là xác minh cuối.
+-- 1. Preliminary lookup; NEVER treat this as final verification.
 SELECT user_id
 FROM password_reset_tokens
 WHERE token_digest = :candidate_digest
   AND purpose = 'password_reset';
 ~~~
 
-Sau khi đã có user_id và tạo hash mới:
+Once `user_id` is known and the new hash is ready:
 
 ~~~sql
 BEGIN;
 
--- 2. Khóa user TRƯỚC khi khóa token để các đường reset
---    cùng dùng một thứ tự khóa nhất quán.
+-- 2. Lock user BEFORE locking token so all reset paths
+--    follow one consistent lock ordering.
 SELECT id, password_revision, status
 FROM users
 WHERE id = :user_id
 FOR UPDATE;
 
--- 3. Chỉ tiếp tục nếu user hợp lệ và còn được phép reset.
---    Đọc/khóa chính token trong transaction.
+-- 3. Proceed only if user is valid and eligible for reset.
+--    Read/lock the token itself inside the transaction.
 SELECT id, issued_password_revision
 FROM password_reset_tokens
 WHERE token_digest = :candidate_digest
@@ -225,13 +225,13 @@ WHERE token_digest = :candidate_digest
   AND expires_at > now()
 FOR UPDATE;
 
--- 4. Ứng dụng bắt buộc kiểm tra:
---    * SELECT tìm được đúng một user/token;
---    * user.status phù hợp chính sách khôi phục;
+-- 4. Application MUST verify:
+--    * SELECT matched exactly one user and token;
+--    * user.status satisfies recovery policy;
 --    * token.issued_password_revision = user.password_revision.
---    Nếu bất kỳ điều kiện nào sai -> ROLLBACK.
+--    If any condition fails -> ROLLBACK.
 
--- 5. Chỉ sau khi các điều kiện trên đúng:
+-- 5. Only after all conditions above hold:
 UPDATE password_credentials
 SET scheme = 'argon2id',
     encoded_hash = :new_argon2id_phc,
@@ -244,7 +244,7 @@ SET password_revision = password_revision + 1,
 WHERE id = :user_id
   AND password_revision = :old_password_revision;
 
--- 6. Đánh dấu token vừa dùng: chỉ một transaction được phép thành công.
+-- 6. Mark the used token: only one transaction may succeed.
 UPDATE password_reset_tokens
 SET consumed_at = now()
 WHERE id = :token_id
@@ -252,7 +252,7 @@ WHERE id = :token_id
   AND revoked_at IS NULL
   AND expires_at > now();
 
--- 7. Thu hồi các token chưa dùng còn lại của cùng user.
+-- 7. Revoke remaining unused tokens for the same user.
 UPDATE password_reset_tokens
 SET revoked_at = now()
 WHERE user_id = :user_id
@@ -260,33 +260,33 @@ WHERE user_id = :user_id
   AND consumed_at IS NULL
   AND revoked_at IS NULL;
 
--- 8. Có thể INSERT outbox event password_reset_completed
---    với metadata tối thiểu, KHÔNG chứa password/hash/raw token.
+-- 8. Optionally INSERT password_reset_completed outbox event
+--    with minimal metadata, containing NO password/hash/raw token.
 
 COMMIT;
 ~~~
 
-**Các câu SQL trên là đoạn hướng dẫn trình tự**, không phải script có thể chạy nguyên văn mà tự động an toàn. Tầng điều phối **bắt buộc** kiểm tra số hàng affected của các UPDATE quan trọng và chỉ COMMIT khi tất cả bất biến được giữ; nếu UPDATE credential/user/token không ảnh hưởng **đúng một hàng**, phải ROLLBACK. Cột **session_epoch** là ví dụ một trường tùy chọn mà tầng xác thực cần thực sự kiểm tra; nếu hệ thống không có, bỏ trường và triển khai chính sách thu hồi phiên bằng cơ chế khác.
+**The SQL statements above illustrate sequencing**, not a verbatim script that becomes safe automatically. The orchestrator **must** verify affected row counts on critical `UPDATE`s and only `COMMIT` when every invariant holds; if updating credential/user/token affects anything other than **exactly one row**, it must `ROLLBACK`. `session_epoch` is an illustrative optional field that the authentication layer must genuinely check; if absent in your architecture, omit it and implement session revocation via another mechanism.
 
-**Lưu ý về thời gian hết hạn:** Trong PostgreSQL, now() gắn với thời điểm bắt đầu transaction. Với transaction rất ngắn như thiết kế trên, đó thường là ngữ nghĩa mong muốn. Nếu chính sách bắt buộc đánh giá theo thời gian đồng hồ tại chính thời điểm kiểm tra sau khi chờ khóa, dùng clock_timestamp() hoặc cơ chế thời gian được xác định rõ, và kiểm thử hành vi khi token hết hạn lúc đang xếp hàng. Không được vô tình cho phép kéo dài hiệu lực chỉ vì transaction bị giữ mở.
+**Note on expiration time:** in PostgreSQL, `now()` is pinned to transaction start time. With short transactions as designed above, that is usually desired semantics. If policy requires checking wall-clock time at the exact post-lock evaluation instant, use `clock_timestamp()` or an explicitly defined time mechanism, and test tokens expiring while queued on locks. Never accidentally extend validity simply because a transaction stayed open.
 
-### Vì sao tính hash Argon2id trước transaction?
+### Why Compute the Argon2id Hash Before the Transaction?
 
-Argon2id là phép hashing **memory-hard**: ví dụ cấu hình m=64 MiB, t=3, p=1 có thể chiếm một vùng RAM đáng kể trong lúc tính toán. Không nên giữ hàng user bị khóa và giữ kết nối DB trong cả thời gian này.
+Argon2id is **memory-hard**: for example, `m=64 MiB, t=3, p=1` occupies significant RAM during computation. You should not hold a user row lock and a DB connection open throughout that computation.
 
-Quy trình phù hợp:
+Appropriate sequence:
 
-1. Parse token, áp rate limit và tra cứu sơ bộ để tránh tính toán đắt tiền cho phần lớn token không tồn tại.
-2. Validate mật khẩu mới, sinh salt ngẫu nhiên và tạo Argon2id hash **ngoài transaction**.
-3. Mở transaction ngắn, **khóa user**, rồi **xác minh lại token** (đặc biệt trạng thái, expiry và revision).
-4. Ghi password hash, tiêu thụ token, thu hồi token khác, tăng revision/session epoch và ghi outbox **cùng transaction**.
-5. COMMIT. Chỉ sau commit mới báo đã đổi mật khẩu thành công.
+1. Parse token, enforce rate limits, and do a preliminary lookup to skip expensive hashing for most nonexistent tokens.
+2. Validate the new password, generate a random salt, and compute the Argon2id hash **outside the transaction**.
+3. Open a short transaction, **lock the user**, and **re-verify the token** (especially status, expiry, and revision).
+4. Write the password hash, consume the token, revoke other tokens, bump revision/session epoch, and insert the outbox event in the **same transaction**.
+5. `COMMIT`. Report password change success only after commit succeeds.
 
-Token có thể bị thu hồi giữa bước 1 và bước 3; khi đó hash vừa tạo bị bỏ đi, **không ghi mật khẩu** và không coi request thành công. Đây là đánh đổi có chủ đích để giảm thời gian khóa database.
+A token could be revoked between step 1 and step 3; in that case discard the computed hash, **do not write the password**, and do not report success. This is an intentional trade-off to minimize database lock duration.
 
-## 7. Mẫu Python điều phối: một transaction hoặc không có thay đổi
+## 7. Python Orchestration Pattern: One Transaction or No Changes
 
-Đây là **pseudocode Python** để làm rõ trách nhiệm giữa lớp API, password hasher và database. Các hàm của repository/transaction chỉ có tên minh họa; người học cần thay bằng driver/framework và schema thực tế.
+This is **Python pseudocode** clarifying responsibilities across the API layer, password hasher, and database. Repository/transaction methods have illustrative names; replace them with your real driver/framework and schema.
 
 ~~~python
 from dataclasses import dataclass
@@ -304,7 +304,7 @@ class ResetResult:
 
 argon = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB = 64 MiB; cost cần benchmark
+    memory_cost=65536,  # KiB = 64 MiB; cost must be benchmarked
     parallelism=1,
     salt_len=16,
     hash_len=32,
@@ -313,8 +313,8 @@ argon = PasswordHasher(
 
 
 def reset_password(raw_token: str, new_password: str, repo) -> ResetResult:
-    # HTTPS, rate limiting, input validation và CSRF/Origin protection
-    # theo thiết kế giao thức được thực hiện ở API boundary.
+    # HTTPS, rate limiting, input validation, and CSRF/Origin protection
+    # per protocol design are enforced at the API boundary.
 
     if not isinstance(raw_token, str) or len(raw_token) > 128:
         return ResetResult(False, "invalid_or_expired")
@@ -324,13 +324,13 @@ def reset_password(raw_token: str, new_password: str, repo) -> ResetResult:
     validate_new_password_policy(new_password)
     digest = hashlib.sha256(raw_token.encode("ascii")).digest()
 
-    # Lookup chỉ dùng để định tuyến user lock, không cấp quyền reset.
+    # Lookup only routes the user lock; it grants no reset authority.
     owner_id = repo.lookup_reset_token_owner(digest)
     if owner_id is None:
         return ResetResult(False, "invalid_or_expired")
 
-    # Tốn CPU/RAM, phải hoàn thành trước khi mở DB transaction.
-    # Mỗi lần hash tự sinh salt riêng.
+    # CPU/RAM intensive; must finish before opening DB transaction.
+    # Every hash call automatically generates a unique salt.
     new_hash = argon.hash(new_password)
 
     with repo.transaction() as tx:
@@ -340,7 +340,7 @@ def reset_password(raw_token: str, new_password: str, repo) -> ResetResult:
             user_id=owner_id,
             purpose="password_reset",
         )
-        # Phải kiểm tra expires_at ở thời điểm quyết định trong TX.
+        # Must check expires_at at decision time inside TX.
         if (
             user is None
             or token is None
@@ -350,164 +350,164 @@ def reset_password(raw_token: str, new_password: str, repo) -> ResetResult:
             tx.rollback()
             return ResetResult(False, "invalid_or_expired")
 
-        # Các phương thức update phải kiểm tra affected_rows == 1.
+        # Update methods must assert affected_rows == 1.
         tx.replace_password_credential(user.id, "argon2id", new_hash)
         tx.bump_password_revision_and_session_epoch(user.id)
         tx.consume_reset_token(token.id)
         tx.revoke_other_reset_tokens(user.id, excluding_id=token.id)
         tx.insert_password_reset_outbox_event(user.id)
 
-        # Transaction manager COMMIT tại đây, nếu không có lỗi.
+        # Transaction manager COMMITs here if no errors occurred.
     return ResetResult(True, "changed")
 ~~~
 
-**Điều kiện để pseudocode an toàn khi hiện thực:**
+**Conditions for safely implementing this pseudocode:**
 
-- Mọi hàm ghi quan trọng trả số hàng cập nhật, hoặc tự ném lỗi nếu số hàng khác **1**; một thao tác lỗi phải khiến transaction **ROLLBACK**, không tiếp tục commit một phần.
-- Mọi luồng thay mật khẩu khác (đổi mật khẩu khi đang đăng nhập, reset qua admin, phục hồi tài khoản) phải cùng tăng **password_revision/reset_epoch** hoặc thu hồi token tương ứng.
-- Các đường reset phải thống nhất thứ tự khóa **user trước token** để tránh deadlock và điều kiện tranh chấp.
-- Repo phải dùng transaction thật, không phải mỗi hàm update tự commit riêng; email không được gửi trong transaction.
-- Cần xử lý lỗi commit mơ hồ (mất kết nối đúng lúc COMMIT) bằng cách tra cứu lại trạng thái an toàn; không khẳng định thất bại hoặc retry đổi mật khẩu tùy tiện.
-- Không dùng giá trị raw_token, new_password hoặc new_hash làm nội dung log/audit/outbox. Chỉ trả trạng thái tối thiểu cho API.
-- Nếu token không có trong DB, việc từ chối nhanh khác độ trễ token hợp lệ. Điều này không tự tạo cách đoán token 256 bit, nhưng cần rate limiting, đánh giá nguy cơ timing/oracle, tránh phân biệt tài khoản và không tuyên bố toàn bộ API constant-time.
+- Every critical write returns affected row count or raises if count != **1**; any failed operation triggers **ROLLBACK**, never partial commit.
+- Every other password-changing path (in-session password change, admin reset, account recovery) must also increment **`password_revision`/`reset_epoch`** or revoke affected tokens.
+- All reset paths must use consistent **user-before-token** lock ordering to prevent deadlocks and race conditions.
+- The repository must use a genuine transaction rather than auto-committing each update; emails must never be sent inside the transaction.
+- Handle ambiguous commit errors (connection drop right at `COMMIT`) by safely re-querying state rather than claiming failure or blindly retrying the password change.
+- Never put `raw_token`, `new_password`, or `new_hash` in logs/audit/outbox. Return only minimal status to the API.
+- When a token is absent from the DB, failing fast differs in latency from valid tokens. While this alone does not make 256-bit tokens guessable, apply rate limiting, evaluate timing/oracle risks, avoid distinguishing accounts, and do not claim the entire API is constant-time.
 
-Ví dụ **không** tự giải quyết bảo mật email, CSRF, MFA, xác thực kênh khôi phục hoặc session revocation khi dùng kho phiên ngoài DB. Chúng là những lớp kiểm soát độc lập phải được tích hợp.
+This example **does not** by itself solve email security, CSRF, MFA, recovery-channel verification, or session revocation when sessions live outside the DB. Those are independent control layers that must be integrated.
 
-## 8. Thu hồi các token khác và chính sách cấp lại
+## 8. Revoking Other Tokens and Re-Issuance Policies
 
-Một người dùng có thể yêu cầu reset nhiều lần. Tùy sản phẩm, có hai chính sách chính:
+A user may request a reset multiple times. Depending on the product, there are two main policies:
 
-| Chính sách | Ưu điểm | Đánh đổi |
+| Policy | Advantage | Trade-off |
 | --- | --- | --- |
-| **Chỉ giữ token mới nhất** | Ít token còn hiệu lực; giao diện dễ giải thích. | Người khác có thể spam yêu cầu để liên kết cũ hết hiệu lực, gây phiền toái/DoS đối với người dùng. |
-| **Cho phép nhiều token còn hiệu lực đến khi reset thành công** | Người dùng có thể dùng một email hợp lệ trước đó dù yêu cầu lại. | Có nhiều bearer token cùng hiệu lực; cần giới hạn số lượng, TTL và thu hồi tất cả sau khi có một reset thành công. |
+| **Keep only the newest token** | Fewer live tokens; easy-to-explain UX. | Others can spam requests to invalidate prior links, causing annoyance/DoS to the user. |
+| **Allow multiple live tokens until reset succeeds** | Users can use an earlier valid email despite requesting again. | Multiple bearer tokens remain live; requires count caps, short TTLs, and revoking all once one reset succeeds. |
 
-Không có một chính sách đúng cho mọi hệ thống; lựa chọn phải nhất quán, bảo vệ chống lạm dụng và được diễn giải rõ trong UX. Dù chọn phương án nào, **một lần reset thành công phải làm mọi reset token đã cấp trước đó cho cùng tài khoản mất hiệu lực**.
+No single policy fits every system; whichever you choose must be consistent, abuse-protected, and clearly communicated in UX. Either way, **one successful reset must invalidate every previously issued reset token for that account**.
 
-### Cấp lại token có thay token cũ ngay không?
+### Does Re-Issuing Immediately Replace Old Tokens?
 
-Nếu chọn **latest-only**, thao tác tạo token mới nên thu hồi các token cũ và ghi token mới trong **cùng transaction** theo khóa user. Tuy nhiên, khi một đối thủ chỉ biết email nạn nhân có thể liên tục yêu cầu cấp lại, mỗi yêu cầu sẽ vô hiệu hóa liên kết người dùng nhận trước đó. Cần chống lạm dụng bằng rate limiting, cooldown và UX gửi lại hợp lý.
+Under **latest-only**, creating a new token should revoke old tokens and insert the new one in **the same transaction** under the user lock. However, when an adversary who merely knows the victim's email can repeatedly request re-issuance, each request invalidates the link the user just received. Mitigate abuse with rate limiting, cooldowns, and sensible resend UX.
 
-Nếu chọn **multiple-live**, không cần thu hồi trên mỗi lần yêu cầu; nhưng cần giới hạn số token hoạt động, thời hạn ngắn, tránh gửi email không kiểm soát và **thu hồi toàn bộ** ngay sau reset thành công. Version/revision của credential là biện pháp bảo vệ bổ sung chống sai sót đường ghi.
+Under **multiple-live**, you need not revoke on every request; instead, cap the active token count, use short lifetimes, prevent unbounded email sends, and **revoke all** immediately upon successful reset. Credential versioning adds defense-in-depth against missed write paths.
 
-### Khi người dùng đổi mật khẩu từ phiên đã xác thực
+### When a User Changes Their Password from an Authenticated Session
 
-Giả sử người dùng đã vào tài khoản và đổi mật khẩu đúng cách trong lúc một reset link còn đang chờ:
+Suppose a user logs in and changes their password normally while a reset link is still pending:
 
 ~~~text
-password_revision trước: 11
-token đã cấp: issued_password_revision = 11
+password_revision before: 11
+issued token: issued_password_revision = 11
 
-Người dùng đổi mật khẩu thành công:
-password_revision sau: 12
+User changes password successfully:
+password_revision after: 12
 
-Token cũ vẫn có expires_at trong tương lai,
-nhưng issued_password_revision 11 != 12 => không còn hợp lệ.
+Old token still has expires_at in the future,
+but issued_password_revision 11 != 12 => no longer valid.
 ~~~
 
-Nên thu hồi rõ revoked_at cho token chưa dùng khi đổi mật khẩu, đồng thời tăng revision **cùng transaction** để bảo vệ cả khi logic dọn token bị chậm. Đây là cách tránh reset link cũ có thể thay lại mật khẩu mới.
+Explicitly set `revoked_at` on unused tokens during password change while incrementing the revision in the **same transaction** as protection even if token cleanup lags. This prevents an old reset link from overwriting the new password.
 
-## 9. Token thu hồi không đồng nghĩa phiên đăng nhập đã bị thu hồi
+## 9. Revoking Reset Tokens Does Not Equal Revoking Login Sessions
 
-**Reset token** chỉ trao quyền đặt lại mật khẩu. **Session cookie**, **refresh token**, **access token JWT**, **API key** và **mật khẩu** là những loại credential khác nhau. Hủy reset token **không tự động hủy** phiên đang đăng nhập.
+A **reset token** only grants password-reset authority. **Session cookies**, **refresh tokens**, **JWT access tokens**, **API keys**, and **passwords** are distinct credentials. Cancelling reset tokens **does not automatically cancel** active login sessions.
 
-Sau khi reset thành công, thường cần một chính sách bổ sung:
+After a successful reset, an additional policy is usually needed:
 
-1. **Vô hiệu hóa các phiên hiện hữu** theo rủi ro và quy định; nhiều hệ thống lựa chọn buộc đăng nhập lại trên tất cả thiết bị.
-2. **Thu hồi refresh token** hoặc tăng session epoch để những client cũ không lấy access token mới.
-3. Đối với JWT tự chứa, **chỉ thay password hash trong DB không làm JWT đã ký tự hết hiệu lực**. Cần token sống ngắn, kiểm tra trạng thái session/epoch hoặc hệ thống thu hồi token rõ ràng nếu yêu cầu hiệu lực ngay.
-4. **Không tự động đăng nhập** sau reset nếu mô hình bảo mật yêu cầu người dùng đăng nhập lại; khuyến nghị chuyển về luồng đăng nhập chuẩn và đánh giá MFA.
-5. Gửi thông báo bảo mật sau commit, không chứa token hay mật khẩu. Giám sát truy cập bất thường và hỗ trợ báo cáo thay đổi trái phép.
+1. **Invalidate existing sessions** based on risk and regulation; many systems force re-login across all devices.
+2. **Revoke refresh tokens** or bump session epoch so old clients cannot mint new access tokens.
+3. For self-contained JWTs, **merely replacing `password_hash` in the DB does not invalidate signed JWTs**. You need short lifetimes, session/epoch state checks, or explicit token revocation if immediate effect is required.
+4. **Do not auto-login** after reset if your security model requires re-authentication; prefer routing to standard login and MFA evaluation.
+5. Send a post-commit security notice without tokens or passwords. Monitor anomalous access and support reporting unauthorized changes.
 
-Một biến **session_epoch** tăng cùng transaction đổi mật khẩu chỉ hữu ích nếu các request authenticated **thực sự so sánh epoch** từ session/token với server-side state. Nếu session lưu ở bên thứ ba, worker đồng bộ qua outbox có thể tạo **khoảng trễ thu hồi**; không được tuyên bố đã đăng xuất ngay lập tức khi chỉ mới xếp hàng yêu cầu.
+Incrementing a **`session_epoch`** in the password-change transaction only helps if authenticated endpoints **actually compare the epoch** from the session/token against server-side state. If sessions live in an external store, async workers syncing via an outbox introduce **revocation lag**; never claim users are logged out instantaneously when revocation is merely queued.
 
-## 10. Expiry, cleanup, logging và khôi phục sự cố
+## 10. Expiry, Cleanup, Logging, and Incident Recovery
 
-### Hết hạn khác với xóa hàng dữ liệu
+### Expiration Differs from Row Deletion
 
-Chính sách nên xác định TTL token và thực thi tại **mỗi lần verify**. Một job cleanup có thể xóa hoặc lưu trữ bản ghi đã expired/consumed/revoked để giảm dữ liệu, nhưng **không được dùng việc hàng còn tồn tại trong database làm bằng chứng còn hiệu lực**.
+Policy should define token TTL and enforce it on **every verification**. A cleanup job can delete or archive expired/consumed/revoked rows to shrink tables, yet **row existence in the database must never serve as proof of validity**.
 
-Nếu xóa vĩnh viễn hàng token trước khi hết thời gian cần điều tra, có thể mất khả năng đối soát sự cố. Nếu giữ quá lâu, lượng thông tin trong database/backup tăng. Cần có chính sách retention, kiểm soát quyền và đối soát phù hợp yêu cầu riêng.
+If token rows are permanently purged before the investigation window closes, incident forensics suffer. If kept too long, database and backup footprints grow. Define retention, access controls, and reconciliation aligned with requirements.
 
-### Log chỉ metadata không bí mật
+### Log Only Non-Secret Metadata
 
-Có thể ghi tổng hợp các sự kiện: token issued, token consumed, token revoked, expired, invalid attempt, reset completed, revision changed, session revocation queued/applied. **Không** ghi:
+Log aggregated or sanitized events: token issued, token consumed, token revoked, expired, invalid attempt, reset completed, revision changed, session revocation queued/applied. **Never** log:
 
-- Raw reset token, URL hoàn chỉnh có token, query string chứa token.
-- Mật khẩu cũ, mật khẩu mới, pepper hoặc HMAC key.
-- Encoded password hash, token digest nguyên vẹn hoặc message payload nhạy cảm.
-- Nội dung xác minh danh tính hay email một cách không cần thiết.
+- Raw reset tokens, full URLs with tokens, query strings containing tokens.
+- Old passwords, new passwords, peppers, or HMAC keys.
+- Encoded password hashes, full token digests, or sensitive message payloads.
+- Identity verification contents or emails unnecessarily.
 
-Các chỉ số có ích: số token còn active theo tuổi, số token bị tiêu thụ, tỷ lệ invalid/expired, số resend, số cố gắng dùng token đã consumed, số CAS/transaction conflict, độ trễ Argon2id và hàng đợi thu hồi phiên.
+Useful metrics: active token counts by age, consumed token counts, invalid/expired rates, resends, attempts against consumed tokens, CAS/transaction conflicts, Argon2id latency, and session revocation queues.
 
-### Lỗi hệ thống và commit mơ hồ
+### System Errors and Ambiguous Commits
 
-Nếu password update và token consumed nằm trong cùng transaction, lỗi trước COMMIT phải rollback cả hai. Tuy nhiên, **mất kết nối đúng lúc commit** có thể khiến ứng dụng không biết chắc DB đã commit hay chưa. Khi đó không được gửi thông báo “reset thất bại” rồi tự động thực hiện lại thay đổi trên giả định token còn hiệu lực.
+If password updates and token consumption share one transaction, errors before `COMMIT` roll back both. However, **losing connection right at commit** can leave the app unsure whether the DB committed. In that situation, never report "reset failed" and automatically retry the change assuming the token is still valid.
 
-Có thể tra cứu trạng thái bằng event ID và kết quả đã commit, rồi hướng người dùng đăng nhập bằng mật khẩu mới hoặc yêu cầu lại reset nếu cần, tùy chính sách. Trong mọi trường hợp, token đã consumed không được tái sử dụng.
+You can query state by event ID and committed outcome, then instruct the user to try logging in with the new password or request a fresh reset as needed per policy. In every case, a consumed token must never be reused.
 
-## 11. Những lỗi thường gặp khi thu hồi reset token
+## 11. Common Mistakes When Revoking Reset Tokens
 
-| Sai lầm | Vì sao nguy hiểm? | Cách làm đúng |
+| Mistake | Why is it dangerous? | Correct practice |
 | --- | --- | --- |
-| Chỉ xóa token trên giao diện sau khi reset. | Client có thể giữ URL hoặc mở lại từ trình duyệt khác. | Server phải lưu trạng thái consumed/revoked và kiểm tra mỗi lần. |
-| Kiểm tra token trước transaction rồi thay password mà không kiểm tra lại. | Hai request có thể đồng thời thấy token active. | Khóa/cập nhật token nguyên tử trong transaction thay password. |
-| Đổi password, commit rồi mới đánh dấu used. | Tiến trình có thể chết giữa hai bước, để token tái sử dụng. | Password update + token consume + revoke khác phải atomically. |
-| Chỉ khóa từng token, không bảo vệ user khi có nhiều token. | Hai token khác nhau có thể cùng reset tài khoản. | Khóa user theo thứ tự thống nhất; tăng revision/epoch. |
-| Chỉ chạy cron xóa token expired mỗi giờ. | Token quá hạn có thể vẫn sử dụng trước khi cron chạy. | Kiểm tra expires_at ở mọi lần xác minh. |
-| Xóa một token khi đổi mật khẩu nhưng bỏ các token còn lại. | Liên kết reset cũ khác vẫn thay mật khẩu được. | Thu hồi toàn bộ token trước đó và/hoặc kiểm tra credential revision. |
-| Lưu token thô để dễ tìm kiếm. | Lộ DB có thể đồng nghĩa lộ quyền reset. | Lưu digest/HMAC của token entropy cao; bảo vệ token ngoài DB. |
-| Dùng SHA-256 để hash mật khẩu vì đã dùng nó cho token. | Mật khẩu con người có entropy thấp, dễ đoán ngoại tuyến. | Hash mật khẩu bằng Argon2id/scrypt hoặc thuật toán được phê duyệt. |
-| Gửi token trong access log, analytics, email tracking. | Token rò qua hệ thống phụ không được bảo vệ như credential. | Redact URL/query, Referrer-Policy, không ghi token. |
-| Cho token reset hoạt động như session đăng nhập. | Mở rộng đặc quyền của bearer secret. | Token chỉ cho phép thao tác reset đã giới hạn. |
-| Chỉ thu hồi reset token và tuyên bố “đã đăng xuất mọi nơi”. | Session/JWT/refresh token là credential riêng. | Thực thi/giám sát session revocation theo kiến trúc. |
-| Dùng xác thực thành công để bỏ qua kiểm tra account status. | Tài khoản bị khóa vẫn có thể đổi credential ngoài ý muốn. | Kiểm tra policy trạng thái user trong transaction. |
+| Only clearing the token in the UI after reset. | Client may still hold the URL or reopen it in another browser. | Server must persist consumed/revoked state and check every time. |
+| Checking token before transaction and updating password without re-checking. | Two requests can concurrently observe the token as active. | Lock/update token atomically inside the password-change transaction. |
+| Changing password, committing, then marking used. | Process can crash between steps, leaving the token reusable. | Password update + token consume + revoking others must be atomic. |
+| Locking only individual tokens without protecting the user when multiple exist. | Two different tokens can both reset the account. | Lock user in consistent order; bump revision/epoch. |
+| Running only an hourly cron to delete expired tokens. | Expired tokens stay usable until cron runs. | Check `expires_at` on every verification. |
+| Deleting one token on password change while leaving others. | Other old reset links can still change the password. | Revoke all prior tokens and/or verify credential revision. |
+| Storing raw tokens for easier lookup. | DB breach equals reset authority exposure. | Store digest/HMAC of high-entropy tokens; protect tokens outside DB. |
+| Using SHA-256 to hash passwords because it is used for tokens. | Human passwords have low entropy and are crackable offline. | Hash passwords with Argon2id/scrypt or an approved KDF. |
+| Sending tokens to access logs, analytics, email tracking. | Tokens leak to auxiliary systems not secured like credentials. | Redact URLs/queries, `Referrer-Policy`, never log tokens. |
+| Letting reset tokens act as login sessions. | Expands privileges of a bearer secret. | Tokens authorize only the scoped reset action. |
+| Revoking only reset tokens and claiming "logged out everywhere." | Sessions/JWTs/refresh tokens are separate credentials. | Implement and monitor session revocation across the architecture. |
+| Letting valid reset proof skip account-status checks. | Disabled/locked accounts could alter credentials unexpectedly. | Enforce user status policy inside the transaction. |
 
-## 12. Tình huống thực tế: hai liên kết và hai thiết bị
+## 12. Real-World Scenario: Two Links and Two Devices
 
-Người dùng nhận hai email reset, tạo token **A** và **B**, cả hai còn hạn. Trên thiết bị thứ nhất, người dùng dùng A đặt mật khẩu mới. Gần như đồng thời, trên thiết bị thứ hai, một phiên thử dùng B.
+A user receives two reset emails, generating tokens **A** and **B**, both unexpired. On device one, the user uses A to set a new password. Nearly simultaneously, on device two, a session tries using B.
 
-**Nếu chỉ kiểm tra token riêng lẻ**: hai request có thể đều vượt qua kiểm tra “token unused”, rồi lần reset sau ghi đè mật khẩu lần trước.
+**If checking tokens in isolation:** both requests can pass the "token unused" check, letting the second reset overwrite the first password.
 
-**Thiết kế an toàn** thực hiện như sau:
+**A secure design** executes as follows:
 
-1. Cả hai request được rate limit, kiểm tra token và chuẩn bị password hash Argon2id với salt riêng.
-2. Request A khóa hàng user trước, xác minh lại token A trong transaction, cập nhật password hash, tăng password_revision, đánh dấu A consumed và B revoked, sau đó commit.
-3. Request B phải chờ khóa user. Khi tiếp tục, token B đã revoked **hoặc** issued_password_revision không còn khớp. B bị từ chối; hash đã chuẩn bị không được lưu.
-4. Sau reset thành công, cơ chế thu hồi phiên theo chính sách được thực thi; thông báo bảo mật được gửi sau commit.
-5. Nếu người dùng nhấp lại liên kết A, server nhận biết token đã consumed và **không** thực hiện thay mật khẩu một lần nữa.
+1. Both requests are rate-limited, checked for token syntax, and compute an Argon2id hash with a fresh salt.
+2. Request A locks the user row first, re-verifies token A inside the transaction, updates the password hash, bumps `password_revision`, marks A consumed and B revoked, and commits.
+3. Request B waits on the user lock. When it resumes, token B is already revoked **and** `issued_password_revision` no longer matches. B is rejected; its prepared hash is discarded.
+4. After successful reset, session revocation executes per policy; a security notification is sent post-commit.
+5. If the user clicks link A again, the server detects the token is already consumed and **does not** change the password a second time.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Token đúng, chưa dùng, chưa hết hạn, revision khớp | Được dùng để đặt mật khẩu mới **tối đa một lần**. |
-| Token sai định dạng hoặc không tồn tại | Không đổi mật khẩu, thông báo ngoài trung tính. |
-| Token đã consumed | Không thể reset lần nữa, kể cả cùng mật khẩu. |
-| Token bị revoked | Không thể reset dù expires_at còn trong tương lai. |
-| Token đã hết hạn nhưng cron chưa dọn | Bị từ chối ngay khi kiểm tra expiry. |
-| Hai request sử dụng **cùng token** đồng thời | Tối đa một transaction thành công. |
-| Hai request sử dụng **hai token cùng user** đồng thời | Tối đa một reset từ revision cũ thành công. |
-| Đổi mật khẩu trong phiên trước khi dùng reset link | Reset link cũ không còn hiệu lực. |
-| Password hash thành công nhưng DB transaction rollback | Mật khẩu cũ và token vẫn theo trạng thái trước giao dịch. |
-| Password commit thành công nhưng response bị mất | Token đã consumed, không thể dùng lại; hệ thống xử lý kết quả mơ hồ an toàn. |
-| Email reset được gửi trùng | Cùng bearer token vẫn chỉ dùng được một lần. |
-| Thu hồi reset token thành công nhưng session chưa thu hồi | Không được tuyên bố đã đăng xuất mọi phiên; theo dõi session epoch/revoke. |
-| Có nhiều lần request reset liên tiếp | Rate limiting và chính sách latest-only/multiple-live được tuân thủ. |
+| Valid, unused, unexpired token, matching revision | Permitted to set a new password **at most once**. |
+| Malformed or nonexistent token | Password unchanged; neutral external message. |
+| Already consumed token | Cannot reset again, even with the same password. |
+| Revoked token | Cannot reset even if `expires_at` is in the future. |
+| Expired token not yet purged by cron | Rejected immediately on expiry check. |
+| Two concurrent requests using the **same token** | At most one transaction succeeds. |
+| Two concurrent requests using **two tokens for the same user** | At most one reset from the old revision succeeds. |
+| Password changed in-session before using reset link | Old reset link is no longer valid. |
+| Password hash succeeded, DB transaction rolled back | Old password and token remain in pre-transaction state. |
+| Password commit succeeded, response lost | Token is consumed, cannot be reused; system handles ambiguous result safely. |
+| Reset email delivered twice | Same bearer token still works only once. |
+| Reset token revoked, session not yet revoked | Must not claim all sessions logged out; track session epoch/revocation. |
+| Multiple consecutive reset requests | Rate limiting and latest-only/multiple-live policy enforced. |
 
-### Checklist trước khi đưa vào production
+### Production Readiness Checklist
 
-- Token có **entropy cao từ CSPRNG**, giới hạn mục đích, tài khoản và TTL ngắn.
-- Database lưu **digest/HMAC token**, không giữ raw bearer token và không log URL chứa nó.
-- Xác minh trạng thái **chưa dùng, chưa thu hồi, chưa hết hạn, revision hợp lệ** tại điểm xử lý trong transaction.
-- Password mới được hash bằng **Argon2id với salt mới**, m/t/p đã benchmark; không lưu mật khẩu bản rõ.
-- Cập nhật password, consumed token, revoked token khác và password_revision/session_epoch **cùng một DB transaction**.
-- Mọi đường đổi/reset mật khẩu cập nhật revision/epoch nhất quán; khóa user trước token để xử lý race.
-- Có rate limiting, giới hạn chiều dài input, giới hạn hash concurrency và thông báo lỗi không lộ tài khoản.
-- Hệ thống phân biệt **reset token revocation** với **session/refresh-token revocation** và bảo đảm chính sách phiên sau reset.
-- TTL được kiểm tra khi sử dụng, không phụ thuộc cleanup job; token dùng một lần và bị thu hồi trước hạn khi cần.
-- Có kiểm thử concurrent reset, email resend, rollback, commit mơ hồ và lộ token/log.
+- Tokens have **high CSPRNG entropy**, scoped purpose, account binding, and short TTL.
+- Database stores **token digest/HMAC**, never raw bearer tokens, and never logs URLs containing them.
+- Verify **unused, unrevoked, unexpired, valid revision** at processing time inside the transaction.
+- New passwords hashed with **Argon2id and a fresh salt**, benchmarked `m/t/p`; never store plaintext.
+- Update password, consume token, revoke other tokens, and bump `password_revision`/`session_epoch` in **one DB transaction**.
+- Every password change/reset path updates revision/epoch consistently; lock user before token to handle races.
+- Rate limits, input length limits, hash concurrency limits, and non-enumerating error messages are active.
+- System distinguishes **reset token revocation** from **session/refresh-token revocation** and enforces post-reset session policy.
+- TTL verified at consumption rather than relying on cleanup jobs; tokens are single-use and revoked early when needed.
+- Tests cover concurrent resets, email resends, rollbacks, ambiguous commits, and token/log leakage.
 
-**Ghi nhớ:** Thu hồi reset token không chỉ là xóa một liên kết trên giao diện hay chờ cron xóa database. Một reset an toàn phải khiến token **không thể dùng lại**, vô hiệu hóa các liên kết cũ khác và ghi password hash mới **atomically** với trạng thái token. **Khóa theo user + password revision/epoch** giúp ngăn hai token khác nhau cùng đổi mật khẩu; việc thu hồi session còn cần cơ chế riêng ở tầng quản lý phiên.
+**Key takeaway:** Revoking reset tokens is not merely hiding a link in the UI or waiting for a cron job to delete database rows. A secure reset must render the used token **permanently unusable**, invalidate other older links, and persist the new password hash **atomically** with token state. **Locking by user + password revision/epoch** stops two different tokens from both changing the password; session revocation still requires dedicated mechanisms in the session management layer.
 
-**Tài liệu tham khảo:** [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html), [PostgreSQL Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html) và [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106). Khi triển khai cần đối chiếu chính sách bảo mật, schema và phiên bản thư viện thực tế.
+**References:** [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html), [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html), [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html), [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html), [PostgreSQL Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html), and [RFC 9106 — Argon2 Memory-Hard Function](https://www.rfc-editor.org/rfc/rfc9106). Always cross-check against your actual security policy, schema, and library versions when implementing.

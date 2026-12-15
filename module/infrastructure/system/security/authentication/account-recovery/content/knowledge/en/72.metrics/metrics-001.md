@@ -1,115 +1,115 @@
-# Recovery initiation rate — Đo tần suất khởi tạo khôi phục tài khoản
+# Recovery initiation rate — Measuring account recovery initiation frequency
 
-## 1. Chỉ số này trả lời câu hỏi gì?
+## 1. What question does this metric answer?
 
-Recovery initiation rate cho biết luồng khôi phục tài khoản được bắt đầu thường xuyên đến mức nào trong một phạm vi và khoảng thời gian xác định.
+The recovery initiation rate indicates how frequently the account recovery flow is started within a defined scope and time period.
 
-Trong module SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY, một lần bắt đầu có thể liên quan đến quên mật khẩu, mất MFA, mất passkey hoặc mất thiết bị xác thực. Đo bước đầu giúp nhận ra thay đổi về nhu cầu, lỗi trải nghiệm đăng nhập, tác động của một bản phát hành và áp lực lên dịch vụ recovery.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, an initiation may relate to a forgotten password, a lost MFA factor, a lost passkey, or a lost authenticator device. Measuring the initial step helps identify changes in demand, sign-in UX bugs, the impact of a release, and pressure on the recovery service.
 
-Tuy nhiên, chữ “rate” có thể chỉ hai đại lượng khác nhau:
+However, the word “rate” can refer to two different quantities:
 
-- Tần suất: bao nhiêu lượt khởi tạo trong một đơn vị thời gian.
-- Tỷ lệ: bao nhiêu phần tử của một tập đủ điều kiện có khởi tạo recovery.
+- Frequency: how many initiations occur per unit of time.
+- Proportion: how many elements in an eligible population initiate recovery.
 
-Nếu không định nghĩa, hai dashboard có thể cùng ghi “recovery initiation rate” nhưng một bên đếm request mỗi giây, một bên tính phần trăm người dùng. Hai số đó không thể so sánh trực tiếp.
+If left undefined, two dashboards might both read “recovery initiation rate” while one counts requests per second and the other computes a percentage of users. Those two numbers cannot be compared directly.
 
-Một sự gia tăng cũng chưa chứng minh tài khoản bị chiếm đoạt. Nó có thể do chiến dịch email, thay đổi giao diện, sự cố đăng nhập, bot hoặc instrumentation bị đếm trùng. Mục tiêu của phép đo là tạo tín hiệu có thể giải thích, không biến một đường biểu diễn thành kết luận về danh tính hoặc quyền truy cập.
+An increase also does not prove account takeover. It could result from an email campaign, a UI change, a sign-in outage, bots, or double-counting in instrumentation. The goal of measurement is to produce an explainable signal, not to turn a plotted line into a conclusion about identity or access rights.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Chọn đúng sự kiện đánh dấu một lần khởi tạo.
-- Phân biệt request, initiation, recovery transaction, account và login journey.
-- Đặt tử số, mẫu số, cửa sổ và đơn vị rõ ràng.
-- Xử lý retry, giao event trùng, dữ liệu đến muộn và mất telemetry.
-- Tạo truy vấn vận hành cùng truy vấn phân tích có phạm vi nhất quán.
-- Đọc biến động mà không làm suy yếu kiểm soát recovery để cải thiện số liệu.
+- Choose the right event that marks a single initiation.
+- Distinguish between request, initiation, recovery transaction, account, and login journey.
+- Define clear numerators, denominators, windows, and units.
+- Handle retries, duplicate event deliveries, late-arriving data, and lost telemetry.
+- Write operational queries and analytical queries with consistent scopes.
+- Interpret fluctuations without weakening recovery controls just to improve the numbers.
 
-Các event, schema, truy vấn và số liệu trong bài là ví dụ thiết kế cho một hệ thống giả định. Không có một ngưỡng initiation rate mặc định phù hợp với mọi dịch vụ.
+The events, schemas, queries, and figures in this lesson are design examples for a hypothetical system. There is no default initiation rate threshold that fits every service.
 
-## 2. Phân biệt những đơn vị dễ bị gộp
+## 2. Distinguish units that are often conflated
 
-| Đơn vị | Ý nghĩa trong bài | Có thể có quan hệ nhiều lần không? |
+| Unit | Meaning in this lesson | Can there be a many-to-one / repeated relationship? |
 |---|---|---|
-| HTTP request | Một lần gửi tới endpoint | Một initiation có thể nhận nhiều request do retry |
-| Recovery initiation | Một ý định mới đã được server ghi nhận bền vững tại điểm vào | Một người có thể khởi tạo nhiều lần |
-| Recovery transaction | Hồ sơ xử lý nghiệp vụ ở các bước tiếp theo | Không phải mọi initiation đều tạo transaction có thể tiếp tục |
-| Grant hoặc token | Quyền giới hạn cho hành động recovery | Đếm token không tương đương đếm initiation |
-| Login journey | Một hành trình đăng nhập được định nghĩa bởi sản phẩm | Có thể có nhiều lần thử và nhiều initiation |
-| Account | Đối tượng tài khoản đã được hệ thống xác định | Không phải mọi initiation đều gắn được với account có thật |
-| Người sử dụng | Chủ thể thực tế | Không suy ra chắc chắn từ IP, cookie hay một account ID |
+| HTTP request | A single submission to an endpoint | One initiation may receive multiple requests due to retries |
+| Recovery initiation | A new intent durably recorded by the server at the entry point | One user may initiate multiple times |
+| Recovery transaction | A business processing record in subsequent steps | Not every initiation creates a transaction that can proceed |
+| Grant or token | A scoped authorization for a recovery action | Counting tokens is not equivalent to counting initiations |
+| Login journey | A sign-in journey defined by the product | May involve multiple attempts and multiple initiations |
+| Account | An account object identified by the system | Not every initiation can be linked to an existing account |
+| User | The actual human subject | Cannot be reliably inferred from an IP, cookie, or a single account ID |
 
-### 2.1. Một ví dụ về đếm sai
+### 2.1. An example of miscounting
 
-Một người nhấn gửi, mạng timeout, ứng dụng tự retry hai lần. Sau đó người này yêu cầu gửi lại mã trong cùng hồ sơ recovery.
+A user clicks submit, the network times out, and the app automatically retries twice. Later, the user requests a code resend within the same recovery case.
 
-Tùy giao thức, có thể quan sát:
+Depending on the protocol, you might observe:
 
 ~~~text
-3 request cho thao tác tạo ban đầu
-1 initiation mới
+3 requests for the initial creation operation
+1 new initiation
 1 recovery transaction
-1 thao tác resend trong transaction
+1 resend operation within the transaction
 ~~~
 
-Đếm bốn thao tác mạng thành bốn initiation sẽ làm tín hiệu phụ thuộc vào chất lượng mạng và cách client retry.
+Counting four network operations as four initiations makes the signal dependent on network quality and client retry behavior.
 
-Ngược lại, nếu người dùng chủ động bắt đầu một ý định mới sau khi hồ sơ cũ kết thúc, hệ thống có thể ghi một initiation mới. Không gộp mọi lần thử trong ngày thành một lượt chỉ vì cùng địa chỉ email.
+Conversely, if the user deliberately starts a new intent after the old case ends, the system may record a new initiation. Do not collapse all attempts in a day into one just because they share the same email address.
 
-### 2.2. Mất passkey khác quên password ở bước sau, chưa chắc khác ở bước đếm đầu
+### 2.2. Lost passkey differs from forgotten password in later steps, not necessarily at initial counting
 
-Điểm khởi tạo có thể chung, nhưng quy tắc xác minh và quyền được cấp sau đó khác nhau. Chỉ số đầu vào nên giữ loại đường recovery khi server có cơ sở phân loại.
+The entry point may be shared, while subsequent verification rules and granted permissions differ. The intake metric should preserve the recovery path type when the server has a basis for classification.
 
-Nếu người gửi chỉ tự chọn “mất MFA”, đó là loại yêu cầu được khai báo, chưa phải bằng chứng đã mất MFA thật. Tên trường và dashboard cần phản ánh mức biết này.
+If the sender simply selects “lost MFA,” that is a self-declared request type, not proof that MFA was actually lost. Field names and dashboards must reflect this level of knowledge.
 
-Nếu loại đường chưa xác định, dùng nhóm unknown có ý nghĩa rõ thay vì tự suy từ thông tin account chưa được xác minh.
+If the path type is not yet determined, use a clearly defined unknown group rather than inferring it from unverified account information.
 
-## 3. Chọn một điểm khởi tạo có hợp đồng đo lường rõ
+## 3. Choose an initiation point with a clear measurement contract
 
-### 3.1. Quy ước dùng trong bài
+### 3.1. Convention used in this lesson
 
-Bài học chọn sự kiện nội bộ:
+This lesson selects the internal event:
 
 ~~~text
 recovery.initiation.recorded
 ~~~
 
-Sự kiện được tạo khi:
+The event is emitted when:
 
-1. Yêu cầu đã đi qua kiểm tra giao thức và admission áp dụng tại điểm vào.
-2. Server xác định đây là một ý định mới theo quy tắc idempotency.
-3. Một bản ghi initiation đã được lưu bền vững.
-4. Bản ghi có định danh và thời gian do server quản lý.
+1. The request has passed protocol validation and applicable admission checks at the entry point.
+2. The server determines that this is a new intent according to idempotency rules.
+3. An initiation record has been durably persisted.
+4. The record has a server-managed identifier and timestamp.
 
-Điểm đếm này có thể nằm trước việc phân giải account. Vì vậy, một initiation không khẳng định rằng account tồn tại, rằng người gửi là chủ account hoặc rằng recovery sẽ được cho phép.
+This counting point may sit before account resolution. Therefore, an initiation does not assert that the account exists, that the sender is the account owner, or that recovery will be allowed.
 
-Một sản phẩm có thể chọn điểm khác, chẳng hạn chỉ đếm khi tạo transaction đủ điều kiện. Khi đó phải đặt tên riêng và ghi ranh giới khác biệt. Không thay đổi ngầm điểm đếm giữa hai bản phát hành.
+A product may choose a different point, such as counting only when an eligible transaction is created. In that case, give it a distinct name and document the different boundary. Do not silently change the counting point between two releases.
 
-### 3.2. Những gì không làm tăng số initiation theo quy ước này
+### 3.2. What does not increment the initiation count under this convention
 
-| Hành vi | Cách xử lý |
+| Behavior | How to handle |
 |---|---|
-| Refresh trang recovery | Không phải initiation mới nếu chưa ghi nhận ý định mới |
-| Retry cùng thao tác idempotent | Trả về cùng kết quả công khai phù hợp, không tạo lượt mới |
-| Giao lại cùng event qua broker | Không tính thêm một business initiation |
-| Resend mã trong cùng hồ sơ | Ghi chỉ số resend riêng |
-| Chuyển bước xác minh | Ghi tiến trình, không bắt đầu lại bộ đếm |
-| Request bị từ chối trước điểm ghi nhận | Ghi attempt/admission outcome riêng |
-| Health check hoặc synthetic probe | Nhận diện bằng nguồn tin cậy và phân loại riêng |
-| Tạo ý định mới theo giao thức sản phẩm | Tính initiation mới, dù có cùng account đích |
+| Refreshing the recovery page | Not a new initiation if no new intent is recorded |
+| Retrying the same idempotent operation | Return the same appropriate public result; do not create a new initiation |
+| Redelivering the same event via the broker | Do not count an additional business initiation |
+| Resending a code within the same case | Record in a separate resend metric |
+| Advancing to the next verification step | Record progress; do not restart the counter |
+| Request rejected before the recording point | Record attempt/admission outcome separately |
+| Health check or synthetic probe | Identify via trusted source and classify separately |
+| Creating a new intent per product protocol | Count a new initiation, even for the same target account |
 
-Việc phân loại synthetic không dựa vào một header tự khai từ bên ngoài. Nếu attacker có thể gắn nhãn “test”, bộ lọc sẽ che khuất lưu lượng cần quan sát.
+Synthetic classification must not rely on a self-declared external header. If an attacker can attach a “test” label, the filter will hide the traffic you need to observe.
 
-### 3.3. HTTP 200 hoặc 202 không phải bằng chứng đủ
+### 3.3. HTTP 200 or 202 is not sufficient evidence
 
-Endpoint công khai có thể cố ý trả thông báo giống nhau cho account tồn tại và không tồn tại. Một số lỗi nghiệp vụ cũng có thể được xử lý bất đồng bộ.
+A public endpoint may intentionally return the same message for existing and non-existing accounts. Some business errors may also be processed asynchronously.
 
-[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) hướng dẫn tránh tiết lộ sự tồn tại của account qua thông báo hoặc thời gian phản hồi, đồng thời kiểm soát gửi yêu cầu tự động quá mức.
+The [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) advises avoiding revealing account existence through messages or response timing, while controlling excessive automated requests.
 
-Do đó, không lấy toàn bộ response 2xx làm tử số của initiation nghiệp vụ nếu hợp đồng thực tế không bảo đảm chúng tương đương. Cũng không sửa response công khai để phục vụ dashboard.
+Therefore, do not take all 2xx responses as the numerator for business initiations if the actual contract does not guarantee they are equivalent. Likewise, do not alter public responses just to serve a dashboard.
 
-Phép đo nội bộ có thể phân biệt các giai đoạn cần thiết với quyền truy cập phù hợp. Thiết kế đó không được tạo thêm đường dò account qua API metric hoặc dashboard bị công khai.
+Internal measurement may distinguish the necessary stages under appropriate access controls. That design must not introduce an account enumeration vector through a metric API or an exposed dashboard.
 
-### 3.4. Một metric contract minh họa
+### 3.4. An illustrative metric contract
 
 ~~~yaml
 metricContract:
@@ -131,115 +131,115 @@ metricContract:
   ownerRole: recovery-platform
 ~~~
 
-Đây là ví dụ tài liệu trong Markdown, không phải metadata của bài học.
+This is a documentation example in Markdown, not lesson metadata.
 
-Contract thực tế còn cần quy tắc định danh, phạm vi admission, cách xử lý thiếu dữ liệu và phiên bản. Đặc biệt, phải biết những lớp như WAF hoặc gateway đã loại lưu lượng nào trước khi server có thể ghi nhận initiation.
+An actual contract also requires identification rules, admission scope, missing-data handling, and versioning. In particular, you must know which layers such as a WAF or gateway dropped traffic before the server could record an initiation.
 
-## 4. Ba công thức khác nhau và cách đặt mẫu số
+## 4. Three different formulas and how to set the denominator
 
-### 4.1. Tần suất theo thời gian
+### 4.1. Frequency over time
 
-Gọi I(W) là số initiation mới, không trùng, có thời điểm ghi nhận thuộc cửa sổ W. Gọi duration(W) là độ dài cửa sổ theo giây.
+Let I(W) be the number of new, deduplicated initiations whose recorded timestamp falls within window W. Let duration(W) be the length of the window in seconds.
 
 ~~~text
 Initiation frequency(W) = I(W) / duration(W)
-Đơn vị: initiations/second
+Unit: initiations/second
 ~~~
 
-Ví dụ tổng hợp: 600 initiation trong 30 phút:
+Synthetic example: 600 initiations in 30 minutes:
 
 ~~~text
-600 / 1.800 = 0,333... initiation/giây
-600 / 30 = 20 initiation/phút
+600 / 1,800 = 0.333... initiations/second
+600 / 30 = 20 initiations/minute
 ~~~
 
-Cần ghi rõ cửa sổ 30 phút. Một đỉnh 20 initiation/phút trong một phút và trung bình 20/phút trong nửa giờ có ý nghĩa vận hành khác nhau.
+You must state the 30-minute window explicitly. A spike of 20 initiations/minute during one minute and an average of 20/minute over half an hour have different operational meanings.
 
-### 4.2. Tỷ lệ login journey chuyển sang recovery
+### 4.2. Share of login journeys transitioning to recovery
 
-Gọi J là tập login journey đủ điều kiện. Gọi H là thời gian theo dõi được quy định. Một journey được tính vào tử số nếu có ít nhất một initiation liên kết hợp lệ trong H.
+Let J be the set of eligible login journeys. Let H be the defined observation horizon. A journey is counted in the numerator if it has at least one validly linked initiation within H.
 
 ~~~text
 Journey initiation share
-  = số journey trong J có ít nhất một initiation trong H
-    / số journey trong J
+  = number of journeys in J with at least one initiation within H
+    / number of journeys in J
     × 100%
 ~~~
 
-Ví dụ, 10.000 journey được chọn vào cohort và 420 journey có ít nhất một initiation trong thời gian theo dõi:
+For example, 10,000 journeys are selected into the cohort and 420 journeys have at least one initiation during the observation horizon:
 
 ~~~text
-420 / 10.000 × 100% = 4,2%
+420 / 10,000 × 100% = 4.2%
 ~~~
 
-Nếu 420 journey tạo tổng cộng 500 initiation thì:
+If those 420 journeys generate a total of 500 initiations, then:
 
 ~~~text
-500 / 10.000 × 100 = 5 initiation trên 100 journey
+500 / 10,000 × 100 = 5 initiations per 100 journeys
 ~~~
 
-Con số 5 là mật độ sự kiện trên journey, không phải tỷ lệ journey có recovery. Khi một journey có thể khởi tạo nhiều lần, mật độ này có thể lớn hơn 100 trên 100 journey.
+The number 5 is the event density per journey, not the share of journeys with recovery. When a journey can initiate multiple times, this density can exceed 100 per 100 journeys.
 
-### 4.3. Mật độ trên một tập account
+### 4.3. Density over an account population
 
-Có thể đo initiation trên 1.000 account thuộc một population được định nghĩa:
+You can measure initiations per 1,000 accounts belonging to a defined population:
 
 ~~~text
 Account-normalized event density
-  = số initiation gắn với population P trong W
-    / số account trong P
-    × 1.000
+  = number of initiations associated with population P in W
+    / number of accounts in P
+    × 1,000
 ~~~
 
-Cần nói rõ P là account có quyền dùng recovery, account hoạt động theo tiêu chí nào hay account hiện diện trong kỳ. Những lựa chọn này trả lời các câu hỏi khác nhau.
+You must specify whether P is accounts eligible for recovery, active accounts under some criterion, or accounts present during the period. These choices answer different questions.
 
-Không dùng initiation chưa phân giải account ở tử số rồi gọi kết quả là tỷ lệ account bị ảnh hưởng. Nếu muốn tỷ lệ account, tử số phải là số account duy nhất trong chính population đó có sự kiện đủ điều kiện.
+Do not put unresolved-account initiations in the numerator and call the result the rate of affected accounts. If you want an account rate, the numerator must be the number of unique accounts within that exact population that have an eligible event.
 
-Mẫu số “account đăng nhập thành công hôm nay” đặc biệt dễ gây lệch khi sự cố khiến người dùng không thể đăng nhập. Nó có thể loại đúng nhóm đang cần recovery.
+A denominator of “accounts that signed in successfully today” is especially prone to distortion when an outage prevents users from signing in. It can exclude the exact group that needs recovery.
 
-### 4.4. Mẫu số bằng không và dữ liệu thiếu
+### 4.4. Zero denominators and missing data
 
-Nếu population rỗng, tỷ lệ không có nghĩa; hiển thị N/A hoặc trạng thái tương đương. Không tự thay mẫu số bằng 1.
+If the population is empty, the ratio has no meaning; display N/A or an equivalent status. Do not arbitrarily replace the denominator with 1.
 
-Nếu không có dữ liệu vì pipeline gián đoạn, hiển thị thiếu dữ liệu. Chỉ hiển thị 0 khi nguồn đáng tin xác nhận cửa sổ đã có độ bao phủ cần thiết và không có initiation.
+If data is absent due to a pipeline interruption, display missing data. Only display 0 when a trusted source confirms the window had the required coverage and zero initiations occurred.
 
-Đối với một tỷ lệ, tử số và mẫu số phải cùng phạm vi, cách loại traffic, phiên bản định nghĩa và mức độ hoàn tất dữ liệu.
+For any ratio, the numerator and denominator must share the same scope, traffic exclusions, definition version, and data completeness level.
 
-## 5. Cohort, thời gian theo dõi và attribution
+## 5. Cohorts, observation horizons, and attribution
 
-### 5.1. Không chia tùy tiện hai tổng trong cùng ngày
+### 5.1. Do not arbitrarily divide two same-day totals
 
-Một người có thể mở login journey lúc cuối ngày và bắt đầu recovery sau nửa đêm. Nếu chia initiation hôm sau cho journey hôm sau, tử số và mẫu số có thể không cùng tập.
+A user may start a login journey late in the day and initiate recovery after midnight. If you divide next-day initiations by next-day journeys, the numerator and denominator may not come from the same set.
 
-Với journey initiation share, chọn journey theo thời điểm bắt đầu rồi theo dõi từng journey trong H. Ví dụ H là 24 giờ chỉ là lựa chọn minh họa, cần phù hợp hành vi sản phẩm.
+For journey initiation share, select journeys by start time and observe each journey over H. Using H = 24 hours is merely an illustrative choice and must fit product behavior.
 
-Một cohort chỉ nên có kết quả cuối khi:
+A cohort should only have a final result when:
 
-- Mọi journey trong cohort đã có đủ thời gian theo dõi.
-- Dữ liệu initiation liên quan đã tới mức hoàn tất được chấp nhận.
-- Phương pháp liên kết giữa journey và initiation được xác định.
+- Every journey in the cohort has completed the full observation horizon.
+- Related initiation data has reached an acceptable level of completeness.
+- The linking method between journey and initiation is defined.
 
-Một cohort đang mở có thể hiển thị provisional. Không so nó như thể đã có cùng thời gian quan sát với cohort tuần trước.
+An open cohort can be displayed as provisional. Do not compare it as if it had the same observation time as last week’s cohort.
 
-### 5.2. Giữ liên kết do server có thể kiểm tra
+### 5.2. Maintain server-verifiable links
 
-Nếu muốn biết initiation xuất phát từ login journey nào, cần reference được hệ thống kiểm soát và quy tắc liên kết rõ.
+If you want to know which login journey an initiation originated from, you need a system-controlled reference and clear linking rules.
 
-Reference dùng cho phân tích không tự cấp quyền recovery. Việc biết một journey ID không được đủ để thay password hay đăng ký passkey mới.
+A reference used for analytics must not itself grant recovery authorization. Knowing a journey ID must not be sufficient to change a password or register a new passkey.
 
-Không tin tùy tiện parent journey do client khai. Kiểm tra scope, nguồn, thời gian và khả năng liên kết theo giao thức được thiết kế. Với tenant, không dùng một ID cục bộ để join xuyên tenant.
+Do not blindly trust a client-supplied parent journey. Validate scope, source, timing, and linkability according to the designed protocol. With tenants, do not use a local ID to join across tenants.
 
-### 5.3. Giữ các trường hợp không liên kết được
+### 5.3. Preserve unattributed cases
 
-Người dùng có thể vào recovery qua bookmark, ứng dụng khác hoặc nhân viên hỗ trợ. Những initiation đó không có parent login journey hợp lệ.
+Users may enter recovery via a bookmark, another app, or support staff. Those initiations have no valid parent login journey.
 
-Giữ nhóm direct hoặc unattributed theo định nghĩa. Không gán chúng cho journey gần nhất của cùng IP; nhiều người có thể dùng chung mạng.
+Keep the direct or unattributed group as defined. Do not assign them to the most recent journey from the same IP; many people may share the same network.
 
-Mức độ liên kết cũng là một thuộc tính chất lượng dữ liệu. Nếu phiên bản mobile mới làm mất reference, journey initiation share có thể giảm dù số initiation thực tế không giảm.
+Linkage coverage is also a data quality attribute. If a new mobile version drops the reference, the journey initiation share may drop even though actual initiations did not decrease.
 
-## 6. Đặt instrumentation ở ranh giới nghiệp vụ
+## 6. Place instrumentation at the business boundary
 
-### 6.1. Event cần đủ để tính nhưng không chứa bí mật
+### 6.1. Events must be sufficient to compute without containing secrets
 
 ~~~json
 {
@@ -260,43 +260,43 @@ Mức độ liên kết cũng là một thuộc tính chất lượng dữ liệ
 }
 ~~~
 
-Đây là dữ liệu tổng hợp. requestedPath thể hiện loại yêu cầu ban đầu; trafficClass unclassified không khẳng định đây là người thật hay bot.
+This is synthetic data. `requestedPath` represents the initial request type; `trafficClass` `unclassified` does not assert whether this is a real human or a bot.
 
-Không cần email, số điện thoại, password, recovery code, token, seed TOTP hoặc private key để tính tần suất tổng hợp. Nếu phân tích account duy nhất thực sự cần thiết, dùng nguồn có kiểm soát và quyền truy cập phù hợp, thay vì đưa account ID lên mọi hệ thống metrics.
+Email addresses, phone numbers, passwords, recovery codes, tokens, TOTP seeds, or private keys are not needed to compute aggregate frequencies. If unique-account analysis is genuinely required, use a controlled source with appropriate access permissions rather than sending account IDs into every metrics system.
 
-Một định danh đã hash vẫn có thể là dữ liệu liên kết được. Hash email cũng không tự giải quyết tấn công đoán trên một miền giá trị có thể dự đoán.
+A hashed identifier can still be linkable data. Hashing an email address also does not by itself prevent guessing attacks over a predictable domain of values.
 
-### 6.2. Idempotency là thuộc tính giao thức, không chỉ là DISTINCT
+### 6.2. Idempotency is a protocol property, not just DISTINCT
 
-Quy tắc tạo initiation cần phân biệt retry cùng ý định với ý định mới. Server có thể sử dụng idempotency key theo một scope được xác định, lưu kết quả và ràng buộc key với nội dung thao tác cần thiết.
+Initiation creation rules must distinguish a retry of the same intent from a new intent. The server can use an idempotency key within a defined scope, store the result, and bind the key to the essential operation payload.
 
-Nếu client đổi key ở mỗi lần retry, cùng ý định có thể tạo nhiều initiation. Nếu key được dùng chung quá rộng, hai ý định hợp lệ lại có thể bị gộp.
+If the client changes the key on every retry, the same intent can create multiple initiations. If the key is shared too broadly, two valid intents can be merged.
 
-Đối chiếu DISTINCT theo initiationRef chỉ loại giao lại cùng initiation. Nó không sửa được lỗi server đã cấp hai initiationRef cho cùng một thao tác mà giao thức đáng lẽ phải gộp.
+Deduplicating with `DISTINCT` on `initiationRef` only removes redeliveries of the same initiation. It cannot fix a bug where the server issued two `initiationRef` values for the same operation that the protocol should have merged.
 
-Không dùng email cộng một khoảng thời gian tùy tiện làm định nghĩa duy nhất cho ý định. Cách đó có thể che hành vi lặp lại hoặc gộp nhầm hoạt động hợp lệ.
+Do not use email plus an arbitrary time window as the uniqueness definition for an intent. That approach can mask repeated behavior or mistakenly merge valid activity.
 
-### 6.3. Chọn một nơi phát sinh bản ghi chuẩn
+### 6.3. Choose a single authoritative origin for canonical records
 
-Nếu API gateway, recovery service và worker cùng tăng một metric tên “initiations”, tổng có thể bị nhân lên ba lần.
+If the API gateway, recovery service, and worker all increment a metric named “initiations,” the total can be tripled.
 
-Chọn một authority cho bản ghi initiation. Các lớp khác giữ metric request, admission hoặc delivery với tên khác. Nếu nhiều region đều có quyền tạo initiation, phải định nghĩa phạm vi uniqueness và cơ chế chuyển vùng.
+Select a single authority for the initiation record. Other layers keep request, admission, or delivery metrics under different names. If multiple regions have authority to create initiations, you must define the uniqueness scope and cross-region failover mechanism.
 
-Một outbox trong cùng transaction với bản ghi initiation có thể giúp event chỉ phản ánh các bản ghi đã commit. Consumer vẫn cần xử lý giao trùng và phát hiện backlog. Không tự suy rằng outbox mang lại exactly-once cho mọi phép đếm.
+An outbox in the same transaction as the initiation record helps ensure events only reflect committed records. Consumers still need to handle duplicate deliveries and detect backlogs. Do not assume an outbox provides exactly-once semantics for every count.
 
-### 6.4. Counter quan sát và số liệu chuẩn có thể khác nhau
+### 6.4. Observational counters and canonical figures may differ
 
-Một counter trong tiến trình được tăng sau commit có thể bỏ lỡ một initiation nếu tiến trình dừng giữa commit và increment. Tăng trước commit lại có thể đếm một lần ghi bị rollback.
+An in-process counter incremented after commit can miss an initiation if the process stops between the commit and the increment. Incrementing before commit can count a write that gets rolled back.
 
-Vì vậy, counter phục vụ quan sát nhanh phải ghi rõ bảo đảm và giới hạn. Khi cần số liệu nghiệp vụ cuối kỳ có thể đối chiếu, dùng bản ghi chuẩn hoặc pipeline tổng hợp có cơ chế bền vững, khử trùng và xác nhận độ bao phủ.
+Therefore, counters used for rapid observation must document their guarantees and limitations. When authoritative end-of-period business figures are needed for reconciliation, use canonical records or an aggregation pipeline with durable persistence, deduplication, and coverage verification.
 
-Nếu tăng counter mỗi lần consumer nhận event, consumer retry sẽ làm phồng số. Khử trùng bền vững và cập nhật tổng hợp cần được thiết kế cùng nhau; chỉ kiểm tra trong một cache có thể mất sau restart không tạo ra bảo đảm toàn kỳ.
+If a counter is incremented every time a consumer receives an event, consumer retries will inflate the count. Durable deduplication and aggregate updates must be designed together; checking only an in-memory cache that can be lost on restart does not provide period-wide guarantees.
 
-## 7. Tính tần suất bằng Prometheus
+## 7. Computing frequency with Prometheus
 
-### 7.1. Counter và label
+### 7.1. Counters and labels
 
-Một counter minh họa:
+An illustrative counter:
 
 ~~~text
 recovery_initiations_recorded_total{
@@ -306,15 +306,15 @@ recovery_initiations_recorded_total{
 }
 ~~~
 
-Counter này chỉ đếm phạm vi public intake đã nêu trong contract. Nhánh hỗ trợ hoặc quản trị có thể có chỉ số tương ứng, nhưng cần contract và phạm vi riêng trước khi tổng hợp chung.
+This counter only counts the public intake scope specified in the contract. Support or administrative flows may have corresponding metrics, but require separate contracts and scopes before being aggregated together.
 
-Các giá trị label phải đến từ tập được kiểm soát. Không dùng URL đầy đủ, initiationRef, account ID, email, IP hoặc idempotency key làm label.
+Label values must come from a controlled set. Do not use full URLs, `initiationRef`, account IDs, emails, IPs, or idempotency keys as labels.
 
-[Tài liệu instrumentation của Prometheus](https://prometheus.io/docs/practices/instrumentation/) giải thích chi phí của mỗi tập label và phân biệt counter tích lũy sự kiện với gauge phản ánh trạng thái. Trong ví dụ này, counter dùng cho số sự kiện; trạng thái backlog cần một phép đo khác.
+The [Prometheus instrumentation documentation](https://prometheus.io/docs/practices/instrumentation/) explains the cost of each label set and distinguishes a counter that accumulates events from a gauge that reflects current state. In this example, a counter is used for event counts; backlog state requires a different measurement.
 
-Có thể ước lượng số tổ hợp bằng tích số giá trị của các chiều, rồi tính thêm instance và các label do hạ tầng gắn. Đây là cách dự trù chi phí, không phải lý do tạo mọi tổ hợp nếu chưa có câu hỏi cần trả lời.
+You can estimate the number of combinations by multiplying the cardinality of each dimension, then accounting for `instance` and infrastructure-attached labels. This is a way to budget cost, not a reason to create every combination without a specific question to answer.
 
-### 7.2. Lượt khởi tạo mỗi giây
+### 7.2. Initiations per second
 
 ~~~promql
 sum(
@@ -326,13 +326,13 @@ sum(
 )
 ~~~
 
-Kết quả là tần suất trung bình mỗi giây trên cửa sổ 5 phút theo các series có dữ liệu. Muốn hiển thị mỗi phút, nhân kết quả với 60.
+The result is the average per-second rate over a 5-minute window across series that have data. To display per minute, multiply the result by 60.
 
-[Tài liệu hàm Prometheus](https://prometheus.io/docs/prometheus/latest/querying/functions/#rate) mô tả rate tính tốc độ tăng trung bình theo giây, xử lý counter reset và ngoại suy theo cửa sổ. Khi tổng hợp nhiều series, tính rate trước rồi sum để còn nhận ra reset ở từng series.
+The [Prometheus functions documentation](https://prometheus.io/docs/prometheus/latest/querying/functions/#rate) describes `rate` as computing the average per-second rate of increase, handling counter resets and extrapolating to the window. When aggregating multiple series, compute `rate` first and then `sum` so resets are handled per series.
 
-Không lấy hiệu hai giá trị counter tổng rồi chia thời gian mà bỏ qua restart hoặc series biến mất. Cũng không áp dụng rate cho gauge số transaction hiện đang mở để gọi đó là initiation rate.
+Do not take the difference between two summed counter values and divide by time while ignoring restarts or disappearing series. Also, do not apply `rate` to a gauge of currently open transactions and call it an initiation rate.
 
-### 7.3. Phân tách theo kênh
+### 7.3. Breakdown by channel
 
 ~~~promql
 sum by (entry_channel) (
@@ -344,11 +344,11 @@ sum by (entry_channel) (
 )
 ~~~
 
-Các giá trị channel phải có cùng ý nghĩa trên mọi producer. Nếu web đếm lúc người dùng nhấn nút còn mobile đếm lúc lưu initiation, so sánh theo channel sẽ trộn hai định nghĩa.
+Channel values must have the same meaning across all producers. If web counts when the user clicks a button while mobile counts when the initiation is persisted, comparing by channel mixes two definitions.
 
-Khi một loại yêu cầu được đổi tên hoặc chia nhóm, giữ quy tắc nối dữ liệu lịch sử hoặc đánh dấu một điểm gãy. Không coi thay schema là biến động hành vi người dùng.
+When a request path type is renamed or split, maintain historical continuity rules or mark a break point. Do not treat a schema change as a shift in user behavior.
 
-### 7.4. Ước lượng số lượt trong cửa sổ
+### 7.4. Estimating the count in a window
 
 ~~~promql
 sum(
@@ -360,33 +360,33 @@ sum(
 )
 ~~~
 
-Theo [tài liệu increase](https://prometheus.io/docs/prometheus/latest/querying/functions/#increase), phép tính có ngoại suy nên có thể trả số không nguyên dù counter tăng theo từng sự kiện nguyên.
+According to the [`increase` documentation](https://prometheus.io/docs/prometheus/latest/querying/functions/#increase), the calculation extrapolates and can therefore return non-integer values even though the counter increments by integer events.
 
-Đây là ước lượng từ dữ liệu scrape cho cửa sổ, không phải danh sách initiation chuẩn để quyết toán hay đối chiếu từng hồ sơ. Làm tròn chỉ thay cách trình bày, không khôi phục sự kiện bị mất.
+This is an estimate from scraped data for the window, not an authoritative list of initiations for financial settlement or case-by-case reconciliation. Rounding only changes presentation; it does not recover lost events.
 
-Khoảng scrape, restart, target ngừng tồn tại và độ bao phủ collector đều ảnh hưởng cách đọc kết quả. Một cửa sổ ngắn thiếu điểm quan sát có thể không cho kết quả có nghĩa.
+Scrape intervals, restarts, target termination, and collector coverage all affect how the result is read. A short window missing observation points may not yield a meaningful result.
 
-### 7.5. Series không có khác với counter bằng không
+### 7.5. An absent series differs from a zero counter
 
-Đối với các tổ hợp label được dự kiến, có thể khởi tạo counter bằng 0 và giám sát target cùng pipeline. Tuy nhiên, nhìn thấy target còn sống chưa đủ chứng minh mọi đường nghiệp vụ đều instrument đúng.
+For expected label combinations, you can initialize counters to 0 and monitor targets and the pipeline. However, seeing a target alive does not prove that every business path is properly instrumented.
 
-Đừng dùng một phép mặc định về 0 cho tất cả khoảng trống trên biểu đồ rồi kết luận không có nhu cầu recovery. Dashboard cần thể hiện dữ liệu thiếu và cảnh báo chất lượng thu thập ở nơi phù hợp.
+Do not apply a blanket default to 0 for all gaps on a chart and conclude there is no recovery demand. Dashboards must expose missing data and collection quality alerts where appropriate.
 
-## 8. Tính từ bản ghi chuẩn bằng SQL
+## 8. Computing from canonical records with SQL
 
-### 8.1. Giả định dữ liệu
+### 8.1. Data assumptions
 
-Ví dụ PostgreSQL dưới đây giả định:
+The PostgreSQL example below assumes:
 
-- recovery_initiation có một dòng chuẩn cho mỗi khóa issuer_ref và initiation_ref.
-- recorded_at là thời điểm server ghi nhận initiation, có kiểu timestamp with time zone.
-- intake_scope, entry_channel và phiên bản định nghĩa là thuộc tính đã được cố định khi khởi tạo.
-- is_trusted_synthetic do hệ thống xác định từ nguồn tin cậy.
-- Query đọc một snapshot có phạm vi và mức hoàn tất được ghi lại.
+- `recovery_initiation` has one canonical row per `(issuer_ref, initiation_ref)` key.
+- `recorded_at` is the time the server recorded the initiation, of type `timestamp with time zone`.
+- `intake_scope`, `entry_channel`, and the definition version are attributes fixed at initiation time.
+- `is_trusted_synthetic` is determined by the system from a trusted source.
+- The query reads a snapshot with a recorded scope and completeness level.
 
-Các bảng và truy vấn là minh họa, không được thực thi trong bài. Nếu nguồn thực tế là event giao nhiều lần, phải tạo tập initiation chuẩn trước; không sao chép nguyên truy vấn lên log thô.
+Tables and queries are illustrative and are not executed in this lesson. If the actual source consists of at-least-once delivered events, build the canonical initiation set first; do not copy the query directly onto raw logs.
 
-### 8.2. Tổng số và tần suất trong một cửa sổ
+### 8.2. Total count and frequency in a window
 
 ~~~sql
 WITH counted AS (
@@ -415,17 +415,17 @@ SELECT
 FROM counted;
 ~~~
 
-Hai tham số đầu vào phải được kiểm tra để window_end lớn hơn window_start. NULLIF tránh phép chia cho 0 trong biểu thức, nhưng không thay việc kiểm tra một cửa sổ đầu vào không hợp lệ.
+The two input parameters must be validated so that `window_end` is greater than `window_start`. `NULLIF` prevents division by zero in the expression, but does not replace validating an invalid input window.
 
-Dùng khoảng nửa mở: bao gồm đầu, loại cuối. Hai cửa sổ liền nhau sẽ không đếm hai lần một sự kiện đúng tại ranh giới.
+Use a half-open interval: inclusive start, exclusive end. Two adjacent windows will not double-count an event falling exactly on the boundary.
 
-Với cửa sổ hợp lệ, COUNT bằng 0 có nghĩa không có dòng trong snapshot đáp ứng điều kiện. Nó chỉ hỗ trợ kết luận không có initiation trong phạm vi nếu snapshot đủ đầy và đúng nguồn.
+For a valid window, a `COUNT` of 0 means no rows in the snapshot matched the criteria. It only supports concluding there were no initiations in scope if the snapshot is complete and from the right source.
 
-### 8.3. Theo dõi cohort login journey
+### 8.3. Tracking the login journey cohort
 
-Giả sử login_journey có khóa issuer_ref và journey_ref. Parent reference của initiation được lưu bằng parent_journey_issuer_ref và parent_journey_ref sau khi kiểm tra liên kết.
+Suppose `login_journey` has key `(issuer_ref, journey_ref)`. An initiation’s parent reference is stored using `parent_journey_issuer_ref` and `parent_journey_ref` after link validation.
 
-eligible_for_recovery là điều kiện đủ để đưa journey vào phân tích tại lúc bắt đầu theo contract, không phải kết luận rằng người gửi đã chứng minh quyền sở hữu account.
+`eligible_for_recovery` is the eligibility criterion to include the journey in analysis at its start per the contract, not a conclusion that the sender has proved account ownership.
 
 ~~~sql
 WITH cohort AS (
@@ -468,299 +468,299 @@ SELECT
 FROM marked;
 ~~~
 
-EXISTS giúp mỗi journey chỉ đóng góp tối đa một đơn vị vào tử số, dù có nhiều initiation.
+`EXISTS` ensures each journey contributes at most one unit to the numerator, even if it has multiple initiations.
 
-Điều kiện observation_cutoff bảo đảm thời gian theo dõi đã trôi qua, nhưng không tự chứng minh dữ liệu đã được thu thập đủ. Vẫn cần xác nhận watermark, tình trạng nguồn và quy tắc xử lý event đến muộn.
+The `observation_cutoff` condition guarantees the observation period has elapsed, but does not by itself prove data collection is complete. You still must verify the watermark, source health, and late-event handling rules.
 
-Nếu chưa đủ thời gian cho toàn bộ cohort dự kiến, truy vấn sẽ chỉ giữ phần đã trưởng thành. Báo cáo phải ghi số journey được giữ và bị loại; không gọi phần đó là kết quả cuối cho toàn kỳ. Một lựa chọn khác là chờ cả cohort hoàn tất rồi mới phát hành số liệu cuối.
+If enough time has not elapsed for the entire planned cohort, the query retains only the matured portion. The report must record how many journeys were kept and excluded; do not call that portion the final result for the whole period. Another option is to wait until the entire cohort matures before publishing final numbers.
 
-Phạm vi tenant cần được bảo đảm bởi khóa và kiểm tra parent link trong schema thật. Nếu journey_ref chỉ duy nhất theo tenant, khóa join phải bổ sung tenant; không giả định ví dụ issuer_ref luôn đủ cho mọi hệ thống.
+Tenant isolation must be enforced by keys and parent-link validation in the real schema. If `journey_ref` is only unique per tenant, the join key must include the tenant; do not assume the example `issuer_ref` alone suffices for every system.
 
-### 8.4. Không lấy trung bình đơn giản các tỷ lệ
+### 8.4. Do not take a simple average of rates
 
-Giả sử hai nhóm có số liệu:
+Suppose two groups have the following numbers:
 
-| Nhóm | Journey đủ điều kiện | Journey có initiation | Tỷ lệ |
+| Group | Eligible journeys | Journeys with initiation | Rate |
 |---|---:|---:|---:|
 | A | 100 | 10 | 10% |
-| B | 9.900 | 99 | 1% |
+| B | 9,900 | 99 | 1% |
 
-Tỷ lệ chung là:
-
-~~~text
-(10 + 99) / (100 + 9.900) × 100% = 1,09%
-~~~
-
-Trung bình 10% và 1% thành 5,5% là sai cho toàn population này vì hai nhóm có kích thước khác nhau.
-
-Khi tổng hợp, cộng các tử số và mẫu số tương thích rồi chia. Điều đó chỉ đúng nếu các tập không bị chồng lặp và cùng định nghĩa.
-
-## 9. Dữ liệu đến muộn, sửa số liệu và kiểm tra chất lượng
-
-### 9.1. Thời gian nghiệp vụ và thời gian nhận
-
-recordedAt trả lời lúc initiation được ghi nhận tại nguồn. ingestedAt trả lời lúc pipeline phân tích nhận được sự kiện.
-
-Nếu backlog được xả lúc 10:00, gom theo ingestedAt có thể tạo đỉnh lúc 10:00 dù initiation thực tế diễn ra rải rác trước đó. Điều này có ích khi đo tải ingestion, nhưng không phải cùng phép đo nhu cầu recovery.
-
-Với dữ liệu event-time, cần một chính sách rõ về cửa sổ provisional, cutoff, late arrival và thời điểm tính lại. Nếu số liệu đã công bố được sửa, giữ dấu hiệu revision và lý do.
-
-### 9.2. Khử trùng theo định danh nghiệp vụ
-
-Một event có thể được broker giao lại với cùng eventId. Trong một số pipeline, cùng initiation có thể được xuất lại với eventId mới. Vì vậy, khóa đếm initiation phải theo contract, không chỉ dựa vào định danh lần giao.
-
-Nếu hai bản ghi cùng khóa initiation nhưng khác recordedAt hoặc entryChannel một cách mâu thuẫn, không tùy tiện chọn một bản rồi coi như sạch. Cần quy tắc nguồn chuẩn và xử lý conflict; sai khác có thể phản ánh lỗi producer.
-
-Khử trùng cũng không được trộn dữ liệu của các authority có namespace khác nhau. Hai initiationRef giống chuỗi chưa có nghĩa cùng initiation.
-
-### 9.3. Đối chiếu với nguồn có thẩm quyền
-
-Có thể kiểm tra theo từng scope và cửa sổ:
+The overall rate is:
 
 ~~~text
-Số initiation chuẩn tại nguồn
-  ↔ Số initiation duy nhất trong pipeline phân tích
-  ↔ Ước lượng counter phục vụ quan sát nhanh
+(10 + 99) / (100 + 9,900) × 100% = 1.09%
 ~~~
 
-Chênh lệch cần được giải thích bằng bảo đảm của từng nguồn: scrape bỏ lỡ, event đến muộn, khử trùng sai, filter khác nhau hoặc đường nghiệp vụ thiếu instrumentation.
+Averaging 10% and 1% to get 5.5% is wrong for this population because the two groups have different sizes.
 
-Không yêu cầu counter ngoại suy phải khớp từng đơn vị với số dòng chuẩn. Nhưng nếu một kênh mất hoàn toàn trên metrics trong khi nguồn chuẩn có initiation, đó là vấn đề cần điều tra.
+When aggregating, sum compatible numerators and denominators and then divide. This is only valid if the sets are non-overlapping and share the same definition.
 
-### 9.4. Những điều kiện cần hiển thị cùng số liệu
+## 9. Late-arriving data, restatements, and quality checks
 
-Một kết quả đáng đọc nên đi kèm:
+### 9.1. Business time vs. ingestion time
 
-- Phiên bản định nghĩa và phạm vi.
-- Cửa sổ, múi giờ và đơn vị.
-- Nguồn dữ liệu cùng thời điểm cập nhật.
-- Trạng thái hoàn tất hoặc provisional.
-- Số mẫu và mẫu số nếu là tỷ lệ.
-- Phần traffic không phân loại hoặc không liên kết được.
-- Khoảng mù và sự cố pipeline đang biết.
+`recordedAt` answers when the initiation was recorded at the source. `ingestedAt` answers when the analytics pipeline received the event.
 
-Không cần đưa mọi thông tin thành label thời gian thực. Có thể để trong mô tả metric, metadata của báo cáo và màn hình chi tiết.
+If a backlog drains at 10:00, grouping by `ingestedAt` can create a spike at 10:00 even though initiations actually occurred gradually earlier. This is useful for measuring ingestion load, but it is not the same measurement of recovery demand.
 
-## 10. Diễn giải biến động trong bối cảnh
+For event-time data, you need an explicit policy for provisional windows, cutoffs, late arrivals, and recomputation timing. If published figures are revised, retain a revision marker and the reason.
 
-### 10.1. Tăng không đồng nghĩa xấu, giảm không đồng nghĩa tốt
+### 9.2. Deduplicate by business identity
 
-| Quan sát | Những khả năng cần kiểm tra | Dữ liệu đối chiếu |
+An event may be redelivered by a broker with the same `eventId`. In some pipelines, the same initiation may be re-emitted with a new `eventId`. Therefore, the initiation counting key must follow the contract, not just the delivery identifier.
+
+If two records share the same initiation key but have conflicting `recordedAt` or `entryChannel` values, do not arbitrarily pick one record and treat it as clean. You need canonical source rules and conflict handling; discrepancies may reflect a producer bug.
+
+Deduplication must also never mix data from authorities with different namespaces. Two identical `initiationRef` strings do not necessarily mean the same initiation.
+
+### 9.3. Reconcile against the authoritative source
+
+You can check by scope and window:
+
+~~~text
+Canonical initiations at source
+  ↔ Unique initiations in analytics pipeline
+  ↔ Counter estimates for rapid observation
+~~~
+
+Discrepancies must be explained by each source’s guarantees: missed scrapes, late events, faulty deduplication, differing filters, or uninstrumented business paths.
+
+Extrapolated counters are not required to match canonical row counts down to the unit. However, if a channel disappears completely in metrics while the canonical source has initiations, that is an issue to investigate.
+
+### 9.4. Conditions to display alongside the numbers
+
+A readable result should include:
+
+- Definition version and scope.
+- Window, time zone, and unit.
+- Data source and last updated timestamp.
+- Finalized or provisional status.
+- Sample size and denominator if it is a rate.
+- Share of unclassified or unattributed traffic.
+- Known blind spots and active pipeline incidents.
+
+Not all metadata needs to become real-time metric labels. It can live in metric descriptions, report metadata, and drill-down views.
+
+## 10. Interpreting fluctuations in context
+
+### 10.1. Higher does not mean worse, lower does not mean better
+
+| Observation | Possibilities to check | Cross-check data |
 |---|---|---|
-| Initiation tăng sau release | Lỗi đăng nhập, recovery dễ tìm hơn, đổi cách đếm | Login error, entry point, metric version |
-| Request tăng nhưng initiation không tăng | Retry, admission chặn, lỗi trước commit | Outcome request, rate limit, lỗi ghi |
-| Initiation giảm mạnh | Nhu cầu giảm, endpoint hỏng, giao diện mất nút, mất telemetry | Tải login, synthetic, nguồn chuẩn |
-| Một kênh tăng riêng | Lỗi client, thay UX, traffic mix đổi | Client version, cohort, attribution coverage |
-| Nhóm unclassified tăng | Traffic mới hoặc classifier mất dữ liệu | Chất lượng phân loại và nguồn đầu vào |
-| Counter tăng nhưng nguồn chuẩn ổn định | Đếm event giao lại hoặc instrumentation đổi | Consumer retry, event key, release |
-| Nguồn chuẩn tăng, email gửi không tăng | Nhánh không gửi, không đủ điều kiện hoặc lỗi downstream | Quy tắc gửi và provider outcome |
+| Initiations rise after release | Sign-in bug, easier-to-find recovery, counting change | Login errors, entry points, metric version |
+| Requests rise, initiations do not | Retries, admission blocks, pre-commit errors | Request outcomes, rate limits, write errors |
+| Initiations drop sharply | Lower demand, broken endpoint, missing UI button, lost telemetry | Login volume, synthetics, canonical source |
+| Only one channel rises | Client bug, UX change, traffic mix shift | Client version, cohort, attribution coverage |
+| Unclassified group rises | New traffic or classifier losing data | Classification quality and input sources |
+| Counter rises while canonical source is steady | Counting redelivered events or instrumentation change | Consumer retries, event key, release |
+| Canonical source rises, sent emails do not | Non-sending path, ineligible, or downstream failure | Sending rules and provider outcomes |
 
-Không dùng initiation rate làm mục tiêu đơn độc cho một đội. Nếu chỉ thưởng cho việc giảm lượt khởi tạo, đội có thể vô tình làm recovery khó tiếp cận hơn.
+Do not use initiation rate as a standalone team goal. If a team is rewarded solely for reducing initiations, they may inadvertently make recovery harder to reach.
 
-Đối với người mất MFA hoặc thiết bị xác thực, không có initiation có thể là dấu hiệu bị mắc kẹt trước điểm vào. Cần theo dõi cả khả năng người hợp lệ tìm và dùng được con đường hỗ trợ phù hợp.
+For users who lost MFA or an authenticator device, zero initiations may signal they are stuck before the entry point. You must also monitor whether legitimate users can find and use the appropriate support path.
 
-### 10.2. Thay đổi traffic mix có thể đảo kết luận
+### 10.2. Traffic mix shifts can reverse conclusions
 
-Số liệu tổng hợp dưới đây đều là giả định và đã được tính theo cùng contract cohort:
+The aggregate figures below are hypothetical and computed under the same cohort contract:
 
-| Giai đoạn | Desktop: journey / có initiation | Tỷ lệ desktop | Mobile: journey / có initiation | Tỷ lệ mobile | Tỷ lệ chung |
+| Period | Desktop: journeys / initiated | Desktop rate | Mobile: journeys / initiated | Mobile rate | Overall rate |
 |---|---|---:|---|---:|---:|
-| A | 9.000 / 90 | 1% | 1.000 / 100 | 10% | 1,9% |
-| B | 1.000 / 8 | 0,8% | 9.000 / 810 | 9% | 8,18% |
+| A | 9,000 / 90 | 1% | 1,000 / 100 | 10% | 1.9% |
+| B | 1,000 / 8 | 0.8% | 9,000 / 810 | 9% | 8.18% |
 
-Trong cả desktop và mobile, tỷ lệ giảm. Nhưng tỷ lệ chung tăng vì phần lớn traffic chuyển sang mobile, nhóm vốn có tỷ lệ cao hơn.
+On both desktop and mobile, the rate decreased. Yet the overall rate rose because most traffic shifted to mobile, which inherently has a higher rate.
 
-Kết luận hợp lý là cần phân tích thay đổi cơ cấu và từng nhóm. Chưa thể nói một release làm recovery xấu đi chỉ dựa vào tỷ lệ tổng.
+The sound conclusion is to analyze mix changes and individual segments. You cannot claim a release degraded recovery based solely on the overall rate.
 
-Ngay cả tỷ lệ giảm trong từng nhóm cũng chưa tự chứng minh trải nghiệm tốt hơn. Có thể người dùng bỏ cuộc trước điểm khởi tạo; cần xem thêm tín hiệu liên quan.
+Even a rate drop within every segment does not by itself prove a better experience. Users may be giving up before the initiation point; related signals must be checked.
 
-### 10.3. So sánh theo baseline phù hợp
+### 10.3. Compare against an appropriate baseline
 
-Một baseline có thể xét cùng giờ, cùng ngày trong tuần, cùng kênh và những thay đổi đã biết như chiến dịch hoặc phát hành phiên bản.
+A baseline can account for time of day, day of week, channel, and known changes such as campaigns or version rollouts.
 
-Không mặc định một trung bình dài hạn đại diện cho mọi thời điểm. Tài khoản doanh nghiệp có nhịp làm việc khác tài khoản cá nhân; một đợt thay thiết bị tập trung có thể làm tăng nhu cầu thật.
+Do not assume a long-term average represents every moment. Enterprise accounts have different work rhythms from consumer accounts; a coordinated device replacement wave can drive genuine demand.
 
-Khi baseline gần 0, tỷ lệ tăng tương đối có thể rất lớn dù chỉ có vài sự kiện. Luôn xem số tuyệt đối và mức biến động tự nhiên của nhóm.
+When the baseline is near 0, relative percentage increases can look huge from just a few events. Always inspect absolute counts and the natural variance of the segment.
 
-Một mô hình cảnh báo phức tạp không sửa được tử số đếm trùng hoặc mẫu số sai phạm vi.
+A complex alerting model cannot fix a double-counted numerator or an out-of-scope denominator.
 
-## 11. Tách nhu cầu, retry và dấu hiệu lạm dụng
+## 11. Separating demand, retries, and signs of abuse
 
-### 11.1. Giữ lớp request để giải thích initiation
+### 11.1. Keep the request layer to explain initiations
 
-Giả sử trong một cửa sổ, 920 request đi vào điểm đo admission đã chọn và được phân loại thành các nhóm loại trừ nhau:
+Suppose in a window, 920 requests enter the selected admission measurement point and are classified into mutually exclusive buckets:
 
-| Outcome tại điểm đo | Số request | Tăng initiation? |
+| Outcome at measurement point | Requests | Increments initiation? |
 |---|---:|---|
-| Tạo ý định mới đã lưu | 600 | Có, mỗi request trong nhóm này tạo một lượt |
-| Trả kết quả cho retry cùng ý định | 210 | Không |
-| Bị rate limit trước điểm ghi nhận | 90 | Không |
-| Không hợp lệ theo giao thức | 20 | Không |
-| Tổng | 920 | 600 initiation |
+| Created and persisted new intent | 600 | Yes, each request in this group creates one initiation |
+| Returned result for retry of same intent | 210 | No |
+| Rate-limited before recording point | 90 | No |
+| Invalid per protocol | 20 | No |
+| Total | 920 | 600 initiations |
 
-Tổng nhóm outcome bằng tổng request trong ví dụ vì mỗi request có đúng một outcome cuối tại điểm đo. Nếu pipeline thực tế ghi cả outcome trung gian, không cộng chúng như những nhóm độc lập.
+The sum of outcome groups equals total requests in the example because each request has exactly one final outcome at the measurement point. If a real pipeline also logs intermediate outcomes, do not sum them as independent groups.
 
-Lưu lượng bị WAF loại trước điểm này không nằm trong 920. Tên báo cáo phải chỉ rõ ranh giới, tránh gọi đây là toàn bộ traffic bên ngoài.
+Traffic blocked by a WAF before this point is not included in the 920. Report titles must state the boundary clearly to avoid calling this all external traffic.
 
-600 initiation cũng không phải 600 người dùng duy nhất. Nó có thể gồm nhiều ý định của một actor, yêu cầu nhắm vào account không tồn tại và các trường hợp chưa đủ dữ kiện phân loại.
+600 initiations also does not mean 600 unique users. It may include multiple intents from one actor, requests targeting non-existent accounts, and cases lacking data for classification.
 
-### 11.2. Chỉ số đã lọc bot cần nêu hạn chế
+### 11.2. Bot-filtered metrics must state their limitations
 
-Có thể cung cấp cả all admitted initiations và một tập được phân loại là likely legitimate theo phiên bản classifier.
+You can provide both `all admitted initiations` and a subset classified as `likely legitimate` per a classifier version.
 
-Tập thứ hai là ước lượng theo mô hình, không phải chứng minh danh tính. Nếu classifier thay đổi giữa kỳ, số liệu có thể đổi dù hành vi không đổi.
+The second set is a model-based estimate, not proof of identity. If the classifier changes mid-period, the metric can shift even if behavior did not.
 
-Nên giữ nguồn tổng hợp gốc trong phạm vi chính sách để có thể đối chiếu. Không âm thầm xóa những initiation “trông có vẻ bot” khỏi mọi báo cáo, khiến người vận hành không còn thấy áp lực thực tế.
+Keep the raw aggregate source within policy scope for reconciliation. Never silently delete “bot-looking” initiations from all reports, leaving operators blind to actual load.
 
-Một attacker cũng có thể thay key hoặc thiết bị để tạo nhiều initiation. Idempotency xử lý retry theo giao thức; nó không thay kiểm soát lạm dụng.
+An attacker can also rotate keys or devices to generate many initiations. Idempotency handles protocol retries; it does not replace abuse controls.
 
-### 11.3. Không tăng tỷ lệ bằng cách nới quyền
+### 11.3. Do not raise rates by loosening authorization
 
-Khi thấy nhiều request bị chặn, chưa thể kết luận nên bỏ rate limit hoặc hạ yêu cầu xác minh. Cần kiểm tra đối tượng bị ảnh hưởng, cơ chế chặn và bằng chứng về false positive.
+Seeing many blocked requests does not justify removing rate limits or lowering verification requirements. You must inspect affected subjects, blocking mechanisms, and evidence of false positives.
 
-Tương tự, không tự động phát hành thêm token, thay MFA hay vô hiệu credential chỉ vì một chỉ số đầu vào tăng. Initiation không chứng minh quyền sở hữu tài khoản.
+Similarly, do not automatically issue more tokens, change MFA, or disable credentials just because an intake metric rose. Initiation does not prove account ownership.
 
-Các thay đổi về token dùng một lần, xác minh danh tính và session phải được quyết định theo thiết kế bảo mật của luồng. Metrics cung cấp tín hiệu đánh giá, không thay cho authorization.
+Changes to single-use tokens, identity verification, and sessions must be decided according to the flow’s security design. Metrics provide evaluation signals; they do not substitute for authorization.
 
-## 12. Dashboard và cảnh báo có thể hành động
+## 12. Actionable dashboards and alerts
 
-### 12.1. Một bố cục nhỏ nhưng đủ ngữ cảnh
+### 12.1. A compact layout with sufficient context
 
-Có thể tổ chức theo ba tầng:
-
-~~~text
-Nhu cầu được ghi nhận
-  initiation/giây, số lượt trong cửa sổ, phân tách kênh
-
-Giải thích đầu vào
-  request outcome, retry, admission, attribution
-
-Độ tin cậy và hậu quả
-  dữ liệu thiếu, backlog, lỗi ghi, tín hiệu downstream cần đối chiếu
-~~~
-
-Tỷ lệ cohort nên nằm ở một vùng riêng với thời gian theo dõi và trạng thái trưởng thành. Không đặt một đường phần trăm bên cạnh tần suất mỗi giây mà dùng chung nhãn “rate”.
-
-Các phân tách có volume nhỏ hoặc nhạy cảm cần quyền truy cập và cách trình bày phù hợp. Một dashboard theo account hoặc tenant quá chi tiết có thể tiết lộ hành vi recovery.
-
-### 12.2. Cảnh báo theo câu hỏi điều tra
-
-Một cảnh báo về tăng bất thường nên nói rõ scope, số hiện tại, baseline, thời gian duy trì và nơi kiểm tra chất lượng dữ liệu. Khi cần, thêm điều kiện volume tối thiểu để tránh nhiễu, nhưng ghi đây là lựa chọn vận hành.
-
-Cảnh báo về giảm bất thường cần phân biệt:
-
-- Traffic đầu vào thực sự giảm.
-- Yêu cầu vẫn tới nhưng không tạo được initiation.
-- Bản ghi chuẩn vẫn có nhưng metrics mất.
-- Cả nguồn và telemetry đều không đủ để kết luận.
-
-Không chỉ cảnh báo khi số tăng. Một sự cố chặn người dùng ở điểm vào có thể làm đường biểu diễn rất thấp.
-
-### 12.3. Trình tự điều tra minh họa
-
-1. Xác nhận định nghĩa, đơn vị, scope và tình trạng dữ liệu.
-2. So request với initiation để tìm thay đổi ở admission hoặc retry.
-3. Phân tách theo kênh, đường yêu cầu và thay đổi triển khai.
-4. Xem population hoặc attribution có thay đổi không.
-5. Đối chiếu lỗi login, trải nghiệm recovery và tín hiệu lạm dụng liên quan.
-6. Chọn hành động theo nguyên nhân đã có bằng chứng, rồi theo dõi kết quả với cùng contract.
-
-Các bước này là phương pháp phân tích, không phải lệnh thay cấu hình production. Nếu xuất hiện bằng chứng chiếm đoạt account hoặc vi phạm kiểm soát, cần đưa vào quy trình ứng phó phù hợp thay vì chỉ chỉnh dashboard.
-
-## 13. Dùng initiation rate để lập kế hoạch mà giữ đúng giới hạn
-
-### 13.1. Ước lượng nhu cầu tài nguyên
-
-Nếu tần suất là 20 initiation/phút và quan sát trong cùng phạm vi cho thấy trung bình 1,4 tác vụ downstream trên mỗi initiation, có thể ước lượng tải trung bình:
+You can organize into three tiers:
 
 ~~~text
-20 × 1,4 = 28 tác vụ downstream/phút
+Recorded demand
+  initiations/second, window count, channel breakdown
+
+Intake explanation
+  request outcomes, retries, admission, attribution
+
+Reliability and downstream impact
+  missing data, backlog, write errors, downstream signals to cross-check
 ~~~
 
-Đây là phép ước lượng từ một hệ số quan sát, không phải quy tắc mỗi initiation phải gửi email hay SMS. Những nhánh không đủ điều kiện có thể không phát sinh tác vụ gửi.
+Cohort shares should live in a dedicated section showing observation horizon and maturity status. Do not place a percentage line next to a per-second frequency under a shared “rate” label.
 
-Cần xem thêm tải đỉnh, burst, retry của provider và giới hạn đồng thời. Trung bình theo nửa giờ có thể che một đỉnh ngắn làm đầy queue.
+Breakdowns with low volume or sensitive attributes require appropriate access controls and presentation. An overly granular per-account or per-tenant dashboard can leak recovery behavior.
 
-Nếu policy hoặc cơ cấu đường recovery thay đổi, hệ số 1,4 có thể không còn đại diện. Đừng giữ cố định hệ số chỉ vì nó thuận tiện cho dự báo.
+### 12.2. Alert on investigable questions
 
-### 13.2. Đánh giá một thay đổi sản phẩm
+An alert for an unusual spike should specify the scope, current value, baseline, sustained duration, and where to check data quality. When needed, add a minimum volume condition to avoid noise, documenting this as an operational choice.
 
-Giả sử đổi giao diện giúp người dùng mất thiết bị tìm được recovery dễ hơn. Initiation rate tăng có thể là kết quả mong muốn.
+An alert for an unusual drop must distinguish among:
 
-Để đánh giá, cần biết nhóm đủ điều kiện, phân bổ traffic, thời gian theo dõi và các thay đổi đồng thời. Quan sát trước/sau đơn thuần chưa chứng minh quan hệ nhân quả.
+- Inbound traffic genuinely dropped.
+- Requests are arriving but failing to create initiations.
+- Canonical records exist but metrics are missing.
+- Both source and telemetry are insufficient to conclude.
 
-Giữ thêm những tín hiệu phục hồi hợp lệ và an toàn: người dùng có tiếp tục được không, bằng chứng xác minh có đúng điều kiện không và có phát sinh hành vi lạm dụng không. Không cần gộp tất cả thành một điểm số duy nhất.
+Do not alert only on increases. An outage blocking users at the entry point can drive the plotted line very low.
 
-Initiation là đầu phễu. Không dùng nó thay cho kết quả hoàn tất, quyền kiểm soát account đã phục hồi hoặc session trái phép đã bị loại bỏ.
+### 12.3. Illustrative investigation sequence
 
-## 14. Bài tập vận dụng
+1. Confirm the definition, unit, scope, and data health.
+2. Compare requests against initiations to spot changes in admission or retries.
+3. Break down by channel, requested path, and deployment changes.
+4. Check whether the population or attribution changed.
+5. Cross-check login errors, recovery UX, and related abuse signals.
+6. Choose an action based on evidenced cause, then monitor outcomes under the same contract.
 
-### Bài tập 1: Client tự retry
+These steps are an analytical methodology, not instructions to modify production configuration. If evidence of account takeover or control bypass appears, escalate to the appropriate incident response workflow rather than just adjusting dashboards.
 
-Trong một phút có 100 ý định mới, mỗi ý định được client gửi ba lần với cùng idempotency key. Service trả lại kết quả cũ cho hai lần retry.
+## 13. Using initiation rate for planning while respecting boundaries
 
-Hãy nêu số request và số initiation theo contract của bài.
+### 13.1. Estimating resource demand
 
-Gợi ý: 300 request và 100 initiation. Counter tăng ở mỗi request sẽ đo lưu lượng request, không đo số ý định mới.
+If the frequency is 20 initiations/minute and observations within the same scope show an average of 1.4 downstream tasks per initiation, you can estimate average load:
 
-### Bài tập 2: Mẫu số là login thành công
+~~~text
+20 × 1.4 = 28 downstream tasks/minute
+~~~
 
-Sau sự cố đăng nhập, login thành công giảm một nửa nhưng số initiation không đổi. Dashboard lấy initiation chia login thành công và báo tỷ lệ tăng gấp đôi.
+This is an estimate from an observed factor, not a rule that every initiation must send an email or SMS. Ineligible paths may not generate sending tasks.
 
-Hãy phân tích kết luận.
+You must also account for peak load, bursts, provider retries, and concurrency limits. A half-hour average can hide a brief spike that fills a queue.
 
-Gợi ý: phép chia có thể đúng về số học nhưng mẫu số phản ứng trực tiếp với sự cố. Nó không chứng minh số người cần recovery tăng gấp đôi. Cần tên chỉ số đúng, population phù hợp và dữ liệu login journey nếu muốn đo chuyển sang recovery.
+If policy or recovery path mix changes, the 1.4 factor may no longer be representative. Do not keep a factor fixed just because it is convenient for forecasting.
 
-### Bài tập 3: Counter đột ngột giảm
+### 13.2. Evaluating a product change
 
-Một instance restart làm giá trị counter trở về 0. Kỹ sư lấy tổng counter hiện tại trừ tổng của 5 phút trước và nhận số âm.
+Suppose a UI change helps users who lost their device find recovery more easily. An increased initiation rate may be the intended outcome.
 
-Hãy đề xuất cách tính.
+To evaluate it, you need the eligible population, traffic distribution, observation horizon, and concurrent changes. Simple before/after observation does not prove causality.
 
-Gợi ý: dùng phép tính rate trên từng counter series rồi tổng hợp, giữ các label xác định series. Đồng thời xem target bị mất và giới hạn quan sát; không ép số âm thành 0 rồi coi đó là đủ.
+Keep additional signals for legitimate and safe recovery: whether users can proceed, whether verification evidence meets requirements, and whether abuse behavior arises. There is no need to collapse everything into a single score.
 
-### Bài tập 4: Cohort còn mở
+Initiation is the top of the funnel. Do not use it as a proxy for completion, restored account control, or removal of unauthorized sessions.
 
-Cohort hôm nay có 10.000 journey nhưng nhiều journey mới chỉ được theo dõi vài phút. Cohort tuần trước đã có đủ 24 giờ.
+## 14. Practice exercises
 
-Hãy giải thích vì sao so tỷ lệ hiện tại có thể lệch.
+### Exercise 1: Client auto-retry
 
-Gợi ý: thời gian có cơ hội xuất hiện initiation khác nhau. Dùng cohort đã trưởng thành hoặc hiển thị kết quả provisional và cùng tuổi quan sát; vẫn cần xem dữ liệu đến muộn.
+In one minute there are 100 new intents, each sent three times by the client with the same idempotency key. The service returns the cached result for the two retries.
 
-### Bài tập 5: Tăng sau backlog
+State the number of requests and initiations under this lesson’s contract.
 
-Pipeline ngừng 30 phút rồi giao lại toàn bộ event lúc 10:00. Biểu đồ dùng ingestedAt xuất hiện một đỉnh.
+Hint: 300 requests and 100 initiations. A counter incremented on every request measures request traffic, not new intents.
 
-Hãy phân biệt hai câu hỏi đo lường.
+### Exercise 2: Denominator is successful logins
 
-Gợi ý: đỉnh đó phản ánh tải nhận event tại collector. Muốn phân tích nhu cầu theo thời gian nghiệp vụ, dùng recordedAt với chính sách late arrival và revision.
+After a sign-in outage, successful logins drop by half while initiations remain unchanged. A dashboard divides initiations by successful logins and reports that the rate doubled.
 
-### Bài tập 6: Thiếu parent reference trên mobile
+Analyze this conclusion.
 
-Số initiation chuẩn trên mobile ổn định, nhưng tỷ lệ journey có recovery giảm mạnh sau release. Kiểm tra cho thấy parent reference không còn được gửi theo giao thức.
+Hint: the division may be arithmetically correct, but the denominator reacts directly to the outage. It does not prove twice as many people need recovery. Use a proper metric name, an appropriate population, and login journey data if measuring transitions to recovery.
 
-Hãy đưa ra kết luận và bước tiếp theo.
+### Exercise 3: Counter suddenly drops
 
-Gợi ý: chưa có bằng chứng nhu cầu giảm. Cần sửa liên kết, đánh dấu khoảng dữ liệu bị ảnh hưởng và đánh giá khả năng tính lại từ nguồn hợp lệ; không gán parent bằng IP để che khoảng trống.
+An instance restart resets a counter’s value to 0. An engineer subtracts the total counter from 5 minutes ago from the current total and gets a negative number.
 
-### Bài tập 7: Đòi thu thập token để khử trùng
+Propose how to compute this.
 
-Một đề xuất muốn ghi recovery token plaintext làm khóa distinct trong kho analytics.
+Hint: apply `rate` per counter series before aggregating, preserving the labels that identify each series. Also check for lost targets and observation limits; do not clamp negative values to 0 and treat that as sufficient.
 
-Hãy đề xuất lựa chọn khác.
+### Exercise 4: Open cohort
 
-Gợi ý: dùng initiation reference không mang quyền, được tạo và quản lý tại server. Khóa distinct phục vụ đo lường không cần là bí mật cho phép hoàn tất recovery.
+Today’s cohort has 10,000 journeys, many observed for only a few minutes. Last week’s cohort had a full 24 hours.
 
-## 15. Những điều cần giữ khi sử dụng chỉ số
+Explain why comparing current rates can be skewed.
 
-Một con số initiation rate có ý nghĩa khi biết chính xác điều gì được đếm, ở điểm nào, trong phạm vi nào và với dữ liệu đầy đủ đến đâu.
+Hint: the time window available for an initiation to occur differs. Use matured cohorts or display provisional results at equal observation age; still check for late-arriving data.
 
-Tần suất giúp quan sát tải và biến động nhu cầu được ghi nhận. Tỷ lệ theo cohort giúp xem một population xác định chuyển sang recovery như thế nào. Cả hai đều cần được đọc cùng chất lượng telemetry, thay đổi traffic và bằng chứng của luồng xác thực.
+### Exercise 5: Spike after backlog
 
-Trong một hệ thống phục hồi tài khoản, giá trị của phép đo nằm ở việc giúp phát hiện và giải thích thay đổi, đồng thời giữ con đường khôi phục hợp lệ và những ràng buộc bảo vệ quyền truy cập.
+The pipeline stops for 30 minutes and then delivers all events at 10:00. A chart using `ingestedAt` shows a spike.
 
-## Tài liệu tham khảo
+Distinguish the two measurement questions.
 
-- [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): loại metric và chi phí của label.
-- [Prometheus — Query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): hành vi của rate, increase và xử lý counter reset.
-- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): tránh account enumeration và kiểm soát yêu cầu recovery tự động.
+Hint: that spike reflects collector ingestion load. To analyze demand in business time, use `recordedAt` with late-arrival and revision policies.
+
+### Exercise 6: Missing parent reference on mobile
+
+Canonical mobile initiations are stable, but the share of journeys with recovery drops sharply after a release. Investigation shows the parent reference is no longer sent in the protocol.
+
+Provide a conclusion and next steps.
+
+Hint: there is no evidence demand dropped. Fix the linking, mark the affected data range, and assess whether recomputation from valid sources is possible; do not attribute parents by IP to hide the gap.
+
+### Exercise 7: Requesting token collection for deduplication
+
+A proposal suggests storing plaintext recovery tokens as the `DISTINCT` key in the analytics warehouse.
+
+Propose an alternative.
+
+Hint: use a non-privileged initiation reference generated and managed by the server. A `DISTINCT` key for measurement does not need to be the secret that authorizes recovery completion.
+
+## 15. Principles to maintain when using the metric
+
+An initiation rate figure is meaningful when you know exactly what is counted, at which point, within what scope, and with what level of data completeness.
+
+Frequency helps observe load and fluctuations in recorded demand. Cohort share helps show how a defined population transitions to recovery. Both must be read alongside telemetry quality, traffic shifts, and authentication flow evidence.
+
+In an account recovery system, the value of measurement lies in detecting and explaining change while preserving valid recovery paths and access-protection constraints.
+
+## References
+
+- [Prometheus — Instrumentation](https://prometheus.io/docs/practices/instrumentation/): metric types and label costs.
+- [Prometheus — Query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): behavior of `rate`, `increase`, and counter reset handling.
+- [OWASP — Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html): avoiding account enumeration and controlling automated recovery requests.

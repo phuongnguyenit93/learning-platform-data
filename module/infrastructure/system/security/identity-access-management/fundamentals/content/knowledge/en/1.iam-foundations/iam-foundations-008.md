@@ -1,203 +1,203 @@
-# IAM trong kiến trúc ứng dụng
+# IAM in Application Architecture
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Nền tảng IAM**, bài học này đặt quản lý danh tính và quyền truy cập vào cấu trúc của một ứng dụng thực tế. Sau khi học, bạn có thể:
+In the **IAM Foundations** chapter, this lesson places identity and access management within the structure of a real-world application. After studying it, you will be able to:
 
-- Xác định trách nhiệm của nhà cung cấp danh tính, ứng dụng, API gateway, dịch vụ nghiệp vụ và kho dữ liệu.
-- Phân biệt quản lý danh tính, xác thực, quản lý phiên và thực thi quyền trên tài nguyên.
-- Theo dõi danh tính người dùng và danh tính workload qua nhiều ranh giới tin cậy.
-- Nhận biết các lựa chọn kiến trúc liên quan đến SSO, OAuth/OIDC, RBAC, ABAC, token và phiên.
-- Giải thích tác động của thay đổi quyền, thu hồi truy cập và lỗi thành phần IAM đến hoạt động của hệ thống.
+- Identify the responsibilities of an identity provider, application, API gateway, business service, and data store.
+- Distinguish identity management, authentication, session management, and resource permission enforcement.
+- Trace human identities and workload identities across multiple trust boundaries.
+- Recognize architectural choices concerning SSO, OAuth/OIDC, RBAC, ABAC, tokens, and sessions.
+- Explain the impact of permission changes, access revocation, and IAM component failures on system operation.
 
-## 1. IAM là một trách nhiệm xuyên suốt kiến trúc
+## 1. IAM is a cross-cutting architectural responsibility
 
-Một ứng dụng có thể có màn hình đăng nhập, dịch vụ danh tính tập trung và cơ sở dữ liệu người dùng nhưng vẫn để lộ dữ liệu do kiểm tra quyền sai chỗ. Chẳng hạn, API gateway xác nhận người gọi đã đăng nhập, còn dịch vụ hóa đơn trả về bất kỳ hóa đơn nào theo mã được truyền vào. Danh tính đã được xác thực, nhưng quyền trên hóa đơn cụ thể chưa được kiểm tra.
+An application can have a login screen, a centralized identity service, and a user database yet still leak data by checking permissions in the wrong place. For instance, the API gateway confirms the caller is signed in, while the invoice service returns any invoice by passed-in ID. Identity was authenticated, yet permissions on the specific invoice were never checked.
 
-Vì vậy, khi đặt **Identity and Access Management (IAM)** vào kiến trúc, cần xác định đủ ba nhóm trách nhiệm:
+Therefore, when placing **Identity and Access Management (IAM)** into an architecture, three groups of responsibilities must be defined:
 
-1. **Quản lý danh tính và quyền:** danh tính đến từ đâu, ai được cấp quyền, quyền thay đổi và kết thúc thế nào.
-2. **Thiết lập ngữ cảnh truy cập:** chủ thể được xác thực ra sao, bằng chứng nào được chấp nhận, phiên hoặc token được dùng thế nào.
-3. **Bảo vệ hành động trên tài nguyên:** thành phần nào quyết định và thành phần nào chặn yêu cầu không hợp lệ.
+1. **Identity and permission management:** where identities originate, who is granted what permissions, and how permissions change and terminate.
+2. **Establishing access context:** how subjects are authenticated, which evidence is accepted, and how sessions or tokens are used.
+3. **Protecting actions on resources:** which component decides and which component blocks invalid requests.
 
-IAM không nhất thiết là một máy chủ duy nhất. Nó là sự phối hợp giữa chính sách, quy trình và các thành phần kỹ thuật. Một số trách nhiệm có thể tập trung để dùng chung; những ràng buộc gắn với dữ liệu và nghiệp vụ thường vẫn cần được thực thi tại ứng dụng sở hữu tài nguyên.
+IAM does not have to be a single server. It is a coordination of policies, processes, and technical components. Some responsibilities can be centralized for shared use; constraints tied to data and business rules usually still need enforcement in the application owning the resource.
 
-### Ví dụ xuyên suốt
+### End-to-end example
 
-Xét một nền tảng quản lý hóa đơn phục vụ nhiều công ty. Người dùng truy cập qua trình duyệt; một lớp backend phục vụ giao diện gọi API hóa đơn. Dịch vụ xuất báo cáo xử lý tác vụ trong hàng đợi. Tổ chức sử dụng nhà cung cấp danh tính để hỗ trợ đăng nhập tập trung và MFA.
+Consider an invoicing platform serving multiple companies. Users access it via a browser; a backend serving the UI calls an invoice API. A report export service processes tasks from a queue. The organization uses an identity provider to support centralized login and MFA.
 
-Yêu cầu nghiệp vụ là: kế toán công ty A chỉ được xem hóa đơn thuộc phạm vi được giao; người phê duyệt có thể duyệt hóa đơn theo hạn mức; dịch vụ xuất báo cáo chỉ đọc dữ liệu cần thiết. Khi nhân viên nghỉ việc hoặc chuyển công ty, quyền truy cập phải được điều chỉnh trên các thành phần liên quan.
+The business requirements are: company A's accountant may only view invoices within their assigned scope; approvers can approve invoices within limits; the report export service only reads necessary data. When an employee leaves or transfers companies, access permissions must be adjusted across relevant components.
 
-## 2. Bắt đầu từ chủ thể, tài nguyên và ranh giới tin cậy
+## 2. Start from subjects, resources, and trust boundaries
 
-Trước khi vẽ một khối mang tên “IAM”, hãy xác định những yếu tố mà nó phải bảo vệ.
+Before drawing a box labeled "IAM", identify what it must protect.
 
-| Yếu tố | Câu hỏi kiến trúc | Ví dụ |
+| Element | Architectural question | Example |
 | --- | --- | --- |
-| Chủ thể con người | Ai đăng nhập, thuộc tổ chức nào, có trách nhiệm gì? | Kế toán, người phê duyệt, người quản trị |
-| Chủ thể phần mềm | Workload nào truy cập mà không có người dùng thao tác trực tiếp? | Dịch vụ báo cáo, tác vụ đồng bộ tài khoản |
-| Tài nguyên | Dữ liệu hoặc chức năng nào cần được kiểm soát? | Một hóa đơn, một tập báo cáo, chức năng cấp quyền |
-| Hành động | Chủ thể muốn thực hiện việc gì? | Đọc, tạo, duyệt, xuất dữ liệu, gán vai trò |
-| Nguồn thông tin tin cậy | Ai có quyền xác nhận danh tính, thuộc tính hoặc trạng thái? | IdP, hệ thống nhân sự, dữ liệu thành viên công ty |
-| Ranh giới tin cậy | Dữ liệu đi từ miền nào sang miền nào, và được kiểm tra ở đâu? | Trình duyệt sang backend; dịch vụ hóa đơn sang dịch vụ báo cáo |
+| Human subject | Who signs in, belongs to which organization, and has what duties? | Accountant, approver, administrator |
+| Software subject | Which workloads access resources without direct human interaction? | Reporting service, account sync job |
+| Resource | Which data or functions must be controlled? | An invoice, a report set, permission grant functionality |
+| Action | What does the subject want to do? | Read, create, approve, export data, assign role |
+| Trusted information source | Who has authority to assert identity, attributes, or status? | IdP, HR system, company membership data |
+| Trust boundary | From which domain to which domain does data flow, and where is it checked? | Browser to backend; invoice service to reporting service |
 
-**Ranh giới tin cậy** là nơi không thể mặc nhiên chấp nhận một lời khai chỉ vì nó được gửi tới hệ thống. Trình duyệt có thể gửi `userId`, `role` hoặc `companyId`, nhưng các giá trị đó chưa phải bằng chứng về danh tính và quyền của người gọi.
+A **trust boundary** is where a claim cannot be accepted by default simply because it arrived at the system. A browser can send `userId`, `role`, or `companyId`, yet those values are not proof of the caller's identity and permissions.
 
-Tương tự, một kết nối đến từ mạng nội bộ không đủ để chứng minh dịch vụ gọi là ai hoặc được phép làm gì. Dịch vụ nhận cần có cơ chế xác thực bên gọi và giới hạn hành động phù hợp.
+Similarly, a connection arriving from an internal network does not suffice to prove which service is calling or what it is permitted to do. The receiving service needs mechanisms to authenticate the caller and appropriately restrict actions.
 
-### Dữ liệu từ phía khách và dữ liệu đã được xác minh
+### Client-side data versus verified data
 
-Cần phân biệt hai loại dữ liệu:
+Distinguish two types of data:
 
-- **Thông tin yêu cầu:** mã hóa đơn muốn đọc, công ty đang được chọn trên giao diện, bộ lọc báo cáo.
-- **Thông tin bảo mật đã được kiểm chứng:** principal hiện tại, nguồn phát hành danh tính được chấp nhận, tập công ty được phép truy cập, trạng thái quyền theo chính sách.
+- **Request parameters:** the invoice ID to read, the company currently selected in the UI, report filters.
+- **Verified security context:** current principal, accepted identity issuer, set of accessible companies, permission status per policy.
 
-Người dùng có thể chọn công ty B trên giao diện; backend chỉ chấp nhận ngữ cảnh đó nếu principal hiện tại thực sự có quyền trong công ty B. Lựa chọn của người dùng không tự tạo ra quyền thành viên.
+A user may select company B in the UI; the backend accepts that context only if the current principal actually holds permissions in company B. User selection does not create membership rights on its own.
 
-## 3. Kiến trúc tham chiếu và trách nhiệm từng thành phần
+## 3. Reference architecture and component responsibilities
 
 ```mermaid
 flowchart TD
-    HR["Nguồn nhân sự hoặc nguồn danh tính"] --> Lifecycle["Quản lý vòng đời tài khoản và quyền"]
-    Lifecycle --> IdP["Nhà cung cấp danh tính: IdP"]
-    Lifecycle --> Access["Dữ liệu quyền và chính sách"]
-    Browser["Trình duyệt"] --> BFF["Backend phục vụ giao diện: BFF"]
-    Browser <-->|"Luồng đăng nhập"| IdP
-    BFF <-->|"Trao đổi theo giao thức xác thực"| IdP
-    BFF --> Gateway["API gateway, nếu có"]
-    Gateway --> Invoice["Dịch vụ hóa đơn: kiểm tra quyền nghiệp vụ"]
+    HR["HR or identity source"] --> Lifecycle["Account and permission lifecycle management"]
+    Lifecycle --> IdP["Identity provider: IdP"]
+    Lifecycle --> Access["Permission and policy data"]
+    Browser["Browser"] --> BFF["Backend for Frontend: BFF"]
+    Browser <-->|"Login flow"| IdP
+    BFF <-->|"Auth protocol exchange"| IdP
+    BFF --> Gateway["API gateway, if present"]
+    Gateway --> Invoice["Invoice service: business permission checks"]
     Invoice --> Access
-    Invoice --> DB["Kho dữ liệu hóa đơn"]
-    Invoice --> Queue["Hàng đợi tác vụ xuất báo cáo"]
-    Queue --> Export["Workload xuất báo cáo"]
+    Invoice --> DB["Invoice data store"]
+    Invoice --> Queue["Report export task queue"]
+    Queue --> Export["Report export workload"]
     Export --> Invoice
-    IdP --> Audit["Nhật ký bảo mật và kiểm toán"]
+    IdP --> Audit["Security and audit logs"]
     Lifecycle --> Audit
     Invoice --> Audit
     Export --> Audit
 ```
 
-Đây là mô hình trách nhiệm để phân tích, không phải số lượng dịch vụ bắt buộc. Trong ứng dụng nhỏ, BFF và dịch vụ hóa đơn có thể nằm trong cùng một tiến trình; API gateway hoặc hàng đợi có thể chưa cần thiết. Mũi tên trong sơ đồ không mô tả đầy đủ mọi bước của một giao thức đăng nhập.
+This is a responsibility model for analysis, not a mandatory service count. In a small application, the BFF and invoice service may live in the same process; an API gateway or queue might not be needed. Arrows in the diagram do not depict every step of a login protocol.
 
-| Thành phần | Trách nhiệm liên quan đến IAM | Giới hạn trách nhiệm cần hiểu |
+| Component | IAM-related responsibilities | Responsibility limits to understand |
 | --- | --- | --- |
-| Nguồn nhân sự hoặc nguồn danh tính | Cung cấp dữ liệu gốc về người dùng, quan hệ tổ chức, trạng thái làm việc | Không trực tiếp quyết định mọi quyền trên hóa đơn |
-| Quản lý vòng đời | Tạo, cập nhật, vô hiệu hóa tài khoản; cấp và thu hồi quyền theo quy trình | Cần theo dõi kết quả đồng bộ tại hệ thống đích |
-| IdP — Identity Provider | Xác thực, MFA, hỗ trợ liên kết danh tính và cung cấp kết quả theo giao thức | Không mặc nhiên biết mọi quy tắc nghiệp vụ của ứng dụng |
-| BFF — Backend for Frontend | Tiếp nhận kết quả đăng nhập, quản lý phiên phía ứng dụng và gọi API phục vụ giao diện | Vẫn cần bảo vệ yêu cầu từ trình duyệt và giới hạn quyền khi gọi API |
-| API gateway | Kiểm tra ở cửa vào như bằng chứng truy cập, tuyến API hoặc scope phù hợp | Thường chưa có đủ dữ liệu để quyết định quyền trên từng hóa đơn |
-| Dịch vụ hóa đơn | Bảo vệ tài nguyên, kiểm tra công ty, quyền hành động và điều kiện nghiệp vụ | Không được bỏ qua kiểm tra chỉ vì yêu cầu đã qua gateway |
-| Dữ liệu quyền và chính sách | Cung cấp vai trò, quan hệ thành viên, thuộc tính và quy tắc | Phải có nguồn quản lý, tính nhất quán và thời hạn cập nhật rõ ràng |
-| Kho dữ liệu | Lưu dữ liệu, hỗ trợ giới hạn truy vấn và bảo vệ truy cập bằng tài khoản dịch vụ | Không thể tự suy ra người dùng cuối nếu ứng dụng không truyền ngữ cảnh đúng |
-| Workload báo cáo | Xử lý tác vụ bằng danh tính phần mềm với phạm vi quyền riêng | Cần chính sách rõ khi thực hiện công việc thay mặt người dùng |
+| HR or identity source | Provides authoritative data on users, organizational relationships, employment status | Does not directly decide every permission on invoices |
+| Lifecycle management | Creates, updates, disables accounts; grants and revokes permissions per process | Must track actual application status at target systems |
+| IdP — Identity Provider | Authentication, MFA, federation support, and providing protocol-compliant results | Does not inherently know every business rule of the application |
+| BFF — Backend for Frontend | Receives login results, manages app sessions, and calls APIs for the UI | Still must protect requests from the browser and scope permissions when calling APIs |
+| API gateway | Checks at entry such as access evidence, API routes, or suitable scopes | Usually lacks enough data to decide permissions on individual invoices |
+| Invoice service | Protects resources, checks company, action permissions, and business conditions | Must not skip checks just because requests passed through the gateway |
+| Permission and policy data | Supplies roles, memberships, attributes, and rules | Must have clear authoritative sources, consistency, and update SLAs |
+| Data store | Stores data, supports query scoping, and protects access via service accounts | Cannot infer end users unless the application passes proper context |
+| Reporting workload | Processes tasks using a software identity with its own permission scope | Requires clear policies when executing work on behalf of users |
 
-Kiến trúc tốt phải trả lời được **ai sở hữu mỗi quyết định**. Nếu không thành phần nào kiểm tra công ty của hóa đơn vì mỗi bên cho rằng bên khác đã làm, khoảng trống đó có thể trở thành lỗ hổng truy cập.
+A good architecture must answer **who owns each decision**. If no component checks an invoice's company because each assumes another did, that gap can become an access vulnerability.
 
-## 4. Tách quản lý quyền khỏi việc thực thi quyền
+## 4. Separating permission management from permission enforcement
 
-Một thay đổi quyền và một yêu cầu đọc hóa đơn là hai luồng khác nhau.
+A permission change and an invoice read request are two distinct flows.
 
-### 4.1. Luồng quản trị danh tính và quyền
+### 4.1. Identity and permission administration flow
 
-Luồng này gồm ghi danh người dùng, liên kết tài khoản, gán nhóm hoặc vai trò, phê duyệt đặc quyền, rà soát quyền và thu hồi truy cập. Nguồn thay đổi có thể là quản trị viên, hệ thống nhân sự hoặc quy trình tự động được ủy quyền.
+This flow covers user enrollment, account linking, group or role assignment, privilege approvals, access reviews, and access revocation. Sources of change can be administrators, HR systems, or authorized automated workflows.
 
-Ví dụ: người quản lý phê duyệt Lan làm người duyệt hóa đơn cho công ty A trong một khoảng thời gian. Hệ thống cần lưu phạm vi, thời hạn, người phê duyệt và kết quả cập nhật tới nơi thực thi.
+For example: a manager approves Lan as an invoice approver for company A for a set period. The system must store scope, expiration, approver, and the update outcome pushed to enforcement points.
 
-### 4.2. Luồng xử lý truy cập lúc chạy
+### 4.2. Runtime access handling flow
 
-Khi Lan gửi yêu cầu duyệt một hóa đơn, API phải lấy ngữ cảnh danh tính hợp lệ, tìm hóa đơn, đánh giá chính sách và thực hiện hoặc chặn thao tác. Quy trình phê duyệt quyền trước đó cung cấp dữ liệu đầu vào; nó không thay thế kiểm tra cho yêu cầu hiện tại.
+When Lan sends a request to approve an invoice, the API must obtain valid identity context, locate the invoice, evaluate policy, and execute or block the operation. The earlier permission approval workflow supplies input data; it does not replace checking the current request.
 
-Có thể mô tả bốn trách nhiệm logic:
+Four logical responsibilities can be described:
 
-| Trách nhiệm | Câu hỏi cần trả lời | Ví dụ |
+| Responsibility | Question to answer | Example |
 | --- | --- | --- |
-| Quản lý chính sách — PAP | Ai định nghĩa và thay đổi quy tắc? | Quy tắc người tạo không được tự duyệt hóa đơn |
-| Cung cấp thông tin — PIP | Thuộc tính phục vụ đánh giá đến từ đâu? | Công ty sở hữu hóa đơn, hạn mức người duyệt |
-| Quyết định — PDP | Với các đầu vào hiện tại, có được phép không? | Đánh giá quyền duyệt và điều kiện nghiệp vụ |
-| Thực thi — PEP | Thành phần nào bảo đảm yêu cầu bị chặn khi không được phép? | Điểm xử lý API trước khi cập nhật hóa đơn |
+| Policy administration — PAP | Who defines and modifies rules? | Rule that creators cannot approve their own invoices |
+| Information provision — PIP | Where do attributes for evaluation come from? | Invoice-owning company, approver limits |
+| Decision — PDP | Given current inputs, is it allowed? | Evaluating approval permissions and business conditions |
+| Enforcement — PEP | Which component ensures invalid requests are blocked? | API handler before updating the invoice |
 
-Các tên PAP, PIP, PDP và PEP mô tả vai trò kiến trúc, không bắt buộc phải triển khai thành bốn dịch vụ riêng. Một hàm trong ứng dụng nguyên khối có thể đảm nhiệm đánh giá chính sách; một thư viện dùng chung hoặc một dịch vụ chuyên biệt cũng có thể làm việc đó.
+The names PAP, PIP, PDP, and PEP describe architectural roles, not a mandate to deploy four separate services. A function inside a monolith can handle policy evaluation; a shared library or a dedicated service can also do it.
 
-Điều quan trọng là nơi thực thi phải sử dụng quyết định đúng cách. Một dịch vụ đánh giá trả về `DENY` sẽ không bảo vệ tài nguyên nếu API bỏ qua kết quả và vẫn truy vấn hoặc cập nhật dữ liệu.
+What matters is that the enforcement point uses the decision properly. A decision service returning `DENY` does not protect resources if the API ignores the result and proceeds to query or update data.
 
-## 5. Đặt xác thực, phiên và token ở đúng vị trí
+## 5. Placing authentication, sessions, and tokens in the right roles
 
-### 5.1. Đăng nhập tập trung và phiên ứng dụng
+### 5.1. Centralized login and application sessions
 
-Trong một thiết kế web có BFF, trình duyệt có thể được chuyển tới IdP để xác thực. Nếu dùng OIDC, ứng dụng nhận và kiểm tra kết quả theo luồng giao thức đã chọn, sau đó thiết lập phiên ứng dụng. **OIDC bổ sung lớp danh tính trên OAuth 2.0; OAuth 2.0 là khung ủy quyền truy cập tài nguyên.**
+In a web design with a BFF, the browser may be redirected to an IdP to authenticate. If using OIDC, the application receives and verifies the result per the chosen protocol flow, then establishes an application session. **OIDC adds an identity layer on OAuth 2.0; OAuth 2.0 is a resource access authorization framework.**
 
-Một lần xác thực tại IdP có thể hỗ trợ SSO giữa nhiều ứng dụng. Tuy nhiên, phiên tại IdP và phiên trong từng ứng dụng là những phạm vi khác nhau. Thiết kế phải quy định đăng xuất, thời hạn phiên, xác thực lại và thu hồi có tác động đến từng phạm vi ra sao.
+A single authentication at the IdP can support SSO across multiple applications. However, the IdP session and each application's session are distinct scopes. The design must specify how logout, session lifetimes, re-authentication, and revocation affect each scope.
 
-MFA thường do IdP thực hiện, còn ứng dụng có thể yêu cầu mức xác thực phù hợp cho thao tác nhạy cảm theo khả năng tích hợp. Việc đã hoàn thành MFA không chứng minh người dùng có quyền duyệt hóa đơn; nó chỉ bổ sung bằng chứng về quá trình xác thực.
+MFA is usually performed by the IdP, while applications can request an appropriate authentication level for sensitive operations depending on integration capabilities. Completing MFA does not prove a user has permission to approve invoices; it only adds evidence regarding the authentication process.
 
-### 5.2. BFF, ứng dụng trình duyệt và ứng dụng di động
+### 5.2. BFF, browser applications, and mobile applications
 
-Với BFF, token để gọi dịch vụ phía sau có thể được giữ ở backend, trong khi trình duyệt giữ định danh phiên qua cookie được bảo vệ phù hợp. Thiết kế này cần xem xét bảo vệ phiên, CSRF, XSS và các endpoint thay đổi trạng thái. Chuyển token sang backend không tự loại bỏ mọi rủi ro từ trình duyệt.
+With a BFF, tokens for calling downstream services can remain on the backend, while the browser holds a session identifier via an appropriately protected cookie. This design requires addressing session protection, CSRF, XSS, and state-changing endpoints. Moving tokens to the backend does not eliminate all browser-originating risks.
 
-Một ứng dụng chạy trong trình duyệt hoặc ứng dụng di động có đặc điểm khác: không thể coi một bí mật được nhúng trong mã phân phối cho người dùng là bí mật chỉ máy chủ biết. Khi dùng OAuth/OIDC, cần chọn luồng và cơ chế bảo vệ phù hợp với loại ứng dụng, chẳng hạn PKCE trong luồng authorization code có hỗ trợ tương ứng. PKCE không thay cho phân quyền API hoặc bảo vệ ứng dụng khỏi mã độc.
+An application running in a browser or mobile app has different characteristics: secrets embedded in code distributed to users cannot be treated as server-only secrets. When using OAuth/OIDC, select flows and protections appropriate to the app type, such as PKCE in authorization code flows where supported. PKCE does not replace API authorization or protecting the app from malware.
 
-Bài toán kiến trúc là xác định rõ token nằm ở đâu, thành phần nào được phép dùng nó, và hệ quả nếu thành phần đó bị chiếm quyền. Không nên lựa chọn chỉ theo tiêu chí giảm số bước đăng nhập.
+The architectural challenge is specifying clearly where tokens live, which component may use them, and the impact if that component is compromised. Choices should not be driven solely by minimizing login steps.
 
-### 5.3. Phân biệt các loại bằng chứng
+### 5.3. Distinguishing types of evidence
 
-| Cơ chế | Vai trò khái niệm | Trách nhiệm tại bên nhận |
+| Mechanism | Conceptual role | Responsibility at the receiver |
 | --- | --- | --- |
-| Phiên ứng dụng | Duy trì ngữ cảnh truy cập trong phạm vi ứng dụng | Kiểm tra phiên còn hợp lệ, liên kết đúng principal và áp dụng chính sách hiện tại |
-| ID token trong OIDC | Cung cấp kết quả xác thực cho ứng dụng nhận token | Kiểm tra theo OIDC và giao dịch đăng nhập tương ứng; không tùy tiện dùng làm bằng chứng gọi API |
-| Access token | Cho phép bên gọi truy cập tài nguyên theo phạm vi và điều kiện được cấp | API kiểm tra token có dành cho mình, còn được chấp nhận và đủ quyền cho hành động hay không |
-| Refresh token | Cho phép client đủ điều kiện xin token mới theo chính sách của bên cấp | Giữ tại đúng nơi được phép, bảo vệ và quản lý vòng đời; không gửi tới API hóa đơn để thay access token |
+| Application session | Maintains access context within application scope | Verify session remains valid, maps to right principal, and applies current policies |
+| ID token in OIDC | Provides authentication outcome to the receiving client app | Verify per OIDC and the corresponding login transaction; do not arbitrarily use as API call evidence |
+| Access token | Enables caller to access resources per granted scope and conditions | API verifies token is intended for it, remains accepted, and holds sufficient permissions for the action |
+| Refresh token | Lets eligible clients request new tokens per issuer policy | Keep only where permitted, protect, and manage lifecycle; do not send to invoice API instead of access tokens |
 
-**JWT là một định dạng, không phải tên đồng nghĩa với access token.** Một token có thể dùng định dạng JWT hoặc là chuỗi mờ đối với client. Không nên suy ra mục đích token chỉ từ việc có thể đọc được nội dung của nó.
+**JWT is a format, not a synonym for access token.** A token can use the JWT format or be an opaque string to the client. Do not infer a token's purpose solely because its payload is readable.
 
-Với JWT có chữ ký, việc giải mã phần nội dung không chứng minh tính hợp lệ. Bên nhận cần xác minh bằng khóa và thuật toán được tin cậy, kiểm tra bên phát hành, đối tượng nhận, thời hạn cùng các điều kiện của loại token. Token mờ có thể cần được kiểm tra thông qua dịch vụ có thẩm quyền hoặc một cơ chế tra cứu phù hợp.
+For signed JWTs, decoding the payload does not prove validity. The receiver must verify using trusted keys and algorithms, and check issuer, audience, expiration, and conditions for that token type. Opaque tokens may require verification via an authoritative service or an appropriate lookup mechanism.
 
-## 6. Theo dõi một yêu cầu đọc hóa đơn
+## 6. Tracing an invoice read request
 
-Giả sử Lan đã đăng nhập và yêu cầu đọc hóa đơn `INV-104` trong công ty A.
+Suppose Lan is signed in and requests to read invoice `INV-104` in company A.
 
 ```mermaid
 sequenceDiagram
     actor Lan as Lan
-    participant BFF as Backend giao diện
-    participant Gate as API gateway
-    participant API as Dịch vụ hóa đơn
-    participant Policy as Dữ liệu quyền và chính sách
-    participant DB as Kho hóa đơn
-    Lan->>BFF: Xem INV-104 qua phiên ứng dụng
-    BFF->>BFF: Kiểm tra phiên và ngữ cảnh yêu cầu
-    BFF->>Gate: Gọi API với bằng chứng truy cập phù hợp
-    Gate->>Gate: Kiểm tra điều kiện ở cửa vào
-    Gate->>API: Chuyển tiếp qua kênh được tin cậy
-    API->>API: Kiểm chứng danh tính hoặc ngữ cảnh nhận được
-    API->>Policy: Lấy phạm vi công ty và quyền đọc
-    API->>DB: Tìm hóa đơn trong phạm vi truy vấn cho phép
-    DB-->>API: Hóa đơn hoặc không có kết quả phù hợp
-    API->>API: Kiểm tra điều kiện tài nguyên trước khi trả dữ liệu
-    API-->>BFF: Kết quả được phép hoặc từ chối
-    BFF-->>Lan: Phản hồi phù hợp
+    participant BFF as Frontend Backend
+    participant Gate as API Gateway
+    participant API as Invoice Service
+    participant Policy as Permission and Policy Data
+    participant DB as Invoice Store
+    Lan->>BFF: View INV-104 via app session
+    BFF->>BFF: Check session and request context
+    BFF->>Gate: Call API with appropriate access evidence
+    Gate->>Gate: Check entry conditions
+    Gate->>API: Forward over trusted channel
+    API->>API: Verify received identity or context
+    API->>Policy: Retrieve company scope and read permission
+    API->>DB: Query invoice within permitted query scope
+    DB-->>API: Invoice or no matching result
+    API->>API: Check resource conditions before returning data
+    API-->>BFF: Permitted result or denial
+    BFF-->>Lan: Appropriate response
 ```
 
-Luồng này tách rõ ba lớp: phiên ở ứng dụng, điều kiện truy cập API và quyền trên tài nguyên. Một số kiểm tra có thể được triển khai chung, nhưng trách nhiệm cuối cùng về dữ liệu phải được xác định rõ.
+This flow separates three layers clearly: application session, API access conditions, and resource permissions. Some checks can be implemented commonly, yet ultimate responsibility for data must be clearly defined.
 
-### Không tin vào header danh tính từ bên ngoài
+### Do not trust external identity headers
 
-Giả sử gateway chuyển tiếp các header như `X-User-Id` và `X-Company-Id`. Nếu người dùng có thể gửi các header đó trực tiếp tới dịch vụ hoặc gateway không xử lý giá trị đầu vào đúng cách, kẻ tấn công có thể giả mạo ngữ cảnh.
+Suppose the gateway forwards headers such as `X-User-Id` and `X-Company-Id`. If users can send those headers directly to the service or the gateway fails to sanitize inputs properly, attackers can spoof context.
 
-Nếu chọn kiến trúc để gateway xác thực và dịch vụ tin vào ngữ cảnh do gateway phát ra, cần bảo vệ toàn bộ đường truyền và nguồn phát hành ngữ cảnh: kiểm soát đường truy cập trực tiếp, xử lý các header do client tự khai và xác thực bên chuyển tiếp. Một lựa chọn khác là dịch vụ tự kiểm tra access token dành cho mình. Không thể chỉ ghi trong tài liệu rằng “đã qua gateway” rồi bỏ qua cách chứng minh điều đó.
+If choosing an architecture where the gateway authenticates and services trust gateway-emitted context, the entire transmission path and context origin must be protected: control direct access paths, sanitize client-claimed headers, and authenticate the forwarder. Another option is having services verify access tokens intended for them directly. Documentation cannot simply state "passed through gateway" while ignoring how that is proven.
 
-### Chặn ở đâu khi không đủ điều kiện?
+### Where to block when conditions fail?
 
-Kiểm tra token không hợp lệ có thể kết thúc yêu cầu ở cửa vào. Nếu token hợp lệ nhưng Lan không có quyền đọc hóa đơn công ty B, lớp nghiệp vụ phải chặn yêu cầu trước khi trả dữ liệu. Cách trả lỗi cũng cần tránh tiết lộ thông tin tài nguyên ngoài phạm vi được phép.
+Invalid token checks can terminate requests at the entry gate. If a token is valid yet Lan lacks permission to read company B's invoices, the business layer must block the request before returning data. Error responses must also avoid disclosing resource details beyond permitted scope.
 
-Đối với thao tác cập nhật, các điều kiện có thể thay đổi đồng thời, như trạng thái hóa đơn hoặc người sở hữu, cần được ràng buộc phù hợp trong giao dịch hoặc thao tác dữ liệu. Một lần kiểm tra ở đầu yêu cầu không bảo đảm các điều kiện vẫn đúng nếu trạng thái đã thay đổi trước lúc ghi.
+For update operations, conditions that can change concurrently—such as invoice state or owner—must be constrained appropriately within the database transaction or operation. A single check at request start does not guarantee conditions still hold if state changed before writing.
 
-## 7. Phân quyền ở lớp nghiệp vụ và lớp dữ liệu
+## 7. Authorization at the business and data layers
 
-### 7.1. Kết hợp quyền hành động với phạm vi tài nguyên
+### 7.1. Combining action permissions with resource scope
 
-RBAC giúp tổ chức tập quyền theo trách nhiệm như kế toán hoặc người duyệt. ABAC cho phép xét thuộc tính của principal, tài nguyên và ngữ cảnh. Trong ứng dụng nhiều công ty, hai cách có thể phối hợp: vai trò cho biết được đọc hóa đơn, còn quan hệ thành viên giới hạn công ty nào được đọc.
+RBAC organizes permission sets by responsibilities like accountant or approver. ABAC allows evaluating attributes of the principal, resource, and context. In multi-company applications, both can work together: roles indicate invoice reading is allowed, while membership limits which companies can be read.
 
-Giả mã dưới đây biểu diễn trách nhiệm xử lý ở backend, không phải cấu hình của một sản phẩm IAM:
+The pseudocode below represents backend handling responsibilities, not configuration for an IAM product:
 
 ```text
 function readInvoice(request):
@@ -217,11 +217,11 @@ function readInvoice(request):
     return permittedInvoiceFields(invoice)
 ```
 
-Các dữ liệu quyền phải đến từ nguồn được tin cậy. Hàm từ chối, xử lý lỗi và ghi nhận sự kiện cần được triển khai nhất quán; đoạn giả mã chỉ minh họa thứ tự trách nhiệm chính. Phản hồi cũng phải giới hạn trường dữ liệu nếu một số thông tin nhạy cảm có chính sách riêng.
+Permission data must come from trusted sources. Denial handling, error processing, and event recording must be implemented consistently; the pseudocode only illustrates the main order of responsibilities. Responses must also restrict fields if certain sensitive details have separate policies.
 
-### 7.2. Ngăn đọc chéo công ty từ truy vấn dữ liệu
+### 7.2. Preventing cross-company reads at the data query
 
-Nếu chỉ truy vấn theo mã hóa đơn rồi quên kiểm tra phạm vi, một thay đổi URL có thể làm lộ dữ liệu. Đưa phạm vi công ty vào truy vấn giúp thể hiện ràng buộc ngay tại nơi lấy dữ liệu:
+If querying solely by invoice ID and forgetting scope checks, a URL change can expose data. Putting company scope directly into the query expresses the constraint right where data is fetched:
 
 ```sql
 SELECT id, company_id, amount, status
@@ -230,208 +230,208 @@ WHERE id = :invoice_id
   AND company_id = :authorized_company_id;
 ```
 
-Ví dụ này dùng tham số liên kết và giả định `authorized_company_id` đã được backend xác minh thuộc phạm vi người gọi. Câu SQL không tự chứng minh người dùng được quyền truy cập công ty đó, cũng chưa bao gồm toàn bộ điều kiện nghiệp vụ hoặc quyền trên từng trường.
+This example uses bound parameters and assumes `authorized_company_id` has been backend-verified as belonging to the caller's scope. The SQL statement itself does not prove the user has access to that company, nor does it cover all business conditions or field-level permissions.
 
-Các chức năng danh sách, tìm kiếm, thống kê, tải tệp và xuất báo cáo đều cần cùng nguyên tắc giới hạn phạm vi. Bảo vệ endpoint đọc một hóa đơn nhưng cho phép xuất toàn bộ hóa đơn vẫn làm mất ranh giới truy cập.
+List, search, statistics, file download, and report export features all require the same scope restriction principle. Protecting a single-invoice read endpoint while allowing full invoice export still breaks access boundaries.
 
-Tài khoản dịch vụ truy cập cơ sở dữ liệu cũng cần ít quyền nhất. Nếu dùng thêm cơ chế kiểm soát theo dòng tại cơ sở dữ liệu, cần thiết kế cách thiết lập và xóa ngữ cảnh khi tái sử dụng kết nối; cơ chế bổ sung này không thay cho xác thực và phân quyền đúng ở ứng dụng.
+Service accounts accessing the database also need least privilege. If using additional row-level security in the database, design how context is set and cleared when connections are reused; this supplemental mechanism does not replace proper authentication and authorization in the application.
 
-## 8. Danh tính khi các dịch vụ gọi nhau
+## 8. Identity when services call each other
 
-Trong ứng dụng phân tán, một lời gọi có thể đồng thời liên quan đến **dịch vụ đang kết nối** và **người dùng mà dịch vụ đang phục vụ**. Hai danh tính này không nên bị đánh đồng.
+In distributed applications, a call can simultaneously involve **the connecting service** and **the user that service is serving**. These two identities must not be conflated.
 
-Ví dụ, BFF là workload đang gọi dịch vụ hóa đơn, còn Lan là người khởi tạo thao tác. Xác thực được BFF không tự chứng minh mọi người dùng đi qua BFF đều được đọc hóa đơn. Ngược lại, biết Lan là ai cũng không tự chứng minh bên kết nối là một dịch vụ được phép gọi API nội bộ.
+For example, the BFF is the workload calling the invoice service, while Lan initiated the operation. Authenticating the BFF does not prove every user passing through the BFF may read invoices. Conversely, knowing who Lan is does not prove the connecting party is a service authorized to call the internal API.
 
-### 8.1. Phân biệt quyền của workload và quyền được ủy quyền
+### 8.1. Distinguishing workload rights from delegated rights
 
-| Kiểu truy cập | Chủ thể cần xét | Câu hỏi phân quyền |
+| Access type | Subject to evaluate | Authorization question |
 | --- | --- | --- |
-| Workload tự thực hiện nhiệm vụ của mình | Danh tính dịch vụ | Dịch vụ này có được đọc tập dữ liệu phục vụ công việc đã giao không? |
-| Workload xử lý thay người dùng | Danh tính workload cùng ngữ cảnh người dùng được truyền một cách tin cậy | Dịch vụ có được thực hiện hành động này thay người dùng, và người dùng có quyền trên tài nguyên không? |
-| Tác vụ quản trị | Người hoặc workload quản trị cùng phạm vi đặc quyền | Ai cho phép thao tác quản trị, hiệu lực đến khi nào và có cần phê duyệt không? |
+| Workload performing its own task | Service identity | Is this service allowed to read datasets serving its assigned duty? |
+| Workload acting on behalf of a user | Workload identity alongside reliably propagated user context | Is the service allowed to perform this action for the user, and does the user have permission on the resource? |
+| Administrative task | Admin human or workload with privileged scope | Who authorized the admin operation, until when is it valid, and is approval required? |
 
-Với hành động thay mặt người dùng, quyền hiệu lực phải được ràng buộc bởi phạm vi ủy quyền và chính sách áp dụng cho workload, người dùng và tài nguyên. Một dịch vụ có quyền kỹ thuật rộng để kết nối dữ liệu không nên dùng quyền đó để đáp ứng mọi mã tài nguyên do người gọi tự chọn.
+For actions on behalf of a user, effective permissions must be bound by delegation scope and policies applying to the workload, user, and resource. A service holding broad technical database credentials should not use those rights to serve arbitrary resource IDs chosen by callers.
 
-Đây là một dạng rủi ro **confused deputy**: một thành phần có quyền bị bên khác lợi dụng để thực hiện việc mà bên yêu cầu không được phép làm. Điểm phòng vệ là kiểm tra rõ hành động đang được thực hiện cho ai, trên tài nguyên nào và dựa vào sự ủy quyền nào.
+This is a form of **confused deputy** risk: a privileged component is leveraged by another party to perform actions the requester is not permitted to perform. The defense is explicitly checking on whose behalf the action runs, on which resource, and under what delegation.
 
-### 8.2. Không chuyển token qua mọi dịch vụ một cách mặc định
+### 8.2. Do not forward tokens across every service by default
 
-Access token được cấp cho API hóa đơn không mặc nhiên phù hợp với API báo cáo hoặc dịch vụ lưu trữ. Bên nhận phải kiểm tra đối tượng nhận và chính sách của token. Tùy thiết kế, dịch vụ trung gian có thể cần lấy một token khác hoặc sử dụng cơ chế ủy quyền được hỗ trợ, thay vì chuyển nguyên token đi bất kỳ đâu.
+An access token issued for the invoice API is not automatically suitable for the reporting API or storage service. Receivers must check the token's audience and policy. Depending on design, an intermediary service may need to obtain another token or use a supported delegation mechanism rather than passing raw tokens anywhere.
 
-Một ngữ cảnh người dùng tự tạo bằng JSON cũng không trở thành bằng chứng đáng tin chỉ vì được đặt trong một header nội bộ. Cần xác định bên nào có quyền phát hành, bên nào được chấp nhận và làm sao bảo vệ ngữ cảnh khỏi sửa đổi hoặc giả mạo.
+A self-constructed JSON user context also does not become trustworthy evidence simply by being placed in an internal header. It is necessary to specify who may issue it, who may accept it, and how context is protected from tampering or spoofing.
 
-### 8.3. Quản lý danh tính workload
+### 8.3. Managing workload identities
 
-Mỗi workload hoặc nhóm workload có cùng trách nhiệm nên có danh tính với phạm vi rõ ràng, chủ sở hữu và vòng đời quản lý. Có thể dùng chứng thư, cơ chế danh tính của nền tảng chạy workload hoặc thông tin xác thực thích hợp với kiến trúc.
+Each workload or group of workloads sharing a responsibility should have an identity with clear scope, an owner, and a managed lifecycle. Certificates, runtime platform identity mechanisms, or credentials suited to the architecture can be used.
 
-Kết nối có xác thực hai chiều có thể giúp chứng minh danh tính các bên tham gia kết nối; nó không tự trả lời dịch vụ đó có quyền đọc hóa đơn công ty A hay không. Bảo vệ kênh truyền, xác thực workload và phân quyền nghiệp vụ là các trách nhiệm cần phối hợp.
+Mutually authenticated connections can help prove the identities of connecting parties; they do not answer whether that service may read company A's invoices. Channel protection, workload authentication, and business authorization are coordinated responsibilities.
 
-Khi khả năng nền tảng cho phép, thông tin xác thực ngắn hạn và cấp phát tự động giúp hạn chế việc duy trì bí mật dài hạn. Dù dùng cách nào, cần kiểm soát nơi lưu, quyền đọc, xoay vòng và thu hồi. Không nên chia sẻ một khóa quản trị giữa BFF, dịch vụ hóa đơn và dịch vụ báo cáo chỉ để giảm cấu hình.
+Where platform capabilities permit, short-lived credentials and automated issuance limit maintaining long-lived secrets. Whatever approach is used, storage, read permissions, rotation, and revocation must be controlled. Do not share one administrative key across the BFF, invoice service, and reporting service merely to reduce configuration.
 
-## 9. IAM trong hàng đợi và tác vụ nền
+## 9. IAM in queues and background jobs
 
-Luồng bất đồng bộ tạo thêm khoảng cách giữa thời điểm người dùng yêu cầu và thời điểm hệ thống thực hiện. Đó là một thay đổi quan trọng đối với quyền truy cập.
+Asynchronous flows introduce a time gap between when a user requests an action and when the system executes it. That is a critical shift for access permissions.
 
-Giả sử Lan yêu cầu xuất báo cáo lúc 09:00. Tác vụ nằm trong hàng đợi tới 09:15. Trong khoảng đó, Lan được chuyển sang công ty khác và bị thu hồi quyền ở công ty A. Kiến trúc phải xác định tác vụ cũ có còn được chạy hay không.
+Suppose Lan requests a report export at 09:00. The task sits in the queue until 09:15. Meanwhile, Lan transfers to another company and loses permissions in company A. The architecture must determine whether the queued task is still allowed to run.
 
-### 9.1. Ba điểm kiểm soát cần tách biệt
+### 9.1. Three checkpoints to separate
 
-1. **Khi nhận yêu cầu:** kiểm tra người dùng có quyền tạo tác vụ, phạm vi dữ liệu và bộ lọc được phép hay không.
-2. **Khi thực hiện:** xác thực workload xử lý và áp dụng chính sách về hiệu lực quyền tại thời điểm chạy.
-3. **Khi giao kết quả:** kiểm tra ai được tải báo cáo, kết quả còn hiệu lực không và có được chuyển cho người khác không.
+1. **Upon request receipt:** check whether the user is permitted to create the task, along with permitted data scope and filters.
+2. **Upon execution:** authenticate the processing workload and apply policy regarding permission validity at runtime.
+3. **Upon result delivery:** check who may download the report, whether the result remains valid, and whether it may be shared with others.
 
-Không nên coi việc đã tạo được một job là quyền tải kết quả vĩnh viễn. Một báo cáo được tạo hợp lệ cũng có thể chứa dữ liệu không còn được phép phân phối cho người yêu cầu ở thời điểm tải.
+Having created a job should not be treated as permanent permission to download its output. Even a validly generated report may contain data no longer permitted for distribution to the requester at download time.
 
-### 9.2. Chọn chính sách theo ý nghĩa công việc
+### 9.2. Choosing policy by job semantics
 
-Có công việc yêu cầu đánh giá lại quyền hiện tại trước khi thực thi. Có quy trình nghiệp vụ cần tiếp tục một lệnh đã được phê duyệt hợp lệ, theo một bản ghi ủy quyền có phạm vi và thời hạn riêng. Hai trường hợp cần được mô hình hóa rõ, thay vì để kết quả phụ thuộc vào việc token cũ tình cờ còn hạn.
+Some jobs require re-evaluating current permissions before execution. Some business workflows require continuing a validly approved order under an independent authorization record with its own scope and expiration. Both cases must be explicitly modeled rather than letting outcomes depend on whether an old token happened not to expire yet.
 
-Trong ví dụ báo cáo, có thể quy định job phải đánh giá lại quyền của Lan khi chạy và khi tải. Nếu cần tiếp tục sau khi người tạo không còn quyền, hệ thống phải có một cơ sở ủy quyền độc lập phù hợp với nghiệp vụ, cùng người chịu trách nhiệm và dấu vết kiểm toán.
+In the reporting example, policy might require the job to re-evaluate Lan's permissions when running and when downloading. If work must continue after the creator loses permissions, the system needs an independent business-appropriate authorization basis, with an accountable owner and audit trail.
 
-Thông điệp trong hàng đợi nên chứa định danh tác vụ, bên yêu cầu, phạm vi đã được xác minh và dữ liệu cần cho xử lý theo thiết kế. Không nên dùng hàng đợi như nơi lưu trữ tùy tiện token người dùng hoặc bí mật có hiệu lực dài. Chính tính toàn vẹn và quyền gửi, đọc thông điệp cũng phải được bảo vệ.
+Messages in queues should contain task ID, requester, verified scope, and processing data per design. Do not use queues as arbitrary storage for user tokens or long-lived secrets. Message integrity and send/read permissions on the queue must also be protected.
 
-## 10. IAM trong ứng dụng nguyên khối và microservices
+## 10. IAM in monoliths and microservices
 
-Mục tiêu bảo vệ giống nhau, nhưng cách phân bố trách nhiệm khác nhau.
+Protection goals are the same, yet responsibility distribution differs.
 
-| Kiến trúc | Cách đặt trách nhiệm thường gặp | Rủi ro cần nhận diện |
+| Architecture | Common responsibility placement | Risks to identify |
 | --- | --- | --- |
-| Ứng dụng nguyên khối | Bộ lọc hoặc middleware xác thực; lớp dịch vụ nghiệp vụ kiểm tra quyền; lớp dữ liệu giới hạn truy vấn | Chỉ kiểm tra tại controller, trong khi tác vụ nền hoặc điểm gọi khác đi thẳng vào nghiệp vụ |
-| Ứng dụng nguyên khối có mô-đun | Dùng chung ngữ cảnh principal, mỗi mô-đun bảo vệ tài nguyên của mình | Mô-đun này tin rằng mô-đun khác đã kiểm tra, hoặc dùng sai phạm vi dữ liệu |
-| Microservices | Gateway kiểm tra ở cửa vào; từng dịch vụ bảo vệ tài nguyên; có xác thực giữa workload | Mất ngữ cảnh người dùng, tin header tùy ý, chuyển token sai đối tượng nhận, quyền giữa các dịch vụ quá rộng |
+| Monolith | Auth filter or middleware; business service layer checks permissions; data layer scopes queries | Checking only at controllers, while background jobs or other call sites enter business logic directly |
+| Modular monolith | Shared principal context, each module protects its own resources | One module assuming another already checked, or using wrong data scope |
+| Microservices | Gateway checks at entry; each service protects resources; inter-workload auth exists | Losing user context, trusting arbitrary headers, forwarding tokens to wrong audience, overly broad inter-service permissions |
 
-Trong ứng dụng nguyên khối, nên đặt quy tắc nghiệp vụ ở nơi các đường gọi hợp lệ đều đi qua. Nếu quyền duyệt hóa đơn chỉ được kiểm tra trên một endpoint nhưng không được kiểm tra trong hàm xử lý dùng chung, một endpoint mới hoặc tác vụ nền có thể vô tình đi vòng qua ràng buộc đó.
+In a monolith, business rules should sit where all valid call paths pass through. If invoice approval permission is checked on one endpoint yet omitted in the shared handler function, a new endpoint or background job can accidentally bypass that constraint.
 
-Trong microservices, không phải mọi dịch vụ phải tự phát minh một hệ thống quyền riêng. Có thể dùng chung thư viện xác thực, hợp đồng ngữ cảnh bảo mật và quy tắc nền tảng. Tuy nhiên, việc dùng chung cần bảo đảm chính sách được cập nhật và mỗi dịch vụ hiểu đúng trách nhiệm với tài nguyên của mình.
+In microservices, not every service must reinvent its own permission system. Shared verification libraries, security context contracts, and platform rules can be reused. However, sharing must ensure policies stay updated and each service understands its responsibility for its own resources.
 
-Chia ứng dụng thành nhiều dịch vụ không tự làm IAM an toàn hơn. Nó làm tăng số ranh giới cần kiểm soát và đòi hỏi cách truyền, xác minh và ghi nhận danh tính rõ ràng hơn.
+Splitting an application into many services does not automatically make IAM safer. It increases the number of boundaries requiring control and demands clearer context propagation, verification, and identity logging.
 
-## 11. Đánh giá quyền tập trung hay tại ứng dụng?
+## 11. Centralized or application-local permission evaluation?
 
-Một lựa chọn thiết kế là nơi thực hiện quyết định quyền. Cần phân biệt **quản lý chính sách tập trung** với **mọi yêu cầu đều phải gọi mạng tới một nơi để quyết định**. Chính sách có thể được quản lý chung nhưng phân phối để đánh giá cục bộ.
+One design choice is where permission decisions execute. Distinguish **centralized policy management** from **making a network call to one central place for every request**. Policies can be managed centrally yet distributed for local evaluation.
 
-| Cách tổ chức | Điểm thuận lợi | Điều phải giải quyết |
+| Organization model | Advantages | Challenges to solve |
 | --- | --- | --- |
-| Đánh giá trong ứng dụng | Gần dữ liệu nghiệp vụ, ít phụ thuộc mạng khi xử lý | Tránh quy tắc phân tán thiếu nhất quán; quản lý thay đổi qua nhiều ứng dụng |
-| Gọi dịch vụ quyết định tập trung | Dùng chung chính sách và có thể thống nhất cách giải thích quyết định | Độ trễ, khả năng sẵn sàng, tải, dữ liệu thuộc tính và hành vi khi lỗi |
-| Phân phối chính sách để đánh giá cục bộ | Giữ được quản lý chung và giảm lời gọi mạng lúc chạy | Phiên bản chính sách, độ trễ cập nhật, thu hồi và tương thích giữa các bên |
+| Evaluation inside the application | Close to business data, low network dependency at runtime | Avoiding inconsistent scattered rules; managing changes across many apps |
+| Calling a centralized decision service | Shared policies and unified decision explanations | Latency, availability, load, attribute data, and failure behavior |
+| Distributing policies for local evaluation | Retains central management while reducing runtime network calls | Policy versioning, update latency, revocation, and cross-party compatibility |
 
-Không có một vị trí duy nhất phù hợp với mọi hệ thống. Một ứng dụng nhỏ có thể kiểm tra quyền trong mã nghiệp vụ. Nhiều ứng dụng có cùng chính sách phức tạp có thể cần một cơ chế dùng chung. Quyết định cần dựa trên độ phức tạp quyền, yêu cầu nhất quán, độ trễ và khả năng vận hành.
+There is no single placement suited to every system. A small app can check permissions within business code. Multiple apps sharing complex policies may need a shared mechanism. Decisions should consider permission complexity, consistency needs, latency, and operational capability.
 
-Dù chọn cách nào, bên ra quyết định cần đủ thông tin đáng tin cậy, còn bên thực thi phải biết cách xử lý kết quả, lỗi và điều kiện kèm theo. Ví dụ, quyết định chỉ cho phép trả một số trường dữ liệu sẽ không có tác dụng nếu API luôn trả toàn bộ bản ghi.
+Regardless of choice, the decision maker needs reliable inputs, and the enforcer must handle outcomes, errors, and attached conditions. For example, a decision allowing only specific fields has no effect if the API always returns the entire record.
 
-## 12. Vòng đời tài khoản, thay đổi quyền và tính nhất quán
+## 12. Account lifecycle, permission changes, and consistency
 
-IAM cần kết nối luồng **Joiner, Mover, Leaver** với các thành phần đang xử lý truy cập.
+IAM must connect **Joiner, Mover, Leaver** flows with components processing access.
 
-- **Gia nhập:** tạo tài khoản, liên kết định danh, đăng ký xác thực và cấp quyền ban đầu theo trách nhiệm.
-- **Thay đổi nhiệm vụ:** thu hồi quyền cũ không còn cần, cập nhật công ty hoặc phòng ban và cấp quyền mới đúng phạm vi.
-- **Rời tổ chức hoặc hết nhu cầu:** chặn truy cập, thu hồi quyền và thông tin xác thực có liên quan, xử lý phiên và tài khoản ứng dụng đích.
+- **Joiner:** create account, link identifier, enroll authentication, and grant initial permissions per duty.
+- **Mover:** revoke old permissions no longer needed, update company or department, and grant new appropriately scoped permissions.
+- **Leaver or end of need:** block access, revoke relevant permissions and credentials, and handle sessions and target application accounts.
 
-Định danh nội bộ ổn định giúp liên kết tài khoản ứng dụng với danh tính do bên khác phát hành. Khi dùng OIDC, việc nhận diện chủ thể cần xét phạm vi nhà phát hành cùng định danh chủ thể, thay vì coi mọi giá trị `sub` hoặc email là duy nhất trên toàn hệ thống. Liên kết tài khoản là một thao tác nhạy cảm và cần quy tắc xác minh phù hợp.
+Stable internal identifiers help link application accounts with externally issued identities. When using OIDC, subject identification must consider issuer scope alongside subject ID rather than treating every `sub` or email value as system-wide unique. Account linking is a sensitive operation requiring proper verification rules.
 
-### 12.1. Tại sao quyền cũ vẫn có thể có hiệu lực?
+### 12.1. Why can old permissions remain effective?
 
-Dữ liệu về quyền có thể xuất hiện ở nhiều nơi: kho chính sách, bản sao tại ứng dụng, phiên đăng nhập, claim trong token hoặc bộ nhớ đệm quyết định. Những bản sao này không nhất thiết cập nhật đồng thời.
+Permission data can exist in multiple places: policy stores, application replicas, login sessions, token claims, or decision caches. These copies do not necessarily update simultaneously.
 
-| Nơi lưu hoặc biểu diễn quyền | Nguyên nhân có thể chậm phản ánh thay đổi | Điều kiến trúc phải làm rõ |
+| Where permissions are stored or represented | Reason changes may reflect slowly | What architecture must clarify |
 | --- | --- | --- |
-| Claim trong token đã phát hành | Nội dung token cũ không tự thay đổi sau khi cấp | Thời hạn, cơ chế kiểm tra bổ sung và giới hạn hiệu lực sau thu hồi |
-| Phiên ứng dụng | Vai trò được sao chép vào phiên lúc đăng nhập | Khi nào nạp lại quyền, vô hiệu hóa phiên hoặc kiểm tra trạng thái |
-| Bộ nhớ đệm quyền | Kết quả đánh giá được tái sử dụng | Khóa bộ nhớ đệm, thời hạn, phạm vi tài nguyên và cơ chế làm mất hiệu lực |
-| Tài khoản ở hệ thống đích | Đồng bộ hoặc cấp phát tài khoản chưa hoàn tất | Theo dõi kết quả, thử lại và xử lý sai lệch |
+| Claims in issued tokens | Old token contents do not mutate after issuance | Lifetimes, supplemental checks, and post-revocation validity limits |
+| Application sessions | Roles copied into session at login | When to reload permissions, invalidate sessions, or re-check status |
+| Permission caches | Evaluation results are reused | Cache keys, TTLs, resource scopes, and invalidation mechanisms |
+| Target system accounts | Account sync or provisioning incomplete | Track outcomes, retry, and handle discrepancies |
 
-Nếu bộ nhớ đệm chỉ khóa theo người dùng mà bỏ qua công ty, tài nguyên hoặc hành động, hệ thống có thể dùng một quyết định hợp lệ ở ngữ cảnh này cho một ngữ cảnh khác. Thiết kế bộ nhớ đệm phải giữ đủ các yếu tố quyết định quyền và phạm vi phiên bản chính sách liên quan.
+If a cache is keyed solely by user while ignoring company, resource, or action, the system may reuse a decision valid in one context for another context. Cache designs must retain all decision-affecting factors and relevant policy version scope.
 
-### 12.2. Thu hồi là yêu cầu kiến trúc có thể kiểm chứng
+### 12.2. Revocation is a verifiable architectural requirement
 
-Thay vì chỉ yêu cầu “khóa tài khoản”, hãy xác định sau thay đổi thì những đường truy cập nào phải ngừng hoạt động và trong khoảng thời gian nào theo nhu cầu hệ thống. Cần xét phiên ứng dụng, khả năng lấy token mới, access token đã phát hành, thông tin xác thực khác và tác vụ đang chờ.
+Rather than merely requiring "lock account", define which access paths must stop working after a change and within what timeframe per system needs. Consider application sessions, ability to obtain new tokens, already issued access tokens, other credentials, and queued jobs.
 
-Đổi mật khẩu hoặc kết thúc phiên tại IdP không mặc nhiên làm mọi phiên ứng dụng và token mất hiệu lực ngay. Ngược lại, rút ngắn thời hạn token cũng không thay cho quy trình thu hồi refresh token, vô hiệu hóa tài khoản đích hoặc xử lý khóa API riêng.
+Changing a password or ending an IdP session does not implicitly invalidate all application sessions and tokens immediately. Conversely, shortening token lifetimes does not replace revoking refresh tokens, disabling target accounts, or handling separate API keys.
 
-Việc thu hồi khẩn cấp một tài khoản đặc quyền có thể cần cơ chế khác với hết hạn quyền đọc dữ liệu ít nhạy cảm. Các khác biệt này phải là quyết định chủ động, có người chịu trách nhiệm và có cách xác minh hiệu lực.
+Emergency revocation of a privileged account may need different mechanisms than expiring low-sensitivity read permissions. These differences must be intentional decisions, with accountable owners and ways to verify effectiveness.
 
-## 13. Khi thành phần IAM không sẵn sàng
+## 13. When IAM components are unavailable
 
-IAM nằm trên đường xử lý quan trọng nên lựa chọn kiến trúc ảnh hưởng trực tiếp đến khả năng hoạt động của ứng dụng.
+IAM sits on critical request paths, so architectural choices directly impact application availability.
 
-### 13.1. Phân biệt loại lỗi và phạm vi ảnh hưởng
+### 13.1. Distinguishing failure types and blast radius
 
-IdP tạm thời không sẵn sàng có thể làm đăng nhập mới hoặc làm mới token thất bại. Các yêu cầu đã có phiên hoặc token hợp lệ có tiếp tục hay không phụ thuộc thiết kế: bên nhận có đủ dữ liệu kiểm tra cục bộ không, trạng thái nào cần tra cứu trực tuyến và chính sách cho phép trong trường hợp đó là gì.
+Temporary IdP unavailability may break new logins or token refreshes. Whether requests with existing valid sessions or tokens continue depends on design: does the receiver have enough data to verify locally, which status requires online lookup, and what is the policy in that scenario.
 
-Nếu dịch vụ quyết định quyền không phản hồi, API không được tự coi là người dùng đã có quyền. Với tài nguyên được bảo vệ, không được thực hiện thao tác khi thiếu cơ sở cho phép theo chính sách. Hệ thống có thể trả lỗi tạm thời; lỗi phụ thuộc không có nghĩa phải được biểu diễn như một quyết định nghiệp vụ rằng người dùng chắc chắn bị từ chối quyền.
+If the permission decision service stops responding, the API must not assume the user has permission. For protected resources, operations must not run without a policy basis permitting them. The system may return a temporary error; a dependency outage does not mean representing it as a business decision that the user definitively lacks permissions.
 
-### 13.2. Tiếp tục trong phạm vi chính sách đã xác định
+### 13.2. Continuing within defined policy bounds
 
-Một thiết kế có thể cho phép đánh giá bằng chính sách cục bộ hoặc dữ liệu đệm còn hợp lệ. Khi đó cần quy định rõ độ cũ tối đa, loại thao tác được phép, trường hợp bắt buộc dừng và cách ghi nhận trạng thái vận hành.
+A design may allow evaluating using local policies or still-valid cached data. In that case, specify maximum staleness, permitted operation types, mandatory stops, and how operational state is recorded.
 
-Không nên có nhánh dự phòng kiểu “nếu gọi IAM lỗi thì bỏ qua kiểm tra”. Cách tiếp tục hợp lệ phải vẫn tạo ra quyết định quyền dựa trên dữ liệu và quy tắc được chấp nhận, với giới hạn đã được xác định trước.
+There must not be a fallback branch like "if IAM call fails, skip check". Valid continuation must still produce permission decisions grounded in accepted data and rules, within pre-defined limits.
 
-Ngoài dịch vụ quyết định quyền, cần tính đến việc lấy khóa kiểm chứng, xoay vòng khóa, độ lệch đồng hồ và giới hạn thời gian gọi dịch vụ. Dữ liệu khóa hoặc chính sách cũ không nên được chấp nhận vô thời hạn chỉ để tránh lỗi vận hành.
+Beyond decision services, account for fetching verification keys, key rotation, clock skew, and service call timeouts. Stale keys or policies should not be accepted indefinitely merely to avoid operational errors.
 
-## 14. Đặc quyền, kiểm toán và khả năng điều tra
+## 14. Privileges, auditing, and investigability
 
-### 14.1. Cổng quản trị cũng là tài nguyên nhạy cảm
+### 14.1. Admin portals are also sensitive resources
 
-Người có quyền gán vai trò có thể làm thay đổi khả năng truy cập của nhiều tài khoản. Vì vậy, quyền quản trị IAM cần ít quyền nhất, phân tách nhiệm vụ và được quản lý như đặc quyền, không chỉ như một màn hình cấu hình thông thường.
+Anyone with permission to assign roles can alter access capabilities across many accounts. Therefore, IAM administrative permissions require least privilege, separation of duties, and management as privileges—not just ordinary configuration screens.
 
-Tùy mức ảnh hưởng, có thể dùng tài khoản quản trị riêng, MFA, phê duyệt, thời hạn quyền, xác thực lại và cơ chế quản lý truy cập đặc quyền — PAM. Một người không được duyệt hóa đơn nhưng có thể tự cấp vai trò người duyệt vẫn có thể vượt mục tiêu kiểm soát nếu luồng cấp quyền không bị ràng buộc.
+Depending on impact, use separate admin accounts, MFA, approvals, permission expirations, re-authentication, and Privileged Access Management (PAM) mechanisms. Someone unable to approve invoices directly who can grant themselves the approver role can still bypass control objectives if grant flows lack constraints.
 
-Các quyền tạm thời và quyền khẩn cấp cần có phạm vi, thời hạn, chủ sở hữu và dấu vết sử dụng. Thao tác thu hồi cũng phải bao gồm phương tiện truy cập thực tế chứ không chỉ xóa tên vai trò trên giao diện.
+Temporary and emergency permissions need scope, expiration, owners, and usage trails. Revocation must also encompass actual access artifacts rather than merely deleting a role name in the UI.
 
-### 14.2. Liên kết sự kiện qua nhiều thành phần
+### 14.2. Correlating events across multiple components
 
-Một cuộc điều tra cần nối được các sự kiện: đăng nhập tại IdP, thiết lập phiên ở ứng dụng, yêu cầu tới API, quyết định quyền, thay đổi dữ liệu và tác vụ nền liên quan.
+An investigation must connect events: IdP login, application session creation, API requests, permission decisions, data changes, and related background jobs.
 
-Một sự kiện truy cập hữu ích có thể chứa:
+A useful access event may contain:
 
 ```text
-time: thời điểm sự kiện
-request_id: mã tương quan do hạ tầng tin cậy quản lý
-actor: principal đã được xác minh
-calling_workload: dịch vụ đang gọi, nếu có
+time: event timestamp
+request_id: correlation ID managed by trusted infrastructure
+actor: verified principal
+calling_workload: calling service, if any
 action: invoice.read
-resource: định danh tài nguyên cần thiết cho truy vết
-company_scope: phạm vi công ty đã được xác minh
-decision: ALLOW hoặc DENY
-policy_version: phiên bản chính sách, nếu có
-reason_code: mã lý do phù hợp cho vận hành và kiểm toán
+resource: resource identifier needed for tracing
+company_scope: verified company scope
+decision: ALLOW or DENY
+policy_version: policy version, if applicable
+reason_code: reason code suitable for operations and auditing
 ```
 
-Đây là ví dụ cấu trúc khái niệm, không phải danh sách trường bắt buộc cho mọi hệ thống. Việc thu thập dữ liệu cần phù hợp chính sách lưu trữ và nhu cầu điều tra, tránh ghi thông tin nhạy cảm không cần thiết.
+This is a conceptual structure example, not a mandatory field list for every system. Data collection must align with retention policies and investigation needs while avoiding unnecessary sensitive data logging.
 
-Không ghi mật khẩu, khóa riêng, cookie phiên hoặc bearer token đầy đủ vào log. Nhật ký phải có kiểm soát truy cập và bảo vệ tính toàn vẹn. Nếu người có đặc quyền có thể vừa thay quyền vừa sửa hoặc xóa mọi dấu vết liên quan mà không bị phát hiện, khả năng quy trách nhiệm sẽ suy yếu.
+Do not write passwords, private keys, session cookies, or full bearer tokens to logs. Logs must have access controls and integrity protection. If a privileged user can both alter permissions and edit or delete all related trails undetected, accountability weakens.
 
-Theo dõi vận hành cũng nên phân biệt lỗi đăng nhập, lỗi kiểm chứng token, từ chối do thiếu quyền, lỗi tải thuộc tính và lỗi phụ thuộc chính sách. Gộp mọi trường hợp thành “lỗi IAM” khiến việc khắc phục khó xác định đúng thành phần.
+Operational monitoring should also distinguish login failures, token verification failures, permission denials, attribute load failures, and policy dependency errors. Grouping everything as "IAM error" makes troubleshooting hard to pinpoint to the right component.
 
-## 15. Đọc một thiết kế và tìm khoảng trống trách nhiệm
+## 15. Reading a design and finding responsibility gaps
 
-Xét đề xuất ban đầu cho nền tảng hóa đơn:
+Consider an initial proposal for the invoicing platform:
 
-> Gateway xác thực token. Dịch vụ hóa đơn tin mọi yêu cầu từ mạng nội bộ. Mọi người có vai trò kế toán được truy vấn hóa đơn theo mã. Dịch vụ báo cáo dùng chung khóa quản trị. Khi nhân viên nghỉ việc, tài khoản IdP bị khóa.
+> The gateway verifies tokens. The invoice service trusts all requests from the internal network. Anyone with the accountant role can query invoices by ID. The reporting service shares an admin key. When an employee leaves, the IdP account is locked.
 
-Thiết kế này chưa trả lời một số câu hỏi quan trọng:
+This design leaves several critical questions unanswered:
 
-| Khoảng trống | Cách làm rõ trách nhiệm trong kiến trúc |
+| Gap | How to clarify responsibilities in the architecture |
 | --- | --- |
-| Dịch vụ không chứng minh được nguồn ngữ cảnh danh tính | Xác định cách xác thực bên gọi, kiểm chứng token hoặc ngữ cảnh và ngăn đường đi vòng qua cơ chế đã chọn |
-| Vai trò kế toán chưa giới hạn dữ liệu | Dịch vụ kiểm tra quyền hành động cùng quan hệ thành viên, công ty sở hữu và chính sách trên tài nguyên |
-| Workload có quyền quản trị vượt nhiệm vụ | Tách danh tính dịch vụ báo cáo, giới hạn quyền đọc và quản lý thông tin xác thực riêng |
-| Job chưa có chính sách khi quyền người tạo thay đổi | Quy định kiểm tra lúc tạo, lúc chạy và lúc nhận kết quả; mô hình hóa ủy quyền nếu cần |
-| Khóa IdP chưa chứng minh hết truy cập | Thiết kế thu hồi cho phiên, token, tài khoản đích và phương tiện truy cập liên quan |
-| Không rõ nơi ghi quyết định quyền | Xác định sự kiện tại IdP, ứng dụng, dịch vụ và quản trị quyền; liên kết bằng ngữ cảnh có thể truy vết |
+| Service cannot prove origin of identity context | Define how callers are authenticated, tokens or context verified, and bypass paths prevented |
+| Accountant role lacks data scoping | Service checks action permissions alongside memberships, owning company, and resource policies |
+| Workload holds admin rights beyond duty | Separate reporting service identity, scope to read permissions, and manage credentials independently |
+| Jobs lack policy when creator permissions change | Define checks at creation, execution, and result retrieval; model delegation if needed |
+| Locking IdP does not prove access ended | Design revocation for sessions, tokens, target accounts, and related access artifacts |
+| Unclear where permission decisions are logged | Define events at IdP, app, services, and permission admin; correlate via traceable context |
 
-Từ đây có thể mô tả rõ trách nhiệm đích: IdP xác thực và quản lý ngữ cảnh đăng nhập; ứng dụng quản lý phiên; cửa vào API kiểm tra điều kiện của lời gọi; dịch vụ hóa đơn thực thi quyền trên tài nguyên; workload có danh tính riêng; vòng đời quyền được truyền tới các nơi thực thi và được kiểm chứng bằng sự kiện.
+From here, target responsibilities can be clearly defined: the IdP authenticates and manages login context; the app manages sessions; the API gateway checks call conditions; the invoice service enforces resource permissions; workloads hold distinct identities; and permission lifecycles propagate to enforcement points and are verified via events.
 
-## 16. Các câu hỏi cần trả lời khi thiết kế
+## 16. Questions to answer during design
 
-Khi xem xét IAM trong một ứng dụng, hãy tìm câu trả lời cụ thể cho các nhóm sau:
+When reviewing IAM in an application, seek concrete answers to these groups:
 
-1. **Danh tính:** có những người dùng và workload nào; nguồn xác nhận là ai; định danh có phạm vi ra sao; tài khoản được tạo và liên kết thế nào?
-2. **Xác thực và phiên:** thành phần nào thực hiện MFA, nhận kết quả OIDC, giữ token, tạo phiên, khôi phục tài khoản và kết thúc truy cập?
-3. **Phân quyền:** ai quản lý chính sách; ai cung cấp thuộc tính; ai quyết định; ai thực thi; quyền trên công ty, đối tượng và trường dữ liệu được bảo vệ ở đâu?
-4. **Truyền ngữ cảnh:** khi qua gateway, dịch vụ hoặc hàng đợi, làm sao chứng minh chủ thể, bên gọi và phạm vi ủy quyền mà không tin dữ liệu tự khai?
-5. **Vòng đời:** thay đổi quyền phản ánh đến phiên, token, bộ nhớ đệm và hệ thống đích khi nào; quyền đặc quyền hoặc quyền tạm thời được kết thúc ra sao?
-6. **Lỗi và điều tra:** khi không đủ dữ liệu để cho phép, yêu cầu được xử lý thế nào; có thể truy ra nguồn quyết định và tác động thực tế không?
+1. **Identity:** which humans and workloads exist; who is authoritative; how are identifiers scoped; how are accounts created and linked?
+2. **Authentication and sessions:** which component performs MFA, receives OIDC results, holds tokens, creates sessions, recovers accounts, and terminates access?
+3. **Authorization:** who manages policies; who provides attributes; who decides; who enforces; where are company, object, and field permissions protected?
+4. **Context propagation:** when crossing gateways, services, or queues, how are subject, caller, and delegation scope proven without trusting self-declared data?
+5. **Lifecycle:** when do permission changes reflect in sessions, tokens, caches, and target systems; how are privileged or temporary permissions terminated?
+6. **Failure and investigation:** when lacking sufficient data to allow access, how are requests handled; can decision origins and actual impacts be traced?
 
-Mỗi câu trả lời nên gắn với một thành phần, một nguồn dữ liệu và một hành vi có thể quan sát. Cách phân bổ trách nhiệm đó giúp các chủ đề xác thực, MFA, phiên, RBAC, ABAC, SSO, OAuth/OIDC, danh tính workload và kiểm toán kết nối thành một kiến trúc IAM nhất quán.
+Each answer should map to a component, a data source, and an observable behavior. That allocation of responsibilities connects authentication, MFA, sessions, RBAC, ABAC, SSO, OAuth/OIDC, workload identity, and auditing into one coherent IAM architecture.

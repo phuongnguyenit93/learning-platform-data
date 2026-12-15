@@ -1,66 +1,66 @@
-# Disable client
+# Disabling a Client
 
-Trong OAuth 2.0 và OpenID Connect (OIDC), một **client** là ứng dụng yêu cầu authorization server cấp quyền truy cập tài nguyên. Client có thể là ứng dụng web phía server, ứng dụng native, SPA, service account hoặc một workload gọi API. Khi client bị lộ credential, ngừng hoạt động, vi phạm chính sách hoặc cần chấm dứt tích hợp, authorization server phải có khả năng **disable client** để ngăn client tiếp tục nhận token và sử dụng quyền đã được cấp.
+In OAuth 2.0 and OpenID Connect (OIDC), a **client** is an application that requests authorization from an authorization server to access resources. A client can be a server-side web application, native app, SPA, service account, or workload calling an API. When a client's credentials leak, the application is decommissioned, it violates policy, or an integration must end, the authorization server must be able to **disable the client** so it can no longer obtain tokens or use granted permissions.
 
-Disable client là thao tác quản trị vòng đời client trong hệ thống cấp quyền. OAuth 2.0 định nghĩa cách client xác thực, yêu cầu token và thu hồi token, nhưng không quy định một endpoint quản trị chuẩn có tên `disable_client`. Mỗi authorization server cần triển khai trạng thái client và quy trình vận hành tương ứng. Điều quan trọng là quyết định disable phải được áp dụng nhất quán ở token endpoint, refresh, Token Exchange, introspection/revocation, resource server và các tiến trình liên quan.
+Disabling a client is a client lifecycle governance operation in an authorization system. OAuth 2.0 defines how clients authenticate, request tokens, and revoke tokens, but does not specify a standard management endpoint named `disable_client`. Each authorization server must implement client states and corresponding operational procedures. Crucially, the disable decision must be enforced consistently across the token endpoint, refresh flows, Token Exchange, introspection/revocation, resource servers, and related processes.
 
-Trong module **SECURITY_TOKEN_SECURITY_FUNDAMENTALS**, thao tác này liên kết danh tính client với vòng đời token: một token được phát hành hợp lệ trước đó vẫn có thể còn hạn, nhưng client đã bị disable thì quyền tiếp tục sử dụng token phải được đánh giá theo chính sách thu hồi hiện tại.
+Within the **SECURITY_TOKEN_SECURITY_FUNDAMENTALS** module, this operation ties client identity to the token lifecycle: a previously issued valid token may still be unexpired, yet once the client is disabled, continued use of that token must be evaluated under current revocation policies.
 
-## 1. Disable client là gì?
+## 1. What Is Disabling a Client?
 
-Disable client là hành động chuyển một OAuth client sang trạng thái không còn được phép tham gia các luồng cấp quyền đã cấu hình. Sau khi thao tác có hiệu lực, authorization server không được chấp nhận client đó để bắt đầu grant mới, đổi authorization code, lấy token bằng client credentials, refresh token hoặc thực hiện Token Exchange theo quyền của client.
+Disabling a client means transitioning an OAuth client into a state where it is no longer permitted to participate in configured authorization flows. Once effective, the authorization server must reject that client when initiating new grants, exchanging authorization codes, requesting client credentials tokens, refreshing tokens, or performing Token Exchange under the client's authority.
 
-Một client record thường chứa các thông tin như:
+A client record typically includes information such as:
 
-- `client_id`: định danh công khai của client trong authorization server.
-- Loại client: confidential hoặc public.
-- Phương thức xác thực: client secret, `private_key_jwt`, mutual TLS hoặc không có client authentication đối với public client.
-- Grant type được phép.
-- Redirect URI và cấu hình OIDC liên quan.
-- Scope, audience/resource và quyền được cấp.
-- Trạng thái hoạt động và thông tin credential/key.
-- Chủ sở hữu, tenant hoặc nhóm vận hành chịu trách nhiệm.
+- `client_id`: public identifier of the client within the authorization server.
+- Client type: confidential or public.
+- Authentication method: client secret, `private_key_jwt`, mutual TLS, or no client authentication for public clients.
+- Allowed grant types.
+- Redirect URIs and related OIDC configuration.
+- Allowed scopes, audiences/resources, and granted permissions.
+- Operational status and credential/key details.
+- Owner, tenant, or responsible operations team.
 
-Disable client phải làm cho mọi luồng dựa trên client record đó bị kiểm soát. Chỉ xóa client khỏi trang quản trị hoặc ngừng hiển thị client trong UI không ngăn được request HTTP trực tiếp đến authorization server.
+Disabling a client must bring all flows relying on that client record under control. Merely deleting the client from an admin portal or hiding it in the UI does not stop direct HTTP requests to the authorization server.
 
-### Phân biệt client, user và tenant
+### Distinguishing Client, User, and Tenant
 
-Ba đối tượng này có vòng đời độc lập:
+These three entities have independent lifecycles:
 
-| Đối tượng | Đại diện cho | Ví dụ khi bị disable |
+| Entity | Represents | Example When Disabled |
 |---|---|---|
-| User | Người dùng cuối hoặc subject đã xác thực. | User không thể đăng nhập hoặc dùng membership bị thu hồi. |
-| Client | Ứng dụng hoặc workload yêu cầu token. | Ứng dụng không thể tiếp tục lấy token hoặc sử dụng quyền gắn với client. |
-| Tenant | Tổ chức hoặc phạm vi dữ liệu khách hàng. | Mọi principal trong tenant bị chặn theo chính sách tenant. |
+| User | End user or authenticated subject. | User cannot log in or loses revoked memberships. |
+| Client | Application or workload requesting tokens. | Application can no longer obtain tokens or exercise client-bound permissions. |
+| Tenant | Customer organization or data boundary. | All principals within the tenant are blocked per tenant policy. |
 
-Disable một client không nhất thiết disable user đã đăng nhập qua client đó ở các ứng dụng khác. Tương tự, disable client tích hợp của một tenant không đồng nghĩa toàn bộ tenant bị vô hiệu hóa. Authorization server cần xác định quan hệ giữa client, user, grant và tenant để thu hồi đúng phạm vi.
+Disabling a client does not necessarily disable users who signed in through that client on other applications. Likewise, disabling an integration client for a tenant does not mean the entire tenant is disabled. The authorization server must understand relationships among clients, users, grants, and tenants to revoke the right scope.
 
-## 2. Khi nào cần disable client?
+## 2. When Should a Client Be Disabled?
 
-Các tình huống phổ biến:
+Common scenarios:
 
-1. **Credential bị lộ:** client secret, private key, certificate hoặc signing key dùng cho client authentication có dấu hiệu bị đánh cắp.
-2. **Ứng dụng ngừng hoạt động:** tích hợp đã kết thúc, sản phẩm bị retire hoặc client không còn được hỗ trợ.
-3. **Vi phạm chính sách:** client yêu cầu scope ngoài phạm vi, gửi traffic bất thường hoặc sử dụng token sai mục đích.
-4. **Incident response:** cần ngăn một workload bị xâm nhập tiếp tục lấy token.
-5. **Thay đổi sở hữu:** ứng dụng chuyển đơn vị quản lý hoặc cần đăng ký client mới với cấu hình an toàn hơn.
-6. **Sai cấu hình:** redirect URI, grant type, audience hoặc phương thức xác thực không còn phù hợp.
-7. **Offboarding:** khách hàng hoặc đối tác chấm dứt tích hợp và yêu cầu thu hồi quyền truy cập.
+1. **Credential compromise:** client secret, private key, certificate, or signing key used for client authentication shows signs of theft.
+2. **Application decommissioning:** integration ended, product retired, or client is no longer supported.
+3. **Policy violation:** client requests out-of-bounds scopes, sends anomalous traffic, or misuses tokens.
+4. **Incident response:** need to stop a compromised workload from continuing to obtain tokens.
+5. **Ownership transfer:** application moves to another managing unit or requires re-registration with safer configuration.
+6. **Misconfiguration:** redirect URIs, grant types, audiences, or authentication methods are no longer appropriate.
+7. **Offboarding:** customer or partner terminates an integration and requires access revocation.
 
-Không phải mọi sự cố đều cần disable toàn bộ client. Nếu chỉ một credential bị lộ và hệ thống hỗ trợ credential rotation, có thể thu hồi credential cũ, cấp credential mới và giữ client hoạt động. Nếu không thể xác định phạm vi ảnh hưởng hoặc nghi ngờ client bị kiểm soát hoàn toàn, disable client là biện pháp containment phù hợp.
+Not every incident requires disabling the entire client. If only one credential leaked and the system supports credential rotation, you can revoke the old credential, issue a new one, and keep the client operational. If impact scope cannot be determined or full client compromise is suspected, disabling the client is an appropriate containment measure.
 
-## 3. Mô hình trạng thái client
+## 3. Client State Model
 
-Một state machine rõ ràng giúp authorization server, portal quản trị và các service hiểu cùng một ý nghĩa.
+A clear state machine ensures the authorization server, admin portal, and services share the same semantics.
 
-| Trạng thái | Ý nghĩa | Hành vi cấp quyền |
+| State | Meaning | Authorization Behavior |
 |---|---|---|
-| `ACTIVE` | Client hoạt động bình thường. | Chấp nhận các grant và credential được cấu hình. |
-| `DISABLING` | Đang thực hiện disable; quyết định chặn cấp quyền mới đã được ghi nhận. | Từ chối yêu cầu token mới, refresh và exchange; đang thu hồi quyền/token liên quan. |
-| `DISABLED` | Client đã bị vô hiệu hóa. | Không xác thực client để cấp quyền và không cho dùng token theo policy disable. |
-| `PENDING_REVIEW` | Client cần được xem xét trước khi khôi phục. | Giữ trạng thái chặn cho đến khi có quyết định quản trị. |
+| `ACTIVE` | Client operates normally. | Accepts configured grants and credentials. |
+| `DISABLING` | Disable in progress; decision to block new grants is recorded. | Rejects new token requests, refreshes, and exchanges; revoking related permissions/tokens. |
+| `DISABLED` | Client is fully disabled. | Does not authenticate client to grant access and blocks token usage per disable policy. |
+| `PENDING_REVIEW` | Client requires review before reactivation. | Remains blocked until an administrative decision is made. |
 
-Không nên dùng một giá trị boolean `enabled` nếu hệ thống cần theo dõi tiến trình thu hồi hoặc trạng thái khôi phục. Có thể dùng boolean trong mô hình đơn giản, nhưng cần xác định rõ thời điểm thay đổi có hiệu lực và cách ghi nhận công việc còn dang dở.
+Avoid a single boolean `enabled` flag if the system needs to track revocation progress or recovery state. A boolean can work in simpler models, provided the effective cutover moment and tracking of pending cleanup work are well defined.
 
 ```mermaid
 stateDiagram-v2
@@ -72,35 +72,35 @@ stateDiagram-v2
     PENDING_REVIEW --> DISABLED: Rejected
 ```
 
-Ở nhiều hệ thống, chặn cấp token cần có hiệu lực ngay khi chuyển sang `DISABLING`. Các công việc thu hồi, phát sự kiện và xác nhận từ resource server có thể hoàn tất sau đó. Không nên trì hoãn việc chặn token mới cho đến khi toàn bộ công việc dọn dẹp kết thúc.
+In many systems, blocking new token issuance must take effect immediately upon transitioning to `DISABLING`. Revocation tasks, event emission, and resource server acknowledgments can finish afterward. Never delay blocking new tokens until all cleanup work completes.
 
-## 4. Phân biệt disable, delete và credential rotation
+## 4. Distinguishing Disable, Delete, and Credential Rotation
 
-| Hành động | Mục đích | Hệ quả |
+| Action | Purpose | Consequence |
 |---|---|---|
-| Disable client | Ngừng toàn bộ hoạt động được cấp quyền cho client. | Client bị chặn; token/grant hiện có được xử lý theo chính sách disable. |
-| Delete client | Xóa record client sau quy trình lưu giữ/audit. | Có thể mất dữ liệu cấu hình cần cho điều tra hoặc khôi phục nếu xóa quá sớm. |
-| Rotate credential | Thay secret, key hoặc certificate. | Credential cũ bị thu hồi; client có thể tiếp tục hoạt động bằng credential mới. |
-| Revoke token/grant | Vô hiệu hóa một token hoặc nhóm token/ủy quyền. | Token tương ứng không còn được chấp nhận theo cơ chế revocation. |
+| Disable client | Halt all authorized activity for the client. | Client is blocked; existing tokens/grants handled per disable policy. |
+| Delete client | Remove client record after retention/audit procedures. | May lose configuration data needed for investigation or recovery if deleted too soon. |
+| Rotate credential | Replace secret, key, or certificate. | Old credential is revoked; client can keep operating with the new credential. |
+| Revoke token/grant | Invalidate a single token or group of tokens/authorizations. | Affected tokens are no longer accepted per revocation mechanism. |
 
-Disable là quyết định về trạng thái client; credential rotation là thay đổi phương thức xác thực; token revocation là thay đổi trạng thái token. Chúng có thể được kết hợp trong một incident nhưng không thay thế lẫn nhau.
+Disabling is a decision on client state; credential rotation changes authentication material; token revocation changes token state. They can be combined during an incident but do not substitute for one another.
 
-Không nên xóa client record ngay khi disable. Giữ metadata cần thiết để audit, tra cứu token đã phát hành, xác định chủ sở hữu và đánh giá khả năng khôi phục. Việc xóa vĩnh viễn phải theo retention policy và quy trình riêng.
+Do not delete the client record immediately upon disabling. Retain metadata needed for auditing, looking up issued tokens, identifying owners, and assessing recovery. Permanent deletion must follow a separate retention policy and workflow.
 
-## 5. Luồng xử lý disable client
+## 5. Client Disable Processing Flow
 
-Một quy trình vận hành an toàn có thể chia thành các bước sau:
+A safe operational procedure can be broken into the following steps:
 
-1. Xác minh người yêu cầu có quyền disable client và ghi nhận lý do/ticket.
-2. Chuyển trạng thái client sang `DISABLING` và tăng `client_authz_version` hoặc version tương đương.
-3. Ngừng chấp nhận client ở token endpoint và các luồng authorization mới.
-4. Vô hiệu hóa client secret, public key registration, certificate hoặc phương thức xác thực đang bị ảnh hưởng.
-5. Thu hồi refresh token, authorization grant và token family gắn với client theo chính sách.
-6. Ngăn Token Exchange mới nếu client là requesting client hoặc actor không còn được phép.
-7. Cập nhật trạng thái access token đang tồn tại qua introspection, denylist, version check hoặc TTL ngắn.
-8. Phát sự kiện để resource server, gateway, worker và cache cập nhật trạng thái.
-9. Xác nhận các thành phần đã áp dụng chính sách, sau đó chuyển sang `DISABLED`.
-10. Ghi audit kết quả, lỗi còn tồn đọng và thời điểm disable có hiệu lực.
+1. Verify the requester is authorized to disable the client and record the reason/ticket.
+2. Transition client status to `DISABLING` and increment `client_authz_version` or an equivalent version counter.
+3. Stop accepting the client at the token endpoint and new authorization flows.
+4. Disable affected client secrets, public key registrations, certificates, or authentication methods.
+5. Revoke refresh tokens, authorization grants, and token families tied to the client per policy.
+6. Block new Token Exchanges if the client is the requesting client or an unauthorized actor.
+7. Update existing access token status via introspection, denylist, version check, or short TTL.
+8. Emit events so resource servers, gateways, workers, and caches update their state.
+9. Confirm components have applied the policy, then transition to `DISABLED`.
+10. Record audit logs of outcomes, remaining errors, and effective disable timestamp.
 
 ```mermaid
 sequenceDiagram
@@ -124,15 +124,15 @@ sequenceDiagram
     AS-->>Admin: Client DISABLED
 ```
 
-Nếu authorization server dùng nhiều node, trạng thái `DISABLING` phải được chia sẻ qua nguồn dữ liệu hoặc cơ chế phân phối có tính nhất quán phù hợp. Không để một node tiếp tục cấp token vì cache client status chưa được cập nhật.
+If the authorization server runs across multiple nodes, the `DISABLING` state must be shared via a data store or propagation mechanism with appropriate consistency. Never let one node keep issuing tokens because of a stale client-status cache.
 
-## 6. Ngăn client lấy token mới
+## 6. Blocking the Client from Obtaining New Tokens
 
-Authorization server cần kiểm tra client status tại mọi endpoint hoặc luồng có thể phát hành token.
+The authorization server must check client status at every endpoint or flow capable of issuing tokens.
 
 ### Client Credentials Grant
 
-Đây là luồng quan trọng đối với service account và workload. Khi client bị disable, token endpoint phải từ chối request dù client gửi đúng secret cũ hoặc chữ ký client assertion hợp lệ.
+This is a critical flow for service accounts and workloads. When a client is disabled, the token endpoint must reject requests even if the client sends the valid old secret or a valid client assertion signature.
 
 ```text
 function issueClientCredentialsToken(request):
@@ -147,22 +147,22 @@ function issueClientCredentialsToken(request):
     return issueAccessToken(client, scopes)
 ```
 
-Pseudocode trên minh họa thứ tự kiểm tra. Triển khai thực tế cần xác thực client theo phương thức đã đăng ký và tuân thủ contract lỗi của authorization server. Không được cấp token trước rồi mới kiểm tra trạng thái client.
+The pseudocode above illustrates validation order. Production implementations must authenticate clients using their registered methods and adhere to the authorization server's error contracts. Never issue a token first and check client status afterward.
 
 ### Authorization Code Flow
 
-Nếu client bị disable trong lúc người dùng đang đăng nhập:
+If a client is disabled while a user is logging in:
 
-- Authorization endpoint không nên tiếp tục tạo authorization code cho client disabled.
-- Token endpoint phải từ chối đổi authorization code đã được cấp trước đó nếu client đã disabled.
-- Redirect URI và PKCE vẫn phải được xác minh khi client còn active; việc disable không được bỏ qua các kiểm tra này.
-- Session đăng nhập của user ở identity provider có thể vẫn còn hiệu lực cho ứng dụng khác, tùy policy user/session.
+- The authorization endpoint should not continue issuing authorization codes for a disabled client.
+- The token endpoint must reject exchanging previously issued authorization codes if the client is now disabled.
+- Redirect URIs and PKCE must still be verified while the client is active; disabling must not bypass these checks.
+- The user's login session at the identity provider may remain valid for other applications, depending on user/session policy.
 
-Điều này ngăn client dùng authorization code còn hiệu lực để nhận token sau khi quản trị viên đã chặn client.
+This prevents a client from exchanging a still-valid authorization code for tokens after an administrator has blocked it.
 
 ### Refresh Token
 
-Refresh token gắn với client và authorization grant. Khi client bị disable, authorization server phải từ chối refresh token thuộc client đó dù refresh token chưa hết hạn.
+Refresh tokens are bound to a client and authorization grant. When a client is disabled, the authorization server must reject refresh tokens belonging to that client even if the refresh token has not expired.
 
 ```text
 function refreshAccessToken(refreshToken, authenticatedClient):
@@ -180,47 +180,47 @@ function refreshAccessToken(refreshToken, authenticatedClient):
     return rotateAndIssueTokens(grant)
 ```
 
-Với refresh token rotation, cần thu hồi token family theo chính sách khi phát hiện reuse. Đối với Client Credentials Grant, RFC 6749 nói authorization server thường không nên cấp refresh token vì client có thể lấy access token mới bằng cách xác thực lại; vì vậy không nên mặc định mọi client đều có refresh token.
+With refresh token rotation, revoke the token family per policy if reuse is detected. For the Client Credentials Grant, RFC 6749 states authorization servers normally should not issue refresh tokens because the client can obtain new access tokens by re-authenticating; therefore, do not assume every client holds a refresh token.
 
 ### Token Exchange
 
-Nếu client sử dụng RFC 8693, authorization server phải kiểm tra trạng thái requesting client và quyền của actor/subject trước khi phát hành token mới. Một client đã disabled không được dùng subject token hợp lệ để tạo token mới cho audience downstream.
+If a client uses RFC 8693, the authorization server must verify the status of the requesting client and permissions of the actor/subject before issuing a new token. A disabled client must not use a valid subject token to mint new tokens for downstream audiences.
 
-Kiểm tra tối thiểu:
+Minimum checks:
 
-- Client gửi yêu cầu exchange có đang `ACTIVE` không?
-- Client có được phép dùng Token Exchange grant hoặc extension tương ứng không?
-- Subject token còn hiệu lực và có tenant/resource context hợp lệ không?
-- Actor token (nếu có) có đại diện đúng actor được ủy quyền không?
-- Audience/resource và scope yêu cầu có nằm trong quyền được phép ủy quyền không?
+- Is the requesting client currently `ACTIVE`?
+- Is the client permitted to use the Token Exchange grant or corresponding extension?
+- Is the subject token still valid with a valid tenant/resource context?
+- Does the actor token (if present) represent an authorized actor?
+- Are the requested audience/resource and scopes within delegable permissions?
 
-Nếu client disabled là actor hoặc requesting party, yêu cầu exchange cần bị từ chối theo policy. Nếu client disabled chỉ xuất hiện trong một claim `act` của token nguồn, authorization server cũng cần xét quan hệ delegation đó thay vì chỉ nhìn `sub`.
+If the disabled client is the actor or requesting party, the exchange request must be rejected per policy. If the disabled client only appears inside an `act` claim of the source token, the authorization server must also evaluate that delegation relationship rather than inspecting `sub` alone.
 
-## 7. Client authentication và credential bị vô hiệu hóa
+## 7. Client Authentication and Disabling Credentials
 
-Client có thể xác thực bằng nhiều phương thức. Disable client phải làm cho mọi credential hoặc key binding thuộc client không còn được dùng để xác thực.
+Clients can authenticate in multiple ways. Disabling a client must render all credentials or key bindings belonging to that client unusable for authentication.
 
-| Phương thức | Cách xác thực | Hành động khi disable |
+| Method | How It Authenticates | Action When Disabled |
 |---|---|---|
-| `client_secret_basic` | Client gửi ID/secret qua HTTP Basic. | Đánh dấu client disabled và vô hiệu hóa secret; không chỉ xóa secret khỏi một node cache. |
-| `client_secret_post` | Client gửi ID/secret trong form body. | Từ chối client theo trạng thái; không log secret. |
-| `private_key_jwt` | Client ký client assertion bằng private key. | Vô hiệu hóa client registration hoặc key liên kết; từ chối assertion mới. |
-| Mutual TLS | Client chứng minh quyền sở hữu certificate. | Thu hồi binding/certificate được đăng ký cho client theo policy. |
-| Public client | Không có client secret đáng tin cậy. | Chặn theo `client_id`, redirect URI, grant và trạng thái client. |
+| `client_secret_basic` | Client sends ID/secret via HTTP Basic. | Mark client disabled and disable secret; do not just evict secret from one node's cache. |
+| `client_secret_post` | Client sends ID/secret in form body. | Reject client based on state; never log the secret. |
+| `private_key_jwt` | Client signs client assertion with private key. | Disable client registration or linked keys; reject new assertions. |
+| Mutual TLS | Client proves possession of certificate. | Revoke registered client certificate/binding per policy. |
+| Public client | No trusted client secret. | Block by `client_id`, redirect URI, grant, and client status. |
 
-`client_id` thường là định danh công khai, không phải credential bí mật. Không thể disable public client chỉ bằng cách xóa một secret vốn không tồn tại. Authorization server phải kiểm tra client record và grant cho mọi request.
+`client_id` is typically a public identifier, not a secret credential. A public client cannot be disabled simply by deleting a nonexistent secret. The authorization server must check client records and grants on every request.
 
-Với `private_key_jwt`, việc xóa một JWK khỏi registry có thể ngăn chữ ký từ key đó nhưng không nhất thiết disable toàn bộ client nếu client còn key khác. Với mTLS, một certificate có thể được dùng chung theo cấu hình; cần xác định chính xác binding certificate-client để tránh thu hồi nhầm certificate của client khác.
+For `private_key_jwt`, removing one JWK from the registry stops signatures from that key, but does not necessarily disable the entire client if other keys remain. For mTLS, a certificate may be shared by configuration; identify the exact certificate-client binding to avoid revoking another client's certificate by mistake.
 
-## 8. Xử lý access token đã phát hành
+## 8. Handling Already-Issued Access Tokens
 
-Đây là phần dễ bị bỏ sót nhất. Chặn token mới không tự động làm access token đã cấp mất hiệu lực.
+This is the step most frequently overlooked. Blocking new tokens does not automatically invalidate already-issued access tokens.
 
-### Opaque access token
+### Opaque Access Tokens
 
-Opaque token thường được authorization server quản lý trong registry hoặc kho dữ liệu token. Khi client disabled, authorization server có thể đánh dấu token inactive. Resource server gọi introspection theo RFC 7662 sẽ nhận `active: false` và từ chối token.
+Opaque tokens are usually managed by the authorization server in a token registry or store. When a client is disabled, the authorization server can mark the tokens inactive. Resource servers calling RFC 7662 introspection will receive `active: false` and reject the token.
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -228,25 +228,25 @@ Ví dụ response:
 }
 ```
 
-Nếu resource server cache introspection response `active: true`, token có thể tiếp tục được chấp nhận cho đến khi cache hết hạn hoặc bị invalidation. Cần cấu hình cache TTL theo yêu cầu thu hồi và phát sự kiện để xóa cache khi client bị disable.
+If a resource server caches `active: true` introspection responses, tokens can remain accepted until the cache expires or is invalidated. Configure cache TTLs per revocation requirements and emit events to purge caches when a client is disabled.
 
-### JWT access token
+### JWT Access Tokens
 
-JWT thường được resource server xác minh offline bằng chữ ký và claims. Nếu JWT đã phát hành còn `exp` trong tương lai, chữ ký vẫn hợp lệ. Authorization server không thể tự động làm mọi verifier offline biết rằng client đã bị disable.
+JWTs are commonly verified offline by resource servers via signature and claims. If an issued JWT still has `exp` in the future, its signature remains valid. The authorization server cannot automatically notify every offline verifier that a client was disabled.
 
-Các cách xử lý phổ biến:
+Common mitigation approaches:
 
-1. **Introspection hoặc status check:** resource server kiểm tra client status/token state trực tuyến.
-2. **Client authorization version:** token chứa claim version của client; resource server so sánh với version hiện tại từ nguồn tin cậy.
-3. **Denylist theo `jti`:** đánh dấu token cụ thể không còn được chấp nhận đến khi hết hạn.
-4. **TTL ngắn:** giới hạn thời gian token cũ có thể tiếp tục hoạt động nếu không có kiểm tra online.
-5. **Signing key riêng theo client:** có thể thu hồi key của một client trong mô hình đã thiết kế phù hợp, nhưng chỉ nên dùng khi key thực sự được tách riêng và ảnh hưởng đã được đánh giá.
+1. **Introspection or status check:** resource servers query client status/token state online.
+2. **Client authorization version:** tokens include a client version claim; resource servers compare it against the current version from a trusted source.
+3. **Denylist by `jti`:** mark specific tokens unacceptable until expiration.
+4. **Short TTL:** limit how long old tokens remain usable without online checks.
+5. **Per-client signing keys:** revoke a single client's key in an architecture explicitly designed for it, though only when keys are truly isolated and impact has been assessed.
 
-Không nên xoay hoặc xóa signing key dùng chung của toàn authorization server chỉ để disable một client. Việc đó có thể làm hỏng token của các client không liên quan và gây outage diện rộng.
+Never rotate or delete a shared authorization-server-wide signing key merely to disable one client. Doing so invalidates tokens for unrelated clients and causes a widespread outage.
 
-### Claim `client_id` và version tùy chỉnh
+### The `client_id` Claim and Custom Version Claims
 
-JWT access token theo RFC 9068 có claim `client_id`. Resource server có thể dùng claim này để xác định client mà token được cấp cho. Một hệ thống có thể bổ sung claim version riêng, ví dụ:
+JWT access tokens under RFC 9068 carry a `client_id` claim. Resource servers can use it to identify which client received the token. A system may add a custom version claim, for example:
 
 ```json
 {
@@ -262,38 +262,38 @@ JWT access token theo RFC 9068 có claim `client_id`. Resource server có thể 
 }
 ```
 
-`client_authz_version` là claim tùy chỉnh, không phải claim OAuth/JWT bắt buộc. Khi client bị disable, authorization server tăng version. Resource server so sánh version trong token với version hiện tại; nếu khác nhau, token cũ bị từ chối.
+`client_authz_version` is a custom claim, not a mandatory OAuth/JWT claim. When a client is disabled, the authorization server increments the version. Resource servers compare the token's version against the current version; if they differ, old tokens are rejected.
 
-Version claim chỉ có tác dụng khi resource server đọc trạng thái hiện tại từ một kho tin cậy hoặc cache có invalidation. Nếu verifier chỉ đọc version nằm trong JWT, token cũ vẫn tự xác nhận chính nó.
+Version claims work only when the resource server reads current state from a trusted store or an invalidated cache. If a verifier reads only the version embedded inside the JWT, an old token validates itself.
 
-## 9. Revocation endpoint và thu hồi grant
+## 9. Revocation Endpoint and Grant Revocation
 
-RFC 7009 định nghĩa OAuth 2.0 Token Revocation Endpoint để client yêu cầu thu hồi token. Client gửi token và có thể gửi `token_type_hint`; confidential client phải xác thực theo cơ chế phù hợp.
+RFC 7009 defines the OAuth 2.0 Token Revocation Endpoint for clients to request token revocation. The client sends a token and optionally `token_type_hint`; confidential clients must authenticate appropriately.
 
-Khi disable client do thao tác quản trị, authorization server không nên phụ thuộc vào việc client tự gọi revocation endpoint. Client có thể đã bị xâm nhập hoặc không còn kiểm soát được. Thay vào đó, hệ thống quản trị cần có khả năng thu hồi grant và token liên quan từ phía server.
+When disabling a client administratively, the authorization server must not rely on the client calling the revocation endpoint itself. The client may be compromised or out of operator control. Instead, management systems must support server-side revocation of related grants and tokens.
 
-Một số nguyên tắc:
+Principles:
 
-- Thu hồi refresh token và authorization grant gắn với client.
-- Thu hồi access token theo khả năng của hệ thống, đặc biệt khi có introspection hoặc token registry.
-- Với JWT offline, phối hợp version check, denylist, event invalidation hoặc TTL ngắn.
-- Nếu client dùng token theo nhiều grant/user, xác định phạm vi token cần thu hồi để không ảnh hưởng sai đối tượng.
-- Không coi HTTP 200 từ revocation endpoint là bằng chứng mọi resource server đã cập nhật cache.
+- Revoke refresh tokens and authorization grants bound to the client.
+- Revoke access tokens as system capabilities allow, especially with introspection or a token registry.
+- For offline JWTs, combine version checks, denylists, event invalidation, or short TTLs.
+- If the client holds tokens across multiple grants/users, scope revocations accurately so unrelated subjects are not impacted wrongly.
+- Do not treat an HTTP 200 from the revocation endpoint as proof that all resource servers have refreshed their caches.
 
-Theo RFC 7009, revocation endpoint trả response thành công ngay cả khi token không hợp lệ hoặc không tồn tại, nhằm tránh tiết lộ trạng thái token. RFC cũng khuyến nghị authorization server thu hồi access token liên quan khi refresh token bị thu hồi nếu có thể.
+Per RFC 7009, the revocation endpoint returns success even if a token is invalid or nonexistent to avoid leaking token state. The RFC also recommends authorization servers revoke related access tokens when a refresh token is revoked if possible.
 
-## 10. Resource server phải thực thi trạng thái client
+## 10. Resource Servers Must Enforce Client State
 
-Resource server là thành phần cuối cùng bảo vệ dữ liệu. Nếu chỉ authorization server biết client bị disable nhưng resource server vẫn chấp nhận JWT cũ, quyền truy cập vẫn có thể tiếp tục.
+Resource servers are the final line of defense protecting data. If only the authorization server knows a client is disabled while resource servers still accept old JWTs, access can continue.
 
-Một thứ tự kiểm tra điển hình:
+A typical verification order:
 
-1. Xác minh chữ ký, issuer, audience, thời hạn và token profile.
-2. Đọc `client_id` hoặc mapping client tin cậy từ token/introspection response.
-3. Kiểm tra client status hiện tại nếu policy yêu cầu thu hồi sớm.
-4. Kiểm tra `client_authz_version` nếu dùng versioning.
-5. Kiểm tra scope, role, tenant context và quyền trên resource.
-6. Chỉ xử lý request khi mọi kiểm tra đều đạt.
+1. Verify signature, issuer, audience, lifetime, and token profile.
+2. Read `client_id` or trusted client mapping from the token/introspection response.
+3. Check current client status if policy requires early revocation.
+4. Check `client_authz_version` if versioning is used.
+5. Check scopes, roles, tenant context, and resource permissions.
+6. Process the request only when all checks pass.
 
 Pseudocode:
 
@@ -316,25 +316,25 @@ function authorize(request):
     allow()
 ```
 
-Đây là logic minh họa. Không phải mọi hệ thống đều cần kiểm tra client status trực tuyến trên mọi request; lựa chọn phụ thuộc yêu cầu thu hồi và độ trễ cho phép. Với thao tác nhạy cảm, nếu không thể xác minh trạng thái client theo policy thì nên fail closed thay vì mặc định client vẫn active.
+This is illustrative logic. Not every system requires online client-status checks on every request; the choice depends on revocation requirements and acceptable latency. For sensitive operations, if state cannot be verified per policy, fail closed rather than assuming the client remains active.
 
-Nếu token không có `client_id` hoặc client context đáng tin cậy, resource server cần dùng introspection response hoặc mapping grant phía server. Không suy ra client từ header do caller tự gửi.
+If a token lacks a `client_id` or trusted client context, the resource server must rely on introspection responses or server-side grant mappings. Never infer client identity from caller-supplied headers.
 
-## 11. Cache, event propagation và nhiều resource server
+## 11. Caching, Event Propagation, and Multiple Resource Servers
 
-Client status thường được cache để giảm tải đến authorization server. Điều này tạo một khoảng trễ giữa thời điểm disable và lúc mọi instance từ chối token cũ.
+Client status is often cached to reduce load on the authorization server. This introduces a delay between disablement and when every instance rejects old tokens.
 
-Một quy trình event-driven có thể gồm:
+An event-driven flow can include:
 
-1. Client registry chuyển client sang `DISABLING` và tăng `authz_version` trong transaction.
-2. Authorization server ngừng cấp token và refresh/exchange.
-3. Transactional outbox ghi sự kiện `ClientDisabled` hoặc `ClientAuthorizationChanged`.
-4. Event bus phân phối sự kiện đến resource server, gateway, introspection service và worker.
-5. Consumer xóa cache client/token hoặc cập nhật version.
-6. Các thành phần đối soát định kỳ trạng thái để khôi phục khi event bị mất.
-7. Khi các điều kiện vận hành đã đạt, client chuyển sang `DISABLED`.
+1. Client registry transitions the client to `DISABLING` and increments `authz_version` in a transaction.
+2. Authorization server stops issuing tokens and blocks refreshes/exchanges.
+3. Transactional outbox writes a `ClientDisabled` or `ClientAuthorizationChanged` event.
+4. Event bus delivers the event to resource servers, gateways, introspection services, and workers.
+5. Consumers purge client/token caches or update versions.
+6. Components periodically reconcile state to recover from dropped events.
+7. Once operational criteria are met, the client transitions to `DISABLED`.
 
-Sự kiện có thể chứa:
+An event payload may contain:
 
 ```json
 {
@@ -347,175 +347,176 @@ Sự kiện có thể chứa:
 }
 ```
 
-Không đưa client secret, private key, certificate private material, access token hoặc refresh token vào event payload.
+Never place client secrets, private keys, certificate private material, access tokens, or refresh tokens into event payloads.
 
-Event bus có thể giao sự kiện nhiều lần. Consumer phải idempotent: nhận lại cùng `event_id` không được đảo trạng thái hoặc kích hoạt client trở lại. Khi nhận version thấp hơn version đang lưu, bỏ qua sự kiện cũ theo quy tắc nhất quán đã định nghĩa.
+Event buses can deliver events multiple times. Consumers must be idempotent: receiving the same `event_id` again must not flip state or re-enable the client. When receiving a lower version than currently stored, ignore stale events per defined consistency rules.
 
-### Xác định thời gian disable có hiệu lực
+### Defining Effective Disable Time
 
-Đội vận hành nên xác định một mục tiêu propagation cụ thể, ví dụ:
+Operations teams should establish concrete propagation targets, for example:
 
-- Token mới bị chặn ngay sau khi client registry commit trạng thái `DISABLING`.
-- Refresh và Token Exchange bị chặn trong cùng authorization server transaction/policy.
-- Resource server cập nhật cache trong một khoảng thời gian cam kết.
-- Request nhạy cảm luôn kiểm tra status trực tuyến nếu không chấp nhận propagation delay.
+- New tokens blocked immediately upon committing `DISABLING` in the client registry.
+- Refreshes and Token Exchanges blocked within the same authorization server transaction/policy.
+- Resource servers update caches within a committed timeframe.
+- Sensitive requests always check online status if propagation delay is unacceptable.
 
-Không nên tuyên bố disable tức thời nếu resource server vẫn cache trạng thái `ACTIVE` trong nhiều phút. Hãy đo thời gian từ commit đến lần xác nhận cuối cùng và hiển thị trạng thái tiến trình cho quản trị viên.
+Never claim instant disablement if resource servers cache `ACTIVE` status for several minutes. Measure time from commit to final acknowledgment and surface progress state to administrators.
 
-## 12. Tác động đến các workload và tiến trình đang chạy
+## 12. Impact on Workloads and In-Flight Processes
 
-Disable client không chỉ ảnh hưởng request mới. Một client có thể sở hữu background job, message queue, webhook, scheduled task hoặc kết nối dài hạn.
+Disabling a client affects more than new incoming requests. A client may own background jobs, message queues, webhooks, scheduled tasks, or long-lived connections.
 
-| Thành phần | Hành động cần xem xét |
+| Component | Action to Consider |
 |---|---|
-| API request mới | Từ chối token gắn với client disabled. |
-| Request đang xử lý | Xác định có cần hủy hay cho hoàn tất theo authorization checkpoint. |
-| Background job | Kiểm tra client status khi worker lấy job và trước side effect quan trọng. |
-| Queue message | Consumer xác minh client/grant còn hợp lệ tại thời điểm xử lý. |
-| Scheduled task | Dừng lịch chạy mới của client disabled. |
-| Webhook/integration | Ngừng gửi hoặc nhận theo policy và ngăn retry tiếp tục. |
-| Long-lived connection | Đóng kết nối hoặc kiểm tra trạng thái định kỳ nếu cần thu hồi sớm. |
-| Local token cache | Xóa token/credential cache theo client và không tiếp tục dùng token cũ. |
+| New API requests | Reject tokens tied to the disabled client. |
+| In-flight requests | Determine whether to abort or allow completion at authorization checkpoints. |
+| Background jobs | Check client status when workers pick up jobs and before critical side effects. |
+| Queue messages | Consumers verify client/grant remains valid at processing time. |
+| Scheduled tasks | Halt new scheduled runs for the disabled client. |
+| Webhooks/integrations | Stop sending or receiving per policy and prevent continued retries. |
+| Long-lived connections | Close connections or check state periodically if early revocation is needed. |
+| Local token caches | Purge client-scoped token/credential caches and stop reusing old tokens. |
 
-Một job đã được đưa vào queue khi client còn active có thể được xử lý sau khi client bị disable. Worker không được tin trạng thái tại thời điểm message được tạo; phải kiểm tra lại trước khi thực hiện hành động quan trọng.
+A job enqueued while a client was active may execute after the client is disabled. Workers must not trust state from message creation time; re-check status before performing important actions.
 
-## 13. Graceful disable và emergency disable
+## 13. Graceful Disable vs. Emergency Disable
 
-Không phải tình huống nào cũng cần cùng mức độ gián đoạn. Có thể định nghĩa hai chế độ vận hành:
+Not all situations call for the same level of disruption. Two operational modes can be defined:
 
-| Chế độ | Hành vi | Trường hợp phù hợp |
+| Mode | Behavior | Appropriate Use Case |
 |---|---|---|
-| Graceful disable | Ngừng grant/token mới, chờ token access hiện có hết hạn theo TTL hoặc một cửa sổ đã định nghĩa; dừng dần job. | Client được retire có kế hoạch, không có dấu hiệu compromise. |
-| Emergency disable | Chặn cấp token ngay, thu hồi grant/refresh token, phát sự kiện invalidation và buộc resource server kiểm tra trạng thái sớm. | Credential bị lộ, client bị xâm nhập hoặc có rủi ro đang diễn ra. |
+| Graceful disable | Stop new grants/tokens, wait for existing access tokens to expire per TTL or a defined window; wind down jobs gradually. | Planned client retirement with no signs of compromise. |
+| Emergency disable | Block token issuance immediately, revoke grants/refresh tokens, emit invalidation events, and force early resource server status checks. | Credential leak, client compromise, or ongoing risk. |
 
-Hai chế độ là policy vận hành của hệ thống, không phải hai grant type OAuth chuẩn. Ngay cả graceful disable cũng phải chặn việc cấp token mới. Emergency disable cần xác định rõ các thao tác online và offline để giới hạn cửa sổ token cũ.
+These modes are system operational policies, not two standard OAuth grant types. Even graceful disable must block new token issuance. Emergency disable must define both online and offline actions to constrain the window for old tokens.
 
-Không nên gọi disable là emergency nếu hệ thống chỉ ngừng phát token mới nhưng vẫn chấp nhận JWT cũ đến `exp`. Giao diện quản trị nên nêu rõ mức độ thu hồi đã áp dụng và thành phần nào còn chờ xác nhận.
+Do not label a disable "emergency" if the system merely stops minting new tokens while still accepting old JWTs until `exp`. Admin UIs should state clearly which revocation levels have taken effect and which components still await confirmation.
 
-## 14. Reactivation client an toàn
+## 14. Safe Client Reactivation
 
-Kích hoạt lại client không nên chỉ đổi `status` về `ACTIVE`. Nếu client bị disable do credential compromise, cần coi credential cũ là không còn tin cậy.
+Reactivating a client must not simply flip `status` back to `ACTIVE`. If the client was disabled due to credential compromise, treat old credentials as untrusted.
 
-Quy trình reactivation có thể gồm:
+A reactivation procedure may include:
 
-1. Xác minh người yêu cầu và phê duyệt khôi phục.
-2. Xác định nguyên nhân disable đã được xử lý.
-3. Rotate client secret, private key hoặc certificate nếu có khả năng bị lộ.
-4. Rà soát grant type, redirect URI, audience/resource và scope được phép.
-5. Xác minh owner, tenant và contact vận hành của client.
-6. Tăng `client_authz_version`; không khôi phục version cũ.
-7. Bật client sau khi credential mới và policy đã sẵn sàng.
-8. Yêu cầu ứng dụng lấy token mới; không tự khôi phục refresh token hoặc token family đã revoke.
-9. Xác minh resource server, cache và worker đã nhận trạng thái mới.
+1. Verify the requester and reactivation approval.
+2. Confirm the root cause for disabling has been resolved.
+3. Rotate client secrets, private keys, or certificates if any exposure risk existed.
+4. Review allowed grant types, redirect URIs, audiences/resources, and scopes.
+5. Verify client owner, tenant, and operational contacts.
+6. Increment `client_authz_version`; never restore an old version.
+7. Enable the client after new credentials and policies are ready.
+8. Require the application to fetch new tokens; do not restore revoked refresh tokens or token families.
+9. Verify resource servers, caches, and workers have received the new state.
 
-Token được phát hành trước khi disable phải tiếp tục bị từ chối nếu version cũ không khớp. Điều này ngăn token cũ tự hợp lệ trở lại sau khi client được kích hoạt.
+Tokens issued prior to disabling must continue to be rejected due to the mismatched version. This prevents old tokens from becoming valid again when the client is re-enabled.
 
-## 15. Audit và giám sát disable client
+## 15. Auditing and Monitoring Client Disablement
 
-Disable client là một sự kiện bảo mật quan trọng. Cần ghi lại:
+Disabling a client is an important security event. Record:
 
-- `client_id` và trạng thái trước/sau.
-- Người hoặc service yêu cầu disable, quyền đã sử dụng và thời điểm.
-- Lý do, ticket, incident ID hoặc mã phê duyệt.
-- Chế độ graceful/emergency và phạm vi token bị thu hồi.
-- `client_authz_version` trước/sau.
-- Số lượng grant, refresh token family, access token hoặc session đã vô hiệu hóa nếu có thể thống kê.
-- Trạng thái cập nhật của authorization server, introspection, resource server, gateway và worker.
-- Thành phần chưa xác nhận, lỗi propagation và thời điểm hoàn tất.
-- Credential/key đã rotate hoặc thu hồi theo ID tham chiếu an toàn.
+- `client_id` and before/after states.
+- Requesting user or service, authorization used, and timestamp.
+- Reason, ticket, incident ID, or approval code.
+- Graceful/emergency mode and scope of revoked tokens.
+- Before/after `client_authz_version`.
+- Counts of invalidated grants, refresh token families, access tokens, or sessions where countable.
+- Update status across authorization servers, introspection, resource servers, gateways, and workers.
+- Unconfirmed components, propagation errors, and completion timestamp.
+- Rotated or revoked credentials/keys via safe reference IDs.
 
-Không ghi raw client secret, private key, certificate private key, access token, refresh token hoặc client assertion vào log. Dùng ID/fingerprint an toàn và metadata cần thiết để điều tra.
+Never log raw client secrets, private keys, certificate private keys, access tokens, refresh tokens, or client assertions. Use safe IDs/fingerprints and metadata needed for investigation.
 
-Metric vận hành hữu ích:
+Useful operational metrics:
 
-- Số client đang `ACTIVE`, `DISABLING`, `DISABLED`.
-- Thời gian từ yêu cầu disable đến lúc chặn token mới.
-- Thời gian từ commit đến lúc resource server cuối cùng áp dụng version mới.
-- Số lần token/refresh/exchange bị từ chối do client disabled.
-- Số token/grant còn active sau khi disable theo registry/introspection.
-- Số consumer chưa xử lý sự kiện hoặc cache chưa invalidation.
-- Số request còn được chấp nhận bằng token cũ sau thời điểm disable.
+- Count of clients in `ACTIVE`, `DISABLING`, and `DISABLED` states.
+- Time from disable request to blocking new tokens.
+- Time from commit until the last resource server applies the new version.
+- Count of token/refresh/exchange rejections due to disabled client.
+- Count of grants/tokens still active post-disable per registry/introspection.
+- Count of consumers that have not processed events or invalidated caches.
+- Count of requests still accepted using old tokens after disable timestamp.
 
-Metric label nên dùng tập giá trị giới hạn như `service`, `grant_type`, `reason_code` hoặc `result`. Không đưa access token, client secret, `jti`, raw user ID hoặc danh sách `client_id` không giới hạn vào mọi time series.
+Metric labels should use bounded value sets such as `service`, `grant_type`, `reason_code`, or `result`. Do not attach access tokens, client secrets, `jti`, raw user IDs, or unbounded `client_id` lists to every time series.
 
-## 16. Các lỗi triển khai thường gặp
+## 16. Common Implementation Pitfalls
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Mitigation |
 |---|---|---|
-| Chỉ ẩn client khỏi portal | Client vẫn gọi token endpoint trực tiếp. | Kiểm tra trạng thái client ở authorization server. |
-| Chỉ xóa client secret | Public key, certificate hoặc public client vẫn có thể dùng flow khác. | Disable client record và mọi phương thức xác thực đã đăng ký. |
-| Chỉ chặn Client Credentials | Authorization code, refresh hoặc Token Exchange vẫn phát hành token. | Kiểm tra client status trên mọi grant/extension có liên quan. |
-| Không thu hồi refresh token/grant | Client có thể lấy access token mới từ refresh token cũ. | Revoke grant/token family và kiểm tra client status mỗi lần refresh. |
-| Cho rằng JWT tự mất hiệu lực khi client disabled | Resource server offline tiếp tục chấp nhận token đến `exp`. | Dùng introspection, version, denylist hoặc TTL ngắn. |
-| Chỉ gọi RFC 7009 từ client | Client bị xâm nhập có thể không gọi revocation hoặc không còn credential. | Cung cấp thao tác thu hồi nội bộ phía authorization server. |
-| Xóa signing key dùng chung | Token của client không liên quan cũng mất hiệu lực, gây outage. | Thu hồi theo client/token/grant; chỉ dùng key riêng nếu đã thiết kế tách biệt. |
-| Cache client status quá lâu | Resource server tiếp tục chấp nhận token cũ. | Invalidate cache, so sánh version và đo propagation delay. |
-| Event consumer xử lý không idempotent | Sự kiện lặp có thể đảo trạng thái hoặc gây tác dụng phụ. | Dùng event ID/version và xử lý idempotent. |
-| Reactivate bằng credential cũ | Credential bị lộ tiếp tục được sử dụng. | Rotate credential và tăng authorization version. |
-| Disable client nhưng quên worker/queue | Job cũ tiếp tục gọi API hoặc tạo side effect. | Kiểm tra trạng thái tại thời điểm thực thi. |
-| Ghi token/secret vào audit log | Tạo thêm nơi lưu bí mật có thể bị đánh cắp. | Redact và lưu fingerprint/ID an toàn. |
+| Only hiding client in portal | Client still calls token endpoint directly. | Enforce client state at authorization server. |
+| Only deleting client secret | Public keys, certificates, or public clients still use other flows. | Disable client record and all registered authentication methods. |
+| Blocking only Client Credentials | Authorization code, refresh, or Token Exchange still issue tokens. | Check client status across all relevant grants/extensions. |
+| Failing to revoke refresh tokens/grants | Client keeps getting new access tokens from old refresh tokens. | Revoke grants/token families and check client status on every refresh. |
+| Assuming JWTs auto-invalidate when client disabled | Offline resource servers keep accepting JWTs until `exp`. | Use introspection, versioning, denylists, or short TTLs. |
+| Relying on client calling RFC 7009 | Compromised clients may not call revocation or lack credentials. | Provide server-side administrative revocation operations. |
+| Deleting shared signing key | Unrelated clients' tokens break, causing outage. | Revoke per client/token/grant; use dedicated keys only if explicitly isolated. |
+| Caching client status too long | Resource servers keep accepting old tokens. | Invalidate caches, compare versions, and measure propagation delay. |
+| Non-idempotent event consumers | Duplicate events flip state or cause side effects. | Use event IDs/versions and idempotent processing. |
+| Reactivating with old credentials | Previously leaked credentials work again. | Rotate credentials and increment authorization version. |
+| Disabling client while forgetting workers/queues | Stale jobs keep calling APIs or producing side effects. | Re-verify state at execution time. |
+| Logging tokens/secrets in audit logs | Creates another secret store vulnerable to theft. | Redact and store safe fingerprints/IDs. |
 
-## 17. Ma trận kiểm thử tình huống
+## 17. Scenario Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Client `ACTIVE`, credential hợp lệ, grant được phép | Token endpoint cấp token theo scope/audience policy. |
-| Client `DISABLED` gửi đúng secret cũ | Token endpoint từ chối; không cấp token. |
-| Client `DISABLED` gửi client assertion ký hợp lệ | Từ chối do client status. |
-| Public client đã disabled gửi authorization request | Không tạo authorization code. |
-| Authorization code được cấp trước disable rồi mới đổi | Token endpoint từ chối theo policy client disabled. |
-| Refresh token thuộc client disabled | Từ chối và không phát access token mới. |
-| Token Exchange từ client disabled | Từ chối exchange. |
-| Opaque access token đã bị revoke | Introspection trả `active: false`; resource server từ chối. |
-| JWT cũ có `exp` còn tương lai nhưng client version đã đổi | Resource server từ chối nếu version check được áp dụng. |
-| JWT offline không có cơ chế thu hồi tức thời | Xác nhận cửa sổ chấp nhận tối đa theo TTL đã định nghĩa. |
-| Event `ClientDisabled` được giao lặp | Consumer idempotent, trạng thái không bị đảo. |
-| Resource server chưa nhận event | Kiểm tra online/version hoặc hành vi fail-closed theo policy. |
-| Background job chạy sau disable | Worker kiểm tra lại và không thực hiện side effect trái phép. |
-| Client reactivated với credential mới | Token mới được cấp; token cũ tiếp tục bị từ chối. |
+| `ACTIVE` client, valid credential, allowed grant | Token endpoint issues token per scope/audience policy. |
+| `DISABLED` client sends valid old secret | Token endpoint rejects; no token issued. |
+| `DISABLED` client sends validly signed client assertion | Rejected due to client status. |
+| Disabled public client sends authorization request | No authorization code created. |
+| Authorization code issued before disable, exchanged afterward | Token endpoint rejects per disabled-client policy. |
+| Refresh token belonging to disabled client | Rejected and no new access token issued. |
+| Token Exchange from disabled client | Exchange rejected. |
+| Revoked opaque access token | Introspection returns `active: false`; resource server rejects. |
+| Old JWT with future `exp` after client version changed | Resource server rejects when version check is enforced. |
+| Offline JWT without instant revocation | Confirm maximum acceptance window matches defined TTL. |
+| Duplicate `ClientDisabled` event delivered | Consumer is idempotent; state does not flip. |
+| Resource server has not received event | Online/version check or fail-closed behavior per policy. |
+| Background job runs after disable | Worker re-checks state and skips unauthorized side effects. |
+| Client reactivated with new credential | New tokens issued; old tokens continue to be rejected. |
+| Audit trail | Disable/enable logs actor, target, scope, reason, and outcome; no raw tokens. |
 
-Test nên chạy trên mọi luồng cấp token mà client thực sự sử dụng: client credentials, authorization code, refresh, token exchange và OIDC login nếu có. Ngoài status code, cần xác minh không có token mới được phát hành, grant/token family đã bị cập nhật và resource server thực sự từ chối token cũ theo chính sách.
+Tests should cover every token issuance flow the client actually uses: client credentials, authorization code, refresh, token exchange, and OIDC login if applicable. Beyond status codes, verify no new tokens are issued, grants/token families are updated, and resource servers actually reject old tokens per policy.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-**Authorization server và client registry**
+**Authorization Server and Client Registry**
 
-- Có trạng thái client rõ ràng và nguồn dữ liệu nhất quán giữa các node.
-- Chặn token mới ngay khi client chuyển sang `DISABLING`.
-- Kiểm tra trạng thái ở authorization endpoint, token endpoint, refresh và Token Exchange.
-- Vô hiệu hóa tất cả phương thức xác thực thuộc client.
-- Thu hồi grant, refresh token family và access token theo khả năng hệ thống.
-- Có thao tác quản trị phía server, không phụ thuộc client tự gọi revocation endpoint.
+- Explicit client states and consistent data source across nodes.
+- Block new tokens immediately upon client transition to `DISABLING`.
+- Check status at authorization endpoint, token endpoint, refresh, and Token Exchange.
+- Disable all client authentication methods.
+- Revoke grants, refresh token families, and access tokens per system capability.
+- Provide server-side administrative actions without relying on the client calling revocation.
 
-**Resource server và dependency**
+**Resource Server and Dependencies**
 
-- Có cách xác định client của access token từ claim/introspection đáng tin cậy.
-- Kiểm tra client status/version theo yêu cầu thu hồi.
-- Có cache invalidation và propagation metric.
-- Từ chối an toàn khi không xác minh được trạng thái trong các luồng nhạy cảm.
-- Không thu hồi nhầm signing key hoặc credential dùng chung.
+- Identify access token's client via trusted claims/introspection.
+- Validate client status/version per revocation requirements.
+- Provide cache invalidation and propagation metrics.
+- Fail closed on sensitive flows when state cannot be verified.
+- Never mistakenly revoke shared signing keys or shared credentials.
 
-**Workload và vận hành**
+**Workloads and Operations**
 
-- Dừng job, queue consumer, webhook và integration theo policy.
-- Có chế độ graceful và emergency với hành vi được mô tả rõ.
-- Có audit, correlation ID và lý do disable.
-- Không ghi token hoặc secret nguyên văn.
-- Reactivation yêu cầu credential mới khi có nguy cơ compromise và tăng version.
-- Có kiểm thử negative cho mọi grant và token cũ.
+- Stop jobs, queue consumers, webhooks, and integrations per policy.
+- Provide graceful and emergency modes with well-defined behavior.
+- Record audits, correlation IDs, and disable reason.
+- Never log verbatim tokens or secrets.
+- Reactivation requires fresh credentials if compromise risk exists and increments version.
+- Include negative tests across all grants and old tokens.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Disable client là thao tác quản trị vòng đời OAuth client nhằm ngừng cấp quyền và kiểm soát việc sử dụng token đã phát hành. Một triển khai đầy đủ phải chặn grant mới, authorization code exchange, client credentials, refresh và Token Exchange; vô hiệu hóa credential; thu hồi grant/token liên quan; đồng thời bảo đảm resource server nhận biết trạng thái client.
+Disabling a client is an OAuth client lifecycle management operation to halt authorization and control use of issued tokens. A complete implementation must block new grants, authorization code exchanges, client credentials, refreshes, and Token Exchanges; disable credentials; revoke associated grants/tokens; and ensure resource servers recognize the client's state.
 
-Điểm cần chú ý nhất là access token cũ. Opaque token có thể được kiểm tra qua introspection; JWT xác minh offline cần cơ chế bổ sung như client authorization version, denylist hoặc TTL ngắn để giới hạn cửa sổ rủi ro. Quy trình disable cũng cần xử lý cache, event propagation, background job, audit và reactivation. Nhờ đó, việc vô hiệu hóa một client có hiệu lực đúng phạm vi, không làm gián đoạn client khác và không để credential cũ tiếp tục tạo quyền truy cập.
+The most important detail is handling existing access tokens. Opaque tokens can be checked via introspection; offline-verified JWTs require additional mechanisms such as client authorization versions, denylists, or short TTLs to constrain the risk window. The disable workflow must also address caches, event propagation, background jobs, auditing, and reactivation. Doing so ensures disabling a client takes effect within the right scope, avoids disrupting other clients, and prevents old credentials from continuing to grant access.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): client registration context, client authentication, grants, token endpoint và error response.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): cách sử dụng bearer access token và lỗi xác thực tài nguyên.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): endpoint thu hồi access token và refresh token.
-- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): truy vấn trạng thái token qua thuộc tính `active`.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): trao đổi subject token và actor token lấy token mới.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): profile JWT access token, bao gồm claim `client_id`.
-- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): khuyến nghị bảo mật OAuth 2.0 hiện hành, bao gồm bảo vệ token và client.
+- [RFC 6749 — The OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749): client registration context, client authentication, grants, token endpoint, and error responses.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750): bearer access token usage and resource authentication errors.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009): endpoint for revoking access and refresh tokens.
+- [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662): querying token state via the `active` attribute.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693): exchanging subject and actor tokens for new tokens.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile, including the `client_id` claim.
+- [RFC 9700 — Best Current Practice for OAuth 2.0 Security](https://www.rfc-editor.org/rfc/rfc9700): current OAuth 2.0 security recommendations, including token and client protection.

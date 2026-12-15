@@ -1,251 +1,251 @@
-# Tối thiểu hóa bản sao và bản xuất
+# Minimizing Data Copies and Exports
 
-> **Chương:** Tối thiểu hóa dữ liệu  
-> **Phạm vi:** SECURITY_DATA_PROTECTION_PRIVACY — bảo vệ quyền riêng tư trong vòng đời dữ liệu cá nhân bằng cách xác định mục đích, giảm thu thập và xử lý, minh bạch, quản lý chia sẻ/lưu giữ/xóa, thực hiện quyền của chủ thể dữ liệu và đánh giá tác động quyền riêng tư.
+> **Chapter:** Data Minimization  
+> **Scope:** SECURITY_DATA_PROTECTION_PRIVACY — protecting privacy across the personal data lifecycle through purpose specification, reduced collection and processing, transparency, sharing/retention/deletion management, fulfilling data subject rights, and privacy impact assessments.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **bản sao dữ liệu** với **bản xuất dữ liệu**, nhận diện các bản sao do hệ thống tự tạo và các bản xuất do người dùng, nhân viên hoặc tác vụ định kỳ tạo ra.
-2. Giải thích vì sao giảm lượng dữ liệu trong bảng nguồn chưa đủ nếu dữ liệu vẫn được nhân bản, xuất, tải xuống hoặc chuyển cho nhiều hệ thống và bên nhận.
-3. Vận dụng nguyên tắc tối thiểu hóa theo **trường dữ liệu, số bản ghi, độ chi tiết, phạm vi người nhận, tần suất tạo bản, thời gian lưu và khả năng sử dụng lại**.
-4. Thiết kế quy trình yêu cầu, phê duyệt, tạo, phân phối, lưu giữ và kết thúc xử lý bản xuất phù hợp với mục đích và quyền truy cập.
-5. Xây dựng bản kiểm kê bản sao/bản xuất để kiểm soát cache, log, snapshot, sao lưu, kho phân tích, tệp tải xuống và dữ liệu ở nhà cung cấp.
-6. Nhận diện rủi ro tồn dư, bao gồm dữ liệu bị xuất ngoài phạm vi, chia sẻ tiếp, tái nhận diện, bản cũ không được cập nhật và dữ liệu xuất hiện lại sau khi đã xóa ở nguồn.
+1. Distinguish **data copies** from **data exports**, identifying system-generated copies alongside exports created by users, staff, or scheduled jobs.
+2. Explain why reducing data in primary source tables is insufficient if data continues to be replicated, exported, downloaded, or transferred across systems and recipients.
+3. Apply minimization across **fields, record counts, granularity, recipient scope, generation frequency, retention duration, and reusability**.
+4. Design workflows for requesting, approving, generating, distributing, retaining, and ending processing of exports aligned with purpose and access permissions.
+5. Build a copy/export inventory to govern caches, logs, snapshots, backups, analytics warehouses, downloaded files, and vendor-held data.
+6. Recognize residual risks, including out-of-scope exports, onward sharing, re-identification, stale un-updated copies, and data resurfacing after source deletion.
 
-## 1. Tình huống mở đầu: một yêu cầu báo cáo tạo ra nhiều bản dữ liệu
+## 1. Opening Scenario: One Report Request Spawns Many Data Copies
 
-Một nền tảng học trực tuyến lưu hồ sơ người học gồm tên, email, mã tài khoản, khóa học, tiến độ và kết quả đánh giá. Đội vận hành muốn biết **tỷ lệ hoàn thành theo khóa trong quý**.
+An online learning platform stores learner profiles including name, email, account ID, courses, progress, and assessment results. Operations wants to know **quarterly completion rates by course**.
 
-Thay vì truy vấn số liệu tổng hợp, một nhân viên tải xuống toàn bộ bảng người học gồm 80.000 dòng và gửi tệp Excel qua email. Người nhận lưu tệp vào thư mục dùng chung; một người khác sao chép sang trang tính trực tuyến, một nhóm tạo bản PDF và bản gốc còn tồn tại trong thư mục Downloads của máy cá nhân. Sau một tháng, yêu cầu phân tích đã kết thúc nhưng không ai biết những tệp này được giữ ở đâu.
+Instead of querying aggregate figures, a staff member downloads the entire learner table of 80,000 rows and emails an Excel file. A recipient saves it to a shared folder; someone else copies it into an online spreadsheet; another team generates a PDF; and the original remains in a laptop's Downloads folder. A month later, the analysis request is over, yet no one knows where those files are still stored.
 
-Vấn đề không chỉ là bảo vệ cơ sở dữ liệu nguồn:
+The issue extends beyond protecting the source database:
 
-- Người phân tích có **thực sự cần** tên và email từng người để tính tỷ lệ hoàn thành hay không?
-- Một bản báo cáo tổng hợp có thể đáp ứng mục đích thay cho 80.000 bản ghi định danh không?
-- Những tệp đã gửi, tải về và sao chép là trách nhiệm của ai, được phép truy cập bao lâu?
-- Nếu người học sửa dữ liệu hoặc yêu cầu xóa hợp lệ, các bản xuất và bản sao liên quan sẽ được xử lý ra sao?
-- Khi một tệp không còn phục vụ mục đích, ai xác minh việc kết thúc xử lý tại những nơi có thể kiểm soát?
+- Did analysts **truly need** every person's name and email to compute completion rates?
+- Could an aggregate report have fulfilled the purpose instead of 80,000 identifiable records?
+- Who owns the emailed, downloaded, and copied files, and how long may they be accessed?
+- If a learner rectifies data or submits a valid erasure request, how will those related exports and copies be handled?
+- When a file no longer serves its purpose, who verifies processing termination across controllable locations?
 
-Đây là bài toán **tối thiểu hóa bản sao và bản xuất**: làm giảm số lượng, phạm vi và tuổi thọ những hiện thân của dữ liệu cá nhân được tạo ngoài nơi xử lý chính, từ đó giảm rủi ro đối với cá nhân.
+This is the challenge of **minimizing data copies and exports**: reducing the count, scope, and lifespan of personal data instances created outside primary processing locations, thereby reducing risks to individuals.
 
-## 2. Khái niệm: bản sao và bản xuất là gì?
+## 2. Concepts: What Are Copies and Exports?
 
-### 2.1. Bản sao dữ liệu
+### 2.1. Data Copies
 
-**Bản sao (data copy/replica)** là một hiện thân khác của cùng dữ liệu hoặc một phần dữ liệu, được tạo để đáp ứng nhu cầu vận hành, hiệu năng, phân tích, phục hồi hoặc tích hợp. Bản sao có thể tồn tại trong cùng hệ thống, giữa nhiều dịch vụ hoặc tại bên thứ ba.
+A **data copy / replica** is another instance of the same data or a subset of it, created to support operational, performance, analytical, recovery, or integration needs. Copies can exist inside the same system, across services, or at third parties.
 
-Ví dụ:
+Examples:
 
-- Bản sao đọc của cơ sở dữ liệu và bản snapshot dùng để phục hồi.
-- Cache chứa hồ sơ hoặc kết quả tính toán gắn với người dùng.
-- Sự kiện có dữ liệu cá nhân trong message broker, retry queue hoặc dead-letter queue.
-- Log lỗi vô tình ghi nguyên payload, query string hoặc dữ liệu biểu mẫu.
-- Dữ liệu đồng bộ từ hệ thống vận hành sang data warehouse hoặc data lake.
-- Bảng tạm, bảng staging, notebook phân tích hoặc môi trường thử nghiệm chứa dữ liệu thật.
-- Tệp được máy chủ tạo trong quá trình xử lý và bộ nhớ tạm của tác vụ xuất báo cáo.
+- Database read replicas and snapshots used for recovery.
+- Caches holding profiles or computed results linked to users.
+- Events containing personal data inside message brokers, retry queues, or dead-letter queues.
+- Error logs inadvertently recording full payloads, query strings, or form entries.
+- Data synced from operational systems into data warehouses or data lakes.
+- Temporary tables, staging tables, analytical notebooks, or test environments holding real data.
+- Server-generated temporary files and memory buffers created during report-export jobs.
 
-Không phải bản sao nào cũng được tạo từ thao tác **Copy** của người dùng. Nhiều bản được tạo tự động và khó nhìn thấy từ giao diện.
+Not all copies come from a user clicking **Copy**. Many are created automatically and remain hard to spot from the UI.
 
-### 2.2. Bản xuất dữ liệu
+### 2.2. Data Exports
 
-**Bản xuất (data export/extract)** là tập dữ liệu được đưa ra khỏi một phạm vi xử lý hoặc định dạng truy cập ban đầu để sử dụng, trao đổi, lưu trữ hoặc chuyển giao theo một quy trình. Bản xuất có thể là:
+A **data export / extract** is a dataset moved out of an initial processing boundary or access format for use, exchange, storage, or transfer under a workflow. Exports can be:
 
-- Tệp CSV, XLSX, JSON, PDF hoặc định dạng tương tự do nhân viên tải xuống.
-- Một tập bản ghi gửi qua API, email, webhook hoặc dịch vụ chia sẻ tệp.
-- Bảng dữ liệu xuất sang hệ thống BI, đối tác hoặc công cụ phân tích khác.
-- Báo cáo theo lịch tự tạo và chuyển cho danh sách người nhận.
-- Bản xuất dùng để thực hiện yêu cầu truy cập dữ liệu của chủ thể dữ liệu, theo điều kiện áp dụng.
+- CSV, XLSX, JSON, PDF, or similar files downloaded by staff.
+- Record batches sent via APIs, email, webhooks, or file-sharing services.
+- Data tables pushed to BI systems, partners, or external analytics tools.
+- Scheduled reports auto-generated and delivered to distribution lists.
+- Exports produced to fulfill a data subject access request under applicable rules.
 
-Một bản xuất có thể đồng thời là **một bản sao mới**. Ngược lại, không phải mọi bản sao nội bộ đều là bản xuất cho người nhận bên ngoài. Cần ghi nhận **thao tác và đích đến thực tế**, thay vì dựa vào tên tệp.
+An export can simultaneously become **a new copy**. Conversely, not every internal copy is an export to external recipients. Track **actual operations and destinations**, rather than relying on file names.
 
-### 2.3. Tại sao hai nhóm này phải được kiểm kê cùng nhau?
+### 2.3. Why Must Both Groups Be Inventoried Together?
 
-| Khía cạnh | Bản sao hệ thống | Bản xuất |
-| --- | --- | --- |
-| Cách xuất hiện | Đồng bộ, sao lưu, cache, retry, logging hoặc pipeline | Truy vấn, tải xuống, API, chia sẻ, job báo cáo |
-| Người tạo | Dịch vụ, scheduler, hạ tầng, operator | Nhân viên, người dùng, dịch vụ hoặc tác vụ tự động |
-| Nơi tồn tại | Database replica, object store, cache, queue, kho phân tích, backup | Máy cá nhân, thư mục chia sẻ, email, dịch vụ nhận, tệp lưu tạm |
-| Rủi ro chính | Tích lũy không nhìn thấy, khó cập nhật/xóa, thêm quyền đọc | Xuất quá nhiều, phát tán, dùng lại ngoài mục đích, không thu hồi được bản đã tải |
-| Câu hỏi cần hỏi | Bản sao này có cần thiết, có chủ sở hữu và lịch lưu không? | Người nhận cần đúng dữ liệu này cho mục đích này trong bao lâu? |
+| Aspect | System Copies | Exports |
+|---|---|---|
+| How they appear | Syncing, backups, caches, retries, logging, or pipelines | Queries, downloads, APIs, sharing, reporting jobs |
+| Creator | Services, schedulers, infrastructure, operators | Staff, users, services, or automated jobs |
+| Where they reside | DB replicas, object stores, caches, queues, analytics stores, backups | Personal laptops, shared drives, email, receiving services, temp files |
+| Primary risks | Invisible accumulation, hard to update/delete, extra read paths | Over-exporting, spreading, out-of-purpose reuse, inability to recall downloads |
+| Questions to ask | Is this copy necessary, owned, and scheduled for retention? | Does the recipient need this exact data for this purpose and for how long? |
 
-**Điểm chung:** mọi bản sao và bản xuất có dữ liệu cá nhân đều cần được xem xét theo mục đích, cơ sở xử lý, quyền truy cập, thời gian lưu và cách kết thúc xử lý tương ứng.
+**Common ground:** every copy and export holding personal data must be evaluated for purpose, processing basis, access permissions, retention duration, and corresponding termination method.
 
-## 3. Vì sao nhân bản dữ liệu làm tăng tác động đến cá nhân?
+## 3. Why Does Replicating Data Increase Impact on Individuals?
 
-Giả sử hệ thống nguồn có chính sách bảo vệ chặt chẽ: phân quyền theo nhiệm vụ, audit log, mã hóa và quy trình xóa. Khi cùng dữ liệu xuất hiện trong nhiều bản sao, mỗi nơi có thể:
+Suppose the source system enforces strict safeguards: task-based access control, audit logs, encryption, and deletion workflows. Once the same data appears across multiple copies, each location may:
 
-1. Có **danh sách người truy cập khác**, chẳng hạn đội hỗ trợ, đội phân tích, nhà cung cấp hoặc người có quyền với thư mục dùng chung.
-2. Dùng **thời hạn lưu khác** so với nguồn; một snapshot hoặc báo cáo xuất có thể tồn tại sau khi bản ghi chính đã bị xóa.
-3. Giữ **phiên bản cũ** của thông tin, khiến quyết định mới dựa trên dữ liệu không còn chính xác.
-4. Ghi thêm **metadata và dấu vết riêng** như tên tệp, tác giả, thời điểm, liên kết chia sẻ hoặc ID thiết bị.
-5. Dễ bị **sử dụng lại cho mục đích khác**, đặc biệt khi một tệp đầy đủ được phát ra mà không còn chính sách kiểm soát ở mức trường hoặc bản ghi.
-6. Khiến việc thực hiện **quyền truy cập, sửa đổi, xóa hoặc hạn chế xử lý** phức tạp hơn vì dữ liệu phân tán.
+1. Have a **different access list**, such as support teams, analysts, vendors, or anyone accessing a shared drive.
+2. Follow a **different retention period** from the source; a snapshot or exported report may outlive deletion of the primary record.
+3. Hold **stale versions** of info, causing fresh decisions to rely on inaccurate data.
+4. Capture extra **metadata and footprints** such as file names, authors, timestamps, share links, or device IDs.
+5. Be prone to **reuse for different purposes**, especially when a full file leaves field- or row-level controls behind.
+6. Complicate fulfilling **rights of access, rectification, erasure, or restriction** because data is fragmented.
 
-Không thể đo rủi ro chỉ bằng số lượng bản sao: một bản xuất nhỏ chứa dữ liệu có tính nhạy cảm gửi sai người có thể gây hậu quả nghiêm trọng hơn hàng triệu số liệu thống kê không thể nhận diện. Tuy vậy, **mỗi hiện thân bổ sung làm tăng các đường dữ liệu cần quản trị**, trừ khi có lý do rõ và kiểm soát tương xứng.
+Risk cannot be measured solely by copy count: one small export holding sensitive data sent to the wrong person can cause graver harm than millions of unidentifiable statistics. Nevertheless, **every extra instance multiplies the data paths requiring governance**, unless backed by clear rationale and commensurate controls.
 
-### 3.1. Bảo mật tốt chưa chứng minh bản xuất là cần thiết
+### 3.1. Good Security Does Not Prove an Export Is Necessary
 
-Một tệp được mã hóa, có mật khẩu và gửi qua kết nối an toàn vẫn có thể vi phạm nguyên tắc tối thiểu hóa nếu mục đích chỉ cần số liệu tổng hợp nhưng tệp chứa thông tin định danh, kết quả học và nhật ký chi tiết. Bảo mật giúp giảm nguy cơ truy cập trái phép; **tối thiểu hóa đặt câu hỏi dữ liệu có cần xuất và giữ nhiều đến thế không**.
+A password-protected, encrypted file sent over a secure link can still breach minimization if the purpose needed only aggregate figures yet the file carries identifiers, scores, and detailed logs. Security reduces unauthorized access risk; **minimization asks whether that much data needed to be exported and kept at all**.
 
-### 3.2. Tối thiểu hóa không đồng nghĩa xóa mọi bản sao
+### 3.2. Minimization Does Not Mean Deleting Every Copy
 
-Một số bản sao có thể cần cho tính sẵn sàng, phục hồi, điều tra sự cố hoặc nghĩa vụ lưu giữ có căn cứ. Mục tiêu là **xác định và kiểm soát** thay vì xóa tùy tiện. Ví dụ, bản sao lưu hệ thống có mục đích khác với bảng CSV lưu trên máy phân tích; chúng cần lịch, quyền và cách kết thúc vòng đời khác nhau.
+Certain copies are needed for availability, recovery, incident investigation, or valid retention obligations. The goal is to **identify and govern** rather than delete blindly. For example, system backups serve a different purpose than CSVs on an analyst's laptop; they require distinct schedules, permissions, and end-of-lifecycle actions.
 
-## 4. Tối thiểu hóa theo bảy chiều
+## 4. Minimizing Across Seven Dimensions
 
-Trước khi tạo bản sao hoặc bản xuất, hãy xem xét bảy chiều sau:
+Before creating a copy or export, examine these seven dimensions:
 
-| Chiều giảm thiểu | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| **Số trường (columns)** | Người nhận cần chính xác các thuộc tính nào? | Bỏ email, số điện thoại và ngày sinh khỏi báo cáo tỷ lệ hoàn thành |
-| **Số bản ghi (rows)** | Có cần toàn bộ người dùng hay chỉ nhóm và thời kỳ liên quan? | Chỉ lấy các khóa được giao trong quý thay vì mọi khóa từ trước đến nay |
-| **Độ chi tiết (granularity)** | Cần dữ liệu cấp cá nhân, cấp sự kiện hay tổng hợp? | Báo cáo số người hoàn thành theo khóa thay vì lịch sử nhấn nút từng người |
-| **Số bản sao (copies)** | Có thể đọc qua truy vấn có kiểm soát thay vì tạo tệp mới không? | Dashboard theo quyền thay cho CSV gửi cho nhiều người |
-| **Người nhận và phạm vi (recipients)** | Ai phải nhận, được chia sẻ tiếp hay không? | Chỉ nhóm được phân công; không gửi mặc định cho toàn bộ bộ phận |
-| **Tần suất (frequency)** | Cần bản mới mỗi giờ hay chỉ khi có nhu cầu? | Tạo báo cáo theo tháng thay vì xuất dữ liệu thô hằng giờ |
-| **Thời gian lưu (retention)** | Bản xuất cần tồn tại sau khi công việc hoàn thành không? | Tệp phục vụ một yêu cầu có thời hạn và quy trình xử lý kết thúc rõ ràng |
+| Minimization Dimension | Question | Example |
+|---|---|---|
+| **Fields (columns)** | Which exact attributes does the recipient need? | Strip email, phone number, and date of birth from completion-rate reports |
+| **Records (rows)** | Are all users needed, or only the relevant group and period? | Pull only courses assigned this quarter rather than all historical courses |
+| **Granularity** | Is individual-level, event-level, or aggregate data needed? | Report completion counts per course instead of per-person click histories |
+| **Copies** | Can it be read via controlled queries instead of creating a new file? | Permission-scoped dashboards instead of emailing CSVs to multiple people |
+| **Recipients and scope** | Who must receive it, and may they share onward? | Assigned team only; do not send to an entire department by default |
+| **Frequency** | Is a fresh copy needed hourly or only when required? | Generate monthly reports instead of hourly raw extracts |
+| **Retention** | Does the export need to persist after the task completes? | Request-specific files carry expiration dates and clear cleanup flows |
 
-Các chiều có quan hệ với nhau. Giảm trường nhưng vẫn xuất mỗi phút có thể tạo số lượng bản sao lớn; giảm tần suất nhưng giữ dữ liệu định danh vô thời hạn vẫn còn rủi ro.
+Dimensions interact. Cutting fields yet exporting every minute creates massive copy volume; lowering frequency while keeping identifying records indefinitely leaves exposure intact.
 
-### 4.1. Thứ tự ưu tiên khi quyết định tạo bản
+### 4.1. Priority Order When Deciding to Create a Copy
 
-Khi một đội đề nghị “xuất tất cả để phân tích”, hãy xem xét theo thứ tự:
+When a team proposes "export everything for analysis," evaluate in this order:
 
-1. **Không tạo bản sao:** có thể trả lời bằng chỉ số, câu trả lời hoặc thao tác ngay trong hệ thống nguồn không?
-2. **Tạo kết quả ít nhận diện:** báo cáo tổng hợp hoặc view có giới hạn có đáp ứng được không?
-3. **Tạo dữ liệu giảm chi tiết:** chỉ chọn trường, bản ghi và khoảng thời gian cần thiết.
-4. **Tạo bản xuất có kiểm soát:** nếu thật sự cần dữ liệu cấp bản ghi, giới hạn người nhận, phương tiện, lịch lưu và quyền sử dụng tiếp.
-5. **Giám sát kết thúc:** xác minh bản tạm và bản nhận không còn được xử lý sau khi hết mục đích, trừ trường hợp có căn cứ lưu giữ.
+1. **Create no copy:** can the question be answered with metrics, responses, or actions directly inside the source system?
+2. **Create less-identifying output:** do aggregate reports or restricted views suffice?
+3. **Create reduced-detail data:** select only needed fields, rows, and time windows.
+4. **Create a controlled export:** if row-level data is genuinely needed, restrict recipients, media, retention schedule, and onward use rights.
+5. **Monitor termination:** verify temporary and received copies cease processing after purpose ends, absent valid retention grounds.
 
 ~~~~mermaid
 flowchart TD
-    A[Phát sinh yêu cầu dữ liệu] --> B[Kiểm tra mục đích, người nhận và điều kiện]
-    B --> C{Có thể trả lời ngay trong nguồn?}
-    C -->|Có| D[Truy vấn / dashboard theo quyền]
-    C -->|Không| E{Có thể tổng hợp hoặc giảm chi tiết?}
-    E -->|Có| F[Kết quả tổng hợp hoặc tập giới hạn]
-    E -->|Không| G[Đánh giá nhu cầu bản xuất cấp bản ghi]
-    G --> H{Có căn cứ và kiểm soát phù hợp?}
-    H -->|Không| I[Từ chối hoặc thiết kế lại]
-    H -->|Có| J[Tạo bản xuất tối thiểu, có chủ sở hữu]
-    F --> K[Giới hạn người nhận, lưu giữ và kiểm tra]
+    A[Data request arises] --> B[Check purpose, recipient, and conditions]
+    B --> C{Can be answered directly in source?}
+    C -->|Yes| D[Permission-scoped query / dashboard]
+    C -->|No| E{Can aggregate or reduce granularity?}
+    E -->|Yes| F[Aggregate output or bounded subset]
+    E -->|No| G[Assess need for row-level export]
+    G --> H{Valid basis and adequate controls?}
+    H -->|No| I[Reject or redesign]
+    H -->|Yes| J[Create minimal export with accountable owner]
+    F --> K[Restrict recipients, retention, and audit]
     J --> K
-    K --> L[Kết thúc xử lý / xóa / giữ theo căn cứ]
+    K --> L[End processing / delete / retain under basis]
 ~~~~
 
-Sơ đồ là cách hỗ trợ quyết định sản phẩm, **không phải thuật toán pháp lý**. Điều kiện xử lý hợp lệ phải được đánh giá theo quy định, mục đích và bối cảnh áp dụng.
+This diagram aids product decisions, **not a legal algorithm**. Valid processing conditions must be assessed under applicable rules, purpose, and context.
 
-## 5. Lập bản đồ bản sao: bắt đầu từ đâu?
+## 5. Mapping Copies: Where to Start?
 
-Một bản sao khó kiểm soát nhất thường là bản sao **không được ghi nhận trong sơ đồ dữ liệu**. Việc khám phá cần đi từ nơi dữ liệu được tạo, qua mọi luồng sao chép, đến nơi dữ liệu kết thúc xử lý.
+The hardest copies to control are usually those **undocumented on data diagrams**. Discovery must trace from data creation, through every replication flow, to where processing ends.
 
-### 5.1. Sơ đồ hành trình bản sao
+### 5.1. Copy Journey Diagram
 
 ~~~~mermaid
 flowchart TD
-    U[Người học] --> API[Ứng dụng / API]
-    API --> DB[(Kho vận hành)]
+    U[Learner] --> API[Application / API]
+    API --> DB[(Operational store)]
     DB --> READ[(Read replica)]
     DB --> BK[(Backup / snapshot)]
     API --> MQ[(Event queue / retry / DLQ)]
     MQ --> W[Consumer]
-    W --> DW[(Kho phân tích)]
+    W --> DW[(Analytics warehouse)]
     API --> CA[(Cache / log)]
-    DW --> R[Báo cáo / dashboard]
-    R --> X[Tệp CSV / XLSX / PDF]
-    X --> S[Máy người dùng / thư mục chia sẻ / email]
-    S --> V[Bên nhận / đối tác nếu có]
-    DB -. Thay đổi hoặc xóa .-> D[Quy trình cập nhật / kết thúc xử lý]
-    D -. Kiểm tra các bản liên quan .-> BK
-    D -. Kiểm tra các bản liên quan .-> MQ
-    D -. Kiểm tra các bản liên quan .-> DW
-    D -. Kiểm tra các bản liên quan .-> X
+    DW --> R[Reports / dashboards]
+    R --> X[CSV / XLSX / PDF files]
+    X --> S[User device / shared drive / email]
+    S --> V[Recipients / partners if any]
+    DB -. Changes or deletion .-> D[Update / termination workflow]
+    D -. Check related copies .-> BK
+    D -. Check related copies .-> MQ
+    D -. Check related copies .-> DW
+    D -. Check related copies .-> X
 ~~~~
 
-Mỗi cạnh trong sơ đồ có thể tạo thêm một nơi lưu hoặc một bên có quyền sử dụng. Cần kiểm tra thực tế, vì hệ thống thường còn có object storage tạm, notebook, kho sự kiện, bản xuất thủ công và bản sao của nhà cung cấp.
+Each edge can spawn another store or another party with access. Inspect live systems, as environments frequently hide temporary object storage, notebooks, event archives, manual exports, and vendor copies.
 
-### 5.2. Bảng kiểm kê mẫu
+### 5.2. Sample Inventory Table
 
-| Vị trí/loại bản | Tại sao được tạo? | Có thể chứa gì? | Chủ sở hữu và người nhận | Câu hỏi về giảm thiểu và vòng đời |
-| --- | --- | --- | --- | --- |
-| Read replica | Tăng khả năng đọc | Hồ sơ giống kho nguồn, tùy replication | Đội nền tảng và dịch vụ truy vấn | Ai có quyền đọc, có cần mọi bảng và trường không? |
-| Backup/snapshot | Khôi phục khi xảy ra sự cố | Bản dữ liệu tại một thời điểm | Đội vận hành phục hồi | Lịch lưu, quyền phục hồi, kiểm soát sau restore thế nào? |
-| Cache | Giảm độ trễ | Hồ sơ, trạng thái, quyền và kết quả cá nhân hóa | Dịch vụ và tài khoản vận hành | Có thể giữ ít thuộc tính hơn; TTL/invalidation ra sao? |
-| Queue/retry/DLQ | Phân phối và xử lý lại | Payload, header, key, log lỗi | Producer, broker, consumer | Có cần nguyên hồ sơ không; DLQ giữ bao lâu? |
-| Data warehouse | Phân tích | Bản sao sự kiện và hồ sơ, bảng dẫn xuất | Nhóm dữ liệu | Có thể nạp tập trường tối thiểu hoặc tổng hợp từ nguồn? |
-| Bảng tạm/notebook | Xử lý thử hoặc truy vấn ngắn hạn | Dữ liệu cấp bản ghi | Người phân tích | Có hạn xóa, không tải dữ liệu tùy tiện sang máy cá nhân? |
-| Tệp xuất báo cáo | Gửi kết quả cho người nhận | Dữ liệu tổng hợp hoặc danh sách chi tiết | Chủ báo cáo và người nhận | Người nhận có cần từng dòng/định danh; hạn sử dụng? |
-| Email và thư mục chia sẻ | Phân phối tệp hoặc liên kết | Tệp đính kèm, bản xem trước, lịch sử phiên bản | Người gửi, người nhận, quản trị viên | Có thể chia sẻ truy cập có hạn thay vì đính kèm cố định? |
-| Nhà cung cấp | Gửi thông báo, xử lý yêu cầu hoặc phân tích | Trường và sự kiện được chuyển | Đơn vị xử lý và nhà thầu phụ | Quyền dùng tiếp, lịch lưu, yêu cầu xóa/chấm dứt? |
+| Location / Copy Type | Why Created? | What Can It Contain? | Owner & Recipients | Minimization & Lifecycle Questions |
+|---|---|---|---|---|
+| Read replica | Scale reads | Records matching source DB, per replication | Platform team and query services | Who can read; are all tables and fields needed? |
+| Backup / snapshot | Disaster recovery | Point-in-time data snapshot | Recovery operations team | Retention schedule, restore permissions, post-restore controls? |
+| Cache | Lower latency | Profiles, status, permissions, personalization outputs | Services and service accounts | Can fewer attributes be stored; how do TTL/invalidation work? |
+| Queue / retry / DLQ | Delivery and retries | Payloads, headers, keys, error logs | Producers, brokers, consumers | Is the full profile needed; how long do DLQs retain messages? |
+| Data warehouse | Analytics | Copied events and profiles, derived tables | Data team | Can minimal fields or aggregates be ingested from source? |
+| Temp tables / notebooks | Ad-hoc processing or queries | Row-level records | Analysts | Do they have deletion limits and blocks on arbitrary laptop downloads? |
+| Report export files | Deliver results to recipients | Aggregate stats or detailed lists | Report owner and recipients | Do recipients need individual rows/IDs; what is expiration? |
+| Email and shared drives | Distribute files or links | Attachments, previews, version histories | Sender, recipients, admins | Can expiring access links replace permanent attachments? |
+| Vendors | Send notices, fulfill requests, or analyze | Transferred fields and events | Processors and subprocessors | Onward use rights, retention schedules, deletion/termination requests? |
 
-Không điền thời hạn lưu theo “mặc định của công nghệ” nếu chưa xác minh. Bảng phải ghi **cấu hình thực tế, chủ sở hữu, tài liệu chính sách và bằng chứng kiểm tra**.
+Do not fill retention periods from "technology defaults" without verification. Tables must record **actual configurations, owners, policy docs, and inspection evidence**.
 
-### 5.3. Metadata của một bản sao hoặc bản xuất cần lưu gì?
+### 5.3. What Governance Metadata Should a Copy or Export Record?
 
-Một mục trong danh mục quản trị có thể gồm:
+A governance catalog entry can include:
 
-- **Mã bản xuất/loại bản sao**, nguồn, thời điểm, phiên bản dữ liệu hoặc khoảng kỳ báo cáo.
-- **Mục đích và người yêu cầu**, người phê duyệt khi cần, chủ sở hữu nghiệp vụ và kỹ thuật.
-- **Chủ thể dữ liệu, nhóm trường và độ nhạy cảm** (không cần ghi giá trị cá nhân thô vào danh mục).
-- **Bộ lọc, số bản ghi và phạm vi**, mức tổng hợp hoặc giả danh.
-- **Nơi lưu, luồng truyền và người nhận**, kể cả nhà thầu phụ nếu có.
-- **Cơ sở xử lý và các điều kiện áp dụng**, trạng thái lựa chọn hoặc hạn chế sử dụng khi phù hợp.
-- **Thời hạn/tiêu chí lưu và thời điểm kết thúc xử lý**, phương thức xử lý bản tạm, bản nhận và bản sao.
-- **Quyền truy cập, biện pháp bảo vệ và bằng chứng kiểm toán** ở mức cần thiết.
-- **Trạng thái hiện tại:** dự kiến, đã tạo, đã chia sẻ, đã hết mục đích, đang xử lý xóa hoặc giữ lại theo căn cứ.
+- **Export ID / copy type**, source, timestamp, data version, or reporting period.
+- **Purpose and requester**, approver when needed, business and technical owners.
+- **Data subjects, field categories, and sensitivity** (do not put raw personal values in the catalog).
+- **Filters, record counts, and scope**, aggregation or pseudonymization level.
+- **Storage location, transmission flow, and recipients**, including subprocessors if any.
+- **Processing basis and applicable conditions**, preference status or usage restrictions where relevant.
+- **Retention period/criteria and processing termination timing**, handling methods for temporary, received, and replica copies.
+- **Access permissions, safeguards, and audit evidence** at necessary levels.
+- **Current status:** planned, generated, shared, purpose ended, pending deletion, or retained under valid basis.
 
-Danh mục quản trị cũng phải được bảo vệ; nó có thể tiết lộ các mối quan hệ, luồng dữ liệu và định danh nếu ghi quá chi tiết.
+The governance catalog itself must be protected; overly detailed records can reveal relationships, data flows, and identifiers.
 
-## 6. Giảm bản sao tại các tầng hạ tầng và xử lý
+## 6. Reducing Copies Across Infrastructure and Processing Layers
 
-### 6.1. Database replica và snapshot
+### 6.1. Database Replicas and Snapshots
 
-Replica có thể phục vụ hiệu năng hoặc tính sẵn sàng. Khi phân quyền:
+Replicas serve performance or availability. When assigning access:
 
-- Không mặc định cấp người phân tích quyền đọc toàn bộ replica chỉ vì đó là bản sao.
-- Xác định dataset/view theo mục đích cho người dùng báo cáo, hạn chế truy vấn bảng định danh.
-- Kiểm soát snapshot thủ công, bản clone môi trường, quyền tải xuống hoặc khôi phục.
-- Nếu cần dữ liệu thử nghiệm, ưu tiên **dữ liệu tổng hợp/synthetic phù hợp** hoặc tập đã được giảm rủi ro thay vì sao chép nguyên dữ liệu thật.
-- Kiểm tra lịch giữ và vòng đời của bản clone tạm; snapshot có thể tồn tại ngoài lịch backup chính.
+- Do not grant analysts read access to the entire replica merely because it is a copy.
+- Define purpose-scoped datasets/views for reporting users, restricting queries against identifying tables.
+- Govern manual snapshots, environment clones, download rights, and restore permissions.
+- For testing data, prefer **suitable synthetic data** or risk-reduced sets instead of copying raw production data.
+- Audit retention and lifecycles of temporary clones; snapshots often outlive primary backup schedules.
 
-**Không nên xóa bản sao phục hồi tùy tiện:** mục đích phục hồi có thể cần giữ trong một thời hạn được xác định. Thực hành đúng là thu hẹp phạm vi, giới hạn quyền, đặt lịch, kiểm soát phục hồi và đánh giá ngoại lệ.
+**Do not delete recovery backups arbitrarily:** recovery purposes may justify retention for a defined window. Sound practice narrows scope, restricts permissions, sets schedules, controls restores, and evaluates exceptions.
 
-### 6.2. Cache
+### 6.2. Caches
 
-Cache có thể giữ dữ liệu sau khi bản chính được cập nhật hoặc xóa. Các biện pháp gồm:
+Caches can retain data after primary records update or delete. Safeguards include:
 
-- Chỉ lưu trường cần cho tính năng; tránh cache toàn bộ hồ sơ khi chỉ hiển thị tên.
-- Tránh dùng email, số giấy tờ hoặc truy vấn nhạy cảm làm cache key.
-- Tách dữ liệu theo tenant, người dùng, phạm vi quyền hoặc điều kiện phù hợp để tránh trả nhầm kết quả.
-- Đặt TTL theo nhu cầu, kết hợp **invalidation** khi hồ sơ, lựa chọn, quyền hoặc trạng thái tài khoản thay đổi.
-- Kiểm tra cache trình duyệt/CDN và chế độ persistence, replica/backup nếu có.
+- Store only fields needed for the feature; avoid caching entire profiles just to display a name.
+- Avoid using emails, ID numbers, or sensitive queries as cache keys.
+- Partition data by tenant, user, permission scope, or suitable conditions to avoid cross-serving wrong results.
+- Set TTLs aligned with need, combined with **invalidation** when profiles, choices, permissions, or account status change.
+- Inspect browser/CDN caches and persistence modes, replicas/backups if enabled.
 
-**TTL chỉ nói về vòng đời của một cache entry**, không chứng minh dữ liệu đã bị xử lý kết thúc ở nguồn, log hay nơi khác.
+**TTL governs only a cache entry's lifespan**—it does not prove data ceased processing at the source, logs, or elsewhere.
 
-### 6.3. Message queue và event stream
+### 6.3. Message Queues and Event Streams
 
-Một producer gửi sự kiện `user.updated` chứa nguyên hồ sơ cho mọi consumer tạo nhiều bản sao và mở rộng bên nhận. Hãy:
+A producer emitting `user.updated` with the entire profile to every consumer multiplies copies and widens recipients. Instead:
 
-- Thiết kế **event theo mục đích** với các trường tối thiểu; tránh phát full object theo thói quen.
-- Kiểm kê payload, header, message key, retry, DLQ, quyền đọc, replay và log lỗi.
-- Hạn chế subscriber/consumer theo mục đích và tài khoản dịch vụ.
-- Kiểm tra retention và cách xử lý lại sự kiện cũ để không **tái tạo dữ liệu** đã xử lý xóa.
-- Chọn chiến lược chỉ gửi mã tham chiếu và lấy trường cần qua API khi phù hợp, đồng thời đánh giá phụ thuộc vận hành và quyền của API.
+- Design **purpose-specific events** with minimal fields; avoid broadcasting full objects out of habit.
+- Inventory payloads, headers, message keys, retries, DLQs, read permissions, replay capabilities, and error logs.
+- Restrict subscribers/consumers by purpose and service account.
+- Audit retention and replay of historical events so you do not **resurrect deleted data**.
+- Consider sending only reference IDs and fetching required fields via API where appropriate, while assessing operational dependencies and API permissions.
 
-### 6.4. Log, trace và lỗi
+### 6.4. Logs, Traces, and Errors
 
-Log cần thiết cho bảo mật và vận hành, nhưng in toàn bộ request/response, token, URL có tham số hoặc nội dung biểu mẫu có thể tạo những bản sao khó kiểm soát.
+Logs are essential for security and operations, yet printing full requests/responses, tokens, parameterized URLs, or form bodies creates hard-to-govern copies.
 
-Ví dụ log chưa tối thiểu:
+Unminimized log example:
 
 ~~~~text
 ERROR /support/ticket failed; learner_email=learner@example.test;
-message_body="Nội dung người dùng gửi"; authorization="Bearer ..."
+message_body="User submitted content"; authorization="Bearer ..."
 ~~~~
 
-Biến thể giảm dữ liệu cho mục đích khắc phục sự cố:
+Reduced-data variant for troubleshooting:
 
 ~~~~json
 {
@@ -257,73 +257,73 @@ Biến thể giảm dữ liệu cho mục đích khắc phục sự cố:
 }
 ~~~~
 
-Ví dụ thứ hai không tự chứng minh đã ẩn danh: mã tham chiếu có thể liên kết đến người cụ thể. Vẫn cần xác định quyền đọc log, thời gian giữ, bên nhận và loại dữ liệu có thể phát sinh ở hệ thống giám sát.
+The second example does not prove anonymity: reference IDs can link to specific people. Still define log read permissions, retention, recipients, and what monitoring systems capture.
 
-### 6.5. Data warehouse, notebook và môi trường thử nghiệm
+### 6.5. Data Warehouses, Notebooks, and Test Environments
 
-Các bản sao phục vụ phân tích có thể có độ phủ rộng hơn nhu cầu thực tế:
+Analytical copies often cover wider scopes than genuinely needed:
 
-- Giữ tập dữ liệu phân tích **theo mục đích**, chọn trường và độ chi tiết phù hợp tại bước nạp.
-- Tách dữ liệu thô cần cho xử lý được phép khỏi báo cáo tổng hợp cho nhiều người dùng.
-- Quản lý bảng staging và tệp xuất từ notebook bằng lịch dọn dẹp có chủ sở hữu.
-- Giới hạn quyền xem bảng nguồn và cơ chế drill-down đến từng cá nhân.
-- Kiểm tra các bản copy, snapshot và export do nhân viên phân tích tự tạo trong workspace.
-- Không chuyển dữ liệu cá nhân thật sang công cụ hoặc môi trường mới mà chưa đánh giá bên nhận và mục đích.
+- Keep analytical datasets **purpose-bound**, picking appropriate fields and granularity at ingestion.
+- Separate raw data needed for authorized processing from aggregate reports shared broadly.
+- Govern staging tables and notebook exports with owner-assigned cleanup schedules.
+- Limit read access on source tables and individual-level drill-down features.
+- Audit copies, snapshots, and exports analysts create inside workspaces.
+- Never transfer real personal data to new tools or environments without evaluating recipients and purpose.
 
-## 7. Thiết kế quy trình xuất dữ liệu có kiểm soát
+## 7. Designing Controlled Data Export Workflows
 
-Một hệ thống có chức năng **Export** nên quản trị toàn bộ vòng đời của tệp, từ yêu cầu đến xử lý kết thúc.
+Any system offering an **Export** function should govern the file's entire lifecycle, from request to end of processing.
 
-### 7.1. Trước khi cho phép xuất
+### 7.1. Before Allowing an Export
 
-Xác định:
+Determine:
 
-1. **Mục đích cụ thể:** báo cáo nào, quyết định hoặc tác vụ nào cần được thực hiện?
-2. **Tập người có dữ liệu:** tài khoản, lớp, khóa, khu vực hoặc kỳ dữ liệu liên quan.
-3. **Nhóm trường cần thiết:** dữ liệu tổng hợp có đủ không; trường nào bắt buộc cho mục đích?
-4. **Người nhận và phạm vi chia sẻ:** bên trong hay ngoài tổ chức, có quyền chuyển tiếp không?
-5. **Cơ sở và điều kiện xử lý:** mục đích đó có được phép, có cần thông báo hoặc lựa chọn liên quan không?
-6. **Thời gian và nơi lưu:** tạo tệp trong bao lâu, tải qua kênh nào, xử lý xóa thế nào?
-7. **Hậu quả nếu sai:** tệp lớn, thông tin nhạy cảm, đối tượng dễ bị ảnh hưởng hoặc khả năng sử dụng ngoài mục đích?
+1. **Specific purpose:** which report, decision, or task must be performed?
+2. **Scope of data subjects:** relevant accounts, classes, courses, regions, or data periods.
+3. **Needed field group:** do aggregates suffice; which fields are mandatory for the purpose?
+4. **Recipients and sharing scope:** internal or external, permitted to share onward?
+5. **Legal basis and processing conditions:** is the purpose permitted; are notices or choices required?
+6. **Duration and storage:** how long is the file kept, via which channel is it downloaded, how is deletion handled?
+7. **Impact of errors:** large files, sensitive info, vulnerable groups, or out-of-purpose reuse risks?
 
-Quy trình không nhất thiết phải yêu cầu phê duyệt thủ công cho mọi báo cáo. Có thể thiết kế **chính sách tự động** cho bản xuất ít rủi ro và cơ chế đánh giá bổ sung khi rủi ro cao hơn.
+Workflows need not demand manual approval for every report. Configure **automated policies** for low-risk exports and extra review gates when risk rises.
 
-### 7.2. Khi tạo bản xuất
+### 7.2. When Generating an Export
 
-- Áp dụng **lọc bản ghi và trường ở phía máy chủ**, dựa trên quyền, mục đích và ngữ cảnh tin cậy; không dựa vào danh sách trường client tự khai.
-- Giới hạn số lượng dòng, khoảng thời gian hoặc số lần export theo nhu cầu và chính sách tương ứng.
-- Ưu tiên tổng hợp khi không cần định danh; cân nhắc ngưỡng nhóm nhỏ và rủi ro tái nhận diện.
-- Tạo tệp tại nơi lưu tạm được kiểm soát, có hạn tồn tại và biện pháp truy cập phù hợp.
-- Tránh đưa thông tin nhạy cảm vào **tên tệp, URL, đường dẫn hoặc nhãn log**.
-- Kiểm tra nội dung phát sinh như sheet ẩn, cột phụ, metadata, chú thích hoặc file đính kèm không cần thiết.
+- Enforce **server-side row and field filtering** based on permissions, purpose, and trusted context; never rely on client-supplied field lists.
+- Cap row counts, date ranges, or export frequency per need and policy.
+- Prefer aggregation when identifiers are unneeded; evaluate small-group thresholds and re-identification risks.
+- Generate files in controlled temporary storage with expiration limits and proper access controls.
+- Avoid putting sensitive info into **file names, URLs, paths, or log labels**.
+- Inspect generated artifacts for hidden sheets, extra columns, metadata, comments, or unneeded attachments.
 
-### 7.3. Khi phân phối
+### 7.3. When Distributing
 
-- Chỉ gửi cho **người nhận phù hợp**, xác minh danh tính/phạm vi và quyền nhận.
-- Khi phù hợp, dùng nơi chia sẻ có kiểm soát với hạn truy cập và danh sách người xem thay vì tạo nhiều email đính kèm.
-- Giới hạn quyền chia sẻ tiếp, tải xuống và thời gian truy cập bằng cơ chế thực sự được hỗ trợ.
-- Khi thông tin có tính nhạy cảm, áp dụng kênh truyền và mã hóa tương xứng; mật khẩu hoặc mã hóa không thay thế việc giảm dữ liệu.
-- Ghi nhận việc cấp quyền, tạo bản và người nhận ở mức cần để kiểm toán.
+- Send only to **intended recipients**, verifying identity/scope and authorization.
+- Where suitable, use access-controlled sharing portals with expiring access and viewer lists instead of spawning email attachments.
+- Restrict resharing, downloads, and access windows using genuinely enforced controls.
+- For sensitive info, use commensurate transport and encryption; passwords or encryption do not substitute for data reduction.
+- Log permission grants, generation, and recipients at levels needed for auditing.
 
-**Giới hạn quan trọng:** hủy liên kết hoặc thu hồi quyền truy cập **không tự xóa** các bản đã được tải xuống, sao chép hoặc chụp lại. Tuyên bố “thu hồi toàn bộ dữ liệu đã phát” chỉ nên đưa ra nếu có cơ chế và bằng chứng thực tế tương ứng.
+**Critical limitation:** revoking a link or access permission **does not delete** copies already downloaded, duplicated, or screenshotted. Only claim "all distributed data recalled" if real technical mechanisms and evidence support it.
 
-### 7.4. Sau khi kết thúc công việc
+### 7.4. After Work Completes
 
-- Vô hiệu hóa link hoặc quyền truy cập đúng thời điểm nếu còn áp dụng.
-- Xử lý bản tạm, job staging, bản export trong object storage và các bản tại nơi nhận có thể quản trị.
-- Gửi yêu cầu hoàn trả/xóa hoặc giới hạn sử dụng đến bên nhận khi có nghĩa vụ và khả năng thực hiện.
-- Đánh giá các ngoại lệ lưu giữ có căn cứ; tách việc giữ bằng chứng ở mức cần thiết khỏi tiếp tục sử dụng dữ liệu cho mục đích cũ.
-- Ghi nhận kết quả, bản chưa xử lý và người chịu trách nhiệm theo dõi.
+- Disable links or access permissions promptly if still active.
+- Purge temporary files, staging job outputs, object-storage exports, and copies in controllable locations.
+- Send return/deletion or use-restriction requests to recipients where duties and capabilities apply.
+- Evaluate valid retention exceptions; separate retaining minimal evidence from ongoing use for the old purpose.
+- Record outcomes, unresolved copies, and accountable follow-up owners.
 
-## 8. Ví dụ kỹ thuật: xuất ít dữ liệu hơn ngay từ truy vấn
+## 8. Technical Example: Exporting Less Data Right from the Query
 
-**Mục đích:** đội nội dung cần biết tỷ lệ hoàn thành theo khóa trong một kỳ báo cáo. Nếu chỉ cần tỷ lệ, không nhất thiết xuất từng bản ghi người học.
+**Purpose:** the content team needs course completion rates for a reporting period. If only rates are needed, exporting individual learner rows is unnecessary.
 
-### 8.1. Truy vấn chi tiết có phạm vi vượt nhu cầu
+### 8.1. Over-Scoped Detailed Query
 
 ~~~~sql
--- Ví dụ minh họa: truy vấn lấy định danh cá nhân dù mục đích
--- chỉ cần tỷ lệ hoàn thành theo khóa.
+-- Illustrative example: query pulls personal identifiers even though
+-- purpose only requires course completion rates.
 SELECT
     learner.email,
     learner.full_name,
@@ -335,13 +335,13 @@ JOIN learner_accounts AS learner
   ON learner.id = progress.learner_id;
 ~~~~
 
-Truy vấn này làm lộ định danh không cần thiết trong bản xuất báo cáo. Việc có quyền chạy truy vấn cũng không chứng minh mọi trường đều cần cho mục đích.
+This query exposes unnecessary identifiers in the report export. Having database permission to run the query does not prove every field is needed for the purpose.
 
-### 8.2. Truy vấn tổng hợp theo phạm vi cần thiết
+### 8.2. Aggregate Query Scoped to Need
 
 ~~~~sql
--- Giả định mỗi dòng tương ứng một trạng thái học của một người
--- trong một khóa và dữ liệu có trường report_date.
+-- Assumes each row represents one learner's status in a course
+-- and the table includes a report_date column.
 SELECT
     course_id,
     COUNT(*) AS enrolled_count,
@@ -352,11 +352,11 @@ WHERE report_date >= DATE '2026-10-01'
 GROUP BY course_id;
 ~~~~
 
-**Giải thích:** truy vấn trả số lượng theo khóa và không đưa email/tên người học vào kết quả. Tỷ lệ có thể được tính bằng `completed_count / enrolled_count` khi mẫu số được xác định đúng nghiệp vụ. Trong ứng dụng thực, cần kiểm tra định nghĩa “đã đăng ký”, trạng thái hoàn thành, bản ghi trùng và mục đích báo cáo.
+**Explanation:** the query returns counts by course and omits learner emails/names from output. Rates can be computed as `completed_count / enrolled_count` when the denominator matches business definitions. In live apps, verify definitions of "enrolled," completion states, duplicate records, and reporting purpose.
 
-**Không đồng nhất kết quả tổng hợp với ẩn danh tuyệt đối.** Nhóm chỉ có một hoặc vài người, bộ lọc kết hợp với dữ liệu công khai hoặc các lần xuất khác có thể khiến người nhận suy ra thông tin cá nhân. Cần xem xét ngưỡng hiển thị, khả năng drill-down, truy vấn lặp và quy tắc sử dụng.
+**Do not equate aggregated outputs with absolute anonymity.** Groups of one or a few people, filters combined with public data, or multiple overlapping exports can let recipients infer personal info. Check display thresholds, drill-down features, repeated queries, and usage rules.
 
-### 8.3. Ví dụ chính sách bản xuất
+### 8.3. Sample Export Policy
 
 ~~~~json
 {
@@ -383,276 +383,276 @@ GROUP BY course_id;
 }
 ~~~~
 
-Đây là **cấu trúc minh họa**, không phải một cấu hình tự động có hiệu lực hoặc cách thay thế nghĩa vụ pháp lý. Giá trị `purpose_id` và vai trò phải gắn với policy, điều kiện xử lý và quyền truy cập được đánh giá; máy chủ phải kiểm tra thực tế tài nguyên và người nhận trước khi xuất.
+This is an **illustrative structure**, not an automatically enforceable configuration or substitute for legal obligations. `purpose_id` and roles must tie to evaluated policies, processing conditions, and access permissions; the server must verify actual resources and recipients prior to export.
 
-### 8.4. Phân biệt “masking”, giả danh và ẩn danh
+### 8.4. Distinguishing Masking, Pseudonymization, and Anonymization
 
-| Kỹ thuật | Tác dụng | Giới hạn |
-| --- | --- | --- |
-| **Loại bỏ trường** | Không chuyển trường không phục vụ mục đích | Dữ liệu còn lại vẫn có thể nhận diện gián tiếp |
-| **Che một phần (masking)** | Giảm mức hiển thị như `a***@example.test` | Có thể khôi phục/suy đoán khi kết hợp dữ liệu khác |
-| **Giả danh (pseudonymization)** | Thay định danh trực tiếp bằng mã tham chiếu | Nếu còn khả năng liên kết hoặc tra ngược, vẫn có thể là dữ liệu cá nhân |
-| **Tổng hợp** | Tạo số liệu theo nhóm thay vì theo từng người | Nhóm nhỏ và lọc chéo có thể làm suy ra thông tin |
-| **Ẩn danh hiệu quả** | Giảm khả năng nhận diện theo tiêu chuẩn và bối cảnh áp dụng | Cần đánh giá nghiêm túc về nguy cơ tái nhận diện; chỉ bỏ họ tên không đủ |
-| **Dữ liệu tổng hợp giả lập (synthetic)** | Cung cấp dữ liệu phục vụ thử nghiệm mà không dùng trực tiếp bản ghi thật | Cần kiểm tra khả năng ghi nhớ/tiết lộ dữ liệu nguồn nếu được tạo từ dữ liệu thật |
+| Technique | Effect | Limitations |
+|---|---|---|
+| **Field removal** | Does not transfer fields not serving the purpose | Remaining data may still identify indirectly |
+| **Partial masking** | Reduces visibility such as `a***@example.test` | Can be recovered/guessed when combined with other data |
+| **Pseudonymization** | Replaces direct identifiers with reference codes | If linkable or reversible, remains personal data |
+| **Aggregation** | Produces group figures instead of per-person records | Small groups and cross-filtering can allow inference |
+| **Effective anonymization** | Reduces identifiability per applicable standards and context | Requires rigorous re-identification risk review; dropping names alone fails |
+| **Synthetic data** | Supplies testing data without using real records directly | Must check memorization/leakage of source records if trained on real data |
 
-Mục tiêu là chọn phương án **ít rủi ro mà vẫn đủ đáp ứng mục đích**, không chỉ thay tên cột hoặc băm một định danh rồi tuyên bố “an toàn”.
+The goal is choosing the **lowest-risk option that still meets the purpose**, rather than renaming columns or hashing an ID and declaring it "safe."
 
-## 9. Bản xuất qua CSV, Excel, PDF và API có rủi ro gì riêng?
+## 9. Specific Risks of CSV, Excel, PDF, and API Exports
 
-### 9.1. CSV/XLSX
+### 9.1. CSV / XLSX
 
-- Tệp có thể chứa các **sheet ẩn, cột ẩn, comment, lịch sử chỉnh sửa hoặc metadata** tùy định dạng và công cụ.
-- Dữ liệu người dùng nhập bắt đầu bằng ký tự công thức có thể được chương trình bảng tính diễn giải là công thức; cần áp dụng **biện pháp phòng chống CSV/formula injection** phù hợp khi xuất, đặc biệt nếu tệp được mở bằng ứng dụng spreadsheet.
-- Gửi tệp rộng với hàng nghìn dòng thường khiến người nhận có thể lọc, kết hợp và sao chép ngoài phạm vi dự kiến.
-- Khi cần công thức tổng hợp, có thể tạo **bảng thống kê đã giảm chi tiết** thay vì đưa toàn bộ dữ liệu thô vào workbook và ẩn sheet nguồn.
+- Files may contain **hidden sheets, hidden columns, comments, edit histories, or metadata** depending on format and tools.
+- User-supplied values starting with formula characters may be evaluated as formulas by spreadsheet apps; apply proper **CSV/formula injection mitigations** when exporting, especially for spreadsheet opening.
+- Sending wide files with thousands of rows lets recipients filter, join, and copy beyond intended scope.
+- When needing summary formulas, generate **already-reduced summary tables** instead of embedding full raw data on a hidden source sheet.
 
 ### 9.2. PDF
 
-- PDF có thể chứa văn bản và dữ liệu gốc trong metadata, biểu mẫu, chú thích, file đính kèm hoặc các layer khác ngoài phần nhìn thấy.
-- Che bằng hình chữ nhật màu đen không mặc nhiên xóa văn bản phía dưới. Nếu cần loại bỏ nội dung nhạy cảm, phải dùng quy trình **redaction thực sự** và xác minh kết quả.
-- Một bản PDF đã gửi đi có thể tiếp tục được lưu, chuyển tiếp hoặc sao chép nội dung. Đừng coi “khó sửa” là một kiểm soát vòng đời dữ liệu.
+- PDFs can retain underlying text and raw data in metadata, form fields, annotations, attachments, or hidden layers beyond what is visible.
+- Covering text with black rectangles does not automatically strip underlying text. To remove sensitive content, perform **true redaction** and verify results.
+- Once sent, a PDF can be stored, forwarded, or have content copied. Never treat "hard to edit" as a data lifecycle control.
 
-### 9.3. JSON/API
+### 9.3. JSON / API
 
-- Một endpoint trả **full object** dễ lộ trường nội bộ ngay cả khi giao diện chỉ hiển thị một phần.
-- Phải kiểm tra danh tính, mục đích, quyền, phạm vi và **field-level filtering** ở máy chủ.
-- Phân trang giúp giảm tải mỗi lần truy vấn, nhưng không tự hạn chế người gọi tải hết dữ liệu qua nhiều trang.
-- Tệp xuất và response có thể bị ghi vào proxy, log, công cụ giám sát hoặc cache; cần kiểm tra các bản phát sinh này.
+- Endpoints returning **full objects** leak internal fields even if the UI displays a subset.
+- Enforce identity, purpose, permissions, scope, and **field-level filtering** on the server.
+- Pagination caps load per call, yet does not stop callers from harvesting entire datasets across pages.
+- Exports and responses can land in proxies, logs, monitoring tools, or caches; audit these spawned copies.
 
-### 9.4. Thư mục chia sẻ, chat và email
+### 9.4. Shared Folders, Chat, and Email
 
-- Tệp đính kèm tạo bản tại nhiều hộp thư, thiết bị và hệ thống lưu trữ.
-- Liên kết “bất kỳ ai có link” có thể mở rộng người nhận hơn dự kiến.
-- Đồng bộ lên công cụ cá nhân hoặc thư mục mặc định có thể gây khó khăn cho việc thu hồi và kết thúc xử lý.
-- Giải pháp thay thế có thể là **dashboard theo quyền, link có thời hạn, báo cáo tổng hợp** và quy trình chia sẻ có ghi nhận người nhận thực tế.
+- Attachments spawn copies across inboxes, devices, and storage systems.
+- "Anyone with the link" shares can expand recipients beyond intent.
+- Syncing to personal tools or default folders complicates recall and termination.
+- Alternatives include **permission-scoped dashboards, expiring links, aggregate reports**, and sharing workflows tracking actual recipients.
 
-## 10. Vòng đời bản xuất: hết mục đích, sửa dữ liệu và xóa
+## 10. Export Lifecycle: Purpose End, Rectification, and Deletion
 
-Trong một hệ thống có trách nhiệm, tạo bản xuất phải đi kèm **kế hoạch kết thúc xử lý**, thay vì hy vọng người nhận tự xóa khi không cần nữa.
+In a responsible system, generating an export must pair with a **termination plan**, rather than hoping recipients delete files when finished.
 
-### 10.1. Phân biệt các thao tác
+### 10.1. Distinguishing Operations
 
-| Thao tác | Ý nghĩa | Giới hạn cần hiểu |
-| --- | --- | --- |
-| **Thu hồi quyền truy cập** | Ngừng cho người nhận mở dữ liệu trên hệ thống có quản trị | Không xóa bản đã tải hoặc đã sao chép |
-| **Xóa tệp tạm** | Loại bản trên server, staging hoặc thư mục được kiểm soát | Chưa chứng minh xóa ở email, laptop, backup hay đối tác |
-| **Hết hạn link** | Ngừng phân phối tệp qua đường dẫn | Không đảm bảo bản nội dung đã mất ở nơi nhận |
-| **Cache invalidation** | Loại bỏ bản dữ liệu cũ khỏi cache theo phạm vi | Không xóa toàn bộ bản xuất hoặc nguồn |
-| **Xóa/ẩn danh khi hết căn cứ** | Kết thúc hoặc giảm khả năng liên kết theo quy trình | Phải đánh giá bản sao liên quan và ngoại lệ có căn cứ |
-| **Retention của backup** | Bản sao phục hồi được quản trị theo lịch | Không đồng nghĩa có thể dùng bản sao lưu cho mọi mục đích mới |
+| Action | Meaning | Limitation to Understand |
+|---|---|---|
+| **Revoke access** | Stop recipients opening data on managed systems | Does not delete downloaded or copied files |
+| **Delete temp files** | Purge copies on servers, staging, or controlled folders | Does not prove deletion in emails, laptops, backups, or partners |
+| **Expire links** | Stop distributing files via URL | Does not guarantee content vanished at recipient |
+| **Cache invalidation** | Evict stale cached data within scope | Does not delete full exports or source |
+| **Delete / anonymize on expiry** | Terminate or unlink per workflow | Must evaluate related copies and valid exceptions |
+| **Backup retention** | Recovery copies governed by schedule | Does not permit reusing backups for arbitrary new purposes |
 
-### 10.2. Khi dữ liệu nguồn được sửa
+### 10.2. When Source Data Is Rectified
 
-Giả sử người học sửa họ tên. Bảng nguồn được cập nhật, nhưng tệp danh sách lớp đã xuất tuần trước vẫn ghi tên cũ. Cần xác định:
+Suppose a learner updates their full name. The source table updates, yet last week's exported class roster still holds the old name. Determine:
 
-- Báo cáo đã xuất có cần được **cập nhật, thay thế, thu hồi hoặc thông báo người nhận** không?
-- Bản nào đang được dùng để ra quyết định đối với cá nhân?
-- Người nhận có trách nhiệm sử dụng dữ liệu còn phù hợp và xử lý bản cũ thế nào?
-- Một bản ghi lịch sử có cần giữ do nghĩa vụ có căn cứ không, và có phải giới hạn cách sử dụng không?
+- Must already-exported reports be **updated, replaced, recalled, or recipients notified**?
+- Which copies are actively used to make decisions about individuals?
+- What duties do recipients have to use current data and handle stale copies?
+- Must a historical record be preserved under valid obligations, and must its use be restricted?
 
-Một tệp xuất đã rời hệ thống có thể không được cập nhật tự động. Vì thế, **giảm số lượng bản xuất ngay từ đầu** giúp giảm gánh nặng sửa sai về sau.
+An export that left the system may not update automatically. Hence, **minimizing exports upfront** cuts downstream correction burdens.
 
-### 10.3. Khi có yêu cầu xóa hợp lệ
+### 10.3. When a Valid Deletion Request Arrives
 
-Các bước khái niệm:
+Conceptual steps:
 
-1. Tiếp nhận và xác minh người yêu cầu ở mức phù hợp; xác định **phạm vi và điều kiện** theo quy định.
-2. Tra cứu **bản kiểm kê** để tìm nguồn, bản sao, bản xuất và các bên nhận có liên quan.
-3. Xác định dữ liệu nào cần xóa, ẩn danh, hạn chế, hoặc tiếp tục lưu theo căn cứ/ngoại lệ.
-4. Thực thi trên các hệ thống thuộc quyền kiểm soát; phối hợp với bên nhận/bên xử lý khi cần.
-5. Xem xét **cache, queue, retry, DLQ, báo cáo, data lake, tệp tạm, backup và khả năng khôi phục**.
-6. Xác minh kết quả và ghi nhận phần chưa hoàn tất hoặc ngoại lệ, rồi phản hồi theo quy trình.
+1. Intake and verify requester proportionately; determine **scope and conditions** under rules.
+2. Consult the **inventory** to locate sources, copies, exports, and relevant recipients.
+3. Determine which data to delete, anonymize, restrict, or retain under valid bases/exceptions.
+4. Execute across controllable systems; coordinate with recipients/processors as needed.
+5. Check **caches, queues, retries, DLQs, reports, data lakes, temp files, backups, and restore flows**.
+6. Verify outcomes and record unresolved items or exceptions, then respond per workflow.
 
-Hệ thống phải tránh **data resurrection**: sau khi dữ liệu đã bị xử lý xóa ở kho hiện tại, một consumer replay message cũ hoặc restore backup làm dữ liệu xuất hiện trở lại và tiếp tục được sử dụng trái với phạm vi cho phép.
+Systems must prevent **data resurrection**: after data is deleted in active stores, a consumer replaying old messages or restoring a backup brings data back into active, unauthorized use.
 
-Có thể cần cơ chế trạng thái xóa, kiểm soát replay và xử lý bản khôi phục; chính cơ chế trạng thái này cũng phải **giảm dữ liệu và có mục đích, thời hạn, quyền phù hợp**, không nên giữ toàn bộ hồ sơ “để phòng tái tạo”.
+Deletion state markers, replay filters, and post-restore handlers may be needed; these tracking mechanisms themselves must be **data-minimized with clear purpose, retention, and permissions**, rather than keeping entire profiles "to prevent resurrection."
 
-### 10.4. Sao lưu phục hồi có cách quản trị riêng
+### 10.4. Recovery Backups Require Dedicated Governance
 
-Backup có thể cần duy trì để phục hồi sau sự cố và không phải lúc nào cũng có thể chỉnh từng bản ghi ngay. Điều đó không có nghĩa sao lưu là nơi giữ dữ liệu vô hạn hoặc được tự do dùng lại.
+Backups support disaster recovery and cannot always be edited record-by-record immediately. That does not turn backups into indefinite archives or free-use pools.
 
-Thiết kế cần xác định lịch retention, phạm vi người có quyền phục hồi, điều kiện khôi phục, cách ngăn tái sử dụng dữ liệu đã xóa và khả năng áp dụng thay đổi/xóa sau restore. Nghĩa vụ cụ thể phụ thuộc vào luật, hợp đồng, mục đích và điều kiện áp dụng.
+Designs must define retention schedules, restore permissions, restore conditions, controls preventing reuse of deleted data, and mechanisms to re-apply edits/deletions post-restore. Specific duties depend on law, contracts, purpose, and applicable conditions.
 
-## 11. Case study: giảm bản xuất trong hệ thống học trực tuyến
+## 11. Case Study: Reducing Exports in an Online Learning System
 
-### 11.1. Bối cảnh và phương án ban đầu
+### 11.1. Context and Initial Approach
 
-Đội nội dung cần báo cáo hiệu quả học theo tháng. Giải pháp cũ:
+The content team needs monthly learning effectiveness reports. Old approach:
 
-1. Mỗi đêm export toàn bộ `learner_accounts` và `learning_progress` sang tệp CSV.
-2. Đưa tệp vào thư mục chia sẻ của nhiều bộ phận.
-3. Người phân tích tự tạo workbook, lọc theo khóa và gửi bảng kết quả bằng email.
-4. Tệp nguồn giữ 12 tháng “cho tiện”, còn bản xuất thứ cấp không có thời hạn.
+1. Nightly export of entire `learner_accounts` and `learning_progress` tables to CSV.
+2. Placed in a shared folder accessible to multiple departments.
+3. Analysts build workbooks, filter by course, and email result tables.
+4. Source files kept 12 months "for convenience"; secondary exports have no expiration.
 
-**Rủi ro:** đội nội dung nhận nhiều trường định danh không cần, có nhiều bản sao khó kiểm kê, dữ liệu thô tồn tại dài hơn nhu cầu báo cáo, người nhận tiếp tục sử dụng ngoài mục đích và khó thực hiện yêu cầu sửa/xóa.
+**Risks:** content team receives unneeded identifiers, uninventoried copies proliferate, raw data outlives reporting need, recipients reuse data out of purpose, and rectification/deletion requests fail to propagate.
 
-### 11.2. Phân rã mục đích
+### 11.2. Purpose Decomposition
 
-| Nhu cầu | Dữ liệu tối thiểu có thể đáp ứng | Có cần bản xuất cá nhân không? |
-| --- | --- | --- |
-| Theo dõi tỷ lệ hoàn thành theo khóa | ID khóa, số người đăng ký và số người hoàn thành theo kỳ | Thường **không**, có thể dùng báo cáo tổng hợp |
-| Tìm bài học khó | ID bài, số lượt bắt đầu/hoàn thành hoặc chỉ số tổng hợp phù hợp | Thường **không**, phải kiểm tra rủi ro nhóm nhỏ |
-| Hỗ trợ một người học cụ thể | Trạng thái bài thuộc người học có yêu cầu được phân công | Có thể cần **truy cập giới hạn theo ticket**, không nhất thiết cần xuất tệp |
-| Thực hiện quyền truy cập dữ liệu của một người | Dữ liệu nằm trong phạm vi yêu cầu và quy định áp dụng | Có thể cần **bản cung cấp có kiểm soát** cho đúng cá nhân |
-| Kiểm tra sự cố bảo mật | Bản ghi liên quan đến tình huống sự cố | Có thể cần bản lưu phục vụ điều tra, với điều kiện và thời hạn riêng |
+| Need | Minimal Data Sufficient | Is an Individual Export Needed? |
+|---|---|---|
+| Track completion rate by course | Course ID, enrolled count, completed count per period | Usually **no**, aggregate reports work |
+| Identify difficult lessons | Lesson ID, start/complete counts, or suitable aggregates | Usually **no**, check small-group risks |
+| Support a specific learner | Lesson status of that learner for assigned ticket | May need **ticket-scoped access**, not necessarily file export |
+| Fulfill an individual's access request | Data within request scope and applicable rules | May need **controlled delivery** to that exact person |
+| Investigate security incident | Records tied to the incident scenario | May need investigative copy under separate terms and retention |
 
-Không phải mọi nhu cầu đều có một thiết kế duy nhất. Điểm quyết định là **tại sao phải tạo bản sao**, và có phương án ít dữ liệu hơn mà vẫn đạt mục đích không.
+Not every need shares one design. The deciding question is **why create a copy**, and whether a lower-data option still fulfills the purpose.
 
-### 11.3. Thiết kế cải tiến
+### 11.3. Improved Design
 
-**Bước 1 — Giảm dữ liệu trước khi sao chép:** pipeline chỉ tạo tập tổng hợp phục vụ đội nội dung. Dữ liệu nhận diện để ghi tiến độ vẫn ở hệ thống vận hành với quyền khác.
+**Step 1 — Reduce data before copying:** pipelines produce only aggregate sets for the content team. Identifying progress data stays in operational systems with separate permissions.
 
-**Bước 2 — Dùng dashboard thay cho tệp thô:** đội nội dung xem báo cáo theo phạm vi được phân công; quyền drill-down vào cá nhân được kiểm soát riêng.
+**Step 2 — Use dashboards instead of raw files:** content staff view reports within assigned scope; individual drill-downs are separately restricted.
 
-**Bước 3 — Có chính sách xuất rõ:** khi cần CSV tổng hợp để họp, hệ thống tạo tệp với các trường được phép và hạn truy cập được xác định; không xuất email theo mặc định.
+**Step 3 — Clear export policy:** when aggregate CSVs are needed for meetings, the system generates files with allowed fields and bounded access expiry; emails are never exported by default.
 
-**Bước 4 — Hạn chế bản tạm:** tệp staging do tác vụ tạo được xóa theo lịch đã định; tệp lỗi và log không ghi toàn bộ dữ liệu.
+**Step 4 — Limit temporary files:** job staging files delete on schedule; error files and logs never capture full datasets.
 
-**Bước 5 — Phân phối đúng người:** tệp không bị gửi hàng loạt; nhà cung cấp hoặc bên nhận mới phải được đánh giá về mục đích và quyền sử dụng tiếp.
+**Step 5 — Distribute to right people:** files are not mass-emailed; new vendors or recipients undergo purpose and onward-use review.
 
-**Bước 6 — Xử lý kết thúc:** có chủ sở hữu cho mỗi bản xuất, lịch lưu, kiểm tra bản đã phân phối trong phạm vi quản trị được và cơ chế hỗ trợ yêu cầu của chủ thể dữ liệu.
+**Step 6 — Termination handling:** every export has an owner, retention schedule, check on governable distributed copies, and mechanisms supporting data subject requests.
 
-### 11.4. So sánh trước và sau
+### 11.4. Before and After Comparison
 
-| Tiêu chí | Trước | Sau |
-| --- | --- | --- |
-| Dữ liệu cung cấp cho đội nội dung | Hồ sơ, email, tiến độ chi tiết | Chỉ số theo khóa/bài ở mức cần thiết |
-| Cách truy cập | CSV toàn bộ dữ liệu | Dashboard theo quyền và bản xuất giới hạn khi cần |
-| Số lượng bản sao | Bản export hằng đêm, workbook, email đính kèm | Giảm số lần tạo bản và số người nhận |
-| Thời hạn lưu | Bản thô nhiều tháng, bản thứ cấp không kiểm soát | Chính sách theo từng loại bản, có người chịu trách nhiệm |
-| Xóa/sửa | Khó biết dữ liệu đã đi đâu | Danh mục luồng dữ liệu và điểm xử lý kết thúc rõ hơn |
-| Rủi ro còn lại | Phơi lộ và dùng lại khó theo dõi | Vẫn phải kiểm tra nhóm nhỏ, phân quyền, tệp đã tải và quyền bên nhận |
+| Criterion | Before | After |
+|---|---|---|
+| Data provided to content team | Profiles, emails, detailed progress | Course/lesson metrics at needed level |
+| Access method | Full-data CSVs | Permission-scoped dashboards and bounded exports when needed |
+| Copy count | Nightly exports, workbooks, email attachments | Fewer generation runs and recipients |
+| Retention period | Raw files for months, uncontrolled secondary copies | Per-copy-type policy with accountable owners |
+| Deletion / rectification | Hard to trace where data went | Data flow inventory and clearer termination points |
+| Residual risk | Hard-to-track exposure and reuse | Must still monitor small groups, permissions, downloads, and recipient rights |
 
-### 11.5. Tiêu chí nghiệm thu
+### 11.5. Acceptance Criteria
 
-- Đội nội dung không có quyền đọc tên/email qua luồng báo cáo mặc định.
-- Tập dữ liệu tổng hợp phản ánh đúng định nghĩa nghiệp vụ và giới hạn phạm vi.
-- Người dùng có quyền xuất phù hợp chỉ tạo được các cột/hàng được chính sách cho phép.
-- Không thể mở rộng truy vấn bằng cách sửa tham số client hoặc gọi trực tiếp API export khác.
-- Có log về yêu cầu, người nhận và trạng thái bản xuất ở mức cần thiết.
-- Bản tạm và liên kết chia sẻ được xử lý kết thúc theo lịch, có kiểm tra.
-- Quy trình thử sửa/xóa dữ liệu xử lý được các bản liên quan hoặc ghi nhận rõ giới hạn.
-- Không phát sinh bản xuất chi tiết mới từ tác vụ cũ sau khi hệ thống được đổi thiết kế.
+- Content team cannot read names/emails via default reporting flows.
+- Aggregated datasets accurately reflect business definitions and scope limits.
+- Authorized exporters can generate only policy-permitted columns/rows.
+- Queries cannot be widened by tampering with client params or calling other export APIs directly.
+- Logs record export requests, recipients, and status at minimal needed detail.
+- Temp files and share links terminate on schedule with verification.
+- Rectification/deletion test workflows handle related copies or clearly document bounds.
+- No new detailed exports spawn from legacy jobs after redesign.
 
-## 12. Đánh giá tác động quyền riêng tư khi tạo bản sao hoặc bản xuất mới
+## 12. Privacy Impact Assessment for New Copies or Exports
 
-Khi đề xuất dữ liệu sang data lake mới, nhà cung cấp ngoài hoặc tệp định danh quy mô lớn, nhóm cần đánh giá mức độ tác động và nghĩa vụ PIA/DPIA nếu phù hợp.
+When proposing transfers to a new data lake, external vendor, or large-scale identifying file, assess impact and PIA/DPIA obligations if applicable.
 
-| Câu hỏi | Tại sao cần hỏi? |
-| --- | --- |
-| **Mục đích gì?** | Tránh tạo bản chỉ vì tiện có sẵn dữ liệu |
-| **Vì sao không thể đọc ở nguồn hoặc dùng số liệu tổng hợp?** | Kiểm tra tính cần thiết và lựa chọn ít dữ liệu hơn |
-| **Những cá nhân nào bị ảnh hưởng?** | Bao gồm cả người trong tài liệu upload hoặc bên thứ ba được nhắc đến |
-| **Dữ liệu nào và độ chi tiết ra sao?** | Đánh giá tính nhạy cảm và khả năng nhận diện |
-| **Ai nhận và ai có thể chia sẻ tiếp?** | Xác định mở rộng phạm vi quyền và bên xử lý |
-| **Tạo bao nhiêu bản, theo chu kỳ nào, giữ bao lâu?** | Ước lượng mức tích lũy và tính khả thi của kết thúc xử lý |
-| **Có thể bị lạm dụng hoặc kết hợp với nguồn khác không?** | Đánh giá phân loại, theo dõi, sai lệch hoặc tái nhận diện |
-| **Khi thông tin bị sửa hoặc có yêu cầu xóa thì sao?** | Đánh giá năng lực thực hiện quyền và giới hạn kỹ thuật |
-| **Biện pháp và rủi ro còn lại là gì?** | Xác định trách nhiệm, bằng chứng kiểm tra và điều kiện chấp nhận |
+| Question | Why Ask? |
+|---|---|
+| **What purpose?** | Avoid creating copies merely because data is already on hand |
+| **Why not read at source or use aggregates?** | Test necessity and lower-data alternatives |
+| **Which individuals are affected?** | Includes people in uploaded files or third parties mentioned |
+| **Which data and granularity?** | Assess sensitivity and identifiability |
+| **Who receives and who may reshare?** | Identify expanded permissions and processors |
+| **How many copies, what cadence, kept how long?** | Estimate accumulation and termination feasibility |
+| **Can it be misused or linked with external sources?** | Assess profiling, tracking, bias, or re-identification |
+| **What happens when info is rectified or deletion requested?** | Assess rights-execution capability and technical limits |
+| **What are safeguards and residual risk?** | Define accountability, test evidence, and acceptance criteria |
 
-Không phải mọi bản sao đều cần cùng thủ tục đánh giá chính thức. Cần áp dụng cách tiếp cận tương xứng với mục đích, quy mô, nội dung dữ liệu và quy định áp dụng; các thay đổi lớn về người nhận hoặc mục đích cần được xem xét lại.
+Not every copy requires the same formal assessment procedure. Apply an approach proportionate to purpose, scale, data contents, and applicable rules; major changes in recipients or purposes require re-review.
 
-## 13. Những hiểu lầm thường gặp
+## 13. Common Misconceptions
 
-**“Bản xuất chỉ nằm trong nội bộ nên không có vấn đề quyền riêng tư.”**  
-Người có quyền hợp lệ vẫn có thể nhận dữ liệu vượt nhiệm vụ. Bản xuất còn có thể được gửi tiếp hoặc lưu quá lâu.
+**"Exports stay internal, so there's no privacy issue."**  
+Authorized insiders can still receive data beyond their job scope. Exports can also be forwarded or stored too long.
 
-**“Mã hóa CSV là đã tối thiểu hóa.”**  
-Mã hóa giảm nguy cơ truy cập trái phép, nhưng không giảm số trường, số bản ghi, số người nhận hoặc mục đích xử lý.
+**"Encrypting a CSV equals minimization."**  
+Encryption reduces unauthorized access risk, yet does not reduce fields, rows, recipients, or processing purposes.
 
-**“Chỉ cần bỏ cột tên là dữ liệu ẩn danh.”**  
-ID, mã thiết bị, kết hợp thuộc tính, nhóm nhỏ hoặc nhiều tệp khác có thể giúp nhận diện lại.
+**"Just drop the name column and the data is anonymous."**  
+IDs, device codes, attribute combinations, small groups, or multiple files can still re-identify.
 
-**“Ẩn sheet nguồn trong Excel là đủ.”**  
-Sheet ẩn vẫn có thể tồn tại trong tệp. Nếu không cần dữ liệu gốc, phải **loại khỏi bản xuất**, không chỉ che ở giao diện.
+**"Hiding the source sheet in Excel is enough."**  
+Hidden sheets still exist inside the file. If raw data is unneeded, **exclude it from the export** rather than hiding it in the UI.
 
-**“Link hết hạn nghĩa là mọi bản sao đều bị xóa.”**  
-Người nhận có thể đã tải tệp. Thu hồi liên kết chỉ kiểm soát điểm chia sẻ còn nằm trong quyền quản trị.
+**"Expired links mean all copies were deleted."**  
+Recipients may already have downloaded the file. Revoking links controls only managed sharing endpoints.
 
-**“Backup lưu lâu thì mặc nhiên không thể đáp ứng quyền xóa.”**  
-Phải xác định quy định áp dụng, khả năng kỹ thuật, lịch vòng đời và cách ngăn dữ liệu đã xử lý xóa bị sử dụng lại khi phục hồi.
+**"Long-lived backups automatically make deletion rights impossible."**  
+Determine applicable rules, technical capabilities, lifecycle schedules, and ways to prevent deleted data from re-entering use upon restore.
 
-**“Lọc một cột email ở UI là đủ.”**  
-API export hoặc câu truy vấn ở phía máy chủ vẫn có thể trả email. Giảm dữ liệu cần thực thi ở nơi dữ liệu được chọn và tạo bản.
+**"Filtering the email column in the UI is enough."**  
+Server-side export APIs or queries may still return emails. Enforce reduction where data is selected and files are built.
 
-**“Một báo cáo tổng hợp luôn không thể nhận diện.”**  
-Nhóm nhỏ, lọc chéo hoặc nhiều lần xuất có thể cho phép suy luận về cá nhân; cần đánh giá bối cảnh nhận diện lại.
+**"An aggregate report can never identify anyone."**  
+Small groups, cross-filtering, or repeated exports can permit individual inference; assess re-identification context.
 
-**“Tệp chỉ dùng một lần nên không cần xác định vòng đời.”**  
-Một lần xuất có thể tồn tại rất lâu trong Downloads, hộp thư hoặc phiên bản lưu trữ. Nếu chỉ dùng ngắn hạn, càng nên thiết kế thời hạn và cơ chế kết thúc rõ.
+**"One-time files need no lifecycle definition."**  
+A one-time export can linger for years in Downloads, mailboxes, or file archives. Short-term uses especially need explicit expiration and cleanup mechanisms.
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercise
 
-Một đơn vị đào tạo có 5.000 học viên. Hệ thống cần gửi ba loại thông tin:
+A training organization has 5,000 learners. The system needs to distribute three outputs:
 
-1. **Báo cáo tổng hợp hàng tháng** cho ban quản lý về tỷ lệ hoàn thành theo khóa.
-2. **Danh sách người học cần hỗ trợ** cho cố vấn được phân công.
-3. **Tệp dữ liệu** cho một đối tác làm công cụ khảo sát, chỉ nhằm đo mức hài lòng sau khóa học.
+1. **Monthly summary report** for leadership on course completion rates.
+2. **List of learners needing support** for assigned advisors.
+3. **Dataset** for a survey partner solely to measure post-course satisfaction.
 
-Thiết kế hiện tại là xuất một tệp XLSX gồm mã học viên, họ tên, email, số điện thoại, ngày sinh, địa chỉ, từng lần đăng nhập, kết quả thi và câu trả lời khảo sát, rồi gửi cùng tệp đó cho cả ba nhóm. Tệp được lưu trên thư mục dùng chung vô thời hạn, có một sheet nguồn bị ẩn.
+The current design exports one XLSX containing learner ID, full name, email, phone number, date of birth, address, every login timestamp, exam scores, and survey answers, then sends that same file to all three groups. The file sits on a shared drive indefinitely, with a hidden raw sheet.
 
-### Câu hỏi
+### Questions
 
-1. Mục đích xử lý nào khác nhau giữa ba người nhận? Loại dữ liệu nào có thể cần cho từng mục đích?
-2. Chỉ ra ít nhất **sáu rủi ro hoặc quyết định không phù hợp** với nguyên tắc tối thiểu hóa bản sao và bản xuất.
-3. Đề xuất phương án không cần tạo tệp chi tiết cho báo cáo tổng hợp.
-4. Thiết kế bản dữ liệu hỗ trợ cố vấn với phạm vi theo người học và nhiệm vụ, đồng thời giải thích vì sao vẫn phải quản lý quyền xuất.
-5. Những câu hỏi gì cần hỏi đối tác khảo sát về dữ liệu nhận, mục đích sử dụng tiếp, quyền truy cập và thời hạn lưu?
-6. Nếu một người học yêu cầu xử lý xóa dữ liệu hợp lệ, hệ thống phải rà soát các bản ở đâu? Những ngoại lệ nào có thể cần được đánh giá?
+1. Which processing purposes differ among the three recipients? What data types might each purpose need?
+2. Identify at least **six risks or decisions misaligned** with copy and export minimization.
+3. Propose an approach avoiding detailed file creation for the summary report.
+4. Design the advisor support dataset scoped by learner and task, explaining why export permissions still need control.
+5. Which questions must be asked of the survey partner regarding received data, onward use, access, and retention?
+6. If a learner submits a valid deletion request, where must the system inspect copies? Which exceptions might need assessment?
 
 <details>
-<summary>Gợi ý đối chiếu</summary>
+<summary>Reference Guidance</summary>
 
-- Ban quản lý thường có thể dùng tỷ lệ hoàn thành theo khóa với số lượng đủ lớn và giới hạn nhóm nhỏ phù hợp. Cố vấn có thể cần danh sách thuộc phạm vi phụ trách cùng tín hiệu tiến độ cần cho hỗ trợ. Đối tác khảo sát cần dữ liệu vừa đủ để gửi khảo sát và nhận phản hồi đúng mục đích, không mặc nhiên cần ngày sinh, địa chỉ hay kết quả thi.
-- Các vấn đề gồm xuất quá nhiều trường, quá nhiều dòng, gửi một tệp cho các mục đích khác nhau, nhiều bên nhận, sheet ẩn vẫn giữ dữ liệu nguồn, lịch lưu vô hạn, thiếu cơ chế xử lý sau xuất, nguy cơ chia sẻ tiếp, dữ liệu đăng nhập quá chi tiết, không kiểm soát quyền export và khó sửa/xóa bản đã phát.
-- Một dashboard theo quyền hoặc bảng tổng hợp theo kỳ có thể đáp ứng nhu cầu ban quản lý. Không cần phát định danh ở báo cáo mặc định.
-- Cố vấn chỉ nên xem người học được phân công với trường cần hỗ trợ. Nếu cần bản xuất, phải có chính sách cột/hàng/đích nhận và thời hạn tương xứng.
-- Với đối tác, phải làm rõ cơ sở và mục đích xử lý, dữ liệu cần nhận, khả năng xử lý bằng mã tham chiếu hoặc link do hệ thống gửi, việc dùng tiếp/chia sẻ tiếp, nơi xử lý, thời hạn, quy trình xóa và xử lý yêu cầu của chủ thể dữ liệu.
-- Rà soát kho nguồn, job xuất, object storage, tệp trên máy được quản trị, thư mục chia sẻ, email, báo cáo thứ cấp, kho phân tích, cache/backup, nhà cung cấp. Phạm vi và ngoại lệ xóa phải theo quy định và nghĩa vụ áp dụng; không tự suy ra có thể hoặc phải xóa mọi bản ngay lập tức.
+- Leadership can usually use course completion rates with sufficiently large counts and small-group limits. Advisors may need a list within their assigned scope plus progress signals needed for support. The survey partner needs just enough data to send surveys and collect feedback for that purpose—not date of birth, address, or exam scores by default.
+- Issues include exporting too many fields, too many rows, sending one file for divergent purposes, excess recipients, hidden sheet preserving raw data, indefinite retention, missing post-export cleanup, onward sharing risk, overly granular login data, uncontrolled export rights, and difficulty rectifying/deleting distributed copies.
+- A permission-scoped dashboard or periodic summary table meets leadership needs. No identifiers need appear in default reports.
+- Advisors should view only assigned learners with fields needed for support. If export is needed, enforce column/row/destination policies and matching retention.
+- With the partner, clarify basis and purpose, needed fields, whether reference tokens or system-sent links can work, onward use/sharing, processing locations, retention, deletion workflows, and subject rights handling.
+- Check primary store, export jobs, object storage, managed-device files, shared folders, email, secondary reports, analytics stores, caches/backups, and vendors. Deletion scope and exceptions depend on applicable rules and obligations; do not assume every copy can or must be deleted instantly.
 
 </details>
 
-## 15. Checklist trước khi tạo bản sao hoặc bản xuất
+## 15. Pre-Copy / Pre-Export Checklist
 
-- [ ] Mục đích xử lý được **xác định cụ thể**, có người chịu trách nhiệm và điều kiện xử lý phù hợp.
-- [ ] Đã cân nhắc **không tạo bản sao**, dùng truy vấn/dashboards theo quyền hoặc số liệu tổng hợp.
-- [ ] Chỉ chọn **trường, bản ghi, thời kỳ và độ chi tiết** thật sự cần.
-- [ ] Đã giảm **số lần xuất, số bản được tạo và số người nhận** theo nhu cầu.
-- [ ] Có kiểm soát **vai trò, mục đích, ngữ cảnh và phạm vi** ở API/truy vấn server.
-- [ ] Đã xem xét dữ liệu nhận diện gián tiếp, nhóm tổng hợp nhỏ và nguy cơ ghép các bản xuất.
-- [ ] Đã xác định kênh phân phối, quyền chia sẻ tiếp, tải xuống và người nhận.
-- [ ] Đã kiểm tra metadata, sheet/cột ẩn, nội dung nhạy cảm trong tên tệp và rủi ro công thức CSV.
-- [ ] Có bản kiểm kê gồm source, owner, nơi lưu, người nhận, số bản và thời hạn/tiêu chí lưu.
-- [ ] Đã kiểm soát **bản tạm, cache, queue, retry/DLQ, log, snapshot, backup, notebook** nếu thuộc luồng dữ liệu.
-- [ ] Có quy trình xử lý **sửa đổi, hạn chế, xóa và kết thúc mục đích** trên các bản liên quan.
-- [ ] Đã thử **restore/replay** để tránh tái tạo dữ liệu không còn được phép xử lý.
-- [ ] Đã xem xét các nghĩa vụ với nhà cung cấp và bên nhận khi chia sẻ dữ liệu.
-- [ ] Có bằng chứng kiểm tra, cơ chế giám sát và lịch đánh giá lại khi mục đích hoặc luồng xuất thay đổi.
+- [ ] Processing purpose is **specifically defined**, with an owner and appropriate processing conditions.
+- [ ] Considered **creating no copy**, using permission-scoped queries/dashboards or aggregate figures.
+- [ ] Selected only **fields, rows, time periods, and granularity** genuinely needed.
+- [ ] Reduced **export frequency, copy count, and recipients** to match need.
+- [ ] Server-side APIs/queries enforce **role, purpose, context, and scope** controls.
+- [ ] Evaluated indirect identifiers, small aggregate groups, and export-joining risks.
+- [ ] Defined distribution channels, resharing rights, download permissions, and recipients.
+- [ ] Inspected metadata, hidden sheets/columns, sensitive file names, and CSV formula risks.
+- [ ] Maintained an inventory covering source, owner, storage location, recipients, copy count, and retention/criteria.
+- [ ] Controlled **temp files, caches, queues, retries/DLQs, logs, snapshots, backups, and notebooks** in the flow.
+- [ ] Established workflows for **rectification, restriction, deletion, and purpose termination** across related copies.
+- [ ] Tested **restore/replay** to avoid resurrecting data no longer permitted for processing.
+- [ ] Addressed vendor and recipient obligations when sharing data.
+- [ ] Recorded verification evidence, monitoring controls, and re-review schedules when purposes or export flows change.
 
-## 16. Thuật ngữ cần nhớ
+## 16. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa ngắn |
-| --- | --- |
-| **Data copy/replica** | Một hiện thân khác của dữ liệu hoặc một phần dữ liệu nhằm phục vụ xử lý, hiệu năng, phân tích hay phục hồi |
-| **Data export/extract** | Tập dữ liệu được đưa khỏi phạm vi truy cập/định dạng ban đầu để dùng, chia sẻ hoặc chuyển giao |
-| **Data minimization** | Chỉ xử lý dữ liệu cần thiết, phù hợp, tương xứng với mục đích |
-| **Field/row filtering** | Giới hạn cột và bản ghi có thể đọc hoặc xuất |
-| **Aggregation** | Tổng hợp dữ liệu để phục vụ chỉ số theo nhóm thay vì từng bản ghi cá nhân |
-| **Pseudonymization** | Giả danh định danh; vẫn có thể là dữ liệu cá nhân nếu liên kết ngược được |
-| **Retention / TTL** | Thời hạn hoặc tiêu chí giữ dữ liệu / thời gian hết hạn của đối tượng trong một cơ chế nhất định |
-| **Revocation** | Thu hồi quyền truy cập hoặc liên kết; không tự xóa bản đã tải |
-| **Data lineage/inventory** | Dòng nguồn gốc và danh mục nơi dữ liệu được sao chép, xử lý, xuất và lưu |
-| **Data resurrection** | Dữ liệu xuất hiện lại từ backup, replay hoặc bản sao cũ sau khi đã xử lý xóa |
-| **Privacy by Design** | Đưa yêu cầu quyền riêng tư vào kiến trúc, quy trình, dữ liệu và mặc định từ đầu |
+| Term | Brief Meaning |
+|---|---|
+| **Data copy / replica** | Another instance of data or a subset created for processing, performance, analytics, or recovery |
+| **Data export / extract** | Dataset moved outside original access scope/format for use, sharing, or transfer |
+| **Data minimization** | Processing only data that is necessary, adequate, and proportionate to the purpose |
+| **Field / row filtering** | Restricting which columns and rows can be read or exported |
+| **Aggregation** | Summarizing data into group metrics instead of individual records |
+| **Pseudonymization** | Substituting direct identifiers; remains personal data if linkable back |
+| **Retention / TTL** | Retention duration or criteria / expiration duration of an item in a specific mechanism |
+| **Revocation** | Removing access permissions or links; does not automatically delete downloaded files |
+| **Data lineage / inventory** | Origin trail and catalog of where data is copied, processed, exported, and stored |
+| **Data resurrection** | Data reappearing from backups, replays, or stale copies after deletion |
+| **Privacy by Design** | Embedding privacy requirements into architecture, workflows, data, and defaults from the start |
 
-**Điều cần ghi nhớ:** chỉ xuất hoặc sao chép dữ liệu cá nhân khi có mục đích và điều kiện phù hợp, với **ít trường, ít bản ghi, ít bản sao, ít người nhận và thời gian cần thiết nhất**. Mỗi bản mới đều phải có một nơi quản trị, một mục đích rõ ràng và một cách kết thúc xử lý có thể kiểm chứng.
+**Key takeaway:** export or replicate personal data only with a suitable purpose and conditions, using **the fewest fields, fewest rows, fewest copies, fewest recipients, and shortest necessary duration**. Every new copy must have an accountable governance home, a clear purpose, and a verifiable way to end processing.
 
-### Tài liệu tham khảo định hướng
+### Guiding References
 
-- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — cách tiếp cận quản trị rủi ro quyền riêng tư trong hệ thống.
-- [OECD Privacy Guidelines](https://www.oecd.org/en/topics/sub-issues/privacy-and-data-protection.html) — những nguyên tắc về mục đích, sử dụng và bảo vệ thông tin cá nhân.
-- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — nguyên tắc kiểm soát quyền đối với dữ liệu và thao tác xuất.
-- [OWASP CSV Injection](https://owasp.org/www-community/attacks/CSV_Injection) — rủi ro dữ liệu không đáng tin được diễn giải như công thức trong tệp xuất bảng tính.
+- [NIST Privacy Framework](https://www.nist.gov/privacy-framework) — approach to governing privacy risks in systems.
+- [OECD Privacy Guidelines](https://www.oecd.org/en/topics/sub-issues/privacy-and-data-protection.html) — principles on purpose, use, and personal information protection.
+- [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html) — access control principles for data and export operations.
+- [OWASP CSV Injection](https://owasp.org/www-community/attacks/CSV_Injection) — risks of untrusted data interpreted as formulas in spreadsheet exports.
 
-> **Lưu ý áp dụng:** bài học trình bày phương pháp thiết kế và quản trị; không tự khẳng định một cơ sở xử lý, thời hạn lưu hoặc ngoại lệ pháp lý áp dụng cho mọi trường hợp. Khi triển khai phải xác định quy định, hợp đồng và chính sách cụ thể về minh bạch, quyền của chủ thể dữ liệu, chia sẻ, lưu giữ, xóa và đánh giá tác động quyền riêng tư.
+> **Application note:** this lesson presents design and governance methods; it does not assert a single legal basis, retention period, or statutory exception for all cases. When deploying, determine specific regulations, contracts, and policies on transparency, data subject rights, sharing, retention, deletion, and privacy impact assessments.

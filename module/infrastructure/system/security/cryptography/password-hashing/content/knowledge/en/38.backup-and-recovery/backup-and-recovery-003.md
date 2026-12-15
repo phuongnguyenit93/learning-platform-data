@@ -1,78 +1,78 @@
-# Encryption backup cho dữ liệu password verifier
+# Backup encryption for password verifier data
 
-## 1. Vì sao backup cơ sở dữ liệu xác thực cần mã hóa?
+## 1. Why do authentication database backups require encryption?
 
-Backup giúp khôi phục dịch vụ sau lỗi phần cứng, thao tác xóa nhầm, ransomware, hỏng dữ liệu hoặc sự cố ở một vùng triển khai. Nhưng backup của hệ thống xác thực thường chứa **password verifier**, email/identifier, trạng thái MFA, reset metadata, session-related data và đôi khi cả thông tin phân quyền. Nếu bản sao này bị đánh cắp, kẻ tấn công có thể mang dữ liệu ra khỏi hệ thống và phân tích **ngoại tuyến** mà không bị rate limit của login API.
+Backups enable service recovery after hardware failures, accidental deletions, ransomware, data corruption, or regional outages. However, authentication system backups typically contain **password verifiers**, emails/identifiers, MFA state, reset metadata, session-related data, and sometimes authorization records. If a copy is stolen, an attacker can take the data offline and analyze it **offline** without hitting the login API's rate limits.
 
-Bài **“Encryption backup”** thuộc chương **Backup và khôi phục** của module **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING**. Module tập trung vào cách lưu và xác minh mật khẩu an toàn trước nguy cơ dò đoán ngoại tuyến; phân biệt password hashing với mã hóa thông thường; so sánh **Argon2id, bcrypt, scrypt, PBKDF2**; thực hành salt, điều chỉnh chi phí tính toán, nâng cấp hash và bảo vệ luồng đăng nhập.
+The **"Backup Encryption"** lesson belongs to the **Backup and Recovery** chapter of the **SECURITY_CRYPTOGRAPHY_PASSWORD_HASHING** module. The module focuses on storing and verifying passwords securely against offline guessing threats; distinguishing password hashing from general encryption; comparing **Argon2id, bcrypt, scrypt, and PBKDF2**; applying salts, tuning computational cost, upgrading hashes, and securing the login flow.
 
-Điểm cần hiểu ngay từ đầu:
+Key points to grasp upfront:
 
-- **Password hashing** là phép biến đổi một chiều có chủ đích, dùng để xác minh password ứng viên. Verifier nên dùng KDF chuyên dụng có salt và work factor, ví dụ Argon2id.
-- **Backup encryption** bảo vệ bản sao dữ liệu khi lưu trữ; nếu muốn bảo vệ dữ liệu trên đường truyền, pipeline còn cần TLS hoặc mã hóa end-to-end trước khi upload. Đây là lớp kiểm soát truy cập và bảo mật dữ liệu khác với KDF.
-- Mã hóa backup **không thay thế** password hashing an toàn; password hashing **không thay thế** mã hóa backup.
-- Khi backup được giải mã để restore, các verifier lại có thể được truy cập như dữ liệu trong DB. Cần bảo vệ cả khóa, quyền restore và môi trường khôi phục.
+- **Password hashing** is an intentional one-way transformation used to verify candidate passwords. Verifiers should use a dedicated KDF with salts and work factors, such as Argon2id.
+- **Backup encryption** protects data copies at rest; to protect data in transit, pipelines also need TLS or end-to-end encryption before upload. This provides a different access-control and data-confidentiality layer than a KDF.
+- Backup encryption **does not replace** secure password hashing; password hashing **does not replace** backup encryption.
+- Once a backup is decrypted for restore, verifiers become accessible again just like live DB data. Keys, restore permissions, and recovery environments must all be protected.
 
-> **Nguyên tắc:** Mã hóa mọi bản backup chứa credential data bằng cơ chế đã được quản lý, giữ khóa giải mã tách khỏi bản backup, giới hạn quyền đọc/restore, kiểm tra tính toàn vẹn và thường xuyên diễn tập khôi phục. Đồng thời tiếp tục dùng password KDF chậm/memory-hard phù hợp cho từng verifier.
+> **Principle:** Encrypt every backup containing credential data using managed mechanisms, keep decryption keys separate from backups, restrict read/restore permissions, verify integrity, and regularly drill recoveries. At the same time, continue applying slow/memory-hard password KDFs for every verifier.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định dữ liệu nhạy cảm trong full backup, snapshot, WAL/transaction log, replica, export và bản sao DR.
-2. Phân biệt **encryption at rest**, **encryption in transit**, password hashing và mã hóa application-level.
-3. Thiết kế **envelope encryption** với data encryption key (DEK) và key encryption key (KEK) do KMS/HSM quản lý.
-4. Chọn authenticated encryption phù hợp, hiểu vai trò nonce, tag, AAD và quản lý khóa.
-5. Thiết kế vòng đời key, rotation, key disable/revoke và khả năng giải mã các backup lịch sử.
-6. Bảo vệ backup khỏi xóa/sửa trái phép bằng immutable/offline copies, integrity checks và quyền tối thiểu.
-7. Khôi phục có kiểm soát mà không làm lùi credential epoch, hồi sinh mật khẩu đã reset hoặc mở lại verifier legacy.
-8. Xác định RPO/RTO, kiểm tra restore, giám sát và xử lý sự cố rò rỉ backup/key.
+1. Identify sensitive data across full backups, snapshots, WAL/transaction logs, replicas, exports, and DR copies.
+2. Distinguish **encryption at rest**, **encryption in transit**, password hashing, and application-level encryption.
+3. Design **envelope encryption** using data encryption keys (DEKs) and key encryption keys (KEKs) managed by KMS/HSM.
+4. Select appropriate authenticated encryption and understand nonces, tags, AAD, and key management.
+5. Design key lifecycles, rotation, key disable/revoke procedures, and historical backup decryption capability.
+6. Protect backups from unauthorized deletion/tampering via immutable/offline copies, integrity checks, and least privilege.
+7. Execute controlled restores without rolling back credential epochs, resurrecting reset passwords, or reopening legacy verifiers.
+8. Define RPO/RTO, validate restores, monitor operations, and respond to backup/key leak incidents.
 
-## 2. Threat model: những gì backup có thể làm lộ?
+## 2. Threat model: what can a backup expose?
 
-Một backup không chỉ chứa bảng `users`. Nó có thể chứa cả schema, index, dữ liệu phụ trợ và lịch sử thay đổi. Phạm vi cần kiểm kê:
+A backup contains more than just the `users` table. It can include schemas, indexes, auxiliary tables, and change histories. Inventory scope:
 
-| Thành phần | Dữ liệu có thể có | Rủi ro nếu bị lộ |
+| Component | Possible contents | Exposure risk |
 | --- | --- | --- |
-| **Full database backup** | User identifiers, password verifier, salt, KDF metadata, MFA state, reset state | Dò password ngoại tuyến, chiếm tài khoản nếu mật khẩu yếu/tái sử dụng |
-| **Incremental/differential backup** | Các row thay đổi, verifier mới/cũ, trạng thái account | Lộ credential vừa reset hoặc lịch sử nhạy cảm |
-| **WAL/redo/binlog** | Giá trị cột thay đổi, statement hoặc transaction metadata tùy cấu hình | Có thể tái dựng verifier hoặc dữ liệu credential đã cập nhật |
-| **Volume/storage snapshot** | Toàn bộ DB files, cache, temp hoặc page data | Rò dữ liệu ngoài phạm vi export thông thường |
-| **Read replica/DR replica** | Bản sao gần như đầy đủ của DB | Mở rộng số nơi cần bảo vệ |
-| **Logical export/CSV/ETL** | Bảng hoặc cột được trích xuất | Dễ bị tải về laptop, analytics hoặc object storage rộng quyền |
-| **Application/config backup** | DB connection config, key IDs, secret references, có thể có secret bị cấu hình sai | Kết hợp với DB backup có thể giúp giải mã hoặc truy cập hệ thống |
-| **Support/debug dump** | SQL dumps, diagnostic bundles, crash data | Verifier và dữ liệu cá nhân đi ra ngoài backup platform |
-| **Password history** | Verifier cũ theo nhiều thuật toán/cost | Tăng lượng vật liệu có thể thử offline |
+| **Full database backup** | User identifiers, password verifiers, salts, KDF metadata, MFA state, reset state | Offline password guessing, account takeover for weak/reused passwords |
+| **Incremental/differential backup** | Modified rows, old/new verifiers, account states | Exposes recently reset credentials or sensitive history |
+| **WAL/redo/binlog** | Changed column values, statements, or transaction metadata depending on config | May reconstruct updated verifiers or credential records |
+| **Volume/storage snapshot** | Entire DB files, caches, temp files, or page data | Leaks data outside standard logical export scopes |
+| **Read replica/DR replica** | Near-complete DB copy | Expands the footprint requiring protection |
+| **Logical export/CSV/ETL** | Extracted tables or columns | Easily downloaded to laptops, analytics, or permissive object storage |
+| **Application/config backup** | DB connection configs, key IDs, secret references, potentially misconfigured secrets | Combined with DB backups, may enable decryption or system access |
+| **Support/debug dump** | SQL dumps, diagnostic bundles, crash data | Moves verifiers and personal data outside the backup platform |
+| **Password history** | Legacy verifiers across multiple algorithms/costs | Expands material available for offline guessing |
 
-### 2.1. Đối phương có thể làm gì sau khi lấy backup?
+### 2.1. What can an adversary do with a stolen backup?
 
-Nếu backup chứa password verifier, kẻ tấn công có thể:
+If a backup contains password verifiers, an attacker can:
 
-1. Phân tích định dạng và nhận biết Argon2id, bcrypt, scrypt, PBKDF2 hoặc hash nhanh legacy.
-2. Thử password phổ biến, từ điển, biến thể và password đã rò rỉ từ dịch vụ khác.
-3. Chạy phép tính KDF trên GPU/CPU/máy riêng mà không bị login rate limit, lockout hoặc MFA challenge của hệ thống.
-4. Ưu tiên tài khoản có verifier dùng hash nhanh, salt yếu, cost thấp hoặc không có salt.
-5. Dùng password tìm được để thử **credential stuffing** ở các dịch vụ khác nếu người dùng tái sử dụng mật khẩu.
+1. Parse formats and identify Argon2id, bcrypt, scrypt, PBKDF2, or fast legacy hashes.
+2. Test common passwords, dictionaries, mangled variants, and passwords leaked from other breaches.
+3. Run KDF computations on dedicated GPUs/CPUs/rigs unhindered by login rate limits, lockouts, or MFA challenges.
+4. Prioritize accounts whose verifiers use fast hashes, weak salts, low costs, or no salts.
+5. Reuse recovered passwords for **credential stuffing** against other services if users reuse passwords.
 
-Argon2id có memory cost và work factor phù hợp làm tăng chi phí đoán offline, nhưng không biến password yếu thành bí mật tuyệt đối. **Mã hóa backup** bổ sung một lớp ngăn attacker đọc verifier khi chưa có quyền/khóa giải mã.
+Argon2id with proper memory cost and work factors raises offline guessing costs, yet cannot turn a weak password into an unbreakable secret. **Backup encryption** adds a barrier preventing attackers from reading verifiers without decryption keys/permissions.
 
-### 2.2. Mã hóa backup không xóa rủi ro sau khi restore
+### 2.2. Backup encryption does not eliminate post-restore risk
 
-Khi backup được giải mã để restore, DB cần hoạt động và ứng dụng phải truy cập dữ liệu. Nếu môi trường restore không được cô lập, dùng quyền quá rộng hoặc giữ bản DB tạm lâu dài, dữ liệu lại có thể bị lộ. Vì vậy threat model phải bao gồm **backup creation → transfer → storage → key access → restore → cleanup**.
+Once decrypted for restore, the DB must operate and the application must access data. If the restore environment lacks isolation, grants overly broad permissions, or leaves temporary DB copies lying around, data can still leak. Therefore, the threat model must span **backup creation -> transfer -> storage -> key access -> restore -> cleanup**.
 
-## 3. Phân biệt password hashing, backup encryption và transport encryption
+## 3. Distinguishing password hashing, backup encryption, and transport encryption
 
-| Cơ chế | Mục đích | Có thể giải mã ngược? | Ví dụ |
+| Mechanism | Purpose | Reversible? | Example |
 | --- | --- | --- | --- |
-| **Password hashing/KDF** | Xác minh password ứng viên | Không có phép giải mã để lấy password gốc | Argon2id, bcrypt, scrypt, PBKDF2 |
-| **Backup encryption** | Bảo vệ file/bản sao DB khỏi người không có khóa | Có, khi được cấp khóa hợp lệ | AES-256-GCM hoặc cơ chế managed backup encryption |
-| **Encryption in transit** | Bảo vệ dữ liệu trên đường truyền | Endpoint có thể đọc sau khi TLS kết thúc | TLS giữa DB, backup agent, object storage |
-| **Application-level encryption** | Bảo vệ một số field ngay cả khi DB/storage được truy cập | Có qua service/key có quyền | Envelope encryption cho token hoặc field đặc biệt |
-| **Digital signature/MAC** | Xác thực nguồn gốc/toàn vẹn dữ liệu | Không phải mã hóa | HMAC hoặc chữ ký số cho manifest |
+| **Password hashing/KDF** | Verify candidate passwords | No decryption back to original password | Argon2id, bcrypt, scrypt, PBKDF2 |
+| **Backup encryption** | Protect files/DB copies from parties lacking keys | Yes, when granted valid key access | AES-256-GCM or managed backup encryption |
+| **Encryption in transit** | Protect data over the network | Endpoints read plaintext after TLS termination | TLS between DB, backup agent, object storage |
+| **Application-level encryption** | Protect specific fields even when DB/storage is accessed | Yes via authorized service/key | Envelope encryption for tokens or special fields |
+| **Digital signature/MAC** | Authenticate data origin/integrity | Not encryption | HMAC or digital signatures on manifests |
 
-Một password verifier được tạo bằng Argon2id **không được mã hóa để ứng dụng “giải mã” lấy lại password**. Khi backup, ứng dụng hoặc backup platform mã hóa file/volume/stream chứa verifier. Khi restore, giải mã backup trả lại **verifier**, không trả lại mật khẩu rõ.
+An Argon2id password verifier **is not encrypted so the app can "decrypt" it back to the password**. During backup, the application or platform encrypts the files/volumes/streams holding verifiers. During restore, decrypting the backup yields the **verifier**, never the plaintext password.
 
-### 3.1. Mô hình nhiều lớp
+### 3.1. Defense-in-depth model
 
 ```mermaid
 flowchart TD
@@ -87,63 +87,63 @@ flowchart TD
     I --> J["Restore verifier DB; still one-way password verifier"]
 ```
 
-**Không có bước nào chuyển password verifier trở lại password gốc.** Việc xác minh đăng nhập sau restore vẫn chạy đúng password KDF trên candidate do người dùng cung cấp.
+**No step converts a password verifier back into the original password.** Post-restore login verification still runs the exact password KDF over user-supplied candidates.
 
-### 3.2. Ba lớp mã hóa backup thường gặp
+### 3.2. Three common backup encryption layers
 
-| Cách triển khai | Dữ liệu được mã hóa ở đâu? | Bảo vệ tốt trước | Giới hạn chính |
+| Implementation | Where is data encrypted? | Protects well against | Key limitations |
 | --- | --- | --- | --- |
-| **Storage/server-side encryption (SSE)** | Storage service hoặc volume mã hóa khi ghi xuống media | Mất cắp media, truy cập trực tiếp tầng lưu trữ thấp | Principal có quyền đọc object qua API thường vẫn nhận plaintext; không tự bảo vệ trước credential bị chiếm |
-| **Database/backup-native encryption** | DB engine hoặc backup tool mã hóa file/stream trước khi ghi | Người chỉ đọc file backup hoặc object mà không có key | Phải quản lý key/version và tương thích công cụ restore |
-| **Client-side/envelope encryption** | Backup agent mã hóa trước khi gửi ciphertext tới storage | Storage account/object reader không có quyền KMS unwrap | Backup process vẫn xử lý plaintext và DEK; cần thiết kế nonce, manifest, restore và key lifecycle |
+| **Storage/server-side encryption (SSE)** | Storage service or volume encrypts when writing to media | Media theft, direct low-level storage access | Principals authorized to read objects via API typically receive plaintext; does not protect against compromised read credentials |
+| **Database/backup-native encryption** | DB engine or backup tool encrypts file/stream before writing | Readers accessing backup files/objects without keys | Requires key/version management and restore-tool compatibility |
+| **Client-side/envelope encryption** | Backup agent encrypts before sending ciphertext to storage | Storage accounts/object readers lacking KMS unwrap permissions | Backup process still handles plaintext and DEKs; requires proper nonce, manifest, restore, and key-lifecycle design |
 
-Các lớp này có thể được kết hợp, nhưng cần ghi rõ **lớp nào đang bảo vệ threat nào**. SSE thường là baseline hữu ích; client-side/envelope encryption tạo ranh giới khác khi tổ chức muốn tách quyền đọc storage khỏi quyền giải mã. Mã hóa hai lần không tự động làm hệ thống an toàn gấp đôi và có thể làm restore/key rotation phức tạp nếu không có runbook.
+These layers can be combined, provided you document **which layer mitigates which threat**. SSE is a useful baseline; client-side/envelope encryption introduces a stronger boundary when separating storage read access from decryption rights. Double encryption does not automatically double security and can complicate restores and key rotation without clear runbooks.
 
-**TLS vẫn là một lớp riêng:** SSE ở đích không chứng minh file được bảo vệ trên đường truyền từ DB tới backup service. Dùng TLS cho các chặng truyền, hoặc mã hóa client-side trước khi ciphertext rời khỏi vùng tin cậy.
+**TLS remains a separate layer:** SSE at the destination does not mean data was protected while traveling from the DB to the backup service. Use TLS across transit hops, or encrypt client-side before ciphertext leaves the trusted zone.
 
-## 4. Dữ liệu nào phải được mã hóa trong backup?
+## 4. Which data must be encrypted in backups?
 
-Chính sách nên dựa trên **phân loại dữ liệu và khả năng tái dựng**, không chỉ tên file có chữ “backup”.
+Policies should rely on **data classification and recoverability**, not whether a filename happens to say "backup."
 
-### 4.1. Phạm vi tối thiểu cho hệ thống xác thực
+### 4.1. Minimum scope for authentication systems
 
-- **Credential tables:** current verifier, format, salt/cost nếu lưu riêng, policy version, key reference, revision/epoch.
-- **Password history:** verifier cũ, timestamp và metadata chính sách.
-- **Account recovery:** reset token state, recovery code verifier, recovery contact và audit cần thiết.
-- **MFA:** secret TOTP, recovery codes, thiết bị/trạng thái authenticator, key reference.
-- **Session/security state:** refresh-token hashes, revocation state, credential epoch, security stamp.
-- **Identity/profile:** email, phone, user identifiers, account state, liên kết SSO/passkey.
-- **Transaction logs:** WAL, redo, binlog, CDC và transaction archives có thể chứa giá trị cột.
-- **Configuration/metadata:** schema, backup manifest, key IDs, policy version; kiểm tra để không chứa secret thô.
+- **Credential tables:** current verifiers, formats, separately stored salts/costs, policy versions, key references, revisions/epochs.
+- **Password history:** historical verifiers, timestamps, and policy metadata.
+- **Account recovery:** reset token state, recovery code verifiers, recovery contacts, and necessary audits.
+- **MFA:** TOTP secrets, recovery codes, authenticator device/status metadata, key references.
+- **Session/security state:** refresh-token hashes, revocation states, credential epochs, security stamps.
+- **Identity/profile:** emails, phone numbers, user identifiers, account status, SSO/passkey links.
+- **Transaction logs:** WAL, redo, binlogs, CDC, and transaction archives that may contain column values.
+- **Configuration/metadata:** schemas, backup manifests, key IDs, policy versions; verify they contain no raw secrets.
 
-### 4.2. Đừng quên dữ liệu phát sinh ngoài full backup
+### 4.2. Do not overlook data generated outside full backups
 
-Một số hệ thống mã hóa full backup nhưng để **WAL archive hoặc logical export** ở bucket khác không mã hóa. Một số hệ thống snapshot volume nhưng không mã hóa thư mục temporary export hoặc support bundle. Kiểm kê phải liệt kê:
+Some systems encrypt full backups yet leave **WAL archives or logical exports** in unencrypted buckets. Others snapshot volumes while omitting encryption on temporary export directories or support bundles. Inventories must cover:
 
-| Nguồn | Kiểm tra |
+| Source | Checks |
 | --- | --- |
 | Full backup | Encryption enabled, key ID, retention, access policy |
-| Incremental/differential | Cùng mức bảo vệ như full backup; dependency tới base backup |
-| WAL/redo/binlog archive | Có thể replay và chứa credential updates; mã hóa, integrity và quyền riêng |
-| Snapshot volume | Encryption key, account/project, cross-region copy |
-| Export thủ công | Quy trình phê duyệt, mã hóa file, TTL, xóa sau sử dụng |
-| Replication/CDC | TLS, auth, storage encryption, retention và DLQ |
-| Local staging | Disk encryption, quyền thư mục, cleanup và tránh temp file lâu dài |
-| Backup catalog/manifest | Không chứa key material; vẫn hạn chế vì lộ topology/metadata |
+| Incremental/differential | Same protection level as full backups; dependency on base backup |
+| WAL/redo/binlog archive | Replayable and contains credential updates; separate encryption, integrity, and permissions |
+| Volume snapshot | Encryption key, account/project, cross-region copies |
+| Manual export | Approval workflow, file encryption, TTL, post-use deletion |
+| Replication/CDC | TLS, auth, storage encryption, retention, and DLQs |
+| Local staging | Disk encryption, directory permissions, cleanup, avoiding lingering temp files |
+| Backup catalog/manifest | No key material; still restrict due to topology/metadata disclosure |
 
-### 4.3. Backup của password history có thể nhạy cảm hơn current verifier
+### 4.3. Password history backups can be more sensitive than current verifiers
 
-Password history thường giữ verifier của nhiều mật khẩu trước. Một backup cũ có thể chứa **mật khẩu cũ mà người dùng vẫn tái sử dụng ở nơi khác**, hoặc verifier legacy yếu hơn current policy. Đừng nghĩ history chỉ phục vụ chính sách nội bộ nên ít nhạy cảm. Phải áp dụng cùng hoặc cao hơn mức bảo vệ backup credential DB và retention rõ ràng.
+Password history often retains verifiers for multiple prior passwords. An old backup may contain **old passwords users still reuse elsewhere**, or legacy verifiers weaker than current policy. Never treat history as lower-sensitivity internal policy data. Apply the same or stronger protection and explicit retention as the live credential DB backup.
 
-## 5. Envelope encryption: mô hình khuyến nghị
+## 5. Envelope encryption: recommended model
 
-Một mô hình phổ biến là **envelope encryption**:
+A widely adopted pattern is **envelope encryption**:
 
-- **DEK (Data Encryption Key):** khóa dữ liệu được tạo ngẫu nhiên để mã hóa một backup object hoặc một phần dữ liệu.
-- **KEK (Key Encryption Key):** khóa quản lý ở KMS/HSM dùng để wrap/unwrap DEK.
-- **Ciphertext:** backup đã được mã hóa bằng DEK.
-- **Wrapped DEK:** DEK đã được mã hóa/bọc bởi KEK, được lưu cùng metadata của object.
-- **Manifest:** mô tả format, algorithm, nonce, tag, wrapped key reference, checksum và version — không chứa plaintext key.
+- **DEK (Data Encryption Key):** randomly generated data key encrypting a backup object or segment.
+- **KEK (Key Encryption Key):** key managed in KMS/HSM used to wrap/unwrap DEKs.
+- **Ciphertext:** backup payload encrypted under the DEK.
+- **Wrapped DEK:** the DEK encrypted/wrapped by the KEK, stored in object metadata.
+- **Manifest:** describes format, algorithm, nonce, tag, wrapped-key reference, checksums, and versions — without plaintext keys.
 
 ```mermaid
 sequenceDiagram
@@ -151,53 +151,53 @@ sequenceDiagram
     participant K as KMS/HSM
     participant S as Backup storage
     B->>K: GenerateDataKey / wrap DEK under KEK
-    K-->>B: Plaintext DEK (quyền hạn có kiểm soát) + Wrapped DEK
+    K-->>B: Plaintext DEK (controlled permissions) + Wrapped DEK
     B->>B: AEAD encrypt backup using DEK
     B->>S: Ciphertext + wrapped DEK + manifest
-    Note over B,S: Không ghi plaintext DEK vào log hoặc disk tạm
-    S-->>B: Encrypted backup khi restore
-    B->>K: Unwrap DEK theo quyền restore
-    K-->>B: Plaintext DEK có thời hạn trong memory
-    B->>B: Authenticate/decrypt và kiểm tra manifest
-    B->>B: Cleanup DEK/buffer theo khả năng runtime
+    Note over B,S: Never write plaintext DEK to logs or temp disk
+    S-->>B: Encrypted backup on restore
+    B->>K: Unwrap DEK under restore permissions
+    K-->>B: Time-scoped plaintext DEK in memory
+    B->>B: Authenticate/decrypt and verify manifest
+    B->>B: Clean up DEK/buffers per runtime capability
 ```
 
-**Lưu ý:** KMS thường có API sinh data key trả cả plaintext DEK và bản wrapped; hoặc cung cấp thao tác encrypt/decrypt tùy sản phẩm. Trong trường hợp plaintext DEK được trả về ứng dụng, process có thể truy cập khóa trong RAM. Envelope encryption giảm nhu cầu lưu key lâu dài cùng dữ liệu nhưng không tự làm ứng dụng “không bao giờ thấy khóa”.
+**Note:** KMS APIs often generate data keys returning both plaintext and wrapped DEKs, or offer direct encrypt/decrypt primitives depending on the product. Whenever plaintext DEKs enter application memory, the process can access the key in RAM. Envelope encryption eliminates storing long-lived keys alongside data, though it does not magically make the backup process blind to keys.
 
-### 5.1. Tại sao không dùng một khóa tĩnh nhúng trong script backup?
+### 5.1. Why not embed a static key in backup scripts?
 
-Nếu khóa nằm trong script, image, repo hoặc file config cùng nơi với backup, attacker có thể lấy cả **ciphertext và key**. Envelope encryption giúp tách **quyền tạo/giải mã DEK** khỏi quyền đọc object storage; KMS có thể áp policy theo workload identity, environment và hành động.
+If a key resides in scripts, images, repositories, or config files alongside backups, an attacker can steal both **ciphertext and key**. Envelope encryption separates **DEK generation/decryption permissions** from object-storage read access; KMS enforces policies by workload identity, environment, and action.
 
-### 5.2. Một backup object nên có những thành phần nào?
+### 5.2. Essential components of a backup object
 
-| Thành phần | Mục đích | Nhạy cảm |
+| Component | Purpose | Sensitivity |
 | --- | --- | --- |
-| Ciphertext file/stream | Nội dung DB đã mã hóa | Có, nhưng không đọc được nếu AEAD và key được bảo vệ đúng |
-| Wrapped DEK | Cho phép unwrap DEK theo KEK | Nhạy cảm, không phải plaintext key |
-| KMS key ID/version | Xác định key dùng để wrap | Thường không phải bí mật, nhưng hạn chế lộ metadata |
-| Nonce/IV | Đầu vào cần để giải mã AEAD | Thường không bí mật, phải duy nhất theo yêu cầu algorithm |
-| Authentication tag | Xác minh ciphertext/AAD | Không phải key |
-| AAD/context | Gắn ciphertext với backup ID/tenant/version | Không cần bí mật nhưng cần xác thực |
-| Manifest/checksum | Kiểm tra cấu trúc và integrity | Có thể lộ topology/metadata; ký hoặc MAC nếu cần |
-| Backup timestamp/sequence | Phục hồi đúng chuỗi | Nhạy cảm vận hành |
+| Ciphertext file/stream | Encrypted DB contents | Sensitive, unreadable if AEAD and keys are properly protected |
+| Wrapped DEK | Enables DEK unwrapping via KEK | Sensitive, not a plaintext key |
+| KMS key ID/version | Identifies wrapping key | Usually non-secret, though limit metadata exposure |
+| Nonce/IV | Input required for AEAD decryption | Usually non-secret, must meet algorithm uniqueness rules |
+| Authentication tag | Verifies ciphertext/AAD | Not a key |
+| AAD/context | Binds ciphertext to backup ID/tenant/version | Non-secret, must be authenticated |
+| Manifest/checksum | Verifies structure and integrity | May leak topology/metadata; sign or MAC if needed |
+| Backup timestamp/sequence | Restores the exact chain | Operationally sensitive |
 
-## 6. Chọn authenticated encryption
+## 6. Choosing authenticated encryption
 
-Backup thường cần **confidentiality và integrity/authenticity**. Một lựa chọn phổ biến là **AES-256-GCM** (AEAD) với nonce duy nhất dưới cùng một key, hoặc một AEAD đã được tổ chức/phần mềm backup phê duyệt. Không tự thiết kế cipher mode hoặc tự ghép AES-CBC + hash theo cách không có kiểm chứng.
+Backups require both **confidentiality and integrity/authenticity**. A common choice is **AES-256-GCM** (AEAD) with a unique nonce per key, or an AEAD approved by the organization or backup platform. Never design custom cipher modes or roll ad-hoc AES-CBC + hash combinations.
 
-### 6.1. AES-GCM và các khái niệm cần hiểu
+### 6.1. AES-GCM concepts to understand
 
-- **Key:** khóa mã hóa dữ liệu; không hard-code, không ghi log.
-- **Nonce/IV:** với GCM phải tuân thủ yêu cầu duy nhất dưới cùng key; tái sử dụng nonce có thể làm lộ dữ liệu và phá tính toàn vẹn.
-- **Ciphertext:** dữ liệu đã mã hóa.
-- **Authentication tag:** tag xác minh ciphertext và AAD; tag sai phải khiến giải mã thất bại.
-- **AAD (Additional Authenticated Data):** metadata được xác thực nhưng không mã hóa, ví dụ backup ID, tenant ID, schema version, object sequence.
+- **Key:** data encryption key; never hard-code or log.
+- **Nonce/IV:** under GCM, must strictly remain unique per key; nonce reuse compromises confidentiality and breaks integrity.
+- **Ciphertext:** encrypted payload.
+- **Authentication tag:** verifies ciphertext and AAD; tag mismatch must fail decryption.
+- **AAD (Additional Authenticated Data):** authenticated but unencrypted metadata, such as backup ID, tenant ID, schema version, and object sequence.
 
-### 6.2. Không giải mã một phần dữ liệu trước khi xác minh tag
+### 6.2. Never consume partial plaintext before tag verification
 
-Với AEAD, ứng dụng cần dùng API đúng cách để chỉ sử dụng plaintext **sau khi xác minh tag thành công**. Một số API streaming có thể trả ra plaintext tạm trước khi final tag được xác nhận; không được parse, restore hoặc đưa dữ liệu đó vào production trước khi kiểm tra authentication cuối cùng.
+With AEAD, applications must use APIs properly so plaintext is used **only after tag verification succeeds**. Some streaming APIs emit tentative plaintext bytes before checking the final tag; never parse, restore, or promote that data into production before final authentication succeeds.
 
-### 6.3. Ví dụ manifest
+### 6.3. Manifest example
 
 ```json
 {
@@ -215,258 +215,258 @@ Với AEAD, ứng dụng cần dùng API đúng cách để chỉ sử dụng pl
 }
 ```
 
-Các giá trị ở trên là **placeholder minh họa**, không phải key, nonce hay backup có thật. Trong thiết kế thực tế, manifest cần canonical encoding/serialization để AAD có giá trị ổn định; không tự xây canonicalization thiếu kiểm thử. Nếu manifest có thể bị sửa, xác thực manifest bằng AEAD AAD hoặc chữ ký/MAC riêng theo thiết kế.
+These values are **illustrative placeholders**, not real keys, nonces, or backups. Real designs require canonical encoding/serialization so AAD values remain deterministic; never write untested ad-hoc canonicalization. If manifests can be tampered with, authenticate manifests via AEAD AAD or separate signatures/MACs by design.
 
-### 6.4. AAD ngăn tráo backup giữa tenant hoặc môi trường
+### 6.4. AAD prevents cross-tenant or cross-environment swaps
 
-Ví dụ dùng AAD gắn `backup_id`, `tenant_id`, `database_scope`, `schema_version` và `sequence`. Nếu attacker tráo ciphertext của tenant A sang vị trí tenant B, restore B phải kiểm tra AAD/context và từ chối. AAD không bí mật, nhưng nếu thay đổi thì tag phải không còn hợp lệ.
+For instance, bind `backup_id`, `tenant_id`, `database_scope`, `schema_version`, and `sequence` in AAD. If an attacker swaps tenant A's ciphertext into tenant B's restore slot, tenant B's restore checks AAD/context and rejects it. AAD is not secret, yet any modification invalidates the tag.
 
-## 7. Không tự viết hệ thống mã hóa backup nếu nền tảng đã hỗ trợ
+## 7. Do not roll your own backup encryption when the platform provides it
 
-Ưu tiên **managed database backup encryption** hoặc cơ chế backup encryption được vendor/organization hỗ trợ, đã có quy trình KMS, rotation, restore và audit. Tự xây wrapper crypto có thể tạo lỗi:
+Prefer **managed database backup encryption** or vendor/organization-supported backup encryption with established KMS, rotation, restore, and audit workflows. Custom crypto wrappers commonly introduce bugs:
 
-- Nonce GCM tái sử dụng sau process restart hoặc clone worker;
-- Key ghi ra disk/log khi crash;
-- Tag không được xác minh trước restore;
-- Manifest và ciphertext bị tráo thứ tự/tenant;
-- Chunk encryption streaming thiếu sequence/AAD binding;
-- Key rotation làm backup cũ không thể giải mã;
-- Script restore cho phép người không đủ quyền gọi KMS decrypt.
+- GCM nonce reuse after process restarts or worker cloning;
+- Keys written to disk/logs during crashes;
+- Tags left unverified prior to restore;
+- Manifests and ciphertexts swapped across sequence/tenants;
+- Streaming chunk encryption lacking sequence/AAD binding;
+- Key rotation breaking decryption of older backups;
+- Restore scripts letting under-privileged callers invoke KMS decrypt.
 
-Nếu phải tự xây, cần thư viện crypto uy tín, protocol/version được review, test vectors, key management, threat model và quy trình xử lý lỗi. **Không dùng code demo bên dưới làm backup encryption production.**
+If custom implementation is unavoidable, use vetted cryptographic libraries, reviewed protocols/versions, test vectors, key management, threat modeling, and error handling. **Never use demo snippets below as production backup encryption.**
 
-## 8. Quyền KMS/HSM và tách biệt khóa
+## 8. KMS/HSM permissions and key separation
 
-### 8.1. Tách vai trò
+### 8.1. Role separation
 
-Không nên để cùng một danh tính có toàn quyền:
+Never allow a single identity to hold all permissions:
 
-1. Đọc mọi backup object;
-2. Gọi KMS decrypt mọi key;
-3. Xóa backup/retention;
-4. Thay đổi audit log hoặc key policy.
+1. Read every backup object;
+2. Call KMS decrypt on every key;
+3. Delete backups/alter retention;
+4. Modify audit logs or key policies.
 
-Một mô hình phân vai:
+A reference role split:
 
-| Vai trò | Quyền nên có | Quyền cần hạn chế |
+| Role | Permissions to grant | Permissions to restrict |
 | --- | --- | --- |
-| **Backup writer** | Đọc DB backup stream, generate data key, ghi ciphertext/manifest | KMS decrypt backup lịch sử, xóa retention, thay key policy |
-| **Restore operator** | Yêu cầu restore qua quy trình phê duyệt, đọc backup được cấp scope, unwrap key cần thiết | Sửa/xóa backup nguồn, quản trị KEK |
-| **KMS key administrator** | Quản lý policy/rotation/disable theo quy trình | Đọc DB/backup plaintext |
-| **Storage administrator** | Quản lý object lifecycle/replication | Không tự động có KMS decrypt |
-| **Security auditor** | Đọc audit/key-use logs, kiểm tra controls | Không cần plaintext credential data |
-| **Application runtime** | Truy cập credential DB theo nghiệp vụ | Không cần quyền giải mã backup |
+| **Backup writer** | Read DB backup stream, generate data keys, write ciphertext/manifests | KMS decrypt historical backups, delete retention, alter key policies |
+| **Restore operator** | Request restores via approval workflow, read scoped backups, unwrap needed keys | Modify/delete source backups, administer KEKs |
+| **KMS key administrator** | Manage policy/rotation/disable per workflow | Read DB/backup plaintext |
+| **Storage administrator** | Manage object lifecycle/replication | No automatic KMS decrypt |
+| **Security auditor** | Read audit/key-use logs, verify controls | No need for plaintext credential data |
+| **Application runtime** | Access credential DB for business logic | No backup decryption permissions |
 
-Đây là phân tách trách nhiệm tham khảo; quyền thật phụ thuộc cloud/on-prem platform và mô hình vận hành.
+This separation is a reference model; actual permissions depend on cloud/on-prem platforms and operating structures.
 
-### 8.2. Least privilege cho KMS
+### 8.2. Least privilege for KMS
 
-- Writer chỉ được **generate/wrap** key theo backup scope/policy cần thiết.
-- Restore workload chỉ được **unwrap/decrypt** cho môi trường restore và khoảng thời gian được duyệt.
-- Không cho developer laptop hoặc CI job thường ngày có quyền decrypt production backup.
-- Dùng workload identity/role thay vì access key dài hạn nhúng trong file.
-- Giới hạn theo key, account/project, environment, region, backup tag và operation.
-- Audit ai/role nào gọi encrypt/decrypt, lúc nào, từ workload nào và backup scope nào.
-- Cảnh báo khi decrypt xảy ra ngoài cửa sổ restore đã phê duyệt hoặc từ principal bất thường.
+- Writers may only **generate/wrap** keys for their backup scope/policy.
+- Restore workloads may only **unwrap/decrypt** within approved environments and time windows.
+- Never allow developer laptops or routine CI jobs to decrypt production backups.
+- Use workload identities/roles rather than long-lived access keys embedded in files.
+- Scope by key, account/project, environment, region, backup tag, and operation.
+- Audit which identity/role calls encrypt/decrypt, when, from which workload, and for which backup scope.
+- Alert on decryption calls outside approved restore windows or from unexpected principals.
 
-### 8.3. Không đặt key và backup trong cùng security domain
+### 8.3. Keep keys and backups in separate security domains
 
-Nếu object storage admin có thể tải ciphertext và cùng lúc đọc key từ bucket/config/secret file, mã hóa không còn ranh giới hiệu quả. Tách quyền **storage** khỏi quyền **KMS key use**, bảo vệ KMS policy và audit độc lập. Nếu backup account bị chiếm, attacker không nên mặc nhiên có quyền decrypt mọi backup.
+If a storage admin can download ciphertext and simultaneously read keys from a bucket/config/secret file, encryption loses its boundary. Separate **storage** permissions from **KMS key-use** permissions, and protect KMS policies and audits independently. Compromising the backup storage account should not automatically grant decryption across all backups.
 
-## 9. Key lifecycle: tạo, sử dụng, rotation, disable và recovery
+## 9. Key lifecycle: creation, usage, rotation, disabling, and recovery
 
-Backup có thể phải giữ nhiều năm, nên **khả năng giải mã trong tương lai** là một yêu cầu quan trọng như bảo mật hiện tại.
+Backups may be retained for years, making **future decryptability** just as critical as present confidentiality.
 
-### 9.1. Vòng đời key
+### 9.1. Key lifecycle
 
-1. **Create:** KMS/HSM tạo KEK theo thuật toán/chuẩn được phê duyệt, có owner và purpose rõ.
-2. **Use:** DEK mới được sinh theo từng backup object hoặc phạm vi được thiết kế; encrypt backup bằng AEAD.
-3. **Wrap:** KEK bọc DEK; backup lưu ciphertext và wrapped DEK.
-4. **Rotate:** thay KEK theo policy, risk, vendor support và yêu cầu tuân thủ.
-5. **Retain old key version:** nếu backup lịch sử vẫn cần key cũ để unwrap, không xóa version đó trước khi có phương án rewrap/re-encrypt và kiểm chứng restore.
-6. **Disable/revoke:** khóa có thể bị vô hiệu khi nghi compromise, nhưng phải có kế hoạch khôi phục/đánh giá phạm vi.
-7. **Destroy:** chỉ hủy vĩnh viễn khi đã qua retention, có approval và đã chứng minh không còn backup hợp lệ cần giải mã bằng key đó.
+1. **Create:** KMS/HSM creates a KEK using approved algorithms/standards with clear owner and purpose.
+2. **Use:** fresh DEKs are generated per backup object or defined scope; encrypt backups with AEAD.
+3. **Wrap:** KEK wraps the DEK; backups store ciphertext alongside the wrapped DEK.
+4. **Rotate:** rotate KEKs per policy, risk, vendor support, and compliance needs.
+5. **Retain old key versions:** if historical backups still need old keys to unwrap, never delete those versions prior to rewrap/re-encryption and verified restore tests.
+6. **Disable/revoke:** keys can be disabled upon suspected compromise, paired with recovery plans and scope assessment.
+7. **Destroy:** permanently destroy keys only after retention expires, approvals are granted, and zero valid backups remain dependent on them.
 
-### 9.2. Rotation không nhất thiết phải mã hóa lại mọi terabyte ngay lập tức
+### 9.2. Rotation does not require re-encrypting every terabyte immediately
 
-Với envelope encryption, có thể **rewrap DEK** từ KEK cũ sang KEK mới mà không cần giải mã/re-encrypt toàn bộ backup payload, nếu platform hỗ trợ và protocol cho phép. Nhưng thao tác rewrap cần kiểm soát:
+With envelope encryption, you can **rewrap DEKs** from the old KEK to the new KEK without decrypting/re-encrypting entire backup payloads, provided the platform and protocol support it. Rewrapping still requires controls:
 
-- Wrapped DEK hiện tại đúng và thuộc backup ID/tenant tương ứng;
-- KEK mới đã sẵn sàng và restore test thành công;
-- Manifest được cập nhật atomically/phiên bản hóa;
-- Có audit và rollback rewrap an toàn;
-- Bản backup cũ vẫn có một bản restore được chứng minh trước khi hủy wrapper/key cũ.
+- Confirm the current wrapped DEK is valid and matches the backup ID/tenant;
+- Ensure the new KEK is active and restore-tested;
+- Update manifests atomically/with versioning;
+- Maintain audit trails and safe rewrap rollback;
+- Prove older backups remain restorable before retiring old wrappers/keys.
 
-Rewrap không làm thay đổi ciphertext data; nó thay cách bảo vệ DEK. Nếu key compromise có thể đã làm lộ DEK hoặc plaintext, chỉ rewrap không thể “thu hồi” thông tin attacker đã biết. Cần đánh giá **re-encrypt từ nguồn tin cậy**, rotation và incident response.
+Rewrapping does not change the underlying ciphertext; it updates DEK protection. If a key compromise may have leaked DEKs or plaintext, rewrapping alone cannot "revoke" knowledge attackers already gained. Evaluate **re-encrypting from a clean source**, rotation, and incident response.
 
-### 9.3. Không xóa KEK cũ chỉ vì đã tạo KEK mới
+### 9.3. Never delete an old KEK just because a new KEK was created
 
-Nếu backup ngày trước lưu DEK được wrap bởi K1, restore vẫn cần K1 hoặc một bản DEK đã được rewrap đúng sang K2. **Key destruction không thể hoàn tác**. Hủy K1 trước khi xác minh toàn bộ backup retention có thể khiến dữ liệu không thể khôi phục.
+If last month's backup holds a DEK wrapped by K1, restores still require K1 or a properly rewrapped DEK under K2. **Key destruction is irreversible.** Destroying K1 before checking all retained backups can permanently destroy data recoverability.
 
-### 9.4. Recovery khi KMS/HSM mất khả dụng
+### 9.4. Recovery during KMS/HSM outages
 
-Runbook phải mô tả:
+Runbooks must address:
 
-- KMS region/account outage: có key replica/DR được thiết kế và policy rõ không?
-- HSM appliance hỏng: backup key material/cluster quorum theo vendor và kiểm soát dual control ra sao?
-- Principal/role bị xóa: ai có quyền khôi phục identity/policy?
-- KEK bị disable do false positive: quy trình phê duyệt re-enable thế nào?
-- Key compromise thật: cách tạo key mới, re-encrypt/re-wrap, đánh giá backup bị lộ và rotate credential ra sao?
+- KMS region/account outage: are key replicas/DR configured with clear policies?
+- HSM appliance failure: how are vendor key backups/cluster quorums managed under dual control?
+- Deleted principal/role: who can restore identities/policies?
+- KEK disabled due to false positive: what is the approval workflow to re-enable?
+- Genuine key compromise: how to provision new keys, re-encrypt/rewrap, assess exposed backups, and rotate credentials?
 
-**Không giữ plaintext KEK trong file offline chung với backup** chỉ để “phòng KMS chết”. Recovery material cần được quản lý bằng quy trình riêng, tách quyền, dual control, kiểm tra định kỳ và audit.
+**Never store plaintext KEKs in offline files alongside backups** "in case KMS dies." Key recovery material requires dedicated procedures, separated permissions, dual control, periodic drills, and auditing.
 
-## 10. Rotation của password hashing policy không giống rotation của backup key
+## 10. Password hashing policy rotation is not backup key rotation
 
-Hai vòng đời thường bị gộp nhầm:
+Two distinct lifecycles are often conflated:
 
-| Thao tác | Đối tượng | Cách xử lý |
+| Operation | Target | How it works |
 | --- | --- | --- |
-| **Rotate KEK** | Khóa mã hóa DEK của backup | KMS rotation/rewrap/re-encrypt; bảo đảm backup lịch sử vẫn restore |
-| **Rotate DEK** | Khóa dữ liệu của từng backup object/scope | Sinh DEK mới cho backup mới hoặc re-encrypt theo policy |
-| **Rotate pepper** | Secret tham gia password verification | Scheme/version, rehash-on-login hoặc reset, key access |
-| **Upgrade Argon2id cost** | Work factor của password verifier | Verify hash cũ theo stored params, rehash sau MATCH |
-| **Rotate TLS certificate** | Kênh truyền backup/DB | Certificate lifecycle, trust, rollout |
+| **Rotate KEK** | Key wrapping backup DEKs | KMS rotation/rewrap/re-encrypt; preserve historical restore capability |
+| **Rotate DEK** | Data key per backup object/scope | Generate fresh DEKs for new backups or re-encrypt per policy |
+| **Rotate pepper** | Secret used in password verification | Scheme/versioning, rehash-on-login or reset, key access |
+| **Upgrade Argon2id cost** | Work factor of password verifiers | Verify old hash under stored params, rehash after MATCH |
+| **Rotate TLS certificate** | Backup/DB transport channel | Certificate lifecycle, trust stores, rollout |
 
-Thay KEK không nâng cost Argon2id. Tăng cost Argon2id không bảo vệ file backup bị tải xuống. Đổi pepper không tự mã hóa backup. **Mỗi lớp phải có mục tiêu và kiểm thử riêng.**
+Rotating KEKs does not raise Argon2id costs. Raising Argon2id costs does not protect downloaded backup files. Rotating peppers does not encrypt backups. **Each layer requires independent goals and testing.**
 
-## 11. Encryption in transit và bảo vệ pipeline backup
+## 11. Encryption in transit and protecting backup pipelines
 
-Backup encryption at rest không bảo vệ được dữ liệu khi đang truyền nếu pipeline gửi file plaintext qua mạng. Sử dụng **TLS** hoặc kênh truyền được phê duyệt giữa:
+Backup encryption at rest does not protect data in flight if pipelines transmit plaintext files over the network. Enforce **TLS** or approved encrypted channels between:
 
-- DB/backup agent → backup coordinator;
-- Backup coordinator → object storage;
-- Region chính → region DR;
-- Backup archive → offline/vault storage;
-- Restore storage → isolated restore environment;
-- KMS/HSM client → key management service.
+- DB/backup agent -> backup coordinator;
+- Backup coordinator -> object storage;
+- Primary region -> DR region;
+- Backup archive -> offline/vault storage;
+- Restore storage -> isolated restore environment;
+- KMS/HSM client -> key management service.
 
-### 11.1. Kiểm tra TLS đúng cách
+### 11.1. Proper TLS validation
 
-- Xác minh certificate chain, hostname và trust policy; không tắt certificate verification để “fix lỗi backup”.
-- Không đưa token, credential hoặc secret query parameter vào URL dễ bị log.
-- Dùng workload identity/short-lived credentials nếu platform hỗ trợ.
-- Cấu hình timeout/retry có backoff, tránh tạo nhiều bản export trùng hoặc upload dở dang.
-- Với file lớn, dùng upload multipart theo protocol hỗ trợ; kiểm tra object hoàn tất, checksum và manifest trước khi đánh dấu backup thành công.
+- Verify certificate chains, hostnames, and trust policies; never disable certificate validation to "fix a backup error."
+- Never place tokens, credentials, or secrets in URL query parameters prone to logging.
+- Use workload identities / short-lived credentials when platforms support them.
+- Configure timeouts/retries with backoff to avoid duplicate exports or dangling uploads.
+- For large files, use protocol-supported multipart uploads; verify object completion, checksums, and manifests before marking backups successful.
 
-### 11.2. Backup pipeline không được ghi plaintext ra staging
+### 11.2. Backup pipelines must not spill plaintext to staging
 
-Một lỗi phổ biến là dump DB vào `/tmp/credential.sql`, sau đó mới chạy lệnh mã hóa. Nếu host bị snapshot, malware hoặc người dùng local có quyền đọc, plaintext đã tồn tại. Ưu tiên **streaming encryption**, volume tạm đã mã hóa, quyền thư mục tối thiểu và cleanup có kiểm chứng. Tuy nhiên, streaming vẫn phải xác thực tag/integrity trước khi restore/consume.
+A frequent mistake is dumping the DB to `/tmp/credential.sql` and encrypting it afterward. If the host is snapshotted, infected with malware, or readable by local users, plaintext sits exposed. Prefer **streaming encryption**, encrypted temp volumes, minimal directory permissions, and verified cleanup. Even with streaming, verify tags/integrity before restoring/consuming data.
 
-### 11.3. Các bản sao phụ phải cùng mức bảo vệ
+### 11.3. Secondary copies need identical protection
 
-Nếu pipeline có retry queue, multipart temporary object, failed upload, local spool, DLQ hoặc diagnostic archive, cần policy cho từng nơi. **Không để bản upload lỗi ở bucket staging không mã hóa** trong khi bucket final được bảo vệ tốt.
+If pipelines use retry queues, multipart temp objects, failed uploads, local spools, DLQs, or diagnostic archives, define policies for every location. **Never let failed uploads sit in an unencrypted staging bucket** while the final bucket is well secured.
 
-## 12. Integrity, authenticity và chống rollback backup
+## 12. Integrity, authenticity, and anti-rollback protection
 
-Mã hóa có thể cung cấp authenticity nếu dùng AEAD đúng cách, nhưng hệ thống còn phải bảo vệ **manifest, thứ tự backup, chuỗi incremental và nguồn gốc**.
+AEAD encryption provides payload authenticity when used properly, yet systems must also protect **manifests, backup ordering, incremental chains, and provenance**.
 
-### 12.1. Kiểm tra manifest và sequence
+### 12.1. Verifying manifests and sequences
 
-Manifest nên gắn:
+Manifests should record:
 
-- Backup ID duy nhất;
+- Unique backup ID;
 - Database/tenant/scope;
-- Timestamp và **sequence/LSN** phù hợp với DB;
-- Schema version và backup format version;
+- Timestamp and database-authoritative **sequence/LSN**;
+- Schema version and backup format version;
 - Cipher/algorithm, nonce, tag;
-- Wrapped DEK và KMS key reference;
-- Checksum/chunk metadata;
-- Base backup ID cho incremental/differential;
-- Tình trạng hoàn tất và nguồn tạo.
+- Wrapped DEK and KMS key reference;
+- Checksums/chunk metadata;
+- Base backup ID for incrementals/differentials;
+- Completion status and originating source.
 
-Không chỉ dựa timestamp do host cung cấp vì clock skew hoặc thao túng. Sequence/LSN do database/backup system có authority cung cấp giúp chứng minh thứ tự hơn.
+Do not rely solely on host timestamps due to clock skew or manipulation. Database/backup-authoritative sequences/LSNs establish stronger ordering proof.
 
-### 12.2. Chống tráo file và rollback
+### 12.2. Preventing file swapping and rollback
 
-Một backup hợp lệ về tag vẫn có thể là **backup cũ**. AEAD xác thực nội dung nhưng không tự chứng minh đây là snapshot mới nhất cần phục hồi. Cần:
+A backup with a valid AEAD tag may still be an **old backup**. AEAD authenticates contents, not whether a snapshot is the latest one intended for recovery. You need:
 
-- Signed/MACed manifest hoặc metadata được xác thực bởi backup control plane;
-- Catalog lưu sequence/retention và audit ngoài storage domain nếu threat model yêu cầu;
-- Kiểm tra chain base/incremental và không trộn file của các tenant/database khác;
-- Quy trình xác nhận **mốc restore** với owner trước khi promote;
-- Sau restore, reconcile password changes, credential epoch, revoked sessions và reset-token state từ nguồn tin cậy.
+- Signed/MACed manifests or metadata authenticated by the backup control plane;
+- Catalogs storing sequences/retention and audits outside the storage domain if the threat model demands;
+- Verification of base/incremental chains and prevention of cross-tenant/cross-DB file mixing;
+- Procedures confirming the **recovery point** with owners prior to promotion;
+- Post-restore reconciliation of password changes, credential epochs, revoked sessions, and reset-token state from trusted sources.
 
-### 12.3. Hash/checksum không phải lúc nào cũng chứng minh nguồn gốc
+### 12.3. Hashes/checksums alone do not prove origin
 
-Checksum SHA-256 có thể phát hiện hỏng ngẫu nhiên nếu giá trị kỳ vọng được bảo vệ, nhưng attacker có quyền sửa cả file và checksum có thể tính lại. Để chống sửa trái phép, dùng **AEAD tag, MAC hoặc chữ ký** và bảo vệ khóa/manifest riêng.
+SHA-256 checksums detect accidental corruption if the expected digest is protected, yet attackers able to edit both file and checksum can recompute it. To prevent tampering, use **AEAD tags, MACs, or signatures** with independently protected keys/manifests.
 
-## 13. Immutable, offline và cross-account copies
+## 13. Immutable, offline, and cross-account copies
 
-Encryption là một lớp; backup còn cần chống **xóa hoặc sửa** do ransomware, tài khoản admin bị chiếm hay thao tác nhầm.
+Encryption is one layer; backups also require protection against **deletion or tampering** by ransomware, compromised admins, or human mistakes.
 
 ### 13.1. Immutable/WORM storage
 
-- Object lock/WORM hoặc immutable retention ngăn xóa/sửa trước hạn theo policy.
-- Backup writer không nên có quyền rút ngắn retention hoặc xóa object đã ghi.
-- Storage admin và KMS admin nên tách vai trò.
-- Retention cần đủ dài để phát hiện corruption/compromise nhưng không giữ dữ liệu lâu hơn nghĩa vụ cần thiết.
-- Có quy trình legal hold/retention exception với audit.
+- Object Lock / WORM or immutable retention prevents deletion/modification before policy expiry.
+- Backup writers should not hold rights to shorten retention or delete written objects.
+- Storage admins and KMS admins should be separate roles.
+- Retention should be long enough to catch corruption/compromise without retaining data past obligations.
+- Maintain audited workflows for legal holds and retention exceptions.
 
-### 13.2. Offline hoặc logically isolated copy
+### 13.2. Offline or logically isolated copies
 
-Một bản sao offline/air-gapped hoặc account/project khác giúp chống kẻ tấn công kiểm soát môi trường production và xóa mọi backup online. Cần kiểm soát:
+Offline/air-gapped copies or separate accounts/projects defend against attackers compromising production and wiping online backups. Enforce:
 
-- Tài khoản lưu trữ riêng, không dùng chung admin credentials với production;
-- Credential truy cập ngắn hạn và approval cho restore;
-- Kiểm kê bản sao, checksum/manifest và thời gian đồng bộ;
-- Test restore định kỳ từ bản sao thực sự độc lập, không chỉ bản online gần nhất;
-- Bảo vệ KEK/DR key trong một miền quản trị khác nhưng vẫn có khả năng khôi phục.
+- Separate storage accounts sharing no admin credentials with production;
+- Short-lived access credentials and approvals for restores;
+- Copy inventories, checksum/manifest checks, and sync timestamps;
+- Periodic restore tests from genuinely independent copies, not just the latest online copy;
+- KEK/DR keys protected in a distinct administrative domain while remaining recoverable.
 
-### 13.3. Immutable không có nghĩa luôn đúng
+### 13.3. Immutability does not mean data is clean
 
-Backup immutable có thể lưu một bản đã bị attacker sửa **trước thời điểm backup**, hoặc lưu dữ liệu đã bị hỏng. Cần phát hiện bất thường, kiểm tra integrity, malware/ransomware indicators và có nhiều điểm phục hồi theo thời gian. **Một bản sao bất biến của dữ liệu đã bị compromise vẫn là dữ liệu compromise.**
+An immutable backup may preserve data altered by attackers **prior to backup time**, or already-corrupted data. Maintain anomaly detection, integrity checks, malware/ransomware indicators, and multiple historical recovery points. **An immutable copy of compromised data is still compromised data.**
 
-## 14. Quyền đọc, retention và data minimization
+## 14. Read permissions, retention, and data minimization
 
 ### 14.1. Least privilege
 
-Không phải mọi DBA, developer hoặc support engineer đều cần tải backup credential DB về máy cá nhân. Phân quyền:
+Not every DBA, developer, or support engineer needs to download credential DB backups to personal laptops. Separate permissions for:
 
-- Ai được **tạo** backup;
-- Ai được liệt kê metadata;
-- Ai được tải ciphertext;
-- Ai được yêu cầu KMS unwrap/decrypt;
-- Ai được restore vào môi trường cô lập;
-- Ai được promote restore thành production;
-- Ai được xóa/hủy theo retention;
-- Ai được đọc audit.
+- Who can **create** backups;
+- Who can list metadata;
+- Who can download ciphertext;
+- Who can request KMS unwrap/decrypt;
+- Who can restore into isolated environments;
+- Who can promote restores to production;
+- Who can delete/expire per retention;
+- Who can read audits.
 
-Các thao tác nhạy cảm nên có **approval/dual control** theo mức độ rủi ro, đặc biệt restore credential data và key destruction.
+Sensitive actions should require **approval/dual control** based on risk, especially restoring credential data and destroying keys.
 
-### 14.2. Retention hợp lý
+### 14.2. Sensible retention
 
-Giữ backup vô thời hạn làm tăng lượng verifier lịch sử có thể bị dò offline nếu bị lộ. Xóa quá sớm lại làm mất khả năng phục hồi/đáp ứng nghĩa vụ. Chính sách cần:
+Keeping backups forever expands the pool of historical verifiers exposed to offline guessing if leaked. Deleting too early destroys recoverability/compliance. Policies must cover:
 
 - Full/incremental/WAL retention;
-- Password history retention riêng;
-- Backup immutability/legal hold;
-- Expiration của object staging và failed uploads;
-- KMS key retention tương ứng với backup còn cần restore;
-- Xử lý secure deletion theo khả năng storage và chính sách;
-- Quy trình xác nhận backup hết hạn không còn bị giữ ở replication/versioning/archive.
+- Separate password history retention;
+- Backup immutability/legal holds;
+- Expiration of staging objects and failed uploads;
+- KMS key retention aligned with restorable backups;
+- Secure deletion aligned with storage capabilities and policy;
+- Verification that expired backups do not linger in replication/versioning/archives.
 
-### 14.3. Data minimization trước backup
+### 14.3. Data minimization prior to backup
 
-Nếu một cột debug/export không cần phục hồi, đừng mặc định đưa nó vào mọi archive. Tuy nhiên **không loại password verifier hoặc credential state thiết yếu** rồi giả định hệ thống có thể đăng nhập sau restore. Thiết kế restore phải biết dữ liệu nào bắt buộc, dữ liệu nào có thể tái tạo an toàn.
+If debug/export columns aren't needed for recovery, avoid sweeping them into every archive by default. However, **never strip essential password verifiers or credential state** and assume users can log in after restore. Restore designs must explicitly define mandatory fields versus safely regenerable data.
 
-## 15. Quy trình tạo backup được mã hóa
+## 15. Encrypted backup creation workflow
 
-Một quy trình tham khảo:
+A reference workflow:
 
-1. Xác định **backup scope**, database, tenant, schema version, point-in-time/LSN và retention.
-2. Xác thực workload identity và quyền đọc dữ liệu; dùng snapshot/backup API nhất quán của DB.
-3. Yêu cầu KMS tạo DEK hoặc wrap DEK theo KEK được phê duyệt.
-4. Stream dữ liệu qua **AEAD encryption**; gắn AAD với backup ID, scope, schema version và sequence.
-5. Upload ciphertext, wrapped DEK và manifest tới storage được mã hóa/immutable.
-6. Kiểm tra completion, checksum/tag, sequence và catalog record.
-7. Ghi audit **không chứa password, verifier, plaintext DEK hoặc key material**.
-8. Cleanup staging/temp file và key buffer theo khả năng runtime; xác minh không còn object upload lỗi chưa bảo vệ.
-9. Đưa backup vào inventory/retention và chạy kiểm tra restore theo lịch.
+1. Define **backup scope**, database, tenant, schema version, point-in-time/LSN, and retention.
+2. Authenticate workload identity and DB read permissions; invoke the DB's consistent snapshot/backup API.
+3. Request KMS to generate a DEK or wrap a DEK under an approved KEK.
+4. Stream data through **AEAD encryption**; bind AAD to backup ID, scope, schema version, and sequence.
+5. Upload ciphertext, wrapped DEK, and manifest to encrypted/immutable storage.
+6. Verify completion, checksums/tags, sequence, and catalog records.
+7. Write audit entries **excluding passwords, verifiers, plaintext DEKs, or key material**.
+8. Clean up staging/temp files and key buffers per runtime capability; verify no unprotected failed-upload objects remain.
+9. Register the backup in inventory/retention and schedule restore validation.
 
-### 15.1. Pseudocode minh họa
+### 15.1. Illustrative pseudocode
 
 ```text
-PSEUDOCODE — không phải lệnh backup production:
+PSEUDOCODE — not a production backup command:
 
 backup = database.consistent_snapshot(scope="credential-store")
 metadata = {
@@ -497,311 +497,311 @@ audit.record("backup.completed", safe_metadata_only)
 cleanup_plaintext_staging_and_key_buffers_best_effort()
 ```
 
-**Không copy pseudocode này vào production như một crypto implementation.** Cần API cụ thể của DB/KMS/storage, kiểm soát nonce uniqueness, chunk sequencing, tag verification, manifest signing, crash consistency và key lifecycle. Dùng managed backup encryption nếu đáp ứng threat model.
+**Do not copy this pseudocode into production as a crypto implementation.** Real implementations require concrete DB/KMS/storage APIs, nonce-uniqueness guarantees, chunk sequencing, tag verification, manifest signing, crash consistency, and key lifecycles. Use managed backup encryption if it satisfies your threat model.
 
-## 16. Khôi phục backup an toàn
+## 16. Secure backup recovery
 
-Restore là thao tác có quyền cao. Không nên cho operator giải mã một bản backup trực tiếp vào production chỉ vì decrypt thành công.
+Restores are high-privilege operations. Never let operators decrypt backups straight into production merely because decryption succeeded.
 
-### 16.1. Các bước restore
+### 16.1. Restore steps
 
-1. **Phê duyệt:** xác định incident/change, backup ID, tenant/database, point-in-time, người yêu cầu và người phê duyệt.
-2. **Chọn nguồn:** kiểm tra manifest, sequence, chain incremental, nguồn gốc và integrity.
-3. **Xác minh key:** key ID/version còn khả dụng; workload restore có đúng quyền unwrap.
-4. **Cô lập:** restore vào environment/network tách biệt, không public login và không kết nối email/SMS provider thật.
-5. **Giải mã:** xác minh AEAD tag/manifest trước khi sử dụng plaintext.
-6. **Kiểm tra DB:** schema, migration version, referential integrity, row counts và application consistency.
-7. **Đánh giá credential:** current verifier format/cost, password history, MFA/recovery state, credential epoch và reset/revocation sau mốc backup.
-8. **Reconcile:** áp lại các thay đổi credential/security state không được phép lùi, hoặc yêu cầu recovery/reset khi không thể chứng minh trạng thái hiện hành.
-9. **Kiểm thử ứng dụng:** login giả, MFA, session, password reset, key availability, audit và các luồng quan trọng.
-10. **Promote có kiểm soát:** chỉ chuyển traffic sau sign-off, monitoring và kế hoạch rollback.
-11. **Cleanup:** xóa/expire dữ liệu restore tạm, thu hồi role/temporary key access, ghi audit và đóng incident/change.
+1. **Approval:** confirm incident/change, backup ID, tenant/database, point-in-time, requester, and approver.
+2. **Source selection:** verify manifest, sequence, incremental chain, provenance, and integrity.
+3. **Key verification:** confirm key ID/version availability and restore workload unwrap permissions.
+4. **Isolation:** restore into a segregated environment/network with no public login and no live email/SMS providers.
+5. **Decryption:** verify AEAD tag/manifest before using any plaintext.
+6. **DB checks:** schema, migration version, referential integrity, row counts, and application consistency.
+7. **Credential checks:** current verifier formats/costs, password history, MFA/recovery state, credential epochs, and post-backup resets/revocations.
+8. **Reconciliation:** reapply non-rollbackable credential/security state changes, or require recovery/reset when current state cannot be proven.
+9. **Application tests:** synthetic login, MFA, session, password reset, key availability, auditing, and critical flows.
+10. **Controlled promotion:** shift traffic only after sign-off, monitoring readiness, and rollback plans.
+11. **Cleanup:** delete/expire temporary restored data, revoke temporary roles/key access, finalize audits, and close the incident/change.
 
-### 16.2. Không để restore gửi email/reset thật
+### 16.2. Prevent restores from sending real emails/resets
 
-Trong restore test, hệ thống có thể chứa user thật, reset token chưa hết hạn, MFA state hoặc notification outbox. Nếu môi trường test kết nối production SMTP/SMS/webhook, nó có thể gửi thông báo giả hoặc làm reset token có hiệu lực ngoài dự kiến. **Tắt side effects**, dùng sink giả và cách ly mạng cho đến khi xác minh xong.
+Restored test environments may hold real user records, unexpired reset tokens, MFA state, or notification outboxes. If connected to production SMTP/SMS/webhooks, the environment can send spurious notices or activate unintended reset tokens. **Disable side effects**, use fake sinks, and isolate networks until verification concludes.
 
-### 16.3. Restore không được hồi sinh credential đã bị thu hồi
+### 16.3. Restores must not resurrect revoked credentials
 
-Ví dụ:
+Example:
 
-- Backup tại T1 lưu password P1 và `credential_epoch=5`.
-- Người dùng reset sang P2 ở T2; hệ thống tăng epoch lên 6 và thu hồi session cũ.
-- Sự cố ở T3 khiến DB được restore về T1.
+- Backup at T1 holds password P1 and `credential_epoch=5`.
+- User resets to P2 at T2; system increments epoch to 6 and revokes old sessions.
+- An incident at T3 forces DB restore back to T1.
 
-Nếu ứng dụng dùng ngay DB đã restore, **P1 có thể trở lại hợp lệ** và session/revocation state có thể lùi. Đây là lỗi rollback security state, dù backup hoàn toàn hợp lệ và decrypt đúng.
+If the app immediately uses the restored DB, **P1 could become valid again** and session/revocation state could regress. This is a security-state rollback flaw, even though the backup itself was intact and decrypted cleanly.
 
-Giải pháp cần một nguồn trạng thái tin cậy hơn snapshot cũ: transaction/event ledger được bảo vệ, identity/security control plane, revocation registry hoặc quy trình buộc reset/re-authentication cho phạm vi bị ảnh hưởng. Không có nguồn mới hơn thì không thể giả định biết chính xác mọi credential change sau T1; phải xử lý theo **fail-safe recovery policy**.
+Addressing this requires a state source more authoritative than the old snapshot: a protected transaction/event ledger, identity/security control plane, revocation registry, or forced reset/re-authentication for the affected scope. Without a fresher source, you cannot assume knowledge of post-T1 credential changes; follow a **fail-safe recovery policy**.
 
-## 17. RPO, RTO và khả năng giải mã backup lịch sử
+## 17. RPO, RTO, and historical backup decryptability
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu theo thời gian có thể chấp nhận, ví dụ khôi phục tới mốc gần nhất trong giới hạn được định nghĩa.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để dịch vụ trở lại hoạt động.
-- **Restore success rate:** tỷ lệ các lần diễn tập restore hoàn thành đúng yêu cầu.
-- **Key recovery readiness:** khả năng lấy được key/permission cần thiết trong điều kiện disaster, không chỉ trong giờ làm việc bình thường.
+- **RPO (Recovery Point Objective):** acceptable data loss measured in time, i.e., recovering within a defined boundary of recent state.
+- **RTO (Recovery Time Objective):** target duration to restore service operations.
+- **Restore success rate:** percentage of restore drills meeting all requirements.
+- **Key recovery readiness:** ability to retrieve required keys/permissions during an actual disaster, not only during normal business hours.
 
-### 17.1. Backup có mã hóa nhưng không có key = không khôi phục được
+### 17.1. Encrypted backup without keys = unrecoverable
 
-Nếu KEK bị xóa hoặc không còn quyền unwrap, ciphertext có thể vẫn nguyên vẹn nhưng **không thể restore**. Kế hoạch backup phải lưu metadata key ID/version, chủ sở hữu, vùng, recovery dependency và thời gian retention.
+If a KEK is deleted or unwrap permissions are lost, ciphertext may remain intact yet **impossible to restore**. Backup plans must track key ID/version metadata, owners, regions, recovery dependencies, and retention windows.
 
-### 17.2. RPO không chỉ phụ thuộc tần suất backup
+### 17.2. RPO depends on more than backup frequency
 
-Nếu full backup mỗi đêm và WAL archive liên tục, RPO có thể tốt hơn full backup-only, nhưng chỉ khi WAL được lưu **đầy đủ, nhất quán, mã hóa và có thể replay**. Nếu thiếu một segment, PITR tới một số mốc có thể không thực hiện được.
+Nightly full backups plus continuous WAL archiving can beat full-backup-only RPO, but only if WAL segments are stored **completely, consistently, encrypted, and replayable**. Missing one segment can make certain PITR targets unreachable.
 
-### 17.3. RTO có thể bị chi phối bởi KMS và key approval
+### 17.3. RTO can be gated by KMS and key approvals
 
-Trong disaster, quy trình dual control hoặc người giữ recovery role có thể không sẵn sàng. Cần diễn tập:
+During a disaster, dual-control approvers or recovery-role custodians may be unavailable. Drill:
 
-- Người được phân quyền có thể truy cập KMS trong DR region;
-- Policy/identity có thể khôi phục nếu production identity provider lỗi;
-- KMS rate limits/quotas đủ cho số backup cần unwrap;
-- Thời gian rehydrate object, decrypt, restore DB và replay WAL;
-- Kiểm tra tính toàn vẹn và reconcile credential state.
+- Whether authorized staff can reach KMS in the DR region;
+- Whether policies/identities recover if the production IdP is down;
+- Whether KMS rate limits/quotas support unwrapping all needed backups;
+- Total time to rehydrate objects, decrypt, restore DBs, and replay WALs;
+- Integrity verification and credential state reconciliation time.
 
-**Đừng chỉ đo thời gian tải file** rồi tuyên bố RTO đạt.
+**Never measure file download time alone** and declare RTO met.
 
-## 18. Incident response khi backup hoặc key bị lộ
+## 18. Incident response when backups or keys are exposed
 
-### 18.1. Phân loại sự cố
+### 18.1. Incident classification
 
-| Tình huống | Ý nghĩa | Hành động trọng tâm |
+| Scenario | Implication | Core response |
 | --- | --- | --- |
-| Chỉ lộ ciphertext, key được bảo vệ và AEAD đúng | Có rủi ro metadata/retention; plaintext chưa được chứng minh lộ | Thu hồi quyền storage, điều tra access, xác nhận key/audit |
-| Lộ ciphertext + wrapped DEK nhưng KEK chưa bị truy cập | Attacker cần thêm key authority | Điều tra KMS permissions/logs, hạn chế principal |
-| Principal trái phép gọi KMS decrypt/unwrap | Có khả năng DEK/plaintext đã lộ | Disable/revoke principal, điều tra scope/backup/time |
-| Lộ plaintext DB backup | Verifier và PII có thể bị trích xuất | Incident credential data, đánh giá offline cracking/reuse |
-| Lộ KEK/key material | Có thể giải mã nhiều backup được wrap bằng key | Key compromise response, rewrap/re-encrypt, đánh giá backup lịch sử |
-| Lộ backup cũ chứa SHA-1/MD5/low-cost verifier | Rủi ro dò offline cao | Đánh giá reset/rotate credentials và reuse ở dịch vụ khác |
-| Backup bị xóa/sửa/ransomware | Mất tính sẵn sàng hoặc integrity | Chuyển sang immutable/offline copy, xác minh manifest |
+| Ciphertext-only exposure, keys protected, AEAD sound | Metadata/retention risk; plaintext exposure unproven | Revoke storage access, audit access, verify key/audits |
+| Ciphertext + wrapped DEK exposed, KEK untouched | Attacker still needs key authority | Inspect KMS permissions/logs, restrict principals |
+| Unauthorized principal called KMS decrypt/unwrap | DEK/plaintext potentially exposed | Disable/revoke principal, investigate scope/backups/time |
+| Plaintext DB backup exposed | Verifiers and PII may be extracted | Credential data incident; assess offline cracking/reuse |
+| KEK/key material exposed | Multiple backups wrapped by that key may be decryptable | Key compromise response, rewrap/re-encrypt, audit historical backups |
+| Old backup with SHA-1/MD5/low-cost verifiers exposed | High offline cracking risk | Evaluate credential resets/rotations and cross-service reuse |
+| Backups deleted/tampered/ransomware | Loss of availability or integrity | Switch to immutable/offline copies, verify manifests |
 
-### 18.2. Checklist ứng phó
+### 18.2. Response checklist
 
-1. Bảo toàn audit logs, backup catalog, KMS key-use events và identity events.
-2. Xác định **backup IDs, schema/data scope, thời gian, tenant, key versions và principals** bị ảnh hưởng.
-3. Thu hồi access/storage credentials và KMS permissions nghi bị lạm dụng; tránh disable key một cách thiếu kế hoạch làm mất khả năng restore hợp lệ.
-4. Đánh giá ciphertext-only hay plaintext/DEK/KEK thực sự bị lộ; không tự kết luận an toàn chỉ vì object có tên `encrypted`.
-5. Đánh giá password verifier algorithms/costs trong snapshot, số account và password reuse risk.
-6. Xem xét yêu cầu reset password, rotate pepper, revoke sessions/refresh tokens và thông báo theo mức độ ảnh hưởng.
-7. Tạo backup mới bằng key/policy sạch từ nguồn tin cậy; test restore trước khi retire key cũ.
-8. Rà soát staging, logs, ETL, DLQ, exports và bản sao phụ; xóa/expire theo incident/legal policy.
-9. Ghi lại quyết định, evidence, owner, recovery result và lessons learned.
+1. Preserve audit logs, backup catalogs, KMS key-use events, and identity events.
+2. Identify affected **backup IDs, schemas/data scopes, timestamps, tenants, key versions, and principals**.
+3. Revoke compromised access/storage credentials and KMS permissions; avoid knee-jerk key deletion that breaks legitimate restores.
+4. Determine whether exposure was ciphertext-only or genuine plaintext/DEK/KEK compromise; never assume safety just because an object is named `encrypted`.
+5. Evaluate password verifier algorithms/costs in the snapshot, affected account counts, and password reuse risks.
+6. Assess forcing password resets, rotating peppers, revoking sessions/refresh tokens, and notifications based on impact.
+7. Create clean new backups using fresh keys/policies from a trusted source; verify restore before retiring old keys.
+8. Audit staging, logs, ETLs, DLQs, exports, and secondary copies; delete/expire per incident/legal policy.
+9. Document decisions, evidence, owners, recovery outcomes, and lessons learned.
 
-**Rotate key không thu hồi thông tin attacker đã giải mã trước đó.** Nếu plaintext backup đã bị lấy, re-encrypt bản hiện tại không làm password verifier cũ biến mất khỏi tay đối phương; cần đánh giá credential response riêng.
+**Rotating keys does not revoke information attackers already decrypted.** If plaintext backups were stolen, re-encrypting current backups does not remove old password verifiers from an adversary's hands; handle credential remediation separately.
 
-## 19. Kiểm thử và diễn tập backup encryption
+## 19. Testing and drilling backup encryption
 
 ### 19.1. Test matrix
 
-| Kịch bản | Kết quả mong muốn |
+| Scenario | Expected outcome |
 | --- | --- |
-| Backup writer tạo full backup | Ciphertext được lưu, manifest hợp lệ, key được wrap |
-| Backup writer không có KMS permission | Fail an toàn; không ghi plaintext fallback |
-| Object bị sửa một byte | AEAD tag/integrity check thất bại |
-| Sai nonce/tag/AAD | Restore bị từ chối trước khi dùng plaintext |
-| Tráo backup giữa tenant | AAD/manifest binding phát hiện sai scope |
-| Restore dùng key version cũ còn hợp lệ | Giải mã/restore thành công trong isolated environment |
-| KEK bị disable | Restore báo lỗi rõ; quy trình recovery/approval được kích hoạt |
-| KEK bị destroy quá sớm | Readiness test phải phát hiện trước khi production key destruction |
-| Multipart upload bị gián đoạn | Object incomplete không được đánh dấu backup completed |
-| WAL thiếu segment | PITR dừng ở mốc hợp lệ, không tuyên bố restore tới target sai |
-| Backup chứa hash legacy | Inventory ghi nhận format/cost, dữ liệu vẫn được bảo vệ mã hóa |
-| Restore DB snapshot cũ hơn password reset | Reconcile epoch/revocation; không hồi sinh password/session cũ |
-| Restore test có outbox/reset token | Không gửi notification/reset side effect thật |
-| Backup object bị xóa bởi admin | Immutable retention hoặc offline copy bảo vệ |
-| Key-use từ principal lạ | Audit/alert và incident workflow được kích hoạt |
-| Backup hết retention | Lifecycle cleanup và key retention được xử lý nhất quán |
+| Backup writer creates full backup | Ciphertext stored, manifest valid, key wrapped |
+| Backup writer lacks KMS permission | Fails safely; never falls back to plaintext |
+| One byte tampered in object | AEAD tag/integrity check fails |
+| Wrong nonce/tag/AAD | Restore rejected before consuming plaintext |
+| Cross-tenant backup swap | AAD/manifest binding catches scope mismatch |
+| Restore with valid legacy key version | Decrypt/restore succeeds in isolated environment |
+| Disabled KEK | Clear restore error; recovery/approval flow triggered |
+| Premature KEK destruction | Readiness checks catch dependency before production key deletion |
+| Interrupted multipart upload | Incomplete object never marked backup completed |
+| Missing WAL segment | PITR stops at valid point; never claims wrong target achieved |
+| Backup contains legacy hashes | Inventory notes formats/costs; data remains encrypted |
+| Restored DB snapshot older than password reset | Epoch/revocations reconciled; old passwords/sessions not resurrected |
+| Restore test with outbox/reset tokens | Zero real notifications/reset side effects fired |
+| Admin attempts backup object deletion | Protected by immutable retention or offline copy |
+| Key usage by unfamiliar principal | Audits/alerts and incident workflow trigger |
+| Backup past retention | Lifecycle cleanup and key retention handled consistently |
 
-### 19.2. Restore drill định kỳ
+### 19.2. Periodic restore drills
 
-Một chương trình tốt không chỉ tạo backup hằng ngày. Cần **khôi phục thật**:
+A strong program does more than take daily backups. Actually **restore them**:
 
-- Chọn một backup từ storage độc lập/immutable;
-- Lấy key theo đúng quy trình role/approval, không dùng key cá nhân của developer;
-- Restore vào môi trường cách ly;
-- Xác minh tag, manifest, schema, WAL chain, row counts và ứng dụng;
-- Kiểm tra đăng nhập bằng account test, MFA, reset flow và credential epoch;
-- Đo thời gian từ yêu cầu tới dịch vụ usable;
-- Ghi lại những bước manual, key access delays và lỗi chưa tự động hóa;
-- Cleanup dữ liệu restore và temporary permissions.
+- Pick a backup from independent/immutable storage;
+- Obtain keys via formal role/approval flows, not personal developer keys;
+- Restore into an isolated environment;
+- Verify tags, manifests, schemas, WAL chains, row counts, and app integration;
+- Test login with synthetic accounts, MFA, reset flows, and credential epochs;
+- Measure elapsed time from request to usable service;
+- Document manual steps, key-approval delays, and unautomated gaps;
+- Clean up restored data and temporary permissions.
 
-Diễn tập phải bao gồm **backup lịch sử đã dùng KEK cũ**, không chỉ backup mới nhất. Nếu key rotation đã diễn ra nhưng restore drill chỉ dùng backup mới, hệ thống có thể phát hiện quá muộn rằng bản cũ không thể giải mã.
+Drills must include **historical backups encrypted under old KEKs**, not just the latest backup. If key rotation occurred while drills only tested recent backups, you may discover too late that old backups cannot be decrypted.
 
-### 19.3. Kiểm tra khôi phục theo failure domain
+### 19.3. Testing recovery across failure domains
 
-Thử ít nhất các tình huống:
+Test at least these scenarios:
 
-1. Production account bị mất quyền;
+1. Production account access lost;
 2. Primary region/KMS region unavailable;
-3. Object storage account bị khóa hoặc xóa;
-4. Một KEK bị disable;
-5. Credential control plane không sẵn sàng;
-6. Backup catalog hỏng nhưng object còn;
-7. Restore vào environment sạch từ offline copy.
+3. Object storage account locked or deleted;
+4. A KEK disabled;
+5. Credential control plane unavailable;
+6. Backup catalog corrupted while objects remain intact;
+7. Restore into a clean environment from offline copies.
 
-Không cần thử phá hủy production để kiểm chứng. Dùng môi trường DR/test, key và dataset giả được kiểm soát.
+You do not need to destroy production to test these. Use controlled DR/test environments, keys, and synthetic datasets.
 
-## 20. Các lỗi thiết kế thường gặp
+## 20. Common design mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Correct approach |
 | --- | --- | --- |
-| Nghĩ Argon2id là đủ nên không mã hóa backup | Kẻ lấy DB backup vẫn dò offline | Dùng KDF mạnh **và** backup encryption |
-| Nghĩ backup AES-256 làm password storage an toàn | DB live/verifier export khác vẫn có thể lộ | Password KDF riêng + backup controls |
-| Lưu KEK cạnh ciphertext trong bucket | Ai đọc backup có thể lấy cả khóa | KMS/HSM, tách domain và quyền |
-| Hard-code DEK trong script | Secret bị commit/log/copy | Generate/wrap qua key management |
-| Tái sử dụng nonce GCM | Phá confidentiality/integrity | Nonce lifecycle đúng, dùng thư viện/platform đã kiểm chứng |
-| Chấp nhận plaintext trước khi xác thực AEAD tag | Dữ liệu giả mạo có thể được xử lý | Chỉ consume sau authentication thành công |
-| Mã hóa full backup nhưng bỏ WAL/export | Verifier thay đổi vẫn lộ ở nơi phụ | Inventory mọi bản sao và log |
-| Chỉ checksum SHA-256 không có trust anchor | Attacker có thể sửa cả file lẫn checksum | AEAD/MAC/signature + protected manifest |
-| Dùng cùng principal đọc storage và KMS decrypt | Chiếm một role có thể lấy plaintext | Separation of duties, least privilege |
-| Xóa KEK cũ ngay sau rotation | Backup lịch sử không giải mã được | Rewrap/re-encrypt + restore test trước destroy |
-| Rewrap khi key đã compromise mà không điều tra | Không thu hồi thông tin đã lộ | Incident response, re-encrypt từ nguồn sạch |
-| Restore trực tiếp production để thử | Side effects, reset/session và notification sai | Isolated restore, sink giả, sign-off |
-| Restore snapshot cũ mà không reconcile epoch | Password cũ/session đã revoke sống lại | Reconcile security state hoặc recovery/reset |
-| Giữ backup vô thời hạn | Tăng lượng verifier và PII có thể lộ | Retention/legal hold có owner |
-| Tải backup production về laptop dev | Tạo bản sao khó kiểm soát | Test data giả, restore workspace cô lập |
-| Log plaintext DEK/credential verifier | Tạo secret archive ngoài policy | Safe audit metadata, redact tại nguồn |
-| Coi upload thành công là backup usable | Object/manifest/WAL/key có thể thiếu | Verify completion và restore drill |
-| Chỉ test backup mới sau key rotation | Backup cũ có thể mất khả năng restore | Test nhiều key version/lịch sử |
+| Thinking Argon2id alone makes backup encryption unnecessary | DB backup thieves still crack offline | Use both strong KDFs **and** backup encryption |
+| Thinking AES-256 backups make password storage safe | Live DB or other verifier exports can still leak | Dedicated password KDF + backup controls |
+| Storing KEKs in the same bucket as ciphertext | Anyone reading backups grabs the key too | KMS/HSM, separate domains and permissions |
+| Hard-coding DEKs in scripts | Secrets get committed/logged/copied | Generate/wrap through key management |
+| Reusing GCM nonces | Breaks confidentiality/integrity | Proper nonce lifecycle, vetted libraries/platforms |
+| Accepting plaintext before AEAD tag verification | Forged data may be processed | Consume only after authentication succeeds |
+| Encrypting full backups while ignoring WALs/exports | Updated verifiers leak through secondary paths | Inventory all copies and logs |
+| SHA-256 checksums without a trust anchor | Attackers alter both files and checksums | AEAD/MAC/signatures + protected manifests |
+| Same principal reads storage and calls KMS decrypt | Compromising one role yields plaintext | Separation of duties, least privilege |
+| Deleting old KEK immediately after rotation | Historical backups become undecryptable | Rewrap/re-encrypt + restore test before destruction |
+| Rewrapping after key compromise without investigation | Fails to revoke already-leaked data | Incident response, re-encrypt from clean source |
+| Restoring straight into production to test | Fires side effects, broken resets/sessions/notifications | Isolated restore, fake sinks, sign-off |
+| Restoring old snapshots without epoch reconciliation | Old passwords/revoked sessions resurrect | Reconcile security state or recovery/reset |
+| Keeping backups indefinitely | Expands exposed verifiers and PII | Owner-backed retention/legal holds |
+| Downloading production backups to dev laptops | Creates uncontrolled copies | Synthetic test data, isolated restore workspaces |
+| Logging plaintext DEKs or credential verifiers | Creates unauthorized secret archives | Safe audit metadata, redact at source |
+| Treating successful upload as usable backup | Objects/manifests/WAL/keys may be incomplete | Verify completion and run restore drills |
+| Testing only new backups after key rotation | Older backups may fail recovery | Test across multiple/historical key versions |
 
-## 21. Bài tập tình huống kèm lời giải
+## 21. Worked scenario exercises
 
-### Bài 1 — Có Argon2id rồi có cần mã hóa backup?
+### Exercise 1 — With Argon2id, do we still need backup encryption?
 
-**Đề:** DB lưu toàn bộ password verifier bằng Argon2id, team cho rằng backup có thể để plaintext trong bucket nội bộ. Nhận định đúng không?
+**Prompt:** A DB stores all password verifiers using Argon2id, so the team argues backups can stay plaintext in an internal bucket. Is this correct?
 
-**Lời giải:** Không. Kẻ có bản backup có thể dò password offline mà không bị rate limit login. Argon2id làm tăng cost nhưng không thay backup encryption, storage access control, immutable copy và audit.
+**Solution:** No. Anyone obtaining the backup can guess passwords offline without login rate limits. Argon2id increases per-guess cost yet does not replace backup encryption, storage access controls, immutable copies, and auditing.
 
-### Bài 2 — Backup đã mã hóa nhưng key ở cùng bucket
+### Exercise 2 — Encrypted backup with the key in the same bucket
 
-**Đề:** Ciphertext và file `backup.key` nằm cạnh nhau trong cùng object bucket, cùng quyền đọc. Lớp mã hóa bảo vệ được gì?
+**Prompt:** Ciphertext and `backup.key` sit side by side in the same object bucket with identical read permissions. What does encryption protect?
 
-**Lời giải:** Rất ít trước attacker có quyền đọc bucket; họ lấy cả ciphertext và key. Tách key qua KMS/HSM, policy độc lập và workload identity; audit key use.
+**Solution:** Very little against an attacker with bucket read access; they grab both ciphertext and key. Separate keys into KMS/HSM, enforce independent policies and workload identities, and audit key usage.
 
-### Bài 3 — Rotate KEK
+### Exercise 3 — KEK rotation
 
-**Đề:** Team tạo K2 rồi xóa K1 ngay. Backup từ tháng trước vẫn chứa DEK wrapped bằng K1. Có restore được không?
+**Prompt:** A team creates K2 and immediately deletes K1. Last month's backup holds a DEK wrapped under K1. Can it be restored?
 
-**Lời giải:** Không nếu không có bản DEK được rewrap hoặc K1 còn khả dụng. Phải inventory backup còn retention, rewrap/re-encrypt theo protocol, test restore lịch sử rồi mới retire K1.
+**Solution:** Not without a rewrapped DEK or K1 availability. Inventory retained backups, rewrap/re-encrypt per protocol, test historical restores, and only then retire K1.
 
-### Bài 4 — Rotate pepper và backup key
+### Exercise 4 — Rotating peppers vs. backup keys
 
-**Đề:** Khi thay KMS key bảo vệ backup, kỹ sư cũng thay pepper version trong password verifier. Có cần không?
+**Prompt:** When rotating the KMS key protecting backups, an engineer also changes the pepper version in password verifiers. Is that required?
 
-**Lời giải:** Không tự động. KEK bảo vệ DEK của backup; pepper tham gia scheme password verification. Hai vòng đời độc lập, có thể cùng thay đổi theo kế hoạch nhưng phải có migration và test riêng.
+**Solution:** Not automatically. The KEK protects backup DEKs; the pepper participates in the password verification scheme. Their lifecycles are independent and may change on separate schedules with their own migrations and tests.
 
-### Bài 5 — Backup bị sửa một byte
+### Exercise 5 — One byte modified in a backup
 
-**Đề:** File giải mã được một phần rồi parser báo lỗi tag. Có thể dùng phần plaintext trước lỗi để restore không?
+**Prompt:** A file partially decrypts before the parser reports a tag error. Can the plaintext already parsed before the error be used for restore?
 
-**Lời giải:** Không. Với AEAD, phải xác minh tag thành công trước khi consume plaintext. Dữ liệu chưa được authenticate phải bỏ; khôi phục từ backup khác có integrity hợp lệ.
+**Solution:** No. Under AEAD, tag verification must succeed before consuming any plaintext. Unauthenticated output must be discarded; recover from another valid backup.
 
-### Bài 6 — Checksum bị thay cùng file
+### Exercise 6 — Checksum altered alongside the file
 
-**Đề:** Object có SHA-256 checksum, attacker sửa file và tính lại checksum. Vì sao không phát hiện?
+**Prompt:** An object has a SHA-256 checksum; an attacker alters the file and recomputes the checksum. Why wasn't it caught?
 
-**Lời giải:** Checksum không có secret/key hoặc trust anchor thì attacker có thể tính lại. Dùng AEAD tag/MAC/chữ ký và bảo vệ manifest/catalog ngoài quyền sửa object.
+**Solution:** Without a secret key or trust anchor, attackers can recompute plain checksums. Use AEAD tags/MACs/signatures and protect manifests/catalogs separately from object write access.
 
-### Bài 7 — Restore backup trước reset
+### Exercise 7 — Restoring a backup taken prior to a reset
 
-**Đề:** Backup chứa P1/epoch 4, người dùng reset thành P2/epoch 5 sau backup. Restore bản cũ rồi login P1 thành công. Lỗi ở đâu?
+**Prompt:** A backup holds P1/epoch 4; the user later reset to P2/epoch 5. After restoring the old backup, logging in with P1 succeeds. What went wrong?
 
-**Lời giải:** Khôi phục **security state lỗi thời**. Phải reconcile credential epoch/revocation từ nguồn đáng tin cậy hơn hoặc yêu cầu reset/recovery cho phạm vi không thể chứng minh; không promote restore ngay.
+**Solution:** Restoring **stale security state**. Reconcile credential epochs/revocations from a more authoritative source or mandate resets/recovery when state cannot be proven; never promote restores blindly.
 
-### Bài 8 — Chỉ mã hóa full backup
+### Exercise 8 — Encrypting only full backups
 
-**Đề:** Full backup AES-GCM, nhưng WAL archive và failed export ở bucket plaintext. Có đáp ứng encryption backup không?
+**Prompt:** Full backups use AES-GCM, while WAL archives and failed exports sit in a plaintext bucket. Does this satisfy backup encryption?
 
-**Lời giải:** Không. WAL/export có thể chứa credential updates và verifier. Inventory toàn bộ full/incremental/WAL/snapshot/staging/replica/DLQ và áp cùng mức bảo vệ.
+**Solution:** No. WALs and exports can contain credential updates and verifiers. Inventory full/incremental/WAL/snapshots/staging/replicas/DLQs and apply uniform protection.
 
-### Bài 9 — KMS outage
+### Exercise 9 — KMS outage
 
-**Đề:** KMS tạm ngừng, script chuyển sang ghi dump plaintext để bảo đảm backup chạy đúng giờ. Hợp lý không?
+**Prompt:** KMS suffers a transient outage, so a script falls back to writing plaintext dumps to keep backups on schedule. Is this reasonable?
 
-**Lời giải:** Không. Không fallback plaintext. Báo backup failure/late, dùng DR/key recovery được phê duyệt, giữ dữ liệu nguồn và alert; không hy sinh confidentiality để đạt lịch.
+**Solution:** No. Never fall back to plaintext. Report backup failures/delays, invoke approved DR/key recovery, protect source data, and alert; never sacrifice confidentiality to hit a schedule.
 
-### Bài 10 — KMS decrypt từ laptop
+### Exercise 10 — KMS decrypt from laptops
 
-**Đề:** Developer có quyền đọc bucket và decrypt mọi production backup từ laptop để debug login. Rủi ro?
+**Prompt:** Developers have permission to read buckets and decrypt any production backup on their laptops to debug logins. What is the risk?
 
-**Lời giải:** Quyền quá rộng và tạo đường exfiltration. Chỉ cấp restore role qua approval, scope, TTL, môi trường cô lập; dev thường dùng synthetic data hoặc bản đã giảm thiểu theo policy.
+**Solution:** Overly broad access and a direct exfiltration path. Restrict restore roles through approvals, scoping, TTLs, and isolated environments; developers should use synthetic data or policy-minimized datasets.
 
-### Bài 11 — Immutable copy chứa dữ liệu đã nhiễm
+### Exercise 11 — Immutable copy holding infected data
 
-**Đề:** Ransomware đã thay đổi dữ liệu DB trước backup, sau đó backup được lock immutable. Bản backup có an toàn để restore không?
+**Prompt:** Ransomware modified DB contents before backup ran, and the backup was then locked immutable. Is it safe to restore?
 
-**Lời giải:** Immutable bảo vệ khỏi sửa/xóa sau khi ghi, không chứng minh dữ liệu sạch trước đó. Cần nhiều restore points, anomaly/malware checks, integrity và incident timeline.
+**Solution:** Immutability prevents tampering/deletion after write, not prior compromise. Maintain multiple restore points, anomaly/malware checks, integrity verification, and incident timelines.
 
-### Bài 12 — Rewrap sau compromise
+### Exercise 12 — Rewrapping after compromise
 
-**Đề:** K1 có thể đã bị attacker dùng để decrypt backup. Team chỉ rewrap DEK bằng K2 và kết luận dữ liệu cũ an toàn. Đúng không?
+**Prompt:** K1 may have been used by an attacker to decrypt a backup. The team merely rewraps DEKs under K2 and declares old data safe. Correct?
 
-**Lời giải:** Không. Attacker có thể đã giữ plaintext/DEK. Rewrap chỉ đổi cách bọc DEK hiện tại, không thu hồi thông tin đã biết. Phải đánh giá phạm vi lộ, tạo bản backup sạch/re-encrypt và xử lý credential exposure.
+**Solution:** No. The attacker may already hold plaintext/DEKs. Rewrapping changes current DEK wrapping without revoking stolen knowledge. Assess exposure scope, generate clean backups/re-encrypt, and execute credential response.
 
-### Bài 13 — WAL thiếu segment
+### Exercise 13 — Missing WAL segment
 
-**Đề:** Full backup thành công nhưng một WAL segment trong chuỗi PITR bị mất. Có thể báo khôi phục tới thời điểm mới nhất không?
+**Prompt:** The full backup succeeded, yet one WAL segment in the PITR chain is missing. Can you report recovery up to the latest timestamp?
 
-**Lời giải:** Không. PITR chỉ tới mốc có chuỗi WAL hợp lệ. Phải xác định recovery point thực tế, RPO và thông báo rõ phần dữ liệu sau đó có thể mất.
+**Solution:** No. PITR only reaches the end of an intact WAL chain. Report the actual recovery point, RPO impact, and clearly communicate subsequent potential data loss.
 
-### Bài 14 — Restore test gửi email thật
+### Exercise 14 — Restore test sending real emails
 
-**Đề:** Restore staging có reset token/outbox và kết nối production email provider; khi app khởi động, hàng nghìn email được gửi. Làm sao tránh?
+**Prompt:** Staging restores reset tokens/outboxes while connected to the production email provider; on startup, thousands of emails go out. How to prevent this?
 
-**Lời giải:** Isolate network và tắt side effects; dùng mail sink giả, không gọi SMS/webhook thật. Reconcile/disable token và outbox theo runbook trước khi mở ứng dụng.
+**Solution:** Isolate networks and disable side effects; use fake mail sinks and block live SMS/webhooks. Reconcile/disable tokens and outboxes per runbook before starting the app.
 
-### Bài 15 — KDF cũ trong backup
+### Exercise 15 — Legacy KDFs inside backups
 
-**Đề:** Current DB dùng Argon2id, backup 2 năm trước còn SHA-1 trực tiếp. Có cần xử lý không nếu không ai dùng SHA-1 login nữa?
+**Prompt:** Production DB uses Argon2id, while a 2-year-old backup holds raw SHA-1 hashes. Must it still be managed if SHA-1 login is disabled?
 
-**Lời giải:** Có. Backup cũ vẫn chứa verifier có thể bị dò offline. Áp dụng encryption/access/retention, đánh giá password reuse và credential exposure; việc đóng legacy reader không xóa dữ liệu backup.
+**Solution:** Yes. Old backups still hold verifiers vulnerable to offline cracking. Maintain encryption/access/retention controls and assess password reuse and credential exposure; disabling the legacy reader does not delete historical backups.
 
-### Bài 16 — Key destruction
+### Exercise 16 — Key destruction
 
-**Đề:** Backup hết hạn theo catalog nhưng object versioning/archive vẫn giữ object, team hủy KEK. Có an toàn?
+**Prompt:** A backup expired in the catalog, yet object versioning/archives still hold copies when the team destroys the KEK. Is this safe?
 
-**Lời giải:** Chưa chắc. Phải kiểm tra mọi version/replica/archive/legal hold còn tồn tại và nhu cầu restore; key destruction là không thể đảo ngược. Catalog entry bị xóa không chứng minh mọi bản sao đã hết.
+**Solution:** Not necessarily. Verify every remaining version/replica/archive/legal hold and restore need; key destruction is irreversible. Deleting a catalog entry does not prove all copies are gone.
 
-### Bài 17 — RTO đạt nhưng key approval chậm
+### Exercise 17 — Fast file restore, slow key approval
 
-**Đề:** File restore chỉ mất 10 phút nhưng KMS recovery role cần người phê duyệt mất 8 giờ. RTO có đạt không?
+**Prompt:** File restore takes 10 minutes, yet obtaining KMS recovery role approval takes 8 hours. Was RTO achieved?
 
-**Lời giải:** Không nếu RTO đo từ lúc incident tới dịch vụ hoạt động. Key access/approval, decrypt, DB restore, WAL replay, validation và promote đều nằm trong recovery timeline.
+**Solution:** No, if RTO measures from incident to operational service. Key access/approval, decryption, DB restore, WAL replay, validation, and promotion all count toward recovery timelines.
 
-## 22. Checklist triển khai encryption backup
+## 22. Backup encryption implementation checklist
 
-- [ ] Đã lập inventory full/incremental backup, WAL/redo/binlog, snapshot, replica, CDC, export, staging, DLQ và backup catalog.
-- [ ] Credential DB, password history, MFA/recovery và session security state được phân loại nhạy cảm.
-- [ ] Password verifier vẫn dùng KDF phù hợp (Argon2id/bcrypt/scrypt/PBKDF2 theo policy), salt riêng và cost được benchmark.
-- [ ] Backup encryption được bật cho cả storage at rest và pipeline/in-transit theo threat model.
-- [ ] Dùng AEAD/managed backup encryption được phê duyệt; tag/manifest được xác minh trước khi dùng plaintext.
-- [ ] DEK/KEK được quản lý bằng KMS/HSM; không hard-code hoặc lưu key material cạnh ciphertext.
-- [ ] AAD/manifest gắn backup ID, scope/tenant, schema version và sequence; chống tráo file/tenant.
-- [ ] Nonce/IV lifecycle đúng với algorithm; không tái sử dụng nonce GCM dưới cùng key.
-- [ ] Backup writer và restore operator có quyền riêng; storage admin không mặc nhiên có KMS decrypt.
-- [ ] KMS workload identity, least privilege, TTL, audit và alert decrypt bất thường đã được cấu hình.
-- [ ] Key rotation/rewrap giữ khả năng restore backup lịch sử; không hủy KEK cũ trước khi test và hết retention.
-- [ ] Có quy trình KMS/HSM outage, key disable/compromise và dual-control recovery.
-- [ ] Có immutable/WORM và offline/cross-account copy tách biệt production.
-- [ ] Retention cho full/incremental/WAL/history/staging/replica và key được định nghĩa đồng bộ.
-- [ ] Restore chạy ở môi trường cô lập; AEAD/integrity, schema, WAL, app và credential state được kiểm tra.
-- [ ] DR reconcile credential epoch, password reset, session revocation và token state; không hồi sinh password cũ.
-- [ ] Restore test tắt email/SMS/webhook thật và cleanup dữ liệu tạm sau khi hoàn tất.
-- [ ] Có RPO/RTO đo từ đầu tới cuối, bao gồm KMS approval, decrypt, replay và promote.
-- [ ] Audit/log/metrics không chứa plaintext password, encoded verifier, DEK, KEK, pepper, token hoặc raw DB dump.
-- [ ] Incident response phân biệt ciphertext-only, plaintext, DEK/KEK compromise và credential exposure.
-- [ ] Restore drill định kỳ bao gồm backup cũ sau nhiều lần key rotation và nguồn offline/immutable.
+- [ ] Inventoried full/incremental backups, WAL/redo/binlogs, snapshots, replicas, CDC, exports, staging, DLQs, and backup catalogs.
+- [ ] Classified credential DBs, password history, MFA/recovery, and session security state as sensitive.
+- [ ] Verified password verifiers still use appropriate KDFs (Argon2id/bcrypt/scrypt/PBKDF2 per policy), unique salts, and benchmarked costs.
+- [ ] Enabled backup encryption for both storage at rest and pipeline/in-transit paths per threat model.
+- [ ] Used approved AEAD/managed backup encryption; tags/manifests are verified before using plaintext.
+- [ ] Managed DEKs/KEKs via KMS/HSM; never hard-coded or stored key material alongside ciphertext.
+- [ ] Bound AAD/manifests to backup ID, scope/tenant, schema version, and sequence to prevent file/tenant swaps.
+- [ ] Enforced algorithm-compliant nonce/IV lifecycles; zero GCM nonce reuse under the same key.
+- [ ] Separated backup writer and restore operator permissions; storage admins lack default KMS decrypt access.
+- [ ] Configured KMS workload identities, least privilege, TTLs, auditing, and alerts on unusual decrypts.
+- [ ] Preserved historical restore capability across key rotation/rewrap; old KEKs never destroyed prior to testing and retention expiry.
+- [ ] Documented KMS/HSM outage, key disable/compromise, and dual-control recovery procedures.
+- [ ] Maintained immutable/WORM and offline/cross-account copies isolated from production.
+- [ ] Synchronized retention policies across full/incremental/WAL/history/staging/replicas and keys.
+- [ ] Executed restores in isolated environments; verified AEAD/integrity, schema, WAL, application, and credential state.
+- [ ] Reconciled credential epochs, password resets, session revocations, and token state during DR; prevented old-password resurrection.
+- [ ] Disabled live email/SMS/webhooks in restore tests and cleaned up temporary data post-test.
+- [ ] Measured end-to-end RPO/RTO, including KMS approvals, decryption, replay, and promotion.
+- [ ] Excluded plaintext passwords, encoded verifiers, DEKs, KEKs, peppers, tokens, and raw DB dumps from audits/logs/metrics.
+- [ ] Differentiated ciphertext-only, plaintext, DEK/KEK compromise, and credential exposure in incident response plans.
+- [ ] Conducted periodic restore drills covering old backups across key rotations and offline/immutable sources.
 
-**Tiêu chí hoàn thành:** Bạn thiết kế được quy trình **encryption backup** bảo vệ dữ liệu password verifier từ lúc tạo tới khi hết retention: phân loại đủ bản sao và log, mã hóa bằng cơ chế authenticated encryption/envelope encryption, quản lý DEK/KEK tách biệt, giữ khả năng restore lịch sử sau rotation, bảo vệ integrity/immutability, khôi phục trong môi trường cô lập và reconcile credential state để **không làm sống lại mật khẩu hoặc phiên đã bị thu hồi**. Bạn cũng phân biệt rõ backup encryption với password KDF: cả hai đều cần, nhưng giải quyết hai rủi ro khác nhau.
+**Completion criteria:** You can design a **backup encryption** workflow that protects password verifier data from creation through retention expiry: inventorying all copies and logs, encrypting via authenticated/envelope encryption, managing DEKs/KEKs independently, preserving historical restores across rotations, enforcing integrity/immutability, restoring inside isolated environments, and reconciling credential state so **revoked passwords or sessions are never resurrected**. You also distinguish backup encryption from password KDFs: both are required, addressing distinct threats.
 
-### Tài liệu tham khảo
+### References
 
-- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): lựa chọn thuật toán mã hóa, quản lý khóa và dữ liệu lưu trữ.
-- [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html): vòng đời key, rotation, backup/recovery và phân quyền.
-- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password KDF, salt, pepper, work factor và migration.
-- [NIST SP 800-57 Part 1](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): khuyến nghị quản lý key và vòng đời cryptographic key.
-- [NIST SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final): Galois/Counter Mode (GCM), nonce và authenticated encryption.
-- [NIST SP 800-34 Rev. 1](https://csrc.nist.gov/pubs/sp/800/34/r1/upd1/final): contingency planning, backup, recovery và kiểm thử.
-- [PostgreSQL — Continuous Archiving and Point-in-Time Recovery](https://www.postgresql.org/docs/current/continuous-archiving.html): base backup, WAL archive và PITR.
-- [AWS KMS — Envelope encryption](https://docs.aws.amazon.com/kms/latest/developerguide/kms-cryptography.html): mô hình data key và key encryption.
-- [Google Cloud — Customer-managed encryption keys](https://cloud.google.com/kms/docs/cmek): quản lý khóa do khách hàng kiểm soát cho dữ liệu lưu trữ.
-- [Azure Storage encryption](https://learn.microsoft.com/azure/storage/common/storage-service-encryption): mã hóa dữ liệu lưu trữ và key management.
+- [OWASP Cryptographic Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html): selecting encryption algorithms, key management, and data-at-rest protection.
+- [OWASP Key Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Key_Management_Cheat_Sheet.html): key lifecycle, rotation, backup/recovery, and access control.
+- [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html): password KDFs, salts, peppers, work factors, and migrations.
+- [NIST SP 800-57 Part 1](https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final): key management recommendations and cryptographic key lifecycles.
+- [NIST SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final): Galois/Counter Mode (GCM), nonces, and authenticated encryption.
+- [NIST SP 800-34 Rev. 1](https://csrc.nist.gov/pubs/sp/800/34/r1/upd1/final): contingency planning, backups, recovery, and testing.
+- [PostgreSQL — Continuous Archiving and Point-in-Time Recovery](https://www.postgresql.org/docs/current/continuous-archiving.html): base backups, WAL archiving, and PITR.
+- [AWS KMS — Envelope encryption](https://docs.aws.amazon.com/kms/latest/developerguide/kms-cryptography.html): data key and key encryption models.
+- [Google Cloud — Customer-managed encryption keys](https://cloud.google.com/kms/docs/cmek): customer-controlled keys for stored data.
+- [Azure Storage encryption](https://learn.microsoft.com/azure/storage/common/storage-service-encryption): storage encryption and key management.

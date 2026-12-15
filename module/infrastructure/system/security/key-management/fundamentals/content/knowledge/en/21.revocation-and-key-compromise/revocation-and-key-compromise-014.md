@@ -1,80 +1,80 @@
-# Cập nhật inventory sau revocation
+# Updating Inventory After Revocation
 
-Khi một khóa mật mã bị thu hồi (*revocation*), hệ thống phải cập nhật inventory để mọi thành phần liên quan biết khóa đó còn được phép thực hiện thao tác nào, từ thời điểm nào và vì lý do gì. Nếu chỉ tắt khóa trong KMS mà không cập nhật inventory, các ứng dụng vẫn có thể giữ tham chiếu cũ, bộ nhớ đệm có thể tiếp tục dùng chính sách trước đó, còn nhóm vận hành khó xác định dữ liệu nào đang phụ thuộc vào khóa đã thu hồi. Ngược lại, nếu chỉ đổi trạng thái trong inventory nhưng khóa vẫn được phép sử dụng ở KMS/HSM, bản ghi quản trị sẽ tạo ra cảm giác an toàn giả.
+When a cryptographic key undergoes *revocation*, the system must update its inventory so every relevant component knows which operations the key is still permitted to perform, starting from when, and for what reason. Disabling a key solely in KMS without updating the inventory leaves applications holding stale references, caches enforcing prior policies, and operations teams struggling to determine which data still depends on the revoked key. Conversely, changing status only in the inventory while the key remains usable in KMS/HSM creates a false sense of security in administrative records.
 
-Inventory khóa là danh mục có kiểm soát về danh tính, trạng thái, chủ sở hữu, mục đích, vị trí quản lý và các quan hệ phụ thuộc của từng khóa hoặc từng phiên bản khóa. Inventory không phải nơi lưu key material. Private key, symmetric key, DEK, seed, mật khẩu mở khóa hay thông tin bí mật có khả năng tái tạo khóa không được ghi vào bản ghi inventory.
+A key inventory is a controlled catalog tracking the identity, status, owner, purpose, management location, and dependencies of each key or key version. Inventory is not a store for key material. Private keys, symmetric keys, DEKs, seeds, passphrases, or secrets capable of reconstructing a key must never be recorded in inventory entries.
 
-## 1. Revocation làm thay đổi điều gì?
+## 1. What Does Revocation Change?
 
-Revocation là hành động ngăn một khóa tiếp tục được tin cậy hoặc được sử dụng theo một chính sách đã xác định. Phạm vi thu hồi phải rõ ràng: toàn bộ khóa logic, một phiên bản cụ thể, chứng thư số gắn với public key, một mục đích sử dụng, hay một danh tính được phép gọi khóa. Ví dụ, thu hồi phiên bản `v7` của một KEK không đồng nghĩa phải thu hồi `v8` nếu `v8` đã được tạo độc lập và không bị ảnh hưởng.
+Revocation is the act of stopping a key from continuing to be trusted or used under a defined policy. The revocation scope must be explicit: an entire logical key, a specific version, a certificate bound to a public key, a single usage purpose, or an authorized caller identity. For instance, revoking KEK version `v7` does not imply revoking `v8` if `v8` was generated independently and was unaffected.
 
-Việc thu hồi có thể xuất phát từ nhiều nguyên nhân:
+Revocation can stem from multiple causes:
 
-- Khóa hết thời hạn sử dụng hoặc đến lịch thay thế theo cryptoperiod.
-- Khóa không còn cần thiết vì dịch vụ hoặc dữ liệu đã ngừng hoạt động.
-- Khóa bị lộ, nghi bị lộ, bị sao chép trái phép hoặc quyền truy cập vào khóa bị xâm phạm.
-- Khóa được tạo, cấp phát hoặc cấu hình sai; thuật toán hay tham số không còn đáp ứng chính sách.
-- Chủ thể, chứng thư hoặc quan hệ tin cậy liên quan không còn hợp lệ.
+- The key reached expiration or scheduled replacement under its cryptoperiod.
+- The key is no longer needed because the service or data has been decommissioned.
+- The key was leaked, suspected leaked, copied without authorization, or key access permissions were compromised.
+- The key was generated, provisioned, or configured improperly; its algorithm or parameters no longer meet policy.
+- The associated subject, certificate, or trust relationship is no longer valid.
 
-Không nên gom mọi nguyên nhân vào một trạng thái chung mà không lưu lý do. Thu hồi theo lịch thường cho phép lập kế hoạch chuyển đổi và có thể giữ quyền giải mã có kiểm soát đối với dữ liệu cũ. Thu hồi do compromise cần phản ứng khẩn cấp; tùy loại khóa và mức độ ảnh hưởng, cả mã hóa, giải mã, ký hoặc xác minh đều có thể phải bị chặn hay đánh giá lại. Một khóa bị compromise không tự động trở thành an toàn chỉ vì inventory đã ghi `REVOKED`.
+Do not lump every cause into a single generic state without recording the reason. Scheduled revocation typically permits planned transition and may retain controlled decryption rights for historical data. Compromise-driven revocation demands urgent response; depending on key type and blast radius, encryption, decryption, signing, or verification may all require blocking or reassessment. A compromised key does not automatically become safe just because the inventory marks it `REVOKED`.
 
-Trạng thái thu hồi cũng không đồng nghĩa với xóa khóa. Ciphertext được tạo trước đó có thể vẫn tồn tại trong cơ sở dữ liệu, bản sao lưu, kho lưu trữ hoặc thiết bị người dùng. Chứng thư bị thu hồi không làm biến mất chữ ký đã tạo; việc chữ ký cũ còn được chấp nhận hay không phụ thuộc thời điểm ký, bằng chứng thời gian, trạng thái chứng thư tại thời điểm đó và chính sách xác minh. Vì vậy inventory phải mô tả riêng trạng thái vòng đời, quyền thao tác và tình trạng vật liệu khóa.
+Revoked status also does not mean key deletion. Previously encrypted ciphertexts may persist in databases, backups, archives, or user devices. A revoked certificate does not erase already-created signatures; whether older signatures remain accepted depends on signing time, time evidence, certificate status at that time, and verification policy. Thus inventory must record lifecycle status, operation permissions, and key-material state separately.
 
-## 2. Những thông tin cần cập nhật trong inventory
+## 2. Information Requiring Updates in Inventory
 
-Mỗi bản ghi nên có định danh ổn định cho khóa logic và định danh riêng cho phiên bản. Không dùng alias có thể đổi tên làm định danh duy nhất, vì alias có thể trỏ sang phiên bản khác sau một lần rotation. Với khóa bất đối xứng hoặc chứng thư, có thể lưu fingerprint, key identifier, subject hoặc serial number của chứng thư để đối chiếu; không lưu private key.
+Each record should carry a stable identifier for the logical key and a distinct identifier for each version. Never rely on a mutable alias as the sole identifier, since an alias can point to a different version after rotation. For asymmetric keys or certificates, store fingerprints, key identifiers, subjects, or certificate serial numbers for reconciliation; never store private keys.
 
-Các nhóm trường thường cần có gồm:
+Commonly required field groups include:
 
-| Nhóm | Trường nên quản lý | Mục đích |
+| Group | Fields to Manage | Purpose |
 |---|---|---|
-| Định danh | `key_id`, `version`, fingerprint hoặc certificate serial | Xác định chính xác khóa và phạm vi thu hồi |
-| Phân loại | Thuật toán, kích thước/tham số, loại khóa, mục đích sử dụng | Biết khóa dùng cho mã hóa, ký, xác minh hay dẫn xuất khóa |
-| Quản trị | Owner, custodian, ứng dụng/dịch vụ chịu trách nhiệm | Xác định người xử lý và người phê duyệt |
-| Vị trí | KMS/HSM, cloud account, region, key store hoặc CA | Xác định nơi cần áp dụng lệnh thu hồi |
-| Vòng đời | Created, activated, cryptoperiod, revoked, destroyed timestamps | Theo dõi các mốc và trạng thái vòng đời |
-| Quyền thao tác | Cho phép/chặn encrypt, decrypt, sign, verify, wrap hoặc unwrap | Biểu diễn chính sách sử dụng sau thu hồi |
-| Sự kiện | Event ID, lý do, người thực hiện, thời điểm hiệu lực, ticket/incident | Giải thích và kiểm toán thay đổi |
-| Phụ thuộc | Khóa thay thế, DEK được bọc, chứng thư, workload và tập dữ liệu liên quan | Lập kế hoạch chuyển đổi và đánh giá ảnh hưởng |
-| Kiểm soát | Phiên bản bản ghi, nguồn sự kiện, lần đồng bộ gần nhất, xác nhận từ provider | Phát hiện dữ liệu cũ hoặc cập nhật chưa hoàn tất |
+| Identity | `key_id`, `version`, fingerprint, or certificate serial | Precisely identify the key and revocation scope |
+| Classification | Algorithm, size/parameters, key type, intended purpose | Know whether the key encrypts, signs, verifies, or derives keys |
+| Governance | Owner, custodian, responsible application/service | Identify handlers and approvers |
+| Location | KMS/HSM, cloud account, region, key store, or CA | Identify where enforcement commands must apply |
+| Lifecycle | Created, activated, cryptoperiod, revoked, destroyed timestamps | Track milestones and lifecycle states |
+| Usage permissions | Allow/deny for encrypt, decrypt, sign, verify, wrap, or unwrap | Represent post-revocation usage policy |
+| Events | Event ID, reason, actor, effective time, ticket/incident | Explain and audit changes |
+| Dependencies | Replacement key, wrapped DEKs, certificates, workloads, and datasets | Plan migrations and assess blast radius |
+| Controls | Record version, event source, last sync time, provider confirmation | Detect stale data or incomplete updates |
 
-Không phải hệ thống nào cũng cần mọi trường trong cùng một bảng. Có thể tách inventory thành các thực thể khóa, phiên bản, chứng thư, sự kiện vòng đời và quan hệ phụ thuộc. Điều quan trọng là có thể truy vấn từ một khóa đã thu hồi đến các workload và dữ liệu chịu ảnh hưởng, đồng thời truy ngược từ một đối tượng được bảo vệ đến đúng phiên bản khóa đã dùng.
+Not every system needs every field in one table. Inventory can be normalized into keys, versions, certificates, lifecycle events, and dependency links. What matters is querying forward from a revoked key to impacted workloads and data, and tracing backward from a protected object to the exact key version used.
 
-Trạng thái cần được định nghĩa rõ trong quy ước của tổ chức. Một tập trạng thái tham khảo:
+States must be clearly defined in organizational conventions. An illustrative state vocabulary:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `ACTIVE` | Đang được phép sử dụng theo chính sách hiện hành |
-| `REVOCATION_PENDING` | Đã nhận yêu cầu thu hồi nhưng các bước chặn và đồng bộ chưa hoàn tất |
-| `DECRYPT_ONLY` | Không được mã hóa dữ liệu mới; chỉ được giải mã dữ liệu cũ theo quyền hạn được duyệt |
-| `REVOKED` | Đã thu hồi theo chính sách; các thao tác bị cấm được chặn tại nơi thực thi |
-| `COMPROMISED` | Có bằng chứng hoặc nghi vấn đáng tin cậy rằng bí mật hay quyền kiểm soát khóa đã bị xâm phạm |
-| `DESTROY_PENDING` | Đang chờ đáp ứng điều kiện trước khi hủy vật liệu khóa |
-| `DESTROYED` | Vật liệu khóa đã được hủy và có bằng chứng xác nhận phù hợp |
+| `ACTIVE` | Permitted for use under current policy |
+| `REVOCATION_PENDING` | Revocation request received, but enforcement and synchronization steps are incomplete |
+| `DECRYPT_ONLY` | Prohibited from encrypting new data; permitted to decrypt legacy data under approved authorization |
+| `REVOKED` | Revoked per policy; prohibited operations blocked at enforcement points |
+| `COMPROMISED` | Credible evidence or suspicion that key secrecy or key control was breached |
+| `DESTROY_PENDING` | Waiting for retention/dependency prerequisites before destroying key material |
+| `DESTROYED` | Key material destroyed with appropriate confirmation evidence |
 
-Đây là ví dụ về từ vựng trạng thái, không phải một state machine bắt buộc cho mọi nền tảng. Một số hệ thống nên quản lý riêng `lifecycle_state`, `compromise_status`, `material_status` và `usage_policy`. Cách tách này tránh việc một nhãn duy nhất phải diễn đạt nhiều sự thật khác nhau. Ví dụ, khóa có thể đã bị thu hồi để mã hóa dữ liệu mới nhưng vẫn được phép giải mã có kiểm soát trong thời gian di chuyển dữ liệu.
+This is an example vocabulary, not a mandatory state machine for every platform. Some systems should maintain `lifecycle_state`, `compromise_status`, `material_status`, and `usage_policy` separately. Splitting them avoids forcing one label to convey multiple independent facts. For example, a key may be revoked for encrypting new data yet retain controlled decryption permissions during data migration.
 
-## 3. Quy trình cập nhật sau khi thu hồi
+## 3. Post-Revocation Update Workflow
 
-### Bước 1: Ghi nhận sự kiện và xác định phạm vi
+### Step 1: Record the Event and Identify Scope
 
-Tiếp nhận yêu cầu từ quy trình rotation, chủ sở hữu khóa, hệ thống giám sát, KMS/HSM, PKI hoặc quy trình ứng phó sự cố. Mỗi yêu cầu cần có mã sự kiện duy nhất, người hoặc hệ thống khởi tạo, lý do, thời điểm phát hiện và thời điểm hiệu lực. Nếu là sự cố compromise, ghi cả mức độ tin cậy của phát hiện và mã incident để liên kết với bằng chứng điều tra.
+Receive the request from rotation workflows, key owners, monitoring systems, KMS/HSM, PKI, or incident response. Each request needs a unique event ID, initiating user or system, reason, detection time, and effective time. For compromise incidents, also record detection confidence and incident ID to link investigation evidence.
 
-Trước khi thay đổi inventory, xác định chính xác `key_id` và `version`, provider đang quản lý khóa, các alias trỏ đến khóa, chứng thư liên quan và phạm vi workload. Không suy ra phiên bản chỉ từ tên alias. Nếu sự kiện chỉ áp dụng cho một phiên bản, việc đánh dấu toàn bộ các phiên bản là thu hồi có thể làm gián đoạn dịch vụ không cần thiết; nếu phạm vi không rõ, cần xử lý như một sự kiện chưa được phân loại và chuyển cho người có thẩm quyền xác nhận.
+Before modifying inventory, confirm the exact `key_id` and `version`, managing provider, aliases pointing to the key, related certificates, and workload scope. Never infer version solely from alias name. When an event applies to one version, revoking all versions can cause needless outage; when scope is unclear, treat it as an unclassified event and escalate for authorized confirmation.
 
-### Bước 2: Chặn thao tác tại nơi thực thi
+### Step 2: Block Operations at Enforcement Points
 
-Áp dụng lệnh disable, revoke hoặc policy deny tại KMS/HSM, CA/PKI, dịch vụ quản lý khóa và lớp phân quyền đang thực thi thao tác. Với sự cố compromise, ưu tiên giảm ngay khả năng tiếp tục sử dụng khóa và thu hồi các quyền truy cập hoặc credential có liên quan. Việc đổi inventory đơn thuần không chặn được một ứng dụng đang gọi trực tiếp provider.
+Issue disable, revoke, or policy-deny commands at KMS/HSM, CA/PKI, key management services, and enforcing authorization layers. In compromise incidents, prioritize curbing further key usage and revoking associated access rights or credentials. Updating inventory alone will not stop applications calling the provider directly.
 
-Phải xác định riêng từng thao tác. Với khóa mã hóa đối xứng, cần xem xét `encrypt`, `decrypt`, `wrap` và `unwrap`. Với khóa ký, cần chặn `sign`; quyền `verify` đối với chữ ký lịch sử phải theo chính sách tin cậy và bằng chứng thời gian. Với khóa mã hóa bất đối xứng, chặn mã hóa bằng public key đã bị thay thế có thể khác với việc giữ quyền giải mã bằng private key cũ. Khi private key bị compromise, cho phép giải mã tiếp có thể làm tăng rủi ro và phải có quyết định ứng phó rõ ràng.
+Specify permissions per operation. For symmetric encryption keys, evaluate `encrypt`, `decrypt`, `wrap`, and `unwrap`. For signing keys, block `sign`; `verify` permissions for historical signatures must follow trust policy and timestamp evidence. For asymmetric encryption keys, blocking encryption under a replaced public key differs from keeping decryption under the old private key. When a private key is compromised, allowing ongoing decryption may heighten risk and requires an explicit incident response decision.
 
-Nếu provider không phản hồi hoặc không thể xác nhận lệnh chặn, bản ghi phải thể hiện trạng thái chưa hoàn tất, ví dụ `REVOCATION_PENDING`, cùng lỗi và lần thử gần nhất. Không ghi nhận `REVOKED` như thể đã chặn thành công khi chưa có xác nhận. Trong thời gian chưa xác định được trạng thái thực thi, hệ thống gọi khóa cần có chính sách fail closed phù hợp với mức độ rủi ro.
+If the provider does not respond or cannot confirm the block, the record must show an incomplete state such as `REVOCATION_PENDING`, alongside the error and last attempt timestamp. Never mark `REVOKED` as though blocking succeeded before receiving confirmation. While enforcement state remains unconfirmed, calling systems need fail-closed behavior aligned to risk level.
 
-### Bước 3: Cập nhật inventory bằng sự kiện có thể kiểm toán
+### Step 3: Update Inventory via Auditable Events
 
-Sau khi gửi lệnh chặn, cập nhật bản ghi đúng phiên bản. Lưu trạng thái trước và sau, thời điểm hiệu lực, lý do, actor, event ID, provider response hoặc mã tham chiếu xác nhận, và liên kết đến ticket/incident. Giữ lịch sử thay đổi bất biến hoặc chỉ cho phép bổ sung sự kiện; không xóa dấu vết trạng thái cũ bằng cách ghi đè không kiểm soát.
+After sending the blocking command, update the specific version record. Store before/after states, effective timestamp, reason, actor, event ID, provider response or confirmation reference, and link to ticket/incident. Keep an immutable or append-only change history; never erase prior state traces via uncontrolled overwrites.
 
-Ví dụ một bản ghi inventory cho phiên bản KEK đã bị thu hồi do nghi ngờ compromise:
+Example inventory entry for a KEK version revoked due to suspected compromise:
 
 ```yaml
 key_id: customer-data-kek
@@ -105,84 +105,84 @@ dependencies:
   migration_status: investigation-required
 ```
 
-Các giá trị trên chỉ minh họa cấu trúc và không đại diện cho một hệ thống thật. `key_reference` phải là định danh không bí mật do provider cấp. Không đưa key material, credential, token truy cập hoặc nội dung dữ liệu nhạy cảm vào YAML hay log. Nếu trạng thái provider mới chỉ là “đã nhận yêu cầu”, phải ghi rõ mức xác nhận đó và tiếp tục kiểm tra trạng thái thực tế.
+These values illustrate structure only and do not represent a real system. `key_reference` must be a non-secret provider-issued identifier. Never place key material, credentials, access tokens, or sensitive payloads in YAML or logs. If provider status is only "request accepted," record that exact confirmation level and continue polling actual state.
 
-### Bước 4: Cập nhật các hệ thống phụ thuộc
+### Step 4: Update Dependent Systems
 
-Inventory thường là một nguồn dữ liệu quản trị, trong khi quyết định cho phép thao tác còn được áp dụng ở nhiều nơi: KMS/HSM, dịch vụ cấp chứng thư, policy engine, secret/configuration service, workload, cache và hệ thống xác minh chữ ký. Phát sự kiện thu hồi tới các thành phần cần biết, ghi nhận kết quả từng nơi và theo dõi các thành phần chưa xác nhận.
+Inventory is typically a governance store, whereas enforcement happens across multiple places: KMS/HSM, certificate issuance services, policy engines, secret/config services, workloads, caches, and signature verifiers. Broadcast revocation events to consumers needing sync, track acknowledgments per consumer, and follow up on unconfirmed targets.
 
-Nếu hệ thống dùng cache cho key metadata hoặc authorization, phải xác định thời hạn cache, cơ chế invalidation và cách xử lý khi không nhận được sự kiện. Một cache còn giữ trạng thái `ACTIVE` có thể khiến yêu cầu sử dụng khóa vẫn được gửi đi. Với thao tác nhạy cảm, provider cần là điểm kiểm soát cuối cùng; ứng dụng không được xem bản sao inventory cũ là quyền cho phép vĩnh viễn.
+If systems cache key metadata or authorization decisions, establish cache TTLs, invalidation mechanisms, and fallback handling when events are missed. A cache still holding `ACTIVE` may allow key-usage requests to be sent. For sensitive operations, the provider must serve as the final control point; applications must never treat stale inventory copies as permanent permission.
 
-### Bước 5: Lập bản đồ ảnh hưởng và di chuyển dữ liệu
+### Step 5: Map Blast Radius and Migrate Data
 
-Truy vấn các quan hệ phụ thuộc để tìm dữ liệu, workload, chứng thư, bản sao lưu, bản sao vùng, thiết bị ngoại tuyến hoặc quy trình batch đang dùng phiên bản bị thu hồi. Với envelope encryption, inventory nên cho phép xác định DEK nào được bọc bởi KEK nào. Nếu chỉ KEK bị thay thế và DEK vẫn an toàn, có thể xem xét unwrap DEK bằng KEK cũ trong môi trường được kiểm soát rồi wrap lại bằng KEK mới. Nếu DEK bị lộ hoặc nghi bị lộ, chỉ rewrap DEK là không đủ; dữ liệu cần được mã hóa lại bằng DEK mới theo kế hoạch ứng phó.
+Query dependency links to identify data, workloads, certificates, backups, regional replicas, offline devices, and batch jobs using the revoked version. Under envelope encryption, inventory should pinpoint which DEKs are wrapped by which KEKs. If only the KEK is replaced while DEKs remain uncompromised, consider unwrapping DEKs under the old KEK in a controlled environment and rewrapping them under the new KEK. If DEKs are leaked or suspected leaked, KEK rewrapping alone is insufficient; data should be re-encrypted with fresh DEKs per the response plan.
 
-Đối với dữ liệu được mã hóa trực tiếp bằng khóa cũ, cần giải mã và mã hóa lại bằng khóa mới nếu chính sách và tình trạng khóa cho phép. Không giả định mọi dữ liệu đều có thể di chuyển ngay: bản sao lưu dài hạn, thiết bị mất kết nối hoặc yêu cầu lưu giữ có thể cần một quy trình truy cập ngoại lệ có phê duyệt, thời hạn và kiểm toán. Nếu khóa compromise, việc dùng lại khóa cũ để giải mã cần được đánh giá như một quyết định rủi ro của incident response.
+For data encrypted directly under the old key, decrypt and re-encrypt using the new key if policy and key health allow. Do not assume all data migrates immediately: long-term backups, disconnected devices, or retention mandates may need an approved, time-bounded, audited exception process. When a key is compromised, reusing the old key for decryption must be evaluated as an incident-response risk decision.
 
-### Bước 6: Xác minh và đóng sự kiện
+### Step 6: Verify and Close the Event
 
-Kiểm tra provider đã chặn đúng phiên bản, các workload không còn tạo thao tác bị cấm, policy và cache đã nhận trạng thái mới, inventory có đủ bằng chứng, và các quan hệ phụ thuộc đã có người chịu trách nhiệm. Khi thay thế khóa, ghi liên kết giữa phiên bản cũ và mới; cập nhật tiến độ rewrap hoặc re-encryption theo từng nhóm dữ liệu.
+Verify the provider blocked the right version, workloads stopped issuing prohibited calls, policies and caches reflect the new state, inventory holds sufficient evidence, and every dependency has an assigned owner. When replacing keys, link old and new versions and track rewrap or re-encryption progress per data group.
 
-Chỉ chuyển sang `DESTROY_PENDING` khi đã đánh giá các yêu cầu lưu giữ, khả năng phục hồi, bản sao lưu và phụ thuộc còn lại. Chỉ ghi `DESTROYED` khi có bằng chứng hủy vật liệu khóa từ provider hoặc quy trình hủy được kiểm soát. Hủy khóa quá sớm có thể làm dữ liệu hợp lệ không thể khôi phục; giữ khóa quá lâu sau compromise lại kéo dài rủi ro. Quyết định phải dựa trên phân loại khóa, dữ liệu và chính sách lưu giữ.
+Transition to `DESTROY_PENDING` only after assessing retention requirements, recoverability, backups, and remaining dependencies. Record `DESTROYED` only upon receiving key-material destruction evidence from the provider or controlled destruction workflow. Destroying keys too early can render valid data unrecoverable; retaining compromised keys too long prolongs exposure. Decisions must reflect key classification, data sensitivity, and retention policy.
 
-## 4. Đồng bộ inventory trong hệ thống phân tán
+## 4. Synchronizing Inventory Across Distributed Systems
 
-Một sự kiện thu hồi thường phải cập nhật nhiều dịch vụ. Không nên giả định có một transaction cơ sở dữ liệu duy nhất bao trùm KMS, PKI, ứng dụng và inventory. Hãy thiết kế cập nhật theo sự kiện và có thể thử lại:
+A single revocation often updates multiple services. Do not assume a single database transaction spans KMS, PKI, applications, and inventory. Design event-driven, retryable updates:
 
-1. Tạo event ID duy nhất và ghi nhận yêu cầu thu hồi.
-2. Gửi lệnh chặn đến provider, lưu phản hồi và mã tham chiếu.
-3. Cập nhật inventory bằng cùng event ID.
-4. Phát sự kiện cho các consumer cần đồng bộ.
-5. Ghi nhận acknowledgment của từng consumer và thử lại các consumer lỗi.
-6. Chạy reconciliation để đối chiếu trạng thái mong đợi với trạng thái thực tế.
+1. Generate a unique event ID and log the revocation request.
+2. Send the blocking command to the provider; persist the response and reference ID.
+3. Update inventory using the same event ID.
+4. Publish events to consumers requiring synchronization.
+5. Record each consumer acknowledgment and retry failed consumers.
+6. Run reconciliation to compare expected state against actual state.
 
-Consumer phải xử lý idempotent: nhận lại cùng một event không được tạo ra nhiều lần chuyển trạng thái hoặc ghi đè một trạng thái mới hơn. Có thể lưu `event_id` đã xử lý, số phiên bản bản ghi hoặc sequence tăng đơn điệu. Timestamp hữu ích cho kiểm toán nhưng không nên là cơ chế duy nhất để quyết định thứ tự, vì đồng hồ giữa các hệ thống có thể lệch.
+Consumers must be idempotent: re-receiving the same event must neither duplicate state transitions nor overwrite a newer state. Store processed `event_id`s, record version numbers, or monotonically increasing sequences. Timestamps aid auditing, yet should never serve as the sole ordering mechanism because system clocks drift.
 
-Nếu dùng transactional outbox, hệ thống có thể ghi thay đổi inventory và thông điệp cần phát trong cùng transaction cục bộ; một tiến trình riêng gửi thông điệp đến broker và đánh dấu đã gửi. Nếu không dùng outbox, phải có cơ chế phát hiện sự kiện đã ghi nhưng chưa phát. Trong cả hai trường hợp, cần có retry có giới hạn, dead-letter hoặc hàng đợi xử lý lỗi, cảnh báo khi quá hạn và quy trình xử lý thủ công.
+With a transactional outbox, the system persists inventory changes and outbound messages within one local transaction; a separate worker dispatches messages to the broker and marks them sent. Without an outbox, build detection for committed events not yet published. Either way, implement bounded retries, dead-letter or error queues, overdue alerts, and manual intervention runbooks.
 
-Inventory nên phân biệt ít nhất ba mốc: thời điểm yêu cầu thu hồi được ghi nhận, thời điểm provider xác nhận chặn, và thời điểm mọi hệ thống phụ thuộc xác nhận đã đồng bộ. Ba mốc này không nhất thiết trùng nhau. Trường `revoked_at` chỉ nên biểu thị theo định nghĩa đã thống nhất, chẳng hạn thời điểm provider thực sự chặn; không dùng một timestamp chung để che đi độ trễ phân phối.
+Inventory should distinguish at least three timestamps: when revocation was requested, when the provider confirmed blocking, and when all dependent systems confirmed sync. These three moments do not necessarily coincide. The `revoked_at` field should follow one agreed definition — such as when the provider enforced the block — rather than one timestamp masking distribution lag.
 
-## 5. Đối chiếu định kỳ và phát hiện sai lệch
+## 5. Periodic Reconciliation and Drift Detection
 
-Sau cập nhật, cần chạy reconciliation giữa inventory và các nguồn thực thi. Các phép đối chiếu hữu ích gồm:
+After updates, reconcile inventory against enforcement sources. Useful checks include:
 
-- Inventory ghi `REVOKED` hoặc `COMPROMISED` nhưng KMS/HSM vẫn cho phép thao tác bị cấm.
-- Provider đã disable khóa nhưng inventory vẫn ghi `ACTIVE` hoặc không có sự kiện tương ứng.
-- Chứng thư đã bị thu hồi nhưng danh mục PKI hoặc dịch vụ xác minh chưa đồng bộ.
-- Một ứng dụng vẫn tham chiếu alias cũ hoặc gọi phiên bản khóa đã thu hồi.
-- Khóa không còn owner, không có mục đích sử dụng rõ ràng hoặc không có lần sử dụng hợp lệ trong thời gian dài.
-- Khóa đã `DESTROYED` nhưng vẫn còn được tham chiếu như một khóa có thể sử dụng; hoặc khóa còn vật liệu nhưng inventory ghi đã hủy.
-- Bản sao lưu hay workload ngoại tuyến chưa được đưa vào bản đồ phụ thuộc.
+- Inventory says `REVOKED` or `COMPROMISED`, yet KMS/HSM still allows prohibited operations.
+- Provider disabled the key, yet inventory still reads `ACTIVE` or lacks a matching event.
+- Certificate revoked, yet PKI catalog or verification services remain out of sync.
+- An application still references an old alias or calls a revoked key version.
+- Keys lack an owner, clear purpose, or legitimate activity over extended periods.
+- Key is `DESTROYED`, yet still referenced as usable; or material still exists while inventory claims destroyed.
+- Backups or offline workloads omitted from the dependency map.
 
-Kết quả reconciliation cần tạo ra sai lệch có chủ sở hữu, mức độ ưu tiên, thời hạn xử lý và bằng chứng đóng. Đừng tự động sửa mọi sai lệch bằng cách chọn một nguồn dữ liệu làm đúng tuyệt đối. Ví dụ, trạng thái provider có thể phản ánh thao tác thực tế, còn inventory có thể chứa lý do, phê duyệt và phạm vi nghiệp vụ mà provider không biết. Cần quy định nguồn có thẩm quyền cho từng trường và xử lý xung đột theo quy trình.
+Reconciliation should produce tracked discrepancies with owners, priorities, remediation deadlines, and closure evidence. Never auto-remediate every mismatch by picking one source as absolute truth. Provider state reflects actual enforcement capability, whereas inventory may capture rationale, approvals, and business scope unknown to the provider. Define authoritative sources per field and resolve conflicts procedurally.
 
-## 6. Hai tình huống cần xử lý khác nhau
+## 6. Two Scenarios Requiring Different Handling
 
-| Tình huống | Cập nhật inventory | Quyền còn lại và bước tiếp theo |
+| Scenario | Inventory Update | Remaining Permissions & Next Steps |
 |---|---|---|
-| Rotation theo lịch | Ghi phiên bản cũ đã ngừng nhận dữ liệu mới, liên kết phiên bản thay thế, lưu thời điểm và tiến độ di chuyển | Có thể cho phép `DECRYPT_ONLY` trong thời gian chuyển đổi nếu khóa không bị nghi compromise và chính sách cho phép; sau khi hết phụ thuộc thì xem xét hủy |
-| Khóa bị compromise | Ghi `COMPROMISED`, phạm vi ảnh hưởng, incident, thời điểm phát hiện/hiệu lực, provider confirmation và các quyền bị chặn | Chặn ngay thao tác có rủi ro; đánh giá DEK/KEK, dữ liệu đã mã hóa, chữ ký/chứng thư và credential liên quan; mọi ngoại lệ giải mã phải được phê duyệt và kiểm toán |
+| Scheduled rotation | Record old version stopped accepting new data, link replacement version, record timing and migration progress | May allow `DECRYPT_ONLY` during transition if uncompromised and policy permits; evaluate destruction once dependencies clear |
+| Compromised key | Record `COMPROMISED`, blast radius, incident, detection/effective timestamps, provider confirmation, and blocked operations | Block risky operations immediately; assess DEKs/KEKs, encrypted data, signatures/certificates, and credentials; decrypt exceptions require approval and audit |
 
-Ví dụ, khi KEK phiên bản `v7` hết cryptoperiod, tổ chức có thể tạo `v8`, chuyển các DEK sang `v8`, giữ `v7` ở chế độ giải mã trong một khoảng thời gian được phê duyệt rồi hủy. Nhưng nếu `v7` bị lộ, việc giữ quyền unwrap để thuận tiện di chuyển có thể cho phép kẻ tấn công tiếp tục khai thác. Khi đó phải đánh giá khả năng chuyển đổi bằng bản sao an toàn, giới hạn quyền, môi trường cô lập và giám sát tăng cường; không tự động áp dụng quy trình rotation thông thường.
+For instance, when KEK `v7` ends its cryptoperiod, an organization creates `v8`, migrates DEKs to `v8`, keeps `v7` decrypt-only for an approved transition window, and later destroys it. However, if `v7` leaked, leaving unwrap enabled for convenience lets attackers continue exploiting it. Then evaluate migration using clean copies, tight restrictions, isolated environments, and heightened monitoring — never blindly applying routine rotation workflows.
 
-## 7. Lỗi thường gặp khi cập nhật inventory
+## 7. Common Mistakes When Updating Inventory
 
-- **Chỉ sửa một trường trạng thái:** Không lưu event ID, lý do, actor, thời điểm hiệu lực hoặc bằng chứng từ provider khiến quyết định khó kiểm toán.
-- **Thu hồi alias thay vì phiên bản:** Alias có thể đã trỏ sang khóa mới; phải xác minh định danh thực tế trước khi thay đổi.
-- **Đánh dấu đã thu hồi trước khi provider chặn:** Inventory và quyền thực thi không nhất quán, có thể che giấu một khóa vẫn hoạt động.
-- **Cho phép giải mã mặc định:** `DECRYPT_ONLY` chỉ phù hợp khi rủi ro và chính sách cho phép; không nên áp dụng cho khóa bị compromise mà chưa đánh giá.
-- **Bỏ sót bản sao lưu và hệ thống ngoại tuyến:** Dữ liệu phụ thuộc vẫn có thể cần khóa cũ sau khi dịch vụ chính đã chuyển đổi.
-- **Xóa bản ghi sau khi hủy khóa:** Xóa dấu vết làm mất khả năng chứng minh vòng đời. Nên giữ tombstone và bằng chứng hủy theo thời hạn lưu giữ.
-- **Không có cơ chế retry và reconciliation:** Một consumer lỗi có thể giữ trạng thái cũ vô thời hạn mà không ai phát hiện.
-- **Ghi bí mật vào inventory hoặc log:** Metadata phải giúp định danh và quản trị khóa, không được trở thành nơi rò rỉ chính key material.
+- **Editing only one status field:** omitting event ID, reason, actor, effective time, or provider evidence impairs auditing.
+- **Revoking an alias instead of a version:** aliases may already point to new keys; verify actual identifiers before acting.
+- **Marking revoked before provider confirmation:** misaligns inventory and real enforcement, hiding an active key.
+- **Allowing decryption by default:** `DECRYPT_ONLY` fits only when risk and policy allow; never apply blindly to compromised keys.
+- **Omitting backups and offline systems:** dependent records may still require old keys after primary services cut over.
+- **Deleting records after key destruction:** erasing history breaks lifecycle proof. Retain tombstones and destruction evidence per retention schedules.
+- **Skipping retries and reconciliation:** one failed consumer can hold stale permissions indefinitely undetected.
+- **Writing secrets into inventory or logs:** metadata exists to identify and govern keys, never becoming a key-material leak vector itself.
 
-## 8. Ví dụ kiểm tra sau revocation
+## 8. Post-Revocation Verification Example
 
-Giả sử hệ thống thanh toán thu hồi khóa ký `payment-signing-v3` sau khi phát hiện credential quản trị của workload ký có dấu hiệu bị lộ. Nhóm ứng phó sự cố cần xác nhận phiên bản bị ảnh hưởng, chặn thao tác `sign` ở HSM, thu hồi chứng thư theo quy trình PKI, vô hiệu hóa credential liên quan và ghi sự kiện compromise vào inventory. Sau đó nhóm kiểm tra các workload, hàng đợi xử lý, bản ghi audit và hệ thống xác minh chữ ký để xác định chữ ký nào được tạo trong khoảng thời gian có nguy cơ.
+Suppose a payment platform revokes signing key `payment-signing-v3` after signs that the signing workload's admin credentials were exposed. The incident team must confirm the affected version, block `sign` in the HSM, revoke certificates via PKI workflows, invalidate related credentials, and log the compromise event in inventory. Next, the team audits workloads, queues, audit logs, and signature verifiers to determine which signatures were created within the exposure window.
 
-Inventory cần liên kết khóa cũ với khóa ký thay thế, chứng thư cũ với chứng thư mới, incident với bằng chứng provider và kết quả phân tích chữ ký. Việc xác minh chữ ký lịch sử phải tuân theo chính sách: một chữ ký có timestamp đáng tin cậy trước thời điểm compromise có thể được đánh giá khác chữ ký không có bằng chứng thời gian hoặc được tạo trong khoảng khóa có thể đã bị kiểm soát trái phép. Không nên tự động coi tất cả chữ ký cũ là hợp lệ hoặc vô hiệu chỉ dựa vào trạng thái hiện tại của chứng thư.
+Inventory must link old and replacement signing keys, old and new certificates, the incident with provider evidence, and signature analysis results. Historical signature verification must follow policy: a signature carrying a trusted timestamp predating compromise may be evaluated differently from one lacking timestamp proof or produced while the key was potentially controlled without authorization. Never classify all historical signatures automatically as valid or invalid solely from current certificate state.
 
-Một quy trình có thể biểu diễn bằng giả mã như sau:
+A simplified flow can be represented in pseudocode:
 
 ```text
 function processRevocation(event):
@@ -217,21 +217,21 @@ function processRevocation(event):
     return "REVOCATION_RECORDED"
 ```
 
-Đây là mô hình luồng xử lý, không phải API có thể chạy trực tiếp. Trong triển khai thực tế, cần xác thực quyền gọi, kiểm tra phạm vi và trạng thái hiện tại, bảo vệ tính idempotent, xử lý race condition với rotation hoặc một sự kiện thu hồi khác, và lưu mọi kết quả vào audit log. Hàm `policyFor` phải dựa trên loại khóa, mục đích, nguyên nhân và quyết định ứng phó; không thể dùng một danh sách thao tác cố định cho mọi trường hợp.
+This is a flow model, not a runnable production API. Real implementations must authenticate callers, validate scope and current state, guard idempotency, handle race conditions against rotation or concurrent revocations, and persist every outcome to audit logs. `policyFor` must consult key type, purpose, cause, and response decisions; no fixed operation list fits every case.
 
-## 9. Checklist vận hành
+## 9. Operational Checklist
 
-Trước khi đóng một sự kiện revocation, người phụ trách nên xác nhận:
+Before closing a revocation event, responsible owners should verify:
 
-- [ ] Đúng `key_id`, phiên bản, provider và phạm vi bị thu hồi.
-- [ ] Có event ID, lý do, actor, thời điểm phát hiện và thời điểm hiệu lực.
-- [ ] Provider đã xác nhận chặn đúng các thao tác cần chặn.
-- [ ] Inventory thể hiện đúng trạng thái, quyền còn lại và bằng chứng provider.
-- [ ] Các alias, workload, chứng thư, cache và policy phụ thuộc đã được cập nhật hoặc có trạng thái chờ xử lý rõ ràng.
-- [ ] Đã xác định dữ liệu, DEK, bản sao lưu và hệ thống ngoại tuyến chịu ảnh hưởng.
-- [ ] Khóa thay thế và kế hoạch rewrap/re-encryption đã được liên kết với phiên bản cũ.
-- [ ] Các ngoại lệ sử dụng khóa cũ có phê duyệt, phạm vi, thời hạn và giám sát.
-- [ ] Reconciliation không còn sai lệch nghiêm trọng chưa có chủ sở hữu.
-- [ ] Bằng chứng hủy chỉ được ghi khi việc hủy vật liệu khóa đã được xác nhận; bản ghi lịch sử vẫn được lưu theo chính sách.
+- [ ] Correct `key_id`, version, provider, and scope revoked.
+- [ ] Event ID, reason, actor, detection time, and effective time recorded.
+- [ ] Provider confirmed blocking all required operations.
+- [ ] Inventory accurately reflects state, remaining permissions, and provider evidence.
+- [ ] Dependent aliases, workloads, certificates, caches, and policies updated or clearly tracked pending.
+- [ ] Impacted data, DEKs, backups, and offline systems identified.
+- [ ] Replacement keys and rewrap/re-encryption plans linked to old versions.
+- [ ] Any legacy-key usage exceptions approved, scoped, time-bounded, and monitored.
+- [ ] Reconciliation reports zero unresolved high-severity unassigned drift.
+- [ ] Destruction evidence recorded only once key-material destruction is confirmed; historical records retained per policy.
 
-Inventory được cập nhật tốt giúp tổ chức trả lời được bốn câu hỏi sau mỗi lần thu hồi: khóa nào bị ảnh hưởng, thao tác nào đã bị chặn, dữ liệu và hệ thống nào còn phụ thuộc, và bằng chứng nào cho thấy các bước xử lý đã hoàn tất. Khi những câu trả lời này có thể truy xuất và đối chiếu, revocation trở thành một quy trình quản lý vòng đời có kiểm soát thay vì chỉ là một thay đổi trạng thái rời rạc.
+Well-maintained inventories enable an organization to answer four questions after every revocation: which key was affected, which operations were blocked, which data and systems remain dependent, and what evidence proves remediation steps succeeded. When those answers are traceable and reconcilable, revocation becomes a controlled lifecycle workflow rather than isolated status toggling.

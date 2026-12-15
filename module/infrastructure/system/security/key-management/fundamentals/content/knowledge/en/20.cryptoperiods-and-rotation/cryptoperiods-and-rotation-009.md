@@ -1,131 +1,131 @@
-# Gradual rotation: Xoay vòng khóa mật mã theo giai đoạn, giữ dịch vụ liên tục và không đánh mất dữ liệu cũ
+# Gradual Rotation: Rotating Cryptographic Keys in Phases Without Service Disruption or Data Loss
 
-> **Chương:** Cryptoperiod và rotation  
-> **Bài học:** Gradual rotation  
-> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — tìm hiểu vòng đời khóa mật mã từ tạo, cấp phát, lưu trữ, sử dụng, xoay vòng đến thu hồi và hủy; liên hệ mật mã đối xứng/bất đối xứng, chữ ký số, KMS/HSM, envelope encryption, IAM và kiểm toán để thiết kế hệ thống bảo vệ khóa an toàn.
+> **Chapter:** Cryptoperiods and rotation  
+> **Lesson:** Gradual rotation  
+> **Module:** `SECURITY_KEY_MANAGEMENT_FUNDAMENTALS` — exploring the cryptographic key lifecycle from generation, distribution, storage, usage, and rotation to revocation and destruction; connecting symmetric/asymmetric cryptography, digital signatures, KMS/HSM, envelope encryption, IAM, and auditing to design secure key-protection systems.
 
-## 1. Tình huống: Đổi khóa lúc nửa đêm làm hàng triệu token và object ngừng hoạt động
+## 1. Scenario: A Midnight Key Change Breaks Millions of Tokens and Objects
 
-Giả sử hệ thống thanh toán sử dụng:
+Suppose a payment system uses:
 
-- Private key `sign-v3` trong HSM để ký access token và sự kiện.
-- Public key `sign-v3` được các verifier tải qua JWKS, có cache.
-- KEK `kek-v5` trong KMS bọc hàng triệu DEK của object storage.
-- Các bản sao dịch vụ ở nhiều availability zones và vùng địa lý.
-- Object versions, backup, job xử lý chậm và token có thời gian sống khác nhau.
+- Private key `sign-v3` inside an HSM to sign access tokens and events.
+- Public key `sign-v3` fetched by verifiers via JWKS with caching.
+- KEK `kek-v5` in KMS wrapping millions of DEKs for object storage.
+- Service replicas across multiple availability zones and geographic regions.
+- Object versions, backups, slow background jobs, and tokens with varying lifetimes.
 
-Lúc 00:00, một operator đổi alias `sign-current` sang khóa `sign-v4` và ngay lập tức vô hiệu hóa `sign-v3`. Hậu quả:
+At 00:00, an operator switches the `sign-current` alias to `sign-v4` and immediately disables `sign-v3`. Consequences:
 
-1. Một số verifier chưa tải public key `sign-v4`, nên token mới bị từ chối.
-2. Token cũ được ký bằng `sign-v3` vẫn còn hạn, nhưng bị từ chối nếu verifier không còn trust khóa cũ.
-3. Worker ở region khác vẫn dùng cache alias cũ, tạo chữ ký với version v3.
-4. Dữ liệu object mã hóa dưới DEK được bọc bởi `kek-v5` có thể không giải mã được nếu KEK cũ bị disable/delete không đúng.
-5. Hệ thống không có số liệu để chứng minh bao nhiêu consumer đã chuyển sang version mới.
+1. Some verifiers have not yet refreshed public key `sign-v4`, so new tokens are rejected.
+2. Existing tokens signed with `sign-v3` are still unexpired, but get rejected if verifiers stop trusting the old key.
+3. Workers in another region still hold a stale alias cache and produce signatures with version v3.
+4. Object data encrypted under DEKs wrapped by `kek-v5` can become undecryptable if the old KEK is improperly disabled or deleted.
+5. The system lacks telemetry proving how many consumers have transitioned to the new version.
 
-Lỗi ở đây không nằm ở thuật toán RSA, Ed25519 hay AES, mà ở **thiếu một kế hoạch chuyển tiếp trạng thái và tương thích**.
+The fault here does not lie in RSA, Ed25519, or AES, but in **the absence of a state-transition and compatibility plan**.
 
-**Gradual rotation** là chiến lược xoay vòng khóa theo các pha có kiểm soát: chuẩn bị khóa mới, phân phối thông tin tin cậy cần thiết, cho phép *đọc/verify* cả khóa cũ và khóa mới trong thời gian chuyển tiếp, chuyển *tạo bảo vệ mới* sang khóa mới, di chuyển các dữ liệu/phụ thuộc cũ khi cần, sau đó ngừng dùng và thu hồi/hủy khóa cũ khi đã đủ điều kiện.
+**Gradual rotation** is a strategy that rotates cryptographic keys in controlled phases: preparing the new key, distributing required trust information, permitting *reads/verification* with both old and new keys during a transition window, switching *new cryptographic protection* to the new key, migrating legacy data/dependencies as needed, and finally retiring and revoking/destroying the old key once all gates pass.
 
-> **Nguyên tắc:** *New writes/signatures use the new key; old ciphertext/signatures may require the old key for a bounded, explicitly governed period.* Đây là mô hình chuyển tiếp phổ biến, không phải quy tắc áp dụng nguyên xi cho mọi key type hoặc khi khóa cũ đã bị compromise.
+> **Principle:** *New writes/signatures use the new key; old ciphertext/signatures may require the old key for a bounded, explicitly governed period.* This is a common transition pattern, not a blanket rule applied identically to every key type or when the old key has already been compromised.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **cryptoperiod**, rotation, rekey, rewrap, re-encrypt, certificate renewal, alias cutover, revoke và destroy.
-2. Thiết kế gradual rotation với **prepare → publish trust → new-use cutover → overlap → migrate → retire**.
-3. Hiểu **originator-usage period** và **recipient-usage period** cùng những hạn chế theo key purpose.
-4. Xoay vòng signing key, HMAC secret, KEK/DEK, TLS/mTLS keys, API credentials và KMS/HSM key versions.
-5. Thiết kế **dual-verify/dual-decrypt** mà không tạo đường downgrade, key confusion hoặc thử key vô tội vạ.
-6. Quản lý cache, retry, rollout nhiều service/region, sự kiện không đồng bộ và rollback.
-7. Xác định khi nào phải **rotation khẩn cấp** thay vì kéo dài overlap của khóa đã lộ.
-8. Đọc ví dụ Java 17 mô phỏng **Ed25519 gradual rotation** an toàn về nguyên tắc.
-9. Thiết kế audit, metrics, key inventory, negative tests và deletion gates.
-10. Viết runbook rollout/rollback cho hệ thống mật mã không làm mất khả năng decrypt/verify lịch sử.
+1. Distinguish **cryptoperiod**, rotation, rekey, rewrap, re-encrypt, certificate renewal, alias cutover, revocation, and destruction.
+2. Design gradual rotation following **prepare → publish trust → new-use cutover → overlap → migrate → retire**.
+3. Understand **originator-usage period** and **recipient-usage period** along with constraints by key purpose.
+4. Rotate signing keys, HMAC secrets, KEKs/DEKs, TLS/mTLS keys, API credentials, and KMS/HSM key versions.
+5. Design **dual-verify/dual-decrypt** without introducing downgrade paths, key confusion, or indiscriminate key brute-forcing.
+6. Manage caches, retries, multi-service/multi-region rollouts, asynchronous events, and rollbacks.
+7. Recognize when **emergency rotation** is required instead of extending overlap for a leaked key.
+8. Read a Java 17 example modeling principled **Ed25519 gradual rotation**.
+9. Design audits, metrics, key inventories, negative tests, and deletion gates.
+10. Author rollout/rollback runbooks for cryptographic systems without losing historical decryption/verification capability.
 
 ---
 
-## 2. Gradual rotation thực sự giải quyết vấn đề gì?
+## 2. What Problem Does Gradual Rotation Actually Solve?
 
-### 2.1. Đổi khóa tức thời và đổi khóa theo giai đoạn
+### 2.1. Instant Switch vs. Phased Rotation
 
-**Đổi tức thời (hard cutover):**
+**Hard cutover:**
 
 ```text
-T0: tất cả producer sử dụng K_old
-T1: tất cả producer và consumer phải dùng K_new
-T1: K_old lập tức bị loại
+T0: all producers use K_old
+T1: all producers and consumers must use K_new
+T1: K_old is immediately removed
 ```
 
-Đây có thể khả thi trong phạm vi nhỏ, có synchronization chặt và không có phụ thuộc dữ liệu cũ. Nhưng thường gây lỗi ở môi trường đa phiên bản, có cache, dữ liệu lưu trữ lâu dài hoặc replication trễ.
+This may work in small scopes with tight synchronization and zero old data dependencies. However, it routinely causes failures in multi-version environments with caches, long-lived stored data, or replication lag.
 
 **Gradual rotation:**
 
 ```text
 T0: Producer=K_old      Consumer trust/read={K_old}
-T1: Chuẩn bị K_new     Consumer trust/read={K_old,K_new} nếu phù hợp
+T1: Prepare K_new       Consumer trust/read={K_old,K_new} where appropriate
 T2: Producer=K_new      Consumer trust/read={K_old,K_new}
-T3: Di chuyển phụ thuộc cũ, chờ hết TTL/cryptoperiod
+T3: Migrate old dependencies, wait out TTL/cryptoperiod
 T4: Producer=K_new      Consumer trust/read={K_new}
-T5: K_old bị retire/revoke/destroy theo policy và dependencies
+T5: K_old is retired/revoked/destroyed per policy and dependencies
 ```
 
-**Hai hành động độc lập:** chuyển nơi **tạo dữ liệu/chữ ký mới** và ngừng **xử lý dữ liệu/chữ ký cũ**. Gradual rotation cố tình không gộp chúng.
+**Two independent actions:** switching where **new data/signatures are produced** and stopping **processing of old data/signatures**. Gradual rotation deliberately decouples them.
 
-### 2.2. Tại sao cần khoảng overlap?
+### 2.2. Why Is an Overlap Window Needed?
 
-- Các verifier cache JWKS/certificate/public key.
-- Token/cookie/message được ký bằng khóa cũ chưa hết hạn.
-- Một số job/message queue nhận dữ liệu muộn.
-- Object versions và backups có ciphertext dưới khóa cũ.
-- Deployment rolling/canary khiến nhiều application versions cùng chạy.
-- KMS/HSM key state/grants có propagation delay theo provider.
-- Các client bị offline hoặc mobile app chưa nâng cấp.
+- Verifiers cache JWKS/certificates/public keys.
+- Unexpired tokens, cookies, and messages signed with the old key are still in flight.
+- Jobs or message queues experience delayed delivery.
+- Object versions and backups contain ciphertexts under the old key.
+- Rolling/canary deployments mean multiple application versions run simultaneously.
+- KMS/HSM key states and grants experience provider propagation delays.
+- Clients are offline or mobile apps have not yet upgraded.
 
-**Overlap là phương tiện đảm bảo tương thích**, không phải một lý do giữ khóa cũ vô thời hạn.
+**Overlap is a compatibility mechanism**, not a justification for retaining old keys indefinitely.
 
-### 2.3. Lợi ích và chi phí
+### 2.3. Benefits and Costs
 
-| Lợi ích | Chi phí/rủi ro |
+| Benefits | Costs/Risks |
 |---|---|
-| Giảm downtime và lỗi verification/decrypt. | Tạm thời có nhiều key versions có quyền dùng. |
-| Có canary và đo lường trước cutover toàn hệ. | Quản lý key metadata, cache và metrics phức tạp hơn. |
-| Cho phép migrate hàng triệu objects theo batch. | Cần lưu old KEK/decrypt path an toàn trong thời gian dài hơn. |
-| Có kế hoạch rollback cho lỗi cấu hình. | Rollback có thể không an toàn nếu key cũ bị lộ/revoked. |
-| Giữ historical signatures/data hợp lệ. | Phải hạn chế old key use đúng purpose, không cho tạo mới tùy tiện. |
+| Reduces downtime and verification/decryption errors. | Multiple key versions temporarily remain usable. |
+| Enables canarying and measurement before full cutover. | Increases complexity of key metadata, cache, and metrics management. |
+| Supports batch migration of millions of objects. | Requires protecting old KEK/decrypt paths safely over a longer span. |
+| Provides a rollback option for configuration mistakes. | Rollback may be unsafe if the old key was leaked/revoked. |
+| Keeps historical signatures/data valid. | Must restrict old-key usage to exact purpose, blocking arbitrary new creation. |
 
-### 2.4. Không phải lúc nào “gradual” cũng là lựa chọn tốt nhất
+### 2.4. "Gradual" Is Not Always the Best Choice
 
-Khi một signing key hoặc KEK **đã bị compromise**, cố duy trì dual-sign hoặc chấp nhận token mới bằng khóa cũ quá lâu có thể kéo dài tấn công.
+When a signing key or KEK **has already been compromised**, insisting on dual-signing or continuing to accept new tokens under the old key for too long prolongs the attack.
 
-Khi đó cần kế hoạch **emergency containment**: ngừng tạo dữ liệu mới dưới khóa cũ, chặn các grants/credentials bị lộ, thu hồi trust theo mức độ ảnh hưởng, rotate nhanh, invalidate sessions và tái mã hóa khi cần. Việc hỗ trợ dữ liệu lịch sử phải được thiết kế có giới hạn và được phê duyệt.
+In such cases, **emergency containment** is needed: stop creating new data under the old key, revoke compromised grants/credentials, revoke trust proportional to impact, rotate rapidly, invalidate sessions, and re-encrypt as necessary. Support for historical data must be strictly scoped and explicitly approved.
 
 ---
 
-## 3. Cryptoperiod và key lifecycle: Hai khoảng sử dụng khác nhau
+## 3. Cryptoperiod and Key Lifecycle: Two Distinct Usage Intervals
 
-### 3.1. Cryptoperiod là gì?
+### 3.1. What Is a Cryptoperiod?
 
-**Cryptoperiod** là khoảng thời gian một khóa được phép sử dụng cho những mục đích mật mã xác định theo policy. Nó phụ thuộc loại khóa, thuật toán, giá trị dữ liệu, quy mô sử dụng, cơ chế lưu, khả năng compromise, quy định và threat model.
+A **cryptoperiod** is the time span during which a key is permitted for specific cryptographic purposes under policy. It depends on key type, algorithm, data value, usage volume, storage mechanism, compromise likelihood, regulations, and threat model.
 
-**Không có một thời hạn “mọi khóa phải rotate mỗi 90 ngày” áp dụng tuyệt đối.** Các giá trị cụ thể phải dựa trên crypto policy, risk, provider constraints và yêu cầu ngành.
+**There is no universal "every key must rotate every 90 days" mandate.** Concrete durations must be derived from cryptographic policy, risk, provider constraints, and industry requirements.
 
-### 3.2. Originator-usage và recipient-usage period
+### 3.2. Originator-Usage and Recipient-Usage Periods
 
-Phân biệt:
+Distinguish between:
 
-- **Originator-usage period:** thời gian được phép **tạo sự bảo vệ mới** bằng key, ví dụ Encrypt, Sign, MAC generate.
-- **Recipient-usage period:** thời gian được phép **xử lý dữ liệu đã được bảo vệ**, ví dụ Decrypt hoặc Verify chữ ký lịch sử.
+- **Originator-usage period:** time during which a key may **create new protection**, e.g., Encrypt, Sign, MAC generate.
+- **Recipient-usage period:** time during which a key may **process already protected data**, e.g., Decrypt or Verify historical signatures.
 
-Ví dụ:
+Example:
 
 ```text
 K_old:
   Sign new message:          allowed until 2026-12-01
-  Verify historical message: allowed until 2026-12-03 (tokens hết hạn)
+  Verify historical message: allowed until 2026-12-03 (tokens expire)
 ```
 
-Với stored ciphertext:
+For stored ciphertexts:
 
 ```text
 KEK_old:
@@ -133,9 +133,9 @@ KEK_old:
   Unwrap historic DEKs: continues until safe migration/deletion gate
 ```
 
-**Không đồng nhất** recipient-usage period với “khóa luôn an toàn”. Nếu compromise xảy ra, incident policy có thể thu hẹp hoặc chấm dứt cả việc dùng lịch sử.
+**Never equate** the recipient-usage period with "the key is permanently safe." If compromise occurs, incident policy may narrow or terminate historical usage as well.
 
-### 3.3. State machine khái niệm
+### 3.3. Conceptual State Machine
 
 ```mermaid
 flowchart TD
@@ -152,19 +152,19 @@ flowchart TD
     E --> S
 ```
 
-Các trạng thái là **mô hình của hệ quản trị**, không nhất thiết trùng tên status của KMS/HSM.
+These states represent a **management-plane model** and do not necessarily match exact KMS/HSM status names.
 
-### 3.4. Ba khái niệm “cũ” cần tách
+### 3.4. Three "Old" Concepts to Separate
 
-| Khái niệm | Ví dụ | Điều không được suy ra |
+| Concept | Example | What must NOT be inferred |
 |---|---|---|
-| **Key đã hết originator period** | Không tạo chữ ký mới. | Không có nghĩa mọi ciphertext cũ đã migrate. |
-| **Key đã retired khỏi active alias** | Alias chuyển sang v4. | Không có nghĩa old KMS grants bị thu hồi. |
-| **Key đã destroyed** | Key material không còn dùng được. | Không có nghĩa dữ liệu phụ thuộc đã được xóa/migrate; có thể gây mất dữ liệu. |
+| **Key past originator period** | Stops creating new signatures. | Does not mean all old ciphertexts are migrated. |
+| **Key retired from active alias** | Alias points to v4. | Does not mean old KMS grants were revoked. |
+| **Key destroyed** | Key material is unusable. | Does not mean dependent data was deleted/migrated; may cause data loss. |
 
-### 3.5. Lựa chọn thời hạn overlap
+### 3.5. Choosing the Overlap Duration
 
-Đặt thời hạn theo:
+Base the window on:
 
 ```text
 max relevant token lifetime
@@ -176,47 +176,47 @@ max relevant token lifetime
 + incident/data retention constraints
 ```
 
-Đây là **các yếu tố**, không phải công thức cộng đơn giản áp dụng mọi hệ. Với dữ liệu mã hóa dài hạn, key recipient-use có thể cần nhiều năm hoặc được rewrap/re-encrypt trước khi retire.
+These are **factors to evaluate**, not a naive additive formula valid for every system. For long-term encrypted data, recipient usage may span years, or require rewrapping/re-encryption before retirement.
 
 ---
 
-## 4. Ma trận rotation theo loại khóa
+## 4. Rotation Matrix by Key Type
 
-| Key/material | Tạo mới dưới khóa mới | Còn dùng khóa cũ để làm gì? | Khi nào có thể retire? |
+| Key/material | Create new under new key | What is old key still used for? | When can it retire? |
 |---|---|---|---|
-| **Private signing key** | Sign/JWS mới bằng key mới. | Public key cũ verify token/chữ ký lịch sử. | Khi không còn trust obligations hoặc theo retention/compromise policy. |
-| **JWT HMAC secret** | Phát token mới dùng secret mới. | Verify token cũ đến expiry khi đủ an toàn. | Khi token cũ hết hạn/revoked; HMAC secret phải giữ bí mật. |
-| **HSM signing handle** | Update key ID để gọi Sign mới. | HSM key cũ có thể không cần Sign, public verify key vẫn lưu. | Theo audit/signature retention, grants và key state. |
-| **KEK của envelope** | Wrap DEKs mới bằng KEK mới. | Unwrap old wrapped DEKs hoặc rewrap. | Khi mọi version/backup dependencies đã được giải quyết. |
-| **DEK mã hóa object** | Encrypt payload mới dưới DEK mới. | Decrypt ciphertext cũ. | Sau re-encrypt/retention hoặc cryptographic erasure có kiểm soát. |
-| **TLS server private key/cert** | New handshakes dùng certificate/key mới. | Một số clients còn trust chain cũ; existing sessions theo giao thức. | Sau rollout, trust/cert overlap và incident policy. |
-| **Root/intermediate CA key** | Ký certificate mới bằng key mới. | Xác minh chuỗi cũ theo PKI policy. | Rất phụ thuộc certificate hierarchy và thời gian hiệu lực. |
-| **SSH host key** | Server quảng bá key mới. | Client vẫn tin host key cũ trong migration nếu được thiết kế. | Sau cập nhật known_hosts/trust, hoặc thu hồi khẩn cấp. |
-| **API secret / service token** | Bên gửi dùng credential mới. | Bên nhận tạm chấp nhận old credential cho requests đang chuyển. | Khi consumers chuyển xong và old credential bị revoke. |
-| **KDF master/input key** | Derive outputs mới từ master mới. | Re-derive/decrypt dữ liệu lịch sử theo scheme. | Khi toàn bộ dependencies và recovery path đã xử lý. |
+| **Private signing key** | Sign/issue JWS using new key. | Old public key verifies historical tokens/signatures. | When trust obligations end or per retention/compromise policy. |
+| **JWT HMAC secret** | Issue new tokens using new secret. | Verify old tokens until expiry if safe. | Once old tokens expire/revoked; HMAC secret must stay confidential. |
+| **HSM signing handle** | Update key ID for new Sign calls. | Old HSM key needs no Sign; public verify key retained. | Per audit/signature retention, grants, and key state. |
+| **Envelope KEK** | Wrap new DEKs with new KEK. | Unwrap old wrapped DEKs or rewrap. | Once all version/backup dependencies are resolved. |
+| **Object-encrypting DEK** | Encrypt new payloads under new DEK. | Decrypt old ciphertexts. | After re-encryption/retention or controlled cryptographic erasure. |
+| **TLS server private key/cert** | New handshakes use new certificate/key. | Some clients trust old chain; existing sessions per protocol. | After rollout, trust/cert overlap, and incident policy. |
+| **Root/intermediate CA key** | Sign new certificates with new key. | Verify old chains per PKI policy. | Heavily dependent on certificate hierarchy and validity lifetimes. |
+| **SSH host key** | Server advertises new key. | Clients still trust old host key during migration if designed. | After `known_hosts`/trust updates, or emergency revocation. |
+| **API secret / service token** | Senders use new credential. | Receivers temporarily accept old credential for in-flight requests. | Once consumers switch and old credential is revoked. |
+| **KDF master/input key** | Derive new outputs from new master. | Re-derive/decrypt historical data per scheme. | Once all dependencies and recovery paths are handled. |
 
-### 4.1. Từ góc độ tiêu thụ: producer và consumer
+### 4.1. Consumer Perspective: Producer and Consumer
 
-Một ứng dụng vừa có thể là producer vừa là consumer:
+An application can be both a producer and a consumer:
 
-- Producer JWT ký token.
-- Verifier JWT kiểm token.
-- Object writer encrypt/commit.
-- Object reader decrypt.
-- TLS server chọn certificate.
-- TLS client kiểm trust anchor.
+- JWT producer signs tokens.
+- JWT verifier validates tokens.
+- Object writer encrypts/commits.
+- Object reader decrypts.
+- TLS server selects certificate.
+- TLS client checks trust anchor.
 
-Vì thế cutover phải nhìn **hai phía**, không chỉ thay config của service sinh chữ ký.
+Therefore cutover must consider **both sides**, not merely swapping configuration on the signing service.
 
-### 4.2. Ký và mã hóa không đối xứng nhau hoàn toàn
+### 4.2. Signing and Encryption Are Not Symmetrical
 
-Với chữ ký số, old **public key** thường đủ verify lịch sử; không nhất thiết giữ old **private key** hoạt động. Với symmetric encryption, old DEK/KEK hoặc khả năng decrypt tương ứng có thể vẫn cần để đọc dữ liệu cũ.
+For digital signatures, the old **public key** usually suffices for historical verification; the old **private key** need not stay active. For symmetric encryption, old DEKs/KEKs or corresponding decrypt capability may still be required to read old data.
 
-Đây là lý do **rotation policy phải theo key purpose**, không dùng một scheduler đổi mọi key theo cùng hành vi.
+That is why **rotation policies must be per key purpose**, rather than having one scheduler rotate every key identically.
 
 ---
 
-## 5. Kiến trúc gradual rotation chuẩn: Prepare, trust, cutover, drain, retire
+## 5. Standard Gradual Rotation Architecture: Prepare, Trust, Cutover, Drain, Retire
 
 ```mermaid
 sequenceDiagram
@@ -240,76 +240,76 @@ sequenceDiagram
     KMS-->>Audit: Lifecycle state verified
 ```
 
-### 5.1. Pha A — Inventory và thiết kế
+### 5.1. Phase A — Inventory and Design
 
-Trước khi tạo key mới:
+Before creating a new key:
 
-- Biết **immutable key ID/material version** cũ và scope.
-- Liệt kê producers, consumers, verifiers, region, KMS grants.
-- Xác định cryptoperiod, token TTL, cached-key TTL và backlog.
-- Liệt kê wrapped DEKs, object versions, backups và archive dependencies.
-- Xác định quyết định rollback và emergency thresholds.
-- Ghi owner, approver, audit correlations, change window.
+- Identify the old **immutable key ID/material version** and scope.
+- Enumerate producers, consumers, verifiers, regions, and KMS grants.
+- Determine cryptoperiods, token TTLs, cached-key TTLs, and backlogs.
+- Enumerate wrapped DEKs, object versions, backups, and archive dependencies.
+- Define rollback criteria and emergency thresholds.
+- Record owner, approver, audit correlation IDs, and change window.
 
-Nếu không biết old key đang dùng ở đâu, không thể chứng minh retire an toàn.
+If you do not know where the old key is used, you cannot prove safe retirement.
 
-### 5.2. Pha B — Generate/prepare key mới
+### 5.2. Phase B — Generate/Prepare the New Key
 
-- Sinh key trong KMS/HSM hoặc CSPRNG được phê duyệt theo thiết kế.
-- Chọn algorithm, key size, export policy và purpose đúng.
-- Tạo immutable key reference; không phụ thuộc duy nhất vào alias.
-- Kiểm quyền IAM/grants theo tenant/environment/operation.
-- Gắn key owner, creation time, policy version, rotation reason.
-- Kiểm thử Sign/Verify hoặc Encrypt/Decrypt bằng **test fixtures**, không dùng dữ liệu production nhạy cảm tùy tiện.
-- KMS/HSM audit và approval có evidence.
+- Generate the key inside an approved KMS/HSM or CSPRNG per design.
+- Select the proper algorithm, key size, export policy, and purpose.
+- Establish an immutable key reference; never rely solely on an alias.
+- Verify IAM/grants scoped by tenant/environment/operation.
+- Attach key owner, creation time, policy version, and rotation reason.
+- Test Sign/Verify or Encrypt/Decrypt using **test fixtures**, never arbitrary sensitive production data.
+- Ensure KMS/HSM audit logs and approvals carry evidence.
 
-Ở pha này, **không vội đổi producer**.
+In this phase, **do not cut over producers yet**.
 
-### 5.3. Pha C — Publish acceptance trước khi đổi producer
+### 5.3. Phase C — Publish Acceptance Before Switching Producers
 
-- Với JWT/signature: công bố **trusted public key mới** vào JWKS hoặc trust registry.
-- Với HMAC: đưa verifier secret mới qua secret manager và audit, không công bố secret.
-- Với encrypted objects: đảm bảo reader có thể chọn đúng KEK/DEK version từ authenticated metadata.
-- Với TLS: chuẩn bị certificate/trust bundle/server config và client compatibility.
-- Chờ readiness thật và cache TTL cần thiết; không chỉ xem CI deploy thành công.
+- For JWT/signatures: publish the **new trusted public key** into JWKS or the trust registry.
+- For HMAC: distribute the new verifier secret via secret manager and audit logs—never publish the secret publicly.
+- For encrypted objects: ensure readers can select the proper KEK/DEK version from authenticated metadata.
+- For TLS: prepare certificate/trust bundle/server configuration and client compatibility.
+- Wait for actual readiness and required cache TTLs; never equate a green CI deploy with consumer readiness.
 
-Mục đích là tránh **producer mới tạo dữ liệu mà consumer chưa xử lý được**.
+The objective is preventing **new producers from emitting data that consumers cannot yet process**.
 
-### 5.4. Pha D — Cutover originator use
+### 5.4. Phase D — Cut Over Originator Use
 
-- New Sign/Encrypt/Wrap dùng key mới.
-- Old key bị hạn chế **không tạo mới** theo khả năng provider.
-- Giữ đường Verify/Decrypt cũ trong khoảng chuyển tiếp đã duyệt.
-- Đo lỗi theo key version, client version và region.
-- Ghi audit thay đổi alias/grants, active key ID và policy version.
+- New Sign/Encrypt/Wrap operations use the new key.
+- Restrict the old key to **no new creation** per provider capabilities.
+- Maintain the old Verify/Decrypt path for the approved transition window.
+- Monitor error rates by key version, client version, and region.
+- Audit changes to aliases/grants, active key IDs, and policy versions.
 
-### 5.5. Pha E — Drain và migrate
+### 5.5. Phase E — Drain and Migrate
 
-- Chờ token cũ hết hạn/queue draining theo thời gian giới hạn.
-- Hoặc rewrap/re-encrypt dữ liệu cũ theo dependency inventory.
-- Di chuyển replicas/backups nếu policy yêu cầu.
-- Xử lý offline consumers, long-lived sessions và lịch sử chữ ký.
-- Xác minh residual old-key usage gần về 0 trong **scope có thể quan sát**.
+- Wait out old token expirations/queue draining within bounded time limits.
+- Or rewrap/re-encrypt old data per the dependency inventory.
+- Migrate replicas/backups if required by policy.
+- Address offline consumers, long-lived sessions, and historical signatures.
+- Verify residual old-key usage approaches 0 across **observable scope**.
 
-Không coi “không có log Decrypt 24 giờ” là bằng chứng không còn bản dữ liệu cần key cũ.
+Do not treat "no Decrypt logs for 24 hours" as proof that no records remain dependent on the old key.
 
-### 5.6. Pha F — Restrict, retire và destroy có điều kiện
+### 5.6. Phase F — Restrict, Retire, and Conditionally Destroy
 
-- Kiểm migration completion và coverage.
-- Thu hồi quyền **originator operation** của old key.
-- Giới hạn historical Verify/Decrypt theo policy.
-- Chỉ schedule deletion khi có dependency gate, retention, legal hold và DR approval.
-- Kiểm actual provider state và evidence sau thay đổi.
+- Verify migration completion and coverage.
+- Revoke **originator operation** rights on the old key.
+- Constrain historical Verify/Decrypt per policy.
+- Schedule deletion only once dependency gates, retention, legal holds, and DR approvals are met.
+- Verify actual provider state and record post-change evidence.
 
-**Retire không đồng nghĩa Destroy**; có thể old key không được dùng tạo dữ liệu mới nhưng vẫn phải lưu an toàn để đọc dữ liệu cũ.
+**Retire does not mean Destroy**; an old key may stop creating new data while remaining safely stored to read old records.
 
 ---
 
-## 6. Các invariant cần giữ trong toàn bộ rollout
+## 6. Invariants to Maintain Throughout the Rollout
 
-Một gradual rotation tốt nên xác định các invariant có thể test.
+A sound gradual rotation defines testable invariants.
 
-### 6.1. Invariant của producer
+### 6.1. Producer Invariant
 
 ```text
 At most one approved originator key version
@@ -317,18 +317,18 @@ for the same purpose + tenant + environment + logical generation,
 except an explicitly designed multi-signing protocol.
 ```
 
-Điều này giúp tránh các instance tự ý tạo mới dưới hai key khác nhau trong cùng cutover. Với canary, có thể chủ đích cho phép hai versions trong một khoảng ngắn; nhưng **phạm vi và thời gian phải được quản trị**.
+This prevents instances from arbitrarily creating new artifacts under two keys during the same cutover. For canaries, two versions may intentionally coexist briefly, provided **scope and duration are governed**.
 
-### 6.2. Invariant của consumer
+### 6.2. Consumer Invariant
 
 ```text
 Accept only a trusted, explicit key set.
 Never fetch arbitrary key URL or import a new key from untrusted token metadata.
 ```
 
-Trong JWT, `kid` chỉ là selector tới **trusted keyset**. Header `jku`, `x5u` hoặc URL khác không thể tự cấp quyền thay trust registry.
+In JWTs, `kid` is purely a selector into a **trusted keyset**. Headers like `jku`, `x5u`, or other URLs must never grant trust in place of a trust registry.
 
-### 6.3. Invariant của lịch sử dữ liệu
+### 6.3. Historical Data Invariant
 
 ```text
 Every retained ciphertext/signature must have
@@ -336,73 +336,73 @@ an approved and verifiable recovery/verification path,
 unless an explicit erasure/revocation decision says otherwise.
 ```
 
-Không hủy KEK vì active object hiện tại đã migrate nếu archived/noncurrent object versions còn phụ thuộc.
+Never destroy a KEK just because the current active object migrated if archived/noncurrent object versions still depend on it.
 
-### 6.4. Invariant của phân quyền
+### 6.4. Authorization Invariant
 
 ```text
 Permitted operations under K_old shrink at cutover.
 K_new grants are restricted to intended principals.
 ```
 
-Một hệ không nên tăng wildcard grants `kms:Decrypt *` chỉ để “cho migration dễ chạy”.
+A system must not broaden wildcard grants like `kms:Decrypt *` just to "make migration easier to run."
 
-### 6.5. Invariant của quan sát
+### 6.5. Observability Invariant
 
 ```text
 Every cutover stage has readiness metrics,
 audit evidence, abort criteria and rollback/forward-fix plan.
 ```
 
-Không dùng câu “đã deploy xanh” thay bằng chứng verifier thật đã nhận new key.
+Never substitute "green deployment" for evidence that real verifiers actually received the new key.
 
 ---
 
-## 7. Planned rotation và compromised-key rotation là hai bài toán khác
+## 7. Planned Rotation vs. Compromised-Key Rotation Are Two Different Problems
 
-### 7.1. Planned rotation
+### 7.1. Planned Rotation
 
-Ví dụ đến cuối originator cryptoperiod:
+For example, reaching the end of an originator cryptoperiod:
 
-- Khóa cũ **chưa có bằng chứng bị lộ**.
-- Có thể công bố trust/reader support trước.
-- Có thể overlap và batch migration.
-- Có thể rollback có điều kiện nếu new version có lỗi.
-- Có thời gian DR rehearsal, canary và acceptance tests.
+- No evidence that the old key was compromised.
+- Trust/reader support can be published beforehand.
+- Overlap and batch migration are feasible.
+- Conditional rollback is possible if the new version has bugs.
+- Time exists for DR rehearsals, canaries, and acceptance tests.
 
-### 7.2. Emergency compromise
+### 7.2. Emergency Compromise
 
-Ví dụ private JWT signing key bị lộ qua CI artifact:
+For example, a private JWT signing key leaks via a CI artifact:
 
-- Attacker có thể ký token giả bằng old key.
-- Duy trì dual verify old key quá lâu có thể tiếp tục chấp nhận token giả.
-- Không nên “rollback về old compromised key”.
-- Cần thu hồi old grants, rotate sang key sạch, invalidate sessions/token issuance, bảo vệ downstream verifiers.
-- Có thể phải disable old key/trust nhanh hơn TTL thông thường và chấp nhận một mức gián đoạn có kiểm soát.
-- Với DEK lộ, **rewrap bằng KEK mới không khôi phục confidentiality**; phải đánh giá DEK rotation và data re-encryption.
+- Attackers can forge valid-looking tokens using the old key.
+- Retaining dual-verify on the old key too long keeps accepting forged tokens.
+- You must not "roll back to the old compromised key."
+- Immediately revoke old grants, rotate to a clean key, invalidate sessions/issued tokens, and protect downstream verifiers.
+- You may have to disable the old key/trust faster than normal TTLs and accept controlled disruption.
+- For a leaked DEK, **rewrapping with a new KEK does not restore confidentiality**; evaluate DEK rotation and data re-encryption.
 
-### 7.3. Ma trận quyết định
+### 7.3. Decision Matrix
 
-| Tình huống | Có overlap? | Rollback về old key? | Hành động chính |
+| Situation | Overlap allowed? | Roll back to old key? | Primary action |
 |---|---|---|---|
-| Hết cryptoperiod theo lịch, không có compromise | Thường có, có thời hạn. | Có thể, nếu old key còn an toàn và policy cho phép. | Prepare/publish/cutover/migrate. |
-| Algorithm bị loại khỏi chuẩn | Có thể giới hạn hoặc không. | Chỉ khi được policy cho phép. | Migrate sang algorithm an toàn, hạn chế old use. |
-| Private signing key bị lộ | Overlap trust thường phải rút ngắn mạnh. | **Không** dùng lại compromised private key. | Revoke trust, replace key, invalidate credentials. |
-| Raw DEK bị lộ | Historical decrypt phải được kiểm soát; ưu tiên re-encrypt. | Không coi old DEK còn bí mật. | Generate new DEK/re-encrypt theo impact. |
-| New key cấu hình sai, old key vẫn an toàn | Có thể giữ old Verify/Decrypt. | Có thể rollback qua change control. | Fix/canary/rollback producer. |
-| KMS region outage | Phụ thuộc DR architecture. | Không dùng raw fallback key tùy tiện. | Approved failover/cross-region recovery. |
+| Scheduled cryptoperiod end, no compromise | Usually yes, time-bounded. | Possible if old key remains safe and policy allows. | Prepare/publish/cutover/migrate. |
+| Algorithm deprecated from standard | Limited or none. | Only if permitted by policy. | Migrate to safe algorithm, restrict old use. |
+| Private signing key leaked | Trust overlap usually sharply shortened. | **Never** reuse compromised private key. | Revoke trust, replace key, invalidate credentials. |
+| Raw DEK leaked | Historical decrypt must be controlled; prioritize re-encrypt. | Do not assume old DEK remains secret. | Generate new DEK/re-encrypt per impact. |
+| New key misconfigured, old key still safe | Can retain old Verify/Decrypt. | Possible via change control. | Fix/canary/roll back producer. |
+| KMS region outage | Depends on DR architecture. | Never use arbitrary raw fallback keys. | Approved failover/cross-region recovery. |
 
-### 7.4. Một điều dễ nhầm
+### 7.4. A Common Misconception
 
-**Gradual rotation ≠ luôn chấp nhận old key tới khi “không còn traffic”.** Nếu old key bị compromised, mỗi phút chấp nhận nó có thể là một phút cho attacker giả mạo hoặc giải mã.
+**Gradual rotation ≠ always accepting the old key until "zero traffic remains."** If the old key is compromised, every minute it remains accepted gives attackers another minute to forge or decrypt.
 
-Security team và application owner phải cùng quyết định trade-off **availability vs containment**.
+The security team and application owner must jointly decide the trade-off between **availability vs. containment**.
 
 ---
 
-## 8. Key inventory: Bắt đầu từ dependency graph, không từ alias
+## 8. Key Inventory: Start from the Dependency Graph, Not the Alias
 
-### 8.1. Đồ thị phụ thuộc
+### 8.1. Dependency Graph
 
 ```mermaid
 flowchart TB
@@ -415,60 +415,60 @@ flowchart TB
     K --> G["KMS grants / consuming services"]
 ```
 
-Nếu `O3` chưa migrate và không có recovery path, KEK-v5 chưa đủ điều kiện destroy dù `O1` và `O2` đã rewrap.
+If `O3` has not migrated and lacks a recovery path, KEK-v5 is ineligible for destruction even if `O1` and `O2` were rewrapped.
 
-### 8.2. Metadata nên lưu
+### 8.2. Metadata to Store
 
-| Field | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 |---|---|---|
-| `logicalKeyName` | `billing-encryption-current` | Tên logic có thể thay alias. |
-| `immutableKeyId` | `kms-key-opaque-218` | Resource thực tế tại provider. |
-| `materialVersion` | `v5` | Version vật liệu mã hóa/định danh. |
-| `purpose` | `KEY_WRAP` | Không nhầm Sign với Decrypt. |
-| `tenantScope` | `tenant-42` | Tách tenant. |
-| `environment` | `prod` | Không reuse staging key. |
-| `state` | `NEW_USE_STOPPED` | Trạng thái dùng key. |
-| `originatorUseUntil` | UTC time | Khi nào ngừng tạo mới. |
-| `recipientUseUntil` | UTC time hoặc retention policy | Đọc/verify lịch sử. |
+| `logicalKeyName` | `billing-encryption-current` | Logical name whose alias may change. |
+| `immutableKeyId` | `kms-key-opaque-218` | Actual provider resource. |
+| `materialVersion` | `v5` | Cryptographic material version/identifier. |
+| `purpose` | `KEY_WRAP` | Prevents confusing Sign with Decrypt. |
+| `tenantScope` | `tenant-42` | Tenant separation. |
+| `environment` | `prod` | Prevents reusing staging keys. |
+| `state` | `NEW_USE_STOPPED` | Key usage state. |
+| `originatorUseUntil` | UTC time | When new creation stops. |
+| `recipientUseUntil` | UTC time or retention policy | Historical read/verify window. |
 | `algorithm` | AES-KW / Ed25519 | Crypto policy. |
-| `keyOrigin` | HSM-generated / imported | Nguồn gốc và custody. |
-| `provider` | KMS/HSM reference | Boundary kỹ thuật. |
-| `consumerGroups` | readers, verifiers | Ai phụ thuộc. |
-| `aliases` | current/legacy | Dynamic pointer. |
-| `wrappedKeyRefs` | inventory links | Truy dấu DEKs. |
-| `rollbackEligibility` | yes/no + reason | Chặn quay lại key lộ. |
+| `keyOrigin` | HSM-generated / imported | Origin and custody. |
+| `provider` | KMS/HSM reference | Technical boundary. |
+| `consumerGroups` | readers, verifiers | Who depends on it. |
+| `aliases` | current/legacy | Dynamic pointers. |
+| `wrappedKeyRefs` | inventory links | Tracks DEKs. |
+| `rollbackEligibility` | yes/no + reason | Blocks reverting to leaked keys. |
 | `rotationOperationId` | opaque ID | Audit correlation. |
-| `policyVersion` | crypto-rotation-v4 | Quy tắc kiểm soát. |
-| `lastVerifiedAt` | UTC time | Evidence không stale. |
+| `policyVersion` | crypto-rotation-v4 | Governing rules. |
+| `lastVerifiedAt` | UTC time | Ensures non-stale evidence. |
 
-### 8.3. Alias là con trỏ, không phải identity bất biến
+### 8.3. An Alias Is a Pointer, Not an Immutable Identity
 
-Ví dụ:
+Example:
 
 ```text
 alias/billing-current -> KMS-key-2026-v6
 ```
 
-Thay alias giúp producer chọn key mới cho thao tác sau, nhưng ciphertext/wrapped DEK cũ thường có **key reference/version lịch sử** và có thể vẫn cần old KEK.
+Updating the alias lets producers pick the new key for future operations, whereas older ciphertexts/wrapped DEKs typically carry a **historical key reference/version** and may still need the old KEK.
 
-Không chỉ lưu alias vào envelope metadata nếu sau rotation alias trỏ sang key khác làm mất khả năng giải mã hoặc truy vết.
+Never store only an alias in envelope metadata if pointing that alias elsewhere after rotation breaks decryption or traceability.
 
-### 8.4. Quản lý “unknown” một cách nghiêm túc
+### 8.4. Treat "Unknown" Seriously
 
-Nếu không quét được archive để xác nhận key version:
+If an archive cannot be scanned to confirm key versions:
 
 ```text
 migrationStatus=UNKNOWN
 reason=archive-unavailable
 ```
 
-Không đưa vào mẫu số “migrated PASS” hay xóa old key. Cần kế hoạch restore/scan sau.
+Do not count it in the "migrated PASS" denominator or delete the old key. Schedule a later restore/scan plan.
 
 ---
 
-## 9. Dual-verify cho JWT/JWS và chữ ký số
+## 9. Dual-Verify for JWT/JWS and Digital Signatures
 
-### 9.1. Luồng ký/kiểm trong overlap
+### 9.1. Sign/Verify Flow During Overlap
 
 ```text
 Phase A:
@@ -489,13 +489,13 @@ Phase D:
   historical verification policy may retain v3 separately
 ```
 
-Đây là **dual-verify, single-current-sign**. Không cần phát **hai chữ ký** cho mọi token nếu giao thức không yêu cầu.
+This is **dual-verify, single-current-sign**. There is no need to emit **two signatures** on every token unless a protocol explicitly requires it.
 
-### 9.2. Vì sao publish JWKS trước khi sign mới?
+### 9.2. Why Publish JWKS Before Signing with the New Key?
 
-Các verifier có thể cache JWKS trong nhiều phút/giờ. Nếu issuer ký với `kid=v4` trước khi verifier tải v4, token mới có thể bị reject.
+Verifiers may cache JWKS for minutes or hours. If the issuer signs with `kid=v4` before verifiers fetch v4, valid new tokens can be rejected.
 
-Cần tính:
+Account for:
 
 ```text
 JWKS cache max-age/effective TTL
@@ -504,11 +504,11 @@ JWKS cache max-age/effective TTL
 + observed consumer lag
 ```
 
-Có thể kiểm tra readiness bằng synthetic token ký bằng v4 trong môi trường đã định nghĩa, **không dùng một mẫu thử có đặc quyền admin**.
+Readiness can be checked with a synthetic token signed by v4 in the target environment; **never use a sample fixture carrying admin privileges**.
 
-### 9.3. `kid` không cấp quyền
+### 9.3. `kid` Does Not Grant Trust
 
-Một JWT có header:
+A JWT with header:
 
 ```json
 {
@@ -517,78 +517,78 @@ Một JWT có header:
 }
 ```
 
-không tự chứng minh issuer đáng tin. Verifier phải kiểm:
+does not by itself prove a trusted issuer. Verifiers must check:
 
-1. Issuer/audience/expiry/nbf của token.
-2. Algorithm được phép cho issuer đó.
-3. `kid` tồn tại trong **trusted keyset** của đúng issuer.
-4. Signature verify với public key tương ứng.
-5. Claims/tenant/roles theo authorization policy.
-6. Key status/verification window và clock skew policy.
+1. Token issuer/audience/expiry/`nbf`.
+2. Allowed algorithm for that issuer.
+3. `kid` exists inside that issuer's **trusted keyset**.
+4. Signature verifies with the matching public key.
+5. Claims/tenant/roles comply with authorization policy.
+6. Key status/verification window and clock skew policy.
 
-**Không chấp nhận** một JWK hoặc key URL bất kỳ do token tự nhúng.
+**Never accept** an arbitrary JWK or key URL embedded inside the token itself.
 
-### 9.4. Old key Verify-only có nghĩa gì với public key?
+### 9.4. What Does Old-Key Verify-Only Mean for Public Keys?
 
-Verifier có thể giữ old public key để kiểm token cũ. Với HSM private key, policy nên **ngừng Sign mới** bằng old private key; không nhất thiết hủy old public key.
+Verifiers may keep an old public key to validate old tokens. For the HSM private key, policy should **stop new Sign calls** with the old private key; there is no need to destroy the old public key immediately.
 
-Nếu old private key bị compromise, kẻ tấn công vẫn ký được token mới ngoài HSM. Chỉ dựa vào `issuedAt` do token khai **không chống được forgery**, vì attacker có thể đặt thời gian giả. Trong compromise case cần thêm revocation/trust controls và đánh giá hết hạn/issuer/session claims.
+If the old private key was compromised, attackers can mint new tokens outside the HSM. Relying solely on `issuedAt` claimed inside the token **cannot stop forgery**, because an attacker sets arbitrary timestamps. Compromise requires revocation/trust controls and evaluating expiration, issuer, and session claims.
 
-### 9.5. Token TTL và historical signatures
+### 9.5. Token TTL vs. Historical Signatures
 
-Một access token có TTL 15 phút khác một chứng từ ký cần được verify trong 10 năm. Đừng dùng cùng một chính sách “xóa public key sau 15 phút” cho cả hai.
+A 15-minute access token differs from a signed contract needing verification for 10 years. Do not apply the same "delete public key after 15 minutes" policy to both.
 
-Dữ liệu historical signatures có thể cần public key/certificate chain, trust evidence, timestamp và validation context phù hợp trong retention.
+Historical signatures may require retaining public keys/certificate chains, trust evidence, timestamps, and validation context throughout retention.
 
 ---
 
-## 10. Gradual rotation cho HMAC và shared secrets
+## 10. Gradual Rotation for HMAC and Shared Secrets
 
-### 10.1. Vì sao phức tạp hơn public-key verification?
+### 10.1. Why Is It Harder Than Public-Key Verification?
 
-HMAC dùng cùng secret để tạo và kiểm MAC. Nếu verifier nhận old secret, verifier cũng có **khả năng tạo MAC** theo mô hình shared-key; không có tính tách public/private như chữ ký số.
+HMAC uses the same secret to create and verify MACs. If a verifier holds the old secret, the verifier also holds **the ability to generate MACs** under the shared-key model; there is no public/private split like digital signatures.
 
-Trong overlap:
+During overlap:
 
 ```text
 producers sign/MAC with HMAC-v4
 consumers verify with {HMAC-v3, HMAC-v4}
 ```
 
-Phải giới hạn quyền truy cập của consumers tới cả hai secrets, có TTL và môi trường riêng.
+Consumer access to both secrets must be scoped, given finite TTLs, and isolated by environment.
 
-### 10.2. Tránh thử mọi secret không kiểm soát
+### 10.2. Avoid Uncontrolled Brute-Force Secret Trials
 
-Không triển khai:
+Do not implement:
 
 ```text
 for every key in KMS:
     attempt HMAC verify until one works
 ```
 
-Nên có authenticated/trusted metadata chọn key version hoặc kiểm trong **keyset nhỏ, cố định và được phép** khi protocol không có selector. Chú ý timing/response differences và key-selection oracle.
+Use authenticated/trusted metadata to select the key version, or check only within a **small, fixed, permitted keyset** when the protocol lacks a selector. Pay attention to timing/response differences and key-selection oracles.
 
-### 10.3. Shared secret compromise
+### 10.3. Shared Secret Compromise
 
-Nếu secret cũ bị lộ, giữ dual-verify sẽ tiếp tục tạo cửa sổ cho forged messages.
+If the old secret leaks, keeping dual-verify active leaves open a window for forged messages.
 
-Cần:
+You must:
 
-- Thu hồi old secret/trust nhanh theo incident policy.
-- Chuyển producer/consumer sang key mới.
-- Giới hạn replay window, message nonce/sequence và thời hạn.
-- Đánh giá các messages đã được chấp nhận trong compromise window.
-- Cân nhắc dùng asymmetric signature nếu cần tách quyền tạo/kiểm và accountability.
+- Revoke the old secret/trust rapidly per incident policy.
+- Move producers and consumers to the new key.
+- Tighten replay windows, message nonces/sequences, and lifetimes.
+- Audit messages accepted during the compromise window.
+- Consider asymmetric signatures if separating creation/verification authority and accountability is needed.
 
-### 10.4. Không nhầm HMAC key rotation với password reset
+### 10.4. Do Not Confuse HMAC Key Rotation with Password Resets
 
-Một HMAC key phải được sinh từ CSPRNG/KMS với entropy đủ; không chỉ đổi một chuỗi human-readable dễ đoán theo ngày.
+An HMAC key must be generated via an approved CSPRNG/KMS with sufficient entropy; never simply swap a predictable human-readable string by date.
 
 ---
 
-## 11. TLS/mTLS: Rotate private key, certificate và trust có thể khác nhịp
+## 11. TLS/mTLS: Private Keys, Certificates, and Trust Can Rotate at Different Cadences
 
-### 11.1. Những thành phần độc lập
+### 11.1. Independent Components
 
 ```text
 TLS private key
@@ -599,42 +599,42 @@ session resumption/ticket key material
 deployment/configuration
 ```
 
-Thay certificate **không luôn đồng nghĩa thay private key**. Ngược lại, một private key mới cần certificate phù hợp nếu dùng X.509 TLS.
+Replacing a certificate **does not always mean rotating the private key**. Conversely, a new private key requires an appropriate matching certificate in X.509 TLS.
 
-### 11.2. Server certificate rollout
+### 11.2. Server Certificate Rollout
 
-Các bước có thể:
+Typical steps:
 
-1. Sinh private key mới trong HSM/OS keystore hoặc theo policy.
-2. Phát hành certificate cho public key mới, kiểm SAN/EKU/issuer.
-3. Xác minh client có trust chain phù hợp.
-4. Deploy cert/key mới tới canary servers.
-5. Quan sát handshake errors theo client version/region.
-6. Rolling rollout toàn fleet.
-7. Retire old certificate/private key theo policy.
-8. Kiểm tra session resumption, key pinning, caches và client lạc hậu.
+1. Generate the new private key in HSM/OS keystore or per policy.
+2. Issue the certificate for the new public key, checking SAN/EKU/issuer.
+3. Verify clients hold the required trust chain.
+4. Deploy the new cert/key to canary servers.
+5. Monitor handshake errors by client version and region.
+6. Perform a rolling rollout across the fleet.
+7. Retire the old certificate/private key per policy.
+8. Check session resumption, key pinning, caches, and legacy clients.
 
-### 11.3. mTLS client certificate và server trust
+### 11.3. mTLS Client Certificates and Server Trust
 
-Nếu server kiểm certificate của client, phải đảm bảo **server trust/allowlist đã sẵn sàng** trước khi client chuyển certificate mới.
+If servers validate client certificates, ensure **server trust/allowlists are updated** before clients switch to the new certificate.
 
-Với certificate pinning, cần có kế hoạch cập nhật pins hoặc backup pins; pinning cứng một public key có thể khiến rotation gây outage trên mobile/offline clients.
+With certificate pinning, plan pin updates or backup pins; hard-pinning a single public key can cause rotation outages on mobile/offline clients.
 
-### 11.4. TLS session keys khác identity key
+### 11.4. TLS Session Keys Differ from Identity Keys
 
-TLS 1.3 sử dụng key schedule/traffic secrets cho phiên, không phải đơn giản “gửi TLS private key mới” tới mọi client. Thay server certificate/key ảnh hưởng authentication của new handshakes; existing session behavior phụ thuộc protocol, session resumption, ticket keys và cấu hình provider.
+TLS 1.3 uses a key schedule and traffic secrets per session, rather than "sending a new TLS private key" to every client. Swapping a server certificate/key affects authentication on new handshakes; existing session behavior depends on the protocol, session resumption, ticket keys, and provider settings.
 
-Không log traffic secrets để “kiểm rotation”.
+Never log traffic secrets to "verify rotation."
 
-### 11.5. Certificate revocation và lịch sử
+### 11.5. Certificate Revocation and History
 
-CRL/OCSP và CA trust có semantics riêng. Không khẳng định hết hạn certificate khiến tất cả chữ ký lịch sử invalid hay mọi TLS session đang mở lập tức bị cắt; cần xem protocol và trust policy.
+CRL/OCSP and CA trust have distinct semantics. Do not assume certificate expiration automatically invalidates all historical signatures or terminates every open TLS session immediately; check the protocol and trust policy.
 
 ---
 
-## 12. Rotation cho object encryption: DEK/KEK và envelope metadata
+## 12. Object Encryption Rotation: DEK/KEK and Envelope Metadata
 
-### 12.1. Cấu trúc envelope
+### 12.1. Envelope Structure
 
 ```text
 Object plaintext
@@ -643,7 +643,7 @@ DEK-A
    --Wrap under KEK-v5--> Wrapped DEK-A
 ```
 
-Object record có thể gồm:
+An object record might look like:
 
 ```json
 {
@@ -657,20 +657,20 @@ Object record có thể gồm:
 }
 ```
 
-Đây là ví dụ client-side format, không phải API trả về của mọi object stores. **Không lưu raw DEK** trong metadata hoặc audit.
+This is a client-side format example, not the return API of every object store. **Never store raw DEKs** in metadata or audit logs.
 
-### 12.2. Writer cutover
+### 12.2. Writer Cutover
 
-Sau khi KEK-v6 sẵn sàng:
+Once KEK-v6 is ready:
 
 ```text
 new objects: new DEKs wrapped by KEK-v6
 old objects: wrapped DEKs remain under KEK-v5
 ```
 
-Reader phải chọn đúng KEK theo authenticated envelope/registry, không chỉ dùng alias `current`.
+Readers must select the right KEK from authenticated envelopes/registries rather than relying solely on the `current` alias.
 
-### 12.3. Rewrap DEK khác re-encrypt object
+### 12.3. DEK Rewrap Differs from Object Re-Encryption
 
 **Rewrap:**
 
@@ -690,13 +690,13 @@ Wrap DEK-B with approved KEK
 New object ciphertext + nonce + tag
 ```
 
-Rewrap nhanh hơn vì không cần đọc toàn bộ object payload, nhưng **không bảo vệ lại dữ liệu nếu raw DEK-A đã lộ**.
+Rewrapping is faster because it avoids reading the entire object payload, but **does not re-protect data if raw DEK-A leaked**.
 
-### 12.4. AAD và khả năng rewrap
+### 12.4. AAD and Rewrap Compatibility
 
-Nếu **content AAD** gồm immutable `wrappingKeyId=v5`, đổi wrappingKeyId thành v6 mà giữ ciphertext/tag cũ có thể khiến AES-GCM authentication fail.
+If **content AAD** includes immutable `wrappingKeyId=v5`, updating `wrappingKeyId` to v6 while keeping the old ciphertext/tag can cause AES-GCM authentication to fail.
 
-Muốn rewrap độc lập với payload, thiết kế:
+To allow payload-independent rewrapping, design:
 
 ```text
 contentAAD = canonical(
@@ -716,69 +716,69 @@ wrapContext = canonical(
 )
 ```
 
-Metadata mới phải được xác thực/cập nhật có kiểm soát. **Không âm thầm sửa AAD của body và tuyên bố rewrap không ảnh hưởng ciphertext** nếu format cũ đã bind key ref khác.
+New metadata must be authenticated and updated under control. **Never silently rewrite body AAD and claim rewrap does not affect ciphertext** if an older format bound a different key reference.
 
-### 12.5. Metadata migration cần tính nguyên tử logic
+### 12.5. Metadata Migration Requires Logical Atomicity
 
-Nếu ciphertext body và envelope nằm ở hai objects riêng:
+If the ciphertext body and envelope live in separate objects:
 
 ```text
 object.enc
 object.envelope
 ```
 
-sự cố ở giữa có thể tạo mismatch.
+a failure midway can leave them mismatched.
 
-Dùng versioned manifest/conditional writes, commit marker và rollback state. Một provider hỗ trợ atomic object write không nhất thiết hỗ trợ transaction nguyên tử giữa hai objects.
+Use versioned manifests/conditional writes, commit markers, and rollback states. A provider offering atomic single-object writes does not necessarily provide atomic transactions across two objects.
 
 ---
 
-## 13. KMS-managed rotation không phải luôn thay resource ID
+## 13. KMS-Managed Rotation Does Not Always Change the Resource ID
 
-### 13.1. Internal key material rotation
+### 13.1. Internal Key Material Rotation
 
-Một số KMS hỗ trợ tự xoay vòng key material bên dưới một **logical KMS key** mà vẫn cho giải mã ciphertext cũ. Khi đó provider có thể duy trì nội bộ các material versions để decrypt.
+Some KMS services support rotating key material internally under a **logical KMS key** while still decrypting old ciphertexts. The provider maintains old material versions internally for decryption.
 
-Nhưng không được suy ra:
+However, do not infer that:
 
-- Tất cả KMS providers/key types hoạt động giống nhau.
-- Rotation tự rewrite mọi object ciphertext.
-- Alias cutover đồng nghĩa cryptographic material rotation.
-- Imported/BYOK keys có lifecycle giống generated keys.
-- Key deletion vẫn decrypt lịch sử được.
+- All KMS providers or key types behave identically.
+- Rotation automatically rewrites every object ciphertext.
+- Alias cutover equals cryptographic material rotation.
+- Imported/BYOK keys share the same lifecycle as generated keys.
+- Key deletion still permits historical decryption.
 
-### 13.2. Tạo KMS key resource mới
+### 13.2. Creating a New KMS Key Resource
 
-Một migration khác:
+Another migration path is:
 
 ```text
 KMS key resource A -> KMS key resource B
 ```
 
-Có thể đòi:
+This may require:
 
-- Grant/IAM policy mới.
-- Encryption context binding phù hợp.
-- Rewrap hoặc re-encrypt old dependencies.
-- Data/key inventory update.
-- Policy-based migration và restore tests.
-- Audit và Key ID/version record.
+- New grants/IAM policies.
+- Matching encryption context bindings.
+- Rewrapping or re-encrypting old dependencies.
+- Updating data/key inventories.
+- Policy-based migration and restore tests.
+- Auditing and Key ID/version recording.
 
-### 13.3. Envelope encrypt và provider SSE khác nhau
+### 13.3. Envelope Encryption Differs from Provider SSE
 
-Trong server-side encryption của object storage, provider có thể quản lý DEK và metadata nội bộ. Việc đổi default bucket encryption/key setting thường áp dụng cho **new writes**, không mặc nhiên đã chuyển tất cả old versions; xem semantics đúng provider.
+In object storage server-side encryption (SSE), the provider may manage DEKs and metadata internally. Changing default bucket encryption/key settings typically applies to **new writes**, rather than automatically converting all older versions; verify exact provider semantics.
 
-Trong client-side encryption, ứng dụng tự quản lý envelope; provider-side SSE rotation chỉ đổi **lớp mã hóa ngoài**, không tự rewrap wrapped DEK của ứng dụng.
+In client-side encryption, the application manages its own envelopes; provider-side SSE rotation changes only the **outer encryption layer** and does not rewrap the application's wrapped DEKs.
 
-### 13.4. KMS caching và số lượng log
+### 13.4. KMS Caching and Log Counts
 
-Provider hoặc app có thể cache DEKs. Số event KMS `Decrypt` không nhất thiết bằng số object reads. Vì thế việc “24 giờ không có KMS Decrypt old key” chưa đủ chứng minh không còn old dependencies.
+Providers or apps may cache DEKs. The number of KMS `Decrypt` events does not necessarily equal object read counts. Therefore, "zero KMS Decrypt events for the old key in 24 hours" does not prove zero old dependencies remain.
 
 ---
 
-## 14. Migration batch theo object versions và dữ liệu lịch sử
+## 14. Batch Migration Across Object Versions and Historical Data
 
-### 14.1. Một object key có nhiều versions
+### 14.1. An Object Key Can Have Multiple Versions
 
 ```text
 invoices/7821.pdf:
@@ -787,11 +787,11 @@ invoices/7821.pdf:
   version v3: DEK-C -> KEK-2026
 ```
 
-Nếu chỉ kiểm current v3, việc retire KEK-2025 có thể làm v1/v2 hoặc backup không đọc được.
+Checking only current v3 means retiring KEK-2025 could render v1/v2 or backups unreadable.
 
-### 14.2. Quy trình migration có checkpoint
+### 14.2. Checkpointed Migration Flow
 
-Một migration có thể có các state:
+A migration can track states such as:
 
 ```text
 DISCOVERED
@@ -803,47 +803,47 @@ COMMITTED
 OLD_REFERENCE_RETIRED
 ```
 
-Với mỗi object/version, cần key ID cũ/mới, owner tenant, result, retry count, digest/verification reference và last-verified timestamp; không lưu raw key.
+For each object/version, track old/new key IDs, owner tenant, outcome, retry count, digest/verification reference, and last-verified timestamp; never store raw keys.
 
-### 14.3. Không bỏ qua retention và Object Lock
+### 14.3. Do Not Ignore Retention and Object Lock
 
-Một object bị retention lock có thể không được phép sửa nội dung/metadata theo provider. Rewrap sidecar có thể phải xử lý bằng cơ chế khác; re-encrypt object có thể tạo version mới thay vì xóa version cũ.
+Objects under retention locks may prohibit modifying content or metadata depending on the provider. Sidecar rewrapping may need alternative handling; re-encrypting an object may create a new version instead of overwriting the locked version.
 
-Do đó “rewrap toàn bộ trong đêm” không phải kế hoạch khả thi nếu storage tiers, archived objects hoặc compliance constraints chưa được kiểm.
+Hence "rewrap everything overnight" is unworkable without first checking storage tiers, archived objects, and compliance constraints.
 
-### 14.4. Cost và throughput
+### 14.4. Cost and Throughput
 
-Migration lớn gây tải:
+Large migrations impose load on:
 
-- KMS rate limits/latency/quota.
-- Object read/write/copy costs.
-- Network egress và cross-region replication.
+- KMS rate limits/latency/quotas.
+- Object read/write/copy charges.
+- Network egress and cross-region replication.
 - Database/registry transactions.
-- Audit events và SIEM ingestion.
-- CPU cho crypto AEAD.
-- S3-style request costs theo provider.
+- Audit event and SIEM ingestion volume.
+- CPU for AEAD cryptography.
+- Provider S3-style request fees.
 
-Đặt concurrency/batch size có giới hạn, backpressure, exponential retry với jitter khi thích hợp và dashboard progress. Không tắt integrity verification chỉ để đạt tốc độ.
+Set bounded concurrency/batch sizes, backpressure, exponential retries with jitter where appropriate, and progress dashboards. Never disable integrity verification for speed.
 
-### 14.5. Data read-after-write và kiểm tra
+### 14.5. Read-After-Write Verification
 
-Với re-encrypt:
+For re-encryption:
 
-1. Encrypt dưới key mới.
-2. Verify tag/data mapping trên bản mới.
-3. Commit version/reference theo quy trình có kiểm soát.
-4. Đối chiếu size/semantic checksum qua channel đáng tin.
-5. Chỉ sau đó mới retire old dependency.
+1. Encrypt under the new key.
+2. Verify tags and data mapping on the new copy.
+3. Commit version/reference updates via controlled workflow.
+4. Compare size/semantic checksums across a trusted channel.
+5. Only afterward retire the old dependency.
 
-Không log plaintext file vào migration logs.
+Never write file plaintext into migration logs.
 
 ---
 
-## 15. Rollout nhiều vùng, nhiều phiên bản app và consumers offline
+## 15. Multi-Region Rollouts, Mixed App Versions, and Offline Consumers
 
-### 15.1. Vấn đề distributed deployment
+### 15.1. The Distributed Deployment Challenge
 
-Một fleet có thể gồm:
+A fleet might look like:
 
 ```text
 region-a: 80% new application version
@@ -852,11 +852,11 @@ mobile client: many offline
 message consumer: backlog 2 days
 ```
 
-Chỉ thấy producer đã chuyển new key không chứng minh tất cả verifiers/consumers đọc được.
+Seeing producers switch to the new key does not prove all verifiers/consumers can read it.
 
-### 15.2. “Expand and contract”
+### 15.2. "Expand and Contract"
 
-Một chiến lược:
+A reliable pattern:
 
 ```text
 Expand:
@@ -871,54 +871,54 @@ Contract:
   remove K_old after all eligibility gates
 ```
 
-Cách này tương tự database schema expand-contract: **reader compatibility trước writer cutover**.
+Similar to database schema expand-contract: **reader compatibility precedes writer cutover**.
 
-### 15.3. Canary theo phạm vi an toàn
+### 15.3. Safe-Scoped Canaries
 
-Có thể chuyển 1%, 10%, 50%, 100% producers theo guardrails. Nhưng với token issuer toàn cục, canary có thể phát token v4 tới **bất kỳ verifier nào**. Do đó trước canary phải đảm bảo verifier coverage, không chỉ “1% nên rủi ro nhỏ”.
+Producers can ramp 1%, 10%, 50%, 100% under guardrails. Yet for a global token issuer, a 1% canary may send v4 tokens to **any verifier**. Therefore ensure verifier coverage before canarying, rather than assuming "1% means tiny risk."
 
-### 15.4. Region failover
+### 15.4. Region Failover
 
-KMS key resource/replica ở region B có thể khác key reference, IAM và recovery mechanism. Khi rotate ở A, failover sang B phải test:
+A KMS key resource/replica in region B may have different key references, IAM policies, and recovery mechanisms. When rotating in A, test failover to B:
 
-- B verify/decrypt được cả old/new versions theo policy.
-- Key material/provenance được hỗ trợ sao chép đúng cách, không raw-export trái policy.
-- Cross-region replication đã chuyển envelope metadata.
-- Grants và aliases trỏ đúng resources.
-- Audit có region context.
-- RPO/RTO được đo bằng **end-to-end decrypt/verify success**.
+- B can verify/decrypt both old and new versions per policy.
+- Key material/provenance replicates appropriately without policy-violating raw exports.
+- Cross-region replication delivered envelope metadata.
+- Grants and aliases point to valid resources.
+- Audits capture region context.
+- RPO/RTO are measured by **end-to-end decrypt/verify success**.
 
-### 15.5. Offline recipients
+### 15.5. Offline Recipients
 
-Nếu thiết bị offline nhiều tháng cần verify/Decrypt dữ liệu cũ, phải quyết định policy rõ:
+If devices stay offline for months yet must verify/Decrypt old data, define an explicit policy:
 
-- Có giữ old trusted key trong thiết bị?
-- Có thể push keyset mới trước khi old key nghỉ?
-- Có thể bắt yêu cầu cập nhật client để tiếp tục?
-- Có recovery key/versioning hoặc user migration path không?
+- Does the device retain old trusted keys?
+- Can new keysets be pushed before the old key retires?
+- Should client updates be mandated to continue?
+- Is there a recovery key/versioning or user migration path?
 
-Không thể hứa mọi offline client đều chuyển an toàn nếu không có giao thức cập nhật đáng tin.
+You cannot guarantee every offline client transitions safely without a reliable update protocol.
 
 ---
 
-## 16. Cache và thời điểm có hiệu lực của key rotation
+## 16. Caches and Key Rotation Effective Times
 
-### 16.1. Những cache thường bị bỏ quên
+### 16.1. Frequently Overlooked Caches
 
-- JWKS HTTP cache/CDN.
-- Application config/feature flag cache.
-- KMS alias/key metadata cache.
-- Plaintext DEK cache trong process.
-- Secret manager client cache.
-- TLS certificate/key manager cache.
-- HSM session/grant cache.
-- JVM singleton/service dependency.
-- Mobile client offline trust store.
-- Object metadata cache/registry cache.
+- JWKS HTTP caches/CDNs.
+- Application config/feature-flag caches.
+- KMS alias/key metadata caches.
+- In-process plaintext DEK caches.
+- Secret manager client caches.
+- TLS certificate/key manager caches.
+- HSM session/grant caches.
+- JVM singletons/service dependencies.
+- Mobile client offline trust stores.
+- Object metadata/registry caches.
 
-### 16.2. Quy tắc về cached keys
+### 16.2. Rules for Cached Keys
 
-Một keyset cached cần metadata:
+A cached keyset needs metadata:
 
 ```text
 issuer / tenant / purpose
@@ -929,45 +929,45 @@ expiresAt/freshness policy
 source integrity
 ```
 
-Không nhận một key mới chỉ vì cache miss rồi tải từ URL do token/caller cung cấp.
+Never fetch or trust a new key merely on a cache miss using a URL supplied by the token or caller.
 
-### 16.3. Thời gian overlap và cache TTL
+### 16.3. Overlap Window and Cache TTLs
 
-Ví dụ:
+Example:
 
 ```text
-JWT max lifetime             = 15 phút
-JWKS max cache freshness     = 30 phút
-Queue max expected delay     = 10 phút
-Clock skew allowance         = 2 phút
+JWT max lifetime             = 15 minutes
+JWKS max cache freshness     = 30 minutes
+Queue max expected delay     = 10 minutes
+Clock skew allowance         = 2 minutes
 ```
 
-Không nên cộng máy móc thành 57 phút rồi cho phép old key. Phải đánh giá quan hệ thời gian: verifiers cần nhận new public key **trước** first new signature; old public key cần tồn tại cho **last old signature** đến expiry thực tế và consumer lag. Thiết lập **mốc thời gian bắt đầu/kết thúc** riêng cho hai ràng buộc.
+Do not mechanically add them to 57 minutes and allow the old key blindly. Evaluate the timing relationship: verifiers need the new public key **before** the first new signature; the old public key must persist for the **last old signature** through actual expiry and consumer lag. Set separate **start and end milestones** for those two constraints.
 
-### 16.4. Revocation khi key compromised
+### 16.4. Revocation When a Key Is Compromised
 
-TTL cache dài có thể giữ old trust dù registry đã revoke. Với high-risk key, cần kiến trúc revoke propagation, short TTL hoặc push invalidation, policy chặn token phiên cũ hoặc server-side session state.
+Long cache TTLs can keep old trust alive after registry revocation. For high-risk keys, architect revocation propagation, short TTLs or push invalidation, policies blocking old session tokens, or server-side session state.
 
-Không có cơ chế xóa ngay một cached public key ở thiết bị offline nếu thiết bị không kết nối. Đó là giới hạn thiết kế phải ghi nhận.
+You cannot immediately delete a cached public key on an offline device while it stays disconnected. Document that as a known design boundary.
 
 ---
 
-## 17. Concurrency, idempotency và cutover race
+## 17. Concurrency, Idempotency, and Cutover Races
 
-### 17.1. Hai requests có thể chọn hai keys
+### 17.1. Two Requests Can Pick Two Keys
 
-Trong rolling deployment:
+During rolling deployments:
 
 ```text
 service instance A -> signs with K_old
 service instance B -> signs with K_new
 ```
 
-Điều này có thể được cho phép tạm thời trong một canary, nhưng phải có policy, key ID trong output và telemetry. Nếu không chủ đích, nó là drift.
+This may be allowed temporarily during a canary, provided it is governed by policy, recorded via key ID in outputs, and visible in telemetry. Unintentional divergence is drift.
 
-### 17.2. Resolve key cho một operation
+### 17.2. Resolving the Key for an Operation
 
-Nên có:
+Capture:
 
 ```text
 operationId
@@ -978,9 +978,9 @@ policy version
 resource generation
 ```
 
-Ghi key choice **một lần** cho operation, không resolve alias lần đầu lúc authorize và resolve lần hai lúc crypto theo alias đã đổi.
+Pin the key choice **once** for the operation rather than resolving an alias at authorization time and resolving it a second time during crypto after the alias moved.
 
-### 17.3. TOCTOU giữa prepare và sign
+### 17.3. TOCTOU Between Prepare and Sign
 
 ```text
 authorize signing against K_old
@@ -988,55 +988,55 @@ alias switches to K_new
 Sign uses alias/current
 ```
 
-Nếu input/approval chỉ dành cho old version hoặc khác algorithm, kết quả không đáp ứng policy. Chọn immutable key reference gắn với quyết định, provider enforce state/IAM và re-evaluate nếu cần.
+If inputs or approvals applied only to the old version or used a different algorithm, the outcome violates policy. Bind the decision to an immutable key reference, enforce state/IAM at the provider, and re-evaluate if needed.
 
-### 17.4. Idempotency khi retry
+### 17.4. Idempotency on Retries
 
-Ví dụ create grant hoặc generate DEK bị timeout sau provider success. Blind retry có thể tạo key/material/grant thứ hai.
+For example, `createGrant` or `generateDEK` times out after succeeding at the provider. Blind retries can create duplicate keys, material, or grants.
 
-Cần:
+Require:
 
-- Operation-level idempotency key.
-- Provider request ID.
-- Reconciliation actual state.
-- Audit từng attempt.
-- Không giả định exactly-once end-to-end.
+- Operation-level idempotency keys.
+- Provider request IDs.
+- Actual-state reconciliation.
+- Auditing every attempt.
+- Never assuming end-to-end exactly-once semantics.
 
-### 17.5. Phân biệt rollback config và undo crypto
+### 17.5. Config Rollback vs. Undoing Cryptography
 
-Khi đã ký token mới bằng v4, rollback producer sang v3 **không biến token v4 trở thành v3**. Verifier vẫn phải biết v4 cho tới khi token đã phát hết hạn hoặc có revoke path.
+Once new tokens are signed with v4, rolling back producers to v3 **does not turn v4 tokens into v3 tokens**. Verifiers still need to recognize v4 until issued tokens expire or are revoked.
 
-Khi object đã encrypt bằng DEK/KEK mới, rollback writer **không tự rewrite object mới**. Reader vẫn cần đọc được cả hai key versions.
+Once objects are encrypted with a new DEK/KEK, rolling back writers **does not rewrite new objects**. Readers still need to support both key versions.
 
 ---
 
-## 18. Rollback: Khi nào được và khi nào không?
+## 18. Rollback: When Is It Permitted and When Is It Forbidden?
 
-### 18.1. Điều kiện rollback an toàn trong planned rotation
+### 18.1. Conditions for Safe Rollback in Planned Rotation
 
-Có thể rollback new-use sang old key nếu:
+New usage can roll back to the old key only if:
 
-- Old key **chưa bị compromise** và không bị cấm dùng mới theo policy.
-- Originator cryptoperiod/usage limits vẫn cho phép hoặc exception được duyệt.
-- Old key provider/IAM grants còn hợp lệ và access decision đúng.
-- Readers/verifiers vẫn hỗ trợ **new key** cho artifacts đã phát.
-- Không làm mất metadata/committed data dưới key mới.
-- Có audit, approval và một kế hoạch fix-forward.
+- The old key is **uncompromised** and not banned from new usage by policy.
+- Originator cryptoperiod/usage limits still permit it, or an exception is approved.
+- Old key provider/IAM grants remain valid and access decisions hold.
+- Readers/verifiers still support the **new key** for already-issued artifacts.
+- Committed data/metadata under the new key will not be lost.
+- Auditing, approval, and a forward-fix plan exist.
 
-Rollback có thể cần **forward-fix** hơn là lật alias về key cũ.
+Often **fix-forward** is safer than flipping aliases back to an older key.
 
-### 18.2. Các trường hợp không rollback
+### 18.2. Cases Where Rollback Is Forbidden
 
-Không rollback khi:
+Never roll back when:
 
-- Old private key đã bị lộ.
-- Old algorithm/mode bị cấm vì rủi ro mật mã.
-- Old key đã destroyed.
-- Old key usage limits/nonce constraints không còn an toàn.
-- Security policy/incident command đã revoke.
-- Old key ở region DR không còn recovery path.
+- The old private key was exposed.
+- The old algorithm/mode was banned due to cryptographic risk.
+- The old key was destroyed.
+- Old key usage limits/nonce constraints are no longer safe.
+- Security policy/incident command revoked the key.
+- The old key lacks a recovery path in the DR region.
 
-### 18.3. Rollback runbook minh họa
+### 18.3. Illustrative Rollback Runbook
 
 ```text
 Trigger: new signing version v4 causes > approved failure threshold.
@@ -1049,13 +1049,13 @@ Trigger: new signing version v4 causes > approved failure threshold.
 7. Audit decision, timing, owners and key state.
 ```
 
-Không tự động “re-enable v3” chỉ vì một dashboard báo lỗi 5xx nếu còn nghi vấn compromise.
+Never automatically "re-enable v3" simply because a dashboard shows 5xx errors if compromise remains unexcluded.
 
 ---
 
-## 19. Quan sát và audit từng giai đoạn
+## 19. Per-Phase Observability and Auditing
 
-### 19.1. Các sự kiện quan trọng
+### 19.1. Critical Events
 
 ```text
 ROTATION_PLANNED
@@ -1076,62 +1076,62 @@ OLD_KEY_DESTROYED (if appropriate)
 ROTATION_ABORTED / ROLLBACK_APPROVED
 ```
 
-Các event phải phản ánh **bằng chứng thực**, không ghi `CUTOVER_COMPLETED` trước khi hệ thống đo được active version.
+Events must reflect **verified evidence**; never emit `CUTOVER_COMPLETED` before telemetry confirms the active version.
 
-### 19.2. Trường audit gợi ý
+### 19.2. Recommended Audit Fields
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `operationId`, `eventId`, `attemptId` | Nối toàn bộ rotation/các retry. |
-| `actor/approver` | Trách nhiệm và SoD. |
-| `logicalKeyName` | Mục đích key. |
-| `oldImmutableKeyId`, `newImmutableKeyId` | Material/resource thực. |
+| `operationId`, `eventId`, `attemptId` | Correlates the full rotation and retries. |
+| `actor/approver` | Accountability and SoD. |
+| `logicalKeyName` | Key role. |
+| `oldImmutableKeyId`, `newImmutableKeyId` | Actual material/resources. |
 | `keyPurpose`, `algorithm`, `tenant/environment` | Scope. |
-| `phase`, `outcome`, `reasonCode` | Mốc và kết quả. |
-| `policyVersion`, `approvalRef` | Quy tắc và phê duyệt. |
+| `phase`, `outcome`, `reasonCode` | Milestone and outcome. |
+| `policyVersion`, `approvalRef` | Governing rules and approvals. |
 | `region`, `serviceVersion`, `producer/consumerRef` | Readiness. |
-| `dependencyCount`, `migrationCheckpoint` | Tiến độ có chứng cứ. |
-| `providerRequestId`, `inventorySnapshotRef` | Đối soát KMS/HSM. |
+| `dependencyCount`, `migrationCheckpoint` | Evidence-backed progress. |
+| `providerRequestId`, `inventorySnapshotRef` | KMS/HSM reconciliation. |
 | `eventTimeUtc`, `ingestedAtUtc` | Time lineage. |
 
-Không ghi raw DEK/KEK/private key, passphrase, plaintext object, full KMS response hoặc token signing secret.
+Never log raw DEKs/KEKs/private keys, passphrases, plaintext objects, full KMS responses, or token signing secrets.
 
-### 19.3. Metrics phân tách originator và recipient
+### 19.3. Metrics Separating Originator and Recipient Usage
 
-| Metric | Dùng để quyết định |
+| Metric | Decision supported |
 |---|---|
-| `% new signatures by key version` | Producer đã chuyển hay chưa. |
-| `% tokens rejected unknown kid` | Verifier chưa có new public key. |
-| `verification errors by issuer/region/key version` | Rủi ro trust mismatch. |
+| `% new signatures by key version` | Whether producers have cut over. |
+| `% tokens rejected unknown kid` | Verifiers lacking new public key. |
+| `verification errors by issuer/region/key version` | Trust mismatch risks. |
 | `% new DEKs wrapped under KEK_new` | New writer cutover. |
-| `old wrapped DEK/object versions count` | Migration chưa xong. |
-| `old key Decrypt/Sign calls by principal` | Usage drift, có thể chỉ là một phần. |
-| `reader compatibility success by app version` | Readiness thật. |
+| `old wrapped DEK/object versions count` | Incomplete migration. |
+| `old key Decrypt/Sign calls by principal` | Usage drift (may only be partial signal). |
+| `reader compatibility success by app version` | Actual readiness. |
 | `key-cache staleness p95/p99` | Propagation risk. |
-| `KMS latency/throttle/errors` | Tải do rotation. |
+| `KMS latency/throttle/errors` | Load introduced by rotation. |
 | `envelope mismatch/AEAD tag failures` | Data integrity issues. |
 | `restore success of old+new test objects` | DR proof. |
-| `UNKNOWN dependency count` | Chặn destroy. |
+| `UNKNOWN dependency count` | Destruction gate blocker. |
 
-### 19.4. Không suy luận quá mức từ KMS logs
+### 19.4. Do Not Over-Infer from KMS Logs Alone
 
-Một app có thể cache plaintext DEK hoặc old public key, nên thiếu KMS `Decrypt` không chứng minh không còn dữ liệu phụ thuộc key cũ. Cần **inventory + object scans + application-level evidence + restore tests**.
+Apps can cache plaintext DEKs or old public keys, so an absence of KMS `Decrypt` calls does not prove zero remaining dependencies on an old key. Require **inventories + object scans + application-level evidence + restore tests**.
 
 ---
 
-## 20. Java 17: Demo gradual rotation Ed25519 theo từng pha
+## 20. Java 17: Phased Ed25519 Gradual Rotation Demo
 
-Ví dụ sau xây một **trusted key registry trong bộ nhớ** mô phỏng:
+The example below builds an **in-memory trusted key registry** modeling:
 
-1. Ban đầu `sign-v1` là key đang ký và verify.
-2. Sinh `sign-v2`, chuẩn bị nhưng chưa cho sử dụng.
-3. Publish public `sign-v2` để verifier nhận biết.
-4. Cutover: mọi chữ ký mới dùng v2; v1 trở thành **verify-only**.
-5. Trong overlap, chữ ký v1 và v2 đều verify được.
-6. Sau khi những chữ ký v1 không còn cần trust, retire v1 trong registry.
-7. Chữ ký v1 bị từ chối theo policy sau retire, dù toán học vẫn có thể đúng.
+1. Initially `sign-v1` is the signing and verifying key.
+2. Generate `sign-v2`, prepare it without allowing usage yet.
+3. Publish public `sign-v2` so verifiers recognize it.
+4. Cutover: all new signatures use v2; v1 becomes **verify-only**.
+5. During overlap, both v1 and v2 signatures verify.
+6. Once v1 signatures no longer require trust, retire v1 in the registry.
+7. v1 signatures are rejected by policy post-retirement, even if still mathematically valid.
 
-**Đây không phải JWT, không lưu production private key, không có IAM/HSM thật.** Cặp private key được tạo trong JVM chỉ để mô phỏng state transitions. Ví dụ không được dùng như thư viện rotation production.
+**This is not JWT, does not protect production private keys, and lacks real IAM/HSM integration.** Private key pairs are generated in the JVM solely to illustrate state transitions. Never use this sample directly as a production rotation library.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -1390,7 +1390,7 @@ public final class GradualEd25519RotationDemo {
 }
 ~~~
 
-### 20.1. Kết quả dự kiến
+### 20.1. Expected Output
 
 ~~~text
 Old verifies during overlap: true
@@ -1400,32 +1400,32 @@ Old rejected after retirement: true
 New still verifies: true
 ~~~
 
-Đây là kết quả **kỳ vọng từ logic Java 17**, không phải báo cáo đã compile/test trên mọi Java provider.
+This is **expected output from the Java 17 logic**, not a report of compilation/testing across all Java providers.
 
-### 20.2. Những điểm demo dạy đúng
+### 20.2. What the Demo Teaches Right
 
-- Key ID là **immutable selector** trong trusted registry.
-- Chữ ký mới chỉ do một active signer key tạo ra.
-- Public verification trust cho key mới có thể được chuẩn bị **trước** cutover.
-- Verify-only không được dùng Sign mới.
-- Sau retire, verifier **từ chối theo policy** chữ ký cũ dù chữ ký có thể còn hợp lệ về toán học.
-- Một chữ ký bị sửa payload không còn verify.
-- Có domain prefix để minh họa protocol separation.
+- Key ID acts as an **immutable selector** inside a trusted registry.
+- New signatures are created by only one active signer key.
+- Public verification trust for the new key can be staged **before** cutover.
+- Verify-only keys cannot be used for new signing.
+- After retirement, the verifier **rejects old signatures by policy** even though they remain mathematically valid.
+- Payload tampering fails verification.
+- Includes a domain prefix illustrating protocol separation.
 
-### 20.3. Giới hạn rất quan trọng
+### 20.3. Critical Limitations
 
-- **Demo có private key của cả hai versions trong memory**, kể cả khi state là VERIFY_ONLY. Production nên tách signer (private key trong HSM) khỏi verifier (chỉ public key), và ngăn use old private key ở module/IAM.
-- `KeyEntry` chứa `KeyPair` chỉ để dễ mô phỏng; không phải chuẩn key custody.
-- `SignedMessage` chứa các mảng byte có thể bị sửa; production cần immutable serialization/defensive copy.
-- Một verify thành công **không tự chứng minh** settlement được duyệt; authorization/canonical payload validation phải là một bước riêng.
-- Không có token TTL, issuer/audience, replay protection, key compromise revocation, trust root hoặc PKI.
-- Không có HSM grants, KMS IAM, audit integrity, multi-region propagation hoặc cache TTL.
-- `retireVerification` không tự kiểm lịch sử dữ liệu/retention; comment nêu rõ cần external gate.
-- `HashMap` demo không thread-safe; rollout production cần atomic versioning/concurrency safety và consistency model.
-- Không có signed JWKS/verified distribution transport hoặc anti-rollback keyset.
-- Không xây production crypto service trực tiếp từ demo; dùng protocol/library đã được đánh giá.
+- **The demo holds private keys for both versions in memory**, even in `VERIFY_ONLY` state. Production must separate the signer (private key in HSM) from verifiers (public keys only) and block old private-key usage at the module/IAM boundary.
+- `KeyEntry` stores a `KeyPair` purely for simulation; it is not proper key custody.
+- `SignedMessage` holds mutable byte arrays; production requires immutable serialization and defensive copies.
+- Passing verification **does not prove** the settlement itself is authorized; authorization and canonical payload validation remain separate steps.
+- Omits token TTLs, issuer/audience, replay protection, compromise revocation, trust roots, and PKI.
+- Omits HSM grants, KMS IAM, audit integrity, multi-region propagation, and cache TTLs.
+- `retireVerification` does not verify data history/retention; comments note external gates are needed.
+- The demo `HashMap` is not thread-safe; production rollouts need atomic versioning, concurrency safety, and a consistency model.
+- Omits signed JWKS/verified distribution transports and anti-rollback keysets.
+- Never build a production crypto service directly from the demo; use reviewed protocols and libraries.
 
-### 20.4. Nếu thay bằng HSM/KMS thật
+### 20.4. When Replaced with a Real HSM/KMS
 
 ```text
 Signing service:
@@ -1440,13 +1440,13 @@ Rotation control plane:
   policy, state, readiness, audit, grants and deletion gates
 ```
 
-Ở đây public key có thể được phân phối rộng; **private key không phải được chuyển tới mọi verifier**.
+Here public keys can be widely distributed; **private keys never move to verifiers**.
 
 ---
 
-## 21. Java/KMS: Pseudocode cutover cho KEK rewrap
+## 21. Java/KMS: Cutover Pseudocode for KEK Rewrap
 
-Ví dụ dưới đây là **pseudocode**, không phải một KMS SDK call hay Java chạy được trực tiếp; tên operation và context phải theo provider.
+The snippet below is **pseudocode**, not a directly runnable KMS SDK call or valid Java; operation names and contexts depend on the provider.
 
 ~~~text
 rotateWrappingKey(oldKekId, newKekId):
@@ -1476,146 +1476,146 @@ rotateWrappingKey(oldKekId, newKekId):
   do not delete oldKek until dependency gate passes
 ~~~
 
-### 21.1. Vì sao cần lease và conditional update?
+### 21.1. Why Are Leases and Conditional Updates Necessary?
 
-Nhiều workers có thể rewrap cùng envelope, hoặc một writer có thể thay object version trong lúc migration. Không có version checks, old metadata có thể ghi đè new metadata và làm readers chọn sai key.
+Multiple workers may rewrap the same envelope, or a writer may produce a new object version mid-migration. Without version checks, old metadata can overwrite newer metadata and cause readers to select the wrong key.
 
-### 21.2. Vì sao phải quan tâm data-key plaintext?
+### 21.2. Why Care About Data-Key Plaintext?
 
-Một số KMS APIs trả plaintext DEK cho application, làm material xuất hiện trong memory. HSM rewrap/key transfer APIs có thể giữ key trong module boundary. Chọn cơ chế theo risk và provider capabilities.
+Some KMS APIs return plaintext DEKs to the application, placing key material in RAM. HSM rewrap/key-transfer APIs can keep keys inside the module boundary. Select the mechanism matching your risk profile and provider capabilities.
 
-### 21.3. Cần phân biệt “đã rewrap” và “đã hoàn thành rotation”
+### 21.3. Distinguish "Rewrapped" from "Rotation Completed"
 
-Một job rewrap 99,9% objects vẫn có thể bỏ sót một backup cực kỳ quan trọng. Completion là **policy decision dựa trên inventory, verified references và unknown coverage**, không chỉ số jobs thành công.
+A job that rewraps 99.9% of objects may still miss one critical backup. Completion is a **policy decision grounded in inventory, verified references, and unknown coverage**, not merely job success counts.
 
 ---
 
-## 22. Testing strategy: Xác minh tương thích và bảo mật cùng lúc
+## 22. Testing Strategy: Verifying Compatibility and Security Simultaneously
 
-### 22.1. Functional matrix cho signing
+### 22.1. Functional Matrix for Signing
 
-| Test | Producer | Verifier | Kỳ vọng |
+| Test | Producer | Verifier | Expectation |
 |---|---|---|---|
-| Prepublish | old | old | Thành công. |
-| Before cutover | old | {old,new} | Thành công. |
-| First new signature | new | {old,new} | Thành công. |
-| Delayed old token | old token | {old,new} | Thành công trong overlap được phép. |
-| Old token after expiry | old token | {old,new} | **Bị từ chối theo TTL**, dù signature có thể đúng. |
-| After old trust removal | old token | {new} | Bị từ chối. |
-| Unknown `kid` | forged/untrusted | trusted set | Bị từ chối; không fetch arbitrary key URL. |
-| Wrong issuer/audience | any | trusted set | Bị từ chối dù signature có thể verify. |
-| Compromised old key | attacker old signature | incident policy | Thu hồi theo risk, không chấp nhận chỉ vì overlap. |
+| Prepublish | old | old | Succeeds. |
+| Before cutover | old | {old,new} | Succeeds. |
+| First new signature | new | {old,new} | Succeeds. |
+| Delayed old token | old token | {old,new} | Succeeds within permitted overlap. |
+| Old token after expiry | old token | {old,new} | **Rejected per TTL**, even if signature is valid. |
+| After old trust removal | old token | {new} | Rejected. |
+| Unknown `kid` | forged/untrusted | trusted set | Rejected; never fetch arbitrary key URLs. |
+| Wrong issuer/audience | any | trusted set | Rejected even if signature verifies. |
+| Compromised old key | attacker old signature | incident policy | Revoked per risk; never accepted solely due to overlap. |
 
-### 22.2. Functional matrix cho encryption
+### 22.2. Functional Matrix for Encryption
 
-| Test | Object | KEK/DEK state | Kỳ vọng |
+| Test | Object | KEK/DEK state | Expectation |
 |---|---|---|---|
-| New object | New DEK under new KEK | New key active | Decrypt/verify thành công. |
-| Legacy object | Old wrapped DEK | Old decrypt allowed | Decrypt/verify thành công trong policy. |
-| Rewrapped envelope | Same DEK, new KEK | Old/new wrapping metadata coherent | Payload không đổi, decrypt thành công. |
-| Re-encrypted object | New DEK, ciphertext/tag mới | New key active | Decrypt mới thành công, old version theo retention. |
-| Wrong AAD | Any | Valid key | AEAD tag fail. |
-| Wrong tenant/resource | Any | Keys exist | Business authz deny trước unwrap. |
-| Missing wrapped DEK | Legacy | Key exists | Không decrypt được; alert/restore metadata. |
-| Old KEK destroyed too early | Legacy | No key | DR test fail; deletion gate phải chặn. |
-| Partial object migration | Version mismatch | Both keys | Reader fail safely, no plaintext leak. |
+| New object | New DEK under new KEK | New key active | Decrypt/verify succeeds. |
+| Legacy object | Old wrapped DEK | Old decrypt allowed | Decrypt/verify succeeds within policy. |
+| Rewrapped envelope | Same DEK, new KEK | Old/new wrapping metadata coherent | Payload unchanged, decrypt succeeds. |
+| Re-encrypted object | New DEK, new ciphertext/tag | New key active | New decrypt succeeds; old version follows retention. |
+| Wrong AAD | Any | Valid key | AEAD tag fails. |
+| Wrong tenant/resource | Any | Keys exist | Business authz denies before unwrap. |
+| Missing wrapped DEK | Legacy | Key exists | Cannot decrypt; alert/restore metadata. |
+| Old KEK destroyed too early | Legacy | No key | DR test fails; deletion gate must block. |
+| Partial object migration | Version mismatch | Both keys | Reader fails safely, zero plaintext leak. |
 
-### 22.3. Chaos/resilience tests
+### 22.3. Chaos/Resilience Tests
 
-- KMS timeout/throttle giữa rewrap.
-- Audit sink lag hoặc down.
-- Canary signer bị rollback.
-- JWKS CDN cache stale.
-- Token issuer v4, verifier v3.
-- Last old-sign token đến sát expiry.
-- Region failover giữa cutover.
-- Consumer offline quá overlap window.
-- Duplicate migration messages/lease expiry.
-- App restart mất cache/active key mapping.
-- Provider key disabled giữa request.
-- Legal hold cấm sửa/xóa old object.
-- Restore backup từ trước key rotation.
-- HSM grants còn cho old Sign sau cutover.
+- KMS timeout/throttling mid-rewrap.
+- Audit sink lag or outage.
+- Canary signer rolled back.
+- Stale JWKS CDN cache.
+- Token issuer at v4 while verifier is at v3.
+- Last old-signed token arriving right near expiry.
+- Region failover mid-cutover.
+- Consumer offline past the overlap window.
+- Duplicate migration messages or lease expiry.
+- App restart clearing caches/active key mappings.
+- Provider key disabled mid-request.
+- Legal hold prohibiting edits/deletes on old objects.
+- Restoring backups taken before key rotation.
+- HSM grants still allowing old Sign after cutover.
 
-### 22.4. Negative tests phải chứng minh deny trước operation
+### 22.4. Negative Tests Must Prove Denial Before Execution
 
-Một policy có thể chặn old Sign nhưng backend vẫn gọi HSM rồi mới trả 403. Test nên đo:
+A policy might block old Sign while the backend still invokes the HSM and only later returns 403. Tests should assert:
 
 ```text
 Decision = DENY
 HSM Sign invocation count = 0
 ```
 
-Provider-side deny vẫn phải hoạt động khi app PEP bị bypass.
+Provider-side denials must still hold if the application PEP is bypassed.
 
-### 22.5. Không test phá production key
+### 22.5. Never Test Destructively on Production Keys
 
-Không disable/delete KEK production để “xem có mất dữ liệu không”. Dùng test keys/test objects, mô phỏng workflow deletion gate và DR isolated rehearsal theo approval.
+Never disable or delete a production KEK "just to see if data breaks." Use test keys and test objects, simulating deletion-gate workflows and isolated DR rehearsals under approval.
 
 ---
 
-## 23. Runbook production: Chuẩn bị, cutover, migration, retire
+## 23. Production Runbook: Prepare, Cutover, Migrate, Retire
 
-### 23.1. Pha 0 — Chuẩn bị và approval
+### 23.1. Phase 0 — Preparation and Approvals
 
-- Chỉ định owner, approver, on-call và incident bridge.
-- Xác định reason: scheduled/algorithm-change/incident.
-- Đóng băng schema/algorithm policy và kế hoạch rollback.
-- Inventory old key ID/version và dependencies.
-- Xác định timeline, budgets, canary scope, success/error thresholds.
-- Tập hợp provider/KMS constraints và DR paths.
-- Chuẩn bị dashboards và audit correlation ID.
+- Assign owner, approver, on-call, and incident bridge.
+- Identify reason: scheduled, algorithm change, or incident.
+- Freeze schema/algorithm policy and rollback plan.
+- Inventory old key ID/versions and dependencies.
+- Define timeline, budgets, canary scope, and success/error thresholds.
+- Gather provider/KMS constraints and DR paths.
+- Prepare dashboards and audit correlation IDs.
 
-### 23.2. Pha 1 — Generate và kiểm key mới
+### 23.2. Phase 1 — Generate and Validate the New Key
 
-- Generate trong approved boundary.
-- Kiểm attestation/provenance khi cần, export policy, cryptographic strength.
-- IAM key policy, grants, tenant/environment ràng buộc.
-- Verify key pair/certificate pairing hoặc KMS Wrap/Unwrap test fixture.
-- Ghi inventory và KMS audit.
-- Chưa enable new use cho toàn fleet.
+- Generate within the approved boundary.
+- Verify attestation/provenance where needed, export policy, and cryptographic strength.
+- Bind IAM key policies, grants, tenant, and environment.
+- Verify key pair/certificate pairing or KMS Wrap/Unwrap on a test fixture.
+- Record inventory and KMS audits.
+- Keep fleet-wide new usage disabled for now.
 
-### 23.3. Pha 2 — Expand reader/verifier trust
+### 23.3. Phase 2 — Expand Reader/Verifier Trust
 
-- Cập nhật trusted keyset/reader path.
-- Deploy readers tới tất cả planned regions.
-- Kiểm CDN/JWKS cache và secret distribution.
+- Update trusted keyset/reader paths.
+- Deploy readers across all planned regions.
+- Check CDN/JWKS caches and secret distribution.
 - Verify synthetic new-key artifacts.
-- Đánh giá long-lived/offline clients.
-- Ghi readiness status có source evidence.
+- Assess long-lived/offline clients.
+- Record readiness status backed by source evidence.
 
-### 23.4. Pha 3 — Canary và cutover producer
+### 23.4. Phase 3 — Canary and Producer Cutover
 
-- Bắt đầu canary có scope đã được duyệt.
-- Dùng immutable new key ID, không alias thay đổi ngẫu nhiên giữa calls.
-- Theo dõi success/error theo key version và consumer.
-- Tăng traffic có kiểm soát.
-- Ngừng originator use old key qua policy/IAM/HSM.
-- Audit cutover, approvals, actual provider readback.
+- Start an approved-scope canary.
+- Bind to the immutable new key ID rather than mutating aliases mid-call.
+- Track success/error rates by key version and consumer.
+- Ramp traffic gradually under control.
+- Disable originator use of the old key via policy/IAM/HSM.
+- Audit cutover, approvals, and actual provider readbacks.
 
-### 23.5. Pha 4 — Drain, migrate và verify
+### 23.5. Phase 4 — Drain, Migrate, and Verify
 
-- Chờ hết token lifetime hoặc migrate stored data.
-- Rewrap/re-encrypt có versioned checkpoints.
-- Kiểm object versions, replicas, backup, archives.
-- Thử restore/decrypt test samples theo đủ key generations.
-- Phân loại unknown/unreachable dependencies.
-- Không tiến tới destroy nếu gate chưa đạt.
+- Wait out token lifetimes or migrate stored data.
+- Run rewrap/re-encrypt with versioned checkpoints.
+- Inspect object versions, replicas, backups, and archives.
+- Test restoring/decrypting sample records across all key generations.
+- Classify unknown/unreachable dependencies.
+- Hold off destruction if any gate fails.
 
-### 23.6. Pha 5 — Retire, hạn chế quyền và hủy nếu đủ điều kiện
+### 23.6. Phase 5 — Retire, Restrict Permissions, and Destroy When Eligible
 
 - Disable old Sign/Encrypt/Wrap.
-- Giới hạn old Verify/Decrypt theo retention.
-- Revoke old grants không còn cần.
-- Hậu kiểm key usage/outcomes và incident alerts.
-- Schedule deletion chỉ sau approval, dependency graph, legal hold và recovery test.
-- Bảo toàn audit và key lineage.
+- Restrict old Verify/Decrypt per retention.
+- Revoke unneeded old grants.
+- Audit post-change key usage/outcomes and incident alerts.
+- Schedule deletion only after approvals, dependency graph clearance, legal hold clearance, and recovery tests.
+- Preserve audits and key lineage.
 
-### 23.7. Rollback/forward-fix triggers
+### 23.7. Rollback/Forward-Fix Triggers
 
-Runbook cần ngưỡng định lượng, nhưng **không tự đưa ra con số mặc định** nếu chưa biết SLA.
+Runbooks need quantitative thresholds, but **do not fabricate default numbers** without knowing the SLA.
 
-Ví dụ:
+Examples:
 
 ```text
 unknown-kid error rate > approved threshold
@@ -1624,68 +1624,68 @@ KMS throttling threatens SLO
 some region lacks trusted new key
 ```
 
-Một trigger không có owner/chỉ thị hành động chỉ tạo alert vô hiệu.
+A trigger lacking an owner and an action directive produces useless alerts.
 
 ---
 
-## 24. Case study A: Gradual JWT signing rotation trong SaaS nhiều tenant
+## 24. Case Study A: Gradual JWT Signing Rotation in Multi-Tenant SaaS
 
-### 24.1. Bối cảnh
+### 24.1. Context
 
-Một Identity Service phát JWT cho nhiều tenant, các API gateway và microservices tự verify; JWKS cache tối đa một khoảng được policy xác định. Mỗi issuer có keyset riêng.
+An Identity Service issues JWTs across tenants while API gateways and microservices verify them independently; JWKS caches last up to a policy-defined bound. Each issuer owns its own keyset.
 
-### 24.2. Sai lầm ban đầu
+### 24.2. Initial Mistake
 
 ```text
 Deploy issuer v4 -> Immediately sign v4
 Verifier v3 JWKS cache -> unknown kid -> 401
 ```
 
-Khi tăng retries, traffic tăng nhưng lỗi vẫn tiếp diễn vì key chưa được phát tán.
+Increasing client retries amplified traffic while failures persisted because verifiers had not received the key.
 
-### 24.3. Thiết kế cải tiến
+### 24.3. Improved Design
 
-1. Tạo `sign-v4` trong HSM.
-2. Publish public v4 vào **JWKS của đúng issuer** khi issuer vẫn ký v3.
-3. Kiểm verifiers đã biết v4 bằng test/telemetry.
-4. Cho issuer dùng v4, gắn `kid=v4` và algorithm cố định.
-5. Giữ public v3 cho tokens đã phát còn hạn.
-6. Ngừng Sign bằng private v3, thu hồi HSM grant phù hợp.
-7. Sau đủ TTL, clock skew, backlog và compliance gate, loại v3 khỏi normal verification keyset.
-8. Giữ trust evidence phục vụ historic signatures nếu cần ở kho riêng.
+1. Create `sign-v4` in the HSM.
+2. Publish public v4 into the **right issuer's JWKS** while the issuer continues signing with v3.
+3. Verify verifiers recognize v4 via synthetic tests/telemetry.
+4. Cut over the issuer to v4 with `kid=v4` and a fixed algorithm.
+5. Keep public v3 for valid issued tokens still unexpired.
+6. Stop signing with private v3 and revoke the corresponding HSM grant.
+7. Once TTL, clock skew, backlog, and compliance gates pass, remove v3 from the normal verification keyset.
+8. Retain trust evidence separately if required for historical signatures.
 
-### 24.4. Threat model khi private v3 bị lộ
+### 24.4. Threat Model When Private v3 Leaks
 
-Nếu v3 bị compromise, quy trình không thể tiếp tục chờ token hết hạn như planned rotation. Phải ưu tiên chặn forgery và có thể invalidate token cũ sớm, revoke sessions, update verifiers tức thời theo khả năng.
+If v3 is compromised, the flow cannot wait out token expiration like a planned rotation. Prioritize stopping forgery by invalidating old tokens early, revoking sessions, and pushing immediate verifier updates where possible.
 
-### 24.5. Evidence cần lưu
+### 24.5. Evidence to Retain
 
 - Issuer ID, old/new immutable key refs.
-- JWKS publish time và cache readiness.
+- JWKS publish timestamp and cache readiness.
 - First new issuance, last old issuance.
-- Token TTL, acceptable skew và consumer coverage.
-- HSM Sign events theo key version.
+- Token TTL, acceptable skew, and consumer coverage.
+- HSM Sign events by key version.
 - Unknown-kid/invalid-signature metrics.
-- Approval retire old key.
+- Old-key retirement approval.
 
 ---
 
-## 25. Case study B: Migrate KEK cho kho chứng từ object storage
+## 25. Case Study B: Migrating KEKs for a Document Object Store
 
-### 25.1. Bối cảnh
+### 25.1. Context
 
-Một công ty có 25 triệu object versions và 4 region, mỗi document có DEK riêng; DEK được bọc bằng KMS KEK-v3. Kho có retention nhiều năm.
+A company holds 25 million object versions across 4 regions, each document having a unique DEK wrapped by KMS KEK-v3. Retention spans multiple years.
 
-### 25.2. Mục tiêu
+### 25.2. Goals
 
-- Object mới dùng KEK-v4.
-- Old objects tiếp tục decrypt được.
-- Old DEKs được rewrap sang KEK-v4 theo batch khi policy yêu cầu.
-- Không lộ raw KEK/DEK vào logs hoặc CI.
-- Không delete KEK-v3 khi còn backup/archived versions.
-- Giữ tenant isolation và IAM.
+- New objects use KEK-v4.
+- Old objects remain decryptable.
+- Old DEKs batch-rewrap to KEK-v4 where required by policy.
+- Never leak raw KEK/DEK to logs or CI.
+- Never delete KEK-v3 while backups/archived versions remain.
+- Preserve tenant isolation and IAM.
 
-### 25.3. Luồng migration
+### 25.3. Migration Flow
 
 ```mermaid
 flowchart TD
@@ -1700,44 +1700,44 @@ flowchart TD
     Gate -->|"YES + approval"| Retire["Retire old KEK under policy"]
 ```
 
-### 25.4. Bốn lỗi cần phòng
+### 25.4. Four Bugs to Prevent
 
-- **Content AAD bind KEK ID v3:** đổi wrapping ID sang v4 mà không cập nhật content authentication sẽ fail.
-- **Noncurrent object version:** current version success nhưng old version vẫn cần v3.
-- **Retry rewrap:** hai workers ghi đè envelope versions; cần leases/conditional commits.
-- **DR thiếu KEK:** replica đã copy ciphertext nhưng failover không unwrap được.
+- **Content AAD bound to KEK ID v3:** changing wrapping ID to v4 without handling content authentication fails.
+- **Noncurrent object versions:** current versions pass while older versions still require v3.
+- **Retry rewraps:** concurrent workers overwrite envelope versions; require leases/conditional commits.
+- **DR missing KEK:** replicas copy ciphertexts yet failover cannot unwrap them.
 
-### 25.5. Nếu KEK-v3 bị lộ
+### 25.5. If KEK-v3 Leaks
 
-Rewrap có thể không đủ nếu attacker đã có KEK-v3 và bản wrapped DEK. Incident response phải xem cả DEK plaintext có thể bị trích xuất và ciphertext copies; có thể phải re-encrypt dữ liệu dưới DEK mới. Đây là ranh giới giữa **rotation theo lịch** và **khắc phục compromise**.
-
----
-
-## 26. Case study C: HSM signing key cho thanh toán và chứng từ dài hạn
-
-### 26.1. Hai loại dữ liệu khác nhau
-
-Một HSM private key dùng ký transaction tokens có TTL ngắn. Một key khác ký chứng từ cần verification nhiều năm. Không thể dùng cùng 1 ngày retire old public key cho cả hai.
-
-### 26.2. Thiết kế
-
-- `payment-token-sign-v5`: public trust v4/v5 overlap theo token TTL; private v4 ngừng Sign mới sau cutover.
-- `document-sign-v7`: private v6 ngừng Sign mới, nhưng public v6, certificate chain, timestamp evidence và validation data được lưu cho historical verification theo policy.
-- KMS/HSM grants chỉ cho authorized signing services, có business authorization trước Sign.
-- Audit key ID/version, resource ID, algorithm và approval.
-- Không share một signing private key cho JWT, document signatures và TLS nếu purpose separation yêu cầu.
-
-### 26.3. Một cảnh báo quan trọng
-
-Dù private key không exportable, một backend bị compromise có thể yêu cầu HSM Sign tùy ý nếu access decision thiếu resource checks. Rotation **không thay authorization**; phải chặn signing oracle.
+Rewrapping may be insufficient if an attacker already obtained KEK-v3 and wrapped DEKs. Incident response must account for potentially extracted plaintext DEKs and copied ciphertexts; re-encrypting under new DEKs may be required. This marks the boundary between **scheduled rotation** and **compromise remediation**.
 
 ---
 
-## 27. Rủi ro bảo mật khi overlap hai key versions
+## 26. Case Study C: HSM Signing Keys for Payments and Long-Term Documents
 
-### 27.1. Attack surface tạm thời lớn hơn
+### 26.1. Two Different Data Lifecycles
 
-Trong overlap có thể tồn tại:
+One HSM private key signs short-TTL transaction tokens. Another key signs legal documents needing verification for years. You cannot enforce the same old-public-key retirement date on both.
+
+### 26.2. Design
+
+- `payment-token-sign-v5`: public trust v4/v5 overlaps per token TTL; private v4 stops signing at cutover.
+- `document-sign-v7`: private v6 stops signing, while public v6, certificate chain, timestamp evidence, and validation data remain preserved for historical verification per policy.
+- KMS/HSM grants go solely to authorized signing services, backed by business authorization prior to signing.
+- Audit key ID/version, resource ID, algorithm, and approval.
+- Do not share one signing private key across JWTs, document signatures, and TLS where purpose separation applies.
+
+### 26.3. An Important Warning
+
+Even with a non-exportable private key, a compromised backend can request arbitrary HSM signatures if access decisions omit resource checks. Rotation **never replaces authorization**; block signing oracles.
+
+---
+
+## 27. Security Risks During Dual-Version Overlap
+
+### 27.1. Temporarily Larger Attack Surface
+
+During overlap, the system contains:
 
 ```text
 old key still usable for legacy operations
@@ -1746,47 +1746,47 @@ multiple grants and cached trust entries
 more complex key selection logic
 ```
 
-Nếu hai keys có quyền rộng tương đương, tổng blast radius có thể tăng. Giới hạn old key usage cho **recipient operations** và kiểm grants/policies.
+If both keys carry equally broad permissions, total blast radius expands. Restrict old-key privileges strictly to **recipient operations** and audit grants/policies.
 
-### 27.2. Key confusion và downgrade
+### 27.2. Key Confusion and Downgrade
 
-Một client có thể cố:
+A client might try:
 
 ```text
 alg=legacy-weak
 kid=old-key
 ```
 
-để ép verifier dùng old algorithm. Phòng vệ:
+to coerce verifiers into a weak legacy algorithm. Defenses:
 
-- Key algorithm/purpose gắn cố định với trusted registry.
-- Không cho token tự quyết định policy.
-- Reject unsupported alg/kid.
-- Không accept unsigned tokens.
-- Issuer/audience/tenant binding.
-- Không tự “try all keys until verification succeeds” với một tập khóa tùy ý.
+- Pin key algorithm/purpose inside a trusted registry.
+- Never allow tokens to dictate policy.
+- Reject unsupported algorithms/kids.
+- Reject unsigned tokens.
+- Enforce issuer/audience/tenant binding.
+- Never "try every key until verification passes" over an arbitrary keyset.
 
-### 27.3. Cross-tenant key substitution
+### 27.3. Cross-Tenant Key Substitution
 
-Nếu hai tenant cùng có `kid=v4`, verifier phải resolve theo **issuer/tenant trust scope**, không chỉ global key ID trùng tên.
+If two tenants both have `kid=v4`, verifiers must resolve within the **issuer/tenant trust scope**, not via a colliding global key ID.
 
-Các key identifiers nên đủ phân biệt và được gắn với trusted namespace.
+Key identifiers should be unambiguous and scoped to trusted namespaces.
 
-### 27.4. Replay và rollback
+### 27.4. Replay and Rollback
 
-Một ciphertext cũ có AEAD tag hợp lệ vẫn có thể là **old version bị replay**. Một old signed token có chữ ký hợp lệ vẫn có thể đã bị revoked.
+An older ciphertext with a valid AEAD tag can still be a **replayed old version**. An old signed token with a valid signature may already be revoked.
 
-Cần monotonic resource versions, token expiry/session revocation, server-side state hoặc anti-rollback controls theo threat model. Rotation không tự giải quyết replay.
+Apply monotonic resource versions, token expiry/session revocation, server-side state, or anti-rollback controls per threat model. Rotation does not solve replay by itself.
 
-### 27.5. Old key leakage trong log/artifacts
+### 27.5. Old-Key Leakage in Logs/Artifacts
 
-Đổi key mới không làm biến mất private key cũ đã nằm trong image layer/Git history/backup. Với incident, phải đánh giá các copies và kéo dài response theo thực tế.
+Switching to a new key does not erase an old private key embedded in container layers, Git history, or backups. Incident response must locate copies and tailor containment accordingly.
 
 ---
 
-## 28. Policy-as-code cho Gradual rotation
+## 28. Policy-as-Code for Gradual Rotation
 
-Đây là **pseudo-policy** minh họa, không phải cấu hình của một KMS hay policy engine cụ thể.
+Below is an **illustrative pseudo-policy**, not configuration for a specific KMS or policy engine.
 
 ~~~yaml
 policyId: gradual-key-rotation
@@ -1837,9 +1837,9 @@ rotationGates:
     check: old-key-removal-approval-and-dr-proof
 ~~~
 
-### 28.1. Policy không thay implementation
+### 28.1. Policy Does Not Replace Implementation
 
-Phải có enforcement tại:
+Enforcement must live across:
 
 ```text
 Key control plane/PAP
@@ -1851,220 +1851,220 @@ Inventory/deletion gate
 Audit and monitoring
 ```
 
-Một file YAML mô tả desired state nhưng không được deploy/test vẫn không phải control có hiệu lực.
+A YAML file declaring desired state without deployment or enforcement tests is not an active control.
 
-### 28.2. Exception và break-glass
+### 28.2. Exceptions and Break-Glass
 
-Với rollback emergency, yêu cầu:
+For emergency rollbacks, require:
 
-- Lý do và scope.
-- Owner/approval có thời hạn.
-- Key được xác nhận không compromised.
-- Giới hạn allowed operations và principal.
-- Audit và hậu kiểm.
-- Dừng exception sau khi khôi phục.
+- Justification and scope.
+- Time-bounded owner/approval.
+- Confirmation the key is not compromised.
+- Constrained operations and principals.
+- Audit logging and post-incident review.
+- Removal of the exception once recovered.
 
-Không thêm `allowOldSignForever=true` như lối tắt.
+Never add `allowOldSignForever=true` as a shortcut.
 
 ---
 
-## 29. Failure modes phổ biến
+## 29. Common Failure Modes
 
-| Lỗi | Hậu quả | Khắc phục |
+| Failure | Consequence | Fix |
 |---|---|---|
-| New issuer ký trước khi JWKS v4 đến verifiers | Token mới bị reject. | Publish trust/readiness trước cutover. |
-| Xóa public v3 ngay sau đổi signing alias | Token cũ còn hạn bị reject. | Overlap theo TTL và purpose. |
-| Tiếp tục ký v3 khi đã hết originator period | Drift, tăng nguy cơ compromise. | Provider/IAM chặn Sign mới và audit. |
-| Dùng key alias thay immutable ID cho stored ciphertext | Sau alias đổi không biết KEK cũ. | Lưu key version/ref bất biến. |
-| Rewrap nhưng content AAD bind old KEK ref | AEAD tag fail. | Ổn định content binding, versioned rewrap design. |
-| Rewrap DEK đã lộ và tuyên bố an toàn | Không khôi phục confidentiality. | DEK rotation/re-encrypt theo impact. |
-| Xóa KEK khi còn object versions cũ | Mất dữ liệu không thể decrypt. | Dependency graph + restore gate. |
-| KMS audit không có old Decrypt nên xóa key | Còn cache/archived dependencies. | Inventory và end-to-end restore. |
-| Một region chưa có new key/trust | Failover/requests thất bại. | Cross-region readiness. |
-| HSM grant old Sign chưa revoke | Old key vẫn tạo chữ ký mới. | IAM/grant/state readback. |
-| Verifier nhận arbitrary JWK URL từ token | Key injection và signature bypass. | Trusted issuer/key registry. |
-| Dùng một key cho nhiều tenants/protocols tùy tiện | Cross-tenant/protocol confusion. | Purpose/tenant/domain separation. |
-| Overlap vô thời hạn | Tăng attack surface/cost. | Deadline có owner và deletion gates. |
-| Không có emergency plan khi old key compromised | Attacker tiếp tục giả mạo. | Containment/revoke, hạn chế overlap. |
-| Rollback về old compromised key | Kéo dài sự cố. | Forward-fix sang key sạch. |
-| Chỉ thay config producer, quên verifier | Unknown-kid/decrypt errors. | Expand readers first. |
-| Việc migrate 99% được coi 100% | Bỏ sót dữ liệu trọng yếu. | UNKNOWN/failed list và reconciliation. |
-| Không ghi key ID/version vào audit | Không truy vết được thao tác. | Correlation+immutable refs. |
-| Log plaintext DEK/private key để debug | Lộ key qua SIEM/CI. | Secret-safe logging. |
-| Retry migration không có idempotency | Duplicate records/races. | Operation IDs, leases, conditional updates. |
-| Đổi key trong signed payload giữa authorization và Sign | TOCTOU và business bypass. | Immutable request binding. |
-| Không biết token TTL/caches | Gỡ old key quá sớm. | Timeline theo thực tế và telemetry. |
-| Không kiểm các consumers offline | Người dùng không thể đăng nhập/đọc dữ liệu. | Offline trust update/recovery plan. |
-| Không test backup/DR dưới new key | Failover không decrypt được. | Restore drill cả old/new generations. |
-| Chỉ dựa vào hash/ETag thay AEAD tag | Integrity không bảo đảm đúng. | Cryptographic tag/manifest verification. |
+| New issuer signs before JWKS v4 reaches verifiers | New tokens rejected. | Publish trust and check readiness before cutover. |
+| Deleting public v3 right after changing signing alias | Unexpired old tokens rejected. | Maintain overlap matching TTL and purpose. |
+| Continuing to sign v3 past originator period | Drift, higher compromise exposure. | Enforce provider/IAM Sign blocks and audit. |
+| Storing key alias instead of immutable ID with ciphertext | After alias switches, old KEK becomes unknown. | Persist immutable key version/ref. |
+| Rewrapping when content AAD binds old KEK ref | AEAD tag fails. | Stabilize content bindings; version rewrap design. |
+| Rewrapping a leaked DEK and calling it safe | Confidentiality not restored. | Rotate DEK/re-encrypt per impact. |
+| Deleting KEK while old object versions remain | Permanent data loss. | Dependency graph + restore gate. |
+| Deleting key solely because KMS audits show no old Decrypt | Cached or archived dependencies remain. | Full inventory and end-to-end restore drills. |
+| One region lacks new key/trust | Failover/requests fail. | Cross-region readiness checks. |
+| Old HSM Sign grant left active | Old key still produces signatures. | IAM/grant/state readback checks. |
+| Verifier accepts arbitrary JWK URLs from tokens | Key injection and signature bypass. | Trusted issuer/key registry. |
+| Sharing one key arbitrarily across tenants/protocols | Cross-tenant/protocol confusion. | Purpose/tenant/domain separation. |
+| Indefinite overlap | Expanded attack surface and cost. | Owner-backed deadlines and deletion gates. |
+| No emergency plan when old key leaks | Attackers keep forging tokens. | Containment/revocation, bounded overlap. |
+| Rolling back to an old compromised key | Prolongs incident. | Forward-fix to a clean key. |
+| Updating only producer config, forgetting verifiers | Unknown-kid/decrypt errors. | Expand readers first. |
+| Counting 99% migrated as 100% | Critical records missed. | Track UNKNOWN/failed lists and reconcile. |
+| Omitting key ID/version from audits | Operations become untraceable. | Correlation + immutable refs. |
+| Logging plaintext DEK/private key during debugging | Key leakage via SIEM/CI. | Secret-safe logging. |
+| Retrying migration without idempotency | Duplicate records/races. | Operation IDs, leases, conditional updates. |
+| Changing signing key between authz and Sign | TOCTOU and policy bypass. | Immutable request binding. |
+| Ignoring token TTLs/caches | Old key removed prematurely. | Real-world timelines and telemetry. |
+| Ignoring offline consumers | Users locked out or unable to read data. | Offline trust update/recovery plan. |
+| Skipping backup/DR tests under new key | Failover cannot decrypt. | Restore drills across old and new generations. |
+| Relying on hashes/ETags instead of AEAD tags | Integrity not cryptographically assured. | Cryptographic tag/manifest verification. |
 
 ---
 
-## 30. Checklist production: Gradual rotation
+## 30. Production Checklist: Gradual Rotation
 
-### Trước khi bắt đầu
+### Before Starting
 
-- [ ] Biết key purpose, tenant, environment và **immutable old key ID/material version**.
-- [ ] Biết reason: scheduled, algorithm change, incident/compromise.
-- [ ] Xác định cryptoperiod originator và recipient theo policy.
-- [ ] Có dependency graph gồm consumers, object versions, backups, region, grants.
-- [ ] Có approved key origin, algorithm, size, key usage và export policy.
-- [ ] Có rollout owner, approver, rollback eligibility và incident on-call.
-- [ ] Có dashboards và readiness metrics trước cutover.
-- [ ] Không giả định cùng một TTL cho JWT, mTLS, KEK và DEK.
+- [ ] Identify key purpose, tenant, environment, and **immutable old key ID/material version**.
+- [ ] Document reason: scheduled, algorithm change, or incident/compromise.
+- [ ] Define originator and recipient cryptoperiods per policy.
+- [ ] Build dependency graph covering consumers, object versions, backups, regions, and grants.
+- [ ] Verify approved key origin, algorithm, size, usage, and export policy.
+- [ ] Assign rollout owner, approver, rollback eligibility, and incident on-call.
+- [ ] Prepare dashboards and readiness metrics prior to cutover.
+- [ ] Never assume identical TTLs for JWT, mTLS, KEK, and DEK.
 
-### Chuẩn bị khóa mới
+### Preparing the New Key
 
-- [ ] New key được sinh trong approved KMS/HSM/crypto boundary.
-- [ ] Key ID/version và policy metadata được ghi inventory.
-- [ ] IAM/usage attributes chỉ cho permitted operations.
-- [ ] Test fixture Sign/Verify hoặc Encrypt/Decrypt pass.
-- [ ] Public trust/wrapped-key reader support đến consumers **trước writer cutover**.
-- [ ] Cache/CDN/secret projection behavior được kiểm thực tế.
-- [ ] Cross-region và offline-client constraints được xem xét.
+- [ ] Generate new key inside approved KMS/HSM/crypto boundary.
+- [ ] Record key ID/version and policy metadata in inventory.
+- [ ] Restrict IAM/usage attributes strictly to permitted operations.
+- [ ] Pass test-fixture Sign/Verify or Encrypt/Decrypt validation.
+- [ ] Distribute public trust/wrapped-key reader support to consumers **before writer cutover**.
+- [ ] Verify real cache/CDN/secret projection behavior.
+- [ ] Account for cross-region and offline-client constraints.
 
-### Trong cutover/overlap
+### During Cutover/Overlap
 
-- [ ] New Sign/Encrypt/Wrap được gắn vào immutable new key ID.
-- [ ] Old Sign/Encrypt/Wrap bị chặn theo policy ở app lẫn provider khi có thể.
-- [ ] Old Verify/Decrypt được giữ **có giới hạn** khi cần và an toàn.
-- [ ] Không nhận arbitrary `kid`/KMS URI từ caller.
-- [ ] Tenant/issuer/purpose/AAD/context binding được giữ đúng.
-- [ ] Canary metrics cho các verifiers/readers thực được theo dõi.
-- [ ] Retry/idempotency và TOCTOU có controls.
-- [ ] Audit không chứa raw DEK/private key/token secrets.
+- [ ] Bind new Sign/Encrypt/Wrap to the immutable new key ID.
+- [ ] Block old Sign/Encrypt/Wrap in policy at both app and provider layers where feasible.
+- [ ] Retain old Verify/Decrypt under **strict bounds** when required and safe.
+- [ ] Reject arbitrary `kid`/KMS URIs supplied by callers.
+- [ ] Preserve tenant/issuer/purpose/AAD/context bindings.
+- [ ] Monitor canary metrics from real verifiers/readers.
+- [ ] Enforce retry/idempotency and TOCTOU controls.
+- [ ] Confirm audit logs exclude raw DEKs/private keys/token secrets.
 
-### Migration và retire
+### Migration and Retirement
 
-- [ ] Phân biệt KEK rewrap, DEK rotation và data re-encryption.
-- [ ] Envelope AAD/metadata được thiết kế tương thích với rewrap.
-- [ ] Rewrap/re-encrypt có versioned commits, checkpoint và integrity checks.
-- [ ] Mọi noncurrent versions, archives, replicas và backups đã kiểm kê.
-- [ ] Có test decrypt/verify lịch sử và DR failover.
-- [ ] Unknown dependencies **không** tự tính là migrated.
-- [ ] Old grants/session caches và IAM được xem xét trước retire.
-- [ ] Deletion gate có approval, retention/legal hold và recovery evidence.
-- [ ] Emergency compromise path không kéo dài old-key acceptance trái risk policy.
+- [ ] Distinguish KEK rewrap, DEK rotation, and data re-encryption.
+- [ ] Design envelope AAD/metadata to be rewrap-compatible.
+- [ ] Perform rewrap/re-encrypt with versioned commits, checkpoints, and integrity checks.
+- [ ] Inventory all noncurrent versions, archives, replicas, and backups.
+- [ ] Run historical decrypt/verify and DR failover tests.
+- [ ] **Never** treat unknown dependencies as migrated.
+- [ ] Review old grants, session caches, and IAM prior to retirement.
+- [ ] Enforce deletion gates requiring approvals, retention/legal hold clearance, and recovery evidence.
+- [ ] Ensure emergency compromise paths do not extend old-key acceptance against risk policy.
 
-### Kiểm thử và theo dõi
+### Testing and Monitoring
 
-- [ ] JWT old/new key verify tests và unknown-kid rejection.
-- [ ] SSE/client-side envelope old/new decrypt tests.
-- [ ] HSM Sign old key bị deny sau originator cutover.
-- [ ] KMS timeout/throttling, alias drift và region failover tests.
-- [ ] Canary rollback không làm hỏng artifacts đã phát bằng new key.
-- [ ] Monitoring theo key version, region, actor, consumer và policy version.
-- [ ] Có incident runbook cho compromised key, trust/cache mismatch và metadata loss.
-- [ ] Report nêu rõ PASS/FAIL/UNKNOWN và scope kiểm tra.
-- [ ] Chưa chạy destroy nếu bất kỳ dependency bắt buộc chưa giải quyết.
-
----
-
-## 31. Câu hỏi tự kiểm tra
-
-**Câu 1.** Gradual rotation khác hard cutover ở đâu?
-
-**Gợi ý:** chuẩn bị consumer compatibility, chuyển new originator use, giữ recipient-use cũ có thời hạn, sau đó migrate/retire.
-
-**Câu 2.** Vì sao phải publish public signing key mới trước khi issuer ký JWT mới?
-
-**Gợi ý:** verifier cache JWKS có thể chưa biết `kid` mới.
-
-**Câu 3.** Public key v3 còn được verify không có nghĩa private key v3 còn được phép Sign mới. Vì sao?
-
-**Gợi ý:** originator-use và recipient-use periods khác nhau.
-
-**Câu 4.** Một token ký bằng v3 hết hạn hay không phụ thuộc chỉ chữ ký không?
-
-**Gợi ý:** không. Verifier còn phải kiểm exp/nbf, issuer/audience, trust và revocation.
-
-**Câu 5.** Có nên tiếp tục dual-verify lâu khi private key v3 bị compromise?
-
-**Gợi ý:** không mặc định; có thể tiếp tục chấp nhận token giả. Ưu tiên incident containment.
-
-**Câu 6.** Vì sao không dùng alias `current` để decrypt mọi ciphertext cũ?
-
-**Gợi ý:** alias có thể đổi; mỗi ciphertext cần immutable key reference/version.
-
-**Câu 7.** Rewrap DEK có thay đổi object ciphertext không?
-
-**Gợi ý:** không nếu giữ cùng DEK và content AAD phù hợp, chỉ thay lớp wrapping.
-
-**Câu 8.** Rewrap có khôi phục bí mật của raw DEK đã lộ không?
-
-**Gợi ý:** không. Cần DEK mới/re-encrypt khi risk yêu cầu.
-
-**Câu 9.** Vì sao object current version dùng KEK mới chưa đủ xóa KEK cũ?
-
-**Gợi ý:** noncurrent versions, backup, archives và replicas có thể còn dùng old KEK.
-
-**Câu 10.** KMS native automatic rotation có luôn tạo một KMS resource ID mới không?
-
-**Gợi ý:** không. Provider có thể rotate key material bên dưới logical key.
-
-**Câu 11.** TLS certificate renewal luôn nghĩa private key rotation không?
-
-**Gợi ý:** không. Certificate và key pair có lifecycle khác nhau.
-
-**Câu 12.** Một secret HMAC cũ có thể được phân phối công khai cho verifier như public key không?
-
-**Gợi ý:** không. HMAC verifier giữ secret, cũng có thể tạo MAC.
-
-**Câu 13.** Vì sao phải kiểm new-key readiness cả trong region DR?
-
-**Gợi ý:** replica có ciphertext nhưng thiếu KEK/trust/IAM sẽ không decrypt/verify được khi failover.
-
-**Câu 14.** Rollback signer sang v3 có làm chữ ký đã phát bằng v4 biến mất không?
-
-**Gợi ý:** không. Consumer vẫn cần hiểu artifacts v4.
-
-**Câu 15.** Có thể rollback về v3 nếu v3 bị compromise không?
-
-**Gợi ý:** không nên; chọn key sạch và forward-fix/containment.
-
-**Câu 16.** Khi content AAD bind `kekId=v3`, sửa envelope thành v4 mà không thay payload có thể gặp gì?
-
-**Gợi ý:** AEAD tag mismatch. Thiết kế content binding tách khỏi wrap context.
-
-**Câu 17.** Thiếu KMS Decrypt log trong 30 ngày có chứng minh old KEK vô dụng không?
-
-**Gợi ý:** không. Có app caching, archive, rare reads, offline backups và provider caching.
-
-**Câu 18.** Vì sao `kid` trong JWT không tự xác thực issuer?
-
-**Gợi ý:** chỉ selector; phải resolve qua trusted issuer keyset, kiểm signature và claims.
-
-**Câu 19.** Một key HSM non-exportable không còn được Sign nhưng public key vẫn verify được. Điều đó tốt hay xấu?
-
-**Gợi ý:** thường phù hợp planned rotation; bảo vệ new-originator use và hỗ trợ historical verification.
-
-**Câu 20.** Nếu migration scan chỉ bao phủ 99%, có thể báo deletion gate PASS không?
-
-**Gợi ý:** không khi phần còn lại là UNKNOWN/FAILED và có thể chứa dependencies bắt buộc.
-
-**Câu 21.** Nên audit những mốc nào trong gradual rotation?
-
-**Gợi ý:** key generated, trust published, readiness, cutover, old new-use disabled, migration, retire/approval, provider state.
-
-**Câu 22.** Chỉ dựa vào dashboard green rollout có đủ chứng minh tất cả consumers đã chuyển không?
-
-**Gợi ý:** không. Cần dữ liệu verify/decrypt thật, cache behavior, region/offline consumers, inventories.
-
-**Câu 23.** Có nên cho production writer dùng key mới khi policy/IAM chưa tạo cho reader?
-
-**Gợi ý:** không. Expand reader support trước để tránh ciphertext không decrypt được.
-
-**Câu 24.** Vì sao những phiên bản dữ liệu lưu giữ lâu dài có thể cần recipient-use period dài hơn originator-use?
-
-**Gợi ý:** ngừng tạo ciphertext mới sớm hơn thời hạn cần decrypt dữ liệu lịch sử.
+- [ ] Old/new JWT key verification tests and unknown-kid rejection.
+- [ ] Old/new SSE/client-side envelope decryption tests.
+- [ ] Deny HSM Sign on old key post-cutover.
+- [ ] Test KMS timeout/throttling, alias drift, and region failover.
+- [ ] Verify canary rollback does not break artifacts already issued under the new key.
+- [ ] Monitor by key version, region, actor, consumer, and policy version.
+- [ ] Maintain incident runbooks for compromised keys, trust/cache mismatches, and metadata loss.
+- [ ] Clearly report PASS/FAIL/UNKNOWN alongside test scope.
+- [ ] Hold destruction until every mandatory dependency is resolved.
 
 ---
 
-## 32. Tổng kết: Gradual rotation là quản lý tương thích và quyền sử dụng, không chỉ tạo key mới
+## 31. Self-Check Questions
 
-**Gradual rotation** cho phép đổi khóa một cách có kiểm soát trong hệ thống phân tán, nơi producer, verifier, reader, object versions, backup và KMS/HSM không thể chuyển đồng thời.
+**Question 1.** How does gradual rotation differ from a hard cutover?
 
-Mẫu chuyển tiếp điển hình:
+**Hint:** Prepare consumer compatibility first, shift new originator usage, keep historical recipient usage for a bounded window, then migrate and retire.
+
+**Question 2.** Why publish a new public signing key before the issuer signs new JWTs?
+
+**Hint:** Verifiers caching JWKS might not recognize the new `kid` yet.
+
+**Question 3.** Public key v3 still being accepted for Verify does not imply private key v3 can Sign new data. Why?
+
+**Hint:** Originator-use and recipient-use periods are distinct.
+
+**Question 4.** Does acceptance of a v3-signed token depend solely on the signature?
+
+**Hint:** No. Verifiers must also verify `exp`/`nbf`, issuer/audience, trust, and revocation.
+
+**Question 5.** Should dual-verify continue long-term if private key v3 is compromised?
+
+**Hint:** Not by default; it keeps accepting forged tokens. Prioritize incident containment.
+
+**Question 6.** Why avoid using alias `current` to decrypt old ciphertexts?
+
+**Hint:** Aliases change target; each ciphertext requires an immutable key reference/version.
+
+**Question 7.** Does rewrapping a DEK alter the object ciphertext?
+
+**Hint:** No, provided the DEK stays identical and content AAD fits; only the wrapping layer changes.
+
+**Question 8.** Does rewrapping restore confidentiality for an already-leaked raw DEK?
+
+**Hint:** No. A new DEK and re-encryption are needed when risk requires.
+
+**Question 9.** Why isn't migrating an object's current version to the new KEK enough to delete the old KEK?
+
+**Hint:** Noncurrent versions, backups, archives, and replicas may still rely on the old KEK.
+
+**Question 10.** Does KMS native automatic rotation always create a new KMS resource ID?
+
+**Hint:** No. Providers may rotate key material internally beneath one logical key.
+
+**Question 11.** Does TLS certificate renewal always require private key rotation?
+
+**Hint:** No. Certificates and key pairs have distinct lifecycles.
+
+**Question 12.** Can an old HMAC secret be published to verifiers like a public key?
+
+**Hint:** No. HMAC verifiers holding the secret can also generate MACs.
+
+**Question 13.** Why verify new-key readiness in the DR region too?
+
+**Hint:** Replicas holding ciphertexts without matching KEKs/trust/IAM cannot decrypt/verify during failover.
+
+**Question 14.** Does rolling back a signer to v3 erase v4-signed artifacts already issued?
+
+**Hint:** No. Consumers must still understand v4 artifacts.
+
+**Question 15.** Can you roll back to v3 if v3 was compromised?
+
+**Hint:** No; move to a clean key via forward-fix and containment.
+
+**Question 16.** If content AAD binds `kekId=v3`, what happens if the envelope changes to v4 without altering the payload?
+
+**Hint:** AEAD tag mismatch. Separate content binding from wrap context.
+
+**Question 17.** Does zero KMS Decrypt logs for 30 days prove an old KEK is unused?
+
+**Hint:** No. App caching, archives, rare reads, offline backups, and provider caches exist.
+
+**Question 18.** Why doesn't `kid` inside a JWT authenticate the issuer?
+
+**Hint:** It is just a selector; resolve against a trusted issuer keyset and validate signatures and claims.
+
+**Question 19.** A non-exportable HSM key can no longer Sign while its public key still Verifies. Good or bad?
+
+**Hint:** Usually desirable in planned rotation; protects new-originator usage while supporting historical verification.
+
+**Question 20.** If a migration scan covers 99%, can the deletion gate report PASS?
+
+**Hint:** No, when the remaining 1% is UNKNOWN/FAILED and may hold critical dependencies.
+
+**Question 21.** What milestones should be audited during gradual rotation?
+
+**Hint:** Key generation, trust publication, readiness, cutover, old new-use disablement, migration, retirement/approvals, and provider state.
+
+**Question 22.** Is a green deployment dashboard enough to prove every consumer has switched?
+
+**Hint:** No. Check real verify/decrypt metrics, cache behavior, regional/offline consumers, and inventories.
+
+**Question 23.** Should production writers use the new key before reader policies/IAM are provisioned?
+
+**Hint:** No. Expand reader support first to avoid undecryptable ciphertexts.
+
+**Question 24.** Why do long-retained data versions often need longer recipient-use periods than originator-use periods?
+
+**Hint:** You stop encrypting new ciphertexts sooner than the end of the retention window requiring historical decryption.
+
+---
+
+## 32. Summary: Gradual Rotation Manages Compatibility and Usage Rights, Not Just Key Creation
+
+**Gradual rotation** enables controlled key replacement in distributed systems where producers, verifiers, readers, object versions, backups, and KMS/HSMs cannot transition simultaneously.
+
+Typical transition pattern:
 
 ```text
 Inventory dependencies
@@ -2077,37 +2077,37 @@ Inventory dependencies
     -> Retire/destroy K_old only after dependency and risk gates
 ```
 
-Những điểm cốt lõi:
+Core takeaways:
 
-1. **Tách originator-use khỏi recipient-use:** ngừng tạo mới bằng old key khác với bỏ khả năng xử lý lịch sử.
-2. **Chuẩn bị reader/verifier trước producer cutover** để giảm downtime.
-3. **Signing rotation và encryption rotation có semantics khác nhau:** public key verify có thể lưu lâu; old DEK/KEK có thể còn cần decrypt.
-4. **Alias và internal KMS material rotation không đồng nghĩa toàn bộ dữ liệu cũ đã migrate.**
-5. **Rewrap, rekey, re-encrypt là ba hành động khác nhau**, có trade-off chi phí và security impact.
-6. **Overlap phải có giới hạn và evidence**, không biến thành cơ chế giữ key cũ vô thời hạn.
-7. **Compromise cần emergency response**, không giữ dual-verify/decrypt theo lịch bình thường một cách máy móc.
-8. **Immutable key IDs, AAD, context, tenant boundaries, IAM và module key usage** phải được giữ chính xác trong mọi pha.
-9. **Caches, concurrency, retries, multi-region và offline consumers** quyết định thời gian và độ an toàn của chuyển tiếp.
-10. **Không destroy old key khi chưa có dependency inventory, historical verification/decrypt tests và DR approval.**
-11. **Rollback chỉ hợp lệ khi old key còn an toàn và được policy cho phép**; artifacts đã tạo dưới key mới vẫn cần được hỗ trợ.
-12. **Audit và negative tests** phải chứng minh thao tác mới dùng đúng version, thao tác cũ bị hạn chế và data vẫn phục hồi được.
+1. **Separate originator-use from recipient-use:** stopping new creation with an old key differs from discarding historical processing capability.
+2. **Prepare readers/verifiers before producer cutover** to avoid downtime.
+3. **Signing rotation and encryption rotation follow different semantics:** verification public keys can remain widely retained long-term; old DEKs/KEKs may still be needed for decryption.
+4. **Aliases and internal KMS material rotation do not automatically migrate old data.**
+5. **Rewrap, rekey, and re-encrypt are three distinct actions** with different cost and security impacts.
+6. **Overlap must be bounded and evidence-backed**, never an excuse to retain old keys indefinitely.
+7. **Compromises demand emergency response**, not mechanically extending normal dual-verify/decrypt windows.
+8. **Immutable key IDs, AAD, context, tenant boundaries, IAM, and key usage attributes** must hold across every phase.
+9. **Caches, concurrency, retries, multi-region setups, and offline consumers** govern transition timelines and safety.
+10. **Never destroy an old key without a dependency inventory, historical verification/decrypt tests, and DR approval.**
+11. **Rollback is valid only when the old key stays safe and policy permits**; artifacts issued under the new key still require handling.
+12. **Auditing and negative tests** must prove new operations use the new version, old write paths are blocked, and data remains recoverable.
 
-Một quy trình rotation tốt không chỉ trả lời **“đã đổi sang khóa mới chưa?”**, mà còn trả lời được **“ai còn dùng khóa cũ để làm gì, các dữ liệu nào còn phụ thuộc vào nó, khi nào có thể thu hồi và bằng chứng nào chứng minh hệ thống vẫn an toàn?”**
+A solid rotation process answers not just **"did we switch to the new key?"** but **"who still uses the old key and why, which data still depends on it, when can it be retired, and what evidence proves the system remains secure?"**
 
-### Tài liệu nền
+### Foundational References
 
-- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — cryptoperiods, originator-/recipient-usage periods, key lifecycle và protection.
-- **NIST SP 800-130**, *A Framework for Designing Key Management Systems* — tổ chức policy, key custody, rotation và trách nhiệm.
-- **NIST SP 800-53 Rev. 5**, *Security and Privacy Controls for Information Systems and Organizations* — access control, configuration management, audit và system integrity.
-- **NIST SP 800-38D**, *Recommendation for Block Cipher Modes of Operation: GCM and GMAC* — AEAD, nonce và giới hạn an toàn.
-- **NIST SP 800-38F**, *Recommendation for Block Cipher Modes of Operation: Methods for Key Wrapping* — key wrap/KWP và bảo vệ DEKs.
-- **FIPS 140-3**, *Security Requirements for Cryptographic Modules* — module security boundary, key attributes và usage.
-- **RFC 7515**, *JSON Web Signature (JWS)* — chữ ký, protected header và `kid` selector.
-- **RFC 7517**, *JSON Web Key (JWK)* — JWKS, key IDs và trust mapping.
-- **RFC 7519**, *JSON Web Token (JWT)* — token claims/exp/aud/iss và trách nhiệm verifier.
-- **RFC 8446**, *The Transport Layer Security (TLS) Protocol Version 1.3* — TLS authentication/key schedule.
-- **Java SE 17 JCA/JCE documentation**, `Signature`, `KeyPairGenerator`, provider APIs — Ed25519 và xử lý khóa.
-- **OWASP Key Management Cheat Sheet** — lifecycle, rotations, DEK/KEK, grants và auditing.
-- **OWASP Cryptographic Storage Cheat Sheet** — envelope encryption, authenticated encryption và key separation.
-- **OWASP JSON Web Token Cheat Sheet** — token validation và những lỗi thường gặp.
-- **OWASP Secrets Management Cheat Sheet** — credential rotation, secret delivery và key material handling.
+- **NIST SP 800-57 Part 1**, *Recommendation for Key Management* — cryptoperiods, originator-/recipient-usage periods, key lifecycle, and protection.
+- **NIST SP 800-130**, *A Framework for Designing Key Management Systems* — organizing policy, key custody, rotation, and responsibilities.
+- **NIST SP 800-53 Rev. 5**, *Security and Privacy Controls for Information Systems and Organizations* — access control, configuration management, auditing, and system integrity.
+- **NIST SP 800-38D**, *Recommendation for Block Cipher Modes of Operation: GCM and GMAC* — AEAD, nonces, and safety limits.
+- **NIST SP 800-38F**, *Recommendation for Block Cipher Modes of Operation: Methods for Key Wrapping* — key wrap/KWP and DEK protection.
+- **FIPS 140-3**, *Security Requirements for Cryptographic Modules* — module security boundaries, key attributes, and usage.
+- **RFC 7515**, *JSON Web Signature (JWS)* — signatures, protected headers, and `kid` selector.
+- **RFC 7517**, *JSON Web Key (JWK)* — JWKS, key IDs, and trust mapping.
+- **RFC 7519**, *JSON Web Token (JWT)* — token claims/`exp`/`aud`/`iss` and verifier responsibilities.
+- **RFC 8446**, *The Transport Layer Security (TLS) Protocol Version 1.3* — TLS authentication and key schedules.
+- **Java SE 17 JCA/JCE documentation**, `Signature`, `KeyPairGenerator`, provider APIs — Ed25519 and key handling.
+- **OWASP Key Management Cheat Sheet** — lifecycle, rotations, DEK/KEK, grants, and auditing.
+- **OWASP Cryptographic Storage Cheat Sheet** — envelope encryption, authenticated encryption, and key separation.
+- **OWASP JSON Web Token Cheat Sheet** — token validation and common pitfalls.
+- **OWASP Secrets Management Cheat Sheet** — credential rotation, secret delivery, and key material handling.

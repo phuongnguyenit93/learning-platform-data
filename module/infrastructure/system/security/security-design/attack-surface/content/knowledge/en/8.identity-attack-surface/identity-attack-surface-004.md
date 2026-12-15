@@ -1,304 +1,304 @@
 # Account recovery
 
-Account recovery (khôi phục tài khoản) là tập hợp quy trình giúp người dùng lấy lại quyền truy cập khi quên mật khẩu, mất thiết bị xác thực, mất recovery code, thay đổi số điện thoại hoặc nghi ngờ thông tin đăng nhập đã bị chiếm đoạt. Quy trình này có thể bao gồm đặt lại mật khẩu, đăng ký lại phương thức xác thực đa yếu tố (MFA), khôi phục passkey, xác minh danh tính hoặc chuyển yêu cầu tới bộ phận hỗ trợ.
+Account recovery is the set of processes that help users regain access when they forget a password, lose an authentication device, lose recovery codes, change phone numbers, or suspect credential compromise. These workflows may involve resetting a password, re-enrolling a multi-factor authentication (MFA) method, restoring a passkey, verifying identity, or escalating a request to support.
 
-Trong identity attack surface, account recovery là một điểm vào có đặc quyền cao. Người yêu cầu thường không còn sử dụng được yếu tố xác thực chính, nên hệ thống phải quyết định bằng chứng nào đủ để xác nhận họ là chủ tài khoản. Nếu quy trình khôi phục yếu hơn đáng kể so với đăng nhập bình thường, kẻ tấn công có thể bỏ qua MFA hoặc mật khẩu bằng cách nhắm vào email, số điện thoại, recovery code hay nhân viên hỗ trợ.
+Within the identity attack surface, account recovery is a high-privilege entry point. Requesters typically cannot use their primary authentication factor, so the system must decide what evidence suffices to confirm they own the account. If recovery is significantly weaker than normal login, attackers can bypass MFA or passwords by targeting email, phone numbers, recovery codes, or support staff.
 
-Thiết kế tốt cần cân bằng khả năng khôi phục hợp pháp với mức độ bảo đảm danh tính. Mỗi phương thức phải có phạm vi, mức rủi ro, bằng chứng, giới hạn và quy trình giám sát rõ ràng. Khôi phục tài khoản cần được xem như một phần của vòng đời danh tính, có thể làm thay đổi quyền truy cập và phải để lại dấu vết kiểm toán.
+Good design balances legitimate recoverability against identity assurance. Every method must have a defined scope, risk level, required evidence, limits, and monitoring workflow. Account recovery must be treated as part of the identity lifecycle that can alter access rights and must leave an audit trail.
 
-## 1. Account recovery trong identity attack surface
+## 1. Account recovery in the identity attack surface
 
-Một tài khoản thường có nhiều đường khôi phục:
+An account often has multiple recovery paths:
 
-- Đặt lại mật khẩu qua email đã xác minh.
-- Xác minh bằng số điện thoại hoặc mã OTP.
-- Dùng recovery code được tạo trước.
-- Dùng một passkey hoặc security key dự phòng.
-- Xác minh bằng một thiết bị hoặc phiên đăng nhập còn tin cậy.
-- Nhờ help desk hoặc quản trị viên xác minh theo quy trình.
-- Khôi phục qua nhà cung cấp danh tính (Identity Provider - IdP) trong môi trường SSO.
-- Xoay vòng credential hoặc khôi phục quyền cho tài khoản dịch vụ theo quy trình vận hành.
+- Password reset via a verified email.
+- Verification via phone number or OTP code.
+- Using pre-generated recovery codes.
+- Using a backup passkey or security key.
+- Verifying via an already-trusted device or active session.
+- Help desk or administrator verification per procedure.
+- Recovery via the Identity Provider (IdP) in an SSO environment.
+- Rotating credentials or restoring access for service accounts per operational procedures.
 
-Mỗi đường khôi phục có thể trở thành điểm yếu riêng. Ví dụ, tài khoản sử dụng passkey chống phishing nhưng lại cho phép reset MFA chỉ bằng một cuộc gọi tới help desk có thể bị chiếm qua quy trình hỗ trợ. Tương tự, email khôi phục có thể trở thành đường vào nếu hộp thư đó không được bảo vệ đủ mạnh.
+Each recovery path can become a distinct weak point. For example, an account using phishing-resistant passkeys that allows MFA resets via a single phone call to the help desk can be taken over through the support process. Similarly, a recovery email becomes an entry vector if that mailbox lacks strong protection.
 
-Cần lập inventory các phương thức khôi phục cùng với phương thức đăng nhập. Với mỗi phương thức, ghi nhận:
+Inventory recovery methods alongside login methods. For each method, record:
 
-- Loại tài khoản và nhóm người dùng được áp dụng.
-- Yếu tố hoặc bằng chứng được chấp nhận.
-- Kênh thực hiện và hệ thống phụ trách.
-- Mức bảo đảm danh tính cần đạt.
-- Điều kiện được phép khôi phục và trường hợp phải chuyển cấp.
-- Thời hạn, giới hạn số lần và cách chống lạm dụng.
-- Hành động sau khi khôi phục như thu hồi phiên, thông báo và rà soát.
-- Owner nghiệp vụ, owner kỹ thuật và nguồn bằng chứng kiểm toán.
+- Applicable account types and user groups.
+- Accepted factors or evidence.
+- Execution channel and responsible systems.
+- Required identity assurance level.
+- Eligibility conditions and escalation triggers.
+- Expiration, attempt limits, and anti-abuse controls.
+- Post-recovery actions such as session revocation, notifications, and review.
+- Business owner, technical owner, and audit evidence sources.
 
-## 2. Các tình huống khôi phục phổ biến
+## 2. Common recovery scenarios
 
-| Tình huống | Nhu cầu | Rủi ro cần xem xét |
+| Scenario | Need | Risks to consider |
 |---|---|---|
-| Quên mật khẩu | Đặt mật khẩu mới sau khi xác minh quyền kiểm soát tài khoản | Account enumeration, token reset bị lộ hoặc bị dùng lại |
-| Mất điện thoại có MFA | Đăng ký phương thức MFA mới | Kẻ tấn công lợi dụng quy trình thay thiết bị |
-| Mất passkey hoặc security key | Dùng phương thức dự phòng hoặc xác minh nâng cao | Hạ cấp từ xác thực phishing-resistant sang kênh yếu |
-| Mất recovery code | Chứng minh danh tính bằng phương thức khác và tạo bộ mã mới | Mã cũ còn hiệu lực hoặc bị lộ |
-| Mất quyền truy cập email/số điện thoại | Thay đổi kênh liên lạc đã xác minh | Kẻ tấn công đổi kênh để kiểm soát các lần khôi phục sau |
-| Nghi ngờ tài khoản bị chiếm | Khóa hoặc hạn chế tài khoản, xác minh và phục hồi an toàn | Kẻ tấn công vẫn giữ phiên, token hoặc yếu tố cũ |
-| Nhân viên nghỉ việc hoặc đổi vai trò | Chuyển giao hoặc thu hồi quyền | Quy trình recovery bị dùng để giữ quyền sau khi quan hệ lao động kết thúc |
-| Tài khoản quản trị bị mất yếu tố | Khôi phục quyền quản trị có kiểm soát | Tác động lớn tới tenant, hệ thống và dữ liệu |
-| Tài khoản SSO | Khôi phục tại IdP có thẩm quyền | Reset cục bộ không đồng bộ hoặc bypass chính sách IdP |
-| Tài khoản dịch vụ | Xoay vòng secret/certificate và cập nhật workload | Credential cũ vẫn hoạt động hoặc mất phụ thuộc tự động |
+| Forgotten password | Set a new password after verifying account control | Account enumeration, exposed or reused reset tokens |
+| Lost MFA phone | Enroll a new MFA method | Attackers abusing device-replacement workflows |
+| Lost passkey or security key | Use backup method or elevated verification | Downgrading from phishing-resistant auth to a weak channel |
+| Lost recovery codes | Prove identity via another method and generate a new set | Old codes remaining valid or exposed |
+| Lost access to email/phone | Update verified contact channel | Attackers swapping channels to control subsequent recoveries |
+| Suspected account compromise | Lock or restrict account, verify, and recover safely | Attacker retaining old sessions, tokens, or factors |
+| Employee departure or role change | Transfer or revoke access | Recovery flows used to retain access after employment ends |
+| Admin account lost factor | Controlled restoration of admin access | High impact on tenants, systems, and data |
+| SSO account | Recover at the authoritative IdP | Desynchronized local resets or bypassing IdP policies |
+| Service account | Rotate secrets/certificates and update workloads | Old credentials staying active or breaking automated dependencies |
 
-Không nên dùng một quy trình duy nhất cho mọi loại tài khoản. Tài khoản người dùng thông thường, tài khoản quản trị, tài khoản có quyền tài chính và tài khoản dịch vụ có mức tác động khác nhau. Phương thức recovery cần tương xứng với quyền và dữ liệu mà tài khoản có thể truy cập.
+Do not apply a single workflow to every account class. Standard user accounts, admin accounts, financial accounts, and service accounts carry different impact levels. Recovery methods must match the privileges and data accessible to the account.
 
-## 3. Xác minh danh tính trước khi khôi phục
+## 3. Verifying identity before recovery
 
-Mục tiêu của recovery là xác minh người yêu cầu có quyền kiểm soát tài khoản hoặc có thẩm quyền đại diện cho chủ tài khoản. Một địa chỉ email, số điện thoại hoặc thông tin cá nhân đơn lẻ không phải lúc nào cũng đủ để chứng minh điều đó.
+Recovery aims to verify that the requester controls the account or is authorized to represent the account owner. A single email address, phone number, or piece of personal info is not always sufficient proof.
 
-Có thể sử dụng nhiều loại bằng chứng:
+Multiple types of evidence can be used:
 
-- **Yếu tố dự phòng đã đăng ký:** recovery code, security key thứ hai hoặc passkey trên thiết bị khác.
-- **Phiên còn tin cậy:** phiên đã xác thực trước đó có thể thực hiện step-up authentication để thay đổi yếu tố.
-- **Kênh liên lạc đã xác minh:** email hoặc số điện thoại được đăng ký từ trước, với mức bảo đảm phù hợp.
-- **Xác minh danh tính nâng cao:** quy trình có giám sát hoặc bằng chứng theo chính sách của tổ chức khi tài khoản có tác động cao.
-- **Xác nhận của tổ chức:** với tài khoản doanh nghiệp, xác nhận từ quản trị viên hoặc người quản lý được chỉ định theo quy trình độc lập.
-- **Bằng chứng từ nhà cung cấp danh tính:** trạng thái và sự kiện xác minh được IdP có thẩm quyền cung cấp.
+- **Pre-registered backup factors:** recovery codes, a second security key, or a passkey on another device.
+- **Trusted active session:** a previously authenticated session capable of step-up authentication to update factors.
+- **Verified contact channel:** previously registered email or phone number, with appropriate assurance.
+- **Enhanced identity verification:** supervised workflows or evidence per organizational policy for high-impact accounts.
+- **Organizational confirmation:** for enterprise accounts, confirmation from an administrator or designated manager via an independent workflow.
+- **Identity Provider evidence:** verification status and events provided by an authoritative IdP.
 
-Cần đánh giá độ tin cậy của từng bằng chứng. Việc biết tên, ngày sinh, chức danh, địa chỉ hoặc thông tin công khai thường không chứng minh người yêu cầu đang kiểm soát tài khoản. Các câu hỏi bảo mật dựa trên thông tin cá nhân dễ đoán hoặc tìm thấy công khai không nên được xem là yếu tố xác minh mạnh.
+Evaluate the reliability of each piece of evidence. Knowing a name, date of birth, job title, address, or public details generally does not prove the requester controls the account. Security questions based on guessable or publicly discoverable personal information should not be considered strong verification factors.
 
-Với tài khoản có quyền cao, nên yêu cầu bằng chứng độc lập hoặc quy trình phê duyệt bổ sung. Không để chính kênh đang được yêu cầu thay đổi trở thành bằng chứng duy nhất cho việc thay đổi đó. Ví dụ, nếu người dùng đã mất quyền truy cập email, không nên chỉ gửi mã tới một email mới do người yêu cầu vừa cung cấp.
+For high-privilege accounts, require independent evidence or additional approval steps. Never let the very channel being modified serve as the sole proof for modifying it. For example, if a user lost access to their email, do not simply send a code to a newly supplied email address.
 
-## 4. Khôi phục mật khẩu an toàn
+## 4. Secure password recovery
 
-Luồng reset mật khẩu thường bắt đầu khi người dùng nhập username hoặc địa chỉ email. Hệ thống cần tránh tiết lộ tài khoản có tồn tại hay không, đồng thời bảo vệ mã đặt lại.
+The password reset flow usually starts when a user enters a username or email address. The system must avoid disclosing whether the account exists while protecting the reset credential.
 
-Một quy trình tham khảo:
+A reference workflow:
 
-1. Người dùng gửi yêu cầu qua giao diện chính thức.
-2. Hệ thống trả thông báo chung, không tiết lộ tài khoản có tồn tại hoặc trạng thái tài khoản.
-3. Nếu tài khoản hợp lệ và đủ điều kiện, hệ thống gửi hướng dẫn tới kênh đã xác minh trước đó.
-4. Người dùng mở liên kết hoặc nhập mã khôi phục.
-5. Server kiểm tra token, thời hạn, tài khoản đích, mục đích và trạng thái sử dụng.
-6. Người dùng đặt mật khẩu mới theo chính sách.
-7. Token bị vô hiệu hóa ngay sau khi sử dụng thành công.
-8. Hệ thống thông báo thay đổi và thực hiện chính sách thu hồi phiên.
-9. Sự kiện được ghi vào audit log và liên kết với hồ sơ tài khoản.
+1. User submits a request via the official interface.
+2. System returns a generic response without revealing account existence or status.
+3. If the account is valid and eligible, the system sends instructions to the previously verified channel.
+4. User opens the link or enters the recovery code.
+5. Server validates token, expiration, target account, purpose, and usage state.
+6. User sets a new password per policy.
+7. Token is invalidated immediately upon successful use.
+8. System sends a change notification and enforces session revocation policy.
+9. Event is recorded in audit logs and linked to the account record.
 
-Token reset cần được tạo bằng bộ sinh số ngẫu nhiên mật mã, có entropy đủ mạnh, gắn với đúng tài khoản và mục đích, có thời hạn ngắn và chỉ dùng một lần. Server nên lưu dạng hash của token thay vì giá trị có thể sử dụng trực tiếp. Khi phát hành token mới, cần vô hiệu hóa token cũ theo chính sách để tránh nhiều liên kết còn hiệu lực.
+Reset tokens must be generated via a cryptographically secure random number generator, have strong entropy, bind to the exact account and purpose, be short-lived, and be single-use. Servers should store a hash of the token rather than a directly usable value. When issuing a new token, invalidate older tokens per policy to avoid leaving multiple valid links active.
 
-Nếu token được truyền trong URL, cần giảm nguy cơ rò rỉ qua access log, browser history, analytics và Referer. Trang reset không nên tải script hoặc nội dung bên thứ ba không cần thiết; đặt Referrer-Policy phù hợp, tránh log query string nhạy cảm và không chuyển tiếp token sang domain khác. Sau khi xác minh, có thể đổi token lấy một trạng thái reset giới hạn phạm vi và loại bỏ token khỏi URL hiển thị.
+If tokens pass through URLs, minimize exposure via access logs, browser history, analytics, and Referer headers. Reset pages must not load unneeded third-party scripts or content; set an appropriate Referrer-Policy, avoid logging sensitive query strings, and never forward tokens to other domains. Once validated, exchange the token for scoped reset state and remove the token from the visible URL.
 
-Không gửi mật khẩu mới qua email hoặc SMS. Người dùng nên tự đặt mật khẩu trên trang chính thức sau khi hoàn tất xác minh.
+Never send new passwords via email or SMS. Users should set their own password on the official page after completing verification.
 
-## 5. Chống account enumeration và lạm dụng recovery
+## 5. Preventing account enumeration and recovery abuse
 
-Kẻ tấn công có thể dùng chức năng quên mật khẩu để tìm username hoặc email hợp lệ. Khác biệt về nội dung phản hồi, mã trạng thái hoặc thời gian xử lý có thể tiết lộ tài khoản tồn tại.
+Attackers can use forgot-password features to find valid usernames or emails. Differences in response body, status codes, or processing times can leak account existence.
 
-Các kiểm soát nên áp dụng:
+Controls to apply:
 
-- Dùng thông báo chung cho tài khoản hợp lệ và không hợp lệ.
-- Tránh khác biệt thời gian xử lý dễ nhận biết giữa hai trường hợp.
-- Giới hạn tần suất theo IP, tài khoản, thiết bị hoặc các tín hiệu phù hợp.
-- Áp dụng cooldown khi có nhiều yêu cầu liên tiếp.
-- Chống gửi hàng loạt email hoặc SMS làm phiền người dùng.
-- Giám sát phân bố yêu cầu, lỗi xác minh và hành vi tự động.
-- Dùng CAPTCHA hoặc cơ chế chống bot như một lớp bổ sung khi cần, không coi đó là bằng chứng danh tính.
-- Không khóa tài khoản chỉ vì có nhiều yêu cầu reset, vì điều này có thể tạo điều kiện DoS.
+- Return generic messages for both valid and invalid accounts.
+- Avoid noticeable processing time disparities between the two cases.
+- Rate limit by IP, account, device, or suitable signals.
+- Apply cooldowns after consecutive requests.
+- Prevent mass email or SMS flooding that harasses users.
+- Monitor request distribution, verification failures, and automated behavior.
+- Use CAPTCHA or anti-bot mechanisms as an additional layer when needed, never as proof of identity.
+- Never lock accounts solely due to high reset request volume, as this enables DoS.
 
-Giới hạn cần được thiết kế để không dễ bị né bằng cách đổi IP và cũng không làm người dùng hợp pháp bị khóa ngoài quá lâu. Với tài khoản có rủi ro cao, có thể tăng mức xác minh hoặc tạm dừng thay đổi nhạy cảm trong khi vẫn duy trì kênh hỗ trợ chính thức.
+Design limits so they are not easily bypassed via IP rotation and do not lock legitimate users out for prolonged periods. For high-risk accounts, increase verification requirements or pause sensitive modifications while maintaining an official support channel.
 
-## 6. Khôi phục MFA, passkey và security key
+## 6. Recovering MFA, passkeys, and security keys
 
-MFA reset thường nhạy cảm hơn password reset vì nó có thể loại bỏ một lớp bảo vệ quan trọng. Nếu người dùng mất thiết bị, cần xác minh danh tính bằng một yếu tố dự phòng hoặc quy trình có mức bảo đảm tương xứng.
+MFA reset is typically more sensitive than password reset because it can strip away a major protective layer. If a user loses a device, verify identity via a backup factor or a workflow with commensurate assurance.
 
-Các nguyên tắc:
+Principles:
 
-- Cho phép đăng ký nhiều yếu tố dự phòng đã được xác minh trước, nếu mô hình rủi ro cho phép.
-- Khuyến khích người dùng lưu recovery code ở nơi an toàn và không cùng thiết bị chính.
-- Khi còn phiên tin cậy, yêu cầu step-up bằng yếu tố hiện có trước khi thay đổi MFA.
-- Với thiết bị bị mất, vô hiệu hóa yếu tố cũ sau khi xác minh và đăng ký yếu tố mới.
-- Thông báo qua kênh đã xác minh trước khi hoặc ngay sau khi thay đổi.
-- Áp dụng thời gian chờ hoặc phê duyệt bổ sung cho tài khoản có quyền cao.
-- Thu hồi phiên và token phù hợp với mức độ nghi ngờ compromise.
-- Ghi lại yếu tố nào bị xóa, yếu tố nào được thêm và ai thực hiện.
+- Allow pre-registering multiple backup factors where the risk model permits.
+- Encourage users to store recovery codes securely away from their primary device.
+- When a trusted session exists, require step-up with an existing factor before modifying MFA.
+- For lost devices, disable the old factor after verification and enroll the new one.
+- Notify via previously verified channels before or immediately after changes.
+- Apply cooling-off periods or extra approvals for high-privilege accounts.
+- Revoke sessions and tokens proportionate to suspected compromise.
+- Log which factor was removed, which was added, and who acted.
 
-Không nên cho phép hạ cấp âm thầm từ passkey hoặc security key chống phishing sang SMS chỉ vì người dùng chọn “không còn thiết bị”. Nếu buộc phải có phương thức dự phòng yếu hơn, cần giới hạn quyền trong thời gian khôi phục, tăng giám sát và có kế hoạch đưa tài khoản trở lại mức bảo đảm ban đầu.
+Never allow silent downgrades from phishing-resistant passkeys or security keys to SMS simply because the user selected "no longer have device." If a weaker fallback is unavoidable, restrict privileges during recovery, increase monitoring, and enforce a plan to restore the account to its original assurance level.
 
-Với passkey, người dùng có thể có nhiều credential đồng bộ hoặc credential gắn với thiết bị. Quy trình cần xác định credential nào bị mất, còn credential nào có thể sử dụng và cách thu hồi credential nghi ngờ bị lộ. Không nên mặc định xóa mọi passkey khi chỉ một thiết bị bị mất nếu điều đó có thể làm người dùng mất quyền truy cập hợp pháp.
+With passkeys, users may have synced or device-bound credentials. Workflows must identify which credential was lost, which remain usable, and how to revoke suspected compromised credentials. Avoid wiping all passkeys by default when only one device is lost if doing so locks out legitimate access.
 
-## 7. Recovery code và yếu tố dự phòng
+## 7. Recovery codes and backup factors
 
-Recovery code là mã dự phòng được tạo trước để người dùng có thể khôi phục quyền truy cập khi mất phương thức xác thực chính. Vì mã này thường có quyền thay thế một yếu tố, cần quản lý như một credential nhạy cảm.
+Recovery codes are pre-generated fallback codes enabling users to recover access when losing primary authentication methods. Because these codes can substitute for a factor, manage them as sensitive credentials.
 
-Thiết kế an toàn cần:
+Secure design requires:
 
-- Tạo mã bằng nguồn ngẫu nhiên mật mã và có độ khó đoán cao.
-- Mỗi mã chỉ dùng một lần.
-- Lưu dạng hash hoặc cơ chế bảo vệ tương đương ở phía server.
-- Không hiển thị lại mã cũ sau khi người dùng rời màn hình tạo mã.
-- Yêu cầu người dùng lưu mã ở nơi riêng biệt và an toàn.
-- Không gửi toàn bộ mã qua email hoặc kênh hỗ trợ.
-- Cảnh báo khi bộ mã được tạo lại và vô hiệu hóa bộ mã cũ.
-- Giới hạn số lần thử và giám sát việc sử dụng bất thường.
-- Cung cấp khả năng tạo bộ mới sau khi xác minh bằng phương thức phù hợp.
+- Generating codes via a cryptographic RNG with high unpredictability.
+- Making each code single-use.
+- Storing hashes or equivalent protected verifiers server-side.
+- Never redisplaying old codes once the user leaves the generation screen.
+- Instructing users to store codes separately and securely.
+- Never sending the full set of codes over email or support channels.
+- Alerting when codes are regenerated and invalidating the old set.
+- Limiting attempts and monitoring anomalous usage.
+- Allowing generation of a fresh set after verifying via an appropriate method.
 
-Nếu recovery code được sử dụng, hệ thống nên thông báo cho người dùng và xem xét yêu cầu đăng ký yếu tố dự phòng mới. Không nên để một mã đã dùng tiếp tục hợp lệ hoặc cho phép thử mã vô hạn.
+When a recovery code is used, notify the user and consider prompting enrollment of a new backup factor. Never leave a used code valid or allow unlimited guesses.
 
-## 8. Thay đổi email, số điện thoại và kênh khôi phục
+## 8. Changing email, phone number, and recovery channels
 
-Email và số điện thoại thường được dùng để nhận thông báo hoặc khôi phục. Việc thay đổi các kênh này có thể tạo ra quyền kiểm soát lâu dài đối với tài khoản, nên phải được bảo vệ như một thao tác nhạy cảm.
+Emails and phone numbers are frequently used for alerts or recovery. Modifying these channels can grant long-term control over an account, so treat them as sensitive operations.
 
-Một quy trình thay đổi an toàn thường gồm:
+A secure update flow generally involves:
 
-1. Yêu cầu người dùng xác thực lại bằng yếu tố hiện có hoặc phương thức step-up.
-2. Gửi xác nhận tới kênh hiện tại đã được xác minh.
-3. Xác minh kênh mới bằng một thử thách riêng.
-4. Thông báo thay đổi tới các kênh cũ và mới khi phù hợp.
-5. Áp dụng thời gian chờ hoặc hạn chế thao tác nhạy cảm nếu rủi ro cao.
-6. Cập nhật inventory và audit log.
-7. Thu hồi các token hoặc phiên nếu có dấu hiệu compromise.
+1. Requiring the user to re-authenticate with an existing factor or step-up method.
+2. Sending confirmation to the current verified channel.
+3. Verifying the new channel via a separate challenge.
+4. Notifying both old and new channels of the change where appropriate.
+5. Applying a cooling-off period or restricting sensitive actions if risk is high.
+6. Updating inventory and audit logs.
+7. Revoking tokens or sessions if signs of compromise exist.
 
-Không nên cho phép thay email khôi phục và ngay lập tức dùng email mới đó để reset mật khẩu mà không có bước xác minh độc lập. Nếu kênh cũ không còn truy cập được, yêu cầu cần chuyển sang quy trình recovery nâng cao thay vì bỏ qua xác minh.
+Never allow changing a recovery email and immediately using that new email to reset the password without an independent verification step. If the old channel is inaccessible, route the request to an enhanced recovery workflow rather than skipping verification.
 
-SMS có thể chịu rủi ro SIM swap, chuyển hướng tin nhắn hoặc chiếm quyền số điện thoại. Email có thể bị takeover hoặc tự động chuyển tiếp. Vì vậy, không nên coi một trong hai kênh là yếu tố duy nhất cho tài khoản nhạy cảm. Cần ưu tiên passkey, security key hoặc yếu tố dự phòng có mức bảo đảm cao hơn khi phù hợp.
+SMS is vulnerable to SIM swaps, message rerouting, and phone number hijacking. Email is vulnerable to takeover or auto-forwarding. Neither channel should serve as the sole factor for sensitive accounts. Prefer passkeys, security keys, or higher-assurance backup factors where suitable.
 
-## 9. Help desk và khôi phục có sự tham gia của con người
+## 9. Help desk and human-assisted recovery
 
-Help desk thường xử lý trường hợp người dùng mất toàn bộ yếu tố hoặc không thể hoàn tất luồng tự phục vụ. Đây là một điểm tấn công xã hội quan trọng vì nhân viên hỗ trợ có thể được yêu cầu thay đổi MFA, email, số điện thoại hoặc quyền tài khoản.
+Help desks frequently handle cases where users lose all factors or cannot complete self-service flows. This is a prime social engineering target because support staff can be asked to change MFA, email, phone numbers, or account privileges.
 
-Quy trình hỗ trợ nên có:
+Support procedures should include:
 
-- Kịch bản xác minh danh tính chuẩn, có thể kiểm tra và huấn luyện.
-- Nguồn dữ liệu nội bộ được phê duyệt để đối chiếu, không dựa vào thông tin công khai.
-- Callback tới số hoặc kênh đã đăng ký từ trước, nếu phương thức đó còn đáng tin cậy.
-- Phê duyệt hai người hoặc chuyển cấp độc lập với tài khoản đặc quyền.
-- Thời gian chờ và thông báo tới kênh cũ cho thay đổi có rủi ro cao.
-- Ghi lại nhân viên xử lý, bằng chứng được xem, quyết định và lý do ngoại lệ.
-- Quy tắc từ chối yêu cầu gây áp lực, yêu cầu bỏ qua quy trình hoặc yêu cầu giữ bí mật với owner.
-- Đào tạo về giả mạo danh tính, deepfake, social engineering và lạm dụng tình huống khẩn cấp.
+- Standardized, testable, and trainable identity verification scripts.
+- Approved internal data sources for cross-checking, avoiding reliance on public information.
+- Callbacks to pre-registered numbers or channels if still trustworthy.
+- Dual-person approval or independent escalation for privileged accounts.
+- Cooling-off periods and notifications to old channels for high-risk changes.
+- Recording the handling agent, reviewed evidence, decision, and exception rationale.
+- Rules to reject high-pressure requests, policy bypasses, or requests for secrecy from the owner.
+- Training on impersonation, deepfakes, social engineering, and urgency abuse.
 
-Không nên dùng câu hỏi như tên quản lý, ngày sinh, địa chỉ hoặc thông tin dễ tìm trên mạng làm bằng chứng mạnh. Không cho phép nhân viên hỗ trợ tự đặt mật khẩu hoặc yêu cầu người dùng đọc mật khẩu hay OTP cho họ. Công cụ hỗ trợ nên phát hành một luồng khôi phục giới hạn, có thời hạn và có thể kiểm toán.
+Never use manager names, birthdates, addresses, or easily searchable info as strong proof. Never allow support staff to set passwords directly or ask users to read passwords or OTPs aloud. Support tools should issue scoped, time-bound, auditable recovery flows.
 
-## 10. Khôi phục tài khoản quản trị và tài khoản có quyền cao
+## 10. Recovering administrative and high-privilege accounts
 
-Tài khoản quản trị có thể thay đổi chính sách, tạo danh tính, truy cập dữ liệu rộng hoặc điều khiển hạ tầng. Vì vậy, recovery cần mức bảo đảm cao hơn tài khoản thông thường.
+Admin accounts can alter policies, create identities, access broad data, or control infrastructure. Therefore, recovery demands higher assurance than standard accounts.
 
-Các kiểm soát thường cần:
+Typical controls needed:
 
-- Sử dụng tài khoản quản trị riêng, không dùng tài khoản hằng ngày.
-- Duy trì nhiều quản trị viên được chỉ định và quy trình dự phòng có kiểm soát.
-- Ưu tiên yếu tố phishing-resistant như security key hoặc passkey phù hợp.
-- Yêu cầu xác minh độc lập và phê duyệt hai người cho MFA reset hoặc khôi phục quyền đặc quyền.
-- Gửi thông báo tới nhiều kênh quản trị được xác minh.
-- Áp dụng thời gian chờ cho thay đổi nhạy cảm khi không ảnh hưởng ứng phó khẩn cấp.
-- Ghi audit log bất biến hoặc có bảo vệ phù hợp.
-- Rà soát hoạt động sau khôi phục và xác nhận quyền được cấp đúng phạm vi.
-- Có quy trình break-glass riêng, được kiểm tra định kỳ và giám sát chặt.
+- Use dedicated admin accounts separate from daily-use accounts.
+- Maintain multiple designated admins and controlled backup procedures.
+- Prefer phishing-resistant factors such as security keys or appropriate passkeys.
+- Require independent verification and two-person approval for MFA resets or restoring privileged access.
+- Send notifications to multiple verified admin channels.
+- Apply cooling-off periods for sensitive changes when emergency response is not impacted.
+- Write immutable or properly protected audit logs.
+- Review post-recovery activity and confirm privileges are accurately scoped.
+- Maintain a dedicated, periodically tested, and tightly monitored break-glass procedure.
 
-Tài khoản break-glass cần được bảo quản, kiểm kê người có quyền tiếp cận và kiểm tra khả năng sử dụng. Việc dùng tài khoản khẩn cấp phải tạo cảnh báo ngay, có lý do, người phê duyệt và bước thay đổi credential sau sự kiện. Không nên biến break-glass thành đường recovery thường ngày.
+Break-glass accounts must be secured, access-inventoried, and tested for usability. Emergency account use must trigger immediate alerts, require justification and approver records, and force credential rotation afterward. Never turn break-glass into a routine recovery path.
 
-## 11. SSO, tài khoản liên kết và tài khoản dịch vụ
+## 11. SSO, federated accounts, and service accounts
 
-Trong môi trường SSO, nhà cung cấp danh tính trung tâm thường là nơi có thẩm quyền xác minh và khôi phục tài khoản. Ứng dụng phụ thuộc nên chuyển người dùng tới quy trình của IdP và không tạo một cơ chế reset cục bộ có thể bỏ qua chính sách xác thực tập trung.
+In SSO environments, the central identity provider is usually the authority for verifying and recovering accounts. Relying applications should redirect users to the IdP's workflow and avoid local reset mechanisms that bypass centralized authentication policies.
 
-Cần kiểm tra:
+Check:
 
-- Ứng dụng có tin đúng issuer và tenant của IdP không?
-- Sự kiện account disable hoặc credential reset có được phản ánh tới ứng dụng không?
-- Phiên ứng dụng và refresh token có được thu hồi khi tài khoản bị khóa hoặc khôi phục không?
-- Tài khoản liên kết từ social login hoặc bên thứ ba có quy tắc recovery rõ ràng không?
-- Có tài khoản local fallback nào vẫn hoạt động ngoài dự kiến không?
+- Does the application trust the exact IdP issuer and tenant?
+- Are account disablement or credential reset events propagated to the application?
+- Are app sessions and refresh tokens revoked when an account is locked or recovered?
+- Do linked social or third-party accounts have clear recovery rules?
+- Are any unexpected local fallback accounts still active?
 
-Tài khoản dịch vụ không nên đi qua quy trình quên mật khẩu của con người. Khi credential của workload bị mất hoặc nghi ngờ bị lộ, owner cần xoay vòng secret, certificate hoặc key qua secret manager và pipeline được phê duyệt. Cập nhật các consumer, thu hồi credential cũ sau khi xác minh và kiểm tra log sử dụng. Tránh gửi secret mới qua chat, email hoặc ticket.
+Service accounts should not go through human forgot-password flows. When workload credentials are lost or suspected exposed, owners must rotate secrets, certificates, or keys via secret managers and approved pipelines. Update consumers, revoke old credentials after verification, and audit usage logs. Avoid sending new secrets via chat, email, or tickets.
 
-## 12. Phiên đăng nhập, token và hậu kiểm sau recovery
+## 12. Sessions, tokens, and post-recovery verification
 
-Đổi mật khẩu hoặc MFA không tự động bảo đảm kẻ tấn công mất quyền truy cập. Họ có thể vẫn giữ session cookie, refresh token, API token, thiết bị tin cậy hoặc credential của ứng dụng đã cấp trước đó.
+Changing a password or MFA does not automatically strip an attacker of access. They may still hold session cookies, refresh tokens, API tokens, trusted devices, or previously issued app credentials.
 
-Sau recovery, chính sách cần xem xét:
+Post-recovery policy should consider:
 
-- Thu hồi các phiên đăng nhập hiện có.
-- Thu hồi hoặc xoay vòng refresh token và token dài hạn phù hợp.
-- Xóa hoặc đánh dấu thiết bị tin cậy đã mất.
-- Vô hiệu hóa yếu tố MFA hoặc passkey nghi ngờ bị lộ.
-- Rà soát ứng dụng OAuth đã được cấp quyền và API key do người dùng tạo.
-- Buộc xác thực lại trước thao tác nhạy cảm.
-- Kiểm tra hoạt động gần đây để phát hiện hành vi bất thường.
-- Thông báo kết quả và hướng dẫn người dùng bảo vệ tài khoản.
+- Revoking existing login sessions.
+- Revoking or rotating refresh tokens and applicable long-lived tokens.
+- Removing or flagging lost trusted devices.
+- Disabling suspected compromised MFA factors or passkeys.
+- Reviewing authorized OAuth apps and user-created API keys.
+- Forcing re-authentication prior to sensitive actions.
+- Inspecting recent activity for anomalies.
+- Notifying the user of results and account protection guidance.
 
-Với trường hợp chỉ quên mật khẩu và không có dấu hiệu compromise, có thể áp dụng chính sách thu hồi phiên theo mức rủi ro và thông báo rõ cho người dùng. Nếu có nghi ngờ tài khoản bị chiếm, nên thu hồi toàn bộ phiên và credential có thể bị ảnh hưởng, sau đó yêu cầu xác thực lại.
+For simple forgotten passwords without signs of compromise, apply risk-based session revocation policies and inform the user clearly. If account takeover is suspected, revoke all potentially affected sessions and credentials, force re-authentication, and inspect anomalous activity.
 
-## 13. Giám sát và phản ứng với lạm dụng recovery
+## 13. Monitoring and responding to recovery abuse
 
-Recovery event cần được ghi nhận như sự kiện bảo mật. Các tín hiệu đáng chú ý:
+Recovery events must be logged as security events. Notable signals:
 
-- Nhiều yêu cầu reset cho một tài khoản hoặc một dải tài khoản.
-- Yêu cầu recovery từ thiết bị, vị trí hoặc mạng khác thường.
-- Thay đổi email hoặc số điện thoại ngay trước khi reset mật khẩu.
-- MFA reset theo sau bởi đăng nhập từ thiết bị mới hoặc thao tác đặc quyền.
-- Nhiều yêu cầu help desk liên quan tới tài khoản quản trị.
-- Recovery code được sử dụng sau một chuỗi đăng nhập thất bại.
-- Token reset bị dùng nhiều lần, hết hạn hoặc từ nguồn bất thường.
-- Một nhân viên hỗ trợ thực hiện số lượng recovery vượt mẫu bình thường.
-- Nhiều tài khoản cùng yêu cầu thay đổi yếu tố trong thời gian ngắn.
+- Multiple reset requests for a single account or account range.
+- Recovery requests from unusual devices, locations, or networks.
+- Email or phone changes immediately preceding a password reset.
+- MFA resets followed by new device logins or privileged actions.
+- Multiple help desk requests targeting admin accounts.
+- Recovery codes used after a series of failed logins.
+- Reused, expired, or anomalous-source reset tokens.
+- A support agent executing recovery counts exceeding normal baselines.
+- Multiple accounts requesting factor changes within a short window.
 
-Audit log nên ghi account ID, loại recovery, thời điểm, kênh, kết quả, yếu tố bị thêm/xóa, người xử lý, nguồn yêu cầu và correlation ID. Tránh ghi token, OTP, mật khẩu, recovery code hoặc dữ liệu xác minh nhạy cảm nguyên bản.
+Audit logs should capture account ID, recovery type, timestamp, channel, outcome, added/removed factors, handler, request source, and correlation ID. Avoid logging raw tokens, OTPs, passwords, recovery codes, or sensitive verification artifacts.
 
-Khi phát hiện lạm dụng, có thể tạm dừng thao tác recovery, yêu cầu xác minh nâng cao, thu hồi phiên hoặc chuyển sang incident response tùy mức độ. Cần bảo đảm biện pháp hạn chế không tạo điều kiện để kẻ tấn công khóa người dùng hợp pháp khỏi tài khoản.
+When abuse is detected, pause recovery operations, require elevated verification, revoke sessions, or escalate to incident response depending on severity. Ensure defensive restrictions do not let attackers lock legitimate users out of their accounts.
 
-## 14. Ví dụ: người dùng mất điện thoại có MFA
+## 14. Example: user loses MFA phone
 
-Một nhân viên mất điện thoại có ứng dụng xác thực và không còn truy cập được passkey đồng bộ trên thiết bị đó. Họ vẫn còn một security key dự phòng đã đăng ký trước.
+An employee loses their phone containing an authenticator app and loses access to synced passkeys on that device. They still hold a pre-registered backup security key.
 
-Luồng xử lý an toàn có thể là:
+A secure handling flow could be:
 
-1. Người dùng truy cập trang recovery chính thức và chọn mất thiết bị.
-2. Hệ thống không tiết lộ thông tin tài khoản qua thông báo công khai.
-3. Người dùng xác minh bằng security key dự phòng.
-4. Hệ thống yêu cầu step-up trước khi thay đổi yếu tố MFA.
-5. Người dùng xác nhận thiết bị bị mất và yêu cầu xóa yếu tố gắn với thiết bị đó.
-6. Hệ thống vô hiệu hóa yếu tố cũ, ghi audit event và thông báo qua kênh đã xác minh.
-7. Người dùng đăng ký ứng dụng xác thực hoặc passkey mới và tạo bộ recovery code mới.
-8. Các session hoặc token có nguy cơ bị ảnh hưởng được thu hồi theo chính sách.
-9. Owner hoặc bộ phận hỗ trợ chỉ can thiệp nếu có dấu hiệu bất thường hoặc người dùng không thể dùng yếu tố dự phòng.
+1. User visits the official recovery page and selects lost device.
+2. System does not disclose account information via public messages.
+3. User verifies using the backup security key.
+4. System requires step-up before modifying MFA factors.
+5. User confirms the lost device and requests removing the factor tied to it.
+6. System disables the old factor, writes an audit event, and notifies via a verified channel.
+7. User enrolls a new authenticator app or passkey and generates a fresh set of recovery codes.
+8. Potentially affected sessions or tokens are revoked per policy.
+9. Owners or support intervene only if anomalies appear or the user cannot use backup factors.
 
-Nếu người dùng không còn bất kỳ yếu tố dự phòng nào, yêu cầu cần chuyển sang quy trình xác minh nâng cao. Không nên cho phép bỏ qua MFA chỉ vì người gọi khẳng định đã mất thiết bị.
+If the user has no backup factors remaining, route the request to an elevated verification workflow. Never allow bypassing MFA simply because a caller claims they lost their device.
 
-## 15. Chỉ số theo dõi hiệu quả account recovery
+## 15. Metrics for tracking account recovery effectiveness
 
-Các chỉ số nên phản ánh cả khả năng khôi phục hợp pháp và khả năng chống chiếm đoạt:
+Metrics should reflect both legitimate recoverability and takeover resistance:
 
-- **Tỷ lệ recovery thành công:** số yêu cầu hợp lệ được hoàn tất trên tổng yêu cầu hợp lệ.
-- **Thời gian khôi phục trung vị:** thời gian từ yêu cầu tới khi người dùng lấy lại quyền truy cập.
-- **Tỷ lệ recovery phải chuyển help desk:** cho biết mức độ tự phục vụ và điểm nghẽn.
-- **Tỷ lệ yêu cầu bị từ chối hoặc bị đánh dấu rủi ro:** cần phân tích nguyên nhân để tránh từ chối nhầm.
-- **Tỷ lệ account enumeration được phát hiện:** số hành vi dò tìm tài khoản qua endpoint recovery.
-- **Số sự kiện MFA reset bất thường:** đặc biệt với tài khoản đặc quyền.
-- **Tỷ lệ recovery có thông báo và audit đầy đủ:** đo khả năng truy vết.
-- **Tỷ lệ phiên/token được thu hồi đúng chính sách:** phản ánh hậu kiểm sau khôi phục.
-- **Số sự cố takeover bắt nguồn từ recovery:** chỉ số quan trọng để rà soát thiết kế và quy trình.
-- **Tỷ lệ tài khoản có yếu tố dự phòng hợp lệ:** giúp giảm phụ thuộc vào help desk.
+- **Recovery success rate:** valid completed requests over total valid requests.
+- **Median recovery time:** elapsed time from request to regaining access.
+- **Help desk escalation rate:** indicates self-service effectiveness and friction points.
+- **Rejected or risk-flagged request rate:** analyze root causes to prevent false rejections.
+- **Detected account enumeration rate:** account probing attempts via recovery endpoints.
+- **Anomalous MFA reset count:** especially for privileged accounts.
+- **Fully notified and audited recovery rate:** measures traceability.
+- **Policy-compliant session/token revocation rate:** reflects post-recovery hygiene.
+- **Takeover incidents originating from recovery:** key metric for reviewing design and workflows.
+- **Accounts with valid backup factors:** helps reduce reliance on the help desk.
 
-Không nên tối ưu chỉ theo tốc độ recovery hoặc tỷ lệ hoàn tất. Một quy trình quá dễ có thể làm tăng takeover; một quy trình quá khó có thể đẩy người dùng sang kênh hỗ trợ không chính thức. Cần phân tích đồng thời trải nghiệm, mức bảo đảm danh tính và sự cố thực tế.
+Do not optimize solely for recovery speed or completion rate. An overly easy workflow increases takeovers; an overly difficult one drives users to unofficial support channels. Analyze user experience, identity assurance, and real incidents together.
 
-## 16. Checklist rà soát account recovery
+## 16. Account recovery review checklist
 
-Khi thiết kế hoặc kiểm tra một quy trình recovery, hãy kiểm tra:
+When designing or auditing a recovery workflow, check:
 
-- [ ] Các tình huống recovery và loại tài khoản được hỗ trợ đã được xác định chưa?
-- [ ] Mỗi phương thức có mức bảo đảm danh tính và bằng chứng được chấp nhận rõ ràng không?
-- [ ] Kênh khôi phục đã được xác minh trước và không thể tự thay đổi trong cùng luồng chưa?
-- [ ] Có thông báo chung để hạn chế account enumeration không?
-- [ ] Token reset có ngẫu nhiên mật mã, thời hạn ngắn, gắn đúng mục đích và chỉ dùng một lần không?
-- [ ] Token và recovery code có được bảo vệ khi lưu, truyền và ghi log không?
-- [ ] MFA reset có yêu cầu bằng chứng độc lập hoặc step-up phù hợp không?
-- [ ] Thay email, số điện thoại và kênh recovery có xác minh cả kênh cũ lẫn mới khi khả thi không?
-- [ ] Help desk có quy trình xác minh, phê duyệt, callback và audit rõ ràng không?
-- [ ] Tài khoản quản trị có kiểm soát mạnh hơn và quy trình break-glass riêng không?
-- [ ] Tài khoản SSO được khôi phục tại IdP có thẩm quyền không?
-- [ ] Tài khoản dịch vụ có quy trình xoay vòng credential riêng không?
-- [ ] Session, refresh token, API key và thiết bị tin cậy được xử lý sau recovery không?
-- [ ] Người dùng được thông báo về recovery và thay đổi yếu tố không?
-- [ ] Log có đủ để điều tra nhưng không chứa mật khẩu, OTP hoặc token không?
-- [ ] Có cảnh báo cho hành vi recovery bất thường và quy trình phản ứng không?
-- [ ] Các chỉ số recovery được xem cùng takeover và false rejection không?
+- [ ] Are supported recovery scenarios and account types clearly defined?
+- [ ] Does each method have clear identity assurance levels and accepted evidence?
+- [ ] Are recovery channels pre-verified and unchangeable within the same flow?
+- [ ] Are generic messages used to limit account enumeration?
+- [ ] Are reset tokens cryptographically random, short-lived, purpose-bound, and single-use?
+- [ ] Are tokens and recovery codes protected in storage, transit, and logging?
+- [ ] Do MFA resets require independent evidence or appropriate step-up?
+- [ ] Do email, phone, and recovery channel changes verify both old and new channels where feasible?
+- [ ] Does the help desk have clear verification, approval, callback, and audit procedures?
+- [ ] Do admin accounts have stronger controls and separate break-glass workflows?
+- [ ] Are SSO accounts recovered at the authoritative IdP?
+- [ ] Do service accounts have dedicated credential rotation workflows?
+- [ ] Are sessions, refresh tokens, API keys, and trusted devices handled post-recovery?
+- [ ] Are users notified about recoveries and factor modifications?
+- [ ] Are logs sufficient for investigation without containing passwords, OTPs, or tokens?
+- [ ] Are alerts and response playbooks in place for anomalous recovery behavior?
+- [ ] Are recovery metrics reviewed alongside takeovers and false rejections?
 
-Account recovery là một phần cốt lõi của identity attack surface vì nó quyết định ai có thể lấy lại quyền kiểm soát tài khoản khi yếu tố xác thực chính không còn sử dụng được. Khi quy trình yêu cầu bằng chứng phù hợp với mức quyền, bảo vệ token và kênh khôi phục, kiểm soát help desk, thu hồi phiên và giám sát thay đổi, tổ chức có thể hỗ trợ người dùng hợp pháp mà vẫn hạn chế con đường chiếm đoạt tài khoản.
+Account recovery is a core component of the identity attack surface because it decides who can regain account control when primary authentication factors are unavailable. When workflows require evidence proportionate to privilege, protect tokens and recovery channels, govern the help desk, revoke sessions, and monitor changes, organizations can support legitimate users while curbing account takeover paths.

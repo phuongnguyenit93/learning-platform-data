@@ -1,419 +1,419 @@
 # OWASP WSTG attack surface identification
 
-Một bài kiểm thử bảo mật ứng dụng web chỉ có giá trị khi người kiểm thử biết rõ những ứng dụng, tên miền, máy chủ ảo và dịch vụ nào thực sự nằm trong phạm vi. Một địa chỉ IP có thể phục vụ nhiều ứng dụng; một tên miền có thể đưa người dùng tới nhiều ứng dụng ở các đường dẫn khác nhau; một máy chủ có thể mở giao diện web trên cổng không phổ biến. Nếu chỉ kiểm tra trang chủ đã được bàn giao, nhóm có thể bỏ sót cổng quản trị, môi trường thử nghiệm, ứng dụng cũ hoặc API vẫn có thể truy cập.
+A web application security test is only valuable when the tester clearly knows which applications, domain names, virtual hosts, and services actually fall within scope. A single IP address can serve multiple applications; a single domain name can route users to multiple applications at different paths; a server can expose a web interface on an uncommon port. If the team only inspects the handed-over homepage, they may miss administrative portals, testing environments, legacy applications, or APIs that remain accessible.
 
-OWASP Web Security Testing Guide (WSTG) đặt hoạt động này trong nhóm Information Gathering. Kịch bản **Attack Surface Identification** có mã **WSTG-INFO-04**. Mục tiêu là tìm các ứng dụng web, domain, subdomain, virtual host và dịch vụ web liên quan tới hạ tầng được phép đánh giá, sau đó xác minh và lập bản đồ để các bước kiểm thử tiếp theo có phạm vi đầy đủ.
+The OWASP Web Security Testing Guide (WSTG) places this activity under the Information Gathering category. The **Attack Surface Identification** scenario carries the ID **WSTG-INFO-04**. The objective is to discover web applications, domains, subdomains, virtual hosts, and web services associated with the authorized infrastructure, then verify and map them so subsequent testing steps have complete scope coverage.
 
-Sau bài học này, người học có thể:
+After completing this lesson, learners can:
 
-- Giải thích vai trò của WSTG-INFO-04 và mối liên hệ với các kịch bản thu thập thông tin khác.
-- Nhận diện ba nguyên nhân thường làm bỏ sót ứng dụng: base URL khác nhau, cổng không chuẩn và virtual host.
-- Kết hợp DNS, subdomain, chứng thư số, Certificate Transparency, dữ liệu công khai và kiểm tra chủ động có giới hạn.
-- Xác minh ứng dụng tìm được có thuộc phạm vi và có thể truy cập thực tế hay không.
-- Lập danh mục tài sản cùng bằng chứng, độ tin cậy, chủ sở hữu và đường liên kết giữa các thành phần.
+- Explain the role of WSTG-INFO-04 and its relationship with other information gathering scenarios.
+- Identify three common causes of missed applications: different base URLs, non-standard ports, and virtual hosts.
+- Combine DNS, subdomains, certificates, Certificate Transparency, public data, and bounded active checks.
+- Verify whether discovered applications fall within scope and are actually reachable.
+- Build an asset inventory with evidence, confidence level, owner, and relationships between components.
 
-## 1. WSTG-INFO-04 trong quy trình kiểm thử
+## 1. WSTG-INFO-04 in the testing workflow
 
-WSTG là hướng dẫn kiểm thử bảo mật ứng dụng web và web service của OWASP. WSTG-INFO-04 tập trung vào việc khám phá ứng dụng và dịch vụ web gắn với hạ tầng mục tiêu. Đây là bước xây dựng phạm vi kỹ thuật cho các hoạt động tiếp theo như nhận diện điểm vào, lập bản đồ luồng thực thi, kiểm tra xác thực, phân quyền và logic nghiệp vụ.
+WSTG is OWASP's security testing guide for web applications and web services. WSTG-INFO-04 focuses on discovering web applications and services tied to the target infrastructure. This step establishes the technical scope for subsequent activities such as entry point identification, execution path mapping, and testing authentication, authorization, and business logic.
 
-Tại thời điểm biên soạn, trang Latest của WSTG đang phát triển theo cấu trúc phiên bản 5.0. Trong cấu trúc này, kịch bản có tên **Attack Surface Identification**, mã WSTG-INFO-04. Kịch bản tương ứng trong WSTG v4.2 có tên **Enumerate Applications on Webserver**, vẫn dùng mã WSTG-INFO-04. Vì tên chương và cách tổ chức có thể thay đổi giữa các phiên bản, báo cáo cần ghi rõ phiên bản WSTG đã áp dụng thay vì chỉ ghi mã kiểm thử.
+At the time of writing, the Latest branch of WSTG is being developed under the version 5.0 structure. In this structure, the scenario is named **Attack Surface Identification**, with ID WSTG-INFO-04. The corresponding scenario in WSTG v4.2 is named **Enumerate Applications on Webserver**, still using ID WSTG-INFO-04. Because chapter titles and organization may change between versions, reports must explicitly state the applied WSTG version rather than only citing the test ID.
 
-Các kịch bản Information Gathering liên quan gồm:
+Related Information Gathering scenarios include:
 
-| Mã WSTG | Chủ đề | Đóng góp cho việc nhận diện bề mặt tấn công |
+| WSTG ID | Topic | Contribution to attack surface identification |
 |---|---|---|
-| WSTG-INFO-01 | Conduct Search Engine Reconnaissance for Information Leakage | Tìm tên miền, URL, tài liệu và dấu vết công khai đã được lập chỉ mục |
-| WSTG-INFO-02 | Fingerprint Web Server | Nhận diện đặc điểm máy chủ web và dịch vụ đang phản hồi |
-| WSTG-INFO-03 | Review Webserver Metafiles | Xem robots.txt, sitemap và các tệp metadata có thể tiết lộ đường dẫn |
-| WSTG-INFO-04 | Attack Surface Identification | Khám phá ứng dụng, tên miền, virtual host và dịch vụ web liên quan |
-| WSTG-INFO-05 | Review Web Page Content for Information Leakage | Xem nội dung trang, liên kết, script và thông tin được công bố |
-| WSTG-INFO-06 | Identify Application Entry Points | Xác định URL, phương thức, tham số, header và điểm nhận dữ liệu |
-| WSTG-INFO-07 | Map Execution Paths Through Application | Theo dõi đường đi của yêu cầu qua các chức năng và trạng thái ứng dụng |
-| WSTG-INFO-08 | Fingerprint Web Application Framework | Nhận diện framework và thành phần nền tảng qua dấu hiệu có thể quan sát |
-| WSTG-INFO-09 | Map Application Architecture | Xác định các thành phần và quan hệ kiến trúc của ứng dụng |
+| WSTG-INFO-01 | Conduct Search Engine Reconnaissance for Information Leakage | Find indexed domains, URLs, documents, and public traces |
+| WSTG-INFO-02 | Fingerprint Web Server | Identify characteristics of the web server and responding service |
+| WSTG-INFO-03 | Review Webserver Metafiles | Inspect robots.txt, sitemaps, and metadata files that may disclose paths |
+| WSTG-INFO-04 | Attack Surface Identification | Discover related applications, domains, virtual hosts, and web services |
+| WSTG-INFO-05 | Review Web Page Content for Information Leakage | Inspect page content, links, scripts, and published information |
+| WSTG-INFO-06 | Identify Application Entry Points | Determine URLs, methods, parameters, headers, and input reception points |
+| WSTG-INFO-07 | Map Execution Paths Through Application | Trace request flow across application functions and states |
+| WSTG-INFO-08 | Fingerprint Web Application Framework | Identify frameworks and underlying components via observable indicators |
+| WSTG-INFO-09 | Map Application Architecture | Determine architectural components and relationships of the application |
 
-WSTG-INFO-04 trả lời câu hỏi “những ứng dụng và dịch vụ web nào đang hiện diện trong phạm vi?”. WSTG-INFO-06 đi sâu hơn vào các điểm nhận yêu cầu của một ứng dụng cụ thể. Hai hoạt động bổ sung cho nhau: khám phá ứng dụng trước, rồi lập danh sách endpoint và luồng xử lý của từng ứng dụng.
+WSTG-INFO-04 answers the question "which web applications and services are present in scope?". WSTG-INFO-06 dives deeper into the request entry points of a specific application. The two activities complement each other: discover applications first, then inventory endpoints and processing flows for each application.
 
-## 2. Phạm vi và quyền kiểm thử
+## 2. Scope and testing authorization
 
-Trước khi thu thập thông tin, cần có tài liệu phạm vi hoặc quy tắc thực hiện (Rules of Engagement). Tài liệu này phải nêu rõ tài sản được phép kiểm tra, phương pháp được phép, giới hạn tốc độ, thời gian thực hiện và đầu mối xử lý khi phát hiện hệ thống ngoài dự kiến.
+Before gathering information, a scope document or Rules of Engagement (RoE) is required. This document must specify authorized assets, permitted methods, rate limits, testing windows, and escalation contacts when unexpected systems are encountered.
 
-Phạm vi có thể được xác định bằng một hoặc nhiều loại đầu vào:
+Scope can be defined using one or more types of inputs:
 
-- Tên miền gốc và danh sách subdomain được phê duyệt.
-- Tên máy chủ, URL, base URL hoặc đường dẫn ứng dụng cụ thể.
-- Địa chỉ IP, dải CIDR, tài khoản cloud hoặc môi trường được chỉ định.
-- Tên ứng dụng, tenant, project, subscription hoặc dịch vụ do chủ sở hữu xác nhận.
-- Danh sách nhà cung cấp và dịch vụ bên thứ ba được phép kiểm thử.
+- Root domains and approved subdomain lists.
+- Specific hostnames, URLs, base URLs, or application paths.
+- Designated IP addresses, CIDR ranges, cloud accounts, or environments.
+- Application names, tenants, projects, subscriptions, or services confirmed by the owner.
+- Lists of permitted third-party providers and services.
 
-Phải làm rõ cả phần được phép và phần bị loại trừ. Ví dụ, một tổ chức có thể cho phép kiểm tra `portal.example.test` nhưng không cho phép quét toàn bộ địa chỉ IP của CDN dùng chung. Một subdomain tìm thấy trong Certificate Transparency có thể thuộc một nhà cung cấp khác hoặc một đơn vị không nằm trong hợp đồng. Việc nhìn thấy tên miền không tự động mở rộng quyền kiểm thử.
+Both included and excluded items must be clarified. For example, an organization may authorize testing `portal.example.test` while prohibiting scanning all IP addresses of a shared CDN. A subdomain found in Certificate Transparency may belong to another provider or an entity outside the contract. Seeing a domain name does not automatically grant testing authorization.
 
-Trước khi chạy công cụ chủ động, ghi lại:
+Before running active tools, document:
 
-1. Danh sách domain, IP, cổng và URL nằm trong phạm vi.
-2. Có được phép phân giải DNS chủ động, thử virtual host, quét cổng hoặc dò đường dẫn hay không.
-3. Tốc độ yêu cầu, số luồng, khung giờ và giới hạn tải được chấp thuận.
-4. Tài khoản thử nghiệm, vai trò được cấp và dữ liệu thử nghiệm được sử dụng.
-5. Cách xử lý khi phát hiện tài sản nhạy cảm, hệ thống sản xuất hoặc tài sản có chủ sở hữu chưa rõ.
+1. The list of in-scope domains, IPs, ports, and URLs.
+2. Whether active DNS resolution, virtual host probing, port scanning, or path discovery is permitted.
+3. Approved request rates, thread counts, time windows, and load limits.
+4. Test accounts, assigned roles, and test data to be used.
+5. Handling procedures when sensitive assets, production systems, or assets with unknown ownership are discovered.
 
-Nếu phát hiện tài sản có vẻ liên quan nhưng chưa xác minh được quyền sở hữu hoặc phạm vi, hãy ghi nhận như một ứng viên và chuyển chủ sở hữu hoặc người điều phối xác minh. Không tiếp tục quét sâu, đăng nhập, thử thông tin xác thực hay kiểm thử khai thác trên tài sản đó.
+If a seemingly related asset is discovered whose ownership or scope has not been verified, record it as a candidate and escalate it to the owner or coordinator for verification. Do not continue deep scanning, logging in, testing credentials, or running exploitation checks against that asset.
 
-## 3. Mô hình bề mặt tấn công ứng dụng web
+## 3. Web application attack surface model
 
-Bề mặt tấn công của ứng dụng web gồm các điểm mà người dùng, hệ thống khác hoặc tác nhân bên ngoài có thể tương tác. Khi làm WSTG-INFO-04, cần nhìn bề mặt này như một đồ thị quan hệ thay vì chỉ một danh sách hostname.
+The attack surface of a web application comprises the points where users, external systems, or outside actors can interact. When conducting WSTG-INFO-04, view this surface as a relationship graph rather than merely a list of hostnames.
 
-Một đường liên kết thường gặp là:
+A common linkage chain is:
 
 `Domain → DNS record → IP/CDN → port → TLS service → virtual host → base URL → web application → entry point → identity/data flow`.
 
-Mỗi lớp có thể tạo thêm nhánh:
+Each layer can branch out:
 
-- Một domain có nhiều subdomain như `www`, `api`, `admin`, `stage` hoặc `support`.
-- Một IP có thể phục vụ nhiều domain thông qua virtual host.
-- Một virtual host có thể có nhiều ứng dụng tại các base URL như `/portal`, `/billing` và `/legacy`.
-- Một máy chủ có thể chạy HTTP hoặc HTTPS trên cổng 80, 443 và các cổng khác.
-- Một ứng dụng có thể gọi API, dịch vụ xác thực, CDN, object storage hoặc nhà cung cấp bên ngoài.
-- Một chứng thư TLS có thể chứa nhiều hostname trong trường Subject Alternative Name (SAN).
+- A domain can have multiple subdomains such as `www`, `api`, `admin`, `stage`, or `support`.
+- An IP can serve multiple domains via virtual hosts.
+- A virtual host can host multiple applications at base URLs such as `/portal`, `/billing`, and `/legacy`.
+- A server can run HTTP or HTTPS on ports 80, 443, and other ports.
+- An application can call APIs, authentication services, CDNs, object storage, or external providers.
+- A TLS certificate can contain multiple hostnames in the Subject Alternative Name (SAN) field.
 
-Phân biệt các khái niệm sau:
+Distinguish the following concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Domain/subdomain | Tên DNS trỏ tới một hoặc nhiều đích | `example.test`, `api.example.test` |
-| IP/host | Địa chỉ hoặc máy chủ nhận kết nối | `203.0.113.10` |
-| Port/service | Điểm tiếp nhận kết nối trên máy chủ | TCP 443, dịch vụ HTTPS |
-| Virtual host | Cấu hình chọn nội dung theo hostname và thường cả TLS SNI | `portal.example.test` và `admin.example.test` cùng IP |
-| Base URL | Điểm gốc của một ứng dụng, gồm scheme, host, port và path | `https://example.test/portal` |
-| Application | Một hệ thống web có chức năng và ranh giới nghiệp vụ riêng | Cổng khách hàng, webmail, giao diện quản trị |
-| Entry point | Nơi ứng dụng nhận yêu cầu hoặc dữ liệu | URL, API route, form, upload, webhook |
+| Domain/subdomain | DNS name pointing to one or more targets | `example.test`, `api.example.test` |
+| IP/host | Address or server receiving connections | `203.0.113.10` |
+| Port/service | Connection reception point on a server | TCP 443, HTTPS service |
+| Virtual host | Configuration selecting content by hostname and often TLS SNI | `portal.example.test` and `admin.example.test` on the same IP |
+| Base URL | Root location of an application, including scheme, host, port, and path | `https://example.test/portal` |
+| Application | A web system with distinct functions and business boundaries | Customer portal, webmail, admin interface |
+| Entry point | Where the application receives requests or data | URL, API route, form, upload, webhook |
 
-Một IP không tương đương với một ứng dụng. Một domain cũng không nhất thiết chỉ có một ứng dụng. Đây là lý do cần khảo sát các quan hệ giữa tên miền, cổng, virtual host và base URL.
+One IP does not equal one application. Likewise, one domain does not necessarily host only one application. That is why relationships among domains, ports, virtual hosts, and base URLs must be examined.
 
-## 4. Ba chiều khám phá trọng tâm của WSTG-INFO-04
+## 4. Three core discovery dimensions of WSTG-INFO-04
 
-### 4.1. Nhiều base URL trên cùng hostname
+### 4.1. Multiple base URLs on the same hostname
 
-Địa chỉ gốc `https://www.example.test/` có thể chỉ trả về trang mặc định hoặc không có nội dung. Các ứng dụng thực tế có thể nằm tại:
+The root address `https://www.example.test/` might return only a default page or no content. Actual applications may reside at:
 
 - `https://www.example.test/portal`
 - `https://www.example.test/helpdesk`
 - `https://www.example.test/legacy`
 - `https://www.example.test/admin-console`
 
-Các đường dẫn này có thể được tìm thấy qua liên kết nội bộ, sitemap, robots.txt, tài liệu API, JavaScript, URL lịch sử hoặc nội dung đã được công cụ tìm kiếm lập chỉ mục. Một số đường dẫn không được liên kết từ trang chủ nhưng vẫn có thể truy cập nếu biết URL.
+These paths can be found through internal links, sitemaps, robots.txt, API documentation, JavaScript, historical URLs, or content indexed by search engines. Some paths are not linked from the homepage yet remain accessible if the URL is known.
 
-Không nên coi một đường dẫn không được quảng bá là tài nguyên bí mật. Nếu ứng dụng cần giới hạn truy cập, nó phải dùng xác thực và phân quyền đúng cách. `robots.txt` là chỉ dẫn cho crawler, không phải cơ chế kiểm soát truy cập.
+An unadvertised path must not be treated as a secret resource. If an application requires restricted access, it must enforce proper authentication and authorization. `robots.txt` is a directive for crawlers, not an access control mechanism.
 
-### 4.2. Cổng không chuẩn
+### 4.2. Non-standard ports
 
-HTTP thường dùng TCP 80 và HTTPS thường dùng TCP 443, nhưng dịch vụ web có thể chạy trên cổng khác, ví dụ 8000, 8080, 8443 hoặc một cổng riêng do tổ chức lựa chọn. Giao diện quản trị, ứng dụng cũ, dashboard giám sát hoặc dịch vụ thử nghiệm có thể được công bố qua các cổng này.
+HTTP typically uses TCP 80 and HTTPS typically uses TCP 443, but web services can run on other ports, such as 8000, 8080, 8443, or a custom port chosen by the organization. Administrative interfaces, legacy applications, monitoring dashboards, or testing services may be exposed on these ports.
 
-Khi được cho phép, kiểm tra danh sách cổng đã thống nhất trong phạm vi. Nếu cần quét toàn bộ dải cổng TCP, phải có phê duyệt rõ ràng vì hoạt động này có thể tạo lưu lượng đáng kể và ảnh hưởng hệ thống. Không suy luận rằng một cổng là HTTP chỉ từ số cổng hoặc nhãn dịch vụ; cần xác minh giao thức bằng một yêu cầu an toàn và phù hợp.
+When authorized, check the agreed port list within scope. If scanning the full TCP port range is required, explicit approval is mandatory because this activity can generate substantial traffic and affect systems. Do not infer that a port is HTTP solely from its port number or service label; verify the protocol using a safe, appropriate request.
 
-### 4.3. Virtual host
+### 4.3. Virtual hosts
 
-DNS có thể ánh xạ nhiều tên miền tới cùng một IP. Máy chủ web dùng hostname trong HTTP `Host` header và thông tin Server Name Indication (SNI) trong quá trình bắt tay TLS để chọn virtual host hoặc chứng thư phù hợp.
+DNS can map multiple domain names to the same IP. Web servers use the hostname in the HTTP `Host` header and Server Name Indication (SNI) information during the TLS handshake to select the appropriate virtual host or certificate.
 
-Ví dụ, cùng một IP có thể phục vụ `www.example.test`, `mail.example.test` và `admin.example.test`. Truy cập trực tiếp IP có thể chỉ trả về trang mặc định, trong khi truy cập với hostname phù hợp sẽ trả về ứng dụng khác.
+For example, the same IP may serve `www.example.test`, `mail.example.test`, and `admin.example.test`. Accessing the IP directly might return only a default page, whereas accessing it with the matching hostname returns a different application.
 
-Vì vậy, cần kết hợp tên miền đã phát hiện với IP đích và xác minh phản hồi theo cả hostname và TLS. Không gửi một danh sách hostname tùy ý vào hệ thống dùng chung nếu chưa xác nhận phạm vi và giới hạn kiểm thử.
+Therefore, combine discovered domain names with the target IP and verify responses across both hostname and TLS. Do not send an arbitrary list of hostnames to a shared system without confirming scope and testing limits.
 
-## 5. Thu thập thụ động trước khi tương tác trực tiếp
+## 5. Passive collection before direct interaction
 
-Thu thập thụ động sử dụng dữ liệu công khai hoặc dữ liệu đã có sẵn mà không chủ động tạo lưu lượng tới hạ tầng mục tiêu. Cách tiếp cận này phù hợp để tạo danh sách ứng viên ban đầu, giảm tác động và giúp ưu tiên các kiểm tra chủ động.
+Passive collection uses public or already available data without actively generating traffic toward the target infrastructure. This approach is well-suited for building an initial candidate list, minimizing impact, and prioritizing active checks.
 
-Các nguồn thường dùng:
+Common sources:
 
-| Nguồn | Thông tin có thể thu được | Giới hạn cần nhớ |
+| Source | Information obtainable | Limitations to keep in mind |
 |---|---|---|
-| Hồ sơ DNS công khai | A, AAAA, CNAME, NS, MX, TXT, CAA và PTR | Bản ghi có thể cũ, dùng wildcard hoặc trỏ tới hạ tầng chia sẻ |
-| Passive DNS | Lịch sử hostname và địa chỉ từng được ghi nhận | Dữ liệu phụ thuộc thời điểm và độ bao phủ của nhà cung cấp |
-| Search engine | URL, subdomain, tài liệu, trang đăng nhập và đường dẫn ít được liên kết | Kết quả lập chỉ mục có thể cũ hoặc thiếu |
-| Certificate Transparency | Hostname xuất hiện trong chứng thư TLS đã phát hành | Chứng thư không chứng minh hostname còn hoạt động hoặc thuộc phạm vi hiện tại |
-| Reverse-IP lookup | Các hostname được ghi nhận cùng địa chỉ IP | Có thể trộn nhiều khách hàng trên shared hosting hoặc CDN |
-| Internet asset search engine | Banner, port, chứng thư và dấu hiệu dịch vụ công khai | Kết quả có thể cũ, không đầy đủ hoặc sai do nhận diện banner |
-| Web archive | URL cũ, ứng dụng đã ngừng quảng bá và đường dẫn lịch sử | URL lưu trữ không chứng minh dịch vụ còn tồn tại |
-| Tài liệu và repository công khai | Tên môi trường, endpoint, hostname, cấu trúc API và tài liệu triển khai | Cần kiểm tra nguồn, ngày cập nhật và quyền sử dụng dữ liệu |
+| Public DNS records | A, AAAA, CNAME, NS, MX, TXT, CAA, and PTR | Records may be stale, use wildcards, or point to shared infrastructure |
+| Passive DNS | Historical hostnames and addresses previously observed | Data depends on point in time and provider coverage |
+| Search engines | URLs, subdomains, documents, login pages, and weakly linked paths | Indexed results may be outdated or incomplete |
+| Certificate Transparency | Hostnames appearing in issued TLS certificates | A certificate does not prove the hostname is still active or currently in scope |
+| Reverse-IP lookup | Hostnames observed on the same IP address | May mix multiple customers on shared hosting or CDN |
+| Internet asset search engines | Banners, ports, certificates, and public service indicators | Results may be stale, incomplete, or inaccurate due to banner detection |
+| Web archives | Old URLs, unadvertised legacy applications, and historical paths | Archived URLs do not prove the service still exists |
+| Public documentation and repositories | Environment names, endpoints, hostnames, API structures, and deployment docs | Must verify source, update date, and data usage rights |
 
-Với mỗi dữ liệu thu được, ghi nguồn và thời điểm truy xuất. Không gộp các hostname từ nhiều nguồn thành danh sách tài sản đã xác nhận nếu chưa kiểm tra DNS, quyền sở hữu và khả năng truy cập.
+For each piece of collected data, record the source and retrieval timestamp. Do not merge hostnames from multiple sources into a confirmed asset list without checking DNS, ownership, and reachability.
 
 ### Certificate Transparency
 
-Certificate Transparency (CT) là hệ thống ghi nhận công khai các chứng thư TLS đã được phát hành. Trường Subject Alternative Name của chứng thư có thể tiết lộ nhiều hostname, bao gồm `dev`, `staging`, `old`, `vpn` hoặc giao diện quản trị.
+Certificate Transparency (CT) is a system for publicly logging issued TLS certificates. A certificate's Subject Alternative Name field can reveal multiple hostnames, including `dev`, `staging`, `old`, `vpn`, or administrative interfaces.
 
-Quy trình xử lý dữ liệu CT:
+Workflow for processing CT data:
 
-1. Tìm chứng thư liên quan tới domain nằm trong phạm vi.
-2. Trích hostname từ CN và SAN.
-3. Chuẩn hóa chữ thường, bỏ bản ghi trùng và giữ lại tên đầy đủ.
-4. Phân giải DNS để kiểm tra hostname còn có bản ghi hiện hành không.
-5. Đối chiếu IP, CNAME, chủ sở hữu và phạm vi được duyệt.
-6. Chỉ thực hiện kiểm tra chủ động sau khi xác nhận hostname thuộc phạm vi.
+1. Search for certificates associated with in-scope domains.
+2. Extract hostnames from CN and SAN.
+3. Normalize to lowercase, deduplicate records, and retain fully qualified names.
+4. Resolve DNS to check whether the hostname still has active records.
+5. Cross-check IP, CNAME, owner, and approved scope.
+6. Perform active checks only after confirming the hostname is in scope.
 
-CT có thể chứa hostname của hệ thống đã ngừng hoạt động hoặc tên miền từng được cấp cho một dịch vụ bên thứ ba. Không được xem mọi kết quả CT là tài sản đang hoạt động.
+CT may contain hostnames of decommissioned systems or domains once provisioned for a third-party service. Never assume every CT result is an active asset.
 
-## 6. DNS và khám phá subdomain
+## 6. DNS and subdomain discovery
 
-DNS enumeration giúp tìm các tên liên quan tới domain mục tiêu và xác định đích mà chúng phân giải tới. Có hai nhóm phương pháp.
+DNS enumeration helps identify names related to the target domain and determine the destinations to which they resolve. There are two groups of methods.
 
-**Thụ động:** tra cứu dữ liệu DNS công khai, passive DNS, search engine, CT log, reverse-IP và các nguồn dữ liệu đã lập chỉ mục. Những phương pháp này không trực tiếp kiểm tra dịch vụ ứng dụng.
+**Passive:** querying public DNS data, passive DNS, search engines, CT logs, reverse-IP, and indexed data sources. These methods do not directly probe application services.
 
-**Chủ động:** gửi truy vấn trực tiếp tới DNS, phân giải danh sách hostname, kiểm tra zone transfer hoặc tạo candidate bằng wordlist và permutation. Các hoạt động này có thể được ghi log và cần nằm trong phạm vi được duyệt.
+**Active:** sending queries directly to DNS, resolving hostname lists, checking zone transfers, or generating candidates via wordlists and permutations. These activities may be logged and must remain within approved scope.
 
-Một số truy vấn DNS cơ bản trên domain thử nghiệm đã được cấp phép:
+Some basic DNS queries on an authorized test domain:
 
 ```bash
-# Các bản ghi địa chỉ IPv4 và IPv6
+# IPv4 and IPv6 address records
 dig A example.test +short
 dig AAAA example.test +short
 
-# Máy chủ DNS và các bản ghi thư điện tử
+# DNS servers and mail records
 dig NS example.test +short
 dig MX example.test +short
 
-# Bản ghi TXT và chính sách chứng thư
+# TXT records and certificate authorization policies
 dig TXT example.test +short
 dig CAA example.test +short
 
-# Reverse DNS cho một địa chỉ IP thuộc phạm vi
+# Reverse DNS for an in-scope IP address
 dig -x 203.0.113.10 +short
 ```
 
-Với công cụ thu thập subdomain, có thể dùng chế độ thụ động trước:
+For subdomain collection tools, passive mode can be used first:
 
 ```bash
 subfinder -d example.test -silent
 amass enum -passive -d example.test
 ```
 
-Kết quả cần được hợp nhất, chuẩn hóa và phân giải lại. Nếu dùng wordlist, permutation hoặc brute force, phải đặt giới hạn tốc độ và số lượng truy vấn theo quy tắc thực hiện. Chỉ thử zone transfer trên máy chủ DNS được nêu rõ trong phạm vi; không coi việc thử một máy chủ cùng nhà cung cấp là quyền kiểm tra toàn bộ hạ tầng.
+Results must be consolidated, normalized, and re-resolved. If using wordlists, permutations, or brute force, rate limits and query volume caps must follow the Rules of Engagement. Only test zone transfers against DNS servers explicitly listed in scope; do not treat testing one server as authorization to test the entire provider infrastructure.
 
-Wildcard DNS là nguồn gây nhầm lẫn phổ biến. Một hệ thống có thể trả về cùng IP cho mọi tên ngẫu nhiên dưới domain. Hãy kiểm tra bằng một hostname ngẫu nhiên làm đối chứng và xác minh nội dung HTTP/TLS trước khi kết luận candidate là ứng dụng thật.
+Wildcard DNS is a common source of confusion. A system may return the same IP for any random name under a domain. Test with a random hostname as a control and verify HTTP/TLS content before concluding a candidate is a real application.
 
-## 7. Xác minh virtual host và TLS SNI
+## 7. Verifying virtual hosts and TLS SNI
 
-Khi nhiều hostname cùng phân giải tới một IP, cần xác định hostname nào thực sự phục vụ ứng dụng. Dữ liệu có thể đến từ DNS, CT, reverse-IP, cấu hình được chủ sở hữu cung cấp hoặc liên kết trong ứng dụng.
+When multiple hostnames resolve to the same IP, determine which hostnames actually serve applications. Data may come from DNS, CT, reverse-IP, owner-provided configurations, or links within applications.
 
-Đối với HTTPS, hostname được dùng trong SNI để chọn chứng thư trong quá trình bắt tay TLS; sau đó HTTP `Host` header giúp máy chủ chọn nội dung virtual host. Công cụ kiểm tra cần gửi đúng hostname và SNI. Truy cập IP đơn thuần có thể nhận chứng thư mặc định hoặc trang mặc định và không đại diện cho tất cả ứng dụng trên IP đó.
+For HTTPS, the hostname is sent in SNI to select a certificate during the TLS handshake; afterward, the HTTP `Host` header helps the server select the virtual host content. Testing tools must send the correct hostname and SNI. Accessing the IP alone may return a default certificate or default page and does not represent all applications on that IP.
 
-Ví dụ kiểm tra một hostname đã được phê duyệt tại một IP thử nghiệm dành riêng cho tài liệu:
+Example of checking an approved hostname at a test IP reserved for documentation:
 
 ```bash
 curl --resolve portal.example.test:443:203.0.113.10 \
   --head https://portal.example.test/
 ```
 
-Lệnh trên buộc kết nối tới IP chỉ định nhưng vẫn dùng hostname trong URL, do đó giữ đúng Host header và SNI. Chỉ sử dụng với hostname và IP được cho phép. Ghi lại mã trạng thái, chứng thư, redirect, tiêu đề phản hồi và thời điểm kiểm tra.
+The command above forces the connection to the specified IP while still using the hostname in the URL, thereby preserving the proper Host header and SNI. Use only with authorized hostnames and IPs. Record status codes, certificates, redirects, response headers, and test timestamps.
 
-Không dùng `Host` header để thử tên miền ngoài phạm vi hoặc để vượt qua cơ chế kiểm soát truy cập. Nếu phản hồi thay đổi theo hostname, hãy ghi nhận đó là bằng chứng về virtual host và chuyển sang xác minh chủ sở hữu, ứng dụng và mức phơi lộ.
+Do not use the `Host` header to probe out-of-scope domains or bypass access controls. If the response changes based on the hostname, record that as virtual host evidence and proceed to verify ownership, application, and exposure level.
 
-## 8. Khám phá ứng dụng ở base URL và đường dẫn ít hiển thị
+## 8. Discovering applications at base URLs and less visible paths
 
-Một ứng dụng có thể nằm dưới path prefix thay vì root. Các nguồn giúp tìm base URL gồm:
+An application can reside under a path prefix rather than the root. Sources for finding base URLs include:
 
-- Liên kết trong HTML, menu, footer và trang lỗi.
-- `robots.txt`, `sitemap.xml`, tệp manifest và tài liệu `security.txt`.
-- Tài liệu OpenAPI/Swagger, GraphQL schema được công bố hợp lệ và tài liệu tích hợp.
-- JavaScript bundle, source map, cấu hình frontend và các URL được tham chiếu trong mã phía máy khách.
-- URL lịch sử từ web archive hoặc search engine.
-- Đường dẫn trong redirect, cookie path, form action và liên kết từ ứng dụng cùng tổ chức.
-- Danh sách ứng dụng, reverse proxy và cấu hình gateway do chủ sở hữu cung cấp.
+- Links in HTML, menus, footers, and error pages.
+- `robots.txt`, `sitemap.xml`, manifest files, and `security.txt` documents.
+- Legitimately published OpenAPI/Swagger specs, GraphQL schemas, and integration documentation.
+- JavaScript bundles, source maps, frontend configurations, and URLs referenced in client-side code.
+- Historical URLs from web archives or search engines.
+- Paths in redirects, cookie paths, form actions, and links from applications within the same organization.
+- Application lists, reverse proxy configurations, and gateway configurations provided by the owner.
 
-Nếu phạm vi cho phép content discovery, hãy dùng danh sách đường dẫn phù hợp, giới hạn tốc độ và dừng khi xuất hiện dấu hiệu quá tải hoặc tác động bất thường. Ghi nhận các phản hồi như 200, 30x, 401, 403 và 404; không dựa vào mã trạng thái đơn lẻ để kết luận ứng dụng tồn tại hay không. Ví dụ, một reverse proxy có thể trả 200 cho trang fallback với mọi đường dẫn.
+If scope permits content discovery, use an appropriate path list, enforce rate limiting, and stop if signs of overload or abnormal impact appear. Record responses such as 200, 30x, 401, 403, and 404; do not rely on a single status code to conclude whether an application exists. For example, a reverse proxy may return 200 for a fallback page across all paths.
 
-Đối với mỗi base URL được xác nhận, ghi scheme, hostname, port, path prefix, tên ứng dụng, môi trường và yêu cầu xác thực. Một đường dẫn `/admin` có thể chỉ là trang đăng nhập hợp lệ; việc nhận diện nó không đồng nghĩa đã phát hiện lỗ hổng.
+For each confirmed base URL, record the scheme, hostname, port, path prefix, application name, environment, and authentication requirements. An `/admin` path may simply be a valid login page; identifying it does not mean a vulnerability has been found.
 
-## 9. Nhận diện dịch vụ web trên cổng không chuẩn
+## 9. Identifying web services on non-standard ports
 
-Danh sách cổng cần kiểm tra được quyết định bởi phạm vi và mục tiêu đánh giá. Với một IP được phê duyệt, ví dụ sau chỉ kiểm tra một số cổng TCP thường gặp trong môi trường web:
+The list of ports to check is determined by scope and assessment objectives. For an approved IP, the following example checks only a few common TCP ports in web environments:
 
 ```bash
 nmap -Pn -sT -sV -p 80,443,8000,8080,8443 203.0.113.10
 ```
 
-Trong đó:
+Where:
 
-- `-Pn` bỏ qua bước dò host discovery mặc định.
-- `-sT` dùng TCP connect scan.
-- `-sV` thử nhận diện dịch vụ.
-- `-p` giới hạn danh sách cổng được kiểm tra.
+- `-Pn` skips the default host discovery step.
+- `-sT` uses a TCP connect scan.
+- `-sV` attempts service detection.
+- `-p` restricts the list of scanned ports.
 
-Đây là ví dụ minh họa cho tài sản đã được phê duyệt. Nếu cần quét dải cổng rộng hơn, phải xác nhận riêng về phạm vi, thời gian, tốc độ và khả năng chịu tải. Không quét IP dùng chung của CDN hoặc nhà cung cấp chỉ vì một domain của tổ chức phân giải tới IP đó.
+This is an illustrative example for an approved asset. If scanning a broader port range is needed, separate confirmation of scope, timing, rate, and load capacity is required. Do not scan shared CDN or provider IPs merely because an organizational domain resolves to that IP.
 
-Khi công cụ nhận diện một cổng là `http`, `https`, `ssl` hoặc `unknown`, cần xác minh giao thức. Một dịch vụ TLS không nhất thiết là HTTPS; một dịch vụ có banner HTTP có thể là proxy hoặc giao diện quản trị. Dùng yêu cầu GET/HEAD nhẹ hoặc trình duyệt trong phạm vi cho phép để xác định phản hồi, sau đó gắn kết quả với hostname và ứng dụng cụ thể.
+When a tool identifies a port as `http`, `https`, `ssl`, or `unknown`, verify the protocol. A TLS service is not necessarily HTTPS; a service with an HTTP banner could be a proxy or an administrative interface. Use a lightweight GET/HEAD request or a browser within authorized scope to determine the response, then associate the result with a specific hostname and application.
 
-## 10. Xác minh và phân loại ứng viên tài sản
+## 10. Verifying and classifying asset candidates
 
-Một hostname hoặc port chỉ nên trở thành tài sản đã xác nhận sau khi có đủ bằng chứng phù hợp. Có thể dùng các trạng thái sau:
+A hostname or port should become a confirmed asset only after sufficient supporting evidence is gathered. The following statuses can be used:
 
-| Trạng thái | Điều kiện | Hành động tiếp theo |
+| Status | Condition | Next action |
 |---|---|---|
-| Candidate | Được tìm thấy qua CT, search engine, passive DNS hoặc nguồn dữ liệu khác | Kiểm tra DNS, chủ sở hữu và phạm vi |
-| Resolved | Có bản ghi DNS hoặc địa chỉ IP hiện hành | Kiểm tra quan hệ CNAME, IP, shared hosting và chủ sở hữu |
-| Reachable | Có phản hồi mạng hoặc dịch vụ từ vị trí kiểm tra | Ghi port, giao thức, thời gian và điều kiện truy cập |
-| Application confirmed | Có bằng chứng về ứng dụng, virtual host hoặc base URL cụ thể | Đưa vào inventory và xác định chủ sở hữu |
-| In scope | Chủ sở hữu và quy tắc thực hiện xác nhận tài sản thuộc phạm vi | Chuyển sang các bước kiểm thử được phê duyệt |
-| Out of scope | Tài sản không thuộc phạm vi hoặc do bên thứ ba kiểm soát | Dừng kiểm tra chủ động và ghi lý do loại trừ |
-| Retired/unreachable | Tài sản không còn phân giải hoặc không phản hồi tại thời điểm kiểm tra | Ghi thời điểm, giữ lịch sử và xác minh với chủ sở hữu |
+| Candidate | Found via CT, search engine, passive DNS, or other data source | Check DNS, ownership, and scope |
+| Resolved | Has an active DNS record or IP address | Check CNAME, IP, shared hosting, and ownership relationships |
+| Reachable | Network or service response received from the testing location | Record port, protocol, timestamp, and access conditions |
+| Application confirmed | Evidence of a specific application, virtual host, or base URL | Add to inventory and identify owner |
+| In scope | Owner and Rules of Engagement confirm the asset is in scope | Proceed to approved testing steps |
+| Out of scope | Asset is outside scope or controlled by a third party | Stop active testing and document exclusion reason |
+| Retired/unreachable | Asset no longer resolves or does not respond at check time | Record timestamp, preserve history, and verify with owner |
 
-Không nên gộp `resolved`, `reachable` và `in scope` thành một trạng thái. Một hostname có thể phân giải nhưng không có dịch vụ web; một IP có thể phản hồi nhưng thuộc nhà cung cấp; một ứng dụng có thể tồn tại nhưng bị loại trừ khỏi đánh giá hiện tại.
+Do not merge `resolved`, `reachable`, and `in scope` into a single status. A hostname may resolve without running a web service; an IP may respond yet belong to a provider; an application may exist yet be excluded from the current assessment.
 
-## 11. Lập inventory và bản đồ quan hệ
+## 11. Building an inventory and relationship map
 
-Inventory nên cho phép người khác tái hiện kết quả và hiểu vì sao một tài sản được đưa vào phạm vi. Mỗi bản ghi tối thiểu nên có:
+An inventory should allow others to reproduce results and understand why an asset was brought into scope. Each record should contain at minimum:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Asset ID | Định danh ổn định trong hồ sơ đánh giá |
-| Hostname/domain | Tên đầy đủ, chuẩn hóa chữ thường |
-| IP/CNAME | Địa chỉ hoặc đích DNS tại thời điểm kiểm tra |
-| Port/protocol | Cổng, TCP/UDP nếu có và giao thức được xác minh |
-| TLS/SNI | Chứng thư, SAN, hostname SNI và thời hạn nếu có |
-| Virtual host | Hostname gửi trong HTTP và nội dung nhận được |
-| Base URL/application | Scheme, host, port, path prefix và tên ứng dụng |
-| Environment | Production, staging, development, test hoặc chưa xác định |
-| Owner | Nhóm kỹ thuật, nhóm nghiệp vụ hoặc nhà cung cấp |
-| Scope status | In scope, candidate, out of scope hoặc chưa xác minh |
+| Asset ID | Stable identifier in the assessment record |
+| Hostname/domain | Full name, normalized to lowercase |
+| IP/CNAME | Address or DNS target at check time |
+| Port/protocol | Port, TCP/UDP if applicable, and verified protocol |
+| TLS/SNI | Certificate, SAN, SNI hostname, and expiration if applicable |
+| Virtual host | Hostname sent in HTTP and content received |
+| Base URL/application | Scheme, host, port, path prefix, and application name |
+| Environment | Production, staging, development, test, or undetermined |
+| Owner | Technical team, business team, or provider |
+| Scope status | In scope, candidate, out of scope, or unverified |
 | Discovery method | Passive DNS, CT, search, browser, DNS query, port scan… |
-| Evidence | Log, ảnh chụp, phản hồi, kết quả DNS hoặc tham chiếu nguồn |
-| Confidence | Cao, trung bình hoặc thấp cùng lý do |
-| Last verified | Ngày giờ và múi giờ kiểm tra gần nhất |
+| Evidence | Logs, screenshots, responses, DNS results, or source references |
+| Confidence | High, medium, or low with rationale |
+| Last verified | Date, time, and time zone of the most recent check |
 
-Sau khi lập inventory, vẽ đồ thị liên kết domain → IP → port → virtual host → base URL → application. Nếu đã có dữ liệu kiến trúc, bổ sung CDN, WAF, reverse proxy, API gateway, dịch vụ xác thực, backend và nhà cung cấp. Đánh dấu rõ quan hệ đã xác nhận và quan hệ mới suy luận.
+After building the inventory, draw the linkage graph domain → IP → port → virtual host → base URL → application. If architectural data is available, add CDN, WAF, reverse proxy, API gateway, authentication services, backends, and providers. Clearly mark confirmed relationships versus newly inferred ones.
 
-Đồ thị giúp tìm các điểm có khả năng dùng chung: nhiều ứng dụng cùng một gateway, nhiều hostname cùng chứng thư, các môi trường cùng tài khoản cloud hoặc các ứng dụng cùng cơ chế xác thực. Những quan hệ này định hướng bước kiểm thử tiếp theo, nhưng không tự chứng minh một ứng dụng có thể truy cập dữ liệu của ứng dụng khác.
+The graph helps identify potentially shared points: multiple applications sharing a gateway, multiple hostnames sharing a certificate, environments sharing a cloud account, or applications sharing an authentication mechanism. These relationships guide subsequent testing steps, though they do not by themselves prove one application can access another's data.
 
-## 12. Quy trình thực hiện từ đầu đến cuối
+## 12. End-to-end execution workflow
 
-Một quy trình có thể tổ chức thành năm giai đoạn:
+A workflow can be organized into five phases:
 
-1. **Xác nhận đầu vào:** đọc phạm vi, domain, IP, tài sản loại trừ, phương pháp và giới hạn đã duyệt.
-2. **Thu thập thụ động:** tìm DNS, CT, passive DNS, reverse-IP, search engine, archive và tài liệu công khai.
-3. **Tạo ứng viên:** chuẩn hóa hostname, loại bản ghi trùng, ghi nguồn và phân loại độ tin cậy ban đầu.
-4. **Xác minh chủ động có kiểm soát:** phân giải DNS, kiểm tra cổng được duyệt, xác minh SNI/Host, base URL và phản hồi ứng dụng.
-5. **Lập inventory và bàn giao:** xác nhận chủ sở hữu, trạng thái phạm vi, bằng chứng, quan hệ và các câu hỏi còn mở.
+1. **Confirm inputs:** review approved scope, domains, IPs, excluded assets, methods, and limits.
+2. **Passive collection:** search DNS, CT, passive DNS, reverse-IP, search engines, archives, and public documentation.
+3. **Candidate generation:** normalize hostnames, deduplicate records, record sources, and assign initial confidence levels.
+4. **Controlled active verification:** resolve DNS, check approved ports, verify SNI/Host, base URLs, and application responses.
+5. **Inventory and handoff:** confirm owners, scope status, evidence, relationships, and open questions.
 
 ```mermaid
 flowchart TD
-    A[Phạm vi và quy tắc kiểm thử] --> B[Thu thập thụ động]
-    B --> C[Danh sách hostname và dịch vụ ứng viên]
-    C --> D{Đã xác minh quyền sở hữu và phạm vi?}
-    D -->|Chưa| E[Ghi nhận và yêu cầu xác minh]
-    D -->|Rồi| F[Kiểm tra chủ động có giới hạn]
-    F --> G[DNS, IP, port, SNI, Host và base URL]
-    G --> H[Inventory và đồ thị tài sản]
-    H --> I[Bàn giao cho các bước kiểm thử tiếp theo]
+    A[Scope and testing rules] --> B[Passive collection]
+    B --> C[Candidate hostnames and services list]
+    C --> D{Ownership and scope verified?}
+    D -->|No| E[Record and request verification]
+    D -->|Yes| F[Bounded active checks]
+    F --> G[DNS, IP, port, SNI, Host, and base URL]
+    G --> H[Asset inventory and graph]
+    H --> I[Handoff to subsequent testing steps]
 ```
 
-Ở mỗi giai đoạn, lưu lại đầu vào và đầu ra. Nếu phát hiện tài sản ngoài phạm vi, chuyển về bước xác minh và dừng kiểm tra chủ động cho tới khi có quyết định rõ ràng.
+At each phase, record inputs and outputs. If an out-of-scope asset is discovered, return to the verification step and pause active checks until a clear decision is made.
 
-## 13. Tình huống thực hành: một IP phục vụ nhiều ứng dụng
+## 13. Practical scenario: one IP serving multiple applications
 
-Nhóm kiểm thử được giao `portal.example.test` và IP `203.0.113.10` trong môi trường lab. Quy tắc thực hiện cho phép thu thập DNS thụ động, kiểm tra một số cổng TCP đã thống nhất và gửi yêu cầu HTTP nhẹ. Không có quyền thử đăng nhập, khai thác hoặc quét IP của nhà cung cấp dùng chung.
+The testing team is assigned `portal.example.test` and IP `203.0.113.10` in a lab environment. The Rules of Engagement permit passive DNS collection, checking an agreed list of TCP ports, and sending lightweight HTTP requests. There is no authorization to attempt logins, exploitation, or scanning shared provider IPs.
 
-### Bước 1: Thu thập thụ động
+### Step 1: Passive collection
 
-Nhóm tra cứu DNS của `portal.example.test`, kiểm tra chứng thư TLS và tìm hostname liên quan trong CT log. Kết quả cho thấy `api.example.test` và `stage.example.test` xuất hiện trong SAN của một chứng thư cũ. Reverse-IP cũng trả về một số hostname khác, nhưng có dấu hiệu dùng chung hạ tầng CDN.
+The team queries DNS for `portal.example.test`, inspects the TLS certificate, and searches CT logs for related hostnames. Results show `api.example.test` and `stage.example.test` appearing in the SAN of an older certificate. Reverse-IP also returns several other hostnames, but shows indicators of shared CDN infrastructure.
 
-Các hostname mới được đưa vào danh sách candidate. Nhóm ghi nguồn, thời gian và trạng thái chứng thư; không kết luận rằng tất cả đều đang hoạt động.
+Newly discovered hostnames are placed in the candidate list. The team records sources, timestamps, and certificate status; they do not conclude that all are active.
 
-### Bước 2: Xác minh DNS và phạm vi
+### Step 2: DNS and scope verification
 
-`api.example.test` phân giải tới IP lab đã được cấp và chủ sở hữu xác nhận thuộc cùng sản phẩm. `stage.example.test` phân giải tới một nhà cung cấp bên ngoài, chưa có xác nhận phạm vi. Nhóm đánh dấu `api.example.test` là ứng viên có thể kiểm tra tiếp và giữ `stage.example.test` ở trạng thái chờ xác minh.
+`api.example.test` resolves to the assigned lab IP and the owner confirms it belongs to the same product. `stage.example.test` resolves to an external provider without scope confirmation. The team marks `api.example.test` as a candidate cleared for further checks and keeps `stage.example.test` pending verification.
 
-Các hostname khác từ reverse-IP không được đưa vào quét vì IP có thể được chia sẻ với khách hàng khác.
+Other hostnames from reverse-IP are excluded from scanning because the IP may be shared with other customers.
 
-### Bước 3: Kiểm tra cổng và virtual host
+### Step 3: Port and virtual host checks
 
-Trên IP được phê duyệt, nhóm kiểm tra các cổng trong danh sách cho phép. Kết quả cho thấy HTTPS ở 443 và một dịch vụ web khác ở 8443. Nhóm dùng hostname được xác nhận để kiểm tra SNI và Host header. Cổng 8443 trả về một trang đăng nhập có tên ứng dụng quản trị; nhóm ghi nhận hostname, chứng thư, tiêu đề trang và mã phản hồi mà không thử thông tin xác thực.
+On the approved IP, the team checks ports in the permitted list. Results show HTTPS on 443 and another web service on 8443. The team uses confirmed hostnames to test SNI and the Host header. Port 8443 returns a login page titled with an administrative application name; the team records the hostname, certificate, page title, and status code without testing credentials.
 
-### Bước 4: Tìm base URL
+### Step 4: Finding base URLs
 
-Trang portal có liên kết tới `/billing`. Sitemap của ứng dụng cũng liệt kê `/api/docs`. Nhóm xác minh các đường dẫn này bằng yêu cầu nhẹ trong phạm vi được duyệt. `/billing` là ứng dụng nghiệp vụ riêng; `/api/docs` là tài liệu API. Hai base URL được ghi thành hai bản ghi liên kết với cùng virtual host.
+The portal page links to `/billing`. The application's sitemap also lists `/api/docs`. The team verifies these paths with lightweight requests within approved scope. `/billing` is a separate business application; `/api/docs` is API documentation. Both base URLs are recorded as two entries linked to the same virtual host.
 
-### Bước 5: Bàn giao
+### Step 5: Handoff
 
-Inventory cuối cùng có `portal.example.test`, `api.example.test`, hai base URL trên portal và một giao diện quản trị trên cổng 8443. `stage.example.test` vẫn là candidate ngoài phạm vi đang chờ chủ sở hữu xác nhận. Nhóm bàn giao các ứng dụng đã xác nhận cho bước lập bản đồ entry point và kiểm thử bảo mật tiếp theo.
+The final inventory includes `portal.example.test`, `api.example.test`, two base URLs on the portal, and an administrative interface on port 8443. `stage.example.test` remains an out-of-scope candidate awaiting owner confirmation. The team hands off the confirmed applications to entry point mapping and subsequent security testing.
 
-| Ứng viên | Bằng chứng | Trạng thái cuối |
+| Candidate | Evidence | Final status |
 |---|---|---|
-| `portal.example.test:443/` | DNS, TLS và phản hồi HTTP | In scope, application confirmed |
-| `portal.example.test:443/billing` | Sitemap và phản hồi ứng dụng riêng | In scope, application confirmed |
-| `portal.example.test:443/api/docs` | Liên kết và tài liệu API | In scope, application confirmed |
-| `portal.example.test:8443/` | Port scan giới hạn, SNI và trang đăng nhập | In scope, management interface identified |
-| `api.example.test:443/` | CT, DNS và phản hồi HTTPS | In scope, application confirmed |
-| `stage.example.test` | Chứng thư cũ, DNS trỏ tới nhà cung cấp ngoài | Candidate, pending scope confirmation |
+| `portal.example.test:443/` | DNS, TLS, and HTTP response | In scope, application confirmed |
+| `portal.example.test:443/billing` | Sitemap and separate application response | In scope, application confirmed |
+| `portal.example.test:443/api/docs` | Link and API documentation | In scope, application confirmed |
+| `portal.example.test:8443/` | Bounded port scan, SNI, and login page | In scope, management interface identified |
+| `api.example.test:443/` | CT, DNS, and HTTPS response | In scope, application confirmed |
+| `stage.example.test` | Old certificate, DNS pointing to external provider | Candidate, pending scope confirmation |
 
-Tình huống cho thấy cần phân biệt kết quả phát hiện với kết quả xác minh. Một hostname có thể được tìm thấy nhưng không còn hoạt động; một IP có thể chứa nhiều virtual host; một hostname có thể có nhiều ứng dụng ở các base URL khác nhau.
+The scenario demonstrates the need to distinguish discovery results from verification results. A hostname may be found yet no longer active; an IP may hold multiple virtual hosts; a hostname may have multiple applications at different base URLs.
 
-## 14. Bằng chứng và báo cáo kết quả
+## 14. Evidence and reporting results
 
-Một kết quả discovery tốt phải có thể kiểm tra lại. Mỗi phát hiện nên ghi:
+Good discovery output must be verifiable. Each finding should record:
 
-- Phạm vi gốc và phiên bản WSTG sử dụng.
-- Công cụ, phương pháp và thời điểm thực hiện.
-- Nguồn phát hiện: DNS, CT, search engine, reverse-IP, HTTP response hay port scan.
-- Hostname, IP, port, protocol, SNI, Host header và base URL đã xác minh.
-- Kết quả quan sát: mã trạng thái, redirect, chứng thư, title, banner hoặc nội dung nhận diện.
-- Chủ sở hữu, môi trường và trạng thái trong/ngoài phạm vi.
-- Độ tin cậy, giới hạn dữ liệu và bước xác minh còn thiếu.
-- Bằng chứng gốc hoặc vị trí lưu bằng chứng theo quy trình của tổ chức.
+- Original scope and WSTG version used.
+- Tools, methods, and execution timestamps.
+- Discovery source: DNS, CT, search engine, reverse-IP, HTTP response, or port scan.
+- Verified hostname, IP, port, protocol, SNI, Host header, and base URL.
+- Observed results: status code, redirect, certificate, title, banner, or identifying content.
+- Owner, environment, and in-scope/out-of-scope status.
+- Confidence level, data limitations, and remaining verification steps.
+- Raw evidence or evidence storage location per organizational procedures.
 
-Không đưa token, cookie phiên, dữ liệu cá nhân hoặc nội dung nhạy cảm vào báo cáo rộng. Nếu cần lưu request/response đầy đủ, hãy bảo vệ tệp bằng quyền truy cập phù hợp và che thông tin bí mật trong bản chia sẻ.
+Do not include tokens, session cookies, personal data, or sensitive content in widely distributed reports. If full request/response captures must be stored, protect the files with appropriate access controls and redact secrets in shared versions.
 
-Phần kết quả nên phân biệt:
+The results section should distinguish:
 
-1. **Tài sản đã xác nhận:** có bằng chứng hiện hành và chủ sở hữu/phạm vi rõ.
-2. **Ứng viên cần xác minh:** có dấu vết nhưng chưa chứng minh còn hoạt động hoặc thuộc phạm vi.
-3. **Tài sản loại trừ:** ngoài phạm vi, bên thứ ba hoặc đã được chủ sở hữu xác nhận không thuộc mục tiêu.
-4. **Giới hạn đánh giá:** phương pháp chưa được phép, nguồn dữ liệu không có, hoặc hệ thống không phản hồi trong thời gian kiểm tra.
+1. **Confirmed assets:** backed by current evidence and clear owner/scope.
+2. **Candidates requiring verification:** traces exist, but active status or scope is not yet proven.
+3. **Excluded assets:** out of scope, third-party, or confirmed by the owner as non-target.
+4. **Assessment limitations:** disallowed methods, unavailable data sources, or unresponsive systems during the test window.
 
-## 15. Sai lầm thường gặp
+## 15. Common mistakes
 
-- **Đồng nhất IP với ứng dụng:** một IP có thể chứa nhiều virtual host và cổng. Hãy kiểm tra hostname, SNI và dịch vụ theo phạm vi.
-- **Chỉ kiểm tra trang chủ:** ứng dụng có thể nằm ở path prefix khác. Hãy đối chiếu sitemap, liên kết, tài liệu và URL lịch sử.
-- **Chỉ kiểm tra cổng 80/443:** giao diện web có thể nằm trên cổng khác. Hãy dùng danh sách cổng đã được phê duyệt.
-- **Coi CT log là inventory hiện hành:** chứng thư cũ không chứng minh hostname còn hoạt động. Hãy phân giải và xác minh lại.
-- **Quét IP dùng chung:** reverse-IP hoặc DNS có thể cho thấy nhiều tenant. Hãy xác minh quyền kiểm soát trước khi chủ động kiểm tra.
-- **Bỏ qua SNI và Host header:** truy cập IP trực tiếp có thể chỉ trả về virtual host mặc định. Hãy kiểm tra với hostname đã biết.
-- **Coi robots.txt là kiểm soát truy cập:** tệp này chỉ là chỉ dẫn crawler và có thể làm lộ tên đường dẫn. Quyền truy cập phải được kiểm tra riêng.
-- **Tin tuyệt đối vào banner:** header `Server` hoặc dấu hiệu framework có thể bị ẩn, sửa hoặc thuộc reverse proxy. Hãy kết hợp nhiều bằng chứng.
-- **Gộp candidate với tài sản trong phạm vi:** một tên miền tìm được chưa phải quyền kiểm thử. Hãy có bước xác nhận chủ sở hữu và phạm vi.
-- **Không ghi thời điểm và nguồn:** dữ liệu DNS, CT và asset search thay đổi theo thời gian. Hãy giữ nguồn và timestamp để kết quả có thể tái lập.
+- **Equating an IP with an application:** a single IP can host multiple virtual hosts and ports. Check hostnames, SNI, and services according to scope.
+- **Checking only the homepage:** applications may reside at other path prefixes. Cross-reference sitemaps, links, documentation, and historical URLs.
+- **Checking only ports 80/443:** web interfaces may run on other ports. Use the approved port list.
+- **Treating CT logs as a current inventory:** old certificates do not prove hostnames remain active. Re-resolve and re-verify.
+- **Scanning shared IPs:** reverse-IP or DNS may reveal multiple tenants. Verify control before running active checks.
+- **Ignoring SNI and Host headers:** direct IP access may return only the default virtual host. Test with known hostnames.
+- **Treating robots.txt as access control:** this file is only a crawler directive and can disclose path names. Access controls must be tested separately.
+- **Trusting banners blindly:** the `Server` header or framework indicators may be hidden, modified, or belong to a reverse proxy. Combine multiple pieces of evidence.
+- **Merging candidates with in-scope assets:** discovering a domain does not equal testing authorization. Maintain an ownership and scope confirmation step.
+- **Omitting timestamps and sources:** DNS, CT, and asset search data change over time. Preserve sources and timestamps so results are reproducible.
 
-## 16. Checklist WSTG-INFO-04
+## 16. WSTG-INFO-04 checklist
 
-### Trước khi kiểm tra
+### Before testing
 
-- [ ] Có phạm vi domain, IP, URL, cổng và tài sản loại trừ được phê duyệt.
-- [ ] Đã thống nhất phương pháp thụ động/chủ động, giới hạn tốc độ và thời gian thực hiện.
-- [ ] Đã xác định đầu mối liên hệ và quy trình khi phát hiện tài sản ngoài phạm vi.
-- [ ] Đã ghi phiên bản WSTG và mã kịch bản sử dụng.
+- [ ] Approved scope for domains, IPs, URLs, ports, and excluded assets is available.
+- [ ] Passive/active methods, rate limits, and execution windows are agreed upon.
+- [ ] Points of contact and procedures for out-of-scope asset discovery are defined.
+- [ ] WSTG version and test scenario ID used are documented.
 
-### Khám phá
+### Discovery
 
-- [ ] Thu thập DNS, passive DNS, search engine, reverse-IP và CT log.
-- [ ] Tìm subdomain, hostname, chứng thư và URL lịch sử.
-- [ ] Kiểm tra các base URL và path prefix đã được phát hiện.
-- [ ] Xem xét cổng không chuẩn trong giới hạn đã duyệt.
-- [ ] Kiểm tra virtual host bằng hostname, Host header và SNI phù hợp.
-- [ ] Đối chiếu ứng dụng, môi trường, giao diện quản trị và dịch vụ liên quan.
+- [ ] Collect DNS, passive DNS, search engines, reverse-IP, and CT logs.
+- [ ] Search for subdomains, hostnames, certificates, and historical URLs.
+- [ ] Check discovered base URLs and path prefixes.
+- [ ] Review non-standard ports within approved limits.
+- [ ] Check virtual hosts using appropriate hostnames, Host headers, and SNI.
+- [ ] Cross-check applications, environments, management interfaces, and related services.
 
-### Xác minh và bàn giao
+### Verification and handoff
 
-- [ ] Phân giải và kiểm tra trạng thái hoạt động của từng hostname.
-- [ ] Xác nhận chủ sở hữu và trạng thái in scope/out of scope.
-- [ ] Loại bản ghi trùng, wildcard và dữ liệu lỗi thời.
-- [ ] Lập inventory có nguồn, timestamp, bằng chứng và độ tin cậy.
-- [ ] Vẽ quan hệ domain → IP → port → virtual host → base URL → application.
-- [ ] Ghi rõ ứng viên chưa xác minh và giới hạn của hoạt động đánh giá.
-- [ ] Bàn giao danh sách ứng dụng đã xác nhận cho bước nhận diện entry point và kiểm thử tiếp theo.
+- [ ] Resolve and check operational status of each hostname.
+- [ ] Confirm owners and in-scope/out-of-scope status.
+- [ ] Deduplicate records, filter wildcards, and remove stale data.
+- [ ] Build an inventory with sources, timestamps, evidence, and confidence levels.
+- [ ] Map relationships domain → IP → port → virtual host → base URL → application.
+- [ ] Explicitly note unverified candidates and assessment limitations.
+- [ ] Hand off the confirmed application list to entry point identification and subsequent testing.
 
-## 17. Kết luận
+## 17. Conclusion
 
-WSTG-INFO-04 giúp nhóm kiểm thử xây dựng bức tranh đầy đủ hơn về các ứng dụng web có thể truy cập trong phạm vi đã được duyệt. Cần khảo sát đồng thời base URL, cổng không chuẩn và virtual host; kết hợp DNS, subdomain, chứng thư, CT log và dữ liệu công khai; sau đó xác minh chủ sở hữu, khả năng truy cập và trạng thái phạm vi. Inventory có bằng chứng và đồ thị quan hệ là đầu vào quan trọng để các bước kiểm thử tiếp theo không bỏ sót ứng dụng, đồng thời giữ hoạt động đánh giá trong giới hạn được cho phép.
+WSTG-INFO-04 helps testing teams build a more complete picture of accessible web applications within approved scope. Base URLs, non-standard ports, and virtual hosts must be examined concurrently; DNS, subdomains, certificates, CT logs, and public data should be combined; and ownership, reachability, and scope status must then be verified. An evidence-backed inventory and relationship graph serve as critical inputs so subsequent testing steps do not miss applications while keeping assessment activities within authorized boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [OWASP Web Security Testing Guide — Attack Surface Identification (Latest)](https://wstg.owasp.org/latest/05-Information_Gathering/04-Attack_Surface_Identification/)
 - [OWASP WSTG v4.2 — Enumerate Applications on Webserver (WSTG-INFO-04)](https://wstg.owasp.org/v4.2/4-Web_Application_Security_Testing/01-Information_Gathering/04-Enumerate_Applications_on_Webserver/)

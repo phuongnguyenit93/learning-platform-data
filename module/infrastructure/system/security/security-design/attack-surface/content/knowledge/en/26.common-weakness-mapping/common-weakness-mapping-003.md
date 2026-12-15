@@ -1,104 +1,104 @@
 # Injection
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích injection là lỗi xảy ra khi dữ liệu không tin cậy bị diễn giải thành cú pháp hoặc lệnh của một thành phần xử lý phía sau.
-- Xác định source, transformation, trust boundary và sink trong luồng dữ liệu.
-- Phân biệt các họ injection và ánh xạ chúng tới Common Weakness Enumeration (CWE) phù hợp.
-- Nhận diện SQL injection, OS command injection, code/eval injection, LDAP, NoSQL, XPath, template, expression-language, XSS, HTTP header và CSV/formula injection.
-- Phân biệt injection với các điểm yếu liên quan như input validation, output encoding, XXE và SSRF.
-- Chọn biện pháp phòng ngừa theo interpreter và output context: parameterized query, safe API, contextual encoding, allowlist và sandbox.
-- Đánh giá rủi ro của dynamic query, shell invocation, template compilation, parser, plugin và third-party integration.
-- Thiết kế least privilege, error handling, logging và monitoring để giảm tác động khi có lỗi.
-- Kiểm thử injection bằng fixture và môi trường được phê duyệt, ghi nhận CWE mapping và bằng chứng khắc phục.
+- Explain injection as a flaw occurring when untrusted data is interpreted as syntax or commands by a downstream processing component.
+- Identify sources, transformations, trust boundaries, and sinks in data flows.
+- Distinguish injection families and map them to the appropriate Common Weakness Enumeration (CWE).
+- Identify SQL injection, OS command injection, code/eval injection, LDAP, NoSQL, XPath, template, expression-language, XSS, HTTP header, and CSV/formula injection.
+- Distinguish injection from related weaknesses such as input validation, output encoding, XXE, and SSRF.
+- Select prevention measures suited to the interpreter and output context: parameterized queries, safe APIs, contextual encoding, allowlists, and sandboxing.
+- Assess risks of dynamic queries, shell invocations, template compilation, parsers, plugins, and third-party integrations.
+- Design least privilege, error handling, logging, and monitoring to limit impact when flaws occur.
+- Test injection using fixtures in approved environments, documenting CWE mappings and remediation evidence.
 
-## 1. Injection là gì?
+## 1. What is injection?
 
-**Injection** là nhóm điểm yếu xảy ra khi ứng dụng đưa dữ liệu không tin cậy vào một câu lệnh, biểu thức, truy vấn, template hoặc cấu trúc giao thức mà thành phần phía sau sẽ diễn giải. Nếu dữ liệu không được tách biệt khỏi cú pháp, một phần input có thể bị hiểu thành điều khiển thay vì dữ liệu.
+**Injection** is a class of weaknesses occurring when an application passes untrusted data into a statement, expression, query, template, or protocol structure that a downstream component interprets. Without separating data from syntax, part of the input can be treated as control instructions rather than data.
 
-Ví dụ về interpreter hoặc thành phần xử lý:
-- Database engine diễn giải SQL hoặc query language.
-- Operating system shell diễn giải command và shell metacharacter.
-- Runtime diễn giải source code hoặc expression.
-- LDAP server diễn giải filter.
-- XML/XPath engine diễn giải expression.
-- Template engine diễn giải directive và expression.
-- Browser diễn giải HTML, JavaScript, CSS và URL.
-- HTTP client/server diễn giải header và protocol framing.
-- Spreadsheet diễn giải nội dung cell bắt đầu bằng formula marker.
+Examples of interpreters or processing components:
+- Database engines interpreting SQL or query languages.
+- Operating system shells interpreting commands and shell metacharacters.
+- Runtimes interpreting source code or expressions.
+- LDAP servers interpreting filters.
+- XML/XPath engines interpreting expressions.
+- Template engines interpreting directives and expressions.
+- Browsers interpreting HTML, JavaScript, CSS, and URLs.
+- HTTP clients/servers interpreting headers and protocol framing.
+- Spreadsheets interpreting cell contents starting with formula markers.
 
-Một chuỗi ký tự do người dùng cung cấp có thể vô hại trong một context nhưng có ý nghĩa điều khiển trong context khác. Vì vậy, kiểm tra injection phải xét đúng interpreter, vị trí chèn dữ liệu và grammar của output.
+A user-supplied character string may be harmless in one context yet carry control semantics in another. Therefore, evaluating injection requires examining the exact interpreter, insertion point, and output grammar.
 
-### 1.1. Dữ liệu trở thành cú pháp như thế nào?
+### 1.1. How does data become syntax?
 
-Một luồng phổ biến:
+A typical flow:
 
-1. Người dùng gửi input qua form, API, file, message hoặc webhook.
-2. Ứng dụng nhận input và có thể decode, normalize, concatenate hoặc transform.
-3. Input đi qua một trust boundary.
-4. Ứng dụng ghép input vào query, command, code, template hoặc header.
-5. Interpreter phân tích chuỗi kết quả và thực thi theo grammar của nó.
-6. Kết quả có thể vượt quyền dự kiến: đọc, sửa, xóa, thực thi hoặc tiết lộ dữ liệu.
+1. A user submits input via a form, API, file, message, or webhook.
+2. The application receives the input and may decode, normalize, concatenate, or transform it.
+3. The input crosses a trust boundary.
+4. The application splices the input into a query, command, code, template, or header.
+5. The interpreter parses the resulting string and executes according to its grammar.
+6. Outcomes may exceed intended permissions: reading, modifying, deleting, executing, or disclosing data.
 
-### 1.2. Injection không chỉ là ký tự đặc biệt
+### 1.2. Injection is not just special characters
 
-Root cause thường là thiết kế trộn data với control. Một chuỗi có dấu nháy hoặc dấu ngoặc không tự động là lỗ hổng. Lỗ hổng xuất hiện khi ứng dụng cho phép input thay đổi cấu trúc hoặc ý nghĩa lệnh theo cách không được phép.
+The root cause is usually mixing data with control by design. A string containing quotes or parentheses is not automatically a vulnerability. A vulnerability arises when the application lets input alter the structure or semantics of instructions in unauthorized ways.
 
-## 2. Vì sao injection thuộc attack surface?
+## 2. Why does injection belong to the attack surface?
 
-Injection có thể xuất hiện ở bất kỳ điểm nào dữ liệu đi vào một interpreter hoặc parser. Bề mặt tấn công thường rộng hơn form đăng nhập hoặc ô tìm kiếm.
+Injection can occur wherever data enters an interpreter or parser. The attack surface is typically broader than login forms or search boxes.
 
-Nguồn dữ liệu có thể gồm:
-- HTTP path, query string, header, cookie và request body.
-- JSON, XML, YAML, CSV, multipart upload và file archive.
-- Message queue, event stream, webhook và callback.
-- Dữ liệu từ database, cache, search index hoặc data warehouse.
-- Metadata từ cloud, container, orchestration và service discovery.
-- Environment variable, command-line argument và configuration file.
-- Dữ liệu do administrator hoặc operator nhập.
-- Nội dung từ SaaS, partner API, plugin, package hoặc model output.
-- Dữ liệu đã lưu từ request trước, được dùng lại trong tác vụ nền.
+Data sources can include:
+- HTTP paths, query strings, headers, cookies, and request bodies.
+- JSON, XML, YAML, CSV, multipart uploads, and file archives.
+- Message queues, event streams, webhooks, and callbacks.
+- Data retrieved from databases, caches, search indexes, or data warehouses.
+- Metadata from cloud, containers, orchestration, and service discovery.
+- Environment variables, command-line arguments, and configuration files.
+- Data entered by administrators or operators.
+- Content from SaaS, partner APIs, plugins, packages, or model outputs.
+- Stored data from earlier requests reused in background jobs.
 
-Sink có thể là:
+Sinks can include:
 - SQL/NoSQL query execution.
-- Shell, process launcher hoặc operating system command.
-- Dynamic code execution, eval hoặc script engine.
+- Shells, process launchers, or operating system commands.
+- Dynamic code execution, `eval`, or script engines.
 - HTML/JavaScript/CSS/URL rendering.
-- Template hoặc expression engine.
-- LDAP, XPath hoặc search query.
-- HTTP header, response, redirect hoặc protocol message.
-- Spreadsheet export hoặc document generation.
-- XML parser, deserializer và các parser có external resource.
+- Template or expression engines.
+- LDAP, XPath, or search queries.
+- HTTP headers, responses, redirects, or protocol messages.
+- Spreadsheet exports or document generation.
+- XML parsers, deserializers, and parsers supporting external resources.
 
-### 2.1. Hậu quả
+### 2.1. Consequences
 
-- Đọc hoặc sửa dữ liệu ngoài quyền được cấp.
-- Bypass authentication hoặc authorization.
-- Thực thi lệnh dưới identity của ứng dụng.
-- Đọc secret, file hoặc environment của process.
-- Chiếm phiên người dùng hoặc thao túng giao diện.
-- Gửi request tới hệ thống nội bộ qua thành phần xử lý.
-- Làm sai lệch response, cache hoặc protocol.
-- Tạo dữ liệu độc hại được lưu và kích hoạt khi người khác xem.
-- Làm hỏng dữ liệu hoặc gây gián đoạn dịch vụ.
+- Reading or modifying data beyond granted permissions.
+- Bypassing authentication or authorization.
+- Executing commands under the application's identity.
+- Reading secrets, files, or process environments.
+- Hijacking user sessions or manipulating user interfaces.
+- Sending requests to internal systems via processing components.
+- Corrupting responses, caches, or protocols.
+- Creating malicious stored data triggered when others view it.
+- Corrupting data or causing service disruption.
 
-### 2.2. Bối cảnh module
+### 2.2. Module context
 
-Việc giảm injection cần kết hợp kiểm kê tài sản, điểm vào, luồng dữ liệu và trust boundary. Mỗi nguồn cần được nối với sink và owner tương ứng để ưu tiên gia cố, kiểm thử có phạm vi và theo dõi thay đổi.
+Reducing injection requires combining asset, entry-point, data-flow, and trust-boundary inventories. Each source must connect to its corresponding sinks and owners to prioritize hardening, scoped testing, and change tracking.
 
-## 3. Mô hình source-to-sink
+## 3. Source-to-sink model
 
-Phân tích injection bắt đầu từ **source** (nguồn dữ liệu) và theo dõi tới **sink** (nơi dữ liệu được diễn giải).
+Injection analysis starts at the **source** (data origin) and traces to the **sink** (where data is interpreted).
 
-- **Source:** nơi dữ liệu đi vào, ví dụ request parameter, upload, queue hoặc configuration.
-- **Transformation:** decode, normalize, concatenate, serialize, template render hoặc format.
-- **Validation:** kiểm tra type, range, syntax và business rule.
-- **Sanitization/encoding:** chuyển dữ liệu thành representation an toàn cho context cụ thể.
-- **Sink:** API hoặc interpreter tiêu thụ dữ liệu.
-- **Trust boundary:** điểm thay đổi identity, quyền, network hoặc mức tin cậy.
-- **Evidence:** code path, data flow, test case, log và version.
+- **Source:** where data enters, such as request parameters, uploads, queues, or configurations.
+- **Transformation:** decoding, normalization, concatenation, serialization, template rendering, or formatting.
+- **Validation:** checking type, range, syntax, and business rules.
+- **Sanitization/encoding:** converting data into a safe representation for a specific context.
+- **Sink:** the API or interpreter consuming the data.
+- **Trust boundary:** a point where identity, privilege, network, or trust level changes.
+- **Evidence:** code paths, data flows, test cases, logs, and versions.
 
 ~~~mermaid
 flowchart LR
@@ -113,29 +113,29 @@ flowchart LR
     Y --> O[Expected result]
 ~~~
 
-Sơ đồ minh họa nguyên tắc. Validation có thể phát hiện input không hợp lệ nhưng không thay thế parameterization hoặc contextual encoding tại sink.
+This diagram illustrates the principle. Validation can catch invalid input, yet it does not replace parameterization or contextual encoding at the sink.
 
-### 3.1. Source không nhất thiết là user trực tiếp
+### 3.1. Sources are not always direct users
 
-Dữ liệu từ database, queue hoặc partner có thể bắt nguồn từ người dùng trước đó. Khi dữ liệu được lưu rồi sử dụng lại, nó vẫn cần được xem là untrusted nếu chưa có bảo đảm về provenance và validation.
+Data from databases, queues, or partners may originate from earlier users. Once stored and reused, data must still be treated as untrusted unless provenance and validation guarantees hold.
 
-### 3.2. Sink có thể nằm ở service khác
+### 3.2. Sinks can reside in other services
 
-Ứng dụng có thể chuyển input qua message broker tới worker, rồi worker mới gọi shell hoặc query database. Trace source qua asynchronous flow và downstream service.
+An application may forward input over a message broker to a worker, which then invokes a shell or queries a database. Trace sources across asynchronous flows and downstream services.
 
-### 3.3. Một input có thể tới nhiều sink
+### 3.3. One input can reach multiple sinks
 
-Tên file có thể được dùng trong path, log, SQL metadata và HTTP header. Mỗi sink cần control riêng; encoding phù hợp với HTML không bảo vệ shell hoặc SQL.
+A filename may be used in a filesystem path, log, SQL metadata, and HTTP header. Each sink requires its own control; HTML-safe encoding does not protect shells or SQL.
 
-## 4. Common Weakness Enumeration và cách mapping
+## 4. Common Weakness Enumeration and mapping approach
 
-**Common Weakness Enumeration (CWE)** là hệ thống phân loại các loại điểm yếu phần mềm và phần cứng. CWE giúp nhóm phát hiện, mô tả nguyên nhân, so sánh finding và theo dõi remediation.
+**Common Weakness Enumeration (CWE)** is a classification system for software and hardware weaknesses. CWE helps group findings, describe root causes, compare findings, and track remediation.
 
-Injection có một weakness tổng quát và nhiều weakness chuyên biệt theo interpreter hoặc context.
+Injection has a general weakness alongside specialized weaknesses per interpreter or context.
 
-| CWE | Tên weakness thường dùng | Context |
+| CWE | Common weakness name | Context |
 |---|---|---|
-| CWE-74 | Improper Neutralization of Special Elements in Output Used by a Downstream Component (Injection) | Họ injection tổng quát |
+| CWE-74 | Improper Neutralization of Special Elements in Output Used by a Downstream Component (Injection) | General injection family |
 | CWE-77 | Improper Neutralization of Special Elements used in a Command | Command construction |
 | CWE-78 | Improper Neutralization of Special Elements used in an OS Command | OS command injection |
 | CWE-79 | Improper Neutralization of Input During Web Page Generation (XSS) | HTML/browser output |
@@ -151,94 +151,94 @@ Injection có một weakness tổng quát và nhiều weakness chuyên biệt th
 | CWE-1236 | Improper Neutralization of Formula Elements in a CSV File | CSV/formula injection |
 | CWE-1336 | Improper Neutralization of Special Elements Used in a Template Engine | Server-side template injection |
 
-Tên và quan hệ giữa CWE có thể thay đổi theo phiên bản catalog. Khi tạo finding chính thức, đối chiếu phiên bản CWE được tổ chức sử dụng và chọn weakness cụ thể nhất có bằng chứng.
+CWE names and relationships can evolve across catalog versions. When creating formal findings, cross-check the CWE version adopted by your organization and choose the most specific weakness backed by evidence.
 
-### 4.1. CWE-74 là nhóm tổng quát
+### 4.1. CWE-74 is the general category
 
-CWE-74 mô tả lỗi neutralization trong output được một downstream component diễn giải. Dùng weakness chuyên biệt khi có đủ bằng chứng về interpreter, chẳng hạn SQL, OS command hoặc template engine.
+CWE-74 describes improper neutralization in output interpreted by a downstream component. Use a specialized weakness whenever sufficient evidence exists for the interpreter, such as SQL, OS commands, or template engines.
 
-### 4.2. CWE-20 và CWE-116 là weakness liên quan
+### 4.2. CWE-20 and CWE-116 are related weaknesses
 
-- CWE-20 (Improper Input Validation) liên quan khi input không được kiểm tra theo yêu cầu.
-- CWE-116 (Improper Encoding or Escaping of Output) liên quan khi dữ liệu không được encode/escape đúng context.
+- CWE-20 (Improper Input Validation) relates when input is not checked per requirements.
+- CWE-116 (Improper Encoding or Escaping of Output) relates when data is not encoded/escaped appropriately for its context.
 
-Không gán CWE-20 cho mọi injection chỉ vì input chưa validate. Cần xác định nguyên nhân trực tiếp và weakness phù hợp với sink.
+Do not assign CWE-20 to every injection merely because input lacked validation. Identify the direct root cause and the weakness matching the sink.
 
-### 4.3. Mapping không chỉ dựa trên payload
+### 4.3. Mapping is not based solely on payloads
 
-Không chọn CWE chỉ vì một chuỗi test có ký tự đặc biệt. Cần chứng minh input có thể thay đổi grammar hoặc semantics của interpreter và gây tác động bảo mật.
+Do not pick a CWE simply because a test string contained special characters. Prove that input can alter the interpreter's grammar or semantics and create a security impact.
 
-## 5. Quy trình mapping một finding injection
+## 5. Workflow for mapping an injection finding
 
-Dùng một quy trình thống nhất để mapping từ evidence tới CWE.
+Apply a consistent workflow to map from evidence to CWE.
 
-### Bước 1: Xác định asset và behavior
+### Step 1: Identify asset and behavior
 
-Ghi application, endpoint/job, data store hoặc resource bị ảnh hưởng và hành vi được mong đợi.
+Record the affected application, endpoint/job, data store, or resource and its expected behavior.
 
-### Bước 2: Xác định source
+### Step 2: Identify source
 
-Ghi field, parameter, file, message, header hoặc configuration tạo ra dữ liệu. Xác định principal có thể kiểm soát source.
+Record the field, parameter, file, message, header, or configuration generating the data. Identify which principals can control the source.
 
-### Bước 3: Theo dõi transformation
+### Step 3: Trace transformations
 
-Ghi decode, normalization, concatenation, escaping, serialization và mapping qua các service. Xác định nơi validation hoặc encoding được áp dụng.
+Record decoding, normalization, concatenation, escaping, serialization, and mapping across services. Identify where validation or encoding is applied.
 
-### Bước 4: Xác định sink và interpreter
+### Step 4: Identify sink and interpreter
 
-Ví dụ database driver, shell, template engine, browser parser, LDAP server hoặc spreadsheet consumer. Ghi version và API được gọi khi có thể.
+For example: database driver, shell, template engine, browser parser, LDAP server, or spreadsheet consumer. Record version and called API where possible.
 
-### Bước 5: Xác định cách dữ liệu thay đổi grammar
+### Step 5: Determine how data alters grammar
 
-So sánh behavior với input fixture hợp lệ và fixture kiểm thử an toàn. Xác định liệu input có làm thay đổi cấu trúc query, command, markup hoặc expression không.
+Compare behavior between valid input fixtures and safe test fixtures. Determine whether input alters query, command, markup, or expression structure.
 
-### Bước 6: Xác định security impact
+### Step 6: Assess security impact
 
-Đánh giá confidentiality, integrity, availability, authorization boundary và blast radius. Không phóng đại impact nếu chưa có bằng chứng.
+Evaluate confidentiality, integrity, availability, authorization boundaries, and blast radius. Never exaggerate impact without supporting evidence.
 
-### Bước 7: Chọn CWE
+### Step 7: Select CWE
 
-Chọn weakness cụ thể nhất được hỗ trợ bởi evidence. Dùng CWE tổng quát khi chưa đủ thông tin để phân loại sâu hơn và ghi rõ uncertainty.
+Pick the most specific weakness supported by evidence. Use the general CWE when details remain insufficient to classify deeper, and explicitly note uncertainty.
 
-### Bước 8: Ghi remediation
+### Step 8: Document remediation
 
-Nêu control tại sink, validation cần thiết, quyền runtime, test regression và owner chịu trách nhiệm.
+State sink controls, required validation, runtime privileges, regression tests, and accountable owner.
 
-### 5.1. Finding record mẫu
+### 5.1. Sample finding record
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Finding ID | Mã finding |
-| Asset/component | Service, endpoint hoặc job |
-| Source | Input có thể bị kiểm soát |
-| Transformation | Các bước xử lý |
-| Sink/interpreter | API hoặc parser nhận input |
-| Trust boundary | Ranh giới liên quan |
-| Evidence | Code path, test và observed behavior |
-| Primary CWE | Weakness cụ thể nhất |
-| Related CWE | Weakness nguyên nhân/liên quan nếu có |
-| Impact | Dữ liệu, quyền hoặc dịch vụ bị ảnh hưởng |
-| Root cause | Vì sao data/control bị trộn |
-| Remediation | Parameterize, safe API, encode hoặc redesign |
-| Regression test | Test ngăn tái diễn |
-| Owner/status | Người xử lý và trạng thái |
+| Finding ID | Finding identifier |
+| Asset/component | Service, endpoint, or job |
+| Source | Controllable input |
+| Transformation | Processing steps |
+| Sink/interpreter | API or parser receiving input |
+| Trust boundary | Involved boundary |
+| Evidence | Code path, test, and observed behavior |
+| Primary CWE | Most specific weakness |
+| Related CWE | Causal/related weakness if any |
+| Impact | Affected data, privileges, or services |
+| Root cause | Why data/control were mixed |
+| Remediation | Parameterize, safe API, encode, or redesign |
+| Regression test | Test preventing recurrence |
+| Owner/status | Assignee and status |
 
 ## 6. SQL injection — CWE-89
 
-SQL injection xảy ra khi input làm thay đổi cấu trúc SQL query được gửi tới database. Nguyên nhân thường là nối chuỗi input vào câu SQL hoặc xây dựng fragment không an toàn.
+SQL injection occurs when input alters the structure of a SQL query sent to a database. The cause is usually string-concatenating input into SQL or unsafely building query fragments.
 
 ### 6.1. Attack surface
 
-- Search, filter, sort và pagination.
-- Login hoặc account lookup.
-- Report builder và export.
-- Admin console.
+- Search, filtering, sorting, and pagination.
+- Login or account lookup.
+- Report builders and exports.
+- Admin consoles.
 - Dynamic table/column selection.
-- Stored procedure gọi dynamic SQL.
-- Background job và import pipeline.
-- ORM raw query hoặc query builder escape hatch.
+- Stored procedures executing dynamic SQL.
+- Background jobs and import pipelines.
+- ORM raw queries or query-builder escape hatches.
 
-### 6.2. Ví dụ anti-pattern
+### 6.2. Anti-pattern example
 
 ~~~java
 String sql = "SELECT id, name FROM users WHERE email = '" + email + "'";
@@ -246,9 +246,9 @@ Statement statement = connection.createStatement();
 ResultSet rows = statement.executeQuery(sql);
 ~~~
 
-Input được ghép trực tiếp vào SQL text. Nếu input có thể làm thay đổi grammar, database có thể diễn giải một phần dữ liệu thành biểu thức SQL.
+Input is concatenated directly into SQL text. If input can alter grammar, the database may interpret part of the data as a SQL expression.
 
-### 6.3. Parameterized query
+### 6.3. Parameterized queries
 
 ~~~java
 String sql = "SELECT id, name FROM users WHERE email = ?";
@@ -257,46 +257,46 @@ statement.setString(1, email);
 ResultSet rows = statement.executeQuery();
 ~~~
 
-Parameterization tách giá trị khỏi SQL syntax. Database driver xử lý giá trị như data theo protocol/API của nó.
+Parameterization separates values from SQL syntax. The database driver handles values strictly as data per its protocol/API.
 
-### 6.4. Dynamic identifier
+### 6.4. Dynamic identifiers
 
-Parameter thường không thay thế được tên table, column hoặc keyword. Với sort field hoặc report dimension:
-- Dùng enum hoặc allowlist mapping từ input sang identifier cố định.
-- Không ghép identifier tùy ý vào query.
-- Kiểm tra quyền trên field/dataset được chọn.
-- Không cho user điều khiển arbitrary SQL fragment.
+Parameters generally cannot substitute for table names, column names, or keywords. For sort fields or report dimensions:
+- Use enums or allowlist mappings from input to fixed identifiers.
+- Never interpolate arbitrary identifiers into queries.
+- Check permissions on selected fields/datasets.
+- Never let users control arbitrary SQL fragments.
 
-### 6.5. ORM không tự động loại bỏ SQL injection
+### 6.5. ORMs do not automatically eliminate SQL injection
 
-ORM thường parameterize query API chuẩn, nhưng raw SQL, string interpolation, dynamic order clause và custom expression vẫn có rủi ro. Review code path thực tế.
+ORMs usually parameterize standard query APIs, yet raw SQL, string interpolation, dynamic order clauses, and custom expressions still carry risk. Review actual code paths.
 
 ### 6.6. CWE mapping
 
-- Primary: CWE-89 khi input thay đổi SQL command structure.
-- Related: CWE-20 nếu thiếu validation là một nguyên nhân bổ sung; CWE-116 nếu encoding/neutralization sai trong context liên quan.
-- Không gán CWE-89 cho mọi query bug; cần chứng minh injection vào SQL grammar.
+- Primary: CWE-89 when input alters SQL command structure.
+- Related: CWE-20 if missing validation is an additional cause; CWE-116 if encoding/neutralization fails in relevant contexts.
+- Never assign CWE-89 to every query bug; prove injection into SQL grammar.
 
-## 7. OS command injection — CWE-78 và CWE-77
+## 7. OS command injection — CWE-78 and CWE-77
 
-Command injection xảy ra khi dữ liệu không tin cậy được ghép vào command mà shell hoặc command interpreter phân tích.
+Command injection occurs when untrusted data is spliced into a command parsed by a shell or command interpreter.
 
 ### 7.1. Attack surface
 
-- Process launch từ web application.
-- Image/document converter.
-- Archive extraction và compression.
-- Git, compiler, package manager hoặc backup tool.
-- Diagnostic utility và network tool.
-- Script automation và CI job.
-- File name hoặc path được đưa vào command.
-- Admin feature cho phép chạy tool theo input.
+- Process launches from web applications.
+- Image/document converters.
+- Archive extraction and compression.
+- Git, compilers, package managers, or backup tools.
+- Diagnostic utilities and network tools.
+- Automation scripts and CI jobs.
+- Filenames or paths passed into commands.
+- Admin features running tools based on input.
 
-### 7.2. Phân biệt CWE-77 và CWE-78
+### 7.2. Distinguishing CWE-77 and CWE-78
 
-CWE-77 mô tả neutralization sai trong command nói chung. CWE-78 tập trung vào OS command. Chọn mapping cụ thể theo command sink và catalog version.
+CWE-77 describes improper neutralization in commands generally. CWE-78 focuses specifically on OS commands. Pick the specific mapping based on the command sink and catalog version.
 
-### 7.3. Safe process API
+### 7.3. Safe process APIs
 
 ~~~python
 import subprocess
@@ -309,573 +309,573 @@ subprocess.run(
 )
 ~~~
 
-Ví dụ minh họa truyền executable và argument riêng, không tạo shell command string. Cần kiểm tra path, executable, quyền file, option behavior và thư mục output theo policy.
+This example passes executable and arguments separately without constructing a shell command string. Still verify paths, executables, file permissions, option behavior, and output directories per policy.
 
-### 7.4. Nếu buộc phải gọi shell
+### 7.4. If a shell must be invoked
 
-Tránh nếu có API tương đương. Nếu không thể tránh:
-- Xác định shell và grammar cụ thể.
-- Dùng quoting API đáng tin cậy dành riêng cho shell đó.
-- Validate bằng allowlist.
-- Không cho input quyết định executable hoặc option tùy ý.
-- Chạy với identity và filesystem permission tối thiểu.
-- Có timeout, resource limit và output cap.
+Avoid whenever an equivalent API exists. If unavoidable:
+- Identify the specific shell and its grammar.
+- Use a reliable quoting API tailored to that shell.
+- Validate against an allowlist.
+- Never let input dictate arbitrary executables or options.
+- Run with least-privilege identity and filesystem permissions.
+- Enforce timeouts, resource limits, and output caps.
 
-### 7.5. PATH và executable resolution
+### 7.5. PATH and executable resolution
 
-Dùng absolute path hoặc môi trường PATH được kiểm soát. Không để user-writable directory đứng trước binary tin cậy. Tránh nhận runtime/loader environment từ input không tin cậy.
+Use absolute paths or a controlled `PATH` environment. Never place user-writable directories ahead of trusted binaries. Avoid inheriting untrusted runtime/loader environment variables.
 
-## 8. Code injection và eval injection — CWE-94, CWE-95
+## 8. Code injection and eval injection — CWE-94, CWE-95
 
-Code injection xảy ra khi dữ liệu được đưa vào source code hoặc runtime expression và bị thực thi như code.
+Code injection occurs when data enters source code or runtime expressions and executes as code.
 
 ### 8.1. Attack surface
 
-- eval hoặc dynamic script execution.
-- Expression engine.
-- Plugin hoặc rule engine.
-- Dynamic query builder.
+- `eval` or dynamic script execution.
+- Expression engines.
+- Plugin or rule engines.
+- Dynamic query builders.
 - Runtime compilation.
-- Template expression.
-- User-defined formula hoặc workflow.
-- Automation script và notebook.
+- Template expressions.
+- User-defined formulas or workflows.
+- Automation scripts and notebooks.
 
 ### 8.2. CWE-94
 
-CWE-94 liên quan tới việc kiểm soát không đúng quá trình tạo code. Nếu input tác động đến source hoặc code được sinh ra rồi thực thi, đánh giá CWE này.
+CWE-94 relates to improper control over code generation. Evaluate this CWE if input influences source or generated code that is then executed.
 
 ### 8.3. CWE-95
 
-CWE-95 tập trung vào directive trong code được đánh giá động. Việc đưa expression do user kiểm soát vào eval-like API là dấu hiệu cần điều tra.
+CWE-95 focuses on directives in dynamically evaluated code. Passing user-controlled expressions into `eval`-like APIs warrants investigation under this category.
 
-### 8.4. Không dùng eval cho dữ liệu
+### 8.4. Never use eval for data
 
-Thay vì diễn giải string thành code:
-- Dùng parser cho format dữ liệu cụ thể.
-- Dùng expression language giới hạn với grammar và function allowlist.
-- Biểu diễn rule bằng AST hoặc cấu trúc dữ liệu.
-- Tắt file/network/process capability nếu engine hỗ trợ sandbox.
-- Giới hạn CPU, memory, execution time và recursion.
-- Không cấp secret hoặc identity có quyền rộng cho evaluator.
+Instead of evaluating strings as code:
+- Use a parser for the specific data format.
+- Use a constrained expression language with a strict grammar and function allowlist.
+- Represent rules as ASTs or structured data.
+- Disable file/network/process capabilities if the engine supports sandboxing.
+- Cap CPU, memory, execution time, and recursion.
+- Never grant broad-privilege secrets or identities to the evaluator.
 
-### 8.5. Deserialization là weakness liên quan
+### 8.5. Deserialization is a related weakness
 
-Unsafe deserialization thường được phân loại riêng, ví dụ CWE-502. Nó có thể dẫn tới code execution tùy runtime và gadget chain, nhưng không nên tự động gán CWE-94 nếu root cause là deserialization. Ghi weakness trực tiếp và impact đã chứng minh.
+Unsafe deserialization is usually classified separately, such as CWE-502. It can lead to code execution depending on runtime and gadget chains, yet should not automatically receive CWE-94 when the root cause is deserialization. Record the direct weakness and proven impact.
 
 ## 9. Cross-site scripting — CWE-79
 
-Cross-site scripting (XSS) xảy ra khi dữ liệu không tin cậy được đưa vào web page và browser diễn giải thành HTML, script hoặc nội dung có khả năng thực thi.
+Cross-site scripting (XSS) occurs when untrusted data enters a web page and the browser interprets it as HTML, script, or executable content.
 
-### 9.1. Các dạng thường gặp
+### 9.1. Common forms
 
-- Reflected XSS: input trong request được phản hồi ngay vào response.
-- Stored XSS: input được lưu và hiển thị cho user khác.
-- DOM-based XSS: client-side code đưa input vào DOM sink không an toàn.
-- Context-specific XSS: lỗi xảy ra trong HTML, attribute, URL, JavaScript hoặc CSS context.
+- Reflected XSS: request input is immediately echoed into the response.
+- Stored XSS: input is persisted and displayed to other users.
+- DOM-based XSS: client-side code writes input into an unsafe DOM sink.
+- Context-specific XSS: flaws occurring inside HTML, attribute, URL, JavaScript, or CSS contexts.
 
 ### 9.2. Attack surface
 
-- Search result và error message.
-- Comment, profile, support ticket và rich text.
-- Admin dashboard và log viewer.
-- HTML email hoặc report.
-- Client-side route/query parameter.
-- Markdown renderer và syntax highlighting.
-- Third-party widget hoặc message preview.
+- Search results and error messages.
+- Comments, profiles, support tickets, and rich text.
+- Admin dashboards and log viewers.
+- HTML emails or reports.
+- Client-side route/query parameters.
+- Markdown renderers and syntax highlighters.
+- Third-party widgets or message previews.
 
 ### 9.3. Contextual output encoding
 
-Encoding phải phù hợp vị trí:
-- HTML text node.
-- HTML attribute.
-- URL component.
-- JavaScript string/data.
-- CSS value.
-- DOM API.
+Encoding must match the exact output position:
+- HTML text nodes.
+- HTML attributes.
+- URL components.
+- JavaScript strings/data.
+- CSS values.
+- DOM APIs.
 
-Không dùng một hàm escape chung cho mọi context.
+Never apply one generic escape function across all contexts.
 
-### 9.4. Safe DOM API
+### 9.4. Safe DOM APIs
 
 ~~~javascript
 const label = document.querySelector("#result");
 label.textContent = untrustedValue;
 ~~~
 
-textContent đưa dữ liệu vào text node thay vì yêu cầu browser parse thành markup. Tránh đưa dữ liệu không tin cậy vào innerHTML nếu không có sanitizer được thiết kế và kiểm tra cho HTML context.
+`textContent` inserts data as a text node rather than asking the browser to parse markup. Avoid writing untrusted data to `innerHTML` without a sanitizer designed and tested for HTML contexts.
 
-### 9.5. HTML sanitizer và Trusted Types
+### 9.5. HTML sanitizers and Trusted Types
 
-Nếu nghiệp vụ cần rich HTML, dùng sanitizer duy trì allowlist element/attribute/protocol và cập nhật thường xuyên. Trusted Types có thể giúp giới hạn sink nguy hiểm trong ứng dụng hỗ trợ. Content Security Policy là defense-in-depth, không thay output encoding.
+If business needs require rich HTML, use an actively maintained sanitizer enforcing element/attribute/protocol allowlists. Trusted Types help restrict dangerous sinks in supported applications. Content Security Policy provides defense-in-depth, not a replacement for output encoding.
 
 ### 9.6. CWE mapping
 
-Primary thường là CWE-79. CWE-116 có thể mô tả root cause encoding/escaping sai. Chỉ ghi thêm related CWE khi có bằng chứng riêng.
+Primary is typically CWE-79. CWE-116 can describe the root cause of improper encoding/escaping. Add related CWEs only when backed by independent evidence.
 
 ## 10. LDAP injection — CWE-90
 
-LDAP injection xảy ra khi input thay đổi cấu trúc LDAP search filter hoặc distinguished name (DN).
+LDAP injection occurs when input alters the structure of an LDAP search filter or distinguished name (DN).
 
 ### 10.1. Attack surface
 
-- Directory login và user lookup.
-- Group membership lookup.
-- Search/filter endpoint.
-- Provisioning và synchronization.
-- Admin tool quản lý directory.
+- Directory logins and user lookups.
+- Group membership lookups.
+- Search/filter endpoints.
+- Provisioning and synchronization.
+- Admin tools managing directories.
 
-### 10.2. Phòng ngừa
+### 10.2. Prevention
 
-- Dùng LDAP API hỗ trợ parameter/filter builder an toàn.
-- Escape theo đúng vị trí: filter assertion value khác DN component.
-- Không tự tạo filter bằng string concatenation.
-- Giới hạn attribute được tìm kiếm bằng allowlist.
-- Tách authentication và authorization.
-- Dùng service account có quyền đọc tối thiểu.
-- Không trả lỗi directory chi tiết cho client.
+- Use LDAP APIs supporting safe parameter/filter builders.
+- Escape per exact context: filter assertion values differ from DN components.
+- Never build filters via string concatenation.
+- Restrict searchable attributes using an allowlist.
+- Separate authentication and authorization.
+- Run directory queries with a least-privilege read-only service account.
+- Never return detailed directory errors to clients.
 
 ### 10.3. Mapping
 
-CWE-90 phù hợp khi input thay đổi cấu trúc LDAP query/filter. Ghi rõ sink là filter hay DN vì escaping và semantics khác nhau.
+CWE-90 fits when input alters LDAP query/filter structure. Specify whether the sink is a filter or DN since escaping and semantics differ.
 
-## 11. NoSQL và query logic injection — CWE-943
+## 11. NoSQL and query logic injection — CWE-943
 
-NoSQL injection xảy ra khi input làm thay đổi cấu trúc query logic trong document database hoặc query engine khác.
+NoSQL injection occurs when input alters query logic in document databases or other query engines.
 
 ### 11.1. Attack surface
 
-- JSON request được dùng trực tiếp làm query object.
-- Filter/sort expression do client cung cấp.
-- Query operator hoặc selector tùy ý.
-- Aggregation pipeline.
-- Search query DSL.
-- Dynamic field path.
+- JSON requests passed directly as query objects.
+- Client-supplied filter/sort expressions.
+- Arbitrary query operators or selectors.
+- Aggregation pipelines.
+- Search query DSLs.
+- Dynamic field paths.
 
-### 11.2. Nguyên nhân thường gặp
+### 11.2. Common causes
 
-Ứng dụng tin rằng JSON là data an toàn và chuyển toàn bộ object từ client sang database driver. Tuy nhiên, query API có thể diễn giải key/operator đặc biệt thành query logic.
+Applications assume JSON is harmless data and forward entire client objects straight to database drivers. However, query APIs can interpret special keys/operators as query logic.
 
-### 11.3. Phòng ngừa
+### 11.3. Prevention
 
-- Xây query object từ schema và field allowlist phía server.
-- Kiểm tra type và cấu trúc; không nhận arbitrary operator.
-- Dùng driver API và query builder an toàn.
-- Không chuyển nguyên request object thành filter.
-- Hạn chế operator, aggregation stage và collection access.
-- Enforce authorization và tenant filter ở server side.
+- Construct query objects server-side from schemas and field allowlists.
+- Validate types and structures; reject arbitrary operators.
+- Use safe driver APIs and query builders.
+- Never pass raw request objects directly as filters.
+- Restrict operators, aggregation stages, and collection access.
+- Enforce authorization and tenant filters server-side.
 
 ### 11.4. Mapping
 
-CWE-943 là mapping tổng quát cho injection trong data query logic. Cần mô tả rõ engine, operator, input và query structure bị thay đổi.
+CWE-943 is the general mapping for injection into data query logic. Explicitly document the engine, operators, input, and altered query structure.
 
-## 12. XPath và XML-related weakness
+## 12. XPath and XML-related weaknesses
 
 ### 12.1. XPath injection — CWE-643
 
-XPath injection xảy ra khi input thay đổi biểu thức XPath được dùng để truy vấn XML document.
+XPath injection occurs when input alters an XPath expression used to query an XML document.
 
-Phòng ngừa:
-- Dùng API hỗ trợ variable binding nếu có.
-- Tránh nối input vào XPath expression.
-- Allowlist tên node hoặc path động.
-- Giới hạn document và quyền truy cập.
-- Kiểm tra authorization trước khi trả node.
+Prevention:
+- Use APIs supporting variable binding where available.
+- Avoid concatenating input into XPath expressions.
+- Allowlist dynamic node names or paths.
+- Restrict documents and access rights.
+- Enforce authorization before returning nodes.
 
-### 12.2. XML injection và parser behavior
+### 12.2. XML injection and parser behavior
 
-XML có thể chứa markup, entity và cấu trúc lồng nhau. Khi ứng dụng nối chuỗi XML không an toàn, dữ liệu có thể thay đổi cấu trúc document. Dùng XML serializer thay string concatenation và validate schema phù hợp.
+XML can contain markup, entities, and nested structures. When applications concatenate XML strings unsafely, data can alter document structure. Use XML serializers instead of string concatenation and validate against appropriate schemas.
 
-### 12.3. XXE không đồng nghĩa với mọi XML injection
+### 12.3. XXE is not synonymous with all XML injection
 
-XML External Entity (XXE) thường được phân loại riêng là CWE-611 (Improper Restriction of XML External Entity Reference). Đây là vấn đề parser cho phép external entity resolution, có thể dẫn tới đọc file hoặc request ra ngoài. Tắt DTD/external entity theo parser và use case; giới hạn network egress. Không gán CWE-643 nếu sink là XML parser external entity chứ không phải XPath expression.
+XML External Entity (XXE) is classified separately as CWE-611 (Improper Restriction of XML External Entity Reference). This occurs when parsers permit external entity resolution, potentially causing file reads or outbound requests. Disable DTDs/external entities per parser and use case; restrict network egress. Do not assign CWE-643 when the sink is an XML parser external entity rather than an XPath expression.
 
 ## 13. Template injection — CWE-1336
 
-Server-side template injection xảy ra khi dữ liệu không tin cậy bị xử lý như template source hoặc directive thay vì chỉ là template data.
+Server-side template injection occurs when untrusted data is processed as template source or directives rather than template data alone.
 
 ### 13.1. Attack surface
 
-- Email/report template editor.
-- CMS và document generation.
-- User-defined notification.
-- Invoice hoặc PDF rendering.
-- Workflow/rule template.
-- Plugin hoặc extension.
-- Dynamic template loaded from database.
+- Email/report template editors.
+- CMSs and document generation.
+- User-defined notifications.
+- Invoice or PDF rendering.
+- Workflow/rule templates.
+- Plugins or extensions.
+- Dynamic templates loaded from databases.
 
-### 13.2. Template data và template source
+### 13.2. Template data versus template source
 
-Template source nên được kiểm soát bởi developer hoặc author có quyền. Dữ liệu người dùng được truyền qua context variable đã định nghĩa.
+Template source should be controlled by developers or authorized authors. User data is passed through defined context variables.
 
-Không ghép user input thành source rồi compile/render như template. Nếu nghiệp vụ cho phép user tạo template, dùng sandbox với function/object allowlist, giới hạn tài nguyên và không cấp filesystem/network/process access không cần thiết.
+Never concatenate user input into source strings and compile/render them as templates. If business requirements permit user-authored templates, apply a sandbox with function/object allowlists, resource caps, and no unneeded filesystem/network/process access.
 
-### 13.3. Autoescape
+### 13.3. Autoescaping
 
-Autoescape có thể bảo vệ một số output context nhưng không bảo vệ mọi context hoặc mọi template engine. Xác định engine, version, escaping mode và filter. Không tắt autoescape để sửa lỗi hiển thị mà không có đánh giá.
+Autoescaping protects certain output contexts yet does not protect every context or every template engine. Identify engine, version, escaping mode, and filters. Never disable autoescaping to fix display issues without security review.
 
 ### 13.4. Mapping
 
-CWE-1336 phù hợp với special element trong template engine bị diễn giải không đúng. Expression language injection có thể liên quan CWE-917 tùy engine và root cause.
+CWE-1336 fits special elements inside a template engine being interpreted improperly. Expression-language injection may relate to CWE-917 depending on engine and root cause.
 
 ## 14. Expression-language injection — CWE-917
 
-Expression-language injection xảy ra khi input bị đưa vào biểu thức của một engine có thể truy cập object, function hoặc context runtime.
+Expression-language injection occurs when input enters expressions evaluated by an engine capable of accessing runtime objects, functions, or contexts.
 
-Ví dụ môi trường có thể gồm:
-- Java expression language.
-- Spring expression language.
+Examples include:
+- Java Expression Language.
+- Spring Expression Language.
 - Unified Expression Language.
-- Rule engine hoặc workflow expression.
-- BI formula hoặc policy evaluator.
+- Rule engines or workflow expressions.
+- BI formulas or policy evaluators.
 
-Phòng ngừa:
-- Không evaluate expression do user gửi bằng context quyền rộng.
-- Dùng expression grammar giới hạn và parser có type checking.
-- Allowlist property/function có thể truy cập.
-- Không expose application context, filesystem, network hoặc reflection nếu không cần.
-- Giới hạn CPU, memory, recursion và execution time.
-- Version hóa expression và audit người tạo/sửa.
+Prevention:
+- Never evaluate user-submitted expressions in broad-privilege contexts.
+- Use constrained expression grammars and type-checking parsers.
+- Allowlist accessible properties/functions.
+- Never expose application context, filesystem, network, or reflection unnecessarily.
+- Cap CPU, memory, recursion, and execution time.
+- Version expressions and audit creators/editors.
 
-Chọn CWE-917 khi weakness liên quan neutralization trong expression-language statement. Nếu engine tạo template source hoặc code, xem xét CWE-1336 hoặc CWE-94 theo root cause cụ thể.
+Choose CWE-917 when the weakness involves improper neutralization inside an expression-language statement. If the engine compiles template source or code, evaluate CWE-1336 or CWE-94 per exact root cause.
 
-## 15. HTTP header và CRLF injection — CWE-93/CWE-113
+## 15. HTTP header and CRLF injection — CWE-93/CWE-113
 
-CRLF injection xảy ra khi ký tự carriage return/line feed không được xử lý phù hợp và làm thay đổi ranh giới header hoặc line trong protocol.
+CRLF injection occurs when carriage-return/line-feed characters are mishandled, altering header or line boundaries in a protocol.
 
 ### 15.1. Attack surface
 
-- Header response tạo từ user input.
-- Redirect location.
-- Cookie hoặc filename trong Content-Disposition.
+- Response headers built from user input.
+- Redirect locations.
+- Cookies or filenames inside `Content-Disposition`.
 - Proxy/header forwarding.
-- Log format và line-oriented protocol.
-- Email header hoặc message metadata.
+- Log formats and line-oriented protocols.
+- Email headers or message metadata.
 
-### 15.2. Phòng ngừa
+### 15.2. Prevention
 
-- Dùng framework response/header API thay string assembly.
-- Từ chối CR/LF và control character ở giá trị header theo grammar.
-- Validate URL và redirect destination.
-- Không cho client tự đặt security header.
-- Dùng structured logging thay line concatenation.
-- Kiểm tra proxy và framework có normalize header đúng không.
+- Use framework response/header APIs rather than string assembly.
+- Reject CR/LF and control characters in header values per grammar.
+- Validate URLs and redirect destinations.
+- Never allow clients to set security headers directly.
+- Use structured logging rather than line concatenation.
+- Verify proxies and frameworks normalize headers properly.
 
-CWE-93 là mapping cho CRLF sequence nói chung; CWE-113 tập trung vào HTTP header response splitting. Chọn theo sink và observed behavior.
+CWE-93 maps general CRLF sequences; CWE-113 targets HTTP response splitting. Pick based on sink and observed behavior.
 
-## 16. CSV và spreadsheet formula injection — CWE-1236
+## 16. CSV and spreadsheet formula injection — CWE-1236
 
-CSV injection xảy ra khi dữ liệu được export vào CSV và spreadsheet application diễn giải cell như formula thay vì text.
+CSV injection occurs when exported CSV data contains cells interpreted as formulas rather than text by spreadsheet applications.
 
 ### 16.1. Attack surface
 
-- Report export.
-- Download transaction/customer list.
-- Admin audit export.
-- Data warehouse extract.
-- File được mở bằng spreadsheet.
-- Integration gửi CSV cho đối tác.
+- Report exports.
+- Transaction/customer list downloads.
+- Admin audit exports.
+- Data warehouse extracts.
+- Files opened in spreadsheet tools.
+- Integrations sending CSVs to partners.
 
-### 16.2. Phòng ngừa
+### 16.2. Prevention
 
-- Xác định consumer và spreadsheet behavior.
-- Encode/neutralize formula marker theo policy của consumer.
-- Quote field theo CSV grammar; lưu ý quoting CSV không tự vô hiệu hóa formula.
-- Có thể prefix hoặc chuyển cell thành text theo yêu cầu tương thích.
-- Không làm hỏng dữ liệu hợp lệ hoặc tạo false assurance.
-- Kiểm thử bằng spreadsheet consumer được hỗ trợ.
-- Nếu có thể, dùng format có kiểu cell rõ ràng và thiết lập cell type là text.
+- Identify consumers and spreadsheet behavior.
+- Encode/neutralize formula markers per consumer policy.
+- Quote fields per CSV grammar; note that CSV quoting alone does not neutralize formulas.
+- Prefix or convert cells to text as required for compatibility.
+- Avoid corrupting legitimate data or creating false assurance.
+- Test with supported spreadsheet consumers.
+- Where possible, use formats with explicit cell typing and mark cells as text.
 
-CWE-1236 phù hợp với formula element không được neutralize trong CSV. Ghi rõ dữ liệu export, consumer và cách kiểm tra.
+CWE-1236 applies to unneutralized formula elements in CSVs. Document exported data, consumers, and test verification.
 
-## 17. Injection qua interpreter và parser khác
+## 17. Injection across other interpreters and parsers
 
-Không phải mọi injection đều có một CWE chuyên biệt phổ biến. Cần xác định interpreter cụ thể và tìm weakness phù hợp trong catalog.
+Not every injection maps to one common specialized CWE. Identify the exact interpreter and find the matching catalog weakness.
 
-Các context có thể gồm:
+Contexts can include:
 - Search engine query syntax.
-- Regular expression (ReDoS là availability weakness khác, không tự động là injection).
-- Shell-like configuration.
-- Build tool và CI expression.
-- Policy language.
-- URL/redirect parser.
-- Mail header và MIME.
-- Document format hoặc markup processor.
-- Log query và SIEM search.
-- GraphQL filter hoặc custom query DSL.
+- Regular expressions (ReDoS is a distinct availability weakness, not automatically injection).
+- Shell-like configurations.
+- Build tools and CI expressions.
+- Policy languages.
+- URL/redirect parsers.
+- Mail headers and MIME.
+- Document formats or markup processors.
+- Log queries and SIEM searches.
+- GraphQL filters or custom query DSLs.
 
 ### 17.1. Search query injection
 
-Dùng API query builder, giới hạn field/operator và scope. Không nối raw query syntax từ người dùng vào search backend nếu không có parser/allowlist.
+Use query-builder APIs and restrict fields, operators, and scopes. Never concatenate raw user query syntax into search backends without a strict parser/allowlist.
 
-### 17.2. Regular expression
+### 17.2. Regular expressions
 
-Regex do user kiểm soát có thể gây catastrophic backtracking (ReDoS). Đây là vấn đề availability cần đánh giá riêng, không mặc nhiên gán injection CWE. Dùng regex an toàn, timeout, length limit và engine phù hợp.
+User-controlled regexes can trigger catastrophic backtracking (ReDoS). That is an availability flaw requiring separate evaluation rather than blindly assigning an injection CWE. Use safe regexes, timeouts, length caps, and suitable engines.
 
-### 17.3. Build/CI expression
+### 17.3. Build/CI expressions
 
-Pipeline expression có thể truy cập secret, context hoặc command. Không đưa untrusted branch name, commit message hoặc PR metadata vào expression/command không được escape. Tách job untrusted khỏi job có secret.
+Pipeline expressions can access secrets, context, or commands. Never pass untrusted branch names, commit messages, or PR metadata into unescaped expressions/commands. Isolate untrusted jobs from secret-holding jobs.
 
-### 17.4. Custom DSL
+### 17.4. Custom DSLs
 
-Nếu xây DSL, định nghĩa grammar nhỏ, parser chính thức, type system và capability allowlist. Tránh triển khai parser bằng nhiều regex hoặc eval.
+If building a DSL, define a small grammar, formal parser, type system, and capability allowlist. Avoid implementing parsers via chained regexes or `eval`.
 
-## 18. Injection và các weakness liên quan
+## 18. Injection and related weaknesses
 
-Một finding có thể gồm nhiều weakness, nhưng cần phân biệt root cause với hậu quả.
+A finding may involve multiple weaknesses, yet root causes must be separated from consequences.
 
-| Weakness | Quan hệ với injection | Ghi chú |
+| Weakness | Relation to injection | Notes |
 |---|---|---|
-| CWE-20 Input Validation | Có thể là nguyên nhân góp phần | Validation không thay parameterization |
-| CWE-116 Output Encoding/Escaping | Có thể là root cause hoặc control thiếu | Encoding phải đúng context |
-| CWE-74 Injection | Nhóm tổng quát | Dùng khi chưa đủ chi tiết hoặc theo mapping policy |
-| CWE-502 Deserialization of Untrusted Data | Liên quan interpreter/object construction | Phân loại riêng nếu root cause là deserialization |
-| CWE-611 XXE | Parser external entity | Không đồng nhất với XPath injection |
-| CWE-918 SSRF | Server-side request to unintended destination | Thường là weakness riêng; có thể xuất hiện trong flow xử lý URL |
-| CWE-400 Uncontrolled Resource Consumption | Hậu quả/weakness availability | Ví dụ query hoặc regex làm cạn tài nguyên |
-| CWE-862 Missing Authorization | Có thể kết hợp với injection | Injection có thể bypass control; ghi riêng nếu thiếu authorization độc lập |
-| CWE-287 Improper Authentication | Có thể là tác động | Chỉ gán nếu authentication weakness có bằng chứng riêng |
+| CWE-20 Input Validation | May be a contributing cause | Validation does not replace parameterization |
+| CWE-116 Output Encoding/Escaping | May be root cause or missing control | Encoding must fit the exact context |
+| CWE-74 Injection | General category | Use when details are insufficient or per mapping policy |
+| CWE-502 Deserialization of Untrusted Data | Related to interpreters/object construction | Classify separately if deserialization is the root cause |
+| CWE-611 XXE | Parser external entities | Distinct from XPath injection |
+| CWE-918 SSRF | Server-side requests to unintended destinations | Usually a separate weakness; may co-occur in URL flows |
+| CWE-400 Uncontrolled Resource Consumption | Availability impact/weakness | E.g., queries or regexes exhausting resources |
+| CWE-862 Missing Authorization | May combine with injection | Injection may bypass controls; log separately if authz is independently absent |
+| CWE-287 Improper Authentication | May be an impact | Assign only with independent authentication weakness evidence |
 
-### 18.1. Primary và related weakness
+### 18.1. Primary and related weaknesses
 
-Primary CWE mô tả root cause trực tiếp. Related CWE chỉ dùng khi có weakness độc lập hoặc góp phần rõ ràng. Tránh gắn nhiều CWE chỉ để làm finding có vẻ nghiêm trọng.
+The primary CWE describes the direct root cause. Related CWEs are added only for distinct or clearly contributing weaknesses. Avoid stacking CWEs merely to make findings look more severe.
 
-### 18.2. CWE, CVE và CVSS
+### 18.2. CWE, CVE, and CVSS
 
-- CWE phân loại weakness.
-- CVE định danh vulnerability cụ thể trong sản phẩm hoặc phiên bản.
-- CVSS ước lượng severity của vulnerability theo vector và phiên bản chuẩn.
+- CWE classifies weakness types.
+- CVE identifies a specific vulnerability in a product or version.
+- CVSS estimates vulnerability severity per vector and standard version.
 
-Không dùng CWE ID như mã CVE hoặc xem CWE ID là severity score.
+Never treat CWE IDs as CVE IDs or severity scores.
 
-## 19. Root cause phổ biến
+## 19. Common root causes
 
-- Nối chuỗi input vào query hoặc command.
-- Dùng API cho phép raw expression khi có safe API.
-- Không tách data khỏi control.
-- Chọn encoding sai context hoặc encode quá sớm/quá muộn.
-- Validation chỉ kiểm tra blacklist ký tự.
-- Tin dữ liệu từ database hoặc internal service.
-- Không kiểm soát dynamic identifier, sort key hoặc field name.
-- Cho user tạo template/source/expression trong runtime quyền rộng.
-- Tắt autoescape hoặc parser hardening.
-- Dùng shell khi API process trực tiếp đã đủ.
-- Dùng shared service account có quyền quá rộng.
-- Không có regression test cho sink.
-- Không theo dõi library/framework version và security advisory.
+- Concatenating input into queries or commands.
+- Using raw-expression APIs when safe APIs exist.
+- Failing to separate data from control.
+- Choosing wrong-context encoding or encoding too early/late.
+- Validating solely with character blocklists.
+- Trusting data from databases or internal services.
+- Failing to control dynamic identifiers, sort keys, or field names.
+- Letting users supply templates/source/expressions in broad-privilege runtimes.
+- Disabling autoescaping or parser hardening.
+- Invoking shells when direct process APIs suffice.
+- Using overly privileged shared service accounts.
+- Lacking regression tests for sinks.
+- Failing to track library/framework versions and security advisories.
 
-### 19.1. Vì sao blacklist thường thất bại?
+### 19.1. Why blocklists usually fail
 
-Blacklist cố đoán mọi cách input có thể biểu diễn cú pháp nguy hiểm. Khác biệt encoding, Unicode, nested parsing, normalization và parser version khiến danh sách dễ thiếu. Allowlist theo grammar và safe API thường bền vững hơn.
+Blocklists try to guess every way input can express dangerous syntax. Differences in encoding, Unicode, nested parsing, normalization, and parser versions leave blocklists incomplete. Grammar-based allowlists and safe APIs hold up far better.
 
 ### 19.2. Decode/normalize order
 
-Một layer có thể validate trước khi layer khác decode hoặc normalize. Điều này tạo ra khác biệt giữa giá trị được kiểm tra và giá trị được interpreter nhận. Định nghĩa canonicalization rõ ràng và validate ở boundary thích hợp.
+One layer may validate before another layer decodes or normalizes, creating discrepancies between the validated string and what the interpreter receives. Define clear canonicalization and validate at the right boundary.
 
 ### 19.3. Double encoding
 
-Dữ liệu có thể được encode nhiều lần rồi decode ở downstream. Không giả định chuỗi đã escaped sẽ an toàn ở mọi component. Mỗi sink cần nhận representation đúng context.
+Data may be encoded multiple times and decoded downstream. Never assume an escaped string stays safe across all components. Each sink must receive a representation suited to its exact context.
 
-## 20. Phòng ngừa theo nguyên tắc thiết kế
+## 20. Prevention by design principles
 
-### 20.1. Tách data khỏi control
+### 20.1. Separating data from control
 
-Ưu tiên parameterized API, prepared statement, process argument array, AST hoặc structured API. Không tạo source code/query/command bằng string concatenation với input không tin cậy.
+Prefer parameterized APIs, prepared statements, process argument arrays, ASTs, or structured APIs. Never assemble source code/queries/commands via string concatenation with untrusted input.
 
 ### 20.2. Contextual encoding
 
-Encode ngay trước sink và theo đúng grammar: HTML text, HTML attribute, JavaScript, CSS, URL, shell hoặc protocol. Không tái sử dụng encoded value ở context khác.
+Encode immediately prior to the sink according to exact grammar: HTML text, HTML attribute, JavaScript, CSS, URL, shell, or protocol. Never reuse encoded values in a different context.
 
-### 20.3. Allowlist
+### 20.3. Allowlists
 
-Với field, identifier, operation, sort key, template function và destination, định nghĩa tập giá trị được phép. Từ chối giá trị ngoài grammar nghiệp vụ.
+For fields, identifiers, operations, sort keys, template functions, and destinations, define permitted sets. Reject anything outside business grammar.
 
-### 20.4. Schema và type validation
+### 20.4. Schema and type validation
 
-Kiểm tra type, length, range, encoding, nested depth, enum và business rule. Validation giúp giảm input không hợp lệ nhưng không thay safe sink API.
+Verify types, lengths, ranges, encodings, nesting depth, enums, and business rules. Validation cuts down invalid input yet does not replace safe sink APIs.
 
-### 20.5. Safe API
+### 20.5. Safe APIs
 
-Dùng database driver parameter, DOM text API, process API không shell, XML serializer và template data binding. Kiểm tra API thực sự parameterize/encode context đang dùng.
+Use database driver parameters, DOM text APIs, non-shell process APIs, XML serializers, and template data binding. Verify that the API genuinely parameterizes/encodes your target context.
 
 ### 20.6. Least privilege
 
-Database account, process identity, template runtime và service account chỉ có quyền tối thiểu. Nếu injection xảy ra, privilege hạn chế giảm blast radius.
+Database accounts, process identities, template runtimes, and service accounts hold minimum rights. Should injection occur, limited privileges reduce blast radius.
 
 ### 20.7. Defense in depth
 
-Kết hợp validation, safe API, authorization, network restriction, sandbox, monitoring và regression test. Không dựa vào một filter hoặc WAF để thay sửa root cause.
+Combine validation, safe APIs, authorization, network restrictions, sandboxes, monitoring, and regression tests. Never rely on a single filter or WAF in place of fixing root causes.
 
-## 21. Context-specific encoding và escaping
+## 21. Context-specific encoding and escaping
 
-Encoding chỉ có ý nghĩa khi biết output context.
+Encoding makes sense only when the output context is known.
 
-| Context | Hướng xử lý |
+| Context | Handling approach |
 |---|---|
 | SQL value | Parameterized query |
-| SQL identifier | Allowlist mapping; driver-specific identifier API nếu có |
-| Shell argument | Process API với argument array; tránh shell |
-| HTML text | HTML text encoding hoặc textContent |
-| HTML attribute | Attribute encoding và allowlist attribute |
-| JavaScript data | Serialize bằng JSON-safe mechanism; tránh string concatenation |
-| URL component | URL component encoding và destination validation |
-| CSS value | Allowlist property/value; tránh dynamic stylesheet source |
-| LDAP filter | LDAP filter escaping/API theo đúng grammar |
-| XPath | Variable binding hoặc safe query API |
-| Template | Template source tin cậy, data binding và sandbox |
-| HTTP header | Framework API và validation theo header grammar |
-| CSV | CSV quoting cộng formula neutralization theo consumer |
+| SQL identifier | Allowlist mapping; driver-specific identifier API if supported |
+| Shell argument | Process API with argument array; avoid shells |
+| HTML text | HTML text encoding or `textContent` |
+| HTML attribute | Attribute encoding and attribute allowlist |
+| JavaScript data | Serialize via JSON-safe mechanism; avoid string concatenation |
+| URL component | URL component encoding and destination validation |
+| CSS value | Property/value allowlist; avoid dynamic stylesheet source |
+| LDAP filter | Grammar-accurate LDAP filter escaping/API |
+| XPath | Variable binding or safe query API |
+| Template | Trusted template source, data binding, and sandbox |
+| HTTP header | Framework API and validation per header grammar |
+| CSV | CSV quoting plus formula neutralization per consumer |
 
-### 21.1. Encode tại điểm sử dụng
+### 21.1. Encode at point of use
 
-Không encode mọi input ngay khi nhận. Một giá trị có thể được lưu làm data rồi dùng trong nhiều context. Encode tại output sink phù hợp và giữ canonical data tách biệt.
+Never pre-encode every input upon receipt. One value may be stored as raw data and rendered across multiple contexts. Encode at the exact output sink and keep canonical data separate.
 
-### 21.2. Không dùng HTML escaping cho SQL hoặc shell
+### 21.2. Never use HTML escaping for SQL or shells
 
-Encoding không chuyển từ context này sang context khác. HTML entity không làm SQL parameter an toàn; shell quoting không bảo vệ HTML.
+Encoding does not transfer across contexts. HTML entities do not make SQL parameters safe; shell quoting does not protect HTML.
 
-### 21.3. Sanitization có giới hạn
+### 21.3. Sanitization has limits
 
-Sanitizer cần xác định grammar, allowed construct và consumer. HTML sanitizer không phải sanitizer cho JavaScript, CSS, SQL hoặc template source.
+Sanitizers require defined grammars, allowed constructs, and consumers. An HTML sanitizer is not a sanitizer for JavaScript, CSS, SQL, or template sources.
 
-## 22. Kiểm soát authorization và blast radius
+## 22. Controlling authorization and blast radius
 
-Injection thường tận dụng quyền của ứng dụng. Vì vậy, phòng ngừa cần gắn với access control.
+Injection often leverages application privileges. Therefore, prevention ties closely to access control.
 
-- Database role chỉ truy cập schema/table cần thiết.
-- Query tenant-scoped ở server side.
-- Service process không chạy root nếu không cần.
-- Shell/process tool không có quyền ghi toàn filesystem.
-- Template engine không có filesystem/network capability không cần thiết.
-- Egress allowlist cho workload.
-- Secret được cấp riêng và short-lived khi phù hợp.
-- Export và bulk read cần scope, quota và audit.
-- Error response không tiết lộ query, path hoặc secret.
+- Database roles access only required schemas/tables.
+- Queries enforce tenant scoping server-side.
+- Service processes run non-root whenever possible.
+- Shell/process tools lack write access across the entire filesystem.
+- Template engines lack unneeded filesystem/network capabilities.
+- Egress allowlists constrain workloads.
+- Secrets are scoped per workload and short-lived where appropriate.
+- Exports and bulk reads enforce scope, quotas, and audits.
+- Error responses never disclose queries, paths, or secrets.
 
-### 22.1. Database privilege
+### 22.1. Database privileges
 
-Tách role đọc, ghi, migration và admin. Runtime application không cần quyền CREATE USER, DROP DATABASE hoặc quản trị toàn instance nếu nghiệp vụ không yêu cầu.
+Separate read, write, migration, and admin roles. Runtime applications do not need `CREATE USER`, `DROP DATABASE`, or instance-wide admin rights unless business needs demand them.
 
 ### 22.2. Process isolation
 
-Chạy process trong container/user riêng, giới hạn filesystem, syscall, network và resource theo platform. Sandbox là lớp giảm tác động, không thay loại bỏ injection.
+Run processes in dedicated containers/users, restricting filesystems, syscalls, networks, and resources per platform. Sandboxing limits impact rather than replacing injection removal.
 
-### 22.3. Authorization trước và sau query
+### 22.3. Authorization before and after queries
 
-Kiểm tra quyền trước khi thực hiện action; query cũng phải ràng buộc resource/tenant đúng. Không dựa vào việc user đã đăng nhập hoặc biết object ID.
+Check permissions before performing actions; queries must also bind resources/tenants accurately. Never rely solely on a user being logged in or knowing an object ID.
 
-## 23. Error handling và observability
+## 23. Error handling and observability
 
-Error có thể tiết lộ query, command, template, filesystem path, schema hoặc library version. Logging cũng có thể tạo thêm sink injection.
+Errors can expose queries, commands, templates, filesystem paths, schemas, or library versions. Logging itself can also create additional injection sinks.
 
-### 23.1. Client response
+### 23.1. Client responses
 
-Trả thông báo chung và correlation ID. Không trả stack trace, SQL text, command line, template source hoặc internal path cho client.
+Return generic messages and correlation IDs. Never return stack traces, SQL text, command lines, template source, or internal paths to clients.
 
-### 23.2. Internal log
+### 23.2. Internal logs
 
-Ghi component, operation, result, principal, resource và correlation ID. Redact input nhạy cảm và không log raw secret.
+Log component, operation, outcome, principal, resource, and correlation ID. Redact sensitive inputs and never log raw secrets.
 
 ### 23.3. Log injection
 
-Input có CR/LF hoặc control character có thể làm sai cấu trúc log. Dùng structured logging và encode field theo log format; đây là context khác với HTTP header injection.
+Inputs containing CR/LF or control characters can corrupt log structure. Use structured logging and encode fields for the log format; this is a distinct context from HTTP header injection.
 
-### 23.4. Alert
+### 23.4. Alerts
 
-Theo dõi lỗi parser/query bất thường, query syntax error, process spawn không mong đợi, template compilation error, egress bất thường và repeated validation failure.
+Monitor anomalous parser/query errors, query syntax errors, unexpected process spawns, template compilation errors, abnormal egress, and repeated validation failures.
 
-### 23.5. WAF và runtime protection
+### 23.5. WAF and runtime protection
 
-WAF/IAST/RASP có thể phát hiện một số pattern hoặc execution path nhưng có false positive/negative. Dùng làm defense-in-depth và kiểm tra coverage; remediation vẫn cần sửa source/sink.
+WAF/IAST/RASP can catch certain patterns or execution paths yet suffer false positives/negatives. Use them as defense-in-depth and verify coverage; remediation still requires fixing source/sink paths.
 
-## 24. Static analysis, taint analysis và code review
+## 24. Static analysis, taint analysis, and code review
 
-Static Application Security Testing (SAST) có thể tìm source-to-sink path và API nguy hiểm. Taint analysis theo dõi dữ liệu từ source qua transformation tới sink.
+Static Application Security Testing (SAST) finds source-to-sink paths and dangerous APIs. Taint analysis tracks untrusted data from sources through transformations to sinks.
 
-### 24.1. Taint source
+### 24.1. Taint sources
 
-- Request parameter/header/cookie/body.
-- File upload và archive metadata.
-- Queue/event payload.
-- Environment/configuration có thể bị attacker kiểm soát.
-- Database field có nguồn gốc không tin cậy.
-- External API response.
+- Request parameters/headers/cookies/bodies.
+- File uploads and archive metadata.
+- Queue/event payloads.
+- Attacker-controllable environment/configuration settings.
+- Database fields of untrusted origin.
+- External API responses.
 - User-generated content.
 
-### 24.2. Taint sink
+### 24.2. Taint sinks
 
 - SQL query execution.
 - Shell/process execution.
-- eval/script engine.
+- `eval`/script engines.
 - HTML/DOM insertion.
-- Template compile/render với source không tin cậy.
-- LDAP/XPath/search query.
-- HTTP header/redirect.
-- CSV export.
+- Template compilation/rendering with untrusted sources.
+- LDAP/XPath/search queries.
+- HTTP headers/redirects.
+- CSV exports.
 
-### 24.3. Sanitizer và safe transformation
+### 24.3. Sanitizers and safe transformations
 
-Cần hiểu tool nhận diện sanitizer nào và context nào. Một sanitizer cho HTML text không nên được cấu hình là safe cho JavaScript hoặc SQL.
+Verify which sanitizers and contexts the tool recognizes. A sanitizer for HTML text must never be marked safe for JavaScript or SQL.
 
 ### 24.4. Code review
 
-Review call site, wrapper, framework helper và downstream API. Abstraction có tên safe không bảo đảm implementation thực sự an toàn; xem parameter binding và escaping behavior.
+Inspect call sites, wrappers, framework helpers, and downstream APIs. An abstraction named "safe" does not prove its implementation actually is; inspect parameter binding and escaping behavior.
 
-### 24.5. False positive/negative
+### 24.5. False positives/negatives
 
-- False positive: tool không nhận ra parameterization hoặc data không thể kiểm soát.
-- False negative: source qua queue/database, custom wrapper hoặc dynamic call không được model.
-- Xác minh bằng code path và test; ghi lý do suppress và reviewer.
+- False positives: tools miss parameterization or uncontrollable data.
+- False negatives: sources passing through queues/databases, custom wrappers, or dynamic calls left unmodeled.
+- Verify via code paths and tests; document suppression rationale and reviewers.
 
-## 25. Dynamic testing và verification
+## 25. Dynamic testing and verification
 
-Dynamic Application Security Testing (DAST) và kiểm thử integration giúp xác nhận behavior tại runtime. Chỉ thử trong lab, staging hoặc target được phê duyệt.
+Dynamic Application Security Testing (DAST) and integration testing confirm runtime behavior. Test strictly in labs, staging, or approved targets.
 
-### 25.1. Chuẩn bị
+### 25.1. Preparation
 
-- Scope host, endpoint, account và thời gian.
-- Principal test và data fixture.
-- Backup/rollback cho dữ liệu test.
-- Rate limit và request cap.
-- Logging và người liên hệ.
-- Không dùng secret hoặc dữ liệu khách hàng thật làm payload.
+- Scope hosts, endpoints, accounts, and testing windows.
+- Test principals and synthetic data fixtures.
+- Backups/rollbacks for test data.
+- Rate limits and request caps.
+- Logging and points of contact.
+- Never use real secrets or customer data as payloads.
 
-### 25.2. Test case
+### 25.2. Test cases
 
-- Input hợp lệ vẫn hoạt động.
-- Input có ký tự đặc biệt được xử lý như data.
-- Query structure không thay đổi theo input.
-- Process launcher không gọi shell hoặc executable ngoài allowlist.
-- Template input không được compile như source.
-- HTML output không tạo executable markup.
-- LDAP/XPath/NoSQL query giữ cấu trúc dự kiến.
-- Header không chấp nhận control character trái policy.
-- CSV được mở trong spreadsheet theo kiểu text phù hợp.
-- Error không tiết lộ implementation detail.
+- Valid inputs continue working properly.
+- Inputs with special characters are treated strictly as data.
+- Query structures do not change based on input.
+- Process launchers never invoke shells or executables outside allowlists.
+- Template inputs are never compiled as source.
+- HTML outputs produce no executable markup.
+- LDAP/XPath/NoSQL queries preserve intended structures.
+- Headers reject control characters violating policy.
+- CSVs open safely as text in supported spreadsheets.
+- Errors never disclose implementation details.
 
 ### 25.3. Regression
 
-Mỗi finding đã sửa cần test tái hiện root cause và test input hợp lệ. Kiểm tra mọi code path sử dụng cùng wrapper hoặc helper.
+Each fixed finding needs tests reproducing the root cause alongside valid input tests. Check all code paths sharing the same wrapper or helper.
 
 ### 25.4. Fuzzing
 
-Fuzz input parser và boundary với giới hạn tài nguyên. Theo dõi crash, timeout, parser divergence và unexpected execution. Fuzzing cần có isolation và corpus không chứa dữ liệu thật.
+Fuzz input parsers and boundaries under resource caps. Watch for crashes, timeouts, parser divergence, and unexpected execution. Fuzzing requires isolation and corpora free of real data.
 
 ## 26. Common weakness mapping matrix
 
-Bảng dưới đây giúp chọn CWE khởi đầu. Mapping cuối cùng phải dựa trên evidence, version catalog và root cause.
+The table below gives starting points for CWE selection. Final mappings must rest on evidence, catalog version, and root cause.
 
-| Injection family | CWE mapping gợi ý | Sink cần chứng minh | Control chính |
+| Injection family | Suggested CWE mapping | Sink to prove | Primary control |
 |---|---|---|---|
-| Generic injection | CWE-74 | Downstream interpreter | Tách data/control |
+| Generic injection | CWE-74 | Downstream interpreter | Separate data/control |
 | Command construction | CWE-77 | Command parser | Safe process API |
-| OS command | CWE-78 | Shell/OS command | No shell, args riêng |
+| OS command | CWE-78 | Shell/OS command | No shell, separate args |
 | Cross-site scripting | CWE-79 | Browser HTML/JS context | Contextual encoding, safe DOM |
 | SQL injection | CWE-89 | SQL execution | Parameterized query |
 | LDAP injection | CWE-90 | LDAP filter/DN | LDAP-safe API/escaping |
 | CRLF injection | CWE-93 | Line/header parser | Reject control chars, structured API |
-| HTTP response splitting | CWE-113 | HTTP response header | Header API, validation |
-| Code injection | CWE-94 | Runtime code generation | Không sinh code từ input |
-| Eval injection | CWE-95 | Dynamic evaluation | Không eval, restricted DSL |
+| HTTP response splitting | CWE-113 | HTTP response headers | Header API, validation |
+| Code injection | CWE-94 | Runtime code generation | Do not generate code from input |
+| Eval injection | CWE-95 | Dynamic evaluation | Avoid eval, restricted DSL |
 | Output encoding weakness | CWE-116 | Output context | Contextual encoding |
 | XPath injection | CWE-643 | XPath evaluator | Variable binding |
 | Expression-language injection | CWE-917 | EL interpreter | Restricted expression API |
@@ -883,107 +883,107 @@ Bảng dưới đây giúp chọn CWE khởi đầu. Mapping cuối cùng phải
 | CSV formula injection | CWE-1236 | Spreadsheet formula parser | Formula neutralization |
 | Template injection | CWE-1336 | Template engine | Trusted source, data binding |
 
-### 26.1. Ví dụ mapping
+### 26.1. Mapping examples
 
-**Finding A:** API nhận email và ghép trực tiếp vào SQL WHERE clause. Sink là SQL execution; primary CWE là CWE-89.
+**Finding A:** An API accepts an email and concatenates it straight into a SQL `WHERE` clause. The sink is SQL execution; primary CWE is CWE-89.
 
-**Finding B:** Worker ghép filename vào shell command rồi gọi process. Sink là OS command interpreter; primary CWE là CWE-78, có thể ghi CWE-77 theo taxonomy của tổ chức.
+**Finding B:** A worker splices a filename into a shell command and spawns a process. The sink is an OS command interpreter; primary CWE is CWE-78, or CWE-77 per organizational taxonomy.
 
-**Finding C:** Comment được lưu rồi đưa vào HTML bằng raw HTML insertion. Sink là browser HTML parser; primary CWE là CWE-79.
+**Finding C:** Comments are stored and rendered via raw HTML insertion. The sink is the browser HTML parser; primary CWE is CWE-79.
 
-**Finding D:** User có thể sửa template source được server render trong runtime. Sink là template engine; xem CWE-1336 hoặc CWE-917 theo engine và root cause.
+**Finding D:** Users can edit template source rendered server-side at runtime. The sink is a template engine; evaluate CWE-1336 or CWE-917 depending on engine and root cause.
 
-**Finding E:** Export report chứa cell value được spreadsheet diễn giải như formula. Sink là spreadsheet consumer; xem CWE-1236.
+**Finding E:** Report exports contain cell values interpreted as formulas by spreadsheets. The sink is the spreadsheet consumer; evaluate CWE-1236.
 
-### 26.2. Tránh over-mapping
+### 26.2. Avoiding over-mapping
 
-Một input có thể đi qua nhiều sink nhưng mỗi finding cần mô tả cụ thể. Không gán tất cả CWE injection cho một lỗi nếu chưa có evidence tương ứng.
+One input may flow to multiple sinks, yet each finding requires specific description. Never attach every injection CWE to one bug without corresponding evidence.
 
 ## 27. Risk prioritization
 
-Severity không chỉ phụ thuộc loại injection. Đánh giá theo khả năng khai thác, quyền cần có, exposure, impact và blast radius.
+Severity depends on more than injection type. Evaluate exploitability, required privileges, exposure, impact, and blast radius.
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 |---|---|
-| Reachability | Sink có thể được gọi từ network hoặc user nào? |
-| Controllability | Attacker kiểm soát được bao nhiêu phần input? |
-| Interpreter | Sink có thực thi code/command hay chỉ parse data? |
-| Privilege | Process/database identity có quyền gì? |
-| Data sensitivity | Dữ liệu nào có thể bị đọc hoặc sửa? |
-| Scope | Một tenant hay nhiều tenant? |
-| Network | Có thể truy cập hệ thống nội bộ không? |
-| Persistence | Có thể lưu payload để kích hoạt sau không? |
-| Detectability | Có audit và alert đủ không? |
-| Compensating controls | Có sandbox, allowlist hoặc isolation không? |
+| Reachability | Which networks or users can invoke the sink? |
+| Controllability | How much of the input can attackers control? |
+| Interpreter | Does the sink execute code/commands or only parse data? |
+| Privilege | What permissions does the process/database identity hold? |
+| Data sensitivity | Which data can be read or altered? |
+| Scope | Single tenant or multi-tenant? |
+| Network | Can internal systems be reached? |
+| Persistence | Can payloads be stored to trigger later? |
+| Detectability | Are audits and alerts adequate? |
+| Compensating controls | Do sandboxes, allowlists, or isolation exist? |
 
-### 27.1. Context quan trọng
+### 27.1. Context matters
 
-SQL injection trên endpoint nội bộ có thể vẫn nghiêm trọng nếu process có quyền đọc dữ liệu nhiều tenant. XSS trong admin console có thể có tác động cao nếu người dùng privileged mở nội dung attacker-controlled.
+SQL injection on an internal endpoint can still be critical if the process holds read rights across multiple tenants. XSS in an admin console can carry high impact if privileged users view attacker-controlled content.
 
-### 27.2. Không đánh giá chỉ theo payload
+### 27.2. Do not judge solely by payloads
 
-Một chuỗi test không tạo tác động không chứng minh sink an toàn. Cần xem grammar, path, identity và behavior của interpreter.
+A benign test string failing to trigger impact does not prove the sink is safe. Inspect grammar, paths, identities, and interpreter behavior.
 
 ## 28. Remediation workflow
 
-### Bước 1: Xác nhận root cause
+### Step 1: Confirm root cause
 
-Xác định source, transformation, sink, interpreter và CWE. Ghi code path và version.
+Identify source, transformation, sink, interpreter, and CWE. Record code paths and versions.
 
-### Bước 2: Chọn control gốc
+### Step 2: Select root control
 
-- SQL: parameterized query.
-- Command: process API với argument array và shell disabled.
-- XSS: contextual output encoding, safe DOM API và sanitizer phù hợp.
-- LDAP/XPath: variable binding hoặc API escape theo grammar.
-- NoSQL: query object do server xây dựng.
-- Template/EL: source tin cậy, data binding và sandbox.
-- HTTP header: framework API và validation.
-- CSV: formula neutralization theo consumer.
+- SQL: parameterized queries.
+- Command: process APIs with argument arrays and shell disabled.
+- XSS: contextual output encoding, safe DOM APIs, and suitable sanitizers.
+- LDAP/XPath: variable binding or grammar-accurate escaping APIs.
+- NoSQL: server-built query objects.
+- Template/EL: trusted sources, data binding, and sandboxes.
+- HTTP headers: framework APIs and validation.
+- CSV: formula neutralization matched to consumers.
 
-### Bước 3: Giảm quyền và exposure
+### Step 3: Reduce privileges and exposure
 
-Thu hẹp database role, process identity, filesystem, network egress, template capability và data access.
+Narrow database roles, process identities, filesystems, network egress, template capabilities, and data access.
 
-### Bước 4: Xử lý các bản sao và downstream
+### Step 4: Handle persisted copies and downstream consumers
 
-Nếu payload đã được lưu, tìm record, event, cache, log, export và report có thể kích hoạt khi được đọc/render. Làm sạch hoặc xóa theo retention và incident policy.
+If payloads were stored, locate records, events, caches, logs, exports, and reports that could trigger when read/rendered. Clean or delete per retention and incident policies.
 
-### Bước 5: Thêm regression test
+### Step 5: Add regression tests
 
-Test cả input độc hại giả lập và input hợp lệ. Test wrapper dùng chung và downstream consumer.
+Test both simulated malicious inputs and valid inputs. Test shared wrappers and downstream consumers.
 
-### Bước 6: Deploy và xác minh
+### Step 6: Deploy and verify
 
-Theo dõi error rate, latency, query behavior, process spawn, output encoding và security alert. Xác nhận remediation trên đúng version đang chạy.
+Monitor error rates, latency, query behavior, process spawns, output encoding, and security alerts. Confirm remediation on the exact running version.
 
-### Bước 7: Cập nhật mapping và inventory
+### Step 7: Update mappings and inventory
 
-Ghi CWE, root cause, affected flow, owner, fix version, test evidence và residual risk.
+Record CWE, root cause, affected flows, owner, fix version, test evidence, and residual risk.
 
-## 29. Ví dụ thực tế: API tìm kiếm sản phẩm
+## 29. Real-world example: product search API
 
-Một API nhận từ client các trường searchTerm, sortBy và pageSize. Backend dùng database query và trả kết quả cho frontend.
+An API receives `searchTerm`, `sortBy`, and `pageSize` from clients. The backend queries a database and returns results to the frontend.
 
-Đánh giá:
-1. **Source:** JSON body từ browser.
-2. **Identity:** user đã đăng nhập; tenant được lấy từ token đã xác minh.
-3. **Validation:** searchTerm có type/length limit; pageSize có range; sortBy thuộc allowlist.
-4. **Sink:** database query được tạo bằng prepared statement hoặc query builder parameterized.
-5. **Dynamic identifier:** sortBy được map sang column cố định; không nối raw string.
-6. **Authorization:** query có tenant scope phía server và chỉ trả field user được phép.
-7. **Output:** response DTO không serialize toàn bộ database entity.
-8. **Browser:** frontend hiển thị product name bằng text API; không đưa vào raw HTML.
-9. **Logging:** log query ID và duration, không ghi raw payload hoặc secret.
-10. **Test:** fixture kiểm tra input có dấu nháy, ký tự đặc biệt, length vượt giới hạn và sort key không allowlist.
-11. **CWE mapping:** nếu SQL grammar có thể bị input thay đổi, ghi CWE-89; nếu response HTML có thể bị thực thi, đánh giá riêng CWE-79.
-12. **Monitoring:** cảnh báo query error bất thường, bulk read và request vượt rate.
+Assessment:
+1. **Source:** JSON body from browser.
+2. **Identity:** authenticated user; tenant derived from verified token.
+3. **Validation:** `searchTerm` has type/length caps; `pageSize` is range-checked; `sortBy` matches an allowlist.
+4. **Sink:** database query constructed via prepared statements or parameterized query builders.
+5. **Dynamic identifier:** `sortBy` maps to fixed column names; never raw string concatenation.
+6. **Authorization:** query enforces server-side tenant scoping and returns only permitted fields.
+7. **Output:** response DTO does not serialize raw database entities.
+8. **Browser:** frontend renders product names via text APIs, never raw HTML.
+9. **Logging:** log query ID and duration; never log raw payloads or secrets.
+10. **Testing:** fixtures test inputs containing quotes, special characters, oversized lengths, and non-allowlisted sort keys.
+11. **CWE mapping:** if SQL grammar can be altered by input, record CWE-89; if HTML responses can execute script, assess CWE-79 separately.
+12. **Monitoring:** alert on unusual query errors, bulk reads, and rate limit breaches.
 
-Kết quả mong muốn là input chỉ cung cấp giá trị được phép, không điều khiển query structure hoặc browser parsing.
+The expected result is that input supplies only permitted values without controlling query structure or browser parsing.
 
-## 30. Ví dụ code phòng ngừa theo context
+## 30. Preventive code examples by context
 
-### 30.1. SQL parameter
+### 30.1. SQL parameters
 
 ~~~python
 cursor.execute(
@@ -992,7 +992,7 @@ cursor.execute(
 )
 ~~~
 
-Placeholder và cú pháp phụ thuộc database driver. Không format string để tạo SQL value.
+Placeholder syntax depends on the database driver. Never string-format SQL values.
 
 ### 30.2. Process invocation
 
@@ -1007,7 +1007,7 @@ subprocess.run(
 )
 ~~~
 
-Executable cố định, argument tách riêng và timeout hữu hạn. Vẫn cần validate input_file, quyền file và option parsing của tool.
+Fixed executable, separated arguments, and finite timeout. Still validate `input_file`, file permissions, and the tool's option parsing.
 
 ### 30.3. Browser text output
 
@@ -1016,9 +1016,9 @@ const output = document.querySelector("#message");
 output.textContent = messageFromServer;
 ~~~
 
-Dữ liệu được hiển thị như text. Nếu cần rich HTML, dùng sanitizer đã được đánh giá và allowlist rõ ràng.
+Data renders strictly as text. If rich HTML is required, use an evaluated sanitizer with an explicit allowlist.
 
-### 30.4. Dynamic sort key
+### 30.4. Dynamic sort keys
 
 ~~~python
 SORT_COLUMNS = {
@@ -1034,170 +1034,169 @@ if column is None:
 query = "SELECT id FROM orders ORDER BY " + column
 ~~~
 
-Identifier được chọn từ mapping cố định. Giá trị sort direction cũng cần allowlist riêng; parameter binding thường chỉ dành cho value, không thay identifier.
+Identifiers come from a fixed mapping. Sort directions require a separate allowlist as well; parameter binding typically covers values, not identifiers.
 
-## 31. Quy trình kiểm thử injection có kiểm soát
+## 31. Controlled injection testing process
 
-### Bước 1: Scope
+### Step 1: Scope
 
-Ghi asset, endpoint, source, sink, environment, account test, thời gian, request cap và hành động được phép. Không kiểm tra hệ thống ngoài phạm vi.
+Record assets, endpoints, sources, sinks, environments, test accounts, windows, request caps, and allowed actions. Never test out-of-scope systems.
 
-### Bước 2: Data fixture
+### Step 2: Data fixtures
 
-Dùng dữ liệu tổng hợp và canary value. Không đưa credential, PII hoặc customer data thật vào payload.
+Use synthetic data and canary values. Never put real credentials, PII, or customer data inside payloads.
 
-### Bước 3: Source mapping
+### Step 3: Source mapping
 
-Ghi nơi input được nhận và principal có thể điều khiển. Theo dõi input qua API, queue, database và background job.
+Record where inputs enter and which principals control them. Trace inputs across APIs, queues, databases, and background jobs.
 
-### Bước 4: Sink mapping
+### Step 4: Sink mapping
 
-Xác định interpreter và API chính xác. Ghi framework, driver, parser và version.
+Identify exact interpreters and APIs. Record frameworks, drivers, parsers, and versions.
 
-### Bước 5: Safe behavior test
+### Step 5: Safe behavior tests
 
-Xác nhận input được xử lý như data và không thay đổi grammar. Không cần thực thi command hoặc truy cập dữ liệu thật để chứng minh control.
+Confirm inputs are handled as data without altering grammar. You do not need to execute commands or access real data to prove lack of controls.
 
-### Bước 6: Authorization test
+### Step 6: Authorization tests
 
-Dùng principal test để xác minh query và process chỉ truy cập resource trong scope.
+Use test principals to verify queries and processes access only in-scope resources.
 
-### Bước 7: Error/log review
+### Step 7: Error/log review
 
-Xác minh response không tiết lộ query/command và log không chứa payload nhạy cảm. Kiểm tra log format không bị thay đổi bởi control character.
+Verify responses do not leak queries/commands and logs omit sensitive payloads. Verify log structure cannot be altered by control characters.
 
-### Bước 8: Regression
+### Step 8: Regression
 
-Sau remediation, chạy test positive và negative trên đúng code path và version.
+Post-remediation, run positive and negative tests against exact code paths and versions.
 
-### Bước 9: Evidence
+### Step 9: Evidence
 
-Lưu request fixture đã redact, trace ID, code location, CWE mapping, test result và fix version. Không lưu payload có thể gây hại hoặc secret thật trong ticket.
+Retain redacted request fixtures, trace IDs, code locations, CWE mappings, test results, and fix versions. Never save harmful payloads or real secrets inside tickets.
 
-## 32. Monitoring và detection
+## 32. Monitoring and detection
 
-Monitoring giúp phát hiện attempted injection, khai thác thành công hoặc lỗi cấu hình.
+Monitoring helps detect attempted injection, successful exploitation, or misconfigurations.
 
-### 32.1. Tín hiệu cần theo dõi
+### 32.1. Signals to monitor
 
-- Database syntax error hoặc query pattern bất thường.
-- Process spawn không nằm trong baseline.
-- Command tool chạy với argument hoặc path lạ.
-- Template compilation/evaluation error.
-- Parser error tăng đột biến.
-- HTML output có sanitizer failure.
-- LDAP/XPath/NoSQL query error bất thường.
-- HTTP header rejection hoặc CRLF validation failure.
-- CSV export bất thường hoặc file bị cảnh báo bởi endpoint protection.
-- Bulk read, export hoặc egress tăng.
-- Repeated request từ cùng principal/IP hoặc endpoint.
+- Database syntax errors or anomalous query patterns.
+- Process spawns outside baselines.
+- Command tools invoked with unusual arguments or paths.
+- Template compilation/evaluation errors.
+- Spikes in parser errors.
+- HTML output sanitizer failures.
+- Unusual LDAP/XPath/NoSQL query errors.
+- HTTP header rejections or CRLF validation failures.
+- Unusual CSV exports or files flagged by endpoint protection.
+- Spikes in bulk reads, exports, or egress.
+- Repeated requests from the same principal/IP or targeting the same endpoint.
 
-### 32.2. Không ghi raw payload vào alert
+### 32.2. Never log raw payloads in alerts
 
-Ghi event type, source field, sink, principal, request ID, outcome và CWE candidate. Redact input và secret; lưu evidence nhạy cảm trong hệ thống có access control nếu cần.
+Log event type, source field, sink, principal, request ID, outcome, and candidate CWE. Redact inputs and secrets; store sensitive evidence in access-controlled systems when needed.
 
-### 32.3. Detection không thay prevention
+### 32.3. Detection does not replace prevention
 
-WAF hoặc signature có thể bỏ sót encoding, parser difference và business logic. Dùng detection để bổ sung cho safe API và code fix.
+WAFs or signatures can miss encodings, parser quirks, and business logic. Use detection to complement safe APIs and code fixes.
 
-## 33. Incident response khi injection bị khai thác
+## 33. Incident response when injection is exploited
 
-Khi có bằng chứng injection dẫn tới truy cập hoặc thực thi trái phép:
+When evidence shows injection led to unauthorized access or execution:
 
-### Bước 1: Xác định phạm vi
+### Step 1: Determine scope
 
-Ghi application, endpoint/job, source, sink, principal, thời gian, version, data store và downstream dependency.
+Record applications, endpoints/jobs, sources, sinks, principals, timeframes, versions, data stores, and downstream dependencies.
 
-### Bước 2: Bảo toàn evidence
+### Step 2: Preserve evidence
 
-Thu thập request metadata đã redact, application/database audit, process event, network flow, trace ID và deployment history. Bảo vệ evidence khỏi bị sửa/xóa.
+Collect redacted request metadata, application/database audits, process events, network flows, trace IDs, and deployment history. Protect evidence from tampering/deletion.
 
-### Bước 3: Containment
+### Step 3: Containment
 
-Theo incident commander:
-- Tạm dừng endpoint/job bị ảnh hưởng nếu cần.
-- Thu hẹp hoặc thu hồi credential có thể bị lạm dụng.
-- Chặn egress hoặc process capability ngoài yêu cầu.
-- Cô lập workload nghi bị compromise.
-- Tắt integration hoặc feature có sink nguy hiểm theo change/incident procedure.
-- Bảo toàn log và bản sao cần điều tra.
+Per incident commander:
+- Pause affected endpoints/jobs if needed.
+- Narrow or revoke potentially abused credentials.
+- Block unneeded egress or process capabilities.
+- Isolate suspected compromised workloads.
+- Disable integrations or features with dangerous sinks per change/incident procedures.
+- Preserve logs and copies needed for investigation.
 
-### Bước 4: Xác định tác động
+### Step 4: Assess impact
 
-Kiểm tra dữ liệu bị đọc/sửa/xóa, command/process được chạy, tenant/resource bị ảnh hưởng và secret có thể bị truy cập. Không suy luận toàn bộ impact chỉ từ một request.
+Check which data was read/altered/deleted, which commands/processes executed, affected tenants/resources, and potentially exposed secrets. Never infer total impact from one request alone.
 
-### Bước 5: Khắc phục
+### Step 5: Remediate
 
-Sửa source-to-sink path, thay bằng safe API, parameterize, contextual encode, thu hẹp quyền và xử lý persisted payload/bản sao theo policy.
+Fix source-to-sink paths, adopt safe APIs, parameterize, apply contextual encoding, narrow privileges, and handle persisted payloads/copies per policy.
 
-### Bước 6: Phục hồi
+### Step 6: Recover
 
-Deploy fix đã review, rotate credential nghi bị lộ, xác minh data integrity, authorization và monitoring. Theo dõi regression và downstream.
+Deploy reviewed fixes, rotate potentially exposed credentials, verify data integrity, authorization, and monitoring. Monitor for regressions and downstream effects.
 
-### Bước 7: Rút kinh nghiệm
+### Step 7: Lessons learned
 
-Cập nhật CWE mapping, DFD, test suite, secure coding guideline, dependency inventory và owner remediation.
+Update CWE mappings, DFDs, test suites, secure coding guidelines, dependency inventories, and remediation owners.
 
-## 34. Checklist rà soát injection
+## 34. Injection review checklist
 
-- [ ] Đã inventory source, transformation, trust boundary và sink.
-- [ ] Đã xác định interpreter và grammar tại từng sink.
-- [ ] Dữ liệu từ user, queue, database và third party được coi là untrusted khi phù hợp.
-- [ ] SQL value dùng parameterized query/prepared statement.
-- [ ] Dynamic SQL identifier được chọn từ allowlist.
-- [ ] ORM raw query và stored procedure được review.
-- [ ] Process invocation tránh shell và truyền argument riêng.
-- [ ] Executable path, PATH, working directory và process identity được kiểm soát.
-- [ ] Không dùng eval hoặc dynamic code với input không tin cậy.
-- [ ] Template source được kiểm soát; user data được bind riêng.
-- [ ] Expression engine có function/object allowlist và resource limit.
-- [ ] LDAP filter/DN dùng API hoặc escaping đúng grammar.
-- [ ] XPath dùng variable binding hoặc safe API.
-- [ ] XML parser hardening và XXE được đánh giá riêng.
-- [ ] NoSQL query được server xây từ schema/allowlist.
-- [ ] HTML/DOM output dùng contextual encoding hoặc safe DOM API.
-- [ ] Rich HTML được sanitizer với allowlist và policy rõ.
-- [ ] HTTP header/redirect từ input được validate theo grammar.
-- [ ] CSV export xử lý formula marker theo consumer.
-- [ ] Log dùng structured format và control character được xử lý.
-- [ ] Error response không tiết lộ query, command, template hoặc path.
-- [ ] Database/process/template identity theo least privilege.
-- [ ] Tenant và object authorization được enforce phía server.
-- [ ] Egress, filesystem và process capability được giới hạn.
-- [ ] SAST/taint analysis và code review bao phủ source-to-sink.
-- [ ] DAST/fuzz test dùng fixture và scope được phê duyệt.
-- [ ] Mỗi finding có primary CWE và related CWE có bằng chứng.
-- [ ] Regression test được thêm cho từng root cause.
-- [ ] Monitoring phát hiện parser/query/process behavior bất thường.
-- [ ] Incident response và evidence handling được xác định.
+- [ ] Sources, transformations, trust boundaries, and sinks are inventoried.
+- [ ] Interpreters and grammars at every sink are identified.
+- [ ] Data from users, queues, databases, and third parties is treated as untrusted appropriately.
+- [ ] SQL values use parameterized queries/prepared statements.
+- [ ] Dynamic SQL identifiers are selected from allowlists.
+- [ ] ORM raw queries and stored procedures are reviewed.
+- [ ] Process invocations avoid shells and pass arguments separately.
+- [ ] Executable paths, `PATH`, working directories, and process identities are controlled.
+- [ ] `eval` or dynamic code execution is never used with untrusted input.
+- [ ] Template sources are controlled; user data binds separately.
+- [ ] Expression engines enforce function/object allowlists and resource limits.
+- [ ] LDAP filters/DNs use safe APIs or grammar-accurate escaping.
+- [ ] XPath uses variable binding or safe APIs.
+- [ ] XML parser hardening and XXE are evaluated separately.
+- [ ] NoSQL queries are constructed server-side from schemas/allowlists.
+- [ ] HTML/DOM output uses contextual encoding or safe DOM APIs.
+- [ ] Rich HTML uses sanitizers with explicit allowlists and policies.
+- [ ] Input-derived HTTP headers/redirects are validated against grammar.
+- [ ] CSV exports neutralize formula markers per consumer.
+- [ ] Logs use structured formats and handle control characters.
+- [ ] Error responses never disclose queries, commands, templates, or paths.
+- [ ] Database/process/template identities follow least privilege.
+- [ ] Tenant and object authorization are enforced server-side.
+- [ ] Egress, filesystems, and process capabilities are restricted.
+- [ ] SAST/taint analysis and code reviews cover source-to-sink paths.
+- [ ] DAST/fuzz tests use approved fixtures and scope.
+- [ ] Each finding has an evidence-backed primary CWE and related CWEs.
+- [ ] Regression tests are added per root cause.
+- [ ] Monitoring detects anomalous parser/query/process behaviors.
+- [ ] Incident response and evidence handling are defined.
 
-## 35. Kết luận
+## 35. Conclusion
 
-Injection xuất hiện khi dữ liệu không tin cậy có thể thay đổi cú pháp hoặc hành vi của một interpreter phía sau. Để mapping chính xác, cần theo dõi source qua transformation và trust boundary tới sink, xác định grammar bị tác động, rồi chọn CWE cụ thể nhất có evidence. CWE-74 là nhóm tổng quát; SQL, OS command, XSS, LDAP, XPath, expression, template, CRLF và CSV có weakness chuyên biệt.
+Injection occurs when untrusted data can alter the syntax or behavior of a downstream interpreter. Accurate mapping requires tracing sources through transformations and trust boundaries to sinks, identifying affected grammars, and selecting the most specific evidence-backed CWE. CWE-74 covers the general family; SQL, OS commands, XSS, LDAP, XPath, expressions, templates, CRLF, and CSV have specialized weaknesses.
 
-Biện pháp bền vững là tách data khỏi control bằng parameterized query, safe process API, template data binding, contextual output encoding và parser/query API phù hợp. Allowlist và schema validation bổ sung cho safe API; least privilege, isolation, egress control và monitoring giảm blast radius. Mỗi finding cần ghi root cause, primary CWE, impact, remediation và regression test. Kiểm thử bằng fixture trong scope giúp xác minh behavior mà không phơi bày dữ liệu hoặc gây tác động lên production.
+Durable prevention separates data from control via parameterized queries, safe process APIs, template data binding, contextual output encoding, and appropriate parser/query APIs. Allowlists and schema validation reinforce safe APIs; least privilege, isolation, egress controls, and monitoring shrink blast radius. Each finding should document root cause, primary CWE, impact, remediation, and regression tests. Scoped testing with fixtures verifies behavior without exposing data or disrupting production.
 
-## Thuật ngữ cần nhớ
+## Key terms to remember
 
-- **Injection:** lỗi khiến dữ liệu không tin cậy bị diễn giải thành cú pháp hoặc lệnh.
-- **Source:** điểm dữ liệu đi vào hệ thống.
-- **Sink:** API hoặc interpreter tiêu thụ dữ liệu.
-- **Taint analysis:** theo dõi dữ liệu không tin cậy từ source tới sink.
-- **CWE:** Common Weakness Enumeration, hệ thống phân loại điểm yếu.
-- **CVE:** Common Vulnerabilities and Exposures, mã định danh vulnerability cụ thể.
-- **Parameterized query:** truy vấn tách câu lệnh khỏi giá trị đầu vào.
-- **Contextual encoding:** encode theo đúng grammar của output context.
-- **SQL injection:** input thay đổi cấu trúc SQL query.
-- **OS command injection:** input thay đổi command được OS interpreter xử lý.
-- **XSS:** dữ liệu được browser diễn giải thành nội dung có thể thực thi.
-- **LDAP injection:** input thay đổi LDAP filter hoặc DN.
-- **NoSQL injection:** input thay đổi query logic của data store.
-- **XPath injection:** input thay đổi XPath expression.
-- **Template injection:** input bị diễn giải như template source/directive.
-- **Expression-language injection:** input bị đánh giá như expression có thể truy cập runtime context.
-- **CRLF injection:** control character làm thay đổi ranh giới line/header.
-- **CSV injection:** spreadsheet diễn giải cell data như formula.
-- **XXE:** XML parser xử lý external entity ngoài policy.
-- **SSRF:** server gửi request tới destination không được phép.
-- **Least privilege:** chỉ cấp quyền tối thiểu cần thiết.
-
+- **Injection:** a flaw causing untrusted data to be interpreted as syntax or commands.
+- **Source:** point where data enters the system.
+- **Sink:** API or interpreter consuming the data.
+- **Taint analysis:** tracking untrusted data from source to sink.
+- **CWE:** Common Weakness Enumeration, a weakness classification system.
+- **CVE:** Common Vulnerabilities and Exposures, identifiers for specific vulnerabilities.
+- **Parameterized query:** query separating statements from input values.
+- **Contextual encoding:** encoding tailored to the grammar of the output context.
+- **SQL injection:** input altering SQL query structure.
+- **OS command injection:** input altering commands processed by OS interpreters.
+- **XSS:** data interpreted by browsers as executable content.
+- **LDAP injection:** input altering LDAP filters or DNs.
+- **NoSQL injection:** input altering data store query logic.
+- **XPath injection:** input altering XPath expressions.
+- **Template injection:** input interpreted as template source/directives.
+- **Expression-language injection:** input evaluated as expressions capable of accessing runtime context.
+- **CRLF injection:** control characters altering line/header boundaries.
+- **CSV injection:** spreadsheets interpreting cell data as formulas.
+- **XXE:** XML parser resolving external entities outside policy.
+- **SSRF:** server sending requests to unauthorized destinations.
+- **Least privilege:** granting strictly minimum required permissions.

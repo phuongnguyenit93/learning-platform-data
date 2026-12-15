@@ -1,624 +1,624 @@
-# Phân biệt MFA, 2FA và xác minh hai bước
+# Distinguishing MFA, 2FA, and Two-Step Verification
 
-Một dịch vụ yêu cầu nhập mật khẩu rồi điền mã gửi qua email. Dịch vụ khác yêu cầu mật khẩu và mã từ ứng dụng xác thực. Một dịch vụ nữa cho đăng nhập bằng passkey: người dùng chỉ chạm cảm biến vân tay một lần. Cả ba đều có thể được mô tả trong quảng cáo là “bảo mật hai lớp”, nhưng **chúng không nhất thiết cung cấp cùng số yếu tố xác thực hoặc cùng mức chống tấn công**.
+One service prompts you to enter a password and then fill in a code sent via email. Another service requires a password and a code from an authenticator app. Yet another service lets you sign in with a passkey: the user just touches a fingerprint sensor once. All three may be described in marketing as "two-layer security," yet **they do not necessarily provide the same number of authentication factors or the same resistance to attack**.
 
-Trong an toàn thông tin, cần phân biệt **MFA (Multi-Factor Authentication, xác thực đa yếu tố)**, **2FA (Two-Factor Authentication, xác thực hai yếu tố)** và **2SV (Two-Step Verification, xác minh hai bước)** bằng *bằng chứng xác thực thực sự được kiểm tra*, thay vì đếm màn hình, số lần bấm hoặc số mã được nhập. Bài học thuộc chương **Nền tảng xác thực đa yếu tố** của mô-đun `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION`; phạm vi là bảo mật và xác thực nói chung, không gắn với ngôn ngữ lập trình, framework hay một nhà cung cấp cụ thể.
+In information security, one must distinguish **MFA (Multi-Factor Authentication)**, **2FA (Two-Factor Authentication)**, and **2SV (Two-Step Verification)** by the *authentication evidence actually verified*, rather than counting screens, clicks, or codes entered. This lesson belongs to the **Multi-Factor Authentication Fundamentals** chapter of the `SECURITY_AUTHENTICATION_MULTI_FACTOR_AUTHENTICATION` module; the scope is general security and authentication, independent of any specific programming language, framework, or vendor.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Định nghĩa chính xác MFA, 2FA và xác minh hai bước; giải thích quan hệ giữa chúng.
-- Phân loại bằng chứng xác thực theo **điều bạn biết**, **điều bạn sở hữu/kiểm soát** và **đặc điểm sinh trắc học của bạn**.
-- Xác định vì sao hai mật khẩu, mật khẩu cộng câu hỏi bí mật hay mật khẩu cộng mã email **không tự động chứng minh** có hai yếu tố độc lập.
-- Giải thích vai trò của OTP, ứng dụng xác thực, SMS, thông báo đẩy, khóa bảo mật và passkey.
-- Phân biệt **có MFA** với **chống phishing**, **không dùng mật khẩu** và **đã xác minh danh tính**.
-- Đánh giá nguy cơ từ cùng thiết bị, mất yếu tố, phương thức dự phòng và khôi phục tài khoản.
-- Áp dụng một bộ câu hỏi thực tế để phân loại và lựa chọn giải pháp xác thực thích hợp.
+- Accurately define MFA, 2FA, and two-step verification, and explain the relationships among them.
+- Classify authentication evidence into **something you know**, **something you have/control**, and **something you are (your biometric characteristics)**.
+- Explain why two passwords, a password plus a security question, or a password plus an email code **do not automatically prove** two independent factors.
+- Explain the roles of OTPs, authenticator apps, SMS, push notifications, security keys, and passkeys.
+- Distinguish **having MFA** from **phishing resistance**, **passwordless**, and **identity proofing**.
+- Assess risks from shared devices, factor loss, backup methods, and account recovery.
+- Apply a practical set of questions to classify and select an appropriate authentication solution.
 
-## 1. Bắt đầu từ bài toán: mật khẩu bị lộ
+## 1. Starting from the Problem: Exposed Passwords
 
-Trong xác thực bằng mật khẩu đơn thuần, hệ thống kiểm tra một bằng chứng: người đăng nhập biết hoặc có được mật khẩu hợp lệ. Khi mật khẩu bị lộ qua phishing, tái sử dụng, rò rỉ cơ sở dữ liệu hoặc phần mềm độc hại, kẻ tấn công có thể thử đăng nhập với chính bằng chứng ấy.
+In password-only authentication, the system checks a single piece of evidence: the person signing in knows or has obtained a valid password. When a password is exposed via phishing, reuse, a database breach, or malware, an attacker can attempt to sign in using that exact same evidence.
 
-MFA đặt thêm một hoặc nhiều **yếu tố thuộc loại khác** vào quyết định xác thực. Ví dụ người dùng biết mật khẩu nhưng cũng phải chứng minh đang kiểm soát một thiết bị xác thực đã đăng ký. Khi đó, chỉ có mật khẩu chưa đủ để hoàn tất đăng nhập.
+MFA introduces one or more **factors of a different category** into the authentication decision. For instance, the user knows a password but must also prove control of a registered authentication device. In that case, having only the password is no longer sufficient to complete sign-in.
 
 ```mermaid
 flowchart LR
-    A["Người dùng yêu cầu đăng nhập"] --> B["Kiểm tra mật khẩu"]
-    B --> C{"Mật khẩu hợp lệ?"}
-    C -->|Không| X["Từ chối"]
-    C -->|Có| D["Kiểm tra yếu tố sở hữu đã đăng ký"]
-    D --> E{"Bằng chứng thứ hai hợp lệ?"}
-    E -->|Không| X
-    E -->|Có| F["Tạo phiên đăng nhập theo chính sách"]
+    A["User requests sign-in"] --> B["Verify password"]
+    B --> C{"Password valid?"}
+    C -->|No| X["Deny"]
+    C -->|Yes| D["Verify registered possession factor"]
+    D --> E{"Second piece of evidence valid?"}
+    E -->|No| X
+    E -->|Yes| F["Create login session per policy"]
 ```
 
-Sơ đồ minh họa **mật khẩu + yếu tố sở hữu**, một trường hợp 2FA. Đây không phải mẫu bắt buộc cho mọi hệ thống MFA: một trình xác thực mật mã nhiều yếu tố như passkey có xác minh người dùng có thể tạo bằng chứng phù hợp mà không cần một bước nhập mật khẩu tách biệt.
+The diagram illustrates **password + possession factor**, an example of 2FA. This is not the mandatory pattern for every MFA system: a multi-factor cryptographic authenticator such as a passkey with user verification can produce suitable evidence without a separate password entry step.
 
-MFA giúp giảm nguy cơ bị truy cập chỉ bằng mật khẩu bị đánh cắp. Tuy nhiên, MFA **không tuyệt đối**: phishing theo thời gian thực, chiếm phiên sau đăng nhập, phần mềm độc hại trên thiết bị hoặc lạm dụng quy trình khôi phục vẫn có thể dẫn tới truy cập trái phép. Muốn đánh giá đúng, cần xem loại yếu tố, cách xác minh và mô hình tấn công.
+MFA helps reduce the risk of unauthorized access using only a stolen password. However, MFA is **not absolute**: real-time phishing, post-login session hijacking, on-device malware, or abuse of recovery workflows can still lead to unauthorized access. To evaluate properly, one must examine factor categories, verification mechanisms, and threat models.
 
-## 2. Ba khái niệm cốt lõi
+## 2. Three Core Concepts
 
-| Thuật ngữ | Tiêu chí định nghĩa | Ví dụ rõ ràng | Điểm cần tránh nhầm |
+| Term | Defining Criteria | Clear Example | Point to Avoid Confusing |
 | --- | --- | --- | --- |
-| **MFA – Xác thực đa yếu tố** | Sử dụng **ít nhất hai loại yếu tố xác thực khác nhau**, theo cơ chế đủ tin cậy | Mật khẩu + khóa bảo mật đã đăng ký | Không phải cứ hỏi hai thông tin là MFA |
-| **2FA – Xác thực hai yếu tố** | Một trường hợp của MFA, sử dụng **hai loại yếu tố** | Mật khẩu + mã TOTP từ ứng dụng xác thực | 2FA là tập con của MFA |
-| **2SV – Xác minh hai bước** | Quá trình yêu cầu **hai bước/challenge** để xác minh người dùng; tên gọi thiên về luồng tương tác | Nhập mật khẩu, rồi nhập câu trả lời cho câu hỏi bí mật | Hai bước có thể thuộc cùng một loại yếu tố |
+| **MFA – Multi-Factor Authentication** | Uses **at least two different authentication factor types**, under a sufficiently trustworthy mechanism | Password + registered security key | Simply asking for two pieces of info is not MFA |
+| **2FA – Two-Factor Authentication** | A specific case of MFA using **two factor types** | Password + TOTP code from authenticator app | 2FA is a subset of MFA |
+| **2SV – Two-Step Verification** | A process requiring **two steps/challenges** to verify the user; the term focuses on the interaction flow | Entering password, then entering answer to a security question | Two steps can belong to the same factor type |
 
-**Quan hệ quan trọng:**
+**Key relationships:**
 
-- **Mọi 2FA đúng nghĩa đều là MFA.** Hai là một trường hợp của “từ hai trở lên”.
-- **Không phải mọi MFA đều có đúng hai yếu tố.** Một cơ chế có thể yêu cầu ba loại yếu tố hoặc thay đổi tập yếu tố theo chính sách.
-- **Không phải mọi 2SV đều là 2FA.** Hai bước vẫn có thể chỉ kiểm tra hai thông tin cùng loại.
-- **Một 2SV có thể đồng thời là 2FA/MFA** nếu các bước thật sự chứng minh những yếu tố thuộc các loại khác nhau.
-- **MFA không bắt buộc có hai màn hình.** Một trình xác thực mật mã đa yếu tố có thể kết hợp việc kiểm soát khóa/thiết bị với xác minh PIN hoặc sinh trắc học ngay trên thiết bị trong cùng một thao tác.
+- **Every true 2FA is MFA.** Two is a specific case of "two or more."
+- **Not every MFA has exactly two factors.** A mechanism may require three factor types or vary the required factor set by policy.
+- **Not every 2SV is 2FA.** Two steps may still check two pieces of information of the same category.
+- **A 2SV flow can simultaneously be 2FA/MFA** if the steps genuinely prove factors from different categories.
+- **MFA does not require two screens.** A multi-factor cryptographic authenticator can combine control of a key/device with PIN or biometric verification right on the device in a single interaction.
 
 ```mermaid
 flowchart TD
-    MFA["MFA: ít nhất hai loại yếu tố khác nhau"] --> TWO["2FA: đúng hai loại yếu tố"]
-    MFA --> MORE["Có thể có hơn hai loại yếu tố"]
-    SV["2SV: hai bước xác minh trong giao diện hoặc quy trình"] --> BOTH["Có thể là 2FA nếu hai bước kiểm tra các loại yếu tố khác nhau"]
-    SV --> ONLY["Có thể chỉ là nhiều bước cùng một loại yếu tố"]
+    MFA["MFA: at least two different factor types"] --> TWO["2FA: exactly two factor types"]
+    MFA --> MORE["Can have more than two factor types"]
+    SV["2SV: two verification steps in UI or workflow"] --> BOTH["Can be 2FA if both steps check different factor types"]
+    SV --> ONLY["May simply be multiple steps of the same factor type"]
 ```
 
-Đây là cách **phân biệt về mặt khái niệm**. Trong tài liệu thương mại, một số nhà cung cấp dùng “two-step verification”, “two-factor authentication” hay “MFA” gần như thay thế nhau. Khi đánh giá sản phẩm, đừng kết luận dựa trên nhãn; hãy hỏi **hệ thống thực sự yêu cầu loại bằng chứng nào và ràng buộc chúng ra sao**.
+This is the **conceptual distinction**. In commercial documentation, some vendors use "two-step verification," "two-factor authentication," and "MFA" almost interchangeably. When evaluating a product, do not judge by the label; ask **which categories of evidence the system actually requires and how they are bound**.
 
-## 3. “Yếu tố xác thực” được phân loại như thế nào?
+## 3. How Are "Authentication Factors" Classified?
 
-Một yếu tố xác thực là bằng chứng thuộc một **nhóm thuộc tính khác nhau** được dùng để xác nhận người đang yêu cầu truy cập. Ba nhóm cơ bản được sử dụng rộng rãi:
+An authentication factor is evidence belonging to a **distinct attribute category** used to confirm who is requesting access. Three fundamental categories are widely used:
 
-| Loại yếu tố | Câu hỏi | Ví dụ | Rủi ro điển hình |
+| Factor Type | Question | Examples | Typical Risks |
 | --- | --- | --- | --- |
-| **Kiến thức (knowledge)** – *something you know* | Bạn biết gì? | Mật khẩu, PIN, mật khẩu của khóa bảo mật, câu trả lời bí mật | Bị đoán, lộ, ghi lại, dùng lại, phishing |
-| **Sở hữu/kiểm soát (possession)** – *something you have* | Bạn kiểm soát vật hoặc trình xác thực nào? | Khóa bảo mật vật lý, thiết bị giữ khóa riêng, ứng dụng TOTP đã đăng ký, token phần cứng | Mất thiết bị, sao chép/chuyển secret, SIM swap, thiết bị bị xâm phạm |
-| **Đặc điểm gắn với con người (inherence)** – *something you are* | Đặc điểm sinh trắc của bạn là gì? | Vân tay, khuôn mặt, mống mắt theo hệ thống nhận dạng có kiểm soát | Giả mạo, sai số, dữ liệu sinh trắc khó thay thế, cảm biến/thiết bị bị tấn công |
+| **Knowledge** – *something you know* | What do you know? | Password, PIN, security key PIN, secret answer | Guessed, leaked, recorded, reused, phished |
+| **Possession** – *something you have* | What physical object or authenticator do you control? | Physical security key, device holding private key, registered TOTP app, hardware token | Device loss, secret copying/transfer, SIM swap, compromised device |
+| **Inherence** – *something you are* | What is your biometric trait? | Fingerprint, face, iris under a controlled recognition system | Spoofing, error rates, hard-to-replace biometric data, sensor/device attacks |
 
-Ba loại này không đồng nghĩa ba thiết bị hoặc ba thao tác.
+These three categories do not mean three devices or three actions.
 
-**Ví dụ:** mật khẩu và PIN đều thuộc nhóm **kiến thức**. Việc nhập chúng trên hai màn hình không tự biến chúng thành hai loại yếu tố. Ngược lại, mật khẩu và khóa FIDO2 đã đăng ký thuộc hai loại **kiến thức + sở hữu**, dù cả hai được sử dụng trong cùng một trình duyệt.
+**Example:** a password and a PIN both belong to **knowledge**. Entering them on two screens does not turn them into two factor types. Conversely, a password and a registered FIDO2 key belong to two types—**knowledge + possession**—even if both are used in the same browser.
 
-### 3.1. Một mã OTP thuộc yếu tố nào?
+### 3.1. Which Factor Does an OTP Code Belong To?
 
-“OTP” (*one-time password*, mã dùng một lần) mô tả **đặc điểm của mã**, không tự nói lên loại yếu tố xác thực.
+"OTP" (*one-time password*) describes a **characteristic of the code**, not the authentication factor category itself.
 
-- **TOTP trong ứng dụng xác thực:** thường là cách chứng minh quyền kiểm soát một trình xác thực đã đăng ký và giữ bí mật tạo mã, tức yếu tố sở hữu. Nếu secret bị sao chép sang nơi khác, độ bảo đảm về quyền kiểm soát thiết bị giảm.
-- **Mã SMS:** thường được xem là bằng chứng kiểm soát thuê bao/thiết bị nhận tin và có thể tạo yếu tố thứ hai với mật khẩu; tuy nhiên có rủi ro SIM swap, chuyển số, hạ tầng viễn thông và lừa đảo lấy mã.
-- **Mã email:** chứng minh một mức độ truy cập vào hộp thư/kênh email. **Không mặc nhiên** chứng minh một yếu tố sở hữu độc lập với mật khẩu của tài khoản đang bảo vệ. Cần đánh giá cách email account được bảo vệ, có dùng chung mật khẩu/phiên hay không và chính sách của hệ thống.
-- **Mã gửi qua một phiên đã xác thực trên cùng dịch vụ:** có thể chỉ là một challenge phụ, không thêm yếu tố độc lập nếu người có được phiên đó cũng nhận được mã.
+- **TOTP in an authenticator app:** usually proves control of a registered authenticator holding the code-generating secret—i.e., a possession factor. If the secret is copied elsewhere, assurance of device control drops.
+- **SMS code:** usually treated as evidence of controlling the receiving subscription/device and can form a second factor with a password; however, it carries risks of SIM swapping, number porting, telecom infrastructure, and social engineering for codes.
+- **Email code:** proves some degree of access to a mailbox/email channel. It **does not automatically** prove a possession factor independent of the protected account's password. One must evaluate how the email account is protected, whether passwords/sessions are shared, and the system policy.
+- **Code sent via an already-authenticated session on the same service:** may just be a secondary challenge, adding no independent factor if whoever holds that session also receives the code.
 
-Nói ngắn gọn: **đừng phân loại chỉ từ chữ “mã”**; hãy phân loại theo bí mật, thiết bị hoặc cơ chế kiểm soát đứng phía sau mã.
+In short: **do not classify merely from the word "code"**; classify by the secret, device, or control mechanism behind the code.
 
-### 3.2. Vị trí, hành vi và CAPTCHA có phải yếu tố MFA?
+### 3.2. Are Location, Behavior, and CAPTCHA MFA Factors?
 
-Địa chỉ IP, vị trí địa lý, thời gian đăng nhập, mẫu thao tác chuột, độ tin cậy thiết bị và điểm rủi ro thường là **tín hiệu ngữ cảnh hoặc rủi ro**. Chúng có thể giúp yêu cầu thêm xác thực (*step-up*), nhưng không tự động trở thành một trong ba nhóm yếu tố xác thực cổ điển chỉ vì hệ thống sử dụng chúng.
+IP address, geolocation, login time, mouse movement patterns, device trust, and risk scores are typically **contextual or risk signals**. They can help trigger additional authentication (*step-up*), but do not automatically become one of the three classic authentication factor categories just because the system uses them.
 
-CAPTCHA chủ yếu giúp phân biệt tương tác tự động với con người; nó **không chứng minh một người cụ thể sở hữu yếu tố xác thực độc lập**. “Mật khẩu + CAPTCHA” thường không được coi là 2FA.
+CAPTCHA primarily helps distinguish automated interaction from humans; it **does not prove a specific person possesses an independent authentication factor**. "Password + CAPTCHA" is generally not considered 2FA.
 
-### 3.3. “Độc lập” nghĩa là gì?
+### 3.3. What Does "Independent" Mean?
 
-Độc lập có hai lớp:
+Independence has two layers:
 
-1. **Khác loại yếu tố:** ví dụ kiến thức kết hợp sở hữu, không phải hai mật khẩu.
-2. **Khó bị một sự cố duy nhất làm mất cả hai:** ví dụ không để mọi bí mật và quy trình khôi phục đều bị chiếm qua cùng một tài khoản email không bảo vệ.
+1. **Different factor categories:** e.g., knowledge combined with possession, not two passwords.
+2. **Hard to lose both in a single incident:** e.g., not allowing all secrets and recovery flows to be taken over through the same unprotected email account.
 
-Hai yếu tố có thể **khác loại trên lý thuyết** nhưng có rủi ro chung nếu cùng thiết bị chứa mật khẩu đã lưu và TOTP secret. Cấu hình đó vẫn có thể được gọi là 2FA về mặt phân loại, nhưng nếu thiết bị hoặc tài khoản đồng bộ bị chiếm, mức bảo vệ thực tế thấp hơn mô hình tách biệt.
+Two factors may be **theoretically distinct in category** yet share common risk if the same device stores both saved passwords and TOTP secrets. That setup may still be labeled 2FA categorically, yet if the device or sync account is compromised, practical protection is lower than in a separated model.
 
-Vì vậy, **khác loại là điều kiện nhận diện MFA, còn tính độc lập vận hành là vấn đề đánh giá độ mạnh và rủi ro**.
+Thus, **distinct categories define MFA, while operational independence is a matter of evaluating strength and risk**.
 
-## 4. 2FA và MFA: khác nhau ở phạm vi, không phải hai công nghệ đối lập
+## 4. 2FA and MFA: Differing in Scope, Not Opposing Technologies
 
-Nếu một dịch vụ yêu cầu **mật khẩu + khóa bảo mật**, nó có hai loại yếu tố:
-
-```text
-Mật khẩu        → điều bạn biết
-Khóa bảo mật    → điều bạn sở hữu
-Kết quả         → 2FA, đồng thời là MFA
-```
-
-Nếu một chính sách thực sự yêu cầu **mật khẩu + khóa bảo mật + đối chiếu sinh trắc học riêng biệt**, có thể có ba loại yếu tố:
+If a service requires **password + security key**, it has two factor types:
 
 ```text
-Mật khẩu        → kiến thức
-Khóa            → sở hữu
-Sinh trắc       → đặc điểm cá nhân
-Kết quả         → MFA với ba loại yếu tố, không chỉ 2FA
+Password        → something you know
+Security key    → something you have
+Result          → 2FA, and also MFA
 ```
 
-Nhưng cần kiểm tra xem đối chiếu sinh trắc trong ví dụ có **tham gia quyết định xác thực** hay chỉ mở khóa giao diện. Nếu thao tác “quét mặt” chỉ mở ứng dụng lưu sẵn mật khẩu, máy chủ có thể vẫn chỉ nhận bằng chứng mật khẩu. Đếm một thao tác nhìn thấy bằng mắt không đủ để xác định số yếu tố.
-
-### Một hiểu lầm về cụm “MFA mạnh hơn 2FA”
-
-Không chính xác nếu chỉ so sánh tên. **2FA đã là MFA**. Hơn nữa, một cơ chế 2FA chống phishing sử dụng khóa bảo mật hoặc passkey có thể chống một số tấn công tốt hơn một luồng có ba challenge nhưng đều dễ bị lừa lấy hoặc chuyển tiếp.
-
-Đánh giá sức mạnh phải xét:
-
-- Các loại yếu tố và mức độc lập.
-- Bằng chứng mật mã có **ràng buộc với nguồn gốc dịch vụ (origin)** không.
-- Khả năng chống phishing, replay và chuyển tiếp mã.
-- Cách đăng ký, thay đổi, mất và khôi phục yếu tố.
-- Khả năng chiếm thiết bị, chiếm phiên hoặc lừa bộ phận hỗ trợ.
-- Các điều kiện giới hạn như quyền truy cập của người dùng và nhu cầu tiếp cận.
-
-**Mục tiêu là khả năng chống các nguy cơ thực tế**, không phải tối đa hóa số ô nhập mã.
-
-## 5. Xác minh hai bước (2SV) khác ở đâu?
-
-“Hai bước” mô tả **trải nghiệm hoặc trình tự xác minh**. Có thể có hai màn hình, hai câu hỏi hoặc một thao tác kiểm tra tiếp theo. Nhưng một bước không mặc nhiên tương ứng với một loại yếu tố riêng.
-
-### Ví dụ A: mật khẩu rồi câu hỏi bí mật
+If a policy truly requires **password + security key + separate biometric matching**, it can have three factor types:
 
 ```text
-Bước 1: Nhập mật khẩu                 → kiến thức
-Bước 2: Tên trường tiểu học đầu tiên → kiến thức
-
-Hai bước: Có
-Hai loại yếu tố: Không
-Phân loại: 2SV, không phải 2FA theo định nghĩa yếu tố
+Password        → knowledge
+Key             → possession
+Biometrics      → inherence
+Result          → MFA with three factor types, not merely 2FA
 ```
 
-Câu hỏi bí mật còn có nguy cơ bị đoán, tra cứu thông tin cá nhân hoặc lộ chung với dữ liệu tài khoản. Việc hỏi thêm câu trả lời bí mật có thể tăng chút độ khó trong một số tình huống, nhưng không tương đương yếu tố sở hữu hay sinh trắc.
+However, check whether the biometric check in the example **participates in the authentication decision** or merely unlocks the UI. If "face scan" only unlocks an app pre-filling a saved password, the server may still only receive password evidence. Counting visible actions is not enough to determine the number of factors.
 
-### Ví dụ B: mật khẩu rồi TOTP từ ứng dụng đã đăng ký
+### A Misconception About "MFA Is Stronger Than 2FA"
+
+Incorrect if comparing names alone. **2FA is already MFA**. Moreover, a phishing-resistant 2FA mechanism using a security key or passkey can resist certain attacks better than a flow with three challenges that can all be phished or relayed.
+
+Strength evaluation must examine:
+
+- Factor categories and degree of independence.
+- Whether cryptographic evidence is **bound to the service origin**.
+- Resistance to phishing, replay, and code relay.
+- How factors are enrolled, changed, lost, and recovered.
+- Risks of device compromise, session hijacking, or social engineering support staff.
+- Constraints such as user access rights and accessibility needs.
+
+**The goal is resilience against real threats**, not maximizing the number of code input boxes.
+
+## 5. Where Does Two-Step Verification (2SV) Differ?
+
+"Two-step" describes the **user experience or verification sequence**. There may be two screens, two questions, or a follow-up verification prompt. Yet one step does not inherently correspond to a distinct factor category.
+
+### Example A: Password Followed by Security Question
 
 ```text
-Bước 1: Mật khẩu            → kiến thức
-Bước 2: Mã TOTP             → sở hữu/kiểm soát trình xác thực
+Step 1: Enter password                   → knowledge
+Step 2: Name of first elementary school  → knowledge
 
-Hai bước: Có
-Hai loại yếu tố: Có, theo thiết kế thông thường
-Phân loại: 2FA, MFA, đồng thời có thể được gọi là 2SV
+Two steps: Yes
+Two factor types: No
+Classification: 2SV, not 2FA by factor definition
 ```
 
-TOTP bổ sung yếu tố nhưng mã vẫn có thể bị phishing và sử dụng ngay khi còn hiệu lực. Nó không mặc nhiên chống phishing như cơ chế ràng buộc theo tên miền/origin.
+Security questions also risk being guessed, looked up via personal info, or leaked alongside account data. Asking an extra secret answer may slightly raise difficulty in limited cases, but is not equivalent to a possession or biometric factor.
 
-### Ví dụ C: mật khẩu rồi mã email
+### Example B: Password Followed by TOTP from a Registered App
 
 ```text
-Bước 1: Mật khẩu tài khoản A
-Bước 2: Mã gửi đến hộp thư B
+Step 1: Password            → knowledge
+Step 2: TOTP code           → possession/control of authenticator
 
-Hai bước: Có
-Hai loại yếu tố độc lập: Chưa thể kết luận chỉ từ mô tả
+Two steps: Yes
+Two factor types: Yes, under typical design
+Classification: 2FA, MFA, and can also be called 2SV
 ```
 
-Vì sao? Hộp thư B có thể đăng nhập bằng cùng mật khẩu, đã lưu phiên trên cùng thiết bị bị chiếm hoặc được khôi phục qua tài khoản A. Như vậy mã email có thể không đại diện cho bằng chứng sở hữu độc lập theo chính sách bảo đảm mong muốn. Nó vẫn có thể là bước xác minh bổ sung có ích cho một số luồng, nhưng **không nên quảng bá chắc chắn là 2FA mạnh chỉ vì hệ thống gửi một mã**.
+TOTP adds a factor, yet codes can still be phished and used immediately while valid. It is not inherently phishing-resistant like origin-bound mechanisms.
 
-### Ví dụ D: passkey có xác minh người dùng
-
-Một dịch vụ cho phép đăng nhập bằng passkey, yêu cầu người dùng xác minh trên thiết bị bằng vân tay hoặc PIN. Trình xác thực sử dụng khóa mật mã đã đăng ký và xác minh người dùng cục bộ để cho phép sử dụng khóa.
+### Example C: Password Followed by Email Code
 
 ```text
-Giao diện có thể chỉ có một lần chạm/xác nhận.
-Bằng chứng có thể kết hợp sở hữu/kiểm soát khóa + xác minh người dùng.
-Kết luận: có thể đạt tính chất MFA mà không có hai màn hình tách biệt.
+Step 1: Account A password
+Step 2: Code sent to mailbox B
+
+Two steps: Yes
+Two independent factor types: Cannot conclude from description alone
 ```
 
-Chú ý: không phải mọi cách dùng passkey hoặc WebAuthn đều có cùng mức bảo đảm. Nếu **user verification** bị bỏ qua, nếu thiết bị/khóa được chia sẻ hoặc nếu chính sách đồng bộ/khôi phục yếu, phải phân tích cơ chế cụ thể trước khi kết luận mức xác thực. Các hệ thống dùng *multi-factor cryptographic authenticator* có thể chứng minh nhiều yếu tố trong một luồng.
+Why? Mailbox B might use the same password, have an active session on the same compromised device, or be recoverable through account A. Hence an email code may not represent independent possession evidence under the desired assurance policy. It can still be a useful supplemental check in some flows, yet **should not be marketed definitively as strong 2FA just because the system sends a code**.
 
-## 6. Bảng phân loại các tình huống thường gặp
+### Example D: Passkey with User Verification
 
-Bảng dưới phân loại theo **cách thiết kế điển hình**; kết luận cuối cùng phải kiểm tra cấu hình và luồng thực tế.
+A service allows passkey login, requiring on-device verification via fingerprint or PIN. The authenticator uses the registered cryptographic key and local user verification to authorize key usage.
 
-| Cách đăng nhập | Hai bước? | MFA/2FA? | Lý do, điều kiện |
+```text
+UI may involve only a single tap/confirmation.
+Evidence can combine key possession/control + user verification.
+Conclusion: can achieve MFA properties without two separate screens.
+```
+
+Note: not every passkey or WebAuthn usage has the same assurance level. If **user verification** is skipped, if the device/key is shared, or if sync/recovery policies are weak, the specific mechanism must be analyzed before concluding the authentication level. Systems using a *multi-factor cryptographic authenticator* can prove multiple factors in one flow.
+
+## 6. Classification Table of Common Scenarios
+
+The table below classifies according to **typical design**; final conclusions require checking actual configuration and flows.
+
+| Login Method | Two-Step? | MFA/2FA? | Reason, Conditions |
 | --- | --- | --- | --- |
-| Chỉ mật khẩu | Không | Không | Một yếu tố kiến thức |
-| Mật khẩu + PIN | Thường có | **Không** | Hai bí mật thuộc cùng loại kiến thức |
-| Mật khẩu + câu hỏi bí mật | Có | **Không** | Hai bằng chứng kiến thức |
-| Mật khẩu + CAPTCHA | Có thao tác thêm | **Không** | CAPTCHA không phải yếu tố xác thực danh tính độc lập |
-| Mật khẩu + TOTP từ ứng dụng đã đăng ký | Có | **Thường có: 2FA** | Kiến thức + quyền kiểm soát trình tạo OTP |
-| Mật khẩu + SMS OTP | Có | **Thường có: 2FA** | Kiến thức + kiểm soát số/thiết bị nhận mã, nhưng yếu trước SIM swap và phishing |
-| Mật khẩu + mã/email link | Có | **Không mặc nhiên** | Cần đánh giá quyền kiểm soát hộp thư và tính độc lập; thường mô tả an toàn là 2SV |
-| Mật khẩu + khóa FIDO2 đã đăng ký | Có hoặc luồng gộp | **Có: 2FA** | Kiến thức + yếu tố sở hữu, nếu được ràng buộc và xác minh đúng |
-| Mật khẩu + push xác nhận từ thiết bị đã đăng ký | Thường có | **Thường có: 2FA** | Kiến thức + possession; cần chống chấp thuận nhầm và push fatigue |
-| Hai mã TOTP từ hai ứng dụng | Có thể có | **Không tự động** | Có thể vẫn là hai bằng chứng cùng loại sở hữu |
-| Vân tay chỉ mở trình quản lý mật khẩu rồi tự điền mật khẩu | Một hoặc nhiều thao tác | **Không thể kết luận 2FA** | Máy chủ có thể chỉ xác minh mật khẩu |
-| Passkey kèm user verification bằng PIN/sinh trắc cục bộ | Có thể chỉ một thao tác | **Có thể là MFA** | Trình xác thực mật mã nhiều yếu tố; phụ thuộc chính sách và xác minh thực tế |
-| Passkey chỉ chứng minh quyền kiểm soát khóa, không có user verification | Có thể một thao tác | **Không mặc nhiên là MFA** | Có thể là một yếu tố sở hữu |
-| Mật khẩu + thẻ vật lý + sinh trắc độc lập | Có thể ba thao tác | **MFA nhiều hơn hai loại** | Kiến thức, sở hữu, inherence đều tham gia xác thực |
+| Password only | No | No | Single knowledge factor |
+| Password + PIN | Usually yes | **No** | Two secrets in the same knowledge category |
+| Password + security question | Yes | **No** | Two pieces of knowledge evidence |
+| Password + CAPTCHA | Extra interaction | **No** | CAPTCHA is not an independent identity authentication factor |
+| Password + TOTP from registered app | Yes | **Usually yes: 2FA** | Knowledge + control of OTP generator |
+| Password + SMS OTP | Yes | **Usually yes: 2FA** | Knowledge + control of receiving number/device, but weak against SIM swap and phishing |
+| Password + email code/link | Yes | **Not by default** | Must assess mailbox control and independence; safest described as 2SV |
+| Password + registered FIDO2 key | Yes or combined flow | **Yes: 2FA** | Knowledge + possession factor, when properly bound and verified |
+| Password + push confirmation from registered device | Usually yes | **Usually yes: 2FA** | Knowledge + possession; must mitigate accidental approval and push fatigue |
+| Two TOTP codes from two apps | Possibly yes | **Not automatically** | May still be two pieces of evidence in the same possession category |
+| Fingerprint only unlocks password manager to autofill password | One or more interactions | **Cannot conclude 2FA** | Server may only verify a password |
+| Passkey with local PIN/biometric user verification | Possibly single interaction | **Can be MFA** | Multi-factor cryptographic authenticator; depends on policy and actual verification |
+| Passkey proving key control only, without user verification | Possibly single interaction | **Not MFA by default** | May be a single possession factor |
+| Password + physical card + independent biometrics | Possibly three interactions | **MFA with >2 categories** | Knowledge, possession, and inherence all participate in authentication |
 
-**Cách đọc bảng:** cột “hai bước” và cột “MFA/2FA” trả lời hai câu hỏi khác nhau. Không được suy ra cột thứ hai chỉ từ số dấu nhắc giao diện.
+**How to read the table:** the "Two-Step?" column and the "MFA/2FA?" column answer different questions. Do not infer the second column solely from the number of UI prompts.
 
-## 7. Ba ví dụ phân tích từ đầu đến cuối
+## 7. Three End-to-End Analysis Examples
 
-### 7.1. Nhân viên truy cập hệ thống nội bộ
+### 7.1. Employee Accessing an Internal System
 
-Giả sử hệ thống yêu cầu:
+Suppose a system requires:
 
-1. Nhập mật khẩu tài khoản công ty.
-2. Chạm khóa bảo mật đã đăng ký; khóa tạo phản hồi mật mã cho đúng dịch vụ.
+1. Entering a corporate account password.
+2. Touching a registered security key; the key generates a cryptographic response for the exact service.
 
-Phân tích:
+Analysis:
 
-| Câu hỏi | Câu trả lời |
+| Question | Answer |
 | --- | --- |
-| Có bao nhiêu loại yếu tố? | Hai: kiến thức và sở hữu |
-| Có phải 2FA/MFA không? | Có, nếu cả hai bằng chứng được xác minh đúng |
-| Có thể chống phishing không? | Cơ chế FIDO/WebAuthn có khả năng ràng buộc với nguồn gốc dịch vụ, mạnh hơn mã OTP có thể bị chuyển tiếp |
-| Rủi ro còn lại? | Thiết bị đầu cuối bị chiếm, phiên bị đánh cắp, quy trình thêm khóa/khôi phục yếu |
+| How many factor types? | Two: knowledge and possession |
+| Is it 2FA/MFA? | Yes, if both proofs are properly verified |
+| Is it phishing-resistant? | FIDO/WebAuthn mechanisms bind to the service origin, stronger than relayable OTP codes |
+| Residual risks? | Compromised endpoint device, stolen session, weak key-enrollment/recovery workflows |
 
-Điểm quan trọng là **phản hồi mật mã gắn với dịch vụ hợp lệ**, chứ không đơn thuần việc có một thiết bị cắm vào máy tính.
+The key point is that **the cryptographic response is bound to the legitimate service**, not simply that a device is plugged into the computer.
 
-### 7.2. Người dùng đăng nhập mạng xã hội bằng mật khẩu và SMS
+### 7.2. User Signing In to Social Media with Password and SMS
 
-Giả sử người dùng nhập mật khẩu và mã SMS gửi đến số điện thoại đã đăng ký.
+Suppose a user enters a password and an SMS code sent to a registered phone number.
 
-Đây thường được xem là **2FA** vì kết hợp kiến thức với yếu tố kiểm soát số/thiết bị nhận mã. Nhưng mức bảo vệ có các giới hạn:
+This is commonly treated as **2FA** because it combines knowledge with control of the receiving number/device. Yet protection has limits:
 
-- Tấn công **SIM swap** có thể chuyển quyền nhận tin sang SIM khác.
-- Mã có thể bị **phishing** bằng trang đăng nhập giả hoặc gọi điện lừa người dùng cung cấp mã.
-- Có thể có chuyển tiếp SMS, chiếm thiết bị hoặc khai thác kênh viễn thông.
-- Quy trình đổi số điện thoại và khôi phục tài khoản có thể là điểm yếu.
+- **SIM swap** attacks can redirect text messages to another SIM.
+- Codes can be **phished** via fake login pages or phone scams tricking the user into sharing codes.
+- Risks include SMS forwarding, device compromise, or telecom channel exploitation.
+- Phone number change and account recovery workflows can be weak points.
 
-Kết luận: **“Có 2FA” không đồng nghĩa “đã chống được mọi cách chiếm tài khoản”**. Nếu dịch vụ hỗ trợ khóa bảo mật hoặc passkey có tính chống phishing và phù hợp nhu cầu người dùng, đó thường là lựa chọn đáng ưu tiên hơn SMS cho tài khoản có rủi ro cao.
+Conclusion: **"Having 2FA" does not mean "immune to all account takeovers."** If the service supports phishing-resistant security keys or passkeys suited to user needs, those are usually preferable to SMS for high-risk accounts.
 
-### 7.3. Người dùng đăng nhập dịch vụ bằng email OTP
+### 7.3. User Signing In to a Service with Email OTP
 
-Giả sử dịch vụ A yêu cầu mật khẩu, sau đó gửi mã đến địa chỉ email B. Để phân loại, cần hỏi:
+Suppose service A requires a password, then sends a code to email address B. To classify, ask:
 
-1. Email B có được bảo vệ bằng một thông tin đăng nhập độc lập không?
-2. Có dùng lại mật khẩu của A trên B không?
-3. Người đang có quyền truy cập A có tự truy cập B hoặc đổi email nhận mã được không?
-4. Mã có bị chuyển tiếp qua phiên email đã đăng nhập trên máy bị xâm phạm không?
-5. Hệ thống có chính sách công nhận email là một trình xác thực độc lập hay chỉ dùng làm xác minh bổ sung?
+1. Is email B protected by independent login credentials?
+2. Is the password of A reused on B?
+3. Can someone with access to A access B or change the code-receiving email?
+4. Could the code be forwarded via an email session already logged in on a compromised machine?
+5. Does the system's policy recognize email as an independent authenticator or merely as supplemental verification?
 
-Chỉ nhìn vào hai ô nhập, cách gọi chắc chắn là **xác minh hai bước**; gọi nó là 2FA theo mức bảo đảm nghiêm ngặt đòi hỏi thêm phân tích. Một bước email có thể giảm một số loại tấn công tự động, nhưng không thể suy ra nó có độ mạnh ngang khóa mật mã được ràng buộc với dịch vụ.
+Looking only at two input boxes, the clear label is **two-step verification**; calling it 2FA under strict assurance requires deeper analysis. An email step can slow certain automated attacks, yet cannot be assumed to equal a service-bound cryptographic key.
 
-## 8. OTP, push, khóa bảo mật và passkey khác nhau ở đâu?
+## 8. How Do OTP, Push, Security Keys, and Passkeys Differ?
 
-Các phương thức đều có thể xuất hiện trong luồng MFA, nhưng chống lại các nguy cơ rất khác nhau.
+All can appear in MFA workflows, yet they defend against very different threats.
 
-| Phương thức | Bằng chứng điển hình | Rủi ro nổi bật | Phân biệt quan trọng |
+| Method | Typical Evidence | Notable Risks | Key Distinction |
 | --- | --- | --- | --- |
-| SMS OTP | Kiểm soát kênh nhận SMS | SIM swap, đánh cắp/chuyển tiếp mã, phishing | Có thể hỗ trợ 2FA nhưng không phải phishing-resistant |
-| Email OTP/link | Quyền truy cập hộp thư | Hộp thư bị chiếm, dùng chung mật khẩu/phiên | Không tự chứng minh một yếu tố độc lập |
-| TOTP trong ứng dụng | Trình xác thực giữ bí mật tạo mã | Phishing mã theo thời gian thực, sao chép secret, malware | Mã đổi theo thời gian nhưng không tự ràng buộc với website |
-| Push approve/deny | Thiết bị/app xác thực đã đăng ký | Push fatigue, người dùng chấp thuận nhầm, đăng ký thiết bị trái phép | Number matching/hiển thị ngữ cảnh giúp giảm chấp thuận nhầm nhưng không biến mọi push thành FIDO |
-| Khóa bảo mật FIDO2/WebAuthn | Khóa riêng trên trình xác thực, tạo chữ ký phù hợp | Mất thiết bị, quy trình dự phòng, thiết bị bị chiếm | Có khả năng chống phishing qua cơ chế ràng buộc origin/RP ID khi triển khai đúng |
-| Passkey có user verification | Khóa mật mã + PIN hoặc sinh trắc cục bộ | Phụ thuộc mức bảo vệ thiết bị, đồng bộ và account recovery | Có thể đạt đặc tính MFA trong một thao tác, không cần mật khẩu dịch vụ |
+| SMS OTP | Control of SMS receiving channel | SIM swap, code theft/relay, phishing | Can support 2FA, but not phishing-resistant |
+| Email OTP/link | Access to mailbox | Mailbox compromise, shared password/session | Does not inherently prove an independent factor |
+| TOTP in an app | Authenticator holding code-generating secret | Real-time code phishing, secret copying, malware | Codes rotate over time, yet do not inherently bind to a website |
+| Push approve/deny | Registered authenticator device/app | Push fatigue, accidental approval, unauthorized device registration | Number matching/context display reduces accidental taps, yet does not turn all push into FIDO |
+| FIDO2/WebAuthn security key | Private key on authenticator producing a valid signature | Device loss, backup workflow, compromised device | Capable of phishing resistance via origin/RP ID binding when properly implemented |
+| Passkey with user verification | Cryptographic key + local PIN or biometrics | Depends on device protection, sync, and account recovery | Can achieve MFA properties in one interaction without a service password |
 
-### 8.1. Vì sao TOTP vẫn có thể bị phishing?
+### 8.1. Why Can TOTP Still Be Phished?
 
-TOTP tạo mã mới theo khoảng thời gian dựa trên một secret đã được chia sẻ với bên xác thực. Mã ngắn hạn không tự biết **trang web nào đang yêu cầu nó**.
+TOTP generates new codes per time interval based on a secret shared with the verifier. A short-lived code does not itself know **which website is asking for it**.
 
-Nếu người dùng nhập mã hợp lệ vào một trang giả đang chuyển tiếp yêu cầu đến dịch vụ thật, kẻ tấn công có thể dùng mã trong thời gian còn hiệu lực. Giới hạn thời gian sử dụng và phát hiện replay giảm nguy cơ, nhưng **không tự tạo được ràng buộc với nguồn gốc website**.
+If a user types a valid code into a fake page relaying requests to the real service, the attacker can use the code while it remains valid. Short lifetimes and replay detection reduce exposure, yet **do not create binding to the website origin**.
 
-### 8.2. Vì sao FIDO2/WebAuthn có tính chống phishing?
+### 8.2. Why Is FIDO2/WebAuthn Phishing-Resistant?
 
-Trong thiết kế FIDO/WebAuthn, trình xác thực tạo bằng chứng mật mã dựa trên challenge và ngữ cảnh dịch vụ đã đăng ký. Trình duyệt và giao thức sử dụng **origin/RP ID** để ràng buộc xác thực với bên nhận hợp lệ. Một trang giả có tên miền khác thông thường không thể lấy chữ ký hợp lệ cho tên miền thật chỉ bằng cách yêu cầu người dùng “nhập mã”.
+In FIDO/WebAuthn design, the authenticator generates cryptographic proof based on the challenge and registered service context. The browser and protocol use **origin/RP ID** to bind authentication to the legitimate recipient. A fake page on a different domain normally cannot obtain a valid signature for the real domain merely by asking the user to "enter a code."
 
-Điều này là **phishing-resistant authentication**, không phải cam kết rằng thiết bị, trình duyệt, recovery flow hoặc phiên sau đăng nhập không thể bị tấn công.
+This is **phishing-resistant authentication**, not a promise that devices, browsers, recovery flows, or post-login sessions cannot be attacked.
 
-### 8.3. Push notification có phải MFA không?
+### 8.3. Is a Push Notification MFA?
 
-Một thông báo đẩy chỉ trở thành bằng chứng sở hữu phù hợp nếu hệ thống thực sự xác minh phản hồi từ **trình xác thực đã đăng ký**. Một pop-up hiển thị thông báo rồi người dùng bấm “OK” trên chính trang web không tự thêm yếu tố nào.
+A push notification only becomes valid possession evidence if the system genuinely verifies a response from a **registered authenticator**. A web pop-up showing a message where the user clicks "OK" on the website itself adds no factor.
 
-Ngay cả khi là một app xác thực hợp lệ, người dùng có thể bị “dội” thông báo liên tục và chấp thuận nhầm (*MFA fatigue*). Số đối chiếu (*number matching*), thông tin vị trí/thiết bị có thể giúp người dùng phát hiện yêu cầu bất thường, nhưng phải đi cùng hướng dẫn **chỉ duyệt yêu cầu do chính mình vừa khởi tạo**.
+Even with a legitimate authenticator app, users can be bombarded with prompts and approve mistakenly (*MFA fatigue*). Number matching and location/device details help users spot unexpected requests, yet must be paired with guidance to **approve only requests they themselves just initiated**.
 
-## 9. Passkey và tình huống “một thao tác nhưng nhiều yếu tố”
+## 9. Passkeys and the "One Action, Multiple Factors" Case
 
-Passkey là một hình thức thông tin xác thực mật mã theo mô hình FIDO/WebAuthn, thường dùng khóa riêng được bảo vệ trong hệ sinh thái thiết bị và khóa công khai đăng ký tại dịch vụ. Khi người dùng đăng nhập, thiết bị tạo bằng chứng mật mã; dịch vụ không cần biết mật khẩu dùng chung hoặc thu nhận bản mẫu sinh trắc từ trình xác thực.
+A passkey is a cryptographic credential under the FIDO/WebAuthn model, typically using a private key protected within a device ecosystem and a public key registered with the service. When signing in, the device produces cryptographic proof; the service does not need a shared password or raw biometric templates from the authenticator.
 
-### 9.1. Sinh trắc có được gửi cho máy chủ không?
+### 9.1. Are Biometrics Sent to the Server?
 
-Trong một triển khai WebAuthn/passkey điển hình, vân tay/khuôn mặt hoặc PIN được dùng **cục bộ** để cho phép trình xác thực sử dụng khóa riêng; máy chủ nhận kết quả giao thức xác thực và các cờ/thông tin liên quan, **không nhận ảnh vân tay hoặc khuôn mặt từ bước xác minh cục bộ**.
+In a typical WebAuthn/passkey implementation, fingerprint/face or PIN is used **locally** to authorize the authenticator to use its private key; the server receives the protocol authentication output and related flags/metadata, **not fingerprint or face images from the local verification step**.
 
-Vì vậy, thông báo “đăng nhập bằng Face ID” không có nghĩa dịch vụ đang trực tiếp lưu mẫu khuôn mặt để so sánh. Đây là điểm quan trọng đối với quyền riêng tư và cách đếm yếu tố.
+Thus, a prompt saying "Sign in with Face ID" does not mean the service directly stores facial templates for matching. This matters greatly for privacy and factor counting.
 
-### 9.2. Một passkey có nhất thiết là MFA?
+### 9.2. Is a Passkey Necessarily MFA?
 
-Không thể trả lời chỉ dựa trên từ *passkey*. Cần xem:
+One cannot answer from the word *passkey* alone. Check:
 
-- Trình xác thực có yêu cầu **user verification (UV)** hay không?
-- UV được thực hiện bằng PIN, sinh trắc hoặc cơ chế được phép nào?
-- Khóa được bảo vệ, đồng bộ, khôi phục và chia sẻ ra sao?
-- Dịch vụ có kiểm tra cờ/kết quả UV theo chính sách không?
-- Tài khoản có cho phép fallback sang một phương thức yếu hơn không?
+- Does the authenticator require **user verification (UV)**?
+- Is UV performed via PIN, biometrics, or another permitted mechanism?
+- How are keys protected, synced, recovered, and shared?
+- Does the service check the UV flag/result per policy?
+- Does the account allow fallback to a weaker method?
 
-Nếu trình xác thực chứng minh **quyền kiểm soát khóa** đồng thời **xác minh người dùng** bằng một yếu tố bổ sung, nó có thể hoạt động như **multi-factor cryptographic authenticator**. Nếu chỉ chứng minh quyền kiểm soát khóa và không xác minh người dùng, không được tự kết luận có hai yếu tố.
+If the authenticator proves **key control** while simultaneously **verifying the user** with an additional factor, it can operate as a **multi-factor cryptographic authenticator**. If it proves key control only without user verification, one must not assume two factors.
 
-### 9.3. Passkey đồng bộ và khóa bảo mật vật lý
+### 9.3. Synced Passkeys vs. Physical Security Keys
 
-Một khóa bảo mật vật lý chuyên dụng và một passkey đồng bộ qua hệ sinh thái thiết bị có thể cùng sử dụng WebAuthn, nhưng khác nhau ở:
+A dedicated physical security key and a passkey synced across a device ecosystem may both use WebAuthn, yet differ in:
 
-- Cách lưu và di chuyển khóa.
-- Mô hình khôi phục tài khoản khi mất thiết bị.
-- Khả năng tách biệt khỏi phần mềm/thiết bị hàng ngày.
-- Điều kiện bảo đảm và chính sách quản lý thiết bị của tổ chức.
+- How keys are stored and moved.
+- Account recovery model upon device loss.
+- Separation from everyday software/devices.
+- Assurance conditions and organizational device management policies.
 
-Không phải mọi passkey có cùng mức assurance. Với tài khoản đặc quyền hoặc hệ thống trọng yếu, cần xác định chính sách về loại trình xác thực, user verification, quản lý khóa và phương thức dự phòng; không chỉ bật một checkbox có chữ “passkey”.
+Not all passkeys share the same assurance level. For privileged accounts or critical systems, define policies for authenticator type, user verification, key management, and backups—not simply toggling a checkbox labeled "passkey."
 
-## 10. MFA, xác minh danh tính và phân quyền không phải một
+## 10. MFA, Identity Proofing, and Authorization Are Not the Same
 
-Ba thuật ngữ thường bị trộn:
+Three terms frequently conflated:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Identity proofing / xác minh danh tính ban đầu** | Người đăng ký là ai, và danh tính được khẳng định có đủ căn cứ? | Xác minh giấy tờ, kiểm tra đối chiếu thông tin khi mở tài khoản |
-| **Authentication / xác thực** | Người đang đăng nhập có kiểm soát các bằng chứng đã gắn với tài khoản không? | MFA bằng mật khẩu và khóa bảo mật |
-| **Authorization / phân quyền** | Tài khoản đã xác thực được phép làm gì? | Được xem hồ sơ nhưng không được quản trị hệ thống |
+| **Identity proofing** | Who is the registrant, and is the claimed identity well-founded? | Document verification, information checks when opening an account |
+| **Authentication** | Does the person signing in control the evidence bound to the account? | MFA via password and security key |
+| **Authorization** | What is the authenticated account allowed to do? | Allowed to view records, not administer the system |
 
-MFA không tự chứng minh tài khoản được cấp cho **đúng con người ngoài đời** nếu quy trình đăng ký ban đầu bị giả mạo. MFA cũng không quyết định một người đã đăng nhập có quyền xem hồ sơ hoặc thay đổi cấu hình; đó là nhiệm vụ của chính sách phân quyền.
+MFA does not prove an account belongs to the **right real-world person** if initial enrollment was spoofed. Nor does MFA decide whether an authenticated user can view records or alter settings; that is the job of authorization policy.
 
-Ngoài ra, người dùng có thể đã hoàn tất MFA nhưng **phiên đăng nhập bị đánh cắp** sau đó. Bảo vệ cookie/token, giới hạn thời gian phiên, phát hiện bất thường và xác thực lại cho thao tác nhạy cảm vẫn rất quan trọng.
+Furthermore, a user may complete MFA yet have their **login session stolen** afterward. Protecting cookies/tokens, bounding session lifetime, anomaly detection, and re-authentication for sensitive actions remain vital.
 
-## 11. Vòng đời yếu tố xác thực: bật MFA chưa phải kết thúc
+## 11. Factor Lifecycle: Enabling MFA Is Not the Finish Line
 
-Một thiết kế MFA tốt cần xét cả khi đăng ký và khi người dùng không còn dùng được yếu tố.
+Good MFA design considers both enrollment and what happens when a user can no longer use a factor.
 
 ```mermaid
 flowchart LR
-    A["Chứng minh quyền đăng ký yếu tố"] --> B["Đăng ký khóa/app/thiết bị"]
-    B --> C["Xác nhận thiết bị và ràng buộc với tài khoản"]
-    C --> D["Sử dụng khi đăng nhập"]
-    D --> E["Theo dõi, cảnh báo thay đổi bất thường"]
-    E --> F["Thay thế/thu hồi yếu tố"]
-    F --> G["Khôi phục tài khoản theo chính sách"]
+    A["Prove right to enroll factor"] --> B["Enroll key/app/device"]
+    B --> C["Confirm device and bind to account"]
+    C --> D["Use at sign-in"]
+    D --> E["Monitor and alert on anomalous changes"]
+    E --> F["Replace/revoke factor"]
+    F --> G["Recover account per policy"]
     G --> B
 ```
 
-### 11.1. Đăng ký yếu tố mới
+### 11.1. Enrolling a New Factor
 
-Nếu một kẻ tấn công đã biết mật khẩu có thể **tự thêm thiết bị MFA mới** mà không cần xác minh bước quan trọng nào khác, hệ thống có thể bị chiếm tài khoản từ chính bước thiết lập.
+If an attacker who knows the password can **self-enroll a new MFA device** without another strong check, the account can be taken over right at setup.
 
-Khi đăng ký hoặc đổi yếu tố, cần xem:
+When enrolling or changing factors, check:
 
-- Người yêu cầu đã có phiên đủ mức tin cậy chưa?
-- Có cần xác thực lại bằng yếu tố hiện có không?
-- Có thông báo đến kênh độc lập khi thêm/xóa thiết bị không?
-- Có chính sách chờ hoặc phê duyệt bổ sung cho thay đổi nhạy cảm không?
-- Mọi thay đổi có được ghi audit và có cơ chế thu hồi không?
+- Does the requester already hold a sufficiently trusted session?
+- Is re-authentication with an existing factor required?
+- Are notifications sent to an independent channel when devices are added/removed?
+- Are waiting periods or extra approvals enforced for sensitive changes?
+- Are all changes audited and revocable?
 
-### 11.2. Mất điện thoại, đổi số hoặc hỏng khóa
+### 11.2. Lost Phone, Changed Number, or Broken Key
 
-Nếu chỉ có một phương thức duy nhất, người dùng có thể bị khóa khỏi tài khoản khi mất thiết bị. Cách chuẩn bị thường gồm:
+With only one method, losing a device locks out the user. Preparation usually includes:
 
-1. Đăng ký phương thức dự phòng đủ mạnh nếu dịch vụ cho phép, ví dụ khóa bảo mật thứ hai.
-2. Lưu mã khôi phục ở nơi an toàn, tách khỏi thiết bị thường dùng.
-3. Có quy trình xác minh lại khi thay thiết bị hoặc số điện thoại.
-4. Thu hồi yếu tố cũ đã mất, không chỉ thêm yếu tố mới.
-5. Gửi cảnh báo khi yếu tố được thêm, đổi hoặc xóa.
+1. Registering a sufficiently strong backup method if supported, such as a second security key.
+2. Storing recovery codes securely, separate from the everyday device.
+3. Having a re-verification process when changing devices or phone numbers.
+4. Revoking the lost old factor, not merely adding a new one.
+5. Sending alerts when factors are added, modified, or deleted.
 
-**Mã khôi phục không phải “bằng chứng MFA mạnh” chỉ vì nó là một chuỗi dài.** Nó thường là cơ chế dự phòng có quyền đi vòng qua luồng MFA thông thường, nên phải được bảo vệ tương xứng với khả năng cấp lại quyền truy cập.
+**A recovery code is not "strong MFA evidence" just because it is a long string.** It is typically a fallback able to bypass normal MFA flows, so it must be protected commensurate with its power to restore access.
 
-### 11.3. Khôi phục yếu nhất có thể vô hiệu hóa MFA mạnh
+### 11.3. Weak Recovery Can Nullify Strong MFA
 
-Giả sử đăng nhập thường dùng khóa FIDO2 chống phishing. Nhưng để “quên khóa”, người dùng chỉ cần gọi tổng đài, đọc tên và ngày sinh, rồi được cấp quyền đăng nhập. Kẻ tấn công có thể bỏ qua cơ chế FIDO2 bằng **social engineering qua kênh hỗ trợ**.
+Suppose normal sign-in uses a phishing-resistant FIDO2 key. Yet for "forgot key," callers only give a name and birth date to a help desk and gain access. Attackers can bypass FIDO2 via **social engineering against support**.
 
-Vì vậy phải đánh giá **mức bảo đảm của kênh recovery so với kênh đăng nhập chính**, bao gồm việc chống mạo danh, ghi nhận yêu cầu, thời gian chờ, thông báo và kiểm soát nhân viên hỗ trợ.
+Therefore, evaluate the **assurance of the recovery channel relative to primary login**, including anti-impersonation checks, request logging, waiting periods, notifications, and support staff controls.
 
-## 12. Xác thực thích ứng và step-up MFA
+## 12. Adaptive Authentication and Step-Up MFA
 
-Không phải hệ thống nào cũng hiện yêu cầu MFA ở mọi phiên theo cùng một cách. Một số dịch vụ sử dụng tín hiệu rủi ro:
+Not every system prompts for MFA identically in every session. Some services use risk signals:
 
-- Thiết bị đăng nhập mới hoặc chưa được tin cậy.
-- Thay đổi địa điểm, mạng hoặc hành vi bất thường.
-- Quyền truy cập nhạy cảm, ví dụ thay mật khẩu hoặc chuyển tiền.
-- Đăng nhập sau thời gian dài hoặc phiên có độ tin cậy thấp.
+- A new or untrusted login device.
+- Unusual location, network, or behavioral changes.
+- Sensitive actions, such as changing a password or transferring funds.
+- Signing in after a long period or with a low-trust session.
 
-Khi rủi ro tăng, hệ thống có thể yêu cầu **xác thực lại hoặc nâng mức bảo đảm (step-up)**. Tuy nhiên:
+When risk rises, the system may require **re-authentication or increased assurance (step-up)**. However:
 
-**Rủi ro được đánh giá thấp không đồng nghĩa hệ thống đã chứng minh thêm một yếu tố.** Nếu hệ thống bỏ qua challenge thứ hai ở một phiên, cần phân biệt giữa việc **đã có xác thực mạnh được duy trì bằng phiên còn hợp lệ** và việc **một đăng nhập chỉ dùng một yếu tố được phép tiếp tục**.
+**Low assessed risk does not mean the system proved an extra factor.** If a system skips the second challenge in a session, distinguish between **strong authentication sustained by an active valid session** and **a single-factor login allowed to proceed**.
 
-### Ví dụ luồng step-up
+### Step-Up Flow Example
 
 ```text
-Đăng nhập ban đầu: passkey có user verification
-Xem trang thông tin chung: dùng phiên đã được bảo vệ
-Đổi khóa khôi phục hoặc chuyển tiền: yêu cầu xác thực lại
-Sau khi hoàn tất: ghi nhận thay đổi và gửi thông báo bảo mật
+Initial sign-in: passkey with user verification
+Viewing general info pages: uses the protected session
+Changing recovery key or transferring funds: require re-authentication
+Upon completion: log the change and send a security notification
 ```
 
-Không nhất thiết phải yêu cầu lại mật khẩu hoặc OTP ở mọi lần chuyển trang. Chính sách phải cân bằng mức rủi ro, tính khả dụng, khả năng tiếp cận và nguy cơ làm người dùng quen bấm xác nhận một cách máy móc.
+One need not re-prompt for a password or OTP on every page navigation. Policies must balance risk, usability, accessibility, and the danger of conditioning users to click approve mechanically.
 
-## 13. So sánh theo khả năng chống tấn công
+## 13. Comparing by Attack Resistance
 
-Số yếu tố là một trục; **khả năng chống loại tấn công cụ thể** là một trục khác.
+Number of factors is one axis; **resistance to specific attack types** is another.
 
-| Mối đe dọa | Mật khẩu đơn thuần | Mật khẩu + TOTP/SMS | WebAuthn/FIDO2 có cấu hình đúng |
+| Threat | Password-Only | Password + TOTP/SMS | Properly Configured WebAuthn/FIDO2 |
 | --- | --- | --- | --- |
-| Mật khẩu bị lộ | Có thể đủ để đăng nhập | Thường cần thêm yếu tố | Không dùng chung bí mật mật khẩu để xác thực kiểu này |
-| Phishing mã theo thời gian thực | Mật khẩu có thể bị lấy | Mã OTP có thể bị chuyển tiếp | Ràng buộc origin/RP ID giúp chống phishing |
-| SIM swap | Không phụ thuộc SMS | SMS OTP dễ bị ảnh hưởng; TOTP không trực tiếp phụ thuộc SIM | Không phụ thuộc SMS trong xác thực chính |
-| Tấn công bấm đồng ý push | Không áp dụng | Liên quan đến push MFA, không phải TOTP/SMS thuần túy | Không phải giao thức chấp thuận push đơn giản |
-| Thiết bị đầu cuối bị xâm phạm | Có rủi ro | Vẫn có rủi ro, nhất là khi cả hai yếu tố ở cùng thiết bị | Vẫn có thể bị tác động qua thiết bị hoặc phiên |
-| Chiếm cookie/session sau đăng nhập | Có rủi ro | Vẫn có rủi ro | Vẫn có rủi ro |
-| Quy trình recovery yếu | Có rủi ro | Có thể đi vòng qua MFA | Vẫn có thể đi vòng qua xác thực mạnh |
+| Leaked password | May suffice to sign in | Usually requires an extra factor | Does not rely on a shared password secret for this auth type |
+| Real-time code phishing | Password can be captured | OTP codes can be relayed | Origin/RP ID binding prevents phishing |
+| SIM swap | Independent of SMS | SMS OTP vulnerable; TOTP not directly SIM-dependent | Independent of SMS in primary auth |
+| Push approval bombing | Not applicable | Applies to push MFA, not pure TOTP/SMS | Not a simple push-approval protocol |
+| Compromised endpoint | At risk | Still at risk, especially if both factors share the same device | Still vulnerable via device or session |
+| Post-login cookie/session theft | At risk | Still at risk | Still at risk |
+| Weak recovery workflow | At risk | Can bypass MFA | Can still bypass strong auth |
 
-Đọc bảng theo nghĩa **xu hướng và cơ chế phòng vệ**, không phải tỉ lệ thành công tuyệt đối. Một hệ thống WebAuthn thiếu kiểm tra thích hợp, bị cấu hình sai fallback hoặc bị chiếm hệ thống danh tính vẫn có thể gặp sự cố.
+Read the table as **trends and defensive mechanisms**, not absolute success rates. A WebAuthn system lacking proper checks, configured with weak fallbacks, or suffering identity-system compromise can still fail.
 
-### Ví dụ về “MFA nhưng không chống phishing”
+### Example of "MFA That Is Not Phishing-Resistant"
 
-Người dùng nhập mật khẩu và TOTP vào một website giả có giao diện rất giống website thật. Website giả chuyển tiếp hai giá trị ngay lập tức tới website thật. Nếu dịch vụ chấp nhận chúng, kẻ tấn công có thể hoàn tất một phiên đăng nhập.
+A user enters a password and TOTP into a fake website mimicking the real site. The fake site relays both values immediately to the real website. If the service accepts them, the attacker establishes a session.
 
-**Bài học:** điều quan trọng không chỉ là *có yếu tố thứ hai*, mà còn là *yếu tố đó có được gắn với đúng dịch vụ và đúng giao dịch không*.
+**Lesson:** what matters is not only *having a second factor*, but also *whether that factor is bound to the right service and transaction*.
 
-## 14. Cách đánh giá một sản phẩm ghi “có hỗ trợ MFA”
+## 14. How to Evaluate a Product Claiming "MFA Support"
 
-Không nên chỉ hỏi “có MFA không?”. Hãy dùng quy trình:
+Do not stop at asking "does it have MFA?". Use this process:
 
-**Bước 1 — Liệt kê phương thức đăng nhập.** Ghi rõ mật khẩu, mã email, SMS, TOTP, push, khóa bảo mật, passkey, xác thực thiết bị, backup codes.
+**Step 1 — List sign-in methods.** Explicitly note passwords, email codes, SMS, TOTP, push, security keys, passkeys, device auth, backup codes.
 
-**Bước 2 — Xác định bằng chứng đằng sau từng phương thức.** Yếu tố thuộc kiến thức, sở hữu hay sinh trắc? Hay chỉ là tín hiệu rủi ro, CAPTCHA, kênh recovery?
+**Step 2 — Identify the evidence behind each method.** Knowledge, possession, or biometrics? Or merely risk signals, CAPTCHA, recovery channels?
 
-**Bước 3 — Kiểm tra độc lập.** Người biết mật khẩu có thể lấy luôn mã email không? TOTP secret có thể bị đồng bộ/sao chép bởi cùng tài khoản đã bị chiếm không? Ai được thêm trình xác thực mới?
+**Step 3 — Check independence.** Can someone knowing the password also grab email codes? Can TOTP secrets be synced/copied by the same compromised account? Who can add new authenticators?
 
-**Bước 4 — Kiểm tra chống phishing.** Người dùng có thể bị lừa nhập mã trên trang giả rồi bị chuyển tiếp không? Hệ thống hỗ trợ WebAuthn/FIDO2 ràng buộc origin không?
+**Step 4 — Check phishing resistance.** Can users be tricked into entering codes on a fake page for real-time relay? Does the system support origin-bound WebAuthn/FIDO2?
 
-**Bước 5 — Kiểm tra lifecycle.** Đăng ký, mất thiết bị, backup, thay số, chuyển thiết bị, khôi phục và thu hồi yếu tố được bảo vệ thế nào?
+**Step 5 — Check lifecycle.** How are enrollment, device loss, backups, number changes, device transfers, recovery, and factor revocation protected?
 
-**Bước 6 — Kiểm tra phạm vi áp dụng.** MFA có bắt buộc với người quản trị, người dùng từ xa, API nhạy cảm và thao tác đổi cài đặt bảo mật không? Có đường đăng nhập cũ chỉ dùng mật khẩu không?
+**Step 6 — Check enforcement scope.** Is MFA mandatory for admins, remote users, sensitive APIs, and security settings changes? Are there legacy password-only paths?
 
-**Bước 7 — Kiểm tra phiên sau đăng nhập.** Cookie/token, thời gian sống, thu hồi phiên và step-up cho hành động quan trọng có phù hợp không?
+**Step 7 — Check post-login sessions.** Are cookies/tokens, lifetimes, session revocation, and step-up for sensitive actions appropriate?
 
-**Bước 8 — Thử với các kịch bản thực tế.** Dùng tài khoản thử được phép, không thử trên tài khoản của người khác; xác minh đăng nhập, từ chối challenge, thay thiết bị và hành vi recovery ở môi trường test.
+**Step 8 — Test with realistic scenarios.** Use authorized test accounts—never test on others' accounts; verify login, challenge denial, device changes, and recovery behavior in a test environment.
 
-### Câu hỏi kiểm toán mẫu
+### Sample Audit Questions
 
-| Câu hỏi | Kết quả mong muốn |
+| Question | Desired Outcome |
 | --- | --- |
-| “Hai bước” đó thuộc những loại yếu tố nào? | Có giải thích từ bằng chứng, không chỉ số màn hình |
-| OTP/email có bị phụ thuộc vào cùng mật khẩu bị lộ không? | Đã đánh giá và giảm rủi ro chung |
-| Có lựa chọn chống phishing không? | Có FIDO/WebAuthn hoặc chính sách tương ứng nếu yêu cầu rủi ro cao |
-| Người dùng có thể bỏ MFA mà không xác thực lại không? | Không có bypass tùy tiện |
-| Ai được cấp lại yếu tố khi mất thiết bị? | Quy trình recovery có kiểm soát và audit |
-| Có bypass account cũ/API/IMAP/đường đăng nhập phụ không? | Các đường truy cập trong phạm vi được bao phủ bởi chính sách |
-| Có thể chấp thuận push do người khác khởi tạo không? | Có cảnh báo, số đối chiếu/ngữ cảnh khi áp dụng |
-| Quản trị viên và người dùng rủi ro cao có chính sách riêng không? | Yêu cầu phù hợp rủi ro |
+| Which factor categories do those "two steps" belong to? | Evidence-based explanation, not screen counts |
+| Do OTP/email depend on the same exposed password? | Common risks evaluated and mitigated |
+| Is a phishing-resistant option available? | FIDO/WebAuthn or equivalent policy if high risk requires it |
+| Can users skip MFA without re-authenticating? | No arbitrary bypasses |
+| Who can re-issue factors on device loss? | Controlled and audited recovery workflow |
+| Are legacy accounts/APIs/IMAP/side login paths bypassed? | In-scope access paths covered by policy |
+| Can users approve pushes initiated by someone else? | Alerts and number/context matching where applicable |
+| Do admins and high-risk users have stricter policies? | Requirements matched to risk |
 
-## 15. Chọn phương thức trong một số bối cảnh phổ biến
+## 15. Choosing Methods in Common Contexts
 
-### 15.1. Tài khoản email cá nhân
+### 15.1. Personal Email Accounts
 
-Email thường là kênh khôi phục của nhiều tài khoản khác. Vì vậy mất quyền truy cập email có thể dẫn đến chiếm các tài khoản liên quan. Nên ưu tiên một trình xác thực chống phishing khi dịch vụ hỗ trợ, đăng ký phương thức dự phòng an toàn và kiểm tra recovery settings.
+Email is frequently the recovery channel for many other accounts. Losing email access can therefore lead to takeover of linked accounts. Prioritize a phishing-resistant authenticator when supported, register safe backups, and audit recovery settings.
 
-TOTP thường là cải thiện đáng kể so với chỉ mật khẩu. Nếu chỉ có SMS thì dùng SMS MFA vẫn có thể tốt hơn không thêm bảo vệ, nhưng cần hiểu nguy cơ SIM swap và không chia sẻ mã với bất kỳ ai.
+TOTP is usually a major improvement over password-only. If only SMS is available, SMS MFA can still beat having no extra protection, provided you understand SIM swap risks and never share codes with anyone.
 
-### 15.2. Tài khoản quản trị hệ thống
+### 15.2. System Administrator Accounts
 
-Rủi ro cao vì một lần chiếm tài khoản có thể ảnh hưởng nhiều người hoặc dịch vụ. Chính sách thường cần:
+High risk because one takeover can impact many users or services. Policy typically requires:
 
-- Trình xác thực chống phishing phù hợp, ví dụ khóa bảo mật hoặc WebAuthn.
-- Bảo vệ bước đăng ký, thay đổi và recovery.
-- Phân tách tài khoản quản trị với hoạt động thường ngày khi cần.
-- Xác thực lại cho hành động nhạy cảm.
-- Nhật ký truy cập, phát hiện bất thường và thu hồi phiên.
+- Suitable phishing-resistant authenticators, e.g., security keys or WebAuthn.
+- Protection for enrollment, changes, and recovery.
+- Separating admin accounts from daily activities when needed.
+- Re-authentication for sensitive actions.
+- Access logs, anomaly detection, and session revocation.
 
-**Chỉ bật SMS OTP không đủ để kết luận một tài khoản đặc quyền đã được bảo vệ phù hợp**. Quyết định phải xuất phát từ mô hình rủi ro và yêu cầu bảo đảm của tổ chức.
+**Merely enabling SMS OTP is insufficient to conclude a privileged account is adequately protected.** Decisions must stem from the organization's threat model and assurance requirements.
 
-### 15.3. Người dùng có hạn chế về thiết bị hoặc khả năng tiếp cận
+### 15.3. Users with Device or Accessibility Constraints
 
-Không thể yêu cầu mọi người phải có smartphone mới nhất, nhận được SMS mọi nơi hoặc dùng được vân tay. Khi triển khai, phải có phương án phù hợp và an toàn cho người không thể sử dụng một loại trình xác thực, ví dụ khóa bảo mật, PIN trên thiết bị thích hợp hoặc quy trình hỗ trợ đã được bảo vệ.
+Not everyone can have the latest smartphone, reliable SMS reception everywhere, or usable fingerprints. Deployment must offer safe, workable options for users unable to use a given authenticator type—such as security keys, PINs on suitable devices, or protected support processes.
 
-Yêu cầu bảo mật cao và **khả năng tiếp cận** không loại trừ nhau; thiết kế recovery và lựa chọn phương thức là một phần của chất lượng MFA.
+High security and **accessibility** are not mutually exclusive; recovery design and method choice are part of MFA quality.
 
-## 16. Các ngộ nhận thường gặp
+## 16. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai hoặc thiếu | Cách hiểu đúng |
+| Misconception | Why Wrong or Incomplete | Correct Understanding |
 | --- | --- | --- |
-| “Nhập hai mật khẩu là 2FA” | Cả hai đều là kiến thức | Cần hai loại yếu tố |
-| “Có hai màn hình là MFA” | Số màn hình không cho biết loại bằng chứng | Xem bằng chứng thực sự được xác minh |
-| “2FA khác MFA” | 2FA là trường hợp cụ thể của MFA | 2FA ⊂ MFA |
-| “Xác minh hai bước luôn là hai yếu tố” | Hai bước có thể cùng loại | 2SV không tự chứng minh 2FA |
-| “OTP nào cũng là yếu tố sở hữu” | Kênh phát mã và cơ chế kiểm soát khác nhau | Phân tích nguồn và tính độc lập của mã |
-| “Mã email luôn là 2FA” | Hộp thư có thể phụ thuộc cùng mật khẩu/phiên | Gọi 2SV khi chưa xác minh yếu tố độc lập |
-| “SMS 2FA chống phishing” | Mã có thể bị lừa cung cấp/chuyển tiếp | Ưu tiên cơ chế ràng buộc origin cho yêu cầu cao |
-| “Vân tay trên điện thoại luôn là yếu tố thứ hai của website” | Có thể chỉ mở khóa ứng dụng lưu mật khẩu | Xem giao thức mà dịch vụ xác minh |
-| “Passkey có một thao tác nên chỉ là một yếu tố” | Trình xác thực có thể kết hợp possession + user verification | Đánh giá WebAuthn UV và thiết kế |
-| “Passkey nào cũng là MFA” | Có trường hợp không yêu cầu user verification | Không kết luận từ tên phương thức |
-| “Có ba yếu tố thì chắc chắn an toàn hơn” | Chất lượng yếu tố và phishing resistance khác nhau | Đánh giá mô hình đe dọa |
-| “Đã có MFA thì không bị chiếm phiên” | Session token có thể bị đánh cắp sau đăng nhập | Bảo vệ phiên và phát hiện bất thường |
-| “Mất điện thoại thì chỉ cần tắt MFA” | Quy trình tắt có thể là cửa hậu | Recovery có xác minh và audit |
-| “MFA là xác minh giấy tờ tùy thân” | Authentication khác identity proofing | Tách bước chứng minh danh tính ban đầu và đăng nhập |
-| “MFA quyết định quyền của tài khoản” | Authentication khác authorization | Phân quyền riêng sau xác thực |
+| "Entering two passwords is 2FA" | Both are knowledge | Two factor types are needed |
+| "Having two screens is MFA" | Screen count does not indicate evidence type | Check the evidence actually verified |
+| "2FA is different from MFA" | 2FA is a specific case of MFA | 2FA ⊂ MFA |
+| "Two-step verification is always two factors" | Two steps can share the same category | 2SV does not inherently prove 2FA |
+| "Every OTP is a possession factor" | Delivery channels and control mechanisms vary | Analyze source and independence of the code |
+| "Email codes are always 2FA" | Mailbox may rely on same password/session | Call it 2SV until independent factor is verified |
+| "SMS 2FA resists phishing" | Codes can be solicited and relayed | Prefer origin-bound mechanisms for high requirements |
+| "A phone fingerprint is always the website's second factor" | May just unlock a password manager app | Check the protocol the service verifies |
+| "A passkey has one action so it's only one factor" | Authenticator can combine possession + user verification | Evaluate WebAuthn UV and design |
+| "Every passkey is MFA" | Cases exist without user verification | Do not conclude from the method name |
+| "Three factors are guaranteed safer" | Factor quality and phishing resistance differ | Evaluate the threat model |
+| "With MFA, sessions cannot be hijacked" | Session tokens can be stolen after login | Protect sessions and detect anomalies |
+| "Lost phone? Just disable MFA" | Disablement flows can become backdoors | Recovery with verification and audit |
+| "MFA is verifying government ID" | Authentication differs from identity proofing | Separate initial identity proofing and login |
+| "MFA decides account permissions" | Authentication differs from authorization | Authorize separately after authentication |
 
-## 17. Bài tập phân loại
+## 17. Classification Exercises
 
-### Bài tập 1 — Mật khẩu và PIN
+### Exercise 1 — Password and PIN
 
-Một hệ thống yêu cầu mật khẩu sau đó hỏi PIN bí mật do người dùng tự đặt. Đây là 2SV hay 2FA?
+A system asks for a password then a user-chosen secret PIN. Is this 2SV or 2FA?
 
-**Đáp án gợi ý:** Có hai bước nhưng cả hai đều là **kiến thức**; theo định nghĩa phân loại yếu tố, đây là 2SV, **không phải 2FA**.
+**Suggested answer:** There are two steps, yet both are **knowledge**; by factor-classification definition, this is 2SV, **not 2FA**.
 
-### Bài tập 2 — Mật khẩu và TOTP
+### Exercise 2 — Password and TOTP
 
-Người dùng đăng nhập bằng mật khẩu và mã TOTP từ ứng dụng xác thực đã đăng ký.
+A user signs in with a password and a TOTP code from a registered authenticator app.
 
-**Đáp án gợi ý:** Thông thường đây là **2FA và MFA**, đồng thời có thể được mô tả là 2SV. Phải bảo vệ secret TOTP; mã không có khả năng chống phishing tương đương WebAuthn.
+**Suggested answer:** Normally this is **2FA and MFA**, and can also be described as 2SV. The TOTP secret must be protected; codes lack phishing resistance comparable to WebAuthn.
 
-### Bài tập 3 — Mật khẩu rồi CAPTCHA
+### Exercise 3 — Password Then CAPTCHA
 
-Một website chỉ hiện CAPTCHA sau khi người dùng nhập đúng mật khẩu.
+A website shows a CAPTCHA only after a user enters the correct password.
 
-**Đáp án gợi ý:** Không tự hình thành MFA. CAPTCHA đánh giá sự tương tác, không bổ sung bằng chứng xác thực danh tính thuộc loại khác.
+**Suggested answer:** Does not form MFA by itself. CAPTCHA evaluates human interaction rather than adding identity authentication evidence of a different category.
 
-### Bài tập 4 — Email OTP
+### Exercise 4 — Email OTP
 
-Người dùng nhập mật khẩu tài khoản A, sau đó mã gửi qua email B. Người dùng dùng **cùng mật khẩu** cho A và B.
+A user enters the password for account A, then a code is sent to email B. The user uses the **same password** for A and B.
 
-**Đáp án gợi ý:** Đây là xác minh hai bước, nhưng hai luồng có rủi ro phụ thuộc chung; **không nên khẳng định có hai yếu tố độc lập** nếu chỉ dựa vào mã email. Nên bảo vệ riêng hộp thư và chọn cơ chế MFA rõ yếu tố hơn.
+**Suggested answer:** This is two-step verification, yet both flows share a dependency risk; **do not claim two independent factors** based solely on an email code. Protect the mailbox separately and pick an MFA method with clearer factor independence.
 
-### Bài tập 5 — SMS OTP
+### Exercise 5 — SMS OTP
 
-Tài khoản yêu cầu mật khẩu và mã SMS. Kẻ tấn công chiếm được số điện thoại bằng SIM swap.
+An account requires a password and an SMS code. An attacker hijacks the phone number via SIM swap.
 
-**Đáp án gợi ý:** Cơ chế này thường được phân loại là 2FA, nhưng **yếu tố sở hữu có thể bị chiếm qua kênh viễn thông**. Cần đánh giá lại phương thức, ưu tiên FIDO/passkey phù hợp cho tài khoản nhạy cảm.
+**Suggested answer:** This mechanism is commonly classified as 2FA, yet **the possession factor can be compromised via telecom channels**. Re-evaluate the method and prioritize suitable FIDO/passkeys for sensitive accounts.
 
-### Bài tập 6 — Passkey với PIN cục bộ
+### Exercise 6 — Passkey with Local PIN
 
-Người dùng đăng nhập bằng passkey và phải nhập PIN để trình xác thực sử dụng khóa riêng. Có cần hai màn hình từ máy chủ mới được gọi MFA?
+A user signs in with a passkey and must enter a PIN for the authenticator to use the private key. Are two server-served screens needed to call it MFA?
 
-**Đáp án gợi ý:** Không. Một trình xác thực mật mã nhiều yếu tố có thể kết hợp **quyền kiểm soát khóa + xác minh người dùng cục bộ** trong một luồng. Phải xác minh yêu cầu và kết quả user verification theo thiết kế hệ thống.
+**Suggested answer:** No. A multi-factor cryptographic authenticator can combine **key control + local user verification** in one flow. Verify UV requirements and results per system design.
 
-### Bài tập 7 — Trình quản lý mật khẩu mở bằng vân tay
+### Exercise 7 — Password Manager Unlocked by Fingerprint
 
-Người dùng dùng vân tay để mở ứng dụng quản lý mật khẩu; ứng dụng tự điền một mật khẩu vào website không yêu cầu thêm yếu tố.
+A user uses a fingerprint to unlock a password manager app; the app autofills a password into a website requiring no further factor.
 
-**Đáp án gợi ý:** Website có thể chỉ nhận **mật khẩu**. Vân tay bảo vệ kho mật khẩu cục bộ nhưng không tự chứng minh website đã xác minh hai loại yếu tố.
+**Suggested answer:** The website may only receive a **password**. The fingerprint protects the local password vault, yet does not prove the website verified two factor categories.
 
-### Bài tập 8 — Push fatigue
+### Exercise 8 — Push Fatigue
 
-Người dùng liên tục nhận yêu cầu xác thực không do mình khởi tạo và cuối cùng bấm “Approve”.
+A user repeatedly receives authentication prompts they did not initiate and eventually taps "Approve."
 
-**Đáp án gợi ý:** Đây là rủi ro **MFA fatigue**. Không nên chấp nhận yêu cầu bất ngờ; hệ thống nên dùng cơ chế xác nhận gắn với yêu cầu thực như number matching, thông tin ngữ cảnh và giới hạn/lưu log phù hợp.
+**Suggested answer:** This is **MFA fatigue** risk. Unexpected prompts should never be approved; systems should use confirmation mechanisms bound to the real request such as number matching, context info, and appropriate throttling/logging.
 
-### Bài tập 9 — Hai ứng dụng tạo OTP
+### Exercise 9 — Two OTP Generator Apps
 
-Dịch vụ yêu cầu mã từ hai ứng dụng tạo OTP khác nhau nhưng không yêu cầu mật khẩu hoặc PIN.
+A service requires codes from two different OTP generator apps without requiring a password or PIN.
 
-**Đáp án gợi ý:** Có hai bằng chứng, nhưng cả hai có thể thuộc cùng **loại sở hữu**. Chưa thể gọi là 2FA chỉ vì có hai ứng dụng; phải kiểm tra cơ chế thực sự.
+**Suggested answer:** Two pieces of evidence exist, yet both may belong to the same **possession category**. It cannot be called 2FA merely for having two apps; check the actual mechanisms.
 
-### Bài tập 10 — Recovery yếu
+### Exercise 10 — Weak Recovery
 
-Một tài khoản quản trị dùng khóa FIDO2, nhưng bộ phận hỗ trợ có thể gỡ khóa chỉ khi người gọi cung cấp họ tên và ngày sinh.
+An admin account uses a FIDO2 key, yet support can remove the key if a caller supplies a full name and date of birth.
 
-**Đáp án gợi ý:** Luồng đăng nhập chính có thể mạnh nhưng **đường recovery làm giảm bảo đảm tổng thể**. Cần quy trình khôi phục chống mạo danh, có phê duyệt, cảnh báo và audit.
+**Suggested answer:** Primary login may be strong, yet **the recovery path weakens overall assurance**. Anti-impersonation recovery with approvals, alerts, and auditing is needed.
 
-### Bài tập 11 — Phân quyền
+### Exercise 11 — Authorization
 
-Một nhân viên hoàn thành MFA thành công nhưng không được phép xem dữ liệu lương của đồng nghiệp. Có lỗi MFA không?
+An employee completes MFA successfully yet is not permitted to view colleagues' payroll data. Is MFA broken?
 
-**Đáp án gợi ý:** Không. MFA xác minh người đang đăng nhập; **authorization** quyết định tài nguyên và thao tác được phép.
+**Suggested answer:** No. MFA verifies who is signing in; **authorization** decides permitted resources and actions.
 
-### Bài tập 12 — Xác thực đã xong nhưng bị chiếm phiên
+### Exercise 12 — Authenticated Then Session Hijacked
 
-Người dùng hoàn tất MFA, sau đó một mã độc đánh cắp cookie phiên đăng nhập.
+A user completes MFA, and later malware steals the login session cookie.
 
-**Đáp án gợi ý:** MFA vẫn có thể đã hoạt động đúng lúc đăng nhập, nhưng **bảo vệ phiên** bị thất bại. Cần các biện pháp về session/token, thiết bị, thu hồi và phát hiện bất thường; không kết luận MFA ngăn mọi kiểu chiếm tài khoản.
+**Suggested answer:** MFA may have worked properly at sign-in, yet **session protection** failed. Session/token controls, device security, revocation, and anomaly detection are needed; do not claim MFA stops all account takeovers.
 
-## 18. Checklist tự kiểm tra kiến thức
+## 18. Self-Check Knowledge Checklist
 
-Bạn đã phân biệt được ba thuật ngữ nếu có thể trả lời:
+You have distinguished the three terms if you can answer:
 
-| Câu hỏi tự kiểm | Câu trả lời cần nắm |
+| Self-Check Question | Answer to Know |
 | --- | --- |
-| 2FA có phải MFA không? | Có, 2FA là trường hợp MFA dùng hai loại yếu tố |
-| 2SV có phải lúc nào cũng là MFA không? | Không; hai bước có thể cùng loại yếu tố |
-| Đếm số màn hình có xác định số yếu tố không? | Không; phải xét bằng chứng thực sự |
-| Mật khẩu và PIN là mấy loại yếu tố? | Một loại: kiến thức |
-| Mật khẩu và TOTP thường là gì? | 2FA: kiến thức + quyền kiểm soát trình xác thực |
-| OTP qua email có chắc là 2FA không? | Không; phải đánh giá tính độc lập của kênh email |
-| CAPTCHA có phải yếu tố MFA không? | Không tự động |
-| SMS OTP có chống phishing mạnh như FIDO không? | Không |
-| Passkey có thể cung cấp MFA trong một thao tác không? | Có thể, nếu kết hợp bằng chứng mật mã và user verification phù hợp |
-| Có MFA rồi có còn cần bảo vệ session không? | Có; session theft vẫn có thể xảy ra |
-| Mất thiết bị có thể làm vô hiệu hóa chính sách MFA không? | Có, nếu recovery yếu hoặc không kiểm soát |
-| Được xác thực có nghĩa được phân quyền mọi thứ không? | Không |
+| Is 2FA MFA? | Yes, 2FA is the case of MFA using two factor types |
+| Is 2SV always MFA? | No; two steps can belong to the same factor type |
+| Does counting screens determine factor count? | No; examine the actual evidence |
+| How many factor types are password and PIN? | One type: knowledge |
+| What are password and TOTP usually? | 2FA: knowledge + authenticator control |
+| Is email OTP guaranteed to be 2FA? | No; evaluate independence of the email channel |
+| Is CAPTCHA an MFA factor? | Not automatically |
+| Is SMS OTP as phishing-resistant as FIDO? | No |
+| Can a passkey provide MFA in one interaction? | Yes, if combining cryptographic proof and appropriate user verification |
+| Is session protection still needed with MFA? | Yes; session theft can still happen |
+| Can device loss undermine MFA policy? | Yes, if recovery is weak or uncontrolled |
+| Does being authenticated mean authorized for everything? | No |
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-1. **MFA là xác thực bằng ít nhất hai loại yếu tố khác nhau**; **2FA là một trường hợp của MFA**.
-2. **Xác minh hai bước mô tả trình tự**, không tự xác nhận có hai loại yếu tố. Hai mật khẩu hoặc mật khẩu cộng câu hỏi bí mật không trở thành 2FA.
-3. **OTP là cách trình bày bằng chứng**, không phải nhãn yếu tố. TOTP, SMS và email có nguồn, độ độc lập và rủi ro khác nhau.
-4. **MFA không đồng nghĩa chống phishing.** Mã OTP có thể bị chuyển tiếp; WebAuthn/FIDO2 có cơ chế ràng buộc với dịch vụ hợp lệ khi triển khai đúng.
-5. **Một passkey có user verification có thể cung cấp xác thực đa yếu tố trong một thao tác**. Không thể suy ra số yếu tố từ số màn hình hoặc từ chữ “passkey”.
-6. **Yếu tố phải được đăng ký và khôi phục an toàn**. Cửa hậu qua hỗ trợ khách hàng, email, backup code hoặc đổi thiết bị có thể làm suy yếu cơ chế mạnh.
-7. **Xác thực khác chứng minh danh tính ban đầu và phân quyền.** MFA không tự giải quyết cả ba.
-8. **Đánh giá bảo mật dựa trên mô hình tấn công và toàn bộ vòng đời tài khoản**, không dựa duy nhất trên nhãn “MFA”, “2FA” hay “2SV”.
+1. **MFA is authentication using at least two different factor categories**; **2FA is a subset of MFA**.
+2. **Two-step verification describes sequence**, not guaranteeing two factor types. Two passwords or password plus security question do not become 2FA.
+3. **OTP is how evidence is presented**, not a factor label. TOTP, SMS, and email differ in source, independence, and risks.
+4. **MFA does not mean phishing-resistant.** OTP codes can be relayed; WebAuthn/FIDO2 binds to legitimate services when properly implemented.
+5. **A passkey with user verification can deliver multi-factor authentication in a single action.** Factor count cannot be inferred from screen count or the word "passkey."
+6. **Factors must be enrolled and recovered securely.** Backdoors through support, email, backup codes, or device swaps can undermine strong mechanisms.
+7. **Authentication differs from initial identity proofing and authorization.** MFA does not solve all three on its own.
+8. **Evaluate security based on threat models and full account lifecycles**, not solely on labels like "MFA," "2FA," or "2SV."
 
-### Tài liệu tham khảo và học sâu
+### References and Deeper Study
 
-- [NIST Digital Identity Guidelines, SP 800-63](https://pages.nist.gov/800-63-4/) — các khái niệm yếu tố xác thực, trình xác thực, mức bảo đảm và khôi phục.
-- [CISA — Multifactor Authentication](https://www.cisa.gov/mfa) — hướng dẫn tổng quan, lựa chọn phương thức và phòng vệ trước chiếm tài khoản.
-- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/) — tổng quan passkey và xác thực mật mã chống phishing.
-- [W3C — Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/) — mô hình trình xác thực, RP ID/origin và user verification.
-- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) — triển khai MFA, recovery, threat model và các lỗi thiết kế phổ biến.
+- [NIST Digital Identity Guidelines, SP 800-63](https://pages.nist.gov/800-63-4/) — authentication factors, authenticators, assurance levels, and recovery concepts.
+- [CISA — Multifactor Authentication](https://www.cisa.gov/mfa) — overview guidance, method selection, and defending against account takeover.
+- [FIDO Alliance — Passkeys](https://fidoalliance.org/passkeys/) — passkey overview and phishing-resistant cryptographic authentication.
+- [W3C — Web Authentication (WebAuthn)](https://www.w3.org/TR/webauthn-3/) — authenticator model, RP ID/origin, and user verification.
+- [OWASP — Multifactor Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) — MFA implementation, recovery, threat models, and common design flaws.
 
-Các thuật ngữ triển khai và yêu cầu mức bảo đảm cụ thể có thể thay đổi giữa các phiên bản tiêu chuẩn hoặc nhà cung cấp. Khi ra quyết định tuân thủ, cần đối chiếu với phiên bản chính sách đang có hiệu lực của tổ chức thay vì suy ra từ một nhãn trên giao diện.
+Implementation terms and specific assurance requirements may evolve across standard versions or vendors. When making compliance decisions, consult the organization's currently effective policy version rather than inferring from a UI label.

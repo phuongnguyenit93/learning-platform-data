@@ -1,334 +1,334 @@
 # Dangerous operation
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện thao tác ứng dụng cần kiểm soát đặc quyền theo hậu quả thực tế.
-- Phân biệt quyền truy cập ứng dụng với quyền thực hiện một thao tác nguy hiểm cụ thể.
-- Thiết kế quy trình yêu cầu, phê duyệt, cấp quyền tạm thời, thực thi và xác minh.
-- Xử lý thay đổi dữ liệu sau phê duyệt, thao tác hàng loạt, lỗi một phần và yêu cầu bị gửi lại.
-- Thu thập bằng chứng đủ để quy trách nhiệm mà không làm lộ credential hoặc dữ liệu nhạy cảm.
+- Identify application operations requiring privilege controls based on real consequences.
+- Distinguish application access permissions from permissions to execute a specific dangerous operation.
+- Design workflows for requesting, approving, granting temporary permissions, executing, and verifying.
+- Handle post-approval data changes, bulk operations, partial failures, and resent requests.
+- Collect evidence sufficient for accountability without exposing credentials or sensitive data.
 
-## 1. Dangerous operation là gì?
+## 1. What is a dangerous operation?
 
-Trong bài học này, **dangerous operation** là thao tác có khả năng gây hậu quả nghiêm trọng nếu người thực hiện chọn sai đối tượng, nhập sai tham số, bị chiếm tài khoản hoặc lạm dụng quyền. Mức nguy hiểm phụ thuộc vào tác động, phạm vi và khả năng phục hồi; không phụ thuộc riêng vào tên nút bấm hay tên vai trò.
+In this lesson, a **dangerous operation** is an operation capable of causing severe consequences if the actor selects the wrong object, enters incorrect parameters, suffers account compromise, or abuses permissions. Danger depends on impact, scope, and recoverability; it does not depend solely on button labels or role names.
 
-Ví dụ trong ứng dụng:
+Examples in applications:
 
-- Xóa hàng loạt dữ liệu hoặc xóa bản sao lưu cần cho khôi phục.
-- Xuất dữ liệu khách hàng trên diện rộng.
-- Cấp quyền quản trị, thay chủ sở hữu hoặc thay cấu hình xác thực.
-- Vô hiệu hóa nhật ký, cảnh báo hoặc cơ chế kiểm soát.
-- Đổi đích nhận tiền, hoàn tiền hàng loạt hoặc thay hạn mức giao dịch.
-- Thay credential của một tích hợp quan trọng.
-- Thay chính sách khiến nhiều tài khoản dịch vụ có thêm quyền.
+- Bulk deleting data or deleting backups needed for recovery.
+- Exporting customer data at scale.
+- Granting administrative permissions, changing ownership, or altering authentication configuration.
+- Disabling logs, alerts, or control mechanisms.
+- Changing payout destinations, issuing bulk refunds, or altering transaction limits.
+- Replacing credentials of a critical integration.
+- Changing policies that grant additional permissions to many service accounts.
 
-Không phải mọi thao tác trên đều có cùng mức rủi ro trong mọi hệ thống. Xuất một bản ghi giả lập trong môi trường học khác với xuất toàn bộ dữ liệu thật. Xóa một đối tượng có thể khôi phục trong thời hạn rõ ràng khác với hủy khóa khiến dữ liệu mất khả năng giải mã.
+Not all of these operations carry the same risk in every system. Exporting a simulated record in a learning environment differs from exporting all real data. Deleting an object recoverable within a clear window differs from destroying keys so data loses decryptability.
 
-Trong PAM, mục tiêu là giới hạn **ai được làm việc gì, trên đối tượng nào, trong điều kiện nào, trong bao lâu và với bằng chứng gì**. Quản lý mật khẩu quản trị chỉ là một phần. Một credential được bảo vệ tốt vẫn có thể bị dùng để thực hiện thao tác sai nếu ứng dụng thiếu kiểm soát ở mức hành động.
+In PAM, the goal is to restrict **who may do what, on which object, under what conditions, for how long, and with what evidence**. Managing administrative passwords is only part of it. A well-protected credential can still be used to execute the wrong operation if the application lacks action-level controls.
 
-## 2. Quyền đăng nhập không đồng nghĩa quyền thực hiện mọi hành động
+## 2. Login permission does not equate to permission for every action
 
-Ứng dụng thường có nhiều lớp kiểm soát:
+Applications typically have multiple control layers:
 
-| Lớp | Câu hỏi cần trả lời | Ví dụ |
+| Layer | Question to answer | Example |
 |---|---|---|
-| Xác thực | Ai đang gửi yêu cầu? | Nhân viên vận hành đã đăng nhập |
-| Quyền ứng dụng | Người đó có loại quyền nào? | Được quản lý cấu hình vận hành |
-| Quyền đối tượng | Quyền áp dụng cho tài nguyên nào? | Chỉ tenant và môi trường được giao |
-| Quyền thao tác | Được thực hiện hành động nào? | Được thay ngưỡng cảnh báo nhưng không được tắt audit |
-| Điều kiện thực hiện | Hành động được phép trong hoàn cảnh nào? | Có phê duyệt còn hiệu lực và cửa sổ thay đổi phù hợp |
+| Authentication | Who is sending the request? | Logged-in operations staff |
+| Application permission | What type of permission does that person have? | Permitted to manage operational configuration |
+| Object permission | Which resources does the permission apply to? | Only assigned tenant and environment |
+| Operation permission | Which action is permitted? | Allowed to change alert thresholds, not disable audit |
+| Execution conditions | Under what circumstances is the action allowed? | Valid approval and appropriate change window |
 
-Nút bị ẩn trên giao diện không phải là cơ chế phân quyền đầy đủ. Backend phải kiểm tra yêu cầu thực tế. Người gọi có thể gửi API trực tiếp, dùng phiên bản giao diện cũ hoặc gọi một luồng tích hợp khác.
+A hidden button in the UI is not a complete authorization mechanism. The backend must check the actual request. Callers can send API requests directly, use an old UI version, or call another integration flow.
 
-Tương tự, có quyền đọc một nhóm đối tượng không tự động có quyền xuất cả nhóm. Quyền chỉnh sửa một bản ghi không tự động bao gồm quyền cập nhật hàng loạt. Quyền tạo tài khoản không nên mặc nhiên bao gồm quyền tạo tài khoản có đặc quyền ngang hoặc cao hơn người tạo.
+Similarly, having permission to read a group of objects does not automatically grant permission to export the whole group. Permission to edit one record does not automatically include bulk updates. Permission to create accounts should not implicitly include creating accounts with privileges equal to or higher than the creator's.
 
-Một quy tắc hữu ích là tách **quyền thông thường** khỏi **quyền thực hiện thao tác hậu quả cao**. Quyền thứ hai có phạm vi hẹp, thời hạn rõ ràng và điều kiện bổ sung phù hợp.
+A useful rule is to separate **routine permissions** from **permissions to perform high-consequence operations**. The latter have narrow scope, clear expiration, and appropriate additional conditions.
 
-## 3. Đánh giá rủi ro theo hậu quả
+## 3. Assessing risk by consequence
 
-### 3.1. Các chiều cần đánh giá
+### 3.1. Dimensions to evaluate
 
-Với mỗi thao tác, xác định:
+For each operation, determine:
 
-1. **Tính nhạy cảm:** liên quan credential, dữ liệu cá nhân, tài chính, quyền quản trị hay bằng chứng điều tra?
-2. **Phạm vi ảnh hưởng:** một bản ghi, một dịch vụ, một tenant hay toàn bộ nền tảng?
-3. **Khả năng phục hồi:** có undo thực sự không, mất bao lâu và phụ thuộc vào điều kiện nào?
-4. **Tốc độ gây hậu quả:** có thể kiểm tra từng phần hay tác động xảy ra ngay?
-5. **Khả năng khuếch đại:** quyền mới có thể được dùng để tạo thêm đặc quyền không?
-6. **Khả năng phát hiện:** audit và cảnh báo có còn đáng tin cậy sau thao tác không?
-7. **Tác động bên ngoài:** tiền, thông báo, dữ liệu hoặc quyền đã chuyển sang bên thứ ba có thể thu hồi không?
+1. **Sensitivity:** does it involve credentials, personal data, finances, administrative permissions, or investigation evidence?
+2. **Blast radius:** one record, one service, one tenant, or the entire platform?
+3. **Recoverability:** is there a true undo, how long does it take, and on what conditions does it depend?
+4. **Speed of consequence:** can it be checked partially or does impact occur immediately?
+5. **Amplification potential:** can new permissions be used to create further privilege?
+6. **Detectability:** do auditing and alerts remain trustworthy after the operation?
+7. **External impact:** can money, notifications, data, or permissions transferred to third parties be recalled?
 
-Không nên gán nhãn nguy hiểm chỉ theo tên endpoint. Một endpoint cập nhật cấu hình thông thường có thể trở thành đường nâng quyền nếu cho phép đổi địa chỉ nhà cung cấp danh tính hoặc thay danh sách người phê duyệt.
+Do not assign a dangerous label based solely on endpoint names. A routine configuration-update endpoint can become a privilege escalation path if it allows changing identity provider addresses or modifying approver lists.
 
-### 3.2. Phân tầng biện pháp kiểm soát
+### 3.2. Tiering control measures
 
-Bảng sau là ví dụ thiết kế, không phải chuẩn phân loại bắt buộc:
+The following table is a design example, not a mandatory classification standard:
 
-| Nhóm thao tác | Điều kiện minh họa |
+| Operation group | Illustrative conditions |
 |---|---|
-| Tác động nhỏ, dễ phục hồi | Quyền thường trực có giới hạn, xác minh đầu vào, audit |
-| Thay đổi nhạy cảm trong phạm vi hẹp | Xác thực bổ sung theo rủi ro, quyền tạm thời, lý do thay đổi |
-| Tác động lớn hoặc hàng loạt | Kế hoạch cụ thể, phê duyệt độc lập, giới hạn số lượng, triển khai theo đợt |
-| Khó đảo ngược hoặc làm suy yếu kiểm soát | Kiểm tra chặt hơn, phân tách trách nhiệm, bằng chứng được bảo vệ độc lập; có thể cấm trong vận hành thông thường |
+| Small impact, easy recovery | Bounded standing permissions, input validation, auditing |
+| Sensitive change in narrow scope | Risk-based additional authentication, temporary permissions, change justification |
+| Large impact or bulk operation | Specific plan, independent approval, quantity limits, batched rollout |
+| Hard to reverse or weakens controls | Stricter checks, separation of duties, independently protected evidence; may be prohibited in routine operations |
 
-Không giải quyết mọi rủi ro bằng một hộp thoại “Bạn có chắc không?”. Hộp thoại giúp giảm nhầm lẫn nhưng không thay thế phân quyền, kiểm tra phía máy chủ hoặc phê duyệt độc lập.
+Do not resolve every risk with an "Are you sure?" dialog. Dialogs reduce mistakes, but do not substitute for authorization, server-side checks, or independent approval.
 
-## 4. Kiểm kê thao tác nguy hiểm trong ứng dụng
+## 4. Inventorying dangerous operations in applications
 
-Một danh mục hữu ích nên gắn hành động với đối tượng và hậu quả:
+A useful catalog should bind actions to objects and consequences:
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 |---|---|
-| Định danh hành động | Tên ổn định dùng trong chính sách và audit |
-| Chủ sở hữu | Đội chịu trách nhiệm nghiệp vụ và đội vận hành |
-| Đối tượng | Loại tài nguyên, tenant, môi trường và phạm vi hợp lệ |
-| Tham số quan trọng | Số lượng, hạn mức, thời điểm hiệu lực, đích nhận hoặc loại quyền |
-| Hậu quả | Mất dữ liệu, lộ dữ liệu, ngừng dịch vụ hoặc tăng đặc quyền |
-| Điều kiện đầu vào | Trạng thái dữ liệu, yêu cầu thay đổi, phê duyệt và xác thực |
-| Cách thực thi | API, tác vụ nền, công cụ hỗ trợ hoặc tài khoản dịch vụ |
-| Cách xác minh | Trạng thái cuối, kết quả từng đối tượng và kiểm tra độc lập |
-| Phục hồi | Điều kiện thực tế để rollback hoặc bù trừ |
-| Bằng chứng | Sự kiện nào cần lưu và nơi bảo vệ bằng chứng |
+| Action identifier | Stable name used in policies and audits |
+| Owner | Business-accountable team and operations team |
+| Target | Resource type, tenant, environment, and valid scope |
+| Critical parameters | Quantity, limits, effective time, destination, or permission type |
+| Consequences | Data loss, data exposure, service outage, or privilege increase |
+| Input conditions | Data state, change request, approval, and authentication |
+| Execution method | API, background task, support tool, or service account |
+| Verification method | Final state, per-object outcomes, and independent checks |
+| Recovery | Realistic conditions for rollback or compensation |
+| Evidence | Which events to store and where evidence is protected |
 
-Cần khảo sát cả giao diện, API, tác vụ theo lịch, tích hợp và công cụ hỗ trợ. Nếu kiểm soát chỉ áp dụng cho cổng quản trị, tài khoản dịch vụ có quyền rộng có thể trở thành đường thực hiện cùng hành động mà thiếu kiểm tra.
+Survey UI, APIs, scheduled tasks, integrations, and support tools. If controls apply only to the admin portal, broadly privileged service accounts can become paths executing the same action without checks.
 
-Danh mục phải bao gồm cả thao tác **thay đổi chính cơ chế kiểm soát**: sửa chính sách phê duyệt, đổi người phê duyệt, cấp quyền cho executor, thay thời hạn lưu audit hoặc sửa hạn mức thực thi.
+The catalog must also include operations that **modify the control mechanism itself**: editing approval policies, changing approvers, granting executor permissions, altering audit retention periods, or modifying execution limits.
 
-## 5. Tách các vai trò trong một thao tác
+## 5. Separating roles in an operation
 
-Một luồng thao tác nhạy cảm có thể cần các vai trò sau:
+A sensitive operation flow may require these roles:
 
-- **Người yêu cầu:** nêu nhu cầu, đối tượng và phạm vi.
-- **Người phê duyệt:** đánh giá kế hoạch cụ thể, quyền hạn và hậu quả.
-- **Thành phần quyết định quyền:** kiểm tra danh tính, chính sách và điều kiện hiện tại.
-- **Executor:** thực hiện đúng hành động được cho phép.
-- **Người hoặc hệ thống xác minh:** kiểm tra kết quả và phát hiện sai lệch.
-- **Bộ phận quản lý bằng chứng:** bảo vệ audit theo thiết kế của tổ chức.
+- **Requester:** states the need, targets, and scope.
+- **Approver:** evaluates the specific plan, authority, and consequences.
+- **Authorization decision component:** checks identity, policies, and current conditions.
+- **Executor:** executes only the permitted action.
+- **Verifier person or system:** checks outcomes and detects discrepancies.
+- **Evidence custodian:** protects audits per organizational design.
 
-Không nhất thiết mọi hành động đều cần sáu người hoặc sáu hệ thống khác nhau. Mức phân tách phụ thuộc rủi ro. Tuy nhiên, với thao tác hậu quả cao, một người không nên có thể tự yêu cầu, tự phê duyệt, thực hiện và xóa bằng chứng mà không có kiểm soát độc lập.
+Not every action requires six different people or six different systems. The level of separation depends on risk. However, for high-consequence operations, one person should not be able to self-request, self-approve, execute, and delete evidence without independent controls.
 
-Tách hai tài khoản thuộc cùng một người chưa đủ để tạo phê duyệt độc lập. Cần kiểm tra quan hệ danh tính và các quy tắc phân tách trách nhiệm thực tế.
+Splitting two accounts belonging to the same person is insufficient to create independent approval. Real identity relationships and separation-of-duties rules must be verified.
 
-Quyền sửa quy trình phê duyệt cũng phải được kiểm soát. Nếu người vận hành có thể thêm một tài khoản của mình vào nhóm phê duyệt rồi tự duyệt, quy tắc “không tự phê duyệt” chỉ còn hình thức.
+Permission to modify the approval workflow must also be controlled. If an operator can add one of their accounts to the approver group and self-approve, the "no self-approval" rule becomes merely formal.
 
-## 6. Thiết kế một yêu cầu có thể phê duyệt
+## 6. Designing an approvable request
 
-### 6.1. Phê duyệt một kế hoạch cụ thể
+### 6.1. Approving a specific plan
 
-Yêu cầu “cho quyền admin trong một giờ” thường quá rộng nếu mục tiêu chỉ là xóa một nhóm đối tượng đã xác định.
+A request to "grant admin access for one hour" is usually too broad if the goal is only to delete an identified group of objects.
 
-Một kế hoạch thao tác nên bao gồm:
+An operation plan should include:
 
-- ID yêu cầu và người yêu cầu.
-- Hành động được phép.
-- Tenant, môi trường và danh sách đối tượng.
-- Tham số ảnh hưởng đến hậu quả.
-- Phiên bản hoặc điều kiện trạng thái của đối tượng.
-- Giới hạn số lượng, giá trị hoặc tốc độ.
-- Cửa sổ thực hiện và thời điểm hết hạn.
-- Lý do và tham chiếu công việc liên quan.
-- Bằng chứng kiểm tra trước thay đổi.
-- Điều kiện dừng và phương án xử lý lỗi.
-- Danh tính hoặc nhóm executor được phép.
+- Request ID and requester.
+- Permitted action.
+- Tenant, environment, and object list.
+- Parameters affecting consequences.
+- Object version or state conditions.
+- Quantity, value, or rate limits.
+- Execution window and expiration timestamp.
+- Justification and related work reference.
+- Pre-change check evidence.
+- Stop conditions and error-handling plan.
+- Permitted executor identity or group.
 
-Không để một trường mô tả tự do thay thế các ràng buộc máy có thể kiểm tra. “Chỉ chạy trên dữ liệu thử nghiệm” trong ghi chú không đủ nếu API vẫn chấp nhận môi trường sản xuất.
+Do not let a free-text description field replace machine-checkable constraints. "Run only on test data" in notes is insufficient if the API still accepts production environments.
 
-### 6.2. Bản xem trước phải phản ánh phạm vi thực
+### 6.2. Previews must reflect actual scope
 
-Với hành động hàng loạt, bản xem trước nên hiển thị số lượng, phạm vi, đối tượng loại trừ và hậu quả đáng chú ý. Cần tránh chỉ hiển thị một bộ lọc quá mơ hồ.
+For bulk actions, previews should display counts, scope, excluded objects, and notable consequences. Avoid displaying only an overly vague filter.
 
-Ví dụ, yêu cầu xóa “mọi job cũ hơn 90 ngày” có thể chọn một tập đối tượng khác ở thời điểm thực hiện. Có hai hướng thiết kế phổ biến:
+For example, a request to delete "all jobs older than 90 days" might select a different object set at execution time. Two common design approaches exist:
 
-- Chốt danh sách đối tượng tại lúc lập kế hoạch và chỉ thực hiện trên danh sách đó.
-- Phê duyệt một tiêu chí động với giới hạn và điều kiện được mô tả rõ; đánh giá lại ngay trước thực hiện và yêu cầu duyệt lại khi vượt phạm vi.
+- Lock the object list at planning time and execute only on that list.
+- Approve a dynamic criterion with clearly described limits and conditions; re-evaluate right before execution and require re-approval when scope is exceeded.
 
-Với thao tác khó đảo ngược, chốt danh sách thường giúp người phê duyệt hiểu rõ điều mình cho phép. Dù chọn cách nào, hệ thống không được âm thầm mở rộng phạm vi sau phê duyệt.
+For hard-to-reverse operations, locking the list usually helps approvers clearly understand what they permit. Whichever approach is chosen, the system must not silently expand scope after approval.
 
-### 6.3. Bảo vệ tính toàn vẹn của kế hoạch
+### 6.3. Protecting plan integrity
 
-Có thể lưu kế hoạch bất biến theo phiên bản và gắn phê duyệt với phiên bản đó. Một digest có thể giúp phát hiện nội dung thay đổi nếu hệ thống chuẩn hóa dữ liệu nhất quán và bảo vệ bản ghi tham chiếu.
+Plans can be stored immutably by version, binding approvals to that version. A digest can help detect modified content if the system canonicalizes data consistently and protects referenced records.
 
-Digest không tự tạo ra quyền thực hiện, không thay thế xác thực người phê duyệt và không ngăn người có quyền sửa cả kế hoạch lẫn bản ghi phê duyệt. Thiết kế phải bảo vệ đầy đủ nơi lưu, quyền ghi và cơ chế xác minh.
+A digest does not by itself create execution permission, does not replace approver authentication, and does not stop someone permitted to edit both the plan and the approval record. Design must thoroughly protect storage, write permissions, and verification mechanisms.
 
-Không đưa secret vào kế hoạch. Thay vì ghi mật khẩu mới, dùng tham chiếu credential hoặc ID phiên bản phù hợp.
+Do not put secrets into the plan. Instead of writing a new password, use a credential reference or appropriate version ID.
 
-## 7. Quy trình tham chiếu từ yêu cầu đến kết thúc
+## 7. Reference workflow from request to completion
 
-### Bước 1: Tạo và kiểm tra yêu cầu
+### Step 1: Create and validate request
 
-Kiểm tra người yêu cầu có quyền đề xuất hành động trên phạm vi đã chọn. Chuẩn hóa định danh tài nguyên, môi trường và tham số. Từ chối giá trị mơ hồ hoặc phạm vi vượt chính sách.
+Verify the requester has permission to propose the action on the chosen scope. Canonicalize resource identifiers, environment, and parameters. Reject ambiguous values or out-of-policy scope.
 
-Đánh giá hậu quả và xác định loại kiểm soát cần áp dụng. Không để người yêu cầu tự khai mức rủi ro thấp rồi được bỏ qua kiểm tra.
+Assess consequences and determine required controls. Do not let requesters self-declare a low risk level and bypass checks.
 
-### Bước 2: Tạo kế hoạch và bản xem trước
+### Step 2: Generate plan and preview
 
-Đọc trạng thái cần thiết, lập danh sách đối tượng và tính các giới hạn. Nêu rõ phần có thể phục hồi, phần không thể phục hồi và điều kiện chưa xác minh.
+Read necessary state, compile object list, and compute limits. Explicitly state recoverable parts, non-recoverable parts, and unverified conditions.
 
-Dry run chỉ phản ánh những gì công cụ thực sự kiểm tra. Nếu dry run chỉ đếm bản ghi, nó chưa chứng minh các bản ghi đều có thể xóa, phục hồi hoặc xử lý an toàn.
+A dry run reflects only what the tool actually checks. If a dry run only counts records, it does not prove all records can be safely deleted, recovered, or processed.
 
-### Bước 3: Phê duyệt đúng phiên bản
+### Step 3: Approve exact version
 
-Người phê duyệt phải có thẩm quyền trên hành động và phạm vi cụ thể. Kiểm tra tính độc lập, hiệu lực của phê duyệt và số phê duyệt cần thiết theo chính sách.
+The approver must have authority over the specific action and scope. Check independence, approval validity, and number of approvals required by policy.
 
-Nếu đổi danh sách đối tượng, môi trường, tham số quan trọng hoặc giới hạn sau khi duyệt, phải đánh giá lại và lấy phê duyệt mới theo thiết kế. Không giữ phê duyệt cũ cho một kế hoạch khác.
+If the object list, environment, critical parameters, or limits change after approval, re-evaluate and obtain new approval per design. Do not retain an old approval for a different plan.
 
-### Bước 4: Cấp khả năng thực thi có thời hạn
+### Step 4: Grant time-bounded execution capability
 
-Cấp quyền tạm thời hoặc một khả năng thực thi giới hạn vào yêu cầu cụ thể. Ràng buộc nó với danh tính gọi, executor, hành động, tài nguyên, thời hạn và giới hạn sử dụng.
+Grant temporary permission or a bounded execution capability tied to the specific request. Bind it to calling identity, executor, action, resources, expiration, and usage limits.
 
-Một vé yêu cầu hoặc mã ticket không phải credential. Chỉ biết mã yêu cầu không được phép thực hiện hành động. Nếu dùng token cho executor, cần bảo vệ token, xác minh nơi phát hành và đối tượng nhận, đồng thời hạn chế khả năng phát lại theo cơ chế thực tế.
+A request pass or ticket ID is not a credential. Knowing a request ID alone must not allow performing the action. If using a token for the executor, protect the token, verify issuer and audience, and limit replayability per actual mechanisms.
 
-### Bước 5: Kiểm tra lại ngay trước thực hiện
+### Step 5: Re-check right before execution
 
-Backend kiểm tra:
+The backend checks:
 
-1. Yêu cầu và phê duyệt vẫn còn hiệu lực.
-2. Người gọi và executor vẫn có thẩm quyền cần thiết.
-3. Kế hoạch đúng phiên bản đã phê duyệt.
-4. Đối tượng vẫn ở trạng thái được cho phép.
-5. Cửa sổ thực hiện và các giới hạn vẫn được đáp ứng.
-6. Không có lệnh hủy hoặc thu hồi đã có hiệu lực.
-7. Có cơ chế audit và khả năng quan sát cần thiết theo chính sách.
+1. Request and approval remain valid.
+2. Caller and executor still hold required authority.
+3. Plan matches the approved version.
+4. Objects remain in a permitted state.
+5. Execution window and limits remain satisfied.
+6. No cancellation or revocation has taken effect.
+7. Required auditing and observability mechanisms exist per policy.
 
-Thời điểm quyết định quyền có thể cách thời điểm thay đổi dữ liệu. Với dữ liệu có thể thay đổi đồng thời, cần đưa điều kiện quan trọng vào thao tác ghi có điều kiện, giao dịch hoặc cơ chế phối hợp phù hợp. Kiểm tra sớm rồi ghi mù quáng không ngăn được thay đổi ở giữa.
+Authorization decision time may be separated from data modification time. For concurrently modifiable data, put critical conditions into conditional writes, transactions, or appropriate coordination mechanisms. Checking early and writing blindly does not prevent changes in between.
 
-### Bước 6: Thực hiện có giới hạn
+### Step 6: Execute within limits
 
-Thực hiện trên đúng tập đối tượng và tham số đã được cho phép. Nếu chia đợt, kiểm tra điểm dừng và theo dõi kết quả từng đợt.
+Execute on the exact allowed object set and parameters. If batching, check stop points and track each batch's outcome.
 
-Không cho executor biến kế hoạch thành lệnh quản trị tùy ý. Đầu vào như “chạy chuỗi lệnh này” khó kiểm soát hơn một hành động có schema rõ ràng với danh sách tham số được phép.
+Do not let the executor turn a plan into arbitrary administrative commands. Inputs like "run this command string" are harder to control than an action with a clear schema and allowlisted parameters.
 
-### Bước 7: Xác minh kết quả
+### Step 7: Verify outcomes
 
-Phân biệt:
+Distinguish:
 
-- Yêu cầu đã được tiếp nhận.
-- Tác vụ đã bắt đầu.
-- Thay đổi đã được áp dụng.
-- Kết quả cuối đã được xác minh.
+- Request accepted.
+- Task started.
+- Changes applied.
+- Final outcome verified.
 
-Mã phản hồi thành công từ endpoint tạo tác vụ không chứng minh tác vụ nền đã hoàn tất. Cần kiểm tra trạng thái thực tế và hậu quả liên quan.
+A success response code from a task-creation endpoint does not prove the background task completed. Actual state and related consequences must be verified.
 
-### Bước 8: Đóng quyền và hồ sơ
+### Step 8: Close permissions and records
 
-Hết thời hạn hoặc hoàn tất thì thu hồi khả năng thực thi theo thiết kế. Lưu kết quả, ngoại lệ và bằng chứng xác minh. Không đóng hồ sơ nếu còn đối tượng chưa rõ kết quả hoặc quyền tạm thời chưa được xử lý.
+Upon expiration or completion, revoke execution capability per design. Store outcomes, exceptions, and verification evidence. Do not close the record while objects have unknown outcomes or temporary permissions remain unhandled.
 
-## 8. Trạng thái quy trình và xử lý đồng thời
+## 8. Workflow states and concurrency handling
 
-Một mô hình trạng thái minh họa:
+An illustrative state model:
 
 ~~~text
 DRAFT
-  → PLANNED
-  → PENDING_APPROVAL
-  → APPROVED
-  → EXECUTING
-  → VERIFYING
-  → COMPLETED
+  -> PLANNED
+  -> PENDING_APPROVAL
+  -> APPROVED
+  -> EXECUTING
+  -> VERIFYING
+  -> COMPLETED
 
-Nhánh có thể có:
+Possible branches:
 REJECTED / EXPIRED / CANCELLED
 FAILED / PARTIAL / NEEDS_RECONCILIATION
 ~~~
 
-Các trạng thái là ví dụ nội bộ, không phải thuật ngữ bắt buộc của sản phẩm.
+State names are internal examples, not mandatory product terminology.
 
-### 8.1. Hủy trước thực hiện khác với dừng giữa chừng
+### 8.1. Pre-execution cancellation vs. mid-flight stop
 
-Một yêu cầu bị hủy trước khi bắt đầu nên không thể được executor nhận nữa. Việc nhận yêu cầu và chuyển sang EXECUTING cần có cơ chế ngăn hai executor cùng nhận công việc theo thiết kế.
+A request canceled before starting should no longer be claimable by an executor. Claiming requests and transitioning to EXECUTING needs a mechanism preventing two executors from claiming the same job as designed.
 
-Khi đã thực hiện một phần, hủy không làm những thay đổi trước đó tự biến mất. Có thể chỉ ngăn các đợt tiếp theo. Giao diện và audit phải phản ánh số đối tượng đã xử lý, chưa xử lý và chưa rõ kết quả.
+Once partially executed, cancellation does not make earlier changes disappear. It may only prevent subsequent batches. UI and audits must reflect counts of processed, unprocessed, and unknown-outcome objects.
 
-### 8.2. Kiểm tra phiên bản để ngăn sai lệch
+### 8.2. Version checks to prevent drift
 
-Giả sử kế hoạch được duyệt khi bản ghi có phiên bản 12. Trước khi executor chạy, một tiến trình khác cập nhật bản ghi lên phiên bản 13.
+Suppose a plan is approved when a record is at version 12. Before the executor runs, another process updates the record to version 13.
 
-Nếu thay đổi liên quan đến điều kiện an toàn, executor phải dừng hoặc lập kế hoạch lại. Một thao tác ghi có điều kiện có thể yêu cầu “chỉ cập nhật nếu phiên bản vẫn là 12”. Cơ chế cụ thể tùy nơi lưu trữ và kiến trúc.
+If the change relates to safety conditions, the executor must stop or replan. A conditional write may require "update only if version is still 12." Specific mechanisms depend on storage and architecture.
 
-Chỉ khóa trên giao diện không đủ, vì API khác hoặc tiến trình nền có thể sửa cùng dữ liệu.
+UI-only locking is insufficient, because other APIs or background processes can modify the same data.
 
-### 8.3. Thu hồi trong lúc đang chạy
+### 8.3. Revocation while running
 
-Quyền hết hạn hoặc phê duyệt bị thu hồi có thể ảnh hưởng khác nhau:
+Permission expiration or approval revocation can take effect differently:
 
-- Chưa bắt đầu: từ chối nhận công việc.
-- Giữa các đợt: dừng trước đợt tiếp theo.
-- Đang thực hiện một thao tác không thể ngắt: ghi nhận yêu cầu dừng, xác minh kết quả rồi xử lý tiếp theo runbook.
+- Not yet started: refuse to claim work.
+- Between batches: stop before the next batch.
+- Mid-flight in an uninterruptible operation: record stop request, verify outcome, and proceed per runbook.
 
-Không hứa “thu hồi là dừng tức thì” nếu hệ thống đích không hỗ trợ. Cần xác định điểm kiểm tra quyền, độ trễ và hậu quả trong khoảng chuyển tiếp.
+Do not promise "revocation stops immediately" if the target system does not support it. Identify permission check points, latency, and consequences during the transition window.
 
-## 9. Retry, idempotency và kết quả không rõ
+## 9. Retries, idempotency, and unknown outcomes
 
-Một timeout có thể xảy ra sau khi thay đổi đã thành công nhưng trước khi phản hồi quay lại. Nếu client gửi lại ngay, hành động có thể bị thực hiện lần thứ hai.
+A timeout can occur after the change succeeded but before the response returns. If the client retries immediately, the action might execute a second time.
 
-Với hoàn tiền, gửi thông báo hoặc xuất dữ liệu, thực hiện hai lần có thể tạo hậu quả mới. Với xóa, lần thứ hai có thể gặp trạng thái khác hoặc chạm vào đối tượng đã được tái tạo nếu định danh bị dùng lại.
+For refunds, sending notifications, or data exports, executing twice can create new consequences. For deletions, the second attempt might encounter a different state or hit a recreated object if identifiers are reused.
 
-### 9.1. Thiết kế yêu cầu có định danh ổn định
+### 9.1. Design requests with stable identifiers
 
-Một idempotency key có thể giúp liên kết các lần gửi lại với cùng một thao tác nếu backend lưu và thực thi quy tắc đầy đủ.
+An idempotency key can help link retries to the same operation if the backend stores and enforces complete rules.
 
-Cần ràng buộc key với người gọi hoặc miền phù hợp, kế hoạch và tham số đã chuẩn hóa. Nếu cùng key nhưng tham số khác, phải từ chối hoặc xử lý như xung đột theo thiết kế.
+Bind the key to the caller or appropriate domain, plan, and canonicalized parameters. If the same key has different parameters, reject or handle as a conflict per design.
 
-Key không thay thế phân quyền. Người không được phép vẫn phải bị từ chối dù biết một key đã tồn tại.
+Keys do not replace authorization. Unauthorized users must still be denied even if they know an existing key.
 
-### 9.2. Giới hạn của bảo đảm một lần
+### 9.2. Limits of once-only guarantees
 
-Một bản ghi chống lặp trong ứng dụng không tự bảo đảm hệ thống bên ngoài chỉ thực hiện một lần. Nếu ứng dụng cập nhật cơ sở dữ liệu rồi gọi một dịch vụ khác, có thể xảy ra lỗi giữa hai bên.
+A deduplication record inside an application does not by itself guarantee an external system executes only once. If an application updates its database and then calls another service, failures can occur between the two sides.
 
-Cần biết hệ thống đích hỗ trợ chống lặp, truy vấn kết quả hoặc đối soát theo mã giao dịch ra sao. Khi chưa rõ kết quả, chuyển sang trạng thái cần đối soát; không coi timeout là thất bại chắc chắn và không đánh dấu thành công bằng suy đoán.
+Know how the target system supports deduplication, outcome queries, or transaction-ID reconciliation. When outcomes are unknown, transition to a state needing reconciliation; do not treat timeouts as certain failure and do not mark success by guessing.
 
-### 9.3. Thao tác hàng loạt cần kết quả theo đối tượng
+### 9.3. Bulk operations need per-object outcomes
 
-Nếu một đợt gồm 100 đối tượng và 80 đối tượng thành công, lần tiếp theo cần biết chính xác 20 đối tượng còn lại. Không chạy lại cả đợt mà bỏ qua khả năng gây tác dụng phụ.
+If a batch has 100 objects and 80 succeed, the next run needs to know the exact 20 remaining objects. Do not rerun the whole batch while ignoring potential side effects.
 
-Bản ghi kết quả nên phân biệt thành công, thất bại chắc chắn, chưa thực hiện và chưa xác định. Các trạng thái này dẫn tới hành động phục hồi khác nhau.
+Outcome records should distinguish success, definite failure, not yet executed, and unknown. These states lead to different recovery actions.
 
-## 10. Danh tính thực thi và tài khoản dịch vụ
+## 10. Execution identity and service accounts
 
-Nhiều ứng dụng thực hiện thao tác nhạy cảm bằng tài khoản dịch vụ thay cho người dùng. Khi đó, PAM cần kiểm soát cả hai lớp:
+Many applications perform sensitive operations using service accounts on behalf of users. In those cases, PAM must control both layers:
 
-- Ai đã yêu cầu và được phê duyệt thực hiện hành động.
-- Tài khoản dịch vụ nào đã thực hiện thay đổi tại hệ thống đích.
+- Who requested and was approved to execute the action.
+- Which service account performed the change at the target system.
 
-Executor không nên mặc nhiên có quyền quản trị toàn bộ tài nguyên. Giới hạn quyền vào nhóm hành động và môi trường cần thiết; tách executor khi khác biệt rủi ro hoặc phạm vi có ý nghĩa.
+The executor should not implicitly hold administrative permission over all resources. Restrict permissions to required action groups and environments; split executors when risk or scope differences are significant.
 
-Credential của executor cần được quản lý theo vòng đời: owner, nơi lưu, cách cấp, thời hạn, luân chuyển và thu hồi. Dùng danh tính workload hoặc credential ngắn hạn khi kiến trúc hỗ trợ có thể giảm việc phân phối secret dài hạn, nhưng không thay thế kiểm tra quyền ở mức thao tác.
+Executor credentials must be lifecycle-managed: owner, storage, issuance method, lifetime, rotation, and revocation. Using workload identities or short-lived credentials where architecture supports them reduces distributing long-lived secrets, but does not replace operation-level permission checks.
 
-### Nguy cơ làm hộ ngoài thẩm quyền
+### Confused-deputy risk
 
-Một backend mạnh có thể bị lợi dụng như sau:
+A powerful backend can be abused as follows:
 
-1. Người dùng chỉ có quyền trên tenant A.
-2. Người dùng gửi ID đối tượng thuộc tenant B.
-3. Backend dùng tài khoản dịch vụ có quyền toàn cục để thực hiện.
-4. Hệ thống đích chấp nhận vì tài khoản dịch vụ có quyền.
+1. User only has permission on tenant A.
+2. User sends an object ID belonging to tenant B.
+3. Backend uses a globally privileged service account to execute.
+4. Target system accepts because the service account has permission.
 
-Để tránh tình huống này, backend phải kiểm tra mối liên hệ giữa người gọi, hành động và đối tượng. Không chỉ kiểm tra “đã đăng nhập” hoặc “ID đối tượng tồn tại”.
+To prevent this scenario, the backend must verify the relationship among caller, action, and object. Do not check only "logged in" or "object ID exists."
 
-Audit nên liên kết người khởi tạo với executor. Tuy nhiên, trường người khởi tạo do client tự khai không phải bằng chứng danh tính đáng tin cậy. Backend phải lấy danh tính từ ngữ cảnh xác thực đã kiểm chứng.
+Audit logs should link the initiator to the executor. However, a client-asserted initiator field is not trustworthy proof of identity. The backend must obtain identity from verified authentication context.
 
-## 11. Ví dụ: xóa dữ liệu vận hành đã hết hạn
+## 11. Example: deleting expired operational data
 
-Một ứng dụng cho phép đội vận hành xóa bản ghi chẩn đoán cũ của một tenant. Một số bản ghi đang được giữ để phục vụ điều tra, nên không được xóa theo luồng thông thường.
+An application allows the operations team to delete old diagnostic records for a tenant. Some records are under investigation hold, so they must not be deleted via the normal workflow.
 
-### 11.1. Thiết kế ban đầu có rủi ro
+### 11.1. Risky initial design
 
-Người có vai trò operator gửi bộ lọc “cũ hơn 90 ngày”. Backend dùng tài khoản dịch vụ rộng quyền và xóa mọi bản ghi khớp bộ lọc.
+Someone with the operator role sends a "older than 90 days" filter. The backend uses a broadly privileged service account and deletes all records matching the filter.
 
-Những điểm yếu:
+Weaknesses:
 
-- Vai trò operator không giới hạn rõ tenant.
-- Không kiểm tra trạng thái giữ lại phục vụ điều tra.
-- Tập dữ liệu có thể thay đổi từ lúc xem trước đến lúc chạy.
-- Không có giới hạn số lượng hoặc cơ chế dừng theo đợt.
-- Retry sau timeout có thể tạo kết quả khó giải thích.
-- Audit chỉ ghi “delete success” mà không nêu phạm vi.
+- The operator role is not clearly bounded to a tenant.
+- Investigation-hold status is not checked.
+- The dataset can change between preview and execution.
+- No quantity limits or batch stopping mechanism exist.
+- Retries after timeouts can produce hard-to-explain results.
+- Audit logs record only "delete success" without stating scope.
 
-### 11.2. Kế hoạch được kiểm soát
+### 11.2. Controlled plan
 
-Một kế hoạch minh họa, không chứa dữ liệu bí mật:
+An illustrative plan containing no secret data:
 
 ~~~json
 {
@@ -349,33 +349,33 @@ Một kế hoạch minh họa, không chứa dữ liệu bí mật:
 }
 ~~~
 
-Các tên trường và giá trị chỉ minh họa mô hình dữ liệu. Bản tham chiếu tập đối tượng phải trỏ tới dữ liệu được bảo vệ; không cho người yêu cầu sửa nội dung phía sau tham chiếu sau phê duyệt.
+Field names and values only illustrate the data model. The object-set reference must point to protected data; disallow requesters from altering contents behind the reference after approval.
 
-Người phê duyệt xem danh sách và số lượng. Executor kiểm tra lại điều kiện giữ lại trước từng thay đổi. Nếu một đối tượng được đặt vào trạng thái giữ lại sau phê duyệt, executor không được xóa đối tượng đó chỉ vì nó từng nằm trong kế hoạch.
+Approvers review the list and count. Executors re-check hold conditions before each change. If an object is placed on hold after approval, the executor must not delete it merely because it was once in the plan.
 
-### 11.3. Thực thi và đối soát
+### 11.3. Execution and reconciliation
 
-Giả sử ba đợt đầu thành công, đợt thứ tư bị timeout.
+Suppose the first three batches succeed and the fourth times out.
 
-Executor cần:
+The executor must:
 
-1. Dừng mở rộng khi chưa rõ kết quả.
-2. Truy vấn hoặc đối soát các đối tượng trong đợt thứ tư.
-3. Ghi trạng thái từng đối tượng.
-4. Chỉ tiếp tục trên đối tượng còn hợp lệ và thuộc kế hoạch.
-5. Yêu cầu đánh giá lại nếu cửa sổ thực hiện đã hết hoặc điều kiện thay đổi.
+1. Stop expanding while outcomes are unclear.
+2. Query or reconcile the objects in the fourth batch.
+3. Record each object's status.
+4. Continue only on objects still valid and belonging to the plan.
+5. Require re-evaluation if the execution window expired or conditions changed.
 
-Không khôi phục bằng cách lấy dữ liệu từ một nguồn không được phép. Nếu đã xóa dữ liệu thật, phương án phục hồi phụ thuộc vào khả năng lưu trữ và chính sách thực tế đã được kiểm tra trước.
+Do not recover by pulling data from an unauthorized source. If real data was deleted, recovery options depend on actual storage capabilities and previously tested policies.
 
-### 11.4. Báo cáo kết quả phù hợp
+### 11.4. Appropriate outcome reporting
 
-> Kế hoạch phiên bản 3 có 120 đối tượng. Đã xác minh xóa 116 đối tượng. Hai đối tượng được giữ lại do trạng thái điều tra thay đổi, hai đối tượng chưa thực hiện vì hết cửa sổ cho phép. Quyền thực thi đã đóng. Hồ sơ còn mở để xử lý bốn đối tượng theo quyết định tiếp theo.
+> Plan version 3 had 120 objects. Verified deletion of 116 objects. Two objects were retained due to investigation-status changes, two objects were not executed because the allowed window ended. Execution permission is closed. Record remains open to handle the four objects per follow-up decision.
 
-Báo cáo này phản ánh kết quả cụ thể hơn một thông báo “tác vụ thành công”.
+This report reflects concrete outcomes better than a "task succeeded" message.
 
-## 12. Mã giả cho luồng thực thi
+## 12. Pseudocode for the execution flow
 
-Đoạn sau mô tả trách nhiệm của backend; không phải API hay script có thể chạy trực tiếp:
+The snippet below describes backend responsibilities; it is not directly runnable API or script code:
 
 ~~~text
 execute_sensitive_operation(authenticated_context, request_id):
@@ -418,125 +418,125 @@ execute_sensitive_operation(authenticated_context, request_id):
     persist_final_outcome(execution)
 ~~~
 
-Mã giả lược bỏ các nhánh lỗi để làm rõ luồng chính. Hệ thống thực tế phải xử lý lỗi lúc claim, ghi audit, gọi hệ thống đích, đóng quyền và lưu trạng thái.
+The pseudocode omits error branches to clarify the main flow. Real systems must handle errors during claiming, auditing, calling target systems, closing permissions, and saving state.
 
-Nếu nơi thực hiện thay đổi không hỗ trợ điều kiện phiên bản, cần cơ chế khác phù hợp để kiểm soát cạnh tranh và xác minh. Không giả định chỉ thêm một khóa trong ứng dụng là mọi thành phần khác cũng tuân thủ khóa đó.
+If where changes are executed does not support version conditions, another appropriate mechanism is needed to control concurrency and verify. Do not assume merely adding a lock in the application causes every other component to obey that lock.
 
-## 13. Bằng chứng kiểm toán và giám sát
+## 13. Audit evidence and monitoring
 
-### 13.1. Những gì cần liên kết
+### 13.1. What needs to be linked
 
-Một chuỗi bằng chứng hữu ích liên kết được:
+A useful evidence chain links:
 
-| Nhóm bằng chứng | Nội dung |
+| Evidence group | Content |
 |---|---|
-| Yêu cầu | Người yêu cầu, lý do, hành động và phạm vi |
-| Kế hoạch | Phiên bản, tập đối tượng, tham số và giới hạn |
-| Phê duyệt | Danh tính, thẩm quyền, thời điểm và phiên bản được duyệt |
-| Quyết định quyền | Kết quả kiểm tra và phiên bản chính sách liên quan |
-| Thực thi | Executor, thời điểm, lần thử và mã liên kết |
-| Kết quả | Thành công, thất bại, bỏ qua hoặc chưa rõ theo đối tượng |
-| Xác minh | Trạng thái cuối, người hoặc hệ thống kiểm tra |
-| Đóng quyền | Thu hồi, hết hạn và ngoại lệ còn mở |
+| Request | Requester, reason, action, and scope |
+| Plan | Version, object set, parameters, and limits |
+| Approval | Identity, authority, timestamp, and approved version |
+| Permission decision | Check outcome and related policy version |
+| Execution | Executor, timestamp, attempt, and correlation ID |
+| Outcome | Success, failure, skipped, or unknown per object |
+| Verification | Final state, verifying person or system |
+| Permission closure | Revocation, expiration, and open exceptions |
 
-Không cần sao chép toàn bộ dữ liệu trước và sau vào log. Với dữ liệu nhạy cảm, ghi đủ metadata và tham chiếu được bảo vệ. Secret, access token, khóa riêng hoặc credential mới không được trở thành nội dung audit thông thường.
+It is unnecessary to copy full before-and-after data into logs. For sensitive data, record sufficient metadata and protected references. Secrets, access tokens, private keys, or new credentials must not become routine audit content.
 
-### 13.2. Bảo vệ bằng chứng khỏi chính người thao tác
+### 13.2. Protecting evidence from the operator themselves
 
-Nếu executor có thể xóa toàn bộ dấu vết của mình, audit khó phục vụ quy trách nhiệm. Cần phân quyền nơi lưu, bảo vệ đường truyền và có cơ chế phát hiện thiếu sự kiện phù hợp.
+If an executor can delete all traces of its actions, auditing struggles to serve accountability. Partition storage permissions, protect transport paths, and establish appropriate missing-event detection mechanisms.
 
-Chỉ gắn nhãn “bất biến” cho log không tự bảo đảm tính toàn vẹn. Cần hiểu quyền quản trị, thời hạn lưu, khả năng thay đổi cấu hình và cách xác minh bằng chứng trong triển khai thực tế.
+Merely labeling logs "immutable" does not guarantee integrity. Understand administrative permissions, retention durations, configuration modification capabilities, and evidence verification methods in the actual deployment.
 
-Nếu cơ chế audit không khả dụng, hành vi của thao tác phải theo chính sách đã thiết kế. Với thao tác khó đảo ngược, có thể cần chặn hoặc dùng một luồng khẩn cấp riêng có bằng chứng thay thế được bảo vệ. Không để executor tự bỏ qua audit mà không có quyền và dấu vết.
+If the audit mechanism is unavailable, operation behavior must follow designed policy. For hard-to-reverse operations, blocking or using a separate emergency workflow with protected alternative evidence may be necessary. Do not let executors bypass auditing without permission and trace.
 
-### 13.3. Cảnh báo có thể hành động
+### 13.3. Actionable alerts
 
-Ví dụ cảnh báo hữu ích:
+Examples of useful alerts:
 
-- Có yêu cầu vượt hạn mức hoặc khác môi trường được phép.
-- Một người liên tục bị từ chối trên nhiều tenant.
-- Có thay đổi nhóm phê duyệt ngay trước một thao tác hậu quả cao.
-- Executor chạy ngoài cửa sổ hoặc sau khi yêu cầu bị thu hồi.
-- Có kết quả chưa đối soát quá thời hạn.
-- Quyền tạm thời chưa đóng sau khi công việc kết thúc.
-- Có yêu cầu tắt audit hoặc giảm khả năng phục hồi.
-- Thao tác được thực hiện qua một đường gọi không gắn với yêu cầu hợp lệ.
+- Requests exceeding limits or outside permitted environments.
+- One person repeatedly denied across multiple tenants.
+- Changes to approver groups immediately before a high-consequence operation.
+- Executor running outside its window or after request revocation.
+- Unreconciled outcomes past deadline.
+- Temporary permissions unclosed after work ended.
+- Requests to disable auditing or reduce recoverability.
+- Operation executed via a call path unbound to a valid request.
 
-Cảnh báo cần có chủ sở hữu và bước xử lý tiếp theo. Chỉ tăng số lượng log mà không có người nhận trách nhiệm không tạo ra kiểm soát đầy đủ.
+Alerts require owners and follow-up handling steps. Merely increasing log volume without anyone owning accountability does not create complete control.
 
-## 14. Lối khẩn cấp và giới hạn phục hồi
+## 14. Emergency path and recovery limits
 
-Một tình huống sự cố có thể cần hành động nhanh hơn quy trình thông thường. Luồng break-glass nên được thiết kế trước, giới hạn đối tượng, người sử dụng, thời hạn và bằng chứng.
+An incident may require faster action than normal workflows. Break-glass flows should be pre-designed, bounding objects, users, duration, and evidence.
 
-Cần xác định:
+Determine:
 
-- Điều kiện nào cho phép kích hoạt.
-- Ai được kích hoạt và ai nhận thông báo.
-- Kiểm soát nào được thay thế bằng cơ chế khẩn cấp cụ thể.
-- Cách ghi bằng chứng khi một thành phần bình thường đang lỗi.
-- Cách đóng quyền, luân chuyển credential nếu cần và rà soát sau sự kiện.
+- Which conditions allow activation.
+- Who can activate and who receives notifications.
+- Which controls are replaced by specific emergency mechanisms.
+- How to record evidence when a normal component is failing.
+- How to close permissions, rotate credentials if needed, and conduct post-incident review.
 
-Khẩn cấp không có nghĩa credential được chia sẻ vô thời hạn hoặc mọi hành động đều được phép. Các giới hạn còn áp dụng phải được diễn đạt và thực thi rõ ràng.
+Emergency does not mean credentials are shared indefinitely or every action is allowed. Remaining applicable limits must be clearly expressed and enforced.
 
-### Rollback không phải lúc nào cũng đảo ngược hậu quả
+### Rollback does not always reverse consequences
 
-Một thay đổi cấu hình có thể được hoàn nguyên nhưng trong thời gian cấu hình sai, dữ liệu đã bị xuất hoặc tiền đã chuyển đi. Xóa quyền mới không tự thu hồi bản sao dữ liệu người dùng đã tải xuống.
+A configuration change can be reverted, yet during the misconfigured period data may already have been exported or money transferred. Deleting new permissions does not automatically recall copies of data users already downloaded.
 
-Vì vậy, kế hoạch phục hồi cần phân biệt:
+Therefore, recovery plans must distinguish:
 
-- Hoàn nguyên trạng thái kỹ thuật.
-- Xử lý hậu quả nghiệp vụ.
-- Chấm dứt truy cập hoặc credential đã phát sinh.
-- Đối soát những gì không thể đảo ngược.
+- Reverting technical state.
+- Addressing business consequences.
+- Terminating created access or credentials.
+- Reconciling what cannot be reversed.
 
-Không phê duyệt thao tác dựa trên một lời hứa rollback chưa được kiểm tra.
+Do not approve an operation based on an untested rollback promise.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Lỗi | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix direction |
 |---|---|---|
-| Chỉ ẩn nút trên giao diện | API vẫn thực hiện được | Kiểm tra phía máy chủ tại mọi đường gọi |
-| Dùng vai trò admin cho mọi thao tác | Quyền rộng và khó quy trách nhiệm | Tách hành động, đối tượng và điều kiện |
-| Phê duyệt một ticket chung | Phạm vi thực thi có thể bị thay đổi | Gắn phê duyệt với kế hoạch cụ thể |
-| Kiểm tra tenant theo dữ liệu client tự khai | Executor có thể thao tác sai tenant | Xác minh quan hệ với đối tượng tại backend |
-| Chỉ kiểm tra trước lúc xếp hàng | Trạng thái thay đổi khi tác vụ chạy | Kiểm tra lại và ghi có điều kiện |
-| Tự động retry khi timeout | Có thể thực hiện hai lần | Chống lặp và đối soát kết quả |
-| Hiểu hết hạn quyền là dừng tức thì | Tác vụ đang chạy vẫn gây hậu quả | Định nghĩa điểm dừng và xác minh |
-| Cho phép tự sửa nhóm phê duyệt | Phân tách trách nhiệm bị vượt qua | Kiểm soát cả quyền quản lý chính sách |
-| Log toàn bộ request và response | Dữ liệu, credential bị lộ | Lưu metadata cần thiết và che dữ liệu phù hợp |
-| Đánh dấu thành công khi tạo job | Bỏ sót lỗi nền và kết quả một phần | Xác minh trạng thái cuối |
-| Coi rollback là luôn khả thi | Không xử lý hậu quả không đảo ngược | Kiểm tra phục hồi và giới hạn trước thay đổi |
+| Only hide UI buttons | API can still execute | Server-side checks on all call paths |
+| Use admin role for all operations | Broad permissions and hard to attribute | Separate action, object, and conditions |
+| Approve a generic ticket | Execution scope can be changed | Bind approval to a specific plan |
+| Check tenant from client-asserted data | Executor can act on wrong tenant | Verify relationship with object at backend |
+| Check only before queuing | State changes when task runs | Re-check and write conditionally |
+| Automatically retry on timeout | May execute twice | Deduplicate and reconcile outcomes |
+| Interpret expiration as immediate stop | Running task still causes consequences | Define stop points and verify |
+| Allow self-editing approver groups | Separation of duties bypassed | Control policy management permissions too |
+| Log full requests and responses | Data and credentials exposed | Store needed metadata and mask appropriately |
+| Mark success upon job creation | Misses background errors and partial results | Verify final state |
+| Treat rollback as always feasible | Fails to address irreversible consequences | Verify recovery and limits before change |
 
-## 16. Thực hành thiết kế
+## 16. Design practice
 
-### Bài tập 1: Xuất dữ liệu khách hàng
+### Exercise 1: Exporting customer data
 
-Một nhân viên hỗ trợ cần xuất dữ liệu của một khách hàng để xử lý sự cố.
+A support engineer needs to export a customer's data to handle an incident.
 
-Hãy thiết kế hành động giới hạn theo khách hàng, loại dữ liệu, thời hạn tệp và người nhận. Phân biệt quyền tạo bản xuất với quyền tải xuống. Nêu cách kiểm tra việc tải qua đường dẫn trực tiếp, quyền hết hạn và bản sao đã được tải về.
+Design the action bounded by customer, data type, file expiration, and recipient. Distinguish permission to generate the export from permission to download. State how to check direct-link downloads, expired permissions, and already-downloaded copies.
 
-Gợi ý: kết thúc thời hạn liên kết không thể tự xóa một bản sao đã tải ra ngoài. Kế hoạch phải đánh giá cả phạm vi dữ liệu và hậu quả sau khi phân phối.
+Hint: expiring a link cannot automatically delete an externally downloaded copy. The plan must evaluate both data scope and post-distribution consequences.
 
-### Bài tập 2: Thay người phê duyệt
+### Exercise 2: Changing approvers
 
-Một quản trị viên ứng dụng có thể sửa danh sách người phê duyệt và tạo yêu cầu tăng hạn mức thanh toán.
+An application administrator can edit the approver list and create payment-limit increase requests.
 
-Hãy chỉ ra đường tự phê duyệt có thể xảy ra dù hai hành động dùng hai tài khoản. Đề xuất cách phân tách thẩm quyền và bằng chứng cho thay đổi chính sách phê duyệt.
+Show how a self-approval path can arise even if the two actions use two accounts. Propose how to separate authority and evidence for approval-policy changes.
 
-### Bài tập 3: Timeout khi thao tác hàng loạt
+### Exercise 3: Timeout during bulk operation
 
-Một tác vụ đã xử lý 200 trong 300 đối tượng rồi mất kết nối. Không rõ hệ thống đích đã xử lý thêm bao nhiêu đối tượng.
+A task processed 200 out of 300 objects and lost connection. It is unclear how many additional objects the target system processed.
 
-Hãy xác định các trạng thái cần lưu, cách đối soát và điều kiện để tiếp tục. Giải thích vì sao gửi lại toàn bộ danh sách chưa chắc an toàn và idempotency key ở gateway chưa đủ nếu hệ thống đích không có bảo đảm tương ứng.
+Define statuses to store, reconciliation methods, and conditions to resume. Explain why resending the entire list is not necessarily safe and why a gateway idempotency key is insufficient if the target system lacks corresponding guarantees.
 
-### Bài tập 4: Kiểm tra điều kiện thay đổi sau phê duyệt
+### Exercise 4: Checking conditions that change after approval
 
-Một kế hoạch xóa dữ liệu đã được duyệt. Trước lúc chạy, một đối tượng được đưa vào diện giữ lại để điều tra.
+A data-deletion plan was approved. Before execution, an object was placed under investigation hold.
 
-Hãy chỉ ra vị trí cần kiểm tra lại điều kiện và cách tránh khoảng trống giữa kiểm tra với ghi. Nêu cách báo cáo kết quả một phần mà không tự mở rộng hoặc sửa kế hoạch đã duyệt.
+Indicate where conditions must be re-checked and how to avoid the gap between checking and writing. State how to report partial outcomes without silently expanding or editing the approved plan.
 
-## 17. Điểm cần ghi nhớ
+## 17. Key takeaways
 
-Kiểm soát dangerous operation là kiểm soát hậu quả của từng hành động trong ứng dụng. Danh tính đáng tin cậy và credential được bảo vệ là điều kiện cần, nhưng quyền phải còn được giới hạn theo hành động, đối tượng, tham số và thời điểm thực hiện.
+Controlling dangerous operations is controlling the consequences of each action within an application. Trusted identities and protected credentials are necessary conditions, yet permissions must also be restricted by action, object, parameters, and execution time.
 
-Một quy trình đầy đủ gắn phê duyệt với kế hoạch cụ thể, kiểm tra điều kiện tại lúc thực thi, xử lý cạnh tranh và kết quả không rõ, rồi xác minh trạng thái cuối. Bằng chứng cần liên kết được người yêu cầu, người phê duyệt và executor; quyền tạm thời phải có điểm kết thúc thực tế.
+A complete workflow binds approvals to a specific plan, checks conditions at execution time, handles concurrency and unknown outcomes, and verifies final state. Evidence must link requester, approver, and executor; temporary permissions must have actual endpoints.

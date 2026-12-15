@@ -1,10 +1,10 @@
-# Custom scalar validation: Kiểm soát giá trị GraphQL tại ranh giới input và resolver
+# Custom Scalar Validation: Controlling GraphQL Values at Input and Resolver Boundaries
 
-## 1. Custom scalar validation là gì?
+## 1. What Is Custom Scalar Validation?
 
-Trong GraphQL, **custom scalar** là kiểu dữ liệu đơn do ứng dụng định nghĩa ngoài các scalar chuẩn `String`, `Int`, `Float`, `Boolean` và `ID`. Ví dụ gồm `DateTime`, `UUID`, `EmailAddress`, `URL`, `Decimal` hoặc một định danh có ngữ pháp riêng như `SafeDocumentId`.
+In GraphQL, a **custom scalar** is a single-value type defined by the application beyond the built-in scalars `String`, `Int`, `Float`, `Boolean`, and `ID`. Examples include `DateTime`, `UUID`, `EmailAddress`, `URL`, `Decimal`, or a domain-specific identifier with strict grammar like `SafeDocumentId`.
 
-Một schema minh họa:
+Illustrative schema:
 
 ```graphql
 scalar SafeDocumentId
@@ -19,28 +19,28 @@ type Query {
 }
 ```
 
-GraphQL server yêu cầu đối số `id` tuân hợp đồng scalar trước khi đưa giá trị vào resolver. Tuy nhiên, **scalar validation không phải sanitizer cho mọi ngôn ngữ phía sau**. Nó không tự cấp quyền đọc file, không thay SQL parameterization, không ngăn SSRF nếu URL được backend fetch, và không bảo vệ HTML nếu client đưa text vào DOM nguy hiểm.
+The GraphQL server requires the `id` argument to satisfy the scalar contract before passing it into the resolver. However, **scalar validation is not a sanitizer for every downstream language**. It does not grant file read permission, replace SQL parameterization, stop SSRF when a backend fetches a URL, or protect HTML if a client inserts text unsafely into the DOM.
 
-Bài thuộc chương **GraphQL** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module tìm hiểu injection khi dữ liệu không tin cậy bị diễn giải như lệnh, truy vấn hoặc cú pháp thực thi, bao quát SQL/NoSQL, OS command, LDAP, XPath, template, XSS và prompt injection, cùng tham số hóa, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Với custom scalar, ranh giới chính là **GraphQL value coercion**; resolver và những sinks tiếp theo có ranh giới an toàn riêng.
+This lesson belongs to the **GraphQL** chapter of the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module explores injection vulnerabilities where untrusted data is interpreted as commands, queries, or execution syntax—covering SQL/NoSQL, OS command, LDAP, XPath, template, XSS, and prompt injection—alongside parameterization, output encoding, testing, and context-aware defenses. For custom scalars, the primary boundary is **GraphQL value coercion**; resolvers and downstream sinks have their own security boundaries.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, người đọc có thể:
+After this lesson, the reader will be able to:
 
-1. Phân biệt scalar, enum, input object, document validation và business authorization.
-2. Giải thích `parseValue`, `parseLiteral` và `serialize`.
-3. Đảm bảo variables và inline literals tuân cùng hợp đồng kiểu/giá trị.
-4. Viết một custom scalar thuần, fail-closed, có giới hạn độ dài và canonical form.
-5. Nhận diện những trường hợp scalar không phải nơi thích hợp để làm resource lookup hoặc network I/O.
-6. Kiểm soát URL, DateTime, ID, decimal và JSON scalar theo domain semantics.
-7. Hiểu vì sao GraphQL variables không thay prepared SQL hoặc NoSQL typed query.
-8. Test input/output coercion, Unicode, nullability, list/default và quyền tài nguyên.
-9. Giới hạn ReDoS, query complexity, aliases, pagination và input size.
-10. Review scalar trong bối cảnh gateway, schema stitching, queue/worker và version upgrades.
+1. Distinguish scalars, enums, input objects, document validation, and business authorization.
+2. Explain `parseValue`, `parseLiteral`, and `serialize`.
+3. Ensure variables and inline literals enforce the same type/value contract.
+4. Write a pure, fail-closed custom scalar with length bounds and canonical form.
+5. Identify cases where a scalar is the wrong place for resource lookups or network I/O.
+6. Govern `URL`, `DateTime`, `ID`, `Decimal`, and `JSON` scalars per domain semantics.
+7. Understand why GraphQL variables do not replace prepared SQL or typed NoSQL queries.
+8. Test input/output coercion, Unicode, nullability, lists/defaults, and resource permissions.
+9. Bound ReDoS, query complexity, aliases, pagination, and input sizes.
+10. Review scalars across gateways, schema stitching, queues/workers, and version upgrades.
 
-## 2. GraphQL type system có những ranh giới nào?
+## 2. What Boundaries Exist in the GraphQL Type System?
 
-Một request dùng GraphQL variables:
+A request using GraphQL variables:
 
 ```json
 {
@@ -49,32 +49,32 @@ Một request dùng GraphQL variables:
 }
 ```
 
-Một request có thể qua các bước:
+A request may pass through these steps:
 
-1. HTTP adapter giới hạn body bytes, giải mã JSON envelope.
-2. GraphQL parser tạo AST của document.
-3. GraphQL validator kiểm tra schema, tên field, argument và type compatibility.
-4. Input coercion gọi custom scalar hoặc thực hiện coercion wrapper/input object.
-5. Resolver nhận đối số được coerce.
-6. Service kiểm tra principal, action, resource, tenant và nghiệp vụ.
-7. Downstream dùng SQL/NoSQL/HTTP/filesystem APIs đúng ngữ cảnh.
-8. GraphQL serialize output (custom scalar có `serialize`).
-9. Adapter trả JSON data/errors.
+1. HTTP adapter bounds body bytes and decodes the JSON envelope.
+2. GraphQL parser builds the document AST.
+3. GraphQL validator checks schema, field names, arguments, and type compatibility.
+4. Input coercion invokes custom scalars or wrapper/input-object coercion.
+5. Resolver receives the coerced argument.
+6. Service checks principal, action, resource, tenant, and business rules.
+7. Downstream uses SQL/NoSQL/HTTP/filesystem APIs appropriate to context.
+8. GraphQL serializes output (custom scalar runs `serialize`).
+9. Adapter returns JSON data/errors.
 
-| Lớp | Câu hỏi được trả lời | Điều không được bảo đảm |
+| Layer | Question answered | What is not guaranteed |
 | --- | --- | --- |
-| Document parser | GraphQL source có đúng cú pháp? | Input có quyền truy cập tài liệu không? |
-| Schema validation | Field/argument/type có tồn tại và tương thích? | SQL/URL/path phía sau an toàn không? |
-| Scalar coercion | Giá trị có đúng grammar/type của scalar? | Chủ sở hữu, role, tenant và side effects |
-| Resolver/service | Hành động nghiệp vụ có hợp lệ và được phép? | Phải thực thi kiểm tra trong code |
-| Database/network/file sink | Cách parser downstream xử lý input? | Cần parameter/builder/ACL riêng |
-| Output serialization | Kiểu dữ liệu trả về có đúng schema? | Không thay HTML/DOM escaping |
-| Query cost controls | Request có trong resource budget? | Không thay validation/authorization |
+| Document parser | Is GraphQL source syntactically valid? | Does input have permission to access the document? |
+| Schema validation | Do field/argument/type exist and match? | Is downstream SQL/URL/path safe? |
+| Scalar coercion | Does the value match the scalar's grammar/type? | Owner, role, tenant, and side effects |
+| Resolver/service | Is the business action valid and permitted? | Must enforce checks in code |
+| Database/network/file sink | How do downstream parsers treat the input? | Needs its own parameter/builder/ACL |
+| Output serialization | Does returned data match the schema type? | Does not replace HTML/DOM escaping |
+| Query cost controls | Is the request within resource budgets? | Does not replace validation/authorization |
 
 ```mermaid
 flowchart TD
     A["Query document + JSON variables"] --> B["Parse + document validation"]
-    B --> C{"Input được cung cấp thế nào?"}
+    B --> C{"How is input provided?"}
     C -->|"Variable"| D["Custom scalar parseValue"]
     C -->|"Inline literal"| E["Custom scalar parseLiteral"]
     D --> F["Resolver receives coerced value"]
@@ -87,17 +87,17 @@ flowchart TD
     K --- F
 ```
 
-**Một giá trị đã qua scalar vẫn là dữ liệu từ nguồn chưa tin cậy.** Resolver không được coi nó là chuỗi SQL, shell, HTML hoặc filesystem đã an toàn.
+**A value that passed a scalar is still untrusted data.** Resolvers must never treat it as safe SQL, shell, HTML, or filesystem strings.
 
-## 3. Ba phương thức của custom scalar
+## 3. Three Methods of a Custom Scalar
 
-Với GraphQL.js, `GraphQLScalarType` thường khai báo:
+In GraphQL.js, `GraphQLScalarType` typically declares:
 
-| Hàm | Dữ liệu đến từ đâu? | Nhiệm vụ |
+| Method | Where does data come from? | Responsibility |
 | --- | --- | --- |
-| `parseValue` | Runtime value trong GraphQL variables | Kiểm tra kiểu và domain contract |
-| `parseLiteral` | AST node của inline literal trong document | Kiểm tra AST `Kind` và domain contract |
-| `serialize` | Value do resolver trả về | Xuất representation đúng hợp đồng |
+| `parseValue` | Runtime value in GraphQL variables | Validate runtime type and domain contract |
+| `parseLiteral` | AST node of an inline literal in the document | Check AST `Kind` and domain contract |
+| `serialize` | Value returned by a resolver | Emit representation conforming to contract |
 
 **Variables:**
 
@@ -123,11 +123,11 @@ query Read($id: SafeDocumentId!) {
 }
 ```
 
-Hai cách truyền này phải được chấp nhận hoặc từ chối **nhất quán**. Một ứng dụng chỉ kiểm tra `parseValue` nhưng để `parseLiteral` nhận mọi AST kind có thể có hành vi khác nhau giữa variable và literal.
+Both input paths must accept or reject **consistently**. An app that checks `parseValue` while letting `parseLiteral` accept any AST kind behaves inconsistently between variables and literals.
 
-### 3.1. Vì sao cần kiểm tra AST Kind?
+### 3.1. Why check AST `Kind`?
 
-Một query:
+A query:
 
 ```graphql
 {
@@ -137,55 +137,55 @@ Một query:
 }
 ```
 
-chứa GraphQL `IntValue`, không phải `StringValue`. Một string-only scalar phải từ chối, không được lấy `ast.value` rồi ép sang string chỉ vì nó trông giống ID.
+contains a GraphQL `IntValue`, not a `StringValue`. A string-only scalar must reject it rather than coercing `ast.value` into a string merely because it looks like an ID.
 
-### 3.2. Scalar nên thuần, không có side effects
+### 3.2. Scalars should be pure, with no side effects
 
-GraphQL implementations có thể gọi `parseLiteral` khi validation hoặc execution; không giả định nó chỉ chạy đúng một lần. Scalar nên:
-- Không gửi email, query DB hoặc fetch URL.
-- Không thay đổi global mutable state.
-- Không kiểm tra resource authorization theo principal ở đây.
-- Không chạy regex tốn CPU trên input không giới hạn.
-- Trả cùng kết quả đối với cùng giá trị và cùng policy.
-- Từ chối sai format bằng lỗi rõ, không âm thầm sửa dữ liệu.
+GraphQL implementations may call `parseLiteral` during validation or execution; do not assume it runs exactly once. Scalars should:
+- Never send emails, query DBs, or fetch URLs.
+- Never mutate global state.
+- Never check principal-based resource authorization here.
+- Never run CPU-heavy regexes on unbounded inputs.
+- Return identical outputs for identical inputs under the same policy.
+- Reject invalid formats with clear errors instead of silently modifying data.
 
-### 3.3. `serialize` không phải formatter tùy tiện
+### 3.3. `serialize` is not an arbitrary formatter
 
-Nếu resolver trả number cho scalar có contract string-only, `serialize` phải phát hiện thay vì tự gọi `String(number)`. Nó giúp phát hiện backend sai kiểu và tránh vô tình mất số 0 đầu của ID.
+If a resolver returns a number for a string-only scalar contract, `serialize` should catch it rather than calling `String(number)`. That catches backend type bugs early and avoids accidentally dropping leading zeroes from IDs.
 
-Output `serialize` lỗi có thể tạo GraphQL `errors`, null propagation và partial data theo `NonNull` semantics. Giám sát loại lỗi này như **server-side contract violation**.
+Output `serialize` errors can generate GraphQL `errors`, null propagation, and partial data per `NonNull` semantics. Monitor such errors as **server-side contract violations**.
 
-## 4. Định nghĩa hợp đồng `SafeDocumentId`
+## 4. Defining the `SafeDocumentId` Contract
 
-Để review được chính xác, ta định nghĩa:
+To review precisely, we define:
 
-- Chỉ nhận/trả **string**.
-- Dài từ **1 đến 64 ký tự**.
-- Chỉ chứa ASCII chữ `A–Z`, `a–z`, số `0–9`, dấu gạch ngang `-` và gạch dưới `_`.
-- Không chứa CR/LF/NUL, slash, backslash, dấu chấm, khoảng trắng hay Unicode ngoài tập.
-- Không trim, lowercase hay percent-decode ngầm.
-- Không ép number hoặc object thành string.
-- Không kiểm tra file tồn tại, DB row hay ownership trong scalar.
-- Sai format thì từ chối, không cắt ngắn.
+- Accepts and returns **strings only**.
+- Length between **1 and 64 characters**.
+- Contains only ASCII letters `A–Z`, `a–z`, digits `0–9`, hyphens `-`, and underscores `_`.
+- No CR/LF/NUL, slashes, backslashes, dots, spaces, or non-ASCII Unicode.
+- No implicit trimming, lowercasing, or percent-decoding.
+- Never coerce numbers or objects into strings.
+- Never check file existence, DB rows, or ownership inside the scalar.
+- Reject malformed formats; never truncate.
 
-Một số ví dụ:
+Examples:
 
-| Input | Kỳ vọng | Lý do |
+| Input | Expected | Reason |
 | --- | --- | --- |
-| `DOC_42` | Chấp nhận | Đúng grammar |
-| `RPT-2026` | Chấp nhận | Đúng grammar |
-| `../private` | Từ chối | Dấu chấm và slash |
-| `DOC/42` | Từ chối | Slash |
-| `DOC%2F42` | Từ chối | Percent không nằm trong grammar |
-| `DOC 42` | Từ chối | Whitespace |
-| `DOC\n42` | Từ chối | Line break |
-| `42` (number) | Từ chối | Sai kiểu |
-| `DÒC` | Từ chối | Ngoài ASCII |
-| Chuỗi dài hơn 64 | Từ chối | Vượt length |
+| `DOC_42` | Accept | Matches grammar |
+| `RPT-2026` | Accept | Matches grammar |
+| `../private` | Reject | Dots and slash |
+| `DOC/42` | Reject | Slash |
+| `DOC%2F42` | Reject | Percent not in grammar |
+| `DOC 42` | Reject | Whitespace |
+| `DOC\n42` | Reject | Line break |
+| `42` (number) | Reject | Wrong type |
+| `DÒC` | Reject | Non-ASCII |
+| String longer than 64 | Reject | Exceeds length |
 
-Đây là domain ID giả định. Với tên người, tiêu đề, URL hoặc email, không nên dùng cùng một grammar chỉ vì nó dễ kiểm soát.
+This is an example domain ID. For human names, titles, URLs, or emails, do not force the same grammar just because it is easy to restrict.
 
-## 5. GraphQL.js: triển khai scalar chuẩn có ba đường coercion
+## 5. GraphQL.js: Implementing a Standard Scalar Across All Three Coercion Paths
 
 ```javascript
 import {
@@ -194,8 +194,8 @@ import {
   Kind,
 } from "graphql";
 
-// Lấy prefix hợp lệ và so sánh với toàn bộ string để bảo đảm
-// match thực sự kết thúc tại cuối input, kể cả có newline cuối.
+// Capture a valid prefix and compare against the entire string so we ensure
+// the match truly ends at input end, even with trailing newlines.
 const ID_PREFIX = /^[A-Za-z0-9_-]{1,64}/u;
 
 export function coerceSafeDocumentId(value) {
@@ -235,22 +235,22 @@ export const SafeDocumentId = new GraphQLScalarType({
 });
 ```
 
-Các điểm quan trọng:
+Key points:
 
-1. `typeof` từ chối number/object/array/null thay vì ép kiểu.
-2. Regex đơn giản và có length bound.
-3. So sánh `match[0] !== value` để xác nhận **toàn chuỗi**. Một vài engine cho phép anchor kết thúc nhận vị trí ngay trước final newline; không được coi một regex trông như full match là bằng chứng đủ.
-4. `Kind.STRING` từ chối numeric/enum/object literals.
-5. `parseValue` và `parseLiteral` dùng **cùng một policy**.
-6. `serialize` cũng giữ đúng kiểu output.
-7. Không có file/network/database I/O.
-8. Lỗi không đưa raw input ra response.
+1. `typeof` rejects numbers, objects, arrays, and null instead of coercing.
+2. Regex is simple and length-bounded.
+3. Comparing `match[0] !== value` verifies a **full-string match**. Some engines allow `$` anchors to match right before a final newline; never rely solely on a regex that merely looks full-match.
+4. `Kind.STRING` rejects numeric, enum, and object literals.
+5. `parseValue` and `parseLiteral` share **the exact same policy**.
+6. `serialize` enforces the output type contract too.
+7. Zero file, network, or database I/O.
+8. Errors do not echo raw input in responses.
 
-Ví dụ dùng GraphQL.js hiện đại (chẳng hạn v16); chữ ký `GraphQLError` thay đổi theo version, nên kiểm tra framework thực tế khi triển khai.
+This example uses modern GraphQL.js (such as v16); `GraphQLError` signatures vary across versions, so verify against your actual framework.
 
-## 6. Gắn scalar vào schema thực thi
+## 6. Wiring the Scalar into an Executable Schema
 
-Một object scalar chưa đủ; phải gắn vào schema và kiểm tra resolver nhận giá trị sau coercion.
+Defining the scalar object is not enough; bind it into the schema and verify resolvers receive the coerced value.
 
 ```javascript
 import {
@@ -281,24 +281,24 @@ export const schema = new GraphQLSchema({
 });
 ```
 
-`requireDocumentRead` và `getById` là abstractions minh họa. Trong sản phẩm thật:
-- Principal lấy từ session/token đáng tin.
-- Quyền được kiểm tra theo **subject/action/resource/tenant**.
-- Truy vấn DB có parameter binding và tenant scope.
-- Không xem scalar ID hợp lệ như proof user sở hữu resource.
-- Nested resolvers, DataLoader và cache cần quyền riêng khi trả dữ liệu nhạy cảm.
+`requireDocumentRead` and `getById` are illustrative abstractions. In production:
+- Principal comes from a trusted session/token.
+- Permissions are checked by **subject/action/resource/tenant**.
+- DB queries use parameter binding and tenant scoping.
+- Never treat a valid scalar ID as proof the user owns the resource.
+- Nested resolvers, DataLoaders, and caches enforce their own permissions on sensitive data.
 
-## 7. GraphQL variables không thay SQL parameterization
+## 7. GraphQL Variables Do Not Replace SQL Parameterization
 
-Một GraphQL client không nên nối text user vào query source:
+A GraphQL client must not concatenate user text into query source:
 
 ```javascript
-// KHÔNG NÊN: dữ liệu user trở thành GraphQL syntax.
+// DO NOT DO THIS: user data becomes GraphQL syntax.
 const query =
   'query { search(term: "' + userTerm + '") { id } }';
 ```
 
-Thay vào đó, tách query cố định và variables:
+Instead, separate a fixed query and variables:
 
 ```javascript
 const query =
@@ -308,24 +308,24 @@ const variables = { term: userTerm };
 const result = await graphqlClient.request(query, variables);
 ```
 
-**Variables bảo vệ GraphQL syntax**, không thay SQL prepared statements. Ở resolver:
+**Variables protect GraphQL syntax**, not SQL prepared statements. Inside the resolver:
 
 ```javascript
-// KHÔNG NÊN:
+// DO NOT DO THIS:
 const sql = "SELECT * FROM documents WHERE id = '" + id + "'";
 
-// NÊN: DB driver parameter binding theo cú pháp của driver.
+// DO THIS: DB driver parameter binding using the driver's placeholder syntax.
 const result = await db.query(
   "SELECT id, title FROM documents WHERE id = ?",
   [id]
 );
 ```
 
-Các parser nằm ở **hai ranh giới khác nhau**. GraphQL variable string được nhập đúng kiểu vẫn có thể là giá trị không đáng tin trong SQL, NoSQL, OS shell, XPath, template hoặc một URL fetch.
+The parsers sit at **two different boundaries**. A properly typed GraphQL variable string remains untrusted data for SQL, NoSQL, OS shells, XPath, templates, or URL fetches.
 
-## 8. Scalar input và business authorization là hai việc khác nhau
+## 8. Scalar Input and Business Authorization Are Separate Tasks
 
-Một request:
+A request:
 
 ```graphql
 query {
@@ -333,9 +333,9 @@ query {
 }
 ```
 
-có ID đúng grammar nhưng tài liệu có thể thuộc tenant khác. Nếu resolver không kiểm tra quyền, đó là **BOLA/IDOR**, không phải lỗi validator scalar.
+has a syntactically valid ID, yet the document may belong to another tenant. If the resolver omits permission checks, that is **BOLA/IDOR**, not a scalar validator bug.
 
-Ví dụ service:
+Service example:
 
 ```javascript
 async function getReadableDocument(principal, id) {
@@ -349,13 +349,13 @@ async function getReadableDocument(principal, id) {
 }
 ```
 
-`policy`, `repository` và `AccessDeniedError` là interfaces minh họa; production cần xác minh account, tenant, role, resource ownership, trạng thái chia sẻ và action. Tùy security policy, có thể không tiết lộ khác biệt giữa file không tồn tại và file không được phép.
+`policy`, `repository`, and `AccessDeniedError` are illustrative interfaces; production must verify account, tenant, role, resource ownership, share status, and action. Depending on security policy, avoid revealing differences between a nonexistent file and an unauthorized file.
 
-**Scalar chỉ biết format, không biết danh tính và quyền của người gọi.** Đừng thực hiện resource lookup trong `parseLiteral` rồi cho rằng đã giải quyết authorization.
+**Scalars know formats, not caller identity or permissions.** Never run resource lookups inside `parseLiteral` and assume authorization is solved.
 
-## 9. Nullability, list coercion và defaults
+## 9. Nullability, List Coercion, and Defaults
 
-GraphQL wrapper types làm việc cùng scalar:
+GraphQL wrapper types compose with scalars:
 
 ```graphql
 type Query {
@@ -365,17 +365,17 @@ type Query {
 }
 ```
 
-- `SafeDocumentId!` từ chối null/missing theo `NonNull` semantics.
-- `SafeDocumentId` có thể nhận null thông qua wrapper coercion, không nhất thiết scalar `parseValue(null)` được gọi.
-- Với GraphQL input list, một single non-list value có thể được coerce thành list một phần tử theo specification trong trường hợp tương ứng.
-- Scalar kiểm tra từng phần tử, **không biết tổng list length hoặc tổng số DB queries**.
-- Default argument/input field values cũng phải đúng type contract; test omitted/null/default/provided riêng.
+- `SafeDocumentId!` rejects null/missing per `NonNull` semantics.
+- `SafeDocumentId` can accept null via wrapper coercion, without necessarily invoking `parseValue(null)` on the scalar.
+- For GraphQL input lists, a single non-list value can be coerced into a one-element list per specification rules where applicable.
+- Scalars validate individual elements, **never total list length or total DB queries**.
+- Default argument/input field values must also satisfy the type contract; test omitted, null, default, and provided separately.
 
-Nếu client bắt buộc truyền JSON array theo transport contract hoặc batch ID không quá 50 phần tử, hãy kiểm tra **ở boundary thích hợp hoặc resolver/service**. Không giả định `[SafeDocumentId!]!` tự cưỡng chế mọi shape/size mong muốn.
+If clients must send an actual JSON array at transport or cap batches at 50 items, check **at the appropriate boundary or resolver/service**. Never assume `[SafeDocumentId!]!` automatically enforces every desired shape or size.
 
-## 10. Dùng enum hoặc input object khi phù hợp hơn scalar
+## 10. Use Enums or Input Objects When They Fit Better Than Scalars
 
-Tập hữu hạn:
+Finite sets:
 
 ```graphql
 enum Priority {
@@ -385,7 +385,7 @@ enum Priority {
 }
 ```
 
-Cấu trúc có nhiều thành phần:
+Multi-part structures:
 
 ```graphql
 enum CurrencyCode {
@@ -400,56 +400,56 @@ input MoneyInput {
 }
 ```
 
-Những kiểu này có khả năng diễn đạt business API tốt hơn một scalar nhận chuỗi tự do như `"USD:12.30"` nếu ứng dụng cần kiểm tra từng thành phần.
+These express business APIs far better than a free-form scalar like `"USD:12.30"` when components need individual validation.
 
-GraphQL `Int` là signed 32-bit. Với số tiền lớn hoặc decimal cần độ chính xác tuyệt đối, không nên dựa vào `Float` hoặc JavaScript number rounding. Cần fixed-point/decimal policy và giới hạn range/precision rõ.
+GraphQL `Int` is signed 32-bit. For large amounts or decimals requiring exact precision, do not rely on `Float` or JavaScript number rounding. Enforce a fixed-point/decimal policy with clear range and precision bounds.
 
-## 11. UUID, ID và canonical representation
+## 11. UUIDs, IDs, and Canonical Representation
 
-Với UUID:
+For UUIDs:
 
 ```text
 550e8400-e29b-41d4-a716-446655440000
 ```
 
-Scalar cần nêu rõ:
-- Chỉ chấp nhận lowercase hay cho uppercase?
-- Có cho `urn:uuid:` hoặc dấu ngoặc không?
-- Có giới hạn UUID version không?
-- Có normalize rồi trả canonical string không?
-- Có giữ nguyên case để tránh identity mismatch không?
-- Có giới hạn length và reject whitespace/control không?
+A scalar must specify:
+- Accept only lowercase or allow uppercase too?
+- Allow `urn:uuid:` or braces?
+- Restrict UUID versions?
+- Normalize and return a canonical string?
+- Preserve original casing to prevent identity mismatches?
+- Bound length and reject whitespace/control characters?
 
-Nếu dùng canonicalization, thực hiện **trước khi so sánh/lookup** một cách nhất quán, không âm thầm đổi ID của người dùng khi contract yêu cầu giữ nguyên.
+When canonicalization is used, apply it consistently **before comparisons/lookups**, and never silently alter user IDs if the contract requires exact preservation.
 
-`ID` built-in có input coercion khác một scalar custom string-only trong một số trường hợp. Nếu số 0 đầu là bắt buộc, đừng ép `"00123"` thành numeric `123`.
+Built-in `ID` has different input coercion than a string-only custom scalar in some cases. When leading zeroes matter, never coerce `"00123"` into numeric `123`.
 
-## 12. DateTime scalar: format khác calendar validity
+## 12. DateTime Scalars: Format Differs from Calendar Validity
 
-Một timestamp:
+A timestamp:
 
 ```text
 2026-11-30T10:15:00Z
 ```
 
-có thể được parse thành một instant. Nhưng một regex mô tả `YYYY-MM-DDTHH:mm:ss` chưa chứng minh ngày tháng hợp lệ.
+can parse into an instant. Yet a regex matching `YYYY-MM-DDTHH:mm:ss` does not prove a valid calendar date.
 
-Hợp đồng cần quyết định:
-- RFC 3339 hay ISO 8601 subset nào?
-- Bắt buộc `Z`/offset hay cho local time?
-- Có hỗ trợ fractional seconds/leap seconds?
-- Giới hạn range thế nào?
-- Có chuẩn hóa UTC hay giữ offset?
-- Dùng milliseconds/microseconds/nanoseconds?
-- Ngăn parsing lenient tự sửa invalid date?
+The contract must decide:
+- RFC 3339 or which ISO 8601 subset?
+- Require `Z`/offset, or permit local times?
+- Support fractional seconds or leap seconds?
+- What range limits apply?
+- Normalize to UTC or preserve offsets?
+- Milliseconds, microseconds, or nanoseconds?
+- Prevent lenient parsers from auto-correcting invalid dates?
 
-Nên kiểm tra **string + size → strict date parser → calendar/offset validation → canonical output**. Ngay cả một thời điểm đúng format cũng chưa chứng minh request được phép thực hiện booking/refund trong khoảng đó — điều này thuộc business service.
+Follow **string + size check → strict date parser → calendar/offset validation → canonical output**. Even a well-formatted timestamp does not prove the request is allowed to book or refund in that window—that belongs to the business service.
 
-## 13. URL scalar và SSRF
+## 13. URL Scalars and SSRF
 
-URL hợp lệ về cú pháp **không tự an toàn để backend fetch**. Một URL có thể trỏ loopback, private IP, host khác chính sách hoặc redirect đến network nội bộ.
+A syntactically valid URL **is not automatically safe for backend fetching**. A URL can point to loopback, private IPs, off-policy hosts, or redirect into internal networks.
 
-Ví dụ policy hẹp:
+Narrow policy example:
 
 ```javascript
 function parseApprovedDocsUrl(value) {
@@ -482,24 +482,24 @@ function parseApprovedDocsUrl(value) {
 }
 ```
 
-Đây là **allowed-origin URL value policy**, chưa phải SSRF protection hoàn chỉnh. Một HTTP consumer thực sự còn cần DNS/IP checks tại lúc connect, egress firewall, redirect policy, response limits, timeout và credential isolation.
+This is an **allowed-origin URL value policy**, not complete SSRF protection. Real HTTP consumers still need DNS/IP checks at connect time, egress firewalls, redirect policies, response limits, timeouts, and credential isolation.
 
-Nếu API chỉ cần tài liệu nội bộ, **resource ID** thường là hợp đồng an toàn và ổn định hơn arbitrary URL.
+When an API only needs internal documents, a **resource ID** is usually a safer, more stable contract than an arbitrary URL.
 
-## 14. EmailAddress scalar: đúng format không chứng minh quyền gửi
+## 14. EmailAddress Scalars: Valid Format Does Not Prove Permission to Send
 
-Một scalar `EmailAddress` có thể yêu cầu string, length bound, parser hợp lệ, Unicode/IDN policy và kiểm soát control chars. Nhưng:
-- Nó không xác minh hộp thư tồn tại.
-- Nó không chứng minh caller sở hữu email đó.
-- Nó không cho phép gửi thông tin nhạy cảm đến địa chỉ tùy ý.
-- Nó không thay anti-spam, recipient permission hay consent.
-- Nó không tự mã hóa RFC 5322/MIME email headers.
+An `EmailAddress` scalar can enforce string type, length bounds, parser validity, Unicode/IDN policy, and control-character rejection. However:
+- It does not verify the mailbox exists.
+- It does not prove the caller owns that email.
+- It does not authorize sending sensitive info to arbitrary addresses.
+- It does not replace anti-spam, recipient permission, or consent.
+- It does not encode RFC 5322/MIME email headers on its own.
 
-Dùng email verification flow và recipient authorization ở **service layer**; dùng mailer APIs để tạo headers. Không nên dùng regex email phức tạp có ReDoS rồi coi đó là đủ.
+Enforce email verification flows and recipient authorization in the **service layer**; use mailer APIs to construct headers. Avoid complex ReDoS-prone email regexes and treating them as sufficient.
 
-## 15. Decimal scalar: precision và semantics
+## 15. Decimal Scalars: Precision and Semantics
 
-Một hợp đồng decimal string có thể nhận:
+A decimal string contract might accept:
 
 ```text
 "0.00"
@@ -507,17 +507,17 @@ Một hợp đồng decimal string có thể nhận:
 "125000.50"
 ```
 
-Nên quy định:
-- Chỉ string; không ép số floating-point.
-- Decimal separator cố định, không phụ thuộc locale.
-- Số chữ số integer/fraction cố định hoặc có bound.
-- Không exponent, whitespace hoặc dấu ngoài contract.
-- Dùng decimal/fixed-point arithmetic.
-- Min/max, currency units, rounding ở business layer.
+Specify:
+- Strings only; never coerce floating-point numbers.
+- Fixed decimal separator, locale-independent.
+- Fixed or bounded integer/fraction digits.
+- No exponents, whitespace, or out-of-contract signs.
+- Decimal/fixed-point arithmetic.
+- Min/max, currency units, and rounding at the business layer.
 
-Một value đúng format vẫn có thể vượt refund limit hoặc vi phạm điều kiện giao dịch. Scalar không tự phê duyệt action.
+A properly formatted value can still exceed refund limits or violate transaction rules. Scalars do not approve actions.
 
-## 16. JSON scalar làm rộng trust boundary
+## 16. JSON Scalars Widen the Trust Boundary
 
 Schema:
 
@@ -529,10 +529,10 @@ type Query {
 }
 ```
 
-Nếu resolver chuyển nguyên JSON object thành NoSQL filter:
+If a resolver forwards the raw JSON object as a NoSQL filter:
 
 ```javascript
-// KHÔNG NÊN: user input là raw database query object.
+// DO NOT DO THIS: user input becomes raw database query object.
 async function orders(_source, { filter }, context) {
   return context.db.collection("orders")
     .find(filter)
@@ -540,9 +540,9 @@ async function orders(_source, { filter }, context) {
 }
 ```
 
-thì client có thể quyết định query keys/operators ngoài business API, gây NoSQL operator injection, thiếu tenant scope hoặc heavy query.
+then clients can choose query keys and operators outside the business API, causing NoSQL operator injection, missing tenant scope, or heavy queries.
 
-Thay bằng typed filter:
+Replace with typed filters:
 
 ```graphql
 enum OrderStatus {
@@ -561,7 +561,7 @@ type Query {
 }
 ```
 
-Resolver chỉ tạo operator do server quyết định:
+The resolver constructs only server-chosen operators:
 
 ```javascript
 async function orders(_source, { filter, first }, context) {
@@ -586,62 +586,62 @@ async function orders(_source, { filter, first }, context) {
 }
 ```
 
-`$gte` là operator **server viết**, không phải key client tự cấp. `findAuthorized` còn cần kiểm tra resource scope trong repository.
+`$gte` is a **server-authored operator**, never a client-supplied key. `findAuthorized` must still enforce resource scope in the repository.
 
-Nếu thực sự cần `JSON` scalar cho extension metadata:
-1. Đặt max bytes/depth/key count/array length.
-2. Giới hạn key names và value types.
-3. Validate object với schema ở service.
-4. Không deep-merge dữ liệu vào privileged object.
-5. Không truyền trực tiếp sang DB/shell/template/policy engine.
-6. Áp tenant authorization và quota.
-7. Test second-order use trong queue, cache và worker.
+If a `JSON` scalar is truly required for extension metadata:
+1. Cap max bytes, depth, key count, and array length.
+2. Restrict key names and value types.
+3. Validate objects against a schema in the service.
+4. Never deep-merge data into privileged objects.
+5. Never pass directly to DB/shell/template/policy engines.
+6. Enforce tenant authorization and quotas.
+7. Test second-order usage across queues, caches, and workers.
 
-## 17. Unicode, decoding và canonicalization
+## 17. Unicode, Decoding, and Canonicalization
 
-Một scalar cần xác định **representation nào được chấp nhận**. Dữ liệu có thể qua JSON string decoding, GraphQL literal escape decoding, URL decoding ở một tầng khác, Unicode normalization hoặc DB driver conversion.
+A scalar must define **which representation is accepted**. Data may pass through JSON string decoding, GraphQL literal escape decoding, URL decoding at another layer, Unicode normalization, or DB driver conversion.
 
-Ví dụ một scalar cho phép text `"DOC%2F42"`, nhưng service phía sau gọi `decodeURIComponent`, có thể tạo slash `/` và làm thay đổi ngữ nghĩa ở path/URL sink.
+For instance, if a scalar accepts `"DOC%2F42"` and a downstream service calls `decodeURIComponent`, `/` appears and alters semantics in path/URL sinks.
 
-Phòng vệ:
-- Không decode nhiều lần vô điều kiện.
-- Chọn canonical form theo domain và tài liệu hóa.
-- Validate **giá trị cuối trước khi dùng**.
-- Không trim/lowercase untrusted IDs âm thầm.
-- Với Unicode, quyết định normalization/case sensitivity và confusables.
-- Test CR/LF, NUL, Unicode separators và percent-encoded representations.
-- Sử dụng builder/parameterization ở downstream sink.
+Defenses:
+- Never decode multiple times unconditionally.
+- Choose and document a domain canonical form.
+- Validate the **final value right before use**.
+- Never silently trim or lowercase untrusted IDs.
+- For Unicode, specify normalization, case sensitivity, and confusables policy.
+- Test CR/LF, NUL, Unicode separators, and percent-encoded forms.
+- Use builders/parameterization at downstream sinks.
 
-**GraphQL không mặc nhiên percent-decode mọi string variable thành URL/path.** Nếu một bước khác decode sau coercion, chính bước đó phải chịu trách nhiệm giữ contract.
+**GraphQL does not automatically percent-decode string variables into URLs/paths.** If another step decodes after coercion, that step is responsible for upholding the contract.
 
-## 18. ReDoS và tài nguyên trong scalar
+## 18. ReDoS and Resource Consumption in Scalars
 
-Scalar có thể bị gọi nhiều lần trong validation/execution, trong input lists và qua nhiều aliases. Nếu sử dụng regex có nested repetitions mơ hồ hoặc parser quá nặng, request có thể tiêu tốn CPU bất thường.
+Scalars can run many times during validation/execution, across input lists, and via many aliases. Using regexes with ambiguous nested repetitions or heavy parsers can burn excessive CPU.
 
-Ví dụ một cấu trúc regex dễ cần review:
+Example of a regex pattern needing scrutiny:
 
 ```regex
 ^(a+)+$
 ```
 
-Với một số backtracking engines và input gần khớp nhưng thất bại, số phương án match có thể tăng nhanh. Không cần chạy thử input rất dài trên production.
+In backtracking engines, near-matching failing inputs can blow up match attempts. Do not test huge pathological inputs on production.
 
-Biện pháp:
-- Dùng simple character class cho ID.
-- Hạn length **trước regex**.
-- Dùng parsers chuyên dụng cho URL/email/DateTime.
-- Tránh side effects trong `parseLiteral`/`parseValue`.
-- Hạn query document size, depth, field count, aliases và tổng query cost.
-- Hạn list input, pagination và per-tenant request rate.
-- Dùng timeout/worker isolation nếu cần xử lý regex user-controlled.
-- Theo dõi p95/p99 và event loop delay khi dùng Node.js.
+Mitigations:
+- Use simple character classes for IDs.
+- Bound length **before running regexes**.
+- Use dedicated parsers for URLs, emails, and DateTime.
+- Avoid side effects in `parseLiteral`/`parseValue`.
+- Bound query document size, depth, field count, aliases, and total query cost.
+- Bound input lists, pagination, and per-tenant request rates.
+- Use timeouts or worker isolation if running user-controlled regexes.
+- Monitor p95/p99 and event-loop lag in Node.js.
 
-**Scalar tốt không thay hệ thống chống GraphQL DoS.**
+**Well-written scalars do not replace GraphQL DoS protections.**
 
 
-## 19. GraphQL query complexity, aliases và batching
+## 19. GraphQL Query Complexity, Aliases, and Batching
 
-Ngay cả khi mọi scalar đều từ chối input sai format, client vẫn có thể gửi một document với nhiều selection sets, aliases, fragments, pagination lớn hoặc nhiều operations. Ví dụ:
+Even when every scalar rejects malformed input, a client can send a document with many selection sets, aliases, fragments, huge pagination, or multiple operations. Example:
 
 ```graphql
 query {
@@ -651,48 +651,48 @@ query {
 }
 ```
 
-Ba aliases là bình thường. Nhưng **không giới hạn alias/field count và downstream cost** có thể dẫn tới resource exhaustion.
+Three aliases are normal. Yet **unbounded alias/field counts and downstream costs** can exhaust resources.
 
-Cần có:
-1. Giới hạn HTTP body bytes và GraphQL document size.
-2. Query depth/complexity limit phù hợp schema.
-3. Field/alias count và operation batching policy.
-4. Pagination max, nesting/cyclic relationship budget.
-5. Rate/concurrency limits theo principal/tenant.
-6. Timeout, cancellation và DB query budgets.
-7. Persisted operations hoặc allowlist documents khi phù hợp.
-8. Monitoring request cost, latency, backend calls.
-9. Không dùng tắt introspection làm thay thế authorization.
-10. Chi phí tính trên nested resolvers, không chỉ số scalar input.
+Controls needed:
+1. Bound HTTP body bytes and GraphQL document size.
+2. Enforce schema-appropriate query depth and complexity limits.
+3. Enforce field/alias counts and operation batching policies.
+4. Enforce pagination maximums and nesting/cyclic relationship budgets.
+5. Rate/concurrency limits per principal/tenant.
+6. Timeouts, cancellation, and DB query budgets.
+7. Persisted operations or allowlisted documents where suitable.
+8. Monitor request cost, latency, and backend calls.
+9. Never use disabling introspection as a substitute for authorization.
+10. Account for nested resolver cost, not merely scalar input count.
 
-**Scalar validation là một lớp dữ liệu; query cost là một lớp availability khác.**
+**Scalar validation is a data layer; query cost is an availability layer.**
 
-## 20. Error handling: fail-closed nhưng không lộ thông tin
+## 20. Error Handling: Fail Closed Without Leaking Information
 
-Khi scalar reject dữ liệu, GraphQL server thường trả `errors` theo schema/execution contract. Cần phân biệt:
+When a scalar rejects data, GraphQL servers typically return `errors` per schema/execution contracts. Distinguish:
 
-- **Input coercion error:** client truyền giá trị sai kiểu hoặc sai format.
-- **Document validation error:** query không đúng schema.
-- **Authorization error:** principal không có quyền thực hiện hành động.
-- **Output serialization error:** resolver trả giá trị sai kiểu.
-- **Downstream error:** database/network/service xử lý lỗi.
+- **Input coercion error:** client passed wrong type or format.
+- **Document validation error:** query violates schema.
+- **Authorization error:** principal lacks permission for action.
+- **Output serialization error:** resolver returned invalid type.
+- **Downstream error:** database/network/service failure.
 
-Không nên trả nguyên:
-- Secret/token/PII trong arguments.
-- Raw GraphQL variables chứa dữ liệu nhạy cảm.
-- Database query kèm parameters riêng tư.
-- Stack trace, filesystem path, internal service addresses.
-- Mã nguồn hoặc object state.
+Never return verbatim:
+- Secrets, tokens, or PII in arguments.
+- Raw GraphQL variables holding sensitive data.
+- Database queries with private parameters.
+- Stack traces, filesystem paths, or internal service addresses.
+- Source code or internal object states.
 
-Nên log tối thiểu: request/operation ID, scalar name, error code, size bucket, tenant/principal ID theo policy, latency và query cost. Một input bị reject không nhất thiết là tấn công; client cũ hoặc schema mismatch cũng tạo lỗi.
+Log minimally: request/operation ID, scalar name, error code, size bucket, tenant/principal ID per policy, latency, and query cost. A rejected input is not necessarily an attack; outdated clients or schema mismatches also trigger errors.
 
-### 20.1. Partial `data` và `errors`
+### 20.1. Partial `data` and `errors`
 
-GraphQL response có thể chứa **`data` một phần** cùng `errors`, tùy `NonNull` propagation và field errors. HTTP 200 không tự chứng minh mọi field đã hoạt động đúng. Kiểm thử cần kiểm tra cấu trúc response và thông tin không được lộ khi authorization thất bại.
+GraphQL responses can return **partial `data`** alongside `errors`, depending on `NonNull` propagation and field failures. HTTP 200 never proves every field succeeded. Tests must inspect response structure and ensure unauthorized data does not leak when authorization fails.
 
-## 21. Python/graphql-core: triển khai `parse_value` và `parse_literal`
+## 21. Python/graphql-core: Implementing `parse_value` and `parse_literal`
 
-Trong Python, thư viện `graphql-core` có API `GraphQLScalarType` tương đương về nguyên lý nhưng thường dùng tên hàm snake_case.
+In Python, `graphql-core` offers an equivalent `GraphQLScalarType` API using snake_case arguments.
 
 ```python
 import re
@@ -728,36 +728,36 @@ SafeDocumentId = GraphQLScalarType(
 )
 ```
 
-Ở đây:
-- `re.fullmatch` kiểm tra toàn string, không bỏ qua trailing newline.
-- Không dùng `str(value)` để ép number/object thành string.
-- `StringValueNode` là yêu cầu cho inline literal.
-- Input và output cùng contract.
-- Không DB/network/file calls trong coercion.
+Here:
+- `re.fullmatch` with `\Z` checks the entire string without letting a trailing newline slip past.
+- Never call `str(value)` to coerce numbers/objects into strings.
+- `StringValueNode` is required for inline literals.
+- Input and output share the same contract.
+- Zero DB/network/file calls in coercion.
 
-Ví dụ dựa trên các API phổ biến của `graphql-core` 3; kiểm tra phiên bản và cách framework Graphene, Strawberry, Ariadne hoặc adapter khác đăng ký scalar.
+This example uses common `graphql-core` 3 APIs; verify your version and how Graphene, Strawberry, Ariadne, or other adapters register scalars.
 
-### 21.1. Không dùng `str(value)` như một sanitizer
+### 21.1. Never use `str(value)` as a sanitizer
 
-`str(None)` tạo `"None"`, `str(True)` tạo `"True"` và `str(123)` tạo `"123"`. Nếu API định nghĩa ID chỉ là string, việc ép âm thầm làm khác nghĩa và khó phát hiện client sai.
+`str(None)` yields `"None"`, `str(True)` yields `"True"`, and `str(123)` yields `"123"`. If the API specifies string-only IDs, silent coercion changes meaning and hides client bugs.
 
-### 21.2. Kiểm tra loại lỗi
+### 21.2. Assert exact error types
 
-Trong production tests, nên assert `GraphQLError`/coercion exception tương ứng, không bắt `Exception` quá rộng. Một test đi qua GraphQL execution còn giúp xác minh scalar đã thực sự được schema wiring sử dụng.
+In production tests, assert `GraphQLError` or the specific coercion exception rather than catching overly broad `Exception`. Running tests through GraphQL execution also verifies the scalar is actually wired into the schema.
 
-## 22. Java/graphql-java: `Coercing` và thay đổi API theo phiên bản
+## 22. Java/graphql-java: `Coercing` and API Changes Across Versions
 
-Trong hệ sinh thái Java, `graphql-java` dùng `GraphQLScalarType` với implementation của `Coercing`. Ba ý nghĩa vẫn giống nhau:
-- `serialize` cho output.
-- `parseValue` cho variables.
-- `parseLiteral` cho GraphQL AST literals.
+In Java, `graphql-java` pairs `GraphQLScalarType` with a `Coercing` implementation. The three roles match:
+- `serialize` for output.
+- `parseValue` for variables.
+- `parseLiteral` for GraphQL AST literals.
 
-**Lưu ý version:** chữ ký `Coercing` thay đổi theo phiên bản, có những tham số như `GraphQLContext`, `Locale` và `CoercedVariables`. Đừng copy một mẫu implementation ở phiên bản khác rồi bỏ qua phần truyền context/variables hoặc exception types.
+**Version note:** `Coercing` method signatures vary across versions, adding parameters such as `GraphQLContext`, `Locale`, and `CoercedVariables`. Do not copy an implementation from another version while dropping context/variable parameters or exception types.
 
-Một helper kiểm tra data-only:
+A data-only validation helper:
 
 ```java
-// PSEUDOCODE helper; class exception dùng để minh họa.
+// PSEUDOCODE helper; exception class is illustrative.
 String parseSafeDocumentId(Object value) {
     if (!(value instanceof String text)) {
         throw new InvalidScalarValue("Expected string");
@@ -784,56 +784,56 @@ String parseSafeDocumentId(Object value) {
 }
 ```
 
-Trong `Coercing` thực tế, dùng exception thích hợp như `CoercingParseValueException`, `CoercingParseLiteralException` và `CoercingSerializeException` cho từng đường. `InvalidScalarValue` trên là tên minh họa, không phải class bắt buộc của graphql-java.
+In real `Coercing`, throw the appropriate exception (`CoercingParseValueException`, `CoercingParseLiteralException`, `CoercingSerializeException`) per path. `InvalidScalarValue` is illustrative, not a graphql-java class.
 
-Một implementation tốt:
-1. Kiểm tra kiểu `String` đúng.
-2. Kiểm tra chiều dài và từng ký tự ASCII.
-3. Kiểm tra `StringValue` AST ở `parseLiteral`.
-4. Giữ code thuần/đồng bộ.
-5. Throw lỗi tương ứng.
-6. Test GraphQL execution với scalar thực được đăng ký.
+A solid implementation:
+1. Checks exact `String` type.
+2. Checks length and every ASCII character.
+3. Checks `StringValue` AST in `parseLiteral`.
+4. Stays pure and synchronous.
+5. Throws the matching exception.
+6. Tests GraphQL execution with the scalar registered.
 
-## 23. .NET GraphQL frameworks: cùng hợp đồng, adapter khác
+## 23. .NET GraphQL Frameworks: Same Contract, Different Adapters
 
-Các GraphQL frameworks .NET như Hot Chocolate hoặc GraphQL.NET có API khai báo custom scalar riêng. Không nên giả định một implementation JavaScript hoặc Python có thể copy nguyên API.
+.NET GraphQL frameworks like Hot Chocolate or GraphQL.NET have their own APIs for declaring custom scalars. Never assume a JavaScript or Python implementation's API maps directly.
 
-Cần xác minh:
-- Scalar nhận/serialize kiểu CLR nào?
-- Xử lý GraphQL literal AST và variable values ở đâu?
-- Value coercion có default fallback hoặc implicit conversions không?
-- Nullable/list wrappers có kiểm soát đúng không?
-- Conversion có gọi database/DI services trong scalar không?
-- Exceptions được map thành GraphQL errors ra sao?
-- Có tự nhận một string date/time/URL bằng parser quá lenient không?
-- Custom scalar còn hoạt động sau schema stitching/federation không?
+Verify:
+- Which CLR types does the scalar accept and serialize?
+- Where are GraphQL literal ASTs versus variable values handled?
+- Does value coercion have default fallbacks or implicit conversions?
+- Are nullable and list wrappers handled accurately?
+- Does conversion call databases or DI services inside the scalar?
+- How are exceptions mapped to GraphQL errors?
+- Are string dates/times/URLs parsed by an overly lenient parser?
+- Does the custom scalar still work after schema stitching/federation?
 
-**Nguyên tắc chung:** domain value có grammar rõ, parse literal/variable đồng nhất, output contract nghiêm, authorization ở resolver. Khi API framework thay đổi, test trên đúng runtime đã triển khai.
+**General principle:** domain values need explicit grammar, consistent literal/variable parsing, strict output contracts, and authorization in resolvers. Whenever framework APIs change, test on the real target runtime.
 
-## 24. Federation, gateway và ranh giới giữa các dịch vụ
+## 24. Federation, Gateways, and Inter-Service Boundaries
 
-Trong GraphQL federation, gateway hoặc router có thể validate query ở schema chung rồi gửi subqueries xuống services. Tuy nhiên:
-- Một subgraph có thể expose field dùng scalar tương tự nhưng implementation khác.
-- Một service có thể nhận dữ liệu qua REST/queue, bypass GraphQL scalar.
-- Gateway và subgraph có thể xử lý custom scalar values khác nhau.
-- Authorization có thể nằm ở nhiều tầng; một check duy nhất ở gateway có thể thiếu resource-level context.
-- Query cost ở router không tự giới hạn mọi downstream DB query.
-- Federation entity references có thể dùng IDs đúng syntax nhưng vẫn sai tenant.
+In GraphQL federation, a gateway or router may validate queries against the composed schema and forward subqueries to services. However:
+- A subgraph might expose a field using a similarly named scalar with a different implementation.
+- A service might accept input over REST/queues, bypassing the GraphQL scalar.
+- Gateway and subgraph may handle custom scalar values differently.
+- Authorization may live across layers; a single gateway check may lack resource-level context.
+- Router query cost does not automatically cap every downstream DB query.
+- Federation entity references may carry syntactically valid IDs belonging to the wrong tenant.
 
-### 24.1. Đừng dùng scalar như trust marker giữa services
+### 24.1. Never use scalars as trust markers between services
 
-Nếu gateway thấy `SafeDocumentId` hợp lệ, subgraph vẫn phải:
-- Kiểm tra principal/tenant/action.
-- Dùng typed repository API.
-- Không tự decode lại ID trái contract.
-- Không tin client-supplied owner/role/tenant ID.
-- Không truyền ID tới filesystem hoặc URL parser mà thiếu sink policy.
+Even when the gateway sees a valid `SafeDocumentId`, the subgraph must still:
+- Check principal, tenant, and action.
+- Use typed repository APIs.
+- Never re-decode IDs inconsistently with the contract.
+- Never trust client-supplied owner, role, or tenant IDs.
+- Never pass IDs to filesystems or URL parsers without sink policies.
 
-Một GraphQL schema là **giao ước dữ liệu**, không thay service-to-service authentication và authorization.
+A GraphQL schema is a **data contract**, not a substitute for service-to-service authentication and authorization.
 
-## 25. Unit tests GraphQL.js: test cả ba hàm
+## 25. GraphQL.js Unit Tests: Testing All Three Methods
 
-Với `SafeDocumentId` ở mục 5:
+For `SafeDocumentId` in Section 5:
 
 ```javascript
 import test from "node:test";
@@ -903,28 +903,28 @@ test("output contract is strict", () => {
 });
 ```
 
-Đây là các unit tests của scalar; chưa kiểm tra GraphQL runtime thực sự dùng scalar ở fields mong muốn.
+These are unit tests of the scalar itself; they do not yet verify that the GraphQL runtime uses this scalar on the expected fields.
 
-### 25.1. Vì sao có negative test trailing newline?
+### 25.1. Why include negative tests for trailing newlines?
 
-Nếu app dùng regex với end-anchor nhưng không kiểm tra full-match semantics, một engine có thể có quy tắc cho ký tự newline cuối. Test `"DOC\n"`, `"DOC\r"`, Unicode line separators và NUL giúp phát hiện sai lầm này.
+If an app uses a regex with an end anchor without checking full-match semantics, some engines allow `$` before a trailing newline. Testing `"DOC\n"`, `"DOC\r"`, Unicode line separators, and NUL catches that bug.
 
-### 25.2. Giá trị sai phải bị từ chối, không biến đổi
+### 25.2. Reject invalid values rather than mutating them
 
-Không viết:
+Do not write:
 
 ```javascript
-// KHÔNG NÊN cho định danh: âm thầm đổi input.
+// DO NOT DO THIS for identifiers: silently mutating input.
 function normalizeId(raw) {
   return String(raw).trim().slice(0, 64);
 }
 ```
 
-`" DOC_42 "` và `"DOC_42"` sẽ bị đồng nhất. Với một domain ID có quyền truy cập, canonicalization phải là **quyết định contract có chủ đích**, không phải giải pháp “làm sạch” chung.
+`" DOC_42 "` and `"DOC_42"` would silently collapse into one another. For domain IDs tied to authorization, canonicalization must be a **deliberate contract decision**, not a generic "cleaning" hack.
 
-## 26. Integration tests: GraphQL runtime với variables
+## 26. Integration Tests: GraphQL Runtime with Variables
 
-Để xác minh resolver **không bị gọi** khi scalar reject:
+To prove resolvers are **never called** when a scalar rejects:
 
 ```javascript
 import test from "node:test";
@@ -985,9 +985,9 @@ test("valid variable reaches resolver, invalid does not", async () => {
 });
 ```
 
-Điểm kiểm chứng: một giá trị variable sai không chạy resolver. Nhưng integration test này không có authorization vì resolver chỉ là spy. Production phải có test quyền riêng.
+Key check: an invalid variable never runs the resolver. This integration test lacks authorization because the resolver is only a spy; production needs separate permission tests.
 
-## 27. Integration tests: literal cũng không bypass
+## 27. Integration Tests: Inline Literals Cannot Bypass Either
 
 ```javascript
 test("inline literal follows the same policy", async () => {
@@ -1020,25 +1020,25 @@ test("inline literal follows the same policy", async () => {
 });
 ```
 
-Trong thực tế, import/test setup phải chia sẻ `makeSchema` và các imports ở mục 26. Đoạn trên là phần tiếp của cùng test module.
+In real test files, share `makeSchema` and the imports from Section 26; the snippet above continues that same test module.
 
-**Đừng chỉ test helper**. Một framework có thể có schema wiring khác, scalar được thay bằng default resolver, hoặc một mutation dùng `String` thay vì `SafeDocumentId` mà test helper không phát hiện.
+**Do not test only the helper.** A framework may wire schemas differently, replace a scalar with a default resolver, or use `String` instead of `SafeDocumentId` on a mutation—bugs helper tests will miss.
 
-### 27.1. Test output `serialize` ở runtime
+### 27.1. Testing output `serialize` at runtime
 
-Bổ sung schema field trả `SafeDocumentId` nhưng resolver có chủ đích trả number. Kỳ vọng GraphQL error và behavior `data`/null đúng schema. Điều này phát hiện backend contract lỗi, không chỉ input lỗi.
+Add a schema field returning `SafeDocumentId` whose resolver intentionally returns a number. Expect a GraphQL error and proper `data`/null behavior per schema. This catches backend contract violations, not just invalid inputs.
 
-### 27.2. Test authorization độc lập
+### 27.2. Testing authorization independently
 
-Với hai principals:
-- Principal A được phép đọc `DOC_42` → thành công.
-- Principal B không có quyền với `DOC_42` dù ID hợp lệ → từ chối.
-- Không có private field hoặc download URL trong response của B.
-- DataLoader/cache không dùng result của A cho B khi quyền khác nhau.
+With two principals:
+- Principal A is permitted to read `DOC_42` → succeeds.
+- Principal B lacks permission for `DOC_42` despite a valid ID → denied.
+- No private fields or download URLs appear in B's response.
+- DataLoader/caches never serve A's result to B when permissions differ.
 
-## 28. Python tests: strict string-only coercion
+## 28. Python Tests: Strict String-Only Coercion
 
-Với scalar `graphql-core` ở mục 21:
+For the `graphql-core` scalar in Section 21:
 
 ```python
 import pytest
@@ -1077,58 +1077,58 @@ def test_serialize_output_contract():
         SafeDocumentId.serialize(42)
 ```
 
-Các tests trên chỉ kiểm tra scalar functions. Cần dùng `graphql_sync` hoặc `graphql` với schema thật để chứng minh GraphQL argument coercion, null/list và resolver execution path.
+These tests exercise only the scalar functions. Run `graphql_sync` or `graphql` with a real schema to confirm GraphQL argument coercion, null/list handling, and resolver execution paths.
 
-## 29. Ma trận kiểm thử đầy đủ
+## 29. Comprehensive Test Matrix
 
-| Trường hợp | Boundary | Kỳ vọng |
+| Case | Boundary | Expected |
 | --- | --- | --- |
-| Variable `"DOC_42"` | `parseValue` | Chấp nhận |
-| Literal `"DOC_42"` | `parseLiteral` | Chấp nhận |
-| Number variable `42` | `parseValue` | Từ chối |
-| Int literal `42` | AST kind | Từ chối |
-| Boolean/enum/object literal | AST kind | Từ chối |
-| Object/array variable | Runtime type | Từ chối |
-| Empty string | Grammar | Từ chối |
-| String trên 64 ký tự | Length | Từ chối |
-| Trailing CR/LF/Unicode separator | Exact match | Từ chối |
-| Path-like `../` | ID grammar | Từ chối |
-| Encoded `%2F` | Representation | Không tự decode |
-| Unicode confusables | Character policy | Từ chối với ASCII-only ID |
-| Missing non-null argument | GraphQL wrapper | Từ chối |
-| Null non-null argument | GraphQL wrapper | Từ chối |
-| Nullable argument nhận null | Wrapper | Theo schema contract |
-| List single-value coercion | GraphQL list | Theo specification |
-| Danh sách hàng nghìn IDs | Resource budget | Giới hạn |
-| Input object nested | GraphQL coercion | Scalar vẫn chạy đúng |
-| Default value | Schema default coercion | Nhất quán |
-| Output resolver trả number | `serialize` | GraphQL error |
-| DateTime invalid calendar date | Date parser | Từ chối |
-| DateTime thiếu offset | Date contract | Từ chối nếu bắt buộc timezone |
-| URL ngoài origin allowlist | URL policy | Từ chối |
-| URL redirect vào private IP | Fetch sink | SSRF defense riêng |
-| Email đúng format nhưng chưa verify | Business workflow | Không coi là sở hữu |
-| Decimal overflow/rounding | Numeric contract | Từ chối hoặc xử lý theo spec |
-| JSON scalar có operator-like fields | NoSQL sink | Không forward raw filter |
-| GraphQL query nối raw user text | GraphQL syntax | Thay bằng variables |
-| SQL nối raw ID | DB syntax | Dùng prepared/bind parameters |
-| ID của tenant khác | Authorization | Từ chối |
-| Nhiều aliases/fragments | GraphQL query cost | Giới hạn |
-| Regex pathological input | Scalar CPU budget | Không gây ReDoS |
-| Error chứa secret | Logging/response | Không lộ |
-| Gateway/subgraph policies khác nhau | Federation | Hợp đồng nhất quán |
-| Framework/scalar library nâng cấp | Regression | Chạy lại toàn bộ test |
+| Variable `"DOC_42"` | `parseValue` | Accept |
+| Literal `"DOC_42"` | `parseLiteral` | Accept |
+| Numeric variable `42` | `parseValue` | Reject |
+| Int literal `42` | AST kind | Reject |
+| Boolean/enum/object literal | AST kind | Reject |
+| Object/array variable | Runtime type | Reject |
+| Empty string | Grammar | Reject |
+| String over 64 chars | Length | Reject |
+| Trailing CR/LF/Unicode separator | Exact match | Reject |
+| Path-like `../` | ID grammar | Reject |
+| Encoded `%2F` | Representation | Do not auto-decode |
+| Unicode confusables | Character policy | Reject for ASCII-only ID |
+| Missing non-null argument | GraphQL wrapper | Reject |
+| Null non-null argument | GraphQL wrapper | Reject |
+| Nullable argument receives null | Wrapper | Per schema contract |
+| List single-value coercion | GraphQL list | Per specification |
+| List of thousands of IDs | Resource budget | Bounded |
+| Nested input object | GraphQL coercion | Scalar still executes properly |
+| Default value | Schema default coercion | Consistent |
+| Resolver output returns number | `serialize` | GraphQL error |
+| DateTime invalid calendar date | Date parser | Reject |
+| DateTime missing offset | Date contract | Reject if timezone required |
+| URL outside origin allowlist | URL policy | Reject |
+| URL redirecting to private IP | Fetch sink | Dedicated SSRF defense |
+| Valid-format unverified email | Business workflow | Not treated as owned |
+| Decimal overflow/rounding | Numeric contract | Reject or handle per spec |
+| JSON scalar with operator-like fields | NoSQL sink | Never forward raw filter |
+| GraphQL query concatenating raw user text | GraphQL syntax | Replace with variables |
+| SQL concatenating raw ID | DB syntax | Use prepared/bind parameters |
+| Cross-tenant ID | Authorization | Reject |
+| Many aliases/fragments | GraphQL query cost | Bounded |
+| Pathological regex input | Scalar CPU budget | No ReDoS |
+| Error containing secret | Logging/response | Never leaked |
+| Divergent gateway/subgraph policies | Federation | Consistent contract |
+| Framework/scalar library upgrade | Regression | Re-run full suite |
 
-Một test negative pass vì server **từ chối mọi request** là vô nghĩa nếu không có positive tests xác nhận chức năng đúng.
+Negative tests passing simply because the server **rejects every request** are meaningless without positive tests confirming legitimate behavior works.
 
-## 30. Ví dụ thực tế: tải tài liệu đa tenant qua GraphQL
+## 30. Real-World Example: Multi-Tenant Document Downloads via GraphQL
 
-Một hệ thống quản lý tài liệu cho phép:
-- Đọc metadata.
-- Đổi tên tài liệu.
-- Tải về nội dung.
-- Chia sẻ có thời hạn.
-- Lọc danh sách theo trạng thái.
+A document management system lets users:
+- Read metadata.
+- Rename documents.
+- Download contents.
+- Share with time limits.
+- Filter lists by status.
 
 Schema:
 
@@ -1155,26 +1155,26 @@ type Mutation {
 }
 ```
 
-### 30.1. Thiết kế có rủi ro
+### 30.1. Risky design
 
 ```javascript
-// KHÔNG NÊN: bỏ qua authorization, nối ID thành SQL.
+// DO NOT DO THIS: skips authorization, concatenates ID into SQL.
 async function document(_source, { id }, context) {
   const sql = "SELECT * FROM documents WHERE id = '" + id + "'";
   return context.db.raw(sql);
 }
 ```
 
-Lỗi:
-1. Scalar đúng grammar nhưng SQL vẫn được nối thô.
-2. Không có tenant ownership check.
-3. Có thể đọc tài liệu của user khác bằng ID đoán được.
-4. Không có giới hạn số lần đọc khi aliases được lặp.
-5. Nested field `downloadUrl` có thể lộ signed URL.
-6. Cache có thể không partition theo quyền.
-7. Nếu `title` được đưa vào HTML, XSS vẫn có thể xuất hiện.
+Flaws:
+1. Scalar matches grammar yet SQL is still raw-concatenated.
+2. No tenant ownership check.
+3. Other users' documents can be read via guessable IDs.
+4. No limit on read volume when aliases repeat.
+5. Nested `downloadUrl` field can leak signed URLs.
+6. Caches may not partition by permissions.
+7. If `title` enters HTML, XSS can still occur.
 
-### 30.2. Thiết kế đề xuất
+### 30.2. Recommended design
 
 ```mermaid
 flowchart TD
@@ -1190,162 +1190,162 @@ flowchart TD
     K["Monitoring and quotas"] --- B
 ```
 
-Luồng đúng:
-1. HTTP/query limits trước thực thi.
-2. Scalar kiểm tra ID grammar.
-3. Resolver gọi domain service với principal.
-4. Domain service kiểm tra quyền đọc/ghi/chia sẻ.
-5. Repository dùng parameters/typed methods, có tenant scope.
-6. Storage key do server quản lý, không dùng raw ID làm filesystem path tùy ý.
-7. Download URL được phát hành đúng action/scope/expiry.
-8. `serialize` bảo đảm output ID hợp kiểu.
-9. Frontend dùng DOM text API/output encoding cho `title`.
-10. Audit ghi action/resource ID nhưng không log raw secrets.
+Correct flow:
+1. HTTP and query limits before execution.
+2. Scalar checks ID grammar.
+3. Resolver calls domain service with principal.
+4. Domain service verifies read/write/share permissions.
+5. Repository uses parameters/typed methods with tenant scope.
+6. Storage keys are server-managed; raw IDs are never arbitrary filesystem paths.
+7. Download URLs are issued with proper action, scope, and expiry.
+8. `serialize` ensures output IDs conform to type.
+9. Frontend uses DOM text APIs/output encoding for `title`.
+10. Audits log action/resource IDs without logging raw secrets.
 
-### 30.3. Vì sao scalar chưa đủ?
+### 30.3. Why scalars are not enough
 
-Ngay cả khi mọi input đều có ID đúng định dạng:
-- User A có thể đoán ID thuộc user B.
-- Một mutation có thể yêu cầu rename khi user chỉ có quyền read.
-- Nested resolver có thể bỏ qua quyền.
-- DataLoader cache có thể trả object sai tenant.
-- GraphQL query có thể gọi nhiều aliases và gây quá tải.
-- Một URL download có thể lộ data nếu TTL/scope sai.
+Even when every input has a properly formatted ID:
+- User A can guess an ID belonging to User B.
+- A mutation may request rename when the user holds only read access.
+- A nested resolver may omit permission checks.
+- A DataLoader cache may return an object from the wrong tenant.
+- A GraphQL query can invoke many aliases and overload the server.
+- A download URL can leak data if TTL or scope is wrong.
 
-Mỗi vấn đề thuộc một ranh giới **khác scalar validation**.
+Each issue belongs to a boundary **separate from scalar validation**.
 
-## 31. Stored/second-order injection trong GraphQL workflows
+## 31. Stored/Second-Order Injection in GraphQL Workflows
 
-Một value được GraphQL scalar chấp nhận có thể được lưu vào DB rồi dùng lại trong:
-- Worker tạo PDF/report.
-- Email template.
-- File path/download name.
-- Search index/query builder.
+A value accepted by a GraphQL scalar may be stored in a DB and later reused in:
+- A worker generating PDFs/reports.
+- Email templates.
+- File paths or download filenames.
+- Search indexes or query builders.
 - Admin dashboard HTML.
-- CSV export.
-- Prompt gửi đến AI service.
+- CSV exports.
+- Prompts sent to AI services.
 
-Ví dụ `title: String!` chứa text hợp lệ nhưng khi worker dùng làm template expression hoặc CSV cell, một parser mới có thể gán ý nghĩa khác cho dữ liệu ấy.
+For example, `title: String!` holds valid text, yet when a worker passes it into a template expression or CSV cell, a new parser assigns different meaning to that data.
 
-**Nguyên tắc:** validation tại GraphQL input không chứng minh dữ liệu an toàn cho các **sink xuất hiện sau đó**. Phải encode/serialize đúng ở mỗi sink, kể cả dữ liệu lấy từ database, queue hay cache.
+**Principle:** validation at GraphQL input does not prove data is safe for **subsequent sinks**. Encode/serialize properly at every sink, including data pulled from databases, queues, or caches.
 
-## 32. Code review và kiến trúc phòng vệ theo chiều sâu
+## 32. Code Review and Defense-in-Depth Architecture
 
-Một custom scalar bảo vệ tốt có các đặc điểm:
+A well-designed protective custom scalar has these traits:
 
-- **Tên rõ nghĩa:** `SafeDocumentId` tốt hơn `SafeString` chung chung.
-- **Contract rõ:** kiểu, length, charset, canonical form, error behavior.
-- **Không phép ép kiểu ngầm:** reject wrong runtime/AST types.
-- **Literal-variable nhất quán:** cùng hàm/logic.
-- **Output check:** `serialize` không tự sửa sai backend.
-- **Chi phí thấp:** không I/O, regex đơn giản, bounded input.
-- **Versioning:** policy thay đổi có tests cho clients và defaults.
-- **Pure functions:** không side effects trước khi authorization.
-- **Thích hợp schema:** enum/input object khi domain cần.
-- **Sink-specific:** database/query/URL/file/HTML có API riêng.
-- **Authorization:** subject/action/resource/tenant ở service.
-- **Operational controls:** body, query complexity, rate, timeouts.
-- **Observability:** metrics không lộ raw user data.
+- **Meaningful name:** `SafeDocumentId` is better than generic `SafeString`.
+- **Clear contract:** types, length, charset, canonical form, error behavior.
+- **No implicit coercion:** reject wrong runtime/AST types.
+- **Literal-variable consistency:** identical helper/logic.
+- **Output checks:** `serialize` never masks backend bugs.
+- **Low cost:** no I/O, simple regexes, bounded inputs.
+- **Versioning:** policy changes include tests for clients and defaults.
+- **Pure functions:** no side effects prior to authorization.
+- **Schema fit:** use enums or input objects when the domain warrants them.
+- **Sink-specific:** DB, query, URL, file, and HTML each use dedicated safe APIs.
+- **Authorization:** subject/action/resource/tenant in services.
+- **Operational controls:** body sizes, query complexity, rates, timeouts.
+- **Observability:** metrics never leak raw user data.
 
-### 32.1. Ranh giới quyền không nằm trong kiểu dữ liệu
+### 32.1. Permission boundaries do not live inside data types
 
-Một tài liệu có ID hợp lệ nhưng thuộc tenant khác cần bị từ chối. Một email có format hợp lệ nhưng recipient không được phép vẫn bị từ chối. Một URL HTTPS hợp lệ nhưng trỏ host bị cấm không nên được fetch.
+A document with a valid ID belonging to another tenant must be denied. A validly formatted email for a disallowed recipient must be denied. A valid HTTPS URL pointing to a prohibited host must not be fetched.
 
-Nên tách rõ **syntactic validity**, **semantic validity**, **authorization** và **resource budgets**.
+Keep **syntactic validity**, **semantic validity**, **authorization**, and **resource budgets** cleanly separated.
 
-## 33. Những anti-pattern thường gặp
+## 33. Common Anti-Patterns
 
-| Anti-pattern | Vì sao sai? | Thay thế |
+| Anti-pattern | Why it is wrong | Alternative |
 | --- | --- | --- |
-| Chỉ implement `parseValue` | Literal đi đường khác | Implement/test `parseLiteral` |
-| Chỉ implement `parseLiteral` | Variables có thể đi đường khác | Implement/test `parseValue` |
-| `parseLiteral = ast.value` | Không check AST kind | Kiểm tra `Kind.STRING`/loại mong muốn |
-| Ép `String(value)` mọi input | Sai contract kiểu, có thể collision | Reject wrong runtime type |
-| Regex với anchor nhưng không test newline | Có thể match thiếu toàn chuỗi | So sánh toàn match/fullmatch |
-| Regex email/URL/DateTime khổng lồ | ReDoS và sai ngữ nghĩa | Parser chuyên biệt |
-| Scalar tự gọi DB/network | Side effects, khó predict budget | Pure coercion + service |
-| `SafeString` lọc mọi dấu câu | Làm hỏng dữ liệu, sai output context | Domain scalar + sink escaping |
-| JSON scalar cho mọi filter | Operator/config injection | Typed input object/enum |
-| Nối user input vào GraphQL query | Data thành GraphQL syntax | Variables |
-| Tin variables tự bảo vệ SQL | Hai parser khác nhau | SQL bind parameters |
-| URL parse được rồi fetch | SSRF vẫn tồn tại | Egress/host/IP/redirect policy |
-| ID đúng format nên bỏ authz | BOLA/IDOR | Subject/action/resource ACL |
-| Trim/lowercase/decode ngầm | Thay nghĩa ID và bypass | Canonical contract rõ |
-| Dùng `Int` cho số tiền rất lớn | Range và precision | Decimal/BigIntString có policy |
-| Output serializer tự ép mọi kiểu | Che lỗi backend | Strict `serialize` |
-| Bỏ qua list/null/default tests | Sai GraphQL wrapper semantics | Execution tests |
-| Không hạn query complexity | DoS dù scalar đúng | Query cost/rate budgets |
-| Log raw GraphQL variables | Lộ PII/credentials | Minimal structured logs |
-| Chỉ test helper không test schema | Wiring runtime có thể khác | Integration `graphql` tests |
+| Implementing only `parseValue` | Literals take another path | Implement/test `parseLiteral` |
+| Implementing only `parseLiteral` | Variables take another path | Implement/test `parseValue` |
+| `parseLiteral = ast.value` | Skips AST kind check | Check `Kind.STRING` / expected kind |
+| Coercing `String(value)` on all inputs | Violates type contract, risks collisions | Reject wrong runtime types |
+| Regex with anchor without newline tests | Can match less than the full string | Compare full match / `fullmatch` |
+| Massive regexes for email/URL/DateTime | ReDoS and wrong semantics | Dedicated parsers |
+| Scalars querying DB or network | Side effects, unpredictable budgets | Pure coercion + services |
+| `SafeString` stripping all punctuation | Corrupts data, wrong output context | Domain scalars + sink escaping |
+| `JSON` scalar for all filters | Operator/config injection | Typed input objects/enums |
+| Concatenating user input into GraphQL queries | Data becomes GraphQL syntax | Variables |
+| Assuming variables protect SQL | Two distinct parsers | SQL bind parameters |
+| Fetching a URL just because it parsed | SSRF still exists | Egress/host/IP/redirect policies |
+| Skipping authz because ID matches format | BOLA/IDOR | Subject/action/resource ACLs |
+| Silent trim/lowercase/decode | Alters ID meaning and enables bypasses | Explicit canonical contracts |
+| Using `Int` for large monetary amounts | Range and precision issues | Decimal/BigIntString with policy |
+| Output serializer coercing all types | Hides backend bugs | Strict `serialize` |
+| Skipping list/null/default tests | Wrong GraphQL wrapper semantics | Execution tests |
+| Unbounded query complexity | DoS despite strict scalars | Query cost/rate budgets |
+| Logging raw GraphQL variables | Leaks PII/credentials | Minimal structured logs |
+| Testing helper only without schema | Runtime wiring may differ | Integration `graphql` tests |
 
-## 34. Checklist code review
+## 34. Code Review Checklist
 
-1. Scalar định nghĩa **domain value** nào? Có cần enum/input object hơn không?
-2. `parseValue` có từ chối sai runtime type không?
-3. `parseLiteral` có kiểm tra AST Kind không?
-4. Hai hàm input có cùng contract không?
-5. `serialize` có kiểm tra đúng output type không?
-6. Hợp đồng length/bytes/charset có rõ không?
-7. Canonicalization có được mô tả? Có decode/trim/case-fold sau validation không?
-8. Có regex phức tạp dễ ReDoS không?
-9. Có I/O/side effects trong coercion không?
-10. Missing/null/list/default có được test đúng GraphQL spec không?
-11. Scalar có được gắn ở mọi schema field tương ứng không?
-12. Có input object chứa JSON scalar hoặc nested unrestricted data không?
-13. Variables có được dùng thay GraphQL query string concatenation không?
-14. SQL có parameters? NoSQL có typed/allowed operators?
-15. URL/HTTP fetch có SSRF, egress và redirect policy không?
-16. File/path có root confinement và authorization không?
-17. HTML/client DOM có output encoding đúng context không?
-18. Resolver có subject/action/resource/tenant check không?
-19. Nested resolvers/DataLoader/cache có giữ quyền không?
-20. Có max query depth/complexity/aliases/pagination/body bytes không?
-21. Có metric và error handling không tiết lộ secrets không?
-22. Có positive tests cho values hợp lệ không?
-23. Có negative tests cho wrong types, overlong, CR/LF, Unicode, encoded input không?
-24. Có test literal/variable/output trong GraphQL execution engine thật không?
-25. Có test principal khác tenant với ID đúng grammar không?
-26. Có regression tests sau nâng GraphQL runtime/scalar library không?
+1. Which **domain value** does the scalar define? Would an enum or input object fit better?
+2. Does `parseValue` reject wrong runtime types?
+3. Does `parseLiteral` check AST `Kind`?
+4. Do both input methods share the exact same contract?
+5. Does `serialize` validate the output type?
+6. Is the length/bytes/charset contract clear?
+7. Is canonicalization documented? Does any decode/trim/case-fold happen after validation?
+8. Are there complex regexes vulnerable to ReDoS?
+9. Is there any I/O or side effect inside coercion?
+10. Are missing, null, list, and default behaviors tested per the GraphQL spec?
+11. Is the scalar attached to every corresponding schema field?
+12. Do any input objects contain `JSON` scalars or unrestricted nested data?
+13. Are variables used instead of GraphQL query string concatenation?
+14. Does SQL use parameters? Does NoSQL use typed/allowed operators?
+15. Do URL/HTTP fetches enforce SSRF, egress, and redirect policies?
+16. Do file/path operations enforce root confinement and authorization?
+17. Do HTML/client DOM sinks apply context-aware output encoding?
+18. Do resolvers check subject/action/resource/tenant permissions?
+19. Do nested resolvers, DataLoaders, and caches preserve permissions?
+20. Are max query depth, complexity, aliases, pagination, and body bytes enforced?
+21. Do metrics and error handling avoid leaking secrets?
+22. Are there positive tests for valid values?
+23. Are there negative tests for wrong types, overlong inputs, CR/LF, Unicode, and encoded inputs?
+24. Are literal, variable, and output paths tested inside the real GraphQL execution engine?
+25. Are cross-tenant principals tested with syntactically valid IDs?
+26. Are regression tests re-run after upgrading GraphQL runtimes or scalar libraries?
 
-**Một scalar tên `SafeString` không phải bằng chứng input đã an toàn.** Phải kiểm tra cụ thể **coercion contract, parser phía sau và quyền hành động của người gọi**.
+**A scalar named `SafeString` is no proof that input is safe.** Always inspect **the coercion contract, downstream parsers, and caller permissions**.
 
-## 35. Câu hỏi tự đánh giá
+## 35. Self-Assessment Questions
 
-1. Custom scalar khác `String` chuẩn ở điểm nào?
-2. `parseValue` thường xử lý đường input nào?
-3. `parseLiteral` nhận AST hay raw GraphQL source?
-4. Vì sao phải kiểm tra `Kind.STRING` với string-only scalar?
-5. `serialize` giữ hợp đồng đầu ra thế nào?
-6. Vì sao literal và variable phải tuân cùng policy?
-7. Vì sao `String(42)` không phải validation cho ID string-only?
-8. Tại sao scalar không nên truy vấn database để lấy owner?
-9. GraphQL variables giúp phòng chống injection ở ngôn ngữ nào?
-10. GraphQL variables có thay SQL prepared statements không?
-11. Vì sao một regex dùng end-anchor cần test final newline?
-12. JSON scalar quá rộng có thể gây vấn đề gì ở NoSQL resolver?
-13. Khi nào enum tốt hơn custom scalar?
-14. Một UUID đúng format có chứng minh user sở hữu object không?
-15. DateTime cần gì ngoài một regex định dạng?
-16. URL đúng cú pháp có chắc an toàn cho backend fetch không?
-17. Email đúng format có chứng minh mailbox đã verify không?
-18. GraphQL `Int` có giới hạn gì khi xử lý tiền?
-19. Vì sao một biến `"DOC%2F42"` không tự bị GraphQL percent-decode?
-20. Scalar nằm trong list có kiểm tra tổng số phần tử không?
-21. Nullable và NonNull là trách nhiệm của lớp nào?
-22. GraphQL output error có thể tạo partial data không?
-23. Vì sao cần query depth/aliases/cost budgets dù scalar strict?
-24. Lỗi IDOR/BOLA có còn khi ID đúng grammar không?
-25. Tại sao test helper không thay integration test schema?
-26. Nếu một input được lưu DB và đi tới HTML sau đó, cần bảo vệ gì?
-27. Khi federation gateway và subgraph khác scalar policy, cần test gì?
-28. Điều gì chứng minh resolver **không chạy** khi scalar input bị reject?
+1. How does a custom scalar differ from built-in `String`?
+2. Which input path does `parseValue` handle?
+3. Does `parseLiteral` receive an AST node or raw GraphQL source?
+4. Why must a string-only scalar check `Kind.STRING`?
+5. How does `serialize` uphold output contracts?
+6. Why must literals and variables obey the same policy?
+7. Why is `String(42)` not valid validation for a string-only ID?
+8. Why should scalars avoid querying the database to check ownership?
+9. Which language's injection does GraphQL variables help prevent?
+10. Do GraphQL variables replace SQL prepared statements?
+11. Why must a regex using an end anchor be tested with trailing newlines?
+12. What problems can an overly broad `JSON` scalar cause in a NoSQL resolver?
+13. When is an enum better than a custom scalar?
+14. Does a validly formatted UUID prove the user owns the object?
+15. What does `DateTime` need beyond a formatting regex?
+16. Is a syntactically valid URL guaranteed safe for backend fetches?
+17. Does a validly formatted email prove the mailbox is verified?
+18. What limitations does GraphQL `Int` have when handling money?
+19. Why is `"DOC%2F42"` not automatically percent-decoded by GraphQL?
+20. Does a scalar inside a list cap the total number of elements?
+21. Which layer is responsible for Nullable and NonNull?
+22. Can a GraphQL output error create partial data?
+23. Why are query depth/aliases/cost budgets needed even with strict scalars?
+24. Can IDOR/BOLA still occur when IDs match the grammar?
+25. Why do helper unit tests not replace schema integration tests?
+26. If input is stored in a DB and later rendered in HTML, what protection is needed?
+27. When a federation gateway and subgraph have differing scalar policies, what should be tested?
+28. What proves resolvers **do not run** when scalar input is rejected?
 
-## 36. Tổng kết
+## 36. Summary
 
-**Custom scalar validation** giúp GraphQL schema buộc các giá trị domain như ID, UUID, DateTime, Email hoặc URL tuân một hợp đồng coercion rõ ràng. Trong GraphQL.js, cần triển khai và kiểm thử nhất quán **`parseValue` cho variables, `parseLiteral` cho inline AST literals và `serialize` cho response values**. Scalar nên **thuần, nhẹ, fail-closed, đúng kiểu và có canonical representation được mô tả**.
+**Custom scalar validation** lets a GraphQL schema bind domain values such as IDs, UUIDs, DateTimes, Emails, or URLs to an explicit coercion contract. In GraphQL.js, consistently implement and test **`parseValue` for variables, `parseLiteral` for inline AST literals, and `serialize` for response values**. Scalars should be **pure, lightweight, fail-closed, strictly typed, and have a documented canonical representation**.
 
-GraphQL variables tách input khỏi **GraphQL document syntax**, nhưng **không thay SQL parameterization, typed NoSQL query builder, URL/SSRF policy, filesystem confinement hay HTML output encoding**. Scalar cũng không tự xác minh owner/tenant/action; **business authorization phải chạy ở resolver/service**, kể cả khi ID đã đúng định dạng.
+GraphQL variables isolate input from **GraphQL document syntax**, yet **never replace SQL parameterization, typed NoSQL query builders, URL/SSRF policies, filesystem confinement, or HTML output encoding**. Scalars also do not verify owner, tenant, or action; **business authorization must run in resolvers/services**, even when IDs are well-formed.
 
-Bảo vệ availability cần thêm body/depth/complexity/alias/pagination/rate limits; kiểm thử phải bao gồm cả literal, variable, output, nullable/list/default, Unicode/controls, downstream actions và principal khác tenant. Nếu một ứng dụng dùng `JSON` scalar hoặc dynamic GraphQL documents, hãy review thêm operator injection và khả năng dữ liệu bị biến thành syntax ở sink kế tiếp.
+Protecting availability requires additional body, depth, complexity, alias, pagination, and rate limits; testing must cover literals, variables, outputs, nullable/list/defaults, Unicode/control characters, downstream actions, and cross-tenant principals. When applications use `JSON` scalars or dynamic GraphQL documents, also audit for operator injection and data turning into syntax at subsequent sinks.
 
-**Câu hỏi quan trọng nhất khi code review:** “Scalar này có bắt mọi đường input GraphQL tuân cùng một hợp đồng không, và sau khi qua scalar, resolver còn phải kiểm tra những ranh giới **quyền truy cập, tài nguyên và parser phía sau** nào?”
+**The most important question during code review:** "Does this scalar force every GraphQL input path to obey the same contract, and after passing the scalar, which **authorization, resource, and downstream parser** boundaries must the resolver still enforce?"

@@ -1,72 +1,72 @@
-# Recent credential change signal — Tín hiệu thay đổi thông tin xác thực gần đây
+# Recent credential change signal
 
-## 1. Vì sao một thay đổi gần đây lại đáng chú ý?
+## 1. Why is a recent change noteworthy?
 
-Trong khôi phục tài khoản, người yêu cầu có thể đang cố lấy lại quyền truy cập sau khi mất mật khẩu, MFA, passkey hoặc thiết bị. Nhưng kẻ đã chiếm được một phần quyền truy cập cũng có thể lợi dụng luồng này để củng cố quyền kiểm soát: đổi mật khẩu, thay kênh khôi phục, xóa MFA rồi đăng ký phương thức xác thực của mình.
+In account recovery, a requester may be trying to regain access after losing a password, MFA, passkey, or device. However, an attacker who has gained partial access can also exploit this flow to consolidate control: changing the password, replacing the recovery channel, deleting MFA, and registering their own authentication method.
 
-**Recent credential change signal** là tín hiệu cho biết các yếu tố ảnh hưởng đến việc xác thực hoặc khôi phục tài khoản vừa thay đổi trong một khoảng thời gian được chính sách xác định.
+**Recent credential change signal** is a signal indicating that factors affecting authentication or account recovery have recently changed within a policy-defined time window.
 
-Ví dụ:
+For example:
 
-> Một tài khoản vừa thay email khôi phục, sau đó yêu cầu gỡ MFA từ thiết bị chưa từng thấy. Việc người yêu cầu mở được đường dẫn gửi đến email mới không đủ để kết luận rằng họ là chủ tài khoản hợp lệ.
+> An account just changed its recovery email, then requested MFA removal from an unseen device. That the requester can open a link sent to the new email is not enough to conclude they are the legitimate account owner.
 
-Tín hiệu này giúp hệ thống đặt câu hỏi: bằng chứng đang được dùng để khôi phục có còn độc lập và đáng tin, hay chính bằng chứng đó vừa được tạo ra trong một chuỗi chiếm đoạt?
+This signal helps the system ask: is the evidence being used for recovery still independent and trustworthy, or was that very evidence just created during a takeover sequence?
 
-Tuy nhiên, thay đổi gần đây **không đồng nghĩa với gian lận**. Người dùng thật cũng đổi mật khẩu sau cảnh báo rò rỉ, chuyển điện thoại hoặc bổ sung passkey. Hệ thống cần đánh giá loại thay đổi, nguồn gốc, thứ tự sự kiện và thao tác đang được yêu cầu.
+However, a recent change **does not equal fraud**. Real users also change passwords after breach alerts, switch phones, or add passkeys. The system must evaluate the type of change, origin, sequence of events, and the requested operation.
 
-## 2. Những sự kiện nào thuộc tín hiệu này?
+## 2. Which events belong to this signal?
 
-### 2.1. Thay đổi thành công và có hiệu lực
+### 2.1. Successful and effective changes
 
-Nguồn chính của tín hiệu nên là sự kiện được máy chủ xác nhận sau khi một thay đổi thực sự có hiệu lực.
+The primary source of the signal should be server-confirmed events emitted after a change actually takes effect.
 
-| Nhóm sự kiện | Ví dụ | Ý nghĩa đối với khôi phục |
+| Event group | Examples | Significance for recovery |
 | --- | --- | --- |
-| Mật khẩu | Đổi mật khẩu, hoàn tất đặt lại mật khẩu | Một người vừa thiết lập lại bí mật đăng nhập |
-| MFA | Thêm phương thức, xóa phương thức, thay khóa TOTP | Cấu hình bảo vệ bổ sung đã thay đổi |
-| Passkey | Đăng ký hoặc xóa một passkey | Tập thông tin xác thực được chấp nhận đã thay đổi |
-| Recovery code | Tạo bộ code mới, vô hiệu bộ cũ | Bằng chứng dự phòng và vòng đời của nó đã thay đổi |
-| Kênh khôi phục | Thay email hoặc số điện thoại khôi phục | Nơi nhận bằng chứng khôi phục có thể đã đổi chủ kiểm soát |
-| Can thiệp quản trị | Nhân viên hỗ trợ thay phương thức hoặc đặt lại cấu hình | Có thay đổi qua luồng đặc quyền cần xác định nguồn gốc |
+| Password | Password change, completed password reset | Someone just reset the sign-in secret |
+| MFA | Adding a method, removing a method, rotating TOTP key | Additional protection configuration changed |
+| Passkey | Registering or deleting a passkey | The set of accepted credentials changed |
+| Recovery codes | Generating a new code set, invalidating old set | Backup evidence and its lifecycle changed |
+| Recovery channel | Changing recovery email or phone number | Destination for receiving recovery evidence may have changed hands |
+| Administrative action | Support staff replacing factors or resetting config | Change occurred via privileged flow requiring provenance |
 
-Email hoặc số điện thoại không phải lúc nào cũng là một thông tin xác thực đăng nhập. Chúng vẫn cần được xét nếu có thể nhận token, mã khôi phục hoặc phê duyệt thay đổi thông tin xác thực.
+An email or phone number is not always a sign-in credential. They still must be examined if they can receive tokens, recovery codes, or approve credential changes.
 
-Đăng ký thêm một passkey trên tài khoản là một sự kiện có thể ghi nhận. Việc một nhà cung cấp đồng bộ passkey sang thiết bị khác không mặc nhiên tạo ra cùng một sự kiện đăng ký mới mà ứng dụng có thể quan sát. Tín hiệu chỉ nên dựa vào dữ liệu thực sự có, tránh suy diễn mọi biến động thiết bị thành một thay đổi credential đã được xác nhận.
+Registering an additional passkey on an account is a recordable event. A provider syncing a passkey to another device does not automatically produce a new registration event observable by the application. Signals should rely only on data actually available, avoiding inferring every device variation as a confirmed credential change.
 
-### 2.2. Phân biệt yêu cầu, thử không thành công và thay đổi đã hoàn tất
+### 2.2. Distinguishing requests, failed attempts, and completed changes
 
-Các sự kiện sau có giá trị khác nhau:
+The following events carry different weight:
 
-- Một người bấm “quên mật khẩu”.
-- Hệ thống phát hành token khôi phục.
-- Một lần đặt lại mật khẩu bị từ chối.
-- Mật khẩu mới được ghi thành công.
-- MFA cũ bị vô hiệu và phương thức mới được kích hoạt.
+- Someone clicks "forgot password".
+- The system issues a recovery token.
+- A password reset attempt is rejected.
+- A new password is written successfully.
+- Old MFA is disabled and a new factor is activated.
 
-Nếu chỉ có yêu cầu quên mật khẩu mà đã gắn nhãn “mật khẩu vừa đổi”, kẻ tấn công có thể tạo tín hiệu giả cho tài khoản của nạn nhân mà không cần kiểm soát tài khoản.
+If merely requesting a password reset triggered a "password recently changed" label, an attacker could manufacture false signals on a victim's account without controlling the account.
 
-Nên giữ các nhóm sự kiện riêng:
+Keep event groups separate:
 
-- **Yêu cầu hoặc lần thử:** phục vụ phát hiện lạm dụng và giới hạn tốc độ.
-- **Thay đổi đã có hiệu lực:** phục vụ tín hiệu thay đổi credential gần đây.
-- **Thay đổi đang chờ:** thể hiện trạng thái chưa hoàn tất và có thể cần kiểm soát riêng.
-- **Thay đổi đã bị thu hồi hoặc sửa lại:** giữ lịch sử để hiểu chuỗi sự kiện, đồng thời phản ánh trạng thái hiện tại.
+- **Requests or attempts:** for abuse detection and rate limiting.
+- **Effective changes:** for the recent credential change signal.
+- **Pending changes:** represent incomplete state and may need separate controls.
+- **Revoked or reverted changes:** preserve history to understand the sequence while reflecting current state.
 
-Một thay đổi bị đảo ngược không làm sự kiện ban đầu biến mất khỏi lịch sử an ninh. Ngược lại, lịch sử có sự kiện không có nghĩa phương thức đó vẫn còn hiệu lực.
+A reverted change does not erase the original event from security history. Conversely, having an event in history does not mean that factor is still active.
 
-## 3. Dữ liệu tối thiểu để tín hiệu có ý nghĩa
+## 3. Minimal data for a meaningful signal
 
-Một mốc thời gian kiểu `credentialsUpdatedAt` có thể là điểm khởi đầu, nhưng thường không đủ để giải thích một chuỗi khôi phục.
+A single timestamp like `credentialsUpdatedAt` can be a starting point, but is usually insufficient to explain a recovery sequence.
 
-Ví dụ mô tả một sự kiện nội bộ:
+Example describing an internal event:
 
 ```text
 eventId: event-123
-accountRef: mã tài khoản nội bộ
+accountRef: internal account ID
 changeType: RECOVERY_EMAIL_REPLACED
 state: APPLIED
-effectiveAt: thời điểm thay đổi có hiệu lực trên máy chủ
-observedAt: thời điểm hệ thống phân tích nhận được sự kiện
+effectiveAt: time the change took effect on the server
+observedAt: time the analytics system received the event
 credentialVersion: 42
 sourceFlow: AUTHENTICATED_SETTINGS
 recoveryTransactionRef: NONE
@@ -74,33 +74,33 @@ actorClass: ACCOUNT_SESSION
 authenticationContextRef: auth-context-456
 ```
 
-Các trường chỉ mang tính minh họa. Cần chú ý những điểm sau:
+These fields are illustrative. Note the following points:
 
-1. **Loại thay đổi:** thêm một phương thức và xóa phương thức cuối cùng không có cùng ý nghĩa.
-2. **Thời điểm có hiệu lực:** dùng để xác định sự kiện thuộc cửa sổ gần đây hay không.
-3. **Thời điểm nhận sự kiện:** giúp nhận biết dữ liệu đến chậm, không thay thế thời điểm có hiệu lực.
-4. **Nguồn thay đổi:** cài đặt tài khoản, luồng khôi phục, quản trị hoặc quy trình hệ thống.
-5. **Bối cảnh xác thực:** phương thức nào đã cho phép thao tác, kết quả còn truy vết được không.
-6. **Phiên bản trạng thái:** hỗ trợ phát hiện credential đã đổi sau lần đánh giá trước.
-7. **Liên kết giao dịch:** phân biệt thay đổi thuộc chính giao dịch đang xử lý với thay đổi từ một giao dịch khác.
+1. **Change type:** adding a method and deleting the last method do not carry the same meaning.
+2. **Effective time:** used to determine whether the event falls within the recent window.
+3. **Observed time:** helps detect delayed data, does not replace effective time.
+4. **Change origin:** account settings, recovery flow, administration, or system process.
+5. **Authentication context:** which factor authorized the operation, and whether that result remains traceable.
+6. **State version:** helps detect that credentials changed after a previous evaluation.
+7. **Transaction link:** distinguishes changes belonging to the current transaction from changes in another transaction.
 
-Máy chủ phải xác định các trường có tính quyết định. Không tin một request tự khai rằng thay đổi là “do chủ tài khoản thực hiện” hoặc “đã được MFA mạnh bảo vệ”.
+The server must determine authoritative fields. Do not trust a request self-asserting that a change was "performed by the account owner" or "protected by strong MFA".
 
-Một phiên đã xác thực vẫn có thể bị chiếm quyền. Bối cảnh xác thực mạnh làm thay đổi cách đánh giá sự kiện, nhưng không tự chứng minh mọi hành động tiếp theo đều hợp lệ.
+An authenticated session can still be hijacked. Strong authentication context changes how an event is evaluated, but does not by itself prove every subsequent action is legitimate.
 
-Không đưa mật khẩu, khóa TOTP, recovery code, token khôi phục hoặc dữ liệu bí mật của passkey vào bản ghi tín hiệu. Các định danh dùng để liên kết sự kiện nên là tham chiếu nội bộ được phân quyền và có thời hạn lưu phù hợp.
+Do not put passwords, TOTP seeds, recovery codes, recovery tokens, or passkey secret material into signal records. Identifiers used to link events should be internal references with proper access control and retention limits.
 
-## 4. Định nghĩa “gần đây” bằng cửa sổ thời gian
+## 4. Defining "recent" with time windows
 
-### 4.1. Xác định đúng mốc tính
+### 4.1. Choosing the right reference timestamp
 
-Giả sử:
+Assume:
 
-- `t` là thời điểm máy chủ đang đánh giá yêu cầu.
-- `w` là độ dài cửa sổ do chính sách chọn.
-- `event.effectiveAt` là lúc thay đổi có hiệu lực.
+- `t` is the time the server is evaluating the request.
+- `w` is the window length chosen by policy.
+- `event.effectiveAt` is when the change took effect.
 
-Một quy ước minh họa:
+An illustrative convention:
 
 ```text
 recent(event, t, w) =
@@ -109,170 +109,170 @@ recent(event, t, w) =
     and event.effectiveAt <= t
 ```
 
-Cần quy định rõ sự kiện ở đúng ranh giới có được tính hay không. Ví dụ trên tính cả hai đầu mút.
+Whether events exactly on the boundary count must be clearly specified. The example above includes both endpoints.
 
-Không dùng thời gian do trình duyệt gửi để quyết định tính gần đây. Nếu sự kiện mang thời gian tương lai so với mốc đánh giá, hệ thống cần xử lý bất thường đồng hồ hoặc dữ liệu; không biến nó thành “không có thay đổi gần đây”.
+Do not use browser-submitted timestamps to determine recency. If an event carries a timestamp in the future relative to evaluation time, the system must handle clock or data anomalies rather than turning it into "no recent change".
 
-Độ mới của sự kiện và độ mới của kết quả đánh giá là hai vấn đề khác nhau. Một kết quả vừa được tính có thể dựa trên nguồn sự kiện đã bị chậm nhiều phút.
+Event freshness and assessment result freshness are two different issues. A freshly computed result may rely on an event source delayed by many minutes.
 
-### 4.2. Một cửa sổ không phù hợp cho mọi thay đổi
+### 4.2. One window does not fit every change
 
-Có thể cần những cửa sổ khác nhau cho:
+Different windows may be needed for:
 
-- Đổi mật khẩu.
-- Thêm một phương thức xác thực.
-- Xóa MFA.
-- Thay kênh khôi phục.
-- Chuỗi nhiều thay đổi ảnh hưởng đến cùng một tài khoản.
+- Changing a password.
+- Adding an authentication method.
+- Removing MFA.
+- Changing a recovery channel.
+- A rapid sequence of multiple changes affecting the same account.
 
-Ví dụ một chính sách giả định có thể quan sát 30 phút cho chuỗi thay đổi dồn dập và 24 giờ cho thay đổi kênh khôi phục. Các con số này chỉ để minh họa cách thiết kế, không phải ngưỡng chuẩn để sao chép vào vận hành.
+For example, a hypothetical policy might inspect 30 minutes for a rapid burst of changes and 24 hours for a recovery channel change. These numbers only illustrate design choices, not standard thresholds to copy into production.
 
-Việc chọn cửa sổ cần cân bằng giữa khả năng phát hiện chuỗi chiếm đoạt và mức cản trở người dùng thật. Tín hiệu cũng có thể mang tuổi của sự kiện thay vì chỉ một giá trị đúng hoặc sai.
+Choosing windows requires balancing takeover-sequence detection against friction for real users. Signals can also carry the age of the event instead of just a true/false value.
 
-### 4.3. Hết cửa sổ không có nghĩa tài khoản đã an toàn
+### 4.3. Window expiration does not mean the account is safe
 
-Một kẻ tấn công vẫn có thể kiểm soát email hoặc phương thức xác thực sau khi cửa sổ “gần đây” kết thúc.
+An attacker can still control the email or authentication method after the "recent" window ends.
 
-Vì vậy, phải tách riêng:
+Therefore, keep separate:
 
-- **Tín hiệu theo thời gian:** thay đổi xảy ra gần đây đến mức nào.
-- **Trạng thái hiệu lực:** phương thức nào đang được chấp nhận.
-- **Trạng thái sự cố:** có cảnh báo chiếm quyền hoặc lệnh giữ đang hoạt động không.
-- **Yêu cầu xác minh:** cần bằng chứng gì để thực hiện thao tác tiếp theo.
+- **Time-based signal:** how recently a change occurred.
+- **Effective state:** which methods are currently accepted.
+- **Incident status:** whether a compromise alert or hold is active.
+- **Verification requirement:** what evidence is needed for the next operation.
 
-Không dùng việc hết thời gian chờ để tự phục hồi độ tin cậy của một phương thức đã bị xác định là bị chiếm quyền.
+Do not use timeout expiration to automatically restore trust in a method already determined to be compromised.
 
-## 5. Đọc chuỗi thay đổi thay vì chỉ đếm sự kiện
+## 5. Reading change sequences instead of merely counting events
 
-### 5.1. Chuỗi cần tăng mức thận trọng
+### 5.1. Sequences that warrant heightened caution
 
-Một chuỗi có thể gồm:
+A sequence may look like:
 
 ```text
-t0: đổi email khôi phục
-t1: hoàn tất đặt lại mật khẩu qua email mới
-t2: yêu cầu xóa MFA
-t3: đăng ký passkey mới
+t0: change recovery email
+t1: complete password reset via new email
+t2: request MFA removal
+t3: register a new passkey
 ```
 
-Điểm đáng chú ý là email vừa thay được dùng ngay để mở đường cho các thay đổi tiếp theo. Nếu bước nào cũng chỉ kiểm tra phương thức “hiện đang đăng ký”, hệ thống có thể bỏ qua việc phương thức đó vừa được thiết lập trong cùng một chuỗi đáng ngờ.
+What stands out is that the newly changed email is immediately used to pave the way for subsequent changes. If each step checks only the "currently registered" method, the system can miss that the method was just established inside the same suspicious sequence.
 
-Để hiểu chuỗi này, cần xem thứ tự, khoảng cách giữa các sự kiện và quan hệ phụ thuộc của bằng chứng. Ba sự kiện cùng được chuyển tới hệ thống phân tích không nhất thiết có cùng thời điểm xảy ra.
+To understand this sequence, examine ordering, spacing between events, and evidence dependencies. Three events delivered to analytics at the same time did not necessarily occur at the same time.
 
-### 5.2. Chuỗi có thể hoàn toàn hợp lệ
+### 5.2. Sequences that can be completely legitimate
 
-Một người dùng chuyển sang điện thoại mới có thể:
+A user switching to a new phone might:
 
-1. Đăng nhập bằng passkey còn dùng được trên máy tính.
-2. Thêm MFA cho điện thoại mới.
-3. Xác minh phương thức mới.
-4. Xóa MFA của điện thoại cũ.
+1. Sign in using an already usable passkey on a computer.
+2. Add MFA for the new phone.
+3. Verify the new method.
+4. Delete MFA for the old phone.
 
-Đây cũng là nhiều thay đổi trong một khoảng ngắn. Nhưng trình tự bổ sung rồi xác minh trước khi loại bỏ phương thức cũ và bối cảnh xác thực là những yếu tố khác với việc mất toàn bộ bằng chứng rồi liên tục thay kênh khôi phục.
+This is also multiple changes in a short span. However, the order of adding and verifying before removing the old factor, along with the authentication context, differs from losing all evidence and repeatedly altering recovery channels.
 
-Hệ thống vẫn cần đánh giá rủi ro; không nên gắn nhãn gian lận chỉ vì số sự kiện vượt một con số đơn giản.
+The system still needs to assess risk; it should not label fraud merely because event count exceeds a simple number.
 
-### 5.3. Không cộng lặp cùng một sự kiện hoặc cùng một nguồn
+### 5.3. Avoid double-counting the same event or same source
 
-Một thay đổi mật khẩu có thể tạo bản ghi trong dịch vụ xác thực, nhật ký bảo mật và kho sự kiện phân tích. Đếm cả ba như ba lần đổi mật khẩu sẽ làm tín hiệu sai lệch.
+One password change may emit records in the auth service, security log, and analytics event store. Counting all three as three password changes distorts the signal.
 
-Cần định danh sự kiện để nhận biết bản sao. Đồng thời, các tín hiệu “credential vừa đổi”, “mật khẩu vừa đổi” và “password reset vừa hoàn tất” có thể cùng bắt nguồn từ một thay đổi duy nhất.
+Event identifiers are needed to recognize duplicates. Furthermore, signals like "credential recently changed," "password recently changed," and "password reset just completed" may stem from a single change.
 
-Nếu một bộ đánh giá sử dụng cả ba, cần xử lý quan hệ phụ thuộc thay vì mặc định chúng là ba bằng chứng độc lập.
+If an evaluator uses all three, it must model their dependency rather than treating them as three independent pieces of evidence.
 
-## 6. Ví dụ: email mới không tự chứng minh quyền gỡ MFA
+## 6. Example: a new email does not prove authority to remove MFA
 
-Giả sử tài khoản của Minh có email khôi phục và MFA. Lúc 09:00, một phiên đang đăng nhập thay email khôi phục. Lúc 09:08, một yêu cầu từ thiết bị mới muốn đặt lại mật khẩu và gỡ MFA.
+Suppose Minh's account has a recovery email and MFA. At 09:00, a logged-in session changes the recovery email. At 09:08, a request from a new device seeks to reset the password and remove MFA.
 
-### 6.1. Những điều hệ thống thực sự biết
+### 6.1. What the system actually knows
 
-- Email khôi phục mới đã có hiệu lực.
-- Người gửi yêu cầu có thể nhận một token được gửi đến email mới nếu họ hoàn tất bước tương ứng.
-- MFA cũ vẫn tồn tại hoặc đang ở một trạng thái xác định trong hệ thống.
-- Chưa biết chắc phiên đổi email lúc 09:00 thuộc chủ tài khoản hay đã bị chiếm.
+- The new recovery email is now active.
+- The requester can receive a token sent to the new email if they complete the corresponding step.
+- The old MFA still exists or is in a defined state in the system.
+- It is uncertain whether the 09:00 session that changed the email belonged to the owner or was hijacked.
 
-Hệ thống không được suy từ “mở được email hiện tại” thành “đã chứng minh độc lập quyền gỡ MFA”.
+The system must not infer "able to open the current email" as "independently proved authority to remove MFA".
 
-### 6.2. Cách dùng tín hiệu trong quyết định
+### 6.2. Using the signal in the decision
 
-Chính sách có thể chuyển yêu cầu sang xác minh bổ sung bằng một phương thức đã đăng ký trước thay đổi và vẫn đủ điều kiện sử dụng, hoặc sang quy trình xem xét có căn cứ nếu không còn bằng chứng phù hợp.
+Policy can route the request to additional verification using a method registered prior to the change and still eligible for use, or to a justified review flow if no suitable evidence remains.
 
-Việc chọn phương thức phải xét trạng thái thực tế. Nếu email cũ được thay vì đã bị chiếm quyền, tự gửi một liên kết phê duyệt toàn quyền về email cũ có thể tạo thêm rủi ro. “Có từ trước” là thuộc tính lịch sử, không tự bảo đảm phương thức còn an toàn.
+Method selection must consider actual state. If the old email was replaced because it had been compromised, automatically sending a full-privilege approval link to the old email can introduce extra risk. "Pre-existing" is a historical property; it does not guarantee the method is still safe.
 
-Thông báo đến kênh phù hợp có thể giúp chủ tài khoản phát hiện thay đổi. Nhưng việc không phản hồi thông báo không phải bằng chứng chấp thuận; việc bấm liên kết báo cáo cũng cần có phạm vi và cơ chế xác minh phù hợp, tránh cho phép một thao tác đảo ngược tùy tiện.
+Sending notifications to appropriate channels can help the owner spot changes. Yet lack of response to a notification is not proof of consent; clicking a report link must also have proper scope and verification to prevent arbitrary reversals.
 
-### 6.3. Không khóa nhầm toàn bộ tài khoản chỉ vì có yêu cầu
+### 6.3. Avoid wrongly locking the entire account just for requests
 
-Nếu một người lạ chỉ có thể khởi tạo yêu cầu khôi phục, họ không nên dễ dàng làm tài khoản của Minh bị khóa vĩnh viễn. Quyết định giữ hoặc từ chối giao dịch, giới hạn tốc độ và trạng thái tài khoản cần được thiết kế riêng.
+If a stranger can only initiate a recovery request, they should not be able to easily lock Minh's account permanently. Decisions to hold or reject a transaction, rate limits, and account status must be designed separately.
 
-Tín hiệu thay đổi đã có hiệu lực và tín hiệu nhiều yêu cầu chưa xác minh có thể cùng hỗ trợ phát hiện lạm dụng, nhưng chúng không phải cùng một sự kiện.
+Effective-change signals and high-volume unverified-request signals can both assist abuse detection, but they are not the same event.
 
-## 7. Phân biệt không có tín hiệu với không đủ dữ liệu
+## 7. Distinguishing no signal from insufficient data
 
-Một truy vấn không trả sự kiện có thể mang nhiều ý nghĩa:
+A query returning no events can mean several things:
 
-- Tài khoản thực sự không có thay đổi trong cửa sổ đang xét.
-- Dịch vụ sự kiện đang lỗi.
-- Dữ liệu mới chưa đến kho phân tích.
-- Lịch sử được giữ ngắn hơn cửa sổ của chính sách.
-- Một luồng quản trị thay đổi credential nhưng chưa phát sự kiện.
-- Việc đọc đang dùng một bản sao chưa đồng bộ.
+- The account genuinely had no changes within the inspected window.
+- The event service is failing.
+- Recent data has not yet reached the analytics store.
+- History retention is shorter than the policy window.
+- An administrative flow changed a credential without emitting an event.
+- Reads are hitting an out-of-sync replica.
 
-Vì vậy, đầu ra không nên chỉ là `recentChange = false`.
+Therefore, the output should not just be `recentChange = false`.
 
-| Trạng thái | Điều kiện diễn giải | Cách sử dụng |
+| Status | Interpretation condition | Usage |
 | --- | --- | --- |
-| `PRESENT` | Có thay đổi phù hợp đã được xác nhận trong cửa sổ | Cung cấp loại, tuổi và nguồn của thay đổi cho bộ quyết định |
-| `ABSENT` | Nguồn đủ đầy và đủ mới cho phạm vi cần xét, không có sự kiện phù hợp | Chỉ kết luận không thấy thay đổi gần đây trong phạm vi đó |
-| `UNKNOWN` | Chưa đủ cơ sở để kết luận có hay không | Áp dụng nhánh dữ liệu thiếu của chính sách |
+| `PRESENT` | Eligible confirmed change exists within the window | Supply change type, age, and origin to the decision engine |
+| `ABSENT` | Source is complete and fresh enough for scope; no matching events | Only conclude no recent change was seen within that scope |
+| `UNKNOWN` | Insufficient basis to conclude presence or absence | Apply the missing-data policy branch |
 
-Một kết quả `PRESENT` vẫn có thể đi kèm cờ lịch sử chưa đầy đủ. Biết chắc có một thay đổi không có nghĩa đã biết hết các thay đổi.
+A `PRESENT` result can still carry an incomplete-history flag. Knowing for certain that one change occurred does not mean knowing every change.
 
-Để diễn giải `ABSENT`, hệ thống cần biết phạm vi dữ liệu đã được bao phủ, độ trễ nguồn và các luồng thay đổi có nằm trong cơ chế ghi nhận hay không. Nếu chỉ có lịch sử 2 giờ, không thể kết luận không có thay đổi trong 24 giờ.
+To interpret `ABSENT`, the system needs to know the data coverage span, source latency, and whether all change flows are wired into event recording. If only 2 hours of history exist, it cannot conclude no changes occurred in 24 hours.
 
-Khi phiên bản credential hiện tại đã tăng nhưng nguồn sự kiện chưa phản ánh thay đổi tương ứng, nên coi đó là khoảng trống cần xử lý. Không lấy sự im lặng của kho phân tích làm bằng chứng tài khoản không đổi.
+When the current credential version has incremented while the event source does not reflect the corresponding change, treat that as a gap to handle. Do not take silence from the analytics store as proof that the account has not changed.
 
-## 8. Chuyển tín hiệu thành hành động có phạm vi
+## 8. Turning the signal into scoped action
 
-Tín hiệu mô tả tình huống; chính sách quyết định hành động. Không nên để một bộ thu thập sự kiện tự cấp quyền hoặc xóa MFA.
+The signal describes the situation; policy decides the action. An event collector should never directly grant authority or delete MFA.
 
-Một số hướng xử lý theo ngữ cảnh:
+Some context-based handling directions:
 
-| Tình huống | Hướng xử lý có thể được chính sách lựa chọn |
+| Situation | Handling direction policy may select |
 | --- | --- |
-| Mật khẩu vừa đổi qua luồng có bằng chứng phù hợp, đang yêu cầu một thao tác ít nhạy cảm hơn | Tiếp tục đánh giá cùng các tín hiệu khác |
-| Kênh khôi phục vừa thay, sau đó dùng chính kênh đó để yêu cầu gỡ MFA | Yêu cầu bằng chứng bổ sung đủ độc lập hoặc giữ giao dịch |
-| Xóa phương thức cũ và thêm phương thức mới từ một bối cảnh đáng ngờ | Tăng mức thận trọng; chưa thực hiện thêm thay đổi nhạy cảm |
-| Không thể xác định lịch sử thay đổi trong cửa sổ bắt buộc | Chuyển nhánh chưa biết; không mặc định cho phép |
-| Có sự cố chiếm quyền đang hoạt động | Tuân theo điều kiện chặn hoặc quy trình sự cố, độc lập với tuổi sự kiện |
+| Password recently changed via flow with proper evidence; requesting a less sensitive operation | Continue evaluating alongside other signals |
+| Recovery channel recently changed, then that same channel is used to request MFA removal | Require sufficiently independent extra evidence or hold the transaction |
+| Old method deleted and new method added from a suspicious context | Heighten caution; perform no further sensitive changes yet |
+| Cannot determine change history within required window | Route to unknown branch; do not allow by default |
+| Active compromise incident exists | Follow blocking conditions or incident flow regardless of event age |
 
-Các hành động cụ thể phải phù hợp với khả năng khôi phục đã được thiết kế. Nếu người dùng không còn phương thức xác minh bổ sung, không được tự thay nó bằng một câu hỏi dễ đoán chỉ để giảm tỷ lệ bỏ cuộc.
+Specific actions must match designed recovery capabilities. If the user has no remaining additional verification method, do not replace it with an easily guessable question just to lower abandonment.
 
-### 8.1. Không coi chờ đủ lâu là xác minh
+### 8.1. Do not treat waiting long enough as verification
 
-Một khoảng trì hoãn có thể tạo thời gian để phát hiện hoặc xử lý thay đổi đáng ngờ. Nó không chứng minh ai đang kiểm soát tài khoản.
+A delay can create time to detect or handle suspicious changes. It does not prove who controls the account.
 
-Nếu có thời gian chờ, cần xác định điều kiện để giao dịch được tiếp tục sau đó: bằng chứng nào còn hiệu lực, cảnh báo nào đã được xử lý và có phải đánh giá lại không. Không tự cho phép chỉ vì tín hiệu “recent” đã hết cửa sổ.
+If a waiting period is used, define conditions for the transaction to resume afterward: which evidence remains valid, which alerts were resolved, and whether re-evaluation is required. Do not auto-allow merely because the "recent" signal aged out of its window.
 
-### 8.2. Không bỏ qua toàn bộ thay đổi thuộc giao dịch hiện tại
+### 8.2. Do not ignore all changes belonging to the current transaction
 
-Một luồng khôi phục hợp lệ có thể tạo ra chính sự kiện mà bộ phát hiện đang quan sát, chẳng hạn đăng ký phương thức thay thế sau khi đã được xác minh.
+A legitimate recovery flow may produce the very event the detector observes, such as registering a replacement factor after being verified.
 
-Nếu mọi thay đổi của cùng giao dịch đều làm giao dịch đó bị chặn lại, hệ thống có thể tự tạo vòng lặp. Nhưng bỏ qua tất cả sự kiện có cùng `transactionId` cũng không an toàn.
+If every change in the same transaction caused that transaction to block itself, the system could deadlock itself. Yet ignoring every event sharing the same `transactionId` is unsafe too.
 
-Cần phân biệt thay đổi dự kiến với thay đổi ngoài phạm vi bằng các ràng buộc phía máy chủ:
+Distinguish expected changes from out-of-scope changes using server-side bindings:
 
-- Giao dịch và mục đích được tạo, lưu và kiểm soát trên máy chủ.
-- Thay đổi nằm trong phạm vi đã phê duyệt ở đúng bước của luồng.
-- Bằng chứng cần thiết đã có trước khi cho phép bước đó.
-- Sự kiện được liên kết bằng dữ liệu đáng tin, không dựa vào nhãn client tự gửi.
-- Thay đổi từ phiên hoặc giao dịch khác vẫn được xét bình thường.
+- The transaction and its purpose are created, stored, and controlled on the server.
+- The change falls within the scope approved at the exact flow step.
+- Required evidence existed before allowing that step.
+- Events are linked via trusted data, not client-sent labels.
+- Changes from other sessions or transactions are still evaluated normally.
 
-Không xóa sự kiện dự kiến khỏi lịch sử. Bộ quyết định có thể diễn giải nó theo bối cảnh; các giao dịch khôi phục mới sau đó vẫn cần nhìn thấy lịch sử phù hợp.
+Do not delete expected events from history. The decision engine can interpret them in context; subsequent recovery transactions still need to see accurate history.
 
-## 9. Ví dụ logic tạo tín hiệu
+## 9. Example signal-generation logic
 
-Mã giả dưới mô tả cách phân biệt có tín hiệu, không có tín hiệu và chưa biết. Đây không phải một dịch vụ hoàn chỉnh:
+The pseudocode below illustrates distinguishing signal present, absent, and unknown. This is not a complete service:
 
 ```text
 evaluateRecentCredentialChange(account, evaluationTime, policy):
@@ -311,99 +311,99 @@ evaluateRecentCredentialChange(account, evaluationTime, policy):
     )
 ```
 
-Một vài điểm quan trọng trong logic:
+Key points in the logic:
 
-- Loại bỏ bản sao theo định danh đáng tin, không chỉ theo thời gian gần giống nhau.
-- Áp dụng đúng cửa sổ cho từng loại thay đổi.
-- Bản ghi không hợp lệ hoặc thời gian bất thường cần được đưa vào xử lý chất lượng dữ liệu, không âm thầm coi là không có thay đổi.
-- Đầu ra giữ lại phiên bản trạng thái để bên quyết định có thể phát hiện thay đổi về sau.
-- Tín hiệu `ABSENT` không phải bằng chứng danh tính và không tự cho phép khôi phục.
+- Deduplicate by trusted identifier, not just by proximate timestamps.
+- Apply the right window for each change type.
+- Invalid records or anomalous timestamps must go into data-quality handling rather than silently counting as no change.
+- Output retains state version so the decision maker can detect subsequent changes.
+- An `ABSENT` signal is not identity proof and does not authorize recovery by itself.
 
-Nếu bằng chứng bắt buộc không hợp lệ, hệ thống vẫn phải từ chối hoặc giữ thao tác theo chính sách dù tín hiệu gần đây là `ABSENT`.
+If mandatory evidence is invalid, the system must still reject or hold the operation per policy even if the recency signal is `ABSENT`.
 
-## 10. Duy trì tính nhất quán đến lúc hoàn tất khôi phục
+## 10. Maintaining consistency through recovery completion
 
-Một rủi ro thường gặp là đánh giá đúng nhưng sử dụng kết quả quá muộn.
+A common risk is evaluating correctly but applying the result too late.
 
-Ví dụ:
+Example:
 
 ```text
-10:00:00  Đánh giá giao dịch A tại credentialVersion = 42
-10:00:02  Giao dịch B thay kênh khôi phục, phiên bản tăng thành 43
-10:00:04  Giao dịch A dùng kết quả cũ để cho phép gỡ MFA
+10:00:00  Evaluate transaction A at credentialVersion = 42
+10:00:02  Transaction B changes recovery channel, version increments to 43
+10:00:04  Transaction A uses the stale result to allow removing MFA
 ```
 
-Nếu không đối chiếu trạng thái mới, giao dịch A có thể bỏ qua một thay đổi quan trọng xảy ra sau lúc đánh giá.
+Without comparing against current state, transaction A can miss a critical change that occurred after evaluation.
 
-Thiết kế cần có cơ chế nhất quán phù hợp:
+Designs need appropriate consistency mechanisms:
 
-1. Gắn kết quả đánh giá với phiên bản hoặc mốc trạng thái mà nó đã đọc.
-2. Trước khi thực hiện thao tác nhạy cảm, kiểm tra các thay đổi làm mất hiệu lực quyết định.
-3. Nếu trạng thái đã đổi theo cách liên quan, đánh giá lại hoặc dừng giao dịch theo chính sách.
-4. Thực hiện thay đổi và tiêu thụ quyền khôi phục dùng một lần bằng cơ chế giao dịch, điều kiện phiên bản hoặc cơ chế nhất quán tương đương.
-5. Xử lý yêu cầu gửi lại mà không lặp lại thay đổi hoặc tạo thêm quyền mới.
+1. Bind evaluation results to the version or state checkpoint they read.
+2. Before performing a sensitive operation, check for changes that invalidate the decision.
+3. If state changed in a relevant way, re-evaluate or halt the transaction per policy.
+4. Apply the change and consume single-use recovery authority using a transaction, version condition, or equivalent consistency mechanism.
+5. Handle retried requests without repeating changes or minting extra authority.
 
-Không nhất thiết mọi cập nhật hồ sơ đều làm credential version tăng. Cơ chế phiên bản cần có ngữ nghĩa rõ: những thay đổi ảnh hưởng đến xác thực và khôi phục nào sẽ làm quyết định cũ không còn dùng được.
+Not every profile update has to increment credential version. Versioning semantics must be clear: which changes affecting authentication and recovery invalidate prior decisions.
 
-Trong hệ thống nhiều dịch vụ, một số phiên bản ở các kho khác nhau chưa chắc tạo thành một snapshot nhất quán. Cần xác định nguồn chuẩn và giao thức kiểm tra, thay vì chỉ so sánh hai con số không cùng ý nghĩa.
+In multi-service systems, versions across different stores might not form a consistent snapshot. Define the source of truth and checking protocol rather than comparing two numbers with unrelated meanings.
 
-Việc thu hồi credential hoặc session là một kiểm soát riêng. Một tín hiệu “vừa đổi mật khẩu” không thay thế việc thực thi chính sách thu hồi; ngược lại, token hoặc session đã bị thu hồi không được chấp nhận chỉ vì rủi ro tổng thể thấp.
+Credential or session revocation is a separate control. A "password recently changed" signal does not replace enforcing revocation policy; conversely, a revoked token or session must not be accepted just because overall risk is low.
 
-## 11. Chống lạm dụng và bảo vệ dữ liệu của tín hiệu
+## 11. Abuse prevention and data protection for the signal
 
-### 11.1. Tránh biến tín hiệu thành công cụ gây khóa tài khoản
+### 11.1. Avoid turning the signal into an account-lockout tool
 
-Một người chưa được xác minh thường có thể gửi yêu cầu quên mật khẩu cho tài khoản khác. Nếu mỗi yêu cầu tự tạo “credential vừa đổi” và kéo dài thời gian giữ, kẻ tấn công có thể liên tục cản trở nạn nhân.
+An unverified person can often submit forgot-password requests for another account. If each request creates a "credential recently changed" state and extends a hold period, an attacker can continually block the victim.
 
-Biện pháp thiết kế gồm:
+Design measures include:
 
-- Tách sự kiện yêu cầu khỏi thay đổi đã có hiệu lực.
-- Quản lý ngân sách thử và tốc độ yêu cầu theo nhiều phạm vi phù hợp.
-- Phân biệt quyết định cho một lần thử, một giao dịch và toàn bộ tài khoản.
-- Tránh cơ chế gia hạn thời gian giữ vô hạn chỉ bằng lưu lượng chưa được xác minh.
-- Có đường xử lý cho chủ tài khoản còn bằng chứng đủ tin cậy theo chính sách.
+- Separating request events from effective changes.
+- Managing attempt budgets and request rates across appropriate scopes.
+- Distinguishing decisions for a single attempt, a transaction, and the whole account.
+- Avoiding infinite hold extensions driven purely by unverified traffic.
+- Providing a path for owners who still hold sufficiently trusted evidence per policy.
 
-Các trường hợp có bằng chứng sự cố thực sự vẫn có thể cần giữ tài khoản hoặc giao dịch. Điểm cần bảo toàn là quyết định đó có căn cứ phù hợp, không chỉ dựa vào số lượt bấm từ bên ngoài.
+Cases with real incident evidence may still require holding the account or transaction. What must be preserved is that such decisions rest on proper grounds rather than merely external click volume.
 
-### 11.2. Không tiết lộ lịch sử nhạy cảm qua phản hồi công khai
+### 11.2. Do not expose sensitive history through public responses
 
-Trước khi xác minh phù hợp, thông báo như “tài khoản vừa đổi email lúc 09:00” có thể làm lộ sự tồn tại và hoạt động của tài khoản.
+Before proper verification, messages such as "account just changed email at 09:00" can disclose account existence and activity.
 
-Phản hồi công khai nên hướng dẫn bước tiếp theo mà không tiết lộ lịch sử, điểm rủi ro hoặc chi tiết điều kiện chặn. Nội dung dành cho chủ tài khoản sau khi xác minh và nội dung dành cho nhân viên xử lý cần được phân quyền riêng.
+Public responses should guide the next step without revealing history, risk scores, or blocking condition details. Content for the verified owner and content for support operators must be separately authorized.
 
-Bản ghi nội bộ có thể lưu các thông tin cần giải thích quyết định, chẳng hạn:
+Internal records can store information needed to explain decisions, such as:
 
-- Mã giao dịch và phiên bản credential.
-- Loại thay đổi được xét và tuổi sự kiện.
-- Trạng thái tín hiệu, khoảng trống dữ liệu.
-- Phiên bản chính sách và quyết định cuối cùng.
+- Transaction ID and credential version.
+- Change types considered and event ages.
+- Signal state and data gaps.
+- Policy version and final decision.
 
-Không cần đưa toàn bộ địa chỉ email cũ, số điện thoại đầy đủ hoặc bí mật xác thực vào từng bản ghi đánh giá. Phạm vi lưu, quyền đọc và thời hạn lưu cần phù hợp với mục đích xử lý.
+Full old email addresses, full phone numbers, or authentication secrets need not be included in every evaluation record. Storage scope, read permissions, and retention periods must match processing purposes.
 
-### 11.3. Theo dõi chất lượng nguồn trước khi kết luận về người dùng
+### 11.3. Monitor source quality before drawing conclusions about users
 
-Tỷ lệ `UNKNOWN` tăng có thể do độ trễ sự kiện hoặc một luồng thay credential mới chưa được ghi nhận, thay vì do gian lận gia tăng.
+A rising `UNKNOWN` rate can come from event lag or a new credential-change flow not yet wired into logging, rather than rising fraud.
 
-Các đại lượng có thể giúp vận hành hiểu tín hiệu gồm độ trễ từ lúc thay đổi đến lúc quan sát, tỷ lệ thiếu phiên bản, số sự kiện trùng, tỷ lệ giao dịch bị yêu cầu xác minh thêm và các sự cố đã được xác nhận sau khôi phục.
+Operational metrics that help understand the signal include lag from change to observation, missing-version rate, duplicate event count, rate of transactions requiring extra verification, and confirmed post-recovery incidents.
 
-Cần định nghĩa rõ mẫu số, khoảng thời gian và độ trễ của kết quả. Chưa có khiếu nại không đồng nghĩa với một yêu cầu đã được chứng minh là hợp lệ.
+Clearly define denominators, time windows, and outcome delays. Lack of complaints does not mean a request has been proven legitimate.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Lỗi | Vì sao gây vấn đề | Hướng xử lý |
+| Mistake | Why it causes problems | Remedy |
 | --- | --- | --- |
-| Coi phát hành token là đổi mật khẩu thành công | Người ngoài có thể tạo tín hiệu giả | Dựa vào sự kiện thay đổi có hiệu lực |
-| Chỉ lưu một mốc cập nhật chung | Không biết loại thay đổi và nguồn gốc | Giữ loại sự kiện và bối cảnh cần thiết |
-| Mặc định không có tín hiệu khi kho sự kiện lỗi | Nhầm thiếu dữ liệu với không có thay đổi | Có trạng thái chưa biết riêng |
-| Dùng email vừa thay để xác minh toàn bộ chuỗi thay đổi tiếp theo | Bằng chứng phụ thuộc vào chính thay đổi đang bị nghi ngờ | Xét quan hệ phụ thuộc và yêu cầu bằng chứng phù hợp |
-| Cộng lặp các bản sao của một sự kiện | Phóng đại số lần thay đổi | Định danh và loại bỏ bản sao |
-| Mọi thay đổi gần đây đều bị coi là gian lận | Cản trở người dùng chuyển thiết bị hợp lệ | Xét trình tự, nguồn và thao tác |
-| Hết cửa sổ là tự chấp nhận khôi phục | Thời gian không chứng minh quyền sở hữu | Đánh giá lại bằng chứng và trạng thái sự cố |
-| Bỏ qua mọi sự kiện cùng transaction ID | Có thể che thay đổi ngoài phạm vi | Chỉ diễn giải thay đổi dự kiến dựa vào trạng thái máy chủ |
-| Không kiểm tra lại trước khi ghi | Dùng quyết định từ trạng thái credential cũ | Ràng buộc phiên bản và bước hoàn tất |
+| Treating token issuance as successful password change | Outsiders can manufacture fake signals | Rely on effective-change events |
+| Storing only a single generic update timestamp | Unknown change type and origin | Retain event type and necessary context |
+| Defaulting to no signal when event store fails | Confuses missing data with no changes | Have a dedicated unknown state |
+| Using newly changed email to verify the rest of the change chain | Evidence depends on the very change under suspicion | Examine dependency and require appropriate evidence |
+| Counting duplicate copies of one event | Exaggerates number of changes | Identify and deduplicate events |
+| Treating every recent change as fraud | Blocks legitimate users switching devices | Examine sequence, origin, and operation |
+| Auto-approving recovery once window expires | Time does not prove ownership | Re-evaluate evidence and incident state |
+| Ignoring all events with same transaction ID | Can hide out-of-scope changes | Interpret expected changes via server state only |
+| Not rechecking before writing | Uses decision from stale credential state | Bind versions and completion step |
 
-## 13. Điểm cần ghi nhớ
+## 13. Key takeaways
 
-Tín hiệu thay đổi thông tin xác thực gần đây giúp phát hiện thời điểm mà các bằng chứng đăng nhập hoặc khôi phục có thể vừa bị thay đổi trong một chuỗi chiếm đoạt. Giá trị của nó nằm ở loại thay đổi, nguồn gốc, tuổi sự kiện, trình tự và quan hệ với bằng chứng đang được dùng.
+The recent credential change signal helps detect times when sign-in or recovery evidence may have just been altered during a takeover sequence. Its value lies in the change type, origin, event age, ordering, and relationship to the evidence being used.
 
-Một thiết kế đáng tin cần phân biệt yêu cầu với thay đổi thành công, không có sự kiện với thiếu dữ liệu, và sự kiện lịch sử với trạng thái đang có hiệu lực. Kết quả phải hỗ trợ một quyết định có phạm vi, được đánh giá lại khi trạng thái liên quan thay đổi, đồng thời vẫn giữ đường khôi phục phù hợp cho chủ tài khoản thật.
+A reliable design must distinguish requests from successful changes, absent events from missing data, and historical events from currently active state. Results should support a scoped decision that is re-evaluated whenever relevant state changes, while preserving an appropriate recovery path for genuine account owners.

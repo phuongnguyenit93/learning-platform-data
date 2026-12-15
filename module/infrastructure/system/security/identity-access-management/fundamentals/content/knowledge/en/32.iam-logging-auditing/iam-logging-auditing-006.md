@@ -1,131 +1,131 @@
 # Role assignment
 
-## 1. Role assignment cần được audit như thế nào?
+## 1. How should role assignment be audited?
 
-**Role assignment** là quan hệ gán một role cho một chủ thể trong một phạm vi xác định. Chủ thể có thể là người dùng, nhóm hoặc workload; phạm vi có thể là tenant, project, một tập tài nguyên hoặc toàn nền tảng theo mô hình của hệ thống.
+A **role assignment** is the relationship assigning a role to a subject within a defined scope. The subject can be a user, group, or workload; the scope can be a tenant, project, set of resources, or the entire platform according to the system's model.
 
-Trong chương Logging và audit IAM, điều quan trọng không chỉ là biết “ai đang có role nào”, mà còn có thể giải thích:
+In the IAM Logging and Auditing chapter, what matters is not only knowing "who currently has which role", but also being able to explain:
 
-- Ai đã yêu cầu và ai thực hiện việc cấp role?
-- Role được cấp cho chủ thể nào, trong phạm vi nào?
-- Việc cấp dựa trên căn cứ và phê duyệt nào?
-- Thay đổi đã được ghi nhận thành công hay mới chỉ được yêu cầu?
-- Quyền bắt đầu và kết thúc vào thời điểm nào?
-- Khi gỡ assignment, chủ thể còn nhận quyền tương tự qua đường khác không?
+- Who requested and who executed the role grant?
+- Which subject was granted the role, and within what scope?
+- On what basis and approval was the grant made?
+- Was the change successfully persisted or only requested?
+- At what time does the permission begin and end?
+- When an assignment is removed, can the subject still receive similar permissions through another path?
 
-Ví dụ, một quản trị viên tenant An cấp role REPORT_OPERATOR cho Lan. Một dòng log “role updated” không đủ cho điều tra vì thiếu chủ thể đích, tenant, role cụ thể và trạng thái kết quả.
+For example, an administrator of tenant An grants the `REPORT_OPERATOR` role to Lan. A log line "role updated" is insufficient for investigation because it lacks the target subject, tenant, specific role, and outcome status.
 
-Audit tốt biến thay đổi quyền thành một chuỗi sự kiện có định danh, nguồn và ý nghĩa rõ ràng. Nó hỗ trợ kiểm soát đặc quyền, điều tra sự cố và rà soát quyền; bản thân log không thay thế kiểm tra quyền cấp role.
+Good auditing turns permission changes into a sequence of events with clear identifiers, sources, and semantics. It supports privilege control, incident investigation, and access reviews; logs themselves do not replace authorization checks for granting roles.
 
-## 2. Phân biệt role, assignment và quyền hiệu lực
+## 2. Distinguishing role, assignment, and effective permissions
 
-Ba đối tượng cần được tách rõ:
+Three objects need to be clearly separated:
 
-| Đối tượng | Ý nghĩa | Ví dụ |
+| Object | Meaning | Example |
 |---|---|---|
-| Role definition | Tập permission và điều kiện mà role biểu diễn | REPORT_OPERATOR ở phiên bản 7 |
-| Role assignment | Quan hệ gán role cho một principal trong một scope | Gán role đó cho Lan tại tenant An |
-| Effective permissions | Quyền thực tế sau khi kết hợp mọi nguồn và điều kiện | Lan được tạo lại báo cáo trong tenant An |
+| Role definition | The set of permissions and conditions represented by the role | `REPORT_OPERATOR` at version 7 |
+| Role assignment | The relationship assigning a role to a principal in a scope | Assigning that role to Lan in tenant An |
+| Effective permissions | Actual permissions after combining all sources and conditions | Lan is allowed to regenerate reports in tenant An |
 
-Role có thể được sửa mà assignment không đổi. Khi một permission nhạy cảm được thêm vào role, các assignment hiện có có thể bị ảnh hưởng mà không xuất hiện một lần gán mới cho từng người.
+A role can be modified while assignments remain unchanged. When a sensitive permission is added to a role, existing assignments may be impacted without any new per-person grant event appearing.
 
-Ngược lại, xóa một assignment không chứng minh chủ thể đã mất toàn bộ quyền tương ứng. Chủ thể có thể nhận role qua nhóm, role kế thừa hoặc một grant khác.
+Conversely, deleting an assignment does not prove the subject lost all corresponding permissions. The subject might receive the role through a group, an inherited role, or another grant.
 
-Do đó, cần liên kết audit role assignment với:
+Therefore, role assignment audits must be linked with:
 
-- Sự kiện thay đổi role definition.
-- Thay đổi thành viên nhóm.
-- Mapping từ nhóm bên ngoài sang role nội bộ.
-- Thay đổi phạm vi hoặc điều kiện của grant.
-- Kích hoạt và hết hiệu lực của đặc quyền tạm thời.
-- Những điều kiện như trạng thái tài khoản, membership và tenant.
+- Role definition change events.
+- Group membership changes.
+- Mappings from external groups to internal roles.
+- Scope or condition changes on grants.
+- Activation and expiration of temporary privileges.
+- Conditions such as account status, membership, and tenant.
 
-Không có sự kiện gán role trực tiếp cho một user không có nghĩa user đó không từng có quyền.
+Having no direct role assignment event for a user does not mean that user never had the permission.
 
-## 3. Định danh các bên tham gia
+## 3. Identifying participating parties
 
-Một sự kiện cần phân biệt người hoặc hệ thống thực hiện với người nhận role.
+An event must distinguish the person or system executing the change from the recipient of the role.
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 |---|---|---|
-| Actor | Chủ thể đã thực hiện thay đổi ở cấp nghiệp vụ | Quản trị viên `u-009` |
-| Caller workload | Phần mềm trực tiếp gọi dịch vụ IAM | `svc-admin-portal` |
-| Target principal | Chủ thể nhận hoặc mất role | Người dùng `u-174` |
-| Approver | Chủ thể phê duyệt khi workflow yêu cầu | `u-021` |
-| Source | Nguồn tạo thay đổi | Tenant admin, provisioning, JIT, automation |
-| Scope | Ranh giới áp dụng assignment | Tenant `tenant-an` |
-| Assignment | Quan hệ cụ thể được thay đổi | `ra-508` |
+| Actor | Subject who performed the change at the business level | Administrator `u-009` |
+| Caller workload | Software directly calling the IAM service | `svc-admin-portal` |
+| Target principal | Subject gaining or losing the role | User `u-174` |
+| Approver | Approving subject when the workflow requires it | `u-021` |
+| Source | Source generating the change | Tenant admin, provisioning, JIT, automation |
+| Scope | Boundary where the assignment applies | Tenant `tenant-an` |
+| Assignment | Specific relationship being changed | `ra-508` |
 
-Nếu một worker tự động áp dụng phê duyệt, actor thực thi có thể là workload, còn người yêu cầu và người phê duyệt được ghi trong các trường liên quan. Không giả rằng người phê duyệt trực tiếp gửi request cuối cùng.
+If an automated worker applies an approval, the executing actor may be the workload, while the requester and approver are recorded in corresponding fields. Do not pretend the approver directly sent the final request.
 
-Actor và caller phải lấy từ ngữ cảnh đã được xác thực. Không lấy `actor_id` trong request body rồi ghi như một sự thật đáng tin cậy.
+Actor and caller must be obtained from the verified authentication context. Do not take `actor_id` from the request body and record it as trustworthy fact.
 
-Target principal nên được định danh ổn định và có loại rõ ràng. Email hoặc tên hiển thị có thể thay đổi và không nên là khóa duy nhất để nối lịch sử.
+Target principal should have a stable identifier and explicit type. Email or display name can change and should not be the sole key for joining history.
 
-Nếu nguồn ngoài có định danh riêng, cần giữ đủ thông tin về miền danh tính hoặc kết nối đã xác minh để tránh nhầm hai subject giống chuỗi ID từ hai nguồn khác nhau.
+If external sources have their own identifiers, preserve sufficient information about the identity domain or verified connection to avoid confusing two subjects with identical ID strings from two different sources.
 
-## 4. Các sự kiện trong vòng đời assignment
+## 4. Events in the assignment lifecycle
 
-Một workflow có thể gồm nhiều giai đoạn:
+A workflow may include multiple stages:
 
 ```text
-Yêu cầu cấp role
+Role grant request
         |
         v
-Phê duyệt hoặc từ chối
+Approval or denial
         |
         v
-Áp dụng assignment vào nguồn quyền có thẩm quyền
+Apply assignment to authoritative permission store
         |
         v
-Kích hoạt và sử dụng trong phạm vi hiệu lực
+Activation and usage within validity scope
         |
         v
-Thu hồi, hết hạn hoặc thay đổi phạm vi
+Revocation, expiration, or scope change
 ```
 
-Không nên gọi tất cả các giai đoạn là “role granted”.
+Not all stages should be called "role granted".
 
-| Sự kiện minh họa | Điều nó xác nhận |
+| Illustrative event | What it confirms |
 |---|---|
-| role_assignment.requested | Có yêu cầu cấp quyền, chưa chứng minh đã được cấp |
-| role_assignment.approved | Yêu cầu đã được phê duyệt theo workflow |
-| role_assignment.denied | Yêu cầu bị từ chối theo chính sách hoặc phê duyệt |
-| role_assignment.created | Quan hệ đã được tạo thành công tại nguồn được xác định |
-| role_assignment.activated | Assignment đã chuyển sang trạng thái kích hoạt theo mô hình |
-| role_assignment.updated | Phạm vi, điều kiện hoặc thời hạn được thay đổi |
-| role_assignment.revoked | Assignment đã bị thu hồi ở nơi được sự kiện mô tả |
-| role_assignment.expired | Hiệu lực đã kết thúc theo thời hạn được kiểm tra |
-| role_assignment.apply_failed | Một lần áp dụng đã thất bại với kết quả xác định |
+| role_assignment.requested | A grant request exists; does not prove it was granted |
+| role_assignment.approved | Request was approved per workflow |
+| role_assignment.denied | Request was denied by policy or approval |
+| role_assignment.created | Relationship was successfully created at the identified source |
+| role_assignment.activated | Assignment transitioned to active state per model |
+| role_assignment.updated | Scope, conditions, or duration changed |
+| role_assignment.revoked | Assignment was revoked where described by the event |
+| role_assignment.expired | Validity ended per checked expiration |
+| role_assignment.apply_failed | An application attempt failed with a deterministic outcome |
 
-Tên sự kiện là thiết kế nội bộ. Mỗi tên cần có hợp đồng rõ về thời điểm phát sinh và nguồn trạng thái mà nó mô tả.
+Event names are internal design choices. Each name must have a clear contract regarding when it is emitted and which source state it describes.
 
-Một sự kiện “created” không tự chứng minh mọi service đã vô hiệu hóa cache cũ hoặc mọi token đã phản ánh role mới. Nếu việc truyền trạng thái có độ trễ, cần quan sát riêng thay vì gộp nó vào một trạng thái thành công mơ hồ.
+A "created" event does not by itself prove every service invalidated stale caches or every token reflects the new role. If state propagation has latency, observe it separately rather than lumping it into a vague success state.
 
-Nếu request timeout và chưa biết giao dịch đã commit hay chưa, không ghi ngay kết luận chắc chắn “không cấp role”. Cần đối soát bằng operation ID hoặc trạng thái tại nguồn có thẩm quyền.
+If a request times out and it is unknown whether the transaction committed, do not immediately record a definitive "role not granted" conclusion. Reconcile using the operation ID or state at the authoritative source.
 
-## 5. Thiết kế nội dung sự kiện
+## 5. Designing event content
 
-Một audit event cho thay đổi role thường cần các nhóm thông tin:
+An audit event for a role change typically needs these information groups:
 
-| Nhóm | Trường minh họa | Mục đích |
+| Group | Illustrative fields | Purpose |
 |---|---|---|
-| Định danh | event_id, schema_version, event_type | Nhận biết và diễn giải sự kiện |
-| Thời gian | occurred_at, recorded_at | Phân biệt thời điểm thay đổi và ghi nhận |
-| Nguồn | producer, environment, source | Biết hệ thống nào phát và ở môi trường nào |
-| Chủ thể | actor, caller, target | Phân biệt người thực hiện và người nhận |
-| Phạm vi | tenant_id, scope_type, scope_id | Tránh nhầm role giữa các ranh giới |
-| Role | role_id, role_version | Xác định role có ý nghĩa gì tại lúc thay đổi |
-| Assignment | assignment_id, before, after, version | Theo dõi quan hệ và thay đổi cụ thể |
-| Căn cứ | approval_id, reason_code, request_reference | Liên kết với lý do và workflow |
-| Kết quả | outcome, reason_code | Biết thành công, từ chối hay lỗi |
-| Tương quan | operation_id, request_id, causation_event_id | Nối sự kiện của cùng một quy trình |
+| Identification | event_id, schema_version, event_type | Recognize and interpret the event |
+| Timestamps | occurred_at, recorded_at | Distinguish change time from recording time |
+| Source | producer, environment, source | Know which system emitted and in what environment |
+| Subjects | actor, caller, target | Distinguish executor from recipient |
+| Scope | tenant_id, scope_type, scope_id | Avoid confusing roles across boundaries |
+| Role | role_id, role_version | Identify what the role meant at the time of change |
+| Assignment | assignment_id, before, after, version | Track specific relationship and change |
+| Basis | approval_id, reason_code, request_reference | Link to rationale and workflow |
+| Outcome | outcome, reason_code | Know success, denial, or error |
+| Correlation | operation_id, request_id, causation_event_id | Connect events of the same process |
 
-Không phải mọi event cần toàn bộ trường. Chẳng hạn, một yêu cầu bị từ chối trước khi tạo assignment có thể chưa có assignment ID. Schema cần diễn tả đúng điều đó, không tạo một ID giả làm người đọc tưởng quan hệ đã tồn tại.
+Not every event needs every field. For example, a request denied before creating an assignment may not have an assignment ID yet. The schema should represent that accurately without fabricating an ID that makes readers think the relationship existed.
 
-### Ví dụ sự kiện đã tạo assignment
+### Example of a created assignment event
 
-JSON sau là schema minh họa, không phải chuẩn bắt buộc của một sản phẩm.
+The JSON below is an illustrative schema, not a mandatory standard of any product.
 
 ```json
 {
@@ -174,217 +174,217 @@ JSON sau là schema minh họa, không phải chuẩn bắt buộc của một s
 }
 ```
 
-Các thời điểm và ID là dữ liệu ví dụ. `SUCCEEDED` ở đây xác nhận thay đổi tại nguồn assignment được sự kiện mô tả. Quyền thực tế vẫn phụ thuộc các điều kiện khác như membership, tenant và policy đang áp dụng.
+Timestamps and IDs are example data. `SUCCEEDED` here confirms the change at the assignment source described by the event. Actual effective permissions still depend on other conditions such as membership, tenant, and applicable policies.
 
-Trường `before: null` chỉ có nghĩa chưa có quan hệ đó theo hợp đồng tạo mới; nó không khẳng định target trước đó không có bất kỳ quyền nào.
+The field `before: null` only means that specific relationship did not exist under the creation contract; it does not assert the target previously had no permissions whatsoever.
 
-## 6. Ghi sự thật đã áp dụng, không chỉ ý định
+## 6. Record applied truth, not just intent
 
-### 6.1. Quyết định cho phép khác kết quả thực hiện
+### 6.1. Allow decision differs from execution outcome
 
-Một request có thể được phép cấp role nhưng giao dịch ghi dữ liệu thất bại.
+A request may be authorized to grant a role, yet the data write transaction fails.
 
-Cần phân biệt:
+Distinguish:
 
 ```text
 authorization decision = ALLOW
 assignment operation = FAILED
 ```
 
-Nếu ghi “granted” ngay sau ALLOW, audit sẽ mô tả sai quyền đã tồn tại.
+If logging "granted" right after ALLOW, the audit will falsely describe that the permission existed.
 
-Tương tự, trạng thái “đã gửi tới nhà cung cấp” chưa chứng minh hệ thống đích đã áp dụng. Một kết nối provisioning cần phân biệt tiếp nhận yêu cầu, áp dụng và đối soát kết quả.
+Similarly, a status "sent to provider" does not prove the target system applied it. A provisioning connector must distinguish request intake, application, and outcome reconciliation.
 
-### 6.2. Liên kết với giao dịch thay đổi quyền
+### 6.2. Linking with the permission change transaction
 
-Một mẫu thiết kế thường dùng cho nguồn quyền nằm trong cơ sở dữ liệu là ghi assignment và một bản ghi outbox trong cùng giao dịch.
+A common design pattern for a database-backed permission store is writing the assignment and an outbox record in the same transaction.
 
 ```text
 begin transaction
 
-    kiểm tra quyền cấp role và các điều kiện hiện tại
-    ghi thay đổi assignment
-    ghi audit event vào outbox bền vững
+    verify role grant permission and current conditions
+    write assignment change
+    write audit event to durable outbox
 
 commit
 
-publisher chuyển event từ outbox sang pipeline audit
+publisher forwards event from outbox to audit pipeline
 ```
 
-Nếu giao dịch rollback, không được phát một sự kiện thành công như thể assignment đã được tạo.
+If the transaction rolls back, do not emit a success event as if the assignment had been created.
 
-Outbox giúp liên kết thay đổi nghiệp vụ với bằng chứng cần phát trong cùng ranh giới giao dịch đó. Nó không tự tạo giao dịch nguyên tử trên mọi dịch vụ bên ngoài hoặc bảo đảm không có event bị phát lặp.
+The outbox links the business change with the required evidence within that same transaction boundary. It does not automatically create an atomic transaction across external services or guarantee no duplicate events are emitted.
 
-Thay đổi role cũng cần kiểm soát cạnh tranh: actor có thể mất quyền cấp trong lúc request chạy, hoặc assignment đã được một yêu cầu khác thay đổi. Cơ chế giao dịch, khóa hoặc phiên bản phải phù hợp với điều kiện cần bảo vệ. Audit nên ghi phiên bản thực sự được commit, không chỉ payload mà client đề xuất.
+Role changes also require concurrency control: the actor might lose granting rights while the request runs, or the assignment might be modified by another request. Transactions, locks, or versioning mechanisms must fit the conditions being protected. Audits should record the version actually committed, not just the payload proposed by the client.
 
-### 6.3. Thất bại của pipeline audit
+### 6.3. Audit pipeline failure
 
-Nếu thao tác cấp đặc quyền bắt buộc có bằng chứng bền vững, thiết kế có thể yêu cầu không commit khi không lưu được bằng chứng đó. Việc collector tạm thời không sẵn sàng có thể được xử lý khác nếu outbox đã lưu thành công và có cơ chế tiếp tục phát.
+If a privileged grant operation requires mandatory durable evidence, the design may require not committing when that evidence cannot be stored. Temporary collector unavailability can be handled differently if the outbox persisted successfully and a mechanism exists to continue publishing.
 
-Không chỉ gọi logger rồi giả định log chắc chắn đã được lưu.
+Do not merely call a logger and assume the log was definitely saved.
 
-Luồng thu hồi khẩn cấp cũng cần hợp đồng riêng. Không nên vô tình giữ một quyền đã được xác định là nguy hiểm chỉ vì một nơi nhận log đang lỗi, trong khi hệ thống có thể thực hiện thu hồi và lưu bằng chứng bền vững qua phương án đã được phê duyệt. Cách xử lý phải được thiết kế trước, thay vì để một exception bất kỳ quyết định vòng đời đặc quyền.
+Emergency revocation flows also need a dedicated contract. Do not accidentally retain a permission identified as dangerous merely because a log sink is failing, while the system can perform the revocation and durably store evidence via an approved fallback. Handling must be designed upfront instead of letting an arbitrary exception dictate privilege lifecycles.
 
-## 7. Retry, duplicate và thứ tự sự kiện
+## 7. Retries, duplicates, and event ordering
 
-### 7.1. Duplicate không đồng nghĩa cấp role hai lần
+### 7.1. Duplicate does not mean granting the role twice
 
-Publisher có thể phát lại event khi không biết lần gửi trước đã được nhận hay chưa. Một event logic nên giữ event ID ổn định khi phát lại, để hệ thống nhận nhận biết duplicate.
+Publishers may re-emit events when uncertain whether the prior transmission was received. A logical event should retain a stable event ID across retries so the receiving system recognizes duplicates.
 
-Operation ID và idempotency key phục vụ nhận biết yêu cầu nghiệp vụ; event ID phục vụ nhận biết sự kiện. Chúng có thể liên kết nhưng không nhất thiết có cùng vai trò.
+Operation IDs and idempotency keys serve to identify business requests; event IDs serve to identify events. They can be linked but do not necessarily play the same role.
 
-Không dùng request ID làm bằng chứng duy nhất rằng hai thay đổi giống nhau. Một request có thể tạo nhiều event, và request ID từ phía ngoài có thể chưa đáng tin cậy.
+Do not use request ID as the sole proof that two changes are identical. One request can generate multiple events, and external request IDs may be untrustworthy.
 
-Consumer cần có quy tắc xử lý duplicate để không đếm nhầm hai lần cấp quyền hoặc tạo hai cảnh báo cho cùng một thay đổi. Nếu giữ cả thông tin vận chuyển, phải phân biệt bản phát lại với event nghiệp vụ mới.
+Consumers need deduplication rules so they do not double-count permission grants or generate duplicate alerts for the same change. If retaining transport metadata, distinguish replays from new business events.
 
-### 7.2. Thứ tự cần có phạm vi
+### 7.2. Ordering needs scope
 
-Hai event có thể tới kho log không đúng thứ tự do retry hoặc chậm mạng. `recorded_at` tại nơi nhận không nhất thiết là thời điểm thay đổi thật.
+Two events may arrive at the log store out of order due to retries or network delays. `recorded_at` at the receiver is not necessarily the actual time of change.
 
-Các trường hỗ trợ gồm:
+Helpful fields include:
 
-- Thời điểm xảy ra do nguồn nghiệp vụ ghi nhận.
-- Thời điểm nhận để đo độ trễ.
-- Phiên bản tăng của cùng assignment hoặc đối tượng quyền.
-- Event nguyên nhân hoặc operation ID.
-- Nguồn và phạm vi của chuỗi sự kiện.
+- Occurrence timestamp recorded by the business source.
+- Ingestion timestamp to measure latency.
+- Monotonic version on the same assignment or permission object.
+- Causation event or operation ID.
+- Source and scope of the event stream.
 
-Không suy ra một thứ tự toàn cục tuyệt đối chỉ từ timestamp của nhiều máy khác nhau. Khi cần tái dựng trạng thái, cần sử dụng hợp đồng phiên bản và tính nhất quán của nguồn tương ứng.
+Do not infer a strict global total order solely from timestamps across multiple machines. When reconstructing state, use version contracts and consistency guarantees of the corresponding source.
 
-### 7.3. Không biến event audit thành lệnh cấp lại
+### 7.3. Do not turn audit events into re-grant commands
 
-Một bản ghi lịch sử “role được cấp” không phải một lệnh có thể phát lại tùy ý vào hệ thống quyền.
+A historical record "role granted" is not a command that can be arbitrarily replayed into the authorization system.
 
-Nếu một hệ thống khác dùng event để đồng bộ trạng thái, nó cần giao thức đồng bộ và quy tắc kiểm tra phiên bản, thu hồi, duplicate rõ ràng. Không để replay kho audit cũ làm hồi sinh assignment đã bị gỡ.
+If another system uses events for state synchronization, it needs clear synchronization protocols and rules for checking versions, revocations, and duplicates. Do not let replaying old audit stores resurrect a previously removed assignment.
 
-## 8. Ghi nhận đặc quyền tạm thời và quyền gián tiếp
+## 8. Recording temporary privileges and indirect permissions
 
-### 8.1. Đủ điều kiện khác đang có quyền
+### 8.1. Eligibility differs from active permission
 
-Một user có thể đủ điều kiện xin kích hoạt ADMIN nhưng chưa có ADMIN đang hoạt động. Audit cần phân biệt:
+A user may be eligible to request activating `ADMIN` yet not currently have active `ADMIN`. Audits must distinguish:
 
 ```text
 eligible -> requested -> approved -> activated -> expired/revoked
 ```
 
-Chỉ ghi eligible rồi kết luận user có đặc quyền trong cả ngày sẽ làm sai phạm vi điều tra. Chỉ ghi activated mà không có thời hạn hoặc sự kiện kết thúc cũng khiến thời gian hiệu lực không rõ ràng.
+Logging only eligible and concluding the user held the privilege all day will distort investigative scope. Logging only activated without duration or termination events also leaves the validity window unclear.
 
-Thời hạn trong assignment phải được cơ chế thực thi sử dụng. Một event “scheduled to expire” không chứng minh quyền đã thực sự mất hiệu lực tại các API nếu hệ thống vẫn tin token hoặc cache cũ ngoài giới hạn đã định nghĩa.
+Durations in assignments must be honored by enforcement mechanisms. A "scheduled to expire" event does not prove permissions actually ceased at APIs if the system still trusts stale tokens or caches beyond the defined limit.
 
-### 8.2. Assignment cho nhóm
+### 8.2. Group assignments
 
-Nếu role được gán cho nhóm, một user có thể nhận quyền khi được thêm vào nhóm dù không có event role assignment trực tiếp cho user đó.
+If a role is assigned to a group, a user can gain permissions when added to the group even without a direct role assignment event for that user.
 
-Để giải thích quyền của user tại một thời điểm, cần nối được:
+To explain a user's permissions at a point in time, connect:
 
 ```text
-user là thành viên nhóm
+user is a member of group
         +
-nhóm được gán role trong scope
+group is assigned role in scope
         +
-role definition và điều kiện liên quan
+role definition and related conditions
 ```
 
-Nếu có nhóm lồng nhau hoặc mapping từ directory, cần lưu được lịch sử và nguồn của những quan hệ có ảnh hưởng.
+If nested groups or directory mappings exist, retain history and provenance of influential relationships.
 
-### 8.3. Role definition thay đổi
+### 8.3. Role definition changes
 
-Giữ mỗi role ID và đọc definition hiện tại có thể tạo kết luận sai về quá khứ. Một role trước đây chỉ đọc báo cáo có thể đã được bổ sung quyền xuất dữ liệu.
+Keeping only role ID and reading the current definition can yield wrong conclusions about the past. A role that previously only read reports might later have had data export permissions added.
 
-Có thể tham chiếu phiên bản role bất biến hoặc một kho lịch sử definition được bảo vệ. Giá trị băm hỗ trợ kiểm tra khớp nội dung, nhưng một hash đơn lẻ không khôi phục được danh sách permission nếu bản definition tương ứng không còn được lưu.
+Reference immutable role versions or a protected definition history store. Hashes help verify content matches, yet a single hash cannot recover the permission list if the corresponding definition is no longer stored.
 
-Không nhất thiết sao chép toàn bộ role definition vào mọi event. Cần có cách truy xuất đúng phiên bản và giữ nó trong khoảng thời gian phục vụ mục đích audit đã xác định.
+It is not necessary to copy the entire role definition into every event. There must be a way to retrieve the exact version and retain it for the period required by defined audit goals.
 
-## 9. Tái dựng và đối soát lịch sử
+## 9. Reconstructing and reconciling history
 
-Một câu hỏi điều tra thường là: “Vì sao Lan có quyền tạo lại báo cáo lúc 09:40?”
+A common investigative question is: "Why did Lan have permission to regenerate reports at 09:40?"
 
-Các bước phân tích có thể gồm:
+Analysis steps might include:
 
-1. Xác định subject ổn định và tenant.
-2. Tìm assignment trực tiếp, qua nhóm hoặc qua ủy quyền có hiệu lực.
-3. Xác định phiên bản role và policy liên quan.
-4. Kiểm tra trạng thái tài khoản, membership và tenant theo dữ liệu có sẵn.
-5. Đối chiếu thời hạn, kích hoạt, thu hồi và độ trễ thực thi.
-6. Nối với log quyết định và hành động tạo lại báo cáo.
-7. Ghi rõ những phần thiếu bằng chứng hoặc chưa thể kết luận.
+1. Identify the stable subject and tenant.
+2. Find effective direct, group-based, or delegated assignments.
+3. Identify relevant role versions and policies.
+4. Check account, membership, and tenant status from available data.
+5. Cross-reference validity windows, activations, revocations, and enforcement latency.
+6. Link to decision logs and the report regeneration action.
+7. Clearly note missing evidence or inconclusive parts.
 
-Audit assignment cho biết đường cấp quyền, nhưng không tự chứng minh user đã sử dụng mọi permission được cấp. Cần event truy cập hoặc thực thi hành động để trả lời câu hỏi sử dụng.
+Assignment audits show the grant path, but do not by themselves prove the user exercised every granted permission. Access or action execution events are needed to answer usage questions.
 
-Ngược lại, một event DENY sau khi thu hồi có thể cho thấy một request đã bị chặn, nhưng không chứng minh mọi đường truy cập khác đều đã được kiểm tra.
+Conversely, a `DENY` event after revocation may show one request was blocked, yet does not prove all other access paths were checked.
 
-Đối soát định kỳ có thể so sánh trạng thái nguồn quyền với những thay đổi đã được audit. Nếu có assignment trong kho quyền mà không tìm thấy bằng chứng tương ứng, cần điều tra khoảng trống nguồn, thời gian, pipeline hoặc thao tác ngoài luồng. Không tự xóa assignment chỉ vì truy vấn log hiện tại không tìm thấy nó.
+Periodic reconciliation can compare permission source state against audited changes. If an assignment exists in the permission store without corresponding audit evidence, investigate source gaps, timing, pipeline issues, or out-of-band operations. Do not automatically delete the assignment solely because current log queries do not find it.
 
-Nếu phát hiện event sai, có thể thêm sự kiện đính chính liên kết với event gốc. Không sửa âm thầm lịch sử khiến người điều tra không biết dữ liệu đã thay đổi.
+If an erroneous event is discovered, append a correcting event linked to the original event. Do not silently edit history in a way that hides from investigators that data changed.
 
-## 10. Phát hiện thay đổi quyền đáng chú ý
+## 10. Detecting noteworthy permission changes
 
-Dữ liệu role assignment có thể hỗ trợ các phát hiện như:
+Role assignment data can support detections such as:
 
-| Dấu hiệu | Câu hỏi cần điều tra |
+| Signal | Question to investigate |
 |---|---|
-| Actor tự cấp role đặc quyền | Actor có được phép tự cấp và có phê duyệt phù hợp không? |
-| Nhiều assignment đặc quyền trong thời gian ngắn | Là triển khai hợp lệ hay thay đổi bất thường? |
-| Role có phạm vi toàn nền tảng được cấp qua luồng tenant | Có vượt ranh giới quản trị không? |
-| Quyền tạm thời được kéo dài nhiều lần | Có đang biến thành đặc quyền thường trực không? |
-| Một nguồn provisioning mới cấp role mạnh | Mapping và nguồn kết nối đã được phê duyệt chưa? |
-| Role bị gỡ rồi được cấp lại nhanh | Có retry, nguồn đồng bộ xung đột hoặc cố ý duy trì quyền không? |
-| Cấp role nhưng thiếu reference phê duyệt bắt buộc | Workflow có bị bỏ qua hay dữ liệu audit bị thiếu không? |
-| Role definition mở rộng nhưng không có đánh giá phù hợp | Những chủ thể nào chịu ảnh hưởng? |
+| Actor self-grants a privileged role | Was the actor allowed to self-grant and was proper approval present? |
+| Many privileged assignments in a short time | Legitimate rollout or anomalous change? |
+| Platform-wide role granted via tenant flow | Did it cross administrative boundaries? |
+| Temporary permission extended repeatedly | Is it turning into permanent privilege? |
+| A new provisioning source grants strong roles | Were the mapping and connection source approved? |
+| Role removed then quickly re-granted | Retries, conflicting sync sources, or intentional persistence of access? |
+| Role granted without required approval reference | Was the workflow bypassed or is audit data missing? |
+| Role definition expanded without appropriate review | Which subjects are affected? |
 
-Một dấu hiệu không tự chứng minh có tấn công. Lịch trực vận hành, migration và thay đổi tổ chức có thể tạo biến động hợp lệ. Cảnh báo cần có context và quy trình đánh giá thay vì chỉ đếm một loại event.
+A signal does not prove an attack by itself. On-call rotations, migrations, and organizational changes can generate legitimate fluctuations. Alerts need context and evaluation procedures rather than merely counting one event type.
 
-Không dùng trường lý do tự do như bằng chứng duy nhất của phê duyệt. Người thực hiện có thể nhập nội dung bất kỳ; cần nối tới nguồn phê duyệt có thẩm quyền và trạng thái phù hợp.
+Do not use a free-text reason field as sole proof of approval. Operators can type anything; link to an authoritative approval source and appropriate state.
 
-## 11. Bảo vệ và tối thiểu hóa audit data
+## 11. Protecting and minimizing audit data
 
-Audit về role assignment có thể tiết lộ cấu trúc tổ chức, tài khoản đặc quyền và các mối quan hệ truy cập. Kho log cần được phân quyền như một tài nguyên nhạy cảm.
+Role assignment audits can reveal organizational structure, privileged accounts, and access relationships. The log store must be access-controlled like a sensitive resource.
 
-Các biện pháp cần xem xét:
+Measures to consider:
 
-- Giới hạn ai được ghi, đọc, xuất và quản lý thời hạn lưu.
-- Xác thực producer và bảo vệ kênh truyền.
-- Tách quyền quản trị role với khả năng sửa hoặc xóa bằng chứng.
-- Giữ event theo cơ chế hạn chế sửa và có khả năng phát hiện thay đổi.
-- Theo dõi truy cập và thao tác quản trị chính kho audit.
-- Giới hạn quyền xem theo tenant và nhu cầu công việc.
-- Kiểm soát bản xuất log và dữ liệu được đưa sang hệ thống phân tích.
+- Restrict who can write, read, export, and manage retention periods.
+- Authenticate producers and protect transport channels.
+- Separate role administration permissions from the ability to modify or delete evidence.
+- Store events using append-restricted mechanisms with tamper-detection capability.
+- Track access and administrative actions on the audit store itself.
+- Restrict viewing permissions by tenant and job need.
+- Control log exports and data fed into analytics systems.
 
-Append-only hoặc lưu trữ hạn chế ghi đè không làm sự kiện tự đúng về mặt nội dung. Một nguồn bị chiếm quyền có thể phát thông tin sai; cần kết hợp bảo vệ nguồn, đối soát và các bằng chứng khác.
+Append-only or overwrite-restricted storage does not automatically make event contents truthful. A compromised emitter can emit false data; combine source protection, reconciliation, and corroborating evidence.
 
-Không ghi password, access token, refresh token, session cookie hoặc secret của workload. Để nhận biết credential liên quan, dùng định danh nội bộ thích hợp thay vì giá trị bí mật.
+Do not log passwords, access tokens, refresh tokens, session cookies, or workload secrets. To identify related credentials, use appropriate internal identifiers rather than secret values.
 
-Trường lý do và dữ liệu do client nhập cần được kiểm tra kích thước, mã hóa và biểu diễn an toàn trong công cụ xem log. Không nối chuỗi đầu vào thành dòng log có thể bị hiểu nhầm là event khác.
+Reason fields and client-entered data must be size-checked, encoded, and rendered safely in log viewing tools. Do not concatenate input into log lines that could be misinterpreted as another event.
 
-Thời gian lưu và phạm vi dữ liệu cần dựa trên mục đích và chính sách đã được tổ chức xác định. Không mặc định giữ mọi thuộc tính hồ sơ hoặc mọi payload vô thời hạn chỉ vì đây là audit.
+Retention periods and data scope must be based on organizationally defined purposes and policies. Do not default to keeping every profile attribute or full payload indefinitely merely because it is an audit.
 
-## 12. Ví dụ xuyên suốt và các kiểm tra cần có
+## 12. End-to-end example and required tests
 
-Giả sử tenant An cần cho Lan tạo lại một báo cáo trong một giờ:
+Suppose tenant An needs to allow Lan to regenerate a report for one hour:
 
-1. Người có thẩm quyền gửi yêu cầu cấp REPORT_OPERATOR cho Lan trong tenant An.
-2. Workflow ghi sự kiện yêu cầu và phê duyệt, nếu chính sách cần phê duyệt.
-3. IAM service kiểm tra lại quyền cấp và điều kiện rồi commit assignment cùng bằng chứng bền vững.
-4. Event created hoặc activated tham chiếu đúng role version, scope và thời hạn.
-5. Khi Lan tạo lại báo cáo, log quyết định và thực thi nối với subject, tenant và quyền liên quan.
-6. Khi hết hạn, hệ thống ngừng chấp nhận quyền theo cơ chế đã thiết kế và ghi nhận sự kiện tương ứng.
-7. Nếu Lan còn role qua một nhóm khác, báo cáo nêu rõ đường cấp còn lại thay vì tuyên bố mọi quyền đã bị xóa.
+1. An authorized person submits a request to grant `REPORT_OPERATOR` to Lan in tenant An.
+2. The workflow logs request and approval events, if policy requires approval.
+3. The IAM service re-verifies grant permissions and conditions, then commits the assignment alongside durable evidence.
+4. The created or activated event accurately references the role version, scope, and duration.
+5. When Lan regenerates the report, decision and execution logs link to the subject, tenant, and relevant permission.
+6. Upon expiration, the system ceases accepting the permission per designed mechanisms and records the corresponding event.
+7. If Lan still holds the role via another group, reports state the remaining grant path instead of claiming all permissions were removed.
 
-Các tình huống kỹ thuật cần cho kết quả rõ ràng:
+Technical scenarios requiring clear outcomes:
 
-| Tình huống | Bằng chứng mong đợi |
+| Scenario | Expected evidence |
 |---|---|
-| Actor không có quyền cấp role | Event bị từ chối với actor và scope đã xác minh; không có event cấp thành công |
-| ALLOW nhưng giao dịch assignment rollback | Không ghi created thành công cho một assignment không được commit |
-| Outbox commit, collector tạm ngừng | Event còn bền vững và được phát lại theo cơ chế đã thiết kế |
-| Publisher gửi lặp | Consumer nhận biết cùng event logic |
-| Request timeout, chưa rõ commit | Đối soát theo operation ID, không kết luận sai trạng thái |
-| Event thu hồi tới trước event cấp | Dùng phiên bản và hợp đồng nguồn để diễn giải |
-| Role definition được sửa | Có thể truy đúng definition tại lúc assignment được sử dụng |
-| Gỡ role trực tiếp nhưng nhóm vẫn cấp quyền | Phân biệt assignment đã gỡ với quyền hiệu lực còn lại |
-| Quyền tạm hết hạn nhưng cleanup job chậm | Kiểm tra cơ chế hiệu lực thực tế, không chỉ lịch chạy job |
-| Truy vấn audit từ tenant khác | Không trả bằng chứng ngoài phạm vi được cấp |
-| Event có dữ liệu tự do chứa ký tự đặc biệt | Không làm giả cấu trúc hoặc hiển thị sai trong công cụ log |
-| Có khoảng trống event | Được phát hiện và điều tra, không suy ra tự động rằng không có thay đổi |
+| Actor lacks permission to grant role | Denied event with verified actor and scope; no success grant event |
+| ALLOW decision but assignment transaction rolls back | No created success logged for an uncommitted assignment |
+| Outbox commits, collector temporarily down | Event remains durable and is re-emitted per designed mechanism |
+| Publisher sends duplicates | Consumer recognizes the same logical event |
+| Request times out, commit unclear | Reconcile by operation ID, do not record false state |
+| Revocation event arrives before grant event | Use versioning and source contract to interpret |
+| Role definition is edited | Can retrieve the exact definition active when the assignment was used |
+| Direct role removed while group still grants permission | Distinguish removed assignment from remaining effective permissions |
+| Temporary permission expires while cleanup job lags | Check actual enforcement mechanism, not just job schedule |
+| Audit query from another tenant | Returns no evidence outside granted scope |
+| Event contains free-text data with special characters | Does not forge structure or render unsafely in log tools |
+| Event gap exists | Detected and investigated, not automatically assumed no changes occurred |
 
-Audit role assignment có giá trị khi gắn được thay đổi thực sự với actor, target, role version, scope và vòng đời hiệu lực. Khi kết hợp với lịch sử nhóm, policy, trạng thái quyền và log hành động, hệ thống mới có thể giải thích đáng tin cậy ai đã cấp quyền gì, cho ai, trong phạm vi nào và quyền đó đã được sử dụng ra sao.
+Role assignment auditing is valuable when it ties actual changes to actor, target, role version, scope, and validity lifecycle. Only when combined with group history, policies, permission states, and action logs can a system reliably explain who granted what permission, to whom, in what scope, and how that permission was used.

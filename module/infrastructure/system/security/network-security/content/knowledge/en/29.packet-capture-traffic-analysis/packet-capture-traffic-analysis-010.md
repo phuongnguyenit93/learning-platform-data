@@ -1,25 +1,25 @@
-# So sánh capture ở client, proxy và server
+# Comparing Captures at Client, Proxy, and Server
 
-## 1. Vì sao phải quan sát cùng một luồng ở nhiều điểm?
+## 1. Why Observe the Same Flow at Multiple Points?
 
-Một người dùng báo trang web mất 30 giây rồi trả **504 Gateway Timeout**. Access log ở reverse proxy cho biết upstream không phản hồi kịp, nhưng chưa trả lời đầy đủ các câu hỏi: client thực sự đã kết nối tới proxy chưa, proxy có mở kết nối tới server không, server có nhận request và gửi response không, hay packet phản hồi bị mất trên đường về?
+A user reports that a web page hangs for 30 seconds and then returns **504 Gateway Timeout**. The reverse proxy's access log indicates the upstream failed to respond in time, yet leaves critical questions unanswered: did the client actually connect to the proxy, did the proxy open a connection to the server, did the server receive the request and send a response, or were response packets lost on the return path?
 
-**Packet capture (PCAP)** là bằng chứng về các packet mà điểm thu thập **quan sát được** trên một interface trong một khoảng thời gian. Đặt điểm thu ở **client**, **proxy** và **server** tạo ra ba góc nhìn khác nhau. So sánh chúng giúp thu hẹp vị trí phát sinh sự cố: đoạn client–proxy, xử lý nội bộ tại proxy, đoạn proxy–server hoặc xử lý tại ứng dụng.
+**Packet capture (PCAP)** serves as evidence of the packets a collector **observed** on an interface during a time window. Placing capture points at the **client**, **proxy**, and **server** yields three distinct perspectives. Comparing them narrows down where the fault occurred: the client–proxy leg, internal proxy processing, the proxy–server leg, or inside the application.
 
-Trong chương **Packet capture và phân tích lưu lượng** của mô-đun **SECURITY_NETWORK_SECURITY**, cách tiếp cận đa điểm còn giúp xác minh kết quả của phân đoạn mạng, firewall/ACL, WAF, NAT, VPN, load balancer, IDS/IPS, DNS và kết nối trong hạ tầng đám mây. PCAP bổ sung cho flow log, access log, metric và distributed tracing; nó không tự cung cấp kết luận về nguyên nhân gốc.
+Within the **Packet Capture and Traffic Analysis** chapter of **SECURITY_NETWORK_SECURITY**, this multi-point approach also verifies the effects of network segmentation, firewalls/ACLs, WAFs, NAT, VPNs, load balancers, IDS/IPS, DNS, and cloud networking. PCAP complements flow logs, access logs, metrics, and distributed tracing; it does not automatically deliver root-cause conclusions on its own.
 
-**Mục tiêu bài học:**
+**Lesson objectives:**
 
-- Phân biệt chính xác những gì client, proxy và server có thể nhìn thấy.
-- Hiểu vì sao hai kết nối TCP/TLS ở hai phía reverse proxy không phải một kết nối duy nhất.
-- Thiết kế capture đồng thời với bộ lọc và giao diện thích hợp.
-- Đối chiếu packet qua NAT, TLS termination, retry, cache, WAF và các tầng mạng.
-- Dùng kết quả để điều tra timeout, reset, mất kết nối, độ trễ và sai lệch chính sách mạng.
-- Nhận ra giới hạn quan sát, false positive do offloading, capture loss và sai lệch đồng hồ.
+- Accurately distinguish what the client, proxy, and server can observe.
+- Understand why two TCP/TLS connections on opposite sides of a reverse proxy are not a single connection.
+- Design simultaneous captures with appropriate filters and interfaces.
+- Correlate packets across NAT, TLS termination, retries, caches, WAFs, and network layers.
+- Apply results to investigate timeouts, resets, disconnects, latency, and network policy mismatches.
+- Recognize observation limits, offloading false positives, capture loss, and clock skew.
 
-## 2. Mô hình tham chiếu: một request, hai chặng kết nối
+## 2. Reference Model: One Request, Two Connection Legs
 
-Xét một hệ thống giả định:
+Consider a hypothetical system:
 
 ~~~text
    Client                  Reverse proxy / WAF               Application server
@@ -35,47 +35,47 @@ Xét một hệ thống giả định:
         |<--- HTTPS response ----------+
 ~~~
 
-Các địa chỉ **198.51.100.0/24** và **203.0.113.0/24** là dải dành cho tài liệu; địa chỉ 10.x minh họa mạng nội bộ. Các địa chỉ, port và giao diện phải được thay bằng thông tin thực tế khi áp dụng.
+The **198.51.100.0/24** and **203.0.113.0/24** ranges are documentation addresses; `10.x` illustrates an internal network. Replace addresses, ports, and interfaces with real details in practice.
 
-Trong mô hình này, reverse proxy **kết thúc TLS phía client**, đọc HTTP request, áp dụng WAF/routing rồi tạo **kết nối HTTP mới** đến server. Khi đó:
+In this model, the reverse proxy **terminates client-side TLS**, reads the HTTP request, applies WAF/routing rules, and opens a **new HTTP connection** to the server. As a result:
 
-- Chặng **client ↔ proxy** có TCP sequence, ACK, cửa sổ, retransmission và phiên TLS riêng.
-- Chặng **proxy ↔ server** có TCP sequence và ACK **khác**; nếu cấu hình HTTPS upstream, nó còn có phiên TLS riêng.
-- TCP packet phía client **không được chuyển nguyên xi** đến server theo kiểu end-to-end; proxy nhận, xử lý và phát sinh các packet mới.
-- Proxy có thể trả response từ cache, từ rule WAF, từ cấu hình redirect hoặc khi không có upstream khỏe; trong các trường hợp đó **không nhất thiết có packet tại server**.
+- The **client ↔ proxy** leg has its own TCP sequence numbers, ACKs, windows, retransmissions, and TLS session.
+- The **proxy ↔ server** leg has **different** TCP sequence numbers and ACKs; if upstream uses HTTPS, it also has a separate TLS session.
+- Client-side TCP packets **are not forwarded untouched** end-to-end to the server; the proxy receives, processes, and generates fresh packets.
+- The proxy may respond from cache, a WAF rule, a redirect config, or when no healthy upstream exists; in those cases **no packets necessarily reach the server**.
 
-Một hệ thống **forward proxy**, **L4 load balancer**, **transparent proxy** hoặc **direct server return (DSR)** có thể hoạt động khác. Trước khi so sánh PCAP, phải xác nhận thiết bị là **TCP endpoint thực sự** (L7 reverse proxy) hay chỉ forward/chuyển địa chỉ packet. Không thể suy mô hình xử lý chỉ từ nhãn "proxy".
+A **forward proxy**, **L4 load balancer**, **transparent proxy**, or **direct server return (DSR)** setup can behave differently. Before comparing PCAPs, confirm whether the device is a **true TCP endpoint** (L7 reverse proxy) or merely forwards/translates packets. Never infer handling behavior solely from the label "proxy."
 
-## 3. Bảng so sánh ba điểm capture
+## 3. Comparison Table of the Three Capture Points
 
-| Tiêu chí | Client | Proxy | Server |
+| Criterion | Client | Proxy | Server |
 | --- | --- | --- | --- |
-| Câu hỏi ưu tiên | Client gửi/nhận những packet nào? | Request có tới proxy, được xử lý và forward ra upstream không? | Server có nhận kết nối, request và gửi response không? |
-| Địa chỉ quan sát | Đích thường là VIP/IP của proxy | Chân ngoài thấy client; chân trong thấy upstream và địa chỉ proxy/NAT | Nguồn thường là địa chỉ proxy hoặc load balancer, tùy chế độ NAT/transparent |
-| TLS | Thấy các bản ghi TLS trên dây; plaintext có thể tồn tại ở tầng ứng dụng client nhưng không nằm trong PCAP NIC thông thường | Nếu TLS termination: có thể quan sát bản tin HTTP sau giải mã qua application logs, hoặc đoạn upstream không mã hóa | Thấy HTTP nếu proxy gửi plaintext; chỉ thấy ciphertext nếu kết nối upstream dùng TLS |
-| TCP sequence/ACK | Theo phiên TCP client–proxy | Hai bộ trạng thái TCP riêng nếu proxy terminate L7 | Theo phiên TCP proxy–server |
-| DNS | Có thể thấy truy vấn DNS của client nếu thu đúng interface và DNS không được mã hóa | Có thể thấy truy vấn DNS của proxy để phân giải upstream | Có thể thấy DNS do server tự thực hiện, không mặc nhiên có truy vấn client |
-| Trường hợp WAF chặn | Thấy response/chặn hoặc timeout phía client | Thấy rule, action, có thể không mở upstream | Có thể không có packet cho request này |
-| Giới hạn | Không chứng minh packet đã tới proxy | Chỉ nhìn được interface và leg đã capture; không mặc nhiên thấy lưu lượng nội bộ của mọi container | Không chứng minh client đã nhận response |
-| Kết hợp nguồn dữ liệu | Client log, hệ điều hành, DNS cache | Access/WAF log, route, upstream timing, NAT/session table | Application log, connection pool, trace, host/network counters |
+| Primary question | Which packets did the client send/receive? | Did the request reach the proxy, get processed, and forward upstream? | Did the server receive the connection/request and send a response? |
+| Observed addresses | Destination is usually proxy VIP/IP | Outer leg sees client; inner leg sees upstream and proxy/NAT IP | Source is usually proxy or load balancer IP, depending on NAT/transparent mode |
+| TLS | Sees TLS records on the wire; plaintext exists in client app layer, not standard NIC PCAP | With TLS termination: HTTP visible post-decryption in app logs, or on unencrypted upstream leg | Sees HTTP if proxy sends plaintext; ciphertext only if upstream uses TLS |
+| TCP sequence/ACK | Client–proxy TCP session | Two distinct TCP states if L7 proxy terminates | Proxy–server TCP session |
+| DNS | May see client DNS queries if right interface and unencrypted DNS | May see proxy DNS queries resolving upstream | May see server's own DNS, not client's by default |
+| WAF block case | Sees block response or timeout on client | Sees rule, action; may open no upstream leg | Often sees zero packets for that request |
+| Limitations | Does not prove packets reached proxy | Sees only captured interface/leg; doesn't automatically see internal container traffic | Does not prove client received response |
+| Corroborating sources | Client logs, OS, DNS cache | Access/WAF logs, routes, upstream timings, NAT/session tables | Application logs, connection pools, traces, host/network counters |
 
-**Điểm quan trọng:** chữ "thấy" chỉ có nghĩa là packet xuất hiện tại **đúng điểm quan sát**. Một dòng PCAP không khẳng định tất cả hop khác đã nhận packet đó. Và **không thấy** packet tại một điểm có thể do filter, sai interface, capture loss hoặc đường mạng bất đối xứng.
+**Key point:** "seen" means only that a packet appeared at that **exact observation point**. A PCAP entry does not confirm every other hop received it. Conversely, **not seeing** a packet at one point can stem from filters, wrong interfaces, capture loss, or asymmetric paths.
 
-## 4. Capture phía client: điểm nhìn từ người phát sinh yêu cầu
+## 4. Client-Side Capture: Perspective of the Request Originator
 
-### 4.1. Những điều client có thể xác nhận
+### 4.1. What Client Captures Can Confirm
 
-Trên giao diện đi ra mạng của client, PCAP có thể cho thấy:
+On the client's outbound network interface, a PCAP can show:
 
-1. Client gửi gói **TCP SYN** tới địa chỉ/port đích hay không.
-2. Có **SYN-ACK**, **RST**, **ICMP error** hoặc không có phản hồi trong cửa sổ quan sát.
-3. Kết nối có thực hiện TLS handshake hoặc QUIC handshake hay không.
-4. Khi kết nối đã thiết lập, client có truyền payload dạng bản ghi mã hóa, chờ ACK, retransmit hoặc nhận FIN/RST.
-5. Thời điểm client quan sát response đầu tiên và thời gian các packet về đến interface.
+1. Whether the client sent a **TCP SYN** to the target IP/port.
+2. Whether **SYN-ACK**, **RST**, **ICMP errors**, or silence occurred within the capture window.
+3. Whether the connection performed a TLS handshake or QUIC handshake.
+4. Once established, whether the client sent encrypted payload records, awaited ACKs, retransmitted, or received FIN/RST.
+5. When the client observed the first response and when packets arrived at the interface.
 
-Nếu người dùng gõ tên miền mà không kết nối được, capture riêng **TCP/443** không đủ để phân tích bước DNS: cần kiểm tra DNS cache, resolver, DoH/DoT hoặc thu thêm các luồng thích hợp. PCAP client cũng không cho biết trực tiếp bước xử lý server nào gây chậm.
+If a user enters a hostname and fails to connect, capturing only **TCP/443** cannot analyze the DNS step: check DNS caches, resolvers, DoH/DoT, or capture relevant flows. Client PCAPs also cannot directly pinpoint which server-side processing step caused delays.
 
-### 4.2. Hai ví dụ diễn giải
+### 4.2. Two Interpretation Examples
 
 ~~~text
 Client PCAP:
@@ -84,7 +84,7 @@ Client PCAP:
 12:00:03.003  198.51.100.22 -> 203.0.113.10 TCP SYN 443 (retry)
 ~~~
 
-Diễn giải đúng: **client đã phát SYN; trong capture không quan sát thấy SYN-ACK**. Chưa đủ dữ kiện để khẳng định firewall drop; phải kiểm tra tại phía proxy hoặc các hop trung gian.
+Proper interpretation: **client emitted SYN; no SYN-ACK observed in capture**. Insufficient evidence to prove a firewall drop; check the proxy side or intermediate hops.
 
 ~~~text
 Client PCAP:
@@ -96,73 +96,73 @@ Client PCAP:
 12:10:30.090  TLS Application Data (response)
 ~~~
 
-Ở ví dụ thứ hai, client thấy độ trễ khoảng 30 giây giữa các bản ghi ứng dụng, nhưng PCAP tại interface không thể mặc nhiên biết đây là lỗi **Java backend**, **proxy buffering**, **WAF inspection**, **upstream timeout** hay thao tác khác. Cần kiểm tra proxy và server cùng thời điểm.
+In the second example, the client sees roughly 30 seconds between application records, yet an interface PCAP alone cannot tell whether this delay came from **a Java backend**, **proxy buffering**, **WAF inspection**, **upstream timeout**, or something else. Inspect proxy and server simultaneously.
 
-**Giới hạn tại host:** NIC offloading (TSO/GSO/GRO/LRO, checksum offload) có thể khiến packet trong capture trên máy khác packet thực tế đi trên dây. Hãy đối chiếu counters, thông số offloading và, khi cần, capture độc lập trên SPAN/TAP.
+**Host capture limits:** NIC offloading (TSO/GSO/GRO/LRO, checksum offload) can make host-captured packets differ from wire packets. Cross-check counters, offload settings, and independent SPAN/TAP captures when needed.
 
-## 5. Capture tại proxy: tách ingress và egress
+## 5. Proxy Capture: Separating Ingress and Egress
 
-Đây thường là vị trí cung cấp nhiều tín hiệu nhất vì reverse proxy biết cả **kết nối đi vào** và **kết nối upstream đi ra**.
+This is often the most informative vantage because a reverse proxy observes both the **incoming connection** and the **outbound upstream connection**.
 
-### 5.1. Leg vào (downstream / ingress)
+### 5.1. Incoming Leg (Downstream / Ingress)
 
-Capture tại interface public-facing hoặc interface nhận traffic từ load balancer phía trước trả lời:
+Capturing on the public-facing interface or interface facing an upstream load balancer answers:
 
-- SYN từ client có tới proxy không, và proxy có trả SYN-ACK/RST không?
-- TLS handshake có được thiết lập không?
-- Client có gửi dữ liệu và nhận phản hồi không?
-- Một connection có bị đóng sớm, reset hay retransmit nhiều lần không?
+- Did client SYNs reach the proxy, and did the proxy reply SYN-ACK/RST?
+- Did the TLS handshake succeed?
+- Did the client send data and receive a response?
+- Did a connection close prematurely, reset, or retransmit heavily?
 
-Nếu có CDN/WAF phía trước reverse proxy, "client" mà proxy nhìn thấy có thể là **CDN edge**; cần xem sơ đồ đầy đủ trước khi kết luận request từ trình duyệt đã trực tiếp tới proxy.
+If a CDN/WAF sits in front of the reverse proxy, the "client" seen by the proxy may be the **CDN edge**; review the full diagram before claiming browser traffic hit the proxy directly.
 
-### 5.2. Leg ra (upstream / egress)
+### 5.2. Outgoing Leg (Upstream / Egress)
 
-Capture tại interface nối backend trả lời:
+Capturing on the backend-facing interface answers:
 
-- Proxy có tạo kết nối tới IP/port upstream nào?
-- SYN của proxy có được server trả lời?
-- Có TLS handshake mới với server không, hay upstream chạy HTTP plaintext?
-- Proxy gửi dữ liệu lúc nào, server gửi byte đầu tiên hoặc reset lúc nào?
-- Có nhiều kết nối đến các backend khác nhau vì retry, failover hoặc load balancing không?
+- To which upstream IP/port did the proxy connect?
+- Did the server reply to the proxy's SYN?
+- Was a new TLS handshake opened to the server, or did upstream run plaintext HTTP?
+- When did the proxy send data, and when did the server send the first byte or reset?
+- Were multiple connections opened to different backends due to retries, failover, or load balancing?
 
-Ngay cả khi proxy dùng chung một kết nối upstream cho **nhiều request HTTP/1.1 tuần tự**, multiplex HTTP/2 hoặc gRPC, không được lấy một 5-tuple làm định danh duy nhất của request. Nên kết hợp **correlation ID**, **trace ID**, request ID của proxy, upstream address, timestamp và các trường log ứng dụng.
+Because proxies reuse one upstream connection across **sequential HTTP/1.1 requests**, HTTP/2 multiplexing, or gRPC, never treat a 5-tuple as a unique request identifier. Combine **correlation IDs**, **trace IDs**, proxy request IDs, upstream addresses, timestamps, and application log fields.
 
-### 5.3. Các hành vi khiến hai leg khác nhau
+### 5.3. Behaviors Causing Both Legs to Differ
 
-| Hoạt động của proxy | PCAP ở client side | PCAP ở server side |
+| Proxy Activity | Client-Side PCAP | Server-Side PCAP |
 | --- | --- | --- |
-| **TLS termination** | Ciphertext TLS | Có thể plaintext HTTP hoặc TLS phiên mới |
-| **L7 routing/load balancing** | Kết nối đến VIP | Kết nối đến một trong nhiều backend |
-| **WAF deny** | Có thể thấy HTTP 403 qua TLS hoặc kết nối bị đóng | Thường không có upstream request liên quan |
-| **Cache hit** | Có response | Không bắt buộc có request tới origin |
-| **Retry/failover** | Client có thể chỉ có một logical request | Có thể có nhiều upstream attempts |
-| **Buffering** | Client gửi nhanh, chờ phản hồi | Proxy có thể gửi/nhận theo thời điểm khác |
-| **Request/response rewrite** | Payload sau mã hóa của phía client | HTTP header/body có thể đã biến đổi |
-| **Idle timeout** | Client thấy FIN/RST hoặc timeout | Upstream có thể vẫn mở hoặc đã đóng ở thời điểm khác |
+| **TLS termination** | TLS ciphertext | Possibly plaintext HTTP or a fresh TLS session |
+| **L7 routing/load balancing** | Connects to VIP | Connects to one of multiple backends |
+| **WAF deny** | May see HTTP 403 over TLS or closed connection | Usually no corresponding upstream request |
+| **Cache hit** | Receives response | No mandatory request to origin |
+| **Retry/failover** | Client may make one logical request | May show multiple upstream attempts |
+| **Buffering** | Client sends fast, waits for reply | Proxy may transmit/receive on different timing |
+| **Request/response rewrite** | Client-side encrypted payload | HTTP headers/body may be modified |
+| **Idle timeout** | Client sees FIN/RST or timeout | Upstream may stay open or close at a different time |
 
-Proxy có thể ở trong container hoặc service mesh. Trong hệ thống này, **container network namespace**, **veth**, **overlay tunnel** và sidecar quyết định nơi packet xuất hiện. Bắt trên NIC vật lý của node không có nghĩa chắc chắn thấy toàn bộ inner traffic hoặc traffic trên loopback giữa các process.
+Proxies may run inside containers or service meshes. There, **container network namespaces**, **`veth` pairs**, **overlay tunnels**, and sidecars determine where packets appear. Capturing on a node's physical NIC does not guarantee seeing inner traffic or loopback traffic between processes.
 
-## 6. Capture phía server: xác nhận điều backend thực nhận
+## 6. Server-Side Capture: Confirming What the Backend Actually Received
 
-PCAP ở interface mà server nhận request từ proxy giúp xác nhận **TCP/UDP transport** của chặng upstream:
+A PCAP on the server interface receiving proxy requests verifies **TCP/UDP transport** on the upstream leg:
 
-- SYN tới server hay chỉ xuất hiện trước firewall?
-- Server trả SYN-ACK, RST hay không phản hồi?
-- Có packet từ proxy chứa dữ liệu ứng dụng hay TLS Application Data không?
-- Server đã ACK dữ liệu, tiếp tục gửi response hay đóng kết nối?
-- Có retransmission, zero window, reset hoặc ICMP lỗi mạng không?
+- Did SYN reach the server, or stop before the firewall?
+- Did the server reply SYN-ACK, RST, or stay silent?
+- Did proxy packets carry application data or TLS Application Data?
+- Did the server ACK the data, emit a response, or close the connection?
+- Were there retransmissions, zero windows, resets, or ICMP network errors?
 
-Nếu upstream sử dụng HTTP plaintext, PCAP có thể nhìn thấy dòng HTTP sau khi đủ packet được thu, nhưng phải tuân thủ giới hạn dữ liệu và quyền truy cập. Nếu upstream sử dụng TLS, PCAP server thường không đọc được HTTP headers/body. Nếu server ứng dụng chạy sau **local sidecar** hoặc **loopback reverse proxy**, capture trên eth0 của host có thể chỉ thấy traffic đã biến đổi; cần biết data path trước khi chọn interface.
+If upstream runs plaintext HTTP, PCAPs can expose HTTP lines when sufficient bytes are captured, requiring strict data limits and access controls. If upstream uses TLS, server PCAPs normally cannot read HTTP headers/bodies. If the app sits behind a **local sidecar** or **loopback reverse proxy**, capturing on host `eth0` sees only transformed traffic; map the data path before picking an interface.
 
-**ACK ở mức TCP không đồng nghĩa ứng dụng đã xử lý thành công request.** ACK chỉ xác nhận stack TCP đã nhận các byte theo trạng thái giao thức, không chứng minh business logic đã hoàn tất. Khi server đã nhận request nhưng mất nhiều thời gian mới trả response, dùng application log, thread pool metric, database traces và profiling để xác định nguyên nhân thực tế.
+**TCP ACK does not mean the application succeeded.** ACK confirms only that the TCP stack accepted bytes per protocol state, not that business logic completed. When the server received the request yet took a long time to answer, inspect application logs, thread-pool metrics, database traces, and profiling.
 
-**Nguồn IP server nhìn thấy** thường là IP private của proxy hoặc SNAT address. Một số kiến trúc transparent proxy/DSR giữ lại IP client, và **PROXY protocol** có thể mang địa chỉ gốc ở tầng application/transport metadata nếu hai đầu hỗ trợ. Header **X-Forwarded-For** là dữ liệu HTTP, không phải bằng chứng rằng packet ở server có source IP tương ứng; header này phải được proxy tin cậy chuẩn hóa để tránh spoofing.
+**The source IP seen by the server** is typically the proxy's private IP or SNAT address. Transparent proxies/DSR preserve client IPs, and **PROXY protocol** can carry original addresses in application/transport metadata when supported by both ends. **`X-Forwarded-For`** is HTTP data, not proof that packets arriving at the server carried that source IP; trusted proxies must normalize it to prevent spoofing.
 
-## 7. Những yếu tố làm khác nhau giữa ba PCAP
+## 7. Factors Making the Three PCAPs Differ
 
-### 7.1. NAT, địa chỉ và port
+### 7.1. NAT, Addresses, and Ports
 
-Client có thể gửi tới VIP **203.0.113.10:443**, proxy kết nối backend **10.30.1.7:8080** từ IP **10.20.1.5**, nên hai capture hoàn toàn khác 5-tuple:
+A client sends to VIP **`203.0.113.10:443`**, while the proxy connects to backend **`10.30.1.7:8080`** from IP **`10.20.1.5`**, giving completely different 5-tuples:
 
 ~~~text
 Client -> Proxy:
@@ -172,98 +172,98 @@ Proxy -> Server:
 10.20.1.5:43218 -> 10.30.1.7:8080          TCP
 ~~~
 
-Đó là đặc điểm bình thường của reverse proxy L7, không phải dấu hiệu traffic bị "đổi sai đích". Nếu có NAT trung gian, phải kết hợp NAT/conntrack/session log để ánh xạ địa chỉ và port. Với HTTP/2 multiplexing hoặc upstream connection reuse, nhiều request có thể chia sẻ cùng một connection; **không nên cố nối packet một-một theo sequence number giữa hai leg TCP**.
+This is normal L7 reverse proxy behavior, not traffic "misrouted." If intermediate NAT exists, pair NAT/conntrack/session logs to map addresses and ports. With HTTP/2 multiplexing or upstream connection reuse, many requests share one connection; **never stitch packets one-to-one by sequence number across two TCP legs**.
 
-### 7.2. TLS termination và mức nhìn thấy payload
+### 7.2. TLS Termination and Payload Visibility
 
-| Chặng | Có thể nhìn thấy trong PCAP thông thường |
+| Leg | Usually Visible in Standard PCAP |
 | --- | --- |
-| Client ↔ proxy với HTTPS/TLS | IP, TCP, packet timing, TLS record metadata; không đọc plaintext HTTP theo mặc định |
-| Proxy ↔ server với HTTP | IP, TCP và nội dung HTTP nếu snaplen/điểm quan sát cho phép |
-| Proxy ↔ server với HTTPS/mTLS | IP, TCP và TLS metadata, không đọc HTTP plaintext theo mặc định |
-| HTTP/3 giữa client và proxy | UDP/QUIC packet metadata; HTTP/3 data được mã hóa và không suy ra như HTTP/1.1 |
+| Client ↔ proxy with HTTPS/TLS | IP, TCP, packet timing, TLS record metadata; no plaintext HTTP by default |
+| Proxy ↔ server with HTTP | IP, TCP, and HTTP contents if snaplen/vantage permit |
+| Proxy ↔ server with HTTPS/mTLS | IP, TCP, and TLS metadata; no plaintext HTTP by default |
+| HTTP/3 between client and proxy | UDP/QUIC packet metadata; HTTP/3 data is encrypted and cannot be read like HTTP/1.1 |
 
-TLS 1.3 mã hóa nhiều thông tin handshake sau giai đoạn đầu; ECH có thể che SNI thật. Không nên giả định PCAP luôn đọc được tên miền, đường dẫn hoặc mã lỗi ứng dụng. Muốn chẩn đoán nội dung HTTP, ưu tiên **access log đã chuẩn hóa** hoặc tracing được bật theo quy định; chỉ dùng TLS key log và công cụ giải mã trong môi trường được phép và có biện pháp bảo vệ bí mật phù hợp.
+TLS 1.3 encrypts most handshake details after the initial flight; ECH can hide real SNIs. Never assume PCAPs always expose domain names, paths, or error codes. To diagnose HTTP contents, prefer **sanitized access logs** or authorized tracing; use TLS key logs and decryption tools only in authorized environments with secret-protection controls.
 
-### 7.3. Giao thức và khả năng thay đổi ở proxy
+### 7.3. Protocols and Proxy Transformations
 
-Phía client có thể sử dụng **HTTP/2 qua TLS**, nhưng proxy gọi upstream bằng **HTTP/1.1**, hoặc client dùng **HTTP/3/QUIC** trong khi chặng backend dùng TCP. Vì vậy khác giao thức/port là bình thường khi đã xác định đúng kiến trúc.
+Clients may speak **HTTP/2 over TLS** while the proxy calls upstream over **HTTP/1.1**, or clients use **HTTP/3/QUIC** while the backend leg uses TCP. Differing protocols/ports are normal once architecture is verified.
 
-Proxy có thể thêm, xóa hoặc viết lại header, nén response, đổi HTTP version, route, buffer và retry. Những thay đổi này làm kích thước và thời điểm packet khác nhau; không được so sánh hai PCAP theo giả định payload/packet length sẽ trùng nhau.
+Proxies can add, strip, or rewrite headers, compress responses, switch HTTP versions, route, buffer, and retry. These alter packet sizes and timing; never compare two PCAPs expecting identical payload or packet lengths.
 
-### 7.4. Phân đoạn mạng, VPN và cloud
+### 7.4. Network Segmentation, VPNs, and Cloud
 
-Traffic có thể đi qua VLAN, overlay VXLAN, IPsec tunnel, policy routing, private link, service mesh và cloud load balancer. Capture **trước tunnel** có thể thấy inner packet; capture **trên outer interface** chỉ thấy encapsulated/encrypted traffic. Một số dịch vụ managed load balancer không cho bắt trực tiếp trên thiết bị; hãy thu tại endpoint hoặc dùng traffic mirroring mà nền tảng hỗ trợ, kết hợp log của dịch vụ.
+Traffic can traverse VLANs, VXLAN overlays, IPsec tunnels, policy routing, private links, service meshes, and cloud load balancers. Capturing **pre-tunnel** reveals inner packets; capturing on an **outer interface** reveals only encapsulated/encrypted traffic. Managed load balancers may forbid direct capture on the appliance; capture at endpoints or via provider-supported traffic mirroring alongside service logs.
 
-## 8. Chọn điểm capture theo triệu chứng
+## 8. Choosing Capture Points by Symptom
 
-| Triệu chứng chính | Điểm nên ưu tiên | Câu hỏi cần kiểm chứng |
+| Primary Symptom | Priority Capture Points | Verification Question |
 | --- | --- | --- |
-| Client không kết nối được, không có log ở proxy | Client và ingress proxy; thêm hop giữa nếu cần | SYN có tới proxy và có SYN-ACK quay lại không? |
-| Proxy nhận request nhưng upstream timeout | Egress proxy và server; kết hợp ingress proxy | Proxy có gửi SYN/data không? Server có ACK/response? |
-| Lỗi 502/connection reset ngắt quãng | Hai leg proxy, server | RST/FIN phát sinh từ endpoint nào, có retry và failover không? |
-| HTTP 403 nghi do WAF | Ingress proxy + WAF/security log | Proxy chặn request trước khi forward hay server tự trả 403? |
-| Client chờ lâu nhưng backend log nhanh | Ingress và egress proxy, client | Có buffering, network latency hoặc chậm chuyển response không? |
-| Server log phản hồi thành công nhưng client thất bại | Server, egress/ingress proxy, client | Response rời server chưa, proxy nhận chưa, client nhận chưa? |
-| Lỗi DNS phía người dùng | Client và resolver thích hợp | Có truy vấn/phản hồi DNS liên quan không, DoH/DoT có che nội dung không? |
-| Nghi firewall/NAT/VPN làm mất packet | Hai phía ranh giới đang xét | Cùng attempt có đi qua ranh giới không và NAT/tunnel có đúng không? |
-| IDS/IPS cảnh báo bất thường | Điểm IDS nhìn thấy flow, endpoint liên quan | Sensor có cả hai chiều, alert có khớp traffic không? |
+| Client fails to connect, zero proxy logs | Client and ingress proxy; intermediate hop if needed | Does SYN reach proxy and does SYN-ACK return? |
+| Proxy receives request, upstream times out | Egress proxy and server; plus ingress proxy | Does proxy send SYN/data? Does server ACK/respond? |
+| Intermittent 502/connection reset | Both proxy legs, server | Which endpoint emitted RST/FIN; are there retries/failovers? |
+| Suspected WAF HTTP 403 | Ingress proxy + WAF/security logs | Did proxy block before forwarding or did server return 403? |
+| Client waits long, backend logs fast | Ingress and egress proxy, client | Is there buffering, network latency, or slow response delivery? |
+| Server logs success, client fails | Server, egress/ingress proxy, client | Did response leave server, reach proxy, reach client? |
+| User-side DNS failure | Client and appropriate resolver | Are DNS queries/replies present, or hidden by DoH/DoT? |
+| Suspected firewall/NAT/VPN packet loss | Both sides of the boundary | Did the same attempt cross the boundary and are NAT/tunnels intact? |
+| IDS/IPS anomalous alert | IDS observation point, relevant endpoints | Does sensor see both directions; do alerts match traffic? |
 
-Nên bắt **tối thiểu hai điểm** khi nghi sự cố nằm giữa chúng; thêm điểm thứ ba khi muốn tách lỗi trong proxy khỏi lỗi ở server. Nếu các log đã giải thích rõ nguyên nhân, không cần thu PCAP chỉ để có thêm tệp.
+Capture at **at least two points** when suspecting an issue between them; add a third point to separate proxy faults from server faults. When logs already prove root cause cleanly, skip PCAP rather than generating unnecessary files.
 
-## 9. Thiết kế một phiên capture ba điểm
+## 9. Designing a Three-Point Capture Session
 
-### 9.1. Trước khi bắt: xác định câu hỏi và topology
+### 9.1. Before Capturing: Define Question and Topology
 
-Ví dụ giả thuyết: "Request HTTPS tới proxy nhận 504 vì server **không** gửi response cho kết nối upstream". Cần ghi:
+Example hypothesis: "HTTPS requests to the proxy return 504 because the server **does not** send a response on the upstream connection." Record:
 
-1. Client public/private IP sau NAT; proxy VIP, IP private và backend IP/port thực.
-2. Lớp trước proxy (CDN, WAF, VPN, load balancer) và có terminating TLS/NAT ở lớp nào.
-3. Thời gian tái hiện, múi giờ, đồng bộ NTP/PTP và **correlation ID/trace ID** nếu có.
-4. Giao diện client, ingress/egress proxy và server; xác định container namespace nếu cần.
-5. Tiêu chí đủ bằng chứng, dung lượng, snaplen, thời lượng, quyền truy cập, dữ liệu nhạy cảm và retention.
+1. Client public/private IP behind NAT; proxy VIP, private IP, and actual backend IP/port.
+2. Layers ahead of the proxy (CDN, WAF, VPN, LB) and where TLS/NAT terminate.
+3. Reproduction time, timezone, NTP/PTP sync, and **correlation ID/trace ID** if available.
+4. Client, proxy ingress/egress, and server interfaces; container namespaces if needed.
+5. Sufficient-evidence criteria, disk limits, snaplen, duration, access controls, sensitive data, and retention.
 
-Nếu có nhiều backend, **đừng chỉ lọc một IP server** khi chưa biết upstream được chọn. Có thể bắt theo subnet/backend list hoặc xem access log của proxy để thu hẹp trước.
+With multiple backends, **never filter on a single server IP** before knowing which upstream is picked. Capture the backend subnet/list or check proxy access logs first to narrow down.
 
-### 9.2. Ví dụ tcpdump ở client
+### 9.2. Client `tcpdump` Example
 
 ~~~bash
-# Chạy trên client, thay eth0 bằng giao diện thực.
+# Run on client; replace eth0 with actual interface.
 sudo tcpdump -i eth0 -nn -s 192 -c 10000 \
   -w client-https.pcap \
   'host 203.0.113.10 and tcp port 443'
 ~~~
 
-Capture filter này giữ TCP/443 giữa client và VIP của proxy. Nếu ứng dụng dùng HTTP/3/QUIC, cần quan sát UDP/443 tương ứng, ví dụ filter **host 203.0.113.10 and (tcp port 443 or udp port 443)**. Nếu cần điều tra ICMP hoặc DNS, phải mở rộng filter có chủ đích; filter trên **không** tự thu các gói đó.
+This capture filter retains TCP/443 between client and proxy VIP. If the app uses HTTP/3/QUIC, include UDP/443—for example, **`host 203.0.113.10 and (tcp port 443 or udp port 443)`**. To examine ICMP or DNS, expand filters intentionally; the filter above **does not** capture them.
 
-### 9.3. Ví dụ tcpdump trên proxy
+### 9.3. Proxy `tcpdump` Examples
 
 ~~~bash
-# Chặng client -> proxy. Giao diện thực tế ví dụ là ens160.
+# Client -> proxy leg. Example actual interface: ens160.
 sudo tcpdump -i ens160 -nn -s 192 -c 10000 \
   -w proxy-ingress.pcap \
   'host 198.51.100.22 and tcp port 443'
 
-# Chặng proxy -> backend. Giao diện thực tế ví dụ là ens192.
+# Proxy -> backend leg. Example actual interface: ens192.
 sudo tcpdump -i ens192 -nn -s 192 -c 10000 \
   -w proxy-egress.pcap \
   'host 10.30.1.7 and tcp port 8080'
 ~~~
 
-Nếu ingress proxy ở sau CDN thì địa chỉ source sẽ là IP CDN, không nhất thiết là IP client 198.51.100.22. Nếu proxy và server được nối qua overlay hoặc sidecar, phải thay interface và filter theo **địa chỉ thực tế tại điểm bắt**. Trên proxy chỉ có một interface, hai luồng có thể cùng xuất hiện ở đó; cần phân biệt bằng IP/port và đôi khi bằng network namespace.
+If the ingress proxy sits behind a CDN, source addresses will be CDN IPs rather than client `198.51.100.22`. If proxy and server connect over overlays or sidecars, adjust interfaces and filters to the **actual addresses at each capture point**. On a single-interface proxy, both flows traverse the same NIC; distinguish by IP/port and sometimes network namespace.
 
-### 9.4. Ví dụ tcpdump tại server
+### 9.4. Server `tcpdump` Example
 
 ~~~bash
-# Thu đúng luồng từ proxy private IP tới HTTP backend.
+# Capture only the flow from proxy private IP to HTTP backend.
 sudo tcpdump -i eth0 -nn -s 192 -c 10000 \
   -w server-upstream.pcap \
   'host 10.20.1.5 and tcp port 8080'
 ~~~
 
-Những lệnh trên cần khởi động **gần đồng thời** trên các máy hoặc dùng thời điểm tái hiện đã thống nhất. Tên file là ví dụ; chọn vị trí lưu có đủ quyền và dung lượng. TCP port trong filter phản ánh chặng cụ thể, **không** phải luôn 443 ở mọi phía. Dùng **-s 192** để hạn chế dữ liệu thu, nhưng snaplen này có thể cắt trường cần xem, đặc biệt khi có encapsulation, extension headers hoặc muốn đọc handshake dài. Khi thực sự cần toàn bộ packet và được phép, có thể đổi sang **-s 0**.
+Start these commands **nearly simultaneously** across hosts or align around an agreed reproduction time. Filenames are illustrative; pick storage with proper permissions and capacity. TCP ports in filters reflect each specific leg, **not** always 443 everywhere. Using **`-s 192`** curbs recorded data, yet may truncate needed fields with encapsulation, extension headers, or long handshakes. When full packets are genuinely needed and authorized, switch to **`-s 0`**.
 
-Các tùy chọn chính: **-i** chọn interface, **-nn** không phân giải tên/IP và port khi hiển thị, **-s** giới hạn bytes mỗi packet, **-c** dừng sau số packet nhất định, **-w** ghi tệp PCAP. Khi kiểm tra sự cố ngắt quãng, dùng ring buffer có giới hạn dung lượng thay vì capture không giới hạn:
+Key flags: **`-i`** selects interface, **`-nn`** disables name/port resolution in display, **`-s`** caps bytes per packet, **`-c`** stops after a packet count, and **`-w`** writes a PCAP file. For intermittent faults, use a size-bounded ring buffer instead of unbounded capture:
 
 ~~~bash
 sudo tcpdump -i eth0 -nn -s 192 \
@@ -271,43 +271,43 @@ sudo tcpdump -i eth0 -nn -s 192 \
   'tcp port 8080 and host 10.20.1.5'
 ~~~
 
-Ở tcpdump, **-C 25** xấp xỉ 25 triệu byte/tệp; **-W 4** dùng tối đa bốn tệp xoay vòng trong chế độ này. Cần dừng kịp thời để không ghi đè khoảng sự cố. Ghi thống kê packets captured/received/dropped khi kết thúc, vì thiếu packet có thể do chính công cụ capture.
+In `tcpdump`, **`-C 25`** rotates roughly every 25 million bytes; **`-W 4`** keeps at most four rotating files in this mode. Stop promptly so the incident window is not overwritten. Record packets captured/received/dropped at exit, as missing packets can stem from the capture tool itself.
 
-## 10. Cách đối chiếu PCAP khi không có packet giống hệt nhau
+## 10. Correlating PCAPs When Identical Packets Do Not Exist
 
-Với reverse proxy L7, cách nối ba điểm **không phải** tìm cùng một TCP sequence number; cần nối **sự kiện** và **request logic** theo nhiều dấu hiệu:
+Across an L7 reverse proxy, connecting three points does **not** mean matching identical TCP sequence numbers; correlate **events** and **logical requests** via multiple signals:
 
-1. **Thời gian:** bắt cùng cửa sổ; thống nhất UTC và kiểm tra clock skew giữa client, proxy, server.
-2. **Địa chỉ/port trong từng leg:** dùng 5-tuple để lọc connection trong **mỗi** PCAP, kèm NAT/conntrack mapping nếu có chuyển địa chỉ.
-3. **Mốc TCP:** SYN, SYN-ACK, ACK, client data, upstream data, FIN/RST; kiểm tra thứ tự và RTT trong phạm vi mỗi leg.
-4. **Mốc application/proxy log:** timestamp nhận request, route, upstream host, thời gian connect/first byte/response, status và retry count.
-5. **Correlation ID và trace ID:** nối các log và span giữa client–proxy–server; không kỳ vọng đọc được ID trong PCAP TLS mã hóa.
-6. **Số lần thử:** proxy có thể retry upstream nhiều lần cho một request; xem từng upstream attempt riêng.
+1. **Time:** capture the same window; standardize on UTC and check clock skew across client, proxy, and server.
+2. **Per-leg addresses/ports:** use 5-tuples to isolate connections inside **each** PCAP, plus NAT/conntrack mappings where translated.
+3. **TCP milestones:** SYN, SYN-ACK, ACK, client data, upstream data, FIN/RST; verify ordering and RTT within each leg.
+4. **Application/proxy log milestones:** request receipt timestamp, route, upstream host, connect/first-byte/response timings, status, and retry count.
+5. **Correlation IDs and trace IDs:** link logs and spans across client–proxy–server; do not expect to read IDs inside encrypted TLS PCAPs.
+6. **Attempt counts:** proxies may retry upstream multiple times per request; inspect each upstream attempt separately.
 
-Một bảng timeline minh họa:
+Illustrative timeline table:
 
-| UTC tương đối | Nguồn quan sát | Bằng chứng | Diễn giải |
+| Relative UTC | Observation Source | Evidence | Interpretation |
 | --- | --- | --- | --- |
-| +0 ms | Client PCAP | SYN tới 203.0.113.10:443 | Client bắt đầu kết nối |
-| +10 ms | Proxy ingress PCAP | SYN từ client | Packet tới interface proxy |
-| +13 ms | Proxy ingress PCAP | SYN-ACK | Proxy đáp handshake TCP |
-| +70 ms | Proxy access log | Nhận request, correlation ID = C001 | Proxy nhận request logic |
-| +75 ms | Proxy egress PCAP | SYN tới 10.30.1.7:8080 | Proxy bắt đầu kết nối upstream |
-| +78 ms | Server PCAP | SYN từ 10.20.1.5 | Server quan sát kết nối đến |
-| +90 ms | Server PCAP | ACK dữ liệu request | TCP nhận byte; chưa chứng minh xử lý xong |
-| +25.100 ms | Server PCAP | Các byte HTTP response đầu tiên | Server bắt đầu gửi response sau thời gian chờ |
-| +25.115 ms | Proxy egress PCAP | Nhận response bytes | Proxy nhận response upstream |
-| +25.130 ms | Client PCAP | Nhận TLS Application Data | Client thấy dữ liệu phía proxy |
+| +0 ms | Client PCAP | SYN to `203.0.113.10:443` | Client initiates connection |
+| +10 ms | Proxy ingress PCAP | SYN from client | Packet reaches proxy interface |
+| +13 ms | Proxy ingress PCAP | SYN-ACK | Proxy completes TCP handshake |
+| +70 ms | Proxy access log | Request received, correlation ID = C001 | Proxy receives logical request |
+| +75 ms | Proxy egress PCAP | SYN to `10.30.1.7:8080` | Proxy starts upstream connection |
+| +78 ms | Server PCAP | SYN from `10.20.1.5` | Server sees incoming connection |
+| +90 ms | Server PCAP | ACK for request data | TCP received bytes; processing unconfirmed |
+| +25,100 ms | Server PCAP | First HTTP response bytes | Server begins replying after wait |
+| +25,115 ms | Proxy egress PCAP | Receives response bytes | Proxy receives upstream reply |
+| +25,130 ms | Client PCAP | Receives TLS Application Data | Client sees data from proxy |
 
-Đây là **timeline giả định** để minh họa phương pháp. Nếu đồng hồ lệch nhau, khoảng thời gian tính từ các máy khác nhau sẽ sai; nên đối chiếu mốc tại cùng host, offset đồng hồ và timestamp của proxy log. Việc log request ở proxy sau TCP handshake cũng không chứng minh app client đã nhận response, trừ khi có bằng chứng ở client.
+This is a **hypothetical timeline** illustrating the method. If clocks drift apart, intervals calculated across machines will be skewed; compare milestones on the same host, clock offsets, and proxy log timestamps. Proxy request logs after TCP setup also do not prove the client app received the reply without client-side evidence.
 
-### 10.1. Lọc và đọc PCAP sau thu thập
+### 10.1. Post-Capture Filtering and Reading
 
 ~~~bash
-# Đọc packet và timestamp từ tệp của client:
+# Read packets and timestamps from client file:
 tcpdump -nn -tttt -r client-https.pcap
 
-# Trích các cờ TCP, thời gian và địa chỉ để đối chiếu:
+# Extract TCP flags, timestamps, and addresses for correlation:
 tshark -r proxy-egress.pcap \
   -Y 'tcp.flags.syn == 1 || tcp.flags.reset == 1' \
   -T fields \
@@ -315,158 +315,158 @@ tshark -r proxy-egress.pcap \
   -e ip.dst -e tcp.dstport -e tcp.flags
 ~~~
 
-Các display filter Wireshark/tshark hay dùng:
+Common Wireshark/tshark display filters:
 
-| Mục đích | Display filter |
+| Purpose | Display Filter |
 | --- | --- |
-| SYN mở kết nối (chưa ACK) | **tcp.flags.syn == 1 && tcp.flags.ack == 0** |
-| TCP reset | **tcp.flags.reset == 1** |
-| Retransmission được Wireshark suy đoán | **tcp.analysis.retransmission** |
-| Một TCP conversation trong một tệp | **tcp.stream == 2** |
-| DNS | **dns** |
-| TLS handshake | **tls.handshake** |
-| QUIC | **quic** |
-| ICMP IPv4 hoặc IPv6 | **icmp || icmpv6** |
+| Initial SYN (no ACK) | **`tcp.flags.syn == 1 && tcp.flags.ack == 0`** |
+| TCP reset | **`tcp.flags.reset == 1`** |
+| Wireshark-inferred retransmission | **`tcp.analysis.retransmission`** |
+| Single TCP conversation in a file | **`tcp.stream == 2`** |
+| DNS | **`dns`** |
+| TLS handshake | **`tls.handshake`** |
+| QUIC | **`quic`** |
+| IPv4 or IPv6 ICMP | **`icmp || icmpv6`** |
 
-**tcp.stream** là chỉ số do Wireshark gán trong **tệp đang phân tích**, không ổn định giữa ba PCAP. Cũng cần phân biệt **capture filter libpcap/BPF** (áp dụng lúc ghi) với **display filter Wireshark** (áp dụng lúc xem). Ví dụ **tcp.flags.reset == 1** là display filter, không dùng nguyên dạng đó làm capture filter tcpdump.
+**`tcp.stream`** is Wireshark's index inside the **open file**, not consistent across three PCAPs. Also separate **libpcap/BPF capture filters** (applied at write time) from **Wireshark display filters** (applied when viewing). For example, **`tcp.flags.reset == 1`** is a display filter, not valid `tcpdump` capture syntax.
 
-### 10.2. Correlation ID hữu ích thế nào?
+### 10.2. How Correlation IDs Help
 
-Giả sử reverse proxy log:
+Suppose a reverse proxy logs:
 
 ~~~json
 {"correlation_id":"C001","client":"198.51.100.22","status":504,"upstream":"10.30.1.7:8080","upstream_connect_ms":4,"upstream_response_ms":30000}
 ~~~
 
-Log này giúp liên hệ request ứng dụng với upstream IP/port và cửa sổ thời gian, từ đó khoanh vùng đúng flow trong proxy-egress/server PCAP. Nếu hệ thống có OpenTelemetry, có thể dùng **trace_id** nối các span. Tuy nhiên, **correlation ID không mặc nhiên đi qua mọi proxy**; nó phải được cấp và truyền theo chính sách. Khi traffic đã mã hóa, muốn đọc correlation ID từ HTTP header ở bên ngoài TLS cần có phương thức giải mã được cấp quyền; thường nên dùng log hơn.
+This links the app request to the upstream IP/port and time window, isolating the matching flow in `proxy-egress`/`server` PCAPs. With OpenTelemetry, **`trace_id`** connects spans. Still, **correlation IDs do not pass through every proxy by default**; they must be generated and propagated by policy. Outside encrypted TLS, reading correlation IDs from HTTP headers requires authorized decryption; logs are usually preferable.
 
-## 11. Bốn tình huống điều tra thực tế
+## 11. Four Practical Investigation Scenarios
 
-### Tình huống 1: client timeout, proxy không hề thấy SYN
+### Scenario 1: Client Times Out, Proxy Never Sees SYN
 
-**Triệu chứng:** client báo không mở được kết nối HTTPS tới proxy.
+**Symptom:** client fails to open HTTPS connection to proxy.
 
-| Capture | Quan sát | Ý nghĩa |
+| Capture | Observation | Meaning |
 | --- | --- | --- |
-| Client | Nhiều SYN gửi đi; không thấy SYN-ACK | Client đã thử kết nối |
-| Proxy ingress | Không thấy SYN ứng với flow/thời gian kiểm tra | Chưa có bằng chứng SYN đến interface proxy |
-| Server | Không có upstream traffic liên quan | Phù hợp với tình huống proxy chưa nhận request |
+| Client | Multiple outgoing SYNs; no SYN-ACK | Client attempted connection |
+| Proxy ingress | No matching SYN in test window | No evidence SYN reached proxy interface |
+| Server | No related upstream traffic | Consistent with proxy never receiving request |
 
-**Hướng điều tra:** xác nhận capture ingress đúng interface/IP và filter, không mất packet; xem firewall, routing, VPN, CDN hoặc NAT **trước proxy**. Nếu có thiết bị trung gian, bắt hai phía ranh giới nghi vấn để xác định hop mất gói. Không kết luận firewall drop chỉ từ việc thiếu SYN ở một tệp.
+**Next steps:** verify ingress capture used the right interface/IP, filter, and had zero packet drops; inspect firewalls, routing, VPNs, CDNs, or NAT **ahead of the proxy**. For intermediate devices, capture on both sides of the suspected boundary to pinpoint where packets vanish. Never claim a firewall drop solely from one missing SYN file.
 
-### Tình huống 2: proxy nhận request, WAF chặn trước upstream
+### Scenario 2: Proxy Receives Request, WAF Blocks Before Upstream
 
-**Triệu chứng:** client nhận **403 Forbidden**.
+**Symptom:** client receives **403 Forbidden**.
 
-| Capture hoặc log | Quan sát |
+| Capture or Log | Observation |
 | --- | --- |
-| Client PCAP | TLS Application Data phản hồi từ proxy |
-| Proxy ingress PCAP | Client kết nối và gửi dữ liệu mã hóa |
-| Proxy WAF/access log | Rule từ chối request và ghi HTTP 403 |
-| Proxy egress PCAP | Không thấy upstream attempt của request này |
-| Server PCAP | Không có packet gắn với request tương ứng |
+| Client PCAP | TLS Application Data response from proxy |
+| Proxy ingress PCAP | Client connects and sends encrypted data |
+| Proxy WAF/access log | Rule denied request and logged HTTP 403 |
+| Proxy egress PCAP | Zero upstream attempts for this request |
+| Server PCAP | Zero packets associated with request |
 
-**Diễn giải:** bằng chứng từ WAF log cộng với sự vắng upstream attempt hỗ trợ kết luận proxy đã chặn trước khi chuyển tiếp. Chỉ riêng PCAP ở client **không đọc được mã HTTP 403** nếu TLS đang mã hóa. Kiểm tra rule/action và correlation ID trước khi sửa chính sách.
+**Interpretation:** WAF logs combined with absent upstream attempts support the conclusion that the proxy blocked before forwarding. Client PCAP alone **cannot read HTTP 403** under TLS encryption. Check rule/action and correlation ID before changing policy.
 
-### Tình huống 3: proxy gửi upstream request, server chậm trả
+### Scenario 3: Proxy Sends Upstream Request, Server Replies Slowly
 
-**Triệu chứng:** client chờ 30 giây rồi nhận 504.
+**Symptom:** client waits 30 seconds and receives 504.
 
-| Capture hoặc log | Quan sát |
+| Capture or Log | Observation |
 | --- | --- |
-| Client PCAP | Handshake hoàn thành, request được gửi; chờ lâu mới có response |
-| Proxy ingress PCAP | Có dữ liệu từ client; connection vẫn mở khi chờ |
-| Proxy egress PCAP | SYN/ACK và dữ liệu tới backend; không thấy response bytes trước timeout |
-| Server PCAP | TCP ACK dữ liệu vào; chưa phát response bytes trong khoảng chờ |
-| Application log | Request vào controller; truy vấn DB hoặc downstream bị treo |
+| Client PCAP | Handshake completes, request sent; long wait before reply |
+| Proxy ingress PCAP | Client data arrives; connection stays open while waiting |
+| Proxy egress PCAP | SYN/ACK and data to backend; no response bytes before timeout |
+| Server PCAP | TCP ACKs incoming data; emits no response bytes during wait |
+| Application log | Request entered controller; DB query or downstream call hung |
 
-**Diễn giải:** hai PCAP upstream cho thấy **network transport đã giao packet đến TCP stack server**; khoảng chờ tiếp theo nhiều khả năng nằm trong xử lý ứng dụng hoặc phụ thuộc của nó, nhưng cần log/trace để xác định. TCP ACK không đồng nghĩa controller đã xử lý xong. Khi proxy hết timeout, nó có thể trả 504 về client trong lúc server vẫn tiếp tục xử lý; cần xem điều gì xảy ra sau đó và cách request bị hủy.
+**Interpretation:** both upstream PCAPs confirm **network transport delivered packets to the server TCP stack**; the wait likely resides inside application processing or dependencies, verified via logs/traces. TCP ACK does not mean the controller finished. When the proxy times out, it may send 504 to the client while the server keeps processing; check what happened afterward and how cancellation works.
 
-### Tình huống 4: server gửi response nhưng client vẫn timeout
+### Scenario 4: Server Sends Response, Client Still Times Out
 
-Server PCAP ghi response bytes đã được phát; proxy egress PCAP nhìn thấy bytes vào, nhưng client không nhận response. Hãy đối chiếu **proxy ingress** xem có response bytes gửi về client không; nếu có, tiếp tục kiểm tra ranh giới proxy–client, đường về, MTU, NAT, reset và capture loss. Nếu proxy nhận upstream response nhưng không gửi xuống client, hãy xem buffering, WAF/response filtering, downstream connection state, cấu hình timeout và log proxy. Không quy trách nhiệm cho server chỉ vì client nhìn thấy timeout.
+Server PCAP records response bytes transmitted; proxy egress PCAP sees incoming bytes, yet client gets no reply. Check **proxy ingress** to see whether response bytes left toward the client; if yes, inspect the proxy–client boundary, return path, MTU, NAT, resets, and capture drops. If the proxy received the upstream reply yet never forwarded it downstream, check buffering, WAF/response filtering, downstream connection state, timeout configs, and proxy logs. Never blame the server just because the client experienced a timeout.
 
-## 12. Những sai lầm phổ biến khi so sánh ba điểm
+## 12. Common Mistakes When Comparing Three Points
 
-| Sai lầm | Vì sao sai | Cách kiểm chứng |
+| Mistake | Why It Is Wrong | How to Verify |
 | --- | --- | --- |
-| Tìm cùng TCP sequence ở client và server | Reverse proxy L7 tạo phiên TCP mới | Ghép bằng thời gian, access log, upstream address, correlation ID/trace ID |
-| Cho rằng server thấy IP client | Proxy có thể SNAT/terminate kết nối | Kiểm tra 5-tuple tại từng leg và NAT/conntrack log |
-| Không có upstream packet = packet loss | Cache hit, WAF block, lỗi route, không tạo attempt hoặc filter sai đều có thể xảy ra | Đọc proxy access/WAF/upstream log và xác nhận điểm capture |
-| TCP ACK = ứng dụng đã xử lý | ACK thuộc TCP stack, không biểu thị kết quả business logic | Dùng application log, span, event timeline |
-| Response xuất hiện tại server = client đã nhận | Packet còn phải qua proxy và đường về | Đối chiếu proxy-egress, proxy-ingress và client |
-| So sánh timestamp của ba máy như đồng hồ tuyệt đối | Có clock skew hoặc timestamp bị trễ | Đồng bộ NTP/PTP, ước lượng lệch giờ, dùng mốc cùng máy |
-| Wireshark gắn retransmission = chắc chắn mạng bị mất gói | Capture thiếu packet, offloading hoặc asymmetric path có thể làm heuristic sai | Kiểm tra sequence/ACK, capture drop, offload, điểm bắt thứ hai |
-| Không thấy payload = không có request | TLS/QUIC mã hóa và có thể proxy buffer | Dựa vào packet metadata, handshake, log và traces |
-| Dùng cùng TCP/443 filter cho cả ba máy | Upstream có thể HTTP/8080, gRPC/mTLS, UDP/QUIC | Lập sơ đồ protocol/port cho từng chặng |
-| Bắt interface host là đã thấy hết traffic pod | Container veth, CNI, overlay, loopback, mesh có thể đổi đường đi | Chọn namespace/interface đúng data path |
-| Dùng một IP backend cố định | Load balancer có retry, failover hoặc chọn nhiều endpoint | Xem log upstream hoặc thu đủ backend trong phạm vi cho phép |
-| Chỉ dựa vào SYN/SYN-ACK | Với HTTP/2 keepalive có thể không có handshake mới cho mỗi request | Kiểm tra connection reuse, HTTP stream và proxy log |
+| Searching for matching TCP sequences on client and server | L7 reverse proxies open new TCP sessions | Correlate by time, access logs, upstream IP, correlation/trace IDs |
+| Assuming server sees client IP | Proxies can SNAT/terminate connections | Inspect per-leg 5-tuples and NAT/conntrack logs |
+| No upstream packet = packet loss | Cache hits, WAF blocks, routing bugs, no attempt, or wrong filter all explain it | Read proxy access/WAF/upstream logs and confirm capture point |
+| TCP ACK = app processed request | ACK is TCP stack receipt, not business logic completion | Check app logs, spans, event timelines |
+| Response emitted at server = client got it | Packets must still traverse proxy and return path | Compare proxy-egress, proxy-ingress, and client |
+| Treating timestamps from three hosts as one clock | Clock skew or delayed timestamping occurs | Sync NTP/PTP, estimate skew, anchor per-host deltas |
+| Wireshark flags retransmission = definite wire loss | Missing packets, offloads, or asymmetric paths trip heuristics | Inspect seq/ACK, capture drops, offloads, second vantage |
+| No readable payload = no request | TLS/QUIC encrypts and proxies may buffer | Use metadata, handshakes, logs, and traces |
+| Using same TCP/443 filter on all three hosts | Upstream may be HTTP/8080, gRPC/mTLS, UDP/QUIC | Diagram protocol/port per leg |
+| Capturing host NIC sees all Pod traffic | Container veth, CNI, overlays, loopback, meshes alter paths | Pick namespace/interface matching datapath |
+| Filtering a single fixed backend IP | Load balancers retry, fail over, or pick among endpoints | Check upstream logs or capture all allowed backends |
+| Relying solely on SYN/SYN-ACK | HTTP/2 keepalive reuses connections without new handshakes | Inspect connection reuse, HTTP streams, and proxy logs |
 
-**Rủi ro riêng của host capture:** checksum offload khiến Wireshark báo "bad checksum" giả; GSO/TSO/GRO/LRO làm packet size hoặc segmentation khác trên dây. **Rủi ro riêng của SPAN:** mirror chỉ một hướng hoặc bị quá tải gây thiếu packet. **Rủi ro của cloud:** traffic mirror có giới hạn dịch vụ/điểm nguồn hoặc thay đổi encapsulation. Kết luận phải ghi rõ đã kiểm tra những yếu tố nào.
+**Host capture risks:** checksum offload produces false "bad checksum" warnings; GSO/TSO/GRO/LRO alter packet sizes and segmentation relative to wire frames. **SPAN risks:** one-way mirroring or overload causes dropped packets. **Cloud risks:** traffic mirroring carries service/source constraints and encapsulation changes. Conclusions must explicitly record which factors were checked.
 
-## 13. Thu thập, quản lý và bảo vệ PCAP
+## 13. Collecting, Managing, and Protecting PCAPs
 
-PCAP có thể chứa credential, cookie, token, payload HTTP plaintext, địa chỉ mạng nội bộ và metadata nhạy cảm. Tại proxy termination hoặc backend không dùng TLS, nguy cơ lộ dữ liệu ứng dụng cao hơn. Một kế hoạch đúng cần:
+PCAPs can contain credentials, cookies, tokens, plaintext HTTP payloads, internal IPs, and sensitive metadata. At proxy termination or unencrypted backends, application data exposure risk rises sharply. A sound plan requires:
 
-1. **Phạm vi và quyền:** chỉ capture trên hệ thống/interface được phép; xác định mục tiêu và nhóm được xem tệp.
-2. **Giảm thiểu dữ liệu:** dùng capture filter phù hợp, giới hạn packet/time/dung lượng; chọn snaplen đủ cho câu hỏi. Nếu phải đọc payload thì thu theo quy trình được phép.
-3. **Độ tin cậy bằng chứng:** ghi hostname, interface, network namespace, IP, filter, snaplen, phiên bản công cụ, thời gian UTC, clock offset và thống kê packet drop.
-4. **Lưu trữ:** phân quyền hạn chế, mã hóa phù hợp, truyền an toàn; retention và tiêu hủy theo chính sách.
-5. **Tính toàn vẹn:** lưu checksum SHA-256 của từng tệp cùng biên bản điều tra, ví dụ:
+1. **Scope and authorization:** capture only on permitted systems/interfaces; define target and authorized viewers.
+2. **Data minimization:** use narrow capture filters, bounded packet counts/time/size, and snaplen matched to the question. Collecting payloads requires explicit authorization.
+3. **Evidence reliability:** log hostname, interface, network namespace, IP, filter, snaplen, tool version, UTC time, clock offset, and packet drop stats.
+4. **Storage:** strict permissions, appropriate encryption, secure transit; retention and destruction per policy.
+5. **Integrity:** store SHA-256 checksums of each file with the investigation record, e.g.:
 
 ~~~bash
 sha256sum client-https.pcap proxy-ingress.pcap proxy-egress.pcap server-upstream.pcap
 ~~~
 
-Hash giúp phát hiện thay đổi sau thời điểm ghi nhận, **không** tự chứng minh capture đã đúng interface hoặc đủ packet. Trước khi chia sẻ cho nhà cung cấp, cần rà soát nội dung, ẩn hoặc loại bỏ dữ liệu nhạy cảm theo chính sách và phân biệt rõ bản đã xử lý với bản gốc.
+Hashes detect modifications after capture, **not** whether the capture used the right interface or dropped zero packets. Before sharing with vendors, review contents, mask or strip sensitive data per policy, and clearly separate sanitized copies from originals.
 
-Đối với dữ liệu có giá trị pháp lý hoặc điều tra an ninh chuyên sâu, cần tuân theo quy trình lưu giữ/chuyển giao bằng chứng của tổ chức; việc thu và giải mã nội dung chỉ nên thực hiện trong giới hạn quyền hạn được cấp.
+For legal evidence or deep security investigations, follow organizational evidence custody/transfer procedures; capture and content decryption must remain strictly within granted authority.
 
-## 14. Bài thực hành: phân tích chậm giữa proxy và server
+## 14. Practice Exercise: Analyzing Latency Between Proxy and Server
 
-**Bối cảnh:** nhóm vận hành thấy tỷ lệ HTTP 504 tăng trên endpoint API. Application log server không ghi rõ nguyên nhân. Cần phân biệt lỗi đường truyền, proxy timeout và ứng dụng chậm.
+**Context:** operations observes rising HTTP 504 errors on an API endpoint. Server application logs show no obvious error. You must separate network loss, proxy timeouts, and slow application processing.
 
-### Bước 1. Xác định dữ kiện trước capture
+### Step 1. Establish Facts Before Capturing
 
-Ghi IP nguồn/đích và các lớp trung gian theo sơ đồ thực tế; xác nhận chặng client–proxy là TLS/443, chặng proxy–server là HTTP/8080. Đồng bộ đồng hồ, bật/đọc access log proxy có request ID, upstream address và upstream timing. Đặt giả thuyết: "Sau khi proxy gửi request, server nhận đủ bytes nhưng không phản hồi trong thời hạn".
+Document source/destination IPs and intermediate layers per actual topology; confirm client–proxy is TLS/443 and proxy–server is HTTP/8080. Sync clocks and inspect proxy access logs for request ID, upstream address, and upstream timings. Formulate hypothesis: "After the proxy sends the request, the server receives all bytes yet fails to respond before timeout."
 
-### Bước 2. Thu đồng thời
+### Step 2. Simultaneous Collection
 
-Thu capture client, ingress proxy, egress proxy và server với filter riêng từng leg như mục 9. Bắt đầu trước khi tái hiện, ghi giờ xảy ra lỗi và correlation ID, dừng khi đủ dữ liệu. Kiểm tra thống kê dropped packets; nếu bị mất nhiều packet, capture chưa đáng tin để kết luận chính xác.
+Capture client, proxy ingress, proxy egress, and server using leg-specific filters as in Section 9. Start prior to reproduction, note failure timestamp and correlation ID, and stop once sufficient data is recorded. Check dropped-packet stats; high drops render the capture unreliable for firm conclusions.
 
-### Bước 3. Điền bảng quan sát
+### Step 3. Complete the Observation Table
 
-| Kiểm tra | Kết quả cần ghi |
+| Check | Result to Record |
 | --- | --- |
-| Client SYN có đến ingress proxy? | Có/Không/Chưa đủ dữ liệu |
-| Proxy có gửi SYN upstream? | Có/Không/Chưa đủ dữ liệu |
-| Server có nhận SYN và dữ liệu request? | Có/Không/Chưa đủ dữ liệu |
-| Có TCP retransmission hoặc RST trong leg nào? | Leg, thời điểm, seq/ack, capture loss |
-| Server phát response bytes trước khi timeout? | Có/Không/Chưa đủ dữ liệu |
-| Proxy gửi response nào về client? | Mốc thời gian/bytes và HTTP status từ log |
-| Correlation ID, route và upstream attempt khớp? | Mã, backend, attempt và log liên quan |
+| Did client SYN reach proxy ingress? | Yes/No/Insufficient data |
+| Did proxy send upstream SYN? | Yes/No/Insufficient data |
+| Did server receive SYN and request data? | Yes/No/Insufficient data |
+| Any TCP retransmissions or RST on either leg? | Leg, timestamp, seq/ack, capture loss |
+| Did server emit response bytes before timeout? | Yes/No/Insufficient data |
+| What response did proxy send to client? | Timestamp/bytes and HTTP status from log |
+| Do correlation ID, route, and upstream attempt match? | ID, backend, attempt, and related logs |
 
-### Bước 4. Kết luận có điều kiện
+### Step 4. Bounded Conclusions
 
-- **Có request tại server, TCP ổn, không có response:** điều tra application log, phụ thuộc và deadline server.
-- **Proxy gửi SYN nhưng server không nhận, capture đáng tin:** tiếp tục kiểm tra firewall/NAT/route trên đoạn proxy–server.
-- **Server gửi response, proxy không nhận:** kiểm tra đường về, firewall state, routing, TCP retransmission.
-- **Proxy nhận response nhưng client không nhận:** kiểm tra downstream leg, proxy buffering và client network.
-- **Không có upstream request nhưng proxy ghi WAF deny/cache hit:** xử lý chính sách WAF hoặc cache; không mặc định quy lỗi cho backend.
+- **Request at server, healthy TCP, no response:** investigate server app logs, dependencies, and deadlines.
+- **Proxy sends SYN, server never receives it, reliable captures:** inspect firewall/NAT/routing on proxy–server leg.
+- **Server sends response, proxy misses it:** check return path, firewall state, routing, TCP retransmissions.
+- **Proxy receives response, client misses it:** check downstream leg, proxy buffering, and client network.
+- **No upstream request, proxy logs WAF deny/cache hit:** address WAF policy or cache rather than blaming backend.
 
-Hãy ghi kết luận như một mệnh đề **có bằng chứng và giới hạn**, ví dụ: "Trong cửa sổ 14:03:00–14:03:45 UTC, server PCAP xác nhận request bytes từ proxy đã được ACK, nhưng không quan sát thấy response bytes trước khi proxy ghi upstream timeout; không ghi nhận capture drop tại hai điểm. Cần kiểm tra xử lý ứng dụng để xác định nguyên nhân chậm." Điều này chính xác hơn khẳng định "mạng chắc chắn không lỗi".
+Phrase conclusions as **evidenced, bounded statements**, e.g.: "During 14:03:00–14:03:45 UTC, the server PCAP confirmed request bytes from the proxy were ACKed, yet zero response bytes appeared before the proxy logged upstream timeout; zero capture drops occurred at both points. Inspect application processing to determine the cause of delay." This is far more accurate than declaring "the network is definitely error-free."
 
-## 15. Checklist áp dụng trong vận hành
+## 15. Operational Application Checklist
 
-- [ ] Đã phân biệt reverse proxy L7, L4 load balancer, CDN/WAF và các điểm NAT/TLS termination.
-- [ ] Đã vẽ rõ **client → proxy ingress → proxy egress → server** cùng IP, port và interface tại mỗi điểm.
-- [ ] Đã xác định câu hỏi ở mức packet mà log/metric/flow chưa trả lời đủ.
-- [ ] Capture đúng thời gian, cả hai chiều nếu cần và đúng giao thức (TCP, UDP/QUIC, DNS, ICMP).
-- [ ] Có giới hạn phạm vi, snaplen, dung lượng, quyền truy cập và retention.
-- [ ] Đã kiểm tra packet drop, offloading, SPAN/mirror, clock skew và container/network namespace.
-- [ ] Đã đối chiếu 5-tuple riêng từng leg với access log, NAT/session log, correlation ID, upstream attempts và trace.
-- [ ] Phân biệt bằng chứng quan sát được với giả thuyết; không suy diễn từ một tệp thiếu packet.
-- [ ] Đã ghi nhận thời gian, filter, vị trí, kết quả kiểm chứng và giới hạn của kết luận.
+- [ ] Distinguished L7 reverse proxies, L4 load balancers, CDN/WAFs, and NAT/TLS termination points.
+- [ ] Diagrammed **client → proxy ingress → proxy egress → server** with IP, port, and interface at every point.
+- [ ] Defined a packet-level question that logs/metrics/flows cannot fully answer.
+- [ ] Captured at the right time, both directions if needed, and right protocols (TCP, UDP/QUIC, DNS, ICMP).
+- [ ] Enforced bounds on scope, snaplen, size, access permissions, and retention.
+- [ ] Checked packet drops, offloads, SPAN/mirrors, clock skew, and container/network namespaces.
+- [ ] Correlated per-leg 5-tuples with access logs, NAT/session logs, correlation IDs, upstream attempts, and traces.
+- [ ] Separated observed evidence from hypotheses; avoided inferring from incomplete files.
+- [ ] Recorded timestamps, filters, locations, verification results, and conclusion limitations.
 
-**Điểm cốt lõi:** capture ở client cho biết những gì client gửi và nhận; capture ở proxy kết nối hai góc nhìn nhưng thường gồm **hai phiên mạng khác nhau**; capture ở server cho biết điều backend thật sự nhận và phát ra ở mức packet. Khi so sánh đủ ba điểm, phối hợp timestamp, log proxy, NAT mapping và correlation ID, kỹ sư có thể thu hẹp đoạn xảy ra sự cố và xác minh tác động của firewall, WAF, VPN hay kiến trúc mạng mà không nhầm lẫn tín hiệu packet với kết quả xử lý ứng dụng.
+**Core takeaway:** client captures show what the client sent and received; proxy captures bridge both sides yet normally span **two distinct network sessions**; server captures show what the backend actually received and emitted at the packet level. Comparing all three points alongside timestamps, proxy logs, NAT mappings, and correlation IDs lets engineers isolate the failing segment and verify firewall, WAF, VPN, or architectural effects without mistaking packet signals for application execution results.

@@ -1,106 +1,106 @@
-# Permission owner: Người chịu trách nhiệm đối với quyền truy cập
+# Permission owner: The person accountable for access permissions
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **permission owner** là ai, trách nhiệm của họ và vì sao “sở hữu quyền” không đồng nghĩa “có quyền sử dụng tài nguyên”.
-2. Phân biệt permission owner với **resource/data owner**, role owner, policy owner, tenant administrator, người phê duyệt và đơn vị vận hành hệ thống IAM.
-3. Xây dựng danh mục permission có owner rõ ràng, phạm vi theo **subject, action, resource, context**, mức rủi ro và vòng đời.
-4. Thiết kế quy trình đề xuất, cấp, sửa, thu hồi và rà soát quyền có **phân tách trách nhiệm**, kiểm soát đặc quyền và lưu dấu vết.
-5. Kiểm tra quyền tại server bằng RBAC, ABAC, ACL và tenant scope mà không nhầm việc phê duyệt quản trị với quyết định authorization thời gian chạy.
-6. Định nghĩa cách chuyển giao owner, xử lý quyền không còn người chịu trách nhiệm, trường hợp khẩn cấp và kiểm thử governance.
+1. Explain who a **permission owner** is, their responsibilities, and why "owning a permission" does not mean "having permission to use the resource."
+2. Distinguish a permission owner from a **resource/data owner**, role owner, policy owner, tenant administrator, approver, and IAM operations team.
+3. Build a permission catalog with clear owners, scopes across **subject, action, resource, context**, risk levels, and lifecycles.
+4. Design processes to request, grant, modify, revoke, and review permissions with **separation of duties**, privilege controls, and audit trails.
+5. Enforce permissions on the server using RBAC, ABAC, ACL, and tenant scope without confusing administrative approval with runtime authorization decisions.
+6. Define owner handoffs, handling of ownerless permissions, emergency scenarios, and governance testing.
 
-## 1. Permission owner là gì?
+## 1. What is a permission owner?
 
-Trong module `SECURITY_AUTHORIZATION_FUNDAMENTALS`, authentication xác minh **chủ thể là ai**; authorization kiểm tra chủ thể (`subject`) có thể thực hiện hành động (`action`) trên tài nguyên (`resource`) trong ngữ cảnh (`context`) nào. Ví dụ một người dùng đã đăng nhập vẫn không được phép đọc hóa đơn của tenant khác nếu thiếu grant, ACL hoặc điều kiện ABAC phù hợp.
+In the `SECURITY_AUTHORIZATION_FUNDAMENTALS` module, authentication verifies **who the subject is**; authorization checks which actions (`action`) a subject (`subject`) can perform on which resources (`resource`) in which context (`context`). For example, an authenticated user is still forbidden from reading invoices of another tenant if appropriate grants, ACLs, or ABAC conditions are missing.
 
-**Permission owner** là **người hoặc vai trò chịu trách nhiệm về ý nghĩa nghiệp vụ, mức nhạy cảm, phạm vi cấp và vòng đời của một quyền** trong mô hình quản trị truy cập. Owner cần bảo đảm rằng quyền có định nghĩa rõ ràng, được cấp cho đúng đối tượng theo quy trình, được rà soát, thu hồi khi không còn cần và không âm thầm mở rộng.
+A **permission owner** is **the individual or role accountable for the business meaning, sensitivity level, grant scope, and lifecycle of a permission** in an access governance model. The owner must ensure the permission has a clear definition, is granted to the right principals through proper processes, is reviewed, is revoked when no longer needed, and does not silently expand.
 
-Ví dụ:
+Example:
 
-- Permission: `invoice.export` — cho phép xuất dữ liệu hóa đơn trong một tenant theo điều kiện quy định.
-- Permission owner: người phụ trách nghiệp vụ Billing, hiểu ai có nhu cầu xuất hóa đơn và dữ liệu nào nhạy cảm.
-- Technical owner: nhóm xây dựng Billing API và thực thi PEP/PDP.
-- Data/resource owner: người chịu trách nhiệm đối với bộ dữ liệu hóa đơn hoặc tài nguyên cụ thể.
-- IAM/platform: nhóm vận hành cấp/thu hồi grant, giữ tính toàn vẹn của danh mục và audit.
+- Permission: `invoice.export` — allows exporting invoice data within a tenant under defined conditions.
+- Permission owner: Billing business lead who understands who needs to export invoices and which data is sensitive.
+- Technical owner: Team building the Billing API and enforcing PEP/PDP.
+- Data/resource owner: Person accountable for the invoice dataset or specific resource.
+- IAM/platform: Team operating grant/revocation mechanics, maintaining catalog integrity, and auditing.
 
-**Một permission owner không tự động được `invoice.export`**, không tự động được xem mọi hóa đơn và không được bỏ qua kiểm tra tenant/resource. Trách nhiệm quản trị **khác với quyền truy cập ở runtime**.
+**A permission owner does not automatically get `invoice.export`**, does not automatically get to view all invoices, and cannot bypass tenant/resource checks. Governance accountability **differs from runtime access rights**.
 
-### Vì sao cần một người chịu trách nhiệm?
+### Why is an accountable owner needed?
 
-Khi tổ chức có hàng trăm role, hàng nghìn permission và nhiều tenant, quyền “vô chủ” có thể dẫn tới:
+When an organization has hundreds of roles, thousands of permissions, and multiple tenants, "ownerless" permissions can lead to:
 
-- Không ai quyết định một permission mới có thực sự cần thiết không.
-- Các role kế thừa quyền rất rộng nhưng không có người xét lại.
-- Grant cấp tạm không được thu hồi vì không có ai theo dõi hạn sử dụng.
-- Người vận hành IAM cấp quyền dựa vào yêu cầu “tôi cần admin” nhưng không có người xác nhận mục đích nghiệp vụ.
-- Một thay đổi policy mở quyền xuất dữ liệu của tenant khác mà không được review ý nghĩa.
-- Sau khi người tạo permission rời nhóm, không ai nhận trách nhiệm giải quyết lỗi hoặc chứng nhận lại quyền.
+- No one deciding whether a new permission is actually needed.
+- Roles inheriting overly broad permissions with no one reviewing them.
+- Temporary grants never being revoked because no one tracks expiration.
+- IAM operators granting permissions based on "I need admin" requests without anyone verifying business need.
+- A policy change opening data export across another tenant without business-meaning review.
+- No one taking responsibility for fixing errors or recertifying permissions after the permission's creator leaves the team.
 
-Permission ownership giúp đặt trách nhiệm ở đúng nơi, nhưng **không thay thế policy, enforcement hay audit**. Owner ký duyệt một yêu cầu không làm cho mọi request sau đó tự động hợp lệ: PEP vẫn phải kiểm tra subject, action, resource và context theo quyền hiện hành.
+Permission ownership places accountability in the right hands, but **does not replace policies, enforcement, or auditing**. An owner signing off on a request does not make all subsequent requests automatically valid: the PEP must still check subject, action, resource, and context against active entitlements.
 
-## 2. Phân biệt các loại owner và người phê duyệt
+## 2. Distinguishing types of owners and approvers
 
-Từ “owner” có nhiều nghĩa dễ gây nhầm. Trong governance, phải định nghĩa chính xác mỗi vai trò:
+The word "owner" carries multiple meanings that are easily confused. In governance, each role must be defined precisely:
 
-| Vai trò | Chịu trách nhiệm chính | Không nên tự suy ra |
+| Role | Primary responsibility | Must not be inferred |
 |---|---|---|
-| **Permission owner** | Định nghĩa ý nghĩa, mục đích, phạm vi, rủi ro và vòng đời permission | Có quyền thực thi permission đó |
-| **Role owner** | Quản lý tập permission gộp trong role và đối tượng nên nhận role | Được toàn quyền sửa mọi permission thuộc role |
-| **Policy owner** | Chịu trách nhiệm quy tắc/phiên bản policy và tác động khi thay đổi | Có quyền triển khai không cần phê duyệt hoặc vượt guardrail |
-| **Resource owner** | Chịu trách nhiệm một object/tài nguyên cụ thể và các quyền chia sẻ được ủy quyền | Được phép cấp mọi role cấp tenant |
-| **Data owner** | Chịu trách nhiệm phân loại, sử dụng và bảo vệ tập dữ liệu | Mặc nhiên có quyền đọc toàn bộ dữ liệu nhạy cảm |
-| **Tenant administrator** | Quản lý quyền trong tenant theo scope được cấp | Được tác động tenant khác hoặc thay policy toàn cục |
-| **Grant approver** | Xem xét yêu cầu cấp quyền cụ thể theo tiêu chí được ủy quyền | Được tự cấp quyền cho mình nếu policy cấm |
-| **IAM operator** | Thực hiện cấp/thu hồi kỹ thuật, duy trì dữ liệu grant và audit | Có thẩm quyền tự quyết mọi nhu cầu nghiệp vụ |
-| **Security reviewer** | Đánh giá rủi ro, kiểm soát đặc quyền, separation of duties | Thay thế trách nhiệm nghiệp vụ của owner |
-| **Application/technical owner** | Bảo đảm API, PDP/PEP, cache và policy được thực thi đúng | Tự mở rộng quyền mà không review nghiệp vụ |
+| **Permission owner** | Define meaning, purpose, scope, risk, and lifecycle of a permission | Holds permission to execute that action |
+| **Role owner** | Manage the permission bundle in a role and who should receive it | Full authority to alter any permission inside the role |
+| **Policy owner** | Accountable for policy rules/versions and change impact | Right to deploy without approval or bypass guardrails |
+| **Resource owner** | Accountable for a specific object/resource and delegated sharing rights | Permitted to grant arbitrary tenant-level roles |
+| **Data owner** | Accountable for classification, usage, and protection of a dataset | Inherently allowed to read all sensitive data |
+| **Tenant administrator** | Manage permissions within a tenant under assigned scope | Permitted to affect other tenants or alter global policies |
+| **Grant approver** | Review specific grant requests under delegated criteria | Permitted to self-grant when policy prohibits |
+| **IAM operator** | Execute technical grant/revocation and maintain grant data and audit | Authority to unilaterally decide business needs |
+| **Security reviewer** | Assess risk, privilege controls, and separation of duties | Replaces the owner's business accountability |
+| **Application/technical owner** | Ensure APIs, PDP/PEP, caches, and policies enforce accurately | Unilaterally expand permissions without business review |
 
-Một người có thể đảm nhiệm nhiều vai trò ở tổ chức nhỏ **nếu chính sách cho phép**, nhưng các thao tác nhạy cảm có thể cần phê duyệt độc lập. Quan trọng hơn chức danh là **quyền quyết định nào đã được giao, ở phạm vi nào và bằng chứng ủy quyền nằm ở đâu**.
+One person may hold multiple roles in a small organization **if policy permits**, though sensitive operations may require independent approval. More important than job titles is **which decision authority was delegated, in what scope, and where authorization evidence resides**.
 
-### Hai khái niệm phải tách bạch
+### Two concepts to keep separate
 
-**Permission ownership (quản trị):** “Ai chịu trách nhiệm quyết định điều kiện và quy trình cấp quyền `invoice.export`?”
+**Permission ownership (governance):** "Who is accountable for defining the conditions and approval workflow for granting `invoice.export`?"
 
-**Resource ownership (thuộc tính phân quyền):** “Ai là owner của hóa đơn `invoice-42` và ownership có tạo ra quyền `invoice.read` theo policy hiện hành hay không?”
+**Resource ownership (authorization attribute):** "Who owns invoice `invoice-42`, and does ownership grant `invoice.read` under current policy?"
 
-Trong ABAC, `resource.owner_id == subject.id` có thể là điều kiện ALLOW. Điều này **không** nói rằng `subject.id` là **permission owner** của `invoice.read`. Trong cùng hệ thống, permission owner có thể thuộc đội Billing trong khi owner của từng hóa đơn là người dùng khác nhau.
+In ABAC, `resource.owner_id == subject.id` may be an ALLOW condition. This does **not** mean `subject.id` is the **permission owner** of `invoice.read`. Within the same system, the permission owner may sit on the Billing team while individual invoice owners are different users.
 
-## 3. Xác định permission theo hành động và phạm vi
+## 3. Defining permissions by action and scope
 
-Một permission chỉ có tên như `admin` hoặc `manage_all` rất khó review. Để phân quyền hiệu quả, cần đặc tả:
+A permission named simply `admin` or `manage_all` is very difficult to review. For effective authorization, specify:
 
 - **Action:** `invoice.read`, `invoice.export`, `document.share`, `tenant.role.assign`, `policy.publish`.
-- **Resource type:** hóa đơn, tài liệu, membership, grant, policy bundle, tenant.
-- **Scope:** global, organization, tenant, project, object; có quyền trực tiếp hay phải xét điều kiện?
-- **Subject eligibility:** người dùng, nhóm/role, service account hoặc workflow nào có thể được xem xét cấp?
-- **Context:** trạng thái resource, giờ, classification, approval, thời hạn grant, session risk và môi trường.
-- **Sensitivity:** đọc dữ liệu phổ thông, xuất dữ liệu hàng loạt, cấp quyền quản trị, thay đổi policy, hành động không thể đảo ngược.
-- **Dependencies:** policy global DENY, ACL/ABAC, approval, điều kiện chủ thể và nghĩa vụ audit.
+- **Resource type:** invoice, document, membership, grant, policy bundle, tenant.
+- **Scope:** global, organization, tenant, project, object; direct permission or conditional?
+- **Subject eligibility:** which users, groups/roles, service accounts, or workflows may be considered for granting?
+- **Context:** resource state, time, classification, approval, grant duration, session risk, and environment.
+- **Sensitivity:** reading standard data, bulk exporting data, granting admin roles, modifying policies, irreversible actions.
+- **Dependencies:** global DENY policies, ACL/ABAC, approval, subject conditions, and audit obligations.
 
-Ví dụ:
+Example:
 
-| Permission ID | Resource/action | Scope | Mức nhạy cảm | Owner nghiệp vụ |
+| Permission ID | Resource/action | Scope | Sensitivity level | Business owner |
 |---|---|---|---|---|
-| `invoice.read` | Đọc nội dung hóa đơn | Cùng tenant và đối tượng được cấp | Trung bình/cao tùy dữ liệu | Billing |
-| `invoice.export` | Xuất dữ liệu hóa đơn | Cùng tenant, hạn chế classification | Cao | Billing + Data owner liên quan |
-| `document.share` | Gán ACL trên tài liệu | Đúng object, target và quyền ủy quyền | Cao | Collaboration |
-| `tenant.role.assign` | Gán role trong tenant | Tenant và target role được ủy quyền | Rất cao | IAM/tenant governance |
-| `policy.publish` | Kích hoạt policy version | Policy/environment được phê duyệt | Rất cao | Security policy governance |
+| `invoice.read` | Read invoice contents | Same tenant and granted objects | Medium/high depending on data | Billing |
+| `invoice.export` | Export invoice data | Same tenant, classification restricted | High | Billing + relevant Data owner |
+| `document.share` | Assign ACL on document | Exact object, target, and delegated authority | High | Collaboration |
+| `tenant.role.assign` | Assign role in tenant | Delegated tenant and target roles | Very high | IAM/tenant governance |
+| `policy.publish` | Activate policy version | Approved policy/environment | Very high | Security policy governance |
 
-Phân loại “trung bình/cao/rất cao” là **ví dụ**, phải theo risk framework của tổ chức. Một quyền đọc cũng có thể rất nhạy cảm khi dữ liệu là thông tin sức khỏe hoặc bí mật thương mại.
+Classifications such as "medium/high/very high" are **examples** and must follow the organization's risk framework. Even a read permission can be highly sensitive when the data involves health records or trade secrets.
 
-## 4. Permission catalog: danh mục có owner và metadata
+## 4. Permission catalog: A registry with owners and metadata
 
-Để tránh phân quyền theo truyền miệng, nên có **permission catalog** quản lý bằng quy trình có kiểm soát. Catalog không nhất thiết là một database riêng; có thể là policy-as-code, registry IAM hoặc hệ thống quản trị với metadata truy vết được.
+To avoid tribal-knowledge authorization, maintain a **permission catalog** managed via controlled workflows. A catalog need not be a separate database; it can be policy-as-code, an IAM registry, or a governance system with traceable metadata.
 
-Ví dụ manifest **minh họa**, không phải schema chuẩn của sản phẩm nào:
+**Illustrative** manifest example, not a schema tied to a specific product:
 
 ```yaml
 permission_id: billing.invoice.export
 display_name: Export invoices
-description: "Xuất hóa đơn được phép trong tenant hiện hành"
+description: "Export permitted invoices in the current tenant"
 action: invoice.export
 resource_type: invoice
 scope: tenant_and_object
@@ -132,166 +132,166 @@ lifecycle:
   schema_revision: 3
 ```
 
-Metadata của owner nên là **định danh ổn định của vai trò/nhóm**, có thể ánh xạ tới người đang chịu trách nhiệm qua hệ thống nhân sự/IAM. Không hardcode một email cá nhân vào hàng nghìn policy rồi để quyền vô chủ khi người đó chuyển nhóm. Việc chuyển từ owner role tới người thực tế vẫn phải có bằng chứng.
+Owner metadata should reference **stable role/group identifiers** mappable to currently accountable individuals via HR/IAM systems. Never hardcode a personal email across thousands of policies and leave permissions orphaned when that person transfers teams. Resolving from an owner role to a real person must still leave evidence.
 
-### Các trường tối thiểu nên quản lý
+### Minimum fields to govern
 
-| Trường | Tại sao quan trọng |
+| Field | Why it matters |
 |---|---|
-| `permission_id` và version | Không đổi nghĩa permission âm thầm khi hệ thống đang dùng |
-| Mô tả action/resource/scope | Cho reviewer hiểu năng lực thực sự |
-| Business owner và technical owner | Xác định người chịu trách nhiệm nghiệp vụ và triển khai |
-| Data owner / approver mapping | Đúng thẩm quyền với dữ liệu nhạy cảm |
-| Risk/sensitivity | Xác định luồng phê duyệt, thời hạn, chu kỳ review |
-| Eligibility/SoD rules | Ngăn cấp quyền cho principal không phù hợp hoặc xung đột nhiệm vụ |
-| Grant TTL và revocation requirements | Giảm quyền tồn tại quá nhu cầu |
-| PEP/policy references | Biết endpoint, worker nào phải kiểm quyền |
-| Audit/test evidence | Chứng minh kiểm soát thực thi chứ không chỉ tồn tại trên giấy |
-| Lifecycle status và next review | Phát hiện permission deprecated, orphan, quá hạn |
+| `permission_id` and version | Prevent silent changes to permission meaning while in use |
+| Description of action/resource/scope | Help reviewers understand actual capabilities |
+| Business owner and technical owner | Identify business and implementation accountability |
+| Data owner / approver mapping | Ensure proper authority over sensitive data |
+| Risk/sensitivity | Determine approval workflow, TTL, and review cycle |
+| Eligibility/SoD rules | Prevent granting to ineligible principals or conflicting duties |
+| Grant TTL and revocation requirements | Reduce permissions lingering beyond need |
+| PEP/policy references | Know which endpoints and workers must enforce checks |
+| Audit/test evidence | Prove controls are enforced rather than existing only on paper |
+| Lifecycle status and next review | Detect deprecated, orphaned, or overdue permissions |
 
-Catalog phải có **source of truth**, quyền sửa và log thay đổi. Một thay đổi owner hay scope rủi ro không được coi chỉ là chỉnh tài liệu: nó có thể đổi người có quyền phê duyệt và do đó làm đổi **đường cấp quyền**.
+The catalog must have a **source of truth**, edit permissions, and change logs. Changing an owner or risk scope must not be treated as mere documentation editing: it can change who is authorized to approve and thereby alter **the privilege-granting path**.
 
-### Chủ sở hữu permission không nhất thiết là người duyệt từng grant
+### Permission owner is not necessarily the per-grant approver
 
-Owner thường chịu trách nhiệm **định nghĩa ai đủ điều kiện và ai được phép phê duyệt**. Trong tổ chức lớn, việc duyệt từng grant có thể được ủy quyền cho quản lý trực tiếp, data owner, tenant admin hoặc workflow tự động thỏa quy tắc. Phải ghi rõ:
+The owner is typically accountable for **defining who is eligible and who may approve**. In large organizations, approving individual grants may be delegated to direct managers, data owners, tenant admins, or automated workflows satisfying rules. Explicitly record:
 
-- Loại grant nào cần người duyệt nào và có cần hai lớp phê duyệt không.
-- Phạm vi ủy quyền của người duyệt (tenant, resource, role, mức rủi ro).
-- Tình huống bắt buộc owner tham gia và tình huống có thể ủy quyền.
-- Quy trình xử lý khi approver vắng mặt hoặc owner chưa được xác nhận.
+- Which grant types require which approvers and whether two-tier approval is required.
+- The approver's scope of delegation (tenant, resource, role, risk level).
+- Scenarios requiring owner involvement vs. scenarios eligible for delegation.
+- Escalation/handling procedures when an approver is absent or the owner is unconfirmed.
 
-**Không** áp dụng một quy tắc “chỉ permission owner được cấp quyền” cho mọi mô hình. Ngược lại, không được bỏ qua owner và data owner trong những thay đổi nhạy cảm nếu policy bắt buộc họ phê duyệt.
+**Do not** enforce a blanket "only the permission owner may grant permissions" rule across every model. Conversely, do not bypass owners and data owners on sensitive changes where policy mandates their approval.
 
-## 5. Ma trận RACI và phân tách trách nhiệm
+## 5. RACI matrix and separation of duties
 
-**RACI** giúp làm rõ ai **thực hiện (Responsible)**, ai **chịu trách nhiệm cuối (Accountable)**, ai được **tham vấn (Consulted)** và ai cần được **thông báo (Informed)**. Bảng sau là mẫu điều chỉnh theo tổ chức, **không phải chuẩn bắt buộc**:
+**RACI** clarifies who is **Responsible**, **Accountable**, **Consulted**, and **Informed**. The table below is an organizational template, **not a mandatory standard**:
 
-| Hoạt động | Permission owner | IAM/Platform | Security | Data/tenant owner | Application owner |
+| Activity | Permission owner | IAM/Platform | Security | Data/tenant owner | Application owner |
 |---|---|---|---|---|---|
-| Định nghĩa ý nghĩa permission | A/R | C | C | C | C |
-| Thiết lập policy và PEP | A/C | C | C | C | R |
-| Đặt mức rủi ro và SoD | A | C | R/C | C | I |
-| Duyệt grant thường theo scope | A hoặc C tùy ủy quyền | R thực thi | I | R/A nếu được chỉ định | I |
-| Duyệt grant đặc quyền | A/C | R thực thi | C hoặc approver độc lập | C/A theo chính sách | I |
-| Revoke/hết hạn tự động | A về quy tắc | R vận hành | C | I | I |
-| Rà soát định kỳ/recertification | A | R lập bằng chứng | C | R/C | C |
-| Xử lý lỗi enforcement | C | C | C | I | A/R |
-| Owner handover/deprecation | A cho bàn giao | R cập nhật registry | C | C | C |
+| Define permission semantics | A/R | C | C | C | C |
+| Configure policy and PEP | A/C | C | C | C | R |
+| Set risk level and SoD | A | C | R/C | C | I |
+| Approve routine grants within scope | A or C per delegation | R execution | I | R/A if designated | I |
+| Approve privileged grants | A/C | R execution | C or independent approver | C/A per policy | I |
+| Auto-revoke / expire | A for rules | R operation | C | I | I |
+| Periodic review / recertification | A | R prepare evidence | C | R/C | C |
+| Handle enforcement failures | C | C | C | I | A/R |
+| Owner handover / deprecation | A for handoff | R update registry | C | C | C |
 
-Một hoạt động nên có chủ thể **accountable được xác định**, dù quy trình approval có thể cần nhiều chữ ký. RACI không thay thế policy runtime hay chứng minh grant hợp lệ: quyền quyết định của người duyệt phải được kiểm tại thời điểm phê duyệt và thực thi.
+Each activity should have a **defined accountable party**, even if the approval workflow requires multiple signatures. RACI does not replace runtime policy or prove a grant is valid: an approver's decision authority must be checked at approval and execution time.
 
 ### Separation of duties (SoD)
 
-**Phân tách trách nhiệm** là kiểm soát tránh một principal tự hoàn tất toàn bộ chuỗi nhạy cảm mà không có kiểm tra độc lập, ví dụ:
+**Separation of duties** prevents a single principal from completing an entire sensitive chain without independent verification, for example:
 
 ```text
-Requester tạo yêu cầu cấp role admin
-  -> Approver độc lập kiểm lý do và scope
-  -> IAM service xác nhận policy, cấp grant
-  -> PEP/API kiểm quyền hiện hành khi admin thực hiện action
-  -> Audit + review sau cấp
+Requester submits request for admin role
+  -> Independent approver checks justification and scope
+  -> IAM service validates policy and commits grant
+  -> PEP/API checks active permissions when admin executes action
+  -> Audit + post-grant review
 ```
 
-Nếu owner chính là người yêu cầu quyền cho mình, quy trình không được tự coi việc họ là owner là đủ để phê duyệt. SoD có thể áp dụng bằng **tài khoản/role độc lập**, không chỉ hai lần bấm nút trên cùng tài khoản.
+If the owner is requesting the permission for themselves, the workflow must not treat their owner status as sufficient for approval. SoD may need to apply across **distinct human identities/roles**, not just two clicks on the same account.
 
-Một số hệ thống có quy tắc **toxic permission combinations**, ví dụ cùng principal vừa được `payment.create` vừa `payment.approve` hoặc `user.role.assign` kết hợp `policy.publish` ngoài thẩm quyền. Owner cần phối hợp với Security/Compliance để định nghĩa cách phát hiện và xử lý xung đột, kể cả quyền suy ra qua role kế thừa, nhóm hoặc grant trực tiếp.
+Some systems enforce rules against **toxic permission combinations**—for instance, one principal holding both `payment.create` and `payment.approve`, or `user.role.assign` combined with `policy.publish` outside authority. Owners must work with Security/Compliance to define how conflicts are detected and handled, including permissions derived via inherited roles, groups, or direct grants.
 
-## 6. Luồng cấp quyền có owner và approval
+## 6. Owner- and approval-backed grant flow
 
 ```mermaid
 flowchart TD
-  A["Người dùng yêu cầu permission + resource + tenant + lý do"] --> B["Kiểm permission catalog: owner, eligibility, risk"]
-  B --> C{"Permission active và scope hợp lệ?"}
-  C -->|Không| X["Từ chối / yêu cầu làm rõ"]
-  C -->|Có| D["Kiểm SoD và grant hiện có"]
-  D --> E["Routing tới approver được ủy quyền"]
-  E --> F{"Approval hợp lệ, chưa hết hạn?"}
-  F -->|Không| X
-  F -->|Có| G["IAM thực thi grant đúng scope/TTL"]
+  A["User requests permission + resource + tenant + justification"] --> B["Check permission catalog: owner, eligibility, risk"]
+  B --> C{"Permission active and scope valid?"}
+  C -->|No| X["Reject / request clarification"]
+  C -->|Yes| D["Check SoD and existing grants"]
+  D --> E["Route to authorized approver"]
+  E --> F{"Approval valid and not expired?"}
+  F -->|No| X
+  F -->|Yes| G["IAM commits grant with exact scope/TTL"]
   G --> H["Audit + permission version + invalidate cache"]
-  H --> I["PEP kiểm tra quyền tại server khi sử dụng"]
+  H --> I["Server PEP enforces permissions on use"]
 ```
 
-Một grant request nên chứa:
+A grant request should contain:
 
-- **Principal mục tiêu**: user, group hoặc service account có định danh xác minh được.
-- **Permission cụ thể**: ID và version/semantics, không chỉ “cho full access”.
-- **Resource/tenant scope**: tổ chức, project, object hoặc hành động cụ thể.
-- **Mục đích nghiệp vụ**: ticket, nhiệm vụ, thời gian cần thiết.
-- **Thời hạn**: `valid_from`, `valid_until` hoặc cơ chế đánh giá lại khi sự kiện xảy ra.
-- **Nguồn yêu cầu và người duyệt**: liên kết tới owner/approver mapping có hiệu lực.
-- **Điều kiện bổ sung**: classification, SoD, MFA/step-up nếu policy yêu cầu, phê duyệt data owner.
+- **Target principal**: user, group, or service account with a verifiable identifier.
+- **Specific permission**: ID and version/semantics, not merely "give full access."
+- **Resource/tenant scope**: specific organization, project, object, or actions.
+- **Business purpose**: ticket, task, and required duration.
+- **Duration**: `valid_from`, `valid_until`, or event-driven re-evaluation mechanism.
+- **Request source and approvers**: linked to active owner/approver mappings.
+- **Additional conditions**: classification, SoD, MFA/step-up if policy requires, data owner approval.
 
-Approval phải **gắn với nội dung được duyệt**. Nếu sau khi được duyệt một yêu cầu `invoice.read` bị sửa thành `invoice.export` hoặc chuyển từ tenant A sang B, approval cũ không còn phù hợp. Cần kiểm tính toàn vẹn của approval intent tại lúc commit.
+Approval must **bind to the approved content**. If a request for `invoice.read` is modified after approval to `invoice.export` or switched from tenant A to B, the old approval is invalid. Integrity of the approval intent must be verified at commit time.
 
-### Từ approve tới cấp quyền không phải một bước “ghi tùy ý”
+### From approve to commit is not an arbitrary write
 
-Giả sử hệ thống cấp grant từ một ticket đã duyệt. Ở lúc commit, IAM phải xác minh **lại**:
+Suppose the system commits grants from an approved ticket. At commit time, IAM must **re-verify**:
 
-1. Yêu cầu đúng permission/version đã duyệt.
-2. Approver vẫn có thẩm quyền trong scope liên quan và approval chưa bị thu hồi.
-3. Target còn đủ điều kiện: active membership, quan hệ với tenant và điều kiện SoD.
-4. Grant có TTL, giới hạn resource và được ghi atomically/idempotently.
-5. Có audit phản ánh ai duyệt, dịch vụ nào thực thi và trạng thái grant cuối.
+1. The request matches the exact approved permission/version.
+2. The approver still holds authority in the relevant scope and the approval has not been revoked.
+3. The target remains eligible: active membership, tenant relationship, and SoD conditions.
+4. The grant includes TTL, resource limits, and is written atomically/idempotently.
+5. Audit records who approved, which service executed, and the final grant state.
 
-Không coi một chuỗi `approved=true` do client gửi là bằng chứng; approval phải đến từ hệ thống có thẩm quyền và được xác minh bằng quy trình hoặc chữ ký phù hợp.
+Never accept a client-sent `approved=true` string as evidence; approvals must come from an authoritative system and be verified via appropriate workflows or signatures.
 
-## 7. Vòng đời permission: từ tạo mới đến loại bỏ
+## 7. Permission lifecycle: From creation to retirement
 
-Owner không chỉ tham gia khi cấp grant. Một permission cần được quản trị xuyên vòng đời:
+The owner is involved beyond initial granting. A permission must be governed across its entire lifecycle:
 
-| Trạng thái | Ý nghĩa | Trách nhiệm của owner |
+| State | Meaning | Owner responsibility |
 |---|---|---|
-| **Proposed** | Quyền mới được đề xuất nhưng chưa triển khai | Xác nhận nhu cầu, phạm vi, rủi ro và tác động |
-| **Reviewed** | Ý nghĩa và policy được xem xét | Thống nhất eligibility, SoD, approver, thời hạn và PEP |
-| **Active** | Permission có thể được cấp và thực thi theo policy | Theo dõi sử dụng, grant phát sinh, trường hợp ngoại lệ |
-| **Restricted** | Tạm hạn chế cấp mới hoặc dùng do rủi ro | Chỉ rõ action nào bị khóa, điều kiện phục hồi |
-| **Deprecated** | Không cấp mới, chuẩn bị thay thế | Xác định các role/grant/consumer còn phụ thuộc |
-| **Retired** | Không còn sử dụng hoặc cấp mới | Xác nhận PEP, role, dữ liệu grant, audit và migration phù hợp |
+| **Proposed** | New permission proposed but not deployed | Confirm business need, scope, risk, and impact |
+| **Reviewed** | Meaning and policy reviewed | Agree on eligibility, SoD, approvers, TTL, and PEP |
+| **Active** | Permission may be granted and enforced per policy | Monitor usage, new grants, and exceptions |
+| **Restricted** | Temporarily restricted from new grants or usage due to risk | Specify locked actions and restoration conditions |
+| **Deprecated** | No new grants; preparing for replacement | Identify remaining dependent roles/grants/consumers |
+| **Retired** | No longer used or granted | Confirm PEP, roles, grant data, audit, and migration |
 
-**Không tự coi một permission đã "deprecated" là mọi grant cũ lập tức bị thu hồi.** Cần kế hoạch migration, phân tích tác động, thời điểm hiệu lực và cách chặn ở PDP/PEP. Ngược lại, không được để permission không còn owner tiếp tục cấp đặc quyền vô thời hạn.
+**Do not assume marking a permission "deprecated" immediately revokes all existing grants.** You need a migration plan, impact analysis, effective dates, and PDP/PEP blocking. Conversely, do not allow an ownerless permission to continue granting privileges indefinitely.
 
-### 7.1. Tạo permission mới
+### 7.1. Creating a new permission
 
-Ví dụ nhóm Billing muốn thêm `invoice.bulkExport`. Trước khi phát hành:
+For example, the Billing team wants to add `invoice.bulkExport`. Before release:
 
-1. Owner nêu business case: ai cần xuất hàng loạt, giới hạn dữ liệu, tenant và classification nào.
-2. Data owner và Security đánh giá khả năng lộ dữ liệu, luật nội bộ về dữ liệu nhạy cảm và SoD.
-3. Application owner định nghĩa PEP ở HTTP API, worker, job và đường export; không chỉ ẩn/hiện nút.
-4. IAM xác định role/grant mapping, owner của permission, approval routing và TTL.
-5. Pipeline kiểm thử ALLOW/DENY, BOLA/cross-tenant, missing attributes, deny-overrides và revoked grants.
-6. Phát hành version policy có kiểm soát, audit và theo dõi các grant mới.
+1. The owner states the business case: who needs bulk export, data limits, tenants, and classifications.
+2. Data owner and Security assess data exposure risk, internal policies on sensitive data, and SoD.
+3. Application owner defines PEPs across HTTP APIs, workers, jobs, and export paths—not just showing/hiding a UI button.
+4. IAM defines role/grant mappings, permission owner, approval routing, and TTL.
+5. Pipeline tests ALLOW/DENY, BOLA/cross-tenant, missing attributes, deny-overrides, and revoked grants.
+6. Release the policy version under change control, audit, and monitor new grants.
 
-Permission mới phải có owner trước khi được **cấp lần đầu**. Những rule tạm thời hoặc thử nghiệm cũng cần người chịu trách nhiệm và ngày hết hạn.
+A new permission must have an owner before being **granted for the first time**. Temporary or experimental rules also require an accountable party and an expiration date.
 
-### 7.2. Sửa nghĩa permission
+### 7.2. Changing permission semantics
 
-Thay đổi `invoice.read` từ “đọc hóa đơn được giao” thành “đọc mọi hóa đơn trong tenant” là **mở rộng quyền**, ngay cả khi `permission_id` giữ nguyên. Người đang có grant cũ có thể được hưởng quyền mới mà không hề nộp yêu cầu. Đây là rủi ro **permission semantic drift**.
+Changing `invoice.read` from "read assigned invoices" to "read all invoices in the tenant" is a **privilege expansion**, even if `permission_id` stays the same. Holders of old grants could gain new privileges without submitting a request. This is the risk of **permission semantic drift**.
 
-Khi thay đổi semantics, owner và người duyệt cần so:
+When semantics change, owners and approvers must compare:
 
-- Chủ thể nào đã được cấp quyền trước thay đổi?
-- Tài nguyên/hành động nào mới được ALLOW hoặc DENY?
-- Tenant, object ACL, ABAC và explicit deny có bị ảnh hưởng?
-- Có cần tạo **permission mới với ID khác** thay vì sửa ngữ nghĩa của ID cũ?
-- Có cần tái phê duyệt grants cũ, giảm scope hoặc chặn trong giai đoạn chuyển đổi?
-- Làm cách nào để kiểm phiên bản policy trên mọi replica và cache?
+- Which principals already hold grants prior to the change?
+- Which resources/actions become newly ALLOWed or DENYed?
+- Are tenant boundaries, object ACLs, ABAC, and explicit denies affected?
+- Should a **new permission with a different ID** be created instead of mutating the old ID's semantics?
+- Do existing grants require re-approval, scope reduction, or blocking during transition?
+- How will policy versions be verified across all replicas and caches?
 
-Thay đổi mở rộng đặc quyền nên được review nghiêm ngặt như cấp grant mới. “Chỉ đổi tên hoặc tái cấu trúc” không phải bằng chứng rằng quyết định authorization sẽ giữ nguyên.
+Privilege-expanding changes should be reviewed as rigorously as new grants. "Just renaming or refactoring" is not proof that authorization decisions remain unchanged.
 
-### 7.3. Thu hồi và quyền hết hạn
+### 7.3. Revocation and expired permissions
 
-Các sự kiện thường cần giảm hoặc thu hồi quyền:
+Events that typically require reducing or revoking permissions:
 
-- User nghỉ việc, chuyển nhóm, rời tenant hoặc mất vai trò nghiệp vụ.
-- Dự án kết thúc, ticket đóng, kết thúc hợp đồng hoặc hết hạn yêu cầu.
-- ACL/owner của tài nguyên thay đổi hoặc resource chuyển tenant.
-- Phát hiện grant trái policy, nguy cơ xâm phạm, tài khoản bị khóa.
-- Owner review không còn xác nhận nhu cầu hoặc phát hiện role quá rộng.
+- User leaves the company, transfers teams, leaves a tenant, or loses a business role.
+- Project ends, ticket closes, contract expires, or request expires.
+- Resource ACL/owner changes or resource moves tenants.
+- Policy-violating grant detected, suspected compromise, or locked account.
+- Owner review no longer confirms need or identifies an overly broad role.
 
-**Grant removal** và **token/session revocation** không đồng nghĩa. Một role được gỡ khỏi IAM nhưng JWT còn claim cũ hoặc decision cache vẫn giữ `ALLOW` có thể tạo stale authorization. Owner cần định nghĩa **hiệu lực thu hồi mong muốn**, còn IAM/platform và application owner chịu trách nhiệm cơ chế cập nhật policy, session và cache.
+**Grant removal** and **token/session revocation** are not identical. Removing a role in IAM while a JWT retains old claims or a decision cache still holds `ALLOW` can create stale authorization. The owner must define the **expected revocation effectiveness**, while IAM/platform and application owners are accountable for updating policies, sessions, and caches.
 
-Một mô hình theo dõi:
+A tracking model:
 
 ```text
 grant_id = g-107
@@ -304,140 +304,140 @@ revoke_committed_at = t_commit
 revocation_effective_by = t_effective
 ```
 
-Nếu quyền hết hạn ở `t_exp`, không được tiếp tục dùng cached `ALLOW` sau thời điểm đó chỉ vì cache TTL dài hơn. Nếu hệ thống có mức trễ thu hồi cho phép, nó phải được cam kết và đo theo rủi ro, đặc biệt với quyền quản trị và export dữ liệu.
+If a permission expires at `t_exp`, cached `ALLOW` must not continue past that timestamp simply because the cache TTL is longer. If the system allows a propagation delay window, it must be committed to and measured according to risk, especially for administrative and data-export permissions.
 
-## 8. Rà soát định kỳ và recertification
+## 8. Periodic access reviews and recertification
 
-**Access review/recertification** là quá trình người có thẩm quyền xác nhận các grant đang tồn tại vẫn cần thiết, đúng scope và đúng người. Đây không chỉ là gửi danh sách role cho owner rồi yêu cầu bấm “Approve all”.
+**Access review/recertification** is the process where authorized parties confirm existing grants remain necessary, properly scoped, and assigned to the right principals. It is not merely sending a role list to an owner and asking them to click "Approve all."
 
-### Một review cần dữ liệu gì?
+### What data does a review need?
 
-| Dữ liệu | Câu hỏi |
+| Data | Question |
 |---|---|
-| Principal và employment/service status | Subject còn hợp lệ và còn thực hiện nhiệm vụ liên quan không? |
-| Permission ID, phiên bản, mô tả | Reviewer có hiểu đúng năng lực mà grant đang cấp? |
-| Role/group/direct ACL path | Quyền đến từ đâu và có bị cấp gián tiếp không? |
-| Tenant/resource scope | Grant có quá rộng, sai tenant hoặc không còn tài nguyên? |
-| Business justification và ticket | Nhu cầu còn tồn tại hay đã hết? |
-| Grant source/approver | Grant đã qua quy trình đúng hay là ngoại lệ thủ công? |
-| Thời hạn và last-used signal | Grant có còn cần thiết không? Last-used có đáng tin và đủ dữ liệu không? |
-| Risk và SoD conflicts | Grant có xung đột với nhiệm vụ khác hoặc tạo quyền tự phê duyệt? |
-| Policy/PEP coverage | Quyền đã được thực thi nhất quán ở API/worker chưa? |
+| Principal and employment/service status | Is the subject still valid and performing relevant duties? |
+| Permission ID, version, description | Does the reviewer understand the actual capability granted? |
+| Role/group/direct ACL path | Where does the permission come from, and is it granted indirectly? |
+| Tenant/resource scope | Is the grant overly broad, in the wrong tenant, or pointing to missing resources? |
+| Business justification and ticket | Does the business need still exist or has it ended? |
+| Grant source/approver | Did the grant follow proper workflow or was it a manual exception? |
+| Expiration and last-used signal | Is the grant still needed? Is last-used reliable and complete? |
+| Risk and SoD conflicts | Does the grant conflict with other duties or create self-approval paths? |
+| Policy/PEP coverage | Is the permission consistently enforced across APIs/workers? |
 
-**Last used** là tín hiệu hỗ trợ, không phải bằng chứng duy nhất để thu hồi: một quyền khẩn cấp có thể hiếm khi dùng nhưng vẫn cần theo quy định; ngược lại, quyền thường xuyên được dùng không có nghĩa nó hợp lệ. Owner phải kết hợp mục đích nghiệp vụ, điều kiện cấp và rủi ro.
+**Last used** is a supporting signal, never sole proof to revoke: an emergency permission may be rarely used yet still required; conversely, frequent use does not make a permission valid. Owners must combine business purpose, grant conditions, and risk.
 
-### Quy trình review mẫu
+### Sample review workflow
 
-1. IAM tạo snapshot grants và effective permissions theo scope tại một thời điểm xác định.
-2. Xác định reviewer đúng thẩm quyền: permission owner, resource/data owner, tenant admin hoặc delegated approver tùy policy.
-3. Trình bày ý nghĩa permission, tác động, đối tượng, ngày cấp, người duyệt, TTL và SoD conflicts.
-4. Reviewer quyết định `KEEP`, `REVOKE`, `REDUCE_SCOPE`, `REQUEST_EVIDENCE` hoặc `ESCALATE`, kèm lý do.
-5. IAM thực thi thay đổi và lưu kết quả. **Một quyết định REVOKE không đồng nghĩa grant đã thật sự bị thu hồi** nếu job thực thi thất bại.
-6. Kiểm tra trạng thái grant, cache/token theo hợp đồng và xác nhận quyền không còn tại PEP.
-7. Lưu snapshot, decision, reviewer, ngày, evidence và kết quả thực thi cho kiểm toán.
+1. IAM snapshots grants and effective permissions within scope at a defined point in time.
+2. Identify authorized reviewers: permission owner, resource/data owner, tenant admin, or delegated approver per policy.
+3. Present permission semantics, impact, target principal, grant date, approver, TTL, and SoD conflicts.
+4. Reviewer decides `KEEP`, `REVOKE`, `REDUCE_SCOPE`, `REQUEST_EVIDENCE`, or `ESCALATE`, with rationale.
+5. IAM executes changes and records outcomes. **A REVOKE decision does not mean the grant is actually revoked** if the execution job fails.
+6. Verify grant state, cache/tokens per contract, and confirm the permission is gone at the PEP.
+7. Retain snapshot, decision, reviewer, date, evidence, and execution results for audit.
 
-### Tần suất review
+### Review frequency
 
-Chu kỳ được thiết kế **theo mức rủi ro và yêu cầu tổ chức**, không có con số chung cho mọi permission. Ví dụ nội bộ có thể yêu cầu privilege admin được xem lại thường xuyên hơn quyền đọc thông thường; grant tạm cần tự hết hạn và có thể phải review ngay khi gia hạn. Nên dùng cả **event-driven review** khi user chuyển nhóm, dữ liệu đổi classification, policy thay đổi nghĩa, permission owner chuyển giao hoặc có sự cố.
+Cadences are designed **by risk level and organizational requirements**, with no single universal number for all permissions. Internally, privileged admin access might require more frequent reviews than standard reads; temporary grants should auto-expire and may require immediate review upon renewal. Also use **event-driven reviews** when users change teams, data changes classification, policy semantics change, permission owners transfer, or incidents occur.
 
-**Rủi ro “rubber-stamping”:** nếu hệ thống tự hiển thị tất cả dòng đã được chọn `KEEP` và reviewer chỉ nhấn một nút, bằng chứng review có thể kém giá trị. Cần thiết kế UI có mô tả quyền dễ hiểu, highlight thay đổi bất thường và bắt buộc giải trình cho các grant nhạy cảm.
+**"Rubber-stamping" risk:** if the UI pre-selects `KEEP` on every row and the reviewer clicks one button, review evidence loses value. Design UIs with plain descriptions of permissions, highlight anomalies, and require justification for sensitive grants.
 
-## 9. Permission owner trong RBAC, ABAC, ACL và multi-tenant
+## 9. Permission owners in RBAC, ABAC, ACL, and multi-tenant systems
 
-### RBAC: role owner không thay permission owner
+### RBAC: Role owners do not replace permission owners
 
-Một role `billing.manager` có thể gồm `invoice.read`, `invoice.export` và `invoice.approve`. Role owner quản trị **gói quyền**, nhưng mỗi permission có thể có business/data owner hoặc điều kiện khác nhau.
+A role `billing.manager` may bundle `invoice.read`, `invoice.export`, and `invoice.approve`. The role owner manages the **permission bundle**, while each permission may have different business/data owners or conditions.
 
-Nếu role owner thêm `invoice.export` vào role đã được cấp cho hàng trăm user, đó là **mở rộng quyền hiệu lực** của toàn bộ thành viên. Cần review bởi owner của permission export và những đơn vị theo approval policy, không chỉ duyệt trong nhóm phát triển Role UI.
+If the role owner adds `invoice.export` to a role held by hundreds of users, that is an **effective privilege expansion** for all members. It requires review by the export permission owner and parties required by approval policy—not just approval within the Role UI engineering group.
 
-### ABAC: owner của policy khác owner của thuộc tính
+### ABAC: Policy owner vs. attribute owner
 
-Ví dụ rule `invoice.export` yêu cầu `subject.department == "finance"` và `resource.classification != "restricted"`. Permission owner xác nhận mục đích xuất dữ liệu; người quản lý danh tính chịu trách nhiệm độ tin cậy của `department`; data owner quản lý classification; policy/technical owner bảo đảm engine/PEP đánh giá đúng.
+Suppose the `invoice.export` rule requires `subject.department == "finance"` and `resource.classification != "restricted"`. The permission owner confirms the export purpose; identity governance is accountable for the trustworthiness of `department`; the data owner manages classification; the policy/technical owner ensures the engine/PEP evaluates accurately.
 
-Nếu `department` lấy từ request body do user gửi, **có owner và approval đầy đủ vẫn không sửa được lỗ hổng**. Dữ kiện subject và resource phải được lấy từ nguồn có thẩm quyền.
+If `department` comes from a user-supplied request body, **having an owner and full approvals still fails to fix the vulnerability**. Subject and resource facts must come from authoritative sources.
 
-### ACL theo đối tượng: quyền chia sẻ cần phạm vi rõ
+### Object-level ACLs: Sharing rights require clear boundaries
 
-Resource owner có thể được quyền chia sẻ `doc-17` cho đồng nghiệp, nhưng không được cấp role `tenant_admin` chỉ vì sở hữu tài liệu. Permission `document.share` cần định nghĩa target subject, scope, loại role có thể ủy quyền, thời hạn chia sẻ và quy tắc chặn tài liệu nhạy cảm.
+A resource owner may be permitted to share `doc-17` with colleagues, but must not be able to grant `tenant_admin` merely by owning a document. The `document.share` permission must define target subjects, scope, delegable role types, sharing duration, and rules blocking sensitive documents.
 
-### Multi-tenant: owner không vượt ranh giới tenant
+### Multi-tenant: Owners do not cross tenant boundaries
 
-Giả sử permission `invoice.export` tồn tại toàn hệ thống nhưng grant có scope tenant A. Permission owner có thể thuộc bộ phận Billing toàn công ty; điều đó **không tự cấp quyền xuất hóa đơn tenant B** cho chính owner hoặc bất kỳ user nào.
+Suppose `invoice.export` exists system-wide while a grant is scoped to tenant A. The permission owner may belong to company-wide Billing; that **does not grant permission to export tenant B invoices** to the owner or any user.
 
-Một mô hình có thể kết hợp:
+A combined model may include:
 
-- **Global permission owner:** chịu trách nhiệm định nghĩa hành động và guardrail không vượt quá được.
-- **Tenant delegated approver:** xét yêu cầu quyền trong tenant họ quản lý, chỉ với role/action được ủy quyền.
-- **Resource/data owner:** xác nhận ngoại lệ trên dữ liệu cụ thể hoặc classification nhạy cảm.
-- **Central security:** kiểm SoD, quyền xuyên tenant và các exception đặc quyền.
+- **Global permission owner:** accountable for action definition and immutable guardrails.
+- **Tenant delegated approver:** reviews grant requests within their managed tenant, limited to delegated roles/actions.
+- **Resource/data owner:** confirms exceptions on specific data or sensitive classifications.
+- **Central security:** checks SoD, cross-tenant permissions, and privileged exceptions.
 
-Người duyệt ở tenant A không được phê duyệt grant cho tenant B trừ khi có **ủy quyền đa tenant rõ ràng**. Phản hồi `ALLOW` từ PDP trên object A không thể tái sử dụng cho object B chỉ vì cùng role hoặc cùng action.
+An approver in tenant A cannot approve grants for tenant B without **explicit multi-tenant delegation**. An `ALLOW` response from the PDP on object A cannot be reused for object B merely because the role or action matches.
 
-## 10. Chuyển giao owner, quyền mồ côi và tình huống khẩn cấp
+## 10. Owner handoffs, orphan permissions, and emergencies
 
-### 10.1. Owner rời nhóm hoặc quyền không còn ai nhận
+### 10.1. Owner leaves the team or a permission becomes ownerless
 
-Một permission trở thành **orphan permission** khi catalog không còn owner hợp lệ, owner không thể liên hệ hoặc vai trò quản trị đã bị xóa mà không có người thay thế. Cần quy trình:
+A permission becomes an **orphan permission** when the catalog no longer has a valid owner, the owner is unreachable, or the governing role was deleted without a replacement. Required workflow:
 
-1. Phát hiện owner mapping không còn active qua đồng bộ danh tính/tổ chức.
-2. Đánh dấu trạng thái thiếu owner và phân loại rủi ro của permission.
-3. Ngừng cấp **grant mới có rủi ro** cho tới khi có owner/approver thay thế hợp lệ; có chính sách riêng cho tình huống cấp thiết.
-4. Chỉ định owner mới bởi người có thẩm quyền, không để người muốn được cấp quyền tự sửa catalog để trở thành owner.
-5. Bàn giao mô tả permission, role/grants hiện hữu, exception, SoD, policy, test, sự cố và vòng review.
-6. Yêu cầu owner mới xác nhận acceptance, kiểm các grant nhạy cảm rồi cập nhật catalog/audit.
+1. Detect inactive owner mappings via identity/org directory sync.
+2. Flag the missing-owner state and classify the permission's risk.
+3. Halt **new risky grants** until a valid substitute owner/approver is appointed; maintain separate rules for urgent situations.
+4. Have an authorized party assign a new owner; never let someone seeking the permission edit the catalog to become owner.
+5. Hand over permission descriptions, existing roles/grants, exceptions, SoD, policies, tests, incidents, and review cycles.
+6. Require the new owner to confirm acceptance, review sensitive grants, and update the catalog/audit.
 
-**Không tự động thu hồi mọi grant ngay khi owner rời nhóm** nếu điều đó làm gián đoạn nghiệp vụ hoặc chưa phù hợp chính sách. Tuy nhiên phải tạm chặn đường **mở rộng quyền mới** không có thẩm quyền và khẩn trương xác minh các grants rủi ro cao.
+**Do not automatically revoke all grants the moment an owner leaves** if that disrupts business operations or violates policy. However, immediately block unauthorized **new privilege expansion** paths and urgently verify high-risk grants.
 
-### 10.2. Owner bàn giao không thay đổi semantics permission
+### 10.2. Owner handoff does not alter permission semantics
 
-Một thay đổi `business_owner_role` từ nhóm A sang nhóm B **không được mặc nhiên** mở rộng tập approver có quyền cấp grant quá khứ hoặc thay điều kiện RBAC/ABAC ở runtime. Review phải đánh giá:
+Changing `business_owner_role` from team A to team B **must not implicitly** expand the approver pool authorized to grant historical permissions or alter runtime RBAC/ABAC conditions. Reviews must evaluate:
 
-- Ai có thẩm quyền chỉ định owner mới?
-- Grant requests đang chờ duyệt cần chuyển tuyến thế nào?
-- Approval trước đó còn hợp lệ khi owner/approval policy thay đổi không?
-- Permission và role có còn đúng nhu cầu nghiệp vụ của đơn vị nhận bàn giao?
-- Có cần phiên bản metadata và thông báo đến IAM/Security/tenant owners không?
+- Who is authorized to appoint the new owner?
+- How should pending grant requests be rerouted?
+- Do prior approvals remain valid when owner/approval policies change?
+- Do the permission and role still align with the receiving unit's business needs?
+- Are metadata versioning and notifications to IAM/Security/tenant owners required?
 
 ### 10.3. Break-glass
 
-Trong sự cố, có thể cần quyền khẩn cấp như `policy.rollback` hoặc `tenant.admin.recovery`. Đây phải là quy trình **được định nghĩa trước**, không đơn giản cho phép mọi thứ khi owner vắng mặt:
+During an incident, emergency permissions such as `policy.rollback` or `tenant.admin.recovery` may be required. This must be a **pre-defined process**, not simply permitting everything when an owner is absent:
 
-- Danh tính break-glass được quản lý, xác thực mạnh và giới hạn scope/thời gian.
-- Lý do sự cố, người chịu trách nhiệm, điều kiện kích hoạt và approval/out-of-band check theo chính sách.
-- Audit độc lập, cảnh báo khi sử dụng, review hậu sự cố và thu hồi chắc chắn.
-- Không để credential khẩn cấp dùng lâu dài làm đường vượt chính sách thường ngày.
+- Managed break-glass identities with strong authentication and bounded scope/duration.
+- Incident justification, accountable individual, activation conditions, and out-of-band/approval checks per policy.
+- Independent audit, alerts on use, post-incident review, and guaranteed revocation.
+- Never allow emergency credentials to persist as a routine policy-bypass path.
 
-Permission owner cần xác định **ai có trách nhiệm hậu kiểm và ai được phép kích hoạt ngoại lệ**; không có nghĩa họ tự động nắm secret break-glass hoặc được dùng quyền đó bất kỳ lúc nào.
+The permission owner must define **who is accountable for post-use review and who may trigger exceptions**; this does not mean they automatically hold break-glass secrets or may invoke them at any time.
 
-## 11. Thiết kế thực thi: approval không phải đặc quyền tự động
+## 11. Enforcement design: Approval is not an automatic privilege
 
-Governance cần được thực thi tại server. Không tin client gửi các trường `isPermissionOwner=true`, `approved=true`, `approverId` hoặc `tenantId` để suy ra quyền. Ứng dụng phải xác minh danh tính, nguồn catalog, phân quyền của người duyệt và trạng thái request từ nguồn có thẩm quyền.
+Governance must be enforced server-side. Never trust client-sent `isPermissionOwner=true`, `approved=true`, `approverId`, or `tenantId` fields to infer privileges. Applications must verify identity, catalog source, approver authority, and request state from authoritative sources.
 
-### 11.1. Hai quyết định phải được kiểm riêng
+### 11.1. Two decisions must be checked separately
 
-**Quyết định A — Có được duyệt/cấp grant?**
+**Decision A — May this grant be approved/committed?**
 
 ```text
-subject:  người duyệt đã xác thực / IAM workload được ủy quyền
+subject:  authenticated approver / authorized IAM workload
 action:   permission.grant.approve / permission.grant.commit
 resource: permission ID, target subject, tenant/resource scope, TTL
 context:  owner/approver mapping, ticket, SoD, risk, approval status
 ```
 
-**Quyết định B — Grant đã có hiệu lực, request runtime có được ALLOW?**
+**Decision B — Given an active grant, should the runtime request be ALLOWED?**
 
 ```text
-subject:  người sử dụng grant và session hiện hành
+subject:  grant holder and current session
 action:   invoice.export
-resource: invoice ID + tenant + classification + trạng thái
-context:  permission/grant hiện hành, policy revision, ACL, time
+resource: invoice ID + tenant + classification + status
+context:  active permission/grant, policy revision, ACL, time
 ```
 
-Quyết định A có thể là ALLOW vì approver được duyệt một grant, nhưng không có nghĩa requester được phép truy cập mọi resource ngay lập tức. Quyết định B vẫn phải kiểm thêm tenant, object-level permission, ABAC, explicit deny và thời điểm grant có hiệu lực.
+Decision A may be `ALLOW` because an approver is authorized to approve a grant, but that does not mean the requester immediately has access to all resources. Decision B must still check tenant, object-level permissions, ABAC, explicit denies, and grant effective time.
 
-### 11.2. Pseudo-TypeScript cho grant workflow
+### 11.2. Pseudo-TypeScript for grant workflow
 
-Đoạn mã dưới đây mô tả **logic kiểm soát**, không phải SDK/ORM có sẵn. Các adapter `catalog`, `identity`, `policy`, `workflow`, `grants` và `audit` cần được hiện thực theo dự án; triển khai thật cần xử lý transaction/distributed consistency.
+The code below illustrates **control logic**, not a ready-made SDK/ORM. The `catalog`, `identity`, `policy`, `workflow`, `grants`, and `audit` adapters must be implemented per project; real deployments must handle transactions/distributed consistency.
 
 ```ts
 type GrantIntent = {
@@ -453,14 +453,14 @@ async function approveGrant(
   authenticatedApproverId: string,
   requestId: string
 ) {
-  // Lấy yêu cầu và identity từ server; không tin approverId do client gửi.
+  // Fetch request and identity on server; never trust client-sent approverId.
   const approver = await identity.requireActive(authenticatedApproverId);
   const request = await workflow.requirePending(requestId);
   const permission = await catalog.requireActive(
     request.permissionId
   );
 
-  // Kiểm quyết định trên đúng permission, principal đích và tenant.
+  // Evaluate decision for exact permission, target principal, and tenant.
   const approval = await policy.evaluate({
     subject: approver,
     action: "permission.grant.approve",
@@ -480,13 +480,13 @@ async function approveGrant(
     }
   });
 
-  // Policy phải bao gồm scope, eligibility, SoD, self-approval,
-  // người duyệt độc lập và tính hiệu lực của owner mapping.
+  // Policy must cover scope, eligibility, SoD, self-approval,
+  // independent approvers, and owner mapping validity.
   if (approval.effect !== "ALLOW") {
     throw new ForbiddenError();
   }
 
-  // Có concurrency check: không approve intent đã bị thay đổi.
+  // Concurrency check: do not approve an altered intent.
   await workflow.recordApprovalIfUnchanged({
     requestId: request.id,
     expectedRequestVersion: request.version,
@@ -500,7 +500,7 @@ async function commitApprovedGrant(
   trustedIamWorkloadId: string,
   intent: GrantIntent
 ) {
-  // Thực tế: transaction hoặc cơ chế atomic/idempotent tương đương.
+  // In production: transaction or equivalent atomic/idempotent mechanism.
   return grants.transaction(async tx => {
     const pending = await tx.requests.lock(intent.requestId);
     const permission = await tx.catalog.requireActive(
@@ -510,8 +510,8 @@ async function commitApprovedGrant(
       pending.targetSubjectId, pending.tenantId
     );
 
-    // Đối chiếu toàn bộ nội dung approval: subject, action,
-    // resource/tenant scope, TTL, version và yêu cầu SoD.
+    // Re-verify full approval intent: subject, action,
+    // resource/tenant scope, TTL, version, and SoD requirements.
     await tx.approvals.requireValidForIntent({
       request: pending,
       permission,
@@ -548,107 +548,107 @@ async function commitApprovedGrant(
 }
 ```
 
-**Các điểm triển khai cần kiểm kỹ:**
+**Implementation details to verify closely:**
 
-- `request.permissionId`, `scope` và `validUntil` đến từ bản ghi request đáng tin, không được sửa sau phê duyệt mà vẫn giữ approval cũ.
-- Kiểm owner/approver mapping phải xét **version**; nếu quyền approve bị thu hồi trong lúc request chờ, quy trình phải xác định approval trước đó còn hiệu lực hay cần xét lại.
-- Ràng buộc SoD và eligibility phải kiểm ở thời điểm quyết định và **trước commit**, bao gồm quyền có sẵn qua group, role kế thừa và grant trực tiếp.
-- `recordApprovalIfUnchanged` và `createOnce` là hợp đồng thiết kế: thực tế cần kiểm version và tính nguyên tử phù hợp, xử lý request bị cạnh tranh, retry và grant trùng.
-- Nếu `policy.evaluate` là lời gọi tới dịch vụ ngoài database transaction, phải có cách bảo đảm quyết định vẫn hợp lệ tại điểm commit: version/fencing, transaction-compatible input hoặc kiểm tra lại theo hợp đồng.
-- Audit nên ghi **ai duyệt, ai yêu cầu, ai được cấp và hệ thống nào commit**. Chỉ log “permission granted” không đủ để chứng minh approver hợp lệ.
-- Khi commit thành công cần phát sự kiện cập nhật/invalidation quyền tin cậy để PDP/PEP áp dụng; event có thể phát qua transactional outbox theo thiết kế, không phát một lần rồi giả định mọi replica đã nhận.
+- `request.permissionId`, `scope`, and `validUntil` come from a trusted request record and must not be altered post-approval while retaining the old approval.
+- Checking owner/approver mappings must inspect **versions**; if approval authority is revoked while a request is pending, the workflow must determine whether prior approvals remain valid or require re-review.
+- SoD and eligibility constraints must be checked at decision time and **before commit**, including existing permissions via groups, inherited roles, and direct grants.
+- `recordApprovalIfUnchanged` and `createOnce` are design contracts: production requires proper version checks and atomicity, handling racing requests, retries, and duplicate grants.
+- If `policy.evaluate` calls a service outside the database transaction, ensure the decision remains valid at commit: version/fencing, transaction-compatible inputs, or contract-based revalidation.
+- Audit should log **who approved, who requested, who received, and which system committed**. Logging just "permission granted" is insufficient to prove a valid approver.
+- Upon successful commit, emit a trusted permission update/invalidation event for PDP/PEP enforcement; emit via transactional outbox by design rather than firing once and assuming all replicas received it.
 
-### 11.3. Guardrail chung không được do owner tự vượt
+### 11.3. Global guardrails cannot be unilaterally bypassed by owners
 
-Trong mô hình policy có điều kiện DENY toàn cục (chẳng hạn tài khoản bị khóa, tenant bị đình chỉ, không cho xuất dữ liệu restricted), permission owner hoặc tenant approver không thể tự “cho phép bỏ qua” chỉ bằng cách tạo một grant. Đường runtime phải thực thi quy tắc kết hợp được định nghĩa; `ALLOW` từ RBAC không được bỏ qua explicit DENY có ưu tiên cao hơn.
+In policy models with global DENY conditions (e.g., locked account, suspended tenant, prohibiting restricted data export), a permission owner or tenant approver cannot "allow bypassing" merely by creating a grant. The runtime path must enforce the defined combining rule; an RBAC `ALLOW` must not override a higher-priority explicit DENY.
 
-Nếu có một ngoại lệ thực sự cần thiết, nó phải được **mô hình hóa thành chính sách riêng**, scope, người phê duyệt, TTL và audit cụ thể; không yêu cầu ứng dụng kiểm tra `if (isOwner) return true`.
+If an exception is genuinely needed, it must be **modeled as an explicit policy** with specific scope, approvers, TTL, and audit; never require applications to check `if (isOwner) return true`.
 
-## 12. Audit, chỉ số governance và bằng chứng
+## 12. Audit, governance metrics, and evidence
 
-### Bằng chứng vòng đời
+### Lifecycle evidence
 
-| Loại event | Dữ kiện cần ghi |
+| Event type | Data to record |
 |---|---|
-| `permission.created` | Permission ID, scope, version, owner mapping, người đề xuất/review |
-| `permission.changed` | Trường nào thay, ngữ nghĩa trước/sau, reviewers, policy revision |
-| `permission.owner.assigned` | Owner cũ/mới, người phê duyệt bàn giao, thời gian |
-| `grant.requested` | Target, permission, tenant/resource scope, lý do, TTL |
-| `grant.approved` / `rejected` | Reviewer ID, thẩm quyền, decision, request version |
-| `grant.committed` | Grant ID, actor/workload, scope cuối, thời điểm hiệu lực |
-| `grant.revoked` / `expired` | Lý do, người thực hiện, commit/effective time |
+| `permission.created` | Permission ID, scope, version, owner mapping, proposer/reviewer |
+| `permission.changed` | Changed fields, before/after semantics, reviewers, policy revision |
+| `permission.owner.assigned` | Old/new owner, handoff approver, timestamp |
+| `grant.requested` | Target, permission, tenant/resource scope, justification, TTL |
+| `grant.approved` / `rejected` | Reviewer ID, authority, decision, request version |
+| `grant.committed` | Grant ID, actor/workload, final scope, effective time |
+| `grant.revoked` / `expired` | Reason, actor, commit/effective time |
 | `review.decision` | Reviewer, snapshot/version, KEEP/REVOKE/REDUCE_SCOPE, rationale |
-| `policy.deployed` | Policy revision/digest, reviewer, mốc hiệu lực, affected PEP |
-| `authorization.decision` | Subject/action/resource/context tối thiểu, policy/grant version, enforcement result |
+| `policy.deployed` | Policy revision/digest, reviewer, effective timestamp, affected PEPs |
+| `authorization.decision` | Minimal subject/action/resource/context, policy/grant version, enforcement result |
 
-**Không ghi bearer token, refresh token, session secret hoặc dữ liệu khách hàng không cần thiết.** Với dữ liệu nhạy cảm, dùng reference/pseudonymous identifier và giới hạn quyền đọc event; retention tuân thủ chính sách tổ chức.
+**Never log bearer tokens, refresh tokens, session secrets, or unnecessary customer data.** For sensitive data, use references/pseudonymous identifiers and restrict event read access; retention follows organizational policy.
 
-### Một vài metric hữu ích
+### Useful metrics
 
-- **Permission ownership coverage:** tỷ lệ permission active có owner hợp lệ, nhận trách nhiệm rõ và không quá hạn review.
-- **Orphan permissions:** số permission không có owner hoặc approver mapping còn hợp lệ.
-- **High-risk grant aging:** số grant nhạy cảm không TTL, quá hạn hoặc chưa được recertify.
-- **Approval mismatch:** số yêu cầu bị chặn vì self-approval, approver sai scope hoặc intent đã đổi.
-- **Review completion and effectiveness:** số quyết định review đã **được thực thi và xác minh**, không chỉ số checkbox đã hoàn tất.
-- **Unauthorized usage after revoke:** quyết định ALLOW sau mốc hiệu lực đã cam kết.
-- **Semantic changes awaiting review:** quyền mở rộng mà owner/data owner chưa xác nhận.
-- **Tenant boundary incidents:** grant hoặc decision có dấu hiệu chéo tenant ngoài scope cho phép.
+- **Permission ownership coverage:** percentage of active permissions with valid owners, clear accountability, and non-overdue reviews.
+- **Orphan permissions:** count of permissions lacking valid owners or approver mappings.
+- **High-risk grant aging:** count of sensitive grants without TTL, expired, or un-recertified.
+- **Approval mismatch:** count of requests blocked for self-approval, out-of-scope approvers, or altered intent.
+- **Review completion and effectiveness:** count of review decisions **executed and verified**, not just checked boxes.
+- **Unauthorized usage after revoke:** ALLOW decisions after the committed effective time.
+- **Semantic changes awaiting review:** privilege expansions unconfirmed by owners/data owners.
+- **Tenant boundary incidents:** grants or decisions showing signs of crossing tenant boundaries outside allowed scope.
 
-Không xem metric có giá trị đẹp là bằng chứng đủ. Ví dụ **100% permission có tên owner** không chứng minh người đó thực sự đang active, có thẩm quyền hoặc đã review grants. Cần kiểm tra bằng chứng để tránh “owner trên giấy”.
+Do not treat flattering metric numbers as sufficient proof. For instance, **100% of permissions having an owner name** does not prove that person is active, holds authority, or has actually reviewed grants. Inspect evidence to avoid "owners on paper."
 
-### Phân biệt trách nhiệm và kết quả thực thi
+### Distinguishing accountability from execution results
 
-Owner có thể approve một lệnh revoke, IAM service commit revoke, nhưng decision cache ở API vẫn ALLOW cũ. Audit governance phải liên kết:
+An owner may approve a revoke order and IAM may commit the revocation, while an API decision cache still holds stale `ALLOW`. Governance audit must link:
 
 ```text
 request -> approval -> grant/revoke commit
        -> propagation/version -> PDP decision
-       -> PEP enforcement -> side effect (nếu có)
+       -> PEP enforcement -> side effect (if any)
 ```
 
-Không ghi rằng quyền “đã thu hồi hoàn toàn” chỉ vì workflow chuyển sang trạng thái `DONE`. Đối với quyền nhạy cảm, cần có bằng chứng runtime sau mốc hiệu lực, như negative test từ token cũ và phiên bản policy/grant đang được dùng tại PEP.
+Never mark a permission "fully revoked" merely because a workflow moved to `DONE`. For sensitive permissions, require runtime evidence after the effective time, such as negative tests with the old token and active policy/grant versions observed at the PEP.
 
-## 13. Kiểm thử quy trình permission ownership
+## 13. Testing permission ownership workflows
 
-Các phép thử quản trị quyền cần xác nhận cả **quyết định cấp/duyệt**, **trạng thái lưu trữ cuối cùng** và **authorization runtime**. Không chỉ kiểm giao diện đã khóa nút khi một người không có thẩm quyền.
+Permission governance tests must verify **grant/approval decisions**, **final persisted state**, and **runtime authorization**. Do not merely verify that UI buttons are disabled for unauthorized users.
 
-| Mã | Kịch bản | Kỳ vọng và bằng chứng |
+| Code | Scenario | Expectation and evidence |
 |---|---|---|
-| PO-01 | Đề xuất permission mới không có owner | Không kích hoạt/cấp mới cho đến khi có owner theo quy trình |
-| PO-02 | Permission có owner hợp lệ và đủ reviewer | Được đưa vào catalog với version, audit và scope |
-| PO-03 | Member yêu cầu `invoice.export` trong tenant mình, chưa approval | Grant chưa được tạo |
-| PO-04 | Người không có quyền duyệt cố approve grant nhạy cảm | DENY; approval record không được ghi là hợp lệ |
-| PO-05 | Người yêu cầu tự approve grant admin của mình | DENY nếu policy yêu cầu độc lập; không có grant |
-| PO-06 | Owner nghiệp vụ không có runtime grant thử xuất invoice | DENY; ownership không tự cấp quyền sử dụng |
-| PO-07 | Tenant approver A duyệt grant trong tenant B | DENY nếu không có ủy quyền chéo tenant |
-| PO-08 | Owner hoặc reviewer sửa `permission_id` sau approval | Approval cũ không còn hợp lệ; không commit grant mới |
-| PO-09 | Đổi `resourceScope` từ một object thành toàn tenant sau approval | Bị chặn hoặc bắt buộc duyệt lại |
-| PO-10 | Grant TTL vượt giới hạn permission | Không commit hoặc giới hạn theo quy tắc đã duyệt |
-| PO-11 | Target đã rời tenant trước khi commit | Không tạo grant cho membership không còn hợp lệ |
-| PO-12 | Một user có hai quyền xung đột theo SoD | Bị chặn/cần xử lý xung đột theo policy |
-| PO-13 | Role owner thêm permission nhạy cảm vào role có sẵn | Change gate yêu cầu owner/approval phù hợp; kiểm effective grants |
-| PO-14 | Permission owner rời tổ chức | Phát hiện orphan, chặn mở rộng grant nhạy cảm cho đến khi có thẩm quyền thay thế |
-| PO-15 | Chuyển owner cho người mới không có ủy quyền | DENY; catalog/approver mapping không đổi |
-| PO-16 | Owner review quyết định REVOKE nhưng IAM job lỗi | Không đánh dấu đã thu hồi hiệu lực; có cảnh báo và retry phù hợp |
-| PO-17 | Grant đã revoke nhưng token/cache cũ còn ALLOW | Sau mốc hiệu lực, mọi PEP DENY; không có side effect |
-| PO-18 | Grant object A nhưng API truy cập object B | DENY nếu ACL/policy không cho phép |
-| PO-19 | Grant trong tenant A dùng để thao tác tenant B | DENY; không thay đổi dữ liệu tenant B |
-| PO-20 | Approver có thẩm quyền cấp quyền thông thường trong đúng tenant | ALLOW quy trình; grant chính xác scope/TTL; audit đầy đủ |
-| PO-21 | Permission active bị đổi nghĩa mở rộng quyền mà không review | Pipeline hoặc governance gate chặn release |
-| PO-22 | Policy toàn cục explicit DENY nhưng grant/role cho phép | Runtime DENY theo combining algorithm |
-| PO-23 | Quyền khẩn cấp được kích hoạt đúng quy trình | Chỉ cấp scope/TTL theo break-glass, có audit và hậu kiểm |
-| PO-24 | API cho DENY nhưng service vẫn commit grant/ACL | FAIL: side effect trái policy phải bị phát hiện |
+| PO-01 | Propose new permission without an owner | Cannot activate/grant until an owner is assigned per process |
+| PO-02 | Permission has valid owner and sufficient reviewers | Entered into catalog with version, audit, and scope |
+| PO-03 | Member requests `invoice.export` in own tenant, unapproved | Grant is not created |
+| PO-04 | Unauthorized user tries to approve a sensitive grant | DENY; approval record is not recorded as valid |
+| PO-05 | Requester attempts to self-approve admin grant | DENY if policy requires independence; no grant created |
+| PO-06 | Business owner without runtime grant attempts invoice export | DENY; ownership does not self-grant usage |
+| PO-07 | Tenant A approver approves grant in tenant B | DENY without cross-tenant delegation |
+| PO-08 | Owner or reviewer alters `permission_id` after approval | Old approval invalid; new grant not committed |
+| PO-09 | `resourceScope` changed from one object to entire tenant post-approval | Blocked or requires re-approval |
+| PO-10 | Grant TTL exceeds permission limit | Not committed or capped per approved rules |
+| PO-11 | Target leaves tenant before commit | No grant created for invalid membership |
+| PO-12 | One user holds two conflicting permissions under SoD | Blocked/conflict handled per policy |
+| PO-13 | Role owner adds sensitive permission to existing role | Change gate requires proper owner/approval; check effective grants |
+| PO-14 | Permission owner leaves organization | Orphan detected, sensitive grant expansion blocked until substitute authority |
+| PO-15 | Transfer owner to unauthorized new person | DENY; catalog/approver mapping unchanged |
+| PO-16 | Owner review decides REVOKE but IAM job fails | Not marked effectively revoked; proper alert and retry |
+| PO-17 | Grant revoked while old token/cache still holds ALLOW | After effective time, all PEPs DENY; no side effects |
+| PO-18 | Grant for object A used to access object B via API | DENY if ACL/policy does not permit |
+| PO-19 | Grant in tenant A used to operate on tenant B | DENY; tenant B data unchanged |
+| PO-20 | Authorized approver grants routine permission in right tenant | Workflow ALLOW; exact scope/TTL granted; full audit |
+| PO-21 | Active permission has semantics broadened without review | Pipeline or governance gate blocks release |
+| PO-22 | Global explicit DENY conflicts with grant/role ALLOW | Runtime DENY per combining algorithm |
+| PO-23 | Emergency permission activated per process | Grants only break-glass scope/TTL, with audit and post-use review |
+| PO-24 | API returns DENY yet service commits grant/ACL | FAIL: policy-violating side effect must be caught |
 
-**Lưu ý:** Mã lỗi HTTP phụ thuộc hợp đồng. `401` là vấn đề xác thực; `403` là không có quyền; `404` có thể được dùng để che sự tồn tại của tài nguyên. Trong các ca governance, tiêu chí chính là **không ghi grant trái phép và không cho phép hành động runtime**; test chính thức nên assert mã lỗi cụ thể của từng API.
+**Note:** HTTP status codes depend on contract. `401` indicates authentication issues; `403` indicates lack of authorization; `404` may be used to conceal resource existence. In governance tests, the core criteria are **no unauthorized grant persisted and no runtime action permitted**; formal tests should assert each API's specific error contract.
 
-### Ví dụ test TypeScript/Vitest
+### Example TypeScript/Vitest tests
 
-Đoạn mã là **mẫu ý tưởng**, sử dụng các adapter `fixture`, `grantApi`, `grantDb`, `runtimeApi` và `audit` do dự án hiện thực:
+The code is a **conceptual template** using project-implemented `fixture`, `grantApi`, `grantDb`, `runtimeApi`, and `audit` adapters:
 
 ```ts
 import { expect, it } from "vitest";
 
-it("permission owner không tự nhận quyền sử dụng tài nguyên", async () => {
+it("permission owner does not automatically receive resource usage rights", async () => {
   const { owner, invoice } =
     await fixture.permissionOwnerWithoutExportGrant("tenant-a");
 
@@ -661,7 +661,7 @@ it("permission owner không tự nhận quyền sử dụng tài nguyên", async
   expect(await fixture.exportArtifactExists(response.requestId)).toBe(false);
 });
 
-it("không cho phép tự phê duyệt quyền quản trị", async () => {
+it("disallows self-approval of administrative permissions", async () => {
   const { requester, tenant, grantRequest } =
     await fixture.pendingAdminGrantRequestedBySelf();
   const before = await grantDb.rolesOf(requester.id, tenant.id);
@@ -677,7 +677,7 @@ it("không cho phép tự phê duyệt quyền quản trị", async () => {
   expect(await grantDb.activeGrantFor(grantRequest.id)).toBeNull();
 });
 
-it("approval của tenant A không được dùng để cấp quyền tenant B", async () => {
+it("tenant A approval cannot grant permissions in tenant B", async () => {
   const { approverA, requestForB } =
     await fixture.crossTenantApprovalAttempt();
 
@@ -691,7 +691,7 @@ it("approval của tenant A không được dùng để cấp quyền tenant B",
   expect(await audit.approvalPermitted(requestForB.id)).toBe(false);
 });
 
-it("grant hợp lệ chỉ có scope và thời hạn đã duyệt", async () => {
+it("valid grant receives only the approved scope and duration", async () => {
   const { approver, request, approvedScope, approvedUntil } =
     await fixture.validReviewedExportRequest();
 
@@ -709,88 +709,88 @@ it("grant hợp lệ chỉ có scope và thời hạn đã duyệt", async () =>
 });
 ```
 
-Nếu policy có cơ chế cho requester cũng là approver đối với các permission **không nhạy cảm**, test PO-05 chỉ áp dụng khi SoD được yêu cầu; đừng hardcode một quy tắc không tồn tại vào mọi permission. Tương tự, test PO-20 cần fixture có owner/approver mapping và các điều kiện ABAC thật, không đơn giản dùng role `admin` rồi bỏ qua scope.
+If policy allows the requester to also act as approver for **non-sensitive** permissions, test PO-05 applies only where SoD is required; do not hardcode non-existent rules onto every permission. Similarly, test PO-20 requires fixtures with real owner/approver mappings and ABAC conditions, rather than simply using an `admin` role and skipping scope checks.
 
-### Kiểm thử sau revocation và recertification
+### Testing after revocation and recertification
 
-Một ca quan trọng:
+An important case:
 
 ```text
-Given:  user-9 có invoice.export trong tenant-a; cached ALLOW đã được tạo.
-When:   owner review quyết định REVOKE; IAM commit; mốc t_effective tới.
-Then:   mọi API và export worker phải từ chối invoice.export với user-9.
-And:    không tạo export job, file hoặc signed URL trái phép.
-And:    audit nối được review decision, grant revoke và kết quả PEP.
-Control:user có grant hợp lệ khác vẫn xuất được hóa đơn trong scope của mình.
+Given:  user-9 holds invoice.export in tenant-a; cached ALLOW exists.
+When:   owner review decides REVOKE; IAM commits; t_effective arrives.
+Then:   all APIs and export workers must deny invoice.export for user-9.
+And:    no unauthorized export job, file, or signed URL is created.
+And:    audit links review decision, grant revocation, and PEP outcome.
+Control:another user with a valid grant can still export invoices within their scope.
 ```
 
-Không tự xóa cache trong test trước lần kiểm tra sau revoke nếu mục tiêu là phát hiện **lỗi invalidation**. Với hệ thống phân tán, thử nhiều replica/worker, kể cả trường hợp event đến trễ hoặc request cũ ghi cached ALLOW sau lần invalidate.
+Do not manually clear caches in tests before post-revocation checks if the goal is to catch **invalidation bugs**. In distributed systems, test across multiple replicas/workers, including delayed events or in-flight requests writing cached `ALLOW` after invalidation.
 
-## 14. Threat modeling cho permission governance
+## 14. Threat modeling for permission governance
 
-Permission owner và approval là một phần của **đường tăng quyền**, vì ai sửa metadata của permission hoặc người duyệt có thể tạo khả năng cấp đặc quyền cho người khác.
+Permission owners and approvals are part of the **privilege-escalation path**, because anyone who can alter permission metadata or approvers can enable granting privileges to others.
 
-| Đường lạm dụng giả định | Điều kiện gây rủi ro | Điểm chặn nên xác minh |
+| Hypothetical abuse path | Risk condition | Blocking point to verify |
 |---|---|---|
-| User tự trở thành permission owner | API catalog cho sửa owner mapping mà thiếu kiểm quyền | Quyền `permission.owner.assign`, phê duyệt độc lập, audit |
-| Owner tự cấp admin cho mình | Chủ thể có thể vừa đề xuất vừa approve/commit | SoD, kiểm requester ≠ independent approver khi bắt buộc |
-| Tenant approver A cấp grant cho B | Scope tenant không được kiểm tại server | Kiểm membership, delegated approval scope, resource tenant |
-| Role owner thêm quyền nhạy cảm vào role phổ biến | Semantic drift không được review | Owner permission + security/data approval, differential tests |
-| Grant được duyệt bị đổi scope trước commit | Approval gắn request ID nhưng không gắn intent/version | Immutable request/approval binding, CAS/version |
-| Quyền mồ côi được auto-approve | Workflow tự cấp khi thiếu owner | Không mở quyền nhạy cảm, controlled fallback có thẩm quyền |
-| Revoke đã duyệt nhưng cache còn ALLOW | Thiếu propagation/version binding | Reconciliation, invalidation, negative test ở PEP |
-| User dùng identity của service có quyền cấp grant | Service cho phép thao tác theo body do client gửi | Trust boundary, workload identity, scope và audit |
-| Bỏ audit hoặc sửa log review | Không thể tái dựng quyết định cấp quyền | Append-only/audit integrity, phân quyền xem/sửa |
+| User makes themselves permission owner | Catalog API allows owner mapping edits without authz check | `permission.owner.assign` permission, independent approval, audit |
+| Owner self-grants admin | Principal can both propose and approve/commit | SoD, enforce requester ≠ independent approver when required |
+| Tenant A approver grants for B | Tenant scope not verified server-side | Verify membership, delegated approval scope, resource tenant |
+| Role owner adds sensitive permission to common role | Semantic drift goes unreviewed | Permission owner + security/data approval, differential tests |
+| Approved grant's scope altered before commit | Approval binds to request ID but not intent/version | Immutable request/approval binding, CAS/version |
+| Orphaned permission auto-approved | Workflow auto-grants when owner is missing | Never open sensitive permissions; controlled fallback with authority |
+| Approved revocation leaves cached ALLOW | Missing propagation/version binding | Reconciliation, invalidation, negative test at PEP |
+| User leverages service identity authorized to commit grants | Service executes based on client-supplied body | Trust boundary, workload identity, scope, and audit |
+| Audit omitted or review logs altered | Cannot reconstruct grant decisions | Append-only/audit integrity, read/write separation |
 
-**Mô hình hóa theo chuỗi:** user không được gọi `policy.publish` nhưng có thể tự đổi owner của permission, sau đó phê duyệt `role.assign.admin`, rồi dùng role mới để xuất dữ liệu. Từng bước cần một policy check riêng; không kết luận đường đi khả thi nếu chưa xác minh các cạnh. Đặt **điểm chặn ở server** giúp ngăn việc bỏ qua UI bằng API trực tiếp.
+**Chain modeling:** a user cannot call `policy.publish`, but can change a permission's owner, then approve `role.assign.admin`, then use the new role to export data. Each step requires its own policy check; do not assume a path is feasible without verifying the edges. Placing **blocking points on the server** prevents bypassing the UI via direct API calls.
 
-## 15. Tình huống thực hành: Permission owner của quyền xuất dữ liệu
+## 15. Practice scenario: Permission owner for data export
 
-### Bối cảnh
+### Context
 
-Một SaaS có tenant `alpha` và `beta`. Quyền `report.export` cho phép xuất báo cáo khách hàng thuộc tenant được cấp, với điều kiện classification của báo cáo cho phép và approval còn hạn. Có các vai trò:
+A SaaS platform has tenants `alpha` and `beta`. The `report.export` permission allows exporting customer reports within the granted tenant, provided report classification allows it and approval is valid. Roles:
 
-- `minh` là **permission owner** của `report.export` ở phạm vi sản phẩm.
-- `hoa` là tenant admin của `alpha`, được ủy quyền duyệt grant `report.export` trong tenant mình cho những role thông thường.
-- `an` là user `alpha`, đang yêu cầu quyền xuất báo cáo trong 7 ngày.
-- `binh` thuộc tenant `beta` và không có quan hệ với `alpha`.
-- `report-worker` là service account có thể đọc dữ liệu của nhiều tenant để tạo export, nhưng phải thực thi quyền của initiator.
+- `minh` is the product-wide **permission owner** of `report.export`.
+- `hoa` is tenant admin of `alpha`, delegated to approve `report.export` grants within her tenant for routine roles.
+- `an` is an `alpha` user requesting report export permission for 7 days.
+- `binh` belongs to tenant `beta` and has no relationship with `alpha`.
+- `report-worker` is a service account allowed to read multi-tenant data to generate exports, but must enforce the initiator's permissions.
 
-Hệ thống có hai rủi ro: (1) API approval cho phép client gửi `approverId`, `tenantId` và `approved=true`; (2) sau khi owner review thu hồi quyền export, worker tiếp tục dùng cached `ALLOW` của grant cũ trong 15 phút.
+The system has two risks: (1) the approval API lets clients send `approverId`, `tenantId`, and `approved=true`; (2) after an owner review revokes export permission, the worker continues using a cached `ALLOW` of the old grant for 15 minutes.
 
-### Câu hỏi
+### Questions
 
-1. Ai chịu trách nhiệm **định nghĩa permission**, ai có thể **duyệt grant cụ thể**, ai **thực thi grant** và ai **kiểm tra quyền runtime**?
-2. Minh có tự động được `report.export` vì là permission owner không? Hoa có thể duyệt grant cho Binh trong tenant `beta` không?
-3. Hãy đề xuất luồng cấp quyền 7 ngày cho An, gồm các kiểm tra tối thiểu theo subject/action/resource/context.
-4. Khi An chuyển công việc vào ngày thứ 3, owner review yêu cầu revoke, nhưng worker vẫn nhận cached ALLOW, cần những hành động nào?
-5. Đề xuất ít nhất năm test để chứng minh sửa được hai rủi ro trên.
+1. Who is accountable for **defining the permission**, who may **approve specific grants**, who **commits grants**, and who **enforces runtime permissions**?
+2. Does Minh automatically receive `report.export` by being the permission owner? Can Hoa approve a grant for Binh in tenant `beta`?
+3. Propose a 7-day grant workflow for An, including minimum checks across subject/action/resource/context.
+4. When An transfers roles on day 3 and the owner review orders a revoke, yet the worker still receives cached `ALLOW`, what actions are needed?
+5. Propose at least five tests proving the two risks above are fixed.
 
-### Gợi ý giải quyết
+### Suggested solutions
 
-**Câu 1:** Minh chịu trách nhiệm ý nghĩa, scope, rủi ro, review và approval policy của `report.export`. Hoa được approve grant **trong tenant alpha** nếu policy delegation, điều kiện grant và SoD cho phép. IAM/service quản lý commit và thu hồi; API cùng report-worker phải kiểm runtime entitlement và điều kiện tài nguyên.
+**Question 1:** Minh is accountable for the meaning, scope, risk, reviews, and approval policy of `report.export`. Hoa may approve grants **within tenant alpha** if delegation policy, grant conditions, and SoD permit. IAM/services manage commits and revocations; the API and `report-worker` must enforce runtime entitlements and resource conditions.
 
-**Câu 2:** Không. Ownership là trách nhiệm quản trị, không phải grant runtime. Hoa không được duyệt cấp quyền cho Binh ở `beta` nếu không có ủy quyền phù hợp. Nếu Binh có nhiệm vụ support xuyên tenant, cần một exception riêng, giới hạn rõ tenant/resource/TTL và người phê duyệt theo chính sách.
+**Question 2:** No. Ownership is a governance responsibility, not a runtime grant. Hoa cannot approve permissions for Binh in `beta` without appropriate delegation. If Binh has cross-tenant support duties, a separate exception is required with explicit tenant/resource/TTL limits and policy-defined approvers.
 
-**Câu 3:** An yêu cầu `report.export` với `target=An`, `scope=tenant alpha`, TTL 7 ngày, lý do và báo cáo cần xử lý. Server xác minh An còn active trong alpha, catalog có owner/approval policy, Hoa là delegated approver đúng phạm vi, approval không tự duyệt và không đổi intent. IAM commit grant có hạn, audit đầy đủ; worker vẫn kiểm report thuộc alpha, classification và session/quyền hiện hành trước khi xuất file.
+**Question 3:** An requests `report.export` with `target=An`, `scope=tenant alpha`, 7-day TTL, justification, and target reports. The server verifies An is active in `alpha`, the catalog has owner/approval policies, Hoa is a valid scoped delegated approver, there is no self-approval, and intent has not changed. IAM commits the time-bounded grant with full audit; the worker still checks that the report belongs to `alpha`, classification, and current session/entitlements before exporting.
 
-**Câu 4:** Phân biệt quyết định review `REVOKE` với việc **grant thực sự được revoke**. IAM phải commit, phát event/version đúng, vô hiệu stale ALLOW, ngăn worker tiếp tục dựa vào cached decision cũ quá mốc hiệu lực. Đối soát export đã tạo trong khoảng sự cố và xác nhận không có file trái phép. Owner cùng technical owner theo dõi việc sửa, thử lại trên mọi replica/worker.
+**Question 4:** Distinguish the `REVOKE` review decision from **the grant actually being revoked**. IAM must commit, emit proper events/versions, invalidate stale `ALLOW`s, and prevent workers from relying on stale cached decisions past the effective time. Reconcile exports generated during the incident window to confirm no unauthorized files were created. The owner and technical owner track the fix and retest across all replicas/workers.
 
-**Câu 5:** Test owner không có grant bị DENY runtime; Hoa approve tenant beta bị chặn; client giả `approved=true` không tạo grant; đổi scope/TTL sau approval bắt buộc duyệt lại; revoked grant không còn ALLOW ở worker sau mốc hiệu lực; user An có grant hợp lệ trong alpha vẫn xuất report được; report classified restricted không được xuất nếu policy cấm.
+**Question 5:** Test that an owner without a grant gets runtime DENY; Hoa approving tenant `beta` is blocked; client-forged `approved=true` creates no grant; altering scope/TTL after approval forces re-approval; a revoked grant no longer yields ALLOW at the worker past the effective time; user An with a valid grant in `alpha` can still export reports; `restricted`-classified reports cannot be exported if policy prohibits it.
 
-## 16. Checklist cho Permission owner
+## 16. Permission owner checklist
 
-1. **Có định danh owner:** mỗi permission active có business owner và technical owner hợp lệ; không để tên cá nhân nghỉ việc thành ownership mồ côi.
-2. **Có ý nghĩa rõ:** action, resource, scope, eligibility, risk và điều kiện context được ghi trong catalog có version.
-3. **Tách vai trò:** permission owner, role owner, resource/data owner, approver, IAM operator và PEP không bị đánh đồng.
-4. **Approval có thẩm quyền:** người duyệt đúng permission, tenant, target, TTL và không vi phạm SoD; intent không đổi sau duyệt.
-5. **Least privilege:** grant cụ thể, thời hạn phù hợp, không cấp toàn tenant khi chỉ cần một object; điều kiện ABAC/ACL được bảo vệ.
-6. **Đúng multi-tenant:** owner hoặc approver ở tenant A không tự quyết cho tenant B; nguồn tenant/resource lấy từ server.
-7. **Runtime vẫn kiểm quyền:** API, service và worker thực thi theo subject/action/resource/context; ownership không tạo ALLOW tự động.
-8. **Có vòng đời:** tạo, mở rộng/ngừng cấp, thu hồi, review và deprecate/retire theo quy trình đã duyệt.
-9. **Có handover:** owner vắng mặt hoặc chuyển công tác không để đường cấp quyền vô chủ hay auto-approve nhạy cảm.
-10. **Audit có bằng chứng:** liên kết request, người duyệt, grant, policy version, revoke và enforcement outcome; không log token/secret.
-11. **Kiểm thử cả DENY lẫn ALLOW:** quyền không đủ không tạo grant/side effect; grant hợp lệ vẫn hoạt động đúng phạm vi.
-12. **Có đo lường:** owner coverage, orphan permission, grant quá hạn, approval mismatch, SoD conflict và stale ALLOW sau revoke.
+1. **Identified owners:** every active permission has a valid business owner and technical owner; never leave departed individuals to create orphaned ownership.
+2. **Clear semantics:** action, resource, scope, eligibility, risk, and context conditions are recorded in a versioned catalog.
+3. **Role separation:** permission owner, role owner, resource/data owner, approver, IAM operator, and PEP are not conflated.
+4. **Authorized approvals:** approvers match permission, tenant, target, TTL, and SoD; intent does not change post-approval.
+5. **Least privilege:** specific grants with proper TTLs, never tenant-wide when a single object suffices; ABAC/ACL conditions protected.
+6. **Multi-tenant accuracy:** owners or approvers in tenant A cannot unilaterally decide for tenant B; tenant/resource sources come from the server.
+7. **Runtime enforcement remains mandatory:** APIs, services, and workers enforce subject/action/resource/context; ownership creates no automatic ALLOW.
+8. **Managed lifecycle:** create, expand/restrict, revoke, review, and deprecate/retire follow approved workflows.
+9. **Handovers covered:** absent or transferring owners leave no ownerless grant paths or sensitive auto-approvals.
+10. **Evidentiary audit:** link requests, approvers, grants, policy versions, revocations, and enforcement outcomes; never log tokens/secrets.
+11. **Test both DENY and ALLOW:** insufficient permissions create no grants/side effects; valid grants work within scope.
+12. **Measurable:** track owner coverage, orphan permissions, overdue grants, approval mismatches, SoD conflicts, and stale ALLOWs after revocation.
 
-**Ghi nhớ:** **Permission owner chịu trách nhiệm về ý nghĩa và vòng đời của quyền, không phải chủ thể mặc nhiên được sử dụng quyền đó.** Quản trị hiệu quả cần owner rõ, người phê duyệt đúng thẩm quyền, grant ít đặc quyền và có hạn, khả năng thu hồi được chứng minh. Dù quy trình duyệt hoàn hảo, server vẫn phải thực thi authorization chính xác cho từng subject, action, resource, context và ranh giới tenant.
+**Remember:** **A permission owner is accountable for the meaning and lifecycle of a permission, not automatically authorized to use it.** Effective governance requires clear owners, properly authorized approvers, least-privilege time-bounded grants, and proven revocation capability. Even with a flawless approval workflow, the server must still enforce accurate authorization for every subject, action, resource, context, and tenant boundary.

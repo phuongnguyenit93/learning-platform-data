@@ -1,49 +1,49 @@
-# Phân biệt retransmission, reset và timeout qua packet capture và phân tích lưu lượng
+# Distinguishing Retransmissions, Resets, and Timeouts Through Packet Capture and Traffic Analysis
 
-**Retransmission (truyền lại), reset (đặt lại kết nối) và timeout (hết thời gian chờ)** đều có thể xuất hiện khi một ứng dụng báo “connection failed”, “read timed out” hoặc “broken pipe”. Tuy nhiên, chúng **không phải ba tên gọi khác nhau cho một lỗi**. Retransmission là hành vi truyền lại dữ liệu/segment khi TCP chưa xác nhận đã được nhận đầy đủ; **TCP RST** là cờ báo kết nối hoặc segment không được chấp nhận theo trạng thái TCP; còn **timeout** là kết quả một bộ đếm thời gian ở TCP, TLS, proxy hoặc ứng dụng đã hết hạn trước khi điều kiện chờ hoàn thành. Một chuỗi sự cố có thể có cả ba, nhưng không được suy quan hệ nhân quả chỉ bằng việc nhìn thấy chúng trong cùng packet capture.
+**Retransmission, reset (connection reset), and timeout** can all appear when an application reports "connection failed," "read timed out," or "broken pipe." However, they **are not three different names for the same fault**. Retransmission is the behavior of resending data/segments when TCP has not yet acknowledged full receipt; **TCP RST** is a flag indicating that a connection or segment is not accepted under the TCP state; and a **timeout** is the result of a timer in TCP, TLS, a proxy, or the application expiring before the awaited condition completes. A single incident chain may involve all three, but causality must never be inferred merely from seeing them in the same packet capture.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, khả năng đọc PCAP giúp điều tra ảnh hưởng của **firewall/NGFW, NAT, VPN, IDS/IPS, mạng container/Kubernetes, service mesh/mTLS, DNS, cloud load balancer, phân đoạn mạng và bảo mật kết nối**. Bài học thuộc chương **Packet capture và phân tích lưu lượng**. Mục tiêu là nhìn được từ **dấu vết packet → trạng thái transport → nguyên nhân khả dĩ → bằng chứng cần bổ sung → hướng xử lý an toàn**, thay vì kết luận “mất mạng” hoặc “firewall chặn” chỉ vì thấy dòng màu đỏ trong Wireshark.
+In the **SECURITY_NETWORK_SECURITY** module, PCAP reading skills help investigate the effects of **firewalls/NGFWs, NAT, VPNs, IDS/IPS, container/Kubernetes networking, service mesh/mTLS, DNS, cloud load balancers, network segmentation, and connection security**. This lesson belongs to the **Packet Capture and Traffic Analysis** chapter. The goal is to trace from **packet evidence → transport state → plausible causes → additional evidence needed → safe remediation**, rather than concluding "network outage" or "firewall block" just because red lines appear in Wireshark.
 
-Tất cả các ví dụ sử dụng địa chỉ IP tài liệu **192.0.2.0/24**, **198.51.100.0/24**, **203.0.113.0/24**, **2001:db8::/32**, hoặc private lab **10.20.0.0/16**. Một số timeline dùng thời gian và sequence numbers **giả định để học**, không phải bản trích từ PCAP sản xuất. Chỉ bắt gói, phân tích và chạy lệnh trên thiết bị, ứng dụng và kết nối được cấp phép. PCAP có thể chứa cookie, token, hostname, thông tin nội bộ hoặc dữ liệu người dùng dù chỉ định bắt headers.
+All examples use documentation IP ranges **192.0.2.0/24**, **198.51.100.0/24**, **203.0.113.0/24**, **2001:db8::/32**, or private lab **10.20.0.0/16**. Several timelines use **hypothetical timestamps and sequence numbers for learning**, not excerpts from production PCAPs. Only capture, analyze, and run commands on authorized devices, applications, and connections. PCAPs can contain cookies, tokens, hostnames, internal details, or user data even when configured to capture headers only.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **TCP retransmission**, **fast retransmission**, **spurious retransmission**, **TCP reset** và các loại **connection/request/idle/response timeout**.
-2. Giải thích quá trình **TCP three-way handshake, sequence number, acknowledgment number, receive window, FIN/RST** và mối quan hệ với lỗi quan sát.
-3. Đọc dấu hiệu **SYN retry, data retransmission, duplicate ACK, SACK, out-of-order, zero window, RST và FIN** trong PCAP.
-4. Xác định tại sao có thể nhìn thấy **retransmission mà không có packet loss thật**, hoặc có packet loss nhưng một điểm capture không thấy bản bị mất.
-5. Tách **TCP retransmission timeout (RTO)** khỏi **ứng dụng báo timeout**, cùng nguồn gây timeout ở DNS, connect, TLS, HTTP, RPC, proxy, service mesh và load balancer.
-6. Hiểu sự khác biệt giữa **RST từ client/server/proxy/firewall**, điều có thể và không thể xác định từ source IP và TCP flags.
-7. Phân tích tác động **NAT/SNAT/DNAT, VPN tunnels, cloud load balancer, Kubernetes Service, CNI, proxy và TLS termination** tới diễn giải packet capture.
-8. Sử dụng **Wireshark display filters, Follow TCP Stream, Expert Information, I/O Graphs, tshark, tcpdump và ss** một cách đúng phạm vi.
-9. Nhận diện giới hạn từ **asymmetric routing, snapshot bắt trễ, packet capture loss, GRO/GSO/TSO/checksum offload, NIC mirroring và timestamp sai**.
-10. Phân biệt **TCP/HTTP2 stream error, TLS alert, gRPC deadline và QUIC/UDP loss recovery**, không gắn cờ TCP RST cho giao thức khác.
-11. Xây dựng **packet timeline và bảng bằng chứng** để khoanh vùng điểm lỗi, thay vì gán lỗi cho server hoặc firewall không có cơ sở.
-12. Thực hiện **kiểm thử dương/âm, runbook và bảo vệ PCAP** phục vụ troubleshooting và điều tra an ninh.
+1. Distinguish **TCP retransmission**, **fast retransmission**, **spurious retransmission**, **TCP reset**, and different types of **connection/request/idle/response timeouts**.
+2. Explain the **TCP three-way handshake, sequence numbers, acknowledgment numbers, receive window, FIN/RST** processes and how they relate to observed failures.
+3. Read signs of **SYN retries, data retransmissions, duplicate ACKs, SACK, out-of-order, zero window, RST, and FIN** in PCAPs.
+4. Determine why **retransmissions can be visible without real packet loss**, or why packet loss can occur without a capture point seeing the lost packet.
+5. Separate **TCP retransmission timeout (RTO)** from **application-reported timeouts**, as well as timeout sources across DNS, connect, TLS, HTTP, RPC, proxies, service meshes, and load balancers.
+6. Understand the differences between **RST from client/server/proxy/firewall**, and what can and cannot be determined from source IP and TCP flags.
+7. Analyze the impact of **NAT/SNAT/DNAT, VPN tunnels, cloud load balancers, Kubernetes Services, CNI, proxies, and TLS termination** on packet capture interpretation.
+8. Use **Wireshark display filters, Follow TCP Stream, Expert Information, I/O Graphs, tshark, tcpdump, and ss** within proper scope.
+9. Recognize limitations from **asymmetric routing, late capture start, packet capture loss, GRO/GSO/TSO/checksum offloads, NIC mirroring, and clock skew**.
+10. Distinguish **TCP/HTTP2 stream errors, TLS alerts, gRPC deadlines, and QUIC/UDP loss recovery**, without mislabeling other protocols as TCP RST.
+11. Build a **packet timeline and evidence table** to isolate the failure point instead of blaming the server or firewall without grounds.
+12. Execute **positive/negative tests, runbooks, and PCAP protection** for troubleshooting and security investigations.
 
-## 2. Bảng phân biệt nhanh
+## 2. Quick Comparison Table
 
-| Dấu hiệu | Bản chất | Thường thấy gì trong PCAP? | Điều không được suy ra ngay |
+| Signal | Nature | Typically Seen in PCAP? | What Must Not Be Inferred Immediately |
 | --- | --- | --- | --- |
-| **TCP retransmission** | Cùng dải sequence bytes được gửi lại hoặc analyzer cho rằng đã gửi lại | TCP segment có **sequence range** chồng/lặp, Wireshark có thể ghi **[TCP Retransmission]** | Chưa thể khẳng định network packet loss hoặc fault ở sender |
-| **Fast retransmission** | Sender truyền lại sớm theo dấu hiệu mất dữ liệu từ ACK/SACK | Segment truyền lại sau các ACK/SACK phù hợp; Wireshark có thể ghi **[TCP Fast Retransmission]** | Không chứng minh thuật toán sender chính xác chỉ từ Wireshark label |
-| **Spurious retransmission** | Dữ liệu đã được nhận nhưng vẫn được gửi lại | ACK/SACK cho thấy bytes đã được nhận trước bản lặp, nếu capture đầy đủ | Không đồng nghĩa ứng dụng gửi hai request |
-| **TCP RST** | Một endpoint/intermediary gửi TCP segment mang cờ **RST** | **tcp.flags.reset == 1**, có source/destination, seq/ack | Chưa biết chắc ai tạo RST hoặc vì sao nếu chỉ có một điểm bắt gói |
-| **TCP FIN** | Một bên đóng chiều gửi một cách có trình tự | **tcp.flags.fin == 1**, tiếp tục có ACK/traffic chiều còn lại | Không tự là network failure |
-| **Connect timeout** | Client không thiết lập kết nối trong deadline | Có thể thấy SYN lặp không có SYN-ACK; hoặc không thấy SYN tại điểm bắt | Không tự chứng minh firewall chặn |
-| **Read/response timeout** | Ứng dụng không nhận dữ liệu đủ nhanh | Có thể thấy TCP connection vẫn mở, ACKs/keepalives, hoặc không có dữ liệu | Không đồng nghĩa TCP retransmission |
-| **Idle timeout** | Không hoạt động theo bộ đếm của proxy/NAT/app | Sau một khoảng rảnh, connection bị đóng, RST/FIN hoặc silently expired | Không chỉ ra chính xác timer nào nếu không có logs |
-| **TLS handshake timeout** | TLS không hoàn tất trong thời hạn | Có thể chỉ thấy TCP established và một phần TLS handshake | Không chắc do packet loss; có thể cert/mTLS/policy/CPU |
-| **gRPC DEADLINE_EXCEEDED** | Thời hạn RPC logic đã hết | Có thể vẫn có TCP/HTTP2 frames và connection dùng lại | Không phải TCP RST |
-| **QUIC packet loss** | Cơ chế phục hồi mất gói của QUIC trên UDP | UDP/443 packets, QUIC frames chỉ khi giải mã/giải mã metadata được | Không phải TCP retransmission |
+| **TCP retransmission** | The same sequence byte range is resent or the analyzer believes it was resent | TCP segment with overlapping/repeated **sequence range**; Wireshark may label **[TCP Retransmission]** | Cannot yet confirm network packet loss or a sender fault |
+| **Fast retransmission** | Sender retransmits early based on loss signals from ACK/SACK | Retransmitted segment after matching ACKs/SACKs; Wireshark may label **[TCP Fast Retransmission]** | Does not prove the exact sender algorithm solely from the Wireshark label |
+| **Spurious retransmission** | Data already received was still resent | ACK/SACK shows bytes were already received before the duplicate, if capture is complete | Does not mean the application sent two requests |
+| **TCP RST** | An endpoint/intermediary sends a TCP segment carrying the **RST** flag | **tcp.flags.reset == 1**, with source/destination, seq/ack | Uncertain who generated RST or why from a single capture point |
+| **TCP FIN** | One side closes its send direction in an orderly way | **tcp.flags.fin == 1**, followed by ACK/traffic on the other direction | Not automatically a network failure |
+| **Connect timeout** | Client fails to establish connection within deadline | May see repeated SYNs without SYN-ACK; or no SYN seen at capture point | Does not automatically prove firewall blocking |
+| **Read/response timeout** | Application does not receive data fast enough | May see TCP connection still open, ACKs/keepalives, or no data | Does not imply TCP retransmission |
+| **Idle timeout** | Inactivity exceeding proxy/NAT/app timer | After an idle interval, connection closes via RST/FIN or silently expires | Does not pinpoint which timer fired without logs |
+| **TLS handshake timeout** | TLS fails to complete within deadline | May see TCP established and partial TLS handshake | Not necessarily packet loss; could be cert/mTLS/policy/CPU |
+| **gRPC DEADLINE_EXCEEDED** | Logical RPC deadline expired | May still see TCP/HTTP2 frames and connection reuse | Not a TCP RST |
+| **QUIC packet loss** | QUIC loss recovery over UDP | UDP/443 packets; QUIC frames visible only when decrypted/metadata decoded | Not a TCP retransmission |
 
-**Quy tắc cốt lõi:** **Một TCP reset là packet-level event; một timeout có thể là ứng dụng tự quyết định; retransmission là cơ chế phục hồi truyền dữ liệu.** Ba sự kiện này thường liên quan nhưng không thay thế nhau.
+**Core rule:** **A TCP reset is a packet-level event; a timeout can be an application-level decision; retransmission is a data delivery recovery mechanism.** These three events are often related but do not substitute for one another.
 
-## 3. TCP connection và vị trí ba hiện tượng
+## 3. TCP Connections and Where the Three Phenomena Occur
 
-Trong TCP, client thường bắt đầu bằng **SYN**, server phản hồi **SYN-ACK**, client gửi **ACK**. Khi dữ liệu được truyền, TCP theo dõi sequence bytes và acknowledgments. Khi đóng, có thể dùng **FIN** theo thủ tục đóng từng chiều hoặc **RST** để ngắt/không chấp nhận kết nối theo trạng thái.
+In TCP, the client normally starts with **SYN**, the server replies **SYN-ACK**, and the client sends **ACK**. As data transfers, TCP tracks sequence bytes and acknowledgments. On teardown, endpoints may use **FIN** for orderly per-direction closing or **RST** to abort/reject a connection based on state.
 
 ```mermaid
 sequenceDiagram
@@ -54,52 +54,52 @@ sequenceDiagram
     C->>S: ACK ack=y+1
     C->>S: DATA seq=x+1 len=100
     S-->>C: ACK ack=x+101
-    Note over C,S: Dữ liệu có thể truyền tiếp, hoặc phát sinh loss
+    Note over C,S: Data may continue transferring, or loss may occur
     C->>S: FIN seq=x+101
     S-->>C: ACK ack=x+102
     S-->>C: FIN
     C->>S: ACK
 ```
 
-Đây là luồng bình thường **không có retransmission hoặc reset**. Trình tự FIN có thể khác và hai phía có thể đồng thời đóng. Sự kiện timeout có thể diễn ra ở **bất kỳ bước chờ nào**, tùy socket API, TCP timer và application deadline.
+This is a normal flow **without retransmissions or resets**. The FIN ordering can differ, and both sides can close simultaneously. A timeout event can occur at **any waiting step**, depending on socket APIs, TCP timers, and application deadlines.
 
-### 3.1. Những điều packet capture nhìn thấy
+### 3.1. What Packet Capture Sees
 
-PCAP ở điểm phù hợp có thể cung cấp:
+At an appropriate point, PCAP can provide:
 
-- IP/port/protocol, TCP flags, sequence/ack, window, timestamps.
-- Chiều đi của segment, thứ tự tương đối, retransmission candidate.
-- Một số TCP options: MSS, window scale, SACK permitted, timestamps.
-- DNS, TLS handshake và HTTP plaintext nếu không mã hóa/điểm capture phù hợp.
-- ICMP lỗi và một số routing/network signals.
+- IP/port/protocol, TCP flags, sequence/ack, window, and timestamps.
+- Segment direction, relative ordering, and retransmission candidates.
+- Certain TCP options: MSS, window scale, SACK permitted, timestamps.
+- DNS, TLS handshakes, and plaintext HTTP if unencrypted/at an appropriate capture point.
+- ICMP errors and certain routing/network signals.
 
-Nó thường **không cung cấp trực tiếp**:
+It typically **does not directly provide**:
 
-- Stack trace exception trong Java/Go/.NET.
-- Timer/threshold của HTTP client hoặc proxy.
-- Giao dịch database đã commit hay chưa.
-- Firewall rule ID nếu không có firewall logs.
-- End-user identity khi connection qua gateway.
-- Payload HTTPS đã mã hóa mà không có khả năng giải mã được cấp phép.
+- Exception stack traces in Java/Go/.NET.
+- Timers/thresholds of HTTP clients or proxies.
+- Whether a database transaction committed.
+- Firewall rule IDs without firewall logs.
+- End-user identity when connections pass through a gateway.
+- Encrypted HTTPS payloads without authorized decryption capabilities.
 
-## 4. Ba timeline điển hình cần nhớ
+## 4. Three Typical Timelines to Remember
 
-### 4.1. Retransmission: segment chưa được xác nhận trong thời gian dự kiến
+### 4.1. Retransmission: Segment Unacknowledged Within Expected Time
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: TCP DATA seq=1001 len=500
-    Note over C,S: Packet hoặc ACK có thể mất/trễ
+    Note over C,S: Packet or ACK may be lost/delayed
     C->>S: Retransmitted DATA seq=1001 len=500
     S-->>C: ACK=1501
-    Note over C,S: TCP có thể tiếp tục
+    Note over C,S: TCP can continue
 ```
 
-Cùng dải bytes 1001–1500 được gửi lại. Cần xem **segment đầu, ACK trước/sau, capture completeness và vị trí sensor** để xác định tại sao bản thứ hai tồn tại.
+The same byte range 1001–1500 is sent again. Examine **the initial segment, preceding/subsequent ACKs, capture completeness, and sensor placement** to determine why the second copy exists.
 
-### 4.2. Reset: một phía gửi RST
+### 4.2. Reset: One Side Sends RST
 
 ```mermaid
 sequenceDiagram
@@ -110,29 +110,29 @@ sequenceDiagram
     C->>S: ACK
     C->>S: Request data
     S-->>C: RST
-    Note over C,S: Kết nối TCP không còn tiếp tục như trước
+    Note over C,S: TCP connection can no longer continue as before
 ```
 
-Nếu RST thật sự được endpoint xử lý, kết nối bị reset; ứng dụng có thể báo **Connection reset by peer** hoặc **ECONNRESET**, nhưng thông báo cụ thể phụ thuộc OS/API. Không thể chỉ từ source IP trùng server mà kết luận **ứng dụng server chủ động reset**: proxy, firewall hoặc thiết bị trên đường có thể sinh RST và dùng địa chỉ phù hợp hướng gửi.
+If the RST is actually processed by the endpoint, the connection resets; the application may report **Connection reset by peer** or **ECONNRESET**, though exact messages vary by OS/API. You cannot conclude solely from a source IP matching the server that **the server application initiated the reset**: proxies, firewalls, or on-path devices can generate RSTs using addresses aligned with the sending direction.
 
-### 4.3. Timeout: không có packet “TIMEOUT” bắt buộc
+### 4.3. Timeout: There Is No Mandatory "TIMEOUT" Packet
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: SYN attempt 1
-    Note over C,S: Không thấy SYN,ACK ở vị trí quan sát
+    Note over C,S: No SYN,ACK seen at observation point
     C->>S: SYN retransmission
-    Note over C: Connect deadline hết hạn
-    Note over C,S: Ứng dụng báo connect timeout, có thể không có RST
+    Note over C: Connect deadline expires
+    Note over C,S: Application reports connect timeout, possibly with no RST
 ```
 
-**Timeout là điều kiện thời gian**, không phải một TCP flag. Nhiều ứng dụng có thể kết thúc deadline bằng cách đóng socket, đôi khi tạo FIN/RST hoặc không tạo packet mới quan sát được. Vì vậy không nên tìm bộ lọc **tcp.timeout** như một TCP flag.
+**A timeout is a timing condition**, not a TCP flag. Many applications handle an expired deadline by closing the socket, sometimes emitting FIN/RST or generating no new observable packet. Therefore, do not search for a **tcp.timeout** filter as if it were a TCP flag.
 
-## 5. Chọn điểm bắt gói trước khi kết luận
+## 5. Choose the Capture Point Before Concluding
 
-Một kết nối có thể đi qua **client → Wi-Fi → router/firewall → NAT → load balancer → server/Pod**. Các captures ở từng điểm có thể thấy số lượng và hình thức packets khác nhau.
+A connection may traverse **client → Wi-Fi → router/firewall → NAT → load balancer → server/Pod**. Captures at each point can show different packet counts and formats.
 
 ```mermaid
 flowchart LR
@@ -143,38 +143,38 @@ flowchart LR
     C -->|"Original tuple"| F -->|"Translated tuple"| L -->|"New or forwarded connection"| S
 ```
 
-### 5.1. Bảng khả năng suy luận
+### 5.1. Inference Capability Table
 
-| Quan sát | Có thể nói | Chưa thể nói |
+| Observation | What Can Be Stated | What Cannot Yet Be Stated |
 | --- | --- | --- |
-| Client thấy SYN gửi ra | Client stack đã phát SYN tại hook đó | Packet đã đến server |
-| Firewall ingress thấy SYN | SYN đã tới observation point | Server đã nhận |
-| Server thấy SYN | SYN tới server capture point | Application listener đã accept connection |
-| Server thấy SYN-ACK gửi ra | Server stack có phản hồi | Client đã nhận SYN-ACK |
-| Client không thấy response | Không có response trong capture tại client | Chắc chắn server không gửi |
-| Một capture có RST source=server | Packet RST được thấy theo tuple | Chắc chắn server app tạo RST |
-| Hai phía cùng thấy RST tương ứng | Có thể khoanh vùng nguồn/khoảng đường | Cần xét proxy/NAT/timestamp/capture loss |
+| Client sees outgoing SYN | Client stack emitted SYN at that hook | Packet reached the server |
+| Firewall ingress sees SYN | SYN reached the observation point | Server received it |
+| Server sees SYN | SYN reached server capture point | Application listener accepted the connection |
+| Server sees outgoing SYN-ACK | Server stack responded | Client received SYN-ACK |
+| Client sees no response | No response in client capture | Server definitely did not send one |
+| One capture has RST with source=server | RST packet seen matching tuple | Server app definitely generated RST |
+| Both sides see matching RST | Can narrow down origin/path segment | Must check proxy/NAT/timestamps/capture loss |
 
-### 5.2. Vị trí capture và offloading
+### 5.2. Capture Point and Offloading
 
-Capture tại client/host có thể nằm **trước hoặc sau TSO/GSO/GRO/LRO, checksum offload và segmentation**. Capture trên TAP/SPAN giữa các thiết bị thường gần với traffic “trên dây”, nhưng vẫn có khả năng thiếu packets do mirror overload. Nói “PCAP là sự thật tuyệt đối” là sai nếu chưa biết **capture hook và chất lượng thu**.
+Client/host captures can sit **before or after TSO/GSO/GRO/LRO, checksum offload, and segmentation**. Captures on a TAP/SPAN between devices are closer to "wire" traffic, but can still miss packets due to mirror overload. Saying "PCAP is absolute truth" is wrong without knowing the **capture hook and collection fidelity**.
 
-### 5.3. Hai phía là phép kiểm mạnh
+### 5.3. Two-Sided Capture Is a Strong Check
 
-Khi có quyền và xử lý dữ liệu an toàn, bắt đồng thời ở **client và server** giúp phân biệt:
+When authorized and safe, capturing simultaneously at **client and server** distinguishes:
 
-- Client thấy packet gửi, server không thấy → packet có thể mất/chặn trên đường hoặc server capture thiếu.
-- Server thấy packet và response, client không thấy → kiểm tra return path/asymmetric routing.
-- Client/server thấy cùng segment nhưng ứng dụng timeout → xem receive-window, TLS/application/proxy deadline.
-- Cùng RST xuất hiện ở nhiều điểm → khoanh vùng đường phát sinh, vẫn cần xác minh source thật.
+- Client sees send, server does not → packet may be lost/blocked on path or server capture dropped it.
+- Server sees packet and response, client does not → check return path/asymmetric routing.
+- Client/server see identical segments yet app times out → inspect receive-window, TLS/application/proxy deadlines.
+- Same RST appears at multiple points → narrow down origin segment, still verify true source.
 
-Không cần tự động bắt gói diện rộng trên production; chọn **5-tuple/filter/short duration** có giới hạn.
+Do not run broad production captures by default; pick a bounded **5-tuple/filter/short duration**.
 
-## 6. Đọc sequence number, ACK và độ dài TCP payload
+## 6. Reading Sequence Numbers, ACKs, and TCP Payload Length
 
-Trong TCP, **sequence number là số thứ tự byte** trong luồng dữ liệu từng chiều. Mỗi sender có sequence space riêng; ACK thông thường là **next expected byte** theo quy tắc cumulative ACK.
+In TCP, a **sequence number is the byte sequence number** in a unidirectional data stream. Each sender has its own sequence space; a standard ACK indicates the **next expected byte** under cumulative ACK rules.
 
-Giả sử relative sequence numbers đang bật trong Wireshark:
+Assuming relative sequence numbers are enabled in Wireshark:
 
 ```text
 Client -> Server: seq=1   len=500   bytes 1..500
@@ -183,34 +183,34 @@ Client -> Server: seq=501 len=300   bytes 501..800
 Server -> Client: ack=801
 ```
 
-**Đừng nhầm seq=501 với packet thứ 501.** TCP đánh số **bytes**, không đánh số packets. Các điểm bắt gói có thể hiển thị absolute hoặc relative sequence numbers khác nhau.
+**Do not mistake seq=501 for the 501st packet.** TCP numbers **bytes**, not packets. Different capture points may display different absolute or relative sequence numbers.
 
-### 6.1. Bảng nhanh
+### 6.1. Quick Field Reference
 
-| Field | Cách hiểu | Cạm bẫy |
+| Field | How to Read It | Pitfall |
 | --- | --- | --- |
-| **tcp.seq** | Sequence number (thường relative trong Wireshark mặc định) | Không nhất thiết là giá trị 32-bit trên dây nếu bật relative |
-| **tcp.ack** | Next expected sequence byte cho chiều ngược | Không xác nhận ứng dụng đã xử lý dữ liệu |
-| **tcp.len** | Độ dài payload TCP trong segment | Không bằng độ dài Ethernet frame |
-| **tcp.window_size_value** | Window field thô trong TCP header | Có thể cần window scale để biết advertised receive window thực |
-| **tcp.analysis.ack_rtt** | RTT estimate theo điều kiện dissector | Không đại diện toàn end-to-end application latency |
-| **tcp.options.sack** | SACK blocks theo TCP options | Không có option không chứng minh SACK chưa từng được dùng |
-| **tcp.flags.reset** | TCP RST flag | Không chỉ ra nguyên nhân reset |
-| **tcp.flags.fin** | TCP FIN flag | Đóng chiều gửi có trình tự, không nhất thiết là error |
+| **tcp.seq** | Sequence number (usually relative by default in Wireshark) | Not necessarily the 32-bit wire value if relative is enabled |
+| **tcp.ack** | Next expected sequence byte for the reverse direction | Does not confirm the application processed the data |
+| **tcp.len** | TCP payload length inside the segment | Does not equal Ethernet frame length |
+| **tcp.window_size_value** | Raw window field in the TCP header | May need window scale to know true advertised receive window |
+| **tcp.analysis.ack_rtt** | Dissector RTT estimate under specific conditions | Does not represent full end-to-end application latency |
+| **tcp.options.sack** | SACK blocks in TCP options | Absence of option does not prove SACK was never negotiated |
+| **tcp.flags.reset** | TCP RST flag | Does not indicate why the reset occurred |
+| **tcp.flags.fin** | TCP FIN flag | Orderly close of send direction, not necessarily an error |
 
-### 6.2. SYN và FIN cũng tiêu thụ sequence space
+### 6.2. SYN and FIN Also Consume Sequence Space
 
-Trong TCP, **SYN** và **FIN** mỗi cờ tiêu thụ một sequence number theo quy tắc TCP. Ví dụ SYN seq=1000 được phản hồi ack=1001, dù không mang 1 byte payload application theo cách thông thường.
+In TCP, **SYN** and **FIN** each consume one sequence number per TCP rules. For example, SYN `seq=1000` is acknowledged with `ack=1001`, even though it carries zero standard application payload bytes.
 
-### 6.3. Sequence wraparound
+### 6.3. Sequence Wraparound
 
-Sequence number TCP dài 32-bit và có thể quay vòng; analyzer theo dõi context để diễn giải. Với capture cắt giữa chừng, relative seq và stream reconstruction có thể bị nhầm. Không so seq tuyệt đối của hai connections khác nhau rồi kết luận retransmission.
+TCP sequence numbers are 32-bit and wrap around; analyzers track context to interpret them. In mid-stream captures, relative seq and stream reconstruction can be skewed. Never compare absolute seq numbers across two distinct connections and conclude retransmission.
 
-## 7. Retransmission thực chất là gì?
+## 7. What Is a Retransmission Really?
 
-**Retransmission** là sender gửi lại những bytes chưa được xác nhận đủ theo logic TCP loss recovery. Cơ chế này biến packet loss/reordering thành một luồng byte tin cậy hơn, nhưng **không đảm bảo ứng dụng sẽ thành công trước deadline**.
+**Retransmission** occurs when the sender resends bytes not yet sufficiently acknowledged under TCP loss recovery logic. This turns packet loss/reordering into a more reliable byte stream, but **does not guarantee the application will succeed before its deadline**.
 
-### 7.1. Ví dụ cùng byte range
+### 7.1. Same Byte Range Example
 
 ```text
 t=0.000 Client -> Server  Seq=1001 Len=1200
@@ -218,59 +218,59 @@ t=0.220 Client -> Server  Seq=1001 Len=1200  [candidate retransmission]
 t=0.235 Server -> Client  Ack=2201
 ```
 
-Để xem đây có thật là sender retransmit hay chỉ là duplicated capture, cần:
+To verify whether this is a real sender retransmit or just a duplicated capture, check:
 
-- Có cùng **connection/sequence space** và byte range.
-- Segment đầu có được nhìn thấy không?
-- ACK từ đích có xuất hiện trước bản lặp không?
-- Capture có **duplicate frames** từ SPAN/multiple interfaces không?
-- Payload/length giống hay chỉ overlap? TCP có thể retransmit **một phần byte range** với segmentation khác.
-- RTT/capture timestamp đáng tin không?
+- Same **connection/sequence space** and byte range.
+- Was the first segment observed?
+- Did an ACK from the destination appear before the repeat?
+- Are there **duplicate frames** from SPAN/multiple interfaces?
+- Is payload/length identical or only overlapping? TCP can retransmit **a partial byte range** with different segmentation.
+- Are RTT and capture timestamps reliable?
 
-### 7.2. Retransmission không bằng ứng dụng gọi lại
+### 7.2. Retransmission Does Not Equal an Application Retry
 
-Một Java HTTP client có thể chỉ gửi **một HTTP POST** trên socket TCP; TCP stack tự retransmit một segment chứa bytes của POST. Bản retransmit **không tạo một HTTP transaction thứ hai** ở server nếu TCP stream semantics hoạt động đúng. Ngược lại, một **application retry** có thể gửi lại POST dưới **connection mới** với seq numbers mới và gây double side effects.
+A Java HTTP client may issue **one HTTP POST** on a TCP socket; the TCP stack retransmits a segment containing POST bytes. That retransmission **does not create a second HTTP transaction** on the server if TCP stream semantics work properly. Conversely, an **application retry** may resend POST over a **new connection** with new sequence numbers, risking duplicate side effects.
 
-Để phân biệt, cần theo dõi **logical request ID, HTTP/proxy logs, TCP stream identifiers, app retry policy**. Không đánh đồng **TCP retransmission** với **HTTP/gRPC retry**.
+To tell them apart, track **logical request IDs, HTTP/proxy logs, TCP stream identifiers, and app retry policies**. Never equate **TCP retransmission** with **HTTP/gRPC retry**.
 
-### 7.3. Retransmission không đồng nghĩa dữ liệu bị lỗi
+### 7.3. Retransmissions Do Not Mean Data Is Corrupted
 
-Trong mạng TCP khỏe mạnh vẫn có thể có retransmissions hiếm do congestion, wireless interference hoặc transient reordering. Cần xem **tỷ lệ theo window, latency SLO, RTT, packet drops và khả năng phục hồi** thay vì chỉ một nhãn cảnh báo.
+Healthy TCP networks can still experience rare retransmissions from transient congestion, wireless interference, or reordering. Evaluate **rate over a window, latency SLOs, RTT, packet drops, and recovery behavior** rather than reacting to a single warning label.
 
-## 8. Vì sao TCP truyền lại?
+## 8. Why Does TCP Retransmit?
 
-Một retransmission có nhiều nguyên nhân khả dĩ:
+A retransmission has many possible causes:
 
-| Khả năng | Kịch bản | Bằng chứng bổ sung |
+| Possibility | Scenario | Additional Evidence |
 | --- | --- | --- |
-| **Data packet loss** | Segment không tới receiver | Sender thấy gửi, receiver không thấy; interface/drop counters |
-| **ACK loss** | Receiver nhận dữ liệu nhưng ACK bị mất | Receiver capture có segment; ACK không tới sender |
-| **Packet reordering** | Segment đến sau packets cùng connection | Out-of-order, SACK, multi-path/ECMP patterns |
-| **ACK delay** | ACK tới muộn so với recovery timer | RTT variation, delayed ACK behavior, capture timing |
-| **Congestion / buffer drops** | Queue đầy tại link/router/tunnel | Interface drops, ECN, RTT, utilization |
+| **Data packet loss** | Segment did not reach receiver | Sender saw send, receiver did not; interface/drop counters |
+| **ACK loss** | Receiver got data but ACK was lost | Receiver capture shows segment; ACK never reached sender |
+| **Packet reordering** | Segment arrives after later segments on same connection | Out-of-order, SACK, multi-path/ECMP patterns |
+| **ACK delay** | ACK arrives late relative to recovery timer | RTT variation, delayed ACK behavior, capture timing |
+| **Congestion / buffer drops** | Queue full at link/router/tunnel | Interface drops, ECN, RTT, utilization |
 | **Wi-Fi/mobile loss** | Radio interference/roaming | Link-layer retries, radio telemetry |
-| **Asymmetric path** | Một chiều có vấn đề | Captures hai hướng, routing/NAT/firewall |
-| **MTU/PMTUD issue** | Một kích thước segment đi không tới | Small success/large fail, ICMP PTB handling |
-| **Middlebox behavior** | Firewall/IPS/proxy reset/drop traffic | Device logs và captures quanh middlebox |
+| **Asymmetric path** | Issue in one direction | Bidirectional captures, routing/NAT/firewall |
+| **MTU/PMTUD issue** | Certain segment sizes fail to arrive | Small works/large fails, ICMP PTB handling |
+| **Middlebox behavior** | Firewall/IPS/proxy resets/drops traffic | Device logs and captures around middlebox |
 | **Host scheduling delay** | Receiver/sender CPU overloaded | Socket counters, host CPU/softirq, app threads |
-| **Spurious retransmission** | Timeout/ACK ambiguity, segment đã nhận | DSACK/Eifel/RACK signals khi có |
-| **Capture artifact** | Packet duplication, missing capture, offload | Capture drop counters, different observation points |
+| **Spurious retransmission** | Timeout/ACK ambiguity, segment already received | DSACK/Eifel/RACK signals when available |
+| **Capture artifact** | Packet duplication, missing capture, offload | Capture drop counters, alternate observation points |
 
-### 8.1. Retransmission là triệu chứng, không là vị trí lỗi
+### 8.1. Retransmission Is a Symptom, Not a Fault Location
 
-Nếu sender thấy bytes cần retransmit, nó có thể do **chiều gửi data** hoặc **chiều ngược gửi ACK**. Không kết luận “mất gói client→server” mà chưa kiểm tra phía receiver và reverse path.
+When a sender sees bytes needing retransmission, it could be due to the **forward data path** or the **reverse ACK path**. Never conclude "client→server packet loss" without checking the receiver side and reverse path.
 
-### 8.2. Congestion không luôn nằm ở Internet
+### 8.2. Congestion Is Not Always on the Internet
 
-Nguồn mất packets có thể là **veth/CNI queue, host NIC, ToR switch, cloud gateway, VPN encapsulation, Wi-Fi, NAT state hoặc server receive path**. Thống kê interface tại nhiều điểm giúp khoanh vùng, nhưng cloud managed network có thể không cho toàn bộ counters.
+Packet loss sources include **veth/CNI queues, host NICs, ToR switches, cloud gateways, VPN encapsulation, Wi-Fi, NAT state, or server receive paths**. Interface statistics at multiple points help isolate it, though cloud-managed networks may not expose all counters.
 
-## 9. RTO: Retransmission Timeout của TCP
+## 9. RTO: TCP Retransmission Timeout
 
-**TCP retransmission timeout (RTO)** là timer do TCP sender sử dụng khi chưa có acknowledgment phù hợp cho bytes đã gửi. Các nguyên lý cổ điển được nêu trong **RFC 6298**, nhưng TCP stacks hiện đại có thể dùng thêm cơ chế như SACK/RACK/TLP và các điều chỉnh theo implementation.
+**TCP retransmission timeout (RTO)** is the timer used by a TCP sender when suitable acknowledgments for sent bytes have not arrived. Classic principles are described in **RFC 6298**, while modern TCP stacks may also employ SACK/RACK/TLP and implementation-specific tuning.
 
-### 9.1. Mô hình bộ ước lượng
+### 9.1. Estimator Model
 
-Một mô hình đơn giản dùng **Smoothed RTT (SRTT)**, **RTT variation (RTTVAR)** và biên an toàn:
+A classic model uses **Smoothed RTT (SRTT)**, **RTT variation (RTTVAR)**, and a safety margin:
 
 ```text
 RTO = SRTT + max(G, K * RTTVAR)
@@ -282,31 +282,31 @@ where:
   K     = constant used by the algorithm (traditionally 4)
 ```
 
-Bài học không dùng công thức này để tự kết luận RTO thật từ một PCAP. Các giá trị ban đầu, floor/cap, backoff và việc sender dùng RACK/TLP hoặc loss probes phụ thuộc **OS/kernel/version/config/state**. TCP có thể tăng RTO sau các lần hết hạn liên tiếp.
+This lesson does not use this formula to deduce exact live RTO from a single PCAP. Initial values, floor/cap, backoff, and whether the sender uses RACK/TLP or loss probes depend on **OS/kernel/version/config/state**. TCP can back off RTO after consecutive expirations.
 
-### 9.2. Đừng lấy khoảng cách hai packets bằng đúng RTO
+### 9.2. Do Not Equate the Gap Between Two Packets with RTO
 
-Khoảng cách nhìn thấy trên PCAP có thể chịu ảnh hưởng:
+Intervals seen in a PCAP can be affected by:
 
-- Sender bắt đầu timer trước/sau segment quan sát.
-- Capture mất segment hoặc timestamp skew.
-- Delayed ACK và retransmission strategy.
-- Congestion/loss detection fast path xảy ra trước timer.
+- Sender starting the timer before/after the observed segment.
+- Capture missing segments or timestamp skew.
+- Delayed ACK and retransmission strategy.
+- Fast path congestion/loss detection firing before the timer.
 - TCP stack scheduling/kernel timer granularity.
-- Proxy retransmits thuộc TCP connection khác.
-- Packet được mirror hai lần làm khoảng cách giả.
+- Proxy retransmits belonging to a separate TCP connection.
+- A packet mirrored twice creating an artificial gap.
 
-Chỉ khi có **sender socket TCP metrics/stack traces** và full capture phù hợp mới suy RTO với độ tin cậy cao.
+Only with **sender socket TCP metrics/stack traces** and a complete capture can RTO be deduced with high confidence.
 
-### 9.3. Exponential backoff khi không có ACK
+### 9.3. Exponential Backoff Without ACKs
 
-Khi tiếp tục mất ACK, sender thường tăng khoảng chờ theo cơ chế backoff trong giới hạn của implementation. Điều này có thể khiến ứng dụng nhận **read/connect timeout sớm hơn khi TCP vẫn đang cố phục hồi**. Timeout của ứng dụng không là packet lỗi riêng.
+When ACKs remain missing, the sender generally increases wait intervals via backoff within implementation bounds. This can cause the application to hit a **read/connect timeout earlier while TCP is still trying to recover**. The application timeout is not a separate faulty packet.
 
-## 10. Fast retransmit và duplicate ACK
+## 10. Fast Retransmit and Duplicate ACKs
 
-Trong TCP loss recovery truyền thống, sender có thể suy ra mất segment khi receiver báo đã nhận dữ liệu sau một khoảng trống. **Duplicate acknowledgments** và **SACK** giúp sender biết có bytes chưa đến nơi.
+In traditional TCP loss recovery, a sender can infer a lost segment when the receiver reports receiving data past a gap. **Duplicate acknowledgments** and **SACK** tell the sender certain bytes are missing.
 
-### 10.1. Một sơ đồ có gap
+### 10.1. A Sequence Diagram with a Gap
 
 ```mermaid
 sequenceDiagram
@@ -320,32 +320,32 @@ sequenceDiagram
     S-->>C: ACK 2501
 ```
 
-Sơ đồ minh họa ý nghĩa **cumulative ACK và SACK**. Không có bảo đảm sender luôn retransmit ngay khi chỉ có một SACK; thuật toán phục hồi và số lượng duplicate ACK thực tế phụ thuộc implementation/cwnd/timing.
+The diagram illustrates **cumulative ACK and SACK**. There is no guarantee a sender always retransmits immediately upon a single SACK; actual recovery logic and duplicate ACK thresholds depend on implementation/cwnd/timing.
 
-### 10.2. Duplicate ACK chưa chứng minh mất gói
+### 10.2. Duplicate ACKs Do Not Prove Packet Loss
 
-Duplicate ACK có thể xuất hiện do:
+Duplicate ACKs can arise from:
 
-- Packet đến **out of order**.
-- Lặp segment.
+- **Out-of-order** packet arrival.
+- Duplicated segments.
 - ACK generation behavior.
 - Network reordering/duplication.
-- Capture sai/thiếu packet.
-- **Zero window/window probes** hoặc tình huống TCP khác cần đọc context.
+- Incorrect/incomplete capture.
+- **Zero window/window probes** or other TCP states requiring context.
 
-Một dòng **[TCP Dup ACK]** trong Wireshark là **heuristic analyzer**, không phải xác nhận sender đã dùng fast retransmit.
+A **[TCP Dup ACK]** line in Wireshark is an **analyzer heuristic**, not confirmation the sender triggered fast retransmit.
 
-### 10.3. Fast retransmission vs RTO retransmission
+### 10.3. Fast Retransmission vs. RTO Retransmission
 
-- **Fast loss recovery:** sender dựa vào ACK/SACK/gap signals để truyền lại trước khi hết timer truyền lại theo trạng thái.
-- **RTO-based recovery:** thiếu đủ ACK/loss signal, timer hết hạn.
-- **RACK/TLP/modern recovery:** logic còn phụ thuộc thứ tự/thời gian truyền packets và probing; không giản lược tất cả thành “3 dup ACK thì chắc chắn fast retransmit”.
+- **Fast loss recovery:** sender relies on ACK/SACK/gap signals to retransmit before the state retransmission timer expires.
+- **RTO-based recovery:** lacking sufficient ACK/loss signals, the timer expires.
+- **RACK/TLP/modern recovery:** logic also considers packet transmission order/timing and tail loss probes; never oversimplify everything into "3 dup ACKs always means fast retransmit."
 
-## 11. SACK, DSACK và out-of-order
+## 11. SACK, DSACK, and Out-of-Order
 
-**Selective Acknowledgment (SACK)** cho phép receiver thông báo các đoạn bytes đã nhận nằm sau khoảng trống so với cumulative ACK, giúp sender tránh gửi lại dữ liệu đã đến.
+**Selective Acknowledgment (SACK)** allows the receiver to report byte blocks received beyond a gap relative to the cumulative ACK, helping the sender avoid resending already-delivered data.
 
-### 11.1. Ví dụ SACK
+### 11.1. SACK Example
 
 ```text
 Receiver has:
@@ -357,86 +357,86 @@ Sender may retransmit:
   seq=1501 len=500
 ```
 
-SACK blocks mô tả những khoảng đã nhận, **không tự cho biết nguyên nhân gap là packet loss hay reordering**.
+SACK blocks describe received ranges; they **do not by themselves state whether the gap was packet loss or reordering**.
 
-### 11.2. DSACK: dấu hiệu dữ liệu trùng
+### 11.2. DSACK: Indication of Duplicate Data
 
-**Duplicate SACK (DSACK)** có thể cung cấp thông tin receiver đã thấy bytes lặp, giúp sender phát hiện một số **spurious retransmissions**. Tuy nhiên, không phải mọi capture có thể thấy đủ TCP options hoặc ACK history để diễn giải. Một DSACK event không tự chứng minh lỗi của network operator cụ thể.
+**Duplicate SACK (DSACK)** can inform the sender that the receiver already saw duplicate bytes, helping detect some **spurious retransmissions**. However, not every capture retains full TCP options or ACK history for interpretation. A DSACK event does not automatically prove fault by a specific network operator.
 
-### 11.3. Out-of-order không phải retransmission
+### 11.3. Out-of-Order Is Not Retransmission
 
-Một segment đến sau segment mang sequence lớn hơn có thể được Wireshark gắn nhãn **Out-Of-Order**. Nó có thể là do **ECMP, wireless, queueing hoặc capture path**; sender không nhất thiết đã truyền lại segment đó. Cần so **sequence range, thứ tự tại receiver, timestamp và ACKs**.
+A segment arriving after a segment with a higher sequence number may be labeled **Out-Of-Order** by Wireshark. This can stem from **ECMP, wireless links, queueing, or capture paths**; the sender did not necessarily retransmit that segment. Compare **sequence ranges, arrival order at receiver, timestamps, and ACKs**.
 
-### 11.4. Segments có length khác nhau vẫn có thể trùng byte range
+### 11.4. Segments with Different Lengths Can Still Overlap Byte Ranges
 
-Sender có thể chia lại dữ liệu thành các segment khác kích thước. Nếu packet thứ hai bao phủ một phần byte range cũ, analyzer có thể gắn nhãn retransmission/overlap khác nhau. **Không chỉ so packet size hoặc TCP checksum** để định danh retransmit.
+A sender can re-segment data into different sizes. If a second packet overlaps part of a prior byte range, analyzers may tag retransmissions/overlaps differently. **Do not compare packet sizes or TCP checksums alone** to identify retransmits.
 
-## 12. Spurious retransmission và capture artifacts
+## 12. Spurious Retransmissions and Capture Artifacts
 
-Một **spurious retransmission** xảy ra khi sender gửi lại bytes mà receiver thực tế đã nhận trước đó. Nguyên nhân có thể là ACK bị trễ/mất, sequence ambiguity, timer hoặc recovery decisions chưa tối ưu.
+A **spurious retransmission** occurs when a sender resends bytes that the receiver had actually already received. Causes include delayed/lost ACKs, sequence ambiguity, or suboptimal timer/recovery decisions.
 
-### 12.1. Đâu là chứng cứ mạnh?
+### 12.1. What Constitutes Strong Evidence?
 
-- Capture phía receiver xác minh segment gốc đã tới.
-- Receiver đã gửi ACK/SACK trước khi sender retransmit, xét time uncertainty.
-- TCP DSACK/Eifel hoặc kernel metrics cho thấy spurious recovery.
-- Không có capture loss ảnh hưởng sequence/timing.
-- Có evidence tại sender để phân biệt ACK bị mất với decision sai.
+- Receiver-side capture confirms the original segment arrived.
+- Receiver sent ACK/SACK before the sender retransmitted, accounting for clock uncertainty.
+- TCP DSACK/Eifel or kernel metrics indicate spurious recovery.
+- No capture loss distorting sequence/timing.
+- Sender-side evidence distinguishing lost ACKs from premature timer decisions.
 
-Một nhãn Wireshark **[TCP Spurious Retransmission]** hữu ích nhưng không nên được coi là phán quyết cuối cùng, nhất là khi bắt trễ, thiếu handshake, missing ACKs hoặc NAT/proxy gây nhiều TCP streams.
+A Wireshark **[TCP Spurious Retransmission]** label is helpful, yet should not be treated as a final verdict—especially with late captures, missing handshakes, missing ACKs, or NAT/proxies splitting TCP streams.
 
-### 12.2. Duplicate packet tại SPAN là gì?
+### 12.2. What Is a Duplicate Packet at SPAN?
 
-Một SPAN/mirror có thể gửi cùng packet từ **ingress và egress directions** vào sensor; collector lưu hai bản sát thời gian. Nếu sequence/ack và IP ID giống, Wireshark đôi khi nhìn như packet duplicate/retransmission.
+A SPAN/mirror can feed the same packet from **ingress and egress directions** into a sensor, causing the collector to store two copies close in time. With identical sequence/ack and IP ID, Wireshark may occasionally flag them as duplicate/retransmission packets.
 
-Cần kiểm tra:
+Check:
 
-- Interface ID/direction trong pcapng.
-- Ethernet MAC và VLAN tags.
-- Capture timing cực sát.
-- Số lượng duplicates nhất quán với mirror topology.
-- Bản lặp có thực xuất hiện trên dây bên phía đích không.
+- Interface ID/direction in pcapng.
+- Ethernet MACs and VLAN tags.
+- Extremely tight capture timestamps.
+- Whether duplicate counts align with mirror topology.
+- Whether the duplicate actually appeared on the destination wire.
 
-**Không tự tăng retransmission counters theo số dòng trùng trong PCAP** nếu nhiều observation points được gộp.
+**Never inflate retransmission counters from duplicate lines in a PCAP** when multiple observation points are combined.
 
-## 13. Đánh giá retransmission rate đúng ngữ cảnh
+## 13. Evaluating Retransmission Rates in Proper Context
 
-Một vài nhãn retransmission không đủ để kết luận tuyến mạng có lỗi. Cần xác định **mẫu số** và thống nhất nguồn:
+A few retransmission labels are insufficient to declare a link faulty. Define the **denominator** and align sources:
 
-| Chỉ số | Ý nghĩa khả dĩ | Lưu ý |
+| Metric | Possible Meaning | Caveats |
 | --- | --- | --- |
-| **Retransmitted segments / all TCP segments** | Tỷ lệ segments được analyzer nhận là retransmissions | Có thể lệch do capture loss/offload |
-| **Retransmitted bytes / original delivered bytes** | Tương đối về overhead truyền lại | Cần loại double count và biết scope |
-| **TCP stack retransmission counters** | Sender/host telemetry về retransmits | Có thể bao gồm nhiều connections |
-| **Loss recovery episodes** | Bao nhiêu lần TCP cần recovery | Không bằng số retransmitted packets |
-| **RTT p95/p99 và variation** | Độ trễ ảnh hưởng timer/proxy | Cần phân biệt network RTT vs app latency |
-| **Connection timeout/error rate** | Tác động đến người dùng | Phải dùng app/proxy logs |
-| **Interface discards/errors** | Bằng chứng supporting network bottleneck | Có thể không theo flow cụ thể |
+| **Retransmitted segments / all TCP segments** | Share of segments flagged by analyzer as retransmissions | Can be skewed by capture loss/offloads |
+| **Retransmitted bytes / original delivered bytes** | Relative retransmission overhead | Must eliminate double-counting and know scope |
+| **TCP stack retransmission counters** | Sender/host telemetry for retransmits | May aggregate across many connections |
+| **Loss recovery episodes** | How often TCP entered recovery | Does not equal count of retransmitted packets |
+| **RTT p95/p99 and variation** | Latency impacting timers/proxies | Separate network RTT from app latency |
+| **Connection timeout/error rate** | User-facing impact | Requires app/proxy logs |
+| **Interface discards/errors** | Supporting evidence of network bottleneck | May not be per-flow |
 
-### 13.1. So sánh trước/sau change
+### 13.1. Before/After Change Comparisons
 
-Khi đánh giá một firewall rule, VPN gateway hoặc MTU adjustment:
+When evaluating a firewall rule, VPN gateway, or MTU adjustment:
 
-- Dùng cùng **capture point và filter**.
-- Đảm bảo workload/traffic volume tương đối so sánh được.
-- Ghi sampling/loss và packet offload configuration.
-- Theo dõi **tác động SLO**, không chỉ số nhãn Wireshark.
-- Không đổi policy production chỉ vì một pcap chứa vài retransmissions.
+- Use the same **capture point and filter**.
+- Ensure comparable workload/traffic volume.
+- Document sampling/loss and packet offload configuration.
+- Track **SLO impact**, not just Wireshark label counts.
+- Never alter production policies solely because one pcap showed a few retransmissions.
 
-## 14. TCP Reset (RST) là gì?
+## 14. What Is TCP Reset (RST)?
 
-**RST** là cờ trong TCP header dùng để đặt lại hoặc từ chối một kết nối/segment trong những điều kiện do TCP state machine quyết định. Ví dụ phổ biến là **SYN tới port không có listener** dẫn tới TCP RST từ host đích (nếu không bị firewall drop), hoặc một endpoint **abort** connection đang tồn tại.
+**RST** is a TCP header flag used to reset or reject a connection/segment under conditions defined by the TCP state machine. Common cases include **SYN to an unlistening port** triggering a TCP RST from the target host (if not dropped by a firewall), or an endpoint **aborting** an active connection.
 
-### 14.1. Nhận diện
+### 14.1. Identification
 
 ```text
 Client -> Server: SYN  Seq=1000
 Server -> Client: RST,ACK  Ack=1001
 ```
 
-Dấu vết này có thể tương ứng với **Connection refused** đối với lệnh connect, nhưng vẫn cần xem **source host thật, firewall reject policy, protocol và đường NAT**.
+This trace can correspond to **Connection refused** on a connect call, yet you still must inspect **actual source host, firewall reject policy, protocol, and NAT path**.
 
-### 14.2. RST trong kết nối đang chạy
+### 14.2. RST on an Active Connection
 
 ```text
 Client -> Server: TCP data
@@ -445,66 +445,66 @@ Server -> Client: RST
 Application on client: "connection reset by peer"
 ```
 
-Không phải cứ server thấy lỗi ứng dụng mới tạo RST: có thể do **socket đóng abortively (SO_LINGER), process crash/termination, proxy health/reuse, idle stale connection, firewall reset policy hoặc thiết bị trung gian**.
+Not every RST comes from a server application error: causes include **abortive socket close (SO_LINGER), process crash/termination, proxy health/reuse, idle stale connection, firewall reset policy, or middlebox intervention**.
 
-### 14.3. Reset có thể hợp lệ
+### 14.3. Resets Can Be Legitimate
 
-Một RST có thể là cách endpoint từ chối SYN tới port không phục vụ, hoặc ứng dụng chủ động hủy kết nối không cần thiết. **RST rate tăng** có thể báo sự cố, nhưng từng RST không tự là malicious.
+An RST can be a valid response rejecting a SYN to an unserved port, or an application intentionally tearing down an unneeded connection. **A rising RST rate** may signal an issue, whereas individual RSTs are not inherently malicious.
 
-## 15. FIN vs RST: graceful close và abort
+## 15. FIN vs. RST: Graceful Close and Abort
 
-| Thuộc tính | FIN | RST |
+| Attribute | FIN | RST |
 | --- | --- | --- |
-| Ý nghĩa | Bên gửi không gửi thêm dữ liệu theo cách đóng có trình tự | Đặt lại/từ chối connection theo trạng thái TCP |
-| Tình huống thường gặp | HTTP keep-alive hết phiên theo lịch, app close bình thường | No listener, abortive close, stale pooled socket, middlebox reset |
-| Có thể tiếp tục nhận dữ liệu? | TCP half-close có thể tiếp tục nhận ở chiều kia | Reset làm connection không tiếp tục theo trạng thái trước |
-| Ứng dụng thấy gì? | EOF/connection close tùy protocol | ECONNRESET/connection refused tùy giai đoạn |
-| Có chứng minh lỗi? | Không | Không luôn |
-| Cần phân tích | FIN/ACK sequence, remaining data, HTTP status | Source, seq, timing, previous segments, proxy/firewall logs |
+| Meaning | Sender has no more data to send under orderly close | Resets/rejects connection per TCP state |
+| Common scenarios | HTTP keep-alive scheduled expiry, normal app close | No listener, abortive close, stale pooled socket, middlebox reset |
+| Can data still be received? | TCP half-close may keep receiving in reverse direction | Reset terminates connection state immediately |
+| What does the app see? | EOF/connection close depending on protocol | ECONNRESET/connection refused depending on phase |
+| Proves an error? | No | Not always |
+| What to analyze | FIN/ACK sequence, remaining data, HTTP status | Source, seq, timing, prior segments, proxy/firewall logs |
 
-### 15.1. Half-close
+### 15.1. Half-Close
 
-TCP cho phép một endpoint **gửi FIN** nhưng vẫn nhận dữ liệu từ chiều kia trong thời gian phù hợp. Không coi packet FIN đầu tiên là dấu hiệu kết nối đã hoàn tất mọi thao tác.
+TCP lets one endpoint **send FIN** while continuing to receive data from the peer as appropriate. Do not treat the first FIN packet as proof all operations on the connection are complete.
 
-### 15.2. FIN sau timeout
+### 15.2. FIN After Timeout
 
-Một client hết **application deadline** có thể **đóng socket bằng FIN hoặc RST**, tùy socket state, unread data, OS và cách đóng. Khi thấy FIN sau khoảng im lặng, cần app logs để xác nhận timer nào vừa hết.
+A client reaching an **application deadline** may **close the socket with FIN or RST**, depending on socket state, unread data, OS, and close method. When seeing FIN after silence, check app logs to confirm which timer expired.
 
-### 15.3. RST sau FIN/ACK
+### 15.3. RST After FIN/ACK
 
-Một RST có thể xuất hiện khi có packet tới **socket đã bị đóng**, race condition hoặc connection pool reuse. Phải xem sequence timeline và hướng truyền, không kết luận app server cố ý từ chối dữ liệu bí mật.
+An RST can appear when packets arrive at an **already closed socket**, during race conditions, or on connection pool reuse. Inspect the sequence timeline and direction rather than assuming the server app intentionally rejected sensitive data.
 
-## 16. RST đến từ ai: host, proxy hay firewall?
+## 16. Who Sent the RST: Host, Proxy, or Firewall?
 
-Một packet có source IP giống server không đủ để xác định **quá trình tạo RST**. RST có thể được tạo bởi:
+A packet carrying the server's source IP is insufficient to identify the **RST generator**. RSTs can originate from:
 
-- **TCP stack của server**: không có listener, socket reset.
-- **Ứng dụng server** thông qua socket close/abort/certain errors.
-- **Client**: client abort hoặc đóng sai trạng thái.
-- **Reverse proxy/load balancer**: một chặng upstream bị đóng/timeout.
-- **Firewall/IPS** cấu hình **reject-with-tcp-reset**.
-- **NAT** khi state đã mất hoặc middlebox có hành vi reset.
-- **Host endpoint protection** hoặc TCP proxy trong service mesh.
-- Một số trường hợp **spoofed/injected RST** trên đường không được bảo vệ, tùy attacker position và TCP protections.
+- **Server TCP stack**: no listener, socket reset.
+- **Server application**: via socket close/abort/certain errors.
+- **Client**: client abort or invalid-state close.
+- **Reverse proxy/load balancer**: upstream leg closed/timed out.
+- **Firewall/IPS** configured with **reject-with-tcp-reset**.
+- **NAT** when state expired or middlebox reset behavior.
+- **Host endpoint protection** or TCP proxy in a service mesh.
+- **Spoofed/injected RST** on an unprotected path, depending on attacker position and TCP protections.
 
-### 16.1. Đặt câu hỏi đúng
+### 16.1. Ask the Right Questions
 
-1. RST được thấy ở **capture client, firewall ingress/egress, server**?
-2. Trước RST có SYN, data hoặc **idle interval** nào?
-3. RST mang seq/ack phù hợp connection state không?
-4. Có source/destination **NAT translation** không?
-5. Server/proxy/NGFW có log **close/reset reason**?
-6. TCP connection tới app có bị **L7 proxy termination** thành hai connections riêng không?
-7. TTL/hop limit, TCP options hoặc interface metadata có khác pattern các packet server thông thường? Chỉ là **hint**, không là định danh chắc chắn.
-8. Khi bắt tại server, RST có xuất hiện **phía outbound của server** hay chỉ ở client sau middlebox?
+1. Was the RST seen in **client, firewall ingress/egress, or server captures**?
+2. Before the RST, was there SYN, data, or an **idle interval**?
+3. Does the RST carry seq/ack matching the connection state?
+4. Is there source/destination **NAT translation**?
+5. Do server/proxy/NGFW logs record a **close/reset reason**?
+6. Was the TCP connection to the app terminated by an **L7 proxy** into two separate connections?
+7. Do TTL/hop limit, TCP options, or interface metadata differ from typical server packets? Treat these only as **hints**, not definitive identity.
+8. When capturing at the server, does the RST appear on the **server's outbound side** or only at the client beyond a middlebox?
 
-### 16.2. Một RST giả mạo không thể quy kết từ TTL một mình
+### 16.2. A Spoofed/Middlebox RST Cannot Be Attributed from TTL Alone
 
-TTL, IP ID, TCP timestamps hoặc MAC có thể giúp phát hiện sự khác biệt về đường đi nếu có baseline, nhưng **routing asymmetry, proxying, virtual NIC và offload** đều có thể làm chúng thay đổi. Muốn quy kết nguồn RST cần **captures nhiều điểm và logs thiết bị**, tránh cáo buộc firewall/IPS hoặc đối tác chỉ từ một đặc tính.
+TTL, IP ID, TCP timestamps, or MACs can hint at path differences against a baseline, but **routing asymmetry, proxying, virtual NICs, and offloads** can all alter them. Attributing an RST origin requires **multi-point captures and device logs**, avoiding blaming a firewall/IPS or partner from a single field.
 
-## 17. TCP reset khi port đóng, firewall reject và firewall drop
+## 17. TCP Reset on Closed Port, Firewall Reject, and Firewall Drop
 
-Ba trường hợp thường bị nhầm:
+Three scenarios commonly confused:
 
 ```mermaid
 flowchart TD
@@ -522,25 +522,25 @@ flowchart TD
     B --> E --> H
 ```
 
-### 17.1. No listener
+### 17.1. No Listener
 
-Host đích nhận SYN cho TCP port không có listener có thể trả **RST/ACK**. Đây là phản hồi TCP hợp lệ, không đồng nghĩa network path bị đứt.
+A target host receiving SYN on a TCP port with no listener may reply **RST/ACK**. This is valid TCP behavior, not a broken network path.
 
-### 17.2. Firewall reject-with-reset
+### 17.2. Firewall Reject-with-Reset
 
-Firewall có thể chủ động trả RST để kết nối thất bại nhanh. Một capture client nhìn giống no-listener nếu không có thêm evidence. Cần **policy logs, test ở server-side và capture qua firewall**.
+A firewall can actively reply RST to fail connections fast. A client capture looks identical to no-listener without further evidence. You need **policy logs, server-side tests, and captures across the firewall**.
 
-### 17.3. Firewall drop
+### 17.3. Firewall Drop
 
-Nếu firewall **silent drop** SYN hoặc phản hồi, client có thể gửi **SYN retransmissions** và báo connect timeout. Nhưng giống tình trạng **route mất, server down, asymmetric return path hoặc capture thiếu packets**. Không khẳng định firewall drop mà không có verdict hoặc bằng chứng đi qua.
+If a firewall **silently drops** SYN or its reply, the client may emit **SYN retransmissions** and report connect timeout. Yet this looks identical to **lost routing, server down, asymmetric return path, or incomplete capture**. Never assert a firewall drop without a verdict or traversal proof.
 
-### 17.4. ICMP khác TCP RST
+### 17.4. ICMP Differs from TCP RST
 
-Một router/firewall có thể gửi **ICMP Destination Unreachable / Administratively Prohibited** hoặc lỗi mạng khác, tùy IP family và chính sách. ICMP không phải TCP RST; một ứng dụng có thể biến nhiều loại lỗi transport thành thông báo “network unreachable” hoặc timeout khác nhau.
+A router/firewall may send **ICMP Destination Unreachable / Administratively Prohibited** or another network error depending on IP family and policy. ICMP is not TCP RST; applications may translate these transport errors into different "network unreachable" or timeout messages.
 
-## 18. Timeout có nhiều tầng, không phải một cờ TCP
+## 18. Timeouts Span Multiple Layers, Not One TCP Flag
 
-Một request HTTPS có thể đi qua nhiều timer:
+An HTTPS request can pass through many timers:
 
 ```mermaid
 flowchart TD
@@ -557,31 +557,31 @@ flowchart TD
     H -. "deadline can expire at any phase" .-> F
 ```
 
-### 18.1. Bảng loại timeout
+### 18.1. Timeout Classification Table
 
-| Timeout | Bộ đếm ở đâu? | PCAP có thể thấy | Điểm cần biết |
+| Timeout | Where Is the Timer? | What PCAP May Show | Key Nuance |
 | --- | --- | --- | --- |
-| **DNS resolution** | OS stub, resolver, library | DNS query lặp/không response hoặc không thấy query | Caching/DoH có thể đổi đường |
-| **TCP connect** | Kernel TCP + client connect deadline | SYN/SYN retransmissions; không SYN-ACK quan sát được | Firewall, routing, server listener, reverse path |
-| **TLS handshake** | TLS library/proxy/app | TCP established, handshake chưa hoàn tất | Certificate, mTLS, fragmentation, application scheduling |
-| **Write/send** | Socket/API/proxy | TCP window/ACK behavior, possible stalls | Local buffer/write timeout không luôn packet loss |
-| **Time to first byte** | HTTP/RPC client | Request gửi xong, chờ response | Backend work/queueing; TCP vẫn healthy |
-| **Read idle** | Client/proxy/app | Không có payload đủ lâu, có thể có ACKs | Chỉ phản ánh timer của một tầng |
-| **Overall request deadline** | Application/gateway | Có thể bất kỳ trạng thái TCP | Không có TCP TIMEOUT packet |
-| **Load balancer idle** | LB/proxy | Idle interval rồi FIN/RST hoặc silent expiry | Vendor-specific behavior |
-| **NAT idle/state timeout** | NAT/conntrack | Stale session blackhole hoặc reset | Lựa chọn keepalive/reconnect |
-| **TCP retransmission RTO** | Kernel sender | Segment truyền lại theo timer/recovery | Không bằng HTTP request deadline |
-| **TCP keepalive failure** | Kernel socket | Keepalive probes và thiếu response | Mặc định/timers phụ thuộc OS |
-| **gRPC deadline** | RPC client/server | HTTP/2/gRPC stream events nếu nhìn được | Không là TCP RST |
-| **Database query timeout** | Driver/server/app | TCP established nhưng không có response kịp | SQL lock/CPU/app logic |
+| **DNS resolution** | OS stub, resolver, library | Repeated/unanswered DNS queries or no query seen | Caching/DoH can shift paths |
+| **TCP connect** | Kernel TCP + client connect deadline | SYN/SYN retransmissions; no SYN-ACK observed | Firewall, routing, server listener, reverse path |
+| **TLS handshake** | TLS library/proxy/app | TCP established, incomplete handshake | Certificate, mTLS, fragmentation, app scheduling |
+| **Write/send** | Socket/API/proxy | TCP window/ACK behavior, possible stalls | Local buffer/write timeout is not always packet loss |
+| **Time to first byte** | HTTP/RPC client | Request sent, awaiting response | Backend work/queueing; TCP remains healthy |
+| **Read idle** | Client/proxy/app | Long gap without payload, possibly ACKs | Reflects only one layer's timer |
+| **Overall request deadline** | Application/gateway | Any TCP state possible | No TCP TIMEOUT packet exists |
+| **Load balancer idle** | LB/proxy | Idle interval then FIN/RST or silent expiry | Vendor-specific behavior |
+| **NAT idle/state timeout** | NAT/conntrack | Stale session blackhole or reset | Keepalive/reconnect tuning |
+| **TCP retransmission RTO** | Kernel sender | Segment retransmitted per timer/recovery | Distinct from HTTP request deadline |
+| **TCP keepalive failure** | Kernel socket | Keepalive probes and missing responses | Defaults/timers vary by OS |
+| **gRPC deadline** | RPC client/server | HTTP/2/gRPC stream events if visible | Not a TCP RST |
+| **Database query timeout** | Driver/server/app | TCP established without timely reply | SQL lock/CPU/app logic |
 
-### 18.2. Timeout phía client không chứng minh server chưa xử lý
+### 18.2. Client Timeout Does Not Prove the Server Never Processed It
 
-Đặc biệt với **POST/charge, database commit, update API**, server có thể đã hoàn tất transaction trước khi response tới client. Client timeout rồi retry request ở tầng ứng dụng có thể gây double effect nếu không có **idempotency**. TCP retransmission một segment **khác** với application retry gửi lại transaction.
+Especially for **POST/charge, database commit, or update APIs**, the server may have completed the transaction before the response reached the client. A client timing out and retrying at the application layer can cause duplicate side effects without **idempotency**. TCP retransmitting a segment **differs** from an application retry resending a transaction.
 
-## 19. Connect timeout: đọc chuỗi SYN cẩn thận
+## 19. Connect Timeout: Reading the SYN Sequence Carefully
 
-Ví dụ timeline minh họa:
+Illustrative timeline:
 
 ```text
 0.000  Client -> Server  SYN seq=1000
@@ -590,31 +590,31 @@ Ví dụ timeline minh họa:
 5.000  Application logs: connect timeout
 ```
 
-**Thời gian trong ví dụ không phải TCP default cho mọi OS**. Một client library có timeout 5 giây có thể báo lỗi trước khi kernel dùng hết số SYN retries. Ngược lại, OS may continue behavior tùy socket lifetime.
+**Timings in this example are not universal OS TCP defaults.** A client library with a 5-second timeout may fail before the kernel exhausts its SYN retries. Conversely, OS retry behavior depends on socket lifetime.
 
-### 19.1. Cần xem những gì?
+### 19.1. What to Check
 
-- DNS hostname → A/AAAA có đúng?
-- SYN rời client interface chưa, đến **firewall/server capture** chưa?
-- SYN-ACK có được phát, có quay về client?
-- Port listener/bind address, service target health?
-- Security group/NACL/Kubernetes NetworkPolicy có cho đúng return path?
-- IPv4/IPv6/Happy Eyeballs thử địa chỉ nào?
-- Client/proxy timeout bao lâu; có nhiều connection attempts cùng lúc không?
+- Did DNS hostname → A/AAAA resolve properly?
+- Did SYN leave the client interface and reach the **firewall/server capture**?
+- Was SYN-ACK emitted and did it return to the client?
+- Are port listener/bind address and service target healthy?
+- Do Security Groups/NACLs/Kubernetes NetworkPolicy allow the return path?
+- Which address did IPv4/IPv6/Happy Eyeballs try?
+- What is the client/proxy timeout, and were multiple concurrent attempts made?
 
-### 19.2. Không thấy SYN trong PCAP có nhiều lý do
+### 19.2. Many Reasons Why SYN Is Missing in PCAP
 
-Capture sai interface, filter chỉ có một IP nhưng client đi IPv6, app không connect vì DNS lỗi, HTTP proxy được dùng, connection pooling tái sử dụng socket, hoặc capture bắt đầu quá trễ. **Không thấy SYN** không tự chứng minh TCP connect không được thử.
+Wrong capture interface, IP-specific filter while client used IPv6, app never connected due to DNS failure, HTTP proxy used, connection pooling reused a socket, or capture started too late. **Absence of SYN** does not automatically prove TCP connect was never attempted.
 
-## 20. Read timeout: TCP kết nối tốt nhưng ứng dụng chờ quá lâu
+## 20. Read Timeout: TCP Connects Fine, but Application Waits Too Long
 
-Một response timeout có thể xảy ra khi:
+A response timeout can occur when:
 
-1. TCP handshake hoàn tất.
-2. Client gửi HTTP request, TCP ACK cho request đến.
-3. Backend xử lý chậm vì DB lock/queue/CPU hoặc upstream call.
-4. Client chờ quá deadline, đóng socket.
-5. Server trả response sau deadline và có thể gặp **broken pipe/RST**.
+1. TCP handshake completes.
+2. Client sends HTTP request; TCP ACK arrives.
+3. Backend stalls on DB lock/queue/CPU or upstream call.
+4. Client waits past its deadline and closes the socket.
+5. Server sends response after deadline and may hit **broken pipe/RST**.
 
 ```mermaid
 sequenceDiagram
@@ -627,44 +627,44 @@ sequenceDiagram
     Note over C: Response deadline expires
     C->>S: Close / FIN or RST (implementation-dependent)
     S-->>C: Late HTTP response attempt
-    Note over C,S: Có thể thấy reset nhưng nguyên nhân gốc là ứng dụng chậm
+    Note over C,S: Reset may appear, yet root cause is slow application
 ```
 
-### 20.1. TCP ACK không có nghĩa request đã được xử lý
+### 20.1. TCP ACK Does Not Mean the Request Was Processed
 
-ACK cho biết TCP receiver nhận bytes trong receive buffer theo protocol, **không chứng minh application worker đã đọc, xác thực hay commit transaction**.
+ACK confirms the receiver's TCP stack placed bytes into its receive buffer per protocol; **it does not prove an application worker read, authenticated, or committed the transaction**.
 
-### 20.2. “Socket timeout” từ ứng dụng cần stack trace
+### 20.2. Application "Socket Timeout" Requires a Stack Trace
 
-Các thư viện có thể dùng tên **ReadTimeoutException, SocketTimeoutException, DeadlineExceeded** theo API. Muốn biết thời gian nào đã hết, cần **client config/logs, proxy access logs, server request timeline và DB/backend metrics**. PCAP một mình không cung cấp tên timer.
+Libraries name exceptions **ReadTimeoutException, SocketTimeoutException, DeadlineExceeded** depending on API. Knowing which timer expired requires **client configs/logs, proxy access logs, server request timelines, and DB/backend metrics**. PCAP alone does not name the timer.
 
-## 21. TLS handshake timeout và certificate failure
+## 21. TLS Handshake Timeout and Certificate Failures
 
-TLS handshake xảy ra **sau TCP established** đối với TLS trên TCP. Nếu TLS không hoàn tất, ứng dụng có thể báo handshake timeout hoặc TLS alert.
+The TLS handshake runs **after TCP is established** for TLS over TCP. If TLS fails to complete, the app may report a handshake timeout or TLS alert.
 
-### 21.1. Các trường hợp
+### 21.1. Cases
 
-| Quan sát | Khả năng | Bằng chứng cần |
+| Observation | Possibility | Required Evidence |
 | --- | --- | --- |
-| TCP established, ClientHello gửi, không response | TLS listener/proxy không trả; packet loss; app queue/CPU | Multi-point captures, server TLS logs |
-| ServerHello/Certificate đến, sau đó alert | Trust/certificate/protocol negotiation | TLS alerts và application logs |
-| TLS alert tới client | TLS layer chủ động báo lỗi | Alert type (nếu quan sát được), peer/cert policy |
-| RST ngay sau ClientHello | Server/proxy/IPS abort hoặc policy | Proxy/WAF logs, RST source tracing |
-| TLS handshake thành công, response timeout | Backend/application latency | HTTP/app traces, DB metrics |
+| TCP established, ClientHello sent, no response | TLS listener/proxy silent; packet loss; app queue/CPU | Multi-point captures, server TLS logs |
+| ServerHello/Certificate arrives, then alert | Trust/certificate/protocol negotiation | TLS alerts and application logs |
+| TLS alert to client | TLS layer actively signaling error | Alert type (if visible), peer/cert policy |
+| RST immediately after ClientHello | Server/proxy/IPS abort or policy | Proxy/WAF logs, RST source tracing |
+| TLS handshake succeeds, response timeout | Backend/application latency | HTTP/app traces, DB metrics |
 
 ### 21.2. mTLS
 
-**Mutual TLS** có thể yêu cầu client certificate. Nếu credential không hợp lệ, một peer có thể **gửi TLS alert và đóng**; một số appliances có thể reset. Không sửa bằng cách tắt certificate verification hoặc đổi sang plaintext. Kiểm tra **issuer, SAN, trust bundle, EKU, certificate TTL, SNI và expected workload identity**.
+**Mutual TLS** may require a client certificate. If credentials are invalid, a peer may **send a TLS alert and close**; some appliances reset. Never fix this by disabling certificate verification or switching to plaintext. Check **issuer, SAN, trust bundle, EKU, certificate TTL, SNI, and expected workload identity**.
 
-### 21.3. Không đồng nhất RST và TLS alert
+### 21.3. Do Not Equate RST with TLS Alert
 
-**TLS alert** là thông điệp của giao thức TLS; **TCP RST** là cờ transport. Chúng có thể xuất hiện gần nhau nhưng là hai lớp khác. Với TLS 1.3, một số handshake messages có phần được mã hóa; không giả định Wireshark đọc được đầy đủ nội dung nếu thiếu keys và quyền hợp lệ.
+A **TLS alert** is a TLS protocol message; a **TCP RST** is a transport flag. They can appear close together yet belong to separate layers. In TLS 1.3, some handshake messages are encrypted; never assume Wireshark can decode full contents without valid keys and authorization.
 
-## 22. Idle timeout, connection pool và stale connection
+## 22. Idle Timeout, Connection Pools, and Stale Connections
 
-Một connection HTTP keep-alive có thể nằm rảnh trong một thời gian. Client nghĩ socket còn dùng được nhưng load balancer, NAT, firewall hoặc server đã đóng/loại bỏ state.
+An HTTP keep-alive connection can sit idle for a while. The client thinks the socket is usable, while a load balancer, NAT, firewall, or server has already closed or evicted its state.
 
-### 22.1. Timeline kinh điển
+### 22.1. Classic Timeline
 
 ```text
 12:00:00 TCP connection established; request succeeds
@@ -674,107 +674,107 @@ Một connection HTTP keep-alive có thể nằm rảnh trong một thời gian.
 12:03:00 Connection may fail with RST, write error, or timeout
 ```
 
-Hành vi cụ thể phụ thuộc **proxy, NAT, OS và connection pooling**:
+Exact behavior depends on **proxy, NAT, OS, and connection pooling**:
 
-- Proxy/server có thể gửi **FIN** khi đóng graceful.
-- Có thể gửi **RST** khi reuse/abort được nhận.
-- Firewall/NAT có thể âm thầm quên state, khiến packets bị drop và timeout.
-- HTTP client có thể phát hiện stale socket và tự mở connection mới.
-- L7 proxy có thể tái thử request phù hợp nhưng gây rủi ro cho non-idempotent operations.
+- Proxy/server may send **FIN** on graceful close.
+- It may send **RST** when reuse/abort is encountered.
+- Firewalls/NATs may silently drop state, causing packets to vanish and time out.
+- HTTP clients may detect stale sockets and open a new connection.
+- L7 proxies may retry suitable requests, creating risk for non-idempotent operations.
 
-### 22.2. Giải quyết đúng lớp
+### 22.2. Fix at the Right Layer
 
-- Điều chỉnh **client pool max idle age**, connection keepalive và proxy idle timeout theo SLO.
-- Ghi connection lifecycle metrics và close reason.
-- Tách **network keepalive** khỏi **application health check**.
-- Không bật retry vô điều kiện cho POST không có idempotency contract.
-- Không tắt firewall state timeout toàn hệ thống để sửa một client pool lỗi.
+- Align **client pool max idle age**, connection keepalive, and proxy idle timeouts with SLOs.
+- Log connection lifecycle metrics and close reasons.
+- Separate **network keepalive** from **application health checks**.
+- Never enable unconditional retries on non-idempotent POSTs.
+- Never disable firewall state timeouts system-wide to mask a broken client pool.
 
-### 22.3. TCP keepalive khác HTTP keep-alive
+### 22.3. TCP Keepalive Differs from HTTP Keep-Alive
 
-**TCP keepalive** là probe của kernel cho socket idle tùy config. **HTTP keep-alive** là việc reuse TCP connection cho nhiều HTTP requests. Chúng có thể tồn tại cùng nhau nhưng **không phải cùng timer hoặc cùng giao thức**.
+**TCP keepalive** is a kernel probe for idle sockets per configuration. **HTTP keep-alive** reuses a TCP connection across multiple HTTP requests. They can coexist, yet **they are neither the same timer nor the same protocol**.
 
-## 23. Zero window, receive window và flow-control stall
+## 23. Zero Window, Receive Window, and Flow-Control Stalls
 
-Một receiver có thể quảng bá **receive window bằng 0** khi chưa có buffer nhận, khiến sender không thể gửi tiếp payload theo flow control. Đó không nhất thiết là packet loss.
+A receiver can advertise a **receive window of 0** when buffer space is full, preventing the sender from transmitting more payload under flow control. This is not necessarily packet loss.
 
-### 23.1. Dấu hiệu Wireshark
+### 23.1. Wireshark Indicators
 
-- **TCP Window Full** khi lượng unacknowledged data chạm advertised window theo phân tích.
-- **TCP ZeroWindow** khi receiver quảng bá window=0.
-- **TCP ZeroWindowProbe** từ sender để thăm dò khi có thể gửi tiếp.
-- **TCP Window Update** khi receiver mở lại window.
+- **TCP Window Full** when unacknowledged in-flight data reaches the peer's advertised window.
+- **TCP ZeroWindow** when the receiver advertises `window=0`.
+- **TCP ZeroWindowProbe** from the sender probing when transmission can resume.
+- **TCP Window Update** when the receiver reopens the window.
 
-Các labels này phụ thuộc capture đầy đủ và trạng thái window scaling. Đừng kết luận “server CPU 100%” chỉ vì thấy ZeroWindow; có thể do **ứng dụng không đọc socket đủ nhanh, receiver buffer pressure, scheduling hoặc lỗi dữ liệu ở tầng khác**.
+These labels rely on complete captures and window scaling state. Never conclude "server CPU 100%" just from ZeroWindow; causes include **slow socket reads by the app, receiver buffer pressure, scheduling, or stalls at another layer**.
 
-### 23.2. Phân biệt với congestion window
+### 23.2. Distinguish from Congestion Window
 
-- **Receive window (rwnd):** phía nhận quảng bá dung lượng nhận.
-- **Congestion window (cwnd):** sender điều chỉnh khối lượng dữ liệu đang truyền dựa trên mạng.
+- **Receive window (rwnd):** capacity advertised by the receiver.
+- **Congestion window (cwnd):** sender-side limit on in-flight data based on network conditions.
 
-rwnd=0 gợi ý **receiver-side flow control**, khác với mất packet/congestion. Muốn xác định cwnd/RTT/retransmit timeout thực, cần **sender TCP_INFO, ss -ti, kernel metrics hoặc trace**.
+`rwnd=0` points to **receiver-side flow control**, distinct from packet loss/congestion. Measuring actual cwnd/RTT/retransmit timeouts requires **sender TCP_INFO, `ss -ti`, kernel metrics, or traces**.
 
-### 23.3. Zero window có thể dẫn tới application timeout
+### 23.3. Zero Window Can Trigger Application Timeouts
 
-Ứng dụng có thể hết write/read deadline trong khi TCP vẫn đang duy trì kết nối, window probes tiếp diễn. Timeout này không nhất thiết tạo RST hay retransmission data. Phải xem **window timeline và app consumption rate**.
+An application may hit a write/read deadline while TCP remains connected and window probes continue. Such timeouts need not produce RSTs or data retransmissions. Examine **window timelines and app consumption rates**.
 
-## 24. MTU, MSS, fragmentation và “black-hole” network
+## 24. MTU, MSS, Fragmentation, and "Black-Hole" Networks
 
-**Maximum Transmission Unit (MTU)** là kích thước đơn vị truyền tối đa ở một link/interface theo tầng áp dụng; **TCP Maximum Segment Size (MSS)** là lượng TCP payload tối đa một bên quảng bá cho peer trong quá trình thiết lập. Nếu đường đi có **VPN, GRE/VXLAN/overlay, IPsec hoặc cloud encapsulation**, MTU hữu hiệu có thể nhỏ hơn MTU nhìn thấy ở host.
+**Maximum Transmission Unit (MTU)** is the maximum transmission size at a link/interface layer; **TCP Maximum Segment Size (MSS)** is the maximum TCP payload per segment advertised to the peer during setup. If the path includes **VPN, GRE/VXLAN/overlay, IPsec, or cloud encapsulation**, effective MTU can be smaller than host interface MTU.
 
-### 24.1. Triệu chứng điển hình
+### 24.1. Typical Symptoms
 
-- TCP three-way handshake thành công.
-- Request/response rất nhỏ hoạt động.
-- Khi dữ liệu lớn hơn một kích thước nào đó, nhiều retransmissions hoặc request timeout xuất hiện.
-- Firewall/drop logs có thể không cho thấy ứng dụng vi phạm rule.
-- ICMP **Fragmentation Needed** (IPv4) hoặc **Packet Too Big** (IPv6) có thể thiếu nếu PMTUD bị chặn.
+- TCP three-way handshake succeeds.
+- Very small requests/responses work.
+- Above a certain payload size, repeated retransmissions or request timeouts occur.
+- Firewall/drop logs show no rule violation.
+- ICMP **Fragmentation Needed** (IPv4) or **Packet Too Big** (IPv6) may be missing if PMTUD is blocked.
 
-### 24.2. Tại sao “MTU black hole” giống lỗi ứng dụng?
+### 24.2. Why an "MTU Black Hole" Looks Like an App Bug
 
-Nếu sender không nhận được tín hiệu giảm packet size cần thiết và dữ liệu vượt path MTU, các segments có thể không tới đích. Sender tiếp tục loss recovery, phía ứng dụng chỉ thấy **read timeout** hoặc thiếu response sau TLS handshake. Không được kết luận “database chậm” khi network path chỉ xử lý tốt packet nhỏ.
+If the sender never receives the signal to shrink packet size and segments exceed path MTU, packets drop along the path. The sender keeps retrying loss recovery while the application sees only **read timeouts** or missing responses after the TLS handshake. Never conclude "database is slow" when the path simply passes small packets and drops large ones.
 
-### 24.3. Kiểm tra an toàn
+### 24.3. Safe Verification
 
-- So sánh kích thước segments/MTU/MSS ở client, VPN gateway, server và CNI.
-- Tìm **ICMP PTB/Fragmentation Needed** theo cả hai chiều.
-- Đối chiếu outer tunnel overhead và PMTUD.
-- Nếu có quyền, dùng các **path MTU diagnostics** hoặc test upload/download tới lab endpoint với kích thước giới hạn.
-- Không cố bỏ ICMP PTB khỏi firewall chỉ vì muốn “chặn ICMP”; chặn nhầm có thể phá PMTUD.
-- Không thay MTU production trước khi có bằng chứng/rollback.
+- Compare segment sizes/MTU/MSS across client, VPN gateway, server, and CNI.
+- Look for **ICMP PTB/Fragmentation Needed** in both directions.
+- Check outer tunnel overhead and PMTUD behavior.
+- Where authorized, run **path MTU diagnostics** or bounded payload tests against a lab endpoint.
+- Avoid blocking ICMP PTB indiscriminately in firewalls; doing so breaks PMTUD.
+- Never alter production MTUs without evidence and a rollback plan.
 
-### 24.4. Vì sao cần xem TLS?
+### 24.4. Why Inspect TLS Too?
 
-TLS records có thể lớn hơn một TCP segment và được TCP chia thành nhiều segments; **TLS handshake có thể trông bình thường** trước khi truyền payload lớn. Một TLS record không đồng nhất một IP packet.
+TLS records can span multiple TCP segments; **the TLS handshake may appear normal** until larger payloads are transmitted. One TLS record does not equal one IP packet.
 
-## 25. Asymmetric routing và return path
+## 25. Asymmetric Routing and Return Paths
 
-**Asymmetric routing** xảy ra khi đường đi client→server và server→client không giống nhau. Đó có thể là thiết kế bình thường của multi-homed network, ECMP, VPN hoặc transit routing, nhưng dễ làm packet capture ở một điểm có vẻ thiếu ACK/response.
+**Asymmetric routing** happens when client→server and server→client paths differ. It can be an intentional design in multi-homed networks, ECMP, VPNs, or transit routing, yet it makes single-point captures appear to miss ACKs/responses.
 
-### 25.1. Dấu hiệu
+### 25.1. Signs
 
-- Sensor tại firewall A thấy SYN nhưng không thấy SYN-ACK.
-- Server capture thấy SYN và phát SYN-ACK.
-- Client capture có thể nhận SYN-ACK qua firewall B.
-- Firewall stateful tại A/B có thể drop traffic nếu chỉ một phía có state.
-- Wireshark gắn **TCP Previous Segment Not Captured** dù packet chỉ đi tuyến khác.
+- Sensor at firewall A sees SYN without SYN-ACK.
+- Server capture sees SYN and emits SYN-ACK.
+- Client capture receives SYN-ACK via firewall B.
+- Stateful firewalls at A/B may drop traffic if only one side holds state.
+- Wireshark flags **TCP Previous Segment Not Captured** even though packets merely took another route.
 
-### 25.2. Phương pháp xác minh
+### 25.2. Verification Method
 
-1. Xác định **source/destination thực** trước/sau NAT.
-2. Thu route/next hop/ECMP path tại thời điểm lỗi.
-3. Đặt captures ở **hai đầu và các điểm trung gian cần thiết**.
-4. Kiểm tra **firewall state tracking** và policy return path.
-5. So **timestamps, sequence/ack range, TCP options, source/destination tuples**.
-6. Không coi một chiều capture là toàn bộ cuộc đối thoại.
+1. Identify **true source/destination** pre/post-NAT.
+2. Capture routes/next hops/ECMP paths at the time of failure.
+3. Place captures at **both ends and key intermediate points**.
+4. Check **firewall state tracking** and return-path policies.
+5. Compare **timestamps, seq/ack ranges, TCP options, and source/destination tuples**.
+6. Never treat a one-way capture as the full conversation.
 
-### 25.3. Packet reordering do multipath
+### 25.3. Packet Reordering from Multipath
 
-Nếu packets cùng TCP connection đi qua đường có latency khác nhau, receiver có thể thấy **out-of-order** và sinh ACK/SACK gợi ý mất segment. Sender đôi khi thực hiện recovery dù dữ liệu chỉ đến muộn. Cần phân biệt **reordering** và **real drop** qua capture ở phía nhận và sequence timeline.
+If packets in one TCP connection traverse paths with different latencies, the receiver sees **out-of-order** arrivals and sends ACKs/SACKs hinting at gaps. Senders may trigger recovery even when packets merely arrived late. Distinguish **reordering** from **real drops** via receiver-side captures and sequence timelines.
 
-## 26. NAT, SNAT/DNAT và state timeout
+## 26. NAT, SNAT/DNAT, and State Timeouts
 
-NAT có thể thay IP và port của một flow tại gateway/host, làm 5-tuple trên PCAP thay đổi.
+NAT can rewrite IPs and ports of a flow at a gateway/host, changing the 5-tuple observed in PCAPs.
 
 ```text
 Before SNAT:
@@ -790,30 +790,30 @@ Return toward client:
   198.51.100.20:443 -> 10.20.4.15:53144
 ```
 
-### 26.1. Phân biệt NAT state timeout và TCP socket timeout
+### 26.1. NAT State Timeout vs. TCP Socket Timeout
 
-Một NAT gateway có thể xóa flow mapping sau một khoảng idle. Client và server vẫn có thể nghĩ TCP connection đang sống, nhưng packet tới không còn mapping phù hợp và có thể bị **drop**, gây retransmission/timeout, hoặc bị **reject/reset** tùy implementation.
+A NAT gateway may evict a flow mapping after an idle period. Client and server may both consider the TCP connection alive, yet arriving packets lack a mapping and get **dropped** (causing retransmissions/timeouts) or **rejected/reset** depending on implementation.
 
-Cần xem:
+Inspect:
 
-- NAT/conntrack **idle timeout** và L4 protocol.
+- NAT/conntrack **idle timeout** and L4 protocol.
 - TCP keepalive/client pool age.
-- Original/translated tuples và port reuse.
-- Drop counters và gateway flow logs.
-- Kết nối mới có hoạt động trong khi socket cũ lỗi không?
-- Có nhiều clients dùng chung source NAT port pool gây pressure không?
+- Original/translated tuples and port reuse.
+- Drop counters and gateway flow logs.
+- Do new connections succeed while old sockets fail?
+- Are many clients exhausting a shared source NAT port pool?
 
-### 26.2. Port reuse làm nhầm hai connections
+### 26.2. Port Reuse Can Conflate Two Connections
 
-Một gateway có thể tái sử dụng ephemeral port sau khi state cũ được dọn, nhưng **time interval** và tuple mapping sẽ quyết định connection nào liên quan. Không ghép hai PCAP từ hai thời điểm chỉ bằng public source IP/port.
+A gateway can reuse an ephemeral port after cleaning old state, so **time windows** and tuple mappings determine which connection is involved. Never stitch two PCAPs from different times solely by public source IP/port.
 
 ### 26.3. Kubernetes Service DNAT
 
-Một ứng dụng gọi **inventory Service ClusterIP:80**, còn packets thực tới Pod backend:8080. Nếu PCAP bắt trước DNAT và sau DNAT, port/destination khác nhau là bình thường. Muốn tìm RST nguồn phải biết **Service VIP, endpoint selected, CNI hooks và mesh sidecar**.
+An app calls **inventory Service ClusterIP:80**, while packets actually land on Pod backend:8080. Differing destination IPs/ports across pre-DNAT and post-DNAT PCAPs are normal. Pinpointing an RST source requires knowing **Service VIP, selected endpoint, CNI hooks, and mesh sidecars**.
 
-## 27. Reverse proxy, load balancer và service mesh
+## 27. Reverse Proxies, Load Balancers, and Service Meshes
 
-Trong kiến trúc cloud hoặc Kubernetes, **một HTTP request có thể đi qua nhiều TCP connections**:
+In cloud or Kubernetes architectures, **one HTTP request can traverse multiple TCP connections**:
 
 ```mermaid
 flowchart LR
@@ -824,110 +824,110 @@ flowchart LR
     C --> I --> M --> A
 ```
 
-### 27.1. Vì sao kết luận “server reset” có thể sai?
+### 27.1. Why Concluding "Server Reset" May Be Wrong
 
-- Client thấy RST từ **ingress IP** chứ không phải app.
-- Ingress có thể đóng do **idle timeout, upstream timeout, overload hoặc client cancellation**.
-- Service mesh proxy có thể reset stream HTTP/2 mà không reset TCP connection.
-- Backend server có thể trả 200 cho một retry nhưng proxy đã hết deadline ở client.
-- LB health check thất bại có thể làm connection bị cắt khi drain/rebalance.
-- RST ở chặng client→proxy khác RST ở chặng proxy→server.
+- Client sees RST from the **ingress IP**, not the app.
+- Ingress may close due to **idle timeout, upstream timeout, overload, or client cancellation**.
+- A service mesh proxy can reset an HTTP/2 stream without resetting the TCP connection.
+- The backend server might return 200 to a retry after the proxy's client deadline expired.
+- LB health check failures can cut connections during draining/rebalancing.
+- An RST on client→proxy differs from an RST on proxy→server.
 
-### 27.2. Nguồn cần ghép
+### 27.2. Sources to Correlate
 
-| Chặng | Evidence |
+| Hop | Evidence |
 | --- | --- |
 | Client → ingress | Client PCAP, edge TCP flags, LB access log |
 | Ingress → service | Upstream attempts, destination endpoint, proxy close reason |
-| Service mesh sidecar/waypoint | mTLS identity, L4/TLS/HTTP route, reset/timeout metrics |
+| Service mesh sidecar/waypoint | mTLS identity, L4/TLS/HTTP routes, reset/timeout metrics |
 | App socket | TCPINFO/ss, server app log, graceful shutdown |
 | App → DB/dependency | Separate flow/trace, deadline, resource metrics |
 
-### 27.3. “Upstream reset before response started”
+### 27.3. "Upstream Reset Before Response Started"
 
-Một số gateways/proxies có thể log thông điệp **upstream reset**. Điều này nói **proxy mất/được reset ở upstream connection/stream** theo trạng thái của proxy; nó không tự chứng minh database hoặc application đã gửi TCP RST. Cần nhìn **upstream transport subtype, response flags, logs và PCAP tại proxy/server**.
+Some gateways/proxies log **upstream reset**. This means the **proxy lost or received a reset on the upstream connection/stream** per proxy state; it does not prove the database or application sent a TCP RST. Inspect **upstream transport subtype, response flags, logs, and proxy/server PCAPs**.
 
-### 27.4. Canary, retry và request amplification
+### 27.4. Canaries, Retries, and Request Amplification
 
-Một ingress có thể retry request lỗi trên một upstream connection khác. Trong PCAP có thể thấy **nhiều TCP connections hoặc HTTP requests**, không phải retransmission TCP cùng 5-tuple. Đối với **POST không idempotent**, retry ở tầng ứng dụng/proxy cần chính sách nghiệp vụ riêng, tránh double transaction.
+An ingress may retry a failed request on another upstream connection. PCAPs may show **multiple TCP connections or HTTP requests**, not TCP retransmissions on one 5-tuple. For **non-idempotent POSTs**, app/proxy retries need explicit business contracts to prevent duplicate transactions.
 
-## 28. Thiết kế packet capture: từ giả thuyết đến bộ lọc
+## 28. Designing Packet Captures: From Hypothesis to Filter
 
-Trước khi mở Wireshark/tcpdump, cần trả lời:
+Before opening Wireshark/tcpdump, answer:
 
-1. Ứng dụng nào bị lỗi, **nguồn/đích/hostname** và thời điểm chính xác?
-2. Lỗi là **connect timeout, read timeout, RST, HTTP 502/504 hay gRPC deadline**?
-3. Có **proxy, NAT, service mesh, VPN, cloud LB hoặc DNS64** trên đường?
-4. Cần quan sát **TCP handshake hay request/response**?
-5. Điểm nào khả thi để capture và có quyền?
-6. Địa chỉ nào có thể thay đổi qua DNS, SNAT và Service DNAT?
-7. Traffic là **IPv4/IPv6, TCP/UDP, QUIC hay HTTP/2**?
-8. Capture có thể chứa PII/credentials không, ai được đọc và giữ bao lâu?
-9. Khi nào dừng capture (thời lượng, packet count, file size)?
-10. Có **log ứng dụng/proxy/host** để đối chiếu không?
+1. Which application failed, **source/destination/hostname**, and exact timestamp?
+2. Is the error **connect timeout, read timeout, RST, HTTP 502/504, or gRPC deadline**?
+3. Are there **proxies, NAT, service mesh, VPN, cloud LB, or DNS64** on path?
+4. Do we need to observe the **TCP handshake or request/response**?
+5. Which capture points are feasible and authorized?
+6. Which addresses can change via DNS, SNAT, and Service DNAT?
+7. Is traffic **IPv4/IPv6, TCP/UDP, QUIC, or HTTP/2**?
+8. Could captures hold PII/credentials; who can read them and for how long?
+9. When will capture stop (duration, packet count, file size)?
+10. Are **app/proxy/host logs** available for correlation?
 
-### 28.1. Chọn lọc để giảm rủi ro
+### 28.1. Filtering to Reduce Risk
 
-- Ưu tiên **một endpoint, một port, một khoảng thời gian ngắn**.
-- Hạn chế **snaplen** khi chỉ cần TCP headers nhưng lưu ý TCP options/VLAN/IPv6 có thể dài; snaplen nhỏ quá sẽ thiếu dữ liệu cần phân tích.
-- Dùng **ring buffer** và quyền file nếu cần capture lâu hơn trong lab.
-- Không bắt plaintext authentication/session cookies tràn lan.
-- Có authorization và retention/redaction đối với PCAP.
-- Nếu chỉ cần network counters, **flow logs/ss/proxy metrics** có thể ít xâm nhập hơn packet capture.
+- Prefer **one endpoint, one port, and a short duration**.
+- Limit **snaplen** when only TCP headers are needed, remembering TCP options/VLAN/IPv6 can be long; too small a snaplen drops needed data.
+- Use **ring buffers** and strict file permissions for longer lab captures.
+- Avoid capturing plaintext authentication/session cookies broadly.
+- Maintain authorization, retention, and redaction policies for PCAPs.
+- If only network counters are needed, **flow logs/ss/proxy metrics** are less intrusive than packet capture.
 
-### 28.2. Capture tại client hay server?
+### 28.2. Capture at Client or Server?
 
-- **Client-side:** biết packets đã rời client stack và responses đã tới hook đó.
-- **Server-side:** biết packets có tới server và phản hồi đã được phát theo hook.
-- **Firewall/proxy:** biết policy/translation và state theo chặng.
-- **CNI/eBPF:** có thể gắn Pod identity/NetworkPolicy verdict nhưng có giới hạn offload/hook.
-- **TAP/SPAN:** gần dây hơn, nhưng có nguy cơ duplicate/missed packets do mirror setup.
+- **Client-side:** shows packets leaving client stack and responses reaching that hook.
+- **Server-side:** shows packets arriving at server and responses emitted per hook.
+- **Firewall/proxy:** shows policy/translation and per-hop state.
+- **CNI/eBPF:** can attach Pod identity/NetworkPolicy verdicts, subject to offload/hook limits.
+- **TAP/SPAN:** closer to wire, yet risks duplicate/missed packets from mirror setup.
 
-### 28.3. Captures hai đầu cần clock sync
+### 28.3. Two-Ended Captures Need Clock Sync
 
-Nếu so chuỗi packet giữa client và server, dùng timestamps đáng tin và tính **offset giữa clocks**. Không lấy chênh lệch timestamp giữa hai máy không sync làm network one-way latency. Seq/ack/tcp timestamps có thể giúp ghép events dù clock skew.
+When comparing packet sequences between client and server, use reliable timestamps and account for **clock offset**. Never treat raw timestamp differences between unsynchronized hosts as one-way network latency. Seq/ack/TCP timestamps help correlate events despite clock skew.
 
-## 29. tcpdump: thu mẫu có giới hạn và đọc lại
+## 29. tcpdump: Bounded Sampling and Reading Back
 
-**tcpdump** là công cụ command-line dùng libpcap/BPF để bắt và đọc packets. Ví dụ dưới đây chỉ dùng với lab được cấp phép. Interface **eth0**, địa chỉ và file đều là placeholder, cần thay đúng thực tế.
+**tcpdump** is a CLI tool using libpcap/BPF to capture and read packets. Examples below are strictly for authorized labs. Interface **eth0**, addresses, and file paths are placeholders to be replaced with actual values.
 
-### 29.1. Capture TCP tới một test endpoint
+### 29.1. Capture TCP to a Test Endpoint
 
 ```bash
-# Trong lab được phép. File PCAP phải ở nơi chỉ người có quyền đọc.
-# -c giới hạn packet count; -s giới hạn byte được giữ mỗi packet.
+# In an authorized lab. PCAP file must reside where only authorized users can read.
+# -c caps packet count; -s caps bytes retained per packet.
 tcpdump -i eth0 -nn -s 128 -c 200 \
   -w /secure-lab/captures/one-connection.pcap \
   'host 198.51.100.20 and tcp port 443'
 ```
 
-**Lưu ý:** snaplen 128 bytes vẫn có thể chứa một phần payload và metadata nhạy cảm; không thể bảo đảm “chỉ có headers” nếu TCP/IP headers ngắn. Nên hạn chế quyền file, thời gian, nguồn, retention và dùng bảo vệ PCAP theo quy định.
+**Note:** a 128-byte snaplen can still hold partial payloads and sensitive metadata; "headers only" is never guaranteed when TCP/IP headers are short. Restrict file permissions, duration, sources, and retention, and protect PCAPs per policy.
 
-### 29.2. Đọc PCAP đã thu (read-only)
+### 29.2. Read Back a Captured PCAP (Read-Only)
 
 ```bash
 tcpdump -nn -tttt -r /secure-lab/captures/one-connection.pcap
 
-# Chỉ in những TCP packets có RST flag trong file lab.
+# Print only TCP packets with the RST flag in the lab file.
 tcpdump -nn -r /secure-lab/captures/one-connection.pcap \
   'tcp[tcpflags] & tcp-rst != 0'
 ```
 
-Cú pháp trên dùng **tcpdump capture/read filter (BPF)**, không phải cú pháp Wireshark display filter. Ví dụ **tcp[tcpflags]** áp trong ngữ cảnh IPv4/TCP phù hợp; khi phân tích IPv6/extension headers, hãy xác nhận BPF expression thực tế hỗ trợ trường hợp đó, không suy filter áp mọi packets.
+This syntax uses **tcpdump capture/read filters (BPF)**, not Wireshark display filter syntax. Expressions like **tcp[tcpflags]** apply in matching IPv4/TCP contexts; with IPv6/extension headers, verify your BPF expression actually handles those cases rather than assuming it matches all packets.
 
-### 29.3. Chỉ xem flags thay vì bắt tất cả
+### 29.3. Watching Flags Only vs. Capturing Full Context
 
-Với quyền lab, filter tập trung vào SYN/RST/FIN có thể giảm lượng dữ liệu, nhưng **không đủ phân biệt retransmission và timeout** vì thiếu packets data/ACK, sequence context và RTT. Capture đầy đủ phiên ở phạm vi nhỏ thường hữu ích hơn bắt mỗi RST rời rạc.
+Within lab authorization, filters focusing on SYN/RST/FIN shrink data volume, yet **cannot distinguish retransmissions from timeouts** due to missing data/ACK packets, sequence context, and RTT. Narrowly scoped full-session captures are usually more informative than isolated RST packets.
 
-### 29.4. Không bắt gói từ hệ thống khác mà chưa có phép
+### 29.4. Never Capture Other Systems Without Permission
 
-Ngay cả lệnh read-only cũng có thể thu traffic nhạy cảm. Không đổi mirror/SPAN hoặc triển khai privileged Pod/host agent nếu không được phê duyệt. Việc dùng **Wireshark/tcpdump** không mặc nhiên cho phép đọc traffic của tenant khác.
+Even read-only commands can collect sensitive traffic. Never alter mirror/SPAN settings or deploy privileged Pod/host agents without approval. Using **Wireshark/tcpdump** never implicitly authorizes reading another tenant's traffic.
 
-## 30. tshark: đọc và trích trường từ PCAP
+## 30. tshark: Reading and Extracting Fields from PCAP
 
-**tshark** là CLI của Wireshark, hữu ích khi cần trích timeline/fields để so sánh. Các display filter fields có thể khác theo version/dissector; kiểm tra với phiên bản đang dùng.
+**tshark** is Wireshark's CLI, helpful for extracting timelines/fields for comparison. Display filter field names can vary across versions/dissectors; verify against your installed version.
 
-### 30.1. Xem các packets mang RST
+### 30.1. Inspect Packets Carrying RST
 
 ```bash
 tshark -r /secure-lab/captures/one-connection.pcap \
@@ -941,9 +941,9 @@ tshark -r /secure-lab/captures/one-connection.pcap \
   -e tcp.flags
 ```
 
-Các trường **ip.src/ip.dst** dùng với IPv4; đối với IPv6 cần thêm **ipv6.src/ipv6.dst** hoặc trường hỗ trợ. Relative seq/ack numbers phụ thuộc preferences.
+**ip.src/ip.dst** apply to IPv4; for IPv6, add **ipv6.src/ipv6.dst** or equivalent fields. Relative seq/ack numbers depend on preferences.
 
-### 30.2. Kiểm tra các packets được analyzer xem là truyền lại
+### 30.2. Check Packets Flagged as Retransmissions by the Analyzer
 
 ```bash
 tshark -r /secure-lab/captures/one-connection.pcap \
@@ -960,9 +960,9 @@ tshark -r /secure-lab/captures/one-connection.pcap \
   -e tcp.analysis.spurious_retransmission
 ```
 
-**Wireshark TCP analysis flags là heuristics dựa trên những packets quan sát được**, không phải thông điệp TCP được sender ghi vào header. Nếu một filter trả 0 bản ghi, có thể do capture chưa thấy bytes cũ, analyzer preferences, thiếu segments hoặc traffic không phải TCP.
+**Wireshark TCP analysis flags are heuristics derived from observed packets**, not flags written into TCP headers by the sender. A filter returning zero rows may reflect missing prior bytes, analyzer preferences, missing segments, or non-TCP traffic.
 
-### 30.3. Xuất timeline một TCP stream
+### 30.3. Export a TCP Stream Timeline
 
 ```bash
 tshark -r /secure-lab/captures/one-connection.pcap \
@@ -978,94 +978,94 @@ tshark -r /secure-lab/captures/one-connection.pcap \
   -e tcp.len
 ```
 
-**tcp.stream == 0** là chỉ số stream do dissector gán trong **PCAP đó**, không là network session ID có thể dùng để join trực tiếp hai PCAP khác nhau. Khi ghép nhiều capture points, dùng **translated 5-tuples + timestamps + sequence/ACK context**.
+**tcp.stream == 0** is an analyzer-assigned index inside **that specific PCAP**, not a network session ID for directly joining two separate PCAPs. Across multiple capture points, correlate via **translated 5-tuples + timestamps + sequence/ACK context**.
 
-## 31. Wireshark: quy trình phân tích tương tác
+## 31. Wireshark: Interactive Analysis Workflow
 
-Một workflow hữu ích cho PCAP được cấp phép:
+A useful workflow for an authorized PCAP:
 
-1. Mở bản **PCAP/PCAPNG** có nguồn và thời gian rõ.
-2. Xác minh **capture interface, direction, timestamps, snaplen, file integrity**.
-3. Dùng **Statistics → Conversations** và **Endpoints** để xác định 5-tuple.
-4. Lọc IP/port liên quan, chọn đúng **TCP stream**.
-5. Xem **three-way handshake**, SYN options và đầu phiên.
-6. Kiểm tra **relative seq/ack, TCP length, ACK/SACK, window, flags**.
-7. Dùng **Analyze/Expert Information** để tìm các gợi ý retransmission/RST/ZeroWindow.
-8. Chuyển tới các packets trước/sau sự kiện; không chỉ đọc một dòng lỗi.
-9. Dùng **Time Display Format / I/O Graphs / TCP Stream Graphs (Time-Sequence/RTT)** theo khả năng phiên bản.
-10. Tìm DNS/TLS/HTTP2 context và correlate proxy/app logs.
-11. Ghi **capture point + evidence + uncertainty** trong kết luận.
+1. Open a **PCAP/PCAPNG** with documented origin and timing.
+2. Verify **capture interface, direction, timestamps, snaplen, and file integrity**.
+3. Use **Statistics → Conversations** and **Endpoints** to locate the 5-tuple.
+4. Filter relevant IP/port and select the right **TCP stream**.
+5. Inspect the **three-way handshake**, SYN options, and session start.
+6. Check **relative seq/ack, TCP length, ACK/SACK, window, and flags**.
+7. Check **Analyze/Expert Information** for hints of retransmission/RST/ZeroWindow.
+8. Inspect packets before and after the event rather than reading a single error row.
+9. Use **Time Display Format / I/O Graphs / TCP Stream Graphs (Time-Sequence/RTT)** per version capabilities.
+10. Gather DNS/TLS/HTTP2 context and correlate proxy/app logs.
+11. Document **capture point + evidence + uncertainty** in your conclusion.
 
-### 31.1. “Follow TCP Stream” không chắc cho nội dung HTTPS
+### 31.1. "Follow TCP Stream" Does Not Guarantee Readable HTTPS Content
 
-Tính năng Follow TCP Stream có thể cho thấy stream bytes đã reassembled, nhưng với HTTPS nó thường là dữ liệu TLS mã hóa nếu không có keys được cấp phép. **Không cần giải mã payload để xem retransmission/RST/ACK**. Nếu được phép sử dụng session keys để phân tích TLS, cần hạn chế lưu/chia sẻ vì có thể lộ nội dung bí mật.
+Follow TCP Stream displays reassembled stream bytes, which for HTTPS is normally encrypted TLS data without authorized session keys. **You do not need payload decryption to inspect retransmissions/RST/ACK.** When authorized to use session keys for TLS analysis, restrict storage/sharing since secret content can be exposed.
 
-### 31.2. Expert Information là gợi ý, không phải bằng chứng cuối cùng
+### 31.2. Expert Information Is a Hint, Not Final Proof
 
-**[TCP Retransmission], [TCP Dup ACK], [TCP Out-of-Order], [TCP Previous segment not captured], [TCP ZeroWindow]** là nhãn phân tích của dissector. Chúng không phải flags được ghi trực tiếp trong TCP header. Cần kiểm tra **capture completeness, context và version-specific heuristics**.
+**[TCP Retransmission], [TCP Dup ACK], [TCP Out-of-Order], [TCP Previous segment not captured], [TCP ZeroWindow]** are dissector analytical labels, not TCP header flags. Verify **capture completeness, context, and version-specific heuristics**.
 
-### 31.3. TCP stream graph giúp gì?
+### 31.3. How Do TCP Stream Graphs Help?
 
-- **Time-Sequence (Stevens):** quan sát sequence progress, retransmissions và gaps.
-- **Round Trip Time:** xem RTT estimates, nhưng lấy mẫu ACK có ambiguity.
-- **Window Scaling:** hiểu advertised window diễn biến.
-- **I/O Graph:** so traffic volume/thời gian.
-- Tên/menu có thể thay đổi theo phiên bản Wireshark, cần xác minh công cụ đang dùng.
+- **Time-Sequence (Stevens):** visualize sequence progression, retransmissions, and gaps.
+- **Round Trip Time:** inspect RTT estimates, keeping ACK sampling ambiguity in mind.
+- **Window Scaling:** track advertised window evolution.
+- **I/O Graph:** compare traffic volume over time.
+- Menu/view names may vary across Wireshark versions; verify in your installed tool.
 
-## 32. Bảng Wireshark display filters cho troubleshooting
+## 32. Wireshark Display Filters Table for Troubleshooting
 
-Các filter dùng ở **display filter** (không phải tcpdump BPF):
+These are **display filters** (not tcpdump BPF):
 
-| Câu hỏi | Ví dụ Wireshark display filter | Lưu ý |
+| Question | Sample Wireshark Display Filter | Note |
 | --- | --- | --- |
-| Chỉ TCP | **tcp** | Không bao gồm QUIC UDP/443 |
-| TCP một host | **ip.addr == 192.0.2.10 && tcp** | IPv4, cần **ipv6.addr** cho IPv6 |
-| Một TCP stream | **tcp.stream == 0** | Stream index trong file đang mở |
+| TCP only | **tcp** | Excludes QUIC UDP/443 |
+| TCP for one host | **ip.addr == 192.0.2.10 && tcp** | IPv4; use **ipv6.addr** for IPv6 |
+| One TCP stream | **tcp.stream == 0** | Stream index within open file |
 | RST | **tcp.flags.reset == 1** | Packet-level flag |
-| SYN mà chưa ACK | **tcp.flags.syn == 1 && tcp.flags.ack == 0** | Có thể gồm SYN retransmissions |
-| FIN | **tcp.flags.fin == 1** | Gracious close signal |
-| Retransmission heuristic | **tcp.analysis.retransmission** | Heuristic; không nhất thiết loss trên dây |
-| Fast retransmission heuristic | **tcp.analysis.fast_retransmission** | Không tự là proof sender recovery algorithm |
-| Spurious retransmission | **tcp.analysis.spurious_retransmission** | Cần ACK/capture history |
-| Duplicate ACK | **tcp.analysis.duplicate_ack** | Có thể do reordering |
-| Out of order | **tcp.analysis.out_of_order** | Có thể do multipath/capture |
-| Lost segment indicator | **tcp.analysis.lost_segment** | Có thể do missing capture |
-| Zero window | **tcp.analysis.zero_window** | Nhận diện receiver advertised window |
-| Zero window probe | **tcp.analysis.zero_window_probe** | Hành vi persist timer/flow control |
-| HTTP/2 traffic | **http2** | Chỉ khi dissector nhận diện/giải mã phù hợp |
-| DNS | **dns** | Không thấy DNS nội dung qua DoH nếu không giải mã được |
-| ICMP errors | **icmp || icmpv6** | Giúp xem unreachable/PTB theo IP family |
+| SYN without ACK | **tcp.flags.syn == 1 && tcp.flags.ack == 0** | May include SYN retransmissions |
+| FIN | **tcp.flags.fin == 1** | Orderly close signal |
+| Retransmission heuristic | **tcp.analysis.retransmission** | Heuristic; not necessarily wire loss |
+| Fast retransmission heuristic | **tcp.analysis.fast_retransmission** | Not standalone proof of sender algorithm |
+| Spurious retransmission | **tcp.analysis.spurious_retransmission** | Requires ACK/capture history |
+| Duplicate ACK | **tcp.analysis.duplicate_ack** | Could be reordering |
+| Out of order | **tcp.analysis.out_of_order** | Could be multipath/capture |
+| Lost segment indicator | **tcp.analysis.lost_segment** | Could be missing capture |
+| Zero window | **tcp.analysis.zero_window** | Identifies receiver advertised window |
+| Zero window probe | **tcp.analysis.zero_window_probe** | Persist timer/flow control behavior |
+| HTTP/2 traffic | **http2** | Only when dissector detects/decrypts |
+| DNS | **dns** | Encrypted DoH content invisible without decryption |
+| ICMP errors | **icmp || icmpv6** | Inspects unreachable/PTB per IP family |
 
-### 32.1. Lọc rất hẹp có thể làm sai TCP analysis
+### 32.1. Overly Narrow Capture Filters Break TCP Analysis
 
-Nếu **chỉ capture RST** hoặc lọc mất data/ACK trước khi lưu, Wireshark không đủ lịch sử để suy retransmission. **Display filter sau khi capture đủ context** thường tốt hơn capture filter quá hẹp.
+If you **capture only RST** or filter out data/ACKs before saving, Wireshark lacks history to infer retransmissions. **Applying display filters after capturing sufficient context** is generally better than overly narrow capture filters.
 
-### 32.2. TCP analysis flags có phụ thuộc preferences
+### 32.2. TCP Analysis Flags Depend on Preferences
 
-Một số gợi ý chỉ hiện khi **Analyze TCP sequence numbers**/preferences liên quan được bật. Hai người mở cùng PCAP với phiên bản/preferences khác nhau có thể thấy nhãn khác; hãy trao đổi **field values và raw packet references**, không chỉ ảnh chụp cột “Info”.
+Some hints appear only when **Analyze TCP sequence numbers** and related preferences are enabled. Two analysts opening the same PCAP with different versions/preferences may see different labels; share **raw field values and packet references**, not just screenshots of the "Info" column.
 
-### 32.3. Không mặc định filter theo port=443 đã bao gồm HTTP/3
+### 32.3. Do Not Assume Filtering Port 443 Covers HTTP/3
 
-QUIC thường dùng UDP/443, TLS nằm trong QUIC handshake chứ không phải TCP. Lọc **tcp.port == 443** sẽ bỏ qua traffic QUIC. Khi debug một domain HTTP/3, xem cả **udp.port == 443**, protocol negotiation và gateway support.
+QUIC normally runs on UDP/443, carrying TLS inside QUIC rather than TCP. Filtering **tcp.port == 443** misses QUIC traffic. When debugging an HTTP/3 domain, check **udp.port == 443**, protocol negotiation, and gateway support.
 
-## 33. Xây dựng timeline có bằng chứng
+## 33. Building an Evidence-Backed Timeline
 
-Để so retransmission, reset và timeout, tạo bảng **frame/time/direction/seq/ack/len/flags/app log**.
+To compare retransmissions, resets, and timeouts, build a table of **frame/time/direction/seq/ack/len/flags/app log**.
 
-### 33.1. Mẫu bảng
+### 33.1. Sample Table
 
-| Time relative | Direction | TCP seq/ack, len | Flags/label | Điều xác định |
+| Relative Time | Direction | TCP seq/ack, len | Flags/Label | What Is Established |
 | --- | --- | --- | --- | --- |
 | 0.000 s | C→S | seq=0 | SYN | Client attempted TCP handshake |
 | 0.015 s | S→C | ack=1 | SYN,ACK | Server/proxy responded at capture point |
 | 0.018 s | C→S | ack=1 | ACK | Client completed handshake view |
 | 0.020 s | C→S | seq=1 len=200 | PSH,ACK | 200 bytes sent from client |
-| 0.028 s | S→C | ack=201 | ACK | Receiver TCP acknowledges bytes |
+| 0.028 s | S→C | ack=201 | ACK | Receiver TCP acknowledged bytes |
 | 0.900 s | C→S | — | FIN/RST or no packet | Depends on app deadline/close behavior |
 
-**Kết luận có thể:** request bytes đã được ACK tại TCP; không thấy response trước 0.9 giây ở điểm capture. **Không thể kết luận:** server application đã hoàn tất/đã nhận vào business logic.
+**Supported conclusions:** request bytes were ACKed at TCP; no response arrived before 0.9 s at the capture point. **Unsupported conclusions:** the server application finished or committed business logic.
 
-### 33.2. Một ví dụ retransmit nhưng cuối cùng thành công
+### 33.2. Example of a Retransmission That Eventually Succeeds
 
 ```text
 0.000 C -> S  seq=1 len=1000
@@ -1075,9 +1075,9 @@ QUIC thường dùng UDP/443, TLS nằm trong QUIC handshake chứ không phải
 0.080 S -> C  data, application response
 ```
 
-**Cẩn thận:** ví dụ có SACK sau dữ liệu nhận ở vị trí khác **không đầy đủ dòng packets**; đây chỉ là pattern phân tích, không phải trace có thể replay nguyên trạng. Trên PCAP thật phải xem những segment được SACK và ACK tính theo từng chiều.
+**Caution:** an example showing SACK after out-of-order data **omits intermediate packets**; it is an analytical pattern, not a replayable trace. In real PCAPs, inspect the exact SACKed segments and per-direction ACKs.
 
-### 33.3. Timeout mà không retransmission
+### 33.3. Timeout Without Retransmission
 
 ```text
 0.000 C -> S  TCP handshake completes
@@ -1088,120 +1088,120 @@ QUIC thường dùng UDP/443, TLS nằm trong QUIC handshake chứ không phải
 1.005 Client closes socket / sends FIN or RST depending on implementation
 ```
 
-Ở ví dụ này **không cần TCP loss**; server có thể đang chờ database lock. Đây là lý do một biểu đồ retransmissions bằng 0 không chứng minh application responsiveness.
+In this example, **no TCP loss is needed**; the server may be waiting on a database lock. Thus a chart showing zero retransmissions does not prove application responsiveness.
 
-### 33.4. RST trước handshake vs sau handshake
+### 33.4. RST Before vs. After Handshake
 
-- **SYN → RST/ACK**: gợi ý **port refused** hoặc reject-with-reset.
-- **Established → RST after request**: có thể do application abort, proxy timeout, kernel state hoặc firewall.
-- **Idle → reuse → RST**: gợi ý stale pooled connection và idle state mismatch.
-- **FIN → data → RST**: có thể do race/unread data/closed socket; phải xem sequence context.
+- **SYN → RST/ACK**: suggests **port refused** or reject-with-reset.
+- **Established → RST after request**: could be application abort, proxy timeout, kernel state, or firewall.
+- **Idle → reuse → RST**: suggests stale pooled connection and idle state mismatch.
+- **FIN → data → RST**: could be race/unread data/closed socket; inspect sequence context.
 
-## 34. Capture loss, duplicates, segmentation và checksum offload
+## 34. Capture Loss, Duplicates, Segmentation, and Checksum Offload
 
-Những đặc điểm của công cụ/driver có thể làm PCAP trông như network lỗi.
+Tool/driver behaviors can make a healthy network look faulty in PCAP.
 
-### 34.1. Packet capture loss
+### 34.1. Packet Capture Loss
 
-**Tcpdump/libpcap capture drops** hoặc SPAN oversubscription có thể làm thiếu packets. Khi chỉ thấy seq nhảy từ 1001 sang 3001, Wireshark có thể gắn **Previous segment not captured**. Đó có thể do packet mất trên mạng, **hoặc chỉ mất tại sensor**.
+**Tcpdump/libpcap capture drops** or SPAN oversubscription can omit packets. Jumping from seq 1001 to 3001 prompts Wireshark to flag **Previous segment not captured**. That could be network loss **or loss at the sensor alone**.
 
 ### 34.2. TSO/GSO/GRO/LRO
 
-- **TSO/GSO:** host có thể trình bày một large TCP buffer/segment trước khi NIC chia thành nhiều packets trên dây.
-- **GRO/LRO:** host có thể hợp nhất nhiều packets nhận thành một buffer/segment lớn ở hook quan sát.
-- Kết quả: PCAP ở host có thể thấy **TCP lengths vượt MSS**, khiến phân tích “bad segment/overlap” không phản ánh wire packets.
+- **TSO/GSO:** host passes a large TCP buffer/segment before the NIC splits it into wire packets.
+- **GRO/LRO:** host merges multiple incoming packets into one large buffer/segment at the observation hook.
+- Result: host PCAPs show **TCP lengths exceeding MSS**, skewing "bad segment/overlap" analysis relative to wire frames.
 
-### 34.3. Checksum offloading
+### 34.3. Checksum Offloading
 
-Một packet outbound ở capture hook có thể hiển thị **incorrect TCP checksum** vì NIC chưa hoàn tất checksum. Không mặc định đây là corruption trên dây. So với **wire capture** hoặc tắt kiểm tra checksum trong dissector cho mục tiêu phân tích, nhưng không tắt offload production như một “sửa lỗi” khi chưa có bằng chứng.
+An outbound packet at a capture hook may show **incorrect TCP checksum** because the NIC has not computed it yet. Never assume wire corruption. Compare against a **wire capture** or disable dissector checksum verification during analysis, without disabling production offloads as a "fix" without proof.
 
-### 34.4. Duplicate SPAN frames và packet order
+### 34.4. Duplicate SPAN Frames and Packet Ordering
 
-Một packet mirror có thể xuất hai lần nếu sensor nhận ở cả ingress/egress, hoặc packets được chuyển đến capture interface out-of-order. Cần kiểm tra **frame.interface_id, link-layer metadata, timestamp resolution và capture setup**. Nếu có multi-interface pcapng, giữ thông tin interface, đừng làm mất khi convert.
+Mirrored packets can appear twice if collected on both ingress and egress, or arrive at the capture interface out of order. Check **frame.interface_id, link-layer metadata, timestamp resolution, and capture setup**. Preserve interface metadata in multi-interface pcapng rather than stripping it during conversion.
 
-### 34.5. Không có handshake vì bắt giữa phiên
+### 34.5. Missing Handshake from Mid-Session Capture
 
-Nếu bắt sau khi TCP connection đã established, Wireshark không có initial sequence context/options và có thể gắn labels ít chính xác hơn. Không suy “không thấy SYN nên connection lạ” nếu capture bắt đầu lúc traffic đã chạy.
+Starting a capture after a TCP connection is established leaves Wireshark without initial sequence context/options, yielding less accurate labels. Never claim "no SYN means a weird connection" when capture began mid-traffic.
 
-## 35. HTTPS, HTTP/2, gRPC và application retries
+## 35. HTTPS, HTTP/2, gRPC, and Application Retries
 
-Một TCP connection có thể mang nhiều HTTP requests (HTTP/1.1 keep-alive) hoặc nhiều streams đồng thời (HTTP/2). **Reset một HTTP/2 stream** và **reset cả TCP connection** là khác nhau.
+One TCP connection can carry multiple HTTP requests (HTTP/1.1 keep-alive) or concurrent multiplexed streams (HTTP/2). **Resetting an HTTP/2 stream** differs from **resetting the entire TCP connection**.
 
-### 35.1. Một số khái niệm phải tách
+### 35.1. Concepts to Separate
 
-| Sự kiện | Lớp | PCAP sẽ thể hiện gì khi quan sát được? |
+| Event | Layer | What PCAP Shows When Observable? |
 | --- | --- | --- |
-| **TCP RST** | TCP | Packet với RST bit |
-| **TLS alert/close_notify** | TLS | TLS record/alert, có thể mã hóa tùy TLS version |
-| **HTTP 503/504** | HTTP | Status response nếu traffic giải mã/được proxy ghi log |
-| **HTTP/2 RST_STREAM** | HTTP/2 | Frame reset **một stream**, connection TCP có thể tiếp tục |
-| **HTTP/2 GOAWAY** | HTTP/2 | Tín hiệu ngừng nhận streams mới và điều phối đóng |
-| **gRPC DEADLINE_EXCEEDED** | RPC | gRPC status; không đồng nghĩa TCP reset |
-| **App retry** | HTTP/RPC client/proxy | Một request logic được tạo attempt mới, có thể trên TCP connection khác |
-| **TCP retransmission** | TCP | Cùng sequence byte range trên cùng connection được gửi lại |
+| **TCP RST** | TCP | Packet with RST bit |
+| **TLS alert/close_notify** | TLS | TLS record/alert, possibly encrypted per TLS version |
+| **HTTP 503/504** | HTTP | Status response if decrypted/logged by proxy |
+| **HTTP/2 RST_STREAM** | HTTP/2 | Frame resetting **one stream**; TCP connection can continue |
+| **HTTP/2 GOAWAY** | HTTP/2 | Signal to stop opening new streams and coordinate close |
+| **gRPC DEADLINE_EXCEEDED** | RPC | gRPC status; does not equate to TCP reset |
+| **App retry** | HTTP/RPC client/proxy | Logical request creates a new attempt, possibly on another TCP connection |
+| **TCP retransmission** | TCP | Same sequence byte range resent on the same connection |
 
-### 35.2. HTTP/2 RST_STREAM không phải RST packet
+### 35.2. HTTP/2 RST_STREAM Is Not a TCP RST Packet
 
-Tên **RST_STREAM** dễ gây nhầm: nó là frame của HTTP/2, không phải TCP header RST bit. Một proxy có thể reset một stream vì deadline nhưng vẫn dùng TCP connection đó cho streams khác. Nếu chỉ lọc **tcp.flags.reset == 1**, bạn có thể không thấy stream reset.
+The name **RST_STREAM** can mislead: it is an HTTP/2 frame, not a TCP header RST bit. A proxy can reset one stream on deadline while keeping the TCP connection alive for other streams. Filtering solely for **tcp.flags.reset == 1** will miss stream resets.
 
-### 35.3. gRPC retry
+### 35.3. gRPC Retries
 
-gRPC client có thể thử lại một unary RPC theo configuration hoặc transparent retry khi điều kiện cho phép. **Non-idempotent RPC** phải có business contract/idempotency nếu muốn retry. Một RPC timeout có thể xảy ra dù TCP hoàn toàn khỏe.
+A gRPC client may retry unary RPCs per configuration or transparent retry rules. **Non-idempotent RPCs** require business contracts/idempotency before enabling retries. An RPC timeout can occur even over completely healthy TCP.
 
-### 35.4. TLS không khiến TCP loss biến mất
+### 35.4. TLS Does Not Eliminate TCP Loss
 
-Dù payload được mã hóa, TCP vẫn phải vận chuyển các TLS record bytes và sẽ retransmit khi cần. Có thể phân tích **seq/ack/retransmission/RST** mà không cần đọc plaintext HTTP. Ngược lại, không dùng packet metadata để tuyên bố API request body đã được app xử lý.
+Even with encrypted payloads, TCP still transports TLS record bytes and retransmits as needed. You can inspect **seq/ack/retransmissions/RST** without reading plaintext HTTP. Conversely, never use packet metadata to claim an API request body was processed by the app.
 
-## 36. UDP, DNS và QUIC: không áp trực tiếp TCP RST/retransmission
+## 36. UDP, DNS, and QUIC: Do Not Apply TCP RST/Retransmission Directly
 
-**UDP** không có TCP sequence/ack state hoặc TCP RST bit. **QUIC** chạy trên UDP và có cơ chế ACK/loss recovery ở tầng QUIC, nhưng **không retransmit cùng packet byte-for-byte theo mô hình TCP**; QUIC phục hồi dữ liệu trong frames/streams qua packets mới và packet numbers mới.
+**UDP** has no TCP sequence/ack state or TCP RST bit. **QUIC** runs over UDP with its own ACK/loss recovery mechanisms, yet **does not retransmit identical packets byte-for-byte like TCP**; QUIC recovers frames/streams using new packets and new packet numbers.
 
-### 36.1. Ví dụ các tình huống
+### 36.1. Examples
 
-- DNS UDP query không nhận response → resolver timeout và có thể retry query; **không phải TCP retransmission**.
-- QUIC UDP/443 mất packet → QUIC ACK/loss detection, PTO (**Probe Timeout**) và frames có thể được gửi lại trong packet mới; **không có TCP RST**.
-- HTTP/3 stream bị reset → **QUIC stream-level event**, không là TCP RST.
-- ICMP Port Unreachable có thể xuất hiện khi UDP service/route không nhận traffic, nhưng không phải TCP RST.
+- Unanswered DNS UDP query → resolver timeout and potential query retry; **not a TCP retransmission**.
+- QUIC UDP/443 packet loss → QUIC ACK/loss detection, PTO (**Probe Timeout**), and frames resent in new packets; **no TCP RST**.
+- HTTP/3 stream reset → **QUIC stream-level event**, not TCP RST.
+- ICMP Port Unreachable may appear when a UDP service/route rejects traffic, yet it is not TCP RST.
 
-### 36.2. Wireshark với QUIC
+### 36.2. Wireshark with QUIC
 
-Một capture UDP/443 có thể được dissector nhận dạng QUIC, nhưng phần lớn nội dung mã hóa cần được giải mã theo quyền và khả năng công cụ. Dựa vào **QUIC/UDP counters, endpoint logs, RTT/loss metrics** và proxy HTTP/3 telemetry; không dùng **tcp.analysis.retransmission** để đo QUIC loss.
+A UDP/443 capture can be recognized as QUIC by dissectors, though most encrypted content requires authorized decryption to inspect. Rely on **QUIC/UDP counters, endpoint logs, RTT/loss metrics**, and HTTP/3 proxy telemetry; never use **tcp.analysis.retransmission** to measure QUIC loss.
 
-### 36.3. DNS timeout trước TCP
+### 36.3. DNS Timeout Before TCP
 
-Nếu resolver không trả IP, client có thể báo **UnknownHostException** hoặc DNS timeout mà không gửi một SYN nào đến app server. Trước khi đổ lỗi firewall TCP/443, hãy xem **DNS query path, cache, split-horizon và DoH/DoT**.
+If a resolver fails to return an IP, the client may throw **UnknownHostException** or DNS timeout without sending a single SYN to the app server. Before blaming a TCP/443 firewall, check **DNS query paths, caches, split-horizon views, and DoH/DoT**.
 
-## 37. Phân tích trong bối cảnh firewall, IDS/IPS và security policies
+## 37. Analysis in Firewall, IDS/IPS, and Security Policy Contexts
 
-Một packet trace hữu ích trong điều tra security network policy khi ghép với policy decisions đúng lớp.
+A packet trace aids network security policy investigations when correlated with layer-appropriate policy decisions.
 
-### 37.1. Ví dụ phân tích
+### 37.1. Diagnostic Examples
 
-| Quan sát | Khả năng | Bằng chứng cần |
+| Observation | Possibility | Required Evidence |
 | --- | --- | --- |
-| SYN lặp, không response tại client | Silent drop/route/return path/server unavailable | Multi-point capture, firewall verdict |
-| SYN→RST | No listener hoặc reject-with-reset | Server listener, firewall logs |
-| TLS ClientHello→RST | Proxy/IPS/TLS policy/app abort | TLS/proxy logs, RST source localization |
-| HTTP request được ACK, không response payload | Backend stalled hoặc response bị chặn | Server traces, reverse direction, queue |
-| RST sau idle khoảng cố định | Idle timer mismatch ở LB/NAT/proxy | Device timeout config/connection close reasons |
-| Retransmission tăng trong VPN | Loss, MTU/PMTUD, congestion, path change | Tunnel counters/outer-inner captures |
-| Một client bị lỗi, client khác bình thường | Client path/policy/cert/IP family | Compare same endpoint and source policies |
-| Chỉ Pod trong một node lỗi | Host/CNI NIC, kube-proxy/conntrack/MTU | Node counters, CNI logs, historical Pod mapping |
-| Chỉ TLS/HTTP/2 streams lỗi | L7 proxy/service mesh, server limits | Upstream reset reason, stream IDs, application logs |
+| Repeated SYNs, no client response | Silent drop/routing/return path/server down | Multi-point captures, firewall verdicts |
+| SYN→RST | No listener or reject-with-reset | Server listener, firewall logs |
+| TLS ClientHello→RST | Proxy/IPS/TLS policy/app abort | TLS/proxy logs, RST origin localization |
+| HTTP request ACKed, no response payload | Backend stalled or response blocked | Server traces, reverse direction, queues |
+| RST after fixed idle period | Idle timer mismatch at LB/NAT/proxy | Device timeout configs/close reasons |
+| Retransmissions rise inside VPN | Loss, MTU/PMTUD, congestion, path change | Tunnel counters/outer-inner captures |
+| One client fails, others succeed | Client path/policy/cert/IP family | Compare identical endpoint and source policies |
+| Only Pods on one node fail | Host/CNI NIC, kube-proxy/conntrack/MTU | Node counters, CNI logs, historical Pod mapping |
+| Only TLS/HTTP/2 streams fail | L7 proxy/service mesh, server limits | Upstream reset reasons, stream IDs, app logs |
 
-### 37.2. Quy tắc firewall không tương đương transport success
+### 37.2. A Firewall Rule Is Not Transport Success
 
-**ACCEPT** ở một firewall chỉ nói điều kiện policy tại observation point cho phép packet/flow. Server có thể không lắng nghe, reply path có thể drop, mTLS có thể fail hoặc app có thể timeout. **Không sửa bằng mở any-any** để biến một kết nối lỗi thành hoạt động.
+**ACCEPT** on a firewall merely states policy at that observation point permitted the packet/flow. The server may not be listening, the return path may drop, mTLS may fail, or the app may time out. **Never "fix" a failing connection by opening any-any.**
 
-### 37.3. RST injection là giả thuyết cần bằng chứng
+### 37.3. RST Injection Is a Hypothesis Needing Evidence
 
-Một IPS/firewall có thể chủ động tạo RST theo rule, nhưng không nên quy kết nếu chỉ thấy một RST ở client. Kiểm tra **IPS action logs, TCP state, TTL/sequence patterns, multi-point captures và điểm RST lần đầu xuất hiện**.
+An IPS/firewall can actively forge RSTs by rule, yet never attribute this from a single client-side RST alone. Check **IPS action logs, TCP state, TTL/sequence patterns, multi-point captures, and where the RST first appears**.
 
-### 37.4. Thử nghiệm chỉ ở phạm vi được phép
+### 37.4. Test Only Within Authorized Scope
 
-Không tạo TCP RST giả mạo vào kết nối của hệ thống khác, không quét cổng của đối tác và không chủ ý gây packet loss trên production. Có thể tái tạo các trạng thái này **trong lab hoặc environment thử nghiệm đã được phê duyệt** bằng application harness, test proxy và network fault injection có rollback.
+Never inject spoofed TCP RSTs into others' connections, scan partner ports, or intentionally induce production packet loss. Simulate these conditions **in approved labs or test environments** using controlled harnesses, test proxies, and fault injection with rollback.
 
-## 38. Cây quyết định: đang nhìn thấy retransmission, reset hay timeout?
+## 38. Decision Tree: Are You Seeing a Retransmission, Reset, or Timeout?
 
 ```mermaid
 flowchart TD
@@ -1223,26 +1223,26 @@ flowchart TD
     F -- "No" --> H --> I
 ```
 
-**Cây quyết định không ép sự kiện vào đúng một nhánh.** Một connect timeout có thể chứa **SYN retransmissions**, rồi ứng dụng đóng socket. Một server bị chậm có thể gửi **RST sau client deadline**. Quan trọng là dựng **timeline và tầng chịu trách nhiệm kết thúc request**, không chọn nhãn đầu tiên nhìn thấy.
+**The decision tree does not force every incident into one branch.** A connect timeout can involve **SYN retransmissions** followed by the app closing the socket. A slow server can send **RST after the client deadline**. What matters is building a **layered timeline identifying the component responsible for ending the request**, rather than grabbing the first visible label.
 
-### 38.1. Những câu hỏi luôn phải trả lời
+### 38.1. Questions That Must Always Be Answered
 
-- Điểm capture ở đâu, có nhìn **hai hướng** không?
-- **5-tuple trước/sau NAT** đã đúng chưa?
-- Bắt được SYN và sequence history đầy đủ chưa?
-- Retransmissions thuộc **TCP stream nào**?
-- Ai gửi RST và **RST xuất hiện đầu tiên ở đâu**?
-- Timeout thuộc **timer nào** trong logs?
-- ACK đã xác nhận bytes nhưng application có xử lý chưa?
-- Có **loss, zero window, MTU/PMTUD hoặc app queueing**?
-- Còn đường **proxy/LB/mesh** nào tạo connection mới?
-- Bằng chứng nào còn thiếu và độ tin cậy kết luận tới đâu?
+- Where is the capture point, and does it see **both directions**?
+- Are **pre/post-NAT 5-tuples** mapped properly?
+- Were SYN and full sequence history captured?
+- Which **TCP stream** do retransmissions belong to?
+- Who sent the RST and **where did the RST first appear**?
+- Which **named timer** timed out in logs?
+- TCP ACK confirmed bytes, yet did the application process them?
+- Is there **loss, zero window, MTU/PMTUD, or app queueing**?
+- Is there a **proxy/LB/mesh** opening a separate connection?
+- What evidence is still missing and how confident is the conclusion?
 
-## 39. Tình huống A — SYN retransmissions dẫn tới connect timeout
+## 39. Scenario A — SYN Retransmissions Leading to Connect Timeout
 
-**Bối cảnh:** client Java gọi **https://inventory.lab.example:443** qua private load balancer. Ứng dụng ghi **connect timed out** sau một deadline được cấu hình.
+**Context:** a Java client calls **https://inventory.lab.example:443** behind a private load balancer. The application logs **connect timed out** after a configured deadline.
 
-### 39.1. Dấu vết PCAP giả định
+### 39.1. Hypothetical PCAP Trace
 
 ```text
 Frame  Time      Direction   TCP
@@ -1253,23 +1253,23 @@ Frame  Time      Direction   TCP
 Client log at 4.000: ConnectTimeoutException
 ```
 
-### 39.2. Phân tích
+### 39.2. Analysis
 
-- Có SYN từ client và attempts sau, nhưng không có response ở **điểm client**.
-- Chưa biết packet **đã đến LB/server** chưa.
-- Chưa biết có **SYN-ACK được phát nhưng mất trên reverse path** hay không.
-- Nếu app deadline là 4 giây, nó có thể dừng trước khi kernel hết retry policy.
-- DNS đã trả VIP? Nếu client thực dùng IPv6/HTTP proxy, filter có thể đang xem sai flow.
+- Client SYNs and retries are present, with no response at the **client vantage**.
+- Unknown whether packets **reached the LB/server**.
+- Unknown whether **SYN-ACK was emitted and lost on the reverse path**.
+- With a 4-second app deadline, the client stops before the kernel finishes all retry attempts.
+- Did DNS return the VIP? If the client actually used IPv6 or an HTTP proxy, the filter may be watching the wrong flow.
 
-### 39.3. Xác minh
+### 39.3. Verification
 
-Dùng **LB listener/target health, cloud firewall/SG/NSG, route/NACL, server-side capture và drop counters**. Nếu server không thấy SYN mà network edge thấy, thu hẹp đoạn đường. Nếu server trả SYN-ACK nhưng client không thấy, tập trung **return route, stateful firewall và NAT**.
+Check **LB listener/target health, cloud firewall/SG/NSG, routes/NACLs, server-side capture, and drop counters**. If the server misses SYN while the edge sees it, narrow down the hop. If the server sends SYN-ACK yet the client misses it, examine **return routes, stateful firewalls, and NAT**.
 
-**Kết luận an toàn:** connect timeout kèm SYN retries; **nguyên nhân chưa xác định** nếu chưa có thêm evidence, không mặc định “firewall chặn”.
+**Safe conclusion:** connect timeout with SYN retries; **root cause undetermined** without further evidence—do not assume "firewall blocked."
 
-## 40. Tình huống B — SYN nhận RST/ACK ngay
+## 40. Scenario B — SYN Receives Immediate RST/ACK
 
-**Bối cảnh:** caller gọi TCP/8443 tới một service vừa deploy; lỗi ứng dụng là **Connection refused**.
+**Context:** a caller hits TCP/8443 on a newly deployed service; the application throws **Connection refused**.
 
 ### 40.1. Timeline
 
@@ -1279,25 +1279,25 @@ Dùng **LB listener/target health, cloud firewall/SG/NSG, route/NACL, server-sid
 0.005 App connect error: ECONNREFUSED
 ```
 
-### 40.2. Phân tích
+### 40.2. Analysis
 
-- RST/ACK xuất hiện nhanh sau SYN.
-- Gợi ý **không có listener tại target port**, hoặc middlebox configured **reject-with-reset**.
-- Không cần packet loss/retransmission để có lỗi.
-- Nếu Kubernetes Service có **targetPort sai**, backend có thể trả RST dù Service/Pod vẫn Ready theo probe khác.
+- RST/ACK appears rapidly after SYN.
+- Suggests **no listener on the target port**, or a middlebox configured with **reject-with-reset**.
+- No packet loss/retransmission is needed for this failure.
+- If a Kubernetes Service has the wrong **targetPort**, the backend can reply RST even while Service/Pod passes readiness on another probe port.
 
-### 40.3. Xác minh
+### 40.3. Verification
 
-- Xem **ss -lnt** trên server đúng namespace/host.
-- Kiểm tra Service **port/targetPort**, EndpointSlice, Pod readiness.
-- Kiểm tra **firewall reject logs**, RST có xuất hiện ở server-side capture?
-- Nếu chỉ ở client, không quy kết server app.
+- Run **`ss -lnt`** on the server in the right namespace/host.
+- Check Service **port/targetPort**, EndpointSlice, and Pod readiness.
+- Check **firewall reject logs** and whether the RST appears in a server-side capture.
+- If visible only at the client, do not blame the server app.
 
-**Kết luận an toàn:** TCP connect bị từ chối bằng RST theo capture; lý do listener hay firewall phải kiểm tra.
+**Safe conclusion:** TCP connect rejected with RST per capture; whether listener or firewall must be verified.
 
-## 41. Tình huống C — Request được TCP ACK nhưng read timeout
+## 41. Scenario C — Request Is TCP-ACKed, but Read Times Out
 
-**Bối cảnh:** API trả chậm trong lúc database lock. Application client báo **ReadTimeoutException**, nhưng mạng không có dấu hiệu packet loss.
+**Context:** an API slows down during a database lock. The application client logs **ReadTimeoutException**, yet the network shows no packet loss.
 
 ### 41.1. Timeline
 
@@ -1311,24 +1311,24 @@ Dùng **LB listener/target health, cloud firewall/SG/NSG, route/NACL, server-sid
 1.350 Server application finishes DB query and tries to reply
 ```
 
-### 41.2. Phân tích
+### 41.2. Analysis
 
-- TCP ACK chỉ cho biết **server TCP stack nhận bytes**.
-- Không có retransmission không nghĩa application phản hồi nhanh.
-- Không thấy response payload có thể do **server chưa gửi, proxy buffering, TLS issue hoặc capture bị thiếu**.
-- Một RST/FIN sau 1.013 có thể do **client đã hết deadline**, không phải root cause network.
+- TCP ACK only confirms the **server TCP stack received bytes**.
+- Zero retransmissions do not imply fast application replies.
+- Missing response payload could mean **server has not sent it, proxy buffering, TLS issues, or incomplete capture**.
+- Any RST/FIN after 1.013 likely stems from the **client hitting its deadline**, not a network root cause.
 
-### 41.3. Xác minh
+### 41.3. Verification
 
-Kiểm tra **HTTP request ID/trace spans, server queue/thread pool, DB slow queries/locks, proxy upstream response time** và capture server. Nếu server trả response sau client deadline, điều chỉnh **backend latency/timeout budget**, không mở firewall any-any.
+Inspect **HTTP request IDs/trace spans, server queues/thread pools, DB slow queries/locks, proxy upstream response times**, and server captures. If the server replies after the client deadline, address **backend latency/timeout budgets** rather than opening firewall any-any.
 
-**Kết luận:** response/read timeout ở tầng ứng dụng là ứng viên mạnh; cần app trace để biết backend stall.
+**Conclusion:** application-layer response/read timeout is the strong candidate; inspect app traces for backend stalls.
 
-## 42. Tình huống D — Stale connection pool bị RST sau idle
+## 42. Scenario D — Stale Connection Pool Hits RST After Idle
 
-**Bối cảnh:** API client reuse TCP socket sau vài phút rảnh; request đầu tiên sau idle thường lỗi, request tiếp theo thành công.
+**Context:** an API client reuses a TCP socket after minutes idle; the first request after idle fails, while the subsequent request succeeds.
 
-### 42.1. Dấu vết
+### 42.1. Trace
 
 ```text
 12:00:00 connection established; application request succeeds
@@ -1339,23 +1339,23 @@ Kiểm tra **HTTP request ID/trace spans, server queue/thread pool, DB slow quer
 12:03:05 new TCP connection; new request succeeds
 ```
 
-### 42.2. Phân tích
+### 42.2. Analysis
 
-- Khác với server reset ngay sau handshake.
-- **Idle state mismatch** là khả năng khi lỗi xảy ra chỉ ở socket cũ.
-- Có thể không hề có RST nếu NAT drop packets.
-- Có thể app retry làm cùng request gửi hai lần trên connection mới; cần idempotency nếu là write.
-- Không kết luận idle timer là 120 giây chỉ từ một lần thấy lỗi; cần log/config và phép đo lặp.
+- Differs from immediate post-handshake server resets.
+- **Idle state mismatch** is likely when failures hit only old sockets.
+- No RST at all may occur if NAT silently drops packets.
+- App retries may resend the same request on a new connection; enforce idempotency for writes.
+- Do not conclude an idle timer is exactly 120 seconds from one occurrence; verify configs/logs and repeat measurements.
 
-### 42.3. Xử lý
+### 42.3. Remediation
 
-So sánh **LB idle timeout, client connection max idle age, TCP keepalive, NAT state, HTTP keepalive và close/draining behavior**. Chọn cơ chế keepalive/recycle phù hợp; không nâng timeout vô hạn.
+Compare **LB idle timeouts, client connection max idle age, TCP keepalives, NAT state, HTTP keepalive, and close/draining behavior**. Tune keepalive/recycling appropriately rather than raising timeouts indefinitely.
 
-## 43. Tình huống E — Retransmission do ACK bị mất
+## 43. Scenario E — Retransmission Caused by Lost ACK
 
-**Bối cảnh:** client gửi dữ liệu, server nhận và phát ACK, nhưng ACK bị mất trên đường quay về.
+**Context:** client sends data, server receives and emits ACK, yet ACK gets lost on the return path.
 
-### 43.1. Hai điểm quan sát
+### 43.1. Two Observation Points
 
 ```text
 At client:
@@ -1369,22 +1369,22 @@ At server:
   t=0.260 C -> S duplicate byte range seq=1001 len=500
 ```
 
-### 43.2. Phân tích
+### 43.2. Analysis
 
-- **Server đã nhận data segment gốc**.
-- **Client không nhận ACK ban đầu** theo capture điểm client.
-- Retransmission không có nghĩa data packet ban đầu bị drop.
-- Điều kiện phản ánh **reverse path ACK loss/delay**, hoặc capture missingness. Cần đồng bộ clock và xác minh ACK thực đã rời server wire.
+- **The server received the original data segment.**
+- **The client did not receive the initial ACK** per client capture.
+- Retransmission does not mean the initial data packet dropped.
+- Indicates **reverse-path ACK loss/delay**, or capture missingness. Synchronize clocks and verify ACK actually left the server wire.
 
-### 43.3. Phân biệt application retry
+### 43.3. Distinguishing Application Retries
 
-Nếu client chỉ có **một TCP stream**, same seq range, không có second HTTP logical request trên server, đó là transport retransmission. Nếu xuất hiện **hai distinct HTTP requests hoặc connections** chứa cùng operation, xét **application/proxy retry** riêng.
+If the client has **one TCP stream**, identical seq range, and no second logical HTTP request on the server, it is transport retransmission. If **two distinct HTTP requests or connections** carry the same operation, investigate **application/proxy retries** separately.
 
-## 44. Tình huống F — ZeroWindow khiến request timeout
+## 44. Scenario F — ZeroWindow Causes Request Timeout
 
-**Bối cảnh:** receiver xử lý chậm nên không đọc socket; advertised TCP receive window về zero. Sender không đẩy được body lớn.
+**Context:** a slow receiver stops reading the socket; advertised TCP receive window drops to zero. The sender cannot push a large body.
 
-### 44.1. Dấu vết
+### 44.1. Trace
 
 ```text
 0.000 C -> S Data Len=1200
@@ -1394,96 +1394,96 @@ Nếu client chỉ có **một TCP stream**, same seq range, không có second H
 1.000 Client write timeout
 ```
 
-### 44.2. Phân tích
+### 44.2. Analysis
 
-- **Flow control stall** là khả năng mạnh hơn packet loss.
-- ZeroWindow không chứng minh lỗi TCP stack; ứng dụng receiver có thể **không tiêu thụ buffer** do CPU, queue, downstream I/O.
-- Application timeout xảy ra dù connection chưa reset.
-- Nếu capture không có TCP window scaling context, cần xem handshake để hiểu effective advertised window.
+- **Flow-control stall** is far likelier than packet loss.
+- ZeroWindow does not prove a TCP stack bug; the receiver app may be **failing to drain buffers** due to CPU, queues, or downstream I/O.
+- Application timeout happens even without connection resets.
+- If capture lacks TCP window scaling context, inspect the handshake to know the effective advertised window.
 
-### 44.3. Xác minh
+### 44.3. Verification
 
-Kiểm tra **server process CPU, receive queue, socket memory, thread pool, stream backpressure, application drain rate** và ss -ti trên endpoint. Không tự tăng kernel buffers vô hạn để che lỗi ứng dụng.
+Inspect **server process CPU, receive queues, socket memory, thread pools, stream backpressure, app drain rate**, and `ss -ti` on the endpoint. Never blindly inflate kernel buffers to mask application stalls.
 
-## 45. Tình huống G — VPN MTU khiến chỉ request lớn bị lỗi
+## 45. Scenario G — VPN MTU Breaks Large Requests Only
 
-**Bối cảnh:** TCP handshake và GET nhỏ qua VPN hoạt động. Upload HTTPS lớn bị chậm, retransmissions tăng và client hết response deadline.
+**Context:** TCP handshakes and small GETs work over VPN. Large HTTPS uploads stall, retransmissions climb, and the client hits its response deadline.
 
-### 45.1. Dấu vết
+### 45.1. Trace
 
-- SYN/SYN-ACK/ACK hoàn tất.
-- Các TCP segments nhỏ đi qua.
-- Khi truyền dữ liệu kích thước lớn, một byte range được retransmit nhiều lần.
-- Có thể thấy **ICMP Packet Too Big/Fragmentation Needed**, hoặc không thấy khi message bị drop.
-- Gateway logs cho thấy tunnel encapsulation có overhead.
+- SYN/SYN-ACK/ACK succeed.
+- Small TCP segments traverse cleanly.
+- When transmitting large data, a byte range retransmits repeatedly.
+- **ICMP Packet Too Big/Fragmentation Needed** may appear—or be absent if blocked.
+- Gateway logs show tunnel encapsulation overhead.
 
-### 45.2. Phân tích
+### 45.2. Analysis
 
-Một nguyên nhân cần xét là **path MTU black hole/PMTUD blocked**, nhưng cũng có thể là congestion, packet drop do queue, reverse-path ACK loss hoặc app rate limit. Chỉ dùng đoạn PCAP sender không đủ kết luận.
+A strong candidate is **path MTU black hole / blocked PMTUD**, though congestion, queue drops, reverse-path ACK loss, or app rate limits remain possible. A sender-only PCAP snippet is inconclusive.
 
-### 45.3. Xác minh
+### 45.3. Verification
 
-Test có kiểm soát **kích thước gói/dữ liệu**, so tunnel MTU/MSS, ICMP PTB, capture hai đầu và interface errors. Chỉ chỉnh **MSS clamping/MTU/PMTUD firewall** theo change approval, sau khi có rollback.
+Run controlled **payload/packet size tests**, compare tunnel MTU/MSS, ICMP PTB, dual-ended captures, and interface errors. Adjust **MSS clamping/MTU/PMTUD firewall rules** only under change control with rollback.
 
-## 46. Tình huống H — Kubernetes Pod thấy RST nhưng app server không phát
+## 46. Scenario H — Kubernetes Pod Sees RST While App Server Never Emitted One
 
-**Bối cảnh:** Pod gọi inventory Service, client thấy TCP RST với source tưởng là server IP. Server application logs không ghi request.
+**Context:** a Pod calls the inventory Service; the client sees a TCP RST appearing to come from the server IP. Server app logs show zero requests.
 
-### 46.1. Các khả năng
+### 46.1. Possibilities
 
-- Kubernetes Service **không có endpoint hợp lệ** hoặc route/kube-proxy/dataplane behavior đặc thù.
-- Reverse proxy/service mesh sidecar/waypoint đóng connection.
-- Firewall/IPS reject-with-reset.
-- Backend process trên node khác không lắng nghe.
-- NAT translation/timestamp bị đọc sai.
-- PCAP client và server không cùng **TCP leg**.
+- Kubernetes Service has **no valid endpoints** or specific route/kube-proxy/dataplane behavior.
+- Reverse proxy/service mesh sidecar/waypoint closed the connection.
+- Firewall/IPS rejected with reset.
+- Backend process on another node is not listening.
+- NAT translation/timestamps misread.
+- Client and server PCAPs are on different **TCP legs**.
 
-### 46.2. Phân tích
+### 46.2. Analysis
 
-1. Xác minh **Service, EndpointSlice, targetPort và selected Pod**.
-2. Tìm **CNI flow verdict** và packet ở host/node/Pod.
-3. Kiểm tra mTLS identity/AuthorizationPolicy/sidecar health.
-4. Nếu có proxy L7, kiểm tra **upstream reset reason** thay vì suy từ client RST.
-5. Ghép **original/translated 5-tuples**.
-6. Nếu RST chỉ có ở client, chưa đủ bằng chứng gán cho app server.
+1. Verify **Service, EndpointSlice, targetPort, and selected Pods**.
+2. Inspect **CNI flow verdicts** and packets on host/node/Pod.
+3. Check mTLS identity/AuthorizationPolicy/sidecar health.
+4. With an L7 proxy, inspect **upstream reset reasons** instead of guessing from client RSTs.
+5. Correlate **original/translated 5-tuples**.
+6. If RST appears only on the client, there is insufficient evidence to blame the app server.
 
-**Kết luận:** network/proxy reset cần localization; không mặc định application bug.
+**Conclusion:** network/proxy reset needs localization; never assume an application bug by default.
 
-## 47. Tình huống I — HTTP/2 RST_STREAM bị gọi nhầm là TCP reset
+## 47. Scenario I — HTTP/2 RST_STREAM Mistaken for TCP Reset
 
-**Bối cảnh:** gRPC client nhận lỗi **UNAVAILABLE** hoặc stream reset; infrastructure team tìm bộ lọc **tcp.flags.reset == 1** nhưng không thấy packet nào.
+**Context:** a gRPC client receives **UNAVAILABLE** or stream reset; the infrastructure team filters **`tcp.flags.reset == 1`** and finds zero packets.
 
-### 47.1. Phân tích
+### 47.1. Analysis
 
-- HTTP/2 **RST_STREAM** có thể đóng **một RPC stream** mà không reset TCP connection.
-- gRPC deadline/cancellation có thể dùng stream-level semantics.
-- Server/ingress proxy có thể tiếp tục phục vụ streams khác trên socket đó.
-- Traffic gRPC thường qua TLS nên RST_STREAM không thấy plaintext trong PCAP nếu chưa được giải mã hợp lệ.
+- HTTP/2 **RST_STREAM** closes **one RPC stream** without resetting the TCP connection.
+- gRPC deadlines/cancellations operate at stream-level semantics.
+- Server/ingress proxies keep serving other streams over that same socket.
+- gRPC usually runs over TLS, hiding RST_STREAM from plaintext PCAPs without authorized decryption.
 
-### 47.2. Bằng chứng đúng
+### 47.2. Right Evidence
 
-Gộp **gRPC client/server logs, HTTP/2 stream IDs, proxy response flags, application deadline, TLS transport state** và PCAP TCP. Nếu TCP vẫn established và không có RST, không kết luận “không có lỗi mạng”; vấn đề có thể là **stream-level** hoặc **application deadline**.
+Combine **gRPC client/server logs, HTTP/2 stream IDs, proxy response flags, application deadlines, TLS transport state**, and TCP PCAPs. Established TCP with zero RSTs does not mean "no network/protocol fault"; the issue can be **stream-level** or an **application deadline**.
 
-## 48. Tình huống J — QUIC/HTTP3 timeout không có TCP retransmission
+## 48. Scenario J — QUIC/HTTP3 Timeout Without TCP Retransmissions
 
-**Bối cảnh:** ứng dụng web dùng HTTP/3 gặp gián đoạn; capture chỉ có UDP/443, không thấy SYN, ACK TCP hay RST.
+**Context:** a web app using HTTP/3 experiences stalls; captures show only UDP/443 with no TCP SYN, ACK, or RST.
 
-### 48.1. Giải thích
+### 48.1. Explanation
 
-- QUIC không dùng TCP 3-way handshake và TCP RST.
-- QUIC có **packet number, ACK frames và loss recovery** của riêng nó.
-- **PTO (Probe Timeout)** trong QUIC không phải TCP RTO.
-- QUIC stream errors/connection close phải được đọc từ endpoint/QUIC telemetry, hoặc capture giải mã khi hợp lệ.
+- QUIC does not use TCP 3-way handshakes or TCP RSTs.
+- QUIC implements its own **packet numbers, ACK frames, and loss recovery**.
+- **PTO (Probe Timeout)** in QUIC is not TCP RTO.
+- QUIC stream errors/connection closes must be read from endpoint/QUIC telemetry, or authorized decrypted captures.
 
-### 48.2. Xác minh
+### 48.2. Verification
 
-Xem **client/edge HTTP/3 negotiation, QUIC transport metrics, UDP egress policy, path MTU/ICMP, NAT rebinding và protocol fallback**. Không chỉ mở TCP/443 rồi kết luận đã khắc phục UDP/443/HTTP3. Giữ retry/idempotency ở tầng ứng dụng khi request có side effects.
+Check **client/edge HTTP/3 negotiation, QUIC transport metrics, UDP egress policy, path MTU/ICMP, NAT rebinding, and protocol fallback**. Opening TCP/443 alone does not fix UDP/443/HTTP3. Keep retries/idempotency at the application layer when requests have side effects.
 
-## 49. Tình huống K và L — Reset sau timeout và bắt gói sai thời điểm
+## 49. Scenarios K and L — Post-Timeout Reset and Late-Start Captures
 
-### 49.1. Case K — Client timeout trước rồi server mới thấy RST
+### 49.1. Case K — Client Times Out First, Server Sees RST Afterward
 
-**Bối cảnh:** HTTP client hết overall request deadline và đóng socket. Server xử lý xong sau vài giây rồi cố ghi response, log **broken pipe** hoặc **connection reset**.
+**Context:** an HTTP client exceeds its overall request deadline and closes the socket. The server finishes seconds later, tries to write the response, and logs **broken pipe** or **connection reset**.
 
 ```text
 t=0.000 TCP connection established
@@ -1494,43 +1494,43 @@ t=1.500 Server attempts late response
 t=1.501 Server may see RST/error while writing
 ```
 
-**Sai lầm:** thấy server log “connection reset by peer” rồi kết luận **server là nguyên nhân đầu tiên khiến client timeout**. Có thể thứ tự thực là **backend quá chậm → client hết deadline → đóng socket → server cố ghi vào connection đã đóng**.
+**Mistake:** seeing "connection reset by peer" in server logs and concluding **the server reset caused the client timeout**. The true causality may be **slow backend → client deadline expires → socket closed → server writes to closed socket**.
 
-**Kiểm chứng:** so **client deadline log, server request processing time, TCP ACK and close timeline, proxy upstream timeout**. Không suy server commit đã/không xảy ra chỉ từ FIN/RST. Với thao tác ghi, phải kiểm tra **business transaction state/idempotency**.
+**Verification:** compare **client deadline logs, server processing times, TCP ACK/close timeline, and proxy upstream timeouts**. Never infer whether a server commit occurred solely from FIN/RST. For writes, inspect **business transaction state/idempotency**.
 
-### 49.2. Case L — PCAP bắt trễ tạo nhãn retransmission sai
+### 49.2. Case L — Late PCAP Start Causes False Retransmission Labels
 
-**Bối cảnh:** engineer bắt gói sau khi session đã established. Wireshark báo **Previous segment not captured** và một số **Retransmissions**, dù client/server TCP stack counters gần như không tăng.
+**Context:** an engineer starts capturing after a session is already established. Wireshark flags **Previous segment not captured** and several **Retransmissions**, even though client/server TCP stack counters barely budged.
 
-**Khả năng:**
+**Possibilities:**
 
-- Capture bắt đầu giữa một stream dài.
-- SPAN mirror mất packets vì quá tải.
-- Cùng packet được mirror hai lần.
-- Segmentation/offload ở capture hook khác wire representation.
-- Analyzer không thấy ACKs của chiều khác.
+- Capture started mid-way through a long stream.
+- SPAN mirror dropped packets under load.
+- Same packet mirrored twice.
+- Segmentation/offload at the capture hook altered wire representation.
+- Analyzer missed reverse-direction ACKs.
 
-**Kiểm chứng:** lấy capture ngắn nhưng đủ **handshake→problem**, xem drops thống kê, so TSO/GRO setup, dùng endpoint counters và nếu được phép bắt hai điểm. Không tuyên bố tuyến mạng có packet loss thật chỉ từ nhãn dissector.
+**Verification:** collect a short capture covering **handshake→problem**, inspect drop statistics, check TSO/GRO settings, use endpoint counters, and capture at two points if authorized. Never declare real network packet loss solely from dissector labels.
 
-### 49.3. Case chung — lỗi do thay đổi đường mạng sau failover
+### 49.3. Common Case — Faults After Failover Path Changes
 
-Một ứng dụng ổn định trước khi chuyển AZ/region, sau failover xuất hiện retransmissions, RST và timeout. Nguyên nhân có thể là **return route khác, firewall state mismatch, MTU tunnel mới, DNS endpoint stale hoặc cert/trust domain**. Cần xem **change timeline và topology mới**; một PCAP từ region cũ không đủ phản ánh đường hiện tại.
+An application stable before an AZ/region failover develops retransmissions, RSTs, and timeouts afterward. Causes include **changed return routes, firewall state mismatches, new tunnel MTUs, stale DNS endpoints, or cert/trust domains**. Inspect the **change timeline and new topology**; a PCAP from the old region does not represent the current path.
 
-## 50. Runbook: điều tra retransmission, reset và timeout có hệ thống
+## 50. Runbook: Systematic Investigation of Retransmissions, Resets, and Timeouts
 
-### Bước 1 — Thu thập mô tả lỗi chính xác
+### Step 1 — Gather Exact Fault Description
 
-Ghi **timestamp UTC, user/request ID, source/destination IP/port, hostname, protocol, application exception đầy đủ, thời điểm bắt đầu/kết thúc, proxy/gateway, environment và deployment change gần nhất**.
+Record **UTC timestamps, user/request ID, source/destination IP/port, hostname, protocol, full application exception, start/end times, proxies/gateways, environment, and latest deployment changes**.
 
-Đặt câu hỏi trọng tâm:
+Ask focused questions:
 
-- Ứng dụng báo **connect timeout**, **read timeout**, **connection refused**, **connection reset** hay **HTTP 504/gRPC deadline**?
-- Lỗi mọi request hay chỉ **một phần clients/AZ/Pod**?
-- Có thể tái hiện ở lab/staging không?
-- Lỗi chỉ khi **connection reused sau idle**, chỉ khi **payload lớn**, hay mọi connection?
-- Lỗi xuất hiện **sau policy/certificate/MTU/deployment change** nào?
+- Did the app report **connect timeout**, **read timeout**, **connection refused**, **connection reset**, or **HTTP 504/gRPC deadline**?
+- Does it affect every request or only a **subset of clients/AZs/Pods**?
+- Is it reproducible in lab/staging?
+- Does it happen only on **reused idle connections**, **large payloads**, or every connection?
+- Did it begin **after a policy/certificate/MTU/deployment change**?
 
-### Bước 2 — Lập sơ đồ toàn bộ data path
+### Step 2 — Diagram the Full Data Path
 
 ```text
 Client process
@@ -1552,99 +1552,99 @@ For each hop record:
   logs and capture availability
 ```
 
-Đừng bắt gói ở backend rồi tưởng đang quan sát **TCP connection trực tiếp của end-user** nếu có L7 proxy tạo một upstream socket mới.
+Never capture at the backend assuming you are observing the **end-user's direct TCP connection** when an L7 proxy opens a fresh upstream socket.
 
-### Bước 3 — Xác minh chất lượng PCAP
+### Step 3 — Verify PCAP Fidelity
 
-- Capture có **đủ hai chiều** không?
-- Bắt được từ **SYN** hay giữa phiên?
-- **tcpdump capture drops** hoặc SPAN overflow?
-- Host offload/virtual NIC ảnh hưởng segmentation/checksum?
-- Timestamp và **time synchronization** giữa điểm bắt?
-- Có traffic **IPv6/UDP/QUIC** bị filter bỏ?
-- Có **NAT/Service DNAT** làm tuple không khớp?
-- Có **nhiều interfaces** và duplicated mirror frames?
-- Có thể dùng **endpoint TCP stack metrics** để cross-check?
+- Does the capture cover **both directions**?
+- Did it capture from **SYN** or mid-session?
+- Are there **tcpdump capture drops** or SPAN overflows?
+- Do host offloads/virtual NICs affect segmentation/checksums?
+- How are timestamps and **time synchronization** across points?
+- Did filters exclude **IPv6/UDP/QUIC** traffic?
+- Does **NAT/Service DNAT** shift tuples?
+- Are there **multiple interfaces** and duplicate mirror frames?
+- Can **endpoint TCP stack metrics** cross-check findings?
 
-### Bước 4 — Dựng timeline ở tầng TCP
+### Step 4 — Build a TCP-Layer Timeline
 
-Chọn đúng stream và ghi:
+Pick the right stream and record:
 
-1. **SYN/SYN-ACK/ACK** có hoàn tất?
-2. Segment nào chứa **data bytes**, sequence ranges và ACK nào xác nhận?
-3. Những **retransmissions** có cùng byte ranges và bao lâu sau bản đầu?
-4. Có **SACK, duplicate ACK, zero window, out-of-order**?
-5. RST/FIN xảy ra **trước hay sau request/deadline**?
-6. Có ICMP/network errors hoặc dấu hiệu **PMTUD**?
-7. Điểm khác biệt giữa **client và server captures** nằm ở đoạn nào?
+1. Did **SYN/SYN-ACK/ACK** complete?
+2. Which segments carry **data bytes**, sequence ranges, and confirming ACKs?
+3. Which **retransmissions** share identical byte ranges and how long after the first?
+4. Are there **SACK, duplicate ACKs, zero window, or out-of-order** markers?
+5. Did RST/FIN occur **before or after request/deadline**?
+6. Are there ICMP/network errors or **PMTUD** signals?
+7. Where do **client and server captures** diverge?
 
-### Bước 5 — Nhìn timer ở đúng tầng
+### Step 5 — Check Timers at the Right Layer
 
 - DNS: resolver query latency/failure?
-- Connect: SYN path và server listener?
-- TLS: ClientHello/ServerHello/alert và cert validation?
-- HTTP: request headers/body đã gửi, first byte chậm?
-- App: thread pool, queue, DB lock/dependency retry?
+- Connect: SYN path and server listener?
+- TLS: ClientHello/ServerHello/alerts and cert validation?
+- HTTP: headers/body sent, slow first byte?
+- App: thread pools, queues, DB locks/dependency retries?
 - Proxy: upstream timeout/idle/retry/circuit breaker?
-- NAT/LB: state expiry, keepalive, connection drain?
+- NAT/LB: state expiry, keepalives, connection draining?
 - TCP: RTO/loss recovery/receive-window?
 - RPC: deadline propagation/cancellation?
 
-Một **client read timeout** có thể không liên quan tới RTO; cần log cấu hình timeout và kết quả ứng dụng.
+A **client read timeout** may be unrelated to RTO; inspect timeout config logs and application outcomes.
 
-### Bước 6 — Ghép bằng chứng khác
+### Step 6 — Correlate Other Evidence
 
-| Câu hỏi | Nguồn nên kiểm tra |
+| Question | Sources to Inspect |
 | --- | --- |
-| Packet có đến server? | Server capture / NIC counters / CNI flow |
-| Packet bị firewall chặn? | NGFW/SG/NetworkPolicy verdict, drop counters |
-| RST do ai gửi? | Multi-point PCAP + proxy/device close logs |
-| HTTP upstream có quá chậm? | Proxy timings, APM traces, application logs |
-| TLS/mTLS có được chấp nhận? | TLS handshake logs, cert SAN/CA, mesh AuthZ |
-| NAT/lb idle đã hết? | NAT/LB state/idle config và connection logs |
-| TCP sender có retransmissions thật? | TCP_INFO, kernel counters, sender-side capture |
-| Có packet loss trên interface? | Interface error/discard/queue metrics |
-| DNS endpoint có thay đổi? | DNS queries/answers TTL, routing, address family |
-| Transaction đã commit? | Application/database audit và operation ID |
+| Did packets reach the server? | Server capture / NIC counters / CNI flows |
+| Did the firewall drop packets? | NGFW/SG/NetworkPolicy verdicts, drop counters |
+| Who sent the RST? | Multi-point PCAP + proxy/device close logs |
+| Was HTTP upstream too slow? | Proxy timings, APM traces, application logs |
+| Were TLS/mTLS accepted? | TLS handshake logs, cert SAN/CA, mesh AuthZ |
+| Did NAT/LB idle expire? | NAT/LB state/idle configs and connection logs |
+| Did TCP sender really retransmit? | TCP_INFO, kernel counters, sender-side capture |
+| Is there packet loss on an interface? | Interface error/discard/queue metrics |
+| Did DNS endpoint change? | DNS query/answer TTLs, routing, address family |
+| Did the transaction commit? | Application/database audit and operation IDs |
 
-### Bước 7 — Khoanh vùng, thay đổi có kiểm soát
+### Step 7 — Isolate and Apply Controlled Changes
 
-- Nếu **no listener**: sửa bind/port/readiness và service routing.
-- Nếu **firewall drop có bằng chứng**: sửa rule **nguồn–đích–cổng tối thiểu**, không any-any.
-- Nếu **receive window zero**: tìm resource/app backpressure.
-- Nếu **loss/MTU có bằng chứng**: điều tra interface/tunnel/PMTUD và thực hiện change có rollback.
-- Nếu **proxy idle mismatch**: điều chỉnh pool/keepalive hợp lý.
-- Nếu **server latency**: xử lý DB/CPU/queue, không chỉ tăng timeout.
-- Nếu **TLS policy**: sửa cert/trust, không tắt verification.
-- Nếu **PCAP thiếu**: cải thiện capture/telemetry, chưa khẳng định root cause.
+- If **no listener**: fix bind/port/readiness and service routing.
+- If **proven firewall drop**: adjust **minimal source–dest–port** rule, never any-any.
+- If **receive window zero**: resolve resource/app backpressure.
+- If **proven loss/MTU**: fix interface/tunnel/PMTUD under change control with rollback.
+- If **proxy idle mismatch**: align pool/keepalive settings sensibly.
+- If **server latency**: resolve DB/CPU/queues rather than merely bumping timeouts.
+- If **TLS policy**: fix certs/trust rather than disabling verification.
+- If **PCAP incomplete**: improve capture/telemetry before claiming root cause.
 
-### Bước 8 — Xác minh hồi phục và bảo vệ dữ liệu
+### Step 8 — Verify Recovery and Protect Data
 
-Sau thay đổi, chạy **positive và negative tests**; xác nhận SLO, lỗi ứng dụng, RST/retransmission counters và policy vẫn chặn các kết nối không được phép. Bảo vệ PCAP/stack traces chứa dữ liệu nhạy cảm, lưu **evidence/provenance** và ghi rõ mức chắc chắn của kết luận.
+After changes, run **positive and negative tests**; confirm SLOs, application errors, RST/retransmission counters, and that policies still deny unauthorized connections. Protect PCAPs/stack traces holding sensitive data, archive **evidence/provenance**, and state conclusion confidence.
 
-## 51. Mẫu báo cáo chẩn đoán có provenance
+## 51. Diagnostic Report Template with Provenance
 
-Một báo cáo hữu ích không viết “Wireshark báo TCP Retransmission nên đường truyền lỗi”. Nó tách **quan sát, giả thuyết, bằng chứng kiểm chứng và bước tiếp theo**.
+A useful report never says "Wireshark flagged TCP Retransmission so the link is broken." It separates **observations, hypotheses, corroborating evidence, and next steps**.
 
-### 51.1. Mẫu bảng kết luận
+### 51.1. Conclusion Table Template
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | **Incident ID** | INC-LAB-004 |
-| **Thời gian** | 2026-11-28 09:10–09:15 UTC |
-| **User-visible symptom** | API inventory timeout sau 1 s |
+| **Time** | 2026-11-28 09:10–09:15 UTC |
+| **User-visible symptom** | Inventory API timed out after 1 s |
 | **Flow** | orders-api → inventory-api TCP/8080 |
-| **Capture points** | Client Pod, server Pod (đồng bộ theo UTC) |
-| **Packet observation** | SYN/SYN-ACK/ACK thành công; request bytes ACKed; không thấy response payload trước deadline |
-| **RST** | RST từ client sau deadline; cần kiểm tra client close semantics |
-| **Retransmission** | Không có evidence loss trong phạm vi capture hiện có |
-| **Application evidence** | Server trace cho thấy DB query mất 1,3 s |
-| **Root cause confidence** | Cao cho DB latency; chưa chứng minh mọi requests đều bị cùng nguyên nhân |
-| **Immediate fix** | Tối ưu truy vấn/giảm queue; deadline và retries theo policy |
-| **Security invariant** | Không tắt mTLS/NetworkPolicy để chữa timeout |
-| **Validation** | p95 request latency cải thiện; allow/deny tests vẫn PASS |
+| **Capture points** | Client Pod, server Pod (UTC-synchronized) |
+| **Packet observation** | SYN/SYN-ACK/ACK succeeded; request bytes ACKed; no response payload before deadline |
+| **RST** | RST from client after deadline; check client close semantics |
+| **Retransmission** | No loss evidence within current capture scope |
+| **Application evidence** | Server trace shows DB query took 1.3 s |
+| **Root cause confidence** | High for DB latency; not proven all requests share identical cause |
+| **Immediate fix** | Optimize query/reduce queueing; tune deadlines and retries per policy |
+| **Security invariant** | Do not disable mTLS/NetworkPolicy to fix timeouts |
+| **Validation** | p95 request latency improved; allow/deny tests remain PASS |
 
-### 51.2. Mẫu JSON tự dựng
+### 51.2. Custom JSON Example
 
 ```json
 {
@@ -1690,184 +1690,184 @@ Một báo cáo hữu ích không viết “Wireshark báo TCP Retransmission n�
 }
 ```
 
-Đây là **schema báo cáo tự dựng**, không phải output chuẩn Wireshark, tshark, Envoy hoặc ứng dụng. **capture_loss_verified=false** nghĩa chưa được xác minh đầy đủ, **không** có nghĩa chắc chắn loss=0. Field **retransmission_confirmed=false** chỉ phản ánh bằng chứng của incident đang quan sát, không phải thống kê toàn bộ mạng.
+This is a **custom report schema**, not standard output from Wireshark, tshark, Envoy, or applications. **`capture_loss_verified=false`** means not fully verified, **not** proven zero loss. **`retransmission_confirmed=false`** reflects only the observed incident evidence, not network-wide statistics.
 
-### 51.3. Ngôn ngữ kết luận nên dùng
+### 51.3. Recommended Conclusion Language
 
-- **Xác nhận:** “Đã quan sát TCP RST ở điểm C lúc 09:10:02.”
-- **Khả năng cao:** “Lỗi read timeout có liên hệ với server trace chậm hơn client deadline.”
-- **Chưa xác định:** “Chưa chứng minh RST do server process hay proxy.”
-- **Bằng chứng cần thêm:** “Cần capture trước/sau firewall và upstream close-reason log.”
-- **Không phù hợp:** “Firewall chắc chắn phá kết nối vì Wireshark có màu đỏ.”
+- **Confirmed:** "Observed TCP RST at point C at 09:10:02."
+- **Likely:** "Read timeout correlates with server trace exceeding client deadline."
+- **Undetermined:** "Not yet proven whether RST originated from server process or proxy."
+- **Further evidence needed:** "Need pre/post-firewall captures and upstream close-reason logs."
+- **Inappropriate:** "Firewall definitely broke the connection because Wireshark showed red."
 
-## 52. Ma trận kiểm thử retransmission, reset và timeout
+## 52. Test Matrix for Retransmissions, Resets, and Timeouts
 
-Ma trận này dành cho **lab hoặc hệ thống được phép kiểm thử**, không phải hướng dẫn tạo lưu lượng gây mất dịch vụ vào hệ thống ngoài phạm vi. Các tình huống fault injection cần có **owner, change window, giới hạn tải, rollback và thông báo phù hợp**.
+This matrix is designed for **authorized labs or test environments**, never as instructions to generate disruptive traffic out of scope. Fault injection scenarios require **an owner, change window, load caps, rollback, and proper notice**.
 
-| ID | Tình huống quan sát/kiểm thử | Kết quả mong đợi |
+| ID | Observation / Test Scenario | Expected Outcome |
 | --- | --- | --- |
-| **T01** | TCP handshake bình thường | SYN/SYN-ACK/ACK đúng chiều |
-| **T02** | Port không có listener trong lab | RST/ACK hoặc kết quả đúng theo host/policy, không gọi là timeout nếu có RST |
-| **T03** | Firewall configured reject-with-reset trong lab | Client thấy RST; firewall log xác nhận nguồn |
-| **T04** | Firewall configured silent drop trong lab | SYN attempts/timeout theo timer, không tự gán no-listener |
-| **T05** | Server nhận SYN nhưng client không nhận SYN-ACK | Kiểm tra return path/multi-point captures |
-| **T06** | DNS resolution fail trước TCP | Không có SYN tới intended app; phân loại DNS |
-| **T07** | IPv4 timeout nhưng IPv6 hoạt động | Tách flows hai address families |
-| **T08** | Connect deadline ngắn hơn kernel retry window | App timeout không đồng nghĩa TCP hết retries |
-| **T09** | Gửi TCP data và nhận ACK bình thường | Không nhận nhầm ACK là HTTP success |
-| **T10** | Retransmit cùng byte range | Đọc seq/ack/len và evidence sender |
-| **T11** | Sender retransmit một phần segment | Nhận diện overlapping sequence bytes |
-| **T12** | ACK loss trên chiều về | Phân biệt data received với ACK missing |
-| **T13** | Packet reordering trong lab | Không gán mọi out-of-order là packet loss |
-| **T14** | SACK block báo đoạn đã nhận | Phân tích cumulative ACK và gap đúng |
-| **T15** | Duplicate ACK không có loss thật | Không tuyên bố fast retransmit chắc chắn |
-| **T16** | Spurious retransmission có evidence DSACK | Đánh dấu mức tin cậy phù hợp |
-| **T17** | RTO-based loss recovery theo sender metrics | Đối chiếu timer/pcap, không tính RTO tùy ý |
-| **T18** | RTT biến thiên không có packet loss | Không tạo cảnh báo loss chỉ vì RTT cao |
-| **T19** | Long TCP connection vượt active capture period | Không đếm flow records thành app requests |
-| **T20** | Application HTTP retry trên connection mới | Phân biệt TCP retransmit và request retry |
-| **T21** | POST app retry khi response bị mất | Kiểm tra idempotency/transaction state |
-| **T22** | FIN graceful close | Không gán reset/error |
-| **T23** | TCP half-close | Không kết luận connection đóng hai chiều |
-| **T24** | Server-side abort tạo RST | Correlate host/proxy close logs |
-| **T25** | Client hủy request và gửi RST | Phân biệt RST sau app deadline |
-| **T26** | RST source nhìn như server nhưng từ firewall | Localization bằng multi-point evidence |
-| **T27** | RST sau stale pooled socket reuse | Kiểm tra idle timers và connection recycling |
-| **T28** | NAT state silently expires | Timeout không bắt buộc có RST |
-| **T29** | Shared SNAT gateway mapping | Correlate original/translated tuple |
-| **T30** | Kubernetes Service DNAT | Map VIP/targetPort/backend đúng |
-| **T31** | Proxy có hai TCP legs | Không ghép nhầm seq numbers giữa legs |
-| **T32** | Upstream proxy logs reset reason | Không suy TCP RST nếu chỉ HTTP stream reset |
-| **T33** | Read timeout khi request đã được ACK | Phân biệt backend stall với TCP loss |
-| **T34** | TCP ZeroWindow | Phân tích receiver flow control |
-| **T35** | ZeroWindowProbe và Window Update | Không hiểu thành packet retransmission data |
-| **T36** | TLS ClientHello không được hồi đáp | Xem TLS logs và return path |
-| **T37** | TLS certificate validation failure | Không tắt TLS verification, phân biệt alert/RST |
-| **T38** | mTLS client identity bị từ chối | Không cố retry/fallback plaintext |
-| **T39** | HTTP 504 do proxy timeout | Không kết luận network packet loss |
-| **T40** | gRPC DEADLINE_EXCEEDED | Không gọi là TCP reset |
-| **T41** | HTTP/2 RST_STREAM | Phân biệt stream-level với TCP RST |
-| **T42** | HTTP/2 GOAWAY trong draining | Không gán thành TCP loss |
-| **T43** | QUIC UDP/443 packet loss recovery | Không dùng TCP retransmission filters |
-| **T44** | HTTP/3 QUIC PTO | Không gọi là TCP RTO |
-| **T45** | MTU tunnel nhỏ hơn host MTU | Phân biệt small success/large timeout |
-| **T46** | ICMP Packet Too Big được phép | Xem PMTUD thực thi đúng |
-| **T47** | ICMP PTB blocked trong lab | Phát hiện black-hole symptom, không chẩn đoán nhầm DB |
-| **T48** | Asymmetric routing | Không suy packet loss từ capture một chiều |
-| **T49** | ECMP reordering | Tách out-of-order và true loss |
-| **T50** | Capture bắt giữa TCP session | Nhận diện missing handshake/sequence history |
-| **T51** | SPAN duplicate packet | Không đếm như retransmission thật |
-| **T52** | SPAN/pcap capture drops | Có quality warning trước kết luận |
-| **T53** | TSO/GSO large segment ở host capture | Không áp MSS/wire-size assumptions sai |
-| **T54** | GRO/LRO receive coalescing | Không coi mỗi buffer là wire packet |
-| **T55** | Checksum offload hiển thị checksum “bad” | Không kết luận corruption trên dây |
-| **T56** | PCAP dual-interface có interface IDs | Giữ provenance và direction |
-| **T57** | TCP streams dùng lại port sau khi đóng | Không ghép nhầm connection khác thời điểm |
-| **T58** | TCP relative seq numbers bật/tắt | Giải thích số seq đúng |
-| **T59** | TCP timestamps/clock skew giữa hai captures | Không suy one-way latency sai |
-| **T60** | tshark display filter RST | Chỉ chọn packets mang TCP RST |
-| **T61** | Wireshark TCP analysis disabled/partial capture | Không coi vắng label là vắng retransmissions |
-| **T62** | App timeout log và PCAP cùng request ID | Correlate tầng timing và byte ranges |
-| **T63** | NetworkPolicy deny sau service mesh | CNI verdict và RST/timeout được phân biệt |
-| **T64** | Server CPU/thread pool quá tải | TCP vẫn healthy nhưng app deadline hết |
-| **T65** | L7 proxy retries upstream | Không nhầm thành TCP retransmit của client leg |
-| **T66** | Load balancer draining trong rollout | Phân biệt FIN/RST và migration/timeout |
-| **T67** | PCAP bị lộ token/cookie trong lab | Redaction và access control hoạt động |
-| **T68** | Triage nhiều nguồn có sự khác biệt | Báo provenance/uncertainty, không tự kết luận |
-| **T69** | Incident fix cùng negative firewall regression | Luồng hợp lệ phục hồi, đường không phép vẫn bị chặn |
-| **T70** | Chỉ có một RST packet không có context | Báo **insufficient evidence** thay vì chắc chắn root cause |
+| **T01** | Normal TCP handshake | SYN/SYN-ACK/ACK in proper directions |
+| **T02** | Port with no listener in lab | RST/ACK or policy-appropriate response; do not call timeout if RST received |
+| **T03** | Firewall configured reject-with-reset in lab | Client sees RST; firewall log confirms origin |
+| **T04** | Firewall configured silent drop in lab | SYN attempts/timeout per timer; do not assume no-listener |
+| **T05** | Server receives SYN, client misses SYN-ACK | Check return path/multi-point captures |
+| **T06** | DNS resolution fails before TCP | No SYN sent to intended app; classify DNS |
+| **T07** | IPv4 times out while IPv6 works | Separate flows across address families |
+| **T08** | Connect deadline shorter than kernel retry window | App timeout does not mean TCP exhausted retries |
+| **T09** | Send TCP data and receive normal ACK | Do not mistake ACK for HTTP success |
+| **T10** | Retransmit identical byte range | Read seq/ack/len and sender evidence |
+| **T11** | Sender retransmits partial segment | Identify overlapping sequence bytes |
+| **T12** | ACK loss on reverse path | Separate data receipt from missing ACK |
+| **T13** | Packet reordering in lab | Do not label every out-of-order as packet loss |
+| **T14** | SACK block reports received range | Analyze cumulative ACK and gap accurately |
+| **T15** | Duplicate ACK without real loss | Do not claim definite fast retransmit |
+| **T16** | Spurious retransmission with DSACK evidence | Record appropriate confidence level |
+| **T17** | RTO-based loss recovery per sender metrics | Correlate timer/pcap; do not estimate RTO arbitrarily |
+| **T18** | RTT variation without packet loss | Do not raise loss alerts solely for high RTT |
+| **T19** | Long TCP connection spans past capture window | Do not count flow records as app requests |
+| **T20** | Application HTTP retry on new connection | Separate TCP retransmit from request retry |
+| **T21** | POST app retry when response lost | Verify idempotency/transaction state |
+| **T22** | FIN graceful close | Do not label as reset/error |
+| **T23** | TCP half-close | Do not assume bidirectional close |
+| **T24** | Server-side abort triggers RST | Correlate host/proxy close logs |
+| **T25** | Client cancels request and sends RST | Identify RST after app deadline |
+| **T26** | RST source looks like server yet came from firewall | Localize via multi-point evidence |
+| **T27** | RST after stale pooled socket reuse | Check idle timers and connection recycling |
+| **T28** | NAT state silently expires | Timeout need not generate RST |
+| **T29** | Shared SNAT gateway mapping | Correlate original/translated tuples |
+| **T30** | Kubernetes Service DNAT | Map VIP/targetPort/backend properly |
+| **T31** | Proxy has two TCP legs | Never equate seq numbers across legs |
+| **T32** | Upstream proxy logs reset reason | Do not assume TCP RST if only HTTP stream reset |
+| **T33** | Read timeout after request ACKed | Separate backend stall from TCP loss |
+| **T34** | TCP ZeroWindow | Analyze receiver flow control |
+| **T35** | ZeroWindowProbe and Window Update | Do not confuse with data packet retransmission |
+| **T36** | Unanswered TLS ClientHello | Check TLS logs and return path |
+| **T37** | TLS certificate validation failure | Keep TLS verification enabled; separate alert/RST |
+| **T38** | mTLS client identity rejected | Do not retry/fallback to plaintext |
+| **T39** | HTTP 504 from proxy timeout | Do not conclude network packet loss |
+| **T40** | gRPC DEADLINE_EXCEEDED | Do not call it a TCP reset |
+| **T41** | HTTP/2 RST_STREAM | Distinguish stream-level from TCP RST |
+| **T42** | HTTP/2 GOAWAY during draining | Do not mislabel as TCP loss |
+| **T43** | QUIC UDP/443 packet loss recovery | Do not apply TCP retransmission filters |
+| **T44** | HTTP/3 QUIC PTO | Do not call it TCP RTO |
+| **T45** | Tunnel MTU smaller than host MTU | Recognize small success / large timeout |
+| **T46** | ICMP Packet Too Big permitted | Observe proper PMTUD execution |
+| **T47** | ICMP PTB blocked in lab | Spot black-hole symptom; do not misdiagnose DB |
+| **T48** | Asymmetric routing | Do not infer packet loss from one-way capture |
+| **T49** | ECMP reordering | Separate out-of-order from true loss |
+| **T50** | Mid-session TCP capture | Recognize missing handshake/sequence history |
+| **T51** | SPAN duplicate packet | Do not count as real retransmission |
+| **T52** | SPAN/pcap capture drops | Include quality warning before concluding |
+| **T53** | TSO/GSO large segments in host capture | Avoid false MSS/wire-size assumptions |
+| **T54** | GRO/LRO receive coalescing | Do not treat each buffer as a wire packet |
+| **T55** | Checksum offload shows "bad" checksum | Do not conclude wire corruption |
+| **T56** | Dual-interface PCAP with interface IDs | Preserve provenance and direction |
+| **T57** | TCP streams reuse ports after closing | Do not merge connections from different times |
+| **T58** | TCP relative seq numbers toggled | Interpret sequence numbers accurately |
+| **T59** | TCP timestamps/clock skew across two captures | Avoid computing wrong one-way latency |
+| **T60** | tshark display filter for RST | Selects only packets with TCP RST |
+| **T61** | Wireshark TCP analysis disabled/partial capture | Do not treat absent labels as zero retransmissions |
+| **T62** | App timeout log and PCAP share request ID | Correlate timing layers and byte ranges |
+| **T63** | NetworkPolicy deny behind service mesh | Separate CNI verdict from RST/timeout |
+| **T64** | Server CPU/thread pool saturated | TCP remains healthy while app deadline expires |
+| **T65** | L7 proxy retries upstream | Do not confuse with client-leg TCP retransmit |
+| **T66** | Load balancer draining during rollout | Separate FIN/RST from migration/timeout |
+| **T67** | PCAP exposes tokens/cookies in lab | Redaction and access control work properly |
+| **T68** | Multi-source triage shows discrepancies | Report provenance/uncertainty rather than guessing |
+| **T69** | Incident fix plus negative firewall regression | Valid flow recovers; unauthorized path stays blocked |
+| **T70** | Single RST packet with zero context | Report **insufficient evidence** instead of claiming root cause |
 
-### 52.1. Test dương và test âm khác nhau thế nào?
+### 52.1. How Positive and Negative Tests Differ
 
-- **Positive test:** một kết nối hợp lệ, đúng TLS/service identity, đi qua firewall/mesh được cho phép và hoạt động; capture/log có đủ bằng chứng.
-- **Negative test:** endpoint/port không được phép bị từ chối đúng policy; hiểu rõ đó là **RST reject, ICMP reject hay silent drop**, không khẳng định tất cả kiểu deny sẽ giống nhau.
-- **Failure simulation:** chỉ tạo trong lab theo quyền, ghi rõ start/stop, tải thấp, rollback, không gây outage cho bên thứ ba.
-- **Capture quality test:** cố tình dùng partial capture/offload setup ở lab để xác nhận bộ phân tích biết báo thiếu bằng chứng.
+- **Positive test:** an authorized connection with valid TLS/service identity traverses permitted firewalls/meshes and succeeds; captures/logs contain complete evidence.
+- **Negative test:** an unauthorized endpoint/port is denied per policy; verify whether it is **RST reject, ICMP reject, or silent drop** rather than assuming all denies behave identically.
+- **Failure simulation:** run only in authorized labs with clear start/stop, low load, rollback, and zero third-party impact.
+- **Capture quality test:** intentionally test partial capture/offload setups in the lab to verify analysts flag insufficient evidence.
 
-## 53. Những hiểu lầm phổ biến
+## 53. Common Misconceptions
 
-| Hiểu lầm | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why It Is Wrong | Correct Understanding |
 | --- | --- | --- |
-| “Retransmission nghĩa packet chắc bị mất trên dây” | ACK loss/capture artifacts/reordering có thể giống | Multi-point evidence |
-| “TCP retransmission là ứng dụng retry HTTP” | TCP lặp byte ranges, app retry tạo thao tác logic mới | Tách transport và app |
-| “Một dòng Wireshark đỏ là lỗi bảo mật” | Coloring/expert heuristics | Xem flags/seq/context |
-| “Fast retransmission luôn xảy ra sau đúng 3 dup ACK” | Modern SACK/RACK/TLP recovery | Sender implementation context |
-| “Duplicate ACK chứng minh mất packet” | Reordering/duplication cũng gây | SACK/receiver evidence |
-| “Previous segment not captured nghĩa network loss” | Có thể capture thiếu | Capture drops/points |
-| “Spurious retransmission luôn là bug TCP” | ACK ambiguity/reordering và timer | DSACK/stack evidence |
-| “Sequence number là số packet” | TCP đánh số byte | Byte ranges và ACK |
-| “ACK nghĩa server application đã xử lý request” | TCP ACK chỉ xác nhận receive buffer | Application trace |
-| “RST nghĩa server app crash” | Firewall, proxy, client, kernel đều có thể tạo | Localization/logs |
-| “Source IP của RST chứng minh ai tạo” | Middlebox có thể sinh reset theo tuple | Multi-point captures |
-| “RST luôn là tấn công” | Có reset hợp lệ/port refused | Context và policy |
-| “FIN cũng là RST” | FIN graceful close, RST reset | TCP flags đúng |
-| “Không thấy RST nghĩa không có lỗi” | Timeout, stream resets, drops | App/proxy/TCP evidence |
-| “Timeout là packet flag” | Là quyết định timer | Client/proxy/OS logs |
-| “Read timeout chứng minh packet loss” | Backend/DB có thể chậm | Trace/ACK/timings |
-| “Connect timeout chứng minh firewall chặn” | Routing, reverse path, listener, capture gaps | Device verdict |
-| “TCP RTO luôn là HTTP request timeout” | Kernel và app timers riêng | Compare deadlines |
-| “TLS alert là TCP reset” | Khác giao thức/lớp | TLS vs TCP evidence |
-| “TLS handshake success chứng minh app AuthZ” | TLS xác thực kênh, chưa cấp quyền dữ liệu | App/mesh AuthZ |
-| “443 luôn là HTTPS TCP” | Có QUIC UDP/443 và traffic khác | Protocol identification |
-| “HTTP/2 RST_STREAM là TCP RST” | Reset một stream, socket có thể còn | HTTP/2 telemetry |
-| “gRPC DEADLINE_EXCEEDED là TCP timeout” | Là RPC deadline | Stream/app logs |
-| “QUIC retransmission giống TCP retransmission” | QUIC packet number và frame recovery khác | QUIC metrics |
-| “ZeroWindow nghĩa network packet loss” | Receiver flow control | rwnd/app consumption |
-| “Increase timeout luôn giải quyết lỗi” | Có thể che bottleneck/giữ tài nguyên | SLO, root cause |
-| “Idle timer ở client luôn bằng NAT timer” | Thiết bị khác nhau | Document path |
-| “Có RST sau deadline nên RST là root cause” | Có thể do client hủy vì server chậm | Causal timeline |
-| “PCAP host là đúng packets trên dây” | Offload làm representation khác | Capture hook |
-| “Checksum bad trong PCAP là NIC lỗi” | Checksum offload thường tạo false warning | Wire verification |
-| “Một PCAP luôn thấy cả hai chiều” | Asymmetry/filters | Observation point |
-| “Packet loss qua VPN chắc do VPN encryption” | Có MTU, route, congestion, host CNI | Multi-layer diagnosis |
-| “MTU không liên quan khi handshake OK” | Payload lớn có thể fail | PMTUD/MSS evidence |
-| “Firewall ACCEPT là app success” | Policy tầng mạng khác app | HTTP trace |
-| “Mở all ports sửa được timeout” | Nới attack surface, chưa sửa root cause | Least-privilege changes |
-| “Không cần bảo vệ PCAP vì HTTPS mã hóa” | Headers, DNS, TLS metadata và một số plaintext nhạy cảm | Privacy/RBAC/retention |
+| "Retransmission means packet definitely dropped on the wire" | ACK loss/capture artifacts/reordering look similar | Multi-point evidence |
+| "TCP retransmission equals HTTP retry" | TCP resends byte ranges; app retry creates a new logical operation | Separate transport and app |
+| "A red Wireshark line is a security breach" | Coloring/expert heuristics | Inspect flags/seq/context |
+| "Fast retransmission always triggers after exactly 3 dup ACKs" | Modern SACK/RACK/TLP recovery | Sender implementation context |
+| "Duplicate ACK proves packet loss" | Reordering/duplication also triggers it | SACK/receiver evidence |
+| "Previous segment not captured means network loss" | Can be capture loss | Capture drops/points |
+| "Spurious retransmission is always a TCP bug" | ACK ambiguity/reordering and timers | DSACK/stack evidence |
+| "Sequence number counts packets" | TCP numbers bytes | Byte ranges and ACK |
+| "ACK means server application processed the request" | TCP ACK only confirms the receive buffer | Application trace |
+| "RST means server app crashed" | Firewalls, proxies, clients, and kernels all generate RST | Localization/logs |
+| "RST source IP proves who generated it" | Middleboxes can spoof tuple addresses | Multi-point captures |
+| "RST is always an attack" | Valid resets/port refused exist | Context and policy |
+| "FIN is the same as RST" | FIN is graceful close; RST is reset | Exact TCP flags |
+| "No RST means no error" | Timeouts, stream resets, silent drops | App/proxy/TCP evidence |
+| "Timeout is a packet flag" | It is a timer decision | Client/proxy/OS logs |
+| "Read timeout proves packet loss" | Backend/DB may be slow | Traces/ACK/timings |
+| "Connect timeout proves firewall block" | Routing, reverse path, listener, capture gaps | Device verdict |
+| "TCP RTO always equals HTTP request timeout" | Kernel and app timers are separate | Compare deadlines |
+| "TLS alert is a TCP reset" | Different protocols/layers | TLS vs. TCP evidence |
+| "TLS handshake success proves app AuthZ" | TLS secures channel, doesn't grant data permissions | App/mesh AuthZ |
+| "443 is always HTTPS over TCP" | QUIC uses UDP/443 and other traffic exists | Protocol identification |
+| "HTTP/2 RST_STREAM is TCP RST" | Resets one stream; socket may survive | HTTP/2 telemetry |
+| "gRPC DEADLINE_EXCEEDED is a TCP timeout" | It is an RPC deadline | Stream/app logs |
+| "QUIC retransmission works like TCP retransmission" | QUIC packet numbers and frame recovery differ | QUIC metrics |
+| "ZeroWindow means network packet loss" | Receiver flow control | rwnd/app consumption |
+| "Raising timeouts always fixes the fault" | Can mask bottlenecks/hold resources | SLOs, root cause |
+| "Client idle timer always matches NAT timer" | Different devices | Document path |
+| "Seeing RST after deadline means RST was root cause" | May be client aborting because server was slow | Causal timeline |
+| "Host PCAP shows exact wire packets" | Offloads alter representation | Capture hook |
+| "Bad checksum in PCAP means broken NIC" | Checksum offload creates false warnings | Wire verification |
+| "One PCAP always sees both directions" | Asymmetry/filters | Observation point |
+| "Packet loss over VPN is caused by VPN encryption" | MTU, routing, congestion, host CNI exist | Multi-layer diagnosis |
+| "MTU doesn't matter when handshake works" | Large payloads can fail | PMTUD/MSS evidence |
+| "Firewall ACCEPT equals app success" | Network policy differs from app | HTTP trace |
+| "Opening all ports fixes timeouts" | Expands attack surface without fixing root cause | Least-privilege changes |
+| "No need to protect PCAP because HTTPS is encrypted" | Headers, DNS, TLS metadata, and plaintext remain sensitive | Privacy/RBAC/retention |
 
-## 54. Checklist phân tích packet capture an toàn
+## 54. Safe Packet Capture Analysis Checklist
 
-- [ ] Có **quyền truy cập và phạm vi capture** được phê duyệt.
-- [ ] Biết request ID, source/destination hostname, IP, port và giao thức.
-- [ ] Phân loại application error: **connect, read, idle, TLS, deadline, connection refused hay reset**.
-- [ ] Vẽ data path client→VPN/firewall→NAT→LB/proxy→server/Pod.
-- [ ] Biết TLS termination và mỗi proxy tạo **TCP leg** nào.
-- [ ] Xác định observation points/capture hooks và NAT translated tuples.
-- [ ] Capture có timestamps, interface ID/direction và đủ hai chiều.
-- [ ] Bắt từ handshake khi có thể; không suy thiếu SYN là lỗi nếu capture giữa phiên.
-- [ ] Có thông tin packet drops, snaplen, mirror setup và offload config.
-- [ ] Không gộp duplicate SPAN frames thành retransmission thật.
-- [ ] Đọc **TCP seq/ack/len** và phân biệt bytes với packets.
-- [ ] Xem cumulative ACK, SACK, DSACK và duplicate ACK với context.
-- [ ] Phân biệt **retransmission**, **fast recovery**, **out-of-order** và **spurious retransmission**.
-- [ ] Không khẳng định packet loss thật chỉ từ Wireshark heuristic.
-- [ ] Xác định RST/FIN direction, time, sequence, connection state.
-- [ ] So RST trước handshake, trong session và sau client deadline.
-- [ ] Không quy RST cho server app nếu thiếu capture/device log xác minh.
-- [ ] Kiểm tra SYN retries và response ở cả client/server trước khi gọi connect timeout do firewall.
-- [ ] Phân biệt TCP RTO với HTTP/gRPC request deadline.
-- [ ] Kiểm tra DNS, TLS handshake, app queue/DB latency và proxy timeout.
-- [ ] Xem **ZeroWindow/Window Full** và receiver-side flow control.
-- [ ] Kiểm tra **path MTU/PMTUD, ICMP PTB và VPN tunnel overhead** khi chỉ request lớn lỗi.
-- [ ] Kiểm tra asymmetric routing và return path/ECMP.
-- [ ] Xem NAT state, idle timeout, connection pooling và port reuse.
-- [ ] Phân biệt HTTP/2 **RST_STREAM**, TLS alert, QUIC PTO với TCP RST/RTO.
-- [ ] Dùng Wireshark/tshark filters đúng loại; không nhầm BPF capture filters.
-- [ ] Nếu application retry, kiểm tra logical operation và idempotency.
-- [ ] Gắn logs từ firewall/IPS, CNI, mesh, LB, application, IAM/trace.
-- [ ] Khi thiếu evidence, ghi **chưa xác định** và đề nghị capture bổ sung ở đúng điểm.
-- [ ] Dùng thresholds/baselines và SLO, không coi mọi retransmission là sự cố.
-- [ ] Không sửa production firewall/TLS/MTU hoặc tắt kiểm soát bảo mật tùy tiện.
-- [ ] Có positive/negative regression tests sau thay đổi.
-- [ ] Không dùng fault injection/scan/packet crafting lên thiết bị ngoài quyền.
-- [ ] PCAP/logs được bảo vệ bằng access control, retention, mã hóa và redaction khi cần.
-- [ ] Báo cáo có time, 5-tuple, capture point, frame refs, provenance và confidence.
-- [ ] Có owner, incident/change ID, rollback và hậu kiểm.
+- [ ] Have approved **access authorization and capture scope**.
+- [ ] Know request ID, source/destination hostname, IP, port, and protocol.
+- [ ] Classified app error: **connect, read, idle, TLS, deadline, connection refused, or reset**.
+- [ ] Mapped data path client→VPN/firewall→NAT→LB/proxy→server/Pod.
+- [ ] Identified TLS termination points and which **TCP legs** each proxy creates.
+- [ ] Identified observation points/capture hooks and NAT translated tuples.
+- [ ] Captures have timestamps, interface IDs/directions, and bidirectional coverage.
+- [ ] Captured from handshake when possible; did not treat missing SYN as an error on mid-session captures.
+- [ ] Recorded packet drops, snaplen, mirror setup, and offload config.
+- [ ] Did not count duplicate SPAN frames as real retransmissions.
+- [ ] Read **TCP seq/ack/len** and distinguished bytes from packets.
+- [ ] Evaluated cumulative ACK, SACK, DSACK, and duplicate ACK in context.
+- [ ] Distinguished **retransmission**, **fast recovery**, **out-of-order**, and **spurious retransmission**.
+- [ ] Avoided declaring real packet loss solely from Wireshark heuristics.
+- [ ] Identified RST/FIN direction, time, sequence, and connection state.
+- [ ] Separated pre-handshake, mid-session, and post-deadline RSTs.
+- [ ] Avoided blaming the server app for RST without corroborating captures/device logs.
+- [ ] Checked SYN retries and responses on both client/server before calling connect timeouts a firewall block.
+- [ ] Distinguished TCP RTO from HTTP/gRPC request deadlines.
+- [ ] Checked DNS, TLS handshake, app queue/DB latency, and proxy timeouts.
+- [ ] Checked **ZeroWindow/Window Full** and receiver-side flow control.
+- [ ] Checked **path MTU/PMTUD, ICMP PTB, and VPN tunnel overhead** when only large requests fail.
+- [ ] Checked asymmetric routing and return path/ECMP.
+- [ ] Checked NAT state, idle timeouts, connection pooling, and port reuse.
+- [ ] Distinguished HTTP/2 **RST_STREAM**, TLS alerts, and QUIC PTO from TCP RST/RTO.
+- [ ] Used matching Wireshark/tshark filters without confusing them with BPF capture filters.
+- [ ] For application retries, verified logical operations and idempotency.
+- [ ] Correlated logs from firewall/IPS, CNI, mesh, LB, application, and IAM/traces.
+- [ ] When evidence was missing, stated **undetermined** and proposed targeted follow-up capture.
+- [ ] Applied thresholds/baselines and SLOs rather than treating every retransmission as an incident.
+- [ ] Avoided arbitrary production firewall/TLS/MTU edits or disabling security controls.
+- [ ] Ran positive/negative regression tests after changes.
+- [ ] Avoided fault injection/scanning/packet crafting on unauthorized systems.
+- [ ] Protected PCAPs/logs with access control, retention, encryption, and redaction where needed.
+- [ ] Report includes timestamps, 5-tuple, capture point, frame refs, provenance, and confidence.
+- [ ] Documented owner, incident/change ID, rollback, and post-check.
 
-## 55. Tổng kết
+## 55. Summary
 
-**Retransmission, reset và timeout** là ba hiện tượng khác nhau: **TCP retransmission** liên quan tới việc gửi lại byte ranges và loss recovery; **TCP RST** là tín hiệu đặt lại/từ chối một connection theo TCP state; **timeout** là quyết định hết thời gian chờ ở TCP, TLS, proxy hoặc ứng dụng và có thể **không tạo packet mang dấu hiệu riêng**. Một request thất bại có thể trải qua cả retransmissions, sau đó application deadline hết, rồi một phía gửi RST. Vì vậy cần **xây dựng timeline theo lớp và theo thứ tự nhân quả**.
+**Retransmission, reset, and timeout** are three distinct phenomena: **TCP retransmission** involves resending byte ranges for loss recovery; **TCP RST** is a signal resetting/rejecting a connection per TCP state; and a **timeout** is a timer expiration in TCP, TLS, a proxy, or an application that may **produce no dedicated packet**. A single failed request can exhibit retransmissions, hit an application deadline, and end with an RST. Therefore, build a **layered causal timeline**.
 
-Phân tích PCAP đáng tin dựa vào **5-tuple, seq/ack, TCP length, SYN/ACK/FIN/RST, SACK/duplicate ACK, receive window, thời gian và điểm bắt gói**, đồng thời tính tới **capture loss, offloading, NAT, proxy, VPN, MTU, asymmetric routing, TCP stream vs HTTP/2 stream, HTTP/3/QUIC**. **Nhãn Expert Information của Wireshark là gợi ý**, không phải quyết định cuối cùng về nguồn mất packet hoặc bên gửi reset. Chỉ ghép **multi-point captures, endpoint TCP metrics, firewall/mesh/proxy logs và application traces** mới giúp xác định nguyên nhân đủ cơ sở.
+Reliable PCAP analysis rests on **5-tuple, seq/ack, TCP length, SYN/ACK/FIN/RST, SACK/duplicate ACK, receive window, timing, and capture point**, while accounting for **capture loss, offloads, NAT, proxies, VPNs, MTU, asymmetric routing, TCP streams vs. HTTP/2 streams, and HTTP/3/QUIC**. **Wireshark Expert Information labels are hints**, not final verdicts on where packets dropped or who sent a reset. Only combining **multi-point captures, endpoint TCP metrics, firewall/mesh/proxy logs, and application traces** establishes root cause cleanly.
 
-Trong mô-đun **SECURITY_NETWORK_SECURITY**, người học đạt mục tiêu khi có thể **phân loại chính xác transport symptom và application error, chọn bằng chứng bổ sung đúng nơi, đề xuất sửa đổi hẹp không phá mTLS/firewall/NetworkPolicy, giữ an toàn dữ liệu trong PCAP và xác minh kết quả bằng kiểm thử hợp lệ**. Tiêu chí thành công không phải tìm được nhiều dòng đỏ, mà là **biết điều gì thực sự đã xảy ra, điều gì vẫn chưa thể kết luận và tại sao cách khắc phục phù hợp với mạng an toàn**.
+In the **SECURITY_NETWORK_SECURITY** module, learners achieve mastery when they can **accurately separate transport symptoms from application errors, gather missing evidence at the right place, propose narrow fixes preserving mTLS/firewalls/NetworkPolicy, safeguard PCAP data, and verify outcomes with valid tests**. Success is not finding the most red rows—it is **knowing what actually occurred, what remains unproven, and why the fix fits a secure network**.

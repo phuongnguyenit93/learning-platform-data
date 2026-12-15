@@ -1,295 +1,295 @@
-# Vai trò của IP address trong mạng TCP/IP và bảo mật mạng
+# Role of IP Addresses in TCP/IP Networks and Network Security
 
-> **Chương:** TCP IP  
-> **Bài học:** Vai trò của IP address (địa chỉ IP)  
-> **Bối cảnh:** Nắm cách địa chỉ IP giúp thiết bị và dịch vụ liên lạc qua nhiều mạng; dùng hiểu biết này để phân đoạn, xây dựng chính sách firewall/VPN, phân tích lưu lượng, phát hiện xâm nhập và thiết kế hạ tầng mạng an toàn.
+> **Chapter:** TCP IP  
+> **Lesson:** Role of IP addresses  
+> **Context:** Understand how IP addresses enable devices and services to communicate across multiple networks; apply this understanding to network segmentation, firewall/VPN policy design, traffic analysis, intrusion detection, and secure network infrastructure design.
 
-## 1. Địa chỉ IP giải quyết vấn đề gì?
+## 1. What Problem Does an IP Address Solve?
 
-Giả sử máy tính nhân viên cần mở ứng dụng đặt hàng ở một máy chủ thuộc mạng khác. Máy tính biết phải gửi dữ liệu đi đâu bằng cách nào? Khi gói tin đi qua nhiều router, mỗi router dựa vào thông tin nào để chuyển tiếp? Nếu đội bảo mật muốn ngăn máy nhân viên truy cập trực tiếp cơ sở dữ liệu, họ sẽ mô tả đích cần chặn ra sao?
+Suppose an employee's computer needs to open an ordering application hosted on a server in a different network. How does the computer know where to send the data? As packets traverse multiple routers, what information does each router rely on to forward them? If the security team wants to prevent employee workstations from directly accessing the database, how do they describe the target to block?
 
-**Địa chỉ IP (Internet Protocol address)** là địa chỉ logic được gán cho giao diện mạng, giúp **xác định điểm nguồn và điểm đích của gói tin IP** và cho phép hệ thống định tuyến chuyển các gói tin giữa các mạng. Hai phiên bản phổ biến là **IPv4** (32 bit) và **IPv6** (128 bit).
+An **IP address (Internet Protocol address)** is a logical address assigned to a network interface that **identifies the source and destination of an IP packet** and enables the routing system to forward packets across networks. The two common versions are **IPv4** (32-bit) and **IPv6** (128-bit).
 
-Địa chỉ IP có hai vai trò liên hệ mật thiết:
+An IP address serves two closely related roles:
 
-1. **Định vị ở cấp mạng:** Cho biết địa chỉ thuộc phạm vi mạng nào để router chọn tuyến chuyển tiếp thích hợp.
-2. **Xác định đầu cuối ở cấp IP:** Cho biết gói tin được gửi từ địa chỉ nào và hướng tới địa chỉ nào, để máy đích và các điểm kiểm soát mạng xử lý.
+1. **Network-level localization:** Indicates which network range the address belongs to so routers can select an appropriate forwarding path.
+2. **IP-level endpoint identification:** Identifies which address sent the packet and which address it is destined for, so the target host and network control points can process it.
 
-Địa chỉ IP **không phải danh tính bất biến của người dùng hay thiết bị**. Một thiết bị có thể có nhiều địa chỉ IP; nhiều người dùng có thể đi ra Internet qua cùng một IP công cộng; IP có thể thay đổi khi DHCP cấp lại, thiết bị chuyển mạng, workload được tạo lại hoặc người dùng kết nối qua VPN. Địa chỉ nguồn trong gói tin cũng có thể bị giả mạo trong một số tình huống.
+An IP address **is not an immutable identity of a user or device**. A single device may have multiple IP addresses; many users may access the Internet through the same public IP; an IP can change when DHCP renews or reassigns a lease, a device switches networks, a workload is recreated, or a user connects over a VPN. The source address in a packet can also be spoofed in certain scenarios.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chức năng IP trong bộ giao thức TCP/IP và phân biệt địa chỉ IP với địa chỉ MAC, cổng TCP/UDP, tên miền và danh tính người dùng.
-- Đọc địa chỉ IPv4/IPv6, hiểu phần tiền tố mạng (*prefix*), subnet và vai trò của default gateway.
-- Mô tả đường đi của gói tin qua router, sự ảnh hưởng của NAT và các thông tin nhìn thấy trong log mạng.
-- Xác định vì sao địa chỉ IP quan trọng với firewall, phân đoạn, VPN, DNS, giám sát và phân tích lưu lượng.
-- Nhận diện các giới hạn của kiểm soát chỉ dựa vào IP, cũng như các rủi ro giả mạo, định tuyến sai và bỏ sót IPv6.
+- Explain the function of IP in the TCP/IP protocol suite and distinguish an IP address from a MAC address, TCP/UDP port, domain name, and user identity.
+- Read IPv4/IPv6 addresses and understand network prefixes (*prefix*), subnets, and the role of a default gateway.
+- Describe the packet path through routers, the effects of NAT, and what information appears in network logs.
+- Identify why IP addresses matter for firewalls, segmentation, VPNs, DNS, monitoring, and traffic analysis.
+- Recognize the limitations of IP-only controls, as well as the risks of spoofing, misrouting, and overlooking IPv6.
 
-## 2. IP nằm ở đâu trong mô hình TCP/IP?
+## 2. Where Does IP Fit in the TCP/IP Model?
 
-Trong mô hình TCP/IP, **IP hoạt động ở tầng Internet** (thường tương ứng tầng mạng, lớp 3 của OSI). IP vận chuyển *datagram* giữa các địa chỉ mạng trên nhiều liên kết. Tầng này không tự bảo đảm gói tin sẽ đến đích, đến đúng thứ tự hay không bị lặp. TCP, nếu được sử dụng, bổ sung các cơ chế điều khiển truyền tin ở tầng vận chuyển; UDP cung cấp một hình thức truyền datagram đơn giản hơn.
+In the TCP/IP model, **IP operates at the Internet layer** (roughly corresponding to Layer 3, the Network layer, of the OSI model). IP transports *datagrams* between network addresses across multiple links. This layer does not itself guarantee that packets will arrive, arrive in order, or not be duplicated. TCP, when used, adds transmission control mechanisms at the transport layer; UDP provides a simpler form of datagram delivery.
 
-| Thành phần | Câu hỏi giải quyết | Ví dụ |
+| Component | Question Resolved | Example |
 |---|---|---|
-| **Tên miền / DNS** | Tên dễ nhớ này hiện được ánh xạ đến địa chỉ nào? | app.example.com → 203.0.113.80 |
-| **IP address** | Gói tin phải tới giao diện/đích mạng nào? | 203.0.113.80 |
-| **Địa chỉ MAC / liên kết** | Trên liên kết Ethernet/Wi-Fi hiện tại, frame cần đến thiết bị kế tiếp nào? | MAC của default gateway |
-| **Cổng TCP/UDP** | Tại máy đích, giao tiếp thuộc dịch vụ hoặc socket nào? | TCP 443 |
-| **TLS và lớp ứng dụng** | Bảo mật phiên và xử lý yêu cầu thuộc dịch vụ nào? | HTTPS, chứng chỉ, HTTP request |
-| **Danh tính & quyền** | Ai/ứng dụng nào thực hiện hành động; có được phép không? | Tài khoản nhân viên, service identity, policy |
+| **Domain name / DNS** | Which address does this human-friendly name currently map to? | app.example.com → 203.0.113.80 |
+| **IP address** | Which network interface/destination must the packet reach? | 203.0.113.80 |
+| **MAC / link address** | On the current Ethernet/Wi-Fi link, which next device should receive the frame? | MAC of the default gateway |
+| **TCP/UDP port** | On the destination host, which service or socket does the communication belong to? | TCP 443 |
+| **TLS and application layer** | Which service handles session security and request processing? | HTTPS, certificate, HTTP request |
+| **Identity & permissions** | Who or which application performs the action; is it authorized? | Employee account, service identity, policy |
 
-> Một kết nối thường được mô tả bởi bộ thông tin: **IP nguồn, cổng nguồn, IP đích, cổng đích và giao thức vận chuyển**. Bộ năm trường này thường được gọi là *5-tuple*, rất hữu ích để theo dõi phiên, phân loại luồng và đọc firewall log.
+> A connection is commonly described by the tuple: **source IP, source port, destination IP, destination port, and transport protocol**. This set of five fields is commonly called a *5-tuple* and is very useful for session tracking, flow classification, and reading firewall logs.
 
-Ví dụ mô phỏng một kết nối HTTPS:
+Simulated example of an HTTPS connection:
 
 ~~~text
 Source IP      : 10.20.10.25
-Source TCP port: 52144        (cổng tạm thời của máy khách)
+Source TCP port: 52144        (ephemeral port on the client)
 Destination IP : 203.0.113.80
 Dest TCP port  : 443
 Protocol       : TCP
-Ứng dụng       : HTTPS
+Application    : HTTPS
 ~~~
 
-Hai địa chỉ IP cho biết các đầu cuối ở tầng mạng; hai cổng TCP giúp phân biệt phiên dịch vụ. **Không thể kết luận người dùng cụ thể là ai chỉ từ năm trường này**.
+The two IP addresses identify the endpoints at the network layer; the two TCP ports help distinguish the service session. **You cannot determine who the specific user is from these five fields alone.**
 
-## 3. Cấu trúc địa chỉ: IPv4, IPv6 và tiền tố mạng
+## 3. Address Structure: IPv4, IPv6, and Network Prefixes
 
 ### 3.1. IPv4
 
-IPv4 dài **32 bit**, thường viết bằng bốn số thập phân từ 0 đến 255, ngăn bằng dấu chấm:
+IPv4 is **32 bits** long, commonly written as four decimal numbers from 0 to 255 separated by dots:
 
 ~~~text
 10.20.10.25
 ~~~
 
-Địa chỉ luôn phải được hiểu cùng với **prefix/mặt nạ mạng** khi xác định phạm vi subnet. Với ký hiệu CIDR:
+An address must always be interpreted together with its **prefix/network mask** when determining subnet boundaries. In CIDR notation:
 
 ~~~text
 10.20.10.25/24
 ~~~
 
-- **/24** nghĩa là 24 bit đầu tạo thành phần tiền tố mạng, 8 bit còn lại thuộc phần địa chỉ trong subnet.
-- Mặt nạ IPv4 tương đương là **255.255.255.0**.
-- Địa chỉ mạng của ví dụ là **10.20.10.0/24**.
-- Phạm vi địa chỉ của subnet là **10.20.10.0 đến 10.20.10.255**.
-- Trong subnet IPv4 /24 thông thường, **10.20.10.0** được dùng làm địa chỉ mạng và **10.20.10.255** là địa chỉ broadcast; các địa chỉ host thông thường có thể nằm trong khoảng **10.20.10.1–10.20.10.254**.
+- **/24** means the first 24 bits form the network prefix, and the remaining 8 bits belong to the host/subnet portion.
+- The equivalent IPv4 mask is **255.255.255.0**.
+- The network address in the example is **10.20.10.0/24**.
+- The subnet address range is **10.20.10.0 to 10.20.10.255**.
+- In a typical IPv4 /24 subnet, **10.20.10.0** is used as the network address and **10.20.10.255** is the broadcast address; normal host addresses can fall in the range **10.20.10.1–10.20.10.254**.
 
-Không nên dùng số lượng địa chỉ host như một quy tắc tuyệt đối cho mọi loại mạng: các trường hợp đặc biệt như liên kết IPv4 /31, /32 và một số môi trường đám mây có quy tắc cấp phát riêng.
+Do not treat the host count formula as an absolute rule for every network type: special cases such as IPv4 /31 or /32 links and certain cloud environments have their own allocation rules.
 
-Ví dụ chia một mạng:
+Example of dividing a network:
 
-| Subnet | Dải địa chỉ | Ý nghĩa minh họa |
+| Subnet | Address Range | Illustrative Meaning |
 |---|---|---|
-| 10.20.10.0/24 | 10.20.10.0–10.20.10.255 | Toàn bộ mạng người dùng giả định ban đầu |
-| 10.20.10.0/25 | 10.20.10.0–10.20.10.127 | Nhóm người dùng A |
-| 10.20.10.128/25 | 10.20.10.128–10.20.10.255 | Nhóm người dùng B |
+| 10.20.10.0/24 | 10.20.10.0–10.20.10.255 | Entire hypothetical initial user network |
+| 10.20.10.0/25 | 10.20.10.0–10.20.10.127 | User group A |
+| 10.20.10.128/25 | 10.20.10.128–10.20.10.255 | User group B |
 
-Việc chia subnet cho phép thiết kế chính sách khác nhau, nhưng **chỉ đặt hai subnet khác nhau không tự động tạo ra kiểm soát truy cập**: cần có ACL, firewall hoặc cơ chế thực thi tương ứng trên đường truyền.
+Subnetting allows different policies to be designed, but **merely placing hosts in two different subnets does not automatically enforce access control**: ACLs, firewalls, or corresponding enforcement mechanisms must be present on the traffic path.
 
 ### 3.2. IPv6
 
-IPv6 dài **128 bit**, thường biểu diễn thành tám nhóm số hệ thập lục phân, phân tách bằng dấu hai chấm:
+IPv6 is **128 bits** long, commonly represented as eight groups of hexadecimal numbers separated by colons:
 
 ~~~text
 2001:0db8:0010:0000:0000:0000:0000:0025
 ~~~
 
-Có thể bỏ số 0 ở đầu nhóm và nén **một chuỗi liên tiếp** gồm các nhóm toàn 0 bằng ký hiệu “::”:
+Leading zeros in each group can be omitted, and **a single contiguous sequence** of all-zero groups can be compressed using "::":
 
 ~~~text
 2001:db8:10::25/64
 ~~~
 
-Ở đây **/64** là độ dài tiền tố mạng; phần còn lại dài 64 bit. Phần tiền tố IPv6 được thể hiện theo bit, tương tự nguyên tắc CIDR của IPv4. Dải **2001:db8::/32** được dành cho tài liệu và ví dụ, không phải dải địa chỉ công cộng để triển khai ngoài thực tế.
+Here **/64** is the network prefix length; the remaining portion is 64 bits. The IPv6 prefix is expressed in bits, following the same principle as IPv4 CIDR. The **2001:db8::/32** range is reserved for documentation and examples, not as a public address range for production deployment.
 
-Một giao diện IPv6 có thể đồng thời có địa chỉ **link-local**, địa chỉ toàn cục, địa chỉ tạm thời để tăng tính riêng tư và các địa chỉ khác. IPv6 không sử dụng broadcast như IPv4; một số chức năng sử dụng **multicast**.
+An IPv6 interface can simultaneously have a **link-local** address, a global address, temporary addresses for privacy, and other addresses. IPv6 does not use broadcast like IPv4; some functions use **multicast**.
 
-### 3.3. Các loại địa chỉ quan trọng
+### 3.3. Important Address Types
 
-| Địa chỉ/dải | Vai trò | Lưu ý bảo mật |
+| Address/Range | Role | Security Notes |
 |---|---|---|
-| **10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16** | IPv4 private dùng trong mạng nội bộ | Không định tuyến trực tiếp trên Internet công cộng; vẫn cần chính sách bảo mật giữa các vùng |
-| **127.0.0.0/8**, thường dùng 127.0.0.1 | IPv4 loopback | Phục vụ liên lạc nội bộ trên cùng thiết bị |
-| **169.254.0.0/16** | IPv4 link-local | Thường gặp khi địa chỉ liên kết được cấu hình tự động; không định tuyến qua router |
-| **0.0.0.0** | Địa chỉ IPv4 không xác định; trong cấu hình còn có thể biểu thị mọi giao diện của máy | Ý nghĩa phụ thuộc ngữ cảnh: gói tin, cấu hình lắng nghe hay bảng định tuyến |
-| **255.255.255.255** | IPv4 limited broadcast | Broadcast không được router chuyển tiếp theo cách thông thường |
-| **224.0.0.0/4** | IPv4 multicast | Cần quy tắc và định tuyến multicast phù hợp |
-| **100.64.0.0/10** | IPv4 shared address space, thường dùng cho CGNAT | Không phải RFC 1918; không coi là địa chỉ công cộng định tuyến Internet |
-| **::1/128** | IPv6 loopback | Địa chỉ loopback trên thiết bị |
-| **fe80::/10** | IPv6 link-local | Phục vụ giao tiếp trên liên kết cục bộ, bao gồm một số chức năng ND |
-| **fc00::/7** | IPv6 unique local | Địa chỉ cục bộ, không được định tuyến trên Internet toàn cục |
-| **2000::/3** | Khối IPv6 global unicast phân bổ thông dụng hiện nay | Quyền truy cập không tự an toàn vì địa chỉ là toàn cục |
-| **ff00::/8** | IPv6 multicast | Cần hiểu lưu lượng multicast/ICMPv6, tránh chặn vô điều kiện |
+| **10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16** | Private IPv4 for internal networks | Not directly routed on the public Internet; security policies between zones are still required |
+| **127.0.0.0/8**, commonly 127.0.0.1 | IPv4 loopback | Used for internal communication on the same device |
+| **169.254.0.0/16** | IPv4 link-local | Common when link addresses are auto-configured; not forwarded across routers |
+| **0.0.0.0** | Unspecified IPv4 address; in configuration, may also represent all interfaces on a host | Meaning depends on context: packet, listening configuration, or routing table |
+| **255.255.255.255** | IPv4 limited broadcast | Broadcast not forwarded by routers in the normal manner |
+| **224.0.0.0/4** | IPv4 multicast | Requires appropriate multicast rules and routing |
+| **100.64.0.0/10** | IPv4 shared address space, commonly used for CGNAT | Not RFC 1918; not treated as a public Internet-routable address |
+| **::1/128** | IPv6 loopback | Loopback address on the device |
+| **fe80::/10** | IPv6 link-local | Used for communication on the local link, including certain ND functions |
+| **fc00::/7** | IPv6 unique local | Local address, not routed on the global Internet |
+| **2000::/3** | Common currently allocated IPv6 global unicast block | Access is not inherently secure just because an address is global |
+| **ff00::/8** | IPv6 multicast | Requires understanding multicast/ICMPv6 traffic; avoid blocking unconditionally |
 
-Các dải dùng làm tài liệu trong bài như **192.0.2.0/24**, **198.51.100.0/24**, **203.0.113.0/24** (IPv4) và **2001:db8::/32** (IPv6) không đại diện cho địa chỉ hệ thống đang hoạt động.
+Documentation ranges used in this lesson such as **192.0.2.0/24**, **198.51.100.0/24**, **203.0.113.0/24** (IPv4) and **2001:db8::/32** (IPv6) do not represent active production system addresses.
 
-## 4. Vai trò của IP trong chuyển tiếp gói tin và định tuyến
+## 4. Role of IP in Packet Forwarding and Routing
 
-### 4.1. Cùng subnet và khác subnet
+### 4.1. Same Subnet vs. Different Subnet
 
-Giả sử:
+Suppose:
 
-- Máy khách có địa chỉ **10.20.10.25/24**.
-- Default gateway của máy khách là **10.20.10.1**.
-- Máy chủ ứng dụng nằm tại **10.20.20.15/24**.
+- The client has address **10.20.10.25/24**.
+- The client's default gateway is **10.20.10.1**.
+- The application server is at **10.20.20.15/24**.
 
-Địa chỉ **10.20.20.15** không cùng subnet **10.20.10.0/24** với máy khách. Vì vậy, máy khách gửi frame trên liên kết tới **MAC của default gateway**; gói IP bên trong vẫn mang đích **10.20.20.15**. Gateway tra bảng định tuyến và chuyển tiếp gói IP về hướng mạng **10.20.20.0/24**, nếu có tuyến và chính sách cho phép.
+Address **10.20.20.15** is not in the same **10.20.10.0/24** subnet as the client. Therefore, the client sends the frame on the link to the **MAC address of the default gateway**; the IP packet inside still carries destination **10.20.20.15**. The gateway looks up its routing table and forwards the IP packet toward network **10.20.20.0/24**, if a route exists and policy permits.
 
-Ngược lại, khi hai thiết bị ở cùng một mạng trực tiếp kết nối, hệ điều hành có thể chuyển frame cho thiết bị đích qua liên kết đó mà không cần đi qua default gateway. Các kiểm soát mạng phải tính đến cả **lưu lượng giữa các máy cùng subnet**, vì firewall chỉ đặt ở gateway có thể không nhìn thấy luồng này.
+Conversely, when two devices are on the same directly connected network, the operating system can deliver the frame to the destination device over that link without going through the default gateway. Network controls must also account for **traffic between hosts on the same subnet**, because a firewall placed only at the gateway may not see this flow.
 
-### 4.2. Sơ đồ đường đi gói tin
+### 4.2. Packet Path Diagram
 
 ~~~mermaid
 flowchart LR
-    Client["Máy khách\n10.20.10.25/24"]
+    Client["Client\n10.20.10.25/24"]
     GW["Gateway / Firewall\n10.20.10.1"]
-    FW["Firewall phân đoạn"]
-    App["Máy chủ ứng dụng\n10.20.20.15/24"]
-    Db["Cơ sở dữ liệu\n10.20.30.12/24"]
-    Client -->|"IP đích: 10.20.20.15"| GW
-    GW -->|"Tra bảng định tuyến / kiểm tra ACL"| FW
-    FW -->|"Chỉ cho luồng được cấp quyền"| App
-    App -->|"IP đích: 10.20.30.12"| Db
+    FW["Segmentation Firewall"]
+    App["Application Server\n10.20.20.15/24"]
+    Db["Database\n10.20.30.12/24"]
+    Client -->|"Dest IP: 10.20.20.15"| GW
+    GW -->|"Routing table lookup / ACL check"| FW
+    FW -->|"Allow only authorized flows"| App
+    App -->|"Dest IP: 10.20.30.12"| Db
 ~~~
 
-Lưu ý rằng địa chỉ IP đích ở mỗi gói **thông thường được giữ nguyên xuyên qua các router** (trừ khi có cơ chế làm thay đổi địa chỉ như NAT). Trái lại, **địa chỉ MAC trên mỗi hop thay đổi** vì frame tầng liên kết được tạo lại trên từng đoạn kết nối.
+Note that the destination IP address in each packet **is normally preserved across routers** (unless an address-translating mechanism like NAT modifies it). By contrast, **the MAC address changes at each hop** because the link-layer frame is reconstructed on each link segment.
 
-Router thường thực hiện:
+A router typically performs:
 
-1. Nhận gói IP ở một giao diện.
-2. Kiểm tra thông tin cần thiết và tra bảng định tuyến theo **địa chỉ IP đích**.
-3. Chọn tuyến phù hợp nhất theo nguyên tắc **longest prefix match**: trong số các tuyến phù hợp, ưu tiên tiền tố dài nhất.
-4. Giảm **TTL** của IPv4 hoặc **Hop Limit** của IPv6; xử lý trường hợp giá trị cạn.
-5. Chuyển tiếp về next hop nếu tuyến, trạng thái đường truyền và chính sách cho phép.
+1. Receives the IP packet on an interface.
+2. Validates required header fields and looks up the routing table by **destination IP address**.
+3. Selects the best matching route using **longest prefix match**: among matching routes, prefer the longest prefix.
+4. Decrements IPv4 **TTL** or IPv6 **Hop Limit**; handles expiration if the value reaches zero.
+5. Forwards toward the next hop if the route, link state, and policy permit.
 
-IP hỗ trợ gửi gói qua nhiều mạng, nhưng **có tuyến chưa đồng nghĩa có quyền truy cập**. Một router có thể biết đường đi tới subnet dữ liệu, trong khi firewall phải chủ động từ chối kết nối từ mạng người dùng tới subnet đó.
+IP enables sending packets across multiple networks, but **having a route does not mean having access permission**. A router may know the path to the data subnet, while a firewall must actively deny connections from the user network to that subnet.
 
-### 4.3. Prefix, default route và lựa chọn đường đi
+### 4.3. Prefix, Default Route, and Path Selection
 
-Ví dụ bảng định tuyến rút gọn:
+Abbreviated routing table example:
 
 ~~~text
-Destination prefix   Next hop          Ý nghĩa
-10.20.10.0/24        directly connected Mạng cục bộ của máy
-10.20.20.0/24        10.20.10.1        Tuyến riêng tới vùng ứng dụng
-0.0.0.0/0            10.20.10.1        Default route IPv4
+Destination prefix   Next hop           Meaning
+10.20.10.0/24        directly connected Host's local network
+10.20.20.0/24        10.20.10.1         Specific route to the application zone
+0.0.0.0/0            10.20.10.1         IPv4 default route
 ~~~
 
-Nếu bảng định tuyến có cả tuyến **10.20.20.0/24** và **10.0.0.0/8**, gói gửi tới **10.20.20.15** sẽ ưu tiên **/24** vì đây là tiền tố cụ thể hơn. **0.0.0.0/0** biểu thị tuyến mặc định IPv4; **::/0** là tuyến mặc định IPv6.
+If the routing table contains both **10.20.20.0/24** and **10.0.0.0/8**, a packet sent to **10.20.20.15** prefers **/24** because it is the more specific prefix. **0.0.0.0/0** represents the IPv4 default route; **::/0** is the IPv6 default route.
 
-Những sai sót về prefix, default route, chính sách định tuyến hoặc route propagation trong mạng đám mây có thể dẫn tới **mất kết nối**, **định tuyến sai vùng** hoặc **đường đi vòng qua kiểm soát bảo mật**. Vì vậy, đọc địa chỉ IP luôn gắn với việc hiểu tuyến của nó.
+Errors in prefixes, default routes, routing policies, or route propagation in cloud networks can lead to **loss of connectivity**, **routing to the wrong zone**, or **paths that bypass security controls**. Therefore, reading IP addresses always goes hand in hand with understanding their routes.
 
-## 5. Địa chỉ IP được cấp và ánh xạ như thế nào?
+## 5. How Are IP Addresses Assigned and Mapped?
 
-### 5.1. Địa chỉ tĩnh, DHCP, SLAAC
+### 5.1. Static Addressing, DHCP, SLAAC
 
-Địa chỉ IP có thể được đặt **tĩnh** hoặc cấp động:
+IP addresses can be configured **statically** or assigned dynamically:
 
-- **IPv4 DHCP:** Máy nhận địa chỉ IPv4 cùng thông số liên quan như subnet mask, gateway và DNS theo cấu hình máy chủ DHCP.
-- **IPv6 SLAAC:** Thiết bị dùng thông tin từ Router Advertisement để tự cấu hình một hoặc nhiều địa chỉ theo tiền tố được công bố.
-- **DHCPv6:** Có thể cung cấp địa chỉ và/hoặc các thông số IPv6 tùy chế độ triển khai.
-- **Mạng đám mây/container:** Địa chỉ có thể gắn với giao diện ảo, instance, pod hoặc tài nguyên có vòng đời ngắn; cần theo dõi việc cấp phát và thay đổi.
+- **IPv4 DHCP:** A host receives an IPv4 address along with related parameters such as subnet mask, gateway, and DNS as configured on the DHCP server.
+- **IPv6 SLAAC:** A device uses information from Router Advertisements to autoconfigure one or more addresses according to the advertised prefix.
+- **DHCPv6:** Can provide IPv6 addresses and/or configuration parameters depending on deployment mode.
+- **Cloud/container networks:** Addresses may be bound to virtual interfaces, instances, pods, or short-lived resources; allocations and changes must be tracked.
 
-DHCP, SLAAC và trạng thái giao diện khiến IP thường **không ổn định theo thời gian**. Đối với truy vết sự cố, đội vận hành cần biết **địa chỉ IP đã được gán cho ai/cái gì vào thời điểm nào**, thay vì chỉ tra bản ghi cấp phát hiện tại.
+DHCP, SLAAC, and interface state changes mean IPs are often **not stable over time**. For incident investigation, operations teams need to know **which user/asset held an IP address at a given point in time**, rather than only checking current allocation records.
 
-### 5.2. ARP và Neighbor Discovery
+### 5.2. ARP and Neighbor Discovery
 
-IP làm việc ở tầng mạng nhưng vẫn cần cơ chế ánh xạ tới địa chỉ tầng liên kết trên nhiều môi trường:
+IP operates at the network layer but still requires mechanisms to map to link-layer addresses in many environments:
 
-| Môi trường | Cơ chế phổ biến | Công dụng | Rủi ro tiêu biểu |
+| Environment | Common Mechanism | Purpose | Typical Risks |
 |---|---|---|---|
-| IPv4 trên Ethernet | **ARP** | Tìm địa chỉ MAC tương ứng với địa chỉ IPv4 trong cùng liên kết | ARP spoofing/poisoning có thể làm sai đường chuyển frame |
-| IPv6 trên Ethernet | **Neighbor Discovery (ND)** dựa trên ICMPv6 | Phân giải láng giềng, phát hiện router, địa chỉ trùng và chức năng liên quan | Router Advertisement giả, ND spoofing hoặc cấu hình bảo vệ sai |
+| IPv4 on Ethernet | **ARP** | Find the MAC address corresponding to an IPv4 address on the same link | ARP spoofing/poisoning can misdirect frame forwarding |
+| IPv6 on Ethernet | **Neighbor Discovery (ND)** based on ICMPv6 | Neighbor resolution, router discovery, duplicate address detection, and related functions | Rogue Router Advertisements, ND spoofing, or misconfigured protections |
 
-Ở mạng phù hợp, các kỹ thuật như DHCP snooping, Dynamic ARP Inspection, RA Guard, giám sát rogue router và kiểm soát cổng switch có thể hạn chế một số rủi ro, nhưng phải kiểm tra khả năng hỗ trợ và ngữ cảnh vận hành. **Không chặn mọi ICMPv6**: nhiều chức năng quan trọng của IPv6 phụ thuộc vào ICMPv6, kể cả ND và thông báo phục vụ định tuyến/MTU.
+In suitable networks, techniques such as DHCP snooping, Dynamic ARP Inspection, RA Guard, rogue router monitoring, and switch port controls can mitigate certain risks, though supportability and operational context must be verified. **Do not block all ICMPv6**: many critical IPv6 functions depend on ICMPv6, including ND and routing/MTU notifications.
 
-## 6. DNS: Tên dịch vụ và địa chỉ IP không đồng nhất
+## 6. DNS: Service Names and IP Addresses Are Not One-to-One
 
-Người dùng thường nhập **tên miền**, chứ không nhớ địa chỉ IP. DNS có thể trả về bản ghi **A** (IPv4) hoặc **AAAA** (IPv6) để máy khách biết những địa chỉ có thể dùng để kết nối. Một tên miền có thể ánh xạ tới nhiều địa chỉ; địa chỉ trả về có thể thay đổi do cân bằng tải, CDN, failover hoặc dịch vụ đám mây.
+Users normally enter a **domain name**, rather than remembering an IP address. DNS can return **A** (IPv4) or **AAAA** (IPv6) records so the client knows which addresses can be used to connect. A single domain name can map to multiple addresses; returned addresses may change due to load balancing, CDNs, failover, or cloud services.
 
 ~~~text
-Người dùng nhập: app.example.com
+User enters: app.example.com
               |
               v
-DNS tra cứu A / AAAA
+DNS lookup A / AAAA
               |
               v
-Một địa chỉ đích phù hợp, ví dụ 203.0.113.80
+A suitable destination address, e.g. 203.0.113.80
               |
               v
-Thiết lập kết nối IP + TCP/QUIC + TLS theo ứng dụng
+Establish IP + TCP/QUIC + TLS connection per application
 ~~~
 
-**DNS không tự xác thực người dùng được phép vào ứng dụng**, và việc một IP từng phục vụ tên miền này không có nghĩa nó luôn thuộc cùng chủ sở hữu hay cùng dịch vụ. DNSSEC giúp xác thực tính toàn vẹn/nguồn gốc dữ liệu DNS trong chuỗi tin cậy khi được kiểm tra đúng, nhưng không mã hóa nội dung truy vấn. DoH/DoT có thể bảo vệ truy vấn khi truyền tới resolver; chính sách doanh nghiệp vẫn cần xác định resolver nào được phép dùng.
+**DNS does not itself authenticate whether a user is allowed into an application**, and the fact that an IP once served a given domain does not mean it always belongs to the same owner or service. DNSSEC helps authenticate the integrity/origin of DNS data within a chain of trust when properly validated, but does not encrypt query contents. DoH/DoT can protect queries in transit to a resolver; enterprise policy still needs to specify which resolvers are permitted.
 
-Trong bảo mật mạng, cần kết hợp **DNS log** và **lưu lượng IP** để liên hệ việc tra cứu tên miền với kết nối thực tế. Với các dịch vụ thay đổi IP thường xuyên, chính sách chỉ ghim một IP có thể hết hiệu lực hoặc tạo ra ngoại lệ khó quản lý; lựa chọn kiểm soát theo danh tính dịch vụ, tên miền hoặc proxy cần phù hợp khả năng của hệ thống.
+In network security, **DNS logs** and **IP traffic** should be combined to correlate domain lookups with actual connections. For services whose IPs change frequently, policies pinned to a single IP may break or create hard-to-manage exceptions; choosing controls based on service identity, domain name, or proxy must match system capabilities.
 
-## 7. NAT thay đổi cách nhìn địa chỉ nguồn và đích
+## 7. NAT Changes How Source and Destination Addresses Appear
 
-**Network Address Translation (NAT)** thay đổi trường địa chỉ IP, và trong nhiều triển khai còn ánh xạ cổng, tại điểm trung gian. Một dạng thường gặp là **NAPT/PAT**: nhiều máy trong mạng private cùng chia sẻ một địa chỉ IPv4 công cộng, nhờ phân biệt phiên theo cổng.
+**Network Address Translation (NAT)** modifies IP address fields, and in many deployments also maps ports, at an intermediate point. A common form is **NAPT/PAT**: multiple hosts in a private network share a single public IPv4 address by distinguishing sessions via port numbers.
 
-Ví dụ một máy khách nội bộ kết nối ra máy chủ HTTPS:
+Example of an internal client connecting to an HTTPS server:
 
 ~~~text
-Trước NAT tại máy khách:
+Before NAT at the client:
   10.20.10.25:52144  -> 203.0.113.80:443  TCP
 
-Sau NAT tại cổng mạng:
+After NAT at the network gateway:
   198.51.100.25:61001 -> 203.0.113.80:443 TCP
 
-Phản hồi đi về:
+Return response:
   203.0.113.80:443 -> 198.51.100.25:61001 TCP
 
-NAT ánh xạ lại về:
+NAT translates back to:
   203.0.113.80:443 -> 10.20.10.25:52144 TCP
 ~~~
 
-Các địa chỉ thuộc khối tài liệu ở đây là **ví dụ giả định**, không đại diện cho kết nối đang diễn ra. Hệ thống NAT duy trì trạng thái ánh xạ để chuyển phản hồi về máy khách tương ứng.
+The addresses from documentation blocks here are **hypothetical examples** and do not represent live connections. The NAT system maintains mapping state to route responses back to the corresponding client.
 
-Hệ quả:
+Consequences:
 
-- Phía máy chủ Internet có thể chỉ thấy **IP công cộng của điểm NAT**, không thấy trực tiếp IP private của máy khách.
-- Firewall nằm trước và sau NAT có thể **ghi các địa chỉ/cổng khác nhau** cho cùng một luồng.
-- Muốn gắn sự kiện với máy khách nội bộ, có thể cần **thời gian, IP, cổng, giao thức, log NAT và log cấp phát DHCP/VPN**.
-- NAT có thể làm thay đổi khả năng truy cập trực tiếp giữa hai đầu cuối, nhưng **không được xem là cơ chế phân quyền hay firewall thay thế**.
+- The Internet-side server may only see the **public IP of the NAT gateway**, not the client's private IP directly.
+- Firewalls positioned before and after NAT may **log different addresses/ports** for the same flow.
+- Attributing an event to an internal client may require **timestamp, IP, port, protocol, NAT logs, and DHCP/VPN allocation logs**.
+- NAT can change direct reachability between two endpoints, but **must not be treated as an authorization mechanism or a replacement for a firewall**.
 
-IPv6 thường cung cấp đủ không gian địa chỉ để không cần NAT theo cách IPv4 truyền thống. Địa chỉ IPv6 có thể là global unicast nhưng vẫn phải chịu chính sách firewall và kiểm soát truy cập; **địa chỉ toàn cục không mặc định đồng nghĩa có thể truy cập từ Internet**.
+IPv6 generally provides enough address space that traditional IPv4-style NAT is unnecessary. An IPv6 address may be global unicast yet still subject to firewall policies and access controls; **a global address does not mean Internet-accessible by default**.
 
-## 8. Tại sao IP quan trọng trong kiến trúc phòng thủ theo lớp?
+## 8. Why IP Matters in Defense-in-Depth Architecture
 
-Địa chỉ IP là đầu vào nền tảng cho nhiều kiểm soát mạng, nhưng mỗi cơ chế nên được kết hợp với những bằng chứng khác thay vì coi IP là bằng chứng danh tính duy nhất.
+IP addresses are a foundational input for many network controls, but each mechanism should be combined with other evidence rather than treating IP as sole proof of identity.
 
-### 8.1. Phân đoạn và firewall
+### 8.1. Segmentation and Firewalls
 
-**Phân đoạn mạng** chia hạ tầng thành những vùng có mức tin cậy, nhiệm vụ và quyền truy cập khác nhau: mạng người dùng, dịch vụ công khai, ứng dụng, cơ sở dữ liệu, quản trị và khách. **Prefix IP** giúp mô tả vùng và luồng ở tầng mạng; firewall/ACL thực thi chính sách.
+**Network segmentation** divides infrastructure into zones with different trust levels, functions, and access permissions: user networks, public services, applications, databases, management, and guest networks. **IP prefixes** help describe zones and flows at the network layer; firewalls/ACLs enforce policy.
 
-Ví dụ quy hoạch minh họa:
+Illustrative segmentation plan:
 
-| Vùng | CIDR | Vai trò | Chính sách truy cập chủ yếu |
+| Zone | CIDR | Role | Primary Access Policy |
 |---|---|---|---|
-| Users | 10.20.10.0/24 | Máy trạm nhân viên | Chỉ gọi API cần dùng; không gọi trực tiếp DB |
-| App | 10.20.20.0/24 | Dịch vụ ứng dụng | Chỉ tới DB, DNS và dịch vụ phụ thuộc được duyệt |
-| Data | 10.20.30.0/24 | Cơ sở dữ liệu | Chỉ tiếp nhận từ ứng dụng được cấp quyền |
-| Admin | 10.20.40.0/24 | Bastion, quản trị | Truy cập giới hạn theo vai trò, MFA và nhật ký |
-| Guest | 10.20.50.0/24 | Wi-Fi khách | Truy cập Internet theo chính sách, không vào vùng nội bộ |
+| Users | 10.20.10.0/24 | Employee workstations | Call required APIs only; no direct DB access |
+| App | 10.20.20.0/24 | Application services | Reach only DB, DNS, and approved dependencies |
+| Data | 10.20.30.0/24 | Databases | Accept connections only from authorized applications |
+| Admin | 10.20.40.0/24 | Bastion, administration | Restricted by role, MFA, and audit logging |
+| Guest | 10.20.50.0/24 | Guest Wi-Fi | Policy-controlled Internet access, no internal zone access |
 
-Ma trận luồng ở mức khái niệm:
+Conceptual flow matrix:
 
-| Nguồn | Đích | Dịch vụ minh họa | Quyết định |
+| Source | Destination | Illustrative Service | Decision |
 |---|---|---|---|
-| Users | App | TCP 443 | **ALLOW** nếu ứng dụng được công bố nội bộ |
-| App | Data | TCP 5432 | **ALLOW** chỉ từ đúng workload được duyệt |
+| Users | App | TCP 443 | **ALLOW** if the application is published internally |
+| App | Data | TCP 5432 | **ALLOW** only from approved workloads |
 | Users | Data | TCP 5432 | **DENY + LOG** |
 | Guest | Admin | TCP 22/3389 | **DENY + LOG** |
-| Admin qua bastion | Máy cần quản trị | Cổng quản trị được phê duyệt | **ALLOW có điều kiện** |
-| App | Internet tùy ý | Bất kỳ | **DENY**, chỉ cấp ngoại lệ egress cần thiết |
+| Admin via bastion | Managed hosts | Approved management ports | **Conditional ALLOW** |
+| App | Arbitrary Internet | Any | **DENY**, granting only required egress exceptions |
 
-Các cổng và subnet trong bảng chỉ để diễn giải; hệ thống thật phải dựa vào kiến trúc, giao thức và yêu cầu nghiệp vụ.
+The ports and subnets in the table are illustrative only; production systems must be based on actual architecture, protocols, and business requirements.
 
-Một chính sách minh họa, **không phải cú pháp của firewall cụ thể**:
+An illustrative policy, **not vendor-specific firewall syntax**:
 
 ~~~yaml
 default: deny
@@ -310,68 +310,68 @@ rules:
     log: true
 ~~~
 
-Quy tắc có thể tham chiếu IP, subnet, nhãn workload hoặc danh tính tùy sản phẩm. Với máy hoặc dịch vụ thay đổi IP thường xuyên, **chỉ dựa vào IP tĩnh** có thể gây hỏng kết nối hoặc mở quyền sai. Lớp phân đoạn càng gần workload thì càng cần kết hợp định danh dịch vụ và chính sách động.
+Rules may reference IPs, subnets, workload labels, or identities depending on the product. For hosts or services whose IPs change frequently, **relying solely on static IPs** can break connectivity or open overly broad access. The closer segmentation gets to the workload, the more it needs service identity and dynamic policy.
 
-### 8.2. VPN, ZTNA và danh tính
+### 8.2. VPN, ZTNA, and Identity
 
-VPN có thể cấp địa chỉ IP từ một **pool VPN** cho máy truy cập từ xa. Hệ thống có thể dựa vào pool này để định tuyến và áp dụng quy tắc, nhưng **sở hữu IP từ pool không chứng minh người dùng đáng tin cậy**. Cần kiểm tra thêm tài khoản, MFA, thiết bị, vai trò, phiên và đích truy cập.
+A VPN can assign an IP address from a **VPN pool** to a remote host. Systems may use this pool for routing and applying rules, but **possessing an IP from the pool does not prove the user is trustworthy**. Additional checks are needed for account, MFA, device posture, role, session, and destination.
 
-ZTNA thường tập trung cấp quyền truy cập ứng dụng hoặc dịch vụ cụ thể. Trong cả VPN và ZTNA, log **ánh xạ IP ↔ phiên ↔ danh tính ↔ thời điểm** giúp điều tra một kết nối nghi vấn.
+ZTNA typically focuses on granting access to specific applications or services. In both VPN and ZTNA, logs mapping **IP ↔ session ↔ identity ↔ timestamp** help investigate a suspicious connection.
 
-### 8.3. DNS, Wi-Fi và mạng đám mây
+### 8.3. DNS, Wi-Fi, and Cloud Networks
 
-- **DNS:** Resolver, chính sách truy vấn, tên miền và IP trả về hỗ trợ nhận diện kết nối bất thường; cần tính đến cache, CDN và các cách phân giải mã hóa.
-- **Wi-Fi:** Điểm truy cập và chính sách mạng có thể đưa khách hoặc thiết bị quản lý vào VLAN/subnet khác nhau; IP của khách không được cho quyền tới tài sản nội bộ chỉ vì đang sử dụng cùng hạ tầng không dây.
-- **Đám mây:** VPC/VNet, subnet, route table, security group, network ACL, private endpoint và NAT gateway đều sử dụng địa chỉ/prefix. Một subnet “private” về mục đích thiết kế vẫn phải kiểm tra đường đi thực tế và sự hiện diện của public endpoint.
-- **Container/Kubernetes:** Pod IP có thể thay đổi. Hạn chế truy cập hiệu quả nên dùng NetworkPolicy, nhãn hoặc danh tính workload nếu nền tảng mạng hỗ trợ thực thi, thay vì duy trì danh sách IP pod thủ công.
+- **DNS:** Resolvers, query policies, domain names, and returned IPs help identify anomalous connections; caching, CDNs, and encrypted resolution must be accounted for.
+- **Wi-Fi:** Access points and network policies can place guests or managed devices into separate VLANs/subnets; a guest IP must never gain access to internal assets merely for sharing the same wireless infrastructure.
+- **Cloud:** VPC/VNet, subnets, route tables, security groups, network ACLs, private endpoints, and NAT gateways all use addresses/prefixes. Even a subnet designed as "private" must still have its actual routes and any public endpoints verified.
+- **Containers/Kubernetes:** Pod IPs can change. Effective access restriction should use NetworkPolicy, labels, or workload identities if enforced by the network platform, rather than manually maintaining pod IP lists.
 
-### 8.4. Theo dõi gói tin, IDS/IPS và ứng phó
+### 8.4. Packet Monitoring, IDS/IPS, and Response
 
-Trong giám sát, các trường **source IP**, **destination IP**, **protocol**, **port**, **timestamp**, **action** và **interface/zone** cho biết một luồng được nhìn thấy ở đâu và xử lý như thế nào. IDS/IPS có thể dùng IP để nhóm các dấu hiệu quét cổng, liên lạc tới điểm nghi vấn hoặc kết nối ngang bất thường.
+In monitoring, **source IP**, **destination IP**, **protocol**, **port**, **timestamp**, **action**, and **interface/zone** show where a flow was observed and how it was handled. IDS/IPS can use IPs to correlate indicators of port scanning, communication with suspicious endpoints, or anomalous lateral connections.
 
-Một cảnh báo như “10.20.10.25 thử tới 10.20.30.12:5432” cần được tương quan với log firewall, DNS, DHCP/VPN, thiết bị và ứng dụng. IP một mình không đủ kết luận máy tính đó do ai sử dụng, có bị chiếm quyền hay không, hoặc hành vi có phải tấn công.
+An alert such as "10.20.10.25 attempted to reach 10.20.30.12:5432" must be correlated with firewall, DNS, DHCP/VPN, endpoint, and application logs. An IP alone is not enough to conclude who used the machine, whether it was compromised, or whether the behavior is an attack.
 
-## 9. Hệ quả bảo mật: IP hữu ích nhưng có thể bị lạm dụng
+## 9. Security Implications: IP Is Useful but Can Be Abused
 
-### 9.1. Giả mạo địa chỉ IP (*IP spoofing*)
+### 9.1. IP Address Spoofing (*IP Spoofing*)
 
-Kẻ tấn công có thể tạo gói tin chứa **source IP giả**. Kỹ thuật này có thể xuất hiện trong một số kiểu tấn công DDoS/phản xạ hoặc thử qua mặt cơ chế tin tưởng quá mức vào IP.
+An attacker can craft packets containing a **forged source IP**. This technique can appear in certain DDoS/reflection attacks or attempts to bypass mechanisms that overly trust IP addresses.
 
-Giả mạo source IP không tự cấp khả năng nhận phản hồi ở địa chỉ giả: TCP có cơ chế bắt tay và việc định tuyến gói phản hồi tạo ra những giới hạn thực tế; tuy nhiên, không nên vì thế coi source IP là xác thực mạnh.
+Spoofing a source IP does not automatically grant the ability to receive responses at the forged address: TCP handshakes and return packet routing impose practical constraints; however, source IP should still never be treated as strong authentication.
 
-Các biện pháp hỗ trợ gồm:
+Supporting countermeasures include:
 
-- **Ingress/egress filtering:** Kiểm tra địa chỉ nguồn có hợp lý với mạng/đường truyền nhận gói hay không; giảm phát tán gói có nguồn giả.
-- **uRPF** khi phù hợp: Kiểm tra tính hợp lệ của hướng/đường quay về nguồn; cần cẩn trọng ở mạng định tuyến bất đối xứng.
-- **Xác thực ở tầng cao hơn:** TLS/mTLS, xác thực người dùng, khóa hoặc token được quản lý, phân quyền ứng dụng.
-- **Theo dõi bất thường:** Phát hiện lưu lượng có nguồn sai dải, địa chỉ private xuất hiện ở giao diện Internet hoặc sự kiện không phù hợp với sơ đồ tuyến.
+- **Ingress/egress filtering:** Verify whether the source address is plausible for the network/link receiving the packet; reduce propagation of packets with forged sources.
+- **uRPF** where appropriate: Validate the reverse path toward the source; use caution in networks with asymmetric routing.
+- **Higher-layer authentication:** TLS/mTLS, user authentication, managed keys or tokens, and application-level authorization.
+- **Anomaly monitoring:** Detect traffic with out-of-range sources, private addresses appearing on Internet-facing interfaces, or events inconsistent with the routing topology.
 
-### 9.2. Nhầm IP với danh tính và quyền truy cập
+### 9.2. Confusing IP with Identity and Access Rights
 
-Một IP công cộng có thể đại diện cho hàng nghìn thiết bị sau CGNAT; một dịch vụ có thể dùng địa chỉ IP chia sẻ tại CDN; IP private có thể được tái sử dụng giữa các VPC hoặc mạng VPN khác nhau; một thiết bị có thể đổi IP trong cùng ngày.
+A single public IP can represent thousands of devices behind CGNAT; a service can use a shared CDN IP; private IPs can be reused across different VPCs or VPN networks; a device can change IPs within the same day.
 
-Do đó, quy tắc “địa chỉ X là người A” dễ dẫn đến **gán nhầm sự kiện**, **cấp quyền nhầm** hoặc **chặn nhầm**. IP allowlist hữu ích như một lớp thu hẹp bề mặt tấn công, nhưng phải kết hợp xác thực/ủy quyền mạnh và quy trình duy trì danh sách.
+Consequently, a rule like "address X is person A" easily leads to **misattribution of events**, **erroneous access grants**, or **erroneous blocks**. An IP allowlist is useful as a layer to reduce attack surface, but must be paired with strong authentication/authorization and list maintenance processes.
 
-### 9.3. Quét địa chỉ và di chuyển ngang
+### 9.3. Address Scanning and Lateral Movement
 
-Khi kẻ tấn công đã chiếm một máy, việc dò các địa chỉ đích trong subnet hoặc trên nhiều subnet có thể giúp tìm dịch vụ không được bảo vệ. **Phân đoạn** giới hạn phạm vi truy cập; **firewall nội bộ** chặn các cổng không cần thiết; **IDS/telemetry** phát hiện lưu lượng bất thường; **xác thực ứng dụng** giảm thiệt hại nếu kết nối mạng vẫn đến được dịch vụ.
+Once an attacker compromises a host, probing destination addresses within a subnet or across multiple subnets can help locate unprotected services. **Segmentation** limits reachable scope; **internal firewalls** block unnecessary ports; **IDS/telemetry** detects anomalous traffic; **application authentication** limits damage even if network connectivity reaches the service.
 
-### 9.4. Lộ bề mặt tấn công vì định tuyến hoặc cấu hình sai
+### 9.4. Attack Surface Exposure from Misrouting or Misconfiguration
 
-Các lỗi điển hình gồm:
+Typical mistakes include:
 
-- Đặt giao diện quản trị vào subnet có thể truy cập từ Internet, hoặc công bố IP công cộng ngoài ý muốn.
-- Cho phép quá rộng cả dải **0.0.0.0/0** hay **::/0** trong luật truy cập nhạy cảm.
-- Đặt subnet riêng nhưng có route/firewall cho phép kết nối tự do giữa các vùng.
-- Chỉ viết chính sách IPv4 mà bỏ sót IPv6 đang bật.
-- Hiểu nhầm địa chỉ source IP được hiển thị sau NAT/proxy là địa chỉ thật của người dùng.
-- Chặn toàn bộ ICMP/ICMPv6 khiến một số chức năng mạng, phát hiện lỗi và cơ chế Path MTU hoạt động không đúng.
+- Placing management interfaces in an Internet-reachable subnet, or unintentionally exposing a public IP.
+- Allowing overly broad **0.0.0.0/0** or **::/0** ranges in sensitive access rules.
+- Defining separate subnets while routes/firewalls allow unrestricted inter-zone communication.
+- Writing only IPv4 policies while overlooking enabled IPv6.
+- Misinterpreting the source IP shown after NAT/proxy as the user's true address.
+- Blocking all ICMP/ICMPv6, breaking certain network functions, error reporting, and Path MTU Discovery.
 
-Nguyên tắc quan trọng là **kiểm tra cả cấu hình lẫn đường truyền thực tế**: một luật deny chỉ hữu ích nếu lưu lượng thật đi qua nơi thực thi luật đó.
+A key principle is to **verify both configuration and actual traffic paths**: a deny rule is only effective if real traffic passes through the enforcement point.
 
-## 10. Đọc log mạng: từ một IP tới bức tranh sự kiện
+## 10. Reading Network Logs: From One IP to the Full Event Picture
 
-Giả sử firewall ghi nhận sự kiện minh họa:
+Suppose a firewall records this illustrative event:
 
 ~~~text
 time=2026-11-28T09:00:00+07:00
@@ -381,116 +381,116 @@ src_zone=users dst_zone=data
 action=deny rule=block-users-to-data
 ~~~
 
-Cách diễn giải:
+Interpretation:
 
-1. **IP nguồn 10.20.10.25** thuộc vùng người dùng trong sơ đồ giả định; cần đối chiếu địa chỉ đã được cấp cho thiết bị nào **tại thời điểm log**.
-2. **IP đích 10.20.30.12** thuộc vùng dữ liệu; cổng **5432** thường gắn với PostgreSQL, nhưng chỉ nhìn cổng không thể chứng minh dịch vụ thực tế.
-3. **action=deny** cho biết điểm kiểm soát đã từ chối lưu lượng theo luật nêu trong log.
-4. Cần kiểm tra xem đây là cấu hình sai của ứng dụng, kiểm thử được phép, hay một thiết bị cố dò tìm dịch vụ.
-5. Nếu có dấu hiệu tấn công, điều tra thêm log DNS, VPN/DHCP, endpoint, IDS và các luồng cùng nguồn trong cửa sổ thời gian liên quan.
+1. **Source IP 10.20.10.25** belongs to the Users zone in the hypothetical diagram; correlate which device was assigned that address **at the time of the log**.
+2. **Destination IP 10.20.30.12** belongs to the Data zone; port **5432** is commonly associated with PostgreSQL, though port alone does not prove the actual service.
+3. **action=deny** indicates the control point rejected the traffic under the rule named in the log.
+4. Check whether this was an application misconfiguration, authorized testing, or a device probing for services.
+5. If signs of attack exist, further investigate DNS, VPN/DHCP, endpoint, and IDS logs, as well as flows from the same source within the relevant time window.
 
-Lưu ý về vị trí quan sát:
+Notes on observation point:
 
-| Vị trí log | IP có thể nhìn thấy | Hệ quả |
+| Log Location | Visible IPs | Implications |
 |---|---|---|
-| Máy khách trước NAT | IP private máy khách và IP đích bên ngoài | Dễ liên hệ tiến trình, tài khoản và địa chỉ cấp phát nội bộ |
-| Firewall trước NAT | Thường thấy địa chỉ private, tùy mô hình và thứ tự xử lý | Hữu ích để gán luồng cho subnet nội bộ |
-| Firewall sau NAT | Có thể thấy IP công cộng và cổng đã dịch | Cần log ánh xạ NAT để liên hệ về máy gốc |
-| Reverse proxy / load balancer | Có thể thấy IP của proxy hoặc peer gần nhất | Cần cơ chế chuyển thông tin client có nguồn tin cậy; không tin header tự khai từ Internet |
-| IDS qua cổng mirror | Chỉ thấy lưu lượng đi qua vị trí được mirror | Có thể bỏ sót east-west traffic trong cùng subnet hoặc đoạn mã hóa |
+| Client before NAT | Client private IP and external destination IP | Easy to correlate with process, account, and internal address allocation |
+| Firewall before NAT | Usually sees private addresses, depending on architecture and processing order | Useful for attributing flows to internal subnets |
+| Firewall after NAT | May see public IP and translated port | Requires NAT translation logs to trace back to the originating host |
+| Reverse proxy / load balancer | May see IP of proxy or nearest peer | Requires trusted mechanism for forwarding client info; do not trust self-asserted headers from the Internet |
+| IDS via mirror port | Sees only traffic passing the mirrored point | May miss east-west traffic within the same subnet or encrypted segments |
 
-Khi dùng IPv6, log có thể chứa nhiều địa chỉ cho cùng thiết bị vì địa chỉ tạm thời hoặc nhiều giao diện. Luôn lưu **timestamp chính xác**, thông tin múi giờ, giao diện, vùng mạng, định danh thiết bị/người dùng nếu có, và bảo vệ log khỏi sửa đổi trái phép.
+With IPv6, logs may contain multiple addresses for the same device due to temporary addresses or multiple interfaces. Always record **accurate timestamps**, timezone, interface, network zone, and device/user identifiers when available, and protect logs against tampering.
 
-## 11. Thực hành quan sát IP và đường đi gói tin
+## 11. Practice: Observing IPs and Packet Paths
 
-Đây là bài thực hành **đọc và xác minh** trong mạng/lab do bạn được phép quản lý. Các địa chỉ trong ví dụ là địa chỉ tài liệu hoặc nội bộ giả định.
+This is a **read and verify** exercise in a network/lab you are authorized to manage. Addresses in the examples are documentation or hypothetical internal addresses.
 
-### 11.1. Quan sát địa chỉ, prefix và route
+### 11.1. Observing Addresses, Prefixes, and Routes
 
-Trên Linux:
+On Linux:
 
 ~~~bash
-# Xem địa chỉ IPv4/IPv6 của các giao diện
+# View IPv4/IPv6 addresses on interfaces
 ip -br address
 
-# Xem tuyến IPv4 và IPv6
+# View IPv4 and IPv6 routes
 ip route
 ip -6 route
 
-# Xem hệ điều hành chọn tuyến nào tới đích IPv4 ví dụ
+# Check which route the OS selects to an example IPv4 destination
 ip route get 10.20.20.15
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
-# Xem địa chỉ IPv4/IPv6 và độ dài prefix
+# View IPv4/IPv6 addresses and prefix lengths
 Get-NetIPAddress
 
-# Xem bảng định tuyến IP
+# View IP routing table
 Get-NetRoute
 
-# Kiểm tra cổng TCP của một dịch vụ trong lab được phép
+# Test TCP port connectivity to an authorized lab service
 Test-NetConnection -ComputerName 10.20.20.15 -Port 443
 ~~~
 
-Hãy tìm địa chỉ hiện dùng, prefix length, default gateway/route và giao diện được chọn. **Đừng suy luận rằng có route thì kết nối sẽ thành công**; firewall, dịch vụ không lắng nghe, DNS, TLS hoặc quyền ứng dụng đều có thể khiến giao tiếp thất bại.
+Look for the active address, prefix length, default gateway/route, and selected interface. **Do not assume that having a route means the connection will succeed**; firewalls, non-listening services, DNS, TLS, or application permissions can all cause communication to fail.
 
-### 11.2. Quan sát ánh xạ tên miền sang IP
+### 11.2. Observing Domain-to-IP Mapping
 
-Trên Linux (nếu máy có tiện ích phù hợp):
+On Linux (if appropriate utilities are installed):
 
 ~~~bash
 dig A example.com
 dig AAAA example.com
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 Resolve-DnsName example.com -Type A
 Resolve-DnsName example.com -Type AAAA
 ~~~
 
-Kiểm tra xem cùng tên có thể có nhiều bản ghi không, TTL của câu trả lời DNS là bao nhiêu và địa chỉ được trả về có thể đổi theo thời gian hay không. Kết quả không nhất thiết giống nhau giữa các resolver hoặc các vị trí mạng.
+Check whether the same name has multiple records, what the DNS response TTL is, and whether returned addresses change over time. Results are not necessarily identical across different resolvers or network locations.
 
-### 11.3. Bài lab phân đoạn an toàn
+### 11.3. Safe Segmentation Lab
 
-Trong mạng thử nghiệm có hai subnet **10.20.10.0/24** và **10.20.30.0/24**:
+In a test network with two subnets **10.20.10.0/24** and **10.20.30.0/24**:
 
-1. Gán máy khách thử nghiệm ở vùng Users, máy chủ thử nghiệm ở vùng Data.
-2. Cấu hình chính sách chỉ cho phép những luồng hợp lệ của bài lab, đồng thời từ chối Users → Data tới cổng không được duyệt.
-3. Xác minh từ máy khách rằng truy cập tới dịch vụ được phép thành công và truy cập tới dịch vụ bị cấm không thành công.
-4. Đối chiếu firewall log tại thời điểm thử nghiệm, ghi nhận source IP, destination IP, cổng, quyết định và vị trí quan sát.
-5. Nếu lab có VPN/NAT, thử lại để xem IP nào được log trước và sau điểm dịch địa chỉ.
+1. Place a test client in the Users zone and a test server in the Data zone.
+2. Configure policy to allow only valid lab flows while denying Users → Data to unapproved ports.
+3. Verify from the client that access to permitted services succeeds and access to prohibited services fails.
+4. Correlate firewall logs at the time of testing, noting source IP, destination IP, port, decision, and observation point.
+5. If the lab has VPN/NAT, test again to see which IPs are logged before and after address translation.
 
-Kết quả kỳ vọng về mặt chính sách:
+Expected policy outcomes:
 
 ~~~text
-10.20.10.25 -> 10.20.20.15:443    ALLOW (nếu được duyệt)
+10.20.10.25 -> 10.20.20.15:443    ALLOW (if approved)
 10.20.10.25 -> 10.20.30.12:5432   DENY + LOG
-10.20.20.15 -> 10.20.30.12:5432   ALLOW (nếu ứng dụng cần)
+10.20.20.15 -> 10.20.30.12:5432   ALLOW (if required by app)
 ~~~
 
-Đây là **kết quả mô phỏng**, không phải log thực thu được từ hệ thống. Khi đánh giá mạng thật, cần xét chiều trả lời, kết nối đang tồn tại, IPv6, tuyến dự phòng và luồng quản trị/giám sát.
+These are **simulated outcomes**, not actual logs captured from a system. When evaluating a real network, consider return paths, existing connections, IPv6, backup routes, and management/monitoring flows.
 
-### 11.4. Câu hỏi tự kiểm tra
+### 11.4. Self-Check Questions
 
-1. Vì sao máy có IP **10.20.10.25/24** thường cần default gateway để liên lạc với **10.20.20.15/24**?
-2. Tại sao router thay đổi MAC của frame khi chuyển tiếp nhưng bình thường không thay đổi destination IP?
-3. Với một máy có IP động qua DHCP, cần những log nào để xác định ai sử dụng IP ấy ở một thời điểm trong quá khứ?
-4. Vì sao một địa chỉ IP công cộng sau NAT không đủ chứng minh người dùng gây ra kết nối?
-5. IPv6 có thể khiến kiến trúc chỉ lọc IPv4 thiếu kiểm soát theo những cách nào?
-6. Nếu firewall đã chặn kết nối tới DB nhưng IDS vẫn báo quét IP hàng loạt, hai tín hiệu này bổ sung cho nhau ra sao?
+1. Why does a host with IP **10.20.10.25/24** typically need a default gateway to communicate with **10.20.20.15/24**?
+2. Why does a router change the frame's MAC address when forwarding, while normally leaving the destination IP unchanged?
+3. For a host assigned a dynamic IP via DHCP, which logs are needed to determine who used that IP at a past point in time?
+4. Why is a public IP address behind NAT insufficient to prove which user initiated a connection?
+5. In what ways can IPv6 cause an IPv4-only filtering architecture to miss controls?
+6. If a firewall already blocked connections to the DB but an IDS still alerts on bulk IP scanning, how do these two signals complement each other?
 
-**Gợi ý:** Khi trả lời, luôn phân biệt địa chỉ, subnet, route, dịch vụ, danh tính và thời điểm. Đây là các yếu tố khác nhau dù chúng có thể xuất hiện trong cùng một bản ghi sự kiện mạng.
+**Hint:** When answering, always separate address, subnet, route, service, identity, and timestamp. These are distinct factors even though they may appear in the same network event record.
 
-## 12. Những điểm cần ghi nhớ
+## 12. Key Takeaways
 
-- **Địa chỉ IP định vị nguồn và đích ở tầng mạng**, hỗ trợ router quyết định đường đi qua các mạng; nó không tự chứng minh danh tính và không bảo đảm gói tin được giao thành công.
-- **Prefix/CIDR và bảng định tuyến** cho biết địa chỉ thuộc phạm vi nào và gói tin đi hướng nào; firewall/ACL quyết định luồng nào được phép qua ranh giới.
-- **IPv4 và IPv6 cùng cần được bảo vệ**. Sự khác biệt về cấp phát, Neighbor Discovery, multicast và địa chỉ tạm thời ảnh hưởng đến chính sách và truy vết.
-- **DNS, NAT, DHCP, VPN và proxy** tạo thêm các phép ánh xạ giữa tên miền, người dùng, địa chỉ và phiên; điều tra sự cố phải giữ đúng thời điểm và vị trí quan sát.
-- **Bảo mật theo lớp không thể chỉ dựa vào IP**: hãy kết hợp phân đoạn, xác thực, quyền ứng dụng, TLS, kiểm soát egress, IDS/IPS, log và quy trình ứng phó.
+- **IP addresses locate source and destination at the network layer**, helping routers decide paths across networks; they do not by themselves prove identity or guarantee packet delivery.
+- **Prefixes/CIDR and routing tables** determine which range an address belongs to and where packets go; firewalls/ACLs decide which flows are permitted across boundaries.
+- **Both IPv4 and IPv6 must be protected**. Differences in allocation, Neighbor Discovery, multicast, and temporary addresses affect policies and investigation.
+- **DNS, NAT, DHCP, VPNs, and proxies** introduce additional mappings between domains, users, addresses, and sessions; incident investigation must preserve exact timestamps and observation points.
+- **Defense-in-depth cannot rely on IP alone**: combine segmentation, authentication, application permissions, TLS, egress controls, IDS/IPS, logging, and response procedures.
 
-Khi gặp một gói tin lạ, ba câu hỏi hữu ích nhất là: **Địa chỉ này hiện thuộc đâu? Gói tin đi qua ranh giới nào? Ngoài IP, còn bằng chứng gì để xác định đây là kết nối được phép?** Trả lời được ba câu hỏi ấy sẽ giúp bạn đọc lưu lượng chính xác hơn và đặt kiểm soát bảo mật ở đúng chỗ.
+When encountering an unfamiliar packet, the three most useful questions are: **Where does this address currently belong? Which boundaries does the packet cross? Besides IP, what evidence confirms this is an authorized connection?** Answering these three questions helps you read traffic accurately and place security controls in the right places.

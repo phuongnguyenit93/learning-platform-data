@@ -1,249 +1,249 @@
-# Ẩn danh định danh: Bảo vệ khả năng nhận diện trong vòng đời IAM
+# Anonymize identity: Protecting identifiability across the IAM lifecycle
 
-> **Chương:** Privacy và identity  
+> **Chapter:** Privacy and identity  
 > **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`  
-> **Bối cảnh:** Quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, từ xác minh, tạo tài khoản và cấp quyền đến rà soát, thay đổi vai trò và thu hồi. Nội dung liên kết **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán và giảm quyền truy cập tồn dư**.  
-> **Thông điệp chính:** Có thể giảm khả năng nhận diện người dùng ở các luồng không cần danh tính thật, nhưng IAM vẫn phải duy trì **liên kết được bảo vệ** khi cần xác thực, phân quyền và deprovision đúng chủ thể.
+> **Context:** Identity lifecycle management under **Joiner–Mover–Leaver (JML)**, from proofing, account creation, and provisioning to reviews, role changes, and revocation. Content connects **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing, and reducing residual access**.  
+> **Core message:** User identifiability can be reduced in flows that do not require real identities, yet IAM must still preserve **protected linkages** whenever authenticating, authorizing, and deprovisioning the exact subject.
 
-## 1. Vì sao IAM cần quan tâm đến ẩn danh định danh?
+## 1. Why should IAM care about anonymizing identities?
 
-Hệ thống Identity and Access Management (IAM) thường nắm một bản đồ chi tiết về con người và tài nguyên họ truy cập:
+An Identity and Access Management (IAM) system typically holds a detailed map of people and the resources they access:
 
-- Ai là nhân viên, nhà thầu hoặc đối tác.
-- Họ có mã danh tính, tài khoản IdP và tài khoản ứng dụng nào.
-- Thuộc tính `orgUnitId`, vai trò và nhóm quyền nào đang điều khiển RBAC/ABAC.
-- Họ đã đăng nhập khi nào, ở thiết bị nào, có bị yêu cầu MFA hay không.
-- Quyền nào được cấp hoặc thu hồi trong vòng đời Joiner–Mover–Leaver.
-- Ai sở hữu service account, API key hoặc workload identity.
+- Who is an employee, contractor, or partner.
+- Which identity IDs, IdP accounts, and application accounts they hold.
+- Which `orgUnitId`, roles, and access groups govern RBAC/ABAC.
+- When they logged in, from which devices, and whether MFA was prompted.
+- Which entitlements were granted or revoked during Joiner–Mover–Leaver.
+- Who owns service accounts, API keys, or workload identities.
 
-Nếu mọi hệ thống phân tích, báo cáo, kiểm thử và hỗ trợ đều thấy tên thật, email, số nhân sự cùng lịch sử quyền chi tiết, phạm vi thông tin có thể bị lộ sẽ tăng rất nhanh. **Ẩn danh hoặc giảm khả năng nhận diện** là cách làm cho dữ liệu phục vụ đúng mục đích mà không trao quá nhiều thông tin cá nhân cho người nhận.
+If every analytics, reporting, testing, and support system sees real names, emails, employee numbers, and granular entitlement histories, exposure surface grows rapidly. **Anonymization or reducing identifiability** ensures data serves its intended purpose without handing excessive personal details to recipients.
 
-Nhưng có một nghịch lý: IAM cần biết **đúng người** để khóa **đúng tài khoản**. Nếu xóa không thể phục hồi mọi liên kết từ danh tính gốc tới tài khoản đích trước khi xử lý Leaver, hệ thống có thể để sót quyền truy cập. Vì thế, mục tiêu không phải “mọi định danh đều vô danh”, mà là **chọn mức định danh thấp nhất vẫn đủ an toàn cho mỗi tác vụ**.
+Yet a paradox exists: IAM must know the **exact person** to lock the **exact accounts**. Irreversibly wiping every link from core identity to target accounts before handling Leaver can leave residual access behind. Thus, the goal is not "every identifier is anonymous," but **choosing the lowest level of identifiability still safe for each task**.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **ẩn danh (anonymization)**, **mã giả hóa (pseudonymization)**, che dữ liệu, tokenization và mã hóa.
-2. Nhận diện rủi ro **tái nhận diện (re-identification)** từ tổ hợp định danh, thuộc tính và log.
-3. Thiết kế **opaque ID**, định danh theo phạm vi ứng dụng và ánh xạ có kiểm soát trong IdP/SSO/SCIM.
-4. Quyết định khi nào nên dùng dữ liệu tổng hợp/ẩn danh và khi nào IAM cần giữ subject mapping.
-5. Xử lý dữ liệu cho Joiner–Mover–Leaver, RBAC/ABAC, audit, service identities và yêu cầu quyền dữ liệu.
-6. Xây dựng quy trình phát hành tập dữ liệu đã xử lý với kiểm thử rủi ro và retention.
+1. Distinguish **anonymization**, **pseudonymization**, data masking, tokenization, and encryption.
+2. Identify **re-identification** risks from combinations of identifiers, attributes, and logs.
+3. Design **opaque IDs**, application-scoped identifiers, and controlled mappings in IdP/SSO/SCIM.
+4. Decide when to use aggregated/anonymized data versus when IAM must keep subject mappings.
+5. Handle data for Joiner–Mover–Leaver, RBAC/ABAC, audits, service identities, and data-rights requests.
+6. Build release workflows for processed datasets with risk testing and retention.
 
-## 2. Định nghĩa: ẩn danh thực sự khác mã giả hóa
+## 2. Definitions: true anonymization differs from pseudonymization
 
-**Ẩn danh (anonymization)** nhằm làm cho thông tin không còn liên quan tới một cá nhân **được nhận diện hoặc có thể nhận diện bằng các phương tiện có khả năng được sử dụng một cách hợp lý trong ngữ cảnh áp dụng**. Đây là đánh giá rủi ro dựa trên tập dữ liệu, môi trường, người nhận và nguồn bổ sung, không chỉ là đổi tên cột.
+**Anonymization** aims to ensure information no longer relates to an **identified or identifiable individual by means reasonably likely to be used in the applicable context**. This is a risk assessment covering the dataset, environment, recipients, and auxiliary sources—not merely renaming columns.
 
-**Mã giả hóa (pseudonymization)** thay hoặc tách thông tin nhận diện trực tiếp để dữ liệu không còn gắn ngay với một người **nếu thiếu thông tin bổ sung**, trong khi vẫn có khả năng liên kết ngược nếu có bảng ánh xạ, bí mật hoặc nguồn phù hợp.
+**Pseudonymization** replaces or separates directly identifying info so data no longer attaches immediately to a person **without additional information**, while reverse linking remains possible given mapping tables, secrets, or suitable sources.
 
-Ví dụ:
+Example:
 
 ```text
-Dữ liệu gốc:
+Original data:
   personId: P-1048
   name: Nguyen An
   workEmail: an@example.invalid
   orgUnitId: finance
   lastLoginAt: 2026-11-23T02:08:00Z
 
-Mã giả hóa:
+Pseudonymized:
   subjectKey: ux-73ac92
   orgUnitId: finance
   lastLoginAt: 2026-11-23T02:08:00Z
 
-Dữ liệu thống kê ít liên kết hơn:
+Lower-linkability statistical data:
   month: 2026-11
   orgGroup: business-functions
   activeUsers: 236
 ```
 
-Bản thứ hai **chưa được coi là ẩn danh**: IAM có thể còn bảng `ux-73ac92 → P-1048`, và tổ hợp phòng ban/thời gian cũng có thể tái nhận diện. Bản thống kê thứ ba giảm đáng kể chi tiết cá nhân, nhưng vẫn cần xem có nhóm nhỏ, phép truy vấn bổ sung hoặc nguồn ngoài cho phép suy ra cá nhân hay không.
+The second record is **not yet considered anonymous**: IAM may still hold `ux-73ac92 → P-1048`, and the department/timestamp combination can also re-identify. The third statistical record drastically cuts personal detail, yet still requires checking whether small cohorts, extra queries, or external sources allow inferring an individual.
 
-### 2.1. Các khái niệm không nên đánh đồng
+### 2.1. Concepts that must not be conflated
 
-| Kỹ thuật | Bản chất | Có khả năng liên kết về người? | Phù hợp cho |
+| Technique | Nature | Still linkable to a person? | Suitable for |
 |---|---|---|---|
-| **Data minimization** | Bỏ trường hoặc bản ghi không cần | Có thể còn | Mọi luồng IAM |
-| **Masking/redaction** | Che một phần giá trị khi hiển thị hoặc xuất | Có thể còn ở nguồn | UI helpdesk, bản xuất giới hạn |
-| **Pseudonymization** | Dùng mã giả thay định danh trực tiếp | Thường có, nếu còn mapping hoặc cách đối chiếu | Phân tích cần liên kết sự kiện trong phạm vi |
-| **Tokenization** | Thay giá trị bằng token, ánh xạ nằm trong vault | Có qua vault | Tách dữ liệu nhạy cảm khỏi consumer |
-| **Encryption** | Bảo vệ dữ liệu bằng khóa mật mã | Có khi được giải mã | Lưu trữ/truyền tải bảo mật |
-| **Hashing** | Biến đổi một chiều theo hàm băm | Vẫn có thể suy đoán hoặc đối chiếu | Kiểm tra tính toàn vẹn, một số kiểu liên kết có kiểm soát |
-| **Aggregation/generalization** | Gom nhiều record hoặc giảm độ chi tiết | Giảm, nhưng còn rủi ro suy luận | Báo cáo xu hướng và chỉ số |
-| **Anonymization** | Giảm rủi ro nhận diện tới ngưỡng phù hợp ngữ cảnh | Không nên còn khả năng nhận diện hợp lý theo đánh giá | Dataset/báo cáo không cần theo dõi cá nhân |
+| **Data minimization** | Remove unneeded fields or records | Possibly | All IAM flows |
+| **Masking/redaction** | Partially obscure values on display or export | Possibly at source | Helpdesk UI, restricted exports |
+| **Pseudonymization** | Replace direct identifiers with pseudonyms | Usually yes, if mappings or matching remain | Analytics needing scoped event correlation |
+| **Tokenization** | Swap values for tokens; mappings sit in a vault | Yes via vault | Isolating sensitive data from consumers |
+| **Encryption** | Protect data with cryptographic keys | Yes when decrypted | Secure storage/transit |
+| **Hashing** | One-way digest transformation | Can still be guessed or matched | Integrity checks, controlled linkage |
+| **Aggregation/generalization** | Group records or coarsen granularity | Reduced, though inference risks remain | Trend and KPI reporting |
+| **Anonymization** | Reduce identification risk to a context-appropriate threshold | No reasonable identifiability remaining per assessment | Datasets/reports needing no individual tracking |
 
-**Kết luận:** dữ liệu đã mã hóa, đã băm hoặc đã thay tên **không mặc nhiên vô danh**. Dữ liệu `personId` đổi thành `user-5839` vẫn là thông tin có thể liên kết nếu ứng dụng còn bảng ghép.
+**Conclusion:** encrypted, hashed, or renamed data is **not inherently anonymous**. Changing `personId` to `user-5839` remains linkable information if an app holds a join table.
 
-### 2.2. Một số phân loại pháp lý phụ thuộc khu vực
+### 2.2. Some legal classifications vary by region
 
-Trong GDPR, khái niệm **personal data** và **pseudonymisation** được mô tả ở Điều 4; Recital 26 nêu việc xem xét khả năng nhận diện dựa trên các phương tiện có khả năng được dùng hợp lý. Dữ liệu được pseudonymize vẫn có thể là dữ liệu cá nhân. Các khuôn khổ khác có khái niệm và ngưỡng đánh giá riêng.
+Under GDPR, **personal data** and **pseudonymisation** are defined in Article 4; Recital 26 addresses assessing identifiability based on means reasonably likely to be used. Pseudonymized data can remain personal data. Other frameworks define their own concepts and thresholds.
 
-Không nên tuyên bố “dữ liệu chắc chắn nằm ngoài mọi luật privacy” chỉ vì một script bỏ cột email. Khi phát hành dữ liệu thật, cần đánh giá theo quy định và chính sách đang áp dụng, có owner chịu trách nhiệm.
+Never declare "data is definitely outside all privacy laws" merely because a script dropped the email column. When releasing real datasets, assess under applicable rules and policies with an accountable owner.
 
-## 3. Xác định mục đích trước khi chọn kỹ thuật
+## 3. Define the purpose before picking a technique
 
-Ẩn danh có ý nghĩa khi phù hợp **mục đích xử lý**. Một số nghiệp vụ buộc phải xác định chính xác chủ thể; các nghiệp vụ khác chỉ cần thống kê.
+Anonymization works when matched to **processing purpose**. Some workflows require pinpointing the exact subject; others need only statistics.
 
-| Nghiệp vụ IAM | Có cần biết một người cụ thể không? | Thiết kế phù hợp |
+| IAM workflow | Need to know a specific person? | Appropriate design |
 |---|---|---|
-| Tạo account Joiner tại IdP | Có | Identity gốc và account mapping được bảo vệ |
-| Thu hồi quyền khi Leaver | Có | Khóa chủ thể ổn định và mapping tới mọi đích |
-| Ra quyết định truy cập thời gian thực | Thường cần chủ thể/thuộc tính được xác thực | Opaque ID + role/ABAC tối thiểu |
-| Gửi token đăng nhập cho SaaS | Cần nhận diện trong phạm vi ứng dụng | Subject ID theo issuer/sector, claim tối thiểu |
-| Đếm số nhân viên có MFA theo tháng | Không cần tên từng người trong báo cáo | Aggregate theo tháng với kiểm soát nhóm nhỏ |
-| Phân tích độ trễ SCIM theo ứng dụng | Có thể cần correlation ID trong pipeline, không cần PII ở báo cáo | Mã sự kiện/ứng dụng và thống kê |
-| Điều tra account takeover | Cần truy vết có quyền | Mã giả trong log thường ngày, re-identification có phê duyệt |
-| Rà soát quyền của một người | Có | Danh tính chính xác, scope theo reviewer và kỳ rà soát |
-| Xuất dữ liệu mẫu để kiểm thử | Không nên dùng hồ sơ thật nếu tránh được | Dữ liệu tổng hợp/synthetic hoặc đã xử lý phù hợp |
-| Kiểm toán xác nhận đã revoke | Cần ghép được sự kiện với subject và đích | Opaque link + audit mapping có kiểm soát |
+| Create Joiner account in IdP | Yes | Core identity and protected account mappings |
+| Revoke access on Leaver | Yes | Stable subject key and mappings to all targets |
+| Real-time access decision | Usually needs verified subject/attributes | Opaque ID + minimal role/ABAC |
+| Send login token to SaaS | Needs identification within app scope | Issuer/sector-scoped subject ID, minimal claims |
+| Monthly MFA adoption count | No individual names needed in report | Monthly aggregates with small-cohort controls |
+| Analyze SCIM latency by app | May need pipeline correlation ID; no PII in report | Event/app IDs and statistics |
+| Investigate account takeover | Needs authorized traceability | Pseudonyms in routine logs; approved re-identification |
+| Review one person's entitlements | Yes | Exact identity, scoped by reviewer and review cycle |
+| Export sample data for testing | Avoid real profiles whenever possible | Synthetic or appropriately processed data |
+| Audit confirmation of revocation | Must link event to subject and target | Opaque link + controlled audit mapping |
 
-Một bảng analytics có thể hợp lý khi chứa số lượng account còn hoạt động theo nhóm quyền. Ngược lại, không thể dùng số liệu tổng hợp để quyết định **chính xác** tài khoản SaaS nào phải disable lúc một người nghỉ việc.
+An analytics table validly counts active accounts per access group. Conversely, aggregated counts can never decide **precisely** which SaaS accounts to disable when someone resigns.
 
-## 4. Mô hình đe dọa: ai có thể tái nhận diện?
+## 4. Threat model: who could re-identify?
 
-Ẩn danh không phải câu hỏi chỉ dành cho thuật toán; cần xác định **đối thủ, nguồn dữ liệu và kênh kết hợp**.
+Anonymization is not purely an algorithm question; identify **adversaries, auxiliary datasets, and correlation channels**.
 
-### 4.1. Đối thủ có thể là ai?
+### 4.1. Who could the adversary be?
 
-- Nhân viên phân tích chỉ được xem báo cáo nhưng lại biết lịch trực hoặc danh sách phòng ban.
-- Một SaaS nhận cùng email hoặc mã nhân viên ở nhiều ứng dụng.
-- Người có quyền truy cập log và bản xuất dữ liệu nhưng không có quyền vào HRIS.
-- Đối tượng bên ngoài có dữ liệu công khai về tên, chức vụ và sự kiện.
-- Dịch vụ hoặc tài khoản nội bộ bị chiếm có thể truy vấn nhiều nguồn.
-- Người vận hành có khả năng xuất hàng loạt hoặc xem bảng ánh xạ mã giả.
+- An analyst cleared only for reports who also knows shift schedules or department rosters.
+- A SaaS receiving the same email or employee ID across multiple apps.
+- Anyone with access to logs and exports yet barred from HRIS.
+- External actors holding public names, titles, and event listings.
+- A compromised internal service or account capable of querying multiple sources.
+- Operators able to bulk-export or view pseudonym mapping tables.
 
-### 4.2. Những kiểu tấn công thường gặp
+### 4.2. Common attack patterns
 
-| Kỹ thuật | Ví dụ | Vì sao nguy hiểm |
+| Technique | Example | Why dangerous |
 |---|---|---|
-| **Direct lookup** | Tập dữ liệu vẫn có email hoặc số nhân viên | Nhận diện ngay |
-| **Linkage attack** | Ghép giờ đăng nhập với lịch trực công khai | Mã giả không che được người dùng |
-| **Singling out** | Chỉ có một quản trị viên làm việc đêm ở một site | Một record riêng biệt có thể bị nhận diện |
-| **Inference attack** | Từ kết quả truy vấn nhóm nhỏ suy ra người đã nghỉ | Không cần tên trong bảng |
-| **Dictionary attack** | Băm email bằng SHA-256 rồi thử danh sách email | Hash dễ đoán không tạo ẩn danh |
-| **Differencing attack** | So hai báo cáo trước/sau khi một người gia nhập | Suy ra dữ liệu đóng góp của cá nhân |
-| **Re-identification via mapping** | Lộ kho `pseudonym → personId` | Mất ranh giới giữa analytics và IAM |
-| **Cross-service correlation** | Hai ứng dụng nhận cùng global subject và timestamp | Dễ dựng hồ sơ hành vi xuyên dịch vụ |
+| **Direct lookup** | Dataset still retains email or employee number | Immediate identification |
+| **Linkage attack** | Joining login times with public shift rosters | Pseudonyms fail to hide the user |
+| **Singling out** | Only one admin works overnight at a site | A distinct record can be identified |
+| **Inference attack** | Deducing a departed person from small-group queries | No name needed in the table |
+| **Dictionary attack** | Hashing emails with SHA-256 and testing an email list | Guessable hashes yield no anonymity |
+| **Differencing attack** | Comparing reports before and after one person joins | Deduces individual contribution |
+| **Re-identification via mapping** | Exposure of `pseudonym → personId` store | Collapses boundary between analytics and IAM |
+| **Cross-service correlation** | Two apps receive identical global subject and timestamp | Easy cross-service behavioral profiling |
 
-Một báo cáo chỉ có ba cột `orgUnit`, `month`, `count` vẫn có thể tiết lộ cá nhân nếu `count=1` và người ngoài biết thành viên duy nhất của nhóm.
+A three-column report (`orgUnit`, `month`, `count`) can still disclose an individual if `count=1` and outsiders know the group's sole member.
 
-### 4.3. Rủi ro thay đổi theo thời gian
+### 4.3. Risk shifts over time
 
-Hôm nay một bảng có thể khó nhận diện, nhưng ngày mai xuất hiện dữ liệu công khai, truy vấn mới, tập dữ liệu bổ sung hoặc một bên nhận có nhiều quyền hơn. Vì vậy, **đánh giá tái nhận diện cần được rà soát khi tập dữ liệu, người nhận hoặc mục đích thay đổi**; không chỉ kiểm tra một lần lúc xuất file.
+A table may resist identification today, yet tomorrow bring public datasets, new queries, supplemental tables, or recipients gaining broader permissions. Therefore, **re-identification assessments must be revisited whenever datasets, recipients, or purposes change**—not checked just once at export.
 
-## 5. Bắt đầu từ giảm dữ liệu, không bắt đầu bằng thuật toán
+## 5. Start with data reduction, not algorithms
 
-Trước khi sử dụng hashing, HMAC hoặc tokenization, hỏi liệu nghiệp vụ có thể **không xử lý trường đó** hay không.
+Before reaching for hashing, HMAC, or tokenization, ask whether the workflow can simply **omit that field**.
 
-Ví dụ tính tỷ lệ nhân viên bật MFA theo tháng:
+For example, computing monthly employee MFA enrollment rate:
 
-- Không cần họ tên và email.
-- Không cần địa chỉ nhà hoặc ảnh giấy tờ.
-- Có thể không cần chi tiết từng lần đăng nhập.
-- Có thể cần một subject ID tạm **trong pipeline được bảo vệ** để tránh đếm trùng.
-- Báo cáo cuối có thể chỉ cần `month`, `orgGroup`, `eligibleUsers` và `mfaEnrolledUsers`.
+- No full names or emails needed.
+- No home addresses or ID scans needed.
+- Per-login details may be unnecessary.
+- A temporary subject ID **inside a protected pipeline** may be needed to deduplicate counts.
+- Final reports may need only `month`, `orgGroup`, `eligibleUsers`, and `mfaEnrolledUsers`.
 
-**Data minimization** thường giảm rủi ro tốt hơn cố bảo vệ một tập dữ liệu quá rộng bằng một lớp mã hóa rồi cho mọi bên đọc.
+**Data minimization** usually lowers risk better than encrypting an overly broad dataset and letting everyone read it.
 
-### 5.1. Quy tắc quyết định ba tầng
+### 5.1. Three-tier decision rule
 
-1. **Không giữ** trường không cần.
-2. Nếu cần liên kết nghiệp vụ nhưng không cần danh tính thật ở bên nhận, **mã giả hóa có scope** và giữ bảng ánh xạ ở vùng bảo vệ.
-3. Nếu không cần liên kết cá nhân và đủ điều kiện, **tổng hợp/ẩn danh** với đánh giá rủi ro trước khi phát hành.
+1. **Omit** unneeded fields.
+2. If operational correlation is needed without exposing real identity to recipients, apply **scoped pseudonymization** and keep mapping tables in a protected zone.
+3. If individual linkage is unnecessary and conditions permit, **aggregate/anonymize** with a pre-release risk assessment.
 
-Tầng thứ ba không thể áp dụng máy móc cho workflow thu hồi quyền hoặc DSAR cần xác định đúng người.
+Tier three cannot apply mechanically to access-revocation workflows or DSARs that must pinpoint exact individuals.
 
-## 6. Phân tách hệ thống vận hành và sản phẩm dữ liệu
+## 6. Separating operational systems from data products
 
-Một cách thiết kế an toàn là tách dữ liệu **identity operations** khỏi dữ liệu **analytics/observability**:
+A safe design separates **identity operations** data from **analytics/observability** data:
 
 ```mermaid
 flowchart LR
-    HR["HRIS / nguồn nhân sự"] --> IAM["IAM core<br/>personId, trạng thái JML"]
+    HR["HRIS / HR source"] --> IAM["IAM core<br/>personId, JML state"]
     IAM --> PDP["Policy engine<br/>RBAC/ABAC"]
     IAM --> IDP["IdP / SSO"]
-    IAM --> SCIM["SCIM / ứng dụng đích"]
+    IAM --> SCIM["SCIM / target apps"]
     IAM --> MAP["Restricted mapping vault"]
     IDP --> LOG["Security events"]
     SCIM --> LOG
     IAM --> LOG
     LOG --> FILTER["Purpose filter + data minimization"]
-    FILTER --> PSEUDO["Scoped pseudonyms<br/>vùng phân tích hạn chế"]
-    PSEUDO --> AGG["Aggregate + suppression<br/>đánh giá tái nhận diện"]
-    AGG --> REPORT["Báo cáo ít khả năng nhận diện"]
-    MAP -. "Chỉ dùng theo workflow có thẩm quyền" .-> PSEUDO
+    FILTER --> PSEUDO["Scoped pseudonyms<br/>restricted analytics zone"]
+    PSEUDO --> AGG["Aggregate + suppression<br/>re-identification check"]
+    AGG --> REPORT["Low-identifiability reports"]
+    MAP -. "Used only via authorized workflows" .-> PSEUDO
 ```
 
-Quy tắc luồng:
+Flow rules:
 
-- **IAM core:** giữ danh tính thật hoặc khóa gốc ổn định ở môi trường đủ bảo vệ để thực hiện JML.
-- **IdP/SCIM:** chỉ truyền thuộc tính cần cho xác thực và tạo tài khoản.
-- **Mapping vault:** giữ liên kết nhạy cảm, có RBAC/ABAC, audit và mục đích cụ thể.
-- **Analytics:** không tự nhận toàn bộ bản sao HRIS hoặc account mapping.
-- **Báo cáo:** ưu tiên thống kê hoặc mô hình giảm liên kết khi mục đích không đòi xác định người.
+- **IAM core:** holds real identities or stable root keys in an adequately protected environment to execute JML.
+- **IdP/SCIM:** transmits only attributes required for authentication and provisioning.
+- **Mapping vault:** holds sensitive linkages, governed by RBAC/ABAC, auditing, and concrete purposes.
+- **Analytics:** never receives full HRIS copies or account mappings by default.
+- **Reporting:** favors statistics or link-reduced models when purposes do not require identifying individuals.
 
-Không nên cho công cụ dashboard truy vấn trực tiếp mapping vault chỉ vì đã đổi tên trường subject ID trong bảng phân tích.
+Never let dashboard tools query the mapping vault directly just because the analytics table renamed the subject ID column.
 
-## 7. Kỹ thuật xóa và giảm độ chi tiết (suppression, generalization)
+## 7. Suppression and generalization techniques
 
-### 7.1. Suppression: bỏ trường hoặc record
+### 7.1. Suppression: drop fields or records
 
-Loại bỏ `fullName`, `workEmail`, `nationalId`, IP chi tiết hoặc sự kiện hiếm khi chúng không cần cho báo cáo. Có thể cần bỏ **cả record hoặc nhóm** nếu một tổ hợp thông tin vẫn nhận diện được người.
+Remove `fullName`, `workEmail`, `nationalId`, detailed IPs, or rare events when unneeded for reporting. Dropping **entire records or cohorts** may be necessary if a combination of traits still identifies a person.
 
-### 7.2. Generalization: thay giá trị cụ thể bằng giá trị rộng hơn
+### 7.2. Generalization: replace specific values with broader ranges
 
-| Chi tiết cao | Mức tổng quát hơn |
+| High detail | Broader level |
 |---|---|
-| Thời điểm đăng nhập từng giây | Ngày, tuần hoặc tháng |
-| IP công cộng cụ thể | Vùng mạng hoặc nhóm mạng phù hợp |
-| Địa điểm chính xác | Khu vực hoặc cụm địa điểm |
-| Chức danh rất hiếm | Nhóm nghề nghiệp rộng |
-| Phòng ban chỉ có một người | Khối chức năng rộng hơn |
-| Thời lượng chính xác | Khoảng thời lượng |
-| Ngày sinh đầy đủ | Nhóm tuổi, nếu thực sự cần |
+| Per-second login timestamp | Day, week, or month |
+| Exact public IP | Network region or appropriate subnet group |
+| Exact location | Region or site cluster |
+| Very rare job title | Broad occupational family |
+| Single-person department | Larger functional division |
+| Exact duration | Duration bucket |
+| Full date of birth | Age band, if genuinely needed |
 
-Tổng quát hóa làm giảm độ chính xác. Nếu dashboard vận hành cần phát hiện incident vào từng phút, không nên áp dụng phép gom tháng cho chính hệ thống phát hiện; có thể giữ dữ liệu chi tiết trong vùng SOC có quyền hạn và chỉ đưa thống kê ra báo cáo rộng.
+Generalization reduces precision. If an operational SOC dashboard needs minute-level incident detection, do not apply monthly bucketing to the detection engine itself; keep granular data in an authorized SOC zone and publish aggregated stats to broad reports.
 
-### 7.3. Aggregation: số liệu thay cho record cá nhân
+### 7.3. Aggregation: metrics instead of individual records
 
 ```text
-Không nên phát hành mặc định:
+Do not publish by default:
   personId=P-1048, role=admin, lastLogin=2026-11-23T02:08:00Z
 
-Báo cáo phù hợp hơn khi mục đích chỉ là xu hướng:
+Better report when purpose is solely trends:
   month=2026-11, authMethod=passkey, signIns=2842
 ```
 
-Vẫn cần kiểm soát các ô hiếm, kết hợp bộ lọc và truy vấn lặp. Một báo cáo tổng hợp **không tự động bảo đảm ẩn danh**.
+Rare cells, filter combinations, and repeated queries still require controls. An aggregated report **does not automatically guarantee anonymity**.
 
-## 8. Mã giả hóa bằng opaque identifier
+## 8. Pseudonymization with opaque identifiers
 
-**Opaque ID** là mã không chứa thông tin có ý nghĩa trực tiếp về người, chẳng hạn `p-8b4f` hoặc một UUID được tạo đúng cách. Opaque ID tốt thường:
+An **opaque ID** carries no directly meaningful information about a person, such as `p-8b4f` or a properly generated UUID. A good opaque ID typically:
 
-- Không mã hóa email, ngày sinh, mã nhân viên hoặc chức danh vào chuỗi.
-- Có phạm vi duy nhất được xác định, tránh tái sử dụng nhầm.
-- Không cho phép bên nhận suy ra dữ liệu cá nhân qua cấu trúc ID.
-- Không được dùng làm credential hoặc bằng chứng xác thực.
-- Có chính sách ánh xạ và xử lý khi identity bị hợp nhất, tách hoặc kết thúc.
-- Có **scope theo tenant/ứng dụng** khi phục vụ bên nhận ngoài ranh giới tin cậy.
+- Does not encode email, birth date, employee ID, or title in the string.
+- Has a defined uniqueness scope, avoiding accidental reuse.
+- Prevents recipients from inferring personal data from ID structure.
+- Is never used as a credential or proof of authentication.
+- Has policies for mapping and handling merges, splits, or termination.
+- Is **scoped by tenant/application** when serving recipients outside a trust boundary.
 
-Một opaque ID giúp **giảm tiết lộ trực tiếp**, nhưng nó vẫn là dữ liệu có thể liên kết nếu bên nhận có thể theo dõi các hành động của cùng mã qua thời gian.
+An opaque ID **reduces direct disclosure**, yet remains linkable data if recipients can track actions of the same ID over time.
 
-### 8.1. Mã toàn tổ chức và mã theo ứng dụng
+### 8.1. Organization-wide IDs versus per-application IDs
 
-| Cách cấp mã | Lợi ích | Rủi ro |
+| Issuance pattern | Benefit | Risk |
 |---|---|---|
-| Một `personId` toàn tổ chức | Đơn giản hóa account mapping và JML | Dễ liên kết chéo nếu chia sẻ tới mọi SaaS |
-| Mã riêng theo ứng dụng | Giảm cross-service correlation | Cần mapping vault để deprovision đúng người |
-| Mã riêng theo phiên/ngày | Khó theo dõi dài hạn ở bên nhận | Không phù hợp nếu ứng dụng cần subject ổn định |
-| Mã chỉ dùng cho báo cáo tổng hợp | Hỗ trợ chống đếm trùng trong pipeline | Nếu tồn tại lâu và xuất ra ngoài vẫn có thể bị liên kết |
+| Single org-wide `personId` | Simplifies account mapping and JML | Easy cross-correlation if shared with all SaaS |
+| App-specific identifier | Reduces cross-service correlation | Requires mapping vault to deprovision right person |
+| Session/day-specific identifier | Harder long-term tracking at recipients | Unsuitable if app needs a stable subject |
+| Aggregate-report-only ID | Aids deduplication inside pipelines | Linkable if long-lived and exported externally |
 
-**Khuyến nghị kiến trúc:** giữ khóa nội bộ ổn định ở IAM, nhưng **không mặc định phát hành khóa ấy tới mọi consumer**. Ứng dụng có thể nhận một alias riêng khi tương thích với chức năng đăng nhập và provisioning.
+**Architectural recommendation:** keep a stable internal key in IAM, yet **do not release that key to every consumer by default**. Apps can receive a dedicated alias when compatible with login and provisioning functions.
 
-## 9. Tokenization: tách mã công khai khỏi kho ánh xạ
+## 9. Tokenization: separating public codes from mapping vaults
 
-**Tokenization** thay giá trị nhạy cảm bằng token; bảng ánh xạ hoặc vault nằm ở vùng riêng. Đối với IAM, có thể dùng:
+**Tokenization** substitutes sensitive values with tokens; the mapping table or vault sits in a separate zone. For IAM:
 
 ```text
 IAM core:
@@ -260,36 +260,36 @@ Application app-b:
   subjectToken=tb-74c1
 ```
 
-Một bên nhận biết `ta-9bd2` không nên tự suy ra `tb-74c1` hay `P-1048`. Tuy nhiên, mapping vault vẫn có thể tái nhận diện; dữ liệu là **pseudonymized**, chưa phải ẩn danh.
+A recipient knowing `ta-9bd2` cannot deduce `tb-74c1` or `P-1048`. Still, the mapping vault permits re-identification; data is **pseudonymized**, not anonymous.
 
-### 9.1. Bảo vệ mapping vault
+### 9.1. Protecting the mapping vault
 
-- Chỉ cấp quyền đọc/tra ngược theo purpose và workflow.
-- Scope khóa ánh xạ theo tenant, ứng dụng và thời hạn.
-- Mã hóa dữ liệu, quản lý khóa và quản lý secret độc lập khi phù hợp.
-- Audit mọi hành động re-identification, đặc biệt export hàng loạt.
-- Áp chính sách SoD hoặc phê duyệt bổ sung cho dữ liệu nhạy cảm.
-- Có cơ chế xử lý khi ID bị thay đổi, rehire hoặc account đã xóa.
-- Có retention: không giữ ánh xạ vô hạn chỉ vì “có thể cần sau này”.
+- Grant read/reverse-lookup permissions strictly by purpose and workflow.
+- Scope mapping keys by tenant, application, and timeframe.
+- Encrypt data, manage keys, and manage secrets independently where appropriate.
+- Audit every re-identification action, especially bulk exports.
+- Apply SoD policies or extra approvals for sensitive data.
+- Define handling for ID changes, rehires, or deleted accounts.
+- Enforce retention: never keep mappings indefinitely just because "we might need them later."
 
-Tách mapping vault khỏi analytics **làm giảm rủi ro**, không tự loại bỏ khả năng suy đoán từ timestamp, tổ hợp nhóm hoặc thông tin ngoài.
+Separating the mapping vault from analytics **reduces risk**, yet does not eliminate inference from timestamps, group combinations, or auxiliary data.
 
-## 10. Hash email và mã nhân viên: sai lầm rất phổ biến
+## 10. Hashing emails and employee numbers: a very common mistake
 
-Ví dụ không nên xem là ẩn danh:
+Example that must not be treated as anonymous:
 
 ```text
 email = "an@example.invalid"
 anonymous_id = SHA256(email)
 ```
 
-Email có không gian giá trị dễ đoán; người nhận có thể băm danh sách email để tìm mã tương ứng. Mã nhân viên, số điện thoại và các trường có cấu trúc cũng dễ bị thử.
+Emails occupy a guessable value space; recipients can hash candidate email lists to match identifiers. Employee numbers, phone numbers, and structured fields are equally easy to brute-force.
 
-**Salt không tự giải quyết mọi tình huống:** hash với một salt công khai vẫn cho phép thử dictionary; hash với salt bí mật/khóa mang thêm các vấn đề quản lý secret và giới hạn liên kết. Cần chọn kỹ thuật theo mục đích.
+**Salts do not solve every case:** hashing with a public salt still permits dictionary probing; hashing with a secret/keyed salt introduces secret management and linkage-scope issues. Pick techniques suited to the purpose.
 
-### 10.1. Khi cần mã giả xác định bằng HMAC
+### 10.1. When deterministic pseudonyms via HMAC are needed
 
-Nếu pipeline cần cùng một subject có cùng mã **trong phạm vi một consumer**, có thể dùng **HMAC** với khóa bí mật được quản lý an toàn trên một **opaque internal ID** thay vì dữ liệu dễ đoán. Cần ràng buộc mã theo tenant/consumer/purpose.
+If a pipeline needs the same subject to yield the same code **within one consumer's scope**, **HMAC** with a securely managed secret key over an **opaque internal ID** can replace guessable inputs. Bind codes by tenant/consumer/purpose.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -300,14 +300,14 @@ import javax.crypto.SecretKey;
 public final class ScopedPseudonym {
     private ScopedPseudonym() {}
 
-    // Key được lấy từ KMS/secret manager, không hard-code.
+    // Key is retrieved from KMS/secret manager, never hard-coded.
     public static String derive(
             SecretKey hmacKey,
             String tenantId,
             String consumerId,
             String personId) throws Exception {
 
-        // Thành phần được xác thực từ cấu hình, không tin từ frontend.
+        // Components are validated from config, never trusted from frontend.
         String message = String.join("|",
                 "iam-pseudo-v1",
                 tenantId,
@@ -325,39 +325,39 @@ public final class ScopedPseudonym {
 }
 ```
 
-Đây là **minh họa kỹ thuật cho pseudonymization**, không phải công thức bảo đảm dữ liệu vô danh hoặc một giải pháp production hoàn chỉnh.
+This is a **technical illustration for pseudonymization**, not a guarantee of anonymous data or a complete production solution.
 
-Điều kiện khi triển khai thật:
+Conditions for production deployment:
 
-1. `personId` phải là mã nội bộ ổn định, không tái sử dụng và được xác minh.
-2. Khóa HMAC có entropy cao, quản lý qua KMS/secret manager; không đặt trong code, CI log hoặc data export.
-3. Xây dựng encoding có cấu trúc, tránh trường hợp hai tổ hợp đầu vào tạo cùng chuỗi ghép do chứa ký tự phân cách; ví dụ length-prefix hoặc encode từng field theo định dạng có schema.
-4. `tenantId` và `consumerId` phải do backend xác định, không cho client tự chọn scope để truy vấn toàn hệ thống.
-5. Cần policy rotation/key version; đổi khóa có thể làm thay đổi tất cả mã, ảnh hưởng liên kết lịch sử.
-6. Không dùng giá trị HMAC như password, access token, session ID hoặc quyền truy cập.
-7. Không suy ra “đã ẩn danh” vì hệ thống có khóa và identity gốc vẫn có thể tái tạo mã, còn dữ liệu phân tích có thể bị liên kết.
+1. `personId` must be a stable, non-reusable, verified internal identifier.
+2. The HMAC key must have high entropy, managed via KMS/secret manager; never placed in code, CI logs, or data exports.
+3. Build structured encoding so two distinct input tuples cannot produce the same joined string due to delimiters; e.g., length-prefixing or schema-typed per-field encoding.
+4. `tenantId` and `consumerId` must be determined by the backend, never letting clients choose scopes to query across systems.
+5. Define key rotation/versioning policies; rotating keys changes all derived codes, impacting historical joins.
+6. Never use HMAC outputs as passwords, access tokens, session IDs, or permissions.
+7. Never conclude "anonymized" because a system holding the key and core identity can still regenerate codes, and analytics records remain linkable.
 
-Kỹ thuật này thích hợp khi muốn **ổn định trong một phạm vi**, nhưng không muốn phát hành global person ID.
+This technique fits when you want **stability within one scope** without releasing global person IDs.
 
-### 10.2. Trường hợp muốn tránh liên kết dài hạn
+### 10.2. Avoiding long-term linkage
 
-Nếu không cần theo dõi người theo thời gian, **không nên tạo stable pseudonym ngay từ đầu**. Có thể tổng hợp trực tiếp trong vùng được kiểm soát và phát hành số liệu sau ngưỡng kiểm tra. Mã giả ổn định lâu năm có thể tạo một hồ sơ hành vi kéo dài dù không có tên thật.
+If tracking individuals across time is unnecessary, **do not generate stable pseudonyms upfront**. Aggregate directly inside a controlled zone and publish figures after threshold checks. Long-lived stable pseudonyms can still build longitudinal behavioral profiles even without real names.
 
-## 11. IdP, SSO và OIDC: pairwise subject không đồng nghĩa ẩn danh
+## 11. IdP, SSO, and OIDC: pairwise subjects do not mean anonymous
 
-Trong **OpenID Connect (OIDC)**, `sub` là định danh chủ thể trong phạm vi issuer (`iss`). Một ID token thông thường còn chứa các claim bắt buộc như `aud`, `exp`, `iat`; những claim bổ sung như email/tên/nhóm tùy nhu cầu và chính sách phát hành.
+In **OpenID Connect (OIDC)**, `sub` identifies the subject within the issuer's (`iss`) scope. A standard ID token also carries mandatory claims like `aud`, `exp`, and `iat`; extra claims such as email/name/groups depend on need and release policies.
 
-### 11.1. Public và pairwise subject
+### 11.1. Public and pairwise subjects
 
-- **Public subject:** cùng một `sub` có thể được dùng với các relying party trong cấu hình tương ứng.
-- **Pairwise subject:** một subject có thể có những `sub` khác nhau giữa các **sector identifier** khác nhau, giúp giảm cross-service correlation.
-- **Không mặc định một client có một `sub` riêng:** trong OIDC, ranh giới pairwise gắn với **sector**; các client cùng sector có thể có cùng subject identifier.
+- **Public subject:** the same `sub` may be issued across relying parties per configuration.
+- **Pairwise subject:** one subject can receive distinct `sub` values across different **sector identifiers**, reducing cross-service correlation.
+- **Do not assume one unique `sub` per client:** in OIDC, pairwise boundaries attach to a **sector**; clients sharing a sector can receive the same subject identifier.
 
-Đối với hệ thống IAM, pairwise subject có lợi khi các ứng dụng không cần ghép hồ sơ trực tiếp. Nhưng IdP vẫn có thể biết quan hệ giữa các mã; một relying party cũng có thể tái nhận diện từ email, tên, IP hoặc metadata. Đây là **giảm khả năng liên kết**, không bảo đảm ẩn danh.
+For IAM systems, pairwise subjects help when apps do not need direct profile joins. Yet the IdP still knows relationships among codes, and a relying party might re-identify from email, name, IP, or metadata. This is **linkability reduction**, not guaranteed anonymity.
 
-### 11.2. Ví dụ phát hành claim có giới hạn
+### 11.2. Scoped claim release example
 
-Ứng dụng chỉ cần xác thực một nhân viên để đọc kho tài liệu có thể yêu cầu scope `openid` và nhận token hợp lệ. Nếu không cần gửi email hoặc số điện thoại, không nên tự cấp scope/claim mở rộng.
+An app needing only to authenticate an employee to read a doc store can request scope `openid` and receive a valid token. Without a need for email or phone number, never grant expanded scopes/claims automatically.
 
 ```json
 {
@@ -369,19 +369,19 @@ Trong **OpenID Connect (OIDC)**, `sub` là định danh chủ thể trong phạm
 }
 ```
 
-Ví dụ chỉ minh họa cấu trúc; token thật phải đáp ứng yêu cầu giao thức, luồng, ký số, nonce và các điều kiện bảo mật liên quan. **Không được bỏ các claim bắt buộc để “ẩn danh hơn”.**
+This illustrates structure only; production tokens must satisfy protocol, flow, signature, nonce, and related security rules. **Never drop mandatory claims to "be more anonymous."**
 
-### 11.3. SAML và NameID
+### 11.3. SAML and NameID
 
-Với **SAML**, có thể cân nhắc `NameID` dạng persistent/ít tiết lộ nếu IdP và service provider hỗ trợ. Tránh mặc định dùng email làm identifier vĩnh viễn khi không cần. Cần bảo đảm định danh đủ ổn định để phục vụ account linking và deprovision, đồng thời giới hạn attribute statement theo service provider.
+With **SAML**, consider persistent/low-disclosure `NameID` formats if supported by IdP and service provider. Avoid defaulting to email as a permanent identifier when unneeded. Ensure identifiers stay stable enough for account linking and deprovisioning, while limiting attribute statements per service provider.
 
-**SSO không bảo đảm xóa các bản sao danh tính:** ứng dụng có thể giữ profile local, session, audit và analytics ngay cả khi IdP đã thay subject hoặc disable account.
+**SSO does not guarantee deletion of identity copies:** apps may retain local profiles, sessions, audits, and analytics even after the IdP changes subjects or disables accounts.
 
-## 12. SCIM provisioning: ẩn danh đến đâu mà vẫn thu hồi được account?
+## 12. SCIM provisioning: how anonymous can you go while still revoking accounts?
 
-**SCIM 2.0** hỗ trợ quản lý User/Group. Theo SCIM Core Schema, `id` là mã do service provider cấp, `userName` là thuộc tính bắt buộc của User, còn `externalId` là trường tùy chọn do provisioning client có thể cung cấp để liên kết tài khoản.
+**SCIM 2.0** supports User/Group management. Per SCIM Core Schema, `id` is assigned by the service provider, `userName` is a required User attribute, and `externalId` is an optional client-supplied attribute for linking accounts.
 
-Ví dụ ứng dụng chấp nhận username không phải email:
+Example of an app accepting non-email usernames:
 
 ```http
 POST /scim/v2/Users HTTP/1.1
@@ -396,9 +396,9 @@ Authorization: Bearer <redacted>
 }
 ```
 
-`externalId` ở ví dụ là **alias theo ứng dụng**, không phải global employee number. Cách làm chỉ khả thi khi ứng dụng đích chấp nhận mapping và username này. Nhiều SaaS thực tế yêu cầu email công việc để đăng nhập hoặc giao tiếp; khi đó cần ghi rõ data contract và mục đích.
+`externalId` here is an **app-scoped alias**, not a global employee number. This works only if the target application accepts that mapping and username. Many real SaaS tools require work email for login or messaging; in those cases, document the data contract and purpose.
 
-### 12.1. Ánh xạ cần giữ ở IAM
+### 12.1. Mappings IAM must retain
 
 ```text
 personId=P-1048
@@ -409,9 +409,9 @@ scimId=server-user-508
 lifecycleState=active
 ```
 
-Bên nhận có thể không biết tên thật nếu chức năng cho phép, nhưng provisioning service phải biết account nào thuộc `P-1048` để cập nhật khi Mover hoặc vô hiệu hóa khi Leaver.
+Recipients need not know real names if functionality permits, yet the provisioning service must know which account belongs to `P-1048` to update on Mover or deactivate on Leaver.
 
-### 12.2. Leaver: không xóa liên kết trước khi revoke
+### 12.2. Leaver: never erase links before revoking
 
 ```http
 PATCH /scim/v2/Users/server-user-508 HTTP/1.1
@@ -426,134 +426,134 @@ Authorization: Bearer <redacted>
 }
 ```
 
-Lệnh trên thường dùng để disable resource nhưng không tự bảo đảm session, token, local account và dữ liệu đã được xóa. Cần **xác nhận tại đích**, đối soát rồi mới xử lý retention của ánh xạ và dữ liệu không còn cần.
+This command normally disables the resource without guaranteeing sessions, tokens, local accounts, and data were erased. **Verify at the target**, reconcile, and only then process retention of mappings and unneeded data.
 
-Đừng “ẩn danh” bằng cách xóa tất cả identity mappings ngay khi có sự kiện Leaver: một hệ thống đích lỗi có thể vẫn giữ account hoạt động mà IAM không còn biết nó thuộc ai.
+Never "anonymize" by wiping all identity mappings the instant a Leaver event fires: a failing target system could leave an active account with IAM no longer knowing whom it belongs to.
 
-## 13. RBAC và ABAC: giảm tiết lộ thuộc tính mà vẫn giữ quyết định đúng
+## 13. RBAC and ABAC: reducing attribute disclosure while preserving accurate decisions
 
-**RBAC** sử dụng vai trò/nhóm quyền, **ABAC** xét thuộc tính chủ thể, tài nguyên, hành động và môi trường. Ẩn danh hóa sai chỗ có thể làm hệ thống cấp nhầm quyền hoặc không thể giải thích kết quả.
+**RBAC** uses roles/groups; **ABAC** evaluates subject, resource, action, and environmental attributes. Misplaced anonymization can cause erroneous grants or unexplainable decisions.
 
-Ví dụ policy:
+Policy example:
 
 ```text
-permit(subject, action, resource, env) khi:
+permit(subject, action, resource, env) when:
     subject.lifecycleState == "active"
     AND subject.orgUnitId == resource.ownerOrgUnitId
     AND action == "read"
     AND env.deviceCompliant == true
 ```
 
-PDP cần thuộc tính `lifecycleState`, `orgUnitId` và trạng thái thiết bị đáng tin. Nó **không nhất thiết cần** tên thật, email cá nhân, ngày sinh hay giấy tờ tùy thân.
+The PDP needs trustworthy `lifecycleState`, `orgUnitId`, and device compliance status. It **does not necessarily need** real name, personal email, birth date, or government IDs.
 
-### 13.1. Entitlement thay cho toàn bộ hồ sơ
+### 13.1. Entitlements instead of full profiles
 
-Nếu ứng dụng chỉ cần biết người dùng có quyền xem báo cáo tài chính không, có thể gửi một entitlement như `finance-report-reader` thay vì `orgUnitId`, chức danh, cấp bậc, người quản lý và loại hợp đồng.
+If an app only needs to know whether a user can view financial reports, pass an entitlement like `finance-report-reader` instead of `orgUnitId`, title, grade, manager, and contract type.
 
-Nhưng group hoặc role cũng có thể nhạy cảm: `security-incident-response` hay `privileged-admin` có thể tiết lộ vai trò của một người. Cần phát hành **chỉ nhóm cần cho ứng dụng** và tránh đặt tất cả group membership vào mọi token.
+Yet groups or roles can also be sensitive: `security-incident-response` or `privileged-admin` can reveal a person's role. Release **only groups needed by the app** and avoid stuffing all group memberships into every token.
 
-### 13.2. Dùng kết luận thay vì dữ liệu thô
+### 13.2. Supply conclusions instead of raw data
 
-Ví dụ:
+Example:
 
 ```text
-Không cần phát hành:
+No need to release:
   dateOfBirth = 1994-05-02
 
-Nếu ứng dụng chỉ cần một điều kiện và nguồn đáng tin:
+If the app needs only one condition and a trusted source:
   ageRequirementMet = true
   assertionIssuer = approved-attribute-service
   validUntil = 2027-01-01
 ```
 
-Một assertion boolean vẫn có thể liên quan tới con người và cần phân quyền, độ mới, nguồn tin cậy. Nó **không tự bảo đảm anonimity**, nhưng giảm dữ liệu thô bị chia sẻ.
+A boolean assertion can still relate to a human and requires access control, freshness, and source trust. It **does not guarantee anonymity**, yet cuts raw data sharing.
 
-### 13.3. Mover và dữ liệu lỗi thời
+### 13.3. Mover and stale data
 
-Khi người dùng chuyển đơn vị, `orgUnitId` hoặc entitlement cũ phải được cập nhật và cache/token xử lý theo rủi ro. Không giữ một bản pseudonymized snapshot cũ làm nguồn quyền hiện tại chỉ vì nó “không có tên”.
+When a user changes units, old `orgUnitId` or entitlements must update and caches/tokens must be handled per risk. Never keep an old pseudonymized snapshot as a live privilege source merely because "it has no names."
 
-## 14. Joiner: thu thập ít và không lan truyền bằng chứng xác minh
+## 14. Joiner: minimal collection and avoiding proofing evidence sprawl
 
-Giai đoạn **Joiner** thường cần xác minh danh tính trước khi cấp account. Dịch vụ proofing có thể xử lý giấy tờ, ảnh hoặc liveness; IAM và ứng dụng thường chỉ cần **kết quả đủ tin cậy**.
+The **Joiner** stage often requires identity proofing prior to account issuance. Proofing services may process documents, photos, or liveness; IAM and apps typically need only **a sufficiently trustworthy result**.
 
-| Bước | Nên xử lý | Không mặc định chia sẻ |
+| Step | What to process | Do not share by default |
 |---|---|---|
-| Identity proofing | Bằng chứng trong kho chuyên trách, kiểm tra theo mức bảo đảm | Ảnh giấy tờ tới mọi SaaS |
-| Tạo core identity | `personId` ổn định, trạng thái JML | Số giấy tờ làm global username |
-| Cấp IdP account | Subject ID, thông tin đăng nhập cần thiết | Toàn bộ hồ sơ HRIS |
-| Provision SaaS | App-scoped mapping và trường ứng dụng bắt buộc | Ngày sinh, địa chỉ, reason code nhân sự |
-| Cấp RBAC/ABAC | Vai trò/thuộc tính từ nguồn chuẩn | Những thuộc tính cá nhân không tham gia policy |
-| Ghi audit | Mã sự kiện, quyết định và kết quả | Credential, raw proofing payload |
+| Identity proofing | Evidence in dedicated vault, checked per assurance level | Document photos to every SaaS |
+| Create core identity | Stable `personId`, JML state | Document ID numbers as global usernames |
+| Provision IdP account | Subject ID, required login info | Full HRIS profile |
+| Provision SaaS | App-scoped mapping and mandatory app fields | Birth date, address, HR reason codes |
+| Grant RBAC/ABAC | Roles/attributes from authoritative source | Personal attributes absent from policy |
+| Write audit | Event IDs, decisions, and outcomes | Credentials, raw proofing payloads |
 
-Ẩn danh không có nghĩa bỏ bước xác minh danh tính. Mục tiêu là **chứng minh đủ điều kiện mà không truyền bằng chứng gốc ra nơi không cần**.
+Anonymization never means skipping identity proofing. The goal is **proving eligibility without sending source evidence where it is not needed**.
 
-### 14.1. Onboarding bị hủy
+### 14.1. Canceled onboarding
 
-Nếu người được tuyển không nhận việc nhưng một SaaS đã tạo account, IAM phải dùng liên kết đang có để thu hồi account và xóa/giới hạn dữ liệu theo retention. Không xóa mapping quá sớm rồi giả định “không còn ai biết account đó”.
+If a hire does not start yet a SaaS already created an account, IAM must use existing links to revoke the account and erase/restrict data per retention. Never delete mappings early and assume "nobody knows that account anymore."
 
-## 15. Mover: thay role mà không tạo hồ sơ liên kết không cần thiết
+## 15. Mover: changing roles without building unnecessary linking profiles
 
-Khi người dùng chuyển từ Support sang Finance:
+When a user moves from Support to Finance:
 
-1. HRIS phát sự kiện đáng tin về `orgUnitId`, role và ngày hiệu lực.
-2. IAM xác định lại policy và tập entitlement kỳ vọng.
-3. Gỡ role/nhóm không còn mục đích; cấp quyền mới qua phê duyệt khi cần.
-4. Chỉ gửi thay đổi liên quan tới từng app; không sync toàn bộ lịch sử HRIS.
-5. Làm mới những token/cache có claim ảnh hưởng quyền.
-6. Giữ audit evidence theo mục đích, không phát tán thông tin điều chuyển ra mọi SaaS.
+1. HRIS emits a trustworthy event with `orgUnitId`, role, and effective date.
+2. IAM recomputes policy and expected entitlements.
+3. Remove no-longer-needed roles/groups; grant new permissions via approvals as needed.
+4. Send only relevant changes per app; do not sync entire HRIS histories.
+5. Refresh tokens/caches carrying authorization-impacting claims.
+6. Retain audit evidence per purpose without broadcasting transfer details to every SaaS.
 
-**Ẩn danh hoặc mã giả hóa bản ghi phân tích** không loại nghĩa vụ bảo vệ thuộc tính thay đổi. Ví dụ bảng phân tích mang `subjectToken` cố định vẫn có thể cho biết một người đã chuyển từ nhóm nhạy cảm sang nhóm khác; cần phân quyền và giới hạn báo cáo.
+**Anonymizing or pseudonymizing analytics records** does not waive protections for changing attributes. For example, an analytics table carrying a persistent `subjectToken` can still show someone moved from a sensitive unit to another; enforce access controls and report limits.
 
-### 15.1. Quyền ngoại lệ bàn giao
+### 15.1. Handover exception rights
 
-Nếu người chuyển bộ phận cần đọc một số tài liệu cũ, quyền ngoại lệ phải theo purpose, phạm vi và hạn hết rõ ràng. Đừng dùng pseudonymization để che việc một quyền không cần thiết vẫn còn hoạt động.
+If someone transferring departments needs to read certain old documents, exception access must have an explicit purpose, scope, and expiry. Never use pseudonymization to hide an unneeded privilege that stayed active.
 
-## 16. Leaver: ẩn danh phải đi sau việc thu hồi và đối soát cần thiết
+## 16. Leaver: anonymization must follow required revocation and reconciliation
 
-**Leaver** đòi hỏi khả năng xác định chính xác mọi đường truy cập của người rời tổ chức:
+**Leaver** demands locating every access path of the departing person accurately:
 
 ```mermaid
 flowchart TD
-    H["HRIS: Leaver event"] --> I["IAM: resolve personId"]
+    H["HRIS: Leaver effective"] --> I["IAM: resolve personId"]
     I --> M["Account mapping<br/>IdP, SCIM, local, cloud"]
     M --> R["Revoke sessions/credentials/entitlements"]
-    R --> C{"Mọi đích đã xác nhận?"}
-    C -- "Chưa" --> W["Retry + alert + reconciliation"]
+    R --> C{"All targets confirmed?"}
+    C -- "No" --> W["Retry + alert + reconciliation"]
     W --> C
-    C -- "Rồi" --> A["Ghi audit evidence tối thiểu"]
-    A --> D["Đánh giá retention và legal hold"]
-    D --> P["Purge / restrict / de-identify theo mục đích"]
+    C -- "Yes" --> A["Record minimal audit evidence"]
+    A --> D["Assess retention and legal holds"]
+    D --> P["Purge / restrict / de-identify per purpose"]
 ```
 
-Khi account đã bị disable và tất cả đích xác nhận, dữ liệu có thể được xử lý tiếp tùy loại:
+Once accounts are disabled and all targets confirmed, handle remaining data by category:
 
-- **Credential**: vô hiệu hóa, rotation hoặc hủy; không giữ secret dùng được để làm bằng chứng.
-- **Account mapping**: giữ tối thiểu trong thời hạn có căn cứ để hỗ trợ audit/khôi phục và chống tái kích hoạt.
-- **Lịch sử quyền**: giữ event cần chứng minh phê duyệt và thu hồi, không làm quyền hiện tại.
-- **Analytics**: nếu chỉ cần thống kê tổng thể, giảm khả năng liên kết hoặc tổng hợp khi phù hợp.
-- **Raw proofing evidence**: xử lý theo purpose, retention, nghĩa vụ hoặc ngoại lệ riêng.
-- **SaaS/backup**: xác minh bản sao và khả năng xóa theo hợp đồng/thiết kế, không đồng nhất với `active=false`.
+- **Credentials:** deactivate, rotate, or destroy; never keep usable secrets as evidence.
+- **Account mappings:** retain minimally for a justified period to support auditing/recovery and block reactivation.
+- **Entitlement history:** keep events proving approvals and revocations, never as active rights.
+- **Analytics:** if only overall stats are needed, reduce linkability or aggregate where appropriate.
+- **Raw proofing evidence:** process under dedicated purpose, retention, obligations, or exceptions.
+- **SaaS/backups:** verify replicas and deletion capabilities per contract/design; do not equate with `active=false`.
 
-### 16.1. Rehire và tombstone
+### 16.1. Rehire and tombstones
 
-Nếu người cũ quay lại, cần quy trình xác minh và tính quyền từ quan hệ mới. Một **tombstone/revocation ledger** tối thiểu có thể giúp không tái sử dụng nhầm ID hoặc restore lại quyền đã bị thu hồi. Ledger vẫn có khả năng liên kết đến người, nên cần purpose, phân quyền và retention riêng.
+If a former member returns, verify identity and compute privileges from the new relationship. A minimal **tombstone/revocation ledger** prevents accidental ID reuse or restoration of revoked rights. Because ledgers can still link to individuals, give them dedicated purposes, access controls, and retention.
 
-### 16.2. Ẩn danh không tương đương deprovisioning
+### 16.2. Anonymization is not deprovisioning
 
-Một tài khoản SaaS có thể đã đổi tên hiển thị thành mã `anonymous-user` nhưng **vẫn đăng nhập được**. Đây là thất bại bảo mật. Cần thu hồi session, token, role, secret, local account và kiểm tra thực tế, không chỉ đổi dữ liệu profile.
+A SaaS account might have its display name changed to `anonymous-user` yet **still be able to log in**. That is a security failure. Revoke sessions, tokens, roles, secrets, and local accounts and verify actual state, rather than merely renaming profile data.
 
-## 17. Audit và security monitoring: pseudonymization có ích nhưng không phá truy vết
+## 17. Auditing and security monitoring: pseudonymization helps without breaking traceability
 
-Audit IAM cần chứng minh:
+IAM auditing must prove:
 
-- Ai được cấp hoặc thu hồi quyền.
-- Policy và approval nào điều khiển quyết định.
-- Lệnh đã gửi tới ứng dụng nào.
-- Hệ thống đích đã xác nhận hay còn lỗi.
-- Có quyền truy cập tồn dư không.
-- Ai có quyền tra cứu và vì sao phải tái nhận diện.
+- Who received or lost access.
+- Which policy and approval governed the decision.
+- Which applications received commands.
+- Whether target systems confirmed or errored.
+- Whether residual access remains.
+- Who has authority to query and why re-identification is needed.
 
-Một event dùng opaque subject reference:
+An event using an opaque subject reference:
 
 ```json
 {
@@ -568,37 +568,37 @@ Một event dùng opaque subject reference:
 }
 ```
 
-Dữ liệu này **không chắc đã ẩn danh**: hệ thống audit hoặc IAM có thể có ánh xạ `subjectRef`. Tuy nhiên, nó tránh để tên/email xuất hiện tại mọi giao diện vận hành và log.
+This record is **not necessarily anonymous**: the audit or IAM system may hold `subjectRef` mappings. However, it keeps names/emails out of routine operational UIs and logs.
 
-### 17.1. Chia tầng khả năng truy cập
+### 17.1. Tiered access levels
 
-| Nhóm | Dữ liệu thấy theo nhu cầu | Có được tái nhận diện? |
+| Group | Data visible per need | Permitted to re-identify? |
 |---|---|---|
-| Dashboard vận hành tổng hợp | Chỉ số, nhóm đủ lớn, xu hướng | Thường không cần |
-| Platform operator | Event ID, connector, lỗi, mã chủ thể giả | Chỉ workflow được phê duyệt |
-| SOC investigator | Chuỗi sự kiện có scope theo incident | Có thể theo phê duyệt, purpose và audit |
-| Access reviewer | Identity/quyền trong phạm vi đánh giá | Có, chỉ các subject được giao |
-| DSR/privacy reviewer | Data subject đã xác minh và dữ liệu được phép | Có, theo case và scope |
-| Bên nhận báo cáo bên ngoài | Thống kê đã đánh giá rủi ro nhận diện | Không cấp mapping vault |
+| Aggregate ops dashboards | Metrics, sufficiently large cohorts, trends | Usually unnecessary |
+| Platform operators | Event IDs, connectors, errors, pseudonymous IDs | Only via approved workflows |
+| SOC investigators | Incident-scoped event sequences | Yes, with approval, purpose, and audit |
+| Access reviewers | Identities/rights within review scope | Yes, only assigned subjects |
+| DSR/privacy reviewers | Verified data subjects and authorized data | Yes, per case and scope |
+| External report recipients | Stats checked for identification risk | No mapping vault access |
 
-Một quyền truy cập có mức “read logs” không nên mặc định bao gồm quyền đọc mọi bảng ánh xạ. Cần giám sát hành vi tái nhận diện và truy vấn bulk.
+A "read logs" permission must not by default grant access to every mapping table. Monitor re-identification actions and bulk queries.
 
-### 17.2. Kênh bị quên: logs, traces, queues
+### 17.2. Forgotten channels: logs, traces, queues
 
-Ngay cả khi đã mã giả hóa trong database phân tích, dữ liệu gốc có thể xuất hiện trong:
+Even after pseudonymizing an analytics database, raw data may appear in:
 
-- HTTP access log, header, query string, tracing span.
-- Dead-letter queue chứa nguyên HRIS/SCIM payload.
-- Crash dump hoặc error report.
-- Export CSV của helpdesk.
-- BI dashboard cache và search index.
-- Backup hoặc snapshot trước khi xử lý.
+- HTTP access logs, headers, query strings, tracing spans.
+- Dead-letter queues holding raw HRIS/SCIM payloads.
+- Crash dumps or error reports.
+- Helpdesk CSV exports.
+- BI dashboard caches and search indexes.
+- Pre-processing backups or snapshots.
 
-Sử dụng **allowlist logging**, secret redaction, retention, phân quyền và quy trình làm sạch bản sao. Không log access/refresh token, OTP, TOTP seed hoặc private key.
+Use **allowlist logging**, secret redaction, retention, access control, and copy-sanitization workflows. Never log access/refresh tokens, OTPs, TOTP seeds, or private keys.
 
-## 18. Service accounts và workload identities: không phải data subject nhưng vẫn có PII
+## 18. Service accounts and workload identities: not data subjects, yet still carry PII
 
-Service identity tự nó không phải cá nhân; tuy nhiên registry của nó có thể chứa người chịu trách nhiệm:
+A service identity itself is not an individual; however, its registry may name accountable people:
 
 ```json
 {
@@ -611,26 +611,26 @@ Service identity tự nó không phải cá nhân; tuy nhiên registry của nó
 }
 ```
 
-Một báo cáo inventory không nhất thiết cần phát hành `ownerPersonId` cho toàn tổ chức. Có thể trả `ownerTeamId`, trạng thái review và một kênh liên hệ nội bộ có phân quyền.
+An inventory report does not necessarily need to broadcast `ownerPersonId` company-wide. Return `ownerTeamId`, review state, and an access-controlled internal contact channel.
 
-### 18.1. Không được “ẩn danh” credential để giảm rủi ro
+### 18.1. Never "anonymize" credentials to reduce risk
 
-Đổi tên API key hoặc thay tên người sở hữu không làm private key bớt sử dụng được. Bảo vệ workload cần:
+Renaming an API key or masking the owner's name does not make a private key unusable. Workload protection requires:
 
-- Managed identity/workload federation hoặc credential ngắn hạn khi nền tảng hỗ trợ.
-- Secret manager/HSM theo yêu cầu và vòng đời rotation.
-- Scope quyền theo resource, action, môi trường.
-- Owner team và kỳ access review.
-- Thu hồi credential và quyền khi service hết mục đích.
-- Chuyển owner khi người quản lý Leaver, không phụ thuộc credential cá nhân.
+- Managed identities/workload federation or short-lived credentials where platforms support them.
+- Secret manager/HSM as required, plus rotation lifecycles.
+- Permissions scoped by resource, action, and environment.
+- Team ownership and access review cycles.
+- Revoking credentials and rights when the service's purpose ends.
+- Transferring ownership when individual maintainers Leaver, avoiding personal credentials.
 
-Sau khi service nghỉ, giữ metadata audit tối thiểu theo retention; xóa secret thật và quyền đã hết hiệu lực thay vì chỉ thay định danh hiển thị.
+Post-retirement, keep minimal audit metadata per retention; delete actual secrets and expired permissions instead of merely swapping display identifiers.
 
-## 19. Data subject access request và dữ liệu mã giả
+## 19. Data subject access requests and pseudonymized data
 
-**Yêu cầu truy cập dữ liệu cá nhân (DSAR)** có thể bao gồm dữ liệu đã pseudonymize nếu tổ chức còn khả năng liên kết với data subject và quyền áp dụng cho loại dữ liệu đó. Không được tự loại một record khỏi phạm vi tìm kiếm chỉ vì email đã bị thay bằng mã giả.
+**Data subject access requests (DSARs)** may encompass pseudonymized data if the organization can still link it to the data subject and rights apply to that data category. Never drop a record from search scope simply because email was replaced by a pseudonym.
 
-Ví dụ:
+Example:
 
 ```text
 Privacy case: subject = P-1048
@@ -638,39 +638,39 @@ IAM mapping: P-1048 -> analyticsToken ta-9bd2
 Analytics store: ta-9bd2 -> access events / statistics
 ```
 
-Nếu tổ chức có ánh xạ, workflow có thể cần khảo sát dữ liệu liên quan theo scope hợp lệ. Tuy nhiên, không tự cấp cho requester **toàn bộ mapping vault, secret HMAC hoặc dữ liệu người khác**. Cần review quyền, ngoại lệ, thông tin bên thứ ba và kênh cung cấp an toàn.
+If the organization holds the mapping, workflows may need to examine linked data within valid scope. Still, never hand requesters **entire mapping vaults, HMAC secrets, or others' data**. Review rights, exceptions, third-party info, and secure delivery channels.
 
-### 19.1. Re-identification có mục đích và quyền hạn
+### 19.1. Purposeful and authorized re-identification
 
-Một thao tác tái nhận diện có thể chính đáng khi:
+A re-identification operation may be legitimate when:
 
-- Điều tra sự cố account takeover.
-- Xử lý yêu cầu từ data subject đã được xác minh.
-- Rà soát quyền khi Mover/Leaver.
-- Kiểm toán việc đã thu hồi đúng tài khoản.
-- Khắc phục sai lệch identity matching.
+- Investigating an account takeover incident.
+- Fulfilling a request from a verified data subject.
+- Reviewing privileges during Mover/Leaver.
+- Auditing accurate account revocation.
+- Fixing identity matching discrepancies.
 
-Điều kiện thường cần: **case ID, purpose ID, operator được phân công, phạm vi subject/tenant, thời hạn quyền, audit và policy review**. Không cho phép bất kỳ analyst nào gọi một endpoint `revealRealIdentity(token)` không kiểm tra quyền.
+Commonly needed conditions: **case ID, purpose ID, assigned operator, subject/tenant scope, time-limited permission, auditing, and policy review**. Never allow arbitrary analysts to call an unguarded `revealRealIdentity(token)` endpoint.
 
-### 19.2. Khi dữ liệu đã ẩn danh đúng nghĩa
+### 19.2. When data is truly anonymous
 
-Nếu một dataset thực sự không còn khả năng liên kết tới cá nhân theo đánh giá áp dụng, có thể không tồn tại cơ chế tìm một record của riêng người đó. Tổ chức cần minh bạch về thiết kế và giữ bằng chứng phương pháp đánh giá, không bịa ra khả năng truy xuất cá nhân từ dữ liệu đã được ẩn danh.
+If a dataset truly can no longer link to an individual under applicable assessments, there may be no mechanism to locate a specific person's record. Be transparent about design and retain assessment methodology evidence rather than fabricating per-person retrieval from anonymous data.
 
-## 20. Ẩn danh dữ liệu cho analytics: quy trình phát hành
+## 20. Anonymizing data for analytics: release workflow
 
-Một pipeline phù hợp có thể gồm bảy bước:
+A solid pipeline can follow seven steps:
 
-1. **Xác định mục đích:** báo cáo gì, có cần đếm người duy nhất, có cần theo thời gian không?
-2. **Kiểm kê dữ liệu:** nguồn HRIS, IdP, SCIM, audit, nhóm, thời điểm, IP, thiết bị.
-3. **Giảm trường ở nguồn:** chỉ trích xuất trường cần, có scope/tenant và dữ liệu được phép.
-4. **Biến đổi trong vùng hạn chế:** tính nhóm, pseudonymization khi cần, loại PII trực tiếp.
-5. **Giảm độ chi tiết/đối chiếu rủi ro:** generalization, aggregation, small-group suppression và kiểm tra truy vấn kết hợp.
-6. **Review phát hành:** chủ sở hữu dữ liệu, privacy/security xét khả năng tái nhận diện và hợp đồng người nhận.
-7. **Vận hành và hết hạn:** kiểm soát export, log, retention, quyền tái sử dụng và rà soát drift.
+1. **Define purpose:** what report, is unique user counting needed, is time-series needed?
+2. **Inventory data:** HRIS, IdP, SCIM, audit sources, groups, timestamps, IPs, devices.
+3. **Reduce fields at source:** extract only needed fields with scope/tenant and authorized data.
+4. **Transform inside a restricted zone:** compute cohorts, apply pseudonymization when needed, drop direct PII.
+5. **Reduce granularity / check linkage risk:** generalization, aggregation, small-group suppression, and combined-query checks.
+6. **Release review:** data owner, privacy/security review re-identification risk and recipient contracts.
+7. **Operate and expire:** control exports, logs, retention, reuse rights, and drift reviews.
 
-### 20.1. Ví dụ dataset MFA
+### 20.1. MFA dataset example
 
-Dataset thô trong vùng IAM an toàn:
+Raw dataset inside secure IAM zone:
 
 ```text
 personId,orgUnitId,month,mfaEnrolled
@@ -680,7 +680,7 @@ P-3007,security-response,2026-11,false
 ...
 ```
 
-Báo cáo rộng hơn:
+Broader report:
 
 ```text
 month,orgGroup,eligibleUsers,mfaUsers
@@ -688,164 +688,164 @@ month,orgGroup,eligibleUsers,mfaUsers
 2026-11,engineering-groups,481,470
 ```
 
-Để tạo báo cáo, có thể cần xử lý `personId` tạm trong vùng được bảo vệ để deduplicate và loại người không đủ điều kiện. **Báo cáo cuối không cần chứa personId hoặc pseudonym**. Nếu nhóm quá nhỏ, gộp theo đơn vị lớn hơn hoặc ẩn ô. Ngưỡng số lượng phải được đánh giá theo dataset và người nhận, không áp một số “ma thuật” rồi tự nhận đã ẩn danh.
+To generate the report, temporarily processing `personId` in a protected zone may be needed to deduplicate and filter ineligible users. **The final report needs no `personId` or pseudonyms.** If cohorts are too small, roll up to larger units or suppress cells. Cohort thresholds must be evaluated per dataset and recipient rather than applying a "magic number" and claiming anonymity.
 
-### 20.2. Quy trình xuất dữ liệu an toàn
+### 20.2. Safe export procedures
 
-Không chỉ xử lý bảng chính. Kiểm tra tên file, tiêu đề, chú thích, metadata, cache, screenshot dashboard, link tải, logging và quyền downstream. Một bảng đã tổng hợp nhưng đính kèm CSV nguồn có thể làm mất toàn bộ lợi ích.
+Do not scrub only the main table. Check filenames, headers, footnotes, metadata, caches, dashboard screenshots, download links, logging, and downstream permissions. An aggregated table with the source CSV attached defeats the whole effort.
 
-## 21. K-anonymity, l-diversity, t-closeness: hiểu đúng giới hạn
+## 21. K-anonymity, l-diversity, and t-closeness: understanding their limits
 
-Đây là các khái niệm thường được nhắc đến khi đánh giá **khả năng nhận diện và tiết lộ thuộc tính** trong dataset dạng bảng:
+These concepts are frequently cited when evaluating **identifiability and attribute disclosure** in tabular datasets:
 
-- **k-anonymity:** mỗi tổ hợp giá trị của một tập thuộc tính có nguy cơ dùng để liên kết (*quasi-identifiers*) xuất hiện ở ít nhất `k` record theo cách định nghĩa của mô hình.
-- **l-diversity:** tìm cách giảm rủi ro tiết lộ một thuộc tính nhạy cảm khi mọi record trong nhóm có cùng giá trị.
-- **t-closeness:** xét sự gần nhau giữa phân phối thuộc tính nhạy cảm của nhóm và phân phối tổng thể theo một khoảng cách được chọn.
+- **k-anonymity:** each combination of potentially linkable attributes (*quasi-identifiers*) appears in at least `k` records under the model's definition.
+- **l-diversity:** seeks to reduce sensitive attribute disclosure risk when all records in an equivalence class share the same value.
+- **t-closeness:** considers distance between a group's sensitive attribute distribution and the overall distribution under a chosen metric.
 
-Ví dụ:
+Example:
 
-| Nhóm nghề | Tháng | Số người | Rủi ro |
+| Occupational group | Month | Headcount | Risk |
 |---|---|---:|---|
-| Security response | 2026-11 | 1 | Dễ singling out |
-| Engineering | 2026-11 | 75 | Ít riêng biệt hơn, nhưng vẫn có rủi ro phụ |
-| Business functions | 2026-11 | 236 | Cần xét truy vấn tổ hợp và dữ liệu ngoài |
+| Security response | 2026-11 | 1 | Easy to single out |
+| Engineering | 2026-11 | 75 | Less distinct, yet auxiliary risks remain |
+| Business functions | 2026-11 | 236 | Check combined queries and external data |
 
-**Đạt một giá trị k không tự bảo đảm ẩn danh**. Những mô hình này có giả định, không ngăn mọi linkage, differencing hoặc inference attack; một dataset có thể vẫn làm lộ thuộc tính nhạy cảm dù mỗi nhóm có nhiều thành viên. Phải đánh giá theo người nhận, tập dữ liệu liên quan và cơ chế truy vấn thực tế.
+**Achieving a value k does not automatically guarantee anonymity.** These models carry assumptions and do not stop all linkage, differencing, or inference attacks; a dataset can still leak sensitive attributes even when every cohort has many members. Assess against recipients, related datasets, and actual query mechanisms.
 
-## 22. Differential privacy: cách tiếp cận cho thống kê, không phải subject ID
+## 22. Differential privacy: an approach for statistics, not subject IDs
 
-**Differential privacy (DP)** là một nhóm cơ chế và tiêu chí bảo đảm được mô tả toán học, thường nhằm giới hạn tác động của việc có hay không có một cá nhân trong dữ liệu đến đầu ra thống kê. DP có thể hữu ích cho báo cáo IAM tổng hợp, đặc biệt khi có nhiều truy vấn.
+**Differential privacy (DP)** is a mathematically framed family of mechanisms and guarantees typically aiming to bound the effect of an individual's presence or absence in data on statistical outputs. DP can be helpful for aggregated IAM reports, especially across repeated queries.
 
-Một cách hiểu đơn giản: thêm nhiễu được thiết kế theo một **privacy budget**, độ nhạy truy vấn và cơ chế chọn để giảm khả năng suy luận đóng góp của cá nhân.
+Intuitively: add calibrated noise governed by a **privacy budget**, query sensitivity, and chosen mechanism to lower the ability to infer an individual's contribution.
 
-Lưu ý:
+Caveats:
 
-- DP **không** thay thế xác thực, RBAC/ABAC, thu hồi quyền hoặc encryption.
-- Không dùng kết quả thống kê có nhiễu để quyết định một user cụ thể có được cấp quyền hay bị khóa.
-- Nhiều truy vấn tiêu tốn budget; hệ thống cần quản lý composition, query policy và người được phép.
-- Dữ liệu nhóm nhỏ hoặc dashboard lọc tự do đòi hỏi thiết kế cẩn trọng.
-- Công bố “có thêm nhiễu” không đồng nghĩa đã áp dụng DP đúng định nghĩa.
-- Có đánh đổi giữa độ riêng tư và độ chính xác; owner phải xác định mục đích chấp nhận sai số.
+- DP **never** replaces authentication, RBAC/ABAC, access revocation, or encryption.
+- Never use noisy statistical results to decide whether a specific user gets access or gets locked.
+- Repeated queries consume budget; systems must govern composition, query policies, and authorized users.
+- Small cohorts or free-form dashboard filters demand careful design.
+- Claiming "noise was added" does not mean DP was properly applied.
+- There is a privacy–accuracy tradeoff; owners must define acceptable error tolerances for the purpose.
 
-Ví dụ báo cáo “tỷ lệ bật MFA theo tháng” có thể phù hợp để cân nhắc các kỹ thuật thống kê riêng tư. Nhưng runbook Leaver cần **danh sách chính xác tài khoản chưa thu hồi**, không thể dùng số có nhiễu.
+For example, a "monthly MFA adoption rate" report is a good candidate for private statistical techniques. Yet a Leaver runbook needs the **exact list of unrevoked accounts**—never noisy counts.
 
-## 23. Dữ liệu kiểm thử, staging và sandbox: ưu tiên dữ liệu tổng hợp
+## 23. Test, staging, and sandbox data: prefer synthetic data
 
-Một lỗi thường gặp là sao chép production identity database vào staging rồi “đổi tên người dùng” nhưng giữ email, quyền, timestamp, session token và account mapping nguyên trạng.
+A common mistake is cloning the production identity database to staging and "renaming users" while leaving emails, privileges, timestamps, session tokens, and account mappings intact.
 
-**Dữ liệu tổng hợp (synthetic data)** được tạo có kiểm soát có thể cung cấp tình huống đủ để kiểm thử:
+Controlled **synthetic data** can supply realistic scenarios for testing:
 
-- Joiner với tên và ID giả.
-- Mover chuyển phòng ban, cập nhật nhóm và cache.
-- Leaver có account SCIM chưa xác nhận disable.
-- Rehire dùng email mới hoặc trùng alias.
-- Hai người có tên giống nhau nhưng personId khác.
-- Service identity có owner chuyển vai trò.
-- Event đến trễ, duplicate, out-of-order.
-- Nhóm rất nhỏ để thử phát hiện nguy cơ tái nhận diện.
+- Joiners with synthetic names and IDs.
+- Movers changing departments, updating groups and caches.
+- Leavers with SCIM accounts unconfirmed as disabled.
+- Rehires using new emails or colliding aliases.
+- Two individuals sharing the same name with distinct `personId`s.
+- Service identities whose owners change roles.
+- Late, duplicate, and out-of-order events.
+- Very small cohorts to test re-identification risk detection.
 
-### 23.1. Synthetic không tự chứng minh vô danh
+### 23.1. Synthetic does not automatically prove anonymity
 
-Nếu một mô hình sinh dữ liệu **ghi nhớ hoặc tái tạo record thật**, synthetic data vẫn có thể làm lộ thông tin. Không dùng mô hình sinh từ dữ liệu nhạy cảm mà không có đánh giá rủi ro, hợp đồng xử lý và kỹ thuật bảo vệ phù hợp.
+If a generative model **memorizes or reproduces real records**, synthetic data can still leak information. Never train generative models on sensitive data without risk assessment, processing contracts, and proper safeguards.
 
-### 23.2. Điều không được chuyển từ production
+### 23.2. What must never cross from production
 
-Không copy plaintext token, MFA seed, recovery code, API key, private key, session cookie hoặc credential vẫn hoạt động. Không giữ liên kết đến tài nguyên production trong dữ liệu kiểm thử nếu có thể dẫn đến thao tác thật.
+Never copy plaintext tokens, MFA seeds, recovery codes, API keys, private keys, session cookies, or live credentials. Never leave links to production resources inside test data where operations could hit real targets.
 
-Tập dữ liệu kiểm thử phải có định danh không trùng với không gian production và endpoint không thể vô tình provision hoặc revoke account thật.
+Test datasets must use identifiers non-overlapping with production spaces and endpoints incapable of accidentally provisioning or revoking real accounts.
 
-## 24. Retention và xóa bản sao đã mã giả
+## 24. Retention and deleting pseudonymized copies
 
-Thay tên `personId` không làm dữ liệu tự hết nghĩa vụ lưu giữ. Một pseudonymized dataset cần retention theo mục đích, kiểm soát access và quy trình xóa.
+Renaming `personId` does not remove retention obligations. A pseudonymized dataset needs purpose-bound retention, access control, and deletion workflows.
 
-| Nơi giữ | Rủi ro | Biện pháp |
+| Storage location | Risk | Control |
 |---|---|---|
-| IAM core | Liên kết đầy đủ người và tài khoản | Least privilege, mã hóa, integrity, JML |
-| Mapping vault | Có thể tái nhận diện nhiều record | Scope, audit re-identification, key management |
-| Data warehouse | Mã giả ổn định tạo hồ sơ hành vi | Giảm thuộc tính, retention, giới hạn query |
-| BI export | Bị chia sẻ ngoài phạm vi dự kiến | Access control, expiry, small-group review |
-| Log và queue | Chứa dữ liệu gốc trước khi biến đổi | Allowlist, scrub, TTL, review |
-| SaaS | Giữ profile hoặc analytics sau deactivate | Contract, deletion workflow, confirmations |
-| Backup | Có bản gốc và mapping cũ | Retention, restore policy, revoke replay |
-| Secret manager | Lưu tokenization/HMAC key | Rotation, ACL, break-glass có audit |
+| IAM core | Full person-to-account linkage | Least privilege, encryption, integrity, JML |
+| Mapping vault | Can re-identify many records | Scoping, audit re-identification, key management |
+| Data warehouse | Stable pseudonyms build behavioral profiles | Minimize attributes, retention, query limits |
+| BI exports | Shared beyond intended scope | Access control, expiry, small-group review |
+| Logs and queues | Contain raw data pre-transformation | Allowlists, scrubbing, TTL, reviews |
+| SaaS | Retains profiles or analytics post-deactivation | Contracts, deletion workflows, confirmations |
+| Backups | Hold raw records and stale mappings | Retention, restore policy, revocation replay |
+| Secret manager | Stores tokenization/HMAC keys | Rotation, ACLs, audited break-glass |
 
-### 24.1. Khi xóa ánh xạ
+### 24.1. When deleting mappings
 
-Nếu purge mapping là hợp lệ, phải kiểm tra trước:
+If purging mappings is valid, verify beforehand:
 
-1. Các account đích đã thu hồi và được đối soát đủ.
-2. Có nghĩa vụ audit, điều tra, retention exception hoặc legal hold nào còn áp dụng không?
-3. Có khả năng khôi phục/rehire làm nối nhầm danh tính không?
-4. Data warehouse còn bản pseudonymized và có khả năng nhận diện bằng nguồn khác không?
-5. Backup/restore có cơ chế ngăn “hồi sinh” quyền hoặc ánh xạ đã xóa không?
-6. Có bằng chứng xóa nhưng không giữ raw record trong audit log không?
+1. Target accounts are revoked and thoroughly reconciled.
+2. Any active audit, investigative, retention exception, or legal hold obligations?
+3. Could recovery/rehire mislink identities?
+4. Does the data warehouse still hold pseudonymized copies identifiable via other sources?
+5. Do backups/restores prevent "resurrecting" deleted rights or mappings?
+6. Is deletion proven without retaining raw records inside audit logs?
 
-Xóa mapping có thể giảm khả năng re-identification qua chính ánh xạ đó, nhưng **không tự bảo đảm dataset còn lại đã ẩn danh** nếu nó có quasi-identifiers hoặc các bảng liên kết khác.
+Deleting mappings reduces re-identification via that specific mapping, yet **does not automatically make remaining datasets anonymous** if quasi-identifiers or other join tables remain.
 
-## 25. Kiểm tra trước khi công bố “dữ liệu đã được ẩn danh”
+## 25. Checks before declaring "data has been anonymized"
 
-Một **release gate** nên có ít nhất:
+A **release gate** should verify at least:
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 |---|---|
-| Mục đích và người nhận cụ thể là gì? | Purpose/data contract, owner |
-| Tập dữ liệu có cần record-level ID không? | Phân tích sự cần thiết và cách thay bằng aggregate |
-| Dữ liệu nào đã loại bỏ? | Field allowlist và lineage |
-| Có định danh trực tiếp còn sót? | Schema/content kiểm tra phù hợp |
-| Có quasi-identifiers có thể ghép? | Re-identification risk assessment |
-| Có nhóm quá nhỏ/đặc biệt? | Grouping, suppression, query tests |
-| Người nhận có dữ liệu ngoài để liên kết? | Threat model và quyền của recipient |
-| Có mapping vault/key/correlation ID còn tồn tại? | Danh mục nơi lưu và quyền truy cập |
-| Thuật toán có tính quyết định xuyên thời gian? | Scope, key version, correlation review |
-| Có thể suy ra từ nhiều bản xuất khác nhau? | Differencing/query composition review |
-| Mục đích có thay đổi hoặc thêm consumer không? | Re-review trigger |
-| Có retention, vendor, backup và deletion plan? | Lifecycle policy và xác nhận xử lý |
-| Có phê duyệt phát hành? | Privacy/security/data owner decision |
+| What are the specific purpose and recipients? | Purpose/data contract, owner |
+| Does the dataset need record-level IDs? | Necessity analysis and aggregate alternatives |
+| Which data was removed? | Field allowlist and lineage |
+| Any leftover direct identifiers? | Appropriate schema/content inspection |
+| Any linkable quasi-identifiers? | Re-identification risk assessment |
+| Any overly small or distinct cohorts? | Grouping, suppression, query tests |
+| Do recipients hold external data for linkage? | Threat model and recipient permissions |
+| Do mapping vaults/keys/correlation IDs persist? | Inventory of stores and access rights |
+| Is the algorithm deterministic across time? | Scope, key versioning, correlation review |
+| Can individuals be deduced across multiple exports? | Differencing/query composition review |
+| Have purpose or consumers changed? | Re-review trigger |
+| Are retention, vendor, backup, and deletion plans ready? | Lifecycle policy and handling confirmations |
+| Is release approved? | Privacy/security/data owner decision |
 
-**Không nên đặt nhãn “anonymous” chỉ dựa trên kết quả chạy script.** Nếu chưa đánh giá đủ, dùng mô tả chính xác hơn như “đã loại bỏ định danh trực tiếp”, “pseudonymized” hoặc “aggregated” và tiếp tục bảo vệ theo mức rủi ro.
+**Never slap on an "anonymous" label based solely on running a script.** If full assessment is incomplete, use more accurate descriptions such as "direct identifiers removed," "pseudonymized," or "aggregated," and keep protecting according to risk.
 
-## 26. Đo lường chất lượng và rủi ro
+## 26. Measuring quality and risk
 
-| Chỉ số | Mục đích quan sát |
+| Metric | Observation goal |
 |---|---|
-| **Direct identifier exposure** | Số dataset/consumer còn nhận tên, email, mã nhân viên không cần thiết |
-| **Global subject exposure** | Số ứng dụng nhận cùng một ID toàn tổ chức |
-| **Pseudonym mapping access** | Số lượt tra ngược mã giả; đặc biệt bulk access |
-| **Small cohort count** | Số ô báo cáo có quy mô quá nhỏ theo policy |
-| **Cross-release linkage findings** | Trường hợp nhiều bản xuất cho phép suy luận thông tin cá nhân |
-| **Sensitive fields in logs** | Bản ghi có PII/secret không được phép |
-| **Stale pseudonym retention** | Dataset đã hết mục đích nhưng còn được giữ |
-| **Subject resolution accuracy** | Khả năng nối đúng identity/account khi JML/DSAR |
-| **Leaver deprovision confirmation** | Tỷ lệ ứng dụng xác nhận thu hồi thực tế |
-| **Restore resurrection findings** | Trường hợp quyền đã revoke xuất hiện lại sau restore |
+| **Direct identifier exposure** | Datasets/consumers still receiving unnecessary names, emails, or employee numbers |
+| **Global subject exposure** | Applications receiving the same org-wide ID |
+| **Pseudonym mapping access** | Reverse-lookup counts, especially bulk access |
+| **Small cohort count** | Report cells falling below policy cohort thresholds |
+| **Cross-release linkage findings** | Cases where multiple exports permit inferring personal info |
+| **Sensitive fields in logs** | Records containing unauthorized PII/secrets |
+| **Stale pseudonym retention** | Datasets past purpose yet still retained |
+| **Subject resolution accuracy** | Ability to link exact identities/accounts during JML/DSAR |
+| **Leaver deprovision confirmation** | Rate of apps confirming actual revocation |
+| **Restore resurrection findings** | Cases where revoked rights reappeared post-restore |
 
-Không tối ưu “tỷ lệ record được mã giả hóa” mà bỏ qua **tính đúng của thu hồi quyền** hoặc mức độ tái nhận diện. Các chỉ số phải được xem đồng thời với an ninh và tính toàn vẹn identity graph.
+Never optimize "percentage of pseudonymized records" while neglecting **access revocation accuracy** or re-identification risk. Review metrics alongside security and identity-graph integrity.
 
-## 27. Tình huống thực hành: báo cáo IAM privacy mà không mất khả năng thu hồi
+## 27. Practical scenario: IAM privacy reporting without losing revocation capability
 
-Giả sử công ty có ba nhu cầu:
+Suppose a company has three needs:
 
-- **SOC:** điều tra một tài khoản nghi bị chiếm.
-- **IAM:** khóa account khi Leaver.
-- **Management dashboard:** biết tỷ lệ MFA và thời gian deprovision theo tháng.
+- **SOC:** investigate a suspected compromised account.
+- **IAM:** lock accounts on Leaver.
+- **Management dashboard:** track monthly MFA rates and deprovisioning times.
 
-Một thiết kế thiếu kiểm soát cho cả ba bên đọc cùng bảng chứa `personId`, email, full login history, nhóm quyền và secret references.
+An uncontrolled design lets all three read the same table holding `personId`, email, full login history, access groups, and secret references.
 
-Một thiết kế tốt hơn:
+A better design:
 
-| Nhu cầu | Dữ liệu chính | Định danh và quyền |
+| Need | Core data | Identifiers and access |
 |---|---|---|
-| SOC điều tra sự cố được duyệt | Event, thiết bị, thời gian, subject reference | Mã giả có thể tra ngược khi có incident ID/approval |
-| IAM Leaver | Identity gốc, account mapping, trạng thái đích | Quyền hạn chế để revoke đúng, đối soát đầy đủ |
-| Dashboard quản lý | Số liệu theo tháng, nhóm đủ lớn, trạng thái completion | Không cần tên hoặc stable per-person ID trong đầu ra |
-| Privacy/DSAR | Dữ liệu về người đã xác minh theo phạm vi quyền | Subject mapping được tra cứu theo case, không export vault |
-| Vendor SaaS | Field provisioning tối thiểu | Alias theo ứng dụng khi hỗ trợ |
+| Approved SOC incident investigation | Events, devices, timestamps, subject reference | Pseudonyms reversible given incident ID/approval |
+| IAM Leaver | Core identity, account mappings, target states | Restricted permissions to revoke accurately and reconcile fully |
+| Management dashboard | Monthly metrics, large-enough cohorts, completion status | No names or stable per-person IDs in output |
+| Privacy/DSAR | Data on verified subjects within rights scope | Subject mappings queried per case; never export vault |
+| SaaS vendor | Minimal provisioning fields | App-scoped aliases when supported |
 
-### 27.1. Bài thực hành nhỏ
+### 27.1. Mini exercise
 
-**Đề bài:** chọn trường nên xuất cho dashboard đo tỷ lệ bật MFA.
+**Prompt:** pick fields to export for a dashboard measuring MFA enrollment rates.
 
-Dataset nguồn:
+Source dataset:
 
 ```json
 {
@@ -859,93 +859,93 @@ Dataset nguồn:
 }
 ```
 
-**Gợi ý lời giải:**
+**Suggested solution:**
 
-1. Lọc subject đủ điều kiện từ nguồn IAM được bảo vệ, dùng `lifecycleState` để loại trạng thái không phù hợp.
-2. Đếm unique subject trong pipeline, không xuất `personId`.
-3. Nhóm theo tháng và nhóm tổ chức đủ rộng; chỉ giữ `eligibleUsers`, `mfaEnrolledUsers`.
-4. Xét việc nhóm quá nhỏ; tổng quát hóa hoặc suppression khi cần.
-5. Đánh giá nguy cơ suy luận khi so sánh nhiều kỳ và bộ lọc.
-6. Giới hạn người nhận, export, retention và tái sử dụng số liệu.
+1. Filter eligible subjects from a protected IAM source, using `lifecycleState` to drop ineligible states.
+2. Count unique subjects inside the pipeline without outputting `personId`.
+3. Group by month and sufficiently broad org groups; keep only `eligibleUsers` and `mfaEnrolledUsers`.
+4. Check for overly small cohorts; generalize or suppress as needed.
+5. Assess inference risks when comparing across periods and filters.
+6. Restrict recipients, exports, retention, and metric reuse.
 
-**Câu hỏi nâng cao:** nếu có đúng một người trong nhóm `security-response` và người đó chưa bật MFA, tại sao chỉ bỏ email vẫn chưa đủ? Vì nhóm kích thước một kết hợp bối cảnh bên ngoài có thể tiết lộ thuộc tính của cá nhân.
+**Advanced question:** if exactly one person sits in `security-response` and has not enrolled MFA, why is dropping email insufficient? Because a cohort of size one combined with external context discloses that individual's attribute.
 
-### 27.2. Bài thực hành Leaver
+### 27.2. Leaver exercise
 
-**Đề bài:** một account ở SaaS đã được thay username thành `anonymous-17` nhưng vẫn `active=true` sau ngày nghỉ.
+**Prompt:** a SaaS account had its username changed to `anonymous-17` yet remains `active=true` past the departure date.
 
-**Kết luận đúng:** chưa hoàn thành deprovision. IAM phải xác định đúng account bằng mapping được bảo vệ, disable/revoke các đường truy cập, xác nhận tại đích, xử lý session/secret và cập nhật audit. Thay tên hiển thị không phải là kiểm soát quyền truy cập.
+**Correct conclusion:** deprovisioning is incomplete. IAM must locate the exact account via protected mappings, disable/revoke access paths, verify at the target, handle sessions/secrets, and update audits. Changing a display name is not access control.
 
-## 28. Những anti-pattern thường gặp
+## 28. Common anti-patterns
 
-**“Xóa cột tên là dữ liệu ẩn danh.”** Email trong log, role hiếm hoặc thời gian đăng nhập vẫn có thể nhận diện người.
+**"Dropping the name column makes data anonymous."** Emails in logs, rare roles, or login times can still identify people.
 
-**“Hash email SHA-256 là an toàn.”** Email dễ thử bằng dictionary; nếu cùng hash xuất hiện khắp hệ thống còn tạo ID liên kết chéo.
+**"SHA-256 email hashing is safe."** Emails are easy to dictionary-probe; reusing the same hash across systems also creates a cross-linking ID.
 
-**“Mã giả giống nhau càng nhiều hệ thống càng tiện.”** Global pseudonym đơn giản hóa phân tích nhưng tăng khả năng dựng hồ sơ xuyên ứng dụng.
+**"Sharing identical pseudonyms across systems is convenient."** Global pseudonyms simplify analytics yet ease cross-app profiling.
 
-**“Đã mã hóa là dữ liệu không còn cá nhân.”** Bên có khóa vẫn giải mã; cần mục đích, quyền đọc, minimization và retention.
+**"Encrypted data is no longer personal data."** Key holders can still decrypt; purpose, read permissions, minimization, and retention remain required.
 
-**“Pairwise subject làm người dùng vô danh.”** Pairwise giảm liên kết giữa sector, nhưng IdP vẫn quản lý identity và ứng dụng có thể có claim/metadata nhận diện.
+**"Pairwise subjects make users anonymous."** Pairwise cuts cross-sector linking, yet the IdP still manages identity and apps may get identifying claims/metadata.
 
-**“Đổi tên người thành anonymous thì hết quyền truy cập.”** Account, token và secret vẫn có thể hoạt động. Deprovision là quy trình riêng.
+**"Renaming someone to anonymous ends access."** Accounts, tokens, and secrets can keep working. Deprovisioning is a separate workflow.
 
-**“Xóa mọi ánh xạ để bảo vệ privacy ngay khi Leaver.”** Có thể mất khả năng tìm account tồn dư hoặc xác minh thu hồi; cần xử lý theo thứ tự và retention.
+**"Delete all mappings immediately on Leaver for privacy."** You can lose the ability to find residual accounts or prove revocation; follow proper sequencing and retention.
 
-**“Ẩn danh luôn cả audit ngay lúc ghi sự kiện.”** Nếu không còn truy vết theo subject, điều tra và trách nhiệm giải trình có thể bị phá vỡ. Phân tầng quyền và giữ liên kết có kiểm soát khi cần.
+**"Anonymize audit logs at event write time."** Without subject traceability, investigations and accountability collapse. Tier permissions and keep controlled linkages where needed.
 
-**“Một ngưỡng k nào đó bảo đảm tuyệt đối.”** Mô hình k-anonymity có giả định và không ngăn mọi tấn công suy luận hoặc kết hợp nhiều bản xuất.
+**"Some k threshold guarantees total safety."** k-anonymity rests on assumptions and does not prevent all inference or multi-export correlation attacks.
 
-**“Có noise là differential privacy.”** Cần cơ chế DP đúng định nghĩa, sensitivity, privacy budget và quản lý composition.
+**"Adding noise equals differential privacy."** Proper DP mechanisms, sensitivity, privacy budgets, and composition governance are required.
 
-**“Nhóm phân tích chỉ nhận dữ liệu pseudonymized nên không cần kiểm soát.”** Dữ liệu vẫn có thể liên kết về người; cần RBAC/ABAC, purpose và retention.
+**"Analytics only gets pseudonymized data, so no controls are needed."** Data remains linkable to individuals; enforce RBAC/ABAC, purpose, and retention.
 
-**“Service account không chứa PII.”** Owner, người phê duyệt hoặc dữ liệu mà workload truy cập có thể liên quan cá nhân.
+**"Service accounts contain no PII."** Owners, approvers, or data accessed by workloads can relate to individuals.
 
-**“Bản xuất vô danh được phép dùng cho mọi mục đích về sau.”** Thay đổi mục đích, người nhận hoặc dữ liệu có thể làm rủi ro tái nhận diện khác đi; vẫn cần quản trị và đánh giá lại khi phù hợp.
+**"An anonymous export can be used for any future purpose."** Changing purposes, recipients, or datasets alters re-identification risk; governance and re-assessment still apply where appropriate.
 
-## 29. Checklist thiết kế ẩn danh định danh
+## 29. Identity anonymization design checklist
 
-| Câu hỏi | Điều kiện cần đạt |
+| Question | Condition to satisfy |
 |---|---|
-| Đã phân biệt identity thật và account ở ứng dụng? | Identity graph, nguồn và scope rõ |
-| Có purpose và data contract cho người nhận? | Mục đích, loại trường, owner, retention |
-| Có thể không phát hành trường không cần? | Attribute allowlist trước biến đổi |
-| Đã phân biệt anonymous và pseudonymous? | Mô tả kỹ thuật và assessment có căn cứ |
-| Có threat model về tái nhận diện? | Linkage, singling out, inference, differencing |
-| Có kiểm tra nhóm nhỏ và nhiều bản xuất? | Suppression/generalization và query tests |
-| Có tránh hash trực tiếp email/định danh dễ đoán? | Kiểm tra thuật toán, mã nguồn đầu vào |
-| Có giới hạn mã theo recipient/tenant khi phù hợp? | Scope, định danh không tái sử dụng |
-| Có vault/key management và audit tái nhận diện? | ACL, KMS, rotation/version |
-| IdP/SSO có release claim theo client? | OIDC/SAML mapping, audience/scope |
-| SCIM có account mapping đủ để revoke? | `externalId`, `id`, tenant, app linkage |
-| RBAC/ABAC có dữ liệu nguồn đáng tin? | Source authority, freshness, effectiveAt |
-| Mover có ngừng quyền/claim cũ? | Reconciliation và cache invalidation |
-| Leaver có chặn mọi đường truy cập trước purge? | IdP, app, token, secret, local account checks |
-| Audit có đủ chứng cứ mà giảm PII? | Event IDs, policy versions, outcomes |
-| Service identity có owner và credential riêng? | Không lệ thuộc secret cá nhân |
-| DSAR có truy tìm được dữ liệu mã giả liên quan? | Scoped re-identification workflow |
-| Đã xem log, queue, export và backup? | Data flow inventory và xử lý bản sao |
-| Test/staging không copy credential production? | Synthetic/sanitized dataset và isolation |
-| Có release gate và tài liệu đánh giá? | Privacy/security approval |
-| Có retention và review khi dữ liệu/người nhận đổi? | Rule, owner, trigger và log |
-| Có đo cả privacy lẫn tính đúng IAM? | Metrics tái nhận diện và residual access |
+| Are real identities and app accounts separated? | Clear identity graph, sources, and scopes |
+| Are purposes and data contracts defined for recipients? | Purpose, field types, owner, retention |
+| Can unneeded fields be omitted upfront? | Attribute allowlist prior to transformation |
+| Are anonymous and pseudonymous distinguished? | Technical description and justified assessment |
+| Is there a re-identification threat model? | Linkage, singling out, inference, differencing |
+| Are small cohorts and multi-exports checked? | Suppression/generalization and query tests |
+| Is direct hashing of guessable emails/IDs avoided? | Algorithm and source-input checks |
+| Are codes scoped by recipient/tenant where suitable? | Scoping, non-reusable identifiers |
+| Are vault/key management and re-id audits in place? | ACLs, KMS, rotation/versioning |
+| Do IdP/SSO release claims per client? | OIDC/SAML mappings, audience/scope |
+| Does SCIM retain enough account mappings to revoke? | `externalId`, `id`, tenant, app linkage |
+| Do RBAC/ABAC rely on trustworthy source data? | Source authority, freshness, `effectiveAt` |
+| Does Mover stop old privileges/claims? | Reconciliation and cache invalidation |
+| Does Leaver block all paths before purge? | IdP, app, token, secret, local account checks |
+| Does audit carry sufficient evidence while minimizing PII? | Event IDs, policy versions, outcomes |
+| Do service identities have dedicated owners and credentials? | No reliance on personal secrets |
+| Can DSAR locate linked pseudonymized data? | Scoped re-identification workflow |
+| Have logs, queues, exports, and backups been reviewed? | Data flow inventory and replica handling |
+| Do test/staging avoid copying production credentials? | Synthetic/sanitized datasets and isolation |
+| Are release gates and assessment docs enforced? | Privacy/security approvals |
+| Are retention and re-reviews triggered on data/recipient shifts? | Rules, owners, triggers, and logs |
+| Are both privacy and IAM accuracy measured? | Re-identification and residual access metrics |
 
-## 30. Ghi nhớ
+## 30. Takeaways
 
-**Ẩn danh định danh** là một nhóm phương pháp để giảm khả năng liên kết dữ liệu với một người, không phải thao tác đổi tên tài khoản. Trong IAM, cần phân biệt rõ **dữ liệu ẩn danh thật sự**, **dữ liệu đã mã giả hóa** và **dữ liệu chỉ được che khi hiển thị**. Một opaque subject ID, hash email hoặc pairwise subject có thể giúp giảm tiết lộ, nhưng không tự loại bỏ khả năng tái nhận diện.
+**Anonymizing identity** is a set of methods to reduce linkability between data and a person—not an operation of renaming accounts. In IAM, clearly separate **truly anonymous data**, **pseudonymized data**, and **display-masked data**. Opaque subject IDs, email hashes, or pairwise subjects can reduce exposure, yet do not automatically eliminate re-identification.
 
-Vòng đời **Joiner–Mover–Leaver** đặt ra giới hạn quan trọng: IAM cần liên kết đáng tin để xác minh, tạo account, tính RBAC/ABAC, cập nhật SCIM, thu hồi phiên/credential và chứng minh deprovision. Những liên kết này phải được bảo vệ và chỉ chia sẻ theo mục đích, thay vì xóa tùy tiện hoặc phát tán rộng rãi.
+The **Joiner–Mover–Leaver** lifecycle imposes an essential boundary: IAM needs trustworthy linkages to verify, create accounts, compute RBAC/ABAC, update SCIM, revoke sessions/credentials, and prove deprovisioning. These linkages must be protected and shared strictly by purpose, rather than deleted indiscriminately or broadcast widely.
 
-Với phân tích và báo cáo, hãy ưu tiên **giảm dữ liệu, tổng quát hóa, tổng hợp, kiểm tra nhóm nhỏ và đánh giá tái nhận diện**. Với audit và điều tra, có thể sử dụng mã giả có scope kết hợp cơ chế tra ngược được phê duyệt. Với service identity, phải bảo vệ credential và metadata owner, không nhầm việc đổi định danh với việc thu hồi quyền.
+For analytics and reporting, prioritize **data reduction, generalization, aggregation, small-cohort checks, and re-identification assessments**. For audits and investigations, use scoped pseudonyms paired with approved reverse-lookup mechanisms. For service identities, protect credentials and owner metadata, never mistaking identifier changes for access revocation.
 
-Câu hỏi chốt trước khi phát hành bất kỳ identity dataset nào: **“Ai thực sự cần xác định một người, mức chi tiết nào là đủ, ai có thể liên kết ngược và liệu việc bảo vệ privacy này có làm mất khả năng cấp hoặc thu hồi quyền đúng người hay không?”**
+The decisive question before releasing any identity dataset: **"Who genuinely needs to identify a person, what granularity suffices, who could link records back, and could this privacy safeguard break our ability to grant or revoke access for the right individual?"**
 
-### Tài liệu tham khảo
+### References
 
-- [GDPR — Article 4: Definitions](https://gdpr-info.eu/art-4-gdpr/), đặc biệt khái niệm dữ liệu cá nhân và pseudonymisation; [Recital 26](https://gdpr-info.eu/recitals/no-26/) về khả năng nhận diện, lưu ý phạm vi áp dụng theo khu vực pháp lý.
-- [NIST SP 800-188 — De-Identifying Government Datasets](https://csrc.nist.gov/pubs/sp/800/188/final): khung tham chiếu về kỹ thuật de-identification, đánh giá rủi ro và phát hành dữ liệu.
-- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): subject identifier, claims, scopes và pairwise subject.
-- [IETF RFC 7643 — SCIM Core Schema](https://www.rfc-editor.org/rfc/rfc7643) và [RFC 7644 — SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644): User/Group schema và thao tác provisioning.
-- [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/): proofing, authentication và identity federation.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): bảo vệ dữ liệu nhạy cảm trong log và audit.
+- [GDPR — Article 4: Definitions](https://gdpr-info.eu/art-4-gdpr/), especially personal data and pseudonymisation; [Recital 26](https://gdpr-info.eu/recitals/no-26/) on identifiability, noting jurisdictional applicability.
+- [NIST SP 800-188 — De-Identifying Government Datasets](https://csrc.nist.gov/pubs/sp/800/188/final): reference framework for de-identification techniques, risk assessment, and data release.
+- [OpenID Connect Core 1.0](https://openid.net/specs/openid-connect-core-1_0.html): subject identifiers, claims, scopes, and pairwise subjects.
+- [IETF RFC 7643 — SCIM Core Schema](https://www.rfc-editor.org/rfc/rfc7643) and [RFC 7644 — SCIM Protocol](https://www.rfc-editor.org/rfc/rfc7644): User/Group schemas and provisioning operations.
+- [NIST Digital Identity Guidelines](https://pages.nist.gov/800-63-4/): proofing, authentication, and identity federation.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): protecting sensitive data in logs and audits.

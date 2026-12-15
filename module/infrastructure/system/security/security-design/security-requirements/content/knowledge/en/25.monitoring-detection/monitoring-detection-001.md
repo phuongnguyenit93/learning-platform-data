@@ -1,251 +1,251 @@
 # Security monitoring requirement
 
-## 1. Yêu cầu giám sát phải gắn với rủi ro và quyết định cần thực hiện
+## 1. Monitoring requirements must tie to risks and decisions to be made
 
-Security monitoring requirement là yêu cầu xác định hệ thống phải quan sát, phân tích và chuyển thông tin bảo mật cho chủ thể có trách nhiệm như thế nào để quản lý một rủi ro đã xác định.
+A security monitoring requirement specifies how a system must observe, analyze, and route security information to an accountable entity in order to manage an identified risk.
 
-Ví dụ, hệ thống có thể vẫn trả request nhanh và không có lỗi 5xx trong khi một tài khoản bị chiếm đang xuất dữ liệu ngoài mục đích được phép. Theo dõi CPU, latency và uptime có ích cho vận hành nhưng chưa bao phủ kịch bản bảo mật đó.
+For example, a system may continue serving requests quickly with zero 5xx errors while a compromised account is exporting data outside its authorized purpose. Tracking CPU, latency, and uptime is useful for operations, but it does not cover that security scenario.
 
-Một yêu cầu còn mơ hồ:
+A vague requirement:
 
-> Hệ thống phải có monitoring bảo mật và cảnh báo kịp thời.
+> The system must have security monitoring and timely alerting.
 
-Một cách đặc tả có thể kiểm chứng hơn:
+A more verifiable specification:
 
-> Với các thay đổi quyền quản trị thành công thuộc phạm vi đã xác định, hệ thống phải thu thập sự kiện từ nguồn đáng tin, đối chiếu quyết định phê duyệt và tạo cảnh báo cho nhóm trực nếu điều kiện phát hiện đạt. Phải quy định thời hạn, hành vi khi dữ liệu thiếu và bằng chứng cho toàn luồng.
+> For successful administrative privilege changes within the defined scope, the system must collect events from a trusted source, reconcile them against approval decisions, and generate an alert for the on-call team if detection conditions are met. Time limits, behavior when data is missing, and evidence for the entire pipeline must be specified.
 
-NIST CSF 2.0 phân biệt Continuous Monitoring, DE.CM, với Adverse Event Analysis, DE.AE, trong chức năng Detect. Việc quan sát tài sản và phân tích sự kiện liên quan cùng cần thiết để phát hiện và hiểu các tình huống bất lợi. Xem [NIST Cybersecurity Framework 2.0](https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf).
+NIST CSF 2.0 distinguishes Continuous Monitoring, DE.CM, from Adverse Event Analysis, DE.AE, within the Detect function. Observing assets and analyzing related events are both necessary to detect and understand adverse situations. See [NIST Cybersecurity Framework 2.0](https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf).
 
-Trong module yêu cầu bảo mật, mục tiêu là nối được:
+In the security requirements module, the goal is to connect:
 
-> Rủi ro → tình huống cần phát hiện → tài sản và nguồn tín hiệu → logic và thời hạn → cảnh báo và chủ sở hữu → phản ứng → kiểm thử và cải tiến.
+> Risk → scenario to detect → assets and signal sources → logic and time limits → alert and owner → response → testing and improvement.
 
-Có monitoring không đồng nghĩa ngăn được mọi tấn công. Đặc tả phải nêu được phạm vi bảo đảm và điểm mù còn được chấp nhận.
+Having monitoring does not mean preventing every attack. The specification must state the coverage guarantees and the blind spots that remain accepted.
 
-## 2. Phân biệt logging, monitoring, detection và response
+## 2. Distinguishing logging, monitoring, detection, and response
 
-| Khái niệm | Vai trò | Giới hạn |
+| Concept | Role | Limitation |
 |---|---|---|
-| Logging hoặc telemetry | Tạo và chuyển các quan sát có cấu trúc | Có log chưa chứng minh log đúng, đủ hoặc đang được phân tích |
-| Monitoring | Theo dõi trạng thái, hành vi, kiểm soát và chất lượng tín hiệu | Một dashboard xanh chưa chứng minh không có sự kiện bảo mật |
-| Detection | Đánh giá điều kiện hoặc mẫu để nhận diện tình huống cần chú ý | Kết quả có thể cần xác minh và có thể có bỏ sót |
-| Alerting | Chuyển một phát hiện tới kênh và chủ thể thích hợp | Gửi thành công chưa chứng minh có người tiếp nhận |
-| Triage | Xác minh, phân loại, xác định mức ưu tiên và phạm vi | Không phải mọi alert đều là incident |
-| Incident response | Điều phối xử lý sự cố đã đáp ứng tiêu chí | Cần quyền, quy trình, bằng chứng và kiểm tra kết quả |
-| Assurance về kiểm soát | Đánh giá kiểm soát còn hoạt động và phù hợp rủi ro không | Không thể suy ra chỉ từ một mẫu thử thành công |
+| Logging or telemetry | Generates and delivers structured observations | Having logs does not prove the logs are accurate, complete, or being analyzed |
+| Monitoring | Tracks state, behavior, controls, and signal quality | A green dashboard does not prove there are no security events |
+| Detection | Evaluates conditions or patterns to identify situations requiring attention | Results may require verification and may still miss incidents |
+| Alerting | Routes a detection to the appropriate channel and entity | Successful delivery does not prove someone acknowledged it |
+| Triage | Verifies, classifies, prioritizes, and determines scope | Not every alert is an incident |
+| Incident response | Coordinates handling of an incident that meets criteria | Requires authorization, procedures, evidence, and outcome verification |
+| Control assurance | Assesses whether a control still operates and fits the risk | Cannot be inferred from a single successful sample test |
 
-Một yêu cầu “dùng SIEM” hoặc “cài agent” mô tả một lựa chọn công cụ. Cần thêm kết quả phải đạt, nguồn dữ liệu, thời gian, trách nhiệm và bằng chứng nghiệm thu.
+A requirement to "use a SIEM" or "install an agent" describes a tool choice. It still needs the required outcomes, data sources, timing, accountability, and acceptance evidence.
 
-NIST SP 800-137 đặt continuous monitoring trong bối cảnh khả năng nhìn thấy tài sản, mối đe dọa và hiệu quả kiểm soát. Có thể tham khảo [NIST SP 800-137 — Information Security Continuous Monitoring](https://csrc.nist.gov/pubs/sp/800/137/final) khi xác định phạm vi chương trình.
+NIST SP 800-137 places continuous monitoring in the context of visibility into assets, threats, and control effectiveness. Refer to [NIST SP 800-137 — Information Security Continuous Monitoring](https://csrc.nist.gov/pubs/sp/800/137/final) when defining program scope.
 
-Giám sát liên tục cũng không có nghĩa mọi tín hiệu đều được lấy ở cùng tần suất. Tần suất và độ trễ phải phù hợp rủi ro, loại nguồn và khả năng xử lý.
+Continuous monitoring also does not mean every signal is collected at the same frequency. Frequency and latency must match the risk, source type, and processing capacity.
 
-## 3. Bắt đầu từ tình huống rủi ro thay vì danh sách metric chung
+## 3. Starting from risk scenarios instead of generic metric lists
 
-### 3.1. Lập danh mục use case
+### 3.1. Building a use case catalog
 
-| Rủi ro minh họa | Tình huống cần quan sát | Nguồn tín hiệu có thể cần |
+| Illustrative risk | Scenario to observe | Potential signal sources needed |
 |---|---|---|
-| R1: chiếm tài khoản | Chuỗi đăng nhập hoặc sử dụng phiên bất thường | Identity provider, ứng dụng, ngữ cảnh phiên |
-| R2: nâng quyền ngoài quy trình | Quyền quản trị được cấp không có quyết định phù hợp | Audit quyền, hệ thống phê duyệt, danh mục vai trò |
-| R3: lấy dữ liệu hàng loạt | Export hoặc đọc dữ liệu vượt mẫu và phạm vi đã phê duyệt | Audit truy cập, job export, phân phối artifact |
-| R4: can thiệp kiểm soát | Tắt logging, đổi policy, bỏ sensor hoặc thay retention | Audit quản trị, trạng thái cấu hình và nguồn kiểm tra độc lập |
-| R5: tác động toàn vẹn | Thay đổi cấu hình hoặc dữ liệu quan trọng ngoài điều kiện được phép | Audit thay đổi, manifest, kết quả kiểm tra toàn vẹn |
-| R6: mất khả năng quan sát | Nguồn dừng, pipeline tồn, parser bỏ event hoặc rule không chạy | Health, heartbeat, counter, kiểm tra toàn luồng |
-| R7: rò rỉ từ monitoring | Telemetry hoặc alert chứa bí mật, dữ liệu cá nhân ngoài mục đích | Schema, policy thu thập và kiểm tra đích |
-| R8: phản ứng gây hại | Tự khóa chủ thể hoặc chặn dịch vụ từ tín hiệu chưa đủ tin cậy | Quyết định detection, policy phản ứng và audit hành động |
+| R1: account takeover | Anomalous login sequence or session usage | Identity provider, application, session context |
+| R2: out-of-band privilege escalation | Administrative privileges granted without an appropriate decision | Privilege audit, approval system, role catalog |
+| R3: bulk data extraction | Exports or reads exceeding approved patterns and scope | Access audit, export jobs, artifact distribution |
+| R4: control tampering | Disabling logging, changing policy, removing sensors, or altering retention | Administrative audit, configuration state, and independent verification sources |
+| R5: integrity impact | Modifying critical configuration or data outside permitted conditions | Change audit, manifests, integrity check results |
+| R6: loss of observability | Source stopped, pipeline backed up, parser dropping events, or rule not running | Health, heartbeat, counters, end-to-end checks |
+| R7: leakage from monitoring | Telemetry or alerts containing secrets or personal data beyond purpose | Schema, collection policy, and destination checks |
+| R8: harmful response | Automatically locking principals or blocking services from insufficiently trusted signals | Detection decisions, response policy, and action audit |
 
-Bảng là ví dụ cho một ứng dụng nhiều tenant, không phải danh sách đủ cho mọi sản phẩm.
+This table is an example for a multi-tenant application, not an exhaustive list for every product.
 
-Mỗi use case cần chủ sở hữu rủi ro, tác động cần hạn chế và phạm vi cần bảo vệ. Có thể ưu tiên theo độ nhạy dữ liệu, mức đặc quyền, khả năng tác động và thời gian tổ chức có để phản ứng.
+Each use case needs a risk owner, an impact to constrain, and a scope to protect. Use cases can be prioritized by data sensitivity, privilege level, potential impact, and the time the organization has to respond.
 
-### 3.2. Viết giả thuyết phát hiện có giới hạn
+### 3.2. Writing bounded detection hypotheses
 
-Một giả thuyết có ích là:
+A useful hypothesis is:
 
-> Nếu quyền quản trị được cấp thành công cho một chủ thể mà không có bằng chứng phê duyệt hợp lệ theo policy tại thời điểm đó, hệ thống cần tạo phát hiện để kiểm tra.
+> If administrative privileges are successfully granted to a principal without valid approval evidence under the policy at that time, the system must generate a detection for inspection.
 
-Giả thuyết này cần thêm câu trả lời: nguồn cấp quyền có đáng tin không; bằng chứng phê duyệt đến trễ bao lâu; trường hợp khẩn cấp được biểu diễn thế nào; và nếu hệ thống phê duyệt lỗi thì kết quả là gì.
+This hypothesis needs further answers: is the privilege-granting source trustworthy; how late can approval evidence arrive; how are emergency cases represented; and if the approval system fails, what is the outcome?
 
-Không thể chuyển trực tiếp “có nhiều lỗi đăng nhập” thành “tài khoản đã bị chiếm”. Tình huống cần được phân tích cùng dữ liệu có sẵn và mức chắc chắn.
+"Many login failures" cannot be translated directly into "account compromised." The situation must be analyzed alongside available data and confidence levels.
 
-### 3.3. Ghi nhận điểm mù
+### 3.3. Recording blind spots
 
-Một nguồn không được cấu hình, một endpoint chưa instrument hoặc một log chỉ được giao theo best effort đều có thể làm thiếu bằng chứng.
+An unconfigured source, an uninstrumented endpoint, or a log delivered only on a best-effort basis can all cause missing evidence.
 
-Danh mục nên có trạng thái như được bao phủ, đang suy giảm, chưa được bao phủ hoặc chưa xác minh. Tỷ lệ nguồn đã kết nối không tự là tỷ lệ tấn công phát hiện được.
+The catalog should carry statuses such as covered, degraded, uncovered, or unverified. The percentage of connected sources is not itself the percentage of attacks detectable.
 
-Nếu một điểm mù được chấp nhận, cần người chịu trách nhiệm, lý do, phạm vi, biện pháp khác và mốc xem xét lại. Không chỉ để một ghi chú không có chủ sở hữu.
+If a blind spot is accepted, it requires an accountable owner, rationale, scope, compensating measures, and a review date. It must not be left as an unowned note.
 
-## 4. Xác định tài sản, nguồn và chất lượng dữ liệu
+## 4. Defining assets, sources, and data quality
 
-### 4.1. Tài sản phải có owner và liên kết tới chức năng
+### 4.1. Assets must have an owner and link to functions
 
-Cần kiểm kê ứng dụng, API, identity provider, database, kho object, worker, tài khoản quản trị, hạ tầng và nhà cung cấp thuộc phạm vi. Với mỗi tài sản, cần biết nó hỗ trợ chức năng nào và chứa hoặc xử lý loại dữ liệu gì.
+Inventory applications, APIs, identity providers, databases, object stores, workers, administrative accounts, infrastructure, and vendors within scope. For each asset, know which functions it supports and what types of data it stores or processes.
 
-Một dịch vụ mới không tự được giám sát chỉ vì nó được triển khai trong cùng cluster. Cần kiểm tra nguồn telemetry, schema và rule liên quan đã được kết nối.
+A new service is not automatically monitored simply because it is deployed in the same cluster. Telemetry sources, schemas, and related rules must be verified as connected.
 
-Nếu phạm vi còn bao gồm thiết bị hoặc môi trường vật lý, nguồn và trách nhiệm cho phần đó cũng phải được xác định riêng.
+If scope also includes physical devices or environments, sources and responsibilities for that part must be defined separately as well.
 
 ### 4.2. Source contract
 
-| Thuộc tính nguồn | Câu hỏi cần trả lời |
+| Source attribute | Questions to answer |
 |---|---|
-| Chủ sở hữu | Ai bật, duy trì và xử lý mất nguồn? |
-| Loại sự kiện | Hành động nào tạo event, gồm thành công, từ chối hay lỗi? |
-| Nguồn đáng tin | Ai được phát event, trường nào được xác minh? |
-| Độ đầy đủ | Có sampling, giới hạn, khoảng không được ghi hoặc điều kiện bật không? |
-| Độ trễ | Khi nào event được tạo, giao, parse và có thể đánh giá? |
-| Thứ tự và trùng | Có gửi lại, đảo thứ tự, batch hoặc reset sequence không? |
-| Schema | Phiên bản, kiểu, đơn vị và ý nghĩa trường là gì? |
-| Sức khỏe | Dùng chỉ báo nào để phân biệt im lặng bình thường với nguồn hỏng? |
-| Quyền và vòng đời | Ai được đọc, xuất, sửa cấu hình và giữ dữ liệu bao lâu? |
+| Owner | Who enables, maintains, and handles source loss? |
+| Event types | Which actions generate events, including success, denial, or error? |
+| Trusted source | Who is permitted to emit events, and which fields are verified? |
+| Completeness | Is there sampling, rate limiting, unrecorded gaps, or activation conditions? |
+| Latency | When is an event generated, delivered, parsed, and ready for evaluation? |
+| Ordering and duplicates | Can there be redelivery, out-of-order delivery, batching, or sequence resets? |
+| Schema | What are the field versions, types, units, and semantics? |
+| Health | Which indicators distinguish normal silence from a broken source? |
+| Permissions and lifecycle | Who may read, export, modify configuration, and how long is data retained? |
 
-Một nguồn phù hợp điều tra sau sự cố chưa chắc đáp ứng phát hiện trong vài phút. Phải đối chiếu bảo đảm nguồn với mục tiêu use case.
+A source suitable for post-incident forensics may not meet a requirement for detection within minutes. Source guarantees must be reconciled against use case objectives.
 
-### 4.3. Chất lượng là điều kiện của phát hiện
+### 4.3. Data quality is a prerequisite for detection
 
-Nếu trường actor thiếu, một rule theo actor có thể bỏ sót hoặc gom nhầm nhiều người vào cùng nhóm “unknown”. Nếu timestamp không tin cậy, cửa sổ thời gian có thể bị đánh giá sai.
+If the actor field is missing, a per-actor rule may miss activity or lump multiple people together under "unknown." If timestamps are untrustworthy, time windows may be evaluated inaccurately.
 
-Nên có kiểm tra schema, tỷ lệ thiếu trường, độ trễ, lỗi parse và dữ liệu bị loại. Nếu chất lượng không đủ cho một rule, trạng thái rule cần thể hiện không đủ điều kiện đánh giá hoặc suy giảm.
+There should be checks for schema, missing-field rates, latency, parse errors, and dropped data. If data quality is insufficient for a rule, the rule's status must reflect inability to evaluate or degraded state.
 
-Không loại một event hỏng rồi mặc định coi nguồn vẫn hoàn toàn tốt. Cần tín hiệu phù hợp về phần dữ liệu không thể sử dụng và nguyên nhân theo phạm vi quan sát.
+Do not drop a malformed event and assume by default that the source is still completely healthy. Appropriate signals are needed for unusable data portions and their causes within observation scope.
 
-## 5. Metadata, thời gian và ranh giới danh tính
+## 5. Metadata, time, and identity boundaries
 
-### 5.1. Thu thập đủ để giải thích, không thu mọi nội dung
+### 5.1. Collect enough to explain, not all content
 
-Một event có thể cần event ID, loại, producer, thời gian, tenant reference, actor reference, hành động, tài nguyên hoặc phạm vi, quyết định và kết quả.
+An event may need an event ID, type, producer, timestamp, tenant reference, actor reference, action, resource or scope, decision, and outcome.
 
-Không mặc định cần request body, token, cookie, khóa, hồ sơ cá nhân hoặc toàn bộ câu truy vấn. Thu thập phải có schema, mục đích, quyền đọc và retention.
+By default, request bodies, tokens, cookies, keys, personal records, or full queries are not needed. Collection must have a schema, purpose, read permissions, and retention.
 
-Thông báo phát hiện có thể dùng reference tới bằng chứng hạn chế quyền. Không cần sao chép chi tiết nhạy cảm vào mọi pager, ticket và dashboard.
+Detection notifications can use references to access-restricted evidence. Sensitive details do not need to be copied into every pager message, ticket, and dashboard.
 
-### 5.2. Danh tính tự khai phải được phân biệt
+### 5.2. Self-asserted identity must be distinguished
 
-Username trong request chưa phải người thực hiện đã xác thực. Tenant trong payload chưa chứng minh quyền thuộc tenant đó. IP từ header chưa đủ đáng tin nếu chưa xử lý ranh giới proxy.
+A username in a request is not yet an authenticated actor. A tenant in a payload does not prove authority over that tenant. An IP from a header is not trustworthy enough unless proxy boundaries are handled.
 
-Rule và phản ứng không được dựa vào các trường đó như danh tính đã xác minh mà không có nguồn phù hợp. Nếu dùng tín hiệu mạng, cần ghi rõ nguồn, mức tin cậy và khả năng dùng chung.
+Rules and responses must not rely on those fields as verified identities without an authoritative source. If network signals are used, record their source, trust level, and shared-use potential.
 
-Request ID, trace ID và incident ID hỗ trợ liên kết, không tự cấp quyền đọc bằng chứng hoặc thao tác khôi phục.
+Request IDs, trace IDs, and incident IDs assist correlation; they do not by themselves grant permission to read evidence or perform recovery actions.
 
-### 5.3. Thời gian và quan hệ nhân quả
+### 5.3. Time and causal relationships
 
-Cần phân biệt thời điểm sự kiện xảy ra hoặc commit, thời điểm nhận, thời điểm đủ dữ liệu để đánh giá, thời điểm tạo alert và thời điểm kênh nhận xác nhận.
+Distinguish when an event occurred or committed, when it was received, when sufficient data became available for evaluation, when an alert was created, and when the receiving channel acknowledged it.
 
-Hai dịch vụ có thể lệch đồng hồ hoặc giao event đảo thứ tự. Correlation, causation, sequence trong phạm vi đã định và thông tin độ tin cậy thời gian giúp diễn giải đúng hơn việc chỉ sắp xếp timestamp.
+Two services may have clock skew or deliver events out of order. Correlation, causation, sequences within a defined scope, and time-reliability metadata support accurate interpretation better than sorting timestamps alone.
 
-Event đến trễ cần policy: có đánh giá lại cửa sổ cũ không, có tạo cảnh báo bổ sung không và có cập nhật kết luận trước đó không. Không sửa thời gian nguồn thành thời gian nhận để làm độ trễ trông thấp hơn.
+Late-arriving events need a policy: whether old windows are re-evaluated, whether supplemental alerts are generated, and whether prior conclusions are updated. Never rewrite source time to receive time to make latency look lower.
 
-## 6. Đặc tả logic phát hiện bằng một use case
+## 6. Specifying detection logic through a use case
 
-### 6.1. Bối cảnh giả lập
+### 6.1. Simulated context
 
-Giả sử một hệ thống quản trị tenant có quy trình phê duyệt cấp quyền ADMIN. Dự án muốn phát hiện thay đổi thành công chưa đối chiếu được với phê duyệt hợp lệ.
+Suppose a tenant administration system has an approval workflow for granting ADMIN privileges. The project wants to detect successful changes that cannot be reconciled against a valid approval.
 
-Đầu vào cần có:
+Required inputs:
 
-- Event cấp quyền thành công từ dịch vụ quản lý quyền được xác thực.
-- Tenant, chủ thể được cấp, người thực hiện và phạm vi quyền.
-- Reference phê duyệt hoặc quyết định khẩn cấp nếu áp dụng.
-- Thời điểm có hiệu lực, phiên bản policy và ID thay đổi.
-- Nguồn phê duyệt có trạng thái, phạm vi và thời gian phù hợp.
+- Successful privilege-grant events from an authenticated privilege-management service.
+- Tenant, granted principal, actor, and privilege scope.
+- Approval reference or emergency decision if applicable.
+- Effective time, policy version, and change ID.
+- Approval source with appropriate status, scope, and timing.
 
-Chỉ thấy một chuỗi `role=ADMIN` trong input hoặc log tùy ý chưa đủ điều kiện kích hoạt use case như một thay đổi thành công.
+Merely seeing a string `role=ADMIN` in input or arbitrary logs does not satisfy the condition to trigger the use case as a successful change.
 
-### 6.2. Logic minh họa
-
-```text
-Khi nhận một thay đổi ADMIN thành công từ nguồn được phép:
-
-    xác minh schema và phạm vi dữ liệu cần thiết
-
-    đối chiếu phê duyệt theo tenant, chủ thể, quyền,
-    thời điểm và policy áp dụng
-
-    nếu tìm thấy phê duyệt hợp lệ:
-        ghi kết quả đối soát phù hợp
-
-    nếu phê duyệt có thể đến trễ:
-        chờ trong cửa sổ đã đặc tả và đánh giá lại
-
-    nếu nguồn phê duyệt không thể xác minh:
-        đánh dấu INDETERMINATE hoặc DEGRADED
-        tạo tín hiệu sức khỏe hoặc chuyển xem xét theo policy
-
-    nếu hết điều kiện chờ mà vẫn không có phê duyệt phù hợp:
-        tạo phát hiện để triage với bằng chứng và mức tin cậy
-```
-
-Mã giả mô tả trách nhiệm, không phải implementation hoàn chỉnh. Dự án cần định nghĩa rõ khi nào “không có phê duyệt” là kết quả đối chiếu đầy đủ và khi nào chỉ là không đọc được nguồn.
-
-### 6.3. Kết quả phát hiện cần giải thích được
-
-Một phát hiện nên chứa rule ID và version, nguồn bằng chứng, phạm vi, điều kiện đã đạt, điều còn chưa biết, mức ưu tiên đề xuất và owner.
-
-Có thể gọi tình huống là “thay đổi quyền chưa đối chiếu được phê duyệt”. Không tự khẳng định “người dùng đã tấn công thành công” nếu bằng chứng chưa đủ.
-
-NIST CSF 2.0 phân biệt việc phân tích, tương quan thông tin và tuyên bố incident theo tiêu chí đã định. Xem [NIST CSF 2.0 — DE.AE](https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf). Trong thiết kế minh họa, alert là đầu vào cho triage, không tự là kết luận cuối cùng.
-
-## 7. Đặc tả thời gian theo từng chặng
-
-### 7.1. Chọn mốc đo có thể quan sát
-
-Một chuỗi thời gian minh họa:
+### 6.2. Illustrative logic
 
 ```text
-t0: thay đổi được commit tại nguồn đáng tin
-t1: dữ liệu cần thiết có mặt ở lớp phân tích
-t2: điều kiện phát hiện đủ để đánh giá theo rule
-t3: alert được tạo
-t4: kênh xử lý xác nhận đã nhận
-t5: người có trách nhiệm xác nhận tiếp nhận
-t6: quyết định triage hoặc phản ứng được ghi nhận
+When receiving a successful ADMIN change from an authorized source:
+
+    verify required schema and data scope
+
+    reconcile approval by tenant, principal, privilege,
+    timestamp, and applicable policy
+
+    if a valid approval is found:
+        record matched reconciliation result
+
+    if the approval may arrive late:
+        wait within the specified window and re-evaluate
+
+    if the approval source cannot be verified:
+        mark INDETERMINATE or DEGRADED
+        emit health signal or route for review per policy
+
+    if the waiting condition expires with no matching approval:
+        create a detection for triage with evidence and confidence level
 ```
 
-Các mốc này trả lời các câu hỏi khác nhau:
+Pseudocode describes responsibilities, not a complete implementation. The project must clearly define when "no approval" is a complete reconciliation result versus when the source simply could not be read.
 
-- Độ trễ tín hiệu: t1 - t0.
-- Thời gian chờ dữ liệu hoặc cửa sổ: t2 - t1.
-- Độ trễ tạo alert sau khi đủ điều kiện: t3 - t2.
-- Độ trễ chuyển cảnh báo: t4 - t3.
-- Thời gian con người tiếp nhận: t5 - t4.
-- Thời gian tới một quyết định xử lý: cần chọn mốc đầu và cuối riêng.
+### 6.3. Detection results must be explainable
 
-Không dùng “realtime” hoặc “ngay lập tức” thay cho những giới hạn có định nghĩa. Một rule cần cửa sổ quan sát năm phút không thể vừa đợi đủ cửa sổ vừa cam kết phát hiện từ sự kiện đầu tiên trong một giây.
+A detection should contain the rule ID and version, evidence sources, scope, met conditions, unknowns, suggested priority, and owner.
 
-### 7.2. Độ trễ toàn luồng gồm cả dữ liệu và chuyển cảnh báo
+The situation can be described as "privilege change not reconciled to an approval." Do not assert "user has successfully attacked" if the evidence is insufficient.
 
-Nếu chỉ đo từ lúc event đã vào detector, kết quả bỏ qua nguồn giao chậm hoặc backlog. Cần cả số liệu từng chặng và mục tiêu từ mốc nguồn tới đầu ra quan trọng.
+NIST CSF 2.0 distinguishes analysis, information correlation, and incident declaration according to established criteria. See [NIST CSF 2.0 — DE.AE](https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf). In the illustrative design, an alert is an input to triage, not the final conclusion by itself.
 
-Với ví dụ cấp quyền, dự án có thể chọn mục tiêu tạo alert trong 240 giây từ t0 khi các điều kiện vận hành đã định được đáp ứng, gồm cửa sổ chờ phê duyệt. Chuyển tới kênh xử lý trong 60 giây tiếp theo là một yêu cầu khác; tổng mục tiêu tới kênh là tối đa 300 giây trong điều kiện đó.
+## 7. Specifying timing by stage
 
-Nếu nguồn thời gian không đáng tin hoặc lệch ngoài giới hạn, số liệu phải được gắn cờ. Không tính độ trễ âm rồi diễn giải là hệ thống phát hiện nhanh hơn.
+### 7.1. Choosing observable milestones
 
-### 7.3. MTTD cần định nghĩa rõ
+An illustrative timeline:
 
-Mean time to detect chỉ có ý nghĩa khi nói rõ thời điểm bắt đầu, thời điểm phát hiện, tập vụ việc và cách tổng hợp. Thời điểm đầu tiên có bằng chứng chưa chắc là lúc cuộc tấn công thực sự bắt đầu.
+```text
+t0: change is committed at a trusted source
+t1: required data is present at the analysis layer
+t2: detection conditions are met for rule evaluation
+t3: alert is created
+t4: handling channel acknowledges receipt
+t5: accountable person acknowledges intake
+t6: triage or response decision is recorded
+```
 
-Chỉ tính các vụ đã phát hiện có thể che khuất những vụ bị bỏ sót hoàn toàn. Trung bình thấp cũng có thể đi cùng một số vụ bị phát hiện rất chậm.
+These milestones answer different questions:
 
-Cần theo dõi số lượng mẫu, phân bố hoặc percentile phù hợp và các khoảng không thể đo. Không dùng một con số trung bình như bằng chứng đủ cho mọi use case.
+- Signal latency: t1 - t0.
+- Data or window wait time: t2 - t1.
+- Alert generation latency after conditions are met: t3 - t2.
+- Alert delivery latency: t4 - t3.
+- Human acknowledgment time: t5 - t4.
+- Time to a handling decision: start and end milestones must be chosen separately.
 
-## 8. Đo chất lượng phát hiện và quản lý cảnh báo sai
+Do not use "realtime" or "immediately" in place of defined bounds. A rule requiring a five-minute observation window cannot both wait for the full window and guarantee detection from the first event within one second.
 
-### 8.1. Các kết quả phải dựa trên tập được gán nhãn
+### 7.2. End-to-end latency includes both data and alert delivery
 
-Trong một bộ kiểm thử giả lập, mỗi tình huống có nhãn và tiêu chí kết quả đã xác định:
+Measuring only from when an event enters the detector ignores slow source delivery or backlogs. Both per-stage metrics and a target from source milestone to key output are needed.
 
-| Nhãn thực tế trong bộ thử | Có phát hiện phù hợp | Không có phát hiện phù hợp |
+For the privilege-granting example, the project might target alert creation within 240 seconds from t0 when defined operating conditions are met, including the approval wait window. Delivery to the handling channel within the next 60 seconds is a separate requirement; the total target to the channel is at most 300 seconds under those conditions.
+
+If a time source is unreliable or skewed beyond limits, metrics must be flagged. Never compute negative latencies and interpret them as faster detection.
+
+### 7.3. MTTD requires clear definition
+
+Mean time to detect is meaningful only when the start time, detection time, incident set, and aggregation method are specified. The earliest timestamp with available evidence is not necessarily when the attack actually began.
+
+Measuring only detected incidents can conceal those completely missed. A low average can also coexist with several very slowly detected incidents.
+
+Track sample count, appropriate distributions or percentiles, and unmeasurable intervals. Do not use a single average number as sufficient evidence for every use case.
+
+## 8. Measuring detection quality and managing false alerts
+
+### 8.1. Results must be based on labeled sets
+
+In a simulated test suite, each scenario has a defined label and outcome criteria:
+
+| Ground-truth label in test suite | Appropriate detection present | No appropriate detection |
 |---|---|---|
-| Tình huống cần phát hiện | True positive, TP | False negative, FN |
-| Tình huống không cần phát hiện | False positive, FP | True negative, TN |
+| Scenario requiring detection | True positive, TP | False negative, FN |
+| Scenario not requiring detection | False positive, FP | True negative, TN |
 
-Đơn vị có thể là tình huống, chuỗi thao tác hoặc incident, nhưng phải thống nhất. Một tình huống tạo mười alert trùng không được tính thành mười lần phát hiện đúng.
+The unit may be a scenario, operation sequence, or incident, but it must be consistent. One scenario producing ten duplicate alerts must not be counted as ten true detections.
 
-### 8.2. Ví dụ các tỷ lệ khác nhau
+### 8.2. Example of different rates
 
-Giả sử có 10 tình huống cần phát hiện và 1.000 tình huống hợp lệ. Rule phát hiện đúng 8, bỏ sót 2, đồng thời tạo phát hiện sai cho 10 tình huống hợp lệ.
+Suppose there are 10 scenarios requiring detection and 1,000 legitimate scenarios. The rule correctly detects 8, misses 2, and generates false detections for 10 legitimate scenarios.
 
 ```text
 TP = 8
@@ -253,210 +253,210 @@ FN = 2
 FP = 10
 TN = 990
 
-Precision = TP / (TP + FP) = 8 / 18 ≈ 44,4%
+Precision = TP / (TP + FP) = 8 / 18 ≈ 44.4%
 Recall    = TP / (TP + FN) = 8 / 10 = 80%
 FPR       = FP / (FP + TN) = 10 / 1000 = 1%
 ```
 
-FPR thấp không đồng nghĩa phần lớn alert đều đúng. Tỷ lệ alert sai trong ví dụ là 10/18, khác với FPR.
+A low FPR does not mean most alerts are true. The false-alert ratio in the example is 10/18, which differs from FPR.
 
-Các số trên chỉ mô tả bộ thử. Trong production, tổ chức thường không biết đầy đủ mọi tình huống đã bị bỏ sót, nên không thể suy ra recall thật chỉ từ danh sách alert đã điều tra.
+These numbers describe only the test suite. In production, an organization usually does not know all missed scenarios, so true recall cannot be inferred solely from investigated alerts.
 
-### 8.3. Chọn mục tiêu theo use case và chi phí phản ứng
+### 8.3. Choosing targets by use case and response cost
 
-Một use case quan trọng có thể ưu tiên hạn chế bỏ sót và yêu cầu triage sâu hơn. Một rule nhiễu với phản ứng tự động tác động người dùng cần kiểm soát chặt hệ quả của phát hiện sai.
+A critical use case may prioritize minimizing misses and require deeper triage. A noisy rule with automated user-impacting responses requires tight control over false-detection consequences.
 
-Không đặt mục tiêu “không false positive và không bỏ sót” nếu không có cơ sở. Yêu cầu nên nêu bộ thử, phạm vi tải, các tình huống phải bắt được, tình huống không được kích hoạt và mức nhiễu vận hành được chấp nhận.
+Do not set a goal of "zero false positives and zero misses" without basis. Requirements should state the test suite, load scope, must-catch scenarios, must-not-trigger scenarios, and acceptable operational noise level.
 
-Các ngoại lệ cần có phạm vi, chủ sở hữu, căn cứ và thời hạn. Không bỏ qua toàn bộ tài khoản quản trị hoặc đối tác chỉ vì họ thường tạo nhiều event.
+Exceptions need scope, owner, justification, and expiration. Do not exempt all admin accounts or partners just because they frequently generate many events.
 
-## 9. Giám sát chính khả năng giám sát
+## 9. Monitoring the monitoring capability itself
 
-### 9.1. Im lặng có nhiều nguyên nhân
+### 9.1. Silence has many causes
 
-Không có alert có thể nghĩa là không có điều kiện kích hoạt. Cũng có thể do producer dừng, parser lỗi, queue tồn, rule bị tắt, lịch chạy hỏng hoặc kênh thông báo không nhận.
+No alerts may mean no trigger conditions occurred. It may also mean a producer stopped, a parser failed, a queue backed up, a rule was disabled, a schedule broke, or a notification channel stopped receiving.
 
-Một heartbeat chỉ chứng minh một thành phần còn phát tín hiệu ở mốc đó. Nó chưa chứng minh mọi thao tác nghiệp vụ vẫn được instrument đầy đủ.
+A heartbeat only proves a component was still signaling at that point. It does not prove every business operation remains fully instrumented.
 
-Cần các kiểm tra phù hợp ở nhiều lớp:
+Appropriate checks are needed across layers:
 
-| Lớp | Chỉ báo hoặc kiểm tra cần cân nhắc |
+| Layer | Indicators or checks to consider |
 |---|---|
-| Nguồn | Heartbeat, trạng thái cấu hình, counter sự kiện kỳ vọng |
-| Thu thập | Độ trễ, backlog, quota, buffer và event bị giới hạn |
-| Parser và schema | Tỷ lệ parse lỗi, thiếu trường, version chưa được hỗ trợ |
-| Detector | Lần chạy cuối, rule version, dữ liệu bị bỏ qua và trạng thái đánh giá |
-| Notification | Kết quả gửi, receipt từ kênh, retry và đường dự phòng |
-| Xử lý | Alert chưa có owner, chưa được tiếp nhận và quá hạn triage |
+| Source | Heartbeat, configuration state, expected event counters |
+| Collection | Latency, backlog, quota, buffers, and rate-limited events |
+| Parser and schema | Parse error rate, missing fields, unsupported versions |
+| Detector | Last run, rule version, skipped data, and evaluation status |
+| Notification | Delivery outcome, channel receipt, retries, and fallback paths |
+| Handling | Unowned alerts, unacknowledged alerts, and overdue triage |
 
-### 9.2. Kiểm tra toàn luồng bằng tín hiệu giả lập được kiểm soát
+### 9.2. End-to-end checks with controlled synthetic signals
 
-Một canary hoặc tình huống tổng hợp có thể đi qua nguồn, collector, detector và kênh tiếp nhận để kiểm tra khả năng hoạt động toàn luồng.
+A canary or synthetic scenario can traverse the source, collector, detector, and intake channel to verify end-to-end operation.
 
-Tín hiệu đó phải an toàn, có nguồn được xác thực và phạm vi thử rõ. Không cần thực sự cấp quyền quản trị hoặc xuất dữ liệu thật chỉ để kiểm tra một kênh cảnh báo.
+That signal must be safe, with an authenticated source and clear test scope. There is no need to actually grant admin privileges or export real data just to test an alert channel.
 
-Client không được tự gắn một cờ `test=true` rồi làm dữ liệu bị bỏ qua. Marker kiểm thử và ngoại lệ phải được quản lý ở ranh giới tin cậy.
+Clients must not be able to attach a `test=true` flag and cause data to be bypassed. Test markers and exceptions must be managed at a trust boundary.
 
-Một canary đi qua pipeline vẫn chưa chứng minh mọi nguồn hoặc mọi rule đều đúng. Cần kết hợp inventory, test theo use case và đối soát nghiệp vụ.
+A canary passing through the pipeline still does not prove every source or every rule is correct. Combine it with inventory, per-use-case tests, and business reconciliation.
 
-### 9.3. Tránh điểm lỗi chung
+### 9.3. Avoiding common points of failure
 
-Nếu cảnh báo “collector chết” chỉ được gửi qua chính collector đó, khả năng thông báo có thể mất cùng sự cố. Cần đánh giá đường health hoặc kênh dự phòng theo mô hình lỗi.
+If a "collector dead" alert is only sent through that same collector, notification capability may be lost in the same outage. Health paths or fallback channels must be evaluated under the failure model.
 
-Tương tự, sự cố identity provider có thể ảnh hưởng cả ứng dụng lẫn khả năng operator mở dashboard. Phương án vận hành khẩn cấp phải được thiết kế và kiểm thử theo quyền, không tạo cửa hậu tùy tiện.
+Similarly, an identity provider outage can affect both the application and operators' ability to open the dashboard. Emergency operating procedures must be designed and tested with authorization, without creating arbitrary backdoors.
 
-Khi khả năng quan sát suy giảm, trạng thái nên phản ánh mức bao phủ bị ảnh hưởng. Không tiếp tục hiển thị mọi use case là healthy chỉ vì trang dashboard còn tải được.
+When observability degrades, status should reflect the affected coverage. Do not continue displaying all use cases as healthy just because the dashboard page still loads.
 
-## 10. Cảnh báo, triage và phản ứng an toàn
+## 10. Safe alerting, triage, and response
 
-### 10.1. Nội dung cảnh báo cần hỗ trợ hành động
+### 10.1. Alert contents must support action
 
-Một alert nên có rule và phiên bản, điều kiện quan sát, phạm vi, thời gian, mức tin cậy, chất lượng dữ liệu, reference bằng chứng, owner và runbook.
+An alert should include the rule and version, observed condition, scope, timing, confidence, data quality, evidence references, owner, and runbook.
 
-Bản tóm tắt gửi tới kênh trực chỉ nên có thông tin cần thiết. Chi tiết nhạy cảm được mở qua dịch vụ kiểm tra quyền, không qua link mang token dài hạn.
+The summary sent to an on-call channel should contain only necessary information. Sensitive details are opened through an authorization-checking service, not via links carrying long-lived tokens.
 
-Có thể vận dụng nguyên tắc cảnh báo phải có hành động rõ trong tài liệu SRE khi thiết kế luồng trực. Xem [Google SRE — Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/). Với bảo mật, tác động cần xét cả nguy cơ đối với dữ liệu và kiểm soát, không chỉ lỗi mà người dùng thấy ngay.
+The SRE principle that alerts must be actionable can be applied when designing on-call flows. See [Google SRE — Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/). For security, impact must consider risks to data and controls, not only user-visible errors.
 
-### 10.2. Phân vai và escalation
+### 10.2. Role assignment and escalation
 
-Cần biết ai nhận alert, ai xác minh, ai quyết định incident và ai được thực hiện hành động khắc phục. Thời hạn tiếp nhận phải phù hợp lịch trực thực tế.
+Know who receives alerts, who verifies them, who declares an incident, and who is authorized to take remediation actions. Acknowledgment deadlines must match realistic on-call schedules.
 
-Nếu một nhóm chỉ làm giờ hành chính, không nên cam kết phản ứng người trực trong vài phút suốt 24/7 mà chưa có cơ chế tương ứng.
+If a team only works business hours, do not commit to human response within minutes 24/7 without a corresponding mechanism.
 
-Runbook cần hướng dẫn đối soát, điều kiện dừng, bảo toàn bằng chứng, phạm vi thao tác, kiểm tra sau phản ứng và escalation. Dấu vết triage cần giữ được lý do kết luận và người chịu trách nhiệm.
+Runbooks must guide reconciliation, stop conditions, evidence preservation, action scope, post-response verification, and escalation. Triage trails must retain the rationale for conclusions and the accountable person.
 
-NIST SP 800-61 Rev. 3 gắn phát hiện, ứng phó và khôi phục với quản lý rủi ro theo CSF 2.0. Tham khảo [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final) khi liên kết yêu cầu monitoring với trách nhiệm incident response.
+NIST SP 800-61 Rev. 3 connects detection, response, and recovery to risk management under CSF 2.0. Refer to [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final) when linking monitoring requirements to incident response responsibilities.
 
-### 10.3. Phản ứng tự động cần quyền và giới hạn riêng
+### 10.3. Automated responses require separate authorization and limits
 
-Tạo alert không tự cấp quyền khóa tài khoản, thu hồi mọi phiên hoặc thay firewall. Những hành động đó cần điều kiện, mức tin cậy, phạm vi, thời hạn, audit và cách khôi phục.
+Generating an alert does not automatically grant permission to lock accounts, revoke all sessions, or change firewalls. Those actions require conditions, confidence thresholds, scope, time limits, audit, and recovery procedures.
 
-Một username do người ngoài tự khai không được dùng như căn cứ duy nhất để khóa tài khoản của người khác. Một nguồn IP dùng chung cũng cần được xem xét trước phản ứng có tác động rộng.
+A self-asserted username from an external caller must not be used as the sole basis to lock someone else's account. Shared IP sources also require scrutiny before broad-impact responses.
 
-Nếu không xác minh được dữ liệu đầu vào của phản ứng, cần nhánh an toàn theo policy. Không biến hệ thống monitoring thành đường để bên gửi input điều khiển tác vụ quản trị.
+If response input data cannot be verified, a safe fallback branch per policy is required. Do not turn the monitoring system into a path for input senders to control administrative tasks.
 
-### 10.4. Bảo vệ hệ thống monitoring như một tài sản nhạy cảm
+### 10.4. Protecting the monitoring system as a sensitive asset
 
-Collector, kho dữ liệu, rule engine và công cụ điều tra cần xác thực, phân quyền, tenant isolation và audit thay đổi.
+Collectors, data stores, rule engines, and investigation tools require authentication, authorization, tenant isolation, and change auditing.
 
-Cần tối thiểu hóa dữ liệu, bảo vệ lúc truyền và lưu, kiểm soát export bằng chứng, quản lý retention và các bản sao. Người có quyền xem một alert không mặc nhiên được đọc mọi dữ liệu nguồn.
+Data minimization, protection in transit and at rest, controlled evidence export, and management of retention and copies are required. Someone authorized to view an alert is not implicitly authorized to read all source data.
 
-Thay rule, tắt nguồn, đổi threshold hoặc tạo mute cần có phạm vi, người chịu trách nhiệm và thời hạn nếu phù hợp. Việc giảm mức giám sát không được diễn ra ngoài kiểm soát chỉ để dashboard bớt nhiễu.
+Changing rules, disabling sources, altering thresholds, or creating mutes requires scope, an accountable person, and expiration where appropriate. Reducing monitoring levels must not happen uncontrolled just to make dashboards quieter.
 
-## 11. Ví dụ đặc tả đo được và ma trận nghiệm thu
+## 11. Example of measurable specification and acceptance matrix
 
-### 11.1. Bối cảnh và các mục tiêu minh họa
+### 11.1. Context and illustrative targets
 
-Giả sử một hệ thống nhiều tenant chọn các mục tiêu cho use case cấp ADMIN:
+Suppose a multi-tenant system selects targets for the ADMIN privilege-grant use case:
 
-- Nguồn thay đổi quyền và nguồn phê duyệt thuộc danh mục bắt buộc, có schema và owner.
-- Các thay đổi quyền thành công thuộc phạm vi không được sampling.
-- Event nội bộ có thể sử dụng để phân tích trong 30 giây từ mốc ghi bền tại nguồn khi điều kiện vận hành bình thường được đáp ứng.
-- Cho phép cửa sổ chờ phê duyệt 90 giây theo quy tắc thời gian đã xác định.
-- Nếu điều kiện “không có phê duyệt phù hợp” được xác minh và vẫn tồn tại, tạo alert trong 240 giây từ t0.
-- Kênh xử lý xác nhận nhận alert trong 60 giây từ lúc alert được tạo.
-- Nhóm trực có lịch tương ứng xác nhận tiếp nhận trong 5 phút từ receipt của kênh.
-- Nguồn bắt buộc mất heartbeat quá 180 giây hoặc chất lượng không đủ phải có tín hiệu suy giảm theo policy.
-- Metadata monitoring ở kho chính giữ 90 ngày theo mốc tin cậy; dữ liệu bổ sung, mapping và backup có vòng đời được quản lý riêng.
-- Mỗi rule có phiên bản, chủ sở hữu, bộ thử và runbook được liên kết.
+- Privilege-change sources and approval sources belong to the mandatory catalog, with schemas and owners.
+- Successful in-scope privilege changes are not sampled.
+- Internal events are available for analysis within 30 seconds from durable write at the source when normal operating conditions are met.
+- A 90-second approval wait window is allowed under defined timing rules.
+- If the "no matching approval" condition is verified and still holds, create an alert within 240 seconds from t0.
+- The handling channel acknowledges alert receipt within 60 seconds from alert creation.
+- The appropriately scheduled on-call team acknowledges intake within 5 minutes of channel receipt.
+- Mandatory sources missing heartbeats for more than 180 seconds or failing quality checks must emit a degraded signal per policy.
+- Monitoring metadata in the primary store is retained for 90 days on a trusted basis; supplemental data, mappings, and backups have separately managed lifecycles.
+- Each rule has a linked version, owner, test suite, and runbook.
 
-**Các con số là giả định minh họa, không phải thời hạn bắt buộc từ NIST hoặc Google.** Chúng cần kiểm thử theo tải, lỗi, schema và kiến trúc cụ thể.
+**The numbers are illustrative assumptions, not mandatory deadlines from NIST or Google.** They must be tested under specific load, failures, schemas, and architecture.
 
-Mốc 240 giây là mục tiêu từ nguồn tới tạo alert của use case đã định, không phải tuyên bố mọi kiểu tấn công đều được phát hiện trong bốn phút. Nếu dữ liệu phê duyệt không thể xác minh, hệ thống phải biểu diễn trạng thái không đủ điều kiện thay vì bịa một kết quả đối chiếu.
+The 240-second mark is a source-to-alert-creation target for the defined use case, not a claim that every type of attack is detected in four minutes. If approval data cannot be verified, the system must represent an ineligible/indeterminate state rather than fabricating a reconciliation result.
 
-### 11.2. Ma trận rủi ro, yêu cầu và bằng chứng
+### 11.2. Risk, requirement, and evidence matrix
 
-| Mã | Rủi ro | Yêu cầu cụ thể | Bằng chứng nghiệm thu |
+| ID | Risk | Specific requirement | Acceptance evidence |
 |---|---|---|---|
-| SM-01 | R1–R6 | Mỗi use case ưu tiên gắn rủi ro, tài sản, nguồn, owner và điểm mù | Đối chiếu inventory với chức năng và kiến trúc; nguồn chưa bao phủ có trạng thái và quyết định rõ |
-| SM-02 | R2, R6 | Nguồn cấp quyền và phê duyệt có contract, danh tính và schema được kiểm tra | Event giả từ producer ngoài quyền, sai tenant hoặc thiếu trường không tạo bằng chứng hợp lệ |
-| SM-03 | R2 | Rule đối chiếu đúng chủ thể, quyền, phạm vi và thời điểm | Phê duyệt đúng được nhận diện; phê duyệt sai tenant, hết hiệu lực hoặc khác quyền không làm hợp lệ thay đổi |
-| SM-04 | R2, R6 | Phân biệt không có phê duyệt với không thể đọc nguồn; xử lý dữ liệu đến trễ | Nguồn lỗi tạo trạng thái INDETERMINATE hoặc DEGRADED; phê duyệt đến trong cửa sổ được đánh giá đúng |
-| SM-05 | R1–R5 | Có positive, negative và boundary test theo từng rule; đánh giá chất lượng theo đơn vị thống nhất | Bộ thử có kết quả TP, FP, FN và các ca biên; không đếm alert trùng như nhiều lần phát hiện đúng |
-| SM-06 | R6 | Event nguồn sẵn cho phân tích trong 30 giây khi điều kiện đã định được đáp ứng | Đo từ ghi bền tại nguồn; backlog và timestamp không tin cậy không bị loại khỏi báo cáo một cách âm thầm |
-| SM-07 | R2 | Alert được tạo trong 240 giây từ t0 cho tình huống đã đặc tả | Diễn tập toàn luồng, gồm chờ dữ liệu, đánh giá và tạo alert; ghi rõ tập tình huống và điều kiện tải |
-| SM-08 | R6 | Chuyển alert trong 60 giây; tiếp nhận người trực trong 5 phút theo lịch cam kết | Kiểm tra receipt kênh, retry, escalation và bằng chứng ack; gửi thành công không thay thế ack con người |
-| SM-09 | R4, R6 | Giám sát nguồn, parser, detector và kênh; mất heartbeat quá 180 giây có tín hiệu | Dừng từng thành phần có kiểm soát; dashboard thể hiện suy giảm và có đường thông báo phù hợp |
-| SM-10 | R7 | Schema tối thiểu, quyền đọc/xuất và retention theo phạm vi | Dữ liệu thử có secret không lọt các đích ngoài quyền; người tenant khác không đọc được bằng chứng |
-| SM-11 | R4, R8 | Rule, mute và phản ứng có quyền, phiên bản, audit và giới hạn | Thay threshold hoặc tắt rule ngoài quyền bị từ chối; phản ứng không chạy từ danh tính tự khai thiếu xác minh |
-| SM-12 | R1–R8 | Thay đổi sản phẩm và rule phải cập nhật coverage, bộ thử và runbook | Thêm dịch vụ, đổi schema hoặc đổi provider phát hiện được yêu cầu cập nhật; regression test và owner được ghi nhận |
+| SM-01 | R1–R6 | Each priority use case links risk, assets, sources, owner, and blind spots | Reconcile inventory with functions and architecture; uncovered sources have explicit status and decisions |
+| SM-02 | R2, R6 | Privilege-grant and approval sources have checked contracts, identities, and schemas | Spoofed events from unauthorized producers, wrong tenants, or missing fields do not produce valid evidence |
+| SM-03 | R2 | Rule matches exact principal, privilege, scope, and timestamp | Valid approvals are recognized; wrong-tenant, expired, or different-privilege approvals do not validate the change |
+| SM-04 | R2, R6 | Distinguish missing approval from unreadable source; handle late-arriving data | Source failures produce INDETERMINATE or DEGRADED state; approvals arriving within the window are evaluated properly |
+| SM-05 | R1–R5 | Positive, negative, and boundary tests per rule; quality evaluated in consistent units | Test suite reports TP, FP, FN, and edge cases; duplicate alerts are not counted as multiple true detections |
+| SM-06 | R6 | Source events are available for analysis within 30 seconds when defined conditions are met | Measured from durable write at source; backlogs and untrusted timestamps are not silently excluded from reports |
+| SM-07 | R2 | Alert created within 240 seconds from t0 for the specified scenario | End-to-end drill including data wait, evaluation, and alert creation; scenario set and load conditions recorded |
+| SM-08 | R6 | Alert delivered within 60 seconds; on-call intake acknowledged within 5 minutes per committed schedule | Channel receipt, retries, escalation, and ack evidence verified; successful delivery does not replace human ack |
+| SM-09 | R4, R6 | Monitor source, parser, detector, and channel; missing heartbeat over 180 seconds signals degradation | Controlled stop of each component; dashboard shows degradation and appropriate notification path triggers |
+| SM-10 | R7 | Minimized schema, read/export permissions, and scoped retention | Test data containing secrets does not leak to unauthorized sinks; other-tenant users cannot read evidence |
+| SM-11 | R4, R8 | Rules, mutes, and responses have permissions, versions, audits, and limits | Unauthorized threshold changes or rule disabling are rejected; responses do not run on unverified self-asserted identity |
+| SM-12 | R1–R8 | Product and rule changes must update coverage, test suites, and runbooks | Adding services, schema changes, or provider changes trigger required updates; regression tests and owners recorded |
 
-Các yêu cầu cần chỉ ra nơi thực thi và bằng chứng được lưu. Không dùng một ảnh dashboard xanh hoặc danh sách công cụ đã cài như kết quả nghiệm thu đầy đủ.
+Requirements must specify where enforcement occurs and where evidence is stored. Do not use a screenshot of a green dashboard or a list of installed tools as complete acceptance results.
 
-### 11.3. Tiêu chí chấp nhận cho phát hiện và độ trễ
-
-```gherkin
-Given thay doi ADMIN thanh cong tu nguon duoc xac thuc commit tai t0
-And nguon phe duyet hoat dong va khong co quyet dinh phu hop
-And cua so cho du lieu da duoc ap dung theo policy
-When pipeline danh gia thay doi
-Then alert duoc tao cham nhat tai t0 + 240 giay trong dieu kien da dinh
-And alert co rule version, pham vi, bang chung, owner va runbook
-And kenh xu ly co receipt trong 60 giay tu luc tao alert
-```
-
-### 11.4. Tiêu chí chấp nhận cho mất khả năng xác minh
+### 11.3. Acceptance criteria for detection and latency
 
 ```gherkin
-Given co event cap ADMIN thanh cong duoc xac minh
-When nguon phe duyet khong the duoc kiem tra
-Then he thong khong ket luan chac chan rang khong co phe duyet
-And trang thai danh gia the hien INDETERMINATE hoac DEGRADED theo contract
-And co tin hieu suc khoe hoac escalation theo policy
-And khong tu dong khoa chu the chi tu du lieu chua duoc xac minh
+Given a successful ADMIN change from an authenticated source committed at t0
+And the approval source is operational and has no matching decision
+And the data wait window has been applied per policy
+When the pipeline evaluates the change
+Then an alert is created no later than t0 + 240 seconds under defined conditions
+And the alert includes rule version, scope, evidence, owner, and runbook
+And the handling channel records receipt within 60 seconds of alert creation
 ```
 
-### 11.5. Tiêu chí chấp nhận cho im lặng của pipeline
+### 11.4. Acceptance criteria for loss of verification capability
 
 ```gherkin
-Given nguon bat buoc phai phat heartbeat theo contract
-When khong co heartbeat moi qua 180 giay
-Then pham vi giam sat lien quan duoc danh dau suy giam
-And co thong bao qua duong da duoc kiem tra
-And dashboard khong dien giai viec khong co alert la khong co rui ro
+Given a verified successful ADMIN grant event
+When the approval source cannot be checked
+Then the system does not conclude with certainty that no approval exists
+And the evaluation status shows INDETERMINATE or DEGRADED per contract
+And a health signal or escalation occurs per policy
+And the principal is not automatically locked solely from unverified data
 ```
 
-Các đoạn trên là tiêu chí để xây dựng kiểm thử dự án, không phải thông báo rằng một hệ thống thực tế đã vượt qua chúng.
+### 11.5. Acceptance criteria for pipeline silence
 
-## 12. Kiểm chứng toàn luồng và cải tiến trong vòng đời phát triển
+```gherkin
+Given a mandatory source is required to emit heartbeats per contract
+When no new heartbeat arrives for over 180 seconds
+Then the related monitoring scope is marked degraded
+And a notification occurs via a tested path
+And the dashboard does not interpret the absence of alerts as absence of risk
+```
 
-### 12.1. Bộ thử cần bao phủ cả hành vi hợp lệ và đối kháng
+These snippets are criteria for building project tests, not statements that an actual system has passed them.
 
-Cần các tình huống dương tính, âm tính, sát ngưỡng, dữ liệu trùng, đảo thứ tự, đến trễ, nguồn lỗi, clock lệch và trường bị thiếu.
+## 12. End-to-end verification and improvement in the development lifecycle
 
-Với rule dựa trên số lượng hoặc cửa sổ, cần thử nhiều nhịp hành vi. Một mẫu gây burst không đại diện cho mọi hành vi chậm hoặc phân tán mà use case có thể quan tâm.
+### 12.1. Test suites must cover both legitimate and adversarial behavior
 
-Bộ thử nên dùng dữ liệu giả lập và môi trường được kiểm soát. Tín hiệu thử không được tạo tác động quản trị thật ngoài kế hoạch; việc ghi nhận marker thử cũng phải có ranh giới tin cậy.
+Include positive, negative, near-threshold, duplicate, out-of-order, late-arriving, failing-source, clock-skew, and missing-field cases.
 
-Kiểm thử một rule bằng cách chèn thẳng event vào detector chỉ xác minh đoạn đó. Cần thêm bài thử từ nguồn đến kênh và thao tác triage để kiểm tra toàn contract.
+For count- or window-based rules, test multiple activity cadences. A burst pattern does not represent every slow or distributed behavior a use case may care about.
 
-### 12.2. Đánh giá sau cảnh báo và sự cố
+Test suites should use synthetic data and controlled environments. Test signals must not cause unintended real administrative impacts; recording test markers also requires trust boundaries.
 
-Kết quả triage cần quay lại rule catalog: điều gì đúng, trường hợp nhiễu, nguyên nhân bỏ sót, dữ liệu thiếu và thay đổi cần thực hiện.
+Testing a rule by injecting events directly into the detector verifies only that segment. Additional tests from source to channel and triage operations are needed to verify the entire contract.
 
-Nếu phát hiện một sự cố mà rule không bắt được, cần ghi nhận false negative trong phạm vi có thể xác minh và đánh giá lại coverage. Không chỉ điều chỉnh dashboard để che khoảng trống.
+### 12.2. Post-alert and post-incident review
 
-Các trường hợp thiếu bằng chứng hoặc chưa xác định cần giữ trạng thái phù hợp. Không gán nhãn “benign” chỉ để đóng nhanh hàng đợi.
+Triage outcomes must feed back into the rule catalog: what was accurate, noisy cases, miss causes, missing data, and needed changes.
 
-### 12.3. Quản lý thay đổi có trách nhiệm
+If an incident is discovered that a rule missed, record the false negative within verifiable scope and re-evaluate coverage. Do not merely tweak the dashboard to hide gaps.
 
-Thêm tài sản, SDK, nhà cung cấp hoặc luồng dữ liệu mới có thể tạo điểm mù. Đổi schema, parser, sampling hoặc policy quyền có thể làm rule cũ mất ý nghĩa.
+Cases lacking evidence or remaining undetermined should keep an appropriate status. Do not label them "benign" just to clear the queue quickly.
 
-Cần kiểm soát phiên bản, kiểm thử, phê duyệt theo quy trình dự án, triển khai theo phạm vi và khả năng khôi phục cấu hình. Thay một threshold để giảm nhiễu phải xét tác động đến bỏ sót.
+### 12.3. Accountable change management
 
-Các ngoại lệ và khoảng chưa bao phủ cần có ngày review. Một quyết định chấp nhận rủi ro không nên tồn tại mãi sau khi kiến trúc hoặc tác động đã đổi.
+Adding assets, SDKs, providers, or new data flows can create blind spots. Changing schemas, parsers, sampling, or privilege policies can invalidate old rules.
 
-### 12.4. Những câu đặc tả cần viết rõ hơn
+Version control, testing, approval per project process, scoped rollout, and configuration rollback are required. Changing a threshold to reduce noise must evaluate the impact on misses.
 
-| Câu còn mơ hồ | Điều cần bổ sung |
+Exceptions and uncovered gaps need review dates. A risk acceptance decision should not persist indefinitely after architecture or impact has changed.
+
+### 12.4. Specification statements that need clarification
+
+| Vague statement | What must be added |
 |---|---|
-| “Có security monitoring” | Rủi ro, use case, tài sản, nguồn, logic, thời hạn và owner |
-| “Giám sát 24/7” | Khả năng thu thập, phát hiện, chuyển cảnh báo và lịch người tiếp nhận |
-| “Cảnh báo realtime” | Mốc đo, độ trễ nguồn, cửa sổ rule, receipt và điều kiện vận hành |
-| “Không có false positive” | Bộ thử, đơn vị tính, mục tiêu nhiễu và giới hạn kết luận |
-| “Phát hiện 100% tấn công” | Các tình huống đã định, nguồn cần thiết, điểm mù và phạm vi kiểm chứng |
-| “Không có log nghĩa là không có sự cố” | Health, backlog, parsing, sampling và nguồn bị mất |
-| “Alert tự khóa tài khoản” | Nguồn danh tính, mức tin cậy, quyền, phạm vi, thời hạn và khôi phục |
-| “Cài công cụ là đạt yêu cầu” | Kết quả đầu cuối, khả năng vận hành, bằng chứng và regression test |
+| "Has security monitoring" | Risks, use cases, assets, sources, logic, time limits, and owners |
+| "24/7 monitoring" | Collection, detection, alert delivery capabilities, and human intake schedule |
+| "Realtime alerting" | Measurement points, source latency, rule windows, receipts, and operating conditions |
+| "Zero false positives" | Test suite, counting unit, noise target, and conclusion limits |
+| "Detects 100% of attacks" | Defined scenarios, required sources, blind spots, and verification scope |
+| "No logs means no incidents" | Health, backlog, parsing, sampling, and lost sources |
+| "Alerts auto-lock accounts" | Identity source, confidence, authorization, scope, duration, and recovery |
+| "Installing the tool meets requirements" | End-to-end outcomes, operability, evidence, and regression tests |
 
-Một đặc tả security monitoring hoàn chỉnh cần nối được **rủi ro → coverage nguồn → chất lượng dữ liệu → phát hiện có giới hạn → thời gian → chủ thể xử lý → phản ứng an toàn → kiểm chứng và cập nhật**. Chuỗi này giúp giám sát trở thành một năng lực có thể đo và vận hành, thay vì chỉ là việc thu thêm log hoặc tạo thêm cảnh báo.
+A complete security monitoring specification must connect **risk → source coverage → data quality → bounded detection → timing → accountable handlers → safe response → verification and updates**. This chain turns monitoring into a measurable, operable capability rather than merely collecting more logs or generating more alerts.

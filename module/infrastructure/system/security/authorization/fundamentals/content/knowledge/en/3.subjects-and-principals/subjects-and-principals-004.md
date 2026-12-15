@@ -1,85 +1,85 @@
-# Anonymous subject: chủ thể chưa xác thực trong phân quyền
+# Anonymous Subject: Unauthenticated Subjects in Authorization
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một người chưa đăng nhập vẫn có thể gửi yêu cầu đến server: xem trang giới thiệu, đọc khóa học công khai, tìm kiếm tài liệu hoặc bắt đầu đăng ký tài khoản. Vì thế, hệ thống **vẫn cần đánh giá quyền truy cập cho yêu cầu không có danh tính đã xác thực**. Khái niệm **anonymous subject** (chủ thể ẩn danh/chưa xác thực) giúp mô hình hóa tình huống này một cách tường minh.
+An unauthenticated visitor can still send requests to a server: viewing an overview page, reading a public course, searching documentation, or starting account registration. Therefore, a system **still needs to evaluate access control for requests without an authenticated identity**. The concept of an **anonymous subject** helps model this scenario explicitly.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích anonymous subject là gì, và phân biệt với authenticated principal, guest account, tài khoản dịch vụ và chủ thể có định danh giả.
-2. Đặt anonymous subject vào mô hình **subject–action–resource–context** để ra quyết định authorization.
-3. Thiết kế chính sách truy cập công khai theo hành động, trạng thái đối tượng, phạm vi tenant và điều kiện ngữ cảnh.
-4. Triển khai xử lý yêu cầu chưa đăng nhập ở server mà không vô tình bỏ qua kiểm tra quyền.
-5. Kiểm thử các trường hợp thiếu thông tin xác thực, token không hợp lệ, đối tượng riêng tư, truy cập chéo tenant và lỗi rò rỉ dữ liệu.
+1. Explain what an anonymous subject is, and distinguish it from an authenticated principal, guest account, service account, and pseudonymous subject.
+2. Place the anonymous subject into the **subject–action–resource–context** model to make authorization decisions.
+3. Design public access policies based on action, object state, tenant scope, and contextual conditions.
+4. Implement server-side handling for unauthenticated requests without accidentally bypassing permission checks.
+5. Test cases involving missing credentials, invalid tokens, private objects, cross-tenant access, and data leakage bugs.
 
-## 1. Anonymous subject là gì?
+## 1. What Is an Anonymous Subject?
 
-Trong mô hình phân quyền, **subject** là thực thể yêu cầu thực hiện một hành động lên tài nguyên. **Principal** thường chỉ danh tính hoặc thực thể bảo mật mà hệ thống dùng để xác thực, gán quyền và truy vết thao tác. Tùy kiến trúc, hai từ này có thể được dùng gần nhau.
+In an authorization model, a **subject** is the entity requesting to perform an action on a resource. A **principal** usually refers to the identity or security entity that the system uses to authenticate, assign permissions, and trace actions. Depending on the architecture, these two terms may be used closely together.
 
-**Anonymous subject** biểu diễn yêu cầu mà hệ thống **chưa có danh tính chủ thể đã được xác thực**. Ví dụ người truy cập website chưa đăng nhập gửi:
+An **anonymous subject** represents a request for which the system **does not yet have an authenticated subject identity**. For example, an unauthenticated website visitor sends:
 
 ```http
 GET /api/courses/course-42
 Host: academy.example
 ```
 
-Server biết đang có một yêu cầu đọc khóa học, nhưng chưa biết đó là người dùng có tài khoản nào. Điều này **không đồng nghĩa yêu cầu không có quyền**. Chính sách có thể cho phép `course:read` khi khóa học đã xuất bản và được đặt công khai.
+The server knows there is a request to read a course, but does not know which user account is behind it. This **does not mean the request has no permissions**. Policy may allow `course:read` when the course is published and marked public.
 
-Ngược lại, cùng người truy cập đó không được tự động sửa khóa học, xem bài kiểm tra riêng tư hoặc liệt kê học viên chỉ vì trang web hỗ trợ truy cập ẩn danh.
+Conversely, that same visitor does not automatically gain permission to edit the course, view private quizzes, or list enrolled students simply because the website supports anonymous access.
 
-### Một số khái niệm gần nhau nhưng khác nhau
+### Related but Distinct Concepts
 
-| Khái niệm | Đã có danh tính được xác thực? | Ví dụ | Lưu ý |
+| Concept | Has an Authenticated Identity? | Example | Notes |
 | --- | --- | --- | --- |
-| **Anonymous subject** | Chưa | Khách chưa đăng nhập xem danh mục khóa học công khai | Chỉ được phép các hành động mà chính sách dành cho truy cập ẩn danh |
-| **Authenticated user principal** | Có | Người học `u-17` có session hợp lệ | Quyền còn phụ thuộc role, tenant, quan hệ với đối tượng và context |
-| **Guest account** | Có thể có | Khách được cấp tài khoản tạm với ID riêng | Nếu đã được xác thực bằng cơ chế hợp lệ, đó là principal có danh tính và quyền giới hạn; không mặc nhiên là anonymous |
-| **Pseudonymous subject** | Tùy cơ chế | Người dùng được nhận biết bằng định danh bí danh | “Không dùng tên thật” không có nghĩa “chưa xác thực” |
-| **Service principal** | Thường có | `svc-reporting` dùng workload identity | Không coi service là anonymous chỉ vì không phải con người |
-| **Capability bearer** | Có thể không xác thực danh tính cá nhân | Người sở hữu link chia sẻ có token hợp lệ | Quyền có thể đến từ token/chứng cứ sở hữu; cần đánh giá như một hình thức credential riêng |
+| **Anonymous subject** | No | Unauthenticated guest browsing the public course catalog | Permitted only for actions defined in policy for anonymous access |
+| **Authenticated user principal** | Yes | Learner `u-17` with a valid session | Permissions still depend on role, tenant, object relationships, and context |
+| **Guest account** | Possibly | Guest issued a temporary account with its own ID | If authenticated through a valid mechanism, it is an identified principal with limited permissions; not automatically anonymous |
+| **Pseudonymous subject** | Depends on mechanism | User identified via a pseudonymous identifier | “Not using a real name” does not mean “unauthenticated” |
+| **Service principal** | Usually yes | `svc-reporting` using workload identity | Do not treat a service as anonymous just because it is non-human |
+| **Capability bearer** | May not authenticate personal identity | Holder of a share link containing a valid token | Access may come from the token/proof of possession; must be evaluated as a distinct credential form |
 
-Một cookie theo dõi lượt ghé thăm, địa chỉ IP hoặc browser fingerprint **không tự trở thành bằng chứng xác thực danh tính**. Chúng có thể hỗ trợ giới hạn tốc độ hoặc phát hiện lạm dụng, nhưng không nên dùng để suy ra người đó là chủ tài khoản nào.
+A visit-tracking cookie, IP address, or browser fingerprint **does not by itself constitute proof of identity authentication**. They may assist with rate limiting or abuse detection, but should not be used to infer which account a person owns.
 
-## 2. Anonymous subject trong mô hình quyết định cấp quyền
+## 2. Anonymous Subject in the Authorization Decision Model
 
-Một quyết định authorization có thể viết:
+An authorization decision can be written as:
 
 ```text
 authorize(subject, action, resource, context) -> Permit | Deny
 ```
 
-Với một lượt xem công khai:
+For a public page view:
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative Value |
 | --- | --- |
 | `subject` | `{ kind: "anonymous" }` |
 | `action` | `course:read` |
 | `resource` | `course-42`, tenant A, `visibility=public`, `status=published` |
-| `context` | Phạm vi website/tenant đang phục vụ, thời điểm, điều kiện chia sẻ |
-| `decision` | `Permit` nếu chính sách công khai đáp ứng đủ điều kiện |
+| `context` | Website/tenant scope being served, timestamp, sharing conditions |
+| `decision` | `Permit` if public policy conditions are all satisfied |
 
-Nếu đổi `action` thành `course:update`, quyết định chuyển thành `Deny`. Nếu vẫn là `course:read` nhưng tài nguyên trở thành `visibility=private` hoặc `status=draft`, kết quả cũng phải được xét lại.
+If `action` changes to `course:update`, the decision switches to `Deny`. If the action remains `course:read` but the resource becomes `visibility=private` or `status=draft`, the outcome must also be re-evaluated.
 
-Điểm quan trọng là: **không có phiên đăng nhập không có nghĩa là bỏ qua authorization**. Hệ thống cần một subject rõ ràng và áp dụng một chính sách rõ ràng.
+The key point is: **having no login session does not mean skipping authorization**. The system needs an explicit subject and must apply an explicit policy.
 
-### Authentication và authorization giải quyết hai câu hỏi khác nhau
+### Authentication and Authorization Solve Two Different Questions
 
-**Authentication** trả lời “đã xác minh được danh tính ai?”. Với anonymous subject, câu trả lời là **chưa có danh tính đã xác thực**. **Authorization** vẫn phải trả lời “với chủ thể chưa xác thực này, hành động đang yêu cầu có được phép trên tài nguyên cụ thể không?”.
+**Authentication** answers “whose identity has been verified?”. For an anonymous subject, the answer is **no authenticated identity yet**. **Authorization** still must answer “for this unauthenticated subject, is the requested action permitted on this specific resource?”.
 
-Hệ thống nên tránh suy luận:
+The system should avoid flawed inferences such as:
 
-- “Không có token” `=>` “bỏ qua middleware phân quyền”.
-- “API công khai” `=>` “mọi phương thức và mọi đối tượng của API đều công khai”.
-- “Đã thấy ID tài nguyên” `=>` “được phép xem nội dung”.
-- “Không biết người gửi” `=>` “không cần kiểm toán hoặc giới hạn truy cập”.
+- “No token” `=>` “skip authorization middleware”.
+- “Public API” `=>` “every method and every object of the API is public”.
+- “Knows the resource ID” `=>` “allowed to view its contents”.
+- “Unknown sender” `=>` “no need for auditing or access controls”.
 
-**Nguyên tắc tốt:** cho phép ẩn danh bằng chính sách tường minh, với phạm vi hẹp và mặc định từ chối đối với những hành động chưa được khai báo.
+**Sound principle:** allow anonymous access through explicit policies, with narrow scope and default deny for any undeclared actions.
 
-## 3. Biểu diễn anonymous subject trong ứng dụng
+## 3. Representing an Anonymous Subject in an Application
 
-Ở một số framework, principal của request thiếu đăng nhập được biểu diễn bằng `null` hoặc `undefined`. Việc này khả thi nhưng khiến logic kiểm tra quyền dễ rơi vào nhánh “nếu không có user thì bỏ qua”.
+In some frameworks, the principal of an unauthenticated request is represented as `null` or `undefined`. While workable, this makes authorization logic prone to falling into an “if there is no user, skip the check” branch.
 
-Một mô hình rõ ràng hơn là **kiểu dữ liệu có phân biệt trạng thái**:
+A clearer model uses a **discriminated union type**:
 
 ```ts
 type AnonymousSubject = {
@@ -98,105 +98,105 @@ type AuthenticatedSubject = {
 type Subject = AnonymousSubject | AuthenticatedSubject;
 ```
 
-Lợi ích là hàm cấp quyền luôn nhận được một `subject` hợp lệ: hoặc `anonymous`, hoặc `authenticated`. Khi chủ thể chưa xác thực, không có `userId`, `role` hay `tenantId` tự bịa.
+The benefit is that the authorization function always receives a valid `subject`: either `anonymous` or `authenticated`. When the subject is unauthenticated, there are no fabricated `userId`, `role`, or `tenantId` fields.
 
-Một số hệ thống RBAC biểu diễn người chưa đăng nhập bằng pseudo-role `anonymous` hoặc `public`. Cách này có thể phù hợp, miễn là pseudo-role ấy được gán **bởi server**, có ý nghĩa được tài liệu hóa và không được xem là thành viên tenant hay người dùng đã xác thực.
+Some RBAC systems represent unauthenticated users with a pseudo-role such as `anonymous` or `public`. This approach can work, provided the pseudo-role is assigned **by the server**, has documented semantics, and is never treated as a tenant member or authenticated user.
 
-### Phân biệt “không cung cấp credential” và “credential không hợp lệ”
+### Distinguishing “No Credential Provided” from “Invalid Credential”
 
-Hai trường hợp này không giống nhau:
+These two cases are not the same:
 
-1. **Không có credential:** Server có thể biểu diễn là `AnonymousSubject` trên endpoint cho phép truy cập tùy chọn đăng nhập.
-2. **Có credential nhưng hết hạn, bị sửa hoặc không hợp lệ:** Server cần xử lý lỗi xác thực theo quy tắc đã định, thường là trả `401` và yêu cầu xác thực lại.
+1. **No credential provided:** The server can represent the caller as `AnonymousSubject` on endpoints that allow optional authentication.
+2. **Credential provided but expired, tampered with, or invalid:** The server must handle the authentication failure according to defined rules, typically returning `401` and requiring re-authentication.
 
-Đừng tự động hạ một yêu cầu mang token không hợp lệ thành anonymous rồi tiếp tục xử lý như thể không có vấn đề. Điều đó có thể che giấu lỗi phiên, gây trải nghiệm khó hiểu, và trong một số luồng tạo ra hành vi quyền không mong muốn. Nếu sản phẩm chủ ý cho phép fallback về nội dung công khai, cần nêu rõ chính sách, bảo đảm phản hồi chỉ chứa dữ liệu công khai và kiểm thử hành vi này.
+Do not silently downgrade a request carrying an invalid token to anonymous and continue processing as if nothing were wrong. That can mask session errors, create confusing UX, and in some flows cause unintended permission behavior. If a product intentionally supports falling back to public content, document the policy explicitly, ensure responses contain only public data, and test this behavior thoroughly.
 
-### Anonymous session không đồng nghĩa authenticated session
+### An Anonymous Session Is Not an Authenticated Session
 
-Website có thể cấp cookie phiên tạm cho khách để lưu giỏ hàng hoặc tiến độ biểu mẫu. Cookie đó giúp liên kết những yêu cầu của cùng một phiên nhưng **chưa chứng minh danh tính tài khoản người dùng**. Chỉ khi có cơ chế xác thực phù hợp mới được nâng trạng thái principal sang `authenticated`. Khi đăng nhập, nên thay hoặc luân chuyển session ID để giảm nguy cơ session fixation.
+A website may issue a temporary session cookie to a guest to store a shopping cart or form progress. That cookie links requests within the same session, but **does not prove a user account identity**. Only when an appropriate authentication mechanism completes may the principal state be upgraded to `authenticated`. Upon login, rotate or regenerate the session ID to reduce session fixation risk.
 
-## 4. “Public” phải được định nghĩa ở cấp hành động và tài nguyên
+## 4. “Public” Must Be Defined at Both Action and Resource Levels
 
-Một tài nguyên được truy cập công khai thường cần **nhiều điều kiện cùng đúng**. Ví dụ, chính sách đọc khóa học công khai:
+A publicly accessible resource usually requires **multiple conditions to hold simultaneously**. For example, a public course reading policy:
 
 ```text
-Permit anonymous course:read khi:
+Permit anonymous course:read when:
   course.status == "published"
   AND course.visibility == "public"
-  AND course nằm trong phạm vi website/tenant được yêu cầu
-  AND không có quy tắc giới hạn công khai bổ sung nào bị vi phạm
+  AND course belongs to the requested website/tenant scope
+  AND no additional public restriction rules are violated
 
-Ngược lại: Deny
+Otherwise: Deny
 ```
 
-Không nên dùng một cờ `isPublic` để tự động mở mọi hành động. “Xem công khai” khác với “sửa công khai”, “xuất toàn bộ dữ liệu”, “nhận xét ẩn danh” hoặc “chia sẻ quyền cho người khác”.
+Do not use a single `isPublic` flag to automatically open every action. “Public viewing” differs from “public editing,” “bulk data export,” “anonymous commenting,” or “sharing permissions with others.”
 
-| Yêu cầu của anonymous subject | Điều kiện mẫu | Kết quả tham khảo |
+| Anonymous Subject Request | Sample Condition | Reference Outcome |
 | --- | --- | --- |
-| Xem danh mục khóa học | Chỉ trả khóa học công khai đã xuất bản trong phạm vi cho phép | `Permit`, nhưng phải lọc kết quả |
-| Đọc khóa học công khai đã xuất bản | Đúng resource, tenant và trạng thái | `Permit` |
-| Đọc khóa học riêng tư | Không có quyền đọc công khai | `Deny` |
-| Đọc khóa học còn là bản nháp | Chưa được xuất bản | `Deny` |
-| Sửa hoặc xóa khóa học | Không được khai báo là hành động anonymous | `Deny` |
-| Xem danh sách người học và điểm số | Dữ liệu riêng tư | `Deny` |
-| Gửi biểu mẫu đăng ký tài khoản | Luồng đăng ký đang mở và qua các lớp bảo vệ phù hợp | Có thể `Permit` cho action `account:register` |
-| Để lại bình luận ẩn danh | Chính sách riêng của sản phẩm, kiểm duyệt/giới hạn lạm dụng | Có thể cho phép nếu được thiết kế rõ |
+| View course catalog | Return only published public courses within allowed scope | `Permit`, but results must be filtered |
+| Read published public course | Matching resource, tenant, and status | `Permit` |
+| Read private course | No public read permission | `Deny` |
+| Read draft course | Not yet published | `Deny` |
+| Edit or delete course | Not declared as an anonymous action | `Deny` |
+| View student roster and grades | Private data | `Deny` |
+| Submit account registration form | Registration flow is open and passes appropriate protections | May `Permit` for `account:register` |
+| Leave anonymous comment | Product-specific policy, moderation/abuse limits | May allow if explicitly designed |
 
-Các quyết định trên là **chính sách minh họa**, không phải quy tắc bắt buộc cho mọi sản phẩm. Ví dụ, một thư viện công cộng có thể cho phép tải tệp mà không đăng nhập; hệ thống hồ sơ học sinh thì không.
+These decisions are **illustrative policies**, not universal rules for every product. For instance, a public library may allow downloading files without logging in, whereas a student records system will not.
 
-### “Công khai trong tenant” và “công khai trên Internet” không giống nhau
+### “Public Within a Tenant” and “Public on the Internet” Are Not the Same
 
-Hệ thống nhiều tenant có thể có các mức hiển thị:
+A multi-tenant system may have visibility levels:
 
-- `private`: chỉ chủ sở hữu hoặc người được phân quyền.
-- `tenant_visible`: chỉ thành viên đã xác thực trong cùng tenant.
-- `public`: khách chưa đăng nhập có thể xem, nhưng phạm vi công khai vẫn phải được định nghĩa rõ.
+- `private`: only the owner or explicitly authorized users.
+- `tenant_visible`: only authenticated members within the same tenant.
+- `public`: unauthenticated visitors can view, though the public scope must still be clearly defined.
 
-Từ `public` có thể có nghĩa “ai có URL của website tenant A đều xem được”, hoặc “mọi người trên Internet xem được qua danh mục chung”. Chính sách phải ghi rõ nghĩa nào đang được dùng. Tenant A không nên vô tình để lộ tài nguyên của tenant B vì truy vấn không lọc theo tenant.
+The term `public` might mean “anyone with tenant A's website URL can view it,” or “anyone on the Internet can view it via a shared directory.” Policy must state which meaning is used. Tenant A must never inadvertently expose tenant B's resources due to a query failing to filter by tenant.
 
-Khi server nhận `tenantId` từ đường dẫn, tên miền hoặc header, nó cần ánh xạ và kiểm chứng nguồn đó theo cấu hình tin cậy. **Không xem `tenantId` do client gửi là bằng chứng thành viên tenant.** Với truy cập anonymous, không có membership để dựa vào; việc chọn phạm vi website và thuộc tính công khai của resource càng quan trọng.
+When the server derives `tenantId` from a path, domain, or header, it must map and validate that source against trusted configuration. **Do not treat a client-supplied `tenantId` as proof of tenant membership.** For anonymous access, there is no membership to rely on; choosing the website scope and checking the resource's public attributes becomes even more critical.
 
-### “Biết link” chưa chắc là “công khai”
+### “Knowing the Link” Does Not Necessarily Mean “Public”
 
-Link chứa token truy cập một lần, mã mời hoặc signed URL có thể cho phép người **sở hữu token** xem tài nguyên mà không cần đăng nhập tài khoản. Đây là **quyền dựa trên capability/credential**, khác với chính sách mở cho **mọi anonymous subject**.
+Links containing a one-time access token, invitation code, or signed URL may allow the **token holder** to view a resource without logging into an account. This is **capability/credential-based access**, which differs from a policy open to **all anonymous subjects**.
 
-Ví dụ:
+For example:
 
 ```text
 GET /shared/document-42?token=<secret>
 ```
 
-Server phải kiểm tra chữ ký hoặc khả năng tra cứu token, phạm vi tài nguyên, hành động được cấp, thời hạn và điều kiện thu hồi. Không nên gộp yêu cầu có token hợp lệ với `anonymous` thông thường, hoặc coi một ID ngẫu nhiên khó đoán là bằng chứng quyền nếu chính sách không chủ ý như vậy.
+The server must verify the token's signature or lookup record, target resource scope, granted actions, expiration, and revocation conditions. Do not conflate requests carrying a valid capability token with ordinary `anonymous` access, nor treat a hard-to-guess random ID as authorization proof unless the policy intentionally defines it that way.
 
-## 5. Thiết kế danh mục action cho người chưa đăng nhập
+## 5. Designing an Action Catalog for Unauthenticated Users
 
-Action phải phản ánh **ý nghĩa nghiệp vụ**, không chỉ dựa trên HTTP method:
+Actions must reflect **business meaning**, not merely HTTP methods:
 
-| Đường vào | Action đề xuất | Có thể dùng anonymous? |
+| Entry Point | Suggested Action | Usable by Anonymous? |
 | --- | --- | --- |
-| `GET /catalog/courses` | `course:list_public` | Có, chỉ liệt kê nội dung hợp lệ |
-| `GET /catalog/courses/{id}` | `course:read_public` hoặc `course:read` kèm điều kiện công khai | Có, với tài nguyên hợp lệ |
-| `POST /accounts/register` | `account:register` | Có nếu hệ thống mở đăng ký |
-| `POST /auth/login` | Luồng xác thực với giới hạn lạm dụng riêng | Có thể nhận request chưa xác thực; bản thân đăng nhập là quá trình authentication |
-| `POST /courses/{id}/comments` | `comment:create` | Tùy chính sách, mặc định từ chối nếu chưa chủ ý mở |
-| `PATCH /courses/{id}` | `course:update` | Không theo chính sách minh họa |
-| `GET /reports/grades/export` | `grades:export` | Không |
-| `POST /tenants/{id}/members` | `membership:invite` | Không theo chính sách minh họa |
+| `GET /catalog/courses` | `course:list_public` | Yes, listing only valid public content |
+| `GET /catalog/courses/{id}` | `course:read_public` or `course:read` with public condition | Yes, for valid resources |
+| `POST /accounts/register` | `account:register` | Yes, if registration is open |
+| `POST /auth/login` | Authentication flow with dedicated abuse limits | Can accept unauthenticated requests; login itself is an authentication process |
+| `POST /courses/{id}/comments` | `comment:create` | Policy-dependent; default deny unless intentionally opened |
+| `PATCH /courses/{id}` | `course:update` | No per illustrative policy |
+| `GET /reports/grades/export` | `grades:export` | No |
+| `POST /tenants/{id}/members` | `membership:invite` | No per illustrative policy |
 
-Có hai cách đặt tên thường gặp:
+Two common naming approaches exist:
 
-1. Tách action như `course:read_public` khi đó là một khả năng nghiệp vụ độc lập.
-2. Dùng chung `course:read`, rồi để chính sách xét `subject.kind` và các thuộc tính của resource.
+1. Separate actions such as `course:read_public` when it represents an independent business capability.
+2. Share `course:read`, and let the policy inspect `subject.kind` and resource attributes.
 
-Không có một lựa chọn đúng cho mọi hệ thống. Nếu dùng chung `course:read`, phải bảo đảm **resource và subject luôn được kiểm tra**; nếu tách `course:read_public`, không được để handler chỉ đổi tên action mà bỏ kiểm tra trạng thái/visibility.
+Neither choice fits every system universally. If sharing `course:read`, ensure **both resource and subject are always checked**; if separating `course:read_public`, ensure the handler does not merely rename the action while skipping status/visibility checks.
 
-Nên thống nhất danh mục action giữa REST API, GraphQL, server rendering, job xuất nội dung và các dịch vụ nội bộ. Ẩn liên kết “Đọc tiếp” trên giao diện chỉ là hỗ trợ trải nghiệm, không thể thay thế quyết định truy cập tại server.
+Unify the action catalog across REST APIs, GraphQL, server-side rendering, export jobs, and internal services. Hiding a “Read more” link in the UI only improves UX and cannot replace server-side access decisions.
 
-## 6. Ví dụ triển khai ở server
+## 6. Server-Side Implementation Example
 
-Giả sử nền tảng có khóa học thuộc nhiều tenant. Khách chưa đăng nhập có thể đọc khóa học đã xuất bản và công khai. Thành viên được xác thực có thể đọc thêm khóa học trong tenant của họ; editor có thể sửa khóa học bản nháp do chính mình sở hữu.
+Suppose a platform hosts courses across multiple tenants. Unauthenticated visitors can read published, public courses. Authenticated members can read additional courses within their tenant; editors can update draft courses they own.
 
-Đoạn TypeScript sau minh họa **hàm đánh giá quyền (PDP)** với subject tường minh:
+The following TypeScript snippet illustrates a **policy decision function (PDP)** with an explicit subject:
 
 ```ts
 type Subject =
@@ -229,10 +229,10 @@ function canPerform(
   course: Course,
   context: Context,
 ): boolean {
-  // Tài nguyên phải nằm trong website/tenant đang phục vụ.
+  // Resource must belong to the website/tenant being served.
   if (course.tenantId !== context.requestedTenantId) return false;
 
-  // Nhánh công khai: áp dụng cho cả khách và người đã đăng nhập.
+  // Public branch: applies to both guests and logged-in users.
   if (
     action === "course:read" &&
     course.status === "published" &&
@@ -241,7 +241,7 @@ function canPerform(
     return true;
   }
 
-  // Những trường hợp còn lại cần danh tính đã xác thực.
+  // Remaining cases require an authenticated identity.
   if (subject.kind === "anonymous") return false;
 
   const membership = subject.memberships.find(
@@ -250,8 +250,8 @@ function canPerform(
   if (!membership) return false;
 
   if (action === "course:read") {
-    // Đọc tài nguyên dành cho thành viên; tài nguyên "private"
-    // chỉ chủ sở hữu được xem theo chính sách ví dụ.
+    // Reading member-accessible resources; "private" resources
+    // are viewable only by the owner per the example policy.
     if (course.visibility === "private") {
       return subject.userId === course.ownerId;
     }
@@ -269,60 +269,60 @@ function canPerform(
 }
 ```
 
-Hàm trên có các đặc điểm:
+The function above has these properties:
 
-- Anonymous subject **chỉ** được đọc khóa học thỏa chính sách công khai; không có quyền sửa.
-- Một tài liệu `private` không thể được đọc chỉ nhờ biết ID.
-- Membership trong tenant được dùng cho tài nguyên không công khai.
-- Role, owner, tenant và trạng thái tài nguyên không được lấy từ dữ liệu client tự khai.
-- Kết quả mặc định là `false` khi action không phù hợp hoặc không đáp ứng điều kiện.
+- An anonymous subject is **only** allowed to read courses satisfying the public policy; it has no update permission.
+- A `private` document cannot be read merely by knowing its ID.
+- Tenant membership is used for non-public resources.
+- Role, owner, tenant, and resource status are never taken from self-asserted client data.
+- The default result is `false` when the action does not match or conditions are not met.
 
-Ở ứng dụng thực tế, cần định nghĩa thêm các action và policy cho tài nguyên `tenant_visible` cùng những nhóm quyền khác, tùy thiết kế sản phẩm. Ví dụ cố ý đơn giản để làm rõ **anonymous là một trạng thái của subject**; không có dữ liệu owner hay role đi kèm nó.
+In real-world applications, additional actions and policies are needed for `tenant_visible` resources and other permission groups depending on product design. The example is intentionally simple to highlight that **anonymous is a subject state** with no accompanying owner or role data.
 
-### Thực thi kết quả tại API (PEP)
+### Enforcing Decisions at the API (PEP)
 
-Một handler server cần kiểm soát cả dữ liệu đầu vào và kết quả trả về:
+A server handler must control both inputs and returned outputs:
 
 ```ts
-// Các API minh họa: cần được cài đặt trong ứng dụng thực tế.
+// Illustrative APIs: must be implemented in an actual application.
 async function getCourse(req: RequestContext, res: ResponseContext) {
-  // Không có credential -> { kind: "anonymous" }.
-  // Credential không hợp lệ -> lỗi xác thực được xử lý thành 401.
+  // No credential -> { kind: "anonymous" }.
+  // Invalid credential -> authentication error handled as 401.
   const subject: Subject = await resolveOptionalAuthentication(req);
 
-  // Tenant lấy qua định tuyến/cấu hình đã kiểm chứng trên server.
+  // Tenant obtained via server-verified routing/configuration.
   const requestedTenantId = resolveTrustedTenant(req);
   const course = await courseRepository.findById(req.params.id);
 
-  // PEP: mọi request, kể cả anonymous, phải qua authorization.
+  // PEP: every request, including anonymous, must pass through authorization.
   if (
     !course ||
     !canPerform(subject, "course:read", course, { requestedTenantId })
   ) {
-    return res.sendStatus(404); // Không tiết lộ đối tượng riêng tư.
+    return res.sendStatus(404); // Do not reveal private objects.
   }
 
-  // Chỉ trả những trường được phép hiển thị ở ngữ cảnh này.
+  // Return only fields allowed to be exposed in this context.
   return res.json(serializeVisibleCourse(course, subject));
 }
 ```
 
-**Lưu ý:** `resolveOptionalAuthentication`, `resolveTrustedTenant`, repository và serializer là giao diện minh họa. Trong triển khai thật, lớp xác thực phải xác minh chữ ký, thời hạn, audience/session và các ràng buộc tương ứng trước khi tạo principal có danh tính. Trường hợp cung cấp credential không hợp lệ cần được xử lý theo chính sách xác thực, thông thường là `401`; không được biến thành user hợp lệ chỉ bằng cách đọc payload token.
+**Note:** `resolveOptionalAuthentication`, `resolveTrustedTenant`, the repository, and the serializer are illustrative interfaces. In an actual implementation, the authentication layer must verify signatures, expirations, audience/session, and relevant bindings before constructing an identified principal. Providing an invalid credential must be handled according to authentication policy, typically `401`; never turn it into a valid user merely by decoding a token payload.
 
-Tách vai trò giúp dễ kiểm toán:
+Separating responsibilities makes auditing easier:
 
-| Trách nhiệm | Ví dụ |
+| Responsibility | Example |
 | --- | --- |
-| Authentication | Từ credential hợp lệ tạo `AuthenticatedSubject`, hoặc từ yêu cầu không có credential tạo `AnonymousSubject` |
+| Authentication | Construct `AuthenticatedSubject` from a valid credential, or `AnonymousSubject` from a request with no credential |
 | Policy Decision Point (PDP) | `canPerform(subject, "course:read", course, context)` |
-| Policy Enforcement Point (PEP) | Handler dừng và không trả dữ liệu nếu quyết định bị từ chối |
-| Policy Administration Point (PAP) | Nơi quản lý quy tắc hiển thị công khai, quyền member/editor, phiên bản policy |
-| Policy Information Point (PIP) | Repository lưu `visibility`, `status`, tenant, owner, membership |
-| Audit | Ghi action, phạm vi, quyết định và kết quả phù hợp mức nhạy cảm |
+| Policy Enforcement Point (PEP) | Handler halts and returns no data if the decision is denied |
+| Policy Administration Point (PAP) | Where public visibility rules, member/editor permissions, and policy versions are managed |
+| Policy Information Point (PIP) | Repository storing `visibility`, `status`, tenant, owner, and membership |
+| Audit | Log action, scope, decision, and result appropriate to sensitivity level |
 
-### Tài nguyên công khai cũng cần lọc ở cấp truy vấn
+### Public Resources Also Require Query-Level Filtering
 
-Với endpoint liệt kê, chỉ kiểm tra `course:list_public` một lần rồi trả **toàn bộ** bảng khóa học là sai. Truy vấn phải giới hạn tập kết quả:
+For listing endpoints, checking `course:list_public` once and returning the **entire** courses table is wrong. Queries must restrict the result set:
 
 ```sql
 SELECT id, title, description
@@ -334,29 +334,29 @@ ORDER BY published_at DESC
 LIMIT :page_size;
 ```
 
-`:requested_tenant_id` phải là giá trị đã được xác minh từ định tuyến/cấu hình tin cậy và được truyền bằng tham số truy vấn, không ghép trực tiếp chuỗi SQL. Các trường trả về cần là trường được phép công khai; việc lọc hàng không tự động bảo đảm mọi cột đều an toàn. Nếu có quyền xem chéo tenant theo chủ đích, chính sách và truy vấn phải diễn tả phạm vi đó tường minh.
+`:requested_tenant_id` must be a value verified from trusted routing/configuration and passed via query parameters, never concatenated directly into SQL strings. Returned fields must be those permitted for public exposure; row filtering alone does not automatically guarantee every column is safe. If cross-tenant viewing is intentionally allowed, both policy and query must express that scope explicitly.
 
-## 7. Mã phản hồi HTTP và ranh giới truy cập
+## 7. HTTP Status Codes and Access Boundaries
 
-Khi một anonymous subject yêu cầu tài nguyên riêng tư, server có một số cách phản hồi phù hợp với thiết kế:
+When an anonymous subject requests a private resource, the server has several responses suited to its design:
 
-| Tình huống | Cách phản hồi thường gặp | Điều cần bảo đảm |
+| Situation | Common Response | What Must Be Guaranteed |
 | --- | --- | --- |
-| Không đăng nhập nhưng yêu cầu endpoint chỉ cho tài khoản | `401 Unauthorized` | Yêu cầu xác thực trước khi tiếp tục |
-| Đã xác thực, nhưng không có action hoặc thiếu phạm vi | `403 Forbidden` | Không thực hiện thao tác trái quyền |
-| Yêu cầu tài nguyên không tồn tại hoặc cần che giấu sự tồn tại | `404 Not Found` | Không lộ thông tin về đối tượng riêng tư qua phản hồi |
-| Credential hết hạn hoặc không hợp lệ | Thường `401 Unauthorized` | Không biến credential hỏng thành quyền truy cập đã xác thực |
-| Vượt ngưỡng gửi yêu cầu | `429 Too Many Requests` | Rate limit hỗ trợ chống lạm dụng, không thay thế authorization |
+| Unauthenticated request to an account-only endpoint | `401 Unauthorized` | Require authentication before proceeding |
+| Authenticated, but lacks the action or scope | `403 Forbidden` | Do not perform unauthorized operations |
+| Resource does not exist or existence must be hidden | `404 Not Found` | Do not leak information about private objects in responses |
+| Expired or invalid credential | Typically `401 Unauthorized` | Do not turn broken credentials into authenticated access |
+| Request rate threshold exceeded | `429 Too Many Requests` | Rate limiting helps prevent abuse, does not replace authorization |
 
-Tên chuẩn HTTP `401 Unauthorized` có thể gây nhầm lẫn: trên thực tế nó thường báo cần **authentication**; `403 Forbidden` thường báo hệ thống hiểu yêu cầu nhưng từ chối thực hiện vì quyền.
+The HTTP standard name `401 Unauthorized` can be misleading: in practice it usually indicates **authentication** is needed; `403 Forbidden` usually indicates the system understood the request but refuses to fulfill it due to permissions.
 
-Có thể dùng `404` thay `403` để giảm khả năng liệt kê tài nguyên ở những API phù hợp. Tuy nhiên, việc chọn mã HTTP không đủ bảo vệ: **dữ liệu hoặc tác động trái phép phải thực sự bị chặn** trước khi gửi phản hồi.
+Returning `404` instead of `403` can reduce resource enumeration on appropriate APIs. However, status code choice alone is insufficient protection: **unauthorized data or side effects must actually be blocked** before sending a response.
 
-## 8. Các lỗi bảo mật phổ biến với anonymous subject
+## 8. Common Security Mistakes with Anonymous Subjects
 
-### 8.1. Tự động bỏ qua kiểm tra quyền khi không có user
+### 8.1. Automatically Skipping Permission Checks When No User Is Present
 
-Ví dụ lỗi:
+Faulty example:
 
 ```ts
 if (req.user) {
@@ -365,39 +365,39 @@ if (req.user) {
 return sendDocument(req.params.id);
 ```
 
-Ở đây người chưa đăng nhập **không chạy nhánh kiểm tra** nhưng vẫn nhận tài liệu. Cách đúng là luôn tạo subject tường minh, sau đó kiểm tra `subject + action + resource + context` và chỉ trả nội dung khi được phép.
+Here an unauthenticated user **skips the check branch** yet still receives the document. The right way is to always construct an explicit subject, then evaluate `subject + action + resource + context` and return content only when permitted.
 
-### 8.2. Chỉ bảo vệ endpoint danh sách, quên endpoint chi tiết
+### 8.2. Protecting Only List Endpoints and Forgetting Detail Endpoints
 
-Danh sách công khai lọc `visibility='public'`, nhưng `GET /documents/{id}` trả trực tiếp theo ID mà không kiểm tra. Người truy cập thử các ID liên tiếp có thể xem bản nháp hoặc tài liệu riêng tư. Đây là một dạng **Broken Object Level Authorization (BOLA/IDOR)**. Cả truy vấn danh sách lẫn truy cập từng đối tượng đều cần chính sách tương ứng.
+The public listing filters `visibility='public'`, but `GET /documents/{id}` returns records directly by ID without checking. Visitors probing sequential IDs can view drafts or private documents. This is a form of **Broken Object Level Authorization (BOLA/IDOR)**. Both list queries and single-object access require matching policies.
 
-### 8.3. Coi mọi tài nguyên trong một tenant là công khai
+### 8.3. Treating Every Resource in a Tenant as Public
 
-Website tenant A đăng một khóa học công khai, nhưng endpoint mở cả tài liệu nội bộ của tenant A vì chỉ xét `tenantId`. Điều kiện công khai phải được đánh giá ở **từng resource và từng action**, không suy ra từ sự tồn tại của trang công khai.
+Tenant A's website publishes one public course, yet an endpoint exposes internal documents of tenant A because it checks only `tenantId`. Public eligibility must be evaluated on **each resource and each action**, never inferred from the existence of a public page.
 
-### 8.4. Token rỗng/hỏng bị coi như “đăng nhập thành công”
+### 8.4. Treating Empty/Malformed Tokens as “Logged In”
 
-Middleware chỉ giải mã một phần token hoặc coi các giá trị header như `X-User-Id` là danh tính. Người dùng có thể giả mạo principal. Cần xác thực credential theo cơ chế chuẩn; anonymous subject không được nhận role/tenant membership do client khai báo.
+Middleware merely decodes part of a token or treats headers like `X-User-Id` as identity. Users can spoof principals. Always authenticate credentials using standard mechanisms; an anonymous subject must never receive client-declared roles or tenant memberships.
 
-### 8.5. Lẫn dữ liệu cá nhân vào phản hồi công khai
+### 8.5. Leaking Personal Data in Public Responses
 
-Một endpoint `course:read` có thể được phép hiển thị tiêu đề và giới thiệu, nhưng serializer trả kèm email giảng viên, ghi chú nội bộ, số điện thoại học viên hoặc cấu hình kiểm thử. **Quyền đọc đối tượng không mặc nhiên đồng nghĩa mọi trường dữ liệu đều công khai.** Cần giới hạn các trường hiển thị, hoặc áp dụng chính sách ở cấp trường nếu nghiệp vụ yêu cầu.
+An endpoint `course:read` may be permitted to show the title and description, yet the serializer also returns the instructor's email, internal notes, student phone numbers, or test settings. **Object read permission does not automatically mean every field is public.** Restrict exposed fields, or apply field-level policies when business rules require it.
 
-### 8.6. Cache làm lộ dữ liệu của người đã đăng nhập
+### 8.6. Caching Exposing Logged-In User Data
 
-Một endpoint vừa phục vụ anonymous vừa phục vụ thành viên có thể tạo phản hồi khác nhau theo principal. Nếu CDN hoặc cache chia sẻ lưu nội dung riêng tư của thành viên rồi trả cho khách ẩn danh, authorization ở origin vẫn chưa đủ. Cần thiết kế khóa cache/headers theo tenant và phạm vi quyền; phản hồi cá nhân hóa thường cần `Cache-Control: private` hoặc `no-store` tùy tính chất. Chỉ cho cache công khai các dữ liệu **thực sự giống nhau và an toàn cho mọi đối tượng nhận**.
+An endpoint serving both anonymous users and members may produce different responses by principal. If a CDN or shared cache stores a member's private content and serves it to an anonymous guest, origin authorization is not enough. Design cache keys/headers by tenant and permission scope; personalized responses typically need `Cache-Control: private` or `no-store` depending on sensitivity. Allow public caching only for data that is **truly identical and safe for every recipient**.
 
-### 8.7. Nhầm các cơ chế chống lạm dụng với authorization
+### 8.7. Confusing Anti-Abuse Mechanisms with Authorization
 
-Rate limiting, CAPTCHA, WAF, `robots.txt` hoặc CORS có vai trò riêng; không chứng minh anonymous được phép đọc tài nguyên. CORS chủ yếu điều chỉnh việc trình duyệt chia sẻ phản hồi qua các nguồn gốc, không phải cơ chế cấp quyền cho API trên Internet. Kẻ gửi HTTP trực tiếp vẫn cần bị kiểm tra authorization.
+Rate limiting, CAPTCHA, WAF, `robots.txt`, or CORS each have distinct roles; they do not prove an anonymous caller is authorized to read a resource. CORS primarily governs how browsers share responses across origins, not API authorization on the Internet. Direct HTTP callers must still undergo authorization checks.
 
-### 8.8. Cho phép thay đổi trạng thái thông qua “API công khai”
+### 8.8. Allowing State Changes Through “Public APIs”
 
-Endpoint đăng ký, gửi form hoặc bình luận có thể chủ động cho anonymous thực hiện thao tác ghi. Điều đó **không đồng nghĩa mọi thao tác POST đều được mở**. Phải giới hạn action, payload, mức độ ghi, kiểm tra đầu vào, chính sách chống spam và quy định cần thiết với phiên/cookie. Với thay đổi trạng thái sử dụng cookie, cần đánh giá CSRF và các biện pháp phù hợp.
+Registration, form submission, or comment endpoints may intentionally allow anonymous write actions. That **does not mean all POST operations are open**. Restrict actions, payloads, write volume, input validation, anti-spam rules, and necessary session/cookie protections. For state changes using cookies, evaluate CSRF and appropriate mitigations.
 
-## 9. Kiểm toán, giám sát và quyền riêng tư
+## 9. Auditing, Monitoring, and Privacy
 
-Không có tài khoản đăng nhập không có nghĩa hệ thống không thể ghi nhận một sự kiện truy cập. Audit cho action nhạy cảm hoặc bị từ chối có thể lưu:
+Lacking a logged-in account does not mean the system cannot record access events. Audits for sensitive or denied actions can record:
 
 ```json
 {
@@ -414,79 +414,79 @@ Không có tài khoản đăng nhập không có nghĩa hệ thống không th�
 }
 ```
 
-Dữ liệu trong log là ví dụ. **Đừng tự tạo `userId` giả cho khách ẩn danh** rồi dùng nó như danh tính đã xác thực. Có thể dùng request ID hoặc session ID tạm để điều tra lỗi, nhưng phải phân biệt với danh tính người dùng. Nếu thu thập IP, user agent hoặc chỉ dấu chống lạm dụng, cần giới hạn mục đích, thời gian lưu và khả năng truy cập log theo chính sách bảo vệ dữ liệu.
+The log fields are illustrative. **Do not invent a fake `userId` for anonymous visitors** and treat it as an authenticated identity. You may use a request ID or temporary session ID for debugging, while keeping it distinct from user identities. If collecting IPs, user agents, or anti-abuse signals, limit purpose, retention, and log access according to data protection policies.
 
-Nên theo dõi số lượng từ chối truy cập đối tượng riêng tư, lượt đoán ID liên tiếp, khối lượng truy vấn bất thường, lỗi xác thực token và tỉ lệ lỗi theo tenant. **Audit và rate limit là lớp hỗ trợ**; chúng không sửa được một endpoint thiếu PEP.
+Monitor counts of denied private-object accesses, sequential ID guessing attempts, abnormal query volumes, token validation failures, and per-tenant error rates. **Auditing and rate limiting are supporting layers**; they cannot fix an endpoint missing a PEP.
 
-Chính sách công khai cũng cần người sở hữu và quy trình thay đổi. Khi một khóa học chuyển từ `published/public` sang `private`, các API, cache, bản sao tìm kiếm và đường tải tệp cần phản ánh trạng thái mới theo yêu cầu thu hồi quyền của hệ thống.
+Public policies also need owners and a change process. When a course transitions from `published/public` to `private`, APIs, caches, search indexes, and file download paths must reflect the new state within the system's revocation requirements.
 
-## 10. Kiểm thử anonymous subject
+## 10. Testing Anonymous Subjects
 
-Giả sử khóa học `course-42` thuộc tenant A và ứng dụng áp dụng chính sách ở phần 6:
+Assume `course-42` belongs to tenant A and the application applies the policy from Section 6:
 
-| Subject | Action | Resource và ngữ cảnh | Kết quả kỳ vọng |
+| Subject | Action | Resource and Context | Expected Result |
 | --- | --- | --- | --- |
-| Anonymous | `course:read` | Khóa học A, `published/public`, website tenant A | `Permit` |
-| Anonymous | `course:read` | Khóa học A, `draft/public` | `Deny` |
-| Anonymous | `course:read` | Khóa học A, `published/private` | `Deny` |
-| Anonymous | `course:update` | Khóa học A, bất kỳ trạng thái | `Deny` |
-| Anonymous | `course:read` | Khóa học tenant B khi đang phục vụ website A | `Deny` theo chính sách ví dụ |
-| Thành viên hợp lệ tenant A | `course:read` | Khóa học A, `tenant_visible` | `Permit` |
-| Thành viên hợp lệ tenant B | `course:read` | Khóa học A, `tenant_visible` | `Deny` |
-| Credential đã hết hạn | `course:read` | Yêu cầu mang credential hỏng | Lỗi xác thực theo thiết kế, thường `401` |
-| Anonymous | `course:list_public` | Danh sách có cả nội dung public/private | Chỉ trả các mục được phép công khai |
+| Anonymous | `course:read` | Course A, `published/public`, tenant A website | `Permit` |
+| Anonymous | `course:read` | Course A, `draft/public` | `Deny` |
+| Anonymous | `course:read` | Course A, `published/private` | `Deny` |
+| Anonymous | `course:update` | Course A, any status | `Deny` |
+| Anonymous | `course:read` | Tenant B course while serving website A | `Deny` per example policy |
+| Valid tenant A member | `course:read` | Course A, `tenant_visible` | `Permit` |
+| Valid tenant B member | `course:read` | Course A, `tenant_visible` | `Deny` |
+| Expired credential | `course:read` | Request carrying malformed/expired credential | Authentication error per design, typically `401` |
+| Anonymous | `course:list_public` | List containing both public and private items | Return only publicly permitted items |
 
-### Kiểm thử quyết định (PDP)
+### Decision Testing (PDP)
 
-Tạo nhiều bộ `subject/action/resource/context` và gọi trực tiếp `canPerform`. Xác minh không có nhánh nào vô tình truy cập `subject.userId` khi subject là anonymous; kiểm tra chính sách mặc định từ chối khi resource ở tenant khác, chưa xuất bản hoặc không công khai.
+Construct multiple `subject/action/resource/context` combinations and invoke `canPerform` directly. Verify that no branch accidentally accesses `subject.userId` when the subject is anonymous; verify default-deny when a resource is in another tenant, unpublished, or non-public.
 
-### Kiểm thử API thực tế (PEP)
+### Actual API Testing (PEP)
 
-Gửi HTTP mà **không có cookie hoặc Authorization header**, thử đọc bản nháp và ID riêng tư, thử đổi `tenantId` trong query/header, gửi `PATCH` trực tiếp, thêm `role=editor` vào body. Xác minh dữ liệu không bị lộ, bản ghi không thay đổi và không phát sinh tác dụng phụ.
+Send HTTP requests **without cookies or an Authorization header**, attempt to read drafts and private IDs, tamper with `tenantId` in queries/headers, send `PATCH` directly, and add `role=editor` to the body. Verify that data is not leaked, records are unchanged, and no side effects occur.
 
 ```text
-Given: Không có phiên đăng nhập; course-42 thuộc tenant A, status=draft
+Given: No login session; course-42 belongs to tenant A, status=draft
 When:  GET /api/courses/course-42
-Then:  Không trả nội dung course-42; phản hồi từ chối/che giấu phù hợp
+Then:  Do not return course-42 contents; return appropriate deny/conceal response
 
-Given: Không có phiên đăng nhập; course-43 thuộc tenant A, published/public
+Given: No login session; course-43 belongs to tenant A, published/public
 When:  GET /api/courses/course-43
-Then:  Trả đúng các trường được phép công khai
-And:   Không có email riêng tư, ghi chú nội bộ hoặc danh sách học viên
+Then:  Return only fields permitted for public access
+And:   No private emails, internal notes, or student lists
 
-Given: Không có phiên đăng nhập; course-43 là public
-When:  PATCH /api/courses/course-43 với body { "role": "editor" }
-Then:  Từ chối và trạng thái dữ liệu không thay đổi
+Given: No login session; course-43 is public
+When:  PATCH /api/courses/course-43 with body { "role": "editor" }
+Then:  Deny and data state remains unchanged
 
-Given: Không có phiên đăng nhập; danh mục gồm course-public và course-private
+Given: No login session; catalog contains course-public and course-private
 When:  GET /api/catalog/courses
-Then:  Chỉ có course-public trong kết quả và thông tin phân trang phù hợp
+Then:  Only course-public appears in results with accurate pagination metadata
 ```
 
-Thêm kiểm thử **session/token không hợp lệ**, chuyển trạng thái từ public sang private, caching/CDN, GraphQL resolver, xuất tệp và những đường truy cập dữ liệu phụ khác. Nếu có action cho anonymous tạo dữ liệu, phải kiểm tra cả giới hạn tốc độ, payload, khả năng CSRF và sự tách biệt tenant theo nghiệp vụ.
+Add tests for **invalid sessions/tokens**, state transitions from public to private, caching/CDN, GraphQL resolvers, file exports, and secondary data access paths. If an action allows anonymous data creation, also test rate limits, payload bounds, CSRF protections, and business-level tenant isolation.
 
-### Một checklist ngắn cho code review
+### A Short Code Review Checklist
 
-1. Endpoint đang nhận anonymous **có được mở có chủ đích** không? Action nào được phép?
-2. Chủ thể anonymous được biểu diễn rõ ràng, và token không hợp lệ được xử lý đúng chứ?
-3. Chính sách kiểm tra **action, object, visibility, status, tenant/context** ở nguồn dữ liệu tin cậy chứ?
-4. Quyết định `Deny` có được áp dụng ở server trước khi đọc/trả dữ liệu hoặc ghi thay đổi không?
-5. Danh sách, tìm kiếm, serializer, cache và URL tải tệp có cùng ranh giới công khai không?
-6. Unit test và integration test đã chứng minh tài nguyên riêng tư **không bị lộ hoặc thay đổi** chưa?
+1. Is the endpoint accepting anonymous requests **intentionally opened**? Which actions are permitted?
+2. Is the anonymous subject explicitly represented, and are invalid tokens handled properly?
+3. Does the policy check **action, object, visibility, status, and tenant/context** from trusted data sources?
+4. Is `Deny` enforced on the server before reading/returning data or writing changes?
+5. Do listings, search, serializers, caches, and file download URLs share the same public boundary?
+6. Do unit and integration tests prove private resources are **neither leaked nor modified**?
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercise
 
-Một hệ thống cho phép khách chưa đăng nhập xem phần giới thiệu khóa học và tải tài liệu mẫu; người học đã đăng nhập có thể xem bài tập cá nhân; giảng viên có thể chấm điểm trong tenant của mình.
+A system allows unauthenticated visitors to view course overviews and download sample materials; logged-in learners can view personal assignments; instructors can grade submissions within their tenant.
 
-Hãy thiết kế:
+Design:
 
-1. Kiểu `Subject` tách `anonymous`, `authenticated` và nếu cần, credential dạng capability cho link chia sẻ.
-2. Danh mục action `course:read`, `material:download_sample`, `assignment:read`, `submission:grade` cùng chính sách phân quyền cho từng loại.
-3. Ma trận kiểm thử tối thiểu gồm khách xem bài giới thiệu, khách đoán ID bài tập riêng tư, khách gửi token hỏng, người học cố chấm bài, giảng viên thử chấm bài của tenant khác.
-4. Điểm thực thi cho cả giao diện web, API tải tệp, endpoint xuất hàng loạt và tác vụ nền, kèm cách kiểm tra dữ liệu không bị trả về ngoài phạm vi.
+1. A `Subject` type separating `anonymous`, `authenticated`, and if needed, a capability credential for share links.
+2. An action catalog (`course:read`, `material:download_sample`, `assignment:read`, `submission:grade`) with authorization policies for each.
+3. A minimal test matrix covering a guest viewing a course overview, a guest guessing private assignment IDs, a guest sending an invalid token, a learner trying to grade submissions, and an instructor attempting to grade submissions in another tenant.
+4. Enforcement points for the web UI, file download API, bulk export endpoint, and background tasks, along with how to verify out-of-scope data is never returned.
 
-**Tự kiểm tra:** nếu đổi ID hoặc bỏ header Authorization có thể giúp người truy cập xem tài liệu mà chính sách không cho phép, hệ thống đang có vấn đề ở quyết định cấp quyền, điểm thực thi, hoặc cả hai.
+**Self-check:** if changing an ID or stripping the Authorization header lets a caller view a document disallowed by policy, the system has a flaw in its authorization decision, enforcement point, or both.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Anonymous subject là chủ thể chưa có danh tính được xác thực, nhưng vẫn là đầu vào hợp lệ của hệ thống authorization.** Quyền truy cập công khai phải được khai báo tường minh theo **subject, action, resource và context**, trong đó trạng thái xuất bản, mức hiển thị và ranh giới tenant quyết định tài nguyên có thật sự mở cho khách hay không. RBAC, ABAC, quyền cấp đối tượng, quản lý chính sách, kiểm toán và kiểm thử vẫn cần áp dụng phù hợp. Mấu chốt là mọi đường truy cập qua server phải thực thi quyết định quyền, ngay cả khi người gửi chưa đăng nhập.
+**An anonymous subject is a subject without an authenticated identity, yet it remains a valid input to the authorization system.** Public access must be declared explicitly by **subject, action, resource, and context**, where publication status, visibility level, and tenant boundaries determine whether a resource is genuinely open to guests. RBAC, ABAC, object-level permissions, policy management, auditing, and testing still apply as appropriate. The core rule is that every server-side access path must enforce authorization decisions, even when the caller is not logged in.

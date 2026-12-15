@@ -1,253 +1,253 @@
-# Vault access policy
+# Vault Access Policy
 
-**Vault access policy** là tập quy tắc xác định một danh tính được thực hiện thao tác nào trên đối tượng nào trong vault, dưới những điều kiện nào. Trong Privileged Access Management (PAM), policy bảo vệ credential của tài khoản quản trị, tài khoản dịch vụ và hạ tầng nhạy cảm, đồng thời kiểm soát các khả năng cấp phát, sử dụng, thay đổi và quản lý credential đó.
+A **vault access policy** is the set of rules defining which operations an identity may perform on which objects in the vault, under which conditions. In Privileged Access Management (PAM), policies protect credentials for administrative accounts, service accounts, and sensitive infrastructure, while controlling the capabilities to issue, use, modify, and manage those credentials.
 
-Bài học thuộc chương **Vault**, kết hợp kiểm kê quyền, least privilege, truy cập đúng lúc (JIT), giới hạn thao tác, luân chuyển credential, giám sát phiên và lưu bằng chứng phục vụ kiểm toán, ứng phó sự cố. Trọng tâm là thiết kế quyền có thể giải thích và kiểm chứng, phù hợp với cả người quản trị lẫn workload.
+This lesson belongs to the **Vault** chapter and combines entitlement inventory, least privilege, just-in-time (JIT) access, operation restriction, credential rotation, session monitoring, and evidence retention for auditing and incident response. The focus is on designing explainable, verifiable permissions suited to both human administrators and workloads.
 
-Một policy chỉ cho phép đọc một secret vẫn có thể dẫn tới quyền quản trị rất lớn nếu secret đó đăng nhập được bằng tài khoản toàn quyền. Vì vậy, thiết kế phải xét cả quyền ở vault và đặc quyền thực tế mà credential mở ra tại hệ thống đích.
+A policy allowing only reading a single secret can still lead to massive administrative privileges if that secret logs in as an all-powerful account. Therefore, design must account for both vault permissions and the effective privileges the credential unlocks on target systems.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt xác thực, phân quyền ở vault và phân quyền tại tài nguyên đích.
-- Mô hình hóa policy theo chủ thể, tài nguyên, thao tác và điều kiện.
-- Tách quyền đọc, dùng, cấp phát, luân chuyển và quản trị policy.
-- Nhận diện quyền hiệu lực, quyền gián tiếp và giới hạn của việc thu hồi.
-- Xây dựng ví dụ chính sách cùng các tình huống kiểm chứng và bằng chứng cần lưu.
+- Distinguish authentication, vault authorization, and authorization on target resources.
+- Model policies by subject, resource, operation, and conditions.
+- Separate permissions to read, use, issue, rotate, and administer policies.
+- Identify effective permissions, indirect privileges, and limits of revocation.
+- Build example policies along with verification scenarios and required evidence.
 
-## 1. Policy nằm ở đâu trong luồng truy cập?
+## 1. Where Does Policy Sit in the Access Flow?
 
-Một luồng truy cập credential có thể được mô tả như sau:
+A credential access flow can be described as follows:
 
 ```text
-Danh tính → Xác thực → Ngữ cảnh yêu cầu → Đánh giá policy
-                                            ↓
-                                   Cho phép hoặc từ chối
-                                            ↓
-                              Đọc, dùng hoặc cấp credential
-                                            ↓
-                               Xác thực và phân quyền ở đích
+Identity → Authentication → Request Context → Policy Evaluation
+                                                 ↓
+                                          Allow or Deny
+                                                 ↓
+                                   Read, Use, or Issue Credential
+                                                 ↓
+                               Authentication and Authorization on Target
 ```
 
-Ba quyết định cần phân biệt:
+Three decisions to keep distinct:
 
-| Quyết định | Câu hỏi cần trả lời | Ví dụ |
+| Decision | Question to Answer | Example |
 |---|---|---|
-| Xác thực | Ai hoặc workload nào đang gửi yêu cầu? | Người dùng qua IdP; workload có bằng chứng danh tính hợp lệ |
-| Phân quyền vault | Danh tính đó được làm gì với đối tượng vault? | Chỉ cấp credential của một ứng dụng production |
-| Phân quyền ở đích | Credential hoặc danh tính được cấp thực sự làm được gì? | Chỉ đọc một tập dữ liệu, không quản trị toàn cơ sở dữ liệu |
+| Authentication | Who or which workload is sending the request? | Human via IdP; workload with valid identity proof |
+| Vault authorization | What is that identity permitted to do with vault objects? | Only obtain credentials for one production application |
+| Target authorization | What can the issued credential or identity actually do? | Read only one dataset, not administer the entire database |
 
-MFA giúp tăng độ tin cậy khi xác thực người dùng nhưng không tự thu hẹp phạm vi secret mà người đó được đọc. Ngược lại, policy vault rất hẹp cũng không sửa được tài khoản đích đang có quá nhiều quyền.
+MFA increases assurance during user authentication, but it does not narrow the scope of secrets that user can read. Conversely, a very narrow vault policy cannot fix an overly privileged target account.
 
-Session proxy có thể giúp sử dụng credential mà người dùng không cần nhận giá trị trực tiếp, nếu giải pháp hỗ trợ. Khả năng đó vẫn cần policy cho việc mở phiên, quyền ở đích và cơ chế ghi nhận hoạt động; không phải cứ đặt secret trong vault là mọi phiên dùng secret đều được giám sát.
+A session proxy can enable using credentials without users receiving values directly, if supported by the solution. That capability still requires policies for session initiation, target-side permissions, and activity logging; simply storing a secret in a vault does not mean every session using that secret is monitored.
 
-## 2. Bốn thành phần của một quy tắc truy cập
+## 2. Four Components of an Access Rule
 
-Một mô hình tư duy hữu ích là:
+A useful mental model is:
 
 ```text
-Chủ thể + Tài nguyên + Thao tác + Điều kiện → Quyết định
+Subject + Resource + Operation + Conditions → Decision
 ```
 
-### 2.1 Chủ thể: danh tính nào được xét?
+### 2.1 Subject: Which Identity Is Evaluated?
 
-Chủ thể có thể là người dùng, nhóm, workload, session broker hoặc worker luân chuyển. Cần dùng danh tính đã được xác thực và ánh xạ đáng tin cậy, thay vì một tên người dùng do client tự gửi.
+A subject may be a user, group, workload, session broker, or rotation worker. Use an authenticated, reliably mapped identity rather than a username self-supplied by the client.
 
-Những thuộc tính thường được xem xét gồm định danh ổn định, nhóm, loại danh tính, môi trường workload và nguồn xác thực. Một claim hoặc nhãn chỉ có giá trị cho phân quyền khi hệ thống biết ai có thể phát hành hoặc thay đổi nó.
+Attributes commonly evaluated include stable identifier, groups, identity type, workload environment, and authentication source. A claim or label is valid for authorization only when the system knows who can issue or modify it.
 
-Ví dụ, policy cho phép mọi workload có nhãn `environment=production` là nguy hiểm nếu chính workload có thể tự đặt nhãn đó. Nguồn thuộc tính và quyền sửa thuộc tính phải nằm trong mô hình tin cậy.
+For example, a policy allowing any workload labeled `environment=production` is dangerous if the workload itself can set that label. Attribute provenance and attribute-modification rights must lie inside the trust model.
 
-### 2.2 Tài nguyên: đối tượng nào được bảo vệ?
+### 2.2 Resource: Which Object Is Protected?
 
-Tài nguyên có thể là một secret, phiên bản, metadata, role cấp credential động, folder, namespace, cấu hình xác thực hoặc bản policy.
+A resource may be a secret, version, metadata, dynamic credential role, folder, namespace, authentication config, or policy document.
 
-Một tham chiếu cần đủ ngữ cảnh để tránh nhầm môi trường:
+A reference needs sufficient context to avoid environment confusion:
 
 ```text
 Vault: primary-pam
 Namespace: prod-payments
-Đối tượng: databases/orders/application-runtime
+Object: databases/orders/application-runtime
 ```
 
-Tên trên chỉ minh họa cấu trúc, không phải cú pháp bắt buộc. Nếu sản phẩm có ID ổn định, cần hiểu cách ID và đường dẫn được dùng khi đổi tên hoặc di chuyển đối tượng.
+These names illustrate structure only, not mandatory syntax. If the product provides stable IDs, understand how IDs and paths behave when objects are renamed or moved.
 
-### 2.3 Thao tác: quyền gì được cấp?
+### 2.3 Operation: What Permission Is Granted?
 
-Không nên gộp tất cả thành một quyền “access”. Đọc metadata, lấy giá trị secret, cấp credential động, sử dụng qua broker và thay policy có hậu quả khác nhau.
+Do not collapse everything into a single "access" permission. Reading metadata, retrieving secret values, issuing dynamic credentials, using via a broker, and modifying policies carry different consequences.
 
-### 2.4 Điều kiện: quyền có hiệu lực khi nào?
+### 2.4 Conditions: When Is Permission Valid?
 
-Điều kiện có thể liên quan đến thời gian, phê duyệt, MFA, tài nguyên đích hoặc ngữ cảnh workload. Chỉ sử dụng điều kiện mà hệ thống có thể thu thập, kiểm chứng và thực thi.
+Conditions may involve time, approval, MFA, target resource, or workload context. Only rely on conditions the system can collect, verify, and enforce.
 
-Địa chỉ nguồn hoặc vùng mạng có thể hỗ trợ hạn chế nhưng không thay thế danh tính. Nhiều chủ thể có thể dùng chung một địa chỉ NAT; địa chỉ không chứng minh yêu cầu đến từ đúng ứng dụng.
+Source address or network zone can help restrict access, but cannot replace identity. Multiple subjects may share a single NAT address; an IP address does not prove a request came from the right application.
 
-## 3. Tách các nhóm thao tác có rủi ro khác nhau
+## 3. Separating Operation Groups with Different Risks
 
-| Nhóm thao tác | Ý nghĩa | Điểm cần kiểm soát |
+| Operation Group | Meaning | Points to Control |
 |---|---|---|
-| Liệt kê, tìm kiếm, đọc metadata | Khám phá đối tượng và thông tin mô tả | Có thể làm lộ tên tài khoản, endpoint và cấu trúc hạ tầng |
-| Đọc giá trị hiện tại | Nhận credential hoặc secret | Giá trị có thể bị sao chép và sử dụng ngoài vault |
-| Đọc phiên bản cũ | Lấy dữ liệu trong lịch sử | Credential cũ hoặc thông tin nhạy cảm có thể vẫn có giá trị |
-| Dùng qua broker | Cho phép một dịch vụ dùng credential thay người yêu cầu | Chỉ có ý nghĩa tách khỏi đọc nếu mọi đường lấy giá trị đều được kiểm soát |
-| Cấp credential động | Tạo danh tính, token hoặc credential theo role | Role cấp phát phải giới hạn quyền, tài nguyên và vòng đời |
-| Tạo hoặc cập nhật đối tượng | Thêm hoặc đổi dữ liệu, metadata | Có thể thay tham chiếu tài nguyên hoặc đánh lừa bên sử dụng nếu không giới hạn |
-| Luân chuyển | Thay credential tại đích và cập nhật trạng thái quản lý | Cần quyền đúng trên cả vault, workflow và tài nguyên đích |
-| Xóa, khôi phục, hủy phiên bản | Tác động tới dữ liệu và khả năng phục hồi | Có thể gây mất khả năng truy cập hoặc làm credential cũ xuất hiện lại |
-| Quản lý policy và danh tính | Thay đổi người được truy cập | Có thể dẫn tới tự cấp quyền và truy cập secret gián tiếp |
-| Export, backup, restore | Đưa dữ liệu ra hoặc khôi phục dữ liệu | Phải xét phạm vi toàn bộ dữ liệu và vật liệu giải mã liên quan |
+| List, search, read metadata | Discover objects and descriptive info | Can expose account names, endpoints, and infrastructure structure |
+| Read current value | Retrieve credential or secret | Value can be copied and used outside the vault |
+| Read old versions | Retrieve historical data | Old credentials or sensitive info may still hold value |
+| Use via broker | Let a service use a credential on the requester's behalf | Meaningful separation from reads only if all value-retrieval paths are controlled |
+| Issue dynamic credential | Create an identity, token, or credential from a role | Issuance role must bound privileges, resources, and lifetime |
+| Create or update object | Add or change data, metadata | Can alter resource references or mislead consumers if unrestricted |
+| Rotate | Change credential on target and update management state | Requires proper permissions across vault, workflow, and target resource |
+| Delete, restore, destroy versions | Impact data and recoverability | Can cause loss of access or resurrect old credentials |
+| Manage policies and identities | Change who has access | Can lead to self-granting rights and indirect secret access |
+| Export, backup, restore | Take data out or restore data | Must evaluate scope across all data and related decryption material |
 
-Tên quyền và cách tách thao tác phụ thuộc sản phẩm. Bảng này là mô hình phân tích; không thể đưa nguyên các tên nhóm vào một engine bất kỳ rồi coi là policy đã được thực thi.
+Permission names and operation granularity depend on the product. This table is an analytical model; you cannot drop these group names straight into an arbitrary engine and treat a policy as enforced.
 
-Một workload biết chính xác secret cần lấy thường không cần quyền tìm kiếm toàn bộ namespace. Tuy nhiên, nếu giao diện hoặc API yêu cầu thêm thao tác metadata, cần xác định đúng thao tác đó thay vì mở rộng thành quyền đọc toàn cây.
+A workload that knows the exact secret it needs usually does not need permission to search the entire namespace. However, if the UI or API requires an extra metadata operation, grant that exact operation rather than expanding to whole-tree read permissions.
 
-## 4. Least privilege và quyền hiệu lực
+## 4. Least Privilege and Effective Permissions
 
-### 4.1 Bắt đầu từ công việc cần hoàn thành
+### 4.1 Start from the Job to Be Done
 
-Với mỗi chủ thể, xác định công việc, đối tượng, thao tác, thời hạn và bên chịu trách nhiệm. Ví dụ:
+For each subject, define the job, object, operation, duration, and accountable party. For example:
 
 ```text
-Chủ thể: workload xử lý đơn hàng production
-Công việc: kết nối cơ sở dữ liệu đơn hàng
-Đối tượng: role cấp credential runtime của chính ứng dụng
-Thao tác: nhận credential theo role đã định nghĩa
-Thời hạn: theo vòng đời được nền tảng và ứng dụng hỗ trợ
-Không cần: quản lý policy, liệt kê các secret khác, chọn role quản trị
+Subject: production order-processing workload
+Job: connect to the orders database
+Object: the application's own runtime credential role
+Operation: obtain credential per the defined role
+Duration: bounded per platform- and application-supported lifecycle
+Not needed: policy management, listing other secrets, selecting admin roles
 ```
 
-“Không cần” ở đây là yêu cầu thiết kế để chuyển thành policy và kiểm chứng; nó không tự tạo một quy tắc từ chối trong sản phẩm.
+"Not needed" here is a design requirement to translate into policy and verify; it does not automatically create a deny rule in a product.
 
-### 4.2 Xét mọi nguồn cấp quyền
+### 4.2 Account for Every Permission Source
 
-Một danh tính có thể nhận quyền qua nhiều nhóm, role, policy trực tiếp, kế thừa folder, namespace cha hoặc quyền quản trị toàn hệ thống. Quyền hiệu lực phải được đánh giá trên tổng thể các nguồn đó.
+An identity may receive permissions through multiple groups, roles, direct policies, folder inheritance, parent namespaces, or system-wide admin privileges. Effective permissions must be evaluated across the union of all those sources.
 
-Cần xác minh mô hình kết hợp của engine:
+Verify the engine's combination model:
 
-- Các quyền cho phép được cộng dồn hay bị giới hạn bởi một lớp khác?
-- Quy tắc từ chối rõ ràng được xử lý thế nào, nếu sản phẩm hỗ trợ?
-- Quyền ở cha có được kế thừa xuống con không?
-- Có quyền đặc biệt nào bỏ qua một phần đánh giá thông thường không?
-- Nếu thiếu ngữ cảnh hoặc không đọc được policy, yêu cầu được xử lý ra sao?
+- Are allow permissions additive or bounded by another layer?
+- How are explicit deny rules evaluated, if supported by the product?
+- Are parent permissions inherited down to children?
+- Do any special privileges bypass parts of regular evaluation?
+- If context is missing or policies fail to load, how are requests handled?
 
-Không mặc định “deny luôn thắng” hoặc “policy cụ thể nhất luôn thắng” cho mọi giải pháp. Mục tiêu là mặc định từ chối khi không có căn cứ cho phép, sau đó diễn đạt mục tiêu đó bằng cơ chế thật của hệ thống.
+Do not assume "deny always wins" or "most specific policy always wins" across all solutions. The goal is default-deny when no valid basis to allow exists, then expressing that goal using the system's real mechanics.
 
-### 4.3 Wildcard và quyền cho tài nguyên tương lai
+### 4.3 Wildcards and Rights to Future Resources
 
-Một policy cho phép toàn bộ cây có thể bao phủ cả secret được tạo sau này. Rủi ro không chỉ là những gì đang có trong folder hôm nay.
+A policy allowing an entire tree can cover secrets created in the future. Risk is not limited to what happens to sit in the folder today.
 
-Cần biết mẫu khớp dựa trên đoạn đường dẫn, tiền tố hay quy tắc khác. Quyền cho `payments` không nên vô tình bao phủ `payments-archive` do cách so khớp quá đơn giản. Các đường dữ liệu, metadata, phiên bản và thao tác quản trị cũng có thể dùng phạm vi API khác nhau.
+Understand whether matching is based on path segments, prefixes, or other rules. Permissions for `payments` must not accidentally cover `payments-archive` due to overly simplistic matching. Data paths, metadata, versions, and admin operations may also use different API scopes.
 
-Với ABAC, kiểm tra người được sửa nhãn hoặc chủ sở hữu tài nguyên. Nếu họ có thể tự thay thuộc tính để đối tượng khớp một policy rộng, việc dùng nhãn không còn tạo được ranh giới như dự định.
+With ABAC, inspect who can edit labels or resource owners. If they can alter attributes so an object matches a broad policy, labels no longer provide the intended boundary.
 
-## 5. Quyền gián tiếp và phân tách nhiệm vụ
+## 5. Indirect Privileges and Separation of Duties
 
-Người không có quyền đọc secret trực tiếp vẫn có thể tiếp cận secret hoặc đặc quyền qua các khả năng khác:
+Someone without direct secret-read rights may still reach secrets or privileges through other capabilities:
 
-- Tự sửa policy hoặc membership để cấp thêm quyền.
-- Tạo token, role hoặc phương thức xác thực có quyền cao hơn.
-- Thay cấu hình broker, plugin hoặc connector để xử lý dữ liệu ngoài thiết kế.
-- Sửa metadata đích khiến một dịch vụ gửi credential tới tài nguyên không đúng.
-- Export hoặc restore dữ liệu bằng quyền quản trị nền tảng.
-- Lấy khóa hoặc can thiệp thành phần có quyền giải mã dữ liệu.
-- Tắt audit để giảm khả năng bị phát hiện.
+- Modifying policies or memberships themselves to grant additional permissions.
+- Creating tokens, roles, or authentication methods with higher privileges.
+- Altering broker, plugin, or connector configurations to process data outside design.
+- Modifying target metadata so a service sends credentials to the wrong resource.
+- Exporting or restoring data via platform administration privileges.
+- Obtaining keys or interfering with components authorized to decrypt data.
+- Disabling audit to reduce detectability.
 
-Ví dụ, nếu một worker luân chuyển tin hoàn toàn vào trường endpoint do người dùng sửa được, nó có thể kết nối sai đích khi sử dụng credential nhạy cảm. Vì vậy, quyền sửa metadata tài nguyên, danh tính máy đích và cơ chế xác minh đích cũng cần được bảo vệ.
+For example, if a rotation worker blindly trusts a user-editable endpoint field, it could connect to the wrong target while using sensitive credentials. Therefore, rights to edit resource metadata, target host identities, and target-verification mechanisms also require protection.
 
-### Phân chia trách nhiệm tham chiếu
+### Reference Separation of Responsibilities
 
-| Vai trò | Trách nhiệm | Điểm phân tách cần kiểm chứng |
+| Role | Responsibility | Separation Points to Verify |
 |---|---|---|
-| Chủ tài nguyên | Xác định nhu cầu và người sử dụng hợp lệ | Không tự biến yêu cầu nghiệp vụ thành quyền quản trị toàn vault |
-| Người thiết kế policy | Soạn quy tắc và phạm vi | Thay đổi quyền nhạy cảm có quy trình kiểm soát |
-| Người phê duyệt hoặc xuất bản | Kiểm tra và đưa policy vào hiệu lực | Tránh một người tự yêu cầu, tự mở quyền và tự xóa dấu vết |
-| Người vận hành phiên | Thực hiện công việc được duyệt | Không mặc nhiên đọc credential hoặc sửa policy |
-| Worker luân chuyển | Thay credential theo workflow | Không quản lý mọi đối tượng hoặc mọi danh tính |
-| Người kiểm toán | Đọc bằng chứng theo trách nhiệm | Không cần đọc giá trị secret chỉ để xác nhận truy cập đã xảy ra |
+| Resource owner | Define needs and legitimate users | Cannot turn business requests into vault-wide admin rights |
+| Policy designer | Author rules and scopes | Sensitive permission changes follow controlled review |
+| Approver or publisher | Review and put policies into effect | Prevent one person from requesting, enabling, and erasing traces |
+| Session operator | Perform approved tasks | Not inherently allowed to read credentials or edit policies |
+| Rotation worker | Rotate credentials per workflow | Does not manage every object or every identity |
+| Auditor | Read evidence per responsibility | Does not need to read secret values just to confirm access occurred |
 
-Phân tách bằng tên role chưa đủ. Nếu một vai trò vẫn có thể tự nâng quyền qua cơ chế khác, cần coi đó là quyền quản trị có ảnh hưởng lớn. Quyền nền tảng hoặc quyền khẩn cấp còn tồn tại phải được ghi nhận, bảo vệ và audit rõ ràng.
+Separating by role name alone is insufficient. If a role can still self-elevate through another mechanism, treat it as a high-impact administrative privilege. Any remaining platform or emergency privileges must be documented, protected, and clearly audited.
 
-## 6. Policy cho người dùng, broker và workload
+## 6. Policies for Humans, Brokers, and Workloads
 
-### 6.1 Người quản trị
+### 6.1 Administrators
 
-Người dùng nên được nhận diện bằng danh tính cá nhân, ánh xạ qua nhóm hoặc vai trò phù hợp. Các yêu cầu rủi ro cao có thể cần MFA, lý do, mã thay đổi và phê duyệt trước khi được cấp quyền có thời hạn.
+Humans should be identified by individual identities, mapped via appropriate groups or roles. High-risk requests may require MFA, justification, change ticket IDs, and approval before receiving time-bound access.
 
-Nếu công việc có thể đi qua session broker, ưu tiên cấp khả năng sử dụng cho đúng tài khoản đích thay vì luôn cho xem mật khẩu. Tuy nhiên, với quyền quản trị rất cao ở đích, người dùng có thể tiếp cận dữ liệu hoặc thành phần khác trong phiên; không nên hứa rằng broker loại bỏ mọi khả năng lộ credential.
+If work can go through a session broker, prefer granting usage of the right target account rather than always revealing the password. However, with very high target privileges, a user can still access other data or components within the session; never promise a broker eliminates all credential exposure possibilities.
 
-### 6.2 Session broker hoặc proxy
+### 6.2 Session Brokers or Proxies
 
-Danh tính dịch vụ của broker chỉ cần truy cập tập credential mà nó phục vụ. Yêu cầu lấy hoặc dùng credential cần được ràng buộc với người dùng, tài nguyên, quyền đã duyệt và mã phiên.
+A broker's service identity only needs access to the set of credentials it serves. Requests to fetch or use credentials must be bound to the user, resource, approved grant, and session ID.
 
-Policy phải hạn chế việc người dùng gửi tùy ý một tham chiếu secret khác vào broker. Một dịch vụ có quyền đọc rộng nhưng tin mọi tham số từ client có thể trở thành đường truy cập thay mặt người không có quyền.
+Policies must restrict users from passing an arbitrary different secret reference into the broker. A service holding broad read rights that trusts any parameter from clients can become an access proxy for unauthorized parties.
 
-### 6.3 Workload
+### 6.3 Workloads
 
-Workload cần danh tính máy có thể xác minh, tách theo dịch vụ và môi trường. Không dùng một token vault toàn quyền cho mọi ứng dụng chỉ vì các ứng dụng cùng chạy trong một cụm.
+Workloads require verifiable machine identities, separated by service and environment. Never share a single all-powerful vault token across all applications simply because they run in the same cluster.
 
-Khi dùng federation hoặc bằng chứng danh tính từ nền tảng, ràng buộc nguồn phát hành, subject, đối tượng nhận và các điều kiện mà cơ chế thực tế hỗ trợ. Xác định ai có thể thay đổi cấu hình hoặc mã chạy của workload, vì người đó có thể sử dụng khả năng của danh tính workload.
+When using federation or platform identity attestation, bind issuer, subject, audience, and conditions supported by the actual mechanism. Identify who can change workload configuration or executable code, because that person can exercise the workload identity's capabilities.
 
-Credential khởi tạo để truy cập vault cũng có vòng đời riêng. Nếu phải dùng token hoặc secret cố định, cần bảo vệ, giới hạn quyền và xử lý luân chuyển; không đưa nó vào source code hoặc ảnh máy để đơn giản hóa triển khai.
+Bootstrap credentials used to authenticate to the vault also have their own lifecycle. If a static token or secret must be used, protect it, scope its permissions, and handle rotation; never embed it in source code or machine images for deployment convenience.
 
-### 6.4 Worker luân chuyển
+### 6.4 Rotation Workers
 
-Worker cần quyền thực hiện quy trình đã định nghĩa trên những tài khoản cụ thể. Quyền sửa giá trị secret trong vault không tự cho phép worker thay mật khẩu ở đích; ngược lại, worker có thể thay ở đích nhưng thất bại khi ghi trạng thái mới về vault.
+Workers need permission to execute defined workflows on specific accounts. Permission to update a secret value in the vault does not grant the worker permission to change the password on the target; conversely, a worker may succeed on the target yet fail to record the new state in the vault.
 
-Cần bảo vệ danh tính worker, giới hạn tài khoản được quản lý và theo dõi công việc chưa chắc chắn kết quả. Không cấp quyền sửa toàn bộ policy hoặc truy cập mọi namespace chỉ để tránh cấu hình phạm vi.
+Protect worker identities, restrict managed accounts, and track indeterminate jobs. Never grant permissions to edit all policies or access all namespaces merely to avoid scoping configuration.
 
-## 7. JIT, thời hạn và thu hồi
+## 7. JIT, Durations, and Revocation
 
-### 7.1 Các thời hạn khác nhau
+### 7.1 Different Lifetimes
 
-| Thời hạn | Điều được giới hạn |
+| Lifetime | What Is Bounded |
 |---|---|
-| Thời hạn yêu cầu hoặc phê duyệt | Khi nào người dùng được phép thực hiện công việc |
-| Thời hạn token truy cập vault | Khi nào token có thể gửi yêu cầu được chấp nhận |
-| Thời hạn grant hoặc membership | Khi nào một danh tính được cấp khả năng truy cập |
-| TTL hoặc lease credential được cấp | Vòng đời credential hoặc quyền ở hệ thống đích theo cơ chế thực tế |
-| Thời lượng phiên quản trị | Bao lâu một phiên đã thiết lập được tiếp tục |
+| Request or approval window | When the user is permitted to perform the work |
+| Vault access token TTL | When the token can submit accepted requests |
+| Grant or membership duration | When an identity holds the access capability |
+| Issued credential TTL or lease | Lifetime of the credential or privilege on the target system per real mechanism |
+| Administrative session duration | How long an established session may continue |
 
-Những thời hạn này cần phối hợp. Nếu yêu cầu hết hạn sau 30 phút nhưng người dùng có thể nhận credential mới với hiệu lực dài hơn ở phút cuối, quyền thực tế có thể vượt cửa sổ được duyệt.
+These lifetimes must be coordinated. If a request expires after 30 minutes, yet the user can fetch a new credential with a longer validity in the final minute, effective access can exceed the approved window.
 
-Gia hạn token hoặc lease cũng là một thao tác cần chính sách. Không tự cho gia hạn vô hạn chỉ vì danh tính đã được xác thực trước đó.
+Renewing a token or lease is also an operation requiring policy. Never permit indefinite renewal solely because the identity authenticated earlier.
 
-### 7.2 Thu hồi ở vault chưa hoàn tất mọi lớp
+### 7.2 Revocation at the Vault Does Not Complete Every Layer
 
-Cần phân biệt:
+Distinguish:
 
-1. Ngăn yêu cầu mới tới vault.
-2. Ngăn việc cấp hoặc gia hạn credential mới.
-3. Vô hiệu credential đã phát ra tại đích.
-4. Chấm dứt phiên hoặc xử lý tác vụ đã bắt đầu.
+1. Blocking new requests to the vault.
+2. Blocking issuance or renewal of new credentials.
+3. Invalidating already-issued credentials on the target.
+4. Terminating active sessions or handling in-flight tasks.
 
-Thu hồi token vault không khiến một mật khẩu đã sao chép tự mất hiệu lực. Với credential động, việc thu hồi lease chỉ làm credential mất hiệu lực ở đích nếu cơ chế tích hợp thực hiện thành công; cần kiểm tra kết quả.
+Revoking a vault token does not invalidate a copied password. For dynamic credentials, revoking a lease only invalidates the credential on the target if the integration mechanism succeeds; verify the outcome.
 
-Thay mật khẩu hoặc làm credential hết hạn cũng không mặc nhiên đóng mọi kết nối đã xác thực. Những tiến trình, phiên cơ sở dữ liệu hoặc tác vụ nền có thể cần hành động riêng theo khả năng của tài nguyên đích.
+Changing a password or expiring a credential also does not automatically close already-authenticated connections. Processes, database sessions, or background tasks may require dedicated actions per target-resource capabilities.
 
-### 7.3 Độ trễ danh tính và policy
+### 7.3 Identity and Policy Latency
 
-Xóa người khỏi nhóm ở nguồn danh tính có thể chưa có tác dụng ngay với token, phiên hoặc cache đang tồn tại. Cần hiểu hệ thống đánh giá membership lúc đăng nhập hay mỗi lần yêu cầu, cách cache được cập nhật và khả năng thu hồi khẩn cấp.
+Removing someone from a group at the identity source may not take effect immediately on existing tokens, sessions, or caches. Understand whether the system evaluates membership at login or on every request, how caches refresh, and emergency revocation options.
 
-Không gán một thời gian thu hồi bảo đảm chỉ từ cấu hình TTL trên một lớp. Phải kiểm chứng đường đi thực tế từ thay đổi quyền tới yêu cầu mới và phiên đang chạy.
+Never quote a guaranteed revocation time based solely on a single layer's TTL config. Verify the actual path from permission change to new requests and running sessions.
 
-## 8. Ví dụ policy cho dịch vụ thanh toán
+## 8. Policy Example for a Payments Service
 
-Giả sử có ba bên:
+Suppose there are three parties:
 
-- Workload `orders-runtime-prod` cần credential giới hạn cho cơ sở dữ liệu đơn hàng.
-- Nhóm `payments-operators` cần mở phiên bảo trì vào máy ứng dụng trong thời gian được duyệt.
-- Worker `payments-rotator` quản lý credential của một tài khoản đã định trước.
+- Workload `orders-runtime-prod` needs a scoped credential for the orders database.
+- Group `payments-operators` needs to open maintenance sessions to an application host during an approved window.
+- Worker `payments-rotator` manages credentials for a designated account.
 
-### 8.1 Ý định phân quyền
+### 8.1 Authorization Intent
 
-| Chủ thể | Tài nguyên | Khả năng được cấp |
+| Subject | Resource | Granted Capability |
 |---|---|---|
-| Workload runtime | Role cấp credential runtime của ứng dụng | Nhận credential theo profile đã giới hạn, không tự chọn profile quản trị |
-| Nhóm vận hành | Tài khoản bảo trì của máy ứng dụng | Dùng qua broker khi đủ điều kiện và còn thời hạn |
-| Worker luân chuyển | Đối tượng credential được quản lý | Thực hiện workflow thay credential và đối soát |
-| Nhóm kiểm toán | Audit liên quan đến phạm vi thanh toán | Đọc bằng chứng cần thiết, không tự đọc giá trị secret |
+| Runtime workload | Application's runtime credential role | Obtain credentials matching a constrained profile; cannot pick admin profiles |
+| Operations team | Application host maintenance account | Use via broker when conditions and window are valid |
+| Rotation worker | Managed credential object | Execute credential-change and reconciliation workflow |
+| Audit team | Audit records for payments scope | Read necessary evidence; cannot read secret values |
 
-### 8.2 Mô hình cấu hình minh họa
+### 8.2 Illustrative Configuration Model
 
-Đây là cách biểu diễn ý định, không phải ngôn ngữ policy của một sản phẩm vault:
+This expresses intent, not the policy language of a specific vault product:
 
 ```yaml
 access_policy_model:
@@ -280,134 +280,134 @@ access_policy_model:
         - read_audit_evidence
 ```
 
-Các trường và thao tác trên phải được dịch sang cơ chế thực tế. Sản phẩm có thể không hỗ trợ cùng cách gắn điều kiện hoặc tách quyền. Cần chỉ rõ thành phần nào kiểm tra phê duyệt, thành phần nào thực thi thời hạn và thành phần nào cấp hoặc thu hồi credential.
+These fields and operations must be translated into real mechanisms. A product may not support the same condition bindings or permission splits. Identify clearly which component checks approvals, which enforces duration, and which issues or revokes credentials.
 
-### 8.3 Giới hạn tại tài nguyên đích
+### 8.3 Limits on Target Resources
 
-Profile runtime chỉ nên cấp quyền ứng dụng cần trên cơ sở dữ liệu. Một profile cấp tài khoản quản trị toàn bộ cơ sở dữ liệu vẫn tạo rủi ro lớn dù workload không được đọc secret nào khác.
+The runtime profile should grant only the database privileges the application needs. A profile granting a full database admin account still poses major risk even if the workload cannot read any other secret.
 
-Tài khoản bảo trì cũng cần quyền tối thiểu và cơ chế giới hạn hành động khi phù hợp. JEA hoặc một endpoint quản trị giới hạn ở đích không tự xuất hiện từ thao tác `use_via_session_broker` trong ví dụ.
+Maintenance accounts also require minimal privileges and action-restriction mechanisms where appropriate. JEA or a constrained management endpoint on the target does not materialize automatically from `use_via_session_broker` in the example.
 
-Worker cần quyền ở đích để đổi credential, nhưng không nên có quyền quản trị những tài khoản ngoài tập được giao. Nếu kỹ thuật buộc dùng một danh tính nền có quyền rộng hơn, cần ghi nhận rủi ro và tăng bảo vệ cho đường sử dụng đó.
+The worker needs target privileges to rotate credentials, but should not administer accounts outside its assigned set. If technical constraints force using a broader underlying identity, document the risk and harden that usage path.
 
-## 9. Vòng đời của policy
+## 9. Policy Lifecycle
 
-### Bước 1: Thu thập nhu cầu và kiểm kê quyền hiện tại
+### Step 1: Gather Requirements and Inventory Current Rights
 
-Xác định chủ thể, công việc, tài nguyên, quyền hiệu lực đang tồn tại và bên chịu trách nhiệm. Ghi nhận cả credential được dùng ngoài vault hoặc ngoại lệ có thể làm vô hiệu kiểm soát dự kiến.
+Identify subjects, jobs, resources, existing effective permissions, and accountable owners. Also document credentials used outside the vault or exceptions that could undermine intended controls.
 
-### Bước 2: Soạn quy tắc hẹp nhất đáp ứng công việc
+### Step 2: Author the Narrowest Rule Meeting the Job
 
-Chọn thao tác và phạm vi cụ thể; xác định thời hạn, điều kiện và hành vi khi thiếu ngữ cảnh. Bảo vệ các thuộc tính mà policy tin cậy, bao gồm owner, nhãn và tham chiếu tài nguyên.
+Choose specific operations and scopes; define durations, conditions, and missing-context behavior. Protect attributes trusted by policy, including owners, labels, and resource references.
 
-### Bước 3: Xem xét tác động và quyền gián tiếp
+### Step 3: Review Impact and Indirect Privileges
 
-Kiểm tra wildcard, quyền kế thừa, khả năng tạo token, sửa policy, export và quản trị danh tính. Xác định policy sẽ bao phủ thêm đối tượng nào khi cây tài nguyên thay đổi.
+Check wildcards, inherited rights, token-minting abilities, policy edits, exports, and identity administration. Determine which additional objects the policy will cover as the resource tree grows.
 
-### Bước 4: Kiểm chứng trước khi áp dụng rộng
+### Step 4: Verify Before Broad Rollout
 
-Dùng các danh tính đại diện và đối tượng thử nghiệm để kiểm tra thao tác hợp lệ, thao tác phải từ chối và trường hợp thiếu hoặc sai điều kiện. Kiểm tra cả API và các đường chức năng liên quan, không chỉ giao diện chính.
+Use representative identities and test objects to verify permitted actions, actions that must be denied, and missing or invalid condition cases. Test APIs and related functional paths, not just the primary UI.
 
-### Bước 5: Xuất bản có kiểm soát
+### Step 5: Publish Under Change Control
 
-Gắn phiên bản, người thực hiện, lý do và tham chiếu phê duyệt theo quy trình. Áp dụng từng phạm vi phù hợp, theo dõi lỗi truy cập và khả năng duy trì công việc cần thiết.
+Attach version, actor, justification, and approval references per process. Roll out per appropriate scope, monitoring access errors and continuity of necessary operations.
 
-### Bước 6: Rà soát và thu hồi
+### Step 6: Review and Revoke
 
-Đối chiếu với chủ tài nguyên, thay đổi nhân sự, vòng đời workload và các sự kiện sử dụng. Quyền không dùng có thể là dư thừa hoặc dành cho tác vụ định kỳ; cần xác minh trước khi xử lý.
+Reconcile with resource owners, personnel changes, workload lifecycles, and usage events. Unused permissions may be redundant or meant for periodic jobs; verify before removing.
 
-Rollback policy cũng cần xem xét bảo mật. Khôi phục một phiên bản cũ có thể khôi phục quyền quá rộng hoặc quyền đã bị thu hồi vì sự cố; không nên tự động quay lại mọi cấu hình cũ chỉ để làm yêu cầu hết lỗi.
+Policy rollback also requires security review. Restoring an older version can reinstate overly broad permissions or rights revoked due to an incident; never automatically revert old configs simply to stop request errors.
 
-## 10. Kiểm chứng quyền cho phép và quyền phải từ chối
+## 10. Verifying Allowed and Denied Permissions
 
-Trong môi trường được phép thử nghiệm, nên lập ma trận gồm danh tính, ngữ cảnh, tài nguyên, thao tác và kết quả mong đợi. Các tình huống dưới đây là hướng dẫn thực hành, không phải kết quả kiểm thử của một hệ thống cụ thể.
+In an authorized test environment, construct a matrix of identity, context, resource, operation, and expected outcome. The scenarios below are practical guidelines, not test results from a specific system.
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Confirm |
 |---|---|
-| Workload nhận credential đúng profile | Thành công với quyền và thời hạn đúng thiết kế |
-| Workload chọn profile quản trị khác | Không thể mở rộng quyền bằng tham số yêu cầu |
-| Danh tính non-production dùng tài nguyên production | Bị từ chối theo cơ chế phân quyền |
-| Người vận hành thiếu phê duyệt hoặc MFA bắt buộc | Không được dùng credential hoặc mở phiên tương ứng |
-| Người dùng được dùng qua broker gọi chức năng đọc/export | Không lấy được giá trị qua đường ngoài thiết kế |
-| Đọc metadata, lịch sử hoặc phiên bản cũ | Quyền khớp phạm vi đã được quyết định riêng |
-| Tên tài nguyên gần giống hoặc chuyển namespace | Không vô tình khớp policy của tài nguyên được cấp |
-| Thêm đối tượng con mới | Quyền kế thừa và wildcard không mở rộng ngoài dự kiến |
-| Sửa nhãn hoặc metadata ảnh hưởng policy | Chỉ chủ thể được phép mới thay đổi được thuộc tính tin cậy |
-| Người bị xóa khỏi nhóm dùng token cũ | Hành vi thu hồi khớp với cơ chế và giới hạn đã công bố |
-| Token hoặc lease hết hạn | Yêu cầu mới, gia hạn và hoạt động tại đích được xử lý đúng từng lớp |
-| Worker yêu cầu luân chuyển tài khoản ngoài phạm vi | Bị từ chối và có sự kiện đủ để điều tra |
-| Quản trị viên policy tự cấp thêm quyền | Bị ngăn hoặc đi qua kiểm soát nhạy cảm được thiết kế và audit |
+| Workload obtains credential with valid profile | Succeeds with designed privileges and lifetime |
+| Workload selects a different admin profile | Cannot escalate privileges via request parameters |
+| Non-production identity accesses production resource | Denied by authorization mechanism |
+| Operator lacks required approval or MFA | Cannot use credential or open corresponding session |
+| Broker user invokes read/export functions | Cannot extract values via paths outside design |
+| Read metadata, history, or old versions | Rights match separately decided scope |
+| Similar resource name or switched namespace | Does not inadvertently match granted resource's policy |
+| Add a new child object | Inheritance and wildcards do not expand unexpectedly |
+| Edit labels or metadata affecting policy | Only authorized subjects can alter trusted attributes |
+| User removed from group uses an old token | Revocation behavior matches published mechanism and bounds |
+| Token or lease expires | New requests, renewals, and target activity handled properly at each layer |
+| Worker requests rotation of out-of-scope account | Denied with an event sufficient for investigation |
+| Policy admin self-grants extra rights | Blocked or routed through designed sensitive controls and audit |
 
-Kiểm tra phải từ chối cần xác minh không có tác động ở đích ngoài dự kiến. Một thông báo lỗi trên client chưa đủ nếu tác vụ nền đã tạo tài khoản hoặc thay quyền trước khi lỗi trả về.
+Deny checks must confirm no unintended side effect occurred on the target. A client error message is insufficient if a background job already created an account or changed privileges before returning the error.
 
-Các phép thử nên dùng dữ liệu giả và tác động nhỏ. Không cần phá hủy đối tượng thật để chứng minh rằng một quyền hủy dữ liệu đã được giới hạn.
+Tests should use dummy data and minimal impact. There is no need to destroy real objects to prove a destructive privilege is restricted.
 
-## 11. Audit và giám sát policy
+## 11. Auditing and Monitoring Policies
 
-### 11.1 Dữ liệu để giải thích một quyết định
+### 11.1 Data Needed to Explain a Decision
 
-Một sự kiện truy cập hữu ích có thể bao gồm:
+A useful access event may include:
 
-- Danh tính người dùng hoặc workload và nguồn xác thực.
-- Namespace, ID hoặc tham chiếu đối tượng, loại thao tác.
-- Thời điểm, mã yêu cầu và mã phiên hoặc lease nếu có.
-- Quyết định cho phép/từ chối, kết quả thực thi và lý do theo phạm vi được phép ghi.
-- Tham chiếu policy hoặc phiên bản policy khi hệ thống cung cấp.
-- Yêu cầu phê duyệt, phiên broker hoặc workflow luân chuyển liên quan.
+- User or workload identity and authentication source.
+- Namespace, object ID or reference, and operation type.
+- Timestamp, request ID, and session or lease ID if applicable.
+- Allow/deny decision, execution outcome, and reason within allowed logging scope.
+- Policy reference or policy version when provided by the system.
+- Related approval request, broker session, or rotation workflow.
 
-Không phải engine nào cũng trả về cùng mức giải thích. Cần biết bằng chứng có thể chứng minh phần nào, bổ sung đối chiếu ở lớp điều khiển hoặc tài nguyên đích khi cần.
+Not all engines return the same level of explanation. Know which parts evidence can prove, supplementing correlation at the control layer or target resources when needed.
 
-Không ghi giá trị secret, token, private key hoặc nội dung phản hồi nhạy cảm vào log. Metadata và đường dẫn cũng cần được bảo vệ theo mức nhạy cảm.
+Never log secret values, tokens, private keys, or sensitive response bodies. Metadata and paths must also be protected according to sensitivity.
 
-### 11.2 Những thay đổi cần chú ý
+### 11.2 Changes Requiring Attention
 
-Các cảnh báo hữu ích gồm mở rộng wildcard, thêm nhóm có quyền cao, tạo phương thức xác thực mới, tạo token rộng quyền, tăng thời hạn, sửa trust của workload, tắt audit và nhiều yêu cầu bị từ chối bất thường.
+Useful alerts include wildcard expansions, adding highly privileged groups, creating new auth methods, minting broad tokens, extending lifetimes, modifying workload trust, disabling audit, and unusual spikes in denied requests.
 
-Cần theo dõi cả các quyền đã cấp nhưng không còn chủ sở hữu, quyền JIT thu hồi quá hạn và công việc luân chuyển chưa hoàn tất. Một dashboard chỉ đếm số yêu cầu được cho phép không phản ánh mức độ đúng đắn của policy.
+Also track granted rights lacking an owner, overdue JIT revocations, and incomplete rotation jobs. A dashboard counting only allowed requests does not reflect policy correctness.
 
-### 11.3 Bảo vệ bằng chứng khỏi chủ thể bị giám sát
+### 11.3 Protecting Evidence from Monitored Subjects
 
-Phân quyền xem log, sửa cấu hình audit và xóa dữ liệu bằng chứng cần được xem xét riêng. Nếu cùng một chủ thể có thể tự mở quyền rồi xóa mọi sự kiện, khả năng quy trách nhiệm bị suy yếu.
+Permissions to view logs, alter audit configuration, and delete evidence must be reviewed separately. If the same subject can open access for themselves and delete all events, accountability is undermined.
 
-Sử dụng nơi lưu và cơ chế bảo vệ tính toàn vẹn phù hợp, đồng thời kiểm tra khả năng đọc lại bằng chứng. Backup và restore policy cũng phải được ghi nhận vì có thể đưa quyền cũ trở lại hiệu lực.
+Use appropriate storage and integrity-protection mechanisms, and verify evidence readability. Policy backups and restores must also be tracked because they can bring old permissions back into force.
 
-## 12. Xử lý sự cố và phụ thuộc không khả dụng
+## 12. Incident Handling and Unavailable Dependencies
 
-### 12.1 Khi nghi ngờ danh tính đã bị chiếm quyền
+### 12.1 When an Identity Is Suspected Compromised
 
-Một luồng ứng phó tham chiếu gồm:
+A reference response flow includes:
 
-1. Xác định danh tính, token, đối tượng và thời gian bị ảnh hưởng từ các sự kiện có sẵn.
-2. Ngăn cấp thêm quyền hoặc credential, thu hồi token và grant liên quan theo khả năng hệ thống.
-3. Xác định credential nào đã phát ra hoặc có thể đã bị đọc; luân chuyển hoặc thu hồi tại đích khi cần.
-4. Kiểm tra phiên, lease, tiến trình và tác vụ còn hoạt động, không chỉ yêu cầu mới ở vault.
-5. Bảo toàn bằng chứng và điều tra các thay đổi policy, danh tính, metadata hoặc cấu hình audit.
-6. Khôi phục bằng danh tính và quyền đã được xác minh, rồi kiểm chứng lại phạm vi truy cập.
+1. Identify affected identities, tokens, objects, and timeframe from available events.
+2. Block further grants or credentials; revoke related tokens and grants per system capabilities.
+3. Determine which credentials were issued or potentially read; rotate or revoke on targets as needed.
+4. Inspect active sessions, leases, processes, and jobs, not merely new requests at the vault.
+5. Preserve evidence and investigate changes to policies, identities, metadata, or audit configuration.
+6. Recover using verified identities and permissions, then re-verify access scope.
 
-Phạm vi phản ứng phụ thuộc khả năng thật và bằng chứng. Không nên coi việc vô hiệu tài khoản ở IdP là đủ nếu token vault, credential đích hoặc phiên vẫn còn sử dụng được.
+Response scope depends on real capabilities and evidence. Disabling an account in the IdP is insufficient if vault tokens, target credentials, or sessions remain usable.
 
-### 12.2 Khi IdP, policy engine hoặc vault lỗi
+### 12.2 When IdP, Policy Engine, or Vault Fails
 
-Nếu không có căn cứ hợp lệ để cho phép một yêu cầu mới, không tự bỏ điều kiện bắt buộc để duy trì phản hồi. Phải định nghĩa riêng hành vi cho yêu cầu mới, phiên đã mở, credential đang có hiệu lực và công việc thu hồi.
+Without a valid basis to allow a new request, never drop mandatory conditions just to keep responses flowing. Define separate behavior for new requests, already-open sessions, currently valid credentials, and revocation jobs.
 
-Nếu hệ thống cho phép dùng quyết định hoặc credential đã cache, cần giới hạn phạm vi và thời gian, bảo vệ dữ liệu, nêu rõ độ trễ thu hồi có thể xảy ra và điều kiện dừng. Không tự gia hạn quyền khi không còn liên lạc được với nơi có thẩm quyền.
+If the system permits using cached decisions or credentials, bound scope and duration, protect cached data, state potential revocation latency, and define stop conditions. Never auto-renew permissions when contact with the authoritative source is lost.
 
-### 12.3 Truy cập khẩn cấp
+### 12.3 Emergency Access
 
-Break-glass cần danh tính, mục đích, phạm vi, điều kiện kích hoạt và bằng chứng sử dụng rõ ràng. Nếu dùng để phục hồi vault, đường đó phải hoạt động trong những sự cố được thiết kế, tránh phụ thuộc vòng vào chính thành phần đang lỗi.
+Break-glass requires explicit identity, purpose, scope, activation conditions, and usage evidence. When used to recover the vault, that path must function during the designed failure scenarios, avoiding circular dependencies on the failing component itself.
 
-Sau sử dụng, đối soát hành động, thu hồi quyền và luân chuyển credential theo quy trình. Quyền khẩn cấp có ảnh hưởng lớn vẫn là một phần của kiểm kê quyền, không phải ngoại lệ vĩnh viễn ngoài giám sát.
+Post-use, reconcile actions, revoke privileges, and rotate credentials per procedure. High-impact emergency rights remain part of entitlement inventory, not permanent unmonitored exceptions.
 
-## 13. Điều kiện bàn giao và duy trì
+## 13. Handover and Maintenance Criteria
 
-Một bộ policy sẵn sàng vận hành khi có thể giải thích và kiểm chứng:
+A policy set is ready for operations when it can be explained and verified:
 
-- Mỗi grant phục vụ công việc nào, thuộc chủ sở hữu nào và có phạm vi ra sao.
-- Danh tính, thuộc tính và ngữ cảnh mà engine tin cậy được bảo vệ thế nào.
-- Những thao tác đọc, dùng, cấp phát, luân chuyển và quản trị đã được phân biệt đúng khả năng sản phẩm.
-- Quyền hiệu lực qua mọi nhóm, kế thừa và đường quản trị gián tiếp đã được đánh giá.
-- Thời hạn, gia hạn và thu hồi được xử lý ở vault, credential đích và phiên tương ứng.
-- Quyền hợp lệ và quyền phải từ chối đã có bằng chứng kiểm chứng phù hợp.
-- Audit, xử lý lỗi, rollback và break-glass có trách nhiệm vận hành rõ ràng.
+- Which job each grant serves, who owns it, and what its scope is.
+- How identities, attributes, and context trusted by the engine are protected.
+- That read, use, issuance, rotation, and admin operations are separated per product capabilities.
+- Effective permissions across all groups, inheritance, and indirect admin paths have been evaluated.
+- Lifetimes, renewals, and revocations are handled across vault, target credentials, and sessions.
+- Valid rights and denied rights have appropriate verification evidence.
+- Audit, failure handling, rollback, and break-glass have clear operational owners.
 
-Policy cần được rà soát khi tài nguyên, workload, nhóm người dùng hoặc mô hình trust thay đổi. Mục tiêu vận hành là duy trì khả năng cấp đúng quyền cho công việc, giới hạn hậu quả khi một danh tính bị xâm nhập và truy vết được việc sử dụng đặc quyền từ vault tới hệ thống đích.
+Policies must be reviewed whenever resources, workloads, user groups, or trust models change. The operational objective is preserving accurate least-privilege delivery, limiting blast radius upon identity compromise, and tracing privilege usage from the vault through to target systems.

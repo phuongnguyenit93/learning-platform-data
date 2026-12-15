@@ -1,94 +1,94 @@
-# Allowlist XPath selector: Giới hạn đường chọn nút XML để phòng chống XPath injection
+# Allowlist XPath Selector: Restricting XML Node Selection Paths to Prevent XPath Injection
 
-## 1. Bài toán: không để client tự viết XPath
+## 1. The problem: never let clients write XPath
 
-**XPath** là ngôn ngữ dùng để chọn nút và đánh giá biểu thức trên cây XML. Một biểu thức có thể đi theo phần tử, thuộc tính, vị trí, điều kiện lọc (*predicate*), hàm và các trục (*axis*). Ví dụ:
+**XPath** is a language for selecting nodes and evaluating expressions over an XML tree. An expression can traverse elements, attributes, positions, filter conditions (*predicates*), functions, and *axes*. For example:
 
 ```xpath
 /catalog/item[@id = 'P-100']/title/text()
 ```
 
-Biểu thức này tìm phần tử `item` có thuộc tính `id` bằng `P-100`, rồi lấy văn bản từ phần tử `title`. Trong đó, `/catalog/item`, `[@id = ...]` và `/title/text()` là **cú pháp XPath**, còn `P-100` là **giá trị cần so sánh**.
+This expression locates the `item` element whose `id` attribute equals `P-100`, then extracts the text from its `title` child element. Here, `/catalog/item`, `[@id = ...]`, and `/title/text()` are **XPath syntax**, while `P-100` is a **comparison value**.
 
-Một API hiển thị sản phẩm có thể cho người dùng chọn xem **tên**, **giá** hoặc **mã**. Giao diện chỉ cần gửi lựa chọn nghiệp vụ:
+A product display API might let users choose to view the **title**, **price**, or **SKU**. The UI only needs to send a business choice:
 
 ```text
 GET /catalog/items/P-100?field=title
 ```
 
-Nếu backend lấy thẳng `field=title` rồi ghép vào XPath, việc thay tham số thành `..`, `//*`, phép hợp `|` hoặc một biểu thức XPath khác có thể khiến engine chọn **những nút ngoài phạm vi mong đợi**. Đây là một dạng **XPath injection**: dữ liệu không đáng tin cậy được coi là cú pháp của ngôn ngữ truy vấn.
+If the backend takes `field=title` verbatim and concatenates it into XPath, changing the parameter to `..`, `//*`, a union operator `|`, or another XPath expression can cause the engine to select **nodes outside the intended scope**. This is a form of **XPath injection**: untrusted data is treated as syntax of the query language.
 
-**Allowlist XPath selector** là kỹ thuật cho client chọn **một khóa nằm trong tập giá trị hữu hạn**, ví dụ `title`, `price`, `sku`, sau đó server ánh xạ khóa này sang **biểu thức XPath cố định đã được review**. Người dùng không được gửi XPath fragment, tên nút, hàm hay tên trục tùy ý.
+An **allowlist XPath selector** is a technique where the client selects **one key from a finite set of values**—such as `title`, `price`, or `sku`—and the server maps that key to a **reviewed fixed XPath expression**. Users are never permitted to submit arbitrary XPath fragments, node names, functions, or axis names.
 
-Bài học thuộc chương **XPath và XQuery** của module `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION`. Module nghiên cứu injection khi dữ liệu không tin cậy trở thành SQL/NoSQL, OS command, LDAP, XPath, template, XSS hoặc chỉ thị trong prompt; áp dụng parameterization, output encoding, kiểm thử và phòng vệ theo ngữ cảnh. Trong bài này, trọng tâm là **chọn cấu trúc XPath an toàn**; đồng thời phân biệt nó với **biến XPath**, parse XML an toàn, authorization và cách xử lý đầu ra.
+This lesson belongs to the **XPath and XQuery** chapter of the `SECURITY_APPLICATION_SECURITY_INJECTION_PREVENTION` module. The module examines injection flaws where untrusted data becomes SQL/NoSQL, OS commands, LDAP, XPath, templates, XSS, or prompt instructions, applying parameterization, output encoding, testing, and context-aware defenses. In this lesson, the focus is **safe XPath structure selection**, while distinguishing it from **XPath variables**, safe XML parsing, authorization, and output handling.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người đọc có thể:
+After this lesson, the reader will be able to:
 
-1. Phân biệt **selector/path expression** với **giá trị lọc** trong XPath.
-2. Giải thích vì sao parameter binding xử lý giá trị, nhưng **không thay thế allowlist cho tên nút/đường dẫn**.
-3. Thiết kế mapping từ mã nghiệp vụ sang selector cố định, có phạm vi tài nguyên rõ ràng.
-4. Viết ví dụ Python/lxml và hiểu cách Java/JAXP sử dụng `XPathVariableResolver`.
-5. Áp dụng nguyên tắc tương tự với XQuery, namespaces và lựa chọn cấu trúc động.
-6. Kiểm thử injection, quyền truy cập, XML parser, giới hạn tài nguyên và việc sử dụng kết quả tại sink tiếp theo.
+1. Distinguish **selector/path expressions** from **filter values** in XPath.
+2. Explain why parameter binding handles values, **but does not replace allowlists for node/path names**.
+3. Design a mapping from business codes to fixed selectors with explicit resource scope.
+4. Write Python/`lxml` examples and understand how Java/JAXP uses `XPathVariableResolver`.
+5. Apply the same principles to XQuery, namespaces, and dynamic structural choices.
+6. Test for injection, access permissions, XML parser safety, resource limits, and downstream sink handling of results.
 
-## 2. XPath là một ngôn ngữ truy vấn, không phải chuỗi tên field đơn giản
+## 2. XPath is a query language, not a simple field-name string
 
-Xét XML minh họa:
+Consider an illustrative XML document:
 
 ```xml
 <catalog>
   <item id="P-100" tenant="shop-a" public="true">
-    <title>Bàn học</title>
+    <title>Study Desk</title>
     <price>1200000</price>
     <sku>DESK-01</sku>
-    <internalNote>Nhà cung cấp A</internalNote>
+    <internalNote>Supplier A</internalNote>
   </item>
   <item id="P-200" tenant="shop-b" public="false">
-    <title>Hàng thử nghiệm</title>
+    <title>Prototype Item</title>
     <price>990000</price>
     <sku>TEST-02</sku>
-    <internalNote>Chưa công bố</internalNote>
+    <internalNote>Unreleased</internalNote>
   </item>
 </catalog>
 ```
 
-Những biểu thức XPath sau có **ý nghĩa khác nhau**:
+The following XPath expressions have **very different meanings**:
 
-| Biểu thức | Tác dụng | Ý nghĩa đối với bảo mật |
+| Expression | Effect | Security Implication |
 | --- | --- | --- |
-| `/catalog/item/title/text()` | Văn bản tiêu đề của các item | Phạm vi cụ thể nhưng chưa lọc tenant/owner |
-| `/catalog/item[@id = 'P-100']` | Item theo ID | ID là giá trị; cần truyền bằng biến nếu đến từ request |
-| `./title/text()` | Tên trong item hiện tại | Selector tương đối phù hợp khi item đã được xác định quyền |
-| `./internalNote/text()` | Ghi chú nội bộ | Có thể là field không được phép xuất |
-| `../item` | Đi lên cha rồi chọn item anh em | Có thể vượt phạm vi item đã chọn |
-| `//*` | Mọi phần tử trong cây | Rộng hơn nhiều so với selector nghiệp vụ |
-| `@*` | Mọi thuộc tính của nút hiện tại | Có thể bao gồm metadata nhạy cảm |
-| Phép hợp `./title` và `./price` bằng toán tử XPath union | Hợp hai tập nút | Client đã thay đổi loại dữ liệu được trả |
-| `ancestor::*` | Chọn các phần tử tổ tiên | Vượt phạm vi con của nút hiện tại |
+| `/catalog/item/title/text()` | Title text of items | Specific scope, but does not filter by tenant/owner yet |
+| `/catalog/item[@id = 'P-100']` | Item by ID | ID is a value; pass via a variable if from a request |
+| `./title/text()` | Title within the current item | Relative selector suitable once the item is authorized |
+| `./internalNote/text()` | Internal note | May be a field that must not be exposed |
+| `../item` | Ascends to parent and picks sibling items | Can escape the selected item's scope |
+| `//*` | Every element in the tree | Far broader than a business selector |
+| `@*` | All attributes of the current node | Can expose sensitive metadata |
+| Union of `./title` and `./price` via the XPath union operator | Combines two node sets | Client altered the returned data types |
+| `ancestor::*` | Selects ancestor elements | Exceeds children of the current node |
 
-XPath còn có các trục như `descendant::`, `following-sibling::`, hàm như `contains()`, `starts-with()` và phép toán logic. **Một chuỗi có cú pháp XPath hợp lệ không đồng nghĩa một selector được ứng dụng cho phép**.
+XPath also supports axes such as `descendant::` and `following-sibling::`, functions like `contains()` and `starts-with()`, and logical operators. **A syntactically valid XPath string does not mean a selector allowed by the application.**
 
-Tùy phiên bản XPath 1.0/2.0/3.1 và engine, cú pháp, hệ kiểu, functions và khả năng truy cập tài nguyên có thể khác nhau. Không nên thiết kế filter dựa trên giả định mọi engine đều chỉ hỗ trợ các đường dẫn đơn giản.
+Depending on XPath 1.0/2.0/3.1 and the engine, syntax, type systems, functions, and resource-access capabilities vary. Never design filters assuming every engine supports only simple paths.
 
-### 2.1. Hai cách dùng dữ liệu cần được phân biệt
+### 2.1. Two uses of data that must be separated
 
-Đầu vào `itemId=P-100` trả lời **“tìm item nào?”**. Đây là **giá trị so sánh** trong predicate. Đầu vào `field=title` trả lời **“chọn đường dẫn nào từ item đã tìm được?”**. Đây là một **lựa chọn cấu trúc**.
+The input `itemId=P-100` answers **"which item to find?"** That is a **comparison value** inside a predicate. The input `field=title` answers **"which path to select from the found item?"** That is a **structural choice**.
 
-Cơ chế bảo vệ tương ứng:
+Corresponding defenses:
 
-- `itemId` → **runtime validation + XPath variable binding** qua API engine có hỗ trợ.
-- `field` → **allowlist mã nghiệp vụ + ánh xạ sang selector cố định**.
+- `itemId` → **runtime validation + XPath variable binding** via a supporting engine API.
+- `field` → **business-code allowlist + mapping to a fixed selector**.
 
-Không thay bước thứ hai bằng cách escape dấu nháy của field. Dù không chứa dấu nháy, những chuỗi như `..` hoặc `//*` vẫn là cú pháp có khả năng thay đổi nút được chọn.
+Never replace the second step with quote escaping on `field`. Even without quotes, strings such as `..` or `//*` remain valid syntax capable of changing which nodes are selected.
 
-## 3. Mẫu lỗi: nối ID và selector vào nguồn XPath
+## 3. Flawed pattern: concatenating ID and selector into XPath source
 
-Ví dụ Python với thư viện `lxml`:
+Python example using `lxml`:
 
 ```python
-# KHÔNG AN TOÀN: cả item_id và selector đều đến từ request.
+# UNSAFE: both item_id and selector come from the request.
 expression = (
     "/catalog/item[@id = '" + item_id + "']/"
     + selector + "/text()"
@@ -96,88 +96,88 @@ expression = (
 result = root.xpath(expression)
 ```
 
-Có hai điểm rủi ro độc lập:
+There are two independent risks:
 
-1. **Predicate injection:** `item_id` nằm trong dấu nháy XPath; một input chứa ký tự điều khiển cú pháp có thể thay đổi điều kiện.
-2. **Selector injection:** `selector` được đưa thẳng thành đường đi XPath; user có thể chọn nút hay biểu thức khác với chức năng dự kiến.
+1. **Predicate injection:** `item_id` sits inside XPath quotes; input containing syntax-control characters can alter the condition.
+2. **Selector injection:** `selector` is spliced directly as an XPath path step; users can select unintended nodes or expressions.
 
-Ví dụ minh họa thay đổi predicate, không cần truy cập hệ thống thật:
+Example illustrating predicate alteration without touching a live system:
 
 ```text
-Input ID dự kiến:       P-100
-Giá trị ID ngoài ý định: x' or '1'='1
+Expected ID input:          P-100
+Unintended ID value:        x' or '1'='1
 
-Biểu thức sau phép nối:
+Expression after concatenation:
   /catalog/item[@id = 'x' or '1'='1']/title/text()
 ```
 
-Điều kiện `'1'='1'` luôn đúng theo phép so sánh chuỗi; do đó biểu thức đã **khác ý nghĩa** với so sánh một ID nguyên vẹn. Việc ví dụ này có tạo ra một kết quả cụ thể còn phụ thuộc tài liệu XML; điều quan trọng là dữ liệu đã chi phối cây cú pháp XPath.
+The condition `'1'='1'` is always true under string comparison; hence the expression **changes meaning** from comparing a single intact ID. Whether this produces a concrete result depends on the XML document; the key point is that data took control of the XPath syntax tree.
 
-Với selector, chỉ cần đổi `title` thành một đoạn cú pháp đường dẫn cũng có thể làm truy vấn khác mong đợi. **Đừng cố xây một bộ lọc ký tự chung** rồi nối lại giá trị: cách sửa đúng là **không cho dữ liệu không đáng tin cậy trở thành XPath source**.
+For selectors, merely replacing `title` with a path syntax fragment can redirect the query unexpectedly. **Never try to build a generic character filter** and keep concatenating values: the right fix is **never letting untrusted data become XPath source**.
 
-## 4. Kiến trúc bảo vệ: xác minh ID, giới hạn phạm vi, chọn selector đã định nghĩa
+## 4. Defensive architecture: verify ID, bound scope, pick a predefined selector
 
-Một luồng phù hợp cho API chỉ trả một field của item:
+A suitable flow for an API returning a single field of an item:
 
 ```mermaid
 flowchart TD
-    A["Request: itemId + field key"] --> B["Parse / kiểm tra kiểu, số lượng, độ dài"]
-    B --> C["Lấy danh tính/tenant đã xác thực từ server"]
-    C --> D["Tra item bằng XPath cố định + biến giá trị"]
-    D --> E{"Item có thuộc phạm vi quyền không?"}
-    E -->|"Không"| F["404/403 theo chính sách"]
-    E -->|"Có"| G{"field thuộc allowlist theo quyền?"}
-    G -->|"Không"| H["Từ chối selector"]
-    G -->|"Có"| I["Chạy XPath cố định tương đối trên item"]
-    I --> J["Kiểm tra cardinality/kiểu, trả dữ liệu tối thiểu"]
-    J --> K["Output encoding nếu đưa vào HTML/JS"]
+    A["Request: itemId + field key"] --> B["Parse / check type, count, length"]
+    B --> C["Obtain authenticated identity/tenant from server"]
+    C --> D["Look up item via fixed XPath + value variables"]
+    D --> E{"Is item within authorized scope?"}
+    E -->|"No"| F["404/403 per policy"]
+    E -->|"Yes"| G{"Is field in role-authorized allowlist?"}
+    G -->|"No"| H["Reject selector"]
+    G -->|"Yes"| I["Run fixed relative XPath on item"]
+    I --> J["Verify cardinality/type, return minimal data"]
+    J --> K["Output-encode if placed into HTML/JS"]
 ```
 
-Cách này giảm hai loại injection vì:
+This reduces both injection classes because:
 
-- Truy vấn tìm item **không chứa ID ghép trực tiếp vào cú pháp**.
-- Đường dẫn tới field **không chứa selector thô của client**.
-- Selector được đánh giá **tương đối trên item đã được giới hạn quyền**, không phải trên toàn document.
-- Field thuộc quyền xem được xét riêng; **allowlist cú pháp không tự chứng minh authorization**.
+- The item lookup query **never concatenates the ID directly into syntax**.
+- The field path **never contains raw client selectors**.
+- The selector runs **relatively against an already scope-checked item**, not against the entire document.
+- Field-level read permissions are checked separately; **a syntax allowlist does not prove authorization**.
 
-**Quy tắc trọng tâm:** đầu vào chỉ chọn **mã nghiệp vụ**; mọi XPath expression được engine thực thi đều đã được server định nghĩa hoặc xây từ những thành phần cấu trúc đã được xác minh.
+**Core rule:** Input only picks a **business code**; every XPath expression executed by the engine is server-defined or constructed from verified structural components.
 
-## 5. Ví dụ Python/lxml đầy đủ với allowlist selector
+## 5. Complete Python/`lxml` example with an allowlist selector
 
-Giả sử ứng dụng dùng XML đã được lấy từ một nguồn nội bộ; server cần trả `title`, `price` hoặc `sku` của sản phẩm trong tenant người dùng.
+Suppose the application uses XML retrieved from an internal source; the server needs to return `title`, `price`, or `sku` of a product belonging to the user's tenant.
 
-### 5.1. Tạo XPath expressions cố định
+### 5.1. Define fixed XPath expressions
 
 ```python
 from dataclasses import dataclass
 import re
 from lxml import etree
 
-# Các selector được review trước, tương đối với từng item.
+# Pre-reviewed selectors, relative to each item.
 FIELD_SELECTORS = {
     "title": etree.XPath("./title/text()"),
     "price": etree.XPath("./price/text()"),
     "sku": etree.XPath("./sku/text()"),
 }
 
-# Biểu thức tìm item cố định, có 2 biến cho giá trị.
+# Fixed item-lookup expression with 2 value variables.
 ITEM_LOOKUP = etree.XPath(
     "/catalog/item[@id = $item_id and @tenant = $tenant_id]"
 )
 
 @dataclass(frozen=True)
 class Actor:
-    # Phải được tạo từ danh tính phiên server đã xác thực.
+    # Must be populated from an authenticated server session identity.
     tenant_id: str
     user_id: str
 ```
 
-Hai loại expression đã được tách:
+The two expression types are separated:
 
-- `FIELD_SELECTORS`: mã `title`/`price`/`sku` ánh xạ sang selector có phạm vi hẹp.
-- `ITEM_LOOKUP`: cấu trúc cố định và hai **XPath variables** `$item_id`, `$tenant_id`. Theo API `lxml`, giá trị các biến được truyền lúc đánh giá biểu thức; chúng không được nối thành XPath source.
+- `FIELD_SELECTORS`: keys `title`/`price`/`sku` map to narrowly scoped selectors.
+- `ITEM_LOOKUP`: fixed structure with two **XPath variables** `$item_id` and `$tenant_id`. Per the `lxml` API, variable values are supplied at evaluation time and never concatenated into XPath source.
 
-### 5.2. Parse và validate input
+### 5.2. Parse and validate inputs
 
 ```python
 def parse_item_id(raw_id: object) -> str:
@@ -196,11 +196,11 @@ def parse_field_key(raw_field: object) -> str:
     return raw_field
 ```
 
-Quy tắc ID trong ví dụ chỉ cho các mã ASCII ngắn. Nếu sản phẩm dùng ID Unicode, UUID hay mã khác, hãy định nghĩa format phù hợp thay vì giữ nguyên regex này. **Đúng format không có nghĩa có quyền xem đối tượng**.
+The ID rule here allows only short ASCII codes. If your product uses Unicode IDs, UUIDs, or other formats, define an appropriate format instead of reusing this regex blindly. **Valid format does not imply permission to view the object**.
 
-Lưu ý `parse_field_key` kiểm tra **chính xác giá trị trong allowlist**; nó không chỉ kiểm tra chuỗi có chữ và dấu gạch nối. Chuỗi `internalNote` vẫn là string dễ đọc, nhưng không được phép chỉ vì đúng dạng “tên field”.
+Note that `parse_field_key` checks **exact membership in the allowlist**; it does not merely check for letters and hyphens. The string `internalNote` is well-formed text, yet must not be permitted just because it looks like a "field name."
 
-### 5.3. Đọc tài liệu XML theo chính sách parser
+### 5.3. Parse the XML document under parser policy
 
 ```python
 def parse_catalog_xml(xml_bytes: bytes) -> etree._Element:
@@ -219,11 +219,11 @@ def parse_catalog_xml(xml_bytes: bytes) -> etree._Element:
     return etree.fromstring(xml_bytes, parser=parser)
 ```
 
-Ở đây có giới hạn kích thước minh họa và cấu hình hạn chế xử lý DTD/entity, truy cập mạng và cây XML quá lớn. Đây là **phòng vệ ở XML parser**, khác với XPath selector allowlist. Cần đánh giá thêm tài nguyên CPU/bộ nhớ, entity, resolver tùy biến và toàn bộ luồng lấy XML; không tự coi `no_network=True` là cơ chế duy nhất để ngăn mọi truy cập file hay external entity trong mọi cấu hình.
+This sets an illustrative size cap and restricts DTD/entity processing, network access, and oversized trees. That is **XML parser defense**, distinct from the XPath selector allowlist. You must also assess CPU/memory usage, entities, custom resolvers, and the entire XML ingestion flow; never assume `no_network=True` alone blocks all file access or external entities across every configuration.
 
-**Không lấy đường dẫn tệp/URL XML từ request rồi đưa trực tiếp cho parser/`document()`** nếu chức năng chỉ cho tra catalog đã định. Danh tính tài liệu XML cũng là một lựa chọn tài nguyên cần được kiểm tra quyền và giới hạn nguồn.
+**Never take an XML file path/URL from a request and pass it directly to the parser or `document()`** when the feature is supposed to query a fixed catalog. The identity of the XML document is itself a resource choice requiring permission checks and source limits.
 
-### 5.4. Truy vấn một field có kiểm soát quyền
+### 5.4. Query a field with permission checks
 
 ```python
 def read_catalog_field(
@@ -235,7 +235,7 @@ def read_catalog_field(
     item_id = parse_item_id(raw_item_id)
     field_key = parse_field_key(raw_field)
 
-    # Biến XPath chứa giá trị, không thay đổi source expression.
+    # XPath variables hold values without altering the source expression.
     matches = ITEM_LOOKUP(
         root,
         item_id=item_id,
@@ -244,54 +244,54 @@ def read_catalog_field(
     if not matches:
         return None
 
-    # Giả định ID là duy nhất trong phạm vi tenant.
+    # Assumes ID is unique within the tenant scope.
     if len(matches) != 1:
         raise RuntimeError("duplicate item identifier")
 
     item = matches[0]
     selected = FIELD_SELECTORS[field_key](item)
 
-    # Hợp đồng ví dụ: mỗi field là một text node đơn.
+    # Example contract: each field is a single text node.
     if len(selected) != 1:
         raise ValueError("unexpected XML field shape")
     return str(selected[0])
 ```
 
-Ở đây:
+Here:
 
-1. `item_id` và `field_key` được kiểm tra kiểu và miền giá trị.
-2. `actor.tenant_id` đến từ **context được server xác thực**, không lấy từ query parameter.
-3. Query tìm item dùng **biến `$item_id`/`$tenant_id`**.
-4. Chỉ sau khi đã tìm được item theo chính sách scope, server mới dùng selector tương đối `./title/text()` hoặc tương ứng.
-5. Không có bước nào dùng `raw_field` để tạo XPath source mới.
-6. Đầu ra chỉ có một string giá trị; không trả toàn bộ cây XML hoặc thuộc tính không cần thiết.
+1. `item_id` and `field_key` are validated for type and domain.
+2. `actor.tenant_id` comes from the **server-authenticated context**, not from query parameters.
+3. The item lookup query uses **variables `$item_id` and `$tenant_id`**.
+4. Only after finding the item within scope policy does the server apply the relative selector `./title/text()` or its counterpart.
+5. No step ever uses `raw_field` to construct new XPath source.
+6. The output is a single string value; the entire XML tree or unnecessary attributes are never returned.
 
-**Giới hạn về quyền:** ví dụ dùng chính sách “người dùng có quyền đọc mọi sản phẩm trong tenant”. Với dữ liệu riêng tư, có thể cần owner, role, ACL, field-level permission hoặc trạng thái công bố; thêm `@tenant = $tenant_id` **không đủ cho mọi nghiệp vụ**. Nếu `price` hoặc một field khác chỉ dành cho role nhất định, ứng dụng phải kiểm tra quyền field trước khi chọn hoặc trả về.
+**Permission limitation:** This example uses a policy where "users can read all products in their tenant." For private records, you may need owner checks, roles, ACLs, field-level permissions, or publication state; adding `@tenant = $tenant_id` **is not enough for every domain**. If `price` or another field is restricted to a certain role, the application must verify field permission before selecting or returning it.
 
-### 5.5. Biến XPath không phải tên selector
+### 5.5. XPath variables are not selector names
 
-Đừng cố viết một path động theo giả định có thể dùng variable như tên phần tử:
+Do not attempt to write a dynamic path assuming a variable can act as an element name:
 
 ```xpath
 /catalog/item/$field
 ```
 
-Đây **không phải** cơ chế thay `$field` thành tên node theo cú pháp XPath thông thường. XPath variables được dùng như **giá trị biểu thức** theo API engine, không phải macro chèn token vào path source.
+This is **not** a mechanism that substitutes `$field` as a node name in standard XPath syntax. XPath variables act as **expression values** via engine APIs, not token-insertion macros inside path source.
 
-Nếu cần chọn giữa `title` và `price`, hãy dùng mapping `FIELD_SELECTORS` hoặc một mô hình biểu thức có cấu trúc mà ứng dụng kiểm soát. Không lấy `$field` rồi lắp vào chuỗi XPath bằng phép nối.
+When choosing between `title` and `price`, use the `FIELD_SELECTORS` mapping or an application-controlled structured expression model. Never take `$field` and concatenate it into an XPath string.
 
-## 6. Tại sao không chỉ dùng regex cho selector?
+## 6. Why not use only a regex for selectors?
 
-Một số mã dùng kiểm tra như:
+Some codebases perform checks like:
 
 ```python
 if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", user_selector):
     expression = "./" + user_selector + "/text()"
 ```
 
-Regex trên hạn chế tập ký tự nhưng vẫn cho phép các field **ngoài chính sách**, chẳng hạn `internalNote` hoặc một tên node mới mà lập trình viên không định công khai. Nếu cấu trúc XML thay đổi về sau và xuất hiện field nhạy cảm có tên phù hợp regex, endpoint có thể tự động mở quyền đọc field ấy.
+That regex restricts characters yet still permits **out-of-policy fields**, such as `internalNote` or a new node added later that developers never intended to expose. If the XML schema evolves to include a sensitive field whose name matches the regex, the endpoint automatically exposes it.
 
-**Allowlist xác định ý nghĩa**, không chỉ hình dạng:
+**Allowlists verify meaning**, not just character shape:
 
 ```python
 SELECTOR_PATHS = {
@@ -305,35 +305,35 @@ def resolve_selector(key: str) -> str:
     return SELECTOR_PATHS[key]
 ```
 
-Trong ví dụ này, kết quả của `resolve_selector` luôn là **chuỗi hằng số do server viết**. Có thể biên dịch trước các XPath như ở mục 5 để dễ quản lý và tránh tạo parser expression lặp lại.
+Here, the return value of `resolve_selector` is always a **constant string authored by the server**. You can precompile the XPaths as in Section 5 for maintainability and to avoid repeatedly parsing expressions.
 
-### 6.1. Không so sánh prefix tùy tiện
+### 6.1. Do not use arbitrary prefix matching
 
-Sai:
+Wrong:
 
 ```python
 if raw_selector.startswith("title"):
     expression = "./" + raw_selector
 ```
 
-Cách này không kiểm soát **toàn bộ** chuỗi. Một selector có prefix đúng có thể mang thêm cú pháp làm thay đổi đường đi. Cũng không nên so sánh bằng cách xóa dấu cách, slash hoặc ký tự đặc biệt rồi thực thi lại bản gốc.
+This fails to validate the **entire** string. A selector with a valid prefix can carry extra syntax that changes the path. Likewise, do not strip spaces, slashes, or special characters for comparison and then execute the original string.
 
-Đúng: **exact match** trên mã nghiệp vụ, sau đó chỉ dùng biểu thức đã được ánh xạ.
+Right: perform an **exact match** on the business key, then use only the mapped expression.
 
-### 6.2. Một selector “có vẻ chỉ đọc” vẫn có thể rò thông tin
+### 6.2. A "seemingly read-only" selector can still leak data
 
-XPath selector có thể đọc phần tử, thuộc tính hoặc giá trị ở những phần khác của XML. Ngay cả khi engine chỉ hỗ trợ truy vấn đọc, việc cho phép truy vấn tự do có thể gây rò rỉ dữ liệu hoặc ảnh hưởng availability. “Không có lệnh cập nhật” **không có nghĩa không cần giới hạn quyền và phạm vi**.
+XPath selectors can read elements, attributes, or values elsewhere in the XML. Even when an engine only supports read queries, allowing unrestricted queries can leak sensitive data or degrade availability. "No update statements" **does not eliminate the need for permission and scope limits**.
 
-## 7. Nhiều selector: chỉ chấp nhận danh sách key, không nối XPath fragment
+## 7. Multiple selectors: accept a list of keys, never concatenate XPath fragments
 
-Một API tổng hợp cần trả đồng thời `title` và `price`. Không nên nhận chuỗi `title|price` rồi cố tạo phép hợp XPath theo nội suy:
+Suppose an aggregation API needs to return both `title` and `price`. Do not accept a `title|price` string and try to build an XPath union via interpolation:
 
 ```python
-# Không nên: client có thể quyết định XPath expression phức tạp.
+# Bad: client can supply complex XPath expressions.
 expression = "./" + raw_fields_expression
 ```
 
-Hãy nhận dữ liệu cấu trúc như:
+Accept structured input instead:
 
 ```json
 {
@@ -342,14 +342,14 @@ Hãy nhận dữ liệu cấu trúc như:
 }
 ```
 
-Parser kiểm tra:
+The parser verifies:
 
-- `fields` là **array**, không phải string/object.
-- Số lượng field từ 1 đến giới hạn, ví dụ tối đa 3.
-- Mỗi phần tử là một key string chính xác trong allowlist.
-- Không có phần tử trùng nếu hợp đồng quy định tập hợp đơn trị.
-- Kiểm tra quyền **trên từng field**, không chỉ quyền xem item.
-- Các selector được đánh giá riêng trên **chính item đã xác minh quyền**.
+- `fields` is an **array**, not a string or object.
+- Field count is between 1 and a cap, e.g., maximum 3.
+- Every item is an exact key string in the allowlist.
+- No duplicate entries if the contract requires a unique set.
+- Permissions are checked **per field**, not merely on item access.
+- Selectors are evaluated individually on **the permission-verified item**.
 
 ```python
 def parse_field_keys(raw_fields: object) -> list[str]:
@@ -374,13 +374,13 @@ def read_multiple_fields(item: etree._Element, fields: list[str]):
     return values
 ```
 
-`read_multiple_fields` giả định item đã được tìm theo tenant/ACL và các field đã được kiểm tra quyền. Không gọi hàm trực tiếp bằng một node chưa kiểm soát scope rồi coi selector allowlist như authorization.
+`read_multiple_fields` assumes the item was already resolved within tenant/ACL scope and each field was authorized. Never invoke it directly on an unverified node and mistake selector allowlisting for authorization.
 
-## 8. Java/JAXP: XPath variables và selector allowlist
+## 8. Java/JAXP: XPath variables and selector allowlists
 
-Trong Java, API `javax.xml.xpath` cung cấp `XPath` và `XPathVariableResolver`. Cách binding giá trị khác với `lxml` và cần cài đặt resolver riêng. Nhưng nguyên tắc vẫn tương tự: **biểu thức cố định, giá trị ở biến**.
+In Java, `javax.xml.xpath` provides `XPath` and `XPathVariableResolver`. Value binding syntax differs from `lxml` and requires configuring a resolver, yet the principle is the same: **fixed expressions, values in variables**.
 
-Ví dụ tối giản, giả định `org.w3c.dom.Document xmlDocument` đã được parse an toàn và `tenantId` đến từ principal đã xác thực:
+Minimal example assuming `org.w3c.dom.Document xmlDocument` was safely parsed and `tenantId` comes from an authenticated principal:
 
 ```java
 import javax.xml.namespace.QName;
@@ -426,35 +426,35 @@ public final class CatalogQuery {
             return null;
         }
 
-        // fieldPath chỉ đến từ FIELD_PATHS cố định.
+        // fieldPath comes strictly from fixed FIELD_PATHS.
         return xpath.evaluate(fieldPath, items.item(0));
     }
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `XPathVariableResolver` đưa `rawItemId`/`trustedTenantId` vào **giá trị**, không ghép vào biểu thức.
-- `FIELD_PATHS` kiểm soát cấu trúc selector; input không được biến thành path tùy ý.
-- Demo chưa có validation ID, cardinality field, ACL chi tiết hoặc cơ chế parse XML. Những phần này phải được bổ sung ở biên ứng dụng.
-- Khi parse XML qua JAXP, cần cấu hình bảo vệ **DTD, external entities, XInclude, external access và giới hạn tài nguyên** theo parser/provider cụ thể, chứ không chỉ kiểm soát XPath.
-- Với môi trường dùng XPath 2.0/3.1 hoặc một engine khác, API bind variable/khả năng xử lý kiểu có thể thay đổi; tham khảo đúng tài liệu engine.
+- `XPathVariableResolver` supplies `rawItemId` and `trustedTenantId` as **values**, never concatenated into the expression.
+- `FIELD_PATHS` controls selector structure; input never turns into an arbitrary path.
+- This demo omits ID validation, field cardinality checks, fine-grained ACLs, and XML parsing setup—all of which must be enforced at the application boundary.
+- When parsing XML via JAXP, configure protections against **DTDs, external entities, XInclude, external access, and resource limits** for your specific parser/provider, not just XPath controls.
+- For XPath 2.0/3.1 or other engines, variable-binding APIs and type handling may differ; consult the exact engine documentation.
 
-**XPathVariableResolver không tự giới hạn selector**. Nếu ứng dụng ghép `rawField` vào path rồi đánh giá, nó vẫn có nguy cơ injection ngay cả khi ID được binding chuẩn.
+**`XPathVariableResolver` does not restrict selectors by itself.** If an application concatenates `rawField` into a path before evaluating, it remains injectable even when IDs are properly bound.
 
-## 9. XML namespace: chọn namespace theo code, không theo input thô
+## 9. XML namespaces: select namespaces in code, not from raw input
 
-XML có thể có namespace:
+XML documents may use namespaces:
 
 ```xml
 <c:catalog xmlns:c="urn:shop:catalog">
   <c:item id="P-100">
-    <c:title>Bàn học</c:title>
+    <c:title>Study Desk</c:title>
   </c:item>
 </c:catalog>
 ```
 
-XPath không tự hiểu rằng mọi tag có phần tiền tố `c:` đều tương đương tag không prefix. Cần khai báo namespace mapping đúng theo engine:
+XPath does not treat prefixed tags like `c:` as equivalent to unprefixed tags. Declare the namespace mapping properly per the engine:
 
 ```python
 from lxml import etree
@@ -471,28 +471,28 @@ ITEM_SELECTOR = etree.XPath(
 )
 ```
 
-Những lưu ý bảo mật:
+Security notes:
 
-1. Namespace prefix trong XPath được ánh xạ sang URI namespace; **prefix trong tài liệu XML và prefix trong biểu thức XPath không nhất thiết phải trùng**, miễn URI đúng.
-2. Không nhận namespace URI hoặc prefix tùy ý từ request rồi lắp vào biểu thức.
-3. Không dùng `local-name()` để bỏ qua mọi namespace một cách vô điều kiện; điều đó có thể chọn nhầm những nút ở namespace khác và làm rộng tập kết quả.
-4. Nếu ứng dụng hỗ trợ nhiều loại XML hợp lệ, dùng **mapping loại tài liệu sang namespace/selector cố định**, không nhận biểu thức namespace tự do.
-5. Chỉ tiêu dùng XML từ nguồn hợp lệ, với parser và chính sách external resources phù hợp.
+1. Namespace prefixes in XPath map to namespace URIs; **prefixes in the XML document and prefixes in the XPath expression do not have to match**, provided the URIs match.
+2. Never accept arbitrary namespace URIs or prefixes from requests and splice them into expressions.
+3. Never use `local-name()` to strip all namespaces unconditionally; that can match nodes in unintended namespaces and broaden results.
+4. If the application supports multiple valid XML document types, **map document types to fixed namespaces/selectors** rather than accepting free-form namespace expressions.
+5. Ingest XML only from valid sources using an appropriately hardened parser and external-resource policy.
 
-Một yêu cầu có selector hợp lệ nhưng trỏ sang namespace/tài liệu không được phép vẫn phải bị từ chối theo **authorization và phạm vi dữ liệu**.
+A request with a valid selector targeting an unauthorized namespace or document must still be rejected by **authorization and data scope**.
 
-## 10. XQuery: nguyên tắc giống nhau nhưng API khác
+## 10. XQuery: same principle, different APIs
 
-**XQuery** là ngôn ngữ truy vấn và biến đổi XML có thể hỗ trợ nhiều biểu thức, FLWOR, biến, hàm, truy cập tài liệu và cấu trúc phức tạp hơn. Nếu một ứng dụng nhận XQuery source từ client rồi gọi bộ đánh giá, người dùng có thể điều khiển logic xử lý theo những khả năng mà engine cho phép.
+**XQuery** is an XML query and transformation language supporting richer expressions, FLWOR, variables, functions, document access, and complex structures. If an application takes XQuery source from a client and evaluates it, users can control processing logic to the full extent of the engine's capabilities.
 
-Mẫu thiết kế cần tránh (pseudocode):
+Design pattern to avoid (pseudocode):
 
 ```text
 querySource = "for $x in ... where $x/@id = '" + userId + "' return ..."
 executeXQuery(querySource)
 ```
 
-Không nên thay bằng “escape vài dấu nháy rồi ghép tiếp”. Thay vào đó, dùng **XQuery source cố định** và truyền giá trị qua **external variable binding** nếu processor hỗ trợ:
+Do not try to "escape a few quotes and keep concatenating." Instead, use **fixed XQuery source** and pass values via **external variable binding** when supported by the processor:
 
 ```xquery
 declare variable $requestedId as xs:string external;
@@ -502,46 +502,46 @@ where string($item/@id) = $requestedId
 return $item/title/text()
 ```
 
-**Đây chỉ là biểu thức minh họa**: ứng dụng phải bind `$requestedId` qua API của XQuery processor đang dùng. Tệp `catalog.xml` trong ví dụ phải được ứng dụng lựa chọn, không là URI do người dùng trực tiếp điều khiển. Với tài liệu nhạy cảm, bổ sung quyền theo tenant/owner hoặc áp dụng danh tính có giới hạn; biểu thức trên chưa tự bảo đảm authorization.
+**This is only an illustrative expression**: the application must bind `$requestedId` via the active XQuery processor's API. The file `catalog.xml` must be chosen by the application, never a user-controlled URI. For sensitive documents, add tenant/owner checks or restrict document identity scope; the expression above does not guarantee authorization on its own.
 
-Nếu client cần chọn trường đầu ra, vẫn nên dùng:
-- Các **query template cố định** được ánh xạ từ enum.
-- Hoặc một AST/query builder có cấu trúc mà ứng dụng kiểm soát, không ghép chuỗi nguồn XQuery từ client.
+If clients need to choose output fields, still use:
+- **Fixed query templates** mapped from an enum.
+- Or a structured AST/query builder controlled by the application, never assembling XQuery source strings from client input.
 
-**XPath variables và XQuery external variables bảo vệ giá trị**, không phải phép chèn tên node/function vào source bằng macro. Những API cho thực thi biểu thức động hoặc đọc external resources phải được kiểm tra đặc biệt về quyền và availability.
+**XPath variables and XQuery external variables protect values**, not macro-style insertion of node or function names into source. APIs allowing dynamic expression evaluation or external resource reads demand special scrutiny for permissions and availability.
 
-## 11. XPath injection, XXE và XSLT injection là những vấn đề khác nhau
+## 11. XPath injection, XXE, and XSLT injection are different issues
 
-Nhiều hệ thống dùng XML qua nhiều tầng. Cần chỉ ra **bộ phân tích/bộ thực thi nào đang nhận dữ liệu**:
+Many systems process XML across multiple layers. Identify **which parser or execution engine receives the data**:
 
-| Nhóm lỗi | Điểm giao dữ liệu–cú pháp | Phòng vệ chính |
+| Issue Class | Data–Syntax Intersection | Primary Defense |
 | --- | --- | --- |
-| **XPath injection** | Input ghép vào XPath expression | Biến cho giá trị, allowlist selector/toán tử |
-| **XQuery injection** | Input ghép vào XQuery source | External variables, query templates/AST do server quản lý |
-| **XXE / entity expansion** | XML parser xử lý entity/DTD/external references | Hạn chế DTD/entities, external access, giới hạn parser |
-| **XSLT injection** | Input trở thành stylesheet source hoặc expression thực thi | Stylesheet cố định, tham số dữ liệu, giới hạn extension/resource |
-| **Output XSS** | Kết quả XML/XPath được chèn vào HTML/JavaScript | HTML output encoding, DOM textContent, serialization phù hợp |
-| **Authorization bypass** | Truy vấn đọc nút/tài liệu không được phép | Principal đáng tin, tenant/ACL/field-level permission |
-| **Availability** | XPath/XQuery/XML gây tính toán/bộ nhớ quá lớn | Giới hạn tài liệu, độ phức tạp, timeout, rate limit |
+| **XPath injection** | Input concatenated into an XPath expression | Variables for values; allowlists for selectors/operators |
+| **XQuery injection** | Input concatenated into XQuery source | External variables; server-managed query templates/ASTs |
+| **XXE / entity expansion** | XML parser processing entities/DTDs/external references | Restrict DTDs/entities, external access, parser limits |
+| **XSLT injection** | Input becomes stylesheet source or executable expression | Fixed stylesheets, data parameters, restrict extensions/resources |
+| **Output XSS** | XML/XPath output inserted into HTML/JavaScript | HTML output encoding, DOM `textContent`, proper serialization |
+| **Authorization bypass** | Query reads unauthorized nodes/documents | Trusted principal, tenant/ACL/field-level permissions |
+| **Availability** | XPath/XQuery/XML triggers excessive compute/memory | Document, complexity, timeout, and rate limits |
 
-Ví dụ dù một XPath selector đã thuộc allowlist, parser XML thiếu kiểm soát DTD/external entities vẫn có thể gặp rủi ro XXE theo cấu hình cụ thể. Ngược lại, khóa external entities không làm cho việc nối raw selector vào XPath trở nên an toàn.
+For example, even if an XPath selector is allowlisted, an XML parser lacking DTD/external-entity restrictions may still suffer XXE depending on configuration. Conversely, disabling external entities does not make concatenating raw selectors into XPath safe.
 
-Không dùng **HTML escaping** để “sanitize” XPath expression. Mỗi engine có cú pháp và cơ chế dữ liệu riêng; output encoding chỉ áp dụng tại sink đầu ra phù hợp.
+Never use **HTML escaping** to "sanitize" XPath expressions. Each engine has its own syntax and data model; output encoding applies only at the target output sink.
 
-## 12. Authorization: allowlist selector không phải quyền xem tài nguyên
+## 12. Authorization: an allowlisted selector is not permission to view resources
 
-Giả sử `field=price` là selector hợp lệ. Người dùng vẫn có thể:
-- Không thuộc tenant của item.
-- Chưa được cấp quyền xem item đang ở trạng thái nội bộ.
-- Có quyền xem tên nhưng không được xem trường tài chính.
-- Có quyền read nhưng không được phép export hoặc sửa XML.
+Suppose `field=price` is an allowlisted selector. A caller might still:
+- Not belong to the item's tenant.
+- Lack permission to view an item in an internal draft state.
+- Be allowed to view `title` but not financial fields.
+- Have read access without permission to export or modify XML.
 
-**Allowlist trả lời “đường chọn nào hợp lệ về mặt cú pháp/thiết kế?”; authorization trả lời “ai được làm gì với dữ liệu nào?”**
+**An allowlist answers "which selectors are syntactically/structurally valid?"; authorization answers "who may do what with which data?"**
 
-Một chính sách minh họa:
+Illustrative policy:
 
 ```text
-Principal đã xác thực:
+Authenticated principal:
   userId: U-17
   tenantId: shop-a
   permission: catalog.read
@@ -550,27 +550,27 @@ Request:
   itemId: P-100
   field: price
 
-Kiểm tra:
-  Có quyền catalog.read?
-  P-100 thuộc shop-a?
-  P-100 được phép xem ở trạng thái hiện tại?
-  Role có quyền xem price?
-  Chỉ khi tất cả đáp ứng mới chọn field và trả kết quả.
+Checks:
+  Holds catalog.read permission?
+  Does P-100 belong to shop-a?
+  Is P-100 viewable in its current state?
+  Does role permit viewing price?
+  Only when all pass, select the field and return the result.
 ```
 
-Không để client khai `tenantId=shop-a` hoặc `canSeePrice=true` rồi coi đó là chứng cứ quyền. Với hệ thống multi-tenant, có thể đưa điều kiện tenant vào XPath lookup như mục 5; tuy nhiên **phải dùng tenant từ server-authenticated context**, xét thêm ACL/owner khi cần.
+Never let a client submit `tenantId=shop-a` or `canSeePrice=true` and accept it as authorization proof. In multi-tenant systems, you can include the tenant constraint inside the XPath lookup as in Section 5, provided **the tenant comes from a server-authenticated context** and ACLs/ownership are checked when needed.
 
-### 12.1. Đường dữ liệu nhạy cảm không nên đến client dù bị ẩn
+### 12.1. Sensitive data paths must not reach the client even if hidden
 
-Nếu backend đánh giá XPath và trả toàn bộ XML rồi frontend chỉ chọn hiển thị `title`, người dùng vẫn có thể đọc `internalNote` trong network response. Hãy hạn chế ngay tại backend: chỉ trả **DTO gồm những field được cấp quyền**. Ẩn bằng CSS hoặc tắt hiển thị UI không phải authorization.
+If the backend evaluates XPath and returns the entire XML while the frontend simply chooses to display `title`, users can still read `internalNote` in the network response. Restrict data on the backend: return only a **DTO containing authorized fields**. Hiding elements via CSS or UI toggles is not authorization.
 
-### 12.2. Tài liệu XML và nguồn dữ liệu cũng phải thuộc quyền
+### 12.2. XML documents and data sources must also be authorized
 
-Nếu API nhận URI/file path để nạp XML rồi chạy selector, client có thể yêu cầu một tài liệu ngoài phạm vi dù selector là `title`. Phải ánh xạ **mã tài nguyên** sang document thuộc phạm vi quyền, không cho phép đọc file hoặc URL tùy ý. Với XQuery, quản lý chặt nguồn được phép cho `doc()`, `collection()` hoặc hàm truy cập external resource tương đương theo engine.
+If an API accepts a URI/file path to load XML before running a selector, a client could request an out-of-scope document even with `field=title`. Map **resource IDs** to authorized documents instead of allowing arbitrary file or URL reads. In XQuery, strictly govern allowed targets for `doc()`, `collection()`, or engine-equivalent external resource functions.
 
-## 13. Phòng chống XPath injection với các bộ lọc động khác
+## 13. Preventing XPath injection with other dynamic filters
 
-Một chức năng có thể cho chọn nhiều điều kiện như loại sản phẩm, khoảng giá hoặc thứ tự. Nếu muốn hỗ trợ, hãy định nghĩa một **ngôn ngữ con nghiệp vụ**:
+A feature might support filtering by product category, price range, or sort order. To support this safely, define a **business sub-language**:
 
 ```json
 {
@@ -580,14 +580,14 @@ Một chức năng có thể cho chọn nhiều điều kiện như loại sản
 }
 ```
 
-Giới hạn:
-- `category` là enum string, không phải predicate source.
-- `minPrice` là number trong miền hợp lệ, không phải biểu thức XPath.
-- `field` là mã nằm trong allowlist.
-- Số điều kiện và độ dài/độ sâu đều có trần.
-- Biến XPath mang giá trị; cấu trúc predicate và selector nằm trong code.
+Constraints:
+- `category` is a string enum, not predicate source.
+- `minPrice` is a number in a valid range, not an XPath expression.
+- `field` is an allowlisted key.
+- Condition counts, lengths, and depths are capped.
+- XPath variables carry values; predicate and selector structures live in code.
 
-Ví dụ expression cố định cho XPath 1.0:
+Fixed expression example for XPath 1.0:
 
 ```xpath
 /catalog/item[
@@ -596,80 +596,80 @@ Ví dụ expression cố định cho XPath 1.0:
 ]
 ```
 
-Với engine hỗ trợ XPath variables, hai biến là **giá trị đã được xác thực/parse**. Lưu ý xử lý `number(price)` theo XPath 1.0 có thể trả NaN nếu dữ liệu sai định dạng; phải định nghĩa chính sách dữ liệu, loại tiền tệ/đơn vị, giá trị âm và giới hạn theo nghiệp vụ.
+With an engine supporting XPath variables, both variables are **validated/parsed values**. Be mindful that `number(price)` in XPath 1.0 returns `NaN` on malformed data; define explicit policies for data format, currency/units, negative values, and business bounds.
 
-Không cho client gửi trực tiếp `condition=price>1000000` hoặc `predicate=[...]` rồi nội suy vào biểu thức. Nếu số tổ hợp điều kiện ít, có thể viết những truy vấn cố định khác nhau; nếu phức tạp, dùng AST/DSL có schema và biên dịch từ allowlist.
+Never let clients send `condition=price>1000000` or `predicate=[...]` and interpolate it into an expression. When filter combinations are few, write distinct fixed queries; when complex, use a schema-checked AST/DSL compiled from allowlists.
 
-### 13.1. XPath có thể tốn tài nguyên dù biểu thức chỉ đọc
+### 13.1. XPath can be resource-intensive even when read-only
 
-Một số biểu thức duyệt mọi nút, áp dụng predicate/hàm trên cây lớn hoặc đánh giá lặp có chi phí cao. Với XPath/XQuery, kết quả cũng có thể chứa quá nhiều node hoặc kích thước lớn.
+Some expressions scan every node, apply nested predicates/functions on massive trees, or trigger costly repeated evaluations. With XPath/XQuery, outputs can also contain huge node counts or payloads.
 
-Hãy giới hạn:
-1. Kích thước, độ sâu, số node và nguồn XML được parse.
-2. Số selector/điều kiện một request được phép chọn.
-3. Phạm vi subtree, độ rộng truy vấn, số kết quả trả về.
-4. Thời gian đánh giá và quota theo principal/request.
-5. Tập hàm/extension, quyền truy cập tài nguyên bên ngoài nếu engine hỗ trợ.
+Enforce limits on:
+1. Size, depth, node count, and source of parsed XML.
+2. Number of selectors/conditions allowed per request.
+3. Subtree scope, query breadth, and returned result counts.
+4. Evaluation timeouts and quotas per principal/request.
+5. Available functions/extensions and external resource access if supported by the engine.
 
-Một allowlist chứa selector `//*` hoặc `descendant::*` cũng có thể **quá rộng so với yêu cầu nghiệp vụ**. Vì vậy cần review **nội dung chính allowlist**, không chỉ việc kiểm tra membership.
+Even an allowlist containing `//*` or `descendant::*` can be **far broader than business needs require**. Always review the **contents of the allowlist itself**, not just membership checks.
 
-## 14. Chọn selector cố định nhưng XML/schema có thể thay đổi
+## 14. Fixed selectors when XML/schemas evolve
 
-Allowlist không thể chỉ là một map được viết rồi bỏ quên. Cấu trúc XML có thể thêm field, chuyển namespace hoặc thay đổi cardinality.
+An allowlist cannot be written once and forgotten. XML structures can gain new fields, change namespaces, or alter cardinality.
 
-Ví dụ ứng dụng ban đầu có:
+For instance, initially the XML contains:
 
 ```xml
-<item><title>Bàn học</title></item>
+<item><title>Study Desk</title></item>
 ```
 
-Sau này XML có thêm:
+Later the XML adds:
 
 ```xml
 <item>
-  <title>Bàn học</title>
-  <internalNote>Ghi chú riêng</internalNote>
+  <title>Study Desk</title>
+  <internalNote>Private note</internalNote>
 </item>
 ```
 
-Nếu selector allowlist chỉ có `./title/text()` thì phần tử mới không tự được công bố. Đây là lợi ích của **mapping cụ thể**. Nếu thay vào đó hệ thống cho mọi tên node khớp regex, việc thêm field có thể vô tình mở rộng tập dữ liệu client được truy cập.
+If the selector allowlist only includes `./title/text()`, the new element is not automatically exposed. That is the strength of **explicit mapping**. Had the system allowed any node name matching a regex, adding the field would silently expose it to clients.
 
-Khi nâng cấp schema/XML:
-- Review lại selector map và những field có quyền truy cập nhạy cảm.
-- Test XML thiếu field, field lặp, nested element, attribute thay vì text.
-- Quy định xử lý node-set rỗng, nhiều node hoặc kiểu kết quả khác string.
-- Đảm bảo dữ liệu từ namespace khác không bị chọn nhầm.
-- Thống nhất XML schema validation khi cần; nó **không thay thế** allowlist và authorization.
+When upgrading schemas/XML:
+- Re-audit the selector map and sensitive field permissions.
+- Test XML with missing fields, repeated fields, nested elements, and attributes instead of text.
+- Define behavior for empty node-sets, multiple nodes, or non-string result types.
+- Ensure data from other namespaces cannot be matched accidentally.
+- Align XML schema validation as needed; it **does not replace** allowlists and authorization.
 
-## 15. Ma trận kiểm thử XPath selector allowlist
+## 15. XPath selector allowlist testing matrix
 
-| Tình huống | Thuộc tính cần kiểm tra | Kết quả mong đợi |
+| Scenario | Property to Verify | Expected Result |
 | --- | --- | --- |
-| `field=title` | Key hợp lệ | Chọn `./title/text()` |
-| `field=price` | Key hợp lệ | Chọn `./price/text()` |
-| `field=sku` | Key hợp lệ | Chọn `./sku/text()` |
-| `field=internalNote` | Field không được công bố | Từ chối dù tên đơn giản |
-| `field=..` | XPath axis/path | Từ chối trước đánh giá |
-| `field=//*` | Selector quá rộng | Từ chối |
-| `field=title%7Cprice` (giải mã thành phép hợp) | Phép hợp biểu thức | Từ chối do không có trong allowlist |
-| `field=ancestor::*` | Axis không được hỗ trợ | Từ chối |
-| `field=` | Chuỗi rỗng | Từ chối |
-| `field=["title"]` | Sai kiểu scalar | Từ chối |
-| `field=title&field=price` | Duplicate query parameter | Từ chối theo hợp đồng một giá trị |
-| `itemId=P-100` | Giá trị ID hợp lệ | Bind qua biến, không ghép nguồn |
-| ID chứa dấu nháy và toán tử XPath | Ranh giới biến XPath | Không thay đổi cấu trúc expression |
-| ID khác tenant | Object-level authorization | Không trả item |
-| Key hợp lệ nhưng role không được xem `price` | Field-level authorization | Từ chối trường giá |
-| XPath trả nhiều text node ngoài schema | Kiểm tra cardinality | Không âm thầm trả dữ liệu ngoài hợp đồng |
-| XML có namespace khác | Namespace mapping | Không chọn nhầm node |
-| XML có DTD/entity ngoài chính sách | XML parser | Từ chối hoặc không resolve theo cấu hình |
-| Selector được áp dụng trên document quá lớn | Availability | Bị giới hạn kích thước/chi phí |
-| Output có ký tự `<`, `&` | HTML/DOM sink | Encode hoặc sử dụng `textContent` |
-| XQuery chọn `doc()` khác nguồn được phép | Resource authorization | Không cho truy cập tùy ý |
+| `field=title` | Valid key | Selects `./title/text()` |
+| `field=price` | Valid key | Selects `./price/text()` |
+| `field=sku` | Valid key | Selects `./sku/text()` |
+| `field=internalNote` | Unpublished field | Rejected despite simple name |
+| `field=..` | XPath axis/path | Rejected prior to evaluation |
+| `field=//*` | Overly broad selector | Rejected |
+| `field=title%7Cprice` (decodes to union) | Expression union | Rejected because not in allowlist |
+| `field=ancestor::*` | Unsupported axis | Rejected |
+| `field=` | Empty string | Rejected |
+| `field=["title"]` | Wrong scalar type | Rejected |
+| `field=title&field=price` | Duplicate query parameter | Rejected per single-value contract |
+| `itemId=P-100` | Valid ID value | Bound via variable, never concatenated into source |
+| ID with quotes and XPath operators | XPath variable boundary | Does not alter expression structure |
+| Cross-tenant ID | Object-level authorization | Does not return item |
+| Valid key, role barred from `price` | Field-level authorization | Rejects price field |
+| XPath returns extra text nodes outside schema | Cardinality check | Never silently returns out-of-contract data |
+| XML with different namespace | Namespace mapping | Does not match unintended nodes |
+| XML with out-of-policy DTD/entity | XML parser | Rejected or not resolved per configuration |
+| Selector run on huge document | Availability | Bounded by size/cost limits |
+| Output contains `<`, `&` | HTML/DOM sink | Encoded or rendered via `textContent` |
+| XQuery `doc()` targeting unapproved source | Resource authorization | Arbitrary access blocked |
 
-### 15.1. Unit test với Python/lxml
+### 15.1. Unit tests with Python/`lxml`
 
-Giả sử đã có `parse_catalog_xml`, `parse_field_key`, `ITEM_LOOKUP`, `read_catalog_field` và `Actor`:
+Assuming `parse_catalog_xml`, `parse_field_key`, `ITEM_LOOKUP`, `read_catalog_field`, and `Actor` are defined:
 
 ```python
 import pytest
@@ -712,7 +712,7 @@ def test_other_tenant_not_visible():
 
 
 def test_xpath_variables_do_not_reparse_id_as_expression():
-    # Thử trực tiếp biến XPath để tách hiệu quả binding khỏi regex ID.
+    # Test the XPath variable directly to isolate binding from the ID regex.
     matches = ITEM_LOOKUP(
         ROOT,
         item_id="x' or '1'='1",
@@ -721,60 +721,60 @@ def test_xpath_variables_do_not_reparse_id_as_expression():
     assert matches == []
 ```
 
-Test cuối chỉ xác nhận: chuỗi có ký pháp giống cú pháp XPath **vẫn được xử lý như giá trị** khi bind qua variable; nó không bị coi là predicate. Trong endpoint ví dụ, `parse_item_id` còn có thể từ chối ID này vì không phù hợp format.
+The last test confirms that a string resembling XPath syntax **is still treated as a value** when bound via a variable, never as a predicate. In the example endpoint, `parse_item_id` also rejects such IDs for violating format rules.
 
-### 15.2. Integration test và kiểm tra luồng dữ liệu
+### 15.2. Integration tests and data-flow verification
 
-Bên cạnh unit test, cần xác minh:
+Alongside unit tests, verify that:
 
-1. Query parameter parser thực sự trả **một string**, không dùng bản raw sau validation.
-2. Endpoint không bao giờ truyền `field` thô trực tiếp vào `xpath()`/`evaluate()`.
-3. Khi dùng XPath variables, giá trị có ký tự đặc biệt không thay đổi query source.
-4. Selector được đánh giá trên đúng subtree đã được kiểm tra quyền.
-5. Người dùng khác tenant/ACL không thấy node trái phép, dù selector có trong allowlist.
-6. XML không hợp lệ, XML quá lớn, DTD/entity bị chặn theo parser policy.
-7. Namespaces được resolve theo cấu hình cố định.
-8. Nếu kết quả được đưa lên HTML/JavaScript, cơ chế output encoding được áp dụng đúng ngữ cảnh.
-9. Biểu thức XPath/XQuery bị giới hạn chi phí và thời gian theo yêu cầu dịch vụ.
-10. Dữ liệu từ XML được dùng tiếp ở SQL, shell, template hoặc LLM **không được nâng thành cú pháp/chỉ thị**.
+1. The query-parameter parser returns **a single string**, and raw unvalidated inputs are never reused afterward.
+2. The endpoint never passes raw `field` straight into `xpath()`/`evaluate()`.
+3. When using XPath variables, values with special characters do not alter query source.
+4. Selectors run only against the already permission-checked subtree.
+5. Users from other tenants/ACLs cannot view unauthorized nodes even when the selector is allowlisted.
+6. Malformed XML, oversized XML, and DTDs/entities are blocked per parser policy.
+7. Namespaces resolve against fixed configurations.
+8. Results rendered into HTML/JavaScript receive context-appropriate output encoding.
+9. XPath/XQuery expressions stay within service cost and time budgets.
+10. Data extracted from XML and passed to SQL, shell, templates, or LLMs **is never promoted into syntax or instructions**.
 
-Đừng chỉ kiểm tra phản hồi có mã `200`; hãy kiểm tra cả **những trường hợp phải từ chối** và **không có nội dung nhạy cảm trong response**.
+Do not check only for HTTP `200`; test **rejection cases** and verify **no sensitive content leaks in responses**.
 
-## 16. Anti-patterns và cách sửa
+## 16. Anti-patterns and remediations
 
-| Anti-pattern | Vì sao sai? | Cách thay thế |
+| Anti-pattern | Why Is It Wrong? | Replacement |
 | --- | --- | --- |
-| Ghép `itemId` vào dấu nháy XPath | Dữ liệu có thể đổi predicate | Bind XPath variable |
-| Ghép raw `field` vào path | Client quyết định node/axis/hàm | Map field key sang selector cố định |
-| Chỉ kiểm tra selector bằng regex | Tên field nhạy cảm vẫn có thể hợp lệ | Exact-match allowlist nghiệp vụ |
-| Cho chọn mọi selector XML | Phạm vi rộng, khó bảo vệ quyền và chi phí | Mã nghiệp vụ + subtree/field allowlist |
-| Ghép `tenantId` do client gửi | Có thể làm rơi scope quyền | Tenant từ authenticated principal |
-| Chỉ chặn dấu nháy đơn | Không bảo vệ các vùng cấu trúc khác | Variable binding + cấu trúc cố định |
-| Dùng XML parser mặc định cho nguồn ngoài | Có thể bật DTD/entity/external resources theo cấu hình | Cấu hình parser và giới hạn tài nguyên |
-| Chuyển toàn bộ XML cho frontend | Có thể lộ field nội bộ | DTO tối thiểu theo quyền |
-| Đem XPath result vào `innerHTML` | Rủi ro XSS tại HTML parser | `textContent` hoặc output encoding đúng ngữ cảnh |
-| Cho raw XQuery source qua request | Client điều khiển chương trình truy vấn | Query cố định, external variables, allowlist |
+| Splicing `itemId` into XPath quotes | Data can alter predicates | Bind XPath variable |
+| Splicing raw `field` into the path | Client chooses nodes/axes/functions | Map field key to fixed selector |
+| Checking selectors only with regex | Sensitive field names can still pass | Exact-match business allowlist |
+| Allowing arbitrary XML selectors | Overly broad scope, hard to govern access and cost | Business codes + subtree/field allowlists |
+| Accepting `tenantId` from the client | Drops authorization scope | Tenant from authenticated principal |
+| Blocking only single quotes | Leaves other structural regions unprotected | Variable binding + fixed structure |
+| Using default XML parser on external inputs | May enable DTDs/entities/external resources | Harden parser and enforce resource limits |
+| Sending full XML to frontend | May expose internal fields | Minimal authorized DTO |
+| Inserting XPath results into `innerHTML` | XSS risk at HTML parser | `textContent` or context-aware output encoding |
+| Accepting raw XQuery source in requests | Client controls query program | Fixed queries, external variables, allowlists |
 
-Không nên coi việc dùng `try/except` để bắt lỗi parser là biện pháp chống injection. Parser có thể **chấp nhận một biểu thức hợp lệ nhưng ngoài ý định**, vì vậy “không phát sinh lỗi” không chứng minh an toàn.
+Never treat wrapping evaluator calls in `try/except` to catch parser errors as an injection defense. The parser can **accept a syntactically valid yet unintended expression**, so "no exception thrown" proves nothing about safety.
 
-## 17. Tình huống thực hành: tài liệu nhân sự XML
+## 17. Hands-on scenario: HR XML document
 
-Một hệ thống lưu hồ sơ nhân sự dạng XML:
+A system stores HR records in XML:
 
 ```xml
 <employees>
   <employee id="E-17" department="sales">
     <name>Lan</name>
-    <jobTitle>Nhân viên kinh doanh</jobTitle>
+    <jobTitle>Sales Representative</jobTitle>
     <salary>30000000</salary>
     <privateContact>...</privateContact>
   </employee>
 </employees>
 ```
 
-API muốn cho nhân viên xem hai trường `name` và `jobTitle` của chính họ, còn quản lý có thể xem một số trường khác theo chính sách.
+The API wants employees to view their own `name` and `jobTitle`, while managers may view additional fields per policy.
 
-**Thiết kế rủi ro:**
+**Risky design:**
 
 ```python
 expression = (
@@ -784,35 +784,35 @@ expression = (
 return xml_root.xpath(expression)
 ```
 
-Người gọi có thể ảnh hưởng cả predicate và selector. Không có authorization, không giới hạn field, và đầu ra là tập nút XML có thể vượt hợp đồng.
+The caller can influence both the predicate and the selector. There is no authorization, no field restriction, and the output returns an XML node-set exceeding the contract.
 
-**Thiết kế phù hợp:**
+**Appropriate design:**
 
-1. Xác thực người gọi và suy ra `employee_id`/department/role từ server.
-2. Nếu cho chọn ID khác, kiểm tra ACL: chủ thể có được đọc nhân viên đó không?
-3. Định nghĩa `FIELD_SELECTORS` với mã `name` và `jobTitle` cho mọi nhân viên; mã `salary` chỉ áp dụng nếu role/ACL thực sự cho phép.
-4. Lookup employee bằng biểu thức cố định với biến XPath cho ID và phạm vi.
-5. Dùng selector tương đối trên node employee đã được kiểm tra quyền.
-6. Trả DTO chỉ chứa dữ liệu được phép; không xuất nguyên XML chứa `salary`/`privateContact`.
-7. Escape output ở HTML, giới hạn XML parser và thời gian đánh giá.
-8. Test người dùng thường thử `field=salary` và `field=privateContact` đều bị từ chối dù tên hoàn toàn hợp lệ về cú pháp.
+1. Authenticate the caller and derive `employee_id`/department/role on the server.
+2. If selecting another ID is permitted, check ACLs: may the principal read that employee?
+3. Define `FIELD_SELECTORS` with `name` and `jobTitle` for all employees; expose `salary` only when role/ACL explicitly permits it.
+4. Look up the employee using a fixed expression with XPath variables for ID and scope.
+5. Apply the relative selector on the permission-verified employee node.
+6. Return a DTO containing only authorized data; never expose raw XML containing `salary`/`privateContact`.
+7. Escape output in HTML, harden the XML parser, and bound evaluation time.
+8. Test that an ordinary user requesting `field=salary` or `field=privateContact` is rejected even though both names are syntactically valid.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-- Vì sao `field=name` phải là **mã nghiệp vụ** thay vì đoạn XPath tự do?
-- `$employee_id` ở biểu thức XPath có vai trò khác gì với đường dẫn `/employees/employee`?
-- Nếu client gửi ID có dấu nháy, binding bảo vệ cấu trúc truy vấn như thế nào?
-- Có thể dùng regex cho tên node thay allowlist không? Vì sao?
-- Nếu người dùng có quyền đọc employee nhưng không có quyền xem salary, bước kiểm tra nào còn thiếu?
-- Tại sao khóa external entities ở XML parser không thay thế selector allowlist?
-- Nếu kết quả XPath sau đó được đưa vào HTML hoặc lệnh shell, còn cần biện pháp nào?
+- Why must `field=name` be a **business code** instead of a free-form XPath fragment?
+- How does `$employee_id`'s role in an XPath expression differ from `/employees/employee`?
+- When a client sends an ID containing quotes, how does binding protect query structure?
+- Can regex validation on node names replace an allowlist? Why or why not?
+- If a user can read an employee record but cannot view salary, which check is still missing?
+- Why does disabling external entities in the XML parser not replace a selector allowlist?
+- If XPath output is later placed into HTML or a shell command, what extra controls are required?
 
-## 18. Tổng kết
+## 18. Summary
 
-**Allowlist XPath selector** là cách biến quyền lựa chọn của client thành **một tập đường đi đã được server kiểm soát**. Client chọn `title`, `price` hoặc mã nghiệp vụ khác; server tự quyết định biểu thức XPath, phạm vi subtree và kiểu dữ liệu trả về. Không cho client gửi raw selector/axis/predicate/function rồi thực thi như nguồn truy vấn.
+**Allowlist XPath selectors** convert client choice into **a server-controlled set of paths**. Clients select `title`, `price`, or another business code; the server determines the exact XPath expression, subtree scope, and returned data types. Never let clients submit raw selectors, axes, predicates, or functions to be executed as query source.
 
-**Biến XPath dùng để truyền giá trị; allowlist dùng để chọn cấu trúc.** Hai cơ chế bổ sung cho nhau: ID, tên hoặc giá trị lọc cần binding khi engine hỗ trợ, còn tên nút, đường dẫn, toán tử và loại truy vấn động cần lựa chọn cấu trúc an toàn từ code. Với XQuery, nguyên tắc tương tự nhưng API truyền external variables phụ thuộc processor.
+**XPath variables pass values; allowlists choose structure.** Both mechanisms complement each other: IDs, names, or filter values require binding where the engine supports it, whereas node names, paths, operators, and dynamic query types require safe structural selection in code. For XQuery, the same principle holds, though external-variable binding APIs vary by processor.
 
-Để phòng vệ đầy đủ, cần thêm **XML parser an toàn, giới hạn tài nguyên, authorization của principal đối với document/nút/field, output encoding theo sink và kiểm thử các ca ngoài phạm vi**. Không xem một selector đã nằm trong allowlist là bằng chứng cho quyền truy cập dữ liệu.
+Complete defense also requires **a safe XML parser, resource limits, principal authorization over documents/nodes/fields, sink-specific output encoding, and out-of-scope testing**. Never treat an allowlisted selector as proof of data access authorization.
 
-Khi review, hãy hỏi: **“Dữ liệu bên ngoài chỉ chọn khóa nghiệp vụ được phép, hay đang được ghép thành biểu thức mà XPath/XQuery engine sẽ diễn giải như cú pháp?”**
+During review, ask: **"Does external input merely select an authorized business key, or is it being concatenated into an expression that the XPath/XQuery engine will interpret as syntax?"**

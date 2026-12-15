@@ -1,499 +1,499 @@
-# Data import: kiểm kê và bảo vệ bề mặt tiếp nhận dữ liệu
+# Data import: inventorying and securing the data ingestion surface
 
-**Data import** là quá trình đưa dữ liệu từ một nguồn bên ngoài hoặc một hệ thống khác vào data store, data platform hoặc ứng dụng. Dữ liệu có thể đi vào qua file upload, API, webhook, queue, event stream, database connector, SFTP, object storage, ETL/ELT pipeline hoặc công cụ quản trị. Sau khi tiếp nhận, hệ thống thường phân tích định dạng, kiểm tra schema, chuẩn hóa, ánh xạ trường, xác thực quyền, loại trùng và ghi dữ liệu vào vùng staging hoặc kho đích.
+**Data import** is the process of bringing data from an external source or another system into a data store, data platform, or application. Data may enter via file uploads, APIs, webhooks, queues, event streams, database connectors, SFTP, object storage, ETL/ELT pipelines, or administrative tools. After ingestion, systems typically parse formats, validate schemas, normalize, map fields, verify permissions, deduplicate, and write data into staging areas or target stores.
 
-Trong quản lý bề mặt tấn công, **data import surface** là tập hợp nguồn gửi, endpoint, credential, parser, pipeline, vùng lưu tạm, quy tắc biến đổi và điểm ghi dữ liệu có thể làm thay đổi data store. Bề mặt này bao gồm cả đường nhập tương tác và tác vụ batch/stream chạy tự động. Một import job không có endpoint công khai vẫn có thể bị tác động nếu người dùng không đáng tin có thể ghi vào bucket, publish message, thay file trên SFTP hoặc sửa cấu hình nguồn.
+In attack surface management, the **data import surface** encompasses the senders, endpoints, credentials, parsers, pipelines, temporary storage, transformation rules, and write targets capable of altering a data store. This surface covers both interactive import paths and automated batch/stream jobs. Even an import job lacking a public endpoint can be affected if untrusted users can write to a bucket, publish messages, swap SFTP files, or alter source configurations.
 
-Dữ liệu nhập vào cần được coi là không đáng tin cậy cho đến khi xác minh được nguồn, tính toàn vẹn, cấu trúc và quyền sử dụng. File có chữ ký hợp lệ vẫn có thể chứa dữ liệu sai nghiệp vụ; JSON đúng schema vẫn có thể yêu cầu truy cập đối tượng của tenant khác; một bản ghi hợp lệ về cú pháp vẫn có thể gây sai lệch báo cáo hoặc làm nhiễm bẩn dữ liệu huấn luyện. Vì vậy, cần bảo vệ toàn bộ đường đi từ nguồn đến đích, gắn quyết định nhập với danh tính, tenant, phiên bản schema và bằng chứng kiểm tra.
+Incoming data must be treated as untrusted until source, integrity, structure, and usage rights are verified. A validly signed file can still contain invalid business data; schema-valid JSON can still request access to another tenant's objects; a syntactically valid record can skew reports or poison training data. Therefore, protect the entire path from source to destination, binding import decisions to verified identity, tenant, schema version, and validation evidence.
 
-## 1. Data import trong bề mặt tấn công data store
+## 1. Data import in the data-store attack surface
 
-Data import tạo ra một đường ghi vào hệ thống. Đường này thường có quyền rộng hơn chức năng đọc thông thường vì pipeline có thể tạo bản ghi, cập nhật nhiều hàng, ghi object, kích hoạt trigger hoặc thay đổi trạng thái nghiệp vụ. Nếu kiểm soát không tốt, dữ liệu độc hại hoặc sai lệch có thể đi sâu vào kho chính và lan sang hệ thống downstream.
+Data import creates a write path into systems. This path often holds broader rights than ordinary read features because pipelines can create records, update many rows, write objects, fire triggers, or alter business states. Without strong controls, malicious or malformed data can enter primary stores and propagate to downstream systems.
 
-Một quy trình import có thể thực hiện các hành động sau:
+An import workflow may:
 
-- Tạo hoặc cập nhật khách hàng, người dùng, đơn hàng và hồ sơ.
-- Nạp dữ liệu tài chính, bảng giá, danh mục hoặc dữ liệu đối soát.
-- Nhập tài liệu, ảnh, log, backup hoặc dữ liệu phân tích.
-- Đồng bộ dữ liệu giữa tenant, hệ thống nội bộ và đối tác.
-- Cập nhật quyền, cấu hình, mapping hoặc trạng thái tài khoản.
-- Phát sinh event downstream, báo cáo, notification hoặc workflow.
-- Ghi dữ liệu vào data lake, warehouse, search index hoặc feature store.
+- Create or update customers, users, orders, and profiles.
+- Load financial figures, price lists, catalogs, or reconciliation records.
+- Ingest documents, images, logs, backups, or analytics datasets.
+- Synchronize data across tenants, internal systems, and partners.
+- Update permissions, configurations, mappings, or account states.
+- Trigger downstream events, reports, notifications, or workflows.
+- Write data into data lakes, warehouses, search indexes, or feature stores.
 
-Một lỗi import có thể ảnh hưởng đến tính bí mật, toàn vẹn và sẵn sàng. Dữ liệu có thể bị đọc từ nguồn sai, ghi vào tenant sai, ghi đè bản ghi hợp lệ, tạo trùng lặp, làm cạn tài nguyên parser hoặc kích hoạt nghiệp vụ không mong muốn. Cần xác định rõ import nào chỉ thêm dữ liệu, import nào cập nhật dữ liệu hiện có và import nào có thể xóa hoặc thay thế dữ liệu.
+An import flaw can affect confidentiality, integrity, and availability. Data may be read from the wrong source, written to the wrong tenant, overwrite valid records, create duplicates, exhaust parser resources, or trigger unintended business logic. Clearly distinguish imports that only append data, imports that update existing records, and imports permitted to delete or replace data.
 
-### 1.1. Phân biệt nguồn, importer và data store
+### 1.1. Distinguishing Sources, Importers, and Data Stores
 
-| Thành phần | Vai trò | Câu hỏi bảo mật |
+| Component | Role | Security Questions |
 |---|---|---|
-| Source | File, API, database, partner, event hoặc người gửi | Ai kiểm soát nguồn và nội dung? |
-| Ingress endpoint | API, bucket, SFTP, queue hoặc connector | Ai có thể đưa dữ liệu vào? |
-| Importer/parser | Đọc, giải mã và phân tích định dạng | Parser xử lý input không tin cậy thế nào? |
-| Validation/mapping | Kiểm tra schema, kiểu dữ liệu và quan hệ | Dữ liệu nào được chấp nhận và ánh xạ vào đâu? |
-| Staging/quarantine | Giữ dữ liệu trước khi phát hành | Ai có thể đọc, sửa hoặc phê duyệt? |
-| Commit/load service | Ghi dữ liệu vào kho đích | Quyền ghi và tính nguyên tử được bảo vệ ra sao? |
-| Data store | Database, object store, warehouse, index | Phạm vi tenant, ACL và backup thế nào? |
-| Downstream consumer | Báo cáo, API, ML, workflow và hệ thống khác | Dữ liệu sai có thể lan đến đâu? |
+| Source | File, API, database, partner, event, or sender | Who controls the source and content? |
+| Ingress endpoint | API, bucket, SFTP, queue, or connector | Who can submit data? |
+| Importer/parser | Reads, decodes, and parses formats | How does the parser handle untrusted input? |
+| Validation/mapping | Checks schemas, types, and relationships | Which data is accepted and where does it map? |
+| Staging/quarantine | Holds data prior to release | Who can read, modify, or approve? |
+| Commit/load service | Writes data to target store | How are write privileges and atomicity protected? |
+| Data store | Database, object store, warehouse, index | How are tenant scope, ACLs, and backups enforced? |
+| Downstream consumers | Reports, APIs, ML, workflows, other systems | How far can bad data propagate? |
 
-Importer là thành phần xử lý dữ liệu, không phải nguồn xác thực độc lập. Không nên tin các trường `created_by`, `tenant_id`, `role`, `owner` hoặc `approved` chỉ vì chúng có trong file. Những giá trị này phải được xác minh bằng danh tính và policy phía server.
+An importer processes data—it is not an independent authentication authority. Never trust `created_by`, `tenant_id`, `role`, `owner`, or `approved` fields merely because they appear inside an uploaded file. Verify these attributes using server-side identity and policies.
 
-## 2. Các kiểu nguồn và đường nhập dữ liệu
+## 2. Source types and ingestion paths
 
-Inventory cần bao phủ mọi nguồn thực tế, kể cả nguồn được vận hành bởi hệ thống nội bộ hoặc đối tác. Tệp được chuyển qua một bucket riêng vẫn là đầu vào không tin cậy nếu người gửi có thể kiểm soát nội dung.
+Inventories must cover every actual source, including those operated by internal systems or partners. A file delivered via a private bucket remains untrusted input if the sender controls its content.
 
-| Kiểu nguồn | Ví dụ | Rủi ro cần kiểm kê |
+| Source Type | Examples | Risks to Inventory |
 |---|---|---|
-| Web/mobile upload | CSV, Excel, PDF, JSON hoặc ảnh | File giả định dạng, payload lớn, quyền upload và tenant mapping |
-| REST/GraphQL API | JSON/XML hoặc bulk request | Authentication, schema, mass assignment, quota và object authorization |
-| Webhook | Sự kiện từ SaaS/đối tác | Chữ ký, replay, nguồn gửi, duplicate event và schema drift |
-| SFTP/FTPS | File batch theo lịch | SSH key, thư mục, file replacement, naming và quyền đối tác |
-| Object storage | Bucket notification hoặc file drop | Bucket policy, object version, event spoofing và public access |
-| Queue/message broker | Message, topic, stream | Producer identity, poison message, ordering và retry loop |
-| Database connector | CDC, bulk load, replication | Credential đọc, quyền schema/table, snapshot và consistency |
-| ETL/ELT pipeline | Scheduler, workflow, data integration | Service identity, transform code, dependency và secret |
-| Admin/import console | Công cụ vận hành nội bộ | Privileged access, approval, audit và separation of duties |
-| Third-party connector | CRM, ERP, payment, document SaaS | OAuth scope, tenant binding, webhook authenticity và vendor changes |
+| Web/mobile uploads | CSV, Excel, PDF, JSON, or images | Spoofed formats, oversized payloads, upload rights, tenant mapping |
+| REST/GraphQL APIs | JSON/XML or bulk requests | Authentication, schemas, mass assignment, quotas, object authz |
+| Webhooks | Events from SaaS/partners | Signatures, replay, sender identity, duplicates, schema drift |
+| SFTP/FTPS | Scheduled batch files | SSH keys, directories, file replacement, naming, partner rights |
+| Object storage | Bucket notifications or file drops | Bucket policies, object versions, event spoofing, public access |
+| Queues/message brokers | Messages, topics, streams | Producer identities, poison messages, ordering, retry loops |
+| Database connectors | CDC, bulk loads, replication | Read credentials, schema/table rights, snapshots, consistency |
+| ETL/ELT pipelines | Schedulers, workflows, data integration | Service identities, transform code, dependencies, secrets |
+| Admin/import consoles | Internal operational tools | Privileged access, approvals, auditing, separation of duties |
+| Third-party connectors | CRM, ERP, payment, document SaaS | OAuth scopes, tenant binding, webhook authenticity, vendor changes |
 
-### 2.1. File import
+### 2.1. File Imports
 
-File import thường có nhiều bước: nhận file, lưu tạm, xác định định dạng, giải nén, parse, validate, transform và load. Mỗi bước có thể dùng thư viện khác nhau và có giới hạn tài nguyên riêng. File có thể chứa archive lồng, macro, công thức, XML entity, dữ liệu nhị phân hoặc metadata nhạy cảm.
+File imports typically span multiple stages: receiving, temporary staging, format detection, decompression, parsing, validation, transformation, and loading. Each step may use distinct libraries with separate resource limits. Files can embed nested archives, macros, formulas, XML entities, binary payloads, or sensitive metadata.
 
-### 2.2. API và bulk import
+### 2.2. APIs and Bulk Imports
 
-API có thể nhận một bản ghi hoặc một batch lớn. Cần xác định giới hạn số bản ghi, kích thước body, độ sâu JSON, số trường, thời gian xử lý và cách phân trang. Một endpoint bulk có thể tạo tải lớn hơn nhiều so với API CRUD thông thường và cần quota riêng.
+APIs may accept single records or large batches. Enforce caps on record counts, body sizes, JSON nesting depth, field counts, processing duration, and pagination. Bulk endpoints impose far greater load than standard CRUD APIs and require dedicated quotas.
 
-### 2.3. Stream, queue và event import
+### 2.3. Stream, Queue, and Event Imports
 
-Event có thể đến nhiều lần, sai thứ tự hoặc bị gửi lại sau timeout. Cần ghi nhận producer, event ID, partition/offset, schema version và thời điểm phát sinh. Không giả định một message chỉ được xử lý đúng một lần trừ khi nền tảng và thiết kế đảm bảo điều đó; phần lớn hệ thống cần idempotency ở tầng nghiệp vụ.
+Events can arrive multiple times, out of order, or replayed after timeouts. Record producer, event ID, partition/offset, schema version, and emission time. Never assume a message is processed exactly once unless the platform and design guarantee it; most systems need business-layer idempotency.
 
-### 2.4. Database-to-database import
+### 2.4. Database-to-Database Imports
 
-Connector hoặc bulk loader có thể truy cập trực tiếp bảng, view hoặc replication stream. Tách credential đọc nguồn và credential ghi đích; giới hạn schema/table; xác định snapshot consistency, transaction boundary và quyền thực hiện DDL. Không dùng tài khoản database admin chung cho cả extract và load nếu chỉ cần quyền cụ thể.
+Connectors or bulk loaders may access tables, views, or replication streams directly. Separate source-read credentials from target-write credentials; restrict schemas/tables; define snapshot consistency, transaction boundaries, and DDL permissions. Never share a single database admin account for both extract and load when scoped rights suffice.
 
-## 3. Bản đồ luồng dữ liệu và trust boundary
+## 3. Data flow mapping and trust boundaries
 
-Một pipeline điển hình đưa dữ liệu vào vùng quarantine/staging, xác minh nguồn và định dạng, kiểm tra schema/chính sách, transform rồi commit vào kho đích. Cần thể hiện các bước có quyền đọc/ghi, các nơi dữ liệu được lưu và những dịch vụ có thể kích hoạt pipeline.
+A typical pipeline places incoming data in quarantine/staging, verifies source and format, validates schemas/policies, transforms, and commits to the target store. Map every step holding read/write rights, storage locations, and services capable of triggering the pipeline.
 
 ```mermaid
 flowchart LR
     A[User / partner / source system] --> B[Ingress: API, SFTP, bucket, queue]
-    B --> C[Source authentication và authorization]
+    B --> C[Source authentication and authorization]
     C --> D[Quarantine / immutable staging]
-    D --> E[Type, size, checksum và malware checks]
-    E --> F[Parser và schema validation]
+    D --> E[Type, size, checksum and malware checks]
+    E --> F[Parser and schema validation]
     F --> G[Business validation / tenant mapping]
-    G --> H[Transform và deduplication]
+    G --> H[Transform and deduplication]
     H --> I[Approval / policy decision]
     I --> J[Transactional load / data store]
     J --> K[Downstream consumers]
-    D --> L[Audit, lineage và quarantine review]
+    D --> L[Audit, lineage and quarantine review]
     E --> L
     F --> L
     J --> L
 ```
 
-Các trust boundary quan trọng:
+Critical trust boundaries:
 
-- Từ người gửi hoặc hệ thống nguồn đến ingress endpoint.
-- Từ ingress đến vùng staging/quarantine.
-- Từ raw data sang parser và transform worker.
-- Từ dữ liệu đã validate sang dữ liệu được phê duyệt.
-- Từ importer sang database/object store/warehouse.
-- Từ kho chính sang downstream consumer và data sharing.
-- Từ control plane của pipeline sang runtime identity/secret.
+- From sender or source system to ingress endpoint.
+- From ingress to staging/quarantine storage.
+- From raw data to parsers and transform workers.
+- From validated data to approved data.
+- From importer to databases/object stores/warehouses.
+- From primary store to downstream consumers and data sharing.
+- From pipeline control plane to runtime identities/secrets.
 
-Một pipeline có thể sử dụng nhiều service account. Mỗi identity cần quyền tối thiểu cho một bước; không cấp một credential có quyền đọc mọi nguồn, ghi mọi đích và phê duyệt mọi batch. Tách quyền upload, parse, approve, commit và rollback giúp giảm tác động nếu một thành phần bị xâm phạm.
+A pipeline may use several service accounts. Grant each identity least privilege for one step; never grant one credential rights to read every source, write every destination, and approve every batch. Separating upload, parse, approve, commit, and rollback limits blast radius if one component is compromised.
 
-## 4. Kiểm kê data import surface
+## 4. Inventorying the data import surface
 
-Mỗi nguồn và pipeline nên có bản ghi riêng, đặc biệt khi có policy hoặc principal khác nhau. Với mỗi import job, cần liên kết source, endpoint, parser, staging, destination và downstream consumer.
+Each source and pipeline warrants its own record, especially when policies or principals differ. Link source, endpoint, parser, staging, destination, and downstream consumers for each import job.
 
-| Nhóm | Trường cần ghi nhận | Câu hỏi cần trả lời |
+| Category | Fields to Record | Questions to Answer |
 |---|---|---|
-| Định danh | Import ID, pipeline, environment, region | Quy trình nào đang nạp dữ liệu? |
-| Source | Tổ chức, hệ thống, bucket, database, topic, file path | Dữ liệu đến từ đâu? |
-| Principal | User, service account, partner identity, producer | Ai được gửi và kích hoạt import? |
-| Ingress | URL, bucket, SFTP endpoint, queue, connector | Điểm vào cụ thể nào được dùng? |
-| Format | CSV, XLSX, JSON, XML, Parquet, Avro, binary | Parser nào xử lý dữ liệu? |
-| Schema | Schema ID/version, mapping và compatibility | Cấu trúc nào được chấp nhận? |
-| Data class | PII, financial, confidential, public | Dữ liệu có mức nhạy cảm nào? |
-| Tenant | Tenant mapping, owner, source namespace | Dữ liệu thuộc tổ chức nào? |
-| Staging | Bucket/table, encryption, retention, ACL | Dữ liệu chưa duyệt nằm ở đâu? |
-| Transform | Code/version, dependency, lookup/reference data | Dữ liệu bị thay đổi theo quy tắc nào? |
-| Destination | Database/schema/table, bucket, index, warehouse | Dữ liệu được ghi vào đâu? |
-| Privilege | Read/write/DDL/delete/approval scope | Importer có thể tác động những gì? |
-| Integrity | Checksum, signature, row count, sequence | Làm sao phát hiện thay đổi hoặc thiếu dữ liệu? |
-| Abuse control | Size, rate, batch, concurrency, timeout | Có thể bị lạm dụng để cạn tài nguyên không? |
-| Recovery | Transaction, checkpoint, rollback, replay | Có thể khôi phục khi import lỗi không? |
-| Observability | Audit, lineage, metrics, alert | Có thể truy vết batch và record không? |
-| Ownership | Owner, approver, vendor, review date | Ai chịu trách nhiệm? |
+| Identification | Import ID, pipeline, environment, region | Which process ingests data? |
+| Source | Organization, system, bucket, database, topic, file path | Where does data originate? |
+| Principal | User, service account, partner identity, producer | Who can submit and trigger imports? |
+| Ingress | URL, bucket, SFTP endpoint, queue, connector | Which exact entry point is used? |
+| Format | CSV, XLSX, JSON, XML, Parquet, Avro, binary | Which parser processes the data? |
+| Schema | Schema ID/version, mapping, compatibility | Which structure is accepted? |
+| Data class | PII, financial, confidential, public | How sensitive is the data? |
+| Tenant | Tenant mapping, owner, source namespace | Which organization owns the data? |
+| Staging | Bucket/table, encryption, retention, ACLs | Where does unapproved data sit? |
+| Transform | Code/version, dependencies, lookup/reference data | Which rules transform the data? |
+| Destination | Database/schema/table, bucket, index, warehouse | Where is data written? |
+| Privilege | Read/write/DDL/delete/approval scope | What can the importer modify? |
+| Integrity | Checksums, signatures, row counts, sequences | How are tampering or gaps detected? |
+| Abuse control | Size, rate, batch, concurrency, timeouts | Can it be abused for resource exhaustion? |
+| Recovery | Transactions, checkpoints, rollback, replay | Can it recover from failed imports? |
+| Observability | Audits, lineage, metrics, alerts | Can batches and records be traced? |
+| Ownership | Owner, approver, vendor, review date | Who is accountable? |
 
-Nếu chưa xác minh được owner, tenant mapping, source authenticity hoặc destination, ghi `unknown`/`pending-validation` và giao người phụ trách xác minh. Không suy luận độ tin cậy từ tên file, hostname, bucket name hoặc địa chỉ IP đơn lẻ.
+If owner, tenant mapping, source authenticity, or destination remain unverified, mark `unknown`/`pending-validation` and assign an owner to verify. Never infer trust solely from filenames, hostnames, bucket names, or IP addresses.
 
-### 4.1. Nguồn phát hiện inventory
+### 4.1. Inventory Discovery Sources
 
-Kết hợp asset registry, API catalog, data catalog, ETL orchestration, cloud storage policy, queue/topic configuration, database grants, SFTP accounts, CI/CD pipeline, secret manager và audit logs. Đối chiếu cấu hình khai báo với runtime job và các lịch chạy thực tế.
+Combine asset registries, API catalogs, data catalogs, ETL orchestrators, cloud storage policies, queue/topic configs, database grants, SFTP accounts, CI/CD pipelines, secret managers, and audit logs. Reconcile declarative configs against runtime jobs and live schedules.
 
-Không chỉ kiểm tra pipeline đang hoạt động tại thời điểm audit. Scheduled job có thể chạy theo tháng/quý; một import thủ công có thể chỉ xuất hiện khi có yêu cầu hỗ trợ; queue trigger có thể kích hoạt theo sự kiện hiếm. Tìm cả scheduler, dormant integration và quyền còn tồn tại sau khi connector bị ngừng.
+Do not inspect only pipelines running at audit time. Scheduled jobs may run monthly/quarterly; manual imports may run only for support tickets; queue triggers may fire on rare events. Locate schedulers, dormant integrations, and residual permissions left behind after retired connectors.
 
-## 5. Xác thực nguồn và quyền gửi dữ liệu
+## 5. Source authentication and submission authorization
 
-Nguồn import phải được xác thực theo loại kết nối. Địa chỉ IP hoặc tên file không đủ để chứng minh ai gửi. Một tài khoản nội bộ cũng có thể bị chiếm; một đối tác hợp lệ có thể gửi dữ liệu sai hoặc bị xâm phạm.
+Import sources must authenticate appropriately for the connection type. IP addresses or filenames do not prove sender identity. Internal accounts can also be compromised; valid partners can submit bad data or become compromised.
 
-Các cơ chế cần xem xét:
+Mechanisms to review:
 
-- API: OAuth/OIDC, mTLS hoặc workload identity; kiểm tra issuer, audience, expiry và scope.
-- Webhook: chữ ký HMAC/asymmetric, timestamp, event ID và chống replay.
-- SFTP: SSH key riêng cho đối tác, giới hạn thư mục và quyền file; quản lý rotation/revocation.
-- Object storage: bucket policy, principal, object version, event source và encryption.
-- Queue/event bus: producer identity, topic policy, schema registry và quyền publish.
-- Database connector: credential riêng, TLS, read-only source grant và quyền ghi đích tách biệt.
-- Admin console: SSO, MFA, RBAC, approval và audit.
+- APIs: OAuth/OIDC, mTLS, or workload identity; verify issuer, audience, expiry, and scope.
+- Webhooks: HMAC/asymmetric signatures, timestamps, event IDs, and replay protection.
+- SFTP: per-partner SSH keys, directory chroots, and file permissions; manage rotation/revocation.
+- Object storage: bucket policies, principals, object versions, event sources, and encryption.
+- Queues/event buses: producer identities, topic policies, schema registries, and publish rights.
+- Database connectors: dedicated credentials, TLS, read-only source grants, and separate target write rights.
+- Admin consoles: SSO, MFA, RBAC, approvals, and auditing.
 
-### 5.1. Không tin metadata do nguồn tự khai báo
+### 5.1. Do Not Trust Self-Declared Source Metadata
 
-Các trường như `tenant_id`, `source_system`, `uploaded_by`, `approved_by`, `is_trusted` hoặc `data_classification` có thể xuất hiện trong payload. Không dùng chúng làm bằng chứng duy nhất. Server phải xác định tenant và principal từ credential đã xác minh, sau đó đối chiếu metadata với hợp đồng nguồn và policy.
+Fields like `tenant_id`, `source_system`, `uploaded_by`, `approved_by`, `is_trusted`, or `data_classification` can appear inside payloads. Never rely on them as sole proof. Servers must derive tenant and principal from verified credentials, then cross-check metadata against source contracts and policies.
 
-Nếu đối tác được phép gửi dữ liệu cho nhiều tenant, mapping giữa partner identity và tenant phải được quản lý ở server-side registry. Không để caller tự chọn tenant tùy ý bằng cách sửa một field trong CSV/JSON.
+If a partner submits data for multiple tenants, manage partner-to-tenant mappings in a server-side registry. Never let callers switch tenants arbitrarily by editing a column in CSV/JSON.
 
-### 5.2. Integrity và provenance của nguồn
+### 5.2. Source Integrity and Provenance
 
-Khi cần bảo đảm file không bị thay đổi trên đường truyền, dùng TLS và checksum/hash được tính hoặc xác minh qua kênh đáng tin cậy. Với nguồn yêu cầu xác thực mạnh, có thể dùng chữ ký số hoặc manifest ký chứa file hash, batch ID, schema version, thời gian và sender identity.
+When guaranteeing files are unaltered in transit, use TLS and checksums/hashes verified over a trusted channel. For sources needing strong authenticity, use digital signatures or signed manifests containing file hash, batch ID, schema version, timestamp, and sender identity.
 
-Hash chỉ chứng minh nội dung khớp với giá trị hash đã biết; nếu hash và file đến cùng một kênh không xác thực, kẻ gửi vẫn có thể thay cả hai. Chữ ký cần được xác minh bằng khóa công khai đáng tin, có quy trình rotation/revocation và kiểm tra đúng mục đích ký.
+A hash proves content matches a known digest; if both hash and file arrive over the same unauthenticated channel, a sender can alter both. Verify signatures against trusted public keys with rotation/revocation procedures and validated key usage.
 
-## 6. File type validation và parser boundary
+## 6. File type validation and parser boundaries
 
-Không chọn parser chỉ dựa vào tên file hoặc phần mở rộng. Client hoặc đối tác có thể đổi extension/MIME; một file có thể chứa nội dung khác với định dạng khai báo. Dùng allowlist định dạng theo mục đích nghiệp vụ và kết hợp nhiều tín hiệu nhận dạng.
+Never choose parsers solely by filename or extension. Clients or partners can spoof extensions/MIME types; files can hold contents differing from declared types. Enforce format allowlists aligned to business need and combine multiple identification signals.
 
-Các bước kiểm tra:
+Checks:
 
-- Extension allowlist theo chức năng.
-- MIME type như một tín hiệu, không phải bằng chứng duy nhất.
-- Magic bytes/file signature với định dạng có chữ ký nhận dạng; với định dạng văn bản như CSV, kết hợp encoding, cấu trúc và schema vì CSV không có magic signature duy nhất đáng tin cậy.
-- Structural parsing bằng thư viện phù hợp và được cập nhật.
-- Kiểm tra kích thước, số trang, số sheet, số row/column và độ sâu lồng.
-- Kiểm tra archive, embedded object, external link, macro hoặc active content theo chính sách.
-- Từ chối định dạng mơ hồ, parser error hoặc loại không hỗ trợ.
+- Functional extension allowlists.
+- MIME types as one signal, never sole proof.
+- Magic bytes/file signatures for formats possessing reliable headers; for text formats like CSV, combine encoding, structure, and schema because CSV lacks a reliable magic signature.
+- Structural parsing via maintained, patched libraries.
+- Checks on size, page counts, sheet counts, row/column counts, and nesting depth.
+- Policy checks on archives, embedded objects, external links, macros, or active content.
+- Rejecting ambiguous formats, parser errors, or unsupported types.
 
-### 6.1. Parser là thành phần xử lý dữ liệu không tin cậy
+### 6.1. Parsers Process Untrusted Data
 
-CSV, Excel, XML, JSON, YAML, PDF, Parquet, Avro và archive đều có parser riêng với độ phức tạp khác nhau. Lỗi parser có thể dẫn đến crash, resource exhaustion, out-of-bounds, deserialization issue hoặc thực thi hành vi không mong muốn tùy thư viện và cách tích hợp.
+CSV, Excel, XML, JSON, YAML, PDF, Parquet, Avro, and archives each use parsers of varying complexity. Parser bugs can cause crashes, resource exhaustion, out-of-bounds memory issues, deserialization flaws, or unintended execution depending on library and integration.
 
-Chạy parser trong worker cô lập với quyền tối thiểu, filesystem tạm riêng, egress hạn chế và CPU/RAM/timeout giới hạn. Không chạy parser bằng tài khoản có quyền quản trị database hoặc cloud account. Cập nhật thư viện và theo dõi CVE của parser, decompressor, converter và native dependency.
+Run parsers inside isolated workers with least privilege, dedicated temporary filesystems, restricted egress, and capped CPU/RAM/timeouts. Never run parsers under accounts holding database or cloud admin rights. Keep libraries updated and track CVEs across parsers, decompressors, converters, and native dependencies.
 
-### 6.2. CSV và spreadsheet
+### 6.2. CSV and Spreadsheets
 
-CSV có vẻ đơn giản nhưng có các rủi ro về encoding, delimiter, quote, newline, type inference và formula. CSV là định dạng văn bản, không có magic bytes cố định để nhận dạng chắc chắn; cần dùng hợp đồng nguồn, encoding, cấu trúc dòng/cột và schema để xác minh. Giá trị như `00123` có thể bị chuyển thành số và mất số 0 đầu; ngày tháng có thể bị diễn giải khác theo locale; chuỗi dài có thể bị cắt; delimiter trong quoted field có thể làm lệch cột.
+CSV appears simple yet introduces risks around encoding, delimiters, quoting, newlines, type inference, and formulas. Because CSV is plain text without fixed magic bytes, validate using source contracts, encoding, row/column structure, and schemas. Values like `00123` can turn into numbers and strip leading zeros; dates can parse differently by locale; long strings can truncate; delimiters inside quoted fields can shift columns.
 
-Khi nhập CSV:
+When importing CSV:
 
-- Quy định encoding, delimiter, quote, escape và newline.
-- Định nghĩa schema cột, kiểu dữ liệu và quy tắc null rõ ràng.
-- Tránh tự suy luận kiểu dữ liệu từ vài dòng đầu nếu dữ liệu có thể không đồng nhất.
-- Giới hạn số cột, dòng, độ dài field và kích thước tổng.
-- Xử lý duplicate header, header trùng, cột lạ và cột bắt buộc bị thiếu.
-- Giữ nguyên giá trị thô khi cần audit; lưu normalized value tách biệt.
-- Kiểm tra các field định danh, mã bưu chính, số tài khoản và mã có số 0 đầu.
+- Specify encoding, delimiter, quote, escape, and newline rules.
+- Define explicit column schemas, data types, and null rules.
+- Avoid inferring types from the first few rows if later rows may diverge.
+- Cap column counts, row counts, field lengths, and total file size.
+- Handle duplicate headers, extra columns, and missing required columns.
+- Preserve raw values when needed for auditing; store normalized values separately.
+- Inspect identifier fields, postal codes, account numbers, and codes with leading zeros.
 
-**CSV formula injection** chủ yếu xảy ra khi dữ liệu được xuất hoặc mở trong spreadsheet có thể diễn giải giá trị bắt đầu bằng ký tự như `=`, `+`, `-` hoặc `@` thành công thức. Khi import, không nên tùy tiện xóa ký tự để làm thay đổi dữ liệu gốc; cần lưu raw value và áp dụng encoding/escaping phù hợp khi xuất lại sang CSV/XLSX hoặc hiển thị trong spreadsheet. Nếu pipeline import trực tiếp chuyển nội dung vào một workbook hoặc công cụ tính toán, phải coi đó là một điểm thực thi công thức và áp dụng policy riêng.
+**CSV formula injection** primarily occurs when data is exported or opened in spreadsheets that evaluate values beginning with `=`, `+`, `-`, or `@` as formulas. During import, avoid silently stripping characters in ways that corrupt original business data; store raw values and apply proper encoding/escaping when exporting back to CSV/XLSX or displaying in spreadsheets. If an import pipeline feeds content straight into a workbook or calculation engine, treat that point as formula execution and enforce dedicated policies.
 
-### 6.3. Excel và định dạng Office
+### 6.3. Excel and Office Formats
 
-XLSX có thể chứa nhiều sheet, formula, external link, embedded object, hidden row/column, defined name và metadata. Macro thường nằm trong XLSM hoặc các định dạng hỗ trợ macro. Nếu chỉ cần dữ liệu bảng, ưu tiên trích xuất giá trị từ sheet/column được phép; không thực thi macro, external connection hoặc công thức do nguồn cung cấp.
+XLSX files can hold multiple sheets, formulas, external links, embedded objects, hidden rows/columns, defined names, and metadata. Macros typically reside in XLSM or macro-enabled formats. When only tabular data is needed, extract values strictly from permitted sheets/columns; never execute macros, external connections, or source-supplied formulas.
 
-Xác định rõ sheet được phép, header row, vùng dữ liệu, công thức có được chấp nhận không và cách xử lý hidden content. Kiểm tra số sheet, kích thước cell, merged cell và external reference để tránh parser abuse hoặc dữ liệu bị bỏ sót.
+Define permitted sheets, header rows, data ranges, whether formulas are accepted, and how hidden content is treated. Bound sheet counts, cell sizes, merged cells, and external references to prevent parser abuse or missed data.
 
-### 6.4. XML và XXE
+### 6.4. XML and XXE
 
-XML parser cần được cấu hình tắt external entity và DTD nếu nghiệp vụ không cần. Nếu bật external entity, tài liệu có thể khiến parser đọc tài nguyên local hoặc gọi URL nội bộ tùy thư viện/cấu hình, tạo nguy cơ XXE và SSRF. Không bật tính năng external resolution mặc định; dùng schema đã được quản lý và không tải schema từ URL do người gửi cung cấp.
+Configure XML parsers to disable external entities and DTDs unless required by business specifications. With external entities enabled, documents can cause parsers to read local resources or make internal HTTP calls depending on library/configuration, creating XXE and SSRF risks. Never enable external resolution by default; validate against managed schemas and never fetch schemas from sender-supplied URLs.
 
-### 6.5. JSON, YAML và deserialization
+### 6.5. JSON, YAML, and Deserialization
 
-JSON cần giới hạn kích thước, nesting depth, số phần tử và độ dài string. Tránh tự động map toàn bộ payload vào object/entity nhạy cảm; dùng schema và DTO allowlist.
+Bound JSON size, nesting depth, element counts, and string lengths. Avoid automatically binding full payloads onto sensitive domain objects/entities; use schemas and DTO allowlists.
 
-YAML parser có thể hỗ trợ tag hoặc cơ chế object construction phức tạp. Dùng safe loading mode, từ chối tag không cần thiết và không deserialize object tùy ý từ nguồn không tin cậy. Với format binary hoặc schema-based serialization như Avro/Protobuf, kiểm tra schema ID/version và giới hạn payload trước khi decode.
+YAML parsers may support tags or complex object construction. Use safe loading modes, reject unnecessary tags, and never deserialize arbitrary objects from untrusted sources. For binary or schema-based formats like Avro/Protobuf, validate schema ID/version and payload limits before decoding.
 
-### 6.6. Archive và decompression bomb
+### 6.6. Archives and Decompression Bombs
 
-ZIP/TAR và các định dạng nén có thể chứa nhiều entry, archive lồng hoặc tỷ lệ nén rất cao. Đặt giới hạn:
+ZIP/TAR and compressed formats can contain many entries, nested archives, or extreme compression ratios. Enforce limits on:
 
-- Kích thước file đầu vào và tổng kích thước sau giải nén.
-- Số entry, độ sâu archive lồng và kích thước mỗi entry.
-- Tỷ lệ nén, CPU time, memory và timeout.
-- Tên file, path traversal, symlink và hardlink.
-- File type của từng entry sau giải nén.
+- Input file size and total decompressed size.
+- Entry counts, archive nesting depth, and individual entry size.
+- Compression ratios, CPU time, memory, and timeouts.
+- Filenames, path traversal, symlinks, and hardlinks.
+- File types of each extracted entry.
 
-Không giải nén vào path do archive quyết định. Chuẩn hóa đường dẫn và xác minh mọi entry vẫn nằm trong thư mục staging được cấp riêng. Không follow symlink ra ngoài vùng cho phép. Mỗi file trích xuất cần được xử lý như một input mới và quét theo policy.
+Never extract to paths controlled by archive headers. Normalize paths and confirm every entry stays inside a dedicated staging directory. Never follow symlinks outside allowed boundaries. Treat each extracted file as a new untrusted input and scan per policy.
 
-## 7. Schema validation và data contract
+## 7. Schema validation and data contracts
 
-Schema xác định cấu trúc dữ liệu được chấp nhận. Data contract mở rộng schema bằng quy tắc về semantics, owner, chất lượng, privacy, compatibility và SLA. Một schema hợp lệ không đảm bảo dữ liệu đúng nghiệp vụ, nhưng giúp phát hiện field lạ, thiếu field, sai kiểu hoặc version không tương thích trước khi ghi vào kho.
+Schemas define accepted data structures. Data contracts extend schemas with semantics, owners, quality rules, privacy, compatibility, and SLAs. Validating a schema does not prove business correctness, yet catches unknown fields, missing fields, wrong types, or incompatible versions before writing to storage.
 
-Các kiểm tra nên có:
+Checks to include:
 
-- Required/optional field và nullability.
-- Kiểu dữ liệu, độ dài, precision/scale và enum.
-- Format của ID, timestamp, currency, locale và timezone.
-- Ràng buộc unique, foreign key hoặc reference tồn tại.
-- Range, threshold và business invariant.
-- Số lượng bản ghi, tỷ lệ null, duplicate và outlier.
-- Schema ID/version, compatibility rule và thời điểm hiệu lực.
-- Quy tắc unknown field: reject, quarantine hoặc ignore có kiểm soát.
+- Required/optional fields and nullability.
+- Data types, lengths, precision/scale, and enums.
+- Formats for IDs, timestamps, currencies, locales, and timezones.
+- Uniqueness, foreign keys, or reference existence constraints.
+- Ranges, thresholds, and business invariants.
+- Record counts, null rates, duplicates, and outliers.
+- Schema ID/version, compatibility rules, and effective dates.
+- Handling for unknown fields: reject, quarantine, or controlled ignore.
 
-### 7.1. Schema evolution
+### 7.1. Schema Evolution
 
-Nguồn có thể thêm, đổi tên hoặc xóa field. Pipeline cần quy định backward/forward compatibility và cách xử lý version cũ. Không tự động chấp nhận mọi field mới nếu chúng có thể ánh xạ vào trường nhạy cảm hoặc thay đổi logic downstream.
+Sources may add, rename, or drop fields. Pipelines must define backward/forward compatibility and legacy version handling. Never auto-accept arbitrary new fields that could map onto sensitive attributes or alter downstream logic.
 
-Với schema registry, xác minh producer chỉ publish schema được phê duyệt và consumer dùng đúng version. Ghi schema version vào batch metadata để có thể tái lập và điều tra khi transform thay đổi.
+With schema registries, ensure producers publish only approved schemas and consumers use intended versions. Record schema versions in batch metadata for reproducibility and investigation when transforms change.
 
-### 7.2. Type coercion và dữ liệu sai lệch
+### 7.2. Type Coercion and Data Distortion
 
-Chuyển chuỗi sang số/ngày giờ có thể gây mất precision hoặc diễn giải sai. Cần quy định locale, timezone, decimal separator, rounding và overflow. Với dữ liệu tài chính, không dùng floating-point cho phép tính tiền nếu nghiệp vụ yêu cầu decimal chính xác. Từ chối hoặc quarantine giá trị vượt giới hạn thay vì âm thầm cắt hoặc thay bằng mặc định.
+Casting strings to numbers/timestamps can lose precision or misinterpret formats. Define locale, timezone, decimal separators, rounding, and overflow rules. For financial data, avoid floating-point types where exact decimals are required. Reject or quarantine out-of-range values rather than silently truncating or substituting defaults.
 
-### 7.3. Data quality không thay thế security validation
+### 7.3. Data Quality Does Not Replace Security Validation
 
-Một record có thể đạt completeness, uniqueness và format nhưng vẫn chứa dữ liệu do attacker kiểm soát. Data quality đo mức phù hợp với quy tắc dữ liệu; security validation xác định nguồn, quyền, ranh giới tenant, khả năng gây tác động và cách xử lý input. Hai nhóm cần phối hợp.
+A record can satisfy completeness, uniqueness, and formatting yet still carry attacker-controlled payloads. Data quality measures adherence to data rules; security validation verifies source, permissions, tenant boundaries, impact potential, and safe input handling. Both disciplines must work together.
 
-## 8. Tenant isolation và authorization dữ liệu
+## 8. Tenant isolation and data authorization
 
-Với hệ thống multi-tenant, import là một đường ghi dữ liệu có nguy cơ ghi nhầm tenant hoặc cho phép một tenant tác động dữ liệu tenant khác. Tenant mapping phải dựa trên principal đã xác thực hoặc hợp đồng nguồn được quản lý ở server.
+In multi-tenant systems, imports create a write path risking cross-tenant writes or allowing one tenant to affect another tenant's data. Tenant mapping must derive from verified principals or server-managed source contracts.
 
-Nguyên tắc:
+Principles:
 
-- Không tin `tenant_id` do file/API tự khai báo nếu chưa đối chiếu với source identity.
-- Xác định tenant ở ingress và truyền context đã xác minh xuyên suốt pipeline.
-- Kiểm tra quyền ghi trên từng destination/table/bucket/index.
-- Áp dụng row-level security hoặc partitioning theo tenant khi phù hợp.
-- Tách staging prefix/table theo tenant và job; tránh vùng staging dùng chung không có ACL.
-- Ngăn import batch chứa record của nhiều tenant trừ khi có thiết kế và quyền cross-tenant được phê duyệt.
-- Kiểm tra foreign key/reference để không gắn record sang object của tenant khác.
-- Log tenant identifier đã xác minh nhưng không đưa PII không cần thiết vào log.
+- Never trust self-declared `tenant_id` values in files/APIs without cross-checking source identity.
+- Resolve tenant at ingress and propagate verified context throughout the pipeline.
+- Check write rights per target destination/table/bucket/index.
+- Enforce row-level security or tenant partitioning where appropriate.
+- Segregate staging prefixes/tables by tenant and job; avoid un-ACL'd shared staging zones.
+- Reject multi-tenant batches unless explicitly designed and authorized for cross-tenant operation.
+- Validate foreign keys/references so records cannot link to another tenant's objects.
+- Log verified tenant identifiers without logging unnecessary PII.
 
-### 8.1. Object-level authorization khi upsert
+### 8.1. Object-Level Authorization on Upserts
 
-Một import có thể cập nhật bản ghi dựa trên external ID hoặc natural key. Không để nguồn tự chọn primary key nội bộ hoặc thay owner/tenant bằng field trong file. Mapping external ID sang internal ID phải được thực hiện qua bảng mapping có kiểm soát và xác minh quyền cập nhật.
+Imports may update records by external ID or natural key. Never let sources pick internal primary keys or overwrite `owner`/`tenant` from file columns. Map external IDs to internal IDs via controlled mapping tables while checking update permissions.
 
-Với bulk update, tính toán trước tập record bị ảnh hưởng, số lượng insert/update/delete và tenant scope. Nếu số lượng vượt ngưỡng dự kiến hoặc xuất hiện tenant không hợp lệ, dừng batch để review.
+For bulk updates, precompute affected record sets, insert/update/delete counts, and tenant scope. If counts exceed expected thresholds or invalid tenants appear, halt the batch for review.
 
-## 9. Transform, mapping và injection risk
+## 9. Transformations, mapping, and injection risks
 
-Import pipeline thường biến đổi dữ liệu trước khi ghi. Transform code có thể tạo lỗ hổng nếu ghép input vào query, command, path hoặc expression.
+Import pipelines transform data before writing. Transform code introduces vulnerabilities if inputs are concatenated into queries, commands, paths, or expressions.
 
-Rủi ro thường gặp:
+Common risks:
 
-- SQL/NoSQL injection khi ghép giá trị hoặc tên cột vào query động.
-- Command injection trong script gọi CLI hoặc công cụ chuyển đổi.
-- Path traversal khi dùng tên file/object key làm đường dẫn.
-- Template/expression injection khi dữ liệu được đánh giá như biểu thức.
-- Mass assignment khi map mọi field vào model/database entity.
-- SSRF khi import từ URL hoặc fetch external resource trong payload.
-- Unsafe deserialization khi dựng object từ dữ liệu không tin cậy.
-- Data poisoning khi dữ liệu đầu vào làm sai báo cáo, scoring, recommendation hoặc ML feature.
+- SQL/NoSQL injection from interpolating values or column names into dynamic queries.
+- Command injection in scripts invoking CLIs or conversion tools.
+- Path traversal from using filenames/object keys as filesystem paths.
+- Template/expression injection when inputs are evaluated as expressions.
+- Mass assignment when binding all fields onto models/database entities.
+- SSRF when importing from URLs or fetching external resources referenced in payloads.
+- Unsafe deserialization when reconstructing objects from untrusted inputs.
+- Data poisoning when inputs skew reports, scoring, recommendations, or ML features.
 
-Biện pháp:
+Mitigations:
 
-- Dùng parameterized query cho giá trị; tên bảng/cột/order direction phải lấy từ allowlist tĩnh.
-- Không ghép input vào shell command; dùng API/thư viện và argument list có cấu trúc.
-- Chuẩn hóa path, dùng object ID do server tạo và kiểm tra containment trong staging directory.
-- Chỉ map field được phép; tách field hệ thống như owner, tenant, status và approval khỏi payload.
-- Với URL import, allowlist scheme/host, chặn loopback/link-local/private range không cần thiết, kiểm tra DNS và redirect để giảm SSRF.
-- Tắt external entity và unsafe object deserialization.
-- Xác định provenance, quality threshold và review cho dữ liệu ảnh hưởng quyết định tự động.
+- Parameterize query values; take table/column/sort identifiers from static allowlists.
+- Never interpolate inputs into shell commands; use structured APIs/libraries and argument lists.
+- Canonicalize paths, use server-generated object IDs, and verify containment within staging directories.
+- Map only allowlisted fields; keep system fields (`owner`, `tenant`, `status`, `approval`) separate from payloads.
+- For URL imports, allowlist schemes/hosts, block unneeded loopback/link-local/private ranges, validate DNS and redirects to mitigate SSRF.
+- Disable external entities and unsafe object deserialization.
+- Enforce provenance, quality thresholds, and reviews on data driving automated decisions.
 
-### 9.1. URL-based import và SSRF
+### 9.1. URL-Based Imports and SSRF
 
-Một số sản phẩm cho phép người dùng nhập URL để hệ thống tải file hoặc dữ liệu. Đây là điểm SSRF nếu importer có thể truy cập metadata service, admin console, database proxy hoặc private API. Kiểm tra URL sau parse chuẩn, chỉ cho phép scheme/host cần thiết, resolve DNS và xác minh địa chỉ IP trước khi kết nối, kiểm tra lại sau redirect và giới hạn outbound network. Không cho người dùng cung cấp URL tùy ý nếu có thể dùng upload trực tiếp hoặc connector đã đăng ký.
+Some products let users supply URLs for the system to fetch files or datasets. This creates SSRF risks if importers can reach metadata services, admin consoles, database proxies, or private APIs. Parse URLs cleanly, allow only required schemes/hosts, resolve DNS and verify IPs prior to connecting, re-verify after redirects, and restrict outbound networking. Avoid arbitrary user-supplied URLs when direct uploads or pre-registered connectors work.
 
-### 9.2. Data poisoning
+### 9.2. Data Poisoning
 
-Dữ liệu nhập có thể hợp lệ về cú pháp nhưng được thiết kế để làm sai báo cáo, phân loại, rule engine hoặc mô hình ML. Theo dõi nguồn gốc, phân phối giá trị, outlier, tỷ lệ thay đổi và chất lượng theo nguồn/tenant. Với dữ liệu ảnh hưởng quyết định tài chính, fraud hoặc quyền truy cập, có thể yêu cầu phê duyệt, đối soát hoặc kiểm tra độc lập trước khi dùng.
+Syntactically valid inputs can still be crafted to distort reports, classifications, rule engines, or ML models. Monitor provenance, value distributions, outliers, change rates, and quality by source/tenant. For data driving financial, fraud, or access decisions, require approvals, reconciliation, or independent validation before activation.
 
-## 10. Staging, quarantine và phê duyệt trước khi commit
+## 10. Staging, quarantine, and pre-commit approval
 
-Không nên ghi trực tiếp dữ liệu chưa xác minh vào bảng hoặc object được ứng dụng production sử dụng. Vùng staging/quarantine cho phép kiểm tra, đối chiếu và phê duyệt trước khi dữ liệu trở thành nguồn chính thức.
+Never write unverified data straight into tables or objects served to production applications. Staging/quarantine zones enable inspection, reconciliation, and approval before data becomes authoritative.
 
-Một số trạng thái thường dùng:
+Common states:
 
-- **Received:** đã nhận dữ liệu và gắn batch ID.
-- **Quarantined:** giữ riêng, chưa được parser/consumer production truy cập.
-- **Validated:** đã qua kiểm tra kỹ thuật/schema.
-- **Reviewed:** đã qua kiểm tra nghiệp vụ hoặc phê duyệt cần thiết.
-- **Committed:** đã ghi vào đích theo transaction hoặc commit protocol.
-- **Rejected:** bị từ chối do nguồn, schema, quyền hoặc policy.
-- **Failed/partial:** không hoàn thành; cần rollback hoặc reconciliation.
-- **Revoked:** dữ liệu đã nhập nhưng cần vô hiệu hóa/thu hồi do phát hiện sau đó.
+- **Received:** data received and assigned a batch ID.
+- **Quarantined:** isolated, inaccessible to parsers/production consumers.
+- **Validated:** passed technical/schema checks.
+- **Reviewed:** passed business checks or required approvals.
+- **Committed:** written to target via transaction or commit protocol.
+- **Rejected:** denied due to source, schema, permissions, or policy.
+- **Failed/partial:** incomplete; requires rollback or reconciliation.
+- **Revoked:** imported data later invalidated/retracted due to subsequent findings.
 
-### 10.1. Tách raw, staging và curated data
+### 10.1. Separating Raw, Staging, and Curated Data
 
-Giữ raw data bất biến khi có nhu cầu audit/replay, staging data để validate/transform và curated/production data cho consumer. Phân quyền đọc/ghi khác nhau cho từng zone. Không cho người dùng cuối truy cập raw zone nếu không cần; không để importer có quyền sửa audit metadata của batch.
+Retain immutable raw data when audit/replay is required, staging data for validation/transformation, and curated/production data for consumers. Separate read/write permissions per zone. Bar end users from raw zones unnecessarily; prevent importers from altering batch audit metadata.
 
-Raw data có thể chứa dữ liệu nhạy cảm hoặc mã độc, nên vẫn cần encryption, retention, access control và parser isolation. “Raw” không có nghĩa là được phép lưu vô thời hạn.
+Raw data may contain sensitive data or malware, requiring encryption, retention, access controls, and parser isolation. "Raw" never implies indefinite retention.
 
-### 10.2. Approval và separation of duties
+### 10.2. Approval and Separation of Duties
 
-Với import có tác động lớn, tách người gửi khỏi người phê duyệt hoặc tách service identity thực hiện load khỏi identity xác nhận nghiệp vụ. Preview cần cho thấy nguồn, schema version, số record, insert/update/delete, lỗi, tenant và tác động dự kiến. Người phê duyệt không nên phải tải file thô để kiểm tra thủ công nếu có thể cung cấp báo cáo an toàn.
+For high-impact imports, separate submitters from approvers, or separate load service identities from business-verification identities. Previews should show source, schema version, record counts, inserts/updates/deletes, errors, tenant, and projected impact. Approvers should not need to download raw files for manual inspection when safe summary reports suffice.
 
-## 11. Transaction, idempotency và data integrity
+## 11. Transactions, idempotency, and data integrity
 
-Import có thể chạy lại do timeout, retry, job restart hoặc người vận hành bấm lại. Nếu không có idempotency, một batch có thể tạo bản ghi trùng, gửi thông báo lặp hoặc ghi nhận giao dịch nhiều lần.
+Imports may rerun due to timeouts, retries, job restarts, or operator re-triggers. Without idempotency, one batch can create duplicate records, emit repeat notifications, or double-post transactions.
 
-Kiểm soát cần xem xét:
+Controls to consider:
 
-- Batch ID ổn định và source event/file ID.
-- Idempotency key cho request/batch hoặc record theo nghiệp vụ.
-- Unique constraint và upsert logic có điều kiện.
-- Transaction hoặc commit protocol phù hợp với kích thước batch.
-- Checkpoint/offset cho stream và xử lý resume.
-- Row count, checksum, aggregate totals và reconciliation.
-- Ghi nhận trạng thái theo từng record hoặc partition.
-- Rollback, compensating action hoặc restore từ snapshot khi cần.
+- Stable batch IDs and source event/file IDs.
+- Business-level idempotency keys per request/batch or record.
+- Unique constraints and conditional upsert logic.
+- Transactions or commit protocols suited to batch sizes.
+- Stream checkpoints/offsets and resume handling.
+- Row counts, checksums, aggregate totals, and reconciliation.
+- Status tracking per record or partition.
+- Rollback, compensating actions, or snapshot restores when needed.
 
-### 11.1. Atomicity và partial import
+### 11.1. Atomicity and Partial Imports
 
-Nếu một batch có 100.000 record và 20 record lỗi, hệ thống cần quy định rõ import toàn bộ thất bại hay chấp nhận một phần. Không để hành vi partial commit xảy ra ngẫu nhiên do lỗi giữa chừng. Ghi rõ số record nhận, hợp lệ, bị loại, insert, update và commit; cung cấp cơ chế retry chỉ cho phần chưa commit.
+If a 100,000-record batch has 20 bad records, explicitly specify whether the entire batch fails or partial commits are allowed. Never let arbitrary partial commits occur from mid-run failures. Record counts received, valid, rejected, inserted, updated, and committed; support targeted retries strictly for uncommitted items.
 
-Với dữ liệu phân tán qua nhiều store, transaction ACID có thể không khả thi. Dùng staging, manifest, commit marker, outbox/inbox hoặc workflow saga phù hợp; bảo đảm consumer chỉ đọc batch đã commit theo quy tắc.
+Across distributed stores, ACID transactions may be infeasible. Use staging, manifests, commit markers, outbox/inbox patterns, or sagas; ensure consumers read only committed batches per rules.
 
-### 11.2. Duplicate, ordering và replay
+### 11.2. Duplicates, Ordering, and Replay
 
-Event stream có thể gửi lại message hoặc đảo thứ tự. Dùng event ID, sequence/version và idempotency để nhận diện duplicate. Với cập nhật theo thời gian, áp dụng quy tắc last-write-wins chỉ khi nghiệp vụ cho phép và có nguồn thời gian đáng tin. Không dùng timestamp do client tự gửi làm thứ tự duy nhất.
+Event streams can redeliver or reorder messages. Use event IDs, sequences/versions, and idempotency to spot duplicates. For time-ordered updates, apply last-write-wins only when business rules permit and clocks are trusted. Never rely solely on client-supplied timestamps for ordering.
 
-### 11.3. Checksum và reconciliation
+### 11.3. Checksums and Reconciliation
 
-Hash giúp xác định file/batch có thay đổi giữa các bước; row count và aggregate totals giúp phát hiện thiếu hoặc nhân đôi dữ liệu. Với dữ liệu tài chính, so sánh tổng tiền, số lượng giao dịch và đối soát theo nguồn trước khi phát hành. Bằng chứng cần gắn với batch ID, schema version, transform version và destination commit.
+Hashes detect file/batch tampering across steps; row counts and aggregate totals catch missing or duplicated records. For financial data, reconcile monetary totals and transaction counts against sources prior to release. Link evidence to batch ID, schema version, transform version, and destination commit.
 
-## 12. Giới hạn tài nguyên và chống import abuse
+## 12. Resource limits and preventing import abuse
 
-Import endpoint thường xử lý dữ liệu lớn và parser phức tạp. Không giới hạn có thể gây cạn CPU, RAM, disk, database connection, queue hoặc chi phí cloud.
+Import endpoints process large datasets and complex parsers. Lack of limits can exhaust CPU, RAM, disk, database connections, queues, or cloud budgets.
 
-Đặt giới hạn phù hợp cho:
+Set explicit bounds for:
 
-- Kích thước request/file và tổng kích thước sau giải nén.
-- Số file, row, column, field, sheet, page và archive entry.
-- Độ sâu JSON/XML/YAML và độ dài string.
-- Batch size, message size, partition count và concurrent job.
-- Timeout, retry count, backoff và dead-letter threshold.
-- Tốc độ theo user, tenant, partner và source system.
-- Database connection, write throughput, transaction size và lock duration.
-- Staging quota, temporary storage và retention.
-- Chi phí compute, storage, egress và downstream processing.
+- Request/file size and total decompressed size.
+- File, row, column, field, sheet, page, and archive entry counts.
+- JSON/XML/YAML nesting depth and string lengths.
+- Batch size, message size, partition counts, and concurrent jobs.
+- Timeouts, retry counts, backoff, and dead-letter thresholds.
+- Rates per user, tenant, partner, and source system.
+- Database connections, write throughput, transaction size, and lock duration.
+- Staging quotas, temporary storage, and retention.
+- Compute, storage, egress, and downstream processing costs.
 
-Rate limit chỉ ở API Gateway có thể không đủ nếu queue hoặc bucket có nhiều producer. Cần quota ở ingress, broker, importer, tenant và destination. Khi vượt ngưỡng, từ chối hoặc giữ job ở trạng thái pending thay vì tiếp tục tiêu thụ tài nguyên không kiểm soát.
+Rate limits at an API gateway alone fall short when queues or buckets accept multiple producers. Enforce quotas across ingress, brokers, importers, tenants, and destinations. Reject or hold excess work in bounded pending states rather than consuming unbounded resources.
 
-## 13. Data privacy, encryption và retention
+## 13. Data privacy, encryption, and retention
 
-Import thường đưa dữ liệu cá nhân, tài chính hoặc bí mật kinh doanh vào nhiều vùng lưu tạm. Cần phân loại dữ liệu trước khi nhập và bảo đảm mọi bản sao tuân thủ chính sách bảo vệ tương ứng.
+Imports often move personal, financial, or confidential business data through multiple temporary zones. Classify data prior to ingestion and enforce matching protections on all copies.
 
-Nguyên tắc:
+Principles:
 
-- Dùng TLS cho truyền tải và encryption at rest cho staging, raw, backup và destination.
-- Quản lý key/KMS theo data class, tenant và môi trường khi cần.
-- Không ghi toàn bộ payload, token, password hoặc PII vào log.
-- Redact hoặc tokenize dữ liệu nhạy cảm trong error report và preview.
-- Giới hạn quyền truy cập raw/staging và audit truy cập.
-- Xác định retention cho file gốc, temporary copy, failed batch và quarantine.
-- Xóa dữ liệu tạm và bản sao khi hết mục đích lưu giữ; giữ legal hold theo quy trình riêng.
-- Xem xét data residency, cross-border transfer và vendor processor khi nhập từ đối tác.
+- Use TLS in transit and encryption at rest for staging, raw, backups, and destinations.
+- Manage keys/KMS by data class, tenant, and environment as needed.
+- Never log full payloads, tokens, passwords, or PII.
+- Redact or tokenize sensitive fields in error reports and previews.
+- Restrict and audit raw/staging access.
+- Define retention for original files, temporary copies, failed batches, and quarantine.
+- Purge temporary data and copies once purpose ends; manage legal holds under separate workflows.
+- Assess data residency, cross-border transfers, and vendor processors for partner imports.
 
-Nếu cần lưu file gốc để chứng minh nguồn, bảo vệ tính toàn vẹn và quyền truy cập; không lưu bản gốc cùng một bucket công khai hoặc thư mục tạm dùng chung.
+If original files must be kept for provenance, protect integrity and access; never store originals in public buckets or shared temp directories.
 
-## 14. Error handling, quarantine và vận hành an toàn
+## 14. Error handling, quarantine, and safe operations
 
-Thông báo lỗi cho người gửi nên đủ để sửa dữ liệu nhưng không tiết lộ SQL, stack trace, đường dẫn nội bộ, schema bí mật hoặc dữ liệu của tenant khác. Báo cáo lỗi chi tiết nên có quyền truy cập giới hạn.
+Error messages to senders should aid data correction without exposing SQL, stack traces, internal paths, secret schemas, or other tenants' data. Restrict access to detailed error reports.
 
-Phân loại lỗi:
+Error categories:
 
-| Loại lỗi | Hành động gợi ý |
+| Error Type | Recommended Action |
 |---|---|
-| Authentication/authorization failure | Từ chối; ghi principal và policy result đã chuẩn hóa |
-| File type/format không hỗ trợ | Quarantine hoặc reject; không thử parser khác tùy tiện |
-| Schema validation failure | Báo lỗi theo row/field đã redacted; không commit batch nếu policy yêu cầu atomic |
-| Business rule violation | Đưa review hoặc reject theo mức tác động |
-| Malware/parser suspicion | Cách ly, hạn chế truy cập và chuyển quy trình xử lý sự cố |
-| Resource limit exceeded | Dừng xử lý an toàn, giải phóng tài nguyên và ghi ngưỡng bị vượt |
-| Destination unavailable | Giữ staging, retry có giới hạn và tránh duplicate |
-| Partial commit/unknown state | Đối soát trạng thái trước retry hoặc rollback |
+| Authentication/authorization failure | Reject; log normalized principal and policy outcome |
+| Unsupported file type/format | Quarantine or reject; never guess alternate parsers |
+| Schema validation failure | Report errors by redacted row/field; withhold batch commit if atomic policy requires |
+| Business rule violation | Route to review or reject by impact |
+| Suspected malware/parser abuse | Isolate, restrict access, and escalate to incident response |
+| Resource limit exceeded | Abort safely, free resources, and log breached threshold |
+| Destination unavailable | Hold in staging, bounded retries, prevent duplicates |
+| Partial commit/unknown state | Reconcile state before retrying or rolling back |
 
-Không tự động replay mọi batch lỗi. Trước khi replay, xác định phần nào đã commit, idempotency có hiệu lực không và downstream side effect nào đã xảy ra.
+Never blindly replay every failed batch. Before replaying, determine what already committed, whether idempotency holds, and what downstream side effects occurred.
 
-## 15. Logging, audit, lineage và monitoring
+## 15. Logging, auditing, lineage, and monitoring
 
-Audit cần trả lời được: ai gửi dữ liệu, từ nguồn nào, batch nào, schema/transform version nào được dùng, dữ liệu đi qua những bước nào và bản ghi nào đã được commit. Không cần lưu raw payload trong log để đạt mục tiêu truy vết.
+Audits must establish who sent data, from which source, which batch, which schema/transform version ran, which stages data traversed, and which records committed. Traceability does not require logging raw payloads.
 
-Thông tin nên ghi nhận:
+Details to log:
 
-- Import ID, batch ID, source identity và tenant đã xác minh.
-- File/object ID, hash, size, format và source version.
-- Schema ID/version, parser/transform version và code artifact.
-- Thời điểm nhận, bắt đầu, kết thúc, retry và actor phê duyệt.
-- Số record received/validated/rejected/inserted/updated/deleted.
-- Validation error category, quarantine reason và policy decision.
-- Destination ID/table/partition/object version và commit marker.
-- Checksum, aggregate reconciliation và trạng thái rollback/replay.
-- Downstream consumer hoặc event được phát sau commit.
+- Import ID, batch ID, source identity, and verified tenant.
+- File/object ID, hash, size, format, and source version.
+- Schema ID/version, parser/transform version, and code artifact.
+- Received, start, end, retry timestamps, and approving actor.
+- Counts of received/validated/rejected/inserted/updated/deleted records.
+- Validation error categories, quarantine reasons, and policy decisions.
+- Destination ID/table/partition/object version and commit markers.
+- Checksums, aggregate reconciliations, and rollback/replay statuses.
+- Downstream consumers or events emitted post-commit.
 
-Không ghi password, private key, access token, raw PII hoặc toàn bộ nội dung file vào log. Dùng structured log, correlation ID, redaction, access control, retention và đồng bộ thời gian. Bảo vệ audit khỏi bị importer hoặc tài khoản ghi dữ liệu sửa/xóa.
+Never log passwords, private keys, access tokens, raw PII, or full file contents. Use structured logs, correlation IDs, redaction, access controls, retention, and synchronized clocks. Protect audits from modification/deletion by importers or data-writing accounts.
 
-Chỉ số/cảnh báo hữu ích:
+Useful metrics/alerts:
 
-- Tỷ lệ batch bị reject/quarantine theo source và tenant.
-- Số lượng schema drift, unknown field và validation failure.
-- Kích thước, row count và thời gian xử lý vượt baseline.
-- Import job chạy ngoài lịch hoặc từ principal mới.
-- Tỷ lệ duplicate, partial commit, replay và retry loop.
-- Queue backlog, staging storage, parser CPU/RAM và database write latency.
-- Thay đổi destination, mapping, execution role hoặc secret reference.
-- Dữ liệu đi vào tenant/destination không nằm trong hợp đồng.
-- Số import exception quá hạn và batch chưa được review.
+- Batch reject/quarantine rates by source and tenant.
+- Counts of schema drift, unknown fields, and validation failures.
+- Sizes, row counts, and runtimes exceeding baseline.
+- Import jobs running off-schedule or under new principals.
+- Duplicate rates, partial commits, replays, and retry loops.
+- Queue backlogs, staging usage, parser CPU/RAM, and database write latency.
+- Changes to destinations, mappings, execution roles, or secret references.
+- Data entering tenants/destinations outside contractual scope.
+- Overdue import exceptions and unreviewed quarantined batches.
 
-## 16. Kiểm thử data import có phạm vi
+## 16. Scoped data import testing
 
-Kiểm thử cần xác định nguồn, tenant, pipeline, môi trường, định dạng, destination và loại thao tác được phép. Dùng dữ liệu giả lập hoặc fixture được phê duyệt; tránh import dữ liệu cá nhân thật hoặc batch có thể kích hoạt nghiệp vụ production.
+Testing must define sources, tenants, pipelines, environments, formats, destinations, and permitted operations. Use synthetic data or approved fixtures; avoid importing real personal data or batches triggering live production workflows.
 
-Các bước xác minh phù hợp:
+Appropriate verification steps:
 
-1. Đối chiếu inventory với API, bucket, SFTP, queue, scheduler và connector thực tế.
-2. Kiểm tra authentication/authorization với principal được phép và không được phép.
-3. Xác minh tenant mapping không thể bị thay bằng field do nguồn tự khai báo.
-4. Kiểm tra extension/MIME/signature và parser selection bằng fixture định dạng hợp lệ/mơ hồ.
-5. Kiểm tra schema, type coercion, null, duplicate header, unknown field và schema version.
-6. Dùng test fixture vô hại để xác minh XML external entity bị tắt và YAML safe loading được dùng.
-7. Kiểm tra giới hạn archive, nesting, row/column, payload, timeout và concurrency trong môi trường thử nghiệm.
-8. Xác minh SQL/command/path mapping dùng allowlist hoặc parameterization.
-9. Kiểm tra URL import không truy cập được destination ngoài allowlist hoặc metadata/private endpoint.
-10. Kiểm tra duplicate event, replay, out-of-order và retry bằng event fixture.
-11. Mô phỏng destination failure để xác minh partial commit, rollback và reconciliation.
-12. Xác minh staging/quarantine không được consumer production đọc trước approval.
-13. Kiểm tra audit, lineage, log redaction và alert.
-14. Xác minh retention/cleanup và khả năng revoke/rollback batch đã nhập.
+1. Reconcile inventory with live APIs, buckets, SFTP, queues, schedulers, and connectors.
+2. Test authentication/authorization with authorized and unauthorized principals.
+3. Confirm tenant mappings cannot be altered via self-declared payload fields.
+4. Test extension/MIME/signature checks and parser selection with valid and ambiguous fixtures.
+5. Test schemas, type coercion, nulls, duplicate headers, unknown fields, and schema versions.
+6. Use harmless fixtures to verify XML external entities are disabled and YAML uses safe loading.
+7. Verify archive, nesting, row/column, payload, timeout, and concurrency limits in test environments.
+8. Confirm SQL/command/path mappings use allowlists or parameterization.
+9. Verify URL imports cannot reach disallowed destinations or metadata/private endpoints.
+10. Test duplicate events, replay, out-of-order delivery, and retries using event fixtures.
+11. Simulate destination failures to verify partial commits, rollbacks, and reconciliation.
+12. Confirm staging/quarantine data cannot be read by production consumers pre-approval.
+13. Verify auditing, lineage, log redaction, and alerting.
+14. Verify retention/cleanup and batch revocation/rollback capabilities.
 
-Không gửi payload khai thác, archive bomb hoặc dữ liệu độc hại thật vào production. Dùng bộ test an toàn, giới hạn thấp và môi trường cách ly để kiểm tra parser/resource controls. Không thử import vào database, bucket hoặc tenant ngoài phạm vi được phê duyệt.
+Never send exploit payloads, archive bombs, or live malware into production. Use safe test suites, low resource caps, and isolated environments to test parser/resource controls. Never test imports against out-of-scope databases, buckets, or tenants.
 
-## 17. Ưu tiên phát hiện và hướng xử lý
+## 17. Prioritizing findings and remediation
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential Impact | Initial Remediation |
 |---|---|---|
-| Import endpoint không xác thực nguồn | Người ngoài có thể đưa dữ liệu vào kho | Bổ sung identity, source policy và authorization |
-| Tin `tenant_id` trong payload | Ghi chéo tenant hoặc truy cập sai dữ liệu | Tenant binding từ principal/source registry và kiểm tra server-side |
-| Ghi trực tiếp vào production trước validation | Dữ liệu độc hại/sai lệch lan đến consumer | Staging, quarantine và commit sau policy decision |
-| Parser chọn theo extension/MIME client gửi | Sai parser hoặc diễn giải khác nhau | Allowlist, magic bytes và structural parsing |
-| XML external entity hoặc unsafe deserialization | Đọc tài nguyên nội bộ hoặc thực thi hành vi không mong muốn | Tắt external entity, safe parser và schema allowlist |
-| Archive không giới hạn | Resource exhaustion hoặc path traversal | Giới hạn entry, depth, expanded size và path containment |
-| SQL/command/path ghép từ input | Injection hoặc ghi sai vị trí | Parameterization, allowlist và object ID server-generated |
-| URL import cho phép destination tùy ý | SSRF đến metadata/admin/private API | Host allowlist, DNS/redirect validation và egress policy |
-| Batch không idempotent | Duplicate record hoặc side effect lặp | Batch ID, idempotency key, unique constraint và reconciliation |
-| Partial commit không được quản lý | Dữ liệu không nhất quán, retry gây duplicate | Transaction/commit marker và trạng thái từng partition/record |
-| Importer có quyền database admin | Một lỗi pipeline ảnh hưởng toàn bộ data store | Tách read/write identity và least privilege |
-| Raw/staging bucket dùng quyền rộng | Dữ liệu nhạy cảm hoặc file chưa kiểm tra bị lộ | ACL riêng, encryption, retention và audit |
-| Không có lineage/audit | Không thể xác định nguồn hoặc rollback | Batch metadata, hash, schema/transform version và destination trace |
-| Không giới hạn quota/concurrency | Cạn tài nguyên hoặc tăng chi phí | Rate limit, quota, timeout và backpressure |
+| Unauthenticated import endpoint | External actors can inject data into stores | Add identity verification, source policies, and authorization |
+| Trusting `tenant_id` in payload | Cross-tenant writes or wrong-data access | Bind tenant from principal/source registry and check server-side |
+| Direct production writes before validation | Malicious/corrupted data reaches consumers | Stage, quarantine, and commit only after policy decision |
+| Parser selected by client extension/MIME | Wrong parser or parsing mismatch | Allowlists, magic bytes, and structural parsing |
+| XML external entities or unsafe deserialization | Internal resource reads or unintended execution | Disable external entities, use safe parsers and schema allowlists |
+| Unbounded archives | Resource exhaustion or path traversal | Cap entries, depth, expanded size, and enforce path containment |
+| SQL/command/path concatenated from input | Injection or arbitrary file writes | Parameterization, allowlists, and server-generated object IDs |
+| URL import permits arbitrary destinations | SSRF to metadata/admin/private APIs | Host allowlists, DNS/redirect checks, and egress policies |
+| Non-idempotent batches | Duplicate records or repeated side effects | Batch IDs, idempotency keys, unique constraints, and reconciliation |
+| Unmanaged partial commits | Inconsistent data; retries duplicate records | Transactions/commit markers and per-partition/record tracking |
+| Importer holds database admin rights | One pipeline flaw impacts entire data store | Separate read/write identities and enforce least privilege |
+| Broadly accessible raw/staging buckets | Sensitive or unverified files exposed | Dedicated ACLs, encryption, retention, and auditing |
+| Missing lineage/auditing | Cannot trace sources or roll back | Batch metadata, hashes, schema/transform versions, and target traces |
+| Unbounded quotas/concurrency | Resource exhaustion or cost spikes | Rate limits, quotas, timeouts, and backpressure |
 
-Ưu tiên cao với import có quyền update/delete, dữ liệu nhạy cảm, nguồn bên ngoài, parser phức tạp, cross-tenant mapping hoặc downstream side effect. Import read-only vào sandbox vẫn cần kiểm soát nếu parser chạy trên dữ liệu không tin cậy hoặc có thể truy cập mạng nội bộ.
+Prioritize imports with update/delete permissions, sensitive data, external sources, complex parsers, cross-tenant mappings, or downstream side effects. Even read-only imports into sandboxes require controls if parsers run on untrusted data or can reach internal networks.
 
-## 18. Ví dụ inventory cho một pipeline import
+## 18. Sample inventory for an import pipeline
 
-Ví dụ dưới đây mô tả đối tác gửi CSV vào object storage, pipeline kiểm tra và nạp vào bảng staging trước khi phê duyệt. Các giá trị chỉ minh họa cấu trúc hồ sơ.
+The example below describes a partner delivering CSV files to object storage, with a pipeline validating and loading into a staging table before approval. Values illustrate record structure only.
 
 ```yaml
 data_import:
@@ -559,11 +559,11 @@ data_import:
     last_reviewed: "2026-11-28"
 ```
 
-Khi xác minh, cần kiểm tra SFTP key chỉ ghi đúng thư mục đối tác, bucket không public, event chỉ kích hoạt importer cho prefix được phép, object version/hash gắn với batch, staging không bị consumer production đọc và writer chỉ có quyền trên schema staging. Quyền commit vào production phải đi qua policy/approval riêng.
+When verifying, confirm SFTP keys write strictly to the partner's directory, the bucket is private, events trigger the importer only for permitted prefixes, object versions/hashes bind to batches, production consumers cannot read staging, and writers hold rights solely on the staging schema. Production commits must pass through separate policies/approvals.
 
-## 19. Ví dụ xử lý batch an toàn theo từng bước
+## 19. Step-by-step safe batch processing example
 
-Pseudocode dưới đây minh họa ranh giới giữa tiếp nhận, validate và commit. Các hàm xác thực, parser, transaction và policy phải được triển khai bằng thư viện cùng dịch vụ được tổ chức phê duyệt.
+The pseudocode below illustrates boundaries across ingestion, validation, and commit. Authentication, parsing, transactions, and policy functions must be implemented using organization-approved libraries and services.
 
 ```python
 def import_batch(source_context, object_ref):
@@ -613,53 +613,53 @@ def import_batch(source_context, object_ref):
     return batch_id
 ```
 
-Ví dụ này là cấu trúc minh họa, không phải mã chạy trực tiếp. Trong triển khai thực tế, cần xử lý transaction timeout, partial commit, cleanup, replay, schema version, privacy và lỗi downstream. Không đưa raw file hoặc secret vào exception/log; batch ID và digest phải được gắn với object version bất biến.
+This example illustrates structure, not production-ready code. Real implementations must handle transaction timeouts, partial commits, cleanup, replay, schema versions, privacy, and downstream errors. Never place raw files or secrets into exceptions/logs; bind batch IDs and digests to immutable object versions.
 
-## 20. Vòng đời và quản lý thay đổi
+## 20. Lifecycle and change management
 
-Import pipeline thay đổi khi thêm nguồn, đổi schema, nâng parser, thay mapping, chuyển bucket/database hoặc cấp quyền cho đối tác. Một thay đổi nhỏ ở field mapping có thể làm sai dữ liệu hàng loạt; một quyền mới trên bucket có thể mở thêm đường import.
+Import pipelines change when adding sources, altering schemas, upgrading parsers, changing mappings, migrating buckets/databases, or onboarding partners. A minor field-mapping error can corrupt data at scale; a new bucket permission can open another import path.
 
-Một vòng đời tham khảo:
+Reference lifecycle:
 
-1. **Đăng ký nguồn:** ghi owner, principal, mục đích, tenant và data class.
-2. **Thiết kế ingress:** chọn API/SFTP/bucket/queue và xác thực nguồn.
-3. **Định nghĩa contract:** file type, schema, version, validation và compatibility.
-4. **Thiết kế pipeline:** staging, parser isolation, transform, IAM và destination.
-5. **Đánh giá:** privacy, threat model, tenant boundary, resource limits và downstream effects.
-6. **Phê duyệt:** xác nhận quyền ghi, delete/upsert, approval và rollback.
-7. **Triển khai:** version hóa code, schema, mapping, policy và artifact.
-8. **Vận hành:** theo dõi batch, lineage, quality, anomaly, error và cost.
-9. **Rà soát:** kiểm tra source principal, secret, schema, destination grant và ngoại lệ.
-10. **Ngừng nguồn:** thu hồi credential, xóa trigger/route, xử lý staging và retention theo policy.
+1. **Source registration:** record owner, principal, purpose, tenant, and data class.
+2. **Ingress design:** select API/SFTP/bucket/queue and configure source authentication.
+3. **Contract definition:** file types, schemas, versions, validation, and compatibility.
+4. **Pipeline design:** staging, parser isolation, transforms, IAM, and destinations.
+5. **Assessment:** privacy, threat model, tenant boundaries, resource limits, and downstream effects.
+6. **Approval:** confirm write, delete/upsert, approval, and rollback controls.
+7. **Deployment:** version code, schemas, mappings, policies, and artifacts.
+8. **Operations:** monitor batches, lineage, quality, anomalies, errors, and costs.
+9. **Review:** inspect source principals, secrets, schemas, destination grants, and exceptions.
+10. **Decommissioning:** revoke credentials, remove triggers/routes, and handle staging/retention per policy.
 
-Các thay đổi cần kích hoạt rà soát gồm thêm partner/tenant, endpoint mới, schema field nhạy cảm, thay đổi quyền database/bucket, parser/dependency mới, transform code, URL destination, retention, data residency và downstream consumer mới. Mỗi ngoại lệ cần owner, lý do, scope, thời hạn, kiểm soát bù và audit.
+Changes triggering re-review include adding partners/tenants, new endpoints, sensitive schema fields, database/bucket permission changes, new parsers/dependencies, transform code edits, URL destinations, retention changes, data residency changes, and new downstream consumers. Exceptions require an owner, justification, scope, expiration, compensating controls, and auditing.
 
-## 21. Checklist kiểm kê data import
+## 21. Data import inventory checklist
 
-- [ ] Đã liệt kê mọi nguồn import: file, API, webhook, SFTP, bucket, queue, database, ETL và admin tool.
-- [ ] Mỗi pipeline có owner, source identity, endpoint, tenant, destination và consumer.
-- [ ] Nguồn gửi được xác thực; IP, filename và payload metadata không được dùng làm bằng chứng duy nhất.
-- [ ] File/object có ID/version/hash và provenance phù hợp.
-- [ ] File type được kiểm tra bằng allowlist, signature và structural parser.
-- [ ] Parser chạy với quyền tối thiểu, isolation và giới hạn tài nguyên.
-- [ ] CSV/XLSX, XML, JSON/YAML, binary và archive có policy định dạng riêng.
-- [ ] XML external entity và unsafe deserialization bị tắt khi không cần.
-- [ ] Archive có giới hạn entry, depth, expanded size, timeout và path traversal.
-- [ ] Schema/version, type coercion, null, unknown field và business rules được xác định.
-- [ ] Tenant binding được xác minh server-side; không tin tenant ID trong payload.
-- [ ] Mapping và transform dùng parameterized query, allowlist và object ID server-generated.
-- [ ] URL import có SSRF protection và egress allowlist.
-- [ ] Raw/staging/curated zone được tách quyền và encryption.
-- [ ] Dữ liệu chưa validate không được consumer production đọc.
-- [ ] Importer có quyền tối thiểu; read, write, delete, DDL và approve được tách khi phù hợp.
-- [ ] Batch ID, idempotency, transaction/commit marker và reconciliation được triển khai.
-- [ ] Retry, replay, duplicate và partial commit có hành vi được xác định.
-- [ ] Size, row, batch, concurrency, rate, timeout và cost có quota.
-- [ ] Log/audit/lineage không làm lộ secret hoặc PII không cần thiết.
-- [ ] Retention, cleanup, rollback và incident/quarantine process có owner.
-- [ ] Kiểm thử dùng nguồn, tenant, destination và dữ liệu trong phạm vi được phê duyệt.
-- [ ] Thay đổi schema, source, parser, role và destination được version hóa và rà soát.
+- [ ] Listed all import sources: files, APIs, webhooks, SFTP, buckets, queues, databases, ETL, and admin tools.
+- [ ] Every pipeline has an owner, source identity, endpoint, tenant, destination, and consumers.
+- [ ] Senders are authenticated; IPs, filenames, and payload metadata never serve as sole proof.
+- [ ] Files/objects track IDs/versions/hashes and appropriate provenance.
+- [ ] File types checked via allowlists, signatures, and structural parsers.
+- [ ] Parsers run with least privilege, isolation, and resource limits.
+- [ ] CSV/XLSX, XML, JSON/YAML, binary, and archives enforce format-specific policies.
+- [ ] XML external entities and unsafe deserialization disabled unless required.
+- [ ] Archives enforce entry, depth, expanded size, timeout, and path-traversal limits.
+- [ ] Schemas/versions, type coercion, nulls, unknown fields, and business rules defined.
+- [ ] Tenant binding verified server-side; client payload tenant IDs never trusted blindly.
+- [ ] Mappings and transforms use parameterized queries, allowlists, and server-generated object IDs.
+- [ ] URL imports enforce SSRF protections and egress allowlists.
+- [ ] Raw/staging/curated zones enforce segregated permissions and encryption.
+- [ ] Unvalidated data cannot be read by production consumers.
+- [ ] Importers hold least privilege; read, write, delete, DDL, and approve separated where appropriate.
+- [ ] Batch IDs, idempotency, transaction/commit markers, and reconciliation implemented.
+- [ ] Retry, replay, duplicate, and partial-commit behaviors explicitly defined.
+- [ ] Size, row, batch, concurrency, rate, timeout, and cost quotas enforced.
+- [ ] Logs/audits/lineage avoid exposing secrets or unnecessary PII.
+- [ ] Retention, cleanup, rollback, and incident/quarantine workflows have owners.
+- [ ] Testing uses approved sources, tenants, destinations, and test data.
+- [ ] Changes to schemas, sources, parsers, roles, and destinations versioned and reviewed.
 
-## Kết luận
+## Conclusion
 
-Data import là một đường ghi quan trọng vào data store và data platform. Bề mặt tấn công bao gồm nguồn gửi, endpoint, trigger, parser, schema, transform, staging, quyền ghi và downstream consumer. Xác thực nguồn, tenant binding server-side, file/schema validation, parser isolation, giới hạn tài nguyên, parameterized transform và quyền tối thiểu giúp ngăn dữ liệu không tin cậy vượt qua trust boundary. Batch ID, idempotency, transaction/commit marker, checksum, reconciliation và lineage bảo vệ tính toàn vẹn cũng như khả năng điều tra. Khi raw, staging và production được tách biệt, dữ liệu chỉ được commit sau policy decision và mọi thay đổi pipeline có owner cùng bằng chứng, tổ chức có thể giảm nguy cơ import trở thành đường ghi trái phép, data poisoning hoặc làm hỏng dữ liệu trên diện rộng.
+Data import is a critical write path into data stores and data platforms. Its attack surface spans senders, endpoints, triggers, parsers, schemas, transforms, staging, write privileges, and downstream consumers. Source authentication, server-side tenant binding, file/schema validation, parser isolation, resource limits, parameterized transforms, and least privilege keep untrusted inputs from breaching trust boundaries. Batch IDs, idempotency, transaction/commit markers, checksums, reconciliation, and lineage safeguard integrity and investigability. When raw, staging, and production zones are isolated, data commits only after policy approval, and pipeline changes carry owners and evidence, organizations prevent imports from becoming unauthorized write paths, data poisoning vectors, or causes of widespread data corruption.

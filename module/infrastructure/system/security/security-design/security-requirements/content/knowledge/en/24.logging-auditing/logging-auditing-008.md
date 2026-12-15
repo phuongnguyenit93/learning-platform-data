@@ -1,150 +1,150 @@
 # Key rotation
 
-## 1. Audit phải trả lời được khóa đã đổi đến đâu
+## 1. Audits must answer how far a key change has progressed
 
-Một dịch vụ tạo phiên bản khóa mới, nhận phản hồi thành công từ hệ thống quản lý khóa rồi ghi “rotation completed”. Tuy nhiên, hai worker vẫn dùng phiên bản cũ để tạo dữ liệu mới, bản backup còn cần khóa cũ để giải mã và không ai biết tài khoản nào đã yêu cầu thay đổi. Dòng log có tồn tại nhưng chưa đủ để chứng minh vòng chuyển đổi đã hoàn tất.
+A service creates a new key version, receives a success response from the key management system, and logs "rotation completed." However, two workers still use the old version to create new data, backups still need the old key for decryption, and nobody knows which account requested the change. The log line exists, yet is insufficient to prove the transition cycle finished.
 
-**Key rotation** là quá trình thay đổi khóa hoặc phiên bản khóa được sử dụng theo một phạm vi và chính sách xác định. Trong chương Logging và audit, trọng tâm là tạo bằng chứng về quyết định, hành động, kết quả và các điều kiện chuyển tiếp của quá trình đó.
+**Key rotation** is the process of changing a key or key version in use according to a defined scope and policy. In the Logging and Auditing chapter, the focus is on producing evidence of decisions, actions, outcomes, and transition conditions for that process.
 
-Không cần đưa key material vào audit để chứng minh đã rotation. Thông tin cần thiết thường là định danh khóa, phiên bản, mục đích sử dụng, chủ thể thực hiện, trạng thái và tham chiếu tới bằng chứng được phép lưu.
+Key material does not need to enter audits to prove rotation occurred. Needed information usually consists of key identifier, version, intended purpose, acting subject, status, and references to storable evidence.
 
-Trong module yêu cầu bảo mật, mục tiêu là chuyển rủi ro của việc quản lý khóa thành yêu cầu đo được, liên kết với phân quyền, bảo vệ dữ liệu, logging và phục hồi. Sau bài này, người học có thể:
+In the security requirements module, the goal is translating key-management risks into measurable requirements linked to authorization, data protection, logging, and recovery. After this lesson, learners will be able to:
 
-- Phân biệt tạo phiên bản mới, chuyển sử dụng mới và ngừng sử dụng phiên bản cũ.
-- Đặc tả sự kiện audit cho từng mốc có ý nghĩa.
-- Thiết kế schema không mang key material hoặc credential quản trị.
-- Xác định bằng chứng để tuyên bố rotation hoàn tất trong phạm vi cụ thể.
-- Kiểm thử retry, thất bại từng phần, phục hồi và tính kiểm chứng của lịch sử.
+- Distinguish creating a new version, switching new usage, and retiring an old version.
+- Specify audit events for each meaningful milestone.
+- Design schemas free of key material or administrative credentials.
+- Define evidence required to declare rotation complete within a specific scope.
+- Test retries, partial failures, recovery, and historical verifiability.
 
-## 2. Khóa logic, phiên bản và mục đích sử dụng
+## 2. Logical keys, versions, and usage purposes
 
-### 2.1. Một tên khóa có thể đại diện cho nhiều phiên bản
+### 2.1. One key name can represent multiple versions
 
-Cần tách các khái niệm sau:
+Separate these concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ không chứa secret |
+| Concept | Meaning | Secret-free example |
 |---|---|---|
-| Khóa logic | Đối tượng quản lý phục vụ một mục đích | `payment-record-encryption` |
-| Phiên bản khóa | Một phiên bản cụ thể trong vòng đời đối tượng | Tham chiếu phiên bản do registry quản lý |
-| Alias hoặc active reference | Tên hoặc con trỏ được dùng để chọn phiên bản | `current-encryption-version` |
-| Key material | Dữ liệu mật mã thực tế | Không ghi vào audit thông thường |
-| Mục đích sử dụng | Phép toán và phạm vi khóa được phép phục vụ | Encrypt, decrypt, sign, verify |
+| Logical key | Managed object serving a specific purpose | `payment-record-encryption` |
+| Key version | Specific version within the object's lifecycle | Version reference managed by registry |
+| Alias or active reference | Name or pointer used to select a version | `current-encryption-version` |
+| Key material | Actual cryptographic data | Never recorded in routine audits |
+| Usage purpose | Operations and scope the key is permitted to serve | Encrypt, decrypt, sign, verify |
 
-Một thay đổi alias chưa chứng minh mọi consumer đã dùng phiên bản mới. Consumer có thể giữ cache, cấu hình cố định hoặc một bản sao credential không còn đồng bộ.
+Changing an alias does not prove every consumer switched to the new version. Consumers may hold caches, static configurations, or stale credential copies.
 
-Tên và ID của khóa cũng là metadata nội bộ cần quyền truy cập phù hợp. Việc chúng không phải key material không có nghĩa có thể công khai toàn bộ danh mục khóa và quan hệ hệ thống.
+Key names and IDs are also internal metadata requiring appropriate access permissions. Not being key material does not mean the entire key catalog and system relationships can be public.
 
-### 2.2. Rotation không phải một thao tác duy nhất cho mọi loại khóa
+### 2.2. Rotation is not a single identical operation for all key types
 
-| Tình huống | Cần phân biệt trong audit |
+| Situation | What audits must distinguish |
 |---|---|
-| Khóa mã hóa dữ liệu | Phiên bản dùng mã hóa mới và phiên bản còn cần để giải mã dữ liệu cũ |
-| Khóa ký | Phiên bản tạo chữ ký mới và thông tin cần để xác minh chữ ký lịch sử |
-| Envelope encryption | Khóa mã hóa dữ liệu và khóa bảo vệ khóa; rewrap khác với mã hóa lại toàn bộ dữ liệu |
-| Khóa bảo vệ audit | Khả năng kiểm chứng lịch sử khi bản thân khóa ký hoặc mã hóa audit được thay đổi |
-| Credential ứng dụng | Chuyển credential ở bên cấp và bên dùng, cùng việc thu hồi giá trị cũ |
+| Data encryption key | Version used for new encryption vs. versions still needed to decrypt old data |
+| Signing key | Version creating new signatures vs. info needed to verify historical signatures |
+| Envelope encryption | Data encryption keys vs. key-encrypting keys; rewrapping differs from re-encrypting all data |
+| Audit-protection key | Ability to verify history when the audit signing or encryption key itself changes |
+| Application credentials | Switching credentials at issuer and consumer, plus revoking old values |
 
-Không suy ra rằng gia hạn chứng thư luôn tạo key material mới. Cũng không gọi một thay đổi metadata là thay khóa nếu hệ thống chưa có bằng chứng cho điều đó.
+Do not infer that certificate renewal always creates new key material. Nor call a metadata change a key replacement if the system lacks evidence of it.
 
-Nếu module của dự án dùng thuật ngữ rotation cho API credential, cần ghi rõ phạm vi. Tránh gộp credential, khóa mã hóa và khóa ký vào một loại sự kiện không thể giải thích hành vi.
+If a project module uses the term rotation for API credentials, document scope clearly. Avoid merging credentials, encryption keys, and signing keys into a single unexplainable event type.
 
-## 3. Trạng thái phải gắn với phép sử dụng
+## 3. States must bind to permitted operations
 
-### 3.1. “Khóa cũ đã tắt” là một mô tả thiếu
+### 3.1. "Old key disabled" is an incomplete description
 
-Một phiên bản có thể không còn được phép mã hóa dữ liệu mới nhưng vẫn cần để giải mã dữ liệu đã tồn tại. Với khóa ký bất đối xứng, phần khóa bí mật không còn được dùng ký mới trong khi thông tin khóa công khai vẫn có thể cần cho việc xác minh lịch sử.
+A version may no longer be permitted to encrypt new data while still needed to decrypt existing data. With asymmetric signing keys, the private key is no longer used for new signatures while public key info may remain needed for historical verification.
 
-Vì vậy, schema nên ghi cả chuyển trạng thái và mục đích:
+Therefore, schemas should capture both state transitions and purposes:
 
 ```text
-v1: được dùng cho dữ liệu mới
-  -> v2 được chuẩn bị
-  -> v2 được chọn cho thao tác mới
-  -> xác nhận consumer chuyển sang v2
-  -> v1 bị chặn cho thao tác mới
-  -> v1 chỉ còn phục vụ các nhu cầu lịch sử được cho phép
-  -> ngừng các nhu cầu còn lại khi đủ điều kiện
-  -> lên lịch hủy hoặc hủy theo vòng đời đã chốt
+v1: used for new data
+  -> v2 prepared
+  -> v2 selected for new operations
+  -> confirm consumers switched to v2
+  -> v1 blocked for new operations
+  -> v1 serves only permitted historical needs
+  -> retire remaining uses once conditions met
+  -> schedule destruction or destroy per agreed lifecycle
 ```
 
-Đây là luồng minh họa, không phải state machine bắt buộc của mọi nhà cung cấp. Tên trạng thái thực tế phải được ánh xạ sang ý nghĩa kiểm chứng được.
+This is an illustrative flow, not a mandatory state machine across all providers. Actual state names must map to verifiable meanings.
 
-### 3.2. Tách điều khiển, quan sát và kết luận
+### 3.2. Separating control, observation, and conclusion
 
-Ba phát biểu sau không đồng nhất:
+These three statements are not equivalent:
 
-1. Orchestrator đã gửi lệnh chuyển active version.
-2. Hệ thống quản lý khóa xác nhận thay đổi có hiệu lực tại ranh giới của nó.
-3. Tất cả consumer trong phạm vi đã ngừng dùng phiên bản cũ cho thao tác mới.
+1. The orchestrator sent the command to switch the active version.
+2. The key management system confirmed the change took effect at its boundary.
+3. All in-scope consumers stopped using the old version for new operations.
 
-Mỗi phát biểu cần sự kiện và bằng chứng khác nhau. Một HTTP response thành công có thể chỉ xác nhận tiếp nhận lệnh, tùy hợp đồng API. Không dùng nó để thay thế việc xác nhận tác động.
+Each statement requires different events and evidence. A successful HTTP response may confirm only command acceptance, depending on the API contract. Do not substitute it for effect confirmation.
 
-Tương tự, “đã lên lịch hủy” không có nghĩa “đã hủy”. Audit phải giữ sự khác biệt và nêu mức bằng chứng mà hệ thống thực sự có, chẳng hạn xác nhận từ dịch vụ quản lý khóa. Không tự tuyên bố đã kiểm chứng thao tác vật lý ở một hạ tầng không quan sát được.
+Similarly, "scheduled for destruction" does not mean "destroyed." Audits must preserve the distinction and state the actual evidence level the system possesses, such as confirmation from the key management service. Do not claim to have verified physical destruction in an unobservable infrastructure.
 
-## 4. Rủi ro dẫn tới yêu cầu audit
+## 4. Risks driving audit requirements
 
-| ID | Điều kiện và hành vi | Hậu quả có thể xảy ra |
+| ID | Condition and behavior | Potential consequence |
 |---|---|---|
-| R-KR-01 | Chỉ ghi hoàn tất khi tạo được phiên bản mới | Consumer tiếp tục dùng phiên bản cũ nhưng hồ sơ thể hiện đã chuyển xong |
-| R-KR-02 | Không ghi người yêu cầu, người thực thi hoặc policy | Không phân biệt thay đổi hợp lệ với thao tác trái phép |
-| R-KR-03 | Ghi response quản trị hoặc object khóa thô | Key material, credential hoặc dữ liệu nhạy cảm đi vào kho audit |
-| R-KR-04 | Mất sự kiện giữa thay đổi ở nhà cung cấp và ghi nhận tại ứng dụng | Trạng thái khóa thực tế khác lịch sử có thể truy vết |
-| R-KR-05 | Hủy khóa cũ mà chưa kiểm tra dữ liệu, backup và nhu cầu lịch sử | Mất khả năng giải mã hoặc kiểm chứng cần thiết |
-| R-KR-06 | Retry hoặc rotation đồng thời bị gộp sai | Không biết phiên bản nào thực sự có hiệu lực và thao tác nào thất bại |
-| R-KR-07 | Thay khóa bảo vệ audit mà bỏ thông tin kiểm chứng cũ | Không kiểm chứng được lịch sử hoặc diễn giải sai tính toàn vẹn |
-| R-KR-08 | Rollback tự bật lại khóa đã bị nghi xâm phạm | Khôi phục khả năng sử dụng một căn cứ tin cậy không còn phù hợp |
+| R-KR-01 | Logging completion as soon as a new version is created | Consumers keep using old version while records show transition complete |
+| R-KR-02 | Omitting requester, executor, or policy | Cannot separate legitimate changes from unauthorized actions |
+| R-KR-03 | Logging admin responses or raw key objects | Key material, credentials, or sensitive data enter the audit store |
+| R-KR-04 | Losing events between provider changes and app recording | Actual key state diverges from traceable history |
+| R-KR-05 | Destroying old keys before checking data, backups, and historical needs | Loss of required decryption or verification capability |
+| R-KR-06 | Retries or concurrent rotations mis-merged | Unclear which version is actually active or which operation failed |
+| R-KR-07 | Rotating audit-protection keys while dropping old verification info | Unable to verify history or misinterprets integrity |
+| R-KR-08 | Rollback re-enables a key suspected of compromise | Restores usability of an untrusted trust anchor |
 
-Ví dụ kịch bản có quan hệ nhân quả:
+Example causal scenario:
 
-> Khi lệnh tạo phiên bản mới thành công, orchestrator ghi `KEY_ROTATION_COMPLETED` mà không xác nhận các worker đã chuyển phiên bản. Người vận hành dựa vào sự kiện đó để vô hiệu hóa phiên bản cũ, khiến một phần luồng ghi ngừng hoạt động hoặc một bản backup không còn được giải mã theo nhu cầu phục hồi đã chốt.
+> When the create-new-version command succeeds, the orchestrator logs `KEY_ROTATION_COMPLETED` without confirming workers switched versions. Operators rely on that event to disable the old version, halting part of the write flow or rendering a backup unreadable under agreed recovery needs.
 
-Biện pháp không chỉ là “ghi thêm log”. Cần sửa định nghĩa hoàn tất, danh mục consumer, điều kiện vô hiệu hóa và loại bằng chứng phải thu.
+Remediation is not merely "log more." Fix the completion definition, consumer inventory, deactivation preconditions, and required evidence types.
 
-## 5. Danh mục sự kiện theo vòng đời
+## 5. Lifecycle event catalog
 
-Các tên dưới đây là ví dụ thiết kế, không đại diện cho event chuẩn của một nhà cung cấp cụ thể.
+Names below are design examples, not standard events of any specific provider.
 
-| Sự kiện | Sự thật cần thể hiện | Điều chưa được suy ra |
+| Event | Fact to represent | What must not be inferred |
 |---|---|---|
-| `KEY_ROTATION_REQUESTED` | Một yêu cầu có nguồn và phạm vi đã được tiếp nhận | Thay đổi đã xảy ra |
-| `KEY_ROTATION_AUTHORIZED` | Yêu cầu đạt điều kiện phân quyền và phê duyệt áp dụng | Khóa mới đã được tạo |
-| `KEY_VERSION_CREATED` | Nguồn có thẩm quyền xác nhận phiên bản mới được tạo | Consumer đã sử dụng phiên bản đó |
-| `KEY_NEW_USE_ACTIVATION_CONFIRMED` | Phiên bản được chọn cho phép sử dụng mới tại ranh giới đã nêu | Mọi cache và consumer đã chuyển |
-| `KEY_CONSUMER_ADOPTION_CONFIRMED` | Consumer thuộc phạm vi có bằng chứng chuyển sử dụng | Consumer khác hoặc dữ liệu lịch sử đã được xử lý |
-| `KEY_DATA_TRANSITION_PROGRESS` | Một phạm vi rewrap hoặc migration có kết quả đối soát | Toàn bộ dữ liệu đã hoàn tất |
-| `KEY_OLD_USE_RESTRICTED` | Phiên bản cũ bị hạn chế với những phép sử dụng cụ thể | Key material đã bị hủy |
-| `KEY_DESTRUCTION_SCHEDULED` | Một yêu cầu hủy theo lịch đã được chấp nhận | Thao tác hủy cuối cùng đã hoàn tất |
-| `KEY_DESTRUCTION_CANCELLED` | Việc hủy theo lịch được hủy theo thẩm quyền | Khóa tự động trở lại mọi quyền sử dụng cũ |
-| `KEY_DESTRUCTION_CONFIRMED` | Có xác nhận hủy theo mức bằng chứng của nguồn | Đã quan sát mọi bản sao ngoài phạm vi nguồn |
-| `KEY_ROTATION_FAILED` | Một bước xác định thất bại | Các bước trước chắc chắn đã rollback |
-| `KEY_ROTATION_COMPLETED` | Các tiêu chí hoàn tất cho phạm vi đã được xác minh | Mọi khóa cũ ở mọi hệ thống đều đã bị hủy |
+| `KEY_ROTATION_REQUESTED` | Request with source and scope received | Change already happened |
+| `KEY_ROTATION_AUTHORIZED` | Request satisfied authorization and applicable approval conditions | New key already created |
+| `KEY_VERSION_CREATED` | Authoritative source confirmed new version created | Consumers already using that version |
+| `KEY_NEW_USE_ACTIVATION_CONFIRMED` | Version selected for new uses at stated boundary | All caches and consumers already switched |
+| `KEY_CONSUMER_ADOPTION_CONFIRMED` | In-scope consumer has evidence of switching usage | Other consumers or historical data processed |
+| `KEY_DATA_TRANSITION_PROGRESS` | A rewrap or migration scope has reconciliation results | All data completed |
+| `KEY_OLD_USE_RESTRICTED` | Old version restricted for specific operations | Key material destroyed |
+| `KEY_DESTRUCTION_SCHEDULED` | Scheduled destruction request accepted | Final destruction finished |
+| `KEY_DESTRUCTION_CANCELLED` | Scheduled destruction cancelled under authority | Key auto-regains all old usage rights |
+| `KEY_DESTRUCTION_CONFIRMED` | Destruction confirmed per source's evidence level | All copies outside source boundary observed |
+| `KEY_ROTATION_FAILED` | A specific step failed | Prior steps definitely rolled back |
+| `KEY_ROTATION_COMPLETED` | Completion criteria verified for declared scope | Every old key across all systems destroyed |
 
-Không nhất thiết mọi dự án đều cần đủ các loại trên. Cần chọn theo kiến trúc và mô hình rủi ro, đồng thời bảo đảm trạng thái thất bại, bị hủy và chưa xác định không bị biến thành thành công.
+Not every project needs all types above. Select based on architecture and risk model while ensuring failed, cancelled, and indeterminate states are never turned into success.
 
-Rotation tự động cũng cần nguồn gốc: service thực thi, policy hoặc lịch áp dụng, thay đổi cấu hình lịch và phiên bản liên quan. Không gán một tên người dùng giả cho thao tác do hệ thống thực hiện.
+Automated rotations also need provenance: executing service, applicable policy or schedule, schedule config changes, and relevant versions. Never assign a fake human username to system-executed actions.
 
-## 6. Schema: ai, khóa nào, làm gì, bằng chứng ở đâu?
+## 6. Schema: who, which key, what action, and where is the evidence?
 
-### 6.1. Những field có mục đích rõ
+### 6.1. Fields with clear purposes
 
-| Nhóm | Field minh họa | Nguồn cần tin cậy |
+| Group | Illustrative fields | Trusted source |
 |---|---|---|
-| Hợp đồng | `schemaVersion`, `eventType` | Registry schema và producer được quản lý |
-| Liên kết | `eventId`, `rotationId`, `operationId` | Trạng thái orchestration hoặc hệ thống nguồn |
-| Chủ thể | `initiatorRef`, `executorRef`, `actorType` | Ngữ cảnh xác thực và ủy quyền đã xác minh |
-| Thẩm quyền | `policyRevision`, `approvalRef`, `reasonCode` | Kết quả đánh giá và hồ sơ được tham chiếu |
-| Đối tượng | `keyRef`, `previousVersionRef`, `targetVersionRef` | Registry hoặc metadata nguồn có thẩm quyền |
-| Phạm vi | Tenant, môi trường, mục đích, nhóm consumer | Context được xác nhận, không chỉ header client |
-| Chuyển trạng thái | Trạng thái trước, sau và phép sử dụng | Kết quả quan sát đúng ranh giới |
-| Kết quả | `SUCCEEDED`, `FAILED`, `UNKNOWN` và mã nguyên nhân | Mapping an toàn từ kết quả thực tế |
-| Thời gian | Thời điểm xảy ra, thời điểm quan sát hoặc ingest | Nguồn thời gian và ý nghĩa riêng của từng field |
-| Bằng chứng | ID sự kiện nhà cung cấp, batch hoặc bản đối soát | Nơi lưu có quyền truy cập và nội dung phù hợp |
+| Contract | `schemaVersion`, `eventType` | Schema registry and managed producers |
+| Correlation | `eventId`, `rotationId`, `operationId` | Orchestration state or source system |
+| Subject | `initiatorRef`, `executorRef`, `actorType` | Verified auth and delegation context |
+| Authority | `policyRevision`, `approvalRef`, `reasonCode` | Evaluation outcome and referenced record |
+| Target | `keyRef`, `previousVersionRef`, `targetVersionRef` | Registry or authoritative source metadata |
+| Scope | Tenant, environment, purpose, consumer group | Confirmed context, not solely client headers |
+| Transition | Prior state, new state, and permitted operations | Outcome observed at right boundary |
+| Outcome | `SUCCEEDED`, `FAILED`, `UNKNOWN`, and reason code | Safe mapping from actual outcome |
+| Time | Occurrence time, observation or ingest time | Clock sources and per-field semantics |
+| Evidence | Provider event ID, batch, or reconciliation record | Storage with appropriate access and content |
 
-Initiator là chủ thể khởi tạo; executor là principal thực hiện lời gọi. Một nhân sự yêu cầu rotation qua worker không nên bị ghi thành chính worker là người duy nhất có liên quan, hoặc ngược lại giả rằng nhân sự trực tiếp thực hiện mọi API call.
+Initiator is the starting subject; executor is the principal making the call. Staff requesting rotation through a worker should not be logged as if the worker acted alone, nor pretend staff directly made every API call.
 
-Phê duyệt bổ sung hoặc phân tách nhiệm vụ phụ thuộc chính sách của hành động. Nếu có, audit cần liên kết được bằng chứng áp dụng; không tự bịa approval khi luồng đó không có bước phê duyệt.
+Additional approvals or separation of duties depend on action policy. When applicable, audits must link applied evidence; never fabricate approvals when a flow has no approval step.
 
-### 6.2. Ví dụ xác nhận chuyển phiên bản cho thao tác mới
+### 6.2. Example confirmation of version switch for new operations
 
 ```json
 {
@@ -168,25 +168,25 @@ Phê duyệt bổ sung hoặc phân tách nhiệm vụ phụ thuộc chính sác
 }
 ```
 
-Mọi giá trị là dữ liệu tổng hợp. Event chỉ xác nhận mốc ở control plane đã nêu. Các consumer chưa được xác nhận chuyển sử dụng cần có trạng thái riêng; không đổi tên event thành “hoàn tất toàn hệ thống”.
+All values are synthetic data. The event confirms only the milestone at the stated control plane. Consumers not yet confirmed to have switched need separate status; never rename the event "system-wide complete."
 
-`evidenceRef` phải trỏ tới bằng chứng được kiểm soát. Không nhúng URL có token truy cập hoặc toàn bộ response quản trị vào field này.
+`evidenceRef` must point to controlled evidence. Never embed URLs containing access tokens or full admin responses in this field.
 
-### 6.3. Dữ liệu bị cấm trong audit thông thường
+### 6.3. Data prohibited in routine audits
 
-- Key material dạng bản rõ, private key, khóa đối xứng hoặc seed.
-- Credential gọi dịch vụ quản lý khóa, access token, cookie và header xác thực.
-- Secret được bọc trong object cấu hình, exception, request dump hoặc connection string.
-- Dữ liệu bản rõ cần mã hóa, payload ký hoặc dữ liệu nghiệp vụ không cần cho mục đích audit.
-- Blob khóa đã wrap hoặc bản export khóa nếu chưa có mục đích và chính sách xử lý riêng phù hợp.
+- Plaintext key material, private keys, symmetric keys, or seeds.
+- Credentials calling key management services, access tokens, cookies, and auth headers.
+- Secrets embedded in config objects, exceptions, request dumps, or connection strings.
+- Plaintext data to encrypt, signed payloads, or business data unnecessary for audit goals.
+- Wrapped key blobs or key exports without dedicated purposes and appropriate handling policies.
 
-Một blob đã mã hóa không tự trở thành dữ liệu nên đưa vào log rộng quyền. Tránh sao chép vật liệu hoặc artifact khóa khi chỉ cần tham chiếu phiên bản.
+An encrypted blob does not automatically become safe for broad-access logs. Avoid copying key materials or artifacts when only version references are needed.
 
-Không tự băm khóa bí mật để tạo fingerprint cho audit. Nếu cần fingerprint của thông tin khóa công khai, hãy định nghĩa rõ nguồn và mục đích theo định dạng mà dự án sử dụng. Metadata lấy từ registry thường phù hợp hơn việc để logger tiếp xúc key material.
+Never hash secret keys yourself to create audit fingerprints. If fingerprints of public key info are needed, define source and purpose per project format. Registry metadata is usually preferable to letting loggers touch key material.
 
-## 7. Ví dụ Java: DTO xác nhận activation chỉ chứa metadata
+## 7. Java example: metadata-only activation confirmation DTO
 
-Ví dụ dùng Java 17 trở lên và tham chiếu UUID nội bộ của registry. Nó minh họa một sự kiện hẹp: nguồn có thẩm quyền đã xác nhận activation cho thao tác mới. Nó không thực hiện phép toán mật mã hay rotation thật.
+This example uses Java 17+ and internal registry UUID references. It illustrates a narrow event: an authoritative source confirmed activation for new operations. It performs no cryptographic operations or real rotations.
 
 ```java
 import java.time.Instant;
@@ -262,283 +262,283 @@ public final class KeyRotationAudit {
 }
 ```
 
-Các lựa chọn có ý nghĩa bảo mật:
+Security-meaningful choices:
 
-- Schema không nhận key object, byte của khóa, credential hoặc Throwable.
-- Định danh phiên bản và bằng chứng là tham chiếu nội bộ, không phải dữ liệu cấp quyền.
-- Factory không tạo event ID hoặc thời điểm mới mỗi lần exporter retry.
-- Mục đích bị giới hạn vào phép sử dụng mới, tránh diễn giải rằng khóa cũ đã bị hủy.
-- Hai phiên bản phải thuộc cùng khóa logic trong mô hình minh họa này.
+- Schema accepts no key objects, key bytes, credentials, or Throwables.
+- Version and evidence identifiers are internal references, not authorizing data.
+- Factory never generates new event IDs or timestamps per exporter retry.
+- Purpose is restricted to new operations, preventing misinterpretation that the old key was destroyed.
+- Both versions must belong to the same logical key in this illustrative model.
 
-Tên `ConfirmedActivation` không tự chứng minh thao tác đã xảy ra. Record phải được dựng từ bằng chứng đã xác minh nguồn và ràng buộc với đúng operation. Không deserialize JSON do người dùng gửi rồi coi nó là xác nhận của hệ thống quản lý khóa.
+The name `ConfirmedActivation` does not prove the action occurred. Records must be built from source-verified evidence and bound to the right operation. Never deserialize user-submitted JSON and treat it as key-management confirmation.
 
-Schema thực tế có thể bổ sung outcome, revision policy, môi trường và observation boundary theo allowlist. Nếu sự kiện mô tả di chuyển giữa hai khóa logic khác nhau, cần hợp đồng riêng thay vì bỏ kiểm tra phạm vi để dùng lại mẫu một cách tùy tiện.
+Real schemas may add outcomes, policy revisions, environments, and observation boundaries per allowlist. If an event describes migrating between two distinct logical keys, use a separate contract rather than arbitrarily dropping scope checks to reuse the template.
 
-## 8. Khi nào được ghi rotation completed?
+## 8. When may rotation completion be logged?
 
-### 8.1. Chốt điều kiện theo phạm vi
+### 8.1. Locking criteria by scope
 
-Một định nghĩa minh họa cho khóa mã hóa:
-
-```text
-Rotation được coi là hoàn tất cho phạm vi đã khai báo khi:
-  phiên bản mới được tạo và xác minh phù hợp policy;
-  lựa chọn phiên bản cho thao tác mới đã có hiệu lực;
-  mọi consumer bắt buộc trong danh mục có bằng chứng chuyển sử dụng;
-  phiên bản cũ bị chặn cho thao tác mới theo policy;
-  nhu cầu giải mã, migration và phục hồi lịch sử có trạng thái rõ;
-  các mốc bắt buộc có bằng chứng audit có thể đối soát;
-  ngoại lệ còn lại được ghi đúng thẩm quyền và không bị tính là đã đạt.
-```
-
-Nếu định nghĩa hoàn tất không yêu cầu hủy phiên bản cũ ngay, event phải ghi được sự khác biệt đó. Không dùng một cờ `completed = true` để khiến người đọc suy ra cả việc hủy.
-
-“Mọi consumer” phải là một tập cụ thể theo revision danh mục. Nếu bỏ sót job chạy cuối tháng hoặc môi trường restore, kết luận toàn bộ có thể sai dù những consumer đang online đều đạt.
-
-### 8.2. Chuyển dữ liệu và khóa là hai công việc liên quan nhưng khác nhau
-
-Đổi phiên bản dùng mã hóa mới không tự làm ciphertext cũ chuyển sang phiên bản mới. Tùy kiến trúc, dữ liệu cũ có thể tiếp tục cần phiên bản cũ, được mã hóa lại hoặc có phần khóa dữ liệu được rewrap.
-
-Trong envelope encryption, rewrap một data key dưới khóa bảo vệ mới không đồng nghĩa đã mã hóa lại toàn bộ dữ liệu bằng data key khác. Audit cần ghi đúng thao tác, batch, phạm vi và bằng chứng đối soát.
-
-Không đếm số lệnh API thành số bản ghi đã chuyển thành công nếu lệnh có thể được retry hoặc một batch chỉ hoàn tất một phần. Phải đối chiếu trạng thái dữ liệu theo mô hình của migration.
-
-### 8.3. Bằng chứng consumer đã chuyển
-
-Bằng chứng có thể gồm cấu hình hiệu lực, phiên bản được chọn trong thao tác tổng hợp, trạng thái rollout và số liệu sử dụng theo phiên bản trong phạm vi quyền quan sát.
-
-Một lần kiểm tra cấu hình chưa chắc chứng minh runtime đã xóa cache cũ. Ngược lại, không thấy sử dụng phiên bản cũ trong một khoảng ngắn chưa chứng minh một job hiếm chạy đã chuyển. Cần kết hợp bằng chứng theo inventory và chu kỳ hoạt động liên quan.
-
-Không ghi mọi payload mã hóa hoặc ký chỉ để chứng minh có sử dụng phiên bản mới. Tham chiếu thao tác và metadata đã giảm dữ liệu thường phù hợp hơn.
-
-## 9. Độ tin cậy của sự kiện và khoảng trống giữa các hệ thống
-
-### 9.1. Chỉ định nguồn có thẩm quyền
-
-Orchestrator có thẩm quyền về yêu cầu, tiến độ và quyết định điều phối. Hệ thống quản lý khóa có thẩm quyền về những thay đổi trong ranh giới của nó. Consumer có bằng chứng về cấu hình hoặc việc sử dụng tại runtime của chính nó.
-
-Một event tổng hợp cần chỉ rõ đang dựa vào nguồn nào. Không thay sự kiện nhà cung cấp bằng một dòng “đã gửi lệnh”, hoặc nâng tự khai báo của consumer thành bằng chứng vượt quá điều đã quan sát.
-
-Collector phải xác thực producer và giới hạn loại sự kiện được phát hành. Người có quyền đọc audit không được tự tạo xác nhận hủy hoặc activation như thể đến từ nguồn quản lý khóa.
-
-### 9.2. Outbox không tạo transaction xuyên mọi nhà cung cấp
-
-Một transaction cục bộ có thể gắn trạng thái orchestration với outbox. Tuy nhiên, thao tác ở dịch vụ quản lý khóa từ xa thường nằm ngoài transaction đó.
+An illustrative definition for an encryption key:
 
 ```text
-Ghi ý định và operation ID
-  -> gọi nguồn quản lý khóa theo hợp đồng
-  -> nhận hoặc truy vấn kết quả có thể đối chiếu
-  -> lưu trạng thái quan sát và outbox
-  -> giao sự kiện tới kho audit
-  -> đối soát trạng thái nguồn, orchestration và audit
+Rotation is considered complete for the declared scope when:
+  the new version is created and verified per policy;
+  version selection for new operations has taken effect;
+  all mandatory consumers in the catalog have transition evidence;
+  the old version is blocked for new operations per policy;
+  historical decryption, migration, and recovery needs have clear status;
+  mandatory milestones have reconcilable audit evidence;
+  remaining exceptions are properly authorized and not counted as passed.
 ```
 
-Nếu tiến trình ngừng sau khi nguồn đã thay đổi nhưng trước khi lưu kết quả, hệ thống cần cơ chế truy vấn hoặc đối soát. Không tự ghi FAILED rồi giả định khóa chưa thay đổi.
+If the completion definition does not require immediate old-version destruction, events must capture that distinction. Do not use a `completed = true` flag that leads readers to infer destruction as well.
 
-Nếu không xác minh được kết quả, trạng thái UNKNOWN có ý nghĩa hơn thành công hoặc thất bại giả. Việc phục hồi phải ràng buộc với operation gốc, tránh tạo thêm phiên bản hoặc chuyển ngược trạng thái một cách không kiểm soát.
+"All consumers" must be a concrete set per catalog revision. Omitting a month-end job or restore environment can falsify overall conclusions even if all online consumers pass.
 
-### 9.3. Retry và thay đổi đồng thời
+### 8.2. Data transition and key rotation are related yet distinct jobs
 
-Giữ nguyên event ID cho các lần giao nhận lại cùng sự kiện logic. Một lần thử operation mới có thể có attempt ID riêng nhưng vẫn liên kết với rotation ID và bước tương ứng.
+Changing the version used for new encryption does not automatically move old ciphertexts to the new version. Depending on architecture, old data may continue needing the old version, undergo re-encryption, or have data keys rewrapped.
 
-Cần phân biệt giao lại event với thực hiện lại lệnh. Dedup ở kho audit không tự ngăn việc lệnh rotation đã được gọi hai lần.
+In envelope encryption, rewrapping a data key under a new key-encrypting key does not mean all data was re-encrypted with a different data key. Audits must record exact operations, batches, scopes, and reconciliation evidence.
 
-Với rotation đồng thời, nên có điều kiện trạng thái hoặc version kỳ vọng theo thiết kế. Một yêu cầu chuẩn bị từ v4 không được âm thầm ghi đè activation sang v6 sau khi một yêu cầu khác đã chuyển từ v4 sang v5 mà không xử lý xung đột.
+Do not count API calls as successfully migrated records if calls can retry or batches finish partially. Reconcile data states per the migration model.
 
-Nếu dùng sequence hoặc revision, phải xác định nguồn cấp và phạm vi của nó. Timestamp một mình không bảo đảm thứ tự nhân quả giữa nhiều producer.
+### 8.3. Evidence that consumers switched
 
-### 9.4. Audit không khả dụng
+Evidence may include effective configuration, version chosen in synthetic operations, rollout status, and per-version usage metrics within authorized observation scope.
 
-Nếu policy yêu cầu ghi ý định bền vững trước một thao tác quản trị, không thực hiện thao tác khi điều kiện đó chưa đáp ứng. Nếu một outbox bền vững được chấp nhận, collector ngừng hoạt động có thể dẫn tới chờ gửi trong giới hạn đã chốt.
+A single config check may not prove runtime cleared old caches. Conversely, seeing zero old-version usage over a short window does not prove a rarely run job switched. Combine evidence per inventory and relevant operational cycles.
 
-Với rotation tự động do nhà cung cấp thực hiện, ứng dụng có thể không điều khiển được thời điểm thao tác. Khi đó, yêu cầu cần tập trung vào thu nhận nguồn, phát hiện khoảng trống và đối soát theo khả năng thực tế. Không tuyên bố có thể chặn thao tác ở một ranh giới mình không kiểm soát.
+Do not log every encrypted or signed payload just to prove new-version usage. Operation references and data-minimized metadata are usually more appropriate.
 
-## 10. Bảo vệ kho audit và dữ liệu lịch sử
+## 9. Event reliability and cross-system gaps
 
-### 10.1. Phân quyền trên lịch sử quản trị khóa
+### 9.1. Designating authoritative sources
 
-Tách quyền yêu cầu rotation, thực thi, đọc audit, export và quản lý thời hạn lưu theo nhu cầu của tổ chức. Producer thường chỉ cần ghi trong phạm vi của nó, không cần quyền sửa lịch sử.
+The orchestrator is authoritative on requests, progress, and coordination decisions. The key management system is authoritative on changes within its boundary. Consumers hold evidence on their own runtime configs or usage.
 
-Quản trị một tenant không tự có quyền xem tên khóa, consumer hoặc incident của tenant khác. API tìm kiếm audit phải kiểm soát phạm vi, không chỉ kiểm tra người dùng đã đăng nhập.
+An aggregate event must state which source it relies upon. Never replace provider events with a "command sent" line, or elevate consumer self-claims into evidence exceeding what was observed.
 
-Append-only, lưu trữ chống sửa đổi hoặc cơ chế kiểm chứng toàn vẹn có thể hỗ trợ yêu cầu cụ thể. Chúng không chứng minh nội dung do một producer bị xâm phạm ghi ra là sự thật. Mô hình đe dọa phải nêu rõ ai có thể tạo, sửa, xóa hoặc giữ lại sự kiện.
+Collectors must authenticate producers and restrict emitted event types. Audit readers must not forge destruction or activation confirmations as if from the key management source.
 
-### 10.2. Thay khóa bảo vệ chính audit
+### 9.2. An outbox does not create transactions across providers
 
-Nếu audit được ký, bản ghi cần liên kết với thông tin đủ để xác minh đúng phiên bản khóa và thuật toán theo hợp đồng. Thay khóa ký mới không tự xác minh lại lịch sử; thông tin kiểm chứng cũ phải được quản lý theo nhu cầu lưu giữ.
+A local transaction can bind orchestration state to an outbox. However, operations in remote key management services usually sit outside that transaction.
 
-Với chữ ký bất đối xứng, lưu thông tin khóa công khai phù hợp có thể phục vụ xác minh lịch sử mà không cần tiếp tục dùng private key cũ để ký mới. Không suy rộng cách làm đó sang mọi cơ chế MAC hoặc khóa đối xứng, nơi mô hình quản lý bí mật khác.
+```text
+Record intent and operation ID
+  -> call key management source per contract
+  -> receive or query reconcilable outcome
+  -> persist observed state and outbox
+  -> deliver event to audit store
+  -> reconcile source, orchestration, and audit states
+```
 
-Nếu audit được mã hóa, việc bỏ khóa giải mã cũ có thể làm mất khả năng đọc lịch sử còn cần giữ. Cần đối chiếu thời hạn dữ liệu, phương án chuyển đổi và phục hồi trước khi hủy.
+If the process crashes after the source changed but before saving the outcome, the system needs query or reconciliation mechanisms. Never auto-log FAILED and assume the key did not change.
 
-### 10.3. Khóa bị xâm phạm làm thay đổi cách tin bằng chứng
+If the outcome cannot be verified, `UNKNOWN` is more meaningful than fake success or failure. Recovery must bind to the original operation, avoiding creating extra versions or uncontrolled state reversals.
 
-Một chữ ký kiểm tra được về mặt mật mã không tự chứng minh nó được tạo trước thời điểm khóa bị lộ. Nếu người khác có khả năng ký, họ có thể tạo thêm dữ liệu có chữ ký phù hợp với khóa đó.
+### 9.3. Retries and concurrent changes
 
-Do đó, khi đánh giá lịch sử sau sự cố, cần chính sách về thời điểm, nguồn lưu độc lập, bằng chứng đã tồn tại và giới hạn tin cậy. Chỉ giữ public key cũ không giải quyết toàn bộ câu hỏi về nguồn gốc và thời điểm của bản ghi.
+Preserve the event ID across redeliveries of the same logical event. A new operation retry may have its own attempt ID while remaining linked to the rotation ID and step.
 
-Audit cho rotation khẩn cấp nên liên kết incident, mốc thay đổi mức tin cậy và quyết định xử lý lịch sử. Không sửa âm thầm các event cũ để chúng trông như được tạo bằng khóa mới.
+Distinguish redelivering an event from re-executing a command. Deduplication in the audit store does not stop a rotation command from being invoked twice.
 
-## 11. Rotation khẩn cấp, rollback và phục hồi
+For concurrent rotations, enforce state preconditions or expected versions by design. A request prepared from v4 must not silently overwrite activation to v6 after another request moved v4 to v5 without conflict handling.
 
-### 11.1. Trường hợp khẩn cấp khác với bảo trì định kỳ
+If using sequences or revisions, define issuer and scope. Timestamps alone do not guarantee causal ordering across multiple producers.
 
-Rotation do nghi ngờ xâm phạm có thể không cho phép giữ cửa sổ sử dụng khóa cũ như kế hoạch định kỳ. Cần đặc tả mục tiêu bảo vệ, tác động tới consumer và thẩm quyền quyết định.
+### 9.4. Audit unavailability
 
-Không dùng một khoảng overlap cố định cho mọi loại khóa. Với dữ liệu hoặc chữ ký cũ, điều kiện giữ khả năng giải mã hoặc xác minh còn phụ thuộc mục đích và mô hình rủi ro. Với credential dùng truy cập, yêu cầu thu hồi lại có ý nghĩa khác.
+If policy requires durably recording intent before an administrative operation, do not execute the operation while that condition is unmet. If a durable outbox is accepted, a collector outage may pause delivery within agreed bounds.
 
-Reason code nên phân biệt bảo trì, thay đổi policy, sự cố và thao tác thủ công. Chi tiết nhạy cảm của incident có thể nằm ở hồ sơ hạn chế quyền, còn audit giữ reference phù hợp.
+For provider-initiated automatic rotations, the application may not control execution timing. Requirements then focus on source ingestion, gap detection, and practical reconciliation. Never claim ability to block operations at a boundary you do not control.
 
-### 11.2. Rollback phải tạo lịch sử mới
+## 10. Protecting audit stores and historical data
 
-Nếu chuyển phiên bản thất bại, ghi trạng thái thực tế của từng bước và hành động khắc phục. Không xóa các event activation trước đó để khiến lịch sử trông như chưa có thay đổi.
+### 10.1. Permissions on key-management history
 
-Không rollback sang một phiên bản đã bị đánh dấu không còn đáng tin cậy chỉ để khôi phục dịch vụ nhanh. Phương án phục hồi phải đáp ứng điều kiện bảo mật đang có hiệu lực.
+Separate permissions to request rotation, execute, read audits, export, and manage retention per organizational needs. Producers typically need only scoped writes, not rights to modify stored history.
 
-Sau khi key material đã bị hủy theo mô hình nguồn, khả năng quay lại có thể không còn. Một câu “rollback nếu cần” không thay thế việc kiểm tra trước các hậu quả không thể đảo ngược.
+Administering one tenant does not automatically grant viewing key names, consumers, or incidents of another tenant. Audit search APIs must enforce scope rather than merely checking login status.
 
-### 11.3. Backup và môi trường khôi phục
+Append-only storage, tamper-resistant storage, or integrity verification mechanisms can support specific requirements. They do not prove content written by a compromised producer is true. Threat models must state who can create, modify, delete, or withhold events.
 
-Inventory cần xem xét dữ liệu cũ, backup, bản sao, batch chưa chuyển và các khóa liên quan tới việc đọc chúng. Restore có thể đưa cấu hình hoặc ciphertext dùng phiên bản cũ trở lại.
+### 10.2. Rotating keys that protect audits themselves
 
-Diễn tập phục hồi phải xác minh điều kiện sử dụng khóa, policy hiện tại và khả năng giải mã hoặc kiểm chứng theo nhu cầu đã chốt. Không tự bật lại quyền dùng khóa cũ chỉ vì restore gặp lỗi.
+If audits are signed, records must link to info sufficient to verify the exact key version and algorithm per contract. Rotating a new signing key does not re-verify history; old verification info must be managed per retention needs.
 
-Rotation không tự xóa dữ liệu, và hủy một khóa không mặc nhiên chứng minh mọi bản sao dữ liệu đã không thể đọc. Còn phải xét các phiên bản, bản sao khóa, đường wrap khác và dữ liệu đã giải mã ngoài phạm vi. Mọi tuyên bố cần bám theo ranh giới có bằng chứng.
+With asymmetric signatures, retaining suitable public key info enables historical verification without continuing to use the old private key for new signing. Do not generalize that approach to all MAC or symmetric-key mechanisms, where secret management models differ.
 
-## 12. Bộ yêu cầu bảo mật có thể nghiệm thu
+If audits are encrypted, discarding old decryption keys can render still-needed history unreadable. Reconcile data retention, re-encryption plans, and recovery before destruction.
 
-Các mã sau là mẫu đặc tả, không phải chứng nhận rằng một sản phẩm đã đáp ứng.
+### 10.3. Compromised keys alter how evidence is trusted
 
-| ID | Yêu cầu | Bằng chứng |
+A mathematically valid signature does not prove it was created before key compromise. If someone else gained signing capability, they could forge additional data with valid signatures under that key.
+
+Therefore, post-incident historical assessment requires policies on timestamps, independent storage roots, pre-existing evidence, and trust bounds. Keeping old public keys alone does not resolve all questions of record provenance and timing.
+
+Audits for emergency rotation should link incidents, trust-level shift milestones, and history-handling decisions. Never silently alter old events to make them look signed by the new key.
+
+## 11. Emergency rotation, rollback, and recovery
+
+### 11.1. Emergencies differ from scheduled maintenance
+
+Rotations due to suspected compromise may forbid keeping old-key overlap windows as in scheduled plans. Specify protection goals, consumer impact, and decision authority.
+
+Do not use one fixed overlap duration for all key types. For old data or signatures, keeping decryption or verification capability depends on purpose and risk model. For access credentials, revocation carries different semantics.
+
+Reason codes should separate maintenance, policy change, incident, and manual operation. Sensitive incident details can sit in restricted-access case files while audits keep appropriate references.
+
+### 11.2. Rollbacks must create new history
+
+If a version switch fails, record actual per-step states and corrective actions. Never delete prior activation events to make history appear unchanged.
+
+Never roll back to a version marked untrusted just to restore service quickly. Recovery plans must satisfy currently active security conditions.
+
+Once key material is destroyed in the source model, reverting may be impossible. Writing "rollback if needed" does not replace checking irreversible consequences beforehand.
+
+### 11.3. Backups and recovery environments
+
+Inventories must account for old data, backups, copies, unmigrated batches, and keys needed to read them. Restores may reintroduce configurations or ciphertexts using old versions.
+
+Recovery drills must verify key usage conditions, current policies, and decryption or verification capability per agreed needs. Never auto-reenable old key usage rights simply because a restore errored.
+
+Rotation does not delete data, and destroying a key does not automatically prove all data copies are unreadable. Also examine key versions, key copies, alternate wrapping paths, and decrypted data outside scope. All claims must stay within evidenced boundaries.
+
+## 12. Sample acceptable security requirements set
+
+The codes below are specification templates, not certification that any product complies.
+
+| ID | Requirement | Evidence |
 |---|---|---|
-| KR-AUD-01 | Mỗi loại rotation có phạm vi, mục đích, phiên bản và tiêu chí hoàn tất rõ | Hợp đồng lifecycle cùng inventory revision |
-| KR-AUD-02 | Yêu cầu, tác động được xác nhận, consumer adoption và hủy được phân biệt bằng ngữ nghĩa sự kiện | Schema và state machine |
-| KR-AUD-03 | Audit liên kết initiator, executor, policy và bằng chứng thẩm quyền áp dụng | Context tin cậy và hồ sơ ủy quyền |
-| KR-AUD-04 | Event không chứa key material, credential, payload thô hoặc exception chưa được kiểm soát | Canary và kiểm tra mọi sink trong phạm vi |
-| KR-AUD-05 | Event ID ổn định khi giao nhận lại; operation và rotation có liên kết riêng | Thử retry, dedup và đối soát |
-| KR-AUD-06 | Khoảng trống giữa nguồn quản lý khóa, orchestration và audit có cơ chế phát hiện cùng xử lý UNKNOWN | Diễn tập dừng tiến trình tại các mốc |
-| KR-AUD-07 | Chỉ producer có quyền phù hợp phát hành sự kiện có thẩm quyền; đọc và export đúng tenant hoặc phạm vi | Kiểm thử nguồn giả và ma trận quyền |
-| KR-AUD-08 | Hoàn tất yêu cầu đủ bằng chứng cho mọi consumer bắt buộc; phần chưa kiểm chứng không tính là đạt | Đối soát inventory, rollout và quan sát runtime |
-| KR-AUD-09 | Hạn chế hoặc hủy phiên bản cũ có bằng chứng điều kiện dữ liệu, lịch sử và phục hồi theo policy | Kết quả migration, backup và diễn tập restore |
-| KR-AUD-10 | Thất bại, rollback và rotation khẩn cấp giữ lịch sử cùng nguyên nhân an toàn | Ca lỗi từng phần và hồ sơ incident tổng hợp |
-| KR-AUD-11 | Thay khóa bảo vệ audit không làm mất ngữ nghĩa, định danh và khả năng kiểm chứng cần thiết | Thử đọc hoặc xác minh bản ghi trước và sau rotation |
-| KR-AUD-12 | Nguồn thời gian, retention, bản sao và replay được đặc tả; độ trễ cùng backlog có tín hiệu quan sát | Cấu hình hiệu lực và hồ sơ đối soát |
+| KR-AUD-01 | Each rotation type has clear scope, purpose, versions, and completion criteria | Lifecycle contract and inventory revision |
+| KR-AUD-02 | Request, confirmed effect, consumer adoption, and destruction distinguished by event semantics | Schema and state machine |
+| KR-AUD-03 | Audits link initiator, executor, policy, and applicable authority evidence | Trusted context and delegation records |
+| KR-AUD-04 | Events contain no key material, credentials, raw payloads, or uncontrolled exceptions | Canaries and checks across all in-scope sinks |
+| KR-AUD-05 | Event ID stable across redeliveries; operations and rotations have distinct correlations | Retry, dedup, and reconciliation tests |
+| KR-AUD-06 | Gaps between KMS source, orchestration, and audits have detection and UNKNOWN handling | Process-stop drills at milestones |
+| KR-AUD-07 | Only authorized producers emit authoritative events; reads and exports match tenant or scope | Spoofed-source tests and permission matrix |
+| KR-AUD-08 | Completion requires evidence for all mandatory consumers; unverified parts never count as passed | Inventory reconciliation, rollout, and runtime observation |
+| KR-AUD-09 | Restricting or destroying old versions has evidence of data, historical, and recovery preconditions per policy | Migration results, backups, and restore drills |
+| KR-AUD-10 | Failures, rollbacks, and emergency rotations preserve history with safe reasons | Partial-failure cases and synthetic incident files |
+| KR-AUD-11 | Rotating audit-protection keys preserves required semantics, identifiers, and verifiability | Reading or verifying records pre- and post-rotation |
+| KR-AUD-12 | Clock sources, retention, copies, and replays specified; latency and backlogs have observable signals | Effective configuration and reconciliation records |
 
-### 12.1. Đặc tả chi tiết cho tiêu chí hoàn tất
+### 12.1. Detailed specification for completion criteria
 
 ```text
-Phạm vi:
-  Khóa mã hóa bản ghi và tập consumer theo inventory revision đã chốt.
+Scope:
+  Record encryption key and consumer set per finalized inventory revision.
 
-Sự kiện hoàn tất:
-  Chỉ phát sinh sau khi các mốc bắt buộc có bằng chứng.
+Completion event:
+  Emitted only after mandatory milestones have evidence.
 
-Các mốc:
-  Phiên bản đích được xác nhận ở nguồn quản lý khóa.
-  Consumer bắt buộc dùng phiên bản đích cho thao tác mới.
-  Phiên bản trước bị hạn chế đúng phép sử dụng theo policy.
-  Trạng thái dữ liệu cũ, migration và backup được đối soát.
-  Audit các bước có thể truy vết bằng rotation và operation ID.
+Milestones:
+  Target version confirmed at key management source.
+  Mandatory consumers use target version for new operations.
+  Prior version restricted to permitted uses per policy.
+  Old data, migration, and backup status reconciled.
+  Step audits traceable by rotation and operation IDs.
 
-Không được suy ra:
-  Tạo phiên bản mới không đồng nghĩa toàn bộ rotation hoàn tất.
-  Hoàn tất rotation không đồng nghĩa phiên bản cũ đã bị hủy.
+Must not be inferred:
+  Creating a new version does not mean the entire rotation completed.
+  Completing rotation does not mean the old version was destroyed.
 
-Giới hạn:
-  Ghi riêng consumer chưa quan sát được và nguồn chưa có bằng chứng.
+Limits:
+  Separately record unobserved consumers and sources lacking evidence.
 ```
 
-Nếu chỉ rotation cho một nhóm consumer, tên phạm vi và kết luận phải thể hiện nhóm đó. Không dùng kết quả cục bộ làm tuyên bố toàn hệ thống.
+If rotating for only one consumer group, scope names and conclusions must reflect that group. Never use local results as system-wide claims.
 
-## 13. Kiểm thử bằng fixture và fault injection
+## 13. Testing with fixtures and fault injection
 
-### 13.1. Dùng dữ liệu tổng hợp
+### 13.1. Using synthetic data
 
-Fixture có thể dùng key reference, version reference và operation ID tổng hợp. Khi cần kiểm tra chống lộ, đặt canary không có quyền truy cập thật vào những vị trí có khả năng mang secret trong request, response hoặc exception thử.
+Fixtures may use synthetic key references, version references, and operation IDs. To test anti-leakage, place canaries holding zero real access rights in positions likely to carry secrets in test requests, responses, or exceptions.
 
-Không ghi key material thật vào môi trường log chỉ để xem cơ chế lọc có hoạt động. Việc kiểm thử vòng đời có sử dụng khóa thử phải theo môi trường và ranh giới của dự án; bài học không yêu cầu tác động tới khóa production.
+Never put real key material into log environments just to see if filters work. Lifecycle tests using test keys must respect project environments and boundaries; this lesson never requires touching production keys.
 
-### 13.2. Ma trận kiểm thử minh họa
+### 13.2. Illustrative test matrix
 
-| Ca | Điều kiện kích hoạt | Điều kiện đạt |
+| Case | Trigger condition | Pass condition |
 |---|---|---|
-| TC-KR-01 | Rotation bình thường trong phạm vi fixture | Các mốc đúng ngữ nghĩa, actor, version và evidence liên kết được |
-| TC-KR-02 | Tạo phiên bản thành công nhưng chưa activation | Không phát sinh completed chỉ vì version mới tồn tại |
-| TC-KR-03 | Activation được xác nhận nhưng một consumer chưa chuyển | Trạng thái chưa hoàn tất hoặc ngoại lệ thể hiện đúng policy |
-| TC-KR-04 | Nguồn đổi trạng thái rồi tiến trình ngừng trước khi lưu kết quả | Đối soát phục hồi đúng, không giả rằng thao tác chưa xảy ra |
-| TC-KR-05 | Timeout làm kết quả chưa xác định | Có UNKNOWN và cơ chế xác minh, không retry lệnh mù |
-| TC-KR-06 | Giao lại cùng event hoặc thực hiện lại attempt | Dedup event không nhầm với trạng thái operation |
-| TC-KR-07 | Hai rotation cùng kỳ vọng một active version | Xung đột được xử lý, audit không che mất thay đổi cạnh tranh |
-| TC-KR-08 | Collector ngừng hoạt động hoặc backlog đầy | Hành vi theo mức bền vững đã chốt, có tín hiệu mất hoặc chờ dữ liệu |
-| TC-KR-09 | Canary nằm trong object khóa, credential hoặc cause của exception | Không phát hành canary ở những sink bị cấm |
-| TC-KR-10 | Người dùng hoặc producer không có quyền tạo event xác nhận | Không được giả mạo sự kiện có thẩm quyền |
-| TC-KR-11 | Tenant hoặc vai trò khác tìm kiếm và export | Không đọc metadata hoặc bằng chứng ngoài phạm vi |
-| TC-KR-12 | Lên lịch hủy, hủy lịch rồi xác nhận hủy | Các trạng thái phân biệt, không gọi lịch hủy là đã hủy |
-| TC-KR-13 | Backup hoặc dữ liệu cũ còn cần phiên bản trước | Không bỏ qua điều kiện lịch sử khi hạn chế hoặc hủy |
-| TC-KR-14 | Rotation khẩn cấp và đề xuất rollback về bản không đáng tin | Không tự khôi phục quyền dùng bản đó; quyết định có truy vết |
-| TC-KR-15 | Khóa bảo vệ audit thay đổi | Đọc hoặc kiểm chứng lịch sử đạt hợp đồng, không đổi ID và thời điểm gốc |
-| TC-KR-16 | Replay hoặc restore event cùng metadata cũ | Không coi là rotation mới, giữ thứ tự và giới hạn suy luận phù hợp |
+| TC-KR-01 | Normal rotation within fixture scope | Milestones have accurate semantics, actors, versions, and linkable evidence |
+| TC-KR-02 | Version creation succeeds without activation | No completed event emitted merely because new version exists |
+| TC-KR-03 | Activation confirmed while one consumer has not switched | Incomplete state or exception accurately reflects policy |
+| TC-KR-04 | Source changes state then process crashes before saving outcome | Recovery reconciles accurately without pretending operation never occurred |
+| TC-KR-05 | Timeout leaves outcome indeterminate | UNKNOWN recorded with verification mechanism; no blind command retries |
+| TC-KR-06 | Redelivering same event or retrying attempt | Event dedup not confused with operation state |
+| TC-KR-07 | Two concurrent rotations expecting same active version | Conflict handled; audit does not mask competing changes |
+| TC-KR-08 | Collector stops or backlog fills | Behavior matches committed durability; lost or pending data signals emitted |
+| TC-KR-09 | Canary inside key object, credential, or exception cause | No canaries emitted to prohibited sinks |
+| TC-KR-10 | Unauthorized user or producer emits confirmation event | Cannot forge authoritative events |
+| TC-KR-11 | Different tenant or role searches and exports | Cannot read metadata or evidence outside scope |
+| TC-KR-12 | Schedule destruction, cancel schedule, then confirm destruction | States separated; scheduled destruction not called destroyed |
+| TC-KR-13 | Backups or old data still need previous version | Historical conditions not skipped during restriction or destruction |
+| TC-KR-14 | Emergency rotation and proposed rollback to untrusted version | Never auto-restores use of that version; decision traceable |
+| TC-KR-15 | Audit-protection key rotates | Reading or verifying history meets contract without altering original IDs or timestamps |
+| TC-KR-16 | Replaying or restoring events with old metadata | Not treated as new rotation; preserves order and inference bounds |
 
-### 13.3. Oracle cần xác nhận cả sự kiện và trạng thái
+### 13.3. Oracles must verify both events and state
 
-Không chỉ tìm một dòng `KEY_ROTATION_COMPLETED`. Cần đối chiếu trạng thái nguồn, orchestration, consumer và bằng chứng lịch sử theo điều kiện của ca.
+Do not just look for a `KEY_ROTATION_COMPLETED` line. Reconcile source state, orchestration, consumers, and historical evidence per case conditions.
 
-Với ca timeout sau thay đổi, phải chứng minh nguồn đã thay đổi trước khi làm mất response. Nếu lệnh chưa tới nguồn, đó là lỗi trước tác động, không xác minh được nhánh UNKNOWN sau tác động.
+For post-change timeout cases, prove the source actually changed before dropping the response. If the command never reached the source, that is a pre-effect failure and does not test the post-effect UNKNOWN branch.
 
-Với ca chống lộ, cần biết exporter đã hoạt động, kiểm tra cả exception formatter và các sink phụ trong danh mục. Chưa thấy canary ngay trong kho trung tâm không đủ nếu pipeline còn trễ hoặc sampling làm bỏ sự kiện.
+For anti-leakage cases, verify the exporter actually ran and check exception formatters and secondary sinks in the catalog. Not seeing a canary in the central store immediately is insufficient if the pipeline lags or sampling dropped events.
 
-Các ca có kết luận hủy hoặc khả năng phục hồi phải nêu mức bằng chứng thực tế. Xác nhận của nguồn quản lý khóa và kiểm thử đọc dữ liệu là những loại bằng chứng khác nhau; không thay thế nhau bằng một status chung.
+Cases concluding destruction or recoverability must state actual evidence levels. Key management confirmation and data-read tests are different evidence types; never substitute one with a generic status.
 
-## 14. Vận hành và đối soát vòng đời
+## 14. Operations and lifecycle reconciliation
 
-Các tín hiệu có ích có thể gồm rotation đang chờ quá giới hạn của policy, consumer chưa xác nhận, thao tác mới vẫn dùng phiên bản cũ, sự kiện nguồn chưa khớp audit, UNKNOWN chưa xử lý và backlog export.
+Useful signals may include rotations pending beyond policy limits, unconfirmed consumers, new operations still using old versions, source events unmatched in audits, unresolved UNKNOWNs, and export backlogs.
 
-Đặt ngưỡng theo nhu cầu dự án. Không dùng một lịch rotation hoặc khoảng overlap tùy ý làm quy tắc chung cho mọi loại khóa và mọi môi trường.
+Set thresholds per project needs. Never use an arbitrary rotation schedule or overlap duration as a universal rule for all key types and environments.
 
-Metric nên dùng nhóm sự kiện, loại bước hoặc trạng thái có tập giá trị được kiểm soát. Rotation ID và thông tin chi tiết của key reference thường phù hợp hơn trong log có quyền tìm kiếm riêng, thay vì trở thành nhãn tăng không giới hạn của metric.
+Metrics should use event groups, step types, or statuses with controlled value sets. Rotation IDs and key reference details usually fit better in separately authorized searchable logs rather than becoming unbounded metric labels.
 
-Đối soát phải biết nguồn gốc của số liệu. “Không thấy sử dụng khóa cũ” có thể là không có workload, thiếu collector hoặc một consumer chưa được quan sát; không phải lúc nào cũng là đã chuyển xong.
+Reconciliation must know metric provenance. "No old-key usage observed" could mean zero workload, missing collectors, or an unobserved consumer—not always completed migration.
 
-Khi nhà cung cấp hoặc policy tự rotation, kiểm tra cả thay đổi lịch, cấu hình tự động và sự kiện kết quả. Một lịch còn tồn tại không chứng minh lần chạy dự kiến đã thành công.
+When providers or policies auto-rotate, verify schedule changes, automation configs, and outcome events. An existing schedule does not prove the scheduled run succeeded.
 
-## 15. Truy vết từ rủi ro tới tiêu chí nghiệm thu
+## 15. Traceability from risks to acceptance criteria
 
-Một chuỗi minh họa:
+An illustrative chain:
 
 ```text
-R-KR-01: tạo version mới bị ghi nhầm là rotation hoàn tất
+R-KR-01: new version creation mistakenly logged as rotation completed
   -> KR-AUD-01, KR-AUD-02, KR-AUD-08
-  -> state machine tách creation, activation và adoption
-  -> inventory consumer cùng tiêu chí completed
+  -> state machine separating creation, activation, and adoption
+  -> consumer inventory and completed criteria
   -> TC-KR-01, TC-KR-02, TC-KR-03
-  -> metadata nguồn, kết quả rollout và quan sát runtime
-  -> kết luận trong phạm vi build, policy và inventory đã chốt
+  -> source metadata, rollout outcomes, and runtime observation
+  -> conclusion within scope of finalized build, policy, and inventory
 ```
 
-Hồ sơ nghiệm thu cần có build, phiên bản schema, policy, inventory consumer, cấu hình thu sự kiện, các ca đã chạy và giới hạn quan sát. Tham chiếu bằng chứng không được trở thành đường tải secret cho người đọc audit.
+Acceptance records need build, schema version, policy, consumer inventory, event collection config, executed cases, and observation limits. Evidence references must not become secret-download paths for audit readers.
 
-Một tiêu chí đo được có thể là:
+A measurable criterion might be:
 
-> Với tập khóa, mục đích và consumer trong phạm vi nghiệm thu, mọi chuyển trạng thái bắt buộc có sự kiện logic đúng schema và nguồn; các ca thất bại từng phần không tạo kết luận hoàn tất giả; không có canary secret ở sink bị cấm; trạng thái nguồn và hồ sơ audit được đối soát trong cửa sổ đã chốt. Phần chưa có bằng chứng được ghi riêng, không tính là PASS.
+> For the keys, purposes, and consumers in acceptance scope, every mandatory state transition has a schema- and source-valid logical event; partial-failure cases produce no false completion conclusions; zero canary secrets appear in prohibited sinks; source states and audit records reconcile within the agreed window. Unverified portions are recorded separately and never counted as PASS.
 
-Đây là kết luận theo phạm vi bằng chứng. Nó không khẳng định mọi bản sao khóa, mọi consumer chưa được liệt kê hoặc mọi thao tác vật lý bên ngoài ranh giới đều đã được kiểm chứng.
+This conclusion holds within the evidenced scope. It does not assert every key copy, unlisted consumer, or physical operation outside the boundary has been verified.
 
-## 16. Thực hành đặc tả cho hệ thống thanh toán
+## 16. Specification exercise for a payment system
 
-Một hệ thống dùng khóa bảo vệ data key của bản ghi thanh toán và một khóa khác để ký audit. Job rotation tạo phiên bản mới, đổi alias và ghi một dòng “done”. Một worker giữ cache phiên bản cũ, bản backup chưa được diễn tập phục hồi và exporter có thể giao event lặp. Đội hỗ trợ có quyền đọc log rộng nhưng không có quyền quản trị khóa.
+A system uses one key to protect payment record data keys and another to sign audits. A rotation job creates a new version, switches the alias, and logs one line "done." One worker caches the old version, backups have not undergone restore drills, and the exporter may deliver duplicate events. Support teams have broad log-read permissions but no key-management permissions.
 
-Hãy xây dựng một đặc tả gồm:
+Build a specification covering:
 
-1. Phân biệt hai loại khóa, khóa logic, phiên bản và phép sử dụng được bảo vệ.
-2. State machine và điều kiện hoàn tất cho từng phạm vi rotation.
-3. Danh mục sự kiện tách yêu cầu, activation, adoption, rewrap và hủy.
-4. Schema có initiator, executor, version, policy, outcome và bằng chứng không mang secret.
-5. Cơ chế xử lý khi nguồn đã thay đổi nhưng ứng dụng chưa ghi kết quả.
-6. Quy tắc retry, event ID, operation ID và xung đột rotation đồng thời.
-7. Điều kiện hạn chế khóa cũ, nhu cầu backup và khả năng kiểm chứng audit lịch sử.
-8. Phân quyền đọc, ghi, export và tham chiếu bằng chứng cho đội hỗ trợ.
-9. Ma trận kiểm thử với consumer chưa chuyển, timeout, canary secret và replay.
-10. Hồ sơ đối soát nêu rõ điều đã xác minh, điều còn UNKNOWN và người chịu trách nhiệm xử lý.
+1. Distinguish the two key types, logical keys, versions, and protected operations.
+2. State machine and completion criteria for each rotation scope.
+3. Event catalog separating request, activation, adoption, rewrap, and destruction.
+4. Schema with initiator, executor, version, policy, outcome, and secret-free evidence.
+5. Handling when the source changed yet the application has not recorded the outcome.
+6. Rules for retries, event IDs, operation IDs, and concurrent rotation conflicts.
+7. Old-key restriction conditions, backup needs, and historical audit verifiability.
+8. Read, write, export, and evidence-reference permissions for the support team.
+9. Test matrix covering unswitched consumers, timeouts, canary secrets, and replays.
+10. Reconciliation record detailing what was verified, what remains UNKNOWN, and assigned owners.
 
-Kết quả cần cho người khác dựng lại được ai đã thay đổi điều gì, tại ranh giới nào, bằng chứng nào xác nhận tác động và vì sao một vòng rotation được coi là hoàn tất, trong khi dữ liệu khóa thực tế vẫn ở ngoài luồng audit thông thường.
+Results should allow others to reconstruct who changed what, at which boundary, which evidence confirmed the effect, and why a rotation cycle was deemed complete, while actual key data stays outside routine audit streams.

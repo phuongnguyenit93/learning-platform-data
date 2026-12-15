@@ -1,112 +1,112 @@
-# Revocation của delegated access
+# Revocation of Delegated Access
 
-## 1. Thu hồi quyền được ủy nghĩa là gì?
+## 1. What Does Revoking Delegated Access Mean?
 
-Revocation của delegated access là việc chấm dứt hiệu lực của một ủy quyền hoặc một phần phạm vi đã trao, để ủy quyền đó không còn được dùng làm căn cứ cho các hành động tiếp theo.
+Revocation of delegated access is terminating the validity of a delegation or a portion of a granted scope so that the delegation can no longer serve as grounds for subsequent actions.
 
-Ví dụ, Lan là chủ sở hữu báo cáo và ủy quyền cho Minh đọc trong một tuần. Sau hai ngày, Lan quyết định dừng chia sẻ. Grant chưa hết hạn nhưng hệ thống phải ngăn các yêu cầu sử dụng grant đó theo thời điểm và phạm vi thu hồi đã cam kết.
+For example, Lan owns a report and delegates read access to Minh for one week. After two days, Lan decides to stop sharing. The grant has not expired yet, yet the system must block requests using that grant according to the committed revocation timing and scope.
 
-Trong IAM, thao tác “thu hồi” liên quan đến nhiều lớp:
+In IAM, the “revoke” operation touches multiple layers:
 
-- Bản ghi ủy quyền trong kho dữ liệu.
-- Quan hệ phát sinh trong đồ thị ReBAC.
-- Quyết định cấp quyền được cache.
-- Token, phiên hoặc đường tải dữ liệu đã phát hành.
-- Job nền và yêu cầu đang chạy.
-- Điểm thực thi quyền tại API, dịch vụ và kho dữ liệu.
+- The delegation record in the data store.
+- Derived relationships in the ReBAC graph.
+- Cached authorization decisions.
+- Issued tokens, sessions, or download paths.
+- Background jobs and in-flight requests.
+- Enforcement points across APIs, services, and data stores.
 
-Thay một field thành REVOKED chỉ là một phần của giải pháp. Mục tiêu cần kiểm chứng là ủy quyền đã mất hiệu lực trên đúng đường thực thi, đúng các thao tác và trong khoảng thời gian mà hệ thống công bố.
+Changing a field to REVOKED is only part of the solution. What must be verified is that the delegation has lost effect on the actual execution paths, for the right operations, and within the timeframe published by the system.
 
-Thu hồi quyền không xóa được nội dung đã được tải hợp lệ trước đó, không tự hoàn tác giao dịch đã hoàn tất và không mặc nhiên xóa mọi quyền khác của người nhận.
+Permission revocation does not delete content legitimately downloaded beforehand, does not automatically undo completed transactions, and does not implicitly wipe all other permissions held by the recipient.
 
-Bài học dùng mô hình minh họa với grant có định danh, grant cha và nguồn thẩm quyền. Các tên trạng thái, API, revision và mã Java trong bài là lựa chọn thiết kế của ứng dụng, không phải một giao thức revocation chung cho mọi engine ReBAC.
+This lesson uses an illustrative model with identified grants, parent grants, and authority bases. Status names, APIs, revisions, and Java code in the lesson are application design choices, not a universal revocation protocol for every ReBAC engine.
 
-## 2. Ví dụ xuyên suốt: một tài liệu có nhiều đường cấp quyền
+## 2. End-to-End Example: One Document with Multiple Permission Paths
 
-Trong tenant acme, Lan là owner của document:report-42. Hệ thống có các grant:
+In tenant acme, Lan is the owner of document:report-42. The system holds these grants:
 
 ~~~text
 dg-101: Lan  -> Minh
-        tài nguyên: report-42
-        hành động: read, comment
-        cho phép ủy quyền tiếp
+        resource: report-42
+        actions: read, comment
+        redelegation allowed
 
 dg-102: Minh -> An
-        tài nguyên: report-42
-        hành động: read
+        resource: report-42
+        actions: read
         parentGrantId: dg-101
 
 dg-103: Lan  -> An
-        tài nguyên: report-42
-        hành động: read
-        grant trực tiếp, độc lập với dg-101
+        resource: report-42
+        actions: read
+        direct grant, independent of dg-101
 ~~~
 
-Sơ đồ nguồn quyền:
+Permission source diagram:
 
 ~~~mermaid
 flowchart LR
     L["Lan: owner"] --> G1["dg-101: read, comment"]
     G1 --> M["Minh"]
-    G1 --> G2["dg-102: read; phụ thuộc dg-101"]
+    G1 --> G2["dg-102: read; depends on dg-101"]
     G2 --> A["An"]
-    L --> G3["dg-103: read; độc lập"]
+    L --> G3["dg-103: read; independent"]
     G3 --> A
 ~~~
 
-Nếu Lan thu hồi dg-101:
+If Lan revokes dg-101:
 
-- Minh mất đường quyền do dg-101 tạo ra.
-- An không còn dùng dg-102 nếu grant con phải phụ thuộc grant cha.
-- An vẫn có thể đọc qua dg-103, nếu grant đó còn hợp lệ.
-- Không được xóa dg-103 chỉ vì nó có cùng người nhận hoặc cùng tài nguyên.
+- Minh loses the permission path created by dg-101.
+- An can no longer use dg-102 if child grants depend on the parent grant.
+- An can still read via dg-103, if that grant remains valid.
+- Do not delete dg-103 merely because it shares the same recipient or resource.
 
-Kết quả “An vẫn đọc được” chưa đủ để kết luận revocation thất bại. Cần xác định An đang dùng nguồn quyền nào. Ngược lại, dg-101 đã được đánh dấu thu hồi cũng chưa đủ để kết luận mọi đường thực thi đã chặn nó.
+Observing “An can still read” is insufficient to conclude revocation failed. Determine which permission source An is using. Conversely, dg-101 being marked revoked is also insufficient to conclude every execution path has blocked it.
 
-Điều này cho thấy hai yêu cầu khác nhau:
+This highlights two distinct requirements:
 
 ~~~text
-Yêu cầu A: Thu hồi nguồn cấp dg-101 và các quyền phụ thuộc nó.
-Yêu cầu B: Chặn An truy cập report-42 bất kể quyền đến từ nguồn nào.
+Requirement A: Revoke granting source dg-101 and permissions dependent on it.
+Requirement B: Block An from accessing report-42 regardless of which source grants permission.
 ~~~
 
-Yêu cầu B có thể cần thu hồi nhiều nguồn hoặc dùng một policy hạn chế riêng. Không được âm thầm thực hiện yêu cầu B khi người quản trị chỉ chọn A.
+Requirement B may require revoking multiple sources or using a separate restriction policy. Never silently perform Requirement B when the administrator selected only A.
 
-## 3. Phân biệt revocation với các thay đổi gần giống
+## 3. Distinguishing Revocation from Similar Changes
 
-| Thay đổi | Ngữ nghĩa chính | Điều không được tự suy ra |
+| Change | Core Semantics | What Must Not Be Inferred |
 |---|---|---|
-| Revoked | Grant bị chấm dứt theo hành động thu hồi | Không tự hoạt động trở lại khi căn cứ cũ xuất hiện |
-| Expired | Đã qua thời hạn áp dụng | Không cần chờ job dọn dữ liệu mới mất hiệu lực |
-| Suspended | Tạm không đáp ứng điều kiện | Chỉ khôi phục nếu policy cho phép |
-| Thu hẹp phạm vi | Một số action hoặc tài nguyên không còn được cấp | Không có nghĩa mọi quyền trong grant đều mất |
-| Gỡ quan hệ nền | Nguồn thẩm quyền hoặc membership bị thay đổi | Tác động phụ thuộc mô hình grant |
-| Xóa dữ liệu grant | Bản ghi bị xóa khỏi kho | Chưa chứng minh cache, token và quyền vật chất hóa đã mất hiệu lực |
+| Revoked | Grant terminated by a revocation action | Does not auto-reactivate when old grounds reappear |
+| Expired | Passed validity window | Need not wait for a cleanup job to lose effect |
+| Suspended | Temporarily fails conditions | Restores only if policy permits |
+| Scope narrowing | Some actions or resources are no longer granted | Does not mean all permissions in the grant are lost |
+| Base relation removed | Authority source or membership changed | Impact depends on the grant model |
+| Grant data deleted | Record removed from store | Does not prove caches, tokens, and materialized rights lost effect |
 
-Trong mô hình của bài, REVOKED là trạng thái cuối của một grant. Nếu muốn cấp lại, hệ thống tạo grant mới có định danh và lịch sử mới. Cách này giúp phân biệt “cấp lại có chủ đích” với “dữ liệu cũ sống lại vì đồng bộ sai thứ tự”.
+In this lesson's model, REVOKED is a terminal state of a grant. To re-grant, the system creates a new grant with a new identifier and history. This distinguishes “intentional re-grant” from “stale data resurrecting due to out-of-order sync”.
 
-Một sản phẩm có thể hỗ trợ khôi phục grant đã thu hồi, nhưng khi đó phải coi khôi phục là hành động cấp quyền cần phân quyền và kiểm toán lại. Không biến nó thành tác dụng phụ của việc khôi phục bản sao cơ sở dữ liệu.
+A product might support restoring a revoked grant, in which case restoration must be treated as a permission-granting action requiring re-authorization and auditing. Never turn it into a side effect of restoring a database replica.
 
-Nếu chỉ muốn bỏ comment nhưng giữ read, có thể tạo phiên bản phạm vi mới hoặc thay grant cũ bằng grant mới. Dù chọn cách nào, quyết định cũ cấp comment phải mất hiệu lực theo hợp đồng độ mới tương ứng.
+To remove only comment while keeping read, create a new scope version or replace the old grant with a new grant. Either way, prior decisions granting comment must lose validity under the corresponding freshness contract.
 
-## 4. Hiệu lực theo chuỗi: điều kiện AND và các đường quyền OR
+## 4. Validity Across a Chain: AND Conditions and OR Paths
 
-Một grant con chỉ có thể làm căn cứ khi toàn bộ các phụ thuộc bắt buộc của nó còn hợp lệ.
+A child grant can serve as valid grounds only when all of its mandatory dependencies remain valid.
 
-Với dg-102:
+For dg-102:
 
 ~~~text
 ValidPath(dg-102)
-  = dg-102 còn hiệu lực
-    AND dg-101 còn hiệu lực
-    AND quan hệ cha–con hợp lệ
-    AND nguồn thẩm quyền gốc còn đáp ứng policy
-    AND điều kiện toàn cục cho phép yêu cầu
+  = dg-102 is still valid
+    AND dg-101 is still valid
+    AND parent–child relationship is valid
+    AND root authority basis still satisfies policy
+    AND global conditions allow the request
 ~~~
 
-Đây là điều kiện AND trong một đường quyền. Thu hồi một mắt xích bắt buộc làm đường đó mất hiệu lực.
+This is an AND condition along a single permission path. Revoking one mandatory link invalidates that path.
 
-Nếu An có nhiều đường độc lập:
+If An has multiple independent paths:
 
 ~~~text
 CanRead(An, report-42)
@@ -118,46 +118,46 @@ CanRead(An, report-42)
     )
 ~~~
 
-Đây là mô hình kết hợp của ứng dụng minh họa. Những hệ thống có policy deny, quan hệ loại trừ hoặc quy tắc ưu tiên khác phải áp dụng đúng ngữ nghĩa đã định nghĩa; không mặc định mọi ReBAC đều chỉ là phép OR của cạnh cho phép.
+This is the combination model of the illustrative application. Systems with deny policies, exclusion relations, or different precedence rules must apply their defined semantics; never assume every ReBAC system is solely an OR of allow edges.
 
-Một lỗi thiết kế thường gặp là vật chất hóa dg-102 thành một cạnh reader trực tiếp rồi quên rằng cạnh đó phụ thuộc dg-101. Khi cha bị thu hồi, cạnh reader vẫn còn và trở thành nguồn quyền độc lập ngoài ý muốn.
+A common design mistake is materializing dg-102 into a direct reader edge and forgetting that edge depends on dg-101. When the parent is revoked, the reader edge remains and turns into an unintended independent permission source.
 
-Cần giữ được provenance — nguồn gốc quyền — bằng grantId, parentGrantId hoặc chỉ mục phụ thuộc phù hợp. Nếu không biết một cạnh reader được tạo từ nguồn nào, rất khó thu hồi chính xác mà không xóa nhầm nguồn quyền khác.
+Preserve provenance—origin of permission—via grantId, parentGrantId, or a suitable dependency index. Without knowing which source created a reader edge, it is hard to revoke accurately without accidentally deleting another permission source.
 
-## 5. Chọn hợp đồng thời gian trước khi chọn cách triển khai
+## 5. Choose the Timing Contract Before Choosing the Implementation
 
-“Thu hồi ngay” là một mô tả chưa đủ rõ cho hệ thống phân tán. Cần xác định ngay đối với điều gì và bắt đầu từ mốc nào.
+“Revoke immediately” is an underspecified description for distributed systems. Specify immediate with respect to what and starting from which milestone.
 
-Các mốc minh họa:
+Illustrative milestones:
 
 ~~~text
-t_request : server nhận yêu cầu thu hồi
-t_commit  : trạng thái thu hồi được ghi bền vững
-t_ack     : API trả phản hồi cho người yêu cầu
-t_visible : một PEP cụ thể đã nhìn thấy trạng thái đủ mới
-t_effect  : thao tác thuộc phạm vi cam kết không còn được chấp nhận
+t_request : server receives revocation request
+t_commit  : revocation state is durably committed
+t_ack     : API returns response to requester
+t_visible : a specific PEP observes sufficiently fresh state
+t_effect  : operations within committed scope are no longer accepted
 ~~~
 
-Các mốc này có thể không trùng nhau. API trả sau t_commit không tự chứng minh mọi PEP đã qua t_visible.
+These milestones may not coincide. An API returning after t_commit does not prove every PEP has passed t_visible.
 
-Có thể chọn một trong các hợp đồng, tùy nhu cầu sản phẩm:
+One of these contracts can be chosen depending on product needs:
 
-| Hợp đồng minh họa | Điều API xác nhận | Cơ chế cần có |
+| Illustrative Contract | What the API Confirms | Required Mechanisms |
 |---|---|---|
-| Ghi thu hồi thành công | Trạng thái đã commit; việc lan truyền còn có thể đang diễn ra | Bản ghi bền vững, theo dõi lan truyền |
-| Có hiệu lực trong giới hạn thời gian | Các đường truy cập trong phạm vi bị chặn trước một hạn đã định nghĩa | Giới hạn độ cũ và đo lường đáp ứng |
-| Đọc quyền sau thu hồi phải phản ánh thay đổi | Các kiểm tra sau mốc cam kết không được dùng snapshot trước thay đổi | Revision, rào chắn hoặc giao thức nhất quán phù hợp |
-| Hủy cả công việc đang chạy | Một số thao tác đang xử lý cũng phải dừng | Cơ chế hủy và kiểm tra sát thời điểm tác động |
+| Revocation write succeeded | State committed; propagation may still be underway | Durable record, propagation tracking |
+| Effective within bounded time | In-scope access paths blocked before a defined deadline | Staleness bounds and compliance measurement |
+| Post-revocation reads reflect change | Checks after commit milestone must not use pre-change snapshots | Revisions, barriers, or suitable consistency protocol |
+| Cancel in-flight work as well | Certain in-progress operations must also stop | Cancellation mechanism and checks close to effect point |
 
-Mã Java trong bài chỉ xác nhận việc ghi thu hồi bền vững cùng sự kiện cần phát. Nó chưa tự tạo ra cam kết hủy mọi yêu cầu đang chạy.
+The Java code in this lesson confirms only durable revocation persistence together with the event to emit. It does not by itself guarantee canceling all in-flight requests.
 
-Không cộng cơ học TTL, độ trễ bản sao và thời gian sống token để tuyên bố một giới hạn chung. Có hệ thống dùng các cơ chế song song, có hệ thống dùng chúng nối tiếp, và có đường đi bỏ qua hoàn toàn kho grant. Phải lập đường truy cập thực tế rồi xác định giới hạn của từng đường.
+Never mechanically sum TTLs, replica lag, and token lifetimes to claim a single universal bound. Some systems run mechanisms in parallel, some in series, and some paths bypass the grant store entirely. Map actual access paths and determine bounds for each path.
 
-Cam kết cũng cần nêu cách xử lý khi phụ thuộc lỗi. Nếu không đọc được trạng thái đủ mới, PEP có thể phải chặn hoặc trì hoãn thao tác. Tiếp tục dùng một Permit cũ vô hạn khiến cam kết thu hồi mất ý nghĩa.
+Commitments must also state how failures of dependencies are handled. If sufficiently fresh state cannot be read, the PEP may have to block or delay the operation. Continuing to use an old Permit indefinitely renders revocation commitments meaningless.
 
-## 6. Dữ liệu cần giữ để thu hồi chính xác
+## 6. Data Needed for Accurate Revocation
 
-Một bản ghi grant minh họa:
+An illustrative grant record:
 
 ~~~json
 {
@@ -178,80 +178,80 @@ Một bản ghi grant minh họa:
 }
 ~~~
 
-version giúp phân biệt các lần thay đổi của chính grant. authorizationEpoch là một bộ đếm của phạm vi tài nguyên trong ví dụ, dùng để ràng buộc độ mới khi các grant liên quan thay đổi. Hai trường này không có cùng ý nghĩa.
+version distinguishes modifications to the grant itself. authorizationEpoch is a resource-scope counter in the example used to constrain freshness when related grants change. These two fields do not mean the same thing.
 
-Để epoch có tác dụng, mọi thay đổi quyền thuộc phạm vi được bảo vệ phải cập nhật nó, và PEP phải biết giá trị tối thiểu cần tôn trọng từ một nguồn đáng tin cậy. Nếu PEP đọc cả grant lẫn epoch từ cùng bản cache cũ, thêm field epoch không giải quyết được việc không biết có thu hồi mới.
+For epoch to work, every permission change within the protected scope must update it, and the PEP must know the minimum value to respect from a trusted source. If the PEP reads both the grant and the epoch from the same stale cache, adding an epoch field does not solve unawareness of a new revocation.
 
-Các thông tin thường hữu ích:
+Typically useful information:
 
-- Định danh grant ổn định, không tái sử dụng cho một lần cấp mới.
-- Parent và nguồn thẩm quyền để xác định phụ thuộc.
-- Version để xử lý cạnh tranh và sự kiện trễ.
-- Người thu hồi, thời điểm và mã lý do để kiểm toán.
-- Revision hoặc dấu mốc đồng bộ theo hợp đồng kho quyền.
-- Định danh sự kiện để xử lý trùng lặp.
+- Stable grant identifier, never reused for a new grant.
+- Parent and authority basis to identify dependencies.
+- Version to handle concurrency and late-arriving events.
+- Revoker, timestamp, and reason code for auditing.
+- Revision or sync milestone per permission store contract.
+- Event identifier for deduplication.
 
-Không cần chép access token hoặc toàn bộ dữ liệu tài liệu vào bản ghi revocation. Mã lý do có kiểm soát thường dễ bảo vệ và xử lý hơn một ô văn bản tùy ý chứa thông tin cá nhân.
+Do not copy access tokens or full document data into revocation records. Controlled reason codes are usually easier to protect and process than arbitrary free-text boxes containing personal data.
 
-Xóa cứng grant ngay sau thu hồi có thể làm mất bằng chứng hoặc khiến sự kiện đến trễ không biết trạng thái mới nhất. Có thể giữ một bản ghi đánh dấu đã thu hồi trong thời hạn phù hợp, rồi dọn dữ liệu theo chính sách lưu trữ riêng.
+Hard-deleting grants immediately upon revocation can lose evidence or leave late events unaware of the latest state. Keep a record marked revoked for an appropriate period, then purge data under a separate retention policy.
 
-## 7. Ai được phép thu hồi?
+## 7. Who Is Permitted to Revoke?
 
-Quyền thu hồi là một thao tác quản trị quyền. Nó cũng cần được phân quyền.
+Revoking permissions is a permission-governance operation. It also requires authorization.
 
-Một policy minh họa cho phép:
+An illustrative policy permits:
 
-- Grantor thu hồi grant mình đã cấp khi còn đủ thẩm quyền theo chính sách.
-- Owner hiện hành quản lý các grant trong phạm vi tài liệu.
-- Người nhận từ bỏ quyền được cấp cho chính mình.
-- Quản trị viên được ủy quyền quản lý đúng tenant và phạm vi.
-- Dịch vụ vòng đời thu hồi khi một nhiệm vụ hoặc hợp đồng chấm dứt.
+- Grantor revoking grants they issued while still holding sufficient authority per policy.
+- Current owner managing grants within document scope.
+- Recipient renouncing permissions granted to themselves.
+- Administrators authorized to manage that exact tenant and scope.
+- Lifecycle services revoking when a task or contract ends.
 
-Không mặc định những lựa chọn trên đều bắt buộc cho mọi sản phẩm. Chẳng hạn, quyền tự thu hồi của grantor sau khi rời tổ chức cần được xác định rõ; có thể hệ thống chỉ cho owner hoặc quản trị viên hiện hành xử lý.
+Do not assume all options above are mandatory for every product. For instance, whether a grantor can self-revoke after leaving the organization must be explicitly defined; the system might allow only the current owner or administrator to handle it.
 
-API cần định vị grant bằng tenant, tài nguyên và grantId đã được kiểm chứng. Biết grantId không đồng nghĩa được phép sửa grant.
+The API must locate grants using verified tenant, resource, and grantId. Knowing a grantId does not imply permission to modify the grant.
 
-Ngay cả với yêu cầu idempotent, server vẫn phải kiểm tra quyền trước khi tiết lộ rằng grant đã bị thu hồi. Nếu chỉ cần gọi lại là đọc được tên người nhận, thời điểm và lý do thu hồi, endpoint có thể làm lộ quan hệ quyền.
+Even for idempotent requests, the server still must check permission before disclosing that the grant has already been revoked. If simply retrying reveals recipient name, timestamp, and revocation reason, the endpoint can leak permission relationships.
 
-Với thao tác hàng loạt, cần xác minh người gọi có quyền trên toàn bộ phạm vi được yêu cầu. Không chuyển một grantId thành câu lệnh xóa mọi quan hệ của người nhận trên toàn tenant.
+For bulk operations, verify the caller has permission across the entire requested scope. Never turn one grantId into a statement deleting all of the recipient's relationships across the entire tenant.
 
-## 8. Ghi trạng thái và phát sự kiện một cách bền vững
+## 8. Durably Writing State and Emitting Events
 
-Một quy trình thường cần làm hai việc:
+A workflow typically must do two things:
 
 ~~~text
-A. Ghi grant đã REVOKED.
-B. Thông báo cho cache, bộ vật chất hóa và các dịch vụ liên quan.
+A. Record the grant as REVOKED.
+B. Notify caches, materializers, and related services.
 ~~~
 
-Nếu thực hiện A rồi gọi broker cho B, tiến trình có thể dừng giữa hai bước. Grant đã bị thu hồi trong kho chính nhưng không có thông báo đi ra.
+If A runs and then calls a broker for B, the process can crash between steps. The grant is revoked in the primary store while no outbound notification goes out.
 
-Nếu phát B trước A, consumer có thể nhận một sự kiện cho thay đổi chưa commit hoặc sẽ rollback.
+If B is emitted before A, consumers can receive an event for an uncommitted change or one that rolls back.
 
-Một cách triển khai là transactional outbox trong cùng phạm vi giao dịch:
+One implementation pattern is a transactional outbox inside the same transaction scope:
 
 ~~~mermaid
 flowchart LR
-    A["Kiểm tra quyền thu hồi"] --> T["Giao dịch"]
-    T --> G["Đánh dấu grant REVOKED"]
-    T --> E["Tăng authorization epoch"]
-    T --> O["Ghi outbox event"]
-    G --> C["Commit cùng nhau"]
+    A["Check revocation permission"] --> T["Transaction"]
+    T --> G["Mark grant REVOKED"]
+    T --> E["Increment authorization epoch"]
+    T --> O["Write outbox event"]
+    G --> C["Commit together"]
     E --> C
     O --> C
-    C --> P["Publisher đọc outbox và thử gửi"]
-    P --> N["Consumer cập nhật cache hoặc trạng thái"]
+    C --> P["Publisher reads outbox and attempts delivery"]
+    P --> N["Consumer updates cache or state"]
 ~~~
 
-Outbox giải quyết độ bền của ý định phát sự kiện trong phạm vi giao dịch đó. Nó không làm cho mọi consumer cập nhật tức thời và không mặc nhiên tạo ra xử lý exactly-once.
+Outbox solves durability of the intent to emit events within that transaction scope. It does not make every consumer update instantaneously and does not automatically yield exactly-once processing.
 
-Consumer cần chấp nhận sự kiện trùng, nhận ra sự kiện cũ và phục hồi sau gián đoạn. Nếu một sự kiện grant version 7 đến sau version 8 đã bị thu hồi, consumer không được ghi đè trạng thái mới bằng trạng thái cũ.
+Consumers must tolerate duplicate events, recognize stale events, and recover from interruptions. If a grant version 7 event arrives after version 8 was revoked, the consumer must not overwrite newer state with older state.
 
-Việc đối chiếu version phải theo đúng thực thể hoặc phạm vi mà version đại diện. Không so sánh hai bộ đếm độc lập của hai grant rồi coi số lớn hơn là mới hơn cho toàn đồ thị.
+Version comparisons must match the exact entity or scope the version represents. Never compare two independent counters of two different grants and treat the larger number as newer for the entire graph.
 
-## 9. Ví dụ Java: ghi thu hồi cùng authorization epoch và outbox
+## 9. Java Example: Writing Revocation with Authorization Epoch and Outbox
 
-Đoạn mã sau minh họa một ứng dụng có grant, nguồn thẩm quyền cần kiểm tra, epoch tài nguyên và outbox trong cùng cơ sở dữ liệu. Các interface là hợp đồng của ví dụ; mã chưa phải ứng dụng chạy độc lập.
+The code below illustrates an application with grants, an authority basis to check, resource epochs, and an outbox in the same database. Interfaces are contracts of the example; the code is not yet a standalone application.
 
 ~~~java
 public final class DelegationRevocationService {
@@ -277,14 +277,14 @@ public final class DelegationRevocationService {
                 actor.tenantId(),
                 command.resourceId(),
                 tx -> {
-                    // Transaction khóa phạm vi tài nguyên theo hợp đồng.
+                    // Transaction locks the resource scope per contract.
                     Grant grant = tx.loadGrantForUpdate(
                             actor.tenantId(),
                             command.resourceId(),
                             command.grantId()
                     );
 
-                    // Kiểm tra trước cả nhánh trả kết quả idempotent.
+                    // Check even before the idempotent return branch.
                     policy.requireCanRevoke(
                             actor,
                             grant,
@@ -345,261 +345,261 @@ public final class DelegationRevocationService {
 }
 ~~~
 
-Các điều kiện để hiểu đúng ví dụ:
+Conditions for interpreting the example accurately:
 
-- VerifiedActor đến từ lớp xác thực và không được tạo trực tiếp từ dữ liệu client tự khai.
-- Command chỉ định đúng resourceId, grantId, expectedVersion và mã lý do hợp lệ.
-- inResourceTransaction chỉ trả kết quả thành công sau khi giao dịch đã commit.
-- Khóa phạm vi tài nguyên và cách đọc authority view phải được mọi đường thay đổi liên quan tuân thủ; tên phương thức không tự tạo ra cơ chế đó.
-- Grant.revoke tạo trạng thái REVOKED, tăng version và giữ định danh grant. Không tái sử dụng version cũ.
-- Lưu grant, tăng epoch và ghi outbox phải cùng thành công hoặc cùng rollback.
-- eventId có ràng buộc duy nhất trong outbox để giảm phát sinh sự kiện nghiệp vụ trùng cho cùng phiên bản.
-- writeCommitted chỉ xác nhận thay đổi bền vững. Nó không tuyên bố mọi PEP và token đã đồng bộ.
+- VerifiedActor comes from the authentication layer and is not built directly from client-asserted data.
+- Command specifies valid resourceId, grantId, expectedVersion, and reason code.
+- inResourceTransaction returns success only after the transaction has committed.
+- Resource-scope locking and reading the authority view must be followed by all related modification paths; method names alone do not create that mechanism.
+- Grant.revoke produces REVOKED status, increments version, and preserves grant ID. Never reuse old versions.
+- Saving the grant, incrementing epoch, and writing outbox must succeed together or roll back together.
+- eventId has a uniqueness constraint in outbox to prevent emitting duplicate business events for the same version.
+- writeCommitted confirms only durable change persistence. It does not claim every PEP and token is synchronized.
 
-Ở nhánh gọi lại với một grant đã REVOKED, phương thức trả thông tin của lần thu hồi đã lưu. Nó không thay revokedAt bằng thời gian gọi lại và không tăng epoch vô ích. Caller vẫn phải đủ quyền để nhận kết quả đó.
+In the retry branch for an already REVOKED grant, the method returns information from the stored revocation. It does not overwrite revokedAt with the retry time or needlessly increment epoch. The caller still must hold sufficient permission to receive that outcome.
 
-Nếu client mất kết nối sau commit, nó có thể thử lại và nhận kết quả phù hợp. Không suy ra rằng lần đầu thất bại chỉ vì client không thấy phản hồi.
+If the client loses connection after commit, it can retry and receive the matching result. Do not infer the first attempt failed merely because the client saw no response.
 
-Ví dụ xử lý toàn bộ grant. Với thu hẹp một số action, cần một command và policy có ngữ nghĩa riêng; không đổi trạng thái toàn grant sang REVOKED rồi giả định read vẫn tồn tại bên trong cùng grant đó.
+The example handles the entire grant. To narrow only certain actions, a command and policy with dedicated semantics are needed; do not flip the entire grant to REVOKED and assume read still exists inside that same grant.
 
-## 10. Ba chiến lược làm mất hiệu lực grant con
+## 10. Three Strategies for Invalidating Child Grants
 
-### 10.1. Kiểm tra chuỗi khi sử dụng
+### 10.1. Check the Chain at Usage Time
 
-Mỗi lần dùng dg-102, bộ đánh giá xác minh dg-102, dg-101 và nguồn thẩm quyền gốc. dg-101 đã REVOKED thì đường đó không đủ căn cứ.
+Each time dg-102 is used, the evaluator verifies dg-102, dg-101, and the root authority basis. If dg-101 is REVOKED, that path lacks sufficient grounds.
 
-Ưu điểm là không phải chờ sửa từng grant con để làm mất hiệu lực đường quyền. Chi phí là phải đọc và đánh giá phụ thuộc với độ mới phù hợp.
+The advantage is not having to wait to edit every child grant before invalidating the permission path. The cost is reading and evaluating dependencies with suitable freshness.
 
-Luồng minh họa:
-
-~~~text
-load leaf theo snapshot được chấp nhận
--> xác minh người nhận, tài nguyên và action
--> duyệt parent theo cùng hợp đồng dữ liệu
--> chặn nếu bất kỳ grant bắt buộc đã REVOKED, hết hạn hoặc thiếu
--> kiểm tra nguồn thẩm quyền và điều kiện toàn cục
--> chỉ trả Permit cho một đường hợp lệ
-~~~
-
-Thiếu parent do lỗi đọc không được xử lý như “không cần parent”. Vòng lặp hoặc vượt giới hạn duyệt cũng không được làm đường quyền tự hợp lệ.
-
-### 10.2. Vô hiệu hóa các quyền phát sinh đã vật chất hóa
-
-Hệ thống có thể lưu chỉ mục từ grant cha tới các grant con hoặc cạnh quyền được tạo ra. Khi thu hồi cha, một tác vụ đánh dấu các phụ thuộc mất hiệu lực.
-
-Cách này có thể hữu ích cho danh sách quyền, tìm kiếm và tối ưu truy vấn, nhưng cần xử lý:
-
-- Một grant cha có số lượng con rất lớn.
-- Grant con được tạo đồng thời với lúc thu hồi.
-- Tác vụ bị dừng giữa chừng.
-- Consumer xử lý trùng hoặc sai thứ tự.
-- Người nhận còn nguồn quyền khác.
-- Quyền vật chất hóa nằm ở nhiều kho.
-
-Nếu chỉ chặn khi mọi dòng con được cập nhật xong, độ trễ xử lý tác vụ là một phần của thời gian hiệu lực thu hồi.
-
-### 10.3. Kết hợp chặn tại nguồn với cập nhật nền
-
-Một thiết kế kết hợp có thể làm mất hiệu lực nguồn grant trước, yêu cầu PEP kiểm tra nguồn hoặc epoch đủ mới, rồi cập nhật các bản vật chất hóa ở nền.
-
-Điều kiện quyết định là PEP không được tiếp tục coi cạnh reader vật chất hóa là bằng chứng độc lập. Nếu không có kiểm tra phụ thuộc hoặc rào chắn tương ứng, “đã thu hồi ở nguồn” vẫn chưa chặn được đường truy cập đó.
-
-Các tác vụ nền hoàn thiện trạng thái hiển thị và tối ưu dữ liệu. Chúng không được là một bước bị quên trong lời hứa rằng thu hồi đã có hiệu lực.
-
-## 11. Cạnh tranh giữa tạo grant con và thu hồi grant cha
-
-Hai lệnh có thể chạy đồng thời:
+Illustrative flow:
 
 ~~~text
-Lệnh A: Minh tạo dg-102 từ dg-101.
-Lệnh B: Lan thu hồi dg-101.
+load leaf under accepted snapshot
+-> verify recipient, resource, and action
+-> traverse parent under same data contract
+-> block if any mandatory grant is REVOKED, expired, or missing
+-> check authority basis and global conditions
+-> return Permit only for a valid path
 ~~~
 
-Một cách triển khai sai:
+A missing parent due to a read error must not be treated as “no parent needed”. Cycles or hitting traversal limits also must never make a permission path valid.
+
+### 10.2. Invalidate Materialized Derived Permissions
+
+The system can maintain an index from parent grant to child grants or generated permission edges. When revoking a parent, a job marks dependencies invalid.
+
+This helps with permission lists, search, and query optimization, yet requires handling:
+
+- A parent grant with a very large number of children.
+- Child grants created concurrently with revocation.
+- Tasks interrupted mid-way.
+- Consumers processing duplicates or out of order.
+- Recipients holding another permission source.
+- Materialized permissions residing across multiple stores.
+
+If blocking occurs only after every child row finishes updating, job processing lag becomes part of effective revocation time.
+
+### 10.3. Combine Blocking at the Source with Background Updates
+
+A hybrid design invalidates the source grant first, requires PEPs to check a sufficiently fresh source or epoch, and updates materialized copies in the background.
+
+The decisive condition is that PEPs must not continue treating a materialized reader edge as independent proof. Without corresponding dependency checks or barriers, “revoked at source” still fails to block that access path.
+
+Background tasks finish display state and data optimization. They must never become a forgotten step in a promise that revocation has already taken effect.
+
+## 11. Concurrency Between Creating a Child Grant and Revoking a Parent Grant
+
+Two commands can execute concurrently:
 
 ~~~text
-A1: Đọc dg-101 ACTIVE.
-B1: Đánh dấu dg-101 REVOKED.
-B2: Quét các grant con hiện có, chưa thấy dg-102.
-A2: Ghi dg-102 ACTIVE.
+Command A: Minh creates dg-102 from dg-101.
+Command B: Lan revokes dg-101.
 ~~~
 
-Nếu hệ thống chỉ dựa vào lần quét của B2, dg-102 bị bỏ sót.
-
-Có thể giải quyết tùy mô hình lưu trữ:
-
-- Tạo grant con và thu hồi cha cùng tuân thủ cơ chế khóa hoặc kiểm tra version nguồn cấp tại commit.
-- Grant con luôn được đánh giá cùng cha tại lúc sử dụng, nên con mới ghi không thể vượt qua cha đã mất hiệu lực.
-- Consumer theo dõi thay đổi bằng revision và có bước đối soát để phát hiện phụ thuộc tạo muộn.
-- Rào chắn của nguồn cấp làm mọi quyết định dựa trên nguồn cũ mất hiệu lực.
-
-Trong mô hình phụ thuộc, không nhất thiết phải bảo đảm “không bao giờ có bản ghi con ACTIVE dưới cha REVOKED” ở mọi thời điểm. Điều bắt buộc là bản ghi đó không trở thành đường quyền hợp lệ. Tuy nhiên, trạng thái lưu trữ dễ gây hiểu nhầm vẫn cần được đồng bộ và giải thích đúng trên giao diện.
-
-Nếu dữ liệu grant nằm ở nhiều hệ thống, phải chỉ ra hệ thống nào quyết định hiệu lực. Đọc parent từ kho mới nhưng dùng một quyền reader độc lập trong kho cũ có thể làm mọi kiểm tra concurrency ở parent trở nên vô nghĩa.
-
-## 12. Dữ liệu quyền cũ có thể làm lộ nội dung mới
-
-Giả sử:
+A flawed implementation:
 
 ~~~text
-09:00:00  Minh còn quyền đọc báo cáo.
-09:01:00  Lan thu hồi dg-101.
-09:01:05  Lan thêm thông tin nhạy cảm mới vào báo cáo.
-09:01:06  PEP đọc quyền từ cache trước 09:01 và trả bản báo cáo mới.
+A1: Read dg-101 ACTIVE.
+B1: Mark dg-101 REVOKED.
+B2: Scan existing child grants, does not see dg-102 yet.
+A2: Write dg-102 ACTIVE.
 ~~~
 
-Vấn đề không chỉ là giao diện còn hiện nút đọc. Một quyết định cũ đã được dùng để công bố nội dung phát sinh sau khi quyền bị thu hồi.
+If the system relies only on B2's scan, dg-102 slips through.
 
-Cần ràng buộc độ mới của quyền với thay đổi liên quan tới tài nguyên. Nếu nội dung mới yêu cầu kiểm tra quyền ít nhất sau một mốc thu hồi, PEP phải dùng dữ liệu đáp ứng mốc đó hoặc từ chối phục vụ theo đường kiểm tra hiện tại.
+Depending on the storage model, this can be solved by:
 
-Một ví dụ sản phẩm là [cơ chế consistency của SpiceDB](https://authzed.com/docs/spicedb/concepts/consistency): ZedToken biểu diễn một mốc dữ liệu, và at_least_as_fresh yêu cầu kiểm tra không dùng dữ liệu cũ hơn mốc đó. Token này là giá trị opaque theo hợp đồng sản phẩm; không so sánh chuỗi như số thứ tự hay coi nó là token cấp quyền.
+- Child creation and parent revocation both honoring locking or source-version checks at commit.
+- Always evaluating child grants together with parent at use time, so newly written children cannot bypass an invalidated parent.
+- Consumers tracking changes via revisions and running reconciliation to detect late-created dependencies.
+- Source barriers invalidating any decisions based on stale sources.
 
-Ví dụ đó không yêu cầu mọi hệ thống phải dùng SpiceDB. Với kho khác, có thể dùng cơ chế revision hoặc phối hợp riêng, nhưng phải chứng minh được mối quan hệ giữa thay đổi quyền, nội dung và quyết định thực thi.
+In the dependent model, it is not strictly necessary to guarantee “an ACTIVE child record never exists under a REVOKED parent” at every instant. What is mandatory is that such a record never becomes a valid permission path. Still, misleading stored states should be synchronized and explained accurately in the UI.
 
-Chỉ truyền revision trong phản hồi cho người đã bấm thu hồi chưa bảo vệ mọi client khác. Minh không nhất thiết tự gửi revision mới. Server cần cách đặt và áp dụng yêu cầu độ mới trên mọi đường đọc liên quan.
+If grant data spans multiple systems, identify which system determines validity. Reading parent from a new store while using an independent reader permission in an old store can render all parent concurrency checks pointless.
 
-Snapshot cố định cũng có giới hạn: một snapshot cũ có thể hữu ích khi phân trang theo một ảnh dữ liệu nhất quán, nhưng không tự đáp ứng yêu cầu nhìn thấy một lần thu hồi mới hơn.
+## 12. Stale Permission Data Can Leak New Content
 
-## 13. Cache: phải vô hiệu hóa cả phụ thuộc gián tiếp
+Suppose:
 
-Một quyết định “An được đọc report-42 qua dg-102” phụ thuộc ít nhất vào dg-102, dg-101, nguồn thẩm quyền gốc và các điều kiện toàn cục.
+~~~text
+09:00:00  Minh still has permission to read the report.
+09:01:00  Lan revokes dg-101.
+09:01:05  Lan adds new sensitive information to the report.
+09:01:06  PEP reads permissions from pre-09:01 cache and returns the new report.
+~~~
 
-Nếu cache key chỉ gồm:
+The issue is not merely the UI still showing a read button. A stale decision was used to serve content produced after permission was revoked.
+
+Bind permission freshness to resource-related changes. If new content requires checking permissions at least after a revocation milestone, the PEP must use data meeting that milestone or refuse serving via the current check path.
+
+One product example is [SpiceDB's consistency mechanism](https://authzed.com/docs/spicedb/concepts/consistency): ZedToken represents a data point in time, and at_least_as_fresh requires checking with data no older than that point. This token is an opaque value per product contract; do not compare strings as sequence numbers or treat it as an authorization-granting token.
+
+That example does not require every system to use SpiceDB. With other stores, use custom revisions or coordination, provided you can prove the relationship between permission changes, content, and enforcement decisions.
+
+Returning a revision solely in the response to the person who clicked revoke does not protect every other client. Minh will not necessarily send the new revision themselves. The server needs a way to set and enforce freshness requirements across all relevant read paths.
+
+Fixed snapshots also have limits: an old snapshot can help paginate consistently over a data view, yet does not satisfy seeing a newer revocation.
+
+## 13. Caches: Indirect Dependencies Must Also Be Invalidated
+
+A decision “An can read report-42 via dg-102” depends at least on dg-102, dg-101, the root authority basis, and global conditions.
+
+If a cache key contains only:
 
 ~~~text
 user:an + document:report-42 + read
 ~~~
 
-thì việc thu hồi dg-101 không tự làm key thay đổi.
+then revoking dg-101 does not change the key automatically.
 
-Có thể thiết kế các cơ chế như:
+Mechanisms can be designed such as:
 
-| Cơ chế | Cách dùng trong ví dụ | Giới hạn |
+| Mechanism | Usage in Example | Limitation |
 |---|---|---|
-| Cache có thông tin phụ thuộc | Theo dõi grantId và version đã dùng trong quyết định | Phải vô hiệu hóa đủ mọi phụ thuộc |
-| Epoch theo tài nguyên | Quyết định gắn với epoch quyền của report-42 | PEP phải lấy được epoch đủ mới |
-| TTL có giới hạn | Không giữ Permit quá thời hạn cho phép | Chấp nhận cửa sổ quyền cũ nếu không có cơ chế khác |
-| Thông báo thu hồi | Consumer xóa hoặc đánh dấu cache liên quan | Có độ trễ, lỗi và sự kiện trùng |
-| Đọc quyền đủ mới | Bỏ kết quả cache không đáp ứng mốc cần thiết | Cần hỗ trợ từ kho dữ liệu và xử lý lỗi |
+| Dependency-aware cache | Track grantIds and versions used in the decision | Must invalidate every dependency |
+| Per-resource epoch | Decision tied to report-42's authorization epoch | PEP must obtain a sufficiently fresh epoch |
+| Bounded TTL | Do not retain Permit longer than allowed | Accepts a stale-permission window without other mechanisms |
+| Revocation notifications | Consumer deletes or marks related caches | Has lag, errors, and duplicate events |
+| Fresh permission reads | Bypass cached results not meeting required milestone | Requires data store support and error handling |
 
-Một cache Deny cũ thường ảnh hưởng khả năng sử dụng sau khi cấp lại quyền. Một cache Permit cũ ảnh hưởng việc ngăn truy cập sau thu hồi. Cả hai cần được xét trong vòng đời, nhưng không nên khắc phục Deny cũ bằng cách khôi phục grant đã REVOKED.
+A stale Deny cache usually harms usability after re-granting permissions. A stale Permit cache harms access blocking after revocation. Both need lifecycle consideration, yet never fix a stale Deny by resurrecting a REVOKED grant.
 
-Không dùng bộ nhớ cache như nơi lưu duy nhất trạng thái thu hồi. Mất cache hoặc khởi động lại không được làm các grant cũ trở về ACTIVE.
+Never use cache memory as the sole store of revocation state. Cache loss or restarts must not turn old grants back into ACTIVE.
 
-Khi consumer cập nhật cache, cần giữ quy tắc version. Sự kiện ACTIVE cũ đến muộn không được vượt sự kiện REVOKED mới hơn. Nếu muốn cấp lại, dùng một thay đổi quản trị hợp lệ và một nguồn quyền mới hoặc phiên bản chuyển trạng thái được policy cho phép.
+When consumers update caches, preserve versioning rules. A late-arriving ACTIVE event must not override a newer REVOKED event. To re-grant, use a valid administrative change and a new permission source or policy-permitted state transition.
 
-## 14. Token, phiên và URL tải là những khả năng truy cập riêng
+## 14. Tokens, Sessions, and Download URLs Are Separate Access Capabilities
 
-Một grant ReBAC bị thu hồi không tự làm mọi loại credential đã phát hành mất hiệu lực.
+A revoked ReBAC grant does not automatically invalidate every kind of issued credential.
 
-### 14.1. Access token và refresh token
+### 14.1. Access Tokens and Refresh Tokens
 
-[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html) quy định cơ chế thu hồi token OAuth và thừa nhận có thể có độ trễ lan truyền. Việc vô hiệu hóa token liên quan phụ thuộc policy và hỗ trợ của authorization server. Không thể chỉ nhìn HTTP 200 của endpoint đó để kết luận mọi resource server đã chặn một grant nghiệp vụ trong ReBAC.
+[RFC 7009](https://www.rfc-editor.org/rfc/rfc7009.html) specifies OAuth token revocation and acknowledges propagation lag may exist. Invalidating related tokens depends on policy and authorization server support. Looking solely at HTTP 200 from that endpoint does not let you conclude every resource server has blocked a business grant in ReBAC.
 
-Trong ứng dụng, phải xác định token chỉ nhận diện người dùng hay tự mang khả năng truy cập một tài nguyên. Nếu mỗi request vẫn kiểm tra grant hiện hành, grant có thể bị chặn dù token nhận diện người dùng còn hạn.
+In the application, determine whether a token only identifies the user or carries capability to access a resource itself. If every request still checks current grants, the grant can be blocked even while the user-identifying token remains valid.
 
-Nếu resource server chỉ xác minh chữ ký, audience và exp của token đã mang quyền, việc thay status trong kho grant không tự được nhìn thấy. Cần một cơ chế như kiểm tra trạng thái, phiên bản quyền hoặc giới hạn thời gian chấp nhận được thiết kế rõ.
+If a resource server verifies only signature, audience, and exp of a permission-bearing token, status changes in the grant store are not automatically seen. Design explicit status checks, permission versions, or acceptance time bounds.
 
-Thu hồi refresh token có thể ngăn tiếp tục lấy token mới theo hợp đồng của server. Không mặc định mọi access token đã được cấp đều lập tức bị mọi backend từ chối.
+Revoking a refresh token can stop obtaining new tokens per the server's contract. Never assume all already-issued access tokens are immediately rejected by every backend.
 
-### 14.2. Token exchange
+### 14.2. Token Exchange
 
-[RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html) nêu token exchange không tự tạo liên kết vòng đời chặt giữa token đầu vào và đầu ra; lan truyền sự kiện thu hồi là việc của triển khai.
+[RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html) notes that token exchange does not automatically create tight lifecycle coupling between input and output tokens; propagating revocation events is up to the implementation.
 
-Nếu dịch vụ đổi token của Minh thành token cho một backend khác, hệ thống cần giữ liên hệ cần thiết với grant dg-101 hoặc một quyền được quản lý riêng. Nếu không, chuỗi token có thể tồn tại lâu hơn nguồn ủy quyền mà sản phẩm muốn chấm dứt.
+If a service exchanges Minh's token for a token for another backend, the system must retain necessary ties to dg-101 or a separately managed permission. Otherwise, the token chain can outlive the delegation the product intended to terminate.
 
-### 14.3. Phiên đăng nhập và kết nối dài
+### 14.3. Login Sessions and Long-Lived Connections
 
-Phiên xác thực còn sống không có nghĩa mọi quyền đã được ủy vẫn còn. WebSocket, stream hoặc kết nối tương tác có thể cần kiểm tra lại theo sự kiện, chu kỳ hoặc từng đơn vị dữ liệu.
+An active authentication session does not mean every delegated permission remains active. WebSockets, streams, or interactive connections may need event-driven, periodic, or per-unit re-checks.
 
-Chỉ ngắt một phiên trên trình duyệt không tự ngắt mọi phiên thiết bị khác, job nền hoặc kết nối của workload.
+Terminating one browser session does not automatically terminate other device sessions, background jobs, or workload connections.
 
-### 14.4. URL ký và bản sao đã xuất
+### 14.4. Signed URLs and Exported Copies
 
-Nếu trước khi thu hồi, Minh nhận một URL tải có thể dùng trực tiếp tại kho đối tượng, API không còn nằm trên đường tải. Cần thiết kế khả năng hết hạn hoặc vô hiệu hóa tại chính nơi kiểm soát URL.
+If before revocation, Minh received a download URL usable directly at the object store, the API is no longer on the download path. Design expiration or invalidation at the exact place controlling the URL.
 
-URL thời hạn ngắn giới hạn thời gian sử dụng nhưng không đồng nghĩa thu hồi ngay. Bản CSV đã tải về là dữ liệu đã công bố, không còn chỉ là một quyết định quyền trong hệ thống.
+Short-lived URLs limit the usage window, not instantaneous revocation. An already-downloaded CSV is released data, no longer merely a permission decision in the system.
 
-## 15. Xử lý yêu cầu đang chạy khi bị thu hồi
+## 15. Handling In-Flight Requests at Revocation Time
 
-Một yêu cầu có thể đã được cấp quyền trước thời điểm thu hồi:
+A request might already have passed authorization before revocation time:
 
 ~~~text
-T0: Minh được Permit để cập nhật một nhận xét.
-T1: Lan thu hồi grant.
-T2: Yêu cầu của Minh chuẩn bị commit.
+T0: Minh receives Permit to update a comment.
+T1: Lan revokes the grant.
+T2: Minh's request prepares to commit.
 ~~~
 
-Hệ thống cần chọn rõ hành vi cho yêu cầu này.
+The system must explicitly choose behavior for this request.
 
-**Mô hình cho phép hoàn tất thao tác đã được chấp nhận:** quyền được xét tại một mốc xác định, chẳng hạn lúc bắt đầu transaction. Thu hồi chặn các thao tác mới nhưng không hủy mọi thao tác đã vượt mốc.
+**Allow accepted operations to complete:** permission is evaluated at a defined point, such as transaction start. Revocation blocks new operations without canceling operations already past that point.
 
-**Mô hình kiểm tra lại trước tác động:** thao tác phải kiểm tra trạng thái hoặc epoch mới trước commit. Nếu quyền thay đổi, dừng hoặc đánh giá lại.
+**Re-check before effect:** the operation must check new status or epoch before commit. If permission changed, stop or re-evaluate.
 
-**Mô hình yêu cầu hủy chủ động:** một số job hoặc kết nối phải nhận tín hiệu hủy khi quyền bị thu hồi. Cần định nghĩa độ trễ, checkpoint và giới hạn hủy.
+**Active cancellation:** certain jobs or connections must receive a cancellation signal upon revocation. Define latency, checkpoints, and cancellation limits.
 
-Không mô tả một lần kiểm tra lại độc lập như bảo đảm tuyệt đối nếu vẫn còn khoảng trống trước commit. Muốn sắp thứ tự chặt giữa revoke và cập nhật dữ liệu, hai thao tác phải phối hợp qua cơ chế giao dịch, khóa hoặc giao thức tương đương phù hợp.
+Never describe an independent re-check as an absolute guarantee if a gap still exists before commit. To strictly order revoke and data update, both operations must coordinate via transactions, locking, or an equivalent protocol.
 
-Ví dụ, khi grant và dữ liệu nghiệp vụ ở cùng cơ sở dữ liệu, có thể thiết kế thao tác ghi kiểm tra epoch dưới cùng cơ chế đồng bộ mà revoke sử dụng. Cơ chế chỉ đúng nếu mọi đường ghi bắt buộc tuân thủ nó.
+For instance, when grants and business data share the same database, writes can check epoch under the same synchronization mechanism used by revoke. This mechanism holds only if every write path strictly follows it.
 
-Với thanh toán hoặc lời gọi hệ thống ngoài, một transaction cơ sở dữ liệu không tự kéo tác động bên ngoài vào cùng ranh giới nguyên tử. Cần xác định thời điểm hành động được chấp nhận và cách xử lý hủy hoặc bù trừ. Thu hồi quyền không tự hoàn tiền hay đảo ngược một thông báo đã gửi.
+For payments or external system calls, a database transaction does not pull external side effects into the same atomic boundary. Define when the action is accepted and how cancellations or compensations are handled. Revoking permission does not automatically refund money or reverse an already-sent notification.
 
-Với thao tác đọc có đầu ra dài, có thể phải kiểm tra trước khi phát từng phần hoặc theo checkpoint. Tín hiệu hủy tới sau khi một phần dữ liệu đã gửi không thể lấy lại phần đó.
+For reads with long outputs, checking before emitting each chunk or at checkpoints may be necessary. A cancel signal arriving after part of the data was sent cannot retrieve that part.
 
-## 16. Job nền và các khả năng truy cập phát sinh
+## 16. Background Jobs and Derived Access Capabilities
 
-Delegation thường được dùng để khởi tạo công việc thực hiện sau. Nếu job giữ một cờ authorized=true mãi mãi từ thời điểm tạo, grant có thể bị thu hồi nhưng job vẫn dùng quyền của workload để tiếp tục.
+Delegation is often used to initiate work executed later. If a job keeps an authorized=true flag forever from creation time, the grant may be revoked while the job keeps using the workload's permissions to continue.
 
-Cần nhận diện các mốc:
+Identify the milestones:
 
 ~~~text
-Người dùng yêu cầu job
--> job nằm trong hàng đợi
--> worker bắt đầu
--> worker đọc dữ liệu
--> worker phát hành kết quả
--> người dùng tải kết quả
+User requests job
+-> job sits in queue
+-> worker starts
+-> worker reads data
+-> worker publishes output
+-> user downloads output
 ~~~
 
-Tại mỗi mốc, hãy xác định quyền được kiểm tra theo grant hiện hành hay theo một quyền thực hiện nhiệm vụ riêng đã được cấp.
+At each milestone, define whether permissions are checked against the current grant or a separately granted task-execution permission.
 
-Một thiết kế phụ thuộc grant có thể:
+A grant-dependent design can:
 
-- Gắn job với grantId và nguồn quyền của người yêu cầu.
-- Đánh giá lại khi bắt đầu xử lý.
-- Dùng checkpoint để dừng giữa các phần dữ liệu.
-- Không công bố tệp kết quả nếu quyền tải không còn.
-- Đánh dấu công việc bị hủy vì quyền bị thu hồi, thay vì báo lỗi mạng chung.
+- Bind the job to grantId and the requester's permission source.
+- Re-evaluate when starting processing.
+- Use checkpoints to stop between data chunks.
+- Refuse publishing the output file if download permission is gone.
+- Mark the job canceled due to revoked permission rather than reporting a generic network error.
 
-Nếu sản phẩm muốn job tiếp tục sau khi grant nguồn bị thu hồi, phải cấp một quyền nhiệm vụ có phạm vi và vòng đời riêng. Đây là một thay đổi ngữ nghĩa, không phải tối ưu hiệu năng cho hàng đợi.
+If the product wants the job to continue after the source grant is revoked, grant a task permission with its own scope and lifecycle. This is a semantic change, not a queue performance optimization.
 
-Bộ nhận sự kiện thu hồi cần xử lý job đã hoàn tất, job đang chạy và job chưa bắt đầu theo từng hợp đồng. Một thông điệp hủy có thể không đến đúng lúc; worker vẫn phải có kiểm tra phù hợp trước tác động quan trọng.
+Revocation event handlers must address completed jobs, running jobs, and queued jobs per contract. A cancel message might not arrive on time; workers still need appropriate checks before significant side effects.
 
-Không xóa tệp kết quả hợp lệ của người khác chỉ vì một grant bị thu hồi. Kết quả có thể có nhiều người được phép tải hoặc thuộc một quy trình lưu trữ riêng. Thu hồi quyền tải và xóa dữ liệu là hai thao tác cần quyền hạn khác nhau.
+Do not delete someone else's valid output file just because one grant was revoked. Results may have multiple authorized downloaders or belong to a separate retention workflow. Revoking download permission and deleting data are two operations needing distinct authorities.
 
-## 17. Khôi phục hệ thống không được làm quyền đã thu hồi sống lại
+## 17. System Recovery Must Not Resurrect Revoked Permissions
 
-Sau sự cố, hệ thống có thể phục hồi grant từ một bản backup cũ hơn thời điểm thu hồi. Nếu chỉ nạp bảng grant và đánh dấu dịch vụ sẵn sàng, dg-101 có thể trở lại ACTIVE.
+After an incident, the system might restore grants from a backup older than revocation time. Simply loading the grant table and marking the service ready could flip dg-101 back to ACTIVE.
 
-Quy trình phục hồi cần xét cả dữ liệu quyền, các dấu mốc thu hồi, outbox, vị trí consumer và dữ liệu vật chất hóa.
+Recovery workflows must address permission data, revocation markers, outbox, consumer offsets, and materialized data.
 
-Các tình huống cần xử lý:
+Scenarios to handle:
 
-| Tình huống | Rủi ro | Cách kiểm soát cần thiết |
+| Scenario | Risk | Required Control |
 |---|---|---|
-| Restore bản grant cũ | Grant REVOKED trở lại ACTIVE | Đối chiếu hoặc phát lại lịch sử thu hồi phù hợp trước phục vụ |
-| Cache khôi phục từ snapshot | Permit cũ tiếp tục được dùng | Kiểm tra epoch hoặc loại bỏ cache chưa chứng minh được độ mới |
-| Consumer quay lại offset cũ | Sự kiện cũ được xử lý lại | Idempotency và version theo thực thể |
-| Consumer bỏ lỡ sự kiện | Một bản vật chất hóa không cập nhật | Đối soát với nguồn chuẩn |
-| Job thu hồi hàng loạt chạy dở | Một phần grant còn hiệu lực | Lưu tiến độ bền vững và tiếp tục đúng phạm vi |
+| Restore old grant backup | REVOKED grant returns to ACTIVE | Reconcile or replay revocation history before serving |
+| Cache restored from snapshot | Stale Permit continues being used | Check epoch or purge caches lacking freshness proof |
+| Consumer rewinds to old offset | Old events reprocessed | Per-entity idempotency and versioning |
+| Consumer misses events | A materialized copy stays un-updated | Reconcile against authoritative source |
+| Bulk revocation job fails mid-way | Part of grants stay active | Persist durable progress and resume exact scope |
 
-Một sự kiện cũ mô tả grant ACTIVE không được dùng để hồi sinh grant đã có bằng chứng REVOKED mới hơn. Bản ghi đánh dấu thu hồi và lịch sử lưu trữ cần đủ tuổi để đáp ứng thời gian phát lại và phục hồi của hệ thống.
+An old event describing an ACTIVE grant must never resurrect a grant that has newer REVOKED proof. Revocation tombstones and archived history must remain long enough to cover the system's replay and recovery windows.
 
-Cũng không thể hứa giữ mọi bằng chứng mãi mãi. Thời hạn lưu, yêu cầu xóa dữ liệu và khả năng khôi phục phải được thiết kế cùng nhau. Nếu lịch sử không đủ để xác minh trạng thái quyền sau phục hồi, cần hoàn tất đối soát hoặc hạn chế phục vụ theo chính sách đã định nghĩa.
+Nor can you promise to keep all evidence forever. Retention periods, data deletion requirements, and recovery capabilities must be designed together. If history is insufficient to verify permission state after recovery, complete reconciliation or restrict serving per defined policy.
 
-## 18. Audit và bằng chứng về hiệu lực thu hồi
+## 18. Auditing and Proof of Revocation Effectiveness
 
-Nên phân biệt sự kiện quản trị với kết quả thực thi.
+Distinguish administrative events from enforcement outcomes.
 
 ~~~json
 {
@@ -616,9 +616,9 @@ Nên phân biệt sự kiện quản trị với kết quả thực thi.
 }
 ~~~
 
-Sự kiện này xác nhận grant đã được ghi thu hồi theo hợp đồng. Nó không chứng minh mọi client đã bị ngắt kết nối.
+This event confirms the grant was recorded as revoked per contract. It does not prove every client has been disconnected.
 
-Một kết quả kiểm tra sau thu hồi có thể ghi:
+A post-revocation check result might log:
 
 ~~~json
 {
@@ -635,110 +635,109 @@ Một kết quả kiểm tra sau thu hồi có thể ghi:
 }
 ~~~
 
-Nếu An được phép qua dg-103, kết quả quyền tổng thể có thể vẫn là Permit. Cần ghi đúng nguồn quyền được dùng; không báo “revocation bị bỏ qua” chỉ vì một đường khác hợp lệ.
+If An is allowed via dg-103, the overall permission outcome can still be Permit. Record the exact permission source used; never report “revocation was ignored” merely because another path is valid.
 
-Các chỉ số vận hành có ý nghĩa gồm:
+Meaningful operational metrics include:
 
-- Độ trễ từ commit tới lúc các PEP bắt buộc đáp ứng mốc mới.
-- Số sự kiện outbox chưa phát và tuổi sự kiện cũ nhất.
-- Độ trễ consumer và số lỗi xử lý.
-- Số lần PEP không thể kiểm tra với độ mới cần thiết.
-- Số job hoặc kết nối bị dừng vì grant không còn hợp lệ.
-- Số quyền vật chất hóa không khớp nguồn chuẩn khi đối soát.
+- Latency from commit until mandatory PEPs meet the new milestone.
+- Number of unpublished outbox events and age of oldest event.
+- Consumer lag and processing error count.
+- Count of PEPs unable to check with required freshness.
+- Count of jobs or connections stopped because grants became invalid.
+- Count of materialized permissions mismatched with authoritative source during reconciliation.
 
-Không gắn grantId, userId hoặc resourceId tùy ý làm nhãn metric nếu tạo ra số lượng giá trị không kiểm soát. Những định danh đó phù hợp hơn với log hoặc trace có cơ chế truy vấn và phân quyền.
+Do not attach arbitrary grantId, userId, or resourceId values as metric labels if that creates unbounded cardinality. Those identifiers fit logs or traces with access-controlled querying.
 
-Bằng chứng hiệu lực cần đến từ đường thực thi thật, chẳng hạn request sau mốc cam kết không lấy được dữ liệu qua dg-102. Một consumer đã nhận sự kiện không chứng minh PEP đã dùng trạng thái mới.
+Proof of effectiveness must come from real execution paths—for example, requests after the commit milestone failing to retrieve data via dg-102. A consumer receiving an event does not prove the PEP used the new state.
 
-## 19. Ma trận kiểm thử revocation
+## 19. Revocation Test Matrix
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | Result to Verify |
 |---|---|
-| Thu hồi grant đang ACTIVE | Ghi REVOKED, tăng version và lưu nguồn thu hồi |
-| Gọi lại cùng grant | Kết quả idempotent theo hợp đồng, không tạo lần thu hồi giả |
-| Caller không đủ quyền | Không sửa grant hoặc làm lộ metadata ngoài phạm vi |
-| Thu hồi ở tenant khác | Bị chặn theo định danh và phạm vi server kiểm chứng |
-| Grant cha bị thu hồi | Đường quyền qua grant con không còn hợp lệ |
-| Có grant độc lập khác | Giữ đúng quyền qua nguồn còn hợp lệ |
-| Chỉ bỏ comment | comment mất hiệu lực; read được xử lý đúng thiết kế thay đổi phạm vi |
-| Grant con được tạo đồng thời | Không có đường quyền thoát khỏi thu hồi cha |
-| Outbox chưa phát được | Trạng thái commit được giữ; có retry và theo dõi |
-| Sự kiện trùng hoặc đảo thứ tự | Không hồi sinh ACTIVE cũ hoặc ghi đè version mới |
-| PEP có cache Permit cũ | Đáp ứng giới hạn độ mới của đường truy cập |
-| Tài liệu cập nhật sau thu hồi | Người mất quyền không nhận nội dung mới qua quyết định cũ |
-| Token còn hạn | Hành vi đúng với cơ chế kiểm tra grant đã công bố |
-| Job đang nằm trong hàng đợi | Kiểm tra lại hoặc dùng quyền nhiệm vụ riêng đúng hợp đồng |
-| Yêu cầu đã qua kiểm tra quyền | Tuân thủ chính sách xử lý yêu cầu đang chạy |
-| URL tải đã phát hành | Hiệu lực còn lại đúng khả năng kiểm soát tại kho tải |
-| Khôi phục từ backup cũ | Không tự phục hồi quyền đã thu hồi |
-| Kho quyền không đủ mới hoặc bị lỗi | Không dùng Permit cũ ngoài giới hạn cho phép |
+| Revoke an ACTIVE grant | Writes REVOKED, increments version, stores revocation source |
+| Retry same grant | Idempotent result per contract, no spurious revocations |
+| Under-authorized caller | Does not edit grant or leak out-of-scope metadata |
+| Revoke across different tenant | Blocked by server-verified identity and scope |
+| Parent grant revoked | Permission path via child grant becomes invalid |
+| Another independent grant exists | Preserves access via remaining valid source |
+| Remove comment only | comment loses validity; read handled per scope-change design |
+| Child grant created concurrently | No permission path escapes parent revocation |
+| Outbox not yet published | Commit state preserved; retries and monitoring active |
+| Duplicate or out-of-order events | Never resurrects old ACTIVE or overwrites newer version |
+| PEP has stale Permit cache | Meets access path's freshness bound |
+| Document updated after revocation | De-authorized user does not receive new content via stale decision |
+| Token still unexpired | Behavior matches published grant-checking mechanism |
+| Job sitting in queue | Re-checks or uses separate task permission per contract |
+| Request already passed permission check | Follows in-flight request policy |
+| Issued download URL | Remaining validity matches storage-side controls |
+| Restore from old backup | Does not auto-restore revoked permissions |
+| Permission store stale or failing | Does not use stale Permit outside allowed bounds |
 
-Với kiểm thử cạnh tranh, nên điều khiển thứ tự các bước bằng rào chắn hoặc cơ chế đồng bộ trong bài kiểm thử. Chỉ chạy nhiều request ngẫu nhiên có thể bỏ sót đúng khoảng trống giữa kiểm tra cha và ghi con.
+For concurrency tests, control step ordering using barriers or synchronization primitives in the test. Simply firing many random requests can miss the exact gap between checking parent and writing child.
 
-Với kiểm thử thời gian hiệu lực, dùng nguồn thời gian có thể kiểm soát và quan sát revision hoặc epoch. Chờ một khoảng cố định rồi kiểm tra một lần dễ làm bài kiểm thử chập chờn và không xác định được hệ thống đã vi phạm ở mốc nào.
+For validity-timing tests, use a controllable clock and observe revisions or epochs. Waiting a fixed duration and checking once easily makes tests flaky and fails to pinpoint at which milestone the system violated the contract.
 
-Với kiểm thử tích hợp, phải đi qua cùng PEP, cache và đường dữ liệu mà người dùng thật sử dụng. Truy vấn trực tiếp bảng grant chỉ xác minh lưu trữ.
+For integration tests, go through the exact PEP, caches, and data paths real users use. Querying the grant table directly verifies storage only.
 
-## 20. Phân tích một ca thu hồi chưa có hiệu lực
+## 20. Analyzing an Ineffective Revocation Case
 
-Giả sử owner đã thu hồi quyền của Minh nhưng An vẫn tải được tài liệu qua một job xuất dữ liệu.
+Suppose the owner revoked Minh's permissions, yet An can still download the document via a data export job.
 
-Cách phân tích có thể đi theo các câu hỏi:
+Analysis can proceed through these questions:
 
-1. An có nguồn quyền độc lập nào khác ngoài grant con của Minh không?
-2. Job đang dùng grant nào và action nào?
-3. Bản ghi cha đã commit REVOKED ở version nào?
-4. Quyết định của job được đánh giá ở revision hoặc epoch nào?
-5. Job có kiểm tra cha hay chỉ nhìn một cạnh reader đã vật chất hóa?
-6. Token của workload có đang được dùng thay toàn bộ quyền của người yêu cầu không?
-7. Tệp kết quả được tạo trước hay sau thu hồi, và quyền tải kiểm tra ở đâu?
-8. API thu hồi đã hứa commit bền vững, lan truyền có giới hạn hay chặn cả công việc đang chạy?
+1. Does An have another independent permission source besides Minh's child grant?
+2. Which grant and action is the job using?
+3. At which version did the parent record commit REVOKED?
+4. At which revision or epoch was the job's decision evaluated?
+5. Did the job check the parent or look only at a materialized reader edge?
+6. Is a workload token being used in place of the requester's full permissions?
+7. Was the output file generated before or after revocation, and where is download permission checked?
+8. Did the revocation API promise durable commit, bounded propagation, or canceling in-flight work?
 
-Nếu job chỉ lưu authorized=true từ lúc được tạo, sửa giao diện hoặc tăng tốc cập nhật danh sách chia sẻ sẽ không giải quyết đường truy cập đó.
+If the job only stored authorized=true at creation time, fixing the UI or speeding up share-list updates will not close that access path.
 
-Một cách sửa theo mô hình phụ thuộc là gắn job với grant và nguồn quyền, kiểm tra lại ở checkpoint cần thiết, áp dụng mốc dữ liệu quyền đủ mới và bảo vệ riêng quyền tải kết quả. Sau thay đổi, kiểm thử cần chứng minh đúng đường job từng dùng đã không còn sử dụng grant bị thu hồi.
+A fix under the dependent model binds the job to the grant and permission source, re-checks at required checkpoints, enforces sufficiently fresh permission data, and separately protects output download permission. Afterward, tests must prove the exact path the job used can no longer use the revoked grant.
 
-Không áp dụng một lệnh xóa mọi quyền của An để làm ca kiểm thử “xanh” nếu yêu cầu chỉ là thu hồi chuỗi của Minh. Cách đó có thể che lỗi và phá quyền được cấp độc lập.
+Never apply a command wiping all of An's permissions just to make a test pass when the requirement was solely revoking Minh's chain. That can mask bugs and break independently granted permissions.
 
-## 21. Tự kiểm tra kiến thức
+## 21. Knowledge Self-Check
 
-**Grant đã REVOKED trong cơ sở dữ liệu có đồng nghĩa thu hồi đã hoàn tất ở mọi nơi không?**
+**Does a grant marked REVOKED in the database mean revocation is complete everywhere?**
 
-Không. Cần xét cache, bản sao, token, quyền vật chất hóa và đường thực thi theo hợp đồng thời gian của hệ thống.
+No. Consider caches, replicas, tokens, materialized permissions, and execution paths under the system's timing contract.
 
-**Thu hồi grant cha có bắt buộc xóa mọi bản ghi con ngay không?**
+**When revoking a parent grant, must all child records be deleted immediately?**
 
-Không nhất thiết. Có thể chặn qua kiểm tra phụ thuộc đủ mới rồi đồng bộ dữ liệu con sau. Nhưng nếu PEP chỉ dùng quyền con vật chất hóa, cập nhật nguồn đơn lẻ chưa đủ.
+Not necessarily. Access can be blocked via sufficiently fresh dependency checks and child data synchronized later. However, if PEPs rely solely on materialized child permissions, updating only the source is insufficient.
 
-**Vì sao người nhận vẫn có thể đọc sau khi thu hồi một grant?**
+**Why might a recipient still read after a grant is revoked?**
 
-Người đó có thể còn một nguồn quyền độc lập. Cần phân biệt thu hồi nguồn quyền với cấm truy cập tổng thể.
+They may still hold an independent permission source. Distinguish revoking one permission source from an overall access ban.
 
-**Transactional outbox giải quyết được gì?**
+**What does transactional outbox solve?**
 
-Nó giúp ghi thay đổi và ý định phát sự kiện bền vững trong cùng giao dịch. Nó không tự bảo đảm consumer đã cập nhật tức thời.
+It persists changes and the intent to emit events durably in the same transaction. It does not guarantee consumers update instantaneously.
 
-**Có thể dùng mỗi expiresAt để thay revocation không?**
+**Can expiresAt alone replace revocation?**
 
-Chỉ nếu sản phẩm chấp nhận quyền tồn tại đến hết thời hạn. Thu hồi trước hạn cần cơ chế khác trên đường thực thi.
+Only if the product accepts permissions persisting until expiration. Early revocation requires another mechanism on the execution path.
 
-**Cần chú ý điều gì khi cấp lại sau thu hồi?**
+**What must be watched when re-granting after revocation?**
 
-Cấp lại phải là hành động được phân quyền với lịch sử rõ ràng. Không để cache, sự kiện cũ hoặc restore backup vô tình hồi sinh grant.
+Re-granting must be an authorized action with clear history. Never let caches, stale events, or backup restores accidentally resurrect grants.
 
-## 22. Những nguyên tắc cần giữ
+## 22. Principles to Uphold
 
-Thu hồi chính xác cần biết nguồn quyền nào bị chấm dứt và các quyền nào phụ thuộc nguồn đó. Trong một chuỗi, mọi mắt xích bắt buộc phải hợp lệ; giữa các đường độc lập, hệ thống phải giữ đúng ngữ nghĩa policy.
+Accurate revocation requires knowing which permission source is terminated and which permissions depend on it. Along a chain, every mandatory link must be valid; across independent paths, the system must preserve policy semantics.
 
-Cam kết thời gian phải gắn với điểm thực thi. Commit trạng thái, phát sự kiện, cập nhật cache và chặn thao tác là những mốc khác nhau cần được phối hợp và đo lường.
+Timing commitments must tie to enforcement points. Committing state, emitting events, updating caches, and blocking operations are distinct milestones that must be coordinated and measured.
 
-Token, workload, job nền, URL tải và yêu cầu đang chạy đều có thể tiếp tục mang khả năng truy cập. Mỗi đường cần một hợp đồng rõ về độ mới, kiểm tra lại và hủy.
+Tokens, workloads, background jobs, download URLs, and in-flight requests can all continue carrying access capabilities. Each path needs a clear contract for freshness, re-checking, and cancellation.
 
-Bằng chứng hoàn thành revocation là hành vi đúng của các thao tác thuộc phạm vi cam kết, đồng thời không xóa nhầm những nguồn quyền còn hợp lệ.
+Proof that revocation is complete is the right behavior across all operations within committed scope, without mistakenly deleting still-valid permission sources.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html): cơ chế thu hồi token và các lưu ý về lan truyền, token liên quan.
-- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693.html): giới hạn liên kết vòng đời giữa token đầu vào và đầu ra.
-- [AuthZed — Consistency trong SpiceDB](https://authzed.com/docs/spicedb/concepts/consistency): ví dụ về dấu mốc dữ liệu và yêu cầu độ mới khi kiểm tra quyền.
-
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html): token revocation mechanism and notes on propagation and related tokens.
+- [RFC 8693 — OAuth 2.0 Token Exchange](https://www.rfc-editor.org/rfc/rfc8693.html): limits on lifecycle coupling between input and output tokens.
+- [AuthZed — Consistency in SpiceDB](https://authzed.com/docs/spicedb/concepts/consistency): example of data timestamps and freshness requirements during permission checks.

@@ -1,41 +1,41 @@
-# Server identity trong mô hình client–server dùng HMAC request authentication
+# Server Identity in the Client–Server Model Using HMAC Request Authentication
 
-## 1. Server identity là gì và vì sao cần xác minh?
+## 1. What Is Server Identity and Why Must It Be Verified?
 
-Trong mô hình client–server, **server identity (danh tính máy chủ)** trả lời câu hỏi: **“Client đang giao tiếp với đúng dịch vụ/điểm cuối mà mình định tin cậy hay không?”** Với một API thanh toán, client cần biết kết nối thực sự đến dịch vụ `https://api.payments.example.test` do bên cung cấp vận hành, thay vì một endpoint do kẻ tấn công dựng lên.
+In the client–server model, **server identity** answers the question: **“Is the client communicating with the exact service/endpoint it intends to trust?”** With a payment API, the client needs to know the connection truly goes to `https://api.payments.example.test` operated by the provider, rather than an endpoint stood up by an attacker.
 
-Đây là chủ đề của chương **Mô hình client server** trong module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Module hướng dẫn ký HTTP request bằng **HMAC với shared secret** trên một **canonical request** (method, URI, header, body theo hợp đồng), kiểm tra chữ ký, chống replay bằng timestamp/nonce, key rotation và kiểm thử proxy/gateway. Trong toàn bộ quy trình đó, phải phân biệt rõ **client được xác thực trước server** và **server được xác thực trước client**.
+This is a topic in the **Client–Server Model** chapter of the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module covers signing HTTP requests using **HMAC with a shared secret** over a **canonical request** (method, URI, headers, body per contract), signature verification, replay protection with timestamps/nonces, key rotation, and proxy/gateway testing. Throughout that flow, you must clearly distinguish between **the client being authenticated to the server** and **the server being authenticated to the client**.
 
-Giả sử client có key ID `merchant-42` và shared secret `K`. Client ký dữ liệu:
+Suppose the client has key ID `merchant-42` and shared secret `K`. The client signs data:
 
 ```text
 canonicalRequest = canonicalize(method, URI, headers, SHA-256(body))
 signature        = HMAC-SHA256(K, UTF-8(canonicalRequest))
 ```
 
-Server có khóa `K` sẽ tính lại HMAC và so sánh. **Chữ ký này chủ yếu cho phép server xác minh request đến từ bên nắm giữ secret** và phát hiện thay đổi ở những phần đã ký. Nhưng **chỉ nhìn vào chữ ký trên request, client chưa nhận được bằng chứng nào rằng đầu bên kia chính là server dự định**. Kẻ tấn công có thể đặt một máy chủ giả để nhận request đã ký hoặc chuyển tiếp request đó; họ không cần biết `K` để nhận dữ liệu mà client tự gửi.
+The server holding key `K` recomputes the HMAC and compares. **This signature primarily lets the server verify that the request came from a party holding the secret** and detect modifications to the signed parts. However, **looking only at the signature on the request gives the client zero proof that the other side is the intended server**. An attacker can set up a rogue server to receive the signed request or forward it along; they do not need to know `K` to receive data that the client sends.
 
-Vì vậy cần ít nhất hai lớp kiểm soát có mục đích khác nhau:
+Therefore, at least two control layers with different purposes are required:
 
-| Câu hỏi | Lớp xử lý chính | Kết quả mong muốn |
+| Question | Primary Control Layer | Desired Outcome |
 | --- | --- | --- |
-| “Có phải server `api.payments.example.test` mà client định gọi?” | **TLS server authentication**: kiểm tra certificate chain và tên miền của chứng chỉ khi kết nối HTTPS. | Client chỉ gửi request sau khi xác minh endpoint đích. |
-| “Bên gửi request có biết shared secret phù hợp với key ID?” | **HMAC request verification** tại server. | Server nhận diện credential của caller và phát hiện sửa dữ liệu được ký. |
-| “Chữ ký có được dùng cho đúng API/authority không?” | **Audience/authority binding** trong hợp đồng ký và chính sách route. | Tránh dùng lại chữ ký hợp lệ ở server/tenant/route ngoài phạm vi dự định. |
-| “Caller được phép thao tác tài nguyên này không?” | **Authorization** sau xác thực. | Thực thi đúng quyền theo tài nguyên và nghiệp vụ. |
-| “Có thể gửi lại request cũ không?” | **Timestamp + nonce + lưu nonce nguyên tử** hoặc cơ chế chống replay tương đương. | Hạn chế replay trong khoảng thời gian chữ ký còn hợp lệ. |
+| “Is this the `api.payments.example.test` server the client intends to call?” | **TLS server authentication**: verify the certificate chain and domain name in the certificate when establishing an HTTPS connection. | The client only sends the request after verifying the target endpoint. |
+| “Does the sender know the shared secret matching the key ID?” | **HMAC request verification** at the server. | The server identifies the caller's credential and detects tampering with signed data. |
+| “Is the signature being used for the right API/authority?” | **Audience/authority binding** in the signing contract and route policy. | Prevents reusing a valid signature against a server/tenant/route outside the intended scope. |
+| “Is the caller allowed to act on this resource?” | **Authorization** after authentication. | Enforces proper permissions by resource and business rules. |
+| “Can an old request be replayed?” | **Timestamp + nonce + atomic nonce storage** or equivalent replay protection. | Limits replay within the signature validity window. |
 
-**Nhớ:** HMAC không thay cho việc xác minh server qua TLS; HTTPS cũng không tự thay thế yêu cầu xác thực API bằng HMAC nếu API đó cần nhận diện client theo shared secret.
+**Remember:** HMAC does not replace server verification via TLS; nor does HTTPS by itself replace HMAC API authentication if the API requires identifying clients via a shared secret.
 
-## 2. TLS giúp client nhận biết server ra sao?
+## 2. How Does TLS Help the Client Identify the Server?
 
-Khi client kết nối `https://api.payments.example.test` bằng HTTPS với cấu hình TLS an toàn, các bước có ý nghĩa bảo mật là:
+When a client connects to `https://api.payments.example.test` over HTTPS with a secure TLS configuration, the security-relevant steps are:
 
-1. Client chọn **origin** đích từ cấu hình tin cậy: scheme `https`, host `api.payments.example.test`, port (ngầm định 443). Tên này là **danh tính mong đợi**, không đơn thuần là địa chỉ IP lấy từ DNS.
-2. Trong TLS handshake, phía server xuất trình chứng chỉ; client xác minh certificate chain tới một trust anchor được tin cậy, thời hạn/chính sách chứng chỉ phù hợp và **tên host kết nối khớp danh tính trong SAN của chứng chỉ**.
-3. Nếu xác minh thất bại, client **dừng kết nối, không gửi secret, HMAC request hoặc payload nhạy cảm**. Không sửa lỗi bằng cách bỏ kiểm tra hostname hoặc chấp nhận mọi certificate.
-4. Khi bắt tay TLS thành công, client có kênh liên lạc được bảo vệ về tính toàn vẹn, bảo mật và tính xác thực của endpoint đã kiểm tra; lúc đó mới gửi HTTP request chứa chữ ký HMAC.
-5. Server/gateway nhận request và xác minh HMAC trên canonical request theo hợp đồng, sau đó thực thi authorization.
+1. The client selects the target **origin** from trusted configuration: scheme `https`, host `api.payments.example.test`, port (implicitly 443). This name is the **expected identity**, not merely an IP address returned by DNS.
+2. During the TLS handshake, the server presents a certificate; the client verifies the certificate chain up to a trusted trust anchor, certificate validity period/policy, and that **the connected hostname matches an identity in the certificate's SAN**.
+3. If verification fails, the client **aborts the connection and sends neither secrets, HMAC requests, nor sensitive payloads**. Never work around errors by disabling hostname verification or trusting all certificates.
+4. Once the TLS handshake succeeds, the client has a communication channel protected for integrity, confidentiality, and endpoint authenticity; only then does it send the HTTP request containing the HMAC signature.
+5. The server/gateway receives the request and verifies the HMAC over the canonical request per contract, then enforces authorization.
 
 ```mermaid
 sequenceDiagram
@@ -43,58 +43,58 @@ sequenceDiagram
     participant G as HTTPS API Gateway
     participant S as Service / HMAC verifier
 
-    C->>G: TLS handshake cho api.payments.example.test
+    C->>G: TLS handshake for api.payments.example.test
     G-->>C: Certificate + TLS handshake
-    Note over C: Kiểm tra CA chain và SAN/hostname
-    alt TLS certificate/hostname không hợp lệ
-        C-xG: Dừng kết nối, không gửi request
-    else TLS hợp lệ
-        C->>G: HTTPS request với X-Key-Id, timestamp, nonce, HMAC
-        G->>S: Forward qua kênh upstream tin cậy
-        Note over G,S: Giữ nguyên hoặc chuẩn hóa theo hợp đồng ký
-        S->>S: Chọn secret; xác minh canonical + HMAC
-        S->>S: Kiểm tra replay và authorization
-        S-->>G: Kết quả xử lý
+    Note over C: Verify CA chain and SAN/hostname
+    alt Invalid TLS certificate/hostname
+        C-xG: Abort connection, send no request
+    else Valid TLS
+        C->>G: HTTPS request with X-Key-Id, timestamp, nonce, HMAC
+        G->>S: Forward over trusted upstream channel
+        Note over G,S: Preserve or canonicalize per signing contract
+        S->>S: Select secret; verify canonical + HMAC
+        S->>S: Check replay and authorization
+        S-->>G: Processing result
         G-->>C: HTTPS response
     end
 ```
 
-**DNS không tự chứng minh danh tính server.** DNS có thể trả về IP sai do cấu hình hoặc tấn công; TLS hostname verification giúp phát hiện trường hợp bên ở IP đó không có chứng chỉ hợp lệ cho host mà client mong đợi. Trong khi đó, một chứng chỉ hợp lệ cho `attacker.example.test` **không thể** được dùng để chứng minh danh tính của `api.payments.example.test`.
+**DNS does not by itself prove server identity.** DNS can return the wrong IP due to misconfiguration or attack; TLS hostname verification detects when the party at that IP lacks a valid certificate for the host the client expects. Meanwhile, a valid certificate for `attacker.example.test` **cannot** be used to prove the identity of `api.payments.example.test`.
 
-### Server identity xác minh ở mức nào?
+### At What Granularity Does Server Identity Verify?
 
-- **Tên dịch vụ/origin:** HTTPS thông thường xác minh chủ thể đang phục vụ hostname cụ thể theo hệ thống chứng chỉ tin cậy. Nó không chứng minh danh tính một process hoặc một pod backend cụ thể.
-- **Backend nằm sau gateway:** nếu TLS từ client kết thúc tại gateway, client xác minh **điểm kết thúc TLS công khai** đại diện dịch vụ. Backend cần một quan hệ tin cậy khác với gateway, ví dụ mTLS ở đường upstream, chính sách mạng và cơ chế chuyển giao caller identity.
-- **Danh tính theo ứng dụng/nghiệp vụ:** chứng chỉ TLS hợp lệ cho hostname chưa trả lời API đó thuộc merchant/tenant nào hoặc người gọi được quyền làm gì. Những quan hệ này cần cấu hình tin cậy và authorization riêng.
+- **Service name/origin:** Standard HTTPS verifies the entity serving a specific hostname according to the trusted certificate infrastructure. It does not prove the identity of a specific backend process or pod.
+- **Backend behind a gateway:** if TLS from the client terminates at the gateway, the client verifies the **public TLS termination point** representing the service. The backend needs a separate trust relationship with the gateway, such as upstream mTLS, network policies, and caller identity propagation.
+- **Application/business-level identity:** a valid TLS certificate for a hostname does not answer which merchant/tenant owns that API or what the caller is permitted to do. Those relationships require separate trust configuration and authorization.
 
-Certificate pinning có thể hữu ích ở một số môi trường có yêu cầu đặc biệt, nhưng dễ làm gián đoạn dịch vụ khi thay chứng chỉ/CA; đây không phải điều kiện mặc định để dùng HTTPS an toàn. Trong đa số client, xác minh PKI + hostname đúng và chính sách cập nhật trust store đáng tin cậy là nền tảng.
+Certificate pinning can be useful in certain environments with specialized requirements, but it easily causes outages during certificate/CA rotation; it is not a default requirement for using HTTPS securely. For most clients, proper PKI + hostname verification and a reliable trust store update policy form the foundation.
 
-## 3. Tại sao HMAC request chưa chứng minh server identity?
+## 3. Why Doesn't an HMAC Request Prove Server Identity?
 
-Xét luồng có client `C`, server hợp lệ `S` và server giả `M`:
+Consider a flow with client `C`, legitimate server `S`, and rogue server `M`:
 
-1. `C` sở hữu shared secret `K` dùng với `S`; `C` tạo HMAC cho `POST /v1/payments`.
-2. Vì cấu hình endpoint bị sửa hoặc client bỏ kiểm tra TLS, request được gửi đến `M`.
-3. `M` có thể **nhận và lưu body cùng chữ ký**. HMAC không mã hóa payload và cũng không buộc kẻ nhận phải chứng minh mình biết secret.
-4. `M` có thể thử **chuyển tiếp nguyên request đã ký** đến `S`. Nếu hợp đồng ký không gắn với authority/đích và request vẫn nằm trong cửa sổ chống replay, `S` có thể chấp nhận nó.
-5. `M` không thể sửa nội dung đã ký để tạo HMAC hợp lệ mà không có `K`; tuy nhiên điều đó **không** loại bỏ khả năng relay nguyên request hoặc đánh lừa client gửi nội dung đến nhầm server.
+1. `C` holds shared secret `K` shared with `S`; `C` computes an HMAC for `POST /v1/payments`.
+2. Due to modified endpoint configuration or skipped TLS checks, the request is sent to `M`.
+3. `M` can **receive and store the body and signature**. HMAC does not encrypt the payload, nor does it force the recipient to prove it knows the secret.
+4. `M` can try **forwarding the exact signed request** to `S`. If the signing contract is not bound to the target authority and the request is still within the replay window, `S` might accept it.
+5. `M` cannot alter the signed content and produce a valid HMAC without `K`; however, that **does not** eliminate the risk of relaying the original request or tricking the client into sending data to the wrong server.
 
-Nếu `M` **không biết** secret, việc gửi một response bất kỳ `200 OK` cũng không phải bằng chứng sở hữu `K`. Nếu nhiều server cùng được cấp một shared secret, một thông điệp HMAC do server tạo (khi có thiết kế xác thực response) chỉ chứng minh **một bên trong nhóm biết khóa**, chứ chưa chỉ ra node nào.
+If `M` **does not know** the secret, returning an arbitrary `200 OK` response is no proof of possessing `K`. If multiple servers are provisioned with the same shared secret, a server-generated HMAC message (when response authentication is designed) only proves **a member of the key-holding group**, not which specific node.
 
-**Không gửi shared secret trong HTTP header hoặc body.** Client chỉ dùng secret tại chỗ để tính MAC; server tải secret từ kho tin cậy qua key ID. Nhưng ngay cả khi secret không đi trên mạng, request/response nghiệp vụ vẫn cần TLS để chống nghe lén và chỉnh sửa trên đường truyền.
+**Never send the shared secret in HTTP headers or body.** The client uses the secret locally only to compute the MAC; the server loads the secret from a trusted store via key ID. Yet even when the secret never traverses the network, business requests and responses still require TLS to prevent eavesdropping and tampering in transit.
 
-## 4. Gắn chữ ký với đúng service: authority và audience
+## 4. Binding Signatures to the Right Service: Authority and Audience
 
-Khi cùng một tổ chức vận hành nhiều API, môi trường hoặc tenant, chỉ ký `method + path + body` có thể chưa đủ. Chẳng hạn, cả hai dịch vụ sau đều có `POST /v1/orders`:
+When one organization operates multiple APIs, environments, or tenants, signing only `method + path + body` may be insufficient. For example, both of the following services have `POST /v1/orders`:
 
 ```text
 https://orders.prod.example.test/v1/orders
 https://orders.staging.example.test/v1/orders
 ```
 
-Nếu cùng một secret bị tái sử dụng và chữ ký không chứa dấu hiệu chỉ định đích, một chữ ký hợp lệ ở môi trường này có thể bị chấp nhận ở môi trường kia nếu các điều kiện khác cho phép. **Nên ưu tiên tách khóa theo môi trường, dịch vụ, tenant và mục đích**, đồng thời ràng buộc canonical request với authority/audience mà backend dự định phục vụ.
+If the same secret is reused and the signature contains no target indicator, a signature valid in one environment could be accepted in the other if other conditions allow. **Prefer separating keys by environment, service, tenant, and purpose**, while also binding the canonical request to the authority/audience the backend is intended to serve.
 
-Ví dụ về **hợp đồng ký minh họa** (không phải chuẩn mặc định của mọi hệ thống):
+Example of an **illustrative signing contract** (not a universal default for every system):
 
 ```http
 POST /v1/payments?currency=VND HTTP/1.1
@@ -103,7 +103,7 @@ Content-Type: application/json
 X-Key-Id: merchant-42-2026-11
 X-Timestamp: 2026-11-28T02:05:00Z
 X-Nonce: kNu0xA7qIuD3M6RlcG9fQWNd
-X-Signature: <hex của HMAC-SHA256>
+X-Signature: <hex of HMAC-SHA256>
 
 {"account":"A123","amount":100000}
 ```
@@ -122,27 +122,27 @@ x-nonce:kNu0xA7qIuD3M6RlcG9fQWNd
 <lowercase-hex(SHA-256(bodyBytes))>
 ```
 
-Hợp đồng minh họa quy định các dòng mã hóa UTF-8, nối bằng `LF` và **không có newline ở cuối**. Dòng cuối là giá trị digest hex thật, không phải chuỗi `<...>`; `bodyBytes` là **byte body mà ứng dụng thực sự sử dụng**, không phải JSON đã parse rồi serialize lại.
+The illustrative contract specifies UTF-8 encoded lines joined by `LF` with **no trailing newline**. The last line is the actual hex digest value, not the literal `<...>` string; `bodyBytes` are the **exact body bytes the application actually consumes**, not JSON parsed and re-serialized.
 
-Các quy tắc cần ghi rõ và thực thi ở cả client lẫn server:
+Rules that must be specified and enforced on both client and server:
 
-| Trường | Quy tắc |
+| Field | Rule |
 | --- | --- |
-| `scheme + authority` | Canonical chứa `https://api.payments.example.test` theo cấu hình endpoint đích được chấp nhận; nếu có cổng khác mặc định, phải thống nhất cách ghi cổng. |
-| `method` | Giá trị như `POST`, viết hoa, chính xác method server xử lý. |
-| `rawTarget` | Raw path + raw query (nếu có); phải cố định quy tắc percent-encoding, query order và dấu `?`. Không chứa fragment. |
-| `content-type` | Ví dụ chỉ chấp nhận `application/json`; từ chối header trùng hoặc biến thể không được hợp đồng hỗ trợ. |
-| `x-key-id` | Định danh secret đang hiệu lực; ký để chống sửa ID mà không được phát hiện. |
-| `x-timestamp`, `x-nonce` | Ký cả hai, đồng thời kiểm tra freshness và nonce uniqueness ở server. |
-| Body hash | Server tự tính SHA-256 từ **body bytes nhận được** và dùng digest trong canonical; không tin hash do client khai báo. |
+| `scheme + authority` | Canonical contains `https://api.payments.example.test` per accepted target endpoint configuration; if using a non-default port, port formatting must be agreed upon. |
+| `method` | Value such as `POST`, uppercase, matching the exact method the server handles. |
+| `rawTarget` | Raw path + raw query (if any); must fix rules for percent-encoding, query ordering, and the `?` delimiter. Must not contain fragments. |
+| `content-type` | For example, accept only `application/json`; reject duplicate headers or variants unsupported by the contract. |
+| `x-key-id` | Identifies the active secret; signed to prevent undetected ID substitution. |
+| `x-timestamp`, `x-nonce` | Sign both, and enforce freshness and nonce uniqueness on the server. |
+| Body hash | Server computes SHA-256 itself from the **received body bytes** and uses that digest in the canonical string; do not trust a client-declared hash. |
 
-Để tránh việc dùng chữ ký ở sai service, server **phải đối chiếu audience/authority đã ký với route đích tin cậy**. Đừng chỉ nhận giá trị `Host`, `Forwarded` hoặc `X-Forwarded-Host` từ request mà không kiểm soát đường đi của header; các giá trị do caller tự đặt có thể bị giả. Ở gateway, nên có mapping đã cấu hình giữa host được phép và backend, đồng thời loại bỏ header forwarding do client tự gửi trước khi gắn metadata đáng tin cậy.
+To prevent signatures from being used against the wrong service, the server **must compare the signed audience/authority against the trusted target route**. Do not blindly accept `Host`, `Forwarded`, or `X-Forwarded-Host` from the request without controlling header provenance; caller-supplied values can be forged. At the gateway, maintain a configured mapping between allowed hosts and backends, and strip client-supplied forwarding headers before attaching trusted metadata.
 
-Nếu hệ thống chỉ có một endpoint duy nhất được cấu hình cố định và secret chỉ có hiệu lực cho endpoint đó, audience có thể được ràng buộc bằng chính sách kiểm tra route/key scope thay vì một dòng canonical riêng. **Điều quan trọng là chứng minh được khóa/chữ ký không được tái dùng trên đích ngoài phạm vi.**
+If the system has only a single fixed endpoint configured and the secret is valid solely for that endpoint, audience can be bound via route/key-scope policy checks rather than a separate canonical line. **What matters is proving that keys/signatures cannot be reused on out-of-scope targets.**
 
-## 5. Ví dụ Java 17+: client xác minh HTTPS rồi gửi request HMAC
+## 5. Java 17+ Example: Client Verifies HTTPS Before Sending HMAC Request
 
-Ví dụ dưới đây dùng `java.net.http.HttpClient` với cơ chế xác minh TLS mặc định của JDK. Client giữ một endpoint đã cấu hình, bắt buộc HTTPS, không tự theo redirect, ký method/authority/raw target/header/body, rồi gửi request. `api.payments.example.test` là hostname minh họa: khi triển khai cần thay bằng DNS thực với chứng chỉ TLS hợp lệ.
+The example below uses `java.net.http.HttpClient` with the JDK's default TLS verification mechanism. The client pins a configured endpoint, requires HTTPS, disables automatic redirects, signs method/authority/raw target/headers/body, and sends the request. `api.payments.example.test` is an illustrative hostname: in deployment, replace it with a real DNS name with a valid TLS certificate.
 
 ```java
 import java.net.URI;
@@ -168,7 +168,7 @@ public final class SignedApiClient {
 
     public static HttpResponse<byte[]> sendPayment(byte[] sharedSecret)
             throws Exception {
-        // Cố định origin mà client kỳ vọng, trước cả khi ký và kết nối.
+        // Fix the origin the client expects before signing and connecting.
         if (!"https".equalsIgnoreCase(ENDPOINT.getScheme())
                 || !ALLOWED_HOST.equalsIgnoreCase(ENDPOINT.getHost())
                 || (ENDPOINT.getPort() != -1 && ENDPOINT.getPort() != 443)
@@ -193,7 +193,7 @@ public final class SignedApiClient {
         String bodyHash = HexFormat.of().formatHex(
                 MessageDigest.getInstance("SHA-256").digest(body));
 
-        // Phải khớp 100% hợp đồng canonical phía server.
+        // Must match the server-side canonical contract 100%.
         String canonical = String.join("\n",
                 "HMAC-REQUEST-V1",
                 "POST",
@@ -212,7 +212,7 @@ public final class SignedApiClient {
         HttpClient http = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER)
-                .build(); // Trust store + hostname verification mặc định
+                .build(); // Default trust store + hostname verification
         HttpRequest request = HttpRequest.newBuilder(ENDPOINT)
                 .timeout(Duration.ofSeconds(15))
                 .header("Content-Type", "application/json")
@@ -223,26 +223,26 @@ public final class SignedApiClient {
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                 .build();
 
-        // TLS handshake + kiểm tra certificate/hostname diễn ra khi kết nối.
-        // Nếu thất bại, send() ném lỗi thay vì trả response HTTP.
+        // TLS handshake + certificate/hostname check happens on connect.
+        // If it fails, send() throws instead of returning an HTTP response.
         return http.send(request, HttpResponse.BodyHandlers.ofByteArray());
     }
 }
 ```
 
-Giải thích một số quyết định quan trọng:
+Explanation of key decisions:
 
-- **Không cấu hình trust-all certificate hay tắt hostname verification.** Khối lệnh mặc định giả định trust store của JDK/môi trường vận hành được quản lý đúng; nếu cần private CA, phải cài trust anchor tin cậy theo chính sách cụ thể.
-- **Giữ endpoint đúng mục tiêu.** Cấu hình host và hạn chế redirect giúp tránh gửi request đã ký đến một host ngoài ý muốn; nếu có redirect hợp lệ, cần một quy trình mới để kiểm tra đích và ký lại request, không tự tái sử dụng chữ ký.
-- **Không đưa secret vào HTTP.** Chỉ có chữ ký `X-Signature` được gửi; trong ứng dụng thật, secret cần lấy từ kho bí mật phù hợp thay vì ghi cứng vào source code hoặc log.
-- **Giữ body nhất quán.** Byte body đã hash cũng chính là byte gửi bằng `BodyPublishers.ofByteArray`. Việc ký `rawTarget` yêu cầu client/proxy/server thống nhất cách biểu diễn URI.
-- **Ví dụ không triển khai server verifier.** Server phải dựng lại chính canonical string này từ request đã nhận, chọn secret tin cậy theo key ID, so sánh MAC bằng cơ chế hạn chế timing leak, kiểm tra timestamp/nonce, đối chiếu audience rồi authorization.
+- **Do not configure trust-all certificates or disable hostname verification.** The default block assumes the JDK/runtime trust store is properly managed; if a private CA is needed, install the trusted anchor according to specific policy.
+- **Keep the endpoint on target.** Fixing the host and disabling redirects prevents sending signed requests to an unintended host; if a legitimate redirect occurs, a fresh flow is needed to validate the destination and re-sign the request rather than reusing the signature.
+- **Do not put secrets in HTTP.** Only `X-Signature` is transmitted; in a real application, the secret must come from an appropriate secret store instead of being hardcoded in source code or logs.
+- **Keep the body consistent.** The hashed body bytes are the exact bytes sent via `BodyPublishers.ofByteArray`. Signing `rawTarget` requires client/proxy/server agreement on URI representation.
+- **The example does not implement the server verifier.** The server must reconstruct this exact canonical string from the received request, select the trusted secret by key ID, compare MACs with timing-leak resistance, check timestamp/nonce, verify audience, and then authorize.
 
-Java API chỉ là một ví dụ minh họa; ngôn ngữ/framework khác cũng phải tuân thủ hai nguyên tắc: **đích TLS được xác minh** và **canonical HMAC khớp byte với dữ liệu backend sử dụng**.
+The Java API is only an illustrative example; other languages/frameworks must follow the same two principles: **verified TLS target** and **canonical HMAC matching the exact bytes processed by the backend**.
 
-## 6. Server identity khi có reverse proxy và API gateway
+## 6. Server Identity Behind Reverse Proxies and API Gateways
 
-Hệ thống thực tế thường có đường đi:
+Production systems commonly have this path:
 
 ```text
 Client
@@ -253,85 +253,85 @@ Client
                                                               └── Authorization + business logic
 ```
 
-Trong mô hình này, **certificate client nhìn thấy là của gateway** cho hostname public. Client không trực tiếp xác minh chứng chỉ của backend nếu TLS kết thúc ở gateway. Vì vậy:
+In this model, **the certificate the client sees belongs to the gateway** for the public hostname. The client does not directly verify the backend's certificate if TLS terminates at the gateway. Therefore:
 
-1. **Client → gateway:** kiểm tra hostname và certificate chain, bắt buộc HTTPS, áp dụng giới hạn redirect.
-2. **Gateway → backend:** dùng TLS/mTLS hoặc cơ chế tin cậy tương đương theo hạ tầng để chống giả mạo endpoint upstream và chỉnh sửa request. Nếu chỉ dùng mạng nội bộ không mã hóa, cần đánh giá riêng rủi ro mạng và vận hành.
-3. **Chuyển tiếp request:** phải biết gateway có rewrite path, query, authority, header hoặc body không. Cần xác minh trên một dạng canonical **khớp request nghiệp vụ sẽ xử lý**. Nếu gateway xác minh HMAC thay backend, nó phải chuyển kết quả xác thực qua kênh được bảo vệ và backend phải tin cậy **chính gateway**.
-4. **Forwarded identity:** gateway xóa các header caller có thể giả như `X-Authenticated-Client` trước khi gắn caller identity từ kết quả đã xác minh; backend chỉ tin header này khi request đến từ gateway được xác thực.
-5. **Chặn bypass:** backend không nên cho caller truy cập trực tiếp một đường khác để vượt qua gateway và giả header nội bộ; kiểm soát routing, network policy và authentication upstream.
+1. **Client → gateway:** verify hostname and certificate chain, require HTTPS, and restrict redirects.
+2. **Gateway → backend:** use TLS/mTLS or equivalent infrastructure-level trust to prevent upstream endpoint spoofing and request tampering. If using an unencrypted internal network, evaluate network and operational risks separately.
+3. **Request forwarding:** you must know whether the gateway rewrites path, query, authority, headers, or body. Verification must run on a canonical form **matching the request the business logic will process**. If the gateway verifies HMAC on behalf of the backend, it must pass the authentication result over a protected channel and the backend must trust **the gateway itself**.
+4. **Forwarded identity:** the gateway strips forgeable caller headers such as `X-Authenticated-Client` before attaching caller identity from the verified result; the backend trusts this header only when the request comes from an authenticated gateway.
+5. **Block bypasses:** the backend must not allow callers to reach it directly via another path to bypass the gateway and forge internal headers; enforce routing, network policy, and upstream authentication.
 
-Hai lỗi đặc biệt dễ nhầm:
+Two especially easy-to-miss pitfalls:
 
-| Tình huống | Hệ quả | Cách xử lý |
+| Scenario | Consequence | Mitigation |
 | --- | --- | --- |
-| Client ký `/v1/files/a%2Fb`, gateway giải mã thành `/v1/files/a/b`. | HMAC không khớp hoặc router xử lý **khác tài nguyên đã được ký**. | Cố định raw target dùng cho verify và routing; kiểm thử percent-encoding qua proxy. |
-| Backend lấy `X-Forwarded-Host` do client tự đặt làm authority đã ký. | Caller có thể điều khiển thông tin đích; kiểm tra audience trở nên không đáng tin. | Gateway xóa header đầu vào, tạo metadata từ route đã xác thực; backend kiểm tra audience theo cấu hình. |
+| Client signs `/v1/files/a%2Fb`, gateway decodes it to `/v1/files/a/b`. | HMAC mismatch or router handles **a different resource than what was signed**. | Pin the raw target used for verification and routing; test percent-encoding through the proxy. |
+| Backend uses client-supplied `X-Forwarded-Host` as the signed authority. | Caller can control target info; audience checks become untrustworthy. | Gateway strips inbound headers and sets metadata from validated routes; backend verifies audience against configuration. |
 
-**Lưu ý:** Nếu request HMAC được xác minh sau gateway, ký những header hay thay đổi qua từng HTTP hop (`Connection`, `Transfer-Encoding`, nhiều dạng `Content-Length`) thường gây sai lệch; chỉ đưa field vào hợp đồng ký khi có quy tắc biểu diễn đầu cuối rõ ràng.
+**Note:** If HMAC is verified behind a gateway, signing hop-by-hop headers (`Connection`, `Transfer-Encoding`, many forms of `Content-Length`) often causes mismatches; only include fields in the signing contract when clear end-to-end representation rules exist.
 
-## 7. Nếu cần xác thực cả response của server?
+## 7. What If Server Responses Also Need Authentication?
 
-TLS đã cung cấp **server authentication, confidentiality và integrity của dữ liệu trong kết nối** khi kiểm tra chứng chỉ thành công. Phần lớn API trực tuyến vì vậy không cần HMAC riêng trên response chỉ để chứng minh server identity trong kênh HTTPS.
+TLS already provides **server authentication, confidentiality, and data integrity within the connection** when certificate verification succeeds. Most online APIs therefore do not need a separate HMAC on responses merely to prove server identity inside an HTTPS channel.
 
-Trong trường hợp dữ liệu response sẽ được **lưu, chuyển tiếp hoặc xác minh bên ngoài phiên TLS**, có thể cần cơ chế xác thực response ở tầng ứng dụng. Tuy nhiên phải thiết kế một **hợp đồng response riêng**:
+In cases where response data will be **stored, forwarded, or verified outside the TLS session**, application-layer response authentication may be needed. However, a **separate response contract** must be designed:
 
 ```text
 RESPONSE-HMAC-V1
-<request-id đã được ràng buộc>
+<bound request-id>
 <status-code>
 <selected-response-headers>
 <SHA-256(response-body-bytes)>
 <response-timestamp-or-nonce>
 ```
 
-Sau đó tạo MAC bằng **khóa được phân tách theo mục đích** (ví dụ khóa response dẫn xuất độc lập bằng một KDF phù hợp), không dùng tùy tiện cùng message format và cùng key cho cả request và response. Client phải so sánh response với request đang chờ, key scope/audience và thông tin chống phát lại, tránh dùng nhầm response cũ hoặc phản hồi của API khác.
+Then compute the MAC using a **purpose-separated key** (for example, a response key independently derived via an appropriate KDF), rather than reusing the same message format and key for both requests and responses. The client must match the response against the pending request, key scope/audience, and anti-replay metadata, avoiding acceptance of stale responses or replies from another API.
 
-**Giới hạn căn bản:** vì HMAC là mật mã **đối xứng**, mọi bên biết khóa response đều có thể tạo MAC; điều đó chỉ chứng minh sở hữu khóa, không tạo bằng chứng độc lập về danh tính một server duy nhất. Nếu cần bên thứ ba kiểm chứng nguồn gốc lâu dài, nên cân nhắc chữ ký số bất đối xứng với quản lý khóa và chuỗi tin cậy phù hợp. Đừng biến chữ ký HMAC response thành phương án thay TLS.
+**Fundamental limitation:** because HMAC is **symmetric** cryptography, any party knowing the response key can generate the MAC; it only proves possession of the key and does not establish independent proof of a single server's identity. If third parties need long-term origin verification, consider asymmetric digital signatures with proper key management and trust chains. Do not treat HMAC response signing as a replacement for TLS.
 
-## 8. Key rotation, multi-tenant và server identity
+## 8. Key Rotation, Multi-Tenancy, and Server Identity
 
-Trong một hệ thống nhiều server hoặc nhiều tenant, quản lý key ảnh hưởng trực tiếp đến phạm vi một chữ ký được tin cậy:
+In a multi-server or multi-tenant system, key management directly affects the scope within which a signature is trusted:
 
-- **Key ID và key scope:** ánh xạ key ID tới credential, client identity, môi trường và service/audience được phép. Không để client tự quyết định scope chỉ bằng field không được đối chiếu.
-- **Tách key:** tránh dùng một shared secret cho nhiều môi trường, service hoặc tenant; nếu phải chia sẻ trong một cụm, thừa nhận HMAC chứng minh thành viên của **nhóm biết khóa**, không phải một backend đơn lẻ.
-- **Rotation:** phát hành key mới với key ID mới, cho phép giai đoạn chuyển tiếp hữu hạn, sau đó thu hồi key cũ. Key đã revoke không được dùng xác minh nữa.
-- **Certificate rotation:** thay chứng chỉ TLS độc lập với rotation HMAC; nếu trust store và DNS đúng, certificate mới hợp lệ cho đúng hostname vẫn được client chấp nhận. Kiểm tra cả quy trình triển khai chứng chỉ và key API.
-- **Audit:** ghi dấu key ID, audience, kết quả TLS/HMAC/replay và route ở mức an toàn; không log secret, chữ ký đầy đủ khi không cần, hay dữ liệu nhạy cảm.
+- **Key ID and key scope:** map key ID to credential, client identity, environment, and allowed service/audience. Do not let clients dictate scope solely via unverified fields.
+- **Key separation:** avoid using a single shared secret across multiple environments, services, or tenants; if shared across a cluster, recognize that HMAC proves membership in the **key-holding group**, not a single backend instance.
+- **Rotation:** issue a new key with a new key ID, allow a bounded transition window, then revoke the old key. Revoked keys must no longer be used for verification.
+- **Certificate rotation:** rotate TLS certificates independently of HMAC rotation; if trust stores and DNS are correct, a new valid certificate for the right hostname continues to be accepted by clients. Test both certificate deployment and API key rotation procedures.
+- **Auditing:** record key ID, audience, TLS/HMAC/replay outcomes, and route safely; never log secrets, full signatures unnecessarily, or sensitive data.
 
-Giả sử `merchant-42` chỉ được ký cho `payments.prod`, nhưng vẫn sở hữu credential hợp lệ. Một request sang `refunds.prod` phải bị **từ chối bởi audience/key scope hoặc authorization**, kể cả khi MAC có thể được tính đúng. Nhận diện caller không tự đồng nghĩa caller được phép sử dụng mọi API.
+Suppose `merchant-42` is only authorized to sign for `payments.prod`, even though it holds a valid credential. A request to `refunds.prod` must be **rejected by audience/key-scope or authorization checks**, even if the MAC can be computed correctly. Identifying the caller does not automatically mean the caller is allowed to use every API.
 
-## 9. Các tình huống cần kiểm thử
+## 9. Scenarios That Must Be Tested
 
-Các phép thử dưới đây nên chạy trong môi trường có HTTPS thật hoặc CA thử nghiệm được client tin cậy đúng cách, đồng thời kiểm tra qua cả gateway và backend.
+The following tests should run in an environment with real HTTPS or a test CA properly trusted by the client, covering both the gateway and backend paths.
 
-| Kiểm thử | Kết quả kỳ vọng |
+| Test | Expected Result |
 | --- | --- |
-| Server trả chứng chỉ hợp lệ cho đúng hostname; HMAC đúng; nonce mới. | TLS thành công; server tiếp tục kiểm tra HMAC, replay và quyền. |
-| Certificate hết hạn, không tin CA, hoặc SAN không khớp hostname. | **Client từ chối kết nối**, chưa gửi request. |
-| DNS trỏ đến IP máy chủ giả với cert chỉ hợp lệ cho domain của kẻ tấn công. | **Client từ chối** khi hostname không khớp. |
-| Client bị cấu hình trỏ tới host ngoài danh sách đích tin cậy. | **Từ chối trước khi gửi**; không ký request cho đích lạ. |
-| Server trả redirect sang hostname khác. | Không tự động gửi lại request đã ký; kiểm tra đích trước bất kỳ lần ký/gửi mới nào. |
-| HMAC hợp lệ nhưng audience trong canonical không khớp route đã cấu hình. | **Server từ chối**; không xử lý nghiệp vụ. |
-| HMAC hợp lệ cho client, nhưng client không có quyền trên tài nguyên. | **Authorization từ chối**, dù xác thực đúng. |
-| Attacker chuyển tiếp nguyên request HMAC chưa hết hạn đến server thật. | TLS không tự loại bỏ relay; cơ chế **nonce/replay** phải ngăn request bị thực thi lại khi nonce đã được dùng. |
-| Header `X-Forwarded-Host` được caller tự đưa vào hoặc route backend bị bypass. | Gateway/backend không tin metadata chưa xác thực; request bị từ chối theo chính sách route. |
-| Gateway viết lại percent-encoding, `Host`, header hoặc body. | Kiểm thử phát hiện sai lệch giữa canonical ký, canonical xác minh và dữ liệu xử lý; không bỏ qua lỗi HMAC. |
-| HMAC key bị revoke hoặc key ID thuộc môi trường khác. | **Từ chối**, ngay cả khi chữ ký được tạo đúng với khóa cũ. |
-| Rotate TLS certificate và HMAC key độc lập. | Chỉ endpoint có certificate phù hợp và request ký bởi key đang có hiệu lực mới được nhận. |
+| Server presents valid certificate for the right hostname; valid HMAC; fresh nonce. | TLS succeeds; server proceeds to check HMAC, replay, and permissions. |
+| Expired certificate, untrusted CA, or SAN mismatch with hostname. | **Client aborts connection**, no request sent. |
+| DNS points to rogue server IP with a cert valid only for attacker's domain. | **Client rejects** on hostname mismatch. |
+| Client is configured to point to a host outside the trusted target list. | **Rejected before sending**; never signs requests for an unknown target. |
+| Server returns a redirect to another hostname. | Never automatically resend the signed request; validate the destination before any new signing/sending. |
+| Valid HMAC, but audience in canonical request mismatches configured route. | **Server rejects**; no business processing. |
+| Valid HMAC for client, but client lacks permission on the resource. | **Authorization rejects**, even though authentication succeeded. |
+| Attacker replays an unexpired HMAC request verbatim to the real server. | TLS does not automatically block relays; **nonce/replay** protection must prevent re-execution once the nonce is used. |
+| Caller injects `X-Forwarded-Host` or bypasses gateway to hit backend directly. | Gateway/backend distrusts unverified metadata; request is rejected per route policy. |
+| Gateway rewrites percent-encoding, `Host`, headers, or body. | Tests catch discrepancies between signed canonical, verified canonical, and processed data; never ignore HMAC failures. |
+| Revoked HMAC key or key ID from another environment. | **Rejected**, even when the signature was properly computed with the old key. |
+| Independent rotation of TLS certificate and HMAC key. | Only endpoints with matching certificates and requests signed by currently valid keys are accepted. |
 
-**Trường hợp replay cần hiểu đúng:** Nếu request bị đánh cắp rồi chuyển tiếp **trước request gốc**, hệ thống có thể coi bản đến đầu tiên là hợp lệ khi timestamp và nonce chưa xuất hiện. Nonce store thường chặn **bản lặp thứ hai**, chứ không có khả năng luôn phân biệt đâu là người gửi gốc. TLS endpoint verification và bảo vệ kênh từ client mới là lớp quan trọng để giảm khả năng chiếm và relay request.
+**Understanding replay accurately:** If a request is intercepted and forwarded **before the original request**, the system may treat the first arrival as valid when the timestamp and nonce have not yet been seen. A nonce store typically blocks the **second duplicate**, and cannot always distinguish which arrival was the original sender. TLS endpoint verification and client-side channel protection remain essential layers to reduce request capture and relay risks.
 
-## 10. Checklist thiết kế
+## 10. Design Checklist
 
-- [ ] Cấu hình một **origin HTTPS tin cậy** cho mỗi API và xác minh hostname/SAN + certificate chain; không tắt TLS verification để xử lý lỗi.
-- [ ] Quy định rõ gateway hay backend là endpoint TLS công khai và bên nào chịu trách nhiệm HMAC verification.
-- [ ] Ký method, URI, header và body theo hợp đồng canonical; ràng buộc audience/authority với service và key scope được phép.
-- [ ] Bảo đảm gateway xử lý `Host`/`Forwarded`, raw path, query và body nhất quán; không tin header caller tự giả làm identity nội bộ.
-- [ ] Dùng TLS/mTLS hoặc kênh upstream tin cậy giữa gateway và backend; chặn đường bypass.
-- [ ] Bảo vệ shared secret, phân tách key theo dịch vụ/môi trường/mục đích, kiểm soát rotation và revocation.
-- [ ] Ký và kiểm tra timestamp/nonce; dùng nonce store nguyên tử trên các instance; xây dựng idempotency riêng cho tác vụ quan trọng.
-- [ ] Thực thi authorization sau HMAC; nếu cần xác thực response độc lập TLS, thiết kế message format và key scope riêng.
-- [ ] Kiểm thử cả tình huống kết nối nhầm server, TLS sai chứng chỉ, signature đúng nhưng sai audience, proxy rewrite, key rotation và relay.
+- [ ] Configure a **trusted HTTPS origin** per API and verify hostname/SAN + certificate chain; never disable TLS verification to work around errors.
+- [ ] Clearly define whether the gateway or backend is the public TLS endpoint and which component owns HMAC verification.
+- [ ] Sign method, URI, headers, and body per canonical contract; bind audience/authority to permitted services and key scopes.
+- [ ] Ensure the gateway handles `Host`/`Forwarded`, raw path, query, and body consistently; never trust caller-spoofed headers as internal identity.
+- [ ] Use TLS/mTLS or a trusted upstream channel between gateway and backend; block bypass paths.
+- [ ] Protect shared secrets, separate keys by service/environment/purpose, and control rotation and revocation.
+- [ ] Sign and verify timestamps/nonces; use an atomic nonce store across instances; implement separate idempotency for critical operations.
+- [ ] Enforce authorization after HMAC; if TLS-independent response authentication is needed, design a separate message format and key scope.
+- [ ] Test connecting to the wrong server, bad TLS certificates, valid signature with wrong audience, proxy rewrites, key rotation, and relays.
 
-**Kết luận:** Trong HMAC request authentication, *server identity* chủ yếu được client xác minh qua **TLS và hostname đã tin cậy**. HMAC xác minh **request được ký bằng shared secret**, còn authority binding đảm bảo chữ ký áp dụng đúng API đích. Kết hợp ba yếu tố này với chống replay, bảo vệ đường truyền qua gateway, quản lý key và authorization mới tạo nên một mô hình client–server có ranh giới tin cậy rõ ràng.
+**Conclusion:** In HMAC request authentication, *server identity* is primarily verified by the client through **TLS and trusted hostnames**. HMAC verifies that **the request was signed with the shared secret**, while authority binding ensures the signature applies to the intended target API. Combining these three elements with replay protection, gateway transport security, key management, and authorization yields a client–server model with clear trust boundaries.

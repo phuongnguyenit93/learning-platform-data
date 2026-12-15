@@ -1,150 +1,150 @@
-# Evidence của privileged access
+# Privileged Access Evidence
 
-Một hệ thống PAM có thể cấp quyền đúng người và ghi rất nhiều log nhưng vẫn khó trả lời một câu hỏi đơn giản: **ai đã dùng quyền gì, trên tài nguyên nào, vì lý do gì, trong khoảng thời gian nào, và dựa vào đâu để tin câu trả lời đó?** Evidence, hay bằng chứng, là những dữ liệu được thu thập và quản lý để kiểm tra các khẳng định ấy.
+A PAM system can grant privileges to the right people and record a large volume of logs, yet still struggle to answer a simple question: **who used what privilege, on which resource, for what reason, during what time window, and on what basis can that answer be trusted?** Evidence refers to the data collected and managed to verify those assertions.
 
-Trong chương Compliance của module Privileged Access Management, bài học này xem evidence dưới góc nhìn vận hành và kỹ thuật: kiểm kê tài khoản đặc quyền, least privilege, JIT/JEA, vault, luân chuyển credential, giám sát phiên và điều tra sự cố. Mục tiêu là xây dựng hồ sơ có thể truy vết và kiểm tra lại, thay vì chỉ xuất một báo cáo nhiều dòng.
+In the Compliance chapter of the Privileged Access Management module, this lesson examines evidence from an operational and engineering perspective: privileged account inventory, least privilege, JIT/JEA, vaulting, credential rotation, session monitoring, and incident investigation. The goal is to build a traceable and re-verifiable record, rather than merely exporting a multi-line report.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chuyển một mục tiêu kiểm soát quyền đặc biệt thành những khẳng định có thể kiểm chứng.
-- Xác định bằng chứng cần có cho tài khoản quản trị, tài khoản dịch vụ và workload.
-- Liên kết danh tính, yêu cầu, quyết định cấp quyền, phiên truy cập, hoạt động đích và thu hồi quyền.
-- Nhận diện khoảng trống giữa việc có log và việc chứng minh kiểm soát đã hoạt động.
-- Lập gói evidence có phạm vi, nguồn gốc, thông tin toàn vẹn, quyền truy cập và hạn chế rõ ràng.
-- Đối soát toàn bộ tập truy cập thuộc phạm vi trước khi chọn mẫu để rà soát sâu.
+- Translate a privileged access control objective into verifiable assertions.
+- Identify required evidence for administrative accounts, service accounts, and workloads.
+- Correlate identity, request, authorization decision, access session, target activity, and privilege revocation.
+- Identify gaps between having logs and proving that a control operated effectively.
+- Assemble an evidence package with clear scope, provenance, integrity information, access controls, and limitations.
+- Reconcile the full in-scope access population before sampling for deep review.
 
-Các mã kiểm soát và mốc thời gian trong bài là ví dụ nội bộ để học cách thiết kế. Chúng không phải mã của một tiêu chuẩn bên ngoài và không tự tạo ra kết luận đáp ứng một nghĩa vụ pháp lý hay chứng nhận cụ thể.
+The control IDs and timestamps in this lesson are internal examples for learning how to design evidence. They are not identifiers from an external standard and do not by themselves establish compliance with a specific legal obligation or certification.
 
-## 2. Phân biệt log, evidence và kết luận kiểm soát
+## 2. Distinguishing Logs, Evidence, and Control Conclusions
 
-### 2.1. Log là bản ghi; evidence phụ thuộc câu hỏi
+### 2.1. Logs Are Records; Evidence Depends on the Question
 
-Log là bản ghi về điều một thành phần quan sát hoặc thực hiện. Ví dụ, PAM ghi một sự kiện cấp lease; máy chủ đích ghi một lần đăng nhập; hệ thống quản lý công việc ghi một quyết định phê duyệt.
+A log is a record of what a component observed or performed. For example, PAM logs a lease issuance event; the target server logs a login event; the work management system logs an approval decision.
 
-Một bản ghi trở thành evidence phù hợp khi có thể gắn nó với câu hỏi kiểm tra, đối tượng, thời gian, nguồn và cách diễn giải. Log đăng nhập thành công trên máy chủ có thể hỗ trợ khẳng định tài khoản đã được sử dụng, nhưng không tự chứng minh người sử dụng đã được phê duyệt.
+A record becomes suitable evidence when it can be tied to the verification question, subject, time, source, and interpretation method. A successful login log on a server can support the assertion that an account was used, but it does not by itself prove that the user was approved.
 
-| Dữ liệu | Có thể hỗ trợ chứng minh | Chưa đủ để chứng minh |
+| Data | Can Help Prove | Insufficient to Prove |
 |---|---|---|
-| Ticket đã được duyệt | Có quyết định cho một yêu cầu xác định | Quyền thực tế đúng phạm vi và đúng thời hạn |
-| Sự kiện cấp quyền JIT | PAM đã ghi nhận quyết định hoặc thao tác cấp quyền | Hệ thống đích đã áp dụng quyền đúng như dự kiến |
-| Bản ghi lấy credential từ vault | Một chủ thể được phép đã nhận hoặc dùng credential qua luồng được ghi nhận | Toàn bộ thao tác sau đó đều đi qua PAM |
-| Phiên ghi hình | Nội dung mà cơ chế ghi hình thực sự thu được | Mọi kênh hoặc mọi hoạt động trên máy chủ đều được bao phủ |
-| Sự kiện kết thúc phiên | Kết nối được quan sát đã kết thúc | Mọi token, lease và quyền tạm thời đã bị thu hồi |
-| Báo cáo luân chuyển thành công | Thành phần luân chuyển báo thao tác thành công | Mọi bản sao credential cũ đều đã mất hiệu lực |
+| Approved ticket | A decision existed for a specific request | Actual privileges matched the approved scope and duration |
+| JIT grant event | PAM recorded the authorization decision or grant action | The target system applied the privileges as intended |
+| Vault credential retrieval record | An authorized principal received or used a credential through a recorded flow | All subsequent actions went through PAM |
+| Session recording | Content actually captured by the recording mechanism | Every channel or every activity on the server was covered |
+| Session termination event | The observed connection ended | All tokens, leases, and temporary privileges were revoked |
+| Rotation success report | The rotation component reported the operation succeeded | All copies of the old credential have been invalidated |
 
-### 2.2. Kết luận phải nhỏ hơn hoặc bằng phạm vi bằng chứng
+### 2.2. Conclusions Must Be Less Than or Equal to the Scope of Evidence
 
-Có thể kết luận:
+You may conclude:
 
-> Trong tập 240 phiên thuộc phạm vi đã đối soát, 238 phiên có quyết định phê duyệt phù hợp trước thời điểm bắt đầu; hai phiên còn lại thiếu bản ghi phê duyệt và đang được xác minh.
+> Within the reconciled population of 240 in-scope sessions, 238 sessions had an appropriate approval decision prior to the start time; the remaining two sessions lack approval records and are under verification.
 
-Không nên đổi câu trên thành:
+You must not turn that statement into:
 
-> Mọi truy cập đặc quyền của doanh nghiệp đều được phê duyệt.
+> All privileged access across the enterprise is approved.
 
-Kết luận thứ hai mở rộng cả tập đối tượng, khoảng thời gian và mức độ chắc chắn. Evidence tốt không chỉ làm rõ điều đã biết mà còn giữ nguyên những giới hạn của điều chưa biết.
+The second conclusion expands the subject set, time range, and level of certainty. Good evidence not only clarifies what is known, but also preserves the boundaries of what remains unknown.
 
-### 2.3. Ba lớp cần tách riêng
+### 2.3. Three Layers That Must Be Separated
 
-**Thiết kế kiểm soát** mô tả điều đáng lẽ phải xảy ra: người yêu cầu không tự phê duyệt; quyền tạm thời có thời hạn; phiên thuộc nhóm xác định phải được giám sát.
+**Control design** describes what should happen: requesters do not self-approve; temporary privileges have an expiration; sessions in a defined category must be monitored.
 
-**Việc vận hành kiểm soát** cho thấy các sự kiện thực tế trong kỳ: ai yêu cầu, ai duyệt, cấp gì, dùng gì, thu hồi ra sao.
+**Control operation** shows the actual events during the period: who requested, who approved, what was granted, what was used, and how it was revoked.
 
-**Việc rà soát kiểm soát** cho thấy người có trách nhiệm đã đối chiếu dữ liệu, xử lý sai lệch và ghi nhận kết quả. Một cấu hình chính sách đúng không thay thế bằng chứng vận hành; một báo cáo rà soát cũng không thay thế nguồn dữ liệu của báo cáo.
+**Control review** shows that a responsible person reconciled the data, handled discrepancies, and recorded the outcome. A correct policy configuration does not replace operational evidence; a review report likewise does not replace the underlying data sources of the report.
 
-## 3. Bắt đầu từ khẳng định cần kiểm tra
+## 3. Starting from the Assertion to Be Verified
 
-Không nên bắt đầu bằng câu hỏi “PAM xuất được báo cáo nào?”. Hãy bắt đầu từ mục tiêu kiểm soát rồi xác định bằng chứng cần để kiểm tra mục tiêu đó.
+Do not start by asking "What reports can PAM export?". Start from the control objective, then determine the evidence needed to verify that objective.
 
-| Mã ví dụ | Khẳng định cần kiểm tra | Bằng chứng chính | Đối soát bổ sung |
+| Example ID | Assertion to Verify | Primary Evidence | Additional Reconciliation |
 |---|---|---|---|
-| PAM-EV-01 | Chủ thể dùng quyền được định danh và còn hiệu lực tại thời điểm sử dụng | ID danh tính ổn định, sự kiện xác thực, trạng thái danh tính có hiệu lực theo thời gian | Nguồn nhân sự hoặc quản lý workload, ánh xạ tài khoản đích |
-| PAM-EV-02 | Quyền được cấp đúng mục đích và phạm vi đã duyệt | Yêu cầu, quyết định, phiên bản chính sách, phạm vi cấp quyền | Quyền thực tế tại đích, thời điểm bắt đầu hiệu lực |
-| PAM-EV-03 | Quyền tạm thời được thu hồi theo quy định nội bộ | Lease, lịch hết hạn, kết quả thu hồi và xác minh | Trạng thái quyền đích, khả năng dùng lại token hoặc credential nếu có phép thử an toàn |
-| PAM-EV-04 | Hoạt động thuộc phạm vi giám sát có thể truy vết | ID phiên, nhật ký thao tác hoặc recording theo thiết kế | Log máy chủ, cơ sở dữ liệu hoặc control plane |
-| PAM-EV-05 | Credential được quản lý theo vòng đời đã xác định | ID credential hoặc phiên bản, sự kiện cấp dùng, luân chuyển và thu hồi | Kết quả xác minh trên hệ thống đích, lỗi phụ thuộc |
-| PAM-EV-06 | Ngoại lệ và break-glass có người chịu trách nhiệm | Khai báo ngoại lệ, lý do, thời hạn, hồ sơ hậu kiểm | Dòng thời gian sự cố và kết quả khắc phục |
+| PAM-EV-01 | The principal using the privilege is identified and active at the time of use | Stable identity ID, authentication event, active identity status over time | HR or workload management source, target account mapping |
+| PAM-EV-02 | Privilege is granted for the approved purpose and scope | Request, decision, policy version, grant scope | Effective privileges on target, effective start time |
+| PAM-EV-03 | Temporary privilege is revoked according to internal rules | Lease, expiration schedule, revocation and verification results | Target privilege state, reusability of tokens or credentials if a safe test exists |
+| PAM-EV-04 | Activity within monitoring scope is traceable | Session ID, operation logs, or recordings per design | Server, database, or control plane logs |
+| PAM-EV-05 | Credentials are managed according to the defined lifecycle | Credential ID or version, issuance, rotation, and revocation events | Verification result on target system, dependency errors |
+| PAM-EV-06 | Exceptions and break-glass have an accountable owner | Exception declaration, justification, duration, post-incident review record | Incident timeline and remediation results |
 
-Với mỗi hàng, cần xác định thêm:
+For each row, also determine:
 
-1. Kiểm soát áp dụng cho nhóm tài khoản và tài nguyên nào.
-2. Hành vi nào được kỳ vọng và điều kiện nào được coi là ngoại lệ.
-3. Nguồn nào có thẩm quyền cho từng loại dữ kiện.
-4. Ai thu thập, ai rà soát và ai có quyền chấp nhận rủi ro.
-5. Bằng chứng nào đủ để đưa ra kết luận, và thiếu gì thì phải giữ trạng thái chưa xác định.
+1. Which account groups and resources the control applies to.
+2. What behavior is expected and what conditions qualify as an exception.
+3. Which source is authoritative for each type of fact.
+4. Who collects, who reviews, and who holds risk acceptance authority.
+5. What evidence is sufficient to reach a conclusion, and what gaps require keeping the status undetermined.
 
-Một kiểm soát “mọi quyền admin phải có ticket” vẫn chưa rõ nếu không định nghĩa ticket nào hợp lệ, phạm vi được duyệt, thời gian hiệu lực và cách xử lý tài khoản tự động.
+A control stating "all admin privileges must have a ticket" remains ambiguous without defining what constitutes a valid ticket, approved scope, validity window, and how automated accounts are handled.
 
-## 4. Chuỗi bằng chứng của một lần truy cập
+## 4. The Evidence Chain of a Single Access Event
 
-Một lần truy cập có thể tạo nhiều bản ghi ở nhiều hệ thống. Không cần ép tất cả vào cùng một file; cần nối chúng bằng các định danh ổn định và quan hệ có thể giải thích.
+A single access event can generate multiple records across multiple systems. It is not necessary to force everything into a single file; they must be linked using stable identifiers and explainable relationships.
 
 ~~~text
-Danh tính hoặc workload
+Identity or workload
         |
         v
-Yêu cầu + mục đích + tài nguyên
+Request + purpose + resource
         |
         v
-Quyết định + người/chính sách phê duyệt
+Decision + approver/policy
         |
         v
-Cấp quyền / lease / credential / certificate
+Grant / lease / credential / certificate
         |
         v
-Xác thực tại đích + phiên truy cập
+Target authentication + access session
         |
         v
-Thao tác thực tế + kết quả + thay đổi
+Actual actions + results + changes
         |
         v
-Kết thúc phiên + thu hồi + xác minh
+Session end + revocation + verification
         |
         v
-Đối soát + rà soát ngoại lệ + lưu evidence
+Reconciliation + exception review + evidence retention
 ~~~
 
-Đây là mô hình cho truy cập cần phê duyệt theo yêu cầu. Với một workload được ủy quyền trước qua chính sách, nút “quyết định” có thể là đánh giá chính sách gắn với danh tính workload và bản triển khai đã duyệt, thay vì thao tác bấm duyệt của một người.
+This is the model for access requiring on-demand approval. For a workload pre-authorized via policy, the "decision" node may be a policy evaluation tied to the workload identity and an approved deployment, rather than a manual approval click by a person.
 
-### 4.1. Những định danh thường cần giữ
+### 4.1. Identifiers Commonly Needed
 
-- **subject_id**: định danh ổn định của người hoặc workload; tên hiển thị và email chỉ là thuộc tính hỗ trợ.
-- **request_id**: yêu cầu truy cập hoặc công việc làm căn cứ.
-- **decision_id**: quyết định cụ thể, bao gồm duyệt, từ chối hoặc cho phép theo chính sách.
-- **grant_id / lease_id**: lần cấp quyền hoặc lease cụ thể.
-- **session_id**: phiên kết nối được PAM hoặc gateway quan sát.
-- **resource_id**: tài nguyên đích ổn định, đi kèm môi trường và vùng quản lý khi cần.
-- **target_account_id**: tài khoản hoặc principal được hệ thống đích sử dụng.
-- **credential_ref**: tham chiếu credential và phiên bản khi cần, không chứa giá trị bí mật.
-- **event_id**: định danh sự kiện tại nguồn.
-- **review_id**: hồ sơ rà soát gắn với tập evidence và các phát hiện.
+- **subject_id**: stable identifier of a person or workload; display name and email are only supporting attributes.
+- **request_id**: the access request or work item serving as the basis.
+- **decision_id**: the specific decision, including approval, denial, or policy-based allowance.
+- **grant_id / lease_id**: the specific privilege grant or lease.
+- **session_id**: the connection session observed by PAM or the gateway.
+- **resource_id**: stable target resource identifier, accompanied by environment and management region when needed.
+- **target_account_id**: the account or principal used by the target system.
+- **credential_ref**: credential reference and version when needed, containing no secret values.
+- **event_id**: event identifier at the source.
+- **review_id**: review record linked to the evidence set and findings.
 
-Không mặc định mọi hệ thống dùng chung session ID. Khi cần bảng ánh xạ giữa ID của PAM và ID của máy chủ, hãy lưu nguồn tạo ánh xạ, thời điểm, cách ghép và mức độ chắc chắn. Ghép theo cùng tên tài khoản và thời gian gần nhau có thể hữu ích để điều tra, nhưng yếu hơn quan hệ được truyền trực tiếp qua một ID có kiểm soát.
+Do not assume every system shares a common session ID. When a mapping table between PAM IDs and server IDs is needed, store the mapping source, timestamp, matching method, and confidence level. Matching by identical account name and close timestamps can be useful for investigation, but is weaker than a relationship propagated directly via a controlled ID.
 
-### 4.2. Một ví dụ cấp quyền JIT
+### 4.2. A JIT Privilege Grant Example
 
-Người vận hành cần đọc trạng thái replication của cơ sở dữ liệu sản xuất. Yêu cầu chỉ cho phép bộ lệnh đọc được xác định trước trong 20 phút.
+An operator needs to read the replication status of a production database. The request only allows a predefined set of read commands for 20 minutes.
 
-Evidence phù hợp cần làm rõ:
+Appropriate evidence needs to clarify:
 
-- Danh tính người vận hành và tài khoản đích được ánh xạ như thế nào.
-- Người hoặc chính sách nào chấp thuận, có độc lập theo thiết kế hay không.
-- Quyền thực tế là quyền đọc cần thiết hay một vai trò quản trị rộng hơn.
-- Lease có hiệu lực từ lúc nào và hết hạn lúc nào.
-- Phiên nào dùng lease đó, trên cụm cơ sở dữ liệu nào.
-- Hoạt động quan sát được có phù hợp với phạm vi đã duyệt hay không.
-- Khi hết hạn, quyền đích đã bị gỡ hay mới chỉ có một lịch thu hồi.
-- Sai lệch nào được phát hiện và ai đã xử lý.
+- The operator's identity and how the target account is mapped.
+- Which person or policy approved it, and whether it is independent by design.
+- Whether the actual privilege is the required read privilege or a broader administrative role.
+- When the lease took effect and when it expired.
+- Which session used that lease, and on which database cluster.
+- Whether observed activity aligned with the approved scope.
+- Upon expiration, whether the target privilege was removed or only a revocation schedule existed.
+- What discrepancies were detected and who resolved them.
 
-Một ticket có ghi “read-only” không chứng minh tài khoản đích chỉ có quyền đọc. Cần đối chiếu đối tượng quyền, nhóm, role hoặc cơ chế giới hạn lệnh thực tế.
+A ticket labeled "read-only" does not prove the target account only had read privileges. You must reconcile the actual permission object, group, role, or command-restriction mechanism.
 
-## 5. Thiết kế dữ liệu evidence có thể giải thích
+## 5. Designing Explainable Evidence Data
 
-### 5.1. Trường tối thiểu của một sự kiện
+### 5.1. Minimum Fields of an Event
 
-Một sự kiện chuẩn hóa nên giữ được câu trả lời cho các câu hỏi: ai, làm gì, trên cái gì, lúc nào, kết quả gì và nguồn nào ghi nhận.
+A normalized event should preserve answers to the questions: who, did what, on what, when, with what outcome, and recorded by which source.
 
 ~~~json
 {
@@ -177,154 +177,154 @@ Một sự kiện chuẩn hóa nên giữ được câu trả lời cho các câ
 }
 ~~~
 
-Đây là schema minh họa cho một sự kiện cấp quyền, không phải yêu cầu mọi sự kiện đều có đủ các trường như nhau. Một sự kiện từ chối có thể chưa có grant; một sự kiện thu hồi cần tham chiếu grant đã có. Quy tắc bắt buộc nên được định nghĩa theo từng loại sự kiện.
+This is an illustrative schema for a grant event, not a requirement that every event carry the exact same fields. A denial event may not have a grant yet; a revocation event needs to reference an existing grant. Required rules should be defined per event type.
 
-Giữ riêng dữ liệu gốc và dữ liệu chuẩn hóa. Nếu đổi tên trường, quy đổi múi giờ, giải mã mã kết quả hay gộp sự kiện, cần lưu phiên bản bộ chuyển đổi để người khác có thể tái lập cách diễn giải.
+Keep raw data and normalized data separate. If fields are renamed, time zones converted, result codes decoded, or events merged, store the transformer version so others can reproduce the interpretation.
 
-### 5.2. Ba loại thời gian khác nhau
+### 5.2. Three Different Types of Time
 
-**occurred_at** là thời điểm hành vi xảy ra theo nguồn. **observed_at** là lúc collector quan sát được sự kiện nếu thiết kế có trường này. **ingested_at** là lúc nền tảng nhận dữ liệu.
+**occurred_at** is the time the action happened according to the source. **observed_at** is when the collector observed the event if the design includes this field. **ingested_at** is when the platform received the data.
 
-Ba mốc này có thể lệch vì buffer, mạng gián đoạn, hàng đợi hoặc đồng hồ nguồn. Vì vậy:
+These three timestamps can diverge due to buffering, network interruptions, queues, or source clocks. Therefore:
 
-- Lưu múi giờ hoặc chuẩn hóa về UTC nhưng không làm mất ý nghĩa của thời gian gốc.
-- Theo dõi đồng bộ thời gian và độ trễ nhận dữ liệu.
-- Định nghĩa cửa sổ chờ dữ liệu đến muộn trước khi kết luận thiếu evidence.
-- Khi hai nguồn lệch đồng hồ, không khẳng định thứ tự từng giây nếu chưa đủ cơ sở.
-- Tách thời gian hết hạn dự kiến khỏi thời gian thu hồi được xác minh.
+- Store the time zone or normalize to UTC without losing the meaning of the original timestamp.
+- Monitor time synchronization and data ingestion latency.
+- Define a waiting window for late-arriving data before concluding evidence is missing.
+- When two sources have clock skew, do not assert second-by-second ordering without sufficient basis.
+- Separate expected expiration time from verified revocation time.
 
-Nếu quyết định được ghi lúc 02:00:03 nhưng đích ghi đăng nhập lúc 02:00:01, cần điều tra độ lệch đồng hồ và ngữ nghĩa sự kiện trước khi kết luận phê duyệt sau truy cập.
+If a decision was recorded at 02:00:03 but the target recorded a login at 02:00:01, investigate clock skew and event semantics before concluding post-access approval.
 
-### 5.3. Trạng thái lịch sử quan trọng hơn ảnh chụp hiện tại
+### 5.3. Historical State Matters More Than Current Snapshots
 
-Kiểm tra một người đã bị khóa hôm nay không cho biết họ còn hiệu lực tại thời điểm truy cập tuần trước. Tương tự, vai trò “read-only” hiện tại có thể khác vai trò cùng tên tại thời điểm phiên xảy ra.
+Checking that a person is locked today does not indicate whether they were active at the time of access last week. Similarly, a current "read-only" role may differ from the role of the same name at the time the session occurred.
 
-Evidence cần giữ phiên bản hoặc ảnh chụp có thời gian hiệu lực của:
+Evidence needs to retain effective-dated versions or snapshots of:
 
-- Chính sách cấp quyền và điều kiện phê duyệt.
-- Thành viên nhóm và gán role liên quan.
-- Ánh xạ danh tính sang tài khoản đặc quyền.
-- Danh mục tài nguyên thuộc phạm vi kiểm soát.
-- Danh sách lệnh hoặc hành động được phép theo JEA.
-- Ngoại lệ đang có hiệu lực.
+- Grant policies and approval conditions.
+- Relevant group memberships and role assignments.
+- Mappings from identities to privileged accounts.
+- Inventory of in-scope resources.
+- Lists of allowed commands or actions under JEA.
+- Active exceptions.
 
-Không nhất thiết chụp toàn bộ hệ thống cho mỗi phiên; có thể dùng nhật ký thay đổi kết hợp snapshot định kỳ nếu đủ khả năng tái dựng trạng thái tại thời điểm cần kiểm tra.
+It is not always necessary to snapshot the entire system for every session; change logs combined with periodic snapshots can be used if they are sufficient to reconstruct state at the time under review.
 
-## 6. Chất lượng evidence: những thuộc tính cần xem cùng nhau
+## 6. Evidence Quality: Properties to Evaluate Together
 
-### 6.1. Phù hợp và đủ chi tiết
+### 6.1. Relevance and Sufficient Granularity
 
-Bằng chứng phải trả lời đúng khẳng định. Một biểu đồ tổng số phiên không đủ để kiểm tra phê duyệt của từng phiên; một danh sách ticket không đủ để xác nhận thời điểm thu hồi.
+Evidence must answer the exact assertion. A chart of total session counts is insufficient to verify approval for each session; a ticket list is insufficient to confirm revocation timing.
 
-Chi tiết cũng phải tương xứng mục đích. Để chứng minh đã xác thực bằng một cơ chế, có thể cần loại cơ chế, kết quả và tham chiếu assertion, nhưng không cần lưu OTP, private key hoặc token truy cập.
+Granularity must also be proportional to the purpose. To prove authentication using a given mechanism, the mechanism type, outcome, and assertion reference may be needed, without storing OTPs, private keys, or access tokens.
 
-### 6.2. Đầy đủ trong phạm vi đã công bố
+### 6.2. Completeness Within the Declared Scope
 
-Tính đầy đủ luôn gắn với một tập đối tượng. “Đủ log PAM” không đồng nghĩa “đủ mọi truy cập đặc quyền” nếu tồn tại SSH trực tiếp, tài khoản cục bộ, đường truy cập khẩn cấp hoặc API không đi qua gateway.
+Completeness is always tied to a defined population. "Complete PAM logs" does not mean "all privileged access" if direct SSH, local accounts, emergency paths, or APIs bypassing the gateway exist.
 
-Phải đối soát ít nhất hai chiều khi có nguồn phù hợp:
+Reconcile in at least two directions when suitable sources exist:
 
-- Từ PAM sang hệ thống đích: quyền và phiên PAM đã ghi có dấu vết tương ứng tại đích không.
-- Từ hệ thống đích về PAM: hoạt động đặc quyền tại đích có quan hệ hợp lệ với PAM hoặc ngoại lệ đã được công bố không.
+- From PAM to target systems: do PAM-recorded grants and sessions have corresponding traces on the target?
+- From target systems back to PAM: does privileged activity on the target have a valid relationship to PAM or a declared exception?
 
-Tài nguyên chưa được tích hợp, nguồn log đang hỏng và kênh chưa quan sát được phải xuất hiện như giới hạn hoặc phát hiện, không bị loại âm thầm khỏi báo cáo.
+Unintegrated resources, broken log sources, and unobservable channels must appear as limitations or findings, not be silently excluded from the report.
 
-### 6.3. Toàn vẹn và xác thực nguồn
+### 6.3. Integrity and Source Authenticity
 
-Hash giúp phát hiện một artifact đã thay đổi so với giá trị hash tin cậy được giữ lại. Hash không tự chứng minh artifact phản ánh sự thật, không tự xác minh người tạo, và không bảo vệ được khi cùng một người có thể sửa cả artifact lẫn manifest.
+Hashes help detect whether an artifact has changed compared to a retained trusted hash value. A hash does not by itself prove the artifact reflects reality, does not verify its creator, and does not protect against a single actor who can modify both the artifact and the manifest.
 
-Có thể kết hợp:
+You can combine:
 
-- Kênh thu thập có xác thực và định danh nguồn.
-- Quyền ghi tách khỏi quyền đọc/rà soát khi phù hợp.
-- Kho lưu có cơ chế chống sửa hoặc hạn chế sửa theo thiết kế.
-- Manifest được ký hoặc được lưu ở miền kiểm soát độc lập.
-- Nhật ký truy cập, xuất dữ liệu và thay đổi cấu hình thu thập.
-- Cơ chế quản lý khóa và xác minh chữ ký nếu áp dụng.
+- Authenticated collection channels with source identification.
+- Separation of write permissions from read/review permissions where appropriate.
+- Storage with tamper-resistance or write-restriction mechanisms by design.
+- Signed manifests or manifests stored in an independent control domain.
+- Logs of evidence access, exports, and collection configuration changes.
+- Key management and signature verification mechanisms where applicable.
 
-Kho bất biến chỉ bảo vệ những dữ liệu đã được đưa vào kho theo cơ chế đó. Nó không khắc phục việc nguồn bỏ sót sự kiện hoặc dữ liệu bị sửa trước khi thu thập.
+Immutable storage only protects data that has already been ingested into that storage mechanism. It does not fix missed source events or data altered prior to collection.
 
-### 6.4. Khả dụng và khả năng tái lập
+### 6.4. Usability and Reproducibility
 
-Evidence vẫn phải đọc được sau khi phần mềm xuất báo cáo thay đổi. Gói lưu nên có schema, encoding, mô tả cột, truy vấn, bộ lọc, phiên bản công cụ và hướng dẫn xác minh.
+Evidence must remain readable even after reporting software changes. Retention packages should include schema, encoding, column descriptions, queries, filters, tool versions, and verification instructions.
 
-Một recording còn tồn tại nhưng không còn player hoặc khóa giải mã cần thiết có thể không đáp ứng mục đích sử dụng. Hãy kiểm tra khả năng truy xuất và đọc thực tế, không chỉ kiểm tra dung lượng kho.
+A recording that still exists without its required player or decryption key may fail its intended purpose. Test actual retrieval and readability, not just storage capacity.
 
-## 7. Thu thập cho các loại truy cập khác nhau
+## 7. Collecting Evidence Across Different Access Types
 
-### 7.1. Truy cập tương tác của con người
+### 7.1. Interactive Human Access
 
-Chuỗi thường gồm yêu cầu, phê duyệt, xác thực, cấp quyền, phiên và thu hồi. Cần tách tài khoản cá nhân dùng để xác thực với tài khoản đích được sử dụng để thi hành quyền.
+The chain typically includes request, approval, authentication, grant, session, and revocation. Separate the personal account used for authentication from the target account used to execute privileges.
 
-Nếu nhiều người dùng chung một tài khoản đích thông qua PAM, evidence phải bảo toàn ánh xạ người dùng với từng phiên hoặc lần cấp credential. Chỉ biết tên tài khoản đích là chưa đủ để quy trách nhiệm cho một cá nhân.
+If multiple people share a single target account through PAM, evidence must preserve the mapping between the user and each session or credential checkout. Knowing only the target account name is insufficient to attribute accountability to an individual.
 
-Cũng cần hiểu phạm vi quan sát: ghi màn hình, ghi terminal, log lệnh và audit ứng dụng là những nguồn khác nhau. Không coi bản ghi màn hình là bản ghi đầy đủ mọi hành động ở tầng cơ sở dữ liệu.
+Understand observation scope as well: screen recording, terminal recording, command logs, and application audit logs are distinct sources. Do not treat screen recordings as a complete record of all database-layer actions.
 
-### 7.2. Tài khoản dịch vụ và workload
+### 7.2. Service Accounts and Workloads
 
-Không áp dụng máy móc yêu cầu “một người bấm duyệt cho mỗi lần gọi API” nếu kiểm soát được thiết kế theo ủy quyền tự động. Căn cứ có thể gồm:
+Do not mechanically apply a requirement of "one human approval click per API call" if the control is designed around automated authorization. The basis may include:
 
-- Danh tính workload, môi trường và owner chịu trách nhiệm.
-- Chính sách cho phép truy cập và phiên bản có hiệu lực.
-- Bản triển khai hoặc pipeline làm nguồn phát sinh hành vi.
-- Credential, certificate hoặc lease được cấp với phạm vi xác định.
-- Kết quả sử dụng trên tài nguyên đích.
-- Sự kiện hết hạn, luân chuyển hoặc thu hồi khi vòng đời thay đổi.
+- Workload identity, environment, and accountable owner.
+- Access-allowing policy and effective version.
+- Deployment or pipeline serving as the execution origin.
+- Credential, certificate, or lease issued with a defined scope.
+- Execution outcome on the target resource.
+- Expiration, rotation, or revocation events upon lifecycle changes.
 
-Không chỉ gắn evidence với tên service account. Cần phân biệt các workload hoặc deployment cùng dùng tài khoản đó nếu muốn truy vết đến nguồn thực thi. Nếu kiến trúc chưa cho phép phân biệt, phải ghi rõ hạn chế.
+Do not tie evidence solely to a service account name. Distinguish between workloads or deployments sharing that account if traceability to the execution source is needed. If the architecture does not yet allow distinction, explicitly document that limitation.
 
-### 7.3. Break-glass và ngoại lệ
+### 7.3. Break-Glass and Exceptions
 
-Một quy trình khẩn cấp có thể cho phép dùng quyền trước khi có phê duyệt thông thường. Evidence cần phản ánh đúng đường đi khẩn cấp, không tạo ticket giả có thời gian lùi để làm hồ sơ trông giống luồng chuẩn.
+An emergency process may allow privilege usage prior to standard approval. Evidence must accurately reflect the emergency path rather than creating backdated fake tickets to make records look like standard flows.
 
-Hồ sơ nên liên kết:
+The record should link:
 
-1. Sự kiện kích hoạt và lý do dùng break-glass.
-2. Danh tính hoặc cách kiểm soát người nhận quyền khẩn cấp.
-3. Tài nguyên, phạm vi và thời gian sử dụng thực tế.
-4. Cảnh báo, nhật ký và thông báo đã được phát.
-5. Thu hồi, luân chuyển credential và khôi phục trạng thái sau sử dụng.
-6. Hậu kiểm, người rà soát và hành động khắc phục.
+1. Activation event and reason for using break-glass.
+2. Identity or control mechanism for the recipient of emergency privilege.
+3. Target resource, scope, and actual usage duration.
+4. Alerts, logs, and notifications generated.
+5. Revocation, credential rotation, and post-use state restoration.
+6. Post-incident review, reviewer, and remediation actions.
 
-Một ngoại lệ được chấp nhận có thời hạn vẫn là ngoại lệ; không đổi thành “đáp ứng luồng chuẩn” chỉ vì đã được ghi nhận.
+An approved time-bound exception remains an exception; do not reclassify it as "standard flow compliant" simply because it was documented.
 
-## 8. Tập đối tượng và đối soát: tránh báo cáo đẹp nhưng thiếu truy cập
+## 8. Population and Reconciliation: Avoiding Pretty Reports That Miss Access
 
-### 8.1. Xác định population trước khi tính tỷ lệ
+### 8.1. Define the Population Before Computing Ratios
 
-Population là toàn bộ các đối tượng hoặc sự kiện thuộc phạm vi kiểm tra. Với kiểm soát phê duyệt, đơn vị kiểm tra có thể là grant; với giám sát, có thể là phiên; với vòng đời credential, có thể là lần cấp hoặc phiên bản credential.
+Population is the complete set of objects or events within the verification scope. For approval controls, the unit of inspection may be a grant; for monitoring, a session; for credential lifecycle, an issuance or credential version.
 
-Cần công bố:
+You must declare:
 
-- Khoảng thời gian sự kiện và thời điểm chốt nhận dữ liệu.
-- Danh sách tài nguyên, môi trường và loại quyền.
-- Đơn vị đếm và cách loại bản ghi trùng.
-- Nguồn tạo population và mức bao phủ nguồn.
-- Các trường hợp loại trừ cùng lý do và người phê duyệt.
-- Cách xử lý bản ghi đến muộn, thiếu khóa nối hoặc nguồn bị gián đoạn.
+- Event time window and data cutoff time.
+- List of resources, environments, and privilege types.
+- Counting unit and deduplication rules.
+- Population generation source and source coverage.
+- Exclusions along with rationale and approver.
+- Handling of late-arriving records, missing join keys, or source outages.
 
-Không dùng số phiên có recording làm mẫu số cho tỷ lệ phiên có recording. Mẫu số cần đến từ tập phiên thuộc diện phải ghi hình hoặc một nguồn độc lập đủ thẩm quyền xác định tập ấy.
+Do not use the number of sessions with recordings as the denominator for the recording coverage ratio. The denominator must come from the set of sessions required to be recorded or an independent authoritative source defining that set.
 
-### 8.2. Ví dụ đối soát hai nguồn
+### 8.2. Two-Source Reconciliation Example
 
-Trong một kỳ giả định, PAM ghi nhận 240 phiên tới nhóm máy chủ sản xuất. Audit tại đích có 243 phiên đặc quyền sau khi chuẩn hóa và loại trùng theo quy tắc đã công bố.
+In a hypothetical period, PAM recorded 240 sessions to a production server group. Target audit logs showed 243 privileged sessions after normalization and deduplication according to published rules.
 
-Khi đối chiếu:
+Upon reconciliation:
 
-- 240 phiên đích khớp với các phiên PAM.
-- Hai phiên đích dùng kênh break-glass, có hồ sơ ngoại lệ và hậu kiểm.
-- Một phiên đích chưa tìm thấy grant, phiên PAM hoặc ngoại lệ phù hợp.
+- 240 target sessions matched PAM sessions.
+- Two target sessions used the break-glass channel, with exception records and post-incident review.
+- One target session had no matching grant, PAM session, or valid exception.
 
-Kết luận hợp lý là có một truy cập chưa giải thích được trong population đã đối soát. Chưa thể tự kết luận đó là tấn công; cũng chưa thể kết luận toàn bộ truy cập đã được kiểm soát.
+The sound conclusion is that there is one unexplained access event within the reconciled population. It cannot automatically be concluded that this was an attack; nor can it be concluded that all access was controlled.
 
-Nếu nguồn audit đích bị mất dữ liệu trong một phần kỳ, con số 243 chỉ phản ánh phần quan sát được. Báo cáo phải giữ riêng phát hiện về truy cập chưa khớp và giới hạn về độ bao phủ nguồn.
+If the target audit source lost data during part of the period, the figure 243 reflects only the observed portion. The report must keep findings on unmatched access separate from source coverage limitations.
 
-### 8.3. Truy vấn minh họa để giữ lại trường hợp thiếu
+### 8.3. Illustrative Query to Retain Missing Cases
 
-Giả sử có hai tập dữ liệu đã được chuẩn hóa:
+Assume two normalized datasets exist:
 
-- **target_privileged_sessions**: phiên đặc quyền tại đích, có target_session_id duy nhất trong phạm vi nguồn và tài nguyên.
-- **accepted_access_mapping**: các quan hệ đã được xác minh giữa phiên đích và grant PAM hoặc ngoại lệ hợp lệ. Tập này đã kiểm tra thời gian, tài nguyên, danh tính và tính hợp lệ của căn cứ.
+- **target_privileged_sessions**: privileged sessions on the target, with a `target_session_id` unique within source and resource scope.
+- **accepted_access_mapping**: verified relationships between target sessions and valid PAM grants or exceptions. This dataset has already checked timing, resource, identity, and validity of the basis.
 
 ~~~sql
 SELECT
@@ -344,15 +344,15 @@ WHERE t.started_at >= :period_start
   AND m.target_session_id IS NULL;
 ~~~
 
-Đây là SQL minh họa, không phải truy vấn dùng ngay cho một sản phẩm cụ thể. Cần chuẩn bị dữ liệu và tham số theo hệ thống thực tế.
+This is illustrative SQL, not a ready-to-run query for a specific product. Data and parameters must be prepared according to the actual system.
 
-Điểm cần giữ là LEFT JOIN: phiên đích thiếu ánh xạ vẫn tồn tại trong kết quả. Nếu bắt đầu bằng INNER JOIN, chính những phiên cần điều tra có thể biến mất. Cũng không được coi một chuỗi request_id bất kỳ là căn cứ hợp lệ; quan hệ cần được kiểm tra về nội dung và hiệu lực, không chỉ về sự tồn tại.
+The key point to preserve is the `LEFT JOIN`: target sessions lacking a mapping remain in the result. Starting with an `INNER JOIN` can make the very sessions needing investigation disappear. Likewise, do not treat any arbitrary `request_id` string as a valid basis; the relationship must be verified for content and validity, not just presence.
 
-Truy vấn trên chọn phiên theo thời điểm bắt đầu. Nếu mục tiêu là mọi phiên hoạt động trong kỳ, phải định nghĩa điều kiện giao nhau với kỳ, xử lý phiên chưa kết thúc và các phiên bắt đầu trước kỳ. Đơn vị population phải nhất quán với câu hỏi kiểm soát.
+The query above selects sessions by start time. If the goal is all sessions active during the period, define an interval-overlap condition with the period, handling ongoing sessions and sessions that started prior to the period. The population unit must be consistent with the control question.
 
-## 9. Lập gói evidence có thể bàn giao
+## 9. Building a Deliverable Evidence Package
 
-Một gói evidence nên chứa dữ liệu cần thiết và đủ thông tin để người nhận hiểu cách nó được tạo. Không nhất thiết gộp tất cả vào một file nén nếu dữ liệu nhạy cảm phải được truy cập qua kho kiểm soát riêng.
+An evidence package should contain the necessary data and enough context for the recipient to understand how it was produced. Everything does not have to be bundled into one archive if sensitive data must be accessed through a separate controlled repository.
 
 ~~~text
 evidence-package/
@@ -373,182 +373,182 @@ evidence-package/
     review-record.json
 ~~~
 
-Đây là cấu trúc khái niệm, không phải yêu cầu tạo các file này trong bài thực hành hiện tại.
+This is a conceptual structure, not a requirement to create these files in the current exercise.
 
-### 9.1. Nội dung của phạm vi
+### 9.1. Contents of the Scope File
 
-File scope.md cần mô tả mục tiêu kiểm tra, kỳ dữ liệu, tài nguyên, đơn vị đếm, các nguồn và giới hạn đã biết. Nó cũng chỉ rõ bản nào là dữ liệu gốc, bản nào là kết quả chuyển đổi và bản nào được che thông tin.
+The `scope.md` file should describe the verification objective, data period, resources, counting units, sources, and known limitations. It also specifies which copies are raw data, which are transformed results, and which are redacted.
 
-### 9.2. Nội dung của manifest
+### 9.2. Contents of the Manifest
 
-Manifest có thể giữ:
+A manifest can hold:
 
-- ID gói, người hoặc dịch vụ tạo, thời điểm tạo.
-- Kỳ sự kiện và thời điểm chốt nhận dữ liệu.
-- Đường dẫn hoặc tham chiếu artifact.
-- Kích thước byte, số bản ghi nếu có và thuật toán hash.
-- Hash được tính từ đúng byte của artifact đã đóng gói.
-- Nguồn gốc, điều kiện export, phiên bản schema và công cụ chuyển đổi.
-- Phân loại dữ liệu, nhóm được truy cập và chính sách lưu giữ áp dụng.
-- Quan hệ giữa bản gốc, bản chuẩn hóa và bản che thông tin.
+- Package ID, creator person or service, and creation timestamp.
+- Event period and data cutoff timestamp.
+- Artifact paths or references.
+- Byte size, record count where applicable, and hash algorithm.
+- Hash computed from the exact bytes of the packaged artifact.
+- Provenance, export conditions, schema version, and transformation tool.
+- Data classification, authorized access groups, and applicable retention policy.
+- Relationships among raw, normalized, and redacted copies.
 
-Đừng ghi một hash minh họa vào manifest thật. Hash phải được tính trên artifact thực tế sau khi hoàn tất export. Nếu thay nội dung, encoding hoặc xuống dòng, cần tạo phiên bản artifact mới và cập nhật manifest theo quy trình kiểm soát.
+Do not put a placeholder hash into a real manifest. Hashes must be computed on actual artifacts after export completes. If content, encoding, or line endings change, create a new artifact version and update the manifest through a controlled process.
 
-### 9.3. Bản gốc và bản đã che thông tin
+### 9.3. Raw Copies and Redacted Copies
 
-Che thông tin là một phép biến đổi, không phải một thao tác vô hình. Lưu lý do, phạm vi trường bị che, công cụ hoặc quy tắc thực hiện và tham chiếu bản gốc được bảo vệ.
+Redaction is a transformation, not an invisible operation. Record the rationale, scope of redacted fields, tool or rule used, and reference to the protected original copy.
 
-Bản đã che sẽ có hash khác bản gốc. Người rà soát cần biết họ đang kiểm tra bản nào, những kết luận nào còn kiểm tra được và khi nào cần người có quyền đối chiếu với bản gốc.
+A redacted copy will have a different hash from the original. Reviewers need to know which copy they are inspecting, which conclusions remain verifiable, and when an authorized person must compare against the original.
 
-## 10. Bảo vệ evidence như dữ liệu nhạy cảm
+## 10. Protecting Evidence as Sensitive Data
 
-Evidence PAM có thể chứa tên quản trị viên, sơ đồ hệ thống, lệnh vận hành, địa chỉ máy chủ, nội dung terminal và dữ liệu nghiệp vụ. Kho evidence không nên trở thành một nơi tập trung bí mật mà nhiều người có thể tải về.
+PAM evidence may contain administrator names, system topologies, operational commands, host addresses, terminal contents, and business data. An evidence repository must not become a centralized store of secrets downloadable by many people.
 
-Áp dụng các nguyên tắc:
+Apply these principles:
 
-- Chỉ thu thập nội dung cần cho mục đích đã xác định.
-- Không đưa password, private key, OTP hay bearer token vào log để “chứng minh đã dùng”.
-- Dùng tham chiếu credential, phiên bản và kết quả thay cho giá trị bí mật.
-- Kiểm soát quyền xem recording, log chi tiết, tải xuống và xuất gói riêng biệt khi cần.
-- Ghi nhận ai truy cập hoặc xuất evidence và với mục đích nào.
-- Bảo vệ dữ liệu khi truyền và khi lưu bằng cơ chế phù hợp với hệ thống.
-- Xác định thời hạn giữ theo chính sách áp dụng; không tự chọn “giữ mãi” hoặc một số ngày tùy ý.
+- Collect only content necessary for the defined purpose.
+- Do not place passwords, private keys, OTPs, or bearer tokens into logs to "prove usage".
+- Use credential references, versions, and outcomes instead of secret values.
+- Control permissions separately for viewing recordings, detailed logs, downloading, and exporting packages as needed.
+- Log who accesses or exports evidence and for what purpose.
+- Protect data in transit and at rest using mechanisms appropriate for the system.
+- Determine retention periods per applicable policy; do not arbitrarily choose "keep forever" or an arbitrary number of days.
 
-Terminal recording có thể vô tình ghi secret được hiển thị bởi ứng dụng. Cần phòng ngừa từ luồng sử dụng và cơ chế che phù hợp; đồng thời có quy trình xử lý khi phát hiện secret đã lọt vào evidence. Không tự xóa toàn bộ dấu vết đang cần cho điều tra; phải phối hợp bảo toàn bằng chứng và xử lý bí mật theo thẩm quyền.
+Terminal recordings may inadvertently capture secrets displayed by applications. Prevent this in usage workflows and with appropriate masking mechanisms; also maintain a procedure for handling discovered secrets in evidence. Do not unilaterally delete an entire trail needed for investigation; coordinate evidence preservation and secret remediation under proper authority.
 
-Việc hết hạn lưu trữ có thể cần tạm hoãn đối với tập dữ liệu đang được bảo toàn phục vụ điều tra hoặc một yêu cầu giữ hợp lệ. Quyết định giữ, xóa hoặc gia hạn cần có owner và dấu vết, thay vì sửa trực tiếp ở kho mà không có hồ sơ.
+Retention expiration may need to be suspended for datasets preserved for an investigation or valid hold request. Decisions to retain, delete, or extend must have an owner and audit trail, rather than modifying the repository directly without a record.
 
-## 11. Quy trình rà soát từ yêu cầu đến kết luận
+## 11. Review Workflow from Request to Conclusion
 
-### Bước 1: Chốt câu hỏi và phạm vi
+### Step 1: Lock the Question and Scope
 
-Ví dụ: “Các grant JIT đọc trạng thái cơ sở dữ liệu sản xuất được tạo trong kỳ có phê duyệt đúng phạm vi trước khi quyền bắt đầu có hiệu lực và có kết quả thu hồi được xác minh không?”.
+Example: "Did JIT grants for reading production database status created during the period have properly scoped approval before privileges took effect, and verified revocation results?"
 
-Câu hỏi này xác định rõ đơn vị grant, tài nguyên và hai khẳng định cần kiểm tra. Nó không tự bao gồm việc mọi câu lệnh đều an toàn.
+This question clearly defines the grant unit, resource, and two assertions to verify. It does not by itself imply that every command executed was safe.
 
-### Bước 2: Xác định và kiểm tra nguồn
+### Step 2: Identify and Verify Sources
 
-Kiểm tra nguồn có hoạt động trong kỳ, export có bị giới hạn số dòng hay phân trang bị bỏ sót, khoảng thời gian và múi giờ có đúng không. Ghi nhận số bản ghi và sai lệch giữa các lần lấy dữ liệu nếu có.
+Check whether sources operated during the period, whether exports hit row limits or missed pagination, and whether time ranges and time zones are accurate. Record record counts and discrepancies across extractions if any.
 
-Đối với lỗi pipeline, cần tách ba tình huống: nguồn chưa tạo sự kiện, collector chưa lấy được và kho nhận chưa xử lý được. Cách khắc phục và mức tin cậy khác nhau.
+For pipeline failures, separate three situations: the source did not emit the event, the collector failed to fetch it, or the storage failed to process it. Remediation and confidence levels differ across them.
 
-### Bước 3: Tạo population và đối soát
+### Step 3: Build the Population and Reconcile
 
-Giữ các bản ghi không ghép được, mâu thuẫn ID và dữ liệu trùng để xử lý theo quy tắc đã công bố; không tính bản ghi trùng thành nhiều đối tượng kiểm tra. Không chỉ xuất phần ghép thành công. Khi sửa quy tắc ghép, lưu phiên bản và chạy lại để có kết quả tái lập.
+Retain unmatched records, ID conflicts, and duplicates to handle according to published rules; do not count duplicate records as multiple inspection items. Do not export only the successfully matched portion. When modifying matching rules, save the version and re-run for reproducible results.
 
-### Bước 4: Kiểm tra từng khẳng định
+### Step 4: Verify Each Assertion
 
-Với mỗi grant, đối chiếu quyết định, phạm vi, thời gian, phiên liên quan và kết quả thu hồi. Một grant có đủ trường nhưng role rộng hơn yêu cầu vẫn là sai lệch.
+For each grant, reconcile decision, scope, timing, related sessions, and revocation outcome. A grant with all fields populated but a broader role than requested is still a discrepancy.
 
-Một sự kiện revoke.requested chỉ cho biết đã yêu cầu thu hồi. Cần hiểu sự kiện hoàn tất và mức xác minh thực tế tại đích; nếu chưa có, ghi rõ chưa xác minh được.
+A `revoke.requested` event only indicates revocation was requested. Understand the completion event and actual verification depth on the target; if absent, explicitly note that it could not be verified.
 
-### Bước 5: Chọn mẫu sâu khi cần
+### Step 5: Perform Deep Sampling When Needed
 
-Có thể đối soát tự động trên toàn population rồi chọn mẫu để xem recording hoặc đánh giá ngữ cảnh. Lưu phương pháp chọn mẫu, tiêu chí rủi ro và đối tượng đã chọn.
+Automated reconciliation can run over the entire population, followed by sampling to inspect recordings or assess context. Document the sampling method, risk criteria, and selected items.
 
-Không tự suy tỷ lệ sai phạm của cả population từ một mẫu chọn theo rủi ro. Mẫu tập trung vào break-glass hoặc quyền rộng có mục đích điều tra sâu, không phải mặc nhiên là mẫu ngẫu nhiên đại diện.
+Do not extrapolate the defect rate of the entire population from a risk-based sample. Sampling focused on break-glass or broad privileges serves deep investigation, not an inherently representative random sample.
 
-### Bước 6: Ghi phát hiện và khắc phục
+### Step 6: Record Findings and Remediate
 
-Mỗi phát hiện cần có:
+Each finding needs:
 
-- Khẳng định kiểm soát bị ảnh hưởng.
-- Bản ghi hoặc tập dữ liệu liên quan.
-- Điều đã quan sát và điều chưa xác định.
-- Mức ảnh hưởng theo phương pháp của tổ chức.
-- Owner, hạn xử lý và hành động tiếp theo.
-- Evidence bổ sung để xác nhận đã khắc phục.
+- The affected control assertion.
+- Related records or datasets.
+- What was observed and what remains undetermined.
+- Impact level per the organization's methodology.
+- Owner, due date, and next actions.
+- Additional evidence to confirm remediation.
 
-Đừng ghi “đã sửa” chỉ vì đã đóng ticket. Nếu lỗi là quyền không bị thu hồi, evidence đóng phát hiện phải bao gồm kết quả thu hồi và kiểm tra phù hợp tại đích.
+Do not mark "fixed" solely because a ticket was closed. If the defect was unrevoked privilege, closure evidence must include revocation results and appropriate verification on the target.
 
-### Bước 7: Chốt kết luận và gói bàn giao
+### Step 7: Finalize Conclusions and Handoff Package
 
-Ghi riêng phạm vi đạt, các sai lệch, giới hạn dữ liệu và việc còn mở. Người rà soát xác nhận đúng phiên bản gói và kết quả truy vấn mà họ đã xem.
+Separately document compliant scope, discrepancies, data limitations, and open items. The reviewer confirms the exact package version and query results they inspected.
 
-## 12. Case xuyên suốt: kiểm tra một quyền tạm thời
+## 12. End-to-End Case: Verifying a Temporary Privilege
 
-Một vận hành viên được cấp quyền đọc trạng thái replication cho db-prod-cluster-07. Tất cả thời gian dưới đây dùng UTC và chỉ mang tính minh họa.
+An operator was granted privilege to read replication status for `db-prod-cluster-07`. All times below are UTC and illustrative only.
 
-| Thời điểm | Dữ kiện quan sát | Ý nghĩa và điều cần kiểm tra |
+| Time | Observed Fact | Meaning and What to Verify |
 |---|---|---|
-| 01:56 | Yêu cầu req-9321 được tạo | Mục đích và phạm vi yêu cầu đã được ghi |
-| 01:58 | decision-9321-1 được duyệt | Kiểm tra người duyệt và quyền phê duyệt tại thời điểm đó |
-| 02:00 | grant-506 có hiệu lực đến 02:20 | Đối chiếu role thực tế và thời điểm áp dụng tại đích |
-| 02:02 | Phiên PAM bắt đầu, có liên kết grant | Đối chiếu tài khoản và phiên đích |
-| 02:03–02:10 | Log đích ghi các hành động đọc | Hỗ trợ kiểm tra hành động nằm trong phạm vi đã duyệt |
-| 02:12 | Phiên kết thúc | Chưa tự chứng minh grant hết hiệu lực |
-| 02:20 | Bộ điều phối yêu cầu thu hồi | Có yêu cầu, chưa có kết quả tại đích |
-| 02:23 | Kiểm tra đích cho thấy quyền đã bị gỡ | Xác minh trạng thái tại 02:23; thời điểm gỡ chính xác còn phụ thuộc nguồn khác |
+| 01:56 | Request `req-9321` created | Request purpose and scope recorded |
+| 01:58 | `decision-9321-1` approved | Check approver and approval authority at that time |
+| 02:00 | `grant-506` valid until 02:20 | Reconcile actual role and effective application time on target |
+| 02:02 | PAM session started, linked to grant | Reconcile target account and session |
+| 02:03–02:10 | Target logs record read actions | Supports checking actions stayed within approved scope |
+| 02:12 | Session ended | Does not by itself prove the grant expired |
+| 02:20 | Orchestrator requested revocation | Request existed, no target outcome yet |
+| 02:23 | Target check shows privilege removed | Verifies state at 02:23; exact removal time depends on other sources |
 
-Nếu chỉ có snapshot lúc 02:23, không được tự khẳng định quyền đã tồn tại quá hạn đúng ba phút. Snapshot chứng minh quyền đã được gỡ tại thời điểm kiểm tra, nhưng chưa xác định thời điểm gỡ trước đó.
+If only a snapshot at 02:23 exists, do not assert that the privilege remained active for exactly three minutes past expiration. The snapshot proves privilege was removed at the check time, but does not determine the prior removal timestamp.
 
-Có hai kết quả cần giữ riêng:
+Two outcomes must be kept separate:
 
-1. Phê duyệt và phạm vi truy cập có thể được kiểm tra bằng các nguồn hiện có.
-2. Việc thu hồi đúng hạn chưa đủ evidence nếu chính sách yêu cầu xác nhận tại mốc 02:20 và không có bản ghi phù hợp.
+1. Approval and access scope can be verified using existing sources.
+2. Timely revocation lacks sufficient evidence if policy requires confirmation at 02:20 and no suitable record exists.
 
-Ngược lại, nếu audit đích ghi rõ quyền vẫn tồn tại lúc 02:21 rồi bị gỡ lúc 02:22, có cơ sở ghi nhận thu hồi trễ. Sự phân biệt giữa thiếu bằng chứng và sai lệch được quan sát giúp tránh cả kết luận quá mạnh lẫn bỏ sót rủi ro.
+Conversely, if target audit logs explicitly show the privilege still existed at 02:21 and was removed at 02:22, there is basis to record late revocation. Distinguishing between missing evidence and an observed discrepancy avoids both overly strong conclusions and missed risks.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng ảnh chụp dashboard làm nguồn duy nhất | Khó tái lập bộ lọc và dữ liệu nền | Giữ export, truy vấn, phạm vi và tham chiếu dữ liệu gốc |
-| Chỉ xuất bản ghi thành công | Che mất từ chối, lỗi cấp quyền và lỗi thu hồi | Định nghĩa loại sự kiện cần giữ theo từng khẳng định |
-| Chỉ ghép bằng tên tài khoản | Gộp nhiều người hoặc workload thành một | Dùng ID ổn định, ánh xạ có thời gian hiệu lực |
-| Chỉ kiểm tra cấu hình hiện tại | Không tái dựng được trạng thái trong kỳ | Giữ phiên bản, snapshot và lịch sử thay đổi cần thiết |
-| Bỏ phiên không có request ID | Xóa chính tập cần điều tra khỏi population | Giữ bản ghi thiếu quan hệ như một tập đối soát |
-| Coi hash là chứng minh sự thật | Bỏ qua nguồn giả hoặc dữ liệu thiếu trước khi hash | Kết hợp xác thực nguồn, kiểm soát thu thập và đối soát |
-| Coi logout là thu hồi toàn bộ quyền | Bỏ sót lease, token hoặc quyền còn tồn tại | Kiểm tra vòng đời từng loại quyền và credential |
-| Ghi secret vào evidence | Tạo thêm điểm lộ bí mật | Lưu tham chiếu và metadata đủ cho kiểm tra |
-| Lấy mẫu thuận tiện rồi kết luận toàn bộ | Kết luận vượt quá phương pháp kiểm tra | Công bố population, phương pháp chọn mẫu và giới hạn |
-| Sửa dữ liệu gốc để “làm sạch” báo cáo | Mất khả năng truy nguyên biến đổi | Giữ bản gốc, tạo bản dẫn xuất và ghi quy tắc xử lý |
+| Using a dashboard screenshot as the sole source | Hard to reproduce filters and underlying data | Retain exports, queries, scope, and raw data references |
+| Exporting only successful records | Hides denials, grant failures, and revocation failures | Define event types to retain per assertion |
+| Joining only by account name | Merges multiple people or workloads into one | Use stable IDs and effective-dated mappings |
+| Checking only current configuration | Cannot reconstruct state during the period | Retain necessary versions, snapshots, and change history |
+| Dropping sessions without a request ID | Removes the exact set needing investigation from population | Retain unlinked records as a reconciliation set |
+| Treating a hash as proof of truth | Misses forged sources or missing data prior to hashing | Combine source authentication, collection controls, and reconciliation |
+| Treating logout as full privilege revocation | Misses lingering leases, tokens, or privileges | Check the lifecycle of each privilege and credential type |
+| Writing secrets into evidence | Creates additional secret exposure points | Store references and metadata sufficient for verification |
+| Convenience sampling then concluding for the whole | Conclusion exceeds the inspection method | Declare population, sampling method, and limitations |
+| Editing raw data to "clean up" reports | Loses transformation traceability | Keep raw data, create derived copies, and document processing rules |
 
-## 14. Bài thực hành thiết kế hồ sơ evidence
+## 14. Exercise: Designing an Evidence Record
 
-Giả sử một nhóm vận hành quản lý 30 máy chủ và ba cơ sở dữ liệu. Họ có truy cập quản trị tương tác, một tài khoản dịch vụ chạy job đêm và kênh break-glass. Trong kỳ, collector của một máy chủ ngừng gửi log trong hai giờ.
+Suppose an operations team manages 30 servers and three databases. They have interactive administrative access, one service account running nightly jobs, and a break-glass channel. During the period, one server's collector stopped sending logs for two hours.
 
-Hãy thiết kế hồ sơ trả lời câu hỏi: “Quyền đặc biệt trong kỳ có được cấp theo căn cứ hợp lệ, sử dụng trong phạm vi cho phép và kết thúc theo vòng đời đã xác định không?”.
+Design a record answering the question: "Were privileged accesses during the period granted on a valid basis, used within allowed scope, and terminated according to the defined lifecycle?"
 
-Sản phẩm cần mô tả:
+Deliverables to describe:
 
-1. Population cho grant, phiên và lần cấp credential; vì sao cần tách các đơn vị này.
-2. Các nguồn cần thu thập và nguồn có thẩm quyền cho từng dữ kiện.
-3. Khóa nối từ danh tính đến tài nguyên và từ phiên đến căn cứ cấp quyền.
-4. Cách đối soát truy cập trực tiếp tại đích với dữ liệu PAM.
-5. Cách biểu diễn khoảng mất log hai giờ và ảnh hưởng đến kết luận.
-6. Hồ sơ dành cho workload và break-glass, bao gồm căn cứ ủy quyền và hậu kiểm.
-7. Manifest, cách xác minh toàn vẹn và quyền truy cập gói evidence.
-8. Một kết luận đạt có phạm vi rõ ràng, một phát hiện sai lệch và một trường hợp chưa xác định.
+1. Population for grants, sessions, and credential issuances; why these units must be separated.
+2. Sources to collect and the authoritative source for each fact.
+3. Join keys from identity to resource and from session to grant basis.
+4. How to reconcile direct target access with PAM data.
+5. How to represent the two-hour log gap and its impact on conclusions.
+6. Records for workloads and break-glass, including authorization basis and post-incident review.
+7. Manifest, integrity verification method, and access controls for the evidence package.
+8. One clearly scoped compliant conclusion, one discrepancy finding, and one undetermined case.
 
-Một hướng xử lý phù hợp là giữ máy chủ mất log trong danh mục phạm vi, đánh dấu đoạn thời gian không đủ khả năng quan sát và tìm nguồn bổ sung có thể kiểm chứng. Nếu không phục hồi được, giữ giới hạn ấy trong kết luận; không loại máy chủ để tỷ lệ bao phủ tăng lên.
+An appropriate approach is to keep the log-missing server in the scope inventory, flag the time window with insufficient observability, and seek verifiable supplementary sources. If unrecoverable, retain that limitation in the conclusion; do not exclude the server to inflate coverage metrics.
 
-Nếu chọn xem recording của một số phiên, giải thích cách chọn và điều có thể kết luận từ mẫu. Không cần thu thập bí mật thật hoặc thực hiện truy cập đặc quyền lên hệ thống sản xuất để hoàn thành bài thiết kế này.
+If choosing to inspect recordings of selected sessions, explain the selection method and what can be concluded from the sample. There is no need to collect real secrets or perform privileged access on production systems to complete this design exercise.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Ticket đã được duyệt trước phiên có đủ chứng minh least privilege không?**
+**Is a ticket approved before the session sufficient to prove least privilege?**
 
-Chưa đủ. Cần đối chiếu phạm vi yêu cầu, phạm vi được duyệt và quyền thực tế được cấp tại đích, bao gồm quyền gián tiếp từ nhóm hoặc role liên quan.
+No. You must reconcile requested scope, approved scope, and effective privileges granted on the target, including indirect privileges from related groups or roles.
 
-**Một gói có SHA-256 và nằm trong kho chống sửa có chắc chắn đầy đủ không?**
+**Is a package with SHA-256 stored in tamper-resistant storage guaranteed to be complete?**
 
-Không. Các cơ chế đó hỗ trợ kiểm tra toàn vẹn trong phạm vi thiết kế, nhưng không tự phát hiện nguồn chưa gửi sự kiện hoặc kênh truy cập chưa được thu thập. Tính đầy đủ cần population và đối soát.
+No. Those mechanisms support integrity verification within design limits, but do not automatically detect unsent source events or uncollected access paths. Completeness requires population definition and reconciliation.
 
-**Không thấy sự kiện thu hồi nghĩa là quyền chắc chắn chưa bị thu hồi?**
+**Does the absence of a revocation event mean the privilege was definitely not revoked?**
 
-Chưa thể kết luận như vậy. Có thể thiếu dữ liệu hoặc nguồn không ghi loại sự kiện cần thiết. Cần kiểm tra trạng thái đích và các nguồn khác, đồng thời ghi nhận khoảng trống evidence.
+Not necessarily. Data may be missing or the source may not log the required event type. Check target state and other sources, while recording the evidence gap.
 
-**Workload không có người phê duyệt từng lần gọi có mặc nhiên là ngoại lệ?**
+**Is a workload without per-call human approval automatically an exception?**
 
-Không mặc nhiên. Cần xét thiết kế ủy quyền đã được chấp thuận, chính sách có hiệu lực, danh tính workload và dấu vết đánh giá chính sách. Luồng tự động phải có căn cứ kiểm tra phù hợp với nó.
+Not automatically. Evaluate the approved authorization design, effective policy, workload identity, and policy evaluation trail. Automated flows must have verification bases appropriate to their design.
 
-**Báo cáo không có phát hiện có nghĩa là không có rủi ro?**
+**Does a report with zero findings mean zero risk?**
 
-Không. Kết quả phụ thuộc phạm vi, chất lượng nguồn và phương pháp kiểm tra. Một kết luận có giá trị phải nói rõ tập đã kiểm tra, giới hạn quan sát và các việc còn mở.
+No. Results depend on scope, source quality, and verification method. A valid conclusion must state the tested population, observability limitations, and open items.
 
-## 16. Điểm cần ghi nhớ
+## 16. Key Takeaways
 
-Evidence của privileged access phải nối được **căn cứ cấp quyền, quyền thực tế, hoạt động được quan sát và vòng đời kết thúc quyền** với đúng danh tính, tài nguyên và thời gian.
+Privileged access evidence must link **grant basis, effective privileges, observed activity, and privilege termination lifecycle** to the right identity, resource, and time.
 
-Giá trị của hồ sơ nằm ở khả năng kiểm tra lại: nguồn nào tạo dữ liệu, tập nào đã được bao phủ, phép biến đổi nào đã được áp dụng, ai đã rà soát và kết luận nào thực sự được bằng chứng hỗ trợ. Khi thiếu nguồn hoặc có sai lệch, giữ nguyên thông tin đó là một phần của việc quản lý PAM có trách nhiệm.
+The value of a record lies in its re-verifiability: which source produced the data, which population was covered, what transformations were applied, who reviewed it, and which conclusions are actually supported by evidence. When sources are missing or discrepancies exist, preserving that information is part of responsible PAM management.

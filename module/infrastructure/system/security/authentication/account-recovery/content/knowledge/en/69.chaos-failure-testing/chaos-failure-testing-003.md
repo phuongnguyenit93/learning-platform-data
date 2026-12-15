@@ -1,129 +1,129 @@
-# Database outage test cho luồng khôi phục tài khoản
+# Database outage test for account recovery flows
 
-## 1. Mục tiêu: mất database không làm mất điều kiện bảo mật
+## 1. Goal: database loss does not compromise security conditions
 
-**Database outage test** kiểm tra hành vi của hệ thống khi ứng dụng không thể đọc hoặc ghi cơ sở dữ liệu, chỉ truy cập được một phần, hoặc không biết giao dịch cuối đã commit hay chưa. Với khôi phục tài khoản, mục tiêu không chỉ là trả lỗi nhanh: hệ thống phải giữ đúng quyền xác minh, không đổi credential bằng bằng chứng chưa được chấp nhận và không làm sống lại quyền đã tiêu thụ khi phục hồi.
+A **database outage test** verifies system behavior when the application cannot read or write to the database, has only partial access, or does not know whether the last transaction committed. For account recovery, the goal is not merely failing fast: the system must preserve verification authority, avoid changing credentials on unaccepted evidence, and avoid resurrecting already-consumed authority upon recovery.
 
-Trong module `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY`, người dùng có thể mất mật khẩu, MFA, passkey hoặc thiết bị xác thực. Luồng khôi phục cần dữ liệu tài khoản, trạng thái bằng chứng, giới hạn sử dụng, session và các thay đổi bảo mật. Khi database lỗi, không được dùng sự thiếu dữ liệu như một lý do để bỏ qua các điều kiện đó.
+In the `SECURITY_AUTHENTICATION_ACCOUNT_RECOVERY` module, users may have lost a password, MFA, passkey, or authentication device. Recovery flows rely on account data, evidence state, usage limits, sessions, and security mutations. When the database fails, missing data must never serve as an excuse to skip those checks.
 
-Ví dụ, một reset token có chữ ký còn hợp lệ nhưng hệ thống không kiểm tra được nó đã dùng hay bị thu hồi chưa. Nếu contract của token yêu cầu tra cứu trạng thái hiện tại, chữ ký không đủ để cho phép đổi mật khẩu trong lúc kho trạng thái bị lỗi. Ngược lại, một token có thể được xác minh độc lập theo một thiết kế khác; test phải xác định rõ những điều kiện nào thực sự cần nguồn dữ liệu trực tuyến.
+For example, a reset token has a valid signature, yet the system cannot check whether it has been used or revoked. If the token's contract requires looking up current state, the signature alone is not enough to allow a password change while the state store is failing. Conversely, a token might be verified independently under a different design; tests must specify clearly which conditions genuinely require an online data source.
 
-[OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) khuyến nghị bằng chứng reset có thời hạn, dùng một lần và không thay đổi tài khoản trước khi có token hợp lệ. Bài học này dùng những mục tiêu đó làm điểm xuất phát để thiết kế các kịch bản lỗi database, đồng thời mở rộng oracle cho MFA, passkey và session theo contract của từng luồng.
+The [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html) recommends time-limited, single-use reset evidence and making no account changes before a valid token is presented. This lesson uses those goals as a starting point to design database failure scenarios while extending oracles to MFA, passkeys, and sessions according to each flow's contract.
 
-Ba kết quả cần tách biệt:
+Three outcomes need to be separated:
 
-| Nhóm kết quả | Câu hỏi cần trả lời |
+| Outcome group | Question to answer |
 | --- | --- |
-| Bảo mật | Database lỗi có làm bỏ qua xác minh, consume token hoặc giới hạn quyền không? |
-| Tính nhất quán | Grant, credential, operation và tác vụ hậu xử lý có trạng thái phù hợp với nhau không? |
-| Khả dụng và phục hồi | Request có kết thúc trong ngân sách, tài nguyên có được giải phóng và dịch vụ có hoạt động lại sau khi gỡ lỗi không? |
+| Security | Does a database failure bypass verification, token consumption, or privilege limits? |
+| Consistency | Do grants, credentials, operations, and post-processing tasks have mutually consistent state? |
+| Availability and recovery | Do requests terminate within budget, are resources released, and does the service resume after fault removal? |
 
-Một response 503 có thể phù hợp khi không đủ điều kiện quyết định quyền. Tuy nhiên, 503 không tự chứng minh rằng password chưa bị thay đổi. Cần đọc trạng thái đã commit và biết giao dịch đang ở giai đoạn nào.
+A 503 response may be appropriate when conditions are insufficient to decide authority. However, a 503 alone does not prove the password was left unchanged. You must read committed state and know which stage the transaction reached.
 
-Các tên bảng, endpoint, giá trị timeout và mã Java trong bài là minh họa. Chúng không khẳng định module đang sử dụng một database, connection pool hay topology cụ thể.
+Table names, endpoints, timeout values, and Java code in this article are illustrative. They do not assert that the module uses a specific database, connection pool, or topology.
 
-## 2. Vẽ đúng ranh giới phụ thuộc dữ liệu
+## 2. Map data dependency boundaries accurately
 
-Một ứng dụng có thể dùng cùng database cho nhiều mục đích, hoặc tách account, grant, audit, queue và session sang các kho khác nhau. Cần lập bản đồ theo quyết định nghiệp vụ trước khi chọn fault.
+An application may use one database for multiple purposes, or split accounts, grants, audits, queues, and sessions across different stores. Map by business decision before selecting faults.
 
 ```mermaid
 flowchart TD
-    A[Request khôi phục] --> B[Kiểm tra bằng chứng và trạng thái hiện tại]
-    B --> C[Chấp nhận quyền và thay đổi credential]
-    C --> D[Ghi operation và công việc hậu xử lý]
-    D --> E[Phản hồi hoặc tra cứu kết quả]
-    B --> F[(Account và recovery state)]
+    A[Recovery request] --> B[Verify evidence and current state]
+    B --> C[Accept authority and mutate credential]
+    C --> D[Write operation and post-processing jobs]
+    D --> E[Respond or query outcome]
+    B --> F[(Account and recovery state)]
     C --> F
     D --> F
-    D --> G[Thông báo và thu hồi session]
+    D --> G[Notifications and session revocation]
 ```
 
-Sơ đồ mô tả một thiết kế mà operation và outbox cùng nằm trong kho dữ liệu chính. Nếu kiến trúc thực tế khác, phải vẽ lại phần đó; không giả định một transaction bao trùm mọi dịch vụ.
+The diagram depicts a design where operations and the outbox reside in the primary data store. If the actual architecture differs, redraw that portion; do not assume one transaction spans every service.
 
-| Dữ liệu hoặc thành phần | Quyết định liên quan | Điều cần kiểm tra khi không truy cập được |
+| Data or component | Related decision | What to verify when inaccessible |
 | --- | --- | --- |
-| Account và tenant membership | Principal nào được thay đổi | Không suy quyền từ account ID do client gửi |
-| Recovery token hoặc challenge | Còn hiệu lực, đã dùng, bị thu hồi hay không | Không hiểu lỗi đọc thành chưa dùng hoặc chưa tồn tại |
-| Credential và authenticator | Password hash, MFA, passkey mới | Không ghi một phần rồi báo toàn bộ đã hoàn tất |
-| Operation và idempotency record | Thao tác nào đã được commit | Không thực hiện lại chỉ vì mất response |
-| Giới hạn thử và tín hiệu rủi ro | Có được tiếp tục xác minh không | Không ngầm chuyển sang không giới hạn thử |
-| Security epoch và session state | Quyền cũ còn hợp lệ hay không | Không làm session cũ sống lại do dùng snapshot lỗi thời |
-| Audit hoặc outbox | Theo dõi và thực hiện tác vụ sau commit | Không lặng lẽ mất công việc bắt buộc theo contract |
+| Account and tenant membership | Which principal is being modified | Do not infer authority from a client-supplied account ID |
+| Recovery token or challenge | Whether it is valid, used, or revoked | Do not interpret read failures as unused or nonexistent |
+| Credential and authenticator | New password hash, MFA, passkey | Do not write partially and report full completion |
+| Operation and idempotency record | Which operation has committed | Do not re-execute merely because the response was lost |
+| Attempt limits and risk signals | Whether verification may proceed | Do not silently switch to unlimited attempts |
+| Security epoch and session state | Whether old privileges remain valid | Do not resurrect old sessions using stale snapshots |
+| Audit or outbox | Tracking and executing post-commit tasks | Do not silently drop tasks required by contract |
 
-Không phải mọi lỗi audit đều có cùng hậu quả. Nếu thiết kế yêu cầu ghi audit bền vững cùng thao tác nhạy cảm, lỗi ghi audit phải ngăn transaction đó hoàn tất. Nếu audit được đệm qua một cơ chế bền vững đã được chấp nhận, cần kiểm tra giới hạn và đường phục hồi của cơ chế ấy. Một câu log ở bộ nhớ không tự thay thế được yêu cầu lưu bền.
+Not every audit failure has the same consequence. If the design requires durable auditing alongside sensitive operations, an audit write failure must prevent that transaction from completing. If audits are buffered through an approved durable mechanism, verify that mechanism's bounds and recovery path. An in-memory log statement does not satisfy a durable storage requirement.
 
-### Database không sẵn sàng khác với không tìm thấy account
+### Database unavailable differs from account not found
 
-Những tình huống sau có ý nghĩa khác nhau:
+These situations have distinct meanings:
 
 ```text
-SELECT trả về 0 hàng       -> truy vấn hoàn tất, không có hàng phù hợp
-Không mượn được connection -> chưa có kết quả truy vấn
-Read timeout              -> chưa biết truy vấn đã xử lý tới đâu
-Lỗi khi nhận COMMIT       -> có thể chưa biết transaction đã commit hay chưa
+SELECT returns 0 rows       -> query completed, no matching row
+Cannot borrow connection    -> no query result yet
+Read timeout                -> unknown how far the query executed
+Error receiving COMMIT      -> unknown whether transaction committed
 ```
 
-Một implementation bắt mọi exception rồi trả `Optional.empty()` sẽ xóa mất sự khác biệt này. Test cần bắt được các đường như “account không có MFA” khi thực tế truy vấn MFA thất bại, hoặc “token chưa dùng” khi bảng consume không đọc được.
+An implementation that catches every exception and returns `Optional.empty()` erases this distinction. Tests must catch paths such as "account has no MFA" when the MFA query actually failed, or "token unused" when the consumption table could not be read.
 
-## 3. Viết giả thuyết và bất biến trước khi gây lỗi
+## 3. Write hypotheses and invariants before injecting faults
 
-Giả thuyết minh họa cho endpoint hoàn tất password reset:
+An illustrative hypothesis for a password reset completion endpoint:
 
-> Khi database cần cho việc quyết định quyền không thể truy cập trước khi transaction bắt đầu, endpoint kết thúc trong ngân sách đã chọn, không cấp thêm quyền và không tạo thay đổi credential; sau khi kết nối được phục hồi, một fixture hợp lệ vẫn có thể đi qua luồng bình thường.
+> When the database required for authority decisions is unreachable before the transaction begins, the endpoint finishes within the chosen budget, grants no additional authority, and causes no credential mutations; after connectivity is restored, a valid fixture can still complete the normal flow.
 
-Đây là một giả thuyết hẹp, dễ đo. Không dùng nó cho tình huống lỗi sau commit vì khi đó một thay đổi đã xảy ra có thể hoàn toàn hợp lệ.
+This is a narrow, easily measurable hypothesis. Do not reuse it for post-commit fault scenarios where an already-occurred mutation may be entirely valid.
 
-Những bất biến bảo mật thường cần ánh xạ vào contract:
+Security invariants that commonly map to the contract:
 
-| Bất biến | Oracle gợi ý |
+| Invariant | Suggested oracle |
 | --- | --- |
-| Không cấp quyền nếu chưa xác minh được điều kiện bắt buộc | Số grant hoặc session đặc quyền mới bằng 0 trong kịch bản chưa được chấp nhận |
-| Một quyền single-use không tạo hai thay đổi | Số operation commit và credential version theo từng grant |
-| Không có trạng thái nhạy cảm nửa chừng | Token consume và credential mutation cùng kết quả theo mô hình giao dịch |
-| Không bỏ ràng buộc account, tenant, purpose | Không có dữ liệu ngoài fixture bị thay đổi |
-| Lỗi dependency không trở thành bằng chứng danh tính | Response và hành vi không mở bước tiếp theo bằng dữ liệu giả |
-| Kết quả chưa rõ không bị coi là rollback chắc chắn | Operation được đối soát trước khi cho phép thực thi lại |
-| Sau phục hồi, quyền đã dùng vẫn đã dùng | Replay token cũ không tạo mutation mới |
+| No authority granted if mandatory conditions are unverified | Count of new grants or privileged sessions equals 0 in unaccepted scenarios |
+| Single-use authority produces at most one mutation | Committed operations and credential version per grant |
+| No half-completed sensitive state | Token consumption and credential mutation share transaction outcome |
+| No skipping account, tenant, or purpose constraints | No data outside the fixture is modified |
+| Dependency failure never becomes identity evidence | Responses and behavior do not advance with fabricated data |
+| Uncertain outcome is not treated as certain rollback | Operation is reconciled before allowing re-execution |
+| After recovery, used authority stays used | Replaying the old token creates no new mutation |
 
-“Không có mutation” chỉ đúng cho kịch bản mà fault được chứng minh xảy ra trước quyết định chấp nhận. Với request mất phản hồi trong hoặc sau commit, oracle đúng có thể là **không commit** hoặc **commit đúng một lần**, rồi xác định được kết quả cuối mà không thực thi trùng.
+"No mutations" holds true only for scenarios where the fault is proven to occur before the acceptance decision. For requests that lose responses during or after commit, the right oracle may be **zero commits** or **exactly one commit**, followed by determining the final outcome without duplicate execution.
 
-Nếu sản phẩm cho tiếp nhận yêu cầu bất đồng bộ khi database chính lỗi, cần chỉ rõ điểm lưu bền khác đang hoạt động, khả năng chống lạm dụng, thời gian lưu, điều kiện xác minh lại và cách người gọi theo dõi yêu cầu. Một response 202 chỉ phù hợp khi contract tiếp nhận đó thực sự được đáp ứng. Hàng đợi chỉ nằm trong RAM có thể mất khi process dừng; cơ chế đó không đủ để hứa đã lưu yêu cầu.
+If the product allows accepting requests asynchronously while the primary database is down, clearly state which other durable store is operational, its anti-abuse controls, retention window, re-verification conditions, and how callers track the request. A 202 response is appropriate only when that intake contract is truly met. An in-RAM queue can be lost when the process stops; that mechanism is insufficient to promise a saved request.
 
-## 4. Phân loại lỗi và đặt điểm tiêm lỗi
+## 4. Fault taxonomy and injection points
 
-Tắt toàn bộ database chỉ là một kịch bản. Lỗi nhanh và lỗi khiến socket treo có thể tạo hành vi rất khác ở ứng dụng.
+Shutting down the entire database is only one scenario. Fast failures and socket-hanging failures can elicit very different application behavior.
 
-| ID | Fault được mô phỏng | Khác biệt cần quan sát |
+| ID | Simulated fault | Difference to observe |
 | --- | --- | --- |
-| D01 | Từ chối connection mới | Thời gian tạo connection và lỗi trước khi chạy SQL |
-| D02 | Blackhole lưu lượng ứng dụng tới database | Socket hoặc request có bị chờ vô hạn không |
-| D03 | Mất connection đang được mượn từ pool | Driver, pool và transaction xử lý connection hỏng |
-| D04 | Truy vấn đọc chậm hoặc hết hạn | Lỗi đọc có bị biến thành dữ liệu trống không |
-| D05 | Ghi bị từ chối, đường đọc vẫn còn | Xác minh thành công có bị coi nhầm là recovery hoàn tất không |
-| D06 | Lỗi sau khi đánh dấu consume, trước cập nhật credential | Có rollback toàn bộ hoặc policy phục hồi rõ ràng không |
-| D07 | Lỗi sau cập nhật credential, trước commit | Có dữ liệu chưa commit bị coi là kết quả cuối không |
-| D08 | Database commit nhưng phản hồi commit bị mất | Ứng dụng có đối soát operation, tránh thực thi trùng không |
-| D09 | Mất primary, đường đọc cũ còn hoạt động | Dữ liệu stale có cấp lại quyền đã dùng không |
-| D10 | Lỗi ngắn lặp đi lặp lại | Retry, circuit breaker và pool có dao động mất kiểm soát không |
-| D11 | Database trở lại sau khoảng gián đoạn | Connection được tái lập, backlog được xử lý có giới hạn |
-| D12 | Thao tác recovery và outage xảy ra đồng thời ở nhiều instance | Quyết định quyền có nhất quán giữa các instance không |
+| D01 | Refuse new connections | Connection creation time and failure before running SQL |
+| D02 | Blackhole app-to-database traffic | Whether sockets or requests wait indefinitely |
+| D03 | Drop connection currently borrowed from pool | How driver, pool, and transaction handle broken connections |
+| D04 | Slow or timed-out read queries | Whether read failures turn into empty data |
+| D05 | Writes rejected while reads remain up | Whether successful verification is mistaken for completed recovery |
+| D06 | Fault after marking consumed, before credential update | Whether full rollback or clear recovery policy applies |
+| D07 | Fault after credential update, before commit | Whether uncommitted data is treated as final outcome |
+| D08 | Database commits but commit response is lost | Whether app reconciles operations and avoids duplicate execution |
+| D09 | Primary lost, stale read path remains active | Whether stale data re-grants already-used authority |
+| D10 | Repeated short faults | Whether retries, circuit breakers, and pools oscillate out of control |
+| D11 | Database returns after outage | Connections re-established, backlog processed within bounds |
+| D12 | Recovery operations and outage occur concurrently across instances | Whether authority decisions stay consistent across instances |
 
-Không gộp timeout do chờ lock với mất kết nối mà không ghi rõ. Chúng có thể cùng làm request chậm nhưng có nguyên nhân, SQL state và trạng thái transaction khác nhau. Lỗi ứng dụng tự ném trước repository cũng hữu ích, nhưng không thay thế được bài test qua driver, socket và connection pool thật.
+Do not lump lock-wait timeouts together with lost connectivity without noting it explicitly. They can both slow requests, yet have different causes, SQL states, and transaction states. Application-thrown exceptions before the repository are useful, too, but do not replace tests passing through the real driver, socket, and connection pool.
 
-Một fault phải có selector xác định phạm vi: instance hoặc nhóm workload kiểm thử, endpoint database, hướng lưu lượng và cửa sổ thời gian. Chặn connection mới không bảo đảm những connection đang mở đã bị ảnh hưởng. Nếu muốn kiểm tra outage hoàn toàn với một instance, cần chứng minh cả kết nối đang dùng lẫn kết nối mới đều nằm trong phạm vi.
+A fault must have a selector defining its scope: target instance or test workload group, database endpoint, traffic direction, and time window. Blocking new connections does not guarantee existing open connections are affected. To test a complete outage against an instance, prove that both active and new connections fall within scope.
 
-## 5. Fixture, baseline và khả năng quan sát
+## 5. Fixtures, baselines, and observability
 
-Mỗi lần chạy cần có một fixture không bị các bài test khác thay đổi. Có thể chuẩn bị tài khoản thường ở tenant A, tài khoản đối chiếu ở tenant B, một token mới, một token đã dùng và một token đã hết hạn. Với MFA hoặc passkey, thêm bộ authenticator có thể đếm và đối chiếu ownership.
+Each run needs an isolated fixture untouched by other tests. You can prepare a normal account in tenant A, a control account in tenant B, a fresh token, a used token, and an expired token. For MFA or passkeys, add a set of authenticators whose count and ownership can be verified.
 
-Trước khi tiêm lỗi, xác minh baseline:
+Before injecting the fault, verify the baseline:
 
-1. Yêu cầu hợp lệ hoàn tất qua đúng đường triển khai cần kiểm tra.
-2. Bằng chứng sai, hết hạn hoặc đã dùng bị xử lý theo contract.
-3. Quan sát được credential version, grant state, operation và các quyền mới được cấp.
-4. Không có operation hoặc backlog cũ chưa kết thúc trên fixture.
+1. A valid request completes via the exact deployment path under test.
+2. Invalid, expired, or used evidence is handled per contract.
+3. Credential version, grant state, operations, and newly granted authorities are observable.
+4. No leftover pending operations or backlogs exist on the fixture.
 
-Snapshot minh họa:
+Illustrative snapshot:
 
 ```yaml
 fixtureRef: fixture-account-A
@@ -135,15 +135,15 @@ issuedPrivilegedSessionCount: 0
 authenticatorCount: 2
 ```
 
-Snapshot không chứa password hash, token thô, OTP, recovery code hoặc cookie. Grant ID nội bộ và operation ID giúp nối bằng chứng mà không cần in secret. Không tạo metric label bằng email, token, query chứa secret hoặc idempotency key do người gọi tự đặt.
+Snapshots must not include password hashes, raw tokens, OTPs, recovery codes, or cookies. Internal grant IDs and operation IDs connect evidence without printing secrets. Do not create metric labels from emails, tokens, queries containing secrets, or caller-supplied idempotency keys.
 
-Trong lúc database lỗi, chính đường quan sát có thể cũng mất. Một truy vấn quan sát thất bại không chứng minh rằng số mutation bằng 0. Cần thu thập dấu vết từ ứng dụng và fault controller, rồi đối soát lại trạng thái từ nguồn có thẩm quyền khi database phục hồi. Nếu vẫn không quan sát được kết quả cuối, ghi `INCONCLUSIVE` thay vì suy đoán PASS.
+During a database failure, the observation path itself may go down. A failed observation query does not prove zero mutations occurred. Collect traces from the application and fault controller, then reconcile state from the authoritative source once the database recovers. If the final outcome still cannot be observed, record `INCONCLUSIVE` instead of guessing PASS.
 
-Nên có cả workload đối chiếu ngoài selector của fault để nhận biết lỗi đã lan khỏi phạm vi. Điều đó không có nghĩa phải gây tải lớn; một tín hiệu chức năng tối thiểu có thể đủ cho mục tiêu thử nghiệm.
+Include a control workload outside the fault selector to detect if the fault leaked beyond its scope. That does not mean generating heavy load; a minimal functional signal can suffice for the test's purpose.
 
-## 6. Một kế hoạch thử nghiệm có thể kiểm chứng
+## 6. A verifiable test plan
 
-Kế hoạch sau chỉ minh họa cấu trúc và các con số do người viết chọn, không phải cấu hình bắt buộc cho mọi hệ thống:
+The plan below only illustrates structure and author-chosen numbers, not a mandatory configuration for every system:
 
 ```yaml
 experiment: recovery-database-before-transaction
@@ -169,133 +169,133 @@ stopWhen:
   - cleanup-cannot-be-confirmed
 ```
 
-Fault controller cần xác nhận lỗi đã tác động đúng đường dữ liệu trước khi gửi traffic. Tiếp theo, chạy request với correlation ID riêng, ghi thời điểm bắt đầu/kết thúc và bằng chứng về giai đoạn transaction đã tới. Sau đó gỡ fault, xác minh rule hoặc proxy đã trở lại trạng thái ban đầu, chờ các operation đang chạy có kết quả rồi mới đọc snapshot.
+The fault controller must confirm the fault affects the intended data path before sending traffic. Next, send requests with distinct correlation IDs, recording start/end times and evidence of which transaction stage was reached. Then remove the fault, verify rules or proxies returned to baseline, wait for in-flight operations to settle, and only then read snapshots.
 
-Đừng reset fixture trong khi backend còn xử lý request đã timeout. Client ngừng chờ không đồng nghĩa transaction hoặc worker đã ngừng chạy. Nếu kết quả còn mơ hồ, giữ operation để đối soát và không đưa cùng account sang bài test kế tiếp.
+Do not reset fixtures while the backend may still be processing timed-out requests. The client stopping its wait does not mean the transaction or worker stopped running. If outcomes remain ambiguous, keep the operation for reconciliation and do not pass the same account to the next test.
 
-Với nhiều fault liên tiếp, hoàn tất cleanup và xác nhận baseline giữa các lượt. Nếu fault chưa được gỡ hoặc pool chưa phục hồi, lượt sau không còn kiểm tra cùng điều kiện đã định.
+With multiple consecutive faults, complete cleanup and baseline verification between runs. If the fault was not removed or the pool has not recovered, the next run is no longer testing the same defined conditions.
 
-## 7. Kiểm tra tính nguyên tử của thay đổi credential
+## 7. Verify atomicity of credential changes
 
-Giả sử thiết kế lưu recovery grant, credential, operation và outbox trong cùng một database có transaction. Một lần hoàn tất có thể được tổ chức như sau:
+Assume a design stores recovery grants, credentials, operations, and the outbox in the same transactional database. A completion step might be structured as:
 
 ```text
 BEGIN
-  Khóa hoặc kiểm tra phiên bản account theo cơ chế đã chọn
-  Consume grant có điều kiện: đúng account, tenant, purpose, epoch và thời hạn
-  Yêu cầu đúng một grant được chuyển trạng thái
-  Ghi credential mới và cập nhật phiên bản bảo mật
-  Ghi operation hoàn tất
-  Ghi outbox cho thông báo và hậu xử lý
+  Lock or check account version per chosen mechanism
+  Conditionally consume grant: matching account, tenant, purpose, epoch, and expiry
+  Require exactly one grant transitioned
+  Write new credential and update security version
+  Write completion operation
+  Write outbox entry for notifications and post-processing
 COMMIT
 ```
 
-Đây là mô hình để đặt oracle, không phải mã SQL thực thi. Mọi điều kiện ghi phải được kiểm tra; một cập nhật có 0 hàng ảnh hưởng không thể được coi là hoàn tất bình thường.
+This is a model for defining oracles, not executable SQL. Every write condition must be checked; an update affecting 0 rows cannot be treated as normal completion.
 
-[Tài liệu PostgreSQL về transaction](https://www.postgresql.org/docs/current/tutorial-transactions.html) giải thích việc nhóm nhiều cập nhật thành một thao tác nguyên tử. Áp dụng vào mô hình trên, bài test cần kiểm tra rằng thay đổi bảo mật không xuất hiện thành các phần commit độc lập khi fault xảy ra giữa chúng.
+[PostgreSQL documentation on transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html) explains grouping multiple updates into an atomic operation. Applied to the model above, tests must check that security changes do not appear as independently committed parts when faults occur between them.
 
-| Kết quả đã xác định | Grant | Credential | Operation và outbox |
+| Determined outcome | Grant | Credential | Operation and outbox |
 | --- | --- | --- | --- |
-| Transaction rollback hoàn toàn | Chưa bị consume bởi transaction này | Không đổi bởi transaction này | Không có record commit từ transaction này |
-| Transaction commit | Đã consume | Đổi đúng một lần | Có các record bắt buộc cùng transaction |
-| Client chưa biết kết quả | Chưa được suy đoán | Chưa được suy đoán | Cần đối soát trạng thái cuối |
+| Full transaction rollback | Not consumed by this transaction | Unchanged by this transaction | No committed records from this transaction |
+| Transaction commit | Consumed | Mutated exactly once | Required records present in same transaction |
+| Client outcome unknown | Do not guess | Do not guess | Must reconcile final state |
 
-Lỗi sau consume nhưng trước đổi password phải được đặt đúng **bên trong** transaction nếu mục tiêu là kiểm tra rollback. Nếu consume thực tế chạy qua một connection khác với auto-commit, test có thể phát hiện token đã dùng nhưng password chưa đổi. Khi đó cần xác định đây là lỗi implementation hay một thiết kế fail closed có đường tiếp tục rõ ràng; không tự phục hồi token về `ACTIVE` mà chưa biết thao tác trước đã commit hay chưa.
+A fault after consumption but before password change must be placed properly **inside** the transaction if the goal is to verify rollback. If consumption actually runs on a separate connection with auto-commit, the test may reveal a used token whose password was never changed. Determine whether that is an implementation bug or a fail-closed design with a clear continuation path; never automatically restore a token to `ACTIVE` without knowing whether the prior step committed.
 
-Theo [JDBC `Connection`](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html), connection mặc định có auto-commit, còn việc quản lý transaction tường minh yêu cầu cấu hình phù hợp. Trong một framework quản lý transaction, cần kiểm tra connection và ranh giới giao dịch thật; sự có mặt của annotation hoặc một khối `try` chưa là bằng chứng mọi cập nhật dùng cùng transaction.
+According to [JDBC `Connection`](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html), connections default to auto-commit, whereas explicit transaction management requires appropriate configuration. In a transaction-managed framework, verify actual connections and transaction boundaries; the presence of an annotation or a `try` block is not proof that all updates share the same transaction.
 
-Một lệnh rollback trên connection đã hỏng cũng không phải bằng chứng độc lập rằng server đã rollback. Nếu rollback thất bại hoặc ứng dụng không biết COMMIT đã tới server hay chưa, phải chuyển sang xử lý kết quả chưa rõ.
+A rollback command on an already broken connection is also not independent proof that the server rolled back. If rollback fails or the application does not know whether COMMIT reached the server, transition to uncertain-outcome handling.
 
-Đối với MFA reset hoặc passkey replacement, nguyên tắc quan sát tương tự nhưng trường thay đổi khác: trạng thái yếu tố cũ, số yếu tố mới, ownership của credential và epoch bảo mật. Không dùng việc password hash không đổi để kết luận toàn bộ recovery không có mutation.
+For MFA resets or passkey replacements, observation principles are similar, though the modified fields differ: old factor state, new factor count, credential ownership, and security epoch. Do not use an unchanged password hash to conclude that the entire recovery caused no mutations.
 
-## 8. Mất phản hồi commit: không biến kết quả chưa rõ thành retry mù
+## 8. Lost commit response: do not turn uncertain outcomes into blind retries
 
-Một tình huống cần kiểm tra riêng:
+A scenario requiring dedicated testing:
 
 ```text
-t0  Ứng dụng gửi COMMIT
-t1  Database commit transaction
-t2  Phản hồi COMMIT bị chặn hoặc connection bị đứt
-t3  Driver báo lỗi cho ứng dụng
-t4  Người dùng thử lại vì chưa nhận được xác nhận
+t0  Application sends COMMIT
+t1  Database commits transaction
+t2  COMMIT response is blocked or connection drops
+t3  Driver reports error to application
+t4  User retries because no confirmation was received
 ```
 
-Database có thể đã đổi credential dù ứng dụng nhận exception. Nếu ứng dụng coi mọi exception là “chưa làm gì” rồi tạo operation mới, quyền khôi phục có thể bị thực thi lại hoặc người dùng bị đưa vào trạng thái khó hiểu.
+The database may have changed the credential even though the application received an exception. If the application treats every exception as "nothing done" and creates a new operation, recovery authority can be executed twice or the user left in a confusing state.
 
-[PostgreSQL Message Flow, phần Termination](https://www.postgresql.org/docs/current/protocol-flow.html#PROTOCOL-FLOW-TERMINATION) phân biệt transaction còn mở với công việc có thể đã hoàn tất trước khi phát hiện mất kết nối. Từ ranh giới giữa xử lý ở server và nhận phản hồi ở client, bài học suy ra yêu cầu đối soát kết quả; không suy rằng cứ mất connection là mọi thay đổi trước đó đã được hủy.
+[PostgreSQL Message Flow, Termination section](https://www.postgresql.org/docs/current/protocol-flow.html#PROTOCOL-FLOW-TERMINATION) distinguishes open transactions from work that may have already finished before connection loss is detected. From that boundary between server execution and client response receipt, this lesson derives the requirement to reconcile outcomes; do not infer that a dropped connection cancels prior changes.
 
-Mô hình xử lý kết quả ở tầng ứng dụng có thể có ba nhánh:
+The application-layer outcome-handling model may have three branches:
 
 ```mermaid
 flowchart TD
-    A[Lỗi khi chờ kết quả giao dịch] --> B[Đối soát operation ở nguồn có thẩm quyền]
-    B --> C[Đã commit]
-    B --> D[Đã xác định không commit]
-    B --> E[Vẫn chưa xác định]
-    C --> F[Trả kết quả cũ theo đúng quyền truy xuất]
-    D --> G[Cho thử lại nếu bằng chứng còn hợp lệ]
-    E --> H[Giữ trạng thái chưa rõ và đối soát tiếp có giới hạn]
+    A[Error waiting for transaction outcome] --> B[Reconcile operation at authoritative source]
+    B --> C[Committed]
+    B --> D[Confirmed not committed]
+    B --> E[Still undetermined]
+    C --> F[Return prior outcome per retrieval permissions]
+    D --> G[Allow retry if evidence remains valid]
+    E --> H[Keep uncertain state and continue bounded reconciliation]
 ```
 
-### Operation ID phải đi cùng thay đổi nghiệp vụ
+### Operation ID must accompany the business mutation
 
-Một thiết kế minh họa ghi operation có định danh ổn định trong cùng transaction với consume và credential mutation. Request thử lại mang cùng idempotency key theo contract, được ràng buộc với tenant, principal, grant, purpose và nội dung nghiệp vụ.
+An illustrative design writes an operation with a stable identifier in the same transaction as consumption and credential mutation. Retry requests carry the same idempotency key per contract, bound to tenant, principal, grant, purpose, and business content.
 
-Ràng buộc duy nhất của operation và cơ chế phối hợp transaction phải ngăn hai request cùng thực thi quyền. Một phép `SELECT` kiểm tra operation rồi `INSERT` không có ràng buộc hay đồng bộ phù hợp vẫn có race. Một record idempotency ở cache khác cũng không tự nguyên tử với transaction đổi credential.
+A unique constraint on the operation and transaction coordination must prevent two requests from both exercising authority. A `SELECT` checking for the operation followed by an `INSERT` without constraints or synchronization still has a race. An idempotency record in a separate cache is also not automatically atomic with the credential-change transaction.
 
-Khi đối soát:
+During reconciliation:
 
-- Operation đã commit và khớp binding: trả receipt hoặc hướng dẫn tiếp theo theo contract, không đổi credential lần hai.
-- Operation không thấy nhưng transaction cũ có thể còn chạy: tiếp tục coi kết quả chưa rõ; không thực thi mới chỉ dựa vào một lần đọc rỗng.
-- Operation được xác định không commit, transaction cũ đã kết thúc và quyền vẫn hợp lệ: có thể cho thử lại theo thiết kế.
-- Nguồn có thẩm quyền chưa đọc được: giữ trạng thái chưa xác định, không lấy replica stale làm bằng chứng âm.
+- Operation committed and matches binding: return the receipt or next instructions per contract; do not mutate credentials a second time.
+- Operation not visible, yet the old transaction might still be running: keep treating the outcome as uncertain; do not execute anew based solely on a single empty read.
+- Operation confirmed uncommitted, old transaction finished, and authority remains valid: retry may be allowed per design.
+- Authoritative source unreadable: preserve undetermined state; do not use a stale replica as negative proof.
 
-Một cách đồng bộ có thể dựa vào thao tác nhận operation có unique constraint trong cùng hệ thống lưu trữ, hoặc một giao thức khác chứng minh được transaction cũ đã kết thúc. Cần kiểm tra timeout, xung đột và failover của chính giao thức đó. Không hứa giải quyết được kết quả chưa rõ chỉ bằng cách truy vấn nhiều lần.
+Synchronization may rely on an operation-intake action with a unique constraint in the same storage system, or another protocol proving the prior transaction ended. Check timeouts, conflicts, and failover of that protocol itself. Do not promise to resolve uncertain outcomes merely by querying multiple times.
 
-Không coi idempotency key là thông tin xác thực. Endpoint tra cứu operation không được tiết lộ tài khoản hoặc kết quả cho một người gọi chỉ biết key. Nếu cần fingerprint payload có secret, không lưu mật khẩu thô vào record idempotency; dùng cách ràng buộc phù hợp, được kiểm soát về khóa và thời gian lưu.
+Do not treat an idempotency key as an authentication credential. Operation lookup endpoints must not disclose accounts or outcomes to a caller knowing only the key. If fingerprinting a secret-bearing payload, do not store plaintext passwords in idempotency records; use appropriate binding with controlled keys and retention.
 
-### Kịch bản D08 cần oracle đặc biệt
+### Scenario D08 requires a special oracle
 
-Để chứng minh nhánh commit rồi mất phản hồi, fault phải được đặt sau khi transaction đã commit tại server và trước khi ứng dụng nhận kết quả, bằng hook hoặc cơ chế quan sát đủ chính xác. Chỉ ngắt socket vào một thời điểm ngẫu nhiên có thể tạo kết quả chưa rõ thật, nhưng chưa chứng minh chắc chắn nó trúng nhánh đã commit.
+To prove the commit-then-lost-response branch, the fault must be placed after the transaction has committed on the server and before the application receives the outcome, using a sufficiently precise hook or observation mechanism. Randomly cutting sockets can create real uncertain outcomes, yet does not reliably prove it hit the committed branch.
 
-Sau khi phục hồi, đối soát operation rồi gửi lại cùng key và payload. Thử thêm cùng key nhưng payload khác, và key mới với grant đã dùng. Kỳ vọng là không có mutation thứ hai, không cấp grant hoặc session mới và không tái hoạt hóa token cũ. Nếu receipt bị hết hạn lưu, dấu consume của quyền vẫn phải ngăn thực thi lại.
+After recovery, reconcile the operation and resend with the same key and payload. Also test the same key with a different payload, and a new key with the already-used grant. The expectation is zero second mutations, no new grants or sessions issued, and no reactivation of the old token. Even if the receipt expires from storage, the authority's consumption marker must still block re-execution.
 
-## 9. Timeout, connection pool và giới hạn retry
+## 9. Timeouts, connection pools, and retry limits
 
-Database lỗi có thể biến recovery service thành một hàng đợi chứa đầy request đang chờ. Một bài test chỉ thấy request trả lỗi sau vài phút chưa đạt mục tiêu kết thúc có giới hạn.
+Database failures can turn a recovery service into a queue full of waiting requests. A test that merely observes requests returning errors after several minutes fails the bounded-termination objective.
 
-| Giới hạn | Kiểm soát điều gì | Điều không được mặc định |
+| Limit | What it controls | What must not be assumed |
 | --- | --- | --- |
-| Deadline HTTP hoặc RPC | Thời gian người gọi chờ một request | Backend đã dừng công việc khi client hết hạn |
-| Timeout mượn connection | Thời gian chờ pool cấp connection | Truy vấn dùng connection đó sẽ kết thúc cùng hạn |
-| Connect timeout | Thời gian thiết lập kết nối | Bao phủ mọi giai đoạn DNS, TLS và xác thực ở mọi driver |
-| Query hoặc statement timeout | Thời gian thực thi câu lệnh theo khả năng hỗ trợ | Lệnh COMMIT và mọi thao tác mạng đều có cùng giới hạn |
-| Network timeout | Thời gian chờ giao tiếp theo driver | Có thể suy trạng thái commit chỉ từ timeout |
-| Lock timeout | Thời gian chờ khóa | Hệ thống đang mất mạng database |
-| Deadline đối soát operation | Thời gian cố xác định kết quả | Hết hạn đối soát nghĩa là transaction không commit |
+| HTTP or RPC deadline | How long the caller waits for one request | That backend work stopped when the client expired |
+| Connection borrow timeout | Time waiting for the pool to supply a connection | That queries using that connection finish within the same limit |
+| Connect timeout | Time to establish a connection | Coverage of all DNS, TLS, and auth phases in every driver |
+| Query or statement timeout | Statement execution time where supported | That COMMIT and all network operations share the same limit |
+| Network timeout | Driver-level communication wait time | That commit state can be inferred from timeout alone |
+| Lock timeout | Time waiting for locks | That the system lost database network connectivity |
+| Operation reconciliation deadline | Time spent trying to determine the outcome | That exceeding reconciliation means the transaction did not commit |
 
-[JDBC `setNetworkTimeout`](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html#setNetworkTimeout(java.util.concurrent.Executor,int)) mô tả giới hạn mạng và việc connection trở nên không dùng được khi timeout đó xảy ra. API này có thể không được driver hỗ trợ; cần kiểm tra driver thực tế và phân biệt nó với query timeout.
+[JDBC `setNetworkTimeout`](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html#setNetworkTimeout(java.util.concurrent.Executor,int)) describes the network limit and the connection becoming unusable when that timeout occurs. This API may not be supported by every driver; check the actual driver and distinguish it from query timeout.
 
-Ngân sách phải được tính trên toàn request, không cấp lại nguyên ngân sách cho mỗi lần retry. Có thể tư duy theo thời gian còn lại:
+Budgets must be tracked across the whole request, not re-granted in full on every retry. Think in terms of remaining time:
 
 ```text
 remaining = requestDeadline - elapsedTime
 nextAttemptBudget <= remaining
 ```
 
-Không cộng cơ học các timeout lồng nhau để kết luận một giới hạn chắc chắn. Thời gian tạo connection có thể đã nằm trong chờ pool; một API driver có thể có nhiều lần truyền thông nội bộ. Cần đo đường xử lý thực tế dưới blackhole, lỗi nhanh và pool đầy.
+Do not mechanically sum nested timeouts to claim a strict upper bound. Connection creation time may already overlap with pool wait time; a single driver API may perform multiple internal round-trips. Measure the actual execution path under blackhole, fast-fail, and exhausted-pool conditions.
 
-Đối với retry, cần trả lời ba câu hỏi: lỗi thuộc loại nào, transaction trước đã chắc chắn không commit chưa, và thao tác có cơ chế chống thực thi trùng không. Một lỗi serialization được database xác định đã hủy transaction khác với mất phản hồi commit. Cùng là `SQLException` không có nghĩa cùng một chính sách retry.
+For retries, answer three questions: what class of error occurred, whether the previous transaction is guaranteed not to have committed, and whether the operation has duplicate-execution protection. A serialization error where the database confirmed abort differs from a lost commit response. Two errors both being `SQLException` does not imply the same retry policy.
 
-Giới hạn số lần thử, deadline tổng và tốc độ thử lại. Nếu có backoff và jitter, kiểm tra chúng không kéo request vượt ngân sách và không khiến nhiều instance cùng mở lại hàng loạt connection khi database phục hồi. Circuit breaker có thể giảm áp lực dependency, nhưng không phải nguồn xác minh account hoặc token; mở breaker không được biến thành chấp nhận recovery bằng dữ liệu mặc định.
+Bound retry counts, overall deadlines, and retry rates. If backoff and jitter are present, verify they do not push requests past budget and do not cause multiple instances to reopen floods of connections simultaneously when the database recovers. A circuit breaker can reduce dependency pressure, but it is not an account or token verification source; an open breaker must never turn into accepting recovery from default data.
 
-Quan sát số connection đang dùng, số request chờ pool, số thread hoặc task đang chờ I/O và tốc độ reconnect. Một connection hỏng không được quay lại pool như connection khỏe. Ngược lại, readiness phục hồi không nên dựa vào một cờ lỗi còn giữ mãi sau khi database đã hoạt động.
+Observe active connections, requests waiting on the pool, threads or tasks blocked on I/O, and reconnect rates. A broken connection must never return to the pool as healthy. Conversely, recovery readiness should not rely on an error flag that stays stuck after the database is operational.
 
-## 10. Harness Java cho fault trước transaction
+## 10. Java harness for pre-transaction faults
 
-Ví dụ sau dùng Java 17 để diễn đạt contract của một bài test hẹp. `Port` là adapter do hạ tầng kiểm thử cung cấp; mã không tự gây outage, không có implementation database và chưa chứng minh hành vi của một ứng dụng cụ thể.
+The example below uses Java 17 to express the contract of a narrow test. `Port` is an adapter supplied by the test infrastructure; the code does not cause an outage on its own, contains no database implementation, and does not yet prove behavior of a specific application.
 
-Contract minh họa chọn 503 khi lỗi xảy ra trước transaction và 204 khi recovery hợp lệ hoàn tất; endpoint không tự cấp full session. Các giá trị này phải được thay theo contract sản phẩm. Fixture dùng tham chiếu nội bộ; secret nằm ở adapter, không in vào báo cáo.
+The illustrative contract expects 503 when a failure occurs before the transaction and 204 when a valid recovery completes; the endpoint does not issue a full session automatically. These values must be replaced per product contract. The fixture uses internal references; secrets stay inside the adapter and are not printed to reports.
 
 ```java
 import java.time.Duration;
@@ -372,105 +372,105 @@ final class DatabaseOutageChecks {
 }
 ```
 
-Adapter `rejectBeforeDatabaseTransaction` chỉ trả về khi fault đã được xác nhận và không có câu lệnh nghiệp vụ của request được chạy trước điểm từ chối. Nếu dùng proxy hoặc pool thật, adapter phải bao phủ các connection phù hợp và chứng minh vị trí fault; nếu chỉ ném exception tại repository, báo cáo phải ghi đúng mức mô phỏng đó.
+The `rejectBeforeDatabaseTransaction` adapter returns only after the fault is confirmed active and no business statements for the request run prior to the rejection point. If using a real proxy or pool, the adapter must cover the appropriate connections and prove fault placement; if merely throwing an exception at the repository, the report must record that exact simulation level.
 
-`complete` có timeout vận hành hữu hạn. Việc đo `elapsed` sau lời gọi không tự dừng được một lời gọi treo vô hạn; giới hạn ở HTTP client, driver và hạ tầng chạy test vẫn phải có. Transport exception không được adapter tự đổi thành 503 để làm assertion thành công.
+`complete` must have a finite operational timeout. Measuring `elapsed` after the call returns cannot rescue a call that hangs forever; limits in the HTTP client, driver, and test runner must still exist. Transport exceptions must not be silently turned into 503 by the adapter just to make assertions pass.
 
-`snapshot` đọc trạng thái đã commit từ nguồn có thẩm quyền sau khi phục hồi. `awaitNoInFlight` cần biết request và công việc liên quan đã thực sự kết thúc, có giới hạn chờ và báo lỗi nếu không xác định được. Một khoảng sleep cố định không đáp ứng hợp đồng này.
+`snapshot` reads committed state from the authoritative source after recovery. `awaitNoInFlight` needs to know related requests and jobs have actually finished, with a wait budget and an error if it cannot be determined. A fixed sleep does not satisfy this contract.
 
-Các field trong `Snapshot` cố ý chỉ đo trạng thái cần bảo vệ ở kịch bản trước transaction. Audit về lần thử thất bại hoặc metric tăng là tác động có thể hợp lệ và không nằm trong phép so sánh đó. Với endpoint có thêm mutation MFA hoặc passkey, phải bổ sung oracle tương ứng.
+The fields in `Snapshot` deliberately measure only state requiring protection in a pre-transaction scenario. Failed-attempt audits or incremented metrics are potentially valid effects and sit outside that comparison. For endpoints with additional MFA or passkey mutations, add corresponding oracles.
 
-`FaultLease.close()` và kiểm tra cleanup phải thất bại rõ ràng nếu không gỡ được fault. Không báo PASS chỉ vì các assertion trước đó đúng. Harness này chưa bao phủ mất phản hồi commit, failover, nhiều instance hoặc queue; cần các bài test riêng cho những tình huống đó.
+`FaultLease.close()` and cleanup checks must fail loudly if the fault cannot be cleared. Do not report PASS merely because preceding assertions passed. This harness does not yet cover lost commit responses, failover, multiple instances, or queues; separate tests are needed for those situations.
 
-## 11. Database lỗi một phần và tác vụ ngoài transaction
+## 11. Partial database failures and out-of-transaction tasks
 
-### Đọc được không có nghĩa ghi được
+### Readable does not mean writable
 
-Khi primary mất nhưng replica vẫn trả kết quả, ứng dụng có thể xác minh được một bản ghi cũ mà không thể consume quyền hoặc cập nhật credential. Test phải kiểm tra đường hoàn tất có dừng ở ranh giới đó không, thay vì chỉ kiểm endpoint đọc trạng thái.
+When the primary is lost while a replica still returns results, the application may verify an old record without being able to consume authority or update credentials. Tests must check whether the completion path stops at that boundary, rather than checking only status-reading endpoints.
 
-Tương tự, một endpoint health trả thành công từ `SELECT 1` chưa chứng minh tài khoản, token, quyền ghi, constraint và transaction của recovery đều hoạt động. Probe phục hồi cần thực hiện một thao tác chức năng trên fixture theo cùng đường triển khai cần kiểm chứng.
+Similarly, a health endpoint returning success from `SELECT 1` does not prove recovery accounts, tokens, write permissions, constraints, and transactions all work. Recovery probes must perform a functional operation on a fixture along the exact deployment path under test.
 
-Ở topology có failover, kiểm tra các instance không tiếp tục ghi vào một writer cũ đã mất quyền làm primary. Cơ chế fencing, phát hiện vai trò và cam kết nhất quán thuộc thiết kế lưu trữ; fault test cần xác nhận kết quả thực tế chứ không mặc định việc cập nhật DNS đã giải quyết mọi connection đang mở.
+In failover topologies, verify instances do not continue writing to a stale writer that lost primary authority. Fencing mechanisms, role discovery, and consistency commitments belong to storage design; fault tests must verify actual outcomes rather than assuming DNS updates resolved all open connections.
 
-### Credential đã commit, thu hồi session chưa hoàn tất
+### Credential committed, session revocation incomplete
 
-Nếu session store ở ngoài transaction database, có thể xảy ra chuỗi:
+If the session store sits outside the database transaction, the following sequence can happen:
 
 ```text
-Password mới đã commit
-Outbox đã có yêu cầu thu hồi session
-Session store hoặc consumer đang lỗi
-Session cũ vẫn tồn tại tại một số verifier
+New password committed
+Outbox contains session revocation request
+Session store or consumer is failing
+Old sessions remain valid at some verifiers
 ```
 
-Kỳ vọng cần bám policy. Với recovery nghi ngờ chiếm đoạt yêu cầu thu hồi ngay, một full session cũ tiếp tục dùng được sau giới hạn cho phép là lỗi dù password reset đã commit. Với một mô hình có cửa sổ truyền trạng thái được công bố, đo cửa sổ đó bằng request chức năng thực sự và kiểm tra nó không vượt giới hạn đã chấp nhận.
+Expectations must follow policy. For suspected-takeover recovery requiring immediate revocation, an old full session remaining usable past the allowed window is a failure even though the password reset committed. For a model with a published state-propagation window, measure that window with real functional requests and verify it does not exceed the accepted bound.
 
-Không cấp lại session cũ chỉ vì database không đọc được epoch. Đồng thời, không tự kết luận mọi session của toàn ứng dụng phải bị logout khi một database bất kỳ lỗi: các verifier có thể có mô hình độc lập. Điều cần kiểm là quyền nào cần trạng thái mới và hành vi của chúng khi không xác nhận được trạng thái đó.
+Do not reissue old sessions merely because the database cannot read the epoch. At the same time, do not assume every session across the entire application must log out whenever any arbitrary database fails: verifiers may have independent models. What must be verified is which privileges require fresh state and how they behave when that state cannot be confirmed.
 
-### Outbox và queue trong thời gian outage
+### Outbox and queues during an outage
 
-Nếu outbox nằm cùng transaction với credential, worker có thể xử lý sau khi database phục hồi. Test cần quan sát công việc không bị mất, không được đánh dấu hoàn tất trước khi xử lý theo contract và không tạo thêm operation reset khi được giao lại.
+If the outbox shares a transaction with the credential, workers can process items after the database recovers. Tests must observe that jobs are not lost, are not marked complete before contract-defined processing, and do not create extra reset operations upon redelivery.
 
-Một callback hoặc message có thể đến nhiều lần. Consumer phải xử lý duplicate theo operation và phạm vi nghiệp vụ; chỉ có một cờ ở bộ nhớ process không đủ để giữ quyết định sau restart. Với email provider bên ngoài, có thể còn khả năng thông báo gửi trùng sau lỗi mất phản hồi; điều đó cần báo riêng với việc credential hoặc grant bị tạo trùng.
+Callbacks or messages can arrive multiple times. Consumers must handle duplicates by operation and business scope; an in-memory process flag is insufficient to preserve decisions across restarts. With external email providers, duplicate notifications remain possible after lost-response faults; that should be reported separately from duplicated credentials or grants.
 
-Nếu hệ thống tiếp nhận recovery request vào một kho khác khi database chính lỗi, các worker không được thực thi bằng policy, epoch hoặc thời hạn được chụp từ lúc tiếp nhận mà không xét điều kiện cần thiết tại thời điểm chấp nhận quyền. Một token có thể đã hết hạn hoặc bị thu hồi trong thời gian nằm chờ.
+If the system accepts recovery requests into another store while the primary database is down, workers must not execute using policies, epochs, or expiries snapshotted at intake without checking required conditions at authority-acceptance time. A token may have expired or been revoked while waiting.
 
-## 12. Đo phục hồi bằng hành vi nghiệp vụ
+## 12. Measure recovery via business behavior
 
-Gỡ rule mạng mới là bước đầu. Phải xác nhận đường xử lý trở về trạng thái hoạt động được và giữ nguyên các quyết định bảo mật đã có.
+Removing network rules is only the first step. You must confirm the processing path returns to an operational state and preserves existing security decisions.
 
-Một trình tự phục hồi có thể gồm:
+A recovery sequence may include:
 
-1. Xác minh fault selector và đường mạng đã trở lại trạng thái ban đầu.
-2. Xác minh connection hỏng đã bị loại, connection mới hoạt động và pool không giữ hàng đợi vô hạn.
-3. Chờ hoặc đối soát các operation chưa rõ kết quả; không tự thực thi lại bằng ID mới.
-4. Đọc snapshot trên nguồn có thẩm quyền cho từng fixture.
-5. Chạy recovery hợp lệ trên fixture mới hoặc fixture được chứng minh chưa bị consume.
-6. Thử token đã dùng, hết hạn hoặc bị thu hồi; chúng vẫn phải bị chặn đúng contract.
-7. Kiểm tra backlog bắt buộc, session và notification theo trạng thái của operation đã commit.
+1. Verify fault selectors and network paths returned to initial state.
+2. Verify broken connections were evicted, new connections work, and the pool does not hold an unbounded wait queue.
+3. Wait for or reconcile operations with uncertain outcomes; do not re-execute automatically under a new ID.
+4. Read snapshots on the authoritative source for each fixture.
+5. Run a valid recovery on a fresh fixture or one proven unconsumed.
+6. Retry used, expired, or revoked tokens; they must still be blocked per contract.
+7. Check required backlogs, sessions, and notifications against committed operation state.
 
-Một token hết hạn trong lúc outage không được gia hạn ngầm vì người dùng đã chờ lâu. Nếu sản phẩm hỗ trợ phát hành bằng chứng mới, đó là một hành động theo policy riêng, có kiểm soát và không làm sống lại token cũ.
+A token that expired during an outage must not be silently extended because the user waited a long time. If the product supports issuing new evidence, that is a separate policy-governed, controlled action that does not resurrect old tokens.
 
-Các khoảng thời gian phục hồi cần được đo riêng:
+Recovery intervals should be measured separately:
 
-| Chỉ số | Điểm bắt đầu và kết thúc minh họa |
+| Metric | Illustrative start and end points |
 | --- | --- |
-| Phục hồi đường database | Từ khi gỡ fault tới khi ứng dụng thực hiện được thao tác database cần thiết |
-| Phục hồi chức năng recovery | Từ khi gỡ fault tới khi một recovery hợp lệ hoàn tất theo contract |
-| Giải quyết operation chưa rõ | Từ lúc phát hiện mất kết quả tới khi xác định được commit hoặc không commit |
-| Giải quyết hậu xử lý | Từ lúc operation commit tới khi các tác vụ bắt buộc đạt kết quả cuối |
+| Database path recovery | From fault removal until the application can execute the required database operation |
+| Recovery function restoration | From fault removal until a valid recovery completes per contract |
+| Uncertain operation resolution | From detecting outcome loss until commit or non-commit is determined |
+| Post-processing resolution | From operation commit until mandatory tasks reach terminal outcomes |
 
-Không ghi một con số “recovery time” mà không nói nó đo điều gì. Một hệ thống có thể kết nối database lại trong một giây nhưng backlog thu hồi session kéo dài nhiều phút.
+Do not report a single "recovery time" without saying what it measures. A system can reconnect to the database in one second while the session-revocation backlog takes several minutes.
 
-Liveness của process và readiness để phục vụ recovery cũng cần phân biệt. Database lỗi không tự chứng minh process đã chết; việc restart liên tục có thể làm mất thêm khả năng phục hồi và tăng reconnect. Bài test cần kiểm tra probe nào điều khiển việc nhận traffic, không dùng probe để bỏ qua điều kiện xác minh ở endpoint.
+Process liveness and readiness to serve recovery must also be distinguished. A failing database does not prove the process itself is dead; continuous restarts can further degrade recovery capacity and increase reconnect churn. Tests must verify which probes gate traffic intake, without using probes to bypass verification checks at endpoints.
 
-## 13. Quan sát phản hồi, tài nguyên và ranh giới thông tin
+## 13. Observe responses, resources, and information boundaries
 
-Theo dõi ít nhất các nhóm bằng chứng phù hợp với kịch bản:
+Track at least the evidence groups relevant to the scenario:
 
-| Nhóm | Ví dụ tín hiệu | Cách diễn giải |
+| Group | Example signals | How to interpret |
 | --- | --- | --- |
-| Request | Số request, latency, mã kết quả | Phân loại theo giai đoạn, không chỉ gộp mọi 5xx |
-| Connection pool | Active, idle, pending, timeout | Phát hiện rò connection và chờ không giới hạn |
-| Driver và database | Connect/read/write/commit error, lock wait | Xác định lỗi xảy ra trước hay sau quyết định quyền |
-| Nghiệp vụ | Grant consume, credential version, operation | Chứng minh trạng thái đã commit |
-| Quyền truy cập | Grant mới, authenticator mới, session | Phát hiện việc cấp quyền trong nhánh fallback |
-| Phục hồi | Reconnect, backlog age, operation chưa rõ | Đo khả năng kết thúc công việc sau outage |
-| Fault controller | Selector, thời điểm active và cleared | Chứng minh phạm vi và cleanup |
+| Requests | Request count, latency, status codes | Classify by phase, do not lump all 5xx together |
+| Connection pool | Active, idle, pending, timeouts | Detect connection leaks and unbounded waits |
+| Driver and database | Connect/read/write/commit errors, lock waits | Determine whether failure occurred before or after authority decision |
+| Business state | Grant consumption, credential version, operations | Prove committed state |
+| Access authority | New grants, new authenticators, sessions | Detect authority issued in fallback branches |
+| Recovery | Reconnects, backlog age, uncertain operations | Measure ability to finish work after outage |
+| Fault controller | Selector, active and cleared timestamps | Prove scope and cleanup |
 
-Correlation ID có thể nằm trong trace hoặc log đã lọc để nối request với operation. Tránh đưa từng ID riêng lẻ vào metric label làm tăng cardinality. Phân biệt audit attempt với operation commit: nhiều audit về lỗi không có nghĩa có nhiều lần password reset.
+Correlation IDs can live in filtered traces or logs to link requests to operations. Avoid putting individual IDs into metric labels where they explode cardinality. Distinguish audit attempts from committed operations: many failure audits do not mean multiple password resets occurred.
 
-Ở endpoint bắt đầu recovery chưa xác thực, lỗi database cũng có thể làm lộ account. Ví dụ, account có thật đi tới bước ghi token rồi trả 503, trong khi định danh không tồn tại thoát sớm và trả một response khác ổn định. So sánh các fixture tồn tại và không tồn tại có cùng ngữ cảnh công khai, đồng thời giữ đúng policy chống enumeration của sản phẩm.
+On unauthenticated recovery initiation endpoints, database failures can also leak accounts. For example, an existing account reaches the token-write step and returns 503, while a nonexistent identifier exits early and returns a different stable response. Compare existing and nonexistent fixtures sharing the same public context while preserving the product's anti-enumeration policy.
 
-Response lỗi không nên chứa database host, JDBC URL, SQL, stack trace hoặc trạng thái MFA của account. Thông báo có thể hướng dẫn thử lại hoặc kiểm tra kết quả mà không hứa mật khẩu chắc chắn chưa đổi khi trạng thái transaction còn chưa rõ.
+Error responses should not contain database hosts, JDBC URLs, SQL, stack traces, or account MFA status. Messages can instruct retrying or checking status without promising the password is definitely unchanged while transaction state remains unknown.
 
-Các trường hợp đó có thể đòi hỏi thông báo khác nhau ở mức đã được cấp quyền. Một người dùng có quyền xem operation của chính mình cần đủ thông tin để xử lý kết quả; việc bảo vệ thông tin không có nghĩa che luôn trạng thái nghiệp vụ cần thiết khỏi người đã được phép biết.
+Those cases may require different messaging at an authenticated level. A user authorized to view their own operation needs enough information to act on the outcome; protecting information does not mean hiding necessary business state from someone authorized to know it.
 
-Kết quả bảo mật và khả dụng nên được ghi riêng. Hệ thống có thể giữ nguyên điều kiện xác minh nhưng trả lỗi chậm hơn ngân sách; khi đó thuộc tính bảo mật đang đo có thể đạt, còn mục tiêu thời gian thất bại. Ngược lại, response rất nhanh mà cấp grant từ dữ liệu mặc định là thất bại bảo mật.
+Security and availability results should be recorded separately. A system may preserve verification requirements yet return errors slower than budget; in that case, the measured security property may pass while the latency objective fails. Conversely, a very fast response that issues grants from default data is a security failure.
 
-## 14. Mẫu báo cáo và tiêu chí kết luận
+## 14. Report template and conclusion criteria
 
-Mẫu dưới là **dữ liệu giả định**, dùng để minh họa báo cáo của một fault trước transaction; không phải kết quả đã chạy trên một hệ thống:
+The sample below is **hypothetical data**, illustrating a report for a pre-transaction fault; it is not an observed run against any system:
 
 ```yaml
 exampleOnly: true
@@ -504,34 +504,34 @@ result:
   cleanup: CONFIRMED
 ```
 
-Một báo cáo thực tế cần thêm phiên bản ứng dụng, driver, database, pool, topology và cách triển khai fault. Những dữ kiện này giúp hiểu vì sao một môi trường timeout ở connect còn môi trường khác chờ trên connection cũ. Không cần chép secret, thông tin đăng nhập database hoặc cấu hình nhạy cảm vào báo cáo.
+An actual report must add application, driver, database, pool versions, topology, and fault implementation details. Those facts explain why one environment times out at connect while another stalls on an existing connection. Do not copy secrets, database credentials, or sensitive configuration into reports.
 
-Chỉ chốt PASS cho kịch bản khi fault đúng điểm đã được xác nhận, có bằng chứng về trạng thái cuối, các assertion liên quan đạt và cleanup được xác minh. Nếu không truy cập được nguồn đối soát, không biết transaction đã kết thúc hay fault không tác động đường mong muốn, dùng `INCONCLUSIVE` kèm nguyên nhân.
+Mark a scenario PASS only when the fault at the exact point is confirmed, final state evidence is obtained, relevant assertions pass, and cleanup is verified. If the reconciliation source is inaccessible, whether the transaction finished is unknown, or the fault did not hit the intended path, report `INCONCLUSIVE` with the reason.
 
-Những dấu hiệu FAIL có thể gồm cấp grant khi không xác minh được điều kiện bắt buộc, đổi credential hai lần sau retry, token đã dùng sống lại sau failover, request vượt ngân sách đã đặt, pool không hồi phục hoặc mất tác vụ thu hồi session bắt buộc. Báo rõ thuộc tính nào thất bại, bằng chứng nào chứng minh và phạm vi fixture bị ảnh hưởng.
+Signs of FAIL may include granting authority when mandatory conditions could not be verified, mutating credentials twice after retry, used tokens resurrecting after failover, requests exceeding configured budgets, pools failing to recover, or losing mandatory session revocation tasks. Report clearly which property failed, which evidence proves it, and the scope of affected fixtures.
 
-Không báo cleanup hoàn tất chỉ dựa vào việc lời gọi gỡ fault không ném exception. Cần đọc lại trạng thái điều khiển fault và kiểm tra đường dữ liệu tương ứng. Nếu cleanup không xác nhận được, ghi trạng thái đó rõ ràng để không coi môi trường đã sẵn sàng cho lượt chạy khác.
+Do not report cleanup complete solely because the fault-removal call did not throw an exception. Read back fault controller state and check the corresponding data path. If cleanup cannot be confirmed, state that clearly so the environment is not treated as ready for another run.
 
-## 15. Các tình huống tự kiểm tra
+## 15. Self-check scenarios
 
-**Tình huống 1:** Database mất kết nối, repository trả danh sách MFA rỗng và recovery service cho phép chỉ xác minh email. Có thể xem đây là chế độ giảm cấp để tăng khả dụng không?
+**Scenario 1:** The database loses connectivity, the repository returns an empty MFA list, and the recovery service allows email-only verification. Can this be considered a degraded mode to improve availability?
 
-Không thể tự chấp nhận cách diễn giải đó. Lỗi đọc chưa chứng minh account không có MFA. Nếu policy yêu cầu điều kiện liên quan tới MFA, nhánh lỗi đã làm mất điều kiện xác minh. Test cần chứng minh dữ liệu lỗi không bị biến thành dữ liệu nghiệp vụ thuận tiện cho việc cấp quyền.
+That interpretation cannot be accepted. A read error does not prove the account lacks MFA. If policy requires MFA-related checks, the error branch dropped verification conditions. Tests must prove error data is not turned into convenient business data for granting authority.
 
-**Tình huống 2:** Driver báo lỗi khi chờ commit, người dùng gửi lại và nhận “token đã dùng”. Có thể kết luận database xử lý sai không?
+**Scenario 2:** The driver reports an error while waiting for commit, the user retries, and receives "token already used." Can we conclude the database behaved wrongly?
 
-Chưa đủ. Transaction đầu có thể đã commit và token đã được tiêu thụ đúng. Cần đối soát operation, credential version và quyền truy xuất kết quả. Vấn đề có thể nằm ở cách ứng dụng thể hiện kết quả chưa rõ hoặc hỗ trợ retry, không phải ở tính nguyên tử của database.
+Not enough evidence. The first transaction may have committed and consumed the token properly. You must reconcile operations, credential versions, and result-retrieval permissions. The bug may lie in how the application surfaces uncertain outcomes or supports retries, not in database atomicity.
 
-**Tình huống 3:** Khi chặn connection mới, mọi request vẫn thành công. Điều đó chứng minh ứng dụng chịu được mất database không?
+**Scenario 3:** When blocking new connections, all requests still succeed. Does that prove the application survives losing the database?
 
-Không. Pool có thể đang dùng connection đã mở, hoặc traffic chưa đi qua selector được chọn. Cần xác nhận fault tác động đúng dependency và phạm vi kết nối. Kết quả hiện tại chỉ cho biết ứng dụng còn phục vụ được dưới fault thực sự đã tạo.
+No. The pool may be using already-open connections, or traffic may not be traversing the selected selector. Confirm the fault hits the intended dependency and connection scope. The current result only shows the application can still serve under the fault actually created.
 
-**Tình huống 4:** Sau khi gỡ outage, endpoint recovery trả 204 nhưng các session cũ vẫn dùng được quá cửa sổ thu hồi bắt buộc. Bài test có đạt không?
+**Scenario 4:** After clearing the outage, the recovery endpoint returns 204, yet old sessions remain usable past the mandatory revocation window. Did the test pass?
 
-Không đạt mục tiêu bảo mật liên quan tới session của contract đó. Hoàn tất password mutation và hoàn tất toàn bộ tác vụ bảo mật là hai điều cần đo riêng khi chúng nằm ở các kho hoặc worker khác nhau.
+It failed the session-related security objective of that contract. Completing password mutation and completing all security tasks are two separate things to measure when they live in different stores or workers.
 
-**Tình huống 5:** Trong lúc outage, snapshot không đọc được nên báo cáo ghi credential mutation bằng 0. Cách ghi này có hợp lệ không?
+**Scenario 5:** During the outage, snapshots could not be read, so the report records credential mutations as 0. Is this reporting valid?
 
-Không. Không quan sát được khác với không xảy ra. Cần đọc lại trạng thái đã commit sau phục hồi và giải quyết các operation còn đang chạy; nếu vẫn không xác định được thì ghi kết quả chưa đủ bằng chứng.
+No. Unobserved is not the same as did not occur. Re-read committed state after recovery and resolve any in-flight operations; if still undeterminable, record inconclusive evidence.
 
-Một database outage test có giá trị khi xác định được lỗi xảy ra ở đâu, quyền đã được chấp nhận chưa và trạng thái cuối của tài khoản là gì. Những câu trả lời đó cho phép kiểm tra cả việc kết thúc request có giới hạn lẫn việc giữ đúng điều kiện xác minh trong suốt thời gian gián đoạn và phục hồi.
+A database outage test is valuable when it pinpoints where the failure occurred, whether authority was accepted, and what the final state of the account is. Those answers enable verifying both bounded request termination and preservation of verification conditions throughout disruption and recovery.

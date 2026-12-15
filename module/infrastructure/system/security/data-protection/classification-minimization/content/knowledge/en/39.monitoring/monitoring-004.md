@@ -1,90 +1,90 @@
-# Excess collection: Giám sát và phát hiện thu thập dữ liệu vượt nhu cầu
+# Excess collection: Monitoring and Detecting Data Collection Beyond Need
 
-> **Chương:** Monitoring  
-> **Chủ đề:** Excess collection  
-> **Phạm vi mô-đun:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Thiết kế chính sách phân loại và tối thiểu hóa dữ liệu từ kiểm kê, gắn nhãn nhạy cảm đến xác định mục đích sử dụng và phạm vi chia sẻ. Người học áp dụng masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, bản sao, dữ liệu kiểm thử trong toàn bộ vòng đời.
+> **Chapter:** Monitoring  
+> **Topic:** Excess collection  
+> **Module Scope:** SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION — Designing data classification and minimization policies from inventorying and sensitivity labeling to defining usage purposes and sharing scope. Learners apply masking, collection limitation, retention, deletion, and protection of logs, copies, and test data throughout the entire lifecycle.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **excess collection** và phân biệt với over-sharing, over-retention, over-processing, data breach và lượng request tăng hợp lệ.
-2. Xác định **điểm thu thập** ở form, SDK, API, ingestion, event, ETL, logging, AI/OCR, SaaS và hệ thống kiểm thử; đối chiếu từng điểm với mục đích và data contract đã được duyệt.
-3. Thiết kế baseline **purpose × actor/recipient × field category × record scope × precision × frequency × duration**, không chỉ dùng ngưỡng kích thước payload.
-4. Nhận diện dữ liệu thừa ở **request body, query string, URL, header, cookies, trace baggage, attachment, free text, DB row, Kafka key/header, log và backup**.
-5. Tạo quan sát **privacy-preserving**: field-presence flags, schema fingerprints, categorical counters, size bands, violation codes và refs; hạn chế lưu raw payload/PII trong chính hệ thống giám sát.
-6. Thiết kế cảnh báo, xử lý false positives/false negatives, confidence/coverage, suppression, baseline version và escalation theo mức rủi ro.
-7. Phối hợp **prevention (schema allowlist/validation/least privilege)** với **detection (metrics, DLP, audits, reconciliation)** để giảm phụ thuộc scanner đơn lẻ.
-8. Thực hành **JSON Schema, SQL inventory/probes, Java/Spring Boot boundary guard, YAML policy-as-code, dashboard spec và bộ kiểm thử** dùng dữ liệu hoàn toàn hư cấu.
-9. Xử lý khi phát hiện excess collection bằng **containment, đánh giá đã thu thập/lưu/chia sẻ bao nhiêu, per-target disposal, correction, retention/hold, replay/restore**.
-10. Đánh giá các đường có độ trễ/khó nhìn như **mobile offline SDK queue, analytics SaaS, message retry/DLQ, OCR text layer, APM logs và AI prompt/embedding**.
-11. Xây dựng kế hoạch rollout đo lường có owner/evidence, không coi số cảnh báo thấp hoặc sự kiện ingest thành công là bảo đảm dữ liệu đã tối thiểu.
-12. Liên kết monitoring với vòng đời **classification → purpose → minimization → authorization → retention → deletion → verification** của toàn mô-đun.
+1. Explain **excess collection** and distinguish it from over-sharing, over-retention, over-processing, a data breach, and legitimate request volume growth.
+2. Identify **collection points** across forms, SDKs, APIs, ingestion, events, ETL, logging, AI/OCR, SaaS, and test systems; verify each point against the approved purpose and data contract.
+3. Design a multi-dimensional baseline of **purpose × actor/recipient × field category × record scope × precision × frequency × duration**, rather than relying solely on payload size thresholds.
+4. Detect excess data in **request bodies, query strings, URLs, headers, cookies, trace baggage, attachments, free text, DB rows, Kafka keys/headers, logs, and backups**.
+5. Create **privacy-preserving** observations: field-presence flags, schema fingerprints, categorical counters, size bands, violation codes, and refs; limit storing raw payloads/PII inside the monitoring system itself.
+6. Design alerting, false positive/false negative handling, confidence/coverage tracking, suppression, baseline versioning, and risk-based escalation.
+7. Combine **prevention (schema allowlist/validation/least privilege)** with **detection (metrics, DLP, audits, reconciliation)** to reduce reliance on any single scanner.
+8. Practice **JSON Schema, SQL inventory/probes, Java/Spring Boot boundary guards, YAML policy-as-code, dashboard specs, and test suites** using completely synthetic data.
+9. Respond when excess collection is detected using **containment, assessing how much was collected/stored/shared, per-target disposal, correction, retention/hold, and replay/restore**.
+10. Evaluate delayed or low-visibility paths such as **mobile offline SDK queues, analytics SaaS, message retry/DLQ, OCR text layers, APM logs, and AI prompts/embeddings**.
+11. Build a measurement rollout plan with owners and evidence, without treating low alert counts or successful event ingestion as guarantees that data is minimized.
+12. Connect monitoring to the module-wide **classification → purpose → minimization → authorization → retention → deletion → verification** lifecycle.
 
-## 1. Excess collection là gì?
+## 1. What Is Excess Collection?
 
-**Excess collection** xảy ra khi một hệ thống **thu nhận, quan sát, ghi lại hoặc sao chép dữ liệu vượt mức cần thiết và đã được cho phép** cho một mục đích cụ thể. Sự vượt mức có thể là **trường dữ liệu**, **số đối tượng**, **độ chính xác**, **tần suất đo**, **khoảng thời gian lịch sử**, **loại dữ liệu**, **kênh thu nhận** hoặc **người nhận/đích lưu trữ**.
+**Excess collection** occurs when a system **captures, observes, records, or copies more data than is necessary and approved** for a specific purpose. The excess can involve **data fields**, **number of subjects**, **precision**, **measurement frequency**, **historical time range**, **data category**, **acquisition channel**, or **recipients/storage targets**.
 
-Ví dụ, trang tra cứu trạng thái đơn hàng chỉ cần mã đơn, trạng thái và thời điểm cập nhật. Nếu SDK analytics tự ghi **số điện thoại, địa chỉ đầy đủ, nội dung ô ghi chú và session token** mỗi khi người dùng mở trang, đây là dấu hiệu thu thập vượt mục đích, dù chức năng tra cứu vẫn hoạt động bình thường.
+For example, an order status lookup page only needs the order ID, status, and update timestamp. If an analytics SDK automatically records **phone number, full address, notes field content, and session token** every time a user opens the page, this indicates collection beyond purpose, even though the lookup feature functions normally.
 
 ~~~text
-Purpose được phê duyệt: Tra cứu trạng thái giao vận
-Cần: authenticated actor + opaque order reference + current status
-Không cần: full address, recipient phone, delivery notes, image evidence
+Approved purpose: Delivery status lookup
+Needed: authenticated actor + opaque order reference + current status
+Not needed: full address, recipient phone, delivery notes, image evidence
 
-Quan sát runtime:
-  GET /orders/status -> status response tối thiểu
+Runtime observation:
+  GET /orders/status -> minimal status response
   analytics.track("screen_view", { formState: entireOrderForm })
   APM.capture(request.body)
   browser SDK saves location coordinates at high frequency
 
-Kết luận:
-  API response có thể đúng
-  nhưng analytics/APM/mobile SDK đã tạo extra collection paths
+Conclusion:
+  The API response may be minimal
+  but analytics/APM/mobile SDKs created extra collection paths
 ~~~
 
-### 1.1. Excess collection không cần có ý đồ xấu
+### 1.1. Excess Collection Does Not Require Malicious Intent
 
-Nguồn gốc thường là **SDK mặc định ghi nhiều, DTO dùng chung, lỗi serializer, debug logging, tính năng thử nghiệm, overfetch, database export, sự thay đổi schema không qua review**. Không nên đánh đồng mọi trường hợp với tấn công hoặc cố ý đánh cắp dữ liệu; cần kiểm tra chứng cứ, phạm vi và nguyên nhân.
+Common causes include **default broad SDK capture, shared DTOs, serializer misconfigurations, debug logging, experimental features, overfetching, database exports, and unreviewed schema changes**. Not every case should be equated with an attack or intentional data theft; evidence, scope, and root cause must be examined.
 
-### 1.2. Không phải mọi dữ liệu lớn đều thừa
+### 1.2. Not All Large Data Is Excessive
 
-Một service khôi phục cơ sở dữ liệu có thể cần nhiều dữ liệu hơn API status, hoặc OCR phải tạm xử lý tài liệu gốc theo nhiệm vụ được duyệt. Quyết định phải dựa vào **purpose và task thực**, không chỉ byte count hay số trường. Một event 100 byte chứa token xác thực có thể nguy hiểm hơn 1 MB dữ liệu thống kê tổng hợp.
+A database recovery service may legitimately need more data than a status API, or OCR may have to temporarily process source documents for an approved task. Decisions must be based on **actual purpose and task**, not just byte count or field count. A 100-byte event containing an authentication token can be more dangerous than 1 MB of aggregated statistical data.
 
-### 1.3. Giám sát không tự chặn thu thập
+### 1.3. Monitoring Does Not Automatically Block Collection
 
-Một dashboard phát hiện request quá rộng là **detection**; nếu API vẫn tiếp nhận payload và APM ghi raw value, dữ liệu thừa đã đi vào hệ thống. Cần thêm **producer-side allowlist, input rejection/projection, network/identity control và retention** để phòng ngừa và khắc phục.
+A dashboard detecting overly broad requests is **detection**; if the API still accepts the payload and APM records raw values, excess data has already entered the system. **Producer-side allowlists, input rejection/projection, network/identity controls, and retention** are needed for prevention and remediation.
 
-## 2. Phân biệt excess collection với những vấn đề gần nghĩa
+## 2. Distinguishing Excess Collection from Related Issues
 
-| Hiện tượng | Câu hỏi cốt lõi | Ví dụ |
+| Phenomenon | Core Question | Example |
 | --- | --- | --- |
-| **Excess collection** | Có thu nhận quá trường/dòng/tần suất/phạm vi cần thiết không? | Checkout form lấy ngày sinh dù không dùng |
-| Over-sharing | Có gửi cho người nhận không cần dữ liệu không? | Status webhook chứa địa chỉ |
-| Over-retention | Có giữ dữ liệu lâu hơn purpose/retention policy không? | Raw request logs tồn tại ngoài thời hạn |
-| Over-processing | Có dùng dữ liệu cho purpose không được duyệt không? | Contact data dùng để train model |
-| Over-permission | Principal có quyền truy cập rộng hơn nhu cầu không? | BI service SELECT toàn Customer table |
-| Inference/reidentification | Derived result có lộ thuộc tính người không? | Exact zone/time bands kết hợp để nhận diện |
-| Exfiltration | Dữ liệu bị chuyển ra ngoài trái phép không? | Credential bị lợi dụng để export |
-| Data quality issue | Dữ liệu đúng/sai, duplicate hoặc stale? | Sai tenantRef làm liên kết nhầm |
-| Data breach/incident | Có mất tính bảo mật/toàn vẹn/sẵn sàng theo ngữ cảnh? | Quyền sai cho phép truy cập dữ liệu nhạy cảm |
-| Legitimate capacity increase | Tải tăng nhưng vẫn đúng phạm vi đã duyệt? | 10 lần số đơn trong dịp khuyến mãi |
+| **Excess collection** | Are more fields/rows/frequency/scope being captured than necessary? | Checkout form collects date of birth even though unused |
+| Over-sharing | Is data sent to a recipient that does not need it? | Status webhook includes delivery address |
+| Over-retention | Is data kept longer than allowed by purpose/retention policy? | Raw request logs persist past expiration |
+| Over-processing | Is data used for an unapproved purpose? | Contact data used to train a model |
+| Over-permission | Does a principal have broader access than needed? | BI service runs SELECT across the entire Customer table |
+| Inference/reidentification | Can a derived result expose personal attributes? | Exact zone/time bands combined to identify a user |
+| Exfiltration | Is data transferred externally without authorization? | Compromised credential used to export records |
+| Data quality issue | Is data inaccurate, duplicated, or stale? | Wrong tenantRef causes incorrect linking |
+| Data breach/incident | Is confidentiality, integrity, or availability lost in context? | Misconfigured permissions expose sensitive data |
+| Legitimate capacity increase | Does load grow while staying within approved scope? | 10x order volume during a promotion |
 
-Một sự kiện có thể thuộc **nhiều nhóm**. Ví dụ collector ghi full browser form vào log vừa là excess collection, vừa tạo over-retention nếu giữ lâu, và có thể là over-sharing nếu xuất log tới nhà cung cấp APM. Nhưng cần ghi **nguyên nhân, các target thực sự đã nhận và mức độ kiểm chứng** riêng.
+A single event can belong to **multiple categories**. For instance, a collector writing full browser forms into logs is both excess collection and over-retention if kept long-term, and may also be over-sharing if logs are exported to an APM vendor. However, **root cause, the actual targets that received data, and verification status** must be recorded separately.
 
-### 2.1. Quan sát dữ liệu ở bước nào?
+### 2.1. At Which Steps Should Data Be Observed?
 
-- **Collection boundary:** Khi data được đọc từ thiết bị/người dùng/đối tác/bảng nguồn.
-- **Ingestion boundary:** Khi API/broker/ETL chấp nhận payload.
-- **Processing boundary:** Khi service parse, enrich, ghi tạm hoặc index.
-- **Storage boundary:** Khi DB/object/log/topic giữ dữ liệu.
-- **Egress boundary:** Khi chia sẻ sang consumer/vendor khác.
+- **Collection boundary:** When data is read from a device/user/partner/source table.
+- **Ingestion boundary:** When an API/broker/ETL accepts the payload.
+- **Processing boundary:** When a service parses, enriches, buffers temporarily, or indexes data.
+- **Storage boundary:** When a DB/object/log/topic retains data.
+- **Egress boundary:** When data is shared with another consumer/vendor.
 
-Thu hẹp ở egress không làm mất việc dữ liệu đã bị thu thập và lưu raw ở ingestion. Theo dõi theo **điểm phát sinh và đường đi**.
+Narrowing data at egress does not undo the fact that data was already collected and stored raw at ingestion. Track across both **origin points and downstream paths**.
 
-## 3. Bối cảnh của data classification và minimization
+## 3. Context Within Data Classification and Minimization
 
-Trong mô-đun SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION, giám sát excess collection là lớp phát hiện khi **chính sách thu thập/tối thiểu hóa** không còn khớp với hành vi runtime.
+In the SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION module, excess collection monitoring acts as the detection layer when **collection and minimization policies** diverge from runtime behavior.
 
 ~~~mermaid
 flowchart TD
@@ -101,127 +101,127 @@ flowchart TD
     K --> B
 ~~~
 
-### 3.1. Vai trò của monitoring
+### 3.1. Role of Monitoring
 
-Monitoring phải trả lời:
+Monitoring must answer:
 
-1. **Đang thu thập gì** ở từng điểm nguồn, SDK, API, producer và log?
-2. **Được phép thu gì** theo mục đích và phân loại?
-3. **Ai đang thu** (workload, third-party SDK, service, feature)?
-4. **Dữ liệu đi đâu** (DB, queue, cache, vendor, backup)?
-5. **Hành vi có thay đổi** so với deployment/policy version trước không?
-6. **Sai phạm đã phát sinh bao nhiêu lần** và ảnh hưởng tới các tài sản nào?
-7. **Đã chặn ở đâu**, dữ liệu raw đã chạm nơi nào, có lưu/copy tiếp không?
-8. **Bằng chứng** nào chứng minh đã khắc phục cho từng target?
+1. **What is being collected** at each source point, SDK, API, producer, and log?
+2. **What is permitted to be collected** according to purpose and classification?
+3. **Who is collecting it** (workload, third-party SDK, service, feature)?
+4. **Where does the data go** (DB, queue, cache, vendor, backup)?
+5. **Has behavior changed** compared to the previous deployment or policy version?
+6. **How many times have violations occurred** and which assets are affected?
+7. **Where was it blocked**, where did raw data touch, and was it stored or copied further?
+8. **What evidence** proves remediation for each target?
 
-### 3.2. Phân loại là input, không là toàn bộ policy
+### 3.2. Classification Is an Input, Not the Entire Policy
 
-Một field có nhãn Internal vẫn có thể thừa cho purpose status lookup. Một field label Restricted càng cần review, nhưng người có clearance cao **không tự được thu vô hạn dữ liệu Restricted**. Policy dựa **field need, actor, tenant, purpose, retention và recipient**.
+A field labeled Internal can still be excessive for a status lookup purpose. A field labeled Restricted warrants even stricter review, yet a user with high clearance is **not automatically permitted to collect unlimited Restricted data**. Policy depends on **field need, actor, tenant, purpose, retention, and recipient**.
 
-### 3.3. Mặc định xử lý field không rõ
+### 3.3. Default Handling for Unknown Fields
 
-Một field **customAttributes, metadata, freeText, debugContext hoặc optionalPayload** thiếu category không tự có nhãn Public. Chọn **restrict, quarantine hoặc require review** cho đường có nguy cơ; cần xác minh business impact khi block.
+A field such as **customAttributes, metadata, freeText, debugContext, or optionalPayload** lacking a category does not automatically become Public. Choose **restrict, quarantine, or require review** for risky paths; verify business impact before blocking.
 
-## 4. Threat model và nguyên nhân thu thập quá mức
+## 4. Threat Model and Causes of Excess Collection
 
-| Nguồn/actor | Rủi ro | Dấu hiệu quan sát | Kiểm soát |
+| Source/Actor | Risk | Observable Signal | Control |
 | --- | --- | --- | --- |
-| Frontend form | Field không cần được thu | New form field/request key | Form schema và product purpose review |
-| Analytics SDK | Autocapture form DOM/PII | Unknown event properties, high cardinality | Autocapture opt-out/allowlist |
-| Mobile SDK | GPS/device IDs tần suất cao | Sampling frequency/precision drift | Purpose-bound sensors/permissions |
-| Backend endpoint | Deserialize full entity | Unexpected JSON fields | Strict input DTO/schema |
-| ORM/SQL | SELECT * hoặc JOIN quá rộng | Read-column/row volume changes | Explicit projection/DB privileges |
+| Frontend form | Unneeded fields are collected | New form field/request key | Form schema and product purpose review |
+| Analytics SDK | Autocapture of form DOM/PII | Unknown event properties, high cardinality | Autocapture opt-out/allowlist |
+| Mobile SDK | High-frequency GPS/device IDs | Sampling frequency/precision drift | Purpose-bound sensors/permissions |
+| Backend endpoint | Deserializing full entity | Unexpected JSON fields | Strict input DTO/schema |
+| ORM/SQL | SELECT * or overly broad JOINs | Read-column/row volume changes | Explicit projection/DB privileges |
 | CDC/ETL | Full before/after row | Raw fields in downstream topic | Field projection/restricted pipeline |
 | Logging/APM | Request/response body capture | Forbidden field marker in telemetry | Sanitization and SDK config |
-| Error handler | Dump raw data khi exception | Sensitive text in stack/error event | Metadata-only errors |
-| Document OCR | Extract toàn PDF khi chỉ cần flag | Unexpected text/embedded assets | Scoped page/field extraction |
+| Error handler | Dumping raw data on exception | Sensitive text in stack/error event | Metadata-only errors |
+| Document OCR | Extracting full PDF when only a flag is needed | Unexpected text/embedded assets | Scoped page/field extraction |
 | AI/RAG | Full prompt/user profile | Prompt/trace feature drift | Minimal context and provider controls |
-| SaaS CRM | Auto-sync all contacts | New fields/rows in export | Connector scopes/field mapping |
-| Test/QA | Copy production snapshot | Raw source refs in nonprod | Synthetic fixtures/source guards |
-| Broker retry/DLQ | Copy full payload nhiều lần | DLQ bytes/fields unexpected | Minimal event/retry schema |
-| Backup/restore | Old snapshot được phục hồi | Stale field/permission replay | Current ledger reconciliation |
-| Malicious actor | Cố lấy nhiều dữ liệu qua broad query | Bulk reads, high-impact scope | Authorization, quota, audit |
-| Developer change | Schema/feature flag mới | Baseline mismatch | CI schema/purpose gate |
+| SaaS CRM | Auto-syncing all contacts | New fields/rows in export | Connector scopes/field mapping |
+| Test/QA | Copying production snapshot | Raw source refs in nonprod | Synthetic fixtures/source guards |
+| Broker retry/DLQ | Copying full payload repeatedly | Unexpected DLQ bytes/fields | Minimal event/retry schema |
+| Backup/restore | Old snapshot restored | Stale field/permission replay | Current ledger reconciliation |
+| Malicious actor | Attempting bulk data retrieval via broad queries | Bulk reads, high-impact scope | Authorization, quota, audit |
+| Developer change | New schema/feature flag | Baseline mismatch | CI schema/purpose gate |
 
-### 4.1. Phân biệt mối đe dọa với chứng cứ
+### 4.1. Distinguishing Threats from Evidence
 
-Một biểu đồ thấy **payload size tăng** chỉ là tín hiệu; chưa đủ khẳng định PII bị thu thập. Cần đối chiếu schema/field fingerprints, source version, consumer scope và kiểm chứng trong môi trường có quyền. Ngược lại, **không tăng byte** không chứng minh không có PII mới (một token nhỏ có thể thay field cũ).
+A chart showing **increased payload size** is only a signal; it is not enough to confirm PII was collected. It must be correlated with schema/field fingerprints, source versions, consumer scopes, and verified in an authorized environment. Conversely, **no increase in bytes** does not prove no new PII was added (a small token could replace an old field).
 
-### 4.2. Nguồn thu thập có thể không do ứng dụng trực tiếp viết
+### 4.2. Collection Sources Not Directly Written by the Application
 
-Browser extension, SDK, gateway, service mesh, middleware, third-party analytics, CDN, APM hoặc connector có thể tạo bản sao mà **main application code không thấy**. Inventory phải bao phủ những processors thực sự nhận bytes, không chỉ controllers.
+Browser extensions, SDKs, gateways, service meshes, middleware, third-party analytics, CDNs, APMs, or connectors can create copies that **main application code does not see**. The inventory must cover the processors that actually receive bytes, not just application controllers.
 
-## 5. Bắt đầu từ data inventory và approved collection contract
+## 5. Starting from Data Inventory and Approved Collection Contracts
 
-Mỗi collection point nên có **owner, purpose, allowed fields, row scope, frequency, precision, retention và destination**. Không thể phát hiện “excess” nếu không có **baseline được phê duyệt**.
+Each collection point should have an **owner, purpose, allowed fields, row scope, frequency, precision, retention, and destination**. "Excess" cannot be detected without an **approved baseline**.
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 | --- | --- |
-| collectionPointRef | Form/endpoint/SDK/topic/ETL job cụ thể |
-| sourceAssetRef | Nguồn dữ liệu và data owner |
-| recipient/processorRef | Workload/đích xử lý |
-| purposeRef | Mục đích đã phê duyệt |
-| allowedFieldSetRef | Danh sách fields và nested paths |
+| collectionPointRef | Specific form/endpoint/SDK/topic/ETL job |
+| sourceAssetRef | Data source and data owner |
+| recipient/processorRef | Processing workload/destination |
+| purposeRef | Approved purpose |
+| allowedFieldSetRef | List of fields and nested paths |
 | fieldCategoryRefs | Identity/contact/location/financial/free text... |
 | allowedRecordScope | Tenants, case, assignment, time window |
 | precisionPolicy | Exact, coarsened, band, enum, boolean |
 | collectionFrequency | On-change, per visit, interval, bounded batch |
-| volumeBudgetRef | Row/byte/request quota phù hợp nghiệp vụ |
-| retentionPolicyRef | Vòng đời ở source/target |
-| onwardTransferRef | Bên nhận tiếp/subprocessors |
+| volumeBudgetRef | Row/byte/request quota matching business need |
+| retentionPolicyRef | Lifecycle at source/target |
+| onwardTransferRef | Downstream recipients/subprocessors |
 | lifecycleDecisionRef | Current deletion/correction/hold rules |
-| policyVersion | Version của phép so |
-| evidenceRef | Bằng chứng actual enforcement/verification |
+| policyVersion | Version of the comparison baseline |
+| evidenceRef | Evidence of actual enforcement/verification |
 
-### 5.1. Nêu rõ mục đích và câu hỏi thử nghiệm
+### 5.1. Stating Clear Purpose and Test Questions
 
-Một consumer cần **status thay đổi** không nhất thiết cần toàn bộ **CustomerEntity**. Nếu mục đích là **phát hiện đơn trễ**, có thể cần khu vực, ETA band và status; không tự cần tên/số điện thoại. Mỗi field phải gắn với **business output hoặc điều kiện kiểm thử**.
+A consumer that needs **status changes** does not necessarily need the entire **CustomerEntity**. If the purpose is **detecting delayed orders**, region, ETA band, and status may be needed, without automatically needing name or phone number. Every field must tie to a **business output or test condition**.
 
-### 5.2. Baseline khác hiện trạng lịch sử
+### 5.2. Baseline Differs from Historical Reality
 
-Hệ thống đã thu nhiều data trong 3 năm **không có nghĩa đó là chuẩn được phép**. Baseline phải là **approved contract**; số liệu lịch sử chỉ giúp detect drift và định lượng backlog. Không cập nhật baseline tự động để hợp thức hóa collection thừa.
+The fact that a system has collected a lot of data for 3 years **does not mean that is the permitted standard**. The baseline must be the **approved contract**; historical metrics only help detect drift and quantify backlog. Do not auto-update the baseline to legitimize excess collection.
 
-### 5.3. Bảo vệ chính inventory
+### 5.3. Protecting the Inventory Itself
 
-Field names, source paths, partner/account identifiers và decision refs có thể tiết lộ cấu trúc nhạy cảm. Inventory cần RBAC/retention, không ghi raw sample customer data vào catalog nếu không cần.
+Field names, source paths, partner/account identifiers, and decision refs can reveal sensitive architecture. The inventory needs RBAC/retention and should avoid recording raw sample customer data in the catalog unless required.
 
-## 6. Xây dựng field-purpose matrix để giám sát
+## 6. Building a Field-Purpose Matrix for Monitoring
 
-Ví dụ use case **tra cứu trạng thái giao hàng**:
+Example use case: **delivery status lookup**:
 
-| Field | Cần cho status API? | Cần cho audit? | Cần cho BI? | Quy tắc quan sát |
+| Field | Needed for status API? | Needed for audit? | Needed for BI? | Observation Rule |
 | --- | --- | --- | --- | --- |
-| orderRef | Opaque ref theo actor | ResourceRef nếu đã duyệt | Thường không nếu aggregate | Không dùng raw ref làm metrics label |
-| status | Có | Event type/outcome | Có | Enum allowlist |
-| statusUpdatedAt | Có thể | Event time | Time bucket | Hạn độ chính xác |
-| tenantRef | Nội bộ cho authorization | Scope metadata | Aggregate theo policy | Không tin client-supplied tenant |
-| recipientName | Không | Không | Không | Reject/omit tại status collector |
-| recipientPhone | Không | Không | Không | High-risk unexpected field |
-| recipientEmail | Không | Không | Không | Không auto-capture form |
-| deliveryAddress | Không | Không | Không | Không thu trong status SDK |
-| deliveryNote | Không | Không | Không | Free-text/unclassified review |
-| GPS exact | Không | Không | Coarse region nếu có purpose | Detect frequency/precision drift |
-| paymentToken | Không | Không | Không | Critical forbidden credential |
-| proofDocumentBytes | Không | Không | Không | Block blob/attachment |
-| proofAvailable | Có thể cần | Có thể | Có thể | Chỉ khi task thật sự cần |
-| HTTP Authorization | Cần cho authentication path, không phải analytics payload | Không copy token | Không | Reject emission vào telemetry |
-| traceId | Technical correlation | Có thể | Có thể metadata tổng hợp | Không dùng làm auth/source identity |
+| orderRef | Opaque ref scoped to actor | ResourceRef if approved | Usually no if aggregated | Do not use raw ref as metrics label |
+| status | Yes | Event type/outcome | Yes | Enum allowlist |
+| statusUpdatedAt | Optional | Event time | Time bucket | Limit precision |
+| tenantRef | Internal for authorization | Scope metadata | Aggregated per policy | Do not trust client-supplied tenant |
+| recipientName | No | No | No | Reject/omit at status collector |
+| recipientPhone | No | No | No | High-risk unexpected field |
+| recipientEmail | No | No | No | Do not auto-capture from form |
+| deliveryAddress | No | No | No | Do not collect in status SDK |
+| deliveryNote | No | No | No | Free-text/unclassified review |
+| exact GPS | No | No | Coarse region if purposed | Detect frequency/precision drift |
+| paymentToken | No | No | No | Critical forbidden credential |
+| proofDocumentBytes | No | No | No | Block blob/attachment |
+| proofAvailable | Optional | Optional | Optional | Only when the task truly needs it |
+| HTTP Authorization | Needed for authentication path, not analytics payload | Do not copy token | No | Reject emission into telemetry |
+| traceId | Technical correlation | Optional | Optional aggregated metadata | Do not use as auth/source identity |
 
-### 6.1. Một field có thể hợp lệ ở một điểm và thừa ở điểm khác
+### 6.1. A Field Can Be Valid at One Point and Excessive at Another
 
-RecipientPhone có thể cần cho **courier đang giao hàng được phân công**, nhưng không cần trong status analytics SDK hoặc search index. Đừng dùng một **global allowedFields** cho mọi mục đích.
+RecipientPhone may be needed for an **assigned courier performing delivery**, but is unnecessary in a status analytics SDK or search index. Do not use a **global allowedFields** across all purposes.
 
-### 6.2. Row scope có vai trò ngang field scope
+### 6.2. Row Scope Matters as Much as Field Scope
 
-Một API chỉ lưu ba fields nhưng tải **toàn bộ đơn mọi tenant** để lọc tại client vẫn là over-collection tại client. Đo **record count, tenant boundary, server-side filter effective state và bulk exports**, không chỉ số columns.
+An API returning only three fields that loads **all orders across all tenants** to filter on the client is still over-collection at the client. Measure **record count, tenant boundaries, effective server-side filtering, and bulk exports**, not just column counts.
 
-### 6.3. Điều kiện bắt buộc theo lifecycle
+### 6.3. Lifecycle-Bound Conditions
 
-Một trường được thu đúng lúc giao hàng có thể không còn hợp lệ **sau khi assignment kết thúc**. Contract nên thể hiện **timebound purpose và deletion/correction state**, không chỉ schema tĩnh.
+A field legitimately collected during active delivery may cease to be valid **after the assignment ends**. Contracts should reflect **timebound purposes and deletion/correction states**, rather than just static schemas.
 
-## 7. Baseline nhiều chiều: Không dùng một con số tổng
+## 7. Multi-Dimensional Baseline: Do Not Use One Total Number
 
-Một baseline hữu ích có thể đặt:
+A useful baseline can specify:
 
 ~~~text
 contractRef: ORDER-STATUS-OBSERVABILITY-V2
@@ -236,33 +236,33 @@ destination: approved analytics project
 reviewTrigger: SDK upgrade, new field, new provider, purpose change
 ~~~
 
-### 7.1. Các chiều drift độc lập
+### 7.1. Independent Drift Dimensions
 
-| Loại drift | Ví dụ | Tín hiệu |
+| Drift Type | Example | Signal |
 | --- | --- | --- |
-| Field drift | Thêm recipientPhone | Schema/path diff |
-| Type drift | locationZone thành exact GPS | Classification/precision change |
-| Row drift | Query status đọc 10.000 records | Query count/tenant probes |
-| Frequency drift | SDK location 1 Hz thay vì on-demand | Events per device/session bucket |
-| Purpose drift | Status data dùng quảng cáo | Consumer/data-use registry |
-| Recipient drift | SDK thêm cloud subprocessor | Destination/app ID/egress changes |
-| Time drift | Collector gửi lịch sử 24 tháng | Oldest record age window |
-| Retention drift | Logs không expire | Store TTL/age inventory |
-| Cardinality drift | Metric label thành unique customer ID | Distinct key count, label allowlist |
-| Content drift | Free-text field bắt đầu có PII | Risk-scoped DLP/sample review |
-| Transport drift | Authorization header vào traces | Header allowlist scan |
-| Copy drift | Mới có S3 export/BI index | Lineage/runtime sink discovery |
-| Permission drift | BI principal đọc base table | IAM/DB grant probes |
+| Field drift | recipientPhone added | Schema/path diff |
+| Type drift | locationZone becomes exact GPS | Classification/precision change |
+| Row drift | Status query reads 10,000 records | Query count/tenant probes |
+| Frequency drift | SDK polls location at 1 Hz instead of on-demand | Events per device/session bucket |
+| Purpose drift | Status data used for advertising | Consumer/data-use registry |
+| Recipient drift | SDK adds a cloud subprocessor | Destination/app ID/egress changes |
+| Time drift | Collector sends 24 months of history | Oldest record age window |
+| Retention drift | Logs never expire | Store TTL/age inventory |
+| Cardinality drift | Metric label becomes unique customer ID | Distinct key count, label allowlist |
+| Content drift | Free-text field starts containing PII | Risk-scoped DLP/sample review |
+| Transport drift | Authorization header enters traces | Header allowlist scan |
+| Copy drift | New S3 export/BI index appears | Lineage/runtime sink discovery |
+| Permission drift | BI principal reads base table | IAM/DB grant probes |
 
-### 7.2. Baseline phải có version và approval
+### 7.2. Baselines Must Be Versioned and Approved
 
-Khi rollout có feature mới, so **policyVersion, SDK/app release, schemaId, consumer/endpoint**. Một thay đổi hợp lệ có thể tăng vài fields; yêu cầu **data owner/purpose approval** trước khi đổi baseline, không tự “learn” lại từ data production và bỏ qua cảnh báo.
+When rolling out a new feature, compare **policyVersion, SDK/app release, schemaId, and consumer/endpoint**. A valid change may add a few fields; require **data owner/purpose approval** before updating the baseline rather than automatically "re-learning" from production data and ignoring alerts.
 
-### 7.3. Tránh giám sát sai bằng cách đo tất cả raw
+### 7.3. Avoid Flawed Monitoring That Measures Everything Raw
 
-Để biết một collector có thu phone hay không, không nên copy **raw phone** sang metrics. Có thể đo **field path presence, exact schema fingerprint, label category violation**, và chỉ inspect raw trong restricted incident workflow khi cần. Một privacy scanner tự tạo data lake từ request bodies có thể làm tăng excess collection.
+To check whether a collector captures phone numbers, do not copy **raw phone values** into metrics. Measure **field path presence, exact schema fingerprints, and category violation labels**, and inspect raw payloads only inside a restricted incident workflow when needed. A privacy scanner that builds its own data lake of request bodies increases excess collection.
 
-## 8. Collection boundary và các đường khó nhận biết
+## 8. Collection Boundaries and Hard-to-See Paths
 
 ~~~mermaid
 flowchart LR
@@ -288,36 +288,36 @@ flowchart LR
     N --> K
 ~~~
 
-### 8.1. Phân biệt thu từ user và tự suy diễn
+### 8.1. Distinguishing User-Provided Input from System-Inferred Data
 
-Dữ liệu có thể đến từ **form field**, **SDK tự đo vị trí**, **server tự gắn IP**, **model suy inferred preference**, **OCR trích từ ảnh**, **data enrichment từ vendor**. Data inventory phải ghi **source/derivation**, không chỉ fields cuối cùng.
+Data can originate from a **form field**, **SDK sensor measurements**, **server-side IP enrichment**, **model-inferred preferences**, **OCR extracted from images**, or **vendor data enrichment**. Data inventories must record **source/derivation**, not just the final fields.
 
-### 8.2. Tracking script có thể chạy ngoài kỳ vọng
+### 8.2. Tracking Scripts Can Behave Unexpectedly
 
-Một tag manager script hoặc analytics plugin có thể thay đổi thu thập mà backend deployment không đổi. Giám sát nên theo **runtime SDK/plugin version, event schema và destination**, với governance để hạn script/vendor mới.
+A tag manager script or analytics plugin can alter collection behavior without any backend deployment change. Monitoring should track **runtime SDK/plugin versions, event schemas, and destinations**, backed by governance that restricts new scripts/vendors.
 
-### 8.3. Agentic tools và AI traces là collection points
+### 8.3. Agentic Tools and AI Traces Are Collection Points
 
-AI agent có thể gọi search/database tool, pull full document, gửi nhiều chunks vào prompt và ghi output trong trace. Mục đích “tóm tắt trạng thái” không cần toàn hồ sơ. Theo dõi **tool access scope, fields retrieved, prompt/context size categories, provider và retention**, không in prompt raw vào dashboard.
+An AI agent can invoke search/database tools, pull full documents, send large chunks into prompts, and persist outputs in traces. A "summarize status" purpose does not need an entire customer record. Track **tool access scope, fields retrieved, prompt/context size categories, providers, and retention**, without printing raw prompts to dashboards.
 
-## 9. Thu thập qua UI, frontend và mobile SDK
+## 9. Collection via UI, Frontend, and Mobile SDKs
 
-Một frontend có thể thu nhiều data trước khi bấm Submit nếu SDK tự chụp DOM, đọc form state hoặc lưu session replay.
+A frontend can collect extensive data before the user even clicks Submit if an SDK captures the DOM, reads form state, or stores session replays.
 
-### 9.1. Nguồn rủi ro
+### 9.1. Risk Sources
 
-- Autocapture toàn bộ input/textarea, cả fields ẩn.
-- Session replay ghi password hoặc free-text nếu masking lỗi.
-- Trình thu thập click events kèm **full query string** chứa orderRef.
-- GPS/device permission bật liên tục thay vì on-demand.
-- Crash reporter đính kèm request body, clipboard hoặc screenshot.
-- SDK add-on thu advertising ID không liên quan purpose.
-- Browser local storage giữ raw form values quá lâu.
-- Tag manager thêm third-party pixel ngoài inventory.
-- Offline queue giữ events trước khi policy version đổi.
-- Debug mode bật qua remote configuration trong production.
+- Autocapture of all inputs/textareas, including hidden fields.
+- Session replay recording passwords or free text when masking fails.
+- Click event collectors attaching **full query strings** containing orderRef.
+- Continuous GPS/device permission polling instead of on-demand capture.
+- Crash reporters attaching request bodies, clipboards, or screenshots.
+- SDK add-ons collecting advertising IDs unrelated to purpose.
+- Browser local storage keeping raw form values too long.
+- Tag managers injecting third-party pixels outside inventory.
+- Offline queues holding events created before a policy version change.
+- Debug mode enabled via remote configuration in production.
 
-### 9.2. Baseline instrumentation theo sự kiện
+### 9.2. Baseline Event Instrumentation
 
 ~~~json
 {
@@ -330,21 +330,21 @@ Một frontend có thể thu nhiều data trước khi bấm Submit nếu SDK t�
 }
 ~~~
 
-**Không** đưa recipientName, email, phone, deliveryAddress, raw orderRef hoặc access token vào event nếu mục đích chỉ đo điều hướng/trễ. Trong runtime, metadata kỹ thuật như device/session refs cũng có thể linkable; đánh giá scope và TTL.
+**Do not** include recipientName, email, phone, deliveryAddress, raw orderRef, or access tokens in events if the purpose is only navigation and latency measurement. At runtime, technical metadata such as device/session refs can still be linkable; evaluate their scope and TTL.
 
-### 9.3. Kiểm tra bằng synthetic canary
+### 9.3. Testing with Synthetic Canaries
 
-Trong test sandbox, điền **marker hư cấu** vào form fields và xác minh analytics requests/session replay không chứa marker, kể cả URL, headers, HTML snapshot, buffered offline events và crash reports. Không điền dữ liệu người dùng thật để kiểm tra.
+In a test sandbox, populate form fields with **synthetic markers** and verify that analytics requests and session replays contain no markers—including URLs, headers, HTML snapshots, buffered offline events, and crash reports. Never enter real user data for testing.
 
-### 9.4. Mobile privacy và quyền hệ điều hành
+### 9.4. Mobile Privacy and OS Permissions
 
-Có quyền hệ điều hành **location** không đồng nghĩa mọi collection/location frequency đều cần thiết. Thiết kế purpose-specific triggers, precision và app-state behavior; giám sát **collection counts/precision category** chứ không gửi raw coordinates vào telemetry kiểm tra.
+Holding an OS **location** permission does not mean every collection event or frequency is justified. Design purpose-specific triggers, precision levels, and app-state behaviors; monitor **collection counts and precision categories** rather than sending raw coordinates to test telemetry.
 
-## 10. API ingestion: Phát hiện request body/field vượt hợp đồng
+## 10. API Ingestion: Detecting Request Bodies/Fields Exceeding the Contract
 
-API là một điểm thu thập rõ ràng nhưng thường bị bỏ qua khi controller deserializes **OrderEntity** hoặc nhận Map không giới hạn.
+APIs are an obvious collection point yet are frequently overlooked when controllers deserialize an entire **OrderEntity** or accept an unbounded Map.
 
-### 10.1. Một contract chỉ cần status
+### 10.1. A Contract Needing Only Status
 
 ~~~json
 {
@@ -353,7 +353,7 @@ API là một điểm thu thập rõ ràng nhưng thường bị bỏ qua khi co
 }
 ~~~
 
-Một request có thể bị xem là excess:
+A request that would be considered excessive:
 
 ~~~json
 {
@@ -366,121 +366,121 @@ Một request có thể bị xem là excess:
 }
 ~~~
 
-Các values đều giả. Nếu endpoint chỉ có quyền cập nhật status, additional properties phải được **reject/quarantine hoặc bỏ qua theo contract đã xác định**; không tự log raw toàn request. Cần xem tác động tương thích/legacy clients trước khi chọn reject nhưng **không bao giờ tự persist/forward unknown fields**.
+All values above are synthetic. If the endpoint is only authorized to update status, additional properties must be **rejected/quarantined or stripped according to the defined contract**; never log the entire raw request. Compatibility with legacy clients should be weighed before choosing rejection, yet **never automatically persist or forward unknown fields**.
 
-### 10.2. Những nơi API có thể thu thêm
+### 10.2. Additional API Collection Points
 
-- URL path/query chứa PII: /status?email=...
-- Request headers gồm Cookie, Authorization, X-Customer-Id hoặc baggage.
-- Multipart upload đính kèm PDF/image ngoài task.
-- Form-encoded body có field thừa.
-- GraphQL selection/query cho phép deep overfetch.
-- HTTP access logs ở load balancer/API gateway.
-- Error/sentry capture ghi request body.
-- API auto-generated schemas giữ object graph rộng.
-- Data binding vào entity hỗ trợ mass assignment.
-- Request caches/retries giữ bản raw lâu hơn cần.
+- URL paths/queries containing PII: `/status?email=...`
+- Request headers including Cookie, Authorization, X-Customer-Id, or baggage.
+- Multipart uploads attaching out-of-scope PDFs/images.
+- Form-encoded bodies with extra fields.
+- GraphQL selections/queries allowing deep overfetching.
+- HTTP access logs at load balancers/API gateways.
+- Error/Sentry captures recording request bodies.
+- Auto-generated API schemas exposing broad object graphs.
+- Data binding directly into entities enabling mass assignment.
+- Request caches/retries holding raw copies longer than needed.
 
-### 10.3. Phân biệt over-posting với injection và mass assignment
+### 10.3. Distinguishing Over-Posting from Injection and Mass Assignment
 
-Một client gửi field thừa có thể chỉ là bug, nhưng nếu server bind vào entity, nó còn có nguy cơ **mass assignment**. Dùng **typed input DTO, explicit validation, assignment allowlist và auth**, không cho request tự set tenantRef/role/classification.
+A client sending extra fields might simply be a bug, but if the server binds them to an entity, it also introduces **mass assignment** risk. Use **typed input DTOs, explicit validation, assignment allowlists, and authorization**, never letting a request set tenantRef/role/classification on its own.
 
-### 10.4. Monitoring ở API ingress không cần raw storage
+### 10.4. Privacy-Safe Monitoring at API Ingress
 
-Có thể ghi **endpointRef, schemaVersion, fieldSetFingerprint, unexpectedFieldCount, categoryViolationCode, payloadSizeBand, decision**, và trong protected audit giữ requestRef. Không lấy **phone value** làm metric label hoặc đưa entire body vào DLQ để phân tích.
+Record **endpointRef, schemaVersion, fieldSetFingerprint, unexpectedFieldCount, categoryViolationCode, payloadSizeBand, and decision**, keeping a requestRef in protected audits if needed. Do not use a **phone value** as a metric label or dump entire bodies into a DLQ for analysis.
 
-## 11. Backend và database: Overfetch cũng là excess collection
+## 11. Backend and Database: Overfetching Is Also Excess Collection
 
-Không phải chỉ dữ liệu do user gửi mới tính là collection. Một service chỉ cần status nhưng query full CustomerEntity từ database rồi ghi vào cache/heap/trace là **thu thập nội bộ quá rộng**, có thể kéo theo chia sẻ hoặc lưu trữ thừa.
+Collection is not limited to user-submitted payloads. A service that only needs status yet queries a full CustomerEntity from the database and writes it into cache/heap/traces performs **overly broad internal collection**, which can lead to over-sharing or over-retention.
 
-### 11.1. Điển hình
+### 11.1. Typical Example
 
 ~~~sql
--- Không nên cho use case chỉ cần status:
+-- Avoid for a use case that only needs status:
 SELECT *
 FROM delivery_orders
 WHERE order_ref = :order_ref;
 
--- Tốt hơn: chọn đúng fields và scope có thẩm quyền.
+-- Better: select only needed fields and authorized scope.
 SELECT order_ref, status, updated_at
 FROM delivery_orders
 WHERE tenant_ref = :trusted_tenant_ref
   AND order_ref = :order_ref;
 ~~~
 
-**trusted_tenant_ref** chỉ là placeholder minh họa, cần resolve từ authenticated actor và resource ownership, không nhận bừa từ client. SQL là ví dụ, chưa là authorization implementation hoàn chỉnh.
+**trusted_tenant_ref** is an illustrative placeholder and must be resolved from the authenticated actor and resource ownership, never accepted blindly from the client. This SQL is an example, not a complete authorization implementation.
 
-### 11.2. ORM có thể tải nhiều hơn DTO
+### 11.2. ORMs Can Load More Than the DTO
 
-Hibernate/JPA entity mapping có thể SELECT toàn cột, JOIN FETCH vào Customer/Payment, lazy load khi serialize hoặc query count sai scope. Response DTO không có phone **không chứng minh service chưa đọc phone**. Theo dõi **query shape, column access, row counts, entity graphs và cache contents** với quyền phù hợp.
+Hibernate/JPA entity mappings may SELECT all columns, JOIN FETCH into Customer/Payment, lazy-load during serialization, or query rows outside scope. A response DTO without a phone field **does not prove the service did not read the phone number**. Monitor **query shapes, column access, row counts, entity graphs, and cache contents** under appropriate permissions.
 
-### 11.3. Monitoring mức database
+### 11.3. Database-Level Monitoring
 
-- Role nào có SELECT trên base tables hoặc views?
-- Truy vấn nào đọc bảng nhạy cảm không có use case tương ứng?
-- Có SELECT * hoặc projection quá rộng không?
-- Hệ thống có bulk export/cursor đọc hàng triệu rows không?
-- BI jobs thay đổi partition/time scope?
-- Read replica/warehouse role có quyền rộng bất ngờ?
-- Có bảng debug/temp/mirror chứa copied PII?
-- Snapshot/restore jobs có phát sinh raw copies ngoài scope?
+- Which roles have SELECT on base tables or views?
+- Which queries read sensitive tables without a corresponding use case?
+- Are there `SELECT *` queries or overly broad projections?
+- Are bulk exports/cursors reading millions of rows?
+- Have BI jobs widened their partition/time scope?
+- Do read replicas or warehouse roles hold unexpectedly broad permissions?
+- Are there debug/temp/mirror tables holding copied PII?
+- Do snapshot/restore jobs produce raw copies outside scope?
 
-Không giả định database audit luôn có **per-column query result visibility**; tùy DBMS, logs/extension, query plans và statement fingerprints. Không bật full query/bind logging cho production chỉ để “đo PII”.
+Do not assume database auditing always provides **per-column query result visibility**; capabilities depend on the DBMS, audit logs/extensions, query plans, and statement fingerprints. Do not enable full query/bind logging in production just to "measure PII."
 
-### 11.4. Phân biệt service có quyền với service có nhu cầu
+### 11.4. Distinguishing Privileged Capability from Purpose Need
 
-Một admin/DBA có thể có đặc quyền theo nhiệm vụ; điều đó không chứng minh analytics service cần SELECT raw phone. Theo dõi **role-purpose alignment và privileged access** tách khỏi việc test một view chỉ trả cột cần.
+An admin/DBA may hold broad privileges for operational duties; that does not mean an analytics service needs to SELECT raw phone numbers. Monitor **role-purpose alignment and privileged access** separately from testing whether a view exposes only needed columns.
 
-## 12. Event, queue, CDC và stream ingestion
+## 12. Event, Queue, CDC, and Stream Ingestion
 
-Trong pipeline message, một thay đổi nhỏ ở producer có thể phát toàn bộ **before/after database row** qua CDC, hoặc producer dùng JSON serializer để đưa nested CustomerEntity vào event. Đây là excess collection ở **broker và mọi subscriber**, dù API ban đầu chỉ yêu cầu status.
+In messaging pipelines, a small producer change can emit entire **before/after database rows** over CDC, or a producer's JSON serializer can embed a nested CustomerEntity into an event. This causes excess collection across the **broker and every subscriber**, even when the original API only needed status.
 
-### 12.1. Khác biệt giữa business event và CDC record
+### 12.1. Business Events vs. CDC Records
 
-| Nguồn | Payload | Rủi ro giám sát |
+| Source | Payload | Monitoring Risk |
 | --- | --- | --- |
-| Domain event | Fact bên trong bounded context | Không nhất thiết được phép chia sẻ ngoài domain |
-| Integration status event | Fields phục vụ consumer cụ thể | Contract drift/nested fields |
-| CDC before/after | Row images/transaction metadata tùy connector | PII raw, các trường không liên quan |
-| Event-carried state | State đủ cập nhật read model | Cần kiểm soát projection/retention |
-| Retry/DLQ | Message failed + metadata | Nhân bản raw body/error text |
-| Compact topic | Last value per key theo cơ chế broker | Không đồng nghĩa xóa vật lý ngay |
-| Outbox | Bản ghi pending event trong DB | Full entity JSON tồn tại thêm |
-| Snapshot/backfill | Bulk initial sync | Có thể đọc lịch sử rộng hơn purpose |
+| Domain event | Fact inside a bounded context | Not automatically authorized for external sharing |
+| Integration status event | Fields tailored to specific consumers | Contract drift/nested fields |
+| CDC before/after | Row images/transaction metadata depending on connector | Raw PII, unrelated columns |
+| Event-carried state | State sufficient to update a read model | Requires projection/retention control |
+| Retry/DLQ | Failed message + metadata | Amplification of raw bodies/error text |
+| Compact topic | Latest value per key per broker semantics | Does not imply immediate physical erasure |
+| Outbox | Pending event record in DB | Full entity JSON persists longer |
+| Snapshot/backfill | Bulk initial sync | May read broader history than purpose |
 
-### 12.2. Field change monitoring
+### 12.2. Field Change Monitoring
 
-Quan sát theo từng **eventType, schemaId, producerRef và topicRef**:
+Observe per **eventType, schemaId, producerRef, and topicRef**:
 
-- Allowed/unknown/forbidden fields và nested paths.
-- Schema/producer version mới.
-- Message key/header field classification.
-- Payload-size distribution và attachment/objectRef.
-- Trường **before, after, source metadata** mới xuất hiện.
-- Topic retention/compaction và downstream subscribers.
-- Events per aggregate/tenant class và historical backfill scope.
+- Allowed/unknown/forbidden fields and nested paths.
+- New schema/producer versions.
+- Message key/header field classifications.
+- Payload size distributions and attachment/objectRefs.
+- Newly appearing **before, after, or source metadata** fields.
+- Topic retention/compaction and downstream subscribers.
+- Events per aggregate/tenant class and historical backfill scope.
 - Retry/DLQ copy amplification.
-- Unexpected raw CDC topic subscriptions bởi BI/AI consumers.
+- Unexpected raw CDC topic subscriptions by BI/AI consumers.
 
-### 12.3. Không đưa raw message vào monitoring topic mới
+### 12.3. Do Not Route Raw Messages into a New Monitoring Topic
 
-Một event vi phạm có thể được đánh dấu **contractViolationCode, fieldPathRef, schemaFingerprint, eventRef**. Nếu cần xem nội dung thật để điều tra, chỉ người có quyền mở trong restricted environment. Không giải quyết excess collection bằng cách **tạo một data lake giám sát chứa toàn bộ request/event raw**.
+A violating event can be flagged with **contractViolationCode, fieldPathRef, schemaFingerprint, and eventRef**. When actual content must be inspected during investigation, only authorized personnel may open it in a restricted environment. Never solve excess collection by **creating a monitoring data lake full of raw requests and events**.
 
-### 12.4. Replay phải chịu policy hiện hành
+### 12.4. Replays Must Respect Current Policy
 
-Nếu bản V1 chứa phone đã bị cấm ở V2, một replay cũ có thể phát phone trở lại. Quan sát **replay job, source schema version, current classification/deletion decisions và target fields**; chặn hoặc re-project dữ liệu stale theo purpose trước khi phát lại.
+If V1 contained a phone field forbidden in V2, replaying old events can reintroduce phone numbers. Monitor **replay jobs, source schema versions, current classification/deletion decisions, and target fields**; block or re-project stale data to match current purpose before re-emitting.
 
-## 13. Logs, APM và security telemetry: Giám sát chính hệ thống giám sát
+## 13. Logs, APM, and Security Telemetry: Monitoring the Monitoring System Itself
 
-Logging là một trong các nguồn **collection ngoài ý muốn** phổ biến nhất: developer in request body để debug, APM bắt exception với locals, hoặc trace SDK propagate toàn bộ baggage.
+Logging is one of the most common sources of **unintended collection**: developers print request bodies to debug, APMs capture exceptions with local variables, or tracing SDKs propagate full baggage.
 
-### 13.1. Danh sách kiểm tra
+### 13.1. Telemetry Checklist
 
-| Dạng telemetry | Không nên thu mặc định | Thay thế |
+| Telemetry Type | Avoid Collecting by Default | Alternative |
 | --- | --- | --- |
-| HTTP access logs | Raw query strings có email/token | Route template, response code, size band |
+| HTTP access logs | Raw query strings with emails/tokens | Route template, response code, size band |
 | Application logs | Full CustomerEntity, DTO, SQL binds | EventRef, operation, category, outcome |
-| Exception monitoring | Full request/response, secrets, raw local variables | Error code, sanitized stack metadata |
+| Exception monitoring | Full request/response, secrets, raw locals | Error code, sanitized stack metadata |
 | Trace attributes | phone, address, exact orderRef, raw headers | Non-identifying service/span attributes |
 | Baggage/tracestate | Client profile, JWT, tenant authority | Opaque technical correlation |
 | Metrics | email/customerId/orderRef labels | Service, field category, policy version |
@@ -488,46 +488,46 @@ Logging là một trong các nguồn **collection ngoài ý muốn** phổ biế
 | Security audit | Full record/attachment | ActorRef, objectRef, decision, event/outcome |
 | Session replay | Form values/cookies | Masked UI state or disabled capture |
 
-### 13.2. Tự đánh giá APM/log pipeline
+### 13.2. Self-Assessing the APM/Log Pipeline
 
-- Có logging middleware bật request/response capture không?
-- SDK version mới có thay default instrumentation không?
-- Route/query strings được sanitize trước export chưa?
-- SQL instrumentation có log bind values không?
-- Error reporting có gửi stack locals hoặc attached objects không?
-- Browser session replay có redaction phù hợp và không có fields mới bỏ sót?
-- Trace sampling có làm mất audit events cần thiết không?
-- Telemetry SaaS và subprocessors có access, region, retention nào?
-- Có copy logs sang data lake/CI artifacts/debug support không?
-- Logging schema/collector có enforce field allowlist không?
+- Is logging middleware enabling request/response capture?
+- Did a new SDK version alter default instrumentation?
+- Are route/query strings sanitized prior to export?
+- Does SQL instrumentation log bind values?
+- Does error reporting send stack locals or attached objects?
+- Does browser session replay apply proper redaction without missing new fields?
+- Does trace sampling drop required audit events?
+- What access, region, and retention apply to telemetry SaaS and subprocessors?
+- Are logs copied to data lakes, CI artifacts, or debug support?
+- Do logging schemas/collectors enforce a field allowlist?
 
-### 13.3. Tránh vòng lặp rò rỉ
+### 13.3. Avoiding Secondary Leakage Loops
 
-Một detector thấy PII trong log rồi mở một alert chứa **nguyên phone** có thể tạo rò rỉ thứ hai. Alert nên ghi **dataCategory, policyViolation, serviceRef, traceRef, evidenceRef**, không giá trị raw. Nếu cần raw evidence phục vụ forensic, dùng vault/access riêng, chính sách retention và audit.
+A detector that spots PII in logs and fires an alert containing the **raw phone number** creates a secondary leak. Alerts should record **dataCategory, policyViolation, serviceRef, traceRef, and evidenceRef**, without raw values. If raw evidence is needed for forensics, use a separate vault/access path with retention and audit controls.
 
-### 13.4. Metrics cardinality là dấu hiệu, không là định danh
+### 13.4. Metrics Cardinality Is a Signal, Not an Identifier Store
 
-Đột nhiên metrics tăng hàng triệu label values có thể do customerId bị đưa vào tags. Detector có thể cảnh báo **distinct cardinality vượt budget**, nhưng không cần giữ toàn bộ label values để báo. Có thể dùng **đếm xấp xỉ trong bộ nhớ giới hạn** nếu phù hợp, với cẩn trọng về privacy và không dùng raw IDs làm exported labels.
+A sudden jump to millions of metric label values may indicate `customerId` leaked into tags. A detector can alert on **distinct cardinality exceeding budget** without storing every label value to report it. **Bounded-memory approximate counting** can be used where appropriate, with privacy care and without exporting raw IDs as labels.
 
-## 14. Documents, OCR, media và dữ liệu ẩn
+## 14. Documents, OCR, Media, and Hidden Data
 
-Một hệ thống chỉ cần xác nhận chứng từ có tồn tại nhưng service OCR lại đọc toàn bộ PDF, lưu text và gửi tới AI vendor là ví dụ excess collection về **scope và loại dữ liệu**.
+A system that only needs to confirm a document exists, yet has an OCR service read the entire PDF, store the text, and send it to an AI vendor, exemplifies excess collection in both **scope and data category**.
 
-### 14.1. Tầng nội dung cần xét
+### 14.1. Content Layers to Inspect
 
-- Visible text trong PDF/Word/Spreadsheet.
-- Hidden text layer, annotations, comments, track changes.
-- Metadata như EXIF/GPS, tác giả, thiết bị, thời điểm.
-- Embedded files, forms, QR/barcodes, thumbnails.
-- OCR extracted text, language model chunks và vectors.
-- File versions, backups và cached previews.
-- Captions/transcripts, voice biometrics hoặc face images nếu phát sinh.
-- Object keys, pre-signed URLs và storage tags có thể linkable.
+- Visible text in PDF/Word/Spreadsheets.
+- Hidden text layers, annotations, comments, and track changes.
+- Metadata such as EXIF/GPS, author, device, and timestamps.
+- Embedded files, forms, QR/barcodes, and thumbnails.
+- OCR-extracted text, language model chunks, and vectors.
+- File versions, backups, and cached previews.
+- Captions/transcripts, voice biometrics, or facial images if generated.
+- Linkable object keys, pre-signed URLs, and storage tags.
 
-### 14.2. Một bộ kiểm tra nhỏ
+### 14.2. Minimal Check Example
 
 ~~~text
-Purpose: Xác minh bằng chứng giao hàng đã được đính kèm
+Purpose: Verify proof of delivery was attached
 Approved output: evidenceAvailable boolean
 
 Observed:
@@ -541,105 +541,105 @@ Decision:
   Contain new ingestion, inventory stored derivatives
 ~~~
 
-### 14.3. Không coi một documentRef là không nhạy cảm
+### 14.3. Do Not Assume a documentRef Is Non-Sensitive
 
-Nếu documentRef trỏ tới signed URL tải full PDF hoặc endpoint thiếu authorization, việc thu reference có thể mở quyền truy cập lớn. Giám sát **fetch operations, object ACL và token distribution**, không chỉ kích thước event.
+If a `documentRef` points to a signed URL downloading a full PDF or an endpoint lacking authorization, collecting the reference can grant broad data access. Monitor **fetch operations, object ACLs, and token distribution**, not just event size.
 
-### 14.4. Content scanner cũng là recipient
+### 14.4. Content Scanners Are Also Recipients
 
-Một OCR/DLP scanner có thể cần đọc bytes để đánh giá dữ liệu; bản thân nó là một processor với purpose, ACL, region, retention và derived copies. Tránh copy raw media sang scanner bên ngoài khi có thể dùng **trusted local/bounded extraction**. Nếu phải dùng external service, áp review riêng.
+An OCR/DLP scanner must read bytes to evaluate data; it is itself a processor with purpose, ACLs, region, retention, and derived copies. Avoid copying raw media to external scanners when **trusted local/bounded extraction** works. If an external service is required, conduct a dedicated review.
 
-## 15. AI/ML, RAG và agent tool collection
+## 15. AI/ML, RAG, and Agent Tool Collection
 
-Các hệ thống AI dễ đọc quá nhiều dữ liệu vì mô hình/chains nhận context rộng, tool trả full documents hoặc orchestrator lưu complete prompts/completions.
+AI systems easily over-collect because models/chains receive broad contexts, tools return full documents, or orchestrators store complete prompts/completions.
 
-### 15.1. Các điểm thu thập
+### 15.1. Collection Points
 
-| Điểm | Excess collection điển hình | Kiểm soát |
+| Point | Typical Excess Collection | Control |
 | --- | --- | --- |
-| RAG retriever | Lấy 100 full documents thay vì vài chunks liên quan | Purpose-scoped retrieval/top-k/authorization |
-| Tool connector | Search trả raw CRM CustomerEntity | Server-side field projection |
-| Prompt builder | Đính kèm full user profile và history | Minimal context template |
-| Vector index | Index free text nhạy cảm không cần | Field/document selection |
-| AI observability | Log full prompts/completions/files | Metadata-only/sanitized traces |
-| Evaluation pipeline | Dùng production tickets làm test data | Synthetic/approved data workflows |
-| Batch fine-tuning | Thu raw contact data vượt purpose | Source classification and training approval |
-| Multimodal vision | OCR/face/location không cần | Bounded authorized extraction |
-| Agent delegated action | Đọc/copy qua nhiều tools ngoài scope | Tool-level permissions/allowlist |
-| Provider caching | Logs/retention ngoài kiểm soát | Provider contract/config and copy inventory |
+| RAG retriever | Pulling 100 full documents instead of relevant chunks | Purpose-scoped retrieval/top-k/authorization |
+| Tool connector | Search returns raw CRM CustomerEntity | Server-side field projection |
+| Prompt builder | Attaching full user profile and history | Minimal context template |
+| Vector index | Indexing unnecessary sensitive free text | Field/document selection |
+| AI observability | Logging full prompts/completions/files | Metadata-only/sanitized traces |
+| Evaluation pipeline | Using production tickets as test data | Synthetic/approved data workflows |
+| Batch fine-tuning | Collecting raw contact data beyond purpose | Source classification and training approval |
+| Multimodal vision | Unneeded OCR/face/location extraction | Bounded authorized extraction |
+| Agent delegated action | Reading/copying across tools outside scope | Tool-level permissions/allowlist |
+| Provider caching | Uncontrolled logs/retention | Provider contract/config and copy inventory |
 
-### 15.2. Token count không phản ánh privacy
+### 15.2. Token Count Does Not Reflect Privacy
 
-Prompt dài có thể do technical docs không nhạy cảm; prompt ngắn có thể chứa một access token. Monitor **tool source, category, field set, authorized retrieval scope và providerRef**, không chỉ token cost. Nếu cần đo prompt length, dùng **size band** thay raw text.
+A long prompt may consist of non-sensitive technical docs; a short prompt may contain an access token. Monitor **tool source, category, field set, authorized retrieval scope, and providerRef**, not just token cost. When measuring prompt length, use **size bands** rather than raw text.
 
-### 15.3. Cần quan sát dataflow thực
+### 15.3. Observe Actual Dataflows
 
-Một assistant “chỉ tóm tắt trạng thái đơn” không nên có tool trả **full patient/customer records** hoặc nhiều tenants. Áp **minimum tool scope, current actor/tenant authorization và content selection trước khi model nhận context**. Model instruction “đừng nhắc phone” không thay việc phone đã được gửi vào prompt.
+An assistant meant "only to summarize order status" should not have a tool returning **full patient/customer records** or multiple tenants. Enforce **minimum tool scope, current actor/tenant authorization, and content selection before the model sees context**. Telling the model "do not mention the phone number" does not undo sending the phone number in the prompt.
 
-### 15.4. Embeddings không tự ẩn danh
+### 15.4. Embeddings Are Not Automatically Anonymous
 
-Vector/embedding có thể giữ thông tin hoặc cho phép inference/linkage; cần data classification và lifecycle riêng. Xóa nguồn không tự xóa search/vector stores, caching prompts hoặc provider copies.
+Vectors/embeddings can retain information or enable inference/linkage; they require separate data classification and lifecycle management. Deleting a source record does not automatically remove search/vector stores, prompt caches, or provider copies.
 
-## 16. Third-party SaaS, analytics connectors và shadow ingestion
+## 16. Third-Party SaaS, Analytics Connectors, and Shadow Ingestion
 
-Một connector CRM/analytics có thể có mặc định “sync all contacts”; ở cấp ứng dụng, UI có thể chỉ hiển thị một vài trường, nhưng vendor đã nhận toàn bộ dataset.
+A CRM/analytics connector may default to "sync all contacts"; at the application layer, the UI may display only a few fields, yet the vendor has received the entire dataset.
 
-### 16.1. Các dấu hiệu thực tế
+### 16.1. Practical Warning Signs
 
-- OAuth scope tăng từ read status thành read contacts/all files.
-- Connector schema mapping tự thêm column mới.
-- Scheduled CSV export đổi SELECT explicit sang SELECT *.
-- SaaS admin bật session replay hoặc AI assistant trên toàn workspace.
-- Marketing pixel nhận email trong URL/query.
-- Vendor endpoint/region/subprocessor mới xuất hiện.
-- Shared account/guest có quyền download toàn dataset.
-- BI dashboard cache extract chứa raw fields.
-- ETL job chuyển toàn bộ source history thay vì incremental bounded scope.
-- Export logs hoặc support attachment được chia sẻ ngoài hợp đồng.
+- OAuth scope expands from reading status to reading contacts or all files.
+- Connector schema mapping automatically adds new columns.
+- Scheduled CSV exports switch from explicit SELECT to `SELECT *`.
+- SaaS admin enables session replay or an AI assistant workspace-wide.
+- Marketing pixels receive emails in URLs/queries.
+- New vendor endpoints, regions, or subprocessors appear.
+- Shared/guest accounts gain permission to download entire datasets.
+- BI dashboard cache extracts contain raw fields.
+- ETL jobs transfer full source history instead of incremental bounded scope.
+- Export logs or support attachments are shared outside contractual scope.
 
-### 16.2. Monitor destination graph
+### 16.2. Monitoring the Destination Graph
 
-Không chỉ biết **vendor brand name**; cần xác minh **application/account/project, endpoint host, OAuth scope, data categories, region, tenant, subprocessor và retention policy**. Một vendor có thể cung cấp nhiều dịch vụ với quyền khác nhau.
+Knowing just the **vendor brand name** is insufficient; verify the **application/account/project, endpoint host, OAuth scope, data categories, region, tenant, subprocessor, and retention policy**. One vendor may offer multiple services with different permissions.
 
-### 16.3. ACK không phải privacy verification
+### 16.3. ACK Is Not Privacy Verification
 
-HTTP 200/202, broker ACK hoặc success status của SaaS chỉ chứng minh một mức giao nhận/xử lý, không chứng minh **không có extra fields, không có onward sharing hay copies đã được xóa**. Giữ state khác nhau: **SENT, DELIVERED, APPLIED, ACCESS_REVOKED, DISPOSITION_VERIFIED**.
+HTTP 200/202, a broker ACK, or a SaaS success status only proves a level of delivery/processing—it does not prove **no extra fields were sent, no onward sharing occurred, or copies were deleted**. Track distinct states: **SENT, DELIVERED, APPLIED, ACCESS_REVOKED, DISPOSITION_VERIFIED**.
 
-### 16.4. Không tự động quét mọi vendor bằng raw payload
+### 16.4. Do Not Auto-Scan Every Vendor via Raw Payloads
 
-Nếu monitor giao thức bằng packet capture raw ở production, có thể tạo bản sao PII mới với quyền rộng. Ưu tiên **policy-projected test traffic, ingress/egress schema counters và vendor contract review**, chỉ inspect raw trong investigation có giới hạn.
+Monitoring protocols via raw production packet capture can create a new broad-access PII copy. Prefer **policy-projected test traffic, ingress/egress schema counters, and vendor contract reviews**, restricting raw inspection to scoped investigations.
 
-## 17. Development/testing, seed và production-derived snapshots
+## 17. Development/Testing, Seed Data, and Production-Derived Snapshots
 
-Excess collection có thể xuất hiện khi developer/QA copy production snapshot vào local/staging để chạy một test nhỏ.
+Excess collection also arises when developers/QA copy production snapshots into local/staging environments to run a small test.
 
-### 17.1. Các tín hiệu
+### 17.1. Signals
 
-- New database dump/snapshot file tại CI artifacts.
-- Nonprod DB đột nhiên có số rows giống production.
-- Kết nối từ test runner tới production DB.
-- File seed chứa raw phone/email/address hoặc customer notes.
-- Browser screenshot/log từ production session được đưa vào ticket.
-- Test PDF chứa hidden text/EXIF thật.
-- Real external provider bị gọi vì seed contact có định dạng hợp lệ.
-- Synthetic generator học từ raw source không được phê duyệt.
-- Backup/volume giữ fixture cũ sau job.
+- New database dump/snapshot files in CI artifacts.
+- Nonprod DB suddenly matches production row counts.
+- Connections from a test runner to the production DB.
+- Seed files containing raw phone numbers, emails, addresses, or customer notes.
+- Browser screenshots/logs from production sessions attached to tickets.
+- Test PDFs containing real hidden text/EXIF data.
+- Real external providers invoked because seed contacts use valid formats.
+- Synthetic generators trained on unapproved raw sources.
+- Backups/volumes retaining old fixtures after jobs finish.
 
-### 17.2. Không phát hiện bằng cách import thêm production
+### 17.2. Do Not Detect by Importing More Production Data
 
-Nếu muốn kiểm tra test environment có chứa data thật, không nên chuyển **toàn bộ test DB** sang một scanner cloud thiếu review. Sử dụng **provenance/source logs, expected synthetic namespace, bounded field-level checks và restricted local scanning**, sau đó reconcile copies.
+To check whether a test environment holds real data, do not ship the **entire test DB** to an unreviewed cloud scanner. Use **provenance/source logs, expected synthetic namespaces, bounded field-level checks, and restricted local scanning**, then reconcile copies.
 
-### 17.3. Test data monitoring phải phân biệt dữ liệu hư cấu và thật
+### 17.3. Test Data Monitoring Must Distinguish Synthetic from Real Data
 
-Một synthetic marker có dạng email giả có thể kích hoạt regex scanner. Đó là signal có false positive. Phân biệt **known synthetic test namespace, source lineage, destination và approval**, nhưng không tắt hoàn toàn detection chỉ vì môi trường tên staging.
+A synthetic marker shaped like a fake email may trigger a regex scanner—an expected false-positive signal. Distinguish **known synthetic test namespaces, source lineage, destinations, and approvals**, without disabling detection globally just because an environment is named staging.
 
-### 17.4. Đừng bỏ qua live side effects
+### 17.4. Do Not Overlook Live Side Effects
 
-Một test không thu nhiều rows nhưng gửi notification cho số thật vẫn có nguy cơ. Monitoring nên phát hiện **external network egress, provider credentials, non-sandbox domain và unapproved recipient**, bên cạnh field/row counts.
+A test that reads few rows yet sends a notification to a real phone number still poses risk. Monitoring should detect **external network egress, provider credentials, non-sandbox domains, and unapproved recipients**, alongside field/row counts.
 
-## 18. Kiến trúc monitoring: Enforcement trước, evidence sau
+## 18. Monitoring Architecture: Enforcement First, Evidence After
 
-Một thiết kế hiệu quả kết hợp **collection-point enforcement**, telemetry ít dữ liệu, anomaly/categorical detection và remediation.
+An effective design combines **collection-point enforcement**, minimal telemetry, anomaly/categorical detection, and remediation.
 
 ~~~mermaid
 flowchart TD
@@ -661,24 +661,24 @@ flowchart TD
     N --> B
 ~~~
 
-### 18.1. Các loại detector
+### 18.1. Detector Types
 
-1. **Static design-time:** schema diff, field classification, SDK config, code analysis, IAM diff.
-2. **Runtime contract:** reject unknown properties, new PII category, unexpected destination.
-3. **Statistical drift:** payload length band, request frequency, bulk row count, unique labels.
-4. **Content DLP:** detect patterns trong free text/media với coverage giới hạn.
-5. **Lineage/access drift:** mới có table export, topic subscribers, vendor/API scopes.
-6. **Lifecycle drift:** raw data còn ở cache/backup sau purpose expiry.
-7. **Synthetic canary:** marker giả đi qua paths không được phép.
-8. **Manual/periodic review:** purpose/vendor field matrix và acceptance tests.
+1. **Static design-time:** schema diffs, field classification, SDK configs, code analysis, IAM diffs.
+2. **Runtime contract:** reject unknown properties, new PII categories, unexpected destinations.
+3. **Statistical drift:** payload length bands, request frequency, bulk row counts, unique labels.
+4. **Content DLP:** detect patterns in free text/media with bounded coverage.
+5. **Lineage/access drift:** new table exports, topic subscribers, vendor/API scopes.
+6. **Lifecycle drift:** raw data still sitting in cache/backup after purpose expiry.
+7. **Synthetic canary:** synthetic markers traversing unauthorized paths.
+8. **Manual/periodic review:** purpose/vendor field matrices and acceptance tests.
 
-### 18.2. Nơi quan sát dữ liệu phải là trust boundary đáng tin
+### 18.2. Observation Points Must Be Trusted Boundaries
 
-Collector cần **per-workload IAM, minimal metadata, bounded retention, encryption, audit và purpose riêng**, không có quyền read-all production mặc định. Khi phát hiện excess, guardrail có thể **block ingress hoặc egress**, nhưng nên phân biệt policy deterministic với heuristic để tránh ngừng chức năng hợp lệ vô cớ.
+Collectors require **per-workload IAM, minimal metadata, bounded retention, encryption, auditing, and dedicated purposes**, without default read-all production permissions. When excess is detected, guardrails may **block ingress or egress**, but deterministic policies should be separated from heuristics to avoid needlessly breaking valid functionality.
 
-### 18.3. Giám sát không phải một nguồn lưu dữ liệu thay thế
+### 18.3. Monitoring Is Not a Substitute Data Store
 
-Không thiết kế telemetry như:
+Do not design telemetry around:
 
 ~~~text
 full_request_body
@@ -689,47 +689,47 @@ full_event_payload
 full_authorization_header
 ~~~
 
-cho mọi request rồi “lọc sau”. Thay bằng **schema field set, category flags, purposeRef, sourceRef, policyId, outcome và per-target evidenceRef**.
+for every request to "filter later." Replace with **schema field sets, category flags, purposeRef, sourceRef, policyId, outcome, and per-target evidenceRef**.
 
-## 19. Design-time detection: CI schema diff, code review và release gates
+## 19. Design-Time Detection: CI Schema Diffs, Code Review, and Release Gates
 
-Nhiều lỗi thu thập quá mức có thể bị phát hiện **trước deployment**.
+Many excess collection bugs can be caught **before deployment**.
 
-### 19.1. Các thay đổi phải tạo review
+### 19.1. Changes That Must Trigger Review
 
-| Change | Điều phải hỏi |
+| Change | Question to Ask |
 | --- | --- |
-| Add new API request field | Field phục vụ task nào? |
-| Change DTO to entity | Có tự mở nested fields không? |
-| Enable session replay SDK | Có thu form contents/cookies không? |
-| Add GPS to mobile events | Có cần precision/frequency này? |
-| Add message property | Consumer nào thực sự cần? |
-| Add new ORM fetch relation | Có overfetch contacts/payments không? |
-| Add CDC source table | Before/after có PII không? |
-| Enable request body logging | Ai đọc logs, retention bao lâu? |
-| Add AI tool connector | Tool có scope nào? |
-| Upgrade analytics SDK | Defaults, destinations và telemetry thay đổi? |
-| Add vendor region/subprocessor | Purpose/contract/location có còn đúng? |
-| Change retention in broker | Có giữ raw lâu hơn không? |
-| Publish a new dataset/export | Có row/field scope được duyệt? |
+| Add new API request field | Which task does this field serve? |
+| Change DTO to entity | Does it automatically expose nested fields? |
+| Enable session replay SDK | Does it capture form contents/cookies? |
+| Add GPS to mobile events | Are this precision and frequency necessary? |
+| Add message property | Which consumer genuinely needs it? |
+| Add new ORM fetch relation | Does it overfetch contacts/payments? |
+| Add CDC source table | Do before/after rows contain PII? |
+| Enable request body logging | Who reads logs, and for how long? |
+| Add AI tool connector | What scope does the tool have? |
+| Upgrade analytics SDK | Did defaults, destinations, or telemetry change? |
+| Add vendor region/subprocessor | Do purpose, contract, and location still hold? |
+| Change retention in broker | Does it keep raw data longer? |
+| Publish a new dataset/export | Does it have an approved row/field scope? |
 
-### 19.2. CI không chỉ chạy schema compatibility
+### 19.2. CI Goes Beyond Schema Compatibility
 
-Một schema V2 thêm optional recipientPhone có thể backward compatible với V1 nhưng **không hợp lý cho status analytics**. CI nên đối chiếu **declared field paths → fieldCategory → approvedPurpose → recipient → runtime DTO/schema**, yêu cầu owner review khi mở rộng.
+A V2 schema adding an optional `recipientPhone` may be backward compatible with V1 yet **unjustified for status analytics**. CI should cross-check **declared field paths → fieldCategory → approvedPurpose → recipient → runtime DTO/schema**, requiring owner review on expansion.
 
-### 19.3. Code scan có giới hạn
+### 19.3. Limits of Code Scanning
 
-Static scan tìm **SELECT *, serialize(entity), logger.info(request), sessionReplayEnabled, analytics.captureAll** giúp bắt một số anti-pattern, nhưng có false positives và không bảo đảm runtime. Kết hợp **integration test kiểm tra emitted bytes** với đúng SDK/serializer/version.
+Static scans searching for **SELECT *, serialize(entity), logger.info(request), sessionReplayEnabled, analytics.captureAll** catch common anti-patterns, but carry false positives and cannot guarantee runtime behavior. Combine them with **integration tests inspecting emitted bytes** using actual SDKs, serializers, and versions.
 
-### 19.4. Không đổi baseline chỉ để CI xanh
+### 19.4. Never Alter the Baseline Just to Make CI Green
 
-Nếu change hợp lệ, cập nhật contract/purpose và approval trước rồi deploy. Nếu field mới không có purpose, nên **omit/reject hoặc quarantine** thay vì lặng lẽ sửa allowedFieldSet.
+If a change is valid, update the contract/purpose and secure approval before deploying. If a new field lacks a purpose, **omit, reject, or quarantine** it rather than quietly expanding `allowedFieldSet`.
 
-## 20. Runtime contract enforcement ở ingress và SDK
+## 20. Runtime Contract Enforcement at Ingress and SDK
 
-Một strict schema giúp phân biệt allowed field với unknown field nhưng vẫn cần **authorization, purpose và lifecycle**.
+A strict schema separates allowed fields from unknown fields, though **authorization, purpose, and lifecycle** remain necessary.
 
-### 20.1. JSON Schema minh họa
+### 20.1. Illustrative JSON Schema
 
 ~~~json
 {
@@ -747,23 +747,23 @@ Một strict schema giúp phân biệt allowed field với unknown field nhưng 
 }
 ~~~
 
-Đây là schema hư cấu cho analytics event không chứa raw customer data. JSON Schema kiểm tra **shape**, không tự xác minh purpose/actor/tenant. **format** hoặc custom keywords có semantics phụ thuộc validator khi sử dụng schema rộng hơn.
+This is a synthetic schema for an analytics event containing no raw customer data. JSON Schema checks **shape**, not purpose, actor, or tenant. **format** or custom keywords have validator-dependent semantics when broader schemas are used.
 
-### 20.2. Unknown field và hành vi tương thích
+### 20.2. Unknown Fields and Compatibility Behavior
 
-Khi API nhận field ngoài contract, có thể **reject request**, **accept but project only allowed fields** hoặc **quarantine** theo use case và safety. Không tự ghi unknown fields vào raw request logs trong bất kỳ phương án nào. Dữ liệu đã nằm trong incoming HTTP payload nhưng cần ngăn **persistence/forwarding**; nguồn client/SDK vẫn cần sửa.
+When an API receives out-of-contract fields, it can **reject the request**, **accept but project only allowed fields**, or **quarantine** depending on use case and safety. Never write unknown fields into raw request logs under any option. Even if the data already arrived in the incoming HTTP payload, **persistence/forwarding** must be blocked and the client/SDK fixed at the source.
 
-### 20.3. Phát hiện tại SDK trước khi network
+### 20.3. Catching Issues at the SDK Before Network Egress
 
-Một client-side event builder nên chỉ tạo fields được duyệt thay vì tự crawl DOM rồi phụ thuộc server drop. Cần test **offline queue, background flush, session replay config, third-party pixel egress** để chứng minh không có data thừa đi ra khỏi thiết bị.
+A client-side event builder should construct only approved fields instead of crawling the DOM and relying on the server to drop extras. Test **offline queues, background flushes, session replay configs, and third-party pixel egress** to prove excess data never leaves the device.
 
-### 20.4. API authentication và collection limits
+### 20.4. API Authentication and Collection Limits
 
-User đã đăng nhập vẫn không được gửi/đọc vô hạn data. Giới hạn **resource scope, accepted fields, request size, bulk windows, body part types và side-effect functions** theo app policy; không coi mere schema validity là permission.
+An authenticated user still cannot send or read unlimited data. Restrict **resource scope, accepted fields, request size, bulk windows, body part types, and side-effect functions** per app policy; never treat mere schema validity as permission.
 
-## 21. Privacy-preserving telemetry: Đo trường mà không ghi giá trị
+## 21. Privacy-Preserving Telemetry: Measuring Fields Without Recording Values
 
-Một event quan sát có thể chỉ cần:
+An observation event may need only:
 
 ~~~json
 {
@@ -784,197 +784,197 @@ Một event quan sát có thể chỉ cần:
 }
 ~~~
 
-Giá trị là hư cấu. **SchemaFingerprintRef** không nên được tạo bằng cách hash raw payload chứa giá trị người dùng rồi sử dụng toàn cục; thường chỉ cần canonicalized **field names/types/version** có governance, vì hashes giá trị thấp entropy vẫn có thể là identifiers.
+Values are synthetic. **SchemaFingerprintRef** should not be produced by globally hashing raw payloads containing user values; hashing canonicalized **field names/types/versions** under governance is usually sufficient, since hashes of low-entropy values can still act as identifiers.
 
-### 21.1. Thiết kế dimension cho metrics
+### 21.1. Designing Metric Dimensions
 
-| Dimension có thể phù hợp | Ví dụ | Hạn chế |
+| Suitable Dimension | Example | Constraint |
 | --- | --- | --- |
-| serviceRef | order-api | Không chứa customer ID |
-| routeTemplateRef | GET_/orders/status | Không raw URL path/query |
-| schemaVersion | 2 | Không tùy ý đưa full content |
-| fieldCategory | personal.contact | Không raw phone |
-| policyId | collection-min-v5 | Quyền truy cập config theo vai trò |
+| serviceRef | order-api | Must not contain customer ID |
+| routeTemplateRef | GET_/orders/status | No raw URL paths/queries |
+| schemaVersion | 2 | Do not pass arbitrary full content |
+| fieldCategory | personal.contact | No raw phone number |
+| policyId | collection-min-v5 | Role-based access to config |
 | decision | ALLOW/REJECT/REVIEW | Metadata-only |
-| recipientClass | internal/vendor | Không hiển thị secret endpoint |
-| latency/size band | small/medium/large | Không per-user label |
-| environmentRef | ci/staging/prod | Không production credential |
-| collectorVersion | sdk-2 | Giúp thấy drift |
-| observedCount | 500 events | Không gắn mỗi record ID |
+| recipientClass | internal/vendor | Do not expose secret endpoints |
+| latency/size band | small/medium/large | No per-user labels |
+| environmentRef | ci/staging/prod | No production credentials |
+| collectorVersion | sdk-2 | Helps spot drift |
+| observedCount | 500 events | Do not tag per record ID |
 
-### 21.2. Cardinality và reidentification
+### 21.2. Cardinality and Reidentification
 
-Ngay cả **traceRef, eventRef hoặc tenantRef** có thể trở thành identifier khi dùng làm label. Hạn số dimensions, dùng **bounded categories, aggregation/windowing và role-restricted drill-down**, không xuất raw identifiers ra mọi dashboards.
+Even **traceRef, eventRef, or tenantRef** can become identifying when used as metric labels. Limit dimensions, use **bounded categories, aggregation/windowing, and role-restricted drill-downs**, and never export raw identifiers to broad dashboards.
 
-### 21.3. Sampling có thể bỏ sót vi phạm hiếm
+### 21.3. Sampling Can Miss Rare Violations
 
-Sampled traces có thể không thấy một request chứa token. Với **deterministic field policy**, nên kiểm tra mọi event tại boundary theo khả năng và phân tích metrics aggregate; content scans có thể sampled/bounded theo risk. Ghi rõ **sampling rate, coverage và blind spots**, không báo ZERO nếu chưa đo.
+Sampled traces may miss a single request carrying a token. For **deterministic field policies**, inspect every event at boundaries where feasible and analyze aggregate metrics; content scans may be sampled/bounded by risk. Explicitly state **sampling rate, coverage, and blind spots** instead of reporting ZERO when unmeasured.
 
-### 21.4. Metadata vẫn là dữ liệu
+### 21.4. Metadata Is Still Data
 
-CollectionPointRef, purposeRef, policyVersion và incident count có thể tiết lộ workflow nhạy cảm. Quan sát phải có **purpose, access, retention, audit và deletion/hold policy** như một dataset thông thường.
+CollectionPointRef, purposeRef, policyVersion, and incident counts can reveal sensitive workflows. Observations require **purpose, access controls, retention, auditing, and deletion/hold policies** just like any other dataset.
 
-## 22. DLP, heuristic và synthetic canary: Lớp bổ sung
+## 22. DLP, Heuristics, and Synthetic Canaries: Supplementary Layers
 
-DLP có thể dò **PII patterns, sensitive free text, file contents hoặc leaked secrets**, nhưng không thể thay **business purpose/field allowlist**.
+DLP can detect **PII patterns, sensitive free text, file contents, or leaked secrets**, yet cannot replace **business purposes and field allowlists**.
 
-### 22.1. Khi nào dùng DLP?
+### 22.1. When to Use DLP
 
-- Free-text field không thể bỏ nhưng có rủi ro người dùng nhập thêm thông tin nhạy cảm.
-- PDF/OCR/image nơi schema field names không phản ánh actual content.
-- Third-party SDK không có schema đầy đủ và cần test egress.
-- Legacy logs/archives có thể còn field cũ.
-- Cần kiểm tra **new data category** không xuất hiện trong parser đơn giản.
-- Data export định dạng CSV/XLSX/PDF với hidden metadata.
+- Free-text fields that cannot be removed but risk users entering extra sensitive details.
+- PDF/OCR/images where schema field names do not reflect actual content.
+- Third-party SDKs lacking full schemas that require egress testing.
+- Legacy logs/archives that may still hold old fields.
+- Checking for **new data categories** missed by simple parsers.
+- CSV/XLSX/PDF exports with hidden metadata.
 
-### 22.2. Rủi ro của DLP
+### 22.2. Risks of DLP
 
-| Giới hạn | Hệ quả |
+| Limitation | Consequence |
 | --- | --- |
-| False positive | Có thể block business event hợp lệ |
-| False negative | Không thấy encoding, ngôn ngữ hoặc format lạ |
-| Context dependence | Chuỗi số giống phone nhưng là order code |
-| OCR limitations | Ảnh mờ, hidden layers, unsupported file type |
-| Encrypted/binary payload | Scanner không xem được plaintext |
-| Matching excerpt | Alert log có thể tạo PII copy |
-| External scanner | Thêm một recipient/processing boundary |
-| Content sampling | Có blind spot với events ít gặp |
-| Model drift | Nền tảng ML classifier thay output semantics |
+| False positive | Can block valid business events |
+| False negative | Misses unusual encodings, languages, or formats |
+| Context dependence | Numeric order code resembling a phone number |
+| OCR limitations | Blurry images, hidden layers, unsupported file types |
+| Encrypted/binary payloads | Scanner cannot inspect plaintext |
+| Matching excerpts | Alert logs can create new PII copies |
+| External scanners | Adds another recipient/processing boundary |
+| Content sampling | Blind spots on rare events |
+| Model drift | ML classifier updates alter output semantics |
 
-### 22.3. Synthetic canary có mục đích rõ
+### 22.3. Purposeful Synthetic Canaries
 
-Trong sandbox, dùng marker không có ý nghĩa cá nhân, ví dụ **SYN-DO-NOT-EXPORT-MARKER**, đặt vào trường giả định không được thu. Quan sát marker **không xuất hiện** ở SDK payload, HTTP body, broker, APM, vendor test sink và DLQ. Không sử dụng real credentials/contacts làm canary.
+In a sandbox, place a non-personal marker—such as **SYN-DO-NOT-EXPORT-MARKER**—into a synthetic field that should never be collected. Verify the marker **never appears** in SDK payloads, HTTP bodies, brokers, APM, vendor test sinks, or DLQs. Never use real credentials or contacts as canaries.
 
-### 22.4. Không quá tin vào zero alerts
+### 22.4. Do Not Over-Trust Zero Alerts
 
-Không có DLP alert có thể do **scanner chưa có coverage, traffic chưa đi qua đúng collector, sampling, format không hỗ trợ hoặc label chưa được cập nhật**. Dashboard phải công khai **coverage and unknowns** bên cạnh alert count.
+Zero DLP alerts can result from **missing scanner coverage, traffic bypassing the collector, sampling, unsupported formats, or outdated labels**. Dashboards must surface **coverage and unknowns** alongside alert counts.
 
-## 23. Chỉ số giám sát excess collection
+## 23. Metrics for Monitoring Excess Collection
 
-Một hệ đo tốt cần biết **policy có hiệu lực ở đâu**, **đã phát hiện thu thập vượt phạm vi chưa** và **đã xử lý copies đến đâu**. Không nên chỉ đếm requests hoặc bytes.
+A sound measurement system shows **where policies are enforced**, **whether excess collection is detected**, and **how far copy cleanup has progressed**—not just request or byte counts.
 
-| Metric / tín hiệu | Mục tiêu | Giới hạn |
+| Metric / Signal | Goal | Limitation |
 | --- | --- | --- |
-| Unexpected fields per contract | Theo dõi field drift | Field hợp lệ vẫn có thể chứa nội dung không phù hợp |
-| Forbidden category emission | Bắt phone/token/document ở sai point | Cần classification đúng |
-| Unclassified field count | Biết blind spot do schema/metadata mới | Không đồng nghĩa field đó nguy hiểm chắc chắn |
-| Contract validation reject rate | Xem clients/SDK gửi thừa | Có thể tăng vì client version lệch |
-| Field-path count and fingerprint | Detect DTO/nested changes | Không cần giữ raw values |
-| Payload size P50/P95/P99 | Detect blob/projection expansion | Kích thước không cho biết sensitivity |
-| Row count by approved scope | Detect bulk/tenant overfetch | Legitimate workload cũng có thể lớn |
-| Distinct metric label cardinality | Phát hiện identifier làm label | Chỉ là dấu hiệu, không phân loại trực tiếp |
-| Location precision/frequency | Detect over-tracking | Phải hiểu business task |
-| Added SDK collectors/destinations | Shadow ingestion | Inventory cần được cập nhật |
-| Direct table reads by reader roles | Detect overfetch/bypass | Audit coverage theo DBMS |
-| CDC before/after sensitive fields | Phát hiện raw stream không cần | Some replication tasks hợp lệ |
-| Log request-body capture hits | Phát hiện raw telemetry | Scanner có false negatives |
-| Raw OCR text ingestion counts | Detect unnecessary extraction | Không tự kết luận OCR không được duyệt |
-| AI tool data category requests | Quan sát context overfetch | Có thể không thấy actual model usage |
-| DLQ/backfill oversized events | Copy amplification | Replay volume không nói sensitivity |
-| Historical record age in new export | Detect time-window drift | Purpose/retention phải rõ |
-| Data retained beyond purpose | Theo dõi lifecycle | Hệ thống backup cần policy riêng |
-| Unverified downstream copies | Closure coverage | Inventory có thể thiếu |
-| Rule action latency | Phát hiện containment trễ | SLA theo rủi ro |
-| False positives/negatives | Chất lượng detection | Ground truth bị giới hạn |
-| Owner review latency | Chậm xử lý contract drift | Không tự đánh giá severity |
-| Synthetic negative test pass rate | Regression của collection guard | Test không bao phủ mọi path |
+| Unexpected fields per contract | Track field drift | Approved fields can still hold inappropriate content |
+| Forbidden category emission | Catch phones/tokens/docs at wrong points | Depends on accurate classification |
+| Unclassified field count | Expose blind spots from new schemas/metadata | Does not prove a field is dangerous |
+| Contract validation reject rate | See clients/SDKs sending excess fields | Can spike on client version skew |
+| Field-path count and fingerprint | Detect DTO/nested changes | Requires no raw values |
+| Payload size P50/P95/P99 | Detect blob/projection expansion | Size does not indicate sensitivity |
+| Row count by approved scope | Detect bulk/tenant overfetch | Legitimate workloads can also be large |
+| Distinct metric label cardinality | Spot identifiers placed in labels | Signal only, not direct classification |
+| Location precision/frequency | Detect over-tracking | Requires understanding business task |
+| Added SDK collectors/destinations | Shadow ingestion | Requires keeping inventory updated |
+| Direct table reads by reader roles | Detect overfetch/bypass | Audit coverage varies by DBMS |
+| CDC before/after sensitive fields | Spot unnecessary raw streams | Some replication tasks are legitimate |
+| Log request-body capture hits | Detect raw telemetry | Scanners have false negatives |
+| Raw OCR text ingestion counts | Detect unneeded extraction | Does not prove OCR is unapproved |
+| AI tool data category requests | Observe context overfetch | May not show actual model usage |
+| DLQ/backfill oversized events | Copy amplification | Replay volume does not show sensitivity |
+| Historical record age in new export | Detect time-window drift | Purpose/retention must be clear |
+| Data retained beyond purpose | Track lifecycle | Backup systems require separate policy |
+| Unverified downstream copies | Closure coverage | Inventory may be incomplete |
+| Rule action latency | Spot delayed containment | Risk-dependent SLA |
+| False positives/negatives | Detection quality | Ground truth is limited |
+| Owner review latency | Delayed handling of contract drift | Does not directly measure severity |
+| Synthetic negative test pass rate | Collection guard regression | Tests do not cover every path |
 
-### 23.1. Không lấy trung bình che tail behavior
+### 23.1. Do Not Hide Tail Behavior Behind Averages
 
-Nếu 99% requests chứa ba fields và 1% chứa full customer profile, **average size** có thể gần bình thường. Theo dõi **P95/P99, maximum size band, forbidden category emission và event counts theo code path/version**, nhưng không tạo per-user dimension.
+If 99% of requests contain three fields and 1% contain full customer profiles, **average size** looks normal. Monitor **P95/P99, maximum size bands, forbidden category emissions, and event counts by code path/version**, without creating per-user dimensions.
 
-### 23.2. Denominator phải rõ
+### 23.2. Keep the Denominator Explicit
 
-**Violation rate = số observation vượt contract / số observation đã kiểm tra**. Nếu chỉ scan 10% traffic, không gọi đó là tỷ lệ toàn hệ thống mà không nêu sampling/coverage. Có thể đo count **pre-enforcement vs post-enforcement** để phân biệt client gửi thừa và dữ liệu đã được persist.
+**Violation rate = out-of-contract observations / inspected observations**. If only 10% of traffic is scanned, do not call it a system-wide rate without stating sampling and coverage. Counts **pre-enforcement vs. post-enforcement** help distinguish clients attempting excess submission from data actually persisted.
 
-### 23.3. Cần có metrics kiểm tra chính monitoring
+### 23.3. Metrics Monitoring the Monitoring System Itself
 
-- Collector có đang hoạt động và nhận events?
-- Contract registry version có đúng?
-- SDK/logging config đã áp đúng build không?
-- Có pipeline nào không gửi telemetry?
-- Có target nào không có field classification?
-- Có blind spot vì encrypted data hoặc file type không hỗ trợ?
-- Alert routing/owner có reachable và được acknowledge?
-- Diagnostic event có vô tình chứa PII không?
+- Is the collector active and receiving events?
+- Is the contract registry version up to date?
+- Are SDK/logging configs applied in the right builds?
+- Are any pipelines failing to emit telemetry?
+- Are any targets missing field classification?
+- Are there blind spots from encrypted data or unsupported file types?
+- Are alert routes/owners reachable and acknowledging?
+- Do diagnostic events accidentally contain PII?
 
-**Monitoring coverage** thấp có thể khiến zero alerts thành tín hiệu sai.
+Low **monitoring coverage** turns zero alerts into a false signal.
 
-## 24. Cảnh báo theo mức độ nghiêm trọng và confidence
+## 24. Alerting by Severity and Confidence
 
-Không dùng cùng một threshold cho tất cả collection points. Một **access token** xuất hiện ở log một lần có thể cần containment gấp hơn payload lớn nhưng hoàn toàn synthetic.
+Do not apply the same threshold across all collection points. A single **access token** appearing in logs once demands faster containment than a large payload that is purely synthetic.
 
-### 24.1. Bảng ưu tiên minh họa
+### 24.1. Illustrative Triage Table
 
-| Signal | Severity ví dụ | Hành động đầu tiên |
+| Signal | Example Severity | First Action |
 | --- | --- | --- |
-| Credential/private key trong telemetry hoặc vendor egress | Critical/High theo evidence | Chặn phát tiếp, xử lý key và scope |
-| PII contact mới vào public analytics event | High | Block/quarantine contract path, điều tra downstream |
-| Wrong-tenant raw records được ingest | High | Contain tenant boundary, per-target reconciliation |
-| Free-text/document không được duyệt ở AI provider | High theo category/recipient | Stop provider call, review copies và obligations |
-| Field unknown thuộc metadata nội bộ | Review | Xác minh type/purpose trước release |
-| Payload size tăng 30% không đổi schema | Warning/Investigate | Kiểm tra release và distribution |
-| Load tăng vì business peak nhưng fields vẫn đúng | Informational | Capacity observation, không tự coi violation |
-| One synthetic canary xuất hiện ở wrong destination | High regression finding | Xác minh route và sửa collector |
-| Retention job trễ trong backup có hold | Review theo policy | Check hold/retention, không tự xóa |
-| Vendor adds a new subprocessor | Governance review | Đối chiếu hợp đồng và actual data path |
+| Credential/private key in telemetry or vendor egress | Critical/High per evidence | Block further emission, handle key rotation and scope |
+| New PII contact in public analytics event | High | Block/quarantine contract path, investigate downstream |
+| Wrong-tenant raw records ingested | High | Contain tenant boundary, run per-target reconciliation |
+| Unapproved free-text/document at AI provider | High per category/recipient | Stop provider call, review copies and obligations |
+| Unknown internal metadata field | Review | Verify type/purpose before release |
+| 30% payload size jump without schema change | Warning/Investigate | Check release and distribution |
+| Load growth from business peak with compliant fields | Informational | Capacity observation, not automatically a violation |
+| One synthetic canary at wrong destination | High regression finding | Trace route and fix collector |
+| Retention job delayed on held backup | Policy-based review | Check hold/retention, do not auto-delete |
+| Vendor adds a new subprocessor | Governance review | Cross-check contract and actual data paths |
 
-**Severity là ví dụ**, phải cấu hình theo classification, scope, data subject impact, recipient, khả năng đã delivered và chính sách tổ chức. Không dùng bảng này thay incident classification hoặc nghĩa vụ pháp lý.
+**Severities are illustrative** and must be configured per classification, scope, data subject impact, recipient, likelihood of delivery, and organizational policy. Do not use this table in place of incident classification or legal obligations.
 
-### 24.2. Tách rule deterministic và anomaly
+### 24.2. Separating Deterministic Rules from Anomalies
 
-- **Deterministic violation:** Field bị explicit deny, token trong header analytics, sai tenant, unapproved recipient, default-deny schema. Có thể reject trước persistence/egress.
-- **Statistical anomaly:** Count/bytes tăng hoặc tần suất tracking bất thường. Cần triage context; không tự block tất cả operations nếu không có policy rõ.
-- **Content heuristic:** DLP nghi có PII trong free text. Có uncertainty, false positives/negatives; có thể quarantine hoặc review theo rủi ro.
-- **Coverage failure:** Scanner/collector tắt hoặc policy registry unreachable. Cần fail behavior được định nghĩa, tránh tự coi ALLOW.
+- **Deterministic violation:** Explicitly denied field, token in analytics header, wrong tenant, unapproved recipient, default-deny schema violation. Can be rejected prior to persistence/egress.
+- **Statistical anomaly:** Surge in counts/bytes or unusual tracking frequency. Needs contextual triage; do not auto-block all operations without clear policy.
+- **Content heuristic:** DLP suspects PII in free text. Involves uncertainty and false positives/negatives; quarantine or review based on risk.
+- **Coverage failure:** Scanner/collector offline or policy registry unreachable. Define explicit fail behavior instead of defaulting to ALLOW.
 
-### 24.3. Cảnh báo có ích phải hành động được
+### 24.3. Useful Alerts Must Be Actionable
 
-Một alert nên có **pointRef, purposeRef, policyVersion, ruleCode, observed category, count band, first/last observed, producerRelease, action taken, owner, evidenceRef**, không raw phone/email/prompt. Cần link tới runbook và state machine rõ.
+An alert should contain **pointRef, purposeRef, policyVersion, ruleCode, observed category, count band, first/last observed, producerRelease, action taken, owner, and evidenceRef**—never raw phone numbers, emails, or prompts. Link to a clear runbook and state machine.
 
-### 24.4. Không mở rộng data collection để tăng confidence
+### 24.4. Do Not Expand Data Collection to Boost Confidence
 
-Nếu alert chưa chắc chắn, có thể chạy **sandbox reproduction, schema probes, restricted inspection dưới quyền**, không bật raw request capture toàn production trong nhiều tuần. Root cause investigation vẫn phải tuân mục đích và retention.
+If an alert is uncertain, use **sandbox reproduction, schema probes, and restricted authorized inspection** rather than turning on production-wide raw request capture for weeks. Root cause investigation must still respect purpose and retention.
 
-## 25. False positives, false negatives và drift có chủ đích
+## 25. False Positives, False Negatives, and Intentional Drift
 
-Monitoring quá nhạy có thể làm đội vận hành bỏ qua cảnh báo hoặc tắt toàn bộ detection. Monitoring quá lỏng bỏ sót thay đổi nguy hiểm.
+Overly sensitive monitoring causes operators to ignore alerts or disable detection altogether. Overly lax monitoring misses dangerous regressions.
 
-### 25.1. Những nguyên nhân false positive
+### 25.1. Common Causes of False Positives
 
-- Một chuỗi orderRef có dạng số giống phone.
-- Synthetic test fixture có marker “PII_PATTERN”.
-- Feature mới thêm **approved enum** nhưng contract registry chưa rollout cùng lúc.
-- Batch backfill được owner approve làm row count tăng tạm.
-- Truy cập break-glass có thời hạn cho xử lý sự cố.
-- Database migration chạy projection rộng trong isolated/restricted environment.
-- Download file cho case có quyền, khác status analytics path.
+- A numeric orderRef shaped like a phone number.
+- A synthetic test fixture containing a `"PII_PATTERN"` marker.
+- A new feature adding an **approved enum** before the contract registry rolls out in sync.
+- An owner-approved batch backfill temporarily raising row counts.
+- Timeboxed break-glass access during incident response.
+- A database migration running wide projections inside an isolated/restricted environment.
+- Downloading a file for an authorized case, distinct from the status analytics path.
 
-### 25.2. Những nguyên nhân false negative
+### 25.2. Common Causes of False Negatives
 
-- PDF ảnh không scan/OCR được, hidden text layer.
-- Phone được encoded/base64 hoặc trong free text.
-- Scanner chỉ nhìn JSON body, không nhìn URL/header.
-- Analyzer không biết nested customFields.
-- Telemetry sampling bỏ sót sự kiện hiếm.
-- Source collection point không có instrumentation.
-- Thay đổi category nhưng không đổi field name.
-- Dữ liệu copy ở vendor không có visibility.
-- Dashboard labels chứa hashed identifiers không bị regex phát hiện.
+- Scanned image PDFs that are not OCR'd, or hidden text layers.
+- Phone numbers encoded/base64'd or buried in free text.
+- Scanners inspecting JSON bodies only, ignoring URLs/headers.
+- Analyzers missing nested `customFields`.
+- Telemetry sampling missing rare events.
+- Source collection points lacking instrumentation.
+- Field category changes without field name changes.
+- Copies held at vendors lacking visibility.
+- Dashboard labels holding hashed identifiers missed by regexes.
 
-### 25.3. Suppression phải có hạn
+### 25.3. Suppressions Must Expire
 
-Khi tạm bỏ qua alert hợp lệ, ghi **ruleRef, purpose, owner, scope, reason, expiry, approval và evidence**; không tạo global suppressions vì một synthetic test. Hết thời hạn phải re-evaluate. Không biến “noise” thành nguyên nhân mặc định tắt detection.
+When temporarily suppressing a valid alert, record **ruleRef, purpose, owner, scope, reason, expiry, approval, and evidence**; never create global suppressions for a single synthetic test. Re-evaluate upon expiration, and never treat "noise" as justification to disable detection by default.
 
-### 25.4. Baseline phải chịu review, không chỉ auto-learn
+### 25.4. Baselines Must Be Reviewed, Not Purely Auto-Learned
 
-Nếu học từ traffic có sẵn, một collector vốn thu thừa phone sẽ được xem là “normal”. Phân biệt **statistical baseline để thấy drift** với **approved policy baseline để biết đúng/sai**; không tự nâng allowed fields dựa vào observed prevalence.
+Learning solely from live traffic trains the system to treat a collector already over-collecting phone numbers as "normal." Distinguish **statistical baselines for detecting drift** from **approved policy baselines for compliance**; never auto-promote fields into allowlists based on observed prevalence.
 
-## 26. Phân quyền, tenant và actor context trong quan sát
+## 26. Authorization, Tenant, and Actor Context in Observation
 
-Một request có đúng fields vẫn có thể là excess collection nếu lấy **data của tenant khác, user không có case hoặc quá nhiều records**.
+A request with approved fields is still excess collection if it pulls **another tenant's data, cases outside user assignment, or excessive records**.
 
-### 26.1. Trust boundary
+### 26.1. Trust Boundary
 
 ~~~text
 Authenticated actor/workload
@@ -985,9 +985,9 @@ Authenticated actor/workload
   -> privacy-safe observation metadata
 ~~~
 
-Không dùng **client-provided tenantId** hoặc tracing baggage làm authority. Một user web authenticated nhưng dùng service DB account chung không tự khiến database biết end-user identity; cần app policy hoặc trusted DB context được thiết kế đúng.
+Never treat **client-provided tenantId** or tracing baggage as authority. An authenticated web user sharing a pooled DB service account does not automatically convey end-user identity to the database; properly designed application policy or trusted DB context is required.
 
-### 26.2. Cách kiểm tra wrong-tenant bằng synthetic data
+### 26.2. Testing Wrong-Tenant Isolation with Synthetic Data
 
 ~~~text
 Tenant SYN-A: local orderRef = 041
@@ -1005,19 +1005,19 @@ Monitoring:
   not raw customer or order reference labels
 ~~~
 
-### 26.3. Kiểm tra session/caches
+### 26.3. Inspecting Sessions and Caches
 
-Một shared cache keyed only by orderRef có thể trả row sai tenant; một connection pool có thể leak session variable, một batch worker có thể dùng credentials rộng. Monitor **effective result scope, cache partitioning, pooled session reset and permission drift**, không chỉ schema validation.
+A shared cache keyed solely by `orderRef` can serve another tenant's row; a connection pool can leak session variables; a batch worker can hold overly broad credentials. Monitor **effective result scope, cache partitioning, pooled session resets, and permission drift**, not just schema validation.
 
-### 26.4. Identity của third-party SDK
+### 26.4. Third-Party SDK Identity
 
-Nếu cùng SDK chạy dưới nhiều purposes, metrics phải phân biệt **which service/project/destination** thực sự nhận dữ liệu, nhưng không dùng API key/secret nguyên văn làm label. Dùng approved **integrationRef hoặc hashed static project reference** theo governance.
+If the same SDK operates under multiple purposes, metrics must distinguish **which service/project/destination** actually receives data without using plaintext API keys/secrets as labels. Use an approved **integrationRef or hashed static project reference** under governance.
 
-## 27. Spring Boot: Chặn extra JSON fields trước khi persist
+## 27. Spring Boot: Blocking Extra JSON Fields Before Persistence
 
-Một ví dụ Java/Spring Boot giúp thực hiện input contract. Mục tiêu là **không lưu và không forward fields ngoài allowlist**; không sử dụng full request-body logging làm biện pháp kiểm tra.
+A Java/Spring Boot example illustrates input contract enforcement. The goal is **neither storing nor forwarding fields outside the allowlist**; never rely on full request-body logging as a verification mechanism.
 
-### 27.1. DTO chỉ chứa fields cần
+### 27.1. Minimal Field DTO
 
 ~~~java
 public record StatusUpdateRequest(
@@ -1026,11 +1026,11 @@ public record StatusUpdateRequest(
 ) {}
 ~~~
 
-Với Jackson, **một DTO ít fields không bảo đảm unknown properties bị reject** nếu configuration bỏ qua unknown. Kiểm tra cấu hình, serializer version và integration path. Trong API external, có thể chọn strict reject hoặc controlled projection tùy tương thích, nhưng không copy extras vào logs/cache.
+With Jackson, **a narrow DTO does not guarantee unknown properties are rejected** if configuration ignores unknowns. Verify configuration, serializer versions, and integration paths. In external APIs, choose strict rejection or controlled projection depending on compatibility, but never copy extras into logs/caches.
 
-### 27.2. Guard kiểm tra chính xác field set
+### 27.2. Exact Field-Set Guard
 
-Ví dụ Java 17 với Jackson 2.x dùng tại một **trusted boundary**:
+Java 17 with Jackson 2.x example used at a **trusted boundary**:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -1089,9 +1089,9 @@ public final class StatusPayloadGuard {
 }
 ~~~
 
-Đây là **code minh họa**; không tự tạo REST Controller, giới hạn multipart, network, auth, idempotency, schema registry hoặc tenant policy. Trong production cần kiểm tra **body-size limit từ proxy/container trước khi cấp phát memory**, JSON nesting/depth và content type, request metadata, plus authorization/resource ownership.
+This is **illustrative code**; it does not implement a full REST controller, multipart limits, network controls, auth, idempotency, schema registry, or tenant policies. Production deployments must enforce **proxy/container body-size limits before memory allocation**, JSON nesting/depth and content-type checks, request metadata validation, plus authorization/resource ownership.
 
-### 27.3. Controller không nên lấy exception raw làm log
+### 27.3. Controllers Must Not Log Raw Exceptions/Payloads
 
 ~~~java
 // Pseudocode flow, not a complete controller:
@@ -1103,23 +1103,23 @@ public final class StatusPayloadGuard {
 // never logger.info("body=" + new String(bodyBytes))
 ~~~
 
-### 27.4. Giới hạn của guard
+### 27.4. Limitations of the Guard
 
-- Phát hiện extra fields theo **tên**, không phát hiện PII ẩn trong trường status hoặc orderRef.
-- Nếu dữ liệu đã đi qua reverse proxy/APM capture raw body thì server reject chưa xóa copy đó.
-- Không tự giới hạn row scope hoặc kiểm tra auth.
-- Không kiểm tra free-text/multipart/PDF/URL/headers.
-- Nếu endpoint hợp pháp cho optional fields, phải thiết kế contract riêng.
-- Nếu service dùng streaming parser, cách kiểm tra nên tương thích với payload large/streaming.
-- Không coi lỗi hợp đồng là proof mọi consumer/vendor chưa nhận bytes.
+- Detects extra fields by **name**, not PII hidden inside `status` or `orderRef`.
+- If data already passed through a reverse proxy/APM capturing raw bodies, server rejection does not delete that copy.
+- Does not enforce row scope or authorization by itself.
+- Does not inspect free text, multipart, PDF, URLs, or headers.
+- If an endpoint legitimately supports optional fields, a dedicated contract is needed.
+- If the service uses streaming parsers, checks must fit large/streaming payloads.
+- A contract error does not prove downstream consumers/vendors received zero bytes.
 
-### 27.5. Quan sát violation an toàn
+### 27.5. Privacy-Safe Violation Observation
 
-Một handler có thể ghi **contractRef, action=REJECT, unexpectedFieldCount, routeTemplate, policyVersion** sau khi kiểm tra actual field paths. Không log raw body hoặc field values; nếu tên field nhạy cảm, có thể dùng category/ref thay tên thô.
+A handler can emit **contractRef, action=REJECT, unexpectedFieldCount, routeTemplate, and policyVersion** after inspecting actual field paths. Never log raw bodies or field values; if field names themselves are sensitive, log category/ref instead of raw names.
 
-## 28. Java/JUnit: Negative regression test với dữ liệu giả
+## 28. Java/JUnit: Negative Regression Tests with Synthetic Data
 
-Test nhỏ sau minh họa guard **không nhận unexpected phone** mà không cần dùng số thật.
+This small test demonstrates that the guard **rejects unexpected phone numbers** without using real numbers.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1165,38 +1165,38 @@ class StatusPayloadGuardTest {
 }
 ~~~
 
-### 28.1. Điều gì chưa được test?
+### 28.1. What Remains Untested?
 
-Test unit chưa chứng minh **HTTP gateway không ghi body, APM không thu query/header, API authorization đúng, client SDK không gửi phone, broker không giữ raw**. Cần integration tests capture actual bytes ở **browser→network→proxy→service→event/log/vendor test sink** trong sandbox.
+Unit tests do not prove **HTTP gateways skip body logging, APMs drop queries/headers, API authorization works, client SDKs omit phones, or brokers hold no raw payloads**. Integration tests must capture actual bytes across **browser → network → proxy → service → event/log/vendor test sink** in a sandbox.
 
-### 28.2. Kiểm tra version drift
+### 28.2. Checking Version Drift
 
-Tạo test cho field mới, nested customer object, unknown header, query string chứa fake email, multipart attachment không được duyệt và schema update. Khi baseline đổi phải có review; không đổi test cho PASS bằng cách thêm mọi field vào ALLOWED.
+Write tests for new fields, nested customer objects, unknown headers, query strings with fake emails, unapproved multipart attachments, and schema updates. Require review whenever the baseline changes; never make a test PASS simply by adding every new field to `ALLOWED`.
 
-### 28.3. Không dùng dữ liệu người dùng thật
+### 28.3. Never Use Real User Data
 
-Dùng **SYN-ORDER**, placeholder không liên hệ được, fake tokens và isolated test endpoints. Test với raw token/phone thật sẽ tạo thêm bản sao trong CI artifacts và logs, trái chính mục tiêu giám sát excess collection.
+Use **SYN-ORDER**, uncontactable placeholders, fake tokens, and isolated test endpoints. Testing with real raw tokens or phone numbers creates extra copies in CI artifacts and logs, defeating the goal of excess collection monitoring.
 
-## 29. SQL: Quan sát query scope bằng metadata thay vì đọc raw PII
+## 29. SQL: Observing Query Scope Using Metadata Instead of Reading Raw PII
 
-Ví dụ dưới dựa PostgreSQL và schema **giả định**. Mục tiêu là minh họa nguyên tắc SQL probes **không tự dump customer rows**. Chỉ chạy trong sandbox/đúng quyền; DBMS khác có catalog/privilege semantics khác nhau.
+The examples below assume PostgreSQL and a **hypothetical schema**. The objective is demonstrating SQL probes that **do not dump customer rows**. Run only in sandboxes with appropriate privileges; other DBMSs have different catalog/privilege semantics.
 
-### 29.1. Inventory schema columns
+### 29.1. Schema Column Inventory
 
 ~~~sql
--- Metadata review: không trả giá trị thực của người dùng.
+-- Metadata review: returns no real user values.
 SELECT table_schema, table_name, column_name, data_type
 FROM information_schema.columns
 WHERE table_schema IN ('app_private', 'data_contract')
 ORDER BY table_schema, table_name, ordinal_position;
 ~~~
 
-So với **classification catalog/approved field set**. Một cột được đặt tên status có thể đổi semantics, do đó metadata scan không đủ để đánh giá nội dung.
+Compare against the **classification catalog/approved field set**. A column named `status` can drift semantically, so metadata scans alone cannot validate actual content.
 
-### 29.2. Kiểm tra effective privileges
+### 29.2. Checking Effective Privileges
 
 ~~~sql
--- Giả định các đối tượng/roles tồn tại trong sandbox.
+-- Assumes objects/roles exist in sandbox.
 SELECT
     has_table_privilege(
         'status_reader',
@@ -1210,9 +1210,9 @@ SELECT
     ) AS can_read_status_view;
 ~~~
 
-Đối với reader chỉ cần view, kỳ vọng **baseTable=false, statusView=true**. Cần kiểm tra thêm **role inheritance/PUBLIC, security-definer functions, ownership, row-level security/owner bypass và external copies**. Một query quyền không chứng minh toàn bộ effective access.
+For a reader that only needs the view, the expectation is **baseTable=false, statusView=true**. Also inspect **role inheritance/PUBLIC, security-definer functions, ownership, row-level security/owner bypass, and external copies**. One privilege query does not prove full effective access.
 
-### 29.3. Bảng chỉ lưu metadata collection observations
+### 29.3. Metadata-Only Table for Collection Observations
 
 ~~~sql
 CREATE TABLE monitoring_collection_observation (
@@ -1229,9 +1229,9 @@ CREATE TABLE monitoring_collection_observation (
 );
 ~~~
 
-**Không có cột raw_payload, customer_phone, delivery_address hoặc auth_token**. Dù là metadata, bảng này vẫn cần owner, access, retention, protected audit và limits.
+**There are no raw_payload, customer_phone, delivery_address, or auth_token columns**. Even as metadata, this table requires an owner, access controls, retention, protected auditing, and limits.
 
-### 29.4. Phát hiện drift theo đường và policy
+### 29.4. Detecting Drift by Point and Policy
 
 ~~~sql
 SELECT
@@ -1247,15 +1247,15 @@ GROUP BY collection_point_ref, policy_version, decision_code
 ORDER BY unexpected_fields DESC;
 ~~~
 
-Đây là truy vấn báo cáo metadata; **không biết nội dung field**, không phân biệt false positive, và có thể có sampling bias. Dùng cùng **owner-approved contract version và source telemetry coverage** khi kết luận.
+This is a metadata reporting query; **it does not know field contents**, cannot separate false positives, and may reflect sampling bias. Pair it with **owner-approved contract versions and source telemetry coverage** when drawing conclusions.
 
-### 29.5. Không cho scanner dùng tài khoản DB owner
+### 29.5. Never Grant DB Owner Accounts to Scanners
 
-Scanner chỉ cần catalog/approved view có thể dùng **read-only role ít quyền**. Không bật SELECT toàn base tables hoặc raw SQL bind logs chỉ để làm dashboard. Nếu cần privileged inspection trong incident, dùng **timeboxed break-glass, audit và restricted analysis**.
+A scanner that only needs catalogs/approved views can use a **least-privileged read-only role**. Do not turn on full base-table SELECT or raw SQL bind logging merely to feed a dashboard. If privileged inspection is needed during an incident, use **timeboxed break-glass, auditing, and restricted analysis**.
 
-## 30. Policy-as-code cho giám sát Excess collection
+## 30. Policy-as-Code for Excess Collection Monitoring
 
-Pseudo YAML bên dưới mô tả các rules cần được triển khai ở **CI, SDK, API, egress gateway, logging và lifecycle workers**; nó **không phải cấu hình runnable** của một sản phẩm cụ thể.
+The pseudo-YAML below describes rules to implement across **CI, SDKs, APIs, egress gateways, logging, and lifecycle workers**; it is **not runnable configuration** for any specific product.
 
 ~~~yaml
 policy_id: excess_collection_monitoring
@@ -1350,9 +1350,9 @@ governance:
   use_per_target_outcome_states: true
 ~~~
 
-### 30.1. Điểm thực thi policy
+### 30.1. Policy Enforcement Points
 
-| Rule | Nơi áp |
+| Rule | Enforcement Point |
 | --- | --- |
 | Allowed form/SDK properties | Client event builder, tag manager policy |
 | API request fields and max body | Gateway/controller/serializer |
@@ -1366,19 +1366,19 @@ governance:
 | Schema drift review | CI/CD contracts and owner approval |
 | Incident copy cleanup | Per-target disposal workflow |
 
-### 30.2. Config không phải bằng chứng runtime
+### 30.2. Configuration Is Not Runtime Evidence
 
-Một YAML rule có thể đúng nhưng **SDK không nạp config, một endpoint bypass gateway hoặc APM auto-capture có bản mặc định riêng**. Cần capture actual bytes/destinations trong sandbox và sampling/monitoring rõ coverage ở production.
+A YAML rule can look right while an **SDK fails to load the config, an endpoint bypasses the gateway, or an APM's auto-capture retains its own defaults**. Capture actual bytes/destinations in a sandbox and track explicit production coverage/sampling.
 
-### 30.3. Chính sách có thể xung đột
+### 30.3. Policies Can Conflict
 
-Một purpose contract cho courier được lấy address, trong khi global analytics contract cấm. Nếu một event cùng lúc đi vào analytics SDK, nó **không tự hợp lệ vì courier có quyền address**. Conflict giải quyết theo **recipient/collection point/purpose**, không dùng “highest privilege wins”.
+A courier purpose contract may permit collecting `address`, while a global analytics contract forbids it. If an event simultaneously feeds the analytics SDK, it does **not automatically become valid just because the courier is permitted the address**. Resolve conflicts by **recipient, collection point, and purpose**, not "highest privilege wins."
 
-## 31. Evidence, các trạng thái phát hiện và xác minh
+## 31. Evidence, Detection States, and Verification
 
-Một finding cần theo dõi **điểm phát hiện, hệ thống đã làm gì, data raw đã đi đến đâu và remediation tới đâu**, không chỉ một trạng thái resolved.
+A finding needs to track **where it was detected, what action the system took, where raw data traveled, and how far remediation progressed**, rather than a single `resolved` status.
 
-### 31.1. Mẫu finding metadata-only
+### 31.1. Metadata-Only Finding Sample
 
 ~~~json
 {
@@ -1404,63 +1404,63 @@ Một finding cần theo dõi **điểm phát hiện, hệ thống đã làm gì
 }
 ~~~
 
-Ví dụ hoàn toàn hư cấu. **BLOCKED_AT_SDK** có thể là bằng chứng đã chặn **một boundary**, không chứng minh không có bản trong offline buffer, APM hoặc vendor; per-target states phải độc lập.
+This example is completely synthetic. **BLOCKED_AT_SDK** proves blocking at **one boundary**, not that copies are absent from offline buffers, APM, or vendors; per-target states must remain independent.
 
-### 31.2. State machine nên tách
+### 31.2. Separating the State Machine
 
-| State | Ý nghĩa | Không được suy |
+| State | Meaning | Do Not Infer |
 | --- | --- | --- |
-| OBSERVED | Một tín hiệu được ghi nhận | Chắc chắn là vi phạm |
-| CLASSIFIED | Đánh giá category/impact | Scope đã đầy đủ |
-| POLICY_VIOLATION_CONFIRMED | So với approved contract thấy sai | Dữ liệu đã delivered |
-| CONTAINMENT_REQUESTED | Gửi lệnh dừng/ngăn | Lệnh đã áp |
-| ENFORCEMENT_APPLIED | Một system báo đã chặn | Không có bypass path |
-| EFFECTIVE_PREVENTION_VERIFIED | Test cho thấy đường cụ thể không còn collect | Downstream copies đã xóa |
-| COPY_INVENTORY_PENDING | Chưa biết đủ data sinks | Không có copies |
-| DISPOSITION_REQUESTED | Đã yêu cầu xóa/restrict | Đã xử lý |
-| DISPOSITION_APPLIED | Target báo áp | Bản backup/subprocessor đã sạch |
-| DISPOSITION_VERIFIED | Có evidence cho target/scope | Mọi target chưa biết đã sạch |
-| PARTIAL | Một hoặc nhiều target chưa hoàn tất | Có thể đóng toàn bộ |
-| UNKNOWN | Thiếu coverage/chứng cứ | Có hoặc không có sự cố chắc chắn |
-| CLOSED_WITH_LIMITATIONS | Quyết định đóng với caveats rõ | Mọi residual risk bằng zero |
+| OBSERVED | A signal was recorded | Definitely a violation |
+| CLASSIFIED | Category/impact assessed | Scope is complete |
+| POLICY_VIOLATION_CONFIRMED | Mismatch against approved contract verified | Data was delivered externally |
+| CONTAINMENT_REQUESTED | Stop/prevent instruction issued | Instruction already applied |
+| ENFORCEMENT_APPLIED | One system reports blocking | No bypass paths remain |
+| EFFECTIVE_PREVENTION_VERIFIED | Tests show the specific path stopped collecting | Downstream copies were deleted |
+| COPY_INVENTORY_PENDING | Data sinks not yet fully mapped | No copies exist |
+| DISPOSITION_REQUESTED | Deletion/restriction requested | Already processed |
+| DISPOSITION_APPLIED | Target reports execution | Backups/subprocessors are clean |
+| DISPOSITION_VERIFIED | Evidence exists for target/scope | Every unknown target is clean |
+| PARTIAL | One or more targets remain incomplete | Entire case can be closed |
+| UNKNOWN | Missing coverage/evidence | Presence or absence of an incident |
+| CLOSED_WITH_LIMITATIONS | Closed with documented caveats | All residual risk is zero |
 
-### 31.3. Metadata cũng cần retention
+### 31.3. Metadata Also Needs Retention
 
-FindingRef, sourceAssetRef, policyVersion, count band và event timestamps có thể liên kết tới một chủ thể/sự kiện. Hạn quyền dashboard, thời gian lưu và export theo mục đích giám sát. Không đưa raw customer identifiers vào incident summary rộng.
+FindingRef, sourceAssetRef, policyVersion, count bands, and event timestamps can still link to a subject or event. Restrict dashboard permissions, retention periods, and exports to the monitoring purpose. Never place raw customer identifiers into broad incident summaries.
 
-### 31.4. Điều gì là bằng chứng PASS?
+### 31.4. What Counts as PASS Evidence?
 
-**CI schema PASS** chứng minh contract trước deploy; **SDK network capture PASS** chứng minh test environment; **production metrics** cho thấy một khoảng quan sát; **effective ACL probes** xác minh quyền; **vendor attestation** có phạm vi/giới hạn. Không gộp thành “mọi data đã an toàn” khi thiếu đường, thiếu thời gian hoặc unknown copies.
+**CI schema PASS** verifies the contract pre-deploy; **SDK network capture PASS** verifies the test environment; **production metrics** cover an observation window; **effective ACL probes** verify privileges; **vendor attestations** carry scope/limits. Never collapse these into "all data is safe" when paths, time windows, or copies remain unknown.
 
-## 32. Retention, correction và deletion sau khi đã thu thập thừa
+## 32. Retention, Correction, and Deletion After Excess Collection
 
-Một lỗi excess collection có thể được sửa ở source nhưng các bytes trước đó đã nằm trong **DB, log, analytics SaaS, mobile offline buffer, search index, vector store, broker, DLQ, exports và backups**. Việc ngăn phát thêm không đủ để xử lý **hậu quả lịch sử**.
+An excess collection bug can be fixed at the source while previously captured bytes remain in **DBs, logs, analytics SaaS, mobile offline buffers, search indexes, vector stores, brokers, DLQs, exports, and backups**. Stopping future collection is insufficient to resolve **historical exposure**.
 
-### 32.1. Phân biệt các thao tác
+### 32.1. Distinguishing Remediation Operations
 
-| Operation | Tác dụng | Giới hạn |
+| Operation | Effect | Limitation |
 | --- | --- | --- |
-| Stop new collection | Chặn event/field mới | Copies cũ chưa được xử lý |
-| Reject API unknown fields | Ngăn persistence trong service đó | Proxy/APM có thể đã nhận raw |
-| Revoke SDK/vendor access | Ngăn recipient truy cập qua một đường | Dữ liệu vendor đã tải/lưu còn |
-| Mask output | Giảm dữ liệu người xem nhìn thấy | Source raw vẫn có thể tồn tại |
-| Correct source value | Cập nhật dữ liệu sai | Cached/derived copies có thể stale |
-| Delete DB row | Xử lý một source target | Broker/backups/search/index vẫn còn |
-| Expire log/topic retention | Xử lý theo lịch storage | Không đảm bảo immediate physical erasure |
-| Publish tombstone | Yêu cầu stream state xóa theo key | Segments/backups/subscribers còn bản |
-| Destroy encryption key | Hạn decrypt qua key path | Plaintext đã export không biến mất |
-| Disposition downstream | Xử lý/restrict per target | Cần evidence và hold review |
-| Restore with current policy | Ngăn stale data xuất hiện lại | Phải reconcile current deletion/correction |
+| Stop new collection | Blocks new events/fields | Historical copies remain untouched |
+| Reject API unknown fields | Prevents persistence in that service | Proxy/APM may have received raw payload |
+| Revoke SDK/vendor access | Stops recipient access via one path | Data already downloaded/stored by vendor persists |
+| Mask output | Reduces what viewers see | Raw source may still exist |
+| Correct source value | Updates wrong data | Cached/derived copies may be stale |
+| Delete DB row | Handles one source target | Broker/backups/search/index remain |
+| Expire log/topic retention | Follows storage schedule | Does not guarantee immediate physical erasure |
+| Publish tombstone | Requests stream state deletion by key | Segments/backups/subscribers still hold copies |
+| Destroy encryption key | Blocks decryption via key path | Already exported plaintext does not vanish |
+| Disposition downstream | Handles/restricts per target | Needs evidence and hold review |
+| Restore with current policy | Prevents stale data from reappearing | Must reconcile current deletions/corrections |
 
-### 32.2. Không tự áp một thời hạn chung
+### 32.2. Do Not Apply One Universal Time Limit
 
-Retention có thể phụ thuộc **purpose, policy, hợp đồng, data category, preservation hold và yêu cầu áp dụng**. Không có một con số ngày đúng cho mọi logs, SDK buffers, backups hay audit evidence. Monitoring nên so **retentionPolicyRef và observedAge/target state**.
+Retention depends on **purpose, policy, contracts, data category, preservation holds, and applicable requirements**. No single day count fits all logs, SDK buffers, backups, or audit evidence. Monitoring should compare **retentionPolicyRef against observedAge/target state**.
 
-### 32.3. Một hold không phải quyền tiếp tục sử dụng
+### 32.3. A Hold Is Not Permission to Keep Using Data
 
-Có thể cần giữ chứng cứ trong vault vì nghĩa vụ bảo toàn, nhưng không tự cho phép SDK analytics tiếp tục **sử dụng hoặc chia sẻ phone**. Tách **preserve restricted evidence** khỏi **serve/process for normal purpose**.
+Evidence may need to be held in a vault for preservation duties, but that does not permit analytics SDKs to keep **using or sharing phone numbers**. Separate **preserve restricted evidence** from **serve/process for normal purpose**.
 
-### 32.4. Source corrected, event stale
+### 32.4. Source Corrected, Event Stale
 
 ~~~text
 T0: SDK V1 captures full contact + status
@@ -1477,52 +1477,52 @@ Required:
   Verify existing V1 copies separately
 ~~~
 
-Không so trực tiếp sequence version của SDK với decision version của deletion ledger như chúng thuộc cùng một thứ tự; phải dùng **domain precedence và authoritative current state**.
+Do not directly compare an SDK sequence version against a deletion ledger decision version as if they belong to the same ordering; use **domain precedence and authoritative current state**.
 
-### 32.5. Evidence per target
+### 32.5. Per-Target Evidence
 
-Một action cleanup chỉ có thể báo **DB=VERIFIED, SDK_OFFLINE_QUEUE=PENDING, APM=PARTIAL, VENDOR_BACKUP=UNKNOWN**. Overall phải giữ **PARTIAL**; source cleanup hoàn tất không chứng minh mọi nơi đã xử lý.
+A cleanup action might only be able to report **DB=VERIFIED, SDK_OFFLINE_QUEUE=PENDING, APM=PARTIAL, VENDOR_BACKUP=UNKNOWN**. The overall status must remain **PARTIAL**; completed source cleanup does not prove every sink was handled.
 
-## 33. Playbook ứng phó khi phát hiện excess collection
+## 33. Incident Response Playbook for Detected Excess Collection
 
-Khi hệ thống phát hiện field nhạy cảm ngoài purpose, cần phản ứng theo rủi ro và **không biến quá trình điều tra thành một luồng sao chép raw data lớn hơn**.
+When sensitive fields outside approved purpose are detected, respond according to risk and **do not turn the investigation into a larger raw data copying pipeline**.
 
-### 33.1. Các bước incident/issue handling
+### 33.1. Incident/Issue Handling Steps
 
-1. **Tiếp nhận:** Từ deterministic policy, DLP, report của người dùng, vendor, QA hoặc anomaly.
-2. **Phân loại tín hiệu:** Confirm field/category, purpose, severity, confidence, coverage.
-3. **Xác định source và đường:** SDK, form, API, database, broker, log, AI tool, export hay third-party.
-4. **Xác minh phạm vi:** Các phiên bản app/SDK, tenants/records, thời gian, count/size band, recipients và data destinations.
-5. **Containment mới:** Disable autocapture, reject unknown fields, chặn egress/vendor route, revoke unapproved grants hoặc isolate job.
-6. **Ưu tiên bảo vệ evidence:** Metadata-only audit; raw chỉ khi thật cần và với quyền/trách nhiệm riêng.
-7. **Đánh giá đã nhận thực tế:** Có raw request vượt boundary chưa? Broker/vendor/SaaS có ACK/ingestion không? Lưu trữ chưa?
-8. **Kiểm tra bản sao:** APM, error logs, offline queue, retries/DLQ, snapshots, exports, search, AI prompts, vendor caches và backups.
-9. **Xử lý credentials:** Nếu session token/API key bị thu, đánh giá revoke/rotation, scope và attack exposure.
-10. **Sửa gốc:** Explicit DTO/schema, SDK settings, DB projection, row policy, IAM, contract approval và retention rule.
-11. **Regression tests:** Synthetic marker, wrong-tenant, new field, hidden metadata, stale replay và logging behavior.
-12. **Correction/disposition:** Áp các quyết định xóa/restrict/correct theo per-target copy policy/hold.
-13. **Đánh giá nghĩa vụ thông báo:** Theo policy/hợp đồng/pháp luật áp dụng; không tự bịa ngưỡng hay deadline.
-14. **Verify containment:** Actual emitted bytes, network destinations, denied permissions và source pipeline.
-15. **Báo cáo minh bạch:** Confirmed impact, unknowns, residual risk, copy targets chưa khắc phục và next owner.
-16. **Phòng tái diễn:** Thêm CI schema guard, SDK version monitor, purpose/data owner review và alert coverage check.
+1. **Intake:** From deterministic policy, DLP, user/vendor report, QA, or anomaly detection.
+2. **Signal triage:** Confirm field/category, purpose, severity, confidence, and coverage.
+3. **Identify source and path:** SDK, form, API, database, broker, log, AI tool, export, or third party.
+4. **Verify scope:** App/SDK versions, tenants/records, timeframes, count/size bands, recipients, and data destinations.
+5. **Contain new collection:** Disable autocapture, reject unknown fields, block egress/vendor route, revoke unapproved grants, or isolate jobs.
+6. **Protect evidence first:** Metadata-only audits; access raw data only when strictly necessary under dedicated authority and accountability.
+7. **Assess actual receipt:** Did raw requests cross boundaries? Did brokers/vendors/SaaS ACK or ingest them? Were they stored?
+8. **Inventory copies:** APM, error logs, offline queues, retries/DLQ, snapshots, exports, search, AI prompts, vendor caches, and backups.
+9. **Handle credentials:** If session tokens/API keys were captured, assess revocation/rotation, scope, and exposure.
+10. **Fix root cause:** Explicit DTO/schema, SDK settings, DB projections, row policies, IAM, contract approvals, and retention rules.
+11. **Regression tests:** Synthetic markers, wrong-tenant checks, new fields, hidden metadata, stale replays, and logging behavior.
+12. **Correction/disposition:** Apply deletion/restriction/correction decisions per target according to copy policy and holds.
+13. **Assess notification duties:** Per applicable policies, contracts, and laws; do not invent thresholds or deadlines.
+14. **Verify containment:** Actual emitted bytes, network destinations, denied permissions, and source pipelines.
+15. **Transparent reporting:** Confirmed impact, unknowns, residual risk, unremediated copy targets, and next owner.
+16. **Prevent recurrence:** Add CI schema guards, SDK version monitors, purpose/data owner reviews, and alert coverage checks.
 
-### 33.2. Không gọi một anomaly là breach trước khi có bằng chứng
+### 33.2. Do Not Call Every Anomaly a Breach Before Evidence
 
-Payload size tăng có thể do approved feature. Mặt khác, một field credential xuất hiện trong logs có thể cần xử lý ngay mà không chờ thống kê hoàn hảo. Phân biệt **candidate signal → confirmed policy violation → confirmed downstream exposure → remediated**, với severity và uncertainty.
+A payload size spike may stem from an approved feature. Conversely, a credential field appearing in logs may require immediate action without waiting for perfect statistics. Distinguish **candidate signal → confirmed policy violation → confirmed downstream exposure → remediated**, tracking severity and uncertainty.
 
-### 33.3. Không đưa raw data vào ticket
+### 33.3. Never Paste Raw Data into Tickets
 
-Một nhân viên thấy phone trong analytics event có thể muốn chụp màn hình và dán vào incident channel. Điều này **tạo bản sao mới và thêm recipients**. Sử dụng **restricted evidenceRef, field path/category và hashes của artifacts khi phù hợp**; không dùng hash raw phone làm identifier phổ biến vì dictionary attacks.
+An engineer spotting a phone number in analytics events might be tempted to screenshot and paste it into an incident channel. Doing so **creates a new copy and adds new recipients**. Use **restricted evidenceRefs, field paths/categories, and artifact hashes where suitable**; never use hashes of raw phone numbers as widespread identifiers due to dictionary attacks.
 
-### 33.4. Xử lý quyền vendor và subprocessors
+### 33.4. Handling Vendor and Subprocessor Access
 
-Nếu raw đã đi tới vendor, cần xác định **endpoint/account/project, logs, storage, backups, support access và onward processors** trong hợp đồng/thiết kế thực. Chỉ một email “đã xóa” hoặc API 200 không chứng minh tất cả copies đã disposed; ghi mức evidence và giới hạn.
+If raw data reached a vendor, identify the **endpoint/account/project, logs, storage, backups, support access, and onward processors** in actual contracts and architecture. A single "deleted" email or HTTP 200 does not prove all copies were disposed; record evidence levels and limitations.
 
-## 34. Dashboard và quy trình vận hành monitoring
+## 34. Dashboards and Monitoring Operations
 
-Một dashboard tốt giúp owner thấy **coverage, policy violations, trend, residual copies và các reviews đến hạn**. Không biến dashboard thành bảng data khách.
+A good dashboard shows owners **coverage, policy violations, trends, residual copies, and overdue reviews**. Never turn the dashboard into a customer data table.
 
-### 34.1. Các nhóm thông tin gợi ý
+### 34.1. Recommended Information Groups
 
 ~~~text
 Collection governance:
@@ -1556,97 +1556,97 @@ Assurance:
   - evidence freshness
 ~~~
 
-### 34.2. Dashboard không cần raw drill-down mặc định
+### 34.2. Dashboards Do Not Need Raw Drill-Down by Default
 
-Operator thường cần **serviceRef, category, policyVersion, count, status, owner và safe evidenceRef**. Nếu case investigation cần raw, mở **separate restricted workflow** có justification, audit và retention; không mở theo một nút showAllPayloads cho mọi engineer.
+Operators typically need **serviceRef, category, policyVersion, count, status, owner, and safe evidenceRef**. If a case investigation truly needs raw inspection, open a **separate restricted workflow** with justification, auditing, and retention—never expose a `showAllPayloads` button to all engineers.
 
-### 34.3. Review cadence theo rủi ro
+### 34.3. Risk-Based Review Cadence
 
-- **Trong mỗi deployment:** schema diff, SDK config, new destination/field.
-- **Liên tục hoặc theo streaming window:** deterministic violations, unusual payload/row rates và coverage gaps.
-- **Theo kỳ vận hành:** data owner review, stale policy contracts, vendor/subprocessor/retention changes.
-- **Sau incident/replay/restore:** xác minh old raw data không được phát lại, effective permissions đúng.
-- **Khi purpose thay đổi:** cập nhật hợp đồng trước thay đổi collection.
+- **On every deployment:** schema diffs, SDK configs, new destinations/fields.
+- **Continuously or via streaming windows:** deterministic violations, unusual payload/row rates, and coverage gaps.
+- **On operational schedules:** data owner reviews, stale policy contracts, vendor/subprocessor/retention changes.
+- **After incidents/replays/restores:** verify old raw data was not re-emitted and effective permissions are intact.
+- **When purpose changes:** update the contract before changing collection.
 
-Không có một cadence mặc định phù hợp mọi hệ thống; chọn theo severity và volume, tránh tạo alert fatigue.
+No single cadence fits all systems; pick based on severity and volume while avoiding alert fatigue.
 
-### 34.4. Ownership và escalation
+### 34.4. Ownership and Escalation
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibility |
 | --- | --- |
-| Product/business owner | Chứng minh purpose và utility của fields |
-| Data owner | Duyệt data categories, fields, record scope |
-| SDK/mobile/web owner | Hạn autocapture, telemetry settings |
-| Backend/API team | Validate payload, row/field projection, logs |
-| Data platform/DB team | Grants, ETL/CDC/export, retention |
-| Security/privacy | Risk, incident triage, monitoring guardrails |
-| SRE/observability | Collector uptime, safe alert routing, capacity |
-| Vendor management | Scope, subprocessor, contract, external copies |
-| QA/verification | Synthetic positive/negative tests, evidence |
+| Product/business owner | Justify purpose and utility of fields |
+| Data owner | Approve data categories, fields, and record scope |
+| SDK/mobile/web owner | Limit autocapture and telemetry settings |
+| Backend/API team | Validate payloads, row/field projections, and logs |
+| Data platform/DB team | Manage grants, ETL/CDC/exports, and retention |
+| Security/privacy | Manage risk, incident triage, and monitoring guardrails |
+| SRE/observability | Maintain collector uptime, safe alert routing, and capacity |
+| Vendor management | Track scope, subprocessors, contracts, and external copies |
+| QA/verification | Build synthetic positive/negative tests and evidence |
 
-Một finding cần **accountable owner và response state**, không được chuyển liên tục giữa các team mà không ai chịu trách nhiệm.
+Every finding needs an **accountable owner and response state**, never bounced endlessly between teams without ownership.
 
-## 35. Lộ trình triển khai monitoring excess collection
+## 35. Phased Rollout Plan for Excess Collection Monitoring
 
-Thiết kế nên bắt đầu từ **các boundary rủi ro cao và có khả năng chặn trực tiếp**, không cố thu full production traffic để lập baseline.
+Design should begin with **high-risk boundaries capable of direct blocking**, rather than trying to capture full production traffic to establish a baseline.
 
-### 35.1. Giai đoạn A — Kiểm kê
+### 35.1. Phase A — Inventory
 
-- Inventory endpoints/forms/SDKs, DB roles/queries, topics, logs/APM, AI tools, vendors, test exports.
-- Map source owners, data categories và purposes.
-- Ghi danh sách **collectors và processors** kể cả default tooling.
-- Xác định các trường nguy cơ cao: credentials, direct identifiers, location, free text, health/financial data, raw documents.
-- Đối chiếu retention/backup/third-party destinations.
-- Nêu rõ unknowns nếu không có instrumentation hoặc vendor visibility.
+- Inventory endpoints/forms/SDKs, DB roles/queries, topics, logs/APM, AI tools, vendors, and test exports.
+- Map source owners, data categories, and purposes.
+- List **collectors and processors**, including default tooling.
+- Identify high-risk fields: credentials, direct identifiers, location, free text, health/financial data, raw documents.
+- Cross-check retention, backups, and third-party destinations.
+- Explicitly flag unknowns where instrumentation or vendor visibility is absent.
 
-### 35.2. Giai đoạn B — Xác định approved baseline
+### 35.2. Phase B — Defining the Approved Baseline
 
-- Tạo **field/purpose/recipient/row/precision/frequency matrix**.
-- Tách approved operational collection khỏi analytics, debug và AI.
-- Thiết kế schema/DTOs, nested allowlists, strict request handling.
-- Chọn safe metrics dimensions và sampling coverage.
-- Duyệt alert severity và fail behavior theo nghiệp vụ.
-- Đặt owner, contract version, review triggers và retention.
+- Build a **field/purpose/recipient/row/precision/frequency matrix**.
+- Separate approved operational collection from analytics, debugging, and AI.
+- Design strict schemas/DTOs, nested allowlists, and request handling.
+- Select safe metric dimensions and sampling coverage.
+- Approve alert severities and fail behaviors aligned with business impact.
+- Assign owners, contract versions, review triggers, and retention.
 
-### 35.3. Giai đoạn C — Thử nghiệm có kiểm soát
+### 35.3. Phase C — Controlled Testing
 
-- Dùng synthetic tenants A/B và các field hư cấu nhạy cảm.
-- Bắt exact bytes **trước và sau** API/SDK/serializer, đúng test trust boundary.
-- Thử SDK auto-capture, mobile offline queue, error path, retries/DLQ và log forwarding.
-- Thử schema field mới, nested metadata và signed URL.
-- Test wrong tenant, bulk read và direct DB access.
-- Test scanner blind spots/unsupported file type.
-- Đo operational load và memory overhead của field checks.
-- Kiểm tra collector/evidence không tự giữ raw value.
+- Use synthetic tenants A/B and sensitive synthetic fields.
+- Capture exact bytes **before and after** APIs/SDKs/serializers across trust boundaries.
+- Test SDK autocapture, mobile offline queues, error paths, retries/DLQs, and log forwarding.
+- Test new schema fields, nested metadata, and signed URLs.
+- Test wrong-tenant access, bulk reads, and direct DB access.
+- Test scanner blind spots and unsupported file types.
+- Measure operational load and memory overhead of field checks.
+- Verify collectors and evidence stores do not persist raw values.
 
-### 35.4. Giai đoạn D — Progressive rollout
+### 35.4. Phase D — Progressive Rollout
 
-- Bật **CI checks và preventable boundary validation** trước.
-- Instrument safe counters cho các high-risk collection points.
-- Theo dõi rollout theo app/SDK/collector version.
-- Alert owner trên unapproved added fields, auth/tenant violations, vendor destination changes.
-- Tránh block hàng loạt chỉ bằng payload size anomaly; triage confidence.
-- Giữ **sampling/coverage report** và rollback plan không mở full capture.
-- Thu hồi configs/credentials giúp full raw logs nếu không còn cần.
+- Enable **CI checks and preventable boundary validation** first.
+- Instrument safe counters at high-risk collection points.
+- Track rollout per app/SDK/collector version.
+- Alert owners on unapproved added fields, auth/tenant violations, and vendor destination changes.
+- Avoid mass-blocking solely on payload size anomalies; triage confidence first.
+- Maintain **sampling/coverage reports** and rollback plans that never reopen full raw capture.
+- Revoke configs/credentials that enabled full raw logging once no longer needed.
 
-### 35.5. Giai đoạn E — Lifecycle và kiểm chứng
+### 35.5. Phase E — Lifecycle and Verification
 
-- Reconcile old logs, SDK offline buffers, event history, exports, OCR/AI derived stores.
-- Đánh giá retention/hold/correction/deletion per target.
-- Test backup/replay/restore với current classification/purpose.
-- Thực hiện vendor/processor review và recipient-specific field tests.
-- Xuất evidence states có giới hạn thay vì status GREEN chung.
-- Review baseline khi product feature, data category hoặc platform changes.
+- Reconcile old logs, SDK offline buffers, event histories, exports, and OCR/AI derived stores.
+- Evaluate retention/hold/correction/deletion per target.
+- Test backup/replay/restore against current classification and purpose.
+- Conduct vendor/processor reviews and recipient-specific field tests.
+- Report bounded evidence states instead of a blanket GREEN status.
+- Re-review baselines whenever product features, data categories, or platforms change.
 
-### 35.6. Rollback an toàn
+### 35.6. Safe Rollback
 
-Nếu field validator chặn workflow hợp lệ, có thể **chuyển sang approved prior contract, queue review hoặc disable feature tạm** theo decision. Không rollback về **log full request body, accept all fields hoặc SELECT * bằng admin account** vì đây là mở lại excess collection.
+If a field validator blocks a valid workflow, you can **fall back to an approved prior contract, queue for review, or temporarily disable the feature** per decision policy. Never roll back to **logging full request bodies, accepting all fields, or running `SELECT *` via admin accounts**, as that reopens excess collection.
 
-## 36. Case study: Analytics SDK thu thập thừa thông tin giao hàng
+## 36. Case Study: Analytics SDK Over-Collecting Delivery Information
 
-### 36.1. Bối cảnh
+### 36.1. Background
 
-Một nền tảng giao vận Spring Boot có các thành phần:
+A Spring Boot delivery platform has the following components:
 
 ~~~text
 Customer mobile app
@@ -1667,9 +1667,9 @@ Parallel observability/data flows:
   Third-party analytics service
 ~~~
 
-Mục đích **status screen analytics** chỉ cần biết trang được mở và latency bucket. Nhưng một SDK upgrade bật **auto-capture form fields** và một error handler in serialized full OrderEntity.
+The **status screen analytics** purpose only needs to know the page was opened and its latency bucket. However, an SDK upgrade enabled **auto-capture of form fields**, and an error handler printed a serialized full `OrderEntity`.
 
-### 36.2. Quan sát đầu tiên
+### 36.2. Initial Observations
 
 ~~~text
 Approved status analytics fields:
@@ -1692,54 +1692,54 @@ What monitoring detects:
   CDC/access review flags overbroad reader scope
 ~~~
 
-Ở đây **không phải mọi đường chắc chắn là sự cố cùng nguyên nhân**: SDK autocapture, logging và CDC có owners/purposes khác nhau. Cần đánh giá **đã được duyệt hay không** theo từng contract, không gộp chỉ vì cùng business domain.
+Here **not every path necessarily shares the same root cause**: SDK autocapture, logging, and CDC have different owners and purposes. Each path must be evaluated for **whether it is approved** under its own contract, rather than lumped together solely because they share a business domain.
 
-### 36.3. Ma trận before/after
+### 36.3. Before/After Matrix
 
-| Boundary | Before (rủi ro) | After (mục tiêu) |
+| Boundary | Before (Risk) | After (Target) |
 | --- | --- | --- |
 | Mobile analytics | Entire form state | Explicit navigation event fields |
-| Session replay | Auto capture text inputs | Disable/mask fields theo purpose |
+| Session replay | Auto-capture text inputs | Disable/mask fields per purpose |
 | Status API | OrderEntity input/output | Narrow DTO + trusted row scope |
 | APM | Full request/exception object | ErrorCode, routeRef, traceRef; no values |
 | CDC | Raw before/after to many consumers | Restricted raw lane + approved projection |
-| BI | Per-order contacts in table | Coarse metrics theo approved purpose |
+| BI | Per-order contacts in table | Coarse metrics per approved purpose |
 | AI support | Full tenant documents | Case-bound minimal retrieval |
 | Vendor | Receives customer contact | Only approved analytics properties |
 | Retry/DLQ | Raw event copies | Minimal envelope and controlled retention |
 | Backup/restore | Old settings and data revived | Current policy/decision reconciliation |
 
-### 36.4. Thiết kế canary và contract test
+### 36.4. Designing Canary and Contract Tests
 
-Tạo **synthetic user và hai tenants A/B**, cùng local orderRef nhưng owner khác. Điền **SYN-NO-CAPTURE-PHONE-MARKER** vào field contact giả trong sandbox, mở status screen, trigger error, offline queue flush, webhook retry, rồi kiểm tra:
+Create a **synthetic user and two tenants A/B**, sharing the same local orderRef but different owners. Enter **SYN-NO-CAPTURE-PHONE-MARKER** into a synthetic contact field in the sandbox, open the status screen, trigger an error, flush the offline queue, retry webhooks, and verify:
 
-1. Network analytics SDK không có marker trong body, header hoặc URL.
-2. Session replay không giữ text value hoặc ảnh chụp chứa field.
-3. API/status DTO không fetch/serialize raw contact khi không cần.
-4. APM logs chỉ chứa error metadata, không raw payload.
-5. Broker status topic chỉ có approved fields.
-6. CDC raw lane không cấp subscribe cho status/BI consumer.
-7. AI tool chỉ fetch case resources đã được authorize.
-8. Wrong-tenant queries/SDK metadata bị deny.
-9. Old SDK offline buffers và historical analytics copies được đánh giá riêng.
-10. Test monitor captures **violation code**, không copy chính marker vào production dashboard.
+1. Network analytics SDK traffic carries no marker in bodies, headers, or URLs.
+2. Session replay retains no text values or screenshots containing the field.
+3. API/status DTOs neither fetch nor serialize raw contact fields unnecessarily.
+4. APM logs contain only error metadata, never raw payloads.
+5. The broker status topic contains only approved fields.
+6. The CDC raw lane does not grant subscriptions to status/BI consumers.
+7. The AI tool fetches only authorized case resources.
+8. Wrong-tenant queries/SDK metadata are denied.
+9. Old SDK offline buffers and historical analytics copies are assessed separately.
+10. Test monitoring captures the **violation code**, never copying the marker itself into production dashboards.
 
-### 36.5. Remediation plan
+### 36.5. Remediation Plan
 
-1. Disable third-party SDK autocapture tại đúng project/environment.
-2. Implement allowlisted event builder và SDK version contract gate.
-3. Fix error handler để chỉ log safe metadata.
-4. Change backend status repository thành explicit projection, keep row authorization.
-5. Tách raw CDC dành cho use case có quyền khỏi minimal status stream.
-6. Restrict AI tool access và no raw prompt logging.
-7. Triage thời gian/phạm vi SDK V3 đã chạy và bên nhận/vendor copies.
-8. Review APM logs/exports/search/BI/backup theo retention/hold policy.
-9. Revoke/rotate exposed tokens nếu có bằng chứng token được thu.
-10. Run integration tests trên mobile→SDK→API→broker→APM/vendor sandbox.
-11. Reconcile correction/deletion/replay/restore paths theo current ledger.
-12. Report target-by-target VERIFIED/PARTIAL/UNKNOWN và residual risk.
+1. Disable third-party SDK autocapture on the exact project and environment.
+2. Implement an allowlisted event builder and an SDK version contract gate.
+3. Fix the error handler to log only safe metadata.
+4. Update the backend status repository to use explicit projections while keeping row authorization.
+5. Separate raw CDC streams meant for authorized use cases from the minimal status stream.
+6. Restrict AI tool access and disable raw prompt logging.
+7. Triage how long and how broadly SDK V3 ran, plus affected recipients/vendor copies.
+8. Review APM logs/exports/search/BI/backups under retention and hold policies.
+9. Revoke/rotate exposed tokens if evidence shows tokens were captured.
+10. Run integration tests across mobile → SDK → API → broker → APM/vendor sandbox.
+11. Reconcile correction/deletion/replay/restore paths against the current ledger.
+12. Report target-by-target VERIFIED/PARTIAL/UNKNOWN statuses and residual risk.
 
-### 36.6. Kết quả nghiệm thu mẫu
+### 36.6. Sample Acceptance Result
 
 ~~~json
 {
@@ -1777,285 +1777,280 @@ Tạo **synthetic user và hai tenants A/B**, cùng local orderRef nhưng owner 
 }
 ~~~
 
-Đây là **case và bằng chứng hư cấu**. Không được kết luận toàn hệ thống đã an toàn chỉ vì SDK mới phát ít fields: dữ liệu historical ở vendor, APM và backups vẫn cần xử lý đúng phạm vi.
+This **case and evidence are completely synthetic**. Never declare the entire system safe merely because the new SDK emits fewer fields: historical copies at vendors, APM, and backups still require scoped handling.
 
-### 36.7. Câu hỏi thực hành
+### 36.7. Practice Questions
 
-1. Vì sao SDK thu full form state là excess collection khi analytics chỉ cần screenRef?
-2. Giảm API response có ngăn APM nhận request body không?
-3. Byte count tăng là bằng chứng chắc chắn PII đã được thu không?
-4. Điều gì khiến zero DLP alerts có thể là false confidence?
-5. Tại sao policy baseline không nên học tự động từ traffic cũ?
-6. Một opaque orderRef có thể vẫn là dữ liệu linkable vì sao?
-7. Vì sao cần cùng local orderRef giữa tenants A/B trong negative tests?
-8. Content DLP có thay strict field allowlist không?
-9. Khi nào một field location/phone được phép ở courier app nhưng không được ở analytics SDK?
-10. Điều gì khác giữa prevention verified và downstream disposition verified?
-11. Tại sao mobile offline queues cần kiểm tra sau SDK upgrade?
-12. Khi nào cần kiểm soát prompt/RAG tool data categories?
-13. Vì sao scanner có thể tự tạo bản sao nhạy cảm mới?
-14. Làm sao phát hiện raw PII trong metrics labels mà không export label values?
-15. SDK vendor ACK có chứng minh đã xóa backups không?
-16. Nếu một false positive khiến UI ngừng hoạt động, nên điều chỉnh gì mà không bật lại full capture?
+1. Why is an SDK capturing full form state considered excess collection when analytics only needs `screenRef`?
+2. Does shrinking the API response prevent APM from capturing the request body?
+3. Is an increased byte count definitive proof that PII was collected?
+4. What causes zero DLP alerts to give false confidence?
+5. Why shouldn't policy baselines be auto-learned from historical traffic?
+6. Why can an opaque `orderRef` still constitute linkable data?
+7. Why should negative tests use identical local `orderRef` values across tenants A/B?
+8. Can content DLP replace strict field allowlists?
+9. When is a location/phone field allowed in a courier app yet forbidden in an analytics SDK?
+10. What distinguishes prevention verified from downstream disposition verified?
+11. Why must mobile offline queues be inspected after an SDK upgrade?
+12. When must prompt/RAG tool data categories be restricted?
+13. How can a scanner itself create a new sensitive data copy?
+14. How can raw PII be detected in metric labels without exporting raw label values?
+15. Does an SDK vendor ACK prove backups have been erased?
+16. If a false positive breaks a UI workflow, what adjustments avoid re-enabling full capture?
 
-## 37. Bộ kiểm thử end-to-end: Excess collection monitoring
+## 37. End-to-End Test Suite: Excess Collection Monitoring
 
-Để xác minh một hệ thống giảm và giám sát thu thập thừa, phải kiểm tra cả **behavior ở collection boundary**, dữ liệu **thực được emit/ghi** và khả năng **phát hiện–xử lý–đối soát**. Dùng synthetic fixtures; không lấy production PII làm vật thử nghiệm.
+To verify a system that minimizes and monitors excess collection, test both **collection-boundary behavior**, **actual emitted/persisted data**, and **detection–remediation–reconciliation capabilities**. Use synthetic fixtures; never use production PII as test inputs.
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| SDK status event đúng fields | ACCEPT, không raw contact |
-| SDK tự thêm recipientPhone | REJECT/quarantine và alert contract violation |
-| SDK thêm address dưới nested customFields | Detect unknown nested path |
-| SDK version mới bật auto form capture | CI/config probe hoặc runtime drift |
-| Mobile offline event V1 còn raw contact | Reconcile/re-project trước flush |
-| Session replay ghi text input | Test marker không xuất hiện |
-| Browser URL chứa token/query email | Route/query telemetry sanitization |
-| Browser crash reporter gửi full form | No raw capture |
-| Analytics event dùng customerId làm label | Metric cardinality/field policy FAIL |
-| Header baggage chứa phone | Remove/deny unapproved propagation |
-| Traceparent được coi là auth source | Negative trust check FAIL |
-| Gateway request body auto log | Telemetry guardrail FAIL |
-| API request có unknown contact field | Schema guard REJECT hoặc controlled omission |
-| API accepts Map unknown keys | Contract tests FAIL |
-| Valid schema nhưng wrong tenant | Authorization DENY |
-| A/B có cùng local orderRef | Không cross-tenant read |
-| Client tự đặt tenantRef=B | Không dùng làm authority |
-| API response status-only nhưng ORM fetch full entity | Data access/overfetch review |
-| Reporting DB role direct SELECT base table | Least-privilege probe FAIL |
-| SQL SELECT * sau schema add field | Projection/schema drift test FAIL |
-| DB query tăng rows vì lawful peak | Không tự coi là privacy incident |
-| Query trả 10k raw records cho single-status task | Row scope/bulk alert |
-| CDC before/after chứa phone ngoài approved purpose | Restricted route/projection required |
-| Kafka key là email/phone | Contract/key/header monitor FAIL |
-| New event schema có optional contact | Approval required, compatibility insufficient |
-| Retry/DLQ ghi full raw event | Copy/retention finding |
-| Replay V1 gửi lại field đã cấm | Current contract re-projection/deny |
-| Outbox chứa full CustomerEntity | Data minimization test FAIL |
-| AI tool truy xuất full tenant documents | Tool scope/row policy DENY |
-| RAG context chứa unrelated PII | Minimal context test FAIL |
-| AI prompt raw được log ở APM | Log policy FAIL |
-| OCR chỉ cần flag nhưng lưu full text | Excess extraction finding |
-| PDF nhìn bị che nhưng text layer còn | Content/metadata verification FAIL |
-| Image EXIF GPS lộ trong export | Metadata scrub/field review |
-| File DLP không hỗ trợ format | UNKNOWN/REVIEW, không PASS mặc định |
-| SaaS CRM tự đồng bộ toàn contacts | Connector field/row scope review |
-| SDK thêm third-party destination | Destination governance alert |
-| Subprocessor mới xuất hiện | Contract/transfer review |
-| Analytics vendor ACK 200 | Delivery outcome only, not privacy verified |
-| DLP zero alerts khi collector off | Coverage alarm, no all-clear |
-| Statistical payload size anomaly | Triage before severity conclusion |
-| One API token in logs | High-risk containment/rotation review |
-| Synthetic canary xuất hiện trong APM | Finding có evidence, không raw data export |
-| Test runner đọc production clone | Source/provenance guard DENY |
-| Production-like sample trong CI artifact | Data source/retention finding |
-| Metrics labels có unique orderRef | Privacy metric design FAIL |
+| SDK status event with valid fields | ACCEPT, no raw contact data |
+| SDK automatically adds recipientPhone | REJECT/quarantine and contract violation alert |
+| SDK adds address under nested customFields | Detect unknown nested path |
+| New SDK version enables auto form capture | CI/config probe or runtime drift detected |
+| Mobile offline V1 event still holds raw contact | Reconcile/re-project before flush |
+| Session replay captures text input | Test marker does not appear |
+| Browser URL carries token/query email | Route/query telemetry sanitization |
+| Browser crash reporter sends full form | No raw capture |
+| Analytics event uses customerId as label | Metric cardinality/field policy FAIL |
+| Baggage header contains phone number | Strip/deny unapproved propagation |
+| Traceparent treated as auth source | Negative trust check FAIL |
+| Gateway auto-logs request body | Telemetry guardrail FAIL |
+| API request carries unknown contact field | Schema guard REJECT or controlled omission |
+| API accepts Map with unknown keys | Contract tests FAIL |
+| Valid schema but wrong tenant | Authorization DENY |
+| Tenants A/B share same local orderRef | No cross-tenant read |
+| Client sets tenantRef=B | Untrusted, ignored as authority |
+| Status-only API response but ORM fetches full entity | Data access/overfetch review finding |
+| Reporting DB role runs direct SELECT on base table | Least-privilege probe FAIL |
+| SQL `SELECT *` after schema adds field | Projection/schema drift test FAIL |
+| DB query rows grow due to lawful peak | Not treated automatically as a privacy incident |
+| Query reads 10k raw records for single-status task | Row scope/bulk alert |
+| CDC before/after holds phone outside purpose | Restricted route/projection required |
+| Kafka key is email/phone | Contract/key/header monitor FAIL |
+| New event schema adds optional contact | Approval required; compatibility alone insufficient |
+| Retry/DLQ persists full raw event | Copy/retention finding |
+| V1 replay re-emits now-forbidden field | Current contract re-projection/deny |
+| Outbox stores full CustomerEntity | Data minimization test FAIL |
+| AI tool retrieves full tenant documents | Tool scope/row policy DENY |
+| RAG context holds unrelated PII | Minimal context test FAIL |
+| Raw AI prompt logged to APM | Log policy FAIL |
+| OCR needs flag only yet stores full text | Excess extraction finding |
+| PDF visually redacted yet text layer remains | Content/metadata verification FAIL |
+| Image EXIF GPS exposed in export | Metadata scrub/field review |
+| File DLP lacks format support | UNKNOWN/REVIEW, never default PASS |
+| SaaS CRM auto-syncs all contacts | Connector field/row scope review |
+| SDK adds third-party destination | Destination governance alert |
+| New subprocessor appears | Contract/transfer review |
+| Analytics vendor returns HTTP 200 ACK | Delivery outcome only, not privacy verified |
+| Zero DLP alerts while collector offline | Coverage alarm, no all-clear |
+| Statistical payload size anomaly | Triage before assigning severity |
+| Single API token in logs | High-risk containment/rotation review |
+| Synthetic canary appears in APM | Evidence-backed finding, no raw data export |
+| Test runner reads production clone | Source/provenance guard DENY |
+| Production-like sample in CI artifact | Data source/retention finding |
+| Metric labels contain unique orderRef | Privacy metric design FAIL |
 | Monitoring observation stores rawBody | Monitoring system itself FAIL |
-| Log scan gửi raw snippets sang vendor khác | Processor/egress review |
-| Source field classification chuyển Restricted | Trigger contract/collector review |
-| Feature purpose đổi analytics→marketing | Purpose review, not implicit reuse |
-| Data retention vượt approved policy | Lifecycle drift alert |
-| Legal hold tồn tại | Preserve restricted evidence; không mở use |
-| Deletion được duyệt, stale event đến | No data resurrection |
-| Restore backup bật old SDK V1 | Reapply current policy before serving |
-| Producer hotfix chặn phone, vendor còn copy cũ | Overall PARTIAL/UNKNOWN |
-| Alert owner không nhận notification | Monitoring coverage/escalation failure |
-| Scanner sampled 10% | Report coverage; no global zero-violation claim |
-| Suppression rule hết hạn | Trigger re-review/escalation |
-| Root cause fixed nhưng CI test chưa chạy | Not EFFECTIVE_PREVENTION_VERIFIED |
+| Log scan ships raw snippets to another vendor | Processor/egress review |
+| Source field reclassified as Restricted | Trigger contract/collector review |
+| Feature purpose shifts analytics → marketing | Purpose review, not implicit reuse |
+| Data retention exceeds approved policy | Lifecycle drift alert |
+| Legal hold exists | Preserve restricted evidence; do not reopen normal use |
+| Deletion approved, stale event arrives | No data resurrection |
+| Backup restore enables old SDK V1 | Reapply current policy before serving |
+| Producer hotfix blocks phone, vendor keeps old copy | Overall PARTIAL/UNKNOWN |
+| Alert owner misses notification | Monitoring coverage/escalation failure |
+| Scanner samples 10% | Report coverage; no global zero-violation claim |
+| Suppression rule expires | Trigger re-review/escalation |
+| Root cause fixed yet CI tests unrun | Not EFFECTIVE_PREVENTION_VERIFIED |
 | Incorrect fieldCategory type label | Classification review, not silent allow |
-| Valid bulk recovery job có approval | Authorized exception with bounded scope |
-| Retry after policy registry outage | Fail behavior theo contract, no accept-all |
+| Valid approved bulk recovery job | Authorized exception with bounded scope |
+| Retry after policy registry outage | Defined fail behavior, no accept-all |
 | Empty payload with forbidden header | Header contract FAIL |
-| Field name hợp lệ nhưng value chứa raw token | DLP/content validation |
-| API request bị reject nhưng proxy đã log body | Proxy copy still tracked |
-| SDK tracking frequency tăng đột biến | Frequency drift investigation |
-| Location precision chuyển zone→GPS | Precision drift review |
-| Export chỉ 3 columns nhưng all tenants | Row minimization FAIL |
-| CSV hidden sheet/raw value còn | File content validation FAIL |
-| Correct schema captured in sandbox | Runtime prod coverage vẫn cần |
+| Allowed field name yet value holds raw token | DLP/content validation |
+| Rejected API request yet proxy logged body | Proxy copy remains tracked |
+| SDK tracking frequency spikes | Frequency drift investigation |
+| Location precision shifts zone → GPS | Precision drift review |
+| Export has 3 columns only yet covers all tenants | Row minimization FAIL |
+| CSV hidden sheet/raw value remains | File content validation FAIL |
+| Correct schema verified in sandbox | Production runtime coverage still needed |
 | Missing source inventory for new integration | UNKNOWN/REVIEW rather than approved |
 | Data owner grant expired | Collection stop/review |
-| Delete response ACK từ vendor | Per-copy disposition remains pending |
-| Copy target không nằm trong inventory | Finding/coverage UNKNOWN |
+| Vendor deletion API returns ACK | Per-copy disposition remains pending |
+| Copy target outside inventory | Finding/coverage UNKNOWN |
 
-### 37.1. Given–When–Then: Field thừa từ SDK
-
-~~~text
-Given:
-  - Analytics contract chỉ cho eventType, screenRef, latencyBand
-  - Synthetic status screen có form field chứa SYN-NO-CAPTURE-MARKER
-When:
-  - SDK phát navigation event và flush offline buffer
-Then:
-  - không có marker trong network payload, headers, query
-  - server/vendor test sink không nhận field thừa
-  - giám sát ghi event type/policy and outcome only
-~~~
-
-### 37.2. Given–When–Then: API đúng schema nhưng sai tenant
+### 37.1. Given–When–Then: Excess Field from SDK
 
 ~~~text
 Given:
-  - Actor tenant SYN-A chỉ có quyền order SYN-A/041
-  - Tenant SYN-B cũng có local orderRef 041
+  - Analytics contract permits only eventType, screenRef, latencyBand
+  - Synthetic status screen has a form field holding SYN-NO-CAPTURE-MARKER
 When:
-  - Caller SYN-A gửi request với tenantRef=SYN-B
+  - SDK emits a navigation event and flushes offline buffer
 Then:
-  - server kiểm tra trusted ownership và DENY
-  - không fetch/cache/serialize row SYN-B theo context của caller A
-  - audit chỉ ghi metadata quyết định, không raw row
+  - no marker appears in network payloads, headers, or query strings
+  - server/vendor test sink receives no extra fields
+  - monitoring records event type/policy and outcome only
 ~~~
 
-### 37.3. Given–When–Then: Dữ liệu đã bị thu trước khi sửa
+### 37.2. Given–When–Then: Valid API Schema, Wrong Tenant
 
 ~~~text
 Given:
-  - SDK V1 từng ghi recipientPhone
-  - SDK V2 đã chặn phone
-  - APM logs và vendor archives của V1 còn tồn tại
+  - Actor in tenant SYN-A is authorized only for order SYN-A/041
+  - Tenant SYN-B also has local orderRef 041
 When:
-  - remediation verification chạy
+  - Caller SYN-A sends request with tenantRef=SYN-B
 Then:
-  - V2 prevention có evidence PASS
-  - old APM/vendor copies có disposition statuses riêng
-  - overall không VERIFIED nếu còn PARTIAL/UNKNOWN
+  - server verifies trusted ownership and DENYs
+  - does not fetch/cache/serialize row SYN-B under caller A's context
+  - audit logs decision metadata only, no raw rows
 ~~~
 
-### 37.4. Given–When–Then: Scanner không có coverage
+### 37.3. Given–When–Then: Data Collected Prior to Remediation
 
 ~~~text
 Given:
-  - DLP rule chỉ scan JSON body
-  - Một OCR file được đưa vào PDF attachment
+  - SDK V1 previously recorded recipientPhone
+  - SDK V2 blocks phone capture
+  - V1 APM logs and vendor archives still exist
 When:
-  - dashboard thấy zero alerts
+  - remediation verification runs
 Then:
-  - coverage report cho biết attachments chưa được kiểm tra
-  - finding vẫn UNKNOWN/REVIEW theo policy
-  - không dùng zero để tuyên bố an toàn
+  - V2 prevention holds PASS evidence
+  - old APM/vendor copies carry separate disposition statuses
+  - overall does not report VERIFIED while PARTIAL/UNKNOWN remains
 ~~~
 
-### 37.5. Bộ fixture thử nghiệm đề xuất
+### 37.4. Given–When–Then: Missing Scanner Coverage
 
-Dùng **hai tenant SYN-A/SYN-B**, một đơn trùng local orderRef, một event status-only, một event thừa contact, một signed URL giả không khả dụng, một payload có unexpected nested metadata, một PDF synthetic có hidden text marker, một SDK offline event cũ và một deletion decision giả. Đủ để test nhiều đường mà **không cần production data hoặc external live contact**.
+~~~text
+Given:
+  - DLP rule scans JSON bodies only
+  - An OCR file arrives inside a PDF attachment
+When:
+  - dashboard shows zero alerts
+Then:
+  - coverage report flags attachments as uninspected
+  - finding remains UNKNOWN/REVIEW per policy
+  - zero alerts is not used to claim safety
+~~~
 
-### 37.6. Xác minh qua các chặng, không chỉ một unit test
+### 37.5. Recommended Test Fixture Set
 
-Chạy ở sandbox: **form/SDK → HTTP network → gateway → Spring Boot/controller → DB/cache → event broker/DLQ → APM/log collector → vendor test sink**. Xác minh actual body/headers/URL, policy outcomes, downstream writes và cleanup; sau đó triển khai **privacy-safe production coverage** với limits rõ.
+Use **two synthetic tenants SYN-A/SYN-B**, an order with colliding local `orderRef`, a status-only event, an event carrying extra contact data, an invalid synthetic signed URL, a payload with unexpected nested metadata, a synthetic PDF with hidden text markers, a legacy offline SDK event, and a synthetic deletion decision. This suffices to exercise multiple paths **without production data or live external contacts**.
 
-## 38. Những sai lầm thường gặp
+### 37.6. End-to-End Stage Verification, Not Just Unit Tests
 
-**Sai lầm 1 — “Không có data breach nghĩa là không thu thừa.”** Excess collection có thể tồn tại dù chưa có truy cập trái phép được ghi nhận.
+Run in a sandbox across: **form/SDK → HTTP network → gateway → Spring Boot/controller → DB/cache → event broker/DLQ → APM/log collector → vendor test sink**. Verify actual bodies/headers/URLs, policy outcomes, downstream writes, and cleanup; then roll out **privacy-safe production coverage** with clear bounds.
 
-**Sai lầm 2 — “Càng nhiều logs càng dễ bảo mật.”** Raw logs có thể nhân bản phone, token, tài liệu và tạo privacy risk mới.
+## 38. Common Pitfalls
 
-**Sai lầm 3 — “API trả ít fields nên app không thu thừa.”** ORM/SDK/APM có thể đọc hoặc ghi full entity trước khi trả DTO.
+**Pitfall 1 — "No data breach means no excess collection."** Excess collection can exist even before any unauthorized access occurs.
 
-**Sai lầm 4 — “Payload nhỏ nghĩa là an toàn.”** Một key/token/identifier có thể nhạy cảm dù chỉ vài byte.
+**Pitfall 2 — "More logs always improve security."** Raw logs duplicate phone numbers, tokens, and documents, creating fresh privacy risk.
 
-**Sai lầm 5 — “Field names không có phone là đã sạch.”** Free text, document bytes, hashes và hidden metadata vẫn chứa dữ liệu.
+**Pitfall 3 — "The API returns few fields, so the app doesn't over-collect."** ORMs/SDKs/APMs may read or log full entities before returning the DTO.
 
-**Sai lầm 6 — “Đo số lượng alerts đủ.”** Cần detector coverage, sampling rate, false negatives và thời gian quan sát.
+**Pitfall 4 — "Small payloads are safe."** A key, token, or identifier can be sensitive in just a few bytes.
 
-**Sai lầm 7 — “Zero DLP alerts chứng minh không có PII.”** Scanner có thể offline, unsupported hoặc sampling thiếu.
+**Pitfall 5 — "No field named phone means it's clean."** Free text, document bytes, hashes, and hidden metadata can still hold sensitive data.
 
-**Sai lầm 8 — “Thiết lập SDK hiện tại có thể thay monitoring runtime.”** Version/default settings và remote config có thể drift.
+**Pitfall 6 — "Counting alerts is enough."** You also need detector coverage, sampling rates, false negatives, and observation windows.
 
-**Sai lầm 9 — “Baseline = dữ liệu hệ thống vẫn thu từ trước tới nay.”** Lịch sử có thể chứa collection vượt purpose.
+**Pitfall 7 — "Zero DLP alerts proves no PII exists."** Scanners may be offline, unsupported on a format, or undersampling.
 
-**Sai lầm 10 — “Auto-learn baseline là đủ.”** Có nguy cơ bình thường hóa trường thừa.
+**Pitfall 8 — "Checking current SDK settings substitutes for runtime monitoring."** Versions, defaults, and remote configs can drift.
 
-**Sai lầm 11 — “Người có clearance cao được thu mọi field.”** Cần permission và purpose từng task.
+**Pitfall 9 — "Baseline equals whatever the system historically collected."** History may already include collection beyond purpose.
 
-**Sai lầm 12 — “Schema valid đồng nghĩa đúng tenant.”** Row-level authorization phải được kiểm tra riêng.
+**Pitfall 10 — "Auto-learning the baseline is enough."** It risks normalizing excess fields.
 
-**Sai lầm 13 — “Có mask UI là APM không nhìn thấy raw.”** Backend logging và telemetry cần control độc lập.
+**Pitfall 11 — "High-clearance users can collect every field."** Access still requires task-specific permission and purpose.
 
-**Sai lầm 14 — “Đã reject API là raw chưa chạm hệ thống.”** Proxy, SDK và request logs có thể đã thu trước.
+**Pitfall 12 — "A valid schema guarantees the right tenant."** Row-level authorization must be enforced separately.
 
-**Sai lầm 15 — “Một DLP alert nên kèm nguyên raw match.”** Alert đó tạo bản sao nhạy cảm mới.
+**Pitfall 13 — "UI masking prevents APM from seeing raw values."** Backend logging and telemetry require independent controls.
 
-**Sai lầm 16 — “Raw CDC topic dùng chung vì internal.”** Recipients/purposes khác nhau, before/after có thể chứa PII.
+**Pitfall 14 — "API rejection means raw data never touched the system."** Proxies, SDKs, and request logs may have already captured it.
 
-**Sai lầm 17 — “Chỉ monitor JSON body.”** Header, URL, query, key, attachment, OCR và logs có thể chứa sensitive values.
+**Pitfall 15 — "A DLP alert should include the full raw match."** That alert itself creates a new sensitive copy.
 
-**Sai lầm 18 — “Tombstone hoặc TTL chứng minh xóa sạch.”** Backup, replicas, archives và vendor copies tồn tại khác nhau.
+**Pitfall 16 — "Raw CDC topics can be freely shared internally."** Different consumers have different purposes, and before/after rows may contain PII.
 
-**Sai lầm 19 — “Một model/tool không xuất PII thì input không nhạy cảm.”** Dữ liệu đã đi vào prompt/context.
+**Pitfall 17 — "Only monitor JSON bodies."** Headers, URLs, queries, keys, attachments, OCR, and logs can carry sensitive values.
 
-**Sai lầm 20 — “SDK permission location là purpose approval.”** Quyền hệ điều hành không cho phép mọi precision/frequency/use.
+**Pitfall 18 — "Tombstones or TTLs prove complete erasure."** Backups, replicas, archives, and vendor copies have independent lifecycles.
 
-**Sai lầm 21 — “Tokenization luôn làm dữ liệu anonymous.”** Token/mapping và cross-dataset linkage có rủi ro riêng.
+**Pitfall 19 — "If a model/tool didn't output PII, the input wasn't sensitive."** Data already entered the prompt and context.
 
-**Sai lầm 22 — “Dữ liệu synthetic không cần monitoring.”** Test có thể dùng secrets thật hoặc SDK gửi ra live vendor.
+**Pitfall 20 — "OS location permission grants purpose approval."** OS permissions do not authorize arbitrary precision, frequency, or use.
 
-**Sai lầm 23 — “Một scan dashboard với per-user label giúp triage.”** Monitoring có thể trở thành kho identifiers mới.
+**Pitfall 21 — "Tokenization automatically makes data anonymous."** Token mappings and cross-dataset linkage carry their own risks.
 
-**Sai lầm 24 — “Tự động cập nhật allowlist để giảm cảnh báo.”** Field mới cần owner/purpose review.
+**Pitfall 22 — "Synthetic data needs no monitoring."** Tests can accidentally use real secrets or let SDKs send to live vendors.
 
-**Sai lầm 25 — “Rollback code cũ luôn an toàn.”** Old SDK/schema có thể bật lại full capture.
+**Pitfall 23 — "A dashboard with per-user labels speeds up triage."** Monitoring itself can become a new store of identifiers.
 
-**Sai lầm 26 — “Vendor HTTP 200 là đã xử lý đủ obligations.”** Không chứng minh retention/subprocessor/deletion.
+**Pitfall 24 — "Auto-updating the allowlist reduces alert noise."** New fields demand owner/purpose review.
 
-**Sai lầm 27 — “Thấy payload bytes tăng là incident severity High.”** Cần xem content/purpose/classification/recipient.
+**Pitfall 25 — "Rolling back to older code is always safe."** Older SDKs/schemas may re-enable full capture.
 
-**Sai lầm 28 — “Chỉ cần kiểm tra production current data.”** Replay/restore/offline queues có thể hồi sinh raw values cũ.
+**Pitfall 26 — "A vendor HTTP 200 proves compliance obligations are met."** It does not prove retention, subprocessors, or deletion.
 
-**Sai lầm 29 — “Dùng admin DB để giám sát sẽ nhìn rõ hơn.”** Scanner có thể trở thành superuser data collector không cần thiết.
+**Pitfall 27 — "Higher payload bytes automatically equal a High-severity incident."** Severity depends on content, purpose, classification, and recipients.
 
-**Sai lầm 30 — “Khi source đã ngừng thu, mọi bản sao đã sạch.”** Cần per-target lifecycle evidence.
+**Pitfall 28 — "Only current production data needs checking."** Replays, restores, and offline queues can resurrect old raw values.
 
-## 39. Checklist triển khai và vận hành
+**Pitfall 29 — "Using a DB admin account gives monitoring better visibility."** The scanner becomes an unnecessary superuser data collector.
 
-- **Owner:** Mỗi collection point có data owner, team vận hành và reviewer.
-- **Purpose:** Có business task cụ thể, không thu “để tiện nghiên cứu sau”.
-- **Inventory:** Form, SDK, API, DB, broker, logs, OCR, AI, SaaS, nonprod và backups.
-- **Classification:** Field categories có owner/version và unknown default-restrict.
-- **Field contract:** Allowlist rõ, nested properties bị kiểm soát.
-- **Row scope:** Tenant/case/assignment từ trusted identity/resource mapping.
-- **Precision:** Location/time/value ở mức đủ cho purpose.
-- **Frequency:** Cùng một metric không bị thu hàng trăm lần vô lý.
-- **History:** Chỉ fetch/import khoảng thời gian được duyệt.
-- **Destinations:** Vendors/accounts/projects/regions và onward transfers đã review.
-- **SDK:** Autocapture/session replay/remote config và offline queue được kiểm tra.
-- **API:** Typed DTO, schema validator, body limits và safe error behavior.
-- **Backend:** Không overfetch CustomerEntity, hạn ORM joins.
-- **Database:** Role/grants, RLS, views và SELECT * được review.
-- **Messaging:** Event schema, key/header, CDC before/after, retry/DLQ.
-- **Logging:** Không raw body, SQL bind, token, cookie hoặc PII trong metrics labels.
-- **AI:** Tool/context retrieval theo authorization, no raw prompt logging.
-- **Files:** PDF/OCR/EXIF/text layer/attachments và object versions được review.
-- **Monitoring telemetry:** Field-presence/category/count/bands, không raw values.
-- **Coverage:** Nêu rõ collector uptime, sampling và unsupported formats.
-- **Detector:** Deterministic, anomaly và heuristic có behavior khác nhau.
-- **Alerts:** Có severity theo risk, owner, evidenceRef và runbook.
-- **False positives:** Có suppression scope/expiry, không tắt detection toàn cục.
-- **CI:** Schema diff/new SDK/new vendor/retention changes phải được review.
-- **Runtime:** Kiểm tra actual emitted bytes/destinations trong sandbox.
-- **Security:** Least-privilege collector, credential management và external egress.
-- **DLP:** Supplementary scan, không thay allowlist hoặc purpose.
-- **Synthetic tests:** Canary không dùng real tokens/contacts.
-- **Tenant tests:** Cùng local IDs cho A/B, deny cross-tenant.
-- **Lifecycle:** Retention/hold/correction/deletion riêng cho source và copies.
-- **Replay:** Không phát lại schema V1 dữ liệu đã bị cấm.
-- **Restore:** Reapply current policies trước mở traffic/serving.
-- **Incident:** Triage scope/copies, containment, secret rotation nếu cần.
-- **Vendor:** ACK khác disposition verified; subprocessors/copies cần review.
-- **Metrics:** Đo enforcement, exposure, coverage và remediation, không chỉ bytes.
-- **Evidence:** Method/version/targetRef/outcome; unknowns minh bạch.
-- **Report:** Không tuyên bố VERIFIED khi chưa đủ scope/paths.
-- **Review trigger:** Purpose/field/classification/recipient/SDK/schema/region thay đổi.
+**Pitfall 30 — "Once the source stops collecting, every copy is clean."** Per-target lifecycle evidence is still required.
 
-## 40. Tổng kết
+## 39. Implementation and Operations Checklist
 
-**Excess collection** là tình trạng hệ thống **thu thập hoặc tạo bản sao dữ liệu nhiều hơn mức cần và được phê duyệt** cho một mục đích. Nó có thể xảy ra ở **frontend SDK, API, backend overfetch, SQL, CDC, broker, APM/logging, OCR, AI tools, SaaS, test environments hoặc backup**, ngay cả khi giao diện và response cuối chỉ cho thấy các trường tối thiểu.
+- **Owner:** Every collection point has a data owner, operations team, and reviewer.
+- **Purpose:** Tied to a concrete business task—never collected "just in case for later research."
+- **Inventory:** Forms, SDKs, APIs, DBs, brokers, logs, OCR, AI, SaaS, nonprod, and backups.
+- **Classification:** Field categories have owners/versions, with unknown defaulting to restrict.
+- **Field contract:** Explicit allowlists with controlled nested properties.
+- **Row scope:** Tenant/case/assignment derived from trusted identity/resource mappings.
+- **Precision:** Location/time/values scoped to the minimum needed for purpose.
+- **Frequency:** The same metric is not polled hundreds of times without justification.
+- **History:** Only the approved time range is fetched or imported.
+- **Destinations:** Vendors, accounts, projects, regions, and onward transfers are reviewed.
+- **SDK:** Autocapture, session replay, remote configs, and offline queues inspected.
+- **API:** Typed DTOs, schema validators, body limits, and safe error handling.
+- **Backend:** Avoid overfetching `CustomerEntity`; constrain ORM joins.
+- **Database:** Roles/grants, RLS, views, and `SELECT *` reviewed.
+- **Messaging:** Event schemas, keys/headers, CDC before/after images, and retries/DLQ.
+- **Logging:** No raw bodies, SQL binds, tokens, cookies, or PII in metric labels.
+- **AI:** Authorized tool/context retrieval; no raw prompt logging.
+- **Files:** PDF/OCR/EXIF/text layers/attachments and object versions reviewed.
+- **Monitoring telemetry:** Field-presence, categories, counts, and bands—no raw values.
+- **Coverage:** Collector uptime, sampling rates, and unsupported formats explicitly surfaced.
+- **Detector:** Deterministic, anomaly, and heuristic rules behave distinctly.
+- **Alerts:** Risk-aligned severity, owner, evidenceRef, and runbook.
+- **False positives:** Scoped, expiring suppressions—never global detection shutoffs.
+- **CI:** Schema diffs, new SDKs, new vendors, and retention changes reviewed.
+- **Runtime:** Verify actual emitted bytes/destinations in a sandbox.
+- **Security:** Least-privilege collectors, credential hygiene, and external egress controls.
+- **DLP:** Supplementary scanning only—never replaces allowlists or purpose rules.
+- **Synthetic tests:** Canaries never use real tokens or contacts.
+- **Tenant tests:** Colliding local IDs across A/B; deny cross-tenant access.
+- **Lifecycle:** Independent retention/hold/correction/deletion across sources and copies.
+- **Replay:** Never replay V1 schemas carrying newly forbidden fields.
+- **Restore:** Reapply current policies before reopening traffic/serving.
+- **Incident:** Triage scope/copies, contain exposure, and rotate secrets if needed.
+- **Vendor:** ACK differs from verified disposition; review subprocessors and copies.
+- **Metrics:** Measure enforcement, exposure, coverage, and remediation—not just bytes.
+- **Evidence:** Method, version, targetRef, and outcome; keep unknowns transparent.
+- **Report:** Never report VERIFIED without full path/scope confirmation.
+- **Review trigger:** Changes in purpose, fields, classification, recipients, SDKs, schemas, or regions.
 
-Giám sát hiệu quả bắt đầu từ **data inventory và classification → purpose-specific field/row/precision/frequency contract → producer/input enforcement → privacy-safe telemetry → deterministic/schema/behavioral/content signals → triage và containment → inventory downstream copies → retention, correction/deletion và restore reconciliation → evidence per target và review baseline**. Một hệ thống tốt phải đo **những trường được thu, lý do, nơi nhận, phạm vi và tuổi của dữ liệu** mà không cần tạo thêm một kho raw PII để “giám sát”.
+## 40. Summary
 
-Kết quả mong muốn là **chỉ những gì thực sự cần mới được thu**, phát hiện nhanh khi behavior/schema/SDK/vendor thay đổi và xử lý cả dữ liệu đã lọt vào những bản sao trước khi sửa. Một strict schema PASS, zero alerts, source hotfix hoặc vendor ACK **không tự chứng minh mọi data path đã an toàn**; những điểm chưa quan sát hoặc bản sao chưa xác minh phải giữ trạng thái **PENDING, PARTIAL hoặc UNKNOWN**, thay vì tuyên bố đã hoàn tất tuyệt đối.
+**Excess collection** occurs when a system **collects or duplicates more data than necessary and approved** for a purpose. It can happen across **frontend SDKs, APIs, backend overfetching, SQL, CDC, brokers, APM/logging, OCR, AI tools, SaaS, test environments, or backups**, even when the UI and final API response display minimal fields.
 
+Effective monitoring runs from **data inventory and classification → purpose-specific field/row/precision/frequency contracts → producer/input enforcement → privacy-safe telemetry → deterministic/schema/behavioral/content signals → triage and containment → downstream copy inventory → retention, correction/deletion, and restore reconciliation → per-target evidence and baseline review**. A strong system measures **which fields are collected, why, where they go, their scope, and their age** without creating another raw PII warehouse simply to "monitor."
 
-
-
-
+The desired outcome is collecting **only what is truly needed**, rapidly detecting shifts in behavior, schemas, SDKs, or vendors, and remediating data that leaked into copies prior to fixes. A passing strict schema check, zero alerts, a source hotfix, or a vendor ACK **does not automatically prove every data path is safe**; unmonitored points or unverified copies must remain **PENDING, PARTIAL, or UNKNOWN** rather than falsely claiming complete closure.

@@ -1,56 +1,56 @@
-# Check chỉ ở gateway: lỗi phân quyền khi tầng nội bộ tin tưởng quá mức
+# Gateway-Only Checks: Authorization Flaws When Internal Layers Over-Trust the Edge
 
-Một ứng dụng có API gateway kiểm tra chữ ký JWT, hạn dùng của token và scope `documents.write`. Người dùng có token hợp lệ gọi `PATCH /tenants/A/documents/doc-7`. Gateway cho qua vì scope đúng. Nếu service phía sau nhận `documentId` rồi cập nhật ngay mà không kiểm tra tài liệu thuộc tenant nào và ai sở hữu, người đó có thể sửa tài liệu của người khác dù gateway **hoạt động đúng theo cấu hình**.
+An application has an API gateway that checks JWT signatures, token expiration, and the `documents.write` scope. A user with a valid token calls `PATCH /tenants/A/documents/doc-7`. The gateway lets it through because the scope matches. If the downstream service accepts `documentId` and immediately updates the record without checking which tenant the document belongs to or who owns it, that user can modify someone else's document even though the gateway **operated exactly as configured**.
 
-Đây là lỗi **“check chỉ ở gateway”**: coi kiểm soát truy cập ở rìa hệ thống là bằng chứng mọi hành động phía sau đều hợp lệ. Lỗi có thể dẫn tới **BOLA/IDOR**, leo thang quyền ngang hoặc dọc, truy cập chéo tenant, lạm dụng tác vụ nền, hoặc service nội bộ trở thành *confused deputy* thực hiện thao tác bằng quyền hệ thống thay người gọi không được phép.
+This is the **"gateway-only checks"** flaw: treating edge access control as proof that every downstream action is valid. This flaw can lead to **BOLA/IDOR**, horizontal or vertical privilege escalation, cross-tenant access, abuse of background tasks, or an internal service becoming a *confused deputy* executing operations with system privileges on behalf of an unauthorized caller.
 
-Bài thuộc chương **Common flaws** của module **SECURITY_AUTHORIZATION_FUNDAMENTALS**. Mục tiêu là phân biệt **authentication** với **authorization**, dùng mô hình **subject–action–resource–context**, thực thi RBAC/ABAC và quyền cấp đối tượng/tenant đúng nơi, kiểm toán quyết định và kiểm thử nhiều đường truy cập.
+This lesson belongs to the **Common flaws** chapter of the **SECURITY_AUTHORIZATION_FUNDAMENTALS** module. Its goal is to distinguish **authentication** from **authorization**, apply the **subject–action–resource–context** model, enforce RBAC/ABAC and object/tenant-level permissions in the right places, audit decisions, and test multiple access paths.
 
-## 1. Vì sao gateway không thể tự quyết định mọi quyền?
+## 1. Why can't the gateway decide every permission on its own?
 
-Gateway thường biết:
+A gateway typically knows:
 
-- Caller có token/session hợp lệ không.
-- Token được phát cho client/audience/issuer nào.
-- Request đi đến route và method nào.
-- Có scope hoặc quyền chức năng tổng quát như `documents:write` không.
-- Giới hạn tốc độ, chính sách mạng hoặc phân vùng service có được đáp ứng không.
+- Whether the caller holds a valid token/session.
+- Which client/audience/issuer the token was issued for.
+- Which route and HTTP method the request hits.
+- Whether coarse scopes or functional permissions like `documents:write` are present.
+- Whether rate limits, network policies, or service routing rules are satisfied.
 
-Nhưng một số thuộc tính chỉ service nghiệp vụ hoặc database mới biết chính xác:
+However, certain attributes are known accurately only to the business service or database:
 
-- `doc-7` có **thực sự** nằm trong tenant A không?
-- Người gọi có membership active trong tenant đó **ở thời điểm này** không?
-- Họ là owner, được chia sẻ quyền, hay có quyền của nhóm được cấp phép?
-- Tài liệu còn là bản nháp, đã khóa, đã xóa mềm hay bị legal hold?
-- Request này là `document.update`, `document.share`, `document.delete` hay tác vụ đặc biệt?
-- Quyền vừa bị thu hồi hoặc dữ liệu đã đổi kể từ lúc gateway kiểm tra chưa?
+- Does `doc-7` **actually** reside in tenant A?
+- Does the caller hold an active membership in that tenant **right now**?
+- Are they the owner, granted shared access, or a member of an authorized group?
+- Is the document still a draft, locked, soft-deleted, or under legal hold?
+- Is this request `document.update`, `document.share`, `document.delete`, or a special action?
+- Was the permission just revoked or did data change since the gateway checked?
 
-**Gateway biết request được phép đi vào một service chưa đồng nghĩa request được phép tác động lên mọi resource của service đó.**
+**Knowing a request is allowed to enter a service does not mean the request is allowed to act on every resource inside that service.**
 
-| Kiểm tra | Gateway có thể làm | Service/repository phải bảo đảm |
+| Check | What the gateway can do | What the service/repository must guarantee |
 |---|---|---|
-| Token có hợp lệ? | Xác minh signature, issuer, audience, expiry theo hợp đồng | Xác minh danh tính nội bộ/nguồn claims truyền đến service |
-| Quyền gọi API tổng quát? | Scope `documents.write` cho nhóm route | Mapping action nghiệp vụ chính xác |
-| Tenant đang được yêu cầu? | Parse URL/header làm input | Membership active và resource thuộc tenant từ nguồn đáng tin |
-| Ai sở hữu document? | Thường không có dữ liệu hiện hành | Ownership/ACL/ABAC của **object cụ thể** |
-| Có được thực hiện thay đổi lúc này? | Không biết toàn bộ trạng thái và đồng thời | Kiểm tra rule và điều kiện ngay lúc đọc/ghi |
-| Job/export có quyền gì? | Không nhìn thấy mọi đường thực thi nền | Worker phải tự kiểm soát job/service principal, tenant, scope |
+| Is the token valid? | Verify signature, issuer, audience, expiry per contract | Verify internal identity / source of claims passed to service |
+| General API call privilege? | Scope `documents.write` for route group | Exact business action mapping |
+| Requested tenant? | Parse URL/header as input | Active membership and resource belonging to tenant from trusted source |
+| Who owns the document? | Usually lacks current data | Object-specific ownership/ACL/ABAC on the **concrete object** |
+| Allowed to make this change right now? | Lacks full state and concurrency context | Enforce rules and preconditions at read/write time |
+| What permissions do jobs/exports have? | Cannot see every background execution path | Workers must enforce job/service principal, tenant, and scope |
 
-Gateway có thể thực hiện policy chi tiết **nếu** được cung cấp dữ liệu có thẩm quyền và ràng buộc được quyết định với thao tác thực tế. Tuy nhiên, các đường thực thi khác và sự thay đổi trạng thái vẫn cần được cưỡng chế an toàn. Vấn đề không nằm ở tên thành phần “gateway”, mà ở **việc thiếu PEP tại nơi thực sự đọc, sửa hoặc tiết lộ dữ liệu**.
+A gateway can enforce fine-grained policies **if** supplied with authoritative data and the decision is bound to the actual operation. Even then, alternative execution paths and state mutations still require safe enforcement. The issue lies not in the label "gateway", but in **missing a PEP where data is actually read, modified, or disclosed**.
 
-## 2. Một tình huống IDOR/BOLA có gateway “xanh”
+## 2. An IDOR/BOLA scenario with a "green" gateway
 
-Giả sử có hai tenant với tài liệu:
+Suppose there are two tenants with documents:
 
-| Document | Tenant thật | Owner | Trạng thái |
+| Document | True Tenant | Owner | Status |
 |---|---|---|---|
 | `doc-11` | A | An | draft |
-| `doc-12` | A | Bình | draft |
-| `doc-11` (ID cục bộ khác tenant) | B | Chi | draft |
+| `doc-12` | A | Binh | draft |
+| `doc-11` (tenant-local ID in another tenant) | B | Chi | draft |
 
-An là `editor` active tại tenant A, có scope `documents.write`. Chính sách nghiệp vụ: **editor chỉ được sửa bản nháp do chính mình sở hữu, nằm trong tenant mà họ là thành viên active**.
+An is an active `editor` in tenant A with scope `documents.write`. Business policy: **editors may only edit drafts they own within a tenant where they are an active member**.
 
-Luồng lỗi:
+Vulnerable flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -60,48 +60,48 @@ sequenceDiagram
     participant DB as Database
 
     U->>G: PATCH /tenants/A/documents/doc-12
-    G->>G: JWT hợp lệ và scope documents.write
-    G->>S: Chuyển request đã qua gateway
+    G->>G: Valid JWT and documents.write scope
+    G->>S: Forward gateway-admitted request
     S->>DB: UPDATE documents WHERE id = doc-12
     DB-->>S: 1 row updated
     S-->>G: 200 OK
     G-->>U: 200 OK
 ~~~
 
-Gateway không bị vượt qua bằng cách giả token: chính **service** đã bỏ qua ownership. Nếu một service đọc theo `id` không scope tenant, tác động có thể vượt cả ranh giới tenant khi ID có thể định vị bản ghi tenant khác.
+The gateway was not bypassed with a forged token: the **service** skipped ownership checks. If a service queries by `id` without tenant scoping, mutations can even cross tenant boundaries when IDs locate records in another tenant.
 
-Luồng đúng phải thêm:
+The proper flow must add:
 
-1. Gateway xác thực request và lọc quyền tổng quát.
-2. Document service xác định **subject thực**, action `document.update`, tenant yêu cầu và object hiện hành.
-3. Service/PDP đánh giá membership, role, tenant, owner, trạng thái và các điều kiện ABAC khác.
-4. PEP chỉ cho thao tác nếu **ALLOW**; lỗi policy hoặc thiếu thuộc tính đáng tin → **fail closed**.
-5. Repository cập nhật bằng điều kiện tenant, owner, version/status phù hợp để ngăn TOCTOU.
-6. Ghi audit/log quyết định và kết quả thực thi theo chính sách bảo mật.
+1. The gateway authenticates the request and filters coarse permissions.
+2. The Document service determines the **true subject**, action `document.update`, requested tenant, and current object.
+3. The service/PDP evaluates membership, role, tenant, owner, status, and other ABAC conditions.
+4. The PEP permits the operation only on **ALLOW**; policy errors or missing authoritative attributes → **fail closed**.
+5. The repository updates using tenant, owner, and version/status preconditions to prevent TOCTOU.
+6. Audit/log the decision and execution outcome per security policy.
 
-**Ví dụ về HTTP:** nếu token không hợp lệ, gateway/service trả **401** phù hợp; nếu token hợp lệ nhưng thiếu quyền, thường **403**; với object riêng tư có thể trả **404** để không xác nhận nó tồn tại. Việc chọn 403 hay 404 không thay thế kiểm tra quyền và không được tiết lộ thông tin về tenant khác.
+**Note on HTTP codes:** if a token is invalid, gateway/service returns an appropriate **401**; if the token is valid but unauthorized, usually **403**; for private objects, **404** may be used to avoid confirming existence. Choosing 403 or 404 never substitutes for authorization checks and must not leak information about another tenant.
 
-## 3. Cần có nhiều Policy Enforcement Point, không nhất thiết nhân bản mọi rule
+## 3. Multiple Policy Enforcement Points are needed without duplicating every rule
 
-Các thành phần thường dùng:
+Common components:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| **Gateway PEP** | Chặn trước khi vào mạng/service theo chính sách rìa | Token/audience, route scope, rate limit |
-| **Service PEP** | Bảo vệ lệnh nghiệp vụ và tài nguyên cụ thể | `document.update`, tenant, owner, ACL, ABAC |
-| **PDP** | Đánh giá chính sách tập trung hoặc trong process | RBAC/ABAC, effect ALLOW/DENY |
-| **PIP** | Cung cấp thuộc tính kiểm chứng | Membership, resource metadata, group, policy version |
-| **Repository/DB guard** | Chặn truy cập hoặc ghi vượt scope tại nơi dữ liệu thay đổi | `WHERE tenant_id = ... AND owner_id = ...`, RLS |
-| **Worker PEP** | Bảo vệ tác vụ nền hoặc consumer không đi qua gateway | Kiểm tra action, tenant, service identity và ủy quyền |
-| **Audit** | Ghi nhận quyết định, phiên bản chính sách, actor, resource và outcome | Event deny/allow quan trọng, permission change |
+| **Gateway PEP** | Block before entering network/services via edge policy | Token/audience, route scope, rate limit |
+| **Service PEP** | Protect business commands and specific resources | `document.update`, tenant, owner, ACL, ABAC |
+| **PDP** | Centralized or in-process policy evaluation | RBAC/ABAC, ALLOW/DENY effect |
+| **PIP** | Provide verifiable attributes | Membership, resource metadata, groups, policy version |
+| **Repository/DB guard** | Block out-of-scope reads or writes where data changes | `WHERE tenant_id = ... AND owner_id = ...`, RLS |
+| **Worker PEP** | Protect background jobs or consumers bypassing gateway | Check action, tenant, service identity, and delegation |
+| **Audit** | Record decisions, policy version, actor, resource, and outcome | Important deny/allow events, permission changes |
 
 ~~~mermaid
 flowchart TD
     A[HTTP request] --> G[Gateway: authn + coarse permission]
     G --> S[Service PEP: business action + object context]
-    S --> P[PDP: policy RBAC/ABAC/tenant]
-    P -->|DENY| D[Chặn + audit; 403/404]
-    P -->|ALLOW| R[Repository: query/update có scope]
+    S --> P[PDP: RBAC/ABAC/tenant policy]
+    P -->|DENY| D[Block + audit; 403/404]
+    P -->|ALLOW| R[Repository: scoped query/update]
     R --> DB[(Database)]
     W[Async worker / internal caller] --> I[Internal PEP: caller + delegated scope]
     I --> P
@@ -109,13 +109,13 @@ flowchart TD
     R --> L
 ~~~
 
-Mục tiêu là **defense in depth**, chứ không phải sao chép hàng chục điều kiện rời rạc dễ bị lệch. Có thể dùng một **policy engine/hợp đồng authorization chung** để service và worker cùng đánh giá. Repository dùng điều kiện scope tương ứng hoặc RLS như lớp cưỡng chế cuối; test phải bảo đảm policy và điều kiện SQL không mâu thuẫn.
+The goal is **defense in depth**, not copying dozens of disparate conditions that easily drift out of sync. A shared **policy engine / authorization contract** can be evaluated by both services and workers. Repositories use matching scope predicates or RLS as a final enforcement layer; tests must verify that policies and SQL predicates never contradict each other.
 
-Một gateway có thể chặn nhiều request sớm giúp tiết kiệm chi phí, nhưng **gateway ALLOW không phải là “giấy phép vĩnh viễn”** cho mọi thao tác tiếp theo.
+A gateway can reject many requests early to save cost, yet **gateway ALLOW is not a "permanent permit"** for all downstream actions.
 
-## 4. Subject–action–resource–context phải được kết nối tại service
+## 4. Subject–action–resource–context must be joined at the service
 
-Xét yêu cầu sửa tài liệu. PEP cần tạo một input từ dữ liệu có thẩm quyền:
+Consider a document update request. The PEP must assemble an input from authoritative data:
 
 ~~~json
 {
@@ -147,19 +147,19 @@ Xét yêu cầu sửa tài liệu. PEP cần tạo một input từ dữ liệu 
 }
 ~~~
 
-Không được nhận JSON này trực tiếp từ client làm bằng chứng. Cần phân biệt:
+Never accept this JSON directly from the client as proof. Distinguish between:
 
-- **Requested tenant/resource:** từ URL/body/query; phải validate, chỉ dùng làm thông số tìm kiếm.
-- **Verified principal:** kết quả authentication đáng tin hoặc internal identity đã được xác minh.
-- **Verified membership/role:** lấy từ nguồn có thẩm quyền, còn hiệu lực.
-- **Resource metadata:** lấy từ database theo tenant và chính sách hiển thị phù hợp.
-- **Verified context:** trạng thái, mức xác thực, thời gian server, policy đã triển khai.
+- **Requested tenant/resource:** from URL/body/query; must be validated and used strictly as lookup parameters.
+- **Verified principal:** output of trusted authentication or verified internal identity.
+- **Verified membership/role:** retrieved from an authoritative source and currently active.
+- **Resource metadata:** fetched from the database scoped by tenant and visibility rules.
+- **Verified context:** status, authentication assurance level, server time, deployed policy.
 
-Một bộ kiểm tra chỉ dùng `scope=documents.write` và `requestedTenantId` là quá thô. Đối với BOLA, **hai user cùng role và tenant vẫn phải nhận kết quả khác nhau nếu ownership khác**.
+A check using only `scope=documents.write` and `requestedTenantId` is too coarse. For BOLA, **two users with the same role and tenant must still receive different decisions if ownership differs**.
 
-### Gateway header không phải nguồn quyền tự thân
+### Gateway headers are not self-proving sources of authority
 
-Cấu hình thường thấy:
+A common setup:
 
 ~~~http
 X-User-Id: user-An
@@ -167,40 +167,40 @@ X-Tenant-Id: tenant-A
 X-Roles: editor
 ~~~
 
-Nếu service nội bộ tin các header này mà không bảo đảm nguồn gốc, caller có thể sửa header hoặc gọi trực tiếp service để giả người khác.
+If internal services trust these headers without guaranteeing provenance, callers can spoof headers or call the service directly to impersonate others.
 
-Cần **một hợp đồng tin cậy cụ thể**, ví dụ:
+An **explicit trust contract** is required, for example:
 
-- Gateway loại bỏ/ghi đè hoàn toàn các identity header do client cung cấp trước khi gắn header mới.
-- Service chỉ chấp nhận traffic từ gateway/workload đã xác thực và ràng buộc ở tầng mạng/mesh.
-- Identity context được **ký hoặc truyền trong token/assertion có audience, issuer, expiry và scope phù hợp**, service kiểm tra tính toàn vẹn.
-- Khi policy cần trạng thái hiện hành, service/PIP vẫn tra cứu membership/role, không mặc định role claim còn mới.
+- The gateway completely strips/overwrites any client-supplied identity headers before attaching its own.
+- Services accept traffic only from authenticated gateways/workloads enforced at the network/mesh layer.
+- Identity context is **signed or carried in an internal token/assertion with proper audience, issuer, expiry, and scope**, whose integrity the service verifies.
+- When policy requires current state, the service/PIP still queries membership/role rather than assuming role claims remain fresh.
 
-**mTLS xác minh danh tính workload**, không tự chứng minh người dùng cuối được phép sửa document. Token nội bộ mang user context cũng không thay thế object-level check.
+**mTLS authenticates workload identity**; it does not prove the end user is permitted to edit a document. An internal token carrying user context does not replace object-level checks either.
 
-## 5. Các đường bypass thường bị bỏ quên
+## 5. Commonly overlooked bypass paths
 
-| Đường thực thi | Vì sao gateway không bảo vệ đủ? | Cơ chế cần có |
+| Execution Path | Why the gateway does not protect sufficiently | Required control |
 |---|---|---|
-| **Địa chỉ service nội bộ** | Request có thể tới service qua mạng/mesh mà không qua public gateway | Xác thực service caller, network policy và service PEP |
-| **Service-to-service RPC** | Caller đã được tin là workload, nhưng không có quyền tùy ý | Workload identity, audience, action và tenant/resource policy |
-| **Message queue/worker** | Consumer xử lý payload không qua HTTP gateway | Xác minh nguồn job, phạm vi ủy quyền và quyền tại execution time |
-| **Scheduled job/cron** | Không có phiên user trong request | Service principal với quyền tối thiểu và mục đích rõ |
-| **GraphQL/WebSocket/gRPC** | Một gateway HTTP rule không hiểu từng operation hoặc message | PEP tại resolver/method/message |
-| **Internal admin API** | Có thể được cho phép rộng vì “chỉ nội bộ” | Admin permission, step-up/approval và audit |
-| **Repository gọi trực tiếp** | Một entrypoint khác bỏ qua service method có guard | Scoped repository và quy tắc bắt buộc ở data access |
-| **Batch/export/search** | Gateway cho vào route nhưng không đánh giá từng object/tập dữ liệu | Filter quyền trước khi query, count, pagination và export |
-| **Cache/CDN** | Hit có thể bỏ qua đường gọi service/authz | Phân vùng cache đúng scope, không trả private data từ shared cache |
-| **Background retry** | User có quyền lúc enqueue nhưng bị revoke trước lúc xử lý | Ràng buộc grant/snapshot theo policy và recheck khi cần |
+| **Internal service address** | Requests may reach the service over network/mesh without public gateway | Caller authentication, network policy, and service PEP |
+| **Service-to-service RPC** | Caller is a trusted workload, yet lacks arbitrary rights | Workload identity, audience, action, and tenant/resource policy |
+| **Message queue/worker** | Consumers process payloads outside the HTTP gateway | Verify job provenance, delegation scope, and execution-time permissions |
+| **Scheduled job/cron** | No user session in the request | Service principal with least privilege and clear purpose |
+| **GraphQL/WebSocket/gRPC** | Single HTTP gateway rule does not understand individual operations/messages | PEP per resolver/method/message |
+| **Internal admin API** | Often left overly permissive as "internal only" | Admin permissions, step-up/approval, and audit |
+| **Direct repository calls** | Another entrypoint bypasses guarded service methods | Scoped repositories and mandatory data-access rules |
+| **Batch/export/search** | Gateway admits route but does not evaluate each object/dataset | Filter permissions before query, count, pagination, and export |
+| **Cache/CDN** | Hits can bypass service/authz paths | Scope-partitioned caching, never serve private data from shared caches |
+| **Background retry** | User had permission at enqueue time but was revoked before execution | Bind grants/snapshots per policy and re-check when required |
 
-Không có nghĩa mọi request nội bộ đều phải mang credential người dùng cuối. Với hệ thống xử lý dữ liệu theo một quyền dịch vụ độc lập, cần **định danh và phạm vi quyền của service principal** cùng audit; với hành động *on behalf of* người dùng, cần liên kết actor kỹ thuật, người khởi tạo và ủy quyền hợp lệ, thay vì tự tin vào một ID trong message body.
+This does not mean every internal request must carry end-user credentials. For systems processing data under independent service authority, **define and scope the service principal's identity and privileges** alongside auditing; for actions *on behalf of* a user, bind the technical actor, initiator, and valid delegation instead of blindly trusting an ID in a message body.
 
-## 6. Ví dụ code sai: gateway kiểm tra role, service cập nhật theo ID
+## 6. Vulnerable code example: gateway checks role, service updates by ID
 
-Giả sử gateway đã kiểm tra scope `documents.write`:
+Suppose the gateway already verified the `documents.write` scope:
 
 ~~~typescript
-// Document service: sai, không kiểm tra object/tenant.
+// Document service: flawed, lacks object/tenant checks.
 async function patchDocumentUnsafe(req: Request, res: Response) {
   const documentId = req.params.id;
 
@@ -213,22 +213,22 @@ async function patchDocumentUnsafe(req: Request, res: Response) {
 }
 ~~~
 
-Lỗi:
+Flaws:
 
-- Không có membership trong tenant.
-- Không có owner/ACL/action-specific authorization.
-- `tenantId` không nằm trong điều kiện update.
-- Trả object có thể chứa thuộc tính không được phép lộ.
-- Không có điều kiện version/trạng thái, dễ gặp race.
-- Nếu service được gọi từ worker/RPC khác, việc gateway “đã kiểm tra” hoàn toàn không còn ý nghĩa.
+- No tenant membership check.
+- No owner/ACL/action-specific authorization.
+- `tenantId` absent from the update predicate.
+- Returns the object, potentially exposing unauthorized attributes.
+- No version/status precondition, vulnerable to races.
+- If invoked by a worker/RPC, the fact that the gateway "already checked" is completely meaningless.
 
-Đừng sửa bằng cách thêm một dòng `if (req.headers["x-role"] === "editor")`: header có thể không đáng tin và role không chứng minh ownership.
+Do not patch this by adding `if (req.headers["x-role"] === "editor")`: headers can be untrustworthy and roles do not prove ownership.
 
-## 7. Ví dụ code đúng hơn: PEP tại service và ràng buộc tại repository
+## 7. Safer code example: service PEP and repository constraints
 
-Ta chọn policy minh họa: thành viên active có role `editor` hoặc `admin` **chỉ được sửa bản nháp do mình sở hữu trong tenant hiện hành**.
+Let us take an illustrative policy: active members with role `editor` or `admin` **may only edit drafts they own within the current tenant**.
 
-Các interface sau có tính minh họa, không phải mã runnable đầy đủ. `trustedCaller` phải được middleware dựng từ identity được xác minh, không phải từ body/header tùy ý.
+The interfaces below are illustrative, not full runnable code. `trustedCaller` must be built by middleware from verified identity, never from arbitrary body/headers.
 
 ~~~typescript
 type Principal = {
@@ -249,7 +249,7 @@ type DocumentInfo = {
 };
 
 interface Documents {
-  // Lookup theo tenant: không trả dữ liệu ngoài phạm vi.
+  // Tenant-scoped lookup: returns no out-of-scope data.
   loadMetadataInTenant(tenantId: string, documentId: string):
     Promise<DocumentInfo | null>;
 
@@ -289,7 +289,7 @@ async function patchDocument(
   validateIdsAndTitle(requestedTenantId, documentId, input);
   const actorId = caller.principal.userId;
 
-  // Request tenant chỉ là yêu cầu; không tin là user đã có quyền.
+  // Requested tenant is merely a request parameter; do not assume user has rights.
   const membership = await memberships.get(requestedTenantId, actorId);
   if (!membership || membership.status !== "active") {
     throw new NotFoundError();
@@ -310,7 +310,7 @@ async function patchDocument(
 
   if (decision !== "ALLOW") throw new NotFoundError();
 
-  // Điều kiện DB ở đây chặn nhiều thay đổi xảy ra sau PDP check.
+  // DB conditions here block many mutations occurring after the PDP check.
   const updated = await repo.updateOwnedDraft({
     tenantId: requestedTenantId,
     documentId,
@@ -320,7 +320,7 @@ async function patchDocument(
   });
 
   if (!updated) {
-    // Không được báo thành công dựa trên ALLOW đã tính trước đó.
+    // Must not report success based on the earlier ALLOW.
     throw new ConflictOrNotFoundError();
   }
 
@@ -328,18 +328,18 @@ async function patchDocument(
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `validateIdsAndTitle`, `NotFoundError`, `ConflictOrNotFoundError` là các thành phần minh họa.
-- `AuthorizationPolicy` phải thực thi chính sách chính xác nêu ở đầu mục: tenant đúng, role editor/admin, owner, trạng thái draft. Nếu policy có ACL/ABAC khác, điều kiện của repository cũng phải được thiết kế tương ứng.
-- Service không tin rằng `requestedTenantId` là tenant được phép chỉ vì nó xuất hiện trong URL; membership active được kiểm tra.
-- Lỗi của memberships/PDP không được fallback sang `ALLOW` hoặc role do client khai.
-- Với action khác (`document.read`, `document.share`, `document.delete`), phải có policy riêng, không tái sử dụng quyết định `document.update`.
-- Nếu dữ liệu nhạy cảm, có thể trả 404 giống trường hợp object không thấy để tránh enumeration; nội bộ vẫn ghi reason hợp lệ đã xác minh.
+- `validateIdsAndTitle`, `NotFoundError`, and `ConflictOrNotFoundError` are illustrative components.
+- `AuthorizationPolicy` must enforce the exact policy stated at the top: matching tenant, editor/admin role, owner, and draft status. If the policy includes other ACL/ABAC rules, repository preconditions must be designed accordingly.
+- The service does not trust `requestedTenantId` merely because it appeared in the URL; active membership is verified.
+- Failures in memberships/PDP must never fall back to `ALLOW` or client-asserted roles.
+- Other actions (`document.read`, `document.share`, `document.delete`) require their own policies; never reuse a `document.update` decision.
+- For sensitive data, returning `404` identically to missing objects prevents enumeration; internally, log the verified reason code.
 
-### Guard SQL tại lúc thực sự ghi
+### SQL guard at actual write time
 
-Một phương thức `updateOwnedDraft` có thể dùng SQL tham số hóa:
+An `updateOwnedDraft` method can use parameterized SQL:
 
 ~~~sql
 UPDATE documents AS d
@@ -360,54 +360,54 @@ WHERE d.id = $2
 RETURNING d.id, d.version;
 ~~~
 
-Tham số: `$1` title đã validate; `$2` documentId; `$3` tenantId được yêu cầu sau khi xác minh membership; `$4` actorId từ identity đáng tin; `$5` expected document version. Kiểm tra `RETURNING`: **0 hàng** nghĩa là thao tác chưa được áp dụng, không được báo thành công.
+Parameters: `$1` validated title; `$2` documentId; `$3` requested tenantId after membership verification; `$4` actorId from trusted identity; `$5` expected document version. Check `RETURNING`: **0 rows** means the operation was not applied and must not report success.
 
-Điều kiện này làm rõ quyền theo policy mẫu, không phải mẫu SQL chung cho mọi hệ thống. Nếu policy cho phép editor nhóm sửa tài liệu được chia sẻ, cần biểu diễn điều kiện ACL đó đồng nhất trong query và các test. Nếu cần tính nguyên tử giữa các bước khác, sử dụng transaction/locking hoặc RLS thích hợp.
+This predicate expresses permissions for the sample policy, not a universal SQL template for all systems. If policy allows group editors to edit shared documents, that ACL condition must be expressed consistently in both queries and tests. Where atomicity across multiple steps is required, apply transactions/locking or RLS appropriately.
 
-### Tránh hai chính sách bị lệch nhau
+### Avoiding policy drift between two layers
 
-Một rủi ro của defense in depth là service policy và SQL guard **không đồng bộ**: PDP mới cho phép sửa qua group nhưng SQL vẫn đòi owner, hoặc ngược lại. Cách quản lý tốt:
+A risk of defense in depth is **policy drift** between service policy and SQL guards: the updated PDP allows group-based editing while SQL still requires owner, or vice versa. Good management practices:
 
-1. Có **một đặc tả quyền nguồn** cho mỗi action.
-2. Test tích hợp policy và repository trên **cùng ma trận subject–action–resource–context**.
-3. Gắn phiên bản policy/representation trong log.
-4. Khi policy thay đổi, xem xét cả truy vấn, RLS, cache và các PEP.
-5. Không “sửa tạm” bằng cách bỏ điều kiện SQL vì thấy test dương tính bị fail.
+1. Maintain a **single authoritative permission specification** per action.
+2. Integration test policy and repository over the **same subject–action–resource–context matrix**.
+3. Tag policy versions/representations in logs.
+4. When policies change, review queries, RLS, caches, and all PEPs together.
+5. Never "quick-fix" failing positive tests by deleting SQL preconditions.
 
-Repository guard là lớp phòng vệ thiết yếu, không có nghĩa cần sao chép mọi rule ở mọi nơi bằng tay.
+Repository guards are an essential defense layer, not an excuse to manually copy every rule everywhere.
 
-## 8. Gọi nội bộ không đồng nghĩa người gọi đáng tin
+## 8. Internal calls do not imply trusted callers
 
-Mô hình “chỉ gateway được expose ra Internet” giảm bề mặt tấn công, nhưng không giải quyết toàn bộ rủi ro:
+The "only expose the gateway to the Internet" model shrinks the attack surface, but does not eliminate all risks:
 
-- Một workload nội bộ có thể bị xâm nhập.
-- Network policy/ingress có thể cấu hình sai.
-- Service-to-service client có thể dùng quyền cao hơn mục đích thực.
-- Job/message có thể được tạo bởi hệ thống khác hoặc dữ liệu không đáng tin.
-- Service có thể tự gọi repository không kiểm tra user action.
+- An internal workload may be compromised.
+- Network policies/ingress may be misconfigured.
+- A service-to-service client may hold broader privileges than needed.
+- Jobs/messages may be produced by another system or untrusted data.
+- A service may call a repository directly without checking user actions.
 
-Cần phân biệt **xác thực workload** và **phân quyền ứng dụng**.
+Separate **workload authentication** from **application authorization**.
 
-| Câu hỏi | Kiểm soát |
+| Question | Control |
 |---|---|
-| Service A đang gọi Service B thật không? | mTLS/service identity hoặc token nội bộ đáng tin |
-| Service A có được gọi `document.update` không? | Quyền theo service principal, audience và action |
-| Request đang làm thay ai? | Context ủy quyền được xác minh, không tin `X-User-Id` |
-| Người dùng cuối có quyền trên doc-7 không? | Kiểm tra RBAC/ABAC/owner/tenant ở B |
-| Quyền còn hiệu lực khi B thực thi không? | Nguồn membership/ACL hiện hành, version hoặc contract về snapshot |
-| Nếu A gửi thiếu thông tin identity thì sao? | Không cấp quyền dựa trên mặc định “internal = trusted” |
+| Is Service A genuinely calling Service B? | mTLS/service identity or trusted internal token |
+| Is Service A allowed to invoke `document.update`? | Service principal permissions, audience, and action |
+| On whose behalf is the request acting? | Verified delegation context, never trust `X-User-Id` |
+| Does the end user have permission on `doc-7`? | Check RBAC/ABAC/owner/tenant in B |
+| Are permissions still valid when B executes? | Current membership/ACL source, versions, or snapshot contract |
+| What if A omits identity info? | Never grant access by assuming "internal = trusted" |
 
 ### Confused deputy
 
-Giả sử `export-service` dùng tài khoản hệ thống có thể đọc mọi tenant. Một API gateway cho phép người dùng gọi `POST /exports`. Nếu worker nhận `tenantId` và `documentIds` từ message rồi dùng quyền hệ thống để xuất tất cả tài liệu, service đã bị biến thành **người thực thi nhầm quyền**.
+Suppose `export-service` uses a system account that can read every tenant. An API gateway lets users call `POST /exports`. If a worker reads `tenantId` and `documentIds` from a message and uses its system privileges to export all documents, the service has been turned into a **confused deputy**.
 
-Để phòng tránh, worker phải xác minh **nguồn job và phạm vi ủy quyền**, đồng thời chỉ truy vấn dữ liệu theo tenant/resource scope được phép. Nếu nhiệm vụ cần được thực hiện theo quyền của người khởi tạo, phải xác định chính sách kiểm tra tại thời điểm enqueue và/hoặc execution. Với tác vụ kéo dài, quyền có thể bị thu hồi trước lúc thực thi; không mặc định snapshot đã cũ vẫn hợp lệ.
+To prevent this, workers must verify **job provenance and delegation scope**, querying data strictly within the authorized tenant/resource scope. If a task must run under the initiator's authority, define checking policies at enqueue and/or execution time. For long-running tasks, privileges may be revoked before execution; never assume an old snapshot remains valid.
 
-Một message có thể giữ `initiatedBy`, `actorService`, `requestedTenantId`, `action`, `resourceIds`, `operationId`, `authorizationReference`; **sự tồn tại của các trường này không chứng minh quyền**. Cần xác minh bằng chứng được phát hành từ nguồn tin cậy, hạn dùng, audience, scope và các điều kiện còn hiệu lực.
+A message may carry `initiatedBy`, `actorService`, `requestedTenantId`, `action`, `resourceIds`, `operationId`, `authorizationReference`; **the mere presence of these fields does not prove authorization**. You must verify proofs issued by a trusted source, expiration, audience, scope, and currently active conditions.
 
-## 9. Các cạm bẫy với route, URL và HTTP method
+## 9. Pitfalls with routes, URLs, and HTTP methods
 
-Gateway thường định nghĩa policy theo route/method, ví dụ:
+Gateways often define policies by route/method, for example:
 
 ~~~text
 GET    /documents/*   -> documents.read
@@ -415,59 +415,59 @@ PATCH  /documents/*   -> documents.write
 POST   /exports       -> exports.create
 ~~~
 
-Nhưng các biến thể sau có thể làm rule rìa không phản ánh đúng action:
+However, the following variants cause edge rules to misrepresent the true action:
 
-| Tình huống | Nguy cơ |
+| Situation | Risk |
 |---|---|
-| `POST /documents/{id}:share` | Scope `documents.write` không chứng minh được quyền `document.share` |
-| GraphQL với một route `POST /graphql` | Action thật nằm trong resolver, không nằm ở HTTP method |
-| Batch endpoint nhận nhiều ID | Một request tác động tài nguyên thuộc các owner/tenant khác nhau |
-| URL rewrite, route alias, version API | Gateway và service hiểu đường dẫn khác nhau |
-| HTTP method override/header đặc biệt | Một lớp cho là GET, lớp khác thực thi mutation |
-| WebSocket/gRPC stream | Kiểm tra lúc kết nối chưa đủ cho từng message/action |
-| Download/preview/signed URL | Dữ liệu có thể được trả từ storage/CDN không đi qua endpoint có policy ban đầu |
+| `POST /documents/{id}:share` | Scope `documents.write` does not prove `document.share` permission |
+| GraphQL on a single `POST /graphql` route | The real action lives in the resolver, not the HTTP method |
+| Batch endpoints receiving multiple IDs | One request affects resources with different owners/tenants |
+| URL rewrites, route aliases, API versions | Gateway and service interpret paths differently |
+| HTTP method override / special headers | One layer treats it as GET, another executes a mutation |
+| WebSocket / gRPC streams | Connection-time checks do not cover individual messages/actions |
+| Download / preview / signed URLs | Data may be served from storage/CDN bypassing the original policy endpoint |
 
-Phòng vệ là **xác định action tại tầng domain/service**, chuẩn hóa route/input giữa các thành phần, validate selector/resource và kiểm thử tất cả entrypoint. Không chỉ dựa vào regex URL hoặc tên method để khẳng định caller được sửa mọi đối tượng.
+Defend by **resolving actions at the domain/service layer**, normalizing routes/inputs across components, validating selectors/resources, and testing every entrypoint. Never rely solely on URL regexes or method names to assert callers can modify all objects.
 
-### 403 và 404 không được làm lộ object
+### 403 and 404 must not leak objects
 
-Nếu service thấy ID của tenant khác, có thể trả **404** để không xác nhận document đó tồn tại. Cũng cần bảo vệ response body, metadata, count, cache, log được trả cho người dùng và thời điểm xử lý hợp lý. Tuy nhiên, không được truy vấn vượt tenant hoặc log dữ liệu ngoài quyền chỉ để cung cấp lý do chi tiết. Hệ thống nội bộ có thể lưu reason đáng tin nếu có quyền audit phù hợp.
+If a service encounters an ID from another tenant, returning **404** avoids confirming that the document exists. Also protect response bodies, metadata, counts, caches, user-visible logs, and reasonable processing behavior. Do not query across tenants or log unauthorized data merely to provide detailed reasons. Internal systems may log verified reasons under strict audit read controls.
 
-## 10. Kiểm soát race, cache và quyền bị thu hồi
+## 10. Controlling races, caches, and revoked permissions
 
-Có kiểm tra service PEP cũng chưa đủ nếu kết quả **không còn đúng tại thời điểm ghi**:
+Having a service PEP is still insufficient if the decision **becomes stale at write time**:
 
 ~~~text
-T0: Gateway xác thực An, scope documents.write.
-T1: Service kiểm tra An là owner doc-11; PDP ALLOW.
-T2: Admin chuyển owner doc-11 sang Bình hoặc thu hồi membership An.
-T3: Service dùng UPDATE WHERE id = doc-11.
-T4: An sửa tài liệu sau khi quyền đã thay đổi.
+T0: Gateway authenticates An, scope documents.write.
+T1: Service checks An owns doc-11; PDP ALLOW.
+T2: Admin transfers ownership of doc-11 to Binh or revokes An's membership.
+T3: Service runs UPDATE WHERE id = doc-11.
+T4: An updates the document after permissions have changed.
 ~~~
 
-Đây là **TOCTOU**. Cần ràng buộc owner/tenant/role/version tại UPDATE hoặc thiết kế transaction/locking phù hợp với chính sách nhất quán.
+This is **TOCTOU**. Constrain owner/tenant/role/version in the `UPDATE` or design transactions/locking matching consistency policies.
 
-Cache cũng có thể tạo đường bypass:
+Caching can also create bypasses:
 
-- Gateway cache JWT/role cho thời gian dài sau khi membership bị thu hồi.
-- Service cache `canEdit(an, doc-11)=true` rồi dùng cho action/resource khác.
-- Redis cache tài liệu theo `documentId`, không phân vùng tenant/principal.
-- CDN hoặc reverse proxy phục vụ nội dung riêng tư theo URL mà không revalidate quyền.
-- Worker dùng authorization snapshot cũ ngoài hợp đồng được phép.
+- Gateway caches JWT/roles long after membership is revoked.
+- Service caches `canEdit(an, doc-11)=true` and reuses it for another action/resource.
+- Redis caches documents by `documentId` without partitioning by tenant/principal.
+- CDN or reverse proxy serves private content by URL without revalidating permissions.
+- Workers use stale authorization snapshots outside the permitted contract.
 
-**TTL ngắn chỉ giới hạn thời gian stale**, không tự đảm bảo revoke tức thời. Khi sản phẩm cần thu hồi tức thời hoặc action rủi ro cao, phải kiểm tra nguồn thẩm quyền hiện hành hoặc dùng revision/transaction nhất quán tại nơi thực thi.
+**Short TTLs only bound the staleness window**; they do not guarantee instant revocation. Where instant revocation or high-risk actions apply, query current authoritative sources or enforce revisions/transactions at execution time.
 
-Không dùng cache ALLOW chưa được xác minh làm fallback khi PDP, membership store hoặc gateway không hoạt động. Khi không đánh giá được quyền một cách an toàn, chọn **fail closed**.
+Never use unverified cached `ALLOW`s as a fallback when the PDP, membership store, or gateway is down. When permissions cannot be evaluated safely, **fail closed**.
 
-## 11. Logging và audit: nhận ra gateway ALLOW nhưng service DENY
+## 11. Logging and auditing: spotting gateway ALLOW vs. service DENY
 
-Cần quan sát hai loại sự kiện:
+Observe these event types:
 
-1. **Gateway admission**: request đã vượt qua kiểm tra authentication/coarse scope.
-2. **Service authorization decision**: action cụ thể trên resource/tenant đã được ALLOW/DENY.
-3. **Enforcement outcome**: truy vấn/cập nhật hoặc job thực tế thành công, thất bại hay rollback.
+1. **Gateway admission:** request passed authentication/coarse scope checks.
+2. **Service authorization decision:** specific action on resource/tenant resulted in ALLOW/DENY.
+3. **Enforcement outcome:** query/update or job actually succeeded, failed, or rolled back.
 
-Một event minh họa:
+Illustrative event:
 
 ~~~json
 {
@@ -488,61 +488,61 @@ Một event minh họa:
 }
 ~~~
 
-Chỉ ghi `OWNERSHIP_REQUIRED` khi server đã xác minh đủ dữ liệu để kết luận; một truy vấn đã scope trả không hàng không chứng minh document thuộc user khác. Khi không thể biết chắc, reason trung tính như `RESOURCE_NOT_VISIBLE_OR_NOT_FOUND` phù hợp hơn.
+Only log `OWNERSHIP_REQUIRED` when the server verified enough data to conclude it; a scoped query returning zero rows does not prove a document belongs to another user. When uncertain, a neutral reason like `RESOURCE_NOT_VISIBLE_OR_NOT_FOUND` is more accurate.
 
-Không ghi raw token, cookie, OTP, nội dung tài liệu hoặc header chứa bí mật. Bảo vệ quyền đọc audit theo tenant và nhiệm vụ, đặc biệt khi log có ID tài nguyên nhạy cảm. `requestId`/traceId giúp nối gateway với service, nhưng **không tự coi gateway admitted = object authorized**.
+Never log raw tokens, cookies, OTPs, document contents, or headers containing secrets. Restrict audit read access by tenant and role, especially when logs contain sensitive resource IDs. `requestId`/`traceId` correlates gateway and service logs, yet **never treat gateway admitted = object authorized**.
 
-Tín hiệu đáng điều tra:
+Signals worth investigating:
 
-- Tỷ lệ gateway ALLOW nhưng service DENY tăng mạnh.
-- User cùng scope thử nhiều object ID lạ hoặc nhiều tenant.
-- Một service có thao tác thành công mà **không có** authorization decision/outcome tương ứng.
-- Worker thường xuyên chạy với principal hệ thống nhưng không có authorization reference.
-- API response thành công trong khi PEP đã ghi DENY cho cùng operation.
-- Quyền đã thu hồi nhưng cache/session vẫn tạo ALLOW ngoài quy tắc đã thiết kế.
+- Spikes in gateway ALLOW followed by service DENY.
+- Users with valid scopes probing many unfamiliar object IDs or multiple tenants.
+- A service completing an operation **without** a corresponding authorization decision/outcome.
+- Workers frequently running under system principals without authorization references.
+- Successful API responses despite PEP recording DENY for the same operation.
+- Revoked permissions continuing to yield ALLOW via caches/sessions beyond designed bounds.
 
-## 12. Ma trận kiểm thử chống lỗi “check chỉ ở gateway”
+## 12. Test matrix against "gateway-only checks"
 
-Chuẩn bị tenant A và B, Alice/Bob cùng tenant A với role `editor`, Carol là admin A, Dave thuộc tenant B, cùng một số document riêng tư và job export. **Warm cache** và gọi qua nhiều đường truy cập.
+Prepare tenants A and B, Alice/Bob in tenant A as `editor`, Carol as admin A, Dave in tenant B, plus private documents and export jobs. **Warm caches** and test across multiple access paths.
 
-| Kịch bản | Gateway | Kết quả service/repository mong đợi |
+| Scenario | Gateway | Expected service/repository outcome |
 |---|---|---|
-| Alice sửa bản nháp do mình sở hữu tại A | Chấp nhận token/scope | ALLOW, chỉ cập nhật đúng object |
-| Alice sửa bản nháp của Bob tại A | Có thể chấp nhận cùng scope | DENY, dữ liệu Bob giữ nguyên |
-| Alice sửa tài liệu ở B bằng ID biết trước | Có thể chấp nhận scope | DENY, không lộ tenant B |
-| Carol admin A yêu cầu sửa tài liệu của B | Scope/role có thể hợp lệ tại A | DENY theo tenant |
-| Alice đổi `ownerId`, `tenantId`, `role` trong body | Gateway không xác minh body owner | Service không tin field tự khai, DENY nếu ngoài quyền |
-| Caller truy cập service qua endpoint nội bộ không qua gateway | Không có gateway | Không được bỏ qua identity và object authorization |
-| Internal service mTLS hợp lệ nhưng không có quyền sửa doc | Gateway không liên quan | DENY theo service principal/ủy quyền |
-| `X-User-Id` giả được gửi trực tiếp | Có thể không qua gateway | Identity bị từ chối hoặc bỏ qua, không cấp quyền |
-| Job export với tenant A nhưng ID thuộc B | Không qua public gateway | Chỉ xuất object đúng scope, không lộ B |
-| Job xử lý sau khi membership bị thu hồi | Gateway đã cho enqueue trước đó | Hành vi đúng chính sách revoke/execution-time |
-| GraphQL mutation sửa doc của người khác | Route chung có thể được cho qua | Resolver/service DENY |
-| Batch update trộn ID của Alice và Bob | Gateway chấp nhận endpoint | Không sửa ID ngoài quyền; all-or-nothing/partial theo hợp đồng |
-| API list/search/count/export của Alice | Gateway chấp nhận | Kết quả và count chỉ theo object được phép |
-| `PATCH /documents/{id}:share` | Gateway có thể map scope thô | Service kiểm tra action `document.share` riêng |
-| Mismatch route rewrite giữa gateway và service | Gateway rule có thể không đúng action | Service guard độc lập; không vượt quyền |
-| API cache hit sau request của admin | Gateway đã kiểm tra token | Không trả dữ liệu riêng cho người thiếu quyền |
-| PDP hoặc membership store timeout | Gateway token hợp lệ | Fail closed; không UPDATE |
-| Role/owner thay đổi giữa PDP ALLOW và SQL UPDATE | Gateway không biết | DB precondition ngăn update sai |
-| Token không hợp lệ/thiếu token | Gateway thường 401 | Service nội bộ không cấp quyền từ header client |
-| Service ghi log DENY nhưng response/DB lại thành công | Gateway không phát hiện | Test phải **thất bại**, cảnh báo enforcement mismatch |
+| Alice edits her own draft in A | Accepts token/scope | ALLOW, updates only that object |
+| Alice edits Bob's draft in A | May accept same scope | DENY, Bob's data unchanged |
+| Alice edits document in B using known ID | May accept scope | DENY, no leakage of tenant B |
+| Carol admin A requests edit of B's document | Scope/role valid in A | DENY by tenant |
+| Alice sends forged `ownerId`, `tenantId`, `role` in body | Gateway does not validate body owner | Service ignores self-asserted fields, DENY if unauthorized |
+| Caller hits internal service endpoint bypassing gateway | No gateway | Must not skip identity and object authorization |
+| Internal service has valid mTLS but no doc edit rights | Gateway uninvolved | DENY by service principal/delegation |
+| Forged `X-User-Id` sent directly | May bypass gateway | Identity rejected or ignored, no access granted |
+| Export job for tenant A with ID belonging to B | Bypasses public gateway | Exports only in-scope objects, no leakage of B |
+| Job executes after membership revoked | Gateway allowed enqueue earlier | Follows revoke/execution-time policy |
+| GraphQL mutation edits another's doc | Shared route may pass gateway | Resolver/service DENY |
+| Batch update mixes Alice's and Bob's IDs | Gateway admits endpoint | Unauthorized IDs untouched; all-or-nothing/partial per contract |
+| Alice's list/search/count/export API | Gateway admits | Results and counts strictly within authorized objects |
+| `PATCH /documents/{id}:share` | Gateway may map coarse scope | Service checks `document.share` action separately |
+| Route rewrite mismatch between gateway and service | Gateway rule may misidentify action | Independent service guard; no privilege bypass |
+| API cache hit after admin request | Gateway checked token | Never serves private data to unauthorized caller |
+| PDP or membership store timeout | Gateway token valid | Fail closed; no UPDATE |
+| Role/owner changes between PDP ALLOW and SQL UPDATE | Gateway unaware | DB precondition blocks invalid update |
+| Invalid/missing token | Gateway typically 401 | Internal service grants nothing from client headers |
+| Service logs DENY yet response/DB succeeds | Gateway undetected | Test must **fail**, flagging enforcement mismatch |
 
-### Một test tích hợp mẫu bằng TypeScript/Supertest
+### Sample TypeScript/Supertest integration test
 
-Các hàm seeder/test harness dưới đây là giả định và cần triển khai trong dự án thật. Test chứng minh **gateway có thể cho qua nhưng service vẫn phải chặn**:
+Seeder/test harness functions below are hypothetical and must be implemented in the actual project. The test proves **the gateway may admit a request yet the service must still block it**:
 
 ~~~typescript
 import request from "supertest";
 
 describe("gateway admission is not document authorization", () => {
-  it("chặn editor sửa document của editor khác cùng tenant", async () => {
+  it("blocks an editor from updating another editor's document in the same tenant", async () => {
     const fx = await createIsolatedFixture();
     const before = await fx.db.documents.getRaw(fx.documents.bobDraft);
 
-    // Token của Alice hợp lệ và có scope documents.write.
-    // Đường này đi qua gateway/test proxy như production.
-    const response = await request(fx.app)
+    // Alice's token is valid and holds the documents.write scope.
+    // This path goes through the gateway/test proxy as in production.
+    const response = await request(app)
       .patch("/tenants/" + fx.tenants.A +
              "/documents/" + fx.documents.bobDraft)
       .set("Authorization", "Bearer " + fx.tokens.alice)
@@ -551,7 +551,7 @@ describe("gateway admission is not document authorization", () => {
         expectedVersion: before.version
       });
 
-    expect(response.status).toBe(404); // Theo API contract ví dụ.
+    expect(response.status).toBe(404); // Per example API contract.
     const after = await fx.db.documents.getRaw(fx.documents.bobDraft);
     expect(after).toEqual(before);
 
@@ -563,103 +563,103 @@ describe("gateway admission is not document authorization", () => {
 });
 ~~~
 
-Bổ sung một test **gọi trực tiếp internal endpoint** qua test environment được cấu hình, không mở service ra Internet: request không có workload identity/ủy quyền hợp lệ phải bị chặn. Test đó chỉ nên chạy trên hệ thống nội bộ hoặc môi trường được phép, không thử quét các mạng ngoài phạm vi.
+Add a test **calling the internal endpoint directly** within a configured test environment without exposing the service to the Internet: requests lacking valid workload identity/delegation must be blocked. Run such tests strictly in authorized internal/test environments, never scanning out-of-scope networks.
 
-**Không chỉ assert HTTP 403/404.** Cần kiểm tra database, outbox, file/object storage, email, cache và job queue để chắc chắn thao tác trái quyền **không tạo side effect**. Nếu audit ghi nhận DENY hợp lệ, nó không được bị tính nhầm là business update.
+**Do not assert only HTTP 403/404.** Inspect the database, outbox, file/object storage, emails, caches, and job queues to verify unauthorized operations **create no side effects**. If an audit legitimately logs DENY, ensure it is not miscounted as a business update.
 
-## 13. Kiểm thử service, repository và job độc lập với gateway
+## 13. Testing services, repositories, and jobs independently of the gateway
 
-Một chiến lược test nhiều tầng giúp phát hiện lỗ hổng trước khi deploy:
+A multi-layered testing strategy catches flaws prior to deployment:
 
-| Tầng | Cách test | Điều phải khẳng định |
+| Layer | How to test | What to assert |
 |---|---|---|
-| **Gateway** | Authentication, signature/audience, route/scope, bypass header | Request sai danh tính bị chặn ở rìa |
-| **Service policy** | Test subject–action–resource–context | ALLOW/DENY theo owner/tenant/role/ABAC |
-| **Service API** | Gọi endpoint có hoặc không có gateway trong fixture an toàn | Không phụ thuộc “gateway đã cho qua” |
-| **Repository** | SQL integration có hai user/tenant | Read/write có scope, UPDATE 0 hàng khi ngoài quyền |
-| **Worker/job** | Enqueue và replay payload giả hoặc đã revoke | Caller/grant được kiểm tra tại execute-time theo policy |
-| **GraphQL/gRPC** | Gọi operation/method thực | Có PEP cho mỗi action |
-| **Cache** | Warm bằng owner/admin rồi đổi principal hoặc revoke | Không dùng ALLOW/data stale |
-| **Audit** | Đối chiếu decision/outcome theo requestId | Không có ALLOW/commit giả, không lộ dữ liệu nhạy cảm |
+| **Gateway** | Authentication, signature/audience, route/scope, bypass headers | Invalid identities blocked at the edge |
+| **Service policy** | Test subject–action–resource–context | ALLOW/DENY by owner/tenant/role/ABAC |
+| **Service API** | Call endpoints with or without gateway in safe fixtures | Does not depend on "gateway already checked" |
+| **Repository** | SQL integration with two users/tenants | Scoped reads/writes, 0 rows updated when unauthorized |
+| **Worker/job** | Enqueue and replay forged or revoked payloads | Caller/grant checked at execution time per policy |
+| **GraphQL/gRPC** | Invoke actual operations/methods | PEP present per action |
+| **Cache** | Warm with owner/admin, then switch principal or revoke | Never uses stale ALLOW/data |
+| **Audit** | Correlate decision/outcome by requestId | No fake ALLOW/commit, no sensitive data leaked |
 
-**Mutation testing** rất hữu ích: trên môi trường test, chủ ý bỏ kiểm tra `owner_id`, `tenant_id` hoặc `membership.status`. Bộ test tốt phải chuyển sang **FAIL**. Nếu bỏ owner check mà mọi test vẫn PASS, có thể test chỉ có một user hoặc một document.
+**Mutation testing** is valuable: in a test environment, intentionally remove `owner_id`, `tenant_id`, or `membership.status` checks. A solid test suite must flip to **FAIL**. If removing an owner check leaves all tests passing, the suite may only test a single user or document.
 
-**Property-based test** có thể kiểm tra các bất biến:
+**Property-based tests** can verify invariants:
 
 ~~~text
-P1: resource.tenantId != verifiedTenantId => không ALLOW.
-P2: actor không có membership active => không ALLOW.
-P3: action document.update và actor != owner => không ALLOW
-    theo chính sách owner-only của bài này.
-P4: service internal identity hợp lệ != quyền trên object.
-P5: gateway ALLOW != quyền thực thi nếu service policy DENY.
-P6: DENY => không có thay đổi nghiệp vụ hoặc event thành công.
-P7: PDP/PIP lỗi => không cấp quyền bằng dữ liệu không đáng tin.
+P1: resource.tenantId != verifiedTenantId => never ALLOW.
+P2: actor lacks active membership => never ALLOW.
+P3: action document.update and actor != owner => never ALLOW
+    under the owner-only policy of this lesson.
+P4: valid internal service identity != permission on object.
+P5: gateway ALLOW != permission to execute if service policy is DENY.
+P6: DENY => no business mutations or success events.
+P7: PDP/PIP failure => never grant access using untrusted data.
 ~~~
 
-Các bất biến này phải xuất phát từ chính sách thực tế. Nếu sản phẩm cho phép admin hoặc người được ủy quyền sửa tài liệu không sở hữu, P3 phải được điều chỉnh rõ, nhưng các điều kiện tenant và ủy quyền vẫn bắt buộc.
+These invariants must derive from actual policy. If a product allows admins or delegates to edit unowned documents, P3 must be adjusted accordingly, while tenant and delegation checks remain mandatory.
 
-## 14. Khi nào kiểm soát tập trung ở gateway là đủ, và khi nào không?
+## 14. When is centralized gateway control sufficient, and when is it not?
 
-Không nên coi gateway là “vô dụng”. Gateway có giá trị khi kiểm soát:
+Gateways should not be dismissed as "useless". Gateways add real value when enforcing:
 
-- Authentication và ingress cho các API công khai.
-- Scope chức năng tổng quát.
-- Network/API rate limiting, mTLS và bảo vệ trước một số lớp abuse.
-- Chuẩn hóa request, xác định identity context theo hợp đồng tin cậy.
-- Một số quyết định global không phụ thuộc object, **nếu** không có đường đi vòng và trạng thái được quản lý đúng.
+- Authentication and ingress for public APIs.
+- Coarse functional scopes.
+- Network/API rate limiting, mTLS, and protection against certain abuse classes.
+- Request normalization and deriving identity context under a trust contract.
+- Global decisions independent of objects, **provided** no bypass paths exist and state is managed properly.
 
-Nhưng **không đủ** khi:
+However, it is **insufficient** when:
 
-- Quyền phụ thuộc owner, ACL, tenant, classification, trạng thái resource hoặc điều kiện tức thời.
-- Có đường gọi nội bộ, worker, RPC, GraphQL, batch hoặc CLI quản trị không qua gateway.
-- Gateway quyết định bằng role/scope quá thô so với action nghiệp vụ.
-- Quyền có thể đổi sau khi request đi qua gateway.
-- Service có quyền hệ thống mạnh, thực thi thay người dùng.
-- Cache hoặc DB query có thể bỏ qua policy đang áp dụng.
+- Permissions depend on owner, ACL, tenant, classification, resource state, or real-time conditions.
+- Internal calls, workers, RPCs, GraphQL, batches, or admin CLIs bypass the gateway.
+- The gateway decides via roles/scopes too coarse for the business action.
+- Permissions can change after the request passes the gateway.
+- Services hold broad system privileges acting on users' behalf.
+- Caches or DB queries can bypass the active policy.
 
-Vì thế hướng tiếp cận là **kiểm soát tập trung ở mức định nghĩa chính sách, nhưng cưỡng chế đúng tại các điểm thực thi**. Có thể dùng PDP tập trung và nhiều PEP được thử nghiệm nhất quán, kèm query guard/database RLS khi phù hợp.
+Hence the right approach is **centralized policy definition with distributed enforcement at execution points**. Use a centralized PDP and consistently tested PEPs, backed by query guards / database RLS where appropriate.
 
-## 15. Quy trình rà soát hệ thống hiện có
+## 15. Review process for existing systems
 
-Một buổi review tránh lỗi “check chỉ ở gateway” có thể làm theo trình tự:
+A review to prevent "gateway-only checks" can follow this sequence:
 
-1. **Liệt kê action rủi ro:** đọc riêng tư, sửa, xóa, share, cấp quyền, export, batch, truy cập chéo tenant.
-2. **Vẽ đường thực thi:** từ gateway đến service, repository, cache, queue, worker, storage, external API.
-3. **Đánh dấu mỗi PEP:** tầng nào xác minh subject, action, resource và context; tầng nào chỉ kiểm tra token/route?
-4. **Kiểm tra nguồn identity:** actor/role/tenant đến từ nguồn đã xác minh hay header/body không đáng tin?
-5. **Kiểm tra nguồn resource:** owner/tenant/status lấy từ DB có scope hay từ request URL?
-6. **Xem query thực tế:** WHERE/JOIN có tenant, owner/ACL và version đúng chính sách?
-7. **Thử gọi các entrypoint khác:** direct service API trong môi trường test, job, GraphQL, export, cache.
-8. **Kiểm tra revoke/race:** role/membership đổi, resource di chuyển, cached ALLOW còn hiệu lực không?
-9. **Đối chiếu log với kết quả:** gateway ALLOW, service DENY, outcome của DB có nhất quán?
-10. **Bổ sung regression tests và monitoring:** mỗi lỗi phát hiện cần có test sẽ fail nếu bỏ guard tương ứng.
+1. **List risky actions:** private reads, edits, deletes, shares, role grants, exports, batches, cross-tenant access.
+2. **Trace execution paths:** from gateway through services, repositories, caches, queues, workers, storage, and external APIs.
+3. **Mark every PEP:** which layer verifies subject, action, resource, and context; which checks only token/route?
+4. **Verify identity provenance:** do actor/role/tenant come from verified sources or untrusted headers/bodies?
+5. **Verify resource provenance:** are owner/tenant/status loaded from a scoped DB or taken from the request URL?
+6. **Inspect actual queries:** do WHERE/JOIN clauses enforce tenant, owner/ACL, and version per policy?
+7. **Exercise alternative entrypoints:** direct service APIs in test environments, jobs, GraphQL, exports, caches.
+8. **Test revocations/races:** role/membership changes, resource moves—do cached ALLOWs stay valid?
+9. **Reconcile logs with outcomes:** are gateway ALLOW, service DENY, and DB outcomes consistent?
+10. **Add regression tests and monitoring:** every discovered flaw gets a test that fails if the corresponding guard is removed.
 
-### Checklist trước khi phát hành
+### Pre-release checklist
 
-- [ ] Gateway kiểm tra authentication và coarse scope, **không** được coi là quyết định object-level cuối cùng.
-- [ ] Mọi business action có service PEP đáng tin, kể cả HTTP, RPC, worker, GraphQL và admin tools.
-- [ ] Actor/service principal được xác minh; không tin identity/role/tenant do client tự khai.
-- [ ] Tenant membership, ownership/ACL/ABAC và resource state được kiểm tra theo dữ liệu hiện hành.
-- [ ] Repository luôn giữ tenant/resource scope, có guard thích hợp khi UPDATE/DELETE.
-- [ ] Policy và DB guard có ma trận test tương đương, tránh lệch quyền khi policy đổi.
-- [ ] Fail closed nếu PDP/PIP không đánh giá được; không dùng cache ALLOW như fallback.
-- [ ] Job nền chỉ thực thi theo quyền service hoặc delegation hợp lệ và có cơ chế revoke phù hợp.
-- [ ] Response 401/403/404 đúng hợp đồng, không làm lộ resource ngoài quyền.
-- [ ] Audit phân biệt gateway admission với service decision và kết quả nghiệp vụ.
-- [ ] Có test âm tính giữa hai user cùng role, hai tenant, cache warm, direct internal call và race.
+- [ ] Gateway checks authentication and coarse scope, **never** treated as final object-level decision.
+- [ ] Every business action has a trusted service PEP across HTTP, RPC, workers, GraphQL, and admin tools.
+- [ ] Actor/service principal is verified; never trusts client-asserted identity/role/tenant.
+- [ ] Tenant membership, ownership/ACL/ABAC, and resource state checked against current data.
+- [ ] Repositories preserve tenant/resource scope with appropriate preconditions on UPDATE/DELETE.
+- [ ] Policy and DB guards share equivalent test matrices to prevent drift when policies change.
+- [ ] Fail closed if PDP/PIP cannot evaluate; never fall back to cached ALLOW.
+- [ ] Background jobs execute only under valid service authority or delegation with proper revocation support.
+- [ ] `401`/`403`/`404` responses match contract without leaking out-of-scope resources.
+- [ ] Audits distinguish gateway admission from service decisions and business outcomes.
+- [ ] Negative tests cover two users with the same role, two tenants, warm caches, direct internal calls, and races.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-1. Một JWT hợp lệ có scope `documents.write` chứng minh được những điều gì? Nó **không** chứng minh được điều gì về `doc-12`?
-2. Vì sao hai user cùng tenant và cùng role editor vẫn cần quyền cấp đối tượng?
-3. Nếu gateway cấp `ALLOW` cho `PATCH /documents/12`, service và repository còn phải kiểm tra những gì?
-4. Một service nội bộ có mTLS hợp lệ có thể sửa mọi document chỉ vì đã được xác thực workload không?
-5. Vì sao một header `X-User-Id` có thể trở thành đường leo thang quyền?
-6. Tại sao worker xử lý queue và GraphQL resolver cần có PEP riêng?
-7. Nếu policy service trả ALLOW trước khi owner bị chuyển sang người khác, lớp nào cần ngăn UPDATE sai?
-8. Gateway ALLOW nhưng service DENY nên được hiểu là lỗi hay là một phần bình thường của mô hình nhiều lớp?
-9. Vì sao test chỉ assert HTTP 404 là chưa đủ để chứng minh không có BOLA?
-10. Để xử lý lỗi này bền vững, nên tập trung **định nghĩa policy**, **enforcement**, hay cả hai theo cách nào?
+1. What does a valid JWT with `documents.write` scope prove? What does it **not** prove about `doc-12`?
+2. Why do two users in the same tenant with the same `editor` role still require object-level authorization?
+3. If the gateway returns `ALLOW` for `PATCH /documents/12`, what else must the service and repository verify?
+4. Can an internal service with valid mTLS modify any document simply because its workload identity is authenticated?
+5. Why can an `X-User-Id` header become a privilege escalation vector?
+6. Why do queue workers and GraphQL resolvers need their own PEPs?
+7. If the policy service returns `ALLOW` just before ownership transfers to someone else, which layer must block the invalid `UPDATE`?
+8. Should gateway `ALLOW` with service `DENY` be treated as a bug or a normal part of defense in depth?
+9. Why is asserting HTTP `404` alone insufficient to prove the absence of BOLA?
+10. To fix this flaw sustainably, should you centralize **policy definition**, **enforcement**, or both—and how?
 
-**Ghi nhớ:** Authentication và coarse authorization ở gateway là **cổng vào**, không phải lời hứa rằng mọi resource phía sau đều được phép. Quyết định đúng phải gắn với **subject–action–resource–context hiện hành**, được thực thi tại service/worker và ràng buộc bởi truy vấn dữ liệu an toàn. Hệ thống nhiều lớp cần chính sách nhất quán, danh tính được xác minh, fail closed, audit và test qua cả đường trực tiếp lẫn gián tiếp để không biến gateway thành điểm kiểm tra duy nhất.
+**Takeaway:** Authentication and coarse authorization at the gateway are **the front door**, not a promise that every downstream resource is permitted. Sound decisions must bind to **current subject–action–resource–context**, be enforced in services/workers, and be backed by safe data queries. Multi-layered systems need consistent policies, verified identities, fail-closed behavior, auditing, and tests across both direct and indirect paths so the gateway never becomes the sole check.

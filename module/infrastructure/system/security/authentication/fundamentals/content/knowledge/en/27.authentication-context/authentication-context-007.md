@@ -1,104 +1,104 @@
-# Context binding: ràng buộc ngữ cảnh xác thực với request
+# Context Binding: Binding Authentication Context to Requests
 
-> **Chương:** Authentication context  
-> **Phạm vi:** Module **SECURITY_AUTHENTICATION_FUNDAMENTALS** tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Bài này giải thích cách ràng buộc bằng chứng xác thực với đúng principal, session, client, resource và hành động để ngăn replay, response mix-up, token theft và việc dùng một lần step-up cho một giao dịch khác.
+> **Chapter:** Authentication context  
+> **Scope:** The **SECURITY_AUTHENTICATION_FUNDAMENTALS** module explores identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity linking, and account recovery. This lesson explains how to bind authentication evidence to the exact principal, session, client, resource, and action to prevent replay, response mix-up, token theft, and reusing a single step-up for a different transaction.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích authentication context và context binding; phân biệt binding mật mã với tín hiệu rủi ro thông thường.
-2. Xác định các chiều cần ràng buộc: issuer/subject, client, session, request, resource, action, channel và transaction.
-3. Mô tả vai trò của state, nonce, PKCE, WebAuthn challenge, SAML InResponseTo và assertion replay cache.
-4. Hiểu token sender-constraining qua DPoP hoặc mutual TLS và giới hạn của từng cơ chế.
-5. Thiết kế step-up challenge chỉ dùng được cho đúng account, session và hành động đã yêu cầu.
-6. Ràng buộc xác nhận giao dịch với dữ liệu có ý nghĩa, phiên bản và thời hạn cụ thể.
-7. Nhận diện các lỗi mix-up, confused deputy, replay, race condition và session fixation.
-8. Triển khai mô hình context binding trong Java/Spring và xây dựng ma trận kiểm thử.
+1. Explain authentication context and context binding; distinguish cryptographic binding from ordinary risk signals.
+2. Identify the dimensions requiring binding: issuer/subject, client, session, request, resource, action, channel, and transaction.
+3. Describe the roles of `state`, `nonce`, PKCE, WebAuthn challenges, SAML `InResponseTo`, and assertion replay caches.
+4. Understand sender-constrained tokens via DPoP or mutual TLS and the limitations of each mechanism.
+5. Design step-up challenges usable only for the exact requested account, session, and action.
+6. Bind transaction confirmations to meaningful data, versions, and explicit expirations.
+7. Identify mix-up, confused deputy, replay, race condition, and session fixation flaws.
+8. Implement context binding patterns in Java/Spring and build a testing matrix.
 
-## 2. Authentication context là gì?
+## 2. What Is Authentication Context?
 
-**Authentication context** là tập hợp thông tin mô tả một sự kiện xác thực và trạng thái phiên mà hệ thống dùng để đưa ra quyết định. Nó có thể gồm:
+**Authentication context** is the set of information describing an authentication event and session state that a system uses to make decisions. It may include:
 
-- **Principal:** danh tính đã được xác minh, thường được xác định bởi issuer và subject.
-- **Authentication event:** thời điểm, phương thức và kết quả xác thực.
-- **Assurance:** mức bảo đảm hoặc authentication context theo profile đã thỏa thuận.
-- **Session:** phiên đang hoạt động, thời điểm tạo, thời điểm xác thực gần nhất và trạng thái thu hồi.
-- **Client:** ứng dụng hoặc workload đang yêu cầu truy cập.
-- **Resource/audience:** API hoặc tài nguyên mà credential được phát hành cho.
-- **Action:** thao tác mà user hoặc service muốn thực hiện.
-- **Device/channel:** thiết bị, authenticator hoặc cơ chế bảo vệ token nếu có bằng chứng đáng tin.
-- **Risk context:** các tín hiệu như IP, vị trí ước lượng, hành vi và lịch sử bất thường.
+- **Principal:** verified identity, typically determined by issuer and subject.
+- **Authentication event:** timestamp, method, and authentication outcome.
+- **Assurance:** assurance level or authentication context per the agreed profile.
+- **Session:** active session, creation time, most recent authentication time, and revocation status.
+- **Client:** application or workload requesting access.
+- **Resource/audience:** API or resource for which the credential was issued.
+- **Action:** operation the user or service intends to perform.
+- **Device/channel:** device, authenticator, or token-protection mechanism when backed by trustworthy evidence.
+- **Risk context:** signals such as IP, estimated location, behavior, and anomalous history.
 
-Authentication context giúp hệ thống trả lời: ai đã xác thực, bằng phương thức nào, vào lúc nào, trong phiên nào và sự kiện đó có đủ điều kiện cho hành động hiện tại không?
+Authentication context helps the system answer: who authenticated, by which method, when, in which session, and whether that event qualifies for the current action.
 
-## 3. Context binding là gì?
+## 3. What Is Context Binding?
 
-**Context binding** là việc liên kết một bằng chứng, challenge, token hoặc quyết định xác thực với đúng ngữ cảnh mà nó được tạo ra. Một proof chỉ hợp lệ khi các thuộc tính ràng buộc vẫn khớp.
+**Context binding** links an authentication proof, challenge, token, or decision to the exact context for which it was created. A proof is valid only while those bound attributes still match.
 
-Ví dụ, An vừa xác thực lại bằng passkey để đổi email khôi phục. Bằng chứng đó cần được gắn với:
+For example, An just re-authenticated with a passkey to change her recovery email. That proof must be tied to:
 
-- Account của An.
-- Session hiện tại của An.
-- Client và ứng dụng đang yêu cầu thao tác.
-- Hành động CHANGE_RECOVERY.
-- Resource/account setting cụ thể.
-- Challenge một lần và thời hạn ngắn.
+- An's account.
+- An's current session.
+- The client and application requesting the operation.
+- The `CHANGE_RECOVERY` action.
+- The specific resource/account setting.
+- A single-use challenge with a short expiration.
 
-Nếu attacker lấy response của An rồi gửi sang account khác, session khác hoặc dùng nó để phê duyệt giao dịch chuyển tiền, server phải từ chối.
+If an attacker captures An's response and submits it to another account, another session, or uses it to approve a wire transfer, the server must reject it.
 
-Binding làm giảm nguy cơ một bằng chứng hợp lệ bị dùng sai nơi, sai thời điểm hoặc sai mục đích. Nó không tự cấp quyền: sau khi binding được xác minh, hệ thống vẫn phải kiểm tra authorization.
+Binding reduces the risk of valid evidence being misused in the wrong place, at the wrong time, or for the wrong purpose. It does not grant permissions on its own: once binding is verified, the system must still check authorization.
 
-## 4. Các chiều context cần ràng buộc
+## 4. Context Dimensions Requiring Binding
 
-| Chiều | Ví dụ | Mục tiêu |
+| Dimension | Example | Objective |
 |---|---|---|
-| **Identity binding** | issuer + subject | Proof thuộc đúng danh tính |
-| **Client binding** | client_id, azp hoặc workload identity | Proof/token thuộc đúng ứng dụng |
-| **Session binding** | session ID/version, authentication event | Không dùng proof của phiên khác |
-| **Request binding** | state, nonce, PKCE verifier | Response thuộc đúng request khởi tạo |
-| **Resource binding** | audience, resource indicator, tenant | Token/proof chỉ dùng tại đúng API/tài nguyên |
-| **Action binding** | đổi email, thêm authenticator, approve | Step-up chỉ cho đúng loại thao tác |
-| **Transaction binding** | amount, currency, beneficiary, object version | Xác nhận gắn với đúng nội dung giao dịch |
-| **Channel/sender binding** | DPoP key, client certificate | Giảm khả năng bên khác tái sử dụng token |
-| **Authenticator binding** | WebAuthn credential/public key | Proof đến từ authenticator đã liên kết |
-| **Time binding** | challenge expiry, auth_time, token exp | Proof chỉ hợp lệ trong khoảng thời gian cho phép |
+| **Identity binding** | `issuer + subject` | Proof belongs to the exact identity |
+| **Client binding** | `client_id`, `azp`, or workload identity | Proof/token belongs to the exact application |
+| **Session binding** | session ID/version, authentication event | Prevent using proofs from another session |
+| **Request binding** | `state`, `nonce`, PKCE verifier | Response belongs to the initiating request |
+| **Resource binding** | `audience`, resource indicator, tenant | Token/proof usable only at the intended API/resource |
+| **Action binding** | change email, add authenticator, approve | Step-up applies only to the intended action type |
+| **Transaction binding** | amount, currency, beneficiary, object version | Confirmation binds to exact transaction details |
+| **Channel/sender binding** | DPoP key, client certificate | Reduce ability for another party to reuse the token |
+| **Authenticator binding** | WebAuthn credential/public key | Proof originates from a linked authenticator |
+| **Time binding** | challenge expiry, `auth_time`, token `exp` | Proof is valid only within the permitted time window |
 
-Không phải giao thức nào cũng cung cấp mọi chiều. Ứng dụng cần xác định những thuộc tính nào được giao thức bảo vệ bằng mật mã, thuộc tính nào được server lưu và kiểm tra, và thuộc tính nào chỉ là tín hiệu phụ.
+Not every protocol provides all dimensions. Applications must identify which attributes are cryptographically protected by the protocol, which are stored and verified server-side, and which are merely auxiliary signals.
 
-## 5. Binding khác gì risk signal?
+## 5. How Does Binding Differ from Risk Signals?
 
-Đây là phân biệt quan trọng:
+This distinction is critical:
 
-- **Cryptographic/protocol binding:** challenge, nonce, chữ ký, audience, session reference hoặc public-key proof được kiểm tra theo giao thức.
-- **Server-side binding:** server lưu quan hệ giữa challenge, principal, session, action và transaction rồi kiểm tra lại khi hoàn tất.
-- **Risk signal:** IP, ASN, User-Agent, vị trí ước lượng, fingerprint hoặc hành vi giúp phát hiện bất thường nhưng không chứng minh quyền kiểm soát danh tính.
+- **Cryptographic/protocol binding:** challenge, nonce, signature, audience, session reference, or public-key proof verified per protocol.
+- **Server-side binding:** the server stores the relationship among challenge, principal, session, action, and transaction and re-verifies it upon completion.
+- **Risk signal:** IP, ASN, User-Agent, estimated location, fingerprint, or behavior helps detect anomalies yet does not prove identity control.
 
-| Dữ liệu | Có thể dùng làm binding mạnh? | Ghi chú |
+| Data | Can Serve as Strong Binding? | Notes |
 |---|---|---|
-| WebAuthn challenge được ký trong authenticator assertion | Có, theo WebAuthn ceremony | Phải kiểm tra challenge, origin, RP ID và credential |
-| OAuth state được lưu và so khớp với browser session | Có, cho request correlation/CSRF defense | State tự nó không chứng minh user identity |
-| OIDC nonce được so khớp trong ID token | Có, ràng buộc token với authentication request | Vẫn phải kiểm tra chữ ký, issuer, audience và thời hạn |
-| DPoP proof với khóa client | Có, sender-constraining access token theo profile | Không tự ràng buộc nội dung request body |
-| IP address | Không | Có thể đổi, dùng chung hoặc đi qua proxy/VPN |
-| User-Agent | Không | Dễ giả mạo và không phải secret |
-| Device fingerprint | Không nên coi là binding mật mã | Có thể thay đổi, va chạm hoặc bị giả mạo |
-| Geolocation | Không | Chỉ là ước lượng/risk context |
+| WebAuthn challenge signed in authenticator assertion | Yes, per WebAuthn ceremony | Must verify challenge, origin, RP ID, and credential |
+| OAuth `state` stored and matched to browser session | Yes, for request correlation/CSRF defense | `state` alone does not prove user identity |
+| OIDC `nonce` matched in ID token | Yes, binds token to authentication request | Still must verify signature, issuer, audience, and expiry |
+| DPoP proof with client key | Yes, sender-constrains access token per profile | Does not automatically bind request body contents |
+| IP address | No | Can change, be shared, or traverse proxies/VPNs |
+| User-Agent | No | Easily forged and not a secret |
+| Device fingerprint | Should not be treated as cryptographic binding | Can change, collide, or be spoofed |
+| Geolocation | No | Only an estimate/risk context |
 
-Không biến một tín hiệu tiện lợi thành bằng chứng xác thực. Có thể dùng IP hoặc device context để tăng/giảm risk, nhưng không dùng chúng thay challenge signature hoặc token validation.
+Do not turn a convenient signal into authentication proof. IP or device context can raise or lower risk, but never replace challenge signatures or token validation.
 
-## 6. Binding trong OAuth và OpenID Connect
+## 6. Binding in OAuth and OpenID Connect
 
-Các tham số OAuth/OIDC có vai trò khác nhau:
+OAuth/OIDC parameters serve distinct roles:
 
-- **state:** ràng buộc authorization response với request do client khởi tạo; RP cần lưu và so khớp giá trị ngẫu nhiên với browser transaction/session.
-- **nonce:** ràng buộc ID token với OIDC authentication request; RP so khớp nonce đã gửi với claim trong ID token.
-- **PKCE:** ràng buộc authorization code với client instance nắm code_verifier; authorization server xác minh code_challenge khi đổi code.
-- **redirect_uri:** giới hạn nơi authorization response được gửi; phải khớp chính xác redirect URI đã đăng ký.
-- **iss, aud, azp:** ràng buộc token với issuer và client nhận token.
-- **resource/audience:** giới hạn access token cho resource server dự kiến.
+- **`state`:** binds the authorization response to the client-initiated request; the RP must store and match a random value against the browser transaction/session.
+- **`nonce`:** binds the ID token to the OIDC authentication request; the RP matches the sent `nonce` against the claim in the ID token.
+- **PKCE:** binds the authorization code to the client instance holding `code_verifier`; the authorization server verifies `code_challenge` during code exchange.
+- **`redirect_uri`:** restricts where authorization responses are delivered; must match the registered redirect URI exactly.
+- **`iss`, `aud`, `azp`:** bind tokens to the issuer and receiving client.
+- **`resource`/`audience`:** restrict access tokens to intended resource servers.
 
-Các cơ chế này bổ sung cho nhau. State không thay PKCE; PKCE không thay issuer/audience validation; nonce không thay chữ ký ID token.
+These mechanisms complement one another. `state` does not replace PKCE; PKCE does not replace issuer/audience validation; `nonce` does not replace ID token signature verification.
 
 ~~~mermaid
 sequenceDiagram
@@ -121,74 +121,74 @@ sequenceDiagram
     RP-->>User: Create authenticated RP session
 ~~~
 
-RP không nên lưu state chỉ trong một biến JavaScript hoặc tin state do callback tự gửi mà không có giá trị đối chiếu server-side. State phải gắn với đúng browser transaction và được tiêu thụ một lần.
+An RP should never store `state` solely in a JavaScript variable or trust callback-provided `state` without a server-side reference value. `state` must bind to the exact browser transaction and be consumed once.
 
-## 7. Binding trong SAML
+## 7. Binding in SAML
 
-Trong SAML Web Browser SSO, SP cần liên kết response với AuthnRequest và đúng endpoint:
+In SAML Web Browser SSO, the SP must correlate the response with the `AuthnRequest` and the correct endpoint:
 
-- **InResponseTo:** response/assertion phải tương ứng với request đang chờ trong SP-initiated flow.
-- **Issuer:** phải là IdP đã cấu hình.
-- **AudienceRestriction:** phải chứa entity ID của SP.
-- **Recipient/Destination:** phải khớp ACS URL dự kiến.
-- **Conditions:** NotBefore/NotOnOrAfter phải còn hiệu lực.
-- **SubjectConfirmationData:** phải thỏa recipient, thời gian và InResponseTo theo profile.
-- **Assertion ID/Response ID:** cần replay cache để không chấp nhận lại cùng response/assertion.
+- **`InResponseTo`:** response/assertion must correspond to a pending request in an SP-initiated flow.
+- **`Issuer`:** must match the configured IdP.
+- **`AudienceRestriction`:** must contain the SP's entity ID.
+- **`Recipient`/`Destination`:** must match the expected ACS URL.
+- **`Conditions`:** `NotBefore`/`NotOnOrAfter` must still be valid.
+- **`SubjectConfirmationData`:** must satisfy recipient, timestamps, and `InResponseTo` per profile.
+- **Assertion ID/Response ID:** requires a replay cache so the same response/assertion is never accepted twice.
 
-Chữ ký hợp lệ không đủ nếu assertion được phát hành cho SP khác hoặc response đã được dùng. SP phải kiểm tra cả cấu trúc, chữ ký và các ràng buộc giao dịch.
+A valid signature is insufficient if the assertion was issued for another SP or the response has already been used. The SP must validate structure, signatures, and transaction bindings together.
 
-## 8. Binding trong WebAuthn/passkey
+## 8. Binding in WebAuthn/Passkeys
 
-WebAuthn sử dụng challenge do RP tạo và authenticator ký trong assertion. Challenge giúp ràng buộc proof với một yêu cầu cụ thể.
+WebAuthn uses an RP-generated challenge signed by the authenticator inside the assertion. The challenge binds the proof to a specific request.
 
-Khi xác minh assertion, server kiểm tra:
+When verifying an assertion, the server checks:
 
-1. Challenge khớp giá trị đang chờ của đúng account/session.
-2. Challenge chưa hết hạn và chưa được tiêu thụ.
-3. Client data type là webauthn.get.
-4. Origin đúng origin được RP cho phép.
-5. RP ID hash khớp RP ID.
-6. Credential ID thuộc account và đang active.
-7. Chữ ký hợp lệ với public key đã lưu.
-8. User presence/user verification flags đáp ứng policy.
-9. Sign counter hoặc backup state được xử lý theo đặc tính authenticator và policy, không dùng một quy tắc cứng cho mọi passkey sync.
+1. Challenge matches the pending value for the exact account/session.
+2. Challenge is neither expired nor already consumed.
+3. Client data type is `webauthn.get`.
+4. Origin matches an RP-permitted origin.
+5. RP ID hash matches the RP ID.
+6. Credential ID belongs to the account and is active.
+7. Signature validates against the stored public key.
+8. User presence/user verification flags satisfy policy.
+9. Sign counter or backup state is handled per authenticator characteristics and policy rather than enforcing one rigid rule across all synced passkeys.
 
-Challenge phải được tạo mới cho mỗi ceremony. Không dùng một challenge cố định trong nhiều lần xác thực và không chấp nhận response của account/session khác.
+A fresh challenge must be generated for every ceremony. Never reuse a static challenge across multiple authentications and never accept responses from another account/session.
 
-## 9. Session binding và authentication event
+## 9. Session Binding and Authentication Events
 
-Một proof xác thực có thể hợp lệ nhưng không còn phù hợp với session hiện tại. Ví dụ, user đã step-up trong một tab, sau đó đăng xuất, đổi account hoặc chuyển sang session khác.
+An authentication proof may be valid yet no longer fit the current session. For instance, a user stepped up in one tab, then logged out, switched accounts, or moved to another session.
 
-Server có thể lưu authentication context trong session:
+The server can store authentication context inside the session:
 
-- Principal key: issuer + subject hoặc account ID đã ánh xạ.
-- Session ID hoặc session version.
+- Principal key: `issuer + subject` or mapped account ID.
+- Session ID or session version.
 - Authentication event ID.
-- Authenticated-at/auth_time.
-- Method và assurance đã xác minh.
-- Client/application và audience.
+- `authenticated_at`/`auth_time`.
+- Verified methods and assurance.
+- Client/application and audience.
 - Step-up purpose/action.
-- Thời hạn hiệu lực của step-up grant.
+- Validity window of the step-up grant.
 
-Khi login hoặc thay đổi privilege, nên rotate session ID và vô hiệu ID cũ. Khi logout hoặc nghi compromise, revoke session phía server. Không chỉ dựa vào cookie còn tồn tại ở browser.
+Rotate the session ID and invalidate the old ID on login or privilege changes. On logout or suspected compromise, revoke the session server-side rather than relying solely on cookie presence in the browser.
 
-### Không dùng session ID thô làm dữ liệu audit
+### Do Not Use Raw Session IDs as Audit Data
 
-Nếu cần correlation, dùng identifier nội bộ hoặc hash có kiểm soát; không log cookie/session secret. Session ID là bearer credential và log thường có phạm vi truy cập rộng hơn session store.
+If correlation is needed, use an internal identifier or controlled hash; never log cookies or session secrets. Session IDs are bearer credentials, and logs typically have broader access scopes than session stores.
 
-## 10. Step-up binding: xác thực lại cho đúng hành động
+## 10. Step-Up Binding: Re-Authenticating for the Exact Action
 
-Một step-up grant không nên chỉ là boolean mfa=true. Nó phải nói rõ:
+A step-up grant must not be a bare `mfa=true` boolean. It must state explicitly:
 
-- Ai đã hoàn tất step-up?
-- Trong session nào?
-- Dùng phương thức/assurance nào?
-- Hoàn tất lúc nào?
-- Cho hành động/resource nào?
-- Có ràng buộc transaction cụ thể không?
-- Hạn dùng và trạng thái đã sử dụng ra sao?
+- Who completed the step-up?
+- In which session?
+- Using which method/assurance?
+- Completed at what timestamp?
+- For which action/resource?
+- Is it bound to a specific transaction?
+- What is its expiration and consumed status?
 
-Ví dụ, An xác thực lại để thêm passkey. Step-up grant này không được dùng để đổi email, thêm tài khoản ngân hàng hoặc phê duyệt giao dịch.
+For example, An re-authenticates to add a passkey. That step-up grant must not be usable to change an email address, add a bank account, or approve a transaction.
 
 ~~~text
 Step-up grant:
@@ -202,13 +202,13 @@ Step-up grant:
   consumed = false
 ~~~
 
-Server phải kiểm tra grant ở endpoint đích và tiêu thụ nó nguyên tử khi hoàn tất thao tác. Nếu request retry, cần idempotency có chủ đích; không cho phép một grant được dùng để hoàn tất nhiều thao tác khác nhau.
+The server must verify the grant at the target endpoint and consume it atomically upon completion. If requests retry, apply intentional idempotency; never allow one grant to complete multiple distinct operations.
 
-## 11. Transaction binding
+## 11. Transaction Binding
 
-Với hành động có tác động tài chính hoặc dữ liệu lớn, chỉ ràng buộc user và session có thể chưa đủ. Cần gắn challenge với nội dung giao dịch.
+For actions with major financial or data impact, binding user and session may be insufficient. Bind the challenge to the transaction contents.
 
-Ví dụ giao dịch chuyển tiền:
+Wire transfer example:
 
 ~~~text
 transaction_context:
@@ -222,130 +222,130 @@ transaction_context:
   expires_at = short-deadline
 ~~~
 
-Server tạo digest từ biểu diễn canonical của các trường quan trọng. Khi user xác nhận, server:
+The server computes a digest from a canonical representation of critical fields. When the user confirms, the server:
 
-1. Đọc giao dịch từ nguồn dữ liệu server-side.
-2. Tạo lại canonical representation và digest.
-3. So sánh digest với context đã được challenge.
-4. Xác minh proof và principal/session binding.
-5. Kiểm tra giao dịch chưa thay đổi, chưa hết hạn và chưa hoàn tất.
-6. Tiêu thụ challenge/grant nguyên tử và thực hiện giao dịch.
+1. Reads the transaction from authoritative server-side storage.
+2. Recomputes the canonical representation and digest.
+3. Compares the digest against the challenged context.
+4. Verifies the proof and principal/session binding.
+5. Confirms the transaction has not changed, expired, or completed.
+6. Atomically consumes the challenge/grant and executes the transaction.
 
-Nếu số tiền, người nhận, currency hoặc transaction version thay đổi, challenge cũ phải mất hiệu lực và cần xác nhận lại.
+If amount, beneficiary, currency, or transaction version changes, the old challenge must become invalid and require fresh confirmation.
 
-### Challenge binding không tự bảo đảm trusted display
+### Challenge Binding Does Not Guarantee Trusted Display
 
-WebAuthn challenge có thể ràng buộc chữ ký với digest do server tạo, nhưng authenticator thông thường không hiển thị chi tiết giao dịch trên màn hình đáng tin cậy. Nếu browser bị XSS, nội dung hiển thị có thể bị thay đổi dù challenge vẫn được ký.
+A WebAuthn challenge can bind a signature to a server-generated digest, yet typical authenticators do not display transaction details on a trusted screen. If the browser suffers XSS, displayed content could be altered even while the challenge gets signed.
 
-Vì vậy, phân biệt:
+Therefore, distinguish:
 
-- **Server-side transaction binding:** proof chỉ hợp lệ cho digest giao dịch cụ thể.
-- **User intent/trusted confirmation:** người dùng thực sự nhìn thấy và xác nhận đúng người nhận/số tiền trên một giao diện đáng tin cậy.
-- **Transaction signing:** cơ chế chuyên dụng ký nội dung giao dịch, nếu hệ thống yêu cầu assurance cao hơn.
+- **Server-side transaction binding:** proof is valid only for a specific transaction digest.
+- **User intent/trusted confirmation:** the user genuinely sees and confirms the exact beneficiary/amount on a trusted interface.
+- **Transaction signing:** specialized mechanisms signing transaction contents when higher assurance is required.
 
-Không tuyên bố WebAuthn tự động ký hoặc hiển thị mọi chi tiết giao dịch chỉ vì challenge chứa transaction hash.
+Never claim WebAuthn automatically signs or displays all transaction details merely because the challenge contains a transaction hash.
 
-## 12. Sender-constrained tokens: DPoP
+## 12. Sender-Constrained Tokens: DPoP
 
-Access token dạng bearer có thể bị dùng bởi bất kỳ bên nào lấy được token. **DPoP (Demonstrating Proof of Possession)** bổ sung proof-of-possession để ràng buộc việc sử dụng token với một public/private key của client.
+Bearer access tokens can be used by anyone who acquires the token. **DPoP (Demonstrating Proof of Possession)** adds proof-of-possession to bind token usage to a client's public/private key pair.
 
-Ở mức khái niệm:
+Conceptually:
 
-1. Client tạo key pair và giữ private key.
-2. Client gửi DPoP proof JWT kèm request token hoặc resource request.
-3. Proof chứa các thông tin như HTTP method (htm), target URI (htu), thời điểm phát hành (iat), unique identifier (jti), hash access token (ath) khi gửi tới resource server và có thể có server nonce.
-4. Resource server xác minh proof và thumbprint của public key phải khớp confirmation claim (cnf/jkt) trong access token.
-5. Server kiểm soát replay của proof theo jti/nonce và time window.
+1. The client generates a key pair and retains the private key.
+2. The client attaches a DPoP proof JWT to token requests or resource requests.
+3. The proof contains fields such as HTTP method (`htm`), target URI (`htu`), issuance time (`iat`), unique identifier (`jti`), access token hash (`ath`) when calling resource servers, and optionally a server nonce.
+4. The resource server verifies the proof and ensures the public key thumbprint matches the confirmation claim (`cnf`/`jkt`) in the access token.
+5. The server prevents proof replay via `jti`/nonce and a time window.
 
-DPoP giúp token bị sao chép khó sử dụng ở client khác nếu attacker không có private key. Nhưng nếu endpoint bị compromise và attacker có thể gọi signing key, DPoP không bảo vệ được khỏi chính endpoint đó.
+DPoP makes a copied token harder to use from another client lacking the private key. However, if the endpoint itself is compromised and an attacker can invoke the signing key, DPoP does not protect against that compromised endpoint.
 
-DPoP proof ràng buộc method và URI theo profile; **không mặc định ký request body**. Nếu cần bảo vệ nội dung giao dịch, cần transaction binding riêng.
+DPoP proofs bind HTTP method and URI per profile; **they do not sign the request body by default**. Protecting transaction payloads requires separate transaction binding.
 
-## 13. Sender-constrained tokens: mutual TLS
+## 13. Sender-Constrained Tokens: Mutual TLS
 
-OAuth mutual TLS có thể ràng buộc access token với client certificate. Token có thể mang confirmation claim với thumbprint certificate, ví dụ cnf.x5t#S256 theo profile.
+OAuth mutual TLS can bind access tokens to a client certificate. Tokens can carry a confirmation claim with the certificate thumbprint, such as `cnf.x5t#S256` per profile.
 
-Resource server kiểm tra:
+The resource server verifies:
 
-- TLS client certificate đã được xác minh theo trust store/policy.
-- Thumbprint certificate trong token khớp certificate của kết nối hiện tại.
-- Issuer, audience, expiry và scope của token vẫn hợp lệ.
-- Certificate chưa bị thu hồi hoặc hết hạn theo PKI policy.
+- The TLS client certificate is verified against the trust store/policy.
+- The certificate thumbprint in the token matches the current connection's certificate.
+- Token issuer, audience, expiration, and scope remain valid.
+- The certificate has not been revoked or expired under PKI policy.
 
-mTLS hữu ích cho workload/service-to-service hoặc môi trường quản lý thiết bị. Nó có thể phức tạp ở browser/mobile và qua reverse proxy; phải xác định rõ proxy nào xác minh certificate và cách chuyển thông tin đã xác minh tới backend mà không cho client tự giả mạo header.
+mTLS works well for workload/service-to-service communication or managed device environments. It can be complex in browsers/mobile apps and behind reverse proxies; clearly specify which proxy terminates and verifies the certificate and how verified metadata reaches the backend without allowing clients to spoof headers.
 
-DPoP và mTLS giảm rủi ro bearer-token replay từ một bên không có private key/certificate tương ứng. Chúng không thay authorization, token lifetime, revocation hoặc bảo vệ endpoint.
+DPoP and mTLS reduce bearer-token replay risks from parties lacking the private key/certificate. They do not replace authorization, token lifetimes, revocation, or endpoint security.
 
-## 14. Channel binding và giới hạn của TLS
+## 14. Channel Binding and the Limits of TLS
 
-TLS bảo vệ tính bí mật và toàn vẹn dữ liệu trên đường truyền giữa các điểm kết thúc TLS. Tuy nhiên, TLS không tự ràng buộc một access token với một browser session hoặc một giao dịch nghiệp vụ.
+TLS protects confidentiality and integrity in transit between TLS termination points. However, TLS does not inherently bind an access token to a browser session or business transaction.
 
-Phân biệt:
+Distinguish:
 
-- **Transport protection:** HTTPS bảo vệ request/response trên kết nối.
-- **Channel binding:** liên kết bằng chứng với một kênh cụ thể theo cơ chế/protocol có định nghĩa.
-- **Sender-constrained token:** token chỉ được sử dụng khi client chứng minh nắm khóa/certificate tương ứng.
-- **Application context binding:** server gắn proof với account/session/action/resource/transaction.
+- **Transport protection:** HTTPS protects requests/responses over the connection.
+- **Channel binding:** links cryptographic proof to a specific channel via a defined mechanism/protocol.
+- **Sender-constrained token:** token is usable only when the client proves possession of the corresponding key/certificate.
+- **Application context binding:** the server ties proofs to account/session/action/resource/transaction.
 
-Nếu TLS kết thúc tại load balancer, backend không nên tin header client-certificate do internet client tự gửi. Chỉ tin metadata được proxy tin cậy xác minh, loại bỏ header giả từ bên ngoài và bảo vệ kênh proxy-to-backend.
+If TLS terminates at a load balancer, the backend must never trust client-certificate headers sent directly by Internet clients. Trust only metadata verified by a trusted proxy, strip external spoofed headers, and protect the proxy-to-backend channel.
 
-Không tự chế một scheme dựa trên TLS session ID hoặc IP để gọi đó là channel binding. Dùng cơ chế chuẩn và thư viện được duy trì.
+Never invent a custom scheme based on TLS session IDs or IPs and call it channel binding. Use standard mechanisms and maintained libraries.
 
-## 15. Replay, mix-up và confused deputy
+## 15. Replay, Mix-Up, and Confused Deputy
 
 ### Replay
 
-Attacker ghi lại một response/challenge/proof hợp lệ rồi gửi lại.
+An attacker captures a valid response/challenge/proof and resends it.
 
-Kiểm soát:
+Controls:
 
-- Challenge/nonce ngẫu nhiên, ngắn hạn và dùng một lần.
-- Lưu trạng thái đã tiêu thụ phía server.
-- Kiểm tra jti/nonce của DPoP và replay cache.
-- Dùng assertion ID/response ID cache trong SAML.
-- Token lifetime ngắn và sender-constraining khi phù hợp.
+- Random, short-lived, single-use challenges/nonces.
+- Server-side tracking of consumed state.
+- Checking DPoP `jti`/nonce and replay caches.
+- Using assertion ID/response ID caches in SAML.
+- Short token lifetimes and sender-constraining where appropriate.
 
-### Mix-up
+### Mix-Up
 
-Response từ một issuer/client/request bị nhầm sang luồng khác. Ví dụ RP có nhiều IdP nhưng không ràng buộc issuer và transaction state.
+A response from one issuer/client/request is routed into another flow. For example, an RP supports multiple IdPs without binding the issuer and transaction state.
 
-Kiểm soát:
+Controls:
 
-- Lưu issuer/authorization server dự kiến trong transaction.
-- Kiểm tra iss, aud, azp và redirect URI.
-- Ràng buộc state/nonce với browser session và client.
-- Không chọn IdP dựa trên claim chưa xác minh trong response.
+- Store the expected issuer/authorization server in the transaction.
+- Verify `iss`, `aud`, `azp`, and redirect URI.
+- Bind `state`/`nonce` to the browser session and client.
+- Never select an IdP based on unverified claims inside the response.
 
-### Confused deputy
+### Confused Deputy
 
-Một service có quyền rộng bị client lợi dụng để hành động thay họ trong resource hoặc tenant khác.
+A broadly privileged service is tricked by a client into acting on its behalf in another resource or tenant.
 
-Kiểm soát:
+Controls:
 
-- Ràng buộc subject và actor rõ ràng.
-- Kiểm tra audience/resource và scope.
-- Không dùng service credential rộng để bỏ qua authorization user.
-- Ghi audit cả actor service lẫn subject được đại diện.
-- Ràng buộc transaction/action với request đã được ủy quyền.
+- Explicit subject and actor binding.
+- Audience/resource and scope checks.
+- Never use broad service credentials to bypass user authorization.
+- Audit both the acting service and the represented subject.
+- Bind transactions/actions to authorized requests.
 
-## 16. Race condition và atomic consumption
+## 16. Race Conditions and Atomic Consumption
 
-Một challenge có thể được gửi đồng thời tới hai request. Nếu hệ thống kiểm tra trạng thái trước rồi mới cập nhật sau, cả hai request có thể cùng thấy challenge còn pending và cùng thành công.
+A challenge can be submitted simultaneously by two concurrent requests. If the system reads status first and updates later, both requests might observe `pending` and both succeed.
 
-Thiết kế cần:
+Design requirements:
 
-- Challenge có trạng thái pending, consumed, expired hoặc revoked.
-- Chuyển pending → consumed bằng thao tác atomic/conditional update.
-- Transaction DB hoặc compare-and-set/row lock để ngăn hai consumer.
-- Unique constraint cho transaction/action idempotency key phù hợp.
-- Kiểm tra session và account state trong cùng giao dịch hợp lý.
-- Không khôi phục challenge consumed khi retry hoặc timeout không rõ kết quả.
+- Give challenges explicit states: `pending`, `consumed`, `expired`, or `revoked`.
+- Transition `pending` -> `consumed` via an atomic/conditional update.
+- Use DB transactions or compare-and-set/row locks to prevent two consumers.
+- Enforce unique constraints on appropriate transaction/action idempotency keys.
+- Verify session and account state inside the same consistent transaction boundary.
+- Never revert a consumed challenge back to pending on ambiguous retries or timeouts.
 
-Một proof hợp lệ chỉ nên tạo ra một kết quả được chấp nhận cho đúng mục đích đã định.
+A single valid proof should produce at most one accepted outcome for its exact intended purpose.
 
-## 17. Java: mô hình challenge gắn với context
+## 17. Java: Context-Bound Challenge Pattern
 
-Ví dụ dưới đây minh họa cách lưu challenge đã hash và ràng buộc nó với account, session, action, resource và transaction digest. Việc xác minh chữ ký WebAuthn thực tế phải do thư viện chuẩn thực hiện.
+The example below illustrates storing a hashed challenge bound to account, session, action, resource, and transaction digest. Actual WebAuthn signature verification must be performed by a standard library.
 
 ~~~java
 record BoundContext(
@@ -376,9 +376,9 @@ record StepUpGrant(
 ) {}
 ~~~
 
-Server xây dựng context từ principal/session đã xác minh và dữ liệu transaction đọc từ backend. Không lấy accountId, subject, amount hoặc beneficiary chỉ từ body rồi coi đó là dữ liệu có thẩm quyền.
+The server constructs the context from verified principal/session data and backend-read transaction records. Never pull `accountId`, `subject`, `amount`, or `beneficiary` solely from the request body and treat them as authoritative.
 
-### Tạo challenge
+### Creating a Challenge
 
 ~~~java
 @Service
@@ -411,9 +411,9 @@ class BoundChallengeService {
 }
 ~~~
 
-Challenge thô chỉ được trả về cho browser để đưa vào WebAuthn options; server có thể lưu challenge trong pending record có TTL để verifier đối chiếu. Challenge là nonce dùng một lần, không phải credential đăng nhập, nhưng vẫn không nên log hoặc tái sử dụng. Không log session secret hoặc token. ContextHasher phải canonicalize trường theo thứ tự và encoding xác định, tránh hash JSON tùy ý có thứ tự/biểu diễn không ổn định.
+Raw challenges are returned to the browser solely for WebAuthn options; the server may store the challenge in a TTL-bounded pending record for verifier comparison. Challenges are single-use nonces rather than login credentials, yet still should not be logged or reused. Never log session secrets or tokens. `ContextHasher` must canonicalize fields in deterministic order and encoding, avoiding arbitrary JSON serialization with unstable field ordering or formatting.
 
-### Hoàn tất challenge
+### Completing a Challenge
 
 ~~~java
 @Transactional
@@ -452,15 +452,15 @@ StepUpGrant complete(
 }
 ~~~
 
-Đây là pseudocode ở mức kiến trúc: verifier phải nhận và xác minh challenge đúng theo WebAuthn protocol, bao gồm origin, RP ID, credential, signature và flags. Trong code production, phải xác minh challenge đúng định dạng byte đã gửi, bảo đảm consumeAtomically là conditional update chỉ thành công một lần và xử lý rollback/transaction semantics rõ ràng.
+This is architectural pseudocode: the verifier must accept and validate the challenge strictly per the WebAuthn protocol, including origin, RP ID, credential, signature, and flags. Production code must validate the exact challenge bytes sent, ensure `consumeAtomically` executes a conditional update succeeding at most once, and define clear rollback/transaction semantics.
 
-### Dùng step-up grant
+### Using a Step-Up Grant
 
-Endpoint thực hiện hành động phải dựng lại context từ trạng thái server-side, so khớp context hash, kiểm tra expiry và tiêu thụ grant một lần. Nếu transaction thay đổi sau step-up, hash mới không khớp và phải yêu cầu challenge mới.
+The action endpoint must reconstruct the context from server-side state, match the context hash, check expiry, and consume the grant once. If the transaction changes after step-up, the new hash mismatches and a fresh challenge must be required.
 
-## 18. Java/Spring: kiểm tra authentication context
+## 18. Java/Spring: Checking Authentication Context
 
-Trong ứng dụng Spring, principal đã xác minh nên được lấy từ SecurityContext, còn session context từ server/session repository. Không tạo authentication context bằng cách tin các field trong request body.
+In Spring applications, verified principals should come from `SecurityContext`, and session context from the server/session repository. Never construct authentication context by trusting request body fields.
 
 ~~~java
 record AuthenticationContext(
@@ -486,118 +486,118 @@ void requireFreshStepUp(
 }
 ~~~
 
-Đây là ví dụ khung. Assurance/methods chỉ được điền sau khi xác minh token/assertion và semantics của issuer. Không coi claim acr/amr tùy ý là một mức chuẩn nếu chưa có hợp đồng. Nếu dùng OIDC, phân biệt auth_time với iat; nếu yêu cầu xác thực gần đây, có thể yêu cầu max_age và kiểm tra auth_time theo policy.
+This is a skeletal example. Assurance/methods must be populated only after verifying tokens/assertions and issuer semantics. Never treat arbitrary `acr`/`amr` claims as a standard level without an explicit contract. When using OIDC, distinguish `auth_time` from `iat`; when recent authentication is required, pass `max_age` and validate `auth_time` per policy.
 
-## 19. Các sai lầm thường gặp
+## 19. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng một boolean mfa=true cho mọi thao tác | Step-up có thể bị dùng sai mục đích | Grant gắn principal/session/action/resource và expiry |
-| Không ràng buộc challenge với session | Proof có thể chuyển sang session khác | Lưu session reference/version server-side |
-| Dùng challenge cố định | Replay dễ dàng | Nonce ngẫu nhiên, một lần, ngắn hạn |
-| Chỉ kiểm tra state mà không lưu đối chiếu | Response injection/mix-up | State server-side gắn browser transaction |
-| Coi PKCE thay nonce/state | Thiếu các ràng buộc OIDC khác | Dùng đúng vai trò từng tham số |
-| Chỉ kiểm tra chữ ký token | Token có thể dành cho client/resource khác | Kiểm tra issuer, audience, client và profile |
-| Dùng IP làm device binding | Người dùng hợp lệ bị khóa; attacker có thể dùng proxy | IP chỉ là risk signal |
-| Dùng DPoP như ký toàn bộ request body | Hiểu sai phạm vi proof | Transaction binding riêng khi cần bảo vệ body |
-| Coi TLS là session binding | Token bị sao chép vẫn có thể dùng ở kết nối khác | Sender-constrained token hoặc server-side binding |
-| Challenge transaction không chứa version/digest | Giao dịch có thể thay đổi sau xác nhận | Bind canonical digest và transaction version |
-| Không tiêu thụ challenge atomic | Hai request đồng thời cùng thành công | Lock/conditional update/unique constraint |
-| Không kiểm tra authorization sau binding | Proof hợp lệ bị biến thành quyền quá rộng | Authorization theo principal/resource/action |
-| Tin User-Agent/fingerprint là danh tính | Dễ giả mạo và tạo false positive | Dùng bằng chứng mật mã và policy server-side |
+| Using one `mfa=true` boolean for all actions | Step-up can be misused for unintended actions | Bind grants to principal/session/action/resource and expiry |
+| Failing to bind challenge to session | Proof can be transferred to another session | Store server-side session reference/version |
+| Reusing static challenges | Easy replay attacks | Random, single-use, short-lived nonces |
+| Checking `state` without storing reference | Response injection/mix-up | Server-side `state` bound to browser transaction |
+| Treating PKCE as a substitute for `nonce`/`state` | Missing other OIDC bindings | Use each parameter in its intended role |
+| Checking only token signature | Token could belong to another client/resource | Check issuer, audience, client, and profile |
+| Using IP as device binding | Legitimate users locked out; attackers use proxies | Treat IP solely as a risk signal |
+| Assuming DPoP signs the entire request body | Misunderstood proof scope | Add dedicated transaction binding when protecting payloads |
+| Treating TLS as session binding | Copied tokens still work over other connections | Use sender-constrained tokens or server-side binding |
+| Transaction challenge omits version/digest | Transaction can mutate after confirmation | Bind canonical digest and transaction version |
+| Non-atomic challenge consumption | Two concurrent requests both succeed | Locks/conditional updates/unique constraints |
+| Skipping authorization after binding | Valid proof turns into overly broad permissions | Enforce authorization per principal/resource/action |
+| Treating User-Agent/fingerprint as identity | Easily forged and causes false positives | Use cryptographic proof and server-side policy |
 
-## 20. Ma trận kiểm thử context binding
+## 20. Context Binding Test Matrix
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Result |
 |---|---|
-| Proof của account A gửi cho account B | Từ chối |
-| Proof của session cũ gửi trong session mới | Từ chối |
-| Step-up grant cho ADD_AUTHENTICATOR dùng cho TRANSFER | Từ chối |
-| Challenge hết hạn | Từ chối |
-| Challenge đã consumed được gửi lại | Từ chối |
-| Hai request đồng thời tiêu thụ cùng challenge | Chỉ một request thành công |
-| OIDC state không khớp browser transaction | RP từ chối |
-| OIDC nonce không khớp ID token | RP từ chối |
-| PKCE verifier sai | Authorization server từ chối đổi code |
-| ID token sai issuer/audience | RP từ chối |
-| SAML InResponseTo không khớp | SP từ chối |
-| SAML assertion ID đã xuất hiện trong replay cache | SP từ chối |
-| WebAuthn origin hoặc RP ID sai | RP từ chối |
-| DPoP proof dùng sai method hoặc URI | Resource server từ chối |
-| DPoP jti bị replay hoặc nonce sai | Resource server từ chối theo policy |
-| Access token cnf không khớp DPoP key | Resource server từ chối |
-| mTLS certificate thumbprint không khớp token | Resource server từ chối |
-| IP thay đổi nhưng proof mật mã và policy hợp lệ | Không tự động coi proof vô hiệu chỉ vì IP đổi |
-| Transaction amount/beneficiary thay đổi sau challenge | Challenge cũ không còn hợp lệ |
-| Transaction version thay đổi giữa step-up và commit | Từ chối hoặc yêu cầu xác nhận lại |
-| Context hash được tính từ dữ liệu client tự khai | Test phải chứng minh server dùng dữ liệu authoritative |
-| Challenge response hợp lệ nhưng user thiếu quyền resource | Authorization vẫn từ chối |
-| Session bị revoke sau khi tạo challenge | Challenge không thể hoàn tất |
-| Token bị đánh cắp nhưng không có sender key | Sender-constrained validation từ chối |
+| Proof for account A sent to account B | Rejected |
+| Proof from old session sent in new session | Rejected |
+| Step-up grant for `ADD_AUTHENTICATOR` used for `TRANSFER` | Rejected |
+| Expired challenge | Rejected |
+| Already consumed challenge resubmitted | Rejected |
+| Two concurrent requests consume the same challenge | Only one request succeeds |
+| OIDC `state` mismatches browser transaction | RP rejects |
+| OIDC `nonce` mismatches ID token | RP rejects |
+| Wrong PKCE verifier | Authorization server rejects code exchange |
+| ID token has wrong issuer/audience | RP rejects |
+| SAML `InResponseTo` mismatches | SP rejects |
+| SAML assertion ID already in replay cache | SP rejects |
+| Wrong WebAuthn origin or RP ID | RP rejects |
+| DPoP proof has wrong method or URI | Resource server rejects |
+| DPoP `jti` replayed or wrong nonce | Resource server rejects per policy |
+| Access token `cnf` mismatches DPoP key | Resource server rejects |
+| mTLS certificate thumbprint mismatches token | Resource server rejects |
+| IP changes while cryptographic proof and policy remain valid | Do not auto-invalidate proof solely on IP change |
+| Transaction amount/beneficiary changes post-challenge | Old challenge is no longer valid |
+| Transaction version changes between step-up and commit | Rejected or requires fresh confirmation |
+| Context hash computed from client-declared data | Test must prove server uses authoritative data |
+| Valid challenge response yet user lacks resource permission | Authorization still denies |
+| Session revoked after challenge creation | Challenge cannot be completed |
+| Stolen token without sender key | Sender-constrained validation rejects |
 
-Kiểm thử cả đường thành công, replay, retry, timeout, race condition, account switch và transaction mutation. Dùng key, token, session và dữ liệu giao dịch giả lập trong môi trường test.
+Test happy paths, replays, retries, timeouts, race conditions, account switching, and transaction mutations. Use synthetic keys, tokens, sessions, and transaction fixtures in test environments.
 
-## 21. Tình huống phân tích
+## 21. Analysis Scenarios
 
-### Tình huống A: step-up bị dùng cho giao dịch khác
+### Scenario A: Step-Up Reused for a Different Transaction
 
-An xác thực lại để thay email recovery. Một endpoint khác chỉ kiểm tra cờ MFA gần đây và cho phép An chuyển tiền giá trị cao mà không yêu cầu xác nhận riêng.
+An re-authenticates to change her recovery email. Another endpoint only checks a recent MFA flag and permits An to execute a high-value transfer without separate confirmation.
 
-**Phân tích:** step-up không được ràng buộc với action/resource. Tạo grant riêng cho từng mục đích; giao dịch chuyển tiền cần challenge gắn với người nhận, số tiền, currency và transaction version.
+**Analysis:** Step-up is not bound to the action/resource. Issue separate grants per purpose; wire transfers require a challenge bound to beneficiary, amount, currency, and transaction version.
 
-### Tình huống B: authorization response bị gửi nhầm
+### Scenario B: Misrouted Authorization Response
 
-RP hỗ trợ nhiều IdP nhưng callback chỉ kiểm tra code tồn tại, không gắn state với issuer và browser session.
+An RP supports multiple IdPs, yet its callback only checks that `code` exists without binding `state` to the issuer and browser session.
 
-**Phân tích:** có nguy cơ mix-up/login CSRF. Lưu transaction server-side gồm issuer dự kiến, state, nonce, PKCE verifier và browser session; xác minh đầy đủ trước khi tạo local session.
+**Analysis:** Vulnerable to mix-up/login CSRF. Store server-side transaction state including expected issuer, `state`, `nonce`, PKCE verifier, and browser session; verify everything before creating a local session.
 
-### Tình huống C: bearer token bị sao chép
+### Scenario C: Copied Bearer Token
 
-Attacker lấy access token từ log và dùng từ một máy khác trước khi token hết hạn.
+An attacker extracts an access token from logs and uses it from another machine before expiry.
 
-**Phân tích:** token bearer không ràng buộc người gửi. Redact log, revoke token nếu có thể, giảm lifetime và cân nhắc DPoP/mTLS cho client phù hợp.
+**Analysis:** Bearer tokens do not constrain the sender. Redact logs, revoke the token if possible, shorten lifetimes, and consider DPoP/mTLS for suitable clients.
 
-### Tình huống D: challenge được dùng hai lần
+### Scenario D: Challenge Consumed Twice
 
-Hai request hoàn tất cùng một enrollment challenge gần như đồng thời. Cả hai cùng đọc trạng thái pending trước khi cập nhật.
+Two requests complete the same enrollment challenge nearly simultaneously. Both read `pending` before either updates it.
 
-**Phân tích:** kiểm tra và consume phải atomic. Dùng lock/conditional update và chỉ cho một transition pending → consumed.
+**Analysis:** Checking and consuming must be atomic. Use locks/conditional updates permitting only one `pending` -> `consumed` transition.
 
-### Tình huống E: giao dịch đổi người nhận sau xác nhận
+### Scenario E: Beneficiary Changed After Confirmation
 
-User xác nhận chuyển tiền cho B-205. Trước khi commit, một request khác thay beneficiary thành B-999 nhưng vẫn dùng step-up grant cũ.
+A user confirms a transfer to B-205. Before commit, another request changes the beneficiary to B-999 while reusing the old step-up grant.
 
-**Phân tích:** grant phải ràng buộc transaction digest/version. Trước commit, server đọc lại dữ liệu authoritative và xác minh digest; nếu thay đổi, yêu cầu xác nhận mới.
+**Analysis:** Grants must bind transaction digest/version. Prior to commit, the server reloads authoritative data and verifies the digest; on mismatch, require fresh confirmation.
 
-## 22. Quy trình thiết kế và vận hành
+## 22. Design and Operations Workflow
 
-Trước khi phát hành authentication context binding, hãy xác định:
+Before deploying authentication context binding, verify:
 
-1. Principal được xác định bằng issuer + subject hoặc account mapping nào?
-2. Client, session, resource, action và tenant nào phải nằm trong context?
-3. Giao thức cung cấp state, nonce, PKCE, challenge hoặc sender proof nào?
-4. Những giá trị nào được lưu server-side và tiêu thụ một lần?
-5. Challenge có entropy, TTL, replay protection và concurrency control ra sao?
-6. Step-up grant có purpose, assurance, auth_time và expiry không?
-7. Giao dịch có canonical representation, digest và version không?
-8. Có cần DPoP hoặc mTLS sender-constrained token cho client/API không?
-9. Token audience, issuer, scope, token type và confirmation claim được kiểm tra thế nào?
-10. IP/device/behavior signals có được dùng đúng vai trò risk context không?
-11. Khi session, account, authenticator hoặc quyền bị revoke, challenge/grant liên quan được xử lý ra sao?
-12. Có bảo vệ CSRF, mix-up, confused deputy, replay và race condition không?
-13. Audit có correlation ID và reason code mà không ghi token, cookie, private key hoặc challenge secret không?
-14. Có diễn tập account switch, session switch, transaction mutation và token theft không?
+1. How is the principal identified—via `issuer + subject` or which account mapping?
+2. Which client, session, resource, action, and tenant must be in the context?
+3. Which `state`, `nonce`, PKCE, challenge, or sender proofs does the protocol provide?
+4. Which values are stored server-side and consumed once?
+5. What entropy, TTL, replay protection, and concurrency controls govern challenges?
+6. Do step-up grants include purpose, assurance, `auth_time`, and expiration?
+7. Do transactions have canonical representations, digests, and versions?
+8. Are DPoP or mTLS sender-constrained tokens needed for clients/APIs?
+9. How are token audience, issuer, scope, token type, and confirmation claims validated?
+10. Are IP/device/behavior signals strictly scoped to their role as risk context?
+11. How are related challenges/grants handled when a session, account, authenticator, or permission is revoked?
+12. Are CSRF, mix-up, confused deputy, replay, and race conditions mitigated?
+13. Do audits include correlation IDs and reason codes without logging tokens, cookies, private keys, or challenge secrets?
+14. Have account switching, session switching, transaction mutation, and token theft been exercised?
 
-## 23. Ghi nhớ trọng tâm
+## 23. Key Takeaways
 
-- **Context binding gắn proof với đúng ngữ cảnh.** Principal, client, session, resource, action và thời gian phải được kiểm tra theo yêu cầu.
-- **State, nonce và PKCE có vai trò khác nhau.** Dùng kết hợp đúng giao thức; không coi một tham số thay thế mọi kiểm soát còn lại.
-- **Challenge phải ngẫu nhiên, ngắn hạn, một lần và được lưu phía server.** Ràng buộc challenge với account/session/action/resource.
-- **Step-up không phải boolean dùng chung.** Grant chỉ áp dụng cho đúng mục đích và phải được tiêu thụ có kiểm soát.
-- **Transaction binding cần digest/version từ dữ liệu server-side.** Nếu người nhận, số tiền hoặc nội dung thay đổi, yêu cầu xác nhận mới.
-- **DPoP và mTLS ràng buộc token với khóa/certificate của sender.** Chúng giảm token replay nhưng không bảo vệ endpoint đã bị compromise.
-- **IP, User-Agent và fingerprint là risk signals, không phải bằng chứng mật mã.**
-- **Binding không thay authorization.** Sau khi proof hợp lệ, vẫn kiểm tra quyền trên resource và tenant.
-- **Replay và race condition cần xử lý nguyên tử.** Một challenge không được hoàn tất hai lần.
+- **Context binding ties proofs to the exact context.** Principal, client, session, resource, action, and timing must be verified per requirements.
+- **`state`, `nonce`, and PKCE play distinct roles.** Combine them properly per protocol; never treat one parameter as replacing all other controls.
+- **Challenges must be random, short-lived, single-use, and stored server-side.** Bind challenges to account/session/action/resource.
+- **Step-up is not a shared boolean.** Grants apply only to a specific purpose and must be consumed under strict control.
+- **Transaction binding requires digests/versions from server-side data.** If beneficiary, amount, or contents change, require fresh confirmation.
+- **DPoP and mTLS bind tokens to the sender's key/certificate.** They reduce token replay yet do not protect compromised endpoints.
+- **IP, User-Agent, and fingerprints are risk signals, not cryptographic evidence.**
+- **Binding does not replace authorization.** After a proof validates, still enforce permissions on resources and tenants.
+- **Replay and race conditions require atomic handling.** A challenge must never complete twice.
 
-Authentication context chỉ có giá trị khi hệ thống biết nó thuộc về ai, được tạo trong phiên nào, dành cho resource và hành động nào, và còn hiệu lực đến khi nào. Binding đúng giao thức cùng với trạng thái server-side, sender-constrained token khi phù hợp và authorization riêng sẽ làm giảm đáng kể nguy cơ replay, mix-up và lạm dụng bằng chứng xác thực hợp lệ.
+Authentication context has value only when the system knows whom it belongs to, which session created it, which resource and action it is intended for, and how long it remains valid. Proper protocol binding paired with server-side state, sender-constrained tokens where appropriate, and independent authorization significantly reduces replay, mix-up, and misuse of valid authentication evidence.

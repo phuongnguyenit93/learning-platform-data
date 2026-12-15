@@ -1,147 +1,147 @@
-# Xác định tài sản được phép quét
+# Identifying Assets Authorized for Scanning
 
-## 1. Vì sao phải xác định phạm vi trước khi kiểm thử?
+## 1. Why Must Scope Be Defined Before Testing?
 
-Kiểm thử bảo mật mạng giúp xác minh hiệu lực của các lớp phòng vệ như phân đoạn mạng, firewall, VPN, IDS/IPS, bảo vệ DNS, mạng không dây và hạ tầng đám mây. Tuy nhiên, một lệnh quét chỉ an toàn về mặt vận hành và đúng phạm vi khi **mục tiêu đã được cho phép rõ ràng**. Thiết bị tồn tại trong mạng, có địa chỉ IP thuộc dải quen thuộc hoặc được phát hiện từ DNS **không tự động** là tài sản được phép kiểm thử.
+Network security testing verifies the effectiveness of defensive layers such as network segmentation, firewalls, VPNs, IDS/IPS, DNS protection, wireless networks, and cloud infrastructure. However, a scan is operationally safe and in-bounds only when **targets are explicitly authorized**. Merely seeing a device on the network, observing an IP in a familiar range, or discovering it via DNS **does not automatically make it an authorized target**.
 
-Trong chương **Kiểm thử và xác minh bảo mật mạng**, việc xác định tài sản được phép quét là bước đầu tiên để trả lời:
+In the **Network Security Testing and Verification** chapter, identifying authorized scan targets is the first step to answer:
 
-- **Quét cái gì?** Tên tài sản, địa chỉ IP, subnet, hostname, API endpoint, dịch vụ và môi trường.
-- **Ai có thẩm quyền cho phép?** Chủ sở hữu tài sản, đơn vị vận hành, bên cung cấp dịch vụ hoặc người được ủy quyền.
-- **Được phép làm đến đâu?** Loại kiểm thử, cổng/giao thức, xác thực, độ sâu, giới hạn tốc độ và hoạt động bị cấm.
-- **Được thực hiện khi nào, từ đâu?** Khoảng thời gian, nguồn quét, vùng mạng và các phụ thuộc.
-- **Khi nào phải dừng?** Thay đổi phạm vi, phát hiện bên thứ ba, ảnh hưởng dịch vụ, hết hiệu lực ủy quyền hoặc sự cố.
+- **What to scan?** Asset names, IP addresses, subnets, hostnames, API endpoints, services, and environments.
+- **Who has authority to approve?** Asset owners, operations teams, service providers, or delegated approvers.
+- **To what extent?** Test types, ports/protocols, authentication, depth, rate limits, and prohibited actions.
+- **When and from where?** Time windows, scan sources, network zones, and dependencies.
+- **When to stop?** Scope drift, third-party discovery, service impact, expired authorization, or incidents.
 
-Mục tiêu học tập:
+Learning objectives:
 
-1. Phân biệt **tài sản được biết đến**, **tài sản thuộc tổ chức** và **tài sản được cấp quyền quét**.
-2. Thu thập đủ bằng chứng quyền sở hữu, phê duyệt và điều kiện kiểm thử cho từng nhóm tài sản.
-3. Xây dựng allowlist chính xác và exclusion list áp dụng cho IP, CIDR, FQDN, dịch vụ và môi trường.
-4. Nhận diện rủi ro từ DNS, NAT, CDN, cloud, mạng chia sẻ và tài sản thay đổi liên tục.
-5. Kiểm tra danh sách mục tiêu theo nguyên tắc **deny by default** trước và trong phiên quét.
+1. Distinguish between **known assets**, **organization-owned assets**, and **assets authorized for scanning**.
+2. Gather sufficient proof of ownership, approval, and testing conditions for each asset group.
+3. Build accurate allowlists and exclusion lists for IPs, CIDRs, FQDNs, services, and environments.
+4. Recognize risks from DNS, NAT, CDNs, cloud, shared networks, and continuously changing assets.
+5. Validate target lists under a **deny-by-default** principle before and during scan sessions.
 
-## 2. Ba khái niệm dễ bị nhầm lẫn
+## 2. Three Easily Confused Concepts
 
-| Khái niệm | Ý nghĩa | Có đủ để quét không? |
+| Concept | Meaning | Sufficient to Scan? |
 | --- | --- | --- |
-| **Tài sản đã phát hiện** | Xuất hiện trong log, DNS, CMDB, sơ đồ mạng hoặc kết quả điều tra | **Không**; mới là thông tin nhận diện |
-| **Tài sản thuộc quyền quản lý** | Tổ chức sở hữu hoặc vận hành tài nguyên | **Chưa chắc**; còn cần phê duyệt tác vụ, thời gian và ràng buộc khác |
-| **Tài sản được phép quét** | Tài nguyên có chứng cứ ủy quyền hợp lệ và nằm trong phạm vi kiểm thử đã duyệt | **Có, nhưng chỉ trong điều kiện được duyệt** |
+| **Discovered asset** | Appears in logs, DNS, CMDB, network diagrams, or investigation results | **No**; only identification information |
+| **Managed asset** | Owned or operated by the organization | **Not necessarily**; still requires task approval, timing, and constraints |
+| **Authorized scan target** | Resource with valid authorization evidence within an approved testing scope | **Yes, but only under approved conditions** |
 
-Ví dụ, một công ty dùng địa chỉ RFC 1918 trong mạng nội bộ. Kỹ sư tìm thấy máy chủ tại địa chỉ thuộc dải đó nhưng không có tên trong danh sách kiểm thử. Việc IP nằm ở mạng riêng không chứng minh kỹ sư được quét. Máy có thể thuộc đối tác kết nối qua VPN, mạng nghiên cứu độc lập hoặc hệ thống sản xuất được loại trừ.
+For example, a company uses RFC 1918 addresses on its internal network. An engineer finds a server in that range that is absent from the test list. An IP residing in a private block does not prove scanning authority. The host could belong to a VPN-connected partner, an isolated research network, or an excluded production system.
 
-Tương tự, tên miền doanh nghiệp có thể trỏ qua CDN hoặc nhà cung cấp SaaS. Tổ chức sở hữu tên miền **không mặc nhiên** sở hữu toàn bộ địa chỉ IP đáp ứng DNS hoặc có quyền quét hạ tầng của nhà cung cấp.
+Similarly, a corporate domain may point through a CDN or SaaS provider. Owning the domain **does not automatically confer ownership** of every DNS-resolved IP or authority to scan provider infrastructure.
 
-**Nguyên tắc nền tảng:** chỉ đưa một mục tiêu vào công cụ khi có thể chứng minh rõ *định danh tài sản + người có thẩm quyền + loại tác vụ được cho phép + hiệu lực thời gian + điều kiện triển khai*. Nếu bằng chứng mơ hồ, coi là **ngoài phạm vi** cho đến khi được xác nhận.
+**Foundational rule:** enter a target into a tool only when you can clearly demonstrate *asset identity + authorizing party + permitted action type + time validity + execution conditions*. If evidence is ambiguous, treat it as **out of scope** until confirmed.
 
-## 3. Xác định ai có quyền phê duyệt
+## 3. Identifying Approval Authority
 
-Phê duyệt cần đến từ người hoặc tổ chức có thẩm quyền đối với **tài sản và hoạt động cụ thể**. Một người quản lý mạng có thể phê duyệt quét switch do nhóm quản lý nhưng chưa chắc có quyền cho phép quét máy chủ do bộ phận khác sở hữu, dịch vụ thuê ngoài hoặc hệ thống OT.
+Approval must come from a person or organization with authority over the **specific asset and activity**. A network manager may approve scanning switches managed by their team, yet lack authority to approve scanning servers owned by another department, outsourced services, or OT systems.
 
-| Vai trò | Trách nhiệm chính |
+| Role | Primary Responsibility |
 | --- | --- |
-| Chủ sở hữu nghiệp vụ / tài sản | Xác nhận tài sản, độ quan trọng và tác động được chấp nhận |
-| Nhóm vận hành nền tảng / mạng | Xác thực địa chỉ, phụ thuộc, cửa sổ bảo trì và giới hạn kỹ thuật |
-| Đầu mối bảo mật / người phụ trách kiểm thử | Định nghĩa phương pháp, cường độ, bằng chứng và điều kiện dừng |
-| Chủ sở hữu hạ tầng bên thứ ba | Xác nhận phạm vi và giới hạn theo hợp đồng, chính sách dịch vụ |
-| Người thực hiện quét | Đối chiếu allowlist, cấu hình công cụ đúng scope, giám sát và lưu vết |
+| Business / asset owner | Confirms asset identity, criticality, and acceptable impact |
+| Platform / network operations | Verifies addresses, dependencies, maintenance windows, and technical limits |
+| Security lead / test coordinator | Defines methodology, intensity, evidence, and stop conditions |
+| Third-party infrastructure owner | Confirms scope and limits per contract and service policy |
+| Scan operator | Reconciles allowlist, configures tools to scope, monitors, and logs actions |
 
-Một **văn bản ủy quyền** hoặc quy tắc thực hiện (Rules of Engagement — RoE) nên có:
+An **authorization document** or Rules of Engagement (RoE) should include:
 
-1. Tên dự án, mục đích, đầu mối liên hệ và người phê duyệt có thẩm quyền.
-2. Danh sách tài sản hoặc phạm vi có thể đối chiếu chính xác: asset ID, IP/CIDR, hostname, tài khoản cloud, nhóm tài nguyên, environment.
-3. Hoạt động cho phép: khám phá host, rà cổng, kiểm tra phiên bản dịch vụ, kiểm thử cấu hình, xác minh lỗ hổng bằng phương thức đã duyệt.
-4. Hoạt động bị loại trừ: ví dụ DoS/stress, brute force, khai thác làm thay đổi dữ liệu, kiểm thử phá hoại hoặc phương thức gây ảnh hưởng dịch vụ.
-5. Điều kiện: khoảng thời gian, timezone, dải nguồn quét, giới hạn gói tin/yêu cầu, xác thực, kênh liên lạc, cơ chế dừng.
-6. Quy trình duyệt thay đổi: ai được thêm/bớt tài sản, cách lưu phiên bản phê duyệt và thời điểm hết hiệu lực.
+1. Project name, purpose, contacts, and accountable approvers.
+2. Reconcilable asset list or scope: asset ID, IP/CIDR, hostname, cloud account, resource group, environment.
+3. Permitted activities: host discovery, port scanning, service version checks, configuration testing, vulnerability verification via approved methods.
+4. Excluded activities: e.g., DoS/stress, brute force, data-modifying exploits, destructive tests, or service-impacting methods.
+5. Conditions: time window, timezone, scan source range, packet/request rate limits, authentication, communication channels, stop mechanisms.
+6. Change approval process: who may add/remove assets, how approval versions are tracked, and expiration timestamps.
 
-Một phê duyệt kiểu “kiểm tra mạng công ty” thiếu khả năng xác định mục tiêu và giới hạn hoạt động. Cần chuyển thành phạm vi có cấu trúc trước khi cấu hình scanner.
+An approval stating “check the corporate network” lacks target specificity and operational bounds. Translate it into a structured scope before configuring any scanner.
 
-## 4. Nguồn thông tin lập danh mục tài sản
+## 4. Information Sources for Asset Inventory
 
-Để tránh bỏ sót hoặc lẫn tài sản, đối chiếu nhiều nguồn; **nguồn phát hiện chỉ là bằng chứng kiểm kê, không thay thế phê duyệt**.
+To avoid omissions or asset mix-ups, cross-check multiple sources; **discovery sources serve only as inventory evidence, not substitutes for approval**.
 
-| Nguồn | Thông tin hữu ích | Điểm cần xác minh |
+| Source | Useful Information | Verification Needed |
 | --- | --- | --- |
-| CMDB / hệ thống asset inventory | Asset ID, chủ sở hữu, nhóm dịch vụ, môi trường, trạng thái | Dữ liệu có thể chậm cập nhật, chủ sở hữu đổi |
-| IPAM / DHCP / quản lý subnet | Dải IPv4/IPv6, cấp phát IP, VLAN, VRF, lease | Dải được cấp có thể chứa tài sản thuộc đơn vị khác |
-| DNS / DNS quản trị nội bộ | FQDN, A/AAAA, CNAME, alias dịch vụ | Đích có thể thay đổi, trỏ CDN hoặc nhà cung cấp khác |
-| Hệ thống ảo hóa và container | VM, cluster, namespace, service, IP tạm | IP/instance có thể tái sử dụng rất nhanh |
-| Cloud inventory | Account/subscription/project, VPC/VNet, instance, load balancer, public IP | Phân quyền theo tenant và nhà cung cấp; tài nguyên dùng chung |
-| Sơ đồ mạng, firewall và NAT | Đường đi, NAT, nhóm bảo vệ, phân đoạn | Một IP công khai có thể đại diện nhiều dịch vụ nội bộ |
-| Hợp đồng và catalogue dịch vụ | SLA, đơn vị cung cấp, giới hạn kiểm thử | Quyền của khách hàng có thể không bao phủ hạ tầng nền |
+| CMDB / asset inventory system | Asset ID, owner, service group, environment, status | Data can lag; owners change |
+| IPAM / DHCP / subnet management | IPv4/IPv6 ranges, IP allocations, VLANs, VRFs, leases | Assigned blocks may contain assets from other units |
+| DNS / internal authoritative DNS | FQDNs, A/AAAA, CNAMEs, service aliases | Targets may change or point to CDNs or external providers |
+| Virtualization and container systems | VMs, clusters, namespaces, services, ephemeral IPs | IPs/instances can be recycled rapidly |
+| Cloud inventory | Account/subscription/project, VPC/VNet, instances, load balancers, public IPs | Tenant vs. provider boundaries; shared resources |
+| Network, firewall, and NAT diagrams | Paths, NAT, protection groups, segmentation | One public IP may front multiple internal services |
+| Contracts and service catalogs | SLAs, providers, testing restrictions | Customer rights may exclude underlying infrastructure |
 
-Mỗi hàng kiểm kê nên mang một **định danh ổn định** như asset ID hoặc resource ID, thay vì chỉ dựa vào IP. IP là thuộc tính có thể thay đổi; asset ID giúp liên kết đúng chủ sở hữu, kết quả quét và lần cấp quyền.
+Each inventory row should carry a **stable identifier** such as an asset ID or resource ID rather than relying solely on IP addresses. IPs are mutable attributes; asset IDs tie together owners, scan results, and authorization records accurately.
 
-### Phân nhóm theo độ nhạy vận hành
+### Grouping by Operational Sensitivity
 
-- **Lab / staging:** thường phù hợp để thử quy trình quét trước nhưng vẫn cần ủy quyền.
-- **Production thông thường:** cần bảo đảm cửa sổ thực hiện, giới hạn tải và liên hệ đội trực.
-- **Thiết bị mạng lõi, firewall, VPN concentrator, AAA, DNS quan trọng:** tác động có thể lan rộng; cần thiết kế kiểm thử thận trọng theo khả năng chịu tải.
-- **OT/ICS, thiết bị y tế, IoT cũ, dịch vụ thời gian thực:** có thể gặp lỗi khi nhận gói tin hoặc truy vấn không quen thuộc; chỉ quét khi chủ sở hữu và nhóm chuyên môn đồng ý phương thức phù hợp.
-- **Hệ thống đối tác, SaaS, CDN hoặc mạng dùng chung:** phải xác minh điều khoản và quyền riêng của bên liên quan.
+- **Lab / staging:** generally suited for rehearsing scan procedures first, though still requires authorization.
+- **Standard production:** requires confirmed execution windows, rate limits, and on-call contacts.
+- **Core network devices, firewalls, VPN concentrators, AAA, critical DNS:** impact can cascade; design testing conservatively within load tolerances.
+- **OT/ICS, medical devices, legacy IoT, real-time services:** may crash upon receiving unfamiliar packets or queries; scan only when owners and domain specialists approve specific methods.
+- **Partner systems, SaaS, CDNs, or shared networks:** verify terms and explicit third-party permissions.
 
-Không suy ra cường độ quét từ độ quan trọng một cách tự động. Một host lab cũng có thể kết nối tới hệ thống sản xuất hoặc môi trường dùng chung.
+Never infer scan intensity automatically from criticality labels. Even a lab host might link to production systems or shared environments.
 
-## 5. Biểu diễn phạm vi theo từng loại mục tiêu
+## 5. Representing Scope by Target Type
 
-### 5.1. IP đơn lẻ
+### 5.1. Single IP
 
-Phạm vi như \`192.0.2.10\` chỉ xác định một địa chỉ tại một thời điểm. Cần đối chiếu chủ sở hữu và tuyến đi, đặc biệt khi địa chỉ có thể được gán lại bằng DHCP, NAT hoặc tái sử dụng trên cloud.
+A scope like `192.0.2.10` identifies one address at a point in time. Reconcile ownership and routing paths, especially where addresses can be reassigned by DHCP, NAT, or cloud recycling.
 
-### 5.2. Dải CIDR
+### 5.2. CIDR Ranges
 
-\`192.0.2.0/27\` mô tả khối 32 địa chỉ IPv4 về mặt định tuyến, **không có nghĩa 32 địa chỉ đó đều được phép quét**. Phê duyệt phải nêu rõ cho phép toàn bộ khối hay chỉ một tập con, và liệu có subnet hoặc địa chỉ ngoại lệ không. Ví dụ:
+`192.0.2.0/27` describes a 32-address IPv4 routing block; **it does not mean all 32 addresses are authorized for scanning**. Approval must clarify whether the entire block or a subset is allowed, and whether any subnets or addresses are excluded. Example:
 
-| Mục | Nội dung minh họa |
+| Item | Illustrative Content |
 | --- | --- |
-| Allowed CIDR | \`192.0.2.0/27\` |
-| Excluded IP | \`192.0.2.5\` (dịch vụ nhạy cảm) |
-| Excluded CIDR | \`192.0.2.16/29\` (mạng thuê ngoài) |
-| Scan methods | Discovery và rà cổng TCP theo profile giới hạn |
-| Window | 22:00–23:00 theo timezone ghi trong RoE |
+| Allowed CIDR | `192.0.2.0/27` |
+| Excluded IP | `192.0.2.5` (sensitive service) |
+| Excluded CIDR | `192.0.2.16/29` (outsourced network) |
+| Scan methods | Discovery and TCP port probing per bounded profile |
+| Window | 22:00–23:00 in the timezone stated in the RoE |
 
-Trong ví dụ, \`192.0.2.5\` và mọi IP thuộc \`192.0.2.16/29\` phải bị loại trừ, dù nằm trong dải được phép ở mức tổng quát. Các địa chỉ là **dải dành cho tài liệu minh họa**, không phải mục tiêu thực tế.
+In this example, `192.0.2.5` and all IPs in `192.0.2.16/29` must be excluded even though they fall inside the broader allowed block. These addresses are **documentation-only blocks**, not real targets.
 
 ### 5.3. IPv6
 
-Với IPv6, các khối lớn như \`/64\` có không gian địa chỉ rất rộng. **Không tự động liệt kê hoặc quét toàn bộ** chỉ vì subnet nằm trong phạm vi sở hữu. Nên sử dụng danh sách tài sản cụ thể được phê duyệt, nguồn inventory cập nhật hoặc phương pháp khám phá phù hợp đã được duyệt. Cần ghi chính xác prefix, ngoại lệ, giới hạn và nguồn quét IPv6.
+With IPv6, large blocks such as `/64` span an enormous address space. **Never automatically enumerate or sweep an entire block** solely because the subnet is owned. Use explicit approved asset lists, up-to-date inventory sources, or approved discovery methods. Record exact prefixes, exclusions, limits, and IPv6 scan sources.
 
-### 5.4. Hostname, FQDN và wildcard
+### 5.4. Hostnames, FQDNs, and Wildcards
 
-\`app.example.test\` có thể thay đổi bản ghi A/AAAA, trỏ qua CNAME hoặc cân bằng tải. Để kiểm soát đích:
+`app.example.test` may change A/AAAA records, follow CNAMEs, or sit behind load balancers. To control targets:
 
-1. Xác minh hostname thuộc dịch vụ trong RoE và định danh chủ sở hữu.
-2. Kiểm tra chuỗi CNAME, kết quả A/AAAA và cách dịch vụ định tuyến.
-3. Đối chiếu **từng địa chỉ đích thực tế** với scope và loại trừ trước khi gửi lưu lượng; giải quyết thay đổi DNS trong lúc kiểm thử.
-4. Nếu gặp CDN, nhà cung cấp lưu trữ hoặc IP chia sẻ chưa được chấp thuận, dừng và yêu cầu xác nhận thay vì tự mở rộng scope.
+1. Verify the hostname belongs to a service in the RoE and identify its owner.
+2. Inspect CNAME chains, A/AAAA answers, and service routing.
+3. Reconcile **every actual resolved IP** against the allowlist and exclusions before sending traffic; handle DNS changes during testing.
+4. If an unapproved CDN, hosting provider, or shared IP appears, stop and request confirmation rather than expanding scope unilaterally.
 
-Wildcard như \`*.example.test\` cần được xét đặc biệt: nó có thể gồm hệ thống bên thứ ba hoặc môi trường chưa được duyệt. **Không dùng wildcard làm bằng chứng bao trùm** nếu RoE không cho phép rõ ràng và không có biện pháp lọc các mục tiêu phát sinh.
+Wildcards like `*.example.test` demand special scrutiny: they can encompass third-party systems or unapproved environments. **Do not use a wildcard as blanket authorization** unless the RoE explicitly permits it and mechanisms filter generated targets.
 
-### 5.5. NAT, VIP, load balancer, CDN
+### 5.5. NAT, VIPs, Load Balancers, and CDNs
 
-Một IP hoặc VIP có thể đại diện nhiều ứng dụng, nhiều tenant hoặc dịch vụ được điều phối bởi host header/SNI. Phải phân biệt:
+One IP or VIP can front multiple applications, tenants, or services routed by Host header/SNI. Distinguish:
 
-- **Địa chỉ đích** (IP/VIP) được cấu hình trên scanner.
-- **Dịch vụ đích** (hostname, cổng, giao thức, virtual host) được phê duyệt.
-- **Hệ thống phía sau** (backend) có thể phát sinh lưu lượng từ phép thử.
+- **Target address** (IP/VIP) configured in the scanner.
+- **Target service** (hostname, port, protocol, virtual host) authorized for testing.
+- **Backend systems** that may receive traffic generated by probes.
 
-Ví dụ, công ty có quyền kiểm tra ứng dụng tại một hostname, nhưng chưa chắc được quét toàn bộ cổng của IP CDN hoặc tất cả backend do nhà cung cấp sở hữu. Cần phối hợp giới hạn theo **đích, tên dịch vụ và phương thức**; không chỉ cho phép bằng IP chung.
+For example, a company may authorize testing an application at a hostname, yet lack permission to scan all ports on a CDN IP or all provider-owned backends. Coordinate limits across **address, service name, and method**, not just a generic IP allowlist.
 
-### 5.6. Cloud và tài sản động
+### 5.6. Cloud and Dynamic Assets
 
-Với cloud, nên ràng buộc scope bằng account/subscription/project, vùng (region), resource ID, VPC/VNet, nhãn tài sản được quản trị, danh sách IP hiện tại và phê duyệt của đúng chủ sở hữu. Một VM mới có thể nhận IP cũ của VM đã xóa; quyền quét máy cũ không tự chuyển sang máy mới.
+In the cloud, bind scope by account/subscription/project, region, resource ID, VPC/VNet, governed asset tags, current IP lists, and approval from the right owner. A new VM can inherit the former IP of a deleted VM; permission to scan the old VM does not transfer automatically to the new one.
 
-Trong môi trường Kubernetes, pod IP hoặc service endpoint thay đổi nhanh. Cần xác minh namespace, cluster, service, owner và cách tiếp cận kiểm thử được phép. Nếu không xác định chắc đích cuối cùng, từ chối đưa vào tác vụ quét. Với cloud hoặc dịch vụ thuê ngoài, còn phải kiểm tra chính sách kiểm thử, điều khoản sử dụng và giới hạn tài nguyên chia sẻ của nhà cung cấp.
+In Kubernetes environments, pod IPs and service endpoints shift rapidly. Verify namespace, cluster, service, owner, and permitted testing approach. If the final target cannot be reliably identified, reject it from the scan job. For cloud or hosted services, also check the provider's testing policies, terms of use, and shared-resource limits.
 
-## 6. Thiết kế tài liệu phạm vi có thể kiểm tra bằng máy
+## 6. Designing Machine-Checkable Scope Manifests
 
-Để tránh nhập danh sách từ email rời rạc vào công cụ, có thể lưu một **scope manifest** làm bản mô tả phiên quét. Ví dụ sau là **định dạng minh họa do bài học đề xuất**, không phải cú pháp của một công cụ quét cụ thể.
+To avoid copying fragmented lists from emails into tools, store a **scope manifest** describing the scan session. The example below is an **illustrative format proposed by this lesson**, not the syntax of a specific scanner tool.
 
 ```yaml
 assessment:
   id: NET-TEST-2026-014
-  purpose: "Xác minh mức phơi lộ dịch vụ trong mạng lab"
+  purpose: "Verify service exposure in the lab network"
   approval_reference: "ROE-2026-014"
   approved_by_role: "lab-asset-owner"
   status: approved
@@ -178,7 +178,7 @@ methods:
   max_parallel_targets: 2
 
 operations:
-  contact: "Đầu mối nội bộ theo ROE-2026-014"
+  contact: "Internal contact per ROE-2026-014"
   stop_on:
     - "unknown-target-ownership"
     - "unexpected-service-impact"
@@ -186,75 +186,75 @@ operations:
     - "resolved-ip-out-of-scope"
 ```
 
-Các địa chỉ \`192.0.2.0/24\`, \`198.51.100.0/24\` và \`example.test\` là tài nguyên mẫu dành cho tài liệu. Manifest chỉ có giá trị vận hành khi liên kết với văn bản phê duyệt có thật, còn hiệu lực và đã được bộ phận chịu trách nhiệm xác nhận. Một trường \`status: approved\` do người dùng tự khai báo **không tự tạo quyền**.
+Addresses `192.0.2.0/24`, `198.51.100.0/24`, and `example.test` are documentation sample resources. A manifest is operationally valid only when linked to a real, active approval record confirmed by accountable teams. A self-declared `status: approved` field **does not create authority**.
 
-Trong triển khai thực tế, nên bổ sung asset ID, owner, mức độ quan trọng, environment, ticket phê duyệt, revision và hash hoặc chữ ký của bản scope đã khóa. Hệ thống chạy quét phải đối chiếu bản manifest với nguồn phê duyệt có thẩm quyền trước khi thực thi.
+In real deployments, add asset ID, owner, criticality, environment, approval ticket, revision, and a hash or signature of the locked scope. Scan execution systems must validate the manifest against an authoritative approval source prior to execution.
 
-### Quy tắc ưu tiên và hiệu lực
+### Precedence and Validity Rules
 
-Giả sử ký hiệu:
+Let:
 
-- \`A\`: tập đích được phê duyệt rõ ràng (allowlist).
-- \`E\`: tập đích loại trừ (exclusion list).
-- \`C\`: tập đích đang được scanner đề xuất.
-- \`P\`: tập đích đạt điều kiện thời gian, nguồn quét, phương thức và chủ sở hữu.
+- `A`: explicitly approved target set (allowlist).
+- `E`: excluded target set (exclusion list).
+- `C`: candidate target set proposed to the scanner.
+- `P`: targets satisfying time, scan source, method, and ownership conditions.
 
-Khi đó, các đích đủ điều kiện ở mức kiểm tra ban đầu là:
+Then the targets eligible at the initial check are:
 
 \[
 T = C \cap (A \setminus E) \cap P
 \]
 
-Điều này **không có nghĩa scanner tự động được chạy trên mọi phần tử của \`T\`**: RoE có thể hạn chế từng cổng, từng loại kỹ thuật và độ sâu kiểm thử. Mọi điều kiện bắt buộc phải được thực thi đồng thời. Khi có mâu thuẫn giữa rule cho phép và rule loại trừ, **rule loại trừ thắng**.
+This **does not mean the scanner may automatically run everything against every element of `T`**: the RoE may restrict individual ports, techniques, and testing depth. All conditions must hold simultaneously. When an allow rule and an exclusion rule conflict, **the exclusion rule wins**.
 
-Ví dụ đối chiếu:
+Comparison examples:
 
-| Đích dự kiến | Trong allowlist? | Trong exclusion? | Kết luận |
+| Proposed Target | In Allowlist? | In Exclusion? | Decision |
 | --- | --- | --- | --- |
-| \`192.0.2.10\` | Có | Không | Có thể quét với điều kiện còn lại hợp lệ |
-| \`192.0.2.5\` | Có qua \`/27\` | Có | **Từ chối** |
-| \`192.0.2.18\` | Có qua \`/27\` | Có qua \`/29\` | **Từ chối** |
-| \`192.0.2.40\` | Không | Không | **Từ chối** |
-| \`lab-app.example.test\` | Có theo tên | Chưa xác minh IP thực | Chỉ quét sau khi kiểm tra đích/IP và bên sở hữu |
+| `192.0.2.10` | Yes | No | Eligible to scan if remaining conditions hold |
+| `192.0.2.5` | Yes via `/27` | Yes | **Deny** |
+| `192.0.2.18` | Yes via `/27` | Yes via `/29` | **Deny** |
+| `192.0.2.40` | No | No | **Deny** |
+| `lab-app.example.test` | Yes by name | Actual IP unverified | Scan only after verifying resolved target/IP and owner |
 
-## 7. Kiểm tra đầu vào trước khi quét
+## 7. Pre-Scan Input Validation
 
-Quy trình phê duyệt phạm vi cần có bước **preflight** độc lập với việc công cụ tìm thấy host. Một pipeline tiêu biểu:
+Scope approval workflows need a **preflight** step independent of whether a tool discovers hosts. A typical pipeline:
 
 ```mermaid
 flowchart TD
-    A["Tập mục tiêu được đề xuất"] --> B{"Có RoE hợp lệ và phê duyệt đúng thẩm quyền?"}
-    B -- "Không" --> X["Dừng và yêu cầu làm rõ"]
-    B -- "Có" --> C["Chuẩn hóa IP, CIDR, FQDN, asset ID"]
-    C --> D["Đối chiếu chủ sở hữu và inventory hiện hành"]
-    D --> E{"Mọi mục tiêu đã xác minh?"}
-    E -- "Không" --> X
-    E -- "Có" --> F["Áp dụng exclusion và kiểm tra DNS / NAT / cloud"]
-    F --> G{"Đích, cách quét, thời gian và nguồn đều phù hợp?"}
-    G -- "Không" --> X
-    G -- "Có" --> H["Khóa phiên bản scope và cấu hình scanner"]
-    H --> I["Chạy giới hạn, giám sát, kiểm lại khi mục tiêu đổi"]
-    I --> J{"Có drift hoặc tác động ngoài dự kiến?"}
-    J -- "Có" --> X
-    J -- "Không" --> K["Lưu kết quả kèm bằng chứng phạm vi"]
+    A["Proposed target set"] --> B{"Valid RoE and proper approval?"}
+    B -- "No" --> X["Stop and request clarification"]
+    B -- "Yes" --> C["Normalize IPs, CIDRs, FQDNs, asset IDs"]
+    C --> D["Reconcile owners and current inventory"]
+    D --> E{"All targets verified?"}
+    E -- "No" --> X
+    E -- "Yes" --> F["Apply exclusions and check DNS / NAT / cloud"]
+    F --> G{"Targets, methods, timing, and source all match?"}
+    G -- "No" --> X
+    G -- "Yes" --> H["Lock scope version and configure scanner"]
+    H --> I["Run bounded scan, monitor, re-check if targets change"]
+    I --> J{"Drift or unexpected impact?"}
+    J -- "Yes" --> X
+    J -- "No" --> K["Store results with scope evidence"]
 ```
 
-### Kiểm tra cú pháp và tính hợp lệ
+### Syntax and Validity Checks
 
-Với danh sách IP/CIDR:
+For IP/CIDR lists:
 
-- Chuẩn hóa IPv4/IPv6 bằng thư viện mạng đáng tin cậy; phân biệt IP đơn và prefix.
-- Từ chối IP sai định dạng, prefix không hợp lệ hoặc entry không có chủ sở hữu/phê duyệt.
-- Không tự động mở rộng một \`/32\` thành subnet lớn hơn; không chuyển một FQDN thành toàn bộ subnet chứa IP của nó.
-- Phân biệt VRF/VLAN, mạng VPN, NAT và routing context khi các không gian IP riêng bị trùng.
-- Tránh dùng cả vùng IP riêng hoặc mọi public IP gắn với doanh nghiệp như một allowlist tổng quát.
+- Normalize IPv4/IPv6 using a trusted networking library; distinguish single IPs from prefixes.
+- Reject malformed IPs, invalid prefixes, or entries missing owner/approval.
+- Never auto-expand a `/32` into a larger subnet; never convert an FQDN into the entire subnet containing its IP.
+- Distinguish VRF/VLAN, VPN, NAT, and routing contexts when private IP spaces overlap.
+- Avoid using all private IP space or all public IPs tied to an organization as a blanket allowlist.
 
-Ví dụ Python sau chỉ kiểm tra **membership cục bộ**, không phát sinh bất kỳ gói mạng nào. Nó là một lớp kiểm tra kỹ thuật, **không thay thế bằng chứng ủy quyền**:
+The following Python example checks **local membership only** and sends zero network packets. It is a technical check layer, **not a substitute for authorization evidence**:
 
 ```python
 from ipaddress import ip_address, ip_network
 
-# Dải ví dụ dành cho tài liệu, giả sử đã qua bước phê duyệt.
+# Documentation example ranges, assumed to have passed approval.
 approved = [ip_network("192.0.2.0/27")]
 excluded = [
     ip_network("192.0.2.5/32"),
@@ -277,125 +277,125 @@ for candidate in ["192.0.2.10", "192.0.2.5", "192.0.2.18", "192.0.2.40"]:
 # 192.0.2.40 False
 ```
 
-Kiểm tra trên mới lọc IP theo dải. Muốn quyết định một tác vụ quét hợp lệ còn phải xác nhận asset ID, chủ sở hữu, đối tượng sau NAT hoặc dịch vụ hostname, cửa sổ thời gian, loại hành động và trạng thái phê duyệt. Với IPv6, cần cấu hình các mạng IPv6 phù hợp; không ghép lẫn IPv4 và IPv6 nếu thiếu bằng chứng phạm vi.
+That check filters IPs by range only. Deciding whether a scan task is valid also requires verifying asset ID, owner, behind-NAT object or service hostname, time window, action type, and approval state. For IPv6, configure proper IPv6 networks; do not mix IPv4 and IPv6 without scope evidence.
 
-### Ngăn mở rộng phạm vi ngoài ý muốn
+### Preventing Unintended Scope Expansion
 
-Các lựa chọn trong scanner như tự động theo redirect, hostname discovery, \`-A\`/script scan tổng quát, lấy toàn bộ dải từ CIDR, tự follow liên kết, quét endpoint phụ hoặc chuyển từ hostname sang IP của bên thứ ba đều có thể làm phát sinh mục tiêu chưa được duyệt. Kiểm tra kỹ tính năng tự mở rộng phạm vi của từng công cụ và tắt hoặc giới hạn theo RoE.
+Scanner options such as following redirects automatically, hostname discovery, `-A`/broad script scans, expanding full CIDR ranges, following links, scanning auxiliary endpoints, or pivoting from hostname to third-party IPs can generate unapproved targets. Carefully review each tool's auto-expansion features and disable or bound them per the RoE.
 
-Đặc biệt, DNS có thể thay đổi giữa lúc xét phạm vi và gửi yêu cầu. Cần có cơ chế kiểm tra lại IP đích ở thời điểm kết nối và khi thay đổi kết quả phân giải; không mặc định DNS được kiểm tra một lần là hợp lệ suốt phiên.
+In particular, DNS can change between scoping and request transmission. Re-verify destination IPs at connection time and whenever resolution changes; do not assume DNS checked once remains valid throughout the session.
 
-## 8. Các trường hợp cần đánh giá riêng
+## 8. Cases Requiring Separate Evaluation
 
-### 8.1. Tài sản nhiều bộ phận cùng dùng
+### 8.1. Multi-Team Shared Assets
 
-Một firewall trung tâm quản lý các vùng mạng của nhiều đội. Dù thuộc doanh nghiệp, việc kiểm thử rule trên firewall có thể ảnh hưởng ứng dụng ngoài nhóm phê duyệt. Cần phối hợp chủ sở hữu thiết bị, ứng dụng liên quan và nhóm vận hành, xác định chính xác phương thức kiểm thử cũng như giới hạn phạm vi lưu lượng.
+A central firewall manages network zones for multiple teams. Even when organization-owned, testing rules on that firewall can impact applications outside the approving group. Coordinate with the device owner, affected application owners, and operations to define exact test methods and traffic limits.
 
-### 8.2. SaaS và hạ tầng thuê ngoài
+### 8.2. SaaS and Hosted Infrastructure
 
-Một ứng dụng SaaS thuộc hợp đồng sử dụng của công ty không tương đương với quyền chủ động quét máy chủ của bên cung cấp. Xem xét chính sách kiểm thử và hợp đồng, xin chấp thuận khi cần; nếu không được phép, thay bằng đánh giá tài liệu, cấu hình tenant hoặc nguồn kiểm thử do nhà cung cấp hỗ trợ.
+A SaaS application under corporate subscription does not equate to permission to actively scan the vendor's servers. Review testing policies and contracts, obtain consent where needed, and if prohibited, substitute documentation review, tenant configuration checks, or vendor-supported testing sources.
 
-### 8.3. Thiết bị được phát hiện ngoài danh sách
+### 8.3. Devices Discovered Outside the List
 
-Trong phiên quét được phép, có thể gặp hostname, banner, IP hoặc dịch vụ mới. **Không tự thêm vào scope chỉ vì phát hiện ra**. Lưu thông tin tối thiểu để xác minh (trong giới hạn được cho phép), báo người chịu trách nhiệm, cập nhật danh sách và chỉ tiếp tục sau khi được phê duyệt.
+During an authorized scan, new hostnames, banners, IPs, or services may appear. **Do not add them to scope simply because they were discovered.** Record minimal verification details (within permitted bounds), notify the responsible owner, update the list, and proceed only after approval.
 
-### 8.4. Tài sản đổi IP hoặc owner
+### 8.4. Assets Changing IP or Owner
 
-Khi VM bị thay thế, DNS đổi IP hoặc subnet chuyển đơn vị sở hữu, quyền đã cấp cho asset cũ phải được kiểm tra lại. Với tài sản động, nên tự động so khớp với inventory và chặn mục tiêu chưa xác minh. Định danh nguồn phát hiện, thời gian ghi nhận và revision của scope giúp giải thích vì sao một IP từng được phép nhưng không còn được phép.
+When a VM is replaced, DNS changes IP, or a subnet transfers ownership, prior authorization for the old asset must be re-examined. For dynamic assets, automatically reconcile against inventory and block unverified targets. Recording discovery source, timestamp, and scope revision explains why an IP was once authorized but no longer is.
 
-### 8.5. Đánh giá từ Internet và phân đoạn nội bộ
+### 8.5. Internet vs. Internal Segment Assessments
 
-Phải chỉ rõ **vị trí scanner**: ngoài Internet, trong một VLAN, sau VPN hoặc trong cloud VPC. Cùng một FQDN có thể phân giải đến IP khác theo split-horizon DNS; cùng IP nội bộ có thể trùng ở các VRF khác nhau. Kết quả kiểm tra từ một điểm quan sát không chứng minh được quyền truy cập hoặc phạm vi ở điểm quan sát khác.
+Specify the **scanner location**: external Internet, inside a VLAN, behind VPN, or within a cloud VPC. The same FQDN can resolve to different IPs under split-horizon DNS; the same internal IP can overlap across VRFs. Results from one vantage point do not prove reachability or scope from another.
 
-## 9. Quy trình thực hành trong một cuộc kiểm thử
+## 9. Practical Workflow in an Assessment
 
-### Bước 1 — Tạo danh sách đề xuất
+### Step 1 — Create the Proposed List
 
-Nhận mục tiêu từ ticket và inventory được chỉ định. Với mỗi tài sản, ghi \`asset_id\`, hostname, IP/CIDR hoặc resource ID, owner, môi trường, loại dịch vụ, mức quan trọng và nguồn xác minh. Chỉ đề xuất phạm vi cần thiết cho mục tiêu kiểm thử.
+Gather targets from the ticket and designated inventory. For each asset, record `asset_id`, hostname, IP/CIDR or resource ID, owner, environment, service type, criticality, and verification source. Propose only the scope needed for the test objective.
 
-### Bước 2 — Đối chiếu chủ sở hữu và phê duyệt
+### Step 2 — Reconcile Owners and Approvals
 
-Đảm bảo người phê duyệt có thẩm quyền; đối chiếu từng nhóm tài sản với RoE và phương thức kiểm thử. Nếu tài sản đi qua mạng, tenant hoặc dịch vụ của bên thứ ba, ghi điều kiện và phạm vi do bên đó cho phép. Tài sản thiếu bằng chứng phải nằm ở trạng thái \`pending\` hoặc \`excluded\`.
+Ensure approvers hold valid authority; align each asset group with the RoE and test methods. If traffic traverses third-party networks, tenants, or services, record their conditions and permitted scope. Assets lacking evidence must remain `pending` or `excluded`.
 
-### Bước 3 — Xây allowlist và loại trừ
+### Step 3 — Build the Allowlist and Exclusions
 
-Chuyển danh sách sang định dạng công cụ có thể đọc, giữ địa chỉ/hostname/resource ID chính xác. Thêm các ngoại lệ, phân đoạn nhạy cảm, địa chỉ NAT/shared và điều kiện cấm. Ưu tiên **danh sách cụ thể nhỏ nhất** đủ đạt mục tiêu, tránh quét rộng hơn nhu cầu.
+Convert the list into tool-readable format while keeping exact addresses/hostnames/resource IDs. Add exclusions, sensitive segments, NAT/shared addresses, and prohibited conditions. Prefer the **smallest specific list** sufficient to achieve the objective, avoiding broader scans than necessary.
 
-### Bước 4 — Kiểm tra kỹ thuật và chạy pilot
+### Step 4 — Technical Checks and Pilot Run
 
-Đối chiếu DNS, IPAM, routing context, chủ sở hữu và phiên bản scope gần thời điểm chạy. Chạy trước một nhóm mục tiêu đã phê duyệt với cấu hình tải nhẹ; giám sát độ trễ, lỗi ứng dụng, cảnh báo IDS/IPS và trạng thái hệ thống. Pilot **cũng phải nằm trong phạm vi được phép**.
+Reconcile DNS, IPAM, routing context, ownership, and scope version close to execution time. Run first against an approved subset of targets with a light-load profile; monitor latency, application errors, IDS/IPS alerts, and system state. The pilot **must also lie within authorized scope**.
 
-### Bước 5 — Theo dõi scope trong phiên quét
+### Step 5 — Monitor Scope During the Scan
 
-Ghi log các mục tiêu thực tế, IP sau phân giải, nguồn gửi, profile quét, cổng và thời gian. Cảnh báo khi scanner muốn thêm host mới, đi theo redirect ra ngoài scope hoặc vượt cửa sổ thời gian. Tạm dừng khi không chắc nguồn sở hữu hoặc có dấu hiệu ảnh hưởng dịch vụ.
+Log actual targets touched, resolved IPs, scan source, scan profile, ports, and timestamps. Alert if the scanner attempts to add new hosts, follow out-of-scope redirects, or exceed the time window. Pause if ownership is uncertain or service impact appears.
 
-### Bước 6 — Đối soát và đóng phiên
+### Step 6 — Reconcile and Close the Session
 
-So sánh danh sách đích thực sự đã chạm với allowlist, exclusion và bản phê duyệt có hiệu lực tại thời điểm quét. Nếu xuất hiện sai lệch, ghi nhận và xử lý theo quy trình sự cố. Lưu phiên bản manifest, bằng chứng ủy quyền, cấu hình công cụ, kết quả, biên bản dừng và đề xuất cải thiện phạm vi lần sau.
+Compare the list of targets actually touched against the allowlist, exclusions, and approval active at scan time. If discrepancies occur, document and handle them under the incident process. Archive the manifest version, authorization evidence, tool config, results, stop logs, and recommendations for improving future scoping.
 
-## 10. Các tình huống quyết định có được quét hay không
+## 10. Scenarios: Decide Whether Scanning Is Permitted
 
-| Tình huống | Quyết định | Lý do |
+| Scenario | Decision | Reason |
 | --- | --- | --- |
-| IP hiện trong CMDB, có owner và được phê duyệt kiểm thử trong cửa sổ còn hiệu lực | **Có điều kiện** | Cần đúng phương pháp và giới hạn kỹ thuật |
-| Một subnet \`/24\` thuộc hệ thống IPAM của doanh nghiệp nhưng RoE chỉ cho phép \`/28\` | **Chỉ \`/28\` đã duyệt** | Sở hữu dải lớn không mở rộng phạm vi được giao |
-| Host trong allowlist nhưng xuất hiện trong exclusion list mới nhất | **Không** | Loại trừ có ưu tiên cao hơn |
-| FQDN được cho phép nhưng hiện trỏ đến IP của CDN chưa được xác nhận | **Tạm dừng** | Cần kiểm tra phạm vi hạ tầng bên thứ ba |
-| Một VM bị xóa; VM khác được cấp lại IP cũ | **Tạm dừng và xác minh lại** | Quyền gắn với tài sản và mục đích, không chỉ IP |
-| Ứng dụng SaaS do tổ chức thuê, chưa có chấp thuận từ nhà cung cấp | **Không quét hạ tầng nhà cung cấp** | Quyền sử dụng dịch vụ không tự tạo quyền kiểm thử hạ tầng |
-| Phê duyệt hết hạn nhưng chưa quét xong | **Dừng** | Phạm vi có hiệu lực theo thời gian |
-| Scanner phát hiện thêm server bên ngoài danh sách từ phản hồi DNS | **Không tự mở rộng** | Mục tiêu mới cần được kiểm tra và phê duyệt |
-| Tài sản đã duyệt nhưng phương thức DoS bị cấm trong RoE | **Không dùng DoS** | Quyền theo tài sản và loại kiểm thử là hai điều kiện độc lập |
+| IP is in CMDB, has an owner, and is approved for testing within an active window | **Conditional yes** | Must follow permitted methods and technical limits |
+| A `/24` subnet is in corporate IPAM, but the RoE only authorizes a `/28` | **Only the approved `/28`** | Owning a larger block does not expand assigned scope |
+| Host is in the allowlist but appears in the latest exclusion list | **No** | Exclusions take higher precedence |
+| FQDN is authorized, but currently resolves to an unconfirmed CDN IP | **Pause** | Must verify third-party infrastructure scope |
+| A VM is deleted; another VM receives its former IP | **Pause and re-verify** | Authority binds to asset and purpose, not IP alone |
+| Organization rents a SaaS app without vendor approval | **Do not scan vendor infrastructure** | Service usage rights do not grant infrastructure testing rights |
+| Approval expires before the scan finishes | **Stop** | Scope is time-bounded |
+| Scanner discovers additional unlisted servers from DNS responses | **Do not auto-expand** | New targets require verification and approval |
+| Asset is approved, but DoS methods are banned in the RoE | **Do not run DoS** | Asset authority and test-type authority are independent conditions |
 
-## 11. Sai lầm thường gặp và cách khắc phục
+## 11. Common Mistakes and Fixes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ dựa vào IP sở hữu doanh nghiệp | Quét nhầm tài sản của đối tác hoặc hệ thống ngoài dự án | Liên kết IP với asset ID, owner và phê duyệt |
-| Nhập CIDR rộng rồi quên exclusion | Chạm hệ thống nhạy cảm hoặc ngoài scope | Áp dụng và kiểm chứng exclusion với độ ưu tiên cao |
-| Dùng wildcard domain mà không xét CNAME/CDN | Gửi lưu lượng kiểm thử tới nền tảng bên thứ ba | Xác minh từng đích sau phân giải và phạm vi dịch vụ |
-| Không phân biệt môi trường lab/prod | Ảnh hưởng hệ thống đang phục vụ người dùng | Ghi environment và profile được duyệt cho từng nhóm |
-| Thử nghiệm công cụ trước khi duyệt phạm vi | Pilot cũng có thể là hoạt động không được phép | Chỉ thực hiện pilot trên mục tiêu có quyền hợp lệ |
-| Giữ danh sách IP nhiều tuần không đối chiếu | Địa chỉ tái sử dụng, DNS hoặc owner thay đổi | Kiểm tra inventory và scope ngay trước/trong phiên |
-| Chỉ kiểm tra danh sách lúc khởi chạy | Đích động đổi trong khi quét | Chặn mục tiêu mới hoặc kiểm tra lại tại thời điểm kết nối |
-| Chỉ lưu báo cáo lỗ hổng, không lưu bằng chứng phạm vi | Không chứng minh được hoạt động nằm trong RoE | Lưu bản phê duyệt, revision, target log và cấu hình quét |
+| Relying solely on corporate IP ownership | Scans partner assets or out-of-project systems by mistake | Link IPs to asset IDs, owners, and approvals |
+| Entering broad CIDRs and forgetting exclusions | Hits sensitive or out-of-scope systems | Apply and validate exclusions with top precedence |
+| Using wildcard domains without checking CNAME/CDN | Sends test traffic to third-party platforms | Verify every resolved target and service scope |
+| Failing to distinguish lab/prod environments | Impacts live user-facing systems | Record environment and approved profile per group |
+| Testing tools before scope approval | Even a pilot can be unauthorized activity | Run pilots only on validly authorized targets |
+| Keeping IP lists unverified for weeks | Addresses get recycled; DNS or owners change | Check inventory and scope immediately before/during sessions |
+| Checking lists only at launch time | Dynamic targets shift mid-scan | Block new targets or re-validate at connection time |
+| Saving only vulnerability reports without scope evidence | Cannot prove activities complied with RoE | Save approvals, revisions, target logs, and scan configs |
 
-## 12. Checklist trước khi bấm Start Scan
+## 12. Pre-Start-Scan Checklist
 
-- [ ] Có RoE hoặc văn bản ủy quyền còn hiệu lực, nêu đúng người phê duyệt và mục tiêu.
-- [ ] Từng mục tiêu có owner, asset ID hoặc thông tin nhận diện tương đương đã xác minh.
-- [ ] Danh sách IP/CIDR/FQDN được chuẩn hóa; subnet và wildcard không được mở rộng ngầm.
-- [ ] Đã xử lý ngoại lệ, thiết bị nhạy cảm, NAT/CDN/shared IP và tài sản của bên thứ ba.
-- [ ] Đã đối chiếu DNS, cloud inventory và trạng thái IP gần thời điểm bắt đầu.
-- [ ] Đã cấu hình giới hạn loại kiểm thử, cổng, tốc độ, song song, nguồn quét và thời gian.
-- [ ] Có đầu mối liên hệ, cách dừng và cơ chế giám sát ảnh hưởng dịch vụ.
-- [ ] Công cụ hoặc quy trình kiểm tra từ chối mọi đích ngoài allowlist sau khi áp dụng exclusion.
-- [ ] Đã khóa phiên bản scope và chuẩn bị thu thập log đích thực tế.
+- [ ] A valid RoE or authorization document exists naming proper approvers and targets.
+- [ ] Each target has a verified owner, asset ID, or equivalent identifier.
+- [ ] IP/CIDR/FQDN lists are normalized; subnets and wildcards are not implicitly expanded.
+- [ ] Exclusions, sensitive devices, NAT/CDN/shared IPs, and third-party assets are handled.
+- [ ] DNS, cloud inventory, and IP state were reconciled close to start time.
+- [ ] Limits on test types, ports, rate, concurrency, scan source, and time window are configured.
+- [ ] Contacts, stop procedure, and service-impact monitoring are in place.
+- [ ] Tool or check logic rejects every target outside the allowlist after applying exclusions.
+- [ ] Scope version is locked and logging of actual targets touched is prepared.
 
-Nếu một mục bắt buộc chưa đáp ứng, hoãn thực thi trên phần phạm vi liên quan đến khi được xác minh.
+If any mandatory item is unmet, defer execution on the affected scope until verified.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Một kỹ sư có danh sách các địa chỉ \`10.10.0.0/16\` từ IPAM. Phiếu duyệt chỉ ghi rõ \`10.10.20.0/24\`. Có thể quét toàn bộ \`/16\` không?
+**Question 1.** An engineer obtains `10.10.0.0/16` from IPAM. The approval ticket explicitly specifies `10.10.20.0/24`. May they scan the full `/16`?
 
-*Gợi ý:* Không. Chỉ \`/24\` được phê duyệt, đồng thời phải áp dụng loại trừ và giới hạn phương thức. IPAM không phải bằng chứng ủy quyền.
+*Hint:* No. Only the `/24` is approved, and exclusions and method limits still apply. IPAM is not authorization evidence.
 
-**Câu 2.** Nhóm bảo mật được phép quét \`portal.example.test\` nhưng DNS của hostname này trỏ đến nhà cung cấp CDN chưa có trong RoE. Nên làm gì?
+**Question 2.** The security team is permitted to test `portal.example.test`, but its DNS points to a CDN provider absent from the RoE. What should they do?
 
-*Gợi ý:* Dừng phép thử chủ động vào IP chưa được chấp thuận; làm rõ quyền với chủ sở hữu và nhà cung cấp hoặc dùng phương pháp đánh giá được họ cho phép. Không suy rộng quyền từ tên miền.
+*Hint:* Stop active probing against unapproved IPs; clarify authority with the owner and provider or use an assessment method they permit. Never extrapolate authority from the domain name.
 
-**Câu 3.** Trong quá trình quét, scanner tìm thấy một dịch vụ mới trên địa chỉ ngoài dải đã duyệt. Có nên tự động bổ sung vì dịch vụ có vẻ thuộc doanh nghiệp?
+**Question 3.** During a scan, the scanner finds a new service on an IP outside the approved range. Should it be added automatically because it appears corporate?
 
-*Gợi ý:* Không. Ghi thông tin tối thiểu trong giới hạn cho phép, xác minh owner, phê duyệt cập nhật scope trước khi quét tiếp.
+*Hint:* No. Record minimal details within permitted bounds, verify the owner, and approve a scope update before scanning further.
 
-**Câu 4.** Một VM cloud từng được duyệt đã bị xóa nhưng IP công khai được cấp cho VM khác. Có thể tiếp tục dùng allowlist IP cũ không?
+**Question 4.** An approved cloud VM was deleted, and its public IP was assigned to another VM. Can the old IP allowlist still be used?
 
-*Gợi ý:* Không tự động. Đối chiếu asset/resource ID và owner hiện tại, cập nhật phê duyệt theo tài sản mới và điều kiện kiểm thử.
+*Hint:* Not automatically. Reconcile current asset/resource ID and owner, and update approval for the new asset and test conditions.
 
-**Câu 5.** Vì sao cần lưu cả log đích thực tế và phiên bản danh sách được phê duyệt?
+**Question 5.** Why store both logs of actual targets touched and the approved list version?
 
-*Gợi ý:* Để đối soát những gì đã quét với những gì được phép **tại thời điểm thực hiện**, phát hiện sai lệch do DNS/cloud động và cung cấp dấu vết cho kiểm toán hoặc xử lý sự cố.
+*Hint:* To reconcile what was actually scanned against what was authorized **at execution time**, detect dynamic DNS/cloud drift, and provide audit or incident-response trails.
 
-## Kết luận
+## Conclusion
 
-Xác định tài sản được phép quét là bài toán kết hợp **quản lý tài sản, bằng chứng ủy quyền và thực thi phạm vi kỹ thuật**. Hãy bắt đầu từ chủ sở hữu và RoE, chuẩn hóa mục tiêu thành allowlist có loại trừ rõ ràng, kiểm tra IP/FQDN/cloud theo trạng thái thực tế, áp dụng đồng thời giới hạn phương thức và thời gian, rồi đối soát những đích scanner thực sự đã chạm. Một scope đáng tin cậy luôn có thể trả lời: **vì sao chính tài sản này, ở thời điểm này, bằng phương pháp này, được phép kiểm thử?**
+Identifying assets authorized for scanning combines **asset management, authorization evidence, and technical scope enforcement**. Start with owners and the RoE, normalize targets into an allowlist with explicit exclusions, verify IPs/FQDNs/cloud resources against live state, enforce method and time limits simultaneously, and reconcile what the scanner actually touched. A trustworthy scope always answers: **why is this exact asset, at this time, using this method, authorized to be tested?**

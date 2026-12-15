@@ -1,263 +1,263 @@
-# Rotation cloud key
+# Cloud Key Rotation
 
-Rotation cloud key là quá trình thay vật liệu xác thực dùng để truy cập dịch vụ cloud, chuyển các bên sử dụng sang credential mới và ngừng chấp nhận credential cũ theo cơ chế của nhà cung cấp. Trong Privileged Access Management (PAM), quy trình này giúp quản lý quyền truy cập của tài khoản quản trị, dịch vụ, pipeline và công cụ vận hành hạ tầng.
+Cloud key rotation is the process of replacing authentication material used to access cloud services, migrating consumers to the new credential, and stopping acceptance of the old credential per the provider's mechanisms. In Privileged Access Management (PAM), this process helps manage access for administrative accounts, services, pipelines, and infrastructure operations tools.
 
-Thay key không chỉ là tạo một chuỗi mới rồi cập nhật vault. Cần biết key thuộc principal nào, quyền hiệu lực là gì, workload nào đang dùng, chúng lấy lại credential khi nào và những token hoặc session nào có thể tiếp tục tồn tại sau khi key cũ bị thu hồi.
+Replacing a key is not merely generating a new string and updating a vault. You must know which principal owns the key, its effective permissions, which workloads use it, when they re-fetch credentials, and which tokens or sessions may persist after the old key is revoked.
 
-Bài học dùng khái niệm cloud key theo nghĩa credential xác thực truy cập cloud. Nó không đồng nhất với khóa mã hóa dữ liệu trong KMS hoặc HSM, SSH host key hay chứng chỉ máy chủ. Các loại khóa đó có mục tiêu và vòng đời riêng.
+This lesson uses "cloud key" in the sense of authentication credentials for cloud access. It is not identical to data encryption keys in KMS or HSM, SSH host keys, or server certificates. Those key types have distinct purposes and lifecycles.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân loại cloud credential và xác định khi nào cần rotation key dài hạn.
-- Kiểm kê owner, principal, quyền và các consumer của key.
-- Thiết kế chuyển đổi A sang B khi provider hỗ trợ nhiều credential cùng hoạt động.
-- Xử lý trường hợp chỉ có một credential, mất phản hồi khi tạo key hoặc key mới chưa tới mọi consumer.
-- Phân biệt thu hồi key nguồn với thu hồi token, session và quyền đã phát sinh.
-- Xây dựng bằng chứng cho việc tạo, cấp phát, chuyển đổi và ngừng sử dụng key cũ.
+- Classify cloud credentials and determine when long-lived key rotation is needed.
+- Inventory owners, principals, permissions, and key consumers.
+- Design A-to-B transition when the provider supports multiple active credentials simultaneously.
+- Handle single-credential cases, lost responses during key creation, or new keys not yet reaching all consumers.
+- Distinguish revoking the source key from revoking derived tokens, sessions, and permissions.
+- Build evidence for creation, issuance, migration, and decommissioning of the old key.
 
-Rotation giảm thời gian một key cũ có thể tiếp tục được sử dụng, nhưng không tự giảm quyền của principal và không xóa dữ liệu đã bị truy cập. Least privilege, phân tách môi trường, JIT và kiểm soát workload vẫn cần được thực thi riêng.
+Rotation limits how long an old key can continue being used, but it does not reduce the principal's privileges or erase data already accessed. Least privilege, environment separation, JIT, and workload controls must still be enforced separately.
 
-## 2. Cloud key có thể là gì?
+## 2. What Can a Cloud Key Be?
 
-| Dạng credential | Thành phần thường gặp | Điểm cần chú ý |
-| --- | --- | --- |
-| Access key dùng để ký API request | Key ID và secret tương ứng | Key ID có thể là định danh; secret không được đưa vào log hoặc tài liệu |
-| Private key của danh tính dịch vụ | Private key, public key hoặc chứng chỉ và key ID | Provider phải chấp nhận public material tương ứng; private key cần được giữ kín |
-| Client secret của ứng dụng cloud | Client ID, secret, tenant hoặc ngữ cảnh liên quan | Secret thường dùng xin token, khác với token được cấp sau đó |
-| Credential bundle | Tệp chứa metadata và một hoặc nhiều trường bí mật | Phải bảo vệ toàn bộ bundle; không coi mọi trường trong đó đều là thông tin công khai |
-| Credential hoặc token tạm thời | Token, tham số phiên, thời hạn và phạm vi | Có thể được cấp từ key dài hạn hoặc workload identity; cần quản lý nguồn cấp và hiệu lực |
-| Khóa dữ liệu trong KMS | Khóa bảo vệ dữ liệu hoặc khóa bọc DEK | Không phải đối tượng rotation truy cập cloud được tập trung trong bài này |
+| Credential Form | Typical Components | Points to Note |
+|---|---|---|
+| Access key for signing API requests | Key ID and corresponding secret | Key ID may be an identifier; secret must never enter logs or docs |
+| Service identity private key | Private key, public key or certificate, and key ID | Provider must accept corresponding public material; private key must remain secret |
+| Cloud application client secret | Client ID, secret, tenant, or related context | Secret typically requests tokens, distinct from tokens issued afterward |
+| Credential bundle | File containing metadata and one or more secret fields | Entire bundle must be protected; do not treat all fields as public info |
+| Temporary credentials or tokens | Token, session parameters, lifetime, and scope | May be issued from long-lived keys or workload identity; manage issuer and validity |
+| Data keys in KMS | Data protection keys or DEK wrapping keys | Not the cloud-access rotation target focused on in this lesson |
 
-Không áp dụng nguyên một playbook cho mọi loại credential. Vô hiệu hóa private key đã đăng ký, đổi client secret và thu hồi access key có thể là các thao tác khác nhau, với giới hạn khác nhau về số key, thời gian hiệu lực và khả năng khôi phục.
+Do not apply one playbook verbatim to all credential types. Disabling a registered private key, rotating a client secret, and revoking an access key may be distinct operations with different limits on key counts, validity windows, and recoverability.
 
-Khi triển khai, cần xác minh các thao tác được provider hỗ trợ cho đúng loại principal và credential. Bài học không giả định một giới hạn số key hoặc một API thu hồi chung cho mọi cloud.
+When implementing, verify provider-supported operations for the exact principal and credential type. This lesson does not assume a universal key count limit or revocation API across all clouds.
 
-### Danh tính và quyền không tự thay đổi khi thay key
+### Identity and Permissions Do Not Change Automatically When Rotating Keys
 
-Nếu A và B cùng thuộc một principal, B thường vẫn hoạt động trong mô hình quyền của principal đó, có thể kèm điều kiện riêng của key hoặc phương thức xác thực. Tạo B không tự biến một principal quản trị rộng thành quyền hẹp.
+If A and B belong to the same principal, B generally still operates within that principal's permission model, possibly with key-specific or auth-method conditions. Creating B does not turn an overly broad admin principal into a narrow one.
 
-Kiểm tra vai trò trực tiếp, quyền kế thừa, điều kiện, quan hệ tin cậy và khả năng cấp thêm quyền. Nếu mục tiêu là giảm phạm vi, có thể cần tách principal hoặc thay policy bên cạnh rotation.
+Check direct roles, inherited permissions, conditions, trust relationships, and privilege escalation paths. If the goal is reducing scope, separating principals or changing policies may be needed alongside rotation.
 
-## 3. Đánh giá khả năng giảm key dài hạn
+## 3. Evaluating Opportunities to Reduce Long-Lived Keys
 
-Trước khi duy trì một chu kỳ thay key tĩnh, đánh giá workload identity, federation hoặc cơ chế danh tính được nền tảng quản lý nếu phù hợp. Những mô hình này có thể tránh việc phân phối một secret dài hạn cho từng ứng dụng.
+Before maintaining a static key rotation cadence, evaluate workload identity, federation, or platform-managed identity mechanisms where suitable. These models can avoid distributing a long-lived secret to each application.
 
-Việc chuyển sang credential ngắn hạn vẫn cần cấu hình đúng issuer, subject, audience, tenant và quyền đích theo cơ chế được hỗ trợ. Quan hệ tin cậy quá rộng có thể cho workload ngoài dự kiến nhận cùng quyền.
+Moving to short-lived credentials still requires configuring exact issuer, subject, audience, tenant, and target permissions per supported mechanisms. Overly broad trust relationships can grant unintended workloads the same permissions.
 
-| Tình huống | Cách tiếp cận cần đánh giá |
-| --- | --- |
-| Workload chạy trong cloud và có danh tính nền tảng phù hợp | Cấp quyền ngắn hạn theo danh tính workload |
-| Pipeline ngoài cloud có bằng chứng danh tính được provider tin cậy | Federation hoặc trao đổi danh tính theo cấu hình được kiểm soát |
-| Ứng dụng cũ chỉ hỗ trợ key tĩnh | Lưu trong vault, cấp phát hẹp và rotation có điều phối |
-| Công cụ vận hành của con người | Danh tính cá nhân, quyền có thời hạn và luồng PAM thích hợp |
-| Danh tính khẩn cấp hoặc quản trị đặc biệt | Runbook riêng và điều kiện sử dụng được kiểm soát |
+| Scenario | Approach to Evaluate |
+|---|---|
+| Workload running inside cloud with suitable platform identity | Issue short-lived permissions via workload identity |
+| External pipeline with provider-trusted identity proof | Federation or identity exchange under controlled configuration |
+| Legacy application supporting only static keys | Store in vault, narrow issuance, and rotate with coordination |
+| Human operations tools | Individual identities, time-bounded permissions, and proper PAM flows |
+| Emergency or special admin identities | Separate runbooks and controlled usage conditions |
 
-Không giữ key tĩnh trong hệ thống mới chỉ vì nó dễ sao chép. Ngược lại, không tuyên bố đã loại bỏ secret dài hạn nếu vẫn còn một bootstrap key quyền rộng dùng chung để xin token.
+Do not keep static keys in new systems merely because they are easy to copy. Conversely, do not claim long-lived secrets are eliminated if a shared broad-privilege bootstrap key remains in use to request tokens.
 
-## 4. Kiểm kê trước rotation
+## 4. Inventory Before Rotation
 
-### 4.1. Hồ sơ key và principal
+### 4.1. Key and Principal Profile
 
-| Nhóm | Thông tin cần có |
-| --- | --- |
-| Định danh | Provider, tenant hoặc tài khoản nền tảng, principal ID, key ID khi có |
-| Owner | Nhóm sở hữu dịch vụ, đầu mối vận hành và người chấp nhận thay đổi |
-| Môi trường | Production, staging, development và ranh giới tài nguyên |
-| Quyền | Vai trò, policy, điều kiện, quan hệ tin cậy và quyền cấp tiếp |
-| Loại credential | Access key, private key, client secret hoặc bundle |
-| Vòng đời | Ngày tạo, thời hạn, số credential cùng hoạt động được hỗ trợ, trạng thái hiện tại |
-| Nguồn chính thức | Tham chiếu vault, phiên bản, policy cấp phát |
-| Consumer | Ứng dụng, pipeline, agent, tác vụ, máy vận hành và môi trường chạy |
-| Phụ thuộc | Cache, reload, restart, lịch chạy, token hoặc session được tạo từ key |
-| Thu hồi | Cách vô hiệu hóa, xóa, kiểm tra và các giới hạn đã biết |
+| Group | Required Information |
+|---|---|
+| Identity | Provider, tenant or platform account, principal ID, key ID if available |
+| Owner | Service owning team, operational point of contact, and change approver |
+| Environment | Production, staging, development, and resource boundaries |
+| Permissions | Roles, policies, conditions, trust relationships, and delegation rights |
+| Credential type | Access key, private key, client secret, or bundle |
+| Lifecycle | Creation date, expiration, supported concurrent active credentials, current state |
+| Authoritative source | Vault reference, version, issuance policy |
+| Consumers | Applications, pipelines, agents, jobs, operator machines, and runtime environments |
+| Dependencies | Caches, reloads, restarts, run schedules, tokens or sessions minted from key |
+| Revocation | How to disable, delete, verify, and known limitations |
 
-Không đưa giá trị secret hoặc private key vào bảng kiểm kê. Dùng ID, tham chiếu phiên bản và metadata phù hợp.
+Do not place secret values or private keys into inventory tables. Use IDs, version references, and appropriate metadata.
 
-Các chức năng hiển thị lần dùng cuối có thể hỗ trợ kiểm kê nhưng không chứng minh tuyệt đối không còn consumer. Dữ liệu có thể trễ, không bao phủ mọi đường sử dụng hoặc bỏ sót tác vụ chạy thưa.
+Last-used indicators can aid discovery yet do not prove absolute absence of remaining consumers. Data may lag, omit certain usage paths, or miss infrequently run jobs.
 
-### 4.2. Tìm đủ nơi tiêu thụ
+### 4.2. Finding All Consumption Locations
 
-Key có thể đang nằm trong secret store của CI/CD, biến môi trường, file cấu hình, credential profile, container, công cụ sao lưu và máy của người vận hành. Xác định nơi nào là nguồn chính thức, nơi nào cần chuyển đổi và nơi nào cần loại bỏ.
+Keys may reside in CI/CD secret stores, environment variables, config files, credential profiles, containers, backup tools, and operator workstations. Determine which location is authoritative, which must migrate, and which must be eliminated.
 
-Kiểm tra credential chain của SDK hoặc công cụ: giá trị ưu tiên có thể đến từ một nguồn khác với dự kiến. Cập nhật vault không có tác dụng nếu tiến trình vẫn đọc một biến môi trường cũ có độ ưu tiên cao hơn.
+Inspect SDK or tool credential chains: the highest-priority value may come from an unexpected source. Updating the vault has no effect if the process still reads a higher-precedence stale environment variable.
 
-Phân biệt lấy credential lúc khởi động với lấy động, cache key với cache token và tiến trình ngắn hạn với worker chạy lâu. Các khác biệt này quyết định cách xác minh consumer đã chuyển.
+Distinguish fetching credentials at startup from dynamic fetching, key caching from token caching, and short-lived processes from long-running workers. These differences dictate how consumer migration is verified.
 
-### 4.3. Xác định đơn vị quản lý
+### 4.3. Defining the Management Unit
 
-Một principal có thể xuất hiện trong nhiều cấu hình hoặc nhiều tài khoản đích thông qua quan hệ tin cậy. Không tạo nhiều quy trình rotation độc lập cùng tác động lên một tập key mà không có điều phối.
+A principal may appear in multiple configurations or target accounts via trust relationships. Do not build multiple independent rotation processes modifying one key set without coordination.
 
-Ngược lại, không gom các principal khác nhau chỉ vì tên hiển thị giống nhau. Cần ràng buộc tenant hoặc tài khoản nền tảng, principal ID và môi trường để tránh tạo hoặc xóa key nhầm nơi.
+Conversely, do not merge distinct principals merely because display names match. Bind tenant or platform account, principal ID, and environment to avoid creating or deleting keys in the wrong place.
 
-## 5. Phân quyền cho dịch vụ rotation
+## 5. Assigning Permissions for the Rotation Service
 
-Dịch vụ rotation có thể cần quyền liệt kê metadata key, tạo credential, thay trạng thái hoặc thu hồi key trong một phạm vi. Đây là quyền mạnh: nếu được dùng sai, nó có thể tạo đường truy cập mới cho kẻ tấn công.
+A rotation service may need permissions to list key metadata, create credentials, change status, or revoke keys within a scope. This is powerful authority: if misused, it can create new access paths for an attacker.
 
-Giới hạn theo principal, tài khoản nền tảng, môi trường và điều kiện mà provider thực sự hỗ trợ. Không mặc định mọi API quản lý credential có cùng khả năng giới hạn tài nguyên.
+Constrain by principal, platform account, environment, and conditions actually enforced by the provider. Do not assume all credential management APIs share identical resource-scoping capabilities.
 
-Tách quyền cấp phát cho consumer với quyền quản trị key khi phù hợp. Workload chỉ cần dùng key không nên có thể tạo thêm key hoặc tự gỡ mọi ràng buộc của principal.
+Separate consumer issuance rights from key administration rights where appropriate. Workloads needing only to use a key should not be able to create additional keys or strip principal restrictions.
 
-Xem xét cả quyền hiệu lực của người quản trị: một người không có quyền đọc secret nhưng có thể sửa policy vault để tự cấp quyền vẫn có thể tiếp cận secret. Tương tự, quyền sửa policy cloud có thể làm thay đổi phạm vi mà B nhận sau khi tạo.
+Inspect effective permissions of administrators as well: someone lacking secret read access who can edit vault policies to grant themselves access can still reach the secret. Likewise, permissions to edit cloud policies can alter the scope B receives after creation.
 
-Danh tính dùng để rotation cũng cần vòng đời và phương án phục hồi. Tránh phụ thuộc vòng trong đó công việc phải dùng đúng key đang bị thu hồi để hoàn tất mọi bước quản lý của chính nó.
+The identity used for rotation also needs its own lifecycle and recovery plan. Avoid circular dependencies where the job must use the exact key being revoked to complete every management step of its own.
 
-## 6. Mô hình chuyển đổi hai credential
+## 6. Two-Credential Transition Model
 
-Nếu provider hỗ trợ A và B cùng hoạt động, có thể thực hiện theo giai đoạn:
+If the provider supports A and B operating concurrently, execute in phases:
 
 ```mermaid
 flowchart TD
-    A[A đang được sử dụng] --> PRE[Kiểm kê và kiểm tra điều kiện]
-    PRE --> CREATE[Tạo B cho đúng principal]
-    CREATE --> STORE[Lưu B an toàn dưới trạng thái chuẩn bị]
-    STORE --> VERIFY[Xác minh B và quyền hiệu lực]
-    VERIFY --> PILOT[Chuyển consumer pilot]
-    PILOT --> ROLL[Chuyển các consumer còn lại]
-    ROLL --> CHECK[Xác nhận không còn phụ thuộc A]
-    CHECK --> STOP[Ngừng chấp nhận A theo cơ chế provider]
-    STOP --> OBSERVE[Quan sát và xử lý token hoặc session liên quan]
-    OBSERVE --> CLOSE[Xóa hoặc kết thúc A theo chính sách]
+    A[A currently in use] --> PRE[Inventory and check preconditions]
+    PRE --> CREATE[Create B for exact principal]
+    CREATE --> STORE[Store B securely in staged state]
+    STORE --> VERIFY[Verify B and effective privileges]
+    VERIFY --> PILOT[Migrate pilot consumer]
+    PILOT --> ROLL[Migrate remaining consumers]
+    ROLL --> CHECK[Confirm no remaining dependence on A]
+    CHECK --> STOP[Stop accepting A per provider mechanism]
+    STOP --> OBSERVE[Observe and handle related tokens or sessions]
+    OBSERVE --> CLOSE[Delete or retire A per policy]
 ```
 
-Sơ đồ là luồng tham chiếu. Không phải provider nào cũng có trạng thái vô hiệu hóa có thể đảo ngược trước khi xóa; nếu không có, cần thiết kế bước thu hồi phù hợp.
+This diagram is a reference flow. Not every provider offers a reversible disabled state prior to deletion; where absent, design the appropriate revocation step.
 
-### 6.1. Tạo B và tiếp nhận secret
+### 6.1. Creating B and Ingesting the Secret
 
-Ràng buộc tác vụ với principal, tenant hoặc tài khoản nền tảng và operation ID trước khi tạo. Kiểm tra trạng thái hiện tại và giới hạn provider để tránh tạo thêm key ngoài dự kiến.
+Bind the task to principal, tenant or platform account, and operation ID before creation. Check current state and provider limits to avoid creating unexpected extra keys.
 
-Một số hệ thống chỉ hiển thị secret hoặc private material một lần. Chuẩn bị kênh tiếp nhận được bảo vệ và lưu ngay vào vault theo quy trình, không chuyển tay qua chat, ticket hoặc file tạm không được quản lý.
+Some systems display secrets or private material only once. Prepare a protected ingestion channel and store directly into the vault per procedure—never pass manually via chat, tickets, or unmanaged temporary files.
 
-Tạo key ở provider và lưu secret vào vault thường không phải một giao dịch nguyên tử. Nếu provider đã tạo B nhưng tiến trình mất secret trước khi lưu thành công, có thể không lấy lại được giá trị đó.
+Creating a key at the provider and storing the secret in the vault are usually not an atomic transaction. If the provider created B but the process loses the secret before saving successfully, that value may be unrecoverable.
 
-Trong trường hợp này, cần xác định key mới bằng bằng chứng và metadata đáng tin cậy, xử lý key mồ côi theo quy trình rồi mới tạo lại khi phù hợp. Không xóa tùy ý một key chỉ vì nó có thời gian tạo gần với lần lỗi.
+In that case, identify the new key via reliable evidence and metadata, handle the orphaned key per procedure, and only then recreate if appropriate. Do not arbitrarily delete a key merely because its creation timestamp sits near a failure.
 
-### 6.2. Xác minh B trước cấp phát rộng
+### 6.2. Verifying B Before Broad Issuance
 
-Kiểm tra B xác thực đúng principal và đúng môi trường, có thể thực hiện hành động cần thiết và không vượt ranh giới được thiết kế. Dùng kiểm thử có tác động tối thiểu trong phạm vi đã được chấp thuận.
+Test that B authenticates the right principal and environment, performs required actions, and does not exceed designed boundaries. Use minimal-impact tests within approved scope.
 
-Không chỉ kiểm tra một lệnh thành công nếu SDK có thể đang lấy credential khác hoặc dùng token cache. Bài kiểm tra cần bảo đảm đường xác thực thật sự dùng B hoặc một token mới được cấp từ B theo mô hình đang triển khai.
+Do not rely on one command succeeding if the SDK might be picking up another credential or using a token cache. Tests must ensure the auth path truly uses B or a fresh token issued from B under the deployed model.
 
-Nếu có độ trễ lan truyền cấu hình, kiểm tra theo các endpoint và vùng liên quan trong thời hạn được thiết kế. Không giả định một xác nhận tạo key đồng nghĩa mọi đường sử dụng đã sẵn sàng ngay.
+If config propagation lag exists, test across relevant endpoints and regions within the designed window. Do not assume key creation acknowledgment means every usage path is immediately ready.
 
-### 6.3. Pilot và cập nhật consumer
+### 6.3. Pilot and Consumer Updates
 
-Chọn consumer đại diện cho kiểu sử dụng thực tế. Xác minh lấy đúng phiên bản, thực hiện được tác vụ và ghi được bằng chứng không chứa secret.
+Choose a consumer representative of real usage. Verify fetching the right version, performing the task, and recording secret-free evidence.
 
-Sau pilot, chuyển theo nhóm nhỏ. Ghi nhận consumer nào đã cập nhật, cần reload hoặc restart, đang cache token cũ và chưa có lần chạy xác nhận.
+After the pilot, migrate in small batches. Track which consumers updated, need reload or restart, cache old tokens, or lack a confirming run.
 
-Không đánh dấu tất cả đã chuyển chỉ vì con trỏ `current` trong vault trỏ tới B. Một tiến trình vẫn giữ A trong bộ nhớ hoặc một pipeline dùng bản sao khác có thể chưa bị tác động.
+Do not mark all consumers migrated simply because the vault's `current` pointer points to B. A process holding A in memory or a pipeline using a separate copy may remain unaffected.
 
-### 6.4. Thu hồi A
+### 6.4. Revoking A
 
-Chỉ chuyển sang bước này khi đáp ứng tiêu chí cho các consumer bắt buộc và đã xem xét chu kỳ chạy thưa, đường dự phòng, môi trường DR cùng các tác vụ quản trị liên quan.
+Proceed to this step only when mandatory consumers meet criteria and infrequent schedules, standby paths, DR environments, and related admin tasks are accounted for.
 
-Thu hồi phải thực hiện ở nơi chấp nhận key, không chỉ xóa A khỏi vault. Nếu provider hỗ trợ vô hiệu hóa rồi quan sát trước khi xóa, có thể dùng giai đoạn đó theo chính sách.
+Revocation must occur where the key is accepted, not merely deleting A from the vault. If the provider supports disabling and observing before deletion, use that phase per policy.
 
-Giữ metadata và audit cần thiết sau khi không còn lưu hoặc cấp phát secret. Không đưa A trở lại hoạt động tự động nếu xuất hiện lỗi chưa xác định; phải xét khả năng key đã bị lộ và nguyên nhân thực tế.
+Retain necessary metadata and audits after ceasing secret storage or issuance. Do not automatically re-enable A if an indeterminate error occurs; evaluate exposure possibility and real root cause.
 
-## 7. Khi không thể dùng hai key song song
+## 7. When Two Keys Cannot Coexist
 
-Nếu provider chỉ cho một credential hợp lệ hoặc thao tác thay đổi làm key cũ mất hiệu lực ngay, không thể mặc định dùng trình tự A và B chồng lấn. Có thể cần cửa sổ bảo trì, cập nhật consumer được điều phối hoặc mô hình xác thực khác.
+If the provider allows only one valid credential or rotation immediately invalidates the old key, an overlapping A-and-B sequence cannot be assumed. Maintenance windows, coordinated consumer updates, or an alternative auth model may be required.
 
-Các lựa chọn cần đánh giá gồm:
+Options to evaluate include:
 
-- Tạm dừng tác vụ phụ thuộc, thay credential rồi cập nhật consumer theo thứ tự đã được kiểm tra.
-- Chuyển sang một principal mới được cấp quyền tương đương có kiểm soát, nếu kiến trúc và chính sách cho phép.
-- Dùng broker hoặc cơ chế danh tính khác để giảm số nơi phải cập nhật.
-- Giữ giới hạn kiến trúc hiện tại nhưng công bố rõ khoảng gián đoạn và phương án phục hồi.
+- Pausing dependent tasks, replacing the credential, and updating consumers in a tested order.
+- Controlled migration to a new principal granted equivalent permissions, if architecture and policy permit.
+- Using a broker or different identity mechanism to reduce locations needing updates.
+- Retaining current architectural limits while explicitly communicating downtime and recovery plans.
 
-Tạo principal mới không chỉ là thay key. Cần đối chiếu quyền, owner, quan hệ tin cậy, policy tài nguyên và bằng chứng quy trách nhiệm. Không cấp quyền quản trị rộng tạm thời chỉ để làm cho luồng mới chạy được.
+Creating a new principal is not merely rotating a key. Reconcile permissions, owners, trust relationships, resource policies, and accountability evidence. Do not grant temporary broad admin rights just to get the new flow working.
 
-Nếu không có đường chuyển đổi không gián đoạn, ghi nhận điều đó. Một lời hứa vận hành không có cơ chế thực thi sẽ làm kế hoạch cutover khó kiểm soát.
+If no zero-disruption transition path exists, document it. An operational promise lacking enforcement mechanics makes cutover planning uncontrollable.
 
-## 8. Key cũ và token đã cấp là hai vòng đời khác nhau
+## 8. Old Keys and Issued Tokens Have Two Lifecycles
 
-### 8.1. Thu hồi key nguồn không tự thu hồi mọi quyền phát sinh
+### 8.1. Revoking the Source Key Does Not Revoke All Derived Access
 
-Key dài hạn có thể được dùng để xin token tạm thời, mở session hoặc chuyển sang một vai trò khác. Sau đó, token hoặc session có thể được kiểm tra theo cơ chế riêng.
+Long-lived keys can request temporary tokens, open sessions, or assume another role. Afterward, tokens or sessions may be validated by separate mechanisms.
 
-Vì vậy, khi vô hiệu hóa A, cần phân biệt:
+Therefore, when disabling A, distinguish:
 
-| Đối tượng | Câu hỏi cần xác minh |
-| --- | --- |
-| Key A | Provider còn chấp nhận xác thực hoặc ký yêu cầu mới bằng A không? |
-| Token được cấp từ A | Có tiếp tục hiệu lực đến hạn không; provider có hỗ trợ thu hồi hoặc ràng buộc liên quan không? |
-| Session hoặc vai trò được nhận | Có thể kết thúc, hạn chế hoặc chờ hết hạn theo cơ chế nào? |
-| Quyền ở principal | Có thay đổi độc lập với key và ảnh hưởng đến token đang tồn tại như thế nào? |
-| Tác vụ đã được khởi chạy | Có tiếp tục chạy sau khi key không còn được chấp nhận không? |
+| Object | Questions to Verify |
+|---|---|
+| Key A | Does the provider still accept new auth or request signing with A? |
+| Tokens issued from A | Do they stay valid until expiration; does the provider support revocation or related constraints? |
+| Assumed sessions or roles | By what mechanism can they be ended, restricted, or awaited until expiry? |
+| Principal permissions | Do they change independently of the key and how does that affect existing tokens? |
+| Already-started tasks | Do they continue running after the key is no longer accepted? |
 
-Cách xử lý phụ thuộc loại credential, API đích và provider. Không giả định đổi client secret hoặc xóa access key sẽ lập tức chấm dứt mọi session. Cũng không suy luận mọi provider đều giữ token tới hết hạn trong mọi trường hợp.
+Handling depends on credential type, target API, and provider. Do not assume changing a client secret or deleting an access key immediately terminates all sessions. Nor assume every provider keeps tokens valid until expiry in all cases.
 
-### 8.2. Chứng minh chuyển nguồn cấp token
+### 8.2. Proving Token Source Migration
 
-Ứng dụng có thể hoạt động bằng token đã cache dù chưa cập nhật được key. Để xác minh rotation, cần quan sát hoặc thử đường cấp token mới với B theo phương pháp phù hợp.
+Applications may keep running on cached tokens despite failing to update keys. To verify rotation, observe or test the fresh token issuance path with B using appropriate methods.
 
-Không buộc mọi consumer production xóa cache đồng loạt chỉ để kiểm thử nếu điều đó gây gián đoạn. Có thể dùng consumer pilot, phạm vi kiểm tra đại diện và kế hoạch làm mới được chấp thuận.
+Do not force all production consumers to flush caches simultaneously just for testing if that causes outages. Use pilot consumers, representative test scopes, and approved refresh plans.
 
-Giữ rõ giới hạn bằng chứng: API nghiệp vụ có thể chỉ thấy principal hoặc vai trò của token, không thấy trực tiếp key nguồn. Khi cần, nối bằng chứng từ lần cấp token, workload và request theo khả năng thực tế của provider.
+Keep evidence limits clear: business APIs may see only the token's principal or role, not the source key directly. Where needed, correlate token issuance, workload, and request evidence per provider capabilities.
 
-### 8.3. Rotation không hoàn tác hành động đã xảy ra
+### 8.3. Rotation Does Not Undo Prior Actions
 
-Nếu A từng bị dùng để tạo principal khác, thêm policy, đọc dữ liệu hoặc tạo tài nguyên, thu hồi A không tự đảo ngược các hành động đó. Ứng phó sự cố phải kiểm tra thay đổi và đường truy cập còn lại.
+If A was used to create other principals, add policies, read data, or create resources, revoking A does not undo those actions. Incident response must check remaining changes and access paths.
 
-Với PAM, việc chặn cấp phát secret mới cần đi cùng quản lý quyền cloud và theo dõi hành động đặc quyền, không chỉ thay vật liệu xác thực.
+In PAM, blocking new secret issuance must accompany cloud permission management and privileged action monitoring, not just swapping auth material.
 
-## 9. Điều phối và xử lý lỗi
+## 9. Coordination and Error Handling
 
-### 9.1. Một tác vụ cho một phạm vi key
+### 9.1. One Task per Key Scope
 
-Scheduler, thao tác thủ công và quy trình sự cố cần được điều phối để không tạo hoặc xóa key cạnh tranh. Dùng operation ID, trạng thái bền vững và kiểm tra phiên bản phù hợp.
+Schedulers, manual operations, and incident workflows must coordinate so they do not create or delete keys competitively. Use operation IDs, durable state, and appropriate version checks.
 
-Nếu cùng một principal có nhiều key cho các consumer khác nhau, phải biết key nào thuộc luồng nào. Không xóa một key đang được quy trình khác quản lý vì nó không xuất hiện trong cấu hình cục bộ.
+If the same principal has multiple keys for different consumers, know which key belongs to which flow. Do not delete a key managed by another process simply because it does not appear in local config.
 
-### 9.2. Retry không phải tạo key mới mỗi lần
+### 9.2. Retries Must Not Create a New Key Every Time
 
-Mất phản hồi khi tạo B có thể có hai kết quả: provider chưa tạo hoặc đã tạo nhưng client chưa nhận được đầy đủ. Trước khi tạo tiếp, đối soát metadata và bằng chứng theo cơ chế provider hỗ trợ.
+Lost responses when creating B have two possible outcomes: the provider did not create it, or created it without the client receiving full details. Before creating another, reconcile metadata and evidence via provider-supported mechanisms.
 
-Key ID được tìm thấy không đồng nghĩa lấy lại được secret. Nếu secret chỉ xuất hiện một lần và chưa được lưu an toàn, quy trình cần xử lý credential mồ côi thay vì đánh dấu B sẵn sàng.
+Finding a Key ID does not mean recovering the secret. If the secret appears only once and was not saved securely, the workflow must handle an orphaned credential rather than marking B ready.
 
-Retry có giới hạn và phân loại lỗi: mạng, quyền, giới hạn số key, policy tổ chức, định dạng hoặc trạng thái tài nguyên. Không retry vô hạn một lỗi quyền hoặc tự nâng quyền để tiếp tục.
+Bound retries and classify errors: network, permissions, key-count limits, org policies, formatting, or resource state. Do not infinitely retry a permission error or self-escalate permissions to proceed.
 
-### 9.3. Bảng trạng thái theo điểm lỗi
+### 9.3. State Table by Failure Point
 
-| Tình huống | Trạng thái cần phản ánh | Hướng xử lý |
-| --- | --- | --- |
-| Tạo B thất bại rõ ràng | Chưa có credential mới được xác nhận | Sửa điều kiện hoặc dừng theo runbook |
-| Tạo B mất phản hồi | Chưa rõ B có tồn tại và secret có được tiếp nhận không | Đối soát trước khi tạo tiếp |
-| B tạo xong nhưng chưa lưu được secret | Key có thể mồ côi | Hạn chế sử dụng, xác minh định danh và xử lý tại provider |
-| B lưu xong nhưng không xác thực được | Chưa đủ điều kiện cấp phát | Kiểm tra đích, principal, cấu hình và độ trễ liên quan |
-| Một phần consumer đã chuyển | Hoàn tất một phần | Tiếp tục chuyển hoặc phục hồi theo phạm vi; chưa thu hồi A tùy tiện |
-| A đã vô hiệu hóa nhưng một consumer lỗi | Có thể còn phụ thuộc A hoặc lỗi khác | Chẩn đoán, không tự bật lại A bất kể rủi ro |
-| Thu hồi A mất phản hồi | Chưa rõ trạng thái chấp nhận A | Đối soát provider; không coi lệnh đã gửi là thành công |
-| Xóa A nhưng token còn hiệu lực | Key nguồn kết thúc, quyền phát sinh cần quản lý tiếp | Theo dõi và xử lý token hoặc session theo khả năng provider |
+| Situation | State to Reflect | Handling Approach |
+|---|---|---|
+| Creating B clearly failed | No new credential confirmed | Fix preconditions or halt per runbook |
+| Creating B lost response | Unknown if B exists and secret received | Reconcile before creating another |
+| B created but secret unsaved | Key may be orphaned | Restrict use, verify identity, and handle at provider |
+| B saved but fails authentication | Not eligible for issuance | Check target, principal, config, and propagation lag |
+| Partial consumer migration | Partial completion | Continue migrating or recover by scope; do not revoke A arbitrarily |
+| A disabled but a consumer fails | Likely remaining A dependency or other error | Diagnose; do not blindly re-enable A regardless of risk |
+| Revoking A lost response | Unknown acceptance state of A | Reconcile provider; do not treat sent command as success |
+| A deleted while tokens remain valid | Source key ended; derived access needs ongoing management | Monitor and handle tokens or sessions per provider capabilities |
 
-Trạng thái `failed` chung không đủ nếu hệ thống đã thực hiện một phần thay đổi. Cần giữ tiến độ, consumer còn thiếu, trạng thái key ở provider và đường xử lý tiếp.
+A generic `failed` state is insufficient if the system already made partial changes. Preserve progress, missing consumers, provider key state, and next steps.
 
-### 9.4. Quay lui có điều kiện
+### 9.4. Conditional Rollback
 
-Nếu A vẫn an toàn và còn hợp lệ, một số trường hợp có thể chuyển consumer về A trong giới hạn chính sách. Cần xác minh trạng thái thực tế; không chỉ đổi một tham chiếu trong vault rồi coi mọi workload đã quay lại.
+If A remains safe and valid, some cases allow moving consumers back to A within policy limits. Verify actual state; do not merely flip a vault reference and assume all workloads reverted.
 
-Nếu A đã bị xóa, không thể mặc định phục hồi cùng giá trị. Nếu A bị nghi lộ, không sử dụng nó làm phương án quay lui. Có thể cần key mới hoặc danh tính khác với quy trình thay đổi được kiểm soát.
+If A was deleted, the same value usually cannot be restored. If A is suspected compromised, do not use it for rollback. A new key or another identity via controlled change processes may be needed.
 
-Không xóa B chỉ vì cutover chưa hoàn tất khi một phần workload đang sử dụng B. Quyết định phải xét các bên đã chuyển và nguồn cấp token hiện tại.
+Do not delete B merely because cutover is incomplete while some workloads already use B. Decisions must account for migrated parties and current token issuers.
 
-## 10. Rotation do lịch và rotation do sự cố
+## 10. Scheduled Rotation vs. Incident Rotation
 
-Với rotation theo lịch, có thể ưu tiên chuyển đổi từng nhóm và xác nhận đầy đủ trước khi thu hồi A. Với sự cố nghi lộ, rủi ro tiếp tục để A hoạt động có thể đòi hỏi hành động sớm hơn và chấp nhận gián đoạn theo quyết định có thẩm quyền.
+With scheduled rotation, phased migration and full verification can take priority before revoking A. With suspected compromise, the risk of leaving A active may demand earlier action and accepting authorized disruption.
 
-Quy trình sự cố cần xác định ai điều phối, phạm vi hạn chế, cách phục hồi dịch vụ và bằng chứng phải giữ. Không chờ một tác vụ thưa kỳ tự chạy nếu key bị lộ đang tạo rủi ro không chấp nhận được.
+Incident workflows must specify who coordinates, restriction scope, service recovery methods, and preserved evidence. Do not wait for an infrequent scheduled job if an exposed key creates unacceptable risk.
 
-Đồng thời, tránh thu hồi hàng loạt không phân biệt khi key phục vụ nhiều hệ thống quan trọng mà chưa có đánh giá tác động. Cần dựa trên phạm vi sử dụng và mô hình quyền thực tế.
+At the same time, avoid indiscriminate mass revocation when a key serves critical systems without an impact assessment. Base actions on actual usage scope and permission models.
 
-Sau sự cố, kiểm tra việc tạo key mới, thay policy, thêm quan hệ tin cậy và các hành động đặc quyền ngoài dự kiến. Đổi key mà bỏ qua những đường truy cập mới có thể để lại khả năng truy cập của kẻ tấn công.
+Post-incident, inspect new key creations, policy edits, added trust relationships, and unexpected privileged actions. Rotating a key while overlooking new access paths can leave attacker access intact.
 
-## 11. Policy và audit minh họa
+## 11. Illustrative Policy and Audit
 
-### 11.1. Một hồ sơ rotation không chứa secret
+### 11.1. A Secret-Free Rotation Record
 
-Ví dụ dưới đây là mô hình dữ liệu học tập, không phải cấu hình import của một sản phẩm:
+The following example is an educational data model, not a product import configuration:
 
 ```yaml
 cloud_key_rotation:
@@ -285,110 +285,110 @@ cloud_key_rotation:
     audit_profile_ref: privileged-cloud-credential-lifecycle
 ```
 
-Trạng thái sẵn sàng phải dựa trên thao tác thực tế và bằng chứng. Một `staged_secret_ref` không chứng minh B đã được provider chấp nhận, còn một `provider_action_profile_ref` không chứng minh A đã bị thu hồi.
+Readiness must rest on actual actions and evidence. A `staged_secret_ref` does not prove B was accepted by the provider, and a `provider_action_profile_ref` does not prove A was revoked.
 
-### 11.2. Sự kiện cần nối
+### 11.2. Events to Correlate
 
-| Giai đoạn | Bằng chứng hữu ích |
-| --- | --- |
-| Khởi tạo | Owner, principal, tenant hoặc tài khoản, lý do, policy và operation ID |
-| Tạo B | Danh tính thực hiện, key ID không bí mật khi có, thời điểm, kết quả provider |
-| Lưu và cấp phát | Tham chiếu phiên bản vault, workload nhận, policy và kết quả |
-| Xác minh | Phương thức kiểm tra, principal hiệu lực, phạm vi và kết quả |
-| Chuyển consumer | Consumer ID, phiên bản hoặc profile, thời điểm và trạng thái xác nhận |
-| Thu hồi A | Key ID, hành động, kết quả quan sát, lỗi hoặc trạng thái chưa rõ |
-| Token và session | Phạm vi đánh giá, thời hạn, hành động xử lý và giới hạn còn lại |
-| Kết thúc | Tiêu chí đạt, ngoại lệ, người chấp nhận và tham chiếu bằng chứng |
+| Stage | Useful Evidence |
+|---|---|
+| Initiation | Owner, principal, tenant or account, reason, policy, and operation ID |
+| Create B | Executing identity, non-secret key ID if available, timestamp, provider outcome |
+| Store and issue | Vault version reference, receiving workloads, policy, and outcome |
+| Verification | Check method, effective principal, scope, and outcome |
+| Consumer migration | Consumer ID, version or profile, timestamp, and confirmation status |
+| Revoke A | Key ID, action, observed outcome, error, or indeterminate state |
+| Tokens and sessions | Assessment scope, lifetimes, handling actions, and remaining limits |
+| Closure | Criteria met, exceptions, approver, and evidence references |
 
-Không ghi secret access key, private key, client secret, bearer token hoặc toàn bộ response chứa credential. Key ID không phải secret trong nhiều mô hình nhưng vẫn có thể là metadata nhạy cảm cần hạn chế truy cập.
+Do not log secret access keys, private keys, client secrets, bearer tokens, or full responses containing credentials. Key IDs are non-secret in many models yet may still be sensitive metadata requiring restricted access.
 
-Provider request ID và audit ID có thể hỗ trợ đối chiếu. Không giả định một correlation header do client tự gửi sẽ được lưu xuyên suốt mọi dịch vụ.
+Provider request IDs and audit IDs can aid correlation. Do not assume a client-sent correlation header persists across every service.
 
-Nếu consumer dùng vai trò hoặc token được trao đổi qua nhiều bước, ghi nhận các định danh liên quan theo khả năng thực tế. Đừng gán danh tính người sở hữu ứng dụng thành người trực tiếp thực hiện mọi lệnh của workload.
+If consumers use roles or multi-hop token exchange, record relevant identifiers per practical capability. Do not attribute every workload command directly to the application owner's human identity.
 
-## 12. Tình huống: thay key của pipeline Orders
+## 12. Scenario: Rotating the Orders Pipeline Key
 
-Principal triển khai Orders có key A được hai pipeline và một tác vụ sao lưu dùng chung. Key đang nằm trong vault nhưng một pipeline vẫn giữ bản sao tại secret store riêng. Provider trong tình huống này hỗ trợ tạo B cùng hoạt động với A.
+The Orders deployment principal has key A shared by two pipelines and one backup job. The key resides in the vault, yet one pipeline keeps a copy in its own secret store. The provider in this scenario supports creating B to operate alongside A.
 
-### Bước 1: Chốt phạm vi
+### Step 1: Lock Scope
 
-Owner xác nhận tenant hoặc tài khoản nền tảng, principal và quyền. Tác vụ sao lưu cũng được đưa vào kế hoạch thay vì chỉ xem hai pipeline triển khai.
+The owner confirms tenant or platform account, principal, and permissions. The backup job is included in the plan rather than looking only at the two deployment pipelines.
 
-Nhóm ghi rõ việc dùng chung principal làm giảm khả năng quy trách nhiệm và đánh giá phương án tách sau đó. Rotation hiện tại không tự giải quyết điểm này.
+The team documents that sharing a principal weakens accountability and evaluates a later separation plan. Current rotation does not solve that by itself.
 
-### Bước 2: Tạo và kiểm tra B
+### Step 2: Create and Verify B
 
-B được tạo bằng danh tính quản lý có quyền phù hợp và lưu vào vault qua kênh được bảo vệ. Nhóm kiểm tra đúng principal và thực hiện một hành động có tác động tối thiểu trong phạm vi được chấp thuận.
+B is created by an appropriately scoped management identity and saved to the vault over a protected channel. The team checks the exact principal and runs a minimal-impact action within approved scope.
 
-Lần thử đầu vẫn thành công dù cấu hình B chưa được nạp đúng vì công cụ dùng một token cache. Nhóm điều chỉnh phép thử để xác minh một lần xác thực mới từ B, thay vì coi kết quả cũ là bằng chứng.
+The first check succeeds even though B was not loaded properly because the tool used a cached token. The team adjusts the check to verify a fresh authentication from B rather than treating old results as evidence.
 
-### Bước 3: Chuyển consumer
+### Step 3: Migrate Consumers
 
-Pipeline thứ nhất dùng luồng mới, pipeline thứ hai được cập nhật nguồn secret ưu tiên, tác vụ sao lưu được kiểm tra theo cách phù hợp với lịch chạy. Nhóm xác nhận các tiến trình đã nhận cấu hình và phân biệt token cũ với lần cấp mới.
+The first pipeline uses the new flow, the second pipeline updates its credential source priority, and the backup job is verified suitably for its schedule. The team confirms processes picked up the config and distinguishes old tokens from new issuances.
 
-Chỉ đổi con trỏ vault không được dùng làm tiêu chí duy nhất. Bản sao A trong secret store riêng được xử lý theo kế hoạch để tránh consumer quay lại đường cũ.
+Merely switching the vault pointer is not used as the sole criterion. The copy of A in the separate secret store is handled per plan so the consumer does not revert to the old path.
 
-### Bước 4: Ngừng A và đánh giá session
+### Step 4: Retire A and Assess Sessions
 
-Sau khi đạt tiêu chí, nhóm vô hiệu hóa A bằng cơ chế provider của tình huống này rồi quan sát theo kế hoạch. Một token được cấp trước đó vẫn còn hiệu lực theo cơ chế đang áp dụng, nên hồ sơ giữ rõ phần này thay vì kết luận mọi quyền từ A đã biến mất.
+Once criteria pass, the team disables A using this scenario's provider mechanism and observes per plan. A previously issued token remains valid under active mechanisms, so records keep that explicit instead of concluding all access from A disappeared.
 
-Nhóm dùng cách xử lý token được hỗ trợ hoặc theo dõi đến thời hạn đã xác định, đồng thời kiểm tra các hoạt động liên quan. Không tạo giả một cam kết thu hồi tức thời mà nền tảng không cung cấp.
+The team applies supported token handling or monitors through defined expiration while checking related activity. No fake promise of instant revocation is made when the platform does not provide it.
 
-### Bước 5: Kết thúc và bàn giao
+### Step 5: Close and Hand Over
 
-A được xóa hoặc kết thúc theo chính sách sau khi các điều kiện áp dụng đạt. Metadata và audit được giữ, các bản sao tạm được xử lý và owner nhận thông tin về giới hạn còn lại.
+A is deleted or retired per policy once applicable conditions pass. Metadata and audits are retained, temporary copies handled, and the owner informed of remaining limits.
 
-Hồ sơ chỉ chứa tham chiếu và kết quả, không chứa A hoặc B. Phương án chuyển sang danh tính workload và tách principal được quản lý như thay đổi riêng có phạm vi rõ.
+Records hold references and outcomes only, never A or B. Migrating to workload identities and splitting principals are managed as separate scoped changes.
 
-## 13. Ma trận kiểm thử chấp nhận
+## 13. Acceptance Testing Matrix
 
-Thực hiện các phép thử trong phạm vi được chấp thuận. Không dùng một hành động phá hủy để chứng minh key có quyền hoặc đã bị thu hồi.
+Run tests within approved scope. Do not use destructive actions to prove a key has permissions or was revoked.
 
-| Nhóm kiểm thử | Điều kiện đạt |
-| --- | --- |
-| Định danh | B thuộc đúng provider, tenant hoặc tài khoản, principal và môi trường |
-| Lưu secret | Secret được tiếp nhận nguyên vẹn và chỉ cấp phát cho đúng consumer |
-| Xác thực mới | Phép thử thực sự dùng B hoặc quyền mới cấp từ B, không bị che bởi cache hay nguồn khác |
-| Quyền | Thao tác cần thiết được phép; phạm vi ngoài thiết kế bị chặn |
-| Consumer | Từng nhóm bắt buộc đã chuyển, gồm tác vụ thưa kỳ và đường dự phòng liên quan |
-| Lỗi tạo key | Mất phản hồi không dẫn đến tạo hoặc xóa key hàng loạt thiếu đối soát |
-| Hạn chế provider | Vượt giới hạn hoặc thiếu khả năng chồng lấn được xử lý đúng kế hoạch |
-| Chạy đồng thời | Tác vụ thủ công, theo lịch và sự cố không xung đột ngoài kiểm soát |
-| Thu hồi A | Có kết quả tại provider và xác nhận an toàn theo cơ chế hỗ trợ |
-| Token và session | Biết phạm vi còn hiệu lực, khả năng thu hồi và giới hạn chưa xử lý |
-| Quay lui | Không bật lại key nghi lộ hoặc xóa key mới khi còn consumer phụ thuộc |
-| Audit và log | Nối được các bước mà không chứa secret hoặc private material |
+| Test Group | Pass Condition |
+|---|---|
+| Identity | B belongs to right provider, tenant or account, principal, and environment |
+| Secret storage | Secret ingested intact and issued only to right consumers |
+| Fresh auth | Test genuinely uses B or newly issued B privileges, unmasked by cache or other sources |
+| Permissions | Needed operations permitted; out-of-design scope blocked |
+| Consumers | Mandatory groups migrated, including infrequent jobs and relevant standby paths |
+| Creation errors | Lost response does not lead to bulk un-reconciled key creation or deletion |
+| Provider limits | Exceeded limits or missing overlap capability handled per plan |
+| Concurrency | Manual, scheduled, and incident tasks do not collide uncontrollably |
+| Revoke A | Provider outcome exists and safety confirmed per supported mechanism |
+| Tokens and sessions | Remaining validity scope, revocation ability, and unhandled limits known |
+| Rollback | Does not re-enable suspected-compromised key or delete new key while consumers depend on it |
+| Audit and logs | Correlates steps without containing secrets or private material |
 
-Xóa A khỏi vault là một bước quản lý cấp phát, không thay thế xác nhận thu hồi ở cloud. Ngược lại, xóa A ở provider không tự chứng minh các token đã cấp đều ngừng hoạt động.
+Deleting A from the vault is an issuance-management step, not a substitute for confirming cloud-side revocation. Conversely, deleting A at the provider does not automatically prove all issued tokens stopped working.
 
-## 14. Chỉ số và lỗi thường gặp
+## 14. Metrics and Common Mistakes
 
-Theo dõi key thiếu owner, sắp hết hạn, quá tuổi theo chính sách, key chuẩn bị chưa được xác minh, consumer chưa chuyển, key cũ chưa thu hồi và operation đang cần đối soát.
+Monitor keys lacking owners, nearing expiration, overdue under policy, staged keys unverified, unmigrated consumers, unrevoked old keys, and operations awaiting reconciliation.
 
-Đo tỷ lệ hoàn tất với tiêu chí rõ. Tạo B thành công nhưng A còn hoạt động vô thời hạn không nên được tính là một vòng rotation hoàn tất.
+Measure completion rates with clear criteria. Successfully creating B while A remains active indefinitely must not count as a completed rotation cycle.
 
-| Lỗi | Hệ quả | Cách xử lý |
-| --- | --- | --- |
-| Nhầm cloud access key với khóa KMS | Áp dụng sai mục tiêu và quy trình | Phân loại credential trước khi thiết kế |
-| Tạo B rồi giữ A mãi | Tăng số đường truy cập thay vì kết thúc key cũ | Có tiêu chí và owner cho bước thu hồi |
-| Chỉ nhìn lần dùng cuối | Có thể bỏ sót consumer ít chạy | Kết hợp kiểm kê, lịch và xác nhận có kiểm soát |
-| Thử B bằng công cụ đang cache token cũ | Kết quả thành công không chứng minh B hoạt động | Xác minh nguồn credential và lần xác thực mới |
-| Mỗi retry tạo thêm key | Key mồ côi, chạm giới hạn và khó điều tra | Đối soát cùng operation trước khi tạo tiếp |
-| Xóa key nguồn rồi coi mọi session đã hết | Bỏ sót quyền phát sinh | Xử lý vòng đời token và session riêng |
-| B dùng cùng principal quyền quá rộng | Rotation không giảm phạm vi ảnh hưởng | Rà soát policy, tách danh tính và giới hạn tài nguyên |
-| Quay lui sang key bị nghi lộ | Khôi phục cả đường truy cập của kẻ tấn công | Dùng phương án mới có kiểm soát |
+| Mistake | Consequence | Mitigation |
+|---|---|---|
+| Confusing cloud access keys with KMS keys | Wrong objectives and workflows applied | Classify credential before designing |
+| Creating B and keeping A forever | Increases access paths instead of retiring old key | Set criteria and owner for revocation step |
+| Checking only last-used timestamp | Can miss infrequent consumers | Combine inventory, schedules, and controlled verification |
+| Testing B with tool caching old token | Success does not prove B works | Verify credential source and fresh authentication |
+| Creating another key on every retry | Orphaned keys, hitting limits, harder investigation | Reconcile same operation before creating more |
+| Deleting source key and treating all sessions ended | Misses derived access | Manage token and session lifecycles separately |
+| B shares overly broad principal | Rotation fails to reduce blast radius | Review policies, split identities, and limit resources |
+| Rolling back to suspected-compromised key | Restores attacker access path | Use a controlled new approach |
 
-## 15. Bài thực hành thiết kế
+## 15. Design Practice Exercise
 
-Chọn một workload cũ dùng key dài hạn và một pipeline có khả năng federation:
+Select a legacy workload using a long-lived key and a pipeline capable of federation:
 
-1. Lập hồ sơ principal, owner, quyền, key và mọi consumer đã biết.
-2. Xác định workload nào có thể giảm hoặc loại bỏ key dài hạn.
-3. Vẽ quy trình tạo B, lưu, xác minh, pilot, chuyển consumer và thu hồi A.
-4. Mô tả cách chứng minh phép thử không dùng credential khác hoặc token cache.
-5. Xử lý trường hợp provider đã tạo key nhưng secret chưa được lưu và phản hồi bị mất.
-6. Lập kế hoạch khi chỉ có một credential hoạt động, nêu rõ điều kiện gián đoạn.
-7. Phân biệt thu hồi key, token, session và xử lý hành động đã xảy ra.
-8. Xác định bằng chứng hoàn tất cùng các chỉ số key cũ còn tồn tại.
+1. Profile principal, owner, permissions, key, and all known consumers.
+2. Identify which workloads can reduce or eliminate long-lived keys.
+3. Diagram creating B, storing, verifying, piloting, migrating consumers, and revoking A.
+4. Describe how to prove tests do not use another credential or cached token.
+5. Handle the case where the provider created the key, the secret was not saved, and the response was lost.
+6. Plan for when only one credential can be active, stating disruption conditions.
+7. Distinguish revoking keys, tokens, sessions, and addressing prior actions.
+8. Define completion evidence alongside metrics for lingering old keys.
 
-Bản thiết kế đạt yêu cầu khi chứng minh được consumer đã chuyển sang đường xác thực mới, key cũ được kết thúc tại provider và quyền còn tồn tại đã được nhận diện. Trong PAM, rotation cloud key phải quản lý cả vật liệu xác thực, danh tính và vòng đời quyền truy cập.
+A design passes when it proves consumers moved to the new authentication path, the old key was retired at the provider, and remaining access was identified. In PAM, cloud key rotation must manage authentication material, identities, and access permission lifecycles together.

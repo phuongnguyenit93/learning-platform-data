@@ -1,61 +1,61 @@
 # Group directory
 
-## 1. Group directory giải quyết vấn đề gì trong IAM?
+## 1. What problem does a group directory solve in IAM?
 
-Group directory là phần dịch vụ hoặc kho danh tính quản lý các nhóm và quan hệ thành viên của nhóm. Thay vì duy trì riêng danh sách người được truy cập ở từng ứng dụng, tổ chức có thể quản lý những tập người hoặc principal có cùng mục đích, rồi cho ứng dụng sử dụng membership đó theo chính sách đã định nghĩa.
+A group directory is the service component or identity store that manages groups and group membership relationships. Instead of maintaining separate lists of authorized users in every application, an organization can manage sets of people or principals with a shared purpose, and then let applications consume that membership according to defined policy.
 
-Ví dụ, Lan thuộc đội tài chính của doanh nghiệp A. Directory ghi nhận Lan là thành viên nhóm đọc hóa đơn. Ứng dụng billing nhận dữ kiện nhóm từ nguồn được tin cậy và ánh xạ nhóm đó sang quyền đọc trong tenant A. Khi Lan đổi nhiệm vụ, membership cần được cập nhật và thay đổi đó phải đi tới các điểm thực thi quyền.
+For example, Lan belongs to enterprise A's finance team. The directory records Lan as a member of the invoice-reading group. The billing application receives group facts from a trusted source and maps that group to read permission in tenant A. When Lan changes duties, membership must be updated and that change must reach the permission enforcement points.
 
-Group directory không nhất thiết là một sản phẩm tách biệt. Nó có thể là một phần của directory doanh nghiệp, identity provider, dịch vụ quản lý danh tính trên cloud hoặc kho nội bộ. Điều cần hiểu là dữ liệu nhóm được quản lý ở đâu, ai có quyền thay đổi và ứng dụng diễn giải dữ liệu đó thế nào.
+A group directory does not have to be a separate product. It can be part of an enterprise directory, an identity provider, a cloud identity management service, or an internal store. What must be understood is where group data is managed, who has permission to change it, and how applications interpret that data.
 
-Sau bài học, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Phân biệt group, user, role và organizational unit.
-- Chọn định danh nhóm ổn định thay cho tên hiển thị.
-- Phân biệt membership trực tiếp, bắc cầu và membership suy ra theo điều kiện.
-- Đọc được cách biểu diễn nhóm cơ bản trong LDAP và SCIM.
-- Thiết kế mapping nhóm sang quyền có giới hạn nguồn, tenant và ứng dụng.
-- Nhận ra lỗi phân quyền do dữ liệu không đầy đủ, đồng bộ chậm hoặc nhóm lồng nhau.
-- Hiểu ví dụ Java giải membership từ snapshot được quản lý mà không mặc nhiên coi nhóm là quyền trên mọi tài nguyên.
+- Distinguish group, user, role, and organizational unit.
+- Choose stable group identifiers instead of display names.
+- Distinguish direct, transitive, and conditionally derived membership.
+- Read basic group representations in LDAP and SCIM.
+- Design group-to-permission mappings bounded by source, tenant, and application.
+- Recognize authorization bugs caused by incomplete data, sync lag, or nested groups.
+- Understand a Java example resolving membership from a managed snapshot without implicitly treating groups as permission over every resource.
 
-Các tên nhóm, schema nội bộ, thời hạn và chính sách ứng dụng dưới đây là ví dụ giả định. Những đoạn mô tả giao thức hoặc nền tảng cụ thể có dẫn nguồn riêng.
+The group names, internal schemas, durations, and application policies below are hypothetical examples. Sections describing specific protocols or platforms include separate references.
 
-## 2. Group không phải user, role hay đơn vị tổ chức
+## 2. A group is not a user, role, or organizational unit
 
-| Khái niệm | Vai trò chính | Ví dụ | Không được suy ra tự động |
+| Concept | Primary role | Example | What must not be inferred automatically |
 | --- | --- | --- | --- |
-| User hoặc principal | Đại diện chủ thể sử dụng hệ thống | Lan, workload xuất báo cáo | Có quyền chỉ vì tài khoản tồn tại |
-| Group | Tập principal hoặc nhóm khác theo mô hình được hỗ trợ | `Billing Readers A` | Mọi thành viên được làm mọi việc trong billing |
-| Role | Tập trách nhiệm hoặc quyền trong mô hình authorization | `BILLING_READER` | Role cùng tên có nghĩa giống nhau ở mọi ứng dụng |
-| Permission | Hành động được mô tả trong policy | `invoice.read` | Có quyền trên mọi hóa đơn bất kể tenant |
-| Organizational unit | Cách tổ chức hoặc quản trị đối tượng theo mô hình directory | OU Finance | Mọi người trong OU đều là thành viên một group cụ thể |
-| Distribution list | Tập địa chỉ hoặc đối tượng phục vụ gửi thư | Danh sách nhận thông báo tài chính | Danh sách đó được dùng để cấp quyền ứng dụng |
+| User or principal | Represents an entity using the system | Lan, report-export workload | Having permissions simply because the account exists |
+| Group | Set of principals or other groups per supported model | `Billing Readers A` | Every member can do everything in billing |
+| Role | Set of responsibilities or permissions in an authorization model | `BILLING_READER` | Roles with the same name mean the same thing in every application |
+| Permission | Action described in policy | `invoice.read` | Permission on all invoices regardless of tenant |
+| Organizational unit | Way to organize or administer objects in a directory model | OU Finance | Everyone in the OU is a member of a specific group |
+| Distribution list | Set of addresses or objects for mail delivery | Finance notification mailing list | That list is used to grant application permissions |
 
-Một group có thể được dùng làm đầu vào cấp role, nhưng cần một mapping có chủ sở hữu. Nếu chỉ tạo group tên `Admin`, ứng dụng không nên tự coi đó là quyền quản trị nền tảng.
+A group can be used as an input to grant roles, but requires an owned mapping. If someone merely creates a group named `Admin`, applications should not automatically treat it as platform administrative privileges.
 
-Trong Active Directory, Microsoft phân biệt security group dùng cho việc cấp quyền và distribution group phục vụ danh sách thư; distribution group không phải security-enabled group để đưa vào DACL. Đây là đặc điểm của AD, không phải quy tắc đặt tên cho mọi hệ thống group trên thị trường. [Nguồn: Microsoft Learn — Active Directory security groups](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-groups).
+In Active Directory, Microsoft distinguishes security groups used for granting permissions from distribution groups serving mailing lists; distribution groups are not security-enabled groups for placement in a DACL. This is a characteristic of AD, not a naming rule for every group system on the market. [Source: Microsoft Learn — Active Directory security groups](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-groups).
 
-Một group dùng để nhận thư vẫn có thể được một ứng dụng tùy chỉnh ánh xạ thành quyền nếu tổ chức cố ý thiết kế như vậy. Khi đó việc bảo vệ quyền sửa danh sách nhận thư trở thành một phần của bảo vệ quyền ứng dụng. Không nên để sự liên hệ này xuất hiện ngầm ngoài quy trình quản trị.
+A group used for receiving mail can still be mapped to permissions by a custom application if the organization intentionally designs it that way. In that case, protecting permission to edit the mailing list becomes part of protecting application permissions. This connection should not appear implicitly outside governance workflows.
 
-## 3. Định danh nhóm và metadata cần giữ
+## 3. Group identifiers and metadata to retain
 
-### 3.1. Tên hiển thị không phải khóa bảo mật
+### 3.1. Display names are not security keys
 
-Hai tenant có thể cùng có group tên `Finance`. Một group cũng có thể đổi tên mà vẫn là cùng một đối tượng. Nếu mapping quyền theo tên, việc đổi tên có thể làm mất quyền, hoặc tạo lại một group trùng tên có thể vô tình nhận quyền của group cũ.
+Two tenants can both have a group named `Finance`. A group can also be renamed while remaining the same object. If permissions are mapped by name, renaming can break permissions, or recreating a group with the same name can inadvertently receive the old group's permissions.
 
-Một khóa nhóm nội bộ có thể là:
+An internal group key can be:
 
 ```text
 GroupKey = directoryId + groupId
 ```
 
-`directoryId` chỉ nguồn danh tính được quản lý; `groupId` là định danh ổn định trong nguồn đó. Nếu source có phạm vi định danh nhỏ hơn toàn directory, khóa nội bộ phải bổ sung namespace cần thiết. Không dùng email, nhãn hiển thị hoặc chuỗi DN như thể chúng luôn bất biến.
+`directoryId` indicates the managed identity source; `groupId` is the stable identifier within that source. If the source has an identifier scope smaller than the entire directory, the internal key must add the necessary namespace. Do not use email, display labels, or DN strings as if they were always immutable.
 
-SCIM quy định `id` là định danh do service provider cấp, ổn định và không tái gán. Khi tích hợp nhiều provider, ứng dụng vẫn cần giữ namespace của từng provider để tránh trộn nguồn. [Nguồn: RFC 7643, mục 3.1](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
+SCIM specifies that `id` is assigned by the service provider, stable, and never reassigned. When integrating multiple providers, the application still needs to retain each provider's namespace to avoid mixing sources. [Source: RFC 7643, Section 3.1](https://www.rfc-editor.org/rfc/rfc7643.html#section-3.1).
 
-### 3.2. Nhóm và membership là hai loại bản ghi khác nhau
+### 3.2. Groups and memberships are two different record types
 
-Một group có thể có metadata:
+A group may have metadata:
 
 ```json
 {
@@ -63,16 +63,16 @@ Một group có thể có metadata:
   "groupId": "group-billing-readers-01",
   "tenantId": "tenant-a",
   "displayName": "Billing Readers",
-  "purpose": "Đọc hóa đơn trong tenant A",
+  "purpose": "Read invoices in tenant A",
   "membershipMode": "ASSIGNED",
   "ownerTeam": "finance-access-owners",
   "version": 18
 }
 ```
 
-Đây là schema nội bộ của ví dụ, không phải một resource SCIM hoàn chỉnh. Các trường như owner hoặc purpose hỗ trợ quản trị; quyền thay đổi membership vẫn cần được thực thi bằng policy, không chỉ bằng một dòng mô tả.
+This is an internal schema of the example, not a complete SCIM resource. Fields like owner or purpose support governance; permission to modify membership still needs to be enforced by policy, not just a line of description.
 
-Quan hệ thành viên cần thông tin riêng:
+Membership relationships need separate information:
 
 ```json
 {
@@ -86,64 +86,64 @@ Quan hệ thành viên cần thông tin riêng:
 }
 ```
 
-Không phải mọi directory đều hỗ trợ thời hạn trên từng membership. Nếu ví dụ dùng membership có thời hạn mà nguồn không có khả năng đó, tầng quản lý cần cơ chế tương ứng, thay vì lưu `validUntil` ở đâu đó nhưng không áp dụng khi giải quyền.
+Not every directory supports expiration times on individual memberships. If an example uses time-bounded memberships while the source lacks that capability, the management layer needs a corresponding mechanism rather than storing `validUntil` somewhere without enforcing it when resolving permissions.
 
-### 3.3. Định danh thành viên cũng cần namespace
+### 3.3. Member identifiers also need namespaces
 
-Group có thể chứa user, workload, thiết bị hoặc group khác tùy sản phẩm và schema. Bản ghi phải phân biệt loại thành viên và định danh tương ứng. Không dùng cùng chuỗi `42` cho user và group mà không biết namespace.
+A group can contain users, workloads, devices, or other groups depending on product and schema. Records must distinguish member type and corresponding identifier. Do not use the same string `42` for a user and a group without knowing the namespace.
 
-Khi người dùng đăng nhập qua IdP, ứng dụng cần liên kết danh tính đăng nhập với đúng đối tượng directory. Ghép bằng tên hiển thị hoặc email có thể thay đổi không đủ để chứng minh đó là cùng principal. Việc liên kết phải dựa trên contract định danh và quy trình được quản lý.
+When a user logs in through an IdP, the application needs to link the login identity to the exact directory object. Matching by changeable display name or email is insufficient to prove it is the same principal. Linking must rely on an identity contract and a managed workflow.
 
-## 4. Membership trực tiếp, bắc cầu và động
+## 4. Direct, transitive, and dynamic membership
 
-### 4.1. Membership trực tiếp
+### 4.1. Direct membership
 
-Lan xuất hiện ngay trong danh sách thành viên của nhóm A. Khi đó Lan có membership trực tiếp đối với A.
+Lan appears directly in group A's member list. Then Lan has direct membership in A.
 
 ```text
-Lan --là thành viên trực tiếp của--> Nhóm A
+Lan --is a direct member of--> Group A
 ```
 
-Một truy vấn direct membership trả A nhưng không nhất thiết trả tất cả nhóm cha của A. Tên endpoint hoặc tên field có chữ `groups` chưa đủ để biết nó trả direct hay transitive membership.
+A direct membership query returns A, but does not necessarily return all parent groups of A. An endpoint name or field name containing `groups` is insufficient to know whether it returns direct or transitive membership.
 
-### 4.2. Membership bắc cầu qua nhóm lồng nhau
+### 4.2. Transitive membership through nested groups
 
-Giả sử A là thành viên B, B là thành viên C:
+Suppose A is a member of B, and B is a member of C:
 
 ```mermaid
 flowchart LR
-    U[Lan] -->|thành viên của| A[Nhóm Finance Team A]
-    A -->|thành viên của| B[Nhóm Billing Readers A]
-    B -->|thành viên của| C[Nhóm Reporting Users A]
+    U[Lan] -->|member of| A[Finance Team A]
+    A -->|member of| B[Billing Readers A]
+    B -->|member of| C[Reporting Users A]
 ```
 
-Nếu policy của integration cho phép mở rộng membership bắc cầu, Lan có thể được xem là thành viên hiệu lực của B và C. Nếu application chỉ chấp nhận direct membership, kết quả dùng để mapping quyền sẽ khác.
+If the integration policy allows expanding transitive membership, Lan can be considered an effective member of B and C. If the application accepts only direct membership, the resulting set used for permission mapping will differ.
 
-Trong AD, các group scope như Global, Universal và Domain Local có quy tắc riêng về thành viên và phạm vi cấp quyền. Không được mang một thuật toán lồng nhóm tùy ý sang AD rồi mặc định tương đương với ngữ nghĩa quyền của hệ điều hành. [Nguồn: Microsoft Learn — Group scope](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-groups#group-scope).
+In AD, group scopes such as Global, Universal, and Domain Local have specific rules regarding members and permission-granting scope. One must not bring an arbitrary group-nesting algorithm to AD and assume it equals OS permission semantics. [Source: Microsoft Learn — Group scope](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-groups#group-scope).
 
-Đối với một ứng dụng tự giải membership, cần định nghĩa rõ:
+For an application resolving membership itself, it is necessary to clearly define:
 
-- Nhóm lồng nhau có được phép tạo quyền gián tiếp không?
-- Có cho đi qua nguồn hoặc tenant khác không?
-- Có giới hạn độ sâu và kích thước đồ thị không?
-- Chu trình được từ chối hay được xử lý bằng tập đã thăm?
-- Khi thiếu một phần dữ liệu nhóm, có được dùng kết quả đang có không?
+- Are nested groups allowed to create indirect permissions?
+- Is traversal across different sources or tenants permitted?
+- Are there limits on graph depth and size?
+- Are cycles rejected or handled with a visited set?
+- When part of the group data is missing, may partial results be used?
 
-### 4.3. Group động
+### 4.3. Dynamic groups
 
-Group động được tính từ một điều kiện, chẳng hạn nhân viên đang hoạt động và thuộc bộ phận tài chính. Membership là kết quả đánh giá quy tắc, không chỉ là danh sách do quản trị viên thêm thủ công.
+Dynamic groups are computed from a condition, such as active employees belonging to the finance department. Membership is the result of evaluating a rule, not just a list manually populated by an administrator.
 
-Quy tắc động trở thành một đường cấp quyền nếu group được mapping sang role. Do đó, ai sửa được điều kiện group hoặc thuộc tính đầu vào có thể ảnh hưởng quyền của nhiều người.
+Dynamic rules become a permission-granting path if the group is mapped to a role. Consequently, anyone able to modify the group condition or input attributes can affect permissions for many people.
 
-Ví dụ, nếu người dùng tự sửa được `department=FINANCE` và rule chỉ dựa vào thuộc tính này, họ có thể tự vào group cấp quyền. Nguồn của thuộc tính và quyền thay đổi rule cần được quản lý cùng mức quan trọng với membership thủ công.
+For example, if users can edit `department=FINANCE` themselves and the rule relies solely on this attribute, they can place themselves into a permission-granting group. The source of the attribute and permission to modify rules must be managed at the same level of criticality as manual membership.
 
-Kết quả group động cũng có thể trễ do lịch tính toán và đồng bộ. Không hứa quyền biến mất ngay sau khi nhân sự đổi bộ phận nếu hệ thống chỉ đánh giá lại theo chu kỳ.
+Dynamic group results may also lag due to calculation and synchronization schedules. Do not promise that permissions vanish immediately after personnel change departments if the system only re-evaluates periodically.
 
-## 5. Biểu diễn nhóm trong LDAP và SCIM
+## 5. Group representation in LDAP and SCIM
 
 ### 5.1. LDAP group entry
 
-RFC 4519 định nghĩa `groupOfNames` với các thuộc tính bắt buộc gồm `cn` và `member`; giá trị `member` sử dụng DN. Ví dụ LDIF dưới đây minh họa mô hình đó. [Nguồn: RFC 4519, mục 2.17 và 3.5](https://www.rfc-editor.org/rfc/rfc4519.html#section-3.5).
+RFC 4519 defines `groupOfNames` with required attributes `cn` and `member`; `member` values use DNs. The LDIF example below illustrates that model. [Source: RFC 4519, Sections 2.17 and 3.5](https://www.rfc-editor.org/rfc/rfc4519.html#section-3.5).
 
 ```ldif
 dn: cn=billing-readers,ou=groups,dc=example,dc=test
@@ -153,15 +153,15 @@ cn: billing-readers
 member: uid=lan,ou=people,dc=example,dc=test
 ```
 
-DN thể hiện vị trí và tên của entry trong cây directory. Khi rename hoặc di chuyển entry, DN có thể đổi; integration cần cơ chế định danh và cập nhật tham chiếu phù hợp với nguồn.
+The DN represents the entry's location and name in the directory tree. When renaming or moving an entry, the DN may change; the integration needs an identification and reference-updating mechanism compatible with the source.
 
-Vì schema trên yêu cầu `member`, không thể mặc định mọi server đều cho tạo một `groupOfNames` rỗng theo đúng schema đó. Cách biểu diễn nhóm rỗng phải theo schema và khả năng thực tế, không tự thêm một người dùng giả để làm đầy trường bắt buộc.
+Because the schema above requires `member`, one cannot assume every server allows creating an empty `groupOfNames` under that exact schema. How empty groups are represented must follow actual schema and capabilities, without adding a dummy user to satisfy a required field.
 
-Một số hệ thống cung cấp `memberOf` ở phía user dưới dạng backlink hoặc giá trị được tính. Không nên giả định tên field đó luôn tồn tại hoặc luôn trả membership bắc cầu trên mọi LDAP server. Adapter cần kiểm chứng schema và ngữ nghĩa của nguồn đang dùng.
+Some systems provide `memberOf` on the user side as a backlink or computed value. One should not assume that field name always exists or always returns transitive membership on every LDAP server. Adapters must verify the schema and semantics of the source in use.
 
 ### 5.2. SCIM Group resource
 
-SCIM định nghĩa Group với `displayName` và `members`; thành viên có thể tham chiếu User hoặc Group khi được hỗ trợ. Chuẩn không định nghĩa một authorization model chung cho membership: ý nghĩa quyền thuộc về service provider và policy ứng dụng. [Nguồn: RFC 7643, mục 4.2](https://www.rfc-editor.org/rfc/rfc7643.html#section-4.2).
+SCIM defines Group with `displayName` and `members`; members can reference User or Group when supported. The standard does not define a universal authorization model for membership: permission meaning belongs to the service provider and application policy. [Source: RFC 7643, Section 4.2](https://www.rfc-editor.org/rfc/rfc7643.html#section-4.2).
 
 ```json
 {
@@ -177,62 +177,62 @@ SCIM định nghĩa Group với `displayName` và `members`; thành viên có th
 }
 ```
 
-Các ID trong ví dụ là dữ liệu giả do provider giả định cấp. Không suy ra tenant hoặc role chỉ từ chuỗi ID và nhãn hiển thị. Những dữ kiện đó cần mapping và context được quản lý.
+The IDs in the example are dummy data issued by a hypothetical provider. Do not infer tenant or role solely from the ID string and display label. Those facts need managed mapping and context.
 
-### 5.3. Giao thức truy cập không quyết định nơi có thẩm quyền
+### 5.3. Access protocol does not decide the authoritative source
 
-LDAP và SCIM là các cách đọc hoặc quản lý dữ liệu; việc thấy một group qua API không tự cho biết API đó là nguồn gốc hay bản sao.
+LDAP and SCIM are ways to read or manage data; seeing a group through an API does not by itself tell whether that API is the origin or a replica.
 
-Ví dụ, group có thể bắt nguồn từ directory doanh nghiệp, được đồng bộ sang IdP rồi provisioning sang ứng dụng. Nếu ứng dụng tự sửa membership tại bản sao trong khi nguồn vẫn giữ dữ kiện cũ, lần đồng bộ tiếp theo có thể ghi lại trạng thái trước đó.
+For example, a group may originate from the enterprise directory, synchronize to the IdP, and then provision to the application. If the application edits membership in the copy while the source retains the old fact, the next sync may restore the previous state.
 
-Với mỗi group hoặc loại membership, cần xác định nguồn có quyền quyết định. Chọn một nơi làm nguồn có thẩm quyền không nhất thiết có nghĩa mọi trường đều do cùng nơi quản lý; nhưng phân chia theo trường phải rõ, tránh hai chiều ghi đè nhau.
+For each group or membership type, the authoritative source must be determined. Choosing one place as the authoritative source does not necessarily mean every field is managed by the same place; however, field-level division must be clear to prevent bidirectional overwriting.
 
-## 6. Từ membership tới quyền ứng dụng
+## 6. From membership to application permissions
 
-### 6.1. Dùng mapping tường minh
+### 6.1. Using explicit mappings
 
-Trong ví dụ billing, ứng dụng dùng bảng mapping:
+In the billing example, the application uses a mapping table:
 
-| Directory | Group ID | Tenant đích | Role ứng dụng | Cách dùng membership |
+| Directory | Group ID | Target tenant | Application role | Membership usage |
 | --- | --- | --- | --- | --- |
-| `corp-directory-a` | `group-billing-readers-01` | A | `BILLING_READER` | Direct hoặc transitive theo contract |
-| `corp-directory-a` | `group-billing-approvers-02` | A | `BILLING_APPROVER` | Direct theo contract của nhóm đặc quyền |
-| `partner-directory-b` | `group-billing-readers-01` | B | `BILLING_READER` | Mapping riêng của nguồn B |
+| `corp-directory-a` | `group-billing-readers-01` | A | `BILLING_READER` | Direct or transitive per contract |
+| `corp-directory-a` | `group-billing-approvers-02` | A | `BILLING_APPROVER` | Direct per privileged group contract |
+| `partner-directory-b` | `group-billing-readers-01` | B | `BILLING_READER` | Separate mapping for source B |
 
-Cùng một chuỗi group ID ở hai nguồn không được nhập làm một. Một group hợp lệ của A cũng không tự tạo quyền trong B.
+Identical group ID strings from two sources must not be merged into one. A valid group for A also does not automatically create permissions in B.
 
-Mapping không nên dùng `displayName.contains("admin")`, tiền tố email hoặc suy đoán tên group. Một nhóm tự tạo tên `Platform Admins` phải không thể nhận quyền nền tảng nếu chưa có mapping được phê duyệt.
+Mappings should not use `displayName.contains("admin")`, email prefixes, or group name guessing. A self-created group named `Platform Admins` must not receive platform privileges without an approved mapping.
 
-### 6.2. Membership chưa đủ để quyết định tài nguyên
+### 6.2. Membership alone is not enough to decide resource access
 
-Giả sử Lan được mapping sang `BILLING_READER` trong tenant A. Khi Lan yêu cầu đọc hóa đơn, policy vẫn có thể cần:
+Suppose Lan is mapped to `BILLING_READER` in tenant A. When Lan requests to read an invoice, the policy may still require:
 
 ```text
-principal đang hoạt động
-AND context xác thực phù hợp
-AND membership được xác nhận từ đúng nguồn và đủ mới
-AND mapping cho ứng dụng billing và tenant A còn hiệu lực
-AND hóa đơn thuộc tenant A
-AND điều kiện đối tượng hoặc trường dữ liệu được thỏa mãn
+principal is active
+AND authentication context is appropriate
+AND membership is confirmed from the right source and sufficiently fresh
+AND mapping for billing app and tenant A is still valid
+AND invoice belongs to tenant A
+AND object-level or field-level conditions are satisfied
 ```
 
-Biết ID của một hóa đơn không có nghĩa được đọc hóa đơn đó chỉ vì thuộc một group có quyền đọc ở mức chức năng. Group directory cung cấp một phần dữ kiện; điểm thực thi authorization vẫn cần giới hạn phạm vi.
+Knowing an invoice ID does not mean being permitted to read that invoice merely because of belonging to a group with functional read permission. The group directory provides part of the facts; the authorization enforcement point still needs to enforce scope boundaries.
 
-### 6.3. Group owner không mặc nhiên là người có quyền cấp mọi đặc quyền
+### 6.3. A group owner is not automatically entitled to grant any privilege
 
-Nếu group được dùng để cấp quyền duyệt hóa đơn, quyền thêm thành viên vào group cũng ảnh hưởng quyền duyệt. Cần xác định chủ nhóm có được thêm chính mình không, có cần phê duyệt không và có được thêm nhóm con không.
+If a group is used to grant invoice approval rights, permission to add members to the group also affects approval rights. One must define whether group owners can add themselves, whether approval is required, and whether nested subgroups can be added.
 
-Thêm một nhóm con vào nhóm đặc quyền có thể cấp quyền cho hàng trăm người qua một thao tác. Luồng phê duyệt nên đánh giá phạm vi thành viên bị ảnh hưởng, không chỉ số lượng cạnh membership được ghi.
+Adding a subgroup to a privileged group can grant permissions to hundreds of people in one operation. Approval workflows should evaluate the scope of affected members, not just the count of membership edges written.
 
-## 7. Quản lý thêm, xóa và thay thế membership
+## 7. Managing adding, removing, and replacing membership
 
-### 7.1. Phân biệt thay đổi một thành viên và thay toàn bộ tập
+### 7.1. Distinguishing modifying one member from replacing the entire set
 
-Một client muốn thêm Lan nhưng dùng thao tác thay thế toàn bộ danh sách bằng `[Lan]` có thể xóa mọi thành viên còn lại. Ngược lại, một client chỉ thêm mà không xử lý remove sẽ giữ quyền của người đã rời nhóm.
+A client wanting to add Lan that instead uses an operation replacing the entire list with `[Lan]` can wipe out all remaining members. Conversely, a client that only handles adds without processing removes will retain permissions of people who left the group.
 
-SCIM PATCH có các thao tác `add`, `remove`, `replace`; RFC 7644 cũng mô tả dùng `If-Match` khi provider hỗ trợ versioning để tránh cập nhật trên phiên bản đã thay đổi. Cần dùng đúng ngữ nghĩa thao tác và khả năng của provider. [Nguồn: RFC 7644, mục 3.5.2 và 3.14](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.5.2).
+SCIM PATCH has `add`, `remove`, and `replace` operations; RFC 7644 also describes using `If-Match` when the provider supports versioning to avoid updating against a changed version. Correct operation semantics and provider capabilities must be used. [Source: RFC 7644, Sections 3.5.2 and 3.14](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.5.2).
 
-Một payload thêm thành viên minh họa:
+An illustrative payload to add a member:
 
 ```json
 {
@@ -247,105 +247,105 @@ Một payload thêm thành viên minh họa:
 }
 ```
 
-Payload chỉ diễn tả thay đổi dữ liệu. Nó không chứng minh người gọi có quyền cấp membership; endpoint phải kiểm tra danh tính và thẩm quyền của bên ghi.
+The payload only expresses a data change. It does not prove the caller has permission to grant membership; the endpoint must verify the writer's identity and authority.
 
-### 7.2. Idempotency và cập nhật cạnh tranh
+### 7.2. Idempotency and concurrent updates
 
-Một yêu cầu đồng bộ có thể được gửi lại do timeout. Hệ thống cần xác định kết quả khi thành viên đã có hoặc đã bị gỡ, theo giao thức và contract tương ứng. Không tự tạo nhiều bản ghi cấp quyền độc lập chỉ vì cùng thông điệp được nhận hai lần.
+A sync request may be resent due to a timeout. The system must define the outcome when a member is already present or already removed, per protocol and corresponding contract. Do not create multiple independent grant records just because the same message was received twice.
 
-Với thao tác đọc toàn bộ rồi thay thế, có thể xảy ra lost update:
+With read-all-then-replace operations, lost updates can occur:
 
 ```text
-T0: Client X và Y cùng đọc danh sách {Lan} ở version 10.
-T1: X thêm Minh, ghi {Lan, Minh}.
-T2: Y thêm An từ snapshot cũ, ghi {Lan, An}.
-Kết quả: Minh bị xóa ngoài ý định nếu không phát hiện xung đột.
+T0: Clients X and Y both read list {Lan} at version 10.
+T1: X adds Minh, writes {Lan, Minh}.
+T2: Y adds An from stale snapshot, writes {Lan, An}.
+Result: Minh is unintentionally removed if conflict is not detected.
 ```
 
-Giải pháp có thể là cập nhật có điều kiện theo version, thao tác delta phù hợp hoặc cơ chế giao dịch do nguồn hỗ trợ. Khi có conflict, cần đọc lại và tính lại ý định, không bỏ kiểm tra version rồi ghi đè.
+Solutions may be version-conditional updates, appropriate delta operations, or transaction mechanisms supported by the source. On conflict, reread and recompute intent rather than dropping version checks and overwriting.
 
-### 7.3. Thay đổi group definition cũng có thể đổi quyền
+### 7.3. Group definition changes can also change permissions
 
-Không chỉ thêm hoặc xóa user mới làm thay đổi truy cập. Các thay đổi sau cũng cần được quản lý:
+Adding or removing users is not the only thing that alters access. The following changes also need management:
 
-- Thêm nhóm con vào nhóm đã được mapping sang role.
-- Sửa điều kiện membership động.
-- Thay owner hoặc quyền quản trị nhóm đặc quyền.
-- Thêm mapping group sang role mới.
-- Thay permission của role đã được mapping.
-- Xóa group rồi tạo group cùng tên nhưng ID khác.
+- Adding a subgroup to a group already mapped to a role.
+- Modifying dynamic membership conditions.
+- Changing owners or administrative permissions of a privileged group.
+- Adding a new group-to-role mapping.
+- Changing permissions of an already mapped role.
+- Deleting a group and recreating a group with the same name but a different ID.
 
-Quy trình rà soát chỉ đọc danh sách user trực tiếp có thể bỏ sót tác động của những thay đổi này.
+Review processes that only read direct user lists may miss the impact of these changes.
 
-## 8. Đồng bộ, tính đầy đủ và độ mới của dữ liệu
+## 8. Synchronization, completeness, and data freshness
 
-### 8.1. Một danh sách trả về chưa chắc là toàn bộ membership
+### 8.1. A returned list is not necessarily the complete membership
 
-API có thể phân trang, bỏ trường do quyền đọc, giới hạn số kết quả hoặc trả lỗi giữa các trang. Một response không chứa Lan chưa đủ chứng minh Lan không thuộc group nếu client chưa hoàn tất truy vấn theo contract.
+APIs may paginate, omit fields due to read permissions, cap result counts, or fail between pages. A response not containing Lan is insufficient to prove Lan does not belong to the group if the client has not completed the query per contract.
 
-Trong thiết kế nội bộ có thể giữ:
+An internal design may retain:
 
 ```text
 subject + tenant + directory
 direct memberships
-graph hoặc kết quả transitive nếu được dùng
+graph or transitive result if used
 observedAt
-sourceVersion/checkpoint nếu có
+sourceVersion/checkpoint if available
 complete
 ```
 
-`complete` phải do adapter xác lập dựa trên các kiểm tra thực tế: đã đọc hết phần cần thiết, không có lỗi hoặc giới hạn chưa xử lý và dữ liệu thuộc đúng phạm vi. Đây không phải field client tùy ý gửi để được tin.
+`complete` must be established by the adapter based on actual checks: all required parts were read, no unhandled errors or limits occurred, and data belongs to the proper scope. This is not a field arbitrarily sent by a client to be trusted.
 
-Đọc đủ các trang cũng chưa chắc tạo một snapshot cùng thời điểm nếu dữ liệu thay đổi trong khi phân trang. Nếu nghiệp vụ yêu cầu snapshot nhất quán, cần cơ chế hoặc contract của nguồn đáp ứng yêu cầu đó; không chỉ đếm số trang.
+Reading all pages also does not guarantee a point-in-time snapshot if data changes during pagination. If the business requires a consistent snapshot, a source mechanism or contract meeting that requirement is needed; do not merely count pages.
 
-### 8.2. Không dùng một tập chưa đủ như sự thật hoàn chỉnh
+### 8.2. Do not treat an incomplete set as complete truth
 
-Tập thiếu có thể gây hai loại lỗi:
+An incomplete set can cause two types of errors:
 
-- **Cấp thiếu:** bỏ mất group cho phép, khiến người đúng quyền bị từ chối.
-- **Cấp thừa:** bỏ mất group hoặc dữ kiện dùng để hạn chế quyền, khiến người dùng được cho phép sai.
+- **Under-provisioning:** omitting an allowing group, causing a rightful user to be denied.
+- **Over-provisioning:** omitting a group or fact used to restrict permissions, causing a user to be wrongly allowed.
 
-Vì vậy không thể lập luận rằng dữ liệu thiếu luôn an toàn vì chỉ làm giảm quyền. Khi policy có group loại trừ hoặc ràng buộc xung đột, thiếu dữ liệu có thể thay đổi kết luận theo hướng ngược lại.
+Therefore, one cannot argue that missing data is always safe because it only reduces permissions. When policies have exclusion groups or conflict constraints, missing data can flip the conclusion in the opposite direction.
 
-Ví dụ của bài chọn không tạo tập membership hiệu lực nếu snapshot không đủ hoặc quá cũ. Một kiến trúc khác có thể cho phép kết luận từ chứng cứ dương trong một policy chỉ có allow, nhưng phải chứng minh điều kiện đó và quản lý độ mới; không biến một kết quả tạm thành tập đầy đủ cho mọi policy.
+This lesson's example chooses not to produce an effective membership set if the snapshot is incomplete or too stale. Another architecture might permit concluding from positive evidence in an allow-only policy, but must prove that condition and manage freshness; do not turn a partial result into a complete set for every policy.
 
-### 8.3. Gỡ membership ở nguồn chưa đồng nghĩa thu hồi ở mọi ứng dụng
+### 8.3. Removing membership at the source does not mean revocation across all apps
 
 ```text
-09:00: Directory gỡ Lan khỏi nhóm duyệt.
-09:01: IdP chưa đồng bộ xong.
-09:02: Ứng dụng vẫn giữ cache membership cũ.
-09:03: Một access token chứa group tại thời điểm phát hành vẫn còn hạn.
+09:00: Directory removes Lan from the approvers group.
+09:01: IdP has not finished syncing.
+09:02: Application still holds old membership cache.
+09:03: An access token containing groups at issuance time is still valid.
 ```
 
-Muốn cam kết thời gian thu hồi, cần xem cả độ trễ nguồn, provisioning, replica, cache và token. Chỉ giảm TTL ở một lớp không đủ nếu lớp khác vẫn dùng group cũ độc lập.
+To commit to a revocation timeframe, one must consider source lag, provisioning, replicas, caches, and tokens. Reducing TTL in just one layer is insufficient if another layer independently continues using old groups.
 
-Session hoặc job dài cũng có thể giữ context cũ. Với thao tác nhạy cảm, cần định nghĩa mốc kiểm tra lại, thay vì chỉ lấy nhóm khi đăng nhập rồi dùng vô thời hạn.
+Long-lived sessions or jobs may also retain old contexts. For sensitive operations, re-check milestones must be defined rather than fetching groups only at login and using them indefinitely.
 
-### 8.4. Reconciliation cần biết phạm vi nguồn có thẩm quyền
+### 8.4. Reconciliation must know authoritative source scope
 
-Đồng bộ tăng dần cần xử lý xóa và các sự kiện bị bỏ lỡ; một lượt đối soát đầy đủ giúp phát hiện lệch. Tuy nhiên, không được xóa toàn bộ membership ở đích chỉ vì một lần đọc nguồn bị timeout hoặc trả thiếu.
+Incremental sync must handle deletions and missed events; a full reconciliation pass helps detect drift. However, do not delete all memberships at the target just because a source read timed out or returned incomplete data.
 
-Nếu nhiều nguồn cùng cấp quyền, phải giữ provenance. Gỡ membership do nguồn X quản lý không được xóa quyền hợp lệ do nguồn Y cấp. Ngược lại, xóa một bản sao không giải quyết được quyền nếu nguồn có thẩm quyền vẫn tiếp tục tạo lại nó.
+If multiple sources grant permissions, provenance must be preserved. Removing membership managed by source X must not delete valid permissions granted by source Y. Conversely, deleting a copy does not resolve permissions if the authoritative source continues recreating it.
 
-## 9. Ví dụ Java: giải nhóm trực tiếp và nhóm bắc cầu
+## 9. Java example: resolving direct and transitive groups
 
-### 9.1. Contract của snapshot
+### 9.1. Snapshot contract
 
-Ví dụ Java 17 trở lên nhận một snapshot nội bộ đã được adapter xác minh. Nó không gọi LDAP hoặc SCIM trực tiếp và không phải thuật toán tính quyền gốc của AD.
+The Java 17+ example receives an internal snapshot already verified by an adapter. It does not call LDAP or SCIM directly and is not AD's native permission-computation algorithm.
 
-Quy ước:
+Conventions:
 
-- Mỗi khóa group có `directoryId` và `groupId`.
-- Snapshot thuộc đúng một subject và một tenant.
-- `directGroups` là các nhóm mà subject trực tiếp là thành viên.
-- Với mỗi group G, `parents` là các nhóm chứa G: đi từ nhóm thành viên lên nhóm chứa.
-- Map phải có node cho mọi group được đi tới, kể cả node không có parent.
-- Ví dụ không cho mở rộng sang directory hoặc tenant khác.
-- Chế độ mở rộng nested group do cấu hình server quyết định.
-- Giới hạn tuổi snapshot, số node, số cạnh và độ sâu là lựa chọn minh họa.
+- Each group key has `directoryId` and `groupId`.
+- The snapshot belongs to exactly one subject and one tenant.
+- `directGroups` are groups of which the subject is directly a member.
+- For each group G, `parents` are the groups containing G: traversing from member group up to containing group.
+- The map must contain a node for every visited group, even nodes without parents.
+- The example does not allow expanding into another directory or tenant.
+- Nested group expansion mode is decided by server configuration.
+- Limits on snapshot age, node count, edge count, and depth are illustrative choices.
 
-### 9.2. Các kiểu dữ liệu
+### 9.2. Data types
 
 ```java
 import java.time.Duration;
@@ -402,9 +402,9 @@ record MembershipSnapshot(
 }
 ```
 
-Các collection được sao chép thành dạng không cho sửa qua những tham chiếu này; `GroupNode` cũng sao chép tập parent. Điều đó giúp tránh việc đồ thị bị thay đổi ngoài ý muốn trong lúc giải. Nó không xác thực nguồn dữ liệu và không bảo đảm snapshot là mới chỉ vì object đã được tạo thành công.
+Collections are copied into unmodifiable forms via these references; `GroupNode` also copies the parents set. That helps prevent the graph from being unintentionally mutated during resolution. It does not authenticate the data source and does not guarantee the snapshot is fresh simply because the object was constructed successfully.
 
-### 9.3. Duyệt có giới hạn và không trả tập kết quả dở dang
+### 9.3. Bounded traversal without returning incomplete sets
 
 ```java
 final class GroupMembershipResolver {
@@ -484,74 +484,74 @@ final class GroupMembershipResolver {
 }
 ```
 
-Tập đã thăm ngăn lặp vô hạn khi có chu trình như A chứa B và B chứa A. Trong ví dụ, chu trình không tự tạo group mới ngoài các node hợp lệ; hệ thống thực tế có thể chọn từ chối việc tạo chu trình ngay tại nguồn nếu policy quản trị yêu cầu.
+The visited set prevents infinite loops when cycles exist such as A containing B and B containing A. In the example, cycles do not spontaneously create new groups outside valid nodes; real systems may choose to reject cycle creation right at the source if governance policy requires it.
 
-Đây là duyệt theo chiều rộng: độ sâu của lần xử lý đầu tiên là khoảng cách ngắn nhất từ một direct group trong snapshot. Giới hạn độ sâu được hiểu theo quy ước đó. Khi vượt giới hạn hoặc thiếu node, phương thức báo lỗi thay vì trả một tập chưa đầy đủ như thể đã giải xong.
+This is breadth-first traversal: the depth on first processing is the shortest distance from a direct group in the snapshot. Depth limits are interpreted under that convention. When exceeding limits or missing nodes, the method throws an error rather than returning an incomplete set as if resolution finished.
 
-Các giới hạn này không thay thế giới hạn ở adapter. Adapter vẫn cần giới hạn phân trang, kích thước response và tài nguyên khi nạp snapshot; không nên chờ đọc một đồ thị khổng lồ vào bộ nhớ rồi mới kiểm tra.
+These limits do not replace limits in the adapter. The adapter still needs pagination, response size, and resource limits when loading snapshots; one should not wait until a massive graph is read into memory before checking.
 
-`version` được giữ để theo dõi nguồn và tích hợp cơ chế cập nhật, nhưng đoạn mã chưa dùng nó để so sánh với một version tối thiểu đã biết. Nếu có stream sự kiện thu hồi, tầng tích hợp phải áp dụng quy tắc phiên bản và độ mới tương ứng; chỉ thêm field version không đủ chống dùng dữ liệu cũ.
+`version` is retained to track the source and integrate update mechanisms, though the snippet does not yet use it to compare against a known minimum version. If there is a revocation event stream, the integration layer must apply corresponding version and freshness rules; simply adding a version field is not enough to prevent using stale data.
 
-### 9.4. Dùng kết quả để mapping, không trả quyền vô điều kiện
+### 9.4. Using results for mapping, not granting unconditional permissions
 
-Sau khi giải nhóm, ứng dụng đối chiếu từng `GroupKey` với mapping của đúng tenant và application. Nhóm không có mapping thì không tạo role ứng dụng.
+After resolving groups, the application matches each `GroupKey` against mappings for the exact tenant and application. Groups without a mapping do not create application roles.
 
-Với group đặc quyền chỉ chấp nhận direct membership, ứng dụng phải dùng dữ kiện direct tương ứng hoặc một resolver được cấu hình cho chính sách đó. Không lấy tập transitive tổng hợp rồi đánh mất việc role yêu cầu direct membership.
+For privileged groups accepting only direct membership, the application must use the corresponding direct facts or a resolver configured for that policy. Do not take the combined transitive set and lose track of the fact that the role requires direct membership.
 
-Ví dụ chưa trả provenance từng đường đi. Khi cần giải thích một quyền gián tiếp, hệ thống nên giữ được đường như `Lan -> Finance Team A -> Billing Readers A` cùng version nguồn và mapping. Một tập group cuối cùng có thể đủ cho phép so sánh đơn giản, nhưng không tự đáp ứng mọi yêu cầu kiểm toán.
+The example does not yet return per-path provenance. When an indirect permission needs to be explained, the system should retain paths such as `Lan -> Finance Team A -> Billing Readers A` along with source and mapping versions. A final set of groups may suffice for simple comparisons, but does not automatically satisfy every audit requirement.
 
-## 10. Bảo vệ group directory và các đường quản trị
+## 10. Protecting the group directory and administrative paths
 
-### 10.1. Quyền ghi membership là một đường cấp quyền
+### 10.1. Write permission on membership is a permission-granting path
 
-Một ứng dụng có tài khoản service chỉ để đọc group không cần quyền thêm thành viên hoặc đổi rule động. Tài khoản provisioning có quyền ghi cần phạm vi riêng, giới hạn tenant và nhóm được quản lý theo nhiệm vụ.
+An application with a service account meant only to read groups does not need permission to add members or alter dynamic rules. A provisioning account with write permissions needs its own scope, restricted to tenants and groups managed per duty.
 
-Các thao tác nhạy cảm có thể cần kiểm tra:
+Sensitive operations may need to check:
 
-- Người gọi được quản lý group này không?
-- Có được thêm loại thành viên đó không, kể cả nhóm con?
-- Thành viên và group có cùng phạm vi được phép không?
-- Thay đổi có tạo xung đột trách nhiệm hoặc đường tự nâng quyền không?
-- Có yêu cầu phê duyệt hoặc thời hạn cho nhóm đặc quyền không?
+- Is the caller allowed to manage this group?
+- Is adding that member type allowed, including subgroups?
+- Are the member and group within the same permitted scope?
+- Does the change create separation-of-duties conflicts or a self-elevation path?
+- Is approval or a time bound required for privileged groups?
 
-Không cho endpoint tự sửa hồ sơ user nhận một mảng `groups` rồi ghi thẳng vào directory. Dữ liệu membership dùng cho quyền phải đi qua luồng có thẩm quyền.
+Do not allow a user self-service profile endpoint to accept a `groups` array and write it directly to the directory. Membership data used for permissions must go through an authoritative flow.
 
-### 10.2. Bảo vệ truy vấn và kênh kết nối
+### 10.2. Protecting queries and connection channels
 
-Kênh kết nối cần xác thực server và bảo vệ dữ liệu phù hợp với giao thức. Không tắt kiểm tra chứng thư chỉ để làm một kết nối thử hoạt động rồi dùng cấu hình đó trong triển khai thực tế.
+Connection channels need server authentication and data protection appropriate for the protocol. Do not disable certificate verification just to get a test connection working and then leave that configuration in production.
 
-Với LDAP hoặc các API filter, không nối dữ liệu người dùng tùy ý vào biểu thức tìm kiếm. Cần API xây dựng truy vấn hoặc escaping đúng loại cú pháp đang dùng; escaping DN và escaping LDAP filter là hai bài toán khác nhau.
+With LDAP or filter APIs, do not concatenate arbitrary user input into search expressions. Query-building APIs or escaping for the exact syntax in use are required; DN escaping and LDAP filter escaping are two different problems.
 
-Không tự truy cập mọi URL referral hoặc URL nguồn được trả về nếu chưa có policy tin cậy. Adapter phải giới hạn nguồn và phạm vi kết nối, tránh biến việc tra membership thành đường đọc dữ liệu ngoài dự kiến.
+Do not automatically follow every returned referral URL or source URL without a trust policy. The adapter must restrict sources and connection scopes, avoiding turning membership lookup into an unintended data-reading path.
 
-### 10.3. Group data cũng cần quyền riêng tư
+### 10.3. Group data also needs privacy
 
-Tên group hoặc membership có thể tiết lộ vị trí công việc, quyền đặc biệt, dự án nội bộ hoặc mối quan hệ trong tổ chức. Không phát hành toàn bộ group directory cho mọi ứng dụng chỉ để ứng dụng chọn một nhóm.
+Group names or memberships can reveal job positions, special privileges, internal projects, or organizational relationships. Do not publish the entire group directory to every application just so the application can pick one group.
 
-Một ứng dụng chỉ cần biết người dùng có thuộc nhóm cần thiết không có thể nhận tập group được giới hạn hoặc một kết quả đã được kiểm chứng theo contract. Dù chỉ là boolean, kết quả vẫn phải có nguồn, context và độ mới; không cho client tự khai `isApprover=true`.
+An application needing only to know whether a user belongs to a required group can receive a restricted set of groups or a verified result per contract. Even if it is just a boolean, the result still needs source, context, and freshness; do not let clients self-declare `isApprover=true`.
 
-Audit không nên ghi toàn bộ danh sách nhóm của mọi user vào log debug thường trực. Cần đủ dữ kiện giải thích thay đổi quyền nhưng giới hạn người xem, nội dung và thời gian lưu theo mục đích vận hành.
+Audits should not dump every user's full group list into routine debug logs. Sufficient facts are needed to explain permission changes while restricting viewers, content, and retention periods per operational purpose.
 
-## 11. Các lỗi triển khai thường gặp
+## 11. Common implementation mistakes
 
-| Cách làm | Lỗi có thể xuất hiện | Cách thiết kế phù hợp hơn |
+| Practice | Error that can occur | Better design approach |
 | --- | --- | --- |
-| Mapping theo tên `Admin` | Nhóm trùng tên hoặc đổi tên làm sai quyền | Mapping ID có namespace và scope |
-| Chỉ đọc trang kết quả đầu tiên | Kết luận thiếu membership hoặc bỏ sót ràng buộc | Theo contract phân trang và kiểm tra tính đầy đủ |
-| Mọi group đều được xem là security group | Danh sách thư hoặc nhóm tự tạo trở thành đường cấp quyền | Chỉ mapping nhóm được phê duyệt |
-| Tự mở rộng nested group ở mọi nơi | Cấp quyền gián tiếp ngoài ý định | Chính sách direct/transitive theo loại quyền |
-| Không giữ tập đã thăm | Chu trình gây lặp hoặc cạn tài nguyên | Duyệt có kiểm soát và giới hạn |
-| Chỉ xử lý add | Người đã rời nhóm vẫn có quyền | Đồng bộ remove, deprovision và reconciliation |
-| Lỗi directory trả tập rỗng như dữ kiện đầy đủ | Quyết định sai hoặc che sự cố hạ tầng | Phân biệt không có nhóm với không lấy được dữ kiện |
-| Cache theo user ID toàn cục | Trộn nguồn hoặc tenant | Khóa cache giữ đủ context |
-| Người tự sửa được thuộc tính của group động | Tự tạo membership có quyền | Kiểm soát nguồn và quyền sửa thuộc tính đầu vào |
-| Gỡ user trực tiếp nhưng còn đường qua nhóm con | Người dùng vẫn nhận quyền bắc cầu | Phân tích tất cả đường membership hợp lệ |
+| Mapping by name `Admin` | Duplicate or renamed groups skew permissions | Namespaced and scoped ID mapping |
+| Reading only the first result page | Missing membership conclusions or overlooked constraints | Follow pagination contracts and check completeness |
+| Treating every group as a security group | Mailing lists or user-created groups become permission paths | Map only approved groups |
+| Expanding nested groups everywhere automatically | Unintended indirect permission grants | Direct/transitive policy by permission type |
+| Not keeping a visited set | Cycles cause loops or resource exhaustion | Controlled and bounded traversal |
+| Handling only adds | People who left groups retain permissions | Sync removes, deprovisioning, and reconciliation |
+| Directory error returns empty set as complete data | Wrong decisions or masked infrastructure outages | Distinguish no groups from inability to fetch facts |
+| Caching by global user ID | Crosses sources or tenants | Cache keys retaining full context |
+| Users able to edit dynamic group attributes | Self-created privileged membership | Control sources and edit rights on input attributes |
+| Removing user directly while subgroup path remains | User still receives transitive permissions | Analyze all valid membership paths |
 
-Một lỗi đáng chú ý là coi việc group biến mất khỏi response bị giới hạn quyền đọc như một sự kiện xóa. Thiếu khả năng quan sát khác với nguồn xác nhận đối tượng đã bị xóa. Đối soát cần có bằng chứng đủ trước khi thực hiện thay đổi có tác động lớn.
+A notable mistake is treating a group's disappearance from a read-restricted response as a deletion event. Lack of observability differs from the source confirming the object was deleted. Reconciliation needs sufficient evidence before executing high-impact changes.
 
-## 12. Audit và giải thích quyền từ nhóm
+## 12. Auditing and explaining permissions from groups
 
-Một bản ghi thay đổi membership giả định:
+A hypothetical membership change record:
 
 ```json
 {
@@ -568,93 +568,93 @@ Một bản ghi thay đổi membership giả định:
 }
 ```
 
-Các ID là dữ liệu giả. Sự kiện nguồn cho biết membership đã thay đổi tại directory; để chứng minh quyền đã bị chặn ở ứng dụng còn cần dấu vết đồng bộ và điểm thực thi.
+The IDs are dummy data. The source event indicates membership changed at the directory; proving permissions are blocked in the application also requires synchronization and enforcement-point trails.
 
-Một lời giải thích quyền gián tiếp có thể gồm:
+An explanation of an indirect permission may include:
 
 ```text
-Subject: Lan trong directory A.
-Membership trực tiếp: Finance Team A.
-Membership gián tiếp: Billing Readers A qua cạnh nhóm đã được phép.
-Mapping: Billing Readers A -> BILLING_READER tại billing/tenant A.
-Version nguồn và thời điểm quan sát: dùng để đánh giá độ mới.
-Policy tài nguyên: hóa đơn thuộc tenant A và các điều kiện khác đạt.
+Subject: Lan in directory A.
+Direct membership: Finance Team A.
+Indirect membership: Billing Readers A via permitted group edge.
+Mapping: Billing Readers A -> BILLING_READER in billing/tenant A.
+Source version and observation time: used to evaluate freshness.
+Resource policy: invoice belongs to tenant A and other conditions pass.
 ```
 
-Khi thu hồi, cần kiểm tra còn đường khác không. Lan có thể vừa là thành viên trực tiếp của Billing Readers A, vừa thuộc nhóm con dẫn tới nhóm đó. Xóa một cạnh không bảo đảm membership hiệu lực biến mất nếu còn đường khác hợp lệ.
+Upon revocation, check whether other paths remain. Lan may be both a direct member of Billing Readers A and part of a subgroup leading to that group. Deleting one edge does not guarantee effective membership disappears if another valid path remains.
 
-Quyền quản trị group và thay đổi mapping cũng phải có audit. Nếu chỉ log thao tác user mà không log việc một nhóm lớn được gắn vào nhóm đặc quyền, hệ thống có thể bỏ sót một thay đổi quyền diện rộng.
+Group administration permissions and mapping changes must also be audited. If only user operations are logged while attaching a large group to a privileged group goes unlogged, the system may miss a broad permission change.
 
-## 13. Kiểm chứng group directory trong luồng IAM
+## 13. Verifying group directory in IAM flows
 
-| Ca kiểm chứng | Kết quả cần quan sát |
+| Test case | Expected observable outcome |
 | --- | --- |
-| Hai directory có group cùng tên hoặc cùng chuỗi ID | Không trộn nguồn khi mapping |
-| Group đổi display name | Mapping ID tiếp tục đúng theo policy |
-| Group cũ bị xóa, nhóm mới cùng tên được tạo | Nhóm mới không tự nhận mapping của ID cũ |
-| Lan thuộc A, A thuộc B | Kết quả tùy contract direct/transitive đã chọn |
-| Nhóm đặc quyền chỉ chấp nhận direct membership | Đường gián tiếp không tự cấp quyền đó |
-| Graph có chu trình | Không lặp vô hạn và không trả kết quả chưa đầy đủ như hoàn tất |
-| Group graph vượt giới hạn | Báo lỗi rõ, không âm thầm cắt rồi dùng tập thiếu |
-| Một trang hoặc node không tải được | Snapshot không được đánh dấu đủ |
-| Group hoặc parent khác tenant | Không vượt ranh giới tenant của ví dụ |
-| Lan bị gỡ trực tiếp nhưng còn đường gián tiếp | Giải thích được vì sao quyền còn hoặc mất |
-| Sự kiện version cũ đến sau version mới | Không khôi phục membership cũ ngoài ý định |
-| Nguồn mất kết nối trong lúc reconciliation | Không xóa quyền hàng loạt từ một tập đọc thiếu |
-| Hai client cập nhật membership đồng thời | Không làm mất thay đổi hợp lệ mà không phát hiện |
-| Mapping role thay đổi | Đánh giá được tập subject bị ảnh hưởng |
+| Two directories have groups with the same name or ID string | Sources are not mixed when mapping |
+| Group changes display name | ID mapping continues properly per policy |
+| Old group deleted, new group created with same name | New group does not automatically inherit old ID's mapping |
+| Lan belongs to A, A belongs to B | Outcome matches selected direct/transitive contract |
+| Privileged group accepts only direct membership | Indirect paths do not grant that permission |
+| Graph has a cycle | No infinite loop and no incomplete result returned as complete |
+| Group graph exceeds limits | Fails clearly; does not silently truncate and use partial set |
+| A page or node fails to load | Snapshot is not marked complete |
+| Group or parent in a different tenant | Does not cross the example's tenant boundary |
+| Lan removed directly while indirect path remains | Can explain why permission remains or is lost |
+| Old-version event arrives after new version | Does not unintentionally restore old membership |
+| Source disconnects during reconciliation | Does not bulk-delete permissions from a partial read |
+| Two clients update membership concurrently | Does not silently drop valid changes |
+| Role mapping changes | Affected set of subjects can be evaluated |
 
-Kiểm chứng cả dữ liệu directory lẫn hành vi API ứng dụng. User hiển thị đúng group trên trang quản trị chưa chứng minh service sử dụng đúng tenant, độ mới hoặc policy tài nguyên.
+Verify both directory data and application API behavior. A user showing the right groups on an admin page does not prove services use the right tenant, freshness, or resource policy.
 
-Với yêu cầu thu hồi có thời hạn, thử khi cache đã được nạp, IdP đang giữ context cũ và job đang xếp hàng. Đo mốc quan sát tại nguồn tới các điểm thực thi thuộc phạm vi cam kết, thay vì chỉ đo tốc độ ghi membership vào database chính.
+For time-bounded revocation requirements, test when caches are warm, the IdP holds an old context, and jobs are queued. Measure from observation at the source to enforcement points within commitment scope, rather than measuring only the write speed to the primary database.
 
-## 14. Bài tập vận dụng
+## 14. Practice exercises
 
-### Tình huống 1: Đổi tên nhóm làm mất quyền
+### Scenario 1: Renaming a group causes loss of permissions
 
-Nhóm `Finance Readers` được đổi tên thành `Billing Readers`. Ứng dụng dừng cho toàn bộ thành viên đọc hóa đơn dù group ID và membership không đổi. Cần kiểm tra thiết kế nào?
+The group `Finance Readers` is renamed to `Billing Readers`. The application stops allowing all members to read invoices even though group ID and memberships did not change. Which design aspect should be checked?
 
-**Gợi ý:** xem mapping có dùng nhãn hiển thị làm khóa hay không. Tên phục vụ con người khác với định danh ổn định của đối tượng.
+**Hint:** check whether the mapping uses display labels as keys. Human-facing names differ from stable object identifiers.
 
-### Tình huống 2: Gỡ người dùng nhưng quyền vẫn còn
+### Scenario 2: User removed, yet permissions remain
 
-Lan bị gỡ trực tiếp khỏi Billing Approvers nhưng vẫn thuộc Finance Team; Finance Team lại là thành viên Billing Approvers. Có thể kết luận đồng bộ bị lỗi không?
+Lan is removed directly from Billing Approvers, yet still belongs to Finance Team; Finance Team is a member of Billing Approvers. Can we conclude synchronization failed?
 
-**Gợi ý:** cần phân tích membership bắc cầu và policy của nhóm đặc quyền. Quyền có thể còn qua một đường hợp lệ khác, không nhất thiết do dữ liệu chưa cập nhật.
+**Hint:** transitive membership and the privileged group's policy must be analyzed. Permissions may remain via another valid path, not necessarily due to stale data.
 
-### Tình huống 3: Danh sách nguồn chỉ còn mười người
+### Scenario 3: Source list suddenly has only ten people
 
-Đồng bộ trước đây thấy hàng nghìn thành viên; lần này API trả mười người rồi timeout ở trang tiếp theo. Worker định thay toàn bộ nhóm đích bằng mười người đó. Điều kiện nào cần ngăn thao tác này?
+Previous syncs saw thousands of members; this time the API returned ten people and timed out on the next page. The worker intends to replace the entire target group with those ten people. What conditions must block this operation?
 
-**Gợi ý:** tính đầy đủ, phạm vi snapshot và quyền có thẩm quyền của nguồn phải được xác nhận trước khi dùng tập dữ liệu làm phép thay thế toàn bộ. Một response thành công ở trang đầu không đủ.
+**Hint:** completeness, snapshot scope, and authoritative source status must be confirmed before using a dataset as a full replacement. A successful response on the first page is not enough.
 
-### Tình huống 4: Nhóm động dựa vào trường tự khai
+### Scenario 4: Dynamic group relies on a self-declared field
 
-Group duyệt hóa đơn dùng điều kiện `department=FINANCE`, trong khi user được tự sửa department ở trang hồ sơ. Tại sao quyền sửa một thuộc tính lại trở thành đường leo thang quyền?
+The invoice-approval group uses the condition `department=FINANCE`, while users can edit department themselves on their profile page. Why does editing an attribute become a privilege escalation path?
 
-**Gợi ý:** rule group liên kết thuộc tính đó với membership, rồi mapping liên kết membership với role. Cần xem chuỗi cấp quyền từ đầu vào tới điểm thực thi, không chỉ quyền gọi API thêm thành viên.
+**Hint:** the group rule links that attribute to membership, and the mapping links membership to a role. The permission-granting chain from input to enforcement point must be examined, not just permission to call the add-member API.
 
-### Tình huống 5: Nhóm hợp lệ ở A được dùng cho B
+### Scenario 5: Valid group in A used for B
 
-Ứng dụng chỉ kiểm tra group ID `group-billing-readers-01` mà bỏ directory và tenant. Một khách hàng khác cũng có ID cùng chuỗi. Khóa mapping đang thiếu gì?
+The application checks only group ID `group-billing-readers-01` while ignoring directory and tenant. Another customer also has an ID with the same string. What is missing from the mapping key?
 
-**Gợi ý:** namespace nguồn, phạm vi tenant/application và liên kết principal tương ứng. Không có bảo đảm rằng một chuỗi ID có ý nghĩa toàn cục giữa các provider độc lập.
+**Hint:** source namespace, tenant/application scope, and corresponding principal link. There is no guarantee an ID string has global meaning across independent providers.
 
-### Tình huống 6: Thêm một nhóm con vào nhóm đặc quyền
+### Scenario 6: Adding a subgroup to a privileged group
 
-Một yêu cầu quản trị chỉ thay một cạnh trong directory nhưng làm ba trăm người có quyền xuất dữ liệu. Nên đánh giá tác động ở cấp nào?
+An administrative request modifies only one edge in the directory yet gives three hundred people data-export permissions. At what level should impact be assessed?
 
-**Gợi ý:** xem tập principal hiệu lực và mapping liên quan, không chỉ số dòng thay đổi. Cần tính cả những đường lồng nhóm được policy cho phép và những ràng buộc xung đột nhiệm vụ.
+**Hint:** examine the effective set of principals and related mappings, not just the number of changed rows. Group nesting paths allowed by policy and separation-of-duties constraints must also be accounted for.
 
-## 15. Các câu hỏi cần trả lời trước khi dùng group làm đầu vào quyền
+## 15. Questions to answer before using groups as permission inputs
 
-1. Group có ID ổn định và namespace nguồn rõ ràng không?
-2. Ai quản lý định nghĩa nhóm, rule động và membership?
-3. Nhóm phục vụ cộng tác, gửi thư hay đã được phê duyệt để cấp quyền?
-4. Ứng dụng sử dụng direct membership hay transitive membership?
-5. Dữ kiện có đầy đủ và đủ mới cho hành động đang xét không?
-6. Mapping nhóm sang role được giới hạn theo application và tenant thế nào?
-7. Khi gỡ thành viên, những cache, token, phiên và job nào vẫn giữ context cũ?
-8. Có thể giải thích một quyền gián tiếp bằng đường membership và version policy không?
+1. Does the group have a stable ID and clear source namespace?
+2. Who manages group definitions, dynamic rules, and membership?
+3. Is the group for collaboration, mailing lists, or approved for granting permissions?
+4. Does the application use direct membership or transitive membership?
+5. Are the facts complete and sufficiently fresh for the action under consideration?
+6. How is group-to-role mapping scoped by application and tenant?
+7. When removing a member, which caches, tokens, sessions, and jobs still hold old context?
+8. Can an indirect permission be explained by membership path and policy version?
 
-Group directory làm đơn giản việc quản lý tập danh tính khi định danh, quan hệ thành viên và nguồn có thẩm quyền được giữ rõ ràng. Giá trị của nó trong IAM nằm ở việc chuyển dữ kiện nhóm thành quyền có phạm vi, có thể kiểm chứng và thu hồi; bản thân một tên nhóm hoặc một mảng membership chưa phải quyết định authorization hoàn chỉnh.
+A group directory simplifies managing sets of identities when identifiers, membership relationships, and authoritative sources are kept clear. Its value in IAM lies in turning group facts into scoped, verifiable, and revocable permissions; a group name or a membership array by itself is not a complete authorization decision.

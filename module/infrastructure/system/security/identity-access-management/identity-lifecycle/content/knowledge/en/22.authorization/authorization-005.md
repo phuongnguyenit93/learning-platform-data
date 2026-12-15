@@ -1,47 +1,47 @@
-# Resource trong Authorization: định danh, phạm vi và quyền trên tài nguyên
+# Resource in Authorization: Identification, Scope, and Permissions on Resources
 
-> **Chương:** Authorization  
-> **Bài:** Resource  
+> **Chapter:** Authorization  
+> **Lesson:** Resource  
 > **Module:** `SECURITY_IDENTITY_ACCESS_MANAGEMENT_IDENTITY_LIFECYCLE`  
-> **Bối cảnh:** IAM quản lý vòng đời danh tính theo **Joiner–Mover–Leaver (JML)**, từ xác minh, tạo tài khoản, cấp quyền đến rà soát và thu hồi khi đổi vai trò hoặc nghỉ việc. Bài học liên kết **IdP, SSO, SCIM, RBAC/ABAC, tài khoản dịch vụ, kiểm toán** và giảm quyền truy cập tồn dư.
+> **Context:** IAM manages identity lifecycles across **Joiner–Mover–Leaver (JML)**, from verification, account creation, and permission granting to access reviews and revocation upon role changes or departure. This lesson connects **IdP, SSO, SCIM, RBAC/ABAC, service accounts, auditing**, and reducing residual access.
 
-## 1. Resource là gì trong Authorization?
+## 1. What Is a Resource in Authorization?
 
-Giả sử nhân viên An đăng nhập hợp lệ vào CRM và có role `support-agent`. Khi An gọi `GET /api/tickets/T-103`, việc đã đăng nhập và có role vẫn chưa đủ để quyết định cho phép. API phải xác định ticket `T-103` thuộc **tenant, chi nhánh, người sở hữu, mức phân loại dữ liệu** nào, và liệu quyền của An có áp dụng trên ticket đó hay không.
+Suppose employee An logs into the CRM validly and holds the `support-agent` role. When An calls `GET /api/tickets/T-103`, being logged in and holding the role is still insufficient to grant access. The API must determine which **tenant, branch, owner, and data classification** ticket `T-103` belongs to, and whether An's permissions apply to that specific ticket.
 
-Trong **Authorization (phân quyền)**, **Resource** là **đối tượng hoặc phạm vi được bảo vệ**, trên đó một chủ thể yêu cầu thực hiện hành động. Resource có thể là hồ sơ khách hàng, tài liệu, file, hàng đợi, hóa đơn, một nhóm IAM, một cloud bucket, một chức năng quản trị hoặc một tập dữ liệu.
+In **Authorization**, a **Resource** is the **protected object or scope** on which a subject requests to perform an action. A resource can be a customer record, document, file, queue, invoice, IAM group, cloud bucket, administrative function, or dataset.
 
-| Chủ thể | Hành động | Resource | Quyết định hợp lý |
+| Subject | Action | Resource | Reasonable Decision |
 |---|---|---|---|
-| An, support Hà Nội | `ticket.read` | Ticket Hà Nội | Cho phép nếu thỏa các điều kiện khác |
-| An, support Hà Nội | `ticket.read` | Ticket Đà Nẵng | Từ chối nếu không có quyền liên vùng |
-| Bình, kế toán | `invoice.approve` | Hóa đơn do chính Bình tạo | Từ chối nếu chính sách cấm tự duyệt |
-| Bot báo cáo | `report.aggregate.read` | Dataset tổng hợp được chỉ định | Cho phép đúng phạm vi workload |
-| Nhân viên đã nghỉ | `document.download` | Tài liệu trước đây được chia sẻ | Từ chối khi quyền đã bị thu hồi |
+| An, Hanoi support | `ticket.read` | Hanoi ticket | Permit if other conditions pass |
+| An, Hanoi support | `ticket.read` | Da Nang ticket | Deny if lacking cross-region access |
+| Binh, accountant | `invoice.approve` | Invoice created by Binh | Deny if policy prohibits self-approval |
+| Reporting bot | `report.aggregate.read` | Designated aggregate dataset | Permit within exact workload scope |
+| Departed employee | `document.download` | Previously shared document | Deny once permissions are revoked |
 
-**Điểm cốt lõi:** Một người có quyền thực hiện hành động `read` không tự động được đọc **mọi resource** thuộc cùng một loại.
+**Core point:** Having permission to perform `read` does not automatically grant permission to read **every resource** of that type.
 
-### 1.1. Resource khác Resource Server
+### 1.1. Resource vs. Resource Server
 
-Trong OAuth 2.0, **Resource Server** là máy chủ bảo vệ tài nguyên và chấp nhận access token, thường là HTTP API. Còn **Resource** ở đây là đối tượng mà policy cần bảo vệ.
+In OAuth 2.0, a **Resource Server** is the server protecting resources and accepting access tokens, typically an HTTP API. A **Resource** here is the object that policies protect.
 
 ~~~text
-Client gọi Billing API (Resource Server)
+Client calls Billing API (Resource Server)
            |
            +-- Subject: employee-120
            +-- Action: invoice.read
            +-- Resource: invoice INV-1042
-           +-- Context: tenant-A, thời điểm, phiên
+           +-- Context: tenant-A, timestamp, session
            |
            v
    Authorization: PERMIT / DENY
 ~~~
 
-Một Resource Server có thể bảo vệ hàng triệu resource instance. Token hợp lệ dành cho API chỉ là đầu vào; API vẫn phải kiểm tra chính sách ở **đối tượng cụ thể**.
+A single Resource Server may protect millions of resource instances. A valid token for the API is only an input; the API must still evaluate policies on the **specific object**.
 
-## 2. Mô hình Subject–Action–Resource–Environment
+## 2. The Subject–Action–Resource–Environment Model
 
-Một quyết định phân quyền có thể khái quát:
+An authorization decision can be generalized as:
 
 ~~~text
 Decision = Evaluate(
@@ -53,76 +53,76 @@ Decision = Evaluate(
 )
 ~~~
 
-- **Subject:** user, guest, application principal hoặc service account đã xác thực.
-- **Action:** đọc, sửa, tạo, xóa, duyệt, xuất dữ liệu, chia sẻ, thay owner, gán quyền.
-- **Resource:** object, tập object, chức năng hoặc phạm vi muốn truy cập.
-- **Environment:** thời gian, trạng thái phiên, độ mạnh MFA, thiết bị, mức rủi ro, tình trạng tài khoản.
-- **Policy:** các quy tắc và entitlement đã được quản trị, phiên bản hóa, phê duyệt.
+- **Subject:** authenticated user, guest, application principal, or service account.
+- **Action:** read, update, create, delete, approve, export data, share, change owner, assign role.
+- **Resource:** object, collection of objects, function, or scope being accessed.
+- **Environment:** time, session state, MFA strength, device posture, risk level, account status.
+- **Policy:** governed, versioned, and approved rules and entitlements.
 
-Một số policy engine có thể phân biệt `PERMIT`, `DENY`, `NOT_APPLICABLE`, `INDETERMINATE`. Ứng dụng phải định nghĩa cách xử lý kết quả; với tài nguyên được bảo vệ, **không được suy ra cho phép khi không đánh giá được**.
+Some policy engines distinguish `PERMIT`, `DENY`, `NOT_APPLICABLE`, and `INDETERMINATE`. Applications must define outcome handling; for protected resources, **never infer permission when evaluation fails**.
 
-### 2.1. Xác thực khác phân quyền
+### 2.1. Authentication Differs from Authorization
 
-MFA và SSO giúp chứng minh danh tính. Một user hoàn thành MFA mạnh vẫn không được phép duyệt khoản thanh toán nếu không có quyền trên hóa đơn và không thỏa Separation of Duties (SoD). Ngược lại, một access token chứa `scope=invoice.read` chưa đủ để đọc hóa đơn của mọi tenant.
+MFA and SSO prove identity. A user who passes strong MFA still cannot approve a payment without permissions on that invoice and compliance with Separation of Duties (SoD). Conversely, an access token carrying `scope=invoice.read` is not enough to read invoices across all tenants.
 
-### 2.2. Một thực thể có thể vừa là subject vừa là resource
+### 2.2. One Entity Can Be Both Subject and Resource
 
-Tài khoản `employee-120` là **subject** khi truy cập CRM, nhưng là **resource** khi quản trị viên thực hiện `account.disable`. Một IAM role là resource của hành động `role.assign`. Một API key là resource của `credential.revoke`.
+Account `employee-120` is a **subject** when accessing the CRM, yet is a **resource** when an administrator runs `account.disable`. An IAM role is the resource of `role.assign`. An API key is the resource of `credential.revoke`.
 
-Không có nhãn “chỉ được làm subject” hoặc “chỉ được làm resource” cố định cho tất cả ngữ cảnh.
+There is no fixed "subject-only" or "resource-only" label across all contexts.
 
-## 3. Những loại Resource cần bảo vệ
+## 3. Types of Resources Requiring Protection
 
-| Loại | Ví dụ | Quy tắc thường cần |
+| Type | Examples | Rules Typically Needed |
 |---|---|---|
-| Business object | Invoice, order, ticket, contract | Owner, tenant, hạn mức, trạng thái nghiệp vụ |
-| File/document | PDF, thư mục, bản báo cáo | Classification, share link, ACL, kế thừa |
-| API/function | Endpoint export, approve, admin | Role, scope, mức nhạy cảm của action |
-| Database | Row, column, table, view | Row-level và field-level authorization |
+| Business object | Invoice, order, ticket, contract | Owner, tenant, limits, business state |
+| File/document | PDF, folder, report | Classification, share link, ACL, inheritance |
+| API/function | Export, approve, admin endpoints | Role, scope, action sensitivity |
+| Database | Row, column, table, view | Row-level and field-level authorization |
 | Cloud resource | Bucket, VM, queue, secret | Project/account, environment, cloud IAM policy |
-| Identity/IAM resource | Account, group, role, authenticator | SoD, người phê duyệt, kiểm toán thao tác quản trị |
-| Collaboration resource | Repository, workspace, board | Membership, quan hệ chia sẻ, role theo project |
-| Workload resource | Service principal, credential, pipeline | Owner, trust binding, phạm vi và vòng đời |
-| Derived resource | File export, dashboard, bản sao | Quyền dữ liệu nguồn, chính sách sử dụng/chia sẻ mới |
+| Identity/IAM resource | Account, group, role, authenticator | SoD, approver, auditing of admin actions |
+| Collaboration resource | Repository, workspace, board | Membership, sharing relationships, per-project roles |
+| Workload resource | Service principal, credential, pipeline | Owner, trust binding, scope, and lifecycle |
+| Derived resource | Export file, dashboard, copy | Source data permissions, new usage/sharing policies |
 
-**Resource không nhất thiết là một bản ghi database.** Ví dụ `POST /api/reports/export` có thể tạo ra một file dẫn xuất cần được bảo vệ riêng; quyền xem dashboard không mặc định cho phép tải toàn bộ dữ liệu gốc.
+**A resource does not have to be a database record.** For example, `POST /api/reports/export` may produce a derived file requiring independent protection; permission to view a dashboard does not implicitly grant downloading the full raw dataset.
 
-### 3.1. Resource type và resource instance
+### 3.1. Resource Type and Resource Instance
 
-`invoice` là resource type. `invoice:tenant-A:INV-1042` là resource instance.
+`invoice` is a resource type. `invoice:tenant-A:INV-1042` is a resource instance.
 
 ~~~text
 invoice
   ├─ tenant-A
   │    ├─ INV-1042 (owner=An, status=DRAFT)
-  │    └─ INV-1043 (owner=Bình, status=APPROVED)
+  │    └─ INV-1043 (owner=Binh, status=APPROVED)
   └─ tenant-B
        └─ INV-1044 (owner=Chi, status=DRAFT)
 ~~~
 
-Có role `invoice.viewer` thường là quyền ở mức loại chức năng; để xem `INV-1042`, phải kiểm tra thêm tenant, owner, trạng thái và những ràng buộc khác.
+Holding an `invoice.viewer` role is usually a function-type permission; viewing `INV-1042` still requires checking tenant, owner, status, and other constraints.
 
-### 3.2. Resource dạng tập hợp
+### 3.2. Collection Resources
 
-`GET /invoices` trả một tập đối tượng. Nếu user chỉ được xem hóa đơn Hà Nội, backend phải lọc đúng ở truy vấn hoặc lớp dữ liệu tin cậy. **Không trả toàn bộ dataset cho browser rồi ẩn những dòng không có quyền.**
+`GET /invoices` returns a collection of objects. If a user may view only Hanoi invoices, the backend must filter directly in the query or a trusted data layer. **Never return the entire dataset to the browser and merely hide unauthorized rows.**
 
-## 4. Định danh và mô tả Resource
+## 4. Identifying and Describing Resources
 
-Mỗi tài nguyên cần đủ metadata cho authorization và audit.
+Every resource needs sufficient metadata for authorization and auditing.
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 |---|---|---|
-| Resource type | Loại đối tượng | `invoice` |
-| Resource ID | Đối tượng cụ thể | `INV-1042` |
-| Tenant/namespace | Biên dữ liệu | `tenant-A` |
-| Owner/custodian | Người hoặc đơn vị chịu trách nhiệm | `finance-team-A` |
-| Classification | Mức độ nhạy cảm | `confidential` |
-| Parent | Container/project chứa resource | `project-budget` |
-| State | Trạng thái nghiệp vụ | `DRAFT`, `LOCKED`, `ARCHIVED` |
-| Attributes | Dữ liệu quyết định quyền | `region=HN`, `costCenter=F01` |
-| Policy version | Quy tắc có hiệu lực | `invoice-policy-v7` |
+| Resource type | Object category | `invoice` |
+| Resource ID | Specific object | `INV-1042` |
+| Tenant/namespace | Data boundary | `tenant-A` |
+| Owner/custodian | Accountable person or unit | `finance-team-A` |
+| Classification | Sensitivity level | `confidential` |
+| Parent | Container/project holding the resource | `project-budget` |
+| State | Business lifecycle state | `DRAFT`, `LOCKED`, `ARCHIVED` |
+| Attributes | Data governing permission decisions | `region=HN`, `costCenter=F01` |
+| Policy version | Active rule set | `invoice-policy-v7` |
 
-Một ID như `1042` có thể trùng giữa tenant A và B. Khi phân quyền đa tenant, nên có khóa nội bộ hoặc namespace đủ rõ:
+An ID such as `1042` may repeat across tenants A and B. In multi-tenant authorization, use an internal key or explicit namespace:
 
 ~~~text
 resourceType = invoice
@@ -130,97 +130,97 @@ tenantId     = tenant-A
 resourceId   = INV-1042
 ~~~
 
-Không có định dạng chuỗi nào bắt buộc; UUID, database key hoặc cloud ARN đều có thể dùng nếu bảo đảm ánh xạ đúng đối tượng và phạm vi.
+No single string format is mandatory; UUIDs, database keys, or cloud ARNs all work as long as object and scope mapping is guaranteed.
 
-### 4.1. ID khó đoán không thay Authorization
+### 4.1. Unpredictable IDs Do Not Replace Authorization
 
-ID dạng UUID giảm khả năng đoán, nhưng vẫn có thể lộ qua log, link chia sẻ hoặc email. Nếu user thay ID trong URL, API phải kiểm tra lại quyền trên đối tượng được trỏ tới. **Không biết ID không phải một kiểm soát truy cập đáng tin.**
+UUIDs reduce guessability, yet can still leak via logs, share links, or emails. If a user changes the ID in a URL, the API must recheck permissions on the referenced object. **Obscurity of an ID is not a reliable access control.**
 
-### 4.2. Canonical resource
+### 4.2. Canonical Resource
 
-Một file có thể có nhiều URL, alias hoặc đường dẫn. Policy nên được đánh giá trên **resource thực** sau khi chuẩn hóa, thay vì kiểm tra alias A rồi thao tác lên object B. Với path, cần tránh path traversal; với cloud storage cần phân biệt đúng bucket, account, key và namespace.
+A file may have multiple URLs, aliases, or paths. Policies should evaluate against the **canonical resource** after normalization rather than checking alias A and operating on object B. For paths, prevent path traversal; for cloud storage, distinguish exact bucket, account, key, and namespace.
 
-## 5. Resource hierarchy và kế thừa quyền
+## 5. Resource Hierarchy and Permission Inheritance
 
-Nhiều hệ thống tổ chức resource theo cây:
+Many systems organize resources hierarchically:
 
 ~~~mermaid
 flowchart TD
-    ORG[Tổ chức] --> A[Tenant A]
+    ORG[Organization] --> A[Tenant A]
     ORG --> B[Tenant B]
-    A --> W[Workspace Finance]
-    W --> F[Folder Báo cáo]
+    A --> W[Finance Workspace]
+    W --> F[Reports Folder]
     F --> D1[Document D-101]
     F --> D2[Document D-102]
-    B --> P[Project Khách hàng]
+    B --> P[Customer Project]
     P --> D3[Document D-301]
 ~~~
 
-Một policy có thể cho `finance-readers` quyền đọc folder và các file con, **nếu hệ thống định nghĩa cơ chế kế thừa như vậy**. Không mặc định mọi ứng dụng hỗ trợ kế thừa hoặc có thứ tự ưu tiên policy giống nhau.
+A policy might grant `finance-readers` read access to a folder and its child files, **if the system defines such inheritance**. Never assume every application supports inheritance or shares the same policy precedence order.
 
-Câu hỏi thiết kế:
+Design questions:
 
-1. Grant trên parent có áp dụng cho child không?
-2. Child có được ngắt kế thừa hoặc đánh dấu restricted không?
-3. Chuyển file sang folder khác có làm thay đổi quyền ngay không?
-4. Có explicit deny hoặc tenant boundary nào luôn phải được bảo vệ không?
-5. Ai có quyền thay parent policy?
-6. Cache permission có làm chậm việc cập nhật quyền sau khi chuyển resource không?
+1. Does a grant on a parent apply to children?
+2. Can a child break inheritance or be marked restricted?
+3. Does moving a file to another folder change permissions immediately?
+4. Are there explicit denies or tenant boundaries that must always hold?
+5. Who can change parent policies?
+6. Do permission caches delay updates after moving a resource?
 
-### 5.1. Ranh giới không được vượt
+### 5.1. Boundaries That Must Not Be Crossed
 
-Tenant isolation hoặc những ràng buộc phân loại dữ liệu bắt buộc không nên bị một grant ở folder cha vô tình vượt qua. Chuyển tài liệu từ tenant A sang B cần policy, thẩm quyền và kiểm tra dữ liệu riêng.
+Tenant isolation or mandatory data-classification constraints must never be bypassed accidentally by a parent folder grant. Moving a document from tenant A to B requires dedicated policy, authority, and data checks.
 
-### 5.2. Xung đột chính sách
+### 5.2. Policy Conflicts
 
-Một số hệ thống áp dụng deny-overrides, một số cho phép ngoại lệ được xác định rõ. Cần mô tả và kiểm thử **quy tắc kết hợp policy**. Không áp một thuật toán chung cho mọi cloud, database hoặc SaaS.
+Some systems apply deny-overrides, while others allow explicitly defined exceptions. Document and test **policy combining rules**. Never assume one uniform algorithm across every cloud, database, or SaaS app.
 
-## 6. Resource và Action: chi tiết quyền quan trọng
+## 6. Resource and Action: Granularity Matters
 
-| Resource | Action | Rủi ro |
+| Resource | Action | Risk |
 |---|---|---|
-| Customer | `customer.read` | Xem thông tin cá nhân |
-| Customer | `customer.export` | Tải hàng loạt dữ liệu |
-| Invoice | `invoice.create` | Tạo chứng từ |
-| Invoice | `invoice.approve` | Phê duyệt giao dịch |
-| Document | `document.share` | Cấp quyền cho người khác |
-| Document | `document.changeOwner` | Chuyển người kiểm soát |
-| IAM account | `account.disable` | Cắt quyền đăng nhập |
-| IAM role | `role.assign` | Cấp năng lực kỹ thuật |
-| Credential | `credential.revoke` | Chặn workload hoặc client |
+| Customer | `customer.read` | Viewing personal information |
+| Customer | `customer.export` | Bulk data exfiltration |
+| Invoice | `invoice.create` | Creating records |
+| Invoice | `invoice.approve` | Approving transactions |
+| Document | `document.share` | Granting access to others |
+| Document | `document.changeOwner` | Transferring control |
+| IAM account | `account.disable` | Cutting off sign-in access |
+| IAM role | `role.assign` | Granting technical capabilities |
+| Credential | `credential.revoke` | Blocking a workload or client |
 
-Có quyền `read` không tự có `export`. Có quyền `update` không tự có `approve`. Một nhãn role như `editor` hoặc `admin` phải được ánh xạ thành **action + resource scope** cụ thể.
+Having `read` does not imply `export`. Having `update` does not imply `approve`. A role label like `editor` or `admin` must map to specific **action + resource scope**.
 
-### 6.1. Phân quyền khi resource chưa tồn tại
+### 6.1. Authorization When the Resource Does Not Yet Exist
 
-Với `POST /invoices`, invoice mới chưa có ID. Hệ thống cần kiểm tra quyền `invoice.create` trên **tenant, đơn vị, parent và loại tài nguyên dự kiến**, rồi gán ID/owner/scope an toàn sau khi tạo.
+For `POST /invoices`, the new invoice does not yet have an ID. The system must check `invoice.create` against the **intended tenant, business unit, parent, and resource type**, then safely assign ID/owner/scope upon creation.
 
-Không lấy nguyên `ownerId`, `tenantId`, `classification=public` do client tự nhập làm chân lý nếu những thuộc tính đó quyết định quyền.
+Never accept `ownerId`, `tenantId`, or `classification=public` blindly from client input if those attributes govern access.
 
-### 6.2. Chuyển owner và xóa dữ liệu
+### 6.2. Changing Owners and Deleting Data
 
-`changeOwner`, `delete` và `share` thường ảnh hưởng nhiều bên, cần quyền riêng và approval cho tài nguyên nhạy cảm. `createdBy` có thể phục vụ lịch sử, không phải bằng chứng người tạo được giữ quyền admin vĩnh viễn.
+`changeOwner`, `delete`, and `share` typically impact multiple parties, requiring dedicated permissions and approvals on sensitive resources. `createdBy` serves historical auditability, not proof that the creator retains permanent admin rights.
 
-## 7. RBAC: quyền theo role phải gắn Resource Scope
+## 7. RBAC: Role Permissions Must Bind to Resource Scope
 
-**Role-Based Access Control (RBAC)** dùng vai trò để gom quyền. Nhưng role chỉ an toàn khi được định nghĩa cùng resource/action scope.
+**Role-Based Access Control (RBAC)** bundles permissions into roles. Yet roles are only safe when defined alongside resource/action scope.
 
-| Role | Actions | Resource scope |
+| Role | Actions | Resource Scope |
 |---|---|---|
-| `crm.viewer` | `customer.read` | Tenant được cấp |
-| `crm.support-agent` | `ticket.read`, `ticket.update` | Ticket theo nhóm phân công |
-| `billing.creator` | `invoice.create` | Đơn vị của nhân viên |
-| `billing.approver` | `invoice.approve` | Hạn mức, đơn vị được duyệt |
-| `document.owner` | `document.share` | Document thuộc quyền quản lý |
-| `iam.reader` | `account.read` | Phạm vi IAM được phân công |
+| `crm.viewer` | `customer.read` | Granted tenant |
+| `crm.support-agent` | `ticket.read`, `ticket.update` | Tickets in assigned group |
+| `billing.creator` | `invoice.create` | Employee's business unit |
+| `billing.approver` | `invoice.approve` | Approval limit and assigned unit |
+| `document.owner` | `document.share` | Managed documents |
+| `iam.reader` | `account.read` | Assigned IAM scope |
 
-### 7.1. Group không phải role, role không phải quyền vô hạn
+### 7.1. Groups Are Not Roles, and Roles Are Not Unlimited Access
 
-Group trong IdP có thể là phương tiện gán role. Nhưng membership chỉ thực sự cấp quyền khi **mapping tới ứng dụng** được thiết kế và thực thi. Một group bị gỡ ở IdP chưa chắc loại bỏ role được cấp trực tiếp tại SaaS.
+IdP groups can be a vehicle for assigning roles. Yet membership grants actual access only when **application mapping** is designed and enforced. Removing a group in the IdP does not guarantee removing directly assigned SaaS roles.
 
-### 7.2. Separation of Duties theo object
+### 7.2. Object-Level Separation of Duties
 
-Một người có thể vừa tạo vừa duyệt hóa đơn trong hai role khác nhau. Nếu policy cấm tự duyệt hóa đơn do mình tạo, API phải kiểm tra **invoice.createdBy**:
+One person might be able to both create and approve invoices under two distinct roles. If policy forbids self-approving one's own invoices, the API must verify **`invoice.createdBy`**:
 
 ~~~text
 if action == "invoice.approve"
@@ -228,13 +228,13 @@ if action == "invoice.approve"
     DENY
 ~~~
 
-SoD ở mức giao dịch không thể được thay thế hoàn toàn bằng một danh sách role.
+Transaction-level SoD cannot be fully replaced by a role list alone.
 
-## 8. ABAC: thuộc tính Resource tham gia quyết định
+## 8. ABAC: Resource Attributes in Decisions
 
-**Attribute-Based Access Control (ABAC)** xét thuộc tính của subject, resource, action và môi trường.
+**Attribute-Based Access Control (ABAC)** evaluates attributes of subject, resource, action, and environment.
 
-Ví dụ tài liệu:
+Example document:
 
 ~~~json
 {
@@ -248,37 +248,37 @@ Ví dụ tài liệu:
 }
 ~~~
 
-Policy minh họa:
+Illustrative policy:
 
 ~~~text
-ALLOW khi:
+ALLOW when:
   principal.status == ACTIVE
   AND principal.tenantId == resource.tenantId
   AND principal.department == resource.department
   AND action == "document.read"
   AND resource.classification IN principal.allowedClassifications
-  AND session.authStrength đáp ứng policy
+  AND session.authStrength satisfies policy
 ~~~
 
-Đây là logic dạy học, không phải ngôn ngữ policy dùng trực tiếp. Một hệ thống phải xác định cách xử lý thiếu thuộc tính, nguồn dữ liệu, policy conflict và quyền override.
+This is pedagogical logic, not a direct policy language. Real systems must specify missing-attribute behavior, data sources, policy conflicts, and override permissions.
 
-### 8.1. Thuộc tính phải có nguồn có thẩm quyền
+### 8.1. Attributes Must Have Authoritative Sources
 
-`department`, `region`, `tenantId` và `role` dùng cấp quyền phải đến từ HRIS/IdP/IAM hoặc kho dữ liệu được quản trị. **Không tin header hay JSON client tự khai `isAdmin=true`.**
+`department`, `region`, `tenantId`, and `role` used for access grants must originate from HRIS/IdP/IAM or governed data stores. **Never trust client headers or JSON claiming `isAdmin=true`.**
 
-Thuộc tính resource như owner/classification cần đọc từ database hoặc metadata service đáng tin, không lấy theo tham số được user tự chọn.
+Resource attributes like owner/classification must be read from trusted databases or metadata services, never user-selectable parameters.
 
-### 8.2. Thiếu metadata không được tự mở quyền
+### 8.2. Missing Metadata Must Not Open Access
 
-Nếu resource thiếu `tenantId` hoặc classification, không tự hiểu là `ALL` hay `PUBLIC`. Với tài nguyên nhạy cảm, cần deny hoặc đưa vào workflow xác minh theo chính sách.
+If a resource lacks `tenantId` or classification, never treat it as `ALL` or `PUBLIC`. For sensitive resources, deny or route to a policy-defined verification workflow.
 
-### 8.3. Trạng thái resource làm thay đổi quyền
+### 8.3. Resource State Alters Permissions
 
-Invoice `DRAFT` có thể sửa, nhưng khi `APPROVED` cần đóng băng. Document `ARCHIVED` có thể chỉ đọc. Vì vậy trạng thái resource cần được đọc đủ mới cho những action nhạy cảm.
+A `DRAFT` invoice can be edited, yet once `APPROVED` it must be frozen. An `ARCHIVED` document may become read-only. Resource state therefore needs sufficient freshness for sensitive actions.
 
-## 9. ACL và ReBAC: quyền theo quan hệ
+## 9. ACL and ReBAC: Relationship-Based Permissions
 
-**Access Control List (ACL)** gắn các grant trực tiếp với resource:
+An **Access Control List (ACL)** attaches grants directly to a resource:
 
 ~~~text
 document D-1042:
@@ -290,33 +290,33 @@ document D-1042:
       - partner-11 until 2026-12-01
 ~~~
 
-**Relationship-Based Access Control (ReBAC)** diễn đạt quan hệ giữa subject, group, workspace, owner và resource.
+**Relationship-Based Access Control (ReBAC)** expresses relationships among subjects, groups, workspaces, owners, and resources.
 
 ~~~mermaid
 flowchart LR
     U[User An] -->|member| G[Group Finance]
     G -->|viewer| W[Workspace Budget]
     W -->|contains| D[Document D-1042]
-    M[Manager Bình] -->|approver| W
+    M[Manager Binh] -->|approver| W
     P[Partner] -->|temporary-viewer| D
 ~~~
 
-### 9.1. Quyền có thể đến từ nhiều đường
+### 9.1. Permissions Can Arrive Through Multiple Paths
 
-Một user có thể được xem tài liệu qua group, direct ACL, parent folder và share link. Thu hồi một group **không bảo đảm** mọi đường khác đã bị loại bỏ.
+A user can view a document via a group, direct ACL, parent folder, or share link. Revoking one group **does not guarantee** all other paths are eliminated.
 
-### 9.2. “Owner” có thể có nhiều nghĩa
+### 9.2. "Owner" Can Have Multiple Meanings
 
-- **Business owner:** chịu trách nhiệm nội dung và phân loại dữ liệu.
-- **Technical owner:** chịu trách nhiệm vận hành.
-- **Access owner:** được phép chia sẻ/sửa ACL.
-- **Created by:** thuộc tính lịch sử.
+- **Business owner:** responsible for content and data classification.
+- **Technical owner:** responsible for operations.
+- **Access owner:** permitted to share/modify ACLs.
+- **Created by:** historical attribute.
 
-Không mặc định cả bốn đồng nghĩa hoặc người tạo có quyền quản trị mãi mãi.
+Never assume all four are identical or that the creator holds admin rights forever.
 
-## 10. Tenant Isolation là ranh giới Resource quan trọng
+## 10. Tenant Isolation Is a Critical Resource Boundary
 
-Một SaaS nhiều tenant có thể có cùng ID hóa đơn `1001` ở nhiều công ty. Nếu backend chỉ kiểm tra role `billing.viewer` mà không kiểm tra tenant, user của công ty A có thể xem dữ liệu công ty B.
+A multi-tenant SaaS may have the same invoice ID `1001` across several companies. If the backend checks only the `billing.viewer` role without verifying tenant, a user in company A can view company B's data.
 
 ~~~text
 Request:
@@ -331,62 +331,62 @@ Target:
 Expected: DENY
 ~~~
 
-Kiểm soát cần có:
+Required controls:
 
-1. Tenant lấy từ principal/policy đã xác minh.
-2. Resource được tra cứu đúng tenant và ID.
-3. API/filter/database áp dụng tenant scoping.
-4. Không cho role `admin` của tenant A tự thành global admin.
-5. B2B/federation không tự mở quyền từ claim của issuer khác.
-6. Audit ghi tenant của principal và target khi phù hợp.
+1. Derive tenant from the verified principal/policy.
+2. Look up resources scoped by both tenant and ID.
+3. Apply tenant scoping in APIs/filters/databases.
+4. Prevent tenant A's `admin` role from becoming global admin.
+5. Keep B2B/federation from opening access via claims from another issuer.
+6. Log principal and target tenants in audits where appropriate.
 
-### 10.1. ID có namespace
+### 10.1. Namespaced IDs
 
-Cùng `resourceId=1001` không đủ để định danh object trên toàn hệ thống. Correlation, policy cache và kiểm toán cần xem cả tenant/namespace.
+`resourceId=1001` alone does not uniquely identify an object system-wide. Correlation, policy caches, and audits must consider tenant/namespace as well.
 
-### 10.2. Kiểm tra ở tất cả đường truy cập
+### 10.2. Enforce Across All Access Paths
 
-Không chỉ endpoint đọc chính: bulk APIs, export, GraphQL, report service, webhooks, job nền và presigned download URL đều cần policy phù hợp với ranh giới tenant.
+Not only primary read endpoints: bulk APIs, exports, GraphQL, reporting services, webhooks, background jobs, and presigned download URLs all need tenant-boundary enforcement.
 
-## 11. BOLA/IDOR và BFLA
+## 11. BOLA/IDOR and BFLA
 
-**Broken Object Level Authorization (BOLA)** là lỗi không kiểm tra user có quyền đối với object cụ thể. **IDOR** là một cách biểu hiện khi object reference bị sử dụng mà thiếu kiểm soát.
+**Broken Object Level Authorization (BOLA)** is the flaw of failing to verify whether a user has permission for a specific object. **IDOR** is a manifestation where an object reference is used without control.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /api/customers/CUST-102 HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-User có scope `customer.read` nhưng `CUST-102` thuộc tenant khác. Nếu API chỉ kiểm tra scope thì dữ liệu có thể bị lộ.
+The user has scope `customer.read`, yet `CUST-102` belongs to a different tenant. If the API checks only scope, data can leak.
 
-**Broken Function Level Authorization (BFLA)** là lỗi cho phép gọi chức năng không thuộc quyền, ví dụ user thường truy cập `POST /admin/users/disable`.
+**Broken Function Level Authorization (BFLA)** allows invoking unauthorized functionality, such as a regular user calling `POST /admin/users/disable`.
 
-| Kiểm tra | Chức năng | Chưa đủ để bảo vệ |
+| Check | Function | Insufficient on Its Own For |
 |---|---|---|
-| Token/signature | Xác định credential đáng tin | Quyền trên object |
-| Scope/role | Có thể gọi nhóm API nào | Tenant và owner thật |
-| Resource lookup | Đọc đúng object | Có được phép xem object không |
-| Object-level authz | Kiểm tra quyền với instance | SoD, MFA và chính sách dữ liệu bổ sung |
-| Response filtering | Chỉ trả trường dữ liệu hợp lệ | Quyền mutation/export khác |
+| Token/signature | Confirms trusted credential | Object-level permissions |
+| Scope/role | Which API group can be called | True tenant and owner |
+| Resource lookup | Loads the right object | Whether viewing that object is allowed |
+| Object-level authz | Checks permission on the instance | SoD, MFA, and extra data policies |
+| Response filtering | Returns only valid fields | Other mutation/export permissions |
 
-### 11.1. List/search/export cũng có rủi ro BOLA
+### 11.1. List/Search/Export Also Carry BOLA Risk
 
-Backend phải chỉ truy vấn object được phép, tránh rò qua tổng số kết quả, tìm kiếm, gợi ý, sorting hoặc export. Không trả cả dataset về client để filter bằng JavaScript.
+The backend must query only permitted objects, avoiding leaks via total counts, search suggestions, sorting, or exports. Never return the full dataset to the client to filter in JavaScript.
 
-### 11.2. Share link là một đường truy cập
+### 11.2. Share Links Are Access Paths
 
-Một link chứa capability token có thể tiếp tục hoạt động sau khi người tạo bị khóa IdP. Hãy có owner, TTL, revoke và audit cho link; quyền truy cập bằng link phải được xem là một hình thức grant.
+A link containing a capability token may keep working after its creator's IdP account is locked. Enforce owners, TTLs, revocation, and audits on links; access via links must be treated as a form of grant.
 
-## 12. PEP, PDP và nguồn dữ liệu chính sách
+## 12. PEP, PDP, and Policy Data Sources
 
-Một kiến trúc authorization có thể phân tách:
+An authorization architecture can separate:
 
-- **PEP (Policy Enforcement Point):** chặn hoặc cho request thực hiện tại API/service/database.
-- **PDP (Policy Decision Point):** tính kết quả PERMIT/DENY.
-- **PIP (Policy Information Point):** cung cấp attribute tin cậy.
-- **PAP (Policy Administration Point):** quản trị và phiên bản hóa policy.
+- **PEP (Policy Enforcement Point):** blocks or permits requests at the API/service/database.
+- **PDP (Policy Decision Point):** computes PERMIT/DENY.
+- **PIP (Policy Information Point):** supplies trusted attributes.
+- **PAP (Policy Administration Point):** governs and versions policies.
 
 ~~~mermaid
 flowchart TD
@@ -401,19 +401,19 @@ flowchart TD
     PEP -->|DENY| ERR[Reject]
 ~~~
 
-Một ứng dụng nhỏ có thể gộp các chức năng trong cùng tiến trình, không nhất thiết cần nhiều microservices. Nguyên tắc là **quyết định phải dựa trên thông tin resource tin cậy và được thực thi phía server**.
+A small application can combine these functions in-process rather than needing multiple microservices. The rule is that **decisions must rely on trusted resource info and be enforced server-side**.
 
-### 12.1. Gateway không thay object authorization
+### 12.1. Gateways Do Not Replace Object Authorization
 
-Gateway có thể xác minh access token và scope, nhưng thường không biết invoice thuộc tenant nào. API nghiệp vụ phải tiếp tục kiểm tra quyền object, hoặc dùng PDP có dữ liệu đầy đủ.
+A gateway can validate access tokens and scopes, yet usually lacks knowledge of which tenant owns an invoice. Business APIs must continue enforcing object checks, or use a PDP with full resource data.
 
-### 12.2. Policy engine không hoạt động
+### 12.2. When the Policy Engine Fails
 
-Khi PDP/nguồn thuộc tính gặp lỗi, không nên tự chuyển sang “allow all”. Với resource được bảo vệ, dùng hành vi an toàn theo policy, ghi nhận lỗi và cảnh báo. Resource công khai cần policy công khai được cấu hình trước, không phải mở quyền do sự cố.
+When a PDP/attribute source errors, never fall back to "allow all." For protected resources, enforce safe policy behavior, log errors, and alert. Public resources need pre-configured public policies rather than opening access during outages.
 
-## 13. Ví dụ API: kiểm tra Resource ở backend
+## 13. API Example: Backend Resource Verification
 
-Giả sử ứng dụng có `GET /v1/invoices/{invoiceId}`. API cần xác minh credential, rồi kiểm tra object thật.
+Suppose an app exposes `GET /v1/invoices/{invoiceId}`. The API must verify credentials, then verify the real object.
 
 ~~~text
 function getInvoice(request):
@@ -440,9 +440,9 @@ function getInvoice(request):
     return allowedInvoiceFields(invoice, principal)
 ~~~
 
-Đây là pseudocode; trong ứng dụng thực, cần xử lý race condition, caching, policy consistency và chọn cách trả 403/404 tránh làm lộ object theo chính sách.
+This is pseudocode; real applications must handle race conditions, caching, policy consistency, and choosing 403 vs. 404 to avoid leaking object existence per policy.
 
-### 13.1. Ví dụ Java/Spring Security có kiểm tra quyền
+### 13.1. Java/Spring Security Example with Permission Checks
 
 ~~~java
 @Service
@@ -462,11 +462,11 @@ public class InvoiceQueryService {
 }
 ~~~
 
-Đoạn mã là **sườn giải thích**, không phải giải pháp production hoàn chỉnh. Cần bật method security, triển khai `canRead` dựa trên principal và resource đáng tin, đồng thời tránh trường hợp object bị đổi owner/tenant **sau lúc kiểm tra nhưng trước lúc đọc** (*time-of-check to time-of-use, TOCTOU*).
+This snippet is an **explanatory skeleton**, not a complete production solution. Method security must be enabled, `canRead` must rely on trusted principal and resource state, and protections must prevent owner/tenant swaps **between check and read** (*time-of-check to time-of-use, TOCTOU*).
 
-### 13.2. Kiểm soát tenant ngay ở query
+### 13.2. Controlling Tenant Directly in Queries
 
-Một hướng là lấy dữ liệu qua repository có điều kiện tenant được xác minh:
+One approach fetches data through a repository with verified tenant constraints:
 
 ~~~sql
 SELECT id, tenant_id, owner_id, status
@@ -478,11 +478,11 @@ ORDER BY id
 LIMIT :limit OFFSET :offset;
 ~~~
 
-`:trustedTenantId` và `:authorizedRegions` phải đến từ identity/policy tin cậy. Query chỉ là **ví dụ về lọc phạm vi**, chưa thể thay role, classification, SoD hay các điều kiện khác.
+`:trustedTenantId` and `:authorizedRegions` must come from trusted identity/policy sources. The query is only an **example of scope filtering**; it cannot replace role, classification, SoD, or other checks.
 
-## 14. Resource trong OAuth/OIDC và SSO
+## 14. Resource in OAuth/OIDC and SSO
 
-Một Resource Server có thể nhận access token:
+A Resource Server may receive an access token:
 
 ~~~json
 {
@@ -494,167 +494,167 @@ Một Resource Server có thể nhận access token:
 }
 ~~~
 
-API kiểm tra issuer, audience, signature/introspection, thời hạn, loại token và ràng buộc sender nếu có. Sau đó mới kiểm tra **scope, role và resource instance**.
+The API validates issuer, audience, signature/introspection, expiration, token type, and sender constraints if present. Only then does it check **scope, role, and resource instance**.
 
-Không nên:
+Never:
 
-- Dùng ID token OIDC thay access token API.
-- Tin `scope=invoice.read` là quyền đọc mọi hóa đơn.
-- Tin claim group/tenant không có hợp đồng rõ với issuer.
-- Tin header `X-Role: admin` do browser gửi.
-- Dùng việc ẩn nút giao diện để thay kiểm tra server.
+- Use an OIDC ID token instead of an API access token.
+- Treat `scope=invoice.read` as permission to read all invoices.
+- Trust group/tenant claims lacking a clear contract with the issuer.
+- Trust `X-Role: admin` headers sent by browsers.
+- Replace server-side checks with hidden UI buttons.
 
-### 14.1. Session/token mang quyền cũ
+### 14.1. Sessions/Tokens Carrying Stale Permissions
 
-Một JWT được phát trước Mover/Leaver có thể mang role hoặc region cũ tới khi hết hạn. Với tài nguyên nhạy cảm, cần cân nhắc access token ngắn hạn, introspection, policy freshness, revocation hoặc đọc entitlement hiện tại. Không có một cơ chế phù hợp với mọi IdP/API.
+A JWT issued before Mover/Leaver can retain old roles or regions until expiration. For sensitive resources, consider short-lived access tokens, introspection, policy freshness, revocation, or current-entitlement lookups. No single mechanism fits every IdP/API.
 
-### 14.2. MFA và step-up chỉ là điều kiện
+### 14.2. MFA and Step-Up Are Only Conditions
 
-API có thể yêu cầu MFA mới/đủ mạnh khi duyệt thanh toán. Nhưng MFA không tự cấp quyền `invoice.approve`, không thay hạn mức và SoD.
+An API may require fresh/strong MFA when approving payments. Yet MFA does not grant `invoice.approve` on its own, nor replace transaction limits and SoD.
 
-## 15. Resource trong Joiner Lifecycle
+## 15. Resource in the Joiner Lifecycle
 
-Khi nhân viên mới gia nhập, không chỉ cần tạo account mà còn **xác định phạm vi resource chính xác**.
+When a new employee joins, creating an account is not enough—**exact resource scope must also be established**.
 
-Ví dụ Châu vào phòng hỗ trợ Hà Nội:
+Example: Chau joins Hanoi support:
 
-1. HRIS xác minh danh tính, phòng ban, chi nhánh và ngày bắt đầu.
-2. IdP tạo danh tính, đăng ký SSO/MFA theo chính sách.
-3. IAM cấp role `support-agent` đúng phạm vi ticket Hà Nội.
-4. SCIM/API provisioning tạo account và đồng bộ group nếu ứng dụng hỗ trợ.
-5. Chủ ứng dụng hoặc dữ liệu phê duyệt quyền nhạy cảm riêng.
-6. API kiểm tra tenant/region trên mỗi ticket.
-7. Audit lưu role, scope, thời điểm hiệu lực và readback.
+1. HRIS verifies identity, department, branch, and start date.
+2. IdP creates identity and enrolls SSO/MFA per policy.
+3. IAM grants `support-agent` scoped strictly to Hanoi tickets.
+4. SCIM/API provisioning creates accounts and syncs groups if supported by the app.
+5. App or data owners approve sensitive permissions separately.
+6. API enforces tenant/region checks on every ticket.
+7. Audits record roles, scopes, effective timestamps, and readback.
 
-**Joiner sai:** cấp role `support-agent` nhưng mapping tới toàn bộ customer data, không giới hạn tenant/region. Đây là lỗi cấp quyền quá rộng ngay từ đầu.
+**Wrong Joiner:** granting `support-agent` mapped to all customer data without tenant/region limits. That is an initial over-provisioning flaw.
 
-### 15.1. Đăng ký account trước ngày bắt đầu
+### 15.1. Creating Accounts Before Start Date
 
-Có thể chuẩn bị tài khoản trước ngày làm việc, nhưng quyền với resource phải tuân thủ thời điểm hiệu lực theo chính sách. Không suy rằng đã có user ở SaaS nghĩa là user được quyền đọc tất cả tài nguyên ngay.
+Accounts may be prepared ahead of the start date, yet resource access must obey policy-defined effective times. Never assume a user existing in SaaS means they can read all resources immediately.
 
-## 16. Resource trong Mover Lifecycle
+## 16. Resource in the Mover Lifecycle
 
-Mover làm thay đổi nhu cầu quyền trong khi danh tính có thể vẫn hoạt động.
+Mover changes permission requirements while the identity may remain active.
 
-Ví dụ An chuyển Hà Nội sang Đà Nẵng:
+Example: An transfers from Hanoi to Da Nang:
 
-| Thành phần | Trước Mover | Sau Mover hợp lệ |
+| Component | Before Mover | Valid After Mover |
 |---|---|---|
-| Identity | `employee-120` | Giữ nguyên |
-| Role | `crm.support-agent` | Có thể giữ nguyên |
-| Scope | Ticket HN | Ticket DN |
+| Identity | `employee-120` | Unchanged |
+| Role | `crm.support-agent` | May remain unchanged |
+| Scope | HN tickets | DN tickets |
 | Attribute | `region=HN` | `region=DN` |
-| Direct shares | Một số file HN | Rà soát, thu hồi nếu không còn căn cứ |
-| Token/session | Có thể chứa claims HN | Hết hiệu lực theo chiến lược thu hồi |
+| Direct shares | Several HN files | Review, revoke if basis ended |
+| Token/session | May contain HN claims | Invalidated per revocation strategy |
 
-**Role không đổi nhưng quyền trên Resource đã đổi.** Nếu chỉ so sánh role thì có thể bỏ sót quyền chi nhánh cũ.
+**The role did not change, yet Resource permissions did.** Comparing roles alone can leave old branch access behind.
 
-### 16.1. Chuyển Resource owner
+### 16.1. Transferring Resource Ownership
 
-Trưởng dự án chuyển đội nhưng đang là owner của workspace. IAM cần quy trình để:
+A project lead moves teams while owning a workspace. IAM needs a process to:
 
-- Xác định owner nghiệp vụ/owner truy cập mới.
-- Phê duyệt chuyển quyền.
-- Kiểm tra phân loại dữ liệu và ranh giới tenant.
-- Đánh giá direct grants/share links hiện có.
-- Không sửa `createdBy` làm sai lịch sử.
-- Ghi audit và xác minh quyền của owner cũ đã thu hồi nếu cần.
+- Identify the new business/access owner.
+- Approve the ownership transfer.
+- Verify data classification and tenant boundaries.
+- Review existing direct grants/share links.
+- Preserve `createdBy` without falsifying history.
+- Audit and verify the old owner's permissions are revoked if needed.
 
-### 16.2. Quyền bàn giao có thời hạn
+### 16.2. Time-Limited Handover Access
 
-Có thể cho phép quyền chồng lấn ngắn để bàn giao, nhưng cần **mục đích, owner, phạm vi, approval, TTL và kiểm chứng thu hồi**. Không giữ vĩnh viễn quyền cũ vì “đề phòng sau này cần”.
+Short overlapping access for handover may be permitted, yet requires **purpose, owner, scope, approval, TTL, and revocation verification**. Never keep old permissions forever "just in case."
 
-## 17. Resource trong Leaver và Deprovisioning
+## 17. Resource in Leaver and Deprovisioning
 
-Một nhân viên nghỉ việc có thể là owner tài liệu, thành viên workspace, người nhận direct share hoặc người quản lý API credential. Disable account tại IdP chưa chắc gỡ toàn bộ những đường truy cập đó.
+A departing employee may be a document owner, workspace member, direct-share recipient, or API credential caretaker. Disabling the IdP account may not clear all those access paths.
 
-Quy trình Leaver nên:
+A Leaver process should:
 
-1. Nhận sự kiện nghỉ việc với identity ID và thời điểm có thẩm quyền.
-2. Chặn đăng nhập mới tại IdP/SSO.
-3. SCIM/API vô hiệu hóa account đích và thu hồi group/role.
-4. Thu hồi direct ACL, cloud grants, share links, API keys có liên quan.
-5. Đánh giá session, refresh token, access token và login cục bộ.
-6. Chuyển giao ownership của resource còn phục vụ nghiệp vụ.
-7. Đối soát effective permissions trên các hệ thống đích.
-8. Ghi `VERIFIED`, `PARTIAL`, `ESCALATED` theo bằng chứng.
+1. Receive the termination event with authoritative identity ID and timestamp.
+2. Block new logins at IdP/SSO.
+3. Deactivate target accounts and revoke groups/roles via SCIM/API.
+4. Revoke related direct ACLs, cloud grants, share links, and API keys.
+5. Evaluate sessions, refresh tokens, access tokens, and local logins.
+6. Transfer ownership of resources still serving business needs.
+7. Reconcile effective permissions across target systems.
+8. Record `VERIFIED`, `PARTIAL`, or `ESCALATED` based on evidence.
 
-### 17.1. Leaver của Subject không phải xóa Resource
+### 17.1. Subject Leaver Does Not Mean Deleting Resources
 
-Hóa đơn, ticket và tài liệu do nhân viên tạo có thể cần giữ vì nghiệp vụ hoặc kiểm toán. Thu hồi quyền cá nhân và bàn giao owner thường phù hợp hơn xóa mọi object.
+Invoices, tickets, and documents created by the employee may need retention for business or audit purposes. Revoking personal access and transferring ownership is usually preferable to deleting objects.
 
-### 17.2. Deprovisioning thất bại
+### 17.2. Failed Deprovisioning
 
-Một connector trả HTTP 200 nhưng role local hoặc share link vẫn còn có thể khiến resource truy cập được. **Lệnh được nhận không đủ để kết luận quyền đã hết.** Cần readback và kiểm tra đường truy cập theo mức rủi ro.
+A connector returning HTTP 200 while local roles or share links persist can leave resources accessible. **An accepted command is insufficient to conclude access is gone.** Perform readbacks and test access paths according to risk.
 
-## 18. Service Account, Workload Identity và Resource
+## 18. Service Accounts, Workload Identities, and Resources
 
-Service principal cũng là subject khi truy cập resource. Ví dụ job `svc-invoice-export-prod` đọc dataset tổng hợp rồi ghi báo cáo lên bucket.
+Service principals are also subjects when accessing resources. For example, job `svc-invoice-export-prod` reads an aggregated dataset and writes reports to a bucket.
 
-| Phần | Ví dụ | Điều kiện |
+| Item | Example | Condition |
 |---|---|---|
-| Principal | `svc-invoice-export-prod` | Có owner kỹ thuật/nghiệp vụ |
-| Action | `report.aggregate.read` | Không cấp quyền duyệt hóa đơn |
-| Source resource | Dataset tenant A | Không tự cấp đọc PII gốc |
-| Destination resource | Prefix `reports/tenant-A/` | Không ghi toàn bucket |
-| Credential | Workload federation hoặc client credential | Trust, rotation, TTL phù hợp |
-| Environment | Production | Tách staging nếu ranh giới cần |
-| Audit | Service ID, action, resource | Không log secret/token thô |
+| Principal | `svc-invoice-export-prod` | Has technical/business owner |
+| Action | `report.aggregate.read` | Not granted invoice approval |
+| Source resource | Tenant A dataset | Not implicitly granted raw PII reads |
+| Destination resource | Prefix `reports/tenant-A/` | Cannot write entire bucket |
+| Credential | Workload federation or client credential | Proper trust, rotation, TTL |
+| Environment | Production | Isolated from staging where boundaries require |
+| Audit | Service ID, action, resource | Never log raw secrets/tokens |
 
-### 18.1. Không dùng tài khoản cá nhân chạy job
+### 18.1. Do Not Run Jobs with Personal Accounts
 
-Workload phải có machine authentication, owner và permission độc lập. Khi chủ kỹ thuật nghỉ việc, thu hồi quyền cá nhân của họ và **bàn giao workload còn hợp lệ**, không xóa tự động một principal mà hệ thống khác đang phụ thuộc.
+Workloads must have independent machine authentication, ownership, and permissions. When a technical owner leaves, revoke their personal rights and **transfer valid workloads** rather than auto-deleting a principal other systems depend on.
 
-### 18.2. JML cho resource grants của workload
+### 18.2. JML for Workload Resource Grants
 
-- **Joiner:** tạo service principal, trust, audience, scope tối thiểu.
-- **Mover:** đổi API, tenant, môi trường, owner; thu hồi grant cũ.
-- **Leaver:** thu hồi credential, role, trust binding và effective access.
+- **Joiner:** create service principal, trust, audience, and minimal scope.
+- **Mover:** update APIs, tenants, environments, owner; revoke old grants.
+- **Leaver:** revoke credentials, roles, trust bindings, and effective access.
 
-## 19. Quyền tồn dư trên Resource và Reconciliation
+## 19. Residual Access on Resources and Reconciliation
 
-Phân biệt:
+Distinguish:
 
-- **Desired access:** quyền được phép theo policy, owner và trạng thái JML hiện tại.
-- **Observed grants:** membership, role và ACL đang tồn tại ở target.
-- **Effective access:** hành động resource thực sự chấp nhận sau khi tính inheritance, deny, session và điều kiện.
+- **Desired access:** permissions allowed under current policy, ownership, and JML state.
+- **Observed grants:** memberships, roles, and ACLs present in the target.
+- **Effective access:** actions the resource actually accepts after evaluating inheritance, denies, sessions, and conditions.
 
 ~~~text
-Grants cần cấp   = Quyền kỳ vọng chưa được cấp đúng
-Grants cần thu   = Các đường cấp quyền không còn căn cứ
-Hoàn thành        = Effective access phù hợp với policy hiện hành
+Grants to grant  = Expected permissions not yet properly granted
+Grants to revoke = Access paths lacking valid basis
+Complete         = Effective access matches current policy
 ~~~
 
-Phép trừ giữa các tập role đơn giản có thể không đúng nếu group lồng, direct grant, wildcard và deny policies cùng tồn tại.
+Simple set subtraction over roles can fail when nested groups, direct grants, wildcards, and deny policies coexist.
 
-| Nguồn quyền tồn dư | Vì sao không biến mất khi gỡ một role? |
+| Source of Residual Access | Why It Does Not Disappear When One Role Is Removed |
 |---|---|
-| Nested group | Group khác vẫn cấp role |
-| Direct ACL | Quyền riêng trên resource |
-| Local SaaS role | Không thuộc connector SCIM |
-| Cloud policy | Thừa hưởng từ project/resource policy |
-| Database GRANT | Grant độc lập với IdP |
-| Session/JWT | Claim đã phát hành còn được chấp nhận |
-| Share link | Capability token không phụ thuộc membership |
-| Service account | Credential riêng, owner cũ chưa xử lý |
+| Nested group | Another group still confers the role |
+| Direct ACL | Separate grant directly on the resource |
+| Local SaaS role | Outside SCIM connector scope |
+| Cloud policy | Inherited from project/resource policy |
+| Database GRANT | Independent of the IdP |
+| Session/JWT | Issued claims still accepted |
+| Share link | Capability token independent of membership |
+| Service account | Separate credential, unaddressed former owner |
 
-### 19.1. Trạng thái chưa hoàn tất phải minh bạch
+### 19.1. Incomplete States Must Be Transparent
 
-Nếu một target chưa xác minh thu hồi, workflow giữ `PENDING_VERIFICATION` hoặc `PARTIAL`, owner và hạn xử lý rõ ràng. Không biến tỷ lệ 9/10 hệ thống thành “Leaver đã hoàn tất” khi hệ thống còn lại có quyền production.
+If revocation on a target is unverified, keep the workflow in `PENDING_VERIFICATION` or `PARTIAL` with clear ownership and SLA. Never turn 9 out of 10 systems into "Leaver complete" when the remaining system holds production access.
 
-## 20. Audit Resource Authorization
+## 20. Auditing Resource Authorization
 
-Audit cần trả lời **“Ai đã làm hoặc cố làm gì trên tài nguyên nào, vì sao được cho phép hoặc bị từ chối?”**
+Audits must answer **"Who did or attempted to do what on which resource, and why was it permitted or denied?"**
 
-Thông tin thường cần:
+Information typically needed:
 
-- Principal ID tin cậy, loại user/workload, trạng thái JML.
-- Resource type, ID/namespace, tenant và classification.
-- Action, thời điểm, kênh truy cập.
-- Role/grant/quan hệ/thuộc tính quyết định, policy version.
-- Kết quả `PERMIT`, `DENY`, `STEP_UP` hoặc lỗi đánh giá.
-- Correlation ID liên kết request, IAM event và ticket.
-- Kết quả revoke, target readback và ngoại lệ nếu có.
+- Trusted principal ID, user/workload type, JML status.
+- Resource type, ID/namespace, tenant, and classification.
+- Action, timestamp, access channel.
+- Governing role/grant/relationship/attributes, policy version.
+- Result `PERMIT`, `DENY`, `STEP_UP`, or evaluation error.
+- Correlation ID linking request, IAM event, and ticket.
+- Revocation results, target readbacks, and exceptions if any.
 
 ~~~json
 {
@@ -676,26 +676,26 @@ Thông tin thường cần:
 }
 ~~~
 
-Đây là schema minh họa. Không lưu access token, password, private key, nội dung tài liệu hoặc PII không cần thiết vào log.
+This is an illustrative schema. Never store access tokens, passwords, private keys, document contents, or unnecessary PII in logs.
 
-### 20.1. Chỉ số vận hành
+### 20.1. Operational Metrics
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 |---|---|
-| Số request bị chặn sai tenant | Phát hiện truy cập vượt phạm vi hoặc cấu hình sai |
-| Tỷ lệ endpoint kiểm tra object-level | Đo độ phủ authorization |
-| Số direct grants/share links không owner/TTL | Tìm quyền tồn dư |
-| Thời gian thu hồi grants sau Mover/Leaver | Đánh giá rủi ro còn mở |
-| Tỷ lệ resource đủ owner/classification | Chất lượng thuộc tính policy |
-| Số vụ `PARTIAL` quá hạn | Theo dõi lỗi connector/đối soát |
-| Tỷ lệ audit có policy version | Truy xuất lý do quyết định |
-| Số workload grants thiếu owner | Quản lý định danh phi con người |
+| Cross-tenant blocked requests | Detect out-of-scope access or misconfigurations |
+| Share of endpoints enforcing object-level checks | Measure authorization coverage |
+| Direct grants/share links lacking owner/TTL | Find residual access |
+| Time to revoke grants after Mover/Leaver | Assess open exposure window |
+| Share of resources with complete owner/classification | Policy attribute quality |
+| Overdue `PARTIAL` cases | Track connector/reconciliation failures |
+| Share of audits with policy version | Trace decision rationale |
+| Workload grants lacking owner | Manage non-human identities |
 
-## 21. Case Study: tài liệu tài chính chuyển Owner khi người dùng Mover
+## 21. Case Study: Financial Document Ownership Transfer During User Mover
 
-### 21.1. Trước khi thay đổi
+### 21.1. Before the Change
 
-Document `DOC-778` thuộc tenant A, classification `confidential`, owner quản lý quyền là Hòa. Hòa chuyển sang đội khác rồi nghỉ việc.
+Document `DOC-778` belongs to tenant A, classified `confidential`, with access owner Hoa. Hoa transfers to another team and later leaves the company.
 
 ~~~json
 {
@@ -709,101 +709,101 @@ Document `DOC-778` thuộc tenant A, classification `confidential`, owner quản
 }
 ~~~
 
-### 21.2. Thực hiện trong Mover
+### 21.2. Actions During Mover
 
-1. HRIS ghi nhận Hòa đổi đội và thời điểm hiệu lực.
-2. IAM tính lại quyền kỳ vọng; những grants từ nhóm cũ bị rà soát.
-3. Chủ dữ liệu phê duyệt chuyển `accessOwner` cho Minh.
-4. API kiểm tra action `document.changeOwner` trên `DOC-778`.
-5. Tài liệu vẫn thuộc tenant A; metadata `createdBy` không bị ghi đè.
-6. Direct shares/share links được rà soát, quyền Hòa cũ được thu hồi theo policy.
-7. Hệ thống đọc lại effective access để xác minh.
+1. HRIS records Hoa's team transfer and effective time.
+2. IAM recomputes expected access; grants from old groups are reviewed.
+3. Data owner approves transferring `accessOwner` to Minh.
+4. API checks `document.changeOwner` on `DOC-778`.
+5. The document stays in tenant A; `createdBy` metadata is not overwritten.
+6. Direct shares/share links are reviewed, and Hoa's old permissions are revoked per policy.
+7. The system reads back effective access to verify.
 
-### 21.3. Thực hiện trong Leaver
+### 21.3. Actions During Leaver
 
-1. IdP chặn xác thực mới của Hòa.
-2. Provisioning gỡ group/role và vô hiệu hóa account ở ứng dụng.
-3. Xử lý ACL, token/session và đường truy cập còn lại.
-4. Minh tiếp tục quản lý `DOC-778`; dữ liệu và audit được giữ theo chính sách.
-5. Workflow đánh dấu VERIFIED khi có bằng chứng, hoặc PARTIAL nếu chưa thu hồi hết.
+1. IdP blocks new authentications for Hoa.
+2. Provisioning removes groups/roles and disables accounts in applications.
+3. Remaining ACLs, tokens/sessions, and access paths are handled.
+4. Minh continues managing `DOC-778`; data and audits are retained per policy.
+5. Workflow marks VERIFIED upon evidence, or PARTIAL if revocation is incomplete.
 
-**Bài học:** Thay đổi vòng đời **subject** có thể buộc thay **resource grants/owner**, nhưng không đồng nghĩa phải xóa resource.
+**Lesson:** **Subject** lifecycle changes may require updating **resource grants/owners**, yet do not mean deleting the resource.
 
-## 22. Ma trận kiểm thử Resource Authorization
+## 22. Resource Authorization Test Matrix
 
-| Thử nghiệm | Kết quả kỳ vọng |
+| Test | Expected Outcome |
 |---|---|
-| Không xác thực mà đọc resource nội bộ | Từ chối |
-| Token hợp lệ nhưng thiếu role | Từ chối |
-| Có role nhưng object thuộc tenant khác | Từ chối |
-| User đổi object ID trong URL | Kiểm tra lại quyền với object mới |
-| Có quyền read nhưng thử export | Từ chối nếu thiếu export |
-| Search/list gồm object không thuộc quyền | Không rò dữ liệu, count sai hoặc gợi ý |
-| Bulk update chứa object không đủ quyền | Kiểm tra từng object và chính sách transaction |
-| User thiếu quyền nhưng đổi owner | Từ chối |
-| Parent folder có quyền nhưng file restricted | Tôn trọng policy file |
-| Share link hết hạn hoặc revoke | Không truy cập |
-| Group bị gỡ nhưng direct ACL còn | Phát hiện quyền tồn dư |
-| Mover đổi HN sang DN | Chặn dữ liệu HN sau hạn thu hồi |
-| Leaver còn session cũ | Chặn theo policy và khả năng revocation |
-| Service principal truy cập nhầm tenant | Từ chối |
-| Gateway chặn nhưng backend có đường gọi trực tiếp | Backend không tin header tự giả |
-| Policy engine lỗi | Không fail-open tùy tiện |
-| Resource thiếu metadata bắt buộc | Không tự cấp quyền rộng |
-| Tài liệu đúng tenant, đúng role, đúng scope | Cho phép đúng action và field |
-| Tự tạo rồi tự duyệt, SoD cấm | Từ chối |
-| Export sinh file download | File và link mới cũng có authorization |
-| Resource đổi owner giữa check và use | Tránh TOCTOU, không cho quyền cũ vượt qua |
+| Unauthenticated read of internal resource | Deny |
+| Valid token but missing role | Deny |
+| Valid role, yet object belongs to another tenant | Deny |
+| User changes object ID in URL | Recheck permissions against new object |
+| Has read access but attempts export | Deny if lacking export permission |
+| Search/list includes unauthorized objects | No data leak, wrong count, or suggestions |
+| Bulk update contains unauthorized object | Check every object and transaction policy |
+| Unauthorized user changes owner | Deny |
+| Parent folder permits, yet file is restricted | Honor file policy |
+| Expired or revoked share link | No access |
+| Group removed while direct ACL remains | Detect residual access |
+| Mover transfers HN to DN | Block HN data after revocation window |
+| Leaver holds old session | Block per policy and revocation capability |
+| Service principal accesses wrong tenant | Deny |
+| Gateway blocks, yet backend has direct path | Backend never trusts forged headers |
+| Policy engine fails | Never fail-open arbitrarily |
+| Resource lacks required metadata | Never auto-grant broad access |
+| Correct tenant, role, and scope | Permit exact action and fields |
+| Self-created and self-approved where SoD forbids | Deny |
+| Export generates downloadable file | New file and link also enforce authorization |
+| Resource changes owner between check and use | Prevent TOCTOU; block stale permissions |
 
-**Thực hành kiểm thử:** Kết hợp positive tests, negative tests, boundary tests với dữ liệu được phép dùng. Không chỉ nhìn giao diện, cần kiểm tra API trực tiếp, export, search, worker nền và thời điểm Mover/Leaver.
+**Testing practice:** Combine positive tests, negative tests, and boundary tests using authorized test data. Look beyond the UI to test direct APIs, exports, search, background workers, and Mover/Leaver transitions.
 
-## 23. Những hiểu lầm thường gặp
+## 23. Common Misconceptions
 
-**“Resource chính là URL.”** URL là một cách định vị; resource là object/đối tượng được bảo vệ, có thể có nhiều alias.
+**"A Resource is just a URL."** A URL is one locator; a resource is the protected object, which may have multiple aliases.
 
-**“Role viewer nghĩa là đọc mọi instance.”** Không; còn owner/tenant/classification và các điều kiện khác.
+**"A viewer role means reading every instance."** No; owner/tenant/classification and other conditions still apply.
 
-**“UUID không đoán được nên không cần kiểm tra quyền.”** Sai; ID có thể lộ và không thay authorization.
+**"UUIDs cannot be guessed, so permission checks aren't needed."** False; IDs can leak and do not replace authorization.
 
-**“SSO/MFA thành công thì không cần object authorization.”** Sai; authentication khác authorization.
+**"Successful SSO/MFA means object authorization isn't needed."** False; authentication differs from authorization.
 
-**“Tác giả luôn là owner.”** Không mặc định; createdBy phục vụ audit, owner có thể chuyển hợp lệ.
+**"The author is always the owner."** Not by default; `createdBy` serves auditing, and ownership can legitimately transfer.
 
-**“Group SCIM bị gỡ thì tất cả file đều hết quyền.”** Không nếu còn direct ACL, role local hoặc share link.
+**"Removing a SCIM group revokes all file access."** Not if direct ACLs, local roles, or share links remain.
 
-**“Gateway đã kiểm tra token nên backend không cần phân quyền.”** Gateway có thể thiếu metadata resource; service phải kiểm soát object-level.
+**"The gateway already checked the token, so the backend needs no authorization."** Gateways often lack resource metadata; services must enforce object-level checks.
 
-**“Leaver nghĩa là xóa mọi tài liệu nhân viên từng tạo.”** Không; phải thu hồi quyền và bàn giao/lưu dữ liệu đúng chính sách.
+**"Leaver means deleting every document the employee created."** No; revoke access and transfer/retain data per policy.
 
-**“Service principal không có Mover/Leaver.”** Sai; workload thay API/môi trường/owner cũng đổi quyền resource.
+**"Service principals have no Mover/Leaver."** False; workloads changing APIs, environments, or owners also alter resource permissions.
 
-## 24. Checklist thiết kế Resource Authorization
+## 24. Resource Authorization Design Checklist
 
-1. **Inventory:** Resource type, ID, tenant, owner, classification rõ ràng?
-2. **Namespace:** Không nhầm resource giữa tenant/environment/project?
-3. **Action:** Read, update, export, approve, share, admin được tách?
-4. **Principal:** User, guest hay workload và nguồn xác thực tin cậy?
-5. **Policy:** Có owner, version, approval và cách giải quyết xung đột?
-6. **RBAC:** Role đi với resource scope và quyền tối thiểu?
-7. **ABAC:** Thuộc tính subject/resource có nguồn và độ mới hợp lệ?
-8. **ACL/ReBAC:** Direct grants và quyền kế thừa được tính?
-9. **Tenant isolation:** Query/API kiểm tra tenant thực của object?
-10. **BOLA:** Mỗi object instance đều được authorization?
-11. **BFLA:** Endpoint admin/export/bulk có quyền riêng?
-12. **List/search/export:** Không trả tài nguyên không thuộc quyền?
-13. **Derived resources:** Download link, report và file export cũng được bảo vệ?
-14. **PEP/PDP:** Không có đường bypass server-side enforcement?
-15. **OAuth/OIDC:** Access token được xác minh nhưng không thay resource policy?
-16. **Joiner:** Quyền mới đúng scope và thời điểm hiệu lực?
-17. **Mover:** Scope, owner, group/direct shares cũ được rà soát và gỡ?
-18. **Leaver:** Account, ACL, session/token, link và credential được xử lý?
-19. **Workload:** Service account có owner, scopes, trust và lifecycle riêng?
-20. **Cache:** Quyền cũ không sống quá thời hạn rủi ro?
-21. **Readback:** Effective access tại target đã được xác minh?
-22. **Audit:** Có principal/action/resource/policy/decision mà không lộ bí mật?
-23. **Negative tests:** Sai tenant, sai role, đổi ID, hết hạn, bulk và download bị chặn?
-24. **Ngoại lệ:** Quyền tạm có người duyệt, TTL và xác minh thu hồi?
+1. **Inventory:** Are resource type, ID, tenant, owner, and classification clear?
+2. **Namespace:** Is there no confusion across tenants/environments/projects?
+3. **Action:** Are read, update, export, approve, share, and admin separated?
+4. **Principal:** Are user, guest, or workload and trusted auth sources defined?
+5. **Policy:** Are owner, version, approval, and conflict resolution defined?
+6. **RBAC:** Are roles paired with resource scopes and least privilege?
+7. **ABAC:** Do subject/resource attributes have valid sources and freshness?
+8. **ACL/ReBAC:** Are direct grants and inherited permissions evaluated?
+9. **Tenant isolation:** Do queries/APIs verify the object's true tenant?
+10. **BOLA:** Is every object instance authorized?
+11. **BFLA:** Do admin/export/bulk endpoints have dedicated permissions?
+12. **List/search/export:** Are unauthorized resources excluded from output?
+13. **Derived resources:** Are download links, reports, and export files also protected?
+14. **PEP/PDP:** Are there no bypasses around server-side enforcement?
+15. **OAuth/OIDC:** Are access tokens validated without replacing resource policies?
+16. **Joiner:** Do new grants match scope and effective timestamps?
+17. **Mover:** Are old scopes, owners, groups, and direct shares reviewed and removed?
+18. **Leaver:** Are accounts, ACLs, sessions/tokens, links, and credentials handled?
+19. **Workload:** Do service accounts have separate owners, scopes, trust, and lifecycles?
+20. **Cache:** Do stale permissions not outlive risk thresholds?
+21. **Readback:** Is effective access verified at target systems?
+22. **Audit:** Are principal/action/resource/policy/decision logged without exposing secrets?
+23. **Negative tests:** Are wrong tenant, wrong role, swapped ID, expired, bulk, and download blocked?
+24. **Exceptions:** Do temporary grants have an approver, TTL, and verified revocation?
 
 ---
 
-**Ghi nhớ:** **Resource là đối tượng hoặc phạm vi được bảo vệ trong Authorization**, không phải bản thân token hay một bước xác thực. Quyết định an toàn kết hợp **Subject + Action + Resource + Environment + Policy**, và phải kiểm tra ở **object thực**, tenant, owner, classification và trạng thái. RBAC nhóm quyền theo vai trò; ABAC xét thuộc tính; ACL/ReBAC diễn đạt quan hệ. Trong vòng đời **Joiner–Mover–Leaver**, IdP/SSO, SCIM và hệ thống đích phải phối hợp cập nhật quyền; chỉ **đối soát quyền hiệu lực ở resource** mới chứng minh đã cấp đúng và thu hồi được **quyền truy cập tồn dư**.
+**Key Takeaways:** **A Resource is the protected object or scope in Authorization**, not the token itself or an authentication step. Secure decisions combine **Subject + Action + Resource + Environment + Policy**, checking the **actual object**, tenant, owner, classification, and state. RBAC groups permissions by role; ABAC evaluates attributes; ACL/ReBAC express relationships. Across **Joiner–Mover–Leaver**, IdP/SSO, SCIM, and target systems must coordinate updates; only **reconciling effective permissions at the resource** proves access was properly granted and **residual access** was eliminated.

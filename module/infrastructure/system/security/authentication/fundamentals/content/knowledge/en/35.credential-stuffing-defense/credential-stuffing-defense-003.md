@@ -1,396 +1,396 @@
-# Credential stuffing (Tấn công nhồi nhét thông tin đăng nhập)
+# Credential stuffing
 
-> **Chương:** Chống đoán credential  
-> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — tìm hiểu nguyên lý xác thực danh tính từ credential, mật khẩu, MFA, passkey và chứng chỉ đến token, phiên, liên kết danh tính và khôi phục tài khoản. Người học biết mô hình hóa ranh giới tin cậy, phòng chống phishing, replay, lạm dụng đăng nhập và thiết kế luồng xác thực an toàn.
+> **Chapter:** Credential guessing defense  
+> **Module:** SECURITY_AUTHENTICATION_FUNDAMENTALS — learn identity authentication principles from credentials, passwords, MFA, passkeys, and certificates to tokens, sessions, identity federation, and account recovery. Learners know how to model trust boundaries, prevent phishing, replay, and login abuse, and design secure authentication flows.
 >
-> **Trọng tâm:** Hiểu cách attacker tự động thử các cặp username/password bị lộ từ dịch vụ khác trên một hệ thống; thiết kế phòng thủ nhiều lớp để giảm khả năng chiếm tài khoản, phát hiện đăng nhập bất thường, bảo vệ recovery và xử lý sự cố mà không khóa nhầm người dùng hợp lệ.
+> **Focus:** Understand how attackers automatically test username/password pairs leaked from other services on a system; design multi-layered defenses to reduce account takeover likelihood, detect anomalous logins, protect recovery, and respond to incidents without mistakenly locking out legitimate users.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích credential stuffing và phân biệt với brute force, password spraying, phishing và credential replay.
-2. Mô tả vòng đời tấn công từ dữ liệu credential bị lộ, tự động hóa thử đăng nhập đến chiếm phiên và khai thác tài khoản.
-3. Nhận diện các dấu hiệu ở cấp tài khoản, IP/ASN, thiết bị, endpoint, tenant và chuỗi sự kiện.
-4. Thiết kế rate limit nhiều chiều, bot mitigation, challenge và phản hồi đăng nhập an toàn.
-5. Đánh giá vai trò và giới hạn của MFA, passkey, password screening và risk-based authentication.
-6. Bảo vệ password reset, account recovery, session, refresh token và các đường đăng nhập thay thế.
-7. Xây dựng quy trình ứng phó khi phát hiện credential stuffing hoặc tài khoản có dấu hiệu bị chiếm.
-8. Thiết kế kiểm thử hiệu quả, đo false positive/negative và bảo vệ dữ liệu telemetry.
+1. Explain credential stuffing and distinguish it from brute force, password spraying, phishing, and credential replay.
+2. Describe the attack lifecycle from leaked credential data and automated login attempts to session hijacking and account exploitation.
+3. Identify indicators at the account, IP/ASN, device, endpoint, tenant, and event-sequence levels.
+4. Design multi-dimensional rate limits, bot mitigation, challenges, and secure login responses.
+5. Evaluate the roles and limitations of MFA, passkeys, password screening, and risk-based authentication.
+6. Protect password reset, account recovery, sessions, refresh tokens, and alternative login paths.
+7. Build response procedures when credential stuffing is detected or accounts show signs of takeover.
+8. Design effectiveness testing, measure false positives/negatives, and protect telemetry data.
 
-## 1. Credential stuffing là gì?
+## 1. What is credential stuffing?
 
-**Credential stuffing (tấn công nhồi nhét thông tin đăng nhập)** là kiểu tấn công trong đó attacker sử dụng các cặp username/password đã bị lộ hoặc đánh cắp từ một dịch vụ để thử đăng nhập vào một dịch vụ khác.
+**Credential stuffing** is an attack type in which an attacker uses username/password pairs leaked or stolen from one service to attempt logins on another service.
 
-Cuộc tấn công dựa trên thói quen tái sử dụng mật khẩu. Nếu một người dùng dùng cùng mật khẩu ở diễn đàn, cửa hàng trực tuyến và cổng học tập, việc lộ thông tin ở một nơi có thể giúp attacker truy cập các tài khoản còn lại.
+The attack relies on password reuse habits. If a user uses the same password across a forum, an online store, and a learning portal, an exposure in one place can allow an attacker to access the remaining accounts.
 
-Ví dụ:
+Example:
 
-1. Một dịch vụ bên ngoài bị rò rỉ dữ liệu tài khoản.
-2. Attacker thu thập các cặp email/password từ dữ liệu đó.
-3. Bot thử những cặp này trên trang đăng nhập của Learning Platform.
-4. Một phần nhỏ credential vẫn còn đúng vì người dùng tái sử dụng mật khẩu.
-5. Attacker đăng nhập thành công, lấy dữ liệu, thay đổi thông tin khôi phục hoặc tạo phiên duy trì truy cập.
+1. An external service suffers an account data breach.
+2. An attacker collects email/password pairs from that data.
+3. Bots test those pairs on the Learning Platform login page.
+4. A small fraction of credentials are still valid because users reused passwords.
+5. The attacker signs in successfully, exfiltrates data, changes recovery details, or establishes sessions to maintain access.
 
-Điểm nguy hiểm là nhiều lần thử có thể là **credential hợp lệ**. Vì vậy, chỉ kiểm tra mật khẩu có đúng hay không không đủ để nhận ra tài khoản đang bị truy cập bởi người khác.
+The danger is that many attempts may use **valid credentials**. Therefore, simply checking whether a password is correct is insufficient to detect that an account is being accessed by someone else.
 
-### Tác động
+### Impact
 
-- Chiếm tài khoản (account takeover).
-- Truy cập dữ liệu cá nhân, hồ sơ học tập hoặc thông tin thanh toán.
-- Thay đổi email/điện thoại khôi phục và khóa chủ tài khoản thật.
-- Đăng ký authenticator hoặc passkey mới để duy trì quyền truy cập.
-- Lạm dụng tài khoản để gửi spam, lừa đảo hoặc tấn công người khác.
-- Dùng một tài khoản bị chiếm làm bàn đạp truy cập dịch vụ liên kết.
+- Account takeover.
+- Access to personal data, learning records, or payment information.
+- Changing recovery email/phone and locking out the legitimate account owner.
+- Registering a new authenticator or passkey to maintain access.
+- Abusing the account to send spam, phishing, or attack others.
+- Using one compromised account as a stepping stone to access federated services.
 
-Credential stuffing có thể gây thiệt hại ngay cả khi mật khẩu của hệ thống mục tiêu được hash đúng cách. Hashing bảo vệ mật khẩu lưu trữ khi database bị lộ; nó không ngăn attacker thử một mật khẩu hợp lệ mà người dùng đã tái sử dụng.
+Credential stuffing can cause damage even if the target system hashes passwords properly. Hashing protects stored passwords when the database is exposed; it does not stop an attacker from submitting a valid password that the user reused.
 
-## 2. Phân biệt các kiểu tấn công đoán và tái sử dụng credential
+## 2. Distinguishing credential guessing and reuse attacks
 
-Các thuật ngữ có liên quan nhưng mô tả hành vi khác nhau:
+The terms are related but describe different behaviors:
 
-| Kiểu tấn công | Cách thực hiện | Dấu hiệu thường gặp |
+| Attack type | How it is carried out | Common indicators |
 | --- | --- | --- |
-| **Credential stuffing** | Thử nhiều cặp username/password đã có từ nguồn rò rỉ. | Nhiều tài khoản, nhiều cặp credential, automation và phân tán IP. |
-| **Brute force** | Thử nhiều mật khẩu cho một tài khoản hoặc một nhóm nhỏ tài khoản. | Nhiều lần thử trên cùng username, có thể theo mẫu từ điển. |
-| **Password spraying** | Thử một số ít mật khẩu phổ biến trên nhiều tài khoản. | Một mật khẩu hoặc nhóm mật khẩu được thử trên nhiều username. |
-| **Phishing** | Lừa người dùng tự nhập credential hoặc phê duyệt đăng nhập. | Trang giả mạo, email/tin nhắn dụ bấm link, thông tin đăng nhập bị gửi cho attacker. |
-| **Credential replay** | Phát lại credential, token hoặc bằng chứng đã thu thập được. | Dùng lại dữ liệu xác thực cũ; có thể cần nonce, timestamp hoặc proof-of-possession để ngăn. |
+| **Credential stuffing** | Tries many existing username/password pairs from leaked sources. | Many accounts, many credential pairs, automation, and distributed IPs. |
+| **Brute force** | Tries many passwords against one account or a small group of accounts. | Many attempts on the same username, possibly following dictionary patterns. |
+| **Password spraying** | Tries a small number of common passwords across many accounts. | One password or password group tried across many usernames. |
+| **Phishing** | Tricks users into entering credentials or approving a login themselves. | Spoofed pages, lure emails/messages with links, credentials sent to attacker. |
+| **Credential replay** | Replays captured credentials, tokens, or proofs. | Reuse of old authentication data; may require nonces, timestamps, or proof-of-possession to prevent. |
 
-Một chiến dịch có thể kết hợp nhiều kỹ thuật. Ví dụ, attacker dùng credential stuffing để tìm tài khoản có mật khẩu đúng, sau đó phishing hoặc MFA fatigue để vượt qua lớp xác thực bổ sung.
+A campaign can combine multiple techniques. For example, an attacker uses credential stuffing to find accounts with matching passwords, then uses phishing or MFA fatigue to bypass additional authentication layers.
 
-### Vì sao phân biệt quan trọng?
+### Why does the distinction matter?
 
-- Brute force thường cần giảm số lần đoán trên một tài khoản.
-- Password spraying cần theo dõi số tài khoản khác nhau bị thử từ cùng nguồn.
-- Credential stuffing cần phát hiện mẫu đăng nhập phân tán và tỷ lệ thành công bất thường.
-- Phishing cần bảo vệ người dùng và ưu tiên phương thức chống phishing.
-- Credential replay cần ràng buộc bằng chứng với request, phiên hoặc transaction.
+- Brute force typically requires reducing guesses per account.
+- Password spraying requires tracking how many distinct accounts are probed from the same source.
+- Credential stuffing requires detecting distributed login patterns and unusual success rates.
+- Phishing requires protecting users and preferring phishing-resistant methods.
+- Credential replay requires binding proof to the request, session, or transaction.
 
-Một bộ đếm thất bại duy nhất cho mỗi IP sẽ bỏ sót chiến dịch phân tán và có thể khóa nhầm người dùng hợp lệ dùng chung NAT.
+A single failure counter per IP will miss distributed campaigns and can mistakenly lock out legitimate users sharing NAT.
 
-## 3. Vòng đời của một cuộc credential stuffing
+## 3. Lifecycle of a credential stuffing attack
 
 ~~~mermaid
 flowchart TD
-    A["Credential bị lộ ở dịch vụ khác"] --> B["Thu thập và chuẩn hóa danh sách"]
-    B --> C["Chia nhỏ username/password"]
-    C --> D["Bot thử đăng nhập vào dịch vụ mục tiêu"]
-    D --> E{"Kết quả đăng nhập"}
-    E -->|"Sai"| F["Thử cặp tiếp theo hoặc đổi nguồn"]
+    A["Credentials leaked at another service"] --> B["Collect and normalize list"]
+    B --> C["Split username/password pairs"]
+    C --> D["Bot attempts login on target service"]
+    D --> E{"Login outcome"}
+    E -->|"Wrong"| F["Try next pair or rotate source"]
     F --> D
-    E -->|"Đúng"| G["Đánh dấu tài khoản có thể chiếm"]
-    G --> H["Duy trì phiên và thăm dò tài khoản"]
-    H --> I["Đổi recovery, đăng ký authenticator hoặc khai thác dữ liệu"]
-    I --> J["Chiếm quyền lâu dài hoặc lạm dụng tài khoản"]
+    E -->|"Correct"| G["Mark account as takeable"]
+    G --> H["Maintain session and probe account"]
+    H --> I["Change recovery, enroll authenticator, or exploit data"]
+    I --> J["Long-term takeover or account abuse"]
 ~~~
 
-Các giai đoạn giúp xác định điểm can thiệp:
+These stages help identify intervention points:
 
-1. **Nguồn credential:** thông tin có thể đến từ breach dump, malware, phishing hoặc mua bán dữ liệu.
-2. **Chuẩn bị:** attacker chuẩn hóa username, loại bản ghi trùng và thử nhiều định dạng.
-3. **Tự động hóa:** bot gửi login request qua proxy, residential IP hoặc nhiều thiết bị.
-4. **Xác thực:** hệ thống mục tiêu trả kết quả đúng/sai và có thể vô tình tiết lộ trạng thái tài khoản.
-5. **Sau đăng nhập:** attacker kiểm tra dữ liệu, thay đổi profile, recovery channel hoặc authenticator.
-6. **Duy trì và mở rộng:** tạo session/token, kết nối ứng dụng liên kết hoặc dùng tài khoản làm nguồn tấn công tiếp.
+1. **Credential source:** data may come from breach dumps, malware, phishing, or data markets.
+2. **Preparation:** attackers normalize usernames, deduplicate records, and test multiple formats.
+3. **Automation:** bots send login requests through proxies, residential IPs, or multiple devices.
+4. **Authentication:** the target system returns right/wrong results and may inadvertently leak account status.
+5. **Post-login:** attackers inspect data and alter profiles, recovery channels, or authenticators.
+6. **Persistence and expansion:** create sessions/tokens, connect linked apps, or use the account as a launchpad for further attacks.
 
-Phòng thủ cần bảo vệ cả trước và sau khi đăng nhập. Chỉ chặn request sai mật khẩu sẽ bỏ qua trường hợp attacker đã tìm được cặp credential đúng.
+Defense must protect both before and after login. Blocking only wrong-password requests misses cases where the attacker has already found a valid credential pair.
 
-## 4. Vì sao một dịch vụ có thể bị tấn công dù không bị rò rỉ mật khẩu?
+## 4. Why can a service be attacked even without suffering a password leak?
 
-Credential stuffing thường khai thác việc người dùng tái sử dụng mật khẩu, chứ không nhất thiết khai thác lỗi lưu mật khẩu của dịch vụ mục tiêu.
+Credential stuffing typically exploits password reuse by users, not necessarily a password storage flaw at the target service.
 
-Ví dụ:
+Example:
 
-- Người dùng đặt cùng mật khẩu cho email cá nhân và tài khoản học tập.
-- Dịch vụ bên ngoài bị xâm nhập và lộ cặp email/password.
-- Attacker thử cặp đó ở Learning Platform.
-- Nếu mật khẩu vẫn được tái sử dụng, đăng nhập có thể thành công.
+- A user sets the same password for personal email and a learning account.
+- The external service is breached and leaks email/password pairs.
+- An attacker tries that pair at Learning Platform.
+- If the password is still reused, login can succeed.
 
-Ngay cả khi Learning Platform dùng Argon2id hoặc thuật toán password hashing mạnh, attacker vẫn có thể gửi password dạng rõ qua TLS đến login endpoint. Server cần so sánh với password hash và nếu trùng thì xác thực thành công. Thuật toán hash không thể biết mật khẩu đó đã bị lộ ở một dịch vụ khác.
+Even when Learning Platform uses Argon2id or a strong password hashing algorithm, an attacker can still send the plaintext password over TLS to the login endpoint. The server must compare it against the password hash and authenticate if it matches. A hash algorithm cannot know that the password was exposed at another service.
 
-### Hashing vẫn rất quan trọng
+### Hashing still matters greatly
 
-Mật khẩu cần được lưu bằng password hashing function chuyên dụng, có salt riêng và cost phù hợp, ví dụ Argon2id theo policy hiện hành. Không lưu plaintext hoặc mã hóa có thể giải ngược để dùng thay hash. Pepper có thể bổ sung lớp bảo vệ nếu được quản lý tách biệt.
+Passwords must be stored using a dedicated password hashing function with a unique salt and appropriate cost, such as Argon2id per current policy. Do not store plaintext or reversible encryption instead of hashes. A pepper can add a layer of protection if managed separately.
 
-Nhưng đây là biện pháp bảo vệ database khi bị lộ. Chống credential stuffing cần thêm kiểm soát tại login, MFA/passkey, screening mật khẩu bị lộ, telemetry và response.
+However, this protects the database if exposed. Defending against credential stuffing additionally requires controls at login, MFA/passkeys, breached-password screening, telemetry, and response.
 
-## 5. Phòng thủ nhiều lớp
+## 5. Defense in depth
 
-Không có một biện pháp duy nhất loại bỏ credential stuffing. Một thiết kế thực tế kết hợp:
+No single measure eliminates credential stuffing. A practical design combines:
 
-| Lớp | Kiểm soát | Mục tiêu |
+| Layer | Controls | Goal |
 | --- | --- | --- |
-| Credential | Mật khẩu riêng, password screening, hash mạnh. | Giảm khả năng credential tái sử dụng và bảo vệ dữ liệu lưu trữ. |
-| Authentication | MFA, passkey/WebAuthn, step-up. | Ngăn một password đơn lẻ đủ để chiếm tài khoản. |
-| Abuse prevention | Rate limit, bot detection, challenge. | Giảm tự động hóa và tốc độ thử credential. |
-| Risk evaluation | Device/network/velocity/account signals. | Phát hiện mẫu bất thường và chọn hành động thích hợp. |
-| Session/token | Session rotation, revoke, token lifecycle. | Hạn chế duy trì truy cập sau khi credential bị lạm dụng. |
-| Recovery | Recovery proof, notification, cooling-off. | Ngăn attacker dùng recovery để giữ quyền kiểm soát. |
-| Monitoring/response | Alert, investigation, incident playbook. | Phát hiện và xử lý tài khoản đã bị truy cập trái phép. |
+| Credential | Unique passwords, password screening, strong hashing. | Reduce reused credentials and protect stored data. |
+| Authentication | MFA, passkey/WebAuthn, step-up. | Prevent a password alone from being sufficient to take over an account. |
+| Abuse prevention | Rate limits, bot detection, challenges. | Slow down automation and credential attempt velocity. |
+| Risk evaluation | Device/network/velocity/account signals. | Detect anomalous patterns and choose appropriate actions. |
+| Session/token | Session rotation, revocation, token lifecycle. | Limit persistent access after credential abuse. |
+| Recovery | Recovery proof, notifications, cooling-off. | Prevent attackers from using recovery to retain control. |
+| Monitoring/response | Alerts, investigation, incident playbooks. | Detect and remediate accounts accessed without authorization. |
 
-Các lớp bổ trợ nhau. Ví dụ, MFA làm giảm khả năng đăng nhập bằng password bị lộ, nhưng nếu recovery yếu hoặc có đường đăng nhập legacy bỏ qua MFA thì attacker vẫn có thể vượt qua.
+Layers reinforce each other. For example, MFA reduces the chance of logging in with a leaked password, but if recovery is weak or a legacy login path bypasses MFA, attackers can still get around it.
 
-## 6. Rate limiting nhiều chiều
+## 6. Multi-dimensional rate limiting
 
-Rate limiting giới hạn tốc độ request để làm chậm automation và giảm số lần thử credential. Cần theo dõi nhiều chiều vì attacker có thể phân tán traffic.
+Rate limiting restricts request rates to slow automation and reduce credential attempt volume. Multiple dimensions must be tracked because attackers can distribute traffic.
 
-### Các chiều cần theo dõi
+### Dimensions to monitor
 
-| Chiều | Chỉ số ví dụ | Rủi ro cần phát hiện |
+| Dimension | Example metric | Risk to detect |
 | --- | --- | --- |
-| Tài khoản | Số lần thất bại theo subject/email trong cửa sổ thời gian. | Brute force, nhắm mục tiêu một tài khoản. |
-| IP | Số lần login và số username khác nhau từ IP. | Bot tập trung, password spraying. |
-| ASN/network | Số tài khoản và tỷ lệ thất bại theo ASN. | Traffic tập trung từ cloud hoặc mạng có reputation thấp. |
-| Thiết bị | Số tài khoản được thử từ device/browser signal. | Automation hoặc device farm. |
-| Endpoint | Login, password reset, OTP send, recovery request. | Abuse trên các luồng liên quan. |
-| Tenant | Tỷ lệ thất bại và số subject bị nhắm tới. | Chiến dịch tập trung vào một tổ chức. |
-| Toàn hệ thống | Tổng request, success ratio, concurrency. | Tấn công phân tán hoặc tăng đột biến diện rộng. |
+| Account | Failures per subject/email within a time window. | Brute force, targeting a single account. |
+| IP | Login attempts and distinct usernames from an IP. | Concentrated bots, password spraying. |
+| ASN/network | Account counts and failure ratios per ASN. | Traffic concentrated from cloud or low-reputation networks. |
+| Device | Accounts probed from a device/browser signal. | Automation or device farms. |
+| Endpoint | Login, password reset, OTP send, recovery requests. | Abuse on related flows. |
+| Tenant | Failure rate and number of targeted subjects. | Campaigns focused on an organization. |
+| System-wide | Total requests, success ratio, concurrency. | Distributed attacks or widespread spikes. |
 
-### Kết hợp cửa sổ thời gian
+### Combining time windows
 
-- Fixed window dễ tổng hợp nhưng có thể tạo burst ở ranh giới hai cửa sổ.
-- Sliding window phản ánh tần suất liên tục tốt hơn.
-- Token bucket cho phép burst nhỏ trong giới hạn trung bình.
-- Progressive delay tăng thời gian chờ khi hành vi đáng ngờ tiếp tục.
-- Challenge có thể được yêu cầu khi tín hiệu vượt ngưỡng.
+- Fixed window is easy to aggregate but can allow bursts across window boundaries.
+- Sliding window reflects continuous rates better.
+- Token bucket allows small bursts within an average limit.
+- Progressive delay increases wait time as suspicious behavior continues.
+- Challenges can be required when signals cross thresholds.
 
-Ngưỡng phải được hiệu chỉnh theo lưu lượng thật, loại tài khoản và endpoint. Ngưỡng quá thấp có thể cản trở lớp học hoặc đợt onboarding có nhiều người đăng nhập cùng lúc.
+Thresholds must be tuned to real traffic, account types, and endpoints. Overly low thresholds can disrupt classrooms or onboarding waves where many users sign in simultaneously.
 
-### Tránh lockout denial of service
+### Avoiding lockout denial of service
 
-Nếu mỗi lần nhập sai đều khóa tài khoản trong thời gian dài, attacker có thể cố tình gửi sai password để khóa hàng nghìn người dùng. Nên kết hợp rate limit theo nguồn, progressive delay, challenge và kiểm soát theo tài khoản.
+If every failed attempt locks an account for a long period, an attacker can intentionally send wrong passwords to lock out thousands of users. Combine source-based rate limits, progressive delays, challenges, and per-account controls.
 
-Có thể tạm hạn chế request đăng nhập mà không chuyển tài khoản sang trạng thái suspended dài hạn. Thông báo cần tránh tiết lộ quá nhiều về việc tài khoản có tồn tại hoặc đang bị nhắm tới.
+Login requests can be temporarily throttled without moving the account into a long-term suspended state. Messages should avoid revealing too much about whether an account exists or is being targeted.
 
-## 7. Bot mitigation và challenge
+## 7. Bot mitigation and challenges
 
-Bot mitigation giúp phân biệt hành vi tự động với tương tác người dùng hợp lệ. Các tín hiệu có thể gồm tốc độ request, browser behavior, cookie continuity, TLS/network fingerprint và các challenge được hỗ trợ.
+Bot mitigation helps distinguish automated behavior from legitimate user interaction. Signals may include request velocity, browser behavior, cookie continuity, TLS/network fingerprints, and supported challenges.
 
-### Các biện pháp thường gặp
+### Common measures
 
-- WAF hoặc bot management ở edge.
-- Rate limit và concurrency limit.
-- Challenge tương tác hoặc proof theo policy.
-- Phân tích request sequence và hành vi bất thường.
-- Reputation của IP/ASN/device, có TTL và nguồn rõ ràng.
-- Phát hiện automation qua mẫu traffic thay vì chỉ dựa vào User-Agent.
+- WAF or bot management at the edge.
+- Rate limits and concurrency limits.
+- Interactive challenges or proof per policy.
+- Request sequence analysis and anomaly detection.
+- IP/ASN/device reputation with clear TTLs and provenance.
+- Automation detection via traffic patterns rather than relying solely on User-Agent.
 
-### Challenge không phải bằng chứng danh tính
+### Challenges are not identity proof
 
-CAPTCHA hoặc challenge thành công chỉ cho thấy request đã vượt qua một bài kiểm tra chống bot nhất định. Nó không chứng minh người gửi là chủ tài khoản và không thay thế password/MFA/passkey.
+Passing a CAPTCHA or challenge only shows the request cleared a specific anti-bot check. It does not prove the sender is the account owner and does not replace passwords/MFA/passkeys.
 
-Challenge có thể gây khó khăn cho người dùng khuyết tật, người dùng công nghệ hỗ trợ hoặc mạng có chất lượng thấp. Cần có phương án thay thế tiếp cận được và theo dõi tỷ lệ challenge thất bại/abandon.
+Challenges can create barriers for users with disabilities, users of assistive technologies, or low-quality networks. Accessible alternatives must be provided, and challenge failure/abandonment rates monitored.
 
-Không dùng một challenge duy nhất làm hàng rào bảo mật cuối cùng. Attacker có thể thuê người giải challenge hoặc dùng dịch vụ tự động hóa.
+Never rely on a single challenge as the final security barrier. Attackers can hire human solvers or use automated solving services.
 
-## 8. MFA và passkey giảm tác động của mật khẩu bị lộ
+## 8. MFA and passkeys reduce the impact of exposed passwords
 
-Credential stuffing thành công ở bước password không nhất thiết phải thành công ở bước xác thực tiếp theo.
+Credential stuffing succeeding at the password step does not have to succeed at the subsequent authentication step.
 
 ### MFA
 
-MFA yêu cầu nhiều yếu tố độc lập theo policy. Khi password bị lộ, attacker vẫn cần yếu tố bổ sung.
+MFA requires multiple independent factors per policy. When a password is exposed, the attacker still needs the additional factor.
 
-Tuy nhiên, mức bảo vệ khác nhau theo phương thức:
+However, protection varies by method:
 
-- TOTP có thể bị phishing hoặc relay theo thời gian thực.
-- SMS OTP chịu rủi ro SIM swap, interception và phishing.
-- Push approval có thể bị lạm dụng bằng MFA fatigue nếu người dùng liên tục bị thúc ép phê duyệt.
-- Security key hoặc passkey theo WebAuthn có khả năng chống phishing nhờ ràng buộc với RP ID/origin khi triển khai đúng.
+- TOTP can be phished or relayed in real time.
+- SMS OTP carries risks of SIM swap, interception, and phishing.
+- Push approval can be abused via MFA fatigue if users are repeatedly pressured to approve.
+- Security keys or WebAuthn passkeys provide phishing resistance by binding to the RP ID/origin when implemented properly.
 
-MFA cần được áp dụng cho mọi đường đăng nhập quan trọng, gồm web, mobile, API admin, legacy protocol và recovery. Một endpoint phụ bỏ qua MFA có thể trở thành đường vòng cho attacker.
+MFA must be enforced across all critical login paths, including web, mobile, admin APIs, legacy protocols, and recovery. A secondary endpoint that skips MFA can become a bypass for attackers.
 
-### Passkey và WebAuthn
+### Passkeys and WebAuthn
 
-Passkey dựa trên cặp khóa public/private. Private key được bảo vệ bởi authenticator; server lưu public key và kiểm tra chữ ký challenge. WebAuthn gắn assertion với RP ID và origin, làm cho việc dùng credential trên trang phishing khác khó hơn nhiều so với password/OTP.
+Passkeys rely on public/private key pairs. The private key is protected by the authenticator; the server stores the public key and verifies challenge signatures. WebAuthn binds assertions to the RP ID and origin, making credential use on a different phishing site much harder than passwords/OTPs.
 
-Để giảm credential stuffing:
+To reduce credential stuffing:
 
-- Ưu tiên passkey làm phương thức đăng nhập chính khi sản phẩm hỗ trợ.
-- Yêu cầu user verification theo policy cho thao tác nhạy cảm.
-- Bảo vệ đăng ký, thay thế và xóa passkey bằng step-up.
-- Không để password fallback yếu hơn phá vỡ chính sách chống phishing.
-- Có quy trình mất thiết bị và recovery an toàn.
+- Prefer passkeys as the primary login method when supported by the product.
+- Require user verification per policy for sensitive operations.
+- Protect passkey registration, replacement, and deletion with step-up authentication.
+- Do not let a weaker password fallback undermine anti-phishing policy.
+- Maintain secure lost-device and recovery processes.
 
-Passkey không có nghĩa tài khoản không thể bị chiếm: attacker vẫn có thể lạm dụng recovery, thiết bị đã bị compromise, session cookie bị đánh cắp hoặc tài khoản hỗ trợ bị chiếm.
+Passkeys do not mean an account cannot be taken over: attackers can still abuse recovery, compromised devices, stolen session cookies, or compromised support accounts.
 
-## 9. Kiểm tra mật khẩu đã bị lộ
+## 9. Checking for already-exposed passwords
 
-Một biện pháp phòng ngừa là từ chối mật khẩu mới nếu nó xuất hiện trong danh sách mật khẩu phổ biến hoặc dữ liệu breach đã biết.
+One preventive measure is rejecting new passwords if they appear in lists of common passwords or known breach data.
 
-### Khi nào nên kiểm tra?
+### When to check?
 
-- Khi người dùng tạo tài khoản.
-- Khi đặt hoặc đổi mật khẩu.
-- Khi reset password sau sự cố.
-- Trong chiến dịch rà soát credential theo policy, với quy trình bảo vệ quyền riêng tư.
+- When a user creates an account.
+- When setting or changing a password.
+- During password reset after an incident.
+- During policy-driven credential review campaigns, using privacy-preserving processes.
 
-### Cách triển khai
+### How to implement
 
-- Ưu tiên corpus nội bộ được quản lý hoặc dịch vụ kiểm tra có cơ chế bảo vệ dữ liệu.
-- Có thể dùng giao thức k-anonymity: client gửi một phần prefix của hash tới dịch vụ, sau đó so sánh phần suffix ở phía client. Không gửi password nguyên văn cho bên thứ ba.
-- Dùng TLS, giới hạn log và không lưu password hoặc hash đầy đủ trong telemetry.
-- Đánh giá nguồn, thời điểm cập nhật và độ bao phủ của breach corpus.
-- Nếu dịch vụ kiểm tra ngoài không khả dụng, áp dụng fallback đã định nghĩa; không âm thầm coi mọi password là an toàn.
+- Prefer a managed internal corpus or a checking service with data-protection mechanisms.
+- A k-anonymity protocol can be used: the client sends a partial hash prefix to the service, then compares suffixes client-side. Do not send plaintext passwords to third parties.
+- Use TLS, restrict logging, and do not store passwords or full hashes in telemetry.
+- Evaluate the source, freshness, and coverage of the breach corpus.
+- If an external check service is unavailable, apply a defined fallback; never silently treat every password as safe.
 
-### Không nên làm
+### What not to do
 
-- Gửi plaintext password tới analytics hoặc log.
-- Gửi password nguyên vẹn tới một dịch vụ không được phê duyệt.
-- Tự động ép người dùng đổi mật khẩu định kỳ vô lý mà không có bằng chứng hoặc yêu cầu policy.
-- Từ chối password chỉ vì nó có trong danh sách phổ biến nhưng không giải thích cách tạo password mạnh hơn.
-- Dùng breach corpus như bằng chứng rằng một tài khoản chắc chắn bị chiếm.
+- Send plaintext passwords to analytics or logs.
+- Send intact passwords to an unapproved service.
+- Automatically force users to rotate passwords periodically without evidence or policy requirements.
+- Reject a password solely because it is on a common list without explaining how to choose a stronger one.
+- Treat presence in a breach corpus as proof that a specific account was definitely taken over.
 
-Password screening giúp giảm việc chọn mật khẩu đã biết là yếu hoặc bị lộ. Nó không thay thế MFA, rate limit và monitoring.
+Password screening helps reduce selection of known-weak or leaked passwords. It does not replace MFA, rate limits, and monitoring.
 
-## 10. Bảo vệ login endpoint và phản hồi lỗi
+## 10. Protecting login endpoints and error responses
 
-Login endpoint là nơi attacker có thể thử hàng loạt cặp credential. Phản hồi cần hạn chế account enumeration và không tiết lộ thông tin nội bộ.
+Login endpoints are where attackers test large batches of credential pairs. Responses must limit account enumeration and avoid leaking internal details.
 
-### Phản hồi nhất quán
+### Consistent responses
 
-Với thông tin đăng nhập không hợp lệ, tránh phân biệt rõ:
+For invalid credentials, avoid clearly distinguishing between:
 
-- Username không tồn tại.
-- Username tồn tại nhưng password sai.
-- Tài khoản bị khóa.
-- Tài khoản bị suspend.
-- Tài khoản chưa kích hoạt.
+- Username does not exist.
+- Username exists but password is wrong.
+- Account is locked.
+- Account is suspended.
+- Account is not yet activated.
 
-Thông báo có thể dùng câu chung như “Thông tin đăng nhập không hợp lệ hoặc tài khoản hiện không thể đăng nhập.” Tuy nhiên, người dùng hợp lệ cần có kênh hỗ trợ sau khi xác minh danh tính.
+Messages can use a generic phrase such as "Invalid login credentials or the account cannot currently sign in." However, legitimate users need a support channel after verifying identity.
 
-### Timing và side channel
+### Timing and side channels
 
-- Tránh thời gian phản hồi khác biệt quá rõ giữa username tồn tại và không tồn tại.
-- Không trả stack trace, SQL error hoặc chi tiết credential policy.
-- Không đưa username/email nguyên vẹn vào log không được bảo vệ.
-- Giới hạn response size và request concurrency.
-- Dùng TLS và bảo vệ cookie/session.
-- Chống CSRF theo kiến trúc ứng dụng.
+- Avoid pronounced response time differences between existing and nonexistent usernames.
+- Do not return stack traces, SQL errors, or credential policy details.
+- Do not place intact usernames/emails into unprotected logs.
+- Limit response sizes and request concurrency.
+- Use TLS and protect cookies/sessions.
+- Implement CSRF protection appropriate to the application architecture.
 
-Phản hồi đồng nhất không có nghĩa mọi trường hợp phải có cùng HTTP status nếu điều đó phá vỡ giao thức; cần cân bằng an toàn, khả năng vận hành và trải nghiệm.
+Consistent responses do not mean every case must share the exact same HTTP status if doing so breaks protocols; balance security, operability, and user experience.
 
-### Không khóa tài khoản chỉ dựa vào một nguồn
+### Do not lock accounts based on a single source
 
-Kết hợp nhiều chiều và tránh khóa vĩnh viễn do failed attempts. Có thể tăng challenge hoặc tạm delay trước khi yêu cầu quy trình recovery.
+Combine multiple dimensions and avoid long-term lockouts caused by failed attempts. Challenges or temporary delays can be escalated before requiring recovery flows.
 
-## 11. Phát hiện credential stuffing qua telemetry
+## 11. Detecting credential stuffing through telemetry
 
-Một chiến dịch thường tạo ra mẫu ở cấp hệ thống, không chỉ ở một tài khoản.
+A campaign typically leaves system-wide patterns rather than appearing on just one account.
 
-### Các chỉ số quan trọng
+### Key metrics
 
-| Chỉ số | Ý nghĩa | Tín hiệu bất thường |
+| Metric | Meaning | Anomaly signal |
 | --- | --- | --- |
-| Failed login rate | Tỷ lệ đăng nhập thất bại. | Tăng nhanh so với baseline. |
-| Success-after-failure | Đăng nhập thành công sau nhiều lần thử. | Có thể là credential đúng được tìm thấy. |
-| Distinct accounts per source | Số tài khoản khác nhau từ IP/ASN/device. | Một nguồn thử nhiều username. |
-| Sources per account | Số IP/ASN/device thử cùng tài khoản. | Tấn công phân tán vào một subject. |
-| Credential reuse signal | Cặp credential bị thử hoặc được phát hiện trong breach corpus. | Có thể liên quan tới dữ liệu lộ. |
-| Post-login changes | Đổi recovery, thêm authenticator, tạo API key. | Hành vi sau login đáng ngờ. |
-| Session anomalies | Nhiều session mới, vị trí/device thay đổi. | Có thể là account takeover hoặc token theft. |
-| MFA challenge outcomes | Challenge được gửi, từ chối, timeout hoặc phê duyệt. | MFA fatigue hoặc lạm dụng fallback. |
+| Failed login rate | Rate of failed logins. | Sharp increase over baseline. |
+| Success-after-failure | Successful login after multiple attempts. | Potentially a valid credential found. |
+| Distinct accounts per source | Distinct accounts from an IP/ASN/device. | One source probing many usernames. |
+| Sources per account | Number of IPs/ASNs/devices trying the same account. | Distributed attack against one subject. |
+| Credential reuse signal | Credential pair attempted or detected in breach corpus. | Potentially related to leaked data. |
+| Post-login changes | Recovery change, authenticator added, API key created. | Suspicious post-login behavior. |
+| Session anomalies | Multiple new sessions, location/device shifts. | Possible account takeover or token theft. |
+| MFA challenge outcomes | Challenges sent, denied, timed out, or approved. | MFA fatigue or fallback abuse. |
 
-### Correlate trước và sau login
+### Correlating pre- and post-login events
 
-Một tài khoản đăng nhập thành công sau nhiều lần thử từ nhiều nguồn có thể đáng chú ý hơn một login thành công bình thường. Sau login, hãy theo dõi các thay đổi nhạy cảm như email khôi phục, số điện thoại, passkey, MFA, API key, quyền và thiết bị tin cậy.
+An account logging in successfully after many attempts from multiple sources can be more noteworthy than a normal successful login. After login, monitor sensitive changes such as recovery email, phone number, passkeys, MFA, API keys, permissions, and trusted devices.
 
-Không nên chỉ theo dõi thất bại. Credential stuffing tìm cách đạt thành công; sự kiện thành công bất thường là một phần quan trọng của phát hiện.
+Do not monitor failures alone. Credential stuffing aims for successes; anomalous success events are a critical part of detection.
 
-### Telemetry an toàn
+### Secure telemetry
 
-- Dùng account identifier đã pseudonymize hoặc keyed hash cho phân tích.
-- Không ghi password, OTP, recovery code, cookie hoặc token.
-- Hạn chế truy cập IP/device signals và đặt retention phù hợp.
-- Ghi policy/model version để giải thích quyết định.
-- Bảo vệ audit khỏi sửa/xóa trái phép.
-- Đồng bộ thời gian để tương quan sự kiện giữa dịch vụ.
+- Use pseudonymized account identifiers or keyed hashes for analytics.
+- Do not log passwords, OTPs, recovery codes, cookies, or tokens.
+- Restrict access to IP/device signals and set appropriate retention.
+- Record policy/model versions to explain decisions.
+- Protect audit logs against unauthorized modification/deletion.
+- Synchronize clocks to correlate events across services.
 
-## 12. Risk-based authentication và adaptive response
+## 12. Risk-based authentication and adaptive response
 
-Risk-based authentication (RBA) kết hợp tín hiệu về thiết bị, mạng, vị trí, hành vi, velocity và authentication context để điều chỉnh mức kiểm tra.
+Risk-based authentication (RBA) combines signals about device, network, location, behavior, velocity, and authentication context to adjust verification levels.
 
-Ví dụ:
+Examples:
 
-- Login từ thiết bị đã đăng ký, passkey hợp lệ và không có tín hiệu abuse: có thể cho phép theo policy.
-- Nhiều username được thử từ cùng nguồn, tốc độ cao: rate limit hoặc challenge.
-- Một account có login thành công bất thường rồi yêu cầu đổi email khôi phục: step-up hoặc hold hành động.
-- Session cũ dùng để thay đổi authenticator: yêu cầu xác thực mới, có thể bằng phương thức chống phishing.
+- Login from a registered device with a valid passkey and no abuse signals: allow per policy.
+- Many usernames tried from the same source at high velocity: rate-limit or challenge.
+- An account has an unusual successful login and then requests changing the recovery email: step-up or hold the action.
+- An old session is used to change an authenticator: require fresh authentication, potentially with a phishing-resistant method.
 
-### Không nhầm risk score với assurance
+### Do not confuse risk score with assurance
 
-- **Risk score** đánh giá request có bất thường hoặc nguy cơ lạm dụng hay không.
-- **Authentication assurance** mô tả mức bằng chứng xác thực đã đạt.
-- **Authorization** quyết định subject được làm gì trên resource cụ thể.
+- **Risk score** evaluates whether a request is anomalous or poses abuse risk.
+- **Authentication assurance** describes the level of authentication evidence achieved.
+- **Authorization** decides what a subject may do on a specific resource.
 
-Một risk score thấp không thể làm cho token sai chữ ký trở nên hợp lệ. Một passkey assertion mạnh cũng không tự cấp quyền quản trị. Policy cần kiểm tra từng lớp theo thứ tự.
+A low risk score cannot make an invalidly signed token valid. A strong passkey assertion does not automatically grant administrative privileges. Policy must check each layer in order.
 
-### Hành động thích hợp
+### Appropriate actions
 
-| Tình huống | Hành động có thể chọn |
+| Situation | Candidate actions |
 | --- | --- |
-| Một vài thất bại rải rác, không có tín hiệu khác | Monitor, không gây gián đoạn quá mức. |
-| Tốc độ thử cao từ một nguồn | Rate limit hoặc challenge. |
-| Nhiều tài khoản bị thử từ nhiều nguồn | Phân tích theo ASN/device/tenant, bot mitigation và adaptive challenge. |
-| Password đúng nhưng device/context bất thường | Step-up chống phishing và theo dõi sau login. |
-| Token/session không hợp lệ hoặc đã revoke | Deny. |
-| Có dấu hiệu account takeover đủ mạnh | Revoke session/token, bảo vệ recovery và mở incident workflow. |
+| A few scattered failures, no other signals | Monitor without causing excessive disruption. |
+| High attempt velocity from one source | Rate-limit or challenge. |
+| Many accounts probed from many sources | Analyze by ASN/device/tenant, bot mitigation, and adaptive challenge. |
+| Correct password but unusual device/context | Phishing-resistant step-up and post-login monitoring. |
+| Invalid or revoked token/session | Deny. |
+| Strong indicators of account takeover | Revoke sessions/tokens, protect recovery, and open incident workflow. |
 
-## 13. Bảo vệ password reset và account recovery
+## 13. Protecting password reset and account recovery
 
-Sau khi password bị lộ, attacker có thể thử reset password hoặc chiếm kênh recovery. Một login endpoint mạnh nhưng recovery yếu vẫn dễ bị bypass.
+After a password is exposed, attackers may attempt to reset the password or hijack the recovery channel. A strong login endpoint with weak recovery is still easy to bypass.
 
-### Các kiểm soát cần có
+### Required controls
 
-- Response không tiết lộ email/username có tồn tại hay không.
-- Recovery token ngẫu nhiên, đủ entropy, thời hạn ngắn và dùng một lần.
-- Token được ràng buộc với đúng account và mục đích; không dùng chung cho login hoặc đổi email.
-- Thay đổi recovery channel cần xác thực lại hoặc quy trình chứng minh quyền kiểm soát phù hợp.
-- Thông báo qua kênh đã đăng ký trước khi thay đổi có hiệu lực nếu policy yêu cầu.
-- Có rate limit riêng cho reset request, OTP send và verification attempts.
-- Không cho recovery bypass suspension hoặc account hold đang hiệu lực.
-- Sau recovery, thu hồi session/token cũ theo policy và đánh giá lại authenticator.
+- Responses do not reveal whether an email/username exists.
+- Recovery tokens are random, have sufficient entropy, short expiry, and single-use.
+- Tokens are bound to the exact account and purpose; do not reuse them for login or email changes.
+- Changing recovery channels requires re-authentication or an appropriate proof-of-control flow.
+- Notify previously registered channels before changes take effect if policy requires.
+- Separate rate limits for reset requests, OTP sends, and verification attempts.
+- Do not allow recovery to bypass an active suspension or account hold.
+- After recovery, revoke old sessions/tokens per policy and re-evaluate authenticators.
 
-### Sau khi password bị xác định là compromised
+### Once a password is confirmed compromised
 
-Có thể yêu cầu người dùng đổi password, nhưng cần xác minh trước khi ép reset để tránh attacker dùng quy trình này khóa chủ tài khoản. Khi reset thành công:
+Users can be required to change passwords, but verify before forcing a reset so attackers cannot use this flow to lock out account owners. Upon successful reset:
 
-1. Lưu sự kiện credential change.
-2. Thu hồi hoặc rotate session/refresh token theo policy.
-3. Kiểm tra authenticator và recovery channel vừa thay đổi.
-4. Gửi thông báo bảo mật qua kênh đáng tin cậy.
-5. Yêu cầu step-up trước thao tác nhạy cảm nếu có rủi ro còn lại.
+1. Record the credential change event.
+2. Revoke or rotate sessions/refresh tokens per policy.
+3. Inspect recently changed authenticators and recovery channels.
+4. Send a security notification over a trusted channel.
+5. Require step-up before sensitive actions if residual risk remains.
 
-Không gửi password mới qua email hoặc chat. Người dùng phải tự tạo secret mới qua kênh bảo mật.
+Never send new passwords over email or chat. Users must create new secrets themselves over a secure channel.
 
-## 14. Xử lý sau khi phát hiện đăng nhập có thể bị chiếm
+## 14. Responding after detecting a potentially compromised login
 
-Phát hiện một cặp credential bị sử dụng thành công cần một quy trình response rõ ràng.
+Detecting a successfully used credential pair requires a clear response process.
 
-### Quy trình ứng phó gợi ý
+### Suggested response workflow
 
-1. **Triage:** xác định account, tenant, thời gian, nguồn, endpoint và các sự kiện liên quan.
-2. **Contain:** hạn chế hành động rủi ro, revoke session hoặc refresh token nghi ngờ và chặn automation theo nguồn phù hợp.
-3. **Verify:** xác minh với chủ tài khoản qua kênh đã đăng ký trước, không dựa vào email/phone vừa bị thay.
-4. **Recover:** yêu cầu đổi credential bị lộ, thu hồi authenticator không nhận diện và khôi phục recovery channel.
-5. **Revoke:** kết thúc session, token và grant liên quan theo phạm vi sự cố.
-6. **Review:** kiểm tra thay đổi dữ liệu, quyền, API key, passkey, thiết bị và hoạt động sau login.
-7. **Notify:** thông báo rõ sự kiện, bước người dùng cần làm và kênh hỗ trợ.
-8. **Learn:** cập nhật rule, threshold, breach screening và test cases dựa trên kết quả điều tra.
+1. **Triage:** identify accounts, tenants, timestamps, sources, endpoints, and related events.
+2. **Contain:** restrict risky actions, revoke suspicious sessions or refresh tokens, and block automation by appropriate sources.
+3. **Verify:** verify with the account owner via previously registered channels, not relying on recently altered email/phone details.
+4. **Recover:** require changing exposed credentials, revoke unrecognized authenticators, and restore recovery channels.
+5. **Revoke:** terminate related sessions, tokens, and grants per incident scope.
+6. **Review:** inspect changes to data, permissions, API keys, passkeys, devices, and post-login activity.
+7. **Notify:** clearly communicate the event, required user steps, and support channels.
+8. **Learn:** update rules, thresholds, breach screening, and test cases based on investigation findings.
 
-### Không phản ứng quá mức
+### Do not overreact
 
-Không nên tự động suspend hàng loạt mọi tài khoản có login thất bại. Credential stuffing có thể thử credential của nạn nhân mà không chứng minh tài khoản đã bị chiếm. Phân biệt:
+Do not automatically suspend in bulk every account that experienced a failed login. Credential stuffing can test a victim's credentials without proving the account was taken over. Distinguish:
 
-- Account targeted: tài khoản nằm trong danh sách bị thử.
-- Authentication failed: chưa có bằng chứng attacker đăng nhập thành công.
-- Authentication succeeded under suspicious context: cần điều tra thêm.
-- Confirmed takeover: có bằng chứng truy cập trái phép hoặc thay đổi do attacker thực hiện.
+- Account targeted: account appeared in the tested list.
+- Authentication failed: no evidence the attacker successfully logged in.
+- Authentication succeeded under suspicious context: requires further investigation.
+- Confirmed takeover: evidence of unauthorized access or attacker-initiated changes.
 
-Mức response phải phù hợp bằng chứng và tác động.
+Response levels must match evidence and impact.
 
-## 15. Kiến trúc phòng thủ cho login service
+## 15. Defense architecture for a login service
 
 ~~~mermaid
 flowchart TD
@@ -417,141 +417,141 @@ flowchart TD
     X --> O
 ~~~
 
-### Trình tự xử lý tham khảo
+### Reference processing sequence
 
-1. Edge kiểm tra TLS, request size, bot signals và giới hạn tổng thể.
-2. Login service chuẩn hóa identifier và áp dụng rate limit nhiều chiều.
-3. Credential verifier kiểm tra password hash hoặc phương thức đã đăng ký.
-4. Hệ thống đánh giá account status, credential state và authentication context.
-5. Risk engine kết hợp signal theo source/freshness/provenance.
-6. Policy chọn allow, challenge, step-up, hold hoặc deny.
-7. Nếu thành công, server xoay session ID và cấp session/token theo policy.
-8. Ghi audit event đã loại bỏ secret và kích hoạt monitoring sau login.
+1. Edge checks TLS, request size, bot signals, and aggregate limits.
+2. Login service normalizes the identifier and applies multi-dimensional rate limits.
+3. Credential verifier checks the password hash or registered method.
+4. System evaluates account status, credential state, and authentication context.
+5. Risk engine combines signals by source/freshness/provenance.
+6. Policy selects allow, challenge, step-up, hold, or deny.
+7. On success, server rotates the session ID and issues session/tokens per policy.
+8. Record secret-redacted audit events and trigger post-login monitoring.
 
-Không để risk engine bỏ qua lỗi credential, chữ ký hoặc account status. Challenge cũng không thay thế bước xác minh credential.
+Do not let the risk engine override credential errors, signature failures, or account status. Challenges also do not replace credential verification.
 
-## 16. Ví dụ thực tế: Learning Platform
+## 16. Practical example: Learning Platform
 
-Learning Platform phục vụ học viên, giảng viên và nhân viên hỗ trợ. Một dịch vụ thương mại điện tử bên ngoài bị lộ dữ liệu, trong đó có một số email được dùng tại nền tảng học tập.
+Learning Platform serves learners, instructors, and support staff. An external e-commerce service suffers a data breach containing some emails also used on the learning platform.
 
-### Đợt tấn công
+### Attack wave
 
-- Bot gửi nhiều login request với email/password đã bị lộ.
-- Traffic được phân tán qua nhiều IP.
-- Một số request thất bại; một số cặp password vẫn đúng do tái sử dụng.
-- Các tài khoản đăng nhập thành công bắt đầu truy cập hồ sơ, đổi recovery email và thêm thiết bị.
+- Bots send many login requests with leaked emails/passwords.
+- Traffic is distributed across many IPs.
+- Some requests fail; some password pairs still match due to reuse.
+- Successfully logged-in accounts begin accessing profiles, changing recovery emails, and adding devices.
 
-### Phòng thủ
+### Defense
 
-1. Edge phát hiện velocity và số lượng account khác nhau theo IP/ASN/device.
-2. Login service áp rate limit theo account và nhiều chiều khác.
-3. Tài khoản có password đúng nhưng context bất thường phải step-up.
-4. Passkey được ưu tiên cho các thao tác nhạy cảm; password fallback không được bỏ qua policy.
-5. Hành động đổi recovery hoặc thêm authenticator yêu cầu xác thực mới và thông báo qua kênh cũ.
-6. Monitoring phát hiện success-after-failure và thay đổi account sau login.
-7. Security team revoke session/token của các tài khoản có bằng chứng bị chiếm, hỗ trợ reset credential và điều tra dữ liệu bị truy cập.
+1. Edge detects velocity and distinct account counts per IP/ASN/device.
+2. Login service applies rate limits per account and across other dimensions.
+3. Accounts with valid passwords but unusual context must step up.
+4. Passkeys are preferred for sensitive operations; password fallback cannot bypass policy.
+5. Recovery changes or adding authenticators require fresh authentication and notification over old channels.
+6. Monitoring detects success-after-failure and post-login account changes.
+7. Security team revokes sessions/tokens for accounts with evidence of takeover, assists credential resets, and investigates accessed data.
 
-### Kết quả mong đợi
+### Expected outcomes
 
-- Bot traffic bị làm chậm hoặc challenge.
-- Password bị lộ không đủ để vượt qua xác thực mạnh.
-- Recovery không trở thành đường bypass.
-- Tài khoản bị chiếm được cô lập và khôi phục.
-- Người dùng hợp lệ đổi mạng hoặc thiết bị không bị khóa tự động chỉ vì một signal lạ.
+- Bot traffic is slowed or challenged.
+- Exposed passwords are insufficient to bypass strong authentication.
+- Recovery does not become a bypass path.
+- Taken-over accounts are isolated and recovered.
+- Legitimate users changing networks or devices are not automatically locked out solely due to a single unfamiliar signal.
 
-## 17. Kiểm thử credential stuffing defense
+## 17. Testing credential stuffing defense
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to test | Expected result |
 | --- | --- | --- |
-| Một tài khoản bị thử nhiều password | Gửi nhiều lần thất bại trong cửa sổ ngắn. | Rate limit/progressive delay theo account; không lockout dài hạn dễ bị DoS. |
-| Một IP thử nhiều tài khoản | Dùng nhiều username trong môi trường test. | Phát hiện distinct-account velocity và áp bot controls. |
-| Distributed credential stuffing | Phân tán request qua nhiều IP/ASN. | Phát hiện qua account/device/tenant/global patterns, không chỉ IP. |
-| Credential đúng từ thiết bị lạ | Dùng password hợp lệ nhưng device/context mới. | Step-up hoặc policy challenge trước khi cấp phiên. |
-| MFA không hoàn tất | Password đúng nhưng OTP/passkey challenge thất bại. | Không tạo authenticated session. |
-| Passkey assertion sai origin | Dùng assertion không khớp RP ID/origin. | Từ chối. |
-| Legacy login bypass | Thử giao thức/endpoint phụ không áp MFA. | Mọi đường truy cập được bảo vệ cùng policy hoặc bị tắt. |
-| Breached password khi đăng ký | Chọn password có trong corpus kiểm tra. | Từ chối hoặc yêu cầu chọn secret khác theo policy. |
-| Breach-check provider unavailable | Làm provider timeout trong test. | Fallback được định nghĩa; không log hoặc gửi plaintext password. |
-| Account enumeration | So sánh phản hồi username không tồn tại và password sai. | Không tiết lộ trạng thái tài khoản qua response/timing rõ ràng. |
-| Reset enumeration | Thử reset cho email có và không có. | Phản hồi bên ngoài nhất quán. |
-| Recovery token replay | Dùng token reset đã sử dụng. | Từ chối lần dùng lại. |
-| Recovery bypass suspension | Thử recovery khi account bị suspended. | Không vượt qua trạng thái suspension. |
-| MFA fatigue | Gửi nhiều push request. | Có rate limit, context và thông báo; không coi approve liên tục là mặc nhiên an toàn. |
-| Success-after-failure | Tạo chuỗi thất bại rồi đăng nhập thành công bất thường. | Sinh signal và kiểm tra hành vi sau login. |
-| Post-login account change | Thử đổi email, thêm passkey hoặc tạo API key ngay sau login rủi ro. | Step-up, hold hoặc review theo policy. |
-| Session fixation | Giữ session ID trước login. | Session ID được xoay sau xác thực thành công. |
-| Token/session revocation | Revoke session/token sau khi xác nhận takeover. | Request tiếp theo bị từ chối trong SLA. |
-| Trusted proxy headers | Gửi X-Forwarded-For giả từ client. | Chỉ tin header từ proxy đã cấu hình. |
-| Shared NAT | Nhiều người dùng hợp lệ cùng IP. | Không khóa hàng loạt; policy kết hợp nhiều chiều. |
-| Monitoring privacy | Kiểm tra log và telemetry. | Không lưu password, OTP, cookie, token hoặc recovery secret. |
+| One account tried with many passwords | Send multiple failures in a short window. | Per-account rate limit/progressive delay; no easily DoS-able long-term lockout. |
+| One IP trying many accounts | Use multiple usernames in a test environment. | Detect distinct-account velocity and apply bot controls. |
+| Distributed credential stuffing | Distribute requests across many IPs/ASNs. | Detected via account/device/tenant/global patterns, not IP alone. |
+| Valid credentials from unfamiliar device | Use a valid password with a new device/context. | Step-up or policy challenge before issuing a session. |
+| Incomplete MFA | Valid password but OTP/passkey challenge fails. | Do not create an authenticated session. |
+| Passkey assertion wrong origin | Use an assertion mismatching RP ID/origin. | Rejected. |
+| Legacy login bypass | Try secondary protocol/endpoint without MFA. | All access paths protected by the same policy or disabled. |
+| Breached password at registration | Choose a password present in the test corpus. | Rejected or user required to choose another secret per policy. |
+| Breach-check provider unavailable | Trigger provider timeout in test. | Defined fallback applies; no logging or sending plaintext passwords. |
+| Account enumeration | Compare responses for nonexistent username vs. wrong password. | Account state not revealed through obvious responses/timing. |
+| Reset enumeration | Attempt reset for existing and nonexistent emails. | Consistent external response. |
+| Recovery token replay | Use an already-used reset token. | Reject reuse. |
+| Recovery bypass suspension | Attempt recovery while account is suspended. | Does not bypass suspension state. |
+| MFA fatigue | Send multiple push requests. | Rate limits, context, and notifications apply; repeated approvals are not blindly treated as safe. |
+| Success-after-failure | Generate a failure sequence followed by an anomalous successful login. | Emits signal and checks post-login behavior. |
+| Post-login account change | Attempt email change, passkey addition, or API key creation right after risky login. | Step-up, hold, or review per policy. |
+| Session fixation | Retain a session ID before login. | Session ID is rotated upon successful authentication. |
+| Token/session revocation | Revoke session/token after confirming takeover. | Subsequent requests rejected within SLA. |
+| Trusted proxy headers | Send forged X-Forwarded-For from client. | Only trust headers from configured proxies. |
+| Shared NAT | Multiple legitimate users behind the same IP. | No bulk lockouts; policy combines multiple dimensions. |
+| Monitoring privacy | Inspect logs and telemetry. | Does not store passwords, OTPs, cookies, tokens, or recovery secrets. |
 
-## 18. Checklist triển khai
+## 18. Implementation checklist
 
-- [ ] Đã phân biệt credential stuffing với brute force, password spraying, phishing và replay.
-- [ ] Mật khẩu được lưu bằng password hashing function chuyên dụng, salt riêng và cost phù hợp.
-- [ ] Có password screening khi tạo/đổi password với quy trình bảo vệ dữ liệu.
-- [ ] Không gửi plaintext password hoặc secret tới log/analytics.
-- [ ] Rate limit theo account, IP, ASN, device, endpoint, tenant và toàn hệ thống khi phù hợp.
-- [ ] Có progressive delay/challenge và chống lockout denial of service.
-- [ ] Bot mitigation không được coi là bằng chứng danh tính.
-- [ ] MFA được áp dụng cho mọi đường đăng nhập quan trọng.
-- [ ] Ưu tiên passkey/WebAuthn và bảo vệ password fallback.
-- [ ] Có kiểm soát cho legacy protocol, mobile/API và service account.
-- [ ] Login/reset/recovery response hạn chế account enumeration.
-- [ ] Recovery token có entropy, expiry, one-time use và đúng mục đích.
-- [ ] Thay đổi recovery/authenticator cần xác thực và notification phù hợp.
-- [ ] Session ID được xoay; session/refresh token có cơ chế revoke.
-- [ ] Telemetry theo dõi failed attempts, success-after-failure và post-login changes.
-- [ ] Risk score được phân biệt với authentication assurance và authorization.
-- [ ] Có incident playbook để triage, contain, verify, recover, revoke và notify.
-- [ ] Có đo false positive/negative, challenge rate và tác động tới người dùng.
-- [ ] Log, retention và access control bảo vệ privacy.
-- [ ] Có test distributed traffic, shared NAT, recovery, legacy bypass và token revocation.
+- [ ] Credential stuffing distinguished from brute force, password spraying, phishing, and replay.
+- [ ] Passwords stored using a dedicated password hashing function, unique salts, and appropriate cost.
+- [ ] Password screening enabled at password creation/change with data-protection safeguards.
+- [ ] No plaintext passwords or secrets sent to logs/analytics.
+- [ ] Rate limiting per account, IP, ASN, device, endpoint, tenant, and system-wide as appropriate.
+- [ ] Progressive delay/challenges implemented and lockout denial of service mitigated.
+- [ ] Bot mitigation not treated as proof of identity.
+- [ ] MFA enforced across all critical login paths.
+- [ ] Passkeys/WebAuthn preferred and password fallback protected.
+- [ ] Controls in place for legacy protocols, mobile/API, and service accounts.
+- [ ] Login/reset/recovery responses limit account enumeration.
+- [ ] Recovery tokens have entropy, expiry, single-use, and purpose binding.
+- [ ] Recovery/authenticator changes require proper authentication and notifications.
+- [ ] Session IDs rotated; sessions/refresh tokens have revocation mechanisms.
+- [ ] Telemetry tracks failed attempts, success-after-failure, and post-login changes.
+- [ ] Risk score distinguished from authentication assurance and authorization.
+- [ ] Incident playbook exists to triage, contain, verify, recover, revoke, and notify.
+- [ ] False positives/negatives, challenge rates, and user impact measured.
+- [ ] Logs, retention, and access controls protect privacy.
+- [ ] Tests cover distributed traffic, shared NAT, recovery, legacy bypass, and token revocation.
 
-## 19. Tự kiểm tra
+## 19. Self-check
 
-**Câu 1.** Credential stuffing khác brute force ở điểm nào?
+**Question 1.** How does credential stuffing differ from brute force?
 
-**Đáp án:** Credential stuffing dùng các cặp username/password đã bị lộ từ nơi khác; brute force thử nhiều mật khẩu để tìm mật khẩu đúng. Credential stuffing thường có tỷ lệ request hợp lệ thấp nhưng một phần có thể đăng nhập thành công.
+**Answer:** Credential stuffing uses username/password pairs leaked elsewhere; brute force tries many passwords to find the right one. Credential stuffing typically has a low valid-request rate, yet a portion can log in immediately.
 
-**Câu 2.** Vì sao password hashing mạnh không ngăn credential stuffing?
+**Question 2.** Why doesn't strong password hashing stop credential stuffing?
 
-**Đáp án:** Attacker gửi password bị lộ tới login endpoint. Server hash và so sánh như với một đăng nhập bình thường; password đúng vẫn được chấp nhận nếu không có kiểm soát bổ sung.
+**Answer:** Attackers submit the leaked password to the login endpoint. The server hashes and compares it just like a normal login; a matching password is still accepted without additional controls.
 
-**Câu 3.** Chỉ rate limit theo IP có đủ không?
+**Question 3.** Is IP-only rate limiting enough?
 
-**Đáp án:** Không. Attacker có thể phân tán IP, còn người dùng hợp lệ có thể chia sẻ NAT. Cần kết hợp account, IP/ASN, device, endpoint, tenant và toàn hệ thống.
+**Answer:** No. Attackers can distribute IPs, while legitimate users may share NAT. Account, IP/ASN, device, endpoint, tenant, and system-wide controls must be combined.
 
-**Câu 4.** Vì sao lockout dài hạn sau vài lần nhập sai có thể nguy hiểm?
+**Question 4.** Why can long-term lockout after a few wrong attempts be dangerous?
 
-**Đáp án:** Attacker có thể cố tình nhập sai để khóa tài khoản nạn nhân, tạo denial of service. Nên kết hợp rate limit, delay, challenge và recovery có kiểm soát.
+**Answer:** Attackers can deliberately enter wrong attempts to lock victims' accounts, creating a denial of service. Rate limits, delays, challenges, and controlled recovery should be combined.
 
-**Câu 5.** CAPTCHA có chứng minh người gửi request là chủ tài khoản không?
+**Question 5.** Does CAPTCHA prove the request sender is the account owner?
 
-**Đáp án:** Không. Challenge chỉ giúp đánh giá hoặc làm chậm automation; vẫn cần xác minh credential và authentication context.
+**Answer:** No. Challenges only help assess or slow automation; credential and authentication context verification are still required.
 
-**Câu 6.** MFA có loại bỏ hoàn toàn credential stuffing không?
+**Question 6.** Does MFA completely eliminate credential stuffing?
 
-**Đáp án:** Không. MFA giảm khả năng password bị lộ đủ để đăng nhập, nhưng phishing, MFA fatigue, recovery yếu, legacy endpoint và session theft vẫn có thể bị khai thác.
+**Answer:** No. MFA reduces the chance that a leaked password alone suffices to sign in, but phishing, MFA fatigue, weak recovery, legacy endpoints, and session theft can still be exploited.
 
-**Câu 7.** Vì sao passkey có lợi thế trước phishing?
+**Question 7.** Why do passkeys have an advantage against phishing?
 
-**Đáp án:** WebAuthn ràng buộc assertion với RP ID/origin và private key được authenticator bảo vệ. Trang giả mạo khác origin khó yêu cầu chữ ký có thể dùng tại RP thật.
+**Answer:** WebAuthn binds assertions to the RP ID/origin and private keys are protected by the authenticator. A spoofed site on a different origin cannot easily request a signature usable at the real RP.
 
-**Câu 8.** Password screening nên gửi password nguyên văn tới dịch vụ bên ngoài không?
+**Question 8.** Should password screening send plaintext passwords to external services?
 
-**Đáp án:** Không. Dùng corpus nội bộ hoặc cơ chế privacy-preserving như k-anonymity, và không ghi password/hash đầy đủ vào telemetry.
+**Answer:** No. Use an internal corpus or privacy-preserving mechanisms such as k-anonymity, and do not log passwords/full hashes into telemetry.
 
-**Câu 9.** Một login thành công sau nhiều lần thất bại có nên tự động chứng minh account takeover không?
+**Question 9.** Should a successful login after multiple failures automatically prove account takeover?
 
-**Đáp án:** Không. Đây là tín hiệu cần điều tra kết hợp device, network, authentication context và hành vi sau login. Không nên tự động khóa tài khoản chỉ dựa vào một mẫu.
+**Answer:** No. It is a signal requiring investigation alongside device, network, authentication context, and post-login behavior. Accounts should not be automatically locked solely on a single pattern.
 
-**Câu 10.** Sau khi xác nhận account takeover, chỉ yêu cầu đổi password đã đủ chưa?
+**Question 10.** After confirming account takeover, is requiring a password change alone sufficient?
 
-**Đáp án:** Chưa. Cần revoke session/token liên quan, kiểm tra và thu hồi authenticator/recovery channel bị thay đổi, xem xét hoạt động sau login, thông báo người dùng và tạo phiên mới sau recovery.
+**Answer:** Not yet. Associated sessions/tokens must be revoked, altered authenticators/recovery channels inspected and revoked, post-login activity reviewed, the user notified, and fresh sessions issued after recovery.
 
-## Ghi nhớ
+## Takeaways
 
-**Credential stuffing** khai thác việc tái sử dụng username/password bị lộ từ một dịch vụ khác. Password hashing bảo vệ dữ liệu lưu trữ nhưng không ngăn attacker thử một cặp credential hợp lệ tại login endpoint. Phòng thủ cần kết hợp rate limit nhiều chiều, bot mitigation, password screening, MFA/passkey, risk-based authentication, bảo vệ recovery và monitoring cả trước lẫn sau login.
+**Credential stuffing** exploits reuse of username/password pairs leaked from another service. Password hashing protects stored data but does not stop attackers from testing a valid credential pair at the login endpoint. Defense requires combining multi-dimensional rate limiting, bot mitigation, password screening, MFA/passkeys, risk-based authentication, recovery protection, and monitoring both pre- and post-login.
 
-Không khóa tài khoản dài hạn chỉ dựa trên số lần thất bại, không coi CAPTCHA/IP/device fingerprint là bằng chứng danh tính và không để recovery hoặc legacy endpoint bỏ qua MFA. Khi có dấu hiệu takeover, hãy xác minh, revoke session/token, xử lý credential và authenticator, bảo vệ kênh recovery, điều tra thay đổi sau login và thông báo qua kênh tin cậy. **Mục tiêu là làm cho credential bị lộ không đủ để chiếm tài khoản, đồng thời giữ đường đăng nhập và khôi phục an toàn cho người dùng hợp lệ.**
+Do not lock accounts long-term solely on failure counts, do not treat CAPTCHA/IP/device fingerprints as proof of identity, and do not allow recovery or legacy endpoints to bypass MFA. When signs of takeover appear, verify, revoke sessions/tokens, remediate credentials and authenticators, protect recovery channels, investigate post-login changes, and notify via trusted channels. **The goal is to ensure exposed credentials are not enough to take over an account, while keeping login and recovery safe for legitimate users.**

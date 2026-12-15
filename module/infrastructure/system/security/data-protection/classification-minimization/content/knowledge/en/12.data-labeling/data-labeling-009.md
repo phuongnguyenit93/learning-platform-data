@@ -1,176 +1,176 @@
-# Label version – Quản lý phiên bản nhãn dữ liệu
+# Label version – Managing Data Label Versions
 
-**Label version (phiên bản nhãn dữ liệu)** là thông tin cho biết **định nghĩa nhãn, quy tắc xử lý, kết quả gán nhãn hoặc hợp đồng truyền nhãn** đang thuộc phiên bản nào và có hiệu lực trong phạm vi nào. Việc quản lý phiên bản cho phép một tổ chức giải thích tại sao một tài sản được xếp mức nhạy cảm nhất định ở thời điểm trước đây, xác định hệ thống nào đã hiểu quy tắc mới, và tránh để bản sao hoặc dịch vụ cũ áp dụng nhầm chính sách.
+**Label version** is metadata indicating which version of **label definitions, handling rules, labeling assignments, or label-transmission contracts** applies and within what scope it is effective. Versioning enables an organization to explain why an asset received a given sensitivity tier in the past, identify which systems already understand updated rules, and prevent legacy copies or services from applying wrong policies.
 
-Ví dụ, bộ từ vựng nhãn ban đầu có PUBLIC, INTERNAL và CONFIDENTIAL. Sau đó tổ chức bổ sung RESTRICTED cho khóa bí mật và một số hồ sơ có rủi ro cao. Nếu dịch vụ xuất CSV vẫn chạy bộ quy tắc cũ, nó có thể không hiểu RESTRICTED và đưa dữ liệu vào đường chia sẻ thông thường. Một hệ thống chỉ lưu chuỗi nhãn, không lưu phiên bản và không có chính sách xử lý giá trị chưa biết, sẽ khó ngăn tình huống này.
+For example, an initial label vocabulary has PUBLIC, INTERNAL, and CONFIDENTIAL. Later the organization adds RESTRICTED for secret keys and certain high-risk records. If a CSV export service still runs old rules, it might fail to recognize RESTRICTED and route data through standard sharing channels. A system storing only label strings without versions or safe handling for unknown values struggles to prevent this scenario.
 
-Trong module **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION**, quản lý Label version giúp duy trì kết quả **kiểm kê, phân loại mức nhạy cảm, xác định mục đích sử dụng và giới hạn chia sẻ** qua nhiều lần thay đổi hệ thống. Điều đó ảnh hưởng trực tiếp đến masking, hạn chế thu thập, retention, xóa dữ liệu và bảo vệ log, file xuất, bản sao lưu, dữ liệu kiểm thử trong toàn bộ vòng đời.
+In the **SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION** module, managing Label versions maintains results across **inventory, sensitivity classification, defining processing purposes, and sharing restrictions** through multiple system changes. This directly affects masking, collection limitation, retention, deletion, and protecting logs, exports, backups, and test data throughout the lifecycle.
 
-> **Ý chính:** phiên bản nhãn không chỉ phục vụ hiển thị hoặc tài liệu. Nó cần được gắn với quyết định bảo vệ có thể kiểm chứng, có chủ sở hữu, trạng thái hiệu lực, phạm vi áp dụng và cơ chế tương thích an toàn.
+> **Main point:** label versions are not merely for display or documentation. They must tie to verifiable protection decisions, accountable owners, validity states, applicability scopes, and safe compatibility mechanisms.
 
-## 1. Vì sao phiên bản nhãn quan trọng?
+## 1. Why do label versions matter?
 
-Trong thực tế, một tài sản có thể được ghi vào database, phát ra event, sao chép sang cache, chuyển tới kho tìm kiếm, export thành file và tiếp tục được lưu trong backup. Mỗi hệ thống có thể được triển khai vào thời điểm khác nhau, hiểu bộ nhãn khác nhau hoặc lưu một quyết định phân loại cũ.
+In practice, an asset can be written to a database, emitted in events, copied to caches, indexed in search, exported to files, and stored in backups. Each system may deploy on different schedules, understand different label sets, or retain historical classification decisions.
 
-Nếu không theo dõi version, rất khó trả lời các câu hỏi:
+Without tracking versions, it is very hard to answer:
 
-- Tại thời điểm file được xuất, nhãn CONFIDENTIAL có **định nghĩa và yêu cầu bảo vệ** nào?
-- Dataset có được đánh giá lại khi một trường nhạy cảm được thêm vào không?
-- Consumer đọc event đã biết mã nhãn RESTRICTED hay chỉ hiểu ba mức cũ?
-- Một quyết định hạ mức bảo vệ đã được ai duyệt, dựa trên bằng chứng gì?
-- Sau sự cố, phải kiểm tra các bản sao được tạo bằng phiên bản chính sách nào?
-- Khi rollback ứng dụng, liệu phiên bản cũ có tự nới quyền đối với dữ liệu vừa được xếp mức cao hơn?
-- Khi khôi phục backup, nhãn trong snapshot có còn phù hợp với định nghĩa và policy hiện hành?
+- At the time a file was exported, what **definition and protection requirements** did CONFIDENTIAL carry?
+- Was the dataset re-evaluated when a sensitive field was added?
+- Do event consumers already recognize the RESTRICTED code or only the old three tiers?
+- Who approved a protection downgrade, and based on what evidence?
+- After an incident, copies created under which policy version must be inspected?
+- When rolling back an app, could the old version relax permissions on data recently escalated?
+- When restoring a backup, do labels inside the snapshot still align with current definitions and policies?
 
-Quản lý phiên bản cung cấp **khả năng truy vết lịch sử**, **cơ chế triển khai an toàn** và **đầu vào cho rà soát lại**. Nó không tự thay thế phân quyền, encryption, masking hay quy trình xóa.
+Version management delivers **historical traceability**, **safe rollout mechanisms**, and **inputs for re-evaluation**. It does not itself replace authorization, encryption, masking, or deletion workflows.
 
-## 2. Phân biệt các loại phiên bản thường bị gộp chung
+## 2. Distinguishing version types commonly conflated
 
-Một trường tên "labelVersion" duy nhất thường không đủ để giải thích toàn bộ trạng thái.
+A single field named `labelVersion` is rarely enough to explain the full state.
 
-| Loại version | Điều gì thay đổi? | Ví dụ | Câu hỏi khi kiểm tra |
+| Version type | What changes? | Example | Inspection question |
 | --- | --- | --- | --- |
-| **Vocabulary version** | Tập mã chuẩn, tên, định nghĩa, alias, thứ tự mức | DATA_LABELS@2.0 | RESTRICTED có tồn tại và có nghĩa gì? |
-| **Handling policy version** | Biện pháp áp dụng theo nhãn: đọc, export, chia sẻ, masking | DATA_HANDLING@4.1 | Với CONFIDENTIAL, ai được phép xuất dữ liệu? |
-| **Label assignment revision** | Quyết định gắn nhãn cho **một tài sản/trường/bản sao** | support-ticket-label revision 7 | Tài sản này đang mang mức nào, do ai duyệt? |
-| **Asset/schema version** | Nội dung hoặc cấu trúc nguồn, danh sách trường có thể thay đổi | support-ticket schema v3 | Trường mới có làm thay đổi nhãn cần gán không? |
-| **Metadata contract version** | Cách truyền và xác minh nhãn qua API/event/file | label-envelope v2 | Consumer có hiểu các trường metadata mới không? |
-| **Detector/rule version** | Bộ quy tắc phát hiện tự động tạo đề xuất nhãn | pii-scanner-rules 2026-11 | Nhãn do máy đề xuất dựa trên quy tắc nào? |
-| **Decision/evidence revision** | Hồ sơ phê duyệt, đánh giá rủi ro hoặc ngoại lệ | decision DEC-104 revision 2 | Tại sao quyết định cũ được thay thế? |
+| **Vocabulary version** | Standard code set, names, definitions, aliases, tier order | DATA_LABELS@2.0 | Does RESTRICTED exist and what does it mean? |
+| **Handling policy version** | Controls enforced per label: read, export, share, masking | DATA_HANDLING@4.1 | For CONFIDENTIAL, who is permitted to export? |
+| **Label assignment revision** | Labeling decision for **a specific asset/field/copy** | support-ticket-label revision 7 | Which tier does this asset carry, approved by whom? |
+| **Asset/schema version** | Source content or structure; field lists may change | support-ticket schema v3 | Does a new field alter the required label? |
+| **Metadata contract version** | How labels are transmitted and verified via API/event/file | label-envelope v2 | Do consumers understand new metadata fields? |
+| **Detector/rule version** | Automated detection ruleset proposing labels | pii-scanner-rules 2026-11 | Under which rules did the machine suggest a label? |
+| **Decision/evidence revision** | Approval record, risk review, or exception | decision DEC-104 revision 2 | Why was the prior decision replaced? |
 
-**Ví dụ:** việc đổi cách hiển thị CONFIDENTIAL từ “Mật” sang “Bảo mật” có thể là thay đổi ở vocabulary display metadata. Nó **không nhất thiết** làm thay đổi quyết định gán nhãn của từng tài sản. Ngược lại, sau khi phát hiện token production trong một file, chính tài sản đó phải được đánh giá lại và phát sinh **assignment revision** mới, dù vocabulary không thay đổi.
+**Example:** renaming the display label for CONFIDENTIAL from "Mật" to "Bảo mật" may be a change in vocabulary display metadata. It **does not necessarily** alter individual asset label assignments. Conversely, discovering a production token inside a file requires re-evaluating that asset and producing a new **assignment revision**, even when the vocabulary did not change.
 
-### Bốn điều cần lưu riêng
+### Four things to store separately
 
-1. **Nhãn là gì?** Canonical ID và phiên bản bộ từ vựng giải thích định nghĩa.
-2. **Nhãn đòi hỏi kiểm soát gì?** Phiên bản policy cho biết yêu cầu handling.
-3. **Ai và khi nào đã gán nhãn này?** Revision của quyết định áp dụng cho tài sản.
-4. **Ứng dụng gửi/nhận nhãn như thế nào?** Phiên bản hợp đồng metadata và các giá trị được hỗ trợ.
+1. **What is the label?** Canonical ID and vocabulary version explain the definition.
+2. **What controls does the label require?** Policy version specifies handling requirements.
+3. **Who assigned it and when?** Revision of the decision applied to the asset.
+4. **How do apps send/receive labels?** Metadata contract version and supported values.
 
-Việc tách bạch này làm rõ khi nào chỉ cần cập nhật hiển thị, khi nào phải phát hành policy mới, khi nào cần phân loại lại tài sản và khi nào cần nâng cấp consumer.
+Separating these clarifies when only display updates are needed, when new policies must ship, when assets need reclassification, and when consumers need upgrades.
 
-## 3. Mã nhãn ổn định, còn định nghĩa phải có phiên bản
+## 3. Stable label codes, while definitions must be versioned
 
-Một **canonical label ID** là mã dùng để tích hợp giữa các hệ thống, ví dụ INTERNAL, CONFIDENTIAL hoặc RESTRICTED. Người dùng có thể thấy tên tiếng Việt hoặc tiếng Anh, nhưng code và policy nên dựa vào mã chuẩn được quản trị.
+A **canonical label ID** is a code used for cross-system integration, such as INTERNAL, CONFIDENTIAL, or RESTRICTED. Users may see Vietnamese or English display names, yet code and policies should rely on governed canonical codes.
 
-### Không tái sử dụng mã cũ cho một nghĩa khác
+### Do not reuse old codes for different meanings
 
-Giả sử ở phiên bản đầu, INTERNAL có nghĩa “nội bộ trong tổ chức, chỉ vai trò liên quan được xem”. Nếu phiên bản tiếp theo đổi ngầm thành “mọi nhân viên đều có thể xem” mà vẫn giữ định nghĩa cũ trong các hệ thống khác, quyết định chia sẻ sẽ không nhất quán. Thay đổi ý nghĩa hoặc ranh giới bảo vệ phải được **đánh giá, version và triển khai có kiểm soát**; không chỉ sửa một dòng mô tả.
+Suppose in version 1, INTERNAL means "internal to the organization, viewable only by relevant roles." If the next version silently changes it to "every employee may view" while other systems keep the old definition, sharing decisions diverge. Changes in meaning or protection boundaries must be **assessed, versioned, and rolled out under control**—never just editing one description line.
 
-Ví dụ những thay đổi:
+Example changes:
 
-| Thay đổi | Ảnh hưởng thường gặp | Điều cần làm |
+| Change | Common impact | Action required |
 | --- | --- | --- |
-| Sửa lỗi chính tả ở tên hiển thị | Chỉ giao diện, không thay định nghĩa | Ghi revision và kiểm tra UI; không đổi quyền. |
-| Thêm bản dịch tiếng Việt | Metadata hiển thị | Giữ canonical ID; kiểm tra mapping giao diện. |
-| Thêm nhãn RESTRICTED | Các consumer cũ có thể không nhận mã | Nâng compatibility, cập nhật policy và xử lý unknown. |
-| Đổi tiêu chí từ CONFIDENTIAL sang RESTRICTED cho một loại hồ sơ | Có thể thay đổi tập tài sản phải phân loại và kiểm soát | Đánh giá tác động, migration và xét lại assignment. |
-| Gộp PRIVATE cũ vào CONFIDENTIAL | Có thể có nghĩa không tương đương | Lập mapping có bằng chứng, phân biệt trường hợp không chắc. |
-| Ngừng sử dụng INTERNAL_ONLY | Các bản ghi cũ vẫn chứa mã | Đặt trạng thái DEPRECATED, có giai đoạn chuyển đổi. |
-| Sửa policy cho phép export | Tác động trực tiếp tới quyền và người nhận | Version handling policy, test quyền và phê duyệt riêng. |
+| Fixing typo in display name | UI only, no definition change | Record revision and check UI; do not change permissions. |
+| Adding Vietnamese translation | Display metadata | Keep canonical ID; verify UI mapping. |
+| Adding RESTRICTED label | Legacy consumers may not recognize code | Upgrade compatibility, update policies, handle unknowns. |
+| Shifting criteria from CONFIDENTIAL to RESTRICTED for a record type | May change which assets need classification and controls | Impact assessment, migration, and revisit assignments. |
+| Merging legacy PRIVATE into CONFIDENTIAL | Meanings may not match | Build evidence-backed mapping, isolate uncertain cases. |
+| Deprecating INTERNAL_ONLY | Old records still hold the code | Mark DEPRECATED with clear transition period. |
+| Updating policy allowing exports | Direct impact on permissions and recipients | Version handling policy, test permissions, separate approval. |
 
-Không nên tự suy luận rằng PRIVATE, PROTECTED và CONFIDENTIAL là từ đồng nghĩa. **Alias phải có quyết định ánh xạ** từ nguồn đã xác minh; trường hợp ý nghĩa cũ không rõ cần PENDING_REVIEW.
+Do not assume PRIVATE, PROTECTED, and CONFIDENTIAL are synonyms. **Aliases require mapping decisions** from verified sources; unclear legacy meanings require `PENDING_REVIEW`.
 
-## 4. Thiết kế mã và chiến lược version
+## 4. Designing codes and versioning strategies
 
-Một tổ chức có thể dùng số tăng tuần tự, ngày phát hành hoặc **Semantic Versioning** cho các artifact cấu hình. Không có yêu cầu rằng mọi label vocabulary bắt buộc dùng SemVer; điều quan trọng là **định nghĩa rõ quy tắc tăng phiên bản và tương thích**.
+An organization may use sequential numbers, release dates, or **Semantic Versioning** for config artifacts. There is no rule requiring every label vocabulary to use SemVer; what matters is **clearly defining version-bump and compatibility rules**.
 
-### Ví dụ quy ước MAJOR.MINOR.PATCH
+### Example MAJOR.MINOR.PATCH convention
 
-| Loại thay đổi | Ví dụ | Hướng xử lý tham khảo |
+| Change type | Example | Reference handling |
 | --- | --- | --- |
-| **PATCH** | Sửa mô tả không làm đổi nghĩa hoặc ranh giới áp dụng | Cập nhật tài liệu và kiểm tra diễn giải không đổi. |
-| **MINOR** | Bổ sung category mới mà consumer hỗ trợ cơ chế unknown an toàn | Thử tương thích và cập nhật các dịch vụ liên quan. |
-| **MAJOR** | Đổi nghĩa nhãn, bỏ mã hoặc đổi mô hình đánh giá | Migration có phê duyệt, nâng cấp producer/consumer, rà soát nhãn cũ. |
+| **PATCH** | Wording tweak not altering meaning or boundaries | Update docs and verify interpretation remains unchanged. |
+| **MINOR** | Adding new category where consumers support safe unknown handling | Test compatibility and update affected services. |
+| **MAJOR** | Changing label meaning, removing code, or changing evaluation model | Approved migration, upgrade producers/consumers, review old labels. |
 
-Đây là **quy ước gợi ý**, không phải bảo đảm kỹ thuật. Việc “thêm một nhãn” có thể gây thay đổi phá vỡ tương thích đối với một consumer dùng enum đóng. Vì thế **nhãn MINOR không tự chứng minh rollout an toàn**: quyết định dựa trên hành vi thật của hệ thống đích.
+This is a **suggested convention**, not a technical guarantee. "Adding one label" can still break compatibility for a consumer using a closed enum. Therefore **a MINOR label does not automatically guarantee safe rollout**: decisions depend on real behavior at destination systems.
 
-### Mỗi phiên bản cần có metadata
+### Every version needs metadata
 
-Một bản phát hành vocabulary nên có:
+A vocabulary release should include:
 
-- **vocabularyId** ổn định, version riêng và định danh bất biến của artifact nếu hệ thống hỗ trợ.
-- **status:** DRAFT, ACTIVE, DEPRECATED hoặc RETIRED theo quy tắc tổ chức.
-- **effectiveFrom** và các điều kiện hiệu lực; tránh nhầm ngày phê duyệt với ngày đã triển khai.
-- **owner, approver, changeReason**, tham chiếu tới hồ sơ quyết định.
-- **changelog** nêu rõ mã được thêm, đổi nghĩa, ngừng dùng hoặc thay alias.
-- **compatibility rules** cho producer, consumer và policy engine.
-- **migration/rollback reference** nếu thay đổi có tác động đến dữ liệu hoặc quyền.
+- Stable **vocabularyId**, distinct version, and immutable artifact digest if supported.
+- **status:** DRAFT, ACTIVE, DEPRECATED, or RETIRED per organizational rules.
+- **effectiveFrom** and validity conditions; avoid confusing approval date with deployment date.
+- **owner, approver, changeReason**, referencing decision records.
+- **changelog** detailing added, redefined, retired codes, or alias updates.
+- **compatibility rules** for producers, consumers, and policy engines.
+- **migration/rollback reference** if changes affect data or permissions.
 
-Một phiên bản đã được dùng để ra quyết định cần **được bảo toàn để truy vết**. Không chỉnh sửa âm thầm artifact cũ rồi vẫn giữ cùng version; nếu cần sửa, ban hành revision mới hoặc bản đính chính có lịch sử.
+A version already used to make decisions must **be preserved for traceability**. Never silently edit an existing artifact while keeping the same version; if fixes are needed, issue a new revision or history-tracked erratum.
 
-## 5. Từ vựng nhãn và chính sách xử lý phải có vòng đời riêng
+## 5. Label vocabularies and handling policies need separate lifecycles
 
-**Vocabulary** trả lời “CONFIDENTIAL có nghĩa gì?”. **Handling policy** trả lời “người có quyền nào được phép đọc, export, gửi sang nhà cung cấp, lưu log hoặc tạo bản sao?”. Mối quan hệ giữa hai phần cần được xác định và kiểm tra.
+**Vocabulary** answers "What does CONFIDENTIAL mean?" **Handling policy** answers "Which authorized roles may read, export, send to vendors, log, or copy?" The relationship between the two must be defined and tested.
 
-Giả sử vocabulary vẫn ở phiên bản DATA_LABELS@2.0, nhưng doanh nghiệp siết quyền export đối với CONFIDENTIAL do phát hiện rủi ro chia sẻ. Khi đó:
+Suppose vocabulary stays at `DATA_LABELS@2.0`, yet the business tightens export permissions for CONFIDENTIAL after discovering sharing risks. Then:
 
-- Canonical ID có thể **không đổi**.
-- Assignment của nhiều dataset có thể **không cần đổi nhãn**.
-- **Handling policy phải đổi version** và cập nhật tại mọi điểm enforcement liên quan.
-- Test phải xác minh các API, công cụ export và tài khoản service thực thi quy tắc mới.
+- Canonical IDs may **stay unchanged**.
+- Many datasets' assignments may **not need label changes**.
+- **Handling policy must bump version** and roll out to all relevant enforcement points.
+- Tests must verify APIs, export tools, and service accounts enforce the new rules.
 
-Nếu hệ thống chỉ kiểm tra vocabularyVersion và cho rằng chính sách không đổi, nó có thể bỏ sót yêu cầu bảo vệ mới.
+If a system checks only `vocabularyVersion` and assumes policies are unchanged, it may miss new protection requirements.
 
-### Ma trận quan hệ phiên bản
+### Version relationship matrix
 
-| Vocabulary | Handling policy | Tài sản | Kết luận |
+| Vocabulary | Handling policy | Asset | Conclusion |
 | --- | --- | --- | --- |
-| LABELS@1.0 | HANDLING@1.0 | Ticket đã gán CONFIDENTIAL | Hành vi theo quy tắc đang được áp dụng ở giai đoạn đầu. |
-| LABELS@1.0 | HANDLING@1.1 | Cùng ticket, cùng nhãn | Quyền export thay đổi mà assignment không đổi. |
-| LABELS@2.0 | HANDLING@2.0 | Ticket có trường identityDocument mới | Cần đánh giá mức nhạy cảm mới và cập nhật nhãn khi thích hợp. |
-| LABELS@2.0 | HANDLING@2.0 | Bản sao dùng metadata LABELS@1.0 | Cần mapping được duyệt hoặc từ chối chia sẻ rủi ro cao, không tự suy ra tương đương. |
+| LABELS@1.0 | HANDLING@1.0 | Ticket labeled CONFIDENTIAL | Behavior follows initial active rules. |
+| LABELS@1.0 | HANDLING@1.1 | Same ticket, same label | Export rights changed without changing assignment. |
+| LABELS@2.0 | HANDLING@2.0 | Ticket with new `identityDocument` field | Re-evaluate sensitivity and update label if needed. |
+| LABELS@2.0 | HANDLING@2.0 | Copy using `LABELS@1.0` metadata | Need approved mapping or deny high-risk sharing; do not assume equivalence. |
 
-Không nhất thiết ghi phiên bản riêng trên mỗi bản ghi dữ liệu nghiệp vụ nếu hệ thống dùng **catalog và policy registry đáng tin cậy**. Tuy nhiên, phải truy ngược được phiên bản nào đã được dùng cho quyết định và bản sao, đặc biệt với export, audit và dữ liệu lưu lâu.
+Recording a separate version on every business data row is unnecessary if using a **trusted catalog and policy registry**. However, which version drove decisions and copies must remain traceable—especially for exports, audits, and long-retained data.
 
-## 6. Version của lần gán nhãn: lịch sử quyết định trên tài sản
+## 6. Assignment revision: decision history on an asset
 
-**Assignment revision** là lịch sử nhãn được gán cho một tài sản, không phải lịch sử các nhãn có trong bộ từ vựng. Nó trả lời:
+**Assignment revision** tracks the history of labels assigned to an asset, not the list of labels in the vocabulary. It answers:
 
-- Tài sản nào, phiên bản nội dung hoặc schema nào được đánh giá?
-- Mức nhạy cảm và các category được quyết định là gì?
-- Mục đích sử dụng, phạm vi truy cập và người nhận nào đã được xét?
-- Ai đề xuất, ai duyệt, dựa trên nguồn bằng chứng nào?
-- Quyết định bắt đầu có hiệu lực khi nào, đã bị thay thế chưa?
-- Quy trình thực thi nào đã áp dụng nhãn lên các kho và bản sao?
+- Which asset, content version, or schema version was evaluated?
+- Which sensitivity tier and categories were decided?
+- Which processing purposes, access scopes, and recipients were reviewed?
+- Who proposed, who approved, based on which evidence?
+- When did the decision take effect, and has it been superseded?
+- Which enforcement workflows applied the label to stores and copies?
 
-### Ví dụ lịch sử cho một asset
+### Example history for one asset
 
-| Assignment revision | Tình huống | Nhãn và lý do | Hành động |
+| Assignment revision | Situation | Label and rationale | Action |
 | --- | --- | --- | --- |
-| **r1** | Dataset chỉ có loại ticket và thời gian | INTERNAL, không chứa dữ liệu định danh trực tiếp theo đánh giá hiện có | Phê duyệt cho báo cáo vận hành. |
-| **r2** | Thêm contactEmail vào dataset | CONFIDENTIAL, có dữ liệu liên hệ cá nhân | Siết quyền đọc/export, xem lại người nhận. |
-| **r3** | Phát hiện nội dung ticket có token đang hiệu lực | Cần bảo vệ mức RESTRICTED tại nơi chứa token; xử lý sự cố | Chặn nguồn phát sinh, kiểm tra bản sao, đánh giá thu hồi bí mật. |
-| **r4** | Tạo bản tổng hợp không còn nội dung ticket | Mức được đánh giá riêng, không tự động hạ nhãn | Review khả năng liên kết và phê duyệt bản dẫn xuất. |
+| **r1** | Dataset has only ticket type and timestamp | INTERNAL, no direct identifiers under current assessment | Approve for operational reporting. |
+| **r2** | Added `contactEmail` to dataset | CONFIDENTIAL, contains personal contact info | Tighten read/export rights, review recipients. |
+| **r3** | Live token discovered in ticket text | Requires RESTRICTED protection where token resides; incident response | Block generating source, inspect copies, assess secret revocation. |
+| **r4** | Aggregate table created without ticket text | Assessed separately, never auto-downgraded | Review linkability and approve derived artifact. |
 
-Trong ví dụ, **DATA_LABELS@2.0** có thể vẫn không đổi xuyên suốt r1–r4. Thay đổi xảy ra ở **nội dung và quyết định gắn nhãn của tài sản**.
+In this example, **DATA_LABELS@2.0** can stay constant across r1–r4. Changes occurred in **asset content and labeling decisions**.
 
-Đối với thay đổi làm giảm mức bảo vệ, cần quy trình **downgrade review**: chứng minh nội dung hoặc bối cảnh đã thay đổi đến mức phù hợp, xem còn bản gốc hoặc bảng ánh xạ không, khả năng tái nhận diện thế nào và ai có thẩm quyền phê duyệt. Không dùng “đã mã hóa” hoặc “đã chuyển sang test” làm lý do hạ nhãn.
+For changes reducing protection, run a **downgrade review**: prove content or context changed sufficiently, verify whether originals or mapping tables remain, evaluate re-identifiability, and confirm approval authority. Never use "encrypted" or "moved to test" as downgrade reasons.
 
-## 7. Thời gian hiệu lực và truy vết lịch sử
+## 7. Effective timestamps and historical traceability
 
-Một thay đổi có thể có nhiều mốc thời gian:
+A single change can have multiple timestamps:
 
-| Trường thời gian | Ý nghĩa | Ví dụ |
+| Timestamp field | Meaning | Example |
 | --- | --- | --- |
-| **decidedAt** | Thời điểm người có thẩm quyền ra quyết định | 09:00 |
-| **effectiveFrom** | Thời điểm quyết định được phép áp dụng | 10:00 |
-| **deployedAt** | Thời điểm phần mềm hoặc policy được triển khai ở một môi trường | 10:15 |
-| **observedAt** | Thời điểm hệ thống giám sát thực sự thấy version mới | 10:20 |
-| **supersededAt** | Thời điểm assignment/policy bị thay bởi bản mới | Ngày tiếp theo |
-| **recordedAt** | Thời điểm hệ thống ghi metadata vào catalog | 09:03 |
+| **decidedAt** | When authorized person made the decision | 09:00 |
+| **effectiveFrom** | When decision is permitted to take effect | 10:00 |
+| **deployedAt** | When software or policy deployed in an environment | 10:15 |
+| **observedAt** | When monitoring actually observed the new version | 10:20 |
+| **supersededAt** | When assignment/policy was replaced by a newer one | Next day |
+| **recordedAt** | When metadata was saved in the catalog | 09:03 |
 
-Các mốc có thể khác nhau. Ví dụ decision đã được duyệt lúc 09:00 nhưng consumer cũ chưa cập nhật vào 10:00. Không được dùng một trường updatedAt để mặc nhiên kết luận chính sách đã triển khai đúng ở mọi nơi.
+These timestamps can differ. For instance, a decision is approved at 09:00 yet an old consumer has not updated by 10:00. Never rely on one `updatedAt` field to assume policies deployed everywhere cleanly.
 
-Trong audit, cần phân biệt **quyết định có hiệu lực** với **version thực tế đã được enforcement point sử dụng**. Đây là đầu vào quan trọng khi điều tra một file xuất trái phép hoặc một sự cố do policy rollout không đầy đủ.
+In audits, distinguish **effective decision** from **version actually used by enforcement points**. This is vital input when investigating unauthorized exports or incidents from incomplete policy rollouts.
 
-### Không chỉnh sửa lịch sử một cách âm thầm
+### Do not silently rewrite history
 
-Nếu phát hiện assignment cũ sai, ghi một quyết định sửa có lý do và liên kết tới bản trước. Có thể giữ snapshot metadata hoặc tham chiếu bất biến để giải thích kết luận lịch sử. Điều này không có nghĩa phải lưu toàn bộ dữ liệu cá nhân thô vô thời hạn: audit của quyết định cũng phải được tối thiểu hóa và có retention phù hợp.
+If an old assignment is found wrong, record a corrective decision with rationale linked to the prior revision. Retain metadata snapshots or immutable references to explain historical conclusions. This does not mean storing raw personal data forever: decision audits must also be minimized with appropriate retention.
 
-## 8. Metadata tham khảo cho label version
+## 8. Reference metadata for label versions
 
-Mẫu dưới mô tả **vocabulary**, **handling policy**, **asset assignment** và **enforcement state**. Đây là metadata thiết kế, không phải cú pháp sẵn dùng của một sản phẩm.
+The template below describes **vocabulary**, **handling policy**, **asset assignment**, and **enforcement state**. This is design metadata, not ready-to-run syntax for a specific product.
 
 ~~~yaml
 labelGovernance:
@@ -226,15 +226,15 @@ enforcementObservation:
   observedAt: "2026-11-30T09:05:00Z"
 ~~~
 
-**Lưu ý:** reviewStatus=APPROVED trong ví dụ là giá trị giả định cho mô hình. Ở môi trường thực, người được ủy quyền phải xác nhận nội dung, phạm vi và căn cứ. observationStatus=VERIFIED phải được hỗ trợ bằng bằng chứng kiểm tra, không chỉ do service tự khai báo. Phần asset có tài liệu FREE_TEXT cần được xem xét lại nếu phát hiện dữ liệu nhạy cảm ngoài dự kiến.
+**Note:** `reviewStatus=APPROVED` in the example is an illustrative placeholder. In real environments, authorized personnel must confirm content, scope, and basis. `observationStatus=VERIFIED` must be backed by verification evidence, not merely self-reported by the service. Assets containing `FREE_TEXT` documents require re-evaluation if unexpected sensitive data appears.
 
-Metadata catalog và policy registry nên tránh lưu **payload tài liệu hoặc bí mật thực** chỉ để chứng minh nhãn. Sử dụng assetRef, decisionRef, schemaRef, mã kiểm tra và thông tin tổng hợp khi đủ cho truy vết.
+Metadata catalogs and policy registries should avoid storing **real document payloads or secrets** merely to prove labels. Use `assetRef`, `decisionRef`, `schemaRef`, verification codes, and summaries sufficient for traceability.
 
-## 9. Trao đổi nhãn qua API, event, file và hệ thống bên ngoài
+## 9. Exchanging labels across APIs, events, files, and external systems
 
-Mỗi đường truyền dữ liệu cần có hợp đồng **producer tạo nhãn như thế nào**, **consumer xác minh ra sao** và **ứng xử thế nào khi không tương thích**.
+Every data transfer path needs a contract on **how producers attach labels**, **how consumers verify them**, and **how incompatibility is handled**.
 
-### Ví dụ event metadata có version
+### Example versioned event metadata
 
 ~~~json
 {
@@ -255,104 +255,104 @@ Mỗi đường truyền dữ liệu cần có hợp đồng **producer tạo nh
 }
 ~~~
 
-Event chỉ chứa trường cần thiết cho consumer. Không nên đưa toàn bộ hồ sơ khách hàng vào event rồi hy vọng nhãn CONFIDENTIAL đủ ngăn việc dùng sai mục đích.
+Events should include only fields needed by consumers. Never dump entire customer profiles into events hoping the CONFIDENTIAL label prevents misuse.
 
-**Không tin metadata nhãn do client bên ngoài tự khai báo.** Khi nhận dữ liệu, hệ thống phải xác thực nguồn, kiểm tra quyền gửi, xác minh contract và đối chiếu nhãn với policy/nguồn có thẩm quyền. Nếu metadata được dùng để cấp quyền, cần bảo đảm nó không thể bị sửa tùy ý mà không bị phát hiện.
+**Distrust label metadata self-declared by external clients.** When receiving data, authenticate sources, check sender rights, validate contracts, and reconcile labels against authoritative policies/sources. If metadata drives authorization, ensure it cannot be arbitrarily tampered with undetected.
 
-### Với CSV, PDF hoặc file xuất
+### CSV, PDF, or export files
 
-Không phải định dạng nào cũng có cơ chế gắn nhãn chuẩn mà mọi công cụ đều giữ lại. Khi export:
+Not every format has standard label support preserved by all tools. On export:
 
-- Ghi nhãn và phiên bản trong catalog hoặc bản ghi quản lý file đáng tin cậy.
-- Đặt quyền xem, tải, chia sẻ và thời hạn theo **nội dung file thực**.
-- Xác minh công cụ đích có giữ nhãn hay cần cơ chế mapping khác.
-- Không đặt bí mật hoặc thông tin cá nhân trong tên file chỉ để dễ nhận biết.
-- Nếu mất metadata, **không tự coi file là PUBLIC** hoặc áp dụng quyền mặc định rộng.
+- Record labels and versions in a trusted catalog or file-management log.
+- Set view, download, sharing, and expiration rules by **actual file content**.
+- Verify whether target tools preserve labels or need another mapping mechanism.
+- Never put secrets or personal info in filenames just for recognition.
+- If metadata is dropped, **do not treat the file as PUBLIC** or apply broad default permissions.
 
-Với bản sao từ bên thứ ba, phải có quy tắc ánh xạ nhãn và trách nhiệm xử lý dữ liệu được ghi nhận. Việc người gửi dùng từ “internal” không có nghĩa nó tương đương nhãn INTERNAL của tổ chức mình.
+For copies from third parties, document label mapping rules and data handling obligations. A sender using the word "internal" does not mean it equals your organization's INTERNAL label.
 
-## 10. Khả năng tương thích giữa các phiên bản
+## 10. Compatibility across versions
 
-**Backward compatibility:** hệ thống mới đọc và xử lý được dữ liệu/nhãn của phiên bản cũ theo quy tắc an toàn. **Forward compatibility:** hệ thống cũ có thể gặp dữ liệu/nhãn do phiên bản mới tạo, và phải có cách xử lý đã định nghĩa trước.
+**Backward compatibility:** newer systems read and process older data/labels under safe rules. **Forward compatibility:** older systems may encounter data/labels produced by newer versions and must follow predefined handling.
 
-| Producer | Consumer | Tình huống | Hướng xử lý |
+| Producer | Consumer | Situation | Handling direction |
 | --- | --- | --- | --- |
-| LABELS@1 | LABELS@1 | Cùng bộ mã và policy được hỗ trợ | Vẫn kiểm tra purpose, trường, quyền, policy version. |
-| LABELS@1 | LABELS@2 | Consumer mới đọc nhãn cũ | Mapping theo định nghĩa cũ được phê duyệt; truy vết bản gốc. |
-| LABELS@2 | LABELS@1 | Producer phát RESTRICTED nhưng consumer cũ không biết | Không tự quy về INTERNAL/CONFIDENTIAL; chặn đường chia sẻ rủi ro cao hoặc dùng gateway có mapping an toàn. |
-| LABELS@2 | LABELS@2 | Cùng vocabulary nhưng policy khác version | Kiểm tra chính sách thực thi; không chỉ kiểm tra ID nhãn. |
-| Nhãn bên ngoài | Nội bộ | Mã PRIVATE/SENSITIVE không rõ nghĩa | Chờ xác nhận, có biện pháp bảo vệ thận trọng. |
+| LABELS@1 | LABELS@1 | Same supported code set and policy | Still check purpose, fields, rights, policy version. |
+| LABELS@1 | LABELS@2 | New consumer reading old labels | Approved mapping per old definition; trace original. |
+| LABELS@2 | LABELS@1 | Producer sends RESTRICTED unknown to old consumer | Do not default to INTERNAL/CONFIDENTIAL; block high-risk sharing or use safe mapping gateway. |
+| LABELS@2 | LABELS@2 | Same vocabulary, differing policy versions | Check active enforcement policy; not just label ID. |
+| External label | Internal | Unclear PRIVATE/SENSITIVE codes | Pending confirmation, apply conservative protections. |
 
-**Fail-safe khi unknown:** khi gặp nhãn hoặc version không nhận diện được, hệ thống không được mặc định cấp quyền rộng hơn. Tùy luồng, có thể từ chối, đưa vào quarantine hoặc cho phép lưu tối thiểu nhưng chặn đọc/export cho đến khi được review. Chính sách cụ thể cần xét yêu cầu sẵn sàng: một hàng đợi trọng yếu có thể cần lưu tạm thông điệp để xử lý lại, nhưng không được phát tán payload nhạy cảm.
+**Fail-safe on unknown:** when encountering an unrecognized label or version, systems must never default to broader permissions. Depending on flow, reject, quarantine, or store minimally while blocking reads/exports until reviewed. Specific policies must consider availability: a critical queue might temporarily buffer messages for reprocessing without spreading sensitive payloads.
 
-### Phân biệt lỗi hợp đồng và lỗi nghiệp vụ
+### Distinguishing contract errors from business errors
 
-Một service có thể đọc được chuỗi "RESTRICTED" nhưng vẫn không có quyền trả nội dung đó cho người dùng. **Hiểu được nhãn** khác với **được phép sử dụng dữ liệu**. Bước kiểm tra phải kết hợp actor, purpose, scope, hành động, người nhận và tình trạng phê duyệt của policy.
+A service may parse the string `"RESTRICTED"` yet still lack permission to return that content to a user. **Understanding a label** differs from **being authorized to use data**. Checks must combine actor, purpose, scope, action, recipient, and policy approval status.
 
-## 11. Migration có kiểm soát giữa hai phiên bản
+## 11. Controlled migration between two versions
 
-Migration không phải chỉ đổi một chuỗi label trong database. Nó có thể ảnh hưởng tới hàng nghìn tài sản, các bản sao, rule DLP, API, data warehouse, công cụ export và đối tác.
+Migration is not merely changing a label string in a database. It can impact thousands of assets, copies, DLP rules, APIs, data warehouses, export tools, and partners.
 
 ~~~mermaid
 flowchart TD
-    A["Đề xuất phiên bản nhãn hoặc policy mới"] --> B["Phân tích thay đổi và ảnh hưởng"]
-    B --> C["Liệt kê asset, producer, consumer và bản sao"]
-    C --> D["Duyệt mapping, kiểm soát và rollback"]
-    D --> E["Triển khai registry/validator hỗ trợ cả phiên bản cũ"]
-    E --> F["Nâng cấp enforcement trước khi nới dữ liệu phát ra"]
-    F --> G["Chuyển metadata và assignment có kiểm tra"]
-    G --> H["Canary, test quyền và đối soát các đích"]
-    H --> I{"Tương thích và bảo vệ đạt yêu cầu?"}
-    I -->|Không| J["Chặn chia sẻ rủi ro và khắc phục / rollback an toàn"]
+    A["Propose new label or policy version"] --> B["Analyze changes and impact"]
+    B --> C["Inventory assets, producers, consumers, and copies"]
+    C --> D["Approve mappings, controls, and rollback"]
+    D --> E["Deploy registry/validators supporting old versions too"]
+    E --> F["Upgrade enforcement before expanding emitted data"]
+    F --> G["Migrate metadata and assignments with checks"]
+    G --> H["Canary, permission tests, and destination reconciliation"]
+    H --> I{"Compatibility and protection pass?"}
+    I -->|No| J["Block risky sharing and fix / safe rollback"]
     J --> H
-    I -->|Có| K["Kích hoạt phiên bản mới có hiệu lực"]
-    K --> L["Theo dõi drift, phiên bản cũ và bản sao"]
-    L --> M["Ngừng hỗ trợ cũ theo kế hoạch đã duyệt"]
+    I -->|Yes| K["Activate new version in force"]
+    K --> L["Monitor drift, legacy versions, and copies"]
+    L --> M["Retire old support per approved plan"]
 ~~~
 
-### Quy trình triển khai thực tế
+### Practical rollout workflow
 
-1. **Đánh giá phạm vi thay đổi:** đổi định nghĩa, thêm mã, đổi handling, thay assignment hoặc cấu trúc metadata?
-2. **Kiểm kê phụ thuộc:** ứng dụng, job, API, message broker, object storage, catalog, DLP, dashboard, file xuất, backup, test và đối tác.
-3. **Thiết lập bảng mapping:** mỗi mã cũ tương ứng mã mới nào, trường hợp nào không thể map tự động, ai phê duyệt.
-4. **Đặt rào chắn bảo mật:** dịch vụ chưa hiểu version mới không được mở rộng đọc/export; cấu hình rollback không được làm nới quyền.
-5. **Triển khai khả năng đọc phiên bản mới:** cập nhật registry, validator, policy decision point và consumer trước khi producer phát rộng giá trị mới.
-6. **Gán nhãn lại khi cần:** dùng quy tắc đã duyệt, ghi assignment revision, tránh overwrite lịch sử.
-7. **Canary và kiểm tra:** chỉ triển khai cho một phạm vi nhỏ đã được phê duyệt, test cả đường thành công và lỗi.
-8. **Backfill, đối soát và xử lý bản sao:** metadata của index, cache, file, bảng dẫn xuất phải được kiểm tra; việc không thể truy cập một nơi phải được ghi là khoảng trống.
-9. **Kích hoạt, theo dõi và ngừng bản cũ:** sau khi đã xác nhận không còn consumer phụ thuộc hoặc có ngoại lệ được quản lý.
+1. **Assess change scope:** definition change, added code, handling change, assignment change, or metadata structure?
+2. **Inventory dependencies:** apps, jobs, APIs, message brokers, object storage, catalogs, DLP, dashboards, exports, backups, tests, and partners.
+3. **Build mapping tables:** which old code maps to which new code, which cases cannot auto-map, and who approves.
+4. **Place security guardrails:** services not yet understanding the new version must not widen read/export access; rollback configs must never relax permissions.
+5. **Deploy ability to read the new version:** update registries, validators, PDPs, and consumers before producers widely emit new values.
+6. **Relabel where needed:** follow approved rules, record assignment revisions, avoid overwriting history.
+7. **Canary and test:** roll out to a small approved scope, testing both positive and negative paths.
+8. **Backfill, reconcile, and handle copies:** verify metadata on indexes, caches, files, derived tables; log unreachable locations as gaps.
+9. **Activate, monitor, and retire old versions:** after confirming no dependent consumers remain or exceptions are governed.
 
-Thứ tự “consumer có thể hiểu và bảo vệ dữ liệu trước, producer phát nhãn mới sau” là hướng an toàn thường dùng. Tuy nhiên migration cụ thể phải xét kiến trúc, giao dịch và môi trường; các dịch vụ có thể cần **giai đoạn hỗ trợ song song** hoặc gateway chuyển đổi tạm thời.
+The order "consumers understand and protect data first, producers emit new labels second" is usually safe. However, specific migrations must account for architecture, transactions, and environments; services may need a **dual-support phase** or temporary translation gateways.
 
-## 12. Reclassification và downgrade: không làm mất lịch sử bảo vệ
+## 12. Reclassification and downgrades: preserving protection history
 
-Thay đổi assignment có thể là **upgrade** (tăng mức bảo vệ) hoặc **downgrade** (giảm mức). Cần ghi rõ lý do và tác động đến bản sao.
+Assignment changes can be **upgrades** (increasing protection) or **downgrades** (reducing tier). Clearly record rationale and copy impacts.
 
-### Khi tăng mức nhạy cảm
+### When increasing sensitivity
 
-Giả sử một dataset được đánh INTERNAL, sau đó phát hiện có email và nội dung riêng tư:
+Suppose a dataset was marked INTERNAL, then emails and private content are discovered:
 
-- Xác định lại nhãn theo nội dung và chính sách; có thể cần CONFIDENTIAL hoặc mức khác theo đánh giá.
-- Chặn/giới hạn các đường truy cập hiện tại trước khi tiếp tục export.
-- Xem các bản sao đã tạo dưới assignment cũ, gồm cache, CSV, index, log và môi trường test.
-- Đánh giá người nhận và thời điểm dữ liệu đã được chia sẻ; thực hiện quy trình sự cố nếu có bằng chứng rò rỉ.
-- Lưu revision mới, decisionRef, thời điểm có hiệu lực và kết quả khắc phục.
+- Re-determine the label by content and policy; CONFIDENTIAL or higher may be needed per assessment.
+- Block/restrict existing access paths before further exports occur.
+- Inspect copies created under the old assignment, including caches, CSVs, indexes, logs, and test environments.
+- Assess recipients and when data was shared; execute incident procedures if leakage evidence exists.
+- Save the new revision, `decisionRef`, effective timestamp, and remediation outcomes.
 
-### Khi giảm mức nhạy cảm
+### When lowering sensitivity
 
-Một bản đã được biến đổi không tự được hạ mức vì xóa tên hoặc dùng hashing. Cần hỏi:
+A transformed artifact does not auto-downgrade by deleting names or hashing. Ask:
 
-1. Những trường nhạy cảm và khả năng liên kết nào còn lại?
-2. Dữ liệu có thể nhận diện lại từ nguồn khác, khóa/bảng ánh xạ hoặc nhóm quá nhỏ không?
-3. Bản gốc vẫn tồn tại ở đâu, ai có quyền?
-4. Mục đích, đối tượng nhận và quy định áp dụng có cho phép mức bảo vệ mới không?
-5. Ai phê duyệt kết luận, có bằng chứng kiểm chứng và phiên bản phép biến đổi không?
+1. Which sensitive fields and linkability remain?
+2. Can data be re-identified from other sources, keys/mapping tables, or overly small groups?
+3. Where do originals still exist, and who has access?
+4. Do purposes, recipients, and applicable regulations permit the lower protection level?
+5. Who approved the conclusion, with verification evidence and transformation version?
 
-Khi đã hạ nhãn cho **một bản dẫn xuất**, không mặc nhiên hạ nhãn của bản gốc, log, backup hoặc bản xuất cũ. Mỗi nơi có thể chứa nội dung khác nhau và cần được đánh giá trong phạm vi của nó.
+When downgrading **a derived copy**, never automatically downgrade originals, logs, backups, or prior exports. Each location may hold different content and must be evaluated in its own scope.
 
-## 13. Pseudocode enforcement khi gặp version không phù hợp
+## 13. Pseudocode enforcement on version mismatch
 
-Mã giả sau minh họa quan hệ giữa registry, assignment và policy. Nó **không phải bản triển khai đầy đủ**; hệ thống thật phải xác thực và ủy quyền, chống giả mạo metadata, kiểm tra quyền trên tài nguyên và bảo vệ nguồn chính sách.
+The pseudocode below illustrates relationships among registry, assignment, and policy. It is **not a complete implementation**; real systems must authenticate and authorize, prevent metadata spoofing, verify resource rights, and protect policy sources.
 
 ~~~text
 function authorizeExport(principal, assetRef, purposeRef,
@@ -403,175 +403,175 @@ function authorizeExport(principal, assetRef, purposeRef,
     return output
 ~~~
 
-**Trường hợp race condition:** metadata assignment có thể đổi giữa lúc kiểm tra và khi export hoàn thành. Hệ thống có rủi ro cao cần cơ chế kiểm tra phiên bản/epoch, snapshot nhất quán hoặc xác thực lại chính sách trước bước xuất cuối cùng, tùy kiến trúc.
+**Race condition case:** assignment metadata may change between check and export completion. High-risk systems require version/epoch checks, consistent snapshots, or re-validating policies right before final emission, depending on architecture.
 
-Kết quả xuất phải mang **label metadata được kiểm soát** và phải được quản lý tiếp sau khi tạo, bao gồm quyền tải, người nhận, thời hạn và xóa. Audit nên lưu tham chiếu và kết quả, không log toàn bộ dữ liệu.
+Export outputs must carry **controlled label metadata** and continue to be governed post-creation, including download rights, recipients, duration, and deletion. Audits should store references and outcomes, never logging full data.
 
-## 14. Rollback và phục hồi sau thay đổi nhãn
+## 14. Rollback and recovery after label changes
 
-Rollback code hoặc registry không đơn giản là đưa mọi thứ về trạng thái cũ. Nếu phiên bản mới đã xác định có dữ liệu RESTRICTED, quay lại policy cũ cho phép export rộng có thể gây lộ dữ liệu.
+Rolling back code or registries is not simply restoring everything to an old state. If the new version identified RESTRICTED data, reverting to an old policy permitting broad export can cause exposure.
 
-Phân biệt:
+Distinguish:
 
-- **Rollback tính năng:** tắt đường phát nhãn/event mới hoặc tính năng dùng nó.
-- **Rollback metadata contract:** quay về định dạng đã hỗ trợ khi không làm mất ý nghĩa bảo vệ.
-- **Rollback policy enforcement:** chỉ thực hiện nếu vẫn duy trì mức bảo vệ bắt buộc; không được tự nới quyền.
-- **Rollback assignment:** một quyết định giảm mức cần review mới, không chỉ sửa revision về giá trị cũ.
+- **Feature rollback:** disable new label/event emission paths or features using them.
+- **Metadata contract rollback:** revert to a supported format when doing so preserves protection meaning.
+- **Policy enforcement rollback:** perform only while maintaining mandatory protections; never auto-relax permissions.
+- **Assignment rollback:** any protection-lowering change requires a fresh review, not merely resetting revision numbers.
 
-### Checklist rollback an toàn
+### Safe rollback checklist
 
-1. Phiên bản đang được dùng bởi producer, consumer và điểm enforcement nào?
-2. Quy tắc mới có siết quyền hoặc xác định dữ liệu nhạy cảm cao hơn không?
-3. Có thể giữ **quy tắc bảo vệ mới** trong khi tạm ngừng tính năng mới không?
-4. Bản sao/event/file đã phát từ version mới có bị consumer cũ đọc sai không?
-5. Có queue, DLQ, backup hay cache chứa metadata mới cần chặn xử lý không?
-6. Ai phê duyệt phương án rollback và kiểm tra quyền sau rollback?
-7. Có bằng chứng về trạng thái hệ thống thực tế và những ngoại lệ chưa xử lý không?
+1. Which versions are currently running across producers, consumers, and enforcement points?
+2. Did new rules tighten permissions or identify higher-sensitivity data?
+3. Can **new protection rules** be kept active while pausing new features?
+4. Could copies/events/files emitted under the new version be misread by old consumers?
+5. Do queues, DLQs, backups, or caches hold new metadata that must be blocked from processing?
+6. Who approves the rollback plan and verifies permissions post-rollback?
+7. Is there evidence of actual system state and unresolved exceptions?
 
-**Phục hồi từ backup** cũng cần cùng nguyên tắc. Snapshot có thể chứa assignment cũ. Khi khôi phục, phải đối chiếu registry và quyết định hiện hành; không lấy nhãn cũ trong snapshot làm lý do mở lại đường chia sẻ mà chính sách mới đã hạn chế.
+**Restoring from backups** follows the same principle. Snapshots may contain old assignments. On recovery, reconcile with the registry and current decisions; never use old labels inside a snapshot to reopen sharing paths restricted by newer policies.
 
-## 15. Version của nhãn khi dữ liệu qua vòng đời
+## 15. Label versions across the data lifecycle
 
-Một quyết định về nhãn có thể ảnh hưởng đến nhiều loại bản sao và mục đích sử dụng. Bảng sau giúp tránh bỏ sót khi nâng version.
+A single label decision can affect many copy types and uses. The following table helps avoid blind spots during version upgrades.
 
-| Điểm trong vòng đời | Rủi ro khi khác version | Kiểm soát |
+| Lifecycle point | Version-mismatch risk | Control |
 | --- | --- | --- |
-| **Thu thập** | Form hoặc schema mới thêm trường nhưng nhãn chưa cập nhật | Review field, dữ liệu cần thiết, purpose và classification trước release. |
-| **Database / SoR** | Assignment cũ không phản ánh schema hiện tại | Trigger reclassification, gắn schemaRef và assignment revision. |
-| **API** | Consumer cũ hiểu sai enum hoặc thiếu quyền ở cấp field | Version hợp đồng, validator, purpose-based access, projection. |
-| **Event / queue / DLQ** | Message mới có nhãn mới, worker cũ xử lý sai hoặc replay message cũ | Kiểm tra version tại consumer, quarantine khi không hỗ trợ, retention phù hợp. |
-| **Cache / read model / index** | Nhãn hoặc quyền của bản sao chưa được cập nhật | Propagation, invalidation và đối soát nhãn/quyền. |
-| **CSV / PDF export** | Metadata nhãn bị rơi hoặc alias bị hiểu khác | Catalog tham chiếu, quy tắc chia sẻ riêng và kiểm tra sau export. |
-| **Logging / tracing** | Policy cũ ghi thông tin mới nhạy cảm vào log | Schema allowlist, redaction tại nguồn, kiểm tra pipeline log. |
-| **Backup / archive** | Phục hồi nhãn cũ hoặc dữ liệu đã hết hạn | Quản trị lịch snapshot, đối chiếu policy hiện hành, restore có kiểm soát. |
-| **Dev/test** | Bản production cũ vẫn có dữ liệu nhạy cảm nhưng bị coi là test | Ưu tiên synthetic data; đánh giá nhãn theo nội dung thực. |
-| **Retention / xóa** | Policy mới thay đổi phạm vi giữ/xóa nhưng bản sao theo quy tắc cũ | Theo dõi policyRef riêng, xử lý nguồn và bản sao, ghi ngoại lệ. |
+| **Collection** | New forms or schemas add fields without updated labels | Review fields, necessity, purpose, and classification pre-release. |
+| **Database / SoR** | Old assignment no longer reflects current schema | Trigger reclassification; attach `schemaRef` and assignment revision. |
+| **API** | Old consumers misparse enums or lack field-level permissions | Contract versioning, validators, purpose-based access, projection. |
+| **Events / queues / DLQ** | New messages carry new labels; old workers mishandle or replay old messages | Consumer version checks, quarantine unsupported, proper retention. |
+| **Caches / read models / indexes** | Copy labels or permissions not updated | Propagation, invalidation, and label/permission reconciliation. |
+| **CSV / PDF exports** | Label metadata stripped or aliases interpreted differently | Catalog reference, separate sharing rules, post-export checks. |
+| **Logging / tracing** | Old policy logs newly sensitive fields | Schema allowlist, source redaction, log pipeline checks. |
+| **Backup / archive** | Restores old labels or expired data | Govern snapshot schedules, reconcile current policies, controlled restore. |
+| **Dev/test** | Old production copies still hold sensitive data yet treated as test | Prefer synthetic data; assess labels by real content. |
+| **Retention / deletion** | New policy changes retention/deletion scope while copies follow old rules | Track distinct `policyRef`, process source and copies, log exceptions. |
 
-**Retention không được suy ra chỉ từ label version**. Thời gian giữ dữ liệu dựa trên mục đích, nghĩa vụ và chính sách retention có phiên bản riêng. Nhãn nhạy cảm có thể ảnh hưởng cách bảo vệ khi lưu, nhưng không tự động quyết định giữ bao lâu.
+**Retention must not be inferred solely from label version.** Retention periods depend on purposes, obligations, and separately versioned retention policies. Sensitivity labels affect storage protection, yet do not automatically dictate how long data is kept.
 
-Tương tự, **thay đổi nhãn không tự xóa dữ liệu thừa**. Khi xác định có dữ liệu liên hệ không cần trong bản xuất, cách tốt hơn thường là bỏ trường không phục vụ mục đích hoặc tạo bản tổng hợp, thay vì chỉ gắn nhãn cao hơn để tiếp tục sao chép toàn bộ.
+Similarly, **changing a label does not delete excess data**. When unneeded contact info is found in an export, dropping non-purpose fields or creating aggregates is usually better than simply raising the label to keep copying everything.
 
-## 16. Kiểm thử version compatibility và chất lượng triển khai
+## 16. Testing version compatibility and deployment quality
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test scenario | Expected outcome |
 | --- | --- |
-| Producer phát nhãn RESTRICTED nhưng consumer không hỗ trợ | Không tự hạ xuống INTERNAL/CONFIDENTIAL; chặn xử lý/chia sẻ rủi ro cao hoặc cách ly. |
-| Consumer đọc nhãn PRIVATE từ hệ thống cũ nhưng chưa có mapping | Không tự suy luận tương đương; tạo yêu cầu review. |
-| Thay displayNameVi của CONFIDENTIAL | Canonical ID và kiểm soát không đổi, UI hiển thị bản dịch đúng. |
-| Thay handling policy mà vocabulary giữ nguyên | Quyền export thực sự thay đổi theo policy mới; test xác minh. |
-| Thêm trường contactEmail vào dataset báo cáo | Kích hoạt đánh giá assignment mới; không tự lộ trường qua API/export. |
-| Tập dữ liệu đã bút danh hóa đề xuất hạ nhãn | Phải có đánh giá liên kết và phê duyệt; không tự giảm mức. |
-| Nhận event version mới rồi replay từ DLQ cũ | Validator hỗ trợ phiên bản hoặc xử lý cách ly; không bypass policy. |
-| Rollback ứng dụng sau policy siết quyền | Không mở quyền đọc/export đã bị hạn chế. |
-| Khôi phục backup chứa nhãn cũ | Đối chiếu dữ liệu và quyết định hiện hành trước khi chia sẻ. |
-| Tạo CSV từ nguồn CONFIDENTIAL | File xuất vẫn được bảo vệ theo nội dung; không mất policy chỉ vì thiếu tag. |
-| Một asset có reviewStatus=PENDING_REVIEW | Không được coi là PUBLIC hoặc tự cho phép chia sẻ rộng. |
-| Scanner đổi phiên bản detector | Chỉ phát sinh đề xuất/rà soát theo quy tắc; không tự thay mọi assignment đã duyệt. |
-| API nhận metadata nhãn do client tự chỉnh sửa | Không tin dữ liệu đó để nâng quyền, xác thực qua nguồn registry đáng tin cậy. |
-| Quyết định mới có hiệu lực nhưng một service chưa deploy | Cảnh báo không đồng bộ, giới hạn thao tác liên quan; không báo rollout hoàn tất. |
+| Producer emits RESTRICTED label unsupported by consumer | Does not auto-drop to INTERNAL/CONFIDENTIAL; blocks high-risk sharing/handling or isolates. |
+| Consumer reads legacy PRIVATE label lacking mapping | Does not auto-infer equivalence; creates review request. |
+| Change `displayNameVi` of CONFIDENTIAL | Canonical ID and controls unchanged; UI shows updated translation properly. |
+| Change handling policy while vocabulary stays constant | Export rights actually change per new policy; verified by tests. |
+| Add `contactEmail` field to reporting dataset | Triggers new assignment evaluation; does not leak field via API/export. |
+| Pseudonymized dataset proposed for downgrade | Requires linkage review and approval; does not auto-lower tier. |
+| Receive new-version event then replay from old DLQ | Validator supports version or quarantines safely; never bypasses policy. |
+| App rollback after tightening policy | Does not reopen restricted read/export permissions. |
+| Restore backup containing old labels | Reconciles data and current decisions before sharing. |
+| Generate CSV from CONFIDENTIAL source | Export stays protected per content; does not lose policy just from missing tags. |
+| Asset has `reviewStatus=PENDING_REVIEW` | Never treated as PUBLIC or auto-permitted for broad sharing. |
+| Scanner updates detector version | Generates proposals/reviews per rules; does not auto-overwrite approved assignments. |
+| API receives client-tampered label metadata | Distrusts it for privilege escalation; validates via trusted registry. |
+| New decision active yet one service undeployed | Out-of-sync alert, restricts related operations; never reports rollout complete. |
 
-### Chỉ số giám sát
+### Monitoring metrics
 
-- Tỷ lệ service và policy enforcement đang sử dụng **version được hỗ trợ**.
-- Số mã nhãn hoặc vocabularyRef không nhận diện được.
-- Số asset còn assignment revision lỗi thời so với schema và quyết định mới.
-- Số event trong DLQ do contract/label không tương thích.
-- Số export hoặc bản sao **không có metadata và policy liên kết**.
-- Số yêu cầu downgrade đang chờ reviewer và số trường hợp bị từ chối.
-- Tỷ lệ kiểm thử quyền truy cập thành công sau deploy hoặc rollback.
-- Độ trễ propagation nhãn và thay đổi policy đến cache, index, warehouse.
-- Tỷ lệ dữ liệu có lineage tới nguồn và quyết định phân loại.
+- Percentage of services and policy enforcement points running **supported versions**.
+- Count of unrecognized label codes or `vocabularyRef` values.
+- Count of assets holding stale assignment revisions relative to current schemas and decisions.
+- Count of events in DLQs due to incompatible contracts/labels.
+- Count of exports or copies **lacking linked metadata and policies**.
+- Count of downgrade requests pending review and rejected requests.
+- Access-control test pass rate after deploy or rollback.
+- Propagation lag of label and policy changes to caches, indexes, and warehouses.
+- Percentage of data with lineage back to sources and classification decisions.
 
-Việc đo lường cần sử dụng mã tham chiếu, trạng thái và số liệu; không tạo thêm log chứa dữ liệu khách hàng hoặc bí mật chỉ để chứng minh trạng thái nhãn.
+Measurements should use reference codes, states, and counts; never create extra logs containing customer data or secrets just to prove label states.
 
-## 17. Bài tập tình huống: nâng cấp bộ nhãn trong hệ thống hỗ trợ
+## 17. Case study exercise: upgrading labels in a support system
 
-Một nền tảng hỗ trợ đang có:
+A support platform currently has:
 
 ~~~text
 Vocabulary V1:
   PUBLIC, INTERNAL, CONFIDENTIAL
 
 Handling V1:
-  CONFIDENTIAL -> nhân viên hỗ trợ được xem ticket được giao,
-                  có thể export khi có quyền chung
+  CONFIDENTIAL -> support staff can view assigned tickets,
+                  can export with general permissions
 
 Support service:
   ticketId, issueType, customerMessage, contactEmail
   assignment revision r3 = CONFIDENTIAL
 
 Search index:
-  tài liệu ticket, snippet, contactEmail
+  ticket docs, snippets, contactEmail
 
 Export worker:
-  chỉ hiểu Vocabulary V1; không kiểm tra từng trường
+  only understands Vocabulary V1; no per-field checks
 
 Notification queue:
-  có message cũ chứa reference tới ticket
+  holds old messages referencing tickets
 
-Vocabulary V2 (đề xuất):
-  bổ sung RESTRICTED
+Vocabulary V2 (proposed):
+  adds RESTRICTED
 
-Handling V2 (đề xuất):
-  RESTRICTED -> yêu cầu quyền đặc biệt, không export trực tiếp
-  CONFIDENTIAL -> export có phê duyệt theo purpose
+Handling V2 (proposed):
+  RESTRICTED -> special permissions required, no direct export
+  CONFIDENTIAL -> export requires purpose-based approval
 ~~~
 
-Một đợt quét mới phát hiện một số ticket có **ảnh giấy tờ định danh** và một số ticket chứa **access token bị dán nhầm** trong customerMessage. Nhóm phát triển muốn đổi tất cả ticket thành RESTRICTED ngay rồi triển khai Vocabulary V2 trước, cập nhật các service sau.
+A new scan detects some tickets containing **ID document images** and some tickets containing **accidentally pasted access tokens** inside `customerMessage`. The dev team wants to switch all tickets to RESTRICTED immediately, deploy Vocabulary V2 first, and update services later.
 
-### Yêu cầu
+### Tasks
 
-1. Phân biệt những phiên bản nào phải thay đổi và lý do.
-2. Chỉ ra rủi ro của phương án “phát Vocabulary V2 trước, consumer cập nhật sau”.
-3. Thiết kế migration theo giai đoạn, bao gồm policy, dữ liệu cũ, file export và bản sao.
-4. Nêu cách gắn assignment revision cho ticket có giấy tờ hoặc token.
-5. Xác định điều kiện để một bản báo cáo **chỉ chứa số ticket theo tháng** được đánh nhãn thấp hơn.
-6. Nêu các kiểm thử trước release và kiểm tra khi rollback.
+1. Distinguish which versions must change and why.
+2. Identify the risks of "emitting Vocabulary V2 first, updating consumers later."
+3. Design a phased migration covering policies, legacy data, exports, and copies.
+4. Explain how to set assignment revisions for tickets holding documents or tokens.
+5. State conditions under which a report **containing only monthly ticket counts** can receive a lower label.
+6. List pre-release tests and rollback verification checks.
 
-### Hướng giải tham khảo
+### Reference solution guide
 
-**Câu 1 – Tách các version.** Bổ sung RESTRICTED làm thay đổi vocabulary. Quy tắc export mới làm thay đổi handling policy. Những ticket có ảnh giấy tờ hoặc token phải được đánh giá và có assignment revision mới theo nội dung. Nếu envelope truyền nhãn qua event thay đổi, metadata contract cũng cần version riêng. Detector rule cũng phải ghi version nếu kết quả phát hiện được dùng làm đầu vào quyết định.
+**Question 1 – Separate versions.** Adding RESTRICTED changes the vocabulary. New export rules change the handling policy. Tickets holding ID images or tokens must be assessed and receive new assignment revisions matching content. If event label envelopes change, metadata contracts need their own version. Detector rules should also record versions when scan outputs feed decisions.
 
-**Câu 2 – Rủi ro consumer cũ.** Export worker không biết RESTRICTED có thể bỏ qua nhãn mới hoặc quy về mức thấp, làm lộ dữ liệu. Bắt buộc bổ sung validator/mapping và rào chắn từ chối trước khi nhãn mới được phát rộng. Không dựa chỉ vào lời hứa “sẽ nâng worker trong release sau”.
+**Question 2 – Legacy consumer risk.** An export worker unaware of RESTRICTED might ignore the new label or coerce it to a lower tier, exposing data. Adding validators/mappings and deny guardrails before broad emission of the new label is mandatory. Never rely on promises to "upgrade the worker in the next release."
 
-**Câu 3 – Migration.** Lập bảng phụ thuộc cho support service, search index, export worker, queue, log, backup và công cụ test. Nâng policy enforcement và khả năng hiểu version ở consumer; kiểm tra quyền và export; ghi nhận mapping cũ/mới; gán nhãn lại cho tài sản có rủi ro; rà soát bản sao đã xuất; theo dõi lỗi không tương thích và hoàn tất migration theo bằng chứng.
+**Question 3 – Migration.** Map dependencies across support service, search index, export worker, queues, logs, backups, and test tools. Upgrade policy enforcement and version awareness in consumers; verify permissions and exports; record old/new mappings; relabel at-risk assets; inspect already-exported copies; monitor incompatibility errors and complete migration with evidence.
 
-**Câu 4 – Revision và xử lý sự cố.** Ticket có ảnh giấy tờ có thể cần mức cao hơn theo chính sách; token bị dán vào nội dung phải được kiểm tra như tình huống lộ bí mật, ngừng phát sinh và đánh giá việc thu hồi/đổi token cùng các bản sao. Không tự động xóa chứng cứ cần cho điều tra. Assignment mới ghi lý do, decisionRef và reviewer; giữ lịch sử nhãn cũ để truy vết.
+**Question 4 – Revisions and incident response.** Tickets with ID images may require a higher tier per policy; tokens pasted in text must be handled as secret exposure—stopping generation and evaluating token revocation/rotation plus copies. Never auto-delete evidence needed for investigation. New assignments record rationale, `decisionRef`, and reviewer; retain old label history for traceability.
 
-**Câu 5 – Bản tổng hợp.** Chỉ giữ số lượng và kỳ báo cáo, xem khả năng suy luận từ nhóm nhỏ và khả năng kết hợp nguồn. Data owner phê duyệt nhãn bản dẫn xuất. Hạ nhãn bản tổng hợp **không đồng nghĩa** hạ nhãn support ticket gốc hoặc search index.
+**Question 5 – Aggregate report.** Keep only counts and reporting period; examine inference from small groups and source-combination capability. Data owner approves the derived label. Downgrading an aggregate report **does not mean** downgrading original support tickets or the search index.
 
-**Câu 6 – Kiểm thử.** Event RESTRICTED đến consumer cũ phải bị chặn an toàn; export ticket RESTRICTED bị từ chối; export CONFIDENTIAL tuân theo purpose và phê duyệt; index và bản sao có quyền phù hợp; log không ghi token; replay queue không bypass policy; rollback không mở lại export rộng; restore backup không đưa quyết định phân loại cũ thành chính sách hiện hành.
+**Question 6 – Testing.** RESTRICTED events reaching old consumers must be safely blocked; exporting RESTRICTED tickets denied; exporting CONFIDENTIAL follows purpose and approvals; indexes and copies carry matching rights; logs exclude tokens; queue replays never bypass policies; rollbacks do not reopen broad exports; backup restores do not turn old classification decisions into active policies.
 
-## 18. Những sai lầm cần tránh
+## 18. Mistakes to avoid
 
-| Sai lầm | Vì sao không an toàn hoặc không chính xác | Cách cải thiện |
+| Mistake | Why unsafe or inaccurate | Improvement |
 | --- | --- | --- |
-| Chỉ lưu nhãn, không lưu version hay decision | Không tái dựng được ý nghĩa và lý do lịch sử | Lưu vocabularyRef, assignmentRevision, decisionRef. |
-| Gộp mọi loại version thành một số | Không biết policy, schema hay assignment nào đã đổi | Tách version cho từng artifact và liên kết chúng. |
-| Đổi nghĩa nhãn cũ mà giữ nguyên version | Consumer hiểu khác nhau theo thời gian | Ban hành phiên bản mới và đánh giá compatibility. |
-| Cho rằng MINOR luôn tương thích | Enum đóng của consumer có thể lỗi khi thêm nhãn | Kiểm thử tương thích thực tế. |
-| Không hiểu nhãn mới thì mặc định INTERNAL | Có thể lộ dữ liệu RESTRICTED | Chặn hoặc cách ly thao tác rủi ro cao, mapping có duyệt. |
-| Gắn nhãn RESTRICTED rồi vẫn xuất nguyên bản | Nhãn không tự thực thi kiểm soát | Policy enforcement, field minimization và kiểm tra quyền. |
-| Đổi assignment rồi coi mọi bản sao đã đổi | Index, file xuất, backup còn nội dung/metadata cũ | Data map, propagation và đối soát từng đích. |
-| Rollback policy để khôi phục chức năng bất chấp quyền | Tái mở đường rò rỉ đã được khắc phục | Rollback tính năng nhưng giữ rào chắn bảo vệ phù hợp. |
-| Masking rồi tự động hạ nhãn | Vẫn có thể tái nhận diện hoặc giữ bảng ánh xạ | Đánh giá rủi ro bản dẫn xuất và phê duyệt downgrade. |
-| Dùng version nhãn làm retention period | Mục đích/ nghĩa vụ không được xét | Gắn retentionPolicyRef độc lập. |
-| Chỉ kiểm tra đường thành công | Lỗi/retry/restore dễ xử lý bằng version cũ | Test DLQ, crash, export, backup và rollback. |
+| Storing only labels without versions or decisions | Cannot reconstruct historical meaning and rationale | Store `vocabularyRef`, `assignmentRevision`, `decisionRef`. |
+| Merging all version types into one number | Unclear whether policy, schema, or assignment changed | Version each artifact separately and link them. |
+| Redefining an old label under the same version | Consumers interpret differently over time | Issue a new version and assess compatibility. |
+| Assuming MINOR is always compatible | Closed consumer enums can fail on added labels | Run real compatibility tests. |
+| Defaulting unrecognized labels to INTERNAL | Risk of exposing RESTRICTED data | Block or quarantine high-risk operations; approved mappings. |
+| Labeling RESTRICTED while still exporting raw data | Labels do not enforce controls by themselves | Policy enforcement, field minimization, permission checks. |
+| Changing assignment and assuming copies updated | Indexes, exports, backups hold old content/metadata | Data maps, propagation, and per-destination reconciliation. |
+| Rolling back policies regardless of permissions | Reopens previously closed leak paths | Roll back features while keeping proper protection guardrails. |
+| Auto-downgrading after masking | Re-identification or mapping tables may remain | Assess derived risks and require downgrade approval. |
+| Using label version as retention period | Purpose/obligations go unexamined | Attach independent `retentionPolicyRef`. |
+| Testing only happy paths | Errors/retries/restores easily use stale versions | Test DLQs, crashes, exports, backups, and rollbacks. |
 
-## 19. Checklist tự đánh giá
+## 19. Self-assessment checklist
 
-- Tôi đã phân biệt **vocabulary version, handling policy version, assignment revision, schema version và contract version**?
-- Canonical ID có giữ nghĩa ổn định, còn thay đổi ngữ nghĩa có được **version và phê duyệt**?
-- Mỗi phiên bản có **owner, trạng thái, ngày có hiệu lực, changelog và tài liệu migration/rollback**?
-- Tôi có thể giải thích tại sao một tài sản được gắn nhãn cụ thể ở **một thời điểm trong quá khứ**?
-- Dữ liệu đã thay đổi hoặc được ghép nguồn có kích hoạt **reclassification** thay vì chỉ giữ nhãn cũ?
-- Nhãn chưa biết hoặc metadata phiên bản lỗi có dẫn đến **cơ chế xử lý an toàn**, không mặc định PUBLIC/INTERNAL?
-- Consumer và enforcement point đã hiểu nhãn/policy mới **trước khi producer mở rộng dữ liệu**?
-- Có mapping alias cũ được phê duyệt và thời hạn loại bỏ mã deprecated?
-- Mọi quyết định downgrade có **đánh giá nội dung, khả năng liên kết và reviewer**?
-- API, event, index, cache, CSV, log, backup và test có **truyền và bảo vệ nhãn phù hợp theo nội dung**?
-- Retention và xóa được quản lý theo **mục đích và chính sách vòng đời riêng**, không suy từ số version?
-- Có test cho **unknown label, event cũ, replay DLQ, rollback, restore và thay đổi quyền export**?
-- Có số liệu cho biết **hệ thống nào còn version cũ, asset nào cần review và bản sao nào chưa đối soát**?
+- Have I separated **vocabulary version, handling policy version, assignment revision, schema version, and contract version**?
+- Do canonical IDs maintain stable meanings, while semantic shifts are **versioned and approved**?
+- Does every version have an **owner, status, effective date, changelog, and migration/rollback docs**?
+- Can I explain why an asset carried a specific label at **a point in the past**?
+- Does modified or merged data trigger **reclassification** instead of keeping old labels blindly?
+- Do unknown labels or faulty version metadata trigger **safe handling**, never defaulting to PUBLIC/INTERNAL?
+- Do consumers and enforcement points understand new labels/policies **before producers expand emitted data**?
+- Are legacy alias mappings approved with deadlines to retire deprecated codes?
+- Does every downgrade decision include **content evaluation, linkability checks, and a reviewer**?
+- Do APIs, events, indexes, caches, CSVs, logs, backups, and tests **propagate and protect labels per content**?
+- Are retention and deletion managed by **purpose and separate lifecycle policies**, not inferred from version numbers?
+- Are there tests for **unknown labels, old events, DLQ replays, rollbacks, restores, and export permission changes**?
+- Are there metrics showing **which systems hold old versions, which assets need review, and which copies remain unreconciled**?
 
-**Kết quả học tập mong đợi:** người học phân biệt và quản trị được các loại phiên bản liên quan đến nhãn dữ liệu, thiết kế metadata để truy vết quyết định phân loại, đánh giá tương thích giữa producer/consumer, lập kế hoạch migration và rollback không làm nới quyền trái phép, đồng thời kiểm chứng việc thực thi nhãn trên API, event, log, bản sao, dữ liệu kiểm thử và các quy trình retention, xóa trong toàn bộ vòng đời.
+**Expected learning outcome:** learners can distinguish and govern label-related version types, design metadata to trace classification decisions, evaluate producer/consumer compatibility, plan migrations and rollbacks without relaxing permissions improperly, and verify label enforcement across APIs, events, logs, copies, test data, retention, and deletion workflows across the entire lifecycle.

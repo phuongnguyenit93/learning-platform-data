@@ -1,209 +1,209 @@
-# Privacy by Default là gì
+# What Is Privacy by Default
 
-> **Chương:** Privacy by Design  
-> **Phạm vi bài học:** Hiểu nguyên tắc mặc định bảo vệ quyền riêng tư và cách chuyển thành thiết kế sản phẩm, quy trình nghiệp vụ, cấu hình hệ thống và kiểm soát dữ liệu xuyên suốt vòng đời: xác định mục đích, giảm thu thập, xử lý, hiển thị, chia sẻ, lưu giữ, xóa, quyền của chủ thể và đánh giá tác động.
+> **Chapter:** Privacy by Design  
+> **Lesson scope:** Understand the principle of privacy protection by default and how to translate it into product design, business workflows, system configuration, and data controls across the lifecycle: purpose specification, collection reduction, processing, display, sharing, retention, deletion, data subject rights, and impact assessment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Định nghĩa **Privacy by Default** và phân biệt với **Privacy by Design**, bảo mật mặc định, cơ chế đồng ý và lựa chọn của người dùng.
-2. Giải thích vì sao **người dùng không thao tác gì** thì hệ thống vẫn phải giữ phạm vi xử lý dữ liệu ở mức cần thiết và phù hợp.
-3. Thiết kế giá trị mặc định cho **thu thập, xử lý, sử dụng, hiển thị, quyền truy cập, chia sẻ, thời hạn lưu và công nghệ theo dõi** theo từng mục đích.
-4. Áp dụng chính sách **data minimization, purpose limitation, least privilege, private visibility và retention-by-default** trong API và ứng dụng Java/Spring Boot.
-5. Thiết kế onboarding, privacy settings, cookie/SDK, thông báo nhiều lớp và consent flow tránh mặc định bật hoặc tạo lựa chọn hình thức.
-6. Kiểm tra các **default nguy hiểm**: tự động đưa dữ liệu vào analytics, xuất entity đầy đủ, cấu hình public, giữ vô thời hạn, phân quyền quá rộng hoặc tự bật tính năng mới sau deploy.
-7. Tổ chức release gate, audit evidence, kiểm thử và PIA/DPIA để bảo đảm mặc định riêng tư **thật sự được thực thi**, không chỉ tồn tại trên giao diện.
+1. Define **Privacy by Default** and distinguish it from **Privacy by Design**, secure-by-default, consent mechanisms, and user preferences.
+2. Explain why, when **the user takes no action**, the system must still keep personal data processing within a necessary and appropriate scope.
+3. Design default values for **collection, processing, use, visibility, access control, sharing, retention period, and tracking technologies** per purpose.
+4. Apply **data minimization, purpose limitation, least privilege, private visibility, and retention-by-default** policies in APIs and Java/Spring Boot applications.
+5. Design onboarding, privacy settings, cookies/SDKs, layered notices, and consent flows that avoid opt-out defaults or superficial choices.
+6. Audit **dangerous defaults**: automatically feeding data into analytics, exposing full entities, public configurations, indefinite retention, overly broad permissions, or auto-enabling new features post-deploy.
+7. Organize release gates, audit evidence, testing, and PIA/DPIA to ensure privacy defaults are **genuinely enforced**, not merely present in the UI.
 
-## 1. Ý tưởng cốt lõi: quyền riêng tư không đòi người dùng phải tự sửa cấu hình
+## 1. Core Idea: Privacy Should Not Require Users to Fix Settings Manually
 
-Giả sử người dùng lần đầu mở một ứng dụng đăng ký sự kiện. Trước khi họ thay đổi cài đặt nào, ứng dụng có thể chọn một trong hai cách vận hành:
+Suppose a user opens an event registration app for the first time. Before they change any settings, the app can choose between two operating modes:
 
-**Thiết kế A — phải tự bảo vệ mình:**
+**Design A — user must protect themselves:**
 
-- Tự động đăng ký nhận quảng cáo qua email.
-- Tự bật SDK theo dõi hành vi cho mục đích tùy chọn.
-- Hiển thị hồ sơ đăng ký cho người khác theo mặc định.
-- Ghi lại mọi trường dữ liệu gửi đến API dù màn hình không cần.
-- Lưu bản ghi và log “cho đến khi có người yêu cầu xóa”.
-- Yêu cầu người dùng đi qua nhiều màn hình để tắt từng chức năng.
+- Automatically subscribes them to promotional emails.
+- Automatically enables behavioral tracking SDKs for optional purposes.
+- Displays the registration profile to others by default.
+- Records every field sent to the API even when the screen does not need it.
+- Keeps records and logs "until someone asks to delete them."
+- Forces the user through multiple screens to turn off each function.
 
-**Thiết kế B — riêng tư ngay từ đầu:**
+**Design B — private from the start:**
 
-- Chỉ yêu cầu thông tin cần cho việc đăng ký và gửi vé.
-- Tính năng tiếp thị hoặc theo dõi tùy chọn **chưa được bật** trước khi đủ điều kiện xử lý.
-- Thông tin đăng ký mặc định chỉ hiện cho người có quyền.
-- Response và log chỉ chứa những trường cần thiết.
-- Mỗi nhóm dữ liệu có chính sách lưu giữ và xử lý cuối vòng đời được xác định.
-- Các lựa chọn bổ sung được giải thích rõ ràng và có thể thay đổi theo điều kiện áp dụng.
+- Requests only the information needed to register and send tickets.
+- Marketing or optional tracking features are **not enabled** before processing conditions are met.
+- Registration information is visible only to authorized parties by default.
+- Responses and logs contain only necessary fields.
+- Each data category has a defined retention and end-of-life policy.
+- Additional choices are clearly explained and changeable under applicable conditions.
 
-Cách B thể hiện **Privacy by Default**: khi người dùng chưa làm gì để mở rộng việc xử lý, hệ thống tự vận hành với mức thu thập, sử dụng, chia sẻ, hiển thị, truy cập và thời gian lưu dữ liệu cá nhân **giới hạn ở mức cần cho mục đích đã được xác định và có điều kiện xử lý phù hợp**.
+Approach B embodies **Privacy by Default**: when the user has done nothing to expand processing, the system automatically operates with collection, use, sharing, visibility, access, and retention of personal data **limited to what is necessary for the specified purpose under appropriate processing conditions**.
 
-**Định nghĩa ngắn gọn:** *Privacy by Default là nguyên tắc thiết kế để cấu hình mặc định của sản phẩm và hệ thống bảo vệ quyền riêng tư, không buộc cá nhân phải chủ động tắt các luồng xử lý không cần thiết.*
+**Short definition:** *Privacy by Default is the design principle ensuring that a product and system's default configuration protects privacy, without forcing individuals to actively disable unnecessary processing flows.*
 
-Điều này không có nghĩa “mọi việc xử lý đều phải tắt”. Nếu người dùng yêu cầu mua vé, việc dùng email để giao vé có thể là cần thiết theo căn cứ được đánh giá. Privacy by Default yêu cầu **không tự động mở rộng sang mục đích khác** khi điều đó không cần hoặc chưa đáp ứng điều kiện.
+This does not mean "all processing must be off." If a user requests to buy a ticket, using their email to deliver the ticket may be necessary under an assessed legal basis. Privacy by Default requires **not automatically expanding to other purposes** when unnecessary or when conditions are not met.
 
-## 2. Phân biệt Privacy by Design và Privacy by Default
+## 2. Distinguishing Privacy by Design and Privacy by Default
 
-| Tiêu chí | Privacy by Design | Privacy by Default |
+| Criterion | Privacy by Design | Privacy by Default |
 | --- | --- | --- |
-| **Trọng tâm** | Tích hợp quyền riêng tư từ lúc xác định yêu cầu, thiết kế kiến trúc, triển khai, vận hành đến ngừng hệ thống | Các cấu hình và hành vi **ban đầu** giới hạn xử lý dữ liệu cá nhân ở mức phù hợp |
-| **Câu hỏi chính** | Sản phẩm được xây như thế nào để bảo vệ dữ liệu trong toàn bộ vòng đời? | Khi người dùng không tùy chỉnh gì, hệ thống làm gì với dữ liệu? |
-| **Phạm vi** | Thiết kế dữ liệu, API, security, quyền, lưu giữ, quy trình, bên nhận, kiểm thử và quản trị | Mặc định thu ít, quyền truy cập hạn chế, chia sẻ phù hợp, không bật mục đích tùy chọn, retention có giới hạn |
-| **Ví dụ** | Xây data catalog, workflow quyền xóa, threat/privacy modeling, DPIA | Hồ sơ mặc định riêng tư, newsletter không chọn sẵn, API chỉ trả DTO tối thiểu |
-| **Quan hệ** | Nguyên tắc rộng | Một biểu hiện quan trọng của nguyên tắc rộng |
+| **Focus** | Integrating privacy from requirements definition, architecture, implementation, and operations through system retirement | **Initial** configurations and behaviors that restrict personal data processing to an appropriate scope |
+| **Primary question** | How is the product built to protect data across its entire lifecycle? | When a user customizes nothing, what does the system do with data? |
+| **Scope** | Data design, APIs, security, rights, retention, processes, recipients, testing, and governance | Minimal default collection, restricted access, appropriate sharing, optional purposes off, bounded retention |
+| **Example** | Building a data catalog, deletion-rights workflow, threat/privacy modeling, DPIA | Private profile by default, unchecked newsletter, API returning only minimal DTOs |
+| **Relationship** | Broad principle | A key manifestation of the broad principle |
 
-**Privacy by Design** hỏi hệ thống được **thiết kế ra sao**, còn **Privacy by Default** hỏi trạng thái **vận hành ngay từ lần đầu** đã bảo vệ riêng tư hay chưa. Một hệ thống có privacy center đẹp nhưng mặc định thu mọi dữ liệu hoặc chia sẻ công khai vẫn chưa thực hiện tốt Privacy by Default.
+**Privacy by Design** asks how the system is **architected**, whereas **Privacy by Default** asks whether its **out-of-the-box operating state** already protects privacy. A system with a polished privacy center that defaults to collecting everything or sharing publicly still fails at Privacy by Default.
 
-### 2.1. Góc nhìn pháp lý cần phân biệt
+### 2.1. Legal Perspectives to Distinguish
 
-Trong GDPR của Liên minh châu Âu, Điều 25 đề cập **data protection by design and by default**; Điều 25(2) nhấn mạnh áp dụng biện pháp để theo mặc định chỉ xử lý dữ liệu cá nhân cần thiết cho từng mục đích cụ thể, xét đến số lượng dữ liệu, phạm vi xử lý, thời gian lưu giữ và khả năng tiếp cận. Đây là **ví dụ khung pháp lý** giúp hiểu nguyên tắc, **không phải khẳng định GDPR mặc nhiên áp dụng cho mọi dự án tại Việt Nam**.
+In the European Union's GDPR, Article 25 addresses **data protection by design and by default**; Article 25(2) emphasizes implementing measures so that by default only personal data necessary for each specific purpose is processed, considering the amount of data, extent of processing, period of storage, and accessibility. This is a **legal framework example** to understand the principle, **not a claim that GDPR automatically applies to every project in Vietnam**.
 
-Các hệ thống thực tế phải xác định pháp luật áp dụng theo **quốc gia, thời điểm, ngành, vai trò bên xử lý, nhóm dữ liệu và hoạt động cụ thể**. Một số công nghệ hoặc mục đích có quy tắc riêng về đồng ý, dữ liệu trẻ em, cookie, dữ liệu nhạy cảm hoặc chuyển dữ liệu; cần đánh giá với Legal/Privacy khi áp dụng.
+Real systems must determine applicable law based on **jurisdiction, timing, sector, processing party roles, data categories, and specific activities**. Certain technologies or purposes have dedicated rules for consent, children's data, cookies, sensitive data, or data transfers; evaluate with Legal/Privacy where applicable.
 
-### 2.2. Mặc định riêng tư không chỉ là “private profile”
+### 2.2. Default Privacy Is Not Just a "Private Profile"
 
-Một hồ sơ có trạng thái `PRIVATE` trên giao diện nhưng backend lại gửi toàn bộ dữ liệu cho hàng chục đối tác là chưa đủ. Ngược lại, API không có trường công khai nhưng lưu mọi ảnh giấy tờ vô thời hạn cũng chưa phù hợp.
+A profile marked `PRIVATE` in the UI while the backend sends full data to dozens of partners is insufficient. Conversely, an API with no public fields that stores every ID document photo indefinitely is also inadequate.
 
-Privacy by Default phải đi qua **dữ liệu từ đầu đến cuối**, không chỉ màu sắc nút hoặc ô kiểm trong UI.
+Privacy by Default must run through **data end to end**, not just button colors or checkboxes in the UI.
 
-## 3. Bốn chiều quan trọng của mặc định bảo vệ dữ liệu
+## 3. Four Key Dimensions of Privacy-Protective Defaults
 
-Có thể tiếp cận theo bốn trục hữu ích:
+It helps to examine four axes:
 
-| Trục | Câu hỏi khi người dùng không cấu hình gì | Ví dụ default phù hợp |
+| Axis | Question when the user configures nothing | Example appropriate default |
 | --- | --- | --- |
-| **Số lượng dữ liệu (amount)** | Hệ thống thu, tạo hoặc trả bao nhiêu trường? | Chỉ email để gửi vé khi không cần số điện thoại |
-| **Phạm vi xử lý (extent)** | Dữ liệu được dùng cho những thao tác/mục đích nào? | Dữ liệu giao dịch không mặc định chuyển sang tiếp thị |
-| **Thời gian lưu (storage period)** | Giữ trong bao lâu và khi nào dọn? | Có retention/disposition theo dữ liệu và mục đích, không để vô hạn theo thói quen |
-| **Khả năng tiếp cận (accessibility)** | Ai được nhìn, tải, tìm kiếm hoặc chia sẻ dữ liệu? | Chỉ chủ thể và người được phân quyền xem; không công khai hồ sơ mặc định |
+| **Amount of data** | How many fields does the system collect, generate, or return? | Only email to deliver a ticket when phone number is unnecessary |
+| **Extent of processing** | For which operations/purposes is the data used? | Transaction data does not default into marketing flows |
+| **Storage period** | How long is it kept and when is it disposed of? | Purpose- and data-specific retention/disposition, not indefinite by habit |
+| **Accessibility** | Who can view, download, search, or share the data? | Only the subject and authorized roles view it; profiles are not public by default |
 
-Bốn chiều này tương tác với nhau. Giảm trường dữ liệu nhưng xuất chúng công khai cho mọi người vẫn tạo rủi ro. Chỉ cấp quyền cho vài người nhưng giữ bản sao hàng chục năm ngoài mục đích cũng không tương xứng.
+These four dimensions interact. Reducing fields while exposing them publicly still creates risk. Granting access to only a few people while keeping copies for decades beyond the purpose is equally disproportionate.
 
-### 3.1. Default không được trộn với tính cần thiết
+### 3.1. Defaults Must Not Be Confused with Necessity
 
-Giả sử một ứng dụng cần `email` để gửi vé, nhưng có thêm `phone` để gửi SMS tùy chọn.
+Suppose an app needs `email` to deliver tickets, and also has `phone` for optional SMS reminders.
 
-- `email` có thể là trường cần cho luồng đăng ký nếu mục đích, căn cứ và điều kiện đã được xác minh.
-- `phone` không cần được thu trong biểu mẫu cơ bản nếu người dùng chưa bật SMS và nghiệp vụ không có yêu cầu khác.
-- `newsletterOptIn` chưa có lựa chọn hợp lệ không thể được diễn giải là `true` nếu hoạt động này thực sự dựa vào đồng ý.
+- `email` may be a required field for registration if the purpose, legal basis, and conditions are verified.
+- `phone` does not need to be collected in the basic form if the user has not enabled SMS and business logic has no other requirement.
+- An unconfirmed `newsletterOptIn` cannot be interpreted as `true` when that activity genuinely relies on consent.
 
-Đây là quyết định **theo mục đích**, không phải công thức “mọi trường luôn optional”.
+This is a **purpose-driven decision**, not a formula stating "every field is always optional."
 
-## 4. Quy trình ra quyết định: cần cho nhiệm vụ chính hay thuộc xử lý bổ sung?
+## 4. Decision Workflow: Required for Core Task or Supplementary Processing?
 
-Trước khi thiết kế setting, nhóm sản phẩm nên lập bản đồ các hoạt động xử lý.
+Before designing settings, the product team should map processing activities.
 
 ```mermaid
 flowchart TD
-    START[Đề xuất trường dữ liệu hoặc luồng xử lý] --> PURPOSE[Viết mục đích cụ thể]
-    PURPOSE --> BASIS[Đánh giá căn cứ và điều kiện áp dụng]
-    BASIS --> NEC{Thực sự cần để thực hiện mục đích đã xác định?}
-    NEC -->|Không| REMOVE[Không thu / không bật / loại khỏi luồng]
-    NEC -->|Có| LESS{Có phương án ít dữ liệu hay ít xâm lấn hơn?}
-    LESS -->|Có| REDUCE[Giảm trường, độ chính xác, thời hạn hoặc bên nhận]
-    LESS -->|Không| ACCESS[Giới hạn người truy cập và khả năng công khai]
+    START[Propose data field or processing flow] --> PURPOSE[Write specific purpose]
+    PURPOSE --> BASIS[Assess legal basis and applicable conditions]
+    BASIS --> NEC{Genuinely needed for the specified purpose?}
+    NEC -->|No| REMOVE[Do not collect / do not enable / remove from flow]
+    NEC -->|Yes| LESS{Is there a less data-heavy or less intrusive option?}
+    LESS -->|Yes| REDUCE[Reduce fields, precision, retention, or recipients]
+    LESS -->|No| ACCESS[Restrict viewers and public visibility]
     REDUCE --> ACCESS
-    ACCESS --> CHOICE{Có lựa chọn/đồng ý cần được thu?}
-    CHOICE -->|Có| GATE[Chỉ mở xử lý sau khi điều kiện được đáp ứng]
-    CHOICE -->|Không| PROCESS[Chỉ xử lý trong phạm vi đã duyệt]
+    ACCESS --> CHOICE{Is user choice/consent needed?}
+    CHOICE -->|Yes| GATE[Enable processing only after conditions are met]
+    CHOICE -->|No| PROCESS[Process only within approved scope]
     GATE --> PROCESS
-    PROCESS --> RETAIN[Áp dụng hạn lưu và workflow quyền]
-    RETAIN --> TEST[Kiểm thử trạng thái mặc định và giám sát]
+    PROCESS --> RETAIN[Apply retention limits and rights workflows]
+    RETAIN --> TEST[Test default state and monitor]
 ```
 
-Đây là **mô hình thiết kế**, không phải máy kết luận pháp lý. Nhánh “không yêu cầu đồng ý” không có nghĩa không cần minh bạch, bảo mật hoặc đáp ứng quyền. Bất cứ hoạt động nào cũng phải được đánh giá cơ sở và điều kiện của nó theo luật áp dụng.
+This is a **design model**, not an automated legal decision engine. The "no consent required" branch does not remove the need for transparency, security, or rights fulfillment. Any activity must have its basis and conditions assessed under applicable law.
 
-### 4.1. Quy tắc ba bước trước khi cho phép một default
+### 4.1. Three-Step Rule Before Allowing a Default
 
-1. **Biện minh:** Hoạt động này có mục đích, cơ sở và nhu cầu cần thiết cụ thể không?
-2. **Giới hạn:** Nếu không bỏ được, có thể giảm trường, tần suất, phạm vi, người nhận hoặc thời hạn không?
-3. **Thực thi:** Nếu người dùng chưa lựa chọn hoặc hệ thống mất cấu hình, có cơ chế phía server ngăn mở rộng xử lý không hợp lệ không?
+1. **Justify:** Does this activity have a specific purpose, basis, and concrete necessity?
+2. **Limit:** If it cannot be removed, can fields, frequency, scope, recipients, or retention be reduced?
+3. **Enforce:** If the user has not made a choice or the system loses config, is there a server-side mechanism preventing unauthorized processing expansion?
 
-Một toggle được hiển thị ở trạng thái tắt nhưng script bên dưới vẫn chạy thì **chưa thực thi default**.
+A toggle displayed as off while an underlying script still runs means **the default is not enforced**.
 
-## 5. Ma trận thiết kế cho ứng dụng đăng ký sự kiện
+## 5. Design Matrix for an Event Registration App
 
-Giả sử người dùng đăng ký hội thảo. Mục đích chính là ghi nhận đăng ký và gửi vé. Có những chức năng phụ: nhận tin nhắn nhắc lịch, bản tin, chia sẻ danh sách người tham dự và phân tích hành vi tùy chọn.
+Suppose a user registers for a seminar. The primary purpose is recording registration and delivering tickets. Secondary features include SMS reminders, newsletters, sharing attendee lists, and optional behavioral analytics.
 
-| Dữ liệu hoặc tính năng | Giá trị/hành vi mặc định nên xem xét | Khi nào mở rộng được? |
+| Data or feature | Default value/behavior to consider | When can it expand? |
 | --- | --- | --- |
-| Email phục vụ gửi vé | Chỉ thu và dùng cho nhiệm vụ gửi vé trong phạm vi hợp lệ | Khi có căn cứ, mục đích và thông tin minh bạch |
-| Số điện thoại cho SMS | Không yêu cầu nếu không cần cho chức năng chính | Khi người dùng chủ động bật chức năng và điều kiện xử lý được đáp ứng |
-| Bản tin quảng bá | Không tự đánh dấu đăng ký nhận | Sau lựa chọn hợp lệ nếu hoạt động dựa vào đồng ý |
-| Hồ sơ người tham dự | Không hiển thị công khai mặc định | Khi có mục đích, căn cứ và lựa chọn/thẩm quyền phù hợp |
-| SDK quảng cáo | Không tự truyền dữ liệu trước khi đủ điều kiện xử lý | Khi cơ chế quản lý lựa chọn/điều kiện hoạt động được đáp ứng |
-| API danh sách người tham dự | Chỉ trả trường tối thiểu và đối tượng được phép xem | Khi người gọi có quyền theo mục đích và tài nguyên |
-| Địa chỉ giao hàng bản cứng | Không thu nếu vé điện tử là đủ | Khi chọn dịch vụ chuyển phát cần địa chỉ |
-| Thống kê lượt đăng ký | Ưu tiên số lượng tổng hợp khi đủ dùng | Không tự cần tên, email từng người |
-| Log lỗi | Chỉ ghi mã sự kiện, trạng thái và metadata phù hợp | Không log nguyên email/token/form chỉ vì dễ debug |
-| Tệp nháp chưa gửi | Có chính sách hủy/giới hạn lưu | Không giữ vĩnh viễn do thiếu job dọn |
-| Bên nhận gửi vé | Chỉ chuyển trường cần cho nhiệm vụ đã duyệt | Không được mặc định dùng danh sách cho tiếp thị riêng |
+| Email for ticket delivery | Collect and use only for ticket delivery within valid scope | When basis, purpose, and transparent notice exist |
+| Phone number for SMS | Not required if unneeded for the core function | When the user actively enables the feature and conditions are met |
+| Promotional newsletter | Not pre-checked for subscription | After valid choice if the activity relies on consent |
+| Attendee profile | Not publicly visible by default | When purpose, basis, and appropriate choice/authority exist |
+| Advertising SDK | Does not transmit data before processing conditions are met | Once choice-management/operating conditions are satisfied |
+| Attendee list API | Returns only minimal fields and authorized viewers | When caller has permission per purpose and resource |
+| Physical shipping address | Do not collect if an e-ticket suffices | When courier delivery requiring an address is selected |
+| Registration statistics | Prefer aggregate counts where sufficient | Do not automatically include individual names or emails |
+| Error logs | Log only event codes, status, and appropriate metadata | Do not log raw emails/tokens/forms just for easier debugging |
+| Unsubmitted drafts | Have an expiry/retention limit policy | Do not keep forever due to missing cleanup jobs |
+| Ticket delivery partner | Pass only fields needed for the approved task | Must not default to using the list for independent marketing |
 
-**Không có một ma trận mặc định áp dụng cho mọi ngành.** Ví dụ một hoạt động xác minh định danh có thể thực sự cần giấy tờ theo yêu cầu pháp luật; điều cần kiểm tra là *tại sao, trong bước nào, trường nào, được ai xem và lưu bao lâu*, chứ không tùy tiện bỏ dữ liệu làm nghiệp vụ không thể hoàn thành.
+**No single default matrix fits every industry.** For example, an identity verification flow may genuinely require ID documents by law; what must be checked is *why, at which step, which fields, viewed by whom, and retained how long*, rather than arbitrarily dropping data and breaking the workflow.
 
-## 6. Giao diện: người dùng không phải “đi săn” cài đặt riêng tư
+## 6. UI: Users Should Not Have to "Hunt" for Privacy Settings
 
-### 6.1. Trạng thái đầu tiên của biểu mẫu
+### 6.1. Initial Form State
 
-Ví dụ HTML minh họa:
+Illustrative HTML example:
 
 ```html
 <form method="post" action="/events/register">
-  <label for="email">Email nhận vé</label>
+  <label for="email">Email for ticket delivery</label>
   <input id="email" name="email" type="email"
          autocomplete="email" required>
 
   <p>
-    Email dùng để gửi vé và thông tin liên quan sự kiện.
-    <a href="/privacy/events#registration">Xem cách dữ liệu được dùng</a>
+    Your email is used to send tickets and event updates.
+    <a href="/privacy/events#registration">See how data is used</a>
   </p>
 
   <label for="newsletter">
     <input id="newsletter" name="newsletterOptIn" type="checkbox">
-    Tôi muốn nhận bản tin sự kiện khác (tùy chọn).
+    I want to receive newsletters about other events (optional).
   </label>
 
-  <button type="submit">Đăng ký</button>
+  <button type="submit">Register</button>
 </form>
 ```
 
-Ô bản tin **không được đánh dấu sẵn**. Tuy nhiên, form này không tự chứng minh mọi điều kiện của sự đồng ý được đáp ứng: phải kiểm tra nội dung giải thích, phạm vi, vai trò người dùng, thời điểm, cách ghi lựa chọn và pháp luật áp dụng.
+The newsletter box is **not pre-checked**. However, this form alone does not prove all consent conditions are met: explanation content, scope, user role, timing, choice recording, and applicable law must still be checked.
 
-### 6.2. Dark patterns đối nghịch với Privacy by Default
+### 6.2. Dark Patterns Opposed to Privacy by Default
 
-| Mẫu thiết kế cần tránh | Tác hại | Hướng sửa |
+| Pattern to avoid | Harm | Fix |
 | --- | --- | --- |
-| Checkbox tiếp thị được chọn sẵn | Hệ thống suy đồng ý từ trạng thái ban đầu | Để chưa chọn, ghi hành động xác nhận phù hợp |
-| Nút “Chấp thuận tất cả” nổi bật, nút từ chối bị giấu | Người dùng khó duy trì trạng thái riêng tư | Lựa chọn dễ hiểu, không đánh lừa; cách trình bày theo yêu cầu áp dụng |
-| Muốn tắt theo dõi phải vào sáu màn hình | Mặc định xử lý quá mức và khó rút lựa chọn | Preference center dễ tìm, cài đặt hiệu lực thực |
-| Hồ sơ mới tự công khai | Phát tán thông tin trước khi người dùng biết | Mặc định private khi công khai không cần cho chức năng |
-| App xin quyền camera/danh bạ lúc vừa mở | Quyền thiết bị không gắn nhu cầu thực tế | Xin theo ngữ cảnh khi kích hoạt chức năng cần quyền |
-| Sau cập nhật app tự bật lại tùy chọn đã tắt | Phớt lờ quyết định cũ | Migration giữ trạng thái đúng và review mục đích mới |
-| Tắt toggle nhưng không dừng SDK | Giao diện sai với xử lý thực tế | Gate kỹ thuật trước khi tải/gửi event; kiểm thử network |
-| Bắt chấp nhận bản tin để dùng dịch vụ không liên quan | Có nguy cơ thiếu tự nguyện | Tách dịch vụ chính khỏi mục đích tùy chọn |
+| Pre-checked marketing box | System infers consent from initial state | Leave unchecked; record an appropriate affirmative action |
+| Prominent "Accept All" button, hidden decline | Hard for users to stay private | Clear, non-deceptive choices; layout per applicable requirements |
+| Turning off tracking takes six screens | Excessive processing by default and hard to withdraw | Easy-to-find preference center; settings actually take effect |
+| New profile auto-set to public | Exposes information before user knows | Default to private when public visibility is unneeded |
+| App requests camera/contacts at launch | Device permissions disconnected from actual need | Request in context when the relevant feature is triggered |
+| App update resets disabled options to on | Ignores past decisions | Migrations preserve choices accurately and review new purposes |
+| Toggle off does not stop SDK | UI contradicts actual processing | Technical gate before loading/sending events; network testing |
+| Forcing newsletter acceptance for unrelated service | Risk of lacking free choice | Separate core service from optional purposes |
 
-**“Default tắt” không phải vì mọi hoạt động phải xin đồng ý.** Mặc định phù hợp phụ thuộc hoạt động có cần thiết và có căn cứ độc lập hay không. Các công cụ bảo mật hoặc truyền email giao dịch có thể hoạt động trên căn cứ khác được đánh giá; không biến chúng thành phụ thuộc vào ô bản tin.
+**"Default off" is not because every activity requires consent.** Appropriate defaults depend on whether an activity is necessary and has an independent basis. Security tools or transactional emails may run on another assessed basis; do not make them dependent on a newsletter checkbox.
 
-### 6.3. Permission của hệ điều hành không thay privacy decision
+### 6.3. OS Permissions Do Not Replace Privacy Decisions
 
-Android/iOS có hộp thoại xin quyền vị trí, camera hoặc danh bạ. Quyền của OS kiểm soát khả năng truy cập thiết bị, nhưng **không tự giải quyết mục đích, căn cứ xử lý, chia sẻ, lưu và quyền chủ thể**.
+Android/iOS prompt for location, camera, or contacts permissions. OS permissions govern device access capabilities, **not purpose, legal basis, sharing, retention, or subject rights**.
 
-Một app có permission vị trí `granted` không có nghĩa được tự bật theo dõi nền, gửi vị trí cho quảng cáo hoặc lưu lịch sử vĩnh viễn. Cần thiết kế *trạng thái tính năng* và *quy tắc xử lý dữ liệu* riêng, có thể thu hẹp hơn permission kỹ thuật.
+An app holding `granted` location permission does not mean it may enable background tracking, send location to ads, or store history forever. Design separate *feature states* and *data processing rules*, which may be stricter than technical permissions.
 
-## 7. Default ở API: không trả dữ liệu không cần
+## 7. API Defaults: Do Not Return Unneeded Data
 
-Một API có xác thực vẫn có thể vô tình phát tán trường dư:
+Even an authenticated API can accidentally leak extra fields:
 
 ```java
-// Phản ví dụ: trả entity lưu trữ ra API công khai.
+// Anti-pattern: returning the persistence entity from a public API.
 @GetMapping("/registrations/{id}")
 public RegistrationEntity getRegistration(@PathVariable UUID id) {
     return repository.findById(id).orElseThrow();
 }
 ```
 
-Nếu `RegistrationEntity` sau này thêm `phone`, `birthDate`, `riskNotes` hoặc `internalFlags`, các getter có thể vô tình được serialize. Giải pháp là **DTO allowlist** được thiết kế riêng theo màn hình/mục đích.
+If `RegistrationEntity` later adds `phone`, `birthDate`, `riskNotes`, or `internalFlags`, getters may accidentally serialize them. The solution is a **DTO allowlist** tailored to the screen/purpose.
 
 ```java
 import java.util.UUID;
@@ -215,25 +215,25 @@ public record RegistrationSummaryResponse(
 ) {}
 ```
 
-Dù chỉ trả ba trường, API vẫn phải kiểm tra **người gọi có quyền xem đăng ký đó**. Privacy by Default không thay authorization: một response tối thiểu của người khác vẫn là tiết lộ trái phạm vi.
+Even when returning three fields, the API must still verify **the caller is authorized to view that registration**. Privacy by Default does not replace authorization: a minimal response belonging to someone else is still an out-of-scope disclosure.
 
-### 7.1. Response riêng cho từng người nhận
+### 7.1. Dedicated Responses per Consumer
 
-| Consumer | Trường thường có thể cần | Trường không nên mặc định trả |
+| Consumer | Typically needed fields | Should not return by default |
 | --- | --- | --- |
-| Người đăng ký xem vé | Mã đăng ký, tên sự kiện, trạng thái | Ghi chú nội bộ, IP, các lựa chọn mục đích khác |
-| Nhân viên check-in được giao | Mã vé, trạng thái check-in | Lịch sử mua, số điện thoại nếu không cần |
-| Đối tác gửi email vé | Email, nội dung gửi, mã vé phù hợp | Lịch sử hành vi, đánh giá rủi ro |
-| Báo cáo vận hành | Số đăng ký theo sự kiện/ngày | Email và mã định danh từng người nếu chỉ tổng hợp |
-| API khách không đăng nhập | Thông tin sự kiện công khai | Danh sách người tham dự và thông tin liên hệ |
+| Registrant viewing ticket | Registration ID, event title, status | Internal notes, IP, choices for other purposes |
+| Assigned check-in staff | Ticket code, check-in status | Purchase history, phone number if unneeded |
+| Ticket email partner | Email, message content, appropriate ticket ID | Behavioral history, risk scores |
+| Operations reporting | Registrations per event/day | Individual emails and IDs when aggregate suffices |
+| Unauthenticated guest API | Public event details | Attendee lists and contact information |
 
-Không sử dụng chung `FullProfileDTO` cho mọi consumer. Mỗi API nên có **schema được review và default không phát sinh trường mới** khi entity thay đổi.
+Do not share a single `FullProfileDTO` across every consumer. Each API should have a **reviewed schema that defaults to not exposing new fields** when entities evolve.
 
-## 8. Default tại database: chỉ truy vấn đúng cột và đúng hàng
+## 8. Database Defaults: Query Only Needed Columns and Rows
 
-Mặc định riêng tư cũng áp dụng cho cách đọc từ kho dữ liệu, không chỉ phần JSON cuối cùng.
+Privacy defaults also apply to how data is read from stores, not just the final JSON output.
 
-Giả sử bảng `registration` lưu email, thông tin vận hành và các lựa chọn tùy chọn. Khi chỉ cần kiểm tra trạng thái, nên ưu tiên projection:
+Suppose a `registration` table stores email, operational info, and optional preferences. When checking only status, prefer a projection:
 
 ```sql
 SELECT registration_id, event_id, registration_status
@@ -242,11 +242,11 @@ WHERE registration_id = :registration_id
   AND subject_id = :authenticated_subject_id;
 ```
 
-Ví dụ này giảm cả **số cột** lẫn **phạm vi bản ghi**. `:authenticated_subject_id` phải đến từ danh tính đã xác thực phía server, không tin ID tùy ý do client nhập. Với ứng dụng nhiều tenant, cần kiểm tra tenant và quan hệ quyền cụ thể.
+This example reduces both **columns** and **row scope**. `:authenticated_subject_id` must come from a server-authenticated identity, never trusting an arbitrary client-entered ID. Multi-tenant apps must check tenant and specific permission relationships.
 
-### 8.1. Không đồng nhất có dữ liệu với được phép xử lý
+### 8.1. Having Data Does Not Mean Permission to Process
 
-Một bảng có email, số điện thoại và hành vi sử dụng không có nghĩa mọi service được dùng chúng. Có thể thiết kế data contract/metadata:
+A table holding emails, phone numbers, and usage behavior does not grant every service permission to use them. You can model data contracts/metadata:
 
 ```yaml
 processing_activity_id: event-ticket-delivery
@@ -263,14 +263,14 @@ lawful_basis_reference: legal-review-required
 approval_status: DRAFT
 ```
 
-Đây là **ví dụ chưa được phê duyệt**. Metadata hữu ích để quản trị nhưng không tự làm cho hoạt động hợp pháp. Phải có người chịu trách nhiệm xác minh nhu cầu, điều kiện xử lý, nơi nhận, thời hạn và quyền.
+This is an **unapproved example**. Metadata helps governance, but does not make an activity lawful on its own. Accountable owners must verify necessity, processing conditions, recipients, retention, and rights.
 
-### 8.2. Tránh mặc định mở toàn bảng để phân tích
+### 8.2. Avoid Defaulting to Full-Table Analytics Access
 
-Khi đội sản phẩm chỉ cần đếm vé theo ngày:
+When the product team only needs daily ticket counts:
 
 ```sql
--- Truy vấn tổng hợp minh họa, ví dụ PostgreSQL.
+-- Illustrative aggregation query, e.g., PostgreSQL.
 SELECT
     event_id,
     DATE_TRUNC('day', created_at) AS registration_day,
@@ -279,72 +279,72 @@ FROM registration
 GROUP BY event_id, DATE_TRUNC('day', created_at);
 ```
 
-Không xuất email và số điện thoại nếu mục đích chỉ là số lượng. **Số liệu tổng hợp không tự động vô danh** trong nhóm quá nhỏ hoặc khi có dữ liệu khác để đối chiếu; cần xem khả năng suy luận/tái nhận diện trước công bố.
+Do not export emails and phone numbers if only counts are needed. **Aggregated numbers are not automatically anonymous** in very small groups or when linkable to other datasets; assess inference/re-identification risk before publishing.
 
-## 9. Default trong việc thu thập: không thu cho mục đích “biết đâu cần”
+## 9. Collection Defaults: Do Not Collect "Just in Case"
 
-Những lý do thường gặp nhưng chưa đủ:
+Common but insufficient excuses:
 
-- “Biết đâu sau này team marketing cần.”
-- “Trường này database có sẵn nên thêm luôn vào form.”
-- “Càng nhiều dữ liệu thì mô hình dự đoán càng tốt.”
-- “Thu GPS cho chắc, dù tính năng chỉ tìm cửa hàng theo quận.”
-- “Bắt nhập ngày sinh để kiểm tra khách hàng, nhưng không có yêu cầu tuổi.”
-- “Lưu đủ request body để debug tiện hơn.”
+- "Maybe marketing will need it later."
+- "The database already has this column so let's add it to the form."
+- "More data makes predictive models better."
+- "Grab GPS to be safe, even though the feature only finds stores by district."
+- "Require date of birth to verify customers, despite having no age rule."
+- "Save full request bodies to make debugging easier."
 
-Privacy by Default đòi tổ chức trả lời **vì sao trường đó cần bây giờ, với mục đích và độ chi tiết nào**.
+Privacy by Default requires the organization to answer **why that field is needed right now, for what purpose, and at what granularity**.
 
-### 9.1. Phân loại field theo nhu cầu
+### 9.1. Classifying Fields by Need
 
-| Loại | Ý nghĩa | Hành vi nên cân nhắc |
+| Category | Meaning | Behavior to consider |
 | --- | --- | --- |
-| **Bắt buộc cho mục đích chính** | Không thể thực hiện nhiệm vụ đã chọn khi thiếu | Chỉ thu khi có cơ sở và nhu cầu thực tế; giải thích |
-| **Điều kiện** | Chỉ cần khi người dùng bật tính năng liên quan | Chỉ hiển thị và thu khi tính năng được chọn |
-| **Tùy chọn** | Dịch vụ vẫn hoạt động nếu không cung cấp | Không buộc nhập; không biến từ chối thành lỗi |
-| **Không cần** | Không có mục đích và cơ sở rõ trong luồng hiện tại | Loại khỏi form, DTO, analytics và persistence |
+| **Required for primary purpose** | Cannot complete the chosen task without it | Collect only with basis and real need; explain clearly |
+| **Conditional** | Needed only when user enables a related feature | Display and collect only when the feature is selected |
+| **Optional** | Service still works if omitted | Do not require input; do not turn omission into an error |
+| **Not needed** | Lacks clear purpose and basis in the current flow | Exclude from forms, DTOs, analytics, and persistence |
 
-Nếu một thủ tục có yêu cầu pháp lý buộc thu một trường nhất định, nó có thể thuộc nhóm bắt buộc. Nhưng điều đó không kéo theo quyền **dùng trường đó cho mục đích thứ hai** không liên quan.
+If a legal procedure mandates collecting a specific field, it may fall under required. However, that does not grant permission to **use that field for an unrelated secondary purpose**.
 
-### 9.2. Thu sau khi phát sinh nhu cầu (progressive collection)
+### 9.2. Progressive Collection
 
-Ví dụ khách tham gia sự kiện nhận vé điện tử. Thay vì hỏi địa chỉ nhà từ đầu, hệ thống chỉ hỏi **địa chỉ giao** nếu người dùng thực sự chọn nhận vé hoặc tài liệu qua chuyển phát. Điều này giảm rủi ro ngay từ nguồn.
+For example, event attendees receive e-tickets. Instead of asking for a home address upfront, ask for a **delivery address** only if the user explicitly opts for courier delivery of physical tickets or materials. This cuts risk at the source.
 
-**Thu theo nhu cầu không đồng nghĩa liên tục đặt popup.** Giao diện cần đủ thông tin tại thời điểm người dùng có thể quyết định, tránh gây phiền hoặc đánh lừa.
+**Collecting on demand does not mean bombarding users with popups.** Interfaces should provide sufficient info at the moment users decide, avoiding annoyance or deception.
 
-## 10. Consent/choice: trạng thái không xác định không phải đồng ý
+## 10. Consent and Choice: Unknown State Is Not Consent
 
-Nếu một hoạt động thực sự dựa vào sự đồng ý của chủ thể, trạng thái mặc định **chưa có bằng chứng hợp lệ** không được diễn giải là `GRANTED`.
+If an activity genuinely relies on subject consent, a default state **lacking valid evidence** must never be interpreted as `GRANTED`.
 
-### 10.1. Phân biệt những trạng thái quan trọng
+### 10.1. Distinguishing Key States
 
-| State | Ý nghĩa | Hành vi đối với mục đích dựa vào consent |
+| State | Meaning | Behavior for consent-based purposes |
 | --- | --- | --- |
-| `NOT_ASKED` | Chưa có lựa chọn/bằng chứng | Không xử lý |
-| `PENDING_CONFIRMATION` | Quy trình xác nhận chưa hoàn tất khi cần | Không xử lý |
-| `GRANTED` | Có sự đồng ý hợp lệ trong phạm vi còn hiệu lực | Có thể xử lý nếu các điều kiện khác cũng đáp ứng |
-| `DENIED` | Chủ thể từ chối | Không xử lý |
-| `WITHDRAWN` | Chủ thể đã rút lại | Không tiếp tục xử lý tương lai dựa vào đồng ý đó |
-| `EXPIRED`/`INVALIDATED` | Không còn hiệu lực hoặc điều kiện/bằng chứng không hợp lệ | Không xử lý |
+| `NOT_ASKED` | No choice/evidence recorded yet | Do not process |
+| `PENDING_CONFIRMATION` | Confirmation step incomplete where required | Do not process |
+| `GRANTED` | Valid consent within active scope | May process if other conditions are also satisfied |
+| `DENIED` | Subject declined | Do not process |
+| `WITHDRAWN` | Subject withdrew consent | Do not continue future processing based on that consent |
+| `EXPIRED`/`INVALIDATED` | No longer valid or conditions/evidence invalid | Do not process |
 
-`NOT_ASKED` có thể được thể hiện bằng **không có bản ghi**, không cần tạo `DENIED` giả. Trạng thái hết hiệu lực chỉ dùng khi có quy tắc phù hợp; không mặc định mọi sự đồng ý có hạn giống nhau.
+`NOT_ASKED` may be represented by **the absence of a record**, without fabricating a `DENIED`. Expiration states should only be used where appropriate rules apply; do not assume all consents share the same expiry.
 
-### 10.2. Default tắt ở frontend chưa đủ
+### 10.2. Frontend Off by Default Is Not Enough
 
-Một checkbox chưa được chọn là dấu hiệu giao diện, **không phải kiểm soát phía server**. Khi server nhận request thủ công có `newsletterOptIn=true`, cần xác minh nó phản ánh lựa chọn hợp lệ, đúng purpose, phiên bản thông báo, chủ thể và điều kiện áp dụng.
+An unchecked box is a UI indicator, **not a server-side control**. When the server receives a crafted request with `newsletterOptIn=true`, it must verify that it reflects a valid choice, the right purpose, notice version, subject, and applicable conditions.
 
-Một hệ thống có thể yêu cầu xác nhận email hai bước cho một mục đích trong một số tình huống, nhưng **double opt-in không phải yêu cầu pháp lý phổ quát cho mọi đồng ý**. Chỉ đặt `GRANTED` khi quy trình được thiết kế đủ điều kiện trong bối cảnh thực tế.
+A system might require two-step email confirmation for a purpose in certain contexts, yet **double opt-in is not a universal legal mandate for all consent**. Set `GRANTED` only when the workflow meets actual contextual requirements.
 
-### 10.3. Rút lại là thay đổi hành vi, không chỉ đổi UI
+### 10.3. Withdrawal Changes Behavior, Not Just UI
 
-Nếu người dùng rút đồng ý bản tin lúc 10:00, một chiến dịch lên lịch lúc 09:00 không được cứ thế gửi lúc 10:05 dựa trên snapshot cũ. Sender cần kiểm tra trạng thái hiệu lực đủ mới, đồng bộ tới bên nhận và xử lý hàng đợi phù hợp.
+If a user withdraws newsletter consent at 10:00, a campaign scheduled at 09:00 must not go out at 10:05 using a stale snapshot. Senders must verify sufficiently fresh effective state, sync to recipients, and handle queued items appropriately.
 
-**Privacy by Default sau lỗi** là đặc biệt quan trọng: khi preference service mất kết nối, không tự bật mục đích dựa vào consent chỉ vì hệ thống không đọc được lựa chọn.
+**Privacy by Default on failure** is critical: when the preference service is unreachable, never default consent-based purposes to enabled just because the choice cannot be read.
 
-## 11. Java 17/Spring Boot: DTO đầu vào và default an toàn
+## 11. Java 17 / Spring Boot: Input DTOs and Safe Defaults
 
-Ví dụ sau minh họa một API đăng ký sự kiện: gửi vé theo mục đích chính và **không tự bật bản tin** khi client bỏ qua trường tùy chọn.
+The following example illustrates an event registration API: delivering tickets for the primary purpose and **not enabling newsletters** when the client omits the optional field.
 
-### 11.1. Request DTO tách dữ liệu cần và lựa chọn phụ
+### 11.1. Request DTO Separating Required Data and Optional Choices
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -357,9 +357,9 @@ public record EventRegistrationRequest(
 ) {}
 ```
 
-Dùng `Boolean` thay vì `boolean` cho request có thể giúp phân biệt **không gửi trường** với **gửi false**, nhưng điều kiện nghiệp vụ phải được định nghĩa rõ. Trong ví dụ, không có lựa chọn được coi là **chưa cấp đồng ý**, chứ không tự tuyên bố người dùng đã chủ động từ chối.
+Using `Boolean` instead of `boolean` on requests helps distinguish **omitting the field** from **sending false**, though business rules must be defined clearly. Here, omitting the choice is treated as **consent not granted**, rather than asserting the user actively declined.
 
-### 11.2. Service không coi true là đủ bằng chứng
+### 11.2. Service Not Treating `true` as Sufficient Evidence
 
 ```java
 import java.util.UUID;
@@ -407,8 +407,8 @@ public class EventRegistrationService {
         var saved = registrations.create(
                 authenticatedSubjectId, request.eventId(), request.email());
 
-        // Chỉ xử lý lựa chọn phụ khi client thực sự chọn true
-        // VÀ bằng chứng đã được hệ thống xác minh.
+        // Process the optional choice only when client explicitly sends true
+        // AND the evidence has been verified by the system.
         if (Boolean.TRUE.equals(request.newsletterOptIn())) {
             noticeVerifier.requireValidPresentation(
                 authenticatedSubjectId,
@@ -426,19 +426,19 @@ public class EventRegistrationService {
 }
 ```
 
-Đây là **mẫu học tập, không phải code production độc lập**. `RegistrationRepository`, `NoticePresentationVerifier` và các kiểu liên quan cần được định nghĩa trong ứng dụng. Việc xác minh tham chiếu hiển thị thông báo cũng chưa tự chứng minh người dùng **tự nguyện, được thông tin, thao tác chủ động** hoặc đáp ứng mọi điều kiện pháp lý. Cần kiểm tra các yêu cầu đó theo cơ chế thu đồng ý thực tế; không thể biến một trường `true` do client tự khai thành bằng chứng chắc chắn.
+This is an **educational sample, not standalone production code**. `RegistrationRepository`, `NoticePresentationVerifier`, and related types must be defined in the application. Verifying a notice presentation reference alone does not prove the user acted **freely, informed, affirmatively**, or met every legal condition. Check those requirements against the actual consent mechanism; do not turn a client-submitted `true` field into conclusive proof.
 
-Ngoài ra:
+Additionally:
 
-- `authenticatedSubjectId` phải từ danh tính được xác thực hoặc cơ chế xác minh phù hợp; không tin vào ID người gửi tùy ý.
-- Nếu request không có `newsletterOptIn`, **không tạo event `GRANTED`** và không thêm email vào danh sách bản tin.
-- Phải xử lý lỗi và rollback để không có trạng thái đăng ký/đồng ý bất nhất; với hệ thống khác database, cân nhắc transactional outbox và idempotency.
-- Dữ liệu phục vụ **gửi vé** phải được đánh giá căn cứ riêng; không phụ thuộc vào lựa chọn nhận bản tin.
-- Với người dùng không có tài khoản, cần thiết kế chủ thể/định danh theo ngữ cảnh phù hợp mà không tạo hồ sơ nhận diện quá mức.
+- `authenticatedSubjectId` must come from an authenticated identity or appropriate verification; never trust arbitrary sender IDs.
+- If the request omits `newsletterOptIn`, **do not emit a `GRANTED` event** and do not add the email to newsletter lists.
+- Handle errors and rollbacks to avoid inconsistent registration/consent states; across separate databases, consider transactional outbox and idempotency.
+- Data for **ticket delivery** must have its own assessed basis and not depend on newsletter choices.
+- For unauthenticated users, design contextual subjects/identifiers without creating over-identifying profiles.
 
-### 11.3. Default không được bật lại từ một giá trị database thiếu
+### 11.3. Defaults Must Not Turn On from Missing Database Values
 
-Một hàm kiểm tra consent nên **fail closed** cho hoạt động yêu cầu consent:
+A consent check should **fail closed** for activities requiring consent:
 
 ```java
 import java.util.UUID;
@@ -459,11 +459,11 @@ public final class NewsletterGate {
 }
 ```
 
-`ConsentQuery` và kiểu record là giả định. Kiểm tra thực tế còn cần scope, phiên bản, thời hạn, quyền, độ mới của trạng thái và việc rút lại. Khi nguồn trạng thái không truy cập được, không nên tự lấy `true` để bảo đảm “chiến dịch không bị gián đoạn”.
+`ConsentQuery` and record types are illustrative. Real checks also need scope, version, expiry, permissions, freshness of state, and withdrawal checks. When the state store is unreachable, never default to `true` just so "campaigns keep running."
 
-## 12. Setting và cấu hình: khai báo default có kiểm soát
+## 12. Settings and Configuration: Controlled Default Declarations
 
-Một ứng dụng có thể có bảng privacy settings:
+An application might have a privacy settings table:
 
 ```yaml
 privacy_settings_schema_version: 1
@@ -483,262 +483,262 @@ retention:
   security_logs: reviewed_security_log_retention
 ```
 
-Đây là ví dụ thiết kế, **không phải file cấu hình framework có sẵn**; các ID `reviewed_...` phải được ánh xạ tới chính sách thật. Một giá trị `no_store` chỉ có hiệu lực nếu HTTP response/cache được cấu hình và kiểm thử tương ứng.
+This is a design example, **not a built-in framework config file**; `reviewed_...` IDs must map to real policies. A `no_store` setting takes effect only if HTTP responses/caches are configured and tested accordingly.
 
-### 12.1. Mặc định cấu hình không phải sự đồng ý pháp lý
+### 12.1. Default Configuration Is Not Legal Consent
 
-Khi tài khoản được tạo, `optional_newsletter: not_granted` thể hiện **chưa đủ căn cứ để bật luồng dựa vào consent**; nó không nhất thiết là người dùng đã chủ động từ chối. Nếu người dùng có lựa chọn từ chối thật, nên giữ sự kiện `DENIED` khác với chưa lựa chọn khi điều đó cần cho hệ thống.
+When an account is created, `optional_newsletter: not_granted` indicates **insufficient basis to enable the consent-based flow**; it does not necessarily mean the user actively declined. If users have a true decline option, preserve `DENIED` events separately from unasked states where needed.
 
-Với hoạt động có căn cứ xử lý độc lập, không nên gán bừa `consent=true` để vượt qua gate; các hoạt động đó cần cơ chế kiểm soát mục đích và quyền riêng.
+For activities with an independent legal basis, do not blindly assign `consent=true` to bypass gates; those activities need separate purpose and permission controls.
 
-### 12.2. Thay đổi cấu hình qua phiên bản
+### 12.2. Configuration Changes Across Versions
 
-Nếu bản phát hành mới thêm tính năng `publicProfile`:
+If a new release adds a `publicProfile` feature:
 
-- Người dùng cũ **không tự chuyển sang public**.
-- Người dùng mới mặc định private trừ khi công khai là thành phần cần, có cơ sở và phạm vi phù hợp của chức năng đã chọn.
-- Migration phải giữ lựa chọn được ghi nhận hợp lệ và không đoán từ `NULL`.
-- Bất kỳ luồng dữ liệu mới nào cũng phải qua review trước khi bật.
-- Không dùng `featureFlag=true` toàn hệ thống để kích hoạt SDK theo dõi cho những người chưa đủ điều kiện.
+- Existing users are **not automatically switched to public**.
+- New users default to private unless public visibility is a necessary, justified, and properly scoped part of the chosen function.
+- Migrations must preserve validly recorded choices and never infer from `NULL`.
+- Any new data flow must pass review before enabling.
+- Do not flip a global `featureFlag=true` to activate tracking SDKs for ineligible users.
 
-## 13. Least privilege: mặc định không được ai cũng xem
+## 13. Least Privilege: Not Everyone Can View by Default
 
-Privacy by Default yêu cầu xét **khả năng tiếp cận dữ liệu**, không chỉ tài khoản người dùng có bật chế độ private không.
+Privacy by Default requires examining **data accessibility**, not just whether a user's account has a private mode toggle.
 
-### 13.1. Quyền theo vai trò, đối tượng và mục đích
+### 13.1. Permissions by Role, Object, and Purpose
 
-Một mô hình có thể cần:
+A model may require:
 
-- Người dùng chỉ đọc hồ sơ của chính họ.
-- Nhân viên hỗ trợ chỉ đọc các ticket được phân công.
-- Đơn vị vận chuyển chỉ xem dữ liệu của những đơn đang được phân công và trường cần giao hàng.
-- Nhóm vận hành chỉ xem chỉ số tổng hợp, không mặc định xem đầy đủ PII.
-- Người quản trị hạ tầng không tự có quyền đọc dữ liệu nội dung nếu nhiệm vụ không yêu cầu.
-- API key của tích hợp mới chỉ được cấp những scope tối thiểu.
+- Users read only their own profiles.
+- Support staff read only assigned tickets.
+- Delivery couriers view only assigned orders and fields required for delivery.
+- Operations teams see only aggregate metrics, not full PII by default.
+- Infrastructure admins do not automatically have read access to content data if their duties do not require it.
+- New integration API keys receive only minimal scopes.
 
-| Vai trò | Default truy cập | Điều kiện mở rộng |
+| Role | Access default | Expansion conditions |
 | --- | --- | --- |
-| Khách chưa đăng nhập | Chỉ nội dung công khai thực sự được duyệt | Xác thực và quyền riêng khi cần |
-| Chủ thể đã đăng nhập | Dữ liệu tài khoản của mình theo mục đích | Không cho đọc hồ sơ người khác |
-| Nhân viên hỗ trợ | Không có quyền toàn bộ hồ sơ | Được phân công ticket, truy cập đúng trường |
-| Đơn vị giao nhận | Không có quyền toàn bộ đơn | Được giao đơn đang xử lý và chỉ trường cần |
-| Chuyên viên phân tích | Chỉ thống kê theo phạm vi đã duyệt | Truy cập chi tiết cần đánh giá mục đích và quyền |
-| Tích hợp mới | Scope rỗng hoặc tối thiểu cần thiết để đăng ký | Chỉ cấp sau review và phê duyệt |
+| Unauthenticated guest | Only genuinely approved public content | Authentication and separate permissions when needed |
+| Authenticated subject | Own account data per purpose | No reading other users' profiles |
+| Support staff | No access to all profiles | Assigned ticket, access to exact needed fields |
+| Courier partner | No access to all orders | Assigned active order and needed fields only |
+| Analyst | Statistics within approved scope only | Detailed access requires purpose and permission assessment |
+| New integration | Empty scope or minimal registration scope | Granted only after review and approval |
 
-**Role-based access control không đủ nếu quyền còn phụ thuộc đơn hàng, tenant, mục đích hoặc trường dữ liệu.** Cần kiểm soát theo đối tượng (BOLA/IDOR), có thể theo thuộc tính (ABAC) và theo điều kiện thời gian.
+**Role-based access control is insufficient if permissions also depend on order, tenant, purpose, or data field.** Object-level controls (BOLA/IDOR), attribute-based controls (ABAC), and time-bound conditions may be required.
 
-### 13.2. Không đặt “public” để sửa lỗi quyền
+### 13.2. Do Not Set "Public" to Fix Permission Errors
 
-Một lỗi phát sinh do service nội bộ bị `403` không nên được sửa bằng cách đặt bucket dữ liệu cá nhân thành `public-read` hoặc cấp quyền xem mọi hồ sơ cho service account. Phải xác định quyền thực sự cần và cấp đúng scope.
+An internal service failing with `403` must never be fixed by making a personal data bucket `public-read` or granting a service account access to every profile. Identify the exact permissions needed and grant the proper scope.
 
-Cấu hình IAM, storage, database hoặc search index nên có cơ chế **deny by default** cho các luồng không được cấp. Nhưng đây là **lớp bảo mật**; vẫn cần xét liệu dữ liệu được thu và sử dụng có cần thiết về quyền riêng tư hay không.
+IAM, storage, database, or search index configs should **deny by default** for ungranted flows. Still, that is a **security layer**; you must also evaluate whether collecting and using the data is privacy-necessary.
 
-## 14. Data sharing: không tự phát tán đến tất cả bên nhận
+## 14. Data Sharing: Do Not Broadcast to All Recipients
 
-Privacy by Default không đồng nghĩa ngăn mọi chia sẻ. Một đơn hàng có thể cần chuyển địa chỉ đến nhà vận chuyển được phân công. Điều quan trọng là **không mở rộng đối tượng và trường dữ liệu chỉ vì thuận tiện**.
+Privacy by Default does not forbid all sharing. An order may need to pass an address to an assigned courier. What matters is **not expanding recipients and fields merely for convenience**.
 
-### 14.1. Mô hình luồng được giới hạn từ đầu
+### 14.1. Bounded Flow Model from the Start
 
 ```mermaid
 flowchart TD
-    USER[Người dùng] --> UI[Form chỉ có dữ liệu cần]
-    UI --> API[API validate + kiểm tra purpose]
-    API --> DB[(Lưu theo retention policy)]
-    API --> DTO[Response DTO tối thiểu]
+    USER[User] --> UI[Form with only needed data]
+    UI --> API[API validate + check purpose]
+    API --> DB[(Store per retention policy)]
+    API --> DTO[Minimal response DTO]
     DTO --> USER
-    API --> DELIVERY{Có nhiệm vụ chia sẻ được duyệt?}
-    DELIVERY -->|Có| ALLOW[Giới hạn recipient/field/scope]
-    DELIVERY -->|Không| BLOCK[Không truyền dữ liệu]
-    ALLOW --> PARTNER[Bên nhận đúng chức năng]
-    API --> OPTIONAL{Có hoạt động tùy chọn cần consent?}
-    OPTIONAL -->|Đủ điều kiện| EXTRA[Luồng tùy chọn theo scope]
-    OPTIONAL -->|Chưa đủ| OFF[Không bật SDK / gửi event]
-    DB --> RETENTION[Disposition theo lịch]
+    API --> DELIVERY{Approved sharing task?}
+    DELIVERY -->|Yes| ALLOW[Restrict recipient/field/scope]
+    DELIVERY -->|No| BLOCK[Do not transmit data]
+    ALLOW --> PARTNER[Function-appropriate recipient]
+    API --> OPTIONAL{Optional activity requiring consent?}
+    OPTIONAL -->|Conditions met| EXTRA[Scoped optional flow]
+    OPTIONAL -->|Unmet| OFF[Do not enable SDK / send events]
+    DB --> RETENTION[Scheduled disposition]
 ```
 
-Khi thêm nhà cung cấp hoặc mục đích mới, phải đánh giá **vai trò bên nhận, căn cứ, điều kiện thông báo, quyền chủ thể, vùng xử lý, retention và onward transfer**. Không coi việc API trả `200 OK` là bằng chứng đã chia sẻ phù hợp.
+When adding a new vendor or purpose, assess **recipient role, legal basis, notice conditions, subject rights, processing region, retention, and onward transfer**. Never treat an API `200 OK` as proof of proper sharing.
 
-### 14.2. Thiết kế cho nhà cung cấp
+### 14.2. Designing for Vendors
 
-Một data contract nên xác định:
+A data contract should specify:
 
-- Người/bên nhận, mục đích cụ thể và vai trò.
-- Trường được gửi, điều kiện phân quyền, giới hạn truy vấn hàng loạt.
-- Quyền dùng tiếp, việc chuyển cho nhà thầu phụ và phạm vi được duyệt.
-- Bên chịu trách nhiệm xóa/trả dữ liệu khi hoàn tất.
-- Cơ chế yêu cầu quyền, sự cố, audit và review.
-- Thông báo quyền riêng tư liên quan, nếu có.
+- Recipients, specific purpose, and role.
+- Fields sent, authorization conditions, bulk-query limits.
+- Secondary use rights, subprocessor transfers, and approved scope.
+- Party responsible for deleting/returning data upon completion.
+- Mechanisms for rights requests, incidents, audits, and reviews.
+- Relevant privacy notices, if applicable.
 
-**Không dùng “bên nhận đáng tin cậy” làm thay cho giới hạn kỹ thuật và hợp đồng.**
+**Do not substitute "trusted recipient" for technical and contractual limits.**
 
-## 15. Retention by Default: dữ liệu có một kết thúc được thiết kế
+## 15. Retention by Default: Data Has a Designed End
 
-Một anti-pattern phổ biến là `retention = FOREVER` chỉ vì chưa có ai quyết định thời hạn. Privacy by Default yêu cầu tổ chức **xác định lịch lưu phù hợp theo mục đích và nghĩa vụ**, thay vì giữ mọi bản ghi mãi.
+A common anti-pattern is `retention = FOREVER` simply because nobody chose a limit. Privacy by Default requires the organization to **define retention schedules aligned with purpose and obligations**, rather than retaining every record indefinitely.
 
-### 15.1. Định nghĩa retention theo tập dữ liệu
+### 15.1. Defining Retention per Dataset
 
-| Nhóm dữ liệu | Mục đích | Mặc định hợp lý cần thiết kế |
+| Dataset | Purpose | Reasonable default to design |
 | --- | --- | --- |
-| Hồ sơ nháp chưa gửi | Hỗ trợ người dùng hoàn tất form | Hạn và cơ chế xóa riêng khi không còn cần |
-| Vé/sự kiện đã đăng ký | Thực hiện đăng ký và nghĩa vụ liên quan | Chính sách theo nhiệm vụ/điều kiện đã xác minh |
-| Danh sách bản tin | Gửi nội dung khi còn điều kiện hợp lệ | Ngừng khi rút lựa chọn và xử lý dữ liệu theo quyền/nghĩa vụ |
-| Log hệ thống | Vận hành, bảo mật và điều tra | Trường tối thiểu, quyền xem giới hạn và lịch xóa |
-| Dữ liệu analytics | Đo hiệu quả chức năng | Ưu tiên tổng hợp, giảm ID và hạn lưu |
-| Hồ sơ có nghĩa vụ lưu pháp lý | Lưu chứng từ theo quy định đã xác minh | Chỉ giữ trường/tập chứng từ cần cho thời hạn áp dụng |
-| Dữ liệu dưới legal hold | Bảo toàn chứng cứ vụ việc cụ thể | Khoanh vùng, hạn chế truy cập, rà soát và giải phóng hold |
-| Backup | Phục hồi hệ thống | Vòng đời riêng, tránh phục hồi rồi dùng lại dữ liệu đã xóa hợp lệ |
+| Unsubmitted drafts | Help users finish forms | Defined expiry and deletion mechanism when no longer needed |
+| Registered tickets/events | Fulfill registration and related obligations | Policy per verified task/conditions |
+| Newsletter list | Send content while valid conditions hold | Stop upon withdrawal and handle data per rights/obligations |
+| System logs | Operations, security, and investigation | Minimal fields, restricted view access, and deletion schedule |
+| Analytics data | Measure feature effectiveness | Prefer aggregation, reduced IDs, and retention limit |
+| Statutory retention records | Retain records per verified legal rules | Keep only fields/record sets required for the applicable period |
+| Data under legal hold | Preserve evidence for a specific matter | Isolate, restrict access, review, and release hold |
+| Backups | System recovery | Separate lifecycle; prevent restoring and reusing validly deleted data |
 
-Không có một thời hạn ngày/tháng chung cho tất cả các trường. **Không tự bịa số ngày** hoặc tuyên bố luật bắt buộc giữ một khoảng cụ thể khi chưa xác minh.
+No single day/month limit applies universally to all cases. **Do not invent day counts** or claim the law mandates a specific duration without verification.
 
-### 15.2. Default khi restore backup
+### 15.2. Restore Defaults for Backups
 
-Nếu người dùng đã được xóa dữ liệu hợp lệ mà hệ thống phục hồi backup cũ, cần cơ chế **tái áp dụng quyết định xóa/hạn chế và lựa chọn đã rút** trước khi cho dữ liệu quay lại luồng xử lý.
+If a user's data was validly deleted and the system restores an older backup, a mechanism is needed to **reapply deletion/restriction decisions and withdrawn choices** before allowing data back into active processing flows.
 
-Không được coi backup là kho dữ liệu “ngoài phạm vi quyền” chỉ vì khó xóa từng bản ghi. Cần xem điều kiện áp dụng, vòng đời bản sao, hạn chế truy cập và phương án phục hồi an toàn.
+Backups must not be treated as "out-of-scope data stores" just because per-record deletion is hard. Evaluate applicable conditions, copy lifecycles, access restrictions, and safe recovery procedures.
 
-## 16. Default logging, telemetry và caching
+## 16. Default Logging, Telemetry, and Caching
 
-Một API đã trả response tối thiểu vẫn có thể làm lộ dữ liệu ở **log, tracing, APM, crash report, cache hoặc analytics SDK**.
+An API returning a minimal response can still leak data through **logs, tracing, APM, crash reports, caches, or analytics SDKs**.
 
-### 16.1. Log tối thiểu
+### 16.1. Minimal Logging
 
 ```java
-// Không nên: vô tình ghi nguyên body chứa email, phone, token.
+// Avoid: accidentally logging the whole body containing email, phone, token.
 log.info("registration request={}", request);
 
-// Nên cân nhắc log kết quả và metadata đã được duyệt:
+// Prefer logging approved outcomes and metadata:
 log.info("registration outcome={} requestId={}",
          "SUCCESS", safeRequestReference);
 ```
 
-`safeRequestReference` là mã tương quan minh họa; nó vẫn có thể liên kết về cá nhân nên cần quyền truy cập và retention. **Không log toàn bộ DTO** chỉ vì debugger thuận tiện. Với điều tra sự cố cần dữ liệu bổ sung, thiết kế cơ chế kích hoạt tạm thời có giới hạn, phê duyệt, kiểm soát quyền và tự kết thúc, không để full-body logging bật mặc định.
+`safeRequestReference` is an illustrative correlation ID; it may still link to an individual and thus requires access control and retention. **Do not log full DTOs** merely for debugger convenience. For incident investigations needing extra data, design temporary, bounded, approved, access-controlled, auto-expiring toggles instead of leaving full-body logging on by default.
 
-### 16.2. HTTP cache
+### 16.2. HTTP Caching
 
-Response có dữ liệu nhạy cảm có thể cần:
+Responses containing sensitive data may require:
 
 ```http
 Cache-Control: no-store
 ```
 
-Việc chọn chỉ thị phụ thuộc dữ liệu và mục đích. `private` và `no-store` không đồng nghĩa; phải kiểm tra behavior của browser, CDN, proxy và client. Chỉ thị cache **không khiến bên nhận đã tải dữ liệu không thể sao chép**.
+Directive selection depends on data and purpose. `private` and `no-store` are not synonymous; verify browser, CDN, proxy, and client behavior. Cache headers **do not prevent a recipient who has already downloaded data from copying it**.
 
-### 16.3. Telemetry và SDK
+### 16.3. Telemetry and SDKs
 
-Trong những hoạt động analytics/advertising cần đồng ý hoặc điều kiện riêng, SDK phải **không gửi thông tin trước khi điều kiện được đáp ứng**. Chỉ ẩn nút trên UI hoặc gửi flag `consent=false` sau khi SDK đã phát tán dữ liệu là quá muộn.
+In analytics/advertising activities requiring consent or specific conditions, SDKs must **not send information before conditions are met**. Hiding a UI button or sending `consent=false` after the SDK has already transmitted data is too late.
 
-Kiểm tra network request lúc:
-1. Mới mở ứng dụng, chưa lựa chọn.
-2. Chủ thể từ chối.
-3. Chủ thể cấp lựa chọn hợp lệ.
-4. Chủ thể rút lại.
-5. Không truy cập được consent service.
-6. Nâng cấp ứng dụng hoặc restore cấu hình cũ.
+Inspect network requests when:
+1. App first opens, no choice made.
+2. Subject declines.
+3. Subject grants a valid choice.
+4. Subject withdraws.
+5. Consent service is unreachable.
+6. App upgrades or old config is restored.
 
-Chức năng telemetry phục vụ bảo mật hoặc vận hành thiết yếu có thể có đánh giá căn cứ riêng, nhưng vẫn phải giới hạn trường và hạn lưu; đừng suy rằng “technical event” luôn vô danh.
+Telemetry for essential security or operations may have a separate basis assessment, but must still limit fields and retention; do not assume a "technical event" is always anonymous.
 
-## 17. Default khi thiết kế tìm kiếm, export và công khai
+## 17. Defaults When Designing Search, Export, and Public Access
 
-Một điểm rủi ro là tính năng cho phép người khác **tìm, tải hoặc xem hàng loạt** thông tin của cá nhân.
+A major risk area is features letting others **search, download, or view individual data in bulk**.
 
-- **Search:** không bật autocomplete email hoặc số điện thoại của tất cả khách hàng theo mặc định.
-- **User directory:** không tự công khai danh sách tài khoản.
-- **Export:** không để chức năng xuất toàn bộ hồ sơ mặc định cho mọi role.
-- **Share link:** không tạo link công khai “ai có link cũng xem” nếu không cần.
-- **Bulk API:** không tự mở endpoint lấy hàng triệu bản ghi khi chỉ cần tra cứu từng tài nguyên.
-- **GraphQL:** không cho phép truy vấn field nhạy cảm chỉ vì có trong schema, phải kiểm tra quyền từng field/tài nguyên.
-- **File storage:** không cấu hình public read đối với bản scan giấy tờ hoặc hồ sơ.
-- **Access grant:** có scope và thời hạn, có thể thu hồi khi nhiệm vụ kết thúc.
+- **Search:** do not enable autocomplete over all customers' emails or phone numbers by default.
+- **User directory:** do not automatically publish account directories.
+- **Export:** do not leave full-profile export enabled for every role by default.
+- **Share links:** do not generate "anyone with the link can view" URLs unless needed.
+- **Bulk APIs:** do not expose endpoints fetching millions of records when single-resource lookup suffices.
+- **GraphQL:** do not allow querying sensitive fields just because they exist in the schema; enforce per-field and per-resource authorization.
+- **File storage:** do not configure `public-read` on scanned IDs or profiles.
+- **Access grants:** include scope and expiry, revocable when the task ends.
 
-Số lượng bản ghi và phạm vi người nhận cũng là thành phần của Privacy by Default. Một endpoint chỉ xuất đúng bốn trường nhưng trả **toàn bộ khách hàng** cho một người không có quyền vẫn không bảo vệ quyền riêng tư.
+Record counts and recipient scope are also part of Privacy by Default. An endpoint exporting only four fields yet returning **all customers** to an unauthorized caller still fails to protect privacy.
 
-## 18. Cấu hình an toàn khi thiếu giá trị hoặc gặp lỗi
+## 18. Safe Configuration When Values Are Missing or Errors Occur
 
-Một default tốt phải được xác định trong cả **đường lỗi**, không chỉ luồng lý tưởng.
+A good default must be defined for **error paths**, not just the happy path.
 
-### 18.1. Các trường hợp NULL và fallback nguy hiểm
+### 18.1. Dangerous `NULL` and Fallback Cases
 
 ```java
-// Sai nếu null/no record bị hiểu thành đồng ý.
+// Wrong if null/no record is treated as consent.
 boolean allowed = storedConsent == null || storedConsent.isGranted();
 
-// Đúng hơn cho hoạt động thực sự dựa trên consent:
+// Safer for activities genuinely relying on consent:
 boolean allowed = storedConsent != null
         && storedConsent.isValidGrantedForPurpose();
 ```
 
-Ví dụ thể hiện nguyên tắc: **không có bằng chứng không được suy là được phép**. Đối với những hoạt động có căn cứ khác, không dùng gate đồng ý này như công thức áp dụng tất cả.
+This illustrates the principle: **absence of evidence must not be interpreted as permission**. For activities with another basis, do not apply this consent gate blindly across everything.
 
-### 18.2. Lỗi cấu hình và fail-safe
+### 18.2. Configuration Failures and Fail-Safe Behavior
 
-| Tình huống lỗi | Hành vi cần thiết kế |
+| Failure scenario | Behavior to design |
 | --- | --- |
-| Consent service timeout | Không tự bật xử lý tùy chọn cần consent |
-| Privacy policy registry không có rule | Không mở luồng mới chưa được duyệt; cảnh báo owner |
-| API projection lỗi | Không fallback trả nguyên entity cho “đỡ lỗi” |
-| Không tìm thấy thời hạn lưu | Không tự chuyển thành giữ vô hạn; có quy trình review, không xóa bừa khi có nghĩa vụ |
-| Quyền theo tài nguyên không xác định | Từ chối truy cập theo chính sách an toàn, không mở toàn bộ |
-| Config UI tải không được | Không giả định người dùng đã chọn public/tracking |
-| Queue đồng bộ rút consent bị lỗi | Có retry/alert, kiểm tra trước lúc dùng và đối soát |
-| Bản dịch privacy notice chưa có | Không dùng bản cũ mô tả sai mục đích để hợp thức hóa luồng mới |
+| Consent service timeout | Do not auto-enable optional consent-based processing |
+| Privacy policy registry missing rule | Do not open unapproved new flows; alert owner |
+| API projection error | Do not fall back to returning the raw entity to "avoid errors" |
+| Retention period not found | Do not default to keeping forever; trigger review, do not delete blindly if obligations exist |
+| Resource-level permission undetermined | Deny access per safe policy, do not open all records |
+| UI config fails to load | Do not assume the user selected public/tracking |
+| Consent withdrawal sync queue fails | Retry/alert, check at point of use, and reconcile |
+| Privacy notice translation missing | Do not use an outdated notice describing the wrong purpose to legitimize a new flow |
 
-**Fail closed** cần được áp dụng đúng cho hoạt động tương ứng. Nếu toàn bộ dịch vụ y tế thiết yếu bị tắt do một endpoint preference marketing lỗi, đó là **thiết kế phụ thuộc sai**, không phải thành công của Privacy by Default. Cần tách hoạt động bắt buộc có căn cứ riêng khỏi các mục đích tùy chọn.
+**Fail closed** must be applied properly to the right activity. If an entire essential healthcare service shuts down because a marketing preference endpoint fails, that is **flawed dependency design**, not a Privacy by Default success. Separate required activities with independent bases from optional purposes.
 
-## 19. Versioning: bản phát hành mới không được tự mở dữ liệu cũ
+## 19. Versioning: New Releases Must Not Automatically Expose Legacy Data
 
-Một sản phẩm có thể tăng rủi ro khi:
+A product can elevate risk when:
 
-- Thêm field mới vào entity.
-- Thêm SDK/nhà cung cấp mới.
-- Đổi chế độ hồ sơ từ private sang searchable.
-- Mở rộng mục đích của dữ liệu cũ.
-- Tăng retention mặc định.
-- Cấp quyền cho role mới.
-- Thay đổi tên hoặc phạm vi một preference trước đây.
-- Khôi phục database/cấu hình trước khi chủ thể rút lại một lựa chọn.
+- Adding new fields to an entity.
+- Adding a new SDK or vendor.
+- Changing profile mode from private to searchable.
+- Expanding the purpose of old data.
+- Increasing default retention.
+- Granting permissions to a new role.
+- Changing the name or scope of an earlier preference.
+- Restoring a database or config predating a subject's withdrawal.
 
-### 19.1. Migration matrix
+### 19.1. Migration Matrix
 
-| Tình huống | Quy tắc kiểm tra |
+| Scenario | Verification rule |
 | --- | --- |
-| Tính năng chỉ áp dụng người mới | Không tự mở cho người cũ nếu không có quyết định phù hợp |
-| Giá trị cũ `NULL` | Không tự đổi thành `GRANTED` hoặc `PUBLIC` |
-| Thêm purpose độc lập | Đánh giá cơ sở mới, thông báo và lựa chọn khi cần |
-| Đổi nhà cung cấp trong cùng mục đích | Review vai trò, dữ liệu, địa bàn, hợp đồng, notice và rủi ro |
-| Dữ liệu cũ có retention chưa rõ | Data inventory, owner, quyết định giữ/xóa hợp lệ; không mặc định giữ vô hạn |
-| Thay cách phân quyền | Kiểm thử quyền theo đối tượng/tenant/field trước phát hành |
-| Thay schema response | Exact-field test bảo vệ không xuất dữ liệu mới |
-| Thay trạng thái consent | Không dùng migration chép `true` cho toàn bộ user |
+| Feature applies only to new users | Do not auto-enable for existing users without an appropriate decision |
+| Legacy `NULL` value | Do not convert automatically into `GRANTED` or `PUBLIC` |
+| Adding an independent purpose | Assess new basis, notice, and choice where required |
+| Changing vendor within same purpose | Review roles, data, region, contracts, notice, and risks |
+| Legacy data with unclear retention | Data inventory, owner, valid keep/delete decision; do not keep forever by default |
+| Changing authorization logic | Test object/tenant/field permissions before release |
+| Changing response schema | Exact-field tests prevent leaking new fields |
+| Changing consent state model | Do not run migrations writing `true` for all users |
 
-Nếu thay đổi là đáng kể, có thể cần **PIA/DPIA, thông báo hoặc lựa chọn mới** theo khung áp dụng. Không dùng câu “người dùng vẫn có thể tắt trong Settings” để thay thế đánh giá cần thiết.
+If a change is significant, a **PIA/DPIA, notice, or fresh choice** may be needed under the applicable framework. Never use "users can always turn it off in Settings" to substitute for required assessments.
 
-## 20. Kiểm thử Privacy by Default
+## 20. Testing Privacy by Default
 
-Kiểm thử cần bắt đầu bằng **một tài khoản mới không chỉnh cài đặt** và xem hệ thống thực sự xử lý gì.
+Testing should begin with **a brand-new account that touches no settings** and observe what the system actually processes.
 
-### 20.1. Ma trận kiểm thử chức năng
+### 20.1. Functional Test Matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected result |
 | --- | --- |
-| Tài khoản mới | Chỉ cấu hình/xử lý cần cho chức năng đã chọn; không tự bật mục đích phụ |
-| Form đăng ký bỏ qua trường bản tin | Không tạo consent `GRANTED`, không thêm vào danh sách gửi |
-| Chọn từ chối và tải lại trang | Luồng tùy chọn vẫn tắt; không có SDK/request trái phạm vi |
-| Người dùng rút lại đồng ý | Worker gửi không dùng snapshot cũ; có đồng bộ phù hợp |
-| Hồ sơ mới | Không tự xuất hiện công khai nếu công khai không cần cho mục đích |
-| API thêm trường vào entity | Response không tự xuất trường mới |
-| Truy vấn tài khoản khác | Không nhận PII của người khác, dù biết ID |
-| Nhân viên không được phân công | Không đọc được hồ sơ/tài liệu của người ngoài nhiệm vụ |
-| SDK/analytics mới | Không chạy với dữ liệu tùy chọn khi chưa đáp ứng điều kiện |
-| Consent service bị lỗi | Không tự bật hoạt động cần consent |
-| Dữ liệu nháp hết nhu cầu | Workflow retention/disposition hoạt động theo chính sách |
-| Khôi phục backup cũ | Không làm sống lại mục đích đã rút hoặc dữ liệu đã xóa hợp lệ |
-| Hệ thống nhiều tenant | Không nhìn thấy dữ liệu hoặc settings tenant khác |
-| Export và GraphQL | Server giới hạn schema/fields, scope và khối lượng |
-| Người dùng yêu cầu xóa | Xử lý đúng mục đích/kho/bên nhận; ngoại lệ được đánh giá, không giữ vô hạn |
+| New account | Only configs/processing needed for selected functions; secondary purposes remain off |
+| Registration form omits newsletter | No `GRANTED` consent created; not added to mailing list |
+| Select decline and reload page | Optional flows stay off; no out-of-scope SDK/requests |
+| User withdraws consent | Sending workers do not rely on stale snapshots; proper sync occurs |
+| New profile | Not publicly exposed if public visibility is unneeded for the purpose |
+| API entity gains a new field | Response does not automatically expose the new field |
+| Querying another account | Receives no PII of others, even with a known ID |
+| Unassigned employee | Cannot read profiles/documents outside assigned duties |
+| New SDK/analytics | Does not run with optional data before conditions are met |
+| Consent service down | Does not auto-enable consent-required activities |
+| Draft data past need | Retention/disposition workflow executes per policy |
+| Restoring old backup | Does not revive withdrawn purposes or validly deleted data |
+| Multi-tenant system | Cannot view data or settings of another tenant |
+| Export and GraphQL | Server enforces schema/field, scope, and volume limits |
+| User requests deletion | Handled per purpose/store/recipient; exceptions assessed, not kept forever |
 
-### 20.2. Unit test Java: request thiếu lựa chọn không được tự bật
+### 20.2. Java Unit Test: Omitted Optional Choice Must Not Auto-Enable
 
-Có thể tách phép diễn giải một flag tùy chọn thành hàm dễ kiểm tra:
+Parsing an optional flag can be isolated into an easily testable helper:
 
 ```java
 public final class OptionalChoice {
@@ -772,9 +772,9 @@ class OptionalChoiceTest {
 }
 ```
 
-**Giới hạn:** Unit test này chỉ chứng minh `null` và `false` không thành `true`. Nó không đủ để chứng minh consent hợp lệ khi request gửi `true`; vẫn phải kiểm tra bằng chứng, phạm vi, auth, version, notice, rút lại và các điều kiện pháp luật áp dụng.
+**Limitation:** This unit test proves only that `null` and `false` do not become `true`. It does not prove valid consent when a request sends `true`; evidence, scope, auth, version, notice, withdrawal, and applicable legal conditions must still be verified.
 
-### 20.3. Kiểm thử chính xác field response
+### 20.3. Exact Response Field Testing
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -805,204 +805,204 @@ class RegistrationSummaryResponseTest {
 }
 ```
 
-Kiểm thử DTO không thay authorization và không chứng minh các field vẫn cần theo mục đích đã duyệt; phải có test tích hợp với **request thật, người gọi, dữ liệu có quan hệ lồng nhau và các endpoint khác**.
+DTO testing does not replace authorization and does not prove fields remain necessary for the approved purpose; integration tests with **real requests, callers, nested data relations, and other endpoints** are required.
 
-### 20.4. Kiểm tra network và hạ tầng
+### 20.4. Network and Infrastructure Checks
 
-- Trình duyệt vừa tải trang có gửi dữ liệu sang tracker quảng cáo không?
-- API gateway có log request/response body chứa token/email không?
-- Bucket lưu tài liệu có đang public-read không?
-- Search index có công khai dữ liệu người dùng mới không?
-- Khi người dùng chưa chọn, mobile SDK có tự gửi `deviceId`/GPS không?
-- Database có job dọn phù hợp theo retention đã được duyệt không?
-- Feature flag thay đổi có mở luồng cho người không đủ điều kiện không?
-- Test restore có tái áp dụng xóa, hạn chế và trạng thái consent mới nhất không?
+- Does the browser transmit data to ad trackers upon page load?
+- Does the API gateway log request/response bodies containing tokens/emails?
+- Is any document storage bucket configured as `public-read`?
+- Does the search index expose new user data publicly?
+- Before user choice, does the mobile SDK send `deviceId`/GPS?
+- Does the database run cleanup jobs aligned with approved retention?
+- Does a feature-flag change open flows for ineligible users?
+- Do restore tests reapply deletions, restrictions, and latest consent states?
 
-## 21. Vận hành và trách nhiệm: default không tự bảo vệ mình mãi mãi
+## 21. Operations and Accountability: Defaults Do Not Protect Themselves Forever
 
-Các default có thể bị thay đổi do chiến dịch, tích hợp, migration hoặc áp lực cải thiện KPI. Cần một cơ chế quản trị liên tục.
+Defaults can erode due to campaigns, integrations, migrations, or KPI pressures. Ongoing governance is essential.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| **Product Owner** | Xác định chức năng chính/phụ, mục đích và sự cần thiết của từng trường |
-| **Privacy/Legal** | Đánh giá điều kiện pháp lý, quyền, notice, consent và tác động |
-| **Security** | Kiểm soát quyền, dữ liệu truyền, bí mật, logging và cấu hình an toàn |
-| **Engineering** | Triển khai default trong server, DB, UI, SDK, API, retention và kiểm thử |
-| **Data Steward** | Duy trì data inventory, purpose-to-field, bản sao và lineage |
-| **SRE/Operations** | Quan sát tính đúng của cấu hình, job xóa, backup/restore, incident |
-| **Vendor Management** | Kiểm soát sharing contract, bên nhận, nhà thầu phụ, hạn lưu |
-| **QA/Accessibility** | Test user journey, ngôn ngữ, trạng thái mặc định và khả năng sử dụng |
-| **Approver được phân quyền** | Phê duyệt ngoại lệ/điều chỉnh và yêu cầu biện pháp bù đắp |
+| **Product Owner** | Defines primary/secondary functions, purposes, and necessity of each field |
+| **Privacy/Legal** | Assesses legal conditions, rights, notices, consent, and impact |
+| **Security** | Controls permissions, data in transit, secrets, logging, and secure configs |
+| **Engineering** | Implements defaults across server, DB, UI, SDK, API, retention, and tests |
+| **Data Steward** | Maintains data inventory, purpose-to-field mappings, copies, and lineage |
+| **SRE/Operations** | Monitors configuration integrity, deletion jobs, backup/restore, incidents |
+| **Vendor Management** | Governs sharing contracts, recipients, subprocessors, retention limits |
+| **QA/Accessibility** | Tests user journeys, language clarity, default states, and usability |
+| **Authorized Approver** | Approves exceptions/adjustments and requires compensating controls |
 
-### 21.1. Tiêu chí phát hành tính năng mới
+### 21.1. New Feature Release Criteria
 
-1. Có mô tả **purpose** và **căn cứ/điều kiện xử lý đã review**.
-2. Có ma trận trường thu/được tạo, nơi lưu, nơi nhận và mức tối thiểu.
-3. Cấu hình tài khoản mới, tài khoản cũ và khi mất kết nối đều được xác định.
-4. Có phân quyền theo người và tài nguyên, không chỉ theo role chung.
-5. UI giải thích rõ luồng mới, không biến một tùy chọn thành bắt buộc vô lý.
-6. Consent/preference mới không mặc định bật khi chưa có lựa chọn hợp lệ.
-7. Có retention schedule và quy trình xóa/hạn chế khi hết mục đích.
-8. SDK/queue, đối tác, cache, log và backup đã được kiểm tra.
-9. Có integration tests cho **không chọn**, **từ chối**, **rút lại**, **feature migration** và quyền.
-10. Có quyết định PIA/DPIA khi luật hoặc mức rủi ro đòi hỏi.
+1. Documented **purpose** and **reviewed legal basis/processing conditions**.
+2. Matrix of collected/generated fields, storage locations, recipients, and minimization level.
+3. Configuration defined for new accounts, existing accounts, and offline/disconnect states.
+4. User- and resource-level authorization, not solely broad roles.
+5. UI clearly explains new flows without turning an option into an unreasonable requirement.
+6. New consent/preferences do not default to enabled without a valid choice.
+7. Retention schedule and end-of-purpose deletion/restriction workflow exist.
+8. SDKs/queues, partners, caches, logs, and backups have been checked.
+9. Integration tests cover **unselected**, **declined**, **withdrawn**, **feature migration**, and rights.
+10. PIA/DPIA decision made when required by law or risk level.
 
-Một checklist đã được đánh dấu không tự chứng minh sản phẩm tuân thủ; phải có bằng chứng từ dữ liệu, hệ thống và hành vi thực tế.
+A checked-off checklist does not by itself prove compliance; evidence must come from real data, systems, and observed behavior.
 
-## 22. Trường hợp dữ liệu nhạy cảm, trẻ em và nhóm dễ bị tổn thương
+## 22. Sensitive Data, Children, and Vulnerable Groups
 
-Mặc định riêng tư đặc biệt quan trọng khi một người **khó hiểu hoặc khó kiểm soát** tác động của việc xử lý.
+Privacy defaults are especially critical when individuals **struggle to understand or control** processing impacts.
 
-Ví dụ:
+Examples:
 
-- Ứng dụng học tập không nên mặc định công khai tên và tiến độ của học sinh cho mọi tài khoản.
-- Ứng dụng sức khỏe không nên mặc định chia sẻ kết quả xét nghiệm với cộng đồng hoặc công cụ quảng cáo.
-- Ứng dụng định vị không nên mặc định theo dõi vị trí nền khi người dùng chỉ muốn tìm điểm dịch vụ gần nhất.
-- Hệ thống hỗ trợ xã hội không nên tự hiển thị danh sách người nhận trợ giúp có thông tin nhạy cảm.
-- Hệ thống phân tích rủi ro không nên lấy mọi dữ liệu có thể ghép nối chỉ vì mô hình “có thể cải thiện độ chính xác”.
+- Learning apps should not default to exposing students' names and progress to all accounts.
+- Health apps should not default to sharing lab results with communities or ad tools.
+- Location apps should not default to background location tracking when users only want the nearest service point.
+- Social assistance systems should not expose lists of aid recipients containing sensitive info.
+- Risk analytics systems should not ingest every linkable dataset just because a model "might improve accuracy."
 
-Có thể có nghĩa vụ xử lý bắt buộc trong y tế, giáo dục hoặc dịch vụ công; vấn đề là **giới hạn và bảo vệ trong phạm vi nhiệm vụ**, không phải tắt dữ liệu thiết yếu tùy ý. Loại dữ liệu đặc biệt có thể cần điều kiện riêng ngoài cơ sở xử lý thông thường theo luật áp dụng.
+Mandatory processing obligations may exist in healthcare, education, or public services; the goal is **limiting and protecting within mission scope**, not arbitrarily disabling essential data. Special data categories may require distinct conditions beyond ordinary legal bases under applicable law.
 
-## 23. Privacy by Default trong PIA/DPIA
+## 23. Privacy by Default in PIA/DPIA
 
-Khi thực hiện **Privacy Impact Assessment (PIA)** hoặc **Data Protection Impact Assessment (DPIA)** theo nghĩa vụ/rủi ro áp dụng, nhóm nên đặt câu hỏi không chỉ “có mã hóa chưa?” mà còn:
+When conducting a **Privacy Impact Assessment (PIA)** or **Data Protection Impact Assessment (DPIA)** under applicable obligations/risks, teams should ask not only "is it encrypted?" but also:
 
-1. Người dùng chưa thao tác gì thì **những dữ liệu nào đã được thu và truyền**?
-2. Bất kỳ SDK hoặc service nào có truy cập dữ liệu ngoài tính năng chính hay không?
-3. Có thể giảm trường, độ chính xác hoặc tần suất mà chức năng vẫn chạy không?
-4. Dữ liệu có hiển thị cho người khác theo mặc định không? Ai được phép truy vấn hàng loạt?
-5. Những mục đích nào đang được gộp vào một nút chung hoặc một trạng thái `consent` chung?
-6. Retention có mốc và quyền được phân biệt theo tập dữ liệu không?
-7. Có nhóm dễ bị tổn thương, dữ liệu sức khỏe/sinh trắc, quyết định tự động hoặc theo dõi ở quy mô lớn không?
-8. Những bản sao do log, cache, analytics, vendor và backup tạo ra có được kiểm kê?
-9. Khi nâng cấp tính năng, trạng thái người dùng cũ có được bảo toàn theo phạm vi phù hợp?
-10. Nếu hệ thống lỗi, cấu hình fallback có **mở dữ liệu ngoài ý muốn** không?
-11. Tác động còn lại tới cá nhân là gì, có phương án ít xâm lấn hơn không?
-12. Ai quyết định và chịu trách nhiệm nếu muốn bật một lựa chọn rộng hơn mặc định?
+1. When the user takes zero action, **which data is already collected and transmitted**?
+2. Does any SDK or service access data beyond the primary feature?
+3. Can fields, precision, or frequency be reduced while keeping the feature working?
+4. Is data visible to others by default? Who can run bulk queries?
+5. Which purposes are bundled into one button or one shared `consent` state?
+6. Does retention have distinct triggers and permissions per dataset?
+7. Are vulnerable groups, health/biometric data, automated decisions, or large-scale tracking involved?
+8. Are copies created by logs, caches, analytics, vendors, and backups inventoried?
+9. During feature upgrades, are legacy user states preserved within appropriate scope?
+10. If the system errors, do fallback configs **unintentionally expose data**?
+11. What is the residual impact on individuals, and are less intrusive options available?
+12. Who decides and assumes accountability if opting to enable a broader setting than the default?
 
-**PIA/DPIA không chỉ là một file cuối dự án.** Nếu đánh giá phát hiện widget tiện lợi đang tự thu GPS hoặc đăng nhập mặc định công khai, nhóm nên thay đổi thiết kế trước khi đưa dữ liệu vào luồng thực tế.
+**PIA/DPIA is not just a final project file.** If an assessment reveals a convenience widget is auto-collecting GPS or defaulting logins to public, the team should alter the design before data enters live flows.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-| Sai lầm | Vì sao sai? | Cách sửa |
+| Mistake | Why is it wrong? | Fix |
 | --- | --- | --- |
-| “Có trang privacy settings là đủ” | Người dùng phải tự bảo vệ, luồng nền vẫn có thể chạy | Default tại server, SDK và backend |
-| “Privacy by Default = từ chối mọi xử lý” | Chức năng chính có thể có dữ liệu cần thiết và cơ sở riêng | Phân biệt cần thiết với tùy chọn, giới hạn mục đích |
-| Chọn sẵn newsletter rồi cho phép bỏ chọn | Đã mở hoạt động phụ trước lựa chọn hợp lệ | Không mặc định cấp đồng ý |
-| Có checkbox tắt nhưng vẫn gửi analytics | UI không phản ánh xử lý | Chặn network/SDK và kiểm thử |
-| Cho xem profile công khai ngay khi tạo | Tiết lộ ngoài nhu cầu khi chưa quyết định | Mặc định private nếu công khai không cần |
-| API trả entity JPA đầy đủ | Field mới tự lộ trong JSON | DTO/projection allowlist |
-| Vai trò nhân viên xem toàn bộ hồ sơ | Truy cập quá mức so với nhiệm vụ | Kiểm soát theo đối tượng/field/purpose |
-| Mọi dữ liệu giữ vô hạn cho tiện | Mất kiểm soát lưu giữ | Retention theo mục đích và chứng từ, có disposal |
-| Debug log nguyên body | Tạo bản sao PII ở hệ thống quan sát | Log theo trường được phép, hạn lưu và quyền |
-| Bucket public-read để tránh 403 | Bỏ kiểm soát truy cập, dễ phát tán | Cấp đúng quyền IAM/scope |
-| Tự bật tính năng mới sau migration | Bỏ qua lựa chọn và thông báo cũ | Review, migration tests, giữ trạng thái |
-| Default true nếu service timeout | Mở xử lý khi thiếu điều kiện | Fail closed cho hoạt động cần consent |
-| Dùng trạng thái consent cho cả dịch vụ thiết yếu | Tạo phụ thuộc gây gián đoạn hoặc kết luận sai căn cứ | Separate purposes/bases/gates |
-| Chỉ kiểm thử UI | Backend, API, SDK, log có thể vẫn xử lý | Integration và network tests |
-| Gọi pseudonymous ID là anonymous | Có thể vẫn liên kết cá nhân | Đánh giá rủi ro tái nhận diện |
-| Dựa vào thông báo để hợp thức hóa thu thừa | Minh bạch không thay tính cần thiết | Loại bỏ/giảm dữ liệu từ đầu |
-| Coi mã hóa là đủ | Mã hóa không giảm số người nhận hoặc thời hạn | Kết hợp minimization, access, retention |
-| Không rà soát vendor và data sharing | Dữ liệu đi sang bên khác ngoài mặc định UI | Sharing register và contract review |
+| "Having a privacy settings page is enough" | Users must protect themselves; background flows may still run | Enforce defaults in server, SDK, and backend |
+| "Privacy by Default = reject all processing" | Core functions may have necessary data and distinct bases | Separate necessary from optional; bind to purpose |
+| Pre-select newsletter and allow opt-out | Starts secondary activity before valid choice | Do not grant consent by default |
+| Checkbox is off yet analytics still fires | UI contradicts actual processing | Gate network/SDK calls and test |
+| Public profile immediately upon creation | Exposes info unnecessarily before decision | Default to private when public is unneeded |
+| API returns full JPA entity | New fields leak automatically in JSON | DTO/projection allowlists |
+| Staff role sees all profiles | Access excessive relative to duties | Object/field/purpose-level controls |
+| Keep all data forever for convenience | Loss of retention control | Retention per purpose and records, with disposal |
+| Debug-log entire bodies | Creates PII copies in observability tools | Log approved fields only, with retention and access limits |
+| `public-read` bucket to avoid 403 | Drops access control, easy leakage | Grant proper IAM/scopes |
+| Auto-enable new feature after migration | Bypasses old choices and notices | Reviews, migration tests, state preservation |
+| Default `true` if service times out | Opens processing without conditions | Fail closed for consent-based activities |
+| Use consent state for essential services too | Causes false disruption or wrong legal basis | Separate purposes/bases/gates |
+| Test only the UI | Backend, API, SDK, logs may still process | Integration and network tests |
+| Call pseudonymous IDs anonymous | Can still link back to individuals | Assess re-identification risk |
+| Rely on notices to legitimize over-collection | Transparency does not replace necessity | Remove/minimize data at the start |
+| Treat encryption as sufficient | Encryption does not reduce recipients or retention | Combine minimization, access control, retention |
+| Skip vendor and data sharing reviews | Data leaves to third parties bypassing UI defaults | Sharing register and contract reviews |
 
-## 25. Bài tập thực hành
+## 25. Practice Exercises
 
-### Bài tập 1 — Thiết kế tài khoản mới
+### Exercise 1 — Designing New Accounts
 
-**Bối cảnh:** Một mạng học tập mới tạo hồ sơ với các setting: `publicProfile=true`, `shareLearningProgress=true`, `emailMarketing=true`, `keepDataForever=true`.
+**Context:** A new learning network creates profiles with `publicProfile=true`, `shareLearningProgress=true`, `emailMarketing=true`, `keepDataForever=true`.
 
-**Yêu cầu:** Đề xuất các default khác phù hợp, nêu điều kiện khi một tính năng có thể bật, và phân biệt điều gì là tùy chọn với hoạt động cần cho dịch vụ chính.
+**Prompt:** Propose better defaults, state conditions for enabling a feature, and distinguish optional activities from core service operations.
 
-*Gợi ý:* Profile riêng tư, tiến độ chỉ cho người có quyền, tiếp thị chưa bật nếu dựa vào consent, retention theo mục đích; chức năng học vẫn phải dùng dữ liệu cần thiết trên cơ sở đã được đánh giá.
+*Hint:* Private profile, progress visible only to authorized roles, marketing off by default if consent-based, purpose-bound retention; learning functions still process needed data under an assessed basis.
 
-### Bài tập 2 — Form thu thừa trường
+### Exercise 2 — Over-Collecting Form
 
-**Bối cảnh:** Để nhận vé điện tử, biểu mẫu yêu cầu email, số điện thoại, nơi ở, ngày sinh, ảnh giấy tờ và GPS liên tục.
+**Context:** To receive an e-ticket, a form demands email, phone number, residence, date of birth, ID photo, and continuous GPS.
 
-**Yêu cầu:** Phân loại trường cần/điều kiện/tùy chọn/không cần. Nêu những câu hỏi phải xác minh trước khi bỏ hoặc giữ từng trường.
+**Prompt:** Classify fields as required/conditional/optional/not needed. List questions to verify before dropping or keeping each field.
 
-*Gợi ý:* Gửi vé thường cần email hoặc kênh liên hệ phù hợp; những trường còn lại cần lý do nghiệp vụ/luật riêng. Nếu chỉ xác minh tuổi, cân nhắc liệu có cần ngày sinh đầy đủ hay chỉ chứng nhận đạt điều kiện; không mặc định dữ liệu nhạy cảm là cần.
+*Hint:* Ticket delivery usually needs email or an appropriate contact channel; remaining fields require specific business or legal justification. If only verifying age, consider whether full DOB is needed or just eligibility confirmation; do not treat sensitive data as required by default.
 
-### Bài tập 3 — Mất kết nối preference service
+### Exercise 3 — Preference Service Disconnection
 
-**Bối cảnh:** Worker gửi email tiếp thị đọc consent service bị timeout. Để giữ doanh thu, đội dev định default `allowed=true`.
+**Context:** A marketing email worker hits timeouts reading the consent service. To protect revenue, devs plan to default `allowed=true`.
 
-**Yêu cầu:** Giải thích rủi ro và thiết kế lại luồng xử lý. Làm gì với các thư giao dịch có căn cứ độc lập?
+**Prompt:** Explain the risk and redesign the workflow. What about transactional emails with an independent basis?
 
-*Gợi ý:* Không suy consent từ timeout; chặn/đợi xử lý tùy chọn, retry và alert; tách thư giao dịch khỏi consent tiếp thị để không gián đoạn sai mục đích.
+*Hint:* Do not infer consent from timeouts; block/defer optional processing, retry and alert; decouple transactional emails from marketing consent so valid flows are not wrongly disrupted.
 
-### Bài tập 4 — API thêm trường mới
+### Exercise 4 — API Adds a New Field
 
-**Bối cảnh:** Entity `Customer` được thêm `healthFlag` để hỗ trợ chức năng khác. Một API danh sách khách hàng trả trực tiếp entity và bắt đầu lộ trường mới.
+**Context:** Entity `Customer` gains `healthFlag` for another feature. A customer list API returns the entity directly and begins exposing the new field.
 
-**Yêu cầu:** Nêu lỗi thiết kế, cách sửa và ba kiểm thử ngăn tái diễn.
+**Prompt:** Identify the design flaw, fix, and three tests preventing recurrence.
 
-*Gợi ý:* DTO allowlist, quyền theo tài nguyên/field, test exact JSON field set, integration test với người dùng khác, kiểm tra log/export/GraphQL.
+*Hint:* DTO allowlist, resource/field-level permissions, exact JSON field-set test, cross-user integration test, plus log/export/GraphQL checks.
 
-### Bài tập 5 — Thời hạn lưu giữ
+### Exercise 5 — Retention Periods
 
-**Bối cảnh:** Hệ thống có log đăng nhập, tài khoản, hồ sơ giao dịch, bản nháp và dữ liệu thống kê. Tất cả dùng cùng tùy chọn `retain_forever=true`.
+**Context:** A system holds login logs, accounts, transaction records, drafts, and analytics. All share `retain_forever=true`.
 
-**Yêu cầu:** Lập retention matrix phân biệt mục đích, lý do giữ, người chịu trách nhiệm, thời hạn/tiêu chí và xóa khi nào; lưu ý chứng từ có nghĩa vụ pháp lý.
+**Prompt:** Build a retention matrix distinguishing purpose, retention rationale, accountable owner, period/criteria, and deletion trigger; note statutory record obligations.
 
-*Gợi ý:* Không bịa thời hạn luật; mỗi tập dữ liệu có căn cứ và disposal riêng; backup/hold cần chính sách phù hợp và không được giữ dữ liệu không liên quan.
+*Hint:* Do not fabricate legal timeframes; each dataset has its own basis and disposal rule; backups/holds require tailored policies and must not hold unrelated data.
 
-### Bài tập 6 — Mobile SDK thu dữ liệu quá sớm
+### Exercise 6 — Mobile SDK Collects Too Early
 
-**Bối cảnh:** Ứng dụng khởi tạo SDK phân tích quảng cáo khi splash screen mở, sau đó mới hiện popup hỏi người dùng có cho theo dõi không.
+**Context:** An app initializes an ad analytics SDK on the splash screen, then shows a popup asking if the user permits tracking.
 
-**Yêu cầu:** Vẽ lại luồng khởi tạo phù hợp và kế hoạch kiểm thử network trong bốn trạng thái: chưa chọn, từ chối, đồng ý hợp lệ và rút lại.
+**Prompt:** Redraw an appropriate initialization flow and a network test plan across four states: unchosen, declined, valid consent, and withdrawn.
 
-*Gợi ý:* Đánh giá điều kiện áp dụng; với hoạt động đòi lựa chọn, không gửi dữ liệu trước khi đủ điều kiện, xử lý sau khi rút và không tự bật trong bản nâng cấp.
+*Hint:* Assess applicable conditions; for choice-required activities, send no data before conditions are met, handle post-withdrawal, and avoid auto-enabling during upgrades.
 
-### Bài tập 7 — Đối tác giao nhận cần thêm dữ liệu
+### Exercise 7 — Delivery Partner Requests More Data
 
-**Bối cảnh:** Provider giao hàng muốn nhận toàn bộ hồ sơ khách vì “sau này cần hỗ trợ”. Thực tế họ chỉ cần địa chỉ giao của những đơn được phân công và phương thức liên hệ phù hợp.
+**Context:** A courier wants full customer profiles "in case support is needed later." Actually they only need delivery addresses and appropriate contact methods for assigned orders.
 
-**Yêu cầu:** Thiết kế data contract, DTO, phân quyền theo đơn và cách giới hạn lưu giữ/sử dụng tiếp.
+**Prompt:** Design the data contract, DTO, per-order authorization, and limits on retention/further use.
 
-*Gợi ý:* Chỉ trường cần, chỉ đơn đúng assignment, recipient đã duyệt, có hạn và hỗ trợ quyền/xóa; thông báo chia sẻ phải khớp thực tế.
+*Hint:* Only needed fields, only properly assigned orders, approved recipients, retention bounds, and rights/deletion support; sharing notices must match reality.
 
-### Bài tập 8 — Migration thay đổi default
+### Exercise 8 — Migration Changes Defaults
 
-**Bối cảnh:** Phiên bản mới có tính năng “hiển thị công khai bài học đã hoàn thành”. Chức năng được mặc định bật cho mọi tài khoản cũ với giá trị `NULL`.
+**Context:** A new version adds "publicly display completed lessons." The feature defaults to enabled for all legacy accounts holding `NULL`.
 
-**Yêu cầu:** Đề xuất plan thay đổi schema, migration, giao diện và kiểm thử tránh công khai không có phạm vi và điều kiện phù hợp.
+**Prompt:** Propose schema changes, migration, UI, and test plans to prevent unscoped and unconditioned public exposure.
 
-*Gợi ý:* Không diễn giải `NULL` là public; phân biệt tài khoản cũ/mới, đánh giá mục đích và lựa chọn, versioned default, test trước/sau deploy và kiểm tra dữ liệu công khai thực tế.
+*Hint:* Never interpret `NULL` as public; distinguish existing/new accounts, assess purpose and choices, use versioned defaults, test pre/post-deploy, and inspect actual public data.
 
-## 26. Checklist kiểm tra Privacy by Default
+## 26. Privacy by Default Inspection Checklist
 
-- [ ] Có mục đích cụ thể và điều kiện xử lý được đánh giá cho từng hoạt động.
-- [ ] Chỉ yêu cầu trường thật sự cần; trường điều kiện chỉ xuất hiện khi phát sinh chức năng liên quan.
-- [ ] Mục đích tùy chọn không tự bật khi chưa đủ điều kiện hoặc thiếu bằng chứng.
-- [ ] Quyết định của chủ thể được tôn trọng trên web, mobile, backend, worker, SDK và bên nhận.
-- [ ] Lớp UI giải thích và cơ chế lựa chọn không sử dụng dark patterns.
-- [ ] API trả DTO/projection tối thiểu, không trả entity nội bộ trực tiếp.
-- [ ] Quyền truy cập theo role **và** tài nguyên/tenant/mục đích/thuộc tính khi cần.
-- [ ] Hồ sơ, danh sách, link chia sẻ và storage không tự công khai nếu không cần thiết.
-- [ ] Search, bulk export, GraphQL và API đối tác giới hạn field, số bản ghi và người nhận.
-- [ ] Retention được quản lý theo mục đích/tập dữ liệu; không mặc định giữ vô thời hạn.
-- [ ] Log/trace/cache/analytics không tự sao chép PII ngoài phạm vi.
-- [ ] SDK tùy chọn không gửi dữ liệu trước khi các điều kiện tương ứng được đáp ứng.
-- [ ] Khi nguồn cấu hình thiếu hoặc lỗi, hệ thống không tự bật mục đích chưa được duyệt.
-- [ ] Dịch vụ có căn cứ độc lập không bị buộc phụ thuộc vào consent của hoạt động khác.
-- [ ] Có cơ chế rút lại, ngừng xử lý, sửa/xóa và đồng bộ với bên nhận theo quyền áp dụng.
-- [ ] Backup/restore không làm sống lại lựa chọn cũ hoặc dữ liệu đã xóa hợp lệ trong hệ thống đang hoạt động.
-- [ ] Feature flags, cấu hình mới và migration được review cho tài khoản mới và cũ.
-- [ ] Có evidence từ test API, network, permissions, retention, restore và bản đồ dữ liệu thật.
-- [ ] Data inventory và sharing register phản ánh hệ thống/đối tác thực tế.
-- [ ] Các hoạt động rủi ro cao có PIA/DPIA hoặc đánh giá tương ứng khi cần.
-- [ ] Có owner và cơ chế theo dõi default sau phát hành, không chỉ tại lần thiết kế đầu.
+- [ ] Specific purpose and processing conditions assessed for every activity.
+- [ ] Only genuinely required fields requested; conditional fields appear only when relevant features trigger.
+- [ ] Optional purposes do not self-enable when conditions or evidence are lacking.
+- [ ] Subject decisions are honored across web, mobile, backend, workers, SDKs, and recipients.
+- [ ] Explanatory UI and choice mechanisms avoid dark patterns.
+- [ ] APIs return minimal DTOs/projections, never raw internal entities.
+- [ ] Access control checks roles **and** resources/tenants/purposes/attributes where needed.
+- [ ] Profiles, directories, share links, and storage are not public unless required.
+- [ ] Search, bulk export, GraphQL, and partner APIs enforce field, record-count, and recipient limits.
+- [ ] Retention is managed per purpose/dataset; never kept indefinitely by default.
+- [ ] Logs/traces/caches/analytics do not copy out-of-scope PII automatically.
+- [ ] Optional SDKs transmit no data before corresponding conditions are satisfied.
+- [ ] When config sources are missing or fail, unapproved purposes do not auto-enable.
+- [ ] Services with independent bases are not forced to depend on unrelated consent.
+- [ ] Mechanisms exist for withdrawal, halting processing, rectification/deletion, and syncing to recipients per applicable rights.
+- [ ] Backup/restore does not resurrect old choices or validly deleted data in live systems.
+- [ ] Feature flags, new configs, and migrations are reviewed for both new and existing accounts.
+- [ ] Evidence covers API tests, network captures, permissions, retention, restore, and real data maps.
+- [ ] Data inventory and sharing register reflect live systems and partners.
+- [ ] High-risk activities have PIA/DPIA or equivalent assessments when needed.
+- [ ] An owner and post-release monitoring mechanism exist for defaults, not just at initial design.
 
-## 27. Tổng kết
+## 27. Summary
 
-1. **Privacy by Default bảo vệ quyền riêng tư ngay từ trạng thái ban đầu**, không buộc người dùng tắt những xử lý không cần thiết hoặc không đủ điều kiện.
-2. Nguyên tắc tác động ít nhất đến **số lượng dữ liệu, phạm vi xử lý, thời gian lưu giữ và khả năng tiếp cận**.
-3. **Privacy by Design là định hướng tổng thể; Privacy by Default là yêu cầu rất cụ thể về cách hệ thống vận hành khi chưa có cấu hình mở rộng hợp lệ.**
-4. **Không đồng nghĩa “tất cả đều tắt”**: xử lý thật sự cần cho dịch vụ, có căn cứ và điều kiện phù hợp vẫn có thể được thực hiện. Mục đích phụ không tự hưởng quyền đó.
-5. **Default phải được thi hành phía hệ thống**, gồm DTO, authorization, consent gate, SDK, log, sharing, retention, restore và migration.
-6. **Mặc định riêng tư phải bền vững qua thay đổi**: thêm trường, nhà cung cấp, tính năng, đối tượng nhận hoặc thời hạn là lý do để rà soát và kiểm thử lại.
-7. **Minh bạch và quyền chủ thể đi cùng default**: người dùng cần biết điều gì xảy ra, quản lý lựa chọn và thực hiện quyền theo quy định áp dụng.
+1. **Privacy by Default protects privacy from the initial state**, without forcing users to disable unnecessary or unconditioned processing.
+2. The principle minimizes **data volume, processing extent, storage duration, and accessibility**.
+3. **Privacy by Design is the overarching direction; Privacy by Default is a concrete requirement for how the system behaves prior to valid expansion settings.**
+4. **It does not mean "everything off"**: processing genuinely required for a service with proper legal basis and conditions can proceed. Secondary purposes do not inherit that permission.
+5. **Defaults must be enforced system-wide**, covering DTOs, authorization, consent gates, SDKs, logs, sharing, retention, restores, and migrations.
+6. **Privacy defaults must endure through change**: adding fields, vendors, features, recipients, or retention extensions triggers re-review and re-testing.
+7. **Transparency and subject rights accompany defaults**: users must know what happens, manage choices, and exercise rights under applicable regulations.
 
-> **Câu hỏi code review quan trọng nhất:** “Nếu một người dùng mới không bấm vào bất kỳ cài đặt quyền riêng tư nào, và nếu một dịch vụ phụ gặp lỗi, thì chính xác những dữ liệu nào vẫn được thu, xử lý, gửi đi, hiển thị, lưu giữ và ai có quyền xem — từng hoạt động có thật sự cần thiết, có cơ sở phù hợp và được giới hạn đúng mục đích không?”
+> **Most important code review question:** "If a new user clicks no privacy settings at all, and if an auxiliary service fails, exactly what data is still collected, processed, sent, displayed, retained, and who can view it — and is every single operation genuinely necessary, properly justified, and strictly bound to its purpose?"

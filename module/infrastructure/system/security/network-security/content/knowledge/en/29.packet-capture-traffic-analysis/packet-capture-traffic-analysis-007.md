@@ -1,66 +1,66 @@
-# Đọc HTTP request trong môi trường được phép: từ packet capture đến diễn giải đúng bằng chứng
+# Reading HTTP Requests in Authorized Environments: From Packet Capture to Proper Evidence Interpretation
 
-Trong chương **Packet capture và phân tích lưu lượng** thuộc module **SECURITY_NETWORK_SECURITY**, khả năng đọc một **HTTP request** giúp người học hiểu cách ứng dụng trao đổi qua mạng, tìm lỗi proxy/firewall, điều tra sự kiện và đối chiếu các hoạt động được phép với log ở lớp mạng, ứng dụng và bảo mật. Một HTTP request có thể chứa **method, request-target, HTTP version, header fields và body**, nhưng các thành phần đó **không mặc nhiên hiện ra dưới dạng văn bản trong mỗi packet**.
+Within the **Packet Capture and Traffic Analysis** chapter of the **SECURITY_NETWORK_SECURITY** module, being able to read an **HTTP request** helps learners understand how applications communicate across networks, diagnose proxy/firewall faults, investigate incidents, and correlate authorized activity with network, application, and security logs. An HTTP request can contain **a method, request-target, HTTP version, header fields, and body**, though those components **do not automatically appear as readable text in every packet**.
 
-Hai nguyên tắc xuyên suốt bài:
+Two principles run throughout this lesson:
 
-1. **Chỉ thu thập và phân tích lưu lượng do bạn sở hữu hoặc được ủy quyền rõ ràng.** Lab sử dụng **localhost và dữ liệu giả**, không thu lén thông tin đăng nhập, cookie, request payload của người khác.
-2. **Tách quan sát trực tiếp khỏi suy luận.** Một TCP packet không tương đương một HTTP request; TLS ClientHello không chứa HTTP URL/path; HTTP 200 nằm trong response, không phải request; proxy log có thể thấy nhiều hơn cảm biến mạng thụ động.
+1. **Collect and analyze only traffic you own or are explicitly authorized to monitor.** Labs use **localhost and synthetic data**; never sniff others' credentials, cookies, or request payloads.
+2. **Separate direct observation from inference.** One TCP packet does not equal one HTTP request; a TLS ClientHello contains no HTTP URL/path; HTTP 200 sits in the response, not the request; and proxy logs often see more than passive network sensors.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Đọc đúng **HTTP/1.1 request line, Host, headers, CRLF, message framing và body**.
-- Phân biệt **Ethernet frame → IP packet → TCP segment → TCP byte stream → HTTP message**, hiểu TCP reassembly và retransmission.
-- Dùng **curl, tcpdump, Wireshark, TShark, Zeek, ứng dụng/proxy logs** trên hệ thống được cấp phép để đối chiếu cùng một request.
-- Giải thích khác biệt giữa **HTTP/1.1 plaintext, HTTPS, HTTP/2 và HTTP/3**, cũng như giới hạn khi không có điểm giải mã được ủy quyền.
-- Xác định cách **forward/reverse proxy, load balancer, NAT, WAF và service mesh** thay đổi traffic và ranh giới tin cậy.
-- Diễn giải **URI encoding, Content-Length, Transfer-Encoding: chunked, JSON, form/multipart, compression và keep-alive**.
-- Thiết lập **lab loopback**, tạo request và đọc PCAP/log an toàn, kèm phép kiểm chứng và xử lý sự cố.
+- Accurately read an **HTTP/1.1 request line, `Host`, headers, CRLF, message framing, and body**.
+- Distinguish **Ethernet frame → IP packet → TCP segment → TCP byte stream → HTTP message**, understanding TCP reassembly and retransmissions.
+- Use **`curl`, `tcpdump`, Wireshark, TShark, Zeek, and application/proxy logs** on authorized systems to correlate the same request.
+- Explain the differences among **plaintext HTTP/1.1, HTTPS, HTTP/2, and HTTP/3**, as well as visibility limits without an authorized decryption point.
+- Determine how **forward/reverse proxies, load balancers, NAT, WAFs, and service meshes** alter traffic and trust boundaries.
+- Interpret **URI encoding, `Content-Length`, `Transfer-Encoding: chunked`, JSON, forms/multipart, compression, and keep-alive**.
+- Set up a **loopback lab**, generate requests, and safely inspect PCAPs/logs with verification tests and troubleshooting.
 
-Các hostname **.example** và địa chỉ trong dải dành cho tài liệu là giá trị minh họa; không có credential hay dịch vụ bên ngoài thực nào cần được truy cập.
+Hostnames ending in `.example` and documentation-range addresses are illustrative fixtures; no real credentials or external services need to be contacted.
 
-## 1. “Môi trường được phép” nghĩa là gì?
+## 1. What Does "Authorized Environment" Mean?
 
-**PCAP có thể chứa nhiều dữ liệu hơn dự kiến**: URL query, session ID, Cookie, Authorization header, request body, API key hoặc dữ liệu người dùng. Quyền truy cập một máy chủ **không tự động đồng nghĩa** có quyền ghi lại lưu lượng của tất cả người dùng đi qua máy chủ đó.
+**PCAPs can contain more data than expected**: URL query parameters, session IDs, `Cookie`s, `Authorization` headers, request bodies, API keys, or user data. Having access to a server **does not automatically grant permission** to record traffic from every user traversing that host.
 
-| Bối cảnh | Cách làm phù hợp | Ranh giới cần giữ |
+| Context | Appropriate Practice | Boundaries to Maintain |
 | --- | --- | --- |
-| **localhost lab** | Client/server do bạn tạo, dữ liệu giả | Chỉ loopback và port lab |
-| **staging do tổ chức sở hữu** | Ticket, owner, capture scope và thời gian được duyệt | Không lấy production data ngoài phạm vi |
-| **production troubleshooting** | Ưu tiên logs/metrics đã redacted; capture hẹp khi được phê duyệt | RBAC, retention, bảo quản bằng chứng |
-| **third-party/SaaS** | Dùng API/log do đối tác cấp quyền, phối hợp qua quy trình | Không sniff hay cố giải mã traffic của người khác |
-| **TAP/SPAN tại mạng doanh nghiệp** | Sensor được cấp quyền, có data governance | Không lấy traffic nhân viên ngoài mục đích được duyệt |
+| **localhost lab** | Self-created client/server, synthetic data | Loopback and lab ports only |
+| **Organization-owned staging** | Ticket, owner, approved capture scope and duration | Do not pull out-of-scope production data |
+| **Production troubleshooting** | Prefer redacted logs/metrics; narrow approved capture | RBAC, retention, evidence protection |
+| **Third-party/SaaS** | Use partner-authorized APIs/logs via proper workflow | Never sniff or attempt to decrypt others' traffic |
+| **Enterprise TAP/SPAN** | Authorized sensors with data governance | Never collect employee traffic outside approved scope |
 
-### 1.1. Tối thiểu hóa thu thập
+### 1.1. Collection Minimization
 
-- **Phạm vi:** xác định interface, IP/port, giao thức, thời gian và chủ hệ thống.
-- **Nội dung:** chỉ dùng dữ liệu test, không dùng password/token/cookie thật.
-- **Lưu trữ:** PCAP/log có RBAC, mã hóa khi cần, retention và dọn dẹp theo chính sách.
-- **Bằng chứng:** ghi UTC timestamps, packet loss, capture filter, tool version và nguồn dữ liệu.
-- **Ngừng xử lý:** khi thấy dữ liệu nhạy cảm ngoài phạm vi, không sao chép ra chat/ticket; xử lý theo quy trình được phê duyệt.
+- **Scope:** specify interface, IP/port, protocol, duration, and system owner.
+- **Content:** use test data only; never use real passwords/tokens/cookies.
+- **Storage:** PCAPs/logs protected with RBAC, encryption where needed, retention, and policy-driven cleanup.
+- **Evidence:** record UTC timestamps, packet loss, capture filters, tool versions, and data sources.
+- **Stop handling:** if out-of-scope sensitive data appears, never paste it into chats/tickets; handle per approved procedure.
 
-### 1.2. Quan sát không đồng nghĩa được phép khai thác thông tin
+### 1.2. Visibility Does Not Equal Permission to Exploit Data
 
-Ngay cả khi packet capture kỹ thuật cho phép xem plaintext HTTP, dữ liệu có thể thuộc người dùng khác. Mục tiêu bài là **đọc cấu trúc và xác minh behavior trong hệ thống có quyền**, không trích xuất thông tin cá nhân hoặc tái sử dụng session credentials.
+Even when packet capture technically exposes plaintext HTTP, the data may belong to another user. The goal here is **reading protocol structure and verifying behavior in authorized systems**, not extracting personal information or reusing session credentials.
 
-## 2. HTTP request nằm ở tầng nào?
+## 2. Which Layer Does an HTTP Request Reside In?
 
-HTTP/1.1 truyền trên TCP dưới dạng **một luồng bytes có thứ tự**. TCP chia luồng thành segments, IP đóng vào packets, rồi link layer truyền frames.
+HTTP/1.1 runs over TCP as **an ordered byte stream**. TCP breaks the stream into segments, IP wraps them in packets, and the link layer transmits frames.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng tạo HTTP/1.1 request"] --> B["TCP byte stream"]
-    B --> C["TCP segments và retransmissions"]
+    A["Application builds HTTP/1.1 request"] --> B["TCP byte stream"]
+    B --> C["TCP segments and retransmissions"]
     C --> D["IP packets"]
     D --> E["Ethernet/Wi-Fi frames"]
-    E --> F["Capture ở host/TAP/SPAN"]
-    F --> G["TCP reassembly và HTTP parser"]
-    G --> H["Một hoặc nhiều HTTP messages"]
+    E --> F["Capture at host/TAP/SPAN"]
+    F --> G["TCP reassembly and HTTP parser"]
+    G --> H["One or more HTTP messages"]
 ~~~
 
-**Không có quan hệ 1:1** giữa TCP packet và HTTP request. Một request có thể chia nhiều segments; một segment có thể chứa bytes thuộc nhiều HTTP messages; một TCP connection có thể phục vụ nhiều requests nhờ keep-alive.
+**There is no 1:1 relationship** between a TCP packet and an HTTP request. One request can span multiple segments; one segment can hold bytes from multiple HTTP messages; and one TCP connection can serve multiple requests via keep-alive.
 
-### 2.1. Request và response khác nhau
+### 2.1. Requests and Responses Differ
 
 ~~~text
 Client                                  HTTP server
@@ -73,23 +73,23 @@ Client                                  HTTP server
   |     Body: lab-ok                         |
 ~~~
 
-**Request** mô tả hành động mà client yêu cầu; **response** cho biết kết quả từ server. Để xác định một request có thực sự được xử lý hay không, phải xét **response, application logs và ngữ nghĩa ứng dụng**, không nhìn request line đơn độc.
+A **request** describes the action the client asks for; a **response** reports the server's result. Confirming whether a request was actually processed requires checking **responses, application logs, and application semantics**, never the request line alone.
 
-### 2.2. Protocol/transport và nội dung quan sát được
+### 2.2. Protocols/Transports and Observable Content
 
-| Giao thức | Transport | Passive packet capture nhìn được HTTP content? |
+| Protocol | Transport | Can Passive Packet Capture See HTTP Content? |
 | --- | --- | --- |
-| **HTTP/1.1 không TLS** | TCP | Có, nếu capture đủ byte stream và tái ghép đúng |
-| **HTTPS HTTP/1.1** | TLS/TCP | **Không**, trừ khi có giải mã/termination được phép |
-| **HTTP/2 plaintext (h2c) trong lab** | TCP | Có thể parse frames với công cụ hiểu HTTP/2; không phải text HTTP/1.1 |
-| **HTTP/2 qua TLS** | TLS/TCP | Không đọc HTTP headers/body bằng passive capture thông thường |
-| **HTTP/3** | QUIC/UDP với TLS 1.3 | Không đọc HTTP request từ passive packets thông thường |
+| **HTTP/1.1 without TLS** | TCP | Yes, if capture retains full byte stream and reassembles cleanly |
+| **HTTPS HTTP/1.1** | TLS/TCP | **No**, unless authorized decryption/termination exists |
+| **Plaintext HTTP/2 (`h2c`) in lab** | TCP | Parseable via HTTP/2-aware tools; not HTTP/1.1 text |
+| **HTTP/2 over TLS** | TLS/TCP | HTTP headers/bodies unreadable via standard passive capture |
+| **HTTP/3** | QUIC/UDP with TLS 1.3 | HTTP requests unreadable from standard passive packets |
 
-Port **80/443/18080** chỉ là gợi ý, không bảo đảm parser có thể suy protocol chỉ từ port.
+Ports **80/443/18080** are hints only and do not guarantee a parser can infer the protocol solely from port numbers.
 
-## 3. Giải phẫu HTTP/1.1 request
+## 3. Anatomy of an HTTP/1.1 Request
 
-Một request HTTP/1.1 điển hình có **request line**, nhiều **header fields**, **dòng trống** và **body** nếu có.
+A typical HTTP/1.1 request contains a **request line**, **header fields**, a **blank line**, and an optional **body**.
 
 ~~~http
 POST /api/check?source=lab HTTP/1.1
@@ -103,9 +103,9 @@ X-Lab-Trace: read-http-007
 {"event":"lab"}
 ~~~
 
-Đây là bản **hiển thị dễ đọc**. Trên dây, HTTP/1.1 dùng **CRLF** (carriage return + line feed) để kết thúc mỗi dòng của phần header, và **CRLF CRLF** để kết thúc header section. Body JSON trong ví dụ có **15 bytes ASCII**.
+This is a **human-readable display**. On the wire, HTTP/1.1 uses **CRLF** (carriage return + line feed) to end each header line, and **CRLF CRLF** to end the header section. The JSON body here is **15 ASCII bytes**.
 
-### 3.1. Request line
+### 3.1. Request Line
 
 ~~~text
 POST /api/check?source=lab HTTP/1.1
@@ -114,32 +114,32 @@ POST /api/check?source=lab HTTP/1.1
 method   request-target  HTTP version
 ~~~
 
-- **Method** chỉ semantics của yêu cầu, ví dụ GET hay POST.
-- **Request-target** ở ví dụ là path và query; không bao gồm scheme/hostname.
-- **HTTP version** là phiên bản HTTP/1.x của thông điệp văn bản này.
+- **Method** indicates request semantics, such as `GET` or `POST`.
+- **Request-target** here is the path and query string, excluding scheme/hostname.
+- **HTTP version** specifies the HTTP/1.x version of this text message.
 
-### 3.2. Header fields
+### 3.2. Header Fields
 
-Các trường như **Host**, **Content-Type**, **Content-Length** và **X-Lab-Trace** hỗ trợ định tuyến, message framing hoặc trace. Tên header fields trong HTTP **không phân biệt chữ hoa/thường**, nhưng việc server/proxy xử lý có đúng và nhất quán không vẫn cần kiểm tra.
+Fields such as **`Host`**, **`Content-Type`**, **`Content-Length`**, and **`X-Lab-Trace`** support routing, message framing, or tracing. HTTP header field names are **case-insensitive**, though server/proxy handling consistency still warrants verification.
 
-### 3.3. Dòng trống và request body
+### 3.3. Blank Line and Request Body
 
-Dòng trống phân cách **header section** và **message content**. GET thường không gửi body, trong khi POST/PUT/PATCH thường có; tuy nhiên **không suy rằng method tự quyết định có/không có body**.
+The blank line separates the **header section** from **message content**. `GET` typically omits a body while `POST`/`PUT`/`PATCH` typically carry one; however, **never assume the method alone dictates body presence**.
 
-Content có thể là JSON, form, multipart, compressed bytes hoặc binary; **Content-Type** chỉ mô tả media type chứ không chứng minh body hợp lệ.
+Content may be JSON, form data, multipart, compressed bytes, or binary; **`Content-Type`** declares the media type without proving the body is valid.
 
-## 4. Request-target forms: path khác full URL
+## 4. Request-Target Forms: Path vs. Full URL
 
-HTTP/1.1 có các dạng request-target quan trọng:
+HTTP/1.1 defines several key request-target forms:
 
-| Dạng | Minh họa | Ngữ cảnh |
+| Form | Illustration | Context |
 | --- | --- | --- |
-| **origin-form** | GET /items?page=1 HTTP/1.1 | Gửi tới origin server |
-| **absolute-form** | GET http://service.example/items HTTP/1.1 | Thường dùng với forward HTTP proxy |
-| **authority-form** | CONNECT service.example:443 HTTP/1.1 | Thiết lập một HTTP CONNECT tunnel |
-| **asterisk-form** | OPTIONS * HTTP/1.1 | Nhắm tới server theo semantics của OPTIONS |
+| **origin-form** | `GET /items?page=1 HTTP/1.1` | Sent directly to origin server |
+| **absolute-form** | `GET http://service.example/items HTTP/1.1` | Typically used with forward HTTP proxies |
+| **authority-form** | `CONNECT service.example:443 HTTP/1.1` | Establishes an HTTP CONNECT tunnel |
+| **asterisk-form** | `OPTIONS * HTTP/1.1` | Targets server itself per OPTIONS semantics |
 
-### 4.1. Origin-form và Host
+### 4.1. Origin-Form and Host
 
 ~~~http
 GET /catalog?lang=vi HTTP/1.1
@@ -147,9 +147,9 @@ Host: shop.example
 
 ~~~
 
-Một request trực tiếp thường có **path ở request line** và **target authority ở Host header**. Nếu chỉ tìm hostname trong request line, sẽ bỏ sót Host.
+A direct request normally carries the **path in the request line** and the **target authority in the `Host` header**. Searching only the request line for a hostname misses `Host`.
 
-### 4.2. Absolute-form qua forward proxy
+### 4.2. Absolute-Form Through a Forward Proxy
 
 ~~~http
 GET http://service.example/catalog HTTP/1.1
@@ -157,9 +157,9 @@ Host: service.example
 
 ~~~
 
-Ở client-side capture, **destination IP có thể là proxy**, không phải server thật của service.example. Phải tách hai network hops và proxy logs nếu muốn truy nguyên.
+In a client-side capture, the **destination IP may be the proxy**, not the actual server for `service.example`. Separate the two network hops and proxy logs for attribution.
 
-### 4.3. CONNECT không làm lộ HTTP path bên trong TLS
+### 4.3. CONNECT Does Not Expose HTTP Paths Inside TLS
 
 ~~~http
 CONNECT service.example:443 HTTP/1.1
@@ -167,63 +167,63 @@ Host: service.example:443
 
 ~~~
 
-Khi CONNECT được chấp nhận, client có thể thiết lập **TLS bên trong tunnel**. Passive sensor phía client→proxy có thể nhìn CONNECT authority nếu đoạn đó là plaintext, nhưng **không tự nhìn được path/headers/body của HTTPS qua tunnel**.
+Once `CONNECT` succeeds, the client establishes **TLS inside the tunnel**. A passive sensor on client→proxy sees the `CONNECT` authority if unencrypted, yet **cannot read HTTPS paths/headers/bodies inside the tunnel**.
 
-### 4.4. URL encoding và normalization
+### 4.4. URL Encoding and Normalization
 
-Một raw path như **/docs/report%20a.txt** có percent-encoding; query string có thể có **percent-encoded UTF-8**, dấu cộng hoặc nhiều giá trị cho một key. Luôn tách:
+A raw path like **`/docs/report%20a.txt`** uses percent-encoding; query strings can include **percent-encoded UTF-8**, plus signs, or repeated keys. Always separate:
 
-- **Raw request target** thu được từ capture.
-- **Decoded/normalized target** do proxy, framework hoặc application tạo.
-- **Actual route/handler** được ứng dụng chọn sau normalization.
+- **Raw request target** observed in the capture.
+- **Decoded/normalized target** produced by a proxy, framework, or application.
+- **Actual route/handler** selected after normalization.
 
-Không tự thay raw URL evidence bằng đường dẫn đã giải mã nếu chưa giữ bản gốc. Khi các hop normalize khác nhau, lỗi routing và security policy có thể xảy ra.
+Never overwrite raw URL evidence with a decoded path without preserving the original. When hops normalize differently, routing faults and security policy bypasses can occur.
 
-## 5. HTTP methods và ý nghĩa bảo mật
+## 5. HTTP Methods and Security Semantics
 
-| Method | Ngữ nghĩa điển hình | Giới hạn khi diễn giải |
+| Method | Typical Semantics | Interpretation Caveats |
 | --- | --- | --- |
-| **GET** | Truy xuất representation | Safe theo HTTP semantics, nhưng app triển khai sai vẫn có side effects |
-| **HEAD** | Lấy metadata tương tự GET, không có response content | Không suy bytes thấp là request thất bại |
-| **POST** | Yêu cầu xử lý data theo resource | Không mặc định idempotent hoặc đã tạo object thành công |
-| **PUT** | Tạo/thay trạng thái resource theo semantics | Idempotent, nhưng có thể tạo logs/counters khi gọi lại |
-| **PATCH** | Thực hiện thay đổi một phần | Không mặc định idempotent |
-| **DELETE** | Xóa target resource theo semantics | Idempotent không đồng nghĩa request đầu thành công |
-| **OPTIONS** | Truy vấn options/capabilities | Có thể là CORS preflight, không phải luôn vậy |
-| **CONNECT** | Tạo tunnel | Không đủ để thấy content trong tunnel TLS |
-| **TRACE** | Diagnostic loopback | Không thử trên server ngoài scope; thường bị giới hạn |
+| **GET** | Retrieve representation | Safe per HTTP semantics, though flawed apps may trigger side effects |
+| **HEAD** | Retrieve metadata like GET, no response content | Do not assume low byte count means failed request |
+| **POST** | Submit data for resource processing | Not idempotent by default, nor proof object creation succeeded |
+| **PUT** | Create/replace target resource state | Idempotent, though retries still generate logs/counters |
+| **PATCH** | Apply partial modifications | Not idempotent by default |
+| **DELETE** | Delete target resource per semantics | Idempotency does not imply the first call succeeded |
+| **OPTIONS** | Query options/capabilities | May be CORS preflight, though not exclusively |
+| **CONNECT** | Establish tunnel | Insufficient to inspect contents inside TLS tunnel |
+| **TRACE** | Loopback diagnostics | Never test on out-of-scope servers; commonly restricted |
 
-**Safe, idempotent và cacheable** là các thuộc tính khác nhau. Method là input khi triage, **không phải bằng chứng thao tác nghiệp vụ đã hoàn tất**.
+**Safe, idempotent, and cacheable** are distinct properties. Method is triage input, **not proof that a business operation succeeded**.
 
-### 5.1. POST không chứng minh dữ liệu đã được lưu
+### 5.1. POST Does Not Prove Data Was Persisted
 
-Nếu capture thấy một POST tới /api/orders, request có thể bị WAF chặn, app trả 401/400/500, transaction rollback hoặc client disconnect. Muốn nói “đơn hàng đã được tạo”, cần **response status + app/DB transaction audit** thích hợp.
+Seeing a `POST` to `/api/orders` in a capture could still end in a WAF block, HTTP 401/400/500, transaction rollback, or client disconnect. Stating "the order was created" requires **response status + appropriate app/DB transaction audits**.
 
-### 5.2. Phân biệt application retry và TCP retransmission
+### 5.2. Separating Application Retries from TCP Retransmissions
 
-TCP có thể truyền lại cùng bytes do thiếu ACK mà ứng dụng **không hề gọi lại API**. Ngược lại, HTTP client retry có thể tạo **request mới**. Phân biệt qua TCP sequence numbers, stream boundaries và application correlation ID khi có.
+TCP can retransmit identical bytes due to missing ACKs while the application **never re-called the API**. Conversely, an HTTP client retry generates a **new request**. Distinguish them using TCP sequence numbers, stream boundaries, and application correlation IDs when available.
 
-## 6. Những headers cần biết khi đọc request
+## 6. Key Headers When Reading Requests
 
-| Header | Mục đích | Giới hạn/điểm chú ý |
+| Header | Purpose | Caveats / Watch-Outs |
 | --- | --- | --- |
-| **Host** | HTTP/1.1 target authority | Client khai, cần server validate |
-| **User-Agent** | Client tự mô tả software | Không phải software identity đáng tin |
-| **Accept** | Content media types mong muốn | Không chứng minh response thực trả loại đó |
-| **Accept-Encoding** | Content codings client chấp nhận | Không đồng nghĩa request body đang nén |
-| **Content-Type** | Media type của content gửi | Có thể sai so với body, cần validation |
-| **Content-Length** | Số octets message content | Không phải tổng TCP packet size |
-| **Transfer-Encoding** | Transfer coding trong HTTP/1.1 | Cần hiểu framing và parser consistency |
-| **Authorization** | Credential/authorization scheme | **Secret**; không dán giá trị thật vào báo cáo |
-| **Cookie** | State/session token | Có thể chứa credential hoặc PII |
-| **Origin** | Origin theo browser semantics | Không thay authentication/authorization |
-| **Referer** | URI tham chiếu nếu có | Có thể thiếu/bị cắt/chứa dữ liệu nhạy cảm |
-| **Forwarded / X-Forwarded-For** | Thông tin proxy hops/client IP | Phải có trusted proxy chain, không tin header do client tự khai |
-| **X-Request-ID / traceparent** | Correlate requests | Có thể do client tự chèn; cần validate |
-| **Connection** | Thông tin connection của HTTP/1.x | Không chuyển nguyên sang HTTP/2/3 |
-| **Upgrade** | Đề nghị đổi giao thức | Không đồng nghĩa đã được server chấp nhận |
+| **`Host`** | HTTP/1.1 target authority | Client-supplied; server must validate |
+| **`User-Agent`** | Client self-reported software | Not a trustworthy software identity |
+| **`Accept`** | Desired response media types | Does not prove response matched |
+| **`Accept-Encoding`** | Content codings accepted by client | Does not mean the request body is compressed |
+| **`Content-Type`** | Media type of sent content | May mismatch actual body; requires validation |
+| **`Content-Length`** | Content length in octets | Not total TCP packet size |
+| **`Transfer-Encoding`** | HTTP/1.1 transfer coding | Requires understanding framing and parser alignment |
+| **`Authorization`** | Credentials / auth scheme | **Secret**; never paste real values into reports |
+| **`Cookie`** | State/session tokens | May contain credentials or PII |
+| **`Origin`** | Browser-enforced origin | Does not replace authentication/authorization |
+| **`Referer`** | Referring URI if sent | May be absent, truncated, or hold sensitive data |
+| **`Forwarded` / `X-Forwarded-For`** | Proxy hops / client IP info | Requires trusted proxy chain; never trust raw client headers |
+| **`X-Request-ID` / `traceparent`** | Request correlation | Client can inject arbitrary values; validate/normalize |
+| **`Connection`** | HTTP/1.x connection control | Does not carry over unchanged to HTTP/2/3 |
+| **`Upgrade`** | Protocol upgrade proposal | Does not mean the server accepted it |
 
-### 6.1. Authorization và Cookie được che giá trị
+### 6.1. Redacting Authorization and Cookie Values
 
 ~~~http
 GET /profile HTTP/1.1
@@ -233,13 +233,13 @@ Cookie: session=[REDACTED]
 
 ~~~
 
-Trong tài liệu, chỉ nên ghi **có header hay không, scheme và policy outcome**, không đưa token/cookie thật. Giá trị của Authorization hoặc Cookie có thể cấp quyền truy cập như một mật khẩu.
+In documentation, record only **header presence, scheme, and policy outcome**, never real tokens/cookies. `Authorization` or `Cookie` values grant access much like passwords.
 
-### 6.2. X-Forwarded-For không tự là client IP đáng tin
+### 6.2. `X-Forwarded-For` Is Not Automatically a Trusted Client IP
 
-Nếu request có **X-Forwarded-For: 192.0.2.60**, không kết luận người gửi thật có IP đó chỉ từ header. Cần kiểm tra **source socket IP**, reverse-proxy trusted peers, policy ghi đè/nối chuỗi header và **NAT mappings**.
+Seeing **`X-Forwarded-For: 192.0.2.60`** does not prove the real sender owns that IP. Verify **source socket IP**, trusted reverse-proxy peers, header overwrite/append rules, and **NAT mappings**.
 
-### 6.3. CORS preflight là một request riêng
+### 6.3. CORS Preflight Is a Separate Request
 
 ~~~http
 OPTIONS /api/inventory HTTP/1.1
@@ -250,11 +250,11 @@ Access-Control-Request-Headers: content-type
 
 ~~~
 
-Đây có thể là **CORS preflight** của browser, không phải chính thao tác POST mà frontend dự định làm. CORS không thay server-side authorization.
+This is a browser **CORS preflight**, not the actual `POST` action the frontend intends to perform. CORS never replaces server-side authorization.
 
-## 7. Content-Length, chunked, JSON, form và multipart
+## 7. `Content-Length`, Chunked Encoding, JSON, Forms, and Multipart
 
-### 7.1. Content-Length tính theo bytes
+### 7.1. `Content-Length` Counts Bytes
 
 ~~~http
 POST /api/check HTTP/1.1
@@ -265,9 +265,9 @@ Content-Length: 15
 {"event":"lab"}
 ~~~
 
-Content-Length là **octets** của content, không phải số Unicode characters. Với UTF-8, ký tự có dấu có thể dài hơn một byte. Thường để HTTP library tính framing thay vì tự gán.
+`Content-Length` counts content **octets**, not Unicode characters. In UTF-8, accented characters span multiple bytes. Rely on HTTP libraries to compute framing rather than calculating manually.
 
-### 7.2. Transfer-Encoding: chunked
+### 7.2. `Transfer-Encoding: chunked`
 
 ~~~http
 POST /stream HTTP/1.1
@@ -283,28 +283,28 @@ test
 
 ~~~
 
-Trong wire format, các dòng chunk-size, chunk data và chunk boundaries sử dụng **CRLF** theo giao thức; 4 và 3 là **hexadecimal chunk sizes**, 0 kết thúc chunks, sau đó có thể có trailer section. Một text dump có thể không hiển thị CRLF rõ ràng; dùng parser và bytes thực.
+On the wire, chunk-size lines, chunk data, and chunk boundaries use **CRLF** per spec; `4` and `3` are **hexadecimal chunk sizes**, `0` terminates chunks, optionally followed by trailers. Text dumps can obscure CRLFs; rely on parsers and raw bytes.
 
-### 7.3. Framing mơ hồ là vấn đề cần nhận biết
+### 7.3. Ambiguous Framing Is a Critical Signal
 
-Khi proxy và backend xử lý **Content-Length/Transfer-Encoding** không nhất quán, ranh giới message có thể bị hiểu sai, dẫn tới lỗi security như request smuggling. Nếu thấy đồng thời các fields bất thường, duplicate length hoặc parser disagreement:
+When proxies and backends interpret **`Content-Length`/`Transfer-Encoding`** inconsistently, message boundaries diverge, enabling flaws like request smuggling. If anomalous duplicate lengths, conflicting headers, or parser disagreements appear:
 
-- Giữ **raw request evidence** và parser logs theo quyền.
-- Không tự sửa boundary bằng trực giác.
-- Dùng **strict HTTP parsing**, reject ambiguous messages.
-- Kiểm tra bằng **fixture an toàn trên lab**, không gửi thử payload khai thác tới dịch vụ ngoài scope.
+- Preserve **sanitized raw request evidence** and parser logs per authorization.
+- Never guess boundaries intuitively.
+- Enforce **strict HTTP parsing**, rejecting ambiguous messages.
+- Verify with **safe lab fixtures**, never sending exploit payloads to out-of-scope systems.
 
-Bài này tập trung **đọc cấu trúc và phát hiện bất thường**, không cung cấp payload request-smuggling để tấn công.
+This lesson focuses on **reading structure and spotting anomalies**, not providing offensive request-smuggling payloads.
 
-### 7.4. JSON, form/multipart và compression
+### 7.4. JSON, Form/Multipart, and Compression
 
-Body có thể là **application/json**, **application/x-www-form-urlencoded**, **multipart/form-data** (nhiều parts, file, boundary), binary hoặc compressed bytes. **Content-Encoding: gzip** là mã hóa representation, khác **Transfer-Encoding** và khác **TLS encryption**.
+Bodies may use **`application/json`**, **`application/x-www-form-urlencoded`**, **`multipart/form-data`** (parts, files, boundaries), binary, or compressed bytes. **`Content-Encoding: gzip`** is representation compression, distinct from **`Transfer-Encoding`** and **TLS encryption**.
 
-Nếu một dump plaintext trông “không đọc được”, trước khi kết luận đã được TLS mã hóa hãy kiểm tra **compression, content type, encoding, framing và TCP reassembly**.
+If a plaintext dump looks "unreadable," check **compression, content type, encoding, framing, and TCP reassembly** before assuming TLS encryption.
 
-## 8. TCP reassembly: vì sao một packet không phải một request?
+## 8. TCP Reassembly: Why One Packet Is Not One Request
 
-### 8.1. Ví dụ request phân mảnh
+### 8.1. Segmented Request Example
 
 ~~~text
 TCP stream client -> server:
@@ -321,96 +321,96 @@ Content-Length: 15
 {"event":"lab"}
 ~~~
 
-Cách chia segment chỉ để minh họa, **không dự đoán TCP sẽ chia ở những vị trí này**. TCP có thể bị ảnh hưởng bởi MSS, Nagle, TCP segmentation offload, congestion, retransmission và scheduling.
+Segment splits here are illustrative—**never assume TCP always splits at these exact offsets**. TCP segmentation depends on MSS, Nagle, TCP segmentation offload, congestion, retransmissions, and scheduling.
 
-### 8.2. Các bước giải mã logic
+### 8.2. Logical Decoding Steps
 
-1. Xác định **transport** và flow theo source/destination IP, ports, protocol, capture vantage.
-2. Tái lập chiều **client → server** bằng TCP sequence numbers.
-3. Xử lý **retransmissions và out-of-order segments** theo byte ranges, không đếm lặp.
-4. Phân tích **HTTP request line và header section** khi có đủ bytes.
-5. Tìm message body boundary theo quy tắc **HTTP framing**.
-6. Kiểm tra request kế tiếp trong cùng connection nếu **keep-alive/reuse**.
-7. Đối chiếu với **response direction** và app/proxy logs nếu muốn kết luận outcome.
+1. Identify **transport** and flow via source/destination IPs, ports, protocol, and vantage.
+2. Reconstruct the **client → server** stream via TCP sequence numbers.
+3. Deduplicate **retransmissions and out-of-order segments** by byte range without double-counting.
+4. Parse the **HTTP request line and header section** once sufficient bytes arrive.
+5. Locate message body boundaries using **HTTP framing rules**.
+6. Inspect subsequent requests on the same connection when **keep-alive/reuse** applies.
+7. Correlate the **response direction** and app/proxy logs to determine outcomes.
 
-### 8.3. Phân biệt TCP retransmission và HTTP retry
+### 8.3. Separating TCP Retransmissions from HTTP Retries
 
-- **TCP retransmission:** cùng dải bytes được transport gửi lại; không tự tạo business request mới.
-- **HTTP retry:** client hoặc proxy tạo một request khác; có thể mang cùng URI/body nhưng là attempt mới.
-- **Application transaction:** một operation được server xử lý; không nhất thiết bằng số HTTP attempts khi có retry/idempotency.
+- **TCP retransmission:** transport resends identical byte ranges; does not generate a new business request.
+- **HTTP retry:** client or proxy initiates a new request; may carry identical URI/body as a separate attempt.
+- **Application transaction:** an operation handled by the server; may not equal HTTP attempt counts when retries/idempotency apply.
 
-Vì vậy, một dashboard đếm mọi packet chứa chữ POST sẽ **đếm sai** nếu header bị chia/gửi lại, và cũng có thể bỏ sót requests mà parser không thể ráp.
+Counting every packet containing `POST` will **overcount** split or retransmitted headers and **miss** unreassembled requests.
 
-### 8.4. Những vấn đề reassembly điển hình
+### 8.4. Typical Reassembly Problems
 
-| Triệu chứng | Khả năng | Bằng chứng cần |
+| Symptom | Possibility | Required Evidence |
 | --- | --- | --- |
-| Chỉ thấy phần giữa request | Bắt đầu capture midstream | TCP SYN, thời gian bắt đầu |
-| Header bị cắt | Packet loss/snaplen quá nhỏ | Captured vs original length, drops |
-| Request xuất hiện hai lần | Retransmission hoặc HTTP retry | TCP seq/stream, request ID |
-| Không parse HTTP | Protocol thực là TLS hoặc port không được parser nhận diện | TLS handshake, TCP payload, protocol decode |
-| Body không đủ | Capture dừng sớm, missing segments, streaming body | Reassembly diagnostics, end-of-message |
-| Có nhiều requests trong một stream | Keep-alive hoặc pipelining theo client | Message boundaries và response association |
-| Server response vắng mặt | Capture một chiều/asymmetric route | Interface, return path, app logs |
+| Only middle of request visible | Capture started midstream | TCP SYN, start time |
+| Truncated header | Packet loss or snaplen too short | Captured vs. original length, drops |
+| Request appears twice | Retransmission or HTTP retry | TCP seq/stream, request ID |
+| HTTP not parsed | Traffic is TLS or non-standard port | TLS handshake, TCP payload, protocol decode |
+| Incomplete body | Capture stopped early, missing segments, streaming | Reassembly diagnostics, end-of-message |
+| Multiple requests in one stream | Keep-alive or pipelining | Message boundaries and response alignment |
+| Server response missing | One-way capture / asymmetric route | Interface, return path, app logs |
 
-### 8.5. TCP stream ID là nhãn nội bộ công cụ
+### 8.5. TCP Stream ID Is Tool-Local Only
 
-Wireshark/TShark có thể gắn **tcp.stream** để nhóm packets trong một capture. ID đó có ý nghĩa **trong PCAP đang mở**, không phải một định danh ổn định xuyên qua NAT, proxy, capture khác, hay transaction trong ứng dụng. Nếu điều tra nhiều hops, cần **flow tuples + timestamps + NAT/proxy/app correlation IDs**.
+Wireshark/TShark assign **`tcp.stream`** to group packets inside one capture. That ID applies **only inside the open PCAP**, not across NAT, proxies, separate captures, or application transactions. Multi-hop investigations require **flow tuples + timestamps + NAT/proxy/app correlation IDs**.
 
-## 9. Điểm đặt cảm biến thay đổi những gì bạn đọc được
+## 9. Sensor Placement Changes What You Can Read
 
 ~~~mermaid
 flowchart LR
-    A["Client workstation"] --> T["TAP/SPAN tại LAN"]
+    A["Client workstation"] --> T["TAP/SPAN on LAN"]
     T --> F["Firewall / NAT"]
     F --> P["Forward/reverse proxy"]
     P --> S["Backend HTTP server"]
     T -. "Client IP/transport" .-> L["Network PCAP"]
     F -. "Allow/deny + NAT translations" .-> N["Firewall/NAT logs"]
-    P -. "HTTP context nếu terminate phù hợp" .-> X["Proxy/WAF logs"]
+    P -. "HTTP context if terminated appropriately" .-> X["Proxy/WAF logs"]
     S -. "Route, user, application result" .-> Y["App logs"]
 ~~~
 
-### 9.1. Trước và sau NAT
+### 9.1. Pre-NAT and Post-NAT
 
-Trước NAT, sensor có thể nhìn **private source IP** của một máy. Sau NAT, nhiều máy có thể có chung **public source IP**. Đừng quy mọi request từ public IP đó cho một người dùng; cần **NAT connection mapping với thời gian và source port**, cùng asset/identity evidence.
+Pre-NAT sensors see the host's **private source IP**. Post-NAT, many hosts share one **public source IP**. Never blame all requests from a public IP on one user; correlate **NAT mappings with timestamps and source ports**, alongside asset/identity evidence.
 
-### 9.2. Trước và sau reverse proxy
+### 9.2. Before and After a Reverse Proxy
 
-Một client gửi request tới reverse proxy, proxy có thể mở connection mới tới backend:
+A client sends a request to a reverse proxy, which opens a new connection to the backend:
 
 ~~~text
 Hop A:
   client:51530 -> reverse-proxy:443  (TLS session #1)
 
 Hop B:
-  reverse-proxy:41220 -> backend:8080 (HTTP plaintext trong vùng lab
-                                    hoặc TLS session #2 theo kiến trúc)
+  reverse-proxy:41220 -> backend:8080 (plaintext HTTP in lab zone
+                                    or TLS session #2 per architecture)
 ~~~
 
-Sensor ở **Hop A** không đọc request HTTPS nếu không có authorized decryption. Sensor ở **Hop B** có thể đọc HTTP plaintext nếu backend hop được thiết kế như vậy. Cả hai đều có thể thuộc **cùng một logical request**, nhưng có **5-tuple/TCP stream/TLS session khác nhau**.
+A sensor at **Hop A** cannot read the HTTPS request without authorized decryption. A sensor at **Hop B** can read plaintext HTTP if the backend leg runs unencrypted. Both belong to **one logical request**, yet carry **distinct 5-tuples, TCP streams, and TLS sessions**.
 
-### 9.3. Forward proxy và CONNECT
+### 9.3. Forward Proxies and CONNECT
 
-Một forward proxy có thể thấy **absolute-form HTTP requests** hoặc **CONNECT authority**. Nếu CONNECT chỉ tunnel TLS, proxy **không tự thấy HTTP path/body bên trong**. Nếu doanh nghiệp dùng TLS termination/inspection, đó là **điểm trust/data handling khác**, cần governance và chú ý certificate pinning, mTLS, privacy.
+A forward proxy sees **absolute-form HTTP requests** or **CONNECT authorities**. When CONNECT merely tunnels TLS, the proxy **does not automatically see inner HTTP paths/bodies**. When enterprises deploy TLS termination/inspection, that introduces a **separate trust and data-handling boundary** requiring governance and attention to certificate pinning, mTLS, and privacy.
 
-### 9.4. Service mesh và sidecars
+### 9.4. Service Meshes and Sidecars
 
-Trong mesh, cùng một application request có thể thành các hops **workload proxy → gateway → backend**, có mTLS riêng. Source IP mà backend thấy có thể là sidecar/gateway thay vì client. Muốn biết **workload identity**, nên tham chiếu mesh/authenticated proxy telemetry, không gắn identity vào TCP source IP một cách máy móc.
+Inside a mesh, one application request spans **workload proxy → gateway → backend** hops with separate mTLS. The source IP seen by the backend may be the sidecar/gateway rather than the client. For **workload identity**, consult mesh/authenticated proxy telemetry rather than binding identity mechanically to TCP source IPs.
 
-### 9.5. Asymmetric routing và capture một chiều
+### 9.5. Asymmetric Routing and One-Way Captures
 
-Khi traffic hai chiều đi qua routes khác nhau, một sensor có thể chỉ thấy requests, không thấy responses. Việc không có HTTP 200 trong capture **không chứng minh server không gửi response**. Cần kiểm tra **vantage, NIC mirroring, VLAN, VPC traffic mirror, return path và packet drop counters**.
+When forward and return traffic take different routes, a sensor may capture requests without responses. Missing HTTP 200 in a capture **does not prove the server failed to reply**. Check **vantage, NIC mirroring, VLANs, VPC traffic mirrors, return paths, and packet drop counters**.
 
-## 10. Lab localhost: tạo HTTP request không cần Internet
+## 10. Localhost Lab: Generating HTTP Requests Without Internet Access
 
-**Mục tiêu:** tạo một HTTP/1.1 request rõ ràng trên **127.0.0.1:18080**, ghi lại packet trên loopback và so sánh cách nhìn của **server log, curl verbose, TCP capture và HTTP parser**.
+**Goal:** generate clear HTTP/1.1 requests on **`127.0.0.1:18080`**, capture packets on loopback, and compare **server logs, curl verbose output, TCP captures, and HTTP parsers**.
 
-**Phạm vi:** chỉ thực hiện trên máy/lab bạn có quyền sử dụng. Không dùng credential, dữ liệu người dùng thật hoặc endpoint của bên thứ ba. Ví dụ shell bên dưới dành cho **Linux**; macOS thường dùng **lo0**, Windows cần chọn **Npcap Loopback Adapter** và dùng **curl.exe** thay vì alias PowerShell.
+**Scope:** run solely on hosts/labs you are authorized to use. Never use real credentials, real user data, or third-party endpoints. Shell examples below target **Linux**; macOS normally uses **`lo0`**, while Windows requires selecting the **Npcap Loopback Adapter** and running **`curl.exe`** rather than the PowerShell alias.
 
-### 10.1. Tạo HTTP server tối giản
+### 10.1. Create a Minimal HTTP Server
 
-Lưu mã sau dưới tên **lab_http.py** trong **môi trường học của bạn**, không phải trong kho dữ liệu bài học:
+Save the following as **`lab_http.py`** in **your own learning workspace**, not in the lesson data repository:
 
 ~~~python
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -431,7 +431,7 @@ class LabHandler(BaseHTTPRequestHandler):
         self.wfile.write(message)
 
     def do_GET(self) -> None:
-        # Log chỉ method/path test, không log Cookie/Authorization.
+        # Log only test method/path, never Cookie/Authorization.
         print("LAB GET", self.path)
         self.respond(200, b"lab-ok")
 
@@ -447,7 +447,7 @@ class LabHandler(BaseHTTPRequestHandler):
             return
 
         payload = self.rfile.read(content_length)
-        # Chỉ in độ dài, tránh ghi body/credentials vào console.
+        # Print only byte count, avoiding logging body/credentials to console.
         print("LAB POST", self.path, "body_bytes=", len(payload))
         self.respond(200, b"lab-ok")
 
@@ -457,30 +457,30 @@ if __name__ == "__main__":
     ThreadingHTTPServer((HOST, PORT), LabHandler).serve_forever()
 ~~~
 
-**Giới hạn server lab:** chỉ hỗ trợ GET và POST với Content-Length, **không tự xử lý chunked**, không có authentication/TLS và không dùng làm production server. Nó bind **127.0.0.1** để không mở cổng ra LAN/Internet. Mã ví dụ không được chạy bởi worker khi tạo bài; đây là **bài thực hành độc lập cho người học**.
+**Lab server limits:** supports only `GET` and `POST` with `Content-Length`, **does not handle chunked encoding**, lacks authentication/TLS, and must never run as a production server. It binds **`127.0.0.1`** to avoid exposing ports to LAN/Internet. This sample code was not executed while authoring the lesson; it is a **standalone learner exercise**.
 
-### 10.2. Khởi động server trên terminal A
+### 10.2. Start the Server in Terminal A
 
 ~~~bash
 python3 lab_http.py
 ~~~
 
-Kiểm tra console hiển thị **Listening only on http://127.0.0.1:18080**. Nếu port đã bị chiếm, dùng một port lab khác và thay nhất quán trong lệnh capture/curl.
+Confirm the console prints **`Listening only on http://127.0.0.1:18080`**. If the port is occupied, pick another lab port and update capture and curl commands consistently.
 
-### 10.3. Bắt gói loopback trên terminal B
+### 10.3. Capture Loopback Packets in Terminal B
 
 ~~~bash
-# Linux: capture có giới hạn theo interface/host/port.
-# Dừng bằng Ctrl+C ngay sau khi thực hiện request lab.
+# Linux: capture bounded by interface/host/port.
+# Stop with Ctrl+C immediately after running the lab requests.
 sudo tcpdump -i lo -nn -s 0 -w lab-http.pcap \
   'tcp port 18080 and host 127.0.0.1'
 ~~~
 
-**-i lo** chỉ chọn loopback Linux; **-nn** không tự resolve tên/port; **-s 0** yêu cầu snaplen đầy đủ; **-w** ghi PCAP. Dữ liệu PCAP chỉ dùng lab nhưng vẫn được coi là **file nhạy cảm** nếu bạn lỡ gửi credentials thật.
+**`-i lo`** selects Linux loopback; **`-nn`** skips name/port resolution; **`-s 0`** requests full snaplen; **`-w`** writes PCAP. Even lab PCAPs count as **sensitive files** if real credentials are accidentally sent.
 
-Tùy OS, packet capture có thể hiển thị hai hướng trên loopback theo format/interface khác nhau. Không kết luận có hai HTTP requests chỉ vì thấy packets lặp tại capture.
+Depending on OS, loopback captures may format or display bidirectional frames differently. Never conclude two HTTP requests occurred merely because capture frames appear duplicated.
 
-### 10.4. Tạo GET với curl trên terminal C
+### 10.4. Send a GET with curl in Terminal C
 
 ~~~bash
 curl --http1.1 --noproxy '*' -v \
@@ -488,9 +488,9 @@ curl --http1.1 --noproxy '*' -v \
   'http://127.0.0.1:18080/health?source=lab'
 ~~~
 
-Trong **curl -v**, các dòng bắt đầu bằng **>** thường là request headers được curl trình bày, các dòng bắt đầu bằng **<** thường là response headers. Output verbose là **góc nhìn client**, không phải packet capture trực tiếp. Không dùng **-v** với credentials thật rồi chia sẻ toàn bộ output.
+In **`curl -v`**, lines starting with **`>`** show request headers sent by curl, while **`<`** lines show response headers. Verbose output reflects the **client's perspective**, not a raw packet capture. Never use **`-v`** with real credentials and share the full output.
 
-### 10.5. Tạo POST JSON có Content-Length
+### 10.5. Send a JSON POST with `Content-Length`
 
 ~~~bash
 curl --http1.1 --noproxy '*' -v \
@@ -500,27 +500,27 @@ curl --http1.1 --noproxy '*' -v \
   'http://127.0.0.1:18080/api/check?source=lab'
 ~~~
 
-**--data-binary** gửi bytes JSON đúng như mẫu. Curl thường tự chọn POST khi có data; không cần thêm một method override. Trong lab server log bạn sẽ thấy **body_bytes=15**, không cần in body.
+**`--data-binary`** transmits exact JSON bytes. Curl selects `POST` automatically when given data without needing a manual override. In the lab server log you will see **`body_bytes=15`** without printing the body.
 
-### 10.6. Dừng capture và server
+### 10.6. Stop Capture and Server
 
-Sau khi đã có đủ hai requests:
+After both requests complete:
 
-1. Dừng **tcpdump** bằng Ctrl+C.
-2. Dừng **lab server** bằng Ctrl+C.
-3. Ghi **thời gian, port, file PCAP, command/test ID**.
-4. Không tải PCAP lên dịch vụ public hoặc chat nếu chưa kiểm tra dữ liệu.
-5. Xóa file khi hết mục đích hoặc lưu đúng retention policy.
+1. Stop **`tcpdump`** with Ctrl+C.
+2. Stop the **lab server** with Ctrl+C.
+3. Document **time, port, PCAP filename, and command/test ID**.
+4. Never upload PCAPs to public services or chats without reviewing contents.
+5. Delete files when finished or retain per policy.
 
-**Kết quả mong đợi:** request GET và POST được gửi tới loopback, server trả **200** cho cả hai, PCAP có TCP packets liên quan; parser HTTP/1.1 tái ghép được request line/headers/body theo điều kiện capture đầy đủ.
+**Expected result:** GET and POST hit loopback, the server returns **200** for both, PCAP holds the matching TCP packets, and the HTTP/1.1 parser reassembles request lines, headers, and body under complete capture conditions.
 
-## 11. Đọc PCAP bằng Wireshark
+## 11. Reading the PCAP in Wireshark
 
-### 11.1. Mở file và chọn đúng protocol
+### 11.1. Open the File and Pick the Right Protocol
 
-Mở **lab-http.pcap** bằng Wireshark. Do server chạy port 18080, một bản Wireshark có thể tự nhận HTTP hoặc yêu cầu **Decode As → HTTP** cho luồng TCP đó.
+Open **`lab-http.pcap`** in Wireshark. Because the server listens on port 18080, Wireshark may auto-detect HTTP or require **Decode As → HTTP** on that TCP stream.
 
-Một số display filters:
+Useful display filters:
 
 ~~~text
 tcp.port == 18080
@@ -530,38 +530,38 @@ http.host == "127.0.0.1:18080"
 ip.addr == 127.0.0.1
 ~~~
 
-**Display filter** lọc dữ liệu đã capture; nó **không thay đổi** những packets đã được ghi. Nếu filter HTTP không match, trước tiên hãy xem **tcp.port == 18080**, xác định payload thực, reassembly và decode-as; không kết luận request không tồn tại.
+**Display filters** filter already-captured packets; they **do not alter** recorded data. If an HTTP filter matches nothing, first check **`tcp.port == 18080`**, inspect actual payloads, reassembly, and Decode As before concluding no request exists.
 
-### 11.2. Các pane nên quan sát
+### 11.2. Panes to Inspect
 
-| Pane | Bạn thấy gì | Dùng để làm gì |
+| Pane | What You See | Purpose |
 | --- | --- | --- |
-| **Packet List** | Số frame, thời điểm, source/dest, protocol, summary | Tìm request và response |
-| **Packet Details** | Ethernet/IP/TCP/HTTP fields theo parser | Kiểm tra method, Host, Content-Type, Content-Length |
-| **Packet Bytes** | Hex và ASCII bytes | Xem raw bytes và CRLF; tránh sao chép secrets |
-| **Follow TCP Stream** | TCP bytes được tái dựng theo hướng | Xem message boundaries và request/response trong cùng connection |
-| **Expert Information** | Hints về malformed, retransmission, handshake | Định hướng nhưng không thay evidence |
+| **Packet List** | Frame number, timestamp, source/dest, protocol, summary | Locate requests and responses |
+| **Packet Details** | Ethernet/IP/TCP/HTTP parsed fields | Verify method, Host, Content-Type, Content-Length |
+| **Packet Bytes** | Hex and ASCII bytes | Inspect raw bytes and CRLFs; avoid copying secrets |
+| **Follow TCP Stream** | Reassembled TCP bytes by direction | View message boundaries and requests/responses in one connection |
+| **Expert Information** | Hints for malformed, retransmissions, handshakes | Guides investigation without replacing evidence |
 
 ### 11.3. Follow TCP Stream
 
-Chọn một packet thuộc luồng lab, dùng **Follow → TCP Stream**. Wireshark có thể hiển thị dữ liệu client/server bằng màu khác nhau; request và response có thể ở cùng cửa sổ.
+Select a packet in the lab flow and choose **Follow → TCP Stream**. Wireshark color-codes client vs. server bytes; requests and responses appear in the same window.
 
-**Đừng nhầm**:
+**Do not confuse:**
 
-- TCP reassembled bytes và **một packet duy nhất**.
-- Một stream chứa **nhiều HTTP requests** với một transaction.
-- Reassembly output có dữ liệu ứng dụng thật với evidence được phép chia sẻ.
-- Encrypted TLS byte stream với HTTP plaintext chỉ vì nằm ở TCP port 443.
+- Reassembled TCP bytes with **a single packet**.
+- A stream holding **multiple HTTP requests** with one transaction.
+- Reassembly output holding real application data with evidence safe to share broadly.
+- Encrypted TLS byte streams on TCP/443 with plaintext HTTP.
 
-### 11.4. Kiểm tra request/response association
+### 11.4. Checking Request/Response Association
 
-Trong capture hoàn chỉnh, request GET/POST có thể liên kết với response bằng cùng TCP stream, thứ tự HTTP messages hoặc transaction tracking của parser. Tuy nhiên **connection reuse, pipelining, proxy hops, incomplete captures và HTTP/2 multiplexing** làm association phức tạp hơn; không chỉ tìm một frame HTTP 200 gần nhất rồi coi đó là response của request đang xét.
+In complete captures, GET/POST requests pair with responses by TCP stream, HTTP message ordering, or parser tracking. Still, **connection reuse, pipelining, proxy hops, incomplete captures, and HTTP/2 multiplexing** complicate association; never grab the nearest HTTP 200 frame and assume it answers the request under review.
 
-## 12. Dùng TShark để trích thông tin request từ lab PCAP
+## 12. Extracting Request Details from Lab PCAPs with TShark
 
-TShark là công cụ dòng lệnh dùng dissectors của Wireshark. Các ví dụ chỉ đọc **file lab đã được phép ghi**.
+TShark is the CLI counterpart using Wireshark dissectors. Examples read only **authorized lab capture files**.
 
-### 12.1. Lọc requests và fields
+### 12.1. Filter Requests and Fields
 
 ~~~bash
 tshark -r lab-http.pcap \
@@ -575,9 +575,9 @@ tshark -r lab-http.pcap \
   -e http.request.uri
 ~~~
 
-Với capture đầy đủ và parser đúng, bạn sẽ thấy **GET** và **POST** cùng Host/path. **tcp.stream** chỉ là ID trong file PCAP này.
+With complete capture and parsing, you will see **GET** and **POST** along with Host/path. **`tcp.stream`** is only local to this PCAP file.
 
-### 12.2. Trích thông tin message framing
+### 12.2. Extract Message Framing Details
 
 ~~~bash
 tshark -r lab-http.pcap \
@@ -588,31 +588,31 @@ tshark -r lab-http.pcap \
   -e http.content_length
 ~~~
 
-Một field có thể trống vì **không có header**, parser không nhận, hoặc capture thiếu. Không biến giá trị trống thành “bằng 0” nếu chưa kiểm chứng.
+A field may print blank because **no header existed**, the parser missed it, or the capture truncated it. Never interpret an empty value as "0" without verifying.
 
-### 12.3. Chọn một TCP stream
+### 12.3. Isolate One TCP Stream
 
 ~~~bash
-# Thay stream number bằng giá trị thực đã quan sát trong lab.
+# Replace stream number with actual value observed in lab.
 tshark -r lab-http.pcap -Y 'tcp.stream == 0'
 ~~~
 
-Nếu muốn xem nhiều packet details, có thể xuất trong môi trường lab nhưng **không trích toàn bộ bytes/cookie/token** ra ticket. Để chứng minh một request, thường chỉ cần **time, method, path template, Host, connection ID và app response** đã redacted.
+For deeper details, export within the lab environment, **never pasting full bytes/cookies/tokens** into tickets. Proving a request usually needs only redacted **time, method, route template, Host, connection ID, and app response**.
 
-### 12.4. Capture filter và display filter khác nhau
+### 12.4. Capture Filters Differ from Display Filters
 
-| Loại | Ví dụ | Thời điểm áp |
+| Type | Example | When Applied |
 | --- | --- | --- |
-| **BPF capture filter** | tcp port 18080 and host 127.0.0.1 | Trước/khi bắt packets bằng tcpdump |
-| **Wireshark/TShark display filter** | http.request.method == "POST" | Sau khi packets được capture và dissector xử lý |
+| **BPF capture filter** | `tcp port 18080 and host 127.0.0.1` | Before/while `tcpdump` saves packets |
+| **Wireshark/TShark display filter** | `http.request.method == "POST"` | After packets are captured and dissected |
 
-**BPF filter** không hiểu HTTP method ở payload. Một capture filter quá hẹp có thể làm mất những packets cần cho reassembly; không thể khôi phục bằng display filter sau đó.
+**BPF filters** do not parse HTTP methods in payloads. Overly narrow capture filters drop packets needed for reassembly; display filters cannot recover them later.
 
-## 13. Zeek HTTP logs và giới hạn khi dùng thay PCAP
+## 13. Zeek HTTP Logs and Limitations Compared to PCAP
 
-Zeek có thể phân tích HTTP plaintext và tạo các events trong **http.log**, liên hệ với flow/connection bằng UID tùy phiên bản/cấu hình. Một log HTTP thường có thể cho **method, host, uri, status_code, user_agent, request_body_len** và thời gian.
+Zeek can parse plaintext HTTP and emit **`http.log`** events linked to connections by UID depending on version/config. An HTTP log typically provides **`method`, `host`, `uri`, `status_code`, `user_agent`, `request_body_len`**, and timestamp.
 
-### 13.1. Ví dụ normalized record
+### 13.1. Normalized Record Example
 
 ~~~json
 {
@@ -631,26 +631,26 @@ Zeek có thể phân tích HTTP plaintext và tạo các events trong **http.log
 }
 ~~~
 
-Đây là **schema minh họa do pipeline tạo**, không phải cam kết trường nào cũng có/đúng tên ở mọi bản Zeek. Nếu Zeek chỉ có **conn.log**, hoặc http.log không xuất hiện, hãy xem **protocol detection, capture integrity, TLS, packet loss và configuration**, không mặc định HTTP không xảy ra.
+This is an **illustrative pipeline schema**, not a guarantee that every Zeek version outputs identical field names. If Zeek outputs only **`conn.log`** without `http.log`, check **protocol detection, capture integrity, TLS, packet loss, and config** rather than assuming HTTP never occurred.
 
-### 13.2. Log nội dung request có bắt buộc không?
+### 13.2. Is Logging Request Contents Mandatory?
 
-Không. Một HTTP-aware sensor có thể parse method/path/status mà **không lưu toàn bộ request body hoặc Authorization/Cookie**. Điều đó thường là lựa chọn đúng về **data minimization**, và đôi khi làm ứng dụng/endpoint audit đáng tin hơn PCAP trong điều tra nghiệp vụ.
+No. An HTTP-aware sensor can parse method/path/status **without saving request bodies or `Authorization`/`Cookie` headers**. That aligns with **data minimization**, and application/endpoint audits often prove more reliable than PCAP for business investigations.
 
-### 13.3. Zeek, Suricata, firewall và WAF làm việc khác nhau
+### 13.3. How Zeek, Suricata, Firewalls, and WAFs Differ
 
-- **Zeek:** thường dùng cho network protocol metadata và hoạt động phân tích có lập trình.
-- **Suricata:** IDS/IPS, rule matching, EVE events, có thể log HTTP/flow metadata theo cấu hình.
-- **Firewall/NetFlow/IPFIX:** network 5-tuples, byte counters, allow/deny, NAT, thường **không** cung cấp request line/body.
-- **WAF/reverse proxy:** có thể có HTTP context **nếu** thực sự terminate/parse lớp ứng dụng.
+- **Zeek:** primarily network protocol metadata and programmatic analysis.
+- **Suricata:** IDS/IPS, signature matching, EVE events, optionally logging HTTP/flow metadata.
+- **Firewalls/NetFlow/IPFIX:** network 5-tuples, byte counters, allow/deny, NAT—usually **lacking** request lines/bodies.
+- **WAFs/reverse proxies:** hold HTTP context **when** terminating/parsing the application layer.
 
-Không yêu cầu một nguồn dữ liệu trả lời những câu hỏi nằm ngoài lớp mà nó quan sát.
+Never expect a data source to answer questions outside the layer it observes.
 
-## 14. Đọc HTTP request từ application/proxy logs khi thích hợp
+## 14. Reading HTTP Requests from Application/Proxy Logs When Appropriate
 
-Trên production, **application access log** hoặc **reverse-proxy log được redacted** thường phù hợp hơn full PCAP để trả lời “URL/HTTP method/status của một request hợp lệ là gì?”.
+In production, **application access logs** or **redacted reverse-proxy logs** are normally far better suited than full PCAP to answer "what was the URL/HTTP method/status of a legitimate request?".
 
-### 14.1. Mẫu log tối thiểu
+### 14.1. Minimal Log Example
 
 ~~~json
 {
@@ -668,27 +668,27 @@ Trên production, **application access log** hoặc **reverse-proxy log được
 }
 ~~~
 
-Đây là một **schema ứng dụng giả định**. Log production thực có fields khác; không điền giá trị **secrets_redacted=true** nếu chưa xác minh redaction.
+This is a **hypothetical application schema**. Real production logs have different fields; never set **`secrets_redacted=true`** unless redaction is verified.
 
-### 14.2. Ưu tiên route template hơn raw URL
+### 14.2. Prefer Route Templates Over Raw URLs
 
-Raw URLs có thể chứa **search text, email, personal IDs, tokens trong query**. Đối với KPI và correlation, **route template** như /users/{id} và request ID thường đủ, giảm data retention risk.
+Raw URLs can expose **search text, emails, personal IDs, or tokens in query strings**. For KPIs and correlation, **route templates** like `/users/{id}` and request IDs usually suffice while lowering data-retention risk.
 
-### 14.3. Giới hạn của proxy access log
+### 14.3. Limitations of Proxy Access Logs
 
-Proxy log có thể:
+Proxy logs may:
 
-- Chỉ ghi request sau khi **TLS termination**.
-- Không có request bị drop trước proxy.
-- Ghi **upstream retry** thành nhiều backend attempts.
-- Gắn client IP theo header không tin cậy nếu sai cấu hình.
-- Có **sampling** hoặc mất log khi overload.
+- Record requests only after **TLS termination**.
+- Omit requests dropped upstream of the proxy.
+- Record **upstream retries** as multiple backend attempts.
+- Log client IPs from untrusted headers if misconfigured.
+- Apply **sampling** or drop logs under overload.
 
-Muốn khẳng định “mọi traffic đều qua proxy”, phải kiểm tra **network direct paths**, không chỉ nhìn proxy logs.
+To prove "all traffic goes through the proxy," check **direct network paths**, not just proxy logs.
 
-## 15. HTTP response và cách ghép với request
+## 15. HTTP Responses and Correlating with Requests
 
-Một response HTTP/1.1 điển hình:
+A typical HTTP/1.1 response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -698,70 +698,70 @@ Content-Length: 6
 lab-ok
 ~~~
 
-**200** là status code của response. Khi phân tích:
+**200** is the response status code. When interpreting:
 
-| Status family | Ý nghĩa chung | Cần thận trọng |
+| Status Family | General Meaning | Caution Required |
 | --- | --- | --- |
-| **1xx** | Thông tin/protocol processing | Có thể có 100 Continue trước final response |
-| **2xx** | Request được xử lý thành công theo semantics | Không chứng minh mọi downstream business transaction ngoài ứng dụng |
-| **3xx** | Redirection/conditional behavior | Một request có thể dẫn tới request khác ở client |
-| **4xx** | Client-side request/authorization/framing issue theo nghĩa chung | 401/403/404/429 cần xác định điểm sinh status |
-| **5xx** | Server/gateway/upstream không đáp ứng thành công | 502/503/504 có thể do proxy hoặc backend |
+| **1xx** | Informational/protocol control | `100 Continue` may precede the final response |
+| **2xx** | Request processed successfully per semantics | Does not prove external downstream business jobs succeeded |
+| **3xx** | Redirection/conditional action | One user action can trigger follow-up client requests |
+| **4xx** | Client-side request/auth/framing error generally | For 401/403/404/429, pinpoint which hop generated status |
+| **5xx** | Server/gateway/upstream failure | 502/503/504 can originate from proxy or backend |
 
-### 15.1. 100 Continue và request body
+### 15.1. `100 Continue` and Request Bodies
 
-Client có thể gửi **Expect: 100-continue** để server quyết định trước khi client gửi body. Khi thấy response 100 trong capture, đó không phải **final outcome**. Cần tìm response tiếp theo và kiểm tra body có thật đã được gửi hay không.
+A client may send **`Expect: 100-continue`** so the server decides before the client transmits the body. Seeing a `100` response in a capture is **not the final outcome**. Locate the subsequent response and check whether the body was actually transmitted.
 
-### 15.2. Redirect chain
+### 15.2. Redirect Chains
 
-Một GET có thể nhận 301/302/307/308, sau đó client tạo request khác tới Location đã được giải thích. **Số requests không bằng số thao tác mà người dùng chủ động nhấp**; browser có thể thực hiện preflight, redirects, resource loads, favicon, telemetry.
+A `GET` receiving `301/302/307/308` prompts the client to issue another request to the resolved `Location`. **HTTP request counts do not equal user clicks**; browsers trigger preflights, redirects, subresource fetches, favicons, and telemetry.
 
-### 15.3. Error có thể được sinh từ nhiều lớp
+### 15.3. Errors Can Originate at Multiple Layers
 
-Nếu request tới reverse proxy trả **403**, nguồn có thể là WAF policy, proxy AuthorizationPolicy hoặc chính application. Nếu 504, có thể là gateway timeout trước khi backend xử lý xong. Cần ghép **gateway request ID, response source header/log, upstream status, app logs** để xác định origin của status.
+A reverse proxy returning **403** could originate from a WAF rule, a proxy `AuthorizationPolicy`, or the application itself. A **504** could be a gateway timeout before backend completion. Correlate **gateway request IDs, response source headers/logs, upstream statuses, and app logs** to pinpoint origin.
 
-### 15.4. Không dùng status thay transaction audit
+### 15.4. Do Not Substitute HTTP Status for Transaction Audits
 
-Đối với hoạt động liên quan thanh toán, đổi quyền hoặc xóa dữ liệu, **HTTP 200/201/204** chỉ chứng minh một phần giao tiếp; có thể ứng dụng trả success nhưng downstream job sau đó thất bại. Bằng chứng cuối cần **application business event + transaction ID + data store audit** phù hợp.
+For payments, privilege changes, or data deletion, **HTTP 200/201/204** proves only part of the exchange; an app might return success while an async job later fails. Final proof requires **business event logs + transaction ID + data-store audit**.
 
-## 16. HTTP/1.1 plaintext khác HTTPS như thế nào?
+## 16. How Plaintext HTTP/1.1 Differs from HTTPS
 
-**HTTPS** là HTTP được bảo vệ bởi TLS (trong các trường hợp sử dụng TCP; HTTP/3 sử dụng QUIC và TLS 1.3). Khi phân tích packet capture, câu hỏi đầu tiên không phải “HTTP request nằm ở frame nào?”, mà là **“ở điểm capture này, HTTP message có thực sự ở dạng plaintext hay không?”**.
+**HTTPS** is HTTP protected by TLS (over TCP in standard cases; HTTP/3 uses QUIC and TLS 1.3). When analyzing a packet capture, the first question is not "which frame holds the HTTP request?", but **"at this capture point, is the HTTP message actually plaintext?"**.
 
-### 16.1. Cảm biến trước TLS termination
+### 16.1. Sensor Upstream of TLS Termination
 
 ~~~mermaid
 flowchart LR
     C["Browser / API client"] -->|"TLS encrypted"| T["Passive TAP / NDR"]
     T -->|"TLS encrypted"| G["TLS terminating proxy / server"]
-    G -->|"App request sau giải mã"| A["Application"]
+    G -->|"App request after decryption"| A["Application"]
     T -. "IP, port, timing, TLS handshake metadata" .-> N["Network analytics"]
-    G -. "HTTP method/route/status được log có chọn lọc" .-> L["Proxy/app logs"]
+    G -. "Selectively logged HTTP method/route/status" .-> L["Proxy/app logs"]
 ~~~
 
-Cảm biến TAP có thể biết **TCP flow, TLS ClientHello, SNI khi có thể quan sát, packet sizes, duration**, nhưng không thể đọc **HTTP method, path, Cookie, request body** của kết nối HTTPS bình thường chỉ bằng PCAP.
+A TAP sensor can see **TCP flows, TLS ClientHellos, visible SNIs, packet sizes, and durations**, yet cannot read **HTTP methods, paths, cookies, or request bodies** of a proper HTTPS connection via PCAP alone.
 
-### 16.2. TLS 1.2, TLS 1.3 và ECH
+### 16.2. TLS 1.2, TLS 1.3, and ECH
 
-- TLS 1.2 full handshake có thể cho sensor passive thấy **một số TLS metadata** và server certificate.
-- TLS 1.3 mã hóa phần lớn các handshake messages sau ServerHello, bao gồm **Certificate**, nên không được suy “không thấy certificate = server không có certificate”.
-- **Encrypted ClientHello (ECH)** có thể che **ClientHelloInner** và SNI hostname thực; outer SNI không chắc là application hostname.
-- Các trường handshake có thể thiếu do **resumption, capture midstream, packet loss, client không gửi hoặc parser không hỗ trợ**.
-- Không thấy HTTP plaintext trong HTTPS là **đặc tính bảo mật đúng**, không phải lỗi của packet sniffer.
+- TLS 1.2 full handshakes expose **some TLS metadata** and server certificates to passive sensors.
+- TLS 1.3 encrypts most handshake messages after ServerHello, including **Certificate**, so never conclude "no certificate = server lacks a cert."
+- **Encrypted ClientHello (ECH)** hides **`ClientHelloInner`** and real SNI hostnames; outer SNI may not match the application hostname.
+- Handshake fields can be missing due to **resumption, midstream capture, packet loss, client omission, or parser limits**.
+- Seeing zero plaintext HTTP in HTTPS is an **intended security property**, not a sniffer bug.
 
-### 16.3. Server private key không phải khóa giải mã mọi phiên
+### 16.3. A Server Private Key Does Not Decrypt Every Session
 
-Trong TLS 1.3 và các chế độ trao đổi khóa có **forward secrecy**, chỉ có private key của server certificate **thường không đủ** để thụ động giải mã các phiên đã capture. Một số ứng dụng lab có thể cung cấp **session secrets** cho công cụ phân tích được phép, nhưng đó là quyền truy cập đặc biệt, không phải khả năng mặc định của packet capture.
+In TLS 1.3 and key exchanges with **forward secrecy**, possessing the server certificate's private key **is normally insufficient** to passively decrypt captured sessions. Authorized lab setups may export **session secrets** for analysis tools, yet that is a privileged diagnostic mechanism, not a default packet capture capability.
 
-### 16.4. Khi cần biết HTTP method/path ở production
+### 16.4. When HTTP Method/Path Is Needed in Production
 
-Ưu tiên **TLS terminator/reverse proxy/WAF/access logs hoặc application audit**, nơi request đã được giải mã theo kiến trúc và có thể sanitize. Không tự triển khai TLS interception để đọc traffic người khác hoặc tắt certificate verification chỉ vì muốn xem HTTP content.
+Prefer **TLS terminator/reverse proxy/WAF access logs or application audits**, where requests are already decrypted by architecture and can be sanitized. Never deploy unauthorized TLS interception or disable certificate verification just to read HTTP contents.
 
-## 17. HTTP/2: request tồn tại nhưng không có request line văn bản
+## 17. HTTP/2: Requests Exist Without Text Request Lines
 
-HTTP/2 khác HTTP/1.1 ở **binary framing, multiplexed streams và HPACK header compression**. Một request HTTP/2 được biểu diễn bằng frames với headers như **:method, :scheme, :authority, :path** và content frames, không phải chuỗi văn bản kiểu **GET /path HTTP/1.1**.
+HTTP/2 differs from HTTP/1.1 through **binary framing, multiplexed streams, and HPACK header compression**. An HTTP/2 request uses binary frames carrying headers such as **`:method`, `:scheme`, `:authority`, `:path`** and content frames, never literal text like **`GET /path HTTP/1.1`**.
 
-### 17.1. Mô hình khái niệm
+### 17.1. Conceptual Model
 
 ~~~text
 HTTP/1.1 (text form):
@@ -775,65 +775,65 @@ HTTP/2 (logical headers, not literal TCP text):
   :path      /api/items
 ~~~
 
-Với HTTP/2 qua TLS, **cả header blocks và DATA frames đều được mã hóa trên đường truyền**. Ngay cả trong lab có h2c, cần **dissector hiểu HTTP/2**; tìm chuỗi GET trong TCP payload thường không có ý nghĩa.
+With HTTP/2 over TLS, **both header blocks and DATA frames are encrypted on the wire**. Even in `h2c` labs, an **HTTP/2-aware dissector** is required; grepping TCP payloads for `GET` is meaningless.
 
-### 17.2. Streams và multiplexing
+### 17.2. Streams and Multiplexing
 
-- Một TCP connection có thể chứa **nhiều HTTP/2 streams** song song.
-- TCP stream ID do Wireshark gán **không phải HTTP/2 stream ID**.
-- Response association cần theo **HTTP/2 stream IDs**, không chỉ thứ tự frames.
-- **Header compression** khiến bytes trên wire khác dạng header text dễ đọc.
-- Headers có tên chữ thường trong HTTP/2 và có các quy tắc cho connection-specific fields.
+- One TCP connection can carry **many concurrent HTTP/2 streams**.
+- Wireshark's **`tcp.stream`** ID is **not the HTTP/2 stream ID**.
+- Response matching must use **HTTP/2 stream IDs**, not mere frame order.
+- **Header compression** alters wire bytes away from readable text headers.
+- HTTP/2 header names are lowercase and apply distinct rules for connection-specific fields.
 
-Đừng dùng số TCP connections làm số HTTP/2 requests.
+Never use TCP connection counts as HTTP/2 request counts.
 
-### 17.3. HTTP/2 qua reverse proxy
+### 17.3. HTTP/2 Through a Reverse Proxy
 
-Một front proxy có thể nhận **HTTP/2 qua TLS** rồi gửi **HTTP/1.1 plaintext** tới backend trong lab, hoặc ngược lại. Khi phân tích, cần ghi **HTTP version của mỗi hop**, tránh nói “browser gửi GET HTTP/1.1” chỉ vì backend capture có GET text.
+A front proxy may accept **HTTP/2 over TLS** and forward **plaintext HTTP/1.1** to a lab backend, or vice versa. Always record the **HTTP version per hop** rather than stating "the browser sent HTTP/1.1 GET" just because backend captures show text GETs.
 
-### 17.4. h2c trong lab không đại diện Internet
+### 17.4. Lab `h2c` Does Not Represent the Internet
 
-Một số môi trường nội bộ/test có **HTTP/2 cleartext (h2c)**. Khi phân tích h2c, parser có thể đọc HTTP/2 frames không mã hóa; nhưng không vì vậy mà khẳng định **HTTP/2 trên Internet** cũng plaintext. Giao thức và transport phải được ghi tách biệt.
+Internal/test setups sometimes run **cleartext HTTP/2 (`h2c`)**, allowing parsers to read unencrypted HTTP/2 frames; never extrapolate that **Internet HTTP/2** runs plaintext. Document protocol and transport separately.
 
-## 18. HTTP/3 và QUIC: vì sao TCP Follow Stream không đủ?
+## 18. HTTP/3 and QUIC: Why TCP Follow Stream Is Insufficient
 
-HTTP/3 dùng **QUIC trên UDP** và header compression **QPACK**. Nếu chỉ dùng filter **tcp.port == 443** hoặc tìm request line trong TCP stream, bạn có thể bỏ lỡ toàn bộ HTTP/3 traffic.
+HTTP/3 uses **QUIC over UDP** with **QPACK** header compression. Filtering only **`tcp.port == 443`** or looking for request lines in TCP streams misses all HTTP/3 traffic.
 
-### 18.1. Những gì cảm biến passive thường thấy
+### 18.1. What Passive Sensors Typically See
 
-| Trường | Khả năng quan sát | Giới hạn |
+| Field | Observability | Limitations |
 | --- | --- | --- |
-| UDP source/destination IP/port | Có tại điểm capture | UDP/443 không luôn là QUIC |
-| Packet size/timing | Có | Không xác định URL hay file content |
-| QUIC headers/version/connection IDs | Có thể thấy các trường phù hợp | CID không phải user identity |
-| QUIC Initial handshake | Parser có thể trích một số TLS ClientHello fields ở QUIC v1 | ECH vẫn có thể che inner SNI |
-| HTTP/3 :method, :path, headers/body | Không qua passive encrypted capture thông thường | Cần endpoint/proxy/app telemetry có thẩm quyền |
+| UDP source/destination IP/port | Visible at capture point | UDP/443 is not always QUIC |
+| Packet size/timing | Visible | Does not reveal URLs or file contents |
+| QUIC headers/version/connection IDs | Visible for exposed fields | CID is not user identity |
+| QUIC Initial handshake | Parsers can extract some TLS ClientHello fields in QUIC v1 | ECH can still conceal inner SNI |
+| HTTP/3 `:method`, `:path`, headers/body | Invisible via standard encrypted passive capture | Requires authorized endpoint/proxy/app telemetry |
 
-### 18.2. HTTP/3 multiplexing
+### 18.2. HTTP/3 Multiplexing
 
-HTTP/3 có nhiều request streams trên một QUIC connection. **QUIC connection migration** có thể thay đổi IP/port mà logical connection vẫn tồn tại; không thể đối chiếu request count bằng số UDP five-tuples.
+HTTP/3 multiplexes request streams over one QUIC connection. **QUIC connection migration** can change IPs/ports while keeping the logical connection alive; request counts cannot be inferred from UDP 5-tuples.
 
-### 18.3. QUIC fallback
+### 18.3. QUIC Fallback
 
-Client có thể thử QUIC/HTTP3 rồi fallback sang HTTP/2 qua TLS/TCP do firewall, server support hoặc network conditions. Điều này có thể tạo **nhiều connection attempts cho một thao tác người dùng**, không tự chứng minh replay hay scan.
+Clients may try QUIC/HTTP3 and fall back to HTTP/2 over TLS/TCP due to firewalls, server support, or network conditions. This can produce **multiple connection attempts for a single user action**, which is not proof of replays or scanning.
 
-### 18.4. Chọn nguồn evidence đúng
+### 18.4. Choose the Right Evidence Source
 
-Để biết **HTTP method/path/status** của HTTP/3 trong production, tìm **browser/endpoint, CDN/edge, reverse proxy hoặc app logs có quyền**, không kỳ vọng TShark từ UDP capture tự giải mã request contents.
+For production HTTP/3 **methods/paths/statuses**, consult **authorized browser/endpoint, CDN/edge, reverse proxy, or app logs**, rather than expecting TShark to decrypt request bodies from a UDP capture.
 
-## 19. Correlation qua NAT, proxy và ứng dụng
+## 19. Correlating Across NAT, Proxies, and Applications
 
-Một logical request có thể xuất hiện tại các nguồn khác nhau:
+One logical request can surface across multiple sources:
 
 ~~~text
 User/client process
-   |  request/trace ID (nếu app phát)
+   |  request/trace ID (if emitted by app)
    v
 Local host TCP flow
    |  client private IP, ephemeral port
    v
 NAT / corporate proxy
-   |  source translated hoặc proxy egress IP/port
+   |  translated source or proxy egress IP/port
    v
 Reverse proxy/WAF
    |  authenticated principal, route, policy decision
@@ -844,7 +844,7 @@ Application
 Database / service dependencies
 ~~~
 
-### 19.1. Một data contract có provenance
+### 19.1. A Provenance-Aware Data Contract
 
 ~~~json
 {
@@ -877,109 +877,109 @@ Database / service dependencies
 }
 ~~~
 
-Đây là **schema minh họa**, không phải output thô của một công cụ. Các trường **complete_request_bytes, response_status, recorded_by** cần evidence từ parser/server; không điền “true” chỉ vì capture có một packet chứa POST.
+This is an **illustrative schema**, not raw tool output. Fields like **`complete_request_bytes`, `response_status`, `recorded_by`** require parser/server evidence—never set `true` simply because one packet contained `POST`.
 
-### 19.2. Các keys liên kết
+### 19.2. Correlation Keys
 
-| Nguồn | Correlation key | Lưu ý |
+| Source | Correlation Key | Notes |
 | --- | --- | --- |
-| **PCAP/TCP** | 5-tuple + time + capture-local stream ID | NAT/reuse/port changes |
-| **NAT/firewall** | Translated source/dest mapping và time | Nhiều users có chung public IP |
-| **Proxy** | Proxy connection/transaction ID | HTTP/2 multiplex và upstream retries |
-| **App** | Request ID/trace ID, authenticated user, route | Client-supplied IDs có thể giả nếu không normalize |
-| **Service mesh** | Workload identity, trace context và hop IDs | mTLS identity khác user identity |
-| **Database/business** | Transaction ID, committed action | Không suy transaction chỉ từ HTTP status |
+| **PCAP/TCP** | 5-tuple + timestamp + capture-local stream ID | NAT/reuse/port shifts |
+| **NAT/firewall** | Translated source/dest mapping and time | Many users share one public IP |
+| **Proxy** | Proxy connection/transaction ID | HTTP/2 multiplexing and upstream retries |
+| **App** | Request ID/trace ID, authenticated user, route | Client-supplied IDs can be spoofed unless normalized |
+| **Service mesh** | Workload identity, trace context, and hop IDs | mTLS identity differs from end-user identity |
+| **Database/business** | Transaction ID, committed action | Never infer transaction commits solely from HTTP status |
 
-### 19.3. Clock synchronization
+### 19.3. Clock Synchronization
 
-Sensor, NAT, proxy, EDR, application và DB có thể có **độ lệch thời gian**. Khi correlate, ghi **event time UTC, ingest time, clock skew estimate và time window**, tránh nối hai requests chỉ vì cùng source IP và thời điểm gần nhau.
+Sensors, NATs, proxies, EDRs, applications, and DBs can exhibit **clock skew**. When correlating, record **UTC event time, ingest time, clock skew estimate, and time window**, avoiding joining two requests solely by shared source IP and close timestamps.
 
-### 19.4. Request ID là dữ liệu cần xác minh nguồn
+### 19.4. Request IDs Require Source Verification
 
-Một X-Request-ID do client tự gửi có thể tùy ý. Trên shared trust boundary, gateway nên **validate, replace hoặc normalize** theo chính sách, tránh một client cố gắn ID trùng với giao dịch của người khác làm SIEM correlate sai.
+A client-supplied `X-Request-ID` can be arbitrary. At shared trust boundaries, gateways should **validate, replace, or normalize** it per policy so a client cannot inject a duplicate ID matching someone else's transaction and confuse SIEM correlation.
 
-### 19.5. NAT không chứng minh danh tính người
+### 19.5. NAT Does Not Prove Individual Identity
 
-Nếu thấy một HTTP request từ public source IP, bạn chưa biết người nào gửi. Cần **device inventory, NAT mapping, authenticated proxy/app identity** và time context; đừng quy hành vi nhạy cảm cho cá nhân chỉ từ public IP.
+Seeing an HTTP request from a public IP does not reveal which person sent it. Correlate **device inventory, NAT mappings, authenticated proxy/app identities**, and time context; never attribute sensitive actions to an individual solely from a public IP.
 
-## 20. Security use cases khi đọc HTTP requests
+## 20. Security Use Cases for Reading HTTP Requests
 
-### 20.1. Điều tra WAF rule và false positives
+### 20.1. Investigating WAF Rules and False Positives
 
-WAF có thể đưa ra quyết định dựa trên **method, path, headers, body size, content type** ở vị trí có khả năng đọc HTTP. Khi một request hợp lệ bị block, thu:
+A WAF decides based on **method, path, headers, body size, and content type** where HTTP is readable. When a legitimate request is blocked, collect:
 
-- Policy/rule ID và action.
-- **Normalized route**, host và method.
-- Lượng content, encoding và parser errors.
-- **Request ID** để đối chiếu application và gateway.
-- Lỗi từ client và response source/status.
-- Bằng chứng về **tài khoản/test permission**, không cần raw credentials/body.
+- Policy/rule ID and action.
+- **Normalized route**, host, and method.
+- Content volume, encoding, and parser errors.
+- **Request ID** linking application and gateway.
+- Client-facing error and response source/status.
+- Evidence of **authorized account/test permission**, without raw credentials/bodies.
 
-Không tắt toàn bộ WAF chỉ để một test qua được; dùng exception hẹp, có owner/TTL, và positive/negative regression tests.
+Never disable an entire WAF just to let one test pass; use a narrow exception with an owner/TTL and positive/negative regression tests.
 
-### 20.2. Điều tra unexpected methods/paths
+### 20.2. Investigating Unexpected Methods/Paths
 
-Một endpoint bình thường chỉ nhận GET nhưng xuất hiện PUT/PATCH/DELETE hoặc request-target lạ có thể đáng xem. Tuy nhiên bots/health checks/developer tools cũng có thể tạo traffic khác thường. Nên correlate **app routes, authenticated principal, source environment, deploy changes và response outcome** trước khi phân loại.
+An endpoint normally receiving GET suddenly showing PUT/PATCH/DELETE or strange request-targets merits review. Still, bots, health checks, and developer tools also generate odd traffic. Correlate **app routes, authenticated principals, source environments, deployment changes, and response outcomes** before classifying.
 
-### 20.3. Xác minh authentication và authorization
+### 20.3. Verifying Authentication and Authorization
 
-Packet capture có thể cho biết một HTTP plaintext request có header Authorization, nhưng **không chứng minh token hợp lệ hoặc user được cấp quyền**. Cần **IdP/app auth logs và response/operation audit**. Không đọc hay sao chép token trong quá trình triage.
+A packet capture can show a plaintext HTTP request carrying an `Authorization` header, yet **cannot prove the token is valid or the user is authorized**. Consult **IdP/app auth logs and response/operation audits**. Never read or copy tokens during triage.
 
-### 20.4. Kiểm tra request framing và proxy/backend parser
+### 20.4. Inspecting Request Framing and Proxy/Backend Parsers
 
-Sự khác nhau khi các hop xử lý **Host, Content-Length, Transfer-Encoding, URL normalization và headers trùng** có thể gây lỗi. Khi gặp dấu hiệu:
+Discrepancies in how hops parse **`Host`, `Content-Length`, `Transfer-Encoding`, URL normalization, and duplicate headers** cause bugs and vulnerabilities. When spotted:
 
-1. Ghi **request ID, thời điểm, request line/headers đã sanitize**.
-2. Xác định hop nào nhận hoặc reject, qua policy logs.
-3. Test bằng **fixture không gây hại trong staging**, không gửi malformed exploit đến hệ thống ngoài scope.
-4. Sửa validation/consistent parsing và test regressions.
+1. Record **request ID, timestamp, and sanitized request line/headers**.
+2. Identify which hop accepted or rejected via policy logs.
+3. Test with **harmless fixtures in staging**, never sending malformed exploits to out-of-scope systems.
+4. Enforce strict validation/consistent parsing and run regression tests.
 
-### 20.5. Quan sát nguy cơ lộ dữ liệu qua URL
+### 20.5. Spotting Secret Exposure via URLs
 
-Nếu access logs chứa **token/password/PII trong query string**, vấn đề có thể là application design, không chỉ logging. Nên chuyển secrets khỏi URL/query và thực hiện **redaction, appropriate token handling, short TTL, rotation khi cần**, thay vì chỉ giấu một trường trong dashboard.
+If access logs show **tokens/passwords/PII in query strings**, the root issue is application design, not just logging. Move secrets out of URLs/queries and apply **redaction, proper token handling, short TTLs, and rotation as needed**, rather than merely masking a column in dashboards.
 
-### 20.6. Phân biệt policy enforcement và traffic telemetry
+### 20.6. Distinguishing Policy Enforcement from Traffic Telemetry
 
-- **Passive IDS/NDR** có thể nhận diện bất thường và phát hiện sự kiện trên đường đi.
-- **IPS/WAF/proxy** có thể block nếu nằm đúng đường và có policy được triển khai.
-- **Application authz** mới quyết định một user được phép thao tác lên dữ liệu gì.
+- **Passive IDS/NDR** detects anomalies and alerts on the wire.
+- **IPS/WAF/proxies** block traffic when inline with enforced policies.
+- **Application authz** decides what data a user may manipulate.
 
-Log “request observed” không có nghĩa request được phép; log “403” không nhất thiết có nghĩa firewall đã chặn từ tầng IP.
+A "request observed" log does not mean the request was allowed; a "403" log does not prove a network firewall blocked at the IP layer.
 
-## 21. Case study 1: Wireshark không thấy GET dù browser mở trang được
+## 21. Case Study 1: Wireshark Sees Zero GETs Even Though Browser Loads Page
 
-### 21.1. Bối cảnh giả định
+### 21.1. Hypothetical Context
 
-Một nhân viên được phép phân tích kết nối tới ứng dụng nội bộ. Browser mở **https://portal.example** thành công, nhưng khi dùng display filter **http.request**, Wireshark không hiển thị request nào trên interface client.
+An authorized staff member investigates an internal app connection. The browser opens **`https://portal.example`** cleanly, yet applying display filter **`http.request`** in Wireshark on the client interface shows zero packets.
 
-### 21.2. Những giả thuyết cần phân biệt
+### 21.2. Hypotheses to Distinguish
 
-| Giả thuyết | Dữ liệu xác minh |
+| Hypothesis | Verification Data |
 | --- | --- |
-| Browser dùng **HTTPS/TLS** | TCP 443 và TLS handshake; không có HTTP plaintext |
-| Browser dùng **HTTP/3/QUIC** | UDP 443, QUIC Initial/header parsing phù hợp |
-| Capture nhầm interface | NIC, VPN tunnel, virtual adapter, route |
-| Capture bắt đầu sau handshake | Start time, TCP SYN, packet chronology |
-| BPF capture filter bỏ packets | Filter trên interface, expected 5-tuple |
-| Có proxy/agent trung gian | Proxy settings, CONNECT/TLS hops |
-| HTTP dissector không nhận dạng port | Protocol decode và Wireshark configuration |
+| Browser uses **HTTPS/TLS** | TCP 443 and TLS handshake; zero plaintext HTTP |
+| Browser uses **HTTP/3/QUIC** | UDP 443, QUIC Initial/header parsing |
+| Captured wrong interface | NIC, VPN tunnel, virtual adapter, routes |
+| Capture started post-handshake | Start time, TCP SYN, packet chronology |
+| BPF capture filter dropped packets | Filter on interface, expected 5-tuple |
+| Intermediary proxy/agent | Proxy settings, CONNECT/TLS hops |
+| HTTP dissector missed custom port | Protocol decoding and Wireshark configuration |
 
-### 21.3. Quy trình giải quyết
+### 21.3. Resolution Workflow
 
-1. Ghi **URL scheme, destination resolution, proxy setting và thời gian**.
-2. Dùng filter mạng cơ bản như **tcp.port == 443** hoặc **udp.port == 443** theo đúng scope được phép.
-3. Kiểm tra có **TLS/QUIC** hay không thay vì ép giải mã thành HTTP text.
-4. Nếu cần method/path/status, xin **reverse-proxy/application access log** có request ID và được redacted.
-5. Đối chiếu app log với network flow qua **timestamp, proxy/NAT mapping và correlation ID**.
-6. Không bật TLS verification bypass hoặc thu session secrets của người dùng thật.
+1. Record **URL scheme, destination resolution, proxy settings, and time**.
+2. Use basic network filters like **`tcp.port == 443`** or **`udp.port == 443`** within authorized scope.
+3. Check for **TLS/QUIC** instead of forcing HTTP text decoding.
+4. When method/path/status are needed, request redacted **reverse-proxy/application access logs** with request IDs.
+5. Correlate app logs with network flows via **timestamps, proxy/NAT mappings, and correlation IDs**.
+6. Never bypass TLS verification or collect real users' session secrets.
 
-**Kết luận đúng:** “Passive capture của kết nối được TLS/QUIC bảo vệ không hiển thị HTTP request plaintext”; không phải “browser chưa gửi HTTP”.
+**Proper conclusion:** "Passive capture of a TLS/QUIC-protected connection does not expose plaintext HTTP requests"; not "the browser never sent HTTP."
 
-## 22. Case study 2: một POST bị đếm hai lần vì TCP retransmission
+## 22. Case Study 2: One POST Counted Twice Due to TCP Retransmission
 
-### 22.1. Bối cảnh
+### 22.1. Context
 
-Một bảng báo cáo tự phát hiện chuỗi **POST /api/check** trong raw packets. Sau một sự kiện packet loss lab, dashboard báo **hai lần POST** trong cùng kết nối, nhưng server log chỉ có **một request**.
+A custom script searches raw packets for **`POST /api/check`**. After a lab packet-loss event, a dashboard reports **two POSTs** on the same connection, while server logs record only **one request**.
 
 ### 22.2. Evidence
 
@@ -995,179 +995,179 @@ Server application log:
   one request handled, one response recorded
 ~~~
 
-Đây là ví dụ minh họa, không phải gói TCP thực được tạo bởi một host cụ thể.
+This is an illustrative example, not a live capture from a specific host.
 
-### 22.3. Cách phân biệt
+### 22.3. How to Distinguish
 
-- Kiểm tra **TCP sequence/ack number và retransmission analysis**.
-- Dùng **Follow TCP Stream** hoặc protocol parser có reassembly.
-- Đối chiếu **application request ID** và số requests server thực xử lý.
-- Kiểm tra có **HTTP client retry** nào tạo **request mới** trên stream khác không.
-- Không tính tổng số packets chứa chữ POST thành số thao tác tạo bản ghi.
+- Check **TCP sequence/ack numbers and retransmission analysis**.
+- Use **Follow TCP Stream** or a reassembling protocol parser.
+- Correlate **application request ID** and actual server-processed request counts.
+- Check whether any **HTTP client retry** opened a **new request** on another stream.
+- Never count raw packets containing `POST` as record-creation events.
 
-### 22.4. Bài học
+### 22.4. Lesson
 
-**Tầng transport retransmission không đồng nghĩa retry của tầng ứng dụng**. Một request-level metric đúng cần **HTTP parsing trên byte stream**, deduplication và app audit khi cần.
+**Transport-layer retransmission does not equal application-layer retry.** Accurate request-level metrics require **byte-stream HTTP parsing**, deduplication, and app audits where needed.
 
-## 23. Case study 3: X-Forwarded-For làm sai client attribution
+## 23. Case Study 3: `X-Forwarded-For` Misleads Client Attribution
 
-### 23.1. Bối cảnh
+### 23.1. Context
 
-Một ứng dụng ở sau reverse proxy ghi trong access log:
+An app behind a reverse proxy logs:
 
 ~~~text
-remote_addr: 10.0.4.20     (proxy IP trong ví dụ)
+remote_addr: 10.0.4.20     (proxy IP in example)
 x_forwarded_for: 192.0.2.60
 request: GET /admin HTTP/1.1
 ~~~
 
-Một analyst định kết luận người dùng tại **192.0.2.60** đã truy cập /admin. Nhưng client có thể đã chủ động gửi header **X-Forwarded-For** trước khi request đi vào reverse proxy.
+An analyst starts concluding the user at **`192.0.2.60`** accessed `/admin`. However, the client could have injected **`X-Forwarded-For`** before hitting the reverse proxy.
 
-### 23.2. Các câu hỏi bắt buộc
+### 23.2. Mandatory Questions
 
-1. Reverse proxy có **xóa/ghi đè** untrusted forwarding headers từ client không?
-2. Có bao nhiêu **trusted proxy hops** và proxy nào chịu trách nhiệm gắn source IP đã xác thực?
-3. **TCP peer** ở gateway là IP nào?
-4. NAT/VPN có source translation và mapping theo đúng timestamp không?
-5. Application log lấy client IP từ **socket** hay từ header?
-6. Có **mTLS/SSO/application authenticated identity** độc lập hỗ trợ attribution không?
+1. Does the reverse proxy **strip/overwrite** untrusted forwarding headers from clients?
+2. How many **trusted proxy hops** exist, and which proxy sets the verified source IP?
+3. What is the **TCP peer** IP at the gateway?
+4. Are there NAT/VPN source translations and time-aligned mappings?
+5. Does the application log extract client IP from the **socket** or the header?
+6. Is there independent **mTLS/SSO/authenticated app identity** supporting attribution?
 
-### 23.3. Kết quả cần đưa ra
+### 23.3. Appropriate Output
 
-Nếu chưa xác minh trusted proxy chain, ghi:
+Without a verified trusted proxy chain, write:
 
-> Request đã xuất hiện tại reverse proxy, với X-Forwarded-For tự khai như trên; client IP thực **chưa được xác nhận**.
+> Request appeared at reverse proxy with self-reported `X-Forwarded-For` as shown; real client IP is **unconfirmed**.
 
-Nếu có đầy đủ LB/proxy/NAT/auth evidence, mới tiến hành attribution phù hợp; không suy từ header client-controlled alone.
+Proceed with attribution only when backed by LB/proxy/NAT/auth evidence—never from a client-controlled header alone.
 
-### 23.4. Bài học
+### 23.4. Lesson
 
-**Một header không tự đáng tin chỉ vì được in trong HTTP log.** Ranh giới giữa client-provided và proxy-verified fields là phần của security architecture.
+**A header is not trustworthy merely because an HTTP log printed it.** Distinguishing client-supplied from proxy-verified fields is core security architecture.
 
-## 24. Case study 4: server thấy body thiếu dù Content-Length được khai báo
+## 24. Case Study 4: Server Sees Truncated Body Despite `Content-Length`
 
-### 24.1. Tình huống
+### 24.1. Situation
 
-Một ứng dụng test gửi POST body qua HTTP/1.1, proxy báo lỗi malformed request và server log thiếu bytes. Đội vận hành nhìn thấy header **Content-Length** và đoán toàn bộ body đã tới server.
+A test app sends an HTTP/1.1 POST body; the proxy logs a malformed request and the server logs missing bytes. Operations sees **`Content-Length`** and assumes the entire body reached the server.
 
-### 24.2. Những nguyên nhân có thể
+### 24.2. Possible Causes
 
-- Capture **thiếu segments** hoặc dừng quá sớm, trong khi server thực đã nhận body.
-- Client **đã khai Content-Length nhưng ngắt kết nối trước khi gửi đủ**.
-- Proxy/body-size limit khiến request bị từ chối/truncated theo policy.
-- Request có **Transfer-Encoding** và Content-Length được xử lý không nhất quán.
-- **chunked encoding** bị parser ghi dưới dạng chunks, analyst cộng bytes sai.
-- **Expect: 100-continue** khiến client chưa gửi body nếu bị từ chối sớm.
-- **Content-Encoding** khiến body không hiển thị văn bản dù đã nhận đủ compressed bytes.
+- Capture **missed segments** or stopped early while the server actually received the body.
+- Client **declared `Content-Length` yet disconnected before sending all bytes**.
+- Proxy/body-size limits rejected/truncated the request per policy.
+- Request carried both **`Transfer-Encoding`** and `Content-Length`, parsed inconsistently.
+- **Chunked encoding** logged chunks separately and the analyst summed bytes incorrectly.
+- **`Expect: 100-continue`** caused the client to withhold the body after an early reject.
+- **`Content-Encoding`** kept compressed bytes unreadable as text even when received in full.
 
-### 24.3. Cách điều tra
+### 24.3. Investigation Steps
 
-| Bước | Evidence |
+| Step | Evidence |
 | --- | --- |
-| Xác định request ID/hop | Client log, proxy transaction, backend request |
-| Kiểm tra byte stream | TCP reassembly, missing segments, completeness flags |
-| Kiểm tra HTTP framing | Content-Length, Transfer-Encoding, chunk boundaries |
-| Kiểm tra gateway policy | Request-body size, timeout, parser reject rule |
-| Kiểm tra app parser | Số bytes thật đã đọc, error code, request completion |
-| Kiểm tra response | 100 Continue, 4xx/5xx, connection resets |
-| Xác minh kết quả | Controlled positive fixture và server log, không cần body thật |
+| Identify request ID/hop | Client logs, proxy transaction, backend request |
+| Inspect byte stream | TCP reassembly, missing segments, completeness flags |
+| Inspect HTTP framing | `Content-Length`, `Transfer-Encoding`, chunk boundaries |
+| Inspect gateway policy | Request-body limits, timeouts, parser reject rules |
+| Inspect app parser | Actual bytes read, error codes, request completion |
+| Inspect response | `100 Continue`, 4xx/5xx, connection resets |
+| Verify outcome | Controlled positive fixture and server logs without real bodies |
 
-### 24.4. Bài học
+### 24.4. Lesson
 
-**Header Content-Length là thông tin framing**, không phải bằng chứng server chắc chắn đã nhận đủ content. Cần xem **actual bytes, transport, intermediary behavior và application outcome**.
+**`Content-Length` is a framing declaration**, not proof the server received every byte. Check **actual bytes, transport, intermediary behavior, and application outcomes**.
 
-## 25. Case study 5: WAF ghi 403 nhưng ứng dụng báo không có request
+## 25. Case Study 5: WAF Logs 403 While Application Reports No Request
 
-### 25.1. Bối cảnh
+### 25.1. Context
 
-User thấy HTTP 403 khi gọi API, WAF log có method/path, nhưng backend app không có request ID tương ứng. Một nhóm kết luận app authorization bị lỗi.
+A user hits HTTP 403 on an API; WAF logs show method/path, while the backend app lacks any matching request ID. One team blames app authorization.
 
-### 25.2. Giải thích có thể
+### 25.2. Possible Explanation
 
-WAF/reverse proxy có thể trả **403 ngay ở edge**, trước khi route request tới backend, do:
+A WAF/reverse proxy can emit **403 directly at the edge** before routing upstream, due to:
 
-- Source/identity/rate policy.
+- Source/identity/rate policies.
 - Path/header/body validation.
-- Rule chống bot hoặc anomaly.
-- CORS/configuration misunderstanding.
-- Parser rejection.
+- Bot or anomaly rules.
+- CORS/configuration mismatches.
+- Parser rejections.
 
-Nếu WAF sinh response, **backend không nhất thiết nhận request**.
+When the WAF generates the reply, **the backend never receives the request**.
 
-### 25.3. Điều tra đúng lớp
+### 25.3. Proper Layer-Specific Investigation
 
-1. Thu **gateway/WAF transaction ID**, policy rule và timestamp.
-2. Xác định 403 đến từ **WAF hay backend**, thông qua logs/response source.
-3. Đối chiếu **request method, normalized path, Host, content length và client identity**, tất cả đã redacted.
-4. Kiểm tra **policy phù hợp role/source/application contract**.
-5. Dùng **test identity và valid request fixture** trong staging để xác nhận false positive nếu có.
-6. Nếu cần exception, áp **scope hẹp với owner, TTL, negative test**, không tắt cả WAF.
+1. Collect **gateway/WAF transaction ID**, policy rule, and timestamp.
+2. Confirm whether 403 came from **WAF or backend** via logs/response sources.
+3. Compare redacted **request method, normalized path, `Host`, content length, and client identity**.
+4. Verify **policy alignment with roles/sources/app contracts**.
+5. Use a **test identity and valid request fixture** in staging to confirm false positives.
+6. If an exception is needed, apply a **narrow scope with owner, TTL, and negative test**, never disabling the whole WAF.
 
-### 25.4. Bài học
+### 25.4. Lesson
 
-Một HTTP 403 trong client trace **không chứng minh backend đã từ chối**. Muốn biết điểm từ chối, cần xác định **chính xác hop tạo response**.
+An HTTP 403 in a client trace **does not prove the backend rejected the request**. Pinpoint the **exact hop that generated the response**.
 
-## 26. Case study 6: POST upload làm rò dữ liệu qua bản PCAP hỗ trợ
+## 26. Case Study 6: POST Upload Leaks Data Through Support PCAP
 
-### 26.1. Tình huống
+### 26.1. Situation
 
-Trong một sự cố upload chậm trên HTTP plaintext nội bộ, kỹ sư thu **full PCAP** ở server interface rồi gửi file cho nhóm lớn để cùng đọc. PCAP chứa các **multipart form fields**, filename và dữ liệu tài liệu thật.
+During a slow-upload incident over internal plaintext HTTP, an engineer takes a **full PCAP** on the server interface and shares the file with a large group to inspect. The PCAP holds **multipart form fields**, filenames, and real document data.
 
-### 26.2. Vấn đề
+### 26.2. Problem
 
-Vấn đề không chỉ là HTTP request latency. Việc chia sẻ PCAP không có scope tạo ra **rủi ro lộ dữ liệu mới**:
+The issue extends beyond HTTP latency. Broadly sharing raw PCAPs creates a **new data exposure incident**:
 
-- Multipart payload có thể chứa **file bytes**.
-- Query/body có thể chứa **PII, token, session IDs**.
-- Một PCAP có thể chứa **các requests không liên quan** cùng thời điểm.
-- File có thể còn tồn tại sau khi incident được đóng.
-- Người đọc cần biết request framing có thể vô tình xem toàn bộ content.
+- Multipart payloads contain **file bytes**.
+- Queries/bodies contain **PII, tokens, session IDs**.
+- Captures hold **unrelated concurrent requests**.
+- Files linger past incident closure.
+- Readers investigating framing inadvertently view full contents.
 
-### 26.3. Phương pháp đúng
+### 26.3. Proper Handling
 
-1. Dừng phân phối PCAP rộng và áp quyền truy cập theo **incident/data-handling process**.
-2. Ưu tiên **request ID, method, route template, body size, duration, retries và status** thay vì raw payload.
-3. Nếu cần chứng cứ raw bytes, giới hạn **phạm vi, approver, retention, encryption và chain of custody**.
-4. Làm sạch artifacts trước khi đưa vào ticket/QA documentation, bảo đảm không giữ credential hoặc file thật.
-5. Đánh giá liệu có cần **rotation/incident notification** theo chính sách nếu sensitive data đã bị lộ ngoài scope.
-6. Sau khắc phục, giảm khả năng lập lại qua **logging standards, packet capture SOP và đào tạo**.
+1. Halt broad distribution and restrict access under the **incident/data-handling process**.
+2. Prefer **request IDs, methods, route templates, body sizes, durations, retries, and statuses** over raw payloads.
+3. When raw bytes are truly needed, bound **scope, approver, retention, encryption, and chain of custody**.
+4. Sanitize artifacts before placing them in tickets/QA docs, ensuring zero real credentials or files remain.
+5. Assess whether **rotation/incident notification** is required if sensitive data left authorized scope.
+6. Afterward, reduce recurrence via **logging standards, packet capture SOPs, and training**.
 
-### 26.4. Bài học
+### 26.4. Lesson
 
-**Kỹ thuật đọc được HTTP plaintext là một khả năng nhạy cảm**, phải giới hạn sử dụng theo nhiệm vụ; bảo vệ request contents cũng là trách nhiệm của đội giám sát mạng.
+**Being able to read plaintext HTTP is a sensitive capability** that must be task-scoped; protecting request contents is part of network monitoring duty.
 
-## 27. Đo chất lượng capture và độ tin cậy của HTTP parser
+## 27. Measuring Capture Quality and HTTP Parser Reliability
 
-Một packet analyzer có thể hiển thị **request hợp lệ với độ tin cậy thấp** nếu capture thiếu đầu luồng, packet bị drop hoặc traffic đi qua một path khác. Vì vậy cần đo chất lượng nguồn dữ liệu trước khi biến nó thành security KPI.
+A packet analyzer can display **seemingly valid requests with low confidence** if captures missed stream starts, dropped packets, or missed paths. Measure data source quality before turning it into security KPIs.
 
-### 27.1. Các chỉ số hữu ích
+### 27.1. Useful Metrics
 
-| Metric | Điều cần đo | Rủi ro diễn giải |
+| Metric | What to Measure | Interpretation Risk |
 | --- | --- | --- |
-| **In-scope path coverage** | % đường cần giám sát có sensor/flow evidence | Một sensor online không đồng nghĩa mọi subnet được bao phủ |
-| **Bidirectional capture coverage** | % test flows có client→server và server→client | Không thấy response không chắc server không phản hồi |
-| **Packet drop rate** | Drops/overruns theo sensor/interface khi khả dụng | Counters không có không đồng nghĩa 0 drops |
-| **Full-stream observation** | % eligible connections có handshake/đầu stream đầy đủ | Midstream không thể parse request đầu |
-| **HTTP decode rate** | % eligible plaintext HTTP flows parser xử lý được | Không tính TLS encrypted thành parser failure |
-| **Request message completeness** | % parsed requests có header và framing đầy đủ | Body có thể streaming hoặc không được lưu theo privacy |
-| **Application correlation rate** | % requests map được tới app request ID | Client-supplied ID có thể sai |
-| **Timestamp/clock quality** | Event-time skew và ingestion delay | Time mismatch tạo false join |
-| **Schema/parser version coverage** | % events có nguồn/phiên bản parser rõ ràng | Parser upgrade làm đổi ý nghĩa fields |
-| **PII/credential redaction compliance** | % logs theo data-handling policy | Full payload làm tăng security risk |
+| **In-scope path coverage** | % of monitored paths with sensor/flow evidence | One online sensor does not cover every subnet |
+| **Bidirectional capture coverage** | % of test flows with client→server and server→client | Missing responses don't prove silent servers |
+| **Packet drop rate** | Sensor/interface drops/overruns where available | Missing counters do not mean 0 drops |
+| **Full-stream observation** | % of eligible connections with complete handshake/stream start | Midstream cannot parse initial request |
+| **HTTP decode rate** | % of eligible plaintext HTTP flows decoded by parser | Never count encrypted TLS as parser failure |
+| **Request message completeness** | % of parsed requests with full headers and framing | Bodies may stream or be omitted for privacy |
+| **Application correlation rate** | % of requests mapped to app request IDs | Client-supplied IDs can mislead |
+| **Timestamp/clock quality** | Event-time skew and ingestion lag | Time drift produces false joins |
+| **Schema/parser version coverage** | % of events tagging parser source/version | Upgrades change field semantics |
+| **PII/credential redaction compliance** | % of logs meeting data-handling policies | Full payloads increase security risk |
 
-### 27.2. Denominator phải chỉ rõ loại traffic
+### 27.2. Denominators Must Specify Traffic Types
 
-Ví dụ:
+For example:
 
 \[
 \text{HTTP/1.1 parse coverage} =
-\frac{\text{số kết nối HTTP/1.1 plaintext đủ dữ liệu được parser nhận}}
-{\text{số kết nối HTTP/1.1 plaintext eligible được quan sát}} \times 100\%
+\frac{\text{plaintext HTTP/1.1 connections with sufficient data decoded by parser}}
+{\text{eligible plaintext HTTP/1.1 connections observed}} \times 100\%
 \]
 
-Chỉ số này **không bao gồm** HTTPS/HTTP2/HTTP3 mà passive sensor không đọc plaintext theo thiết kế. Cần báo riêng những traffic types **not observable by design**, **unsupported parser** và **not captured**.
+This metric **excludes** HTTPS/HTTP2/HTTP3 where passive sensors are not designed to read plaintext. Report **`not observable by design`**, **`unsupported parser`**, and **`not captured`** separately.
 
-### 27.3. Data quality có nhiều trạng thái
+### 27.3. Data Quality Has Multiple States
 
 ~~~text
 observed_full_http_request
@@ -1180,77 +1180,77 @@ not_in_instrumented_path
 unknown
 ~~~
 
-Không gộp tất cả các trạng thái thành **“request không xảy ra”**.
+Never collapse all these states into **"the request never occurred."**
 
-### 27.4. Quy tắc kết luận có confidence
+### 27.4. Confidence-Bounded Conclusions
 
-Một incident note có thể ghi:
+An incident note might read:
 
-> Ở sensor S1 trong khoảng UTC đã xác định, một HTTP/1.1 POST plaintext tới /api/check được tái ghép đầy đủ, request body framing hợp lệ. Application log cùng request ID ghi nhận server đã trả 200. Không có bằng chứng trong những nguồn này cho các hoạt động downstream ngoài phạm vi app log.
+> On sensor S1 during the specified UTC window, one plaintext HTTP/1.1 POST to `/api/check` was completely reassembled with valid body framing. Application logs sharing the same request ID confirm the server returned 200. These sources contain no evidence of downstream operations beyond app-log scope.
 
-Kết luận này mạnh hơn “PCAP chứa POST nên dữ liệu đã được ghi thành công” vì chỉ rõ **nguồn, hop, kết quả và giới hạn**.
+This beats "PCAP shows POST so data was saved" by specifying **source, hop, outcome, and limits**.
 
-## 28. Runbook khi cần đọc HTTP request phục vụ sự cố
+## 28. Runbook When Reading HTTP Requests for Incidents
 
-### 28.1. Giai đoạn 1 — Xác định câu hỏi và quyền truy cập
+### 28.1. Phase 1 — Define Question and Access Scope
 
-Trước khi capture, viết cụ thể:
+Before capturing, document:
 
-- **Câu hỏi:** cần xác minh method/path? 4xx/5xx đến từ đâu? Có body truncation? Có proxy rewrite Host?
-- **Resource owner** và thời gian sự cố.
-- **Source/destination/port/protocol** dự kiến; IPv4/IPv6, VPN/NAT/proxy.
-- **Scope pháp lý/nội bộ**: có quyền thu plaintext headers/body không?
-- Có thể dùng **access log hoặc trace ID** thay PCAP không?
-- Nếu cần PCAP: chọn **điểm capture, filter, thời lượng, lưu trữ và retention**.
+- **Question:** verify method/path? Where do 4xx/5xx originate? Body truncation? Proxy rewriting `Host`?
+- **Resource owner** and incident time.
+- Expected **source/destination/port/protocol**; IPv4/IPv6, VPN/NAT/proxy.
+- **Legal/internal scope**: are plaintext headers/bodies authorized?
+- Can **access logs or trace IDs** replace PCAP?
+- If PCAP is needed: pick **capture point, filter, duration, storage, and retention**.
 
-### 28.2. Giai đoạn 2 — Xác định đúng hop và protocol
+### 28.2. Phase 2 — Pinpoint Exact Hop and Protocol
 
 ~~~mermaid
 flowchart TD
-    A["Cần xác minh HTTP request"] --> B{"Có app/proxy log hợp lệ đủ thông tin?"}
-    B -->|Có| C["Dùng log đã redacted + request ID"]
-    B -->|Không| D{"Authorized capture scope?"}
-    D -->|Không| E["Dừng và xin approval/scope"]
-    D -->|Có| F{"Traffic plaintext HTTP tại vantage?"}
-    F -->|Có| G["Capture hẹp → TCP reassembly → HTTP parse"]
-    F -->|Không, HTTPS/HTTP2/3 encrypted| H["Dùng endpoint/terminator logs theo quyền"]
+    A["Need to verify HTTP request"] --> B{"Valid app/proxy logs have enough detail?"}
+    B -->|Yes| C["Use redacted logs + request ID"]
+    B -->|No| D{"Authorized capture scope?"}
+    D -->|No| E["Stop and request approval/scope"]
+    D -->|Yes| F{"Plaintext HTTP at vantage?"}
+    F -->|Yes| G["Narrow capture → TCP reassembly → HTTP parse"]
+    F -->|No, HTTPS/HTTP2/3 encrypted| H["Use authorized endpoint/terminator logs"]
     G --> I["Correlate response/application outcome"]
     H --> I
     C --> I
 ~~~
 
-### 28.3. Giai đoạn 3 — Thu bằng chứng an toàn
+### 28.3. Phase 3 — Collect Evidence Safely
 
-1. Capture **trước khi tái hiện** nếu cần xem request đầu.
-2. Dùng **giới hạn host/port/interface/time** và kiểm tra counters.
-3. Chọn **test identity**, dùng nội dung không nhạy cảm.
-4. Lưu **timestamp UTC và capture point**; chú ý server/host clock skew.
-5. Chạy request từ client đã ủy quyền, ghi **curl request/response details** đã sanitized.
-6. Kiểm tra **message body size/framing** thay vì lưu raw payload nếu không cần.
-7. Dừng capture ngay khi đủ evidence.
+1. Start capture **before reproduction** to catch connection start.
+2. Enforce **host/port/interface/time bounds** and check counters.
+3. Use a **test identity** and non-sensitive payloads.
+4. Record **UTC timestamps and capture point**, tracking host clock skew.
+5. Run requests from an authorized client, logging sanitized **`curl` request/response details**.
+6. Inspect **message body size/framing** rather than saving raw payloads unnecessarily.
+7. Stop capture immediately once sufficient evidence exists.
 
-### 28.4. Giai đoạn 4 — Phân tích và xác nhận
+### 28.4. Phase 4 — Analyze and Confirm
 
-| Câu hỏi | Source đầu tiên | Source xác nhận |
+| Question | Primary Source | Corroborating Source |
 | --- | --- | --- |
-| Client có gửi GET/POST? | Client log/HTTP plaintext capture | Proxy/app log |
-| Host/path là gì? | HTTP parser ở hop có plaintext | App routing logs |
-| Body có đủ không? | TCP reassembly + HTTP framing | Server bytes-read/error log |
-| 403 do đâu? | Proxy/WAF response event | Backend request absence/authorization log |
-| Server có nhận request? | Backend access log | App trace/transaction |
-| User/device nào gửi? | Authenticated proxy/app identity | NAT/EDR/IdP correlation |
-| Có direct bypass không? | Firewall/flow evidence | PEP/proxy/access inventory |
-| Request là HTTP/2/3? | ALPN/proxy/browser/app logs | Protocol-aware parser/terminator evidence |
+| Did client send GET/POST? | Client logs / plaintext HTTP capture | Proxy/app logs |
+| What were Host/path? | HTTP parser at plaintext hop | App routing logs |
+| Was body complete? | TCP reassembly + HTTP framing | Server bytes-read/error logs |
+| Where did 403 originate? | Proxy/WAF response event | Backend request absence / authz logs |
+| Did server receive request? | Backend access logs | App traces/transactions |
+| Which user/device sent it? | Authenticated proxy/app identity | NAT/EDR/IdP correlation |
+| Was there a direct bypass? | Firewall/flow evidence | PEP/proxy/access inventory |
+| Was request HTTP/2/3? | ALPN/proxy/browser/app logs | Protocol-aware parser/terminator evidence |
 
-### 28.5. Giai đoạn 5 — Đưa ra kết luận, dọn dẹp
+### 28.5. Phase 5 — Conclude and Clean Up
 
-- Viết rõ **observed / inferred / confirmed**, nơi quan sát và quality caveats.
-- Không trích **Authorization, Cookie, private user data, API keys** vào bản báo cáo.
-- Gắn **owner và remediation** cho từng finding, cùng evidence revalidation.
-- Kiểm tra có **PCAP/data dump** vượt scope đã được tạo không và xử lý đúng.
-- Đóng lab/capture, xóa dữ liệu tạm theo retention, không để server demo mở port lâu dài.
+- Explicitly mark **observed / inferred / confirmed**, observation point, and quality caveats.
+- Never paste **`Authorization`, `Cookie`, private user data, or API keys** into reports.
+- Assign **owner and remediation** per finding plus revalidation evidence.
+- Check whether out-of-scope **PCAPs/data dumps** were created and handle appropriately.
+- Close labs/captures, purge temp data per retention, and never leave demo ports open long-term.
 
-### 28.6. Mẫu incident evidence
+### 28.6. Incident Evidence Template
 
 ~~~text
 Case ID / owner / UTC time window:
@@ -1269,140 +1269,140 @@ Fix, positive/negative validation, rollback:
 PCAP/log access controls and retention:
 ~~~
 
-## 29. Ma trận kiểm thử đọc HTTP request trong lab
+## 29. Lab Test Matrix for Reading HTTP Requests
 
-Tất cả tests đều dùng **localhost hoặc staging được cấp phép**, hạn chế số lần/gói và không đưa credentials thật. Với h2c/HTTP3 và TLS variations, cần test server có hỗ trợ tương ứng; server Python mẫu ở mục 10 **chỉ dùng HTTP/1.1 plaintext**.
+All tests use **localhost or authorized staging**, bounded runs/packets, and zero real credentials. For `h2c`/HTTP3 and TLS variants, use servers supporting them; the Python server in Section 10 **handles plaintext HTTP/1.1 only**.
 
-| Test | Kịch bản | Expected evidence |
+| Test | Scenario | Expected Evidence |
 | --- | --- | --- |
-| **P1 – HTTP/1.1 GET** | curl tới localhost /health | Parser thấy GET, Host, URI; server 200 |
-| **P2 – HTTP/1.1 POST** | JSON 15 bytes tới /api/check | Parser thấy POST, Content-Length=15, server đọc 15 bytes |
-| **P3 – Query encoding** | Path/query chứa percent-encoding giả | Raw request target được giữ, normalized path ghi riêng |
-| **P4 – Keep-alive** | Hai requests hợp lệ trên một connection test | Hai HTTP messages, một TCP stream nếu client thật sự reuse |
-| **P5 – Headers case-insensitivity** | Host vs host trong lab | Parser xử lý cùng field semantics |
-| **P6 – Separate response** | Request GET nhận 200 | Status nằm trong response, không trong request |
-| **P7 – TCP segmentation** | Lab network tạo header/body qua nhiều segments | Reassembly vẫn tái dựng một request |
-| **P8 – TCP retransmission** | Controlled loss/retransmission trong lab | Không nhân đôi HTTP request count |
-| **N1 – Partial capture** | Bắt midstream có chủ đích | Parser đánh dấu incomplete, không tự bịa request |
-| **N2 – Capture truncation** | Lab snaplen thấp | Trường/body thiếu được đánh dấu, có quality alert |
-| **N3 – Wrong interface/filter** | Capture sai loopback/port trong lab | Không thấy flow, kiểm tra vantage trước khi kết luận |
-| **N4 – TLS encrypted** | Owned HTTPS lab endpoint | Passive capture không đọc HTTP method/path/body |
-| **P9 – Authorized TLS termination** | Reverse proxy lab có access log | Proxy có HTTP details, upstream passive vẫn encrypted |
-| **P10 – HTTP/2 capable lab** | Server và client có h2/h2c hỗ trợ | Request có pseudo-headers/streams, không HTTP/1.1 text line |
-| **P11 – HTTP/3 capable lab** | QUIC/HTTP3 supported endpoints | UDP/QUIC observed, HTTP request content không plaintext passive |
-| **P12 – CONNECT** | Test forward proxy do tổ chức sở hữu | CONNECT authority visible ở HTTP hop; inner HTTPS không |
-| **N5 – Untrusted XFF** | Test client gửi X-Forwarded-For giả | Gateway/app không tin IP nếu không qua trusted chain |
-| **N6 – Content-Length inconsistency** | Safe invalid-body fixture trong staging | Parser/server reject hoặc xử lý nhất quán theo policy |
-| **P13 – 100 Continue** | Owned client/server hỗ trợ | 100 interim và final response được phân biệt |
-| **P14 – Multipart test** | Dummy file/test fields | Multipart parser hiểu boundary; PCAP được bảo vệ |
-| **P15 – Compression** | Gửi payload gzip giả vào endpoint lab có hỗ trợ | Content-Encoding giải thích body bytes |
-| **P16 – Proxy/WAF deny** | Controlled policy deny trên staging | Proxy 403 có transaction ID, backend có thể không nhận |
-| **N7 – Data protection** | Dummy token/cookie có thể nhận biết | Logs/reports che token; raw captures xử lý theo policy |
-| **P17 – NAT correlation** | Two test clients qua known NAT | Không gán nhầm cùng public IP là cùng user |
-| **F1 – Sensor outage** | Controlled collector failure | Monitoring thể hiện mất coverage, không báo “0 traffic” |
+| **P1 – HTTP/1.1 GET** | `curl` to localhost `/health` | Parser sees GET, Host, URI; server 200 |
+| **P2 – HTTP/1.1 POST** | 15-byte JSON to `/api/check` | Parser sees POST, Content-Length=15, server reads 15 bytes |
+| **P3 – Query encoding** | Path/query with synthetic percent-encoding | Raw request target preserved, normalized path noted separately |
+| **P4 – Keep-alive** | Two valid requests on one test connection | Two HTTP messages, one TCP stream if client reuses |
+| **P5 – Header case-insensitivity** | `Host` vs. `host` in lab | Parser handles identical field semantics |
+| **P6 – Separate response** | GET request returns 200 | Status resides in response, not request |
+| **P7 – TCP segmentation** | Lab splits header/body across segments | Reassembly reconstructs one request |
+| **P8 – TCP retransmission** | Controlled loss/retransmission in lab | Does not double HTTP request count |
+| **N1 – Partial capture** | Intentional midstream capture | Parser marks incomplete; does not fabricate request |
+| **N2 – Capture truncation** | Low lab snaplen | Missing fields/body flagged with quality warning |
+| **N3 – Wrong interface/filter** | Capture wrong loopback/port in lab | Flow absent; verify vantage before concluding |
+| **N4 – TLS encrypted** | Owned HTTPS lab endpoint | Passive capture cannot read HTTP method/path/body |
+| **P9 – Authorized TLS termination** | Lab reverse proxy with access logs | Proxy logs HTTP details; upstream passive stays encrypted |
+| **P10 – HTTP/2 capable lab** | Supporting h2/h2c server and client | Request uses pseudo-headers/streams, not HTTP/1.1 text lines |
+| **P11 – HTTP/3 capable lab** | QUIC/HTTP3-capable endpoints | UDP/QUIC observed; HTTP request unreadable passively |
+| **P12 – CONNECT** | Organization-owned forward proxy test | CONNECT authority visible on HTTP hop; inner HTTPS hidden |
+| **N5 – Untrusted XFF** | Test client sends spoofed `X-Forwarded-For` | Gateway/app rejects IP outside trusted chain |
+| **N6 – `Content-Length` mismatch** | Safe invalid-body fixture in staging | Parser/server rejects or handles consistently per policy |
+| **P13 – `100 Continue`** | Supporting owned client/server | `100` interim and final response distinguished |
+| **P14 – Multipart test** | Dummy files/test fields | Multipart parser handles boundaries; PCAP protected |
+| **P15 – Compression** | Synthetic gzip payload to supporting lab endpoint | `Content-Encoding` explains body bytes |
+| **P16 – Proxy/WAF deny** | Controlled policy deny in staging | Proxy 403 has transaction ID; backend may see nothing |
+| **N7 – Data protection** | Recognizable dummy token/cookie | Logs/reports mask token; raw captures handled per policy |
+| **P17 – NAT correlation** | Two test clients behind known NAT | Shared public IP not assigned to one user |
+| **F1 – Sensor outage** | Controlled collector failure | Monitoring flags lost coverage, not "0 traffic" |
 
-### 29.1. Positive controls là bắt buộc
+### 29.1. Positive Controls Are Mandatory
 
-Nếu negative test không kết nối được, nguyên nhân có thể là **app down, DNS sai, route hỏng**, không phải firewall/authorization. Cần **positive control ở cùng thời điểm** để chứng minh resource vẫn hoạt động và **deny event tại đúng enforcement point**.
+If a negative test fails to connect, the cause could be **app down, broken DNS, or broken routing**, not firewall/authorization. Run a **concurrent positive control** proving the resource is healthy and **the deny event came from the intended enforcement point**.
 
-### 29.2. Test pass phải có giới hạn chính xác
+### 29.2. Test Passes Carry Exact Scope
 
-Một báo cáo “P1–P17 đều PASS” không chứng minh hệ thống production hoàn toàn an toàn. Nó chứng minh **bộ test đã chọn đạt trong môi trường/cấu hình/time window xác định**. Khi app, parser, proxy route hoặc network policy đổi, phải revalidate phù hợp.
+Reporting "P1–P17 all PASS" does not prove production is invulnerable. It proves **the selected suite passed in the defined environment, config, and window**. Revalidate whenever apps, parsers, proxy routes, or policies change.
 
-### 29.3. Gắn parser version và source
+### 29.3. Record Parser Version and Source
 
-TShark/Wireshark, Zeek, Suricata, proxy và application logs có **schemas/capabilities khác nhau**. Một test chuẩn phải ghi **phiên bản công cụ, protocol, capture point, IP/port, request ID, privacy treatment và những trường không thể quan sát**.
+TShark/Wireshark, Zeek, Suricata, proxies, and application logs have **different schemas/capabilities**. Standard test records document **tool version, protocol, capture point, IP/port, request ID, privacy handling, and unobservable fields**.
 
-## 30. Quản trị nội dung HTTP, PCAP và bằng chứng
+## 30. Governing HTTP Contents, PCAPs, and Evidence
 
-### 30.1. HTTP plaintext có thể mang secrets ngay trong request line
+### 30.1. Plaintext HTTP Can Expose Secrets in the Request Line
 
-Không chỉ Authorization/Cookie, **query string** cũng có thể chứa API token, personal identifier, reset link hoặc mã giao dịch. Vì vậy:
+Not just `Authorization`/`Cookie`, **query strings** can also carry API tokens, personal IDs, password-reset links, or transaction codes. Therefore:
 
-- Đừng log raw URL rộng nếu chỉ cần **route template**.
-- Hạn chế in **body** vào console hoặc SIEM khi chỉ đang kiểm tra latency.
-- Dùng **request ID**, method, sanitized path, content type/length, status và timestamps.
-- Với yêu cầu điều tra nội dung thật, chỉ cấp quyền **tối thiểu theo nhiệm vụ**, retention hạn chế và dữ liệu được mã hóa/bảo quản đúng.
+- Avoid logging raw URLs broadly when **route templates** suffice.
+- Avoid printing **bodies** to console or SIEM when merely checking latency.
+- Use **request IDs**, methods, sanitized paths, content types/lengths, statuses, and timestamps.
+- For genuine content investigations, enforce **least-privilege task access**, strict retention, and encrypted/controlled storage.
 
-### 30.2. Một bản PCAP không chỉ có request mục tiêu
+### 30.2. A PCAP Rarely Contains Only the Target Request
 
-Nếu dùng capture filter quá rộng, file có thể chứa requests của **nhiều người dùng hoặc hệ thống ngoài scope**. Khi chưa chắc, không gửi bản PCAP nguyên gốc cho toàn nhóm qua chat. Hãy trích **summary đã sanitize** hoặc nhờ người có quyền xem nguồn gốc theo quy trình.
+With broad capture filters, files capture requests from **multiple unrelated users or systems**. When unsure, never drop raw PCAPs into team chats. Share **sanitized summaries** or have authorized personnel inspect the original per workflow.
 
-### 30.3. Phân tách quyền capture, phân tích và công bố
+### 30.3. Separating Capture, Analysis, and Release Privileges
 
-| Khả năng | Kiểm soát cần |
+| Capability | Required Controls |
 | --- | --- |
-| **Bắt packet** | Authorized source/network, ticket và bounded scope |
-| **Đọc nội dung** | Data classification, approved analyst role |
-| **Giải mã TLS** | Điểm/khóa được cấp phép, TLS/PKI/Privacy approval riêng |
-| **Xuất báo cáo** | Redaction, provenance, confidence, đúng người nhận |
-| **Lưu PCAP/key material** | Encryption, RBAC, audit, retention, deletion |
-| **Chia sẻ với vendor** | Hợp đồng, DPA/approval, giới hạn trường dữ liệu |
+| **Capture packets** | Authorized source/network, ticket, and bounded scope |
+| **Read contents** | Data classification, approved analyst role |
+| **Decrypt TLS** | Authorized points/keys, dedicated TLS/PKI/Privacy approval |
+| **Publish reports** | Redaction, provenance, confidence, approved recipients |
+| **Store PCAPs/key material** | Encryption, RBAC, audit, retention, deletion |
+| **Share with vendors** | Contract, DPA/approval, field minimization |
 
-### 30.4. Chứng cứ kỹ thuật phải lưu nguồn gốc
+### 30.4. Technical Evidence Must Preserve Provenance
 
-Ghi **original file hash/integrity metadata** theo quy trình, nguồn thu, filter, sensor ID, timestamps và công cụ parser. Khi tạo bản trích hoặc sanitized PCAP, tách **bản gốc** và **bản dùng để báo cáo**, không thay đổi nội dung bản gốc rồi quên ghi chép.
+Record **original file hash/integrity metadata**, source, filter, sensor ID, timestamps, and parser version per procedure. When generating slices or sanitized PCAPs, separate **originals** from **reporting copies**—never silently alter originals.
 
-### 30.5. Không dùng giải mã như giải pháp mọi sự cố
+### 30.5. Never Treat Decryption as a Universal Fix
 
-Việc bật TLS inspection có thể phá **certificate pinning, mTLS, HTTP/2/3 compatibility**, tăng latency và tạo rủi ro giữ plaintext. Nếu mục tiêu chỉ là biết **method/path/status** của ứng dụng do tổ chức sở hữu, **server-side access log có redaction** thường ít rủi ro và đáng tin hơn triển khai inspection đại trà.
+Enabling TLS inspection can break **certificate pinning, mTLS, and HTTP/2/3 compatibility**, add latency, and create plaintext retention risks. When you only need **method/path/status** for organization-owned apps, **redacted server-side access logs** carry lower risk and higher reliability than blanket inspection.
 
-## 31. Những nhầm lẫn thường gặp
+## 31. Common Mistakes
 
-1. **“Một packet chứa toàn bộ HTTP request.”** Request là message được xây trên TCP byte stream.
-2. **“HTTP request và HTTP response là cùng thứ.”** Request có method/target; response có status.
-3. **“Thấy POST nghĩa giao dịch đã ghi thành công.”** Phải kiểm tra response và application audit.
-4. **“Request-line trong mọi HTTP đều là GET /path HTTP/1.1.”** HTTP/2/3 dùng binary frames/pseudo-headers.
-5. **“TCP port 80 luôn là HTTP.”** Ports không chứng minh protocol.
-6. **“TCP/443 luôn chứa HTTP body.”** HTTPS mã hóa application content.
-7. **“Wireshark không thấy http.request nên không có HTTP.”** Có thể là TLS/QUIC, capture sai hoặc parser thiếu.
-8. **“HTTP/3 nằm trong TCP stream.”** HTTP/3 chạy trên QUIC/UDP.
-9. **“QUIC Initial đọc được thì HTTP/3 path cũng đọc được.”** HTTP content vẫn được bảo vệ.
-10. **“ClientHello SNI chứng minh HTTP URL cụ thể.”** SNI không phải path/query/body.
-11. **“Có server TLS private key là đọc được mọi TLS 1.3 PCAP.”** Forward secrecy làm giả định này sai.
-12. **“Content-Length là số ký tự hoặc tổng packet bytes.”** Nó chỉ số octets content theo framing.
-13. **“Mọi POST đều có Content-Length.”** Chunked/khác phương thức framing có thể áp dụng.
-14. **“Body bắt đầu sau header đầu tiên.”** Body bắt đầu sau kết thúc header section CRLF CRLF.
-15. **“Một dòng trống nghĩa body luôn tồn tại.”** Request có thể không có content.
-16. **“GET không bao giờ mang message content.”** Không nên suy tuyệt đối chỉ từ method; semantics của body trên GET không được định nghĩa chung.
-17. **“Content-Type cho biết dữ liệu luôn đúng định dạng.”** Header do client cung cấp, parser phải validate.
-18. **“Content-Encoding gzip chính là TLS encryption.”** Compression và transport encryption là hai lớp khác nhau.
-19. **“Chunk size là số thập phân.”** Trong HTTP/1.1 chunked, size được biểu diễn bằng hex.
-20. **“Content-Length và Transfer-Encoding không bao giờ cần review.”** Parser inconsistency có thể tạo ambiguity.
-21. **“Retransmitted segment là HTTP request mới.”** TCP retransmission chỉ phát lại bytes.
-22. **“Một TCP connection bằng một HTTP request.”** Keep-alive, pipelining/multiplexing phá quan hệ đó.
-23. **“TCP stream ID là transaction ID chung toàn hệ thống.”** Nó chỉ cục bộ trong capture.
-24. **“HTTP 200 nằm trong request.”** 200 nằm trong response.
-25. **“HTTP 403 luôn do backend tạo.”** Proxy, WAF hoặc gateway cũng có thể trả 403.
-26. **“Thấy 100 Continue nghĩa thao tác đã xong.”** Đó là interim response.
-27. **“GET 301 rồi GET 200 nghĩa user nhấp hai lần.”** Có thể do redirect.
-28. **“Host và X-Forwarded-For là bằng chứng identity.”** Các giá trị có thể được client tự khai.
-29. **“Forward proxy destination IP luôn là IP đích ứng dụng.”** Có thể là proxy hop.
-30. **“CONNECT hiển thị được URL bên trong HTTPS tunnel.”** Thường chỉ thấy authority/tunnel setup.
-31. **“Cùng NAT IP là cùng một người.”** Nhiều clients có thể dùng chung source IP.
-32. **“Thiếu response trong PCAP nghĩa server không trả.”** Có thể capture một chiều.
-33. **“Đọc payload trong packet bytes dễ hơn Follow TCP Stream.”** Segmentation/retransmissions có thể làm sai.
-34. **“Display filter có thể khôi phục packet chưa capture.”** Nó chỉ lọc packets hiện có.
-35. **“BPF filter có thể lọc bằng http.request.method.”** BPF thông thường không parse HTTP method như display filter.
-36. **“HTTP/2 Connection header được xử lý y hệt HTTP/1.1.”** HTTP/2 có quy tắc riêng cho connection-specific headers.
-37. **“Mọi http.log của Zeek đều ghi body và credentials.”** Logs/schema/config có thể chỉ ghi metadata.
-38. **“NetFlow/IPFIX tương đương PCAP chi tiết.”** Flow aggregation khác packet-level capture.
-39. **“Không có app log nghĩa request không tới server.”** Có thể log sampling, ingestion delay, khác hop.
-40. **“Request ID client cung cấp là bằng chứng không thể giả.”** Cần normalize/trust boundary.
-41. **“Capture càng rộng càng tốt.”** Dễ thu ngoài scope, tăng privacy/retention risk.
-42. **“PCAP đã mã hóa thì không nhạy cảm.”** Metadata, DNS, session keys ngoài band vẫn có thể nhạy cảm.
-43. **“Dùng curl -v với token thật rồi gửi log cho mọi người là vô hại.”** Verbose output có thể để lộ secrets.
-44. **“Có khả năng giải mã nghĩa có quyền thu nội dung.”** Kỹ thuật và authorization khác nhau.
-45. **“Một HTTP request hợp lệ nghĩa request được phép.”** Authentication/authorization ở app và gateway quyết định.
-46. **“Không cần positive control khi negative test timeout.”** Timeout có thể do app outage, không phải policy.
-47. **“Một lần parser PASS chứng minh toàn production được giám sát.”** Cần coverage/quality/unknowns và nhiều protocol paths.
-48. **“TLS inspection luôn tốt cho mọi ứng dụng.”** Có thể xung đột mTLS/pinning, privacy và availability.
+1. **"One packet holds an entire HTTP request."** Requests are built over TCP byte streams.
+2. **"HTTP requests and HTTP responses are the same thing."** Requests carry method/target; responses carry status.
+3. **"Seeing POST means the transaction succeeded."** Verify the response and application audit.
+4. **"Every HTTP request line looks like `GET /path HTTP/1.1`."** HTTP/2/3 use binary frames and pseudo-headers.
+5. **"TCP port 80 is always HTTP."** Ports do not prove protocols.
+6. **"TCP/443 always holds readable HTTP bodies."** HTTPS encrypts application content.
+7. **"Wireshark shows no `http.request`, so there was no HTTP."** Could be TLS/QUIC, wrong capture, or missing parser.
+8. **"HTTP/3 rides inside TCP streams."** HTTP/3 runs over QUIC/UDP.
+9. **"Since QUIC Initial is readable, HTTP/3 paths are readable too."** HTTP contents remain protected.
+10. **"ClientHello SNI proves a specific HTTP URL."** SNI is not path/query/body.
+11. **"Server TLS private keys decrypt any TLS 1.3 PCAP."** Forward secrecy invalidates this.
+12. **"`Content-Length` is character count or total packet bytes."** It counts content octets per framing.
+13. **"Every POST uses `Content-Length`."** Chunked/other framing applies too.
+14. **"The body begins right after the first header."** Bodies follow the header terminator `CRLF CRLF`.
+15. **"A blank line means a body always exists."** Requests can have empty content.
+16. **"GET never carries message content."** Do not make absolute rules solely from method; GET body semantics are undefined/unusual.
+17. **"`Content-Type` guarantees valid data format."** It is client-supplied; parsers must validate.
+18. **"`Content-Encoding: gzip` is TLS encryption."** Compression and transport encryption are separate layers.
+19. **"Chunk sizes are decimal."** In HTTP/1.1 chunked encoding, sizes are hexadecimal.
+20. **"`Content-Length` and `Transfer-Encoding` never need review."** Parser disagreements create ambiguity.
+21. **"A retransmitted segment is a new HTTP request."** TCP retransmission only resends bytes.
+22. **"One TCP connection equals one HTTP request."** Keep-alive and pipelining/multiplexing break that 1:1 link.
+23. **"TCP stream ID is a global transaction ID."** It is local to one capture file.
+24. **"HTTP 200 sits in the request."** `200` belongs to the response.
+25. **"HTTP 403 always comes from the backend."** Proxies, WAFs, or gateways also return 403.
+26. **"Seeing `100 Continue` means the operation finished."** It is an interim response.
+27. **"GET 301 then GET 200 means the user clicked twice."** Redirects trigger follow-up requests.
+28. **"`Host` and `X-Forwarded-For` prove identity."** Clients can spoof both values.
+29. **"Forward proxy destination IP is always the app server IP."** It may be the proxy hop.
+30. **"`CONNECT` reveals URLs inside an HTTPS tunnel."** Normally only authority/tunnel setup is visible.
+31. **"Same NAT IP means the same person."** Many clients share one source IP.
+32. **"Missing response in PCAP means server never replied."** Captures can be one-directional.
+33. **"Reading payload in Packet Bytes is easier than Follow TCP Stream."** Segmentation and retransmissions distort single packets.
+34. **"Display filters can recover uncaptured packets."** They only filter already-captured packets.
+35. **"BPF capture filters can filter by `http.request.method`."** Standard BPF does not parse HTTP methods like display filters.
+36. **"HTTP/2 `Connection` headers work identically to HTTP/1.1."** HTTP/2 imposes strict rules banning connection-specific headers.
+37. **"Every Zeek `http.log` records bodies and credentials."** Configs/schemas often log metadata only.
+38. **"NetFlow/IPFIX equals detailed PCAP."** Flow aggregation differs from packet-level capture.
+39. **"No app log means the request never hit the server."** Log sampling, ingestion delay, or another hop may explain it.
+40. **"Client-supplied request IDs are unforgeable proof."** Enforce normalization and trust boundaries.
+41. **"Wider captures are always better."** Pulls out-of-scope data, raising privacy/retention risk.
+42. **"Encrypted PCAPs aren't sensitive."** Metadata, DNS, and out-of-band session keys remain sensitive.
+43. **"Sharing `curl -v` logs containing real tokens is harmless."** Verbose output leaks secrets.
+44. **"Having decryption capability means authorization to read contents."** Technical capability differs from authorization.
+45. **"A valid HTTP request means an authorized request."** App and gateway authentication/authorization govern access.
+46. **"No positive control is needed when a negative test times out."** Timeout may stem from app outage rather than policy.
+47. **"One passing parser test proves all production traffic is monitored."** Requires coverage/quality/unknown tracking across all protocols.
+48. **"TLS inspection is always good for every app."** Conflicts with mTLS, pinning, privacy, and availability.
 
-## 32. Bài tập vận dụng và gợi ý đáp án
+## 32. Practice Exercises and Suggested Answers
 
-### Bài 1 — Đọc request line
+### Exercise 1 — Reading a Request Line
 
-Cho request:
+Given:
 
 ~~~http
 GET /reports?month=11&format=json HTTP/1.1
@@ -1411,13 +1411,13 @@ Accept: application/json
 
 ~~~
 
-**Câu hỏi:** method là gì? Request target là gì? Host nằm ở đâu? HTTP status có trong ví dụ chưa?
+**Questions:** What is the method? What is the request-target? Where is the Host? Is an HTTP status present here?
 
-**Gợi ý:** method **GET**; target **/reports?month=11&format=json**; authority trong **Host**; chưa thấy response nên **không có status**.
+**Hint:** method **`GET`**; target **`/reports?month=11&format=json`**; authority in **`Host`**; no response is shown so **no status exists**.
 
-### Bài 2 — Body length
+### Exercise 2 — Body Length
 
-Một lab POST có:
+A lab POST has:
 
 ~~~http
 POST /api/check HTTP/1.1
@@ -1428,117 +1428,117 @@ Content-Length: 15
 {"event":"lab"}
 ~~~
 
-**Câu hỏi:** 15 là số bytes gì? Có tính luôn headers không? Nếu body UTF-8 chứa ký tự tiếng Việt thì dùng số chữ cái để tính được không?
+**Questions:** What does 15 count? Does it include headers? If a UTF-8 body contains accented Vietnamese characters, can you count character count instead?
 
-**Gợi ý:** Content-Length là **số octets của content**, không tính headers; với UTF-8, một ký tự có thể nhiều bytes.
+**Hint:** `Content-Length` counts **content octets**, excluding headers; in UTF-8, single characters can occupy multiple bytes.
 
-### Bài 3 — Phân biệt request và response
+### Exercise 3 — Separating Request and Response
 
-Wireshark hiển thị **POST /api/check HTTP/1.1**, sau đó **HTTP/1.1 403 Forbidden**. Có thể khẳng định backend đã từ chối vì thiếu quyền không?
+Wireshark displays **`POST /api/check HTTP/1.1`**, followed by **`HTTP/1.1 403 Forbidden`**. Can you conclude the backend denied it for missing permissions?
 
-**Gợi ý:** chưa. Status có thể do WAF/proxy/backend; cần **proxy transaction logs + app logs + policy reason**.
+**Hint:** not yet. The status could come from a WAF, proxy, or backend; check **proxy transaction logs + app logs + policy reason**.
 
-### Bài 4 — CONNECT và HTTPS
+### Exercise 4 — CONNECT and HTTPS
 
-Một forward proxy log cho biết client gửi **CONNECT api.partner.example:443**. Analyst kết luận client đã POST tới **/payments/transfer**.
+A forward proxy log shows the client sent **`CONNECT api.partner.example:443`**. An analyst concludes the client POSTed to **`/payments/transfer`**.
 
-**Gợi ý:** kết luận vượt evidence. CONNECT cho biết authority để thiết lập tunnel; **HTTP path bên trong TLS** không nhìn thấy nếu proxy không terminate hoặc không có authorized application logs.
+**Hint:** conclusion goes beyond evidence. `CONNECT` shows the tunnel authority; **HTTP paths inside TLS** are invisible unless the proxy terminates TLS or authorized app logs exist.
 
-### Bài 5 — TCP retransmission
+### Exercise 5 — TCP Retransmission
 
-Một PCAP có hai TCP segments với **cùng sequence byte range** và cùng phần đầu request. Server ghi nhận một request.
+A PCAP shows two TCP segments with the **same sequence byte range** and identical request start. The server logs one request.
 
-**Gợi ý:** nhiều khả năng là retransmission của cùng bytes; dùng TCP reassembly và server logs, không đếm gói thành HTTP requests.
+**Hint:** likely a transport retransmission of identical bytes; use TCP reassembly and server logs rather than counting packets as HTTP requests.
 
-### Bài 6 — Header trust
+### Exercise 6 — Header Trust
 
-Server access log ghi X-Forwarded-For **192.0.2.30**, TCP peer của server là **10.0.1.5**. Có thể xác nhận client IP là 192.0.2.30 ngay không?
+Server access logs record `X-Forwarded-For` **`192.0.2.30`**, while the server's TCP peer is **`10.0.1.5`**. Can you immediately confirm the client IP is `192.0.2.30`?
 
-**Gợi ý:** chưa. Xác định **trusted proxies, NAT mappings, overwrite policy** và authenticated identity. Header có thể bị client spoof.
+**Hint:** not yet. Verify **trusted proxies, NAT mappings, overwrite policies**, and authenticated identity. Headers can be spoofed by clients.
 
-### Bài 7 — Chunked
+### Exercise 7 — Chunked
 
-Trong HTTP/1.1, chunk-size line có **A** và sau đó 10 bytes content. Có gì bất thường không?
+In HTTP/1.1, a chunk-size line shows **`A`** followed by 10 bytes of content. Is anything wrong?
 
-**Gợi ý:** ký tự hex **A** có giá trị thập phân **10**; phù hợp với chunk-size semantics. Phải kiểm tra **CRLF/chunk boundaries** và các chunks tiếp theo.
+**Hint:** hex **`A`** equals decimal **`10`**, matching chunk-size semantics. Still check **CRLF/chunk boundaries** and subsequent chunks.
 
-### Bài 8 — Không thấy HTTP trên HTTPS
+### Exercise 8 — No HTTP Visible Over HTTPS
 
-Một sensor thấy TCP handshake và TLS 1.3 ClientHello tới server, nhưng không có HTTP method/path. Có nên đánh dấu “HTTP parser fail” không?
+A sensor sees a TCP handshake and TLS 1.3 ClientHello to a server, yet zero HTTP methods/paths. Should you mark "HTTP parser failed"?
 
-**Gợi ý:** không; passive sensor không được giải mã thì request content được bảo vệ **by design**. Dùng **proxy/app logs** có thẩm quyền hoặc test HTTPS lab với endpoint diagnostics nếu cần.
+**Hint:** no; when passive sensors lack decryption, request content is protected **by design**. Use authorized **proxy/app logs** or lab HTTPS endpoint diagnostics if needed.
 
-### Bài 9 — HTTP/2 và request count
+### Exercise 9 — HTTP/2 and Request Count
 
-Một connection h2 chứa 12 application requests được ghép thành HTTP/2 streams. Dashboard chỉ có 1 TCP connection.
+One `h2` connection carries 12 application requests multiplexed into HTTP/2 streams. A dashboard shows only 1 TCP connection.
 
-**Gợi ý:** TCP connection count **không bằng HTTP request count**; phải đo HTTP/2 streams/requests ở parser hoặc application logs.
+**Hint:** TCP connection count **does not equal HTTP request count**; measure HTTP/2 streams/requests in parsers or application logs.
 
-### Bài 10 — Thiết kế lab có thể kiểm toán
+### Exercise 10 — Designing an Auditable Lab
 
-Hãy đề xuất bước đo cho một ứng dụng lab dùng HTTP/1.1 GET và POST:
+Propose steps to measure a lab app using HTTP/1.1 GET and POST:
 
-1. Chọn interface/port và **chỉ bind 127.0.0.1**.
-2. Tạo server không log raw body/token và test client curl.
-3. Capture hẹp bằng tcpdump; ghi source/destination và timestamp.
-4. Đọc bằng Wireshark, **Follow TCP Stream** và TShark.
-5. Tách headers, body, response và TCP retransmissions.
-6. Correlate với app log theo **X-Lab-Trace** do lab kiểm soát.
-7. Trình bày **observed, inferred, unknown**.
-8. Dừng capture, che nội dung nhạy cảm và dọn file lab.
+1. Select interface/port and **bind only `127.0.0.1`**.
+2. Build a server avoiding logging raw bodies/tokens and test with `curl`.
+3. Capture narrowly with `tcpdump`; record source/destination and timestamps.
+4. Inspect with Wireshark, **Follow TCP Stream**, and TShark.
+5. Separate headers, body, responses, and TCP retransmissions.
+6. Correlate with app logs via a lab-controlled **`X-Lab-Trace`**.
+7. Present **observed, inferred, unknown**.
+8. Stop captures, redact sensitive content, and clean up lab files.
 
-**Gợi ý:** ưu tiên chứng minh **cùng một request từ client→packet→server response**, thay vì thu nhiều traffic không cần thiết.
+**Hint:** focus on proving **the exact same request from client→packet→server response**, instead of capturing unrelated traffic.
 
-### Bài 11 — Lỗi framing cần điều tra
+### Exercise 11 — Framing Error Needing Investigation
 
-Proxy ghi “request framing invalid”, app không có request log. Một bản text dump chứa các dấu hiệu **Content-Length và Transfer-Encoding** không thống nhất.
+A proxy logs "request framing invalid," and the app has zero request logs. A text dump shows conflicting **`Content-Length` and `Transfer-Encoding`** markers.
 
-**Gợi ý:** giữ raw evidence đã sanitize, tìm parser/reject log ở proxy, xem capture completeness và dùng **safe staging fixture** để kiểm tra strict parsing; không gửi payload khai thác lên production.
+**Hint:** preserve sanitized raw evidence, check proxy parser/rejection logs, verify capture completeness, and use a **safe staging fixture** to verify strict parsing—never send exploit payloads to production.
 
-### Bài 12 — Quyết định nguồn bằng chứng
+### Exercise 12 — Choosing Evidence Sources
 
-Đội SOC cần biết một tài khoản đã thay đổi **quyền quản trị** tại application thông qua HTTPS hay chưa. Passive PCAP chỉ có TLS handshake/bytes và destination IP.
+The SOC needs to verify whether an account modified **admin privileges** in an app over HTTPS. Passive PCAP shows only TLS handshakes/bytes and destination IP.
 
-**Gợi ý:** dùng **application authorization/operation audit**, proxy/gateway request ID và identity events; PCAP chỉ hỗ trợ network path/timing. Không kết luận quyền đã đổi từ encrypted traffic volume.
+**Hint:** use **application authorization/operation audits**, proxy/gateway request IDs, and identity events; PCAP supports only network path/timing. Never claim privileges changed from encrypted traffic volume.
 
-## 33. Checklist đọc HTTP request an toàn
+## 33. Safe HTTP Request Reading Checklist
 
-| Câu hỏi | Bằng chứng/kết quả mong đợi |
+| Question | Expected Evidence / Outcome |
 | --- | --- |
-| Có quyền thu thập và phân tích resource này? | Ticket, owner, scope/retention |
-| Capture có giới hạn host/port/interface/time? | BPF filter và timestamps |
-| Đã dùng test data thay credentials thật? | Dữ liệu giả, data-classification review |
-| Biết traffic dùng HTTP/1.1, HTTP/2, HTTP/3 hay TLS? | Protocol detection và app/client context |
-| Chọn đúng network vantage và capture hai chiều? | Route/NAT/proxy diagram, capture point |
-| Có đầy đủ đầu TCP stream và handshake khi cần? | SYN, sequence, packet completeness |
-| Tool có support protocol/port đang phân tích? | Parser/Decode As và version |
-| Request line được tách method/target/version đúng? | HTTP parser result |
-| Host/authority được diễn giải đúng từng HTTP version? | Headers/pseudo-headers |
-| URL raw và normalized được giữ khác nhau? | Request-target + app route |
-| Message body framing đúng Content-Length/chunked? | Actual bytes, protocol validation |
-| Dữ liệu JSON/form/multipart/compression được phân biệt? | Content-Type, Content-Encoding, parser |
-| Có xử lý TCP retransmissions/out-of-order? | TCP reassembly evidence |
-| Không đếm connection như số requests? | HTTP messages/HTTP2 streams |
-| Response status được gắn với đúng request? | Stream/transaction mapping và app logs |
-| Có phân biệt gateway/WAF response với backend response? | Rule IDs/upstream status |
-| Proxy headers được tin theo chain đúng? | Trusted peer policy và NAT correlation |
-| Client/session identity có nguồn đáng tin? | Authenticated app/gateway records |
-| PCAP thiếu requests do TLS by design có được ghi rõ? | TLS/QUIC classification |
-| Có phân biệt partial/midstream với app không gửi request? | Data-quality flags |
-| CORS preflight/redirect có được tách khỏi app action? | Request/response chain |
-| Các findings nghiêm trọng có positive control? | App health + policy deny evidence |
-| Logs đã che Authorization, Cookie, PII và body? | Redaction review |
-| Có cần giữ full PCAP không? | Minimum evidence và retention decision |
-| Parser/sensor version và unknown fields được ghi? | Schema provenance |
-| Có owner, remediation và regression tests? | Incident ticket + validation |
-| Lab server/capture đã dừng và dọn artifacts? | Cleanup record |
+| Authorized to collect and analyze this resource? | Ticket, owner, scope/retention |
+| Capture bounded by host/port/interface/time? | BPF filter and timestamps |
+| Used test data instead of real credentials? | Synthetic data, data-classification review |
+| Know if traffic uses HTTP/1.1, HTTP/2, HTTP/3, or TLS? | Protocol detection and app/client context |
+| Selected right network vantage and bidirectional capture? | Route/NAT/proxy diagram, capture point |
+| Captured start of TCP stream and handshake where needed? | SYN, sequence, packet completeness |
+| Does tooling support the analyzed protocol/port? | Parser/Decode As and version |
+| Request line split cleanly into method/target/version? | HTTP parser output |
+| Host/authority interpreted accurately per HTTP version? | Headers/pseudo-headers |
+| Raw and normalized URLs kept distinct? | Request-target + app route |
+| Message body framing matches `Content-Length`/chunked? | Actual bytes, protocol validation |
+| JSON/form/multipart/compression distinguished? | `Content-Type`, `Content-Encoding`, parser |
+| TCP retransmissions/out-of-order handled? | TCP reassembly evidence |
+| Avoided equating connection count with request count? | HTTP messages/HTTP2 streams |
+| Response status paired with the right request? | Stream/transaction mapping and app logs |
+| Separated gateway/WAF responses from backend responses? | Rule IDs/upstream statuses |
+| Proxy headers trusted only across verified chains? | Trusted peer policy and NAT correlation |
+| Client/session identity backed by trustworthy sources? | Authenticated app/gateway records |
+| Noted when PCAP lacks requests due to TLS by design? | TLS/QUIC classification |
+| Separated partial/midstream captures from unsent requests? | Data-quality flags |
+| CORS preflight/redirects separated from app actions? | Request/response chain |
+| Critical findings paired with a positive control? | App health + policy deny evidence |
+| Logs stripped of `Authorization`, `Cookie`, PII, and bodies? | Redaction review |
+| Is retaining full PCAP actually necessary? | Minimal evidence and retention decision |
+| Parser/sensor versions and unknown fields documented? | Schema provenance |
+| Owner, remediation, and regression tests assigned? | Incident ticket + validation |
+| Lab server/captures stopped and artifacts cleaned up? | Cleanup record |
 
-## 34. Tổng kết
+## 34. Summary
 
-**Đọc HTTP request trong môi trường được phép** bắt đầu từ hiểu **HTTP message semantics** chứ không phải tìm chữ “GET” hoặc “POST” trong một packet ngẫu nhiên. Với HTTP/1.1 plaintext, người phân tích cần tái ghép **TCP byte stream**, đọc đúng **request line, Host, headers, CRLF, content framing và body**; sau đó đối chiếu **response và application outcome** để không nhầm một request đã gửi với một thao tác nghiệp vụ đã hoàn tất.
+**Reading HTTP requests in authorized environments** starts with understanding **HTTP message semantics**, not grepping random packets for "GET" or "POST." For plaintext HTTP/1.1, analysts reassemble the **TCP byte stream**, read the **request line, `Host`, headers, CRLF, content framing, and body**, and correlate **responses and application outcomes** so a transmitted request is never confused with a completed business action.
 
-HTTP/2 sử dụng **binary frames, pseudo-headers và multiplexing**; HTTP/3 dùng **QUIC/UDP**; còn HTTPS bảo vệ method/path/headers/body bên trong TLS. Một passive sensor có thể thấy network/TLS metadata mà **không có quyền hoặc khả năng thấy HTTP plaintext**. Khi cần câu trả lời ở tầng ứng dụng, hãy tìm **proxy/TLS terminator/app audit logs có quyền** thay vì suy từ IP/port/SNI hoặc cố giải mã traffic ngoài scope.
+HTTP/2 uses **binary frames, pseudo-headers, and multiplexing**; HTTP/3 runs over **QUIC/UDP**; and HTTPS protects methods/paths/headers/bodies inside TLS. A passive sensor may observe network/TLS metadata while **lacking permission or capability to see plaintext HTTP**. When application-layer answers are needed, turn to **authorized proxy/TLS terminator/app audit logs** rather than guessing from IPs/ports/SNIs or decrypting out-of-scope traffic.
 
-Trong module **SECURITY_NETWORK_SECURITY**, năng lực này phục vụ **packet capture, phân tích lưu lượng, WAF/firewall/IDS/IPS troubleshooting, proxy trust boundaries, network threat investigation và giám sát an toàn**. Một kết luận đáng tin phải cho biết **đã quan sát gì, ở hop nào, bằng parser nào, mức độ hoàn chỉnh của capture, response/identity được xác minh ra sao**, cũng như những điều **chưa thể biết**.
+In the **SECURITY_NETWORK_SECURITY** module, this skill supports **packet capture, traffic analysis, WAF/firewall/IDS/IPS troubleshooting, proxy trust boundaries, network threat investigations, and security monitoring**. A trustworthy conclusion states **what was observed, at which hop, using which parser, how complete the capture was, and how responses/identities were verified**, alongside what remains **unknown**.
 
-Vì HTTP plaintext có thể chứa secrets và dữ liệu người dùng, tiêu chuẩn kỹ thuật phải đi cùng **ủy quyền, capture tối thiểu, redaction, bảo quản bằng chứng và thời hạn lưu trữ**. Phương pháp tốt nhất là thực hành trên **localhost/staging được cấp phép**, kiểm chứng bằng **PCAP + client + proxy/app logs**, dùng **positive/negative tests** và ghi rõ giới hạn suy luận. Đó là cách đọc HTTP request chính xác, có ích cho bảo mật mạng mà vẫn bảo vệ quyền riêng tư và dữ liệu.
+Because plaintext HTTP can expose secrets and user data, technical rigor must pair with **authorization, minimal capture, redaction, evidence preservation, and explicit retention**. The best approach is practicing on **authorized localhost/staging**, corroborating **PCAP + client + proxy/app logs**, running **positive/negative tests**, and clearly documenting inference limits—reading HTTP requests accurately to strengthen network security while protecting privacy and data.

@@ -1,231 +1,231 @@
-# Assumption trong Assurance Case: Quản lý giả định để lập luận bảo mật đáng tin cậy
+# Assumptions in an Assurance Case: Managing Premises for Trustworthy Security Arguments
 
-## 1. Assumption là gì và tại sao phải ghi rõ?
+## 1. What Is an Assumption and Why Must It Be Stated Explicitly?
 
-Trong một **assurance case**, *assumption* (giả định) là một mệnh đề được **tạm chấp nhận là đúng để xây dựng hoặc đánh giá một phần lập luận**, mặc dù sự đúng đắn của mệnh đề đó chưa được chứng minh đầy đủ ngay tại điểm sử dụng. Giả định phải được nêu minh bạch cùng **phạm vi, điều kiện, người sở hữu, cách kiểm chứng và hệ quả nếu không còn đúng**.
+In an **assurance case**, an *assumption* is a proposition **provisionally accepted as true to build or evaluate part of an argument**, even though its truth is not yet fully proven at that point in the case. Every assumption must be disclosed transparently alongside its **scope, conditions, owner, verification method, and consequences if it no longer holds**.
 
-Một assurance case không chỉ tập hợp tài liệu. Nó là lập luận có cấu trúc, thường đi theo chuỗi **claim → argument → evidence**:
+An assurance case is more than a collection of documents. It is a structured argument typically following the **claim → argument → evidence** chain:
 
-- **Claim (khẳng định):** điều tổ chức muốn chứng minh về hệ thống, chẳng hạn “các thay đổi IAM đặc quyền trên production được phát hiện và điều tra kịp thời”.
-- **Argument (lập luận):** vì sao những khẳng định con, phương pháp kiểm tra và bằng chứng hỗ trợ được claim tổng.
-- **Evidence (bằng chứng):** quan sát, phép thử, audit record, cấu hình, kết quả đo và hiện vật có thể kiểm tra.
-- **Assumption (giả định):** điều kiện chưa được chứng minh đầy đủ mà lập luận đang phụ thuộc; nếu điều kiện thay đổi, kết luận có thể mất hiệu lực.
+- **Claim:** what the organization seeks to prove about a system, such as "privileged IAM changes in production are detected and investigated promptly."
+- **Argument:** why subclaims, testing methods, and evidence jointly support the overall claim.
+- **Evidence:** verifiable observations, tests, audit records, configurations, measurements, and artifacts.
+- **Assumption:** an unverified condition on which the argument depends; if the condition shifts, the conclusion may lose validity.
 
-Trong chương **Assurance case** của module **SECURITY_SECURITY_ASSURANCE**, mục tiêu là xây dựng cách đánh giá có bằng chứng rằng hệ thống đáp ứng các mục tiêu bảo mật, từ phân tích rủi ro và yêu cầu đến security controls, kiểm thử, audit và khắc phục phát hiện. Việc **phát hiện, kiểm soát và theo dõi giả định** là nền tảng để tránh biến một báo cáo đầy đủ về hình thức thành khẳng định an toàn thiếu cơ sở.
+In the **Assurance case** chapter of the **SECURITY_SECURITY_ASSURANCE** module, the goal is establishing evidence-backed evaluation that a system meets security objectives—spanning risk analysis and requirements to security controls, testing, audits, and finding remediation. **Surfacing, controlling, and tracking assumptions** is essential to prevent a formally polished report from becoming an ungrounded security assertion.
 
-### Tình huống mở đầu
+### Opening Scenario
 
-Một nhóm chứng minh control phát hiện thay đổi quyền trên cloud bằng cách chạy 20 bài thử. Tất cả bài thử đều tạo cảnh báo và được xử lý. Báo cáo kết luận: “100% thay đổi quyền đặc quyền trong production đều có thể phát hiện”.
+A team demonstrates a cloud privilege-change detection control by running 20 test cases. Every test fires an alert and gets triaged. The report concludes: "100% of production privileged permission changes are detectable."
 
-Nhưng 20 bài thử chỉ chạy trên 3 tài khoản cloud đã có trong SIEM. Trong thực tế, hệ thống production có 4 tài khoản; tài khoản thứ tư chưa bật audit. Lập luận đã dựa vào giả định ngầm:
+However, all 20 tests ran across three cloud accounts already onboarded to the SIEM. In reality, production spans four accounts; the fourth account has auditing disabled. The argument rested on a hidden assumption:
 
-> “Toàn bộ tài khoản cloud production đều có nguồn audit và nằm trong tập kiểm thử.”
+> "Every production cloud account has an active audit source and is included in the test set."
 
-Giả định này sai, nên kết luận “100% production” **không được bằng chứng hỗ trợ**. Bản thân việc 20 bài thử đạt vẫn đúng *cho ba tài khoản đã thử*. Sai lầm xảy ra ở bước mở rộng kết luận vượt qua phạm vi bằng chứng.
+Because that assumption is false, the conclusion "100% of production" **lacks evidentiary support**. Passing 20 tests remains true *for the three tested accounts*. The error occurred when generalizing the conclusion beyond the evidence's scope.
 
-**Thông điệp cốt lõi:** giả định không nhất thiết là sai, nhưng **giả định chưa được kiểm soát có thể làm cả assurance case trông mạnh hơn thực tế**.
+**Core message:** assumptions are not inherently wrong, yet **uncontrolled assumptions can make an entire assurance case look far stronger than reality**.
 
-### Mục tiêu học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt assumption với context, justification, evidence, limitation và risk acceptance.
-2. Viết giả định rõ ràng, có khả năng bác bỏ/kiểm tra, có scope và thời gian hiệu lực.
-3. Sử dụng giả định đúng trong Goal Structuring Notation (GSN) hoặc dạng claim–argument–evidence.
-4. Lập **assumption register** và ánh xạ giả định tới các claims phụ thuộc.
-5. Xác minh giả định qua inventory, cấu hình, phép thử, log, hợp đồng và nguồn độc lập.
-6. Xử lý giả định sai, thiếu bằng chứng hoặc hết hiệu lực mà không tạo PASS giả.
-7. Tích hợp theo dõi giả định vào SDLC, vận hành, thay đổi hệ thống và vòng đời security assurance.
+1. Distinguish assumptions from context, justification, evidence, limitations, and risk acceptance.
+2. Write clear, falsifiable/testable assumptions with explicit scope and validity windows.
+3. Apply assumptions properly in Goal Structuring Notation (GSN) or claim–argument–evidence structures.
+4. Build an **assumption register** and map assumptions to dependent claims.
+5. Verify assumptions through inventories, configurations, tests, logs, contracts, and independent sources.
+6. Handle false, under-evidenced, or expired assumptions without fabricating false PASS results.
+7. Integrate assumption tracking into the SDLC, operations, system changes, and the security assurance lifecycle.
 
-## 2. Một lập luận bảo đảm là mệnh đề có điều kiện
+## 2. An Assurance Argument Is a Conditional Proposition
 
-Khi một claim phụ thuộc vào các giả định, kết luận nên được trình bày dưới dạng có điều kiện, không phải chân lý vô điều kiện.
+When a claim relies on assumptions, the conclusion should be framed conditionally rather than as an unconditional truth.
 
-Giả sử:
+Suppose:
 
-- `G`: mọi thao tác thay đổi quyền quản trị trong phạm vi được phát hiện trong thời hạn yêu cầu;
-- `E`: bộ kiểm thử detection đã đạt và có event/alert/ticket;
-- `W`: lập luận cho rằng bộ kiểm thử và dữ liệu quan sát đại diện cho phạm vi;
-- `A`: mọi tài khoản production đều tạo và chuyển đầy đủ loại event cần thiết.
+- `G`: all in-scope admin permission changes are detected within required timelines;
+- `E`: detection tests pass and emit events/alerts/tickets;
+- `W`: the argument holding that test suites and observed data represent the scope;
+- `A`: every production account emits and forwards all required event types.
 
-Khi đó một lập luận minh họa là:
+An illustrative inferential structure is:
 
 \[
 A \land E \land W \;\Longrightarrow\; G
 \]
 
-Đây là **mô hình lý luận**, không phải một định lý đã được chứng minh cho mọi hệ thống. Muốn đánh giá `G`, phải xem `A` có được xác nhận, `E` có tin cậy, và `W` có đủ để suy từ các bài kiểm tra tới mục tiêu hay không.
+This is a **reasoning model**, not a proven theorem for every system. To evaluate `G`, examine whether `A` is confirmed, `E` is trustworthy, and `W` suffices to generalize from tests to the objective.
 
-Điểm quan trọng về logic:
+Key logical implications:
 
-- **Nếu `A` được xác minh đúng trong scope**, bằng chứng `E` có thể hỗ trợ `G` qua lập luận `W`.
-- **Nếu `A` chưa được kiểm tra**, `G` chưa được bảo đảm đầy đủ; phải công bố điều kiện và giới hạn.
-- **Nếu `A` đã được chứng minh sai**, suy luận này không còn hỗ trợ `G` như dự định. Điều đó **không tự động chứng minh `G` sai trong mọi trường hợp**; có thể tồn tại nguồn bằng chứng/đường phát hiện khác. Phải đánh giá lại claim.
-- **Nếu `A` đã từng đúng nhưng hệ thống thay đổi**, evidence cũ chưa chắc còn đủ cho assessment mới.
+- **If `A` is verified true in scope**, evidence `E` can support `G` via argument `W`.
+- **If `A` remains untested**, `G` is not fully assured; conditions and limits must be disclosed.
+- **If `A` is proven false**, this inference no longer supports `G` as intended. That **does not automatically prove `G` is false in all cases**; alternative evidence or detection paths might exist. Re-evaluate the claim.
+- **If `A` once held yet the system changed**, old evidence may no longer suffice for a new assessment.
 
-Trong bảo mật, các giả định thường liên quan **threat model, inventory, quyền, phạm vi dữ liệu, cấu hình, nhà cung cấp, chất lượng log, sự độc lập của nguồn chứng cứ và mốc thời gian**. Một thay đổi nhỏ ở chúng có thể ảnh hưởng nhiều claims đồng thời.
+In security, assumptions commonly touch **threat models, inventories, privileges, data scope, configurations, vendors, log quality, source independence, and timelines**. A small shift in any of them can affect numerous claims at once.
 
-## 3. Assumption nằm ở đâu trong cấu trúc assurance case?
+## 3. Where Do Assumptions Sit in an Assurance Case Structure?
 
-Một assurance case thường có:
+An assurance case typically contains:
 
-| Thành phần | Vai trò | Câu hỏi |
+| Element | Role | Question |
 | --- | --- | --- |
-| **Top-level goal / claim** | Khẳng định bảo mật cần chứng minh | Hệ thống phải an toàn ở khía cạnh nào và trong scope gì? |
-| **Context** | Định nghĩa hệ thống, thuật ngữ, phạm vi, tiêu chí | Đang nói về hệ thống, thời gian và điều kiện nào? |
-| **Strategy / argument** | Cách phân rã claim và nối bằng chứng | Vì sao các subclaims đủ để hỗ trợ goal? |
-| **Subclaim** | Khẳng định nhỏ có thể kiểm tra | Telemetry, detection, response, retention đã đạt chưa? |
-| **Solution / evidence** | Hiện vật hỗ trợ kiểm chứng | Test, log, policy readback hay audit record nào? |
-| **Assumption** | Điều kiện tạm chấp nhận cho lập luận | Điều gì phải đúng để suy luận có giá trị? |
-| **Justification** | Lý do lựa chọn chiến lược/tiêu chí | Vì sao phương pháp phân rã hoặc ngưỡng này hợp lý? |
-| **Defeater / challenge** | Lý do có thể bác bỏ hoặc làm suy yếu claim | Trường hợp nào khiến lập luận thất bại dù evidence có vẻ đạt? |
+| **Top-level goal / claim** | Security assertion requiring proof | In what aspect and scope must the system be secure? |
+| **Context** | Defines system, terms, scope, criteria | Which system, timeframe, and conditions are under review? |
+| **Strategy / argument** | How claims decompose and connect to evidence | Why do subclaims suffice to support the goal? |
+| **Subclaim** | Narrower testable assertion | Are telemetry, detection, response, and retention met? |
+| **Solution / evidence** | Verification artifacts | Which tests, logs, policy readbacks, or audit records? |
+| **Assumption** | Condition provisionally accepted for the argument | What must hold true for the reasoning to be valid? |
+| **Justification** | Rationale for choosing a strategy or criterion | Why is this decomposition or threshold reasonable? |
+| **Defeater / challenge** | Reason capable of refuting or weakening a claim | When could the argument fail despite passing evidence? |
 
-**Goal Structuring Notation (GSN)** là một cách diễn đạt có cấu trúc các nút Goal, Strategy, Context, Assumption, Justification và Solution. Trong GSN, giả định thường được biểu thị bằng **Assumption node**, ký hiệu như `A1`, liên kết với thành phần lập luận sử dụng nó. Sơ đồ dưới đây dùng Mermaid để minh họa ý nghĩa liên kết; **không phải bản vẽ GSN chuẩn hóa**:
+**Goal Structuring Notation (GSN)** provides a structured way to express Goal, Strategy, Context, Assumption, Justification, and Solution nodes. In GSN, an assumption is typically represented by an **Assumption node**, labeled e.g. `A1`, linked to the argument element relying on it. The Mermaid diagram below illustrates those link meanings; **it is not a standardized GSN diagram**:
 
 ```mermaid
 flowchart TD
-    G0["G0: Thay đổi quyền production được phát hiện trong ngưỡng"] --> S1["S1: Chứng minh đủ nguồn, rule, alert và phản ứng"]
-    S1 --> G1["G1: Mọi account trong scope có audit"]
-    S1 --> G2["G2: Analytic phát hiện đúng kịch bản"]
-    S1 --> G3["G3: Cảnh báo đến người xử lý"]
+    G0["G0: Production permission changes detected within threshold"] --> S1["S1: Demonstrate sources, rules, alerts, and response"]
+    S1 --> G1["G1: Every in-scope account has auditing"]
+    S1 --> G2["G2: Analytics detect modeled scenarios"]
+    S1 --> G3["G3: Alerts reach responders"]
     G1 --> E1["Sn1: Inventory + audit canary evidence"]
     G2 --> E2["Sn2: Positive/negative test results"]
-    G3 --> E3["Sn3: Alert delivery receipt"]
-    A1["A1: Danh mục account production là đầy đủ"] -.-> S1
-    A2["A2: Event schema không đổi trong kỳ"] -.-> G2
-    C1["C1: Phạm vi, kịch bản và thời gian đánh giá"] -.-> G0
-    J1["J1: Lý do chọn phương pháp phân rã"] -.-> S1
+    G3 --> E3["Sn3: Alert delivery receipts"]
+    A1["A1: Production account inventory is complete"] -.-> S1
+    A2["A2: Event schema remains unchanged in period"] -.-> G2
+    C1["C1: Scope, scenarios, and assessment timeframe"] -.-> G0
+    J1["J1: Rationale for chosen decomposition"] -.-> S1
 ```
 
-Nếu `A1` sai, bằng chứng các nguồn đã đăng ký không chứng minh coverage đối với tài khoản bị bỏ sót. Nếu `A2` sai, rule có thể tiếp tục chạy nhưng không nhận diện sự kiện sau khi provider đổi schema. Các giả định này cần kiểm tra riêng, không biến thành mệnh đề “đã đạt” chỉ vì chúng xuất hiện trong sơ đồ.
+If `A1` fails, evidence from registered sources fails to prove coverage for omitted accounts. If `A2` fails, rules may keep running without matching events after a provider schema change. These assumptions need separate checks rather than turning into "passed" statements merely by appearing on a diagram.
 
-### Assumption nên xuất hiện tại điểm phụ thuộc
+### Assumptions Should Appear at the Exact Point of Dependency
 
-Không nên chỉ có một phụ lục chung ghi “giả định hệ thống hoạt động bình thường”. Mỗi giả định cần liên kết tới **claim/strategy/test nào đang phụ thuộc**. Một giả định có thể được nhiều claims sử dụng, và khi nó mất hiệu lực, tất cả liên kết đó phải được xem lại.
+Avoid tucking "assume the system operates normally" into a generic appendix. Link every assumption to **which claims, strategies, or tests depend on it**. One assumption can underpin multiple claims, and when it expires, all linked items must be reviewed.
 
-## 4. Phân biệt assumption với những loại phát biểu dễ nhầm
+## 4. Distinguishing Assumptions from Commonly Confused Statements
 
-| Loại | Ví dụ | Tại sao không thể hoán đổi? |
+| Type | Example | Why not interchangeable? |
 | --- | --- | --- |
-| **Assumption** | “Mọi cluster production đều nằm trong inventory được dùng để đánh giá” | Là điều kiện cần xác minh hoặc theo dõi để lập luận không vượt scope |
-| **Context** | “Phạm vi đánh giá gồm môi trường production tại hai region” | Định nghĩa đối tượng và phạm vi, chưa tự khẳng định nguồn dữ liệu đầy đủ |
-| **Claim** | “Mọi cluster trong phạm vi đều có audit phù hợp” | Là điều muốn chứng minh, cần lập luận và evidence |
-| **Evidence** | “Kết quả đối chiếu inventory từ cloud API và SIEM lúc 10:00 UTC” | Là quan sát có nguồn, độ mới và giới hạn |
-| **Justification** | “Dùng audit canary vì cần kiểm tra tuyến source-to-sink” | Giải thích lý do lựa chọn chiến lược hoặc phép kiểm |
-| **Constraint / prerequisite** | “Bài thử chỉ chạy khi tenant thử có quyền ghi log” | Điều kiện vận hành của phép thử, cần xem có gây giới hạn kết luận không |
-| **Risk acceptance** | “Risk owner đồng ý dùng dịch vụ 30 ngày khi thiếu nguồn X” | Quyết định quản trị rủi ro, không chứng minh giả định X đúng |
-| **Known limitation** | “Bài thử không bao phủ cluster do vendor quản lý” | Giới hạn đã biết; phải thu hẹp claim hoặc thêm kiểm tra |
-| **Hypothesis** | “Sự kiện bị bỏ do parser mới” | Giả thuyết cần điều tra, không nên coi là tiền đề đã đúng |
+| **Assumption** | "All production clusters appear in the inventory used for assessment" | Condition requiring verification or monitoring so reasoning stays within scope |
+| **Context** | "Assessment scope covers production across two regions" | Defines target and boundaries; does not claim data sources are complete |
+| **Claim** | "All in-scope clusters have compliant auditing" | Assertion needing proof via argument and evidence |
+| **Evidence** | "Inventory reconciliation output from cloud API and SIEM at 10:00 UTC" | Observation carrying provenance, freshness, and limits |
+| **Justification** | "Using audit canaries to test the end-to-end source-to-sink path" | Explains rationale for picking a strategy or test |
+| **Constraint / prerequisite** | "Test runs only when test tenant has log-write permissions" | Operational test precondition; inspect whether it limits conclusions |
+| **Risk acceptance** | "Risk owner accepts 30-day operation without source X" | Risk governance decision; does not prove assumption X holds |
+| **Known limitation** | "Tests exclude vendor-managed clusters" | Known boundary; narrow claim or add testing |
+| **Hypothesis** | "Events dropped due to new parser" | Investigative theory; never treat as an established premise |
 
-**Assumption không phải bằng chứng.** Việc một reviewer đồng ý tạm thời chấp nhận một giả định để tiếp tục phân tích không chứng minh nó đúng trong môi trường sản xuất.
+**An assumption is not evidence.** A reviewer's willingness to provisionally accept an assumption to continue analysis does not prove it holds in production.
 
-Khi điều từng là assumption đã được xác minh bằng nguồn đáng tin, có thể cập nhật trạng thái thành **VALIDATED** và dẫn chứng kiểm tra; nếu fact đó biến động theo thời gian, vẫn cần theo dõi. Không nên xóa lịch sử giả định để làm case trông “không có giả định”.
+Once a former assumption is verified from a trustworthy source, update its status to **VALIDATED** and cite verification proof; if that fact fluctuates over time, keep monitoring it. Never erase assumption history just to make a case look "assumption-free."
 
-## 5. Vì sao assurance case cần giả định?
+## 5. Why Do Assurance Cases Need Assumptions?
 
-Không thể kiểm tra mọi bit dữ liệu, mọi biến thể tấn công, mọi ngày vận hành và mọi trạng thái tương lai. Các phương pháp assurance luôn có phạm vi, mức tin cậy và điều kiện sử dụng. Ghi giả định giúp **làm rõ các giới hạn đó**.
+It is impossible to inspect every bit of data, every attack variant, every operational day, and every future state. Assurance methods always carry scopes, confidence levels, and usage conditions. Documenting assumptions **makes those boundaries explicit**.
 
-Một số lý do chính đáng:
+Legitimate reasons include:
 
-1. **Giới hạn scope:** báo cáo chỉ áp dụng cho tài sản, phiên bản hoặc thời gian cụ thể.
-2. **Phụ thuộc bên ngoài:** nhà cung cấp cloud, IdP, nhà phát triển thư viện hoặc đơn vị vận hành phần hạ tầng.
-3. **Mô hình hóa đe dọa:** xác định lớp attacker và khả năng ngoài hoặc trong threat model.
-4. **Giả định vận hành:** log, backup, time synchronization, ownership và kênh báo cáo hoạt động như kỳ vọng.
-5. **Ranh giới kiểm thử:** không thực hiện hành động có thể gây hại để thử trực tiếp production; dùng môi trường đại diện với điều kiện tương đương phải được xem xét.
-6. **Thiếu dữ liệu lịch sử:** thời kỳ trước khi bật audit không có event để tái dựng đầy đủ.
-7. **Sự ổn định theo thời gian:** cấu hình và phiên bản chưa thay đổi kể từ lúc được kiểm chứng.
+1. **Scope bounds:** reports cover specific assets, versions, or timeframes.
+2. **External dependencies:** cloud providers, IdPs, library authors, or infrastructure operators.
+3. **Threat modeling:** defining adversary classes and capabilities inside or outside the model.
+4. **Operational assumptions:** logs, backups, time synchronization, ownership, and reporting channels operate as expected.
+5. **Testing boundaries:** avoiding destructive actions directly on production; representative test environments require equivalence checks.
+6. **Missing historical data:** pre-audit intervals lack events for full reconstruction.
+7. **Temporal stability:** configurations and versions did not change since verification.
 
-Nhưng một giả định **không chính đáng** là điều vốn có thể kiểm tra trực tiếp với chi phí hợp lý, đặc biệt khi nó quyết định một claim rủi ro cao, mà nhóm chỉ ghi “assumed OK” để đạt PASS.
+By contrast, an **unjustified assumption** is something easily verified at reasonable cost—especially when it underpins a high-risk claim—that a team simply marks "assumed OK" to force a PASS.
 
-Ví dụ, nếu cloud API có thể liệt kê các account production theo quyền được phê duyệt, câu “chúng tôi giả định không có account bị bỏ sót” nên được thay bằng **đối chiếu inventory** hoặc ghi rõ phần không truy cập được là UNKNOWN.
+For example, if the cloud API can list production accounts under authorized permissions, replace "we assume no accounts were missed" with **inventory reconciliation**, or mark unreachable accounts `UNKNOWN`.
 
-## 6. Phân loại các giả định trong security assurance
+## 6. Classifying Assumptions in Security Assurance
 
-| Nhóm assumption | Ví dụ cụ thể | Điều gì có thể làm sai? |
+| Assumption category | Concrete example | What could falsify it? |
 | --- | --- | --- |
-| **Scope/inventory** | “Danh sách tài sản production là đầy đủ” | Shadow IT, tài khoản mới, autoscaling, tenant ngoài danh mục |
-| **Threat model** | “Attacker không kiểm soát đồng thời hai hệ thống độc lập” | Credentials đặc quyền bị chiếm, common-mode compromise |
-| **Architecture** | “Mọi request đều đi qua API gateway” | Đường nội bộ/bypass, service-to-service traffic |
-| **Identity/trust** | “Role thuộc danh sách phê duyệt chỉ được quản lý qua IaC” | Console changes, permission delegation, federation |
-| **Telemetry** | “Event loại X được ghi đủ và chuyển đến SIEM” | Audit tắt, sampling, collector lỗi, schema đổi |
-| **Data quality** | “Mã asset/actor ổn định và có thể correlation” | Trùng tên, tái sử dụng IP, thay schema |
-| **Time** | “Đồng hồ các nguồn có sai lệch đủ nhỏ” | NTP lỗi, event ingest trễ, timestamp không tin cậy |
-| **Security controls** | “Baseline áp dụng được triển khai ở mọi environment” | Cấu hình drift, ngoại lệ không ghi sổ |
-| **Operational process** | “On-call roster có owner và route đang hoạt động” | Nhân sự thay đổi, channel bị mute |
-| **Third party** | “Vendor bảo đảm key và backup phục hồi được” | Provider incident, đổi contract/subprocessor |
-| **Recovery** | “Backup không chứa trạng thái độc hại” | Snapshot sau compromise, replication lan malware |
-| **Evidence reliability** | “Nguồn evidence độc lập với control được kiểm tra” | Cùng credential hoặc cùng logging pipeline bị ảnh hưởng |
-| **Human factors** | “Operator thực hiện maker-checker đúng thủ tục” | Thiếu nhân sự, phê duyệt chéo hình thức |
-| **Legal/regulatory scope** | “Dịch vụ không thuộc một loại hoạt động được quản lý” | Sản phẩm đổi chức năng, quy định sửa, fact chưa rõ |
+| **Scope/inventory** | "Production asset list is complete" | Shadow IT, new accounts, autoscaling, uncataloged tenants |
+| **Threat model** | "Attacker cannot control two independent systems simultaneously" | Compromised privileged credentials, common-mode compromise |
+| **Architecture** | "All requests pass through the API gateway" | Internal/bypass paths, service-to-service traffic |
+| **Identity/trust** | "Roles in approved catalog are managed solely via IaC" | Console edits, permission delegation, federation |
+| **Telemetry** | "Type X events are fully logged and forwarded to SIEM" | Auditing disabled, sampling, collector outage, schema drift |
+| **Data quality** | "Asset/actor IDs are stable and correlatable" | Name collisions, IP reuse, schema changes |
+| **Time** | "Source clock skew stays within tight tolerance" | NTP failure, delayed ingestion, untrusted timestamps |
+| **Security controls** | "Applicable baseline is deployed across every environment" | Configuration drift, unrecorded exceptions |
+| **Operational process** | "On-call roster has active owners and routing" | Staff turnover, muted channels |
+| **Third party** | "Vendor ensures keys and backups can recover" | Provider incident, contract/subprocessor change |
+| **Recovery** | "Backups contain no malicious state" | Post-compromise snapshots, malware spreading via replication |
+| **Evidence reliability** | "Evidence source is independent of tested control" | Shared compromised credential or logging pipeline |
+| **Human factors** | "Operators perform maker-checker properly" | Staffing shortages, rubber-stamp approvals |
+| **Legal/regulatory scope** | "Service falls outside a specific regulated activity" | Feature changes, revised regulations, unclear facts |
 
-Không phải nhóm nào cũng xuất hiện ở mọi case. Phải ưu tiên **giả định có thể đảo ngược kết luận an toàn hoặc tạo rủi ro nghiêm trọng khi sai**, thay vì thêm những dòng chung chung để tăng số lượng.
+Not every category appears in every case. Prioritize **assumptions capable of flipping a security conclusion or creating severe risk if false**, rather than padding lists with generic filler.
 
-## 7. Viết giả định tốt: rõ, có phạm vi và kiểm chứng được
+## 7. Writing Good Assumptions: Clear, Scoped, and Verifiable
 
-Một assumption tốt nên:
+A strong assumption should:
 
-- **Là một mệnh đề cụ thể:** tránh “mạng an toàn”, “nhà cung cấp đáng tin”, “không có lỗi”.
-- **Nêu phạm vi rõ:** asset group, môi trường, service, dữ liệu, kỳ đánh giá.
-- **Có người sở hữu và nguồn có thể kiểm tra:** ai biết điều kiện có còn đúng?
-- **Có điều kiện bác bỏ:** quan sát nào chứng minh assumption sai?
-- **Nêu thời gian hiệu lực:** kiểm tra tại một thời điểm hay trong một cửa sổ vận hành?
-- **Gắn claim phụ thuộc:** case nào phải review khi assumption thay đổi?
-- **Có kế hoạch xử lý khi sai/UNKNOWN:** fail-closed, hạn chế scope, bổ sung evidence hay mở finding.
+- **Be a concrete proposition:** avoid "network is secure," "vendor is trustworthy," or "bug-free."
+- **State explicit scope:** asset group, environment, service, data, assessment period.
+- **Have an owner and inspectable source:** who knows whether the condition still holds?
+- **Specify falsification conditions:** which observation proves the assumption wrong?
+- **State validity period:** point-in-time check or ongoing operational window?
+- **Link dependent claims:** which cases need review if the assumption shifts?
+- **Define fallback handling when false/UNKNOWN:** fail-closed, restrict scope, gather evidence, or open a finding.
 
-### Từ câu yếu đến câu có thể đánh giá
+### From Weak Phrasing to Evaluable Statements
 
-| Câu yếu | Vấn đề | Assumption tốt hơn |
+| Weak statement | Flaw | Better assumption |
 | --- | --- | --- |
-| “Logs đầy đủ” | Không có loại event, asset, mốc thời gian | “Trong kỳ 01–07/11, mọi account production trong inventory revision R tạo management events loại X và truyền vào sink S theo cấu hình đã được kiểm tra” |
-| “Clock chính xác” | Không xác định ngưỡng | “Sai lệch thời gian của nguồn audit được kiểm tra dưới ngưỡng đã phê duyệt trong assessment window” |
-| “Không ai bypass gateway” | Không nêu ranh giới | “Mọi yêu cầu public vào service A đều phải qua ingress G, theo kiểm tra route/network hiện hành” |
-| “Vendor an toàn” | Quá rộng và không thể bác bỏ | “Dịch vụ KMS B có cơ chế khôi phục khóa tại region DR theo điều khoản và bài thử liên quan” |
-| “Tests giống production” | Không chỉ rõ khác biệt | “Môi trường thử có cùng phiên bản parser/rule và cùng event schema với production tại thời điểm đánh giá; những khác biệt khác được liệt kê” |
-| “On-call luôn phản hồi” | Khẳng định tuyệt đối thiếu kiểm tra | “Nhóm on-call được cấu hình trên hệ thống paging và bài kiểm tra route trong kỳ đánh giá có acknowledgment theo SLA” |
+| "Logs are complete" | Lacks event types, assets, timeframe | "During Nov 1–7, every production account in inventory revision R generates type-X management events and delivers them to sink S per inspected config" |
+| "Clocks are accurate" | No threshold specified | "Audit source clock skew stays within the approved threshold throughout the assessment window" |
+| "Nobody bypasses gateway" | No boundary stated | "All public requests to service A traverse ingress G, per current route/network verification" |
+| "Vendor is secure" | Overbroad and unfalsifiable | "KMS service B supports key recovery in the DR region under documented terms and tested drills" |
+| "Tests match production" | Differences left unstated | "The test environment matches production parser/rule versions and event schemas at assessment time; known differences are listed" |
+| "On-call always responds" | Unchecked absolute assertion | "On-call rotation is configured in the paging system, and test alerts in the period achieved SLA acknowledgment" |
 
-Trong nhiều trường hợp, câu cải tiến đã gần trở thành một **claim có thể chứng minh**. Điều đó là tốt: mục tiêu lâu dài là chuyển những giả định trọng yếu thành những điều kiện được kiểm chứng, chứ không giữ chúng mãi dưới dạng niềm tin.
+Often, the improved phrasing reads nearly like a **provable claim**. That is desirable: the long-term aim is converting material assumptions into verified conditions rather than leaving them as perpetual leaps of faith.
 
-## 8. Assumption register: quản lý như một đối tượng có vòng đời
+## 8. Assumption Register: Managing Assumptions as Lifecycle Objects
 
-**Assumption register** là nguồn quản trị tập trung để mỗi giả định có ID ổn định, ngữ cảnh và mối liên hệ với các claims. Nó có thể nằm trong hệ thống GRC, tài liệu assurance case hoặc kho mã có kiểm soát thay đổi; quan trọng là **truy vết và cập nhật được**.
+An **Assumption register** provides a centralized governance source giving every assumption a stable ID, context, and links to claims. It can live in a GRC platform, assurance case docs, or version-controlled repositories; what matters is **traceability and maintainability**.
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `assumptionId` | ID ổn định | ASSUMP-LOG-001 |
-| `statement` | Mệnh đề có thể kiểm tra | “Inventory account production đầy đủ theo API tổ chức” |
-| `scope` | Tài sản/môi trường/kỳ áp dụng | Cloud prod accounts, region nhóm A |
-| `type` | Nhóm giả định | inventory |
-| `dependentClaims` | Những claims sử dụng assumption | G-LOG-COVERAGE, G-DETECT |
-| `owner` | Người/nhóm xác nhận điều kiện | Cloud Platform |
-| `riskIfFalse` | Hệ quả nếu sai | Không thể suy ra detection coverage toàn production |
-| `verificationMethod` | Phép kiểm | So sánh cloud organization API với CMDB/SIEM |
-| `evidenceRefs` | Tham chiếu bằng chứng | Evidence có thời gian/phiên bản |
-| `lastValidatedAt` | Khi nào đã kiểm tra | Timestamp có timezone |
-| `validUntil` / `reviewTrigger` | Mốc hoặc thay đổi cần review | Tạo account, thay IAM, đổi logging |
+| `assumptionId` | Stable identifier | ASSUMP-LOG-001 |
+| `statement` | Testable proposition | "Production account inventory is complete per organization API" |
+| `scope` | Applicable assets/environment/period | Cloud prod accounts, region group A |
+| `type` | Assumption category | inventory |
+| `dependentClaims` | Claims relying on assumption | G-LOG-COVERAGE, G-DETECT |
+| `owner` | Person/team confirming condition | Cloud Platform |
+| `riskIfFalse` | Consequence if violated | Cannot infer production-wide detection coverage |
+| `verificationMethod` | Check technique | Compare cloud org API against CMDB/SIEM |
+| `evidenceRefs` | Supporting evidence links | Timestamped/versioned evidence |
+| `lastValidatedAt` | When last checked | Timestamp with timezone |
+| `validUntil` / `reviewTrigger` | Expiry or review-forcing changes | New account, IAM edit, logging change |
 | `status` | DRAFT, UNVERIFIED, VALIDATED, INVALID, EXPIRED... | UNVERIFIED |
-| `decisionOwner` | Ai có quyền quyết định khi gap kéo dài | Security Risk Owner |
-| `closure / replacement` | Phương án thay thế hoặc claim mới | Subclaim và evidence thay assumption |
+| `decisionOwner` | Authority deciding on prolonged gaps | Security Risk Owner |
+| `closure / replacement` | Alternative or new claim | Subclaim and evidence replacing assumption |
 
-Trường `riskIfFalse` đặc biệt quan trọng: một assumption nhỏ ở đường kiểm thử ít rủi ro khác với giả định rằng **mọi đặc quyền quản trị đều được ghi log**. Không nên ưu tiên bằng một phép đếm.
+The `riskIfFalse` field is vital: a minor assumption in a low-risk test path differs starkly from assuming **every admin privilege action is logged**. Never prioritize by simple counting.
 
-## 9. Vòng đời assumption và ngữ nghĩa trạng thái
+## 9. Assumption Lifecycle and Status Semantics
 
-Một workflow hữu ích có các trạng thái:
+A practical workflow includes these statuses:
 
-| Trạng thái | Nghĩa | Cách dùng trong assurance |
+| Status | Meaning | Use in assurance |
 | --- | --- | --- |
-| **PROPOSED** | Mới được nêu, chưa review | Chưa dùng như tiền đề được chấp thuận |
-| **ACCEPTED_UNVERIFIED** | Reviewer chấp thuận sử dụng tạm với lý do/ràng buộc | Claim phải ghi điều kiện và giới hạn |
-| **VALIDATED** | Có evidence hiện hành hỗ trợ trong scope | Có thể dùng với điều kiện freshness và coverage |
-| **CONTRADICTED / INVALID** | Bằng chứng cho thấy mệnh đề sai | Phải xem lại dependent claims và finding |
-| **EXPIRED** | Hết thời gian hoặc có thay đổi làm mất tính đại diện | Không tiếp tục dùng evidence cũ làm bảo đảm hiện tại |
-| **UNKNOWN** | Chưa đủ quyền, dữ liệu hoặc cách kiểm chứng | Không tự động PASS; cần owner và hạn xử lý |
-| **SUPERSEDED** | Được thay bằng assumption/claim đã version hóa | Giữ lịch sử và liên kết quyết định mới |
-| **RETIRED** | Không còn được sử dụng do scope/kiến trúc thay đổi | Đảm bảo không còn claim phụ thuộc |
+| **PROPOSED** | Newly raised, unreviewed | Cannot yet serve as an accepted premise |
+| **ACCEPTED_UNVERIFIED** | Reviewer permits temporary use with rationale/constraints | Claim must disclose conditions and limits |
+| **VALIDATED** | Backed by current evidence within scope | Usable subject to freshness and coverage |
+| **CONTRADICTED / INVALID** | Evidence shows proposition is false | Revisit dependent claims and open findings |
+| **EXPIRED** | Time elapsed or changes broke representativeness | Stop using old evidence as current assurance |
+| **UNKNOWN** | Insufficient permissions, data, or check method | Never auto-PASS; assign owner and deadline |
+| **SUPERSEDED** | Replaced by a versioned assumption/claim | Retain history and link new decision |
+| **RETIRED** | No longer used due to scope/architecture shift | Confirm zero dependent claims remain |
 
-Các tên trạng thái trên là **gợi ý quản trị**, không phải định nghĩa bắt buộc của một chuẩn. Nên phân biệt **giả định đã được kiểm chứng tại thời điểm T** với **giả định được bảo đảm đúng mọi lúc**: hầu hết điều kiện vận hành biến động và cần monitor.
+These status names are **governance suggestions**, not mandatory standard definitions. Distinguish **validated at time T** from **guaranteed true at all times**: most operational conditions fluctuate and require monitoring.
 
-### Sơ đồ trạng thái
+### State Transition Diagram
 
 ```mermaid
 flowchart TD
@@ -233,394 +233,394 @@ flowchart TD
     R --> U["ACCEPTED_UNVERIFIED"]
     R --> V["VALIDATED"]
     U --> V
-    U --> X["UNKNOWN / cần evidence"]
-    V --> E["EXPIRED khi thay đổi/hết hạn"]
-    V --> C["CONTRADICTED khi có bằng chứng ngược"]
+    U --> X["UNKNOWN / needs evidence"]
+    V --> E["EXPIRED on change/timeout"]
+    V --> C["CONTRADICTED on adverse evidence"]
     X --> V
     X --> C
     E --> R
-    C --> I["Impact analysis + sửa claim/control"]
+    C --> I["Impact analysis + update claim/control"]
     I --> R
-    R --> S["SUPERSEDED / RETIRED nếu không còn dùng"]
+    R --> S["SUPERSEDED / RETIRED if unused"]
 ```
 
-**Không được đặt trạng thái VALIDATED chỉ vì người có chức vụ cao đồng ý.** Approval xác nhận quyết định quản trị; validation cần bằng chứng về **độ đúng của mệnh đề** trong phạm vi.
+**Never mark VALIDATED solely because a senior leader signed off.** Approval records a governance decision; validation requires evidence confirming **factual accuracy** within scope.
 
-## 10. Tìm giả định ngầm từ một assurance case
+## 10. Uncovering Hidden Assumptions in an Assurance Case
 
-Những giả định nguy hiểm nhất thường **không được viết ra**. Có thể khai thác bằng kỹ thuật *challenge the argument*: hỏi điều gì phải đúng để đi từ evidence sang claim.
+The riskiest assumptions are usually **unwritten**. Uncover them by *challenging the argument*: asking what must hold true to leap from evidence to claim.
 
-### Quy trình truy tìm
+### Discovery Workflow
 
-1. Đọc **top-level claim** và yêu cầu diễn đạt scope, tính chất bảo mật, kỳ đánh giá.
-2. Với từng **strategy**, hỏi “vì sao các subclaims này đủ?” và “có trường hợp nào chúng đều đạt nhưng goal vẫn không đạt không?”.
-3. Với từng **solution/evidence**, hỏi “nguồn có độc lập không?”, “mẫu có đại diện không?”, “tài sản nào chưa được chọn?”, “thời gian nào không có dữ liệu?”.
-4. Với **threat model**, hỏi “nếu attacker có khả năng khác thì lập luận còn đúng không?”.
-5. Với **tổ chức vận hành**, hỏi “ai sẽ thực thi, trong điều kiện thiếu nhân sự/IdP/network?”.
-6. Với **vendor**, hỏi “cái gì là trách nhiệm provider, cái gì customer phải làm và điều gì chưa kiểm tra?”.
-7. Ghi các điều kiện ngầm thành assumption IDs, nối vào claims và ưu tiên kiểm chứng.
-8. Cập nhật argument nếu phát hiện phạm vi claim vượt evidence, không chỉ thêm phụ lục cảnh báo.
+1. Read the **top-level claim** and demand explicit scope, security property, and period.
+2. For each **strategy**, ask "why do these subclaims suffice?" and "could all subclaims pass while the goal still fails?"
+3. For each **solution/evidence**, ask "is the source independent?", "is the sample representative?", "which assets were skipped?", and "which intervals lack data?"
+4. For the **threat model**, ask "if the attacker holds different capabilities, does the argument hold?"
+5. For **operations**, ask "who executes this when staff, IdP, or network fail?"
+6. For **vendors**, ask "what is provider-owned, what is customer-owned, and what went unchecked?"
+7. Log hidden conditions as assumption IDs, link to claims, and prioritize checks.
+8. Update the argument when claim scope outpaces evidence—do not just append a warning footnote.
 
-### Ví dụ
+### Example
 
-Claim: “Mọi bản backup của dịch vụ thanh toán có thể khôi phục đúng RPO”.
+Claim: "All payment service backups recover within RPO."
 
-Evidence: “Lần thử restore database hôm qua thành công”.
+Evidence: "Yesterday's database restore test succeeded."
 
-Các câu hỏi có thể làm lộ:
+Challenge questions uncover:
 
-- Liệu **mọi dataset** đều có trong lần thử, kể cả queue, object storage và config?
-- Có xác minh **transaction commit watermark** hay chỉ thấy database mở được?
-- Khóa giải mã có sẵn khi **primary region/IdP không hoạt động**?
-- Backup thử có chứa dữ liệu tương đương production về khối lượng và quan hệ?
-- Snapshot có thể chứa **malware hoặc cấu hình độc hại**?
-- Bài thử hôm qua dùng phiên bản hệ thống nào, đã thay đổi chưa?
+- Were **all datasets** included—queues, object storage, and configurations?
+- Was the **transaction commit watermark** verified, or merely that the database booted?
+- Are decryption keys available when the **primary region/IdP is down**?
+- Did test backups reflect production data volume and relationships?
+- Could snapshots harbor **malware or malicious configs**?
+- Which system version did yesterday's test run on, and has it changed?
 
-Không phải tất cả câu hỏi đều trở thành assumption. Một số là **subclaims mới phải chứng minh**; một số là limitation đã xác nhận hoặc finding. Quan trọng là không bỏ qua chúng.
+Not every question becomes an assumption. Some turn into **new subclaims needing proof**, confirmed limitations, or findings. What matters is not overlooking them.
 
-## 11. Kiểm chứng giả định: phương pháp và mức tin cậy
+## 11. Verifying Assumptions: Methods and Confidence Levels
 
-| Phương pháp | Phù hợp với giả định nào? | Giới hạn |
+| Method | Best suited for | Limitations |
 | --- | --- | --- |
-| **Readback cấu hình runtime** | IAM, logging, network, encryption, audit, backup | Chụp tại một thời điểm, không chứng minh toàn kỳ |
-| **Inventory reconciliation** | Phạm vi tài sản, account, workload, identities | Nguồn inventory có thể cùng lỗi hoặc không độc lập |
-| **Synthetic / canary test** | Event source-to-sink, alert delivery, backup restore | Test chỉ bao phủ loại sự kiện/đường thử |
-| **Negative testing** | Quyền bị từ chối, ingress không bypass, policy enforcement | Phải chọn identity và test cases đại diện |
-| **Sampling có phương pháp** | Thực thi quy trình, thay đổi có phê duyệt, access review | Có sampling risk và giới hạn suy rộng |
-| **Review tài liệu có thẩm quyền** | Contract, vendor responsibility, BIA, scope pháp lý | Chính sách/cam kết không chứng minh runtime |
-| **Independent corroboration** | Đồng hồ, completeness, log integrity, incident timeline | Hai nguồn có thể dùng cùng dependency nên chưa độc lập |
-| **Fault injection được phê duyệt** | Failover, network partition, missing-source alert | Phải kiểm soát tác động, không thực hiện tùy tiện trên production |
-| **Tabletop/walkthrough** | Decision ownership, escalation và quy trình | Không chứng minh throughput hoặc kỹ thuật vận hành |
-| **Threat modeling/review độc lập** | Ranh giới attacker capability, bypass paths | Mô hình luôn có phạm vi và cần cập nhật |
+| **Runtime config readback** | IAM, logging, network, encryption, auditing, backups | Point-in-time snapshot; does not prove full period |
+| **Inventory reconciliation** | Asset, account, workload, identity scope | Inventory sources may share faults or lack independence |
+| **Synthetic / canary test** | Event source-to-sink, alert delivery, backup restores | Tests only modeled event types and paths |
+| **Negative testing** | Denied privileges, non-bypassable ingress, policy enforcement | Requires representative identities and test cases |
+| **Methodical sampling** | Process execution, approved changes, access reviews | Carries sampling risk and generalization bounds |
+| **Authoritative doc review** | Contracts, vendor responsibilities, BIA, legal scope | Policies/commitments do not prove runtime |
+| **Independent corroboration** | Clocks, completeness, log integrity, incident timelines | Two sources may share a hidden dependency |
+| **Approved fault injection** | Failover, network partition, missing-source alerts | Must bound blast radius; never run recklessly on production |
+| **Tabletop/walkthrough** | Decision ownership, escalation, and procedures | Does not prove technical throughput or runtime behavior |
+| **Independent threat modeling/review** | Attacker capability bounds, bypass paths | Models always carry scope and need updates |
 
-**Một phương pháp không phù hợp** là tự khai “đúng” mà không có dữ liệu đối chiếu cho giả định trọng yếu về trạng thái kỹ thuật. Với hệ thống rủi ro thấp, self-attestation có thể là đầu vào chấp nhận được theo chính sách, nhưng phải ghi **mức độ tin cậy và giới hạn**.
+An **unacceptable method** for critical technical assumptions is self-declaring "true" without corroborating data. For low-risk systems, policy may permit self-attestation as an input, provided **confidence level and limitations** are recorded.
 
-### Kết quả kiểm chứng không chỉ là YES/NO
+### Verification Outcomes Are Not Merely YES/NO
 
-Phép kiểm có thể tạo:
+Checks can yield:
 
-- **SUPPORTED:** có evidence hỗ trợ theo tiêu chí và trong scope.
-- **CONTRADICTED:** có evidence bác bỏ.
-- **INDETERMINATE:** lỗi quyền, dữ liệu thiếu, nguồn mâu thuẫn hoặc test chưa đủ.
-- **OUT_OF_SCOPE:** phép kiểm không áp dụng đối tượng cụ thể; cần xác minh scope.
-- **STALE:** từng đủ evidence nhưng đã hết thời kỳ đại diện.
+- **SUPPORTED:** supporting evidence exists per criteria and scope.
+- **CONTRADICTED:** refuting evidence exists.
+- **INDETERMINATE:** permission errors, missing data, conflicting sources, or insufficient tests.
+- **OUT_OF_SCOPE:** check does not apply to target; verify scope.
+- **STALE:** formerly sufficient evidence exceeded its representative window.
 
-Các trạng thái nội bộ này cần được ánh xạ rõ vào quyết định assurance về claim; không tự chuyển mọi kết quả không phải CONTRADICTED thành PASS.
+Map these internal statuses clearly into claim assurance decisions; never default everything non-CONTRADICTED to PASS.
 
-## 12. Giả định về dữ liệu và tính đầy đủ của telemetry
+## 12. Assumptions About Data and Telemetry Completeness
 
-Trong security assurance, nhóm giả định thường xuyên sai là:
+In security assurance, a frequently false assumption is:
 
-> “Không thấy sự kiện vi phạm nghĩa là không có vi phạm.”
+> "Zero violation events seen means zero violations occurred."
 
-Đây là một bước suy luận **không hợp lệ** nếu chưa biết khả năng thu thập và phát hiện của hệ thống. Không có alert có thể do không có hành vi phù hợp, nhưng cũng có thể do:
+That inference is **invalid** without knowing collection and detection capability. Zero alerts may reflect zero violations, or equally:
 
-- Asset không được thêm vào inventory.
-- Nguồn audit bị tắt hoặc bộ lọc loại mất event.
-- Collector lỗi, thiếu quyền, queue quá tải hoặc log đến muộn.
-- Parser không nhận trường sau schema change.
-- Detection rule sai query, bị disable hoặc suppression quá rộng.
-- Alert được tạo nhưng routing không đến on-call.
-- Dữ liệu hết retention hoặc người đánh giá không có quyền truy vấn.
+- Asset was never added to inventory.
+- Audit source was disabled or filters dropped events.
+- Collector failed, lacked permissions, overflowed queues, or lagged.
+- Parser missed fields after a schema change.
+- Detection rule had a query bug, was disabled, or suppressed too broadly.
+- Alerts fired yet routing failed to reach on-call.
+- Data expired past retention or assessors lacked query permissions.
 
-### Hai subclaims nên tách
+### Two Subclaims to Keep Separate
 
-1. **Visibility claim:** các asset và event types bắt buộc có bằng chứng được thu thập trong thời gian đánh giá.
-2. **Detection claim:** rule và luồng phản ứng có khả năng nhận diện kịch bản đã định nghĩa trong phạm vi visibility đã xác nhận.
+1. **Visibility claim:** required assets and event types have verified collection throughout the assessment window.
+2. **Detection claim:** rules and response flows can detect defined scenarios within verified visibility scope.
 
-Giả định “visibility đầy đủ” nếu chưa có bằng chứng thì **không thể dùng làm nền cho detection PASS toàn scope**.
+An unverified "complete visibility" assumption **cannot ground a scope-wide detection PASS**.
 
-### Ví dụ PromQL có giới hạn
+### PromQL Example Showing Limits
 
 ```promql
-# Target được hệ thống scrape biết đến nhưng lần scrape gần nhất lỗi.
+# Target known to the scraper failed its latest scrape.
 up{job="node-exporter"} == 0
 
-# Không có mẫu nào cho cả job trong 10 phút.
-# KHÔNG phát hiện được từng node bị mất khỏi inventory.
+# No samples across the entire job for 10 minutes.
+# FAILS to detect individual nodes missing from inventory.
 absent_over_time(up{job="node-exporter"}[10m])
 ```
 
-Hai biểu thức chỉ kiểm tra một khía cạnh monitoring. Để kiểm chứng giả định bao phủ tất cả node, cần **inventory kỳ vọng độc lập** và phép đối chiếu asset IDs với telemetry. `up=1` còn không chứng minh API audit, runtime events hoặc log đặc quyền được gửi đến SIEM.
+These two queries check only one monitoring slice. To verify all-node coverage, you need an **independent expected inventory** reconciled against telemetry asset IDs. Even `up=1` does not prove API audits, runtime events, or privileged logs reach the SIEM.
 
-## 13. Giả định về threat model và attacker capability
+## 13. Assumptions About Threat Model and Attacker Capability
 
-Một assurance case có thể tuyên bố: “Dữ liệu không thể bị sửa trái phép vì mọi update đều qua API được kiểm soát”. Nhưng lập luận đang dựa vào những điều kiện như:
+An assurance case may claim: "Data cannot be modified unauthorizedly because all updates pass through a controlled API." Yet that rests on conditions such as:
 
-- Không có đường ghi trực tiếp vào database bên ngoài API.
-- Không có principal quản trị nào có thể thay policy, sửa logs và làm giả dữ liệu cùng lúc.
-- Các service-to-service identities tuân thủ ranh giới tin cậy.
-- Attacker không có quyền trên KMS/backup/CI/CD ở mức đủ để thay đổi thiết kế.
-- Những attack paths ngoài threat model đã được **định nghĩa và chấp nhận** phù hợp.
+- No direct database write paths exist outside the API.
+- No administrative principal can simultaneously alter policies, edit logs, and forge data.
+- Service-to-service identities respect trust boundaries.
+- Attackers lack sufficient privileges on KMS/backups/CI/CD to subvert the design.
+- Out-of-model attack paths have been **explicitly defined and accepted**.
 
-Nên viết rõ phạm vi threat model, ví dụ:
+State threat-model boundaries clearly, e.g.:
 
-> “Lập luận này xét attacker có khả năng khai thác một workload application nhưng không có quyền quản trị cloud organization; kịch bản cloud organization compromise được đánh giá trong một assurance case riêng.”
+> "This argument considers an attacker able to exploit an application workload without holding cloud-organization admin rights; cloud-organization compromise scenarios are evaluated in a separate assurance case."
 
-Đó là **giới hạn threat model có chủ đích**, không phải tuyên bố attacker không bao giờ đạt quyền đó. Nếu rủi ro cloud organization compromise đáng kể, cần đánh giá riêng hoặc mở rộng claim, chứ không giấu nó sau assumption.
+That is an **intentional threat-model boundary**, not a claim that attackers can never attain such access. If cloud-org compromise poses significant risk, assess it separately or broaden the claim rather than hiding it behind an assumption.
 
-### Đánh giá giả định đối kháng
+### Adversarial Assumption Review
 
-Với từng assumption quan trọng, hỏi:
+For each major assumption, ask:
 
-1. Một attacker có **động cơ** làm điều kiện này sai không?
-2. Attacker có **khả năng** thay dữ liệu chứng cứ hoặc chính nguồn đo không?
-3. Sự kiện nào sẽ **phát hiện sớm** điều kiện không còn đúng?
-4. Có **defense-in-depth** nào giới hạn tác động nếu assumption sai?
-5. Nếu cả security control và công cụ kiểm tra dùng chung một identity, kênh hoặc admin account, **common-mode compromise** có khiến cả hai cùng sai không?
+1. Does an attacker have an **incentive** to falsify this condition?
+2. Does an attacker have the **capability** to tamper with evidence data or the measurement source itself?
+3. What signal would **detect early** that the condition no longer holds?
+4. Is there **defense-in-depth** limiting blast radius if the assumption fails?
+5. If both security control and inspection tool share one identity, channel, or admin account, could **common-mode compromise** subvert both at once?
 
-## 14. Giả định về thời gian, sampling và suy rộng kết quả
+## 14. Assumptions About Time, Sampling, and Result Generalization
 
-Assurance case thường tổng hợp evidence từ các thời điểm khác nhau. Một trạng thái `PASS` ở 10:00 UTC không chứng minh hệ thống PASS suốt 30 ngày nếu cấu hình có thể thay đổi giữa các lần quan sát.
+Assurance cases combine evidence from varied timestamps. A `PASS` at 10:00 UTC does not prove continuous PASS across 30 days if configs change between observations.
 
-### Những giả định dễ bị bỏ qua
+### Easily Overlooked Assumptions
 
-- Clock skew giữa SIEM, app và provider đủ nhỏ để sắp thứ tự event.
-- Snapshot tại thời điểm T đại diện cho khoảng thời gian W.
-- Mẫu test được chọn đại diện cho các account/tenant được tuyên bố.
-- Người đánh giá có đủ quyền để nhìn thấy toàn bộ dữ liệu thuộc scope.
-- Không có deployment hoặc policy change giữa lúc kiểm tra và lúc phê duyệt.
-- Tỷ lệ mất event, sampling hoặc telemetry lag ở trong ngưỡng chấp nhận.
+- Clock skew between SIEM, apps, and providers stays small enough to order events.
+- Snapshot at time T represents window W.
+- Selected test sample represents all claimed accounts/tenants.
+- Assessors hold sufficient permissions to view all in-scope data.
+- No deployments or policy changes occurred between check and sign-off.
+- Event drop, sampling, or telemetry lag rates stay within tolerance.
 
-Nếu cần kết luận về vận hành liên tục, nên dùng **nhiều loại bằng chứng**: inventory/reconciliation, control configuration, event/test traces và monitoring trong assessment window. Nếu có blind spots, công bố khoảng thời gian và những claims bị ảnh hưởng.
+For continuous-operation conclusions, combine **multiple evidence types**: inventory reconciliation, control configurations, event/test traces, and assessment-window monitoring. Disclose any blind spots by timeframe and affected claims.
 
-**Ví dụ:** một cấu hình firewall đọc lại lúc 09:00 có thể cho thấy chặn cổng quản trị theo baseline. Để khẳng định rule không bị tắt trong suốt tuần trước, cần thêm change/audit history hoặc quan sát liên tục; nếu history thiếu, kết luận tuần trước còn giới hạn.
+**Example:** a firewall config readback at 09:00 shows admin ports blocked per baseline. Asserting the rule stayed active all last week requires change/audit history or continuous monitoring; if history is missing, bound last week's conclusion.
 
-## 15. Assumption về bên thứ ba và shared responsibility
+## 15. Third-Party and Shared Responsibility Assumptions
 
-Một nhà cung cấp có thể vận hành IAM, backup, KMS, WAF hoặc log pipeline, nhưng **sự hiện diện của hợp đồng, chứng chỉ hoặc SLA không thay thế việc xác minh vai trò và điều kiện của mình**.
+Vendors may operate IAM, backups, KMS, WAFs, or log pipelines, yet **contracts, certificates, or SLAs do not replace verifying your own roles and conditions**.
 
-Ví dụ:
+Example:
 
-- **Claim:** “Dữ liệu production có thể phục hồi từ vùng dự phòng.”
-- **Assumption:** “KMS key cần giải mã backup vẫn truy cập được khi primary region không khả dụng.”
-- **Evidence hỗ trợ:** tài liệu key redundancy, readback cấu hình và một bài restore trong failure scenario đại diện.
-- **Gap:** nếu chỉ dùng KMS của primary trong restore lab thì bài test chưa chứng minh trường hợp primary mất hoàn toàn.
+- **Claim:** "Production data can recover from the standby region."
+- **Assumption:** "KMS keys needed to decrypt backups remain accessible when the primary region is unavailable."
+- **Supporting evidence:** key-redundancy docs, config readback, and a restore test under a representative failure scenario.
+- **Gap:** if the lab restore relied on primary KMS, the test has not proven total primary loss.
 
-Assumption quan trọng về vendor phải có:
+Critical vendor assumptions must verify:
 
-1. **Đúng pháp nhân và dịch vụ:** không dùng certificate của một dịch vụ khác.
-2. **Scope và thời kỳ:** report có bao gồm vùng và control liên quan không?
-3. **CUECs/shared controls:** điều khách hàng phải tự cấu hình, kiểm soát và kiểm thử.
-4. **Fourth-party dependencies:** có subprovider nào khiến lời cam kết phụ thuộc thêm điều kiện?
-5. **Material-change triggers:** incidents, điều khoản, region, subprocessor, key management, data retention.
-6. **Exit/compensating path:** tổ chức làm gì nếu assumption về vendor không còn đúng?
+1. **Exact legal entity and service:** do not substitute a certificate from another service.
+2. **Scope and period:** does the report cover the right regions and controls?
+3. **CUECs/shared controls:** what customers must configure, operate, and test themselves.
+4. **Fourth-party dependencies:** subproviders introducing additional conditions.
+5. **Material-change triggers:** incidents, terms, regions, subprocessors, key management, retention.
+6. **Exit/compensating path:** what the organization does if the vendor assumption fails.
 
-Nếu một nhà cung cấp từ chối evidence vì NDA, ghi điều kiện không thể kiểm chứng và đánh giá biện pháp thay thế. **Không suy ra vendor an toàn chỉ vì không có bằng chứng cho thấy họ thất bại.**
+If a vendor withholds evidence under NDA, mark the condition unverifiable and evaluate compensating controls. **Never infer a vendor is secure simply from lack of failure evidence.**
 
-## 16. Case study A: Assurance case cho audit và detection trên cloud
+## 16. Case Study A: Assurance Case for Cloud Auditing and Detection
 
-### Bối cảnh
+### Context
 
-Một doanh nghiệp vận hành ứng dụng thanh toán trên bốn cloud accounts production. Mục tiêu `G0`:
+An enterprise runs a payment application across four production cloud accounts. Goal `G0`:
 
-> “Các thay đổi quyền quản trị cloud trong tất cả tài khoản production được ghi nhận, phát hiện và chuyển tới người xử lý theo thời hạn yêu cầu.”
+> "Cloud admin privilege changes across all production accounts are logged, detected, and routed to responders within required timelines."
 
-Nhóm detection đã thử 20 sự kiện thay đổi IAM và thấy toàn bộ tạo alert. Tuy nhiên, các bài thử đều được thực hiện trong ba accounts có kết nối SIEM.
+The detection team tested 20 IAM change events and verified all 20 triggered alerts. However, every test ran inside the three accounts connected to the SIEM.
 
-### Ma trận assurance
+### Assurance Matrix
 
-| Nút | Nội dung | Trạng thái ban đầu |
+| Node | Content | Initial status |
 | --- | --- | --- |
-| `G0` | Toàn bộ production accounts có detection hợp lệ | **Chưa được chứng minh** |
-| `G1` | Mọi tài khoản thuộc scope đều tạo audit event quan trọng | **UNKNOWN** cho account thứ tư |
-| `G2` | Parser và detection rule xử lý event chính xác | PASS cho các dạng event đã test ở 3 accounts |
-| `G3` | Alert routing đến đúng on-call | PASS cho tuyến đã kiểm thử |
-| `A1` | Inventory SIEM bao gồm tất cả accounts production | **CONTRADICTED** bởi inventory độc lập |
-| `A2` | Event schema không khác giữa các accounts | Chưa có bằng chứng |
-| `A3` | On-call roster không thay đổi trong kỳ | Chỉ kiểm tra tại một thời điểm |
+| `G0` | All production accounts have valid detection | **Unproven** |
+| `G1` | Every in-scope account emits critical audit events | **UNKNOWN** for fourth account |
+| `G2` | Parsers and detection rules process events accurately | PASS for tested event types in 3 accounts |
+| `G3` | Alert routing reaches right on-call | PASS for tested routes |
+| `A1` | SIEM inventory includes all production accounts | **CONTRADICTED** by independent inventory |
+| `A2` | Event schemas match across accounts | Lacks evidence |
+| `A3` | On-call roster unchanged during period | Checked at single point in time |
 
-### Phân tích điều kiện suy luận
+### Analyzing Inference Conditions
 
-Với **3/4** accounts đã có nguồn và test, không thể công nhận `G0` toàn scope. Việc `A1` sai khiến lập luận tổng thiếu premise; dữ liệu không đủ cho account thứ tư. Giải pháp đúng:
+With **3/4** accounts onboarded and tested, `G0` cannot pass full scope. Falsifying `A1` strips the overall argument of a key premise; data is missing for the fourth account. Proper remediation:
 
-1. Đối chiếu cloud organization inventory và service catalog, xác định asset ID ổn định.
-2. Xác nhận audit configuration, log route và quyền trên account thứ tư.
-3. Chạy synthetic/canary event an toàn từ nguồn tới sink; kiểm tra parser.
-4. Test rule và alert routing cho account đó, bao gồm missing-source case.
-5. Xác minh coverage theo loại event và time window, không chỉ số lượng rule.
-6. Cập nhật `A1` thành một subclaim kiểm chứng được với evidence riêng, hoặc thu hẹp `G0` còn ba tài khoản khi chưa thể xác nhận.
-7. Mở finding cho thời kỳ thiếu telemetry; khi sửa được, phải ghi rõ **không thể khôi phục những event đã mất nếu nguồn không còn lưu**.
+1. Reconcile the cloud organization inventory and service catalog to identify stable asset IDs.
+2. Verify audit configuration, log routing, and permissions on the fourth account.
+3. Run safe synthetic/canary events end-to-end from source to sink; inspect parsers.
+4. Test rules and alert routing for that account, including missing-source alerts.
+5. Verify coverage by event type and time window, not just rule count.
+6. Replace `A1` with a verifiable subclaim backed by dedicated evidence, or narrow `G0` to three accounts until confirmed.
+7. Open a finding for the telemetry gap; once fixed, state explicitly that **lost historical events cannot be recovered if unlogged at source**.
 
-### Kết luận có giới hạn
+### Bounded Conclusion
 
-*“Detection tests đạt đối với ba accounts đã kiểm tra, nhưng claim về tất cả production accounts chưa được chứng minh vì inventory và audit coverage không đầy đủ. Account thứ tư và độ tương thích event schema cần đánh giá bổ sung. Không có căn cứ để tuyên bố không xảy ra hành vi IAM bất thường trong khoảng thiếu dữ liệu.”*
+*"Detection tests passed for the three inspected accounts, yet the claim covering all production accounts remains unproven due to incomplete inventory and audit coverage. The fourth account and event-schema compatibility require further assessment. There is no basis to assert zero abnormal IAM activity occurred during the unmonitored interval."*
 
-Kết luận này có giá trị assurance hơn một điểm số “20/20 PASS” không nêu scope.
+This conclusion provides far more assurance value than an unscoped "20/20 PASS."
 
-## 17. Case study B: Authorization và đường bypass trong Kubernetes
+## 17. Case Study B: Authorization and Bypass Paths in Kubernetes
 
-### Mục tiêu
+### Objective
 
-`G0`: “Không workload không được phê duyệt nào có thể chạy với quyền container privileged trong production.”
+`G0`: "No unapproved workload can run with privileged container permissions in production."
 
-Nhóm platform cung cấp evidence rằng **admission policy** chặn tạo Pod mới với `securityContext.privileged: true` trên một namespace thử. Người viết assurance case đưa giả định:
+Platform engineering supplies evidence that an **admission policy** blocks creating new Pods with `securityContext.privileged: true` in a test namespace. The case author adds an assumption:
 
-> `A1`: “Mọi đường đưa container vào production đều đi qua cùng admission policy đã kiểm thử.”
+> `A1`: "Every path deploying containers into production passes through the tested admission policy."
 
-### Các khả năng phản ví dụ
+### Potential Counterexamples
 
-- Các cluster khác dùng cấu hình admission khác hoặc có ngoại lệ.
-- Một namespace được exclude bởi policy label.
-- Workload có thể tồn tại từ trước khi policy được áp dụng.
-- Một đường thao tác đặc biệt hoặc workload type khác không được bao phủ theo thiết kế.
-- Metadata được cập nhật theo cách làm điều kiện matching thay đổi.
-- Người quản trị có quyền đổi policy hoặc labels và đã không được ghi audit.
+- Other clusters run different admission configs or exemptions.
+- A namespace is excluded via policy labels.
+- Workloads pre-dated policy enforcement.
+- Special operations or other workload types fall outside design coverage.
+- Metadata updates alter matching conditions.
+- Admins hold rights to edit policies or labels unaudited.
 
-**Không nên biến bài test tạo Pod thất bại trên một namespace thành kết luận toàn cluster.** Cần inventory policy assignments, danh sách exemptions, workload states, các phương thức triển khai và negative tests trên những nhóm tài sản đại diện.
+**Do not extrapolate a single-namespace Pod creation denial into a cluster-wide guarantee.** Gather policy assignments, exemption lists, existing workload states, deployment methods, and negative tests across representative asset groups.
 
-### Chuyển assumption thành subclaim
+### Converting the Assumption into a Subclaim
 
-Thay vì giữ `A1` dưới dạng niềm tin:
+Instead of leaving `A1` on faith:
 
-- **Subclaim:** “Admission enforcement phù hợp được áp dụng cho mọi namespace/workload thuộc phạm vi.”
-- **Evidence:** cluster/namespace inventory, policy readback, đối chiếu exclusions và thử tạo workload an toàn trong namespace kiểm thử được phê duyệt.
-- **Monitoring:** phát hiện policy drift, change approval và creation of new namespaces.
-- **Residual limitation:** workload tồn tại trước khi policy được bật cần được kiểm kê/đánh giá riêng.
+- **Subclaim:** "Appropriate admission enforcement applies across every in-scope namespace/workload."
+- **Evidence:** cluster/namespace inventory, policy readback, exemption reconciliation, and safe workload creation tests in approved test namespaces.
+- **Monitoring:** policy-drift detection, change approvals, and new-namespace alerts.
+- **Residual limitation:** workloads created prior to policy activation require separate inventory/review.
 
-Khi threat model có khả năng attacker chiếm quyền admin để đổi admission policy, phải có claim bổ sung về bảo vệ cấu hình và audit, không mặc định attacker không bao giờ có quyền đó.
+Where the threat model includes admins altering admission policies, add claims covering configuration protection and auditing rather than assuming attackers never reach admin rights.
 
-## 18. Case study C: Disaster recovery và recovery point “sạch”
+## 18. Case Study C: Disaster Recovery and "Clean" Recovery Points
 
-### Mục tiêu
+### Objective
 
-`G0`: “Ứng dụng thanh toán có thể khôi phục an toàn sau ransomware trong RTO/RPO đã duyệt.”
+`G0`: "The payment application can recover safely from ransomware within approved RTO/RPO."
 
-Evidence gồm backup job SUCCESS, restore lab PASS và một lần failover trong diễn tập. Giả định tiềm ẩn:
+Evidence comprises backup job SUCCESS, lab restore PASS, and a drill failover. Underlying assumptions:
 
-- `A1`: “Bản backup được chọn không chứa malicious persistence hoặc sửa đổi trái phép.”
-- `A2`: “KMS/IdP dùng để giải mã và quản trị DR không phụ thuộc cùng failure domain.”
-- `A3`: “Database và queue có recovery points nhất quán hoặc có cơ chế reconciliation.”
-- `A4`: “Thời gian khôi phục đo đến business acceptance và security gate, không dừng tại VM boot.”
+- `A1`: "Selected backups contain no malicious persistence or unauthorized edits."
+- `A2`: "KMS/IdP needed for decryption and DR admin do not share a failure domain."
+- `A3`: "Database and queue hold consistent recovery points or reconciliation mechanisms."
+- `A4`: "Recovery time is measured up to business acceptance and security gates, not VM boot."
 
-### Tại sao restore PASS chưa đủ?
+### Why Restore PASS Alone Is Insufficient
 
-Một snapshot có thể khởi động ứng dụng nhưng chứa tài khoản độc hại. Một database khôi phục đúng checksum storage nhưng queue mất offset hoặc có event trùng. Hạ tầng có thể sẵn sàng trong RTO nhưng security logging tại vùng DR chưa có.
+A snapshot can boot the application while harboring rogue accounts. A database may pass storage checksums while queues lose offsets or duplicate events. Infrastructure may come up within RTO while DR security logging stays offline.
 
-### Evidence và quyết định
+### Evidence and Decisions
 
-| Assumption | Phép kiểm cần thiết | Hệ quả khi UNKNOWN |
+| Assumption | Required verification | Consequence when UNKNOWN |
 | --- | --- | --- |
-| `A1` recovery point sạch | Forensic assessment/threat hunting phù hợp, review phiên bản và cấu hình | Không công nhận claim “an toàn” chỉ từ boot test |
-| `A2` keys/identity sẵn sàng | Restore/failover test với primary dependency bị giả lập không khả dụng | Mức sẵn sàng DR chưa chứng minh |
-| `A3` dữ liệu nhất quán | Commit watermark, queue offset, transaction reconciliation | RPO/data integrity UNKNOWN |
-| `A4` mốc thời gian đúng | Impact timestamp, acceptance record, clock quality | Không dùng thời gian VM lên để kết luận RTO |
+| `A1` clean recovery point | Appropriate forensic assessment/threat hunting, version and config review | Cannot declare "safe" from boot test alone |
+| `A2` keys/identity ready | Restore/failover test simulating primary dependency loss | DR readiness unproven |
+| `A3` consistent data | Commit watermarks, queue offsets, transaction reconciliation | RPO/data integrity UNKNOWN |
+| `A4` accurate timing | Impact timestamp, acceptance records, clock quality | Cannot use VM boot time to claim RTO |
 
-Không phải bài test nào cũng cần phá hủy môi trường thật. Có thể dùng isolated recovery environment với dữ liệu được phép, thiết kế failure injection có kiểm soát và công bố **giới hạn suy rộng**.
+Tests need not destroy production. Run isolated recovery environments with authorized data, controlled failure injection, and disclosed **generalization limits**.
 
-## 19. Assumption challenge: phản ví dụ, defeater và defeater handling
+## 19. Assumption Challenge: Counterexamples, Defeaters, and Handling
 
-Một assurance case tốt nên có cơ chế **chủ động tìm tình huống khiến lập luận thất bại**, thay vì chỉ tìm bằng chứng xác nhận điều đã tin.
+A sound assurance case should **actively seek failure conditions** rather than only gathering confirming evidence.
 
-**Defeater** là một lý do hoặc dữ kiện có thể làm yếu, bác bỏ hoặc đặt nghi vấn lên claim hay mối nối lập luận. Không phải defeater nào cũng chứng minh claim sai, nhưng nó buộc reviewer kiểm tra khả năng tồn tại của đường đi khác, nguồn evidence lỗi hoặc điều kiện trái giả định.
+A **Defeater** is a reason or fact capable of weakening, refuting, or casting doubt on a claim or argument link. Not every defeater proves a claim false, yet it compels reviewers to inspect alternate paths, faulty evidence sources, or assumption violations.
 
-### Ví dụ thử thách lập luận
+### Challenge Examples
 
-| Claim | Giả định liên quan | Defeater có thể xảy ra | Hành động |
+| Claim | Related assumption | Possible defeater | Action |
 | --- | --- | --- | --- |
-| Mọi tài khoản admin cần MFA | Mọi đường đăng nhập dùng IdP X | Legacy login/API token bypass | Đối chiếu identity routes, disable/restrict, test |
-| Log luôn được chuyển tới SIEM | Collector health phản ánh event delivery | Collector báo khỏe nhưng parser drop event | Source-to-sink canary, parser health checks |
-| Dữ liệu mã hóa khi lưu | Mọi disk có encryption flag | Snapshot export hoặc backup nằm ngoài scope | Inventory backup/snapshot, readback controls |
-| Restore an toàn | Backup sạch và khóa sẵn sàng | Snapshot chứa persistence; KMS phụ thuộc primary | Clean-room review và dependency failover |
-| Nhà cung cấp đáp ứng control | Audit report bao phủ dịch vụ | Carve-out subservice hoặc CUEC chưa thực hiện | Report scope review, customer control tests |
-| Detection không bỏ sót | Rule chạy đúng trên event schema | Schema change hoặc suppression quá rộng | Regression và negative/missing-source tests |
+| All admin accounts require MFA | All login paths use IdP X | Legacy login/API token bypass | Reconcile identity routes, disable/restrict, test |
+| Logs always reach SIEM | Collector health reflects delivery | Collector healthy yet parser drops events | Source-to-sink canary, parser health checks |
+| Data encrypted at rest | All disks carry encryption flag | Snapshot exports or backups sit out of scope | Inventory backups/snapshots, readback controls |
+| Safe restore | Backups clean and keys ready | Snapshot holds persistence; KMS tied to primary | Clean-room review and dependency failover |
+| Vendor meets control | Audit report covers service | Subservice carve-out or unimplemented CUEC | Review report scope, test customer controls |
+| Detection misses nothing | Rules match event schema | Schema shift or overly broad suppression | Regression and negative/missing-source tests |
 
-### Các bước xử lý defeater
+### Defeater Handling Steps
 
-1. Ghi **defeater ID** và claim/assumption bị ảnh hưởng.
-2. Kiểm tra mức tin cậy của nguồn thông tin và điều kiện áp dụng.
-3. Quyết định thêm phép thử, dữ liệu hay subclaim.
-4. Nếu có bằng chứng mâu thuẫn, cập nhật status giả định thành **CONTRADICTED/INVALID**.
-5. Đánh giá lại các claims phụ thuộc và quyết định có tạm hạn chế chức năng/thu hồi kết luận hay không.
-6. Chỉ đóng defeater khi có lập luận hoặc evidence đủ giải quyết, kèm người review và mốc thời gian.
+1. Record **defeater ID** and affected claims/assumptions.
+2. Check source reliability and applicability conditions.
+3. Decide on extra tests, data, or subclaims.
+4. If contradicted, update assumption status to **CONTRADICTED/INVALID**.
+5. Re-evaluate dependent claims and decide whether to restrict functions or retract conclusions.
+6. Close the defeater only with sufficient resolving argument or evidence, plus reviewer and timestamp.
 
-Việc “không quan sát thấy defeater” không chứng minh nó không thể xảy ra; cần ghi khả năng phát hiện và phần rủi ro chưa bao phủ.
+"Observing no defeaters" does not prove none exist; document detection capability and uncovered risk.
 
-## 20. Lan truyền tác động khi một assumption không còn đúng
+## 20. Impact Propagation When an Assumption Breaks
 
-Một assumption có thể được dùng lại ở nhiều tầng. Ví dụ giả định “cloud asset inventory đầy đủ” có thể hỗ trợ đồng thời:
+One assumption can underpin multiple layers. For example, "cloud asset inventory is complete" may simultaneously support:
 
-- Claim về **IAM access review coverage**.
-- Claim về **audit logging coverage**.
-- Claim về **vulnerability scanning coverage**.
-- Claim về **backup coverage**.
-- Claim về **detection coverage**.
+- Claim on **IAM access review coverage**.
+- Claim on **audit logging coverage**.
+- Claim on **vulnerability scanning coverage**.
+- Claim on **backup coverage**.
+- Claim on **detection coverage**.
 
-Khi inventory phát hiện thêm một cloud account, phải đánh giá lại **tất cả dependent claims**. Chỉ sửa dashboard của đội inventory không đủ.
+When inventory discovers an extra cloud account, re-evaluate **every dependent claim**. Fixing only the inventory team's dashboard is insufficient.
 
 ```mermaid
 flowchart TD
-    A["A-INV-01: Inventory production đầy đủ"] -.-> G1["G-IAM: Quyền được review đủ scope"]
-    A -.-> G2["G-LOG: Audit log đủ scope"]
-    A -.-> G3["G-VULN: Quét lỗ hổng đủ scope"]
-    A -.-> G4["G-DR: Backup đủ scope"]
-    A -.-> G5["G-DET: Detection đủ scope"]
-    X["Cloud account mới được phát hiện"] --> Y["A-INV-01 = CONTRADICTED"]
+    A["A-INV-01: Production inventory complete"] -.-> G1["G-IAM: Privileges reviewed across scope"]
+    A -.-> G2["G-LOG: Audit logs cover scope"]
+    A -.-> G3["G-VULN: Vulnerability scans cover scope"]
+    A -.-> G4["G-DR: Backups cover scope"]
+    A -.-> G5["G-DET: Detection covers scope"]
+    X["New cloud account discovered"] --> Y["A-INV-01 = CONTRADICTED"]
     Y --> Z["Impact analysis: re-assess G1...G5"]
 ```
 
-### Quy trình impact analysis
+### Impact Analysis Workflow
 
-1. Tìm assumption ID bị thay đổi và evidence mới.
-2. Truy vấn **reverse dependencies**: claim, strategy, test, control assessment sử dụng ID đó.
-3. Xác định giới hạn bị ảnh hưởng: asset nào, time window nào, threat scenarios nào.
-4. Đánh giá các kết luận trước đây: vẫn đúng với scope cũ, cần thêm qualifier hay phải rút lại?
-5. Tạo findings/owners và kiểm thử lại những điều kiện bị ảnh hưởng.
-6. Phát hành assurance case version mới, bảo lưu phiên bản lịch sử.
-7. Thông báo tới người sử dụng các kết luận cũ nếu có ảnh hưởng quyết định rủi ro.
+1. Locate the changed assumption ID and new evidence.
+2. Query **reverse dependencies**: claims, strategies, tests, and control assessments using that ID.
+3. Bound the blast radius: which assets, time windows, and threat scenarios?
+4. Re-assess prior conclusions: still valid for old scope, need qualifiers, or must be withdrawn?
+5. Create findings/owners and retest impacted conditions.
+6. Publish a new assurance case version while preserving history.
+7. Notify consumers of old conclusions if risk decisions are affected.
 
-Đặc biệt, nếu assumption sai từ ngày T nhưng chỉ phát hiện ở ngày T+7, không được khẳng định phạm vi sai lệch chỉ bắt đầu lúc phát hiện. Cần tìm **last known good / first known bad** và ghi độ bất định.
+Specifically, if an assumption failed at day T yet went undetected until day T+7, never assume the gap began only at detection time. Establish **last known good / first known bad** and document uncertainty.
 
-## 21. Khi nào thay assumption bằng subclaim, control hoặc evidence?
+## 21. When to Replace an Assumption with a Subclaim, Control, or Evidence
 
-Assumption là công cụ minh bạch, không phải cách né nghĩa vụ kiểm tra.
+Assumptions foster transparency—never an excuse to dodge verification duties.
 
-### Ba cách xử lý
+### Three Approaches
 
-**Cách A – Xác minh trực tiếp:** Nếu có nguồn authoritative và phép thử an toàn, chuyển giả định thành **subclaim có evidence**. Ví dụ “mọi production account được bật management audit” có thể xác minh bằng inventory, cấu hình audit và canary trên từng account thuộc phạm vi.
+**Option A – Direct verification:** if an authoritative source and safe test exist, convert the assumption into an **evidenced subclaim**. E.g., "every production account enables management auditing" is verifiable via inventory, audit config, and per-account canaries.
 
-**Cách B – Giữ giả định có điều kiện:** Nếu kiểm tra toàn bộ chưa thực tế và rủi ro cho phép, nêu scope, owner, justification, hạn, monitoring và hạn chế kết luận. Ví dụ một bài thử trên môi trường lab dựa vào giả định được biện minh rằng schema của parser khớp production trong cửa sổ cụ thể, với kiểm tra version bổ sung.
+**Option B – Conditional retention:** if full testing is impractical and risk permits, specify scope, owner, justification, expiry, monitoring, and conclusion limits. E.g., lab tests assuming parser schemas match production within a defined window, paired with version checks.
 
-**Cách C – Thu hẹp hoặc bác bỏ claim:** Nếu giả định trọng yếu đã sai hoặc không thể chấp nhận, thay claim “mọi account” bằng “ba account đã kiểm chứng”, mở gap cho account chưa kiểm tra và ra quyết định rủi ro phù hợp.
+**Option C – Narrow or refute the claim:** if a material assumption is false or unacceptable, narrow "all accounts" to "three verified accounts," open a gap for the unverified account, and make an appropriate risk decision.
 
-Không nên giữ một giả định **vừa trọng yếu vừa có thể kiểm tra** mãi ở trạng thái ACCEPTED_UNVERIFIED chỉ vì dự án cần đóng audit đúng hạn.
+Never keep a **material, testable** assumption permanently parked at `ACCEPTED_UNVERIFIED` solely to close an audit on schedule.
 
-## 22. Tác động lên quyết định bảo mật và risk acceptance
+## 22. Impact on Security Decisions and Risk Acceptance
 
-Một assumption chưa được xác minh là **nguồn bất định**, không phải tự động là lỗ hổng đã bị khai thác. Tổ chức phải quyết định cách xử lý tương ứng với rủi ro.
+An unverified assumption is a **source of uncertainty**, not automatically an exploited vulnerability. Organizations must respond commensurately with risk.
 
-| Trường hợp | Kết luận hợp lý | Hành động |
+| Case | Appropriate conclusion | Action |
 | --- | --- | --- |
-| Giả định phụ, tác động thấp, có monitoring và hạn review | Có thể chấp nhận có điều kiện theo policy | Ghi rationale, owner, validUntil |
-| Giả định trọng yếu chưa có evidence | Assurance claim chưa đủ cơ sở | Thu thập evidence, hạn chế scope hoặc trì hoãn quyết định |
-| Giả định được chứng minh sai | Argument phụ thuộc mất hỗ trợ | Impact analysis, sửa control và retest |
-| Giả định liên quan nghĩa vụ pháp luật bắt buộc | Không thể tự “miễn” bằng risk acceptance | Legal/Compliance review, phương án hợp lệ |
-| Giả định liên quan third party không thể kiểm toán | Giới hạn assurance phải được công bố | Alternative evidence, contractual rights, compensating controls |
-| Giả định dựa vào dữ liệu đã mất vĩnh viễn | Có khoảng không thể chứng minh hồi tố | Nêu limitation, xử lý residual risk, cải tiến lưu bằng chứng |
+| Minor assumption, low impact, monitored with review due date | Conditionally acceptable per policy | Log rationale, owner, `validUntil` |
+| Material assumption lacking evidence | Assurance claim insufficiently grounded | Gather evidence, narrow scope, or defer decision |
+| Assumption proven false | Dependent argument loses support | Impact analysis, fix controls, and retest |
+| Assumption touching mandatory legal duties | Cannot self-waive via risk acceptance | Legal/Compliance review, compliant remediation |
+| Unauditable third-party assumption | Assurance limits must be disclosed | Alternative evidence, contractual rights, compensating controls |
+| Assumption relying on permanently lost data | Unprovable retroactive gap | State limitation, manage residual risk, fix evidence capture |
 
-**Risk acceptance** có thể chấp thuận tiếp tục hoạt động trong điều kiện cụ thể; nó **không chứng minh giả định đúng**, không thay đổi dữ liệu quá khứ và không tự làm một control FAIL thành PASS. Reviewer cần nhìn rõ **risk decision** và **control/claim result** là hai lớp khác nhau.
+**Risk acceptance** permits continued operation under specified terms; it **never proves an assumption true**, never rewrites past data, and never turns a failing control into PASS. Reviewers must keep **risk decisions** and **control/claim outcomes** as two distinct layers.
 
-## 23. Assumption trong kết luận PASS/FAIL/UNKNOWN/EXCEPTION
+## 23. Assumptions in PASS/FAIL/UNKNOWN/EXCEPTION Conclusions
 
-Để tránh sai lệch, nên phân biệt:
+To avoid distortion, distinguish:
 
-- **Assumption status:** đã được kiểm chứng, bị phản bác, chưa rõ, hết hạn.
-- **Claim assessment:** claim có được hỗ trợ đầy đủ theo phạm vi hay không.
-- **Risk decision:** sử dụng tiếp, hạn chế, chấp nhận ngoại lệ hoặc cần bổ sung kiểm tra.
+- **Assumption status:** validated, contradicted, unknown, expired.
+- **Claim assessment:** whether the claim is adequately supported in scope.
+- **Risk decision:** continue, restrict, accept exception, or require extra testing.
 
-| Kết quả claim/control | Khi dùng | Ví dụ |
+| Claim/control outcome | When used | Example |
 | --- | --- | --- |
-| **PASS** | Có evidence phù hợp và mọi premise bắt buộc đã được kiểm tra hoặc xử lý theo tiêu chí đánh giá đã duyệt | Các account trong scope có audit, test và alert route đạt |
-| **FAIL** | Bằng chứng xác nhận điều kiện bắt buộc không đạt | Một account production không có audit bắt buộc |
-| **UNKNOWN** | Thiếu bằng chứng quan trọng hoặc assumption chưa đủ cơ sở | Inventory chưa được đối chiếu, không biết có account bị bỏ sót |
-| **EXCEPTION** | Sai khác đã chấp thuận rủi ro hợp lệ có thời hạn; không đồng nghĩa PASS | Cho phép hoạt động hạn chế đến khi hoàn thiện logging |
-| **NOT_APPLICABLE** | Control không áp dụng theo scope/baseline có căn cứ | Quy tắc container chỉ áp dụng cluster dùng container |
+| **PASS** | Suitable evidence exists and all required premises are checked or handled per approved criteria | In-scope accounts have auditing, tests, and alert routing passing |
+| **FAIL** | Evidence confirms a mandatory condition is unmet | One production account lacks mandatory auditing |
+| **UNKNOWN** | Critical evidence missing or assumption ungrounded | Inventory unreconciled; unknown if accounts were missed |
+| **EXCEPTION** | Valid time-bound risk acceptance for variance; not PASS | Restricted operation allowed while logging completes |
+| **NOT_APPLICABLE** | Control does not apply under justified scope/baseline | Container rules apply only to clusters running containers |
 
-Một assumption **ACCEPTED_UNVERIFIED** có thể được phép xuất hiện trong **lập luận có điều kiện**; nó không tự biến claim thành PASS không giới hạn. Phải công bố điều kiện, mức độ tin cậy và chính sách đánh giá đã áp dụng. Với các controls trọng yếu cần bằng chứng trực tiếp, việc thiếu kiểm chứng phải giữ UNKNOWN cho claim tương ứng.
+An **ACCEPTED_UNVERIFIED** assumption may appear inside a **conditional argument**; it never automatically grants an unqualified PASS. Disclose conditions, confidence, and the applied evaluation policy. For critical controls demanding direct proof, lack of verification keeps the claim `UNKNOWN`.
 
-## 24. Mẫu YAML assumption register
+## 24. YAML Assumption Register Template
 
-Đây là **schema giả định của tổ chức**, không phải định dạng bắt buộc của GSN/SACM hay một nền tảng GRC. Các mốc, ngưỡng và owners phải được thay bằng chính sách hệ thống thực.
+This is a **hypothetical organizational schema**, not a mandatory GSN/SACM format or specific GRC tool spec. Timestamps, thresholds, and owners must reflect real system policies.
 
 ```yaml
 assumptionRegister:
@@ -685,21 +685,21 @@ assumptionRegister:
         - siem-parser-or-rule-change
 ```
 
-Dữ liệu minh họa đặt `A-INV-01` ở UNVERIFIED và `A-SCHEMA-02` ở VALIDATED theo một thời điểm cụ thể. Reviewer không được lấy một trạng thái VALIDATED về schema để lấp khoảng trống inventory; mỗi assumption có **tập claims phụ thuộc và cách kiểm tra riêng**.
+This example sets `A-INV-01` to `UNVERIFIED` and `A-SCHEMA-02` to `VALIDATED` at a specific timestamp. Reviewers must not use a `VALIDATED` schema status to cover an inventory gap; each assumption carries **its own dependent claims and checks**.
 
-## 25. Hồ sơ JSON: kiểm chứng giả định và lan truyền kết luận
+## 25. JSON Record: Verifying Assumptions and Propagating Conclusions
 
-Một assumption evidence record nên lưu được:
+An assumption evidence record should store:
 
-- Statement/version được kiểm tra.
-- Nguồn độc lập hay phụ thuộc.
-- Cửa sổ thời gian và asset scope.
-- Tiêu chí xác minh và observation thực.
-- Tình trạng supported/contradicted/unknown.
-- Những claims cần đánh giá lại.
-- Finding, remediation, retest và người phê duyệt kết quả.
+- Tested statement/version.
+- Independent vs. dependent sources.
+- Time window and asset scope.
+- Verification criteria and actual observations.
+- Supported/contradicted/unknown state.
+- Claims requiring re-evaluation.
+- Findings, remediation, retests, and result approver.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```json
 {
@@ -738,11 +738,11 @@ Ví dụ giả định:
 }
 ```
 
-Đây là **record học tập**, không phải kiểm tra đã thực hiện trên hệ thống thật. Kết quả `observedCount=3` trong khi `expectedCount=4` cần được đối chiếu bằng IDs, môi trường, quyền truy vấn và thời gian; nếu chỉ đếm những nguồn đã có trong SIEM, mẫu số 4 có thể cũng không đáng tin.
+This is a **learning record**, not a real system check. `observedCount=3` vs. `expectedCount=4` must be reconciled by IDs, environments, query permissions, and timestamps; counting only sources already inside the SIEM makes even the denominator of 4 unreliable.
 
-## 26. Pseudocode: tự động tìm claims bị ảnh hưởng
+## 26. Pseudocode: Automatically Finding Affected Claims
 
-Tự động hóa giúp không bỏ sót những claims phụ thuộc vào một giả định dùng chung, nhưng không thay thế reviewer đánh giá tính đầy đủ của lập luận.
+Automation prevents overlooking claims dependent on a shared assumption, yet never replaces human review of argument sufficiency.
 
 ```text
 function reassess_assumption(assumption_id, new_evidence):
@@ -783,160 +783,160 @@ function reassess_assumption(assumption_id, new_evidence):
     return decision_requires_human_review()
 ```
 
-Thuật toán là **pseudocode**, không phải công cụ đánh giá chính thức. Điểm quan trọng là một assumption bị phản bác phải **lan tác động theo dependency graph**, chứ không chỉ thay nhãn trên dashboard của chính assumption đó.
+This is **pseudocode**, not an official evaluation engine. Crucially, a contradicted assumption must **propagate along the dependency graph** rather than merely flipping a badge on the assumption's own dashboard card.
 
-### Guardrails cho tự động hóa
+### Automation Guardrails
 
-- Không thay đổi claim từ UNKNOWN sang PASS chỉ vì evidence được upload; phải đánh giá nội dung, scope và consistency.
-- Không để hệ thống tự động chấp nhận rủi ro hoặc miễn trừ nghĩa vụ pháp lý.
-- Không truy cập raw secrets hoặc dữ liệu khách hàng chỉ để thu evidence nếu có cách kiểm tra ít nhạy cảm hơn.
-- Giữ audit trail về versions, reviewer, nguồn, điều kiện test và lý do thay đổi.
-- Khi evaluator không có quyền truy vấn, ghi UNKNOWN thay vì suy ra false/true.
+- Never flip a claim from UNKNOWN to PASS just because evidence was uploaded; evaluate content, scope, and consistency.
+- Never allow automation to auto-accept risks or waive legal obligations.
+- Avoid accessing raw secrets or customer data to collect evidence when less sensitive checks suffice.
+- Preserve audit trails of versions, reviewers, sources, test conditions, and change rationale.
+- When evaluators lack query permissions, record UNKNOWN instead of defaulting false/true.
 
-## 27. Mẫu review checklist cho một assurance case
+## 27. Sample Review Checklist for an Assurance Case
 
-Khi review một case có assumptions, người đánh giá nên trả lời những câu sau:
+When reviewing a case containing assumptions, assessors should answer the following questions:
 
-| Nhóm | Câu hỏi kiểm tra | Dấu hiệu đạt |
+| Category | Check question | Passing indicator |
 | --- | --- | --- |
-| **Completeness** | Có assumption ngầm ở những mối nối claim–evidence quan trọng không? | Critical premises được nhận diện và đăng ký |
-| **Specificity** | Mệnh đề có rõ phạm vi, thời gian, điều kiện bác bỏ? | Người khác có thể thiết kế test tương ứng |
-| **Traceability** | Assumption nào hỗ trợ claim nào? | Có ID và argument graph liên kết |
-| **Evidence** | Giả định trọng yếu đã được kiểm chứng thích hợp chưa? | Có readback/test/nguồn đối chiếu và giới hạn |
-| **Independence** | Nguồn chứng cứ có cùng dependency với control không? | Common-mode risks được kiểm tra |
-| **Freshness** | Có thay đổi làm evidence cũ mất giá trị? | Trigger và validation timestamps cập nhật |
-| **Defeaters** | Có phản ví dụ rõ ràng nào chưa được giải quyết? | Có log challenge và kết quả xử lý |
-| **Impact** | Nếu assumption sai, ảnh hưởng tới claim nào? | Có reverse-dependency map và action owners |
-| **Decision** | UNKNOWN/EXCEPTION có bị gộp thành PASS không? | Claim status và risk decision được tách |
-| **Lifecycle** | Ai giám sát, retest và quyết định hết hạn? | Owner, trigger, due date và evidence closure |
+| **Completeness** | Are there hidden assumptions at critical claim–evidence links? | Critical premises are identified and registered |
+| **Specificity** | Does the proposition specify scope, timeframe, and falsification criteria? | Someone else can design corresponding tests |
+| **Traceability** | Which assumption supports which claim? | Linked via IDs and the argument graph |
+| **Evidence** | Have material assumptions been verified appropriately? | Readbacks/tests/corroborating sources and limits exist |
+| **Independence** | Do evidence sources share dependencies with the control? | Common-mode risks have been examined |
+| **Freshness** | Have changes invalidated older evidence? | Triggers and validation timestamps are current |
+| **Defeaters** | Are there clear unresolved counterexamples? | Challenge logs and handling outcomes exist |
+| **Impact** | If an assumption fails, which claims are affected? | Reverse-dependency map and action owners exist |
+| **Decision** | Are UNKNOWN/EXCEPTION rolled up into PASS? | Claim status and risk decision remain separate |
+| **Lifecycle** | Who monitors, retests, and governs expiry? | Owners, triggers, due dates, and evidence closures |
 
-### Quy trình review thực tế
+### Practical Review Procedure
 
-1. Chọn **top-level security claim** và xác định độ quan trọng.
-2. Đi ngược từ từng solution: nguồn ở đâu, khoảng thời gian nào, vì sao đủ đại diện?
-3. Chỉ ra những premises chưa kiểm tra và gắn assumption IDs.
-4. Xây thử một **phản ví dụ** cho mỗi assumption Critical.
-5. Yêu cầu evidence hoặc thu hẹp kết luận khi điều kiện chưa được chứng minh.
-6. So sánh assumption register với kiến trúc, inventory và threat model hiện hành.
-7. Kiểm tra tình trạng finding, ngoại lệ và quyết định rủi ro.
-8. Kết luận **case validity** trong scope và assessment window, kèm limitations.
+1. Select the **top-level security claim** and determine its criticality.
+2. Trace backward from each solution: where did it come from, which timeframe does it cover, and why is it representative?
+3. Surface unverified premises and assign assumption IDs.
+4. Construct a **counterexample** for each Critical assumption.
+5. Require evidence or narrow conclusions where conditions remain unproven.
+6. Compare the assumption register against current architecture, inventories, and threat models.
+7. Check status of findings, exceptions, and risk decisions.
+8. Conclude **case validity** within scope and assessment window, alongside limitations.
 
-## 28. Chỉ số theo dõi chất lượng assumption management
+## 28. Metrics for Tracking Assumption Management Quality
 
-| Chỉ số | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitations |
 | --- | --- | --- |
-| **Critical assumption identification coverage** | Tỷ lệ critical premises đã đăng ký so với tập xác định qua independent review | Không biết toàn bộ giả định ngầm chỉ từ register hiện hành |
-| **Validation coverage** | Số assumptions trong scope có evidence phù hợp / số bắt buộc cần kiểm chứng | Không phải tỷ lệ hệ thống “an toàn” |
-| **Open contradicted assumptions** | Giả định đã bị bác bỏ còn được claims sử dụng | Nên ưu tiên theo mức rủi ro và phạm vi tác động |
-| **UNKNOWN aging** | Thời gian điều kiện trọng yếu chưa đủ bằng chứng | Không loại khỏi dashboard |
-| **Expired assumption count** | Giả định hết hiệu lực chưa được review | Phân biệt hết hạn thời gian và thay đổi kiến trúc |
-| **Claims awaiting reassessment** | Số claims bị ảnh hưởng sau assumption change | Một assumption có thể tác động nhiều claims Critical |
-| **Time to validate/revalidate** | Thời gian từ trigger đến evidence mới và review | Đếm việc đóng ticket không đủ |
-| **Defeater closure quality** | Defeaters có evidence hoặc lập luận giải quyết thỏa đáng | Không coi “không tái hiện” là chứng minh không thể xảy ra |
-| **Case evidence freshness** | Bằng chứng còn đại diện cho scope và phiên bản hệ thống | Bài test mới nhưng sai môi trường vẫn không đủ |
-| **Risk decision traceability** | Ngoại lệ có owner, lý do, thời hạn, biện pháp bù trừ | Risk acceptance không làm premise đúng |
+| **Critical assumption identification coverage** | Ratio of registered critical premises to total identified via independent review | Unknown implicit assumptions cannot be read solely from current register |
+| **Validation coverage** | In-scope assumptions with suitable evidence / mandatory assumptions needing verification | Not a percentage of how "secure" the system is |
+| **Open contradicted assumptions** | Falsified assumptions still relied upon by claims | Must prioritize by risk severity and blast radius |
+| **UNKNOWN aging** | Duration material conditions lack sufficient evidence | Never hide from dashboards |
+| **Expired assumption count** | Expired assumptions awaiting review | Distinguish time expiration from architectural shifts |
+| **Claims awaiting reassessment** | Claims impacted after an assumption change | One assumption can impact multiple Critical claims |
+| **Time to validate/revalidate** | Time from trigger to fresh evidence and review | Counting ticket closures alone is insufficient |
+| **Defeater closure quality** | Defeaters resolved with satisfactory evidence or reasoning | Never treat "could not reproduce" as proof of impossibility |
+| **Case evidence freshness** | Evidence still represents system scope and version | Fresh tests in the wrong environment still fail |
+| **Risk decision traceability** | Exceptions carry owners, rationale, deadlines, compensating controls | Risk acceptance never makes a premise true |
 
-### Cách diễn giải một chỉ số
+### How to Interpret a Metric
 
-Giả sử một chương trình có 25 assumptions trọng yếu đã đăng ký: 15 VALIDATED, 5 ACCEPTED_UNVERIFIED, 3 UNKNOWN và 2 CONTRADICTED. **Tỷ lệ validated = 15/25 = 60%**, nhưng không thể kết luận “security assurance đạt 60%”. Có thể 2 assumptions CONTRADICTED đang hỗ trợ một top-level claim rất quan trọng, khiến case đó không thể công nhận đạt. Nên hiển thị **criticality và dependent claims** cạnh từng con số.
+Suppose a program tracks 25 registered material assumptions: 15 VALIDATED, 5 ACCEPTED_UNVERIFIED, 3 UNKNOWN, and 2 CONTRADICTED. **Validated rate = 15/25 = 60%**, yet you cannot conclude "security assurance is at 60%." Those 2 CONTRADICTED assumptions may underpin a crucial top-level claim, disqualifying the case from passing. Always display **criticality and dependent claims** beside each figure.
 
-## 29. Tích hợp assumptions vào SDLC và vận hành
+## 29. Integrating Assumptions into SDLC and Operations
 
-| Giai đoạn | Hoạt động | Evidence cần lưu |
+| Stage | Activity | Evidence to retain |
 | --- | --- | --- |
-| **Threat modeling** | Xác định attacker model, trust boundaries và những giả định cần kiểm chứng | Threat model version, assumption IDs |
-| **Architecture review** | Đánh giá dependencies, single points of failure và assumptions về luồng dữ liệu | Architecture/dependency graph, decision log |
-| **Control design** | Nối goal–strategy–subclaim–assumption–test | Assurance case và control mapping |
-| **Pull request** | Phát hiện thay đổi policy, schema, IAM hoặc routes có thể làm premise lỗi thời | CI checks, reviewer approvals, changed assumptions |
-| **Pre-release** | Chạy kiểm thử assumption trọng yếu và các dependent controls | Test IDs, evidence, acceptance |
-| **Post-release** | Đối chiếu trạng thái production và scope thực tế | Runtime readback, inventory reconciliation |
-| **Continuous monitoring** | Giám sát validity windows, drift, missing telemetry và alert routes | Health events, assumption change notifications |
-| **Incident response** | Xác định assumption nào đã thất bại khi sự cố vượt dự kiến | Timeline, case impact analysis, new defeaters |
-| **Compliance audit** | Kiểm tra nguồn, độ mới, đầy đủ và tính có điều kiện của assurance claims | Reviewer notes, status và limitations |
-| **Postmortem/retrospective** | Biến assumptions sai thành kiểm soát, test hoặc thiết kế mới | Findings, remediation, regression evidence |
+| **Threat modeling** | Define attacker model, trust boundaries, and assumptions needing checks | Threat model version, assumption IDs |
+| **Architecture review** | Evaluate dependencies, single points of failure, and data-flow assumptions | Architecture/dependency graph, decision logs |
+| **Control design** | Link goal–strategy–subclaim–assumption–test | Assurance case and control mapping |
+| **Pull request** | Detect policy, schema, IAM, or route edits that could stale premises | CI checks, reviewer approvals, changed assumptions |
+| **Pre-release** | Run tests on material assumptions and dependent controls | Test IDs, evidence, acceptance |
+| **Post-release** | Reconcile production state and actual scope | Runtime readbacks, inventory reconciliation |
+| **Continuous monitoring** | Monitor validity windows, drift, missing telemetry, alert routing | Health events, assumption change notifications |
+| **Incident response** | Identify which assumption failed when incidents exceed expectations | Timelines, case impact analysis, new defeaters |
+| **Compliance audit** | Verify sources, freshness, completeness, and conditionality of assurance claims | Reviewer notes, statuses, and limitations |
+| **Postmortem/retrospective** | Turn broken assumptions into new controls, tests, or designs | Findings, remediation, regression evidence |
 
-Một thay đổi nhỏ như **thêm cloud account, bật feature mới, đổi SIEM parser hoặc thay KMS** phải được xem là trigger tiềm năng nếu case phụ thuộc vào điều kiện liên quan. Triggers nên nằm trong change workflow, không phụ thuộc trí nhớ của một reviewer.
+Even small shifts like **adding a cloud account, enabling a new feature, editing a SIEM parser, or changing KMS** must be treated as potential triggers when cases depend on those conditions. Wire triggers into change workflows rather than relying on one reviewer's memory.
 
-### Khi incident thực tế bác bỏ giả định
+### When a Real Incident Refutes an Assumption
 
-Giả sử threat model tin rằng attacker không thể tạo token tồn tại sau khi rotation. Incident thực tế cho thấy phiên truy cập cũ vẫn có hiệu lực. Phải:
+Suppose the threat model assumed an attacker could not retain tokens after rotation. A real incident reveals legacy sessions stay valid. You must:
 
-1. Ghi phản ví dụ và liên kết evidence.
-2. Xác định những claims đã phụ thuộc vào assumption.
-3. Cập nhật threat model, authorization design và tests.
-4. Đánh giá khoảng thời gian mà kết luận cũ không còn đáng tin.
-5. Sửa control, retest, cập nhật assurance case version.
-6. Thông báo tới risk owners và các bên đã sử dụng kết luận trước đó nếu cần.
+1. Record the counterexample and link evidence.
+2. Identify claims that depended on the assumption.
+3. Update the threat model, authorization design, and tests.
+4. Assess the historical window during which old conclusions are unreliable.
+5. Fix controls, retest, and bump the assurance case version.
+6. Notify risk owners and prior conclusion consumers if warranted.
 
-Không nên chỉ sửa từ ngữ assumption để nó “vẫn đúng”; làm vậy che khuất một bài học quan trọng từ sự cố.
+Never just reword the assumption so it "still looks true"; doing so hides a vital lesson from the incident.
 
-## 30. Những sai lầm thường gặp
+## 30. Common Pitfalls
 
-1. **Không ghi assumptions:** người đọc tưởng claim không có điều kiện.
-2. **Dùng assumption thay cho evidence bắt buộc:** “giả định logging đầy đủ” trong khi có thể kiểm tra bằng cloud API.
-3. **Viết quá mơ hồ:** “mọi thành phần hoạt động đúng” không có scope hoặc cách bác bỏ.
-4. **Gộp context và assumption:** danh sách tài sản là context nhưng tính đầy đủ danh sách là claim/assumption cần kiểm chứng.
-5. **Nhầm justification thành validation:** “chúng tôi tin provider uy tín” không chứng minh backup hoặc key hoạt động.
-6. **Không gắn dependent claims:** assumption sai nhưng dashboard claims vẫn xanh.
-7. **Lấy test staging làm bằng chứng cho production:** không đánh giá khác biệt về quyền, quy mô, schema và network.
-8. **Giả định source monitoring độc lập:** collector và watchdog dùng cùng IdP/network có thể cùng hỏng.
-9. **Mở rộng từ mẫu hẹp sang “100% hệ thống”:** không có mẫu số từ inventory đáng tin.
-10. **Không theo dõi thời gian:** assessment cũ vẫn được dùng sau thay đổi kiến trúc.
-11. **Không thử missing-source/negative cases:** chỉ xác minh đường thuận, bỏ sót phản ví dụ.
-12. **Ghi UNKNOWN thành NOT_APPLICABLE:** thiếu dữ liệu bị che như ngoại lệ hợp lý.
-13. **Dùng risk acceptance để biến giả định thành đúng:** nhầm quyết định kinh doanh với sự thật kiểm chứng.
-14. **Không kiểm tra third-party carve-outs/CUECs:** nhà cung cấp có report nhưng customer controls thiếu.
-15. **Không phân biệt logical entailment với tương quan:** có log và có rule không đủ suy ra phát hiện mọi hành vi.
-16. **Bỏ qua threat-model change:** biến thể attacker mới làm điều kiện cũ không còn phù hợp.
-17. **Không giữ assumption history:** không tái dựng được vì sao một case đã được duyệt.
-18. **Xóa giả định bị phản bác thay vì mở finding:** không còn dấu vết lỗ hổng trong lập luận.
-19. **Đánh giá từng claim độc lập:** bỏ qua một assumption chung ảnh hưởng nhiều goals.
-20. **Báo số lượng assumptions VALIDATED như chỉ số an toàn tuyệt đối:** không xét mức nghiêm trọng và coverage.
-21. **Không bảo vệ evidence:** ticket hoặc tài liệu chứa keys/log nhạy cảm chỉ để xác minh một premise.
-22. **Đóng finding khi code đã merge:** chưa chạy retest trên scope liên quan.
-23. **Không ghi uncertainty của timestamps:** tính sai mốc đầu/cuối một khoảng thiếu telemetry.
-24. **Giữ assumption “không có sự cố” vì không có alert:** đánh đồng không quan sát thấy và thực sự không xảy ra.
+1. **Omitting assumptions:** readers assume the claim is unconditional.
+2. **Using assumptions instead of mandatory evidence:** "assuming logging is complete" when the cloud API can check it.
+3. **Writing overly vaguely:** "all components work properly" lacks scope or falsification criteria.
+4. **Conflating context and assumption:** an asset list is context, whereas completeness of that list is a verifiable claim/assumption.
+5. **Confusing justification with validation:** "we trust a reputable provider" does not prove backups or keys work.
+6. **Failing to link dependent claims:** assumption fails while claim dashboards stay green.
+7. **Using staging tests as production proof:** ignoring privilege, scale, schema, and network differences.
+8. **Assuming monitoring sources are independent:** collector and watchdog sharing an IdP/network can fail together.
+9. **Extrapolating narrow samples to "100% of systems":** lacking a denominator from a trustworthy inventory.
+10. **Ignoring time tracking:** old assessments remain in use after architectural changes.
+11. **Skipping missing-source/negative cases:** verifying only happy paths and missing counterexamples.
+12. **Marking UNKNOWN as NOT_APPLICABLE:** disguising missing data as a valid exemption.
+13. **Using risk acceptance to turn assumptions true:** confusing business decisions with verified facts.
+14. **Skipping third-party carve-outs/CUECs:** vendor holds a report while customer controls remain missing.
+15. **Confusing logical entailment with correlation:** having logs and rules does not entail detecting all behaviors.
+16. **Ignoring threat-model shifts:** new adversary variants invalidate prior conditions.
+17. **Discarding assumption history:** unable to reconstruct why a case was once approved.
+18. **Deleting contradicted assumptions instead of opening findings:** erasing the trail of argument flaws.
+19. **Assessing each claim in isolation:** missing a shared assumption impacting multiple goals.
+20. **Reporting VALIDATED assumption counts as absolute security:** ignoring severity and coverage.
+21. **Failing to protect evidence:** tickets or docs exposing sensitive keys/logs just to verify one premise.
+22. **Closing findings on code merge:** without retesting across target scope.
+23. **Ignoring timestamp uncertainty:** miscalculating start/end bounds of a telemetry gap.
+24. **Keeping "zero incidents" assumption due to zero alerts:** equating unobserved with unoccurred.
 
-## 31. Bài tập và câu hỏi tự đánh giá
+## 31. Exercises and Self-Assessment Questions
 
-1. Một assurance case kết luận mọi account production có MFA dựa trên ảnh cấu hình của hai account. Cloud inventory có năm account. Hãy xác định các giả định ngầm, claim cần sửa và phép kiểm đủ phạm vi.
-2. Một rule SIEM có 100% positive tests PASS nhưng parser đổi schema hôm qua. Assumption nào có thể đã hết hạn? Bằng chứng cần thu?
-3. Nhóm dựa vào nguồn logs để chứng minh không có unauthorized IAM changes. Logs bị ngắt một giờ. Hãy nêu khác biệt giữa claim FAIL và UNKNOWN, và tình huống nào cần incident response.
-4. Vẽ argument graph cho goal “mã hóa dữ liệu nhạy cảm khi lưu” với ba subclaims, hai assumptions và bằng chứng. Chỉ ra potential defeaters.
-5. Một cluster Kubernetes có admission policy chặn privileged Pods nhưng namespace thử không giống production. Viết assumption rõ scope và kế hoạch kiểm chứng đường bypass.
-6. Vendor cam kết backup cross-region nhưng bản restore thử cần khóa từ primary region. Giả định nào sai, claims DR nào bị ảnh hưởng và remediation cần làm?
-7. Một reviewer chấp nhận assumption “không có admin bypass” để kịp ngày audit. Giải thích vì sao approval không phải validation và cách ghi residual risk.
-8. Có ba assumptions VALIDATED, một EXPIRED và một CONTRADICTED cùng phụ thuộc goal Critical. Có thể kết luận goal PASS không? Phải làm gì?
-9. Viết assumption register theo YAML cho hai giả định: “inventory account đầy đủ” và “alert route đến on-call”. Mỗi giả định có owner, method, trigger và dependent claims.
-10. Cho 25 assumptions gồm 15 VALIDATED, 5 ACCEPTED_UNVERIFIED, 3 UNKNOWN và 2 CONTRADICTED. Tính validation coverage và giải thích vì sao không thể coi là 60% mức an toàn.
-11. Một bài test trong tháng trước PASS nhưng từ đó thêm subprocessor xử lý dữ liệu nhạy cảm. Assumption nào về data flow/custody cần review?
-12. Một hệ thống có hai watchdogs nhưng cả hai dùng cùng IAM account và network. Phân tích common-mode failure và cách có bằng chứng độc lập hơn.
-13. Một giả định “dữ liệu đã khôi phục là sạch” không thể chứng minh vì nguồn forensics thiếu. Đề xuất điều kiện khôi phục an toàn và cách báo cáo UNKNOWN.
-14. Viết phản ví dụ cho claim “mọi API requests đều đi qua gateway”, rồi đề xuất cách kiểm tra routes và quyền production.
-15. Khi một tài khoản cloud mới xuất hiện, hãy liệt kê các claims cần re-assess nếu assumption inventory được dùng cho IAM, logging, vulnerability scanning và DR.
-16. Thiết kế điều kiện kiểm chứng cho giả định “clock skew đủ nhỏ để tính detection latency”; dữ liệu nguồn nào cần và khi không đo được thì kết luận gì?
-17. Phân biệt `A1` là assumption, `G1` là subclaim, `Sn1` là solution/evidence trong một sơ đồ GSN do bạn tự thiết kế.
-18. Một assurance case dùng threat model không xét quyền quản trị tổ chức cloud. Hãy mô tả cách công bố giới hạn mà không biến nó thành khẳng định attacker không thể có quyền đó.
-19. Viết một decision log có version khi assumption từ ACCEPTED_UNVERIFIED thành CONTRADICTED, bao gồm ai cần thông báo và claim nào phải rút lại/thu hẹp.
-20. Thiết kế một quy trình CI/CD kích hoạt reassessment khi PR thay admission policy, SIEM parser hoặc IAM trust; chỉ rõ automation không được tự phê duyệt điều gì.
-21. Có hai nguồn evidence đồng thuận nhưng cùng lấy dữ liệu từ một collector bị lỗi. Việc đồng thuận đó có nghĩa chúng độc lập không?
-22. Reviewer thấy claim PASS trong 30 ngày, nhưng evidence chỉ là snapshot hôm qua. Giả định về continuity nào đang bị ẩn?
-23. Một business owner muốn loại bỏ assumption bị bác bỏ khỏi register để kết quả audit đẹp hơn. Nêu hậu quả assurance và cách xử lý đúng.
-24. Chọn một claim về log retention và thiết kế **positive test, negative test, missing-source test** để kiểm tra các assumptions liên quan.
-25. Xác định điều kiện nào cho phép **RETIRED** một assumption sau khi thay architecture, và cách bảo đảm không còn claim tham chiếu tới nó.
+1. An assurance case concludes all production accounts have MFA based on config screenshots from two accounts. Cloud inventory lists five accounts. Identify hidden assumptions, rewrite the claim, and specify scope-complete checks.
+2. A SIEM rule passes 100% of positive tests, yet the parser schema changed yesterday. Which assumptions may have expired? What evidence must be collected?
+3. A team relies on logs to prove zero unauthorized IAM changes occurred. Logs dropped for one hour. Explain the difference between claim FAIL and UNKNOWN, and when incident response is warranted.
+4. Draw an argument graph for the goal "encrypt sensitive data at rest" with three subclaims, two assumptions, and evidence. Point out potential defeaters.
+5. A Kubernetes cluster has an admission policy blocking privileged Pods, yet the test namespace differs from production. Write a scoped assumption and a bypass-verification plan.
+6. A vendor commits to cross-region backups, yet restore tests require keys from the primary region. Which assumption failed, which DR claims are affected, and what remediation is needed?
+7. A reviewer accepts the assumption "no admin bypass exists" to meet an audit deadline. Explain why approval is not validation and how to record residual risk.
+8. Three VALIDATED assumptions, one EXPIRED, and one CONTRADICTED all underpin a Critical goal. Can the goal PASS? What must be done?
+9. Write a YAML assumption register for two assumptions: "account inventory is complete" and "alerts route to on-call." Include owners, methods, triggers, and dependent claims.
+10. Given 25 assumptions—15 VALIDATED, 5 ACCEPTED_UNVERIFIED, 3 UNKNOWN, and 2 CONTRADICTED—calculate validation coverage and explain why it does not represent 60% security.
+11. Last month's test passed, yet a new subprocessor handling sensitive data was added since. Which data-flow/custody assumptions need review?
+12. A system runs two watchdogs sharing the same IAM account and network. Analyze common-mode failure and how to obtain more independent evidence.
+13. An assumption "restored data is clean" cannot be proven because forensic sources are missing. Propose safe recovery conditions and how to report UNKNOWN.
+14. Write a counterexample for the claim "all API requests traverse the gateway," then propose checks for production routes and privileges.
+15. When a new cloud account appears, list the claims requiring reassessment if the inventory assumption feeds IAM, logging, vulnerability scanning, and DR.
+16. Design verification conditions for "clock skew is small enough to compute detection latency"; what source data is needed and what should be concluded if unmeasurable?
+17. Distinguish `A1` as an assumption, `G1` as a subclaim, and `Sn1` as a solution/evidence inside a GSN diagram you design.
+18. An assurance case uses a threat model excluding cloud-organization admin compromise. Describe how to disclose that limit without claiming attackers can never attain such privileges.
+19. Write a versioned decision log when an assumption transitions from ACCEPTED_UNVERIFIED to CONTRADICTED, including who must be notified and which claims must be retracted/narrowed.
+20. Design a CI/CD workflow triggering reassessment when PRs alter admission policies, SIEM parsers, or IAM trusts; specify what automation must never auto-approve.
+21. Two evidence sources agree, yet both read from one faulty collector. Does agreement mean independence?
+22. A reviewer sees a 30-day PASS claim supported only by yesterday's snapshot. Which continuity assumption is hidden?
+23. A business owner wants to remove a refuted assumption from the register to make audit outcomes look nicer. State the assurance consequences and proper handling.
+24. Pick a log-retention claim and design a **positive test, negative test, and missing-source test** checking related assumptions.
+25. Define criteria permitting **RETIRED** status for an assumption post-architecture change, and how to guarantee no claims still reference it.
 
-**Tiêu chí đánh giá:** câu trả lời tốt phải nối được **claim → strategy → assumptions/limitations → evidence và phương pháp xác minh → phản ví dụ/defeaters → tác động tới dependent claims → quyết định có phạm vi → remediation và retest**. Một assumption chưa kiểm chứng không được dùng để tự tạo kết luận bảo mật tuyệt đối.
+**Grading criteria:** strong responses connect **claim → strategy → assumptions/limitations → evidence and verification methods → counterexamples/defeaters → impact on dependent claims → scoped decisions → remediation and retest**. An unverified assumption must never fabricate an unconditional security verdict.
 
-## 32. Tài liệu tham khảo
+## 32. References
 
-- **Goal Structuring Notation (GSN) – GSN Community Standard:** tham khảo cách biểu diễn Goal, Strategy, Context, Assumption, Justification, Solution và quan hệ trong assurance case. Khi triển khai, sử dụng tài liệu/phiên bản chuẩn đang được tổ chức chấp thuận.
-- **Claims–Arguments–Evidence (CAE) approach:** phương pháp xây dựng lập luận và gắn bằng chứng, hữu ích cho review tính đầy đủ của premises và reasoning.
-- **OMG Structured Assurance Case Metamodel (SACM):** mô hình biểu diễn cấu trúc assurance case và liên kết evidence/argument theo triển khai phù hợp.
-- **NIST SP 800-53:** nguồn tham khảo các mục tiêu control và đánh giá kiểm soát liên quan IAM, audit, monitoring, incident response, configuration và recovery.
-- **NIST SP 800-137 – Information Security Continuous Monitoring (ISCM):** cách tiếp cận bảo đảm và đánh giá tình trạng an ninh liên tục theo rủi ro và dữ liệu.
-- **NIST SP 800-30 – Guide for Conducting Risk Assessments:** tham khảo phân tích giả định, threat scenarios, likelihood/impact và uncertainty trong đánh giá rủi ro.
-- **NIST Cybersecurity Framework 2.0:** tư duy quản trị rủi ro và security outcomes trong Govern, Identify, Protect, Detect, Respond và Recover.
-- **MITRE ATT&CK:** tham khảo kỹ thuật/hành vi đối kháng để xem threat assumptions có bỏ sót đường đi hay không; mapping một technique không chứng minh coverage mọi biến thể.
-- **Tài liệu kiến trúc, threat model, asset inventory, security baseline, control tests, incident logs và vendor contracts thực tế:** là nguồn bằng chứng có thẩm quyền trong phạm vi hệ thống cụ thể; không dùng tài liệu tham khảo chung để thay thế kiểm chứng runtime.
+- **Goal Structuring Notation (GSN) – GSN Community Standard:** reference for representing Goals, Strategies, Contexts, Assumptions, Justifications, Solutions, and links in assurance cases. In production use, follow the version/standard adopted by your organization.
+- **Claims–Arguments–Evidence (CAE) approach:** methodology for structuring arguments and binding evidence, helpful for reviewing premise and reasoning completeness.
+- **OMG Structured Assurance Case Metamodel (SACM):** metamodel for representing assurance case structures and linking evidence/arguments per implementation needs.
+- **NIST SP 800-53:** reference for control objectives and assessments across IAM, auditing, monitoring, incident response, configuration, and recovery.
+- **NIST SP 800-137 – Information Security Continuous Monitoring (ISCM):** risk- and data-driven approach to continuous security assurance and posture evaluation.
+- **NIST SP 800-30 – Guide for Conducting Risk Assessments:** reference for analyzing assumptions, threat scenarios, likelihood/impact, and uncertainty in risk assessments.
+- **NIST Cybersecurity Framework 2.0:** risk-governance thinking and security outcomes across Govern, Identify, Protect, Detect, Respond, and Recover.
+- **MITRE ATT&CK:** reference for adversary techniques/behaviors to check whether threat assumptions omit paths; mapping a technique does not prove coverage across all variants.
+- **Actual architecture docs, threat models, asset inventories, security baselines, control tests, incident logs, and vendor contracts:** authoritative evidence sources within a concrete system's scope; never substitute generic reference standards for runtime verification.
 
-**Assumption không phải một điểm yếu cần che đi, mà là một điều kiện phải được quản lý công khai.** Một assurance case mạnh cho thấy rõ **lập luận dựa trên điều gì, điều kiện đó đã được xác minh đến đâu, còn đúng trong phạm vi nào, điều gì có thể bác bỏ và những claims nào phải đánh giá lại khi giả định thay đổi**. Việc chủ động kiểm thử các giả định trọng yếu giúp biến security assurance từ một bản tuyên bố tĩnh thành quá trình học hỏi, khắc phục và kiểm chứng liên tục.
+**Assumptions are not weaknesses to hide—they are conditions to manage openly.** A strong assurance case reveals **what the argument rests upon, how far those conditions are verified, within which scope they hold, what could refute them, and which claims must be reassessed when assumptions shift**. Proactively testing material assumptions turns security assurance from a static declaration into continuous learning, remediation, and verification.

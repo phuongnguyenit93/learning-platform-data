@@ -1,23 +1,23 @@
-# Field-level access: kiểm soát quyền đọc và ghi từng trường dữ liệu
+# Field-level access: controlling read and write permissions for individual data fields
 
-Field-level access là việc xác định một danh tính hoặc workload được phép thực hiện hành động nào trên từng trường dữ liệu của một đối tượng. Một API có thể cho phép người dùng xem một hồ sơ nhưng không cho phép họ đọc số định danh, lương, ghi chú nội bộ hoặc thông tin thanh toán. Tương tự, người dùng có thể sửa địa chỉ liên hệ nhưng không được tự thay đổi role, tenant ID, trạng thái xác minh hoặc hạn mức tín dụng.
+Field-level access determines which actions an identity or workload is permitted to perform on individual data fields of an object. An API may allow a user to view a profile without letting them read national ID numbers, salary, internal notes, or payment details. Similarly, a user may edit a contact address without being allowed to change `role`, `tenantId`, verification status, or credit limit.
 
-Field-level access mở rộng mô hình authorization từ mức endpoint và object xuống mức property/field. Nếu chỉ kiểm tra người gọi có quyền truy cập /accounts/123 mà không kiểm tra từng thuộc tính trong response và request, API có thể trả dữ liệu quá mức hoặc chấp nhận cập nhật các trường nhạy cảm. Đây là nhóm rủi ro thường được gọi là **Broken Object Property Level Authorization (BOPLA)** trong OWASP API Security Top 10 2023; nó bao gồm các vấn đề trước đây thường được mô tả là excessive data exposure và mass assignment.
+Field-level access extends the authorization model from endpoints and objects down to properties/fields. If authorization checks only whether the caller may access `/accounts/123` without inspecting individual properties in responses and requests, the API can return excessive data or accept updates to sensitive fields. This class of risk is commonly known as **Broken Object Property Level Authorization (BOPLA)** in the OWASP API Security Top 10 2023; it encompasses issues previously described separately as excessive data exposure and mass assignment.
 
-Trong module **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE**, cần kiểm kê trường dữ liệu theo phân loại nhạy cảm, chủ thể sở hữu, tenant, hành động, mục đích và kênh truy cập. Mục tiêu là chỉ trả về trường caller được phép đọc, chỉ nhận các trường caller được phép sửa, kiểm soát cả thao tác gián tiếp như lọc/sắp xếp/xuất dữ liệu, và bảo đảm cùng một policy được áp dụng nhất quán trên REST, GraphQL, batch job, event, cache và giao diện nội bộ.
+Within the **SECURITY_SECURITY_DESIGN_ATTACK_SURFACE** module, data fields must be inventoried by sensitivity classification, owning subject, tenant, action, purpose, and access channel. The goal is to return only fields the caller is permitted to read, accept only fields the caller is permitted to modify, control indirect operations such as filtering/sorting/exporting, and ensure the same policy is enforced consistently across REST, GraphQL, batch jobs, events, caches, and internal interfaces.
 
-## 1. Field-level access là gì?
+## 1. What is field-level access?
 
-Authorization có thể được thực hiện ở nhiều mức:
+Authorization can be enforced at multiple levels:
 
-- **Function/endpoint-level:** caller có được gọi chức năng hoặc endpoint hay không?
-- **Object-level:** caller có được truy cập bản ghi, tài nguyên hoặc đối tượng cụ thể hay không?
-- **Field/property-level:** caller có được đọc, tạo, sửa, xóa hoặc sử dụng từng trường của đối tượng hay không?
-- **Record/row-level:** caller có được truy cập tập bản ghi theo tenant, owner, team hoặc quan hệ hay không?
+- **Function/endpoint-level:** is the caller allowed to invoke the function or endpoint?
+- **Object-level:** is the caller allowed to access the specific record, resource, or object?
+- **Field/property-level:** is the caller allowed to read, create, modify, delete, or use individual fields of the object?
+- **Record/row-level:** is the caller allowed to access sets of records by tenant, owner, team, or relationship?
 
-Các mức này bổ sung cho nhau. Người dùng có thể được phép mở hồ sơ khách hàng, nhưng chỉ xem tên và email; nhân viên hỗ trợ có thể xem số điện thoại đã che; nhân viên tài chính được xem số dư; chỉ một quy trình kiểm soát riêng mới được sửa trạng thái KYC.
+These levels complement one another. A user may open a customer profile yet view only name and email; a support agent may view masked phone numbers; finance staff may view balances; and only a separately controlled workflow may update KYC verification status.
 
-Ví dụ một đối tượng tài khoản:
+Example of an account object:
 
 ~~~json
 {
@@ -35,29 +35,29 @@ Ví dụ một đối tượng tài khoản:
 }
 ~~~
 
-Không phải mọi caller có thể đọc tài khoản đều được đọc tất cả các thuộc tính trên. Cũng không phải mọi trường có trong JSON đều được phép gửi ngược lại để cập nhật. Các trường tenantId, role, riskScore và verified thường do hệ thống hoặc quy trình đặc quyền quản lý; một form cập nhật thông tin cá nhân chỉ nên nhận các trường được thiết kế cho mục đích đó.
+Not every caller permitted to read the account is allowed to read all of these properties. Nor is every field present in the JSON permitted to be sent back in updates. Fields such as `tenantId`, `role`, `riskScore`, and `verified` are typically managed by the system or privileged workflows; a personal information update form should accept only fields designed for that purpose.
 
-### 1.1. Đọc và ghi là hai quyền khác nhau
+### 1.1. Read and write are distinct permissions
 
-Quyền đọc và quyền ghi cần được định nghĩa riêng cho từng trường.
+Read and write permissions must be defined separately for each field.
 
-| Trường | Khách hàng đọc | Khách hàng sửa | Hỗ trợ đọc | Hỗ trợ sửa |
+| Field | Customer read | Customer update | Support read | Support update |
 |---|---|---|---|---|
-| displayName | Có | Có | Có | Theo quy trình |
-| email | Có | Có, qua xác minh | Có thể che | Không trực tiếp |
-| phone | Có thể che | Có, qua xác minh | Có thể che | Không trực tiếp |
-| balance | Có thể xem số dư của mình | Không | Theo nhiệm vụ | Không |
-| creditLimit | Không hoặc chỉ hiển thị hạn mức phù hợp | Không | Theo vai trò | Quy trình phê duyệt riêng |
-| riskScore | Không | Không | Chỉ nhóm được duyệt | Hệ thống rủi ro |
-| internalNote | Không | Không | Theo nhiệm vụ | Theo quy trình |
-| role | Không | Không | Không cần trong luồng hỗ trợ thông thường | IAM/admin workflow |
-| verified | Chỉ trạng thái công khai đã chọn | Không | Có thể xem | KYC workflow |
+| `displayName` | Yes | Yes | Yes | Per procedure |
+| `email` | Yes | Yes, via verification | May be masked | Not directly |
+| `phone` | May be masked | Yes, via verification | May be masked | Not directly |
+| `balance` | May view own balance | No | Per duty | No |
+| `creditLimit` | No or only suitable limit display | No | Per role | Separate approval workflow |
+| `riskScore` | No | No | Approved team only | Risk system |
+| `internalNote` | No | No | Per duty | Per procedure |
+| `role` | No | No | Unneeded in standard support flow | IAM/admin workflow |
+| `verified` | Selected public state only | No | May view | KYC workflow |
 
-Không nên suy ra quyền ghi từ quyền đọc. Một caller được xem giá trị không có nghĩa họ được thay đổi giá trị đó; một caller được sửa một trường cũng không mặc nhiên được xem mọi dữ liệu liên quan.
+Never infer write permission from read permission. A caller permitted to view a value does not inherently hold permission to change it; a caller permitted to edit one field does not automatically gain access to read all related data.
 
-## 2. Vì sao field-level access là attack surface?
+## 2. Why is field-level access an attack surface?
 
-API thường trả về object hoặc DTO có nhiều thuộc tính. Khi authorization chỉ được kiểm tra ở endpoint hoặc object, một response có thể chứa dữ liệu mà caller không cần và không được phép xem. Ở chiều ghi, framework có thể tự bind request JSON vào entity/model; nếu không lọc thuộc tính, caller có thể gửi thêm field ngoài form hợp lệ.
+APIs commonly return objects or DTOs carrying numerous attributes. When authorization is checked only at the endpoint or object level, a response may include data the caller neither needs nor is allowed to see. On the write side, frameworks may automatically bind request JSON into entities/models; without property filtering, callers can inject extra fields outside the legitimate form.
 
 ~~~mermaid
 flowchart TD
@@ -73,34 +73,34 @@ flowchart TD
     Persist --> Cache
 ~~~
 
-Các trust boundary cần nhận diện:
+Trust boundaries to identify:
 
-- Caller và API gateway.
-- API endpoint và service layer.
-- Object/tenant policy và field policy.
-- Request payload và domain model/entity.
-- Database row/column và serializer.
-- GraphQL resolver và nested object.
-- API response và cache/CDN.
-- Backend API và event/webhook/export.
-- User interface và server-side authorization.
-- Admin/support tooling và dữ liệu đặc quyền.
+- Caller and API gateway.
+- API endpoint and service layer.
+- Object/tenant policy and field policy.
+- Request payload and domain model/entity.
+- Database rows/columns and serializer.
+- GraphQL resolvers and nested objects.
+- API responses and cache/CDN.
+- Backend API and events/webhooks/exports.
+- User interface and server-side authorization.
+- Admin/support tooling and privileged data.
 
-Field-level access bị bỏ sót khi nhóm chỉ review route, role hoặc object ownership mà không kiểm tra thuộc tính thực sự được đọc/ghi qua mọi kênh.
+Field-level access is overlooked when teams review only routes, roles, or object ownership without inspecting which properties are actually read/written across every channel.
 
-## 3. Những kiểu lỗi thường gặp
+## 3. Common flaw patterns
 
 ### 3.1. Excessive data exposure
 
-API trả toàn bộ entity hoặc object lớn rồi dựa vào giao diện để ẩn field. Người dùng có thể gọi API trực tiếp, sửa query, xem network response hoặc dùng một client khác để đọc các thuộc tính bị ẩn trên màn hình.
+The API returns an entire entity or large object and relies on the frontend to hide fields. Users can call the API directly, tweak queries, inspect network responses, or use another client to read properties hidden on screen.
 
-Ví dụ response có email, phone, riskScore và internalNote, trong khi giao diện chỉ render displayName. Việc không hiển thị ở UI không ngăn dữ liệu đã được gửi đến client.
+For example, a response includes `email`, `phone`, `riskScore`, and `internalNote`, while the UI renders only `displayName`. Not displaying fields in the UI does not stop the data from being transmitted to the client.
 
 ### 3.2. Mass assignment
 
-API nhận JSON và bind trực tiếp vào entity/model. Caller có thể thêm các trường như role, tenantId, isAdmin, verified, ownerId hoặc creditLimit dù form giao diện không có các trường đó.
+The API accepts JSON and binds it directly onto an entity/model. Callers can include fields such as `role`, `tenantId`, `isAdmin`, `verified`, `ownerId`, or `creditLimit` even though the UI form lacks them.
 
-Ví dụ request dự kiến:
+Expected request example:
 
 ~~~json
 {
@@ -109,7 +109,7 @@ Ví dụ request dự kiến:
 }
 ~~~
 
-Request bị sửa có thể thêm:
+A tampered request may add:
 
 ~~~json
 {
@@ -121,65 +121,65 @@ Request bị sửa có thể thêm:
 }
 ~~~
 
-Nếu server bind trực tiếp vào entity và lưu toàn bộ thuộc tính, caller có thể thay đổi trạng thái mà chỉ server hoặc quy trình đặc quyền mới được phép quản lý.
+If the server binds directly into the entity and persists all properties, the caller can alter state that only the server or privileged workflows should manage.
 
-### 3.3. Field authorization chỉ áp dụng ở một endpoint
+### 3.3. Field authorization applied to only one endpoint
 
-Một endpoint hồ sơ có thể che số điện thoại, nhưng endpoint export, search, GraphQL, report, mobile API hoặc internal endpoint lại trả đầy đủ. Policy chỉ đúng ở một đường đi sẽ không bảo vệ dữ liệu nếu cùng field có thể truy cập qua đường khác.
+A profile endpoint may mask phone numbers, while an export, search, GraphQL, report, mobile API, or internal endpoint returns them in full. A policy enforced on only one path fails to protect data if the same field is reachable through another path.
 
-### 3.4. Kiểm tra role nhưng không kiểm tra ngữ cảnh
+### 3.4. Checking role without checking context
 
-Một role SUPPORT có thể được phép xem một số field khi xử lý ticket được phân công. Nếu chỉ kiểm tra role mà không kiểm tra tenant, ticket assignment, purpose, thời gian hoặc trạng thái phiên làm việc, quyền có thể bị sử dụng rộng hơn nhiệm vụ.
+A `SUPPORT` role may be allowed to view certain fields while handling an assigned ticket. Checking only the role without checking tenant, ticket assignment, purpose, time, or session state allows permissions to be exercised beyond assigned duties.
 
-### 3.5. Field nhạy cảm được suy ra qua side channel
+### 3.5. Sensitive fields inferred via side channels
 
-Ngay cả khi giá trị field không xuất hiện trực tiếp, caller có thể suy ra thông tin qua:
+Even when a field's value does not appear directly, callers can infer information through:
 
-- Bộ lọc tìm kiếm có thể truy vấn field bí mật.
-- Sắp xếp theo field bị cấm và quan sát thứ tự kết quả.
-- Tổng số bản ghi, count, facet hoặc aggregation.
-- Thông báo validation khác nhau tùy giá trị bí mật.
-- Response time, status code hoặc lỗi khác nhau.
-- Cache key và nội dung cache dùng chung giữa người dùng.
+- Search filters allowed to query secret fields.
+- Sorting by prohibited fields and observing result order.
+- Total record counts, facets, or aggregations.
+- Validation messages varying by secret values.
+- Response timing, status codes, or differing errors.
+- Shared cache keys and cached contents across users.
 
-Vì vậy, field-level access cần xem xét cả việc đọc trực tiếp và khả năng sử dụng field để truy vấn, phân loại hoặc suy luận.
+Therefore, field-level access must examine both direct reads and the ability to use fields for querying, classifying, or inferring values.
 
-## 4. Field inventory và phân loại dữ liệu
+## 4. Field inventory and data classification
 
-Trước khi viết policy, cần biết hệ thống có những field nào, thuộc đối tượng nào, ai sở hữu, được dùng ở đâu và nhạy cảm đến mức nào.
+Before writing policies, you must know which fields exist, which objects own them, who owns them, where they are used, and how sensitive they are.
 
-| Trường inventory | Nội dung cần ghi |
+| Inventory field | Information to record |
 |---|---|
-| Resource/model | Đối tượng hoặc aggregate chứa field |
-| Field path | Tên field và đường dẫn lồng nhau, ví dụ customer.payment.cardLast4 |
-| Data type | String, number, date, enum, object, collection hoặc binary |
-| Classification | Public, internal, confidential, restricted hoặc phân loại tổ chức |
-| Data subject | Người dùng, khách hàng, nhân viên, tenant hoặc tổ chức liên quan |
-| Owner | Data owner và application owner |
-| Purpose | Mục đích thu thập, xử lý và hiển thị |
-| Read channels | REST, GraphQL, export, report, event, UI hoặc internal API |
-| Write channels | Create, update, PATCH, bulk import, admin tool hoặc workflow |
-| Query use | Filter, sort, search, group, aggregate hoặc join |
-| Consumers | User, service, operator, support, analytics hoặc partner |
-| Policy | Role, attribute, relationship, consent và business condition |
-| Masking | Giá trị đầy đủ, che một phần, tokenized hoặc không trả |
-| Retention | Thời gian lưu và yêu cầu xóa |
-| Evidence | Schema, DTO, resolver, test, audit và policy version |
+| Resource/model | Object or aggregate containing the field |
+| Field path | Field name and nested path, e.g., `customer.payment.cardLast4` |
+| Data type | String, number, date, enum, object, collection, or binary |
+| Classification | Public, internal, confidential, restricted, or org classification |
+| Data subject | Related user, customer, employee, tenant, or organization |
+| Owner | Data owner and application owner |
+| Purpose | Purpose of collection, processing, and display |
+| Read channels | REST, GraphQL, export, report, event, UI, or internal API |
+| Write channels | Create, update, PATCH, bulk import, admin tool, or workflow |
+| Query use | Filter, sort, search, group, aggregate, or join |
+| Consumers | User, service, operator, support, analytics, or partner |
+| Policy | Role, attribute, relationship, consent, and business conditions |
+| Masking | Full value, partially masked, tokenized, or omitted |
+| Retention | Retention duration and deletion requirements |
+| Evidence | Schema, DTO, resolver, tests, audits, and policy version |
 
-### 4.1. Phân loại dữ liệu
+### 4.1. Data classification
 
-Một mô hình đơn giản:
+A simple model:
 
-- **Public:** được phép công bố rộng, ví dụ tên thương hiệu hoặc địa chỉ văn phòng công khai.
-- **Internal:** chỉ dùng trong tổ chức, ví dụ mã quy trình hoặc thông tin vận hành không nhạy cảm.
-- **Confidential:** dữ liệu cá nhân, thông tin khách hàng, dữ liệu kinh doanh hoặc thông tin hợp đồng.
-- **Restricted:** credential, token, khóa bí mật, dữ liệu tài chính đặc biệt nhạy cảm, thông tin xác thực hoặc dữ liệu có tác động cao nếu lộ.
+- **Public:** cleared for broad publication, such as brand name or public office address.
+- **Internal:** used only inside the organization, such as workflow codes or non-sensitive operational info.
+- **Confidential:** personal data, customer information, business data, or contract details.
+- **Restricted:** credentials, tokens, secret keys, highly sensitive financial data, authentication data, or high-impact data if leaked.
 
-Phân loại cần dựa vào chính sách dữ liệu và luật/quy định áp dụng cho tổ chức. Một field có thể thay đổi phân loại theo ngữ cảnh: tên khách hàng trong danh bạ công khai có thể public, nhưng tên gắn với giao dịch hoặc hồ sơ điều tra có thể confidential.
+Classification must follow data policies and applicable laws/regulations. A field's classification can shift with context: a customer's name in a public directory may be public, whereas a name attached to transactions or investigative records may be confidential.
 
-### 4.2. Field path và quan hệ lồng nhau
+### 4.2. Field paths and nested relationships
 
-Không chỉ inventory field ở cấp cao nhất. Một object có thể chứa nested object, collection hoặc reference:
+Do not inventory only top-level fields. An object may contain nested objects, collections, or references:
 
 ~~~json
 {
@@ -199,19 +199,19 @@ Không chỉ inventory field ở cấp cao nhất. Một object có thể chứa
 }
 ~~~
 
-Policy cần xác định quyền đối với customer.profile.dateOfBirth, customer.paymentMethods.last4 và customer.paymentMethods.token riêng biệt. Quyền xem object customer không đồng nghĩa quyền xem mọi field trong object con.
+Policies must define permissions separately for `customer.profile.dateOfBirth`, `customer.paymentMethods.last4`, and `customer.paymentMethods.token`. Permission to view the `customer` object does not equate to permission to view every field inside nested objects.
 
-## 5. Mô hình authorization theo subject, resource, field, action và context
+## 5. Authorization model by subject, resource, field, action, and context
 
-Một quyết định field-level access nên xét ít nhất năm thành phần:
+A field-level access decision should evaluate at least five components:
 
-1. **Subject:** ai hoặc workload nào đang yêu cầu?
-2. **Resource:** đối tượng/bản ghi nào được truy cập?
-3. **Field:** thuộc tính nào được yêu cầu?
-4. **Action:** đọc, tạo, sửa, xóa, lọc, sắp xếp, export hay aggregate?
-5. **Context:** tenant, owner, purpose, assignment, consent, environment, thời gian và trạng thái nghiệp vụ.
+1. **Subject:** which user or workload is requesting?
+2. **Resource:** which object/record is being accessed?
+3. **Field:** which property is requested?
+4. **Action:** read, create, update, delete, filter, sort, export, or aggregate?
+5. **Context:** tenant, owner, purpose, assignment, consent, environment, time, and business state.
 
-Có thể mô tả một policy decision:
+A policy decision can be expressed as:
 
 ~~~text
 allow(subject, resource, field, action, context)
@@ -224,69 +224,69 @@ allow(subject, resource, field, action, context)
       AND no explicit deny applies
 ~~~
 
-Mặc định nên deny. Chỉ cho phép field và action đã được xác định. Nếu policy engine không trả kết quả, context thiếu hoặc service không lấy được thông tin cần thiết, xử lý theo hướng fail closed cho dữ liệu nhạy cảm.
+The default should be deny. Permit only explicitly defined fields and actions. If the policy engine fails to respond, context is missing, or the service cannot fetch required attributes, fail closed for sensitive data.
 
 ### 5.1. RBAC
 
-Role-Based Access Control gán quyền theo vai trò. Ví dụ CUSTOMER, SUPPORT, FINANCE, HR hoặc SECURITY_ADMIN.
+Role-Based Access Control grants permissions by role, such as `CUSTOMER`, `SUPPORT`, `FINANCE`, `HR`, or `SECURITY_ADMIN`.
 
-RBAC hữu ích khi nhóm caller có nhiệm vụ ổn định, nhưng role đơn thuần có thể quá rộng. Một nhân viên hỗ trợ không nhất thiết được xem mọi hồ sơ khách hàng; một nhân viên tài chính không cần đọc ghi chú nhân sự.
+RBAC helps when caller groups have stable responsibilities, though roles alone can be overly broad. A support agent does not necessarily need to view every customer profile; a finance clerk does not need to read HR notes.
 
 ### 5.2. ABAC
 
-Attribute-Based Access Control xét thuộc tính của subject, resource, field và context. Ví dụ:
+Attribute-Based Access Control evaluates attributes of the subject, resource, field, and context. Examples:
 
-- Nhân viên hỗ trợ chỉ xem số điện thoại đầy đủ khi đang xử lý ticket được phân công.
-- Nhân viên HR chỉ xem trường lương của nhân viên thuộc đơn vị mình quản lý.
-- Người dùng chỉ đọc field hồ sơ thuộc tài khoản của mình.
-- Service analytics chỉ đọc field đã pseudonymize trong purpose được phê duyệt.
+- Support staff view full phone numbers only while handling an assigned ticket.
+- HR staff view salary fields only for employees in units they manage.
+- Users read only profile fields belonging to their own account.
+- Analytics services read only pseudonymized fields for an approved purpose.
 
-ABAC giúp biểu diễn policy theo ngữ cảnh, nhưng cần quản lý chất lượng attribute, nguồn dữ liệu, freshness và cách xử lý khi attribute thiếu.
+ABAC expresses contextual policies well, yet requires managing attribute quality, data sources, freshness, and handling of missing attributes.
 
 ### 5.3. ReBAC
 
-Relationship-Based Access Control dựa trên quan hệ giữa subject và resource, ví dụ owner, member, manager, delegate, assigned agent hoặc project collaborator.
+Relationship-Based Access Control relies on relationships between subject and resource, such as owner, member, manager, delegate, assigned agent, or project collaborator.
 
-Field policy có thể yêu cầu quan hệ phù hợp trước khi xét field. Ví dụ người quản lý được xem thông tin liên hệ của thành viên trong nhóm, nhưng chỉ HR mới được xem compensation.
+Field policies can require an appropriate relationship before evaluating fields. For example, a manager may view team members' contact details, while only HR may view compensation.
 
-### 5.4. Kết hợp policy
+### 5.4. Combining policies
 
-Một hệ thống thường kết hợp RBAC, ABAC và ReBAC. Ví dụ:
+Systems commonly combine RBAC, ABAC, and ReBAC. Example:
 
-| Điều kiện | Policy |
+| Condition | Policy |
 |---|---|
-| Caller là customer | Chỉ field hồ sơ thuộc chính caller |
-| Caller là support | Chỉ field phục vụ ticket được phân công |
-| Caller là finance | Field tài chính trong tenant/đơn vị được giao |
-| Caller là service analytics | Chỉ field được phê duyệt cho analytics purpose |
-| Caller là administrator | Quyền đặc biệt theo nhiệm vụ, có step-up và audit |
+| Caller is customer | Only profile fields belonging to the caller |
+| Caller is support | Only fields supporting the assigned ticket |
+| Caller is finance | Financial fields within assigned tenant/unit |
+| Caller is analytics service | Only fields approved for analytics purpose |
+| Caller is administrator | Privileged access per duty, with step-up and auditing |
 
-Role admin không nên trở thành quyền đọc mọi field vô thời hạn. Quyền đặc biệt cần scope, lý do, thời hạn và audit phù hợp.
+Admin roles should never become unrestricted, indefinite read-all-fields privileges. Special privileges need scope, justification, duration, and appropriate auditing.
 
-## 6. Quyền theo hành động, không chỉ theo field
+## 6. Permissions by action, not just by field
 
-Một field có thể bị sử dụng theo nhiều cách. Policy nên định nghĩa action riêng:
+A single field can be used in multiple ways. Policies should define distinct actions:
 
-- read: trả giá trị cho caller.
-- create: cho phép đặt giá trị khi tạo object.
-- update: cho phép thay đổi giá trị.
-- delete: cho phép xóa hoặc làm trống field.
-- filter/search: cho phép dùng field trong điều kiện truy vấn.
-- sort: cho phép sắp xếp kết quả theo field.
-- aggregate/group: cho phép tính count, sum, average, min/max hoặc nhóm theo field.
-- export: cho phép đưa field vào file hoặc báo cáo.
-- subscribe: cho phép nhận thay đổi field qua event/webhook/stream.
-- delegate: cho phép chuyển quyền hoặc chia sẻ field với caller khác.
+- `read`: return value to the caller.
+- `create`: allow setting value upon object creation.
+- `update`: allow changing value.
+- `delete`: allow deleting or clearing field.
+- `filter/search`: allow using field in query conditions.
+- `sort`: allow ordering results by field.
+- `aggregate/group`: allow computing count, sum, average, min/max, or grouping by field.
+- `export`: allow including field in files or reports.
+- `subscribe`: allow receiving field changes via events/webhooks/streams.
+- `delegate`: allow transferring permissions or sharing field with other callers.
 
-Ví dụ, một user có thể đọc balance nhưng không được lọc theo riskScore, export internalNote hoặc đăng ký webhook chứa dateOfBirth. Quyền đọc một màn hình không nên tự động mở quyền sử dụng field trong mọi query và kênh dữ liệu.
+For instance, a user may read `balance` without being allowed to filter by `riskScore`, export `internalNote`, or subscribe to webhooks carrying `dateOfBirth`. Permission to view a screen must not automatically open field usage across all queries and data channels.
 
-## 7. Thiết kế response: chỉ trả field được phép
+## 7. Response design: return only permitted fields
 
-### 7.1. Dùng DTO/view model rõ ràng
+### 7.1. Use explicit DTOs/view models
 
-Không serialize trực tiếp JPA entity, ORM model hoặc object domain đầy đủ ra API. Tạo response DTO chỉ chứa field cần thiết cho use case và chỉ thêm field sau khi policy đã được đánh giá.
+Never serialize JPA entities, ORM models, or full domain objects straight out of an API. Create response DTOs containing only fields needed for the use case, populating fields only after policy evaluation.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 public record CustomerSummary(
@@ -308,43 +308,43 @@ public CustomerSummary toSummary(Customer customer, AccessContext context) {
 }
 ~~~
 
-Đây là ví dụ khái niệm; trong hệ thống thực tế, nên dùng một response projection riêng cho từng use case và tránh trả field null nếu null có thể gây hiểu nhầm giữa “không có dữ liệu” và “không được phép xem”. Có thể bỏ field khỏi response hoặc trả cấu trúc có chủ đích theo API contract.
+This is a conceptual example; in production systems, use dedicated response projections per use case and avoid returning `null` fields if `null` can blur the distinction between "no data" and "not permitted to view." Fields may be omitted from responses or structured deliberately per API contract.
 
-### 7.2. Allowlist thay vì denylist
+### 7.2. Allowlist instead of denylist
 
-Nếu serializer tự động trả mọi field trừ vài field bị loại, field mới được thêm vào model có thể vô tình xuất hiện trong API. Allowlist response DTO giúp field mới không tự động trở thành dữ liệu public.
+If a serializer automatically outputs every field except a few excluded ones, new fields added to the model can accidentally appear in APIs. Allowlisted response DTOs prevent new fields from automatically becoming public data.
 
-Không nên dựa vào:
+Do not rely on:
 
-- Ẩn field trong frontend.
-- CSS hoặc component không render field.
-- Chặn một vài tên property bằng serializer chung.
-- Dùng entity làm response vì “hiện tại chỉ có vài field”.
-- Dựa vào client gửi fields=name,email như cơ chế authorization.
+- Hiding fields in the frontend.
+- CSS or components not rendering fields.
+- Blocking a few property names in a generic serializer.
+- Using entities as responses because "there are only a few fields right now."
+- Relying on client-sent `fields=name,email` as an authorization mechanism.
 
-Client có thể yêu cầu subset field để tối ưu payload, nhưng server vẫn phải kiểm tra caller được phép đọc từng field trong subset đó.
+Clients may request a field subset to optimize payload size, yet the server must still verify that the caller is permitted to read each field in that subset.
 
-### 7.3. Masking và redaction
+### 7.3. Masking and redaction
 
-Masking hữu ích khi caller cần một phần dữ liệu để nhận diện hoặc hỗ trợ, ví dụ chỉ hiển thị bốn số cuối. Masking không thay thế authorization: nếu caller không có quyền biết field tồn tại, đôi khi nên bỏ hẳn field thay vì trả giá trị đã che.
+Masking helps when callers need partial data for recognition or support, such as showing only the last four digits. Masking does not replace authorization: if the caller is not permitted to know a field exists, omit the field rather than returning a masked value.
 
-Các cách xử lý:
+Approaches:
 
-- Omit: không trả field.
-- Mask: chỉ trả một phần giá trị.
-- Tokenize: trả reference không thể suy ra giá trị gốc nếu không có dịch vụ được cấp quyền.
-- Aggregate: trả số liệu tổng hợp có kiểm soát.
-- Redact: thay giá trị bằng placeholder theo contract.
+- Omit: do not return the field.
+- Mask: return only part of the value.
+- Tokenize: return a reference from which the original value cannot be derived without an authorized service.
+- Aggregate: return controlled summary metrics.
+- Redact: replace the value with a placeholder per contract.
 
-Không dùng masking không nhất quán giữa các endpoint. Nếu cùng một field được che trong profile API nhưng xuất hiện đầy đủ trong export hoặc GraphQL, policy vẫn bị phá vỡ.
+Avoid inconsistent masking across endpoints. If a field is masked in the profile API yet appears in full in exports or GraphQL, the policy remains broken.
 
-## 8. Kiểm soát request và mass assignment
+## 8. Request control and mass assignment
 
-### 8.1. Dùng input DTO riêng
+### 8.1. Use dedicated input DTOs
 
-Request DTO chỉ nên khai báo những field caller được phép gửi cho use case đó. Không bind trực tiếp request body vào entity hoặc object có các field quản trị.
+Request DTOs should declare only fields the caller is permitted to submit for that use case. Never bind request bodies directly into entities or objects carrying administrative fields.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record UpdateContactRequest(
@@ -365,77 +365,77 @@ public void updateContact(
 }
 ~~~
 
-Ví dụ chỉ cập nhật hai field được định nghĩa. role, tenantId, verified, riskScore hoặc creditLimit không có trong request DTO này nên không thể được cập nhật qua use case contact update.
+This example updates only the two defined fields. `role`, `tenantId`, `verified`, `riskScore`, and `creditLimit` are absent from this request DTO and therefore cannot be updated through the contact update use case.
 
-### 8.2. Xử lý field không được phép
+### 8.2. Handling disallowed fields
 
-Khi request chứa field ngoài contract, tổ chức có thể:
+When a request contains out-of-contract fields, an organization can:
 
-- Từ chối toàn bộ request bằng validation error.
-- Bỏ qua field không được hỗ trợ theo contract có ghi rõ.
-- Từ chối riêng field bị cấm và không ghi bất kỳ thay đổi nào.
+- Reject the entire request with a validation error.
+- Ignore unsupported fields per a clearly documented contract.
+- Reject specifically prohibited fields and persist no changes.
 
-Với field nhạy cảm hoặc field đặc quyền, từ chối rõ ràng thường giúp phát hiện hành vi bất thường. Không âm thầm chấp nhận payload nhưng bỏ qua một số field nếu client cần biết cập nhật đã được áp dụng hay chưa.
+For sensitive or privileged fields, explicit rejection helps detect anomalous behavior. Do not silently accept a payload while dropping certain fields if the client needs to know whether updates were applied.
 
-### 8.3. PATCH và phân biệt absent/null
+### 8.3. PATCH and distinguishing absent vs. null
 
-PATCH có thể mang ý nghĩa:
+PATCH can carry distinct meanings:
 
-- Field không xuất hiện: caller không yêu cầu thay đổi.
-- Field xuất hiện với giá trị: caller yêu cầu đặt giá trị.
-- Field xuất hiện với null: caller yêu cầu xóa/clear giá trị, nếu contract cho phép.
+- Field absent: caller is not requesting a change.
+- Field present with a value: caller requests setting the value.
+- Field present with `null`: caller requests clearing/deleting the value, if allowed by contract.
 
-Nếu framework ánh xạ absent và null thành cùng một trạng thái, có thể xảy ra lỗi authorization hoặc ghi đè dữ liệu ngoài ý muốn. Cần dùng patch model có thể phân biệt ba trạng thái, validate field theo policy và kiểm tra business rule trước khi persist.
+If a framework maps absent and `null` to the same state, authorization bugs or unintended data overwrites can happen. Use a patch model distinguishing all three states, validate fields against policy, and enforce business rules before persisting.
 
-### 8.4. Không tin hidden field hoặc client-side validation
+### 8.4. Never trust hidden fields or client-side validation
 
-Giá trị hidden trong HTML/JSON, disabled input, mobile app model và schema phía client đều có thể bị sửa. Server phải xác định field nào được phép ghi cho từng caller và từng use case. Client validation chỉ cải thiện trải nghiệm, không phải security boundary.
+Hidden HTML/JSON values, disabled inputs, mobile app models, and client-side schemas can all be modified. The server must determine which fields are writable per caller and per use case. Client validation improves user experience, not security boundaries.
 
-## 9. Field-level access trong REST API
+## 9. Field-level access in REST APIs
 
-REST API có thể trả một resource hoặc nhiều resource. Cần áp dụng field policy ở response và request cho:
+REST APIs can return one resource or many. Enforce field policies on responses and requests across:
 
 - GET detail/list.
 - POST create.
 - PUT replace.
 - PATCH partial update.
-- DELETE và soft delete.
+- DELETE and soft delete.
 - Bulk import/export.
 - Search/filter/sort.
-- Nested resource và relationship endpoint.
-- Download report hoặc attachment metadata.
+- Nested resources and relationship endpoints.
+- Report downloads or attachment metadata.
 
 ### 9.1. Field selection
 
-Một số API cho phép client yêu cầu field cụ thể qua query parameter, ví dụ fields=id,name,email. Đây là tối ưu payload, không phải authorization. Server cần giao tập field yêu cầu với allowlist theo caller, resource và action.
+Some APIs allow clients to request specific fields via query parameters, e.g., `fields=id,name,email`. This is payload optimization, not authorization. The server must intersect requested fields with the allowlist for the caller, resource, and action.
 
-Nếu client yêu cầu field không được phép, cần có contract rõ ràng: từ chối request, bỏ field đó và ghi audit, hoặc trả lỗi field-specific. Không được trả field cấm chỉ vì client biết tên property.
+If a client requests an unauthorized field, enforce a clear contract: reject the request, drop the field and audit, or return a field-specific error. Never return a forbidden field merely because the client knows its property name.
 
-### 9.2. Nested resource
+### 9.2. Nested resources
 
-Ví dụ /customers/123/orders có thể trả order cùng customer contact, payment details và internal note. Quyền xem order không tự động cho phép xem toàn bộ field của customer hoặc payment object được liên kết.
+For example, `/customers/123/orders` may return orders alongside customer contact details, payment details, and internal notes. Permission to view orders does not automatically permit viewing every field of linked customer or payment objects.
 
-Mỗi nested object cần được kiểm tra:
+For each nested object, check:
 
-- Caller có quyền truy cập object con không?
-- Field con có được phép theo purpose không?
-- Quan hệ có thuộc cùng tenant/owner không?
-- Có field được derive từ object khác không?
-- Pagination/expansion có làm lộ thêm dữ liệu không?
+- Does the caller have permission to access the child object?
+- Are child fields permitted for the purpose?
+- Do relationships belong to the same tenant/owner?
+- Are any fields derived from another object?
+- Does pagination/expansion leak additional data?
 
-### 9.3. Bulk endpoint
+### 9.3. Bulk endpoints
 
-Bulk API có thể xử lý nhiều record và nhiều field trong một request. Cần kiểm tra quyền cho từng record và từng field, không chỉ kiểm tra quyền một lần ở đầu request. Cần quy định rõ xử lý partial success, atomicity và audit để tránh một phần request ghi thành công ngoài ý muốn.
+Bulk APIs can process many records and many fields in one request. Verify permissions for every record and every field, not just once at the start of the request. Define partial success, atomicity, and auditing clearly to prevent unintended partial writes.
 
-## 10. Field-level access trong GraphQL
+## 10. Field-level access in GraphQL
 
-GraphQL cho phép client chọn field, lồng nhiều quan hệ, dùng fragment, alias và query nhiều object trong một request. Điều này tạo bề mặt lớn nếu authorization chỉ được thực hiện ở root resolver.
+GraphQL lets clients choose fields, nest deep relationships, use fragments and aliases, and query many objects in a single request. This creates a broad surface if authorization runs only at root resolvers.
 
 ### 10.1. Resolver-level authorization
 
-Mỗi field nhạy cảm cần policy tại resolver hoặc một lớp policy được gọi bởi resolver. Không nên cho rằng nếu caller được truy cập customer thì họ được truy cập mọi field con.
+Every sensitive field requires a policy at its resolver or in a policy layer invoked by the resolver. Never assume that if a caller can access `customer`, they can access every nested field.
 
-Ví dụ schema:
+Schema example:
 
 ~~~graphql
 type Customer {
@@ -448,416 +448,416 @@ type Customer {
 }
 ~~~
 
-Resolver có thể trả displayName cho customer, email theo consent và riskScore chỉ cho nhóm fraud/risk được cấp quyền. Field nhạy cảm cần kiểm tra quyền dựa trên caller, customer object, field và purpose.
+The resolver may return `displayName` to the customer, `email` per consent, and `riskScore` only to authorized fraud/risk teams. Sensitive fields must check permissions based on caller, customer object, field, and purpose.
 
-### 10.2. Fragment, alias và nested query
+### 10.2. Fragments, aliases, and nested queries
 
-Test authorization phải bao gồm:
+Authorization testing must cover:
 
-- Field được gọi trực tiếp.
-- Field nằm trong fragment.
-- Alias của field.
-- Nested relation sâu nhiều cấp.
-- Query nhiều root object.
-- Batch/DataLoader.
-- Subscription field.
-- Field resolver được tái sử dụng ở nhiều schema path.
+- Fields requested directly.
+- Fields inside fragments.
+- Field aliases.
+- Deeply nested relationships.
+- Multi-root queries.
+- Batching/DataLoaders.
+- Subscription fields.
+- Field resolvers reused across multiple schema paths.
 
-Nếu policy chỉ được đặt ở một resolver root, fragment hoặc nested resolver có thể đi qua đường chưa được bảo vệ.
+If policy sits only on a root resolver, fragments or nested resolvers can traverse unprotected paths.
 
-### 10.3. Query complexity và data exposure
+### 10.3. Query complexity and data exposure
 
-GraphQL query có thể yêu cầu nhiều field và object lồng nhau. Cần giới hạn depth, complexity, alias count, batch size và response size. Tuy nhiên, giới hạn complexity không thay thế field authorization; một query nhỏ vẫn có thể yêu cầu một field bí mật.
+GraphQL queries can request many nested fields and objects. Limit depth, complexity, alias count, batch size, and response size. However, complexity limits do not replace field authorization; a tiny query can still request a secret field.
 
-Không dựa vào việc ẩn field trong introspection như cơ chế chính. Nếu schema public không nên tiết lộ field, có thể tách schema theo consumer hoặc hạn chế introspection theo policy, nhưng resolver/server vẫn phải kiểm tra quyền thực tế.
+Do not rely on hiding fields in introspection as the primary control. If a public schema should not reveal fields, separate schemas per consumer or restrict introspection by policy, while resolvers/servers still enforce actual permissions.
 
-## 11. Field-level access trong database và data layer
+## 11. Field-level access in databases and data layers
 
-Một số hệ thống thực hiện policy ở service layer; hệ thống khác dùng database row-level security, column privileges, views hoặc stored procedure. Cần xác định nơi policy được thực thi và tránh có đường truy cập bỏ qua lớp đó.
+Some systems enforce policies at the service layer; others use database row-level security, column privileges, views, or stored procedures. Identify where policy is enforced and eliminate paths bypassing that layer.
 
-### 11.1. Column-level privileges và views
+### 11.1. Column-level privileges and views
 
-Database có thể giới hạn quyền đọc/ghi theo column hoặc tạo view chỉ chứa field cần thiết. Cách này hữu ích cho service account, reporting và data access có phạm vi ổn định.
+Databases can restrict read/write access by column or provide views containing only needed fields. This works well for service accounts, reporting, and stable data access scopes.
 
-Tuy nhiên:
+However:
 
-- Một database role dùng chung cho mọi user có thể làm mất ngữ cảnh caller.
-- View không đủ nếu service vẫn truy cập bảng gốc bằng credential khác.
-- Stored procedure cần kiểm soát parameter, execution privilege và definer/invoker behavior.
-- Query động có thể chọn column ngoài dự kiến nếu quyền không được giới hạn.
-- ORM lazy loading có thể tải field/relationship ngoài projection.
+- A single database role shared across all users erases caller context.
+- Views are insufficient if services still query base tables with another credential.
+- Stored procedures require parameter validation, execution privileges, and definer/invoker scrutiny.
+- Dynamic queries can select unintended columns if privileges are unconstrained.
+- ORM lazy loading can fetch fields/relationships outside projections.
 
-### 11.2. Row-level và field-level kết hợp
+### 11.2. Combining row-level and field-level controls
 
-Row-level security xác định record nào caller được truy cập. Field-level policy xác định thuộc tính nào của record đó caller được đọc/ghi. Hai lớp phải được kiểm tra đồng thời.
+Row-level security determines which records a caller may access. Field-level policy determines which properties of those records the caller may read/write. Both layers must be enforced together.
 
-Ví dụ: nhân viên có thể truy cập hồ sơ nhân sự thuộc team của mình, nhưng chỉ HR được xem lương và chỉ payroll service được cập nhật tài khoản nhận lương.
+Example: an employee may access HR profiles within their team, while only HR may view salaries and only the payroll service may update payout accounts.
 
-### 11.3. Projection và query shaping
+### 11.3. Projections and query shaping
 
-Chỉ truy vấn những column cần thiết cho use case giúp giảm dữ liệu trong memory, log và serializer. Projection cũng giúp tránh lazy-loading không cần thiết và giảm nguy cơ lộ field do entity serialization.
+Querying only the columns needed for a use case reduces sensitive data in memory, logs, and serializers. Projections also avoid unnecessary lazy loading and reduce field leakage risks from entity serialization.
 
-Query shaping không thay thế policy. Caller không được phép đọc field vẫn phải bị chặn nếu có endpoint hoặc query khác có thể lấy field đó.
+Query shaping does not replace policy. Callers prohibited from reading a field must still be blocked if another endpoint or query could retrieve that field.
 
-## 12. Filter, sort, search, aggregate và side channel
+## 12. Filtering, sorting, searching, aggregating, and side channels
 
-Field-level authorization cần bao phủ cách field được dùng trong truy vấn, không chỉ response body.
+Field-level authorization must cover how fields are used in queries, not just response bodies.
 
-Ví dụ, caller không được xem riskScore nhưng có thể gửi sort=riskScore và quan sát thứ tự record. Hoặc caller không được xem salary nhưng có thể lọc salary>100000000 rồi suy ra nhân viên nào thỏa điều kiện.
+For example, a caller prohibited from seeing `riskScore` might pass `sort=riskScore` and observe record ordering. Or a caller barred from viewing `salary` might filter `salary>100000000` and infer which employees match.
 
-Kiểm soát:
+Controls:
 
-- Allowlist field được phép filter/search/sort/group.
-- Kiểm tra field và operator trước khi tạo query.
-- Giới hạn aggregate trên field nhạy cảm.
-- Xem xét count/facet có thể tiết lộ membership.
-- Không trả error message phân biệt quá chi tiết theo giá trị bí mật.
-- Giới hạn tần suất truy vấn suy luận.
-- Dùng ngưỡng/aggregation policy hoặc privacy-preserving method khi phù hợp.
-- Ghi audit truy vấn nhạy cảm và export lớn.
+- Allowlist fields permitted for filter/search/sort/group.
+- Validate fields and operators before building queries.
+- Restrict aggregations on sensitive fields.
+- Assess whether counts/facets disclose membership.
+- Avoid overly granular error messages tied to secret values.
+- Rate-limit inferential queries.
+- Apply minimum thresholds/aggregation policies or privacy-preserving methods where appropriate.
+- Audit sensitive queries and large exports.
 
-Nếu API cho phép filter theo field nhưng không trả field đó, cần đánh giá liệu hành vi filter có tiết lộ thông tin ngoài mục đích hay không. Có trường hợp cho phép một hệ thống nội bộ lọc theo field nhưng chỉ trả kết quả tổng hợp; điều này cần policy riêng và giới hạn truy vấn.
+If an API allows filtering on a field without returning it, evaluate whether filter behavior discloses out-of-purpose data. In cases where an internal system filters on a field to return only aggregates, apply dedicated policies and query limits.
 
-## 13. Cache, CDN và dữ liệu đã được lọc
+## 13. Caches, CDNs, and filtered data
 
-Field-level authorization có thể bị phá vỡ nếu response đã lọc theo caller được cache rồi phục vụ cho caller khác.
+Field-level authorization can break if responses filtered for one caller are cached and served to another caller.
 
-Rủi ro:
+Risks:
 
-- Cache key không bao gồm tenant, identity hoặc permission context.
-- CDN cache response riêng tư vì thiếu Cache-Control phù hợp.
-- Shared application cache giữ object đầy đủ rồi trả trực tiếp.
-- Cache không invalidated khi role, consent hoặc relationship thay đổi.
-- GraphQL DataLoader cache theo object ID nhưng không theo caller/context.
-- Fragment hoặc partial response được ghép từ cache có mức quyền khác.
+- Cache keys omitting tenant, identity, or permission context.
+- CDNs caching private responses due to missing `Cache-Control` headers.
+- Shared application caches holding full objects and returning them directly.
+- Caches not invalidated when roles, consents, or relationships change.
+- GraphQL DataLoader caching by object ID without caller/context.
+- Fragments or partial responses assembled from caches with differing privilege levels.
 
-Kiểm soát:
+Controls:
 
-- Không cache response nhạy cảm trong shared cache nếu không có partitioning an toàn.
-- Cache key phải phản ánh mọi yếu tố ảnh hưởng kết quả policy.
-- Ưu tiên cache dữ liệu gốc trong backend rồi áp dụng authorization khi trả response.
-- Không lưu response đã lọc cho user A để phục vụ user B.
-- Đặt TTL và invalidation phù hợp với thay đổi permission.
-- Kiểm tra Cache-Control, Vary và CDN behavior.
-- Partition DataLoader/cache theo request hoặc security context khi cần.
+- Never cache sensitive responses in shared caches without safe partitioning.
+- Cache keys must reflect all factors influencing policy outcomes.
+- Prefer caching raw data in the backend and applying authorization before responding.
+- Never store responses filtered for user A to serve user B.
+- Set TTLs and invalidation aligned with permission changes.
+- Verify `Cache-Control`, `Vary`, and CDN behavior.
+- Partition DataLoaders/caches per request or security context when required.
 
-Không dùng cache như nơi lưu quyết định authorization dài hạn nếu quyền có thể thay đổi trong thời gian ngắn.
+Do not use caches to store long-lived authorization decisions if permissions can change within short intervals.
 
-## 14. Export, report, event và webhook
+## 14. Exports, reports, events, and webhooks
 
-Field có thể được phát ra ngoài API response thông thường qua:
+Fields can be emitted outside ordinary API responses via:
 
-- CSV/XLSX/PDF export.
-- Scheduled report và dashboard.
-- Email notification.
-- Webhook và event bus.
-- CDC/data warehouse pipeline.
-- Search index.
-- Audit log và support bundle.
-- Mobile push hoặc integration partner.
+- CSV/XLSX/PDF exports.
+- Scheduled reports and dashboards.
+- Email notifications.
+- Webhooks and event buses.
+- CDC/data warehouse pipelines.
+- Search indexes.
+- Audit logs and support bundles.
+- Mobile push notifications or integration partners.
 
-Một API đã lọc field đúng nhưng export job lấy toàn bộ entity vẫn tạo ra data exposure. Policy cần được áp dụng ở nơi dữ liệu được tạo và ở nơi người nhận được phép tiêu thụ.
+An API that filters fields properly still suffers data exposure if an export job pulls the full entity. Policies must apply where data is generated and where recipients are permitted to consume it.
 
-Kiểm soát:
+Controls:
 
-- Có schema export riêng theo purpose và role.
-- Kiểm tra quyền theo từng field và từng record trước khi tạo file.
-- Giới hạn recipient, tenant, scope và thời hạn download.
-- Không đưa restricted field vào event nếu consumer không cần.
-- Dùng event contract versioned và data minimization.
-- Ghi audit ai tạo, ai tải và ai nhận export.
-- Mã hóa file, giới hạn retention và xóa file tạm.
-- Xem lại search index và data warehouse có giữ field đã bị ẩn ở API không.
+- Maintain dedicated export schemas per purpose and role.
+- Check permissions per field and per record before generating files.
+- Restrict recipients, tenants, scope, and download expirations.
+- Exclude restricted fields from events unless consumers need them.
+- Use versioned event contracts and data minimization.
+- Audit who created, downloaded, and received exports.
+- Encrypt files, enforce retention, and purge temporary files.
+- Review whether search indexes and data warehouses retain fields hidden at the API.
 
-Khi một quyền bị thu hồi, cần xem xét dữ liệu đã xuất hoặc event đã phát trước đó. Thu hồi quyền truy cập API không tự động xóa bản sao đã được consumer nhận.
+When permissions are revoked, assess previously exported data or emitted events. Revoking API access does not automatically erase copies already received by consumers.
 
-## 15. Masking, tokenization và data minimization
+## 15. Masking, tokenization, and data minimization
 
-Masking giảm lượng thông tin được trả, nhưng không phải giải pháp chung cho mọi field.
+Masking reduces returned information, yet is not a universal fix for every field.
 
-Ví dụ:
+Examples:
 
-- Email có thể hiển thị một phần để xác nhận tài khoản.
-- Số điện thoại có thể chỉ hiện bốn số cuối.
-- Payment card chỉ trả brand và last4; không trả PAN hoặc token nội bộ.
-- National identifier có thể chỉ hiển thị hậu tố theo quy định.
-- Salary hoặc risk score có thể bị loại bỏ hoàn toàn khỏi API của người dùng.
+- Emails may be partially displayed for account confirmation.
+- Phone numbers may reveal only the last four digits.
+- Payment cards return only brand and `last4`; never PAN or internal tokens.
+- National identifiers may show only trailing characters as permitted by regulation.
+- Salaries or risk scores may be completely omitted from user-facing APIs.
 
-Chọn cách xử lý theo mục đích và classification:
+Choose handling per purpose and classification:
 
-| Cách xử lý | Khi phù hợp | Lưu ý |
+| Handling | When appropriate | Notes |
 |---|---|---|
-| Omit | Caller không cần biết field | Giảm tiết lộ cả giá trị lẫn sự tồn tại |
-| Mask | Caller cần nhận diện một phần | Tránh mask có thể đảo ngược hoặc suy ra bằng brute force |
-| Tokenize | Consumer cần reference | Bảo vệ token vault và mapping |
-| Aggregate | Nhu cầu thống kê | Đánh giá small group và inference risk |
-| Encrypt | Cần lưu/truyền dữ liệu bảo mật | Encryption không thay authorization khi giải mã |
-| Redact | Log/report không cần giá trị | Áp dụng nhất quán mọi sink |
+| Omit | Caller has no need to know the field | Minimizes disclosure of both value and existence |
+| Mask | Caller needs partial recognition | Avoid reversible masks or brute-forceable values |
+| Tokenize | Consumer needs a reference | Protect token vault and mappings |
+| Aggregate | Statistical requirements | Assess small-group and inference risks |
+| Encrypt | Confidential storage/transmission needed | Encryption does not replace authorization after decryption |
+| Redact | Logs/reports do not need the value | Apply consistently across all sinks |
 
-Data minimization nên được thực hiện từ schema và data flow. Đừng thu thập hoặc phát ra field nếu use case không cần.
+Data minimization should begin at the schema and data-flow level. Do not collect or emit fields unnecessary for the use case.
 
-## 16. Admin, support và break-glass access
+## 16. Admin, support, and break-glass access
 
-Admin/support thường có nhu cầu truy cập nhiều field hơn user thông thường. Quyền rộng có thể cần thiết cho một số nhiệm vụ nhưng tạo rủi ro nội bộ và rủi ro khi tài khoản bị chiếm.
+Admins and support staff often need broader field access than regular users. While needed for certain duties, broad access introduces insider and account-compromise risks.
 
-Kiểm soát:
+Controls:
 
-- Tách role support, finance, HR, security admin và platform admin.
-- Giới hạn theo tenant, team, ticket, case hoặc purpose.
-- Dùng just-in-time elevation cho field restricted.
-- Yêu cầu MFA/step-up authentication trước thao tác nhạy cảm.
-- Bắt buộc lý do truy cập và gắn với ticket/case khi phù hợp.
-- Ghi audit field/action/resource/principal, không ghi giá trị nhạy cảm vào audit.
-- Có approval hai người cho thao tác đặc biệt.
-- Tự động hết hạn quyền và review quyền định kỳ.
-- Cảnh báo truy cập số lượng lớn hoặc ngoài giờ/baseline.
+- Separate support, finance, HR, security admin, and platform admin roles.
+- Scope by tenant, team, ticket, case, or purpose.
+- Use just-in-time elevation for restricted fields.
+- Require MFA/step-up authentication before sensitive actions.
+- Mandate access justification linked to tickets/cases where appropriate.
+- Audit field/action/resource/principal without logging sensitive field values.
+- Require two-person approval for exceptional actions.
+- Auto-expire permissions and perform periodic access reviews.
+- Alert on bulk access or off-hours/off-baseline activity.
 
-Break-glass phải có quy trình cấp quyền, giám sát, thời hạn, thu hồi và review sau sự kiện. Không dùng một tài khoản admin dùng chung hoặc quyền đọc mọi field vô thời hạn.
+Break-glass requires provisioning procedures, monitoring, expirations, revocation, and post-incident reviews. Never use shared admin accounts or indefinite read-all-fields privileges.
 
-## 17. Multi-tenant và field-level access
+## 17. Multi-tenant and field-level access
 
-Trong hệ thống multi-tenant, policy cần xác minh tenant trước khi kiểm tra field. Không tin tenantId do client gửi để quyết định phạm vi dữ liệu.
+In multi-tenant systems, policies must verify the tenant before evaluating fields. Never trust client-sent `tenantId` to define data scope.
 
-Ví dụ:
+Examples:
 
-- Tenant A có thể xem trường hợp đồng của chính tenant A.
-- User trong tenant A chỉ xem thông tin hồ sơ theo membership/relationship.
-- Finance role trong tenant A có thể đọc field invoice; customer support chỉ xem field phục vụ ticket.
-- Platform support có thể truy cập một số field theo case và thời gian được duyệt.
+- Tenant A may view contract fields belonging strictly to tenant A.
+- Users in tenant A view profile data per membership/relationship.
+- Finance roles in tenant A read invoice fields; customer support views only ticket-relevant fields.
+- Platform support may access certain fields tied to an approved case and duration.
 
-Kiểm soát:
+Controls:
 
-- Lấy tenant context từ authenticated identity hoặc trusted gateway claim đã xác minh.
-- Kiểm tra object thuộc tenant trước khi trả field.
-- Không cho client ghi đè tenant ID trong request.
-- Bao gồm tenant/security context trong query, cache và DataLoader.
-- Test IDOR/BOLA và BOPLA kết hợp giữa các tenant.
-- Kiểm tra export, event, search index và background job giữ đúng tenant boundary.
+- Derive tenant context from verified authenticated identities or trusted gateway claims.
+- Verify objects belong to the tenant before returning fields.
+- Disallow clients from overriding tenant IDs in requests.
+- Include tenant/security context in queries, caches, and DataLoaders.
+- Test combined IDOR/BOLA and BOPLA across tenants.
+- Verify exports, events, search indexes, and background jobs preserve tenant boundaries.
 
-Field-level policy không bù được lỗi row-level/tenant isolation. Nếu caller đã truy cập sai object, kiểm tra field bên trong object không đủ để bảo vệ dữ liệu tenant khác.
+Field-level policy cannot compensate for row-level/tenant isolation bugs. If a caller accesses the wrong object, checking fields inside that object is insufficient to protect another tenant's data.
 
-## 18. Logging, telemetry và audit cho field access
+## 18. Logging, telemetry, and auditing for field access
 
-Audit cần cho biết ai truy cập field nào, hành động gì, trên resource nào, theo policy nào và trong context nào. Không ghi lại giá trị field nhạy cảm chỉ để chứng minh đã truy cập.
+Audits must show who accessed which fields, what action they took, on which resource, under which policy, and in what context. Never log sensitive field values merely to prove access occurred.
 
-Sự kiện nên ghi:
+Events to log:
 
-- Principal/service identity và tenant context.
-- Resource type/ID hoặc reference đã pseudonymize.
-- Field path hoặc nhóm classification.
-- Action: read, update, export, filter, aggregate hoặc subscribe.
-- Decision: allow/deny và policy version.
-- Purpose/ticket/approval reference nếu có.
-- Timestamp, request ID, source service và client channel.
-- Bulk/export size và số record.
-- Admin elevation, policy change và exception.
+- Principal/service identity and tenant context.
+- Resource type/ID or pseudonymized reference.
+- Field path or classification group.
+- Action: read, update, export, filter, aggregate, or subscribe.
+- Decision: allow/deny and policy version.
+- Purpose/ticket/approval reference, if applicable.
+- Timestamp, request ID, source service, and client channel.
+- Bulk/export size and record count.
+- Admin elevation, policy changes, and exceptions.
 
-Tránh log:
+Avoid logging:
 
-- Password, token, private key hoặc session.
-- Giá trị đầy đủ của PII/financial/restricted field.
-- Payload request/response nguyên vẹn nếu có dữ liệu nhạy cảm.
-- Heap dump, export file hoặc attachment.
+- Passwords, tokens, private keys, or sessions.
+- Full values of PII/financial/restricted fields.
+- Raw request/response payloads containing sensitive data.
+- Heap dumps, export files, or attachments.
 
-Theo dõi tín hiệu:
+Monitor signals:
 
-- Một user đọc lượng lớn field restricted.
-- Một support account truy cập nhiều tenant hoặc case ngoài assignment.
-- Request thường xuyên thử field không được phép.
-- Export lớn chứa field nhạy cảm.
-- Role/policy thay đổi ngay trước khi truy cập dữ liệu.
-- Field mới xuất hiện trong response sau schema/model change.
-- Cache trả field không phù hợp với caller.
-- GraphQL query dùng alias/fragment để truy cập field bị giới hạn.
+- A user reading large volumes of restricted fields.
+- A support account accessing many tenants or unassigned cases.
+- Requests repeatedly probing disallowed fields.
+- Large exports containing sensitive fields.
+- Role/policy changes immediately preceding data access.
+- New fields appearing in responses after schema/model changes.
+- Caches returning fields unsuitable for the caller.
+- GraphQL queries using aliases/fragments to reach restricted fields.
 
-## 19. Kiểm thử field-level authorization
+## 19. Testing field-level authorization
 
-Kiểm thử cần có cả positive và negative cases, theo từng action và channel. Một user có quyền đọc một field không nên tự động được quyền đọc mọi field khác hoặc sửa field đó.
+Testing needs both positive and negative cases across actions and channels. A user permitted to read one field must not automatically read all other fields or modify that field.
 
-### 19.1. Ma trận kiểm thử
+### 19.1. Test matrix
 
-Tạo test principal theo vai trò, tenant, quan hệ và purpose:
+Create test principals across roles, tenants, relationships, and purposes:
 
-| Principal | Resource | Field | Action | Kết quả mong đợi |
+| Principal | Resource | Field | Action | Expected result |
 |---|---|---|---|---|
-| Customer A | Hồ sơ A | displayName | read | Allow |
-| Customer A | Hồ sơ A | internalNote | read | Deny/omit |
-| Customer A | Hồ sơ A | role | update | Deny |
-| Customer A | Hồ sơ B | email | read | Deny ở object/tenant layer |
-| Support A có ticket | Hồ sơ A | phone | read | Allow theo policy, có audit |
-| Support A không có ticket | Hồ sơ A | phone | read | Deny |
-| Finance A | Invoice A | amount | read | Allow |
-| Finance A | Hồ sơ A | riskScore | read | Deny nếu không thuộc nhiệm vụ |
-| Analytics service | Hồ sơ A | email | export | Deny hoặc chỉ nhận tokenized value |
+| Customer A | Profile A | `displayName` | read | Allow |
+| Customer A | Profile A | `internalNote` | read | Deny/omit |
+| Customer A | Profile A | `role` | update | Deny |
+| Customer A | Profile B | `email` | read | Deny at object/tenant layer |
+| Support A with ticket | Profile A | `phone` | read | Allow per policy, audited |
+| Support A without ticket | Profile A | `phone` | read | Deny |
+| Finance A | Invoice A | `amount` | read | Allow |
+| Finance A | Profile A | `riskScore` | read | Deny if outside duty |
+| Analytics service | Profile A | `email` | export | Deny or tokenized value only |
 
-### 19.2. Test request tampering
+### 19.2. Request tampering tests
 
-- Thêm field đặc quyền vào POST/PUT/PATCH.
-- Gửi field lồng nhau không có trong DTO.
-- Thử đổi owner ID, tenant ID, role và status.
-- Gửi null, empty string, zero hoặc enum khác để kiểm tra semantics.
-- Gửi field bị cấm trong bulk update.
-- Gửi field name có khác biệt chữ hoa/chữ thường hoặc alias nếu parser hỗ trợ.
-- Gửi unknown field và kiểm tra server xử lý đúng contract.
+- Inject privileged fields into POST/PUT/PATCH.
+- Send nested fields absent from DTOs.
+- Attempt modifying owner ID, tenant ID, role, and status.
+- Send `null`, empty strings, zeros, or other enum values to test semantics.
+- Send prohibited fields in bulk updates.
+- Send field names with altered casing or aliases if supported by parsers.
+- Send unknown fields and verify server adheres to contract.
 
-### 19.3. Test response tampering và channel coverage
+### 19.3. Response tampering and channel coverage tests
 
-- Gọi API trực tiếp thay vì dùng UI.
-- Thử query fields, expand và nested resource.
-- Dùng GraphQL fragment, alias, nested query và batch.
-- Kiểm tra export, report, search, webhook và event.
-- Kiểm tra cache giữa hai principal có quyền khác nhau.
-- Thử filter/sort/aggregate theo field bị cấm.
-- Kiểm tra lỗi và response timing có tiết lộ giá trị không.
+- Call APIs directly instead of through the UI.
+- Test `fields`, `expand`, and nested resource parameters.
+- Test GraphQL fragments, aliases, nested queries, and batches.
+- Inspect exports, reports, search, webhooks, and events.
+- Test caching across two principals holding different permissions.
+- Test filtering/sorting/aggregating on prohibited fields.
+- Check whether errors and response timing leak values.
 
-### 19.4. Test policy regression
+### 19.4. Policy regression tests
 
-Khi thêm field mới vào model/schema:
+When adding a new field to a model/schema:
 
-- Field có classification và owner chưa?
-- Field có mặc định bị omit/deny không?
-- DTO có tự động serialize field mới không?
-- GraphQL schema/resolver có expose field mới không?
-- Export/event/cache có thêm field ngoài ý muốn không?
-- Test matrix có case allow/deny tương ứng không?
+- Does the field have a classification and owner?
+- Is the field denied/omitted by default?
+- Do DTOs automatically serialize the new field?
+- Do GraphQL schemas/resolvers expose the new field?
+- Do exports/events/caches include the field unintentionally?
+- Does the test matrix include corresponding allow/deny cases?
 
-Field mới phải bị deny/omit cho đến khi có policy rõ ràng. Đây là cách giảm nguy cơ model evolution vô tình mở rộng attack surface.
+New fields must be denied/omitted until explicit policies exist. This reduces the risk of model evolution accidentally expanding the attack surface.
 
-## 20. Ví dụ thực tế: cập nhật hồ sơ khách hàng
+## 20. Practical example: updating a customer profile
 
-Một ứng dụng CRM có endpoint PATCH /customers/{id}. Người dùng được phép cập nhật tên hiển thị và số điện thoại của chính họ. Nhân viên hỗ trợ có thể xem số điện thoại đầy đủ khi xử lý ticket được phân công. Bộ phận KYC quản lý trạng thái xác minh; hệ thống risk quản lý risk score; IAM quản lý role.
+A CRM application exposes `PATCH /customers/{id}`. Users may update their own display name and phone number. Support staff may view full phone numbers when handling assigned tickets. KYC manages verification status; the risk system manages risk scores; IAM manages roles.
 
-### 20.1. Thiết kế policy
+### 20.1. Policy design
 
-| Field | Customer | Support có ticket | KYC | Risk service | IAM |
+| Field | Customer | Support with ticket | KYC | Risk service | IAM |
 |---|---|---|---|---|---|
-| displayName read | Own | Assigned case | Theo nhiệm vụ | Không cần | Không cần |
-| displayName update | Own | Theo quy trình | Theo quy trình | Không | Không |
-| phone read | Mask/own | Full theo ticket | Theo nhiệm vụ | Không cần | Không cần |
-| phone update | Own, qua xác minh | Không trực tiếp | Theo quy trình | Không | Không |
-| verified update | Không | Không | Có | Không | Không |
-| riskScore read | Không | Không | Theo nhiệm vụ | Có | Không |
-| riskScore update | Không | Không | Không | Có theo service policy | Không |
-| role update | Không | Không | Không | Không | Có qua IAM workflow |
-| internalNote read | Không | Theo ticket/purpose | Theo nhiệm vụ | Không cần | Không cần |
+| `displayName` read | Own | Assigned case | Per duty | Unneeded | Unneeded |
+| `displayName` update | Own | Per procedure | Per procedure | No | No |
+| `phone` read | Masked/own | Full per ticket | Per duty | Unneeded | Unneeded |
+| `phone` update | Own, via verification | Not directly | Per procedure | No | No |
+| `verified` update | No | No | Yes | No | No |
+| `riskScore` read | No | No | Per duty | Yes | No |
+| `riskScore` update | No | No | No | Yes per service policy | No |
+| `role` update | No | No | No | No | Yes via IAM workflow |
+| `internalNote` read | No | Per ticket/purpose | Per duty | Unneeded | Unneeded |
 
-### 20.2. Luồng cập nhật an toàn
+### 20.2. Safe update flow
 
-1. Xác thực caller và lấy subject/tenant context từ identity đã xác minh.
-2. Tải customer theo ID đồng thời kiểm tra row-level/tenant ownership.
-3. Parse request thành UpdateContactRequest chỉ có displayName và phone.
-4. Kiểm tra field-level write policy cho từng field.
-5. Kiểm tra phone verification và business rule.
-6. Chỉ áp dụng hai thay đổi được cho phép.
-7. Persist và ghi audit field/action/resource/policy decision.
-8. Tạo response DTO theo field-level read policy của caller.
-9. Đảm bảo cache/event chỉ chứa field cần thiết cho consumer tương ứng.
+1. Authenticate caller and derive subject/tenant context from verified identity.
+2. Load customer by ID while enforcing row-level/tenant ownership.
+3. Parse request into `UpdateContactRequest` containing only `displayName` and `phone`.
+4. Verify field-level write policy for each field.
+5. Verify phone verification and business rules.
+6. Apply only the two permitted changes.
+7. Persist and audit field/action/resource/policy decision.
+8. Construct response DTO per caller's field-level read policy.
+9. Ensure caches/events carry only fields required by their respective consumers.
 
-Nếu caller thêm verified, riskScore, role hoặc tenantId, request phải bị từ chối theo contract. Không được bind payload vào entity rồi hy vọng database hoặc UI sẽ ngăn thay đổi.
+If a caller injects `verified`, `riskScore`, `role`, or `tenantId`, the request must be rejected per contract. Never bind payloads into entities and hope the database or UI blocks changes.
 
-## 21. Baseline bảo mật cho field-level access
+## 21. Security baseline for field-level access
 
-| Miền | Baseline khuyến nghị |
+| Domain | Recommended baseline |
 |---|---|
-| Inventory | Mỗi field có classification, owner, purpose và channel sử dụng |
-| Default | Deny/omit field mới cho đến khi policy được xác định |
-| Read | Response DTO/projection theo allowlist và caller context |
-| Write | Input DTO riêng cho từng use case; không bind trực tiếp entity |
-| Object/tenant | Kiểm tra object và tenant trước field policy |
-| Policy | Subject + resource + field + action + context; RBAC/ABAC/ReBAC khi phù hợp |
-| Nested data | Policy áp dụng cho từng field path và quan hệ con |
-| Query | Kiểm soát filter, search, sort, aggregate và count |
-| GraphQL | Authorization ở field resolver, bao gồm nested/alias/fragment/subscription |
-| PATCH | Phân biệt absent, null và explicit value |
-| Masking | Dùng omit/mask/tokenize/aggregate theo classification và purpose |
-| Cache | Partition theo security context hoặc áp dụng authorization trước khi trả |
-| Export/event | Schema tối thiểu, kiểm tra field/record và recipient |
-| Admin | JIT, step-up, purpose, approval và audit |
-| Logging | Ghi metadata quyết định, không ghi giá trị nhạy cảm |
-| Testing | Ma trận positive/negative theo role, tenant, field, action và channel |
-| Lifecycle | Review khi schema, DTO, resolver, model hoặc policy thay đổi |
+| Inventory | Every field has classification, owner, purpose, and usage channels |
+| Default | Deny/omit new fields until policy is defined |
+| Read | Allowlisted response DTOs/projections per caller context |
+| Write | Dedicated input DTOs per use case; no direct entity binding |
+| Object/tenant | Verify object and tenant before field policies |
+| Policy | Subject + resource + field + action + context; RBAC/ABAC/ReBAC as needed |
+| Nested data | Policies apply to every field path and child relationship |
+| Query | Constrain filter, search, sort, aggregate, and count |
+| GraphQL | Authorization at field resolvers, including nested/alias/fragment/subscription |
+| PATCH | Distinguish absent, `null`, and explicit values |
+| Masking | Use omit/mask/tokenize/aggregate per classification and purpose |
+| Cache | Partition by security context or apply authorization before returning |
+| Export/event | Minimal schemas, checking fields/records and recipients |
+| Admin | JIT, step-up, purpose, approval, and auditing |
+| Logging | Record decision metadata without sensitive values |
+| Testing | Positive/negative matrix across role, tenant, field, action, and channel |
+| Lifecycle | Review whenever schemas, DTOs, resolvers, models, or policies change |
 
-Ngoại lệ cần owner, purpose, field cụ thể, action, resource scope, thời hạn và biện pháp bù trừ. Không dùng một quyền read all fields lâu dài chỉ để giải quyết nhu cầu support ngắn hạn.
+Exceptions require an owner, purpose, specific fields, actions, resource scope, duration, and compensating controls. Never grant long-lived read-all-fields rights solely to address short-term support needs.
 
-## 22. Quy trình review field-level access có kiểm soát
+## 22. Controlled review procedure for field-level access
 
-Một đợt review có thể thực hiện theo thứ tự:
+A review can follow this sequence:
 
-1. **Chốt phạm vi:** service, API, object, tenant, user type, environment và channel.
-2. **Lập field inventory:** field path, classification, owner, purpose, read/write và nơi sử dụng.
-3. **Vẽ data flow:** request → API → policy → data layer → response/cache/export/event.
-4. **Xác định policy context:** subject, resource, relationship, tenant, purpose, consent và trạng thái nghiệp vụ.
-5. **Kiểm tra object authorization:** caller có quyền truy cập đúng record trước khi kiểm tra field không?
-6. **Kiểm tra read path:** serializer, DTO, projection, GraphQL resolver và nested object.
-7. **Kiểm tra write path:** input DTO, mass assignment, PATCH semantics, bulk import và workflow.
-8. **Kiểm tra query use:** filter, sort, search, aggregate, count và side channel.
-9. **Kiểm tra kênh phụ:** cache, CDN, export, report, webhook, event, log và data warehouse.
-10. **Kiểm tra policy enforcement:** default deny, policy failure, attribute freshness và service-to-service identity.
-11. **Chạy test matrix:** principal × resource × field × action × channel.
-12. **Mô hình hóa attack path:** caller → object access → field resolver/mapper → sensitive field → cache/export/consumer.
-13. **Khắc phục:** tách DTO, policy, projection, cache partition và schema contract.
-14. **Xác minh lại:** kiểm tra field được phép và field bị cấm qua mọi kênh trong phạm vi.
+1. **Lock scope:** service, API, object, tenant, user types, environment, and channels.
+2. **Build field inventory:** field paths, classification, owner, purpose, read/write, and usage locations.
+3. **Trace data flow:** request -> API -> policy -> data layer -> response/cache/export/event.
+4. **Define policy context:** subject, resource, relationship, tenant, purpose, consent, and business state.
+5. **Verify object authorization:** can the caller access the right record before field checks?
+6. **Inspect read paths:** serializers, DTOs, projections, GraphQL resolvers, and nested objects.
+7. **Inspect write paths:** input DTOs, mass assignment, PATCH semantics, bulk imports, and workflows.
+8. **Inspect query usage:** filters, sorts, search, aggregations, counts, and side channels.
+9. **Inspect secondary channels:** caches, CDNs, exports, reports, webhooks, events, logs, and data warehouses.
+10. **Verify policy enforcement:** default deny, policy failures, attribute freshness, and service-to-service identity.
+11. **Execute test matrix:** principal x resource x field x action x channel.
+12. **Model attack paths:** caller -> object access -> field resolver/mapper -> sensitive field -> cache/export/consumer.
+13. **Remediate:** separate DTOs, policies, projections, cache partitions, and schema contracts.
+14. **Re-verify:** test permitted and forbidden fields across all in-scope channels.
 
-Chỉ kiểm thử trên API, tenant, tài khoản và môi trường thuộc phạm vi được phép. Dùng dữ liệu giả lập và test identity; không đọc hoặc sửa field nhạy cảm của khách hàng thật để chứng minh lỗ hổng.
+Test only on APIs, tenants, accounts, and environments within approved scope. Use synthetic data and test identities; never read or modify real customers' sensitive fields to prove a flaw.
 
-## 23. Checklist kiểm thử
+## 23. Testing checklist
 
-| Trường hợp | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| User đọc field public của object thuộc mình | Allow |
-| User đọc field restricted của object thuộc mình | Deny/omit/mask theo policy |
-| User đọc object thuộc tenant khác | Deny ở object/tenant layer |
-| User gửi role/tenantId/verified trong PATCH | Request bị từ chối theo contract |
-| User gửi field lồng nhau không được phép | Deny; không có thay đổi một phần ngoài ý muốn |
-| Field mới được thêm vào entity | Không tự xuất hiện trong response |
-| Client yêu cầu field cấm qua fields parameter | Field không được trả |
-| GraphQL alias/fragment yêu cầu field restricted | Resolver vẫn deny |
-| GraphQL nested relation vượt tenant boundary | Deny |
-| User sort/filter theo field bí mật | Deny hoặc xử lý theo policy riêng |
-| Export tạo file cho caller | Chỉ chứa field và record được phép |
-| Event/webhook phát ra | Chỉ có field consumer cần và được phép |
-| Cache response user A được gọi bởi user B | Không trả dữ liệu theo quyền của A |
-| Support truy cập field theo ticket | Chỉ allow khi assignment/purpose hợp lệ |
-| Support truy cập ngoài ticket | Deny và audit |
-| PATCH gửi null | Áp dụng semantics rõ ràng và kiểm tra quyền xóa |
-| Bulk update chứa một field cấm | Không ghi field cấm; atomicity/partial result theo contract |
-| Policy service lỗi hoặc thiếu context | Fail closed cho field nhạy cảm |
-| Admin elevation hết hạn | Quyền field đặc biệt bị thu hồi |
-| Audit field access | Có principal/resource/field/action/decision, không chứa giá trị nhạy cảm |
+| User reads public fields of own object | Allow |
+| User reads restricted fields of own object | Deny/omit/mask per policy |
+| User reads object of another tenant | Deny at object/tenant layer |
+| User sends `role`/`tenantId`/`verified` in PATCH | Request rejected per contract |
+| User sends disallowed nested field | Deny; no unintended partial changes |
+| New field added to entity | Does not appear automatically in responses |
+| Client requests forbidden field via `fields` parameter | Field not returned |
+| GraphQL alias/fragment requests restricted field | Resolver still denies |
+| GraphQL nested relation crosses tenant boundary | Deny |
+| User sorts/filters by secret field | Deny or handle under dedicated policy |
+| Export generates file for caller | Contains only permitted fields and records |
+| Emitted event/webhook | Contains only fields consumer needs and is authorized for |
+| User A's cached response requested by User B | Does not serve data under A's permissions |
+| Support accesses field for ticket | Allow only with valid assignment/purpose |
+| Support accesses outside ticket | Deny and audit |
+| PATCH sends `null` | Clear semantics applied and delete permission checked |
+| Bulk update contains one forbidden field | Forbidden field not written; atomicity/partial result per contract |
+| Policy service error or missing context | Fail closed for sensitive fields |
+| Admin elevation expires | Special field permissions revoked |
+| Field access audit | Contains principal/resource/field/action/decision without sensitive values |
 
-Lưu test identity, tenant, resource reference, field path, action, channel, policy version, kết quả và thời điểm. Không ghi giá trị PII, secret hoặc payload đầy đủ vào báo cáo.
+Record test identity, tenant, resource reference, field path, action, channel, policy version, outcome, and timestamp. Never put PII values, secrets, or full payloads in reports.
 
-## 24. Sai lầm thường gặp
+## 24. Common mistakes
 
-- **Chỉ kiểm tra endpoint:** caller có thể được phép gọi API nhưng không được phép đọc mọi field.
-- **Chỉ kiểm tra object ownership:** sở hữu object không đồng nghĩa quyền xem hoặc sửa tất cả thuộc tính.
-- **Ẩn field ở frontend:** dữ liệu đã gửi trong response vẫn có thể được đọc.
-- **Serialize trực tiếp entity:** field mới thêm vào model có thể tự động lộ ra API.
-- **Bind request vào entity:** caller có thể mass assign role, tenant, status hoặc field quản trị.
-- **Dùng một DTO cho mọi caller:** các use case khác nhau có nhu cầu và policy khác nhau.
-- **Dùng quyền read làm quyền write:** field có thể xem được nhưng không được sửa.
-- **Chỉ kiểm tra field top-level:** nested object, collection và relation có thể lộ dữ liệu.
-- **Chỉ bảo vệ REST:** GraphQL, export, event, webhook và report vẫn có thể trả field cấm.
-- **Không kiểm soát filter/sort:** caller suy ra dữ liệu dù response không chứa giá trị.
-- **Cache không theo security context:** response đã lọc cho user này bị phục vụ cho user khác.
-- **Coi admin là ngoại lệ vô hạn:** quyền rộng cần purpose, scope, thời hạn và audit.
-- **Không phân biệt absent với null:** PATCH có thể vô tình xóa hoặc ghi đè field.
-- **Chỉ test positive case:** thiếu test deny nên policy bị mở rộng mà không phát hiện.
-- **Không review khi schema đổi:** field mới hoặc resolver mới có thể mở rộng attack surface.
+- **Checking only the endpoint:** callers may call the API without being allowed to read every field.
+- **Checking only object ownership:** owning an object does not grant view or edit rights on every attribute.
+- **Hiding fields on the frontend:** data already sent in the response remains readable.
+- **Serializing entities directly:** new model fields can automatically leak into APIs.
+- **Binding requests to entities:** callers can mass-assign roles, tenants, statuses, or admin fields.
+- **Using one DTO for all callers:** different use cases have different needs and policies.
+- **Treating read permission as write permission:** a field may be viewable without being editable.
+- **Checking only top-level fields:** nested objects, collections, and relations can leak data.
+- **Protecting only REST:** GraphQL, exports, events, webhooks, and reports can still return forbidden fields.
+- **Not controlling filters/sorts:** callers infer data even when responses omit the value.
+- **Caching without security context:** responses filtered for one user get served to another.
+- **Treating admin as an unlimited exception:** broad access needs purpose, scope, duration, and auditing.
+- **Failing to distinguish absent vs. `null`:** PATCH may unintentionally wipe or overwrite fields.
+- **Testing only positive cases:** lacking deny tests allows silent policy expansion.
+- **Not reviewing on schema changes:** new fields or resolvers can expand the attack surface.
 
-## 25. Tự kiểm tra
+## 25. Self-check
 
-1. Field-level access khác endpoint-level và object-level authorization như thế nào?
-2. Excessive data exposure và mass assignment có thể xảy ra ở những đường đi nào?
-3. Vì sao quyền read và write cần được định nghĩa riêng cho từng field?
-4. Policy field-level cần subject, resource, field, action và context nào?
-5. RBAC, ABAC và ReBAC có thể kết hợp ra sao?
-6. Vì sao response DTO và input DTO cần được tách khỏi domain entity?
-7. PATCH cần phân biệt absent, null và explicit value như thế nào?
-8. GraphQL fragment, alias và nested resolver có thể tạo đường bypass nào?
-9. Filter, sort, aggregate và count có thể tiết lộ field bị cấm ra sao?
-10. Cache, export, event và webhook cần áp dụng field policy như thế nào?
-11. Vì sao field mới nên mặc định deny/omit cho đến khi có policy?
-12. Khi support cần truy cập field restricted, cần những điều kiện và audit nào?
+1. How does field-level access differ from endpoint-level and object-level authorization?
+2. Along which paths can excessive data exposure and mass assignment occur?
+3. Why must read and write permissions be defined separately for each field?
+4. Which subject, resource, field, action, and context elements does a field-level policy need?
+5. How can RBAC, ABAC, and ReBAC be combined?
+6. Why must response DTOs and input DTOs be separated from domain entities?
+7. How must PATCH distinguish absent, `null`, and explicit values?
+8. What bypass paths can GraphQL fragments, aliases, and nested resolvers create?
+9. How can filtering, sorting, aggregating, and counting disclose forbidden fields?
+10. How must caches, exports, events, and webhooks enforce field policies?
+11. Why should new fields default to deny/omit until policies exist?
+12. When support needs access to restricted fields, what conditions and auditing are required?
 
-Khi trả lời được các câu hỏi này, bạn có thể thiết kế policy cho từng field và hành động, bảo vệ cả chiều đọc lẫn chiều ghi, kiểm soát các kênh dữ liệu phụ và kiểm thử quyền theo principal, resource, field, action và context. Field-level access hoàn chỉnh giúp API chỉ tiết lộ đúng dữ liệu cần thiết và chỉ cho phép thay đổi thuộc tính phù hợp với nhiệm vụ của caller.
+When you can answer these questions, you can design policies for individual fields and actions, protect both read and write paths, govern secondary data channels, and test permissions by principal, resource, field, action, and context. Thorough field-level access ensures APIs disclose only required data and permit attribute changes strictly aligned with the caller's duties.

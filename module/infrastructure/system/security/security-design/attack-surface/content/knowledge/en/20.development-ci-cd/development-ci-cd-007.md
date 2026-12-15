@@ -1,43 +1,43 @@
-# Deployment pipeline: kiểm kê và bảo vệ bề mặt tấn công của quy trình triển khai
+# Deployment pipeline: inventorying and securing the deployment process attack surface
 
-**Deployment pipeline** là chuỗi bước tự động đưa thay đổi từ mã nguồn đến môi trường chạy. Một pipeline điển hình nhận sự kiện từ source control, kiểm tra và build mã, chạy test/scanner, đóng gói artifact, đẩy artifact vào registry, phê duyệt release rồi triển khai lên staging hoặc production. Pipeline có thể được điều phối bởi CI/CD platform, GitOps controller, release orchestrator hoặc các script tự động.
+A **deployment pipeline** is an automated sequence of steps that carries changes from source code to running environments. A typical pipeline receives events from source control, checks and builds code, runs tests/scanners, packages artifacts, pushes artifacts to a registry, approves releases, and deploys to staging or production. Pipelines can be orchestrated by CI/CD platforms, GitOps controllers, release orchestrators, or automated scripts.
 
-Trong quản lý bề mặt tấn công, **deployment pipeline surface** gồm repository và trigger, workflow definition, runner/agent, build tool, dependency, secret, service identity, artifact, registry, approval gate, deployment controller, target environment và audit trail. Pipeline thường có quyền đọc mã riêng tư, truy cập secret, publish package và thay đổi production. Vì vậy, pipeline bị xâm phạm có thể biến một thay đổi nhỏ hoặc một dependency độc hại thành mã được phát hành với danh tính hợp lệ.
+In attack surface management, the **deployment pipeline surface** comprises repositories and triggers, workflow definitions, runners/agents, build tools, dependencies, secrets, service identities, artifacts, registries, approval gates, deployment controllers, target environments, and audit trails. Pipelines typically have permissions to read private code, access secrets, publish packages, and modify production. Therefore, a compromised pipeline can turn a minor edit or malicious dependency into code released under a legitimate identity.
 
-Không thể đánh giá an toàn chỉ bằng việc pipeline có chạy scanner hoặc yêu cầu một người approve. Cần kiểm soát toàn bộ chuỗi tin cậy: ai có thể kích hoạt workflow, ai sửa workflow, mã nào chạy trên runner, credential nào được cấp, artifact nào được tạo, cách artifact được xác minh và principal nào có quyền triển khai. Mục tiêu là bảo đảm production chỉ nhận đúng artifact đã được tạo từ nguồn và quy trình được phê duyệt, với bằng chứng có thể truy vết.
+Security cannot be judged solely by whether a pipeline runs a scanner or requires one approver. The entire chain of trust must be controlled: who can trigger workflows, who edits workflows, what code runs on runners, which credentials are issued, which artifacts are created, how artifacts are verified, and which principals have deploy permissions. The goal is to ensure production receives only the exact artifact built from approved sources and processes, with traceable evidence.
 
-## 1. Deployment pipeline trong bề mặt tấn công CI/CD
+## 1. Deployment pipelines in the CI/CD attack surface
 
-Pipeline là một đường đi từ thay đổi trong source control đến hành vi runtime. Một commit có thể kích hoạt workflow; workflow chạy script và dependency trên runner; runner tạo artifact; artifact được lưu trong registry; deployment identity đưa artifact đến cluster, VM, serverless platform hoặc hệ thống khác.
+A pipeline is a path from a change in source control to runtime behavior. A commit can trigger a workflow; the workflow runs scripts and dependencies on a runner; the runner produces an artifact; the artifact is stored in a registry; a deployment identity delivers the artifact to clusters, VMs, serverless platforms, or other systems.
 
-Một pipeline có thể thực hiện các hành động nhạy cảm:
+A pipeline can perform sensitive actions:
 
-- Đọc repository, package registry và dữ liệu build.
-- Lấy secret hoặc token để truy cập hệ thống bên ngoài.
-- Chạy script, compiler, plugin, test và dependency do nhiều bên cung cấp.
-- Đóng gói container image, binary, package, manifest hoặc static assets.
-- Publish artifact vào registry hoặc object storage.
-- Thay đổi infrastructure, database schema, Kubernetes workload hoặc cloud service.
-- Tạo release, ký artifact, phát hành attestation và thay đổi traffic.
-- Gửi thông báo hoặc kích hoạt workflow downstream.
+- Reading repositories, package registries, and build data.
+- Retrieving secrets or tokens to access external systems.
+- Running scripts, compilers, plugins, tests, and dependencies supplied by multiple parties.
+- Packaging container images, binaries, packages, manifests, or static assets.
+- Publishing artifacts to registries or object storage.
+- Modifying infrastructure, database schemas, Kubernetes workloads, or cloud services.
+- Creating releases, signing artifacts, issuing attestations, and shifting traffic.
+- Sending notifications or triggering downstream workflows.
 
-Nếu một bước bị chiếm, attacker có thể sửa mã trước khi build, đánh cắp secret từ runner, thay dependency, chèn mã vào artifact, thay image tag, vượt approval hoặc dùng deployment credential để thay đổi production. Rủi ro cũng có thể đến từ cấu hình sai: runner dùng chung, token quyền rộng, artifact mutable, approval không gắn với digest hoặc rollback không được kiểm thử.
+If a step is compromised, attackers can alter code before building, steal secrets from runners, substitute dependencies, inject code into artifacts, alter image tags, bypass approvals, or use deployment credentials to alter production. Risks also arise from misconfigurations: shared runners, broad-scoped tokens, mutable artifacts, approvals unbound to digests, or untested rollbacks.
 
-### 1.1. Phân biệt CI, artifact và CD
+### 1.1. Distinguishing CI, artifacts, and CD
 
-| Giai đoạn | Mục đích | Tài sản và rủi ro chính |
+| Stage | Purpose | Key assets and risks |
 |---|---|---|
-| Source control | Lưu mã, workflow và review | Branch protection, reviewer, token, workflow change |
-| Continuous integration (CI) | Build, test, scan và đóng gói | Runner, dependency, script, secret, build environment |
-| Artifact publication | Lưu và phân phối binary/image/package | Registry, tag/digest, signing key, provenance |
-| Continuous delivery/deployment (CD) | Phê duyệt và triển khai artifact | Deployment identity, environment, approval, target API |
-| Post-deployment | Kiểm tra, quan sát và rollback | Runtime identity, health check, traffic, release evidence |
+| Source control | Store code, workflows, and reviews | Branch protection, reviewers, tokens, workflow changes |
+| Continuous integration (CI) | Build, test, scan, and package | Runners, dependencies, scripts, secrets, build environments |
+| Artifact publication | Store and distribute binaries/images/packages | Registries, tags/digests, signing keys, provenance |
+| Continuous delivery/deployment (CD) | Approve and deploy artifacts | Deployment identities, environments, approvals, target APIs |
+| Post-deployment | Verify, observe, and roll back | Runtime identities, health checks, traffic, release evidence |
 
-CI tạo artifact và bằng chứng build. CD chọn artifact đã được chấp nhận và triển khai vào môi trường. Tách quyền hai giai đoạn giúp một workflow build thông thường không tự động có quyền sửa production. Với hệ thống GitOps, pipeline có thể chỉ cập nhật repository manifest còn controller trong cluster thực hiện deployment; khi đó cần kiểm soát cả quyền ghi Git và identity của GitOps controller.
+CI builds artifacts and build evidence. CD selects accepted artifacts and deploys them into environments. Separating permissions between these two stages prevents an ordinary build workflow from automatically having permission to modify production. In GitOps systems, a pipeline may only update a manifest repository while an in-cluster controller executes deployments; both Git write access and the GitOps controller's identity must then be controlled.
 
-## 2. Bản đồ luồng triển khai và trust boundary
+## 2. Mapping the deployment flow and trust boundaries
 
-Một luồng tham khảo:
+A reference flow:
 
 ```mermaid
 flowchart LR
@@ -57,453 +57,453 @@ flowchart LR
     N --> I
 ```
 
-Các trust boundary cần ghi rõ:
+Trust boundaries to document explicitly:
 
-- Từ contributor hoặc pull request đến repository protected branch.
-- Từ workflow definition đến runner thực thi script.
-- Từ runner đến package registry, secret manager và cloud APIs.
-- Từ build output đến artifact registry.
-- Từ artifact đến chữ ký, provenance và SBOM.
-- Từ release approver đến deployment principal.
-- Từ CI/CD platform đến Kubernetes/cloud/on-prem deployment control plane.
-- Từ môi trường build không tin cậy đến runner hoặc môi trường production.
+- From contributor or pull request to repository protected branch.
+- From workflow definition to script-executing runner.
+- From runner to package registries, secret managers, and cloud APIs.
+- From build output to artifact registry.
+- From artifact to signatures, provenance, and SBOMs.
+- From release approver to deployment principal.
+- From CI/CD platform to Kubernetes/cloud/on-prem deployment control planes.
+- From untrusted build environments to runners or production environments.
 
-Không để một identity có quyền đồng thời sửa source, build tùy ý, ký artifact và deploy production nếu không có lý do đặc biệt. Tách vai trò giúp giới hạn blast radius và làm rõ nơi cần approval.
+Do not allow a single identity to simultaneously edit source, build arbitrarily, sign artifacts, and deploy to production without special justification. Separating roles limits blast radius and clarifies where approvals belong.
 
-## 3. Kiểm kê deployment pipeline surface
+## 3. Inventorying the deployment pipeline surface
 
-Mỗi pipeline cần có bản ghi riêng, liên kết với ứng dụng, repository, artifact, môi trường đích và owner. Pipeline dùng chung cho nhiều service phải ghi rõ phạm vi quyền và cách phân tách dữ liệu.
+Each pipeline requires a dedicated record linking it to applications, repositories, artifacts, target environments, and owners. Pipelines shared across multiple services must document privilege scopes and data separation controls.
 
-| Nhóm | Trường cần ghi nhận | Câu hỏi cần trả lời |
+| Group | Fields to record | Questions to answer |
 |---|---|---|
-| Định danh | Pipeline ID, project, repository, application | Pipeline nào triển khai thành phần nào? |
-| Trigger | Push, PR, tag, schedule, webhook, manual | Ai có thể kích hoạt? |
-| Workflow | File/path, revision, reusable workflow, template | Ai có thể sửa logic pipeline? |
-| Runner | Hosted/self-hosted, image, OS, labels, network | Mã chạy ở đâu và có trạng thái tồn dư không? |
-| Build | Compiler, toolchain, plugin, container base image | Những thành phần nào tạo artifact? |
-| Dependency | Package, action, module, lockfile, source | Dependency đến từ đâu và được pin thế nào? |
-| Identity | User, service account, OIDC subject, token | Workflow hoạt động dưới principal nào? |
-| Secret | Secret reference, scope, expiry, rotation | Bước nào có thể đọc secret nào? |
-| Artifact | Type, name, digest, provenance, signature | Artifact nào được phát hành? |
-| Registry | Repository, namespace, retention, ACL | Ai được pull/push/delete? |
-| Approval | Environment, reviewer, policy, change reference | Ai phê duyệt và phê duyệt nội dung nào? |
-| Deployment | Target, cluster/account, namespace, region | Pipeline có thể thay đổi tài nguyên nào? |
-| Release | Version, commit, artifact digest, rollout | Có thể liên kết release với source không? |
-| Recovery | Rollback artifact, migration, backup | Có thể quay lại trạng thái an toàn không? |
-| Observability | Audit, logs, metrics, alerts | Có thể truy vết ai đã build/publish/deploy? |
-| Ownership | Engineering owner, platform owner, approver | Ai chịu trách nhiệm và rà soát? |
+| Identification | Pipeline ID, project, repository, application | Which pipeline deploys which component? |
+| Triggers | Push, PR, tag, schedule, webhook, manual | Who can trigger execution? |
+| Workflows | File/path, revision, reusable workflows, templates | Who can modify pipeline logic? |
+| Runners | Hosted/self-hosted, image, OS, labels, network | Where does code run and does residual state persist? |
+| Build | Compilers, toolchains, plugins, container base images | Which components produce artifacts? |
+| Dependencies | Packages, actions, modules, lockfiles, sources | Where do dependencies come from and how are they pinned? |
+| Identity | Users, service accounts, OIDC subjects, tokens | Under which principal does the workflow operate? |
+| Secrets | Secret references, scopes, expiries, rotation | Which steps can read which secrets? |
+| Artifacts | Type, name, digest, provenance, signatures | Which artifacts are released? |
+| Registries | Repositories, namespaces, retention, ACLs | Who can pull/push/delete? |
+| Approvals | Environments, reviewers, policies, change references | Who approves and exactly what content is approved? |
+| Deployment | Targets, clusters/accounts, namespaces, regions | Which resources can the pipeline modify? |
+| Releases | Versions, commits, artifact digests, rollouts | Can releases be traced back to source? |
+| Recovery | Rollback artifacts, migrations, backups | Can we revert to a safe state? |
+| Observability | Audits, logs, metrics, alerts | Can we trace who built/published/deployed? |
+| Ownership | Engineering owners, platform owners, approvers | Who is accountable and reviews? |
 
-### 3.1. Nguồn dữ liệu inventory
+### 3.1. Inventory data sources
 
-Kết hợp source control organization/project settings, CI/CD platform, runner fleet, workflow repository, package manager, artifact/container registry, secret manager, cloud IAM, Kubernetes RBAC, deployment controller, GitOps repository, audit log và service catalog. Đối chiếu workflow đang bật với pipeline thực sự được chạy, bao gồm schedule, webhook, manual dispatch và reusable workflow.
+Combine source control organization/project settings, CI/CD platforms, runner fleets, workflow repositories, package managers, artifact/container registries, secret managers, cloud IAM, Kubernetes RBAC, deployment controllers, GitOps repositories, audit logs, and service catalogs. Reconcile enabled workflows against actually executed pipelines, including schedules, webhooks, manual dispatches, and reusable workflows.
 
-Không chỉ kiểm kê pipeline production đang chạy hàng ngày. Workflow thử nghiệm, release cũ, self-hosted runner không còn owner, deploy key không còn dùng và token tồn tại trong project cũ vẫn có thể mở đường truy cập. Ghi nhận cả pipeline dormant, pipeline tạm thời và workflow chạy từ repository fork.
+Do not inventory only active daily production pipelines. Experimental workflows, old release pipelines, unowned self-hosted runners, unused deploy keys, and tokens lingering in old projects can still provide access paths. Record dormant pipelines, temporary pipelines, and workflows running from forked repositories.
 
-## 4. Source control, branch protection và pull request
+## 4. Source control, branch protection, and pull requests
 
-Source repository là đầu vào gốc của pipeline. Người có quyền sửa mã hoặc workflow có thể thay đổi artifact và hành vi triển khai. Cần bảo vệ cả application code lẫn workflow definition, build script, Dockerfile, IaC, deployment manifest và reusable workflow.
+The source repository is the pipeline's primary input. Anyone with permission to edit code or workflows can alter artifacts and deployment behavior. Protect application code as well as workflow definitions, build scripts, Dockerfiles, IaC, deployment manifests, and reusable workflows.
 
-Các kiểm soát nên có:
+Controls to include:
 
-- Bảo vệ branch chính và branch release; yêu cầu pull request và review độc lập.
-- Bắt buộc status checks, test và policy checks trước merge.
-- Dùng CODEOWNERS hoặc cơ chế ownership tương đương cho workflow, IaC và deployment policy.
-- Hạn chế force push, branch deletion và bypass protection.
-- Bảo vệ tag/release, tránh cho mọi contributor có thể tạo tag production.
-- Yêu cầu MFA và quản lý quyền tổ chức qua nhóm có owner.
-- Rà soát quyền app integration, deploy key, bot token và webhook.
-- Bật audit log cho thay đổi branch rule, member, token và repository setting.
-- Xác định chính sách commit signing/verified identity phù hợp với threat model.
+- Protect main and release branches; require pull requests and independent reviews.
+- Enforce status checks, tests, and policy checks before merging.
+- Use CODEOWNERS or equivalent ownership mechanisms for workflows, IaC, and deployment policies.
+- Restrict force pushes, branch deletions, and protection bypasses.
+- Protect tags/releases so not every contributor can create production tags.
+- Require MFA and manage organization permissions via owned groups.
+- Review permissions of app integrations, deploy keys, bot tokens, and webhooks.
+- Enable audit logging for changes to branch rules, members, tokens, and repository settings.
+- Define commit signing/verified identity policies aligned with the threat model.
 
-Commit signature giúp xác minh chữ ký theo trust policy nhưng không chứng minh nội dung an toàn hoặc reviewer đã hiểu thay đổi. Review, test và provenance vẫn cần thiết.
+Commit signatures verify signatures per trust policy, but do not prove content is safe or that reviewers understood the changes. Reviews, tests, and provenance remain essential.
 
-### 4.1. Pull request từ fork và mã không tin cậy
+### 4.1. Pull requests from forks and untrusted code
 
-Pull request từ fork hoặc contributor bên ngoài có thể chứa mã và workflow do người gửi kiểm soát. Không cấp production secret hoặc write token cho workflow chạy trên mã chưa tin cậy. Với nền tảng hỗ trợ, tách event chỉ đọc/kiểm tra mã khỏi event có quyền ghi hoặc deploy; không chuyển artifact chưa xác minh từ workflow untrusted sang workflow privileged mà không xác minh nguồn và digest.
+Pull requests from forks or external contributors can contain code and workflows controlled by the submitter. Do not grant production secrets or write tokens to workflows running on untrusted code. Where supported by the platform, separate read-only/code-checking events from events with write or deploy permissions; do not pass unverified artifacts from untrusted workflows into privileged workflows without verifying origin and digest.
 
-Tránh workflow kiểu “run untrusted PR code rồi cấp quyền privileged sau đó” nếu event semantics có thể cho phép workflow definition của PR điều khiển bước có secret. Cần đọc kỹ cơ chế trigger, token permission, checkout ref và cách artifact được truyền giữa workflow.
+Avoid patterns like "run untrusted PR code then grant elevated privileges afterward" if event semantics allow the PR's workflow definition to control steps holding secrets. Carefully inspect trigger mechanisms, token permissions, checkout refs, and how artifacts pass between workflows.
 
-### 4.2. Bảo vệ workflow definition
+### 4.2. Protecting workflow definitions
 
-Workflow YAML, script build, Dockerfile và deployment manifest là code có thể thực thi hoặc thay đổi quyền. Bảo vệ bằng review bắt buộc, path ownership, lint/policy checks và pin reusable workflow. Không tải script từ URL mutable hoặc chạy nội dung lấy từ comment/PR label như lệnh shell.
+Workflow YAML, build scripts, Dockerfiles, and deployment manifests are code capable of executing or altering privileges. Protect them with mandatory reviews, path ownership, lint/policy checks, and pinned reusable workflows. Do not download scripts from mutable URLs or execute content fetched from comments/PR labels as shell commands.
 
-## 5. Trigger, webhook và quyền khởi chạy pipeline
+## 5. Triggers, webhooks, and pipeline execution permissions
 
-Pipeline có thể bắt đầu từ push, pull request, tag, release, schedule, webhook, manual dispatch hoặc event từ registry. Mỗi trigger cần có authentication, authorization và điều kiện lọc rõ ràng.
+Pipelines can start from pushes, pull requests, tags, releases, schedules, webhooks, manual dispatches, or registry events. Every trigger requires clear authentication, authorization, and filtering conditions.
 
-Kiểm tra:
+Verify:
 
-- Ai được push branch/tag có thể kích hoạt release?
-- Ai được chạy manual workflow và chọn input nào?
-- Webhook có xác minh chữ ký, timestamp và chống replay không?
-- Schedule có thể chạy với quyền nào và dùng revision nào?
-- Tag có được tạo bởi principal được phép và có bảo vệ tag pattern không?
-- Input từ issue/comment/PR title có được đưa vào shell hoặc expression không?
-- Artifact event có được xác minh registry, repository và digest không?
-- Reusable workflow được gọi từ revision cố định hay branch mutable?
+- Who can push branches/tags capable of triggering releases?
+- Who can run manual workflows and supply inputs?
+- Do webhooks verify signatures, timestamps, and replay resistance?
+- Under what permissions and revisions do schedules run?
+- Are tags created by authorized principals, and are tag patterns protected?
+- Are inputs from issues/comments/PR titles injected into shells or expressions?
+- Do artifact events verify registry, repository, and digest?
+- Are reusable workflows called from fixed revisions or mutable branches?
 
-Không tin một webhook chỉ vì nó đến từ IP quen thuộc. Dùng signature/token có scope, xác minh event type và repository identity; ghi event ID để chống replay. Manual dispatch cần giới hạn người dùng, input và target environment.
+Do not trust a webhook merely because it originates from a familiar IP. Use scoped signatures/tokens, verify event types and repository identities, and track event IDs to prevent replays. Manual dispatches must restrict authorized users, inputs, and target environments.
 
-## 6. Runner và build environment isolation
+## 6. Runner and build environment isolation
 
-Runner thực thi code từ repository, dependency và script. Nếu runner có quyền rộng hoặc giữ state giữa các job, mã của một pipeline có thể đánh cắp credential, đọc dữ liệu job khác hoặc thay đổi artifact tương lai.
+Runners execute code from repositories, dependencies, and scripts. If a runner holds broad privileges or retains state between jobs, one pipeline's code can steal credentials, read other jobs' data, or alter future artifacts.
 
-### 6.1. Hosted và self-hosted runner
+### 6.1. Hosted and self-hosted runners
 
-Hosted runner thường được nền tảng quản lý vòng đời; self-hosted runner cho phép kiểm soát network/tooling nhưng tạo thêm trách nhiệm vận hành. Không có mô hình nào tự động an toàn. Cần ghi rõ runner image, owner, patch level, network, identity, cache, workspace cleanup và cách phân phối job.
+Hosted runners typically have lifecycles managed by the platform; self-hosted runners allow control over networks/tooling while adding operational responsibility. Neither model is automatically safe. Record runner images, owners, patch levels, networks, identities, caches, workspace cleanup, and job dispatch controls.
 
-Với self-hosted runner:
+For self-hosted runners:
 
-- Dùng runner ephemeral hoặc tái tạo sạch sau mỗi job khi khả thi.
-- Không chạy job từ fork/untrusted PR trên runner có quyền truy cập production network hoặc secret.
-- Tách runner theo trust level và environment; không dùng chung runner cho build không tin cậy và deploy production.
-- Hạn chế runner labels/queue để workflow không thể chọn runner đặc quyền tùy ý.
-- Không chạy runner với local administrator/root nếu không cần.
-- Giới hạn egress đến registry, source control và dịch vụ đã đăng ký.
-- Vá OS, agent, container runtime và toolchain; giám sát thay đổi runner.
-- Xóa workspace, temporary file, credential cache và container sau job.
-- Không để runner có cloud instance role rộng hoặc quyền truy cập metadata không cần thiết.
+- Use ephemeral runners or cleanly recreate after each job where feasible.
+- Do not run jobs from forks/untrusted PRs on runners with access to production networks or secrets.
+- Separate runners by trust level and environment; never share runners between untrusted builds and production deploys.
+- Restrict runner labels/queues so workflows cannot arbitrarily select privileged runners.
+- Do not run runners as local administrator/root unless required.
+- Restrict egress to registered registries, source control, and services.
+- Patch OSes, agents, container runtimes, and toolchains; monitor runner modifications.
+- Purge workspaces, temporary files, credential caches, and containers after jobs.
+- Do not leave runners with broad cloud instance roles or unnecessary metadata access.
 
-### 6.2. Shared runner và cross-job contamination
+### 6.2. Shared runners and cross-job contamination
 
-Nếu nhiều project/tenant dùng chung runner, cache, workspace hoặc Docker daemon, một job có thể tác động job khác. Cần tách workspace, credential, cache key và runtime boundary; không coi việc mỗi job chạy trong một container là cô lập hoàn toàn nếu chúng chia sẻ host kernel, daemon hoặc volume. Với job có độ tin cậy khác nhau, dùng runner pool riêng.
+If multiple projects/tenants share runners, caches, workspaces, or Docker daemons, one job can affect another. Separate workspaces, credentials, cache keys, and runtime boundaries; do not treat running each job in a container as complete isolation if they share host kernels, daemons, or volumes. For jobs with different trust levels, use separate runner pools.
 
-### 6.3. Containerized build
+### 6.3. Containerized builds
 
-Container build giúp đóng gói toolchain nhưng container không phải ranh giới tuyệt đối với host. Tránh `--privileged`, Docker socket mount hoặc hostPath không cần thiết. Pin base image bằng digest, chạy non-root khi có thể, giới hạn resource và network. Nếu cần build container image, chọn cơ chế build không cần quyền host rộng hoặc runner được cô lập riêng.
+Container builds package toolchains, but containers are not absolute boundaries against the host. Avoid `--privileged`, Docker socket mounts, or unnecessary hostPaths. Pin base images by digest, run non-root where possible, and restrict resources and networks. When building container images, choose mechanisms that avoid broad host privileges or use dedicated isolated runners.
 
-### 6.4. Cache và workspace
+### 6.4. Caches and workspaces
 
-Cache package/build có thể bị poisoning nếu key không gắn với lockfile, toolchain và trust context. Không dùng chung cache ghi được giữa untrusted PR và protected release. Tránh cache thư mục chứa credential hoặc file sinh ra từ job đặc quyền. Xóa workspace và kiểm tra artifact/cache provenance khi restore.
+Package/build caches can be poisoned if keys are not bound to lockfiles, toolchains, and trust contexts. Do not share writable caches between untrusted PRs and protected releases. Avoid caching directories holding credentials or files produced by privileged jobs. Clean workspaces and verify artifact/cache provenance upon restore.
 
-## 7. Identity federation và quyền của pipeline
+## 7. Identity federation and pipeline permissions
 
-Pipeline thường cần quyền đọc source, publish artifact và deploy. Cần cấp identity theo từng bước và từng môi trường, không dùng một tài khoản admin chung.
+Pipelines typically need permissions to read source, publish artifacts, and deploy. Issue identities per stage and per environment rather than using a single shared admin account.
 
-Ưu tiên workload identity federation/OIDC khi nền tảng hỗ trợ, để pipeline nhận credential ngắn hạn từ cloud/registry thay vì giữ access key dài hạn. Federation cần ràng buộc issuer, audience, subject/repository, branch/tag, workflow identity và environment. Không chỉ tin rằng token đến từ CI provider; cần giới hạn token được phát hành cho đúng repository và workflow.
+Prefer workload identity federation/OIDC when supported by the platform so pipelines obtain short-lived credentials from clouds/registries rather than storing long-lived access keys. Federation must bind issuer, audience, subject/repository, branch/tag, workflow identity, and environment. Do not merely trust that a token came from the CI provider; restrict issuance to the exact repository and workflow.
 
-Tách vai trò tham khảo:
+Reference role separation:
 
-| Identity | Quyền cần thiết | Không nên có mặc định |
+| Identity | Required permissions | Should not hold by default |
 |---|---|---|
-| CI read identity | Đọc source và dependency được phép | Production deploy, admin IAM |
-| Build identity | Đọc dependency, ghi workspace/artifact tạm | Sửa repository protection hoặc production |
-| Publish identity | Push artifact vào repository cụ thể | Xóa registry, sửa IAM hoặc deploy production |
-| Signing identity | Ký artifact/attestation theo policy | Đọc mọi secret hoặc sửa source |
-| Staging deploy identity | Deploy vào staging scope | Production cluster/account |
-| Production deploy identity | Cập nhật resource được giao ở production | Organization admin hoặc quyền cloud toàn cục |
-| Release approver | Approve release/change | Tự cấp quyền hoặc thay artifact sau approval |
+| CI read identity | Read source and allowed dependencies | Production deploy, admin IAM |
+| Build identity | Read dependencies, write temp workspace/artifacts | Modify repository protections or production |
+| Publish identity | Push artifacts to specific repositories | Delete registries, edit IAM, or deploy production |
+| Signing identity | Sign artifacts/attestations per policy | Read all secrets or modify source |
+| Staging deploy identity | Deploy within staging scope | Production clusters/accounts |
+| Production deploy identity | Update assigned resources in production | Organization admin or global cloud privileges |
+| Release approver | Approve releases/changes | Self-grant permissions or swap artifacts post-approval |
 
-### 7.1. Ràng buộc OIDC federation
+### 7.1. OIDC federation constraints
 
-Khi dùng OIDC, xác minh claim `iss`, `aud` và `sub` theo chính sách provider. Subject nên gắn với repository/project và branch/tag/environment/workflow cụ thể. Tránh trust wildcard cho mọi repository hoặc mọi branch trong organization nếu không cần. Token phải có thời hạn ngắn và chỉ được trao đổi trong job cần quyền.
+When using OIDC, validate `iss`, `aud`, and `sub` claims per provider policy. Subjects should bind to specific repositories/projects and branches/tags/environments/workflows. Avoid broad wildcard trusts across all repositories or branches in an organization unless necessary. Tokens must have short lifetimes and be exchanged only in jobs requiring those privileges.
 
-### 7.2. Token và permission scope
+### 7.2. Token and permission scopes
 
-Với token do CI platform cấp, đặt permission mặc định tối thiểu; chỉ cấp `write` hoặc `id-token` ở job cần. Không cấp quyền ghi repository cho toàn bộ workflow nếu bước test chỉ cần đọc. Tránh truyền token qua command-line argument hoặc output có thể bị log; dùng cơ chế secret masking và file/pipe được bảo vệ phù hợp.
+For CI platform-issued tokens, set default permissions to minimum; grant `write` or `id-token` only in jobs that require them. Do not grant repository write access workflow-wide if test steps only need read. Avoid passing tokens via command-line arguments or output that might be logged; use secret masking and appropriately protected files/pipes.
 
-## 8. Secret handling trong pipeline
+## 8. Secret handling in pipelines
 
-Secret có thể là cloud credential, registry password, signing key, SSH key, database credential, webhook secret hoặc token của bên thứ ba. Runner có thể đọc secret trong lúc job chạy; vì vậy mã độc chạy trong cùng job có thể truy cập secret dù secret được lưu an toàn ở vault.
+Secrets may include cloud credentials, registry passwords, signing keys, SSH keys, database credentials, webhook secrets, or third-party tokens. Runners can read secrets while jobs run; therefore, malicious code running inside the same job can access secrets even when stored safely in a vault.
 
-Nguyên tắc:
+Principles:
 
-- Dùng secret manager hoặc OIDC federation thay cho static key khi có thể.
-- Chỉ cấp secret cho job và step thực sự cần.
-- Không cấp production secret cho pull request không tin cậy hoặc job test chung.
-- Tách secret theo environment, repository, application và chức năng.
-- Mask output, nhưng không xem masking là bảo vệ nếu script cố tình encode hoặc exfiltrate secret.
-- Không in environment, process list, debug trace hoặc command chứa secret vào log.
-- Không đưa secret vào build argument, image layer, artifact, cache hoặc source map.
-- Rotation/revocation có owner và lịch; theo dõi secret không còn dùng.
-- Signing key nên được bảo vệ trong KMS/HSM hoặc signing service, hạn chế export private key.
-- Nếu secret bị lộ, thu hồi và đánh giá artifact/job/identity liên quan; xóa log không thay thế rotation.
+- Use secret managers or OIDC federation instead of static keys whenever possible.
+- Provision secrets only to jobs and steps that truly need them.
+- Do not grant production secrets to untrusted pull requests or general test jobs.
+- Separate secrets by environment, repository, application, and function.
+- Mask output, while recognizing masking is not protection if scripts deliberately encode or exfiltrate secrets.
+- Do not print environments, process lists, debug traces, or commands containing secrets to logs.
+- Do not place secrets in build arguments, image layers, artifacts, caches, or source maps.
+- Maintain owned, scheduled rotation/revocation; monitor unused secrets.
+- Protect signing keys inside KMS/HSM or signing services, restricting raw private key exports.
+- If a secret leaks, revoke it and evaluate affected artifacts/jobs/identities; deleting logs does not replace rotation.
 
-### 8.1. Build-time secret và runtime secret
+### 8.1. Build-time secrets vs. runtime secrets
 
-Build-time secret dùng để tải dependency riêng hoặc ký artifact. Runtime secret được ứng dụng dùng sau deploy. Không nhúng runtime secret vào image hoặc artifact để tiện triển khai. Tại runtime, ứng dụng nên lấy secret bằng workload identity trực tiếp từ secret manager với quyền tối thiểu.
+Build-time secrets are used to fetch private dependencies or sign artifacts. Runtime secrets are used by applications after deployment. Do not embed runtime secrets into images or artifacts for deployment convenience. At runtime, applications should fetch secrets directly from secret managers using workload identities with least privilege.
 
-### 8.2. Untrusted input trong log và script
+### 8.2. Untrusted inputs in logs and scripts
 
-Tên branch, commit message, PR title, issue comment và filename có thể chứa ký tự điều khiển hoặc biểu thức. Không ghép chúng trực tiếp vào shell command. Dùng input validation, argument list và quoting đúng; tránh expression injection trong CI workflow. Log phải giới hạn và sanitize nội dung do người dùng kiểm soát.
+Branch names, commit messages, PR titles, issue comments, and filenames can contain control characters or expressions. Do not concatenate them directly into shell commands. Use input validation, argument lists, and proper quoting; avoid expression injection in CI workflows. Logs must bound and sanitize user-controlled content.
 
-## 9. Dependency, build tool và supply chain
+## 9. Dependencies, build tools, and supply chain
 
-Artifact được tạo từ mã nguồn cùng dependency, compiler, plugin, action, base image và build tool. Một thành phần bị xâm phạm có thể chèn mã vào artifact dù source code của ứng dụng không đổi.
+Artifacts are built from source code alongside dependencies, compilers, plugins, actions, base images, and build tools. A compromised component can inject code into artifacts even if application source code is unchanged.
 
-Kiểm soát cần có:
+Required controls:
 
-- Lock dependency và pin version; ưu tiên immutable digest hoặc commit SHA cho action/plugin nhạy cảm.
-- Dùng package registry/mirror được quản lý và allowlist namespace/repository.
-- Kiểm tra package typosquatting, dependency confusion và package mới bất thường.
-- Xác minh chữ ký/provenance của dependency khi hệ sinh thái hỗ trợ.
-- Quét SCA và license; theo dõi lỗ hổng trong dependency trực tiếp và bắc cầu.
-- Pin compiler, build plugin, base image và toolchain.
-- Không tải script/build tool từ URL mutable trong lúc build production.
-- Bảo vệ lockfile và review thay đổi dependency.
-- Dùng SBOM để ghi thành phần trong artifact và hỗ trợ điều tra.
-- Xây dựng provenance/attestation gắn source revision, builder identity, build parameters và artifact digest.
+- Lock dependencies and pin versions; prefer immutable digests or commit SHAs for sensitive actions/plugins.
+- Use managed package registries/mirrors and allowlist namespaces/repositories.
+- Check for package typosquatting, dependency confusion, and anomalous new packages.
+- Verify dependency signatures/provenance where supported by the ecosystem.
+- Run SCA and license scans; track vulnerabilities in direct and transitive dependencies.
+- Pin compilers, build plugins, base images, and toolchains.
+- Do not download scripts/build tools from mutable URLs during production builds.
+- Protect lockfiles and review dependency changes.
+- Use SBOMs to record artifact components and support investigations.
+- Build provenance/attestations binding source revisions, builder identities, build parameters, and artifact digests.
 
-### 9.1. Pin action và reusable workflow
+### 9.1. Pinning actions and reusable workflows
 
-Nếu CI platform hỗ trợ tham chiếu action/workflow theo commit SHA bất biến, ưu tiên cách đó cho pipeline nhạy cảm. Tag như `v1` có thể được di chuyển; commit SHA giúp cố định nội dung được gọi. Vẫn cần theo dõi cập nhật bảo mật và nâng version có review. Không pin một revision mãi mãi mà bỏ qua lỗ hổng mới.
+If the CI platform supports referencing actions/workflows by immutable commit SHA, prefer that approach for sensitive pipelines. Tags like `v1` can be moved; commit SHAs fix the invoked content. Continue tracking security advisories and perform reviewed version upgrades. Do not pin one revision forever while ignoring newly disclosed vulnerabilities.
 
-### 9.2. Dependency confusion và package source
+### 9.2. Dependency confusion and package sources
 
-Nếu package nội bộ và công khai dùng tên gần nhau, package manager có thể tải nhầm package từ public registry. Cấu hình namespace scope, registry priority, private package source và lockfile rõ ràng. Không để token private registry xuất hiện trong log hoặc được cấp cho build không tin cậy.
+If internal and public packages share similar names, package managers may inadvertently fetch packages from public registries. Configure explicit namespace scopes, registry priorities, private package sources, and lockfiles. Never expose private registry tokens in logs or provide them to untrusted builds.
 
-### 9.3. Reproducible và hermetic build
+### 9.3. Reproducible and hermetic builds
 
-Hermetic build giới hạn input ngoài khai báo; reproducible build cho phép tạo lại artifact giống nhau từ cùng input và toolchain trong điều kiện xác định. Đây là mục tiêu tăng khả năng xác minh, không phải bảo đảm tuyệt đối rằng mã an toàn. Ghi nhận build environment, dependency digest, toolchain và tham số để có thể tái lập hoặc điều tra.
+Hermetic builds restrict undeclared external inputs; reproducible builds allow recreating identical artifacts from identical inputs and toolchains under deterministic conditions. These are goals to strengthen verifiability, not absolute guarantees that code is safe. Record build environments, dependency digests, toolchains, and parameters for reproducibility or forensics.
 
-## 10. Build integrity và artifact provenance
+## 10. Build integrity and artifact provenance
 
-Artifact phải được liên kết với source revision và build process đã được chấp thuận. Không chỉ tin tag như `latest`, `stable` hoặc `production`; tag có thể bị ghi đè hoặc trỏ sang nội dung khác.
+Artifacts must be linked to approved source revisions and build processes. Do not trust tags like `latest`, `stable`, or `production` alone; tags can be overwritten or redirected to different content.
 
-Các kiểm soát:
+Controls:
 
-- Tạo artifact với tên/version và digest bất biến.
-- Ghi source commit, repository, workflow revision, builder identity và dependency metadata.
-- Tạo SBOM và provenance/attestation phù hợp.
-- Ký artifact hoặc attestation bằng signing identity được bảo vệ.
-- Lưu bằng chứng ký tách khỏi artifact và bảo vệ quyền sửa/xóa.
-- Xác minh chữ ký, digest và provenance trước khi promote/deploy.
-- Chỉ promote cùng artifact digest từ staging sang production; không build lại bằng source “tương đương”.
-- Chặn artifact không có provenance, có nguồn không tin cậy hoặc bị thay sau approval.
-- Lưu lại release manifest để truy vết image/package thực tế đã triển khai.
+- Produce artifacts with immutable names/versions and digests.
+- Record source commit, repository, workflow revision, builder identity, and dependency metadata.
+- Generate appropriate SBOMs and provenance/attestations.
+- Sign artifacts or attestations with protected signing identities.
+- Store signing evidence separately from artifacts and protect edit/delete permissions.
+- Verify signatures, digests, and provenance prior to promotion/deployment.
+- Promote the exact same artifact digest from staging to production; do not rebuild from "equivalent" source.
+- Block artifacts lacking provenance, originating from untrusted sources, or modified post-approval.
+- Retain release manifests to trace actually deployed images/packages.
 
-Hash xác minh nội dung có khớp digest đã biết; signature xác minh digest được ký bởi identity tin cậy; provenance mô tả cách artifact được tạo. Ba thứ có vai trò khác nhau. Một chữ ký hợp lệ không chứng minh source không có lỗ hổng; cần policy xác minh builder, source và workflow.
+Hashes verify content matches a known digest; signatures verify digests were signed by trusted identities; provenance describes how artifacts were created. All three serve distinct roles. A valid signature does not prove source has no vulnerabilities; enforce policies checking builders, sources, and workflows.
 
-### 10.1. Không rebuild giữa các môi trường
+### 10.1. Do not rebuild across environments
 
-Nếu staging và production được build riêng, hai artifact có thể khác nhau do dependency mutable, thời gian build, environment variable hoặc toolchain. Quy trình an toàn hơn là tạo một artifact, kiểm tra và promote chính artifact đó qua các môi trường, trong khi cấu hình môi trường được cấp riêng. Ghi digest được deploy ở từng environment.
+If staging and production are built separately, two artifacts can differ due to mutable dependencies, build timestamps, environment variables, or toolchains. A safer process builds one artifact, verifies it, and promotes that exact artifact across environments while injecting environment-specific configurations separately. Record the deployed digest in each environment.
 
-## 11. Artifact registry và package repository
+## 11. Artifact registries and package repositories
 
-Registry là điểm phân phối artifact cho deployment. Người có quyền push/overwrite/delete có thể thay đổi nội dung được triển khai hoặc làm mất khả năng rollback.
+Registries distribute artifacts to deployments. Anyone with push/overwrite/delete permissions can alter deployed content or destroy rollback capability.
 
-Kiểm soát:
+Controls:
 
-- Tách repository/namespace theo application, environment hoặc trust level.
-- Tách quyền push, pull, delete, retention và admin.
-- Dùng immutable tag hoặc digest pin; cấm overwrite release tag khi có thể.
-- Hạn chế public access và anonymous pull theo chính sách.
-- Bật audit cho push, pull, delete, tag mutation và permission change.
-- Scan image/package khi publish và theo dõi lỗ hổng sau publish.
-- Bảo vệ registry replication, mirror và cache khỏi nguồn không tin cậy.
-- Retention đủ để rollback và điều tra; không xóa artifact đang được triển khai.
-- Xác minh chữ ký/provenance ở admission/deploy stage, không chỉ ở build stage.
+- Separate repositories/namespaces by application, environment, or trust level.
+- Separate push, pull, delete, retention, and admin permissions.
+- Use immutable tags or digest pinning; prohibit overwriting release tags where possible.
+- Restrict public access and anonymous pulls per policy.
+- Enable auditing for pushes, pulls, deletes, tag mutations, and permission changes.
+- Scan images/packages upon publication and monitor post-publication vulnerabilities.
+- Protect registry replication, mirrors, and caches from untrusted sources.
+- Retain artifacts sufficiently for rollbacks and forensics; do not delete actively deployed artifacts.
+- Verify signatures/provenance at admission/deploy stages, not only at build stages.
 
-Với container image, pin theo digest trong deployment manifest. Với package/binary, lưu checksum/signature và release metadata. Không dùng tag mutable làm bằng chứng duy nhất về phiên bản production.
+For container images, pin by digest in deployment manifests. For packages/binaries, store checksums/signatures and release metadata. Do not use mutable tags as sole proof of production versions.
 
-## 12. Test, scan và policy gate
+## 12. Testing, scanning, and policy gates
 
-Pipeline có thể chạy nhiều kiểm tra: unit/integration test, SAST, SCA, secret scanning, IaC scan, container scan, license check, DAST hoặc policy-as-code. Mỗi công cụ có phạm vi và giới hạn; không coi “scan passed” là bảo đảm artifact an toàn.
+Pipelines can run multiple checks: unit/integration tests, SAST, SCA, secret scanning, IaC scans, container scans, license checks, DAST, or policy-as-code. Each tool has scopes and limitations; do not treat "scan passed" as a guarantee of artifact safety.
 
-Một policy gate nên xác định:
+A policy gate should specify:
 
-- Công cụ và version nào được chạy.
-- Artifact/source revision nào đã được scan.
-- Finding severity nào chặn release và ai được phê duyệt ngoại lệ.
-- Scan có bao phủ dependency bắc cầu, container base image và IaC không.
-- Có kiểm tra secret trong source, history, artifact và log không.
-- Có lưu kết quả và gắn với commit/artifact digest không.
-- Có quy trình xử lý false positive, accepted risk và expiry không.
-- Có kiểm tra license/provenance khi cần không.
+- Which tools and versions run.
+- Which artifact/source revision was scanned.
+- Which finding severities block release and who approves exceptions.
+- Whether scans cover transitive dependencies, container base images, and IaC.
+- Whether secrets are checked in source, history, artifacts, and logs.
+- Whether results are stored and bound to commit/artifact digests.
+- Processes for false positives, accepted risks, and expiries.
+- License/provenance checks where required.
 
-### 12.1. Scan phải gắn với artifact được deploy
+### 12.1. Scans must bind to the deployed artifact
 
-Kết quả scan trên commit A không tự động áp dụng cho artifact B. Gắn kết quả với source revision, build ID và artifact digest; nếu artifact thay đổi, cần scan lại hoặc chứng minh thay đổi không ảnh hưởng phạm vi kiểm tra theo policy. Lưu scanner version và database timestamp để hiểu giới hạn kết quả.
+Scan results on commit A do not automatically apply to artifact B. Bind results to source revision, build ID, and artifact digest; if the artifact changes, rescan or prove the change does not affect check scope per policy. Record scanner versions and database timestamps to understand result boundaries.
 
-### 12.2. Security test và DAST
+### 12.2. Security testing and DAST
 
-DAST hoặc integration test có thể tạo dữ liệu, gửi request hoặc thay đổi trạng thái. Chỉ chạy trên target thuộc scope, dùng account/test data, rate limit và cleanup. Không để job test tự động quét production ngoài phạm vi hoặc sử dụng credential người dùng thật.
+DAST or integration tests can create data, send requests, or alter state. Run only against in-scope targets using test accounts/data, rate limits, and cleanup. Never let test jobs automatically scan out-of-scope production or use real user credentials.
 
-## 13. Approval và separation of duties
+## 13. Approvals and separation of duties
 
-Approval cần gắn với thay đổi cụ thể: source revision, artifact digest, environment, migration và phạm vi triển khai. Một nút approve chung không đủ nếu artifact có thể bị thay sau khi người dùng duyệt.
+Approvals must bind to specific changes: source revision, artifact digest, environment, migrations, and deployment scope. A generic approve button is insufficient if artifacts can change after user approval.
 
-Các nguyên tắc:
+Principles:
 
-- Người tạo thay đổi không tự phê duyệt release nhạy cảm nếu policy yêu cầu độc lập.
-- Production environment có reviewer/approver được xác định.
-- Approval ghi actor, timestamp, reason, change/ticket và artifact digest.
-- Sau approval, chỉ artifact đã duyệt được deploy; thay digest phải yêu cầu phê duyệt lại.
-- Emergency release có quy trình break-glass, thời hạn và hậu kiểm.
-- Tách quyền approve khỏi quyền sửa policy hoặc quản trị thành viên.
-- Approval không thay thế kiểm tra tự động về signature, provenance và policy.
+- Change authors cannot self-approve sensitive releases when policy requires independence.
+- Production environments have designated reviewers/approvers.
+- Approvals record actor, timestamp, reason, change/ticket, and artifact digest.
+- Post-approval, only the approved digest deploys; changing digests must require re-approval.
+- Emergency releases follow break-glass procedures with expiries and post-review.
+- Separate approval rights from policy editing or membership administration rights.
+- Approvals do not replace automated checks for signatures, provenance, and policies.
 
-### 13.1. Protected environment
+### 13.1. Protected environments
 
-Environment protection có thể yêu cầu reviewer, wait timer, branch/tag rule hoặc approval. Cần xác minh quyền bypass, người có thể thay environment rule và service identity có thể deploy trực tiếp ngoài pipeline hay không. Nếu cloud console cho phép sửa production trực tiếp, cần audit và quy trình break-glass tương ứng.
+Environment protections may require reviewers, wait timers, branch/tag rules, or approvals. Verify bypass permissions, who can alter environment rules, and whether service identities can deploy directly outside pipelines. If cloud consoles permit direct production edits, enforce corresponding audits and break-glass procedures.
 
-## 14. Deployment identity và quyền ở môi trường đích
+## 14. Deployment identities and target environment permissions
 
-Deployment principal thường có quyền tạo/sửa workload, update service, thay image, thay manifest hoặc chạy migration. Quyền này cần giới hạn theo application, namespace, cluster, account và loại tài nguyên.
+Deployment principals typically hold permissions to create/modify workloads, update services, swap images, apply manifests, or run migrations. Scope these permissions by application, namespace, cluster, account, and resource type.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng deployment identity riêng theo application/environment.
-- Ưu tiên OIDC federation và credential ngắn hạn.
-- Chỉ cấp quyền update đúng workload/namespace/resource cần thiết.
-- Không dùng cluster-admin hoặc cloud organization admin cho pipeline thông thường.
-- Tách quyền deploy application khỏi quyền thay đổi IAM/network/cluster control plane.
-- Với Kubernetes, giới hạn RBAC theo namespace/resource/verb và kiểm soát `pods/exec`, Secret, RoleBinding, admission policy.
-- Với cloud, giới hạn IAM action/resource/condition; không dùng wildcard rộng nếu có thể.
-- Tách migration identity khỏi runtime application identity và deployment identity.
-- Ghi lại principal và release digest trong deployment event.
+- Use dedicated deployment identities per application/environment.
+- Prefer OIDC federation and short-lived credentials.
+- Grant permissions only to update exact required workloads/namespaces/resources.
+- Do not use `cluster-admin` or cloud organization admin for regular pipelines.
+- Separate application deploy permissions from permissions to alter IAM/networking/cluster control planes.
+- For Kubernetes, scope RBAC by namespace/resource/verb and control `pods/exec`, Secrets, RoleBindings, and admission policies.
+- For cloud, scope IAM actions/resources/conditions; avoid broad wildcards wherever possible.
+- Separate migration identities from runtime application identities and deployment identities.
+- Record principal and release digest in deployment events.
 
-### 14.1. GitOps controller
+### 14.1. GitOps controllers
 
-Trong mô hình GitOps, CI có thể cập nhật manifest repository còn controller trong cluster đồng bộ trạng thái. Khi đó có hai đường quyền: CI ghi Git và controller ghi cluster. Bảo vệ branch/path, ký commit hoặc artifact khi phù hợp, giới hạn controller vào namespace/application cụ thể và audit sync. Không cho controller đọc mọi secret hoặc quản trị toàn cluster nếu chỉ triển khai một workload.
+In GitOps models, CI updates a manifest repository while an in-cluster controller reconciles state. This creates two permission paths: CI writing to Git and the controller writing to the cluster. Protect branches/paths, sign commits or artifacts where appropriate, restrict controllers to specific namespaces/applications, and audit syncs. Do not let a controller read all secrets or administer the whole cluster if it deploys only one workload.
 
-## 15. Infrastructure as Code và deployment configuration
+## 15. Infrastructure as Code and deployment configurations
 
-Pipeline có thể triển khai Terraform, Helm, Kubernetes YAML, Ansible hoặc cloud template. Các file này có thể tạo IAM, network, storage, database và public endpoint; cần coi IaC là code nhạy cảm.
+Pipelines may deploy Terraform, Helm, Kubernetes YAML, Ansible, or cloud templates. These files can provision IAM, networks, storage, databases, and public endpoints; treat IaC as sensitive code.
 
-Kiểm soát:
+Controls:
 
-- Review thay đổi quyền, network exposure, storage ACL, encryption và public access.
-- Chạy policy-as-code và IaC scanner trước apply.
-- Bảo vệ state file, plan artifact và backend credential.
-- Không lưu secret plaintext trong state/plan nếu có thể; dùng secret reference và backend encryption/access control.
-- Phân tách plan identity và apply identity khi phù hợp.
-- Approval gắn với plan/version đã kiểm tra; phát hiện plan drift trước apply.
-- Giới hạn workspace/account/project theo environment.
-- Ghi lại state change và actor.
-- Kiểm soát module/provider version và nguồn module.
+- Review changes to permissions, network exposure, storage ACLs, encryption, and public access.
+- Run policy-as-code and IaC scanners prior to apply.
+- Protect state files, plan artifacts, and backend credentials.
+- Avoid storing plaintext secrets in state/plans where possible; use secret references and backend encryption/access controls.
+- Separate plan identities from apply identities where appropriate.
+- Bind approvals to inspected plans/versions; detect plan drift prior to apply.
+- Restrict workspaces/accounts/projects per environment.
+- Record state changes and actors.
+- Control module/provider versions and module sources.
 
-Plan có thể chứa thông tin nhạy cảm dù CLI masking; giới hạn ai có thể tải và giữ artifact. Không gửi state hoặc plan vào log công khai.
+Plans can contain sensitive information despite CLI masking; restrict who can download and retain artifacts. Do not post states or plans into public logs.
 
-## 16. Database migration và thay đổi không dễ rollback
+## 16. Database migrations and hard-to-rollback changes
 
-Deployment pipeline có thể chạy schema migration, data migration hoặc job thay đổi dữ liệu. Rollback binary không tự đảo ngược migration. Một migration sai có thể gây mất dữ liệu, lock table hoặc làm phiên bản ứng dụng cũ không tương thích.
+Deployment pipelines can execute schema migrations, data migrations, or data-modifying jobs. Binary rollbacks do not automatically reverse migrations. Faulty migrations can cause data loss, lock tables, or break older application versions.
 
-Trước khi triển khai:
+Before deploying:
 
-- Review migration như code production có tác động dữ liệu.
-- Tách migration identity với quyền cần thiết; không dùng database superuser mặc định.
-- Kiểm tra backup/restore và khả năng phục hồi trước thay đổi lớn.
-- Ưu tiên migration tương thích ngược theo giai đoạn expand/contract.
-- Đặt timeout, lock strategy, batch size và maintenance window phù hợp.
-- Có precondition, postcondition và kiểm tra data integrity.
-- Ghi migration version, actor, release digest và kết quả.
-- Xác định rollback/forward-fix hoặc compensating action trước khi chạy.
-- Tránh chạy cùng migration song song từ nhiều replica nếu không có locking/idempotency.
+- Review migrations like data-impacting production code.
+- Separate migration identities with scoped permissions; do not default to database superusers.
+- Verify backups/restores and recoverability prior to major changes.
+- Prefer backward-compatible expand/contract phased migrations.
+- Set appropriate timeouts, locking strategies, batch sizes, and maintenance windows.
+- Include preconditions, postconditions, and data integrity checks.
+- Record migration version, actor, release digest, and outcome.
+- Define rollback/forward-fix or compensating actions before running.
+- Avoid running the same migration concurrently across multiple replicas without locking/idempotency.
 
-Với data migration lớn, có thể cần job riêng, checkpoint và reconciliation thay vì chạy trong startup của mọi application instance.
+For large data migrations, dedicated jobs, checkpoints, and reconciliation may be needed instead of running inside every application instance's startup.
 
-## 17. Deployment strategy, rollout và rollback
+## 17. Deployment strategies, rollouts, and rollbacks
 
-Deployment strategy ảnh hưởng blast radius và khả năng phục hồi. Rolling, canary, blue/green hoặc progressive delivery có trade-off khác nhau. Cần xác định traffic shift, health signal, rollback condition và cách xử lý stateful component.
+Deployment strategies affect blast radius and recoverability. Rolling, canary, blue/green, or progressive delivery each entail different trade-offs. Define traffic shifting, health signals, rollback conditions, and stateful component handling.
 
-| Chiến lược | Cách hoạt động | Điểm cần bảo vệ |
+| Strategy | How it works | Protection points |
 |---|---|---|
-| Rolling | Thay instance từng phần | Compatibility giữa phiên bản, readiness và giới hạn surge/unavailable |
-| Canary | Mở traffic cho nhóm nhỏ trước | Cohort, metric, traffic routing và ngưỡng dừng |
-| Blue/green | Duy trì hai môi trường rồi chuyển traffic | Đồng bộ dữ liệu, secret, network và switch authorization |
-| Progressive delivery | Tăng dần theo policy/metric | Policy integrity, telemetry và automation identity |
-| Recreate | Dừng bản cũ rồi tạo bản mới | Downtime, data safety và recovery window |
+| Rolling | Replaces instances incrementally | Cross-version compatibility, readiness, and surge/unavailable limits |
+| Canary | Exposes traffic to a small cohort first | Cohort, metrics, traffic routing, and halt thresholds |
+| Blue/green | Maintains two environments then switches traffic | Data sync, secrets, network, and switch authorization |
+| Progressive delivery | Ramps up gradually per policies/metrics | Policy integrity, telemetry, and automation identities |
+| Recreate | Terminates old version then creates new | Downtime, data safety, and recovery windows |
 
-Rollback cần dùng artifact digest đã biết an toàn, manifest/config tương thích và migration plan phù hợp. Không rollback tự động chỉ dựa trên một metric có thể bị giả mạo; kết hợp health, error rate, latency, security alert và business signal. Ghi lại ai kích hoạt rollback và vì sao.
+Rollbacks must use known-safe artifact digests, compatible manifests/configs, and appropriate migration plans. Do not automate rollbacks based solely on one spoofable metric; combine health, error rates, latency, security alerts, and business signals. Record who triggered rollbacks and why.
 
-## 18. Logging, audit và release observability
+## 18. Logging, auditing, and release observability
 
-Audit cần trả lời: commit nào đã build, workflow nào chạy, runner nào thực thi, artifact digest nào được tạo, ai phê duyệt, identity nào deploy và workload nào đang chạy digest đó.
+Audits must answer: which commit was built, which workflow ran, which runner executed it, which artifact digest was produced, who approved it, which identity deployed it, and which workload is currently running that digest.
 
-Thông tin nên liên kết:
+Information to correlate:
 
-- Repository, branch/tag, commit SHA và pull request/change reference.
-- Workflow file/revision, trigger event và actor.
-- Runner ID/image/version và job execution ID.
-- Build toolchain, dependency lockfile, SBOM và scan result.
-- Artifact name, digest, signature, provenance/attestation.
-- Registry repository, publish actor và thời gian.
-- Approval actor, environment, policy decision và approved digest.
+- Repository, branch/tag, commit SHA, and pull request/change reference.
+- Workflow file/revision, trigger event, and actor.
+- Runner ID/image/version and job execution ID.
+- Build toolchain, dependency lockfile, SBOM, and scan results.
+- Artifact name, digest, signatures, and provenance/attestations.
+- Registry repository, publish actor, and timestamp.
+- Approval actor, environment, policy decision, and approved digest.
 - Deployment principal, target cluster/account/namespace/resource.
-- Release ID, rollout strategy, health result và rollback reference.
-- Runtime image/package digest thực tế và config revision nếu có.
+- Release ID, rollout strategy, health results, and rollback references.
+- Actual runtime image/package digest and config revision where available.
 
-Không ghi secret, token, private key hoặc toàn bộ environment vào log. Bảo vệ log khỏi job có quyền cao sửa/xóa; chuyển audit sang hệ thống tập trung với retention và access control.
+Do not write secrets, tokens, private keys, or full environments to logs. Protect logs from tampering/deletion by privileged jobs; forward audits to a centralized system with retention and access controls.
 
-Các cảnh báo hữu ích:
+Useful alerts:
 
-- Workflow production chạy từ branch/tag không được bảo vệ.
-- Runner mới hoặc runner image thay đổi ngoài quy trình.
-- Job untrusted nhận secret hoặc OIDC token có quyền cao.
-- Dependency/action/plugin hoặc base image thay đổi bất thường.
-- Artifact được ghi đè, xóa hoặc digest không khớp provenance.
-- Deployment dùng tag mutable hoặc digest chưa được approve.
-- Production deploy principal được dùng ngoài pipeline.
-- Approval bypass hoặc deploy ngoài change window.
-- Pipeline thay đổi IAM, network, admission policy hoặc audit setting.
-- Build/deploy failure tăng, rollback lặp hoặc health signal bất thường.
+- Production workflow executed from an unprotected branch/tag.
+- New runner or runner image altered out of process.
+- Untrusted job receives secrets or high-privilege OIDC tokens.
+- Unusual changes to dependencies/actions/plugins or base images.
+- Artifacts overwritten, deleted, or digests mismatching provenance.
+- Deployments using mutable tags or unapproved digests.
+- Production deploy principal used outside the pipeline.
+- Approval bypasses or deployments outside change windows.
+- Pipelines altering IAM, networks, admission policies, or audit settings.
+- Elevated build/deploy failures, repeated rollbacks, or abnormal health signals.
 
-## 19. Attack path thường gặp
+## 19. Common attack paths
 
-| Điểm bắt đầu | Điều kiện yếu | Đường tác động có thể xảy ra |
+| Entry point | Weak condition | Potential impact path |
 |---|---|---|
-| Pull request không tin cậy | Workflow cấp secret hoặc chạy trên runner đặc quyền | Mã PR đọc token/credential → truy cập registry hoặc cloud |
-| Workflow file bị sửa | Review/branch protection yếu | Thêm bước exfiltrate secret hoặc thay artifact |
-| Self-hosted runner dùng chung | Workspace/cache/daemon tồn dư | Job độc hại tác động job sau hoặc đọc dữ liệu khác |
-| Dependency/action bị xâm phạm | Version/tag mutable hoặc source không xác minh | Build chạy mã độc → artifact bị cài cắm |
-| Build token quyền rộng | Credential dài hạn trong runner | Đọc repository, publish artifact hoặc sửa resource ngoài scope |
-| Registry tag mutable | Deploy theo tag thay vì digest | Artifact bị thay sau scan/approval |
-| Approval không gắn digest | Artifact có thể thay sau khi approve | Deploy nội dung khác với nội dung được duyệt |
-| Deployment identity quá rộng | Cluster-admin/cloud admin | Một workflow bị chiếm có thể thay đổi nhiều workload/tài nguyên |
-| GitOps repository không được bảo vệ | Controller tự sync mọi commit | Thay manifest → controller triển khai mã độc |
-| Migration không có recovery | Migration phá dữ liệu hoặc không tương thích | Outage/mất dữ liệu dù binary rollback thành công |
+| Untrusted pull request | Workflow grants secrets or runs on privileged runners | PR code reads tokens/credentials -> accesses registry or cloud |
+| Modified workflow file | Weak review/branch protection | Adds step to exfiltrate secrets or swap artifacts |
+| Shared self-hosted runner | Residual workspaces/caches/daemons | Malicious job compromises subsequent jobs or reads other data |
+| Compromised dependency/action | Mutable versions/tags or unverified sources | Build runs malicious code -> backdoored artifacts |
+| Over-privileged build token | Long-lived credentials inside runners | Reads repositories, publishes artifacts, or modifies out-of-scope resources |
+| Mutable registry tags | Deploying by tag instead of digest | Artifact swapped after scan/approval |
+| Approval unbound to digest | Artifacts can change post-approval | Deploys content different from approved content |
+| Overly broad deploy identity | Cluster-admin/cloud admin | Compromised workflow modifies numerous workloads/resources |
+| Unprotected GitOps repo | Controller auto-syncs any commit | Altered manifest -> controller deploys malicious code |
+| Unrecoverable migration | Migration corrupts data or breaks compatibility | Outage/data loss even when binary rollback succeeds |
 
-Các đường này cần được xác minh theo pipeline thực tế. Một runner ephemeral vẫn có thể bị khai thác trong thời gian job chạy; một artifact có chữ ký vẫn có thể chứa mã độc nếu builder hoặc source bị xâm phạm. Cần kiểm soát cả nguồn, build, identity, artifact và deployment.
+These paths must be verified against actual pipelines. Even ephemeral runners can be exploited while a job runs; signed artifacts can still contain malware if builders or sources are compromised. Controls must span source, build, identity, artifacts, and deployment.
 
-## 20. Kiểm thử deployment pipeline có phạm vi
+## 20. Scoped deployment pipeline testing
 
-Kiểm thử phải xác định repository, workflow, runner pool, registry, identity, environment và target thuộc phạm vi. Dùng test project, artifact và deployment target riêng; không chạy thử thay đổi có thể tác động production nếu chưa được phê duyệt.
+Testing must define in-scope repositories, workflows, runner pools, registries, identities, environments, and targets. Use dedicated test projects, artifacts, and deployment targets; do not run tests that could impact production without explicit approval.
 
-Các bước xác minh phù hợp:
+Appropriate verification steps:
 
-1. Đối chiếu inventory với workflow, trigger, schedule, reusable workflow và manual dispatch.
-2. Kiểm tra branch protection, CODEOWNERS, tag protection và quyền bypass.
-3. Xác minh pull request/fork không nhận production secret hoặc deployment identity.
-4. Kiểm tra runner isolation, cleanup, cache separation và network egress.
-5. Xác minh token permission, OIDC claim, audience, subject và credential expiry.
-6. Kiểm tra secret scope, masking, rotation và khả năng đọc từ job không cần secret.
-7. Kiểm tra dependency pinning, lockfile, action/plugin revision và registry source.
-8. Xác minh SAST/SCA/secret/IaC/container scan gắn với source và artifact digest.
-9. Kiểm tra SBOM, provenance, signature và policy verify trước deploy.
-10. Thử publish artifact vào test registry với identity chỉ có quyền trên repository thử nghiệm.
-11. Xác minh production approval gắn với digest và thay đổi artifact yêu cầu approve lại.
-12. Kiểm tra deployment identity chỉ sửa đúng resource/namespace/account.
-13. Rà soát IaC state/plan, migration permission và rollback plan.
-14. Kiểm tra runtime digest khớp release manifest và audit log.
-15. Diễn tập rollback trong staging, bao gồm migration/data compatibility và traffic shift.
+1. Reconcile inventories against workflows, triggers, schedules, reusable workflows, and manual dispatches.
+2. Verify branch protection, CODEOWNERS, tag protection, and bypass permissions.
+3. Verify pull requests/forks receive no production secrets or deployment identities.
+4. Inspect runner isolation, cleanup, cache separation, and network egress.
+5. Verify token permissions, OIDC claims, audiences, subjects, and credential expiries.
+6. Inspect secret scoping, masking, rotation, and accessibility from jobs not requiring secrets.
+7. Inspect dependency pinning, lockfiles, action/plugin revisions, and registry sources.
+8. Verify SAST/SCA/secret/IaC/container scans bind to source and artifact digests.
+9. Check SBOM, provenance, signatures, and policy verification prior to deploy.
+10. Attempt publishing artifacts to a test registry with an identity scoped only to the test repository.
+11. Verify production approvals bind to digests and changing artifacts requires re-approval.
+12. Confirm deployment identities modify only assigned resources/namespaces/accounts.
+13. Review IaC state/plans, migration permissions, and rollback plans.
+14. Verify runtime digests match release manifests and audit logs.
+15. Rehearse rollbacks in staging, including migration/data compatibility and traffic shifting.
 
-Không thử exfiltrate secret thật, sửa production IAM hoặc deploy artifact không được duyệt để chứng minh lỗ hổng. Dùng test identity, secret giả, repository fork riêng, runner cô lập và cluster/account thử nghiệm. Mọi test trigger cần tránh kích hoạt workflow production ngoài ý muốn.
+Do not attempt to exfiltrate real secrets, modify production IAM, or deploy unapproved artifacts to prove vulnerabilities. Use test identities, mock secrets, dedicated fork repositories, isolated runners, and test clusters/accounts. All test triggers must avoid inadvertently firing production workflows.
 
-## 21. Ưu tiên phát hiện và hướng xử lý
+## 21. Prioritizing findings and initial remediation
 
-| Phát hiện | Tác động tiềm tàng | Hướng xử lý ban đầu |
+| Finding | Potential impact | Initial remediation |
 |---|---|---|
-| PR/fork nhận production secret | Contributor không tin cậy có thể lấy credential | Tách workflow untrusted, bỏ secret và dùng token read-only |
-| Runner dùng chung giữa untrusted và production | Cross-job contamination hoặc credential theft | Runner pool riêng, ephemeral runner và cleanup |
-| Workflow/action tham chiếu tag mutable | Code build có thể đổi mà không đổi workflow | Pin SHA/revision, review update và provenance |
-| Static cloud key dài hạn trong pipeline | Credential có thể bị lấy và tái sử dụng | OIDC federation, token ngắn hạn và scope hẹp |
-| Build identity có quyền deploy production | CI job bị chiếm có thể bypass release gate | Tách build/publish/deploy identity |
-| Artifact dùng tag mutable | Nội dung có thể bị thay sau scan/approval | Digest pin, immutable registry và verify signature |
-| Approval không gắn artifact digest | Có thể deploy artifact khác nội dung đã duyệt | Approval gắn digest/revision và re-approve khi đổi |
-| Không có provenance/SBOM | Khó chứng minh nguồn và thành phần artifact | Attestation, SBOM và policy verify |
-| Registry cho overwrite/delete rộng | Thay artifact hoặc phá khả năng rollback | ACL tối thiểu, immutability, audit và retention |
-| Deployment principal là cluster/cloud admin | Blast radius lớn nếu pipeline bị xâm phạm | Least privilege theo target/resource |
-| IaC plan/state lộ | Lộ metadata/secret hoặc quyền thay đổi hạ tầng | Bảo vệ backend, artifact access và secret handling |
-| Migration chạy bằng DB admin | Một lỗi có thể phá toàn bộ database | Migration identity hẹp, backup, staged migration và recovery |
-| Deploy trực tiếp ngoài pipeline không audit | Bypass kiểm soát release | Break-glass có audit, alert và hậu kiểm |
-| Rollback không kiểm thử | Không phục hồi được hoặc làm hỏng dữ liệu | Diễn tập staging, compatibility và recovery evidence |
+| PRs/forks receive production secrets | Untrusted contributors can steal credentials | Separate untrusted workflows, remove secrets, use read-only tokens |
+| Runners shared between untrusted and production | Cross-job contamination or credential theft | Dedicated runner pools, ephemeral runners, and cleanup |
+| Workflows/actions reference mutable tags | Build code can change without workflow edits | Pin SHAs/revisions, review updates, and track provenance |
+| Long-lived static cloud keys in pipelines | Credentials can be stolen and reused | OIDC federation, short-lived tokens, and narrow scopes |
+| Build identity holds production deploy permissions | Compromised CI job bypasses release gates | Separate build/publish/deploy identities |
+| Artifacts use mutable tags | Content can swap after scan/approval | Digest pinning, immutable registries, and signature verification |
+| Approvals unbound to artifact digests | Can deploy artifacts differing from approved ones | Bind approvals to digests/revisions and re-approve on change |
+| Missing provenance/SBOMs | Hard to prove artifact origin and components | Attestations, SBOMs, and policy verification |
+| Registry grants broad overwrite/delete | Swapping artifacts or breaking rollback capability | Least-privilege ACLs, immutability, auditing, and retention |
+| Deployment principal is cluster/cloud admin | Large blast radius upon pipeline compromise | Least privilege by target/resource |
+| Exposed IaC plans/states | Leaks metadata/secrets or infrastructure change rights | Protect backends, artifact access, and secret handling |
+| Migrations run as DB admin | One defect can destroy entire databases | Narrow migration identities, backups, staged migrations, recovery |
+| Unaudited direct out-of-pipeline deploys | Bypasses release controls | Break-glass with auditing, alerts, and post-review |
+| Untested rollbacks | Unable to recover or causes data corruption | Staging rehearsals, compatibility checks, and recovery evidence |
 
-Ưu tiên cao với runner đặc quyền, secret production, token có quyền cloud rộng, artifact không bất biến, deployment identity quá rộng và workflow có thể chạy từ mã không tin cậy. Đặc biệt xem xét pipeline có thể sửa chính các kiểm soát bảo vệ nó như branch rule, approval, audit hoặc registry policy hay không.
+Assign high priority to privileged runners, production secrets, tokens with broad cloud permissions, non-immutable artifacts, overly broad deployment identities, and workflows runnable from untrusted code. Specifically assess whether the pipeline can alter the controls protecting itself, such as branch rules, approvals, audits, or registry policies.
 
-## 22. Ví dụ pipeline với quyền tách biệt
+## 22. Example pipeline with separated privileges
 
-Ví dụ YAML dưới đây là cấu trúc minh họa cho CI/CD có hai job: build/test và deploy. Cú pháp permission, OIDC và artifact phụ thuộc nền tảng CI/CD cụ thể; các action reference cần được pin bằng revision bất biến đã được tổ chức phê duyệt.
+The YAML below is an illustrative CI/CD structure featuring two jobs: build/test and deploy. Exact permission, OIDC, and artifact syntax depends on the specific CI/CD platform; action references must be pinned to immutable revisions approved by the organization.
 
 ```yaml
 name: application-release
@@ -563,11 +563,11 @@ jobs:
         run: ./ci/record-release-metadata.sh
 ```
 
-Đây không phải workflow có thể chạy trực tiếp: `APPROVED_IMMUTABLE_REVISION` và script là placeholder. Trong triển khai thật, cần bảo đảm pull request không thể tự thay nội dung job deploy hoặc cấp `id-token`; điều kiện tag phải được bảo vệ; environment production có approver; OIDC trust chỉ chấp nhận repository/ref/workflow cụ thể; artifact được truyền qua digest đã xác minh; deploy job không rebuild; và deployment identity chỉ có quyền trên target được giao. Cú pháp `if`/event context và cách chia workflow cần được điều chỉnh theo CI provider để không tạo đường privilege escalation giữa job.
+This is not an immediately runnable workflow: `APPROVED_IMMUTABLE_REVISION` and the scripts are placeholders. In real implementations, ensure pull requests cannot alter the deploy job or grant themselves `id-token`; tag conditions must be protected; the production environment requires approvers; OIDC trust accepts only specific repositories/refs/workflows; artifacts pass via verified digests; deploy jobs do not rebuild; and deployment identities hold permissions only on assigned targets. `if`/event context syntax and workflow splitting must be adapted to the CI provider so no privilege escalation path exists between jobs.
 
-## 23. Ví dụ inventory deployment pipeline
+## 23. Example deployment pipeline inventory
 
-Ví dụ YAML sau mô tả một pipeline triển khai container service vào Kubernetes. Các giá trị chỉ minh họa cấu trúc hồ sơ:
+The YAML example below describes a pipeline deploying a container service to Kubernetes. Values merely illustrate the profile structure:
 
 ```yaml
 deployment_pipeline:
@@ -634,56 +634,56 @@ deployment_pipeline:
     last_reviewed: "2026-11-28"
 ```
 
-Các trường metadata không tự chứng minh kiểm soát đã bật. Cần xác minh runner pool, OIDC trust, registry ACL, signature verification, approval rule và Kubernetes RBAC từ cấu hình runtime cùng audit evidence.
+Metadata fields do not inherently prove controls are active. Verify runner pools, OIDC trusts, registry ACLs, signature verification, approval rules, and Kubernetes RBAC from runtime configurations and audit evidence.
 
-## 24. Vòng đời và quản lý thay đổi
+## 24. Lifecycle and change management
 
-Deployment pipeline thay đổi khi thêm repository, runner, dependency, build tool, environment, registry hoặc target. Một thay đổi ở reusable workflow có thể ảnh hưởng nhiều ứng dụng; một thay đổi OIDC trust có thể cấp quyền mới cho nhiều repository.
+Deployment pipelines change when repositories, runners, dependencies, build tools, environments, registries, or targets are added. A change to a reusable workflow can impact numerous applications; an OIDC trust change can grant new privileges across multiple repositories.
 
-Một vòng đời tham khảo:
+Reference lifecycle:
 
-1. **Đăng ký:** ghi pipeline, repository, application, owner và environment.
-2. **Thiết kế trust boundary:** xác định trigger, runner, identity, artifact và target.
-3. **Phân quyền:** tách build, publish, signing, approval và deploy identity.
-4. **Bảo vệ source:** branch/tag protection, review và ownership cho workflow/IaC.
-5. **Bảo vệ build:** runner isolation, dependency pinning, secret handling và scan.
-6. **Bảo vệ artifact:** digest, registry ACL, SBOM, provenance và signature.
-7. **Phê duyệt:** gắn approval với source revision, artifact digest và environment.
-8. **Triển khai:** dùng identity ngắn hạn, target scope hẹp và rollout có giám sát.
-9. **Xác minh:** đối chiếu runtime digest, health, audit và release metadata.
-10. **Rà soát/ngừng:** thu hồi token, runner, registry permission, workflow và deployment identity không còn cần.
+1. **Register:** record pipeline, repository, application, owner, and environments.
+2. **Design trust boundaries:** identify triggers, runners, identities, artifacts, and targets.
+3. **Separate privileges:** separate build, publish, signing, approval, and deploy identities.
+4. **Protect source:** enforce branch/tag protection, reviews, and ownership for workflows/IaC.
+5. **Protect builds:** enforce runner isolation, dependency pinning, secret handling, and scans.
+6. **Protect artifacts:** enforce digests, registry ACLs, SBOMs, provenance, and signatures.
+7. **Approve:** bind approvals to source revisions, artifact digests, and environments.
+8. **Deploy:** use short-lived identities, narrow target scopes, and monitored rollouts.
+9. **Verify:** reconcile runtime digests, health, audits, and release metadata.
+10. **Review/retire:** revoke unneeded tokens, runners, registry permissions, workflows, and deployment identities.
 
-Các thay đổi cần kích hoạt rà soát gồm đổi CI provider, reusable workflow, runner image, dependency source, OIDC claim, secret scope, signing key, registry, deployment target, branch/tag protection, approval policy, migration hoặc rollback strategy. Ngoại lệ cần owner, lý do, phạm vi, kiểm soát bù và ngày hết hạn.
+Changes that must trigger reviews include switching CI providers, reusable workflows, runner images, dependency sources, OIDC claims, secret scopes, signing keys, registries, deployment targets, branch/tag protections, approval policies, migrations, or rollback strategies. Exceptions require owners, justifications, scopes, compensating controls, and expiration dates.
 
-## 25. Checklist kiểm kê deployment pipeline
+## 25. Deployment pipeline inventory checklist
 
-- [ ] Đã liệt kê pipeline, repository, application, owner, trigger và target environment.
-- [ ] Branch, tag, release và workflow definition được bảo vệ bằng review/ownership policy.
-- [ ] Pull request/fork không tin cậy không nhận production secret hoặc deploy identity.
-- [ ] Webhook/manual/schedule trigger được xác thực và giới hạn quyền.
-- [ ] Runner được phân loại theo trust level; build untrusted và deploy production tách biệt.
-- [ ] Runner ephemeral/clean, workspace/cache được cô lập và cleanup.
-- [ ] Self-hosted runner không có quyền host/cloud/network rộng ngoài nhu cầu.
-- [ ] CI token permission mặc định tối thiểu; OIDC trust giới hạn issuer/audience/subject.
-- [ ] Build, publish, signing, staging deploy và production deploy dùng identity tách biệt.
-- [ ] Secret chỉ cấp cho job cần; không xuất hiện trong source, image, artifact, cache hoặc log.
-- [ ] Dependency, action, plugin, base image và toolchain được pin/kiểm soát nguồn.
-- [ ] Lockfile, SCA, secret scan, SAST, IaC và container scan được chạy theo policy.
-- [ ] Scan result gắn với source revision và artifact digest.
-- [ ] Artifact có digest bất biến, SBOM, provenance/attestation và signature theo yêu cầu.
-- [ ] Registry tách quyền push/pull/delete/admin; release artifact không bị overwrite.
-- [ ] Deployment xác minh chữ ký/provenance và dùng digest, không dùng tag mutable làm bằng chứng duy nhất.
-- [ ] Staging và production promote cùng artifact đã xác minh; không rebuild giữa môi trường.
-- [ ] Approval gắn với source revision, artifact digest, environment và change reference.
-- [ ] Deployment identity có quyền tối thiểu theo cluster/account/namespace/resource.
-- [ ] GitOps controller, IaC state/plan và deployment manifest được bảo vệ.
-- [ ] Database migration có identity riêng, backup/recovery và compatibility plan.
-- [ ] Rollout/rollback được kiểm thử và có release evidence.
-- [ ] Audit liên kết commit, workflow, runner, artifact, approver, deploy principal và runtime digest.
-- [ ] Deploy trực tiếp ngoài pipeline được hạn chế hoặc có break-glass audit/alert.
-- [ ] Credential, runner, workflow và permission được thu hồi khi pipeline ngừng sử dụng.
-- [ ] Kiểm thử chỉ chạy trên repository, runner, registry và target thuộc phạm vi được phê duyệt.
+- [ ] Pipelines, repositories, applications, owners, triggers, and target environments are listed.
+- [ ] Branches, tags, releases, and workflow definitions are protected by review/ownership policies.
+- [ ] Untrusted pull requests/forks receive no production secrets or deploy identities.
+- [ ] Webhook/manual/schedule triggers are authenticated and permission-restricted.
+- [ ] Runners are classified by trust level; untrusted builds and production deploys are separated.
+- [ ] Runners are ephemeral/clean; workspaces/caches are isolated and cleaned up.
+- [ ] Self-hosted runners lack unnecessary broad host/cloud/network permissions.
+- [ ] CI token permissions default to minimum; OIDC trusts restrict issuer/audience/subject.
+- [ ] Build, publish, signing, staging deploy, and production deploy use separate identities.
+- [ ] Secrets are provisioned only to necessary jobs and never appear in source, images, artifacts, caches, or logs.
+- [ ] Dependencies, actions, plugins, base images, and toolchains are pinned/source-controlled.
+- [ ] Lockfiles, SCA, secret scans, SAST, IaC, and container scans run per policy.
+- [ ] Scan results bind to source revisions and artifact digests.
+- [ ] Artifacts have immutable digests, SBOMs, provenance/attestations, and required signatures.
+- [ ] Registries separate push/pull/delete/admin permissions; release artifacts cannot be overwritten.
+- [ ] Deployments verify signatures/provenance and use digests rather than mutable tags as sole evidence.
+- [ ] Staging and production promote the exact same verified artifact; no rebuilding across environments.
+- [ ] Approvals bind to source revisions, artifact digests, environments, and change references.
+- [ ] Deployment identities hold least privilege per cluster/account/namespace/resource.
+- [ ] GitOps controllers, IaC state/plans, and deployment manifests are protected.
+- [ ] Database migrations have dedicated identities, backup/recovery, and compatibility plans.
+- [ ] Rollouts/rollbacks are tested and have release evidence.
+- [ ] Audit logs correlate commits, workflows, runners, artifacts, approvers, deploy principals, and runtime digests.
+- [ ] Direct out-of-pipeline deployments are restricted or covered by break-glass audits/alerts.
+- [ ] Credentials, runners, workflows, and permissions are revoked when pipelines are retired.
+- [ ] Testing runs only against repositories, runners, registries, and targets within approved scope.
 
-## Kết luận
+## Conclusion
 
-Deployment pipeline là đường tin cậy nối source control với production và thường có quyền đọc mã, truy cập secret, tạo artifact và thay đổi runtime. Bề mặt tấn công trải từ trigger, workflow, runner, dependency, identity, secret đến registry, approval và deployment target. Bảo vệ pipeline cần phân tách môi trường và vai trò, cô lập runner, giới hạn token, dùng workload identity ngắn hạn, kiểm soát dependency, tạo artifact bất biến có provenance/SBOM/signature và xác minh bằng chứng trước khi deploy. Approval phải gắn với đúng artifact digest; deployment principal chỉ có quyền trên tài nguyên được giao; migration và rollback cần kế hoạch riêng. Khi có thể liên kết commit, build, artifact, approval và runtime bằng audit evidence, tổ chức có thể phát hiện thay đổi trái phép, giới hạn blast radius và chứng minh production đang chạy đúng artifact đã được phê duyệt.
+The deployment pipeline is the trust path connecting source control to production and typically holds permissions to read code, access secrets, generate artifacts, and alter runtime environments. Its attack surface spans triggers, workflows, runners, dependencies, identities, secrets, registries, approvals, and deployment targets. Securing pipelines requires separating environments and roles, isolating runners, scoping tokens, using short-lived workload identities, controlling dependencies, creating immutable artifacts with provenance/SBOMs/signatures, and verifying evidence prior to deployment. Approvals must bind to exact artifact digests; deployment principals must hold permissions only on assigned resources; and migrations and rollbacks require dedicated plans. When commits, builds, artifacts, approvals, and runtime can be linked through audit evidence, organizations can detect unauthorized changes, limit blast radius, and prove production is running the exact approved artifact.

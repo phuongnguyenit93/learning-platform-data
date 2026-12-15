@@ -1,291 +1,291 @@
-# Rule sprawl trong firewall: Nhận diện, đánh giá và kiểm soát
+# Rule sprawl in firewalls: identification, assessment, and control
 
-## 1. Rule sprawl là gì?
+## 1. What is rule sprawl?
 
-**Rule sprawl** là hiện tượng các quy tắc kiểm soát truy cập mạng liên tục được bổ sung, sao chép hoặc mở rộng mà thiếu cơ chế rà soát, hợp nhất và thu hồi. Theo thời gian, rulebase có thể chứa các rule **trùng lặp (duplicate)**, **chồng lấn (overlapping)**, **bị che khuất (shadowed)**, **dư thừa (redundant)**, **đã hết nhu cầu (stale)** hoặc **cấp quyền rộng hơn cần thiết (overly permissive)**. Người vận hành khó trả lời câu hỏi đơn giản: *từ nguồn nào có thể truy cập tài sản nào, qua giao thức gì và vì sao quyền đó tồn tại?*
+**Rule sprawl** is the phenomenon where network access control rules are continually added, duplicated, or widened without mechanisms for review, consolidation, and decommissioning. Over time, a rulebase accumulates **duplicate**, **overlapping**, **shadowed**, **redundant**, **stale**, or **overly permissive** rules. Operators struggle to answer simple questions: *which sources can access which assets, over which protocols, and why does that permission exist?*
 
-Vấn đề có thể xuất hiện trên firewall biên Internet, firewall nội bộ giữa các VLAN, host firewall, VPN policy, firewall cloud, security group, network ACL hoặc chính sách microsegmentation. Đây vừa là vấn đề kỹ thuật (xử lý rule, routing, NAT, trạng thái kết nối), vừa là vấn đề quản trị (chủ sở hữu, quy trình cấp quyền, thời hạn ngoại lệ, kiểm toán).
+This issue can emerge across Internet perimeter firewalls, internal inter-VLAN firewalls, host firewalls, VPN policies, cloud firewalls, security groups, network ACLs, or microsegmentation policies. It is both a technical problem (rule evaluation, routing, NAT, connection state) and a governance problem (ownership, access-granting processes, exception expirations, auditing).
 
-Trong module **SECURITY_NETWORK_SECURITY**, việc xử lý rule sprawl trực tiếp hỗ trợ **phân đoạn mạng, firewall, VPN, IDS/IPS, xác thực kết nối, bảo vệ DNS, Wi-Fi và hạ tầng cloud**. Rulebase khó kiểm soát có thể khiến kiến trúc “default deny” trên giấy không phản ánh đường truy cập thực tế, hoặc khiến thay đổi nhỏ làm gián đoạn dịch vụ quan trọng.
+In the **SECURITY_NETWORK_SECURITY** module, curbing rule sprawl directly supports **network segmentation, firewalls, VPNs, IDS/IPS, connection authentication, DNS protection, Wi-Fi, and cloud infrastructure**. An unmanageable rulebase can mean a "default deny" architecture on paper fails to reflect actual reachable paths, or a minor edit triggers a critical outage.
 
-**Mục tiêu sau bài học:**
+**Lesson objectives:**
 
-- Phân biệt chính xác các dạng rule sprawl và hệ quả lên quyền truy cập hiệu lực.
-- Hiểu thứ tự rule, tập điều kiện khớp và sự khác biệt giữa firewall first-match, security group và NetworkPolicy.
-- Thiết lập danh mục rule gắn với tài sản, nhu cầu nghiệp vụ, chủ sở hữu và bằng chứng.
-- Phân tích rủi ro giữ hoặc thu hồi từng rule, không suy luận chỉ từ hit count.
-- Lập kế hoạch thu gọn rule có test **ALLOW/DENY**, theo dõi và rollback.
-- Ngăn sprawl tái diễn bằng quản trị vòng đời, policy as code và rà soát định kỳ.
+- Accurately distinguish the forms of rule sprawl and their effects on effective access.
+- Understand rule order, match conditions, and differences among first-match firewalls, security groups, and NetworkPolicies.
+- Build a rule inventory tied to assets, business needs, owners, and evidence.
+- Weigh the risks of keeping vs. retiring individual rules without relying solely on hit counts.
+- Plan rule consolidation with **ALLOW/DENY** testing, monitoring, and rollback.
+- Prevent sprawl from recurring via lifecycle governance, policy as code, and periodic reviews.
 
-> **Điểm cần nhớ:** một rulebase có ít rule chưa chắc an toàn; một rule `ALLOW ANY → ANY` có thể nguy hiểm hơn hàng chục rule được giới hạn hợp lý. Mục đích của tối ưu hóa là **quyền hiệu lực đúng với nhu cầu**, có thể giải thích và kiểm chứng.
+> **Key point:** a rulebase with fewer rules is not automatically safer; a single `ALLOW ANY → ANY` rule can be far riskier than dozens of tightly scoped rules. The goal of optimization is **effective privileges matched to real need**, explainable and verifiable.
 
-## 2. Một firewall rule mô tả những điều kiện gì?
+## 2. What conditions does a firewall rule describe?
 
-| Thuộc tính | Ví dụ | Câu hỏi kiểm tra |
+| Attribute | Example | Audit question |
 |---|---|---|
-| **ID / tên rule** | FW-APP-014 | Có định danh để tìm trong log, ticket và lịch sử thay đổi không? |
-| **Nguồn (source)** | App subnet, nhóm VPN, workload identity | Có giới hạn tới đúng đối tượng cần quyền không? |
-| **Đích (destination)** | orders-db, mạng DATA, service group | Rule có mở tới tài sản nhạy cảm không liên quan không? |
-| **Giao thức / cổng** | TCP/5432, UDP/TCP 53 | Có đang dùng `any` thay vì giao thức cần thiết không? |
-| **Chiều / security zone** | APP → DATA, egress | Traffic thực có đi qua đúng điểm thực thi không? |
-| **Action** | ALLOW, DENY, REJECT | Nếu nhiều rule khớp, hành động nào thực sự được thực thi? |
-| **Thứ tự / priority** | Rule 10 trước rule 20 | Có một rule rộng phía trước che rule cụ thể không? |
-| **NAT / route** | IP trước và sau DNAT | Thiết bị nhìn thấy địa chỉ nào tại giai đoạn so khớp? |
-| **Điều kiện mở rộng** | User, application, lịch, tag | Hai rule nhìn giống IP/port nhưng khác điều kiện không? |
-| **Giám sát** | Log allow/deny, hit counter | Số liệu đo trong khoảng nào, có bị giới hạn hoặc reset không? |
-| **Vòng đời** | Owner, ticket, ngày hết hạn | Vì sao rule tồn tại và khi nào cần rà soát? |
+| **ID / rule name** | FW-APP-014 | Does it have an identifier searchable across logs, tickets, and change history? |
+| **Source** | App subnet, VPN group, workload identity | Is it narrowed to the exact principals needing access? |
+| **Destination** | orders-db, DATA net, service group | Does the rule open unrelated sensitive assets? |
+| **Protocol / port** | TCP/5432, UDP/TCP 53 | Is `any` used instead of the exact required protocol? |
+| **Direction / security zone** | APP → DATA, egress | Does actual traffic traverse the right enforcement point? |
+| **Action** | ALLOW, DENY, REJECT | When multiple rules match, which action actually executes? |
+| **Order / priority** | Rule 10 before rule 20 | Does an earlier broad rule shadow a specific rule? |
+| **NAT / routing** | Pre- and post-DNAT IPs | Which addresses does the appliance see at its match stage? |
+| **Extended conditions** | User, app, schedule, tag | Do two rules with identical IP/port differ on other conditions? |
+| **Observability** | Allow/deny logs, hit counters | Over what window were metrics collected, and were they throttled or reset? |
+| **Lifecycle** | Owner, ticket, expiration date | Why does the rule exist and when must it be reviewed? |
 
-Không thể đánh giá hoàn toàn dựa trên bảng rule của **một** thiết bị. Một kết nối còn phụ thuộc route, firewall ở các chặng khác, NAT, load balancer, host policy, cloud security group và kiểm soát danh tính. Quy tắc ALLOW trên một firewall không chứng minh dịch vụ đích đang lắng nghe; một quy tắc DENY trên firewall A không có hiệu quả nếu gói đi theo đường khác.
+You cannot evaluate security solely from **one** appliance's rule table. A connection also depends on routing, other firewalls along the path, NAT, load balancers, host policies, cloud security groups, and identity controls. An ALLOW on one firewall does not prove the target service is listening; a DENY on firewall A has no effect if packets take another path.
 
-## 3. Sáu biểu hiện quan trọng của rule sprawl
+## 3. Six major manifestations of rule sprawl
 
-### 3.1. Duplicate: trùng lặp hoàn toàn
+### 3.1. Duplicate: exact duplication
 
-Hai rule có cùng phạm vi khớp, cùng action và các điều kiện bổ sung tương đương. Trong firewall xử lý theo thứ tự, rule thứ hai có thể không được chọn vì rule thứ nhất đã xử lý lưu lượng. Tuy vậy, cần so sánh đầy đủ **zone, identity, logging, time schedule, NAT, security profile** trước khi kết luận trùng hoàn toàn.
+Two rules share the same match scope, same action, and equivalent additional conditions. In ordered firewalls, the second rule may never be selected because the first handles the traffic. Still, compare **zones, identity, logging, schedules, NAT, and security profiles** completely before declaring an exact duplicate.
 
-### 3.2. Overlap: chồng lấn tập lưu lượng
+### 3.2. Overlap: intersecting traffic sets
 
 ~~~text
 ALLOW  10.20.0.0/16  -> 10.30.0.0/16  TCP/5432
 ALLOW  10.20.10.0/24 -> 10.30.10.15  TCP/5432
 ~~~
 
-Rule dưới mô tả một tập con của rule trên nếu các điều kiện khác tương đương. Overlap không nhất thiết là lỗi: có thể tồn tại có chủ đích khi thay đổi ứng dụng. Nhưng nếu không có lý do, nhóm vận hành sẽ khó xác định chính sách nào là cơ sở và thời điểm có thể thu hồi rule cũ.
+The lower rule describes a subset of the upper rule if all other conditions match. Overlap is not always a bug: it can be intentional during application migrations. Without clear rationale, however, operators cannot tell which policy is authoritative or when legacy rules can retire.
 
-### 3.3. Shadowed: bị che khuất
+### 3.3. Shadowed: obscured by earlier rules
 
-Với firewall **first matching rule**, rule phía trước có thể khớp **toàn bộ** tập lưu lượng của rule phía sau và làm rule phía sau không bao giờ được chọn:
+On **first-matching-rule** firewalls, an earlier rule can match **all** traffic targeted by a later rule, preventing the later rule from ever firing:
 
 ~~~text
 10  ALLOW  10.10.0.0/16  -> 10.30.0.0/16  ANY
 20  DENY   10.10.50.0/24 -> 10.30.10.15   TCP/5432
 ~~~
 
-Kết nối từ `10.10.50.21` đến `10.30.10.15:5432` khớp rule 10 trước và được **ALLOW** nếu các điều kiện về zone, lịch, NAT và identity đều tương ứng. Rule 20 bị che hoàn toàn trong mô hình này. Nếu chỉ **một phần** tập lưu lượng của rule phía sau bị bao phủ, đó là **partial shadowing**.
+A connection from `10.10.50.21` to `10.30.10.15:5432` hits rule 10 first and is **ALLOWED** if zones, schedules, NAT, and identities match. Rule 20 is completely shadowed in this model. When only **part** of a later rule's traffic is covered, that is **partial shadowing**.
 
-### 3.4. Redundant: dư thừa về hiệu lực
+### 3.4. Redundant: superfluous to effective outcome
 
-Một rule là ứng viên dư thừa khi xóa nó **không thay đổi quyết định cho phép/từ chối** đối với tập lưu lượng được xét. Ví dụ một explicit DENY cụ thể có thể dư thừa so với default deny. Tuy nhiên, vẫn có thể cần rule cụ thể để **ghi log, biểu đạt yêu cầu kiểm toán hoặc tạo hàng rào trước thay đổi**. Vì vậy, tương đương về ALLOW/DENY chưa đủ nếu rule có các tác dụng khác.
+A rule is a redundancy candidate when deleting it **leaves allow/deny verdicts unchanged** for the evaluated traffic set. For example, a specific explicit DENY may be redundant with default deny. Even so, a specific rule may be kept deliberately for **logging, audit clarity, or a safeguard against future edits**. Behavioral equivalence on ALLOW/DENY alone is insufficient if the rule serves secondary functions.
 
-### 3.5. Stale/orphaned: cũ hoặc thiếu người sở hữu
+### 3.5. Stale/orphaned: outdated or ownerless
 
-Rule cho đối tác đã kết thúc hợp đồng, IP máy chủ đã di chuyển, dự án thử nghiệm đóng, ngoại lệ bảo trì quá hạn hoặc rule không còn chủ sở hữu. **Không thấy lượt truy cập trong 30 ngày không chứng minh rule không còn cần**: failover, sao lưu, tác vụ cuối quý hay ứng cứu khẩn cấp có thể hiếm xảy ra. Cần kiểm chứng bằng dữ liệu nghiệp vụ và thời gian quan sát phù hợp.
+Rules for expired partner contracts, migrated server IPs, closed pilot projects, overdue maintenance exceptions, or rules with no owner. **Zero hits in 30 days does not prove a rule is unneeded**: failover, backups, quarter-end jobs, or emergency recovery occur infrequently. Verify against business calendars and adequate observation windows.
 
-### 3.6. Overly permissive: cấp quyền quá rộng
+### 3.6. Overly permissive: granting excess reach
 
-Ví dụ đáng quan tâm là **Internet → quản trị nội bộ**, **guest Wi-Fi → DATA**, **VPN → toàn bộ subnet**, **APP → Internet ANY**, hoặc mở mọi port trong khi chỉ cần một dịch vụ. Một rule `source=any` dành cho reverse proxy công khai có thể là thiết kế hợp lệ; đánh giá cần dựa vào **đích, chức năng, biện pháp bổ sung và yêu cầu nghiệp vụ** thay vì gắn cờ bất cứ rule nào có chữ ANY.
+Notable examples include **Internet → internal management**, **guest Wi-Fi → DATA**, **VPN → all subnets**, **APP → Internet ANY**, or opening all ports when one service suffices. A `source=any` rule for a public reverse proxy may be valid by design; evaluate against **destination, function, compensating controls, and business intent** rather than blindly flagging every `ANY`.
 
-| Hiện tượng | Rủi ro chính | Cách xác minh |
+| Manifestation | Primary risk | How to verify |
 |---|---|---|
-| Duplicate | Khó bảo trì, metadata rời rạc | So sánh tất cả điều kiện và tác động |
-| Overlap | Quyền hiệu lực khó dự đoán | So sánh tập nguồn, đích, service, zone và ưu tiên |
-| Shadowed | Rule chặn có thể vô hiệu | Mô phỏng thứ tự và kiểm thử kết nối thực tế |
-| Redundant | Tăng độ phức tạp không cần thiết | Kiểm tra thay đổi hành vi khi bỏ rule, cả log |
-| Stale | Quyền tồn tại sau khi hết nhu cầu | Đối chiếu owner, ticket, lịch batch/DR và log |
-| Overly permissive | Phơi lộ rộng, lateral movement | So với ma trận nghiệp vụ và tài sản cần bảo vệ |
+| Duplicate | Harder maintenance, fragmented metadata | Compare every condition and side effect |
+| Overlap | Unpredictable effective privileges | Compare source, dest, service, zone sets, and priority |
+| Shadowed | Blocking rules can be neutralized | Simulate order and test live connectivity |
+| Redundant | Unnecessary complexity | Check behavior change upon removal, including logs |
+| Stale | Permissions outlive business need | Cross-check owner, tickets, batch/DR calendars, and logs |
+| Overly permissive | Broad exposure, lateral movement | Audit against business matrix and protected assets |
 
-## 4. Nguyên nhân khiến rulebase ngày càng phình to
+## 4. Why rulebases bloat over time
 
-Rule sprawl hiếm khi xuất hiện chỉ sau một thay đổi. Nó thường tích lũy từ hàng trăm quyết định nhỏ:
+Rule sprawl rarely comes from one single edit. It accumulates from hundreds of small decisions:
 
-1. **Mở tạm rồi quên đóng:** trong sự cố, đội vận hành cho phép cả subnet, nhưng không ghi thời hạn hoặc người chịu trách nhiệm.
-2. **Quy trình chỉ có chiều cấp quyền:** có ticket mở port khi triển khai, không có bước thu hồi khi ứng dụng ngừng sử dụng.
-3. **Sao chép cấu hình không đối chiếu:** rule từ staging sang production có địa chỉ hoặc tài nguyên không phù hợp.
-4. **Thay đổi địa chỉ và nền tảng:** chuyển server lên cloud, thay load balancer hoặc đổi tên service nhưng vẫn giữ IP/nhóm cũ.
-5. **Thiếu danh mục tài sản:** không rõ rule phục vụ dịch vụ nào, nên không ai dám xóa.
-6. **Nhóm object thiếu quản trị:** nhiều address group giống nhau hoặc một group dùng chung chứa quá nhiều tài sản.
-7. **Nhiều điểm kiểm soát:** firewall vật lý, cloud SG, NACL, host firewall và Kubernetes NetworkPolicy cùng quản lý lưu lượng, nhưng không có bản đồ hiệu lực thống nhất.
-8. **Đo lường sai mục tiêu:** chỉ ghi nhận “ứng dụng kết nối được”, không kiểm tra các đường bị cấm.
-9. **Không theo dõi phiên bản và review:** không có diff, owner, expiry hay positive/negative test trước khi deploy.
+1. **Temporary openings never closed:** during an incident, operations opens a whole subnet without expiration dates or accountable owners.
+2. **One-way provisioning:** tickets exist to open ports on deployment, with no decommissioning step when apps retire.
+3. **Unverified config copying:** rules copied from staging to production carry mismatched addresses or scopes.
+4. **Address and platform churn:** servers move to cloud, load balancers change, or services rename while old IPs/groups stay behind.
+5. **Missing asset inventory:** nobody knows which service a rule supports, so nobody dares delete it.
+6. **Ungoverned object groups:** proliferating near-duplicate address groups or bloated shared groups.
+7. **Multiple enforcement points:** physical firewalls, cloud SGs, NACLs, host firewalls, and Kubernetes NetworkPolicies all control traffic without a unified view of effective access.
+8. **Measuring the wrong goal:** checking only "the app connects" while skipping tests for prohibited paths.
+9. **No version tracking or reviews:** missing diffs, owners, expirations, or positive/negative pre-deploy tests.
 
-Một quy trình tốt cần quản lý **toàn bộ vòng đời** từ yêu cầu → phê duyệt → triển khai → kiểm chứng → rà soát → thu hồi.
+A sound process governs **the full lifecycle**: request → approval → deployment → verification → review → retirement.
 
-## 5. Hệ quả bảo mật, vận hành và kiểm toán
+## 5. Security, operational, and audit consequences
 
-### 5.1. Rủi ro đối với tài sản
+### 5.1. Risk to assets
 
-Nếu máy nhân viên bị chiếm quyền và mạng USER được phép vào DATA qua nhiều port, attacker có thể sử dụng những kết nối này để tìm thêm tài sản. Nếu tài khoản VPN của đối tác có quyền truy cập cả mạng quản trị, việc lộ tài khoản có thể lan rộng phạm vi ảnh hưởng. **Segmentation và default deny** chỉ có tác dụng khi các ngoại lệ không âm thầm mở lại các đường đã dự định đóng.
+If an employee workstation is compromised and USER is allowed into DATA on many ports, attackers can use those paths to discover additional targets. If a partner VPN account can reach the management network, credential compromise widens blast radius. **Segmentation and default deny** work only if exceptions do not quietly reopen intended boundaries.
 
-Trong threat modeling, phải xem xét **tài sản mục tiêu**, **mức tin cậy của nguồn**, **khả năng lạm dụng đường truy cập**, **phụ thuộc** và **khả năng phát hiện/phục hồi**. Một rule ở DNS/IdP quan trọng có thể cần giữ dù ít lưu lượng; một rule quản trị từ Internet có thể cần xem xét khẩn cấp dù chỉ có một mục trong bảng.
+In threat modeling, evaluate **target sensitivity**, **source trust**, **path abuse potential**, **dependencies**, and **detection/recovery capability**. A rule for critical DNS/IdP may be vital despite low volume; an Internet-to-admin rule warrants urgent review even as a single entry.
 
-### 5.2. Rủi ro vận hành
+### 5.2. Operational risks
 
-- Việc đọc policy và tìm nguyên nhân một luồng được phép trở nên chậm và dễ sai.
-- Một rule mới có thể vô tình bao phủ rule chặn cũ hoặc cho phép nhiều đối tượng hơn dự kiến.
-- Xóa rule thiếu kiểm chứng có thể làm hỏng backup, DR, logging, DNS, xác thực hoặc ứng dụng nghiệp vụ.
-- Thao tác thay đổi, review, audit và phản ứng sự cố tốn thời gian vì thiếu chủ sở hữu và chứng cứ.
-- Một tập policy rất phức tạp **có thể** ảnh hưởng tài nguyên, thời gian commit hoặc cách thiết bị tối ưu hóa, tùy nền tảng; không có quy luật “cứ thêm rule là throughput tự động giảm”.
+- Reading policies and tracing why a flow is permitted becomes slow and error-prone.
+- New rules can accidentally shadow older denies or permit unintended hosts.
+- Removing rules without verification can break backups, DR, logging, DNS, authentication, or core business apps.
+- Change reviews, audits, and incident response drag out without clear owners and evidence.
+- Overly complex rulebases **can** tax resources, commit times, or optimization tables depending on platform—though there is no universal law that "every extra rule drops throughput."
 
-### 5.3. Ảnh hưởng đến khả năng giám sát
+### 5.3. Impact on monitoring
 
-IDS/IPS và SIEM có thể thấy lưu lượng bất thường nhưng không tự trả lời được **lý do firewall cho phép kết nối**. Nếu không có rule ID trong log, không biết IP trước/sau NAT và thiếu phiên bản policy, điều tra sẽ khó liên hệ gói tin với quyết định cấp quyền. Ngược lại, ghi mọi gói deny không giới hạn có thể gây quá tải log: nên chọn dữ liệu quan trọng, counters và chính sách lưu giữ phù hợp.
+IDS/IPS and SIEM tools can see anomalous traffic without inherently knowing **why the firewall permitted it**. Without rule IDs in logs, pre-/post-NAT context, and policy versions, investigators struggle to link packets to authorization decisions. Conversely, logging every deny without limits can overwhelm collectors: tune key events, counters, and retention carefully.
 
-## 6. Case study: rule cho phép rộng che rule chặn
+## 6. Case study: a broad allow rule shadowing a deny rule
 
-### 6.1. Mạng giả định
+### 6.1. Hypothetical network
 
-| Zone | Dải địa chỉ / IP giả định | Mục đích |
+| Zone | Illustrative range / IP | Purpose |
 |---|---|---|
-| USER | 10.10.0.0/16 | Máy trạm nhân viên |
-| GUEST | 10.10.50.0/24 | Thiết bị khách, nằm trong dải USER về mặt IP |
-| APP | 10.20.10.0/24 | Ứng dụng nghiệp vụ |
-| DATA | 10.30.0.0/16; DB = 10.30.10.15 | Cơ sở dữ liệu nhạy cảm |
-| MGMT | 10.40.0.0/24; bastion = 10.40.0.10 | Truy cập quản trị |
-| VENDOR | 198.51.100.0/24 | Đối tác hỗ trợ trong mô hình giả định |
+| USER | 10.10.0.0/16 | Employee workstations |
+| GUEST | 10.10.50.0/24 | Guest devices, IP-wise inside USER range |
+| APP | 10.20.10.0/24 | Business applications |
+| DATA | 10.30.0.0/16; DB = 10.30.10.15 | Sensitive databases |
+| MGMT | 10.40.0.0/24; bastion = 10.40.0.10 | Administrative access |
+| VENDOR | 198.51.100.0/24 | Support partner in hypothetical model |
 
-Yêu cầu nghiệp vụ: chỉ APP gọi **DB TCP/5432**; USER và GUEST không vào DB trực tiếp. Đối tác chỉ truy cập bastion khi có phê duyệt và đúng điều kiện danh tính.
+Business requirements: only APP calls **DB TCP/5432**; USER and GUEST must not reach DB directly. Partners reach the bastion only when approved and meeting identity conditions.
 
 ~~~mermaid
 flowchart LR
-    U["USER / GUEST"] -. "Cần DENY tới DATA" .-> DB["DATA: Database"]
+    U["USER / GUEST"] -. "Must DENY to DATA" .-> DB["DATA: Database"]
     A["APP: API"] -->|"ALLOW TCP/5432"| DB
-    V["VENDOR"] -. "Quyền tạm cần kiểm chứng" .-> B["MGMT: Bastion"]
+    V["VENDOR"] -. "Temporary access needing verification" .-> B["MGMT: Bastion"]
 ~~~
 
-### 6.2. Rulebase đang có
+### 6.2. Existing rulebase
 
 ~~~text
-# Pseudocode - firewall FIRST MATCH, từ trên xuống.
-# Không phải cấu hình chạy trực tiếp trên thiết bị.
+# Pseudocode - FIRST MATCH firewall, top-down.
+# Not a configuration directly runnable on an appliance.
 
-ID  ACTION  SOURCE             DESTINATION        SERVICE     MỤC ĐÍCH
-10  ALLOW   10.10.0.0/16       10.30.0.0/16       ANY         Mở tạm từ năm trước
-20  DENY    10.10.50.0/24      10.30.10.15        TCP/5432    Chặn GUEST đến DB
-30  ALLOW   10.20.10.0/24      10.30.10.15        TCP/5432    APP kết nối DB
-35  ALLOW   10.20.10.0/24      10.30.10.15        TCP/5432    Bản sao từ ticket khác
-40  ALLOW   198.51.100.0/24   10.40.0.10         TCP/22      VENDOR bảo trì
-99  DENY    ANY                ANY                ANY         Chặn còn lại
+ID  ACTION  SOURCE             DESTINATION        SERVICE     PURPOSE
+10  ALLOW   10.10.0.0/16       10.30.0.0/16       ANY         Temporary opening from last year
+20  DENY    10.10.50.0/24      10.30.10.15        TCP/5432    Block GUEST to DB
+30  ALLOW   10.20.10.0/24      10.30.10.15        TCP/5432    APP connects to DB
+35  ALLOW   10.20.10.0/24      10.30.10.15        TCP/5432    Duplicate from another ticket
+40  ALLOW   198.51.100.0/24   10.40.0.10         TCP/22      VENDOR maintenance
+99  DENY    ANY                ANY                ANY         Block remaining
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. Rule **10** cho USER truy cập toàn bộ DATA với bất kỳ service nào, vượt quá yêu cầu.
-2. Rule **20** bị che vì source GUEST là tập con của USER, đích DB là tập con DATA và TCP/5432 nằm trong ANY. Với first match và các điều kiện còn lại tương ứng, GUEST → DB **khớp rule 10 trước và được cho phép**.
-3. Rule **35** có thể là duplicate/shadow của rule 30 nếu các thuộc tính khác (zone, identity, log, lịch, security profile) cũng tương đương.
-4. Rule **40** có dấu hiệu stale vì mô tả dự án cũ, nhưng phải hỏi owner, xác minh hợp đồng và lịch bảo trì trước khi thu hồi.
-5. Rule **99** không cứu được rulebase nếu luồng đã được một rule rộng phía trên cho phép.
+1. Rule **10** lets USER reach all of DATA on any service, far exceeding requirements.
+2. Rule **20** is shadowed because GUEST is a subset of USER, DB is a subset of DATA, and TCP/5432 falls inside ANY. Under first-match with equivalent other conditions, GUEST → DB **hits rule 10 first and is allowed**.
+3. Rule **35** may duplicate/be shadowed by rule 30 if other attributes (zone, identity, logging, schedule, security profile) also match.
+4. Rule **40** looks stale given its old project label, yet you must check with its owner, contract, and maintenance schedule before retiring.
+5. Rule **99** cannot rescue a rulebase if traffic already matched a broad Allow higher up.
 
-Điều này minh họa vì sao **thấy DENY trong cấu hình không đủ chứng minh đường đi bị chặn**.
+This shows why **seeing a DENY in configuration is insufficient proof that a path is blocked**.
 
-### 6.3. Tập quyền mục tiêu sau khi rà soát
+### 6.3. Target rule set after review
 
 ~~~text
-# Minh họa mục tiêu, chưa phải đề xuất áp dụng ngay vào production.
+# Target illustration, not an immediate drop-in for production.
 
 ALLOW  APP -> DB TCP/5432
-ALLOW  từng phụ thuộc hợp lệ: DNS, IdP, telemetry, backup, quản trị được duyệt
-DENY   USER/GUEST -> DATA (explicit rule khi cần log riêng)
-DENY   mọi kết nối NEW không được phép còn lại theo chính sách
+ALLOW  explicit legitimate dependencies: DNS, IdP, telemetry, backups, approved admin
+DENY   USER/GUEST -> DATA (explicit rule where dedicated logging is needed)
+DENY   all remaining unapproved NEW connections per policy
 ~~~
 
-Các bước cần thực hiện:
+Action steps:
 
-- Xác nhận không còn luồng hợp lệ lệ thuộc rule 10, rồi **thu hẹp hoặc thu hồi quyền rộng**.
-- Hợp nhất rule 30/35 chỉ khi xác minh đầy đủ mọi điều kiện và yêu cầu logging.
-- Xác minh owner và ngày hết hạn của rule 40; nếu không còn nhu cầu, thu hồi qua quy trình thay đổi.
-- Test APP → DB (ALLOW), USER → DB (DENY), GUEST → DB (DENY), cùng các phụ thuộc nghiệp vụ.
-- Ghi lại trạng thái kết nối mới và cũ, NAT, IPv4/IPv6 và đường đi thực tế.
+- Confirm no valid flows still depend on rule 10, then **narrow or revoke the broad permission**.
+- Consolidate rules 30/35 only after confirming all conditions and logging requirements match.
+- Check owner and expiration of rule 40; if obsolete, retire via change management.
+- Test APP → DB (ALLOW), USER → DB (DENY), GUEST → DB (DENY), plus business dependencies.
+- Document new vs. existing session states, NAT, IPv4/IPv6, and live paths.
 
-## 7. Khác biệt giữa các mô hình firewall
+## 7. Differences across firewall models
 
-Không được dùng cùng một thuật toán “rule trên che rule dưới” cho mọi nền tảng.
+Never apply one uniform "top rule shadows bottom rule" algorithm across all platforms.
 
-| Nền tảng | Hành vi điển hình | Hướng phân tích rule sprawl |
+| Platform | Typical behavior | Rule sprawl analysis approach |
 |---|---|---|
-| Firewall **first match** | Rule đầu tiên khớp quyết định hành động | Phân tích thứ tự, shadowing đầy đủ/một phần |
-| **AWS Security Group** | Chỉ gồm rule ALLOW, stateful; quyền từ nhiều SG gắn cùng tài nguyên được hợp | Tìm allow rộng và chồng lấn; không dùng khái niệm explicit deny phía sau |
-| **AWS Network ACL** | ALLOW/DENY theo thứ tự, stateless | Xem thứ tự và rule chiều phản hồi với ephemeral port |
-| **Azure NSG** | ALLOW/DENY theo priority và các default rules; stateful | Xem effective rules tại subnet/NIC, direction và priority |
-| **Kubernetes NetworkPolicy** | Quyền ALLOW từ nhiều policy chọn pod cộng gộp khi CNI hỗ trợ; isolation theo ingress/egress | Xem toàn bộ selector, chiều và policy chọn workload; tên “deny” không tạo độ ưu tiên chặn |
-| **nftables/iptables** | Tùy chain, hook, jump, priority, rule và state | Cần phân tích đường đi qua các chain và bảng liên quan |
-| Firewall có **identity/app/time conditions** | Có điều kiện ngoài IP, port | Tránh gắn nhãn duplicate chỉ vì IP/port giống nhau |
+| **First-match** firewall | First matching rule determines action | Analyze ordering, full/partial shadowing |
+| **AWS Security Group** | ALLOW rules only, stateful; permissions across attached SGs merge additively | Look for broad allows and overlaps; no trailing explicit deny concept |
+| **AWS Network ACL** | Ordered ALLOW/DENY, stateless | Audit rule numbers and return-direction ephemeral-port rules |
+| **Azure NSG** | Priority-ordered ALLOW/DENY plus default rules; stateful | Inspect effective rules per subnet/NIC, direction, and priority |
+| **Kubernetes NetworkPolicy** | ALLOW permissions across policies selecting a Pod merge additively when CNI enforces; isolation per ingress/egress | Inspect all selectors, directions, and policies matching workloads; naming a policy "deny" confers no block precedence |
+| **nftables/iptables** | Depends on chains, hooks, jumps, priorities, rules, and state | Trace datapath across all relevant tables and chains |
+| Firewalls with **identity/app/time conditions** | Conditions beyond IP and port | Avoid labeling rules duplicate solely because IPs/ports match |
 
-Một firewall thật có thể thực thi policy trước hoặc sau các giai đoạn NAT/routing tùy thiết bị. Nền tảng cũng có thể dùng đối tượng FQDN, nhóm địa chỉ động, nhiều zones và tầng kiểm tra ứng dụng. Công cụ phát hiện chồng lấn phải hiểu **cấu hình hiệu lực** của đúng nền tảng.
+Real firewalls may evaluate policies pre- or post-NAT/routing depending on hardware/software. Platforms may also use FQDN objects, dynamic address groups, multiple zones, and L7 inspection tiers. Overlap-detection tools must understand the **effective configuration** of that exact platform.
 
-## 8. Chỉ số giúp nhận diện sprawl
+## 8. Metrics for spotting sprawl
 
-### 8.1. Nhóm chỉ số quản trị
+### 8.1. Governance metrics
 
-| Chỉ số | Cách tính / ghi nhận | Giới hạn |
+| Metric | Calculation / capture | Limitation |
 |---|---|---|
-| Số rule đang bật | Đếm rule hiệu lực theo policy/thiết bị và môi trường | Mạng phức tạp có thể cần nhiều rule hợp lệ |
-| Rule thiếu owner | Rule không có đơn vị chịu trách nhiệm | Thiếu owner chưa chứng minh rule vô dụng |
-| Rule thiếu mục đích/ticket | Không có lý do nghiệp vụ hoặc bằng chứng phê duyệt | Có thể do dữ liệu CMDB chưa cập nhật |
-| Rule quá hạn | Ngoại lệ tạm quá hạn xem xét | Cần xác minh trước khi xóa |
-| Duplicate / overlap / shadow | Phân tích tập điều kiện theo nền tảng | Có thể phụ thuộc group động, NAT, thời gian và thứ tự |
-| Rule quá rộng | Quyền vượt ma trận lưu lượng đã duyệt | Cần xét trường hợp dịch vụ công khai hợp lệ |
-| Rule ít hit | Thống kê hit và last-hit theo khoảng quan sát | Có thể reset counter, log sampling, tác vụ hiếm |
-| Tỷ lệ test PASS | Positive/negative test theo ma trận | Không có ý nghĩa nếu bỏ sót luồng nhạy cảm |
-| Thời gian xử lý thay đổi | Từ yêu cầu đến triển khai và xác minh | Không tối ưu tốc độ bằng cách bỏ review |
+| Active rule count | Count enabled rules per policy/device and environment | Complex networks may legitimately need many rules |
+| Rules missing owner | Rules lacking an accountable team | Missing owner does not prove a rule is useless |
+| Rules missing purpose/ticket | No business justification or approval record | May reflect an out-of-date CMDB |
+| Overdue rules | Temporary exceptions past review date | Must verify before deleting |
+| Duplicates / overlaps / shadows | Condition-set analysis per platform | May depend on dynamic groups, NAT, schedules, and order |
+| Overly broad rules | Access exceeding approved flow matrix | Account for valid public-facing services |
+| Low-hit rules | Hit stats and last-hit over observation window | Watch for counter resets, log sampling, and rare jobs |
+| Test PASS rate | Positive/negative tests against matrix | Meaningless if sensitive flows are omitted |
+| Change cycle time | Request to deployment and verification | Never speed up by skipping reviews |
 
-**Ví dụ định lượng:** tổng có 240 rule đang bật, 36 rule chưa rõ owner:
+**Quantitative example:** out of 240 active rules, 36 lack a clear owner:
 
 ~~~text
-Tỷ lệ thiếu owner = 36 / 240 × 100 = 15%
-Tỷ lệ có owner    = 204 / 240 × 100 = 85%
+Missing-owner rate = 36 / 240 × 100 = 15%
+Owned rate         = 204 / 240 × 100 = 85%
 ~~~
 
-Chỉ số 15% cho thấy tồn tại **khoảng trống trách nhiệm quản trị**, không có nghĩa 15% rule chắc chắn nguy hiểm hoặc chắc chắn có thể xóa. Để ưu tiên, cần xét nội dung và mức độ ảnh hưởng tới tài sản.
+That 15% reveals a **governance accountability gap**, not that 15% of rules are dangerous or safe to delete. Prioritize remediation by asset sensitivity and exposure.
 
-### 8.2. Vì sao hit count không đủ?
+### 8.2. Why hit count alone is not enough
 
-**0 hit trong 30 ngày** chỉ là tín hiệu để điều tra. Một số kết nối diễn ra khi chạy DR, backup cuối tháng/quý, failover hoặc hoạt động khẩn cấp. Counter có thể bị reset khi commit/failover, log có thể chỉ lấy mẫu, rule bị shadow khiến counter bằng 0 và kết nối stateful đang có thể không được ghi nhận giống kết nối NEW.
+**0 hits over 30 days** is solely an investigative trigger. Some connections run only during DR tests, month/quarter-end backups, failovers, or emergency response. Counters reset on commits/failovers, logs may be sampled, shadowed rules show 0 hits, and existing stateful sessions may not increment NEW-session counters.
 
-Chỉ đưa rule vào danh sách **ứng viên rà soát** dựa trên số lượt truy cập, rồi kiểm tra nhu cầu với owner, chu kỳ công việc, cấu hình hiệu lực và các điểm đo bổ sung. Không dùng một lần timeout hoặc counters bằng 0 làm bằng chứng thu hồi an toàn.
+Treat hit counts only to nominate **review candidates**, then verify business need with owners, job calendars, effective configs, and supplemental telemetry. Never treat a single timeout or zero counter as proof of safe retirement.
 
-## 9. Phương pháp rà soát rulebase từng bước
+## 9. Step-by-step rulebase review methodology
 
-### Bước 1 — Chốt phạm vi và phiên bản chính sách
+### Step 1 — Lock scope and policy version
 
-Xác định firewall, cloud account, VPC/VNet, phân đoạn, policy package, môi trường và thời điểm lấy dữ liệu. Đánh dấu rule đang bật/tắt, các policy gắn tài sản, thay đổi chưa commit, các nhóm địa chỉ và rule theo danh tính. Tài liệu thiết kế và topology là cơ sở nhưng phải so với **running/effective configuration**.
+Identify firewalls, cloud accounts, VPCs/VNets, segments, policy packages, environments, and snapshot timestamps. Mark enabled/disabled rules, policy attachments, uncommitted edits, address groups, and identity-based rules. Design docs and diagrams are starting points, yet must be reconciled against **running/effective configurations**.
 
-### Bước 2 — Thu thập rule cùng object và đường đi
+### Step 2 — Export rules with objects and paths
 
-Xuất cấu hình có **ID, thứ tự, source, destination, service, action, zone, NAT, identity, log, hit count**, rồi nối với CMDB/IPAM, firewall logs, flow logs, change tickets và thông tin chủ hệ thống. Nếu chỉ có một bảng rule nhưng không biết một object chứa những địa chỉ nào, việc tìm overlap sẽ không đáng tin.
+Export configs with **ID, order, source, destination, service, action, zone, NAT, identity, logging, and hit count**, then join with CMDB/IPAM, firewall logs, flow logs, change tickets, and system owners. A rule table without knowing what addresses an object group holds cannot produce reliable overlap checks.
 
-### Bước 3 — Chuẩn hóa trước khi so sánh
+### Step 3 — Normalize before comparing
 
-Đối chiếu dải IP/subnet, IPv4/IPv6, port range, service alias, schedule, object group và các lớp điều kiện. Phân biệt:
+Expand IP/subnet ranges, IPv4/IPv6, port ranges, service aliases, schedules, object groups, and condition layers. Classify pairs as:
 
-- Hai rule hoàn toàn giống nhau.
-- Một rule là tập con của rule khác.
-- Hai rule giao nhau một phần.
-- Hai rule không giao nhau.
-- Hai rule chỉ có vẻ giống nhưng thuộc zone/policy layer khác nhau.
+- Identical.
+- One is a subset of the other.
+- Partially intersecting.
+- Disjoint.
+- Similar-looking yet residing in different zones or policy tiers.
 
-**Lưu ý:** việc giải tham chiếu nhóm động chỉ đúng cho trạng thái hiện tại; thành viên nhóm có thể thay đổi sau đó. Cần ghi phiên bản/nguồn object để theo dõi mở rộng quyền về sau.
+**Note:** expanding dynamic groups captures only the current state; membership can change later. Record object versions/sources to catch future permission creep.
 
-### Bước 4 — Phân loại ứng viên
+### Step 4 — Classify candidates
 
-Đánh nhãn **duplicate, shadowed, overlap, stale, overly permissive, orphaned** kèm bằng chứng. Quy tắc không khớp log có thể cần điều tra thêm thay vì kết luận thừa. Những rule ảnh hưởng DATA/MGMT hoặc mở từ Internet/guest/đối tác thường cần ưu tiên đánh giá tác động.
+Label **duplicate, shadowed, overlap, stale, overly permissive, orphaned** with supporting evidence. Rules absent from logs warrant deeper checks rather than hasty deletion. Rules touching DATA/MGMT or opening access from Internet/guest/partners merit top impact priority.
 
-### Bước 5 — Xác nhận với chủ sở hữu
+### Step 5 — Confirm with owners
 
-Mỗi rule phải trả lời được **ai cần, cần để làm gì, dùng ở đâu, vào thời điểm nào, với quyền gì**. Nếu chủ sở hữu không rõ, tìm từ change history, chủ ứng dụng, cấu hình IaC và nhà cung cấp. Với luồng hiếm, cân nhắc kế hoạch kiểm tra vào thời điểm phù hợp.
+Each rule must answer **who needs it, why, where, when, and with what privileges**. If owners are missing, trace change history, app owners, IaC configs, and vendors. For rare flows, schedule verification during the next appropriate window.
 
-### Bước 6 — Xây policy mục tiêu và đánh giá thay đổi
+### Step 6 — Design target policy and evaluate change risk
 
-Thiết kế quyền **theo cặp ứng dụng/tài nguyên**, giảm ANY, giữ đúng DNS, IdP, VPN, logging, backup và đường quản trị. Đánh giá hai loại rủi ro: **giữ quyền thừa** và **xóa nhầm quyền đang dùng**. Chuẩn bị kế hoạch khôi phục và người phê duyệt thay đổi.
+Scope privileges **by application/resource pair**, eliminate unnecessary ANY, and preserve DNS, IdP, VPN, logging, backups, and admin paths. Weigh both risks: **keeping excess access** vs. **breaking active dependencies**. Prepare rollback plans and change approvers.
 
-### Bước 7 — Thử nghiệm, áp dụng và xác minh
+### Step 7 — Test, roll out, and verify
 
-Đo **positive tests** (luồng hợp lệ) và **negative tests** (luồng phải bị chặn) ở đúng nguồn/đích, có log/capture tại điểm thực thi. Thực hiện rollout phạm vi nhỏ, đối chiếu chỉ số ứng dụng và theo dõi sau thay đổi. Cập nhật inventory, ticket, phiên bản policy, owner và kỳ rà soát.
+Run **positive tests** (valid flows) and **negative tests** (must-block flows) from exact sources/targets with logs/captures at the enforcement point. Roll out in small scopes, track app metrics, and monitor post-change. Update inventories, tickets, policy versions, owners, and review dates.
 
 ~~~mermaid
 flowchart TD
-    A["Lấy policy + object + NAT/zone"] --> B["Chuẩn hóa tập điều kiện"]
-    B --> C["Phát hiện duplicate, overlap, shadow"]
-    C --> D["Liên kết owner, logs, mục đích"]
-    D --> E["Đánh giá rủi ro và phụ thuộc"]
-    E --> F{"Đủ bằng chứng thay đổi?"}
-    F -- "Chưa" --> G["Bổ sung dữ liệu và xác nhận owner"]
+    A["Export policies + objects + NAT/zones"] --> B["Normalize condition sets"]
+    B --> C["Detect duplicates, overlaps, shadows"]
+    C --> D["Link owners, logs, and purpose"]
+    D --> E["Assess risks and dependencies"]
+    E --> F{"Sufficient evidence to change?"}
+    F -- "Not yet" --> G["Gather data and confirm with owner"]
     G --> E
-    F -- "Có" --> H["Thiết kế policy mục tiêu + rollback"]
-    H --> I["Test allow/deny và triển khai từng phần"]
-    I --> J["Regression test, giám sát, cập nhật hồ sơ"]
+    F -- "Yes" --> H["Design target policy + rollback"]
+    H --> I["Test allow/deny and roll out incrementally"]
+    I --> J["Regression test, monitor, update records"]
 ~~~
 
-## 10. Mẫu bản ghi một rule có thể kiểm toán
+## 10. Sample auditable rule record
 
 ~~~yaml
 rule_id: FW-APP-014
@@ -308,113 +308,113 @@ validation:
   result: pending
 ~~~
 
-Đây là **mẫu minh họa**, không phải quy tắc đã cấu hình trong môi trường thật. Có thể bổ sung thời gian áp dụng, user group, application ID, object version, NAT context, kết quả kiểm thử và liên kết rule ID với audit logs. Tránh lưu mật khẩu hoặc bí mật vào metadata.
+This is an **illustrative template**, not a live production config. You can extend it with schedules, user groups, app IDs, object versions, NAT context, test outputs, and links from rule IDs to audit logs. Avoid storing passwords or secrets in metadata.
 
-## 11. Thu gọn rule mà không gây gián đoạn
+## 11. Consolidating rules without causing outages
 
-### 11.1. Đánh giá đồng thời hai loại rủi ro
+### 11.1. Weigh both risk sides simultaneously
 
-**Rủi ro nếu giữ rule** tăng theo độ nhạy của đích, mức phơi lộ nguồn, phạm vi quyền, khả năng bị lạm dụng và thiếu giám sát. **Rủi ro nếu xóa rule** phụ thuộc tác vụ đang dùng, đường DR/backup, quản trị dự phòng, thay đổi NAT/route và chính sách kết nối đã thiết lập.
+**Risk of keeping a rule** rises with destination sensitivity, source exposure, privilege breadth, abuse likelihood, and weak monitoring. **Risk of removing a rule** depends on active jobs, DR/backup paths, fallback admin access, NAT/routing shifts, and established connection policies.
 
-| Ứng viên | Rủi ro giữ | Rủi ro sửa/xóa | Hành động hợp lý |
+| Candidate | Risk of keeping | Risk of editing/deleting | Sound action |
 |---|---|---|---|
-| Internet → cổng quản trị rộng ngoài dự kiến | Rất cao | Có thể cao nếu kênh vận hành đang dùng | Xác nhận khẩn, xây đường quản trị phù hợp rồi thu hẹp |
-| Rule APP → DB bị trùng điều kiện nhưng khác log | Thấp/trung bình | Thấp/trung bình | So sánh logging và hiệu lực trước khi hợp nhất |
-| Rule backup không hit 30 ngày | Chưa rõ | Có thể cao khi cần khôi phục | Xác nhận lịch, owner và thử DR đúng quy trình |
-| Rule đối tác quá hạn | Có thể cao | Phải xác minh tác vụ đang mở | Tra hợp đồng và owner, thu hồi khi đủ bằng chứng |
-| Rule DNS tới resolver được duyệt | Có nhu cầu rõ | Cao nếu xóa nhầm | Giữ quyền tối thiểu, không gộp thành ANY |
+| Unexpected broad Internet → admin port | Very high | High if ops relies on it | Confirm urgently, build secure admin path, then narrow |
+| APP → DB rules with duplicate conditions but different logging | Low/medium | Low/medium | Compare logging and effective impact before merging |
+| Backup rule with 0 hits in 30 days | Unclear | Potentially high during recovery | Confirm schedule, owner, and DR test per procedure |
+| Expired partner rule | Potentially high | Must verify active jobs | Check contract and owner; retire once evidenced |
+| DNS rule to approved resolver | Clear business need | High if removed accidentally | Keep least privilege; do not merge into ANY |
 
-### 11.2. Kiểm thử cả ALLOW và DENY
+### 11.2. Test both ALLOW and DENY
 
-Ví dụ sau khi thu hồi quyền USER → DATA:
+Example after revoking USER → DATA access:
 
-| Test ID | Nguồn → Đích | Kỳ vọng | Bằng chứng tối thiểu |
+| Test ID | Source → Destination | Expected | Minimum evidence |
 |---|---|---|---|
-| ALLOW-01 | APP → DB TCP/5432 | Kết nối thành công | TCP connect, ứng dụng hoạt động, log allow tương ứng |
-| DENY-01 | USER → DB TCP/5432 | Chặn ở ranh giới | Firewall deny/counter khớp 5-tuple, không có session |
-| DENY-02 | GUEST → DB TCP/5432 | Chặn ở ranh giới | Log policy và nguồn thuộc đúng GUEST zone |
-| DENY-03 | WEB → DB TCP/5432 | Chặn kết nối trực tiếp | Xác minh đường đúng và log/capture liên quan |
-| ALLOW-02 | APP → resolver UDP/TCP 53 | DNS hoạt động | Truy vấn đến đúng resolver với phản hồi phù hợp |
+| ALLOW-01 | APP → DB TCP/5432 | Connection succeeds | TCP connect, app healthy, matching allow log |
+| DENY-01 | USER → DB TCP/5432 | Blocked at boundary | Firewall deny/counter matching 5-tuple, no session |
+| DENY-02 | GUEST → DB TCP/5432 | Blocked at boundary | Policy log and source confirmed in GUEST zone |
+| DENY-03 | WEB → DB TCP/5432 | Direct connection blocked | Verified correct path and supporting log/capture |
+| ALLOW-02 | APP → resolver UDP/TCP 53 | DNS works | Queries reach right resolver with valid responses |
 
-**Timeout không tự động chứng minh DENY.** Đích có thể tắt, route lỗi hoặc firewall nằm ngoài đường đi. Cần **positive control** từ nguồn được phép và log/capture tại đúng điểm kiểm soát. Ngược lại, HTTP 403 sau TCP/TLS thành công có thể chứng minh ứng dụng từ chối quyền, **không phải** bằng chứng phân đoạn mạng đã chặn.
+**A timeout does not automatically prove DENY.** The target might be down, routes broken, or the firewall off-path. Use a **positive control** from an authorized source alongside logs/captures at the exact checkpoint. Conversely, HTTP 403 after successful TCP/TLS proves application refusal—**not** network segmentation blocking.
 
-### 11.3. Phiên cũ và chiều phản hồi
+### 11.3. Existing sessions and return traffic
 
-Firewall stateful có thể giữ các phiên đã thiết lập trước khi rule đổi, tùy thiết bị và cấu hình. Kiểm tra bằng **kết nối NEW** sau thay đổi và quan sát state table khi cần. Không xóa conntrack trên production chỉ để chứng minh rule mới.
+Stateful firewalls may retain sessions established before a rule edit, depending on device and config. Test with **NEW connections** post-change and inspect state tables when needed. Never flush conntrack in production solely to prove a new rule works.
 
-Với ACL stateless, cần xét **cả chiều đi và chiều về**, đặc biệt các cổng nguồn động (ephemeral ports). NAT và định tuyến bất đối xứng có thể làm rule trông hợp lệ nhưng kết nối không hoạt động. Tất cả những yếu tố này cần đưa vào regression test.
+With stateless ACLs, verify **both forward and return directions**, especially ephemeral source ports. NAT and asymmetric routing can make valid-looking rules fail. Include all of these in regression tests.
 
-### 11.4. Rollback và vận hành
+### 11.4. Rollback and operations
 
-Lưu phiên bản policy trước thay đổi, xác minh đường truy cập quản trị, thống nhất cửa sổ thay đổi và người phụ trách. Triển khai theo nhóm rule có phạm vi vừa đủ quan sát. Theo dõi **DNS, IdP, VPN, health check, log, ứng dụng, backup** và truy cập của đối tác. Nếu phát hiện tác động ngoài dự kiến, sử dụng kế hoạch rollback đã chuẩn bị rồi phân tích nguyên nhân trước khi áp dụng lại.
+Snapshot policies before editing, verify out-of-band admin access, and align change windows and owners. Deploy in small, observable batches. Watch **DNS, IdP, VPN, health checks, logs, applications, backups**, and partner access. If unexpected issues arise, execute the prepared rollback plan and investigate root cause before re-applying.
 
-## 12. Ngăn rule sprawl tái diễn
+## 12. Preventing rule sprawl from recurring
 
-### 12.1. Chuẩn hóa yêu cầu mở rule
+### 12.1. Standardize rule requests
 
-Mỗi yêu cầu cần mô tả **source, destination, giao thức/cổng, chiều, zone, môi trường, mục đích, owner, thời hạn, người phê duyệt, test cases và kế hoạch thu hồi**. Không duyệt một yêu cầu chỉ ghi “mở port cho app” mà thiếu nguồn/đích và ranh giới.
+Every request must specify **source, destination, protocol/port, direction, zone, environment, purpose, owner, duration, approver, test cases, and retirement plan**. Reject vague tickets saying "open port for app" without sources, destinations, or boundaries.
 
-### 12.2. Ưu tiên phân đoạn theo ứng dụng và danh tính
+### 12.2. Prefer application- and identity-based segmentation
 
-Thay vì cho toàn subnet đến một vùng, mô tả **ứng dụng nào cần gọi dịch vụ nào**. Nhóm object, tag hoặc service identity có thể giảm nhu cầu sửa IP thủ công, nhưng chính bản thân nhóm cũng phải có owner và kiểm soát thành viên. Một nhóm quá lớn dùng chung cho mọi ứng dụng có thể làm quyền hiệu lực ngày càng rộng.
+Instead of opening whole subnets to a zone, state **which application must call which service**. Object groups, tags, or service identities reduce manual IP edits, provided groups themselves have owners and membership controls. One giant shared group across all apps gradually inflates everyone's effective access.
 
-### 12.3. Quản lý rule tạm thời
+### 12.3. Govern temporary rules
 
-Rule bảo trì, truy cập nhà thầu hoặc ứng cứu cần có **hạn hết hiệu lực, nhắc rà soát và người có quyền gia hạn**. Khi hết hạn, kiểm tra đang có tác vụ nào sử dụng rồi thu hồi có kiểm soát. Giữ lịch sử để lần sau không lặp lại cùng một ngoại lệ quá rộng.
+Maintenance, contractor, or incident rules require **expiration dates, review reminders, and authorized extenders**. At expiry, verify whether tasks still rely on the rule and retire it cleanly. Retain history so the same overly broad exception is not blindly repeated later.
 
-### 12.4. Policy as code và kiểm tra tự động
+### 12.4. Policy as code and automated checks
 
-Nếu nền tảng hỗ trợ IaC/Policy as Code, có thể review thay đổi qua version control và chạy kiểm tra đối với:
+Where platforms support IaC / Policy as Code, review changes through version control and run automated checks for:
 
-- Rule không có owner, purpose, expiration hoặc ticket.
-- Rule mới mở rộng ANY, CIDR hoặc service vào vùng DATA/MGMT.
-- Rule trùng lặp hoặc chồng lấn rõ ràng.
-- Rule thay đổi group dùng chung hoặc tham chiếu đối tượng không còn tồn tại.
-- Policy bỏ sót IPv6, egress hoặc luồng bắt buộc theo ma trận.
+- Rules missing owner, purpose, expiration, or ticket.
+- New rules opening ANY, wide CIDRs, or services into DATA/MGMT.
+- Obvious duplicates or overlaps.
+- Rules altering shared groups or referencing nonexistent objects.
+- Policies omitting IPv6, egress, or mandatory matrix flows.
 
-**Không tự động xóa rule chỉ vì linter báo redundant.** Công cụ có thể chưa mô hình hóa đúng NAT, time schedule, identity, connection state, FQDN động hoặc yêu cầu log. Vẫn cần owner review và kiểm thử đường mạng thực tế.
+**Never auto-delete a rule solely because a linter flags it as redundant.** Static tools may mismodel NAT, schedules, identity, connection state, dynamic FQDNs, or logging needs. Owner review and real path testing remain essential.
 
-### 12.5. Lịch rà soát theo mức rủi ro
+### 12.5. Risk-tiered review cadence
 
-Ngoại lệ tạm và quyền truy cập từ bên ngoài cần rà soát sớm, rule ảnh hưởng tài sản nhạy cảm phải có tiêu chí xác minh chặt chẽ, còn các rule nền ổn định có thể rà soát theo chu kỳ thích hợp. Lịch cụ thể tùy tổ chức; quan trọng hơn là **khi ứng dụng thay đổi, giải thể, chuyển môi trường hoặc hợp đồng kết thúc, quy trình cũng phải thu hồi quyền**.
+Temporary exceptions and external access rules need earlier reviews; rules touching sensitive assets require strict verification criteria, while stable baseline rules follow appropriate periodic cycles. Specific schedules depend on the organization; crucially, **whenever an application changes, retires, switches environments, or ends a contract, processes must also revoke its permissions**.
 
-## 13. Công cụ và bằng chứng hỗ trợ rà soát
+## 13. Tools and evidence supporting reviews
 
-| Nguồn bằng chứng | Cho biết điều gì | Giới hạn |
+| Evidence source | What it shows | Limitations |
 |---|---|---|
-| Running config / policy export | Rule đang bật, thứ tự, nhóm object, NAT, zone | Có thể không chứa điểm thực thi khác trên tuyến |
-| Hit counter / last hit | Rule có khớp traffic trong thời gian quan sát không | Counter reset, dữ liệu hiếm, log sampling |
-| Firewall allow/deny logs | Gói/phiên nào khớp rule nào, thời điểm nào | Có thể chỉ ghi một phần hoặc thiếu NAT context |
-| NetFlow/IPFIX/VPC flow logs | Luồng thực tế giữa các địa chỉ | Không tự chứng minh quyền hợp lệ ở tầng ứng dụng |
-| DNS, IdP, VPN, application logs | Phụ thuộc, tài khoản và hành vi nghiệp vụ | Phải khớp thời gian, định danh và địa chỉ dịch NAT |
-| CMDB, ticket, IaC history | Owner, mục đích và thay đổi đã duyệt | Có thể cũ hoặc thiếu thông tin |
-| Positive/negative connectivity tests | Đường được phép hoạt động và đường cấm bị chặn không | Phản ánh tuyến, bối cảnh và thời điểm đã test |
+| Running config / policy export | Enabled rules, order, object groups, NAT, zones | May omit other enforcement points along the path |
+| Hit counters / last hit | Whether rules matched traffic during observation | Counter resets, rare jobs, log sampling |
+| Firewall allow/deny logs | Which packets/sessions hit which rule and when | May be partial or lack NAT context |
+| NetFlow/IPFIX/VPC flow logs | Actual flows between addresses | Does not prove application-layer authorization |
+| DNS, IdP, VPN, application logs | Dependencies, accounts, and business actions | Must align timestamps, identities, and NAT addresses |
+| CMDB, tickets, IaC history | Owners, intent, and approved changes | May be stale or incomplete |
+| Positive/negative connectivity tests | Whether allowed paths work and prohibited paths block | Reflects tested path, context, and timestamp |
 
-### 13.1. Lệnh chỉ đọc trên Linux (nếu đang quản trị host phù hợp)
+### 13.1. Read-only Linux commands (when administering suitable hosts)
 
 ~~~bash
-# Đọc cấu hình nftables đang áp dụng trên host
+# Read active nftables ruleset on the host
 sudo nft list ruleset
 
-# Nếu hệ thống dùng iptables tương thích hoặc legacy
+# If using iptables-nft or legacy iptables
 sudo iptables -S
 
-# Xem rule IPv6 khi dùng ip6tables
+# Inspect IPv6 rules when using ip6tables
 sudo ip6tables -S
 
-# Xem đường đi theo routing table đến DB giả định
+# Check routing path to a hypothetical DB
 ip route get 10.30.10.15
 
-# Quan sát kết nối TCP hiện tại
+# Observe active TCP connections
 ss -tn
 ~~~
 
-Các lệnh này giúp **thu thập trạng thái**, không tự phát hiện chính xác shadowing. Nhiều hệ thống dùng chain/hook, eBPF, NAT và thiết bị trung gian, nên chỉ đọc một bảng lệnh không thể chứng minh toàn bộ đường đi đã an toàn.
+These commands **gather state**, without automatically detecting shadowing. Many environments use chains/hooks, eBPF, NAT, and intermediate appliances, so reading one command table never proves the entire path is secure.
 
-### 13.2. Mẫu log để truy vết rule gây mở quyền
+### 13.2. Log sample for tracing an over-permissive rule
 
 ~~~text
-# Bản ghi mô phỏng, không phải dữ liệu vận hành thật
+# Simulated record, not real operational data
 time=2026-11-28T04:00:00Z
 rule=FW-LEGACY-010
 src=10.10.50.21:51920
@@ -424,26 +424,26 @@ action=allow
 source_zone=USER
 destination_zone=DATA
 
-Nhận định cần xác minh:
-- Đây có phải phiên mới, và có NAT hay thay đổi địa chỉ không?
-- Rule 10 có mở rộng hơn ma trận lưu lượng được duyệt không?
-- Rule DENY cụ thể có bị rule trước che khuất không?
-- Có đường đi khác mà chính sách cần bao phủ không?
+Findings to verify:
+- Is this a new session, and was NAT or address translation involved?
+- Does Rule 10 exceed the approved traffic matrix?
+- Is a specific DENY rule shadowed by an earlier rule?
+- Are there alternate paths policy must also cover?
 ~~~
 
-Mỗi bằng chứng nên ghi **timestamp, rule ID, policy version, nguồn/đích/port/protocol, zone, chiều, NAT, session state** và người thực hiện kiểm thử. Tránh dùng log đơn lẻ để kết luận một rule không còn cần thiết.
+Every piece of evidence should note **timestamp, rule ID, policy version, source/dest/port/protocol, zones, direction, NAT, session state**, and tester. Avoid relying on a single isolated log to declare a rule unneeded.
 
-## 14. Rule sprawl trên cloud, Kubernetes, VPN và mạng không dây
+## 14. Rule sprawl in cloud, Kubernetes, VPNs, and wireless networks
 
-### 14.1. Security group và nhóm tài nguyên cloud
+### 14.1. Cloud security groups and resource groups
 
-Một group được gắn cho nhiều workload có thể khiến thay đổi một rule ảnh hưởng tất cả thành viên. Nhiều security group gắn chung một tài nguyên cũng có thể làm quyền allow được hợp nhất. Vì vậy, giảm số lượng group chưa chắc tốt nếu tạo ra nhóm “dùng chung mọi thứ”. Cần tổ chức group theo vai trò, theo dõi thành viên và xem quyền hiệu lực ở **đúng workload**.
+Attaching one group to many workloads means editing one rule affects all members. Attaching multiple security groups to one resource merges allow rules additively. Thus, reducing group count is not automatically better if it creates a "shared everything" group. Organize groups by role, monitor membership, and inspect effective permissions **per workload**.
 
 ### 14.2. Kubernetes NetworkPolicy
 
-NetworkPolicy chọn pod theo label/namespace và khai báo những traffic được phép. Nếu nhiều policy chọn cùng pod, các quyền allow thường cộng gộp. Một policy tên `default-deny` không phủ định được một rule allow khác. Nếu CNI không hỗ trợ NetworkPolicy, việc tạo tài nguyên không chứng minh traffic bị chặn.
+NetworkPolicies select pods by labels/namespaces and declare permitted traffic. When multiple policies match the same pod, allow rules typically add together. Naming a policy `default-deny` never negates another allow rule. If the CNI does not enforce NetworkPolicy, creating the resource does not mean traffic is blocked.
 
-Lệnh chỉ đọc để rà soát ban đầu:
+Read-only commands for initial inspection:
 
 ~~~bash
 kubectl get networkpolicy -A
@@ -451,32 +451,32 @@ kubectl get pods -n orders --show-labels
 kubectl describe networkpolicy -n orders
 ~~~
 
-Cần xác minh cả ingress và egress, label động, service/ClusterIP, CNI dataplane, luồng qua mesh hoặc load balancer. Không chuyển thuật toán rule first-match của firewall truyền thống sang NetworkPolicy.
+Check both ingress and egress, dynamic labels, Service/ClusterIP handling, CNI dataplanes, mesh traffic, and load balancers. Never transfer traditional first-match firewall algorithms onto NetworkPolicy.
 
-### 14.3. VPN và Wi-Fi
+### 14.3. VPN and Wi-Fi
 
-Sau khi người dùng xác thực VPN, chính sách vẫn nên giới hạn **chỉ các ứng dụng cần thiết**. Một rule “mọi nhóm VPN → toàn bộ intranet” có thể tạo quyền thừa. Tương tự, Wi-Fi khách/BYOD phải được phân đoạn khỏi mạng quản trị hoặc DATA phù hợp với yêu cầu; không gộp guest và staff vào cùng object nhóm chỉ để giảm số rule.
+After users authenticate to a VPN, policy should still restrict them to **only required applications**. A "all VPN groups → entire intranet" rule creates excess privilege. Similarly, guest/BYOD Wi-Fi must be segmented appropriately from management or DATA networks; never lump guests and staff into one group just to trim rule counts.
 
-### 14.4. IPv6, DNS và giao thức hỗ trợ
+### 14.4. IPv6, DNS, and supporting protocols
 
-Nếu kiểm kê chỉ tập trung IPv4, quyền IPv6 có thể bị bỏ quên. DNS cần cả UDP/TCP 53 trong các trường hợp phù hợp; QUIC dùng UDP/443; ICMPv4 Fragmentation Needed và ICMPv6 Packet Too Big quan trọng cho PMTUD, còn IPv6 Neighbor Discovery cần xử lý đúng vai trò. Khi thu gọn policy, đừng xóa các kết nối nền cần thiết chỉ vì chúng không phải traffic của ứng dụng chính.
+Auditing only IPv4 can leave IPv6 access unchecked. DNS needs both UDP/TCP 53 where appropriate; QUIC uses UDP/443; ICMPv4 Fragmentation Needed and ICMPv6 Packet Too Big are critical for PMTUD, while IPv6 Neighbor Discovery requires appropriate handling. When pruning policies, do not delete necessary infrastructure flows just because they are not primary app traffic.
 
-## 15. Ví dụ quy trình quản trị hoàn chỉnh
+## 15. Complete governance workflow example
 
-Giả sử một doanh nghiệp nhận thấy có nhiều rule cũ giữa các vùng USER, APP và DATA. Đội bảo mật muốn cải thiện chính sách trước khi triển khai thêm microsegmentation.
+Suppose an enterprise notices many legacy rules across USER, APP, and DATA zones. Security wants to clean up policies before rolling out further microsegmentation.
 
-**Giai đoạn 1 — Hiểu hiện trạng.** Xuất rulebase và object groups, xác định tuyến gói, NAT, policy hiện hành và owner. Liên hệ log/counters với CMDB và ma trận kết nối. Ghi lại rule thiếu thông tin thay vì tự điền owner theo suy đoán.
+**Phase 1 — Understand current state.** Export the rulebase and object groups, map packet paths, NAT, active policies, and owners. Link logs/counters to the CMDB and flow matrix. Flag undocumented rules rather than guessing owners.
 
-**Giai đoạn 2 — Chọn nhóm ứng viên.** Ưu tiên rule từ nguồn ít tin cậy đến DATA/MGMT, ngoại lệ tạm đã quá hạn và những rule first-match đang che quyết định chặn. Rule zero-hit nằm trong danh sách cần điều tra, không bị xóa hàng loạt.
+**Phase 2 — Select candidates.** Prioritize rules from low-trust sources into DATA/MGMT, expired temporary exceptions, and first-match rules shadowing denies. Place zero-hit rules on an investigation queue rather than bulk-deleting them.
 
-**Giai đoạn 3 — Mô hình hóa policy mục tiêu.** Chỉ giữ APP → DB theo giao thức cần thiết; tách quyền bastion, VPN, DNS, IdP và các dịch vụ nền; chuyển quyền rộng thành ngoại lệ có mục đích và chủ sở hữu.
+**Phase 3 — Model target policy.** Keep only APP → DB on required protocols; separate bastion, VPN, DNS, IdP, and infrastructure access; convert broad privileges into purposeful, owned exceptions.
 
-**Giai đoạn 4 — Xác minh.** Trước khi thay đổi, đo đường API → DB; USER → DB; GUEST → DB; dịch vụ DNS, log, backup. Sau khi deploy, lặp lại positive/negative tests, đối chiếu rule ID và thông số vận hành, xác định được điều kiện PASS/FAIL/INCONCLUSIVE.
+**Phase 4 — Verify.** Before changes, test API → DB, USER → DB, GUEST → DB, plus DNS, logging, and backups. Post-deploy, repeat positive/negative tests, verify rule IDs and operational metrics, and mark PASS/FAIL/INCONCLUSIVE.
 
-**Giai đoạn 5 — Duy trì.** Đính kèm kết quả vào change ticket, lưu diff và rollback plan, đặt hạn rà soát rule tạm, tích hợp review/policy checks vào quy trình tạo dịch vụ mới và ngừng sử dụng.
+**Phase 5 — Sustain.** Attach results to the change ticket, archive diffs and rollback plans, set review deadlines on temporary rules, and integrate policy reviews into service onboarding and retirement workflows.
 
 ~~~text
-# Biên bản ví dụ, tất cả dữ liệu đều giả định
+# Example record; all data is hypothetical
 Change: CHG-EXAMPLE-014
 Scope: USER / APP / DATA
 Candidate:
@@ -495,24 +495,24 @@ Evidence required:
 Status: PROPOSED, pending validation
 ~~~
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common misconceptions
 
-| Nhận định sai | Giải thích đúng |
+| Misconception | Accurate explanation |
 |---|---|
-| “Ít rule hơn chắc chắn an toàn hơn.” | Quyền hiệu lực và khả năng kiểm chứng mới là tiêu chí chính. |
-| “Rule có hit count bằng 0 thì được phép xóa.” | Cần xem lịch DR/backup, owner, thời gian đo và reset counters. |
-| “Đã viết rule DENY tức traffic bị chặn.” | ALLOW trước đó có thể che DENY trên first-match firewall. |
-| “Rule cùng IP/port là duplicate.” | Có thể khác zone, identity, schedule, NAT, log hoặc profile. |
-| “Gộp mọi object thành một group lớn giúp an toàn.” | Group quá rộng có thể mở thêm quyền cho tất cả rule tham chiếu. |
-| “Implicit deny đủ bảo vệ mọi đường.” | Quy tắc ALLOW phía trên và đường bypass vẫn phải được đánh giá. |
-| “Cloud SG có deny priority như firewall truyền thống.” | AWS SG chỉ có allow rules; xem quyền được hợp từ các group. |
-| “Không có log tức không có traffic.” | Log có thể chưa bật, bị sampling hoặc ở thiết bị khác. |
-| “Phân tích tự động chính xác mọi trường hợp.” | NAT, identity, object động và đường truyền có thể làm sai kết luận. |
-| “Xóa rule rồi test một lần là xong.” | Cần kiểm thử nhiều luồng, phiên mới, IPv6 và phụ thuộc ứng dụng. |
+| "Fewer rules are always safer." | Effective privileges and verifiability are the true criteria. |
+| "Rules with 0 hits can be deleted." | Check DR/backup schedules, owners, measurement window, and counter resets. |
+| "Writing a DENY rule means traffic is blocked." | An earlier ALLOW can shadow a DENY on first-match firewalls. |
+| "Rules with identical IP/port are duplicates." | Zones, identities, schedules, NAT, logging, or profiles may differ. |
+| "Merging all objects into one big group improves hygiene." | Overbroad groups inflate access across every referencing rule. |
+| "Implicit deny protects every path." | Preceding ALLOW rules and bypass paths must still be audited. |
+| "Cloud SGs support deny priorities like traditional firewalls." | AWS SGs have allow rules only; inspect combined group permissions. |
+| "No logs means no traffic." | Logging may be disabled, sampled, or captured on another device. |
+| "Automated analyzers are always right." | NAT, identities, dynamic objects, and routing can skew static analysis. |
+| "Delete a rule, test once, and you are done." | Verify multiple flows, new sessions, IPv6, and app dependencies. |
 
-## 17. Bài tập vận dụng
+## 17. Applied exercises
 
-**Bài 1 — Nhận diện shadowing.** Firewall first-match có:
+**Exercise 1 — Identifying shadowing.** A first-match firewall contains:
 
 ~~~text
 10 ALLOW 10.0.0.0/8   -> 10.30.0.0/16 TCP/443
@@ -520,41 +520,41 @@ Status: PROPOSED, pending validation
 30 DENY  ANY          -> ANY         ANY
 ~~~
 
-Máy `10.10.2.4` gọi `10.30.10.5:443` sẽ được xử lý bởi rule nào? **Đáp án:** rule 10, được ALLOW nếu các điều kiện khác tương đương, vì tập nguồn và đích của rule 20 nằm trong rule 10.
+Which rule handles host `10.10.2.4` calling `10.30.10.5:443`? **Answer:** rule 10, yielding ALLOW if other conditions match, because rule 20's source and destination fall inside rule 10.
 
-**Bài 2 — Duplicate hay không?** Hai rule giống IP/port, nhưng một rule chỉ áp dụng giờ bảo trì và một rule luôn hoạt động, với mức log khác. Có thể xóa một rule vì trùng không? **Gợi ý:** chưa; cần xét time schedule, logging, security profile, owner và thứ tự.
+**Exercise 2 — Duplicate or not?** Two rules share the same IP/port, yet one applies only during maintenance windows while the other is always active with different logging. Can one be deleted as a duplicate? **Hint:** not yet; evaluate schedule, logging, security profiles, owner, and ordering.
 
-**Bài 3 — Đọc chỉ số.** Trong 300 rule có 45 rule không có chủ sở hữu. Tỷ lệ bao nhiêu? Kết luận gì? **Đáp án:** 15% thiếu owner. Đây là khoảng trống quản trị, chưa chứng minh chính xác bao nhiêu rule có thể xóa.
+**Exercise 3 — Reading metrics.** Out of 300 rules, 45 lack an owner. What is the percentage and conclusion? **Answer:** 15% lack owners. This signals a governance gap, not exactly how many rules are safe to remove.
 
-**Bài 4 — Zero hit.** Rule backup không có hit trong tháng qua. Hãy liệt kê các bằng chứng cần thu thập. **Gợi ý:** lịch backup/DR, chủ hệ thống, chu kỳ truy cập, giai đoạn đo, log nguồn/đích và kịch bản kiểm thử phù hợp.
+**Exercise 4 — Zero hits.** A backup rule had no hits last month. List the evidence to collect. **Hint:** backup/DR schedules, system owner, access cadence, measurement window, source/target logs, and suitable test scenarios.
 
-**Bài 5 — AWS Security Group.** Một tài nguyên có hai SG, một SG cho phép chỉ từ APP và SG còn lại mở rộng từ toàn subnet USER. Kết quả effective allow có được giới hạn chỉ theo SG APP không? **Gợi ý:** không. Với AWS Security Group, các allow của các group gắn tài nguyên được hợp; phải thu hẹp quyền trong tất cả group liên quan.
+**Exercise 5 — AWS Security Groups.** A resource attaches two SGs: one allows only APP, and the other allows the entire USER subnet. Is effective allow restricted to APP? **Hint:** no. In AWS Security Groups, allows across attached SGs merge additively; tighten all attached groups.
 
-**Bài 6 — Negative test.** Sau khi thu hồi rule, USER → DB bị timeout nhưng DB cũng đang dừng dịch vụ. Có thể ghi PASS chặn kết nối không? **Gợi ý:** chưa; cần positive control từ APP và log/capture xác nhận điểm kiểm soát deny, nếu thiếu dữ liệu thì INCONCLUSIVE.
+**Exercise 6 — Negative test.** After revoking a rule, USER → DB times out, while the DB service is also stopped. Can you mark the block as PASS? **Hint:** not yet; you need a positive control from APP and logs/captures confirming the checkpoint denied it—otherwise mark INCONCLUSIVE.
 
-**Bài 7 — Rule tạm.** Một đối tác cần VPN để bảo trì 14 ngày. Hãy thiết kế hồ sơ rule gồm người sở hữu, nguồn/đích, cổng, điều kiện danh tính, thời hạn, kiểm tra và bước thu hồi. **Gợi ý:** ghi rõ phạm vi truy cập tối thiểu, MFA/thiết bị nếu có, ticket, ngày hết hạn và kiểm thử allow/deny trước, trong và sau đợt bảo trì.
+**Exercise 7 — Temporary rule.** A partner needs VPN access for 14 days of maintenance. Design a rule record with owner, source/destination, port, identity conditions, expiration, verification, and retirement steps. **Hint:** specify minimal access scope, MFA/device checks if applicable, ticket, expiry date, and allow/deny checks before, during, and after maintenance.
 
-## 18. Checklist rà soát trước khi hoàn tất
+## 18. Pre-completion review checklist
 
-- Đã biết **thiết bị thực thi, policy hiệu lực, zone, NAT, routing, thứ tự và identity**.
-- Đã phân loại các ứng viên **duplicate, overlap, shadowed, stale, overly permissive** theo đúng ngữ nghĩa nền tảng.
-- Rule cần thay đổi có **owner, mục đích, tình trạng phụ thuộc, bằng chứng và phê duyệt**.
-- Không dùng **0 hit** hoặc **timeout** đơn lẻ để quyết định xóa rule hay công nhận DENY.
-- Đã kiểm tra các phụ thuộc **DNS, VPN, IdP, backup, logging, DR, cloud, IPv4/IPv6**.
-- Có **positive và negative tests** cho ranh giới quan trọng, kèm kết quả PASS/FAIL/INCONCLUSIVE.
-- Có **phiên bản trước thay đổi, rollback, kênh quản trị an toàn** và người xử lý sự cố.
-- Đã xác minh **kết nối NEW**, xem xét phiên stateful cũ và kiểm tra hồi quy.
-- Rule còn lại có **ngày rà soát và chủ sở hữu** để hạn chế sprawl tái phát.
+- [ ] Identified **enforcing devices, effective policies, zones, NAT, routing, ordering, and identities**.
+- [ ] Classified **duplicate, overlap, shadowed, stale, and overly permissive** candidates per exact platform semantics.
+- [ ] Confirmed **owner, purpose, dependency status, evidence, and approval** for rules slated for change.
+- [ ] Never relied solely on **0 hits** or **timeouts** to delete rules or declare a DENY effective.
+- [ ] Checked dependencies across **DNS, VPN, IdP, backups, logging, DR, cloud, and IPv4/IPv6**.
+- [ ] Executed **positive and negative tests** for critical boundaries, recording PASS/FAIL/INCONCLUSIVE.
+- [ ] Prepared **pre-change snapshots, rollback plans, secure admin channels**, and incident contacts.
+- [ ] Verified **NEW connections**, accounted for existing stateful sessions, and ran regression checks.
+- [ ] Assigned **review dates and owners** to remaining rules to prevent sprawl from returning.
 
-**Ghi nhớ:** rule sprawl là hậu quả của việc cấp quyền mà thiếu quản trị vòng đời. Phương pháp bền vững là **chỉ mở đúng đường được phép, ghi rõ chủ sở hữu và mục đích, kiểm tra hiệu lực trước/sau thay đổi và thu hồi khi nhu cầu kết thúc**. Rulebase có chất lượng khi người vận hành có thể giải thích và chứng minh quyền truy cập thực sự đang tồn tại.
+**Key takeaway:** rule sprawl is the consequence of granting access without lifecycle governance. Sustainable hygiene means **opening only approved paths, documenting owners and intent, verifying before and after changes, and retiring access when needs end**. A rulebase is healthy when operators can explain and prove what access actually exists.
 
-### Tài liệu tham khảo
+### References
 
-- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): thiết kế, vận hành và bảo trì chính sách firewall.
-- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): least privilege, kiểm soát thay đổi và giám sát.
-- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): kiểm soát truy cập theo tài nguyên, danh tính và ngữ cảnh.
-- [NIST SP 800-115 — Technical Guide to Information Security Testing and Assessment](https://csrc.nist.gov/pubs/sp/800/115/final): kiểm thử và đánh giá an toàn kỹ thuật.
-- [AWS VPC — Security group rules](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html): mô hình stateful và quyền từ nhiều security group.
-- [AWS VPC — Network ACLs](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html): rule theo thứ tự và stateless.
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): cô lập workload và quyền ALLOW cộng gộp.
-- [Microsoft Learn — Azure Network Security Groups](https://learn.microsoft.com/en-us/azure/virtual-network/network-security-groups-overview): priority, default rules và chính sách hiệu lực.
+- [NIST SP 800-41 Rev. 1 — Guidelines on Firewalls and Firewall Policy](https://csrc.nist.gov/pubs/sp/800/41/r1/final): firewall policy design, operations, and maintenance.
+- [NIST SP 800-53 Rev. 5 — Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): least privilege, change control, and monitoring.
+- [NIST SP 800-207 — Zero Trust Architecture](https://csrc.nist.gov/pubs/sp/800/207/final): resource-, identity-, and context-based access control.
+- [NIST SP 800-115 — Technical Guide to Information Security Testing and Assessment](https://csrc.nist.gov/pubs/sp/800/115/final): technical security testing and evaluation.
+- [AWS VPC — Security group rules](https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html): stateful model and additive permissions across security groups.
+- [AWS VPC — Network ACLs](https://docs.aws.amazon.com/vpc/latest/userguide/vpc-network-acls.html): ordered and stateless rules.
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): workload isolation and additive ALLOW rules.
+- [Microsoft Learn — Azure Network Security Groups](https://learn.microsoft.com/en-us/azure/virtual-network/network-security-groups-overview): priorities, default rules, and effective policy.

@@ -1,175 +1,175 @@
-# Identity proofing privacy: bảo vệ dữ liệu khi xác minh danh tính
+# Identity Proofing Privacy: Protecting Data During Identity Verification
 
-## 1. Xác minh danh tính tạo ra một vùng dữ liệu nhạy cảm
+## 1. Identity Proofing Creates a Sensitive Data Zone
 
-Identity proofing là quá trình thiết lập mức tin cậy rằng một chủ thể có mối liên hệ phù hợp với danh tính hoặc những thuộc tính mà họ khai báo. Tùy dịch vụ, quá trình này có thể dựa vào tài liệu, nguồn dữ liệu đáng tin cậy, một bên xác minh hoặc sự kết hợp nhiều phương thức.
+Identity proofing is the process of establishing confidence that a subject has an appropriate association with the identity or attributes they claim. Depending on the service, this process may rely on documents, authoritative data sources, a verification provider, or a combination of methods.
 
-Trong IAM, xác minh danh tính có thể hỗ trợ tạo tài khoản, liên kết với hồ sơ có sẵn, khôi phục truy cập hoặc thực hiện một nghiệp vụ cần mức tin cậy cao hơn. Nó không nhất thiết phải xuất hiện ở mọi lần đăng nhập.
+In IAM, identity proofing can support account creation, linking to an existing profile, access recovery, or performing a business action requiring higher assurance. It does not necessarily occur at every sign-in.
 
-Quá trình này có thể thu thập ảnh giấy tờ, ảnh khuôn mặt, video, thông tin liên hệ hoặc thuộc tính cá nhân. Những dữ liệu đó có thể bị sao chép, liên kết hoặc sử dụng ngoài mục đích nếu thiết kế chỉ chú ý tới kết quả “xác minh thành công”.
+This process may collect document images, facial photos, videos, contact info, or personal attributes. Those data elements can be copied, correlated, or used outside their intended purpose if the design focuses only on the "verification succeeded" outcome.
 
-Identity proofing privacy là việc kiểm soát dữ liệu và tác động tới quyền riêng tư trong toàn bộ quá trình: quyết định có cần xác minh không, cần chứng cứ nào, ai được xem, bên nào nhận dữ liệu và khi nào dữ liệu kết thúc vòng đời.
+Identity proofing privacy is controlling data and privacy impact across the entire process: deciding whether verification is needed, what evidence is required, who may view it, which parties receive the data, and when the data ends its lifecycle.
 
-Ví dụ xuyên suốt: An Bình cung cấp cổng quản lý hợp đồng. Một số thao tác cần xác nhận người dùng có liên hệ với hồ sơ đối tác đã tồn tại. Nhóm IAM cần đạt mục tiêu đó mà không biến mọi tài khoản thành một kho lưu đầy đủ giấy tờ cá nhân.
+Running example: An Binh provides a contract management portal. Certain operations require confirming that a user is associated with an existing partner record. The IAM team must achieve that goal without turning every account into a complete archive of personal identity documents.
 
-## 2. Phân biệt proofing, authentication và authorization
+## 2. Distinguishing Proofing, Authentication, and Authorization
 
-Ba hoạt động này có liên quan nhưng không thay thế nhau:
+These three activities are related but do not substitute for one another:
 
-| Hoạt động | Câu hỏi được trả lời | Ví dụ |
+| Activity | Question Answered | Example |
 | --- | --- | --- |
-| Identity proofing | Có cơ sở nào để tin chủ thể gắn với danh tính hoặc thuộc tính được khai báo? | Đối chiếu chứng cứ và xác minh người đang làm thủ tục có liên hệ phù hợp |
-| Authentication | Chủ thể hiện tại có chứng minh được quyền kiểm soát phương tiện xác thực đã gắn với tài khoản không? | Đăng nhập bằng khóa xác thực hoặc các yếu tố đã đăng ký |
-| Authorization | Chủ thể được phép làm gì trong ngữ cảnh hiện tại? | Được xem hoặc phê duyệt một hợp đồng cụ thể |
+| Identity proofing | Is there basis to trust the subject is bound to the claimed identity or attributes? | Checking evidence and verifying the applicant has an appropriate association |
+| Authentication | Does the current subject prove control over the authenticator bound to the account? | Signing in with a security key or registered factors |
+| Authorization | What is the subject permitted to do in the current context? | Allowed to view or approve a specific contract |
 
-Một tài khoản đã xác minh danh tính không mặc nhiên được cấp quyền quản trị. Một phiên đăng nhập có MFA cũng không tự chứng minh mọi thuộc tính trong hồ sơ là đúng.
+An identity-proofed account is not automatically granted administrative privileges. A login session with MFA also does not prove every attribute in the profile is accurate.
 
-Tương tự, xác minh một thuộc tính không đồng nghĩa đã xác minh mọi khía cạnh của một con người. Có thể chỉ cần xác nhận người đó thuộc một tổ chức, vượt một ngưỡng tuổi hoặc có liên hệ với một hồ sơ cụ thể.
+Similarly, verifying one attribute does not mean every aspect of a person has been verified. You might only need to confirm the person belongs to an organization, exceeds an age threshold, or is linked to a specific record.
 
-Cần đặt tên kết quả theo phạm vi thực sự được kiểm tra. Một cờ chung như “verified user” dễ bị các dịch vụ hiểu rộng hơn bằng chứng ban đầu.
+Name outcomes according to the scope actually checked. A generic flag like `verified user` is easily interpreted by services more broadly than the original evidence warrants.
 
-## 3. Bắt đầu bằng câu hỏi có cần thu thập danh tính thật không
+## 3. Starting with Whether Collecting Real-World Identity Is Necessary
 
-Không phải mọi tài khoản đều cần giấy tờ hoặc tên ngoài đời. Mức xác minh nên phục vụ nhu cầu của luồng và tác động khi nhận diện sai.
+Not every account requires documents or a real-world legal name. Verification strength should serve the flow's needs and the impact of misidentification.
 
-Một số câu hỏi thiết kế:
+Design questions include:
 
-- Nghiệp vụ cần biết chính xác người này là ai hay chỉ cần một thuộc tính?
-- Có thể dùng tài khoản của tổ chức hoặc một nguồn tin cậy đã có không?
-- Có thể xác minh quan hệ với hồ sơ mà không nhận bản sao toàn bộ giấy tờ không?
-- Dữ liệu đã có ở nơi khác có thực sự cần được sao chép về IAM không?
-- Phương thức được chọn có phù hợp với những nhóm người dùng thực tế không?
-- Nếu không xác minh được, có đường xử lý khác với phạm vi rõ ràng không?
+- Does the business process need to know exactly who this person is, or only a single attribute?
+- Can an organizational account or an existing trusted source be used?
+- Can association with a record be verified without receiving a copy of the entire document?
+- Does data already residing elsewhere genuinely need to be copied into IAM?
+- Is the chosen method suitable for the actual user populations?
+- If verification cannot complete, is there an alternative path with a clear scope?
 
-Ví dụ, một diễn đàn nội bộ chỉ cần kiểm tra thành viên còn thuộc tổ chức có thể không cần thu ảnh giấy tờ cá nhân. Một luồng khác cần đối chiếu người đại diện với hồ sơ đối tác có thể cần chứng cứ khác.
+For example, an internal forum that only needs to check whether a member still belongs to the organization may not need personal ID photos. Another flow needing to match a representative against a partner record may require different evidence.
 
-Không dùng quy tắc “càng nhiều tài liệu càng an toàn” như một mặc định. Thu thêm dữ liệu làm tăng lượng thông tin cần bảo vệ, nhưng chưa chắc làm tăng độ tin cậy đúng với rủi ro cần xử lý.
+Do not use "more documents equals more security" as a default rule. Collecting extra data increases the volume of information needing protection without necessarily increasing confidence proportional to the risk being addressed.
 
-Nếu cần nâng mức xác minh ở một thời điểm, có thể tổ chức luồng riêng cho thao tác đó. Không nhất thiết yêu cầu toàn bộ người dùng nộp cùng một tập chứng cứ ngay khi tạo tài khoản.
+If verification needs to be stepped up at a specific point, a dedicated flow can be arranged for that operation. It is not necessary to require every user to submit the same evidence bundle immediately upon account creation.
 
-## 4. Xem quyền riêng tư theo từng bước của quy trình
+## 4. Examining Privacy Step by Step Across the Workflow
 
-Một quy trình minh họa:
+An illustrative workflow:
 
 ~~~mermaid
 flowchart TD
-    A[Xác định mục tiêu và phạm vi] --> B[Chọn phương thức và chứng cứ cần thiết]
-    B --> C[Thu thập có kiểm soát]
-    C --> D[Kiểm tra chứng cứ và nguồn]
-    D --> E[Xác minh liên hệ với chủ thể]
-    E --> F[Ra quyết định theo phạm vi]
-    F --> G[Gắn kết quả với đúng tài khoản]
-    G --> H[Kết thúc vòng đời dữ liệu tạm và lưu phần cần thiết]
+    A[Define goal and scope] --> B[Choose required method and evidence]
+    B --> C[Controlled collection]
+    C --> D[Check evidence and source]
+    D --> E[Verify association with subject]
+    E --> F[Make scoped decision]
+    F --> G[Bind outcome to right account]
+    G --> H[End temporary data lifecycle and retain needed parts]
 ~~~
 
-Mỗi bước có rủi ro riêng:
+Each step carries distinct risks:
 
-| Bước | Vấn đề riêng tư cần kiểm soát |
+| Step | Privacy Issue to Control |
 | --- | --- |
-| Chọn chứng cứ | Thu quá nhiều thông tin so với mục tiêu |
-| Thu thập | Tải nhầm, truyền qua kênh không phù hợp hoặc lộ trong log |
-| Kiểm tra chứng cứ | Trích xuất thêm trường không cần thiết |
-| Xác minh liên hệ với chủ thể | Thu ảnh hoặc sinh trắc học vượt nhu cầu |
-| Ra quyết định | Biến đánh giá cục bộ thành hồ sơ suy luận quá rộng |
-| Gắn kết quả | Liên kết nhầm tài khoản hoặc tạo định danh dùng chung ngoài dự kiến |
-| Lưu giữ và kết thúc | Bản sao tạm, dữ liệu bên nhận hoặc backup tồn tại lâu hơn thiết kế |
+| Choosing evidence | Collecting too much information relative to the goal |
+| Collection | Wrongful upload, transmission over unsuitable channel, or exposure in logs |
+| Checking evidence | Extracting additional unnecessary fields |
+| Verifying association with subject | Collecting photos or biometrics beyond need |
+| Decision-making | Turning a localized assessment into an overly broad inferred profile |
+| Binding outcome | Mis-linking accounts or creating unintended shared identifiers |
+| Retention and termination | Temporary copies, recipient data, or backups persisting longer than designed |
 
-Kiểm tra tài liệu có vẻ hợp lệ và xác minh người đang làm thủ tục có liên hệ với tài liệu là những việc khác nhau. Chỉ kiểm tra được một bước thì không nên ghi kết quả như đã hoàn tất toàn bộ quá trình.
+Checking that a document appears valid and verifying that the applicant is associated with that document are different tasks. If only one step was checked, do not record the outcome as completing the entire process.
 
-Một kết quả không xác định cũng cần được thể hiện riêng với kết quả bị từ chối. Lỗi mạng, ảnh không đọc được và chứng cứ không đạt điều kiện không phải cùng một nguyên nhân.
+An indeterminate result must also be represented separately from a rejected result. Network errors, unreadable images, and failing evidence conditions are not the same cause.
 
-## 5. Giảm thiểu chứng cứ và thuộc tính được xử lý
+## 5. Minimizing Evidence and Processed Attributes
 
-Với mỗi trường dữ liệu, nên xác định câu hỏi mà trường đó giúp trả lời.
+For each data field, identify the question that field helps answer.
 
-| Nhu cầu | Hướng giảm dữ liệu cần xem xét |
+| Need | Data Reduction Approach to Consider |
 | --- | --- |
-| Kiểm tra một ngưỡng tuổi | Nhận kết quả đáp ứng ngưỡng nếu phù hợp, thay vì chuyển ngày sinh tới mọi ứng dụng |
-| Xác minh quan hệ với tổ chức | Dùng thuộc tính hoặc xác nhận từ nguồn tổ chức có thẩm quyền |
-| Đối chiếu hồ sơ đã có | Dùng những trường cần cho phép đối chiếu, không sao chép toàn bộ hồ sơ |
-| Giải thích một quyết định | Giữ kết quả và tham chiếu cần thiết thay vì mặc định giữ ảnh chứng cứ |
-| Ngăn sử dụng lặp không phù hợp | Xác định cơ chế và phạm vi đối chiếu riêng, tránh tạo kho định danh chung không kiểm soát |
+| Checking an age threshold | Receive a threshold-met outcome where appropriate, instead of forwarding date of birth to all apps |
+| Verifying organizational affiliation | Use attributes or confirmation from an authoritative org source |
+| Matching an existing record | Use fields needed for matching; do not copy the entire record |
+| Explaining a decision | Keep the outcome and necessary references instead of retaining evidence images by default |
+| Preventing improper repeated use | Define dedicated matching mechanism and scope; avoid creating an uncontrolled shared identity store |
 
-Bảng nêu các lựa chọn thiết kế, không khẳng định lúc nào cũng có thể loại bỏ dữ liệu gốc. Một bước kiểm tra có thể cần tiếp cận dữ liệu chi tiết trong thời gian xử lý. Khi đó, cần giới hạn nơi xử lý, người xem và thời gian tồn tại của dữ liệu.
+This table lists design options; it does not claim source data can always be eliminated. A verification step may need access to detailed data during processing. In that case, restrict processing locations, viewers, and data lifetime.
 
-Che hoặc cắt bớt trường trên tài liệu chỉ phù hợp nếu phương thức kiểm tra vẫn thực hiện được đúng mục tiêu. Không hướng dẫn người dùng tự loại bỏ những phần mà quy trình thực sự cần để đánh giá chứng cứ.
+Masking or redacting fields on a document is appropriate only if the verification method can still achieve its goal. Do not instruct users to redact parts that the process actually needs to evaluate evidence.
 
-Dữ liệu OCR cũng là một bản sao cần quản lý. Xóa ảnh nhưng giữ toàn bộ văn bản trích xuất trong một bảng khác chưa làm lượng thông tin được giữ giảm đi như mong muốn.
+OCR text is also a copy requiring management. Deleting the image while keeping all extracted text in another table has not reduced retained information as intended.
 
-Dữ liệu dẫn xuất, như điểm so khớp, dấu hiệu nghi ngờ hoặc quan hệ giữa các hồ sơ, cũng có thể nhạy cảm. Không chỉ lập danh mục cho ảnh đầu vào mà bỏ qua những kết quả được tạo trong quá trình xử lý.
+Derived data—such as match scores, suspicion flags, or relationships between records—can also be sensitive. Do not inventory only input images while ignoring outputs generated during processing.
 
-## 6. Thu thập và lưu tạm theo đúng phiên xác minh
+## 6. Collecting and Temporarily Storing Bound to the Verification Session
 
-Dữ liệu nộp lên cần được gắn với đúng chủ thể và đúng phiên proofing. Một file được tải thành công chưa có nghĩa nó đã thuộc về tài khoản đúng.
+Submitted data must be bound to the right subject and the right proofing session. A successfully uploaded file does not mean it already belongs to the right account.
 
-Các kiểm soát kỹ thuật cần xem xét gồm:
+Technical controls to consider include:
 
-- Xác thực hoặc xác nhận ngữ cảnh phù hợp trước khi cho nộp chứng cứ.
-- Ràng buộc lượt tải lên với phiên xác minh phía server.
-- Giới hạn loại tệp, dung lượng và số lần thử theo thiết kế.
-- Dùng định danh lưu trữ không chứa số giấy tờ hoặc thông tin cá nhân.
-- Kiểm soát quyền đọc đối tượng và thời hạn truy cập.
-- Bảo vệ dữ liệu khi truyền và lưu.
-- Tách khu vực dữ liệu tạm khỏi nơi lưu kết quả lâu hơn.
+- Authenticate or confirm appropriate context before permitting evidence submission.
+- Bind uploads to a server-side verification session.
+- Enforce file type, size, and retry limits per design.
+- Use storage identifiers containing no document numbers or personal information.
+- Control object read permissions and access expirations.
+- Protect data in transit and at rest.
+- Separate temporary staging areas from longer-term result storage.
 
-Nếu sử dụng đường dẫn tải lên có khả năng cấp quyền truy cập, đường dẫn đó cần được bảo vệ như một thông tin nhạy cảm. Không đưa nó vào log chung, công cụ phân tích trang hoặc thông báo hỗ trợ có phạm vi người xem rộng.
+If using upload URLs that grant access capability, protect those URLs as sensitive information. Do not put them into general logs, page analytics tools, or support notifications with broad viewer scopes.
 
-Không lưu ảnh giấy tờ vào đường dẫn công khai chỉ vì tên file khó đoán. Khó đoán tên không thay thế kiểm tra quyền.
+Do not store document images at public paths solely because filenames are hard to guess. Unpredictable filenames do not substitute for permission checks.
 
-Luồng xử lý cũng cần quản lý các bản sao trung gian: file tạm của bộ xử lý ảnh, văn bản OCR, cache trình xem tài liệu, hàng đợi và đầu vào gửi tới nhà cung cấp xác minh.
+Processing flows must also manage intermediate copies: temporary files from image processors, OCR text, document-viewer caches, queues, and inputs sent to verification providers.
 
-Với một lần thử bị hủy hoặc hết hạn, cần có cơ chế kết thúc dữ liệu tạm. Không để file chỉ bị “mất liên kết với phiên” rồi tồn tại vô hạn trong kho lưu trữ.
+For canceled or expired attempts, establish mechanisms to terminate temporary data. Do not leave files merely "unlinked from the session" and sitting indefinitely in storage.
 
-## 7. Sinh trắc học cần được đánh giá theo nhu cầu cụ thể
+## 7. Biometrics Must Be Evaluated Against Specific Needs
 
-Một số quy trình có thể dùng ảnh khuôn mặt, so khớp với ảnh trên tài liệu hoặc kiểm tra dấu hiệu người thật. Những phương thức này tạo thêm dữ liệu và rủi ro cần đánh giá.
+Some workflows may use facial photos, matching against document photos, or liveness checks. Those methods create additional data and risks that require evaluation.
 
-Cần phân biệt ảnh đầu vào, video, đặc trưng hoặc mẫu sinh trắc được suy ra và kết quả so khớp. Chúng không phải cùng một loại dữ liệu và có thể tồn tại ở các hệ thống khác nhau.
+Distinguish input photos, videos, derived biometric features or templates, and match outcomes. They are not the same data type and may reside in different systems.
 
-Những câu hỏi cần làm rõ:
+Questions to clarify:
 
-| Câu hỏi | Ý nghĩa đối với thiết kế |
+| Question | Design Implication |
 | --- | --- |
-| Vì sao cần phương thức này? | Tránh thu sinh trắc chỉ vì tích hợp có sẵn |
-| Phương thức kiểm tra được điều gì? | Không diễn giải điểm so khớp thành bảo đảm tuyệt đối |
-| Dữ liệu gốc và mẫu được lưu ở đâu? | Xác định phạm vi cần bảo vệ và kết thúc vòng đời |
-| Có chuyển tới bên khác không? | Kiểm soát bản sao và cách sử dụng tiếp theo |
-| Người không thực hiện được có đường thay thế nào? | Giảm việc ép người dùng lặp lại một phương thức không phù hợp |
-| Có dùng dữ liệu để phát triển mô hình không? | Nhận diện một hoạt động khác cần được xác lập riêng |
+| Why is this method needed? | Avoid collecting biometrics merely because an integration offers it |
+| What does the method actually check? | Do not interpret a match score as an absolute guarantee |
+| Where are raw data and templates stored? | Define protection scope and lifecycle termination |
+| Is it transferred to other parties? | Control copies and subsequent usage |
+| What fallback exists for users who cannot complete it? | Avoid forcing users to repeat an unsuitable method |
+| Is the data used to develop models? | Identify a separate activity that must be established independently |
 
-Ảnh hoặc đặc trưng khuôn mặt không thể được đổi đơn giản như đổi mật khẩu. Vì vậy, hậu quả của việc lộ dữ liệu cần được cân nhắc ngay từ lựa chọn kiến trúc.
+Facial images or features cannot be changed simply like changing a password. Therefore, the consequences of data exposure must be weighed right from architectural selection.
 
-Kiểm tra người thật và so khớp không phải bảo đảm không thể bị đánh lừa. Hệ thống cũng có thể từ chối nhầm hoặc không xử lý được do thiết bị, ánh sáng hoặc những điều kiện khác. Luồng xử lý cần phân biệt các trường hợp và có cách hỗ trợ phù hợp.
+Liveness and matching checks are not guarantees against spoofing. Systems can also falsely reject or fail to process due to devices, lighting, or other conditions. Workflows must distinguish these cases and provide appropriate support paths.
 
-Một kết quả proofing không nên trở thành cơ sở để tự động gắn thêm các suy luận không cần thiết về người dùng. Dữ liệu được nộp để xác minh danh tính không mặc nhiên là dữ liệu huấn luyện hoặc phân tích cho mục tiêu khác.
+A proofing outcome should not become the basis for automatically attaching unnecessary inferences about a user. Data submitted for identity verification is not implicitly training or analytics data for other goals.
 
-## 8. Giới hạn nhà cung cấp và người đánh giá thủ công
+## 8. Constraining External Providers and Manual Reviewers
 
-Dùng một nhà cung cấp bên ngoài không làm biến mất trách nhiệm thiết kế đường đi của dữ liệu. Cần biết dữ liệu nào được gửi, bên nào thực sự xử lý và phần nào được giữ sau khi hoàn tất.
+Using an external provider does not eliminate responsibility for designing the data path. Know which data is sent, who actually processes it, and what portion is retained after completion.
 
-Các nội dung cần làm rõ với từng tích hợp:
+Items to clarify for each integration:
 
-- Tập dữ liệu đầu vào và kết quả đầu ra.
-- Mục đích sử dụng của từng loại dữ liệu.
-- Bản sao tạm, bản sao lưu và dữ liệu dẫn xuất.
-- Quyền truy cập của người vận hành hoặc người đánh giá.
-- Điều kiện lưu giữ, kết thúc và cách xác nhận.
-- Việc sử dụng dữ liệu cho hoạt động khác.
-- Cách xử lý lỗi, tranh chấp kết quả và sự cố dữ liệu.
+- Input dataset and output results.
+- Usage purpose of each data category.
+- Temporary copies, backups, and derived data.
+- Access permissions of operators or reviewers.
+- Retention, termination conditions, and confirmation methods.
+- Whether data is used for other activities.
+- Handling of errors, disputed outcomes, and data incidents.
 
-Không gửi toàn bộ hồ sơ IAM chỉ để gọi một dịch vụ kiểm tra tài liệu. Bên nhận nên có đúng dữ liệu cần cho chức năng mà nó được giao.
+Do not send the entire IAM profile just to call a document verification service. A recipient should receive only the data needed for its assigned function.
 
-Đánh giá thủ công có thể cần thiết trong một số luồng, nhưng tạo ra quyền xem dữ liệu nhạy cảm. Có thể giới hạn người đánh giá theo vai trò, vụ việc, thời gian và loại trường được xem.
+Manual review may be necessary in some flows, but it creates access to sensitive data. Reviewers can be restricted by role, case, time window, and visible field types.
 
-Các thao tác mở chi tiết, bỏ che thông tin, tải xuống hoặc xuất hàng loạt cần có quyền riêng phù hợp. Người hỗ trợ tài khoản không mặc nhiên cần quyền tải mọi ảnh chứng cứ.
+Opening full details, unmasking info, downloading, or bulk exporting require separate appropriate permissions. Account support staff do not inherently need permission to download all evidence images.
 
-Nên tránh chuyển giấy tờ qua chat cá nhân hoặc đính kèm vào ticket chung để giải quyết nhanh một trường hợp. Cần có đường hỗ trợ trong phạm vi được kiểm soát, với khả năng đối chiếu ai đã xem dữ liệu và vì sao.
+Avoid passing documents via personal chat or attaching them to shared tickets just to resolve a case quickly. Provide a controlled support channel with traceability of who viewed the data and why.
 
-## 9. Lưu kết quả đúng phạm vi thay vì phân phối chứng cứ
+## 9. Storing Scoped Outcomes Instead of Distributing Evidence
 
-Nhiều ứng dụng chỉ cần kết quả một phép xác minh, không cần ảnh giấy tờ hoặc dữ liệu sinh trắc đã dùng để tạo kết quả.
+Many applications need only the outcome of a verification, not the document images or biometric data used to produce it.
 
-Một bản ghi kết quả minh họa:
+An illustrative outcome record:
 
 ~~~json
 {
@@ -187,129 +187,129 @@ Một bản ghi kết quả minh họa:
 }
 ~~~
 
-Các giá trị là dữ liệu giả. Tham chiếu chứng cứ không được tự nó cấp quyền đọc chứng cứ.
+Values are mock data. An evidence reference must not by itself grant permission to read the evidence.
 
-Bản ghi trên nói về một mối liên hệ trong một luồng cụ thể. Nó không tuyên bố người dùng đã được xác minh mọi thuộc tính, đủ điều kiện cho mọi nghiệp vụ hoặc có quyền truy cập mọi hồ sơ đối tác.
+The record above describes a specific relationship within a specific workflow. It does not claim the user has had all attributes verified, is eligible for every business action, or has permission to access every partner record.
 
-Ứng dụng dùng kết quả cần biết:
+Applications consuming the result need to know:
 
-| Nội dung | Lý do |
+| Item | Reason |
 | --- | --- |
-| Ai đưa ra kết quả | Xác định nguồn có được tin cậy cho mục tiêu này không |
-| Kết quả gắn với tài khoản nào | Tránh sử dụng cho chủ thể khác |
-| Thuộc tính hoặc quan hệ nào đã được kiểm tra | Tránh diễn giải quá phạm vi |
-| Kết quả được tạo khi nào | Đánh giá độ mới theo chính sách |
-| Quy trình và phiên bản nào được dùng | Hiểu cơ sở đánh giá |
-| Bên nào được nhận và sử dụng | Hạn chế chuyển tiếp hoặc tái sử dụng |
-| Trạng thái hiện tại của kết quả | Xử lý khi kết quả bị thay thế hoặc không còn được chấp nhận |
+| Who issued the result | Determine whether the source is trusted for this goal |
+| Which account the result binds to | Avoid applying it to another subject |
+| Which attributes or relationships were checked | Avoid interpreting beyond scope |
+| When the result was generated | Assess freshness per policy |
+| Which workflow and version were used | Understand the evaluation basis |
+| Which parties may receive and use it | Restrict forwarding or reuse |
+| Current status of the result | Handle cases where the result is superseded or no longer accepted |
 
-Nếu chuyển kết quả qua thông điệp hoặc assertion, cần kiểm tra tính toàn vẹn, nguồn phát hành, bên nhận, ràng buộc với chủ thể và thời gian theo cơ chế được chọn.
+If results are passed via messages or assertions, check integrity, issuer, recipient, subject binding, and timestamps per the chosen mechanism.
 
-Tái sử dụng một kết quả phù hợp có thể giảm việc nộp lại chứng cứ, nhưng không nên trở thành định danh chung giúp mọi bên theo dõi cùng một cá nhân. Cần xem xét các tham chiếu riêng theo phạm vi và giới hạn khả năng liên kết.
+Reusing a suitable result can reduce resubmitting evidence, but it should not become a shared global identifier enabling all parties to track the same individual. Consider scoped references and limit linkability.
 
-## 10. Gắn kết quả với tài khoản mà không tạo đường chiếm đoạt
+## 10. Binding Outcomes to Accounts Without Creating Takeover Paths
 
-Proofing có thể đúng ở bước đánh giá chứng cứ nhưng sai khi liên kết tài khoản.
+Proofing can succeed at evidence evaluation yet fail at account binding.
 
-Ví dụ, tài liệu của một người được xác minh, nhưng kết quả lại gắn vào phiên do người khác kiểm soát. Hoặc một thao tác liên kết hai tài khoản sử dụng email trùng mà không có bằng chứng phù hợp về quyền kiểm soát và mối liên hệ.
+For example, one person's document is verified, yet the outcome gets attached to a session controlled by someone else. Or an operation links two accounts using matching emails without proper proof of control and association.
 
-Cần kiểm soát các điểm chuyển từ proofing sang tài khoản:
+Control the handoff points from proofing to the account:
 
-- Kết quả gắn với phiên và chủ thể nào ngay từ đầu.
-- Khi nào được phép xác nhận liên kết.
-- Ai có quyền thay đổi đích liên kết.
-- Cách xử lý retry, hết hạn và kết quả đến muộn.
-- Bằng chứng nào cần có khi kết hợp hoặc tách tài khoản.
-- Thông báo nào giúp chủ tài khoản nhận ra thay đổi không mong muốn.
+- Which session and subject the outcome binds to from the start.
+- When confirming a link is permitted.
+- Who has permission to change the link target.
+- How retries, expirations, and late-arriving results are handled.
+- What evidence is required when merging or splitting accounts.
+- Which notifications help account owners notice unwanted changes.
 
-Không chỉ dựa vào một trường định danh có thể được thay đổi hoặc tái cấp để gắn chứng cứ với tài khoản lâu dài.
+Do not rely solely on a mutable or reassignable identifier field to bind evidence to an account long-term.
 
-Thông báo cũng cần tiết chế dữ liệu. Thông báo một lượt xác minh hoặc liên kết tài khoản không cần đính kèm bản sao giấy tờ, số giấy tờ đầy đủ hoặc ảnh khuôn mặt.
+Notifications must also exercise data restraint. A notification of a verification or account-linking event does not need attached document copies, full document numbers, or facial images.
 
-Quy trình khôi phục sau khi mất phương tiện xác thực cần được đánh giá như một luồng riêng. Không tự động chấp nhận ảnh giấy tờ gửi cho bộ phận hỗ trợ như bằng chứng đủ để thay credential hoặc chiếm quyền kiểm soát tài khoản.
+Recovery workflows after losing authenticators must be evaluated as a separate flow. Do not automatically accept document photos sent to support as sufficient proof to replace credentials or take over account control.
 
-## 11. Vòng đời chứng cứ, dữ liệu dẫn xuất và audit
+## 11. Lifecycle of Evidence, Derived Data, and Audits
 
-Không phải mọi loại dữ liệu trong proofing đều cần giữ cùng thời gian.
+Not every data type in proofing needs to be kept for the same duration.
 
-| Dữ liệu | Câu hỏi về vòng đời |
+| Data | Lifecycle Question |
 | --- | --- |
-| Ảnh hoặc video đầu vào | Còn cần sau khi ra quyết định không? |
-| Văn bản OCR | Có trường nào còn cần, và bản đầy đủ được xử lý ra sao? |
-| Mẫu hoặc đặc trưng sinh trắc | Có cần lưu hay chỉ xử lý tạm? |
-| Điểm và lý do quyết định | Giữ mức chi tiết nào để giải thích và đối chiếu? |
-| Kết quả proofing | Còn được dùng cho luồng nào và tới điều kiện nào? |
-| Audit truy cập chứng cứ | Giữ gì để kiểm soát việc xem và xử lý dữ liệu? |
-| Bản sao tại bên cung cấp | Ai thực hiện kết thúc và có bằng chứng gì? |
+| Input photos or video | Still needed after the decision is made? |
+| OCR text | Which fields remain needed, and how is the full text handled? |
+| Biometric templates or features | Need storage or only ephemeral processing? |
+| Decision scores and reasons | What granularity is kept for explanation and reconciliation? |
+| Proofing result | Which flows may still use it and until what condition? |
+| Evidence access audit | What is retained to govern viewing and handling of data? |
+| Copies at provider | Who executes termination and with what confirmation? |
 
-Cần phân biệt việc làm một chứng cứ hết hiệu lực, cấm sử dụng kết quả và xóa dữ liệu lưu trữ. Đổi một cờ trạng thái chưa chứng minh dữ liệu đã bị xóa khỏi các bản sao.
+Distinguish invalidating an evidence record, prohibiting use of a result, and deleting stored data. Flipping a status flag does not prove data was deleted from copies.
 
-Ngược lại, xóa chứng cứ không nhất thiết đồng nghĩa phải làm biến mất mọi dấu vết tối thiểu về việc một quyết định đã xảy ra. Phần còn giữ cần có mục đích, phạm vi, quyền và lịch kết thúc rõ ràng.
+Conversely, deleting evidence does not necessarily mean erasing every minimal trace that a decision occurred. Retained portions need clear purposes, scopes, permissions, and termination schedules.
 
-Không dùng lý do chống gian lận để mặc định lưu mọi tài liệu vô hạn. Nếu cần dữ liệu cho hoạt động đó, xác định cụ thể phần cần giữ, người được dùng và điều kiện xem xét lại.
+Do not invoke anti-fraud as a default reason to retain all documents indefinitely. If data is needed for that activity, specify exactly what must be kept, who may use it, and review conditions.
 
-Cần quản lý cả phiên bị hủy, bị từ chối và chưa hoàn tất. Những phiên này vẫn có thể chứa tài liệu thật của người dùng.
+Manage canceled, rejected, and incomplete sessions as well. Those sessions can still hold real user documents.
 
-Đối với backup và phục hồi, phải tính tới khả năng dữ liệu đã kết thúc vòng đời xuất hiện trở lại. Quy trình phục hồi cần áp dụng những giới hạn hiện hành trước khi đưa dữ liệu trở lại luồng sử dụng.
+For backups and restoration, account for the possibility that lifecycle-expired data reappears. Restore procedures must apply current restrictions before returning data to active usage flows.
 
-## 12. Cung cấp thông tin và đường hỗ trợ có ý nghĩa
+## 12. Providing Meaningful Information and Support Paths
 
-Người dùng nên hiểu họ được yêu cầu làm gì trước khi nộp dữ liệu, thay vì chỉ thấy một nút chấp nhận chung.
+Users should understand what they are being asked to do before submitting data, rather than seeing only a generic accept button.
 
-Những nội dung cần diễn đạt rõ gồm:
+Points to articulate clearly include:
 
-- Mục đích của lần xác minh.
-- Loại chứng cứ hoặc thuộc tính cần cung cấp.
-- Bên nào tham gia xử lý.
-- Dữ liệu nào được giữ và vòng đời được quản lý như thế nào.
-- Điều gì xảy ra khi quá trình không hoàn tất.
-- Đường hỗ trợ hoặc phương thức khác khi phù hợp.
+- The purpose of the verification attempt.
+- Types of evidence or attributes to provide.
+- Which parties participate in processing.
+- Which data is retained and how its lifecycle is managed.
+- What happens when the process does not complete.
+- Support paths or alternative methods where appropriate.
 
-Giải thích rõ không tự thay thế các kiểm soát kỹ thuật. Một màn hình mô tả dữ liệu chỉ dùng cho xác minh phải phù hợp với cấu hình thực tế của hệ thống và bên cung cấp.
+Clear explanations do not substitute for technical controls. A screen stating data is used solely for verification must align with actual system and provider configurations.
 
-Không yêu cầu người dùng tiếp tục tải thêm tài liệu mà không nêu được thông tin còn thiếu. Việc thử lại nhiều lần có thể làm lượng dữ liệu tăng lên trong khi không giải quyết được nguyên nhân thất bại.
+Do not keep asking users to upload more documents without specifying what information is missing. Repeated retries can multiply stored data without resolving the failure cause.
 
-Cần có cách xử lý kết quả không xác định hoặc bị đánh giá sai, với quyền xem dữ liệu giới hạn cho người hỗ trợ. Sửa một sai sót không nên đòi hỏi người dùng gửi chứng cứ qua một kênh ít kiểm soát hơn.
+Provide a way to handle indeterminate or mis-evaluated outcomes, with restricted data access for support staff. Fixing an error should not force users to send evidence over a less controlled channel.
 
-## 13. Tình huống tại An Bình
+## 13. Scenario at An Binh
 
-An Bình ban đầu nhận ảnh giấy tờ qua ticket hỗ trợ để liên kết người dùng với hồ sơ đối tác. Ảnh được lưu trong ticket, văn bản OCR ở một bảng riêng và toàn bộ kết quả được đưa vào log.
+An Binh initially accepted document photos via support tickets to link users with partner records. Photos were saved in tickets, OCR text in a separate table, and full results were written to logs.
 
-Thiết kế này tạo ra nhiều bản sao mà người vận hành khó xác định hết. Mỗi lần xử lý lỗi, thêm nhân viên lại có thể xem tài liệu.
+This design created multiple copies operators could scarcely track. Each time an error was handled, additional staff could view the documents.
 
-Nhóm IAM chuyển sang luồng có phạm vi rõ:
+The IAM team shifted to a clearly scoped flow:
 
-| Thành phần | Cách xử lý |
+| Component | Handling Approach |
 | --- | --- |
-| Bước bắt đầu | Xác định rõ phiên và hồ sơ đối tác cần liên kết |
-| Thu thập | Nhận chứng cứ qua luồng được kiểm soát |
-| Xử lý | Chỉ gửi trường cần thiết tới thành phần xác minh |
-| Hỗ trợ | Cho người được giao vụ việc xem phần cần thiết |
-| Kết quả cho ứng dụng | Trả quan hệ đã xác minh và tham chiếu phù hợp |
-| Log | Ghi mốc xử lý, kết quả và tham chiếu, không ghi ảnh hoặc OCR đầy đủ |
-| Kết thúc | Dọn dữ liệu tạm và áp dụng vòng đời cho phần được giữ |
+| Initiation step | Clearly identify session and partner record to link |
+| Collection | Receive evidence through a controlled flow |
+| Processing | Send only needed fields to the verification component |
+| Support | Allow staff assigned to the case to view only necessary portions |
+| Result for application | Return verified association and appropriate reference |
+| Logs | Record processing milestones, outcome, and reference—no images or full OCR |
+| Completion | Clean up temporary data and apply lifecycle to retained parts |
 
-Một ứng dụng khác sau đó muốn dùng ảnh đã nộp để cá nhân hóa giao diện. Nhóm không coi việc ảnh đang tồn tại là đủ để chuyển nó. Đề xuất sử dụng mới được xem xét trước khi có thay đổi luồng dữ liệu.
+Another application later wanted to use submitted photos to personalize UI avatars. The team did not treat the photos' existence as sufficient reason to transfer them. The proposed new use was reviewed before any data flow change.
 
-Khi nhà cung cấp trả lỗi không xác định, hệ thống ghi đúng trạng thái và hướng người dùng tới bước hỗ trợ thích hợp. Nó không mặc định coi người dùng gian lận hoặc yêu cầu lặp lại vô hạn cùng một phương thức.
+When the provider returns an indeterminate error, the system records the accurate status and directs the user to an appropriate support step. It does not assume the user is fraudulent or demand infinite retries of the same method.
 
-Ứng dụng hợp đồng chỉ nhận kết quả cần cho việc liên kết hồ sơ. Quyền xem hoặc phê duyệt hợp đồng vẫn được đánh giá riêng theo chính sách truy cập.
+The contracts application receives only the outcome needed to link the record. Permissions to view or approve contracts are still evaluated separately under access policy.
 
-## 14. Những điểm cần kiểm tra trong thiết kế
+## 14. Design Checkpoints
 
-| Tình huống | Điều cần bảo đảm |
+| Scenario | What to Ensure |
 | --- | --- |
-| Một luồng không cần danh tính thật | Không tự thu giấy tờ chỉ vì chức năng có sẵn |
-| Người dùng nộp chứng cứ | File gắn với đúng phiên và không công khai |
-| Tài liệu có nhiều trường | Chỉ xử lý và chuyển tiếp phần cần thiết |
-| OCR hoặc xử lý ảnh tạo file trung gian | Bản sao trung gian có quyền và vòng đời |
-| Có so khớp khuôn mặt | Phân biệt dữ liệu gốc, đặc trưng và kết quả |
-| Nhân viên hỗ trợ mở hồ sơ | Quyền và audit phù hợp với vụ việc |
-| Nhà cung cấp hoàn tất xử lý | Biết dữ liệu còn ở đâu và được dùng thế nào |
-| Kết quả được gửi sang ứng dụng | Phạm vi, nguồn, chủ thể và độ mới được kiểm tra |
-| Phiên bị hủy hoặc hết hạn | Dữ liệu tạm không bị bỏ lại vô thời hạn |
-| Có đề xuất tái sử dụng dữ liệu | Xem xét trước khi sao chép hoặc phân phối |
-| Khôi phục dữ liệu từ backup | Giới hạn và vòng đời hiện hành tiếp tục được áp dụng |
-| Kiểm tra log và telemetry | Không xuất hiện credential, ảnh hoặc hồ sơ dư thừa |
+| Flow does not require real-world identity | Do not collect documents automatically just because capability exists |
+| User submits evidence | File binds to the right session and is non-public |
+| Document contains many fields | Process and forward only necessary portions |
+| OCR or image processing creates intermediate files | Intermediate copies have permissions and lifecycles |
+| Facial matching is used | Distinguish raw data, features, and match results |
+| Support staff opens a case | Permissions and audit match the case |
+| Provider completes processing | Know where data remains and how it is used |
+| Outcome is sent to application | Scope, source, subject, and freshness are verified |
+| Session is canceled or expires | Temporary data is not left behind indefinitely |
+| Data reuse is proposed | Review before copying or distributing |
+| Restoring data from backup | Current limits and lifecycles continue to apply |
+| Inspecting logs and telemetry | No credentials, photos, or redundant profiles appear |
 
-Bảo vệ quyền riêng tư trong identity proofing bắt đầu từ việc chỉ xác minh điều thực sự cần và kết thúc bằng kiểm soát những dữ liệu còn lại sau quyết định. Một kết quả đáng tin cậy, đúng phạm vi và gắn với đúng tài khoản thường hữu ích cho IAM hơn việc phân phối rộng rãi toàn bộ chứng cứ đã dùng để tạo ra nó.
+Protecting privacy in identity proofing starts with verifying only what is truly needed and ends with controlling what data remains after the decision. A trustworthy, properly scoped result bound to the right account is usually more useful to IAM than broadly distributing all evidence used to produce it.

@@ -1,79 +1,79 @@
-# Đăng nhập bằng MFA — Case study thiết kế luồng xác thực cho một nền tảng SaaS
+# MFA Login — Case Study on Designing an Authentication Flow for a SaaS Platform
 
-## Bối cảnh
+## Context
 
-Công ty Sao Mai vận hành một nền tảng SaaS quản lý đơn hàng và dữ liệu khách hàng cho nhiều doanh nghiệp. Người dùng đăng nhập bằng email và password. Một số khách hàng yêu cầu bật xác thực đa yếu tố (MFA) vì tài khoản có thể xem thông tin cá nhân, xuất dữ liệu hoặc thay đổi người thụ hưởng thanh toán. Đội vận hành cũng có tài khoản quản trị có quyền cấu hình tenant, quản lý nhân viên và tích hợp dịch vụ.
+Sao Mai operates a multi-tenant SaaS platform for managing orders and customer data across enterprises. Users log in with email and password. Several customers require enabling multi-factor authentication (MFA) because accounts can view personal information, export data, or change payment beneficiaries. The operations team also holds administrative accounts authorized to configure tenants, manage staff, and integrate services.
 
-Phiên bản đầu của hệ thống chỉ kiểm tra password rồi tạo session cookie. Sau một đợt credential stuffing, Sao Mai quyết định triển khai MFA. Đội dự án phải giải quyết nhiều câu hỏi cùng lúc: yếu tố thứ hai nào được chấp nhận, lúc nào yêu cầu MFA, làm thế nào tránh tạo session trước khi hoàn tất challenge, recovery ra sao khi người dùng mất điện thoại, và làm sao chứng minh các API phía sau thật sự yêu cầu mức xác thực phù hợp.
+The initial version of the system only verified the password and then created a session cookie. Following a credential stuffing wave, Sao Mai decided to roll out MFA. The project team had to resolve multiple questions simultaneously: which second factors are acceptable, when to require MFA, how to prevent creating a session before completing the challenge, how recovery works when a user loses their phone, and how to prove that downstream APIs actually enforce the required authentication level.
 
-Case study này mô tả cách phân tích và thiết kế một luồng đăng nhập MFA có thể triển khai. Các tên tổ chức, endpoint, ngưỡng và dữ liệu ví dụ đều là giả định phục vụ học tập; khi áp dụng thực tế cần hiệu chỉnh theo threat model, quy mô, chính sách và nghĩa vụ tuân thủ của tổ chức.
+This case study describes how to analyze and design an implementable MFA login flow. Organization names, endpoints, thresholds, and sample data are fictional for learning purposes; in real-world applications, they must be calibrated to the organization's threat model, scale, policies, and compliance obligations.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sao Mai đặt ra các mục tiêu:
+Sao Mai set the following objectives:
 
-1. Giảm nguy cơ account takeover khi password bị lộ hoặc tái sử dụng.
-2. Không cấp session đầy đủ cho tới khi hoàn thành mọi yếu tố bắt buộc.
-3. Hỗ trợ TOTP cho giai đoạn chuyển đổi và passkey cho người dùng có authenticator tương thích.
-4. Yêu cầu xác thực mạnh hơn cho tài khoản quản trị và thao tác nhạy cảm.
-5. Bảo vệ enrollment, replacement, recovery và revoke của authenticator.
-6. Không tiết lộ tài khoản có tồn tại hay không qua login hoặc recovery error.
-7. Có audit, monitoring, runbook và test chứng minh policy được thực thi.
+1. Reduce account takeover risk when passwords are leaked or reused.
+2. Never issue a full session until all required factors are completed.
+3. Support TOTP during a transition period and passkeys for users with compatible authenticators.
+4. Require stronger authentication for administrative accounts and sensitive operations.
+5. Protect authenticator enrollment, replacement, recovery, and revocation.
+6. Never disclose whether an account exists through login or recovery errors.
+7. Maintain audits, monitoring, runbooks, and tests proving policy enforcement.
 
-Phạm vi gồm browser login, API session, MFA challenge, passkey, recovery code, account recovery và session lifecycle. Luồng service-to-service được đề cập ở phần liên quan, nhưng không dùng MFA người dùng cho workload; workload cần identity và credential riêng.
+The scope covers browser login, API sessions, MFA challenges, passkeys, recovery codes, account recovery, and session lifecycle. Service-to-service flows are mentioned where relevant, but human user MFA is not used for workloads; workloads require separate identities and credentials.
 
-### Ngoài phạm vi
+### Out of Scope
 
-- Thiết kế identity proofing cho việc mở tài khoản mới.
-- Định nghĩa chi tiết mọi yêu cầu pháp lý của từng quốc gia/ngành.
-- Triển khai một IdP hoặc thư viện WebAuthn cụ thể.
-- Quyết định một ngưỡng risk score phù hợp cho mọi tenant.
+- Designing identity proofing for opening new accounts.
+- Detailed definitions of every national or industry legal requirement.
+- Implementing a specific IdP or WebAuthn library.
+- Determining a single risk score threshold suitable for all tenants.
 
-## 2. Các chủ thể và tài sản cần bảo vệ
+## 2. Principals and Assets to Protect
 
-### Chủ thể
+### Principals
 
-| Chủ thể | Vai trò | Quyền điển hình |
+| Principal | Role | Typical Permissions |
 | --- | --- | --- |
-| Customer user | Nhân viên của khách hàng | Xem/tạo đơn hàng, cập nhật dữ liệu trong tenant |
-| Tenant admin | Quản trị tenant | Mời/xóa user, quản lý role, cấu hình MFA |
-| Sao Mai operator | Nhân viên vận hành nền tảng | Hỗ trợ và xử lý sự cố theo quyền giới hạn |
-| Identity service | Thành phần xác minh credential và phát session/token | Tạo challenge, kiểm tra proof, quản lý session |
-| Risk service | Phân tích tín hiệu đăng nhập | Gợi ý allow, step-up hoặc deny theo policy |
-| Notification service | Gửi thông báo bảo mật | Gửi email/push sau sự kiện đã commit |
+| Customer user | Customer's employee | View/create orders, update data within a tenant |
+| Tenant admin | Tenant administrator | Invite/remove users, manage roles, configure MFA |
+| Sao Mai operator | Platform operations staff | Support and incident handling with restricted permissions |
+| Identity service | Verifies credentials and issues sessions/tokens | Issues challenges, validates proofs, manages sessions |
+| Risk service | Analyzes login signals | Recommends allow, step-up, or deny per policy |
+| Notification service | Sends security notifications | Sends email/push after committed events |
 
-### Tài sản
+### Assets
 
-- Dữ liệu khách hàng, đơn hàng và thông tin thanh toán.
-- Password verifier và credential metadata.
-- TOTP secret, passkey public key/credential record và recovery code verifier.
-- Pre-authentication state, MFA challenge và session cookie.
-- Access token, refresh token và token family.
-- Email/phone recovery và liên kết external identity.
-- Audit log, risk signal, policy configuration và signing key.
+- Customer data, orders, and payment information.
+- Password verifiers and credential metadata.
+- TOTP secrets, passkey public keys/credential records, and recovery code verifiers.
+- Pre-authentication state, MFA challenges, and session cookies.
+- Access tokens, refresh tokens, and token families.
+- Recovery email/phone and external identity links.
+- Audit logs, risk signals, policy configurations, and signing keys.
 
-### Mức tác động
+### Impact Level
 
-Tài khoản customer user có thể truy cập dữ liệu trong một tenant. Tenant admin có thể thay đổi quyền của nhiều người. Sao Mai operator có thể tác động nhiều tenant nên cần kiểm soát đặc quyền riêng, phishing-resistant MFA và quy trình approval. Không áp dụng cùng một mức session và recovery cho mọi nhóm.
+Customer user accounts can access data within one tenant. Tenant admins can modify permissions for many users. Sao Mai operators can impact multiple tenants and therefore require dedicated privileged controls, phishing-resistant MFA, and approval workflows. The same session and recovery level must not be applied uniformly to every group.
 
-## 3. Threat model
+## 3. Threat Model
 
-Đội dự án xác định các mối đe dọa chính:
+The project team identified the primary threats:
 
-| Mối đe dọa | Kịch bản | Kiểm soát chính |
+| Threat | Scenario | Primary Controls |
 | --- | --- | --- |
-| Credential stuffing | Attacker thử password từ các vụ rò rỉ khác | MFA, breached-password defense, rate limit, bot detection |
-| Password phishing | Người dùng nhập password vào trang giả | Passkey/WebAuthn, domain education, risk controls |
-| OTP phishing/relay | Attacker lấy TOTP rồi chuyển tiếp trong thời gian mã còn hiệu lực | Passkey ưu tiên, challenge binding, rate limit, short window |
-| MFA fatigue | Attacker gửi nhiều push để người dùng bấm approve | Không dùng push approval đơn giản làm phương thức chính; number matching và giới hạn challenge |
-| Session theft | Malware lấy cookie sau login | Secure/HttpOnly/SameSite, short lifetime phù hợp, revoke, device/risk monitoring |
-| Replay | Challenge hoặc OTP đã dùng được gửi lại | One-time consume, nonce, atomic state transition |
-| Recovery abuse | Attacker chiếm email hoặc lừa support để reset MFA | Recovery proofing, hold, notification, dual control |
-| Account enumeration | Error khác nhau tiết lộ email có tài khoản | Response parity, timing controls, generic public errors |
-| Privilege escalation | User thường tự khai role/tenant hoặc dùng session yếu cho admin API | Authorization server-side, step-up, tenant binding |
-| Dependency outage | IdP/MFA provider timeout khiến hệ thống bỏ qua MFA | Fail closed hoặc trạng thái retryable, không fail-open |
+| Credential stuffing | Attackers try passwords from other breaches | MFA, breached-password defense, rate limits, bot detection |
+| Password phishing | Users enter passwords on a fake page | Passkey/WebAuthn, domain education, risk controls |
+| OTP phishing/relay | Attackers capture TOTP and relay it while valid | Prefer passkeys, challenge binding, rate limits, short window |
+| MFA fatigue | Attackers spam pushes hoping a user clicks approve | Avoid simple push approval as primary; number matching and challenge limits |
+| Session theft | Malware steals cookies after login | Secure/HttpOnly/SameSite, appropriate short lifetime, revocation, device/risk monitoring |
+| Replay | A used challenge or OTP is resubmitted | One-time consumption, nonce, atomic state transition |
+| Recovery abuse | Attackers compromise email or trick support to reset MFA | Recovery proofing, holds, notifications, dual control |
+| Account enumeration | Different errors reveal whether an email has an account | Response parity, timing controls, generic public errors |
+| Privilege escalation | Regular users assert roles/tenants or use weak sessions for admin APIs | Server-side authorization, step-up, tenant binding |
+| Dependency outage | IdP/MFA provider timeout causes system to skip MFA | Fail closed or retryable state, never fail-open |
 
-### Ranh giới tin cậy
+### Trust Boundaries
 
 ~~~mermaid
 flowchart TD
@@ -93,96 +93,96 @@ flowchart TD
     N --> NS[Email / push provider]
 ~~~
 
-Browser, email inbox và mạng người dùng không được coi là trusted environment. Gateway phải xóa các identity header do client tự gửi. API phải xác minh session/token và áp dụng authorization; không tin rằng request đã đi qua gateway thì mặc nhiên hợp lệ.
+The browser, email inbox, and user network are not considered trusted environments. The gateway must strip any identity headers self-asserted by clients. APIs must verify sessions/tokens and enforce authorization; never assume a request that passed through the gateway is inherently valid.
 
-## 4. Yêu cầu xác thực theo nhóm người dùng và hành động
+## 4. Authentication Requirements by User Group and Action
 
-Sao Mai xác định policy mẫu:
+Sao Mai defined a sample policy:
 
-| Nhóm/hành động | Yêu cầu |
+| Group/Action | Requirement |
 | --- | --- |
-| Customer user đăng nhập | Password + một MFA factor đã đăng ký, hoặc passkey theo profile được chấp nhận |
-| Tenant admin đăng nhập | MFA bắt buộc; ưu tiên passkey/security key chống phishing |
-| Sao Mai operator | Phishing-resistant MFA, tài khoản đặc quyền riêng và privileged access workflow |
-| Xem dữ liệu thông thường | Session hợp lệ và authorization theo tenant/role |
-| Export dữ liệu lớn | Step-up gần thời điểm thao tác, risk check và audit |
-| Thêm/xóa authenticator | Re-authentication đủ mạnh, notification và audit |
-| Đổi email/phone recovery | Step-up, kiểm tra risk và thông báo tới kênh cũ/mới |
-| Tạo API key hoặc OAuth client | Step-up; giới hạn scope và hiển thị secret một lần theo policy |
-| Service gọi service | Workload identity/mTLS hoặc token federation; không dùng MFA tương tác |
+| Customer user login | Password + one enrolled MFA factor, or a passkey meeting an accepted profile |
+| Tenant admin login | Mandatory MFA; prefer phishing-resistant passkeys/security keys |
+| Sao Mai operator | Phishing-resistant MFA, separate privileged account, and privileged access workflow |
+| Normal data viewing | Valid session and tenant/role authorization |
+| Bulk data export | Step-up close to the operation, risk check, and audit |
+| Add/remove authenticator | Sufficiently strong re-authentication, notification, and audit |
+| Change recovery email/phone | Step-up, risk check, and notification to old/new channels |
+| Create API key or OAuth client | Step-up; limit scope and display secret once per policy |
+| Service-to-service call | Workload identity/mTLS or token federation; no interactive MFA |
 
-Policy này là quyết định sản phẩm giả định. Nếu tổ chức có yêu cầu assurance cụ thể từ tiêu chuẩn hoặc hợp đồng, phải ánh xạ policy tới đúng profile và phiên bản áp dụng.
+This policy represents fictional product decisions. If an organization has specific assurance requirements from standards or contracts, the policy must map to the exact applicable profile and version.
 
-## 5. Chọn phương thức MFA
+## 5. Selecting MFA Methods
 
-Sao Mai hỗ trợ hai hướng:
+Sao Mai supports two tracks:
 
-### TOTP trong giai đoạn chuyển đổi
+### TOTP During Transition
 
-TOTP có ưu điểm là tương thích với nhiều ứng dụng authenticator và không cần push provider. Tuy nhiên, mã TOTP có thể bị phishing hoặc relay. Vì vậy Sao Mai dùng TOTP như một phương thức MFA được chấp nhận cho nhóm phù hợp, nhưng không gọi nó là phishing-resistant.
+TOTP has the advantage of broad compatibility with authenticator apps and requires no push provider. However, TOTP codes can be phished or relayed. Therefore, Sao Mai uses TOTP as an accepted MFA method for appropriate groups, without classifying it as phishing-resistant.
 
-Các yêu cầu:
+Requirements:
 
-- TOTP secret được sinh ngẫu nhiên, mã hóa khi lưu và chỉ hiển thị trong enrollment một lần.
-- Enrollment chỉ active sau khi người dùng xác minh một mã hợp lệ.
-- Challenge gắn với principal, purpose, pre-auth session và expiry.
-- Một time-step đã được chấp nhận không được dùng lại cho cùng factor.
-- Rate limit theo account, source và challenge.
-- Không ghi seed hoặc OTP vào log, trace hay support ticket.
+- TOTP secrets are randomly generated, encrypted at rest, and displayed only once during enrollment.
+- Enrollment becomes active only after the user verifies a valid code.
+- Challenges are bound to principal, purpose, pre-auth session, and expiry.
+- An accepted time-step cannot be reused for the same factor.
+- Rate limits per account, source, and challenge.
+- Never write seeds or OTPs to logs, traces, or support tickets.
 
 ### Passkey/WebAuthn
 
-Passkey được khuyến nghị cho user có thiết bị tương thích và bắt buộc cho một số nhóm đặc quyền theo policy. WebAuthn ràng buộc proof với RP ID/origin và challenge nên chống phishing tốt hơn OTP khi được triển khai đúng.
+Passkeys are recommended for users with compatible devices and required for certain privileged groups per policy. WebAuthn binds proofs to the RP ID/origin and challenge, providing stronger phishing resistance than OTPs when properly implemented.
 
-Các yêu cầu:
+Requirements:
 
-- Server tạo challenge ngẫu nhiên, ngắn hạn và one-time.
-- Kiểm tra origin, RP ID hash, challenge, credential ID, chữ ký và user verification theo policy.
-- Credential phải được gắn với đúng principal.
-- Enrollment/replacement yêu cầu re-authentication đủ mạnh.
-- Private key không được gửi về server; server lưu public key và metadata cần thiết.
-- Revocation phía server được áp dụng cho credential record và session liên quan.
+- Server generates random, short-lived, one-time challenges.
+- Validate origin, RP ID hash, challenge, credential ID, signature, and user verification per policy.
+- Credentials must be bound to the correct principal.
+- Enrollment/replacement requires sufficiently strong re-authentication.
+- Private keys are never sent to the server; the server stores public keys and required metadata.
+- Server-side revocation applies to credential records and associated sessions.
 
-### Push MFA không phải mặc định
+### Push MFA Not Default
 
-Sao Mai chưa chọn push approval một chạm làm phương thức chính vì nguy cơ MFA fatigue. Nếu bổ sung trong tương lai, phải có number matching, context hiển thị rõ, giới hạn challenge và telemetry phát hiện approve sau chuỗi deny/timeout.
+Sao Mai did not choose one-tap push approval as a primary method due to MFA fatigue risks. If added in the future, it must include number matching, clear context display, challenge limits, and telemetry detecting approvals following deny/timeout sequences.
 
-## 6. Trạng thái của luồng đăng nhập
+## 6. Login Flow State Machine
 
-Luồng login được mô hình hóa thành state machine để tránh cấp session quá sớm:
+The login flow is modeled as a state machine to prevent premature session issuance:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> ANONYMOUS
-    ANONYMOUS --> PASSWORD_VERIFIED: password hợp lệ
-    ANONYMOUS --> PASSKEY_VERIFIED: passkey assertion hợp lệ
-    ANONYMOUS --> DENIED: password sai / account không đủ điều kiện
-    PASSWORD_VERIFIED --> MFA_PENDING: policy yêu cầu MFA
-    MFA_PENDING --> AUTHENTICATED: proof MFA hợp lệ và consume thành công
-    PASSKEY_VERIFIED --> AUTHENTICATED: policy và assurance của passkey đã đáp ứng
-    MFA_PENDING --> DENIED: proof sai / hết hạn / replay / bị revoke
-    MFA_PENDING --> EXPIRED: challenge hết hạn
-    AUTHENTICATED --> SESSION_ACTIVE: session commit thành công
+    ANONYMOUS --> PASSWORD_VERIFIED: valid password
+    ANONYMOUS --> PASSKEY_VERIFIED: valid passkey assertion
+    ANONYMOUS --> DENIED: wrong password / ineligible account
+    PASSWORD_VERIFIED --> MFA_PENDING: policy requires MFA
+    MFA_PENDING --> AUTHENTICATED: valid MFA proof and atomic consume
+    PASSKEY_VERIFIED --> AUTHENTICATED: passkey policy and assurance met
+    MFA_PENDING --> DENIED: wrong proof / expired / replay / revoked
+    MFA_PENDING --> EXPIRED: challenge expired
+    AUTHENTICATED --> SESSION_ACTIVE: session commit succeeded
     SESSION_ACTIVE --> REVOKED: logout / incident / policy revoke
-    SESSION_ACTIVE --> EXPIRED: idle hoặc absolute lifetime
+    SESSION_ACTIVE --> EXPIRED: idle or absolute lifetime
     DENIED --> [*]
     EXPIRED --> [*]
     REVOKED --> [*]
     SESSION_ACTIVE --> [*]
 ~~~
 
-Điểm quan trọng: PASSWORD_VERIFIED chưa phải session authenticated đầy đủ nếu policy yêu cầu MFA. Có thể tạo pre-authentication state giới hạn để tiếp tục challenge, nhưng state đó không được truy cập API dữ liệu.
+Key point: `PASSWORD_VERIFIED` is not yet a fully authenticated session if policy requires MFA. A restricted pre-authentication state can be created to continue the challenge, but that state must not access data APIs.
 
-### Invariant
+### Invariants
 
-1. Không có full session trước khi mọi factor bắt buộc được xác minh.
-2. MFA challenge gắn với đúng principal và pre-authentication flow.
-3. Challenge chỉ được consume một lần.
-4. Session chỉ được tạo sau khi policy decision và state transition commit thành công.
-5. Retry không tạo nhiều session hoặc nhiều notification không cần thiết.
-6. User/tenant/role lấy từ server-side identity context, không lấy từ form field tự khai.
+1. No full session before all required factors are verified.
+2. MFA challenges are bound to the exact principal and pre-authentication flow.
+3. Challenges are consumed only once.
+4. Sessions are created only after policy decisions and state transitions commit successfully.
+5. Retries do not create multiple sessions or unnecessary notifications.
+6. User/tenant/role come from server-side identity context, never from self-asserted form fields.
 
-## 7. Luồng password + TOTP chi tiết
+## 7. Detailed Password + TOTP Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -192,217 +192,217 @@ sequenceDiagram
     participant I as Identity Service
     participant M as MFA Verifier
     participant S as Session Store
-    U->>B: Nhập email và password
-    B->>G: POST /login qua TLS
-    G->>I: Xác minh request và rate limit
-    I->>I: Kiểm tra password verifier và account state
-    I-->>B: Pre-auth challenge (không phải full session)
-    U->>B: Nhập mã TOTP
+    U->>B: Enter email and password
+    B->>G: POST /login over TLS
+    G->>I: Validate request and rate limits
+    I->>I: Check password verifier and account state
+    I-->>B: Pre-auth challenge (not full session)
+    U->>B: Enter TOTP code
     B->>G: POST /mfa/verify
     G->>I: Challenge + proof
-    I->>M: Kiểm tra TOTP, time-step và one-time state
-    M-->>I: Proof hợp lệ
-    I->>I: Đánh giá risk và authentication policy
+    I->>M: Verify TOTP, time-step, and one-time state
+    M-->>I: Valid proof
+    I->>I: Evaluate risk and authentication policy
     I->>S: Commit authenticated session
     S-->>I: Session reference
-    I-->>B: Set-Cookie session an toàn
-    B-->>U: Đăng nhập thành công
+    I-->>B: Set-Cookie secure session
+    B-->>U: Login succeeded
 ~~~
 
-### Bước 1: nhận thông tin đăng nhập
+### Step 1: Receive Login Credentials
 
-Browser gửi email/password qua TLS. Gateway áp dụng request size limit, rate limit và xóa identity header do client tự gửi. Không ghi request body vào access log.
+The browser sends email/password over TLS. The gateway enforces request size limits, rate limits, and strips self-asserted client identity headers. Do not log the request body in access logs.
 
-### Bước 2: xác minh password
+### Step 2: Verify Password
 
-Identity service chuẩn hóa identifier theo policy, tra principal và xác minh password bằng KDF hiện hành. Nếu principal không tồn tại, có thể chạy dummy verifier tương đương để giảm timing enumeration. Public response cho principal không tồn tại và password sai cần tương đương.
+The Identity Service normalizes the identifier per policy, looks up the principal, and verifies the password using the current KDF. If the principal does not exist, an equivalent dummy verifier may be executed to reduce timing enumeration. Public responses for non-existent principals and wrong passwords must be equivalent.
 
-### Bước 3: đánh giá policy
+### Step 3: Evaluate Policy
 
-Nếu principal hợp lệ, service đọc policy của account/tenant/role. Policy xác định MFA có bắt buộc hay không, factor nào được chấp nhận, risk có yêu cầu step-up hoặc deny không. Không tin lựa chọn factor do client tự khai nếu factor chưa được đăng ký với principal.
+If the principal is valid, the service reads account/tenant/role policies. Policy determines whether MFA is required, which factors are accepted, and whether risk requires step-up or denial. Never trust a client-selected factor if that factor is not enrolled for the principal.
 
-### Bước 4: tạo pre-authentication challenge
+### Step 4: Create Pre-Authentication Challenge
 
-Challenge có:
+A challenge contains:
 
-- Challenge ID ngẫu nhiên/opaque.
+- Random/opaque challenge ID.
 - Principal reference.
 - Pre-auth session reference.
-- Purpose là hoàn tất login MFA.
-- Factor reference được phép dùng.
-- Thời điểm tạo và expiry.
-- Trạng thái pending/consumed/revoked.
-- Nonce hoặc operation reference để chống replay/idempotency.
+- Purpose of completing login MFA.
+- Permitted factor reference.
+- Creation time and expiry.
+- Pending/consumed/revoked status.
+- Nonce or operation reference for replay/idempotency protection.
 
-Pre-auth state có quyền rất hạn chế: chỉ xem/hoàn tất challenge, không đọc dữ liệu tenant, không tạo API key, không thay email và không truy cập chức năng authenticated.
+The pre-auth state has strictly limited permissions: viewing/completing the challenge only—no reading tenant data, creating API keys, changing emails, or accessing authenticated features.
 
-### Bước 5: xác minh TOTP
+### Step 5: Verify TOTP
 
-Verifier lấy secret từ kho bảo vệ, tính các time-step trong cửa sổ clock skew cho phép và so sánh an toàn. Khi một mã hợp lệ, transaction phải atomically consume challenge và ghi time-step đã chấp nhận để ngăn cùng mã được dùng lại. Nếu hai request đồng thời gửi cùng mã, tối đa một request được phép hoàn tất.
+The verifier retrieves the secret from protected storage, computes time-steps within the allowed clock skew window, and performs a constant-time comparison. Upon a valid code, the transaction must atomically consume the challenge and record the accepted time-step to prevent reuse of the same code. If two concurrent requests submit the same code, at most one is allowed to succeed.
 
-### Bước 6: tạo session
+### Step 6: Create Session
 
-Sau khi factor hợp lệ, service kiểm tra lại account status, challenge state và policy version trước điểm commit. Session ID mới được tạo ngẫu nhiên, pre-auth state không được nâng quyền bằng cách giữ nguyên session identifier nếu kiến trúc yêu cầu rotation. Cookie được đặt Secure, HttpOnly, SameSite phù hợp; response authentication dùng Cache-Control no-store.
+After a valid factor, the service re-checks account status, challenge state, and policy version prior to commit. A new random session ID is generated; pre-auth state must not simply be elevated while retaining the same session identifier if architecture requires rotation. Cookies are set with `Secure`, `HttpOnly`, and appropriate `SameSite`; authentication responses use `Cache-Control: no-store`.
 
-## 8. Luồng đăng nhập bằng passkey
+## 8. Passkey Login Flow
 
-Passkey có thể là phương thức đăng nhập không password hoặc một phương thức xác thực mạnh được policy chấp nhận. Khi passkey đáp ứng user verification và profile assurance cần thiết, không phải ghép thêm password chỉ để gọi tên flow là MFA.
+A passkey can serve as a passwordless login method or a strong authentication method accepted by policy. When a passkey satisfies user verification and the required assurance profile, do not append a password solely to label the flow as MFA.
 
-### Luồng khái niệm
+### Conceptual Flow
 
-1. Browser yêu cầu server bắt đầu WebAuthn authentication.
-2. Server tạo challenge ngẫu nhiên, lưu với expiry, RP ID và purpose.
-3. Browser gọi authenticator; người dùng xác nhận bằng PIN/sinh trắc học/gesture theo thiết bị.
-4. Authenticator ký assertion bằng private key gắn với credential.
-5. Server xác minh origin, RP ID hash, challenge, credential ID, chữ ký, user presence/verification và trạng thái credential.
-6. Server đánh giá risk, assurance và policy.
-7. Server tạo session mới và audit kết quả.
+1. Browser asks server to initiate WebAuthn authentication.
+2. Server generates a random challenge, storing it with expiry, RP ID, and purpose.
+3. Browser invokes the authenticator; user confirms via PIN/biometric/device gesture.
+4. Authenticator signs the assertion with the credential's private key.
+5. Server verifies origin, RP ID hash, challenge, credential ID, signature, user presence/verification, and credential status.
+6. Server evaluates risk, assurance, and policy.
+7. Server creates a new session and audits the outcome.
 
-### Những lỗi phải từ chối
+### Failures That Must Be Rejected
 
-- Challenge sai, hết hạn hoặc đã dùng.
-- Origin/RP ID không đúng.
-- Credential không thuộc principal hoặc đã bị revoke.
-- Signature không hợp lệ.
-- User verification bắt buộc nhưng assertion không đáp ứng.
-- Credential được đăng ký từ flow không đủ re-authentication.
+- Incorrect, expired, or already-used challenge.
+- Incorrect origin or RP ID.
+- Credential does not belong to the principal or is revoked.
+- Invalid signature.
+- User verification required by policy but absent in the assertion.
+- Credential enrolled from a flow lacking sufficient re-authentication.
 
-Không tự động coi authenticator counter không tăng là compromise trong mọi trường hợp; synced passkey có semantics khác nhau. Đánh giá theo WebAuthn implementation và policy đã chọn.
+Do not automatically treat a non-incrementing authenticator counter as compromise in every case; synced passkeys have different semantics. Evaluate according to the WebAuthn implementation and chosen policy.
 
-## 9. Session và mức xác thực sau login
+## 9. Session and Post-Login Assurance Level
 
-Sau khi MFA hoàn tất, session lưu context tối thiểu:
+After MFA completes, the session stores minimal context:
 
-- Principal reference và tenant context đã xác minh.
+- Principal reference and verified tenant context.
 - Authentication time.
 - Authenticator class/factor method.
 - Assurance/policy version.
-- Session created-at, idle expiry và absolute expiry.
-- Session/device reference và revoke state.
-- Risk decision reference nếu cần.
+- Session `created-at`, idle expiry, and absolute expiry.
+- Session/device reference and revocation state.
+- Risk decision reference if needed.
 
-Không lưu OTP, TOTP seed, password hoặc raw authenticator proof trong session. API kiểm tra session hợp lệ rồi vẫn áp dụng authorization theo resource/action.
+Never store OTPs, TOTP seeds, passwords, or raw authenticator proofs in the session. APIs validate the session and still enforce resource/action authorization.
 
-### Session freshness
+### Session Freshness
 
-Sao Mai yêu cầu step-up khi:
+Sao Mai requires step-up when:
 
-- Người dùng export lượng dữ liệu lớn.
-- Tenant admin thêm/xóa người dùng hoặc thay đổi role.
-- Người dùng thay email, phone, password hoặc authenticator.
-- Người dùng thêm người thụ hưởng hoặc thực hiện thao tác tài chính nhạy cảm.
+- A user exports large amounts of data.
+- A tenant admin adds/removes users or changes roles.
+- A user changes email, phone, password, or authenticators.
+- A user adds a beneficiary or performs sensitive financial operations.
 
-Freshness window cần được định nghĩa theo action. Một MFA vừa hoàn tất không cấp quyền step-up vô hạn cho mọi thao tác.
+The freshness window must be defined per action. A recently completed MFA does not grant unlimited step-up permission for every operation.
 
-### Cookie và CSRF
+### Cookies and CSRF
 
-- Cookie có Secure và HttpOnly.
-- SameSite được chọn theo kiến trúc cross-site/SSO.
-- Cookie-authenticated mutation cần CSRF protection và kiểm tra origin phù hợp.
-- Session ID được rotate sau authentication/privilege elevation.
-- Logout/revoke phải được áp dụng ở session store và validator liên quan.
-- Không đặt token/session secret trong URL hoặc analytics.
+- Cookies have `Secure` and `HttpOnly`.
+- `SameSite` is selected according to cross-site/SSO architecture.
+- Cookie-authenticated mutations require CSRF protection and appropriate origin checks.
+- Session IDs are rotated after authentication/privilege elevation.
+- Logout/revocation must be enforced in the session store and relevant validators.
+- Never place tokens/session secrets in URLs or analytics.
 
-## 10. Recovery khi người dùng mất điện thoại
+## 10. Recovery When a User Loses Their Phone
 
-MFA chỉ an toàn nếu recovery không trở thành đường vòng yếu hơn. Sao Mai thiết kế recovery theo mức rủi ro:
+MFA is only secure if recovery does not become a weaker bypass. Sao Mai designs recovery by risk level:
 
-### Trường hợp A: còn một authenticator tin cậy
+### Case A: Another Trusted Authenticator Remains
 
-Người dùng đăng nhập bằng passkey/security key còn lại, thực hiện step-up, gỡ authenticator bị mất và đăng ký phương thức mới. Hệ thống gửi notification tới contact đã xác minh, thu hồi session của thiết bị mất và ghi audit.
+The user logs in with the remaining passkey/security key, performs step-up, removes the lost authenticator, and enrolls a new method. The system sends a notification to verified contacts, revokes sessions of the lost device, and writes an audit record.
 
-### Trường hợp B: còn recovery code
+### Case B: Recovery Codes Remain
 
-Recovery code được lưu dưới dạng verifier/hash phù hợp, chỉ hiển thị khi tạo bộ code và mỗi code dùng một lần. Khi dùng code:
+Recovery codes are stored as appropriate verifiers/hashes, displayed only when generating the code set, and each code is single-use. When using a code:
 
-1. Kiểm tra principal, purpose, expiry và trạng thái code.
-2. Atomically consume code.
-3. Tạo recovery-limited session hoặc challenge.
-4. Yêu cầu thiết lập authenticator mới.
-5. Revoke bộ code cũ và cấp bộ mới sau khi hoàn tất.
-6. Gửi notification và áp dụng hold/risk check nếu hành động nhạy cảm.
+1. Verify principal, purpose, expiry, and code status.
+2. Atomically consume the code.
+3. Create a recovery-limited session or challenge.
+4. Require setting up a new authenticator.
+5. Revoke the old code set and issue a new set upon completion.
+6. Send notifications and apply holds/risk checks for sensitive actions.
 
-### Trường hợp C: mất mọi authenticator
+### Case C: All Authenticators Lost
 
-Yêu cầu identity proofing hoặc support-assisted recovery theo quy trình có kiểm soát. Support agent không được chỉ dựa vào thông tin dễ tìm trên mạng hoặc câu trả lời bảo mật. Tài khoản admin/operator cần dual control, approval và audit. Nếu email chính bị nghi chiếm, email đó không được dùng làm bằng chứng độc lập duy nhất.
+Requires identity proofing or support-assisted recovery under a controlled workflow. Support agents must never rely solely on easily found public information or security questions. Admin/operator accounts require dual control, approval, and auditing. If the primary email is suspected compromised, that email must not be used as the sole independent proof.
 
-### Recovery state
+### Recovery State
 
-Recovery session chỉ được phép hoàn tất recovery. Nó không được đọc dữ liệu tenant hoặc tạo API credential trước khi policy cho phép. Sau recovery, revoke session/refresh family cũ và yêu cầu re-authentication.
+A recovery session is only permitted to complete recovery. It must not read tenant data or create API credentials before policy allows. After recovery, revoke old sessions/refresh families and require re-authentication.
 
-## 11. Error handling và account enumeration
+## 11. Error Handling and Account Enumeration
 
-Login và recovery không được tiết lộ principal có tồn tại hay không. Ví dụ, các trường hợp password sai và email không đăng ký có cùng public response:
+Login and recovery must not disclose whether a principal exists. For example, wrong password and unregistered email return the same public response:
 
 ~~~text
-Không thể hoàn tất đăng nhập với thông tin đã cung cấp.
-Hãy kiểm tra thông tin hoặc sử dụng phương thức khôi phục chính thức.
+Unable to complete login with the provided information.
+Please verify your details or use an official recovery method.
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-- Public status/body/response shape tương đương cho các trường hợp cần giữ kín.
-- Dùng dummy KDF khi principal không tồn tại để giảm timing signal.
-- Rate limit theo nhiều chiều; không khóa account vĩnh viễn chỉ dựa vào request chưa xác thực.
-- Không trả danh sách MFA factor, email/phone đầy đủ hoặc trạng thái account.
-- Internal audit vẫn phân biệt principal-not-found, password mismatch, MFA invalid và policy denial.
-- Không log password, OTP, cookie, recovery code hoặc token.
-- Dùng correlation ID opaque để support điều tra theo quyền.
+- Equivalent public status/body/response shape for cases that must stay confidential.
+- Run a dummy KDF when the principal does not exist to reduce timing signals.
+- Multi-dimensional rate limiting; never permanently lock accounts based solely on unauthenticated requests.
+- Never return MFA factor lists, full email/phone, or account status.
+- Internal audits still distinguish principal-not-found, password mismatch, MFA invalid, and policy denial.
+- Never log passwords, OTPs, cookies, recovery codes, or tokens.
+- Use opaque correlation IDs for authorized support investigations.
 
-## 12. Rate limiting và chống MFA abuse
+## 12. Rate Limiting and MFA Abuse Defense
 
-Sao Mai áp dụng rate limit theo account reference, source/network, tenant, device/session và challenge. Các ngưỡng trong production phải được tuning theo traffic và risk; không hard-code một giá trị dùng cho mọi tenant.
+Sao Mai enforces rate limits by account reference, source/network, tenant, device/session, and challenge. Production thresholds must be tuned to traffic and risk; never hard-code a single value across all tenants.
 
-### Password guessing
+### Password Guessing
 
-- Throttle theo account và nguồn.
-- Phát hiện password spraying trên nhiều account.
-- Kiểm tra breached password và credential stuffing signals.
-- Không tạo account lockout dễ bị attacker lợi dụng để khóa hộ nạn nhân.
+- Throttle by account and source.
+- Detect password spraying across multiple accounts.
+- Check breached-password and credential stuffing signals.
+- Avoid account lockouts easily abused by attackers to lock out victims.
 
-### OTP guessing
+### OTP Guessing
 
-- Giới hạn số lần thử theo challenge/factor/account.
-- Challenge hết hạn và không thể consume lặp.
-- Thông báo generic khi proof sai/hết hạn.
-- Theo dõi tỷ lệ failure và pattern theo source.
+- Limit attempts per challenge/factor/account.
+- Challenges expire and cannot be consumed repeatedly.
+- Generic messages when proofs are invalid/expired.
+- Monitor failure rates and source patterns.
 
-### Push fatigue
+### Push Fatigue
 
-Nếu triển khai push:
+If push is implemented:
 
-- Number matching hoặc context confirmation.
-- Giới hạn challenge và cooldown.
-- Không cho approval từ một challenge không khớp login attempt.
-- Alert khi deny/timeout liên tục rồi approval.
+- Number matching or context confirmation.
+- Challenge limits and cooldowns.
+- Prevent approvals from a challenge that does not match the login attempt.
+- Alert on sequences of consecutive denies/timeouts followed by an approval.
 
-## 13. Audit và monitoring
+## 13. Auditing and Monitoring
 
-Sao Mai ghi các event:
+Sao Mai logs these events:
 
-- LOGIN_ATTEMPT và LOGIN_DENIED.
-- PASSWORD_VERIFIED.
-- MFA_CHALLENGE_CREATED, MFA_CHALLENGE_FAILED và MFA_CHALLENGE_CONSUMED.
-- PASSKEY_ASSERTION_ACCEPTED/DENIED.
-- SESSION_CREATED, SESSION_ROTATED, SESSION_REVOKED và SESSION_EXPIRED.
-- AUTHENTICATOR_ENROLLED, AUTHENTICATOR_REMOVED và RECOVERY_COMPLETED.
-- STEP_UP_REQUIRED/COMPLETED/DENIED.
+- `LOGIN_ATTEMPT` and `LOGIN_DENIED`.
+- `PASSWORD_VERIFIED`.
+- `MFA_CHALLENGE_CREATED`, `MFA_CHALLENGE_FAILED`, and `MFA_CHALLENGE_CONSUMED`.
+- `PASSKEY_ASSERTION_ACCEPTED`/`DENIED`.
+- `SESSION_CREATED`, `SESSION_ROTATED`, `SESSION_REVOKED`, and `SESSION_EXPIRED`.
+- `AUTHENTICATOR_ENROLLED`, `AUTHENTICATOR_REMOVED`, and `RECOVERY_COMPLETED`.
+- `STEP_UP_REQUIRED`/`COMPLETED`/`DENIED`.
 
-Event chứa event ID, timestamp, principal reference, tenant reference, factor type, result, reason category, correlation ID và policy version. Không ghi password, OTP, TOTP seed, private key, bearer token hoặc cookie.
+Events include event ID, timestamp, principal reference, tenant reference, factor type, result, reason category, correlation ID, and policy version. Never log passwords, OTPs, TOTP seeds, private keys, bearer tokens, or cookies.
 
 ### Detection
 
-- Password failure tăng trên nhiều account: password spraying/credential stuffing.
-- Nhiều MFA challenge bị từ chối rồi có approval: MFA fatigue suspicion.
-- MFA/passkey được thêm ngay sau recovery hoặc login risk cao: account takeover suspicion.
-- Refresh token cũ bị dùng lại: token family reuse detection.
-- Session mới từ context bất thường theo sau thay đổi recovery: correlate thành một alert.
+- Rising password failures across multiple accounts: password spraying/credential stuffing.
+- Multiple rejected MFA challenges followed by an approval: suspected MFA fatigue.
+- MFA/passkey added immediately after recovery or high-risk login: suspected account takeover.
+- Old refresh token reused: token family reuse detection.
+- New session from an unusual context followed by recovery changes: correlate into a single alert.
 
-Alert cần có severity, confidence, evidence reference và runbook. Một event bất thường không tự động chứng minh compromise; phải xem context và false positive.
+Alerts need severity, confidence, evidence references, and a runbook. A single anomalous event does not automatically prove compromise; context and false positives must be evaluated.
 
-## 14. Pseudocode: hoàn tất MFA và tạo session an toàn
+## 14. Pseudocode: Completing MFA and Creating a Secure Session
 
-Ví dụ khái niệm cho TOTP. Đây không phải API hoặc thư viện production:
+Conceptual example for TOTP. This is not a production API or library:
 
 ~~~ts
 async function completeLoginMfa(preAuthRef, challengeRef, submittedCode) {
@@ -445,129 +445,129 @@ async function completeLoginMfa(preAuthRef, challengeRef, submittedCode) {
 }
 ~~~
 
-Điểm cần giữ trong implementation:
+Points to maintain in implementation:
 
-- Không tin principal/factor/purpose do client tự khai.
-- Secret được lấy từ kho bảo vệ qua reference; không xuất ra log.
-- Challenge và time-step được consume atomically.
-- Kiểm tra lại account/policy state tại transaction commit.
-- Không phát session cookie trước khi commit thành công.
-- Retry được xử lý idempotently, không tạo nhiều session.
-- Public error không tiết lộ account existence hoặc factor inventory.
+- Never trust client-asserted principals, factors, or purposes.
+- Secrets are fetched from protected storage by reference; never emitted to logs.
+- Challenges and time-steps are consumed atomically.
+- Re-verify account/policy state at transaction commit.
+- Never issue a session cookie before commit succeeds.
+- Handle retries idempotently without creating multiple sessions.
+- Public errors must not reveal account existence or factor inventory.
 
-## 15. Test plan và bằng chứng chấp nhận
+## 15. Test Plan and Acceptance Evidence
 
-| Test case | Kết quả mong đợi | Bằng chứng |
+| Test Case | Expected Result | Evidence |
 | --- | --- | --- |
-| Password sai | Không có full session | Response, session-store snapshot, audit |
-| Principal không tồn tại | Public response tương đương password sai | Contract test và timing distribution |
-| Password đúng, MFA chưa hoàn tất | Chỉ có pre-auth state giới hạn | Protected API từ chối |
-| TOTP sai/hết hạn | Từ chối | Challenge state không đổi thành consumed thành công |
-| TOTP replay | Từ chối lần hai | Atomic consume/audit |
-| Hai request cùng OTP đồng thời | Tối đa một lần thành công | Concurrency test |
-| Challenge thuộc user khác | Từ chối | Negative integration test |
-| Passkey origin/RP ID sai | Từ chối | WebAuthn validation test |
-| Passkey credential revoked | Từ chối | Credential registry + validator evidence |
-| Recovery code đã dùng | Từ chối | One-time state test |
-| Recovery không có proof đủ mạnh | Không cấp full session | Recovery workflow test |
-| IdP/MFA provider timeout | Không fail-open | Fault-injection result |
-| Session store commit lỗi | Không trả authenticated success | Transaction/compensation test |
-| Session cookie | Secure, HttpOnly, SameSite đúng policy | Browser integration/config test |
-| CSRF/origin sai | Mutation bị từ chối | API integration test |
-| Account enumeration | Không lộ principal/factor state | Response parity và timing test |
-| Refresh token bị reuse | Family policy kích hoạt | Token family event và revoke evidence |
-| Step-up hết freshness | Yêu cầu xác thực lại | Policy test |
-| Tenant mismatch | Không truy cập dữ liệu tenant khác | Authorization negative test |
-| Audit logging | Có event nhưng không có secret | Secret marker scan |
+| Wrong password | No full session | Response, session-store snapshot, audit |
+| Non-existent principal | Public response equivalent to wrong password | Contract tests and timing distribution |
+| Correct password, MFA incomplete | Only restricted pre-auth state exists | Protected APIs reject request |
+| Wrong/expired TOTP | Rejected | Challenge state does not transition to consumed-success |
+| TOTP replay | Second attempt rejected | Atomic consume/audit |
+| Two concurrent requests with same OTP | At most one succeeds | Concurrency test |
+| Challenge belonging to another user | Rejected | Negative integration test |
+| Wrong passkey origin/RP ID | Rejected | WebAuthn validation test |
+| Revoked passkey credential | Rejected | Credential registry + validator evidence |
+| Already-used recovery code | Rejected | One-time state test |
+| Recovery lacking strong proof | No full session issued | Recovery workflow test |
+| IdP/MFA provider timeout | No fail-open | Fault-injection results |
+| Session store commit failure | No authenticated success returned | Transaction/compensation test |
+| Session cookie | Secure, HttpOnly, SameSite match policy | Browser integration/config test |
+| Invalid CSRF/origin | Mutation rejected | API integration test |
+| Account enumeration | No principal/factor state leaked | Response parity and timing test |
+| Reused refresh token | Family policy triggered | Token family event and revocation evidence |
+| Expired step-up freshness | Re-authentication required | Policy test |
+| Tenant mismatch | No access to other tenant's data | Authorization negative test |
+| Audit logging | Events recorded without secrets | Secret marker scan |
 
-### Release gate
+### Release Gate
 
-Không bật MFA rộng nếu:
+Do not enable MFA broadly if:
 
-- Có đường tạo full session trước khi hoàn tất factor bắt buộc.
-- Challenge hoặc recovery code có thể replay.
-- Enrollment/recovery yếu hơn login mà không có exception được phê duyệt.
-- API bỏ qua session assurance hoặc tenant authorization.
-- Dependency outage khiến MFA bị bỏ qua.
-- Session/token cũ không được revoke theo SLA đã cam kết.
-- Log hoặc alert chứa OTP, token, cookie hay secret.
+- Any path creates a full session before required factors complete.
+- Challenges or recovery codes can be replayed.
+- Enrollment/recovery is weaker than login without an approved exception.
+- APIs bypass session assurance or tenant authorization.
+- Dependency outages cause MFA to be skipped.
+- Old sessions/tokens are not revoked within the committed SLA.
+- Logs or alerts contain OTPs, tokens, cookies, or secrets.
 
-## 16. Kế hoạch triển khai theo giai đoạn
+## 16. Phased Rollout Plan
 
-### Giai đoạn 1: chuẩn bị
+### Phase 1: Preparation
 
-- Inventory account, role, session và recovery method.
-- Xác định tenant và nhóm người dùng cần policy khác nhau.
-- Kiểm tra email/phone đã xác minh và chất lượng notification.
-- Chuẩn hóa event, audit, rate limit và error response.
-- Hoàn thiện support/recovery runbook trước khi ép MFA.
+- Inventory accounts, roles, sessions, and recovery methods.
+- Identify tenants and user groups requiring distinct policies.
+- Verify verified email/phone records and notification quality.
+- Standardize events, audits, rate limits, and error responses.
+- Finalize support/recovery runbooks before enforcing MFA.
 
-### Giai đoạn 2: pilot
+### Phase 2: Pilot
 
-- Bật MFA cho nhân viên và nhóm tenant tự nguyện.
-- Hỗ trợ TOTP và passkey theo policy.
-- Theo dõi enrollment completion, login failure, recovery volume và support ticket.
-- Chạy test negative, concurrency, outage và revoke propagation.
-- Thu thập phản hồi accessibility và thiết bị.
+- Enable MFA for employees and volunteer tenant groups.
+- Support TOTP and passkeys per policy.
+- Monitor enrollment completion, login failures, recovery volume, and support tickets.
+- Run negative, concurrency, outage, and revocation propagation tests.
+- Gather accessibility and device feedback.
 
-### Giai đoạn 3: rollout
+### Phase 3: Rollout
 
-- Bắt buộc MFA theo tenant/role/risk tier.
-- Nhắc enrollment trước deadline và hướng dẫn recovery.
-- Tăng enforcement cho admin trước user thường.
-- Có exception register với owner, expiry và compensating control.
-- Theo dõi bypass/fallback và alert khi policy bị thay đổi.
+- Enforce MFA by tenant/role/risk tier.
+- Send enrollment reminders before deadlines and provide recovery instructions.
+- Enforce earlier for admins than regular users.
+- Maintain an exception register with owner, expiry, and compensating controls.
+- Monitor bypasses/fallbacks and alert on policy modifications.
 
-### Giai đoạn 4: tối ưu
+### Phase 4: Optimization
 
-- Tăng adoption passkey/phishing-resistant authenticator.
-- Giảm fallback yếu theo kế hoạch.
-- Review session lifetime và step-up freshness.
-- Kiểm tra recovery exercise và revoke drill định kỳ.
-- Cập nhật policy theo threat model, incident và tiêu chuẩn mới.
+- Increase adoption of passkeys/phishing-resistant authenticators.
+- Phase down weaker fallbacks according to plan.
+- Review session lifetimes and step-up freshness.
+- Conduct periodic recovery exercises and revocation drills.
+- Update policies against new threat models, incidents, and standards.
 
-## 17. Sự cố giả định: attacker biết password nhưng chưa hoàn tất MFA
+## 17. Fictional Incident: Attacker Knows Password Without Completing MFA
 
-Một chiến dịch credential stuffing khiến nhiều account có password đúng. Attacker thử tiếp tục bằng TOTP phishing. Một số người dùng từ chối challenge, một người vô tình nhập OTP vào trang giả.
+A credential stuffing campaign leaves multiple accounts with valid password hits. The attacker attempts to proceed using TOTP phishing. Several users reject the challenge, while one user inadvertently enters an OTP on a fake page.
 
-### Phát hiện
+### Detection
 
-- Login event cho thấy password verified từ source bất thường.
-- MFA challenge failure tăng.
-- Có một challenge được consume thành công sau nhiều lần thử.
-- Session mới được tạo và một API export được gọi.
+- Login events show `password verified` from unusual sources.
+- MFA challenge failures spike.
+- One challenge is consumed successfully after multiple attempts.
+- A new session is created and an export API is invoked.
 
-### Ứng phó
+### Response
 
-1. Correlate password, MFA, session và API event theo principal/session reference.
-2. Revoke session và refresh family có dấu hiệu bị chiếm.
-3. Yêu cầu người dùng recovery bằng phương thức độc lập đã xác minh.
-4. Kiểm tra authenticator/recovery method có bị thêm hoặc thay không.
-5. Đánh giá dữ liệu đã export và thông báo theo incident policy.
-6. Tăng rate limit/risk control cho campaign nhưng tránh khóa toàn tenant tùy tiện.
-7. Đánh giá chuyển tài khoản rủi ro cao sang passkey/security key chống phishing.
-8. Giữ audit evidence và kiểm chứng credential cũ bị từ chối.
+1. Correlate password, MFA, session, and API events by principal/session reference.
+2. Revoke sessions and refresh families showing signs of compromise.
+3. Require the user to recover via an independent verified method.
+4. Check whether authenticators/recovery methods were added or altered.
+5. Assess exported data and notify according to incident policy.
+6. Tighten rate limits/risk controls for the campaign while avoiding arbitrary tenant-wide lockouts.
+7. Evaluate migrating high-risk accounts to phishing-resistant passkeys/security keys.
+8. Preserve audit evidence and verify old credentials are rejected.
 
-### Bài học
+### Lessons Learned
 
-MFA giảm tác động của password compromise nhưng không loại bỏ phishing, session theft hoặc recovery abuse. Khi OTP bị relay, session sau MFA có thể đã nằm trong tay attacker. Vì vậy cần phishing-resistant authenticator, session monitoring, transaction step-up và recovery an toàn.
+MFA reduces the impact of password compromise but does not eliminate phishing, session theft, or recovery abuse. When an OTP is relayed, the post-MFA session may already be in the attacker's hands. Hence phishing-resistant authenticators, session monitoring, transaction step-up, and secure recovery are essential.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercise
 
-Bạn là kỹ sư IAM của Sao Mai. Hãy thiết kế và đánh giá một luồng MFA cho ba nhóm: customer user, tenant admin và platform operator.
+You are an IAM engineer at Sao Mai. Design and evaluate an MFA flow for three groups: customer users, tenant admins, and platform operators.
 
-1. Xác định tài sản và threat model của từng nhóm.
-2. Chọn password, TOTP, passkey/security key và fallback nào được phép.
-3. Vẽ state machine từ anonymous tới authenticated session.
-4. Xác định dữ liệu pre-auth challenge và điều kiện atomic consume.
-5. Thiết kế recovery khi mất một hoặc toàn bộ authenticator.
-6. Xác định step-up cho export, đổi recovery channel và thao tác đặc quyền.
-7. Viết test chứng minh không có full session trước MFA.
-8. Thiết kế alert cho password spraying, MFA fatigue và refresh token reuse.
-9. Đề xuất rollout pilot và metric để đo adoption/abuse.
+1. Identify the assets and threat model for each group.
+2. Choose allowed passwords, TOTP, passkeys/security keys, and fallbacks.
+3. Draw the state machine from anonymous to authenticated session.
+4. Define pre-auth challenge data and atomic consume conditions.
+5. Design recovery when one or all authenticators are lost.
+6. Define step-up for exports, changing recovery channels, and privileged operations.
+7. Write tests proving no full session exists before MFA.
+8. Design alerts for password spraying, MFA fatigue, and refresh token reuse.
+9. Propose a pilot rollout and metrics to measure adoption/abuse.
 
-**Gợi ý đánh giá:** lời giải tốt phải có policy khác nhau theo risk, phân biệt TOTP với phishing-resistant MFA, giữ pre-auth session giới hạn, chống replay/concurrency, recovery không yếu hơn login và có bằng chứng kiểm thử ở API/resource server.
+**Evaluation hints:** A good solution differentiates policies by risk, distinguishes TOTP from phishing-resistant MFA, keeps pre-auth sessions restricted, defends against replay/concurrency, ensures recovery is no weaker than login, and includes test evidence at the API/resource server layer.
 
 ---
 
-**Ghi nhớ:** MFA chỉ bảo vệ tốt khi toàn bộ flow được thiết kế đúng. Xác minh password trước, tạo pre-auth state giới hạn, consume challenge một lần, chỉ tạo full session sau khi policy và mọi factor bắt buộc thành công. TOTP tăng bảo vệ nhưng vẫn có thể bị phishing/relay; passkey/WebAuthn cung cấp origin binding tốt hơn khi triển khai đúng. Enrollment, recovery, session, step-up, revoke, audit và authorization phải giữ cùng trust model. Một màn hình yêu cầu mã OTP không chứng minh hệ thống đã có xác thực mạnh.
+**Key Takeaway:** MFA only protects effectively when the entire flow is properly designed. Verify the password first, create a restricted pre-auth state, consume challenges once, and only issue a full session after policy and all required factors succeed. TOTP increases protection but remains susceptible to phishing/relay; passkeys/WebAuthn provide stronger origin binding when correctly implemented. Enrollment, recovery, sessions, step-up, revocation, auditing, and authorization must uphold the same trust model. A screen prompting for an OTP code alone does not prove a system has strong authentication.

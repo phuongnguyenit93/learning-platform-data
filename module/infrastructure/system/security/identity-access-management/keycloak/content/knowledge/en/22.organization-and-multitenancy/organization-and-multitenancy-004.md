@@ -1,208 +1,208 @@
-# Nhà cung cấp danh tính gắn với tổ chức
+# Identity Providers Linked to Organizations
 
-Trong một nền tảng B2B, khách hàng thường muốn nhân viên dùng tài khoản doanh nghiệp để đăng nhập thay vì tạo mật khẩu mới cho từng dịch vụ. Keycloak có thể broker đăng nhập đến nhà cung cấp danh tính của khách hàng, sau đó đưa người dùng vào ngữ cảnh tổ chức phù hợp trong realm.
+In a B2B platform, customers often want employees to log in using corporate accounts rather than creating new passwords for each service. Keycloak can broker logins to a customer's identity provider and then place the user into the appropriate organization context within the realm.
 
-Liên kết **Identity Provider — IdP** với **Organization** nối hai loại cấu hình: nguồn xác thực bên ngoài và quan hệ thành viên của tổ chức. Đăng nhập thành công tại IdP, được thêm làm thành viên và được phép dùng một chức năng nghiệp vụ là ba kết quả khác nhau.
+Linking an **Identity Provider (IdP)** to an **Organization** connects two configuration types: an external authentication source and an organization membership relationship. Succeeding at IdP login, being added as a member, and being permitted to use a business feature are three distinct outcomes.
 
-Bài học sử dụng mô hình của Keycloak 26.8.2, có khả năng dùng chung IdP giữa nhiều tổ chức. Đối chiếu phiên bản khi triển khai vì các bản cũ có giới hạn và vị trí cấu hình khác. Nội dung áp dụng đa nền tảng, không phụ thuộc Java hoặc Spring.
+This lesson uses the Keycloak 26.8.2 model, which supports sharing an IdP across multiple organizations. Verify against your version when implementing because older releases have different limitations and configuration locations. The content applies across platforms and does not depend on Java or Spring.
 
-## 1. Ba lớp quan hệ cần giữ riêng
+## 1. Three Relationship Layers to Keep Separate
 
-Giả sử ứng dụng `learning-platform` phục vụ tổ chức Acme. Nhân viên Acme đăng nhập qua một hệ thống OIDC của doanh nghiệp.
+Suppose the `learning-platform` application serves the Acme organization. Acme employees log in via an enterprise OIDC system.
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| Xác thực bên ngoài | Hệ thống nào xác nhận tài khoản? | IdP doanh nghiệp của Acme |
-| Danh tính tại Keycloak | Tài khoản bên ngoài được liên kết với user nào trong realm? | User có subject `user-7c12` |
-| Membership tổ chức | User thuộc organization nào, theo loại quan hệ nào? | Thành viên Acme, managed hoặc unmanaged |
-| Phân quyền sản phẩm | User được làm gì trên tài nguyên của tenant? | Xem khóa học Acme, không quản trị Globex |
+| External authentication | Which system verifies the account? | Acme's corporate IdP |
+| Identity in Keycloak | Which realm user is the external account linked to? | User with subject `user-7c12` |
+| Organization membership | Which organization does the user belong to, and under what relationship type? | Acme member, managed or unmanaged |
+| Product authorization | What can the user do on tenant resources? | View Acme courses, not administer Globex |
 
-Một người có thể xác thực được tại IdP nhưng không được tự động gia nhập organization nếu cấu hình không cho phép. Một người là thành viên Acme cũng không tự có quyền quản trị mọi dữ liệu Acme.
+A person may authenticate at the IdP without being automatically added to the organization if configuration does not allow it. Being an Acme member also does not automatically grant permission to administer all Acme data.
 
-Ở phía ứng dụng, token thông thường do Keycloak phát hành có issuer của realm Keycloak. Ứng dụng không mặc định nhận token của IdP bên ngoài thay cho access token Keycloak chỉ vì người dùng vừa đăng nhập qua IdP đó.
+On the application side, tokens normally issued by Keycloak carry the Keycloak realm's issuer. The application does not implicitly accept the external IdP's token in place of a Keycloak access token merely because the user just logged in through that IdP.
 
-## 2. IdP tồn tại ở realm, liên kết tổ chức bổ sung ngữ cảnh
+## 2. IdPs Exist at the Realm Level; Organization Links Add Context
 
-Trước hết, quản trị viên tạo cấu hình IdP tại realm. Với OIDC, cấu hình thường gồm issuer/discovery, client registration tại IdP ngoài, phương thức xác thực client, callback và cách ánh xạ thông tin. Với SAML, các ràng buộc metadata, chữ ký và định danh tương ứng cần được cấu hình đúng.
+First, an administrator creates the IdP configuration at the realm level. For OIDC, configuration typically includes issuer/discovery, client registration at the external IdP, client authentication method, callback, and claim/attribute mapping. For SAML, corresponding metadata, signing, and identifier constraints must be configured properly.
 
-Sau đó IdP được liên kết với organization từ phần quản lý tổ chức. Theo mô hình Keycloak 26.8.2:
+Next, the IdP is linked to the organization from the organization management section. In the Keycloak 26.8.2 model:
 
-- Một organization có thể liên kết nhiều IdP.
-- Một IdP có thể liên kết nhiều organization.
-- Mỗi liên kết giữ cấu hình auto-membership và membership type riêng.
+- One organization can link multiple IdPs.
+- One IdP can link to multiple organizations.
+- Each link holds its own auto-membership and membership-type configuration.
 
-Quan hệ này được mô tả trong [Managing identity providers của Keycloak 26.8.2](https://github.com/keycloak/keycloak/blob/26.8.2/docs/documentation/server_admin/topics/organizations/managing-identity-providers.adoc).
+This relationship is described in [Keycloak 26.8.2 Managing identity providers](https://github.com/keycloak/keycloak/blob/26.8.2/docs/documentation/server_admin/topics/organizations/managing-identity-providers.adoc).
 
 ```mermaid
 flowchart TB
     R[Realm learning-b2b] --> I[IdP corporate-oidc]
     R --> A[Organization Acme]
     R --> G[Organization Globex]
-    I -->|Liên kết A: quy tắc membership A| A
-    I -->|Liên kết G: quy tắc membership G| G
+    I -->|Link A: membership rules A| A
+    I -->|Link G: membership rules G| G
 ```
 
-Một IdP dùng chung có một cấu hình kết nối ở mức realm. Đổi issuer, credential, endpoint hoặc cấu hình chung của provider có thể ảnh hưởng mọi tổ chức dùng nó. Đổi một thuộc tính của liên kết Acme không đồng nghĩa đã đổi liên kết Globex.
+A shared IdP has a single connection configuration at the realm level. Changing the issuer, credentials, endpoints, or shared provider settings can affect every organization using it. Changing an attribute on Acme's link does not mean Globex's link was changed.
 
-## 3. Phân biệt client của ứng dụng và client broker
+## 3. Distinguishing Application Clients from Broker Clients
 
-Một hệ thống có thể đồng thời có hai quan hệ client:
+A system can simultaneously have two client relationships:
 
 ```text
-Ứng dụng -> Keycloak
-Keycloak -> IdP bên ngoài
+Application -> Keycloak
+Keycloak -> External IdP
 ```
 
-Ở quan hệ đầu, ứng dụng là client của Keycloak và có callback tại ứng dụng. Ở quan hệ sau, Keycloak đóng vai trò relying party/service provider đối với IdP bên ngoài và có callback broker tại Keycloak.
+In the first relationship, the application is a client of Keycloak with a callback at the application. In the second, Keycloak acts as a relying party/service provider to the external IdP with a broker callback at Keycloak.
 
-Với một IdP OIDC có alias `acme-oidc`, callback broker thường có dạng:
+For an OIDC IdP with alias `acme-oidc`, the broker callback typically has the form:
 
 ```text
 https://identity.example.org/realms/learning-b2b/broker/acme-oidc/endpoint
 ```
 
-Đây là ví dụ; dùng URL hiển thị trong cấu hình provider và hostname/context path công khai thật. Không đăng ký callback của ứng dụng ở IdP ngoài khi IdP đó cần trả kết quả về Keycloak.
+This is an example; use the URL displayed in the provider configuration and the real public hostname/context path. Do not register the application's callback at the external IdP when that IdP needs to return results to Keycloak.
 
-Giữ credential broker tại backend Keycloak và hệ thống quản lý bí mật phù hợp. Browser hoặc ứng dụng public không cần nhận secret này. Khi chia sẻ IdP giữa tổ chức, xác định rõ ai được sửa credential hoặc đích mà credential sẽ được gửi đến.
+Keep broker credentials in the Keycloak backend and an appropriate secrets management system. Browsers or public applications do not need to receive this secret. When sharing an IdP across organizations, clearly define who is allowed to modify credentials or the destination to which those credentials are sent.
 
-## 4. Chọn auto-membership và vòng đời tài khoản
+## 4. Choosing Auto-Membership and Account Lifecycle
 
-### 4.1. Auto-membership khác auto-redirect
+### 4.1. Auto-Membership Differs from Auto-Redirect
 
-Hai tùy chọn này thường bị nhầm:
+These two options are frequently confused:
 
-| Cấu hình | Điều nó điều khiển |
+| Configuration | What It Controls |
 |---|---|
-| Auto redirect tại domain routing | Người dùng được đưa đến IdP nào trong luồng đăng nhập phù hợp |
-| Auto membership trên liên kết IdP–organization | Người đã xác thực có được thêm membership tự động khi vượt qua các điều kiện không |
+| Auto redirect in domain routing | Which IdP the user is sent to within a matching login flow |
+| Auto membership on the IdP–organization link | Whether an authenticated user is automatically granted membership when passing the conditions |
 
-Có thể dùng IdP để thuận tiện đăng nhập nhưng không cho tự gia nhập tổ chức. Khi đó membership được quản lý bằng invitation hoặc thao tác quản trị phù hợp.
+An IdP can be used for login convenience without allowing automatic organization joining. Membership is then managed via invitations or appropriate administrative operations.
 
-Ngược lại, bật auto-membership không có nghĩa mọi lần đăng nhập đều được tự chuyển hướng; nó là quyết định onboarding sau quá trình xác thực và các kiểm tra liên quan.
+Conversely, enabling auto-membership does not mean every login is automatically redirected; it is an onboarding decision executed after authentication and relevant checks.
 
-### 4.2. Managed và unmanaged
+### 4.2. Managed and Unmanaged
 
-Với liên kết mới theo tài liệu 26.8.2, auto-membership mặc định được bật và membership type mặc định là **Unmanaged**. Không dựa vào mặc định để quyết định bảo mật; ghi giá trị mong muốn vào hồ sơ cấu hình của từng tổ chức.
+For new links per the 26.8.2 documentation, auto-membership is enabled by default and the default membership type is **Unmanaged**. Do not rely on defaults for security decisions; record the intended value in each organization's configuration profile.
 
-- **Unmanaged:** tài khoản có thể tồn tại trong realm độc lập với membership tổ chức.
-- **Managed:** vòng đời tài khoản bị ràng buộc với tổ chức; thao tác gỡ membership hoặc xóa tổ chức có ảnh hưởng đến tài khoản theo mô hình này.
+- **Unmanaged:** the account can exist in the realm independently of organization membership.
+- **Managed:** the account lifecycle is bound to the organization; removing membership or deleting the organization affects the account under this model.
 
-Managed không có nghĩa người dùng được quyền quản trị. Đây là loại quan hệ vòng đời, không phải một role nghiệp vụ.
+Managed does not mean the user holds administrative privileges. It is a lifecycle relationship type, not a business role.
 
-Trong mô hình IdP dùng chung, Keycloak giới hạn một organization nhận loại managed đối với một IdP và yêu cầu auto-membership cho quan hệ managed. Điều này tránh để nhiều tổ chức cùng nhận quyền sở hữu vòng đời tài khoản qua cùng provider.
+In the shared IdP model, Keycloak restricts at most one organization to receive the managed type for a given IdP and requires auto-membership for a managed relationship. This prevents multiple organizations from claiming account lifecycle ownership through the same provider.
 
-Nếu người dùng cần cộng tác nhiều tổ chức, phải phân tích hậu quả khi một tổ chức kết thúc quan hệ. Không chọn managed chỉ vì muốn bắt buộc đăng nhập qua IdP; đó là hai yêu cầu khác nhau.
+If users need to collaborate across multiple organizations, analyze the consequences when one organization ends the relationship. Do not choose managed simply to enforce login through an IdP; those are two different requirements.
 
-## 5. Domain routing giúp tìm đường đăng nhập
+## 5. Domain Routing Helps Find the Login Path
 
-Trong mô hình phiên bản 26.8.2, lựa chọn IdP cho domain và auto-redirect nằm trên cấu hình domain của organization. Đây là lớp routing; thông tin kết nối IdP vẫn ở realm, còn auto-membership nằm trên liên kết.
+In the 26.8.2 model, selecting the IdP for a domain and configuring auto-redirect reside on the organization's domain configuration. This is the routing layer; IdP connection details remain at the realm level, while auto-membership resides on the link.
 
-Ví dụ:
+Example:
 
-| Organization | Domain | IdP được route tới | Auto redirect |
+| Organization | Domain | Routed IdP | Auto Redirect |
 |---|---|---|---|
-| Acme | `acme.example` | `corporate-oidc` | Bật |
-| Globex | `globex.example` | `corporate-oidc` | Bật |
+| Acme | `acme.example` | `corporate-oidc` | Enabled |
+| Globex | `globex.example` | `corporate-oidc` | Enabled |
 
-Hai organization có thể dùng cùng provider nhưng có domain và quy tắc liên kết riêng. Khi người dùng nhập địa chỉ email, identity-first login có thể xác định ngữ cảnh và lựa chọn đường xác thực phù hợp.
+Two organizations can use the same provider while having separate domains and link rules. When a user enters an email address, identity-first login can determine the context and select the appropriate authentication path.
 
-Địa chỉ người dùng vừa nhập chưa phải bằng chứng họ sở hữu mailbox. Gõ `alice@acme.example` có thể giúp hệ thống chọn IdP, nhưng không tự tạo danh tính Alice hay quyền vào Acme.
+The address the user just entered is not yet proof that they own the mailbox. Typing `alice@acme.example` can help the system pick an IdP, but does not by itself establish Alice's identity or access to Acme.
 
-Cần quản lý quyền khai báo domain của tổ chức trong quy trình onboarding khách hàng. Một trường domain trong giao diện cấu hình không thay thế toàn bộ quy trình xác nhận bên nào được quyền dùng domain đó trong sản phẩm.
+Govern the authority to declare organization domains within the customer onboarding process. A domain field in the configuration UI does not replace the full process of verifying who is authorized to use that domain in the product.
 
-### 5.1. Provider được ẩn không đồng nghĩa bị vô hiệu hóa
+### 5.1. A Hidden Provider Is Not Equivalent to a Disabled One
 
-Những tùy chọn hiển thị IdP trên trang đăng nhập phục vụ trải nghiệm và lựa chọn provider. Không coi việc ẩn một nút như một cơ chế từ chối mọi đường xác thực qua provider đó.
+Options to display or hide an IdP on the login page serve UX and provider selection purposes. Do not treat hiding a button as a mechanism that blocks all authentication paths through that provider.
 
-Tương tự, các tham số gợi ý như `kc_idp_hint` hoặc ngữ cảnh organization là dữ liệu lựa chọn luồng. Client không được tự quyết định membership chỉ bằng việc gửi tên provider hoặc tên tổ chức.
+Similarly, hint parameters like `kc_idp_hint` or organization context are flow selection inputs. Clients must not decide membership solely by passing a provider name or organization name.
 
-### 5.2. Liên kết không tự bắt buộc mọi người dùng đi qua IdP
+### 5.2. Linking Does Not Automatically Force Every User Through the IdP
 
-Người dùng realm có credential local hoặc các đường đăng nhập khác có thể có hành vi khác với một tài khoản mới được broker. Nếu yêu cầu của khách hàng là chỉ chấp nhận xác thực qua IdP doanh nghiệp, cần thiết kế và kiểm chứng authentication flow cùng các đường thay thế.
+Realm users with local credentials or other login paths may behave differently from a newly brokered account. If a customer requirement is to accept authentication exclusively via the corporate IdP, design and verify the authentication flow along with all alternative paths.
 
-Không kết luận yêu cầu đã được đáp ứng chỉ vì email matching hoạt động trong một lần thử đăng nhập mới. Cần xem cả tài khoản đã tồn tại, người dùng có mật khẩu, tài khoản liên kết nhiều IdP và những đường khôi phục hoặc liên kết tài khoản.
+Do not conclude the requirement is met just because email matching worked in one new-login test. Check existing accounts, users with passwords, accounts linked to multiple IdPs, and recovery or account-linking paths.
 
-## 6. Từ xác thực đến membership: các cổng kiểm tra
+## 6. From Authentication to Membership: Verification Gates
 
-Luồng khái quát:
+Conceptual flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant K as Keycloak
-    participant I as IdP bên ngoài
-    participant A as Ứng dụng
-    U->>K: Bắt đầu đăng nhập trong ngữ cảnh ứng dụng/tổ chức
-    K->>K: Xác định luồng và organization phù hợp
-    K-->>U: Điều hướng đến IdP
-    U->>I: Xác thực
-    I-->>K: Kết quả xác thực theo giao thức
-    K->>K: Xác minh response và xử lý liên kết user
-    K->>K: Kiểm tra quy tắc onboarding, domain/email và membership
-    K-->>A: Kết quả đăng nhập/token theo cấu hình
-    A->>A: Xác minh token và quyền của tenant đích
+    participant I as External IdP
+    participant A as Application
+    U->>K: Start login in application/organization context
+    K->>K: Determine appropriate flow and organization
+    K-->>U: Redirect to IdP
+    U->>I: Authenticate
+    I-->>K: Protocol authentication result
+    K->>K: Verify response and handle user linking
+    K->>K: Check onboarding, domain/email, and membership rules
+    K-->>A: Configured login/token result
+    A->>A: Verify token and target tenant permissions
 ```
 
-Trong đường tự động onboarding, phải có cả provider được tin cậy, liên kết phù hợp và các điều kiện membership tương ứng. Khi có nhiều tổ chức dùng chung IdP, việc chọn được IdP chưa đủ để quyết định người dùng thuộc mọi tổ chức.
+In automatic onboarding paths, there must be a trusted provider, a valid link, and corresponding membership conditions. When multiple organizations share an IdP, selecting the IdP alone is insufficient to place the user into all organizations.
 
-Tài liệu [Authenticating members](https://github.com/keycloak/keycloak/blob/26.8.2/docs/documentation/server_admin/topics/organizations/authenticating-members.adoc) mô tả việc xác định ngữ cảnh tổ chức, kiểm tra từng liên kết và domain gate.
+The [Authenticating members](https://github.com/keycloak/keycloak/blob/26.8.2/docs/documentation/server_admin/topics/organizations/authenticating-members.adoc) documentation describes resolving organization context, checking individual links, and enforcing the domain gate.
 
-### 6.1. Tổ chức có domain
+### 6.1. Organizations with Domains
 
-Trong 26.8.2, đường auto-membership theo domain yêu cầu email phù hợp và đã được xác minh theo quy tắc provider/Keycloak. Nếu cần xác minh tại Keycloak, SMTP và các bước hoàn tất onboarding phải hoạt động.
+In 26.8.2, domain-based auto-membership requires a matching email that is verified according to provider/Keycloak rules. If verification at Keycloak is needed, SMTP and onboarding completion steps must work.
 
-Không bật Trust Email chỉ để bỏ qua một lỗi gửi email. Chỉ tin khi IdP thật sự thiết lập quyền sở hữu địa chỉ theo mô hình được chấp nhận. Một OIDC provider trả `email_verified=false` vẫn không thiết lập email đã xác minh chỉ nhờ bật Trust Email; email bị thay đổi trong bước review cũng cần được xử lý đúng.
+Do not enable Trust Email merely to bypass an email delivery error. Only trust it when the IdP genuinely establishes address ownership under an accepted model. An OIDC provider returning `email_verified=false` still does not establish a verified email merely by enabling Trust Email; emails modified during a profile review step must also be handled properly.
 
-[Hướng dẫn nâng cấp 26.8.2](https://www.keycloak.org/docs/26.8.2/upgrading/#_migrating_to_26_8_2) mô tả thay đổi kiểm tra email và lưu ý rằng membership đã tồn tại không tự được rà soát lại bởi thay đổi này.
+The [26.8.2 upgrade guide](https://www.keycloak.org/docs/26.8.2/upgrading/#_migrating_to_26_8_2) describes changes to email verification checks and notes that existing memberships are not automatically re-evaluated by this change.
 
-### 6.2. Tổ chức không có domain
+### 6.2. Organizations Without Domains
 
-Tổ chức không khai báo domain không có hàng rào matching email domain tương ứng trong đường auto-membership. Khi tổ chức đó là ứng viên hợp lệ và auto-membership được bật, phạm vi tiếp nhận người dùng qua provider có thể rộng hơn nhiều.
+An organization without declared domains lacks the corresponding email-domain matching barrier in the auto-membership path. When that organization is an eligible candidate and auto-membership is enabled, user admission via the provider can be much broader.
 
-Điều này có thể phù hợp cho một cộng đồng hoặc nhóm cộng tác không ràng buộc email doanh nghiệp. Nó không nên được dùng như cách khắc phục tạm thời cho domain routing bị cấu hình sai của một tenant cần cô lập.
+This may suit a community or collaboration group not tied to corporate emails. It should not be used as a workaround for misconfigured domain routing on a tenant requiring isolation.
 
-Với IdP dùng chung, kiểm chứng riêng trường hợp organization không có domain, đặc biệt khi đăng nhập không xác định trước một organization. Không suy ra rằng đã dùng chung IdP thì tất cả đường onboarding đều có cùng giới hạn.
+With a shared IdP, explicitly test organizations without domains, especially during logins that do not specify an organization upfront. Do not infer that sharing an IdP means every onboarding path shares the same restrictions.
 
-### 6.3. Invitation là một đường onboarding riêng
+### 6.3. Invitations Are a Separate Onboarding Path
 
-Lời mời xác định tổ chức đích và có quy tắc khác với auto-membership theo domain. Trong mô hình được tham chiếu, người dùng hoàn tất invitation được thêm theo loại unmanaged; không nên áp dụng máy móc kết luận của domain gate cho luồng này.
+Invitations specify the target organization and follow different rules from domain-based auto-membership. In the referenced model, users completing an invitation are added as unmanaged; conclusions from the domain gate should not be mechanically applied to this flow.
 
-Vì vậy quyền mời thành viên, đích organization, địa chỉ nhận, thời hạn và vòng đời invitation đều cần được quản lý. Tắt auto-membership không đồng nghĩa đã vô hiệu hóa khả năng gia nhập bằng lời mời được cấp hợp lệ.
+Therefore, permission to invite members, target organization, recipient address, expiration, and invitation lifecycle all require management. Disabling auto-membership does not mean disabling the ability to join via a validly issued invitation.
 
-## 7. Account linking phải tránh nhầm người dùng
+## 7. Account Linking Must Avoid Confusing Users
 
-Khi người đã có tài khoản local đăng nhập lần đầu qua IdP, hệ thống có thể cần liên kết tài khoản ngoài với user hiện có. Đây là một thao tác nhạy cảm: liên kết sai có thể khiến một danh tính ngoài kiểm soát tài khoản của người khác.
+When someone with an existing local account logs in via an IdP for the first time, the system may need to link the external account to the existing user. This is a sensitive operation: wrong linking can let an external identity take over another person's account.
 
-Không tự động ghép mọi tài khoản chỉ vì email bằng nhau mà chưa có bằng chứng tin cậy và flow xác minh phù hợp. Cần xem ai có thể thay đổi email tại IdP, trạng thái email đã xác minh và những kiểm tra của first broker login flow.
+Do not automatically merge accounts solely because emails match without trustworthy evidence and an appropriate verification flow. Consider who can change emails at the IdP, verified-email status, and the checks in the first broker login flow.
 
-Nên hiểu rõ sự khác nhau giữa:
+Keep the distinction clear:
 
 ```text
-Provider alias / danh tính ngoài
-    -> user realm đã liên kết
-    -> membership tổ chức
-    -> tenant và quyền của ứng dụng
+Provider alias / external identity
+    -> linked realm user
+    -> organization membership
+    -> application tenant and permissions
 ```
 
-Không dùng provider alias làm tenant ID duy nhất: một provider có thể dùng chung nhiều organization. Không dùng email làm khóa tài khoản vĩnh viễn nếu email có thể đổi hoặc được tái cấp.
+Do not use the provider alias as a sole tenant ID: one provider can be shared across multiple organizations. Do not use email as a permanent account key if emails can change or be reassigned.
 
-Nếu thay client registration tại IdP ngoài, issuer hoặc quy tắc subject, cần xem tác động đến liên kết danh tính đã có. Người dùng nhìn thấy cùng email không bảo đảm provider vẫn trả cùng định danh ngoài theo giao thức.
+If client registration at the external IdP, issuer, or subject rules change, assess the impact on existing identity links. Seeing the same email for a user does not guarantee the provider still returns the same external protocol identifier.
 
-## 8. Mapping claim và quyền phải giữ phạm vi tổ chức
+## 8. Claim Mapping and Permissions Must Preserve Organization Scope
 
-IdP có thể gửi group, bộ phận hoặc thuộc tính được dùng để ánh xạ role/group trong Keycloak. Cần xác định nguồn nào có thẩm quyền với mỗi thuộc tính và điều gì xảy ra khi giá trị thay đổi hoặc biến mất.
+An IdP may send groups, departments, or attributes used to map roles/groups in Keycloak. Identify which source is authoritative for each attribute and what happens when values change or disappear.
 
-Một mapper cấp role quản trị rộng từ claim bên ngoài có phạm vi ảnh hưởng lớn hơn việc thêm membership. Đừng xem cấu hình mapper là một thay đổi hiển thị hồ sơ đơn giản.
+A mapper granting a broad administrative role from an external claim has a much larger blast radius than adding membership. Do not treat mapper configuration as a simple profile display change.
 
-Trong mô hình shared IdP, một mapper hướng tới group của Acme phải xác định đúng tổ chức; không được vô tình áp dụng cùng quyền cho Globex chỉ vì cả hai dùng chung nguồn xác thực. Cần đối chiếu khả năng mapper và quyền group của phiên bản đang dùng.
+In a shared IdP model, a mapper targeting an Acme group must identify the exact organization; it must not accidentally apply the same privilege to Globex just because both share the authentication source. Verify the mapper capabilities and group permissions of the version in use.
 
-Các chế độ đồng bộ như import hoặc force cũng có ảnh hưởng khác nhau đến dữ liệu đã có. Nếu một lần onboarding cần thử lại sau xác minh email, đừng mặc định mọi mapper chỉ chạy khi import sẽ tự chạy lại như lần đầu.
+Sync modes such as import or force also affect existing data differently. If an onboarding attempt needs to retry after email verification, do not assume mappers configured to run only on import will automatically re-run like the first attempt.
 
-### 8.1. Claim tổ chức không thay việc kiểm tra API
+### 8.1. Organization Claims Do Not Replace API Checks
 
-Ứng dụng cần nhận access token đã được xác minh và kiểm tra ngữ cảnh tổ chức/tenant phù hợp. Nếu client yêu cầu scope organization và mapper được cấu hình, token có thể chứa thông tin tổ chức theo hợp đồng.
+Applications need to receive a verified access token and check the appropriate organization/tenant context. If the client requests the organization scope and the mapper is configured, the token can carry organization information per contract.
 
-Ví dụ minh họa một phần dữ liệu đã được xác minh:
+Illustrative excerpt of verified data:
 
 ```json
 {
@@ -214,69 +214,69 @@ Ví dụ minh họa một phần dữ liệu đã được xác minh:
 }
 ```
 
-Việc có ID và thuộc tính cụ thể tùy mapper; không coi cấu trúc ví dụ là output mặc định của mọi hệ thống.
+Whether IDs and specific attributes are included depends on the mapper; do not treat the example structure as every system's default output.
 
-API vẫn phải ánh xạ organization vào tenant nghiệp vụ, kiểm tra hành động và ràng buộc dữ liệu. Một token có membership Acme không cho phép đọc tài liệu Globex chỉ vì API cũng tin cùng realm.
+The API must still map the organization to the business tenant, check the action, and enforce data constraints. A token carrying Acme membership must not permit reading Globex documents just because the API also trusts the same realm.
 
-## 9. Quy trình cấu hình một tổ chức doanh nghiệp
+## 9. Workflow for Configuring an Enterprise Organization
 
-Quy trình tham khảo cho Acme:
+Reference workflow for Acme:
 
-1. **Xác định yêu cầu nguồn danh tính.** Provider nào có thẩm quyền, ai được onboard, email/group nào đáng tin và tài khoản có sống độc lập với tổ chức không.
-2. **Tạo IdP ở realm.** Cấu hình giao thức, issuer/metadata, callback và credential phù hợp; kiểm tra xác thực response và claim.
-3. **Tạo hoặc chọn organization.** Ghi mapping với tenant nghiệp vụ và các domain theo quy trình onboarding đã xác minh.
-4. **Liên kết IdP.** Chọn auto-membership và managed/unmanaged có chủ đích cho liên kết này.
-5. **Cấu hình domain routing.** Chọn IdP cho domain và quyết định auto-redirect; không trộn nó với auto-membership.
-6. **Rà authentication flow.** Realm hoặc custom flow đang dùng phải có những bước tổ chức cần thiết; không chỉ bật tính năng rồi giả định flow cũ đã đủ.
-7. **Kiểm soát liên kết tài khoản và mapper.** Xác định điều kiện ghép user, mapping group/role và sync mode.
-8. **Thiết lập token và API.** Chọn dữ liệu organization cần đưa vào token và cách API thực thi tenant context.
-9. **Kiểm chứng nhiều đường vào.** Tài khoản mới, tài khoản cũ, invitation, provider dùng chung và trường hợp thiếu email đã xác minh.
+1. **Define identity source requirements.** Which provider is authoritative, who may be onboarded, which emails/groups are trusted, and whether accounts live independently of the organization.
+2. **Create the IdP in the realm.** Configure protocol, issuer/metadata, callback, and appropriate credentials; verify response and claim validation.
+3. **Create or select the organization.** Record the mapping to the business tenant and domains per verified onboarding procedure.
+4. **Link the IdP.** Deliberately choose auto-membership and managed/unmanaged for this link.
+5. **Configure domain routing.** Choose the IdP for the domain and decide on auto-redirect; do not conflate it with auto-membership.
+6. **Review the authentication flow.** The realm or custom flow in use must contain the required organization steps; do not merely flip the feature toggle and assume old flows suffice.
+7. **Control account linking and mappers.** Define user matching conditions, group/role mappings, and sync mode.
+8. **Configure tokens and APIs.** Choose which organization data goes into tokens and how APIs enforce tenant context.
+9. **Test multiple entry paths.** New accounts, existing accounts, invitations, shared providers, and cases missing verified email.
 
-Đây là quy trình thiết kế, không phải một script áp dụng nguyên trạng cho mọi phiên bản. Những thao tác tạo liên kết và domain routing nên được tự động hóa bằng giao diện/API đúng hợp đồng phiên bản khi hệ thống có nhiều khách hàng.
+This is a design workflow, not a script to apply verbatim to every version. Creating links and domain routing should be automated through the version-appropriate UI/API when the system serves many customers.
 
-## 10. Đổi, gỡ liên kết và vô hiệu hóa không có cùng phạm vi
+## 10. Changing, Unlinking, and Disabling Do Not Have the Same Scope
 
-| Thao tác | Phạm vi cần đánh giá |
+| Operation | Scope to Evaluate |
 |---|---|
-| Sửa auto-membership của một liên kết | Hành vi auto-onboarding cho tổ chức đó; không mặc định sửa lại mọi membership cũ |
-| Gỡ liên kết IdP khỏi một tổ chức | Bỏ quan hệ đó; provider realm và những liên kết tổ chức khác vẫn có thể tồn tại |
-| Vô hiệu hóa hoặc xóa provider ở realm | Có thể ảnh hưởng mọi tổ chức và user dùng provider |
-| Xóa membership | Hậu quả phụ thuộc loại managed/unmanaged và vòng đời tài khoản |
-| Xóa organization | Ảnh hưởng thành viên và dữ liệu cấu hình liên quan, cần kế hoạch riêng |
+| Edit auto-membership on a link | Auto-onboarding behavior for that organization; does not retroactively alter all existing memberships by default |
+| Unlink IdP from an organization | Removes that relationship; the realm provider and other organization links can continue functioning |
+| Disable or delete provider at realm | Can affect every organization and user relying on the provider |
+| Remove membership | Consequences depend on managed/unmanaged type and account lifecycle |
+| Delete organization | Affects members and related configuration data; requires a separate plan |
 
-Gỡ liên kết không nên được coi như thao tác thu hồi tức thời mọi phiên hoặc token đã cấp. Nếu mục tiêu là chặn người dùng khỏi dữ liệu một tenant, cần kiểm soát membership/quyền ứng dụng và cửa sổ token/cache tương ứng.
+Unlinking should not be treated as immediate revocation of all issued sessions or tokens. If the goal is to block a user from a tenant's data, control membership/application permissions and the corresponding token/cache windows.
 
-Khi provider được dùng chung, đổi credential hoặc endpoint phải có danh sách các tổ chức bị ảnh hưởng. Một lần sửa nhằm khắc phục Acme có thể làm Globex không đăng nhập được nếu sửa đối tượng realm chung.
+When a provider is shared, changing credentials or endpoints must list all affected organizations. A fix intended for Acme can break Globex logins if a shared realm object is modified.
 
-Nếu gỡ liên kết rồi dùng provider cho một tổ chức khác, rà lại mapper và mapping group cũ. Không mặc định toàn bộ quyền đã cấp hoặc liên kết user cũ đều được tự xóa theo ý định mới.
+If unlinking and reusing a provider for another organization, review old mappers and group mappings. Do not assume all previously granted roles or user links are automatically cleared to match the new intent.
 
-## 11. Quan sát và xử lý sự cố theo lớp
+## 11. Layered Observability and Troubleshooting
 
-Log và audit cần giúp nối được provider, user realm, organization và tenant nghiệp vụ, với giới hạn dữ liệu phù hợp. Không ghi token bên ngoài, client secret, cookie hoặc assertion đầy đủ vào log hỗ trợ.
+Logs and audits should correlate provider, realm user, organization, and business tenant, with appropriate data boundaries. Do not log external tokens, client secrets, cookies, or full assertions in support logs.
 
-| Dấu hiệu | Những điểm cần kiểm tra |
+| Symptom | Checkpoints |
 |---|---|
-| Email matching nhưng không redirect | Domain routing, auto-redirect, flow đang bound, tài khoản có credential và trạng thái provider |
-| IdP đăng nhập thành công nhưng không có membership | Auto-membership của đúng liên kết, organization đích, domain gate, email verification, bước onboarding |
-| Membership được thêm vào tổ chức ngoài dự kiến | Shared IdP, organization không domain, invitation hoặc ngữ cảnh chưa được xác định đúng |
-| Người dùng bị tạo mới thay vì liên kết tài khoản | Định danh ngoài, first broker login flow, điều kiện linking, thay đổi provider/client |
-| Có membership nhưng API từ chối | Scope/mapper token, audience, tenant context, quyền hành động hoặc dữ liệu nguồn |
-| Chỉ một số tổ chức lỗi sau đổi credential | Phạm vi provider chung, khác biệt flow, domain và cấu hình liên kết |
-| Xác minh email xong nhưng onboarding chưa hoàn tất | Authentication session, lần thử lại qua đúng tài khoản IdP, thời hạn và sync mode liên quan |
+| Email matches but does not redirect | Domain routing, auto-redirect, bound flow, whether account has local credentials, and provider status |
+| IdP login succeeds but no membership | Auto-membership on the exact link, target organization, domain gate, email verification, onboarding steps |
+| Membership added to unexpected organization | Shared IdP, domainless organization, invitations, or unresolved context |
+| New user created instead of linking account | External identifier, first broker login flow, linking conditions, provider/client changes |
+| Has membership but API denies access | Token scope/mapper, audience, tenant context, action permissions, or resource data |
+| Only some organizations fail after credential change | Shared provider scope, flow differences, domains, and link configuration |
+| Email verified yet onboarding incomplete | Authentication session, retry via correct IdP account, timeouts, and relevant sync mode |
 
-Tách kết quả xác thực ngoài khỏi kết quả onboarding. “IdP trả thành công” không đủ kết luận người dùng đã được phép vào tổ chức.
+Separate external authentication results from onboarding results. "IdP returned success" is insufficient to conclude the user was authorized to join the organization.
 
-## 12. Các tình huống cần kiểm chứng khi triển khai
+## 12. Scenarios to Verify on Deployment
 
-- Người dùng mới có email đã xác minh và đúng domain vào đúng organization dự kiến.
-- Email chưa xác minh hoặc email bị thay đổi trong profile review không được dùng như bằng chứng domain tùy ý.
-- Một provider dùng chung cho Acme và Globex không làm user được thêm rộng ngoài quy tắc.
-- Organization không domain có hành vi đã được phê duyệt, không vô tình trở thành lối gia nhập rộng.
-- Auto-membership tắt vẫn cho hành vi đăng nhập phù hợp nhưng không tự thêm membership bằng đường đó.
-- Invitation hoạt động theo ngữ cảnh và loại membership đã xác định.
-- Tài khoản local tồn tại, tài khoản mới và user liên kết nhiều nguồn không bị ghép nhầm.
-- Khác biệt managed/unmanaged được hiểu trước khi gỡ membership hoặc xóa tổ chức.
-- Gỡ một liên kết không làm hỏng tổ chức khác dùng chung IdP; đổi provider realm có kế hoạch phạm vi riêng.
-- Token và API giữ đúng tenant khi người dùng chuyển tổ chức hoặc membership bị thu hồi.
+- New users with a verified email and matching domain join the expected organization.
+- Unverified emails or emails modified during profile review are not accepted as arbitrary domain proof.
+- A provider shared between Acme and Globex does not broadly admit users outside the rules.
+- Domainless organizations have approved behavior and do not inadvertently become an open admission path.
+- Disabled auto-membership still yields proper login behavior without automatically adding membership through that path.
+- Invitations operate according to the defined context and membership type.
+- Existing local accounts, new accounts, and multi-source linked users are not mis-merged.
+- Managed/unmanaged differences are understood before removing membership or deleting an organization.
+- Unlinking one organization does not break other organizations sharing the IdP; realm provider changes have a dedicated scope plan.
+- Tokens and APIs enforce the right tenant when users switch organizations or membership is revoked.
 
-Một liên kết IdP–organization được thiết kế đầy đủ phải giải thích được nguồn xác thực, điều kiện gia nhập, chủ sở hữu vòng đời tài khoản và quyền sử dụng dữ liệu. Tách rõ bốn yếu tố này giúp cung cấp SSO doanh nghiệp mà vẫn giữ ranh giới giữa các tổ chức trong cùng realm.
+A thoroughly designed IdP–organization link must account for authentication source, admission conditions, account lifecycle ownership, and data access permissions. Keeping these four factors distinct enables enterprise SSO while preserving boundaries between organizations within the same realm.

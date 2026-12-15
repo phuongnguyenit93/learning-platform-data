@@ -1,335 +1,335 @@
-# Boundary test: kiểm thử biên của yêu cầu bảo mật
+# Boundary testing: testing boundaries of security requirements
 
-## 1. Boundary test kiểm tra điều gì?
+## 1. What does boundary testing verify?
 
-**Boundary test** kiểm tra hành vi tại và gần những điểm mà quy tắc của hệ thống thay đổi. Một giá trị có thể hợp lệ ở phía này nhưng không hợp lệ ở phía kia; một quyền có thể còn hiệu lực trước một thời điểm nhưng hết hiệu lực ngay tại thời điểm đó. Sai khác rất nhỏ ở biên có thể tạo ra hậu quả lớn nếu đó là điểm quyết định xác thực, phân quyền hoặc tiết lộ dữ liệu.
+**Boundary testing** checks behavior at and near the points where system rules change. A value may be valid on one side yet invalid on the other; a permission may still be valid before a moment in time yet expire at that exact moment. A tiny discrepancy at a boundary can cause major consequences if it is an authentication, authorization, or data-disclosure decision point.
 
-Ví dụ, hệ thống cho phép tối đa 5 tác vụ xuất đang chạy cho một tổ chức. Nếu kiểm tra sai điều kiện hoặc cập nhật không nguyên tử, tác vụ thứ 6 vẫn có thể được nhận. Nếu thời hạn tải được hiểu khác nhau giữa API và kho lưu trữ, một đường tải có thể tiếp tục cấp dữ liệu khi đường khác đã từ chối.
+For example, the system allows at most 5 concurrent running export jobs per organization. If the condition check is wrong or updates are non-atomic, a 6th job can still be accepted. If download deadlines are interpreted differently by the API and the storage store, one download path may continue serving data when another path has already denied it.
 
-Trong kiểm thử yêu cầu bảo mật, mục tiêu không chỉ là tìm lỗi lệch một đơn vị. Cần xác nhận rằng hệ thống thực thi đúng giới hạn đã đặc tả, không tạo tác dụng phụ khi từ chối và không bỏ sót một đường truy cập nằm trong phạm vi yêu cầu.
+In testing security requirements, the goal is not only finding off-by-one bugs. You must confirm that the system enforces the specified limit, creates no side effects when denying, and misses no access path within the requirement's scope.
 
-Bài học sử dụng hai góc nhìn có liên quan nhưng cần phân biệt:
+This lesson uses two related perspectives that must be distinguished:
 
-- **Phân tích giá trị biên:** kiểm tra quanh điểm bắt đầu, kết thúc hoặc ngưỡng của một miền giá trị có thứ tự.
-- **Kiểm tra ranh giới bảo vệ:** kiểm tra chuyển tiếp giữa chủ thể, tổ chức, tài nguyên, vai trò hoặc vùng tin cậy. Đây không nhất thiết là bài toán giá trị nhỏ hơn hay lớn hơn một số.
+- **Boundary value analysis:** checking around the start, end, or threshold of an ordered value domain.
+- **Protection boundary testing:** checking transitions across subjects, organizations, resources, roles, or trust zones. This is not necessarily a less-than or greater-than numeric problem.
 
-Sau bài học, người học có thể chuyển một yêu cầu bảo mật thành mô hình biên, chọn dữ liệu thử, viết kết quả mong đợi và đánh giá giới hạn của bằng chứng. Các số liệu và quy tắc trong ví dụ là giả định cho bài học, cần được quyết định lại theo bối cảnh thực tế.
+After this lesson, learners can turn a security requirement into a boundary model, select test data, write expected results, and evaluate evidence limits. Numbers and rules in the examples are hypothetical for the lesson and must be re-determined in real contexts.
 
-## 2. Biến câu chữ yêu cầu thành mô hình biên
+## 2. Turning requirement wording into a boundary model
 
-### 2.1. Ghi rõ miền, đơn vị và điều kiện so sánh
+### 2.1. Specify domain, units, and comparison conditions
 
-Trước khi viết kiểm thử, hãy tìm những từ như “tối đa”, “ít nhất”, “trước”, “không quá”, “hết hạn”, “chỉ”, “cùng tổ chức” và “sau khi thu hồi”. Mỗi từ cần được chuyển thành điều kiện đủ rõ để kết luận đúng hoặc sai.
+Before writing tests, look for words like "maximum," "at least," "before," "no more than," "expires," "only," "same organization," and "after revocation." Each term must be turned into a condition clear enough to conclude true or false.
 
-| Thành phần cần đặc tả | Câu hỏi cần trả lời | Ví dụ |
+| Component to specify | Question to answer | Example |
 | --- | --- | --- |
-| Đại lượng hoặc thuộc tính | Đang so sánh cái gì? | Số tác vụ đang chạy, kích thước tệp, tuổi bằng chứng xác thực |
-| Miền giá trị | Số nguyên, thời điểm, chuỗi hay một tập vai trò? | Số lượng là số nguyên, không phải số thực bất kỳ |
-| Đơn vị và độ phân giải | Byte hay ký tự? Giây hay mili giây? | Giới hạn tệp tính theo byte sau giải mã lớp truyền |
-| Biên và tính bao gồm | Giá trị đúng bằng ngưỡng có được phép không? | Kích thước bằng giới hạn được chấp nhận |
-| Nguồn có thẩm quyền | Giá trị nào được tin cậy để quyết định? | Đồng hồ máy chủ, tổ chức sở hữu trong dữ liệu hệ thống |
-| Điểm thực thi | Kiểm tra tại giao diện, API, worker hay kho dữ liệu? | Mọi đường cấp nội dung thuộc phạm vi đều phải kiểm tra |
-| Trạng thái và thời điểm | Quy tắc dùng lúc tạo, xử lý hay tải? | Quyền có thể bị thu hồi giữa lúc xếp hàng và thực thi |
-| Hành vi lỗi | Không đo hoặc không xác minh được thì làm gì? | Từ chối tải mới khi không xác minh được quyền |
+| Quantity or attribute | What is being compared? | Count of running jobs, file size, age of authentication evidence |
+| Value domain | Integer, timestamp, string, or a set of roles? | Count is an integer, not an arbitrary floating-point number |
+| Unit and resolution | Bytes or characters? Seconds or milliseconds? | File limit counted in bytes after transport decoding |
+| Boundary and inclusivity | Is a value equal to the threshold permitted? | Size equal to the limit is accepted |
+| Authoritative source | Which value is trusted for the decision? | Server clock, owning organization in system data |
+| Enforcement point | Checked at UI, API, worker, or data store? | Every in-scope content-serving path must check |
+| State and timing | Rule applied at creation, processing, or download? | Permission may be revoked between queuing and execution |
+| Failure behavior | What to do if unable to measure or verify? | Deny new downloads when permission cannot be verified |
 
-“Tệp không được quá lớn” chưa đủ để tạo kiểm thử biên. “Phần nội dung tài liệu sau giải mã lớp truyền có kích thước tối đa B byte” đã rõ hơn, nhưng vẫn cần hành vi khi vượt giới hạn, cách xử lý luồng và chính sách với nội dung nén nếu được hỗ trợ.
+"Files must not be too large" is not enough to create boundary tests. "Document content after transport decoding has a maximum size of B bytes" is clearer, yet still needs overflow behavior, streaming handling, and policy for compressed content if supported.
 
-### 2.2. Một điều kiện biên có thể có nhiều lớp
+### 2.2. A boundary condition can have multiple layers
 
-Một yêu cầu tải có thể đồng thời cần danh tính hợp lệ, quyền đúng tổ chức, thời hạn chưa hết và tài nguyên chưa bị xóa. Kiểm tra từng điều kiện riêng giúp tìm lỗi cục bộ; kiểm tra tổ hợp giúp tìm sai thứ tự, nhánh bỏ qua hoặc lỗi trạng thái.
+A download request may simultaneously require a valid identity, right organization permission, unexpired deadline, and undeleted resource. Testing each condition separately helps find local bugs; testing combinations helps find wrong ordering, bypass branches, or state errors.
 
-Không mặc định điều kiện ở giao diện là điều kiện bảo vệ cuối cùng. Người kiểm thử cần gọi đường xử lý phía máy chủ trực tiếp trong môi trường được phép, đồng thời kiểm tra worker, đường quản trị hoặc đường tải khác nếu yêu cầu áp dụng cho các đường đó.
+Do not assume a UI condition is the final protective condition. Testers must call server-side processing paths directly in permitted environments while checking workers, administrative paths, or other download paths if the requirement applies to them.
 
-## 3. Chọn giá trị quanh biên số
+## 3. Selecting values around numeric boundaries
 
-### 3.1. Khoảng số nguyên có hai đầu bao gồm
+### 3.1. Inclusive integer interval on both ends
 
-Giả sử API nhận tham số số hàng mỗi trang theo yêu cầu:
+Suppose an API accepts a page-row parameter per requirement:
 
-> `pageSize` phải là số nguyên trong khoảng từ 1 đến 100, bao gồm hai đầu. Giá trị ngoài khoảng phải bị từ chối, không tự động đổi thành giá trị gần nhất.
+> `pageSize` must be an integer between 1 and 100 inclusive. Values outside the range must be rejected, not automatically clamped to the nearest value.
 
-Tập dữ liệu biên cơ bản gồm:
+The basic boundary data set includes:
 
-| Giá trị | Vị trí | Kết quả mong đợi |
+| Value | Position | Expected result |
 | --- | --- | --- |
-| 0 | Ngay dưới cận dưới | Từ chối |
-| 1 | Đúng cận dưới | Chấp nhận |
-| 2 | Ngay trong cận dưới | Chấp nhận |
-| 99 | Ngay trong cận trên | Chấp nhận |
-| 100 | Đúng cận trên | Chấp nhận |
-| 101 | Ngay trên cận trên | Từ chối |
+| 0 | Just below lower bound | Reject |
+| 1 | At lower bound | Accept |
+| 2 | Just inside lower bound | Accept |
+| 99 | Just inside upper bound | Accept |
+| 100 | At upper bound | Accept |
+| 101 | Just above upper bound | Reject |
 
-Với khoảng ngắn, một số điểm có thể trùng nhau; lấy tập giá trị duy nhất thay vì tạo nhiều ca giống hệt chỉ để đủ số lượng. Nên có một giá trị đại diện ở giữa để xác nhận đường hợp lệ thông thường, nhưng nó không thay thế các ca ở biên.
+For short intervals, some points may overlap; take the unique set of values rather than creating identical cases just to hit a count. Have a representative middle value to confirm the normal valid path, though it does not replace boundary cases.
 
-Nếu yêu cầu cho phép chuẩn hóa hoặc giới hạn tự động thay vì từ chối, kết quả mong đợi phải theo đúng quy tắc đã phê duyệt. Không tự chọn hành vi thuận tiện cho kiểm thử khi yêu cầu chưa quyết định.
+If the requirement allows normalization or automatic clamping instead of rejection, expected results must follow the exact approved rule. Do not pick behavior convenient for testing when the requirement is undecided.
 
-### 3.2. Biên không phải lúc nào cũng cách nhau một đơn vị
+### 3.2. Boundaries are not always one unit apart
 
-Với số nguyên, điểm liền kề thường là `b - 1`, `b`, `b + 1`. Với thời gian hoặc số có phần thập phân, cần chọn bước theo độ phân giải thật của hợp đồng và cơ chế lưu trữ. Không dùng một giá trị epsilon tùy ý rồi mặc định đó là giá trị liền kề của hệ thống.
+For integers, adjacent points are usually `b - 1`, `b`, `b + 1`. For time or decimal numbers, choose steps per the real resolution of the contract and storage mechanism. Do not pick an arbitrary epsilon and assume it is the system's adjacent value.
 
-Nếu API nhận mili giây nhưng tầng lưu trữ làm tròn xuống giây, cần kiểm tra cách chuyển đổi tại biên. Nếu dữ liệu dùng số thập phân có độ chính xác cố định, chọn điểm biểu diễn được theo độ chính xác đó. Không dùng sai số số thực để hợp thức hóa một quy tắc bảo mật vốn cần giới hạn chính xác.
+If the API accepts milliseconds yet the storage tier rounds down to seconds, test conversion at the boundary. If data uses fixed-precision decimals, choose points representable at that precision. Do not use floating-point error to justify a security rule that requires exact limits.
 
-### 3.3. Giá trị xa biên và biểu diễn không hợp lệ là lớp bổ sung
+### 3.3. Far-off boundaries and invalid representations are a supplementary class
 
-Với `pageSize`, còn cần xem số âm, giá trị rất lớn, số có phần lẻ, chuỗi, `null` và trường bị thiếu. Những ca này kiểm tra miền đầu vào và xử lý biểu diễn, không phải tất cả đều là giá trị biên theo nghĩa hẹp.
+For `pageSize`, also consider negative numbers, very large values, fractional numbers, strings, `null`, and missing fields. These cases test input domain and representation handling, not all of which are boundary values in the narrow sense.
 
-Giá trị rất lớn có thể làm lộ lỗi ép kiểu hoặc tràn khi chuyển đổi. Kết quả đúng không chỉ là “không trả dữ liệu”: hệ thống không được chuyển thành một giá trị được phép ngoài ý muốn, bỏ qua giới hạn hoặc làm hỏng trạng thái xử lý.
+Very large values can expose casting or overflow bugs during conversion. The right outcome is not merely "no data returned": the system must not turn it into an unintended allowed value, bypass limits, or corrupt processing state.
 
-## 4. Biên dữ liệu: thiếu, rỗng, Unicode và chuẩn hóa
+## 4. Data boundaries: missing, empty, Unicode, and normalization
 
-### 4.1. Không gộp mọi dạng rỗng thành một trường hợp
+### 4.1. Do not collapse all empty forms into one case
 
-Các đầu vào sau có thể có ý nghĩa khác nhau:
+The following inputs may carry different meanings:
 
-- Không có trường trong yêu cầu.
-- Có trường nhưng giá trị là `null`.
-- Chuỗi rỗng hoặc chỉ chứa khoảng trắng.
-- Danh sách rỗng hoặc danh sách có phần tử rỗng.
-- Giá trị được cung cấp nhưng không phân tích được theo kiểu đã đặc tả.
+- Field absent from request.
+- Field present with value `null`.
+- Empty string or whitespace-only string.
+- Empty list or list containing empty elements.
+- Value provided yet unparseable per specified type.
 
-Nếu trường không có được thay bằng mặc định, cần kiểm tra mặc định đó có an toàn và có đúng hợp đồng không. Nếu trường tổ chức đích bị thiếu, việc dùng tổ chức trước đó trong cache có thể tạo truy cập sai phạm vi.
+If an absent field is replaced by a default, verify that the default is safe and matches the contract. If a target organization field is missing, using a previous organization from a cache can create out-of-scope access.
 
-Số bản ghi trả về bằng 0 cũng không đồng nghĩa đầu vào sai. Một truy vấn hợp lệ có thể không tìm được dữ liệu. Phân biệt miền tham số với số lượng kết quả để tránh đặt kết quả mong đợi sai.
+Zero returned records also does not mean bad input. A valid query may find no data. Distinguish parameter domain from result count to avoid setting wrong expectations.
 
-### 4.2. Ký tự, code point, đơn vị UTF-16 và byte không giống nhau
+### 4.2. Characters, code points, UTF-16 units, and bytes are not the same
 
-Nếu yêu cầu giới hạn độ dài mà không nói cách đếm, kiểm thử chưa có cơ sở rõ ràng. Những chuỗi trông ngắn vẫn có thể có nhiều cách biểu diễn.
+If a requirement limits length without stating how to count, testing lacks a clear basis. Strings that look short can still have multiple representations.
 
-| Chuỗi minh họa | Số Unicode code point | Số đơn vị UTF-16 | Số byte UTF-8 |
+| Illustrative string | Unicode code points | UTF-16 code units | UTF-8 bytes |
 | --- | --- | --- | --- |
 | `A` | 1 | 1 | 1 |
-| `é` dưới dạng U+00E9 | 1 | 1 | 2 |
-| `e` rồi U+0301 | 2 | 2 | 3 |
-| `🙂` dưới dạng U+1F642 | 1 | 2 | 4 |
+| `é` as U+00E9 | 1 | 1 | 2 |
+| `e` followed by U+0301 | 2 | 2 | 3 |
+| `🙂` as U+1F642 | 1 | 2 | 4 |
 
-Trong Java, `String.length()` đếm đơn vị UTF-16, không phải số byte UTF-8 hoặc số ký tự người dùng nhìn thấy. Ngay cả số code point cũng có thể khác số cụm ký tự hiển thị.
+In Java, `String.length()` counts UTF-16 units, not UTF-8 bytes or user-perceived characters. Even code point count can differ from displayed grapheme clusters.
 
-Nếu giới hạn là byte, tạo dữ liệu thử sao cho **số byte thực tế** nằm ngay dưới, đúng và ngay trên ngưỡng. Nếu giới hạn là số cụm ký tự hiển thị, cần một quy tắc phân đoạn được thống nhất; không lấy kết quả của một phép đếm khác làm thay thế.
+If the limit is in bytes, craft test data so the **actual byte count** lies just below, at, and just above the threshold. If the limit is grapheme clusters, an agreed segmentation rule is needed; do not substitute the result of a different count.
 
-### 4.3. Chuẩn hóa cần nhất quán giữa các tầng
+### 4.3. Normalization must be consistent across layers
 
-Những bước như bỏ khoảng trắng, giải mã, chuẩn hóa Unicode hoặc đổi chữ hoa chữ thường có thể làm giá trị thay đổi trước khi được so sánh. Cần biết kiểm tra giới hạn áp dụng trước hay sau bước nào.
+Steps like trimming whitespace, decoding, Unicode normalization, or changing case can alter values before comparison. You must know whether limit checks apply before or after which step.
 
-Ví dụ, nếu định danh được chuẩn hóa trước khi kiểm tra duy nhất, kiểm thử phải dùng các đầu vào khác nhau nhưng có thể về cùng dạng chuẩn. Nếu chính sách không cho phép biến đổi một loại bí mật hoặc định danh, không tự thêm chuẩn hóa vào kết quả mong đợi.
+For instance, if identifiers are normalized before uniqueness checks, tests must use distinct inputs that map to the same canonical form. If policy forbids transforming a secret or identifier type, do not add normalization to expected outcomes yourself.
 
-Với dữ liệu không hợp lệ về mã hóa, cần kiểm tra hành vi theo hợp đồng tại điểm tiếp nhận. Không để một tầng thay ký tự lỗi trong khi tầng khác từ chối hoặc diễn giải khác, rồi dùng các cách hiểu khác nhau để kiểm tra quyền.
+For encoding-invalid data, check contract behavior at the ingestion point. Do not let one layer replace bad characters while another layer rejects or interprets them differently, and then use differing interpretations for authorization checks.
 
-## 5. Biên thời gian của xác thực, hết hạn và thu hồi
+## 5. Time boundaries of authentication, expiration, and revocation
 
-### 5.1. Thời hạn hiệu lực có điểm bắt đầu và kết thúc
+### 5.1. Validity windows with start and end points
 
-Giả sử một quyền tạm thời có khoảng hiệu lực:
+Suppose a temporary permission has a validity window:
 
 ```text
 notBefore <= now < expiresAt
 ```
 
-Quyền bắt đầu có hiệu lực tại `notBefore`, hết hiệu lực đúng tại `expiresAt`. Đây là quy tắc được chọn cho ví dụ, không được áp dụng ngầm cho mọi loại thời hạn.
+The permission becomes effective at `notBefore` and expires right at `expiresAt`. This is the rule chosen for the example, not to be implicitly applied to every type of deadline.
 
-Với độ phân giải mili giây, các ca cần có:
+With millisecond resolution, cases should include:
 
-| Điểm kiểm tra | Kết quả theo quy tắc ví dụ |
+| Check point | Result under example rule |
 | --- | --- |
-| 1 ms trước `notBefore` | Chưa có hiệu lực |
-| Đúng `notBefore` | Có hiệu lực |
-| 1 ms sau `notBefore` | Có hiệu lực nếu chưa hết hạn |
-| 1 ms trước `expiresAt` | Có hiệu lực |
-| Đúng `expiresAt` | Hết hiệu lực |
-| 1 ms sau `expiresAt` | Hết hiệu lực |
+| 1 ms before `notBefore` | Not yet valid |
+| Exact `notBefore` | Valid |
+| 1 ms after `notBefore` | Valid if not yet expired |
+| 1 ms before `expiresAt` | Valid |
+| Exact `expiresAt` | Expired |
+| 1 ms after `expiresAt` | Expired |
 
-Nếu có độ lệch đồng hồ được chấp nhận, phải ghi rõ cách áp dụng và ngưỡng; sau đó kiểm tra quanh biên đã được điều chỉnh. Không thêm khoảng dung sai vào ca kiểm thử chỉ vì môi trường chạy thiếu ổn định.
+If acceptable clock skew exists, specify how it is applied and its threshold; then check around the adjusted boundaries. Do not add tolerance to test cases merely because the execution environment is unstable.
 
-### 5.2. Độ mới của xác thực có thể có tính bao gồm khác
+### 5.2. Authentication freshness can have different inclusivity
 
-Yêu cầu “MFA hoàn thành không quá 10 phút trước thao tác” có thể được đặc tả là:
+The requirement "MFA completed no more than 10 minutes before the operation" can be specified as:
 
 ```text
-0 <= now - authenticatedAt <= 10 phút
+0 <= now - authenticatedAt <= 10 minutes
 ```
 
-Tại đúng 10 phút, bằng chứng vẫn đáp ứng điều kiện độ mới của ví dụ. Tại 10 phút cộng một đơn vị thời gian theo hợp đồng, phải yêu cầu xử lý theo nhánh xác thực lại hoặc từ chối đã đặc tả.
+At exactly 10 minutes, evidence still satisfies the example's freshness condition. At 10 minutes plus one contract time unit, it must require the specified re-authentication branch or denial.
 
-Cần kiểm tra cả thời điểm xác thực nằm trong tương lai. Không coi một tuổi âm là “còn rất mới” nếu hợp đồng không cho phép. Danh tính, tính toàn vẹn và nguồn của thời điểm xác thực phải được xác minh ở lớp phù hợp; phép so sánh thời gian riêng lẻ không chứng minh bằng chứng là đáng tin cậy.
+Also test authentication timestamps lying in the future. Do not treat a negative age as "very fresh" if the contract forbids it. Identity, integrity, and the source of the authentication timestamp must be verified at the appropriate layer; a lone time comparison does not prove evidence is trustworthy.
 
-### 5.3. Giới hạn độ trễ thu hồi khác với thời điểm hết hạn
+### 5.3. Revocation latency limits differ from expiration times
 
-Giả sử yêu cầu quy định mọi yêu cầu tải mới phải phản ánh việc thu hồi trong tối đa 60 giây kể từ khi thay đổi được ghi nhận thành công tại nguồn quyền có thẩm quyền, gọi mốc đó là `T0`.
+Suppose a requirement specifies all new download requests must reflect revocation within at most 60 seconds from when the change is successfully recorded at the authoritative permission source, called `T0`.
 
-| Thời điểm | Cách đánh giá |
+| Timestamp | Evaluation |
 | --- | --- |
-| Trước `T0 + 60 giây` | Hệ thống có thể đã từ chối sớm; không được bắt buộc nó phải tiếp tục cho phép |
-| Đúng `T0 + 60 giây` | Phải từ chối yêu cầu tải mới của chủ thể đã mất quyền |
-| Sau `T0 + 60 giây` | Tiếp tục phải từ chối, không được sống lại qua cache hoặc đường khác |
+| Before `T0 + 60 seconds` | System may already deny early; do not force it to keep allowing |
+| Exact `T0 + 60 seconds` | Must deny new download requests from the subject who lost permission |
+| After `T0 + 60 seconds` | Must continue denying, not resurrect via cache or another path |
 
-Đây là một giới hạn hoàn tất lan truyền, không phải cam kết cho phép truy cập suốt 60 giây. Viết kiểm thử bắt buộc thành công ở giây 59 sẽ đặt ra hành vi mà yêu cầu không hề đòi hỏi.
+This is a propagation completion limit, not a guarantee of access throughout the 60 seconds. Writing a test requiring success at second 59 imposes behavior the requirement never demanded.
 
-Mốc đo phải bao gồm mọi độ trễ trong phạm vi: cập nhật, lan truyền, cache, token hoặc đường tải đã cấp. Nếu URL trực tiếp không thể bị vô hiệu hóa trong giới hạn, việc API từ chối đúng hạn chưa đủ để toàn yêu cầu đạt.
+Measurement points must include all in-scope delays: updates, propagation, caches, tokens, or issued download paths. If a direct URL cannot be invalidated within the limit, the API denying on time is not enough for the whole requirement to pass.
 
-### 5.4. Yêu cầu tải mới khác với luồng đang mở
+### 5.4. New download requests differ from open streams
 
-Một yêu cầu về thu hồi cho tải mới không tự xác định có phải ngắt luồng dữ liệu đang truyền hay không. Nếu cần ngắt, đặc tả thời điểm kiểm tra, phần dữ liệu có thể đã gửi và giới hạn can thiệp.
+A revocation requirement for new downloads does not automatically define whether an in-flight data stream must be interrupted. If interruption is needed, specify check timing, data already sent, and intervention limits.
 
-Dữ liệu đã tải về trước khi bị thu hồi không thể được lấy lại chỉ bằng thay đổi quyền phía máy chủ. Kết quả mong đợi cần phản ánh giới hạn này để không tạo một cam kết không thể chứng minh bằng kiểm thử hệ thống hiện tại.
+Data downloaded before revocation cannot be taken back solely via server-side permission changes. Expected results must reflect this limit so as not to make a claim unprovable by testing the current system.
 
-## 6. Biên hạn mức, bộ đếm và xử lý đồng thời
+## 6. Quota, counter, and concurrency boundaries
 
-### 6.1. Phân biệt số hiện có với số sau khi nhận thêm
+### 6.1. Distinguish current count from count after adding one
 
-Giả sử mỗi tổ chức được phép có tối đa 5 tác vụ đang chạy. Nếu thao tác mới sẽ làm tăng bộ đếm một đơn vị, điều kiện nhận là số đang chạy **nhỏ hơn 5**, sau đó dành chỗ và tăng số đếm một cách nhất quán.
+Suppose each organization is allowed at most 5 running jobs. If a new operation increments the counter by one, the acceptance condition is running count **less than 5**, followed by reserving the slot and incrementing consistently.
 
-| Số đang chạy trước yêu cầu | Kết quả mong đợi |
+| Running count before request | Expected result |
 | --- | --- |
-| 0 | Có thể nhận nếu đáp ứng các điều kiện khác |
-| 4 | Nhận một tác vụ, tổng thành 5 |
-| 5 | Từ chối hoặc xếp chờ theo chính sách; không làm tổng đang chạy thành 6 |
-| Lớn hơn 5 | Phát hiện trạng thái vi phạm hoặc xử lý phục hồi theo đặc tả; không âm thầm coi là bình thường |
+| 0 | May accept if other conditions are met |
+| 4 | Accepts one job, total becomes 5 |
+| 5 | Rejects or queues per policy; does not make running total 6 |
+| Greater than 5 | Detects violation state or runs recovery per spec; do not silently treat as normal |
 
-Kiểm tra đúng biểu thức ở một hàm chưa đủ. Hai yêu cầu đồng thời có thể cùng thấy số 4 rồi cùng được nhận nếu đọc, kiểm tra và dành chỗ không được bảo đảm nguyên tử theo thiết kế.
+Checking the right expression in one function is not enough. Two concurrent requests can both see 4 and both be accepted if reading, checking, and reserving are not guaranteed atomic by design.
 
-### 6.2. Ca kiểm thử đồng thời tại biên
+### 6.2. Concurrency test case at the boundary
 
-Một ca tích hợp có thể chuẩn bị tổ chức A đang có 4 tác vụ và đồng thời gửi hai yêu cầu hợp lệ, dùng điểm đồng bộ kiểm thử để hai yêu cầu tranh cùng một chỗ còn lại.
+An integration case can prepare organization A with 4 jobs and simultaneously send two valid requests, using a test synchronization point so the two requests contend for the single remaining slot.
 
-Kết quả cần xác nhận:
+Outcomes to verify:
 
-- Không có thời điểm xử lý nào được phép làm tổng tác vụ đang chạy của A vượt 5 theo quy tắc đã chốt.
-- Chỉ một yêu cầu được nhận vào trạng thái đang chạy; yêu cầu còn lại có hành vi đúng chính sách.
-- Không tạo hai tài nguyên, hai khoản giữ chỗ hoặc trạng thái nửa chừng ngoài ý muốn.
-- Khi một yêu cầu thất bại hoặc bị hủy, chỗ dành được giải phóng đúng quy tắc.
-- Hạn mức của tổ chức B không bị giảm nhầm bởi bộ đếm của A.
+- At no processing point may A's total running jobs exceed 5 per the agreed rule.
+- Only one request is accepted into running state; the other behaves per policy.
+- Two resources, two reservations, or unintended half-baked states are not created.
+- When a request fails or is cancelled, reserved slots are released per rule.
+- Organization B's quota is not mistakenly decremented by A's counter.
 
-Không kết luận an toàn chỉ từ một lần chạy không thấy lỗi. Cần xem cơ chế nguyên tử, phạm vi giao dịch hoặc phối hợp phân tán, cùng những trường hợp thử lại và lỗi giữa các bước có liên quan.
+Do not conclude safety from a single run showing no error. Inspect atomic mechanisms, transaction boundaries, or distributed coordination, along with relevant retries and mid-step failures.
 
-### 6.3. Biên cửa sổ giới hạn tốc độ
+### 6.3. Rate-limit window boundaries
 
-Với giới hạn số yêu cầu theo thời gian, cần biết cửa sổ cố định hay trượt, đơn vị tính theo tài khoản hay tổ chức, thời điểm ghi nhận và quy tắc với yêu cầu bị từ chối.
+For time-based request limits, know whether windows are fixed or sliding, keyed by account or organization, recording timestamps, and rules for denied requests.
 
-Một hệ thống cửa sổ cố định có thể cho hành vi khác cửa sổ trượt ở ngay trước và sau mốc chuyển cửa sổ. Kết quả mong đợi phải theo thuật toán và mục tiêu đã được đặc tả, không theo một bộ dữ liệu biên dùng chung cho mọi bộ giới hạn.
+A fixed-window system can behave differently from a sliding window right before and after window boundaries. Expected results must follow the specified algorithm and goal, not a generic boundary dataset shared across all limiters.
 
-Thử thay danh tính, phiên hoặc điểm tiếp nhận trong phạm vi được phép nếu yêu cầu phải giữ hạn mức thống nhất qua các đường đó. Giới hạn trên giao diện hoặc một nút ứng dụng có thể không đáp ứng yêu cầu trên toàn hệ thống.
+Try changing identities, sessions, or ingress points within permitted scope if the requirement must maintain unified limits across those paths. A limit on the UI or a single app node may not meet the system-wide requirement.
 
-## 7. Biên kích thước, luồng và phục hồi
+## 7. Size, streaming, and recovery boundaries
 
-### 7.1. Đo đúng lớp dữ liệu
+### 7.1. Measuring the right data layer
 
-Giả sử phần nội dung tài liệu được phép có tối đa `B = 1.048.576` byte sau khi giải mã lớp truyền. Tạo dữ liệu thử có kích thước thực tế `B - 1`, `B`, `B + 1` byte tại lớp đó.
+Suppose document content is permitted up to `B = 1,048,576` bytes after transport decoding. Create test data of actual sizes `B - 1`, `B`, `B + 1` bytes at that layer.
 
-Không dùng toàn bộ kích thước yêu cầu mạng thay cho kích thước tài liệu nếu hợp đồng loại trừ phần bao gói. Không tin riêng trường khai báo độ dài nếu hệ thống cần bảo vệ theo số byte thực tế đã nhận.
+Do not use total network request size instead of document size if the contract excludes framing. Do not trust the declared length field alone if the system must protect based on actual bytes received.
 
-Nếu cho phép nội dung nén, cần các giới hạn riêng phù hợp cho dữ liệu nén, dữ liệu sau giải nén và tài nguyên xử lý. Một tệp nhỏ trên đường truyền có thể tạo đầu ra lớn; kiểm thử giới hạn trước giải nén không chứng minh giới hạn sau giải nén.
+If compressed content is allowed, separate limits are needed for compressed data, decompressed data, and processing resources. A small wire payload can produce huge output; testing the pre-decompression limit does not prove the post-decompression limit.
 
-### 7.2. Biên không trùng với ranh giới từng khối truyền
+### 7.2. Boundaries not aligned with transmission chunk boundaries
 
-Với xử lý luồng, byte làm vượt ngưỡng có thể xuất hiện giữa một khối hoặc đúng lúc chuyển khối. Tạo những cách chia khối khác nhau nhưng giữ cùng nội dung để kiểm tra tổng kích thước được tính nhất quán.
+With streaming processing, the byte exceeding the threshold may occur mid-chunk or right at a chunk transition. Create different chunking splits while keeping the same content to test that total size is calculated consistently.
 
-Khi vượt giới hạn, kiểm tra cả việc dừng tiếp nhận theo thiết kế, dọn tệp tạm, hoàn trả hạn mức và không công bố tài nguyên chưa hoàn chỉnh như tài nguyên hợp lệ. Một phản hồi lỗi đúng nhưng vẫn để lại tệp có thể tải là thất bại bảo mật.
+When exceeding the limit, check stopping reception per design, cleaning temporary files, returning quotas, and not publishing incomplete resources as valid resources. A proper error response that leaves behind a downloadable file is a security failure.
 
-### 7.3. Biên của mục tiêu phục hồi
+### 7.3. Recovery objective boundaries
 
-Kiểm thử biên cũng áp dụng cho yêu cầu phục hồi. Ví dụ, nếu điểm dữ liệu phục hồi không được cũ hơn 15 phút so với thời điểm gián đoạn, cần xác định điểm dữ liệu nào là cơ sở và kiểm tra các mức ngay dưới, đúng và vượt giới hạn.
+Boundary testing also applies to recovery requirements. For instance, if the recovery data point must be no older than 15 minutes before the outage, determine which data point serves as baseline and check levels just under, at, and over the limit.
 
-Với thời gian phục hồi, phải định nghĩa mốc bắt đầu và chức năng tối thiểu cần hoạt động lại. Hoàn tất sao chép tệp chưa chắc đồng nghĩa nghiệp vụ đã sẵn sàng, có khóa giải mã, đúng danh tính và đúng phân quyền.
+For recovery time, define the start milestone and minimum functions that must work again. Completing file copying may not mean the business is ready, with decryption keys, right identities, and right authorization.
 
-Một diễn tập hoàn tất sớm hơn giới hạn cung cấp bằng chứng cho kịch bản đã chạy. Nó không chứng minh mọi tình huống mất mát đều phục hồi trong giới hạn. Khi cần, kết hợp diễn tập với đánh giá thiết kế, phụ thuộc và năng lực vận hành.
+A drill finishing earlier than the limit provides evidence for the executed scenario. It does not prove all loss scenarios recover within the limit. When needed, combine drills with design, dependency, and operational-capacity assessments.
 
-## 8. Ranh giới chủ thể, tổ chức và tài nguyên
+## 8. Subject, organization, and resource boundaries
 
-### 8.1. Đây là biên quyền, không phải phép cộng trừ định danh
+### 8.1. These are permission boundaries, not identifier arithmetic
 
-Với yêu cầu phân quyền, điểm quan trọng là quan hệ giữa chủ thể và tài nguyên. Định danh lớn hơn hoặc nhỏ hơn một đơn vị không tự phản ánh biên quyền.
+For authorization requirements, the key point is the relationship between subject and resource. An identifier one greater or one less does not automatically reflect a permission boundary.
 
-Một ma trận kiểm tra có thể gồm:
+A test matrix may include:
 
-| Chủ thể | Tài nguyên | Quan hệ | Kết quả mong đợi theo yêu cầu |
+| Subject | Resource | Relationship | Expected result per requirement |
 | --- | --- | --- | --- |
-| Quản trị viên A | Báo cáo của A | Đúng tổ chức, đủ quyền | Cho phép nếu các điều kiện khác hợp lệ |
-| Quản trị viên A | Báo cáo của B | Khác tổ chức | Từ chối, không tiết lộ nội dung |
-| Thành viên thường A | Báo cáo của A | Cùng tổ chức, thiếu quyền xuất | Từ chối |
-| Người vừa bị thu hồi | Báo cáo trước đây được phép | Quyền không còn hiệu lực | Theo giới hạn thu hồi đã đặc tả |
-| Worker | Tác vụ yêu cầu dữ liệu B nhưng đăng ký cho A | Thông tin quan hệ không khớp | Không xử lý theo đặc quyền rộng của worker |
+| Admin A | A's report | Right org, sufficient permission | Allow if other conditions are valid |
+| Admin A | B's report | Different org | Deny, do not disclose content |
+| Regular member A | A's report | Same org, lacks export permission | Deny |
+| Recently revoked user | Previously allowed report | Permission no longer valid | Follow specified revocation limit |
+| Worker | Job requesting B's data yet registered to A | Mismatched relationship info | Do not process using worker's broad privileges |
 
-Biết định danh tài nguyên không phải bằng chứng được phép truy cập. Kiểm thử nên chuẩn bị tài nguyên tồn tại ngoài phạm vi của chủ thể, thay vì chỉ gửi định danh không tồn tại rồi coi phản hồi lỗi là phân quyền đúng.
+Knowing a resource identifier is not proof of permitted access. Tests should prepare real resources existing outside the subject's scope, rather than sending non-existent IDs and treating error responses as right authorization.
 
-### 8.2. Kiểm tra cả phản hồi và tác dụng phụ
+### 8.2. Checking both response and side effects
 
-Một yêu cầu bị từ chối không được tạo báo cáo ngầm, cấp URL, tăng quyền hoặc gửi thông báo chứa dữ liệu nhạy cảm. Cần quan sát cơ sở dữ liệu, hàng đợi, kho tệp hoặc các hiệu ứng nghiệp vụ tương ứng trong phạm vi kiểm thử.
+A denied request must not silently create reports, issue URLs, elevate permissions, or send notifications containing sensitive data. Observe the database, queues, file store, or corresponding business effects within test scope.
 
-Thông báo lỗi phải theo hợp đồng và không tiết lộ dữ liệu ngoài quyền. Không mặc định mọi hệ thống phải dùng cùng một mã phản hồi để tránh lộ sự tồn tại; điều cần thiết là quy tắc rõ, nhất quán và được xác minh phù hợp.
+Error messages must follow the contract and not disclose out-of-permission data. Do not assume every system must use the same response code to avoid existence leaks; what matters is a clear, consistent, appropriately verified rule.
 
-Kiểm tra cache cũng phải theo đúng ranh giới. Một kết quả cho phép của người A hoặc tổ chức A không được tái sử dụng cho người B hoặc tổ chức B chỉ vì cùng định danh cục bộ hoặc cùng đường gọi.
+Cache checks must also follow exact boundaries. An allow result for user A or organization A must not be reused for user B or organization B merely due to matching local identifiers or call paths.
 
-## 9. Tổ hợp biên và chuyển trạng thái
+## 9. Boundary combinations and state transitions
 
-### 9.1. Chọn tổ hợp theo đường gây hại
+### 9.1. Choosing combinations along harm paths
 
-Kiểm tra từng chiều độc lập có thể bỏ sót lỗi chỉ xuất hiện khi các điều kiện cùng xảy ra. Những tổ hợp đáng chú ý gồm:
+Checking each dimension independently can miss bugs that appear only when conditions coincide. Notable combinations include:
 
-- Quyền vừa hết hạn đúng lúc worker bắt đầu đọc dữ liệu.
-- Hai yêu cầu tranh chỗ cuối cùng trong hạn mức của cùng tổ chức.
-- Tệp vượt một byte nhưng đã tạo bản ghi và gửi sự kiện hoàn tất.
-- Người dùng bị thu hồi, cache vẫn còn kết quả cũ và dịch vụ quyền tạm lỗi.
-- Phục hồi bản sao cũ làm xuất hiện lại tài nguyên hoặc quyền đã hết hiệu lực.
+- Permission expires right when a worker begins reading data.
+- Two requests contend for the last slot in the same organization's quota.
+- File exceeds by one byte yet already created a record and emitted a completion event.
+- User is revoked while cache still holds stale results and the permission service temporarily fails.
+- Restoring an old backup resurrects expired resources or permissions.
 
-Không cần chạy tích Descartes của mọi giá trị trong mọi chiều. Có thể dùng phân vùng và chọn tổ hợp có lý do, nhưng phải giữ các tổ hợp nhiều điều kiện cần thiết để tái hiện đường lạm dụng quan trọng. Bao phủ từng cặp không bảo đảm phát hiện lỗi cần ba điều kiện đồng thời.
+There is no need to run the Cartesian product of every value in every dimension. Partitioning and reasoned combination selection can be used, but multi-condition combinations needed to reproduce key abuse paths must be kept. Pairwise coverage does not guarantee finding bugs requiring three simultaneous conditions.
 
-### 9.2. Vẽ trạng thái trước khi viết ca thử
+### 9.2. Diagramming states before writing test cases
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ChoXuLy
-    ChoXuLy --> DangXuLy: Du dieu kien thuc thi
-    ChoXuLy --> BiTuChoi: Quyen khong con hop le
-    DangXuLy --> SanSang: Hoan tat va du dieu kien cong bo
-    DangXuLy --> ThatBai: Loi hoac vi pham gioi han
-    SanSang --> HetHieuLuc: Het han hoac thu hoi
-    HetHieuLuc --> [*]
+    [*] --> Pending
+    Pending --> Processing: Conditions met to execute
+    Pending --> Denied: Permission no longer valid
+    Processing --> Ready: Completed and eligible to publish
+    Processing --> Failed: Error or limit violation
+    Ready --> Expired: Expired or revoked
+    Expired --> [*]
 ```
 
-Sơ đồ là ví dụ để thảo luận, không phải quy tắc mặc định cho mọi tác vụ. Cần đặc tả điều gì xảy ra nếu quyền đổi trong trạng thái đang xử lý hoặc nếu thất bại được thử lại. Không để thử lại chuyển tài nguyên đã hết hiệu lực trở về trạng thái tải được nếu không có điều kiện cho phép tương ứng.
+The diagram is an example for discussion, not a default rule for all jobs. Specify what happens if permissions change during processing or if failures are retried. Do not let retries transition an expired resource back to downloadable state without corresponding permitting conditions.
 
-### 9.3. Kiểm tra điều kiện tại thời điểm có ý nghĩa
+### 9.3. Checking conditions at meaningful moments
 
-Kiểm tra quyền lúc nhận yêu cầu không tự bảo đảm quyền còn hợp lệ lúc worker dùng dữ liệu hoặc lúc cấp nội dung. Đây là vấn đề thay đổi trạng thái giữa kiểm tra và sử dụng.
+Checking permissions when receiving a request does not automatically ensure permissions remain valid when the worker uses data or when serving content. This is the issue of state changing between check and use.
 
-Ca kiểm thử cần điều khiển được thứ tự sự kiện: tạo tác vụ, giữ worker ở điểm chờ, thay đổi quyền, rồi cho worker tiếp tục. Kết quả mong đợi phải theo yêu cầu đã chốt về thời điểm đánh giá lại quyền, không theo thời điểm thuận tiện cho triển khai.
+Test cases must control event ordering: create job, hold worker at wait point, change permission, then let worker continue. Expected results must follow the agreed requirement on when permissions are re-evaluated, not what is convenient for implementation.
 
-## 10. Thiết kế một ca kiểm thử biên có thể kết luận
+## 10. Designing a conclusive boundary test case
 
-### 10.1. Ghi rõ điều kiện và nguồn kết quả mong đợi
+### 10.1. Specifying conditions and expected-result sources
 
-Một ca thử cần tối thiểu:
+A test case needs at minimum:
 
-1. Định danh yêu cầu và phiên bản áp dụng.
-2. Biên, miền, đơn vị và tính bao gồm đang kiểm tra.
-3. Dữ liệu, chủ thể, tài nguyên và trạng thái ban đầu.
-4. Hành động cùng điểm thực thi được gọi.
-5. Kết quả chức năng, dữ liệu và tác dụng phụ mong đợi.
-6. Sự kiện audit hoặc tín hiệu vận hành bắt buộc nếu thuộc yêu cầu.
-7. Cách điều khiển thời gian, đồng thời hoặc lỗi phụ thuộc.
-8. Điều kiện dọn dữ liệu và bằng chứng cần lưu.
+1. Requirement identifier and applicable version.
+2. Boundary, domain, unit, and inclusivity under test.
+3. Initial data, subject, resource, and state.
+4. Action together with the invoked enforcement point.
+5. Expected functional outcomes, data, and side effects.
+6. Mandatory audit events or operational signals if within requirements.
+7. How time, concurrency, or dependency failures are controlled.
+8. Cleanup conditions and evidence to preserve.
 
-Nếu không thể viết kết quả mong đợi tại đúng ngưỡng, đó có thể là khoảng trống đặc tả. Ghi câu hỏi và hoàn thiện yêu cầu trước khi dùng ca thử làm điều kiện chấp nhận.
+If an expected outcome cannot be written at the exact threshold, that may be a specification gap. Log the question and complete the requirement before using the test case as an acceptance criterion.
 
-### 10.2. Ví dụ danh mục truy vết
+### 10.2. Example traceability catalog
 
-| Ca thử | Yêu cầu minh họa | Điểm biên | Điều phải chứng minh |
+| Test case | Illustrative requirement | Boundary point | What must be proven |
 | --- | --- | --- | --- |
-| BT-PAGE-01 | SR-PAGE-01 | 0, 1, 2, 99, 100, 101 | Miền số nguyên và tính bao gồm hai đầu |
-| BT-TIME-01 | SR-TEMP-01 | Trước, đúng, sau hết hạn | Không cấp quyền từ đúng thời điểm hết hạn |
-| BT-FRESH-01 | SR-AUTH-01 | Tuổi 10 phút và ngay sau | Độ mới xác thực theo quy tắc đã chốt |
-| BT-REV-01 | SR-REV-01 | Tại và sau hạn lan truyền | Mọi đường tải mới phản ánh thu hồi |
-| BT-QUOTA-01 | SR-QUOTA-01 | Chỗ cuối cùng có hai yêu cầu đồng thời | Không vượt hạn mức, không rò chỗ dành |
-| BT-SIZE-01 | SR-DATA-01 | B - 1, B, B + 1 byte | Giới hạn đúng lớp dữ liệu, không để lại tài nguyên hợp lệ ngoài ý muốn |
-| BT-AZ-01 | SR-AZ-01 | Cùng và khác tổ chức, đủ và thiếu quyền | Quyền trên tài nguyên, không chỉ tính tồn tại |
-| BT-STATE-01 | SR-JOB-01 | Thu hồi giữa xếp hàng và xử lý | Đánh giá quyền ở thời điểm yêu cầu quy định |
+| BT-PAGE-01 | SR-PAGE-01 | 0, 1, 2, 99, 100, 101 | Integer domain and inclusivity at both ends |
+| BT-TIME-01 | SR-TEMP-01 | Before, at, after expiration | No permission granted from exact expiration moment |
+| BT-FRESH-01 | SR-AUTH-01 | 10-minute age and right after | Authentication freshness per finalized rule |
+| BT-REV-01 | SR-REV-01 | At and after propagation limit | All new download paths reflect revocation |
+| BT-QUOTA-01 | SR-QUOTA-01 | Last slot with two concurrent requests | Does not exceed quota, no reservation leaks |
+| BT-SIZE-01 | SR-DATA-01 | B - 1, B, B + 1 bytes | Limit at right data layer, no unintended valid resource left behind |
+| BT-AZ-01 | SR-AZ-01 | Same and different org, sufficient and lacking permission | Permission on resource, not merely existence |
+| BT-STATE-01 | SR-JOB-01 | Revocation between queue and processing | Permission evaluated at the time specified by requirement |
 
-Tên ca thử và số lượng liên kết không tự chứng minh bao phủ. Cần đọc dữ liệu, bước thực hiện và kết quả để biết từng cam kết đã được xác minh đến đâu.
+Test case names and link counts do not by themselves prove coverage. Data, execution steps, and results must be read to see how far each commitment was verified.
 
-## 11. Tự động hóa thời gian bằng đồng hồ điều khiển được
+## 11. Automating time with a controllable clock
 
-### 11.1. Ví dụ Java cho điều kiện hiệu lực
+### 11.1. Java example for validity conditions
 
-Đoạn mã sau minh họa kiểm tra khoảng hiệu lực `notBefore <= now < expiresAt` bằng đồng hồ cố định. Nó chỉ kiểm tra điều kiện thời gian; không thực hiện xác minh chữ ký, danh tính, quyền tài nguyên hay thu hồi.
+The snippet below illustrates checking the validity window `notBefore <= now < expiresAt` using a fixed clock. It checks only the time condition; it does not perform signature, identity, resource-permission, or revocation verification.
 
 ```java
 import java.time.Clock;
@@ -369,84 +369,84 @@ public final class BoundaryTimeExample {
 }
 ```
 
-Không dùng khoảng ngủ để cố bắt đúng thời điểm hết hạn trong kiểm thử đơn vị. Đồng hồ điều khiển được giúp kiểm tra đúng điểm và tránh phụ thuộc tốc độ máy chạy. Dữ liệu đầu vào không hợp lệ, thứ tự hai mốc và hành vi lỗi cần hợp đồng và ca thử riêng nếu hàm hoặc lớp tiếp nhận chịu trách nhiệm xử lý chúng.
+Do not use sleeps to try catching exact expiration times in unit tests. Controllable clocks allow hitting exact points and avoid depending on runner speed. Invalid inputs, ordering of the two timestamps, and error behavior need separate contracts and test cases if the receiving function or class is responsible for handling them.
 
-### 11.2. Giới hạn của kiểm thử hàm thuần
+### 11.2. Limits of testing pure functions
 
-Hàm thời gian đúng không chứng minh toàn luồng đúng. Tầng gọi có thể không dùng hàm đó, truyền thời điểm từ nguồn không tin cậy, làm tròn sai hoặc bỏ qua kiểm tra trên một đường khác.
+A right time function does not prove the whole flow is right. Calling layers may not use that function, may pass timestamps from untrusted sources, round wrongly, or skip checks on another path.
 
-Vì vậy, nên có các lớp bằng chứng phù hợp: kiểm thử đơn vị cho điều kiện, kiểm thử tích hợp cho chuyển đổi và nguồn thời gian, kiểm thử hệ thống cho các đường thực thi thuộc phạm vi. Chọn lớp theo yêu cầu và rủi ro, không sao chép cùng một ca qua mọi lớp chỉ để tăng số lượng.
+Therefore, appropriate evidence layers are needed: unit tests for conditions, integration tests for conversions and time sources, and system tests for in-scope execution paths. Select layers by requirement and risk; do not copy the same case across every layer just to inflate counts.
 
-## 12. Thu thập bằng chứng và tránh kết quả thiếu ổn định
+## 12. Collecting evidence and avoiding flaky results
 
-### 12.1. Ghi đủ ngữ cảnh của một lần thực thi
+### 12.1. Recording full execution context
 
-Bằng chứng nên có phiên bản yêu cầu, ca thử, bản dựng, cấu hình, môi trường, dữ liệu biên, đơn vị đo và kết quả. Với biên thời gian, cần mốc đo đáng tin cậy; với đồng thời, cần thứ tự hoặc điểm đồng bộ có thể giải thích.
+Evidence should contain requirement version, test case, build, configuration, environment, boundary data, measurement units, and result. For time boundaries, reliable measurement milestones are needed; for concurrency, explainable ordering or synchronization points.
 
-Giữ riêng các trạng thái đạt, không đạt, chưa chạy, bị chặn và chỉ xác minh một phần. Không coi ca bị bỏ qua hoặc không chuẩn bị được dữ liệu là đạt. Nếu kỳ vọng còn mơ hồ, ghi khoảng trống yêu cầu thay vì sửa kỳ vọng theo kết quả đang có.
+Keep passed, failed, not-run, blocked, and partially verified states separate. Do not treat skipped or data-setup-failed cases as passed. If expectations remain vague, log a requirement gap instead of altering expectations to match current results.
 
-### 12.2. Không làm mờ biên để che môi trường thiếu ổn định
+### 12.2. Do not blur boundaries to hide unstable environments
 
-Một phép đo có độ bất định lớn hơn khoảng cần phân biệt sẽ không đủ cơ sở kết luận tại biên. Cần cải thiện cách điều khiển hoặc đo, chọn lớp kiểm thử phù hợp, hay ghi kết luận giới hạn; không tự nới ngưỡng yêu cầu.
+A measurement with uncertainty larger than the interval to distinguish lacks sufficient basis to conclude at the boundary. Improve control or measurement, choose an appropriate test layer, or record a bounded conclusion; do not relax requirement thresholds yourself.
 
-Trong hệ thống phân tán, phải biết đồng hồ nào làm cơ sở và độ lệch nào có thể ảnh hưởng phép đo. Dùng trung bình hoặc phân vị không chứng minh một cam kết tối đa cho mọi yêu cầu nếu hợp đồng không được viết theo phân vị.
+In distributed systems, know which clock serves as baseline and which skew can affect measurements. Using averages or percentiles does not prove a maximum commitment for every request if the contract is not written in percentiles.
 
-Khi phát hiện lỗi không ổn định, giữ bằng chứng và tìm nguyên nhân. Chạy lại đến khi có một lần xanh rồi bỏ kết quả đỏ sẽ che chính lỗi tranh chấp hoặc thời gian mà kiểm thử biên cần tìm.
+When flaky failures occur, keep evidence and find the root cause. Retrying until getting one green run and discarding red results masks the exact contention or timing bugs boundary testing is meant to find.
 
-### 12.3. Kiểm tra cả audit và dữ liệu nhạy cảm
+### 12.3. Checking both audit and sensitive data
 
-Nếu yêu cầu đòi ghi nhận quyết định bị từ chối, ca biên nên xác minh sự kiện có đủ chủ thể, tài nguyên, kết quả và định danh tương quan phù hợp. Không ghi token, bí mật hoặc dữ liệu khách hàng vào báo cáo chỉ để chứng minh ca thử.
+If requirements demand recording denied decisions, boundary cases should verify the event has sufficient subject, resource, outcome, and appropriate correlation IDs. Do not log tokens, secrets, or customer data into reports just to prove the test case.
 
-Một ca từ chối đúng nhưng log chứa nội dung bị cấm vẫn có thể vi phạm yêu cầu khác. Truy vết các kết quả riêng để không che một thất bại bằng một thành công trên cùng yêu cầu mạng.
+A right denial whose log contains prohibited content can still violate another requirement. Track outcomes separately so a success does not hide a failure on the same network request.
 
-## 13. Các lỗi thường gặp
+## 13. Common mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ thử giá trị ngay ngoài khoảng | Không phát hiện từ chối sai ở đúng cận | Kiểm tra dưới, đúng và trong biên phù hợp |
-| Không quyết định dấu bằng | Kỳ vọng khác nhau giữa các nhóm | Đặc tả tính bao gồm trước khi chốt ca thử |
-| Dùng số ký tự thay cho byte | Giới hạn có thể sai với dữ liệu đa byte | Đo đúng đơn vị và lớp dữ liệu |
-| Gộp thiếu, null và rỗng | Bỏ sót nhánh mặc định hoặc nhánh xử lý riêng | Phân vùng biểu diễn theo hợp đồng |
-| Dùng đồng hồ thật và ngủ | Ca thử dễ thiếu ổn định, không chạm đúng biên | Điều khiển thời gian tại lớp phù hợp |
-| Bắt buộc cho phép trước hạn thu hồi | Tạo cam kết mà yêu cầu không có | Phân biệt thời hạn hoàn tất với khoảng phải còn quyền |
-| Chỉ thử một yêu cầu khi gần đầy | Bỏ lỗi tranh chấp chỗ cuối cùng | Kiểm tra đồng thời và cơ chế dành chỗ |
-| Chỉ nhìn mã phản hồi | Bỏ tệp tạm, tác vụ hoặc quyền đã tạo ngoài ý muốn | Kiểm tra trạng thái và tác dụng phụ |
-| Chỉ dùng tài nguyên không tồn tại | Không chứng minh từ chối tài nguyên thật ngoài quyền | Chuẩn bị tài nguyên ngoài phạm vi của chủ thể |
-| Giao diện chặn nên coi API đạt | Có đường gọi trực tiếp bỏ qua kiểm tra | Kiểm tra tại điểm thực thi yêu cầu |
-| Một đường đạt nên đóng toàn yêu cầu | Bỏ worker, đường trực tiếp hoặc kênh quản trị | Liệt kê các đường trong phạm vi và bằng chứng tương ứng |
-| Sửa ngưỡng kiểm thử theo kết quả | Hợp thức hóa lỗi hoặc làm yếu yêu cầu | Đánh giá lại yêu cầu theo quy trình nếu thật sự cần đổi |
+| Testing only values just outside the range | Misses erroneous rejection right at the bound | Test below, at, and inside the boundary appropriately |
+| Not deciding the equals sign | Expectations differ across teams | Specify inclusivity before finalizing test cases |
+| Using character counts instead of bytes | Limits can fail on multi-byte data | Measure right units and data layer |
+| Lumping missing, null, and empty together | Misses default branches or separate handling branches | Partition representations per contract |
+| Using wall clock and sleep | Flaky cases, fails to hit exact boundaries | Control time at the appropriate layer |
+| Requiring allowance before revocation deadline | Creates a commitment absent from the requirement | Distinguish completion deadline from window that must remain permitted |
+| Testing only one request when near full | Misses last-slot contention bugs | Test concurrency and reservation mechanisms |
+| Looking only at response codes | Misses temporary files, jobs, or unintended granted permissions | Check state and side effects |
+| Using only non-existent resources | Does not prove denial of real out-of-permission resources | Prepare real resources outside the subject's scope |
+| Assuming API passes because UI blocks | Direct call path bypasses checks | Test at the requirement's enforcement point |
+| Closing entire requirement because one path passes | Misses workers, direct paths, or admin channels | List in-scope paths and corresponding evidence |
+| Adjusting test thresholds to match results | Legitimizes bugs or weakens requirements | Re-evaluate requirements via process if changes are truly needed |
 
-## 14. Thực hành và điều kiện bàn giao
+## 14. Practice and handoff conditions
 
-### 14.1. Bài tập thiết kế ca thử
+### 14.1. Test case design exercise
 
-Một hệ thống cấp quyền hỗ trợ cho đúng một tổ chức trong 30 phút. Nhân viên phải có bằng chứng MFA không quá 10 phút trước thao tác cấp quyền. Mỗi tổ chức chỉ được có tối đa 3 phiên hỗ trợ đang hoạt động. Khi quyền bị thu hồi, mọi yêu cầu đọc dữ liệu mới phải phản ánh thay đổi trong tối đa 60 giây. Tệp xuất có giới hạn kích thước được nghiệp vụ xác nhận; quyền và cấu hình có thể được khôi phục từ bản sao lưu.
+A system grants support permission for exactly one organization for 30 minutes. Staff must have MFA evidence no older than 10 minutes before granting permission. Each organization may have at most 3 active support sessions. When permission is revoked, all new data-read requests must reflect the change within at most 60 seconds. Export files have a business-confirmed size limit; permissions and configurations can be restored from backups.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Chỉ ra các biên giá trị, thời gian, bộ đếm, trạng thái và quyền truy cập.
-2. Ghi quy tắc bao gồm hoặc loại trừ tại từng thời điểm; nêu phần nào còn cần làm rõ.
-3. Tạo dữ liệu ngay dưới, đúng và ngay trên mỗi ngưỡng có thứ tự.
-4. Phân biệt mốc hết hạn 30 phút với giới hạn lan truyền thu hồi 60 giây.
-5. Thiết kế ca hai yêu cầu tranh chỗ cuối cùng trong hạn mức 3 phiên.
-6. Thiết kế ca tài nguyên tồn tại nhưng thuộc tổ chức khác, kể cả đường tải đã cấp trước đó.
-7. Định nghĩa kích thước tệp theo đơn vị và lớp dữ liệu, rồi kiểm tra vượt giới hạn cùng tác dụng phụ.
-8. Kiểm tra phục hồi không làm sống lại quyền đã hết hiệu lực; ghi nguồn quyền hiện hành cần đối chiếu.
-9. Liên kết từng ca với yêu cầu, bằng chứng cần lưu và trạng thái kết luận.
+1. Identify value, time, counter, state, and access-permission boundaries.
+2. Document inclusive or exclusive rules at each point; note which parts still need clarification.
+3. Create data just below, at, and just above each ordered threshold.
+4. Distinguish the 30-minute expiration milestone from the 60-second revocation propagation limit.
+5. Design a case with two requests contending for the last slot in the 3-session quota.
+6. Design a case with an existing resource belonging to another organization, including a previously issued download path.
+7. Define file size by unit and data layer, then test exceeding the limit along with side effects.
+8. Verify recovery does not resurrect expired permissions; record the current permission source to check against.
+9. Link each case to requirements, evidence to preserve, and conclusion status.
 
-Không cần giả định mọi biến thể đều đang có lỗi. Mục tiêu là tạo những ca có khả năng phân biệt đúng sai theo yêu cầu và bao phủ các đường gây hại quan trọng.
+Do not assume every variant currently has a bug. The goal is creating cases capable of distinguishing right from wrong per requirements and covering key harm paths.
 
-### 14.2. Điểm kiểm tra khi bàn giao bộ kiểm thử biên
+### 14.2. Checkpoints when handing off a boundary test suite
 
-- Các biên có miền, đơn vị, độ phân giải và tính bao gồm rõ ràng.
-- Kết quả mong đợi được suy từ yêu cầu đã xác nhận, không từ hành vi hiện tại.
-- Có dữ liệu tại và quanh biên, cùng các dạng thiếu hoặc sai kiểu có liên quan.
-- Biên thời gian dùng nguồn thời gian và mốc đo phù hợp.
-- Hạn mức được kiểm tra với đồng thời, thử lại và lỗi giữa các bước nếu thuộc phạm vi.
-- Ranh giới tổ chức, chủ thể và tài nguyên được kiểm tra bằng dữ liệu tồn tại thật trong môi trường thử.
-- Các chuyển trạng thái quan trọng và tổ hợp có cơ sở rủi ro được bao phủ.
-- Từ chối không tạo tác dụng phụ hoặc làm lộ dữ liệu ngoài hợp đồng.
-- Có truy vết tới yêu cầu và bằng chứng theo phiên bản thực thi.
-- Những giới hạn đo, đường chưa kiểm tra và câu hỏi đặc tả còn mở được ghi nhận.
+- Boundaries have clear domains, units, resolutions, and inclusivity.
+- Expected results are derived from confirmed requirements, not current behavior.
+- Data exists at and around boundaries, along with relevant missing or wrong-type forms.
+- Time boundaries use appropriate time sources and measurement milestones.
+- Quotas are tested with concurrency, retries, and mid-step failures if in scope.
+- Organization, subject, and resource boundaries are tested with real existing data in the test environment.
+- Key state transitions and risk-grounded combinations are covered.
+- Rejections create no side effects or disclose out-of-contract data.
+- Traceability exists to requirements and evidence by execution version.
+- Measurement limits, untested paths, and open specification questions are documented.
 
-Một bộ boundary test hữu ích phải chỉ ra chính xác nơi quy tắc đổi, hành vi bắt buộc tại điểm đó và bằng chứng quan sát được. Giá trị của nó nằm ở việc chứng minh giới hạn bảo vệ được thực thi đúng trên phạm vi yêu cầu, đồng thời làm lộ những điều kiện còn chưa được đặc tả đủ rõ.
+A useful boundary test suite must pinpoint exactly where rules change, mandatory behavior at that point, and observable evidence. Its value lies in proving protective limits are properly enforced across the requirement's scope while exposing conditions not yet specified clearly enough.

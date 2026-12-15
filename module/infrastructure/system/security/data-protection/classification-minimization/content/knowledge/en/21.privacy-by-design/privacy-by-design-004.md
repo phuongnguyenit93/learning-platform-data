@@ -1,209 +1,209 @@
-# Threat modeling cho dữ liệu
+# Threat modeling for data
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích **threat modeling cho dữ liệu** theo hướng *data-centric*: phân tích những cách dữ liệu có thể bị đọc, sửa, liên kết, dùng sai mục đích, sao chép, giữ quá lâu hoặc không thể xóa/khôi phục, thay vì chỉ liệt kê lỗ hổng phần mềm.
-- Xây dựng **data inventory**, mục đích xử lý, bản đồ luồng dữ liệu (**Data Flow Diagram – DFD**), điểm tin cậy và các dạng bản sao qua database, API, message broker, log, backup, export, đối tác và môi trường kiểm thử.
-- Nhận diện **data subject**, người dùng hợp lệ, service, bên thứ ba và tác nhân có thể gây hại; phân biệt **threat**, **vulnerability/weakness**, **attack path**, **impact** và **control**.
-- Kết hợp góc nhìn bảo mật **Confidentiality–Integrity–Availability**, các câu hỏi từ **STRIDE** và những rủi ro quyền riêng tư thường gặp trong **LINDDUN**, tránh nhầm đe dọa an ninh với toàn bộ tác hại từ việc xử lý dữ liệu.
-- Phân tích **misuse case** như truy cập quá nhiều bản ghi, chia sẻ ngoài mục đích, ghép dữ liệu định danh gián tiếp, log raw payload, khôi phục dữ liệu đã xóa, copy production sang staging và SDK tự thu thập.
-- Ưu tiên biện pháp **không thu thập hoặc không chia sẻ** khi có thể; khi thật sự cần dữ liệu, chọn quyền tối thiểu, masking, pseudonymization, mã hóa, giới hạn thời gian lưu, giám sát, xóa và phục hồi đúng phạm vi.
-- Lập **risk register**, chủ sở hữu quyết định, điều kiện chấp nhận rủi ro, giả định chưa được kiểm chứng và test case; cập nhật threat model mỗi khi purpose, schema, bên nhận, môi trường hoặc chính sách thay đổi.
-- Thực hành trên dịch vụ Spring Boot và luồng giao hàng để chuyển mô hình đe dọa thành **kiểm soát có thể kiểm chứng**, không chỉ thành một sơ đồ đẹp.
+- Explain *data-centric* **threat modeling for data**: analyzing how data can be read, modified, linked, misused, copied, over-retained, or fail to be deleted/restored, rather than merely listing software bugs.
+- Build a **data inventory**, processing purposes, **Data Flow Diagrams (DFDs)**, trust boundaries, and copy locations across databases, APIs, message brokers, logs, backups, exports, partners, and test environments.
+- Identify **data subjects**, legitimate users, services, third parties, and potential threat actors; distinguish **threat**, **vulnerability/weakness**, **attack path**, **impact**, and **control**.
+- Combine **Confidentiality–Integrity–Availability** security thinking, **STRIDE** prompts, and common **LINDDUN** privacy risks, without mistaking security threats for all harms arising from data processing.
+- Analyze **misuse cases** such as over-broad record queries, out-of-purpose sharing, joining indirect identifiers, raw payload logging, restoring deleted data, copying production to staging, and automatic SDK collection.
+- Prioritize **non-collection or non-sharing** whenever feasible; when data is truly required, apply least privilege, masking, pseudonymization, encryption, bounded retention, monitoring, and scoped deletion/recovery.
+- Maintain a **risk register**, decision owners, risk-acceptance conditions, unverified assumptions, and test cases; update the threat model whenever purpose, schema, recipients, environments, or policies change.
+- Practice on Spring Boot services and delivery workflows to convert threat models into **verifiable controls**, not just polished diagrams.
 
-## 1. Threat modeling cho dữ liệu là gì?
+## 1. What is threat modeling for data?
 
-**Threat modeling cho dữ liệu** là hoạt động xác định **những tình huống có thể gây hại cho dữ liệu và người bị dữ liệu tác động**, phân tích điều kiện khiến chúng xảy ra, rồi thiết kế biện pháp tránh, giảm, phát hiện và xử lý rủi ro theo một phạm vi cụ thể.
+**Threat modeling for data** is the discipline of identifying **scenarios that can harm data and the people affected by it**, analyzing the conditions enabling them, and designing controls to avoid, mitigate, detect, and remediate risks within a defined scope.
 
-Câu hỏi trung tâm không chỉ là “Hệ thống có thể bị tấn công bằng kỹ thuật gì?” mà còn gồm:
+The central questions go beyond “How can the system be attacked technically?” to include:
 
-- **Dữ liệu nào** đang được tạo, nhận, lưu, xử lý, chia sẻ, phục hồi và xóa?
-- **Ai hoặc dịch vụ nào** cần dữ liệu đó, để thực hiện **mục đích gì**?
-- Dữ liệu có thể **nhận diện cá nhân trực tiếp hay gián tiếp** hoặc ảnh hưởng quyết định về họ không?
-- Dữ liệu được **đọc, suy luận, sửa, dùng lại, liên kết và sao chép** theo những con đường nào?
-- **Ranh giới tin cậy** nào bị vượt qua: frontend→backend, service→vendor, production→staging, dữ liệu gốc→warehouse, log agent→collector?
-- Điều gì xảy ra nếu dữ liệu **bị tiết lộ, sai lệch, mất sẵn sàng, giữ quá lâu hoặc không thể đáp ứng yêu cầu xử lý hợp lệ**?
-- Có thể **bỏ bớt dữ liệu hoặc giảm quyền tiếp xúc** để loại bỏ hẳn đường rủi ro không?
+- **Which data** is created, received, stored, processed, shared, restored, and deleted?
+- **Who or which service** needs that data, and for **what purpose**?
+- Can the data **directly or indirectly identify individuals** or influence decisions about them?
+- Along which paths can data be **read, inferred, modified, reused, linked, and copied**?
+- Which **trust boundaries** are crossed: frontend→backend, service→vendor, production→staging, source→warehouse, log agent→collector?
+- What happens if data is **disclosed, corrupted, unavailable, over-retained, or unable to satisfy valid processing requests**?
+- Can we **drop fields or narrow exposure** to eliminate an entire risk path?
 
-Trong module `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION`, bài học thuộc chương **Privacy by design**: bảo vệ và tối thiểu hóa dữ liệu phải được đưa vào kiến trúc **trước khi một chức năng đi vào vận hành**, thay vì chờ đến khi log, API hoặc đối tác đã chứa dữ liệu nhạy cảm rồi mới sửa.
+Within the `SECURITY_DATA_PROTECTION_CLASSIFICATION_MINIMIZATION` module, this lesson sits in the **Privacy by design** chapter: protection and minimization must be built into architecture **before a feature goes live**, rather than waiting until logs, APIs, or partners already contain sensitive data.
 
-> **Tư duy thiết kế:** Nếu một dữ liệu không cần thu, lưu hoặc chuyển cho bên nhận, **loại bỏ dòng dữ liệu đó** thường tốt hơn chỉ bổ sung thêm lớp mã hóa hay phát hiện truy cập bất thường.
+> **Design mindset:** If data does not need to be collected, stored, or sent to a recipient, **eliminating that data flow** is usually far better than merely adding encryption or anomaly detection.
 
-### 1.1. Hai trục kết quả cần bảo vệ
+### 1.1. Two outcome axes to protect
 
-**An ninh thông tin** thường xem xét:
+**Information security** typically examines:
 
-- **Confidentiality – bí mật:** ai có thể đọc dữ liệu?
-- **Integrity – toàn vẹn:** ai có thể sửa hoặc làm sai dữ liệu/quyết định?
-- **Availability – sẵn sàng:** hệ thống và dữ liệu có thể phục vụ khi cần không?
+- **Confidentiality:** who can read the data?
+- **Integrity:** who can alter or corrupt data or decisions?
+- **Availability:** are systems and data usable when needed?
 
-**Quyền riêng tư và quản trị xử lý** còn yêu cầu xét:
+**Privacy and processing governance** also examine:
 
-- Thu dữ liệu có **cần thiết và phù hợp mục đích** không?
-- Dữ liệu có bị **liên kết, theo dõi, lập hồ sơ hoặc suy luận** ngoài kỳ vọng và điều kiện xử lý?
-- Người liên quan có được thông tin/kiểm soát trong phạm vi nghĩa vụ áp dụng?
-- Có xảy ra **chia sẻ tiếp, lưu thừa, giữ bản sao, không xử lý yêu cầu xóa/hạn chế**?
-- Những quyết định xử lý có thể được **truy vết và giải trình** không?
+- Is data collection **necessary and fit for purpose**?
+- Could data be **linked, tracked, profiled, or inferred** beyond expectations and processing conditions?
+- Are affected people informed and given control within applicable obligations?
+- Is there **onward sharing, over-retention, copy sprawl, or failure to handle deletion/restriction requests**?
+- Can processing decisions be **traced and accounted for**?
 
-Một hệ thống có mã hóa, IAM và TLS tốt vẫn có thể gây hại riêng tư nếu **thu vị trí chính xác không cần thiết, giữ mã theo dõi vô hạn hoặc chia sẻ hồ sơ hành vi quá rộng**. Ngược lại, giảm dữ liệu cần được phối hợp với biện pháp an ninh để những bản còn lại không bị lộ hoặc sửa sai.
+A system with strong encryption, IAM, and TLS can still cause privacy harm by **collecting unneeded precise locations, keeping tracking IDs forever, or over-sharing behavioral profiles**. Conversely, data minimization must pair with security controls so remaining records are neither leaked nor tampered with.
 
-### 1.2. Threat modeling không phải kiểm thử xâm nhập
+### 1.2. Threat modeling is not penetration testing
 
-Threat modeling tập trung vào **câu hỏi giả định có căn cứ** và thiết kế trước sự cố. Kiểm thử xâm nhập, static analysis, audit cấu hình hoặc kiểm thử ứng dụng có thể cung cấp **bằng chứng** cho một số giả định, nhưng không thay thế việc hỏi “Tại sao dataset tồn tại?” hoặc “Đối tác có thực sự cần trường này?”.
+Threat modeling focuses on **structured “what-if” inquiry** and pre-incident design. Penetration testing, static analysis, configuration audits, or app tests provide **evidence** for certain assumptions, but cannot replace asking “Why does this dataset exist?” or “Does the partner actually need this field?”.
 
-Một threat model tốt thường tạo ra:
+A solid threat model produces:
 
-1. Bản đồ asset, luồng, điểm lưu và trust boundary.
-2. Danh sách threat scenario cụ thể, có nguồn/tác động.
-3. Những giả định, bằng chứng, điểm thiếu thông tin và owner.
-4. Quyết định giảm dữ liệu hoặc controls được ưu tiên.
-5. Test cases và trigger đánh giá lại.
+1. A map of assets, flows, stores, and trust boundaries.
+2. Concrete threat scenarios with sources and impacts.
+3. Assumptions, evidence, information gaps, and owners.
+4. Prioritized data-reduction decisions or controls.
+5. Test cases and re-evaluation triggers.
 
-### 1.3. Một ví dụ rất ngắn
+### 1.3. A brief example
 
-Chức năng giao hàng dùng `recipient_phone`:
+A delivery feature uses `recipient_phone`:
 
-- **Asset:** số điện thoại người nhận gắn với một đơn.
-- **Mục đích:** liên hệ để giao đơn đang xử lý.
-- **Luồng:** Order DB → Shipping Worker → Carrier API.
-- **Mối đe dọa:** BI hoặc log collector nhận nguyên số điện thoại dù chỉ cần mã lỗi/số đơn.
-- **Điểm yếu:** dùng chung `CustomerDto` hoặc log nguyên `ShippingRequest`.
-- **Tác động:** thêm người nhận, bản sao và khả năng liên kết cá nhân ngoài mục đích.
-- **Giảm thiểu:** DTO theo mục đích, field allowlist, không log raw payload, quản lý export và retention.
-- **Bằng chứng:** contract test payload, kiểm tra log ở source/collector, data map, test truy cập sai quyền.
+- **Asset:** recipient phone number linked to an order.
+- **Purpose:** contact recipient to deliver an active order.
+- **Flow:** Order DB → Shipping Worker → Carrier API.
+- **Threat:** BI or log collectors receive full phone numbers even though they only need error codes/order IDs.
+- **Weakness:** sharing a single `CustomerDto` or logging raw `ShippingRequest`.
+- **Impact:** extra recipients, extra copies, and out-of-purpose personal linkability.
+- **Mitigation:** purpose-specific DTOs, field allowlists, no raw payload logging, governed exports and retention.
+- **Evidence:** payload contract tests, source/collector log checks, data map, unauthorized-access tests.
 
-Ví dụ này cho thấy **threat không nhất thiết phải bắt đầu bằng một hacker bên ngoài**. Một đường dữ liệu được thiết kế quá rộng cũng có thể là nguồn rủi ro.
+This shows **threats do not require an external hacker**. An overly broad data pipeline can itself be the source of risk.
 
-## 2. Thuật ngữ và phạm vi trước khi lập mô hình
+## 2. Terminology and scope before modeling
 
-| Thuật ngữ | Ý nghĩa | Câu hỏi thực hành |
+| Term | Meaning | Practical question |
 |---|---|---|
-| **Asset** | Dữ liệu/tài sản cần bảo vệ, gồm cả bản sao và metadata | Dữ liệu nằm ở đâu và ai sở hữu? |
-| **Data category** | Loại nội dung: personal, transaction, secret, behavioral, log | Dataset chứa những loại gì thực tế? |
-| **Classification** | Mức bảo vệ theo taxonomy nội bộ | Label đã được xác minh hay chỉ được đề xuất? |
-| **Processing purpose** | Mục tiêu của việc thu/dùng/chia sẻ | Có cần từng field cho mục tiêu này không? |
-| **Data subject** | Cá nhân có thể liên quan tới dữ liệu | Ai có thể bị ảnh hưởng và bằng cách nào? |
-| **Actor/recipient** | Người/service/đối tác tiếp xúc dữ liệu | Ai cần quyền gì trong phạm vi nào? |
-| **Trust boundary** | Ranh giới nơi giả định về quyền/kiểm soát thay đổi | Bên gửi có còn kiểm soát dữ liệu sau khi truyền? |
-| **Threat scenario** | Tình huống gây hại có đường xảy ra hợp lý | Ai làm gì, qua đâu, gây tác động nào? |
-| **Weakness/vulnerability** | Điều kiện làm threat dễ xảy ra hoặc tăng tác động | Thiếu row authorization, thiếu TTL, logging raw? |
-| **Control** | Biện pháp tránh/giảm/phát hiện/khôi phục | Có thực thi và kiểm thử được không? |
-| **Residual risk** | Rủi ro còn lại sau control | Ai chấp nhận, dựa trên giả định/bằng chứng nào? |
-| **Evidence** | Dữ liệu xác nhận mô hình và control | Test, config, schema, audit metadata ở phiên bản nào? |
+| **Asset** | Data/resource to protect, including copies and metadata | Where does the data live and who owns it? |
+| **Data category** | Content type: personal, transaction, secret, behavioral, log | What does the dataset actually contain? |
+| **Classification** | Protection level per internal taxonomy | Is the label verified or merely suggested? |
+| **Processing purpose** | Objective for collecting/using/sharing | Is each field needed for this objective? |
+| **Data subject** | Individual linked to or affected by data | Who could be impacted and how? |
+| **Actor/recipient** | Person, service, or partner touching data | Who needs what permissions in what scope? |
+| **Trust boundary** | Boundary where control/privilege assumptions shift | Does the sender retain control after transmission? |
+| **Threat scenario** | Plausible harmful event with a realistic path | Who does what, via where, causing what impact? |
+| **Weakness/vulnerability** | Condition easing a threat or amplifying impact | Missing row authorization, no TTL, raw logging? |
+| **Control** | Measure to avoid, reduce, detect, or recover | Can it be enforced and tested? |
+| **Residual risk** | Remaining risk after controls | Who accepts it, based on what assumptions/evidence? |
+| **Evidence** | Proof validating model and controls | Tests, configs, schemas, audit metadata at which version? |
 
-### 2.1. Sự kiện, nguy cơ và điểm yếu không giống nhau
+### 2.1. Events, threats, and weaknesses are distinct
 
-Ví dụ:
+For example:
 
-- “**Log chứa email khách hàng**” là một hiện trạng cần đánh giá, có thể là điểm yếu về minimization.
-- “**Người không có quyền đọc search index chứa email**” là một kịch bản tiết lộ cụ thể.
-- “**Không tách quyền đọc dashboard và export raw index**” là một điểm yếu về authorization.
-- “**Người dùng bị lộ dữ liệu liên hệ và có thể bị tiếp cận ngoài ý muốn**” là một tác động tiềm tàng.
+- “**Logs contain customer emails**” is a current condition to assess, likely a minimization weakness.
+- “**Unauthorized users read a search index containing emails**” is a specific disclosure threat scenario.
+- “**Dashboard read permissions are not separated from raw index export**” is an authorization weakness.
+- “**Users have contact details exposed and risk unwanted outreach**” is a potential impact.
 
-Viết mỗi mục trong risk register theo **đường nguyên nhân–hậu quả**, tránh ghi “PII leak” chung chung rồi gán điểm rủi ro tùy ý.
+Write every risk register entry as a **cause-and-effect chain**, avoiding vague labels like “PII leak” with arbitrary scores.
 
-### 2.2. Phạm vi bài toán phải rõ
+### 2.2. Define the problem scope clearly
 
-Một đợt threat modeling có thể chỉ bao phủ một **tính năng checkout**, một **luồng export**, một **dataset analytics** hoặc một **đối tác mới**. Hãy ghi:
+A threat modeling session might cover just a **checkout feature**, an **export flow**, an **analytics dataset**, or a **new partner**. Document:
 
-- **In scope:** các service, endpoint, bảng, event, bên nhận và môi trường được xét.
-- **Out of scope:** những hệ thống chưa được xem; vì sao chưa xét, owner và thời điểm cần đánh giá.
-- **Assumptions:** như “Carrier chỉ thấy những đơn được phân công”.
-- **Unknowns:** như “chưa biết SDK APM có tự capture request body không”.
-- **Version:** release, schema và policy đang được đánh giá.
+- **In scope:** services, endpoints, tables, events, recipients, and environments examined.
+- **Out of scope:** unexamined systems, why excluded, owners, and when they need review.
+- **Assumptions:** e.g., “Carriers see only assigned orders.”
+- **Unknowns:** e.g., “Unclear whether the APM SDK auto-captures request bodies.”
+- **Version:** release, schema, and policy under evaluation.
 
-Đánh dấu **UNKNOWN** trung thực tốt hơn tự giả định một vendor “chắc đã mã hóa/xóa”.
+Honestly marking **UNKNOWN** is far better than assuming a vendor “probably encrypts and deletes it.”
 
-## 3. Privacy by design: đặt câu hỏi từ trước khi thu dữ liệu
+## 3. Privacy by design: asking questions before collecting data
 
-Privacy by design trong bối cảnh này nghĩa là **xác định rủi ro và lựa chọn bảo vệ ngay từ thiết kế chức năng, luồng dữ liệu và default**, rồi duy trì khi sản phẩm thay đổi.
+Privacy by design here means **identifying risks and protective choices right at feature, data-flow, and default design**, then maintaining them as the product evolves.
 
-Một chuỗi câu hỏi có tính quyết định:
+A decisive checklist of questions:
 
-1. **Không thu** field này có hoàn thành chức năng không?
-2. Nếu chưa cần ngay, có thể **hoãn thu đến thời điểm sử dụng** không?
-3. Có thể dùng **dữ liệu tổng hợp hoặc giảm độ chính xác** không?
-4. Có thể thay định danh trực tiếp bằng **pseudonym giới hạn mục đích** không?
-5. Có thể **thực hiện tính toán tại hệ thống nguồn**, chỉ chia sẻ kết quả không?
-6. Bên nhận có cần **từng record** hay chỉ một tập đã lọc?
-7. Có cần lưu bản dữ liệu mới hoặc chỉ truy vấn ngắn hạn?
-8. Dữ liệu sẽ **hết mục đích và bị xử lý** thế nào, kể cả log/backup/export?
+1. Can the function succeed **without collecting** this field?
+2. If not needed immediately, can collection be **deferred until the moment of use**?
+3. Can **aggregated data or lower precision** be used?
+4. Can direct identifiers be replaced with **purpose-scoped pseudonyms**?
+5. Can **computation happen at the source**, sharing only results?
+6. Does the recipient need **individual records** or only a filtered subset?
+7. Must a new copy be stored, or will a short-lived query suffice?
+8. How will data **reach end of purpose and be disposed of**, including logs, backups, and exports?
 
-Không phải mọi đáp án đều là “không thu”: một hệ thống giao hàng có thể thực sự cần địa chỉ chi tiết. Nhưng mục tiêu là **đảm bảo sự cần thiết được xác minh** thay vì lấy khả năng kỹ thuật làm lý do.
+Not every answer is “do not collect”: delivery systems genuinely need detailed addresses. The goal is **verifying necessity** rather than letting technical convenience dictate collection.
 
-### 3.1. Default privacy-aware
+### 3.1. Privacy-aware defaults
 
-Các default cần được threat model:
+Defaults that must be threat-modeled:
 
-- Tùy chọn tracking/chia sẻ có đang bật sẵn?
-- Form có tự lưu địa chỉ, vị trí, ghi chú hoặc dữ liệu hồ sơ?
-- Backend có default `marketing_opt_in=true` hoặc tạo giá trị giả khi field thiếu?
-- SDK có tự ghi full URL, IP, form values hoặc device ID?
-- Database/ETL có đồng bộ toàn bộ trường bằng `SELECT *`?
-- Backup/log có retention không giới hạn chỉ vì chưa ai cấu hình?
+- Are optional tracking or sharing toggles pre-enabled?
+- Do forms auto-save addresses, locations, notes, or profile fields?
+- Does the backend default `marketing_opt_in=true` or populate dummy values when fields are omitted?
+- Does the SDK auto-capture full URLs, IPs, form values, or device IDs?
+- Do databases/ETLs sync all columns via `SELECT *`?
+- Do backups/logs have unlimited retention simply because nobody configured a limit?
 
-Cần phân biệt `missing`, `null`, `false`, `0`, `UNSET` và **lựa chọn do người dùng xác nhận**; không coi một giá trị default là bằng chứng người dùng đã chủ động chọn.
+Distinguish `missing`, `null`, `false`, `0`, `UNSET`, and **user-confirmed choices**; never treat a default value as proof a user actively chose it.
 
-### 3.2. Không đánh đồng privacy by design với một nhãn
+### 3.2. Do not equate privacy by design with a label
 
-Một bảng gắn `RESTRICTED` mà API vẫn trả nguyên entity cho mọi consumer, hoặc log vẫn ghi request body, **chưa đủ bảo vệ**. Nhãn phải kết nối tới **quyền, field scope, masking, mã hóa, retention, xóa và kiểm thử**; đánh giá đe dọa giúp tìm những nơi kết nối ấy bị thiếu.
+A table marked `RESTRICTED` whose API still dumps entire entities to every consumer, or whose logs capture request bodies, **is insufficiently protected**. Labels must connect to **permissions, field scoping, masking, encryption, retention, deletion, and testing**; threat modeling uncovers where those links are missing.
 
-## 4. Xác định mục đích, chủ thể và tài sản dữ liệu
+## 4. Defining purposes, subjects, and data assets
 
-### 4.1. Bắt đầu bằng purpose statement
+### 4.1. Start with a purpose statement
 
-Ví dụ:
+Example:
 
-> “Sử dụng tên, địa chỉ và số liên hệ cần thiết để tạo yêu cầu vận chuyển và giao các đơn đang mở cho đối tác được phân công; các hệ thống analytics chỉ nhận dữ liệu trạng thái hoặc chỉ số tổng hợp phù hợp.”
+> “Use necessary recipient name, address, and contact number to create shipping requests and deliver open orders via the assigned partner; analytics systems receive only status data or appropriate aggregated metrics.”
 
-Mục đích này giúp nhận ra bất thường nếu BI yêu cầu `recipient_phone` hoặc nếu Carrier yêu cầu toàn bộ lịch sử mua.
+This statement flags anomalies immediately if BI asks for `recipient_phone` or a Carrier asks for full purchase history.
 
-Một câu “cải thiện sản phẩm” không cho phép xác định tính cần thiết của field. Hãy mô tả **đầu ra nghiệp vụ**, đối tượng, thời điểm và người dùng dữ liệu.
+A phrase like “improve the product” cannot determine field necessity. Describe the **business outcome**, data subjects, timing, and data consumers.
 
-### 4.2. Inventory tối thiểu
+### 4.2. Minimal inventory
 
-| Asset | Data category | Có định danh/liên kết? | Owner | Mục đích |
+| Asset | Data category | Identifiable/linkable? | Owner | Purpose |
 |---|---|---|---|---|
-| `orders.shipping_details` | Contact, address, transaction reference | Có | Order/Logistics Owner | Giao đơn |
-| `shipping.dispatch_event` | Shipment reference và payload điều phối | Có thể | Shipping Owner | Điều phối |
-| `shipping.carrier_export` | File dữ liệu gửi đối tác | Có | Integration Owner | Giao nhận |
-| `ops.delivery_metrics` | Chỉ số tổng hợp | Phụ thuộc độ chi tiết | BI Owner | Thống kê |
-| `logs.shipping_errors` | Request ref, error code, có thể raw exception | Có thể | Platform/SRE | Chẩn đoán |
-| `backups.orders_snapshot` | Snapshot dữ liệu gốc | Có | Storage/SRE | Khôi phục |
-| `staging.order_fixtures` | Dữ liệu test hoặc bản production đã biến đổi | Phải xác minh | QA/Engineering | Kiểm thử |
+| `orders.shipping_details` | Contact, address, transaction ref | Yes | Order/Logistics Owner | Deliver orders |
+| `shipping.dispatch_event` | Shipment ref and dispatch payload | Potentially | Shipping Owner | Dispatch |
+| `shipping.carrier_export` | Data file sent to partner | Yes | Integration Owner | Fulfillment |
+| `ops.delivery_metrics` | Aggregated metrics | Depends on granularity | BI Owner | Statistics |
+| `logs.shipping_errors` | Request ref, error code, possibly raw exceptions | Potentially | Platform/SRE | Diagnostics |
+| `backups.orders_snapshot` | Snapshot of source data | Yes | Storage/SRE | Recovery |
+| `staging.order_fixtures` | Test data or transformed prod copy | Must verify | QA/Engineering | Testing |
 
-Khi làm bài thực tế, cần liên kết asset tới data map và chính sách; **không được suy mức nhạy cảm chỉ từ tên bảng**. Một `request_id` vẫn có thể nối về khách, còn dữ liệu tổng hợp có nhóm quá nhỏ vẫn có rủi ro suy ngược.
+In real exercises, link assets to the data map and policies; **never infer sensitivity from table names alone**. A `request_id` may still resolve to a customer, while aggregated data with tiny groups carries re-identification risk.
 
-### 4.3. Giá trị của dữ liệu không chỉ là bí mật
+### 4.3. Data value goes beyond confidentiality
 
-Một bảng định tuyến giao hàng bị sửa địa chỉ có thể gây sai giao nhận dù không bị lộ; một security log bị xóa có thể làm mất khả năng điều tra; mất key backup có thể khiến dữ liệu vẫn cần lưu không thể phục hồi.
+Tampering with an address in a delivery routing table can misroute shipments without leaking secrets; deleting security logs destroys investigative capability; losing backup keys renders still-needed data unrecoverable.
 
-Threat model phải xem **tác động tới confidentiality, integrity và availability**, cùng việc dùng dữ liệu **đúng mục đích**.
+Threat models must examine **Confidentiality, Integrity, and Availability impacts**, alongside **purpose-aligned use**.
 
-## 5. Data flow diagram và trust boundaries
+## 5. Data flow diagrams and trust boundaries
 
-Một DFD nên thể hiện **nguồn, xử lý, nơi lưu, bên nhận và từng luồng dữ liệu quan trọng**, không chỉ topology máy chủ.
+A DFD should show **sources, processes, stores, recipients, and key data flows**, not merely server topology.
 
-### 5.1. Thành phần nên có
+### 5.1. Recommended elements
 
-- **External entity:** người dùng, đối tác, vendor, admin hoặc hệ thống ngoài.
-- **Process/service:** API, worker, aggregator, tokenization service, export job.
-- **Data store:** database, queue, object store, cache, index, vault, log, backup.
-- **Data flow:** nhóm trường hoặc loại dữ liệu được gửi, hướng, purpose và mã luồng.
-- **Trust boundary:** khác tenant, account, môi trường, khu vực, vai trò, tổ chức hoặc lớp quyền.
-- **Control point:** nơi xác thực, kiểm tra row/field scope, mã hóa, masking, audit, xóa/hết hạn.
+- **External entity:** users, partners, vendors, admins, or external systems.
+- **Process/service:** APIs, workers, aggregators, tokenization services, export jobs.
+- **Data store:** databases, queues, object stores, caches, indexes, vaults, logs, backups.
+- **Data flow:** field groups or data types transmitted, direction, purpose, and flow ID.
+- **Trust boundary:** crossing tenants, accounts, environments, regions, roles, organizations, or privilege tiers.
+- **Control point:** where authentication, row/field checks, encryption, masking, auditing, and deletion/expiry occur.
 
-### 5.2. DFD cho ứng dụng giao hàng
+### 5.2. DFD for a delivery application
 
 ```mermaid
 flowchart LR
-    U[Người mua] --> C[Checkout API]
+    U[Buyer] --> C[Checkout API]
     C --> D[(Order Database)]
     D --> S[Shipping Worker]
     S --> G[Carrier Gateway]
-    G --> P[Đối tác vận chuyển]
+    G --> P[Delivery Partner]
     D --> A[Analytics Projection]
     A --> W[(Warehouse)]
     W --> R[BI Dashboard]
@@ -212,229 +212,229 @@ flowchart LR
     G --> L
     L --> V[Log Collector / Vendor]
     D --> B[(Backup / Archive)]
-    D --> T[Staging / Test theo policy]
+    D --> T[Policy-governed Staging / Test]
 ```
 
-Sơ đồ chỉ minh họa. Khi review kỹ thuật, cần bổ sung **danh sách field** trên từng cạnh, trạng thái dữ liệu, mức nhãn, policy version và đường error/retry. Không được tự suy mọi đường trong hình luôn tồn tại ở hệ thống thật.
+This diagram is illustrative. During technical reviews, add **field lists** on each edge, data state, label levels, policy versions, and error/retry paths. Never assume every edge shown here always exists in a real system.
 
-### 5.3. Danh sách trust boundary
+### 5.3. Trust boundary checklist
 
-| Boundary | Giả định dễ sai | Điều cần xác minh |
+| Boundary | Common flawed assumption | What to verify |
 |---|---|---|
-| Browser → API | Client chỉ gửi đúng field và purpose | Validation, authorization, default, extra properties |
-| API → database | Service có quyền DB nên được xem mọi record | Row/tenant/field access, secret và SQL logging |
-| Service → queue | Mọi consumer đều đáng tin như producer | Topic ACL, schema, retry, DLQ, replay |
-| API → Carrier | Đối tác dùng dữ liệu đúng purpose | Contract, identity, scope, onward sharing, retention |
-| Production → staging | Môi trường test cũng an toàn như prod | Synthetic data, tách quyền/khóa, TTL |
-| App → collector/APM | Log “chỉ chứa kỹ thuật” | Raw body, URLs, IP, exception, vendor scope |
-| DB → backup/restore | Dữ liệu đã xóa sẽ không quay lại | Retention/restore và tái áp dụng trạng thái xóa |
-| Warehouse → dashboard/export | UI không hiện email nghĩa là API không gửi email | Server-side aggregate, download/export authorization |
-| Tokenization → mapping vault | Analyst chỉ thấy pseudonym | IAM, key scope, detokenization, bulk queries |
+| Browser → API | Client sends only intended fields and purpose | Validation, authorization, defaults, extra properties |
+| API → database | Service DB access entitles reading every record | Row/tenant/field access, secrets, SQL logging |
+| Service → queue | All consumers are as trusted as the producer | Topic ACLs, schemas, retries, DLQs, replays |
+| API → Carrier | Partner uses data strictly for purpose | Contracts, identity, scope, onward sharing, retention |
+| Production → staging | Test environment is as locked down as prod | Synthetic data, separate permissions/keys, TTLs |
+| App → collector/APM | Logs are “purely technical” | Raw bodies, URLs, IPs, exceptions, vendor scope |
+| DB → backup/restore | Deleted data never returns | Retention/restore and deletion-state reapplication |
+| Warehouse → dashboard/export | UI hiding email means API omits email | Server-side aggregation, download/export authorization |
+| Tokenization → mapping vault | Analysts only see pseudonyms | IAM, key scope, detokenization, bulk queries |
 
-### 5.4. “Dữ liệu trong nội bộ” vẫn vượt trust boundary
+### 5.4. “Internal data” still crosses trust boundaries
 
-Một nhóm BI trong cùng tổ chức có thể không cần đọc thông tin liên lạc của khách hàng. Các service account, nhóm vận hành, kho log và môi trường test có **quyền và mục đích riêng**. Trust boundary không bắt buộc là Internet.
+An internal BI team may have no business reading customer contact details. Service accounts, ops teams, log stores, and test environments have **distinct permissions and purposes**. Trust boundaries are not limited to the public Internet.
 
-## 6. Theo dấu toàn bộ vòng đời: collect → use → share → retain → delete
+## 6. Tracing the full lifecycle: collect → use → share → retain → delete
 
-| Giai đoạn | Dữ liệu có thể xuất hiện | Threat cần xem | Câu hỏi giảm thiểu |
+| Stage | Where data can appear | Threats to examine | Minimization questions |
 |---|---|---|---|
-| **Collect** | Form, SDK, headers, location, autofill | Thu thừa, default sai nghĩa, ghi dấu hành vi | Có thể không thu/hoãn thu không? |
-| **Validate/Transform** | DTO, cache, temp file, normalized values | Lộ qua debug, sai ánh xạ, mất provenance | Có thể bỏ giá trị trung gian không? |
-| **Store** | DB, index, object store, token vault | Quyền rộng, lộ backup, sửa sai, key compromise | Có thể giảm cột, tách tenant và key scope? |
-| **Use** | API response, UI, worker memory | BOLA/IDOR, bulk read, dùng sai mục đích | Chỉ record/field đúng vai trò? |
-| **Share** | Event, CSV, đối tác, dashboard, vendor | Fan-out, onward sharing, xuất quá nhiều | Ai thực sự cần? Có thể tổng hợp không? |
-| **Observe** | Log, trace, APM, metrics | Raw body, token, định danh gián tiếp | Structured logs và field allowlist? |
-| **Retain** | Archive, cache, backup, replica | Không TTL, bản sao ngoài inventory | Purpose và mốc hết hạn? |
-| **Delete/Restore** | Job xóa, snapshot, vendor copies | Xóa thiếu, khôi phục dữ liệu đã hết hạn | Deletion path và test restore? |
-| **Test/Develop** | Staging, fixtures, bug reports | Copy production, secret trong log | Dùng synthetic và quyền riêng? |
+| **Collect** | Forms, SDKs, headers, location, autofill | Overcollection, misleading defaults, behavioral tracking | Can we avoid or defer collection? |
+| **Validate/Transform** | DTOs, caches, temp files, normalized values | Debug leaks, mapping bugs, lost provenance | Can intermediate values be discarded? |
+| **Store** | DBs, indexes, object stores, token vaults | Broad access, backup leaks, tampering, key compromise | Can we drop columns, isolate tenants and key scopes? |
+| **Use** | API responses, UIs, worker memory | BOLA/IDOR, bulk reads, out-of-purpose use | Only role-appropriate records/fields? |
+| **Share** | Events, CSVs, partners, dashboards, vendors | Fan-out, onward sharing, over-exporting | Who truly needs it? Can we aggregate? |
+| **Observe** | Logs, traces, APM, metrics | Raw bodies, tokens, indirect identifiers | Structured logs and field allowlists? |
+| **Retain** | Archives, caches, backups, replicas | Missing TTLs, uninventoried copies | Purpose and expiration triggers? |
+| **Delete/Restore** | Deletion jobs, snapshots, vendor copies | Incomplete erasure, resurrecting expired data | Deletion paths and restore tests? |
+| **Test/Develop** | Staging, fixtures, bug reports | Production copies, secrets in logs | Synthetic data and isolated access? |
 
-Không cần sao chép toàn bộ bảng để biết asset có dữ liệu cá nhân hay không. Ưu tiên **schema, contract, data map, metadata và mẫu giả lập**, chỉ tiếp cận dữ liệu thật khi có quyền và mục đích thích hợp.
+You do not need to copy full tables to see if an asset contains personal data. Prefer **schemas, contracts, data maps, metadata, and synthetic samples**, accessing real data only with proper authorization and purpose.
 
-## 7. Tác nhân và những cách sử dụng gây hại
+## 7. Threat actors and harmful usage patterns
 
-Đừng chỉ liệt kê “external hacker”. Hãy xét:
+Do not list only “external hackers.” Consider:
 
-- **Người dùng hợp lệ nhưng yêu cầu dữ liệu ngoài quyền:** tài khoản khách A đọc đơn của khách B.
-- **Nhân viên có quyền rộng hơn nhu cầu:** analyst export toàn bộ khách thay vì số liệu tổng hợp.
-- **Service account bị lạm dụng:** Shipping Worker có quyền query tất cả đơn hoặc giải mã nhiều tenant.
-- **Bên nhận dùng vượt mục đích:** vendor dùng số điện thoại giao hàng để tiếp thị.
-- **Bên thứ ba hoặc subprocessor:** chuyển dữ liệu tiếp ngoài danh sách được review.
-- **SDK/collector mặc định:** tự capture full URL, form values hoặc crash dump.
-- **Admin/hạ tầng:** người quản lý storage có thể restore backup vào vùng quyền rộng.
-- **Đối thủ đọc dataset pseudonym:** liên kết event với nguồn ngoài để suy ra cá nhân.
-- **Lỗi hệ thống hoặc thao tác vô ý:** serializer thêm field, log exception, migration backfill sai, xóa thiếu bản sao.
+- **Legitimate users requesting out-of-scope data:** customer A’s account reading customer B’s order.
+- **Employees with excess privileges:** analysts exporting full customer lists instead of aggregates.
+- **Abused service accounts:** Shipping Worker able to query every order or decrypt across tenants.
+- **Recipients exceeding purpose:** vendor using delivery phone numbers for marketing.
+- **Third parties or subprocessors:** onward transfers outside the reviewed list.
+- **Default SDKs/collectors:** auto-capturing full URLs, form values, or crash dumps.
+- **Admins/infrastructure:** storage operators able to restore backups into broad-access zones.
+- **Adversaries reading pseudonymized datasets:** joining events with external sources to identify individuals.
+- **System bugs or human error:** serializers exposing extra fields, exception logs, bad backfill migrations, missed copy deletions.
 
-### 7.1. Abuse case, misuse case và failure case
+### 7.1. Abuse cases, misuse cases, and failure cases
 
-- **Abuse case:** một người cố tình lạm dụng quyền export để lấy hàng loạt hồ sơ.
-- **Misuse case:** một bộ phận dùng dữ liệu thu cho giao hàng để xây hồ sơ tiếp thị mà chưa có đánh giá mục đích phù hợp.
-- **Failure case:** hệ thống tự ghi email vào log khi request timeout, dù không ai cố tình lấy trộm.
+- **Abuse case:** someone deliberately abuses export rights to harvest profiles in bulk.
+- **Misuse case:** a department uses delivery data to build marketing profiles without purpose evaluation.
+- **Failure case:** the system automatically dumps emails into logs on request timeout, even with no malicious intent.
 
-Threat modeling dữ liệu cần bao phủ **cả cố ý lẫn vô ý**; không chỉ nhìn vào tính tấn công kỹ thuật.
+Data threat modeling must cover **both intentional and accidental paths**, not solely technical exploits.
 
-### 7.2. Tác nhân có quyền hợp lệ vẫn có thể gây hại
+### 7.2. Authorized actors can still cause harm
 
-Một vendor cần bản rõ địa chỉ để giao đơn; mã hóa đường truyền **không giới hạn việc vendor sử dụng dữ liệu sau khi nhận**. Cần kiểm soát tổ chức/hợp đồng, dữ liệu tối thiểu, retention, điều kiện onward sharing và theo dõi tình trạng xử lý.
+A vendor needs plaintext addresses to deliver orders; transport encryption **does not restrict how the vendor uses data afterward**. Organizational/contractual controls, data minimization, retention, onward-sharing rules, and compliance tracking are required.
 
-Điều này phân biệt rủi ro **vi phạm quyền truy cập** với **dùng dữ liệu ngoài mục đích**.
+This separates **unauthorized access risks** from **out-of-purpose data usage**.
 
-## 8. STRIDE: gợi ý bảo mật cho data flow
+## 8. STRIDE: security prompts for data flows
 
-**STRIDE** là một phương pháp đặt câu hỏi theo nhóm đe dọa bảo mật. Dùng nó để kiểm tra service, luồng và điểm lưu, nhưng **không xem STRIDE là đầy đủ cho mọi tác hại quyền riêng tư**.
+**STRIDE** is a security threat-prompting methodology. Use it to inspect services, flows, and stores, while **not treating STRIDE as sufficient for all privacy harms**.
 
-| Nhóm STRIDE | Câu hỏi data-centric | Ví dụ đối với dữ liệu giao hàng |
+| STRIDE category | Data-centric question | Delivery data example |
 |---|---|---|
-| **Spoofing** | Có thể giả danh caller/recipient/tenant để nhận dữ liệu? | Service giả danh carrier được phân công |
-| **Tampering** | Có thể sửa dữ liệu, nhãn hoặc policy trước khi xử lý? | Thay địa chỉ giao hoặc hạ `RESTRICTED` thành `PUBLIC` |
-| **Repudiation** | Có thể chối thao tác chia sẻ/sửa dữ liệu do thiếu bằng chứng? | Export CSV không có actor, purpose, thời điểm |
-| **Information disclosure** | Ai có thể đọc dữ liệu ngoài phạm vi? | API trả raw customer entity hoặc index log mở rộng |
-| **Denial of service** | Dữ liệu/hệ thống có thể không sẵn sàng khi cần? | KMS hỏng khiến service không giải mã được dữ liệu giao đơn |
-| **Elevation of privilege** | Có thể vượt quyền từ đọc metadata sang dữ liệu thật? | BI user chuyển từ xem dashboard sang raw export |
+| **Spoofing** | Can a caller/recipient/tenant be impersonated to obtain data? | Service impersonating the assigned carrier |
+| **Tampering** | Can data, labels, or policies be altered before processing? | Changing delivery address or downgrading `RESTRICTED` to `PUBLIC` |
+| **Repudiation** | Can data sharing/modification be denied due to missing evidence? | CSV export lacking actor, purpose, and timestamp |
+| **Information disclosure** | Who can read data outside scope? | API returning raw customer entities or open log indexes |
+| **Denial of service** | Can data/systems become unavailable when needed? | KMS outage preventing decrypting orders for dispatch |
+| **Elevation of privilege** | Can privileges escalate from metadata reads to raw data? | BI user pivoting from dashboard views to raw exports |
 
-### 8.1. Lưu ý không bỏ sót tầng dữ liệu
+### 8.1. Do not miss the data layer
 
-Một API có TLS và xác thực token vẫn có thể bị **Broken Object Level Authorization (BOLA/IDOR)** nếu không kiểm tra người gọi có quyền với **đơn cụ thể**. Một database bật mã hóa ổ đĩa vẫn có thể bị truy vấn bởi service account có quyền quá rộng.
+An API using TLS and token authentication can still suffer **Broken Object Level Authorization (BOLA/IDOR)** if it fails to verify caller authority over the **specific order**. A disk-encrypted database can still be queried by an overly privileged service account.
 
-STRIDE giúp nêu các kịch bản đó, nhưng để bảo vệ dữ liệu còn phải hỏi **tại sao lưu/truyền những field ấy ngay từ đầu**.
+STRIDE exposes those scenarios, while privacy design also asks **why those fields were stored or transmitted at all**.
 
-### 8.2. Tampering có thể gây hại riêng tư mà không tiết lộ
+### 8.2. Tampering can cause privacy harm without disclosure
 
-Sửa sai trường `marketing_preference`, `address`, `deletion_state` hoặc bảng mapping pseudonym có thể dẫn tới xử lý không đúng ý định hoặc sai chủ thể. Threat model cần bảo vệ **tính chính xác, provenance và khả năng sửa sai**, không chỉ tính bí mật.
+Altering `marketing_preference`, `address`, `deletion_state`, or pseudonym mapping tables can cause unwanted processing or wrong-subject actions. Threat models must protect **accuracy, provenance, and correction capability**, not confidentiality alone.
 
-## 9. LINDDUN và những câu hỏi quyền riêng tư
+## 9. LINDDUN and privacy questions
 
-**LINDDUN** là một nhóm gợi ý threat modeling hướng quyền riêng tư. Các nhóm thường được mô tả là **Linkability, Identifiability, Non-repudiation, Detectability, Disclosure of information, Unawareness và Non-compliance**. Có thể dùng chúng như **danh sách câu hỏi**, không tự coi đây là bộ tiêu chí pháp lý đầy đủ hay phương pháp chấm điểm bắt buộc.
+**LINDDUN** is a privacy-oriented threat modeling prompt set. Its categories are **Linkability, Identifiability, Non-repudiation, Detectability, Disclosure of information, Unawareness, and Non-compliance**. Use them as **structured prompts**, not as a complete legal checklist or mandatory scoring scheme.
 
-| Nhóm | Câu hỏi cần đặt | Ví dụ |
+| Category | Questions to ask | Example |
 |---|---|---|
-| **Linkability** | Nhiều hoạt động/dataset có thể bị nối về cùng người vượt mục đích? | Cùng `global_user_hash` trên BI, log và vendor |
-| **Identifiability** | Có thể suy ra danh tính từ dữ liệu, mapping hoặc nguồn khác? | Mã giả danh + thời gian/vị trí rất cụ thể |
-| **Non-repudiation** | Hệ thống tạo dấu vết khiến hoạt động của cá nhân không thể phủ nhận, dù không cần thiết? | Giữ lịch sử chi tiết theo người vô thời hạn |
-| **Detectability** | Kẻ quan sát có thể nhận ra một người có mặt trong một tập/hành vi nhạy cảm? | Endpoint tra cứu cho biết một account có trong chương trình đặc thù |
-| **Disclosure of information** | Thông tin có thể bị lộ cho người không đúng mục đích? | File xuất, log, vendor SDK có raw dữ liệu |
-| **Unawareness** | Người liên quan có thể không biết loại dữ liệu/mục đích/người nhận? | Auto-capture location/device ID không được mô tả rõ |
-| **Non-compliance** | Hoạt động có thể không đáp ứng chính sách/nghĩa vụ áp dụng? | Giữ dữ liệu ngoài retention hoặc bỏ qua yêu cầu hợp lệ |
+| **Linkability** | Can multiple activities/datasets be linked to the same person beyond purpose? | Same `global_user_hash` across BI, logs, and vendors |
+| **Identifiability** | Can identity be inferred from data, mappings, or external sources? | Pseudonymous ID + very specific timestamps/locations |
+| **Non-repudiation** | Does the system create undeniable personal trails unnecessarily? | Keeping detailed per-person histories indefinitely |
+| **Detectability** | Can an observer tell a person exists in a sensitive set/behavior? | Lookup endpoint revealing an account is in a special program |
+| **Disclosure of information** | Can info leak to someone lacking a valid purpose? | Exports, logs, or vendor SDKs carrying raw data |
+| **Unawareness** | Might affected individuals not know data types/purposes/recipients? | Unexplained auto-capture of location/device IDs |
+| **Non-compliance** | Could processing violate applicable policies or obligations? | Retaining beyond policy or ignoring valid requests |
 
-### 9.1. Tại sao linkability là rủi ro dù không có tên?
+### 9.1. Why is linkability risky even without names?
 
-Dataset có `analysis_subject_ref` ổn định trong một năm có thể cho phép tạo hồ sơ lịch sử rất chi tiết. Một bảng mapping khác hoặc thông tin công khai có thể giúp gắn mã với người thật.
+A dataset with a year-long stable `analysis_subject_ref` enables detailed behavioral profiling. Another mapping table or public context can tie that ID to a real person.
 
-Giải pháp không nhất thiết chỉ là thêm mã hóa: có thể cần **scope pseudonym theo mục đích/kỳ, không đưa cùng mã cho mọi bên nhận, giảm thời gian và độ chi tiết, hạn chế join và chuyển thành aggregate sớm**.
+Mitigations go beyond encryption: **scope pseudonyms by purpose/period, avoid sharing identical IDs across recipients, reduce duration and granularity, restrict joins, and aggregate early**.
 
-### 9.2. Unawareness cần dữ liệu thực tế, không chỉ một trang chính sách
+### 9.2. Unawareness requires checking real data, not just a policy page
 
-Nếu UI nói “chỉ thu địa chỉ để giao hàng” nhưng SDK tự động ghi vị trí chính xác hoặc gửi full URL cho vendor, phải so **thông tin đã mô tả** với **đường dữ liệu thực tế**. Threat modeling có thể phát hiện sự khác biệt đó, còn quyết định nghĩa vụ minh bạch cụ thể cần được bộ phận có thẩm quyền xác minh.
+If the UI says “address collected for delivery only” while an SDK captures precise GPS or sends full URLs to a vendor, compare **stated notices** against **actual data flows**. Threat modeling surfaces the mismatch, while authorized teams verify specific transparency obligations.
 
-### 9.3. STRIDE và LINDDUN bổ sung, không thay nhau
+### 9.3. STRIDE and LINDDUN complement, not replace, each other
 
-STRIDE thường hữu ích với **truy cập trái phép, giả danh, sửa dữ liệu, từ chối dịch vụ, chối bỏ thao tác**. LINDDUN giúp đặt những câu hỏi như **liên kết hành vi, nhận diện gián tiếp, nhận biết trạng thái nhạy cảm, thiếu minh bạch và sử dụng sai**.
+STRIDE excels at **unauthorized access, spoofing, tampering, availability disruption, and repudiation**. LINDDUN helps probe **behavioral linking, indirect identification, sensitive-state detection, lack of transparency, and misuse**.
 
-Không có yêu cầu phải ghi đủ **mọi ô STRIDE × LINDDUN** cho mọi field. Chọn nhóm câu hỏi có giá trị theo asset, mục đích và ngữ cảnh, rồi ưu tiên kịch bản có khả năng gây hại.
+There is no requirement to fill out **every STRIDE × LINDDUN cell** for every field. Pick prompts relevant to the asset, purpose, and context, prioritizing plausible harmful scenarios.
 
-## 10. Viết một threat scenario có thể kiểm tra
+## 10. Writing testable threat scenarios
 
-Một risk statement đủ cụ thể nên có:
+A concrete risk statement should cover:
 
-1. **Asset/data category** và mục đích hợp lệ.
-2. **Actor/capability** hoặc lỗi hệ thống có thể kích hoạt.
-3. **Entry point/trust boundary**.
-4. **Weakness/condition** khiến sự kiện xảy ra.
-5. **Action/data operation**: đọc, join, sửa, export, log, giữ, restore.
-6. **Tác động** tới cá nhân, dịch vụ và tổ chức.
-7. **Control và giả định**.
-8. **Bằng chứng/test** và người chịu trách nhiệm.
+1. **Asset/data category** and valid purpose.
+2. **Actor/capability** or system failure triggering it.
+3. **Entry point / trust boundary**.
+4. **Weakness/condition** enabling the event.
+5. **Action / data operation**: read, join, modify, export, log, retain, restore.
+6. **Impact** on individuals, services, and the organization.
+7. **Controls and assumptions**.
+8. **Evidence/tests** and accountable owner.
 
-### 10.1. Mẫu câu
+### 10.1. Sentence template
 
-> “Khi **[điều kiện]**, **[actor/process]** có thể **[thao tác với asset]** qua **[đường/ranh giới]** vì **[điểm yếu]**, dẫn tới **[tác động]**. Cần **[biện pháp]**, được xác minh bằng **[test/evidence]**.”
+> “When **[condition]**, **[actor/process]** can **[operation on asset]** across **[path/boundary]** because **[weakness]**, leading to **[impact]**. Requires **[controls]**, verified by **[tests/evidence]**.”
 
-### 10.2. So sánh mô tả yếu và tốt
+### 10.2. Comparing weak vs. strong descriptions
 
-**Yếu:** “PII leak từ API.”
+**Weak:** “PII leak from API.”
 
-**Cụ thể hơn:** “Carrier A có credential hợp lệ có thể dùng endpoint `/shipments/{id}` để truy vấn đơn của Carrier B vì server chỉ kiểm tra scope `shipments.read` nhưng không kiểm tra phân công theo `shipment_id`. Điều này có thể tiết lộ địa chỉ và số liên hệ của các đơn không thuộc trách nhiệm Carrier A.”
+**More concrete:** “Carrier A with valid credentials can query `/shipments/{id}` for Carrier B’s shipments because the server checks only the `shipments.read` scope without verifying assignment on `shipment_id`. This could disclose delivery addresses and contact numbers for unassigned orders.”
 
-**Control:** object-level authorization theo người nhận/đơn, projection chỉ field cần, negative test Carrier A↔Carrier B, audit metadata, rate/batch limit.
+**Controls:** object-level authorization per recipient/order, minimal-field projection, Carrier A↔Carrier B negative tests, metadata auditing, rate/batch limits.
 
-**Không cần** mô tả chi tiết cách khai thác để thiết kế biện pháp; điều quan trọng là đường lỗi và bằng chứng chống lỗi có thể kiểm tra.
+**No exploit recipe is needed** to design defenses; what matters is identifying the failure path and testable verification evidence.
 
-### 10.3. Kịch bản không cần kẻ tấn công
+### 10.3. Scenarios without an attacker
 
-“Khi SDK APM tự capture request body trước bước redaction ở ứng dụng, collector có thể lưu số điện thoại và địa chỉ từ endpoint giao hàng; các dữ liệu này đi ngoài purpose chẩn đoán và tồn tại trong vendor/index.”
+“When the APM SDK auto-captures request bodies before application-level redaction, the collector stores phone numbers and addresses from delivery endpoints; this data leaves diagnostic purpose and persists in the vendor/index.”
 
-Control là **tắt capture body tại nguồn, event allowlist, kiểm tra raw buffer/collector, giới hạn vendor và vòng đời**, không chỉ thêm badge phân loại trên log.
+Controls are **disabling body capture at the source, event allowlists, buffer/collector inspection, vendor limits, and lifecycles**—not merely tagging logs with a classification badge.
 
-## 11. Thư viện threat scenario theo vòng đời dữ liệu
+## 11. Threat scenario library across the data lifecycle
 
-| ID | Điểm phát sinh | Kịch bản | Tác hại/rủi ro | Gợi ý kiểm soát |
+| ID | Origin point | Scenario | Harm / risk | Control suggestion |
 |---|---|---|---|---|
-| `T-01` | Form | Tự thu vị trí chính xác không cần thiết | Phơi lộ lịch sử vị trí | Thu địa chỉ đủ dùng, just-in-time, default review |
-| `T-02` | Backend DTO | Missing field tự thành `marketing=true` | Trạng thái sử dụng dữ liệu sai nguồn | Explicit state/provenance, contract test |
-| `T-03` | API | Trả nguyên entity có dữ liệu nhạy cảm | Over-sharing | DTO allowlist, field/row authorization |
-| `T-04` | Multi-tenant DB | Service dùng sai tenant boundary | Lộ hoặc sửa hồ sơ tenant khác | Tenant isolation, query guard, negative test |
-| `T-05` | Event bus | Event giàu dữ liệu tới mọi consumer | Nhiều bên nhận ngoài purpose | Purpose-specific contracts, topic ACL |
-| `T-06` | Analytics | Join pseudonym với bảng nguồn | Tái nhận diện và profiling | Scope token, tách mapping, hạn join |
-| `T-07` | BI | Dashboard chỉ cần số đếm nhưng API trả raw | Dữ liệu cá nhân ở client/download | Server aggregation, quyền export riêng |
-| `T-08` | Log/trace | Exception chứa raw body/token | Bản sao nhạy cảm trong observability | Structured events, redaction tại nguồn |
-| `T-09` | Export | User có quyền xem được tải mọi bản ghi | Chia sẻ hàng loạt | Batch/row/field limits, approval |
-| `T-10` | Vendor | Bên nhận dùng dữ liệu cho purpose mới | Purpose creep/onward use | Giới hạn permitted use, review thay đổi |
-| `T-11` | Backup | Snapshot cũ hồi sinh dữ liệu đã xóa | Retention/deletion không nhất quán | Restore reconciliation và lifecycle |
-| `T-12` | Staging/test | Production dump được copy để test | Quyền rộng, dữ liệu thật ngoài môi trường | Synthetic data, ngoại lệ có TTL |
-| `T-13` | Token vault | Analyst đọc bảng mapping | Mất tác dụng giả danh | Tách quyền, audit, purpose-bound detokenization |
-| `T-14` | Key service | Key bị vô hiệu hóa sai làm không thể restore | Mất tính sẵn sàng dữ liệu hợp lệ | Key lifecycle, recovery test |
-| `T-15` | Deletion job | Không xóa queue/cache/export/vendor | Dữ liệu tồn tại sau mốc xử lý | Lineage, deletion verification |
-| `T-16` | Field migration | Thêm cột mới tự vào serializer | Data minimization bị trôi theo version | Schema diff, explicit projection |
-| `T-17` | Audit | Người có quyền sửa/xóa event an ninh | Mất bằng chứng thao tác | Tính toàn vẹn log, quyền và retention |
-| `T-18` | Search index | Query/permission làm lộ sự tồn tại record nhạy cảm | Detectability | Query access control, response minimization |
+| `T-01` | Form | Auto-collects unneeded precise location | Exposes location history | Collect sufficient address, just-in-time, default review |
+| `T-02` | Backend DTO | Missing field becomes `marketing=true` | Corrupted data provenance | Explicit states/provenance, contract tests |
+| `T-03` | API | Returns full entity with sensitive fields | Over-sharing | DTO allowlists, field/row authorization |
+| `T-04` | Multi-tenant DB | Service crosses tenant boundary | Leaks or alters other tenant’s records | Tenant isolation, query guards, negative tests |
+| `T-05` | Event bus | Rich event sent to all consumers | Out-of-purpose recipients | Purpose-specific contracts, topic ACLs |
+| `T-06` | Analytics | Joins pseudonyms with source tables | Re-identification and profiling | Scoped tokens, isolated mapping, restricted joins |
+| `T-07` | BI | Dashboard needs counts but API sends rows | Personal data in client/downloads | Server aggregation, separate export permissions |
+| `T-08` | Log/trace | Exceptions dump raw bodies/tokens | Sensitive copies in observability | Structured events, source redaction |
+| `T-09` | Export | View-authorized user downloads all records | Bulk exposure | Batch/row/field limits, approvals |
+| `T-10` | Vendor | Recipient reuses data for new purpose | Purpose creep / onward use | Permitted-use limits, change reviews |
+| `T-11` | Backup | Old snapshot resurrects deleted data | Inconsistent retention/deletion | Restore reconciliation and lifecycle |
+| `T-12` | Staging/test | Production dump copied for testing | Broad access, real data outside prod | Synthetic data, TTL-bounded exceptions |
+| `T-13` | Token vault | Analyst reads mapping table | Defeats pseudonymization | Isolated permissions, audits, purpose-bound detokenization |
+| `T-14` | Key service | Key disabled prematurely breaks restore | Loss of valid data availability | Key lifecycle, recovery tests |
+| `T-15` | Deletion job | Misses queues/caches/exports/vendors | Data survives past disposal point | Lineage, deletion verification |
+| `T-16` | Field migration | New column auto-serializes out | Minimization regresses across versions | Schema diffs, explicit projections |
+| `T-17` | Audit | Privileged user alters/deletes security events | Loss of action evidence | Log integrity, access control, retention |
+| `T-18` | Search index | Queries/permissions leak sensitive record existence | Detectability | Query access control, response minimization |
 
-Các kịch bản là **mẫu để bắt đầu thảo luận**. Mức rủi ro và control thực tế phải được xác minh theo hệ thống cụ thể, không sao chép bảng vào báo cáo rồi tự coi hoàn thành.
+These scenarios are **starting points for discussion**. Real risk levels and controls must be verified against the actual system—never copy the table into a report and call it done.
 
-## 12. Chấm ưu tiên rủi ro mà không tạo độ chính xác giả
+## 12. Prioritizing risks without false precision
 
-Threat modeling thường phải **ưu tiên xử lý**. Có thể dùng thang định tính cho **likelihood** và **impact** với định nghĩa do tổ chức phê duyệt.
+Threat modeling typically requires **prioritizing remediation**. Qualitative scales for **likelihood** and **impact** with organization-approved definitions can be used.
 
-### 12.1. Yếu tố likelihood
+### 12.1. Likelihood factors
 
-- Ai có thể đi tới entry point? Internet, đối tác, nhân viên hay chỉ một service?
-- Có cần quyền đặc biệt không? Một tài khoản hợp lệ có thể gây sự kiện không?
-- Điểm yếu có đang tồn tại trên production hay mới giả định?
-- Có đường export/log tự động phát sinh dữ liệu thường xuyên không?
-- Có kiểm soát phát hiện/ngăn hiệu quả và bằng chứng test không?
-- Mức phức tạp để xảy ra tình huống và tần suất thao tác liên quan?
+- Who can reach the entry point? Internet, partners, employees, or one service?
+- Are special privileges needed, or can any valid account trigger it?
+- Does the weakness currently exist in production or only hypothetically?
+- Do automated exports/logs routinely generate copies?
+- Are effective preventive/detective controls and test evidence in place?
+- How complex is the path, and how frequent is the underlying operation?
 
-**Không gán xác suất số học** nếu không có nguồn dữ liệu/giả định phù hợp.
+**Never assign numeric probabilities** without supporting data and valid assumptions.
 
-### 12.2. Yếu tố impact
+### 12.2. Impact factors
 
-Phân tích riêng:
+Analyze separately:
 
-- **Đối với người liên quan:** lộ liên hệ/vị trí, hồ sơ hành vi, phân biệt đối xử, mất kiểm soát, tác hại riêng tư và khả năng khắc phục.
-- **Đối với nghiệp vụ:** gián đoạn, giao hàng sai, dữ liệu hỏng, chi phí xử lý sự cố, hợp đồng và niềm tin.
-- **Đối với an ninh:** mất bí mật, integrity, availability, mất khả năng điều tra.
-- **Đối với nghĩa vụ:** vi phạm điều kiện/chính sách có thể áp dụng, yêu cầu thông báo hoặc xử lý theo quy định cần thẩm định.
+- **For affected individuals:** contact/location exposure, behavioral profiling, discrimination, loss of control, privacy harm, and recoverability.
+- **For business:** disruption, misdeliveries, corrupted data, incident costs, contracts, and trust.
+- **For security:** loss of confidentiality, integrity, availability, or investigative capability.
+- **For obligations:** breaches of applicable conditions/policies, notification requirements, or regulatory duties requiring assessment.
 
-Không tính rủi ro chỉ bằng “số record × tiền phạt cố định”; ngưỡng và nghĩa vụ tùy ngữ cảnh. **Tác hại quyền riêng tư có thể lớn dù khó lượng hóa bằng tiền**.
+Never calculate risk merely as “record count × fixed fine”; thresholds and duties depend on context. **Privacy harm can be severe even when hard to quantify monetarily.**
 
-### 12.3. Ma trận minh họa
+### 12.3. Illustrative matrix
 
-| Likelihood \ Impact | Thấp | Trung bình | Cao |
+| Likelihood \ Impact | Low | Medium | High |
 |---|---|---|---|
-| **Thấp** | Thấp | Thấp–Trung bình | Trung bình |
-| **Trung bình** | Thấp–Trung bình | Trung bình | Cao |
-| **Cao** | Trung bình | Cao | Cao / ưu tiên review |
+| **Low** | Low | Low–Medium | Medium |
+| **Medium** | Low–Medium | Medium | High |
+| **High** | Medium | High | High / priority review |
 
-Ma trận chỉ để **sắp xếp công việc**, không phải chuẩn chung. Hai kịch bản cùng nhãn “Cao” có thể cần xử lý khác nhau vì một bên tác động tới rất ít trường hợp nhạy cảm, bên kia tác động tới nhiều cá nhân hoặc ranh giới khác.
+The matrix serves only to **sequence work**, not as a universal standard. Two “High” scenarios may warrant different responses if one affects very few sensitive cases while another affects broad populations or external boundaries.
 
-### 12.4. Trước và sau kiểm soát
+### 12.4. Inherent vs. residual risk
 
-Ghi **inherent risk** dựa trên kịch bản chưa tính control, **control effectiveness** với bằng chứng và **residual risk** sau khi xem control. Không tự hạ rủi ro vì tài liệu policy ghi “mã hóa”; phải kiểm tra **nơi có bản rõ, IAM, API, log, export, backup**.
+Record **inherent risk** assuming no planned controls, **control effectiveness** backed by evidence, and **residual risk** afterward. Never downgrade risk simply because a policy doc mentions “encryption”; check **plaintext locations, IAM, APIs, logs, exports, and backups**.
 
-Nếu thiếu dữ liệu về bên nhận hoặc retention, đánh dấu **UNKNOWN/NEEDS_REVIEW** và nêu quyết định tạm thời, không chấm thấp cho xong.
+When recipient or retention details are missing, mark **UNKNOWN/NEEDS_REVIEW** with an interim decision rather than scoring low for convenience.
 
-## 13. Risk register: chuyển mô hình thành hạng mục có owner
+## 13. Risk register: turning the model into owned items
 
-Một hồ sơ rủi ro có thể ghi:
+A risk record can capture:
 
 ```yaml
 risk_id: DATA-TM-SHIPPING-007
@@ -497,71 +497,71 @@ ownership:
     - key_or_identity_change
 ```
 
-Đây là **metadata giả định**, không phải kết luận có lỗ hổng thật hoặc chứng nhận policy. Thông tin về key/credential, dữ liệu khách thật hoặc bằng chứng chứa raw payload **không nên đặt trong risk register**.
+This is **hypothetical metadata**, not a finding of a real vulnerability or policy certification. Actual keys/credentials, real customer data, or evidence containing raw payloads **must not be stored inside risk registers**.
 
-### 13.1. Một risk có thể gắn nhiều asset
+### 13.1. One risk can span multiple assets
 
-Nếu một SDK log raw shipping payload, phải liên kết từ source tới **log forwarder, collector, index, vendor và archive**. Một mitigation sửa ở ứng dụng không tự khắc phục log đã lưu ở bản cũ.
+If an SDK logs raw shipping payloads, link from the source through **log forwarders, collectors, indexes, vendors, and archives**. Fixing the application alone does not clean up historical logs already stored.
 
-### 13.2. Owner của risk không nhất thiết là người viết code
+### 13.2. Risk owner is not necessarily the developer
 
-Business Owner xác nhận mục đích và tác động; Data/Privacy/Security xem điều kiện bảo vệ; Engineering/SRE thực thi; người có thẩm quyền phê duyệt chấp nhận rủi ro hoặc ngoại lệ. **Không dùng chức danh “owner” chung mà không rõ trách nhiệm ra quyết định**.
+The Business Owner confirms purpose and impact; Data/Privacy/Security review protection conditions; Engineering/SRE implement; authorized approvers accept residual risk or exceptions. **Never use a vague “owner” label without clear decision-making accountability.**
 
-## 14. Quy trình threat modeling cho dữ liệu theo 10 bước
+## 14. Ten-step data threat modeling workflow
 
-### Bước 1 — Chốt phạm vi, phiên bản và mục đích
+### Step 1 — Lock scope, version, and purpose
 
-Ghi chức năng, release, data sources, recipient, business outcomes, môi trường; xác nhận purpose và những câu hỏi chưa rõ. Không chờ có toàn bộ production mới bắt đầu.
+Document features, releases, data sources, recipients, business outcomes, and environments; confirm purposes and open questions. Do not wait until full production exists to start.
 
-### Bước 2 — Kiểm kê asset và phân loại
+### Step 2 — Inventory and classify assets
 
-Từ schema/contract/data catalog, xác định field, dataset, data category, classification, owner và nơi có bản sao. Không tự suy nhãn cao/thấp chỉ từ field name.
+From schemas, contracts, and catalogs, identify fields, datasets, categories, classifications, owners, and copy locations. Never infer high/low sensitivity from field names alone.
 
-### Bước 3 — Vẽ DFD và trust boundaries
+### Step 3 — Draw DFDs and trust boundaries
 
-Thể hiện các điểm **collection, validation, processing, storage, use, sharing, observation, retention, delete/restore**. Đánh dấu chỗ dữ liệu đi từ production sang test, nội bộ sang vendor, hoặc raw dataset sang analytics.
+Map **collection, validation, processing, storage, use, sharing, observation, retention, and delete/restore**. Mark where data moves from prod to test, internal to vendors, or raw sets to analytics.
 
-### Bước 4 — Xác định người và hệ thống có quyền
+### Step 4 — Identify authorized people and systems
 
-Liệt kê user, service accounts, admin, hỗ trợ, analyst, vendor, data subject, các bên nhận tiếp theo. Phân biệt quyền **xem metadata, xem bản rõ, chỉnh sửa, export, giải mã, tra pseudonym**.
+List users, service accounts, admins, support, analysts, vendors, data subjects, and onward recipients. Distinguish rights to **view metadata, view plaintext, edit, export, decrypt, and detokenize**.
 
-### Bước 5 — Phát triển threat/misuse scenarios
+### Step 5 — Develop threat and misuse scenarios
 
-Dùng CIA, STRIDE, LINDDUN và suy luận theo luồng, không dừng ở checklist. Ưu tiên kịch bản:
+Apply CIA, STRIDE, LINDDUN, and flow reasoning—don’t stop at checklists. Prioritize scenarios of:
 
-- Thu nhiều hơn mục đích.
-- Chia sẻ không cần hoặc sai bên nhận.
-- Quyền quá rộng theo field/record/tenant.
-- Tái nhận diện từ pseudonym hoặc dữ liệu kết hợp.
-- Log/SDK/backup/test tạo bản sao ngoài inventory.
-- Retention/xóa không theo vòng đời.
-- Sai integrity dẫn đến quyết định hoặc thao tác về người bị ảnh hưởng.
+- Collecting beyond purpose.
+- Unneeded or misrouted sharing.
+- Overly broad field/record/tenant permissions.
+- Re-identification via pseudonyms or joined data.
+- Logs/SDKs/backups/tests spawning uninventoried copies.
+- Retention/deletion drifting from lifecycles.
+- Integrity flaws driving wrong decisions or actions on subjects.
 
-### Bước 6 — Kiểm chứng giả định
+### Step 6 — Verify assumptions
 
-Tìm bằng chứng từ **API schema, access matrix, test, code config, data map, vendor contract và lifecycle policy**. Không cần mở raw hồ sơ khách nếu metadata/fixture có thể chứng minh.
+Gather evidence from **API schemas, access matrices, tests, code configs, data maps, vendor contracts, and lifecycle policies**. Avoid opening raw customer records when metadata or fixtures prove the point.
 
-### Bước 7 — Ưu tiên và chọn giảm thiểu
+### Step 7 — Prioritize and select mitigations
 
-Với từng threat, cân nhắc theo thứ tự:
+For each threat, evaluate in priority order:
 
-1. **Loại bỏ data flow** nếu không cần.
-2. **Giảm field/row/time/recipient**.
-3. **Phân tách dữ liệu và quyền**, dùng aggregate hoặc pseudonym phù hợp.
-4. **Bảo vệ phần còn lại** bằng authorization, masking, mã hóa, integrity controls, audit và lifecycle.
-5. **Phát hiện/phản ứng** khi control lỗi hoặc sự cố xảy ra.
+1. **Eliminate the data flow** if unneeded.
+2. **Minimize fields, rows, duration, and recipients**.
+3. **Partition data and permissions**, using appropriate aggregates or pseudonyms.
+4. **Protect the remainder** with authorization, masking, encryption, integrity checks, audits, and lifecycles.
+5. **Detect and respond** when controls fail or incidents occur.
 
-### Bước 8 — Giao owner, ghi quyết định và ngoại lệ
+### Step 8 — Assign owners, record decisions, and manage exceptions
 
-Đặt risk owner, control owner, trạng thái, target release/trigger, trade-off và bằng chứng sẽ thu. Ngoại lệ cần phạm vi, người phê duyệt, lý do, biện pháp bù và mốc rà soát; không biến “legacy” thành miễn trừ vô hạn.
+Specify risk owners, control owners, status, target release/triggers, trade-offs, and planned evidence. Exceptions need scope, approver, rationale, compensating controls, and review dates—never let “legacy” become permanent immunity.
 
-### Bước 9 — Kiểm thử đường thực tế
+### Step 9 — Test real paths
 
-Kiểm tra UI/backend/API/event, các đường lỗi/retry, log/collector/SDK, file export, vendor, backup restore, staging/test, quyền truy cập và xử lý yêu cầu hợp lệ. **Test một endpoint thành công không chứng minh toàn bộ dòng dữ liệu đúng**.
+Verify UI/backend/API/events, error/retry paths, logs/collectors/SDKs, file exports, vendors, backup restores, staging/test, access rights, and handling of valid requests. **Passing one endpoint test does not prove the whole data flow is sound.**
 
-### Bước 10 — Duy trì theo thay đổi
+### Step 10 — Maintain across changes
 
-Cập nhật khi thêm field, nguồn, purpose, recipient, subprocessor, SDK, schema, environment, KMS, key mapping, retention hoặc workflow xóa/restore. Threat model là **tài liệu sống có version**, không phải PDF hoàn tất một lần.
+Update whenever adding fields, sources, purposes, recipients, subprocessors, SDKs, schemas, environments, KMS, key mappings, retention, or delete/restore workflows. A threat model is a **living versioned document**, not a one-time PDF.
 
 ```mermaid
 flowchart TD
@@ -570,83 +570,83 @@ flowchart TD
     C --> D[Actors + legitimate access]
     D --> E[Threat/misuse scenarios]
     E --> F[Evidence + risk assessment]
-    F --> G{Có thể loại data flow?}
-    G -->|Có| H[Không thu/không chia sẻ]
-    G -->|Không| I[Giảm field, row, time, recipient]
+    F --> G{Can data flow be eliminated?}
+    G -->|Yes| H[Do not collect / do not share]
+    G -->|No| I[Minimize fields, rows, time, recipients]
     H --> J[Control design + ownership]
     I --> J
-    J --> K[Test và kiểm chứng]
+    J --> K[Test and verify]
     K --> L[Review residual risk]
-    L --> M[Theo dõi thay đổi]
-    M -->|Schema/purpose/recipient thay đổi| B
+    L --> M[Monitor changes]
+    M -->|Schema/purpose/recipient changes| B
 ```
 
-## 15. Ưu tiên biện pháp tránh rủi ro bằng minimization
+## 15. Prioritizing risk avoidance via minimization
 
-### 15.1. Giảm thu thập
+### 15.1. Minimize collection
 
-Nếu checkout có mục đích tạo đơn, cần hỏi việc tự thu GPS chính xác, ngày sinh, device fingerprint hoặc lịch sử duyệt web **có cần cho từng chức năng** không. Thu thập không cần tạo thêm asset, người được quyền và yêu cầu xóa.
+If checkout exists to create orders, ask whether collecting precise GPS, date of birth, device fingerprints, or browsing history is **necessary for each feature**. Unneeded collection creates extra assets, authorized readers, and deletion duties.
 
-**Control:** field/purpose registry, UI default review, server-side validation và test khi người dùng không tương tác.
+**Controls:** field/purpose registry, UI default reviews, server-side validation, and tests when users leave optional inputs blank.
 
-### 15.2. Giảm lưu trữ
+### 15.2. Minimize storage
 
-Dữ liệu có thể bị sao chép tại queue, buffer, cache, search index và log. Không tạo bản raw chỉ vì hệ thống cho phép. Nếu chỉ cần số liệu, cân nhắc aggregate trước khi lưu warehouse.
+Data duplicates into queues, buffers, caches, search indexes, and logs. Never create raw copies merely because the platform allows it. If only counts matter, aggregate before storing in the warehouse.
 
-**Control:** explicit projection, log allowlist, TTL, giảm số bản và mapping retention theo asset.
+**Controls:** explicit projections, log allowlists, TTLs, reducing copy counts, and asset-mapped retention.
 
-### 15.3. Giảm truy cập
+### 15.3. Minimize access
 
-Người dùng có quyền xem trạng thái đơn không mặc định có quyền xem số liên hệ; BI có quyền xem dashboard không nên có quyền bulk export raw. Nếu cần nhận diện người trong một luồng, dùng **pseudonym scope phù hợp** và tách mapping, không coi pseudonym là anonymous.
+Someone allowed to view order status does not by default get phone numbers; BI dashboard viewers should not get raw bulk exports. When subject continuity is required inside a flow, use **appropriately scoped pseudonyms** and isolate mapping tables—never treating pseudonyms as anonymous.
 
-**Control:** RBAC/ABAC kết hợp object/field/tenant/purpose checks, masking tại server, kiểm tra quyền giải mã và truy cập kho mapping.
+**Controls:** RBAC/ABAC combined with object/field/tenant/purpose checks, server-side masking, decryption permission checks, and restricted mapping-store access.
 
-### 15.4. Giảm chia sẻ
+### 15.4. Minimize sharing
 
-Không đưa cùng customer object cho Carrier, Payment Provider, Email Service và BI. Mỗi recipient có **purpose và DTO/contract riêng**, row scope, thời điểm, retention và onward use.
+Do not hand the exact same customer object to Carriers, Payment Providers, Email Services, and BI. Each recipient gets its own **purpose and DTO/contract**, row scope, timing, retention, and onward-use limits.
 
-**Control:** per-purpose endpoint/event, recipient allowlist, export limits, test field/row/consumer, vendor review.
+**Controls:** per-purpose endpoints/events, recipient allowlists, export limits, field/row/consumer tests, vendor reviews.
 
-### 15.5. Giảm thời gian tồn tại
+### 15.5. Minimize lifespan
 
-Không tự gán “mặc định giữ mãi” cho queue retry, CSV export, log, data lake hoặc backup. Retention phải dựa vào purpose và nghĩa vụ thực tế; những bản cần giữ phải được bảo vệ đúng mức.
+Do not default retry queues, CSV exports, logs, data lakes, or backups to “keep forever.” Retention must follow actual purposes and obligations; retained data must stay properly protected.
 
-**Control:** trigger hết hạn, deletion workflow, backup/restore reconciliation, audit metadata về kết quả và ngoại lệ.
+**Controls:** expiration triggers, deletion workflows, backup/restore reconciliation, metadata audits of outcomes and exceptions.
 
-## 16. Chọn kiểm soát theo loại rủi ro, không chỉ theo label
+## 16. Selecting controls by risk type, not by label alone
 
-| Threat | Ngăn/giảm | Phát hiện | Phục hồi/xử lý |
+| Threat | Prevent / mitigate | Detect | Recover / remediate |
 |---|---|---|---|
-| API đọc đơn ngoài quyền | Object-level auth, tenant scoping, field projection | Negative test, alert truy vấn bất thường | Thu hồi quyền, điều tra phạm vi, xử lý sự cố |
-| Log raw customer object | Không serialize body, event allowlist | Scan/test marker giả ở index/collector | Xử lý log lịch sử theo policy |
-| BI dùng raw dữ liệu cho thống kê | Server aggregation, purpose-specific dataset | Schema diff, access review, DLP | Thu hồi export, sửa mapping và quyền |
-| Token mapping lộ | Vault tách IAM, key scope, hạn detokenization | Key/mapping access audit | Key response, migration và review rủi ro liên kết |
-| Event fan-out ngoài purpose | Contract/consumer allowlist, topic ACL | Subscriber audit, schema test | Dừng luồng, xử lý bản sao ở consumer |
-| Vendor onward use | Purpose/recipient restrictions, data minimization | Vendor review, báo cáo/đối soát có căn cứ | Offboarding, xử lý bản đã nhận |
-| Backup hồi sinh dữ liệu đã xóa | Deletion-aware restore workflow | Restore test, audit lifecycle | Reconciliation theo yêu cầu hợp lệ |
-| Sai lệch địa chỉ/đơn | Validation, integrity checks, quyền sửa | So sánh nguồn, audit changes | Correction workflow, thông báo/khắc phục phù hợp |
-| KMS không sẵn sàng | Recovery design, scoped access, SLO | Availability monitoring, drills | Khôi phục có quyền, không fail-open plaintext |
-| Production data trong test | Synthetic fixtures, tách key/role | Environment audit, copy pipeline review | Xử lý copy, khóa truy cập, remediation |
+| Out-of-scope API order read | Object-level auth, tenant scoping, field projection | Negative tests, anomalous query alerts | Revoke access, scope investigation, incident handling |
+| Raw customer object logged | Stop body serialization, event allowlists | Scan/test synthetic markers in indexes/collectors | Remediate historical logs per policy |
+| BI uses raw data for stats | Server aggregation, purpose-specific datasets | Schema diffs, access reviews, DLP | Revoke exports, fix mappings and permissions |
+| Token mapping exposed | IAM-isolated vault, key scope, limited detokenization | Key/mapping access audits | Key response, migration, linkability risk review |
+| Out-of-purpose event fan-out | Contract/consumer allowlists, topic ACLs | Subscriber audits, schema tests | Halt flow, remediate consumer copies |
+| Vendor onward use | Purpose/recipient limits, data minimization | Vendor reviews, justified audits/reconciliations | Offboard, remediate received copies |
+| Backup resurrects deleted data | Deletion-aware restore workflow | Restore tests, lifecycle audits | Reconcile per valid requirements |
+| Corrupted address/order | Validation, integrity checks, edit controls | Source comparisons, change audits | Correction workflow, appropriate notices/remediation |
+| KMS unavailable | Recovery design, scoped access, SLOs | Availability monitoring, drills | Authorized recovery, never fail-open plaintext |
+| Production data in test | Synthetic fixtures, isolated keys/roles | Environment audits, copy pipeline reviews | Clean copies, lock access, remediate |
 
-**Mã hóa không thay minimization.** Một trường không cần thì không nên thu chỉ vì sẽ được mã hóa. Một API trả nguyên dữ liệu sau khi giải mã vẫn có thể rò dữ liệu nếu quyền sai.
+**Encryption does not replace minimization.** An unneeded field should never be collected merely because it will be encrypted. An API returning full decrypted records still leaks data if authorization is flawed.
 
-## 17. Thiết kế threat modeling trong Spring Boot/API
+## 17. Threat modeling in Spring Boot / API design
 
-Mục đích của code minh họa là cho thấy **nơi enforcement cần tồn tại**, không phải cung cấp trọn một thư viện security.
+Illustrative code shows **where enforcement must live**, not a complete security library.
 
-### 17.1. Tránh trả nguyên entity
+### 17.1. Avoid returning full entities
 
 ```java
-// Ví dụ anti-pattern: Entity có thể chứa field ngoài mục đích caller.
+// Anti-pattern example: Entity may hold fields outside caller purpose.
 @GetMapping("/shipments/{shipmentRef}")
 public ShippingEntity readShipment(@PathVariable String shipmentRef) {
     return repository.getShipment(shipmentRef);
 }
 ```
 
-Nếu `ShippingEntity` chứa tên, email, điện thoại, địa chỉ, ghi chú và thông tin giao dịch, mọi client được gọi endpoint có thể nhận nhiều hơn nhu cầu.
+If `ShippingEntity` carries name, email, phone, address, notes, and transaction info, any authorized caller receives far more than needed.
 
-### 17.2. DTO theo purpose và authorization theo object
+### 17.2. Purpose-scoped DTOs and object-level authorization
 
 ```java
 public record CarrierShipmentDto(
@@ -660,8 +660,8 @@ public CarrierShipmentDto getAssignedShipment(
         AuthenticatedWorkload caller,
         String shipmentRef) {
 
-    // Phải xác minh caller, tenant, carrier, đơn được phân công,
-    // trạng thái xử lý và purpose đã được server phê duyệt.
+    // Must verify caller, tenant, carrier, assigned shipment,
+    // processing state, and server-approved purpose.
     authorization.requireAssignedShipment(
         caller, shipmentRef, "P-SHIPMENT-FULFILLMENT"
     );
@@ -678,17 +678,17 @@ public CarrierShipmentDto getAssignedShipment(
 }
 ```
 
-`AuthenticatedWorkload`, `authorization` và `shippingRepository` là interface/thành phần giả định. Cần xử lý TOCTOU, thay đổi phân công, concurrency, tenant isolation, lỗi/timeout, authentication và audit trong triển khai thực tế.
+`AuthenticatedWorkload`, `authorization`, and `shippingRepository` are hypothetical interfaces/components. Real implementations must handle TOCTOU, assignment changes, concurrency, tenant isolation, errors/timeouts, authentication, and auditing.
 
-**Không dựa vào `purpose_id` do client tự khai** để cấp quyền. Purpose và scope phải được đối chiếu với identity, policy và context đáng tin ở server.
+**Never rely on a client-supplied `purpose_id`** to grant permissions. Purpose and scope must be resolved against trusted server-side identity, policies, and context.
 
-### 17.3. Log theo mã lỗi, không theo request body
+### 17.3. Log error codes, not request bodies
 
 ```java
-// Tránh:
+// Avoid:
 log.error("Shipping failed: {}", shippingRequest);
 
-// Tốt hơn về minimization, khi các giá trị đã qua kiểm soát:
+// Better for minimization, once values are sanitized:
 log.warn(
     "event=shipping_dispatch_failed request_ref={} error_code={} attempt={}",
     safeRequestRef,
@@ -697,11 +697,11 @@ log.warn(
 );
 ```
 
-Mã lỗi và request reference phải không chứa secret; exception/message, HTTP middleware, gateway, SQL parameter, APM và collector cũng cần được review. Chỉ sửa một logger không bảo đảm không có đường raw khác.
+Error codes and request references must contain no secrets; exception messages, HTTP middleware, gateways, SQL parameters, APM, and collectors also need review. Fixing a single logger does not guarantee no other raw path exists.
 
-### 17.4. Threat case khi missing metadata
+### 17.4. Threat case: missing metadata
 
-Nếu label/purpose registry tạm thời không truy cập được, không mặc định:
+If the label/purpose registry is temporarily unreachable, never default to:
 
 ```text
 if (classificationLookupFailed) {
@@ -710,169 +710,169 @@ if (classificationLookupFailed) {
 }
 ```
 
-Cần thiết kế fallback phù hợp rủi ro: chặn export ngoài phạm vi hoặc dùng policy bảo vệ thận trọng đã được phê duyệt, báo owner và xử lý phục hồi. Không làm hệ thống ngừng mọi tác vụ không cần thiết, nhưng **không fail-open cho hành vi lộ dữ liệu nhạy cảm**.
+Design risk-appropriate fallbacks: block out-of-scope exports or apply approved conservative protections, notify owners, and recover cleanly. Do not needlessly halt unrelated tasks, yet **never fail-open into exposing sensitive data**.
 
-### 17.5. Contract tests nên kiểm tra điều gì?
+### 17.5. What should contract tests verify?
 
-- Caller của Carrier A không lấy được đơn của Carrier B.
-- Một field nhạy cảm mới trong Entity **không tự xuất hiện** trong DTO.
-- Không có secret/địa chỉ trong log khi exception, timeout, retry.
-- Đường response/cache/serialization cũ không bypass authorization.
-- API download/export không tự cấp quyền chỉ vì người dùng xem được dashboard.
-- Trường `null`/missing/default không tạo consent/preference sai nghĩa.
-- Schema event cho BI không chứa email hoặc customer object nếu không cần.
-- Nếu role thay đổi trong lúc job chạy, quyền batch vẫn được kiểm tra theo thiết kế.
+- Carrier A’s caller cannot fetch Carrier B’s shipments.
+- Adding a sensitive field to an Entity **does not automatically appear** in DTOs.
+- No secrets/addresses appear in logs across exceptions, timeouts, or retries.
+- Legacy response/cache/serialization paths cannot bypass authorization.
+- Download/export APIs do not auto-grant access just because a user views a dashboard.
+- `null`/missing/default fields do not fabricate false consent/preferences.
+- BI event schemas omit emails or customer objects unless needed.
+- If roles change mid-job, batch permissions are still enforced per design.
 
-## 18. Threat modeling cho pseudonymization, join và BI
+## 18. Threat modeling pseudonymization, joins, and BI
 
-### 18.1. Định danh trực tiếp và gián tiếp
+### 18.1. Direct vs. indirect identifiers
 
-Email, số điện thoại và tên là định danh dễ thấy. Nhưng `customer_id`, `order_ref`, `session_id`, IP, địa điểm hoặc chuỗi thời gian cũng có thể **liên kết đến người** thông qua nguồn khác.
+Email, phone number, and name are obvious identifiers. Yet `customer_id`, `order_ref`, `session_id`, IP addresses, locations, or timestamps can also **link back to individuals** via other sources.
 
-Khi threat model một data warehouse, liệt kê mọi **quasi-identifier** và tập dữ liệu có thể join, không chỉ những cột tên `email` hay `phone`.
+When threat modeling a data warehouse, list all **quasi-identifiers** and joinable datasets—not just columns named `email` or `phone`.
 
-### 18.2. Pseudonymization không mặc định là ẩn danh
+### 18.2. Pseudonymization is not anonymization by default
 
-Một mã ổn định giúp BI nối các sự kiện; nếu mapping vault, khóa bí mật hoặc các thuộc tính hiếm còn cho phép nhận diện, dataset vẫn cần bảo vệ theo chính sách.
+A persistent ID lets BI join events; if mapping vaults, secret keys, or rare attributes still permit identification, the dataset remains governed by policy protections.
 
-Các câu hỏi:
+Questions to ask:
 
-- Pseudonym được sinh **theo purpose/tenant/recipient/kỳ** hay dùng global?
-- Ai giữ mapping hoặc key; ai có thể detokenize?
-- Dataset có thời điểm/vị trí quá chi tiết, nhóm nhỏ hoặc hành vi đặc biệt?
-- Consumer có thể join với bảng nguồn không?
-- Log/SDK có đồng thời ghi raw ID, full URL hoặc email?
-- Khi xóa một chủ thể, có thể tìm các phiên bản token và bản sao liên quan không?
+- Are pseudonyms generated **per purpose/tenant/recipient/period**, or globally?
+- Who holds mappings or keys; who can detokenize?
+- Does the dataset have overly granular timestamps/locations, small groups, or rare behaviors?
+- Can consumers join it with source tables?
+- Do logs/SDKs simultaneously record raw IDs, full URLs, or emails?
+- When deleting a subject, can all token variants and related copies be found?
 
-### 18.3. Không gửi global ID cho mọi bên
+### 18.3. Do not broadcast global IDs across all parties
 
-Một `global_user_hash` ổn định ở carrier, BI và đối tác quảng cáo có thể tạo đường link giữa những mục đích khác nhau.
+A stable `global_user_hash` shared across carriers, BI, and ad partners creates a bridge connecting unrelated purposes.
 
-Nếu mục đích chỉ cần số lượng, **aggregate trước khi chia sẻ** thường phù hợp hơn. Nếu cần nối theo chủ thể, xem xét pseudonym theo scope và retention đã duyệt, kết hợp giới hạn quyền export.
+If only counts are required, **aggregating before sharing** is usually preferable. If subject-level joining is truly needed, consider scoped pseudonyms under approved retention paired with export controls.
 
-### 18.4. Kích thước nhóm và suy luận
+### 18.4. Group sizes and inference
 
-Một dashboard chỉ hiển thị “số đơn” có thể tiết lộ thông tin nếu lọc đến nhóm chỉ một người. Threat model cần xem filter, drill-down, số liệu kết hợp, khoảng thời gian và dữ liệu công khai bên ngoài.
+A dashboard showing only “order counts” can expose personal facts if filtered down to a group of one person. Threat models must inspect filters, drill-downs, combined metrics, time windows, and external public data.
 
-Không khẳng định mọi báo cáo đã tổng hợp đều `PUBLIC` mà không đánh giá nguy cơ suy ngược.
+Never declare all aggregated reports `PUBLIC` without assessing re-identification risk.
 
-## 19. Threat modeling cho log, backup, export và dữ liệu test
+## 19. Threat modeling logs, backups, exports, and test data
 
-### 19.1. Log/tracing là bản sao nghiệp vụ nếu chứa payload
+### 19.1. Logs/traces become business copies if they carry payloads
 
-Một `INFO` log có raw request chứa địa chỉ không tự ít nhạy cảm hơn database nguồn. Sự kiện có thể đi qua stdout, agent buffer, collector, index, archive, APM vendor và ticket.
+An `INFO` log carrying raw requests with addresses is no less sensitive than the source database. Events traverse stdout, agent buffers, collectors, indexes, archives, APM vendors, and tickets.
 
-**Mitigation ưu tiên:** field allowlist, error code, request reference phù hợp và không log raw body. Sau đó mới áp mã hóa/role/retention cho metadata cần giữ.
+**Priority mitigations:** field allowlists, error codes, proper request references, and no raw body logging. Only then layer encryption, roles, and retention onto remaining metadata.
 
-### 19.2. Backup và restore là hai trust boundaries
+### 19.2. Backups and restores are two distinct trust boundaries
 
-Mã hóa backup không đủ nếu mọi admin đều có quyền restore và giải mã; xóa record ở database không đồng nghĩa bản snapshot cũ đã mất. Threat model cần xem:
+Encrypting backups is insufficient if any admin can restore and decrypt them; deleting a database row does not remove past snapshots. Threat models must check:
 
-- Ai tạo/đọc/tải/restore backup?
-- Key nào giải mã được; nếu key mất thì phục hồi ra sao?
-- Có bản sao ở vùng/đối tác khác không?
-- Retention và exception được quyết định thế nào?
-- Khi restore, trạng thái dữ liệu đã xóa/hết hạn được **tái áp dụng** trước khi hệ thống phục vụ không?
+- Who can create, read, download, or restore backups?
+- Which keys decrypt them; if keys are lost, how is recovery handled?
+- Are copies replicated to other regions or partners?
+- How are retention and exceptions decided?
+- On restore, is deleted/expired state **reapplied** before traffic is served?
 
-Không hủy key dùng chung một cách vô kiểm soát để “xóa một record”, gây mất khả năng truy cập những dữ liệu còn cần hợp lệ.
+Never destroy shared encryption keys recklessly just to “delete one record,” rendering still-needed legitimate data unreadable.
 
-### 19.3. Export là đường truy cập khác API xem
+### 19.3. Exports are a distinct access path from view APIs
 
-Người xem một dashboard có thể cần số liệu nhưng **không cần quyền tải raw dataset**. Threat model phải kiểm tra:
+A dashboard viewer may need metrics while **needing no raw dataset download rights**. Threat models must inspect:
 
-- Export fields/rows, batch size và khoảng thời gian.
-- Actor, purpose, recipient và link download.
-- File được lưu ở đâu, trong bao lâu, có bản sao từ email/ticket không?
-- Có thể mở rộng bằng cách chỉnh query/body tham số không?
-- Có audit metadata mà không sao chép file chứa dữ liệu thật vào log không?
+- Export fields/rows, batch sizes, and time ranges.
+- Actors, purposes, recipients, and download links.
+- Where files are stored, for how long, and whether copies spread via email/tickets.
+- Whether query/body parameters can widen scope.
+- Whether audit metadata is captured without copying real exported records into logs.
 
-### 19.4. Staging/test không được xem là môi trường “an toàn vì không phục vụ khách”
+### 19.4. Staging/test is not “safe because it isn’t customer-facing”
 
-Dữ liệu production copy sang staging có thể bị mở cho developer, nhà cung cấp test hoặc CI logs. Ưu tiên **synthetic fixtures** phản ánh cấu trúc nghiệp vụ; nếu bắt buộc dùng dữ liệu biến đổi từ nguồn thật, phải đánh giá rủi ro còn lại, quyền và TTL, không chỉ đổi tên/email.
+Production data copied to staging may be accessible to developers, test vendors, or CI logs. Prefer **synthetic fixtures** mirroring business structure; if transformed real data is strictly required, assess residual risk, permissions, and TTLs—don’t just swap names and emails.
 
-### 19.5. Xóa dữ liệu không chỉ là DELETE SQL
+### 19.5. Data deletion is more than a SQL DELETE
 
-Cần xem cache, search index, queue, DLQ, log, export, archive, backup, warehouse, vendor và test. Các nơi có khả năng xóa khác nhau; **ghi rõ ngoại lệ và kế hoạch xử lý**, không cam kết “xóa hoàn toàn tức thì” khi chưa có bằng chứng.
+Examine caches, search indexes, queues, DLQs, logs, exports, archives, backups, warehouses, vendors, and tests. Deletion capabilities vary by store; **document exceptions and remediation plans**, never promising “instant total deletion” without proof.
 
-## 20. Đánh giá tác động với người bị ảnh hưởng
+## 20. Assessing impact on affected individuals
 
-Bảo mật không chỉ bảo vệ tài sản của tổ chức. Một threat model hướng dữ liệu nên hỏi **điều gì có thể xảy ra với cá nhân** nếu dữ liệu bị lộ, sai, bị liên kết hoặc sử dụng ngoài mục đích.
+Security does not protect organizational assets alone. Data-centric threat modeling must ask **what can happen to individuals** if data is exposed, inaccurate, linked, or used out of purpose.
 
-### 20.1. Các dạng tác hại có thể xảy ra
+### 20.1. Potential forms of harm
 
-- **Lộ thông tin liên hệ/địa chỉ:** tiếp cận ngoài mong muốn hoặc suy luận về nơi ở.
-- **Lộ lịch sử hành vi:** profiling, giám sát hoặc suy luận các thuộc tính riêng tư.
-- **Sai dữ liệu:** giao nhầm, từ chối dịch vụ, tính phí sai hoặc quyết định sai.
-- **Lộ trạng thái nhạy cảm:** một người có mặt trong dataset/quy trình cụ thể có thể bị suy ra.
-- **Mất quyền kiểm soát:** dữ liệu đã chuyển tiếp và khó tìm/xử lý.
-- **Không thể sửa/xóa theo quy trình hợp lệ:** bản sao tiếp tục tạo quyết định sai hoặc không còn phù hợp.
-- **Gián đoạn hệ thống:** dữ liệu không sẵn sàng đúng lúc để thực hiện giao dịch thiết yếu.
+- **Contact/location exposure:** unwanted outreach or inference of home/movements.
+- **Behavioral history exposure:** profiling, surveillance, or inferring sensitive attributes.
+- **Inaccurate data:** misdelivery, denial of service, wrong billing, or flawed decisions.
+- **Sensitive-state detection:** inferring a person’s inclusion in a specific dataset or program.
+- **Loss of control:** onward-transferred data difficult to locate or govern.
+- **Inability to correct/delete per valid process:** stale copies keep driving wrong decisions or outliving relevance.
+- **System disruption:** data unavailable when needed for essential transactions.
 
-### 20.2. Không giả định mọi người chịu tác động như nhau
+### 20.2. Do not assume everyone experiences identical impact
 
-Cùng một field có thể gây tác hại rất khác tùy bối cảnh, mức độ chi tiết, đối tượng dữ liệu và khả năng kết hợp. Ví dụ, địa chỉ giao hàng được dùng để giao một đơn khác với việc công khai chuỗi địa chỉ theo lịch sử dài.
+The same field causes vastly different harm depending on context, granularity, subject vulnerability, and combinability. Using a delivery address once to drop off a parcel differs from publishing a long-term location history.
 
-Không nên mô hình hóa tác động quyền riêng tư chỉ bằng **số bytes** hoặc **số người dùng**. Các yếu tố như tính nhạy cảm theo ngữ cảnh, đối tượng dễ bị tổn thương, thời gian tồn tại và khả năng khắc phục cần được cân nhắc với sự tham gia của người có trách nhiệm.
+Privacy impact should not be modeled solely by **byte count** or **user count**. Contextual sensitivity, vulnerable populations, persistence, and recoverability must be weighed with accountable owners.
 
-### 20.3. Nghĩa vụ pháp lý cần được xác minh riêng
+### 20.3. Legal obligations require dedicated verification
 
-Không có kết luận phổ quát rằng mọi dữ liệu cá nhân đều phải có một cơ chế consent duy nhất, một thời hạn giữ cố định hoặc một mức phạt chuẩn. Threat model nên ghi **điều kiện và nghĩa vụ cần review**, liên kết với đánh giá của bộ phận phù hợp, không tự thay thế tư vấn/thẩm định pháp lý.
+No universal rule dictates that all personal data shares one consent mechanism, fixed retention limit, or standard penalty. Threat models should log **conditions and obligations requiring review**, linking to authorized team assessments rather than substituting for legal counsel.
 
-## 21. Theo dõi giả định, quyết định, test và drift
+## 21. Tracking assumptions, decisions, tests, and drift
 
-Một sơ đồ DFD sẽ lạc hậu nếu hệ thống thay đổi liên tục. Cần **review triggers**:
+A DFD goes stale quickly as systems evolve. Define **review triggers**:
 
-- Thêm field, API endpoint, event consumer, Kafka topic hoặc một bảng join.
-- Mở thêm recipient/vendor/subprocessor, export path hoặc mục đích mới.
-- Thay schema, serializer, middleware, logging, SDK APM/tracking.
-- Dùng một định danh/pseudonym cho nhiều purpose khác.
-- Di chuyển data store, thay KMS/IAM/key scope hoặc cơ chế mã hóa.
-- Sửa retention, backup, restore, deletion workflow hoặc yêu cầu dữ liệu.
-- Copy production sang staging, test hoặc môi trường nhà cung cấp.
-- Có incident, finding security/privacy hoặc yêu cầu mới từ người dùng.
+- Adding fields, API endpoints, event consumers, Kafka topics, or table joins.
+- Adding recipients/vendors/subprocessors, export paths, or new purposes.
+- Changing schemas, serializers, middleware, logging, or APM/tracking SDKs.
+- Reusing an identifier/pseudonym across multiple purposes.
+- Moving datastores, changing KMS/IAM/key scopes, or encryption mechanisms.
+- Modifying retention, backups, restores, deletion workflows, or data requests.
+- Copying production into staging, test, or vendor environments.
+- Security/privacy incidents, audit findings, or new user-right demands.
 
-### 21.1. “Approved” không đồng nghĩa “Verified”
+### 21.1. “Approved” is not synonymous with “Verified”
 
-- **PROPOSED:** threat và control đang được đề xuất.
-- **APPROVED:** người có thẩm quyền chấp thuận thiết kế/phạm vi.
-- **IMPLEMENTED:** control đã được triển khai theo version.
-- **VERIFIED:** bằng chứng test xác nhận trong môi trường, phạm vi, ngày cụ thể.
-- **STALE:** schema/purpose/recipient hoặc assumption đã thay đổi.
-- **EXCEPTION:** có ngoại lệ đã phê duyệt với giới hạn/thời hạn và biện pháp bù.
+- **PROPOSED:** threat and control are proposed.
+- **APPROVED:** authorized owner approved design/scope.
+- **IMPLEMENTED:** control implemented in a specific version.
+- **VERIFIED:** test evidence confirmed in a specific environment, scope, and date.
+- **STALE:** schema, purpose, recipient, or assumptions have changed.
+- **EXCEPTION:** approved exception with limits, expiry, and compensating controls.
 
-Trạng thái “Verified” không được tự dùng khi mới có một policy document hoặc test ở môi trường khác.
+Never mark “Verified” based solely on a policy document or tests from a different environment.
 
-### 21.2. Chỉ số theo dõi thiết thực
+### 21.2. Practical tracking metrics
 
-- Tỷ lệ data flow có purpose, owner, field list và trust boundary rõ.
-- Số asset/recipient/SDK chưa được kiểm kê.
-- Số kịch bản rủi ro có owner, control, test và residual decision.
-- Số API/event contract bị thêm field mà thiếu review.
-- Số nơi raw payload còn xuất hiện trong log/export/staging.
-- Số quyền đọc/tra ngược/export ngoài nhu cầu.
-- Số dữ liệu/bản sao không có retention/deletion path.
-- Tỷ lệ test object/tenant isolation, log minimization, restoration và vendor flow đạt.
-- Số rủi ro `UNKNOWN`/`STALE`/`EXCEPTION` quá hạn xem lại.
+- % of data flows with clear purpose, owner, field list, and trust boundaries.
+- Count of uninventoried assets, recipients, or SDKs.
+- Count of risk scenarios with owner, control, test, and residual decision.
+- Count of API/event contracts adding fields without review.
+- Locations where raw payloads still appear in logs/exports/staging.
+- Count of excessive read, detokenization, or export permissions.
+- Volume of data/copies lacking retention/deletion paths.
+- Pass rate of object/tenant isolation, log minimization, restore, and vendor-flow tests.
+- Count of overdue `UNKNOWN`/`STALE`/`EXCEPTION` items.
 
-**Đừng tối ưu số lượng threat được đóng mà quên rủi ro thực tế.** Một threat “đã có control” nhưng chưa có test hoặc vẫn còn bản sao cũ có thể chưa được xử lý.
+**Do not optimize for “number of closed threats” while ignoring real risk.** A threat marked “mitigated” without tests or with lingering historical copies remains unresolved.
 
-## 22. Case study xuyên suốt: checkout → giao hàng → analytics
+## 22. End-to-end case study: checkout → delivery → analytics
 
-### 22.1. Hệ thống giả định
+### 22.1. Hypothetical system
 
-Một nền tảng thương mại điện tử có:
+An e-commerce platform comprises:
 
-1. **Checkout UI:** nhập thông tin người nhận, chọn lưu địa chỉ và một số tùy chọn không liên quan giao hàng.
-2. **Order API / DB:** lưu trạng thái đơn, thông tin giao nhận.
-3. **Shipping Worker:** gửi dữ liệu vận chuyển cho Carrier A.
-4. **Payment Service:** xử lý giao dịch và lưu mã đối soát.
-5. **Analytics Pipeline:** đo tỷ lệ checkout thành công theo phiên bản ứng dụng.
-6. **Log/Trace/APM:** ghi sự kiện vận hành, lỗi và thời gian xử lý.
-7. **Backup, CSV export, staging:** bản sao theo những mục đích khác nhau.
+1. **Checkout UI:** captures recipient info, save-address option, and options unrelated to delivery.
+2. **Order API / DB:** stores order status and fulfillment details.
+3. **Shipping Worker:** dispatches shipping details to Carrier A.
+4. **Payment Service:** processes transactions and stores reconciliation IDs.
+5. **Analytics Pipeline:** tracks checkout completion rate by app version.
+6. **Log/Trace/APM:** captures operational events, errors, and latencies.
+7. **Backups, CSV exports, staging:** copies serving distinct purposes.
 
-**Mục đích chính:** tạo đơn, thu xếp vận chuyển, xử lý thanh toán và đo số liệu vận hành **theo từng luồng riêng**. Không tự gộp thành “xử lý mọi dữ liệu khách”.
+**Core purposes:** order creation, shipping arrangement, payment processing, and operational metrics **as separate flows**—never lumped into “process all customer data.”
 
-### 22.2. DFD rút gọn có phân luồng
+### 22.2. Simplified segmented DFD
 
 ```mermaid
 flowchart TD
@@ -884,45 +884,45 @@ flowchart TD
     O --> E[Analytics Projection]
     E --> A[(Analytics Warehouse)]
     D --> B[(Encrypted Backup)]
-    D --> T[Test fixtures theo policy]
+    D --> T[Policy-governed Test Fixtures]
     O --> L[(Operational Log)]
     P --> L
     S --> L
     A --> R[BI Dashboard]
 ```
 
-Các luồng cần được bổ sung bảng field-level mapping trong môi trường thực.
+Flows must be supplemented with field-level mapping tables in a live environment.
 
-### 22.3. Threats được nhóm workshop phát hiện
+### 22.3. Threats uncovered in workshop
 
-| ID | Kịch bản | Phân tích | Kiểm soát đề xuất |
+| ID | Scenario | Analysis | Proposed control |
 |---|---|---|---|
-| `S-01` | UI tự bật lưu địa chỉ | Lưu vào profile ngoài nhu cầu của đơn hiện tại nếu chưa được review | Default review, tách purpose lưu hồ sơ |
-| `S-02` | Order API serialize toàn `Customer` | Shipping nhận ngày sinh/preferences dù không cần | DTO theo purpose, allowlist |
-| `S-03` | Carrier A gọi đơn Carrier B | Object/tenant authorization có thể thiếu | Identity + assignment check, negative test |
-| `S-04` | Payment Adapter ghi response raw | Log chứa transaction data/secret | Error code, metadata tối thiểu |
-| `S-05` | Analytics dùng `customer_id` global | Join hành vi với hồ sơ cá nhân | Aggregate hoặc scoped pseudonym |
-| `S-06` | APM ghi full URL/query | Bản sao dữ liệu qua vendor | Disable body/query capture, vendor config test |
-| `S-07` | CSV export không giới hạn số dòng | Nhân viên có thể tải hàng loạt đơn | Role/row/field/batch/export controls |
-| `S-08` | Backup restore hồi sinh dữ liệu đã xóa | Vi phạm vòng đời và kỳ vọng xử lý hợp lệ | Restore reconciliation, retention plan |
-| `S-09` | Staging dùng production dump | Developer và QA nhận dữ liệu người thật | Synthetic fixtures, tách quyền/khóa |
-| `S-10` | Đối tác dùng số liên hệ để quảng cáo | Purpose creep, onward use | Permitted-use policy, contract và review |
+| `S-01` | UI pre-enables saving address | Saves to profile outside current order need if unreviewed | Default review, separate profile-saving purpose |
+| `S-02` | Order API serializes full `Customer` | Shipping gets birth date/preferences needlessly | Purpose-scoped DTO, allowlist |
+| `S-03` | Carrier A queries Carrier B’s order | Object/tenant authorization may be missing | Identity + assignment check, negative tests |
+| `S-04` | Payment Adapter logs raw response | Logs contain transaction data/secrets | Error codes, minimal metadata |
+| `S-05` | Analytics uses global `customer_id` | Joins behavior with personal profile | Aggregate or scoped pseudonyms |
+| `S-06` | APM captures full URL/query | Data copied to external vendor | Disable body/query capture, vendor config tests |
+| `S-07` | CSV export has no row cap | Staff can download orders in bulk | Role/row/field/batch/export controls |
+| `S-08` | Backup restore revives deleted data | Violates lifecycle and valid processing expectations | Restore reconciliation, retention plan |
+| `S-09` | Staging uses production dump | Developers and QA access real personal data | Synthetic fixtures, isolated permissions/keys |
+| `S-10` | Partner uses contact phone for ads | Purpose creep, onward use | Permitted-use policy, contracts, reviews |
 
-### 22.4. Quyết định ưu tiên cho S-02: over-sharing của Order API
+### 22.4. Priority decision for S-02: Order API over-sharing
 
-**Vấn đề:** nguồn có đầy đủ `CustomerEntity`, Shipping Worker chỉ cần những trường cho đơn đang giao nhưng event hoặc API response nhận thêm nhiều dữ liệu.
+**Issue:** the source holds full `CustomerEntity`, Shipping Worker needs only active delivery fields, yet events or API responses carry excess data.
 
-**Biện pháp tránh trước:** không gửi nguyên entity; chỉ tạo `ShippingRequest` với `shipment_ref`, tên, liên hệ và địa chỉ thực sự cần. Bắt buộc row scope theo assignment.
+**Primary avoidance:** never transmit the entity; build `ShippingRequest` with only `shipment_ref`, name, contact, and needed address. Enforce assignment-based row scoping.
 
-**Biện pháp bảo vệ:** xác thực workload, authorization theo đơn, bảo vệ kênh truyền, quyền/retention của file xuất và không log raw payload.
+**Protective controls:** workload authentication, per-order authorization, transport protection, export permissions/retention, and no raw payload logging.
 
-**Bằng chứng:** contract test cho field allowlist, negative test caller khác carrier, log/trace test, kiểm tra consumer list và việc bản export có TTL theo policy.
+**Evidence:** field-allowlist contract tests, cross-carrier negative tests, log/trace tests, consumer audits, and policy-compliant export TTLs.
 
-**Residual risk:** Carrier được phép vẫn có bản rõ cần để giao. Phải xem **điều kiện sử dụng ở bên nhận và lifecycle**, không thể coi kết thúc kiểm thử API là hết mọi rủi ro.
+**Residual risk:** Authorized Carriers still hold plaintext required to deliver. Must govern **recipient usage conditions and lifecycle**—closing API tests does not end all risk.
 
-### 22.5. Quyết định ưu tiên cho S-05: analytics quá nhiều định danh
+### 22.5. Priority decision for S-05: overly identifiable analytics
 
-Nếu chỉ cần tỷ lệ checkout thành công theo phiên bản ứng dụng, chuyển các chỉ số sau khi tổng hợp có thể đủ:
+If only checkout completion rate per app version is needed, emitting post-aggregation metrics suffices:
 
 ```json
 {
@@ -934,136 +934,136 @@ Nếu chỉ cần tỷ lệ checkout thành công theo phiên bản ứng dụng
 }
 ```
 
-Số liệu **giả định**, không đại diện môi trường thật. Thiết kế không cần email/phone/customer ID tại dashboard. Dù vậy phải xem nhóm nhỏ, quyền drill-down, dữ liệu nguồn ở aggregator và retention.
+Numbers are **hypothetical**, not production metrics. This design avoids emails, phones, and customer IDs on dashboards. Still verify small groups, drill-down access, source data at the aggregator, and retention.
 
-Nếu thực sự cần đo **người quay lại**, có thể cân nhắc pseudonym scope theo purpose/kỳ và đánh giá lại rủi ro liên kết thay vì thêm global ID.
+If measuring **returning users** is genuinely required, consider period/purpose-scoped pseudonyms and re-evaluate linkability risks rather than injecting global IDs.
 
-### 22.6. Trường hợp không thể loại dữ liệu
+### 22.6. When identifiable data cannot be eliminated
 
-Carrier cần địa chỉ đầy đủ cho đơn được phân công. Khi không thể tránh dữ liệu có định danh:
+Carriers need full addresses for assigned orders. When identifiable data is unavoidable:
 
-- Chỉ chuyển ở **thời điểm nghiệp vụ cần**.
-- Chỉ những **đơn đang thuộc trách nhiệm** của carrier.
-- Chỉ **các field cần cho điều phối**.
-- Dùng kênh đã xác thực, mã hóa khi phù hợp.
-- Không mở export/debug rộng và không dùng lại cho mục đích khác.
-- Có retention/offboarding và cách xử lý bản sao ở bên nhận.
+- Transfer only at the **needed business moment**.
+- Transfer only **orders currently assigned** to that carrier.
+- Include only **fields needed for dispatch**.
+- Use authenticated channels, encrypted as appropriate.
+- Block broad exports/debugging and prohibit reuse for other purposes.
+- Define retention/offboarding and recipient copy disposal.
 
-**Threat modeling không bắt sản phẩm mất chức năng**, mà giúp tổ chức diễn giải lý do giữ bản rõ và nơi nào phải ngăn lan truyền.
+**Threat modeling does not strip products of functionality**; it forces organizations to justify retaining plaintext and block unnecessary propagation.
 
-## 23. Bài thực hành: mô hình đe dọa cho luồng xuất báo cáo giao hàng
+## 23. Practice exercise: threat modeling a delivery report export flow
 
-**Tình huống:** Nhóm Logistics muốn cho phép tải CSV về tình trạng giao hàng. CSV hiện lấy `SELECT *` từ bảng đơn, chứa người nhận, địa chỉ, điện thoại, ghi chú, mã đơn, trạng thái, thời gian và số tiền. Một số nhân viên thuộc BI và Support có quyền export. File được lưu ở object storage, link tải kéo dài, log dịch vụ ghi tên file và exception raw. Staging được copy từ production để test.
+**Scenario:** The Logistics team wants CSV downloads of delivery statuses. Currently the CSV runs `SELECT *` on the orders table, pulling recipient, address, phone, notes, order ID, status, timestamps, and amount. Some BI and Support staff hold export rights. Files sit in object storage with long-lived download links; service logs record filenames and raw exceptions. Staging copies production for testing.
 
-### 23.1. Yêu cầu
+### 23.1. Tasks
 
-1. Viết **purpose statement** cho hai nhu cầu khác nhau: thống kê tỷ lệ giao thành công và xử lý một vụ việc giao hàng cụ thể.
-2. Chọn **in-scope assets**: bảng nguồn, export job, object, download link, log, cache, archive, backup, staging và bên nhận ngoài nếu có.
-3. Vẽ **DFD** và đánh dấu ít nhất **ba trust boundaries**, gồm server→người tải và production→staging.
-4. Liệt kê data categories, định danh trực tiếp/gián tiếp, nhãn phân loại cần review và các bản sao.
-5. Nêu ít nhất **tám threat scenarios**, có cả security (wrong-object access, token leakage) và privacy (purpose creep, over-collection, linkability, long retention).
-6. Với mỗi threat, viết **actor, weakness, operation, impact**, không chỉ ghi tên “rò PII”.
-7. Đề xuất quyết định **không chia sẻ hoặc tổng hợp** trước khi dùng masking, encryption và IAM.
-8. Thiết kế **hai export contracts** khác nhau cho BI và Support; giới hạn field, row, duration và quyền.
-9. Nêu cách phát hiện và xử lý log raw, file cũ, link quá hạn, backup restore và production fixtures.
-10. Lập **risk register** cho hai threat ưu tiên, có owner, residual risk, assumption, test và trigger review.
-11. Viết ít nhất **mười test cases** cho field/row auth, purpose, expired link, schema change, log, collector, export, restore và vendor.
-12. Giải thích điều kiện nào khiến mức rủi ro phải được đánh giá lại, không tự đặt nghĩa vụ hoặc thời hạn pháp lý chung.
+1. Write **purpose statements** for two distinct needs: calculating delivery success rates vs. resolving a specific delivery issue.
+2. Select **in-scope assets**: source tables, export jobs, objects, download links, logs, caches, archives, backups, staging, and external recipients if any.
+3. Draw a **DFD** marking at least **three trust boundaries**, including server→downloader and production→staging.
+4. List data categories, direct/indirect identifiers, labels needing review, and copies.
+5. Describe at least **eight threat scenarios**, mixing security (wrong-object access, token leaks) and privacy (purpose creep, over-collection, linkability, long retention).
+6. For each threat, state **actor, weakness, operation, impact**—never just “PII leak.”
+7. Propose **non-sharing or aggregation** options prior to masking, encryption, and IAM.
+8. Design **two distinct export contracts** for BI vs. Support, bounding fields, rows, duration, and permissions.
+9. Describe how to detect and remediate raw logs, stale files, expired links, backup restores, and production fixtures.
+10. Draft a **risk register** for two top threats with owners, residual risk, assumptions, tests, and review triggers.
+11. Write at least **ten test cases** covering field/row auth, purpose, expired links, schema changes, logs, collectors, exports, restores, and vendors.
+12. Explain which triggers force risk re-evaluation without inventing universal legal deadlines or obligations.
 
-### 23.2. Lời giải minh họa: mục đích và contract
+### 23.2. Illustrative solution: purposes and contracts
 
-**Purpose BI:** “Tính tổng số đơn, số đơn giao thành công và tỷ lệ theo tuần, carrier hoặc vùng tổng quát để theo dõi vận hành.” Có thể dùng **aggregate**, không nhất thiết cần CSV cấp người.
+**BI purpose:** “Compute total orders, successful deliveries, and rates by week, carrier, or broad region for operational tracking.” Can use **aggregates**, avoiding person-level CSVs altogether.
 
-**Purpose Support:** “Xem những trường cần thiết để xử lý một case giao hàng được phân công, có giới hạn bản ghi, người xem và thời gian truy cập.” Có thể cần địa chỉ/điện thoại cho **đơn cụ thể**, nhưng không cần export toàn hệ thống.
+**Support purpose:** “View needed fields to resolve an assigned delivery case, bounded by records, viewers, and access window.” May require address/phone for a **specific order**, never a full-system export.
 
-| Bên sử dụng | Đầu ra | Field đề xuất | Field không tự được phép |
+| Consumer | Output | Proposed fields | Disallowed by default |
 |---|---|---|---|
-| BI | Thống kê theo kỳ/carrier | Week, carrier code, count, success count | Phone, address, note, raw user ID |
-| Support | Xử lý một đơn/case | Shipment ref, trạng thái, thông tin giao nhận cần cho case | Toàn bộ lịch sử mua, mọi đơn, marketing fields |
-| SRE | Điều tra lỗi export | Job ref, error code, duration, record count | Nội dung các dòng trong file |
-| Staging/Test | Kiểm thử pipeline | Synthetic fixtures và CSV giả lập | Production dump/raw customer data |
+| BI | Period/carrier stats | Week, carrier code, count, success count | Phone, address, notes, raw user ID |
+| Support | Resolve one order/case | Shipment ref, status, delivery info needed for case | Full purchase history, all orders, marketing fields |
+| SRE | Investigate export errors | Job ref, error code, duration, record count | Row contents inside files |
+| Staging/Test | Test pipeline | Synthetic fixtures and fake CSVs | Production dumps / raw customer data |
 
-### 23.3. Lời giải minh họa: threat và test
+### 23.3. Illustrative solution: threats and tests
 
-| Threat | Control | Bằng chứng |
+| Threat | Control | Evidence |
 |---|---|---|
-| BI tải CSV chứa địa chỉ | Server-side aggregation và DTO khác | Contract test không có cột định danh |
-| Support export mọi đơn | Row/object authorization, limit | Negative test đơn ngoài quyền |
-| Link tải sống lâu hoặc lộ | TTL và quyền truy cập link/file theo policy | Expiry test, audit download |
-| Logger ghi raw row | Log allowlist, không serialize exception/request | Error-path test với fixture giả |
-| Restore khôi phục CSV đã hết hạn | Lifecycle/restore reconciliation | Restore exercise và report |
-| Field mới tự xuất hiện | Không dùng `SELECT *`, schema diff | Test khi thêm cột nhạy cảm giả |
-| Staging nhận production | Synthetic fixtures, tách IAM và storage | Test/environment config review |
-| Vendor nhận data ngoài purpose | Recipient review, allowlist, onward-sharing condition | Contract + integration test |
-| Export chứa ID có thể join | Giảm định danh/độ chi tiết, xem pseudonym/aggregate | Linkability assessment |
-| Người có quyền xem được bulk export | Tách view và export permission | IAM/auth negative test |
+| BI downloads CSV with addresses | Server-side aggregation and separate DTO | Contract tests with no identifier columns |
+| Support exports all orders | Row/object authorization, limits | Negative tests on unauthorized orders |
+| Download link lives too long or leaks | TTL and policy-enforced link/file permissions | Expiry tests, download audits |
+| Logger writes raw rows | Log allowlists, never serialize exceptions/requests | Error-path tests using synthetic fixtures |
+| Restore revives expired CSVs | Lifecycle/restore reconciliation | Restore exercises and reports |
+| New field auto-appears | Ban `SELECT *`, schema diffs | Tests adding fake sensitive columns |
+| Staging gets production | Synthetic fixtures, isolated IAM and storage | Test/environment config reviews |
+| Vendor gets out-of-purpose data | Recipient reviews, allowlists, onward-sharing rules | Contract + integration tests |
+| Export carries joinable IDs | Strip identifiers/granularity; evaluate pseudonyms/aggregates | Linkability assessments |
+| Viewer user performs bulk export | Separate view and export permissions | IAM/auth negative tests |
 
-**Kết luận cho bài tập:** Thiết kế không nên bắt đầu từ “mã hóa CSV toàn bộ rồi cho mọi người tải”. Với BI, có thể **bỏ hẳn dữ liệu cấp người**. Với Support, giới hạn **một case được phân công**, có quyền server-side và lifecycle riêng.
+**Exercise conclusion:** Design should not start with “encrypt the whole CSV and let everyone download it.” For BI, **eliminate person-level data completely**. For Support, restrict to **an assigned case**, backed by server-side authorization and dedicated lifecycles.
 
-### 23.4. Tự đánh giá bài làm
+### 23.4. Self-assessment criteria
 
-Bài đạt khi mô tả được:
+The solution succeeds when it specifies:
 
-- Mục đích và data subject theo từng luồng, không dùng một purpose quá rộng.
-- Asset, trust boundary, nơi có bản rõ và tất cả bản sao.
-- Cả threat security và privacy, trong đó có tình huống vô ý.
-- Nguyên nhân–hậu quả rõ ràng cho từng kịch bản.
-- Control ưu tiên **loại/giảm dữ liệu trước**, rồi bảo vệ và quan sát.
-- Residual risk và bằng chứng test với owner/version.
-- Retention, xóa và restore theo policy, không đoán một mốc chung cho mọi dữ liệu.
+- Per-flow purposes and data subjects, avoiding overly broad catch-all purposes.
+- Assets, trust boundaries, plaintext locations, and all copies.
+- Both security and privacy threats, including accidental failures.
+- Clear cause-and-effect chains per scenario.
+- Controls prioritizing **eliminating/reducing data first**, then protection and observation.
+- Residual risks and test evidence with owners/versions.
+- Retention, deletion, and restore rules per policy, without guessing universal timelines.
 
-## 24. Những sai lầm thường gặp
+## 24. Common mistakes
 
-| Sai lầm | Vấn đề | Cách cải thiện |
+| Mistake | Problem | How to improve |
 |---|---|---|
-| “Threat modeling = vẽ sơ đồ mạng.” | Không biết trường dữ liệu và purpose | DFD kèm field, actor, recipient, lifecycle |
-| “Chỉ cần liệt kê hacker bên ngoài.” | Bỏ qua lỗi cấu hình, default, người có quyền và vendor | Abuse/misuse/failure cases |
-| “Có TLS/TDE là privacy by design.” | Dữ liệu vẫn có thể thu/chia sẻ thừa | Data minimization và object/field authorization |
-| “Đã có nhãn RESTRICTED là đủ.” | Badge không thực thi quyền và retention | Mapping label→controls, test thực tế |
-| “Log không phải data asset.” | Raw payload bị sao chép vào nhiều hệ | Inventory, log allowlist, retention |
-| “Pseudonym là anonymous.” | Vẫn có mapping và quasi-identifiers | Đánh giá linkability và re-identification |
-| “Hash email là xóa danh tính.” | Hash không khóa có thể bị đối chiếu | Scope, key management, giảm field |
-| “Những người cùng công ty có cùng trust level.” | Over-access nội bộ | Boundary theo role/service/purpose |
-| “API có scope là đủ.” | Caller đọc đơn của người khác | Object/tenant/field checks |
-| “SELECT * giảm chi phí phát triển.” | Field mới tự lan tới bên nhận | Explicit projection/DTO |
-| “Consent default true nghĩa là user đã chọn.” | Ngữ nghĩa/provenance sai | Tri-state, nguồn lựa chọn, default review |
-| “Đã sửa code thì log cũ tự hết.” | Collector/archive/backup vẫn giữ | Historical remediation và lifecycle |
-| “Bản backup mã hóa có thể giữ mãi.” | Tăng bản sao và khả năng phục hồi dữ liệu đã hết hạn | Retention, restore/delete policy |
-| “Test có mật khẩu nên dùng production dump.” | Môi trường test có quyền rộng hơn | Synthetic data và ngoại lệ được review |
-| “Cần ít log nên tắt hết audit.” | Mất khả năng phát hiện và điều tra | Event audit tối thiểu, integrity/retention |
-| “Threat model hoàn tất một lần.” | Schema, SDK, bên nhận và purpose thay đổi | Review triggers và version |
-| “Có risk score số là chính xác.” | Dựa trên dữ liệu/giả định chưa có | Định tính có lý do, theo dõi UNKNOWN |
-| “Accepted risk nghĩa là không cần làm gì.” | Ngoại lệ không owner/thời hạn | Biện pháp bù, người phê duyệt, review |
-| “Đã xóa mapping là xóa mọi dữ liệu.” | Dataset, log, export/backup còn khả năng liên kết | Data map và xóa theo từng asset |
-| “Dừng API là thu hồi dữ liệu ở vendor.” | Recipient giữ cache/export/backup | Offboarding, permitted use, retention |
-| “Dashboard chỉ hiện số liệu nên API không lộ raw.” | Client/CSV có thể nhận dữ liệu đầy đủ | Server aggregation và export control |
-| “Chỉ đánh giá tiền phạt pháp lý.” | Bỏ qua tác hại đối với cá nhân | Impact theo privacy, CIA, nghiệp vụ/nghĩa vụ |
+| “Threat modeling = drawing a network diagram.” | Omits data fields and purposes | DFDs annotated with fields, actors, recipients, lifecycles |
+| “Just list external hackers.” | Misses misconfigurations, defaults, authorized users, vendors | Include abuse/misuse/failure cases |
+| “TLS/TDE equals privacy by design.” | Data can still be overcollected or overshared | Data minimization and object/field authorization |
+| “A RESTRICTED label is enough.” | Badges don’t enforce permissions or retention | Map labels→controls and verify in practice |
+| “Logs aren’t data assets.” | Raw payloads duplicate across observability systems | Inventory, log allowlists, retention |
+| “Pseudonyms are anonymous.” | Mappings and quasi-identifiers remain | Assess linkability and re-identification |
+| “Hashing email removes identity.” | Unkeyed hashes can be matched/reversed | Scoping, key management, field reduction |
+| “Everyone at the company shares one trust level.” | Internal over-access | Boundaries by role, service, and purpose |
+| “API scopes are enough.” | Callers read other people’s orders | Object/tenant/field checks |
+| “`SELECT *` speeds up development.” | New fields silently propagate to recipients | Explicit projections/DTOs |
+| “Default-true consent means the user chose.” | False semantics/provenance | Tri-state tracking, choice provenance, default reviews |
+| “Fixing code clears old logs.” | Collectors/archives/backups still hold them | Historical remediation and lifecycles |
+| “Encrypted backups can be kept forever.” | Expands copies and expired-data resurrection | Retention, restore/delete policies |
+| “Tests are password-protected so prod dumps are fine.” | Test environments have broader access | Synthetic data and reviewed exceptions |
+| “Minimize logs by turning off all audits.” | Destroys detection and investigation | Minimal audit events with integrity/retention |
+| “Threat modeling is done once.” | Schemas, SDKs, recipients, and purposes change | Review triggers and versioning |
+| “Numeric risk scores are precise.” | Built on unverified data/assumptions | Justified qualitative ratings; track UNKNOWNs |
+| “Accepted risk means do nothing.” | Exceptions lack owners/deadlines | Compensating controls, approvers, reviews |
+| “Deleting mapping deletes all data.” | Datasets, logs, exports/backups stay linkable | Data maps and per-asset deletion |
+| “Revoking API deletes vendor data.” | Recipients keep caches/exports/backups | Offboarding, permitted use, retention |
+| “Dashboard shows numbers only so API is safe.” | Clients/CSVs may still pull raw data | Server aggregation and export controls |
+| “Measure only legal fines.” | Ignores harm to individuals | Assess privacy, CIA, business, and obligation impacts |
 
-## 25. Checklist threat modeling cho dữ liệu
+## 25. Data threat modeling checklist
 
-- [ ] Đã xác định chức năng, phạm vi, release/schema/policy version và owner.
-- [ ] Có purpose statement cụ thể cho **thu thập, xử lý, chia sẻ và lưu trữ** liên quan.
-- [ ] Có data inventory theo field/dataset, nguồn, data categories và classification status.
-- [ ] Có DFD với API, DB, queue/DLQ, log/trace, cache, warehouse, export, vendor, backup và staging.
-- [ ] Đánh dấu trust boundaries theo tenant, role, service, môi trường và tổ chức.
-- [ ] Liệt kê người liên quan, legitimate users, service accounts, đối tác, admin và các bên có thể gây hại.
-- [ ] Đã xem confidentiality, integrity, availability và các tác hại privacy như linkability, detectability, unawareness và purpose creep.
-- [ ] Đã mô tả threat bằng asset, actor/process, weakness, đường thực hiện, tác động và giả định.
-- [ ] Đã xem cả hành vi cố ý, lỗi cấu hình, default sai và đường debug/error/retry.
-- [ ] Đã hỏi **có thể không thu, hoãn thu, tổng hợp hoặc loại dòng chia sẻ** trước khi chọn control khác.
-- [ ] Phân quyền có object, field, tenant, purpose và recipient checks ở server.
-- [ ] Không tin nhãn/purpose/tenant tự khai từ client nếu chưa xác thực.
-- [ ] API/event/export có allowlist field và row scope; không serialize nguyên entity.
-- [ ] Có review khả năng liên kết dữ liệu từ pseudonym, ID gián tiếp và thuộc tính hiếm.
-- [ ] Log/SDK/APM/SQL/DLQ không chứa raw payload hay secret ngoài mục đích.
-- [ ] Backup, archive, cache, test và bên thứ ba có retention/deletion/restore path.
-- [ ] Có review dữ liệu đã chia sẻ, onward sharing, offboarding và quyền đã cấp.
-- [ ] Risk register có impact, likelihood có căn cứ, residual risk, owner và quyết định.
-- [ ] Các tình huống `UNKNOWN`/`NEEDS_REVIEW` được ghi rõ, không tự suy đạt.
-- [ ] Có test case với dữ liệu synthetic, negative access tests và verification ở các hop.
-- [ ] Không dùng log chứa dữ liệu thật làm bằng chứng review nếu không có cơ sở/quyền phù hợp.
-- [ ] Có trigger đánh giá lại khi thêm field, recipient, SDK, purpose, schema, key hoặc retention.
-- [ ] Đã tách **APPROVED**, **IMPLEMENTED** và **VERIFIED** bằng bằng chứng thực tế.
-- [ ] Những nghĩa vụ xử lý dữ liệu theo quy định áp dụng đã được chuyển cho đầu mối có thẩm quyền thẩm định.
+- [ ] Feature, scope, release/schema/policy version, and owner defined.
+- [ ] Specific purpose statements cover **collection, processing, sharing, and storage**.
+- [ ] Field/dataset inventory covers sources, categories, and classification status.
+- [ ] DFD includes APIs, DBs, queues/DLQs, logs/traces, caches, warehouses, exports, vendors, backups, and staging.
+- [ ] Trust boundaries marked across tenants, roles, services, environments, and organizations.
+- [ ] Affected individuals, legitimate users, service accounts, partners, admins, and potential abusers listed.
+- [ ] Confidentiality, integrity, availability, and privacy harms (linkability, detectability, unawareness, purpose creep) examined.
+- [ ] Threats specify asset, actor/process, weakness, path, impact, and assumptions.
+- [ ] Intentional abuse, misconfigurations, flawed defaults, and debug/error/retry paths covered.
+- [ ] Evaluated **non-collection, deferral, aggregation, or removing sharing paths** before picking other controls.
+- [ ] Server-side authorization enforces object, field, tenant, purpose, and recipient checks.
+- [ ] Client-asserted labels, purposes, or tenants are never trusted unverified.
+- [ ] APIs/events/exports enforce field allowlists and row scoping; full entities never serialized.
+- [ ] Linkability reviewed across pseudonyms, indirect IDs, and rare attributes.
+- [ ] Logs/SDKs/APM/SQL/DLQs exclude raw payloads and secrets beyond purpose.
+- [ ] Backups, archives, caches, tests, and third parties have retention/deletion/restore paths.
+- [ ] Shared data, onward sharing, offboarding, and granted access reviewed.
+- [ ] Risk register documents justified impact/likelihood, residual risk, owner, and decision.
+- [ ] `UNKNOWN`/`NEEDS_REVIEW` items clearly tracked—never assumed safe.
+- [ ] Test cases use synthetic data, negative access checks, and multi-hop verification.
+- [ ] Real-data logs are never stored as review evidence without valid basis/permissions.
+- [ ] Re-evaluation triggers fire when adding fields, recipients, SDKs, purposes, schemas, keys, or retention changes.
+- [ ] **APPROVED**, **IMPLEMENTED**, and **VERIFIED** distinguished via real evidence.
+- [ ] Processing obligations under applicable rules routed to authorized specialists for assessment.
 
-**Ghi nhớ:** **Threat modeling cho dữ liệu là mô hình hóa những cách dữ liệu có thể gây hại hoặc bị dùng ngoài mục đích trong toàn bộ vòng đời**, không chỉ tìm lỗi bảo mật ở API. Bắt đầu từ **purpose, asset, data flow và trust boundaries**, xem đồng thời **CIA, khả năng liên kết/nhận diện và các tác hại quyền riêng tư**, rồi **loại dữ liệu không cần, giảm truy cập/chia sẻ/thời gian tồn tại** trước khi tăng lớp bảo vệ. Kết quả phải là **risk register có owner, quyết định và bằng chứng kiểm thử**, bao phủ cả log, backup, export, đối tác, dữ liệu kiểm thử, retention và xóa.
+**Key takeaway:** **Threat modeling for data models how data can cause harm or be misused across its entire lifecycle**, not just finding API security bugs. Start from **purposes, assets, data flows, and trust boundaries**, evaluate **CIA, linkability/identifiability, and privacy harms together**, and **eliminate unneeded data while narrowing access, sharing, and lifespan** before adding defensive layers. Deliver a **risk register with owners, decisions, and test evidence**, spanning logs, backups, exports, partners, test data, retention, and deletion.

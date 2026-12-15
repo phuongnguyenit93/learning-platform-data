@@ -1,158 +1,158 @@
-# Accountability của thao tác admin
+# Accountability for Administrative Operations
 
-## 1. Accountability có nghĩa gì trong PAM?
+## 1. What Does Accountability Mean in PAM?
 
-Trong quản trị hệ thống, **accountability** là khả năng xác định và giải trình việc sử dụng đặc quyền: chủ thể nào thực hiện, dựa trên quyền nào, trên tài nguyên nào, vì mục đích gì, đã tạo ra kết quả gì và ai có trách nhiệm xem xét kết quả đó.
+In system administration, **accountability** is the ability to identify and explain privileged usage: which principal acted, under which granted permissions, on which resources, for what purpose, with what outcome, and who is responsible for reviewing that outcome.
 
-Accountability bao gồm cả hai mặt:
+Accountability encompasses two sides:
 
-- **Bằng chứng kỹ thuật:** có thể nối một thao tác với danh tính, quyết định cấp quyền, phiên hoặc yêu cầu thực thi và kết quả tại hệ thống đích.
-- **Trách nhiệm tổ chức:** có người sở hữu quyền, người thực hiện nhiệm vụ và người xử lý khi hoạt động không phù hợp hoặc bằng chứng bị thiếu.
+- **Technical evidence:** ability to link an action to an identity, an authorization decision, a session or execution request, and target system outcomes.
+- **Organizational responsibility:** having a permission owner, a task executor, and someone handling inappropriate activity or missing evidence.
 
-Trong Privileged Access Management (PAM), điều này đặc biệt quan trọng vì thao tác admin có thể thay đổi cấu hình bảo mật, cấp quyền mới, đọc bí mật, khôi phục dữ liệu hoặc ảnh hưởng tới nhiều dịch vụ. Một tài khoản có tên rõ ràng chưa đủ tạo ra accountability nếu không biết tài khoản đó đã làm gì và trong điều kiện nào.
+In Privileged Access Management (PAM), this is especially critical because admin operations can alter security configs, grant new rights, read secrets, restore data, or impact multiple services. A clearly named account alone does not establish accountability without knowing what that account did and under what conditions.
 
-Accountability cũng không đồng nghĩa với mặc định quy lỗi cho người có tên trong log. Credential có thể bị đánh cắp, phiên có thể bị chiếm và công cụ tự động có thể hành động ngoài dự kiến. Bằng chứng phải giúp xác định diễn biến và mức độ chắc chắn của việc quy thuộc, thay vì biến một tên đăng nhập thành kết luận về con người.
+Accountability also does not mean blindly blaming the person named in a log. Credentials can be stolen, sessions hijacked, and automated tools can behave unexpectedly. Evidence must help establish events and attribution confidence rather than turning a username into an automatic verdict on a human.
 
-### 1.1. Phân biệt với các khái niệm liên quan
+### 1.1. Distinguishing Related Concepts
 
-| Khái niệm | Câu hỏi chính | Giới hạn nếu đứng riêng |
+| Concept | Primary Question | Limit If Standing Alone |
 |---|---|---|
-| Authentication — xác thực | Chủ thể đã chứng minh danh tính bằng cách nào? | Không cho biết mọi thao tác sau đăng nhập có hợp lệ không |
-| Authorization — cấp quyền | Chủ thể được phép làm gì trong ngữ cảnh này? | Quyền được cấp chưa chứng minh hành động đã xảy ra |
-| Audit trail — dấu vết kiểm toán | Hệ thống đã ghi nhận những sự kiện nào? | Có log chưa chắc đã đủ dữ liệu để nối sự kiện hoặc giải thích trách nhiệm |
-| Accountability — khả năng quy trách nhiệm và giải trình | Ai sử dụng quyền nào, cho nhiệm vụ gì, với kết quả gì và ai xử lý vấn đề? | Phụ thuộc độ đầy đủ, độ tin cậy của bằng chứng và quy trình tổ chức |
-| Non-repudiation — chống chối bỏ | Có cơ chế nào hỗ trợ chứng minh nguồn gốc và tính toàn vẹn của hành vi hoặc dữ liệu? | Không tự hình thành chỉ vì có tên tài khoản hoặc video phiên |
+| Authentication | How did the principal prove their identity? | Does not tell whether all post-login actions are valid |
+| Authorization | What is the principal permitted to do in this context? | Granted permissions do not prove an action occurred |
+| Audit trail | Which events did the system record? | Having logs does not guarantee enough data to correlate events or explain responsibility |
+| Accountability | Who used which privilege, for what task, with what result, and who handles issues? | Depends on evidence completeness, trustworthiness, and organizational processes |
+| Non-repudiation | Are there mechanisms supporting proof of origin and integrity of behavior or data? | Does not form automatically just from having an account name or session video |
 
-Một lần xác thực bằng MFA là bằng chứng quan trọng về quá trình đăng nhập. Nó không chứng minh tuyệt đối rằng chủ tài khoản đã tự tay thực hiện mọi hành động trong phiên sau đó. Tương tự, chữ ký hoặc hàm băm có thể hỗ trợ kiểm tra dữ liệu nhưng không tự chứng minh dữ liệu đầu vào đã phản ánh đầy đủ sự thật.
+An MFA authentication event is important evidence of login. It does not prove with certainty that the account owner personally performed every action in the subsequent session. Likewise, signatures or hashes support data integrity checks yet cannot prove input logs reflect the full truth.
 
-## 2. Một thao tác admin cần giải trình những gì?
+## 2. What Must an Administrative Action Account For?
 
-Xét thao tác khởi động lại dịch vụ xử lý đơn hàng trên môi trường sản xuất. Để giải trình được thao tác này, tổ chức cần trả lời nhiều câu hỏi hơn “ai đã đăng nhập máy chủ”.
+Consider restarting an order processing service in production. To account for this action, an organization must answer far more than "who logged into the server".
 
-| Câu hỏi | Bằng chứng cần có | Ví dụ |
+| Question | Evidence Needed | Example |
 |---|---|---|
-| Ai là chủ thể được xác thực? | Định danh ổn định, nguồn danh tính, ngữ cảnh xác thực | Danh tính cá nhân của Lan trong hệ thống công ty |
-| Hệ thống đích nhìn thấy tài khoản nào? | Tài khoản hoặc principal thực thi, vai trò có hiệu lực | Tài khoản vận hành được ủy quyền khởi động lại dịch vụ |
-| Vì sao cần thao tác? | Yêu cầu công việc, lý do, thay đổi hoặc sự cố liên quan | Mã thay đổi CHG-042 để áp dụng cấu hình đã duyệt |
-| Ai hoặc chính sách nào cho phép? | Quyết định cấp quyền, phạm vi, thời hạn, phê duyệt nếu có | Quyền tạm thời cho một dịch vụ trong 30 phút |
-| Đã yêu cầu và thực hiện việc gì? | Hành động, tài nguyên, yêu cầu thực thi và sự kiện tại đích | Yêu cầu restart và kết quả restart trên đúng dịch vụ |
-| Xảy ra khi nào và qua đường nào? | Thời gian, mã phiên, mã thao tác, nguồn sự kiện, đường truy cập | Phiên do PAM quản lý liên kết với log hệ thống đích |
-| Kết quả thực tế là gì? | Trạng thái hoàn tất, lỗi và kiểm tra sau thay đổi | Dịch vụ đã khởi động lại; kiểm tra sức khỏe đạt yêu cầu |
-| Quyền kết thúc ra sao? | Kết quả thu hồi quyền, trạng thái phiên và credential liên quan | Vai trò tạm thời đã bị thu hồi tại đích |
-| Ai xem xét khi có bất thường? | Chủ hệ thống, người tiếp nhận cảnh báo, hồ sơ xử lý | Đội vận hành xác minh và đội an ninh điều tra khi cần |
+| Who is the authenticated principal? | Stable identifier, identity source, auth context | Lan's personal identity in the corporate system |
+| Which account did the target see? | Executing account or principal, active role | Operational account delegated to restart the service |
+| Why was the operation needed? | Work request, reason, related change or incident | Change ID CHG-042 to apply an approved config |
+| Who or what policy authorized it? | Access decision, scope, duration, approval if any | Temporary access for one service for 30 minutes |
+| What was requested and executed? | Action, resource, execution request, and target events | Restart request and restart outcome on that exact service |
+| When and via which path did it occur? | Timestamp, session ID, operation ID, event source, access path | PAM-managed session correlated with target system logs |
+| What was the actual outcome? | Completion status, errors, and post-change checks | Service restarted; health check met requirements |
+| How did permissions end? | Revocation result, status of related sessions and credentials | Temporary role was revoked at target |
+| Who reviews anomalies? | System owner, alert recipient, handling record | Operations verifies and security investigates when needed |
 
-Không phải sự kiện nào cũng chứa mọi trường. Điều quan trọng là có thể liên kết các nguồn bằng chứng đáng tin cậy để trả lời toàn bộ chuỗi câu hỏi.
+Not every event carries every field. What matters is being able to correlate trustworthy evidence sources to answer the full chain of questions.
 
-## 3. Tách bốn loại sự kiện thường bị nhầm lẫn
+## 3. Separating Four Frequently Confused Event Types
 
-### 3.1. Yêu cầu quyền
+### 3.1. Access Request
 
-Một người gửi yêu cầu sử dụng quyền quản trị trong cửa sổ bảo trì. Sự kiện này thể hiện **ý định và bối cảnh công việc**. Nó không cho biết yêu cầu đã được duyệt, quyền đã mở hay thao tác đã diễn ra.
+Someone submits a request to use administrative rights during a maintenance window. This event reflects **intent and work context**. It does not show whether the request was approved, permissions were opened, or operations took place.
 
-Một mã ticket cũng chưa đủ nếu nội dung ticket không khớp tài nguyên, nhiệm vụ hoặc thời gian. Ghi một chuỗi ký tự vào trường “lý do” không thay thế việc đối chiếu với công việc thực tế.
+A ticket ID is also insufficient if ticket content mismatches the resource, task, or timeframe. Typing text into a "reason" box does not replace reconciling against real work.
 
-### 3.2. Quyết định và kích hoạt quyền
+### 3.2. Authorization Decision and Activation
 
-Chính sách hoặc người phê duyệt cho phép yêu cầu, sau đó hệ thống kích hoạt vai trò, cấp credential hoặc thiết lập phiên. Đây là bằng chứng về **quyền đã được cho phép và quyền đã được triển khai**.
+Policy or an approver allows the request, after which the system activates a role, issues credentials, or establishes a session. This is evidence of **permitted access and deployed access**.
 
-Hai trạng thái này vẫn có thể khác nhau: yêu cầu đã duyệt nhưng việc kích hoạt vai trò thất bại. Vì vậy, nên phân biệt quyết định cấp quyền với kết quả thực thi quyết định trên hệ thống đích.
+These two states can still diverge: a request is approved yet role activation fails. Thus, distinguish authorization decisions from enforcement execution outcomes on target systems.
 
-### 3.3. Hoạt động thực tế
+### 3.3. Actual Activity
 
-Người dùng hoặc workload gửi một lệnh, lời gọi API hoặc thao tác quản trị. Bằng chứng cần chỉ ra **hành động và tài nguyên thực sự được tác động**, cùng principal có hiệu lực tại thời điểm đó.
+A user or workload sends a command, API call, or administrative operation. Evidence must show **the action and resource actually affected**, alongside the effective principal at that moment.
 
-Một phiên SSH được mở không chứng minh người dùng đã sửa cấu hình. Ngược lại, việc không thấy câu lệnh trong lịch sử shell cũng không chứng minh không có thay đổi: hành động có thể đi qua chương trình khác, API hoặc đường truy cập ngoài cơ chế ghi nhận.
+An opened SSH session does not prove the user modified configurations. Conversely, seeing no commands in shell history does not prove no changes occurred: actions might run through another program, API, or unmonitored access path.
 
-### 3.4. Kết quả và kết thúc quyền
+### 3.4. Outcome and Privilege Termination
 
-Một công cụ trả về “đã nhận yêu cầu” chưa chắc tác vụ đã hoàn thành. Với tác vụ bất đồng bộ, cần nối mã yêu cầu với kết quả cuối cùng hoặc ghi rõ kết quả chưa xác định.
+A tool returning "request accepted" does not guarantee task completion. For asynchronous tasks, link the request ID to the final result or explicitly mark the outcome unknown.
 
-Tương tự, việc gửi lệnh thu hồi quyền chưa chứng minh quyền đã hết hiệu lực. Có thể vẫn còn phiên đang mở, token đã phát hành hoặc credential chưa được thay. Accountability đòi hỏi ghi đúng trạng thái đã biết, bao gồm thất bại và khoảng trống bằng chứng.
+Similarly, sending a privilege revocation command does not prove permissions expired. Open sessions, issued tokens, or unrotated credentials might remain. Accountability demands recording actual known status, including failures and evidence gaps.
 
-## 4. Chuỗi danh tính: người yêu cầu khác với tài khoản thực thi
+## 4. Identity Chain: Requester Differs from Executing Account
 
-Một đường truy cập đặc quyền có thể đi qua nhiều lớp:
+A privileged access path may traverse multiple layers:
 
 ```text
-Danh tính cá nhân của Lan
-    -> yêu cầu được đánh giá theo chính sách
-    -> phiên truy cập có mã riêng
-    -> tài khoản vận hành tại máy chủ
-    -> tiến trình được nâng quyền
-    -> thao tác trên dịch vụ cụ thể
+Lan's personal identity
+    -> request evaluated per policy
+    -> access session with unique ID
+    -> operational account on the server
+    -> elevated process
+    -> action on specific service
 ```
 
-Nếu log chỉ ghi `root`, ta biết ngữ cảnh quyền cao nhất tại máy chủ nhưng chưa biết ai khởi tạo hành động. Nếu log chỉ ghi `lan.ops`, ta biết một danh tính tại cổng truy cập nhưng chưa biết máy chủ đã thực thi dưới tài khoản hoặc quyền nào.
+If logs record only `root`, we know the highest privilege context on the server but not who initiated the action. If logs record only `lan.ops`, we know an identity at the access gateway but not which account or privilege level executed on the server.
 
-Cần giữ được các mối liên hệ:
+These links must be preserved:
 
-- **Danh tính gốc:** người hoặc workload được xác thực ở đầu luồng.
-- **Danh tính thực thi:** tài khoản, principal hoặc vai trò mà hệ thống đích sử dụng.
-- **Quan hệ ủy quyền:** cơ chế cho phép danh tính gốc sử dụng danh tính thực thi.
-- **Phiên hoặc yêu cầu thực thi:** phạm vi cụ thể mà quan hệ đó được sử dụng.
-- **Thao tác và tài nguyên:** hành động được áp dụng trên đối tượng nào.
+- **Originating identity:** the human or workload authenticated at the start of the flow.
+- **Executing identity:** the account, principal, or role used by the target system.
+- **Delegation relationship:** the mechanism permitting the originating identity to use the executing identity.
+- **Session or execution request:** the specific scope in which that relationship was used.
+- **Action and resource:** the operation applied to which target.
 
-Định danh nên ổn định và có thông tin nguồn. Tên hiển thị có thể đổi, tên đăng nhập có thể được tái sử dụng và cùng một tên có thể xuất hiện trong nhiều miền danh tính. Lưu định danh ổn định cùng nguồn danh tính giúp giảm nhầm lẫn khi điều tra sau này.
+Identifiers should be stable and include source information. Display names can change, usernames can be recycled, and identical names can appear across multiple identity domains. Storing stable IDs alongside identity authorities reduces confusion in later investigations.
 
-Quan hệ ủy quyền phải được ghi nhận bởi thành phần đáng tin cậy. Một trường `requested_by` do client tự gửi không đủ chứng minh người đó đã khởi tạo thao tác nếu hệ thống không xác thực và ràng buộc trường này với ngữ cảnh thực thi.
+Delegation relationships must be recorded by a trustworthy component. A client-supplied `requested_by` field does not prove that person initiated the operation unless the system authenticates and binds it to execution context.
 
-## 5. Luồng accountability trong một phiên quản trị
+## 5. Accountability Flow in an Administrative Session
 
 ```mermaid
 sequenceDiagram
-    actor Admin as Quản trị viên
+    actor Admin as Administrator
     participant IAM as IAM / IdP
-    participant PAM as Kiểm soát đặc quyền
-    participant Target as Hệ thống đích
-    participant Evidence as Kho bằng chứng
-    participant Review as Chủ hệ thống / đội giám sát
-    Admin->>IAM: Xác thực bằng danh tính cá nhân
-    IAM-->>Evidence: Sự kiện xác thực và định danh
-    Admin->>PAM: Yêu cầu quyền cho nhiệm vụ cụ thể
-    PAM->>PAM: Đánh giá chính sách và phê duyệt nếu cần
-    PAM-->>Evidence: Quyết định và phạm vi cấp quyền
-    PAM->>Target: Kích hoạt quyền hoặc thiết lập truy cập
-    PAM-->>Evidence: Kết quả kích hoạt và mã liên kết
-    Admin->>Target: Thực hiện thao tác được phép
-    Target-->>Evidence: Hoạt động và kết quả tại đích
-    PAM->>Target: Kết thúc quyền theo chính sách
-    PAM-->>Evidence: Kết quả thu hồi và trạng thái phiên
-    Evidence-->>Review: Dữ liệu đối chiếu và cảnh báo
-    Review->>Review: Xác minh và xử lý điểm bất thường
+    participant PAM as Privileged Control
+    participant Target as Target System
+    participant Evidence as Evidence Store
+    participant Review as System Owner / Monitoring Team
+    Admin->>IAM: Authenticate with personal identity
+    IAM-->>Evidence: Auth event and identifier
+    Admin->>PAM: Request permissions for specific task
+    PAM->>PAM: Evaluate policy and approve if needed
+    PAM-->>Evidence: Decision and granted scope
+    PAM->>Target: Activate permissions or establish access
+    PAM-->>Evidence: Activation result and correlation ID
+    Admin->>Target: Perform allowed operation
+    Target-->>Evidence: Target activity and outcome
+    PAM->>Target: End permissions per policy
+    PAM-->>Evidence: Revocation result and session state
+    Evidence-->>Review: Correlated data and alerts
+    Review->>Review: Verify and handle anomalies
 ```
 
-Sơ đồ mô tả các trách nhiệm logic. Kiến trúc thực tế có thể trung chuyển phiên qua PAM hoặc cấp quyền tạm thời trực tiếp tại hệ thống đích. Cả hai cách đều cần liên kết bằng chứng về danh tính, quyền và hoạt động thực tế.
+The diagram depicts logical responsibilities. Actual architectures may broker sessions through PAM or activate temporary roles directly at target systems. Both approaches require correlating evidence on identity, permissions, and actual activity.
 
-Một thành phần trung gian chỉ quan sát được những gì đi qua nó và những gì giao thức cho phép nhận diện. Do đó, cần kiểm kê cả kết nối trực tiếp, console khẩn cấp, API, tác vụ tự động và các đường truy cập khác. Nếu một đường có thể sử dụng cùng quyền mà không tạo được bằng chứng tương ứng, chuỗi accountability vẫn còn khoảng trống.
+An intermediary observes only what passes through it and what the protocol allows inspecting. Hence, inventory direct connections, emergency consoles, APIs, automated jobs, and other paths. If a path can exercise the same privileges without producing corresponding evidence, gaps remain in the accountability chain.
 
-## 6. Ví dụ: giải trình một lần khởi động lại dịch vụ
+## 6. Example: Accounting for a Service Restart
 
-### 6.1. Bối cảnh và giới hạn nhiệm vụ
+### 6.1. Context and Task Bounds
 
-Lan được giao thay đổi cấu hình kết nối của dịch vụ đơn hàng trong một cửa sổ bảo trì. Chủ hệ thống xác định Lan chỉ cần xem trạng thái và khởi động lại dịch vụ kết nối trên máy chủ đã chỉ định.
+Lan is assigned to modify connection configurations for the order service during a maintenance window. The system owner determines Lan only needs to view status and restart the connection service on the designated host.
 
-Quyền được cấp theo hai nguyên tắc:
+Permissions are granted under two principles:
 
-- **JIT — Just-in-Time:** kích hoạt quyền khi cần, với thời hạn rõ ràng.
-- **JEA — Just Enough Administration:** giới hạn khả năng quản trị vào nhiệm vụ cần thiết, theo khả năng ủy quyền của nền tảng.
+- **JIT — Just-in-Time:** activate permissions when needed, with explicit expiration.
+- **JEA — Just Enough Administration:** limit administrative capability to necessary tasks, per platform delegation abilities.
 
-Hai nguyên tắc này giúp thu hẹp phạm vi phải giải trình. Tuy nhiên, việc cấp quyền hẹp vẫn cần bằng chứng về sử dụng thực tế; không thể kết luận thao tác an toàn chỉ từ cấu hình vai trò.
+Both principles shrink what must be accounted for. Still, narrow grants require evidence of actual usage; safe operations cannot be inferred solely from role configurations.
 
-### 6.2. Chuỗi bằng chứng mong đợi
+### 6.2. Expected Evidence Chain
 
-1. Sự kiện xác thực xác nhận danh tính cá nhân và ngữ cảnh đăng nhập của Lan.
-2. Yêu cầu `REQ-731` liên kết với thay đổi `CHG-042`, tài nguyên đích và thời hạn.
-3. Quyết định `DEC-731` cho phép vai trò bảo trì có phạm vi đã định.
-4. Kết quả kích hoạt cho biết quyền thực sự có hiệu lực; phiên được gắn mã `SES-204`.
-5. Thao tác `OP-902` được quan sát tại hệ thống đích với tài khoản thực thi và tài nguyên cụ thể.
-6. Kết quả thực thi được nối với kiểm tra trạng thái dịch vụ sau thao tác.
-7. Khi hoàn tất, bằng chứng ghi nhận kết quả thu hồi quyền và cách xử lý phiên liên quan.
+1. Authentication event confirming Lan's personal identity and login context.
+2. Request `REQ-731` linked to change `CHG-042`, target resource, and duration.
+3. Decision `DEC-731` authorizing the maintenance role with defined scope.
+4. Activation outcome showing permissions actually took effect; session tagged `SES-204`.
+5. Operation `OP-902` observed at target system with executing account and specific resource.
+6. Execution result tied to post-operation service health check.
+7. Upon completion, evidence records revocation result and handling of related sessions.
 
-Mỗi mã có chức năng khác nhau. Một yêu cầu có thể tạo nhiều phiên, một phiên có thể chứa nhiều thao tác và một thao tác có thể có nhiều lần thử. Không nên dùng duy nhất mã phiên để thay cho mọi loại định danh.
+Each ID serves a distinct function. One request may spawn multiple sessions, one session may hold multiple operations, and one operation may involve multiple attempts. Do not overload a single session ID to substitute for every identifier type.
 
-### 6.3. Ví dụ sự kiện có cấu trúc
+### 6.3. Structured Event Example
 
-Bản ghi sau minh họa một sự kiện sau thao tác, không phải cấu hình hoặc chuẩn log bắt buộc của sản phẩm:
+The record below illustrates a post-operation event, not a mandatory product log format or config:
 
 ```json
 {
@@ -184,185 +184,185 @@ Bản ghi sau minh họa một sự kiện sau thao tác, không phải cấu h�
 }
 ```
 
-Ví dụ giả định nguồn thu thập đã liên kết danh tính và quyết định cấp quyền bằng ngữ cảnh được xác thực. Trong triển khai thực tế, không nhất thiết hệ thống đích tự biết mọi trường; một bản ghi liên kết có thể được tạo từ nhiều nguồn và phải lưu tham chiếu về nguồn gốc đó.
+The example assumes the collector already linked identity and authorization decisions using authenticated context. In real deployments, the target system need not know every field itself; a correlated record may be assembled from multiple sources and should store references to those origins.
 
-Trường `outcome` phản ánh kết quả thao tác theo bằng chứng tương ứng. Nó không tự chứng minh dịch vụ đã đáp ứng toàn bộ yêu cầu nghiệp vụ. Có thể cần bản ghi kiểm tra sức khỏe riêng, chẳng hạn kết nối thành công và luồng xử lý đơn hàng hoạt động đúng.
+The `outcome` field reflects operation status per corresponding evidence. It does not prove the service meets all business requirements. Separate health-check records may be needed, such as successful connections and proper order flow execution.
 
-Bản ghi không chứa mật khẩu, token hay nội dung bí mật. Mã sự kiện và mã phiên phải là tham chiếu phục vụ đối chiếu, không phải giá trị dùng để xác thực hoặc chiếm quyền truy cập.
+The record contains no passwords, tokens, or secret contents. Event and session IDs must serve as correlation references, not values usable for authentication or hijacking access.
 
-## 7. Tài khoản dùng chung: nơi thường mất dấu người thực hiện
+## 7. Shared Accounts: Where Actor Attribution Often Breaks
 
-Một hệ thống cũ chỉ có tài khoản quản trị `admin`. Ba người cùng biết mật khẩu và có thể đăng nhập trực tiếp. Log tại đích ghi `admin` đã thay cấu hình lúc 10 giờ, nhưng không đủ phân biệt người nào đã thực hiện.
+A legacy system has only one `admin` account. Three people know the password and can log in directly. Target logs show `admin` changed configs at 10:00, which cannot distinguish who performed it.
 
-Đưa mật khẩu vào vault là bước cải thiện việc lưu giữ và kiểm soát cấp phát bí mật. Nó chưa tự giải quyết được quy thuộc từng thao tác nếu người dùng từng biết mật khẩu, credential còn dùng lại được hoặc có các phiên đồng thời.
+Putting the password in a vault improves storage and secret issuance control. It does not solve per-action attribution if users previously knew the password, credentials stay reusable, or concurrent sessions occur.
 
-| Cách sử dụng | Có thể biết được gì? | Khoảng trống cần xử lý |
+| Usage Pattern | What Can Be Known? | Gaps to Address |
 |---|---|---|
-| Mọi người cùng giữ mật khẩu | Tài khoản chung đã được dùng | Khó xác định người khởi tạo; bí mật có thể đã bị sao chép |
-| Vault ghi nhận checkout | Ai đã nhận bí mật vào thời điểm nào | Checkout không chứng minh người đó thực hiện mọi hành động sau đó |
-| Phiên được trung chuyển và liên kết với danh tính cá nhân | Có thể nối phiên với người yêu cầu và tài khoản đích | Cần xét kết nối ngoài luồng, mức quan sát và phiên đồng thời |
-| Tài khoản cá nhân tại đích cùng cơ chế ủy quyền | Có thể có dấu vết trực tiếp hơn về người dùng và việc nâng quyền | Vẫn phải kiểm soát credential, quyền quá rộng và khả năng sửa log |
+| Everyone holds the password | The shared account was used | Hard to identify initiator; secret may have been copied |
+| Vault logs checkout | Who retrieved the secret and when | Checkout does not prove that person performed every subsequent action |
+| Brokered sessions tied to personal identities | Sessions link to requester and target account | Must evaluate out-of-band connections, visibility, and concurrent sessions |
+| Personal target accounts with delegation | Direct trail of user and elevation | Still must control credentials, broad rights, and log editing |
 
-Khi hệ thống hỗ trợ, ưu tiên danh tính riêng và cơ chế ủy quyền rõ ràng. Nếu phải giữ tài khoản dùng chung, cần xác định cách liên kết phiên, kiểm soát sử dụng đồng thời, hạn chế đường truy cập trực tiếp và quản lý credential sau sử dụng theo chính sách.
+Where systems support it, prefer individual identities and clear delegation mechanisms. If a shared account must stay, define session linking, concurrent usage controls, direct access restrictions, and post-use credential management per policy.
 
-Không nên khẳng định “người checkout là người thực hiện” chỉ vì hai sự kiện gần nhau về thời gian. Nếu thiếu mối liên kết đáng tin cậy, báo cáo phải nêu rõ mức độ bất định và bằng chứng còn thiếu.
+Never assert "the checkout user is the actor" merely because two events happened close together. Where reliable links are missing, reports must explicitly state uncertainty and missing evidence.
 
-## 8. Accountability cho tài khoản dịch vụ và tự động hóa
+## 8. Accountability for Service Accounts and Automation
 
-Tài khoản dịch vụ có thể thay đổi hạ tầng, triển khai ứng dụng, tạo bản sao lưu hoặc đọc bí mật mà không có người ngồi trước màn hình. Accountability của luồng này cần phản ánh đúng chủ thể máy, thay vì cố gán mọi thao tác cho một con người duy nhất.
+Service accounts can modify infrastructure, deploy apps, create backups, or read secrets without a human at a screen. Accountability for this flow must reflect the machine principal rather than forcing attribution of every action onto a single human.
 
-Cần tách:
+Separate:
 
-- **Danh tính workload:** chương trình hoặc dịch vụ đã xác thực để thực hiện hành động.
-- **Lần chạy:** một lần thực thi cụ thể, chẳng hạn mã job hoặc mã pipeline run.
-- **Nguồn kích hoạt:** lịch chạy, sự kiện hệ thống hoặc người chủ động khởi chạy.
-- **Phiên bản thực thi:** mã nguồn, cấu hình hoặc artifact được sử dụng nếu có thể liên kết đáng tin cậy.
-- **Chủ sở hữu dịch vụ:** người hoặc nhóm chịu trách nhiệm về quyền và vận hành của workload.
+- **Workload identity:** program or service authenticated to perform actions.
+- **Run instance:** specific execution, such as a job ID or pipeline run ID.
+- **Trigger source:** schedule, system event, or human manually launching it.
+- **Executed version:** source code, configuration, or artifact used if reliably linkable.
+- **Service owner:** person or team accountable for the workload's rights and operations.
 
-Ví dụ, một pipeline triển khai nhận vai trò ngắn hạn và cập nhật dịch vụ sản xuất. Log cần nối danh tính pipeline, mã lần chạy, artifact, quyền được cấp và thay đổi tại đích. Người bấm nút chạy có thể là một chủ thể; người sửa pipeline và người phê duyệt phát hành có thể là các chủ thể khác.
+For example, a deployment pipeline receives a short-lived role and updates a production service. Logs should link pipeline identity, run ID, artifact, granted rights, and target changes. The person clicking run may be one principal; the pipeline editor and release approver may be different principals.
 
-Chủ sở hữu tài khoản dịch vụ chịu trách nhiệm quản lý tài khoản, nhưng không vì thế trở thành người trực tiếp thực hiện mọi hành động của tài khoản đó. Khi pipeline chạy theo lịch, cần ghi đúng nguồn kích hoạt là lịch thay vì tạo một tên người giả định.
+A service account owner is responsible for managing the account, yet does not thereby become the direct executor of every action that account performs. When pipelines run on schedule, accurately log the schedule as the trigger instead of fabricating a human placeholder.
 
-Credential ngắn hạn giúp giảm thời gian có thể bị lạm dụng nhưng không thay thế việc ghi nhận nguồn gốc. Khi luân chuyển credential tĩnh, cần giữ được liên kết giữa tài khoản, thời điểm thay đổi và các ứng dụng phụ thuộc mà không lưu chính bí mật vào log.
+Short-lived credentials reduce abuse windows without replacing origin recording. When rotating static credentials, preserve links across account, rotation timestamp, and dependent apps without storing actual secrets in logs.
 
-## 9. Thiết kế bằng chứng đủ dùng và đáng tin cậy
+## 9. Designing Sufficient and Trustworthy Evidence
 
-### 9.1. Trường dữ liệu và khả năng liên kết
+### 9.1. Fields and Correlatability
 
-Một mô hình sự kiện nên xác định tối thiểu các nhóm thông tin phù hợp với loại hành động:
+An event model should define minimum information groups tailored to action types:
 
-| Nhóm | Nội dung cần cân nhắc |
+| Group | Content to Consider |
 |---|---|
-| Nguồn sự kiện | Thành phần phát sinh, loại sự kiện, định danh sự kiện, phiên bản cấu trúc |
-| Chủ thể | Danh tính gốc, nguồn danh tính, tài khoản hoặc principal thực thi |
-| Bối cảnh quyền | Quyết định cấp quyền, vai trò, phạm vi, thời hạn, yêu cầu công việc |
-| Hoạt động | Hành động, tài nguyên, môi trường, mã thao tác và lần thử |
-| Thời gian | Thời điểm xảy ra, thời điểm tiếp nhận, múi giờ hoặc quy ước thời gian |
-| Kết quả | Thành công, thất bại, đang xử lý hoặc chưa xác định; mã lỗi khi phù hợp |
-| Bằng chứng liên quan | Mã phiên, sự kiện tại đích, kết quả kiểm tra, kết quả thu hồi |
+| Event source | Generating component, event type, event ID, schema version |
+| Principal | Originating identity, identity source, executing account or principal |
+| Permission context | Authorization decision, role, scope, duration, work request |
+| Activity | Action, resource, environment, operation ID, and attempt |
+| Time | Occurrence time, ingestion time, timezone or time convention |
+| Outcome | Success, failure, in progress, or unknown; error code where relevant |
+| Related evidence | Session ID, target event, check outcomes, revocation results |
 
-Không phải mọi thông tin đều cần lặp lại trong từng dòng log. Có thể tham chiếu tới bản ghi khác nếu tham chiếu vẫn truy xuất được trong thời gian cần thiết và không mất ý nghĩa khi danh tính hoặc cấu hình thay đổi.
+Not every detail needs repeating in every log line. References to other records work as long as references remain retrievable for the needed duration and retain meaning when identities or configs change.
 
-Với retry, nên phân biệt thao tác logic và từng lần thử để tránh đếm một thay đổi thành nhiều thay đổi hoặc bỏ qua lần thử thất bại. Với tác vụ bất đồng bộ, giữ mã công việc và trạng thái cuối thay vì coi phản hồi tiếp nhận là hoàn tất.
+For retries, distinguish logical operations from individual attempts to avoid counting one change as many or missing failed attempts. For asynchronous tasks, keep the job ID and final status rather than treating acceptance responses as completion.
 
-### 9.2. Thời gian và thứ tự sự kiện
+### 9.2. Time and Event Ordering
 
-Ghi thời gian theo định dạng nhất quán, có múi giờ hoặc dùng UTC, đồng thời quản lý đồng bộ thời gian giữa các thành phần. Phân biệt thời điểm hành động xảy ra với thời điểm hệ thống thu thập nhận sự kiện.
+Record timestamps in a consistent format with timezones or UTC, and manage time synchronization across components. Distinguish when an action occurred from when the collector received the event.
 
-Một sự kiện đến muộn có thể do hàng đợi hoặc mất kết nối, không nhất thiết là hành động xảy ra muộn. Khi đồng hồ lệch hoặc không biết độ tin cậy của nguồn, không nên dựng thứ tự chính xác chỉ từ timestamp. Mã thao tác, quan hệ cha-con hoặc số thứ tự do nguồn hỗ trợ có thể bổ sung căn cứ.
+A late-arriving event may reflect queuing or network outage rather than late execution. When clocks drift or source reliability is unknown, do not reconstruct exact ordering solely from timestamps. Operation IDs, parent-child links, or source sequence numbers add grounding.
 
-### 9.3. Tính toàn vẹn và nguồn gốc
+### 9.3. Integrity and Provenance
 
-Nếu người có quyền quản trị tài nguyên cũng có thể xóa toàn bộ dấu vết của mình, bằng chứng tại máy đích dễ bị suy yếu. Thiết kế thường cần chuyển sự kiện tới nơi lưu trữ được bảo vệ bằng quyền quản trị tách biệt và chính sách truy cập rõ ràng.
+If resource admins can also delete all their own traces, target-host evidence is easily weakened. Designs typically forward events to storage protected by separate administrative rights and explicit access policies.
 
-Các biện pháp có thể gồm truyền dữ liệu được bảo vệ, kiểm soát quyền ghi/xóa, lưu theo cơ chế chỉ bổ sung hoặc lưu trữ bất biến khi nền tảng hỗ trợ, cùng cơ chế phát hiện khoảng trống hoặc thay đổi bất thường. Chữ ký, chuỗi băm hoặc manifest kiểm tra toàn vẹn có thể hỗ trợ phát hiện sửa đổi trong phạm vi được thiết kế.
+Measures may include protected transport, write/delete access controls, append-only or immutable storage when platforms support it, and gap or anomaly detection. Signatures, hash chains, or integrity manifests help detect tampering within designed scopes.
 
-Cần hiểu giới hạn: hàm băm khớp chỉ chứng minh dữ liệu không đổi so với giá trị tham chiếu đáng tin cậy. Nó không chứng minh nguồn đã ghi đủ mọi sự kiện, cũng không cứu được dữ liệu nếu giá trị tham chiếu hoặc khóa bảo vệ bị kiểm soát cùng lúc.
+Understand limits: matching hashes prove data matches a trusted reference value. They do not prove the source logged every event, nor save data if reference values or protection keys are compromised simultaneously.
 
-Với việc xuất bằng chứng để điều tra, ghi lại nguồn, thời điểm xuất, phạm vi, người thực hiện và giá trị kiểm tra toàn vẹn phù hợp. Quản lý bản gốc và bản phân tích để việc xử lý không làm mất khả năng đối chiếu.
+When exporting evidence for investigations, log the source, export timestamp, scope, exporter, and integrity check values. Manage originals and analysis copies so processing does not break verification.
 
-### 9.4. Ghi hình phiên và log tại đích bổ sung cho nhau
+### 9.4. Session Recording and Target Logs Complement Each Other
 
-Video hoặc bản ghi terminal có thể giúp hiểu bối cảnh phiên tương tác. Log tại đích có thể cung cấp principal, tài nguyên, mã thao tác và kết quả mà hình ảnh không thể hiện rõ.
+Video or terminal recordings help understand interactive session context. Target logs supply principals, resources, operation IDs, and outcomes that visuals cannot clearly convey.
 
-Tuy nhiên, mức quan sát phụ thuộc giao thức và đường truy cập. Thao tác qua GUI, API, chương trình con, tác vụ nền hoặc đường kết nối khác có thể không hiện đầy đủ trong một bản ghi phiên. Lịch sử shell cũng không phải nguồn bằng chứng đầy đủ vì nó có thể thiếu câu lệnh, bị sửa hoặc không phản ánh hành động ngoài shell.
+However, visibility depends on protocols and access paths. Operations via GUIs, APIs, subprocesses, background jobs, or alternate paths may not appear fully in a session recording. Shell history is also an incomplete evidence source since commands can be missed, altered, or happen outside shells.
 
-Đánh giá theo từng đường truy cập thực tế: nguồn nào xác nhận yêu cầu, nguồn nào xác nhận thực thi và nguồn nào xác nhận kết quả. Không dùng một loại bản ghi để mặc định thay thế toàn bộ chuỗi bằng chứng.
+Assess per actual access path: which source confirms requests, which confirms execution, and which confirms outcomes. Do not let one log type substitute by default for the whole evidence chain.
 
-## 10. Bảo vệ dữ liệu trong chính hệ thống bằng chứng
+## 10. Protecting Data Inside the Evidence System Itself
 
-Log và bản ghi phiên có thể chứa dữ liệu khách hàng, cấu hình nội bộ, đầu ra truy vấn hoặc bí mật vô tình được hiển thị. Kho bằng chứng vì vậy cũng là tài nguyên nhạy cảm cần quản lý đặc quyền.
+Logs and session recordings can contain customer data, internal configurations, query outputs, or accidentally displayed secrets. Evidence repositories are thus sensitive assets needing privileged access management.
 
-Các quyết định cần được xác định rõ:
+Decisions to explicitly settle include:
 
-- Ghi dữ liệu nào để đủ giải trình và dữ liệu nào nên loại bỏ hoặc che theo chính sách.
-- Ai được xem, tìm kiếm, xuất và quản trị bằng chứng.
-- Thời hạn lưu, điều kiện giữ lại phục vụ điều tra và cách hủy khi hết nhu cầu.
-- Cách kiểm tra tính toàn vẹn và ghi nhận hoạt động truy cập kho bằng chứng.
-- Cách bảo đảm việc che dữ liệu vẫn giữ được mã liên kết, loại hành động, tài nguyên và kết quả cần thiết.
+- Which data to log for accountability and which to exclude or mask per policy.
+- Who can view, search, export, and administer evidence.
+- Retention periods, legal/investigation holds, and disposal upon expiration.
+- How integrity is verified and how access to the evidence store is logged.
+- How masking preserves required correlation IDs, action types, resources, and outcomes.
 
-Không ghi mật khẩu, private key hoặc access token vào log để “đầy đủ hơn”. Với truy vấn cơ sở dữ liệu, cần cân nhắc việc lưu câu lệnh và tham số vì chúng có thể chứa dữ liệu nhạy cảm; lựa chọn mức ghi phù hợp với nhu cầu điều tra và khả năng nền tảng.
+Do not log passwords, private keys, or access tokens to be "more complete". For database queries, evaluate storing statements and parameters since they can carry sensitive data; pick logging depth fitting investigative needs and platform capabilities.
 
-Cơ chế che bí mật có giới hạn và không đảm bảo phát hiện mọi cách hiển thị. Cần giảm việc bí mật xuất hiện trong phiên ngay từ thiết kế, chẳng hạn dùng cơ chế trung chuyển hoặc danh tính workload phù hợp thay cho sao chép bí mật thủ công.
+Secret masking has limits and cannot catch every display vector. Reduce secret appearances inside sessions by design—for instance, using brokers or suitable workload identities instead of manual secret copying.
 
-## 11. Phân chia trách nhiệm để bằng chứng dẫn đến hành động
+## 11. Dividing Responsibilities So Evidence Leads to Action
 
-| Vai trò | Trách nhiệm chính | Giới hạn cần nhớ |
+| Role | Primary Responsibility | Limits to Keep in Mind |
 |---|---|---|
-| Người yêu cầu hoặc người thực hiện | Khai đúng nhiệm vụ, sử dụng đúng phạm vi, báo kết quả và sự cố | Không tự xác nhận mọi thao tác của mình là hợp lệ chỉ bằng lời giải trình |
-| Chủ hệ thống | Xác định nhiệm vụ quản trị hợp lệ, quyền cần thiết và kết quả vận hành | Cần dữ liệu kỹ thuật để kiểm tra việc thực thi |
-| Người hoặc cơ chế phê duyệt | Đánh giá yêu cầu theo chính sách và rủi ro | Phê duyệt không chứng minh thao tác sau đó đúng phạm vi |
-| Nhóm IAM/PAM | Quản lý liên kết danh tính, cấp quyền, đường truy cập và ghi nhận theo thiết kế | Không thay thế trách nhiệm của chủ tài nguyên đối với tác động nghiệp vụ |
-| Đội giám sát và ứng phó | Phát hiện, đối chiếu và điều tra bất thường | Cần phân biệt nghi vấn, dữ kiện đã xác nhận và phần chưa biết |
-| Người quản trị kho bằng chứng | Duy trì khả năng lưu trữ, truy xuất và bảo vệ dữ liệu | Hoạt động quản trị kho cũng cần được ghi nhận và giám sát |
+| Requester or executor | Accurately state task, stay in scope, report outcomes and incidents | Cannot self-certify all their own actions as valid through words alone |
+| System owner | Define valid admin tasks, needed rights, and operational outcomes | Needs technical data to verify execution |
+| Approver or approval policy | Evaluate requests against policy and risk | Approval does not prove subsequent actions stayed in scope |
+| IAM/PAM team | Manage identity links, grants, access paths, and logging as designed | Does not replace resource owners' accountability for business impact |
+| Monitoring and response team | Detect, correlate, and investigate anomalies | Must distinguish suspicion, verified facts, and unknowns |
+| Evidence repository admin | Maintain storage availability, retrieval, and data protection | Repository admin actions must also be logged and monitored |
 
-Với thay đổi có tác động lớn, có thể cần tách người yêu cầu, người duyệt và người rà soát theo chính sách. Mức tách trách nhiệm nên phù hợp rủi ro và quy mô tổ chức; việc thêm một bước duyệt không có giá trị nếu người duyệt không biết tài nguyên, nhiệm vụ và quyền được yêu cầu.
+For high-impact changes, policy may require separating requester, approver, and reviewer. Separation depth should fit risk and organizational scale; adding an approval step adds no value if the approver does not understand the resource, task, and requested rights.
 
-Các tác vụ chuẩn hóa có thể được cấp quyền tự động theo chính sách. Accountability trong trường hợp này nằm ở quyết định có thể truy xuất, phiên bản chính sách, phạm vi đã cấp và kết quả thực tế, thay vì bắt buộc mọi thao tác phải có người bấm duyệt.
+Standardized tasks may receive automated policy approval. Accountability here rests in traceable decisions, policy versions, granted scopes, and real outcomes rather than forcing human clicks on every action.
 
-## 12. Từ giám sát thường xuyên đến điều tra sự cố
+## 12. From Routine Monitoring to Incident Investigation
 
-### 12.1. Các dấu hiệu nên đối chiếu
+### 12.1. Signals Worth Correlating
 
-Những dấu hiệu sau là căn cứ để kiểm tra thêm, chưa phải kết luận vi phạm:
+These signals justify deeper checks, not immediate conclusions of misconduct:
 
-- Thao tác đặc quyền không có yêu cầu hoặc quan hệ ủy quyền tương ứng.
-- Hành động vượt tài nguyên, nhiệm vụ hoặc cửa sổ đã được cho phép.
-- Tài khoản dùng chung xuất hiện trên đường truy cập ngoài cơ chế quản lý.
-- Quyền đã hết hạn nhưng vẫn có thao tác được chấp nhận tại hệ thống đích.
-- Có thay đổi quan trọng nhưng thiếu nguồn bằng chứng mong đợi.
-- Chuỗi thao tác bao gồm thay đổi cơ chế logging, chính sách truy cập hoặc tài khoản quản trị.
+- Privileged operations lacking corresponding requests or delegation links.
+- Actions exceeding approved resources, tasks, or time windows.
+- Shared accounts appearing on access paths outside controlled mechanisms.
+- Expired permissions still producing accepted actions at target systems.
+- Critical changes missing expected evidence sources.
+- Action sequences including edits to logging mechanisms, access policies, or admin accounts.
 
-Cần so sánh với bối cảnh như lịch bảo trì, tác vụ tự động và truy cập khẩn cấp. Ví dụ, một log đến sau thời hạn quyền có thể phản ánh độ trễ thu thập; phải xem thời điểm phát sinh và cơ chế xác nhận hiệu lực tại đích.
+Compare against context like maintenance schedules, automated jobs, and emergency access. For instance, a log arriving after permission expiration may reflect collection latency; check occurrence timestamps and target validity enforcement.
 
-### 12.2. Cách tiếp cận khi phát hiện hành động bất thường
+### 12.2. Approach When Anomalous Activity Appears
 
-Trước hết, giữ lại bằng chứng hiện có và xác định tài nguyên, danh tính, phiên, credential cùng các quan hệ ủy quyền liên quan. Sau đó dựng chuỗi sự kiện từ nhiều nguồn và ghi rõ nguồn nào xác nhận từng kết luận.
+First, preserve existing evidence and identify related resources, identities, sessions, credentials, and delegation links. Then reconstruct timelines from multiple sources, noting which source verifies each conclusion.
 
-Nếu có nguy cơ tiếp diễn, thực hiện các biện pháp ngăn chặn theo quy trình ứng phó: có thể gồm khóa danh tính, thu hồi vai trò, kết thúc phiên, thu hồi token hoặc thay credential. Đây là các hành động khác nhau; cần ghi nhận kết quả tại những điểm thực thi tương ứng.
+If ongoing risk exists, execute containment per response procedures: locking identities, revoking roles, closing sessions, revoking tokens, or rotating credentials. These are distinct actions; record results at corresponding enforcement points.
 
-Việc tài khoản của Lan xuất hiện trong chuỗi không đủ kết luận Lan chủ ý thực hiện thay đổi. Cần xem xét khả năng phiên bị chiếm, workload được kích hoạt thay mặt, credential bị sao chép hoặc dữ liệu nguồn thiếu tin cậy. Báo cáo nên tách rõ dữ kiện, suy luận và vấn đề chưa xác định.
+Lan's account appearing in a chain is insufficient to conclude Lan intentionally made the change. Consider hijacked sessions, workloads triggered on behalf, copied credentials, or untrustworthy source data. Reports should separate facts, inferences, and unresolved unknowns.
 
-Kết quả xử lý phải quay lại cải thiện kiểm soát: sửa quyền quá rộng, đóng đường truy cập ngoài luồng, bổ sung nguồn log hoặc thay đổi cách liên kết danh tính. Nếu chỉ lưu hồ sơ mà không xử lý điểm yếu, accountability khó tạo ra giá trị vận hành.
+Outcomes must feed back into strengthening controls: fixing broad rights, closing out-of-band access paths, adding log sources, or improving identity linking. Filing reports without fixing weaknesses rarely yields operational accountability value.
 
-## 13. Truy cập khẩn cấp và khi hệ thống ghi nhận gặp sự cố
+## 13. Emergency Access and Logging System Outages
 
-### 13.1. Đường break-glass
+### 13.1. Break-Glass Paths
 
-Truy cập khẩn cấp có thể cần thiết khi IdP, cổng PAM hoặc một phụ thuộc quan trọng không hoạt động. Đường này vẫn cần chủ sở hữu, phạm vi, điều kiện sử dụng, cơ chế lấy credential và cách ghi nhận phù hợp với khả năng còn hoạt động.
+Emergency access may be required when the IdP, PAM gateway, or a critical dependency fails. This path still needs an owner, scope, usage conditions, credential retrieval methods, and logging suited to whatever components remain operational.
 
-Khi dùng tài khoản khẩn cấp, cần cố gắng liên kết người sử dụng, lý do, thời gian và hành động. Sau khi khôi phục, đối chiếu bằng chứng, xem xét tính phù hợp, thu hồi quyền tạm thời và xử lý credential đã sử dụng theo chính sách.
+When emergency accounts are used, endeavor to link operator, reason, timeframe, and actions. After recovery, correlate evidence, review appropriateness, revoke temporary rights, and process used credentials per policy.
 
-Bản giải trình sau sự cố có ích nhưng không thay thế hoàn toàn bằng chứng kỹ thuật bị thiếu. Nếu trong thời gian khẩn cấp không thể ghi nhận đầy đủ, hồ sơ phải nêu rõ khoảng trống và cơ sở của các kết luận còn lại.
+Post-incident explanations are helpful yet do not fully substitute for missing technical evidence. If full logging was impossible during an emergency, records must state gaps and the basis for remaining conclusions.
 
-### 13.2. Mất kết nối tới kho log
+### 13.2. Losing Connection to the Log Store
 
-Cần xác định trước hành vi khi không gửi được sự kiện: tiếp tục với bộ đệm bảo vệ tại nguồn, tạm hạn chế một số tác vụ hoặc từ chối hoạt động có rủi ro cao theo chính sách. Lựa chọn phụ thuộc khả năng nền tảng, tác động vận hành và mức chấp nhận rủi ro của tổ chức.
+Predefine behavior when events cannot ship: continue with protected local buffering, temporarily restrict certain tasks, or deny high-risk operations per policy. Choices depend on platform capability, operational impact, and organizational risk appetite.
 
-Không nên để hệ thống âm thầm tiếp tục vô thời hạn trong khi không ai biết bằng chứng đang bị mất. Cần theo dõi độ trễ, lỗi gửi, dung lượng bộ đệm và khoảng trống sự kiện; có người nhận và xử lý cảnh báo.
+Never let systems silently continue indefinitely while nobody notices evidence is dropping. Monitor latency, delivery errors, buffer capacity, and event gaps, with designated alert recipients.
 
-Nếu chọn tiếp tục trong chế độ suy giảm, phải ghi rõ điều kiện, thời hạn, phạm vi và người chịu trách nhiệm. Nếu chọn chặn thao tác, cần kiểm thử ảnh hưởng và đường khôi phục để chính cơ chế ghi nhận không làm mất khả năng xử lý tình huống khẩn cấp.
+If choosing degraded continuation, document conditions, duration, scope, and accountable owners. If choosing to block operations, test impacts and recovery paths so logging failures do not cripple emergency response.
 
-## 14. Đánh giá mức độ accountability trong thực tế
+## 14. Assessing Accountability in Practice
 
-Không nên chỉ đo số log hoặc số phiên đã ghi hình. Một hệ thống tạo rất nhiều dữ liệu vẫn có thể không trả lời được ai đã thay đổi chính sách bảo mật.
+Do not measure only log counts or recorded session counts. A system generating massive data volumes may still fail to answer who changed a security policy.
 
-Những chỉ số hữu ích hơn gồm:
+More useful metrics include:
 
-- Tỷ lệ thao tác đặc quyền trong phạm vi kiểm kê liên kết được với danh tính gốc và principal thực thi.
-- Tỷ lệ thao tác có thể nối với quyết định cấp quyền, nhiệm vụ và kết quả tại đích.
-- Mức bao phủ bằng chứng của các đường truy cập đặc quyền đã biết, gồm luồng tương tác và tự động.
-- Thời gian phát hiện và xử lý khoảng trống thu thập hoặc sự kiện không nối được.
-- Tỷ lệ kết thúc quyền có xác nhận kết quả, thay vì chỉ ghi nhận đã gửi yêu cầu thu hồi.
+- Percentage of inventoried privileged operations linkable to originating identity and executing principal.
+- Percentage of operations traceable to authorization decisions, tasks, and target outcomes.
+- Evidence coverage across known privileged access paths, including interactive and automated flows.
+- Time to detect and resolve collection gaps or unlinkable events.
+- Percentage of permission terminations with confirmed outcomes rather than merely logged revocation requests.
 
-Mỗi chỉ số phải có mẫu số và giới hạn rõ ràng. “100% phiên qua cổng PAM có bản ghi” chỉ mô tả các phiên qua cổng đó; nó không cho biết các kết nối trực tiếp nằm ngoài cổng đang được kiểm soát ra sao.
+Every metric needs a clear denominator and limits. "100% of sessions via PAM gateway are recorded" describes only gateway sessions; it says nothing about how direct connections bypassing the gateway are controlled.
 
-Một cách đánh giá thực tế là chọn một thay đổi admin đã hoàn tất và dựng lại toàn bộ chuỗi bằng chứng: từ danh tính, lý do, quyền, thao tác đến kết quả và thu hồi. Nếu phải dựa chủ yếu vào trí nhớ hoặc không thể phân biệt người yêu cầu với tài khoản thực thi, cần cải thiện thiết kế và quy trình.
+A practical assessment is picking one completed admin change and reconstructing the entire evidence chain: from identity, reason, permissions, and actions through outcomes and revocation. If reconstruction relies heavily on memory or cannot distinguish requester from executing account, improve designs and workflows.
 
-## 15. Ghi nhớ cốt lõi
+## 15. Core Takeaways
 
-Accountability của thao tác admin được xây dựng từ **danh tính đáng tin cậy, quyền có phạm vi, hoạt động có thể đối chiếu, kết quả được xác nhận và trách nhiệm xử lý rõ ràng**.
+Accountability for admin operations is built from **trustworthy identities, scoped permissions, correlatable activity, confirmed outcomes, and clear handling responsibilities**.
 
-PAM hỗ trợ chuỗi này bằng kiểm kê đặc quyền, least privilege, JIT/JEA, quản lý credential, kiểm soát phiên và lưu bằng chứng. Hiệu quả cuối cùng phụ thuộc vào việc các cơ chế đó có bao phủ đường truy cập thực tế và liên kết được với sự kiện tại hệ thống đích hay không.
+PAM supports this chain through privilege inventory, least privilege, JIT/JEA, credential management, session controls, and evidence retention. Ultimate effectiveness depends on whether those controls cover real access paths and connect with target system events.
 
-Một hồ sơ tốt cho phép giải thích điều đã xảy ra, cơ sở của kết luận và phần còn chưa biết. Nó giúp kiểm toán và ứng phó sự cố có căn cứ, đồng thời tránh quy trách nhiệm vượt quá những gì bằng chứng thực sự chứng minh.
+A strong record explains what happened, the basis for conclusions, and what remains unknown. It grounds audits and incident response in evidence while avoiding attributing blame beyond what evidence genuinely proves.

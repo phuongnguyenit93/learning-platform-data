@@ -1,23 +1,23 @@
-# Query injection trong HMAC request authentication
+# Query Injection in HMAC Request Authentication
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Query canonicalization**, **query injection** là tình huống dữ liệu không đáng tin làm thay đổi **cấu trúc hoặc cách hiểu** của phần query trong URL. Một chuỗi vốn được dự định là giá trị của một tham số có thể bị diễn giải thành tham số mới, giá trị trùng tên hoặc chỉ dẫn nghiệp vụ khác. Rủi ro đặc biệt cao khi HTTP client, gateway, bộ xác minh HMAC và handler **phân tích query bằng những quy tắc không giống nhau**.
+In the **Query canonicalization** chapter, **query injection** refers to situations where untrusted data alters the **structure or interpretation** of the URL's query portion. A string intended as a single parameter value can be misinterpreted as a new parameter, a duplicate-name value, or a different business directive. The risk is especially acute when the HTTP client, gateway, HMAC verifier, and handler **parse queries using inconsistent rules**.
 
-Bài thuộc module `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION`. Mục tiêu của module là thiết kế xác thực HTTP request bằng HMAC với **shared secret** và canonical request có phương thức, URI, header hoặc body theo hợp đồng ký; thực hành xác minh MAC, chống replay bằng timestamp/nonce, key rotation, kiểm thử proxy/gateway và tách biệt **authentication** với **authorization**.
+This lesson belongs to the `SECURITY_AUTHENTICATION_HMAC_REQUEST_AUTHENTICATION` module. The module's goal is designing HTTP request authentication using HMAC with a **shared secret** and a canonical request containing the method, URI, headers, or body per a signing contract; practicing MAC verification, timestamp/nonce replay protection, key rotation, proxy/gateway testing, and separating **authentication** from **authorization**.
 
-Học xong bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt **query injection**, HTTP parameter pollution (HPP) và những dạng injection khác như SQL injection.
-- Giải thích các tình huống liên quan `&`, `=`, `?`, `+`, `%26`, `%3D`, `%2526` và thứ tự percent-decoding.
-- Nhận diện các bước **ký một biểu diễn nhưng xử lý một biểu diễn khác**, dù chữ ký HMAC có thể vẫn hợp lệ.
-- Chọn hợp đồng canonical query rõ ràng về tham số trùng, tham số không được công bố, thứ tự, encoding, giá trị rỗng và nguồn sự thật.
-- Cài đặt ví dụ Java 17 với strict query grammar, HMAC-SHA256, các test sửa query và chỉ ra phần cần bổ sung trong HTTP server thật.
-- Kết hợp query validation với credential registry, timestamp/nonce, proxy/gateway, key rotation, phân quyền theo tenant và tính idempotent của nghiệp vụ.
+- Distinguish **query injection**, HTTP parameter pollution (HPP), and other injection classes such as SQL injection.
+- Explain scenarios involving `&`, `=`, `?`, `+`, `%26`, `%3D`, `%2526`, and percent-decoding order.
+- Identify steps where **one representation is signed yet a different representation is processed**, even when the HMAC signature remains valid.
+- Choose an explicit canonical query contract covering duplicate parameters, undeclared parameters, ordering, encoding, empty values, and source of truth.
+- Implement a Java 17 example with strict query grammar, HMAC-SHA256, query-tampering tests, and pinpoint what must be added in a real HTTP server.
+- Combine query validation with a credential registry, timestamp/nonce, proxy/gateway, key rotation, per-tenant authorization, and business idempotency.
 
-## 1. Query injection là gì?
+## 1. What Is Query Injection?
 
-Trong HTTP request-target, query là phần xuất hiện sau dấu `?`:
+In an HTTP request-target, the query is the part following `?`:
 
 ```http
 POST /v1/payouts?tenant=merchant-42&mode=standard HTTP/1.1
@@ -27,11 +27,11 @@ Content-Type: application/json
 {"amount":120000,"currency":"VND"}
 ```
 
-Trong API minh họa này, server quy định đúng hai tham số: `tenant` (đích nghiệp vụ) và `mode` (chế độ thao tác). Nhưng **cú pháp URI tổng quát không bắt buộc mọi hệ thống dùng `&` để tách parameter hoặc `=` để tách name/value**. Đó là quy ước được ứng dụng chọn. Do đó, hợp đồng ký phải công bố **quy tắc parser**, không chỉ ghi “ký query”.
+In this illustrative API, the server specifies exactly two parameters: `tenant` (business target) and `mode` (operation mode). Yet **generic URI syntax does not require every system to use `&` to separate parameters or `=` to separate name/value**. Those are application-chosen conventions. Consequently, a signing contract must publish **parser rules**, not merely say "sign the query."
 
-### 1.1. Khi dữ liệu trở thành cú pháp
+### 1.1. When Data Becomes Syntax
 
-Ví dụ code xây URL không an toàn:
+Unsafe URL-building code example:
 
 ```java
 String tenantInput = "merchant-42&mode=urgent";
@@ -41,24 +41,24 @@ String target = "/v1/payouts?tenant=" + tenantInput
 // /v1/payouts?tenant=merchant-42&mode=urgent&mode=standard
 ```
 
-Ý định ban đầu là đặt `tenantInput` thành **giá trị duy nhất của tenant**. Nối chuỗi trực tiếp làm `&mode=urgent` trở thành **cặp tham số mới**. Có hai tham số `mode`, mỗi parser có thể:
+The original intent was setting `tenantInput` as **the single value of `tenant`**. Raw string concatenation turned `&mode=urgent` into **a new parameter pair**. With two `mode` parameters present, different parsers may:
 
-- chọn giá trị đầu tiên (`urgent`);
-- chọn giá trị cuối cùng (`standard`);
-- trả danh sách cả hai;
-- hoặc từ chối request.
+- select the first value (`urgent`);
+- select the last value (`standard`);
+- return a list of both;
+- or reject the request.
 
-Nếu gateway/HMAC verifier chọn **cuối cùng** nhưng handler chọn **đầu tiên**, có nguy cơ xác minh và phân quyền theo một giá trị trong khi xử lý theo giá trị còn lại.
+If the gateway/HMAC verifier chooses **last** while the handler chooses **first**, verification and authorization may evaluate one value while execution uses the other.
 
-### 1.2. Query injection khác SQL injection
+### 1.2. Query Injection Differs from SQL Injection
 
-**Query injection** ở đây liên quan đến cấu trúc **HTTP query parameters**, không mặc nhiên là SQL injection. Prepared statement phòng SQL injection tại database **không giải quyết** sự bất đồng về cách parse URL. Ngược lại, dù URL đã được chuẩn hóa và ký HMAC, truy vấn SQL vẫn phải dùng **parameterized query**.
+**Query injection** here concerns the structure of **HTTP query parameters**, not implicitly SQL injection. Prepared statements preventing SQL injection at the database **do not resolve** URL parsing disagreements. Conversely, even if a URL is canonicalized and HMAC-signed, SQL queries must still use **parameterized queries**.
 
-HMAC ký các byte theo hợp đồng. Nó không phải validator nghiệp vụ toàn năng và không có chức năng tự loại bỏ query injection.
+HMAC signs bytes per contract. It is not an all-purpose business validator and cannot automatically strip query injection.
 
-## 2. Những biểu diễn query dễ bị hiểu khác nhau
+## 2. Query Representations Prone to Divergent Interpretation
 
-### 2.1. Duplicate keys — HTTP parameter pollution
+### 2.1. Duplicate Keys — HTTP Parameter Pollution
 
 ```text
 ?tenant=merchant-42&mode=urgent&mode=standard
@@ -66,11 +66,11 @@ HMAC ký các byte theo hợp đồng. Nó không phải validator nghiệp vụ
 ?mode=standard&tenant=merchant-42&mode=urgent
 ```
 
-HTTP URI không định nghĩa quy tắc toàn cục “first value wins” hay “last value wins”. Từng framework, thư viện và cấu hình có thể xử lý khác. Nếu một tham số có ý nghĩa **tenant, quyền, số tiền hoặc chế độ thao tác** là đơn trị, cách làm an toàn là **từ chối trùng tên**.
+HTTP URIs define no global "first value wins" or "last value wins" rule. Each framework, library, and configuration can behave differently. If a parameter governing **tenant, permission, amount, or operation mode** is single-valued, the safe choice is **rejecting duplicate names**.
 
-Tham số đa trị như `tag=a&tag=b` vẫn có thể hợp lệ, nhưng API phải quy định rõ có cho trùng tên không, có giữ thứ tự không, giá trị rỗng có hợp lệ không và canonicalization có bảo toàn tất cả phần tử không.
+Multi-valued parameters like `tag=a&tag=b` can still be valid, provided the API explicitly specifies whether duplicate names are permitted, whether order is preserved, whether empty values are valid, and whether canonicalization retains all elements.
 
-### 2.2. Delimiter `&`, `=` và dấu `?` thứ hai
+### 2.2. Delimiters `&`, `=`, and a Second `?`
 
 ```text
 ?tenant=merchant-42&mode=standard
@@ -80,11 +80,11 @@ Tham số đa trị như `tag=a&tag=b` vẫn có thể hợp lệ, nhưng API ph
 ?tenant=merchant-42?mode=urgent
 ```
 
-Trong nhiều API, `&` ngăn cặp tham số và dấu `=` đầu tiên tách tên/giá trị. Một số parser di sản lại coi `;` là separator, số khác coi nó là dữ liệu. Dấu `?` thứ hai có thể nằm trong query, không mặc nhiên tạo một query mới.
+In many APIs, `&` separates pairs and the first `=` separates name/value. Some legacy parsers treat `;` as a separator while others treat it as data. A second `?` can appear inside a query without starting a new query.
 
-Điểm quyết định không phải ký tự “nên có ý nghĩa gì” trong trí nhớ lập trình viên, mà là **parser của verifier và parser của handler có dùng cùng hợp đồng hay không**.
+The decisive factor is not what a character "ought to mean" in a developer's memory, but **whether the verifier's parser and the handler's parser follow the exact same contract**.
 
-### 2.3. Percent-encoding và thứ tự decode
+### 2.3. Percent-Encoding and Decoding Order
 
 ```text
 %26 -> &        %3D -> =
@@ -92,32 +92,32 @@ Trong nhiều API, `&` ngăn cặp tham số và dấu `=` đầu tiên tách t�
 %2B -> +        %20 -> space
 ```
 
-Ví dụ:
+Example:
 
 ```text
 ?tenant=merchant-42%26mode%3Durgent&mode=standard
 ```
 
-Nếu parser tách thành cặp tham số **trước**, rồi percent-decode **từng value**, `%26mode%3Durgent` là một phần dữ liệu trong `tenant`. Nhưng nếu middleware percent-decode **toàn bộ query trước khi split**, dữ liệu có thể thành:
+If the parser splits into pairs **first**, and then percent-decodes **each value**, `%26mode%3Durgent` stays data inside `tenant`. However, if middleware percent-decodes **the entire query before splitting**, the string becomes:
 
 ```text
 ?tenant=merchant-42&mode=urgent&mode=standard
 ```
 
-và sinh ra tham số `mode` mới. Một bước decode không đúng chỗ có thể thay đổi **cấu trúc** thay vì chỉ thay cách biểu diễn value.
+creating a brand-new `mode` parameter. A decode step in the wrong place changes **structure** rather than merely decoding a value representation.
 
-### 2.4. Double encoding — giải mã qua nhiều hop
+### 2.4. Double Encoding — Decoding Across Multiple Hops
 
 ```text
 %2526 --decode 1--> %26 --decode 2--> &
 %253D --decode 1--> %3D --decode 2--> =
 ```
 
-Nếu gateway decode trước khi forward và backend lại decode thêm, chuỗi không chứa dấu `&` ban đầu có thể biến thành separator. Cần định nghĩa điểm và số lần decode trong hợp đồng, tránh tự xử lý khác nhau qua nhiều lớp.
+If a gateway decodes before forwarding and the backend decodes again, a string initially free of `&` turns into a separator. Define the exact decode point and decode count in the contract, avoiding differing behavior across layers.
 
-### 2.5. `+`, `%20` và form encoding
+### 2.5. `+`, `%20`, and Form Encoding
 
-Trong URI tổng quát, `+` là ký tự cộng. Trong quy tắc `application/x-www-form-urlencoded`, `+` thường biểu diễn **dấu cách**, còn `%2B` biểu diễn **dấu cộng**:
+In generic URIs, `+` is the plus character. Under `application/x-www-form-urlencoded`, `+` typically represents **a space**, whereas `%2B` represents **a literal plus**:
 
 ```text
 ?q=hello+world
@@ -125,9 +125,9 @@ Trong URI tổng quát, `+` là ký tự cộng. Trong quy tắc `application/x-
 ?q=hello%2Bworld
 ```
 
-Những chuỗi đó **khác raw bytes**, và kết quả parse tùy cách encoding mà API công bố. Java `URLEncoder` sử dụng quy tắc **form encoding**, không phải bộ canonicalization URI phổ quát.
+These strings have **different raw bytes**, and parsing depends on the encoding published by the API. Java's `URLEncoder` follows **form-encoding** rules, not universal URI canonicalization.
 
-### 2.6. Tên tham số, giá trị rỗng và khác biệt parser
+### 2.6. Parameter Names, Empty Values, and Parser Differences
 
 ```text
 ?tenant=merchant-42
@@ -138,11 +138,11 @@ Những chuỗi đó **khác raw bytes**, và kết quả parse tùy cách encod
 ?tenant=merchant-42&&mode=standard
 ```
 
-Các input trên có cấu trúc khác nhau. Một số parser sẽ đối xử `tenant` và `Tenant` giống nhau; số khác phân biệt. Có hệ thống phân biệt “không có `=`” với “có `=` nhưng value rỗng”, số khác nhập chúng lại thành một trường.
+These inputs differ structurally. Some parsers equate `tenant` and `Tenant`; others treat them as distinct. Some systems distinguish "missing `=`" from "present `=` with empty value," while others merge them.
 
-Với API yêu cầu tính chính xác bảo mật, hãy chọn **cú pháp duy nhất hoặc một số biểu diễn được công bố**; từ chối những trường hợp ngoài hợp đồng thay vì lặng lẽ đoán.
+For security-critical APIs, pick **a single syntax or published set of representations**; reject out-of-contract cases instead of guessing silently.
 
-### 2.7. Xung đột giữa query, header và body
+### 2.7. Conflicts Across Query, Header, and Body
 
 ```text
 Query:  ?tenant=merchant-42
@@ -150,50 +150,50 @@ Header: X-Tenant-Id: merchant-99
 Body:   {"tenant":"merchant-99"}
 ```
 
-Nếu verifier lấy tenant từ query nhưng handler lại lấy từ header/body, nguy cơ không chỉ nằm ở encoding mà là **nguồn sự thật khác nhau**. API cần chỉ định trường **có hiệu lực**, ký các trường có ảnh hưởng đến semantics theo hợp đồng và kiểm tra tenant đã chọn với quyền server-side. Không tin `X-Role`/`X-Scope`/`X-Tenant-Id` chỉ vì request có chữ ký đúng trên **một phần khác**.
+If the verifier takes the tenant from the query while the handler reads it from a header or body, the risk is not just encoding—it is **diverging sources of truth**. The API must designate the **authoritative** field, sign all semantically influential fields per contract, and verify the selected tenant against server-side permissions. Never trust `X-Role`/`X-Scope`/`X-Tenant-Id` solely because the request carries a valid signature over **a different part**.
 
-## 3. Vì sao HMAC đúng vẫn chưa đủ?
+## 3. Why a Valid HMAC Alone Is Insufficient
 
-HMAC bảo vệ những byte **được chọn để ký**, không tự chứng minh những byte đó có ý nghĩa hợp lệ.
+HMAC protects the bytes **selected for signing**; it does not prove those bytes are semantically valid.
 
-**Trường hợp A — Bên tấn công sửa raw query sau khi ký.** Nếu `tenant=merchant-42` đã được HMAC bao phủ và bị đổi thành `merchant-99`, verifier dựng canonical request từ raw target thực nhận sẽ cho MAC khác. Đây là tác dụng của HMAC.
+**Case A — Attacker alters raw query after signing.** If `tenant=merchant-42` is covered by HMAC and changed to `merchant-99`, the verifier reconstructing the canonical request from the received raw target produces a different MAC. That is what HMAC prevents.
 
-**Trường hợp B — Client có secret tự ký query nhập nhằng.** Một client hợp lệ vẫn có thể ký `?tenant=merchant-42&mode=urgent&mode=standard`. MAC khớp **không** làm duplicate key trở nên hợp lệ. Server vẫn phải kiểm tra query schema và quyền.
+**Case B — Client holding the secret signs an ambiguous query.** A valid client can still sign `?tenant=merchant-42&mode=urgent&mode=standard`. A matching MAC does **not** make duplicate keys valid. The server must still enforce query schema and authorization.
 
-**Trường hợp C — Verifier ký subset nhưng handler đọc cả query.** Nếu verifier chỉ giữ `mode=standard`, bỏ một `mode=urgent` trùng tên, MAC có thể kiểm chứng dữ liệu đã bị **lọc mất thông tin** trong khi business handler thực thi giá trị khác.
+**Case C — Verifier signs a subset while handler reads the full query.** If the verifier retains only `mode=standard` and drops a duplicate `mode=urgent`, the MAC validates data from which **information was stripped**, while the business handler executes the other value.
 
-**Trường hợp D — Gateway biến đổi trước/sau xác minh.** Sắp xếp query, decode separator hoặc append tham số có thể làm MAC sai, hoặc làm backend xử lý request khác với request đã được xác minh.
+**Case D — Gateway mutates before/after verification.** Reordering queries, decoding delimiters, or appending parameters can break the MAC or cause the backend to process a different request than what was verified.
 
-### 3.1. Ba chiến lược canonical query
+### 3.1. Three Canonical Query Strategies
 
-| Chiến lược | Canonical bytes | Rủi ro cần kiểm soát |
+| Strategy | Canonical bytes | Risks to control |
 | --- | --- | --- |
-| **Raw target** | Ký đúng path + `?` + raw query tại điểm xác minh. | Gateway phải bảo toàn representation; vẫn phải validate parser và authorization. |
-| **Parsed/canonical query** | Parse tất cả cặp name/value, áp dụng thứ tự và encoding chuẩn, serialize lại. | Key trùng, multi-value, empty, plus/space, Unicode, percent-decoding, sort theo byte nào. |
-| **Subset tham số** | Chỉ ký trường được chỉ định. | Mọi trường không ký **không được** ảnh hưởng đến route, quyền hay nghiệp vụ; nếu có, phải từ chối hoặc ký thêm. |
+| **Raw target** | Signs exact path + `?` + raw query at verification point. | Gateway must preserve representation; still must enforce parser validation and authorization. |
+| **Parsed/canonical query** | Parses all name/value pairs, applies standard ordering and encoding, re-serializes. | Duplicate keys, multi-value, empty, plus/space, Unicode, percent-decoding, sort byte basis. |
+| **Parameter subset** | Signs only designated fields. | Any unsigned field **must not** affect routing, authorization, or business logic; otherwise reject or sign it too. |
 
-Không có một canonical query chung cho mọi dịch vụ HMAC. Bài này chọn mô hình **raw target với schema chặt**, thích hợp để minh họa kiểm soát query injection.
+No single canonical query suits every HMAC service. This lesson chooses **raw target with a strict schema**, well suited to demonstrating query-injection controls.
 
-## 4. Hợp đồng ký `query-strict-v1`
+## 4. Signing Contract `query-strict-v1`
 
-Giả sử API công bố:
+Suppose the API publishes:
 
 ```text
 POST /v1/payouts?tenant=<tenantId>&mode=<mode>
 ```
 
-Quy tắc của **hợp đồng giáo dục** này:
+Rules of this **educational contract**:
 
-1. Method exact `POST`, path exact `/v1/payouts`; không hỗ trợ method override.
-2. Raw query phải có **đúng hai cặp, đúng thứ tự**: `tenant` trước, `mode` sau. Không unknown parameter, duplicate, cặp rỗng hoặc dấu `?` bổ sung.
-3. `tenantId` dài 1–64 ký tự, chỉ `[A-Za-z0-9_-]`. `mode` thuộc `standard` hoặc `urgent`. Đây là chính sách API mẫu, không phải hạn chế phổ quát của HTTP.
-4. Không chấp nhận percent-encoding, `;`, space, `+` hay fragment. Vì giá trị hợp lệ chỉ có ASCII an toàn, không cần decode để tạo tenant ID.
-5. Content-Type exact `application/json`. Body hash tính từ **byte HTTP payload thực nhận** trước JSON parse/serialize. Hợp đồng này chỉ nhận Content-Encoding vắng mặt hoặc `identity`.
-6. `clientId`, `keyId`, timestamp/nonce, audience, method, raw target và body hash nằm trong chữ ký.
-7. Header liên quan đến ký phải là **một giá trị duy nhất**, không có CR/LF hoặc duplicate mơ hồ.
-8. Verifier và handler phải dùng **cùng một giá trị validated tenant/mode**; không parse lại query bằng quy tắc khác sau khi xác minh.
+1. Exact method `POST`, exact path `/v1/payouts`; no method overrides supported.
+2. Raw query must contain **exactly two pairs in exact order**: `tenant` first, `mode` second. No unknown parameters, duplicates, empty pairs, or extra `?`.
+3. `tenantId` is 1–64 characters from `[A-Za-z0-9_-]`. `mode` is `standard` or `urgent`. This is a sample API policy, not a universal HTTP restriction.
+4. No percent-encoding, `;`, spaces, `+`, or fragments accepted. Because valid values contain only safe ASCII, no decoding is needed for tenant IDs.
+5. Exact Content-Type `application/json`. Body hash is computed from **received HTTP payload bytes** prior to JSON parsing/re-serialization. This contract accepts only absent or `identity` Content-Encoding.
+6. `clientId`, `keyId`, timestamp/nonce, audience, method, raw target, and body hash are included in the signature.
+7. Signed headers must each be **single-valued**, with no CR/LF or ambiguous duplicates.
+8. Verifier and handler must use **the exact same validated tenant/mode values**; never re-parse the query with different rules after verification.
 
-Request minh họa:
+Illustrative request:
 
 ```http
 POST /v1/payouts?tenant=merchant-42&mode=standard HTTP/1.1
@@ -209,9 +209,9 @@ X-Signature: <base64url-hmac-sha256>
 {"amount":120000,"currency":"VND"}
 ```
 
-Timestamp cố định và chuỗi `<...>` chỉ là placeholder để giải thích; request thực phải dùng thời gian hiện tại và chữ ký tính từ shared secret.
+The fixed timestamp and `<...>` strings are merely placeholders for explanation; real requests must use the current time and a signature computed from the shared secret.
 
-### 4.1. Canonical request 11 dòng
+### 4.1. 11-Line Canonical Request
 
 ```text
 HMAC-SHA256
@@ -227,45 +227,45 @@ application/json
 BVLOV3evw9S3Zewpz5JgYQ
 ```
 
-| Dòng | Trường | Quy tắc |
+| Line | Field | Rule |
 | --- | --- | --- |
-| 1 | `HMAC-SHA256` | Nhãn thuật toán; Java JCA dùng `HmacSHA256`. |
-| 2 | `query-strict-v1` | Phiên bản chốt grammar và encoding. |
-| 3 | `payments-api-prod` | Audience đáng tin từ cấu hình server/registry. |
-| 4–5 | Client ID, key ID | Được ký và tra đúng credential; chưa xác thực trước MAC. |
-| 6 | `POST` | Method được ký, không chấp nhận override. |
-| **7** | Raw target | Toàn bộ `/v1/payouts?...` đúng grammar, **không bỏ query parameter**. |
-| 8 | `application/json` | Header Content-Type đã kiểm tra. |
-| 9 | Base64URL(SHA-256(exact body)) | Băm byte payload, không tái serialize JSON. |
-| 10 | Unix epoch seconds | Timestamp ký kèm để kiểm soát tuổi request. |
-| 11 | Nonce | Base64URL không padding của 16 byte ngẫu nhiên. |
+| 1 | `HMAC-SHA256` | Algorithm label; Java JCA uses `HmacSHA256`. |
+| 2 | `query-strict-v1` | Version pinning grammar and encoding. |
+| 3 | `payments-api-prod` | Trusted audience from server configuration/registry. |
+| 4–5 | Client ID, key ID | Signed and looked up for credential; not yet authenticated before MAC. |
+| 6 | `POST` | Signed method; overrides rejected. |
+| **7** | Raw target | Full `/v1/payouts?...` matching grammar, **never omitting query parameters**. |
+| 8 | `application/json` | Validated Content-Type header. |
+| 9 | Base64URL(SHA-256(exact body)) | Hashes payload bytes without JSON re-serialization. |
+| 10 | Unix epoch seconds | Signed timestamp to bound request age. |
+| 11 | Nonce | Unpadded Base64URL of 16 random bytes. |
 
-Hợp đồng nối các trường bằng **một LF (`\n`)**, UTF-8, **không có LF cuối** và cấm CR/LF trong trường ký. MAC HMAC-SHA256 có 32 byte, biểu diễn Base64URL không padding dài 43 ký tự.
+The contract joins fields with **a single LF (`\n`)**, UTF-8, **no trailing LF**, and forbids CR/LF inside signed fields. The HMAC-SHA256 MAC is 32 bytes, encoded as 43 characters in unpadded Base64URL.
 
-**Lưu ý:** raw query được ký nguyên vẹn không có nghĩa backend được tùy tiện diễn giải nó. Backend chỉ được xử lý một **ValidatedQuery** đã qua grammar và kiểm tra HMAC/authorization.
+**Note:** signing the raw query verbatim does not allow the backend to interpret it arbitrarily. The backend may process only a **ValidatedQuery** that passed grammar, HMAC, and authorization checks.
 
-### 4.2. Vì sao không sort query trong ví dụ?
+### 4.2. Why Not Sort the Query in This Example?
 
-Có các giao thức chọn **sắp xếp name/value** khi canonicalize. Điều đó có thể hợp lệ nếu công bố rõ sort trước/sau encoding, xử lý duplicate, multivalue, empty/null, `+`, Unicode, percent-encoding. Ở đây thứ tự cố định giúp loại bỏ nhập nhằng. Đổi sang cơ chế sort cần phiên bản/test vector mới; server không được tự sắp query của client đã ký raw target.
+Some protocols choose to **sort names/values** during canonicalization. That can be valid if sorting before/after encoding, duplicates, multivalues, empty/null, `+`, Unicode, and percent-encoding are all explicitly specified. Here, fixed ordering eliminates ambiguity. Switching to sorting requires a new version and test vectors; the server must never silently sort queries for clients signing raw targets.
 
-## 5. Xây query từ dữ liệu không đáng tin
+## 5. Building Queries from Untrusted Input
 
-### 5.1. Không nối trực tiếp giá trị tùy ý
+### 5.1. Never Concatenate Arbitrary Values Directly
 
 ```java
 String target = "/v1/search?q=" + searchInput;
-// searchInput = "hello&admin=true" tạo thêm query parameter.
+// searchInput = "hello&admin=true" injects an extra query parameter.
 ```
 
-Với API có query value tự do (ví dụ chuỗi tìm kiếm Unicode), nên:
+For APIs with free-form query values (e.g., Unicode search strings):
 
-1. Lấy input như **giá trị** theo schema, không như một đoạn query string đã được kiểm tra.
-2. Sử dụng URI builder có API thêm **tên và giá trị riêng rẽ**; chọn rõ cách percent-encode, UTF-8 và quy tắc form encoding hay URI encoding.
-3. Tạo raw request-target cuối cùng rồi ký **chính xác byte sẽ gửi**, không ký một chuỗi Map trước khi HTTP client tự biến đổi.
-4. Ở phía nhận, kiểm tra mọi tham số, duplicate và encoding theo **cùng hợp đồng** rồi mới dùng giá trị.
-5. Nếu có proxy/gateway biến đổi query, chọn điểm xác minh đảm bảo **effective query không thể đổi nghĩa sau verify**.
+1. Treat input as a **value** per schema, never as a pre-validated query fragment.
+2. Use a URI builder with APIs adding **name and value separately**; explicitly choose percent-encoding, UTF-8, and form- vs. URI-encoding rules.
+3. Build the final raw request-target and sign **the exact bytes that will be sent**, rather than signing a Map before the HTTP client mutates it.
+4. On the receiving side, check every parameter, duplicate, and encoding under **the same contract** before using values.
+5. If a proxy/gateway transforms queries, place verification where **the effective query cannot change meaning post-verification**.
 
-Ví dụ Java `URLEncoder` cho quy tắc **application/x-www-form-urlencoded**:
+Java `URLEncoder` example for **`application/x-www-form-urlencoded`** rules:
 
 ```java
 import java.net.URLEncoder;
@@ -274,12 +274,12 @@ import java.nio.charset.StandardCharsets;
 String input = "trà & bánh";
 String encoded = URLEncoder.encode(input, StandardCharsets.UTF_8);
 String target = "/v1/search?q=" + encoded;
-// URLEncoder dùng '+' cho dấu cách. Server phải giải mã theo cùng hợp đồng.
+// URLEncoder uses '+' for space. The server must decode under the same contract.
 ```
 
-**Không encode toàn bộ URL** bằng `URLEncoder`: nó không phải bộ chuẩn hóa mọi URI, có thể biến dấu `/`, `?` hoặc `&` cấu trúc thành dữ liệu. Với hợp đồng `query-strict-v1`, tenant và mode chỉ có ASCII theo allowlist nên không cần percent-encoding; input có `&`, `%` hoặc dấu cách bị từ chối.
+**Never encode an entire URL** with `URLEncoder`: it is not a general URI normalizer and turns structural `/`, `?`, or `&` into data. Under `query-strict-v1`, `tenant` and `mode` allow only safe ASCII so no percent-encoding is needed; inputs with `&`, `%`, or spaces are rejected.
 
-### 5.2. Parse một lần và chuyển validated query xuyên các lớp
+### 5.2. Parse Once and Pass the Validated Query Through All Layers
 
 ```text
 Raw request-target + method + body
@@ -291,22 +291,22 @@ Strict parser -> ValidatedQuery(tenant, mode)
             |
             +----> authenticated principal / tenant authorization
             |
-            +----> handler dùng cùng ValidatedQuery
+            +----> handler uses the exact same ValidatedQuery
 ```
 
-Cách này tránh verifier dùng `getParameter("tenant")` từ parser A nhưng handler lại đọc từ parser B với quy tắc khác. Nếu các lớp buộc phải parse lại, cần chứng minh chúng tương thích bằng test vector và kiểm tra route/effective resource cuối cùng.
+This avoids the verifier reading `getParameter("tenant")` from parser A while the handler reads from parser B under different rules. If layers must re-parse, prove compatibility with test vectors and verify the final route/effective resource.
 
-### 5.3. Chữ ký trong query hay trong header?
+### 5.3. Signature in Query vs. in Header?
 
-Ví dụ đặt chữ ký ở **`X-Signature`**, không đặt trong query. Nếu API thật sử dụng `?sig=...`, phải quy định cách loại chính xác **một** `sig` khỏi canonical input, xử lý duplicate `sig`, thứ tự và encoding; không xóa tất cả tham số không rõ tên. Ký query mà chứa chính signature gây vòng tự tham chiếu nếu không có quy tắc loại trừ cụ thể.
+This example places the signature in **`X-Signature`**, not in the query. If a real API uses `?sig=...`, you must specify how to strip **exactly one** `sig` from canonical input, handle duplicate `sig`, ordering, and encoding—never delete all unknown parameter names. Signing a query containing the signature itself creates self-reference without explicit exclusion rules.
 
-Đặt MAC trong header thường đơn giản hơn và giảm nguy cơ chữ ký xuất hiện trong URL log, history, telemetry hoặc các nơi lưu URL.
+Placing the MAC in a header is usually simpler and lowers the risk of signatures leaking into URL logs, browser histories, telemetry, or URL caches.
 
-## 6. Java 17: từ chối query injection trước khi xử lý
+## 6. Java 17: Rejecting Query Injection Before Processing
 
-Ví dụ này sử dụng JDK 17+ và chỉ các API chuẩn. Nó **không phải HTTP server hoàn chỉnh**: mô phỏng dữ liệu request đã được lấy tại một ranh giới tin cậy và hai phía có cùng secret. Trọng tâm là bộ parser chỉ chấp nhận đúng raw target đã công bố, không bỏ tham số lạ hoặc lựa chọn giá trị đầu/cuối của duplicate key.
+This example uses JDK 17+ and standard APIs only. It is **not a complete HTTP server**: it simulates request data captured at a trust boundary where both sides share a secret. The focus is a parser accepting only the published raw target, never dropping unknown parameters or choosing first/last duplicate values.
 
-### 6.1. Chương trình đầy đủ
+### 6.1. Complete Program
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -364,8 +364,8 @@ public final class QueryInjectionHmacDemo {
             throw new IllegalArgumentException("Invalid raw target");
         }
 
-        // matches() kiểm tra TOÀN BỘ target. Mọi key trùng, unknown
-        // param, percent-encoded delimiter đều bị từ chối.
+        // matches() checks the ENTIRE target. Duplicate keys, unknown
+        // params, and percent-encoded delimiters are all rejected.
         Matcher matcher = TARGET.matcher(rawTarget);
         if (!matcher.matches()) {
             throw new IllegalArgumentException("Invalid query grammar");
@@ -401,7 +401,7 @@ public final class QueryInjectionHmacDemo {
 
     static String canonical(RequestData request, String hash) {
         parseStrict(request);
-        // Chính xác 11 trường, nối LF, không có LF ở cuối.
+        // Exactly 11 fields, LF-joined, no trailing LF.
         return String.join("\n",
                 "HMAC-SHA256", "query-strict-v1", AUDIENCE,
                 request.clientId(), request.keyId(), request.method(),
@@ -468,7 +468,7 @@ public final class QueryInjectionHmacDemo {
     public static void main(String[] args)
             throws GeneralSecurityException {
         SecureRandom random = new SecureRandom();
-        byte[] secret = new byte[32]; // Chỉ mô phỏng cấp phát.
+        byte[] secret = new byte[32]; // Simulates provisioning only.
         random.nextBytes(secret);
         byte[] nonceBytes = new byte[16];
         random.nextBytes(nonceBytes);
@@ -511,7 +511,7 @@ public final class QueryInjectionHmacDemo {
 }
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 Original signature valid: true
@@ -521,23 +521,23 @@ Encoded separator rejected: true
 Unknown parameter rejected: true
 ```
 
-**Phân tích:** Khi `tenant` đổi từ `merchant-42` sang `merchant-99`, cú pháp vẫn hợp lệ nhưng **MAC cũ sai**. Khi có duplicate `mode`, encoded separator hoặc unknown `debug`, `parseStrict` từ chối **toàn bộ raw target** trước khi có thể thực thi thao tác. Hàm `verifyMac` tính MAC từ raw target **thực nhận**, không từ một Map đã mất thông tin thứ tự hoặc duplicate.
+**Analysis:** When `tenant` changes from `merchant-42` to `merchant-99`, syntax stays valid yet **the old MAC fails**. When duplicate `mode`, encoded separators, or unknown `debug` appear, `parseStrict` rejects **the entire raw target** before an operation can run. `verifyMac` computes the MAC from the **actually received** raw target, never from a Map that discarded order or duplicates.
 
-**Giới hạn có chủ đích:** Code không đọc trực tiếp HTTP headers, không kiểm tra Content-Encoding, duplicate header, timestamp có trong cửa sổ, nonce store, trạng thái key trong registry hoặc quyền theo tenant. Phía server thật phải đọc byte request tại điểm kiểm tra đáng tin cậy, tra secret theo `(clientId, keyId)`, chống replay và phân quyền; không nhận canonical string do client gửi làm nguồn dữ liệu chính.
+**Intentional limitations:** The code does not directly read HTTP headers, verify Content-Encoding, duplicate headers, timestamp skew, nonce stores, key status in a registry, or per-tenant authorization. A real server must read request bytes at a trusted inspection point, look up the secret by `(clientId, keyId)`, prevent replays, and authorize—never accepting a client-sent canonical string as the source of truth.
 
-### 6.2. Schema hợp lệ, MAC hợp lệ và quyền hợp lệ là ba điều kiện riêng
+### 6.2. Valid Schema, Valid MAC, and Valid Permission Are Three Separate Conditions
 
 ```text
 Query syntax valid
     AND registered credential + signature valid
     AND timestamp fresh + nonce unused
     AND authorized principal for tenant/mode/action
-    => request có thể được xử lý
+    => request may be processed
 ```
 
-Một client có shared secret đúng vẫn có thể **tự ký** request `tenant=merchant-99`. Vì thế MAC hợp lệ không có nghĩa `merchant-99` thuộc quyền của client.
+A client holding a valid shared secret can still **sign** a request for `tenant=merchant-99`. Hence a valid MAC does not mean `merchant-99` belongs to the client.
 
-## 7. Proxy/gateway: query nào đã được ký?
+## 7. Proxies/Gateways: Which Query Was Signed?
 
 ```mermaid
 sequenceDiagram
@@ -546,54 +546,54 @@ sequenceDiagram
     participant V as HMAC verifier
     participant B as Business service
     C->>G: POST /v1/payouts?tenant=merchant-42&mode=standard
-    Note over G: Có thể sort, decode, append hoặc filter query
-    G->>V: Raw target tại điểm verify
+    Note over G: May sort, decode, append, or filter query
+    G->>V: Raw target at verification point
     V->>V: Validate grammar, build canonical, verify MAC
-    alt Sai grammar/MAC
-        V-->>C: 400/401 theo hợp đồng
-    else Hợp lệ
-        V->>B: Principal + validated query qua kênh tin cậy
+    alt Invalid grammar/MAC
+        V-->>C: 400/401 per contract
+    else Valid
+        V->>B: Principal + validated query over trusted channel
         B->>B: Authorize effective tenant/operation
     end
 ```
 
-| Thao tác trung gian | Ví dụ trước/sau | Hậu quả |
+| Intermediate operation | Before/after example | Consequence |
 | --- | --- | --- |
-| Đổi thứ tự | `tenant=m42&mode=standard` → `mode=standard&tenant=m42` | Query không đúng grammar v1 và khác byte đã ký. |
-| Thêm key | `...&mode=standard` → `...&mode=standard&debug=true` | Không được lọc key lạ rồi tiếp tục verify bản rút gọn. |
-| Decode separator | `%26mode%3Durgent` → `&mode=urgent` | Value biến thành cú pháp mới nếu decode toàn query trước split. |
-| Gộp duplicate | `mode=urgent&mode=standard` → `mode=standard` | Mất thông tin request gốc có hai giá trị. |
-| Form encoding | `q=a+b` → `q=a%20b` | Khác raw bytes dù có thể tương đương với parser form. |
-| Rewrite path | `/public/v1/payouts` → `/v1/payouts` | Client và verifier có raw target khác nhau. |
-| Chuyển HTTP version | HTTP/1.1 request-target → HTTP/2 `:path` | Cần mapping chính xác method và raw target ở trust boundary. |
+| Reordering | `tenant=m42&mode=standard` → `mode=standard&tenant=m42` | Query violates v1 grammar and differs from signed bytes. |
+| Adding a key | `...&mode=standard` → `...&mode=standard&debug=true` | Must not strip unknown keys and verify the reduced query. |
+| Decoding delimiter | `%26mode%3Durgent` → `&mode=urgent` | Value turns into new syntax if whole query is decoded before splitting. |
+| Merging duplicates | `mode=urgent&mode=standard` → `mode=standard` | Loses evidence that original request held two values. |
+| Form encoding | `q=a+b` → `q=a%20b` | Raw bytes differ even though form parsers equate them. |
+| Path rewrite | `/public/v1/payouts` → `/v1/payouts` | Client and verifier see different raw targets. |
+| HTTP version bridging | HTTP/1.1 request-target → HTTP/2 `:path` | Requires accurate method and raw target mapping at trust boundary. |
 
-**Xác minh tại gateway:** gateway kiểm tra trước rewrite/parse làm mất thông tin, claim nonce và truyền authenticated principal cùng validated operation tới backend qua kênh đáng tin có bảo vệ. Edge phải xóa header principal do internet tự gửi.
+**Verify at the gateway:** the gateway validates before lossy rewrites/parsing, claims the nonce, and passes the authenticated principal and validated operation to the backend over a protected trusted channel. The edge must strip internet-supplied principal headers.
 
-**Xác minh tại backend:** gateway phải giữ được raw target đã ký hoặc cung cấp metadata gốc được thiết lập lại theo cơ chế nội bộ chống giả mạo. Backend không tự tin `X-Original-URI` do client có thể gửi vào từ internet.
+**Verify at the backend:** the gateway must preserve the signed raw target or supply original metadata reconstructed via a tamper-resistant internal mechanism. The backend must never trust `X-Original-URI` sent from the internet by clients.
 
-Nếu gateway xóa tham số trước verifier, verifier **không thể tự suy ra** rằng request nguyên gốc không có nó. Hợp đồng phải chọn rõ ai là bên nhận/kiểm tra query có thẩm quyền và cách chuyển dữ liệu sau verify đến handler.
+If the gateway strips a parameter before the verifier, the verifier **cannot deduce** that the original request omitted it. The contract must establish who authoritatively receives/validates the query and how verified data passes to the handler.
 
-### 7.1. HTTP client cũng có thể tự thay raw query
+### 7.1. HTTP Clients Can Also Mutate Raw Queries
 
-Một SDK có thể nhận Map tham số rồi tự sắp xếp, percent-encode hoặc chuyển dấu `+` khi phát request. **Ký Map trước khi builder tạo URL cuối cùng** có thể cho signature không khớp.
+An SDK might accept a parameter Map and automatically sort, percent-encode, or transform `+` when issuing the request. **Signing the Map before the builder generates the final URL** can yield signature mismatches.
 
-Đối với SDK HMAC, cần ký **request-target thực sự được gửi**, hoặc cung cấp một component duy nhất chịu trách nhiệm cả canonicalization lẫn HTTP transport. Kiểm thử nên quan sát raw request ở đầu ra HTTP client, không chỉ unit test hàm build query.
+For an HMAC SDK, sign **the actual outgoing request-target**, or encapsulate canonicalization and HTTP transport in one component. Tests should inspect the raw request emitted by the HTTP client, not only unit-test the query-building helper.
 
-## 8. Quy trình xác thực và chống replay đầy đủ
+## 8. Complete Authentication and Anti-Replay Flow
 
-HMAC chỉ có ý nghĩa khi được đặt trong **một chuỗi kiểm soát đầy đủ**. Với API `POST /v1/payouts`, server có thể thực hiện:
+HMAC is meaningful only inside **a complete control chain**. For `POST /v1/payouts`, the server can execute:
 
-1. **Tiếp nhận và giới hạn:** kiểm tra cú pháp HTTP, kích thước request/query/body, framing, header ký trùng, method và Content-Type; bảo vệ parser khỏi trường mơ hồ. Không cho business handler xử lý trước.
-2. **Validate query theo hợp đồng:** lấy raw request-target tại ranh giới xác minh đã chọn; kiểm tra toàn bộ query đúng schema. Dùng một `ValidatedQuery` bất biến cho các bước sau.
-3. **Tra credential:** đọc `clientId`, `keyId` như **lời khai chưa được xác thực**; tra registry theo **cặp (clientId, keyId)**, đối chiếu audience `payments-api-prod`, tình trạng key, thời hạn và thuật toán `HmacSHA256`. Secret lấy từ kho server, không lấy từ request.
-4. **Kiểm tra timestamp:** cho phép chênh lệch, ví dụ **±300 giây**, với đồng hồ server đã được đồng bộ. Timestamp phải nằm trong MAC; trước khi HMAC đúng chưa được coi là đáng tin.
-5. **Dựng lại canonical và tính HMAC:** hash exact body bytes, kiểm tra `X-Content-SHA256`, dùng method/raw target/content-type/client/key/timestamp/nonce đúng hợp đồng; tính MAC với secret đã đăng ký. Decode Base64URL signature và so sánh **byte MAC** bằng `MessageDigest.isEqual`.
-6. **Chống replay:** sau khi MAC đúng, ghi nonce một lần qua kho dùng chung với thao tác **put-if-absent nguyên tử**. Từ chối nonce đã dùng hoặc khi không thể đảm bảo uniqueness.
-7. **Tạo authenticated client principal:** scopes/tenants/owner/audience lấy từ registry quản lý server-side, không phải header `X-Role` hay query do client tự khai.
-8. **Authorization:** kiểm tra `payouts:create`, tenant được phép, mode được phép và business state của tài nguyên; sử dụng **chính validated query đã ký**.
-9. **Xử lý nghiệp vụ:** với payout/transfer, thực thi transaction và idempotency theo yêu cầu để tránh tạo trùng giao dịch.
+1. **Ingress and bounds:** check HTTP syntax, request/query/body sizes, framing, duplicate signed headers, method, and Content-Type; protect parsers from ambiguous fields. Do not invoke the business handler prematurely.
+2. **Validate query per contract:** extract raw request-target at the chosen verification boundary; validate the entire query against the schema. Use an immutable `ValidatedQuery` for subsequent steps.
+3. **Look up credential:** treat `clientId`, `keyId` as **unverified claims**; look up the registry by **pair `(clientId, keyId)`**, checking audience `payments-api-prod`, key state, expiration, and algorithm `HmacSHA256`. Load the secret from server storage, never from the request.
+4. **Check timestamp:** allow skew, e.g., **±300 seconds**, against a synchronized server clock. Timestamp must be covered by the MAC; never trust it before the HMAC verifies.
+5. **Rebuild canonical and compute HMAC:** hash exact body bytes, check `X-Content-SHA256`, use method/raw target/content-type/client/key/timestamp/nonce per contract; compute MAC with the registered secret. Decode the Base64URL signature and compare **MAC bytes** with `MessageDigest.isEqual`.
+6. **Anti-replay:** after the MAC passes, record the nonce once in a shared store using an **atomic put-if-absent** operation. Reject used nonces or when uniqueness cannot be guaranteed.
+7. **Construct authenticated client principal:** read scopes/tenants/owner/audience from the server-managed registry, not from `X-Role` headers or caller-supplied queries.
+8. **Authorization:** check `payouts:create`, permitted tenant, permitted mode, and resource business state using **the exact signed validated query**.
+9. **Business processing:** for payouts/transfers, enforce transactions and required idempotency to prevent duplicate transactions.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```text
 received = parseHttpRequestWithLimits()
@@ -619,129 +619,126 @@ if !authorize(principal, validated.tenant, validated.mode, "payouts:create"):
 createPayoutWithIdempotency(principal, validated, received.body)
 ```
 
-Khi chấp nhận timestamp lệch ±300 giây, request được nhận ở ranh giới sớm nhất có thể còn hợp lệ gần **600 giây** sau đó; TTL nonce ví dụ **610 giây kể từ lúc claim** có một biên nhỏ. Kho nonce phải dùng chung cho nhiều instance và thao tác claim nguyên tử (`SET ... NX EX` trong Redis là một ví dụ), không được dùng `GET` rồi `SET` tách rời.
+When allowing ±300 seconds of timestamp skew, a request arriving at the earliest boundary can remain valid for nearly **600 seconds** afterward; a nonce TTL of e.g. **610 seconds from claim** leaves a small margin. The nonce store must be shared across instances with atomic claims (Redis `SET ... NX EX` is one example); never split `GET` then `SET`.
 
-### 8.1. Ba lớp bảo vệ khác nhau
+### 8.1. Three Distinct Protection Layers
 
-| Lớp | Câu hỏi được trả lời | Không giải quyết |
+| Layer | Question answered | Does not solve |
 | --- | --- | --- |
-| **Schema/query validation** | Query có cấu trúc và giá trị được phép hay không? | Người gửi có biết secret không. |
-| **HMAC authentication + freshness** | Credential nào đã ký những byte này và request có bị replay không? | Người gửi có quyền trên tenant hay mode cụ thể không. |
-| **Authorization + business idempotency** | Client có quyền thực thi và thao tác đã xử lý trùng chưa? | Không tự kiểm tra chữ ký hoặc raw query integrity. |
+| **Schema/query validation** | Does the query have permitted structure and values? | Whether the sender knows the secret. |
+| **HMAC authentication + freshness** | Which credential signed these bytes and is the request replayed? | Whether the sender has rights to the specific tenant or mode. |
+| **Authorization + business idempotency** | Is the client allowed to execute and has the operation already run? | Does not validate signatures or raw query integrity. |
 
-Nếu client hợp lệ dùng chính secret của mình để ký `tenant=merchant-99`, MAC có thể đúng nhưng authorization vẫn phải từ chối nếu client chỉ được `merchant-42`.
+If a legitimate client uses its own secret to sign `tenant=merchant-99`, the MAC may pass, yet authorization must still reject if the client is allowed only `merchant-42`.
 
-### 8.2. Replay, retry và idempotency
+### 8.2. Replay, Retry, and Idempotency
 
-**Replay** là gửi lại cùng request đã ký với timestamp/nonce cũ; HMAC vẫn có thể đúng. Nonce store dùng chung ngăn lần tiếp theo.
+**Replay** means resending the exact signed request with the old timestamp/nonce; the HMAC may still pass. The shared nonce store blocks subsequent attempts.
 
-**Retry có nonce mới** có HMAC đúng và vượt kiểm tra replay, nhưng cùng payload payout vẫn có thể tạo **hai lần chuyển tiền** nếu nghiệp vụ không có cơ chế idempotency riêng. Cần một `Idempotency-Key` được bảo vệ theo hợp đồng ký hoặc ràng buộc chặt với principal/operation, lưu kết quả và điều phối đồng thời ở tầng giao dịch.
+**A retry with a fresh nonce** has a valid HMAC and passes replay checks, yet the same payout payload can still create **two transfers** unless business logic has its own idempotency mechanism. Bind an `Idempotency-Key` under the signing contract or tightly to the principal/operation, persist outcomes, and coordinate concurrency at the transaction layer.
 
-### 8.3. Key rotation và thay đổi query contract
+### 8.3. Key Rotation and Changing Query Contracts
 
-**Key rotation:** cùng `clientId` nhưng `keyId`/secret khác; server có thể chấp nhận key cũ ở trạng thái `RETIRING` trong cửa sổ chuyển tiếp hữu hạn. Sau khi `REVOKED`, từ chối ngay cả khi MAC toán học còn khớp. Sinh key **mới độc lập**, không chỉ đổi tên key ID.
+**Key rotation:** same `clientId` with a different `keyId`/secret; the server may accept the old key in `RETIRING` state during a bounded transition window. Once `REVOKED`, reject even if the mathematical MAC still matches. Generate **independent fresh keys**, not just new key ID names.
 
-**Contract migration:** thêm parameter mới, đổi sort order, cho phép duplicate/multivalue hoặc encoded Unicode là thay đổi **canonicalization và semantics**. Nên phát hành `query-v2` với quy tắc rõ và test vector mới. Không tự động thử nhiều cách parse query cho đến khi một signature khớp: dễ tạo vùng nhập nhằng giữa các phiên bản.
+**Contract migration:** adding new parameters, changing sort order, allowing duplicates/multivalues, or encoding Unicode changes **canonicalization and semantics**. Publish `query-v2` with clear rules and fresh test vectors. Never automatically try multiple query-parsing methods until one signature matches: that creates ambiguity zones across versions.
 
-## 9. Ma trận kiểm thử query injection trong HMAC
+## 9. Query Injection Test Matrix in HMAC
 
-Các test nên đối chiếu **raw target ở client**, **raw target tại verifier**, **validated tenant/mode**, **operation thật tại handler** và kết quả authorization. Chỉ kiểm tra một status `401` không chỉ ra lỗi là key, body hash, query grammar hay nonce.
+Tests should compare **raw target at client**, **raw target at verifier**, **validated tenant/mode**, **actual operation at handler**, and authorization decision. Asserting only a `401` status does not distinguish whether the failure came from key, body hash, query grammar, or nonce.
 
-| Tình huống | Input/biến thể | Kết quả mong đợi của `query-strict-v1` |
+| Scenario | Input/mutation | Expected outcome under `query-strict-v1` |
 | --- | --- | --- |
-| Request hợp lệ | `?tenant=merchant-42&mode=standard` | Grammar đạt; chữ ký khớp nếu toàn bộ điều kiện khác hợp lệ. |
-| Duplicate mode | `?tenant=merchant-42&mode=urgent&mode=standard` | **Từ chối**; không lấy giá trị đầu/cuối. |
-| Duplicate tenant | `?tenant=merchant-42&tenant=merchant-99&mode=standard` | Từ chối, không chọn tenant tùy ý. |
-| Tham số lạ | `?tenant=merchant-42&mode=standard&debug=true` | Từ chối, không lọc bỏ `debug` rồi xác minh bản rút gọn. |
-| Đảo thứ tự | `?mode=standard&tenant=merchant-42` | Từ chối vì không đúng grammar hợp đồng. |
-| Giá trị rỗng | `?tenant=&mode=standard` | Từ chối. |
-| Thiếu dấu bằng | `?tenant&mode=standard` | Từ chối. |
-| Cặp rỗng | `?tenant=merchant-42&&mode=standard` | Từ chối. |
-| Encoded ampersand | `tenant=merchant-42%26mode%3Durgent` | Từ chối theo grammar ASCII không cho `%`. |
-| Double encoded delimiter | `%2526` hoặc `%253D` trong value | Từ chối, không decode qua nhiều lớp. |
-| Semicolon | `tenant=merchant-42;mode=urgent` | Từ chối, không suy diễn `;` là separator. |
-| Dấu `+`/space | `tenant=merchant+42` / `merchant%2042` | Từ chối theo grammar minh họa. |
-| Tên tham số khác case | `Tenant=merchant-42` | Từ chối. |
-| Query vắng mặt hoặc chỉ có `?` | `/v1/payouts` hoặc `/v1/payouts?` | Từ chối, không gán giá trị mặc định. |
-| Đổi tenant sau ký | `merchant-42` → `merchant-99` giữ MAC cũ | Grammar đúng nhưng **HMAC sai**. |
-| Đổi mode sau ký | `standard` → `urgent` giữ MAC cũ | Grammar đúng nhưng **HMAC sai**. |
-| Client ký tenant ngoài quyền | MAC đúng cho `merchant-99` | Authentication có thể đạt; authorization từ chối, thường `403`. |
-| Gateway thêm hoặc sort tham số | Query tại verifier khác signer | Từ chối/mismatch, không tự normalize ngoài hợp đồng. |
-| Gateway verify rồi rewrite | Backend dùng tenant/action khác | Từ chối hoặc ràng buộc handler vào dữ liệu đã verify. |
-| Body JSON bị biến đổi | Parse rồi serialize lại sau client ký | SHA-256 body/MAC không khớp. |
-| Header trùng | Hai `X-Signature` hoặc hai `X-Client-Id` | Từ chối trước khi xác thực. |
-| Timestamp quá hạn | Quá cũ hoặc quá xa tương lai | Từ chối. |
-| Replay hai node | Gửi cùng nonce đồng thời | Tối đa một lần claim nonce thành công. |
-| Key bị thu hồi | MAC ký bằng key đã `REVOKED` | Từ chối trước khi tạo principal. |
-| Retry nghiệp vụ | Cùng payout nhưng nonce/chữ ký mới | HMAC có thể đúng, **idempotency nghiệp vụ** quyết định có tạo thêm payout không. |
+| Valid request | `?tenant=merchant-42&mode=standard` | Grammar passes; signature matches if all other checks pass. |
+| Duplicate mode | `?tenant=merchant-42&mode=urgent&mode=standard` | **Reject**; do not pick first/last value. |
+| Duplicate tenant | `?tenant=merchant-42&tenant=merchant-99&mode=standard` | Reject; do not pick tenant arbitrarily. |
+| Unknown parameter | `?tenant=merchant-42&mode=standard&debug=true` | Reject; do not strip `debug` and verify reduced query. |
+| Reordered parameters | `?mode=standard&tenant=merchant-42` | Reject because it violates contract grammar. |
+| Empty value | `?tenant=&mode=standard` | Reject. |
+| Missing equals sign | `?tenant&mode=standard` | Reject. |
+| Empty pair | `?tenant=merchant-42&&mode=standard` | Reject. |
+| Encoded ampersand | `tenant=merchant-42%26mode%3Durgent` | Reject per ASCII grammar disallowing `%`. |
+| Double-encoded delimiter | `%2526` or `%253D` in value | Reject; never decode across layers. |
+| Semicolon | `tenant=merchant-42;mode=urgent` | Reject; do not treat `;` as separator. |
+| `+` / space | `tenant=merchant+42` / `merchant%2042` | Reject per illustrative grammar. |
+| Different-case parameter name | `Tenant=merchant-42` | Reject. |
+| Absent query or bare `?` | `/v1/payouts` or `/v1/payouts?` | Reject; do not supply defaults. |
+| Alter tenant after signing | `merchant-42` → `merchant-99` keeping old MAC | Grammar passes, yet **HMAC fails**. |
+| Alter mode after signing | `standard` → `urgent` keeping old MAC | Grammar passes, yet **HMAC fails**. |
+| Client signs out-of-scope tenant | Valid MAC for `merchant-99` | Authentication may pass; authorization denies, typically `403`. |
+| Gateway adds or sorts params | Query at verifier differs from signer | Reject/mismatch; do not normalize outside contract. |
+| Gateway verifies then rewrites | Backend uses different tenant/action | Reject or bind handler to verified data. |
+| JSON body altered | Parsed and re-serialized after client signs | Body SHA-256/MAC mismatch. |
+| Duplicate headers | Two `X-Signature` or two `X-Client-Id` | Reject before authentication. |
+| Expired timestamp | Too old or too far in the future | Reject. |
+| Concurrent replay across two nodes | Send identical nonce simultaneously | At most one nonce claim succeeds. |
+| Revoked key | MAC signed with `REVOKED` key | Reject before constructing principal. |
+| Business retry | Same payout with fresh nonce/signature | HMAC may pass; **business idempotency** decides whether to create another payout. |
 
-### 9.1. Test vector liên ngôn ngữ
+### 9.1. Cross-Language Test Vectors
 
-Nên phát hành dữ liệu cố định, chỉ dùng secret **giả cho test**:
+Publish fixed fixtures using **dummy test secrets only**:
 
-- Method, raw path+query nguyên vẹn và Content-Type.
-- Body byte (hex/Base64), SHA-256 body Base64URL.
-- `clientId`, `keyId`, audience, timestamp và nonce.
-- Canonical string **11 dòng UTF-8**, LF, không LF cuối; có thể kèm hex của canonical bytes.
-- HMAC-SHA256 MAC bytes và signature Base64URL.
-- Test vector **reject** cho duplicate, encoded delimiter, dấu `+`, unknown parameter, đảo thứ tự, query vắng mặt.
+- Method, verbatim raw path+query, and Content-Type.
+- Body bytes (hex/Base64) and Base64URL body SHA-256.
+- `clientId`, `keyId`, audience, timestamp, and nonce.
+- **11-line UTF-8** canonical string, LF-joined, no trailing LF, optionally with hex of canonical bytes.
+- HMAC-SHA256 MAC bytes and Base64URL signature.
+- **Reject** test vectors for duplicates, encoded delimiters, `+`, unknown parameters, reversed order, and absent queries.
 
-Một SDK Java có thể tạo URL khác SDK Go/Node do encoding và thứ tự query. So sánh **raw request-target thực gửi** chứ không chỉ các Map tham số trong unit test.
+A Java SDK can build a different URL than a Go/Node SDK due to encoding and query ordering. Compare **the actual transmitted raw request-target**, not just parameter Maps inside unit tests.
 
-## 10. Những lỗi thường gặp khi triển khai
+## 10. Common Implementation Mistakes
 
-| Lỗi | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Remediation |
 | --- | --- | --- |
-| Ghép query value bằng nối chuỗi | Input chứa `&name=value` thêm tham số. | URI builder đúng hợp đồng, validate/encode **value**. |
-| Verifier chỉ gọi `getParameter("tenant")` | Bỏ sót duplicate và parser mismatch. | Validate toàn bộ raw target trước khi tạo principal. |
-| Bỏ tham số lạ khỏi canonical | Handler vẫn có thể dùng tham số không ký. | Không drop im lặng; từ chối unknown có ảnh hưởng. |
-| Gateway first-value, backend last-value | Xác minh tenant A nhưng dùng tenant B. | Một validated representation, test xuyên các lớp. |
-| Decode toàn query trước split | `%26` thành separator. | Thống nhất thứ tự parse/decode hoặc grammar chặt. |
-| Decode hai lần | `%2526` thành `&` sau hai hop. | Xác định đúng một ranh giới decode. |
-| `URLEncoder` áp lên cả URI | Dấu phân cách và raw target bị thay đổi. | Chỉ encode giá trị theo quy tắc công bố. |
-| Server tự sort query | MAC sai hoặc canonicalization không khớp SDK. | Không sort nếu ký raw target; migration cần version. |
-| Signature trong query có `sig` trùng | Không rõ MAC nào được xác minh và loại trừ. | Chọn header hoặc định nghĩa một `sig` duy nhất. |
-| Có HMAC thì bỏ authorization | Client hợp lệ yêu cầu tenant/mode ngoài quyền. | Phân quyền theo principal và effective resource. |
-| Không có nonce store | Request đã ký vẫn có thể replay. | Timestamp/nonce được ký và atomic claim. |
-| Đổi key ID nhưng giữ byte secret cũ | Key lộ vẫn dùng được với ID mới. | Rotation với secret mới, revoke key cũ. |
+| Building query values via string concatenation | Input containing `&name=value` injects parameters. | Contract-compliant URI builder; validate/encode **values**. |
+| Verifier only calling `getParameter("tenant")` | Misses duplicates and parser mismatches. | Validate full raw target before creating principal. |
+| Dropping unknown parameters from canonical | Handler might still read unsigned parameters. | Never drop silently; reject influential unknowns. |
+| Gateway first-value, backend last-value | Verifies tenant A while acting on tenant B. | Single validated representation; test across layers. |
+| Decoding entire query before splitting | `%26` turns into a separator. | Align parse/decode order or enforce strict grammar. |
+| Double decoding | `%2526` becomes `&` after two hops. | Enforce a single decoding boundary. |
+| Applying `URLEncoder` to the whole URI | Alters delimiters and raw target. | Encode only values per published rules. |
+| Server silently sorting queries | Breaks MAC or mismatches SDK canonicalization. | Never sort under raw-target signing; version migrations. |
+| Query signature with duplicate `sig` | Unclear which MAC is verified and excluded. | Use a header or define a single `sig`. |
+| Skipping authorization because HMAC exists | Valid client requests unauthorized tenant/mode. | Authorize by principal and effective resource. |
+| No nonce store | Signed requests can be replayed. | Signed timestamp/nonce with atomic claim. |
+| Changing key ID while keeping old secret bytes | Exposed key remains usable under new ID. | Rotate with fresh secret; revoke old key. |
 
-Không chữa query injection bằng cách tăng độ dài HMAC key hoặc chuyển sang thuật toán hash khác. Cốt lõi là **ràng buộc cùng một tập tham số đã kiểm tra vào cả chữ ký và xử lý nghiệp vụ**.
+You cannot fix query injection by lengthening the HMAC key or switching hash algorithms. The crux is **binding the exact same validated parameter set to both the signature and business execution**.
 
-## 11. Bài thực hành
+## 11. Hands-On Exercise
 
-Xây dựng ứng dụng giả lập `POST /v1/payouts` với HMAC-SHA256:
+Build a mock `POST /v1/payouts` application with HMAC-SHA256:
 
-1. **Định nghĩa grammar query**: chỉ `tenant` và `mode`, thứ tự cố định, tên và value đúng allowlist. Không nhận duplicate, unknown, encoded delimiter, query rỗng.
-2. **Thử tạo URL từ đầu vào:** nhập `merchant-42&mode=urgent` như tenant và quan sát tác dụng của phép nối chuỗi thô. Sau đó thay bằng builder/validation theo hợp đồng.
-3. **Sinh secret/nonce:** `SecureRandom` tạo shared secret 32 byte và nonce 16 byte. Secret được cấp qua kênh an toàn, không đưa vào header hoặc log.
-4. **Viết signer:** SHA-256 trên exact body bytes, HMAC-SHA256 trên canonical request 11 dòng, gửi signature Base64URL không padding.
-5. **Viết verifier:** lấy method, raw target, header và byte body thực nhận; validate query trước khi thực thi; tra đúng `(clientId, keyId)`/audience; so sánh MAC theo byte.
-6. **Kiểm thử input mơ hồ:** duplicate name, encoded/double-encoded delimiter, `+`/`%20`, `;`, empty/unknown parameter và reordered query. Chứng minh không có trường hợp nào bị bỏ tham số rồi cho phép.
-7. **Kiểm thử proxy:** dùng gateway thử sort/decode/append query, xác định trust boundary và so sánh raw target, validated query và effective tenant ở handler.
-8. **Thêm chống replay:** timestamp ±300 giây, nonce store nguyên tử dùng chung; gửi request trùng nonce đồng thời đến hai instance.
-9. **Rotation và authorization:** cấp key mới trong khoảng overlap hữu hạn rồi revoke key cũ; ký đúng request cho tenant ngoài quyền và kiểm tra từ chối `403`.
-10. **Idempotency:** giả lập request payout được retry với nonce/chữ ký mới sau timeout; sử dụng idempotency key đã được ràng buộc và kho giao dịch để không xử lý hai lần.
+1. **Define query grammar:** only `tenant` and `mode`, fixed order, names and values matching allowlists. Reject duplicates, unknowns, encoded delimiters, and empty queries.
+2. **Test URL construction from input:** enter `merchant-42&mode=urgent` as tenant and observe raw string concatenation's effect. Then replace it with a contract-compliant builder/validation.
+3. **Generate secret/nonce:** use `SecureRandom` for a 32-byte shared secret and 16-byte nonce. Provision the secret over a secure channel, never placing it in headers or logs.
+4. **Implement signer:** SHA-256 over exact body bytes, HMAC-SHA256 over the 11-line canonical request, sending unpadded Base64URL signature.
+5. **Implement verifier:** capture actually received method, raw target, headers, and body bytes; validate query before execution; look up exact `(clientId, keyId)`/audience; compare MAC by bytes.
+6. **Test ambiguous inputs:** duplicate names, encoded/double-encoded delimiters, `+`/`%20`, `;`, empty/unknown parameters, and reordered queries. Prove none are accepted by stripping parameters.
+7. **Test proxy:** configure a gateway to sort/decode/append queries, identify the trust boundary, and compare raw target, validated query, and effective tenant in the handler.
+8. **Add anti-replay:** ±300-second timestamp, shared atomic nonce store; fire concurrent duplicate-nonce requests at two instances.
+9. **Rotation and authorization:** provision a new key during a bounded overlap window then revoke the old key; validly sign a request for an unauthorized tenant and verify `403` rejection.
+10. **Idempotency:** simulate a payout request retried with a fresh nonce/signature after a timeout; use a bound idempotency key and transaction store to avoid processing twice.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Vì sao `?mode=urgent&mode=standard` vẫn nguy hiểm khi client đã ký toàn bộ raw query?
-- Tại sao decode `%26` trước khi tách tham số khác với tách tham số rồi decode từng value?
-- Nếu verifier dùng tenant đầu tiên và handler dùng tenant cuối cùng, HMAC đúng có giải quyết được sự khác biệt đó không?
-- `URLEncoder` có phải bộ canonicalization cho mọi URL không? Vì sao `+` và `%20` cần hợp đồng rõ?
-- Ký `tenant=merchant-99` có chứng minh client được quyền truy cập tenant đó không?
-- Đổi secret, thay đổi hợp đồng query và lưu nonce là ba công việc khác nhau như thế nào?
-- Nếu API v2 cần multi-value `tag`, có nên âm thầm đổi cách parse v1 không?
+- Why is `?mode=urgent&mode=standard` still dangerous even when the client signed the entire raw query?
+- Why is decoding `%26` before splitting parameters different from splitting parameters and then decoding each value?
+- If the verifier reads the first tenant and the handler reads the last tenant, does a valid HMAC resolve that discrepancy?
+- Is `URLEncoder` a canonicalizer for every URL? Why do `+` and `%20` require an explicit contract?
+- Does signing `tenant=merchant-99` prove the client is authorized to access that tenant?
+- How do rotating a secret, changing a query contract, and storing nonces differ as tasks?
+- If API v2 needs multi-value `tag`, should v1 parsing be silently changed?
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- **RFC 3986 — Uniform Resource Identifier: Generic Syntax:** cấu trúc query và percent-encoding của URI.
-- **RFC 9110 — HTTP Semantics:** request target, method và semantics của các thành phần HTTP.
-- **HTML Living Standard — application/x-www-form-urlencoded:** quy tắc form encoding, đặc biệt `+` và space.
-- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication:** MAC sử dụng secret và hàm băm.
-- **RFC 4648 — Base Encodings:** biểu diễn Base64URL cho digest và chữ ký.
-- **Java SE API — `java.net.URI`, `java.net.URLEncoder`, `javax.crypto.Mac`, `javax.crypto.spec.SecretKeySpec`, `java.security.MessageDigest`:** encoding URI và phép HMAC trong Java.
+- **RFC 3986 — Uniform Resource Identifier: Generic Syntax:** URI query structure and percent-encoding.
+- **RFC 9110 — HTTP Semantics:** request target, method, and HTTP component semantics.
+- **HTML Living Standard — `application/x-www-form-urlencoded`:** form-encoding rules, specifically `+` and spaces.
+- **RFC 2104 — HMAC: Keyed-Hashing for Message Authentication:** MAC using a secret and hash function.
+- **RFC 4648 — Base Encodings:** Base64URL representation for digests and signatures.
+- **Java SE API — `java.net.URI`, `java.net.URLEncoder`, `javax.crypto.Mac`, `javax.crypto.spec.SecretKeySpec`, `java.security.MessageDigest`:** URI encoding and HMAC operations in Java.
 
-**Kết luận:** Query injection là vấn đề **dữ liệu được dựng thành query, parser, canonicalization và handler không thống nhất ngữ nghĩa**. HMAC bảo vệ byte đã ký, nhưng không tự loại bỏ tham số trùng hoặc cấp quyền cho mọi giá trị mà client ký. Thiết kế an toàn cần hợp đồng query rõ, validation toàn bộ input, một representation đã xác minh xuyên trust boundary, chống replay và phân quyền theo tenant, action và tài nguyên thực tế.
-
-
-
+**Conclusion:** Query injection arises when **query construction, parsers, canonicalization, and handlers disagree on semantics**. HMAC protects the signed bytes, yet cannot automatically eliminate duplicate parameters or grant permission for arbitrary client-signed values. A secure design requires a clear query contract, full input validation, a single verified representation across trust boundaries, replay protection, and authorization by principal, action, and actual resource.
